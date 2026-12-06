@@ -1,72 +1,72 @@
-# CPU shares hoặc weight và tác dụng khi có tranh chấp tài nguyên
+# CPU Shares or Weight and Their Effect Under Resource Contention
 
-Trong chương **Giới hạn tài nguyên và đọc hành vi của cgroups**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi nhiều container cùng chạy trên một host, chúng có thể cạnh tranh thời gian CPU. Linux cgroups cung cấp trọng số CPU để scheduler phân phối năng lực xử lý tương đối giữa các nhóm tác vụ đang tranh chấp.
+In the chapter **Resource Limits and Reading cgroups Behavior**, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. When multiple containers run on the same host, they can compete for CPU time. Linux cgroups provide CPU weights so the scheduler distributes processing capacity relatively among contending task groups.
 
-Trong Docker, tùy chọn CPU shares biểu diễn mức ưu tiên tương đối của container khi CPU bận. Trên cgroup v1, giá trị này được biểu diễn qua cpu.shares; trên cgroup v2, kernel dùng cpu.weight. Trọng số cao hơn giúp cgroup nhận phần CPU lớn hơn so với các cgroup anh em có tác vụ runnable trong cùng hierarchy. Trọng số không phải phần trăm CPU cố định, không đặt trần CPU và không bảo đảm một lượng CPU tuyệt đối.
+In Docker, the CPU shares option expresses a container's relative priority when CPU is busy. On cgroup v1, this value is represented via cpu.shares; on cgroup v2, the kernel uses cpu.weight. A higher weight helps a cgroup receive a larger portion of CPU compared to sibling cgroups with runnable tasks in the same hierarchy. Weight is not a fixed CPU percentage, does not place a CPU ceiling, and does not guarantee an absolute amount of CPU.
 
-## 1. Vì sao cần CPU shares hoặc weight?
+## 1. Why Are CPU Shares or Weight Needed?
 
-CPU là tài nguyên có thể được nhiều tiến trình chia sẻ theo thời gian. Khi một container có nhiều việc cần xử lý hơn năng lực CPU hiện có, các tác vụ của nó phải chờ scheduler cấp thời gian chạy. Nếu nhiều container cùng có tác vụ runnable, scheduler cần phân phối CPU công bằng theo chính sách đã cấu hình.
+CPU is a resource that can be time-shared among multiple processes. When a container has more work to process than available CPU capacity, its tasks must wait for the scheduler to grant runtime. If multiple containers have runnable tasks simultaneously, the scheduler must distribute CPU fairly according to the configured policy.
 
-Ví dụ một host chạy ba nhóm workload:
+For example, a host runs three workload groups:
 
-- API phục vụ request có yêu cầu độ trễ thấp.
-- Worker xử lý job nền có thể chậm hơn.
-- Batch job chạy định kỳ và có thể dùng CPU khi hệ thống còn rảnh.
+- An API serving requests with low-latency requirements.
+- A worker processing background jobs that can tolerate slower execution.
+- A batch job running periodically that can use CPU when the system is idle.
 
-Nếu tất cả nhóm có trọng số như nhau, chúng có mức ưu tiên tương đối ngang nhau trong điều kiện cùng tranh chấp. Người vận hành có thể đặt trọng số cao hơn cho API và thấp hơn cho batch để API nhận phần thời gian CPU lớn hơn khi host quá tải.
+If all groups have the same weight, they have equal relative priority when contending together. Operators can assign a higher weight to the API and a lower weight to the batch job so the API receives a larger share of CPU time when the host is overloaded.
 
-CPU shares/weight phù hợp với việc thể hiện mức ưu tiên tương đối giữa các workload. Nó hữu ích khi muốn giữ khả năng tận dụng CPU nhàn rỗi, đồng thời điều chỉnh cách chia CPU khi nhiều nhóm cùng cần chạy.
+CPU shares/weight is suited for expressing relative priority between workloads. It helps preserve the ability to utilize idle CPU while controlling how CPU is divided when multiple groups need to run simultaneously.
 
-## 2. Scheduler phân phối CPU theo trọng số như thế nào?
+## 2. How Does the Scheduler Distribute CPU by Weight?
 
-Linux sử dụng scheduler công bằng để phân phối thời gian CPU giữa các tác vụ runnable. Với cgroup CPU controller, kernel xem mỗi cgroup như một nhóm có trọng số trong cây phân cấp. Khi các nhóm anh em cùng có tác vụ runnable và cạnh tranh trên cùng tài nguyên CPU, trọng số ảnh hưởng tới tỷ lệ thời gian chạy tương đối mà mỗi nhóm nhận được.
+Linux uses a fair scheduler to distribute CPU time across runnable tasks. With the cgroup CPU controller, the kernel treats each cgroup as a weighted group in the hierarchy tree. When sibling groups simultaneously have runnable tasks and compete for the same CPU resources, weights influence the relative share of runtime each group receives.
 
-Giả sử hai cgroup cùng cấp có trọng số 1024 và 512, cả hai đều liên tục có tác vụ runnable và đang tranh chấp cùng một CPU. Trong điều kiện đơn giản, nhóm có trọng số 1024 có thể nhận xấp xỉ gấp đôi thời gian CPU so với nhóm 512:
+Suppose two cgroups at the same level have weights of 1024 and 512, both continuously have runnable tasks, and both compete on the same CPU. Under simple conditions, the group with weight 1024 can receive roughly twice as much CPU time as the 512 group:
 
-| Cgroup | Trọng số tương đối | Tỷ lệ minh họa khi cả hai đều bận |
+| Cgroup | Relative Weight | Illustrative Share When Both Are Busy |
 | --- | ---: | ---: |
-| A | 1024 | Khoảng 2/3 |
-| B | 512 | Khoảng 1/3 |
+| A | 1024 | Approximately 2/3 |
+| B | 512 | Approximately 1/3 |
 
-Đây là tỷ lệ minh họa trong điều kiện cạnh tranh đơn giản, không phải cam kết phần trăm CPU. Kết quả thực tế còn phụ thuộc số CPU, tác vụ runnable, cgroup cha, cpuset, quota, các workload khác và thời điểm đo.
+This is an illustrative ratio under simple contention conditions, not a guaranteed CPU percentage. Actual results also depend on CPU count, runnable tasks, parent cgroups, cpuset, quota, other workloads, and the measurement window.
 
-Nếu cgroup B không có tác vụ runnable, nó không cần giữ phần CPU đã được tính theo tỷ lệ. Cgroup A có thể dùng phần CPU đang rảnh. Đây là điểm quan trọng: CPU shares/weight chỉ ảnh hưởng cách phân phối khi có tranh chấp; nó không giới hạn container ở một phần CPU cố định.
+If cgroup B has no runnable tasks, it does not hold onto its proportional CPU share. Cgroup A can use the idle CPU. This is an important point: CPU shares/weight only affect distribution under contention; they do not restrict a container to a fixed fraction of CPU.
 
 ~~~mermaid
 flowchart TD
-    A[CPU capacity trên host] --> B{Có nhiều cgroup runnable cùng tranh chấp?}
-    B -->|Không| C[Workload đang chạy có thể dùng CPU rảnh]
-    B -->|Có| D[Scheduler xét trọng số giữa các nhóm]
-    D --> E[Nhóm weight cao nhận tỷ lệ thời gian lớn hơn]
-    D --> F[Nhóm weight thấp nhận tỷ lệ thời gian nhỏ hơn]
-    E --> G[Phân phối theo tải và hierarchy]
+    A[Host CPU capacity] --> B{Multiple runnable cgroups contending?}
+    B -->|No| C[Active workload can use idle CPU]
+    B -->|Yes| D[Scheduler evaluates weights among groups]
+    D --> E[Higher-weight group receives larger time share]
+    D --> F[Lower-weight group receives smaller time share]
+    E --> G[Distributed by load and hierarchy]
     F --> G
 ~~~
 
-## 3. CPU shares không phải CPU limit
+## 3. CPU Shares Are Not a CPU Limit
 
-Cần phân biệt ba cơ chế điều khiển CPU chính:
+Three main CPU control mechanisms must be distinguished:
 
-| Cơ chế | Docker option thường dùng | Cgroup interface | Tác dụng |
+| Mechanism | Common Docker Option | Cgroup Interface | Effect |
 | --- | --- | --- | --- |
-| Trọng số tương đối | --cpu-shares | cpu.shares (v1), cpu.weight (v2) | Chia CPU tương đối khi có tranh chấp |
-| Giới hạn thời gian CPU | --cpus hoặc --cpu-quota/--cpu-period | cpu.cfs_quota_us và cpu.cfs_period_us (v1), cpu.max (v2) | Đặt trần thời gian CPU trong một chu kỳ |
-| Giới hạn CPU được phép chạy | --cpuset-cpus | cpuset.cpus | Giới hạn tập CPU mà tác vụ được phép chạy |
+| Relative weight | --cpu-shares | cpu.shares (v1), cpu.weight (v2) | Divides CPU relatively under contention |
+| CPU time limit | --cpus or --cpu-quota/--cpu-period | cpu.cfs_quota_us and cpu.cfs_period_us (v1), cpu.max (v2) | Places a ceiling on CPU time within a period |
+| Allowed CPU set limit | --cpuset-cpus | cpuset.cpus | Restricts the set of CPUs tasks are allowed to run on |
 
-Ví dụ:
+For example:
 
-- Một container có trọng số 512 vẫn có thể dùng gần toàn bộ CPU rảnh nếu không có workload khác tranh chấp.
-- Một container có quota tương đương 0,5 CPU sẽ bị giới hạn mức tiêu thụ trung bình theo quota, kể cả khi host còn CPU rảnh.
-- Một container bị giới hạn vào CPU 2 và 3 chỉ được scheduler đặt tác vụ lên hai CPU đó, bất kể trọng số của nó là bao nhiêu.
+- A container with weight 512 can still use nearly all idle CPU if no other workload is contending.
+- A container with a quota equivalent to 0.5 CPU will be capped at its quota on average, even if the host has idle CPU.
+- A container restricted to CPUs 2 and 3 only has its tasks scheduled on those two CPUs, regardless of its weight.
 
-Shares/weight trả lời câu hỏi “khi nhiều nhóm cùng cần CPU thì chia tương đối ra sao?”. Quota trả lời “một nhóm tối đa được tiêu thụ bao nhiêu thời gian CPU trong chu kỳ?”. Cpuset trả lời “nhóm được phép chạy trên những CPU nào?”.
+Shares/weight answers the question "when multiple groups need CPU simultaneously, how should it be divided relatively?". Quota answers "how much CPU time at most can a group consume within a period?". Cpuset answers "which CPUs is the group allowed to run on?".
 
-## 4. CPU shares trong Docker
+## 4. CPU Shares in Docker
 
-Docker cung cấp tùy chọn --cpu-shares cho lệnh tạo container. Giá trị mặc định thường là 1024. Giá trị cao hơn biểu thị trọng số tương đối cao hơn so với các container cạnh tranh cùng cấp.
+Docker provides the --cpu-shares option for container creation commands. The default value is typically 1024. A higher value indicates higher relative weight compared to sibling competing containers at the same level.
 
-Ví dụ tạo hai container:
+Example of creating two containers:
 
 ~~~bash
 docker run -d --name api \
@@ -78,19 +78,19 @@ docker run -d --name batch \
   example/batch:1.0
 ~~~
 
-Nếu hai container có tác vụ CPU-bound liên tục và cùng tranh chấp CPU trong cùng phạm vi scheduler, API được ưu tiên tương đối cao hơn batch. Khi API nhàn rỗi, batch vẫn có thể dùng CPU rảnh thay vì bị giữ ở mức một phần ba tổng công suất.
+If both containers have continuous CPU-bound tasks and contend for CPU within the same scheduler scope, the API receives higher relative priority than the batch job. When the API is idle, the batch job can still use idle CPU rather than being held at one-third of total capacity.
 
-Có thể thay đổi trọng số của container đang chạy:
+You can update the weight of a running container:
 
 ~~~bash
 docker update --cpu-shares 2048 batch
 ~~~
 
-Thay đổi này ảnh hưởng tới cách scheduler phân phối CPU khi có tranh chấp. Nó không lập tức tăng số CPU, không bảo đảm một tỷ lệ cố định và không thay thế quota.
+This change affects how the scheduler distributes CPU under contention. It does not immediately add CPUs, does not guarantee a fixed ratio, and does not replace quota.
 
-### Ví dụ với Compose
+### Example with Compose
 
-Compose hỗ trợ trường cpu_shares ở cấp service:
+Compose supports the cpu_shares field at the service level:
 
 ~~~yaml
 services:
@@ -103,37 +103,37 @@ services:
     cpu_shares: 512
 ~~~
 
-Trường này biểu diễn trọng số CPU tương đối. Cấu hình Compose cần được triển khai trên nền tảng/runtime hỗ trợ CPU controller tương ứng. Trên Docker Desktop, giới hạn và cách phân phối CPU còn chịu ảnh hưởng bởi VM chạy Docker Engine.
+This field expresses relative CPU weight. The Compose configuration must be deployed on a platform/runtime that supports the corresponding CPU controller. On Docker Desktop, CPU limits and distribution are also influenced by the VM running Docker Engine.
 
 ## 5. Cgroup v1: cpu.shares
 
-Trong cgroup v1, CPU controller cung cấp file cpu.shares cho mỗi cgroup. Giá trị mặc định thường là 1024; phạm vi kernel chấp nhận thường từ 2 tới 262144. Giá trị này là trọng số tương đối trong nhóm anh em, không phải số millicore hay phần trăm CPU.
+In cgroup v1, the CPU controller provides a cpu.shares file for each cgroup. The default is typically 1024; the kernel-accepted range is typically 2 to 262144. This value is a relative weight among sibling groups, not a number of millicores or CPU percentage.
 
-Ví dụ minh họa trên host dùng cgroup v1:
+Illustrative example on a host using cgroup v1:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu/docker/<container-cgroup-id>/cpu.shares
 ~~~
 
-Đường dẫn thực tế phụ thuộc cách mount cgroup, driver cgroup, systemd và cấu hình Docker. Không nên giả định mọi host đều có thư mục docker với cùng cấu trúc.
+The actual path depends on how cgroups are mounted, the cgroup driver, systemd, and Docker configuration. Do not assume every host has a docker directory with the same structure.
 
-Các file liên quan khác trong CPU controller v1 có thể gồm:
+Other related files in the v1 CPU controller may include:
 
-| File | Ý nghĩa |
+| File | Meaning |
 | --- | --- |
-| cpu.shares | Trọng số tương đối giữa các cgroup anh em |
-| cpu.cfs_quota_us | Tổng thời gian CPU tối đa trong một chu kỳ |
-| cpu.cfs_period_us | Độ dài chu kỳ quota |
-| cpu.stat | Thống kê sử dụng và throttling CPU |
-| cpuacct.usage | Tổng thời gian CPU đã sử dụng trong CPU accounting controller |
+| cpu.shares | Relative weight among sibling cgroups |
+| cpu.cfs_quota_us | Maximum total CPU time in one period |
+| cpu.cfs_period_us | Quota period length |
+| cpu.stat | CPU usage and throttling statistics |
+| cpuacct.usage | Total CPU time used in the CPU accounting controller |
 
-Một số hệ thống gộp hoặc mount controller theo cách khác; tên và vị trí có thể thay đổi theo cấu hình.
+Some systems combine or mount controllers differently; names and locations may vary by configuration.
 
 ## 6. Cgroup v2: cpu.weight
 
-Cgroup v2 hợp nhất các controller trong một hierarchy thống nhất. CPU controller dùng file cpu.weight để biểu diễn trọng số tương đối. Giá trị hợp lệ thường từ 1 tới 10000, với mặc định 100.
+Cgroup v2 unifies controllers in a single hierarchy. The CPU controller uses the cpu.weight file to represent relative weight. Valid values are typically 1 to 10000, with a default of 100.
 
-Ví dụ khi đang ở đúng cgroup của container:
+Example when inside the container's exact cgroup:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.weight
@@ -141,26 +141,26 @@ cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 ~~~
 
-Trong cgroup namespace riêng, đường dẫn mount bên trong container có thể trình bày cgroup hiện tại như root của namespace. Trên host, đường dẫn cgroup của container phụ thuộc cgroup driver và systemd slice. Hãy xác định mount và path thực tế trước khi đọc file.
+In a separate cgroup namespace, the mount path inside the container can present the current cgroup as the root of the namespace. On the host, the container's cgroup path depends on the cgroup driver and systemd slice. Determine the actual mount and path before reading files.
 
-### cpu.weight khác cpu.shares
+### cpu.weight Differs from cpu.shares
 
-Hai interface có cùng mục tiêu điều chỉnh phân phối CPU tương đối, nhưng thang giá trị khác nhau:
+Both interfaces share the goal of adjusting relative CPU distribution, but their value scales differ:
 
-| Phiên bản | Interface | Khoảng giá trị thường gặp | Mặc định |
+| Version | Interface | Common Value Range | Default |
 | --- | --- | ---: | ---: |
 | cgroup v1 | cpu.shares | 2–262144 | 1024 |
 | cgroup v2 | cpu.weight | 1–10000 | 100 |
 
-Runtime/container engine chuyển cấu hình CPU shares sang interface phù hợp với cgroup version. Không so sánh trực tiếp con số cpu.shares và cpu.weight như thể chúng cùng đơn vị. Ví dụ 1024 shares không có nghĩa tương đương 1024 weight trong cgroup v2.
+The runtime/container engine translates the CPU shares configuration to the interface matching the cgroup version. Do not compare cpu.shares and cpu.weight numbers directly as if they shared the same unit. For example, 1024 shares does not equal 1024 weight in cgroup v2.
 
-Khi đọc kết quả, hãy xác định host đang dùng cgroup v1 hay v2 và xem Docker/runtime đã áp dụng giá trị nào. Trên nhiều Linux distribution hiện đại, cgroup v2 là mặc định, nhưng môi trường cũ hoặc cấu hình đặc biệt có thể vẫn dùng v1 hoặc hybrid mode.
+When reading results, determine whether the host uses cgroup v1 or v2 and check which value Docker/runtime applied. On many modern Linux distributions, cgroup v2 is the default, though older environments or special configurations may still use v1 or hybrid mode.
 
-## 7. Trọng số có tính phân cấp
+## 7. Weights Are Hierarchical
 
-Cgroup là cây phân cấp. Trọng số của một cgroup được xét tương quan với các cgroup anh em dưới cùng parent. Nếu parent cgroup bị giới hạn bởi quota hoặc bị cạnh tranh với các nhóm khác, các cgroup con không thể vượt qua giới hạn của parent.
+Cgroups form a tree hierarchy. A cgroup's weight is evaluated relative to its siblings under the same parent. If a parent cgroup is constrained by a quota or contends with other groups, child cgroups cannot exceed the parent's limit.
 
-Ví dụ:
+Example:
 
 ~~~text
 root
@@ -171,31 +171,31 @@ root
     └── batch
 ~~~
 
-Nếu docker.slice chỉ nhận được một phần CPU do cạnh tranh ở cấp cao hơn, trọng số của api, worker và batch phân phối phần CPU mà docker.slice nhận được. Trọng số của api so với batch không đảm bảo api nhận một tỷ lệ cố định trên toàn bộ máy.
+If docker.slice receives only a portion of CPU due to contention at a higher level, the weights of api, worker, and batch distribute the portion of CPU received by docker.slice. The weight of api relative to batch does not guarantee that api receives a fixed percentage of the entire machine.
 
-Điều này cũng có nghĩa việc thay đổi weight của một container có thể không tạo ra tác động mong đợi nếu cgroup cha đang bị giới hạn hoặc các container không thực sự cạnh tranh cùng tập CPU.
+This also means changing one container's weight might not produce the expected effect if the parent cgroup is constrained or the containers are not actually competing on the same set of CPUs.
 
-## 8. Khi nào CPU shares/weight có tác dụng?
+## 8. When Does CPU Shares/Weight Take Effect?
 
-Trọng số có ý nghĩa rõ nhất khi:
+Weight is clearest in effect when:
 
-- Có ít nhất hai cgroup cùng cấp có tác vụ runnable.
-- Các cgroup cạnh tranh trên cùng CPU capacity.
-- Không có quota hoặc cpuset khác làm thay đổi phạm vi tài nguyên theo cách chi phối hơn.
-- Tải đủ cao để CPU thường xuyên bận.
-- Scheduler và CPU controller hỗ trợ group scheduling tương ứng.
+- At least two sibling cgroups have runnable tasks.
+- The cgroups compete on the same CPU capacity.
+- No other quota or cpuset alters the resource scope in a more dominant way.
+- Load is high enough for the CPU to be frequently busy.
+- The scheduler and CPU controller support corresponding group scheduling.
 
-Trọng số ít có ý nghĩa khi CPU còn rảnh, chỉ một container có việc cần chạy, workload chủ yếu chờ I/O hoặc các container bị giới hạn trên những CPU không giao nhau.
+Weight has little effect when CPU is idle, only one container has work to run, the workload is primarily waiting on I/O, or containers are restricted to disjoint sets of CPUs.
 
-Ví dụ một API nhận request thưa thớt và một batch worker chạy liên tục. Khi API không có request, worker có thể sử dụng CPU rảnh. Khi API nhận tải và cả hai cùng cần CPU, trọng số cao hơn giúp API nhận tỷ lệ CPU lớn hơn trong phạm vi cạnh tranh.
+For example, an API receiving sparse requests and a batch worker running continuously. When the API has no requests, the worker can use idle CPU. When the API receives load and both need CPU, a higher weight helps the API receive a larger share of CPU within the contention scope.
 
-Không nên dùng CPU shares như một cam kết SLA về latency. Độ trễ còn phụ thuộc số request, lock, I/O, memory pressure, network, garbage collection, thread pool và các workload khác trên host.
+Do not use CPU shares as an SLA guarantee for latency. Latency also depends on request count, locks, I/O, memory pressure, networking, garbage collection, thread pools, and other workloads on the host.
 
-## 9. Phân biệt trọng số, quota và cpuset qua ví dụ
+## 9. Distinguishing Weight, Quota, and Cpuset Through Examples
 
-Giả sử host có 4 CPU logic và hai container cùng có thể chạy trên cả bốn CPU.
+Suppose a host has 4 logical CPUs and both containers can run on all four CPUs.
 
-**Trường hợp A — chỉ dùng shares:**
+**Case A — shares only:**
 
 ~~~bash
 docker run -d --name foreground \
@@ -207,9 +207,9 @@ docker run -d --name background \
   example/workload:1.0
 ~~~
 
-Khi cả hai bận, foreground được ưu tiên tương đối cao hơn. Nếu background không có việc, foreground có thể dùng thêm CPU rảnh. Không có trần CPU được đặt bởi shares.
+When both are busy, foreground receives higher relative priority. If background has no work, foreground can use additional idle CPU. No CPU ceiling is set by shares.
 
-**Trường hợp B — đặt quota:**
+**Case B — setting quota:**
 
 ~~~bash
 docker run -d --name limited \
@@ -217,9 +217,9 @@ docker run -d --name limited \
   example/workload:1.0
 ~~~
 
-Container bị giới hạn mức tiêu thụ trung bình tương đương nửa CPU theo quota/period do runtime cấu hình. Nếu workload cố sử dụng nhiều hơn, nó có thể bị throttling trong chu kỳ. Đây là giới hạn cứng tương đối, không phải trọng số.
+The container is capped at an average consumption equivalent to half a CPU according to the quota/period configured by the runtime. If the workload attempts to use more, it can be throttled within the period. This is a relative hard limit, not a weight.
 
-**Trường hợp C — giới hạn tập CPU:**
+**Case C — restricting the CPU set:**
 
 ~~~bash
 docker run -d --name pinned \
@@ -227,13 +227,13 @@ docker run -d --name pinned \
   example/workload:1.0
 ~~~
 
-Tác vụ của container chỉ được chạy trên CPU logic 2 và 3. Shares vẫn có thể quyết định cách chia thời gian với cgroup khác cũng chạy trên hai CPU đó.
+The container's tasks can only run on logical CPUs 2 and 3. Shares can still govern how time is divided with another cgroup that also runs on those two CPUs.
 
-Có thể kết hợp các cơ chế nếu cần: cpuset chọn CPU, quota đặt trần, shares điều chỉnh ưu tiên khi tranh chấp. Cần kiểm tra tổng thể vì nhiều giới hạn cùng lúc có thể làm workload bị bóp nghẹt hơn dự kiến.
+Mechanisms can be combined if needed: cpuset selects CPUs, quota sets a ceiling, and shares adjust contention priority. Inspect the overall configuration because combining multiple limits can throttle a workload more than expected.
 
-## 10. Đọc cấu hình CPU từ Docker
+## 10. Reading CPU Configuration from Docker
 
-Xem cấu hình CPU của container:
+View a container's CPU configuration:
 
 ~~~bash
 docker inspect api --format '{{.HostConfig.CpuShares}}'
@@ -242,27 +242,27 @@ docker inspect api --format '{{.HostConfig.CpuQuota}} {{.HostConfig.CpuPeriod}}'
 docker inspect api --format '{{.HostConfig.CpusetCpus}}'
 ~~~
 
-Các trường này giúp phân biệt cấu hình shares, quota/period và cpuset được yêu cầu. Giá trị bằng 0 hoặc rỗng thường thể hiện không đặt riêng thuộc tính đó và runtime dùng mặc định phù hợp.
+These fields help distinguish requested shares, quota/period, and cpuset configurations. Values of 0 or empty generally indicate that attribute was not explicitly set and the runtime uses an appropriate default.
 
-Xem mức sử dụng CPU:
+View CPU usage:
 
 ~~~bash
 docker stats api batch
 ~~~
 
-docker stats hiển thị mức sử dụng theo thời gian, không hiển thị trực tiếp tỷ lệ weight được scheduler áp dụng. Một container đang dùng ít CPU có thể đơn giản là không có việc, đang chờ I/O hoặc không có thread runnable; không thể kết luận shares của nó đang thấp chỉ từ phần trăm CPU.
+docker stats displays usage over time, not directly the weight ratio applied by the scheduler. A container using little CPU may simply have no work, be waiting on I/O, or have no runnable threads; you cannot conclude its shares are low solely from CPU percentage.
 
-## 11. Đọc cgroup CPU trực tiếp
+## 11. Reading Cgroup CPU Directly
 
-Trước tiên xác định cgroup version trên host:
+First determine the cgroup version on the host:
 
 ~~~bash
 stat -fc %T /sys/fs/cgroup
 ~~~
 
-Kết quả thường là cgroup2fs khi hệ thống dùng cgroup v2. Với cgroup v1, các controller thường được mount riêng hoặc theo tổ hợp.
+The result is typically cgroup2fs when the system uses cgroup v2. With cgroup v1, controllers are typically mounted separately or in combinations.
 
-Trên cgroup v2, kiểm tra các file:
+On cgroup v2, check the files:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.weight
@@ -270,47 +270,47 @@ cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 ~~~
 
-Nếu đang ở root cgroup của host, các file trên phản ánh root group chứ không phải container cụ thể. Cần tìm cgroup path của container từ /proc/<pid>/cgroup hoặc docker inspect, rồi đọc file tương ứng trong hierarchy trên host.
+If you are in the host's root cgroup, the files above reflect the root group rather than a specific container. You need to find the container's cgroup path from /proc/<pid>/cgroup or docker inspect, then read the corresponding files in the host hierarchy.
 
-Ví dụ xem cgroup path của tiến trình container:
+Example of finding the container process's cgroup path:
 
 ~~~bash
 docker inspect -f '{{.State.Pid}}' api
 cat /proc/<container-pid>/cgroup
 ~~~
 
-Với cgroup v2, file /proc/<pid>/cgroup thường có entry unified dạng 0::/path. Với cgroup v1, nó có các entry cho từng controller. Đường dẫn chính xác tùy driver và hệ thống init.
+With cgroup v2, /proc/<pid>/cgroup typically has a unified entry of the form 0::/path. With cgroup v1, it has entries per controller. The exact path depends on the driver and init system.
 
-### Các trường thống kê hữu ích
+### Useful Statistics Fields
 
-Trong cgroup v2, cpu.stat có thể chứa:
+In cgroup v2, cpu.stat may contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| usage_usec | Tổng thời gian CPU đã dùng, tính bằng microsecond |
-| user_usec | Thời gian chạy ở user mode |
-| system_usec | Thời gian chạy ở kernel mode |
-| nr_periods | Số chu kỳ quota đã đi qua khi bandwidth control được áp dụng |
-| nr_throttled | Số chu kỳ có throttling |
-| throttled_usec | Thời gian bị throttling tích lũy nếu kernel cung cấp |
+| usage_usec | Total CPU time used, in microseconds |
+| user_usec | Time spent running in user mode |
+| system_usec | Time spent running in kernel mode |
+| nr_periods | Number of quota periods elapsed when bandwidth control is applied |
+| nr_throttled | Number of periods with throttling |
+| throttled_usec | Cumulative throttling duration if provided by the kernel |
 
-Trên cgroup v1, cpu.stat có các trường tương tự nhưng đơn vị/tên có thể khác, ví dụ throttled_time tính bằng nanosecond. Không so sánh số liệu giữa các host nếu chưa chuẩn hóa đơn vị và khoảng thời gian đo.
+On cgroup v1, cpu.stat has similar fields though units/names may differ, such as throttled_time in nanoseconds. Do not compare metrics across hosts without normalizing units and measurement intervals.
 
-## 12. Thực hành quan sát khi có tranh chấp CPU
+## 12. Lab: Observing Under CPU Contention
 
-Một phép thử hữu ích cần tạo hai workload CPU-bound chạy đồng thời trong cùng phạm vi CPU. Nếu hai container chạy trên các CPU khác nhau và host còn nhiều năng lực, sự khác biệt shares có thể khó quan sát.
+A useful test requires creating two CPU-bound workloads running concurrently within the same CPU scope. If two containers run on different CPUs and the host has plenty of capacity, the difference in shares may be hard to observe.
 
-Quy trình lab:
+Lab procedure:
 
-1. Chọn một CPU logic đang online và cho phép container sử dụng.
-2. Tạo hai container có cùng cpuset để chúng thực sự tranh chấp trên cùng CPU.
-3. Dùng image thử nghiệm có sẵn công cụ stress-ng hoặc workload CPU-bound tương đương.
-4. Chạy hai workload đồng thời với shares khác nhau, ví dụ 1024 và 512.
-5. Quan sát CPU usage trong một khoảng thời gian đủ dài bằng docker stats và cpu.stat.
-6. Đổi shares của hai container, lặp lại và so sánh.
-7. Dừng một workload rồi quan sát container còn lại có thể dùng CPU rảnh hay không.
+1. Choose an online logical CPU and allow the containers to use it.
+2. Create two containers with the same cpuset so they actually contend on the same CPU.
+3. Use a test image that has stress-ng or an equivalent CPU-bound workload tool.
+4. Run both workloads concurrently with different shares, such as 1024 and 512.
+5. Observe CPU usage over a sufficiently long interval with docker stats and cpu.stat.
+6. Swap the shares of the two containers, repeat, and compare.
+7. Stop one workload and observe whether the remaining container can use the idle CPU.
 
-Ví dụ minh họa, thay CPU_ID bằng CPU logic hợp lệ trên host và IMAGE_WITH_STRESS_NG bằng image lab đã chuẩn bị có stress-ng:
+Illustrative example, replacing CPU_ID with a valid logical CPU on the host and IMAGE_WITH_STRESS_NG with a prepared lab image containing stress-ng:
 
 ~~~bash
 docker run -d --name high-weight \
@@ -326,9 +326,9 @@ docker run -d --name low-weight \
   stress-ng --cpu 1 --timeout 90s
 ~~~
 
-Cả hai lệnh phải chạy đồng thời. Nếu một container kết thúc trước, khoảng thời gian còn lại không còn phản ánh tranh chấp giữa hai nhóm. Thực hiện lab trên môi trường thử nghiệm, không tạo tải stress trên host production.
+Both commands must run concurrently. If one container finishes early, the remaining time no longer reflects contention between the two groups. Perform the lab in a test environment, and do not generate stress loads on production hosts.
 
-Có thể xem log và trạng thái:
+You can check logs and status:
 
 ~~~bash
 docker stats high-weight low-weight
@@ -336,79 +336,79 @@ docker inspect high-weight --format '{{.HostConfig.CpuShares}}'
 docker inspect low-weight --format '{{.HostConfig.CpuShares}}'
 ~~~
 
-Nếu host dùng cgroup v2, kiểm tra cpu.weight trong cgroup tương ứng; nếu dùng v1, kiểm tra cpu.shares. Không kỳ vọng số CPU hiển thị trong docker stats luôn đúng tỷ lệ 2:1 vì công cụ hiển thị mức sử dụng theo khoảng lấy mẫu và còn có overhead, scheduling, quota, hierarchy và các workload khác.
+If the host uses cgroup v2, inspect cpu.weight in the corresponding cgroup; if using v1, inspect cpu.shares. Do not expect the CPU figures displayed in docker stats to always show an exact 2:1 ratio because the tool displays sampled usage and overhead, scheduling, quota, hierarchy, and other workloads also affect the numbers.
 
-Dọn lab:
+Lab cleanup:
 
 ~~~bash
 docker rm -f high-weight low-weight
 ~~~
 
-## 13. Vì sao kết quả thực tế có thể khác tỷ lệ lý thuyết?
+## 13. Why Can Actual Results Differ from the Theoretical Ratio?
 
-Một số yếu tố làm kết quả không khớp tỷ lệ đơn giản:
+Several factors cause results to diverge from a simple ratio:
 
-- **CPU không thực sự bận:** khi còn CPU rảnh, nhóm có trọng số thấp vẫn có thể chạy nhiều.
-- **Cgroup hierarchy:** weight của parent và các sibling ở cấp cao hơn ảnh hưởng phần CPU nhóm con nhận được.
-- **Cpuset:** các nhóm chạy trên tập CPU khác nhau có thể không cạnh tranh trực tiếp.
-- **Quota:** một nhóm chạm quota có thể bị throttling dù trọng số cao.
-- **Số lượng thread runnable:** workload không tạo đủ runnable thread sẽ không dùng hết phần CPU có thể nhận.
-- **I/O wait và lock contention:** tiến trình không runnable không được scheduler cấp CPU.
-- **Host workload:** tiến trình host và service hệ thống cũng cạnh tranh CPU.
-- **Virtualization:** trong VM, hypervisor còn phân phối CPU vật lý giữa các máy ảo.
-- **Lấy mẫu:** docker stats và các dashboard đo theo khoảng thời gian, nên số liệu ngắn hạn dao động.
+- **CPU is not truly busy:** when idle CPU exists, a low-weight group can still run heavily.
+- **Cgroup hierarchy:** weights of parents and higher-level siblings affect the CPU share received by child groups.
+- **Cpuset:** groups running on different CPU sets may not compete directly.
+- **Quota:** a group hitting its quota can be throttled despite having high weight.
+- **Number of runnable threads:** a workload without enough runnable threads will not consume all the CPU share it could receive.
+- **I/O wait and lock contention:** non-runnable processes are not scheduled CPU time.
+- **Host workloads:** host processes and system services also compete for CPU.
+- **Virtualization:** inside a VM, the hypervisor also distributes physical CPU across virtual machines.
+- **Sampling:** docker stats and dashboards measure over intervals, so short-term figures fluctuate.
 
-Vì vậy, đánh giá CPU shares cần đo trong điều kiện tải đại diện và đọc cả cấu hình lẫn thống kê cgroup. Không suy luận từ một ảnh chụp CPU percentage duy nhất.
+Therefore, evaluating CPU shares requires measuring under representative load and reading both configurations and cgroup statistics. Do not infer conclusions from a single CPU percentage snapshot.
 
-## 14. Tác động với API, worker và batch job
+## 14. Impact on APIs, Workers, and Batch Jobs
 
-Một cách áp dụng phổ biến là gán trọng số tương đối theo mức độ quan trọng:
+A common approach is assigning relative weights by importance:
 
-| Workload | Ví dụ trọng số | Lý do |
+| Workload | Example Weight | Reason |
 | --- | ---: | --- |
-| API phục vụ request | 2048 | Ưu tiên CPU khi có tranh chấp |
-| Worker xử lý nền | 1024 | Mức cơ sở |
-| Batch/offline job | 512 | Có thể chậm hơn khi hệ thống bận |
+| Request-serving API | 2048 | Prioritizes CPU under contention |
+| Background worker | 1024 | Baseline level |
+| Batch/offline job | 512 | Can run slower when the system is busy |
 
-Các con số chỉ là ví dụ. Không có quy tắc rằng API luôn phải dùng 2048 hay batch phải dùng 512. Cần benchmark và quan sát latency, throughput, CPU throttling, queue depth và thời gian hoàn thành job.
+These numbers are examples only. There is no rule that APIs must always use 2048 or batch jobs must use 512. Benchmark and observe latency, throughput, CPU throttling, queue depth, and job completion times.
 
-Shares cũng không thay thế thiết kế capacity. Nếu tổng workload liên tục đòi hỏi nhiều CPU hơn host cung cấp, trọng số chỉ quyết định cách phân phối thiếu hụt. Nó không tạo thêm CPU capacity. Cần scale out, giảm tải, tối ưu ứng dụng hoặc tăng tài nguyên host khi cần.
+Shares also do not replace capacity design. If total workloads continuously demand more CPU than the host provides, weights only determine how the deficit is distributed. They do not create additional CPU capacity. Scale out, reduce load, optimize applications, or add host resources when needed.
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-**“CPU shares 512 giới hạn container ở 50% CPU.”** Sai. Shares là trọng số tương đối khi tranh chấp. Container có thể dùng nhiều hơn nếu CPU rảnh.
+**"CPU shares 512 limits a container to 50% CPU."** False. Shares are a relative weight under contention. The container can use more if CPU is idle.
 
-**“Gấp đôi shares luôn nhận đúng gấp đôi CPU.”** Chỉ là xấp xỉ trong điều kiện các cgroup anh em cùng runnable và cạnh tranh trên cùng CPU capacity. Hierarchy, quota, cpuset và host load có thể làm kết quả khác.
+**"Doubling shares always gives exactly double the CPU."** This is only an approximation when sibling cgroups are concurrently runnable and competing on the same CPU capacity. Hierarchy, quota, cpuset, and host load can alter the result.
 
-**“Shares là số CPU hoặc millicore.”** Không. Đây là trọng số scheduler, không phải số core được cấp hay lượng CPU tuyệt đối.
+**"Shares are CPU count or millicores."** No. It is a scheduler weight, not allocated cores or an absolute CPU amount.
 
-**“CPU weight cao hơn luôn làm ứng dụng nhanh hơn.”** Nếu bottleneck là database, disk, network, lock hoặc memory, tăng weight có thể không cải thiện kết quả. Nó chỉ thay đổi phân phối CPU khi có tranh chấp.
+**"Higher CPU weight always makes the application faster."** If the bottleneck is database, disk, network, locks, or memory, increasing weight may not improve results. It only changes CPU distribution under contention.
 
-**“CPU shares thay thế quota.”** Shares không đặt trần. Muốn giới hạn mức sử dụng tối đa, cấu hình quota hoặc --cpus.
+**"CPU shares replace quota."** Shares do not place a ceiling. To cap maximum usage, configure quota or --cpus.
 
-**“cpu.shares và cpu.weight dùng cùng thang số.”** Không. cgroup v1 và v2 có interface và khoảng giá trị khác nhau; runtime có thể chuyển đổi cấu hình.
+**"cpu.shares and cpu.weight use the same numeric scale."** No. cgroup v1 and v2 have different interfaces and value ranges; the runtime converts the configuration.
 
-**“Không thấy tỷ lệ trong docker stats nghĩa là shares không hoạt động.”** docker stats không hiển thị weight trực tiếp. Cần kiểm tra cgroup file và tạo tải cạnh tranh đủ rõ để đo.
+**"Not seeing the ratio in docker stats means shares are not working."** docker stats does not display weights directly. Inspect cgroup files and generate clear competing load to measure.
 
-## 16. Checklist cấu hình và kiểm chứng CPU weight
+## 16. Checklist for Configuring and Verifying CPU Weight
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to Verify |
 | --- | --- |
-| Mục tiêu | Muốn ưu tiên tương đối hay đặt giới hạn CPU cứng? |
-| Cgroup version | Host dùng v1 hay v2? |
-| Controller | CPU controller có được bật và cấp cho hierarchy không? |
-| Sibling groups | Các container có thực sự cạnh tranh cùng parent/CPU capacity không? |
-| Shares/weight | Giá trị đã được Docker/runtime áp dụng chưa? |
-| Quota | Có quota nào làm workload bị throttling không? |
-| Cpuset | Các workload có cùng tập CPU được phép chạy không? |
-| Parent hierarchy | Cgroup cha có weight/quota giới hạn không? |
-| Workload | Có đủ tác vụ runnable để tạo tranh chấp CPU không? |
-| Metrics | Đã xem cpu.stat, docker stats và latency/throughput chưa? |
-| Kiểm thử | Đã thử khi hai workload cùng bận và khi một workload nhàn rỗi chưa? |
-| Vận hành | Trọng số có được benchmark và điều chỉnh theo tải thật không? |
+| Goal | Do you want relative priority or a hard CPU limit? |
+| Cgroup version | Does the host use v1 or v2? |
+| Controller | Is the CPU controller enabled and delegated in the hierarchy? |
+| Sibling groups | Do the containers actually compete under the same parent/CPU capacity? |
+| Shares/weight | Has the value been applied by Docker/runtime? |
+| Quota | Is any quota throttling the workload? |
+| Cpuset | Do the workloads share the same allowed CPU set? |
+| Parent hierarchy | Does the parent cgroup have limiting weight/quota? |
+| Workload | Are there enough runnable tasks to create CPU contention? |
+| Metrics | Have you checked cpu.stat, docker stats, and latency/throughput? |
+| Testing | Have you tested with both workloads busy and with one idle? |
+| Operations | Have weights been benchmarked and tuned against real load? |
 
-## Kết luận
+## Conclusion
 
-CPU shares hoặc weight điều chỉnh cách scheduler phân phối thời gian CPU tương đối giữa các cgroup có tác vụ runnable cùng tranh chấp. Trọng số cao hơn giúp một nhóm nhận phần CPU lớn hơn so với các nhóm anh em có trọng số thấp hơn trong điều kiện cạnh tranh; khi CPU rảnh, nhóm trọng số thấp vẫn có thể dùng phần năng lực chưa được sử dụng.
+CPU shares or weight adjusts how the scheduler distributes CPU time relatively among cgroups with runnable tasks competing together. A higher weight helps a group receive a larger CPU share than lower-weight sibling groups under contention; when CPU is idle, lower-weight groups can still use unused capacity.
 
-Docker biểu diễn cấu hình qua --cpu-shares; cgroup v1 dùng cpu.shares và cgroup v2 dùng cpu.weight với thang giá trị khác nhau. Hãy phân biệt trọng số với quota và cpuset: shares/weight điều chỉnh ưu tiên tương đối, quota đặt trần thời gian CPU và cpuset chọn CPU được phép chạy. Để xác minh, đọc cấu hình Docker, cgroup path và cpu.stat, rồi thử tải cạnh tranh trên cùng tập CPU. Chỉ điều chỉnh trọng số sau khi đã xác định CPU thực sự là bottleneck và đo được tác động lên latency, throughput cũng như thời gian hoàn thành workload.
+Docker expresses configuration via --cpu-shares; cgroup v1 uses cpu.shares and cgroup v2 uses cpu.weight with different value scales. Distinguish weight from quota and cpuset: shares/weight adjust relative priority, quota caps CPU time, and cpuset chooses allowed CPUs. To verify, read Docker configuration, cgroup paths, and cpu.stat, then run competing load across the same CPU set. Only adjust weights after confirming CPU is genuinely the bottleneck and measuring impact on latency, throughput, and workload completion times.

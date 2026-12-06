@@ -1,22 +1,22 @@
-# Lộ trình thực hành từ một bản ghi đến hệ thống nhiều dịch vụ
+# Practical Roadmap from a Single Record to a Multi-Service System
 
-Apache Kafka là nền tảng event streaming dùng để ghi nhận, lưu trữ và phân phối các sự kiện giữa những thành phần trong một hệ thống. Kafka phù hợp khi một hành động nghiệp vụ cần được nhiều dịch vụ quan sát, khi lưu lượng tăng theo thời gian hoặc khi bên nhận cần xử lý độc lập với bên phát.
+Apache Kafka is an event streaming platform used to record, store, and distribute events among components within a system. Kafka fits when a business action needs to be observed by multiple services, when traffic grows over time, or when receivers need to process independently of senders.
 
-Ta sẽ đi từ một bản ghi đơn giản, lần lượt thêm producer, consumer, partition, consumer group, khả năng chịu lỗi và các dịch vụ xử lý phía sau. Trên hành trình đó, các khái niệm topic, offset, replication, KRaft, retry, ordering, transaction, Kafka Connect và Kafka Streams sẽ gắn với một tình huống cụ thể thay vì chỉ xuất hiện như danh sách thuật ngữ.
+We will start from a single record and progressively add producers, consumers, partitions, consumer groups, fault tolerance, and downstream processing services. Along the way, concepts such as topic, offset, replication, KRaft, retries, ordering, transactions, Kafka Connect, and Kafka Streams will be tied to a concrete scenario rather than appearing merely as a glossary list.
 
-## 1. Bắt đầu từ một sự kiện nghiệp vụ
+## 1. Starting from a Business Event
 
-Giả sử một cửa hàng có API tạo đơn hàng. Sau khi khách đặt hàng, hệ thống cần:
+Suppose an online store has an order creation API. After a customer places an order, the system needs to:
 
-- lưu đơn hàng;
-- yêu cầu dịch vụ thanh toán xác thực giao dịch;
-- yêu cầu dịch vụ kho giữ hàng;
-- gửi thông báo cho khách;
-- cập nhật báo cáo bán hàng.
+- save the order;
+- ask the payment service to authorize the transaction;
+- ask the inventory service to reserve stock;
+- send a notification to the customer;
+- update sales reports.
 
-Nếu API gọi tuần tự tất cả dịch vụ, thời gian phản hồi phụ thuộc vào dịch vụ chậm nhất. Một dịch vụ gặp sự cố cũng có thể làm cả luồng tạo đơn thất bại, dù việc lưu đơn đã thành công. Khi thêm dịch vụ mới, mã của API lại phải biết và gọi thêm một đích đến.
+If the API calls every service sequentially, response latency depends on the slowest service. One failing service can also fail the entire order-creation flow, even when saving the order already succeeded. Whenever a new service is added, the API's code must know about and call yet another destination.
 
-Với event-driven architecture, dịch vụ đơn hàng phát ra sự kiện `OrderCreated` sau khi đơn được tạo. Các dịch vụ quan tâm tự đăng ký nhận sự kiện và xử lý theo tốc độ của mình. Dịch vụ đơn hàng không cần biết có bao nhiêu consumer đang đọc sự kiện đó.
+With event-driven architecture, the order service emits an `OrderCreated` event after the order is created. Interested services subscribe to receive the event and process it at their own pace. The order service does not need to know how many consumers are reading that event.
 
 ```mermaid
 flowchart LR
@@ -29,59 +29,59 @@ flowchart LR
     K --> R[Reporting service]
 ```
 
-Kafka đóng vai trò nhật ký sự kiện phân tán ở giữa. Producer ghi bản ghi vào Kafka; consumer đọc bản ghi theo offset của chúng. Kafka lưu bản ghi trong khoảng thời gian hoặc dung lượng được cấu hình, vì vậy consumer có thể đọc lại dữ liệu khi cần khôi phục hoặc xây dựng một consumer mới.
+Kafka acts as the distributed event log in the middle. Producers write records into Kafka; consumers read records according to their offsets. Kafka retains records for a configured duration or storage limit, so consumers can re-read data when recovering or building a new consumer.
 
-Một sự kiện nên mô tả điều đã xảy ra, chẳng hạn `OrderCreated`, `PaymentAuthorized` hoặc `StockReserved`. Tên sự kiện thường dùng thì quá khứ để thể hiện sự kiện là một sự thật đã xảy ra. Sự kiện khác với command: `ReserveStock` yêu cầu một dịch vụ thực hiện hành động, còn `StockReserved` thông báo hành động đã hoàn tất.
+An event should describe what happened, such as `OrderCreated`, `PaymentAuthorized`, or `StockReserved`. Event names typically use the past tense to express that the event is a fact that has occurred. Events differ from commands: `ReserveStock` requests a service to perform an action, whereas `StockReserved` announces that the action has completed.
 
-## 2. Mô hình dữ liệu và các thành phần cốt lõi của Kafka
+## 2. Data Model and Core Components of Kafka
 
-Một Kafka record gồm key, value, timestamp và các header tùy chọn. Key thường được dùng để quyết định partition; value chứa nội dung sự kiện. Header có thể mang thông tin như correlation ID, loại sự kiện hoặc phiên bản schema.
+A Kafka record consists of a key, value, timestamp, and optional headers. The key is commonly used to determine the partition; the value contains the event payload. Headers can carry information such as correlation ID, event type, or schema version.
 
-| Thành phần | Vai trò | Cách hiểu khi thực hành |
+| Component | Role | Practical Intuition |
 |---|---|---|
-| Broker | Một máy chủ Kafka lưu trữ và phục vụ dữ liệu | Một cụm thường có nhiều broker để phân tán tải và chịu lỗi |
-| Topic | Luồng bản ghi cùng một mục đích hoặc loại dữ liệu | Ví dụ `orders.events` |
-| Partition | Một phần log có thứ tự bên trong topic | Cho phép ghi và đọc song song |
-| Offset | Vị trí của bản ghi trong một partition | Consumer dùng offset để tiếp tục từ vị trí đã đọc |
-| Producer | Ứng dụng ghi record vào topic | Ví dụ Order Service phát `OrderCreated` |
-| Consumer | Ứng dụng đọc và xử lý record | Ví dụ Payment Service nhận đơn mới |
-| Consumer group | Nhóm consumer phối hợp đọc một topic | Mỗi partition tại một thời điểm được gán cho tối đa một consumer trong cùng group |
-| Replication | Duy trì bản sao partition trên nhiều broker | Giúp partition tiếp tục hoạt động khi broker gặp sự cố |
+| Broker | A Kafka server that stores and serves data | A cluster typically has multiple brokers to spread load and tolerate faults |
+| Topic | A stream of records sharing a purpose or data type | For example, `orders.events` |
+| Partition | An ordered log slice inside a topic | Enables parallel writes and reads |
+| Offset | Position of a record within a partition | Consumers use offsets to resume from where they left off |
+| Producer | Application writing records to a topic | For example, Order Service emitting `OrderCreated` |
+| Consumer | Application reading and processing records | For example, Payment Service receiving new orders |
+| Consumer group | Group of consumers coordinating to read a topic | Each partition is assigned to at most one consumer in the same group at a time |
+| Replication | Maintaining partition copies across multiple brokers | Keeps partitions available when a broker fails |
 
-### Topic, partition và offset
+### Topic, Partition, and Offset
 
-Topic là tên logic của luồng dữ liệu. Dữ liệu thực tế được chia thành các partition. Mỗi partition là một log append-only: record mới được nối vào cuối log và nhận một offset tăng dần trong partition đó.
+A topic is the logical name of a data stream. Physical data is split into partitions. Each partition is an append-only log: new records are appended to the end of the log and receive an incrementing offset within that partition.
 
-Offset chỉ có ý nghĩa trong phạm vi một partition. Bản ghi offset `12` ở partition 0 không có quan hệ thứ tự với bản ghi offset `12` ở partition 1. Kafka bảo đảm thứ tự đọc trong một partition, nhưng không cung cấp thứ tự toàn cục giữa tất cả partition của topic.
+An offset is meaningful only within a single partition. A record at offset `12` in partition 0 has no ordering relationship with a record at offset `12` in partition 1. Kafka guarantees reading order within a partition, yet provides no global order across all partitions of a topic.
 
-Khi producer gửi record có key, partitioner thường chọn partition dựa trên key. Vì thế, các sự kiện có cùng `orderId` có thể đi vào cùng partition và được đọc theo thứ tự ghi. Đây là nền tảng để giữ thứ tự các thay đổi của cùng một đơn hàng.
+When a producer sends a record with a key, the partitioner usually selects a partition based on the key. Consequently, events with the same `orderId` can go to the same partition and be read in write order. This is the foundation for preserving the order of changes for the same order.
 
-### Consumer group và offset đã commit
+### Consumer Groups and Committed Offsets
 
-Consumer group cho phép nhiều instance của cùng một ứng dụng chia nhau đọc topic. Kafka phân phối các partition cho các consumer trong group. Nếu topic có sáu partition, một group có thể dùng tối đa sáu consumer hoạt động song song trên topic đó; consumer dư sẽ không được gán partition.
+Consumer groups allow multiple instances of the same application to share reading a topic. Kafka distributes partitions among consumers in the group. If a topic has six partitions, a group can run at most six consumers reading in parallel on that topic; excess consumers will not be assigned partitions.
 
-Mỗi group quản lý offset riêng. Vì vậy, Payment Service và Reporting Service có thể cùng đọc `orders.events` nhưng tiến độ độc lập. Khi consumer xác nhận (commit) offset, Kafka ghi nhận vị trí mà group có thể tiếp tục sau khi consumer khởi động lại. Commit quá sớm có thể làm mất xử lý; commit quá muộn có thể khiến record được xử lý lặp lại.
+Each group manages its own offsets. Thus, Payment Service and Reporting Service can read `orders.events` together with independent progress. When a consumer commits an offset, Kafka records the position from which the group can resume after a consumer restart. Committing too early can lose processing; committing too late can cause records to be reprocessed.
 
-### Replication và KRaft
+### Replication and KRaft
 
-Mỗi partition có một replica leader và có thể có các replica follower trên broker khác. Producer và consumer thông thường làm việc với leader; follower sao chép dữ liệu từ leader. Nếu leader hỏng, một replica đủ điều kiện có thể được bầu làm leader mới.
+Each partition has one leader replica and may have follower replicas on other brokers. Producers and consumers normally interact with the leader; followers replicate data from the leader. If the leader fails, an eligible replica can be elected as the new leader.
 
-Replication factor là số replica của mỗi partition. Ví dụ replication factor 3 nghĩa là Kafka duy trì ba bản sao trên ba broker khác nhau. `min.insync.replicas` quy định số replica đồng bộ tối thiểu cần có để chấp nhận ghi khi producer dùng `acks=all`. Cấu hình này tạo cân bằng giữa khả năng ghi khi có lỗi và mức độ an toàn dữ liệu.
+The replication factor is the number of replicas per partition. For example, a replication factor of 3 means Kafka maintains three copies across three different brokers. `min.insync.replicas` specifies the minimum number of synchronized replicas required to accept writes when a producer uses `acks=all`. This configuration balances write availability under failure against data safety.
 
-Các phiên bản Kafka hiện đại dùng KRaft để quản lý metadata cụm và bầu controller thông qua một quorum controller. KRaft thay thế kiến trúc phụ thuộc ZooKeeper trước đây. Trong môi trường thử nghiệm, broker có thể kiêm vai trò controller; ở cụm sản xuất lớn, việc tách vai trò giúp quản lý tài nguyên và lỗi rõ ràng hơn.
+Modern Kafka versions use KRaft to manage cluster metadata and elect controllers via a controller quorum. KRaft replaces the earlier ZooKeeper-dependent architecture. In test environments, brokers can co-host the controller role; in large production clusters, separating the roles makes resource and failure management clearer.
 
-## 3. Thiết kế event contract trước khi viết code
+## 3. Designing the Event Contract Before Writing Code
 
-Producer và consumer có thể được triển khai, phát hành và nâng cấp ở những thời điểm khác nhau. Vì vậy, payload của sự kiện là một hợp đồng giữa các dịch vụ. Một hợp đồng tốt cần có:
+Producers and consumers may be deployed, released, and upgraded at different times. Therefore, the event payload is a contract between services. A good contract should include:
 
-- `eventId`: định danh duy nhất để phát hiện xử lý trùng;
-- `eventType` và phiên bản schema: cho biết cấu trúc và ý nghĩa của sự kiện;
-- `occurredAt`: thời điểm nghiệp vụ xảy ra, thường ở UTC;
-- khóa nghiệp vụ như `orderId`: dùng làm record key khi cần giữ thứ tự;
-- `correlationId` hoặc `traceId`: liên kết log và trace xuyên dịch vụ;
-- payload chứa dữ liệu mà consumer cần để xử lý, tránh buộc consumer gọi ngược producer chỉ để lấy những trường cơ bản.
+- `eventId`: unique identifier for detecting duplicate processing;
+- `eventType` and schema version: specify the structure and meaning of the event;
+- `occurredAt`: business occurrence timestamp, typically in UTC;
+- a business key such as `orderId`: used as the record key when ordering must be preserved;
+- `correlationId` or `traceId`: links logs and traces across services;
+- payload containing the data consumers need to process, avoiding forcing consumers to call back to the producer just for basic fields.
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ```json
 {
@@ -96,13 +96,13 @@ Ví dụ payload minh họa:
 }
 ```
 
-Không nên đưa mật khẩu, access token hoặc dữ liệu cá nhân không cần thiết vào event. Khi thay đổi schema, ưu tiên thay đổi tương thích ngược: consumer cũ vẫn đọc được event mới, chẳng hạn thêm trường tùy chọn có giá trị mặc định. Với hệ thống lớn, có thể dùng Schema Registry và định dạng Avro, Protobuf hoặc JSON Schema để quản lý schema, kiểm tra compatibility và tránh mỗi dịch vụ tự diễn giải payload theo cách khác nhau.
+Avoid putting passwords, access tokens, or unnecessary personal data into events. When evolving schemas, prefer backward-compatible changes so older consumers can still read new events—for example, adding optional fields with default values. In larger systems, use a Schema Registry with Avro, Protobuf, or JSON Schema to govern schemas, verify compatibility, and prevent each service from interpreting payloads differently.
 
-## 4. Bước đầu tiên: gửi và nhận một record với Spring Kafka
+## 4. First Step: Sending and Receiving a Record with Spring Kafka
 
-Hãy bắt đầu bằng một topic `orders.events`, một producer và một consumer. Trong môi trường local, có thể chạy Kafka ở chế độ KRaft bằng Docker hoặc bản phân phối Kafka phù hợp. Với một broker thử nghiệm, replication factor của topic phải là 1; chỉ tăng lên 3 khi cụm có ít nhất ba broker.
+Start with an `orders.events` topic, one producer, and one consumer. Locally, you can run Kafka in KRaft mode using Docker or a suitable Kafka distribution. With a single test broker, the topic's replication factor must be 1; only increase it to 3 when the cluster has at least three brokers.
 
-Tạo event dưới dạng Java record:
+Define the event as a Java record:
 
 ```java
 package com.example.orders.events;
@@ -118,7 +118,7 @@ public record OrderCreated(
 ) {}
 ```
 
-Producer dùng `KafkaTemplate` để gửi event. `orderId` được truyền làm key để các event của cùng đơn hàng được định tuyến nhất quán:
+The producer uses `KafkaTemplate` to send the event. `orderId` is passed as the key so events for the same order are routed consistently:
 
 ```java
 @Service
@@ -138,7 +138,7 @@ public class OrderEventPublisher {
 }
 ```
 
-Consumer nhận event bằng `@KafkaListener`:
+The consumer receives events via `@KafkaListener`:
 
 ```java
 @Component
@@ -159,9 +159,9 @@ public class PaymentEventListener {
 }
 ```
 
-Tên method `authorizeIfNotProcessed` nhấn mạnh một yêu cầu quan trọng: consumer phải có khả năng xử lý lặp an toàn. Ví dụ, Payment Service lưu `eventId` vào bảng inbox có unique constraint trong cùng transaction với thay đổi trạng thái thanh toán. Nếu cùng event được giao lại, thao tác insert trùng bị nhận diện và nghiệp vụ không bị thực hiện lần thứ hai.
+The method name `authorizeIfNotProcessed` emphasizes an important requirement: the consumer must handle repeated processing safely. For example, Payment Service stores `eventId` in an inbox table with a unique constraint inside the same transaction as the payment state change. If the same event is redelivered, the duplicate insert is detected and the business operation is not executed a second time.
 
-Một cấu hình Spring Boot tối thiểu có thể bắt đầu như sau; tên package trong `trusted.packages` cần khớp với package event của ứng dụng:
+A minimal Spring Boot configuration can start like this; the package name in `trusted.packages` must match the application's event package:
 
 ```yaml
 spring:
@@ -182,61 +182,61 @@ spring:
         spring.json.trusted.packages: com.example.orders.events
 ```
 
-`auto-offset-reset: earliest` chỉ có tác dụng khi group chưa có offset hợp lệ; nó không khiến consumer luôn đọc lại từ đầu mỗi lần khởi động. Trong môi trường thật, cần quản lý serializer/deserializer, schema và quyền truy cập một cách nhất quán giữa producer và consumer.
+`auto-offset-reset: earliest` only takes effect when the group has no valid offset yet; it does not force the consumer to re-read from the beginning on every startup. In production environments, manage serializers/deserializers, schemas, and access permissions consistently across producers and consumers.
 
-Sau khi chạy thử, kiểm tra rằng producer gửi được record, consumer nhận đúng payload và key, rồi dừng consumer, gửi thêm record và khởi động lại để quan sát cách group tiếp tục đọc. Thử đổi `groupId`: group mới sẽ có tiến độ độc lập và, nếu chưa có offset, hành vi bắt đầu đọc phụ thuộc `auto.offset.reset`.
+After testing, verify that the producer can send records and the consumer receives the right payload and key, then stop the consumer, send more records, and restart it to observe how the group resumes reading. Try changing `groupId`: the new group will have independent progress and, if it has no offset yet, starting read behavior depends on `auto.offset.reset`.
 
-## 5. Tăng thông lượng bằng partition và consumer group
+## 5. Scaling Throughput with Partitions and Consumer Groups
 
-Khi một consumer không xử lý kịp lưu lượng, tăng số instance consumer chỉ có ích khi topic có đủ partition. Ví dụ topic `orders.events` có sáu partition và Payment Service chạy ba instance trong cùng group. Kafka có thể gán hai partition cho mỗi instance. Khi tăng lên sáu instance, mỗi instance có thể nhận một partition. Nếu tăng lên tám instance, hai instance sẽ không có partition được gán.
+When a single consumer cannot keep up with traffic, increasing consumer instances only helps if the topic has enough partitions. For example, the `orders.events` topic has six partitions and Payment Service runs three instances in the same group. Kafka can assign two partitions to each instance. When scaled to six instances, each instance can receive one partition. If scaled to eight instances, two instances will have no assigned partitions.
 
-Chọn số partition dựa trên thông lượng cần đạt, khả năng xử lý của consumer, số instance dự kiến và yêu cầu ordering. Tăng partition sau khi topic đã có dữ liệu có thể làm thay đổi cách key được ánh xạ sang partition đối với record mới; vì thế, nếu thứ tự theo key là yêu cầu nghiêm ngặt, hãy lập kế hoạch partition ngay từ đầu.
+Choose partition counts based on target throughput, consumer processing capacity, expected instance count, and ordering requirements. Increasing partitions after a topic already holds data can alter how keys map to partitions for new records; therefore, if ordering per key is a strict requirement, plan partition counts up front.
 
-Một số quy tắc thực tế:
+Some practical guidelines:
 
-- Dùng key có ý nghĩa nghiệp vụ, chẳng hạn `orderId`, thay vì key ngẫu nhiên nếu cần ordering theo đơn hàng.
-- Tránh để tất cả record có cùng một key, vì một partition sẽ trở thành nút thắt.
-- Chọn số partition đủ cho mức song song dự kiến, nhưng đừng tạo quá nhiều partition khi chưa có nhu cầu vì mỗi partition cũng tiêu tốn bộ nhớ, file descriptor và chi phí quản lý.
-- Theo dõi consumer lag theo từng group và partition để phát hiện consumer tụt lại phía sau.
+- Use a business-meaningful key, such as `orderId`, rather than a random key when ordering per order is needed.
+- Avoid giving all records the same key, as a single partition will become a bottleneck.
+- Choose enough partitions for expected parallelism, but avoid creating excessive partitions unnecessarily because each partition consumes memory, file descriptors, and management overhead.
+- Monitor consumer lag per group and per partition to detect lagging consumers.
 
-Consumer lag là khoảng cách giữa vị trí record mới nhất mà partition đã ghi và offset mà group đã commit. Lag tăng liên tục có thể cho thấy tốc độ xử lý thấp hơn tốc độ ghi, consumer bị lỗi lặp lại hoặc phân phối partition không cân bằng. Lag bằng 0 không tự động chứng minh nghiệp vụ đã hoàn tất đúng; cần kết hợp với metric lỗi và trạng thái xử lý trong ứng dụng.
+Consumer lag is the gap between the latest record position written to a partition and the offset committed by a group. Continuously growing lag can indicate processing speed slower than write rate, repeated consumer errors, or unbalanced partition assignment. Zero lag does not automatically prove business logic succeeded properly; combine it with error metrics and application processing states.
 
-## 6. Xử lý lỗi, retry và dead-letter topic
+## 6. Error Handling, Retries, and Dead-Letter Topics
 
-Trong hệ thống phân tán, consumer có thể gặp lỗi tạm thời như timeout tới dịch vụ thanh toán, lỗi kết nối database hoặc giới hạn tốc độ từ API bên ngoài. Cũng có lỗi không thể tự hết như payload sai schema hay dữ liệu nghiệp vụ không hợp lệ. Cần phân loại lỗi để quyết định cách xử lý.
+In distributed systems, consumers can encounter transient errors such as payment service timeouts, database connection errors, or external API rate limits. There are also unrecoverable errors such as malformed schema payloads or invalid business data. Classify errors to decide how to handle them.
 
-Một chiến lược phổ biến gồm:
+A common strategy includes:
 
-1. Thử xử lý record.
-2. Với lỗi tạm thời, retry có giới hạn và backoff tăng dần để tránh dồn tải vào dịch vụ đang gặp sự cố.
-3. Khi vượt số lần retry, chuyển record cùng metadata lỗi sang dead-letter topic (DLT/DLQ) để điều tra và xử lý lại có kiểm soát.
-4. Với lỗi dữ liệu vĩnh viễn, ghi nhận lý do và đưa vào luồng xử lý lỗi ngay, tránh retry vô hạn.
+1. Attempt to process the record.
+2. For transient errors, retry with bounded attempts and increasing backoff to avoid piling load onto an impaired service.
+3. Once retries are exhausted, forward the record along with error metadata to a dead-letter topic (DLT/DLQ) for investigation and controlled reprocessing.
+4. For permanent data errors, record the reason and route straight to error handling, avoiding infinite retries.
 
-Không nên retry mọi lỗi theo cùng một cách. Retry đồng bộ ngay lập tức có thể tạo vòng lặp nóng. Retry có backoff hoặc retry topic giúp consumer tiếp tục xử lý record khác, nhưng có thể làm thay đổi thứ tự xử lý. Nếu nghiệp vụ yêu cầu thứ tự nghiêm ngặt theo `orderId`, phải thiết kế cách tạm dừng hoặc tuần tự hóa xử lý cho key đó và đánh giá tác động của retry topic.
+Do not retry all errors the same way. Immediate synchronous retries can create hot loops. Retries with backoff or retry topics let the consumer keep processing other records, yet they can alter processing order. If the business requires strict ordering per `orderId`, you must design a way to pause or serialize processing for that key and assess the impact of retry topics.
 
-Commit offset sau khi nghiệp vụ hoàn tất giúp tránh bỏ qua record khi consumer chết giữa chừng, nhưng có thể khiến record được giao lại nếu ứng dụng chết sau khi ghi database và trước khi commit offset. Vì vậy, consumer nên idempotent. Một mẫu thường dùng là inbox table: ghi `eventId` với unique constraint và cập nhật dữ liệu nghiệp vụ trong cùng transaction database. Việc commit offset và transaction database không tự động trở thành một transaction nguyên tử chỉ vì đều nằm trong một method Java.
+Committing offsets after business completion avoids skipping records if the consumer crashes mid-flight, yet it can cause records to be redelivered if the application crashes after writing to the database and before committing the offset. Therefore, consumers should be idempotent. A common pattern is an inbox table: insert `eventId` with a unique constraint and update business data in the same database transaction. An offset commit and a database transaction do not automatically become a single atomic transaction simply by residing in the same Java method.
 
-DLT cần có người hoặc quy trình theo dõi. Mỗi record lỗi nên giữ payload gốc, topic/partition/offset nguồn, exception, thời điểm lỗi và số lần thử. Khi phát lại, cần xác định liệu record đã được xử lý một phần hay chưa và bảo đảm thao tác nghiệp vụ có thể chạy an toàn lần nữa.
+A DLT requires owners or a monitoring process. Each failed record should preserve the original payload, source topic/partition/offset, exception, error timestamp, and attempt count. When replaying, determine whether the record was partially processed and ensure the business operation can safely run again.
 
-## 7. Ordering và transaction: hiểu đúng giới hạn bảo đảm
+## 7. Ordering and Transactions: Understanding Guarantee Boundaries
 
-Kafka bảo đảm thứ tự trong một partition. Nếu `OrderCreated`, `PaymentAuthorized` và `OrderShipped` của cùng `orderId` được ghi vào cùng partition, consumer đọc partition đó sẽ thấy thứ tự record như đã ghi. Kafka không bảo đảm thứ tự toàn cục giữa các partition.
+Kafka guarantees order within a single partition. If `OrderCreated`, `PaymentAuthorized`, and `OrderShipped` for the same `orderId` are written to the same partition, a consumer reading that partition will see the records in write order. Kafka does not guarantee global order across partitions.
 
-Ngay cả khi record được ghi đúng thứ tự, ứng dụng vẫn có thể xử lý sai thứ tự nếu dùng nhiều luồng xử lý bất đồng bộ, retry đưa record ra luồng khác hoặc nhiều dịch vụ phát các event độc lập. Vì vậy, ordering là thuộc tính cần thiết kế xuyên suốt từ key, partition đến logic consumer.
+Even when records are written in the right order, an application can still process them out of order if it uses asynchronous worker threads, retries that divert records to another stream, or multiple services emitting independent events. Hence, ordering is a property that must be designed end-to-end across keys, partitions, and consumer logic.
 
-Producer idempotence giúp Kafka loại bỏ một số bản ghi trùng do producer retry trong phạm vi cơ chế hỗ trợ của producer. Producer transaction cho phép ghi nhiều record vào Kafka theo một transaction; consumer có thể đặt `isolation.level=read_committed` để chỉ đọc record thuộc transaction đã commit. Kafka Streams cũng có thể dùng cơ chế transaction để phối hợp đọc, xử lý và ghi kết quả trong Kafka.
+Producer idempotence lets Kafka eliminate certain duplicate writes caused by producer retries within the producer mechanism's scope. Producer transactions allow writing multiple records to Kafka atomically; consumers can set `isolation.level=read_committed` to read only records from committed transactions. Kafka Streams can also use transactions to coordinate reading, processing, and writing results within Kafka.
 
-Tuy nhiên, transaction của Kafka không tự bao trùm một lần ghi vào database quan hệ hoặc một lời gọi HTTP. Nếu ứng dụng vừa ghi đơn vào database vừa gửi `OrderCreated`, có thể xảy ra hai tình huống lỗi: database commit nhưng gửi Kafka thất bại, hoặc Kafka đã nhận event nhưng transaction database rollback.
+However, a Kafka transaction does not automatically encompass a relational database write or an HTTP call. If an application writes an order to a database and sends `OrderCreated`, two failure scenarios can arise: the database commits but the Kafka send fails, or Kafka receives the event while the database transaction rolls back.
 
-Để giải quyết dual-write, có thể dùng Transactional Outbox. Trong cùng transaction database, ứng dụng ghi đơn hàng và một dòng outbox. Một tiến trình relay hoặc Debezium đọc các dòng outbox rồi phát event lên Kafka. Nhờ đó, dữ liệu nghiệp vụ và ý định phát event được commit cùng nhau trong database; consumer vẫn cần idempotency vì relay có thể phát lại khi phục hồi.
+To solve dual-writes, you can use a Transactional Outbox. Within the same database transaction, the application writes the order and an outbox row. A relay process or Debezium reads the outbox rows and emits events to Kafka. As a result, business data and event emission intent commit together in the database; consumers still require idempotency because the relay may re-emit during recovery.
 
-## 8. Từ một topic đến nhiều dịch vụ
+## 8. From One Topic to Multiple Services
 
-Khi đã có producer và consumer ổn định, mở rộng luồng sự kiện cho các dịch vụ khác. Mỗi dịch vụ dùng consumer group riêng nếu cần nhận toàn bộ bản ghi độc lập:
+Once a producer and consumer are stable, expand the event stream to additional services. Each service uses its own consumer group when it needs to receive the entire stream independently:
 
 ```mermaid
 flowchart TD
-    O[Order Service] -->|ghi đơn + outbox| DB[(Order Database)]
+    O[Order Service] -->|write order + outbox| DB[(Order Database)]
     DB -->|CDC / relay| KC[Kafka Connect]
     KC --> T[(orders.events)]
     T --> PG[Payment group]
@@ -248,70 +248,70 @@ flowchart TD
     IT --> S
 ```
 
-Trong ví dụ này, Payment, Inventory và Notification đọc cùng topic nhưng có group ID khác nhau. Mỗi group có offset riêng, nên Notification bị chậm không ngăn Payment tiến lên. Khi thanh toán thành công, Payment Service có thể phát `PaymentAuthorized`; Inventory Service phát `StockReserved`. Shipping Service nhận các sự kiện cần thiết để quyết định thời điểm tạo lệnh giao hàng.
+In this example, Payment, Inventory, and Notification read the same topic with different group IDs. Each group has its own offsets, so a slow Notification service does not prevent Payment from advancing. Upon successful payment, Payment Service can emit `PaymentAuthorized`; Inventory Service emits `StockReserved`. Shipping Service consumes the necessary events to decide when to issue a shipping command.
 
-Có hai cách phối hợp phổ biến. Với choreography, mỗi dịch vụ phản ứng với event và phát event tiếp theo; cách này giảm phụ thuộc trực tiếp nhưng luồng nghiệp vụ có thể khó quan sát khi có nhiều nhánh. Với orchestration, một thành phần điều phối trạng thái quy trình và gửi command tới các dịch vụ; cách này làm rõ tiến trình nhưng tạo thêm một thành phần điều phối cần vận hành. Chọn theo độ phức tạp của quy trình, yêu cầu kiểm soát và khả năng truy vết.
+There are two common coordination approaches. With choreography, each service reacts to events and emits subsequent events; this reduces direct coupling, yet business flows can become hard to observe when there are many branches. With orchestration, a coordinator tracks workflow state and sends commands to services; this clarifies progress, yet introduces another coordinating component to operate. Choose based on workflow complexity, control requirements, and traceability.
 
-Khi một dịch vụ cần dữ liệu từ nhiều event, hãy xác định rõ khóa ghép, cửa sổ thời gian, xử lý event đến muộn và cách khôi phục state. Không nên mặc định rằng hai event liên quan sẽ đến cùng lúc hoặc luôn theo thứ tự mong muốn.
+When a service needs data from multiple events, clearly define join keys, time windows, handling of late-arriving events, and state recovery. Do not assume two related events will arrive simultaneously or always in the desired order.
 
-## 9. Tích hợp hệ thống bằng Kafka Connect và xử lý luồng bằng Kafka Streams
+## 9. System Integration with Kafka Connect and Stream Processing with Kafka Streams
 
-Kafka Connect là framework tích hợp dữ liệu theo mô hình source connector và sink connector. Source connector đưa dữ liệu từ hệ thống khác vào Kafka, ví dụ CDC từ database. Sink connector đẩy dữ liệu từ Kafka sang Elasticsearch, object storage hoặc database đích. Connector có thể chạy ở distributed mode để phân phối task và quản lý cấu hình tập trung.
+Kafka Connect is a data integration framework following the source connector and sink connector model. Source connectors bring data from external systems into Kafka, such as database CDC. Sink connectors push data from Kafka to Elasticsearch, object storage, or target databases. Connectors can run in distributed mode to spread tasks and manage configuration centrally.
 
-Connect phù hợp với việc di chuyển dữ liệu giữa hệ thống đã có connector hỗ trợ. Nó không thay thế logic nghiệp vụ của microservice. Cần cấu hình converter, schema, retry, dead-letter queue, quyền truy cập và giám sát connector/task.
+Connect fits moving data between systems that already have supported connectors. It does not replace microservice business logic. You must configure converters, schemas, retries, dead-letter queues, access permissions, and connector/task monitoring.
 
-Kafka Streams là thư viện Java để xây dựng ứng dụng xử lý dữ liệu liên tục từ Kafka. Ứng dụng có thể lọc, biến đổi, nhóm, tổng hợp theo cửa sổ thời gian, join các stream/table và ghi kết quả sang topic khác. State store cho phép lưu trạng thái phục vụ phép tổng hợp hoặc join; changelog topic hỗ trợ khôi phục trạng thái.
+Kafka Streams is a Java library for building applications that continuously process data from Kafka. Applications can filter, transform, group, aggregate over time windows, join streams/tables, and write results to other topics. State stores hold state supporting aggregations or joins; changelog topics support state recovery.
 
-Ví dụ, Reporting Service có thể dùng Kafka Streams để đếm số đơn theo cửa hàng trong mỗi khoảng thời gian rồi ghi kết quả vào `sales.summary`. Dashboard đọc topic tổng hợp này thay vì mỗi lần tải trang lại quét toàn bộ event. Khi triển khai, cần cân nhắc kích thước state store, retention, thời gian xử lý event đến muộn, số partition giữa các topic tham gia join và khả năng khôi phục state.
+For example, Reporting Service can use Kafka Streams to count orders per store within each time interval and write results to `sales.summary`. Dashboards read this aggregated topic instead of scanning every event on each page load. When deploying, consider state store size, retention, late-event handling windows, matching partition counts across joined topics, and state recovery capability.
 
-## 10. Vận hành, giám sát và phục hồi cụm
+## 10. Cluster Operations, Monitoring, and Recovery
 
-Một cụm Kafka cần được giám sát ở cả broker, topic, consumer và ứng dụng. Những tín hiệu nên theo dõi gồm:
+A Kafka cluster needs monitoring across brokers, topics, consumers, and applications. Signals to track include:
 
-| Phạm vi | Tín hiệu cần theo dõi | Dấu hiệu cần điều tra |
+| Scope | Signals to Track | Signs Requiring Investigation |
 |---|---|---|
-| Broker | CPU, heap, GC, network, disk, request latency | Broker quá tải, GC kéo dài hoặc đĩa gần đầy |
-| Partition | Leader, replica, ISR, under-replicated partitions | Replica rời ISR hoặc partition thiếu bản sao |
-| Producer | Tỷ lệ lỗi, retry, request latency, throughput | Gửi chậm, timeout hoặc retry tăng mạnh |
-| Consumer | Lag, tốc độ xử lý, rebalance, lỗi handler | Lag tăng liên tục hoặc group rebalance thường xuyên |
-| Connect / Streams | Trạng thái task, lỗi xử lý, độ trễ, kích thước state | Task chết, state tăng bất thường hoặc dữ liệu đến muộn |
+| Broker | CPU, heap, GC, network, disk, request latency | Overloaded broker, prolonged GC, or disk nearly full |
+| Partition | Leader, replicas, ISR, under-replicated partitions | Replica drops out of ISR or partition lacks replicas |
+| Producer | Error rate, retries, request latency, throughput | Slow sends, timeouts, or sharp increase in retries |
+| Consumer | Lag, processing rate, rebalances, handler errors | Steadily growing lag or frequent group rebalances |
+| Connect / Streams | Task state, processing errors, latency, state size | Dead tasks, abnormal state growth, or late data |
 
-Một cấu hình độ bền thường được cân nhắc cho cụm sản xuất nhiều broker là replication factor 3, `min.insync.replicas` bằng 2 và producer dùng `acks=all` cùng idempotence. Đây là điểm khởi đầu, không phải bộ giá trị áp dụng cho mọi hệ thống: cần kiểm tra số broker, topology, lưu lượng, yêu cầu RPO/RTO và khả năng chấp nhận ghi khi một replica lỗi.
+A durability configuration often considered for multi-broker production clusters is replication factor 3, `min.insync.replicas` of 2, and producers using `acks=all` with idempotence. This is a starting point, not a universal preset for every system: verify broker count, topology, traffic, RPO/RTO requirements, and write availability when a replica fails.
 
-Retention quyết định Kafka giữ record trong bao lâu hoặc đến giới hạn dung lượng nào. Retention không phụ thuộc việc consumer đã đọc hay chưa; consumer chậm quá thời gian lưu có thể không còn dữ liệu để đọc. Hãy tính dung lượng dựa trên throughput, thời gian lưu, kích thước trung bình, hệ số nén và replication factor, đồng thời dành khoảng trống cho tăng trưởng và phục hồi.
+Retention governs how long or up to what size limit Kafka retains records. Retention does not depend on whether consumers have read them; a consumer lagging behind the retention period may no longer have data left to read. Calculate storage based on throughput, retention duration, average record size, compression ratio, and replication factor, while leaving headroom for growth and recovery.
 
-Khi broker gặp sự cố, kiểm tra trạng thái controller, leader election, ISR và dung lượng đĩa trước khi thực hiện thao tác phục hồi. Tránh xóa log hoặc ép replica không đồng bộ trở thành leader khi chưa hiểu nguy cơ mất dữ liệu. Replication giúp chịu lỗi broker nhưng không thay thế backup, kế hoạch khôi phục thảm họa hoặc sao lưu cấu hình và schema. Với yêu cầu liên vùng, cần thiết kế replication giữa cluster, kiểm soát độ trễ và xác định rõ hành vi khi hai vùng mất kết nối.
+When a broker fails, inspect controller state, leader elections, ISR, and disk capacity before taking recovery actions. Avoid deleting logs or forcing an out-of-sync replica to become leader without understanding data loss risks. Replication provides broker fault tolerance, yet it does not replace backups, disaster recovery plans, or backing up configurations and schemas. For cross-region requirements, design cross-cluster replication, control latency, and clarify behavior when two regions lose connectivity.
 
-Bảo mật cụm bằng TLS khi truyền dữ liệu, xác thực client và ACL theo nguyên tắc quyền tối thiểu. Tách quyền tạo topic, ghi topic và đọc topic; không cấp quyền rộng cho mọi dịch vụ. Quản lý credential ngoài mã nguồn và luân chuyển theo quy trình vận hành.
+Secure the cluster with TLS in transit, client authentication, and least-privilege ACLs. Separate permissions to create topics, write to topics, and read from topics; do not grant broad permissions to every service. Manage credentials outside source code and rotate them per operational procedures.
 
-## 11. Lộ trình thực hành đề xuất
+## 11. Suggested Practice Roadmap
 
-Thực hiện theo từng chặng để mỗi khái niệm gắn với một kết quả có thể quan sát:
+Proceed stage by stage so every concept connects to an observable outcome:
 
-| Chặng | Bài thực hành | Kết quả cần kiểm chứng |
+| Stage | Hands-On Exercise | Result to Verify |
 |---|---|---|
-| 1. Một record | Chạy Kafka local ở KRaft mode, tạo topic một partition, gửi và đọc record bằng CLI | Nhìn thấy key, value, partition và offset |
-| 2. Java/Spring | Tạo `OrderCreated`, gửi bằng `KafkaTemplate`, nhận bằng `@KafkaListener` | Producer và consumer trao đổi được event có cấu trúc |
-| 3. Nhiều partition | Tạo topic nhiều partition, gửi event theo `orderId`, chạy nhiều consumer cùng group | Cùng key đi theo partition ổn định; consumer chia tải |
-| 4. Offset và phục hồi | Dừng consumer giữa chừng, khởi động lại, thử group ID mới | Hiểu commit offset, đọc lại và tiến độ độc lập của group |
-| 5. Lỗi và retry | Tạo lỗi tạm thời và lỗi dữ liệu, cấu hình retry có giới hạn và DLT | Record lỗi được phân loại, lưu nguyên nhân và có quy trình phát lại |
-| 6. Idempotency | Gửi lặp cùng `eventId`, lưu inbox bằng unique constraint | Nghiệp vụ chỉ được áp dụng một lần dù record được giao lại |
-| 7. Outbox | Ghi đơn và outbox trong cùng transaction, relay sang Kafka | Không mất ý định phát event khi ứng dụng lỗi giữa hai thao tác |
-| 8. Tích hợp và stream | Đưa dữ liệu vào bằng Connect, tổng hợp bằng Kafka Streams | Dữ liệu được tích hợp và biến đổi thành topic đầu ra |
-| 9. Vận hành | Chạy cụm nhiều broker, quan sát lag và ISR, thử dừng một broker | Hiểu replica, leader election, metric và giới hạn phục hồi |
+| 1. One record | Run local Kafka in KRaft mode, create a single-partition topic, produce and consume records via CLI | Observe key, value, partition, and offset |
+| 2. Java/Spring | Create `OrderCreated`, send with `KafkaTemplate`, receive with `@KafkaListener` | Producer and consumer exchange structured events |
+| 3. Multiple partitions | Create a multi-partition topic, send events by `orderId`, run multiple consumers in the same group | Same key routes to a consistent partition; consumers share load |
+| 4. Offsets and recovery | Stop a consumer mid-stream, restart it, try a new group ID | Understand offset commits, replays, and independent group progress |
+| 5. Errors and retries | Simulate transient and data errors, configure bounded retries and DLT | Failed records are classified, cause metadata stored, and replay flow works |
+| 6. Idempotency | Send duplicate `eventId` values, record inbox entries with a unique constraint | Business logic applies only once even when records are redelivered |
+| 7. Outbox | Save order and outbox in the same transaction, relay to Kafka | No lost event intent when the app crashes between steps |
+| 8. Integration and streams | Ingest data with Connect, aggregate with Kafka Streams | Data is integrated and transformed into an output topic |
+| 9. Operations | Run a multi-broker cluster, observe lag and ISR, test stopping one broker | Understand replicas, leader election, metrics, and recovery limits |
 
-Ở mỗi chặng, ghi lại cấu hình, lệnh tạo topic, cách kiểm tra offset và cách tái hiện lỗi. Một bài thực hành tốt cần chứng minh cả trường hợp bình thường lẫn hành vi khi một thành phần dừng đột ngột.
+At each stage, record configurations, topic creation commands, how offsets are inspected, and how errors are reproduced. A good hands-on exercise should verify both normal flows and behavior when a component stops unexpectedly.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-- **Dùng một group ID cho mọi dịch vụ:** các dịch vụ sẽ chia nhau record thay vì mỗi dịch vụ nhận toàn bộ luồng. Mỗi ứng dụng độc lập cần group riêng.
-- **Không đặt key:** record của cùng một thực thể có thể nằm ở các partition khác nhau, khiến ordering theo thực thể không còn được bảo đảm.
-- **Cho rằng Kafka tự loại bỏ mọi bản ghi trùng:** producer idempotence không thay thế idempotency ở consumer và database.
-- **Commit offset trước khi hoàn tất nghiệp vụ:** consumer có thể bỏ qua record khi lỗi xảy ra sau commit.
-- **Retry vô hạn hoặc retry liên tục:** một record lỗi có thể chặn tiến độ hoặc tạo tải lớn hơn lên hệ thống đang hỏng.
-- **Tăng partition mà không xét key:** cách phân phối key có thể thay đổi, ảnh hưởng thứ tự của record mới.
-- **Coi Kafka transaction là transaction xuyên mọi hệ thống:** database, HTTP và Kafka không tự động cùng commit hoặc rollback.
-- **Chỉ theo dõi broker:** consumer lag, lỗi nghiệp vụ, DLT và connector task cũng cần metric và cảnh báo.
-- **Coi replication là backup:** thao tác xóa hoặc lỗi logic có thể được sao chép sang replica; vẫn cần chiến lược backup và phục hồi phù hợp.
+- **Using one group ID for all services:** services will split records among themselves instead of each receiving the full stream. Every independent application needs its own group.
+- **Omitting keys:** records for the same entity can land on different partitions, breaking per-entity ordering guarantees.
+- **Assuming Kafka eliminates all duplicates:** producer idempotence does not replace consumer and database idempotency.
+- **Committing offsets before business completion:** consumers may skip records if an error happens after committing.
+- **Infinite or tight-loop retries:** a failing record can block progress or amplify load on an already failing system.
+- **Increasing partitions without considering keys:** key distribution can shift, affecting the ordering of new records.
+- **Treating Kafka transactions as cross-system transactions:** databases, HTTP calls, and Kafka do not automatically commit or roll back together.
+- **Monitoring only brokers:** consumer lag, business errors, DLTs, and connector tasks also need metrics and alerts.
+- **Treating replication as backup:** deletions or logic bugs can replicate to replicas; proper backup and recovery strategies are still needed.
 
-Khi chuyển từ một record sang hệ thống nhiều dịch vụ, điều quan trọng là giữ rõ hợp đồng sự kiện, khóa phân vùng, tiến độ consumer và cách xử lý lặp. Kafka cung cấp log phân tán, khả năng mở rộng qua partition và độ bền qua replication; ứng dụng vẫn phải thiết kế idempotency, retry, transaction và quan sát vận hành để tạo thành một luồng nghiệp vụ đáng tin cậy.
+When scaling from a single record to a multi-service system, the key is keeping event contracts, partition keys, consumer progress, and duplicate handling clear. Kafka provides a distributed log, scalability via partitions, and durability via replication; applications must still design idempotency, retries, transactions, and operational observability to form a reliable business workflow.

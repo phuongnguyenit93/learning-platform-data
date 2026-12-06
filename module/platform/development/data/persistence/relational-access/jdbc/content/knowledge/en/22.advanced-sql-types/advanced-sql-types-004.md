@@ -1,23 +1,23 @@
-# Vai trò của `SQLData`, `SQLInput` và `SQLOutput` trong JDBC
+# Role of `SQLData`, `SQLInput`, and `SQLOutput` in JDBC
 
-Trong JDBC, phần lớn ứng dụng trao đổi dữ liệu qua các kiểu SQL thông dụng như `VARCHAR`, `BIGINT`, `DECIMAL`, `DATE` và `TIMESTAMP`. Các phương thức `PreparedStatement.setXxx(...)` và `ResultSet.getXxx(...)` thường đủ để làm việc với những kiểu này. Một số cơ sở dữ liệu còn hỗ trợ **kiểu do người dùng định nghĩa** (*user-defined type*, UDT), đặc biệt là **kiểu cấu trúc** (*structured type*) có nhiều thuộc tính nằm trong một giá trị SQL. Khi ứng dụng muốn biểu diễn kiểu cấu trúc ấy bằng một lớp Java riêng, JDBC định nghĩa ba giao diện phối hợp với nhau: `SQLData`, `SQLInput` và `SQLOutput`.
+In JDBC, most applications exchange data using common SQL types such as `VARCHAR`, `BIGINT`, `DECIMAL`, `DATE`, and `TIMESTAMP`. `PreparedStatement.setXxx(...)` and `ResultSet.getXxx(...)` methods are usually sufficient for working with these types. Some databases also support **user-defined types** (UDTs), particularly **structured types** that hold multiple attributes within a single SQL value. When an application wants to represent such a structured type with a custom Java class, JDBC defines three collaborating interfaces: `SQLData`, `SQLInput`, and `SQLOutput`.
 
-Điểm cốt lõi là **`SQLData` mô tả cách ánh xạ một giá trị UDT giữa SQL và Java; `SQLInput` đọc các thuộc tính khi driver chuyển SQL sang Java; `SQLOutput` ghi các thuộc tính khi driver chuyển Java sang SQL**. Cả ba phục vụ cơ chế ánh xạ của driver; chúng không thay thế `Connection`, `PreparedStatement`, `ResultSet` hay việc quản lý transaction.
+The key point is that **`SQLData` describes how to map a UDT value between SQL and Java; `SQLInput` reads attributes when the driver converts SQL to Java; `SQLOutput` writes attributes when the driver converts Java to SQL**. All three serve the driver's mapping mechanism; they do not replace `Connection`, `PreparedStatement`, `ResultSet`, or transaction management.
 
-Bài thuộc chương **Kiểu SQL nâng cao** của module **JDBC**. Nội dung tập trung vào ánh xạ tùy biến kiểu cấu trúc bằng API chuẩn, cách đăng ký ánh xạ, quy tắc thứ tự thuộc tính, vòng đời tài nguyên, giới hạn hỗ trợ của driver và tình huống thực hành trên cơ sở dữ liệu quan hệ.
+This lesson belongs to the **Advanced SQL Types** chapter of the **JDBC** module. It focuses on custom mapping of structured types with standard APIs, registering mappings, attribute ordering rules, resource lifecycles, driver support limits, and hands-on practice on relational databases.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Nêu đúng trách nhiệm của từng giao diện `SQLData`, `SQLInput`, `SQLOutput`.
-- Cài đặt lớp Java ánh xạ một UDT cấu trúc, có constructor không đối số và ba phương thức của `SQLData`.
-- Đăng ký kiểu SQL với lớp Java bằng *type map* và đọc giá trị qua `ResultSet.getObject(...)`.
-- Dùng `PreparedStatement.setObject(...)` để ghi giá trị UDT khi driver hỗ trợ ánh xạ tương ứng.
-- Xử lý `NULL`, thứ tự thuộc tính, các kiểu lồng nhau và thay đổi schema một cách có chủ đích.
-- Nhận diện giới hạn về tính di động, hiệu năng và hỗ trợ JDBC driver trước khi dùng trong sản phẩm.
+- State the exact responsibility of each interface: `SQLData`, `SQLInput`, and `SQLOutput`.
+- Implement a Java class mapping a structured UDT, including a no-arg constructor and the three `SQLData` methods.
+- Register a SQL type with a Java class using a *type map* and read values via `ResultSet.getObject(...)`.
+- Use `PreparedStatement.setObject(...)` to write UDT values when the driver supports the corresponding mapping.
+- Deliberately handle `NULL`, attribute order, nested types, and schema changes.
+- Identify limitations regarding portability, performance, and JDBC driver support before using them in production.
 
-## 1. Bài toán: một giá trị SQL gồm nhiều thuộc tính
+## 1. The Problem: A Single SQL Value Containing Multiple Attributes
 
-Giả sử một hệ thống lưu địa chỉ giao hàng dưới dạng một kiểu cấu trúc gồm ba thuộc tính:
+Suppose a system stores a shipping address as a structured type with three attributes:
 
 ```text
 SQL UDT: ADDRESS_T
@@ -25,11 +25,11 @@ SQL UDT: ADDRESS_T
   city         VARCHAR(...)
   postal_code  VARCHAR(...)
 
-Một giá trị ADDRESS_T:
+An ADDRESS_T value:
   ("12 Nguyễn Huệ", "TP. Hồ Chí Minh", "700000")
 ```
 
-Một số hệ quản trị có khả năng khai báo kiểu đối tượng/cấu trúc và dùng nó làm kiểu cột. Ví dụ **cú pháp Oracle SQL** (chỉ minh họa cho một DB cụ thể):
+Some DBMSs can declare an object/structured type and use it as a column type. Example in **Oracle SQL syntax** (illustrative for a specific DB only):
 
 ```sql
 CREATE TYPE address_t AS OBJECT (
@@ -44,53 +44,53 @@ CREATE TABLE customer_delivery (
 );
 ```
 
-Nếu kiểu được tạo trong schema `APP_SCHEMA`, tên đủ điều kiện có thể là `APP_SCHEMA.ADDRESS_T`. **Tên schema và kiểu phải được thay bằng tên thực tế**, đồng thời tuân thủ quy tắc viết hoa/chữ thường của driver và DB. Nhiều cơ sở dữ liệu không dùng cú pháp `CREATE TYPE ... AS OBJECT` này; một số có kiểu composite nhưng cách JDBC ánh xạ lại khác. Đặc biệt, việc SQL hỗ trợ UDT **không đồng nghĩa** driver chắc chắn hỗ trợ `SQLData`.
+If the type is created in schema `APP_SCHEMA`, the qualified name may be `APP_SCHEMA.ADDRESS_T`. **Schema and type names must be replaced with the actual names** and follow the casing rules of the driver and DB. Many databases do not use this `CREATE TYPE ... AS OBJECT` syntax; some offer composite types with different JDBC mapping behavior. Specifically, SQL support for UDTs **does not mean** the driver necessarily supports `SQLData`.
 
-Với một cột `address_value`, ứng dụng có thể nhận về `java.sql.Struct`, một đối tượng do driver định nghĩa, hoặc một **lớp Java do lập trình viên viết**, nếu đã thiết lập ánh xạ phù hợp. `SQLData` là giao diện dùng cho lựa chọn thứ ba.
+For an `address_value` column, an application may receive `java.sql.Struct`, a driver-defined object, or a **developer-written Java class** if an appropriate mapping is configured. `SQLData` is the interface used for the third option.
 
-### Luồng ánh xạ khi đọc và ghi
+### Mapping Flow When Reading and Writing
 
 ```text
-                  ĐỌC: SQL -> Java
+                  READ: SQL -> Java
 
 SELECT address_value
         |
   ResultSet.getObject(...) + type map
         |
-   JDBC driver nhận diện UDT
+   JDBC driver identifies UDT
         |
-   Tạo lớp implements SQLData
+   Instantiates class implementing SQLData
         |
    readSQL(SQLInput, typeName)
         |
-   Đối tượng Java có các thuộc tính đã đọc
+   Java object populated with read attributes
 
-                  GHI: Java -> SQL
+                  WRITE: Java -> SQL
 
 new AddressSqlData(...)
         |
   PreparedStatement.setObject(...)
         |
-   Driver nhận diện SQLData / tên kiểu SQL
+   Driver identifies SQLData / SQL type name
         |
    writeSQL(SQLOutput)
         |
-   Giá trị UDT được bind vào câu SQL
+   UDT value bound to SQL statement
 ```
 
-Đây là **luồng trách nhiệm**, không phải cam kết về thuật toán nội bộ của mọi driver. Driver quyết định cách tạo stream, chuyển đổi từng thuộc tính, truyền dữ liệu và giao tiếp với DB.
+This is a **flow of responsibilities**, not a guarantee of every driver's internal algorithm. The driver decides how to create streams, convert each attribute, transmit data, and communicate with the DB.
 
-## 2. Vai trò riêng của ba giao diện
+## 2. Distinct Roles of the Three Interfaces
 
-| Giao diện JDBC | Ai thường cài đặt? | Được dùng khi nào? | Trách nhiệm |
+| JDBC Interface | Who Typically Implements It? | When Is It Used? | Responsibility |
 | --- | --- | --- | --- |
-| `java.sql.SQLData` | **Lập trình viên** cài đặt trong lớp ánh xạ | Khi driver đọc/ghi một SQL UDT được ánh xạ tùy biến | Khai báo tên kiểu SQL, đọc và ghi các thuộc tính của giá trị |
-| `java.sql.SQLInput` | **Driver** cung cấp đối tượng stream | Driver gọi `SQLData.readSQL(...)` | Đọc tuần tự từng thuộc tính UDT từ SQL sang kiểu Java |
-| `java.sql.SQLOutput` | **Driver** cung cấp đối tượng stream | Driver gọi `SQLData.writeSQL(...)` | Ghi tuần tự từng thuộc tính từ Java sang biểu diễn SQL |
+| `java.sql.SQLData` | **Developer** implements it in the mapping class | When the driver reads/writes a custom-mapped SQL UDT | Declares the SQL type name, reads and writes the value's attributes |
+| `java.sql.SQLInput` | **Driver** provides the stream object | Driver calls `SQLData.readSQL(...)` | Sequentially reads each UDT attribute from SQL into Java types |
+| `java.sql.SQLOutput` | **Driver** provides the stream object | Driver calls `SQLData.writeSQL(...)` | Sequentially writes each attribute from Java into SQL representation |
 
-`SQLInput` và `SQLOutput` không phải các stream để lập trình viên tự mở từ file hay socket. Trong cơ chế ánh xạ tùy biến, ứng dụng chủ yếu **cài đặt `SQLData`**; driver truyền đối tượng `SQLInput` hoặc `SQLOutput` vào callback thích hợp. Chúng cũng **không phải `ResultSet` hoặc `PreparedStatement`**: một lần gọi `readString()` trên `SQLInput` chuyển sang thuộc tính tiếp theo của **cùng một giá trị UDT**, chứ không phải hàng kế tiếp trong kết quả truy vấn.
+`SQLInput` and `SQLOutput` are not streams that developers manually open from files or sockets. In custom mapping, the application primarily **implements `SQLData`**; the driver passes `SQLInput` or `SQLOutput` into the appropriate callback. Nor are they **`ResultSet` or `PreparedStatement`**: calling `readString()` on `SQLInput` advances to the next attribute of **the same UDT value**, not the next row in a query result.
 
-### Hợp đồng ba phương thức của `SQLData`
+### Three-Method Contract of `SQLData`
 
 ```java
 public interface SQLData {
@@ -104,19 +104,19 @@ public interface SQLData {
 }
 ```
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `getSQLTypeName()` | Trả tên SQL UDT mà đối tượng Java biểu diễn; thường cần tên đầy đủ có schema |
-| `readSQL(stream, typeName)` | Nhận giá trị UDT do driver đọc từ DB; gọi các `stream.readXxx()` **theo đúng thứ tự thuộc tính của SQL UDT** |
-| `writeSQL(stream)` | Ghi các thuộc tính Java trở lại stream qua `stream.writeXxx()` **theo đúng thứ tự kiểu SQL** |
+| `getSQLTypeName()` | Returns the SQL UDT name represented by the Java object; often requires the schema-qualified name |
+| `readSQL(stream, typeName)` | Receives the UDT value read by the driver from the DB; calls `stream.readXxx()` **in the exact order of SQL UDT attributes** |
+| `writeSQL(stream)` | Writes Java attributes back to the stream via `stream.writeXxx()` **in the exact SQL type order** |
 
-Đối số `typeName` trong `readSQL` là tên kiểu SQL driver truyền vào. Lớp ánh xạ có thể giữ tên này để trả lại qua `getSQLTypeName`; khi tạo đối tượng mới để ghi, phải biết trước tên kiểu SQL tương ứng.
+The `typeName` argument in `readSQL` is the SQL type name passed by the driver. The mapping class can store this name to return from `getSQLTypeName`; when instantiating a new object for writing, the corresponding SQL type name must be known in advance.
 
-## 3. Cài đặt một lớp Java `SQLData`
+## 3. Implementing a `SQLData` Java Class
 
-Ví dụ sau ánh xạ ba thuộc tính của kiểu SQL `ADDRESS_T`. Lớp được giữ **public** và có **constructor public không đối số** để driver có thể tạo đối tượng khi đọc giá trị UDT. Đây là yêu cầu thực tế của cơ chế ánh xạ phản xạ của JDBC cho lớp `SQLData`.
+The following example maps the three attributes of SQL type `ADDRESS_T`. The class is kept **public** with a **public no-arg constructor** so the driver can instantiate it when reading a UDT value. This is a practical requirement of JDBC's reflective mapping mechanism for `SQLData` classes.
 
-Tệp minh họa `AddressSqlData.java`:
+Example file `AddressSqlData.java`:
 
 ```java
 import java.sql.SQLData;
@@ -125,7 +125,7 @@ import java.sql.SQLOutput;
 import java.sql.SQLException;
 
 public final class AddressSqlData implements SQLData {
-    // Thay APP_SCHEMA bằng schema thực tế của kiểu ADDRESS_T.
+    // Replace APP_SCHEMA with the actual schema of ADDRESS_T.
     public static final String SQL_TYPE_NAME = "APP_SCHEMA.ADDRESS_T";
 
     private String sqlTypeName = SQL_TYPE_NAME;
@@ -133,11 +133,11 @@ public final class AddressSqlData implements SQLData {
     private String city;
     private String postalCode;
 
-    // Driver cần constructor có thể truy cập khi ánh xạ SQL -> Java.
+    // Driver requires an accessible constructor when mapping SQL -> Java.
     public AddressSqlData() {
     }
 
-    // Constructor ứng dụng dùng khi chuẩn bị giá trị ghi xuống DB.
+    // Application constructor used when preparing a value to write to the DB.
     public AddressSqlData(String street, String city, String postalCode) {
         this.street = street;
         this.city = city;
@@ -154,7 +154,7 @@ public final class AddressSqlData implements SQLData {
             throws SQLException {
         this.sqlTypeName = typeName;
 
-        // THỨ TỰ đọc phải trùng khai báo ADDRESS_T.
+        // Read ORDER must match the ADDRESS_T declaration.
         this.street = input.readString();
         this.city = input.readString();
         this.postalCode = input.readString();
@@ -162,7 +162,7 @@ public final class AddressSqlData implements SQLData {
 
     @Override
     public void writeSQL(SQLOutput output) throws SQLException {
-        // THỨ TỰ ghi phải trùng khai báo ADDRESS_T.
+        // Write ORDER must match the ADDRESS_T declaration.
         output.writeString(street);
         output.writeString(city);
         output.writeString(postalCode);
@@ -172,26 +172,26 @@ public final class AddressSqlData implements SQLData {
         return new AddressSnapshot(street, city, postalCode);
     }
 
-    // Đối tượng bất biến phục vụ tầng nghiệp vụ / tầng API.
+    // Immutable object for business / API layers.
     public record AddressSnapshot(
             String street, String city, String postalCode) {
     }
 }
 ```
 
-Trong `readSQL`, ba lời gọi `readString()` không tìm thuộc tính theo tên; **mỗi lời gọi tiêu thụ thuộc tính kế tiếp** từ stream. Do kiểu SQL khai báo `street`, `city`, `postal_code`, thứ tự đúng là đọc `street` trước, `city` thứ hai và `postal_code` thứ ba. `writeSQL` phải phát chúng theo đúng thứ tự ấy.
+In `readSQL`, the three `readString()` calls do not look up attributes by name; **each call consumes the next attribute** from the stream. Since the SQL type declares `street`, `city`, `postal_code`, the right order is reading `street` first, `city` second, and `postal_code` third. `writeSQL` must emit them in that exact same order.
 
-Một lỗi rất nguy hiểm là vô tình đảo `city` với `postalCode` khi cả hai đều là `VARCHAR`: chương trình có thể **không ném lỗi chuyển kiểu** nhưng ghi sai dữ liệu. Vì vậy, khi kiểu SQL có nhiều thuộc tính cùng loại, kiểm thử đọc–ghi đối xứng đặc biệt quan trọng.
+A very dangerous bug is accidentally swapping `city` and `postalCode` when both are `VARCHAR`: the program may **throw no type-conversion error** yet persist corrupted data. Therefore, when a SQL type has multiple attributes of the same kind, round-trip read–write testing is especially important.
 
-### Tại sao `SQLData` không tự là đối tượng bất biến?
+### Why Is `SQLData` Not Immutable Itself?
 
-`readSQL` được driver gọi **sau khi tạo một đối tượng** và có trách nhiệm gán các thuộc tính đã đọc. Do đó, lớp `SQLData` thường có các trường có thể gán lại bên trong. Một Java `record` thông thường có thành phần `final`, không phù hợp để driver gọi constructor không đối số rồi ghi lần lượt các trường qua `readSQL` như mẫu này.
+`readSQL` is called by the driver **after instantiating the object** and is responsible for assigning the read attributes. Hence, a `SQLData` class typically has mutable fields internally. A standard Java `record` has `final` components, making it unsuitable for the driver to invoke a no-arg constructor and populate fields sequentially through `readSQL` as in this pattern.
 
-Có thể giữ `AddressSqlData` ở tầng JDBC, rồi chuyển sang `AddressSnapshot` bất biến trước khi trả dữ liệu cho tầng nghiệp vụ. Đây là cách phân tách **đối tượng chuyển đổi JDBC** với **mô hình dữ liệu chỉ đọc**; không nên tự coi bất kỳ lớp `SQLData` nào là bất biến chỉ vì nó ánh xạ một giá trị SQL.
+You can keep `AddressSqlData` in the JDBC layer and convert it to an immutable `AddressSnapshot` before returning data to the business layer. This separates **JDBC transfer objects** from **read-only data models**; never assume any `SQLData` class is immutable just because it maps a SQL value.
 
-## 4. Đăng ký ánh xạ tên kiểu SQL sang lớp Java
+## 4. Registering the Mapping from SQL Type Name to Java Class
 
-Driver cần biết tên SQL UDT nào sẽ được biểu diễn bằng lớp `AddressSqlData`. JDBC hỗ trợ **type map**: một `Map<String, Class<?>>` ánh xạ **tên kiểu SQL** tới **lớp Java** cài đặt `SQLData`.
+The driver needs to know which SQL UDT name maps to `AddressSqlData`. JDBC supports a **type map**: a `Map<String, Class<?>>` mapping **SQL type names** to **Java classes** implementing `SQLData`.
 
 ```java
 import java.sql.Connection;
@@ -208,30 +208,30 @@ typeMap.put(
 connection.setTypeMap(typeMap);
 ```
 
-Đoạn mã giả định `connection` là một `Connection` JDBC đã mở và driver hỗ trợ `getTypeMap`/`setTypeMap`. Việc tạo bản sao bằng `new HashMap<>(...)` giúp tránh sửa trực tiếp map do driver trả về. Không phải driver nào cũng chấp nhận thay đổi type map; một số có thể ném `SQLFeatureNotSupportedException` hoặc `SQLException`.
+This snippet assumes `connection` is an open JDBC `Connection` and the driver supports `getTypeMap`/`setTypeMap`. Copying with `new HashMap<>(...)` avoids mutating the map returned by the driver directly. Not every driver accepts modifying the type map; some may throw `SQLFeatureNotSupportedException` or `SQLException`.
 
-Để tránh đổi trạng thái của `Connection`, JDBC còn có các overload đọc object với **type map tường minh**:
+To avoid mutating `Connection` state, JDBC also offers overloads for reading objects with an **explicit type map**:
 
 ```java
 Object value = resultSet.getObject("address_value", typeMap);
-// Hoặc: resultSet.getObject(columnIndex, typeMap)
+// Or: resultSet.getObject(columnIndex, typeMap)
 ```
 
-Với SQL UDT và driver hỗ trợ custom mapping, một ánh xạ phù hợp cho phép `getObject` trả về `AddressSqlData` do driver dựng qua `readSQL`. Nếu không có map phù hợp, một driver có thể trả `Struct` hoặc một lớp riêng của vendor; **không ép kiểu trực tiếp thành `AddressSqlData` trước khi kiểm tra kiểu thật**.
+For a SQL UDT and a driver supporting custom mapping, an appropriate mapping allows `getObject` to return an `AddressSqlData` populated via `readSQL`. Without a matching mapping, a driver might return a `Struct` or vendor-specific class; **never cast directly to `AddressSqlData` before checking the actual runtime type**.
 
-Một số lưu ý khi đăng ký:
+A few registration notes:
 
-- **Khớp tên kiểu SQL chính xác** theo cách driver công bố: schema, tên kiểu, quy tắc chữ hoa/chữ thường và định danh có dấu nháy.
-- Type map có **phạm vi sử dụng theo kết nối**; một cấu hình trên kết nối A không mặc nhiên áp dụng cho kết nối B trong pool.
-- Với connection pool, thay đổi trạng thái type map của kết nối cần được quản lý như những trạng thái session khác; không giả định pool luôn tự reset mọi thuộc tính.
-- `getObject(column, map)` thường thích hợp khi chỉ một truy vấn cần mapping đặc biệt và driver hỗ trợ overload tương ứng.
-- Không cần tạo type map cho mọi kiểu SQL nguyên thủy như `INTEGER`, `VARCHAR` hoặc `DECIMAL`; chúng đã có getter/setter JDBC thông dụng.
+- **Match the exact SQL type name** as published by the driver: schema, type name, casing rules, and quoted identifiers.
+- A type map has **per-connection scope**; configuring connection A does not automatically apply to connection B in a pool.
+- With connection pools, changing a connection's type map state must be managed like other session state; do not assume the pool automatically resets all attributes.
+- `getObject(column, map)` is often preferable when only one query needs a special mapping and the driver supports that overload.
+- Do not create type maps for primitive SQL types like `INTEGER`, `VARCHAR`, or `DECIMAL`; they already have standard JDBC getters and setters.
 
-## 5. Ví dụ JDBC: đọc một giá trị UDT thành đối tượng Java
+## 5. JDBC Example: Reading a UDT Value into a Java Object
 
-Giả sử bảng `customer_delivery` có cột `address_value` kiểu `ADDRESS_T` và khóa chính `customer_id`. Repository sau lấy một khách hàng qua SQL tham số hóa, yêu cầu driver ánh xạ cột UDT và chuyển đối tượng JDBC sang snapshot bất biến.
+Suppose the `customer_delivery` table has column `address_value` of type `ADDRESS_T` and primary key `customer_id`. The following repository retrieves a customer using parameterized SQL, asks the driver to map the UDT column, and converts the JDBC object into an immutable snapshot.
 
-Tệp minh họa `DeliveryAddressRepository.java` (Java 17 trở lên):
+Example file `DeliveryAddressRepository.java` (Java 17 or later):
 
 ```java
 import java.sql.Connection;
@@ -275,13 +275,13 @@ public final class DeliveryAddressRepository {
 
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next()) {
-                    return Optional.empty(); // Không tồn tại hàng khách hàng.
+                    return Optional.empty(); // No customer row exists.
                 }
 
                 Object raw = result.getObject("address_value", typeMap);
 
                 if (raw == null) {
-                    // Hàng tồn tại, nhưng giá trị UDT trong cột là SQL NULL.
+                    // Row exists, but the UDT value in the column is SQL NULL.
                     return Optional.of(new CustomerAddress(customerId, null));
                 }
 
@@ -298,15 +298,15 @@ public final class DeliveryAddressRepository {
 }
 ```
 
-Ở đây, `Optional.empty()` nghĩa là **không có hàng khớp `customer_id`**. Ngược lại, `Optional.of(new CustomerAddress(id, null))` nghĩa là có hàng nhưng cột `address_value` là SQL `NULL`. Hai tình huống này khác nhau và nên được phản ánh trong API truy cập dữ liệu.
+Here, `Optional.empty()` means **no row matched `customer_id`**. In contrast, `Optional.of(new CustomerAddress(id, null))` means a row exists whose `address_value` column is SQL `NULL`. These two situations differ and should be reflected in the data-access API.
 
-Khi `ResultSet.getObject("address_value", typeMap)` được hỗ trợ, driver nhận ra tên UDT, tạo một `AddressSqlData` và gọi `readSQL(SQLInput, typeName)` để nạp ba thuộc tính. Sau khi `toSnapshot()` được gọi, mã nghiệp vụ dùng bản sao bất biến mà không giữ `ResultSet` hoặc `Connection` mở.
+When `ResultSet.getObject("address_value", typeMap)` is supported, the driver recognizes the UDT name, instantiates `AddressSqlData`, and calls `readSQL(SQLInput, typeName)` to populate the three attributes. After `toSnapshot()` is called, business code works with an immutable copy without holding `ResultSet` or `Connection` open.
 
-**Giới hạn của ví dụ:** Cú pháp tên kiểu Oracle và cách driver thực hiện mapping cần được xác minh bằng integration test trên DB đích. Nếu driver chỉ trả một `Struct`/giá trị vendor-specific hoặc không hỗ trợ overload `getObject(..., Map)`, ví dụ sẽ báo lỗi thay vì cố ép kiểu không an toàn. Trong một dự án thật, có thể bổ sung một nhánh ánh xạ `Struct` riêng sau khi xác nhận hợp đồng của driver.
+**Limitations of the example:** Oracle type-name syntax and driver mapping behavior must be verified via integration tests against the target DB. If the driver only returns a `Struct`/vendor-specific value or does not support `getObject(..., Map)`, the example throws an error rather than performing an unsafe cast. In a real project, a dedicated `Struct` mapping branch can be added once the driver's contract is confirmed.
 
-## 6. Ví dụ JDBC: ghi `SQLData` bằng `SQLOutput`
+## 6. JDBC Example: Writing `SQLData` with `SQLOutput`
 
-Khi một đối tượng cài đặt `SQLData` được gán cho tham số SQL UDT, driver **có hỗ trợ tính năng** có thể dùng `getSQLTypeName()` để xác định kiểu SQL và gọi `writeSQL(SQLOutput)` để lần lượt chuyển các thuộc tính Java thành giá trị SQL.
+When an object implementing `SQLData` is bound to a SQL UDT parameter, a driver **that supports this feature** can use `getSQLTypeName()` to determine the SQL type and call `writeSQL(SQLOutput)` to sequentially convert Java attributes into SQL values.
 
 ```java
 import java.sql.Connection;
@@ -340,11 +340,11 @@ public static int updateAddress(
 }
 ```
 
-Đoạn mã là **phương thức tĩnh minh họa**, có thể đặt vào một lớp utility hoặc repository và bổ sung import tương ứng. `setObject(1, address)` thể hiện đường ghi chuẩn khi driver hỗ trợ binding đối tượng `SQLData` tương ứng kiểu SQL. Một số driver yêu cầu cách binding riêng, dùng `Struct`, khai báo tên kiểu hoặc các API vendor-specific; nếu không hỗ trợ, `setObject` có thể phát sinh `SQLException`. Không coi khả năng đọc qua type map là bằng chứng chắc chắn rằng ghi qua `setObject` sẽ thành công.
+This snippet is an **illustrative static method** that can be placed in a utility or repository class with the corresponding imports. `setObject(1, address)` illustrates the standard write path when the driver supports binding `SQLData` objects for the SQL type. Some drivers require a different binding approach, `Struct`, an explicit type name, or vendor-specific APIs; if unsupported, `setObject` may throw `SQLException`. Do not treat reading via a type map as proof that writing via `setObject` will succeed.
 
-`SQLOutput` **không chèn hàng vào bảng**. Nó chỉ viết phần biểu diễn các thuộc tính UDT cho driver. Câu `UPDATE` thực sự vẫn do `PreparedStatement.executeUpdate()` thực thi; việc xác nhận hay hoàn tác thuộc transaction của `Connection`. Nếu thao tác ghi địa chỉ là một bước trong quy trình cập nhật nhiều bảng, cần dùng **cùng `Connection` với `autoCommit = false`** và đặt `commit()`/`rollback()` ở ranh giới nghiệp vụ.
+`SQLOutput` **does not update rows in a table**. It only writes the UDT attribute representation for the driver. The actual `UPDATE` is executed by `PreparedStatement.executeUpdate()`; committing or rolling back belongs to `Connection`'s transaction. If writing the address is part of a multi-table update workflow, share the **same `Connection` with `autoCommit = false`** and place `commit()`/`rollback()` at the business boundary.
 
-### Hình dung cách `writeSQL` được gọi
+### Visualizing How `writeSQL` Is Invoked
 
 ```text
 AddressSqlData("12 Nguyễn Huệ", "TP. Hồ Chí Minh", "700000")
@@ -361,84 +361,84 @@ AddressSqlData("12 Nguyễn Huệ", "TP. Hồ Chí Minh", "700000")
     writeString(city)
     writeString(postalCode)
              |
-  Bind một giá trị SQL ADDRESS_T
+  Bind a SQL ADDRESS_T value
              |
     executeUpdate() / transaction
 ```
 
-**Không gọi `new SQLOutput(...)` hoặc tự `close()` stream trong lớp `AddressSqlData`.** Driver sở hữu stream và điều phối quá trình chuyển đổi. Tầng ứng dụng chỉ gọi các phương thức `setXxx`/`getXxx` và quản lý `Connection`, statement, result set bằng `try-with-resources`.
+**Never call `new SQLOutput(...)` or manually `close()` streams inside `AddressSqlData`.** The driver owns the streams and orchestrates conversion. Application code only calls `setXxx`/`getXxx` methods and manages `Connection`, statements, and result sets via `try-with-resources`.
 
-## 7. Thứ tự thuộc tính là một phần của hợp đồng SQL–Java
+## 7. Attribute Order Is Part of the SQL–Java Contract
 
-So sánh ba lớp thông tin phải khớp nhau:
+Compare the three layers of information that must stay aligned:
 
-| Vị trí | Thuộc tính SQL trong `ADDRESS_T` | `readSQL` | `writeSQL` |
+| Position | SQL Attribute in `ADDRESS_T` | `readSQL` | `writeSQL` |
 | ---: | --- | --- | --- |
 | 1 | `street` | `input.readString()` → `street` | `output.writeString(street)` |
 | 2 | `city` | `input.readString()` → `city` | `output.writeString(city)` |
 | 3 | `postal_code` | `input.readString()` → `postalCode` | `output.writeString(postalCode)` |
 
-Giả sử migration đổi định nghĩa UDT thành `street`, `postal_code`, `city` nhưng Java vẫn dùng thứ tự cũ. Vì cả ba thuộc tính đều là chuỗi, mapping có thể không phát sinh ngoại lệ ngay; thay vào đó `city` và `postalCode` bị tráo giá trị. Điều này cho thấy **schema UDT và mã `SQLData` phải được version hóa, kiểm thử và cập nhật cùng nhau**.
+Suppose a migration alters the UDT definition to `street`, `postal_code`, `city`, while Java still uses the old order. Because all three attributes are strings, mapping might not throw an exception immediately; instead `city` and `postalCode` get swapped silently. This shows that **UDT schemas and `SQLData` code must be versioned, tested, and updated together**.
 
-Các quy tắc khi viết `readSQL`/`writeSQL`:
+Rules when writing `readSQL`/`writeSQL`:
 
-1. Đọc và ghi **đúng số lượng, kiểu và thứ tự** thuộc tính SQL thực tế.
-2. Không phụ thuộc thứ tự trường Java do reflection trả về; viết rõ từng lời gọi `readXxx`/`writeXxx`.
-3. Nếu SQL UDT đổi cấu trúc, cập nhật ánh xạ và kiểm thử hai chiều; đừng mong driver tự ghép tên thuộc tính Java.
-4. Đối với thuộc tính phức tạp hoặc lồng nhau, dùng phương thức đọc/ghi tương ứng và bảo đảm type map có thể ánh xạ các UDT con khi cần.
-5. Không âm thầm gán giá trị mặc định khi thiếu thuộc tính mà chưa có quy tắc nghiệp vụ.
+1. Read and write the **exact count, types, and order** of the actual SQL attributes.
+2. Do not rely on Java field order returned by reflection; explicitly write every `readXxx`/`writeXxx` call.
+3. If the SQL UDT changes structure, update the mapping and run two-way tests; never expect the driver to match Java attribute names automatically.
+4. For complex or nested attributes, use the corresponding read/write methods and ensure the type map can map child UDTs as needed.
+5. Never silently assign default values when attributes are missing without an explicit business rule.
 
-### `SQLInput` là stream tuần tự
+### `SQLInput` Is a Sequential Stream
 
-Một số phương thức tiêu biểu của `SQLInput`:
+Typical `SQLInput` methods:
 
-| Phương thức | Kiểu Java được đọc | Lưu ý |
+| Method | Java Type Read | Notes |
 | --- | --- | --- |
-| `readString()` | `String` | Phù hợp thuộc tính chuỗi, có thể trả `null` |
-| `readInt()`, `readLong()` | `int`, `long` | Nếu SQL `NULL`, cần kiểm tra `wasNull()` để phân biệt với `0` |
-| `readBigDecimal()` | `BigDecimal` | Phù hợp giá trị `DECIMAL`/`NUMERIC` chính xác |
-| `readDate()`, `readTimestamp()` | Kiểu ngày giờ JDBC | Chuyển sang `java.time` theo ngữ nghĩa dữ liệu và driver |
-| `readObject()` | `Object` | Dùng khi thuộc tính SQL là một giá trị ánh xạ phức tạp; cần kiểm tra kiểu thực tế |
-| `readArray()`, `readBlob()`, `readClob()` | Đối tượng SQL chuyên biệt | Có thể cần quản lý tài nguyên SQL riêng theo hợp đồng driver |
-| `wasNull()` | `boolean` | Cho biết **thuộc tính vừa đọc gần nhất** có là SQL `NULL` không |
+| `readString()` | `String` | Suits string attributes; may return `null` |
+| `readInt()`, `readLong()` | `int`, `long` | If SQL `NULL`, check `wasNull()` to distinguish from `0` |
+| `readBigDecimal()` | `BigDecimal` | Suits exact `DECIMAL`/`NUMERIC` values |
+| `readDate()`, `readTimestamp()` | JDBC date/time types | Convert to `java.time` per data semantics and driver behavior |
+| `readObject()` | `Object` | Used when a SQL attribute is a complex mapped value; verify actual runtime type |
+| `readArray()`, `readBlob()`, `readClob()` | Specialized SQL objects | May require separate SQL resource management per driver contract |
+| `wasNull()` | `boolean` | Reports whether the **most recently read attribute** was SQL `NULL` |
 
-Ví dụ thuộc tính số `apartment_no` trong một UDT khác cho phép `NULL`:
+Example of a nullable numeric attribute `apartment_no` in another UDT:
 
 ```java
 int rawApartmentNo = input.readInt();
 Integer apartmentNo = input.wasNull() ? null : rawApartmentNo;
 ```
 
-`input` ở đây là đối tượng `SQLInput` được truyền vào `readSQL`. Phải gọi `wasNull()` **ngay sau** `readInt()` tương ứng, trước khi đọc thuộc tính kế tiếp. Không tự dùng `0` để đại diện SQL `NULL`, vì số `0` có thể là dữ liệu hợp lệ. Với kiểu tham chiếu như `String` hoặc `BigDecimal`, các phương thức đọc thường có thể trả `null` trực tiếp.
+Here `input` is the `SQLInput` passed into `readSQL`. You must call `wasNull()` **immediately after** the corresponding `readInt()`, before reading the next attribute. Do not use `0` to represent SQL `NULL`, because `0` may be valid data. For reference types like `String` or `BigDecimal`, read methods typically return `null` directly.
 
-### `SQLOutput` ghi cùng trình tự
+### `SQLOutput` Writes in the Same Sequence
 
-Những phương thức tương ứng gồm `writeString`, `writeInt`, `writeLong`, `writeBigDecimal`, `writeDate`, `writeTimestamp`, `writeArray`, `writeBlob`, `writeClob` và `writeObject(SQLData)` cho giá trị UDT lồng nhau khi driver hỗ trợ. Việc chọn đúng `writeXxx` phụ thuộc kiểu SQL của **thuộc tính đang được ghi**, không phải tùy ý theo cách hiển thị của Java.
+Corresponding methods include `writeString`, `writeInt`, `writeLong`, `writeBigDecimal`, `writeDate`, `writeTimestamp`, `writeArray`, `writeBlob`, `writeClob`, and `writeObject(SQLData)` for nested UDT values when supported by the driver. Choosing the right `writeXxx` depends on the SQL type of the **attribute being written**, not arbitrarily on how Java displays it.
 
-Ví dụ một phần `writeSQL` cho UDT có hai thuộc tính lần lượt là số lượng nguyên và đơn giá thập phân:
+Partial `writeSQL` example for a UDT with two attributes—an integer quantity and a decimal unit price:
 
 ```java
-// Trong phương thức writeSQL, theo thứ tự định nghĩa UDT:
+// Inside writeSQL, matching the UDT definition order:
 output.writeInt(quantity);
 output.writeBigDecimal(unitPrice);
 ```
 
-Nếu cần ghi giá trị `NULL`, phải xác định phương thức thích hợp và khả năng hỗ trợ của driver cho kiểu thuộc tính. Đặc biệt, các phương thức ghi kiểu nguyên thủy như `writeInt(int)` không thể nhận `null`; đừng tự chuyển `null` thành `0` rồi xem như giữ nguyên ngữ nghĩa. Một mô hình có nhiều thuộc tính nullable đặc biệt có thể cần chiến lược chuyển đổi khác, `Struct` hoặc API vendor-specific được kiểm thử trên DB đích.
+When writing `NULL` values, verify the appropriate method and driver support for that attribute type. In particular, primitive writers like `writeInt(int)` cannot accept `null`; do not silently convert `null` to `0` and pretend semantics are preserved. A model with many nullable primitive attributes may need a different conversion strategy, `Struct`, or vendor-specific APIs tested against the target DB.
 
-## 8. `SQLData` khác gì `Struct` và getter JDBC thông thường?
+## 8. How Does `SQLData` Differ from `Struct` and Standard JDBC Getters?
 
-Trong JDBC có hai con đường chính để làm việc với một SQL structured value:
+JDBC offers two primary paths for working with a SQL structured value:
 
-| Tiêu chí | `java.sql.Struct` | Lớp implements `SQLData` |
+| Criterion | `java.sql.Struct` | Class Implementing `SQLData` |
 | --- | --- | --- |
-| Kiểu đối tượng Java | Giao diện JDBC tổng quát | Lớp do ứng dụng tự định nghĩa |
-| Truy cập thuộc tính | `getAttributes()` trả mảng `Object[]` | Lớp có trường/ phương thức Java cụ thể |
-| Cần type map | Không nhất thiết để lấy cấu trúc thô; thuộc tính lồng có thể cần map | Cần ánh xạ tên UDT → lớp Java hoặc overload đọc có map |
-| Đọc/ghi thứ tự | Ứng dụng tự giải nghĩa thứ tự `Object[]` | `readSQL`/`writeSQL` chứa logic tuần tự |
-| Điểm mạnh | Khám phá cấu trúc, xử lý dữ liệu động | Tạo kiểu ứng dụng rõ ràng, tái sử dụng logic ánh xạ |
-| Giới hạn | Ép kiểu từng thuộc tính và xử lý schema thủ công | Phụ thuộc hỗ trợ mapping UDT của driver/DB |
+| Java object type | Generic JDBC interface | Application-defined class |
+| Attribute access | `getAttributes()` returns `Object[]` | Class with concrete Java fields and methods |
+| Type map needed | Not necessarily for raw structure; nested attributes may need a map | Requires UDT name → Java class mapping or map-accepting read overload |
+| Read/write ordering | Application interprets `Object[]` indices manually | `readSQL`/`writeSQL` encapsulate sequential logic |
+| Strength | Structural inspection, dynamic data handling | Clear application types, reusable mapping logic |
+| Limitation | Manual casting per attribute and schema handling | Depends on driver/DB UDT mapping support |
 
-Ví dụ đọc `Struct` khi driver trả kiểu tổng quát:
+Example reading `Struct` when the driver returns the generic type:
 
 ```java
 Object raw = rs.getObject("address_value");
@@ -447,8 +447,8 @@ if (raw instanceof java.sql.Struct structure) {
     System.out.println("Type: " + structure.getSQLTypeName());
     Object[] attributes = structure.getAttributes();
 
-    // Chỉ số trong Object[] bắt đầu từ 0.
-    // Kiểm tra độ dài và kiểu trước khi dùng.
+    // Object[] indices are 0-based.
+    // Check length and types before using.
     if (attributes.length != 3) {
         throw new SQLException("Unexpected ADDRESS_T attribute count");
     }
@@ -458,43 +458,43 @@ if (raw instanceof java.sql.Struct structure) {
 }
 ```
 
-Ở đây, `rs` là `ResultSet` còn mở và đoạn mã giả định driver trả `Struct` cùng ba thuộc tính dạng `String`. `Struct.getAttributes()` không tự cho biết `attributes[1]` là `city` nếu ứng dụng không biết schema. Cũng không có gì bảo đảm mọi UDT đều được driver chuyển thành `java.sql.Struct`; đây là **một lựa chọn thay thế cần kiểm thử**, không phải fallback mặc định.
+Here, `rs` is an open `ResultSet` and the snippet assumes the driver returns a `Struct` with three `String` attributes. `Struct.getAttributes()` cannot tell you that `attributes[1]` is `city` unless the application knows the schema. Nor is there any guarantee every UDT is converted to `java.sql.Struct` by the driver; it is **an alternative to test**, not a universal fallback.
 
-Với kiểu SQL phổ biến, chẳng hạn `DECIMAL(12,2)` hoặc `VARCHAR`, tiếp tục dùng `rs.getBigDecimal(...)`, `rs.getString(...)`, `statement.setBigDecimal(...)` và `statement.setString(...)`. Dùng `SQLData` cho mọi cột có thể khiến mã phức tạp mà không đem lại lợi ích nào.
+For common SQL types like `DECIMAL(12,2)` or `VARCHAR`, continue using `rs.getBigDecimal(...)`, `rs.getString(...)`, `statement.setBigDecimal(...)`, and `statement.setString(...)`. Using `SQLData` for every column adds unnecessary complexity with no benefit.
 
-### Không nhầm UDT cấu trúc với JSON hay kiểu riêng của vendor
+### Do Not Confuse Structured UDTs with JSON or Vendor-Specific Types
 
-Nhiều DBMS có kiểu JSON, XML, UUID, array, geography hoặc enum. Một cột kiểu phức tạp **không tự động là SQL structured UDT được ánh xạ bằng `SQLData`**. Chẳng hạn JSON có thể được driver trả dạng chuỗi, `SQLXML` hoặc đối tượng vendor-specific tùy DB; UUID có thể dùng `getObject(..., UUID.class)` ở driver hỗ trợ. Chọn API theo kiểu SQL thực tế và tài liệu driver, đừng ép mọi kiểu nâng cao đi qua `SQLInput`/`SQLOutput`.
+Many DBMSs offer JSON, XML, UUID, array, geography, or enum types. A complex column **is not automatically a structured SQL UDT mapped via `SQLData`**. For instance, JSON may be returned as a string, `SQLXML`, or vendor-specific object depending on the DB; UUID might use `getObject(..., UUID.class)` on supporting drivers. Choose APIs based on the actual SQL type and driver docs rather than forcing every advanced type through `SQLInput`/`SQLOutput`.
 
-## 9. `NULL`, lỗi ánh xạ và transaction
+## 9. `NULL`, Mapping Errors, and Transactions
 
-### Phân biệt `NULL` của cả giá trị UDT với `NULL` trong thuộc tính
+### Distinguishing a `NULL` UDT Value from a `NULL` Internal Attribute
 
-Cột `address_value` có thể là SQL `NULL` — khi đó `ResultSet.getObject(...)` có thể trả `null`, và driver **không cần tạo đối tượng `SQLData`**. Ngược lại, cả giá trị `ADDRESS_T` có thể tồn tại nhưng một thuộc tính bên trong (ví dụ `postal_code`) là `NULL`; lúc đó `readSQL` vẫn đọc giá trị cấu trúc và `input.readString()` cho thuộc tính tương ứng có thể trả `null`.
+The `address_value` column itself can be SQL `NULL`—in which case `ResultSet.getObject(...)` may return `null`, and the driver **does not need to instantiate `SQLData`**. Conversely, the `ADDRESS_T` value may exist while an internal attribute (such as `postal_code`) is `NULL`; then `readSQL` still reads the structured value and `input.readString()` for that attribute may return `null`.
 
 ```text
-SQL NULL ở cột address_value
-    -> Không có giá trị ADDRESS_T
+SQL NULL in address_value column
+    -> No ADDRESS_T value
     -> ResultSet.getObject(...) == null
 
 ADDRESS_T("12 Nguyễn Huệ", "TP. Hồ Chí Minh", NULL)
-    -> Có giá trị cấu trúc
+    -> Structured value exists
     -> Java AddressSqlData, postalCode == null
 ```
 
-Lớp Java và business rule phải diễn giải hai trường hợp đúng theo nghiệp vụ. Không cố tạo đối tượng với chuỗi rỗng để thay SQL `NULL` nếu không có yêu cầu chuyển đổi rõ ràng.
+The Java class and business rules must interpret both cases accurately. Never fabricate empty strings to replace SQL `NULL` unless explicitly required by a conversion rule.
 
-### Lỗi thuộc tính sai thứ tự hoặc sai kiểu
+### Misordered or Mismatched Attribute Types
 
-`readSQL` và `writeSQL` được khai báo `throws SQLException`. Nếu driver không chuyển được dữ liệu hoặc số thuộc tính/kiểu không khớp, có thể nhận `SQLException`. Tuy vậy, với hai thuộc tính có kiểu tương thích (hai chuỗi, hai số), sai thứ tự có thể **không phát sinh lỗi kỹ thuật**, mà làm sai dữ liệu âm thầm. Vì vậy phải kiểm tra cả **giá trị đầu ra**, không chỉ kiểm tra có exception hay không.
+`readSQL` and `writeSQL` declare `throws SQLException`. If the driver cannot convert data or attribute counts/types mismatch, a `SQLException` may be thrown. However, with two attributes of compatible types (two strings, two numbers), wrong ordering might **raise no technical error** while silently corrupting data. Thus, verify **actual output values**, not merely the absence of exceptions.
 
-Khi ứng dụng dùng `PreparedStatement.setObject(...)` với `SQLData`, nếu một thao tác ghi SQL nằm trong quy trình nhiều bước thì các lỗi chuyển đổi phải được xử lý như lỗi giao dịch khác. Ví dụ:
+When using `PreparedStatement.setObject(...)` with `SQLData`, if a SQL write is part of a multi-step workflow, handle conversion errors just like other transaction errors. For example:
 
 ```java
 connection.setAutoCommit(false);
 try {
-    // PreparedStatement.setObject(..., SQLData), executeUpdate() và
-    // các câu lệnh khác trên CHÍNH connection này.
+    // PreparedStatement.setObject(..., SQLData), executeUpdate(), and
+    // other statements on THIS SAME connection.
     connection.commit();
 } catch (SQLException | RuntimeException failure) {
     try {
@@ -506,26 +506,26 @@ try {
 }
 ```
 
-Đoạn trên là khuôn transaction minh họa và giả định caller sở hữu kết nối. Với một `Connection` do transaction manager quản lý, tầng con không tự ý đổi `autoCommit`, commit hoặc rollback toàn phần. `SQLData` chỉ giải quyết việc chuyển **một giá trị**; nó không kiểm soát tính nguyên tử của các câu SQL.
+This snippet is an illustrative transaction pattern assuming the caller owns the connection. On a `Connection` managed by a transaction manager, lower layers must not unilaterally alter `autoCommit`, commit, or roll back the entire transaction. `SQLData` only handles converting **one value**; it does not control atomicity across SQL statements.
 
-## 10. Giới hạn hỗ trợ của JDBC driver
+## 10. JDBC Driver Support Limits
 
-Không phải cơ sở dữ liệu nào cũng hỗ trợ SQL UDT cấu trúc, và không phải driver hỗ trợ UDT nào cũng hỗ trợ trọn vẹn cơ chế ánh xạ `SQLData`/type map. Cần kiểm tra trên **đúng sản phẩm, phiên bản DB và phiên bản driver**.
+Not all databases support structured SQL UDTs, and not all drivers supporting UDTs fully support `SQLData`/type-map mapping. Verify against the **exact product, DB version, and driver version**.
 
-| Tình huống | Hướng xử lý |
+| Situation | How to Handle |
 | --- | --- |
-| DB không có kiểu cấu trúc tương thích | Dùng các cột SQL thông thường hoặc thiết kế bảng con phù hợp |
-| Driver không hỗ trợ `getTypeMap`/`setTypeMap` | Cân nhắc overload `getObject(column, map)` nếu được hỗ trợ; hoặc API vendor-specific |
-| `getObject` không trả lớp `SQLData` dù đã có map | Kiểm tra tên kiểu SQL, schema, case và hỗ trợ mapping thực tế |
-| Có thể đọc nhưng `setObject` không ghi được UDT | Kiểm tra API binding của driver, `Struct` hoặc API chuyên biệt thay vì ép kiểu |
-| `SQLFeatureNotSupportedException` | Chức năng JDBC đang dùng không được driver hỗ trợ; cần đường triển khai khác |
-| `SQLException` do tên kiểu/thuộc tính sai | Kiểm tra DDL, schema, type map, thứ tự/kiểu thuộc tính và thông báo lỗi SQL |
-| Driver trả kiểu vendor-specific | Chỉ chuyển đổi sau khi đã xác minh hợp đồng của kiểu đó; tránh ép kiểu mù |
-| DDL thay đổi thứ tự thuộc tính UDT | Cập nhật `readSQL`/`writeSQL` và kiểm thử hai chiều trước khi triển khai |
+| DB has no compatible structured type | Use plain SQL columns or an appropriate child-table design |
+| Driver does not support `getTypeMap`/`setTypeMap` | Consider `getObject(column, map)` if supported, or vendor-specific APIs |
+| `getObject` does not return the `SQLData` class despite a map | Check SQL type name, schema, casing, and actual mapping support |
+| Reading works, but `setObject` fails to write UDT | Check driver binding APIs, `Struct`, or specialized APIs instead of guessing casts |
+| `SQLFeatureNotSupportedException` | The JDBC feature used is unsupported by the driver; adopt another implementation path |
+| `SQLException` due to wrong type name or attributes | Verify DDL, schema, type map, attribute order/types, and SQL error details |
+| Driver returns a vendor-specific type | Convert only after verifying that type's contract; avoid blind casts |
+| DDL changes UDT attribute order | Update `readSQL`/`writeSQL` and run round-trip tests before deploying |
 
-Một số driver có thể cần cấu hình, cấp quyền truy cập kiểu SQL hoặc cơ chế tạo object riêng. Có thể dùng `Connection.getMetaData()` để khám phá thông tin hệ thống và phiên bản, hoặc `DatabaseMetaData.getUDTs(...)` để khảo sát những kiểu UDT được công bố. Tuy nhiên, **metadata cho thấy một UDT tồn tại không chứng minh driver hỗ trợ custom mapping hai chiều**; chỉ thử đọc/ghi thực tế mới xác nhận được.
+Some drivers may require configuration, privileges on the SQL type, or proprietary object factories. You can use `Connection.getMetaData()` to inspect product/version info, or `DatabaseMetaData.getUDTs(...)` to explore published UDTs. However, **metadata showing a UDT exists does not prove the driver supports two-way custom mapping**; only real read/write tests confirm that.
 
-Ví dụ dùng metadata (với catalog/schema/type pattern phải phù hợp DB):
+Example using metadata (with catalog/schema/type patterns tailored to the DB):
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -539,115 +539,115 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-`getUDTs(...)` trả `ResultSet` chứa metadata do driver báo. Nếu bảng kết quả rỗng, có thể là DB không công bố UDT ở schema/pattern đang hỏi hoặc driver không hỗ trợ đầy đủ metadata; không tự kết luận UDT chắc chắn không tồn tại. Kiểm tra quyền, case, schema/catalog và tài liệu driver.
+`getUDTs(...)` returns a `ResultSet` containing driver-reported metadata. An empty result may mean the DB does not expose the UDT under the queried schema/pattern or the driver lacks full metadata support; do not conclude the UDT definitely does not exist. Check privileges, casing, schema/catalog, and driver documentation.
 
-## 11. Hiệu năng, bảo trì và cách lựa chọn mô hình
+## 11. Performance, Maintainability, and Model Selection
 
-Custom mapping tạo thuận lợi khi một UDT cấu trúc là hợp đồng chung dùng ở nhiều bảng hoặc nhiều câu truy vấn. Tuy nhiên, giải pháp cũng đặt thêm trách nhiệm lên đội phát triển: type map, constructor, độ tương thích driver, phiên bản UDT và kiểm thử chuyển đổi.
+Custom mapping is convenient when a structured UDT serves as a shared contract across many tables or queries. However, it shifts extra responsibilities onto the development team: type maps, constructors, driver compatibility, UDT versioning, and conversion testing.
 
-Một vài nguyên tắc thực tế:
+Practical principles:
 
-1. **Chọn mô hình dữ liệu trước:** nếu ba thuộc tính thường được lọc, index hoặc cập nhật riêng, ba cột SQL hay bảng quan hệ chuẩn hóa có thể phù hợp hơn UDT cấu trúc.
-2. **Giữ lớp mapping nhỏ và rõ ràng:** `SQLData` chỉ chuyển đổi thuộc tính, không gọi HTTP, không truy vấn DB và không cài nghiệp vụ phức tạp trong `readSQL`/`writeSQL`.
-3. **Không tạo type map mới cho từng hàng:** đăng ký hoặc chuẩn bị map một lần cho truy vấn/kết nối phù hợp; tránh công việc thừa trong vòng lặp hàng nghìn bản ghi.
-4. **Phân tách đối tượng mapping và mô hình nghiệp vụ:** chuyển đối tượng JDBC có thể thay đổi sang snapshot bất biến hoặc DTO trước khi trả khỏi repository khi cần.
-5. **Giữ vòng đời tài nguyên ngắn:** dùng `try-with-resources` cho `ResultSet`, statement và `Connection`; driver chịu trách nhiệm với `SQLInput`/`SQLOutput`.
-6. **Đo trên DB đích:** việc ánh xạ hàng triệu object phức tạp có thể tốn CPU và bộ nhớ. Chỉ chọn UDT mapping nếu nó đơn giản hóa mô hình hoặc giảm lỗi một cách đáng kể.
+1. **Choose the data model first:** if three attributes are frequently filtered, indexed, or updated individually, three SQL columns or a normalized relational table may suit better than a structured UDT.
+2. **Keep mapping classes small and focused:** `SQLData` should only convert attributes—no HTTP calls, no DB queries, and no complex business logic inside `readSQL`/`writeSQL`.
+3. **Avoid creating a new type map per row:** register or prepare the map once per query/connection as appropriate; avoid redundant work inside loops over thousands of records.
+4. **Separate mapping objects from business models:** convert mutable JDBC objects into immutable snapshots or DTOs before returning from repositories when needed.
+5. **Keep resource lifecycles short:** use `try-with-resources` for `ResultSet`, statements, and `Connection`; the driver manages `SQLInput`/`SQLOutput`.
+6. **Measure on the target DB:** mapping millions of complex objects can consume CPU and memory. Choose UDT mapping only when it meaningfully simplifies the model or reduces errors.
 
-### Khi nào nên dùng `SQLData`?
+### When Should You Use `SQLData`?
 
-| Trường hợp | Gợi ý |
+| Scenario | Recommendation |
 | --- | --- |
-| DB có SQL structured UDT ổn định, nhiều câu SQL cùng dùng | Cân nhắc `SQLData` nếu driver hỗ trợ custom mapping tốt |
-| Ứng dụng cần đọc cấu trúc động, chưa biết trước lớp Java | `Struct` hoặc API vendor-specific có thể phù hợp hơn |
-| Cột là `VARCHAR`, `DECIMAL`, `DATE` đơn giản | Dùng các getter/setter JDBC chuẩn |
-| Cột là JSON/UUID/array không ánh xạ theo SQL structured UDT | Dùng API JDBC hoặc extension phù hợp kiểu cụ thể |
-| Ứng dụng cần chạy trên nhiều DB không cùng hỗ trợ UDT | Ưu tiên mô hình cột/bảng quan hệ thông dụng hoặc lớp chuyển đổi tách riêng cho từng DB |
-| Cấu trúc UDT thay đổi thường xuyên | Cần đánh giá chi phí thay đổi schema, lớp mapping và migration |
+| DB has stable SQL structured UDTs used across many queries | Consider `SQLData` if the driver has solid custom-mapping support |
+| App needs to inspect dynamic structures without known Java classes | `Struct` or vendor-specific APIs may fit better |
+| Columns are plain `VARCHAR`, `DECIMAL`, `DATE` | Use standard JDBC getters and setters |
+| Columns are JSON/UUID/array not mapped as structured SQL UDTs | Use the JDBC API or extension matching each specific type |
+| App must run across multiple DBs lacking shared UDT support | Prefer portable column/relational designs or DB-specific conversion layers |
+| UDT structure changes frequently | Weigh schema change, mapping class, and migration costs |
 
-## 12. Kiểm thử ánh xạ `SQLData` trên driver thật
+## 12. Testing `SQLData` Mapping on a Real Driver
 
-Một bài kiểm thử hợp lệ phải khẳng định **đúng dữ liệu**, **đúng SQL type**, **đúng thứ tự thuộc tính** và **đúng đường đọc/ghi**. Chỉ biên dịch được lớp `AddressSqlData` không đủ chứng minh driver sẽ dùng lớp này.
+A valid test must verify **correct data**, **correct SQL type**, **correct attribute order**, and **both read/write paths**. Merely compiling `AddressSqlData` does not prove the driver will use it.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Đăng ký `APP_SCHEMA.ADDRESS_T` → `AddressSqlData` | Driver sử dụng ánh xạ phù hợp hoặc báo rõ không hỗ trợ |
-| Đọc hàng có UDT ba thuộc tính | `street`, `city`, `postalCode` đúng giá trị và đúng vị trí |
-| Ghi UDT bằng `setObject` rồi đọc lại | Ba thuộc tính được bảo toàn qua round trip trên DB/driver đích |
-| Cột UDT là SQL `NULL` | Phương thức đọc phân biệt được hàng có cột `NULL` và không có hàng |
-| UDT tồn tại nhưng một thuộc tính chuỗi là `NULL` | Đối tượng SQLData vẫn tồn tại; thuộc tính tương ứng là `null` |
-| Hai thuộc tính chuỗi có giá trị dễ phân biệt | Phát hiện lỗi đảo thứ tự `city` và `postalCode` |
-| Không đăng ký type map | Quan sát kiểu Java mặc định do driver trả; không ép kiểu tùy tiện |
-| Dùng sai tên schema/type | Có lỗi ánh xạ hoặc kiểu trả về khác kỳ vọng; xử lý rõ ràng |
-| Driver không hỗ trợ `getObject(..., Map)` | Phát hiện đúng lỗi hỗ trợ và chuyển sang giải pháp đã kiểm chứng |
-| Đổi cấu trúc UDT ở môi trường thử nghiệm | Kiểm thử bắt được khác biệt số lượng/thứ tự/kiểu thuộc tính |
-| Ghi UDT trong transaction rồi phát sinh lỗi bước sau | Rollback của DB hoàn tác các thay đổi chưa commit theo hợp đồng transaction |
+| Register `APP_SCHEMA.ADDRESS_T` → `AddressSqlData` | Driver applies the mapping cleanly or clearly reports lack of support |
+| Read row with three-attribute UDT | `street`, `city`, and `postalCode` have exact values and positions |
+| Write UDT via `setObject` and read back | All three attributes are preserved across a round trip on the target DB/driver |
+| UDT column is SQL `NULL` | Reader distinguishes a row with `NULL` column from a missing row |
+| UDT exists with a `NULL` string attribute | `SQLData` object exists; the corresponding attribute is `null` |
+| Two string attributes have distinct values | Detects swapping `city` and `postalCode` |
+| Type map omitted | Observe default Java type returned by driver; avoid arbitrary casts |
+| Wrong schema/type name | Mapping fails or returns unexpected type; handled explicitly |
+| Driver lacks `getObject(..., Map)` support | Detects lack of support and switches to a verified solution |
+| UDT structure altered in test environment | Tests catch attribute count/order/type mismatches |
+| Write UDT in transaction followed by error | DB rollback reverts uncommitted changes per transaction contract |
 
-Ví dụ dữ liệu cho kiểm thử hai chiều:
+Sample data for round-trip testing:
 
 ```text
-Input Java:
+Java Input:
   street     = "12 Nguyễn Huệ"
   city       = "TP. Hồ Chí Minh"
   postalCode = "700000"
 
-Sau khi ghi vào SQL ADDRESS_T rồi đọc về Java:
-  street     phải bằng "12 Nguyễn Huệ"
-  city       phải bằng "TP. Hồ Chí Minh"
-  postalCode phải bằng "700000"
+After writing to SQL ADDRESS_T and reading back to Java:
+  street     must equal "12 Nguyễn Huệ"
+  city       must equal "TP. Hồ Chí Minh"
+  postalCode must equal "700000"
 ```
 
-Kiểm thử nên ghi nhận DBMS, phiên bản driver, tên kiểu SQL đầy đủ, cách đăng ký map và phương thức bind đã dùng. Nếu driver cần API vendor-specific, viết một adapter riêng và bảo đảm tầng nghiệp vụ vẫn nhận một mô hình ổn định.
+Tests should record the DBMS, driver version, full SQL type name, map registration style, and binding method used. If a driver requires vendor-specific APIs, isolate them in a dedicated adapter while ensuring the business layer still receives a stable model.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng sửa |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| `getObject(...)` trả `Struct`, không phải lớp `SQLData` | Chưa có type map, tên kiểu không khớp hoặc driver không hỗ trợ | Kiểm tra mapping và cơ chế hỗ trợ của driver |
-| Driver không tạo được lớp mapping | Thiếu constructor public không đối số hoặc class không truy cập được | Cung cấp constructor và khả năng truy cập phù hợp |
-| Thuộc tính Java bị tráo nội dung nhưng không ném lỗi | `readSQL`/`writeSQL` sai thứ tự so với SQL UDT | So lại DDL và kiểm thử round trip với giá trị phân biệt |
-| Giá trị `NULL` trở thành `0` | Dùng `readInt()` nhưng quên `wasNull()` | Gọi `wasNull()` ngay sau getter nguyên thủy |
-| `setObject` với `SQLData` bị từ chối | Driver không hỗ trợ binding hoặc cần API riêng | Kiểm tra khả năng ghi UDT, cân nhắc `Struct`/API vendor-specific |
-| Có kiểu SQL nhưng `getUDTs` không thấy | Sai schema/case/permission hoặc metadata không đầy đủ | Kiểm tra metadata và tên kiểu thực tế |
-| `getSQLTypeName()` trả tên không phù hợp | Hardcode nhầm schema hoặc DB báo tên khác | Đặt tên đầy đủ đúng với ánh xạ và xác minh bằng integration test |
-| Đọc một UDT mà trả `ResultSet`/`Connection` ra ngoài | Tài nguyên JDBC có vòng đời riêng, dễ bị đóng trước khi dùng | Đọc và chuyển sang DTO/record trước khi thoát repository |
-| Coi release/close stream là trách nhiệm của `SQLData` | `SQLInput`/`SQLOutput` do driver quản lý | Để driver quản lý stream, chỉ đóng tài nguyên JDBC của ứng dụng |
-| Tự `commit()` trong `writeSQL` | Trộn chuyển đổi một giá trị với điều khiển giao dịch | Quản lý transaction bên ngoài lớp SQLData |
+| `getObject(...)` returns `Struct` instead of `SQLData` class | Missing type map, mismatched type name, or unsupported driver feature | Verify mapping and driver support |
+| Driver fails to instantiate mapping class | Missing public no-arg constructor or inaccessible class | Provide the required constructor and visibility |
+| Java fields swapped without throwing an error | `readSQL`/`writeSQL` order differs from SQL UDT | Compare against DDL and run round-trip tests with distinct values |
+| `NULL` becomes `0` | Called `readInt()` without `wasNull()` | Call `wasNull()` immediately after primitive getters |
+| `setObject` with `SQLData` rejected | Driver does not support binding or requires a proprietary API | Verify UDT write support; consider `Struct` or vendor APIs |
+| SQL type exists, yet `getUDTs` finds nothing | Wrong schema/casing/privileges or incomplete metadata | Check metadata and actual type name |
+| `getSQLTypeName()` returns wrong name | Hardcoded wrong schema or DB reports a different name | Set the full name matching the mapping and verify via integration tests |
+| Returning `ResultSet`/`Connection` while reading a UDT | JDBC resources have bounded lifecycles and may close before use | Read and convert to DTO/record before leaving the repository |
+| Treating stream release/close as `SQLData`'s job | `SQLInput`/`SQLOutput` are managed by the driver | Let the driver manage streams; close only application JDBC resources |
+| Calling `commit()` inside `writeSQL` | Mixes single-value conversion with transaction control | Manage transactions outside the `SQLData` class |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1 — Phân biệt vai trò.** Khi driver đọc cột `ADDRESS_T` thành một đối tượng Java, ai tạo stream chứa các thuộc tính? Lập trình viên cài đặt phương thức nào để đọc chúng?
+**Exercise 1 — Distinguishing roles.** When the driver reads an `ADDRESS_T` column into a Java object, who creates the stream holding the attributes? Which method does the developer implement to read them?
 
-**Đáp án:** Driver cung cấp `SQLInput` và gọi `SQLData.readSQL(SQLInput, typeName)`; lập trình viên cài đặt `readSQL` để đọc tuần tự các thuộc tính.
+**Answer:** The driver provides `SQLInput` and invokes `SQLData.readSQL(SQLInput, typeName)`; the developer implements `readSQL` to sequentially read the attributes.
 
-**Bài 2 — Thứ tự bị sai.** SQL UDT khai báo `(street, city, postal_code)`, nhưng `writeSQL` lần lượt ghi `(street, postalCode, city)`. Vì sao chương trình có thể vẫn chạy mà dữ liệu sai?
+**Exercise 2 — Wrong order.** The SQL UDT declares `(street, city, postal_code)`, yet `writeSQL` writes `(street, postalCode, city)`. Why might the program run without error while corrupting data?
 
-**Đáp án:** `city` và `postal_code` đều là chuỗi nên driver có thể chấp nhận cả hai vị trí. Sau khi ghi, hai thuộc tính bị tráo ngữ nghĩa; cần sửa thứ tự và kiểm thử đọc–ghi hai chiều.
+**Answer:** Both `city` and `postal_code` are strings, so the driver accepts either position. Once written, the two attributes swap meaning; fix the ordering and verify with round-trip read–write tests.
 
-**Bài 3 — Constructor không đối số.** Vì sao một lớp `SQLData` chỉ có constructor nhận ba chuỗi có thể không được driver tự tạo khi đọc từ UDT?
+**Exercise 3 — No-arg constructor.** Why might a `SQLData` class that only defines a three-string constructor fail to be instantiated by the driver when reading a UDT?
 
-**Đáp án:** Cơ chế custom mapping cần khởi tạo lớp Java rồi gọi `readSQL` để nạp thuộc tính; driver thường yêu cầu constructor public không đối số để tạo instance.
+**Answer:** Custom mapping needs to instantiate the Java class and then call `readSQL` to populate attributes; drivers typically require a public no-arg constructor to create the instance.
 
-**Bài 4 — Phân biệt `NULL`.** Với `customer_delivery`, hãy giải thích sự khác nhau giữa `getObject("address_value", map) == null` và `AddressSqlData.toSnapshot().postalCode() == null`.
+**Exercise 4 — Distinguishing `NULL`.** For `customer_delivery`, explain the difference between `getObject("address_value", map) == null` and `AddressSqlData.toSnapshot().postalCode() == null`.
 
-**Đáp án:** Trường hợp đầu không có giá trị UDT trong cột; trường hợp sau có UDT nhưng thuộc tính `postal_code` bên trong là SQL `NULL`.
+**Answer:** The first case means there is no UDT value in the column; the second means a UDT exists, but its inner `postal_code` attribute is SQL `NULL`.
 
-**Bài 5 — Kiểu nguyên thủy nullable.** Một UDT chứa `floor_no INTEGER NULL`. Trong `readSQL`, vì sao chỉ gọi `int floor = input.readInt()` là chưa đủ?
+**Exercise 5 — Nullable primitive types.** A UDT contains `floor_no INTEGER NULL`. In `readSQL`, why is calling only `int floor = input.readInt()` insufficient?
 
-**Đáp án:** `readInt()` không phân biệt `0` thực với SQL `NULL`; phải gọi ngay `input.wasNull()` rồi lưu vào kiểu tham chiếu như `Integer` nếu muốn giữ đúng ngữ nghĩa.
+**Answer:** `readInt()` cannot distinguish an actual `0` from SQL `NULL`; you must immediately call `input.wasNull()` and store into a reference type such as `Integer` to preserve semantics.
 
-**Bài 6 — Hỗ trợ driver.** Cơ sở dữ liệu cho phép `CREATE TYPE`, nhưng `ResultSet.getObject(column, map)` ném `SQLFeatureNotSupportedException`. Có nên bắt lỗi rồi ép `ResultSet.getObject(column)` thành `AddressSqlData` không?
+**Exercise 6 — Driver support.** The database supports `CREATE TYPE`, yet `ResultSet.getObject(column, map)` throws `SQLFeatureNotSupportedException`. Should you catch the error and cast `ResultSet.getObject(column)` to `AddressSqlData`?
 
-**Đáp án:** Không. Cần kiểm tra kiểu thực tế (`Struct` hoặc loại do vendor trả), đánh giá API hỗ trợ rồi cài đặt adapter phù hợp; ép kiểu khi chưa xác minh có thể tạo `ClassCastException`.
+**Answer:** No. Inspect the actual returned type (`Struct` or a vendor-specific type), evaluate supported APIs, and implement a suitable adapter; casting without verification can trigger `ClassCastException`.
 
-**Bài 7 — SQLData và transaction.** Trong một giao dịch cập nhật hai bảng, `statement.setObject(1, addressSqlData)` thành công nhưng câu `UPDATE` thứ hai lỗi. `SQLOutput.writeSQL` có tự rollback hay commit phần địa chỉ không?
+**Exercise 7 — SQLData and transactions.** In a transaction updating two tables, `statement.setObject(1, addressSqlData)` succeeds, but the second `UPDATE` fails. Does `SQLOutput.writeSQL` automatically roll back or commit the address part?
 
-**Đáp án:** Không. `SQLOutput` chỉ ghi biểu diễn thuộc tính. Transaction thuộc `Connection`; tầng gọi phải `rollback()` toàn bộ các thao tác chưa commit của cùng giao dịch.
+**Answer:** No. `SQLOutput` only writes attribute representations. Transactions belong to `Connection`; the caller must `rollback()` all uncommitted operations in that transaction.
 
-**Bài 8 — Chọn mô hình.** Một ứng dụng cần chạy trên ba DBMS khác nhau, trong đó một DB không hỗ trợ structured UDT. Bạn có nên buộc toàn bộ mã nghiệp vụ sử dụng `SQLData` như kiểu dữ liệu trung tâm?
+**Exercise 8 — Choosing a model.** An application must run on three different DBMSs, one of which does not support structured UDTs. Should you force all business code to use `SQLData` as the central data type?
 
-**Gợi ý:** Cân nhắc lưu địa chỉ thành các cột SQL thông dụng hoặc trừu tượng hóa adapter riêng từng DB; trả về DTO/record độc lập cho tầng nghiệp vụ để giảm phụ thuộc cơ chế UDT của vendor.
+**Suggestion:** Consider storing address fields as ordinary SQL columns or abstracting per-DB adapters; return an independent DTO/record to the business layer to minimize coupling to vendor UDT mechanisms.
 
-## Tổng kết
+## Summary
 
-`SQLData`, `SQLInput` và `SQLOutput` phối hợp để ánh xạ **kiểu cấu trúc do người dùng định nghĩa** giữa SQL và Java trong JDBC. Lập trình viên cài đặt `SQLData`; driver cung cấp `SQLInput` khi đọc và `SQLOutput` khi ghi. `readSQL`/`writeSQL` phải theo **đúng thứ tự thuộc tính UDT**, còn type map giúp driver nhận ra lớp Java tương ứng với tên kiểu SQL. Việc tạo truy vấn, gán tham số, đọc hàng và quản lý transaction vẫn thuộc `PreparedStatement`, `ResultSet` và `Connection`. Vì hỗ trợ structured UDT rất khác nhau giữa DBMS/driver, hãy xác minh cả hai chiều đọc–ghi bằng integration test, xử lý `NULL` rõ ràng và giữ mô hình nghiệp vụ tách biệt khi cần tính di động.
+`SQLData`, `SQLInput`, and `SQLOutput` collaborate to map **user-defined structured types** between SQL and Java in JDBC. The developer implements `SQLData`; the driver supplies `SQLInput` when reading and `SQLOutput` when writing. `readSQL`/`writeSQL` must follow the **exact UDT attribute order**, while type maps help the driver match SQL type names to Java classes. Building queries, binding parameters, reading rows, and managing transactions still belong to `PreparedStatement`, `ResultSet`, and `Connection`. Since structured UDT support varies widely across DBMSs and drivers, verify both read and write paths via integration tests, handle `NULL` explicitly, and keep domain models decoupled when portability is needed.

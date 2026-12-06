@@ -1,78 +1,78 @@
-# Thiết kế cảnh báo cho mất kết nối, quá tải và rò rỉ tài nguyên
+# Designing Alerts for Connection Loss, Overload, and Resource Leaks
 
-RSocket giữ kết nối lâu dài và multiplex nhiều tương tác trên cùng một phiên. Vì vậy, sự cố không chỉ xuất hiện dưới dạng HTTP request lỗi: kết nối có thể liên tục rớt rồi kết nối lại, stream có thể bị treo, requester có thể tiêu thụ chậm, event loop có thể bận, hoặc bộ nhớ direct buffer tăng dần dù heap vẫn ổn định.
+RSocket maintains long-lived connections and multiplexes multiple interactions over a single session. Consequently, failures do not appear solely as failing HTTP requests: connections may repeatedly drop and reconnect, streams may stall, requesters may consume slowly, event loops may become busy, or direct-buffer memory may climb steadily even while heap stays flat.
 
-Một hệ thống cảnh báo tốt cần phát hiện ba nhóm vấn đề trước khi người dùng chịu ảnh hưởng lớn:
+A well-designed alerting setup should detect three classes of issues before users suffer major impact:
 
-- **Mất kết nối**: kết nối hoặc SETUP thất bại, disconnect bất thường tăng, reconnect không thành công hoặc stream realtime bị gián đoạn.
-- **Quá tải**: độ trễ tăng, request bị từ chối, số tác vụ đang chạy và queue tăng, dịch vụ phụ thuộc cạn connection pool.
-- **Rò rỉ tài nguyên**: kết nối, stream, buffer, thread hoặc file descriptor không được giải phóng và tăng liên tục theo thời gian.
+- **Connection loss**: connection or SETUP failures, surges in abnormal disconnects, failing reconnects, or interrupted realtime streams.
+- **Overload**: rising latency, rejected requests, growing in-flight tasks and queues, or downstream services exhausting connection pools.
+- **Resource leaks**: connections, streams, buffers, threads, or file descriptors failing to be released and climbing continuously over time.
 
-Không nên gửi cảnh báo cho mọi lần client disconnect. Mạng di động, trình duyệt đóng tab và deploy có thể tạo disconnect bình thường. Cảnh báo nên dựa trên tỷ lệ lỗi, mức ảnh hưởng, thời gian kéo dài và xu hướng tài nguyên; mỗi cảnh báo cần có ngưỡng, mức độ nghiêm trọng và bước điều tra cụ thể.
+Do not alert on every single client disconnect. Mobile networks, closed browser tabs, and deployments cause normal disconnects. Alerts should be grounded in error rates, impact severity, sustained duration, and resource trends; every alert needs clear thresholds, severity levels, and concrete investigation steps.
 
-## 1. Bắt đầu từ SLI và ảnh hưởng người dùng
+## 1. Starting from SLIs and User Impact
 
-Trước khi chọn metric, hãy xác định điều gì người dùng cần và cách đo nó. Một số SLI phù hợp với dịch vụ RSocket:
+Before picking metrics, define what users rely on and how to measure it. SLIs suited for an RSocket service:
 
-| SLI | Cách đo | Ý nghĩa |
+| SLI | Measurement | Meaning |
 |---|---|---|
-| Connection success ratio | Kết nối/SETUP thành công chia tổng lần thử | Client có mở được phiên để sử dụng dịch vụ không? |
-| Request success ratio | Request hoàn tất thành công chia tổng request | Các thao tác nghiệp vụ có được phục vụ không? |
-| Request latency | p50, p95, p99 theo route và interaction | Người dùng phải chờ bao lâu? |
-| Stream continuity | Số lần stream kết thúc bất thường hoặc bị gián đoạn | Dữ liệu realtime có được duy trì không? |
-| Rejection ratio | Request bị từ chối chia tổng request | Dịch vụ có đang thiếu năng lực hoặc chặn lưu lượng hợp lệ không? |
-| Resource headroom | Mức sử dụng heap, direct memory, thread, file descriptor so với giới hạn | Dịch vụ còn bao nhiêu dư địa trước khi cạn tài nguyên? |
+| Connection success ratio | Successful connections/SETUP divided by total attempts | Can clients open sessions to use the service? |
+| Request success ratio | Requests completed successfully divided by total requests | Are business operations being served? |
+| Request latency | p50, p95, p99 by route and interaction | How long must users wait? |
+| Stream continuity | Number of abnormally terminated or interrupted streams | Is realtime data delivery sustained? |
+| Rejection ratio | Rejected requests divided by total requests | Is the service under-provisioned or blocking valid traffic? |
+| Resource headroom | Usage of heap, direct memory, threads, and file descriptors relative to limits | How much capacity remains before resource exhaustion? |
 
-Đặt SLO theo nhu cầu thực tế, ví dụ 99,9% lần mở kết nối thành công trong 30 ngày hoặc 99% request đọc hoàn tất dưới 300 ms. Không dùng một con số mặc định cho mọi route: route tra cứu nhanh và route tạo báo cáo có thể có SLA khác nhau.
+Set SLOs around real requirements, such as 99.9% connection establishment success over 30 days or 99% of read requests finishing under 300 ms. Do not apply one blanket number to every route: fast lookup routes and report-generation routes have different SLAs.
 
-Với SLO, cảnh báo theo tốc độ tiêu thụ error budget (burn rate) thường hữu ích hơn một ngưỡng lỗi đơn lẻ. Một đợt lỗi lớn trong 5 phút cần phản ứng nhanh; tỷ lệ lỗi nhỏ nhưng kéo dài hàng giờ cũng cần được phát hiện. Có thể kết hợp cửa sổ ngắn và dài để giảm false positive.
+For SLOs, alerting on error-budget burn rate is often more effective than a single static error threshold. A severe spike over 5 minutes demands rapid response; a smaller error rate persisting for hours must also be caught. Combining short and long windows reduces false positives.
 
-## 2. Các metric nên thu thập
+## 2. Metrics to Collect
 
-Hãy thu thập metric ở cả transport, RSocket interaction, ứng dụng và JVM/OS. Tên dưới đây là quy ước minh họa cho metric tùy chỉnh; Spring Boot/Micrometer không tự động cung cấp tất cả metric RSocket với đúng các tên này. JVM metrics có thể được lấy từ Micrometer binder, còn connection/stream/request cần instrument tại server, client, gateway hoặc interceptor phù hợp.
+Collect metrics across transport, RSocket interactions, the application, and the JVM/OS. The names below are illustrative conventions for custom metrics; Spring Boot/Micrometer does not automatically provide all RSocket metrics under these exact names. JVM metrics come from Micrometer binders, while connection/stream/request metrics require instrumentation at servers, clients, gateways, or appropriate interceptors.
 
-| Nhóm | Metric gợi ý | Loại | Nhãn nên dùng |
+| Group | Suggested Metric | Type | Recommended Labels |
 |---|---|---|---|
-| Kết nối | `rsocket_connection_attempts_total` | Counter | `result`, `transport`, `endpoint` |
-| Kết nối | `rsocket_connections_active` | Gauge | `instance`, `transport` |
-| Kết nối | `rsocket_connections_closed_total` | Counter | `reason`, `transport` |
-| Kết nối | `rsocket_setup_duration_seconds` | Histogram | `result`, `transport` |
+| Connection | `rsocket_connection_attempts_total` | Counter | `result`, `transport`, `endpoint` |
+| Connection | `rsocket_connections_active` | Gauge | `instance`, `transport` |
+| Connection | `rsocket_connections_closed_total` | Counter | `reason`, `transport` |
+| Connection | `rsocket_setup_duration_seconds` | Histogram | `result`, `transport` |
 | Request | `rsocket_server_requests_total` | Counter | `route`, `interaction`, `outcome` |
 | Request | `rsocket_server_request_duration_seconds` | Histogram | `route`, `interaction`, `outcome` |
-| Tải | `rsocket_server_inflight_requests` | Gauge | `instance` |
-| Tải | `rsocket_server_rejected_requests_total` | Counter | `reason`, `route` |
+| Load | `rsocket_server_inflight_requests` | Gauge | `instance` |
+| Load | `rsocket_server_rejected_requests_total` | Counter | `reason`, `route` |
 | Stream | `rsocket_server_streams_active` | Gauge | `instance`, `interaction` |
 | Stream | `rsocket_server_streams_orphaned` | Gauge | `instance` |
 | Buffer | `rsocket_server_buffered_bytes` | Gauge | `instance`, `buffer_type` |
 | JVM | `jvm_memory_used_bytes` | Gauge | `area`, `id` |
-| JVM | `jvm_buffer_memory_used_bytes` | Gauge | `id` (ví dụ `direct`) |
+| JVM | `jvm_buffer_memory_used_bytes` | Gauge | `id` (e.g., `direct`) |
 | JVM | `jvm_threads_live_threads` | Gauge | — |
 | Process | `process_files_open_files`, `process_files_max_files` | Gauge | — |
 
-Với counter, ghi nhận outcome có tập giá trị nhỏ như `success`, `error`, `rejected`, `cancelled`. Với disconnect, dùng reason chuẩn hóa như `normal`, `client_close`, `transport_error`, `protocol_error`, `server_shutdown`. Không dùng exception message làm label.
+For counters, record outcomes from a small value set such as `success`, `error`, `rejected`, `cancelled`. For disconnects, use normalized reasons like `normal`, `client_close`, `transport_error`, `protocol_error`, `server_shutdown`. Never use exception messages as labels.
 
-### Tránh cardinality cao
+### Avoiding High Cardinality
 
-Không gắn các giá trị sau vào label metric:
+Do not attach the following values as metric labels:
 
 - `connectionId`, `streamId`, `sessionId`.
-- `userId`, email, token hoặc IP đầy đủ.
-- `orderId`, `deviceId`, correlation ID hoặc event ID.
-- Route động chứa ID như `orders.ORD-1001.watch`.
+- `userId`, email, tokens, or full IP addresses.
+- `orderId`, `deviceId`, correlation IDs, or event IDs.
+- Dynamic routes containing IDs like `orders.ORD-1001.watch`.
 
-Thay vào đó, chuẩn hóa route thành tên template như `orders.find` hoặc `orders.watch`, và chỉ dùng `tenant_tier`, `region`, `transport`, `interaction` hoặc outcome có số lượng giới hạn. ID cụ thể thuộc log/tracing có kiểm soát, không phải nhãn metric.
+Instead, normalize routes to template names such as `orders.find` or `orders.watch`, and use only bounded dimensions like `tenant_tier`, `region`, `transport`, `interaction`, or outcome. Specific IDs belong in controlled logs/traces, not metric labels.
 
-## 3. Instrument RSocket bằng Micrometer
+## 3. Instrumenting RSocket with Micrometer
 
-Spring Boot Actuator và Micrometer giúp xuất metric JVM, process và metric do ứng dụng đăng ký. Để quan sát RSocket, instrument tại ranh giới kết nối, handler hoặc interceptor:
+Spring Boot Actuator and Micrometer export JVM, process, and application-registered metrics. To observe RSocket, instrument connection boundaries, handlers, or interceptors:
 
-- Khi bắt đầu/kết thúc kết nối, cập nhật gauge active connections và counter theo close reason.
-- Khi SETUP thành công/thất bại, ghi counter và thời gian setup.
-- Khi handler bắt đầu/kết thúc, ghi in-flight request, duration và outcome.
-- Khi stream được subscribe/cancel/complete/error, cập nhật active stream và lifetime.
-- Khi từ chối request do quota, ghi counter riêng với reason chuẩn hóa.
+- When connections open/close, update the active connections gauge and increment counters by close reason.
+- When SETUP succeeds/fails, record counters and setup duration.
+- When handlers start/finish, record in-flight requests, duration, and outcome.
+- When streams subscribe/cancel/complete/error, update active stream counts and lifetimes.
+- When rejecting requests due to quotas, record a dedicated counter with a normalized reason.
 
-Ví dụ instrument một handler reactive bằng Micrometer:
+Example instrumenting a reactive handler with Micrometer:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -120,34 +120,34 @@ class OrderController {
 }
 ```
 
-Đây là ví dụ tại handler, chưa phải bộ instrument đầy đủ cho connection lifecycle. Trong production nên dùng helper/interceptor dùng chung để tránh lặp code và bảo đảm outcome `cancelled`/`rejected` được ghi riêng. Timer trong ví dụ đo thời gian từ lúc handler được subscribe tới khi kết thúc; nó không bao gồm thời gian kết nối hoặc chờ SETUP.
+This is a handler-level example, not complete connection-lifecycle instrumentation. In production, use a shared helper/interceptor to avoid code duplication and ensure `cancelled`/`rejected` outcomes are recorded separately. The Timer here measures from handler subscription until completion; it excludes connection establishment or SETUP wait time.
 
-Với Timer, bật histogram/percentile phù hợp nếu cần Prometheus tính p95/p99. Chỉ bật bucket cần thiết vì histogram tạo thêm series. Không đăng ký gauge từ object request/connection ngắn hạn rồi giữ tham chiếu vô tình; quản lý vòng đời gauge để tránh chính instrumentation gây leak.
+For Timers, enable histograms/percentiles appropriately if Prometheus needs to calculate p95/p99. Enable only necessary buckets because histograms generate additional series. Do not register gauges backed by short-lived request/connection objects that accidentally retain references; manage gauge lifecycles so instrumentation itself does not leak memory.
 
-## 4. Quan sát kết nối và SETUP
+## 4. Observing Connections and SETUP
 
-Một lần disconnect không đồng nghĩa sự cố. Hãy phân biệt:
+A single disconnect does not equal an outage. Distinguish among:
 
-- Đóng bình thường do client đóng tab hoặc ứng dụng chuyển nền.
-- Disconnect do deploy hoặc server shutdown có kế hoạch.
-- Lỗi transport, reset TCP, WebSocket close bất thường.
-- SETUP thất bại do xác thực, MIME type, protocol version hoặc cấu hình không tương thích.
-- Reconnect liên tục (connection flapping) khiến người dùng không giữ được phiên ổn định.
+- Normal closes when a client closes a tab or backgrounds an app.
+- Planned disconnects during deployments or server shutdowns.
+- Transport errors, TCP resets, and abnormal WebSocket closes.
+- SETUP failures caused by authentication, MIME types, protocol versions, or incompatible configurations.
+- Repeated reconnects (connection flapping) preventing users from maintaining stable sessions.
 
-Metric quan trọng gồm connection attempts theo kết quả, setup duration, active connections và close reason. Nếu có client-side telemetry, đo thêm tỷ lệ reconnect thành công và thời gian từ lúc mất kết nối tới lúc khôi phục.
+Key metrics include connection attempts by outcome, setup duration, active connections, and close reason. With client-side telemetry, also track reconnect success rates and time from disconnect to recovery.
 
-Không cảnh báo chỉ vì `active_connections` giảm trong deploy hoặc ban đêm. Hãy kết hợp với synthetic probe, request success ratio hoặc số kết nối lỗi bất thường. Với dịch vụ có lưu lượng thấp, một vài lỗi có thể tạo tỷ lệ cao; cần có điều kiện số mẫu tối thiểu hoặc kiểm tra probe độc lập.
+Do not alert merely because `active_connections` drops during deploys or overnight hours. Combine with synthetic probes, request success ratios, or abnormal connection error counts. In low-traffic services, a few errors can produce a high ratio; enforce minimum sample counts or rely on independent probes.
 
-## 5. Cảnh báo mất kết nối
+## 5. Alerting on Connection Loss
 
-Một cảnh báo kết nối nên tập trung vào lỗi có ảnh hưởng:
+Connection alerts should focus on impactful failures:
 
-1. Tỷ lệ mở kết nối/SETUP thất bại vượt ngưỡng trong một khoảng thời gian.
-2. Số disconnect bất thường tăng đột biến.
-3. Synthetic client không thể mở phiên hoặc thực hiện một request kiểm tra.
-4. Reconnect không phục hồi được trong thời gian SLO cho phép.
+1. Connection/SETUP failure ratio exceeding a threshold over a time window.
+2. Sharp surge in abnormal disconnects.
+3. Synthetic clients unable to open a session or run a health-check request.
+4. Reconnects failing to recover within the allowed SLO window.
 
-Ví dụ PromQL giả định counter `rsocket_connection_attempts_total` có label `result="failed"` hoặc `result="success"`:
+Example PromQL assuming counter `rsocket_connection_attempts_total` has `result="failed"` or `result="success"`:
 
 ```promql
 sum(rate(rsocket_connection_attempts_total{result="failed"}[5m]))
@@ -156,9 +156,9 @@ clamp_min(sum(rate(rsocket_connection_attempts_total[5m])), 0.001)
 > 0.05
 ```
 
-Biểu thức này cảnh báo khi hơn 5% lần thử kết nối thất bại trong cửa sổ 5 phút. Chọn ngưỡng theo SLO và chỉ kích hoạt khi có đủ traffic; với dịch vụ ít traffic, kết hợp synthetic probe thay vì chỉ dựa trên tỷ lệ.
+This expression alerts when more than 5% of connection attempts fail over a 5-minute window. Set thresholds per SLO and trigger only with sufficient traffic; for low-traffic services, pair with synthetic probes rather than relying solely on ratios.
 
-Phát hiện disconnect bất thường:
+Detecting abnormal disconnects:
 
 ```promql
 sum(increase(rsocket_connections_closed_total{
@@ -166,27 +166,27 @@ sum(increase(rsocket_connections_closed_total{
 }[5m])) > 30
 ```
 
-Ngưỡng `30` chỉ là ví dụ. Hãy điều chỉnh theo quy mô, số kết nối bình thường và lịch deploy. Nếu cần phân biệt deploy, thêm annotation hoặc silence có thời hạn từ pipeline triển khai; không loại bỏ mọi lỗi trong một khoảng dài.
+The threshold `30` is illustrative. Adjust for scale, normal connection counts, and deployment schedules. To account for deploys, add annotations or time-bounded silences from the deployment pipeline; never suppress all errors over extended windows.
 
-### Phân biệt sự cố server và mạng client
+### Separating Server Outages from Client Network Issues
 
-Nếu nhiều client ở nhiều vùng cùng thất bại, nghi ngờ server, load balancer, DNS hoặc chứng chỉ. Nếu chỉ một mạng di động hoặc một phiên bản client bị ảnh hưởng, điều tra mạng và client trước. Thu thập transport, region, client version ở log/tracing hoặc label có cardinality thấp để phân vùng lỗi.
+If clients across many regions fail simultaneously, suspect the server, load balancer, DNS, or certificates. If only one mobile carrier or client version is affected, investigate client networks and versions first. Capture transport, region, and client version in logs/traces or low-cardinality labels to isolate failure domains.
 
-## 6. Cảnh báo quá tải
+## 6. Alerting on Overload
 
-Quá tải thường biểu hiện đồng thời qua độ trễ, tỷ lệ từ chối, số request đang chạy và queue. Không nên chỉ cảnh báo CPU cao: CPU có thể cao trong một batch hợp lệ mà latency vẫn nằm trong SLO; ngược lại, dịch vụ có thể quá tải vì chờ database hoặc connection pool dù CPU thấp.
+Overload typically shows up simultaneously across latency, rejection rate, in-flight requests, and queues. Do not alert solely on high CPU: CPU can be high during a valid batch job while latency stays within SLO; conversely, a service can be overloaded waiting on databases or connection pools even with low CPU.
 
-Theo dõi tối thiểu:
+Track at minimum:
 
-- p95/p99 request duration theo route/interaction.
-- Tỷ lệ `REJECTED` hoặc lỗi do quota/concurrency.
-- In-flight requests so với capacity.
-- Queue depth và tuổi của phần tử chờ lâu nhất.
-- Event-loop lag, thread pool saturation và GC pause.
-- Connection pool của database/HTTP client.
-- CPU, heap, direct memory và network throughput.
+- p95/p99 request duration by route/interaction.
+- Ratio of `REJECTED` or quota/concurrency errors.
+- In-flight requests relative to capacity.
+- Queue depth and age of the oldest waiting item.
+- Event-loop lag, thread pool saturation, and GC pauses.
+- Database/HTTP client connection pools.
+- CPU, heap, direct memory, and network throughput.
 
-Ví dụ p99 vượt 1 giây trong 10 phút:
+Example p99 exceeding 1 second over 10 minutes:
 
 ```promql
 histogram_quantile(
@@ -195,9 +195,9 @@ histogram_quantile(
 ) > 1
 ```
 
-Biểu thức yêu cầu Timer được xuất thành histogram bucket. Có thể lọc theo route hoặc interaction khi cần xác định nhóm request bị ảnh hưởng; không tạo một alert riêng cho từng ID động.
+This expression requires the Timer to export histogram buckets. Filter by route or interaction when isolating affected request groups; never create separate alerts per dynamic ID.
 
-Cảnh báo tỷ lệ request bị từ chối:
+Alerting on rejected request ratio:
 
 ```promql
 sum(rate(rsocket_server_requests_total{outcome="rejected"}[5m]))
@@ -206,11 +206,11 @@ clamp_min(sum(rate(rsocket_server_requests_total[5m])), 0.001)
 > 0.02
 ```
 
-Ví dụ cảnh báo khi tỷ lệ từ chối vượt 2%. Nếu `rejected` là counter riêng thay vì outcome của counter tổng, hãy điều chỉnh mẫu số cho đúng; mẫu số phải đại diện tổng request được quan sát.
+Example alerting when rejections exceed 2%. If `rejected` is a separate counter rather than an outcome label on the total counter, adjust the denominator accordingly; the denominator must represent total observed requests.
 
-### Theo dõi năng lực đang sử dụng
+### Monitoring Capacity Utilization
 
-Nếu ứng dụng có gauge capacity:
+If the application exposes a capacity gauge:
 
 ```promql
 rsocket_server_inflight_requests
@@ -219,40 +219,40 @@ clamp_min(rsocket_server_inflight_capacity, 1)
 > 0.90
 ```
 
-Tỷ lệ trên 90% trong thời gian kéo dài có thể báo trước khi request bị từ chối. Đừng đặt capacity thành một hằng số sai với cấu hình runtime; cập nhật gauge khi số slot thay đổi.
+Sustained utilization above 90% provides early warning before requests start getting rejected. Never hardcode capacity as a constant that drifts from runtime config; update the gauge whenever slot limits change.
 
-## 7. Cảnh báo rò rỉ tài nguyên
+## 7. Alerting on Resource Leaks
 
-Rò rỉ thường không xuất hiện như một đỉnh ngắn. Dấu hiệu đáng chú ý là tài nguyên không quay về mức nền sau khi tải giảm, hoặc tăng đều qua nhiều chu kỳ tải dù traffic và số kết nối ổn định.
+Leaks rarely appear as short spikes. The telltale sign is resources failing to return to baseline after load subsides, or climbing steadily across load cycles even when traffic and connection counts remain flat.
 
-### Heap và garbage collection
+### Heap and Garbage Collection
 
-Theo dõi heap used sau GC, old generation, allocation rate và GC pause. Một đợt tăng heap trong lúc tải cao là bình thường; cảnh báo leak cần thấy xu hướng sau nhiều chu kỳ GC hoặc khi lưu lượng đã giảm.
+Monitor heap used after GC, old generation, allocation rate, and GC pauses. A heap spike during heavy load is normal; leak alerts should look for rising baselines across multiple GC cycles or after traffic drops.
 
-### Direct memory và Netty buffers
+### Direct Memory and Netty Buffers
 
-RSocket trên Netty có thể sử dụng direct buffer ngoài heap. Heap thấp không có nghĩa direct memory còn an toàn. Theo dõi `jvm_buffer_memory_used_bytes{id="direct"}` và giới hạn direct memory mà JVM/container được cấp. Micrometer gắn tên buffer pool bằng tag `id`; khi exporter hoặc naming convention khác, hãy kiểm tra nhãn thực tế. Nếu có Netty allocator metrics, theo dõi số buffer đang active, số allocation/deallocation và arena usage theo phiên bản runtime.
+RSocket on Netty can allocate off-heap direct buffers. Low heap does not guarantee direct memory is safe. Monitor `jvm_buffer_memory_used_bytes{id="direct"}` alongside the direct-memory limit assigned to the JVM/container. Micrometer tags buffer pool names using `id`; if your exporter or naming convention differs, verify the actual label. Where Netty allocator metrics are available, watch active buffers, allocation/deallocation counts, and arena usage for your runtime version.
 
-### Kết nối và stream bị giữ lại
+### Retained Connections and Streams
 
-Theo dõi active connections, active streams, tuổi stream lâu nhất và số stream idle/orphaned. Nếu client đã disconnect nhưng stream/listener vẫn tồn tại, kiểm tra cancellation propagation và cleanup trong `doFinally`, `usingWhen` hoặc lifecycle hook tương ứng.
+Track active connections, active streams, oldest stream age, and idle/orphaned streams. If clients have disconnected while streams/listeners persist, inspect cancellation propagation and cleanup inside `doFinally`, `usingWhen`, or corresponding lifecycle hooks.
 
-### Thread và file descriptor
+### Threads and File Descriptors
 
-Thread count tăng dần có thể cho thấy thread leak hoặc tạo scheduler/executor không được shutdown. File descriptor gần giới hạn có thể khiến không mở được socket mới, kể cả khi CPU và heap còn thấp.
+Gradually rising thread counts can point to thread leaks or unshut-down schedulers/executors. File descriptors nearing limits can prevent new sockets from opening even while CPU and heap remain low.
 
-## 8. Ví dụ cảnh báo rò rỉ bằng PromQL
+## 8. PromQL Examples for Leak Alerts
 
-Direct memory tăng theo xu hướng và dự báo vượt 90% giới hạn trong một giờ:
+Direct memory trending upward and projected to exceed 90% of its limit within one hour:
 
 ```promql
 predict_linear(jvm_buffer_memory_used_bytes{id="direct"}[30m], 3600)
 > on(instance) (0.90 * rsocket_direct_memory_limit_bytes)
 ```
 
-Metric `rsocket_direct_memory_limit_bytes` là gauge ứng dụng cần xuất theo giới hạn thực tế của JVM/container và phải có label `instance` khớp với metric direct buffer để phép so sánh `on(instance)` hoạt động. `predict_linear` chỉ dự báo tuyến tính từ dữ liệu gần đây, không chứng minh có leak; dùng `for` và đối chiếu với traffic, GC, buffer pool cùng deploy.
+`rsocket_direct_memory_limit_bytes` is an application gauge exported from the actual JVM/container limit and must share the `instance` label with the direct-buffer metric so `on(instance)` matches. `predict_linear` only performs linear extrapolation over recent data and does not prove a leak; use `for` and cross-check against traffic, GC, buffer pools, and deployments.
 
-File descriptor gần giới hạn:
+File descriptors nearing limit:
 
 ```promql
 process_files_open_files
@@ -261,9 +261,9 @@ clamp_min(process_files_max_files, 1)
 > 0.85
 ```
 
-Metric process file descriptor phụ thuộc OS binder/runtime; nếu môi trường không xuất metric này, dùng exporter của node hoặc metric hệ điều hành tương ứng.
+Process file-descriptor metrics depend on the OS binder/runtime; if the environment does not export them, use a node exporter or equivalent OS metrics.
 
-Stream đang hoạt động tăng liên tục:
+Continuously rising active streams:
 
 ```promql
 rsocket_server_streams_active > 500
@@ -271,11 +271,11 @@ and
 deriv(rsocket_server_streams_active[30m]) > 0.2
 ```
 
-Đây là tín hiệu nghi ngờ, không phải kết luận leak: traffic tăng cũng làm active stream tăng. Hãy đối chiếu với active connections, số request mới, stream lifetime và số stream idle/orphaned. Ngưỡng `500` và slope `0.2` phải được hiệu chỉnh theo tải bình thường của dịch vụ.
+This is a suspect indicator rather than proof of a leak: rising traffic also raises active streams. Cross-check against active connections, new request rates, stream lifetimes, and idle/orphaned streams. Threshold `500` and slope `0.2` must be calibrated to normal service load.
 
-## 9. Mẫu Prometheus alert rules
+## 9. Sample Prometheus Alert Rules
 
-Ví dụ sau minh họa cách khai báo thời gian duy trì (`for`), severity và runbook. Các metric tên `rsocket_*` là metric tùy chỉnh cần được instrument như phần trên; hãy thay ngưỡng theo SLO và năng lực thực tế.
+The example below demonstrates `for` duration, severity, and runbooks. The `rsocket_*` metrics are custom metrics instrumented as described above; replace thresholds to match your real SLOs and capacity.
 
 ```yaml
 groups:
@@ -331,159 +331,159 @@ groups:
           description: "Recent direct-memory growth projects usage above 90% of its limit."
 ```
 
-Không sao chép nguyên xi `runbook_url` giả định vào production. Thay bằng URL runbook thật của tổ chức. Với cảnh báo critical, nên bổ sung notification routing, owner và escalation policy trong Alertmanager hoặc hệ thống quản lý sự cố.
+Do not copy the placeholder `runbook_url` verbatim into production. Replace it with your organization's real runbook URL. For critical alerts, add notification routing, owners, and escalation policies in Alertmanager or your incident management system.
 
-## 10. Chọn severity và thời gian duy trì
+## 10. Choosing Severity and `for` Duration
 
-Severity nên phản ánh mức ảnh hưởng và thời gian cần phản ứng:
+Severity should reflect user impact and required response time:
 
-| Mức | Khi nào dùng | Ví dụ |
+| Level | When to Use | Examples |
 |---|---|---|
-| Critical / page | Người dùng diện rộng bị ảnh hưởng hoặc nguy cơ mất dịch vụ trong vài phút | Connection success gần 0%, direct memory sắp chạm giới hạn, request rejection nghiêm trọng |
-| Warning / ticket | SLI suy giảm nhưng còn khả năng phục vụ hoặc có headroom | p99 tăng, reconnect tăng nhẹ, in-flight gần capacity |
-| Info / dashboard | Xu hướng cần theo dõi, chưa cần hành động ngay | Số stream, traffic hoặc buffer tăng theo giờ cao điểm |
+| Critical / page | Broad user impact or risk of outage within minutes | Connection success near 0%, direct memory nearing limit, severe request rejections |
+| Warning / ticket | SLI degraded while capacity/headroom still remains | Rising p99, slight uptick in reconnects, in-flight nearing capacity |
+| Info / dashboard | Trends to watch without immediate action | Streams, traffic, or buffers growing during peak hours |
 
-Dùng `for` để loại bỏ dao động ngắn. Cảnh báo mất kết nối có thể cần 3–5 phút duy trì; cảnh báo dự báo direct memory nên cần xu hướng 10–15 phút. Không đặt `for` quá dài với sự cố có thể làm dịch vụ ngừng trong vài phút.
+Use `for` to filter out brief oscillations. Connection-loss alerts may require 3–5 minutes; projected direct-memory alerts typically need a 10–15 minute trend. Avoid setting `for` too long on failures that can take down the service in minutes.
 
-Đặt ngưỡng theo baseline và SLO. Cảnh báo nên có cả điều kiện số mẫu tối thiểu hoặc synthetic probe cho hệ thống traffic thấp. Nếu một alert phụ thuộc vào hai metric, bảo đảm cả hai cùng có dữ liệu và cùng phạm vi label để phép toán PromQL không tạo kết quả rỗng.
+Set thresholds from baselines and SLOs. Alerts should also include minimum sample conditions or synthetic probes for low-traffic systems. If an alert joins two metrics, verify both carry data and matching label sets so PromQL operations do not produce empty results.
 
-## 11. Multi-window và burn-rate alerting
+## 11. Multi-Window and Burn-Rate Alerting
 
-Với SLO availability hoặc request success, có thể dùng nhiều cửa sổ để phát hiện cả sự cố nhanh lẫn suy giảm kéo dài:
+For availability or request-success SLOs, multiple windows detect both sudden outages and slow degradation:
 
-- Cửa sổ ngắn, ví dụ 5 phút: phát hiện đợt lỗi lớn cần phản ứng ngay.
-- Cửa sổ trung bình, ví dụ 1 giờ: phát hiện lỗi kéo dài ở mức vừa.
-- Cửa sổ dài, ví dụ 6 hoặc 24 giờ: theo dõi việc tiêu thụ error budget.
+- Short window, e.g., 5 minutes: catches large bursts of errors needing immediate response.
+- Medium window, e.g., 1 hour: catches sustained moderate error rates.
+- Long window, e.g., 6 or 24 hours: tracks error-budget consumption.
 
-Burn rate được tính từ tỷ lệ lỗi thực tế chia tỷ lệ lỗi cho phép theo SLO. Nếu SLO cho phép 0,1% lỗi, tỷ lệ lỗi 1% tương ứng burn rate 10. Một alert multi-window có thể yêu cầu burn rate cao ở cả cửa sổ ngắn và dài để tránh page do một spike rất ngắn.
+Burn rate is calculated as the actual error rate divided by the error rate allowed by the SLO. If an SLO allows 0.1% errors, a 1% error rate corresponds to a burn rate of 10. A multi-window alert can require high burn rates in both short and long windows to avoid paging on a very brief spike.
 
-Không dùng một công thức burn rate chung cho mọi dịch vụ. Chọn cửa sổ, ngưỡng và mức tiêu thụ budget theo thời gian phản ứng mong muốn, độ dài SLO window và mức độ quan trọng của dịch vụ.
+Do not apply one identical burn-rate formula to every service. Select windows, thresholds, and budget consumption rules based on desired response time, SLO window length, and service criticality.
 
-## 12. Phân biệt mất kết nối bình thường và sự cố
+## 12. Distinguishing Normal Disconnects from Incidents
 
-Các nguyên nhân disconnect khác nhau cần cách xử lý khác nhau:
+Different disconnect causes require different alert handling:
 
-| Nguyên nhân | Dấu hiệu | Cách xử lý cảnh báo |
+| Cause | Signals | Alert Handling |
 |---|---|---|
-| Client đóng tab/app | Close reason bình thường, phân bố rải rác | Ghi metric, không page từng lần |
-| Mobile chuyển mạng | Reconnect thành công sau một khoảng ngắn | Theo dõi reconnect success và thời gian phục hồi |
-| Deploy có kế hoạch | Disconnect tập trung theo thời điểm rollout | Silence có thời hạn, vẫn giữ cảnh báo nếu lỗi vượt ngưỡng sau deploy |
-| Load balancer timeout | Nhiều kết nối bị đóng theo tuổi gần giống nhau | Kiểm tra idle timeout, ping/keepalive và cấu hình proxy |
-| Server quá tải | Disconnect đi kèm latency/rejection/CPU hoặc pool saturation | Cảnh báo overload và connection failure theo cùng incident |
-| DNS/TLS/certificate | SETUP/connect fail ở nhiều client | Kiểm tra DNS, certificate chain, expiry và endpoint |
+| Client closes tab/app | Normal close reasons, evenly scattered | Record metrics, do not page per event |
+| Mobile network handoff | Successful reconnect after a brief interval | Monitor reconnect success and recovery time |
+| Planned deployment | Disconnects clustered at rollout time | Time-bounded silence; keep alerting if errors persist post-deploy |
+| Load balancer timeout | Multiple connections closed at similar ages | Check idle timeouts, pings/keepalive, and proxy config |
+| Server overload | Disconnects paired with latency/rejections/CPU or pool saturation | Group overload and connection failures under one incident |
+| DNS/TLS/certificate | SETUP/connect failures across many clients | Check DNS, certificate chain, expiry, and endpoints |
 
-Nếu client có keepalive hoặc heartbeat, theo dõi timeout và missed heartbeat theo phiên bản giao thức/client. Không tạo metric label từ connection ID; hãy log/tracing có sampling để điều tra một phiên cụ thể.
+If clients use keepalive or heartbeats, track timeouts and missed heartbeats by protocol/client version. Never build metric labels from connection IDs; use sampled logs/traces to investigate individual sessions.
 
-## 13. Runbook cho cảnh báo mất kết nối
+## 13. Runbook for Connection-Loss Alerts
 
-Khi `RSocketConnectionFailureRatioHigh` hoặc disconnect surge kích hoạt:
+When `RSocketConnectionFailureRatioHigh` or a disconnect surge fires:
 
-1. Xác định phạm vi: một instance, một region, một transport hay toàn hệ thống.
-2. Kiểm tra thời điểm bắt đầu so với deploy, scale event, thay đổi DNS, certificate hoặc load balancer.
-3. So sánh connection attempts, setup failures, close reason, synthetic probe và request success ratio.
-4. Kiểm tra server có lắng nghe đúng port/path, gateway có health và upstream còn reachable.
-5. Kiểm tra TLS, WebSocket upgrade, protocol version, MIME type và authentication nếu SETUP thất bại.
-6. Nếu chỉ một instance lỗi, drain traffic và restart có kiểm soát theo quy trình vận hành.
-7. Sau khắc phục, xác nhận connection success và request success trở lại baseline; kiểm tra reconnect storm không còn.
+1. Determine scope: one instance, one region, one transport, or system-wide.
+2. Check start time against deployments, scaling events, DNS changes, certificates, or load balancers.
+3. Compare connection attempts, setup failures, close reasons, synthetic probes, and request success ratios.
+4. Verify the server listens on the expected port/path, gateways are healthy, and upstreams remain reachable.
+5. Inspect TLS, WebSocket upgrades, protocol versions, MIME types, and authentication if SETUP is failing.
+6. If only a single instance is failing, drain traffic and perform a controlled restart per operational procedures.
+7. After remediation, confirm connection success and request success return to baseline and no reconnect storm remains.
 
-Không restart hàng loạt instance ngay khi thấy disconnect spike. Nếu nguyên nhân là client reconnect đồng loạt, restart có thể làm tải kết nối tăng thêm.
+Do not mass-restart instances immediately on seeing a disconnect spike. If the root cause is clients reconnecting simultaneously, restarts can worsen connection load.
 
-## 14. Runbook cho cảnh báo quá tải
+## 14. Runbook for Overload Alerts
 
-Khi latency, rejection hoặc in-flight utilization vượt ngưỡng:
+When latency, rejections, or in-flight utilization exceed thresholds:
 
-1. Xác định route/interaction nào có p95/p99 cao và tỷ lệ lỗi tăng.
-2. Kiểm tra in-flight requests, active streams, queue depth, event-loop lag và CPU.
-3. Kiểm tra downstream: database pool, HTTP connection pool, broker lag và timeout.
-4. Xác định tải tăng do traffic hợp lệ, retry storm, batch quá lớn hay một route tốn tài nguyên.
-5. Áp dụng load shedding/rate limit hoặc giảm concurrency nếu đã có chính sách được kiểm thử.
-6. Scale out nếu bottleneck có thể phân tán; không scale khi dependency chung đã cạn capacity.
-7. Xác nhận latency, rejection và queue depth giảm trước khi đóng incident.
+1. Identify which route/interaction shows elevated p95/p99 and rising error rates.
+2. Inspect in-flight requests, active streams, queue depth, event-loop lag, and CPU.
+3. Check downstreams: database pools, HTTP connection pools, broker lag, and timeouts.
+4. Determine whether load grew due to valid traffic, a retry storm, oversized batches, or one expensive route.
+5. Apply load shedding/rate limiting or reduce concurrency if tested policies exist.
+6. Scale out if the bottleneck is horizontally scalable; do not scale out when a shared dependency is already out of capacity.
+7. Confirm latency, rejections, and queue depth drop before closing the incident.
 
-Không tăng thread pool hoặc queue vô hạn như phản ứng mặc định. Việc đó có thể làm context switching và bộ nhớ tăng, khiến sự cố nặng hơn.
+Do not reflexively expand thread pools or queues unboundedly. That increases context switching and memory consumption, making incidents worse.
 
-## 15. Runbook cho nghi ngờ rò rỉ tài nguyên
+## 15. Runbook for Suspected Resource Leaks
 
-Khi direct memory, heap, active stream hoặc file descriptor tăng liên tục:
+When direct memory, heap, active streams, or file descriptors rise steadily:
 
-1. So sánh xu hướng với traffic, active connections và thời điểm deploy.
-2. Kiểm tra heap sau GC, direct buffer pool, thread count, open file descriptors và container memory limit.
-3. Xem stream/connection lifetime và số stream idle/orphaned; xác nhận cancel/close có giải phóng tài nguyên.
-4. Lấy heap dump hoặc native memory diagnostics theo quy trình an toàn và giới hạn dung lượng.
-5. Kiểm tra Netty `ByteBuf` retain/release, callback/listener, scheduler/executor và resource cleanup.
-6. Nếu gần chạm giới hạn, drain instance và restart có kiểm soát theo runbook; giữ artifact phục vụ phân tích sau sự cố.
-7. Chạy soak test sau khi sửa để xác nhận mức tài nguyên quay về baseline và không tiếp tục tăng.
+1. Compare trends against traffic, active connections, and deployment timestamps.
+2. Check heap after GC, direct buffer pools, thread counts, open file descriptors, and container memory limits.
+3. Inspect stream/connection lifetimes and idle/orphaned streams; verify cancel/close hooks release resources.
+4. Capture heap dumps or native memory diagnostics safely within size limits.
+5. Audit Netty `ByteBuf` retain/release, callbacks/listeners, schedulers/executors, and resource cleanup.
+6. If nearing limits, drain the instance and perform a controlled restart per runbook; preserve artifacts for post-incident analysis.
+7. Run a soak test after fixing to confirm resource usage returns to baseline and stops climbing.
 
-Không kết luận leak chỉ từ một lần heap/direct memory cao. Cache có thể tăng tới kích thước ổn định; leak thể hiện ở xu hướng không hồi phục hoặc tăng khi tải và số đối tượng hoạt động đã trở về mức cũ.
+Do not declare a leak from a single high heap/direct-memory reading. Caches can grow to a steady plateau; leaks manifest as unrecovered or monotonically rising baselines after load and active objects return to prior levels.
 
-## 16. Giảm false positive và alert fatigue
+## 16. Reducing False Positives and Alert Fatigue
 
-Một cảnh báo chỉ hữu ích khi người nhận biết cần làm gì. Các nguyên tắc sau giúp giảm nhiễu:
+An alert is useful only when the recipient knows what action to take. These principles reduce noise:
 
-- Alert theo tỷ lệ lỗi và SLI thay vì mỗi exception hoặc disconnect.
-- Dùng `for`, cửa sổ nhiều độ dài và số mẫu tối thiểu.
-- Loại close reason bình thường khỏi nhóm abnormal disconnect.
-- Silence deploy có thời hạn và có owner; không tắt alert vô thời hạn.
-- Group các cảnh báo cùng nguyên nhân thành một incident, ví dụ overload kéo theo disconnect.
-- Dùng inhibition để không page đồng thời cho các triệu chứng phụ khi đã có alert nguyên nhân gốc.
-- Có runbook, service owner, dashboard và mức severity cho mỗi alert.
-- Đánh giá alert sau incident: cảnh báo nào phát hiện muộn, cảnh báo nào không cần hành động.
+- Alert on error ratios and SLIs rather than individual exceptions or disconnects.
+- Use `for`, multi-length windows, and minimum sample counts.
+- Exclude normal close reasons from abnormal disconnect rules.
+- Use time-bounded silences with owners during deploys; never disable alerts indefinitely.
+- Group alerts sharing a root cause into one incident, e.g., overload triggering disconnects.
+- Use inhibition rules so secondary symptoms do not page alongside root-cause alerts.
+- Attach a runbook, service owner, dashboard, and severity to every alert.
+- Review alerts post-incident: which fired too late, and which required no action.
 
-Tránh alert trên metric không có owner hoặc không có hành động cụ thể. Một dashboard có thể chứa nhiều chỉ số; một alert nên chỉ ra điều gì đang đe dọa SLO và bước đầu tiên để kiểm tra.
+Avoid alerting on metrics with no owner or no concrete action. Dashboards can hold many metrics; alerts should highlight threats to SLOs and the first place to check.
 
-## 17. Kiểm thử cảnh báo
+## 17. Testing Alerts
 
-Đừng chờ production gặp sự cố mới biết alert có hoạt động. Hãy kiểm thử bằng tải và lỗi có kiểm soát:
+Do not wait for a production outage to discover whether alerts fire. Test with controlled load and fault injection:
 
-1. Ngắt transport ở một tỷ lệ nhỏ client và xác nhận connection failure alert hoạt động đúng ngưỡng.
-2. Làm SETUP thất bại do endpoint hoặc xác thực trong môi trường test.
-3. Tạo tải vượt concurrency limit và xác nhận rejection/latency alert kích hoạt.
-4. Làm chậm downstream để kiểm tra queue, in-flight và timeout alert.
-5. Tạo stream dài hạn rồi cancel/disconnect để xác nhận active stream trở về baseline.
-6. Chạy soak test với buffer/connection churn để quan sát heap, direct memory, thread và file descriptor.
-7. Mô phỏng direct memory hoặc file descriptor tiến gần giới hạn trong môi trường cô lập.
-8. Kiểm tra Alertmanager routing, dedup, inhibition, silence và runbook link.
-9. Xác nhận alert tự resolve khi metric trở lại bình thường.
-10. Đo thời gian từ lúc lỗi bắt đầu tới khi alert được gửi và người trực nhận được.
+1. Drop transport for a small percentage of clients and confirm the connection failure alert triggers at the right threshold.
+2. Trigger SETUP failures via endpoint or auth misconfiguration in a test environment.
+3. Drive load past concurrency limits and confirm rejection/latency alerts fire.
+4. Slow down a downstream dependency to verify queue, in-flight, and timeout alerts.
+5. Create long-lived streams, then cancel/disconnect to confirm active streams return to baseline.
+6. Run soak tests with buffer/connection churn to observe heap, direct memory, threads, and file descriptors.
+7. Simulate direct memory or file descriptors approaching limits in an isolated environment.
+8. Verify Alertmanager routing, deduplication, inhibition, silences, and runbook links.
+9. Confirm alerts auto-resolve once metrics return to normal.
+10. Measure detection delay from fault start until the alert reaches on-call responders.
 
-Thực hiện fault injection trong staging hoặc môi trường được cô lập, có giới hạn tải và kế hoạch dừng. Không cố ý làm cạn bộ nhớ hoặc file descriptor trên production để thử alert.
+Run fault injection in staging or isolated environments with load caps and a kill switch. Never intentionally exhaust memory or file descriptors in production to test alerts.
 
-## 18. Dashboard vận hành nên có gì?
+## 18. What Should an Operational Dashboard Include?
 
-Một dashboard tổng quan RSocket có thể chia thành các hàng:
+An RSocket overview dashboard can be organized into rows:
 
-| Hàng | Panel |
+| Row | Panels |
 |---|---|
-| Availability | Connection success, setup failures, abnormal disconnects, synthetic probe |
-| Traffic | Request rate theo interaction/route, active connections, active streams |
-| Latency/errors | p50/p95/p99, outcome ratio, rejected và application errors |
+| Availability | Connection success, setup failures, abnormal disconnects, synthetic probes |
+| Traffic | Request rate by interaction/route, active connections, active streams |
+| Latency/errors | p50/p95/p99, outcome ratios, rejections, and application errors |
 | Capacity | In-flight/capacity, queue depth, event-loop lag, downstream pool utilization |
-| JVM/OS | Heap after GC, direct memory, GC pause, live threads, open file descriptors |
+| JVM/OS | Heap after GC, direct memory, GC pauses, live threads, open file descriptors |
 | Stream lifecycle | Stream duration, cancel/complete/error, orphaned/idle streams |
-| Deployment | Version, instance restart, rollout marker và cấu hình transport |
+| Deployment | Version, instance restarts, rollout markers, and transport configuration |
 
-Dashboard cần cho phép chuyển từ tổng quan sang instance/route/transport có cardinality giới hạn. Log và trace mới chứa các ID cụ thể để điều tra từng request hoặc connection.
+Dashboards must allow filtering from overview down to bounded-cardinality instance/route/transport views. Keep specific IDs in logs and traces to inspect individual requests or connections.
 
-## 19. Checklist thiết kế cảnh báo production
+## 19. Production Alert Design Checklist
 
-- [ ] Có SLI cho connection success, request success, latency và stream continuity.
-- [ ] Có metric cho setup, active connection, disconnect reason và reconnect.
-- [ ] Có request counter, duration histogram, in-flight, rejected và active stream.
-- [ ] Có heap, direct buffer, thread, file descriptor và queue metrics.
-- [ ] Metric RSocket tùy chỉnh có lifecycle rõ ràng và không giữ tham chiếu làm leak.
-- [ ] Label dùng route template và outcome hữu hạn; không dùng connection/user/request ID.
-- [ ] Alert mất kết nối loại trừ close reason bình thường và có synthetic probe.
-- [ ] Alert overload kết hợp latency, rejection, concurrency và dependency saturation.
-- [ ] Alert leak dựa trên xu hướng sau GC/tải giảm, không dựa vào một điểm cao.
-- [ ] Có `for`, severity, owner, runbook và notification routing.
-- [ ] Có multi-window/burn-rate alert cho SLO quan trọng.
-- [ ] Có silence/inhibition cho deploy và triệu chứng phụ với thời hạn rõ ràng.
-- [ ] Đã diễn tập connection loss, overload, cancellation và resource leak trong staging.
-- [ ] Có kiểm tra alert resolve và thời gian phát hiện.
+- [ ] SLIs exist for connection success, request success, latency, and stream continuity.
+- [ ] Metrics exist for setup, active connections, disconnect reasons, and reconnects.
+- [ ] Request counters, duration histograms, in-flight counts, rejections, and active streams are tracked.
+- [ ] Heap, direct buffers, threads, file descriptors, and queue metrics are collected.
+- [ ] Custom RSocket metrics have clear lifecycles and do not retain leaking references.
+- [ ] Labels use route templates and finite outcomes; no connection/user/request IDs.
+- [ ] Connection-loss alerts exclude normal close reasons and include synthetic probes.
+- [ ] Overload alerts combine latency, rejections, concurrency, and dependency saturation.
+- [ ] Leak alerts look at trends across GC/load drops rather than single high data points.
+- [ ] `for`, severity, owner, runbook, and notification routing are defined.
+- [ ] Multi-window/burn-rate alerts cover critical SLOs.
+- [ ] Time-bounded silences/inhibitions handle deploys and secondary symptoms.
+- [ ] Connection loss, overload, cancellation, and resource leaks have been rehearsed in staging.
+- [ ] Alert auto-resolution and time-to-detect have been verified.
 
-Thiết kế cảnh báo RSocket cần nhìn cả kết nối lâu dài lẫn các stream và tài nguyên bên dưới. Cảnh báo mất kết nối nên dựa trên tỷ lệ setup/reconnect thất bại và ảnh hưởng người dùng; cảnh báo quá tải nên kết hợp latency, rejection, in-flight và dependency; cảnh báo rò rỉ cần theo dõi xu hướng heap, direct memory, stream, thread và file descriptor qua nhiều chu kỳ tải. Khi metric có cardinality thấp, ngưỡng gắn với SLO và runbook rõ ràng, đội vận hành có thể phát hiện sớm sự cố mà không bị ngập trong cảnh báo nhiễu.
+Designing RSocket alerts requires watching both long-lived connections and underlying streams and resources. Connection-loss alerts should focus on setup/reconnect failure ratios and user impact; overload alerts should combine latency, rejections, in-flight load, and dependencies; leak alerts must track trends in heap, direct memory, streams, threads, and file descriptors across load cycles. With low-cardinality metrics, SLO-aligned thresholds, and clear runbooks, operations teams can catch incidents early without drowning in noisy pages.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Micrometer — JVM Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html)

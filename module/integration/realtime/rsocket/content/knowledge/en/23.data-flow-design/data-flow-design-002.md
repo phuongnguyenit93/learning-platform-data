@@ -1,33 +1,33 @@
-# Phát dữ liệu qua Reactor Sinks và xử lý kết quả phát thất bại
+# Emitting Data with Reactor Sinks and Handling Emission Failures
 
-Trong một ứng dụng realtime, dữ liệu có thể đến từ callback của thiết bị, listener của thư viện, message broker hoặc một thread xử lý nền. Những nguồn này thường phát dữ liệu theo kiểu imperative: khi có sự kiện thì gọi một hàm để đẩy giá trị đi. Trong khi đó, phần còn lại của ứng dụng lại sử dụng Reactor với `Mono` và `Flux`. **Reactor Sinks** là cầu nối cho phép ứng dụng chủ động phát tín hiệu reactive và cung cấp một `Flux` hoặc `Mono` để các thành phần khác subscribe.
+In a realtime application, data can arrive from device callbacks, library listeners, message brokers, or a background worker thread. These sources typically emit data imperatively: when an event occurs, they call a method to push a value. Meanwhile, the rest of the application uses Reactor with `Mono` and `Flux`. **Reactor Sinks** act as a bridge that lets the application programmatically emit reactive signals and expose a `Flux` or `Mono` for other components to subscribe to.
 
-Gọi `tryEmitNext` không có nghĩa giá trị chắc chắn đã đến mọi subscriber. Sink trả về `Sinks.EmitResult` để mô tả trạng thái tại thời điểm phát. Producer phải hiểu kết quả đó và quyết định giữ lại, thử lại, bỏ, ghi log hoặc kết thúc luồng. Nếu bỏ qua kết quả phát, ứng dụng có thể mất sự kiện khi buffer đầy, phát đồng thời sai cách hoặc tiếp tục gửi vào một sink đã kết thúc.
+Calling `tryEmitNext` does not guarantee that the value has reached every subscriber. A sink returns `Sinks.EmitResult` to describe the status at the moment of emission. The producer must interpret that result and decide whether to keep, retry, drop, log, or terminate the stream. If emission results are ignored, the application can lose events when buffers fill up, emit concurrently in an invalid way, or keep sending into a terminated sink.
 
-Bài học này tập trung vào cách chọn loại sink, phát dữ liệu, đọc từng trạng thái thất bại và tích hợp luồng sự kiện vào RSocket request-stream trong Spring.
+This lesson focuses on choosing the right sink type, emitting data, interpreting each failure status, and integrating event streams into Spring RSocket request-stream.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `Sinks` trong một pipeline Reactor.
-- Chọn `Sinks.One` hoặc `Sinks.Many` theo số lượng phần tử và subscriber.
-- Phân biệt unicast, multicast, direct và replay sink.
-- Sử dụng `tryEmitNext`, `tryEmitComplete` và `tryEmitError`.
-- Xử lý `OK`, `FAIL_OVERFLOW`, `FAIL_ZERO_SUBSCRIBER`, `FAIL_CANCELLED`, `FAIL_TERMINATED` và `FAIL_NON_SERIALIZED`.
-- Thiết kế chính sách overflow, retry và tuần tự hóa nhiều producer.
-- Kết nối `Sinks.Many` với `@MessageMapping` và RSocket request-stream.
-- Kiểm thử kết quả phát và cancellation bằng StepVerifier.
+- Explain the role of `Sinks` in a Reactor pipeline.
+- Choose `Sinks.One` or `Sinks.Many` based on element count and subscriber count.
+- Distinguish unicast, multicast, direct, and replay sinks.
+- Use `tryEmitNext`, `tryEmitComplete`, and `tryEmitError`.
+- Handle `OK`, `FAIL_OVERFLOW`, `FAIL_ZERO_SUBSCRIBER`, `FAIL_CANCELLED`, `FAIL_TERMINATED`, and `FAIL_NON_SERIALIZED`.
+- Design overflow, retry, and multi-producer serialization policies.
+- Connect `Sinks.Many` to `@MessageMapping` and RSocket request-stream.
+- Test emission results and cancellation with StepVerifier.
 
-## 1. Sinks giải quyết vấn đề gì?
+## 1. What Problem Do Sinks Solve?
 
-Một `Flux` thường mô tả cách tạo dữ liệu từ một nguồn: đọc database, gọi HTTP, nhận message hoặc kết hợp các publisher. Nhưng đôi khi dữ liệu được đẩy vào từ bên ngoài pipeline. Ví dụ:
+A `Flux` usually describes how to produce data from a source: reading a database, making an HTTP call, receiving messages, or combining publishers. Sometimes, however, data is pushed in from outside the pipeline. For example:
 
-- Thư viện thiết bị gọi callback khi có số đo mới.
-- Listener của broker nhận một event.
-- Một tác vụ nền tính xong trạng thái.
-- Một API imperative gọi `publish(event)` để thông báo cho các subscriber.
-- Một server RSocket cần phát dữ liệu realtime tới các client đang theo dõi.
+- A device library invokes a callback when a new reading arrives.
+- A broker listener receives an event.
+- A background task finishes computing a status.
+- An imperative API calls `publish(event)` to notify subscribers.
+- An RSocket server needs to push realtime data to subscribed clients.
 
-Có thể dùng `Sinks` để tạo một publisher có thể phát thủ công:
+You can use `Sinks` to create a publisher that can be emitted to manually:
 
 ~~~java
 Sinks.Many<String> sink =
@@ -38,7 +38,7 @@ Flux<String> events = sink.asFlux();
 Sinks.EmitResult result = sink.tryEmitNext("connected");
 ~~~
 
-`asFlux()` cung cấp view để downstream subscribe. Producer gọi `tryEmitNext` để phát một phần tử. Sink kiểm tra trạng thái và trả về `EmitResult` thay vì để ứng dụng gọi trực tiếp `Subscriber.onNext`.
+`asFlux()` provides a view for downstream components to subscribe to. The producer calls `tryEmitNext` to emit an element. The sink validates state and returns an `EmitResult` rather than letting the application call `Subscriber.onNext` directly.
 
 ~~~mermaid
 flowchart LR
@@ -52,19 +52,19 @@ flowchart LR
     H --> I[Success or failure policy]
 ~~~
 
-`Sinks` phù hợp khi ứng dụng cần một điểm phát dữ liệu imperative có thể được dùng như Publisher. Nếu nguồn dữ liệu đã là `Flux` hoặc `Mono`, hãy compose trực tiếp publisher đó khi có thể; không cần bọc mọi nguồn reactive bằng sink.
+`Sinks` are suitable when the application needs an imperative emission point that can be consumed as a Publisher. If the data source is already a `Flux` or `Mono`, compose that publisher directly whenever possible; there is no need to wrap every reactive source in a sink.
 
-## 2. Chọn Sinks.One hay Sinks.Many
+## 2. Choosing Sinks.One or Sinks.Many
 
-Reactor có hai nhóm sink chính:
+Reactor provides two main sink groups:
 
-| Loại | Số phần tử | View | Trường hợp sử dụng |
+| Type | Element Count | View | Use Case |
 |---|---:|---|---|
-| `Sinks.One<T>` | Tối đa một giá trị | `Mono<T>` | Kết quả của một thao tác bất đồng bộ |
-| `Sinks.Empty<T>` | Không phát giá trị | `Mono<T>` | Chỉ cần complete hoặc error |
-| `Sinks.Many<T>` | Nhiều giá trị | `Flux<T>` | Event stream, broadcast hoặc queue |
+| `Sinks.One<T>` | At most one value | `Mono<T>` | Result of an asynchronous operation |
+| `Sinks.Empty<T>` | Emits no values | `Mono<T>` | Only needs complete or error |
+| `Sinks.Many<T>` | Multiple values | `Flux<T>` | Event stream, broadcast, or queue |
 
-### Sinks.One cho một kết quả
+### Sinks.One for a Single Result
 
 ~~~java
 Sinks.One<PaymentReceipt> resultSink = Sinks.one();
@@ -76,9 +76,9 @@ resultSink.tryEmitValue(
 );
 ~~~
 
-`Sinks.One` có thể phát một giá trị, hoàn tất rỗng hoặc phát lỗi. Khi đã nhận một tín hiệu terminal, sink không thể được dùng để phát kết quả thứ hai.
+`Sinks.One` can emit one value, complete empty, or emit an error. Once it receives a terminal signal, the sink cannot be used to emit a second result.
 
-### Sinks.Empty cho complete hoặc error
+### Sinks.Empty for Complete or Error
 
 ~~~java
 Sinks.Empty<Void> completionSink = Sinks.empty();
@@ -88,9 +88,9 @@ Mono<Void> completion = completionSink.asMono();
 completionSink.tryEmitEmpty();
 ~~~
 
-Dùng `Sinks.Empty` khi cần biểu diễn một thao tác hoàn tất mà không có response value.
+Use `Sinks.Empty` when you need to represent an operation completing with no response value.
 
-### Sinks.Many cho luồng sự kiện
+### Sinks.Many for Event Streams
 
 ~~~java
 Sinks.Many<PriceTick> priceSink =
@@ -99,82 +99,82 @@ Sinks.Many<PriceTick> priceSink =
 Flux<PriceTick> prices = priceSink.asFlux();
 ~~~
 
-`Sinks.Many` phù hợp khi nhiều sự kiện được phát theo thời gian và một hoặc nhiều subscriber cần nhận chúng. Phải chọn đúng chính sách subscriber, replay và backpressure trước khi đưa sink vào production.
+`Sinks.Many` is suitable when multiple events are emitted over time and one or more subscribers need to receive them. You must choose the right subscriber, replay, and backpressure policies before putting a sink into production.
 
-## 3. Các loại Sinks.Many
+## 3. Types of Sinks.Many
 
-Không có một sink phù hợp cho mọi tình huống. Sự khác nhau nằm ở số subscriber, hành vi với subscriber đến muộn và cách xử lý demand.
+No single sink fits every scenario. The differences lie in subscriber count, behavior with late subscribers, and how demand is handled.
 
-| Factory | Subscriber | Dữ liệu đến trước subscriber | Backpressure và replay |
+| Factory | Subscribers | Data Arriving Before Subscriber | Backpressure and Replay |
 |---|---|---|---|
-| `many().unicast().onBackpressureBuffer()` | Một | Được buffer | Tôn trọng demand của subscriber duy nhất |
-| `many().multicast().onBackpressureBuffer()` | Nhiều | Warm-up buffer có giới hạn | Tôn trọng demand chậm nhất, có buffer |
-| `many().multicast().directBestEffort()` | Nhiều | Không buffer | Subscriber chậm có thể bỏ lỡ item |
-| `many().multicast().directAllOrNothing()` | Nhiều | Không buffer | Nếu một subscriber thiếu demand, lần phát bị từ chối cho tất cả |
-| `many().replay().limit(n)` | Nhiều | Lưu lịch sử | Subscriber mới nhận lại tối đa n item gần nhất |
-| `many().replay().all()` | Nhiều | Lưu toàn bộ | Replay không giới hạn lịch sử |
+| `many().unicast().onBackpressureBuffer()` | One | Buffered | Honors the single subscriber's demand |
+| `many().multicast().onBackpressureBuffer()` | Many | Bounded warm-up buffer | Honors slowest demand, with buffer |
+| `many().multicast().directBestEffort()` | Many | Not buffered | Slow subscribers can miss items |
+| `many().multicast().directAllOrNothing()` | Many | Not buffered | If one subscriber lacks demand, emission is rejected for all |
+| `many().replay().limit(n)` | Many | Stores history | New subscribers receive up to the last n items |
+| `many().replay().all()` | Many | Stores entire history | Unbounded history replay |
 
-### Unicast: một consumer
+### Unicast: Single Consumer
 
 ~~~java
 Sinks.Many<WorkItem> workQueue =
     Sinks.many().unicast().onBackpressureBuffer();
 ~~~
 
-Unicast chỉ cho phép một subscriber đăng ký vào `asFlux()`. Các phần tử được phát trước khi subscriber đăng ký sẽ được giữ lại trong queue và phát sau khi subscriber bắt đầu yêu cầu dữ liệu.
+Unicast allows only one subscriber to subscribe to `asFlux()`. Elements emitted before the subscriber subscribes are retained in a queue and emitted once the subscriber begins requesting data.
 
-Queue mặc định có thể không giới hạn. Nếu producer nhanh hơn consumer trong thời gian dài, bộ nhớ có thể tăng liên tục. Với tải lớn, hãy cung cấp queue có giới hạn và hỗ trợ semantics single-producer/single-consumer theo hợp đồng của API. Khi queue đầy, producer cần xử lý việc không thể nhận thêm phần tử.
+The default queue can be unbounded. If the producer is faster than the consumer for an extended period, memory can grow continuously. Under heavy load, provide a bounded queue and support single-producer/single-consumer semantics per the API contract. When the queue is full, the producer must handle being unable to accept more elements.
 
-### Multicast có buffer: nhiều consumer
+### Buffered Multicast: Multiple Consumers
 
 ~~~java
 Sinks.Many<PriceTick> broadcast =
     Sinks.many().multicast().onBackpressureBuffer(128);
 ~~~
 
-Multicast gửi các phần tử mới tới các subscriber hiện tại. Nó không phải replay sink: subscriber mới không tự nhận lại toàn bộ lịch sử đã phát trước khi đăng ký. Khi nhiều subscriber có tốc độ khác nhau, sink phải tôn trọng demand chậm nhất và dùng buffer cho phần chênh lệch.
+Multicast sends new elements to current subscribers. It is not a replay sink: new subscribers do not automatically receive the full history emitted prior to subscribing. When multiple subscribers have different speeds, the sink must honor the slowest demand and buffer the difference.
 
-`bufferSize` giới hạn khả năng đệm. Nếu một subscriber chậm quá mức và buffer không còn chỗ, `tryEmitNext` có thể trả `FAIL_OVERFLOW`. Producer cần có chính sách rõ ràng cho tình huống đó.
+`bufferSize` limits the buffering capacity. If a subscriber is overly slow and the buffer runs out of space, `tryEmitNext` can return `FAIL_OVERFLOW`. The producer needs a clear policy for that situation.
 
-Multicast mặc định tự hủy khi tất cả subscriber hủy đăng ký. Nếu cần sink tiếp tục tồn tại để các client mới đăng ký sau đó, có thể cấu hình `autoCancel`:
+Multicast automatically cancels by default when all subscribers unsubscribe. If the sink needs to remain alive so new clients can subscribe later, configure `autoCancel`:
 
 ~~~java
 Sinks.Many<PriceTick> broadcast =
     Sinks.many().multicast().onBackpressureBuffer(128, false);
 ~~~
 
-Khi đặt `autoCancel` thành false, sink không tự đóng chỉ vì subscriber cuối cùng đã hủy. Ứng dụng vẫn phải gọi complete/error khi vòng đời của event source kết thúc.
+When `autoCancel` is set to false, the sink does not close just because the last subscriber cancelled. The application must still call complete/error when the event source's lifecycle ends.
 
-### DirectBestEffort: ưu tiên subscriber nhanh
+### DirectBestEffort: Prioritizing Fast Subscribers
 
 ~~~java
 Sinks.Many<PriceTick> liveTicks =
     Sinks.many().multicast().directBestEffort();
 ~~~
 
-Nếu một subscriber không có demand, subscriber đó có thể bỏ lỡ phần tử mới; các subscriber còn demand vẫn nhận được. Nếu không subscriber nào có demand để nhận, lần phát trả về `FAIL_OVERFLOW`.
+If a subscriber has no demand, that subscriber may miss the new element; subscribers with demand still receive it. If no subscriber has demand to receive, the emission returns `FAIL_OVERFLOW`.
 
-Đây là lựa chọn cho dữ liệu cập nhật liên tục mà giá trị mới có thể thay thế giá trị cũ, ví dụ vị trí hiện tại hoặc giá thị trường tức thời. Không dùng nó cho lệnh thanh toán, giao dịch hoặc sự kiện cần mọi consumer nhận đủ.
+This is the choice for continuously updating data where new values can replace old ones, such as current location or spot market prices. Do not use it for payment commands, transactions, or events that every consumer must receive in full.
 
-### DirectAllOrNothing: tất cả cùng nhận hoặc không ai nhận
+### DirectAllOrNothing: All Receive or None Receive
 
 ~~~java
 Sinks.Many<DomainEvent> coordinated =
     Sinks.many().multicast().directAllOrNothing();
 ~~~
 
-Nếu bất kỳ subscriber nào không có demand, lần phát bị từ chối cho tất cả subscriber. Các subscriber không bị kết thúc chỉ vì lần phát đó thất bại; producer nhận kết quả và quyết định chính sách tiếp theo.
+If any subscriber lacks demand, the emission is rejected for all subscribers. Subscribers are not terminated just because that emission failed; the producer receives the result and decides the next policy.
 
-Dùng khi các subscriber phải quan sát cùng một tập sự kiện hoặc producer cần biết có subscriber nào đang chậm. Hãy nhớ rằng `FAIL_OVERFLOW` ở đây có thể xảy ra dù không có queue bị đầy; nguyên nhân là thiếu demand.
+Use this when subscribers must observe the same set of events or when the producer needs to know if any subscriber is falling behind. Keep in mind that `FAIL_OVERFLOW` here can occur even without a full queue; the cause is lack of demand.
 
-### Replay: phát lại lịch sử có giới hạn
+### Replay: Bounded History Replay
 
 ~~~java
 Sinks.Many<AuditEvent> recentEvents =
     Sinks.many().replay().limit(100);
 ~~~
 
-Replay sink giữ lại lịch sử và phát các phần tử đó cho subscriber đến muộn trước khi tiếp tục phát dữ liệu mới. Có thể giới hạn theo số phần tử hoặc khoảng thời gian:
+A replay sink retains history and replays those elements to late subscribers before continuing with new data. You can bound it by element count or time duration:
 
 ~~~java
 Sinks.Many<AuditEvent> recentEvents =
@@ -184,11 +184,11 @@ Sinks.Many<AuditEvent> recentByTime =
     Sinks.many().replay().limit(Duration.ofMinutes(5));
 ~~~
 
-`replay().all()` lưu toàn bộ lịch sử và có thể làm bộ nhớ tăng không giới hạn. Chỉ dùng khi số phần tử hữu hạn và được kiểm soát. Với event log dài hạn, hãy dùng broker hoặc kho lưu trữ có retention thay vì giữ toàn bộ trong heap của một tiến trình.
+`replay().all()` stores the entire history and can cause unbounded memory growth. Use it only when the number of elements is finite and controlled. For long-lived event logs, use a broker or storage with retention instead of keeping everything in a single process's heap.
 
-## 4. Phát dữ liệu bằng tryEmitNext
+## 4. Emitting Data with tryEmitNext
 
-`tryEmitNext(value)` là API phát một phần tử và trả ngay `Sinks.EmitResult`. Đây thường là lựa chọn phù hợp khi ứng dụng muốn tự quyết định cách xử lý thất bại.
+`tryEmitNext(value)` is the API for emitting an element and immediately returning `Sinks.EmitResult`. This is usually the right choice when the application wants to decide how to handle failures itself.
 
 ~~~java
 Sinks.Many<String> sink =
@@ -203,28 +203,28 @@ if (result.isSuccess()) {
 }
 ~~~
 
-Các trạng thái `EmitResult` thường gặp:
+Common `EmitResult` statuses:
 
-| Kết quả | Ý nghĩa | Hướng xử lý |
+| Result | Meaning | Handling Approach |
 |---|---|---|
-| `OK` | Sink chấp nhận tín hiệu | Ghi nhận accepted; không đồng nghĩa mọi client đã xử lý |
-| `FAIL_OVERFLOW` | Buffer/demand không còn khả năng nhận | Drop có chủ đích, retry có giới hạn, persist hoặc giảm tốc producer |
-| `FAIL_ZERO_SUBSCRIBER` | Không có subscriber và sink không thể buffer tín hiệu | Giữ lại, bỏ theo chính sách hoặc chờ subscriber |
-| `FAIL_CANCELLED` | Sink đã bị consumer hủy/ngắt | Dừng phát hoặc tạo sink mới theo lifecycle |
-| `FAIL_TERMINATED` | Sink đã complete hoặc error | Không retry trên sink đã terminal |
-| `FAIL_NON_SERIALIZED` | Nhiều producer gọi đồng thời không được tuần tự hóa | Tuần tự hóa hoặc retry contention có giới hạn |
+| `OK` | Sink accepted the signal | Record as accepted; does not mean every client has processed it |
+| `FAIL_OVERFLOW` | Buffer/demand can no longer accept | Intentional drop, bounded retry, persist, or slow down producer |
+| `FAIL_ZERO_SUBSCRIBER` | No subscribers and the sink cannot buffer the signal | Retain, drop per policy, or wait for subscribers |
+| `FAIL_CANCELLED` | Sink was cancelled/disconnected by consumer | Stop emitting or create a new sink per lifecycle |
+| `FAIL_TERMINATED` | Sink already completed or errored | Do not retry on a terminated sink |
+| `FAIL_NON_SERIALIZED` | Multiple producers called concurrently without serialization | Serialize or retry contention within bounds |
 
-Các trạng thái có thể khác nhau tùy loại sink. Ví dụ unicast có thể buffer trước subscriber; direct multicast không buffer trước subscriber. Không suy ra hành vi của một factory từ factory khác.
+Statuses can vary depending on the sink type. For example, unicast can buffer before a subscriber joins; direct multicast does not buffer before a subscriber joins. Do not infer one factory's behavior from another's.
 
-### OK không có nghĩa là client đã nhận
+### OK Does Not Mean Clients Have Received It
 
-`OK` chỉ nói rằng sink chấp nhận tín hiệu theo trạng thái tại thời điểm gọi. Subscriber có thể xử lý phần tử bất đồng bộ sau đó; subscriber cũng có thể hủy ngay sau khi producer phát. Do đó, không dùng kết quả `OK` làm xác nhận giao dịch nghiệp vụ hoặc xác nhận mọi RSocket client đã nhận dữ liệu.
+`OK` only indicates that the sink accepted the signal given its state at the moment of the call. Subscribers may process the element asynchronously afterward; a subscriber may also cancel immediately after the producer emits. Therefore, do not use an `OK` result as business transaction confirmation or confirmation that all RSocket clients received the data.
 
-Nếu nghiệp vụ cần xác nhận xử lý, hãy thiết kế acknowledgement riêng: ví dụ client gửi ACK với event ID, hoặc server ghi trạng thái đã giao/đã xử lý trong một store.
+If the business requires processing confirmation, design a separate acknowledgement: for example, the client sends an ACK with the event ID, or the server records delivered/processed state in a store.
 
-## 5. Phát tín hiệu terminal
+## 5. Emitting Terminal Signals
 
-`Sinks.Many` có thể kết thúc bằng complete hoặc error:
+`Sinks.Many` can terminate with complete or error:
 
 ~~~java
 Sinks.EmitResult completed = sink.tryEmitComplete();
@@ -233,35 +233,35 @@ Sinks.EmitResult failed =
     sink.tryEmitError(new IllegalStateException("Source unavailable"));
 ~~~
 
-Terminal signal kết thúc publisher. Sau khi sink đã complete hoặc error, không thể dùng lại để phát phần tử mới. Những lần gọi tiếp theo thường nhận `FAIL_TERMINATED`.
+A terminal signal ends the publisher. Once a sink has completed or errored, it cannot be reused to emit new elements. Subsequent calls typically receive `FAIL_TERMINATED`.
 
-Nên gắn terminal signal với vòng đời của nguồn dữ liệu:
+Tie terminal signals to the data source's lifecycle:
 
-- Gọi `tryEmitComplete()` khi nguồn hoàn tất bình thường.
-- Gọi `tryEmitError(error)` khi muốn kết thúc toàn bộ stream bằng lỗi.
-- Không gửi `onError` cho một sự kiện lỗi đơn lẻ nếu luồng còn có thể tiếp tục. Trong trường hợp đó, biểu diễn lỗi như một event data, chẳng hạn `PriceFeedStatus.UNAVAILABLE`.
-- Nếu cần khởi động lại nguồn sau terminal signal, tạo sink mới và thay thế trong connection/event manager theo lifecycle rõ ràng.
+- Call `tryEmitComplete()` when the source finishes normally.
+- Call `tryEmitError(error)` when you want to terminate the entire stream with an error.
+- Do not send `onError` for a single failed event if the stream can continue. In that case, represent the failure as event data, such as `PriceFeedStatus.UNAVAILABLE`.
+- If the source needs to be restarted after a terminal signal, create a new sink and replace it in the connection/event manager with a clear lifecycle.
 
-`FAIL_TERMINATED` là dấu hiệu producer đang phát vào một publisher đã kết thúc. Thử lại cùng thao tác trên chính sink đó không thể khôi phục luồng.
+`FAIL_TERMINATED` indicates the producer is emitting into a publisher that has already ended. Retrying the same operation on the same sink cannot recover the stream.
 
-## 6. Xử lý FAIL_OVERFLOW
+## 6. Handling FAIL_OVERFLOW
 
-`FAIL_OVERFLOW` có nghĩa sink không thể nhận thêm phần tử theo chính sách backpressure hiện tại. Nguyên nhân có thể là queue đầy hoặc subscriber không có demand, tùy loại sink.
+`FAIL_OVERFLOW` means the sink cannot accept more elements under the current backpressure policy. The cause can be a full queue or a subscriber lacking demand, depending on the sink type.
 
-Không nên xử lý mọi overflow bằng cách gọi `tryEmitNext` liên tục trong vòng lặp. Nếu consumer vẫn chậm, retry ngay sẽ chỉ lặp lại thất bại và làm producer chiếm CPU.
+You should not handle every overflow by calling `tryEmitNext` repeatedly in a loop. If the consumer remains slow, immediate retries will only repeat the failure and cause the producer to burn CPU.
 
-Hãy chọn một trong các chính sách phù hợp với ý nghĩa dữ liệu:
+Choose one of the policies suited to the data's semantics:
 
-| Chính sách | Khi phù hợp | Đánh đổi |
+| Policy | When Appropriate | Trade-off |
 |---|---|---|
-| Drop latest | Event mới ít quan trọng hơn dữ liệu đang chờ | Mất cập nhật mới |
-| Drop oldest | Chỉ cần trạng thái mới nhất | Mất lịch sử cũ |
-| Coalesce | Nhiều event có thể gộp thành một trạng thái | Cần quy tắc gộp đúng |
-| Retry sau backoff | Overflow có tính tạm thời | Tăng latency và cần giới hạn |
-| Persist vào broker/database | Không được mất event | Thêm I/O và cơ chế replay |
-| Reject producer | Caller có thể giảm tốc hoặc thử lại | Cần truyền lỗi ngược về caller |
+| Drop latest | New events are less important than pending data | Loses newer updates |
+| Drop oldest | Only the latest state is needed | Loses older history |
+| Coalesce | Multiple events can be merged into one state | Requires a correct merge rule |
+| Retry with backoff | Overflow is transient | Increases latency and requires bounds |
+| Persist to broker/database | Events must not be lost | Adds I/O and replay mechanism |
+| Reject producer | Caller can slow down or retry | Must propagate error back to caller |
 
-Ví dụ trả kết quả rõ ràng cho caller:
+Example returning an explicit result to the caller:
 
 ~~~java
 public enum PublishStatus {
@@ -285,37 +285,37 @@ public PublishStatus publish(PriceTick tick) {
 }
 ~~~
 
-Caller có thể quyết định tiếp tục, ghi event vào hàng đợi bền vững hoặc trả trạng thái quá tải. Không nên biến `BACKPRESSURED` thành `ACCEPTED` nếu event thực tế chưa được sink nhận.
+The caller can decide to proceed, write the event to a durable queue, or return an overload status. Do not turn `BACKPRESSURED` into `ACCEPTED` if the event was not actually accepted by the sink.
 
-## 7. Xử lý FAIL_ZERO_SUBSCRIBER
+## 7. Handling FAIL_ZERO_SUBSCRIBER
 
-`FAIL_ZERO_SUBSCRIBER` xảy ra khi sink không có subscriber và loại sink đó không thể lưu phần tử tại thời điểm phát. Đây không nhất thiết là lỗi hệ thống; có thể đơn giản là chưa có client nào theo dõi.
+`FAIL_ZERO_SUBSCRIBER` occurs when the sink has no subscribers and that sink type cannot store the element at the moment of emission. This is not necessarily a system error; there may simply be no clients watching yet.
 
-Chính sách phụ thuộc nghiệp vụ:
+The policy depends on business requirements:
 
-- Với telemetry tức thời, có thể bỏ event nếu không có người nghe.
-- Với trạng thái mới nhất, lưu snapshot gần nhất để client lấy khi kết nối.
-- Với event bắt buộc giao, ghi vào broker/database và phát lại khi có subscriber.
-- Với một luồng chỉ được tạo sau khi client subscribe, trì hoãn việc khởi tạo nguồn tới thời điểm có subscription.
+- For transient telemetry, events can be dropped when there are no listeners.
+- For latest state, store the most recent snapshot so clients can fetch it when connecting.
+- For guaranteed-delivery events, write them to a broker/database and replay when subscribers arrive.
+- For a stream only created after a client subscribes, defer starting the source until subscription time.
 
-Phân biệt hành vi trước subscriber:
+Distinguishing pre-subscriber behavior:
 
-| Sink | Khi chưa có subscriber |
+| Sink | When There Are No Subscribers Yet |
 |---|---|
-| Unicast có buffer | Giữ phần tử để subscriber duy nhất nhận sau |
-| Multicast có buffer | Có warm-up buffer với giới hạn |
-| Direct multicast | Thường từ chối phát ngay |
-| Replay | Lưu lịch sử để subscriber đến muộn nhận lại |
+| Buffered unicast | Holds elements for the single subscriber to receive later |
+| Buffered multicast | Has a bounded warm-up buffer |
+| Direct multicast | Usually rejects emission immediately |
+| Replay | Stores history for late subscribers to receive |
 
-Không dựa vào `currentSubscriberCount()` để quyết định chắc chắn lần phát tiếp theo thành công. Đây chỉ là ảnh chụp trạng thái tại một thời điểm; subscriber có thể hủy hoặc đăng ký ngay sau khi kiểm tra. Hãy luôn xử lý kết quả `tryEmitNext`.
+Do not rely on `currentSubscriberCount()` to guarantee the next emission will succeed. It is only a point-in-time snapshot; a subscriber may cancel or subscribe immediately after the check. Always handle the result of `tryEmitNext`.
 
-## 8. Xử lý FAIL_TERMINATED và FAIL_CANCELLED
+## 8. Handling FAIL_TERMINATED and FAIL_CANCELLED
 
-`FAIL_TERMINATED` có nghĩa sink đã nhận complete hoặc error trước đó. Hãy tìm nguyên nhân terminal signal và kết thúc producer tương ứng. Không retry cùng sink.
+`FAIL_TERMINATED` means the sink previously received complete or error. Find the cause of the terminal signal and terminate the producer accordingly. Do not retry on the same sink.
 
-`FAIL_CANCELLED` cho biết sink đã bị consumer hủy/ngắt theo semantics của sink. Đây thường là tín hiệu lifecycle: subscriber hoặc nguồn liên quan không còn hoạt động.
+`FAIL_CANCELLED` indicates the sink was cancelled/disconnected by consumers per the sink's semantics. This is usually a lifecycle signal: the subscriber or associated source is no longer active.
 
-Ví dụ quản lý lifecycle:
+Lifecycle management example:
 
 ~~~java
 public void stop() {
@@ -331,19 +331,19 @@ public void stop() {
 }
 ~~~
 
-Không gọi complete khi chỉ một RSocket subscriber hủy request-stream nếu sink còn phục vụ các subscriber khác. Subscription của một client và lifecycle của sink dùng chung là hai phạm vi khác nhau.
+Do not call complete when only a single RSocket subscriber cancels a request-stream if the sink still serves other subscribers. A single client's subscription and the shared sink's lifecycle have two different scopes.
 
-## 9. Xử lý FAIL_NON_SERIALIZED khi có nhiều producer
+## 9. Handling FAIL_NON_SERIALIZED with Multiple Producers
 
-Các sink an toàn mặc định phát hiện trường hợp nhiều thread gọi đồng thời. Nếu hai producer cạnh tranh cùng phát một tín hiệu, một lần phát có thể nhận `FAIL_NON_SERIALIZED`. Điều này giúp tránh vi phạm Reactive Streams và lỗi khó đoán ở downstream.
+Default safe sinks detect concurrent calls from multiple threads. If two producers race to emit a signal at the same time, one emission may receive `FAIL_NON_SERIALIZED`. This prevents Reactive Streams violations and unpredictable downstream bugs.
 
-Có ba cách xử lý phổ biến:
+There are three common ways to handle this:
 
-1. Tuần tự hóa các lần phát bằng một executor hoặc scheduler duy nhất.
-2. Đồng bộ đoạn phát nếu số producer ít và critical section ngắn.
-3. Dùng `emitNext` với failure handler retry contention trong thời gian giới hạn.
+1. Serialize emissions through a single executor or scheduler.
+2. Synchronize the emission block if producers are few and the critical section is short.
+3. Use `emitNext` with a failure handler that retries contention for a bounded duration.
 
-Ví dụ đồng bộ việc phát:
+Example synchronizing emission:
 
 ~~~java
 public final class SerializedEventPublisher {
@@ -365,15 +365,15 @@ public final class SerializedEventPublisher {
 }
 ~~~
 
-Cách này tuần tự hóa các producer cùng dùng `emitLock`. Giữ đoạn synchronized ngắn; không thực hiện I/O, gọi dịch vụ hoặc chờ subscriber bên trong lock.
+This approach serializes producers sharing `emitLock`. Keep the synchronized block short; do not perform I/O, call services, or wait on subscribers inside the lock.
 
-Nếu producer đến từ callback có thể chạy trên event-loop, hãy tránh thao tác blocking trong critical section. Với tải cao, thường tốt hơn là chuyển event vào một luồng producer tuần tự có queue giới hạn, rồi để một producer duy nhất gọi sink.
+If producers come from callbacks that may run on an event loop, avoid blocking operations in the critical section. Under high load, it is often better to push events into a bounded single-consumer producer queue and let a single producer call the sink.
 
-Không chọn `Sinks.unsafe().many()` chỉ để giảm một ít overhead. Unsafe sink bỏ cơ chế phát hiện producer cạnh tranh và yêu cầu ứng dụng tự bảo đảm tuần tự hóa mọi tín hiệu. Chỉ cân nhắc trong thành phần nội bộ đã kiểm soát chặt nguồn gọi; API dùng chung của ứng dụng nên giữ safe sink mặc định.
+Do not pick `Sinks.unsafe().many()` just to save a little overhead. Unsafe sinks disable concurrent producer detection and require the application to guarantee serialization of all signals itself. Only consider them inside internal components where call sources are tightly controlled; shared application APIs should keep the default safe sinks.
 
-### Retry contention có giới hạn
+### Bounded Contention Retry
 
-`emitNext(value, failureHandler)` có thể thử lại khi failure handler yêu cầu. Reactor cung cấp `Sinks.EmitFailureHandler.busyLooping(Duration)` để chờ contention trong một khoảng thời gian giới hạn:
+`emitNext(value, failureHandler)` can retry when requested by the failure handler. Reactor provides `Sinks.EmitFailureHandler.busyLooping(Duration)` to wait out contention for a bounded time:
 
 ~~~java
 sink.emitNext(
@@ -382,24 +382,24 @@ sink.emitNext(
 );
 ~~~
 
-Đây là ví dụ cho contention ngắn và hiếm. Mỗi lần gọi nên tạo handler mới; không cache và tái sử dụng một handler `busyLooping`. Reactor khuyến nghị thời gian chờ thực tế lớn hơn 100 ms. Busy loop tiêu thụ CPU trong lúc chờ nên không phù hợp để che giấu tranh chấp kéo dài hoặc overflow do consumer chậm.
+This is an example for brief, rare contention. Create a new handler per call; do not cache and reuse a `busyLooping` handler. Reactor recommends a practical timeout greater than 100 ms. Busy-looping consumes CPU while waiting, so it is unsuitable for masking prolonged contention or overflow caused by slow consumers.
 
-`busyLooping` chỉ giúp xử lý contention có thể biến mất. Nó không tạo thêm buffer khi `FAIL_OVERFLOW`, không mở lại sink đã terminal và không tạo subscriber mới.
+`busyLooping` only helps resolve transient contention. It does not add buffer space on `FAIL_OVERFLOW`, reopen a terminated sink, or create new subscribers.
 
-## 10. tryEmitNext và emitNext khác nhau thế nào?
+## 10. How tryEmitNext Differs from emitNext
 
-| API | Kết quả | Khi nên dùng |
+| API | Result | When to Use |
 |---|---|---|
-| `tryEmitNext(value)` | Trả `EmitResult` ngay | Khi ứng dụng cần tự quyết định mọi trường hợp thất bại |
-| `emitNext(value, handler)` | Không trả `EmitResult`; xử lý theo failure handler | Khi muốn dùng chính sách retry/failure có sẵn |
+| `tryEmitNext(value)` | Returns `EmitResult` immediately | When the application needs to decide every failure case itself |
+| `emitNext(value, handler)` | Does not return `EmitResult`; handled by failure handler | When you want to use a built-in retry/failure policy |
 
-`tryEmitNext` thường dễ quan sát và kiểm soát hơn. `emitNext` tiện lợi hơn nhưng nếu failure handler không retry, Reactor sẽ áp dụng hành vi mặc định cho từng loại lỗi. Ví dụ overflow có thể làm sink kết thúc bằng lỗi; `FAIL_NON_SERIALIZED` có thể ném `Sinks.EmissionException`.
+`tryEmitNext` is usually easier to observe and control. `emitNext` is more convenient, but if the failure handler does not retry, Reactor applies default behavior for each error kind. For instance, overflow can terminate the sink with an error; `FAIL_NON_SERIALIZED` can throw `Sinks.EmissionException`.
 
-Vì vậy, khi cần chính sách nghiệp vụ như persist event, drop latest hoặc trả trạng thái backpressure cho caller, hãy ưu tiên `tryEmitNext` và xử lý kết quả tường minh.
+Therefore, when you need business policies like persisting events, dropping latest, or returning a backpressure status to callers, prefer `tryEmitNext` and handle the result explicitly.
 
-## 11. Tích hợp Reactor Sinks với RSocket request-stream
+## 11. Integrating Reactor Sinks with RSocket request-stream
 
-Một ứng dụng Spring có thể expose `Sinks.Many` thành request-stream. Mỗi client gọi route để đăng ký nhận sự kiện.
+A Spring application can expose `Sinks.Many` as a request-stream. Each client calls the route to subscribe to events.
 
 Event hub:
 
@@ -451,13 +451,13 @@ Flux<PriceTick> ticks = requester
     .retrieveFlux(PriceTick.class);
 ~~~
 
-Khi client subscribe, Spring gắn request-stream với `Flux` do sink cung cấp. Khi event hub gọi `publish`, các client đang theo dõi có thể nhận dữ liệu theo demand của RSocket/Reactive Streams.
+When a client subscribes, Spring binds the request-stream to the `Flux` provided by the sink. When the event hub calls `publish`, subscribed clients can receive data according to RSocket/Reactive Streams demand.
 
-Một client hủy stream sẽ hủy subscription của chính client đó. Vì sink được chia sẻ và `autoCancel` đã tắt, các client khác vẫn có thể tiếp tục nhận event. Ứng dụng cần đóng sink khi event source hoặc application context kết thúc.
+A client cancelling the stream cancels only its own subscription. Because the sink is shared and `autoCancel` is disabled, other clients can continue receiving events. The application must close the sink when the event source or application context terminates.
 
-### Gửi kết quả phát thất bại tới producer
+### Routing Emission Failures Back to the Producer
 
-Không bỏ qua `EmitResult` khi publish:
+Do not ignore `EmitResult` when publishing:
 
 ~~~java
 public void onExternalPrice(PriceTick tick) {
@@ -478,19 +478,19 @@ public void onExternalPrice(PriceTick tick) {
 }
 ~~~
 
-Đây là chỗ thích hợp để quyết định có lưu event, bỏ event hoặc báo quá tải. Không đưa trực tiếp lỗi phát nội bộ của sink thành response RSocket cho một client bất kỳ; lỗi đó thuộc về producer/event hub, trừ khi giao thức ứng dụng có quy định rõ.
+This is the right place to decide whether to persist, drop, or report overload. Do not turn an internal sink emission failure directly into an RSocket response for an arbitrary client; that error belongs to the producer/event hub unless the application protocol explicitly specifies otherwise.
 
-## 12. Backpressure ở sink và RSocket
+## 12. Backpressure in Sinks and RSocket
 
-RSocket request-stream có backpressure. Client gửi demand bằng REQUEST_N; server chỉ phát response item theo nhu cầu được yêu cầu. Khi response stream được tạo từ `sink.asFlux()`, demand đó đi ngược vào pipeline Reactor.
+RSocket request-stream supports backpressure. The client sends demand via REQUEST_N; the server only emits response items up to the requested demand. When the response stream is built from `sink.asFlux()`, that demand propagates back into the Reactor pipeline.
 
-Tuy nhiên, nguồn imperative gọi `tryEmitNext` không tự động chờ demand. Sink phải áp dụng chính sách riêng:
+However, an imperative source calling `tryEmitNext` does not automatically wait for demand. The sink must apply its own policy:
 
-- Buffer một số phần tử.
-- Từ chối khi buffer đầy.
-- Bỏ phần tử theo semantics direct sink.
-- Phát cho subscriber nhanh và bỏ cho subscriber chậm.
-- Dùng replay để giữ một lịch sử giới hạn.
+- Buffer a number of elements.
+- Reject when the buffer is full.
+- Drop elements according to direct sink semantics.
+- Emit to fast subscribers and drop for slow subscribers.
+- Use replay to retain a bounded history.
 
 ~~~mermaid
 sequenceDiagram
@@ -504,47 +504,47 @@ sequenceDiagram
     P->>S: tryEmitNext(event)
     S->>R: onNext(event)
     R-->>C: PAYLOAD
-    Note over S,P: Nếu demand/buffer không đủ,<br/>tryEmitNext có thể thất bại
+    Note over S,P: If demand/buffer is insufficient,<br/>tryEmitNext can fail
     S-->>P: EmitResult
 ~~~
 
-Đừng giả định `onBackpressureBuffer` sau `asFlux()` có thể làm producer imperative chờ không giới hạn. Nếu producer không thể bị chậm lại, hãy đặt buffer hữu hạn ở đúng ranh giới và xử lý overflow.
+Do not assume `onBackpressureBuffer` after `asFlux()` can make an imperative producer wait indefinitely. If the producer cannot be slowed down, place a bounded buffer at the right boundary and handle overflow.
 
-## 13. Chọn chính sách cho từng loại dữ liệu
+## 13. Choosing a Policy per Data Type
 
-Không phải event nào cũng có cùng yêu cầu giao nhận.
+Not every event shares the same delivery requirements.
 
-| Dữ liệu | Gợi ý sink | Chính sách khi phát thất bại |
+| Data | Sink Suggestion | Policy on Emission Failure |
 |---|---|---|
-| Giá thị trường mới nhất | `directBestEffort()` hoặc replay latest | Bỏ cập nhật cũ, giữ snapshot mới |
-| Telemetry tần suất cao | Multicast có buffer giới hạn | Drop/sample khi quá tải nếu nghiệp vụ cho phép |
-| Audit event | Replay giới hạn cho subscriber ngắn hạn, broker bền vững cho lưu trữ | Persist trước khi xác nhận |
-| Lệnh nghiệp vụ | Không dùng sink broadcast làm hàng đợi duy nhất | Reject hoặc persist, xác nhận theo transaction |
-| Một kết quả bất đồng bộ | `Sinks.One` | Chỉ phát một lần, terminal rõ ràng |
-| Job queue cho một consumer | Unicast với queue có giới hạn | Reject hoặc backpressure producer |
+| Latest market price | `directBestEffort()` or replay latest | Drop older updates, keep latest snapshot |
+| High-frequency telemetry | Bounded-buffer multicast | Drop/sample under overload if business allows |
+| Audit events | Bounded replay for short-lived subscribers, durable broker for storage | Persist before confirming |
+| Business commands | Do not use a broadcast sink as the sole queue | Reject or persist, confirm per transaction |
+| Single async result | `Sinks.One` | Emit once only, explicit terminal signal |
+| Job queue for one consumer | Unicast with bounded queue | Reject or backpressure producer |
 
-Sinks là cấu trúc trong bộ nhớ của một tiến trình. Nó không bảo đảm dữ liệu bền vững qua restart, không tự tạo acknowledgement từ client và không thay thế message broker khi cần giao nhận tin cậy.
+Sinks are in-memory structures within a single process. They do not guarantee data durability across restarts, do not generate client acknowledgements on their own, and do not replace a message broker when reliable delivery is needed.
 
-## 14. Quan sát và vận hành
+## 14. Observability and Operations
 
-Nên ghi nhận số liệu phát và thất bại theo loại sink và theo event stream:
+Record emission and failure metrics by sink type and event stream:
 
-- Tổng số lần phát thành công (`OK`).
-- Số lần overflow.
-- Số lần không có subscriber.
-- Số lần `FAIL_NON_SERIALIZED`.
-- Số lần phát vào sink đã terminal/cancelled.
-- Số subscriber hiện tại.
-- Độ trễ từ lúc producer tạo event đến khi client nhận.
-- Số event bị drop hoặc persist để phát lại.
+- Total successful emissions (`OK`).
+- Overflow count.
+- Zero-subscriber count.
+- `FAIL_NON_SERIALIZED` count.
+- Emissions into a terminated/cancelled sink.
+- Current subscriber count.
+- Latency from producer event creation to client receipt.
+- Count of events dropped or persisted for replay.
 
-`currentSubscriberCount()` có thể dùng cho quan sát nhưng chỉ là ảnh chụp best-effort. Không dùng nó làm điều kiện duy nhất để bỏ qua việc kiểm tra `EmitResult`.
+`currentSubscriberCount()` can be used for observability, but it is only a best-effort snapshot. Do not use it as the sole condition to skip checking `EmitResult`.
 
-Khi log, nên ghi event ID, stream name và trạng thái phát. Tránh log toàn bộ payload nếu dữ liệu chứa thông tin nhạy cảm.
+When logging, record the event ID, stream name, and emission status. Avoid logging entire payloads if the data contains sensitive information.
 
-## 15. Kiểm thử phát thành công và thất bại
+## 15. Testing Emission Success and Failure
 
-### Kiểm thử multicast phát dữ liệu
+### Testing Multicast Emission
 
 ~~~java
 @Test
@@ -566,9 +566,9 @@ void emitsEventToSubscriber() {
 }
 ~~~
 
-Test xác nhận subscriber nhận event và stream hoàn tất bình thường.
+The test confirms the subscriber receives the event and the stream completes normally.
 
-### Kiểm thử overflow với directAllOrNothing
+### Testing Overflow with directAllOrNothing
 
 ~~~java
 @Test
@@ -587,9 +587,9 @@ void reportsOverflowWhenSubscriberHasNoDemand() {
 }
 ~~~
 
-Subscriber được đăng ký nhưng chưa yêu cầu phần tử. `directAllOrNothing` từ chối lần phát vì thiếu demand và trả `FAIL_OVERFLOW`. Test sau đó hoàn tất sink và xác nhận subscriber nhận terminal signal.
+The subscriber subscribes without requesting elements yet. `directAllOrNothing` rejects the emission due to lack of demand and returns `FAIL_OVERFLOW`. The test then completes the sink and verifies the subscriber receives the terminal signal.
 
-### Kiểm thử sink đã terminal
+### Testing a Terminated Sink
 
 ~~~java
 @Test
@@ -605,9 +605,9 @@ void rejectsEmissionAfterCompletion() {
 }
 ~~~
 
-Test này xác nhận producer không thể tái sử dụng sink sau complete.
+This test confirms the producer cannot reuse the sink after completion.
 
-### Kiểm thử cancellation
+### Testing Cancellation
 
 ~~~java
 @Test
@@ -623,66 +623,66 @@ void cancellingFluxRemovesSubscriber() {
 }
 ~~~
 
-Cancellation của subscriber không nhất thiết terminal sink. Với multicast có `autoCancel=false`, một subscriber mới vẫn có thể đăng ký và tiếp tục nhận event.
+Subscriber cancellation does not necessarily terminate the sink. With multicast and `autoCancel=false`, a new subscriber can still subscribe and continue receiving events.
 
-### Kiểm thử tích hợp RSocket
+### RSocket Integration Testing
 
-Ngoài unit test cho sink, nên chạy RSocket server/client test để xác nhận:
+Beyond sink unit tests, run RSocket server/client tests to confirm:
 
-- Client subscribe route `prices.watch` và nhận event từ sink.
-- Client hủy stream thì subscription của client được giải phóng.
-- Một client chậm không làm mất dữ liệu của client khác nếu chính sách sink yêu cầu tất cả nhận.
-- Overflow được ghi nhận và xử lý đúng.
-- Event source kết thúc thì server phát terminal signal tới client.
-- Nhiều producer không tạo `FAIL_NON_SERIALIZED` ngoài dự kiến.
+- A client subscribes to the `prices.watch` route and receives events from the sink.
+- When a client cancels the stream, that client's subscription is released.
+- One slow client does not drop data for other clients if the sink policy requires all to receive.
+- Overflow is recorded and handled properly.
+- When the event source ends, the server sends a terminal signal to clients.
+- Multiple producers do not produce unexpected `FAIL_NON_SERIALIZED` errors.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| `OK` nghĩa là mọi client đã xử lý event | `OK` chỉ có nghĩa sink chấp nhận tín hiệu tại thời điểm phát |
-| Mọi sink đều buffer khi chưa có subscriber | Unicast/replay/multicast có warm-up khác direct sink |
-| Replay luôn an toàn cho stream dài hạn | Replay không giới hạn có thể giữ toàn bộ lịch sử trong bộ nhớ |
-| `FAIL_OVERFLOW` luôn có nghĩa queue đầy | Với direct sink, có thể do subscriber thiếu demand |
-| Retry ngay mọi kết quả thất bại | Overflow, terminal và contention cần chính sách khác nhau |
-| `FAIL_NON_SERIALIZED` là lỗi dữ liệu | Nó cho biết các lần phát cạnh tranh chưa được tuần tự hóa |
-| `emitNext` luôn an toàn hơn `tryEmitNext` | `emitNext` áp dụng failure handler và hành vi mặc định; `tryEmitNext` cho phép tự quyết định |
-| Subscriber hủy thì sink dùng chung phải đóng | Cancellation của một subscriber không nhất thiết kết thúc sink |
-| Sinks bảo đảm giao nhận bền vững | Sink là cấu trúc trong bộ nhớ, không thay thế broker hoặc persistent log |
+| `OK` means every client has processed the event | `OK` only means the sink accepted the signal at emission time |
+| All sinks buffer when there are no subscribers | Unicast/replay/multicast warm-up differ from direct sinks |
+| Replay is always safe for long-running streams | Unbounded replay can hold the entire history in memory |
+| `FAIL_OVERFLOW` always means a full queue | With direct sinks, it can be due to a subscriber lacking demand |
+| Immediately retry every failure result | Overflow, terminal, and contention require different policies |
+| `FAIL_NON_SERIALIZED` is a data error | It indicates competing emissions were not serialized |
+| `emitNext` is always safer than `tryEmitNext` | `emitNext` applies a failure handler and default behavior; `tryEmitNext` lets you decide yourself |
+| If a subscriber cancels, the shared sink must close | One subscriber's cancellation does not necessarily terminate the sink |
+| Sinks guarantee durable delivery | Sinks are in-memory structures and do not replace a broker or persistent log |
 
-## 17. Quy trình triển khai Reactor Sinks
+## 17. Reactor Sinks Implementation Workflow
 
-Khi đưa một sink vào luồng dữ liệu realtime, hãy thực hiện theo thứ tự:
+When introducing a sink into a realtime data flow, follow this order:
 
-1. Xác định nguồn imperative nào cần phát dữ liệu vào Reactor.
-2. Chọn One hay Many theo số phần tử.
-3. Chọn unicast, multicast, direct hay replay theo số subscriber và yêu cầu dữ liệu.
-4. Đặt giới hạn buffer/replay phù hợp với kích thước event và tốc độ consumer.
-5. Expose `asMono()` hoặc `asFlux()` cho downstream; không chia sẻ đối tượng sink cho mọi thành phần.
-6. Dùng `tryEmitNext` khi cần kiểm soát từng kết quả phát.
-7. Phân biệt overflow, không có subscriber, cancellation, terminal và concurrent emission.
-8. Tuần tự hóa nhiều producer hoặc dùng retry contention có giới hạn.
-9. Quy định rõ drop, retry, reject hoặc persist cho từng loại event.
-10. Gắn terminal signal với lifecycle của event source.
-11. Tích hợp Flux view vào `@MessageMapping` nếu cần phát request-stream cho RSocket client.
-12. Đo emit result, subscriber count, queue pressure và latency; kiểm thử cancellation và overflow.
+1. Identify which imperative source needs to emit data into Reactor.
+2. Choose One or Many based on element count.
+3. Choose unicast, multicast, direct, or replay based on subscriber count and data requirements.
+4. Set buffer/replay bounds appropriate for event size and consumer speed.
+5. Expose `asMono()` or `asFlux()` to downstream; do not share the sink object with every component.
+6. Use `tryEmitNext` when you need control over every emission result.
+7. Distinguish overflow, zero subscribers, cancellation, terminal state, and concurrent emission.
+8. Serialize multiple producers or use bounded contention retry.
+9. Define explicit drop, retry, reject, or persist policies for each event type.
+10. Tie terminal signals to the event source's lifecycle.
+11. Integrate the Flux view into `@MessageMapping` when serving request-stream to RSocket clients.
+12. Measure emit results, subscriber counts, queue pressure, and latency; test cancellation and overflow.
 
-Reactor Sinks giúp nối nguồn phát dữ liệu imperative với pipeline reactive. Để luồng ổn định, producer phải chọn sink theo semantics của subscriber và coi `EmitResult` là một phần của hợp đồng phát dữ liệu. Khi mỗi loại thất bại có chính sách riêng, ứng dụng có thể kiểm soát mất dữ liệu, quá tải và vòng đời stream rõ ràng hơn.
+Reactor Sinks bridge imperative data producers with reactive pipelines. To keep the flow stable, the producer must select the sink based on subscriber semantics and treat `EmitResult` as part of the data-emission contract. When each failure kind has its own policy, the application can control data loss, overload, and stream lifecycles more cleanly.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `Sinks.One` biểu diễn một kết quả; `Sinks.Many` biểu diễn nhiều phần tử.
-- Unicast chỉ có một subscriber; multicast phát tới nhiều subscriber; replay giữ lịch sử cho subscriber đến muộn.
-- Direct sink không buffer và có thể bỏ phần tử khi subscriber thiếu demand.
-- `tryEmitNext` trả `Sinks.EmitResult`; phải kiểm tra kết quả.
-- `OK` không chứng minh client đã nhận hoặc xử lý event.
-- `FAIL_OVERFLOW` cần chính sách drop, backoff, persist hoặc reject.
-- `FAIL_NON_SERIALIZED` cần tuần tự hóa hoặc retry contention có giới hạn.
-- `FAIL_TERMINATED` và `FAIL_CANCELLED` là vấn đề lifecycle; không retry trên cùng sink.
-- Buffer và replay phải có giới hạn nếu stream sống lâu.
-- Sinks không thay thế broker bền vững hoặc acknowledgement nghiệp vụ.
+- `Sinks.One` represents a single result; `Sinks.Many` represents multiple elements.
+- Unicast allows only one subscriber; multicast emits to multiple subscribers; replay retains history for late subscribers.
+- Direct sinks do not buffer and may drop elements when subscribers lack demand.
+- `tryEmitNext` returns `Sinks.EmitResult`; you must inspect the result.
+- `OK` does not prove clients have received or processed the event.
+- `FAIL_OVERFLOW` requires a drop, backoff, persist, or reject policy.
+- `FAIL_NON_SERIALIZED` requires serialization or bounded contention retry.
+- `FAIL_TERMINATED` and `FAIL_CANCELLED` are lifecycle issues; do not retry on the same sink.
+- Buffers and replays must be bounded if streams are long-lived.
+- Sinks do not replace durable brokers or business acknowledgements.
 
-## Tài liệu tham khảo
+## References
 
 - [Project Reactor — Sinks Reference Guide](https://projectreactor.io/docs/core/release/reference/coreFeatures/sinks.html)
 - [Project Reactor — Sinks API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Sinks.html)
@@ -690,4 +690,3 @@ Reactor Sinks giúp nối nguồn phát dữ liệu imperative với pipeline re
 - [Project Reactor — Sinks.EmitResult API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Sinks.EmitResult.html)
 - [Project Reactor — Sinks.MulticastSpec API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Sinks.MulticastSpec.html)
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
-

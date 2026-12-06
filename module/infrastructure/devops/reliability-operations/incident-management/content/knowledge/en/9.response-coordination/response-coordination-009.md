@@ -1,651 +1,651 @@
-# Đánh giá lại tác động và nguồn lực khi tình huống thay đổi
+# Reassessing Impact and Resources as the Situation Evolves
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận biết những **tín hiệu làm thay đổi bức tranh sự cố** và chủ động yêu cầu đánh giá lại, thay vì tiếp tục hành động theo giả định ban đầu.
-2. Đánh giá lại **phạm vi, mức độ và xu hướng tác động** bằng dữ liệu về người dùng, dịch vụ, hành trình nghiệp vụ, SLI/SLO, tính toàn vẹn dữ liệu và rủi ro lan rộng.
-3. Rà soát **nguồn lực ứng phó thực tế**: con người, vai trò, kỹ năng chuyên môn, thời gian ca trực, quyền phê duyệt, quyền truy cập, công cụ và năng lực của hệ thống đích.
-4. Đề xuất tăng/giảm severity theo chính sách, điều chỉnh mục tiêu, tái ưu tiên hàng đợi, bổ sung hoặc giải phóng nguồn lực mà không làm gián đoạn các nhiệm vụ quan trọng.
-5. Ghi nhận quyết định tái đánh giá, truyền thông đúng đối tượng và bàn giao khi nhiều nhóm, nhiều vùng hoặc nhiều sự cố diễn ra đồng thời.
-6. Thực hành vòng **phát hiện thay đổi → đánh giá tác động và khả năng ứng phó → quyết định → phân bổ lại → xác minh → cập nhật**, với ví dụ và checklist có thể đưa vào runbook.
+1. Recognize **signals that change the incident picture** and proactively trigger reassessment instead of continuing under initial assumptions.
+2. Re-evaluate **scope, severity, and impact trends** using data on users, services, business journeys, SLIs/SLOs, data integrity, and risk of spread.
+3. Audit **real response capacity**: people, roles, domain skills, shift hours remaining, approval authorities, access permissions, tooling, and target system headroom.
+4. Propose policy-based severity upgrades/downgrades, adjust objectives, reprioritize queues, and add or release staffing without disrupting critical tasks.
+5. Record reassessment decisions, communicate accurately by audience, and hand off cleanly when multiple teams, regions, or concurrent incidents unfold.
+6. Practice the loop **detect change → reassess impact and response capacity → decide → reallocate → verify → update**, with examples and checklists ready for runbooks.
 
-Bài thuộc chương **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**. Năng lực này bao quát quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời chú trọng truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Chủ đề ở đây không phải cách chấm severity một lần lúc mở sự cố, mà là **cách làm lại đánh giá khi thực tế đã khác bản tóm tắt gần nhất**.
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency. The competency spans managing service incidents from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification—alongside emergency communications, blameless postmortems, runbook improvements, and drills. The focus here is not scoring severity once at open, but **reassessing when reality diverges from the latest summary**.
 
-> **Nguyên tắc:** Severity, kế hoạch xử lý và phân công người là **những đánh giá có thể thay đổi theo bằng chứng**. Giữ nguyên chúng chỉ để tránh phải thông báo lại có thể làm tình hình xấu hơn; đổi chúng quá thường xuyên mà không có căn cứ lại tạo nhiễu và gián đoạn. Incident Commander (IC) phải làm rõ **điều gì thay đổi, ảnh hưởng đến ai, có còn đủ năng lực ứng phó không và quyết định nào cần được điều chỉnh**.
+> **Principle:** Severity, remediation plans, and staffing are **assessments that evolve with evidence**. Freezing them just to avoid re-notifying stakeholders can worsen the incident; changing them erratically without evidence creates noise and churn. The Incident Commander (IC) must clarify **what changed, who is impacted, whether capacity remains sufficient, and which decisions need adjustment**.
 
-## 1. Vì sao cần tái đánh giá liên tục?
+## 1. Why Is Continuous Reassessment Needed?
 
-Khi tuyên bố sự cố, đội trực thường chỉ biết một phần triệu chứng: error rate tăng tại một vùng, một dịch vụ hết kết nối hoặc một luồng nghiệp vụ không hoàn tất. Sau vài phút, dữ liệu mới có thể cho thấy:
+At declaration time, on-call engineers often see only partial symptoms: rising error rates in one region, one service dropping connections, or one workflow failing. Minutes later, fresh evidence can show:
 
-- Lỗi ban đầu chỉ ở API nhưng thực tế ảnh hưởng **hành trình thanh toán end-to-end**.
-- Một vùng nhìn có vẻ ổn nhưng báo cáo khách hàng cho thấy nhóm sử dụng thiết bị khác vẫn gặp lỗi.
-- Thao tác giảm thiểu làm 5xx giảm, song **backlog và nguy cơ ghi trùng giao dịch** vẫn tồn tại.
-- Sự cố lan từ một thành phần sang phụ thuộc dùng chung.
-- Tỷ lệ lỗi không tăng thêm nhưng **hệ thống giám sát mất dữ liệu**, khiến sự ổn định không còn được xác nhận.
-- Người đang giữ Ops Lead phải xử lý một sự cố thứ hai, thiếu người có quyền đổi cấu hình production, hoặc ca trực sắp hết trong lúc thao tác chưa hoàn tất.
+- Initial API errors actually break the **end-to-end checkout journey**.
+- One region looks healthy while customer reports show users on a specific device segment still fail.
+- Mitigation cuts 5xx, yet **backlogs and duplicate-transaction risks** remain.
+- Failure spreads from one component into a shared dependency.
+- Error rates stop climbing, yet **monitoring loses data**, leaving stability unconfirmed.
+- The active Ops Lead gets pulled into a second incident, lacks production change authority, or approaches shift end mid-operation.
 
-Trong tất cả trường hợp trên, việc giữ nguyên severity, bố trí người và thứ tự hành động ban đầu có thể sai. **Đánh giá lại (reassessment)** là hoạt động có chủ đích để cập nhật bức tranh và thay đổi kế hoạch khi cần; không phải chỉ thay timestamp trên SITREP.
+In every case above, clinging to initial severity, staffing, and action order fails. **Reassessment** is a deliberate effort to update the picture and adjust plans when warranted—not merely updating the timestamp on a SITREP.
 
-### 1.1. Ba tầng cần tái đánh giá cùng nhau
+### 1.1. Three Layers Reassessed Together
 
-| Tầng | Câu hỏi trọng tâm | Ví dụ |
+| Layer | Core Question | Example |
 | --- | --- | --- |
-| **Tác động (impact)** | Ai, chức năng nào, vùng nào đang bị ảnh hưởng; dữ liệu và rủi ro thế nào? | Checkout APAC lỗi 12% request, có nhóm giao dịch timeout nhưng backend đã commit. |
-| **Nhu cầu ứng phó (response demand)** | Để xử lý tác động này, cần bao nhiêu nhánh điều tra/giảm thiểu/truyền thông và quyền quyết định nào? | Cần Payments, DB, Gateway, Security nếu có nghi vấn dữ liệu và Comms cho CS. |
-| **Năng lực ứng phó (response capacity)** | Ta thực sự có người, công cụ, quyền, thời gian và độ tập trung tương ứng không? | Có 2 on-call nhưng một người đang kiêm IC/Ops, thiếu DBA được cấp quyền. |
+| **Impact** | Who, which functions, and which regions are affected; what are the data and risk implications? | APAC checkout fails 12% of requests; some timed-out transactions committed backend. |
+| **Response demand** | How many investigation/mitigation/comms tracks and approval authorities does this impact require? | Needs Payments, DB, Gateway, Security if data risk deepens, plus Comms for CS. |
+| **Response capacity** | Do we actually have matching people, tools, permissions, time, and focus? | 2 on-call responders, yet one dual-hats IC/Ops and no authorized DBA is present. |
 
-**Tác động và nguồn lực có quan hệ hai chiều.** Tác động lan rộng làm tăng nhu cầu nhân lực; thiếu người có kỹ năng hoặc công cụ đo khiến khả năng giảm tác động chậm hơn, từ đó phải điều chỉnh mục tiêu và cách truyền thông. Đánh giá một tầng nhưng bỏ hai tầng còn lại dễ dẫn đến kế hoạch không khả thi.
+**Impact and capacity interact bidirectionally.** Spreading impact raises staffing demand; lacking skilled responders or observability slows impact reduction, requiring revised objectives and messaging. Assessing one layer while ignoring the other two yields unworkable plans.
 
-### 1.2. Tái đánh giá khác gì với cập nhật tình trạng?
+### 1.2. Reassessment vs. Routine Status Updates
 
-- **Cập nhật tình trạng:** “Tỷ lệ lỗi giảm từ 16% xuống 8%, Ops đang đo lại, cập nhật tiếp 09:30.”
-- **Tái đánh giá:** “Tỷ lệ lỗi giảm nhưng callback backlog tăng và chưa chứng minh transaction integrity. Chưa đủ điều kiện khôi phục; giữ nhiệm vụ đối soát P0, gọi thêm queue-oncall và hoãn replay.”
-- **Đổi kế hoạch:** “Vì phạm vi ảnh hưởng đã lan sang EU, bổ sung workstream Gateway EU, xem lại severity và chuyển 1 SME từ điều tra nguyên nhân sang xác minh ảnh hưởng người dùng.”
+- **Status update:** "Error rate dropped from 16% to 8%, Ops re-measuring, next update 09:30."
+- **Reassessment:** "Error rate fell yet callback backlog is rising and transaction integrity remains unproven. Not ready for recovery; keeping P0 reconciliation task, paging queue-oncall, holding replay."
+- **Plan adjustment:** "Since impact expanded to EU, adding EU Gateway workstream, reviewing severity, and shifting 1 SME from root-cause deep dive to user-impact verification."
 
-Một SITREP tốt là đầu vào và đầu ra của quá trình tái đánh giá. Không phải mọi dữ kiện mới đều cần đổi severity hay điều người; nhưng **mọi thay đổi quan trọng cần được xem xét và ghi kết luận**.
+A good SITREP is both input and output of reassessment. Not every new fact changes severity or staffing; yet **every material shift must be evaluated and its conclusion recorded**.
 
-## 2. Khi nào phải kích hoạt đánh giá lại?
+## 2. When Must Reassessment Trigger?
 
-IC có thể tái đánh giá theo nhịp định kỳ của runbook, nhưng **không chờ lịch khi có tín hiệu quan trọng**.
+The IC can reassess on the runbook's periodic cadence, yet **never wait for the clock when critical signals arrive**.
 
-### 2.1. Những trigger theo tác động và rủi ro
+### 2.1. Impact- and Risk-Driven Triggers
 
-| Tín hiệu | Vì sao cần xem lại? | Hành động khởi đầu |
+| Signal | Why Revisit? | Initial Action |
 | --- | --- | --- |
-| Lỗi xuất hiện ở **vùng, dịch vụ hoặc luồng người dùng mới** | Blast radius lớn hơn giả định, có thể thay severity và người cần gọi | Xác nhận nguồn/phạm vi, cập nhật bản đồ tác động, gọi owner phụ thuộc. |
-| Mức độ thất bại hoặc độ trễ tăng nhanh | Phương án hiện tại có thể không theo kịp | Báo IC ngay, xem khả năng ngăn lan rộng/điều chỉnh cadence. |
-| Phát hiện **mất, ghi trùng, lộ hoặc sai lệch dữ liệu** | Chỉ số khả dụng không phản ánh hết mức nghiêm trọng | Kích hoạt playbook liên quan, đặt guardrail, gọi quyền chuyên môn/phê duyệt. |
-| SLO/SLI hoặc hành trình nghiệp vụ trọng yếu xấu đi | Một lỗi kỹ thuật nhỏ có thể gây tác động kinh doanh lớn | Đối chiếu tiêu chí severity với bằng chứng mới. |
-| Monitoring/Synthetic/CS **mâu thuẫn** | Có thể hiểu sai mức độ hoặc bỏ sót nhóm người dùng | Giao kiểm chứng và ghi phạm vi chưa rõ, tránh tuyên bố recovered. |
-| Phương án giảm thiểu **không hiệu quả, gây tác dụng phụ hoặc chạm điểm dừng** | Mục tiêu, rủi ro và nguồn lực cần đổi ngay | Dừng/đảo ngược theo runbook, phối hợp Ops/IC, gọi hỗ trợ cần thiết. |
-| Khôi phục một phần, backlog hoặc dữ liệu vẫn chưa rõ | Có nguy cơ giảm severity/quân số quá sớm | Chuyển trọng tâm sang xác minh, giữ owner theo dõi. |
-| Khôi phục được xác nhận hoặc xảy ra tái phát | Cần thay pha ứng phó, nhịp/nhân sự hoặc mở lại hành động | Đối chiếu tiêu chí runbook, công bố thay đổi phù hợp. |
+| Errors appear in a **new region, service, or user journey** | Blast radius exceeds assumptions; may alter severity and paging | Verify source/scope, update impact map, page dependency owner. |
+| Failure rate or latency climbs sharply | Current plan may not keep pace | Alert IC immediately; evaluate containment/tightening cadence. |
+| **Data loss, duplication, exposure, or corruption** detected | Availability metrics understate severity | Trigger relevant playbooks, lock guardrails, summon domain/approval authorities. |
+| Critical SLO/SLI or business journeys worsen | Small technical bug may carry major business harm | Re-check severity criteria against fresh evidence. |
+| Monitoring / synthetics / CS **contradict** | May misjudge severity or miss impacted user cohorts | Assign verification and mark unverified scope; hold recovery claims. |
+| Mitigation **underperforms, causes side effects, or hits stop triggers** | Objectives, risks, and staffing must pivot immediately | Halt/revert per runbook, align Ops/IC, summon needed help. |
+| Partial recovery while backlog or data stays unclear | Risk of downgrading severity or releasing staff too early | Shift focus to verification, keep monitoring owners. |
+| Recovery confirmed or recurrence detected | Must transition phase, cadence/staffing, or reopen actions | Match runbook criteria and announce changes appropriately. |
 
-### 2.2. Những trigger theo khả năng ứng phó
+### 2.2. Capacity-Driven Triggers
 
-| Tín hiệu | Vấn đề có thể xảy ra | Cần xem xét |
+| Signal | Potential Problem | What to Review |
 | --- | --- | --- |
-| Một owner giữ nhiều nhiệm vụ P0 và bắt đầu trễ `report_by` | Quá tải hoặc không đủ thời gian quan sát | Chia task, chuyển đầu mối hoặc giảm WIP. |
-| Thiếu chuyên gia hoặc người có quyền phê duyệt | Phương án an toàn không thể thực hiện | Escalation theo runbook, điều chỉnh phạm vi hoặc dùng giải pháp thay thế được phép. |
-| Thay ca trong lúc rollback/failover đang chạy | Khoảng trống điều phối và nguy cơ thao tác xung đột | Bàn giao có ACK, xác minh trạng thái job trước khi chuyển quyền. |
-| Incident khác cùng lúc cần cùng SME hoặc công cụ | Tranh chấp nguồn lực và ưu tiên | Điều phối liên incident, gọi backup, công bố giới hạn năng lực. |
-| Nhà cung cấp/phụ thuộc không phản hồi | Thời gian khôi phục và giả định phương án bị thay đổi | Gọi escalation vendor/đầu mối hợp đồng và tìm cách giảm tác động tại phía mình. |
-| Chat, pager, dashboard hoặc đường vào hệ thống lỗi | Mất khả năng nhìn thấy hoặc điều phối | Dùng kênh dự phòng, ghi trạng thái “chưa xác minh”. |
-| Người trực mệt hoặc có nguy cơ thao tác sai do ca kéo dài | Rủi ro vận hành tăng dù số nhân lực trên giấy không đổi | Sắp lịch thay ca, có người kiểm tra chéo cho hành động rủi ro. |
+| One owner holds multiple P0 tasks and starts missing `report_by` | Overload or insufficient observation bandwidth | Split tasks, transfer ownership, or cut WIP. |
+| Missing specialist or authorized approver | Safe options cannot execute | Escalate per runbook, re-scope, or pick authorized alternatives. |
+| Shift ends mid-rollback or failover | Coordination gap and conflicting-edit risk | ACKed handoff, verify server job state before switching control. |
+| Another concurrent incident demands the same SME or tool | Resource contention and priority clashes | Coordinate across incidents, call backups, announce capacity limits. |
+| Vendor or external dependency unresponsive | Changes recovery timeline and option assumptions | Trigger vendor/contract escalation and cut impact on our side. |
+| Chat, pager, dashboard, or system access fails | Loss of visibility or coordination | Switch to fallback channels; mark states "unverified." |
+| Responders fatigued or error-prone from prolonged shifts | Operational error risk rises even though headcount looks flat | Schedule relief handoffs; add peer checks on risky actions. |
 
-**Quan sát trạng thái chưa đủ:** bảng trực ghi có ba người “on-call” không chứng minh ba người đang khả dụng hoặc đã nhận vai trò. Cần biết họ đã ACK, có quyền, có tải công việc và có thể báo lại đúng lúc không.
+**Roster presence is not capacity:** seeing three names "on call" does not prove all three are available or accepted roles. Confirm ACKs, permissions, current load, and ability to report on time.
 
-## 3. Đánh giá lại tác động: đi từ tín hiệu kỹ thuật đến người dùng
+## 3. Reassessing Impact: Moving from Technical Signals to User Reality
 
-Severity và nguồn lực nên dựa trên **hậu quả thực tế và rủi ro có thể dự báo hợp lý**, không chỉ một biểu đồ 5xx.
+Severity and staffing should reflect **real consequences and credibly foreseeable risk**, never a single 5xx chart alone.
 
-### 3.1. Sáu chiều tác động cần xem
+### 3.1. Six Dimensions of Impact to Check
 
-| Chiều | Câu hỏi | Ví dụ bằng chứng |
+| Dimension | Question | Example Evidence |
 | --- | --- | --- |
-| **Khả dụng và chất lượng** | Luồng nào không sử dụng được, latency tăng bao nhiêu, có workaround không? | SLI, APM, synthetic end-to-end, tỷ lệ thành công nghiệp vụ. |
-| **Phạm vi** | Vùng, tenant, nhóm người dùng, thiết bị, phiên bản nào bị ảnh hưởng? | Segmentation theo region/client/version, ticket CS, mẫu kiểm thử. |
-| **Thời gian** | Tác động bắt đầu khi nào, kéo dài hay tái phát, cửa sổ dữ liệu còn mới không? | Timestamp có múi giờ, metrics window, lịch sử cảnh báo. |
-| **Tính toàn vẹn/an ninh** | Có nguy cơ mất, sai, ghi trùng hoặc lộ dữ liệu, truy cập bất thường không? | Đối soát transaction, audit logs, bằng chứng Security theo quyền. |
-| **Hậu quả nghiệp vụ/người dùng** | Hành trình trọng yếu, doanh thu, hoạt động điều hành hay nghĩa vụ nào bị ảnh hưởng? | Đơn giao dịch thất bại, hỗ trợ khách hàng, đầu mối nghiệp vụ. |
-| **Khả năng lan rộng và phụ thuộc** | Có thể lan sang service, pool, vùng, nhà cung cấp nào? | Dependency map, capacity, trace, failover/queue lag. |
+| **Availability and quality** | Which flows are unusable, how high is latency, is there a workaround? | SLIs, APM, end-to-end synthetics, business success rates. |
+| **Scope** | Which regions, tenants, cohorts, devices, or versions are hit? | Segmentation by region/client/version, CS tickets, test probes. |
+| **Timing** | When did it start, is it sustained or recurring, is data fresh? | Timezone-aware timestamps, metric windows, alert history. |
+| **Integrity / security** | Any risk of data loss, corruption, duplication, exposure, or suspicious access? | Transaction reconciliation, audit logs, authorized security evidence. |
+| **Business / user consequence** | Which core journeys, revenue, operations, or obligations are affected? | Failed orders, CS load, business stakeholders. |
+| **Spread and dependencies** | Could it cascade to other services, pools, regions, or vendors? | Dependency maps, capacity, traces, failover/queue lag. |
 
-Cần phân biệt ba cấp phát biểu:
+Separate three levels of claims:
 
-- **Đã xác nhận:** “Synthetic checkout thất bại 7/10 lần tại điểm kiểm thử Singapore, 09:10–09:15 ICT.”
-- **Ước lượng có giới hạn:** “Khoảng 10–15% request checkout APAC có lỗi theo telemetry đang có; chưa quy đổi được thành số khách hàng.”
-- **Giả thuyết/rủi ro:** “Có thể một số request timeout đã commit; đang đối soát để đánh giá nguy cơ retry.”
+- **Confirmed:** "Synthetic checkout failed 7/10 runs at Singapore probe, 09:10–09:15 ICT."
+- **Bounded estimate:** "Roughly 10–15% of APAC checkout requests show errors in available telemetry; cannot translate to unique customer count."
+- **Hypothesis/risk:** "Timed-out requests may have committed; reconciling to evaluate retry risk."
 
-Không ghi “15% khách hàng bị ảnh hưởng” chỉ vì metric nói “15% request thất bại”. **Đơn vị đo, mẫu số, phạm vi và cửa sổ** phải rõ; lượng request không bằng lượng người dùng hay lượng giao dịch.
+Never write "15% of customers impacted" just because a metric reads "15% failed requests." **Units, denominators, scope, and time windows** must stay explicit; request volume does not equal users or transactions.
 
-### 3.2. Xác định “blast radius” theo đồ thị phụ thuộc
+### 3.2. Mapping Blast Radius via Dependencies
 
-Một sự cố Database không nhất thiết chỉ tác động service gắn tên DB. Hãy hỏi:
+A Database incident rarely affects only the service named DB. Ask:
 
-1. Những dịch vụ nào đang phụ thuộc trực tiếp hoặc gián tiếp?
-2. Những hành trình người dùng nào đi qua dịch vụ đó?
-3. Có vùng/tenant/nhóm traffic nào vẫn hoạt động tốt để dùng làm đối chứng?
-4. Hành động giảm thiểu như chuyển traffic có đưa tải sang thành phần khác không?
-5. Nếu kiểm soát lỗi ở lớp Gateway, có thể vẫn còn hậu quả ở hàng đợi hoặc dữ liệu hậu xử lý không?
+1. Which services depend on it directly or transitively?
+2. Which user journeys traverse that service?
+3. Are any regions/tenants/traffic slices still healthy as controls?
+4. Do mitigations like traffic shifting push load onto other components?
+5. If errors clear at the Gateway, could queues or downstream reconciliation still carry damage?
 
-Sơ đồ ví dụ:
+Illustrative diagram:
 
 ```mermaid
 flowchart LR
-    U["Người dùng checkout"] --> G["API Gateway"]
+    U["Checkout Users"] --> G["API Gateway"]
     G --> P["Payments API"]
     P --> D[("Transaction DB")]
     P --> Q["Callback Queue"]
     Q --> W["Fulfilment / Reconciliation"]
     G --> A["Auth Service"]
     D -. "Saturation / timeout" .-> P
-    P -. "Timeout nhưng có thể đã commit" .-> Q
+    P -. "Timed out yet possibly committed" .-> Q
 ```
 
-Nếu lỗi ban đầu xuất hiện ở Gateway nhưng nguyên nhân/rủi ro liên quan DB và queue, **bản đồ tác động phải được mở rộng**. Có thể cần owner kiểm tra transaction integrity và callback backlog, kể cả khi metric Gateway đã giảm.
+If errors surfaced at Gateway while root risks touch DB and queues, **the impact map must expand**. You may still need owners checking transaction integrity and callback backlogs even after Gateway metrics drop.
 
-### 3.3. Độ tin cậy của dữ liệu cũng là dữ kiện cần đánh giá
+### 3.3. Data Reliability Must Also Be Reassessed
 
-Đội ứng phó có thể mất monitoring đúng lúc một phần hệ thống hỏng. Khi dữ liệu thiếu:
+Teams can lose monitoring right when infrastructure breaks. When data goes missing:
 
-- Ghi **UNKNOWN / TELEMETRY DEGRADED** với thời điểm bắt đầu thiếu, không thay bằng “không có lỗi”.
-- Dùng synthetic, customer reports hoặc metrics của phụ thuộc làm bằng chứng bổ sung, nêu giới hạn.
-- Phân công owner khôi phục khả năng đo nếu việc đó làm thay đổi quyết định hiện tại.
-- Giữ guardrail, mức cảnh giác và thông báo về bất định, thay vì hạ cấp sự cố chỉ vì biểu đồ ngừng phát lỗi.
+- Record **UNKNOWN / TELEMETRY DEGRADED** with when gaps started—never substitute "no errors."
+- Use synthetics, customer reports, or dependency metrics as supplemental evidence, noting limits.
+- Assign an owner to restore observability if it affects active decisions.
+- Maintain guardrails, vigilance, and uncertainty notices rather than downgrading severity just because charts went silent.
 
-Bằng chứng mâu thuẫn không nhất thiết nghĩa một bên sai: Gateway 5xx có thể giảm trong khi hành trình checkout vẫn thất bại do bước hậu xử lý. Cần **kiểm tra phạm vi đo**, không lấy trung bình các con số khác đơn vị.
+Conflicting evidence does not automatically mean one source is broken: Gateway 5xx may fall while checkout still fails downstream. **Check measurement scope**, never average metrics across incompatible units.
 
-## 4. Cập nhật severity theo chính sách, không theo cảm tính
+## 4. Updating Severity by Policy, Not Gut Feel
 
-Severity là công cụ huy động và ưu tiên ứng phó. Nó thường phản ánh **mức tác động và tính khẩn cấp**, nhưng định nghĩa, quyền quyết định và nghĩa vụ thông báo **thuộc chính sách tổ chức**.
+Severity drives mobilization and priority. It usually mirrors **impact magnitude and urgency**, while exact definitions, decision rights, and notification obligations **belong to organizational policy**.
 
-### 4.1. Nguyên tắc đánh giá lại severity
+### 4.1. Principles for Re-Evaluating Severity
 
-1. **Tập hợp dữ kiện mới:** phạm vi, chức năng, dữ liệu, an toàn, thời gian và khả năng lan rộng.
-2. **Đối chiếu bảng severity hiện hành:** áp dụng tiêu chí nội bộ; không tự dùng ngưỡng số phần trăm minh họa của bài học.
-3. **Nhận biết khoảng trống bằng chứng:** có thể chọn cách ứng phó thận trọng khi rủi ro cao dù chưa đủ số liệu; ghi lý do và người xem lại.
-4. **Xác định người có quyền chốt:** IC hoặc vai trò được chính sách giao; Security/Privacy/Business tham gia nếu cần.
-5. **Ghi severity cũ → mới, thời điểm hiệu lực, căn cứ và trách nhiệm mới.**
-6. **Kích hoạt tác động vận hành:** gọi thêm vai trò, đổi cadence, yêu cầu truyền thông và phê duyệt phù hợp.
-7. **Công bố cho đúng người:** Comms xử lý nội bộ/đối ngoại theo quy trình, tránh ba nhóm dùng ba mức độ khác nhau.
+1. **Gather fresh facts:** scope, function, data, safety, duration, spread potential.
+2. **Check active severity table:** apply internal criteria; never adopt illustrative lesson percentages as rules.
+3. **Acknowledge evidence gaps:** respond conservatively under high risk even before full metrics arrive; record rationale and reviewer.
+4. **Confirm decision authority:** IC or policy-designated role; involve Security/Privacy/Business when needed.
+5. **Log old → new severity, effective time, basis, and updated ownership.**
+6. **Trigger operational effects:** page additional roles, adjust cadence, update messaging and approval paths.
+7. **Publish to right audiences:** Comms aligns internal/external notices per process so three teams don't use three severities.
 
-Không đợi mọi giả thuyết kỹ thuật được giải quyết mới đánh giá lại severity nếu ảnh hưởng thực đã rõ. Ngược lại, **không tự động hạ severity ngay sau một phép đo tích cực**, khi backlog và tính toàn vẹn dữ liệu còn chưa được xác minh.
+Do not wait for every technical hypothesis to settle before upgrading severity when real impact is clear. Conversely, **never auto-downgrade severity right after one positive graph** while backlogs and data integrity remain unverified.
 
-### 4.2. Tình huống minh họa: đổi cấp
+### 4.2. Illustrative Scenario: Changing Severity
 
-| Dữ kiện mới | Câu hỏi cần cân nhắc | Quyết định có thể hợp lý |
+| New Fact | Questions to Weigh | Reasonable Decision |
 | --- | --- | --- |
-| Một vùng có tỷ lệ lỗi tăng, chức năng chính ảnh hưởng | Có đủ ngưỡng của mức hiện tại? Phạm vi nào đã xác minh? | Duy trì severity tạm, ưu tiên giảm thiểu. |
-| Tác động lan sang nhiều vùng hoặc kênh nghiệp vụ trọng yếu | Có vượt tiêu chí mức cao hơn? Có cần thêm IC/Comms/Ops? | Đề xuất nâng severity theo policy, huy động backup. |
-| Có dấu hiệu giao dịch có nguy cơ ghi trùng | Chính sách dữ liệu/an ninh có trigger riêng? | Thận trọng bảo vệ dữ liệu, gọi chuyên gia, xem xét nâng cấp. |
-| 5xx giảm sau rollback nhưng synthetic một vùng vẫn lỗi | Có đạt điều kiện khôi phục và rủi ro đã đóng chưa? | Chưa hạ cấp chỉ dựa vào một metric. |
-| Các vùng hoạt động ổn định, đối soát đạt điều kiện runbook | Cần tiếp tục response khẩn hay chuyển theo dõi? | Xem xét hạ nhịp/giải phóng nguồn lực và xác nhận phục hồi đúng quy trình. |
+| Errors rise in one region, core flow impacted | Meets current level thresholds? Verified scope? | Maintain provisional severity, prioritize mitigation. |
+| Impact spreads across multiple regions or core business channels | Crosses higher level criteria? Needs extra IC/Comms/Ops? | Propose severity upgrade per policy, mobilize backups. |
+| Signs of potential duplicate transactions | Do data/security policies define separate triggers? | Prioritize data protection, summon specialists, consider escalation. |
+| 5xx drops post-rollback while one region's synthetics fail | Are recovery criteria met and risks closed? | Hold off downgrading based on one metric alone. |
+| Regions stabilize and reconciliation passes runbook checks | Still need emergency response or move to monitoring? | Consider loosening cadence/releasing staff and confirming recovery properly. |
 
-Đây không phải bảng ánh xạ cố định từ tình huống sang SEV-1/SEV-2/SEV-3. Tổ chức có thể định nghĩa severity theo doanh thu, phạm vi người dùng, SLO, dữ liệu, nghĩa vụ thông báo hoặc kết hợp nhiều yếu tố.
+This is not a hard-coded map from scenarios to SEV-1/SEV-2/SEV-3. Organizations define severity by revenue, user counts, SLOs, data sensitivity, notification mandates, or combinations thereof.
 
-### 4.3. Mẫu quyết định đổi severity
+### 4.3. Severity-Change Decision Template
 
 ```text
 [IMPACT / SEVERITY REVIEW] INC-20260416-0042 | 09:24 ICT
-Current severity: SEV-2 (tạm) | Proposed: SEV-1
-New evidence: Synthetic checkout lỗi tại APAC và một nhóm người dùng EU;
-              mẫu đối soát cho thấy request timeout có thể đã commit.
-Known impact: Một phần thanh toán không hoàn tất; phạm vi người dùng chính
-              xác và tính toàn vẹn giao dịch chưa xác minh.
-Policy mapping: <tiêu chí severity nội bộ được dùng>
-Decision authority: <người/role có quyền theo policy>
-Decision: <chốt hoặc giữ chờ, nêu lý do>
+Current severity: SEV-2 (provisional) | Proposed: SEV-1
+New evidence: Synthetic checkout failing in APAC and a subset of EU users;
+              reconciliation sample shows timed-out requests may have committed.
+Known impact: Subset of payments incomplete; exact affected user scope and
+              transaction integrity remain unverified.
+Policy mapping: <internal severity criteria applied>
+Decision authority: <authorized role per policy>
+Decision: <approved or pending, with rationale>
 Operational consequences:
-  - Gọi thêm owner Gateway EU, DB/reconciliation và Comms dự phòng.
-  - Cập nhật cadence, SITREP, action board và runbook escalation.
-Next reassessment: 09:34 ICT hoặc NGAY khi có rủi ro mới.
+  - Page EU Gateway owner, DB/reconciliation, and backup Comms.
+  - Update cadence, SITREP, action board, and runbook escalations.
+Next reassessment: 09:34 ICT or IMMEDIATELY on new risks.
 Evidence/timeline: <link>
 ```
 
-Phần `Decision` phải được người có quyền thực sự điền; template không thay thế phê duyệt. Nếu chưa chốt, severity hiện hành vẫn cần được hiển thị rõ cùng mức cảnh giác/điều kiện báo ngay.
+`Decision` must be completed by someone actually holding authority; templates do not substitute for approval. While pending, display current active severity clearly alongside vigilance and immediate-alert rules.
 
-## 5. Đánh giá nguồn lực: đếm người chưa đủ
+## 5. Auditing Capacity: Counting Heads Is Not Enough
 
-Nguồn lực ứng phó không chỉ là số người online. Cần xem **tải việc, kỹ năng, quyền, công cụ, thời gian và khả năng phối hợp**.
+Response capacity is more than people online. Check **workload, skills, permissions, tooling, time, and coordination bandwidth**.
 
-### 5.1. Bảng rà soát năng lực thực tế
+### 5.1. Practical Capacity Audit Table
 
-| Nhóm nguồn lực | Cần kiểm tra | Dấu hiệu thiếu hụt |
+| Resource Group | What to Check | Signs of Shortage |
 | --- | --- | --- |
-| **Chỉ huy/điều phối** | IC đã ACK, có người thay thế, có Scribe và nhịp cập nhật? | IC tự debug trong lúc nhiều quyết định chờ, không ai giữ timeline. |
-| **Điều tra** | Có SME đúng dependency, công cụ/log, quyền đọc và đầu mối tổng hợp? | Nhiều giả thuyết không có người kiểm tra, mỗi nhóm nhìn một nguồn mâu thuẫn. |
-| **Giảm thiểu/khôi phục** | Có Ops Lead, executor, verifier, quyền đổi production và rollback plan? | Người có quyền phê duyệt vắng, task READY nhưng không ai thực thi an toàn. |
-| **Truyền thông** | Comms/backup ACK, có quyền phát và quy trình duyệt không? | CS hỏi riêng kỹ sư, mốc status page sắp trễ, thông tin mâu thuẫn. |
-| **Hạ tầng/công cụ** | Metrics, logs, traces, pager, chat, incident tool, bridge, automation còn hoạt động? | Không thể đánh giá hiệu quả hoặc gửi lệnh, mất đường liên lạc. |
-| **Thời gian và sự tập trung** | Ca trực còn bao lâu, mỗi người đang giữ bao nhiêu task, có incident khác? | Owner liên tục trễ report_by, thao tác khẩn bị ngắt bởi họp/nhắc. |
-| **Nhà cung cấp/phụ thuộc ngoài** | Có đầu mối hỗ trợ và cơ chế escalation cần thiết không? | Phụ thuộc suy giảm kéo dài nhưng không có xác nhận từ vendor. |
-| **Quyền và quy định** | Có approver, Security/Privacy/Legal khi loại sự cố yêu cầu? | Phương án khả thi về kỹ thuật nhưng không được phép thực hiện. |
+| **Command / coordination** | IC ACKed, backup available, Scribe and cadence active? | IC debugging directly while decisions pile up; nobody maintaining timeline. |
+| **Investigation** | SMEs covering key dependencies, tools/logs, read access, consolidator? | Many hypotheses untested; teams citing conflicting dashboards. |
+| **Mitigation / recovery** | Ops Lead, executor, verifier, production edit rights, rollback plan? | Approver absent; `READY` tasks stalled with no safe executor. |
+| **Communications** | Comms/backup ACKed, publishing authority, approval path? | CS pinging engineers directly, status-page deadlines slipping, conflicting info. |
+| **Infrastructure / tools** | Metrics, logs, traces, pager, chat, incident tool, bridge, automation up? | Cannot measure outcomes, issue commands, or communicate. |
+| **Time and focus** | Shift time left, tasks per person, competing incidents? | Owners repeatedly miss `report_by`; urgent work interrupted by sync pings. |
+| **Vendors / external dependencies** | Support contacts and required escalation paths ready? | Downstream degradation drags on with zero vendor confirmation. |
+| **Authority and compliance** | Approvers, Security/Privacy/Legal available when incident type demands? | Technically viable option blocked from executing. |
 
-Một đội có năm người nhưng chỉ một người biết xử lý DB và người đó đã giữ ba việc P0 có thể **thiếu năng lực hơn đội ba người với trách nhiệm phù hợp**. Tái đánh giá cần dựa vào **nút thắt thực tế**, không quy kết “đội ngũ không cố gắng”.
+A five-person team with only one DB expert already holding three P0 tasks can be **more capacity-constrained than a three-person team with balanced ownership**. Reassess based on **real bottlenecks**, never blaming "lack of effort."
 
-### 5.2. Phân biệt khả dụng, được giao và đang gánh việc
+### 5.2. Distinguishing Available, Assigned, and Loaded
 
-| Trạng thái người | Có nên tính là năng lực sẵn dùng? | Cần làm gì? |
+| Responder Status | Count as Usable Capacity? | Action Needed |
 | --- | --- | --- |
-| Được liệt kê trong lịch trực nhưng chưa phản hồi page | **Chưa** | Gọi backup/escalation theo runbook. |
-| Đã ACK vai trò nhưng đang xử lý incident khác | **Chỉ theo năng lực còn lại đã xác nhận** | Thống nhất ưu tiên liên incident, tìm người khác nếu tải lớn. |
-| Có kỹ năng nhưng thiếu quyền production/approval | **Có thể hỗ trợ chuẩn bị/điều tra**, chưa chắc thực thi | Gọi người có quyền, không tự vượt chính sách. |
-| Đang thao tác production bất đồng bộ | **Đã bận với việc rủi ro**, không giao thêm việc xung đột | Theo dõi job, bảo vệ tập trung và chuẩn bị backup. |
-| Sắp hết ca và có người kế nhiệm ACK | **Có thể chuyển giao có kiểm soát** | Handoff trạng thái, quyền, rủi ro và thời điểm hiệu lực. |
-| Đã hoàn tất việc và không còn rủi ro liên quan | **Có thể tái phân công/giải phóng** | IC cập nhật board và vai trò, không giữ trong bridge vô thời hạn. |
+| Listed on schedule yet hasn't replied to page | **Not yet** | Page backup / escalate per runbook. |
+| ACKed role yet handling another incident | **Only up to confirmed remaining capacity** | Align cross-incident priorities; pull others if overloaded. |
+| Skilled yet lacks production/approval rights | **Can help prep/investigate**, not execute | Summon authorized roles; never bypass policy. |
+| Running async production operation | **Occupied with risky work**, add no conflicting tasks | Monitor job, protect focus, prep backup. |
+| Near shift end with ACKed successor | **Eligible for controlled handoff** | Transfer state, permissions, risks, and effective time. |
+| Finished work with no remaining risk | **Eligible to reassign/release** | IC updates board and roster instead of holding them on bridge indefinitely. |
 
-Ghi rõ **khả năng nhận thêm việc**, không chỉ trạng thái “online”. Một chuyên gia được gọi đến để tư vấn trong 10 phút không mặc nhiên là owner của toàn bộ workstream.
+Track **capacity to take new work**, not merely "online" status. Someone pulled in for 10-minute advice does not automatically own an entire workstream.
 
-### 5.3. Theo dõi WIP, bottleneck và phụ thuộc
+### 5.3. Tracking WIP, Bottlenecks, and Dependencies
 
-**Work in progress (WIP)** là số công việc đang được làm dở. Khi WIP quá nhiều so với năng lực, thời gian chuyển ngữ cảnh tăng và những việc quan trọng nhất có thể không tiến triển.
+**Work in progress (WIP)** is active unfinished work. When WIP outstrips capacity, context-switching spikes and top-priority items stall.
 
-IC/Ops nên hỏi:
+IC/Ops should ask:
 
-- Mỗi owner đang gánh bao nhiêu việc **cần quyết định trong vòng tới**?
-- Task nào không tiến triển vì một người/đầu vào/phê duyệt?
-- Có việc ít ưu tiên nhưng đang tiêu tốn kỹ sư cần cho vấn đề P0?
-- Những thao tác nào có thể hoãn để bảo vệ một thay đổi production quan trọng?
-- Có thể dùng báo cáo bất đồng bộ và đầu mối luồng thay vì buộc mọi người vào bridge?
+- How many **imminent-decision items** does each owner carry right now?
+- Which tasks stall waiting on one person, input, or approval?
+- Is low-priority work tying up an engineer needed on a P0 risk?
+- Which edits can wait to protect a critical production change?
+- Can async reports and stream leads replace holding everyone on a bridge?
 
-Ví dụ, `DB-01` đối soát dữ liệu và `MIT-04` xem xét replay phụ thuộc vào cùng một DBA. Thay vì giao thêm năm nhiệm vụ, IC có thể bảo vệ thời gian DBA cho đối soát; tạm giữ replay ở trạng thái BLOCKED và giao một SME khác theo dõi dashboard.
+For example, `DB-01` reconciliation and `MIT-04` replay prep both rely on one DBA. Instead of piling on five more items, IC protects the DBA's time for reconciliation, keeps replay `BLOCKED`, and assigns another SME to watch dashboards.
 
-## 6. Quy trình tái đánh giá có cấu trúc
+## 6. Structured Reassessment Loop
 
-Một vòng tái đánh giá có thể ngắn nếu dữ kiện rõ, hoặc sâu hơn khi ảnh hưởng lan rộng. Giữ nguyên một khuôn hỏi giúp tránh quên rủi ro và trách nhiệm.
+Reassessment can be quick when facts are clear, or deeper as impact expands. Keeping a steady question structure avoids missed risks and gaps.
 
 ```mermaid
 flowchart TD
-    A["Trigger: tác động, rủi ro hoặc năng lực thay đổi"] --> B["Xác minh bằng chứng mới và khoảng trống dữ liệu"]
-    B --> C["Đánh giá lại phạm vi, severity và khả năng lan rộng"]
-    C --> D["Rà nguồn lực: owner, WIP, kỹ năng, quyền, công cụ, ca trực"]
-    D --> E{"Kế hoạch hiện tại còn đủ và an toàn?"}
-    E -- "Có" --> F["Giữ kế hoạch; ghi lý do và mốc xem lại"]
-    E -- "Không" --> G["IC/role có thẩm quyền chốt ưu tiên, escalations và guardrails"]
-    G --> H["Phân bổ lại task, người, phạm vi và cadence"]
-    H --> I["Owner ACK, xác nhận hành động đang chạy và phụ thuộc"]
-    I --> J["Cập nhật SITREP, action board, decision log và Comms"]
+    A["Trigger: impact, risk, or capacity changes"] --> B["Verify fresh evidence and data gaps"]
+    B --> C["Reassess scope, severity, and spread risk"]
+    C --> D["Audit capacity: owners, WIP, skills, permissions, tools, shifts"]
+    D --> E{"Current plan still sufficient and safe?"}
+    E -- "Yes" --> F["Hold plan; record rationale and next review"]
+    E -- "No" --> G["IC/authorized role adjusts priorities, escalations, guardrails"]
+    G --> H["Reallocate tasks, staffing, scope, and cadence"]
+    H --> I["Owners ACK; verify active changes and dependencies"]
+    I --> J["Update SITREP, action board, decision log, Comms"]
     F --> J
-    J --> K["Xác minh sau thay đổi; quay lại quan sát trigger"]
+    J --> K["Verify post-change; return to watching triggers"]
     K --> A
 ```
 
-### Bước 1 — Nhận trigger, không chờ cuộc họp kế
+### Step 1 — Catch Triggers Early Without Waiting for a Meeting
 
-Bất cứ owner nào phát hiện lỗi lan rộng, rủi ro dữ liệu, thiếu người giữ việc nguy hiểm hoặc công cụ quan sát lỗi phải báo đúng đường khẩn. Tin đầu tiên tối thiểu có:
+Any owner spotting spreading errors, data risks, unowned hazardous work, or broken observability reports immediately via urgent paths. Initial notice contains at least:
 
-- Incident ID và thời điểm.
-- Điều đã quan sát/nguồn/cửa sổ; phân biệt giả thuyết.
-- Tác động/rủi ro mới so với SITREP gần nhất.
-- Việc đang chạy có cần dừng hoặc bảo vệ không.
-- Ai cần tham gia quyết định ngay.
+- Incident ID and timestamp.
+- Observations/sources/windows separated from hypotheses.
+- New impact/risk delta vs. latest SITREP.
+- Any active tasks needing immediate halt or protection.
+- Who must join the decision right away.
 
-### Bước 2 — Lập “ảnh trước và sau”
+### Step 2 — Build a "Before and After" Picture
 
-Tái đánh giá phải trả lời **điều gì thay đổi so với lúc kế hoạch được chốt**:
+Reassessment must answer **what shifted since the plan was locked**:
 
-| Thuộc tính | Trước | Sau / mới biết | Chênh lệch cần hành động |
+| Dimension | Before | After / Newly Learned | Gap Requiring Action |
 | --- | --- | --- | --- |
-| Phạm vi | Chỉ APAC | Có thêm báo cáo EU, chưa đối chiếu hoàn toàn | Gọi chủ dịch vụ EU, xác minh vùng. |
-| Tính chất lỗi | Checkout thất bại | Một số timeout đã commit | Giữ guardrail không replay, gọi DB. |
-| Xu hướng | 5xx tăng | 5xx giảm sau mitigation nhưng synthetic còn lỗi | Chuyển một phần nguồn lực sang xác minh end-to-end. |
-| Năng lực | Ops có 2 owner | Một owner sang incident khác | Phân lại task và gọi backup đã ACK. |
-| Công cụ | Dashboard còn đủ dữ liệu | Telemetry pool B trễ 10 phút | Không kết luận khỏe; dùng synthetic/nguồn phụ. |
+| Scope | APAC only | EU reports arriving, not fully checked | Page EU owner, segment metrics by region. |
+| Failure mode | Checkout failing | Some timeouts committed | Hold no-replay guardrail, pull in DB. |
+| Trend | 5xx climbing | 5xx dropped post-mitigation yet synthetics still fail | Shift capacity to end-to-end verification. |
+| Capacity | Ops has 2 owners | One owner pulled to another incident | Reassign tasks and get backup ACK. |
+| Tooling | Dashboards current | Pool B telemetry lagging 10 min | Do not conclude healthy; use synthetics/alt sources. |
 
-Cột “sau” có thể ghi **chưa xác minh**. Đừng trì hoãn mọi quyết định chỉ vì chưa thể hoàn thiện toàn bộ bảng; chọn biện pháp thận trọng trong quyền hạn.
+The "After" column can read **unverified**. Never freeze every decision waiting to fill every cell perfectly; take cautious authorized steps meanwhile.
 
-### Bước 3 — Chốt tác động đến mục tiêu và severity
+### Step 3 — Lock Impacts on Objectives and Severity
 
-IC xác định mục tiêu trước mắt có cần thay đổi không:
+IC decides whether immediate objectives must shift:
 
-- Từ “tìm nguyên nhân checkout 5xx” sang “bảo vệ tính toàn vẹn giao dịch và ngăn ảnh hưởng lan rộng”.
-- Từ “triển khai rollback” sang “xác minh traffic shift và tránh thay đổi xung đột”.
-- Từ “giảm lỗi nhanh” sang “kiểm tra ổn định, backlog và giao dịch trước khi tuyên bố recovered”.
+- From "find checkout 5xx root cause" to "protect transaction integrity and halt spread."
+- From "execute rollback" to "verify traffic shift and block conflicting edits."
+- From "cut errors fast" to "check stability, backlog, and transactions before declaring recovered."
 
-Nếu dữ kiện phù hợp tiêu chí nâng/hạ severity, người được phân quyền chốt và ghi nhận. Các phương án giảm thiểu **không tự trao quyền** chạy lệnh mới hoặc bỏ phê duyệt chỉ vì đã tăng severity.
+If evidence crosses policy severity thresholds, the authorized role upgrades/downgrades and logs it. Mitigations **never gain extra execution rights or skip approvals** merely because severity rose.
 
-### Bước 4 — Đo “năng lực so với nhu cầu” và tìm nút thắt
+### Step 4 — Compare Capacity Against Demand and Locate Bottlenecks
 
-Không cần công thức nhân lực giả chính xác; dùng câu hỏi vận hành:
+Skip fake mathematical staffing formulas; ask operational questions:
 
-- Có **đúng người có năng lực và quyền** để xử lý tác động trọng yếu ngay bây giờ?
-- Với nhịp hiện tại, các task P0 có thể báo kết quả trong vòng quyết định tiếp không?
-- Có task bị chặn do thiếu người/phê duyệt hoặc có người bị đặt vào hai nhiệm vụ xung đột?
-- Có cần tách IC khỏi việc debug, tăng Scribe/Comms hoặc thêm SME cho phụ thuộc mới?
-- Nếu gọi thêm người, họ có nhiệm vụ cụ thể hay chỉ làm tăng tiếng ồn?
+- Do we have **the right people with skills and permissions** on top risks right now?
+- At current load, can P0 tasks deliver before the next decision cycle?
+- Are tasks blocked on missing approvers/permissions, or is someone double-booked on conflicting work?
+- Must IC step back from debugging, or add Scribe/Comms/SME help for new dependencies?
+- If we summon more responders, do they have concrete deliverables or just add noise?
 
-Chỉ bổ sung người **đúng vai và đúng mục tiêu**. Mời 30 kỹ sư vào kênh nhưng không có owner/đầu ra có thể khiến IC quá tải hơn.
+Add people **only to clear roles and deliverables**. Inviting 30 engineers with no owners or outputs swamps the IC further.
 
-### Bước 5 — Ra quyết định phân bổ lại
+### Step 5 — Make Reallocation Decisions
 
-Các lựa chọn có thể là:
+Options include:
 
-- Gọi **backup/on-call bổ sung** cho một workstream.
-- Đặt một người làm **lead** tổng hợp nhánh mới, giảm số báo cáo trực tiếp lên IC.
-- Chuyển một SME từ kiểm tra root cause chưa cấp bách sang xác minh rủi ro dữ liệu.
-- Dừng task không còn giá trị, hoặc hoãn các thay đổi xung đột trong action queue.
-- Kéo một approver/Security/Privacy/Business liaison vào **đúng quyết định**.
-- Chia thời gian trực thành ca có bàn giao, tránh người giữ production change kiệt sức.
-- Giảm mức độ họp toàn đội và bảo vệ thời gian cho Ops/Investigation.
-- Khi tác động đã ổn định: thu hẹp war room, trả người về lịch trực nhưng giữ owner monitoring.
+- Paging **backup/secondary on-call** for a workstream.
+- Naming a **sub-lead** for a new branch to reduce direct pings to IC.
+- Shifting an SME from non-urgent root-cause digging to data-risk checks.
+- Canceling obsolete tasks or holding conflicting queue edits.
+- Pulling an approver or Security/Privacy/Business liaison for **one exact decision**.
+- Splitting long responses into ACKed shifts before operators burn out.
+- Cutting all-hands calls and shielding Ops/Investigation focus.
+- Once stable: shrinking the war room and returning staff while retaining monitoring owners.
 
-Tất cả việc phân lại trách nhiệm phải có **người nhận mới ACK và mốc chuyển giao**; không để hai người cùng tin người kia đang điều hành.
+Every reassignment requires **incoming owner ACK and handoff time**; never leave two people assuming the other is driving.
 
-### Bước 6 — Công bố và kiểm tra lại sau quyết định
+### Step 6 — Publish and Verify After Adjusting
 
-Quyết định cần tạo ra **thay đổi cụ thể** trong incident record, SITREP, action board, danh sách vai trò và Comms. Sau đó xem việc thêm người/đổi ưu tiên **thực sự giải quyết nút thắt** hay chỉ làm board dài hơn.
+Decisions must produce **concrete updates** across the incident record, SITREP, action board, role roster, and Comms. Then verify whether adding people or shifting priorities **actually cleared the bottleneck** rather than just lengthening the board.
 
-## 7. Mẫu tái đánh giá dùng trong Incident Command
+## 7. Reassessment Templates for Incident Command
 
-### 7.1. Mẫu “Reassessment Card”
+### 7.1. "Reassessment Card" Template
 
 ```text
 [REASSESSMENT] INC-20260416-0042 | as of 09:28 ICT (UTC+07:00)
-Trigger: checkout error lan sang vùng EU; DB thấy timeout đã commit.
-Severity hiện tại: SEV-2 (tạm); đánh giá cấp mới: đang đối chiếu policy.
-Impact CONFIRMED: APAC checkout lỗi; synthetic EU có thất bại trong mẫu mới.
-Impact UNKNOWN: số khách hàng thực, có ghi trùng transaction không.
+Trigger: checkout errors spreading to EU; DB saw committed timeouts.
+Current severity: SEV-2 (provisional); upgrade review: checking policy.
+Impact CONFIRMED: APAC checkout failing; EU synthetics failing in new sample.
+Impact UNKNOWN: actual customer count, whether duplicate transactions occurred.
 Data/source: <dashboard> 09:23–09:27; <synthetic> 09:26–09:28.
-Risk/guardrail: Không replay callback; không tuyên bố hồi phục.
+Risk/guardrail: Do not replay callbacks; do not declare recovery.
 Objectives:
-  O1 — bảo vệ transaction integrity (P0), owner @db-oncall.
-  O2 — giảm checkout lỗi theo vùng (P0), owner @ops-lead.
-  O3 — xác minh EU và thông báo phù hợp (P1), owner @eu-oncall.
+  O1 — protect transaction integrity (P0), owner @db-oncall.
+  O2 — cut checkout errors by region (P0), owner @ops-lead.
+  O3 — verify EU scope and align messaging (P1), owner @eu-oncall.
 Response capacity:
-  IC: @ic-oncall (ACK); Ops: @ops-lead (ACK, đang gánh 2 action).
-  DB: @db-oncall (ACK, cần queue-oncall hỗ trợ).
-  EU: @eu-oncall (CHỜ ACK).
+  IC: @ic-oncall (ACK); Ops: @ops-lead (ACK, holding 2 actions).
+  DB: @db-oncall (ACK, needs queue-oncall support).
+  EU: @eu-oncall (PENDING ACK).
   Comms: @comms-primary (ACK); backup: @comms-secondary.
-  Approval/tool blocker: <nếu có>.
-Decision requested:
-  1. Gọi EU backup nếu primary không ACK theo runbook.
-  2. Giữ replay BLOCKED, dồn nguồn lực vào đối soát.
-  3. Xem severity/cadence theo policy khi EU impact được xác nhận.
-Next review: 09:38 ICT, hoặc NGAY nếu phát hiện mất/ghi trùng dữ liệu.
+  Approval/tool blockers: <if any>.
+Decisions requested:
+  1. Page EU backup if primary fails to ACK per runbook.
+  2. Hold replay BLOCKED, focus capacity on reconciliation.
+  3. Review severity/cadence per policy once EU impact confirmed.
+Next review: 09:38 ICT, or IMMEDIATELY on data loss/duplication.
 Record/timeline: <link>
 ```
 
-Mẫu nhắc rõ **điều biết và chưa biết**, rồi nêu nhu cầu nhân lực tương ứng. Không dùng trạng thái “CHỜ ACK” như một người đã nhận việc; IC phải bố trí đầu mối tạm hoặc backup.
+Notice how it separates **knowns and unknowns** before mapping staffing needs. Never treat `PENDING ACK` as active ownership; IC arranges interim coverage or backups.
 
-### 7.2. Mẫu quyết định tái phân bổ nguồn lực
+### 7.2. Resource Reallocation Decision Template
 
 ```text
 [RESOURCE / PRIORITY DECISION] INC-20260416-0042 | D-07 | 09:30 ICT
-Bằng chứng: synthetic EU cho thấy lỗi mới; transaction retry chưa đủ an toàn.
-Mục tiêu ưu tiên: bảo vệ dữ liệu trước replay; giảm ảnh hưởng đa vùng.
-Quyết định:
-- INV-ROOTCAUSE-04: giảm ưu tiên, giữ owner nhưng hoãn phép thử production.
-- INV-DB-02: tiếp tục đối soát, owner @db-oncall; gọi @queue-oncall hỗ trợ.
-- INV-EU-01: giao @eu-oncall, yêu cầu ACK và báo lại trước 09:36.
-- MIT-REPLAY-03: tiếp tục BLOCKED, không được tự khởi chạy.
-- Comms: chuẩn bị cập nhật phạm vi mới, chỉ nêu dữ kiện đã xác minh.
-Ràng buộc: mọi production change phải theo approval/guardrail hiện hành.
-Người chốt: <IC/vai trò được ủy quyền theo chính sách>
-Scribe: cập nhật board, timeline và SITREP; next review 09:38.
+Evidence: EU synthetics show new failures; transaction retry safety unproven.
+Priority objective: protect data before replay; contain multi-region impact.
+Decisions:
+- INV-ROOTCAUSE-04: deprioritize; keep owner yet defer production tests.
+- INV-DB-02: continue reconciliation, owner @db-oncall; page @queue-oncall to assist.
+- INV-EU-01: assign @eu-oncall, require ACK and report back before 09:36.
+- MIT-REPLAY-03: remain BLOCKED, no ad-hoc execution.
+- Comms: prepare scope update citing verified facts only.
+Constraint: all production changes obey active approvals and guardrails.
+Decision owner: <IC / policy-authorized role>
+Scribe: update board, timeline, and SITREP; next review 09:38.
 ```
 
-Một quyết định tốt thể hiện **việc nào dừng, việc nào tiếp tục, ai thực sự nhận và khi nào đánh giá lại**. “Gọi thêm đội EU” mà không có đầu ra rõ ràng chỉ tạo thêm người tham gia, chưa tăng khả năng khôi phục.
+Strong decisions clarify **what stops, what continues, who genuinely owns it, and when it re-evaluates**. Saying "pull in EU team" without deliverables adds attendees without adding recovery capacity.
 
-### 7.3. Mẫu chuyển ưu tiên khi giảm tác động nhưng còn rủi ro
+### 7.3. Reprioritizing When Impact Drops Yet Risk Remains
 
 ```text
 [PHASE / RESOURCE REVIEW] INC-20260416-0042 | 10:05 ICT
-Tình trạng: Gateway 5xx đã cải thiện, synthetic các vùng đạt cửa sổ quan sát
-             theo runbook. Backlog/callback vẫn đang đối soát.
-Đã xác minh: biện pháp giảm thiểu hoạt động trong phạm vi kiểm tra.
-Chưa xác minh: xử lý giao dịch tồn đọng và khả năng retry an toàn.
-Quyết định:
-- Giữ @db-oncall + @queue-oncall chịu trách nhiệm đối soát.
-- Ops chuyển trọng tâm từ triển khai sang VERIFYING/MONITORING.
-- Giải phóng SME không còn task mở sau khi họ ACK kết thúc.
-- IC công bố nhịp cập nhật thưa hơn theo policy, giữ trigger tái phát.
-- Comms cập nhật “đang theo dõi”, chưa tự tuyên bố RESOLVED.
-Điểm xem lại: <mốc cụ thể có múi giờ>.
+Status: Gateway 5xx improved; regional synthetics passed runbook observation
+        window. Callback backlog still under reconciliation.
+Verified: mitigation functioning within tested scope.
+Unverified: queued transaction handling and safe retry boundaries.
+Decisions:
+- Retain @db-oncall + @queue-oncall accountable for reconciliation.
+- Ops shifts focus from deployment to VERIFYING/MONITORING.
+- Release SMEs with no open tasks once they ACK handoff/completion.
+- IC announces looser update cadence per policy, keeping recurrence triggers.
+- Comms updates "monitoring," without declaring RESOLVED prematurely.
+Next review: <exact timestamp with timezone>.
 ```
 
-## 8. Escalation khi yêu cầu vượt năng lực hiện tại
+## 8. Escalating When Demand Exceeds Current Capacity
 
-**Escalation** có thể nhằm nhận thêm kỹ năng, quyền phê duyệt, nguồn lực, quyết định liên tổ chức hoặc hỗ trợ đối tác. Nó không nhất thiết có nghĩa “đổ trách nhiệm lên cấp trên”.
+**Escalation** secures extra skills, approvals, staffing, cross-team alignment, or vendor help. It does not mean "dumping accountability upward."
 
-### 8.1. Chọn đúng kiểu escalation
+### 8.1. Picking the Right Escalation Path
 
-| Nút thắt | Hướng escalation | Thông tin cần chuẩn bị |
+| Bottleneck | Escalation Target | Info to Prepare |
 | --- | --- | --- |
-| Không có owner kỹ thuật | Backup on-call, chủ dịch vụ, điều phối ca trực | ID, ảnh hưởng, kỹ năng cần, mốc cần phản hồi, task cụ thể. |
-| Thiếu quyền production hoặc phê duyệt | Approver/emergency change authority theo policy | Phương án, lợi ích, rủi ro, blast radius, rollback, bằng chứng. |
-| Nghi vấn dữ liệu/an ninh | Security/Privacy/DB/Legal theo playbook tương ứng | Dữ kiện phù hợp quyền, phạm vi, nhu cầu bảo toàn chứng cứ, điều kiện dừng. |
-| Nhiều nhóm tranh chấp cùng SME | IC các incident và người điều phối nguồn lực có thẩm quyền | Tác động/ưu tiên từng incident, WIP, đường thay thế và nguy cơ nếu trì hoãn. |
-| Phụ thuộc nhà cung cấp | Vendor support/đầu mối hợp đồng và liaison nội bộ | Ticket, mức ảnh hưởng, vùng, thời điểm, thông tin kỹ thuật được phép chia sẻ. |
-| Lỗi công cụ điều phối/quan sát | Owner hệ thống công cụ và kênh dự phòng | Phạm vi lỗi, khả năng mất trạng thái, cách ghi timeline tạm. |
-| Sự cố kéo dài, đội trực quá tải | Quản lý vận hành/đầu mối staffing theo quy trình | Lịch trực, nhiệm vụ đang chạy, cần bàn giao gì và khi nào. |
+| Missing technical owner | Backup on-call, service owner, shift coordinator | ID, impact, needed skills, response deadline, concrete task. |
+| Missing production rights or approval | Approver / emergency change authority per policy | Option, benefits, risks, blast radius, rollback, evidence. |
+| Data / security suspicion | Security/Privacy/DB/Legal per playbook | Permission-appropriate facts, scope, evidence preservation, stop conditions. |
+| Two incidents fighting over one SME | Both ICs and authorized resource coordinator | Impact/priority per incident, WIP, substitutes, delay risks. |
+| Vendor dependency | Vendor support / contract contact and internal liaison | Ticket, impact, region, timestamps, shareable technical facts. |
+| Coordination / observability tool failure | Tool owner and fallback channels | Failure scope, state-loss risk, temporary timeline plan. |
+| Prolonged incident, fatigued on-call team | Operations manager / staffing lead per process | Roster, active tasks, what needs handoff and when. |
 
-### 8.2. Thông điệp gọi hỗ trợ tốt
+### 8.2. Strong Support-Request Message
 
 ```text
 [ESCALATION — RESOURCE NEEDED] INC-20260416-0042 | 09:31 ICT
-Mức độ hiện hành: SEV-2 (đang được đánh giá lại theo policy)
-Tác động: Checkout APAC lỗi; nghi vấn lan đến EU; transaction integrity chưa rõ.
-Cần: 1 SME queue có quyền truy vấn callback và khả năng đối soát an toàn.
-Việc cụ thể: INV-DB-02 hỗ trợ kiểm tra backlog/idempotency, chỉ đọc.
-Tại sao khẩn: quyết định replay/khôi phục phụ thuộc kết quả này.
-Guardrail: Không replay/sửa dữ liệu khi chưa được phê duyệt.
-Báo lại mong muốn: <theo runbook/escalation>;
-                    phản hồi ACK/DECLINE để IC phân việc.
-Kênh/record: <incident link> | Đầu mối: @ic-oncall
+Current level: SEV-2 (under reassessment per policy)
+Impact: APAC checkout failing; suspected spread to EU; transaction integrity unclear.
+Need: 1 queue SME with callback read permissions and safe reconciliation skill.
+Specific task: assist INV-DB-02 checking backlog/idempotency, read-only.
+Why urgent: replay/recovery decisions depend on this output.
+Guardrail: Do not replay or alter data without approval.
+Desired reply: <per runbook/escalation>;
+               reply ACK/DECLINE so IC can allocate tasks.
+Channel/record: <incident link> | Contact: @ic-oncall
 ```
 
-Không gửi toàn bộ log nhạy cảm hoặc PII trong tin gọi hỗ trợ. Cung cấp đường dẫn được cấp quyền khi người nhận thực sự cần chứng cứ.
+Never paste raw sensitive logs or PII into escalation calls. Provide permissioned links when recipients genuinely need raw evidence.
 
-### 8.3. Nếu người được gọi vẫn không khả dụng
+### 8.3. If the Paged Responder Still Cannot Help
 
-- Theo dõi chuỗi page/ACK/DECLINE và mốc chuyển cấp của runbook.
-- Đặt task ở **PENDING_ACK/BLOCKED** nếu chưa có owner; không giả vờ đang thực hiện.
-- Tìm phương án giảm ảnh hưởng an toàn khác trong quyền cho phép, ghi giới hạn.
-- Cập nhật mức bất định và ETA nếu có đánh giá đáng tin; **không hứa khôi phục vì đã gửi escalation**.
-- Nếu sự cố liên quan nghĩa vụ khẩn cấp, sử dụng đường xử lý ưu tiên theo chính sách; thiếu chuyên gia không cho phép bỏ guardrail.
+- Track page/ACK/DECLINE trail and runbook escalation timers.
+- Keep tasks in `PENDING_ACK/BLOCKED` until owned; never pretend work is underway.
+- Look for safe alternative mitigations within current authority, noting limits.
+- Update uncertainty levels and credible ETAs if any; **never promise recovery just because you escalated**.
+- For regulated urgent obligations, invoke policy priority paths; missing specialists never justify skipping guardrails.
 
-## 9. Điều phối nguồn lực giữa nhiều incident
+## 9. Coordinating Capacity Across Concurrent Incidents
 
-Một on-call có thể đồng thời nhận cảnh báo của hai sự cố; một dependency chung (ví dụ Database) có thể khiến nhiều incident tranh chấp người hoặc khả năng triển khai.
+One on-call may receive pages for two incidents at once; a shared dependency (like a Database) may create staffing or deployment contention across incidents.
 
-### 9.1. Không quyết định ưu tiên bằng việc ai nhắn nhiều hơn
+### 9.1. Never Prioritize by Who Pings Loudest
 
-Khi tranh nguồn lực, hai IC hoặc đầu mối điều phối có thẩm quyền cần trao đổi bằng dữ kiện:
+When competing for resources, ICs or authorized coordinators compare facts:
 
-- Impact và rủi ro dữ liệu/người dùng của từng incident.
-- Severity theo chính sách và mức khẩn của quyết định đang chờ.
-- Kỹ năng/quyền mà chỉ một người có, khả năng thay bằng backup.
-- Hành động nào sẽ bị trì hoãn và rủi ro của sự chậm trễ.
-- Có thể đưa một chuyên gia vào vai trò tư vấn ngắn thay vì kiêm owner hai incident?
-- Có nguy cơ hai nhóm cùng thay đổi tài nguyên dùng chung không?
+- User impact and data/safety risks of each incident.
+- Policy severity and urgency of pending decisions.
+- Skills/permissions held uniquely by one person vs. backup availability.
+- Which actions will stall and the cost of delaying each.
+- Can one specialist consult briefly instead of owning both incidents?
+- Do both incidents risk editing a shared resource concurrently?
 
-Ví dụ:
+Example:
 
-| Nguồn lực | Incident A | Incident B | Cách xử lý phù hợp |
+| Resource | Incident A | Incident B | Sound Resolution |
 | --- | --- | --- | --- |
-| DBA duy nhất có quyền thay đổi schema | Đang đối soát transaction có nguy cơ ghi trùng | Đang phân tích một lỗi báo cáo ít ảnh hưởng | Điều phối ưu tiên theo tác động/rủi ro, tìm SME đọc log thay cho B. |
-| Gateway executor | Đang chuyển traffic checkout | Incident khác định rollback ingress chung | Đặt change coordinator và thứ tự thao tác, không cho hai nơi cùng ghi. |
-| Communications Lead | Hai incident đều có cập nhật khách hàng | Nhịp cập nhật trùng nhau | Gọi backup, tách owner lịch, giữ thông điệp và incident ID riêng. |
+| Sole DBA with schema rights | Reconciling transactions at risk of duplicate writes | Analyzing a low-impact reporting bug | Prioritize by impact/risk; find a log-reading SME for B. |
+| Gateway executor | Shifting checkout traffic | Another incident wants to roll back shared ingress | Assign a change coordinator and execution sequence; block concurrent writes. |
+| Communications Lead | Both incidents need customer notices | Update windows overlap | Page backup, split schedule owners, keep messages and IDs distinct. |
 
-Giữ **incident ID, timeline và quyết định riêng** trừ khi chính sách xác định hai báo cáo thực sự là cùng một sự cố. Nếu phụ thuộc chung, đặt liaison và liên kết bản ghi; không tự gộp vì thời gian trùng.
+Keep **separate incident IDs, timelines, and decisions** unless policy confirms both reports describe one single incident. On shared dependencies, name a liaison and cross-link records; never merge solely due to overlapping timing.
 
-### 9.2. Tránh “chiếm” tài nguyên bằng quyền sở hữu cũ
+### 9.2. Never "Steal" Capacity via Stale Ownership
 
-Khi IC quyết định chuyển một SME sang incident ưu tiên cao hơn:
+When the IC moves an SME to a higher-priority incident:
 
-1. Xác định có task hoặc production change đang chạy dở không.
-2. Bàn giao task theo mẫu, xác nhận người mới **ACK**, chốt thời điểm hiệu lực.
-3. Ghi những guardrail và quyết định còn tác dụng, không để automation cũ tự chạy.
-4. Cập nhật owner/task board ở cả hai incident tương ứng với công việc thực tế.
-5. Thông báo nhịp báo cáo mới cho các bên phụ thuộc.
+1. Check for in-flight tasks or active production changes.
+2. Hand off tasks formally, confirm incoming **ACK**, and lock effective time.
+3. Log active guardrails and decisions; ensure old automation cannot keep firing.
+4. Update owners/task boards across both incidents to mirror live work.
+5. Notify dependent stakeholders of revised report-back times.
 
-Một người rời bridge không đồng nghĩa mọi job họ đã kích hoạt đã dừng; xác minh trạng thái hệ thống và cơ chế kiểm soát đồng thời trước khi trao quyền thao tác cho người mới.
+Leaving a bridge does not stop jobs an engineer already triggered; verify live system state and concurrency controls before transferring edit control.
 
-## 10. Bàn giao và chăm sóc tính bền vững của ca trực
+## 10. Shift Handoffs and Sustainable Operations
 
-Sự cố có thể kéo dài hơn thời gian một người có thể tập trung an toàn. Khi tái đánh giá nguồn lực, cần phân biệt **năng lực lý thuyết** với **năng lực duy trì theo ca**.
+Incidents can outlast safe human attention spans. When reassessing capacity, distinguish **theoretical headcount** from **sustainable shift coverage**.
 
-### 10.1. Những rủi ro khi kéo dài ứng phó
+### 10.1. Risks of Prolonged Responses
 
-- IC giữ vai trò liên tục và không còn đủ khả năng theo dõi bức tranh rộng.
-- Một executor liên tục đổi cấu hình mà không có người kiểm tra chéo các guardrail.
-- Người mới nhận ca chưa có quyền vào dashboard, pipeline, kho dữ liệu hoặc kênh.
-- Owner cũ đã rời nhưng bản tin `report_by` vẫn gắn người đó.
-- Nhân sự bị giữ ở bridge dù không còn có nhiệm vụ, làm giảm lực lượng trực cho sự cố mới.
+- IC stays on continuously and loses big-picture judgment.
+- Executor keeps tweaking configs without peer guardrail checks.
+- Incoming shift lacks dashboard, pipeline, data-store, or channel access.
+- Outgoing owner signs off while `report_by` reminders still target them.
+- Staff stay pinned on a bridge with zero active work, starving response to new incidents.
 
-Cách xử lý không phải áp một thời lượng ca mặc định cho mọi tổ chức, mà là dùng chính sách trực/phúc lợi hiện hành, **bố trí kế nhiệm sớm trước khi người cũ mất khả năng điều phối**.
+The fix is not imposing one arbitrary shift length worldwide, but applying your on-call welfare policy and **arranging successors early before outgoing owners burn out**.
 
-### 10.2. Handoff theo rủi ro thay vì kể toàn bộ lịch sử
+### 10.2. Risk-Focused Handoffs Over Reciting Full History
 
 ```text
 [REASSESSMENT / SHIFT HANDOFF] INC-20260416-0042 | 10:00 ICT
-Vai trò chuyển: Operations Lead @ops-a -> @ops-b (đề xuất)
-Severity/state: SEV-2 / MITIGATING (theo incident record)
-Impact hiện tại: Checkout APAC đang cải thiện; backlog chưa xác minh.
-Mục tiêu: Xác minh end-to-end và transaction integrity trước khi resolved.
-Action đang chạy: MIT-07 đã đổi route; VER-03 đang đo synthetic.
-Guardrail: Không replay callback nếu chưa có đối soát và approval.
-Rủi ro: Pool B còn ít headroom; cần quan sát khi traffic tăng.
-Blocker: INV-DB-02 chờ queue-oncall; liên kết <task board>.
-Decision còn mở: Có mở rộng traffic shift sau cửa sổ đo không?
-Mốc báo lại: Ops 10:12, DB 10:15, Comms 10:20 ICT.
-Nguồn: <SITREP> <change log> <timeline>
-@ops-b xin [ACK OPS HANDOFF] sau khi kiểm tra job, dashboard và quyền.
+Role transfer: Operations Lead @ops-a -> @ops-b (proposed)
+Severity/state: SEV-2 / MITIGATING (per incident record)
+Current impact: APAC checkout improving; backlog unverified.
+Objective: Verify end-to-end and transaction integrity before resolved.
+Active action: MIT-07 updated route; VER-03 measuring synthetics.
+Guardrail: Do not replay callbacks without reconciliation and approval.
+Risk: Pool B headroom tight; watch closely as traffic climbs.
+Blocker: INV-DB-02 waiting on queue-oncall; link <task board>.
+Open decision: Expand traffic shift after measurement window?
+Report checkpoints: Ops 10:12, DB 10:15, Comms 10:20 ICT.
+Sources: <SITREP> <change log> <timeline>
+@ops-b please [ACK OPS HANDOFF] after verifying job, dashboards, and permissions.
 
-[ACK OPS HANDOFF] Tôi nhận Ops từ 10:00 ICT;
-đã kiểm tra trạng thái job, guardrail và các nhiệm vụ đang mở.
+[ACK OPS HANDOFF] Taking Ops from 10:00 ICT;
+checked job state, guardrails, and open tasks.
 
-[ROLE UPDATE] Ops @ops-a -> @ops-b hiệu lực 10:00 ICT.
+[ROLE UPDATE] Ops @ops-a -> @ops-b effective 10:00 ICT.
 ```
 
-Không ghi bàn giao đã hoàn tất khi người kế nhiệm chưa ACK. Nếu ca cũ không thể tiếp tục, IC dùng đường dự phòng theo runbook và ghi người đang giữ trách nhiệm tạm, ưu tiên an toàn của thay đổi đang thực thi.
+Never mark handoff complete before successor ACK. If the outgoing shift drops unexpectedly, the IC activates runbook fallbacks and records interim ownership, prioritizing safety of running changes.
 
-### 10.3. Khi nào giải phóng nguồn lực?
+### 10.3. When Should Staffing Be Released?
 
-Có thể cân nhắc trả SME không còn nhiệm vụ khi:
+Consider returning unneeded SMEs when:
 
-- Ảnh hưởng đã được kiểm soát trong phạm vi phù hợp; không còn quyết định phụ thuộc ngay vào SME đó.
-- Task của họ DONE, CANCELLED hoặc được bàn giao rõ.
-- Guardrail, quyền thao tác và job production đã về trạng thái an toàn.
-- Có đầu mối monitoring/verification, backup và trigger gọi lại.
-- Comms vẫn biết ai sẽ nhận thông tin và khi nào cập nhật.
+- Impact is contained within acceptable scope and no imminent decisions depend on that SME.
+- Their tasks are `DONE`, `CANCELLED`, or cleanly handed off.
+- Guardrails, edit locks, and production jobs are in safe states.
+- Monitoring/verification owners, backups, and re-page triggers exist.
+- Comms knows who receives updates and when.
 
-**Giải phóng người không phải kết thúc incident.** Có thể chuyển từ đội phản ứng lớn sang nhóm theo dõi gọn khi vẫn còn cần xác minh khôi phục và đối soát.
+**Releasing people is not closing the incident.** You can scale down from a large response to a lean monitoring crew while recovery and reconciliation verification continue.
 
-## 11. Case study: checkout lỗi lan vùng trong lúc thiếu người có quyền dữ liệu
+## 11. Case Study: Regional Spread Amid Missing Data Permissions
 
-Tình huống sau là **mô phỏng học tập**, không phải sự cố thật. Mã, thời điểm, chỉ số và ngưỡng chỉ để minh họa cách quyết định; **tiêu chí severity và quyền phải dùng theo policy tổ chức thực tế**.
+Simulated learning scenario, not a real incident. IDs, timestamps, metrics, and thresholds illustrate decision logic; **use your real organizational policies for severity and authority**.
 
-Một nền tảng thương mại điện tử có Gateway, Payments API, Transaction DB và Callback Queue. Checkout APAC bắt đầu lỗi; on-call tuyên bố `INC-20260416-0042` lúc **09:12 ICT**, severity tạm `SEV-2`. IC và Ops đã ACK; DBA đang giữ một nhiệm vụ đối soát; Comms chuẩn bị cập nhật cho CS.
+An e-commerce platform runs Gateway, Payments API, Transaction DB, and Callback Queue. APAC checkout starts failing; on-call declares `INC-20260416-0042` at **09:12 ICT**, provisional `SEV-2`. IC and Ops ACK; DBA runs reconciliation; Comms preps CS notice.
 
-### 11.1. Bức tranh ban đầu
+### 11.1. Initial Picture
 
 ```text
 [SITREP #1] INC-20260416-0042 | as of 09:16 ICT
-Severity: SEV-2 (tạm) | State: INVESTIGATING
-Impact confirmed: Checkout APAC lỗi tăng; Gateway 5xx khoảng 16%
-                  request trong cửa sổ 09:11–09:15.
-Unknown: số khách hàng, root cause, trạng thái giao dịch timeout.
+Severity: SEV-2 (provisional) | State: INVESTIGATING
+Impact confirmed: APAC checkout errors elevated; Gateway 5xx ~16%
+                  of requests in 09:11–09:15 window.
+Unknown: customer count, root cause, timed-out transaction status.
 Objectives:
-  - O1: ngăn lỗi lan rộng, owner @ops-lead.
-  - O2: bảo vệ tính toàn vẹn giao dịch, owner @db-oncall.
+  - O1: prevent spread, owner @ops-lead.
+  - O2: protect transaction integrity, owner @db-oncall.
 Resources:
   - IC @ic-a (ACK), Ops @ops-a (ACK), DB @db-a (ACK), Comms @comms-a (ACK).
 Next update: 09:26 ICT | Evidence: <dashboard> <timeline>
 ```
 
-Bản đầu chỉ biết một vùng và chưa có rủi ro dữ liệu được chứng minh. Nhóm ưu tiên dừng rollout và phân tích routing, đồng thời kiểm tra an toàn giao dịch.
+Initially only one region is known and no data risk is proven. The team pauses rollout, checks routing, and checks transaction safety.
 
-### 11.2. Dòng sự kiện làm thay đổi nhu cầu ứng phó
+### 11.2. Event Stream Shifting Response Demand
 
-| Giờ ICT | Dữ kiện hoặc biến động | Ý nghĩa cần tái đánh giá |
+| Time (ICT) | Fact or Shift | Reassessment Implication |
 | --- | --- | --- |
-| **09:18** | DB phát hiện một số request timeout đã được ghi thành công backend. | Rủi ro retry/replay chưa rõ; thêm guardrail và ưu tiên đối soát. |
-| **09:21** | CS nhận phản ánh khách hàng EU; synthetic EU thất bại 4/10 mẫu. | Có thể mở rộng blast radius; chưa quy đổi thành toàn bộ EU bị ảnh hưởng. |
-| **09:23** | Ops đề xuất chuyển traffic có kiểm soát khỏi pool A, nhưng pool B headroom hạn chế. | Cần phân công capacity verifier/approver, không chạy đổi traffic thiếu kiểm tra. |
-| **09:25** | DBA đang điều tra nhưng không có quyền đọc callback logs; backup DBA đang xử lý incident khác. | Năng lực ứng phó thiếu dù “có hai DBA trong lịch trực”; cần escalation đúng quyền. |
-| **09:28** | IC chốt điều phối bổ sung EU owner và queue-oncall; xem severity theo chính sách. | Phân công mới phải ACK, thay action queue và cadence. |
-| **09:34** | Người phụ trách EU xác nhận lỗi tập trung nhóm traffic đi route A; hỗ trợ capacity check. | Củng cố phương án giảm thiểu theo phạm vi, vẫn chưa kết luận root cause. |
-| **09:39** | Traffic shift có phê duyệt giảm 5xx còn khoảng 5%, synthetic một vùng vẫn lỗi. | Giảm ảnh hưởng một phần; chuyển người sang VERIFYING, chưa tuyên bố recovered. |
-| **09:48** | Ops-a phải xử lý một vấn đề khác; Ops-b ACK bàn giao. | Ghi trạng thái job, guardrail và điểm theo dõi; tránh hai executor cùng sửa route. |
-| **10:05** | Synthetic và đối soát giao dịch đáp ứng điều kiện khôi phục của runbook giả định. | IC xem xét chuyển pha, thông báo và giải phóng nhân lực theo tiêu chí. |
+| **09:18** | DB sees some timed-out requests committed on backend. | Retry/replay risk unclear; add guardrail and prioritize reconciliation. |
+| **09:21** | CS gets EU user reports; EU synthetics fail 4/10 runs. | Possible blast-radius expansion; do not generalize to all EU yet. |
+| **09:23** | Ops proposes controlled traffic shift off pool A, yet pool B headroom is tight. | Assign capacity verifier/approver; never shift traffic blindly. |
+| **09:25** | DBA investigates yet lacks callback-log read rights; backup DBA handles another incident. | Capacity short despite "two DBAs on roster"; escalate for proper access. |
+| **09:28** | IC reallocates adding EU owner and queue-oncall; reviews severity per policy. | New assignees must ACK; updates queue and cadence. |
+| **09:34** | EU lead confirms errors cluster on route A traffic; helps check capacity. | Reinforces scoped mitigation; root cause still unverified. |
+| **09:39** | Approved traffic shift cuts 5xx to ~5%; synthetics still fail in one region. | Partial impact relief; shift staff to `VERIFYING`, do not declare recovered. |
+| **09:48** | Ops-a pulled to another issue; Ops-b ACKs handoff. | Log job state, guardrails, monitor points; prevent two route editors. |
+| **10:05** | Synthetics and reconciliation meet simulated runbook recovery criteria. | IC evaluates phase transition, updates, and controlled staff release. |
 
-Mọi số liệu đều là ví dụ. Tỷ lệ 5xx giảm không chứng minh checkout đã phục hồi toàn bộ; một số nguồn telemetry hoặc hành trình end-to-end có thể vẫn chưa đạt điều kiện.
+All figures are illustrative. Falling 5xx does not prove full checkout recovery; telemetry lags or end-to-end flows may still fail criteria.
 
-### 11.3. Ma trận “trước/sau” ở mốc 09:28
+### 11.3. "Before / After" Matrix at 09:28
 
-| Khía cạnh | Giả định lúc 09:16 | Dữ kiện mới 09:28 | Điều chỉnh |
+| Dimension | 09:16 Assumption | 09:28 New Reality | Adjustment |
 | --- | --- | --- | --- |
-| Phạm vi | APAC | Có tín hiệu EU, mức độ cần xác minh | Gọi owner EU, chia metrics theo region. |
-| Rủi ro dữ liệu | Chưa rõ | Timeout có thể đã commit | Không replay, ưu tiên đối soát/idempotency. |
-| Mục tiêu | Giảm 5xx | Giảm lỗi **và** tránh side effect dữ liệu | Guardrail và cách đo mới. |
-| Nhân lực | Một DBA có thể làm đủ | DBA thiếu quyền callback, backup đang bận | Gọi queue-oncall, xem xét chia nhiệm vụ. |
-| Thay đổi production | Có thể chuyển traffic | Pool đích có giới hạn capacity | Đánh giá headroom, phê duyệt, thực hiện từng phần. |
-| Severity | SEV-2 tạm | Tác động có thể đa vùng và rủi ro dữ liệu | Người có thẩm quyền đánh giá theo policy; không tự chốt bằng cảm tính. |
-| Truyền thông | CS biết APAC | Có khả năng ảnh hưởng vùng mới | Comms kiểm tra và cập nhật phạm vi đã xác minh, giữ mốc thông tin. |
+| Scope | APAC | EU signals present, magnitude unverified | Page EU owner, split metrics by region. |
+| Data risk | Unclear | Timeouts may have committed | Block replay, prioritize reconciliation/idempotency. |
+| Objective | Cut 5xx | Cut errors **and** prevent data side effects | New guardrails and verification checks. |
+| Staffing | One DBA suffices | DBA lacks callback access, backup busy | Summon queue-oncall, consider splitting work. |
+| Production edit | Can shift traffic | Target pool has tight capacity | Check headroom, get approval, execute incrementally. |
+| Severity | Provisional SEV-2 | Possible multi-region impact and data risk | Authorized role assesses per policy; never guess by feel. |
+| Comms | CS knows APAC | Potential impact in new region | Comms verifies and updates confirmed scope, holds schedule. |
 
-Đây là **lý do tổ chức lại nguồn lực**, không chỉ thêm một dòng trong SITREP. Nếu không có owner EU hoặc người có quyền queue, hành động kiểm chứng sẽ tiếp tục bị chặn dù nhóm có nhiều kỹ sư Gateway.
+This drives **real organizational reallocation**, not just adding a bullet to the SITREP. Without an EU owner or queue access, verification stays stuck even with plenty of Gateway engineers online.
 
-### 11.4. Mẫu trao đổi trong kênh chỉ huy
+### 11.4. Sample Coordination Channel Exchange
 
 ```text
 09:21 [EARLY IMPACT ALERT] INC-20260416-0042
-Synthetic EU thất bại 4/10 lượt 09:18–09:21; CS có phản ánh tương ứng.
-Chưa xác nhận phạm vi EU thực tế. Đề nghị IC rà severity và gọi EU owner.
+EU synthetics failed 4/10 runs 09:18–09:21; matching CS tickets arriving.
+Actual EU scope unverified. Ask IC to review severity and page EU owner.
 
 09:25 [RESOURCE GAP] INC-20260416-0042 | INV-DB-02
-@db-a ACK và đang đối soát; thiếu quyền callback logs.
-@db-backup đang xử lý incident khác, chưa thể nhận thêm.
-Cần queue-oncall hoặc người có quyền đọc theo quy trình.
-Guardrail: Không replay. Báo lại 09:35.
+@db-a ACKed and reconciling; lacks callback log access.
+@db-backup handling another incident, unavailable.
+Need queue-oncall or read-authorized owner per process.
+Guardrail: No replay. Report back 09:35.
 
 09:28 [IC REASSESSMENT]
-Giữ mục tiêu bảo vệ dữ liệu và giảm ảnh hưởng. Đặt INV-EU-01
-chờ @eu-oncall ACK, gọi queue-oncall hỗ trợ INV-DB-02.
-Ops chuẩn bị traffic shift từng phần nhưng chưa chạy nếu chưa đủ approval.
-Severity đánh giá lại theo policy; Comms xác nhận ảnh hưởng trước khi phát.
-Cập nhật tiếp 09:38 hoặc ngay khi ảnh hưởng/rủi ro đổi.
+Keep objectives protecting data and reducing impact. Open INV-EU-01
+awaiting @eu-oncall ACK; page queue-oncall to assist INV-DB-02.
+Ops prepares partial traffic shift yet waits on approval.
+Severity under policy review; Comms verifies impact before publishing.
+Next update 09:38 or immediately if impact/risk shifts.
 
 09:34 [ACK/RESULT INV-EU-01]
-@eu-oncall nhận trách nhiệm; synthetic EU lỗi tập trung nhóm route A.
-Đã phân vùng dữ kiện; cần Ops xét phạm vi traffic shift theo capacity.
+@eu-oncall accepted; EU synthetic failures concentrated on route A.
+Segmented evidence; Ops needs to assess shift scope against capacity.
 
 09:39 [MITIGATION RESULT]
-Traffic shift trong phạm vi đã duyệt; 5xx cải thiện.
-Synthetic một vùng chưa đạt, backlog còn phải đối soát.
-KHÔNG kết luận phục hồi; owner verification @ops-verifier báo 09:48.
+Traffic shift applied within approved scope; 5xx improved.
+One region's synthetics still failing; backlog remains to reconcile.
+NOT concluding recovery; verifier @ops-verifier reports at 09:48.
 ```
 
-Người đọc thấy **vì sao thêm người, ai phải ACK và kết quả làm đổi phương án thế nào**. Nếu IC chuyển severity, cần thêm bản ghi quyết định chính thức với policy mapping và giờ hiệu lực; không coi việc “đang đánh giá” là đã chuyển cấp.
+Readers see **why staffing grew, who must ACK, and how findings reshaped plans**. If the IC upgrades severity, log a formal decision citing policy mapping and effective time; never treat "under review" as already upgraded.
 
-### 11.5. Từ tăng lực lượng sang giảm lực lượng có kiểm soát
+### 11.5. Scaling Up Then Scaling Down Safely
 
-Lúc 09:28, sự cố cần nhiều chuyên môn hơn: EU, queue, DB, capacity, Comms. Sau khi mitigation ổn định, giữ mọi SME trong bridge có thể không còn cần thiết. IC thực hiện:
+At 09:28, the incident needed more expertise: EU, queue, DB, capacity, Comms. Once mitigation stabilizes, keeping every SME on a bridge adds no value. The IC:
 
-1. Xác định task nào DONE và không còn phụ thuộc vào chuyên gia đó.
-2. Chuyển Ops sang VERIFYING/MONITORING, vẫn có owner theo dõi, mốc kiểm tra và đường gọi lại.
-3. Giữ DB/queue đến khi kiểm chứng dữ liệu, **không hạ ưu tiên chỉ vì 5xx giảm**.
-4. Bàn giao cho Ops-b đã ACK, xác minh không có pipeline/job từ Ops-a còn chạy và không có hai người cùng sửa routing.
-5. Công bố lịch cập nhật mới theo mức rủi ro/chính sách, giữ cam kết đã phát cho CS.
-6. Khi đủ tiêu chí, người có thẩm quyền chốt recovered/resolved, Comms truyền thông và chuyển action items hậu kiểm sang owner riêng.
+1. Identifies `DONE` tasks with no remaining dependencies on those specialists.
+2. Shifts Ops to `VERIFYING`/`MONITORING` with clear monitoring owners, check times, and re-page triggers.
+3. Retains DB/queue until data verification finishes—**never deprioritizing data just because 5xx fell**.
+4. Completes ACKed handoff to Ops-b, confirming no Ops-a pipelines/jobs remain running and no two people edit routing.
+5. Announces updated cadence per risk/policy, honoring existing CS promises.
+6. Once criteria pass, authorized role confirms recovered/resolved, Comms updates, and post-incident items move to owned tickets.
 
-**Thêm người đúng lúc và giải phóng đúng lúc** đều là quyết định nguồn lực. Cả hai cần dựa trên trạng thái việc và rủi ro thực, không theo cảm giác “đông người thì an toàn hơn”.
+**Adding people on time and releasing them on time** are both staffing decisions—driven by open tasks and real risk rather than "more people means safer."
 
-## 12. Các trường hợp đặc biệt
+## 12. Special Cases
 
-### 12.1. Tình hình “xanh” nhưng người dùng vẫn báo lỗi
+### 12.1. Dashboards Look "Green" While Users Still Report Errors
 
-Đừng hạ mức độ chỉ vì dashboard đạt baseline. Kiểm tra cửa sổ/sampling, synthetic theo hành trình, vùng bị ảnh hưởng, backlog, báo cáo CS và trạng thái dữ liệu. Tái đánh giá có thể kết luận cần **chuyển kỹ sư từ quan sát metric sang xác minh trải nghiệm người dùng**, không cần mở thêm cuộc điều tra root cause rộng.
+Never downgrade just because a dashboard hits baseline. Check sampling windows, journey synthetics, affected regions, backlogs, CS tickets, and data consistency. Reassessment may conclude you need to **move engineers from watching metrics to verifying user journeys**, rather than starting another broad root-cause hunt.
 
-### 12.2. Alert tăng do telemetry lỗi, chưa chứng minh dịch vụ lỗi
+### 12.2. Alerts Spike Due to Broken Telemetry, Not Proven Service Outage
 
-Không vội tăng severity chỉ dựa vào một chuỗi cảnh báo không tin cậy; đồng thời không giả định dịch vụ khỏe. Đánh giá nguồn độc lập, kiểm tra tính toàn vẹn của monitoring và tạo một task khôi phục quan sát. Nếu không đủ dữ liệu để loại trừ ảnh hưởng nghiêm trọng, áp dụng quy tắc thận trọng và escalation của tổ chức.
+Do not rush to raise severity from unreliable alerts; equally, never assume the service is healthy. Check independent signals, inspect monitoring health, and assign a task to restore observability. If insufficient data exists to rule out major impact, follow cautious organizational escalation rules.
 
-### 12.3. Có nguy cơ bảo mật hoặc dữ liệu nhạy cảm
+### 12.3. Security Risks or Sensitive Data Surface
 
-Một incident khả dụng có thể chuyển thành hoặc liên quan sự cố an ninh. IC phải tuân theo playbook an ninh/riêng tư, hạn chế quyền xem chứng cứ, xác định vai trò được phép quyết định và nghĩa vụ thông báo. Không đăng token/PII/log giao dịch nhạy cảm vào kênh rộng. Việc tăng Security/Privacy Lead là **bổ sung luồng chuyên môn**, không phải tự động kết luận có vi phạm dữ liệu.
+An availability incident can expose or intersect a security event. The IC follows security/privacy playbooks, restricts evidence access, and engages proper authorities and notification workflows. Never drop tokens/PII/sensitive transaction logs into broad channels. Adding a Security/Privacy Lead **adds specialized expertise**, not an automatic conclusion that a breach occurred.
 
-### 12.4. Tăng nguồn lực quá nhanh gây loạn kênh
+### 12.4. Scaling Staffing Too Fast Floods the Channel
 
-Một đợt page lớn có thể khiến hàng chục người cùng đưa giả thuyết và đề xuất thao tác. IC chỉ định **lead theo nhánh**, nhiệm vụ/đầu ra cho từng người, cơ chế ACK, hàng đợi hành động và kênh phụ phù hợp. Giữ một kênh chỉ huy và timeline chuẩn; cho người không có việc quan trọng rời bridge.
+A big page can pull dozens of people posting guesses and commands at once. IC assigns **stream leads**, per-person tasks/outputs, ACK rules, an action queue, and appropriate side channels. Preserve one command channel and canonical timeline; dismiss unneeded participants from the bridge.
 
-### 12.5. Nguồn lực có kỹ năng nhưng không có quyền
+### 12.5. Skilled Responders Lack Permissions
 
-Không trao tài khoản hoặc chia sẻ thông tin xác thực chỉ để “chạy nhanh”. Gọi người có thẩm quyền, dùng quy trình emergency access đã ban hành nếu có, ghi audit trail. Trong lúc chờ, người có kỹ năng có thể chuẩn bị phương án, rủi ro, điều kiện rollback và phép đo mà không vượt quyền.
+Never share accounts or credentials to "move faster." Page authorized owners, use formal emergency-access paths if available, and preserve audit trails. While waiting, skilled engineers can prepare options, risk assessments, rollback criteria, and verification queries without overstepping authority.
 
-### 12.6. Nhà cung cấp đang suy giảm, ETA chưa đáng tin
+### 12.6. Vendor Degraded with Unreliable ETA
 
-Có thể cần liaison làm việc với vendor, nhưng không chuyển toàn bộ đội điều tra thành người đợi câu trả lời. Tìm biện pháp giảm ảnh hưởng an toàn ở phía mình; cập nhật rõ **phần phụ thuộc bên ngoài, điều đã biết, blocker và lần cập nhật tiếp**. Không lấy ETA chưa xác nhận từ vendor làm cam kết khôi phục với khách hàng.
+Assign a vendor liaison, yet do not turn the entire investigation crew into people waiting on vendor replies. Seek safe impact-reduction steps on your side; state clearly **external dependency, known facts, blockers, and next update time**. Never turn an unverified vendor ETA into a customer commitment.
 
-### 12.7. Nhiều incident liên quan nhưng chưa rõ nên gộp
+### 12.7. Multiple Related Incidents Unclear Whether to Merge
 
-Đầu tiên giữ ID và owner riêng để không mất lịch sử. Tái đánh giá mối liên hệ bằng chứng kỹ thuật và tác động. Nếu chính sách quyết định gộp, phải xác định bản ghi chính, alias/liên kết, severity, kênh chỉ huy và chủ việc còn mở; không xóa timeline hoặc giả định hai sự cố cùng nguyên nhân chỉ vì trùng thời gian.
+Initially keep separate IDs and owners so history stays intact. Reassess connections using technical evidence and user impact. If policy calls for merging, designate the canonical record, aliases/links, severity, command channel, and open task owners; never erase timelines or assume shared root cause solely from overlapping timing.
 
-## 13. Mẫu dữ liệu có cấu trúc cho một lần tái đánh giá
+## 13. Structured Data Model for a Reassessment
 
-Ví dụ YAML dưới đây là **hồ sơ vận hành minh họa**, không phải metadata của bài học và không yêu cầu mọi incident tool có cùng schema:
+This YAML is an **illustrative operational record**, not lesson metadata, and does not mandate an identical schema across incident tools:
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -653,20 +653,20 @@ reassessment_id: R-03
 as_of: "2026-04-16T09:28:00+07:00"
 trigger:
   type: impact_expansion_and_resource_gap
-  summary: "Synthetic EU lỗi; thiếu quyền đọc callback"
+  summary: "EU synthetics failing; missing callback read permissions"
 current:
   severity: SEV-2
   state: INVESTIGATING
   severity_review_status: pending_authorized_decision
 impact:
   confirmed:
-    - "Checkout APAC tăng lỗi"
-    - "Một số request timeout trong mẫu đã commit backend"
+    - "APAC checkout errors elevated"
+    - "Sample timed-out requests committed on backend"
   estimated:
-    - "Chưa định lượng số khách hàng ảnh hưởng"
+    - "Affected customer count not yet quantified"
   unconfirmed:
-    - "Phạm vi ảnh hưởng EU"
-    - "Nguy cơ ghi trùng sau retry"
+    - "EU impact scope"
+    - "Duplicate-write risk upon retry"
   evidence:
     - source: "<gateway-dashboard>"
       window: "2026-04-16T09:23:00+07:00/2026-04-16T09:27:00+07:00"
@@ -679,11 +679,11 @@ resources:
   operations:
     owner: ops-lead
     acknowledged: true
-    risk: "Đang giữ nhiều production changes"
+    risk: "Holding multiple production changes"
   transaction_integrity:
     owner: db-oncall
     acknowledged: true
-    blocker: "Thiếu callback read access"
+    blocker: "Missing callback read access"
   eu_investigation:
     proposed_owner: eu-oncall
     acknowledged: false
@@ -693,7 +693,7 @@ resources:
 actions:
   - task: INV-DB-02
     decision: continue
-    guardrail: "Không replay trước khi đối soát và phê duyệt"
+    guardrail: "Do not replay before reconciliation and approval"
   - task: INV-EU-01
     decision: assign_and_request_ack
     report_by: "2026-04-16T09:36:00+07:00"
@@ -706,159 +706,159 @@ incident_record_url: "<incident-record>"
 decision_log_url: "<timeline>"
 ```
 
-Công cụ triển khai thật nên có **nguồn trạng thái chuẩn, dấu vết phiên bản, quyền và timestamp thực tế**. Nếu tự động lấy số liệu và đề xuất severity, cần người có thẩm quyền xác nhận quyết định; bot không nên tự nâng/hạ mức độ hoặc coi người được đề xuất là đã ACK khi chưa có xác nhận.
+Live tools need **authoritative status sources, version trails, permissions, and real timestamps**. If automation pulls metrics and suggests severity changes, an authorized human must confirm; bots must never auto-upgrade/downgrade severity or mark proposed owners as ACKed without confirmation.
 
-### 13.1. Kiểm tra tính nhất quán của một bản tái đánh giá
+### 13.1. Consistency Checks for a Reassessment
 
-- Severity hiện tại khớp incident record; severity đề xuất và severity đã chốt được phân biệt.
-- Mỗi con số có **đơn vị, nguồn, cửa sổ đo và phạm vi**.
-- Dữ kiện mới được gắn nhãn xác nhận/ước lượng/giả thuyết.
-- Bản đồ phụ thuộc và nguồn lực phản ánh các vùng/service mới bị ảnh hưởng.
-- Không gắn owner mới là “đang làm” khi chưa ACK.
-- Có người xử lý từng blocker, thời điểm báo lại và đường escalation.
-- Hành động production có quyền duyệt và giới hạn; không sinh hai executor xung đột.
-- Các mốc SITREP/Comms đã hứa được giữ hoặc công bố sửa lịch rõ ràng.
-- Kết luận “đã cải thiện” và “đã khôi phục” có bằng chứng/tình trạng riêng.
-- Thông tin nhạy cảm ở nơi có quyền phù hợp; timeline giữ quyết định và đường dẫn chứng cứ.
+- Current severity matches the incident record; proposed vs. approved severity are distinct.
+- Every metric includes **unit, source, measurement window, and scope**.
+- New facts are labeled confirmed/estimated/hypothesis.
+- Dependency maps and staffing reflect newly affected regions/services.
+- Un-ACKed proposed owners are not marked "working."
+- Every blocker has an owner, report-back time, and escalation path.
+- Production actions carry approvals and guardrails; no conflicting concurrent executors.
+- Committed SITREP/Comms deadlines are kept or formally rescheduled.
+- "Improved" and "recovered" maintain separate evidence and states.
+- Sensitive details stay in properly permissioned stores; timeline retains decisions and evidence links.
 
-## 14. Đo chất lượng tái đánh giá và cải tiến runbook
+## 14. Measuring Reassessment Quality and Improving Runbooks
 
-Không đánh giá hiệu quả tái phân bổ bằng “đã page bao nhiêu người”. Chỉ số hữu ích cần trả lời **bằng chứng thay đổi có dẫn tới quyết định và nguồn lực phù hợp đúng lúc không**.
+Never judge reallocation effectiveness by "how many people were paged." Useful metrics ask **whether changing evidence led to timely, fitting decisions and staffing**.
 
-| Chỉ số / câu hỏi | Giá trị cải tiến | Cần tránh diễn giải sai |
+| Metric / Question | Improvement Value | Pitfall to Avoid |
 | --- | --- | --- |
-| Thời gian từ tín hiệu tác động mới tới IC nhận biết | Chất lượng đường báo khẩn | Phân biệt lúc sự kiện xảy ra, lúc phát hiện và lúc báo. |
-| Thời gian từ xác nhận cần SME tới owner ACK | Hiệu quả lịch trực, backup và escalation | ACK nhanh không bảo đảm có đủ quyền/khả năng. |
-| Tỷ lệ task P0 có owner, guardrail và `report_by` | Khả năng thực thi và theo dõi ưu tiên | Điền đủ trường chưa có nghĩa đã giảm ảnh hưởng. |
-| Số task bị chặn vì quyền hoặc tool | Khả năng chuẩn bị runbook/quyền truy cập | Đánh giá theo bối cảnh bảo mật, không khuyến khích bỏ quyền. |
-| Số lần chuyển severity có căn cứ và timeline | Tính nhất quán với chính sách | Không nên tối ưu “càng ít đổi cấp càng tốt” khi tác động thực đổi. |
-| Tải công việc đồng thời của từng owner | Phát hiện nút thắt và rủi ro chuyển ngữ cảnh | Không biến WIP thành chỉ số đánh giá cá nhân độc lập. |
-| Tỷ lệ bàn giao có ACK và trạng thái job được kiểm chứng | Giảm khoảng trống trách nhiệm | Cần xét chất lượng bàn giao, không chỉ có tin nhắn. |
-| Thời gian giữ chuyên gia sau khi hết nhu cầu | Khả năng giải phóng nguồn lực và bảo vệ lịch trực | Không giải phóng quá sớm khi còn kiểm chứng quan trọng. |
-| Tỷ lệ phát hiện rủi ro mới làm đổi guardrail kịp thời | Hiệu quả học từ bằng chứng trong lúc ứng phó | Không khuyến khích ra quyết định vội từ dữ liệu chưa đủ. |
+| Time from new impact signal to IC awareness | Quality of urgent reporting paths | Separate occurrence, detection, and reporting times. |
+| Time from needing an SME to owner ACK | Effectiveness of rotations, backups, escalations | Fast ACK does not guarantee right permissions/skills. |
+| P0 tasks with owner, guardrails, and `report_by` | Execution discipline and priority tracking | Complete fields do not automatically cut impact. |
+| Tasks blocked by missing permissions or tools | Runbook/access readiness | Evaluate in security context; never promote bypassing permissions. |
+| Evidenced severity transitions with timeline entries | Policy consistency | Never optimize for "fewer severity changes" when real impact changes. |
+| Concurrent task load (WIP) per owner | Spots bottlenecks and context-switching risk | Never turn WIP into an isolated personal scorecard. |
+| Handoffs with ACK and verified job state | Cuts accountability gaps | Inspect handoff substance, not just ACK clicks. |
+| Duration specialists held after work ends | Staffing efficiency and rotation health | Never release too early before critical verification finishes. |
+| Rate of new risks updating guardrails in time | Real-time learning from evidence | Avoid knee-jerk pivots from insufficient data. |
 
-Trong **postmortem không đổ lỗi**, nên tìm nguyên nhân hệ thống: vì sao thiếu người đúng kỹ năng, lịch trực không có backup, quyền truy cập gây blocker, công cụ che dấu vùng lỗi, hay action board giữ owner cũ. Chuyển kết quả thành **cải tiến runbook, lịch trực, đào tạo chéo, quan sát và diễn tập**, có người chịu trách nhiệm và điểm kiểm tra.
+In **blameless postmortems**, look for systemic roots: why skilled responders were scarce, why rotations lacked backups, why permissions blocked work, why dashboards hid regional impact, or why boards held stale owners. Turn answers into **runbook, rotation, cross-training, observability, and drill improvements** with clear owners and checkpoints.
 
-### 14.1. Những phản mẫu thường gặp
+### 14.1. Common Anti-Patterns
 
-| Phản mẫu | Rủi ro | Cách điều chỉnh |
+| Anti-Pattern | Risk | Correction |
 | --- | --- | --- |
-| “Đã chấm SEV-2 lúc đầu thì giữ nguyên tới cuối.” | Không phản ánh ảnh hưởng hoặc nguy cơ lan rộng | Đánh giá lại khi có trigger, chốt theo policy và ghi lý do. |
-| “5xx đã giảm, cắt hết quân số.” | Bỏ sót backlog, transaction integrity hoặc tái phát | Giữ owner xác minh và monitoring theo tiêu chí runbook. |
-| “Thêm tất cả mọi người vào war room.” | Quá tải IC, xung đột thao tác, gián đoạn | Mời theo kỹ năng/nhiệm vụ, chỉ định lead và ACK. |
-| “Có tên trong lịch trực nghĩa là có nguồn lực.” | Chủ việc chưa nhận hoặc bị kéo sang incident khác | Xác nhận availability, quyền, WIP và ACK. |
-| “Thiếu DBA thì cứ chạy replay để giảm backlog.” | Có thể làm ghi trùng hoặc hỏng dữ liệu | Giữ guardrail, escalation đúng quyền, tìm giảm thiểu khác. |
-| “Hạ severity vì biểu đồ im lặng.” | Telemetry có thể đang mất dữ liệu | Ghi trạng thái quan sát, kiểm tra nguồn độc lập. |
-| “Chỉ đổi owner trên bảng, không handoff.” | Khoảng trống và thao tác production xung đột | Bàn giao có ACK, kiểm tra trạng thái job và mốc hiệu lực. |
-| “Vendor nói sắp xong nên báo ETA chắc chắn.” | Tạo lời hứa thiếu cơ sở | Ghi mức tin cậy, cam kết mốc cập nhật thay vì ETA. |
-| “Một SME có thể làm IC, Ops, DB và Comms cả ca.” | Nút thắt, giảm quan sát tổng thể, mệt mỏi | Tách vai khi tải tăng, gọi backup và bảo vệ năng lực điều phối. |
-| “Đánh giá lại mỗi phút dù không có tín hiệu mới.” | Nhiễu, tiêu tốn thời gian, thay đổi ưu tiên liên tục | Dùng trigger và cadence phù hợp, giữ kế hoạch khi còn an toàn. |
+| "Scored SEV-2 at open, so keep it to the end." | Fails to reflect growing impact or spread | Reassess on triggers, confirm per policy, log rationale. |
+| "5xx fell, dismiss everyone." | Misses backlog, transaction integrity, or recurrence | Keep verification and monitoring owners per runbook criteria. |
+| "Pull everyone into the war room." | Overloads IC, causes conflicting edits, interrupts work | Invite by skill/task, assign leads, require ACKs. |
+| "Name is on the rotation, so capacity is covered." | Responder un-ACKed or stuck on another incident | Verify real availability, permissions, WIP, and ACK. |
+| "No DBA around, just replay to clear backlog." | Risk of duplicate writes or data corruption | Keep guardrails, escalate to proper authority, pick safe alternatives. |
+| "Downgrade severity because graphs went quiet." | Telemetry may be failing | Log observability gap, check independent sources. |
+| "Swap owner on the board without a handoff." | Accountability gaps and colliding edits | ACKed handoff, verify job state, set effective time. |
+| "Vendor says almost fixed, so give firm customer ETA." | Unfounded commitment | Note confidence level; commit to update times instead of ETAs. |
+| "One SME can run IC, Ops, DB, and Comms all shift." | Bottleneck, lost oversight, fatigue | Split roles as load rises, call backups, protect coordination focus. |
+| "Reassess every minute without new signals." | Churn, wasted time, thrashing priorities | Use triggers and fitting cadence; keep steady plans when safe. |
 
-## 15. Checklist tái đánh giá dùng trong ca trực
+## 15. Ready-to-Use On-Shift Reassessment Checklist
 
-**Khi xuất hiện thay đổi:**
+**When changes appear:**
 
-- [ ] Có incident ID, `as_of` và trigger rõ, đã báo IC ngay nếu tác động/rủi ro nghiêm trọng.
-- [ ] Phân biệt điều đã xác nhận, ước lượng, giả thuyết và điều chưa biết.
-- [ ] Đã so sánh phạm vi, chức năng, người dùng và phụ thuộc trước/sau.
-- [ ] Dữ liệu có nguồn, cửa sổ, đơn vị và đánh giá độ mới/độ tin cậy.
-- [ ] Đã kiểm tra an ninh, dữ liệu, tài chính/nghiệp vụ và khả năng lan rộng.
-- [ ] Xem severity theo policy, chưa gắn thay đổi cấp khi người có quyền chưa chốt.
+- [ ] Incident ID, `as_of`, and trigger clear; IC alerted immediately if impact/risk severe.
+- [ ] Confirmed facts, estimates, hypotheses, and unknowns separated.
+- [ ] Before/after scope, flows, users, and dependencies compared.
+- [ ] Data cites source, window, unit, plus freshness/reliability caveats.
+- [ ] Security, data, financial/business, and spread risks reviewed.
+- [ ] Severity checked against policy; never marked changed until authorized role confirms.
 
-**Khi đánh giá nguồn lực:**
+**When auditing capacity:**
 
-- [ ] IC/Ops/Investigation/Comms/Scribe có người nhận thực sự, không chỉ được tag.
-- [ ] Biết ai đang kiêm nhiều việc, WIP, task P0, phụ thuộc và mốc báo lại.
-- [ ] Có kỹ năng, quyền, approver, công cụ và capacity hệ thống cho phương án.
-- [ ] Đã kiểm tra nhu cầu từ incident khác, ca sắp đổi và khả năng nhà cung cấp.
-- [ ] Task bị chặn có người giải quyết và đường chuyển cấp theo runbook.
-- [ ] Không huy động người chỉ để tăng số lượng, mỗi người thêm có nhiệm vụ/đầu ra.
+- [ ] IC/Ops/Investigation/Comms/Scribe have genuine ACKed owners, not mere tags.
+- [ ] Know who dual-hats, WIP, P0 tasks, dependencies, and report-back deadlines.
+- [ ] Required skills, permissions, approvers, tools, and system capacity confirmed.
+- [ ] Checked competing incident demand, approaching shift ends, and vendor responsiveness.
+- [ ] Blocked tasks have owners and runbook escalation paths.
+- [ ] Staffing added only for concrete tasks/outputs, not headcount theater.
 
-**Sau quyết định:**
+**After decisions:**
 
-- [ ] Công bố điều gì đổi và vì sao: severity, mục tiêu, priority, resource, cadence, guardrail.
-- [ ] Mọi nhiệm vụ mới/chuyển người có owner ACK và `report_by`.
-- [ ] Việc bị hủy/hoãn được báo để owner không tiếp tục thao tác cũ.
-- [ ] Các production changes xung đột được kiểm soát, quyền/approval vẫn đúng.
-- [ ] SITREP, action board, timeline và Comms dùng cùng phiên bản tình hình.
-- [ ] Có mốc đánh giá lại hoặc trigger theo sự kiện; kết quả phân bổ mới được kiểm chứng.
-- [ ] Khi ổn định, giải phóng nguồn lực có kiểm soát, giữ owner theo dõi và nhiệm vụ hậu kiểm.
+- [ ] Announced what changed and why: severity, objectives, priority, staffing, cadence, guardrails.
+- [ ] Every new/reassigned task has an ACKed owner and `report_by`.
+- [ ] Cancelled/paused items communicated so owners stop stale work.
+- [ ] Conflicting production edits controlled; permissions/approvals remain valid.
+- [ ] SITREP, action board, timeline, and Comms reflect the same version.
+- [ ] Next reassessment checkpoint or event trigger set; reallocation outcomes verified.
+- [ ] When stable, staff released cleanly while retaining monitoring owners and follow-up tasks.
 
-## 16. Bài tập thực hành và tự đánh giá
+## 16. Practice Exercises and Self-Assessment
 
-### Bài tập A — Đổi tác động, đổi người hay đổi mục tiêu?
+### Exercise A — Change Impact, Staffing, or Objective?
 
-Incident `INC-20260416-0081` được tuyên bố cho Auth API tại EU. Ban đầu synthetic login thất bại một phần, severity tạm đã được chốt theo policy giả định. Sau 12 phút, CS nhận phản ánh từ khu vực khác; metrics tại khu vực đó bị trễ 8 phút.
+Incident `INC-20260416-0081` is declared for EU Auth API. Initially synthetic logins partially fail; provisional severity follows drill policy. Twelve minutes later, CS reports issues from another region where metrics lag by 8 minutes.
 
-**Yêu cầu:** Viết một bản `[REASSESSMENT]` tối đa 12 dòng, có trigger, dữ kiện xác nhận/chưa xác nhận, ảnh hưởng mới cần đo, mục tiêu, chuyên gia cần gọi và thời điểm đánh giá tiếp. Không tự kết luận toàn bộ người dùng vùng mới bị ảnh hưởng.
+**Prompt:** Write a `[REASSESSMENT]` (max 12 lines) with trigger, confirmed/unconfirmed facts, new impact to measure, objective, specialists to page, and next review checkpoint. Do not claim all users in the new region are impacted.
 
-*Gợi ý đáp án:* Nêu phản ánh CS là tín hiệu thực cần xác minh; telemetry trễ làm giảm độ tin cậy của kết luận “vùng mới khỏe”. Giao owner xác minh synthetic/client segmentation, rà dependency và review severity theo policy; giữ các guardrail, cam kết SITREP tiếp theo. Owner mới cần ACK.
+*Suggested answer:* Treat CS tickets as real signals requiring verification; telemetry lag lowers confidence in calling the new region "healthy." Assign an owner to check synthetics/client segmentation, inspect dependencies, and review severity per policy; preserve guardrails and commit to next SITREP. Incoming owner must ACK.
 
-### Bài tập B — Tác động giảm nhưng nguồn lực chưa thể giảm
+### Exercise B — Impact Drops Yet Capacity Cannot Drop Yet
 
-Sau rollback, 5xx của Payments giảm về ngưỡng vận hành, nhưng backlog callback chưa đối soát, một số client timeout đã commit. IC đề xuất giải phóng toàn bộ DBA vì “đã hết lỗi”.
+Post-rollback, Payments 5xx returns to operational thresholds, yet callback backlog stays unreconciled and some client timeouts committed. IC proposes releasing all DBAs since "errors stopped."
 
-**Yêu cầu:** Nêu quyết định khác với lý do dựa trên dữ kiện, và chỉ ra khi nào có thể giải phóng DBA.
+**Prompt:** Propose a different evidence-backed decision and explain when DBAs may be released.
 
-*Gợi ý đáp án:* Giữ đầu mối DB/reconciliation cho tới khi kiểm tra transaction integrity, retry/idempotency và backlog đạt điều kiện an toàn theo runbook. Có thể thu hẹp nhân lực điều tra không còn cần, nhưng giữ task có owner và mốc. Giải phóng DBA khi đầu ra được xác nhận hoặc đã bàn giao có ACK tới người có quyền phù hợp.
+*Suggested answer:* Retain DB/reconciliation ownership until transaction integrity, retry/idempotency, and backlog pass runbook safety checks. Unneeded investigators can step back, provided open tasks keep ACKed owners and deadlines. Release DBAs once outputs are verified or handed off with ACK to an authorized successor.
 
-### Bài tập C — Ba việc P0, một chuyên gia
+### Exercise C — Three P0 Tasks, One Specialist
 
-Một SRE duy nhất vừa giữ Ops Lead, vừa phải duyệt emergency change, vừa phân tích routing; cùng lúc có incident thứ hai ở Auth. Mỗi cuộc họp đều gọi người này.
+One SRE covers Ops Lead, must approve emergency changes, and analyzes routing—while a second Auth incident opens and every meeting pings this SRE.
 
-**Yêu cầu:** Đề xuất kế hoạch phân lại việc, quản lý WIP và chuỗi escalation.
+**Prompt:** Propose a reallocation plan, WIP control, and escalation chain.
 
-*Gợi ý đáp án:* Xác định quyết định nào cần thẩm quyền SRE, công việc nào SME khác có thể chuẩn bị; tách IC/Ops nếu policy và nhân lực cho phép, gọi backup/phê duyệt thay thế phù hợp, hoãn điều tra root cause không trọng yếu, giữ một đầu mối điều phối thay đổi production và bàn giao những task chuyển người. Điều phối ưu tiên liên incident theo tác động/rủi ro, không theo nhóm nào nhắn nhiều hơn.
+*Suggested answer:* Identify which decisions truly require that SRE's authority vs. what other SMEs can prep; split IC/Ops if policy and staffing permit, summon backups/alternate approvers, defer non-critical root-cause digging, keep one production change coordinator, and formally hand off transferred tasks. Prioritize across incidents by impact/risk, not loudest channel.
 
-### Bài tập D — Nâng severity khi chưa có đủ dữ liệu
+### Exercise D — Upgrading Severity With Incomplete Data
 
-Tỷ lệ checkout lỗi tại APAC tăng; synthetic EU vừa bắt đầu thất bại nhưng sample nhỏ. Có dấu hiệu rủi ro ghi trùng, chưa chứng minh có giao dịch đã ghi trùng. Một người nói “nâng SEV-1 ngay”, người khác nói “không đủ bằng chứng nên cứ SEV-3”.
+APAC checkout failures climb; EU synthetics just started failing on a small sample. Duplicate-write risk exists yet no duplicate has been proven. One person says "upgrade to SEV-1 right now," another says "lacks proof, stay SEV-3."
 
-**Yêu cầu:** Thiết kế cách ra quyết định an toàn mà không tự phát minh ngưỡng severity.
+**Prompt:** Design a safe decision approach without inventing severity thresholds.
 
-*Gợi ý đáp án:* Trước hết rà policy chính thức: tác động nghiệp vụ, nguy cơ dữ liệu, khả năng lan rộng và tiêu chí xác nhận. Gọi người có quyền chốt, ghi bằng chứng/giới hạn, bảo vệ dữ liệu trong lúc điều tra và dùng mức ưu tiên ứng phó thận trọng theo quy định. Công bố severity thực đã được chốt, người phải huy động và thời điểm xem lại; không đổi cấp chỉ dựa cảm xúc hoặc một biểu đồ đơn lẻ.
+*Suggested answer:* Consult official policy first: business impact, data risk, spread potential, and verification criteria. Pull in the decision authority, record evidence/caveats, protect data during investigation, and apply cautious response priority per policy. Publish the approved severity, roles to mobilize, and next review time—never shifting levels on emotion or a lone graph.
 
-### Bài tập E — Owner rời ca khi production change chưa hoàn tất
+### Exercise E — Owner's Shift Ends Mid-Production Change
 
-Ops-a đã gửi yêu cầu chuyển traffic. Terminal timeout nên chưa rõ server đã thực thi hay chưa. Ops-a sắp hết ca; Ops-b đang được gọi nhưng chưa ACK.
+Ops-a triggered a traffic shift. Terminal timed out so server execution state is unknown. Ops-a's shift ends soon; Ops-b is paged yet has not ACKed.
 
-**Yêu cầu:** Viết quy trình bàn giao để không có hai executor cùng thao tác.
+**Prompt:** Write a handoff procedure preventing two concurrent executors.
 
-*Gợi ý đáp án:* Đặt kết quả thao tác là “chưa xác minh”, kiểm tra server-side job ID/audit/revision trước khi retry; giữ guardrail và không phát thay đổi xung đột. Gọi Ops-b, yêu cầu kiểm tra quyền/công cụ và ACK, ghi giờ chuyển giao; nếu chưa có ACK, IC giữ người điều phối tạm theo runbook. Không suy terminal timeout là lệnh thất bại.
+*Suggested answer:* Mark execution state unverified; inspect server-side job ID/audit/revision before retrying; keep guardrails and block conflicting changes. Page Ops-b, require verifying permissions/tools and ACK, record transfer time; until ACK arrives, IC maintains runbook interim coordination. Never treat terminal timeout as command failure.
 
-### Bài tập F — Diễn tập thích ứng nguồn lực
+### Exercise F — Staffing Adaptation Drill
 
-Chia nhóm thành IC, Ops, Investigation, DB/Queue, Communications, Scribe và người điều phối nguồn lực. Người hướng dẫn phát lần lượt bốn gói dữ kiện:
+Assign IC, Ops, Investigation, DB/Queue, Communications, Scribe, and resource coordinator. Facilitator injects four packets sequentially:
 
-1. Checkout APAC lỗi tăng, phạm vi chưa rõ.
-2. Xuất hiện phản ánh EU và nghi vấn dữ liệu timeout đã commit.
-3. DB on-call thiếu quyền, Ops đang gánh hai hành động và incident khác xuất hiện.
-4. Sau mitigation, 5xx cải thiện nhưng backlog còn tồn tại; đến điểm đổi ca.
+1. APAC checkout errors spike, scope unclear.
+2. EU tickets arrive alongside suspected committed timeouts.
+3. DB on-call lacks permissions, Ops carries two changes, and a second incident appears.
+4. Post-mitigation, 5xx improves yet backlog remains; shift handoff arrives.
 
-Ở mỗi vòng, nhóm phải:
+In each round, the team must:
 
-- Cập nhật **impact matrix**: confirmed/estimated/unknown, phạm vi và xu hướng.
-- Rà severity theo policy giả định đã được người hướng dẫn cung cấp; nêu ai có quyền chốt.
-- Rà **resource matrix**: ai ACK, WIP, skills/quyền, blocker và năng lực còn lại.
-- Đề xuất tối đa ba quyết định quan trọng: thêm người, đổi priority, giữ guardrail, escalation, hoặc giải phóng nguồn lực.
-- Phát hành một bản `[REASSESSMENT]`, cập nhật task board/SITREP và mốc báo tiếp.
-- Bàn giao ít nhất một task có ACK, kiểm tra trạng thái thao tác trước khi đổi executor.
+- Update the **impact matrix**: confirmed/estimated/unknown, scope, and trend.
+- Check severity against the facilitator's simulated policy; name the decision authority.
+- Audit the **resource matrix**: ACKs, WIP, skills/permissions, blockers, remaining capacity.
+- Make up to three key decisions: add staffing, reprioritize, keep guardrails, escalate, or release people.
+- Publish one `[REASSESSMENT]`, update task board/SITREP, and set next review.
+- Hand off at least one task with ACK, verifying job state before changing executors.
 
-Quan sát viên đánh giá xem người đến muộn có thể trả lời: **Tác động hiện tại khác lúc bắt đầu ở đâu? Rủi ro mới là gì? Severity có được chốt theo policy chưa? Ai đủ quyền và thực sự đang chịu trách nhiệm? Nút thắt nào cản khôi phục? Mốc xem lại khi nào?**
+Observers evaluate whether a latecomer can tell: **How does current impact differ from start? What are the new risks? Was severity confirmed per policy? Who holds authority and real accountability? What bottleneck blocks recovery? When is the next review?**
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao giảm 5xx chưa đủ để kết luận có thể hạ severity hoặc giải phóng nguồn lực?
-2. Ba tầng “impact – response demand – response capacity” liên hệ với nhau như thế nào?
-3. Một người có tên trong lịch trực đã được tính là nguồn lực sẵn dùng chưa? Cần xác nhận gì?
-4. Khi hai nguồn metric và báo cáo khách hàng mâu thuẫn, IC nên làm gì trước khi đổi kế hoạch?
-5. Những trigger nào buộc đánh giá lại ngay thay vì chờ SITREP định kỳ?
-6. Tại sao tăng số người trong kênh có thể làm hiệu suất ứng phó giảm?
-7. Khi thiếu approver hoặc quyền dữ liệu, có nên tự vượt quy trình để khôi phục nhanh không?
-8. Khi có hai incident tranh cùng SME, những dữ kiện nào cần dùng để phân ưu tiên?
-9. Sự khác nhau giữa thay đổi severity, chuyển sang monitoring và xác nhận resolved là gì?
-10. Tại sao việc chuyển owner cần ACK và xác minh trạng thái job nếu có can thiệp production?
-11. Những bằng chứng nào nên giữ trong timeline để giải thích quyết định phân lại nguồn lực ở postmortem?
-12. Khi nào nên gọi thêm người và khi nào nên trả người về lịch trực?
+1. Why doesn't falling 5xx suffice to lower severity or release staffing?
+2. How do "impact – response demand – response capacity" interact?
+3. Does appearing on an on-call schedule count as usable capacity? What must be verified?
+4. When metrics and customer reports conflict, what should the IC do before pivoting plans?
+5. Which triggers require immediate reassessment rather than waiting for the scheduled SITREP?
+6. Why can adding people to a channel degrade response effectiveness?
+7. When missing an approver or data permissions, should you bypass procedures to recover faster?
+8. When two incidents compete for the same SME, which facts govern priority?
+9. What distinguishes changing severity, moving to monitoring, and confirming resolved?
+10. Why does changing owners require an ACK and job-state verification for production edits?
+11. What evidence belongs in the timeline to explain reallocation decisions in a postmortem?
+12. When should staffing scale up, and when should people return to regular duties?
 
-**Kết quả mong đợi:** Người học có thể chủ động nhận biết khi giả định cũ không còn đúng, đánh giá lại **tác động đối với người dùng và năng lực ứng phó thực tế**, rồi điều chỉnh severity, mục tiêu, nhân lực, quyền, thứ tự hành động và truyền thông bằng quyết định có căn cứ. Nhờ đó Incident Command vừa huy động đúng nguồn lực khi tình huống xấu đi, vừa thu hẹp đội ứng phó an toàn khi hệ thống ổn định, không đánh đổi tính toàn vẹn dữ liệu hay khả năng truy vết.
+**Expected outcome:** Learners can proactively spot when old assumptions break, reassess **user impact and real response capacity**, and adjust severity, objectives, staffing, permissions, sequencing, and communications with evidence-backed decisions—scaling response up as risk grows and scaling down safely as systems stabilize without compromising data integrity or traceability.

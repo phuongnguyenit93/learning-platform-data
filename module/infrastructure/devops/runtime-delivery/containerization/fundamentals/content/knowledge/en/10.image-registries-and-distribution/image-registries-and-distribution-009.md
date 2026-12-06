@@ -1,136 +1,136 @@
-# Xác thực TLS, proxy và kết nối registry trong mạng nội bộ
+# TLS Verification, Proxies, and Connecting to Registries in Internal Networks
 
-> **Chương:** Registry và phân phối image có kiểm soát
+> **Chapter:** Controlled Image Registries and Distribution
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Trong môi trường doanh nghiệp, image thường được lưu tại registry nội bộ để kiểm soát nguồn phát hành, quyền truy cập và luồng phân phối. Kết nối đến registry cần được cấu hình đúng về DNS, mạng, TLS, proxy và xác thực.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. In enterprise environments, images are typically stored in an internal registry to control publishing sources, access permissions, and distribution flows. Connections to the registry must be properly configured across DNS, networking, TLS, proxies, and authentication.
 
-TLS bảo vệ kết nối HTTPS và xác minh danh tính máy chủ registry. Proxy giúp node hoặc builder truy cập registry qua cổng mạng được cho phép. Cơ chế đăng nhập registry xác định người dùng hoặc workload nào được pull và push image. Đây là các lớp khác nhau, cần cấu hình và kiểm tra riêng để tránh nhầm lẫn giữa lỗi chứng thư, lỗi đường truyền và lỗi quyền truy cập.
+TLS protects HTTPS connections and verifies the identity of the registry server. Proxies help nodes or builders reach registries over permitted network paths. Registry login mechanisms determine which users or workloads may pull and push images. These are distinct layers that must be configured and tested separately to avoid confusing certificate errors, network path issues, and access permission failures.
 
-## 1. Kiến trúc kết nối đến registry nội bộ
+## 1. Architecture for Connecting to an Internal Registry
 
-Một registry nội bộ có thể được triển khai trực tiếp trong mạng doanh nghiệp hoặc đặt phía sau reverse proxy, load balancer hay gateway. Docker Engine, containerd hoặc BuildKit cần truy cập endpoint registry để tải image nền, pull image triển khai và push image mới.
+An internal registry may be deployed directly on a corporate network or placed behind a reverse proxy, load balancer, or gateway. Docker Engine, containerd, or BuildKit needs access to the registry endpoint to fetch base images, pull deployment images, and push new images.
 
-Luồng kết nối điển hình:
+Typical connection flow:
 
 ```mermaid
 flowchart LR
     A["Developer / CI"] --> B["Docker CLI / BuildKit"]
-    B --> C["Docker Engine hoặc node runtime"]
-    C --> D["DNS và định tuyến nội bộ"]
-    D --> E["Proxy nếu được cấu hình"]
+    B --> C["Docker Engine or node runtime"]
+    C --> D["Internal DNS and routing"]
+    D --> E["Proxy if configured"]
     E --> F["TLS endpoint / reverse proxy"]
     F --> G["Private image registry"]
-    G --> H["Image manifests và blobs"]
+    G --> H["Image manifests and blobs"]
 ```
 
-Trong một số cấu hình, proxy được bỏ qua cho registry nội bộ và node kết nối trực tiếp. Trong cấu hình khác, proxy thực hiện HTTP CONNECT để chuyển tiếp TLS đến registry. Nếu TLS được kết thúc tại reverse proxy, proxy phải chuyển tiếp yêu cầu đến registry backend theo cấu hình được hỗ trợ.
+In some setups, proxies are bypassed for internal registries and nodes connect directly. In others, the proxy performs an HTTP CONNECT tunnel to forward TLS to the registry. When TLS terminates at a reverse proxy, the proxy must forward requests to the registry backend using a supported configuration.
 
-Các thành phần cần xác định trước khi cấu hình:
+Components to identify before configuring:
 
-- **Registry hostname và port:** ví dụ `registry.corp.example` hoặc `registry.corp.example:5000`.
-- **DNS:** hostname phải phân giải đến địa chỉ endpoint đúng từ node chạy runtime hoặc builder.
-- **TLS certificate:** chứng thư phải còn hạn, có SAN khớp hostname và có chuỗi tin cậy đến CA mà client tin cậy.
-- **Proxy:** xác định endpoint proxy, cách xác thực proxy và các hostname cần đưa vào `NO_PROXY`.
-- **Registry authentication:** xác định tài khoản, token, robot account hoặc cơ chế identity được cấp quyền.
-- **Network policy:** cho phép kết nối đến proxy hoặc registry qua đúng port, đồng thời cho phép registry backend truy cập storage và dịch vụ xác thực của nó.
+- **Registry hostname and port:** e.g., `registry.corp.example` or `registry.corp.example:5000`.
+- **DNS:** hostname must resolve to the correct endpoint address from the node running the runtime or builder.
+- **TLS certificate:** certificate must be valid, have a SAN matching the hostname, and chain to a CA trusted by the client.
+- **Proxy:** identify the proxy endpoint, proxy authentication method, and hostnames to place in `NO_PROXY`.
+- **Registry authentication:** identify the account, token, robot account, or identity mechanism granted permissions.
+- **Network policy:** permit connections to the proxy or registry on the right port, and allow the registry backend to reach its storage and authentication services.
 
-Khi Docker Engine chạy trên máy từ xa, các thao tác pull/push được thực hiện qua daemon từ xa. Cấu hình CA và proxy phải có hiệu lực tại môi trường thực sự thực hiện kết nối. Cài chứng thư trên máy laptop điều khiển Docker không tự động làm daemon ở máy chủ tin cậy registry.
+When Docker Engine runs on a remote host, pull/push operations execute via the remote daemon. CA and proxy settings must take effect in the environment actually making the connection. Installing a certificate on a laptop controlling Docker does not automatically make a server-side daemon trust the registry.
 
-## 2. Phân biệt TLS, xác thực registry và xác thực proxy
+## 2. Distinguishing TLS, Registry Auth, and Proxy Auth
 
-Ba cơ chế thường cùng xuất hiện nhưng có mục đích khác nhau.
+These three mechanisms often appear together yet serve different purposes.
 
-| Cơ chế | Câu hỏi được giải quyết | Ví dụ |
+| Mechanism | Question answered | Example |
 |---|---|---|
-| TLS server authentication | Client có đang kết nối đúng máy chủ registry không? | Kiểm tra chứng thư server do CA tin cậy ký và SAN khớp hostname |
-| Registry authentication | Người dùng hoặc workload có được phép pull/push không? | Docker login, bearer token, robot account |
-| Proxy authentication | Client có được phép sử dụng proxy không? | Proxy yêu cầu tài khoản hoặc thông tin xác thực riêng |
+| TLS server authentication | Is the client connecting to the genuine registry server? | Verify server cert signed by a trusted CA and SAN matches hostname |
+| Registry authentication | Is the user or workload allowed to pull/push? | Docker login, bearer token, robot account |
+| Proxy authentication | Is the client permitted to use the proxy? | Proxy requires separate credentials or auth info |
 
-Một kết nối HTTPS có thể xác minh TLS thành công nhưng vẫn bị registry trả về `401 Unauthorized` hoặc `403 Forbidden` vì thiếu thông tin đăng nhập hoặc quyền. Ngược lại, thông tin đăng nhập đúng cũng không khắc phục được lỗi chứng thư không đáng tin cậy.
+An HTTPS connection can pass TLS verification yet still receive `401 Unauthorized` or `403 Forbidden` from the registry due to missing login credentials or permissions. Conversely, valid login credentials cannot fix an untrusted certificate error.
 
-TLS cung cấp mã hóa, tính toàn vẹn dữ liệu và xác minh danh tính endpoint theo chính sách chứng thư. Khi dùng mutual TLS (mTLS), registry hoặc reverse proxy còn có thể yêu cầu client cung cấp chứng thư để xác minh danh tính máy khách. mTLS không tự thay thế chính sách phân quyền repository; hệ thống vẫn cần xác định client được pull hoặc push những image nào.
+TLS provides encryption, data integrity, and endpoint identity verification per certificate policy. When mutual TLS (mTLS) is used, the registry or reverse proxy may also require the client to present a client certificate to verify client identity. mTLS does not replace repository authorization policies; the system still needs to determine which images the client may pull or push.
 
-Không gửi mật khẩu, token hoặc private key qua kết nối HTTP không mã hóa. Cũng không đưa thông tin xác thực vào URL registry, Dockerfile hoặc log lệnh.
+Never transmit passwords, tokens, or private keys over unencrypted HTTP connections. Never place credentials inside registry URLs, Dockerfiles, or command logs.
 
-## 3. TLS certificate của registry cần đáp ứng gì?
+## 3. What Must a Registry TLS Certificate Satisfy?
 
-### 3.1. Chứng thư server và tên máy chủ
+### 3.1. Server Certificate and Hostname
 
-Khi client kết nối đến `registry.corp.example`, client kiểm tra chứng thư server có đại diện cho hostname đó hay không. Tên DNS nên được khai báo trong Subject Alternative Name (SAN) của chứng thư. Việc chỉ đặt hostname trong Common Name có thể không đáp ứng quy tắc xác minh hostname của client hiện đại.
+When a client connects to `registry.corp.example`, it checks whether the server certificate represents that hostname. DNS names must be declared in the certificate's Subject Alternative Name (SAN). Placing the hostname only in the Common Name may fail modern client hostname verification rules.
 
-Nếu registry được truy cập qua port tùy chỉnh, port không nằm trong SAN; SAN xác minh hostname hoặc IP, còn port là một phần của endpoint kết nối.
+If the registry is accessed on a custom port, the port is not placed in the SAN; the SAN verifies the hostname or IP, while the port is part of the connection endpoint.
 
-Ví dụ endpoint:
+Example endpoints:
 
 ```text
 https://registry.corp.example
 https://registry.corp.example:5000
 ```
 
-Chứng thư cần được cấp cho đúng hostname. Nếu client kết nối bằng alias DNS khác, alias đó cũng cần có trong SAN hoặc client phải sử dụng hostname đã được chứng thư xác nhận.
+Certificates must be issued for the exact hostname. If clients connect via another DNS alias, that alias must also appear in the SAN, or clients must use the certified hostname.
 
-### 3.2. Chuỗi chứng thư và CA
+### 3.2. Certificate Chain and CA
 
-Thông thường registry gửi chứng thư server cùng các intermediate certificate cần thiết. Client xây dựng chuỗi từ chứng thư server đến một CA gốc mà trust store của client tin cậy.
+Typically, the registry sends its server certificate along with any required intermediate certificates. The client builds a chain from the server certificate to a root CA trusted in the client's trust store.
 
-Một chuỗi có thể gồm:
+A chain may look like:
 
 ```text
-Root CA (được client tin cậy)
+Root CA (trusted by client)
   └── Intermediate CA
         └── Registry server certificate
 ```
 
-Nếu reverse proxy chỉ gửi leaf certificate mà thiếu intermediate certificate, một số client có thể không xây dựng được chuỗi tin cậy. Hãy cấu hình endpoint gửi đầy đủ intermediate certificate cần thiết. Client thường chỉ cần tin cậy root CA phù hợp; không nên biến leaf certificate thành CA tin cậy tùy tiện.
+If a reverse proxy sends only the leaf certificate without intermediate certificates, some clients fail to construct the trust chain. Configure the endpoint to serve the complete intermediate chain. Clients usually only need to trust the appropriate root CA; do not turn leaf certificates into trusted CAs arbitrarily.
 
-Trong môi trường nội bộ, tổ chức có thể dùng private CA để cấp chứng thư cho registry. Khi đó, CA nội bộ phải được phân phối an toàn đến đúng node hoặc builder cần truy cập registry. Không tải một file CA không xác minh nguồn rồi cài vào trust store.
+In internal environments, organizations may use a private CA to sign registry certificates. That internal CA must be distributed securely to the exact nodes or builders accessing the registry. Never download an unverified CA file and install it into a trust store.
 
-### 3.3. Thời hạn và thời gian hệ thống
+### 3.3. Validity Period and System Time
 
-Chứng thư có thời điểm bắt đầu và hết hạn. Nếu đồng hồ của node sai, client có thể từ chối chứng thư vì cho rằng nó chưa có hiệu lực hoặc đã hết hạn. Hệ thống máy chủ và node nên đồng bộ thời gian qua NTP hoặc cơ chế quản trị thời gian của tổ chức.
+Certificates have start and expiration timestamps. If a node's clock is skewed, clients may reject a certificate as not yet valid or expired. Servers and nodes should synchronize time via NTP or the organization's time management service.
 
-Trước khi thay chứng thư, kiểm tra:
+Before replacing a certificate, verify:
 
-- `notBefore` và `notAfter`.
-- SAN có chứa hostname client sử dụng không.
-- Issuer và chuỗi intermediate.
-- Extended Key Usage phù hợp với server authentication.
-- Chứng thư mới đã được triển khai đồng bộ trên các endpoint sau load balancer chưa.
+- `notBefore` and `notAfter`.
+- Whether SAN contains the hostname clients use.
+- Issuer and intermediate chain.
+- Extended Key Usage appropriate for server authentication.
+- Whether the new certificate has been deployed consistently across all endpoints behind a load balancer.
 
-## 4. Kiểm tra TLS từ node Linux
+## 4. Testing TLS from a Linux Node
 
-Trước khi cấu hình Docker hoặc containerd, kiểm tra endpoint registry trực tiếp từ node chạy runtime. Các lệnh sau giả định có `curl` và OpenSSL.
+Before configuring Docker or containerd, test the registry endpoint directly from the runtime node. The following commands assume `curl` and OpenSSL are available.
 
-### 4.1. Kiểm tra API v2 qua HTTPS
+### 4.1. Testing the v2 API over HTTPS
 
 ```bash
 curl -i https://registry.corp.example/v2/
 ```
 
-Registry Distribution API v2 thường trả `200 OK` nếu endpoint cho phép truy cập không cần xác thực tại đường dẫn này, hoặc `401 Unauthorized` kèm challenge nếu cần đăng nhập. Cả hai phản hồi đều có thể cho thấy DNS, TCP và TLS đã hoạt động; cần đọc header và nội dung để xác định bước xác thực tiếp theo.
+The Registry Distribution v2 API normally returns `200 OK` if unauthenticated access is permitted on this path, or `401 Unauthorized` with a challenge if login is required. Both responses show that DNS, TCP, and TLS are working; inspect headers and body to determine the next authentication step.
 
-Nếu nhận lỗi xác minh chứng thư, chưa cần kiểm tra thông tin đăng nhập registry. Hãy xử lý trust chain, SAN, thời hạn và hostname trước.
+If a certificate verification error occurs, do not troubleshoot registry login credentials yet. Resolve the trust chain, SAN, validity, and hostname first.
 
-Nếu registry dùng port riêng:
+If the registry uses a custom port:
 
 ```bash
 curl -i https://registry.corp.example:5000/v2/
 ```
 
-### 4.2. Kiểm tra CA riêng bằng curl
+### 4.2. Testing a Private CA with `curl`
 
-Nếu CA nội bộ chưa nằm trong trust store hệ điều hành, có thể chỉ định CA dùng cho lần kiểm tra:
+If the internal CA is not yet in the OS trust store, specify the CA for the test:
 
 ```bash
 curl --cacert /etc/registry-ca/corp-root-ca.crt \
   -i https://registry.corp.example/v2/
 ```
 
-Nếu lệnh thành công với `--cacert` nhưng thất bại khi không có tùy chọn này, nhiều khả năng trust store mặc định của môi trường chưa có CA cần thiết. Đây là phép thử chẩn đoán; Docker Engine hoặc containerd vẫn cần được cấu hình trust riêng theo runtime đang dùng.
+If it succeeds with `--cacert` but fails without it, the default environment trust store likely lacks the required CA. This is a diagnostic test; Docker Engine or containerd still needs trust configured individually per the runtime in use.
 
-Không dùng `curl -k` hoặc `--insecure` để biến một kết nối không xác minh được thành cấu hình production. Tùy chọn đó bỏ qua việc xác minh chứng thư và che khuất nguyên nhân cần sửa.
+Never use `curl -k` or `--insecure` to turn an unverified connection into a production setup. That option skips certificate verification and masks the underlying issue needing remediation.
 
-### 4.3. Xem chứng thư và SNI bằng OpenSSL
+### 4.3. Inspecting Certificates and SNI with OpenSSL
 
 ```bash
 openssl s_client \
@@ -140,19 +140,19 @@ openssl s_client \
   -verify_return_error </dev/null
 ```
 
-`-servername` gửi SNI để reverse proxy hoặc load balancer chọn đúng virtual host và chứng thư. Nếu bỏ SNI, endpoint dùng nhiều hostname có thể trả về chứng thư mặc định không khớp.
+`-servername` sends SNI so a reverse proxy or load balancer selects the right virtual host and certificate. Omitting SNI on a multi-hostname endpoint may return a mismatched default certificate.
 
-Để xem ngày hiệu lực và SAN của một chứng thư đã lưu:
+To inspect validity dates and SANs of a saved certificate:
 
 ```bash
 openssl x509 -in registry.crt -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Kết quả cần được đối chiếu với hostname mà Docker hoặc containerd sử dụng.
+Cross-check the output against the hostname used by Docker or containerd.
 
-## 5. Cài CA nội bộ cho Docker Engine trên Linux
+## 5. Installing an Internal CA for Docker Engine on Linux
 
-Docker Engine cần tin cậy CA cấp chứng thư cho registry. Trên Linux, Docker hỗ trợ thư mục chứng thư theo từng registry:
+Docker Engine must trust the CA that issued the registry certificate. On Linux, Docker supports a per-registry certificate directory:
 
 ```text
 /etc/docker/certs.d/
@@ -160,7 +160,7 @@ Docker Engine cần tin cậy CA cấp chứng thư cho registry. Trên Linux, D
     └── ca.crt
 ```
 
-Nếu registry dùng port không mặc định, tên thư mục cần bao gồm hostname và port:
+If the registry uses a non-default port, the directory name must include both hostname and port:
 
 ```text
 /etc/docker/certs.d/
@@ -168,7 +168,7 @@ Nếu registry dùng port không mặc định, tên thư mục cần bao gồm 
     └── ca.crt
 ```
 
-Đặt CA certificate phù hợp vào file `ca.crt`. Ví dụ:
+Place the appropriate CA certificate in `ca.crt`. Example:
 
 ```bash
 sudo install -d -m 0755 /etc/docker/certs.d/registry.corp.example
@@ -176,20 +176,20 @@ sudo install -m 0644 corp-root-ca.crt \
   /etc/docker/certs.d/registry.corp.example/ca.crt
 ```
 
-Đảm bảo file chứa CA certificate đúng định dạng PEM và đã xác minh fingerprint từ nguồn quản trị đáng tin cậy. Docker Engine cần được khởi động lại nếu thay đổi trust hoặc cấu hình yêu cầu restart trong môi trường đang dùng; thực hiện theo quy trình vận hành của node.
+Ensure the CA certificate file uses PEM format and verify its fingerprint from a trusted administrative source. Docker Engine must be restarted if trust or configuration changes require a restart in your environment; follow node operating procedures.
 
-Kiểm tra:
+Verify:
 
 ```bash
 sudo systemctl restart docker
 docker pull registry.corp.example/team/base-image:1.0
 ```
 
-Tên thư mục phải khớp chính xác endpoint mà Docker sử dụng, bao gồm port nếu có. Với Docker Desktop, daemon chạy trong môi trường backend do Desktop quản lý; không nên giả định đường dẫn Linux trên máy host Windows/macOS được daemon sử dụng trực tiếp. Cấu hình CA theo hướng dẫn và giao diện quản trị của phiên bản Docker Desktop đang triển khai.
+The directory name must match the exact endpoint Docker uses, including port if applicable. With Docker Desktop, the daemon runs inside a Desktop-managed backend environment; do not assume Linux paths on a Windows/macOS host are used directly by the daemon. Configure CAs via the documentation and settings UI of your Docker Desktop version.
 
-### 5.1. Chứng thư client cho mTLS
+### 5.1. Client Certificates for mTLS
 
-Nếu registry yêu cầu client certificate, Docker có thể dùng chứng thư và private key đặt trong thư mục chứng thư của registry. Ví dụ cấu trúc:
+If the registry requires a client certificate, Docker can use a certificate and private key placed inside the registry's certificate directory. Example structure:
 
 ```text
 /etc/docker/certs.d/registry.corp.example/
@@ -198,19 +198,19 @@ Nếu registry yêu cầu client certificate, Docker có thể dùng chứng th�
 └── client.key
 ```
 
-- `ca.crt` là CA dùng để xác minh chứng thư server.
-- `client.cert` là chứng thư client.
-- `client.key` là private key tương ứng.
+- `ca.crt` is the CA used to verify the server certificate.
+- `client.cert` is the client certificate.
+- `client.key` is the corresponding private key.
 
-Tên file và cách nhận diện phần mở rộng có ý nghĩa: CA certificate dùng `.crt`; client certificate dùng `.cert` và private key dùng `.key`. Bảo vệ private key với quyền truy cập tối thiểu, chỉ cấp cho tài khoản hoặc tiến trình cần dùng. Không commit private key vào source repository, build context hoặc image.
+Filenames and extensions matter: CA certificate uses `.crt`; client certificate uses `.cert`; private key uses `.key`. Protect the private key with least-privilege permissions accessible only to the required account or process. Never commit private keys to source repositories, build contexts, or images.
 
-mTLS và registry login có thể được dùng đồng thời. Chứng thư client xác minh danh tính kết nối ở tầng TLS; registry vẫn có thể yêu cầu bearer token hoặc kiểm tra quyền repository ở tầng ứng dụng.
+mTLS and registry login can be used simultaneously. The client certificate authenticates the connection at the TLS layer; the registry can still require a bearer token or check repository permissions at the application layer.
 
-## 6. Cấu hình trust cho containerd
+## 6. Configuring Trust for containerd
 
-Các node Kubernetes hoặc nền tảng container có thể dùng containerd thay cho Docker Engine. Khi đó, cài CA vào `/etc/docker/certs.d` không tự động cấu hình trust cho containerd.
+Kubernetes nodes or container platforms may use containerd instead of Docker Engine. In that case, placing a CA in `/etc/docker/certs.d` does not automatically configure trust for containerd.
 
-Containerd hỗ trợ cấu hình registry theo thư mục `certs.d` và file `hosts.toml`. Một cấu trúc ví dụ:
+containerd supports per-registry configuration via a `certs.d` directory and `hosts.toml` file. Example structure:
 
 ```text
 /etc/containerd/certs.d/
@@ -219,7 +219,7 @@ Containerd hỗ trợ cấu hình registry theo thư mục `certs.d` và file `h
     └── corp-root-ca.crt
 ```
 
-Ví dụ `hosts.toml`:
+Example `hosts.toml`:
 
 ```toml
 server = "https://registry.corp.example:5000"
@@ -229,23 +229,23 @@ server = "https://registry.corp.example:5000"
   ca = ["/etc/containerd/certs.d/registry.corp.example:5000/corp-root-ca.crt"]
 ```
 
-`server` xác định registry endpoint chính. Khối `host` mô tả endpoint được sử dụng và các capability mà client cho phép. Chỉ bật `push` ở node hoặc môi trường thực sự cần push. Đường dẫn CA phải tồn tại và đọc được bởi tiến trình containerd.
+`server` defines the primary registry endpoint. The `host` block describes the endpoint used and the capabilities permitted to the client. Enable `push` only on nodes or environments that genuinely need to push. The CA file path must exist and be readable by the containerd process.
 
-Cần cấu hình containerd để sử dụng đúng `config_path` trỏ đến thư mục `certs.d`. Vị trí và cú pháp cấu hình plugin có thể khác giữa containerd 1.x, 2.x và bản phân phối Kubernetes; kiểm tra cấu hình của phiên bản đang chạy trước khi thay đổi. Sau khi cập nhật, restart containerd theo quy trình bảo trì node và xác minh pull bằng runtime hoặc công cụ CRI tương ứng.
+Configure containerd so `config_path` points to the `certs.d` directory. Plugin configuration locations and syntax may differ across containerd 1.x, 2.x, and Kubernetes distributions; inspect the running version's configuration before editing. After updating, restart containerd per node maintenance procedures and verify pulling with the runtime or corresponding CRI tool.
 
-Ví dụ kiểm tra từ node dùng CRI:
+Example check from a CRI node:
 
 ```bash
 sudo crictl pull registry.corp.example:5000/team/base-image:1.0
 ```
 
-Nếu cluster dùng credential riêng, cần cấu hình image pull secret hoặc credential provider theo cơ chế của Kubernetes. CA trust và registry credentials là hai cấu hình riêng.
+If the cluster uses separate credentials, configure image pull secrets or a credential provider per Kubernetes mechanics. CA trust and registry credentials are two separate configurations.
 
-## 7. Cấu hình proxy cho Docker daemon
+## 7. Configuring a Proxy for the Docker Daemon
 
-Trong mạng doanh nghiệp, Docker daemon có thể phải dùng HTTP proxy để truy cập registry hoặc các dịch vụ bên ngoài. Cấu hình proxy của terminal người dùng không nhất thiết được kế thừa bởi system service `dockerd`.
+In corporate networks, the Docker daemon may need an HTTP proxy to reach registries or external services. Proxy settings in a user's interactive terminal are not automatically inherited by the `dockerd` system service.
 
-Trên Linux dùng systemd, có thể tạo drop-in cho Docker service:
+On Linux using systemd, create a drop-in file for the Docker service:
 
 ```ini
 [Service]
@@ -254,13 +254,13 @@ Environment="HTTPS_PROXY=http://proxy.corp.example:3128"
 Environment="NO_PROXY=localhost,127.0.0.1,.corp.example,registry.corp.example"
 ```
 
-Ví dụ file thường dùng:
+Common file location:
 
 ```text
 /etc/systemd/system/docker.service.d/http-proxy.conf
 ```
 
-Sau khi lưu cấu hình, nạp lại systemd và restart Docker:
+After saving the config, reload systemd and restart Docker:
 
 ```bash
 sudo systemctl daemon-reload
@@ -268,64 +268,64 @@ sudo systemctl restart docker
 systemctl show --property=Environment docker
 ```
 
-`HTTPS_PROXY` thường có thể trỏ đến proxy URL dùng giao thức HTTP để thực hiện CONNECT tunnel cho đích HTTPS. Cần dùng đúng endpoint và phương thức mà proxy doanh nghiệp cung cấp. Không giả định mọi proxy đều dùng cùng port hoặc cùng cơ chế xác thực.
+`HTTPS_PROXY` can commonly point to an HTTP proxy URL used to establish a CONNECT tunnel to HTTPS targets. Use the exact endpoint and scheme provided by the corporate proxy. Never assume every proxy uses the same port or authentication method.
 
-Nếu proxy yêu cầu tài khoản, tránh đặt password dạng rõ trong file có quyền đọc rộng. Dùng cơ chế quản lý secret và quyền file theo chính sách của hệ điều hành. Không đưa thông tin xác thực proxy vào Dockerfile hoặc image.
+If the proxy requires authentication, avoid putting plaintext passwords in world-readable files. Use OS secret mechanisms and strict file permissions. Never bake proxy credentials into Dockerfiles or images.
 
-### 7.1. Phân biệt proxy của daemon và proxy của build process
+### 7.1. Distinguishing Daemon Proxy from Build Process Proxy
 
-Có ít nhất hai luồng truy cập khác nhau:
+There are at least two distinct traffic paths:
 
-- **Daemon/runtime pull hoặc push image:** Docker Engine cần proxy để truy cập registry khi thực hiện pull/push.
-- **Lệnh chạy trong build stage:** một tiến trình như `apt`, `npm`, `pip` hoặc `curl` trong `RUN` có thể cần proxy để tải dependency.
+- **Daemon/runtime pulling or pushing images:** Docker Engine needs a proxy to reach registries during pull/push.
+- **Commands running during a build stage:** processes like `apt`, `npm`, `pip`, or `curl` inside `RUN` may need a proxy to fetch dependencies.
 
-Cấu hình proxy của daemon không đảm bảo mọi tiến trình `RUN` trong build container tự có proxy. Ngược lại, truyền proxy cho build step không tự cấu hình đường truy cập registry của daemon.
+Daemon proxy settings do not guarantee every `RUN` process inside a build container automatically receives proxy configuration. Conversely, passing proxy variables to build steps does not configure the daemon's own registry connection path.
 
-BuildKit hỗ trợ các predefined build arguments cho proxy trong các trường hợp phù hợp. Cấu hình proxy cho builder phụ thuộc builder local hay remote và môi trường chạy worker. Nếu dùng remote BuildKit, cần kiểm tra proxy và CA ở máy worker thực hiện build.
+BuildKit supports predefined build arguments for proxies where appropriate. Proxy configuration for a builder depends on whether the builder is local or remote and on the worker environment. When using a remote BuildKit, verify proxy and CA settings on the worker machine executing builds.
 
-Không ghi proxy URL có thông tin xác thực vào lệnh `ARG`, `ENV` cố định trong Dockerfile hoặc layer. Dùng cấu hình build secret hoặc cơ chế proxy được quản trị an toàn của builder.
+Never hardcode proxy URLs containing credentials into `ARG` or persistent `ENV` instructions inside Dockerfiles or layers. Use build secrets or securely managed builder proxy configurations.
 
-## 8. NO_PROXY và truy cập registry nội bộ
+## 8. `NO_PROXY` and Accessing Internal Registries
 
-`NO_PROXY` liệt kê các host hoặc domain mà client không đi qua proxy. Nếu registry nội bộ cần truy cập trực tiếp nhưng hostname không nằm trong danh sách này, request có thể bị gửi ra proxy và thất bại do proxy không phân giải được DNS nội bộ hoặc không có route đến địa chỉ private.
+`NO_PROXY` lists hosts or domains that clients connect to without going through the proxy. If an internal registry requires direct access yet its hostname is missing from this list, requests may be routed to the proxy and fail because the proxy cannot resolve internal DNS or lacks routes to private addresses.
 
-Ví dụ:
+Example:
 
 ```ini
 NO_PROXY=localhost,127.0.0.1,registry.corp.example,.corp.example
 ```
 
-Cú pháp hỗ trợ domain suffix, IP, CIDR hoặc port có thể khác giữa thư viện HTTP, runtime và hệ điều hành. Hãy xác nhận cách client cụ thể diễn giải `NO_PROXY`. Đừng dựa vào một chuỗi mẫu mà không kiểm tra request thực tế.
+Support for domain suffixes, IPs, CIDRs, or ports can vary across HTTP libraries, runtimes, and operating systems. Verify how the specific client interprets `NO_PROXY`. Do not rely on a sample string without testing actual requests.
 
-Nếu registry dùng port riêng, xác minh client có cần ghi hostname kèm port trong `NO_PROXY` hay không. Khi registry có nhiều hostname alias, thêm đúng các tên được dùng trong image reference.
+If the registry uses a custom port, verify whether the client requires hostname plus port in `NO_PROXY`. When a registry has multiple hostname aliases, include the exact names used in image references.
 
-Một số vấn đề thường gặp:
+Common issues:
 
-- Proxy được đặt ở terminal nhưng không có trong environment của `dockerd`.
-- `NO_PROXY` thiếu hostname registry nội bộ.
-- `NO_PROXY` có domain suffix không khớp quy tắc của client.
-- DNS của node phân giải hostname khác với DNS của máy developer.
-- Proxy resolve hostname thay client, dẫn đến proxy không truy cập được vùng mạng nội bộ.
-- Registry dùng địa chỉ IP trong image reference nhưng chứng thư chỉ có DNS SAN.
+- Proxy variables set in the terminal but missing from `dockerd`'s environment.
+- `NO_PROXY` omits the internal registry hostname.
+- `NO_PROXY` uses a domain suffix incompatible with the client's matching rules.
+- Node DNS resolves the hostname differently from the developer workstation's DNS.
+- The proxy resolves the hostname on the client's behalf, leaving the proxy unable to reach the internal network zone.
+- The registry uses an IP address in image references while the certificate contains only DNS SANs.
 
-Để xác định đường đi, kiểm tra environment của service, log proxy, DNS và kết quả truy cập trực tiếp từ chính node runtime.
+To trace the path, inspect service environment variables, proxy logs, DNS resolution, and direct connectivity from the runtime node itself.
 
-## 9. Reverse proxy và registry trong mạng nội bộ
+## 9. Reverse Proxies and Registries in Internal Networks
 
-Registry thường đặt sau Nginx, HAProxy, ingress controller hoặc load balancer để kết thúc TLS, áp dụng policy và chuyển tiếp request. Khi đó cần kiểm tra cả đường client-to-proxy và proxy-to-registry.
+Registries often sit behind Nginx, HAProxy, an ingress controller, or a load balancer to terminate TLS, enforce policies, and forward requests. Both the client-to-proxy and proxy-to-registry paths must be verified.
 
-Một cấu hình reverse proxy cần bảo đảm:
+A reverse proxy configuration must ensure:
 
-- Chứng thư TLS của endpoint nội bộ có SAN khớp hostname registry.
-- Chuỗi intermediate certificate được gửi đầy đủ.
-- Header `Host` và các header chuyển tiếp cần thiết được giữ đúng.
-- Header `Authorization` hoặc luồng xác thực được chuyển tiếp theo thiết kế.
-- Request body lớn và upload nhiều chunk được hỗ trợ.
-- Timeout đủ dài cho việc truyền blob lớn.
-- Reverse proxy không sửa hoặc cache sai manifest và nội dung blob.
-- Đường dẫn API `/v2/` được chuyển tiếp chính xác đến registry.
+- The internal endpoint's TLS certificate has a SAN matching the registry hostname.
+- The complete intermediate certificate chain is served.
+- The `Host` header and required forwarding headers are preserved accurately.
+- The `Authorization` header or authentication challenge flow is forwarded as designed.
+- Large request bodies and chunked uploads are supported.
+- Timeouts are long enough for transferring large blobs.
+- The reverse proxy does not alter or mis-cache manifests and blob contents.
+- The `/v2/` API path is routed cleanly to the registry.
 
-Ví dụ cấu hình khái quát cho Nginx:
+Illustrative general configuration for Nginx:
 
 ```nginx
 server {
@@ -350,29 +350,29 @@ server {
 }
 ```
 
-Đây là cấu hình minh họa, không phải cấu hình production hoàn chỉnh. Cần điều chỉnh TLS policy, xác thực, log, rate limit, timeout và bảo vệ backend theo kiến trúc thực tế. Nếu reverse proxy yêu cầu xác thực riêng, phải bảo đảm cơ chế đó tương thích với Registry API và luồng token challenge.
+This is an illustrative snippet, not a complete production configuration. Adjust TLS policies, authentication, logging, rate limits, timeouts, and backend protection according to real architecture. If the reverse proxy enforces its own authentication, ensure it remains compatible with the Registry API and token challenge flow.
 
-Khi TLS kết thúc tại reverse proxy, cần xác định kết nối từ proxy đến registry backend có được mã hóa và xác minh hay không. Trong mạng nhạy cảm, có thể dùng TLS nội bộ hoặc mTLS ở cả hai chặng. Không nên mặc định rằng mạng backend an toàn chỉ vì kết nối từ client đến proxy đã dùng HTTPS.
+When TLS terminates at the reverse proxy, evaluate whether traffic from the proxy to the registry backend needs encryption and verification. In sensitive networks, use internal TLS or mTLS on both hops. Never assume the backend network is automatically secure merely because client-to-proxy uses HTTPS.
 
-## 10. Đăng nhập và pull/push image qua registry
+## 10. Logging In and Pulling/Pushing Images via the Registry
 
-Sau khi DNS, mạng và TLS hoạt động, người dùng hoặc CI cần xác thực với registry theo cơ chế được cấp.
+Once DNS, networking, and TLS work, users or CI must authenticate with the registry using the assigned mechanism.
 
-Đăng nhập:
+Log in:
 
 ```bash
 docker login registry.corp.example
 ```
 
-Với port tùy chỉnh:
+With a custom port:
 
 ```bash
 docker login registry.corp.example:5000
 ```
 
-Không truyền mật khẩu bằng tham số dòng lệnh vì có thể lưu trong shell history hoặc lộ qua danh sách tiến trình. Khi nhập tương tác, Docker có thể lưu credential trong credential store hoặc cấu hình client theo môi trường. Với CI, dùng secret store và token có phạm vi quyền tối thiểu.
+Do not pass passwords via command-line flags because they can end up in shell history or process listings. When entered interactively, Docker can save credentials in a credential store or client config depending on environment. For CI, use a secret store and least-privilege tokens.
 
-Gắn tag image local theo địa chỉ registry:
+Tag the local image with the registry address:
 
 ```bash
 docker tag web-service:1.0 \
@@ -391,146 +391,145 @@ Pull:
 docker pull registry.corp.example/team/web-service:1.0
 ```
 
-Image reference gồm hostname registry, namespace hoặc project, repository và tag. Nếu thiếu hostname registry, Docker có thể mặc định dùng registry công cộng. Với image nội bộ, luôn dùng reference đầy đủ để tránh push nhầm hoặc pull nhầm nguồn.
+An image reference includes registry hostname, namespace or project, repository, and tag. If the registry hostname is omitted, Docker may default to a public registry. For internal images, always use full references to avoid pushing or pulling from the wrong source.
 
-Đăng nhập thành công không đồng nghĩa tài khoản có quyền với mọi repository. Registry có thể phân quyền pull và push riêng theo project, namespace, repository hoặc tag policy. Dùng robot account hoặc token CI chuyên biệt, giới hạn quyền và thời hạn phù hợp.
+A successful login does not mean the account has permissions on every repository. Registries can separate pull and push permissions per project, namespace, repository, or tag policy. Use dedicated robot accounts or CI tokens with tailored permissions and expirations.
 
-## 11. Proxy và TLS khi dùng Docker Desktop hoặc builder từ xa
+## 11. Proxy and TLS with Docker Desktop or Remote Builders
 
-Docker Desktop chạy Docker Engine trong môi trường backend được quản lý. Cấu hình proxy, CA và mạng của backend có thể khác với trust store và proxy của hệ điều hành host. Sử dụng phần cấu hình proxy và chứng thư được Docker Desktop hỗ trợ ở phiên bản đang dùng, sau đó khởi động lại backend nếu cần.
+Docker Desktop runs Docker Engine inside a managed backend environment. Proxy, CA, and network configurations in that backend can differ from the host OS's trust store and proxy settings. Use the proxy and certificate settings supported by your Docker Desktop version, then restart the backend if needed.
 
-Với remote Docker context:
+With a remote Docker context:
 
 ```bash
 docker context show
 docker info
 ```
 
-Context cho biết CLI đang điều khiển daemon nào. Nếu daemon ở máy chủ Linux từ xa, hãy cấu hình CA và proxy trên máy chủ đó. Không chỉ cài CA trên máy client rồi cho rằng pull sẽ sử dụng trust store của client.
+The context reveals which daemon the CLI controls. If the daemon resides on a remote Linux server, configure CAs and proxies on that server. Do not install a CA only on the client workstation assuming pulls will use the client's trust store.
 
-Với remote BuildKit, image base và các nguồn build có thể được tải từ worker thay vì máy client. CA, DNS, proxy và route phải có hiệu lực trên worker. Hãy xác định đúng thành phần thực hiện request trước khi sửa cấu hình.
+With remote BuildKit, base images and build sources may be fetched from the worker rather than the client machine. CA, DNS, proxy, and routing must work on the worker. Identify which component actually performs the network request before adjusting configurations.
 
-## 12. Quy trình triển khai registry nội bộ có TLS
+## 12. Deploying an Internal Registry with TLS
 
-Một quy trình triển khai có thể thực hiện theo thứ tự sau:
+A deployment procedure can follow this sequence:
 
-### Bước 1: Xác định endpoint
+### Step 1: Identify Endpoints
 
-Ghi lại hostname, port, DNS record, địa chỉ mạng, endpoint `/v2/` và các node cần truy cập. Dùng hostname thống nhất trong image reference và chứng thư.
+Document hostname, port, DNS records, network addresses, the `/v2/` endpoint, and all nodes needing access. Use a consistent hostname across image references and certificates.
 
-### Bước 2: Cấp và triển khai chứng thư
+### Step 2: Issue and Deploy Certificates
 
-Cấp server certificate có SAN đúng, còn hạn và chain đầy đủ. Cài private key vào reverse proxy hoặc registry endpoint với quyền tối thiểu. Phân phối CA root tin cậy đến node Docker Engine, containerd hoặc BuildKit worker cần kết nối.
+Issue a valid server certificate with matching SANs and complete chain. Install the private key on the reverse proxy or registry endpoint with minimal permissions. Distribute the trusted root CA to all Docker Engine, containerd, or BuildKit worker nodes needing connectivity.
 
-### Bước 3: Xác minh mạng và TLS
+### Step 3: Verify Networking and TLS
 
-Từ node runtime, kiểm tra DNS, TCP port, `curl https://registry.../v2/` và `openssl s_client` với SNI. Nếu có proxy, thử đúng đường đi dự kiến và kiểm tra `NO_PROXY`.
+From runtime nodes, verify DNS, TCP ports, `curl https://registry.../v2/`, and `openssl s_client` with SNI. If using a proxy, test along the intended path and verify `NO_PROXY`.
 
-### Bước 4: Cấu hình runtime trust
+### Step 4: Configure Runtime Trust
 
-Với Docker Engine, đặt CA trong `/etc/docker/certs.d/<registry-host[:port]>/ca.crt`. Với containerd, cấu hình `certs.d` và `hosts.toml` theo phiên bản đang chạy. Restart hoặc reload service theo yêu cầu và xác nhận cấu hình có hiệu lực.
+For Docker Engine, place the CA in `/etc/docker/certs.d/<registry-host[:port]>/ca.crt`. For containerd, configure `certs.d` and `hosts.toml` for the running version. Restart or reload the service as required and confirm settings took effect.
 
-### Bước 5: Cấu hình proxy
+### Step 5: Configure Proxies
 
-Thiết lập `HTTP_PROXY`, `HTTPS_PROXY` và `NO_PROXY` cho daemon hoặc builder thực hiện request. Xác nhận proxy không chặn TLS CONNECT, không thay chứng thư trái phép và cho phép truyền blob lớn.
+Set `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` for the daemon or builder performing requests. Confirm proxies do not block TLS CONNECT, do not perform unauthorized certificate interception, and allow large blob transfers.
 
-### Bước 6: Cấu hình identity
+### Step 6: Configure Identities
 
-Tạo robot account hoặc token dành riêng cho CI/runtime. Cấp quyền pull hoặc push theo nhu cầu. Dùng credential helper hoặc secret store để lưu thông tin xác thực.
+Create dedicated robot accounts or tokens for CI/runtimes. Grant pull or push permissions as needed. Use a credential helper or secret store to safeguard authentication data.
 
-### Bước 7: Thử nghiệm pull và push
+### Step 7: Test Pull and Push
 
-Đăng nhập, pull một image thử nghiệm, tag và push vào repository được cấp quyền. Sau đó pull lại từ node khác để xác nhận đường phân phối và cache.
+Log in, pull a test image, tag it, and push to an authorized repository. Then pull it from another node to validate the distribution path and caching.
 
-### Bước 8: Vận hành chứng thư và secret
+### Step 8: Manage Certificate and Secret Lifecycles
 
-Theo dõi ngày hết hạn, lập lịch gia hạn, cập nhật CA và client certificate theo quy trình có kiểm soát. Có kế hoạch thay chứng thư mà không làm gián đoạn toàn bộ node đang chạy.
+Track expiration dates, schedule renewals, and update CAs and client certificates through controlled rollouts. Plan certificate rotation without disrupting running nodes.
 
-## 13. Troubleshooting theo triệu chứng
+## 13. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Where to check |
 |---|---|---|
-| `x509: certificate signed by unknown authority` | Node chưa tin cậy CA hoặc thiếu intermediate | Kiểm tra CA trust store và chain server |
-| `certificate is valid for ..., not ...` | Hostname không khớp SAN | Kiểm tra image reference, DNS alias và SAN |
-| `certificate has expired` | Chứng thư hết hạn hoặc đồng hồ sai | Kiểm tra `notAfter` và đồng bộ thời gian |
-| `no such host` | DNS không phân giải được | Kiểm tra resolver trên node thực hiện pull |
-| `connection refused` | Sai port hoặc dịch vụ không listen | Kiểm tra listener, firewall và endpoint |
-| `i/o timeout` | Route, firewall, proxy hoặc endpoint không phản hồi | Kiểm tra đường mạng từ node runtime |
-| `407 Proxy Authentication Required` | Proxy yêu cầu xác thực | Kiểm tra credential và cấu hình proxy daemon |
-| `401 Unauthorized` | Chưa đăng nhập hoặc token không hợp lệ | Kiểm tra login, token và thời hạn |
-| `403 Forbidden` | Identity không có quyền repository | Kiểm tra role và policy pull/push |
-| Pull hoạt động nhưng push thất bại | Thiếu quyền push hoặc proxy giới hạn upload | Kiểm tra repository permission và giới hạn reverse proxy |
-| `http: server gave HTTP response to HTTPS client` | Endpoint hoặc proxy đang trả HTTP cho client mong đợi HTTPS | Kiểm tra scheme, port và cấu hình TLS termination |
-| Upload blob lớn bị lỗi | Proxy timeout, body size hoặc buffering | Kiểm tra giới hạn request body và timeout |
-| Docker hoạt động nhưng containerd thất bại | CA/proxy được cấu hình cho sai runtime | Kiểm tra `certs.d`, `hosts.toml` và service containerd |
+| `x509: certificate signed by unknown authority` | Node does not trust the CA or intermediate is missing | Check CA trust store and server chain |
+| `certificate is valid for ..., not ...` | Hostname does not match SAN | Check image reference, DNS alias, and SAN |
+| `certificate has expired` | Certificate expired or clock is skewed | Check `notAfter` and clock synchronization |
+| `no such host` | DNS resolution failed | Check resolver on the node performing the pull |
+| `connection refused` | Wrong port or service not listening | Check listener, firewall, and endpoint |
+| `i/o timeout` | Route, firewall, proxy, or endpoint unresponsive | Check network path from the runtime node |
+| `407 Proxy Authentication Required` | Proxy requires authentication | Check proxy credentials and daemon proxy config |
+| `401 Unauthorized` | Not logged in or invalid token | Check login, token, and expiration |
+| `403 Forbidden` | Identity lacks repository permissions | Check roles and pull/push policies |
+| Pull works but push fails | Missing push permission or proxy upload limit | Check repository permissions and reverse proxy limits |
+| `http: server gave HTTP response to HTTPS client` | Endpoint or proxy serves HTTP to an HTTPS client | Check scheme, port, and TLS termination config |
+| Large blob upload fails | Proxy timeout, body size limit, or buffering | Check request body limits and timeouts |
+| Docker works while containerd fails | CA/proxy configured for the wrong runtime | Check `certs.d`, `hosts.toml`, and containerd service |
 
-### 13.1. Trình tự chẩn đoán
+### 13.1. Diagnostic Order
 
-Khi pull image thất bại, kiểm tra từ lớp thấp đến lớp cao:
+When pulling an image fails, inspect from the lowest layer upward:
 
-1. **Tên endpoint:** hostname và port trong image reference có đúng không?
-2. **DNS:** node thực hiện request phân giải hostname thành địa chỉ nào?
-3. **TCP:** node có mở được kết nối đến proxy hoặc registry không?
-4. **TLS:** chain, SAN, SNI, thời hạn và CA có hợp lệ không?
-5. **Proxy:** request có đi qua proxy đúng dự kiến và `NO_PROXY` có phù hợp không?
-6. **Registry API:** endpoint `/v2/` trả status và challenge gì?
-7. **Authentication:** credential/token có hợp lệ và còn hạn không?
-8. **Authorization:** identity có quyền trên repository và thao tác đang thực hiện không?
-9. **Transfer:** proxy, load balancer và storage có xử lý blob lớn hoặc upload chunk không?
+1. **Endpoint naming:** are the hostname and port in the image reference right?
+2. **DNS:** what address does the requesting node resolve the hostname to?
+3. **TCP:** can the node open a connection to the proxy or registry?
+4. **TLS:** are the chain, SAN, SNI, validity, and CA valid?
+5. **Proxy:** does traffic go through the proxy as expected and is `NO_PROXY` right?
+6. **Registry API:** what status and challenge does `/v2/` return?
+7. **Authentication:** are credentials/tokens valid and unexpired?
+8. **Authorization:** does the identity have permissions on the repository and action?
+9. **Transfer:** do the proxy, load balancer, and storage handle large blobs or chunked uploads?
 
-Không sửa bằng cách tắt xác minh TLS khi chưa biết nguyên nhân. Một lỗi chứng thư cần được xử lý ở CA, hostname hoặc chain; một lỗi `401` cần xử lý ở identity; một lỗi timeout cần điều tra mạng và proxy.
+Never fix an unknown error by disabling TLS verification. A certificate error must be fixed at the CA, hostname, or chain; a `401` must be fixed at identity; a timeout requires investigating networking and proxies.
 
-## 14. Các lựa chọn không an toàn cần tránh
+## 14. Insecure Shortcuts to Avoid
 
-Một số cấu hình có thể làm kết nối chạy được trong thử nghiệm nhưng không phù hợp cho môi trường vận hành:
+Some configurations make tests pass temporarily yet are unsuitable for operational environments:
 
-- Đặt registry vào danh sách `insecure-registries` chỉ để bỏ qua lỗi CA.
-- Dùng `curl -k`, `--insecure` hoặc `skip_verify = true` trong production.
-- Dùng HTTP không mã hóa cho registry qua mạng không tin cậy.
-- Dùng chung tài khoản admin cho developer, CI và node runtime.
-- Đưa password, token hoặc private key vào Dockerfile, image layer, Git repository hay log.
-- Cấp quyền push cho workload chỉ cần pull.
-- Dùng một CA root quá rộng hoặc cài CA không xác minh nguồn.
-- Không kiểm tra hostname/SAN vì nghĩ rằng kết nối đến IP nội bộ là đủ.
-- Để proxy ghi log URL có token hoặc nội dung xác thực nhạy cảm.
+- Adding registries to `insecure-registries` solely to bypass CA errors.
+- Using `curl -k`, `--insecure`, or `skip_verify = true` in production.
+- Using unencrypted HTTP for registries over untrusted networks.
+- Sharing an admin account across developers, CI, and runtime nodes.
+- Embedding passwords, tokens, or private keys in Dockerfiles, image layers, Git repositories, or logs.
+- Granting push rights to workloads that only need pull.
+- Deploying an overly broad root CA or installing CAs from unverified sources.
+- Skipping hostname/SAN verification under the belief that connecting to an internal IP is enough.
+- Letting proxies log URLs containing tokens or sensitive authentication data.
 
-Nếu buộc phải kiểm tra một endpoint HTTP hoặc chứng thư chưa tin cậy trong lab cô lập, giới hạn phạm vi, thời gian và quyền truy cập; sau thử nghiệm phải khôi phục cấu hình xác minh TLS. Production nên dùng HTTPS với CA tin cậy và danh tính registry được xác minh.
+If you must test an HTTP endpoint or untrusted certificate inside an isolated lab, bound its scope, duration, and access; afterward, restore strict TLS verification. Production should always use HTTPS with trusted CAs and verified registry identities.
 
-## 15. Quản lý xoay vòng chứng thư và credential
+## 15. Managing Certificate and Credential Rotation
 
-Chứng thư và credential đều có thời hạn hoặc có thể bị thu hồi. Cần thiết kế quy trình cập nhật để không làm gián đoạn pull/push:
+Certificates and credentials expire or can be revoked. Design update workflows to avoid interrupting pulls/pushes:
 
-- Theo dõi ngày hết hạn của server certificate, intermediate CA và client certificate.
-- Phân phối CA mới đến node trước khi endpoint bắt đầu dùng chứng thư do CA đó cấp.
-- Trong giai đoạn chuyển đổi, giữ trust cho CA cũ và mới nếu chính sách cho phép.
-- Cập nhật chứng thư server trên mọi endpoint sau load balancer và kiểm tra từng hostname.
-- Thay client certificate hoặc token trước khi hết hạn, kiểm tra quyền sau khi đổi.
-- Thu hồi credential cũ sau khi xác nhận workload đã dùng credential mới.
-- Giới hạn quyền đọc private key và credential file; tránh ghi chúng vào log hoặc bản sao lưu không được bảo vệ.
+- Monitor expiration dates for server certificates, intermediate CAs, and client certificates.
+- Distribute a new CA to nodes before endpoints begin serving certificates signed by it.
+- During transitions, retain trust for both old and new CAs if policy permits.
+- Update server certificates across every endpoint behind load balancers and test each hostname.
+- Rotate client certificates or tokens before expiration, verifying permissions afterward.
+- Revoke old credentials once workloads confirm using the new ones.
+- Restrict read permissions on private keys and credential files; keep them out of logs or unprotected backups.
 
-Không thay CA hoặc server certificate đồng loạt mà chưa xác nhận mọi node, builder và runtime đã nhận trust mới. Một node cũ chưa cập nhật CA có thể tiếp tục pull thất bại dù developer workstation đã hoạt động.
+Never replace a CA or server certificate simultaneously everywhere without verifying all nodes, builders, and runtimes received the updated trust. An un-updated node can keep failing pulls even after developer workstations work.
 
-## 16. Checklist xác nhận kết nối registry nội bộ
+## 16. Internal Registry Connectivity Verification Checklist
 
-Trước khi đưa registry vào quy trình build và triển khai, xác nhận:
+Before onboarding a registry into build and deployment workflows, verify:
 
-- [ ] Hostname và port registry thống nhất giữa DNS, chứng thư và image reference.
-- [ ] DNS và route hoạt động từ đúng node hoặc builder thực hiện pull/push.
-- [ ] Firewall cho phép cổng registry hoặc proxy cần thiết.
-- [ ] Server certificate còn hạn, SAN khớp hostname và chain đầy đủ.
-- [ ] CA nội bộ đã được cài cho đúng runtime: Docker Engine, containerd hoặc BuildKit.
-- [ ] mTLS client certificate được cấu hình nếu registry yêu cầu.
-- [ ] Proxy daemon/builder được cấu hình riêng với proxy của terminal.
-- [ ] `NO_PROXY` chứa đúng hostname nội bộ khi cần truy cập trực tiếp.
-- [ ] Registry API `/v2/` phản hồi qua HTTPS.
-- [ ] Login và token được lưu trong secret store hoặc credential helper.
-- [ ] Quyền pull/push được giới hạn theo repository và workload.
-- [ ] Pull, push và upload blob lớn đã được kiểm tra.
-- [ ] Quy trình gia hạn CA, server certificate và credential đã được xác định.
+- [ ] Registry hostname and port match across DNS, certificates, and image references.
+- [ ] DNS and routing work from the exact nodes or builders performing pulls/pushes.
+- [ ] Firewalls permit required registry or proxy ports.
+- [ ] Server certificate is valid, SAN matches hostname, and chain is complete.
+- [ ] Internal CA is installed for the right runtime: Docker Engine, containerd, or BuildKit.
+- [ ] mTLS client certificates are configured if required by the registry.
+- [ ] Daemon/builder proxy settings are configured separately from terminal proxy settings.
+- [ ] `NO_PROXY` contains the right internal hostnames for direct connections.
+- [ ] Registry API `/v2/` responds over HTTPS.
+- [ ] Logins and tokens are stored in a secret store or credential helper.
+- [ ] Pull/push permissions are scoped per repository and workload.
+- [ ] Pulling, pushing, and uploading large blobs have been tested.
+- [ ] Renewal workflows for CAs, server certificates, and credentials are defined.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Kết nối registry trong mạng nội bộ cần phối hợp DNS, định tuyến, TLS, proxy và xác thực ứng dụng. TLS xác minh endpoint và bảo vệ dữ liệu truyền; CA nội bộ phải được cài tại đúng runtime hoặc builder; proxy daemon và `NO_PROXY` phải phản ánh đường mạng thực tế; registry credentials phải có quyền tối thiểu.
+Connecting to a registry on an internal network requires coordinating DNS, routing, TLS, proxies, and application authentication. TLS verifies endpoints and protects data in transit; internal CAs must be installed in the right runtime or builder; daemon proxies and `NO_PROXY` must reflect the real network path; and registry credentials must obey least privilege.
 
-Khi điều tra lỗi, hãy kiểm tra endpoint và DNS trước, sau đó TCP, TLS chain/SAN, proxy, Registry API, authentication và authorization. Không bỏ qua xác minh chứng thư để xử lý tạm lỗi kết nối. Một quy trình trust, credential và xoay vòng chứng thư rõ ràng giúp developer, CI và node triển khai pull/push image an toàn, ổn định trong mạng doanh nghiệp.
-
+When troubleshooting failures, verify endpoints and DNS first, then TCP, TLS chain/SAN, proxy, Registry API, authentication, and authorization. Never disable certificate verification to paper over connection issues. Clear trust, credential, and certificate rotation practices help developers, CI, and deployment nodes pull and push images reliably and securely across enterprise networks.

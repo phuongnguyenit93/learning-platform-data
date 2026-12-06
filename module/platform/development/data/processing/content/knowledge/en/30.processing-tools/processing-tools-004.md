@@ -1,49 +1,49 @@
-# Mô hình ItemReader, ItemProcessor và ItemWriter
+# The ItemReader, ItemProcessor, and ItemWriter Model
 
-Trong chương **Công cụ xử lý** của module **DATA_PROCESSING**, chúng ta đã có thể hình dung pipeline từ các thao tác chuẩn hóa, lọc, biến đổi, gom nhóm, join đến tổng hợp bằng Java Collections và Stream API. Khi dữ liệu tăng lên hàng triệu bản ghi hoặc cần chạy lại sau lỗi, một vòng lặp `for` hay một chuỗi `stream()` thường chưa đủ để quản lý giao dịch, checkpoint, ghi kết quả, thử lại và giám sát.
+In the **Processing Tools** chapter of the **DATA_PROCESSING** module, we have seen pipelines spanning normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. When data scales to millions of records or requires resuming after failure, a `for` loop or a `stream()` chain is often insufficient to manage transactions, checkpoints, output writing, retries, and monitoring.
 
-Mô hình **ItemReader → ItemProcessor → ItemWriter** tách pipeline thành ba trách nhiệm: **đọc**, **xử lý**, **ghi**. Đây là mô hình nổi bật trong **Spring Batch**, thường kết hợp với cơ chế xử lý theo *chunk* (lô nhỏ), transaction và trạng thái thực thi để xây dựng các job xử lý dữ liệu theo batch. Những nguyên tắc về ranh giới dữ liệu, tài nguyên, lỗi và kiểm chứng cũng giúp hiểu điểm khác biệt giữa batch, streaming và xử lý phân tán.
+The **ItemReader → ItemProcessor → ItemWriter** model splits a pipeline into three responsibilities: **reading**, **processing**, and **writing**. This is a prominent pattern in **Spring Batch**, commonly combined with *chunk* processing, transactions, and execution state to build batch data processing jobs. Its principles of data boundaries, resource limits, error handling, and verification also clarify the differences between batch, streaming, and distributed processing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích nhiệm vụ và hợp đồng của `ItemReader<I>`, `ItemProcessor<I, O>`, `ItemWriter<O>`.
-- Mô tả cách một step xử lý chunk, thời điểm ghi và commit.
-- Phân biệt kết thúc dữ liệu, lọc bản ghi và lỗi xử lý.
-- Thiết kế ví dụ Java/Spring Batch có đọc, chuẩn hóa, lọc và ghi xuống DB.
-- Nhận biết giới hạn của restart, checkpoint, retry, skip, transaction và việc dùng chung trạng thái trong các bước xử lý song song.
-- Chọn mô hình phù hợp với bài toán cần dữ liệu đúng, phục hồi được và không làm quá tải nguồn/đích.
+- Explain the roles and contracts of `ItemReader<I>`, `ItemProcessor<I, O>`, and `ItemWriter<O>`.
+- Describe how a step processes chunks, when writes occur, and when commits happen.
+- Distinguish end-of-data, record filtering, and processing errors.
+- Design a Java/Spring Batch example that reads, normalizes, filters, and writes to a DB.
+- Recognize the limits of restart, checkpoints, retries, skips, transactions, and shared state in parallel processing steps.
+- Choose a model suited to problems requiring accurate data, recoverability, and protection against overloading sources/sinks.
 
-## 1. Bức tranh tổng thể: pipeline theo từng item
+## 1. The Big Picture: Item-by-Item Pipeline
 
-Một **item** là đơn vị dữ liệu được xử lý: một dòng CSV, một giao dịch, một đơn hàng, một đối tượng Java hoặc một bản ghi đọc từ DB. Item không bắt buộc tương ứng với một dòng vật lý; việc chọn đơn vị phụ thuộc vào bài toán.
+An **item** is the unit of data being processed: a CSV line, a transaction, an order, a Java object, or a row read from a DB. An item does not necessarily correspond to one physical line; choosing the unit depends on the problem.
 
 ```mermaid
 flowchart LR
-    A["Nguồn: CSV / DB / API"] --> B["ItemReader<I>"]
+    A["Source: CSV / DB / API"] --> B["ItemReader<I>"]
     B --> C["ItemProcessor<I,O>"]
     C --> D["Chunk<O>"]
     D --> E["ItemWriter<O>"]
-    E --> F["Đích: DB / file / dịch vụ"]
-    G["Step + transaction + trạng thái"] -. giám sát .-> B
-    G -. điều phối .-> C
+    E --> F["Sink: DB / file / service"]
+    G["Step + transaction + state"] -. monitors .-> B
+    G -. coordinates .-> C
     G -. commit / rollback .-> E
 ```
 
-Ví dụ trong nghiệp vụ dữ liệu: đọc các dòng `RawTransaction`, loại giao dịch không hợp lệ theo chính sách, chuẩn hóa mã vùng, đổi đơn vị tiền tệ và ghi thành `NormalizedTransaction`. Sau đó, step khác có thể tổng hợp doanh thu hoặc join với thông tin khách hàng.
+Business data example: read `RawTransaction` rows, filter out invalid transactions per policy, normalize region codes, convert currency units, and write `NormalizedTransaction` records. Afterward, another step can aggregate revenue or join with customer data.
 
-Tách trách nhiệm mang lại những lợi ích thực tế:
+Separating responsibilities brings practical benefits:
 
-1. **Đọc độc lập với xử lý:** Thay CSV bằng DB mà không phải viết lại quy tắc chuẩn hóa.
-2. **Xử lý độc lập với ghi:** Cùng một processor có thể dùng với writer lưu DB hoặc writer xuất file.
-3. **Kiểm thử dễ hơn:** Có thể đưa một item đầu vào vào processor, đối chiếu đầu ra mà không cần mở DB.
-4. **Vận hành rõ ràng:** Framework theo dõi số item đọc, lọc, ghi, bỏ qua và số lần commit/rollback.
-5. **Quản lý ranh giới:** Transaction thường gắn với từng chunk, giúp không phải giữ cả tập dữ liệu trong RAM.
+1. **Reading independent of processing:** Swap CSV for a DB without rewriting normalization rules.
+2. **Processing independent of writing:** The same processor can work with a DB writer or a file export writer.
+3. **Easier testing:** Pass an input item into the processor and verify the output without opening a DB.
+4. **Clear operations:** The framework tracks items read, filtered, written, skipped, and commit/rollback counts.
+5. **Boundary management:** Transactions typically align with chunks, avoiding holding the entire dataset in RAM.
 
-Đây là mô hình **xử lý theo đợt (batch)**. Một ItemReader có thể đọc tuần tự từ tệp, DB hoặc một adapter khác; chỉ bản thân ba interface này không tự tạo cơ chế event-time window, checkpoint phân tán hay backpressure từ nguồn phát streaming.
+This is a **batch processing** model. An ItemReader can read sequentially from a file, DB, or another adapter; these three interfaces alone do not automatically create event-time windows, distributed checkpoints, or backpressure from a streaming source.
 
-## 2. Ba hợp đồng quan trọng
+## 2. Three Important Contracts
 
-Trong Spring Batch hiện đại, ba thành phần có hình thức khái quát như sau (rút gọn để thấy ý tưởng):
+In modern Spring Batch, the three components have the following general form (simplified to show the core idea):
 
 ```java
 public interface ItemReader<T> {
@@ -59,56 +59,56 @@ public interface ItemWriter<T> {
 }
 ```
 
-`Chunk` ở đoạn trên là kiểu của Spring Batch; với API Spring Batch 5, `ItemWriter.write` nhận `Chunk<? extends T>`. Khi đọc tài liệu hoặc mã dự án sử dụng phiên bản cũ hơn, bạn có thể gặp chữ ký writer nhận `List<? extends T>`; cần căn cứ đúng phiên bản dependency đang dùng.
+`Chunk` above is a Spring Batch type; in the Spring Batch 5 API, `ItemWriter.write` receives `Chunk<? extends T>`. When reading documentation or project code using older versions, you may encounter a writer signature accepting `List<? extends T>`; always align with the exact dependency version in use.
 
-| Thành phần | Đầu vào | Đầu ra | Trách nhiệm |
+| Component | Input | Output | Responsibility |
 | --- | --- | --- | --- |
-| `ItemReader<I>` | Nguồn dữ liệu và trạng thái đọc | Một `I` hoặc `null` | Lần lượt cung cấp item cho step |
-| `ItemProcessor<I,O>` | Một item kiểu `I` | Một `O` hoặc `null` | Chuẩn hóa, xác thực, biến đổi, lọc |
-| `ItemWriter<O>` | Một chunk gồm các item kiểu `O` | Không trả dữ liệu | Ghi kết quả theo lô xuống đích |
+| `ItemReader<I>` | Data source and read state | One `I` or `null` | Sequentially supply items to the step |
+| `ItemProcessor<I,O>` | One item of type `I` | One `O` or `null` | Normalize, validate, transform, filter |
+| `ItemWriter<O>` | A chunk of items of type `O` | No return value | Write results in batches to the sink |
 
-### 2.1. `ItemReader<I>`: đọc từng item
+### 2.1. `ItemReader<I>`: Reading Item by Item
 
-Mỗi lần gọi `read()`, reader trả về **một item tiếp theo**. Giá trị **`null` báo hết dữ liệu** cho step. Đây là hợp đồng quan trọng:
+Each call to `read()` returns **the next item**. Returning **`null` signals end of data** to the step. This is a critical contract:
 
 ```text
-read() → giao dịch A
-read() → giao dịch B
-read() → giao dịch C
-read() → null             # kết thúc nguồn
+read() → transaction A
+read() → transaction B
+read() → transaction C
+read() → null             # end of source
 ```
 
-Nếu gặp dòng CSV sai định dạng, reader có thể ném lỗi để cơ chế skip/retry được xử lý theo chính sách của step. Không dùng `null` để âm thầm bỏ qua một dòng không hợp lệ: framework sẽ coi đó là **hết dữ liệu**, có nguy cơ làm mất toàn bộ phần dữ liệu phía sau.
+If a malformed CSV line is encountered, the reader can throw an exception so skip/retry mechanisms handle it per step policy. Never return `null` to silently skip an invalid line: the framework will interpret that as **end of data**, risking loss of all remaining records.
 
-Reader phải xác định được ranh giới item và đảm bảo mỗi lần đọc tiến lên đúng vị trí. Các loại reader thường gặp:
+A reader must define item boundaries and ensure each read advances to the proper position. Common reader types:
 
-- `FlatFileItemReader`: đọc file văn bản theo dòng, kết hợp tokenizer và mapper để chuyển thành đối tượng.
-- `JdbcCursorItemReader`: đọc kết quả truy vấn bằng cursor JDBC; cần cân nhắc thời gian giữ kết nối và mức dùng tài nguyên.
-- `JdbcPagingItemReader`: đọc theo trang; cần khóa sắp xếp ổn định để không bỏ sót hoặc lặp dữ liệu khi restart hay khi nguồn thay đổi.
-- Reader tùy biến: đọc API, hàng đợi hoặc hệ thống đặc thù; phải tự thiết kế phân trang, timeout, trạng thái và khả năng đọc lại.
+- `FlatFileItemReader`: reads text files line by line, combining a tokenizer and mapper to produce objects.
+- `JdbcCursorItemReader`: reads query results via a JDBC cursor; consider connection hold duration and resource usage.
+- `JdbcPagingItemReader`: reads page by page; requires a stable sort key to avoid missing or duplicating data on restart or when the source mutates.
+- Custom reader: reads APIs, queues, or specialized systems; must manage pagination, timeouts, state, and replayability explicitly.
 
-### 2.2. `ItemProcessor<I, O>`: biến đổi hoặc lọc
+### 2.2. `ItemProcessor<I, O>`: Transforming or Filtering
 
-`process(item)` nhận một item, có thể trả về kiểu khác. Ví dụ: `RawOrder` chứa chuỗi số tiền, còn `NormalizedOrder` chứa `BigDecimal` và mã vùng chuẩn hóa.
+`process(item)` receives one item and may return a different type. For example, `RawOrder` holds an amount string, while `NormalizedOrder` holds a `BigDecimal` and a normalized region code.
 
-Có ba kết quả cần phân biệt:
+Three outcomes must be distinguished:
 
-| Kết quả processor | Ý nghĩa | Step thông thường xử lý ra sao? |
+| Processor Outcome | Meaning | How Does a Typical Step Handle It? |
 | --- | --- | --- |
-| Trả một đối tượng `O` | Item được chuyển đổi và giữ lại | Đưa vào chunk cho writer |
-| Trả `null` | **Lọc** item theo nghiệp vụ | Không chuyển item đó cho writer; tăng `filterCount` |
-| Ném ngoại lệ | **Lỗi** trong quá trình xử lý | Step thất bại, hoặc retry/skip nếu được cấu hình phù hợp |
+| Returns an object `O` | Item was transformed and retained | Added to the chunk for the writer |
+| Returns `null` | **Filters** item per business rules | Not passed to the writer; increments `filterCount` |
+| Throws an exception | **Error** during processing | Step fails, or retries/skips if configured |
 
-Ví dụ:
+Example:
 
 ```java
 ItemProcessor<RawOrder, NormalizedOrder> processor = raw -> {
     BigDecimal amount = new BigDecimal(raw.amountText().trim());
     if (amount.signum() == 0) {
-        return null; // Lọc: giao dịch bằng 0 không cần xuất.
+        return null; // Filter: zero-amount transactions do not need output.
     }
     if (amount.signum() < 0) {
-        throw new IllegalArgumentException("Số tiền âm: " + raw.orderId());
+        throw new IllegalArgumentException("Negative amount: " + raw.orderId());
     }
     return new NormalizedOrder(
         raw.orderId().trim(),
@@ -118,11 +118,11 @@ ItemProcessor<RawOrder, NormalizedOrder> processor = raw -> {
 };
 ```
 
-Ví dụ trên giả định đã có hai record `RawOrder`, `NormalizedOrder` và các import `BigDecimal`, `Locale`, `ItemProcessor`. Phân biệt **lọc có chủ đích** với **dữ liệu lỗi**: quy tắc nghiệp vụ quyết định giao dịch bằng 0 được loại khỏi báo cáo hay phải được ghi nhận riêng. Không nên dùng `null` để che mọi ngoại lệ parse.
+The example above assumes records `RawOrder`, `NormalizedOrder`, and imports for `BigDecimal`, `Locale`, and `ItemProcessor`. Distinguish **intentional filtering** from **error data**: business rules dictate whether zero-amount transactions are omitted from reports or recorded separately. Do not use `null` to mask parsing exceptions.
 
-### 2.3. `ItemWriter<O>`: ghi một nhóm kết quả
+### 2.3. `ItemWriter<O>`: Writing a Group of Results
 
-Writer nhận **chunk**, không nhất thiết được gọi một lần cho mỗi item. Nó có thể ghi nhiều bản ghi trong một câu lệnh batch JDBC, xuất nhiều dòng ra tệp hoặc gọi một API hỗ trợ bulk request.
+The writer receives a **chunk**, not necessarily invoked once per item. It can write multiple records in a single JDBC batch statement, append multiple lines to a file, or invoke a bulk API endpoint.
 
 ```java
 ItemWriter<NormalizedOrder> writer = chunk -> {
@@ -132,15 +132,15 @@ ItemWriter<NormalizedOrder> writer = chunk -> {
 };
 ```
 
-Đây chỉ là writer minh họa để quan sát dữ liệu. `System.out` không tham gia DB transaction và không thể rollback output đã in. Với ghi dữ liệu thật, ưu tiên writer hỗ trợ transaction hoặc một chiến lược idempotency rõ ràng.
+This is merely an illustrative writer for observing data. `System.out` does not participate in DB transactions and cannot roll back printed output. For real data writes, prefer writers supporting transactions or an explicit idempotency strategy.
 
-**Lưu ý:** Chunk nhận vào writer có thể ít phần tử hơn số item đã đọc vì một số item bị filter; nếu tất cả đều bị filter, writer có thể không nhận lần ghi tương ứng tùy đường thực thi. Đừng suy ra "đọc 100 = ghi 100" khi có lọc, skip hoặc lỗi.
+**Note:** The chunk passed to the writer may contain fewer elements than items read because some items were filtered; if all are filtered, the writer may not receive a corresponding write call depending on the execution path. Never deduce "read 100 = wrote 100" when filtering, skipping, or errors occur.
 
-## 3. Chunk-oriented processing: đọc nhiều, ghi một lần
+## 3. Chunk-Oriented Processing: Read Many, Write Once
 
-Trong mô hình chunk-oriented, step đọc lần lượt nhiều item, xử lý từng item, gom các kết quả rồi gọi writer và commit theo ranh giới chunk.
+In the chunk-oriented model, a step reads multiple items sequentially, processes each item, collects the results, and then calls the writer and commits at the chunk boundary.
 
-Giả sử `chunkSize = 3` và nguồn có 7 bản ghi:
+Suppose `chunkSize = 3` and the source has 7 records:
 
 ```text
 Chunk 1:
@@ -161,7 +161,7 @@ Chunk 3:
   writer([G]) → commit
 ```
 
-Sơ đồ đơn giản:
+Simplified diagram:
 
 ```mermaid
 sequenceDiagram
@@ -171,40 +171,40 @@ sequenceDiagram
     participant W as Writer
     participant DB as Transactional DB
     S->>DB: Begin transaction
-    loop cho đến chunkSize item hoặc EOF
+    loop up to chunkSize items or EOF
         S->>R: read()
         R-->>S: Item I
         S->>P: process(I)
-        P-->>S: O hoặc null
+        P-->>S: O or null
     end
     S->>W: write(Chunk<O>)
     W->>DB: Batch INSERT/UPDATE
     S->>DB: Commit
 ```
 
-**Chi tiết quan trọng:**
+**Important details:**
 
-- Trong cấu hình chunk cơ bản, kích thước chunk đếm số item được **đọc để xử lý**. Sau lọc, số phần tử chuyển cho writer có thể ít hơn.
-- Một chunk thành công thường tạo một điểm commit; khi lỗi, transaction của chunk hiện tại có thể rollback. Các chunk đã commit trước đó thường không bị rollback cùng.
-- Với nguồn đọc không giao dịch như file, rollback DB không tự tua lại file; Spring Batch cần phối hợp buffer, trạng thái reader và cơ chế retry/restart. Vì vậy không được giả định mọi nguồn có cùng tính chất như DB transactional.
-- Ghi ra hệ thống ngoài transaction như file, REST API hoặc gửi email có thể đã gây side effect trước khi chunk thất bại; rollback của step không thể đảo ngược các tác động ấy.
+- In basic chunk configuration, chunk size counts items **read for processing**. After filtering, fewer elements may reach the writer.
+- A successful chunk typically creates a commit point; on failure, the current chunk's transaction can roll back. Previously committed chunks are normally not rolled back together.
+- For non-transactional read sources like files, a DB rollback does not automatically rewind the file; Spring Batch coordinates buffers, reader state, and retry/restart mechanisms. Never assume every source shares the properties of a transactional DB.
+- Writing to non-transactional external systems like files, REST APIs, or sending emails may have already caused side effects before a chunk fails; a step rollback cannot undo those effects.
 
-Một chunk quá lớn giữ nhiều item trong bộ nhớ và có thể làm transaction kéo dài; một chunk quá nhỏ làm tăng số lần commit và chi phí I/O. Cần đo dựa trên kích thước item, thời gian truy vấn, yêu cầu phục hồi và giới hạn của DB/API.
+A chunk that is too large holds many items in memory and can prolong transactions; a chunk that is too small increases commit count and I/O overhead. Measure based on item size, query duration, recovery needs, and DB/API limits.
 
-## 4. Ví dụ thực hành: chuẩn hóa đơn hàng và ghi JDBC
+## 4. Practical Example: Normalizing Orders and Writing via JDBC
 
-Ta xây dựng một step batch thực hiện:
+We build a batch step that:
 
-1. Đọc 4 đơn hàng mẫu dưới dạng `RawOrder`.
-2. Chuẩn hóa `orderId`, `region` và chuyển `amountText` thành `BigDecimal`.
-3. Lọc đơn hàng có số tiền bằng 0.
-4. Ghi các đơn hợp lệ vào bảng `normalized_orders` bằng batch JDBC.
+1. Reads 4 sample orders as `RawOrder`.
+2. Normalizes `orderId`, `region`, and converts `amountText` to `BigDecimal`.
+3. Filters out orders with zero amount.
+4. Writes valid orders to the `normalized_orders` table using JDBC batching.
 
-Ví dụ dùng Java 17 và **phong cách cấu hình Spring Batch 5**, với `StepBuilder` nhận `JobRepository` và `chunk(size, transactionManager)`. Các import và dependency Spring Batch/Spring JDBC được giả định đã có trong dự án; việc tạo `Job`, `JobRepository`, `DataSource`, chạy job và cấu hình schema metadata là phần setup của ứng dụng.
+The example uses Java 17 and **Spring Batch 5 configuration style**, with `StepBuilder` receiving `JobRepository` and `chunk(size, transactionManager)`. Spring Batch/Spring JDBC imports and dependencies are assumed present in the project; setting up `Job`, `JobRepository`, `DataSource`, job execution, and metadata schema belongs to application setup.
 
-### 4.1. Bảng đích
+### 4.1. Target Table
 
-Ví dụ DDL tổng quát (cần điều chỉnh cú pháp khi dùng DB cụ thể):
+General DDL example (adjust syntax for a specific DB):
 
 ```sql
 CREATE TABLE normalized_orders (
@@ -214,9 +214,9 @@ CREATE TABLE normalized_orders (
 );
 ```
 
-Khóa chính `order_id` giúp phát hiện một số trường hợp ghi trùng. Trong production, cần chọn chiến lược ghi lại rõ ràng: bỏ qua bản ghi đã có, upsert, xóa theo partition rồi nạp lại hoặc lưu phiên bản dữ liệu theo job run. Việc có khóa chính **không tự biến toàn bộ pipeline thành exactly-once**.
+The primary key `order_id` helps detect certain duplicate writes. In production, choose an explicit rewrite strategy: ignore existing records, upsert, delete by partition then reload, or version data by job run. Having a primary key **does not automatically make the whole pipeline exactly-once**.
 
-### 4.2. Cấu hình step
+### 4.2. Step Configuration
 
 ```java
 import java.math.BigDecimal;
@@ -262,16 +262,16 @@ public class OrderBatchStepConfig {
             BigDecimal amount = new BigDecimal(raw.amountText().trim());
 
             if (id.isEmpty() || region.isEmpty()) {
-                throw new IllegalArgumentException("Thiếu mã đơn/vùng");
+                throw new IllegalArgumentException("Missing order ID/region");
             }
             if (amount.signum() == 0) {
-                return null; // Lọc item theo quy tắc báo cáo.
+                return null; // Filter item per reporting rules.
             }
             if (amount.signum() < 0) {
-                throw new IllegalArgumentException("Số tiền âm: " + id);
+                throw new IllegalArgumentException("Negative amount: " + id);
             }
             if (amount.scale() > 0) {
-                throw new IllegalArgumentException("VND phải là số nguyên: " + id);
+                throw new IllegalArgumentException("VND must be integer: " + id);
             }
 
             return new NormalizedOrder(id, amount, region);
@@ -314,19 +314,19 @@ public class OrderBatchStepConfig {
 }
 ```
 
-Chương trình sử dụng các thành phần chính của Spring Batch:
+The program uses core Spring Batch components:
 
-- `ListItemReader` dùng danh sách có sẵn để trình bày interface đọc. Nó phù hợp cho demo và **không phải một reader có checkpoint bền vững để restart production**. `@StepScope` cho mỗi step execution một instance reader thay vì tái sử dụng iterator đã chạy hết giữa những lượt thực thi.
-- `ItemProcessor` viết bằng lambda vì quy tắc thuần túy, dễ kiểm thử. Nó không sửa dữ liệu đầu vào và trả `null` để lọc đơn có số tiền 0.
-- `JdbcBatchItemWriter` tạo các câu lệnh batch với giá trị tham số an toàn; ví dụ dùng `MapSqlParameterSource` để ánh xạ rõ các accessor của Java record.
-- `StepBuilder` ghép ba thành phần với `chunk(2, transactionManager)`. Step commit theo các chunk có tối đa 2 item được đọc theo chính sách cơ bản.
-- DB transaction chỉ đảm bảo đúng khi writer dùng connection được quản lý tương thích với `PlatformTransactionManager` đang cấu hình; cả reader và writer không mặc nhiên chung transaction nếu dùng hai `DataSource` khác nhau.
+- `ListItemReader` uses an in-memory list to demonstrate the reading interface. It is suitable for demos and **is not a reader with durable checkpoints for production restarts**. `@StepScope` gives each step execution its own reader instance instead of reusing an exhausted iterator across runs.
+- `ItemProcessor` is written as a lambda because the rules are pure and easy to test. It does not mutate inputs and returns `null` to filter zero-amount orders.
+- `JdbcBatchItemWriter` generates batch statements with safe parameter binding; the example uses `MapSqlParameterSource` to map Java record accessors explicitly.
+- `StepBuilder` wires the three components with `chunk(2, transactionManager)`. The step commits in chunks of up to 2 read items per standard policy.
+- DB transactions are only properly guaranteed when the writer uses a connection managed compatibly with the configured `PlatformTransactionManager`; reader and writer do not automatically share a transaction if using two different `DataSource` instances.
 
-**Kết quả dự kiến:** Đọc 4 item, lọc 1 item (`O-002`), ghi 3 item; tổng `amount_vnd` ở bảng đích là `150000 + 90000 + 40000 = 280000`. Chuẩn hóa mã vùng của `O-001` và `O-004` thành `VN`, `O-003` thành `US`. Nếu chạy lại job với cùng dữ liệu trên bảng đã có khóa chính và câu lệnh `INSERT` thuần túy, có thể phát sinh lỗi trùng khóa. Cần chính sách idempotency và restart rõ ràng.
+**Expected result:** Reads 4 items, filters 1 item (`O-002`), writes 3 items; total `amount_vnd` in the target table is `150000 + 90000 + 40000 = 280000`. Region codes normalize to `VN` for `O-001` and `O-004`, and `US` for `O-003`. Re-running the job on the same data against a table with a primary key and plain `INSERT` will trigger duplicate key errors. Explicit idempotency and restart policies are required.
 
-### 4.3. Cùng bài toán với Java Collections và Stream API
+### 4.3. Same Problem with Java Collections and Stream API
 
-Để đối chiếu, với dữ liệu nhỏ đang ở trong bộ nhớ, có thể dùng:
+For comparison, when small data is already in memory:
 
 ```java
 List<NormalizedOrder> normalized = rawOrders.stream()
@@ -342,11 +342,11 @@ List<NormalizedOrder> normalized = rawOrders.stream()
     .toList();
 ```
 
-Đoạn này minh họa luồng `map → filter → collect`, giả định `rawOrders` đã tồn tại và các dữ liệu bắt buộc hợp lệ. Nó chưa định nghĩa cách ghi xuống đích, transaction, restart hay lỗi từng item. Nếu phải xử lý file hàng chục GB, tái chạy sau sự cố hoặc ghi DB theo chunk, mô hình Spring Batch hữu ích hơn. Với tập dữ liệu nhỏ và thao tác thuần Java, Stream API có thể là lựa chọn đơn giản.
+This snippet illustrates the `map → filter → collect` flow, assuming `rawOrders` already exists and required fields are valid. It does not define sink writing, transactions, restarts, or per-item error handling. When processing tens of GB of files, recovering from crashes, or writing to a DB in chunks, the Spring Batch model is more useful. For small datasets and pure Java operations, the Stream API can be a simpler choice.
 
-## 5. Trạng thái, vòng đời và restart
+## 5. State, Lifecycle, and Restart
 
-Một số reader/writer cần lưu **vị trí đang xử lý**: số dòng CSV, trang DB, offset hoặc bản ghi cuối đã hoàn tất. Spring Batch có giao diện `ItemStream` để quản lý tài nguyên và checkpoint:
+Some readers/writers need to store **processing position**: CSV line number, DB page, offset, or last completed record. Spring Batch provides the `ItemStream` interface to manage resources and checkpoints:
 
 ```java
 public interface ItemStream {
@@ -358,48 +358,48 @@ public interface ItemStream {
 }
 ```
 
-`ExecutionContext` là nơi các thành phần có thể lưu trạng thái cần cho một lần thực thi và restart. Khi framework điều phối chunk, nó gọi các hook mở, cập nhật và đóng của item stream phù hợp. Trong thiết kế restartable, chỉ nên ghi checkpoint đại diện cho phần dữ liệu đã được xử lý/commit an toàn, thay vì cập nhật trạng thái tùy ý ngay mỗi lần gọi `read()`.
+`ExecutionContext` is where components can store state needed for an execution and restart. As the framework coordinates chunks, it calls the open, update, and close hooks on applicable item streams. In a restartable design, checkpoints should only record data safely processed and committed, rather than mutating state arbitrarily on every `read()` call.
 
-Luồng đời sống đơn giản:
+Simplified lifecycle flow:
 
 ```mermaid
 flowchart TD
-    A["Khởi động Step"] --> B["ItemStream.open(context)"]
-    B --> C["Đọc & xử lý chunk"]
-    C --> D["Writer + cập nhật state + commit"]
-    D --> E{"Hết dữ liệu?"}
-    E -->|Chưa| C
-    E -->|Rồi| F["ItemStream.close()"]
-    D --> G["Lỗi"]
+    A["Start Step"] --> B["ItemStream.open(context)"]
+    B --> C["Read & process chunk"]
+    C --> D["Writer + update state + commit"]
+    D --> E{"End of data?"}
+    E -->|No| C
+    E -->|Yes| F["ItemStream.close()"]
+    D --> G["Error"]
     G --> H["Rollback chunk / fail Step"]
-    H --> I["Restart từ state bền vững nếu được hỗ trợ"]
+    H --> I["Restart from durable state if supported"]
 ```
 
-**Những giới hạn cần nắm:**
+**Limitations to understand:**
 
-- `ItemReader` không bắt buộc implement `ItemStream`. Không có trạng thái lưu bền vững thì reader tùy biến có thể không restart đúng vị trí.
-- Một reader từ file/DB có thể hỗ trợ restart nhưng điều đó còn phụ thuộc cấu hình `saveState`, khóa context, metadata job và khả năng nguồn dữ liệu ổn định giữa hai lần chạy.
-- Với dữ liệu DB thường xuyên bị thêm/xóa/sửa trong khi đang paging, hãy có snapshot hoặc tiêu chí phân trang ổn định; chỉ ghi "số trang hiện tại" có thể không đủ để tránh đọc lặp hoặc bỏ sót.
-- Một số writer cần quản lý trạng thái output, ví dụ file writer có thể cần khôi phục vị trí ghi sau sự cố; một writer HTTP thông thường không thể tự rollback request đã gửi.
-- Việc thực thi lại processor sau rollback/retry có thể xảy ra. Processor nên **deterministic** và hạn chế side effect. Đừng gửi email, trừ tiền hoặc cập nhật hệ thống khác ngay trong processor nếu chưa thiết kế idempotency và bảo đảm giao dịch phù hợp.
+- An `ItemReader` is not required to implement `ItemStream`. Without durably persisted state, a custom reader may not restart at the right position.
+- A file/DB reader may support restart, but that still depends on `saveState` configuration, context keys, job metadata, and source data stability between runs.
+- For DB data frequently inserted/deleted/updated during paging, use a snapshot or stable pagination criteria; storing only "current page number" may not prevent duplicate or skipped reads.
+- Some writers must manage output state, e.g., a file writer may need to restore write position after a crash; a typical HTTP writer cannot automatically roll back sent requests.
+- Processor re-execution after rollback/retry can happen. Processors should be **deterministic** and minimize side effects. Never send emails, deduct money, or update external systems inside a processor without appropriate idempotency and transactional guarantees.
 
-Checkpoint là công cụ để **giảm số phần cần làm lại**, không phải lời hứa mặc định về exactly-once end-to-end. Cần kết hợp với transaction, khóa dữ liệu và khả năng ghi lại an toàn.
+Checkpointing is a tool to **reduce the amount of rework**, not a default promise of end-to-end exactly-once. Combine it with transactions, data keys, and safe rewrite capabilities.
 
-## 6. Xử lý lỗi: filter, skip, retry và rollback
+## 6. Error Handling: Filter, Skip, Retry, and Rollback
 
-Một pipeline tốt cần phân biệt lỗi dữ liệu vĩnh viễn với lỗi hạ tầng có thể khôi phục.
+A good pipeline distinguishes permanent data errors from recoverable infrastructure failures.
 
-| Tình huống | Ví dụ | Hướng xử lý hợp lý |
+| Situation | Example | Reasonable Handling |
 | --- | --- | --- |
-| **Filter** | Đơn giá trị 0 được chủ động loại khỏi báo cáo | Processor trả `null`, tăng `filterCount` |
-| **Validation error** | Số tiền âm / ngày sai định dạng | Ném ngoại lệ; có thể skip với giới hạn nếu nghiệp vụ cho phép |
-| **Transient error** | DB mất kết nối tạm thời / timeout ngắn | Retry có giới hạn, backoff và timeout |
-| **Writer error** | Vi phạm khóa chính, ràng buộc DB | Rollback chunk hoặc xử lý theo chính sách lỗi |
-| **Infrastructure error** | Disk đầy, DB ngừng hoạt động | Dừng job, cảnh báo, khôi phục rồi restart |
+| **Filter** | Zero-value order intentionally excluded from report | Processor returns `null`, increments `filterCount` |
+| **Validation error** | Negative amount / malformed date | Throw exception; may skip within limits if business allows |
+| **Transient error** | Brief DB disconnect / short timeout | Bounded retry with backoff and timeout |
+| **Writer error** | Primary key violation, DB constraint | Rollback chunk or handle per error policy |
+| **Infrastructure error** | Disk full, DB down | Fail job, alert, recover, then restart |
 
-### Cấu hình fault tolerance
+### Fault Tolerance Configuration
 
-Với Spring Batch 5, có thể bổ sung khả năng chịu lỗi ở step (ví dụ rút gọn):
+In Spring Batch 5, fault tolerance can be added to a step (condensed example):
 
 ```java
 return new StepBuilder("normalizeOrdersStep", jobRepository)
@@ -415,19 +415,19 @@ return new StepBuilder("normalizeOrdersStep", jobRepository)
     .build();
 ```
 
-Đoạn trên giả định đã định nghĩa `BadInputException` cho lỗi dữ liệu, import `TransientDataAccessException` từ Spring và các bean giống ví dụ trước; đây là ví dụ **thay thế phần cấu hình step**, không phải khai báo thêm một step trùng tên. Một lỗi `IllegalArgumentException` trong processor ở ví dụ chính sẽ **không** được skip bởi cấu hình chỉ liệt kê `BadInputException`; cần thống nhất loại ngoại lệ phát ra với chính sách skip.
+The snippet assumes `BadInputException` is defined for data errors, `TransientDataAccessException` is imported from Spring, and beans match the earlier example; this is an **alternative step configuration**, not an additional bean with a duplicate step name. An `IllegalArgumentException` thrown in the main example's processor will **not** be skipped by a configuration listing only `BadInputException`; thrown exception types must align with skip policy.
 
-Các điểm cần suy xét:
+Considerations:
 
-- `skipLimit(20)` là tổng ngân sách skip của step cho các lỗi được cấu hình, không phải 20 lỗi cho từng loại mặc định.
-- `retryLimit(3)` là số lần thử tối đa theo chính sách retry; cần kiểm tra cách loại lỗi và giới hạn của step cụ thể trước khi dùng trong production.
-- Retry có thể làm processor chạy lại, writer có thể được gọi lại trên những item trong chunk; vì vậy side effect phải có cơ chế chống ghi trùng.
-- Khi ghi ra DB transactional, rollback thường đảo các lệnh SQL trong chunk hiện tại. Với việc ghi file, gửi HTTP hoặc gọi service ngoài, **không được giả định rollback của DB hoàn tác những side effect đó**.
-- Skip không phải xóa lỗi: cần ghi số lượng, mã bản ghi, nguyên nhân và vị trí nguồn để có thể tái xử lý hoặc đưa vào khu vực quarantine/dead-letter.
+- `skipLimit(20)` is the step's total skip budget across configured skippable exceptions, not 20 errors per type by default.
+- `retryLimit(3)` is the maximum number of retry attempts under the retry policy; verify exact exception types and step limits before production use.
+- Retries can re-run the processor and re-invoke the writer on items in the chunk; side effects must have duplicate-prevention mechanisms.
+- When writing to a transactional DB, rollback normally reverts SQL statements within the current chunk. When writing files, sending HTTP requests, or calling external services, **never assume a DB rollback undoes those side effects**.
+- Skipping is not deleting errors: log counts, record IDs, causes, and source positions so records can be reprocessed or routed to quarantine/dead-letter storage.
 
-### Một ví dụ cần phân biệt
+### An Example Worth Distinguishing
 
-Giả sử đọc 100 bản ghi, 6 bản ghi được filter vì giá trị bằng 0, 2 bản ghi sai số tiền được skip theo chính sách, 92 bản ghi được ghi thành công. Khi hoàn tất mà không có lỗi ngoài dự kiến:
+Suppose 100 records are read, 6 records are filtered due to zero value, 2 records with invalid amounts are skipped per policy, and 92 records are written successfully. Upon normal completion without unexpected errors:
 
 ```text
 readCount   = 100
@@ -436,123 +436,123 @@ skipCount   = 2
 writeCount  = 92
 ```
 
-Đẳng thức `read = filter + skip + write` chỉ là cách đối soát dễ hiểu trong **pipeline một-đầu-vào/không-mở-rộng**, khi mỗi item hợp lệ được ghi đúng một lần và có thể bỏ qua các chi tiết vận hành. Với retry, rollback, writer xử lý side effect ngoài hệ thống, processor mở rộng thành nhiều đầu ra, hoặc trạng thái còn dang dở, cần xem các chỉ số thực tế và định nghĩa chính xác của từng counter thay vì dùng một công thức cho mọi trường hợp.
+The equation `read = filter + skip + write` is only an intuitive reconciliation check in a **one-to-one/non-expanding pipeline**, where each valid item is written exactly once and operational nuances can be ignored. With retries, rollbacks, writers performing external side effects, processors expanding one item into multiple outputs, or in-progress states, inspect actual metrics and exact definitions of each counter rather than applying one formula universally.
 
-## 7. Phân biệt trạng thái của reader, processor và writer
+## 7. Distinguishing State Across Reader, Processor, and Writer
 
-Mỗi thành phần có những loại trạng thái khác nhau:
+Each component carries different kinds of state:
 
-| Thành phần | Trạng thái thường gặp | Rủi ro khi chia sẻ sai |
+| Component | Common State | Risk When Shared Improperly |
 | --- | --- | --- |
-| Reader | Cursor, offset, trang, connection, vị trí file | Đọc trùng, bỏ sót, đọc lẫn giữa các thread |
-| Processor | Bảng tra cứu, cache, bộ đếm, context quy tắc | Race condition, kết quả không ổn định |
-| Writer | Buffer, file handle, transaction, kết nối DB | Ghi trùng, sai thứ tự, mất dữ liệu |
+| Reader | Cursor, offset, page, connection, file position | Duplicate reads, missed records, cross-thread interleaving |
+| Processor | Lookup table, cache, counter, rule context | Race conditions, non-deterministic results |
+| Writer | Buffer, file handle, transaction, DB connection | Duplicate writes, wrong order, data loss |
 
-Một processor chỉ sử dụng tham số đầu vào và cấu hình bất biến thường dễ song song hóa hơn processor cập nhật biến mutable chung. Reader sử dụng cursor hoặc giữ offset **thường không an toàn thread** nếu không có thiết kế đồng bộ/chia partition rõ ràng. Nếu step dùng nhiều luồng, phải kiểm tra tính an toàn của từng reader/processor/writer, ranh giới transaction, thứ tự kết quả và hành vi restart.
+A processor relying only on input arguments and immutable configuration is much easier to parallelize than one updating shared mutable variables. Readers using cursors or holding offsets are **typically not thread-safe** without explicit synchronization or clear partitioning. If a step uses multiple threads, verify thread safety for every reader/processor/writer, transaction boundaries, output ordering, and restart behavior.
 
-Có các chiến lược mở rộng:
+Scaling strategies include:
 
-1. **Single-threaded chunk step:** Dễ dự đoán thứ tự và checkpoint; phù hợp để bắt đầu.
-2. **Multi-threaded step:** Nhiều chunk/tác vụ có thể chạy đồng thời tùy cấu hình; cần kiểm tra thread safety và khả năng đọc/ghi theo thứ tự.
-3. **Partitioning:** Chia dữ liệu thành các vùng không giao nhau, mỗi worker có reader và trạng thái độc lập, sau đó đối soát tổng.
-4. **Remote chunking:** Manager gửi các chunk cần xử lý qua middleware đến worker, cần bảo đảm giao nhận và kiểm soát trùng lặp.
+1. **Single-threaded chunk step:** Predictable ordering and checkpoints; good starting point.
+2. **Multi-threaded step:** Multiple chunks/tasks can run concurrently depending on configuration; verify thread safety and ordered read/write needs.
+3. **Partitioning:** Split data into disjoint ranges, giving each worker an independent reader and state, then reconcile totals.
+4. **Remote chunking:** Manager dispatches chunks to workers over middleware; requires delivery guarantees and duplicate control.
 
-Không chỉ tăng số luồng rồi cho tất cả chia sẻ một `ResultSet` hoặc `Iterator` chưa đồng bộ. Khi thực hiện partition, khóa phân vùng và watermark/range phải tránh giao nhau, kể cả trong tình huống restart.
+Never simply increase thread counts and let all threads share an unsynchronized `ResultSet` or `Iterator`. When partitioning, partition keys and watermarks/ranges must not overlap, including during restarts.
 
-## 8. Chọn reader/writer phù hợp với nguồn và đích
+## 8. Choosing Readers/Writers for Sources and Sinks
 
-| Nhu cầu | Reader / Writer gợi ý | Lưu ý thiết kế |
+| Need | Suggested Reader / Writer | Design Notes |
 | --- | --- | --- |
-| Đọc CSV lớn | `FlatFileItemReader` | Encoding, delimiter, header, schema, malformed row, restart |
-| Đọc DB theo luồng kết quả | `JdbcCursorItemReader` | Kết nối dài, driver, fetch size, transaction |
-| Đọc DB theo trang | `JdbcPagingItemReader` | Sort key ổn định, snapshot, checkpoint |
-| Ghi DB theo lô | `JdbcBatchItemWriter` | Transaction, batch size, khóa duy nhất, upsert |
-| Xuất file | `FlatFileItemWriter` | Ghi tạm, rename an toàn, append/restart, encoding |
-| Gọi HTTP API | Reader/Writer tùy biến hoặc adapter thích hợp | Timeout, rate limit, semaphore, idempotency, backpressure |
+| Read large CSV | `FlatFileItemReader` | Encoding, delimiter, header, schema, malformed rows, restart |
+| Read DB result stream | `JdbcCursorItemReader` | Long-lived connection, driver, fetch size, transaction |
+| Read DB by pages | `JdbcPagingItemReader` | Stable sort key, snapshot, checkpoint |
+| Batch write to DB | `JdbcBatchItemWriter` | Transaction, batch size, unique key, upsert |
+| Export file | `FlatFileItemWriter` | Temp write, atomic rename, append/restart, encoding |
+| Call HTTP API | Custom Reader/Writer or suitable adapter | Timeouts, rate limits, semaphore, idempotency, backpressure |
 
-Khi phải join dữ liệu:
+When joining data is needed:
 
-- Với dữ liệu nhỏ, có thể nạp bảng tra cứu vào `Map<K,V>` bất biến rồi lookup trong processor.
-- Với dữ liệu lớn, tránh gọi DB **một lần cho mỗi item** (*N+1 queries*) nếu có thể join/prefetch theo batch ở nguồn hoặc trong SQL.
-- Với API bên ngoài, dùng cache, bulk endpoint và giới hạn concurrency/rate để không làm cạn tài nguyên.
-- Với tổng hợp cần gom nhóm, không nên mặc định để mỗi processor cập nhật `HashMap` dùng chung; có thể tổng hợp cục bộ rồi reduce hoặc tổ chức step chuyên biệt.
+- For small lookup data, load the table into an immutable `Map<K,V>` and look up inside the processor.
+- For large datasets, avoid querying the DB **once per item** (*N+1 queries*) when you can join or batch-prefetch at the source or in SQL.
+- For external APIs, use caching, bulk endpoints, and concurrency/rate limits to avoid exhausting resources.
+- For aggregations requiring grouping, avoid having every processor update a shared `HashMap`; aggregate locally then reduce, or organize a dedicated step.
 
-Điều này liên kết trực tiếp các kiến thức về Java Collections, Stream API, join và aggregation với mô hình tổ chức pipeline bằng công cụ xử lý dữ liệu.
+This ties Java Collections, Stream API, joining, and aggregation concepts directly into pipeline organization via processing tools.
 
-## 9. Kiểm chứng pipeline end-to-end
+## 9. Verifying the Pipeline End-to-End
 
-Kiểm thử không nên dừng ở chuyện "job chạy không lỗi". Hãy xác định **bất biến dữ liệu** và thử các tình huống lỗi có chủ đích.
+Testing should not stop at "the job runs without errors". Define **data invariants** and test deliberate failure scenarios.
 
-### Kiểm thử mức thành phần
+### Component-Level Testing
 
-**Reader:** Với tập có 3 item, gọi `read()` liên tiếp phải trả đúng 3 item và sau đó `null`. Kiểm thử thêm malformed row, EOF và trường hợp kết nối bị cắt.
+**Reader:** With a 3-item set, consecutive `read()` calls must return all 3 items followed by `null`. Also test malformed rows, EOF, and dropped connections.
 
-**Processor:** Với dữ liệu hợp lệ, so sánh chính xác trường đã chuẩn hóa; với số tiền 0, kỳ vọng `null`; với dữ liệu âm/sai định dạng, kỳ vọng ngoại lệ cụ thể. Một processor thuần túy phải cho cùng đầu ra với cùng đầu vào.
+**Processor:** On valid data, compare normalized fields accurately; on zero amount, expect `null`; on negative/malformed data, expect specific exceptions. A pure processor must produce identical output for identical input.
 
-**Writer:** Ghi một chunk vào DB thử nghiệm, xác nhận số dòng, giá trị và transaction. Cố tình ghi trùng khóa, kiểm tra rollback và cách step báo lỗi.
+**Writer:** Write a chunk to a test DB, verifying row count, values, and transactions. Intentionally write a duplicate key to check rollback and step error reporting.
 
-### Kiểm thử step/job
+### Step/Job Testing
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Nguồn rỗng | Step hoàn tất, writer không tạo dữ liệu giả |
-| Chunk cuối ít hơn `chunkSize` | Tất cả item cuối vẫn được ghi |
-| Một số item được filter | `readCount`, `filterCount`, `writeCount` có quan hệ hợp lý |
-| Dữ liệu hỏng ở giữa file | Job xử lý theo đúng skip policy; không coi dòng lỗi là EOF |
-| DB lỗi ở chunk thứ ba | Các chunk trước đã commit, chunk hiện tại rollback theo transaction |
-| Restart sau lỗi | Đọc lại đúng phạm vi, không mất/ghi trùng dữ liệu |
-| Retry do lỗi tạm thời | Giới hạn số lượt, không gây side effect trùng |
-| Nguồn đổi trong lúc job chạy | Kết quả nhất quán theo snapshot/chính sách đã chọn |
-| Tải lớn / nhiều partition | Không vượt memory, connection pool, rate limit và không trùng partition |
+| Empty source | Step completes, writer produces no spurious data |
+| Final chunk smaller than `chunkSize` | All trailing items are still written |
+| Some items filtered | `readCount`, `filterCount`, `writeCount` align logically |
+| Corrupted row mid-file | Job follows skip policy; does not treat bad row as EOF |
+| DB error on 3rd chunk | Prior chunks remain committed, current chunk rolls back per transaction |
+| Restart after failure | Resumes at exact range, no lost or duplicated data |
+| Retry on transient error | Bounded attempts, no duplicate side effects |
+| Source mutates mid-job | Result remains consistent with chosen snapshot/policy |
+| High load / multi-partition | Stays within memory, connection pool, rate limits, and avoids overlapping partitions |
 
-Đối với ví dụ đơn hàng, sau một lần chạy thành công phải có đúng 3 mã `O-001`, `O-003`, `O-004` và tổng 280.000 VND. Đối soát danh sách ID đã đọc với danh sách ID đã ghi giúp phát hiện thiếu/lặp, còn phép tính tổng phát hiện các lỗi biến đổi số tiền.
+In the order example, a successful run must yield exactly 3 IDs (`O-001`, `O-003`, `O-004`) totaling 280,000 VND. Reconciling read IDs against written IDs catches missing/duplicate records, while summing catches amount-transformation bugs.
 
-Với pipeline có nhiều step (chuẩn hóa → join → gom nhóm → tổng hợp), hãy lưu lại batch ID hoặc job parameter để truy nguyên dữ liệu đầu vào, phiên bản quy tắc và kết quả cuối; có thể dùng bảng staging và chuyển đổi trạng thái atomically khi phù hợp.
+For multi-step pipelines (normalize → join → group → aggregate), persist batch IDs or job parameters to trace input data, rule versions, and final outputs; use staging tables and atomic status transitions where appropriate.
 
-## 10. Hiệu năng, độ tin cậy và khả năng mở rộng
+## 10. Performance, Reliability, and Scalability
 
-Các điểm cần đo khi đưa pipeline vào vận hành:
+Metrics to measure before taking a pipeline to production:
 
-- **Throughput:** item/giây ở mỗi step, tổng thời gian job, số item/transaction.
-- **I/O:** số connection đang dùng, thời gian lấy connection, latency và lỗi DB/API.
-- **Memory:** kích thước item, kích thước chunk, hàng đợi, cache và áp lực GC.
-- **Quality:** read/filter/write/skip counts, tỷ lệ lỗi, số bản ghi đối soát sai.
-- **Recovery:** checkpoint gần nhất, số bản ghi phải chạy lại, thời gian restart.
+- **Throughput:** items/second per step, total job time, items/transaction.
+- **I/O:** active connections, connection acquisition time, DB/API latency and errors.
+- **Memory:** item size, chunk size, queues, caches, and GC pressure.
+- **Quality:** read/filter/write/skip counts, error rate, reconciliation discrepancies.
+- **Recovery:** latest checkpoint, number of records re-run, restart duration.
 
-Khuyến nghị triển khai:
+Deployment recommendations:
 
-1. Bắt đầu bằng step đơn luồng với chunk vừa phải (ví dụ 100 hoặc 500 item), đo rồi mới điều chỉnh.
-2. Không cấu hình nhiều luồng trước khi biết reader/writer có thread-safe và nguồn/đích chịu được tải.
-3. Đặt timeout, bounded queue, connection limit và rate limit cho lời gọi ngoài; Spring Batch không tự làm thay các giới hạn của API/DB.
-4. Dùng unique key, transaction, upsert hoặc idempotency key cho sink có thể được ghi lại sau rollback/restart.
-5. Khi cần nhiều máy, phân vùng dữ liệu theo khóa ổn định, theo dõi trạng thái từng partition và xác định chính sách duplicate/replay.
+1. Start with a single-threaded step and moderate chunk size (e.g., 100 or 500 items), measure, then tune.
+2. Never configure multi-threading before verifying reader/writer thread safety and source/sink load capacity.
+3. Configure timeouts, bounded queues, connection limits, and rate limits for external calls; Spring Batch does not enforce API/DB limits for you.
+4. Use unique keys, transactions, upserts, or idempotency keys for sinks that may be rewritten after rollback/restart.
+5. When multiple machines are needed, partition data by stable keys, monitor per-partition status, and define duplicate/replay policies.
 
-### Batch, streaming và xử lý phân tán
+### Batch, Streaming, and Distributed Processing
 
-| Tiêu chí | Batch dùng Reader–Processor–Writer | Streaming liên tục | Phân tán nhiều worker |
+| Criterion | Batch via Reader–Processor–Writer | Continuous Streaming | Multi-Worker Distributed |
 | --- | --- | --- | --- |
-| Đầu vào | Tập dữ liệu hữu hạn hoặc snapshot | Sự kiện tiếp diễn theo thời gian | Nhiều partition nguồn |
-| Tiến độ | Chunk, commit, checkpoint của job | Offset, checkpoint, watermark tùy nền tảng | Tiến độ/checkpoint của từng partition |
-| Kiểm soát tải | Chunk size, pool/queue, limiter | Backpressure, điều tiết tốc độ nguồn | Điều tiết theo worker và toàn cụm |
-| Trạng thái | ExecutionContext và trạng thái step | Stateful operator/window nếu có | Trạng thái và phục hồi phân tán |
-| Điểm khó | Restart, writer idempotent, lỗi một chunk | Out-of-order, late events, window, state | Chia việc, kết quả trùng/lệch, đồng bộ và lỗi node |
+| Input | Bounded dataset or snapshot | Events arriving over time | Multiple source partitions |
+| Progress | Job chunks, commits, checkpoints | Offsets, checkpoints, watermarks per platform | Progress/checkpoints per partition |
+| Load control | Chunk size, pools/queues, limiters | Backpressure, source rate throttling | Worker-level and cluster-wide throttling |
+| State | ExecutionContext and step state | Stateful operators/windows if any | Distributed state and recovery |
+| Hard parts | Restarts, idempotent writers, single-chunk errors | Out-of-order, late events, windows, state | Work splitting, duplicate/skewed outputs, coordination, node failures |
 
-Ba interface trong bài cung cấp **cấu trúc xử lý item** rất rõ, nhưng không mặc nhiên bao gồm tất cả ngữ nghĩa của streaming/phân tán. Chọn công cụ cần bắt đầu từ đặc tính dữ liệu và yêu cầu nghiệp vụ thay vì chỉ nhìn vào mức song song có thể đạt.
+The three interfaces in this lesson provide a clean **item-processing structure**, but do not inherently cover all streaming or distributed semantics. Tool selection should start from data characteristics and business requirements rather than achievable parallelism alone.
 
-## 11. Bài tập tự thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Phân biệt filter và lỗi:** Tạo `ItemProcessor<RawOrder, NormalizedOrder>` với quy tắc đơn 0 VND được lọc, đơn âm ném `BadInputException` và đơn hợp lệ được giữ. Viết unit test cho ba trường hợp, giải thích khi nào cần skip thay vì dừng step.
+**Exercise 1 — Distinguish filtering from errors:** Create an `ItemProcessor<RawOrder, NormalizedOrder>` where 0 VND orders are filtered, negative orders throw `BadInputException`, and valid orders pass through. Write unit tests for all three cases and explain when to skip rather than fail the step.
 
-**Bài 2 — Thay nguồn:** Thay `ListItemReader` trong ví dụ bằng `FlatFileItemReader` đọc CSV có các cột `order_id,amount_vnd,region`. Cấu hình header, tokenizer, mapper; thử file trống, dòng sai và file có 1.001 dòng với chunk 100.
+**Exercise 2 — Swap the source:** Replace `ListItemReader` in the example with `FlatFileItemReader` reading a CSV with columns `order_id,amount_vnd,region`. Configure header, tokenizer, and mapper; test an empty file, malformed rows, and a 1,001-row file with chunk size 100.
 
-**Bài 3 — Restart có kiểm chứng:** Chạy step với writer DB, gây lỗi ở chunk thứ ba rồi sửa nguyên nhân và restart cùng job instance theo cơ chế Spring Batch phù hợp. Kiểm tra khóa, số item đã commit và không có bản ghi trùng sau restart.
+**Exercise 3 — Verified restart:** Run a step with a DB writer, inject a failure in the third chunk, fix the root cause, and restart the same job instance using Spring Batch's mechanism. Verify keys, committed item count, and absence of duplicates after restart.
 
-**Bài 4 — Chunk và hiệu năng:** Thử các chunk size 10, 100, 500 trên cùng dữ liệu, đo throughput, số commit, bộ nhớ và thời gian DB. Phân tích vì sao chunk lớn nhất không nhất thiết là tốt nhất.
+**Exercise 4 — Chunks and performance:** Test chunk sizes 10, 100, and 500 on the same dataset; measure throughput, commit count, memory, and DB time. Explain why the largest chunk is not necessarily the best.
 
-**Bài 5 — Pipeline nhiều bước:** Từ bảng `normalized_orders`, tạo một step khác nhóm tổng tiền theo `region` và ghi bảng báo cáo. Đối soát tổng từ bảng nguồn, bảng chuẩn hóa và bảng báo cáo theo batch ID.
+**Exercise 5 — Multi-step pipeline:** From the `normalized_orders` table, build a second step grouping total amounts by `region` into a report table. Reconcile totals across the source table, normalized table, and report table by batch ID.
 
-## Ghi nhớ
+## Key Takeaways
 
-**ItemReader** chịu trách nhiệm lấy item và trả `null` khi **thật sự hết nguồn**; **ItemProcessor** chuẩn hóa, biến đổi hoặc trả `null` để **lọc có chủ đích**; **ItemWriter** nhận **chunk** để ghi dữ liệu. Một step batch ghép ba thành phần này với ranh giới transaction, checkpoint và chính sách lỗi để tạo pipeline có thể giám sát và phục hồi.
+**ItemReader** is responsible for fetching items and returning `null` only when **the source is truly exhausted**; **ItemProcessor** normalizes, transforms, or returns `null` for **intentional filtering**; **ItemWriter** receives a **chunk** to write data. A batch step combines these three components with transaction boundaries, checkpoints, and error policies to build monitorable, recoverable pipelines.
 
-Đối với module **DATA_PROCESSING**, mô hình này giúp đưa logic Collections và Stream API vào quy trình xử lý batch có cấu trúc. Độ đúng của kết quả vẫn phụ thuộc vào kiểm chứng dữ liệu, lựa chọn ranh giới đọc/ghi, trạng thái restart, idempotency, giới hạn tải và cách xử lý thất bại ở từng thành phần.
+For the **DATA_PROCESSING** module, this model brings Java Collections and Stream API logic into structured batch workflows. Output correctness still depends on data validation, read/write boundary choices, restart state, idempotency, load bounds, and failure handling in every component.

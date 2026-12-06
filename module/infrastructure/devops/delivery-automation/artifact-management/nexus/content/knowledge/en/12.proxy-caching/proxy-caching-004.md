@@ -1,251 +1,251 @@
-# Phân biệt làm mới cache với xóa artifact đã lưu trong Nexus Repository
+# Distinguishing Cache Refresh from Deleting Stored Artifacts in Nexus Repository
 
-> **Chương:** Proxy và cache  
+> **Chapter:** Proxy and Cache  
 > **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
-> **Ngữ cảnh:** Sonatype Nexus Repository quản lý artifact trong chuỗi build/phát hành bằng hosted, proxy và group repository cho Maven, npm, Docker/OCI cùng các format khác. Việc làm mới cache khác về bản chất với xóa dữ liệu; phân biệt đúng giúp bảo vệ build lặp lại được, release, băng thông upstream, dung lượng và quy trình CI/CD.  
-> **Thời điểm tham chiếu:** 30/11/2026. Tên nút giao diện, quyền, policy, task và tính năng khôi phục có thể thay đổi theo Nexus Repository version/edition và triển khai Cloud/self-hosted. Ví dụ chỉ dành cho lab hoặc quy trình đã phê duyệt.
+> **Context:** Sonatype Nexus Repository manages artifacts across build/release pipelines using hosted, proxy, and group repositories for Maven, npm, Docker/OCI, and other formats. Refreshing a cache is fundamentally different from deleting data; distinguishing the two protects reproducible builds, releases, upstream bandwidth, storage capacity, and CI/CD pipelines.  
+> **Reference date:** 2026-11-30. UI button labels, permissions, policies, tasks, and recovery capabilities may vary by Nexus Repository version/edition and Cloud/self-hosted deployment. Examples are intended for labs or approved procedures only.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích sự khác nhau giữa **Invalidate Cache**, **Delete Asset**, **Delete Component**, **Cleanup Policy** và **Compact Blob Store**.
-2. Hiểu một proxy cache lưu gì, tại sao Maven/npm có thể vẫn thấy phiên bản cũ hoặc 404 sau khi upstream đã thay đổi, và vì sao xóa dữ liệu không phải cách mặc định để làm mới metadata.
-3. Chọn thao tác **ít gây ảnh hưởng nhất** khi gặp các tình huống: version vừa phát hành không xuất hiện, metadata cũ, package bị upstream xóa, package độc hại, disk sắp đầy hoặc chỉ search không thấy component.
-4. Dùng giao diện và API của Nexus để kiểm kê, làm mới cache **có chủ đích** và chỉ xóa artifact khi đã được phê duyệt.
-5. Phân biệt cache server Nexus với Maven `~/.m2/repository`, npm cache và image layers trên Docker client.
-6. Thiết kế runbook, ghi bằng chứng trước/sau thao tác và giám sát ảnh hưởng đến CI/CD, backup/restore và tính bất biến release.
+1. Explain the differences among **Invalidate Cache**, **Delete Asset**, **Delete Component**, **Cleanup Policy**, and **Compact Blob Store**.
+2. Understand what a proxy cache stores, why Maven/npm might still see old versions or 404s after upstream changes, and why deleting data is not the default way to refresh metadata.
+3. Choose the **least-disruptive action** for scenarios such as: a newly released version not appearing, stale metadata, a package deleted upstream, a malicious package, disk nearing capacity, or search failing to show a component.
+4. Use the Nexus UI and API to inventory artifacts, perform **targeted** cache invalidations, and delete artifacts only when approved.
+5. Distinguish Nexus server cache from Maven `~/.m2/repository`, npm cache, and Docker client image layers.
+6. Design runbooks, record pre/post-operation evidence, and monitor impacts on CI/CD, backup/restore, and release immutability.
 
-**Điều cần nhớ:** **Làm mới cache không phải xóa binary**, còn **xóa binary không bảo đảm thông tin mới xuất hiện đúng ngay lập tức**. Cả hai cũng không đồng nghĩa “đã thu hồi dung lượng vật lý”.
+**Key takeaway:** **Refreshing cache does not delete binaries**, while **deleting binaries does not guarantee updated information appears immediately**. Neither action automatically means “physical disk space has been reclaimed.”
 
-## 2. Proxy, hosted, group và vị trí artifact
+## 2. Proxy, Hosted, Group, and Artifact Location
 
-Nexus Repository hỗ trợ các loại repository:
+Nexus Repository supports these repository types:
 
-| Loại | Vai trò | Dữ liệu thuộc ai? | Hệ quả với cache và xóa |
+| Type | Role | Who Owns the Data? | Implications for Caching and Deletion |
 |---|---|---|---|
-| **Hosted** | Lưu Maven release/SNAPSHOT, npm private package hoặc Docker image do tổ chức publish | Nexus là nơi lưu có thẩm quyền theo kiến trúc tổ chức | Xóa component/asset có thể làm **mất bản phát hành nội bộ**; không có upstream mặc định để lấy lại |
-| **Proxy** | Lấy dependency từ Maven Central, npmjs, Docker Hub hoặc upstream riêng | Upstream mới là nguồn ban đầu; Nexus giữ bản cache | Xóa artifact đã cache có thể buộc Nexus **tải lại** khi client request và upstream còn cung cấp nó |
-| **Group** | Một URL đọc hợp nhất nhiều hosted/proxy cùng format | Nhóm member vẫn giữ binaries | Invalidate group có thể tác động nhiều member; “xóa trong group” không thay thế thao tác với repository chứa dữ liệu |
+| **Hosted** | Stores Maven releases/SNAPSHOTs, private npm packages, or Docker images published by the organization | Nexus is the authoritative storage per organizational architecture | Deleting components/assets can **lose internal releases**; there is no default upstream to re-fetch from |
+| **Proxy** | Fetches dependencies from Maven Central, npmjs, Docker Hub, or private upstreams | Upstream is the origin; Nexus holds cached copies | Deleting cached artifacts may force Nexus to **re-download** when clients request them and upstream still serves them |
+| **Group** | One unified read URL across multiple same-format hosted/proxy repos | Member repositories still hold the binaries | Invalidating a group can affect multiple members; “deleting in a group” is no substitute for acting on the source repository |
 
-Ví dụ mô hình Maven:
+Maven model example:
 
 ```mermaid
 flowchart LR
   M["Maven / Gradle / CI runner"] --> L["Local repo ~/.m2"]
-  L -->|"cache miss hoặc cần kiểm tra"| G["maven-public · group"]
+  L -->|"cache miss or check needed"| G["maven-public · group"]
   G --> H["maven-releases · hosted"]
   G --> P["maven-central · proxy"]
   P --> N["Proxy cache:\nJAR, POM, metadata, not-found"]
-  N -->|"miss / hết hiệu lực cache"| U["Maven Central · upstream"]
+  N -->|"miss / cache expired"| U["Maven Central · upstream"]
 ```
 
-**Group không tạo bản sao binary thứ hai** cho mỗi member. Khi request qua group, Nexus chọn nguồn theo thứ tự member và logic giao thức. Nếu artifact có cùng tọa độ trong nhiều member, thay đổi thứ tự có thể đổi nội dung client nhận. Vì vậy trước khi xóa hoặc invalidate, phải biết component/asset thực nằm ở **hosted hay proxy nào**.
+**A group does not create a second binary copy** for each member. When requests arrive through a group, Nexus selects the source based on member ordering and protocol logic. If an artifact shares the same coordinates in multiple members, changing order can change which content clients receive. Therefore, before deleting or invalidating, identify **which hosted or proxy repository** actually holds the component/asset.
 
-### 2.1. “Artifact” trong Nexus không phải lúc nào cũng là một file
+### 2.1. An “Artifact” in Nexus Is Not Always a Single File
 
-Các thuật ngữ:
+Terminology:
 
-- **Component:** đơn vị package logic (ví dụ Maven `com.acme:billing:1.4.2` hoặc npm `@acme/lib@1.4.2`). Một component có thể gồm nhiều asset.
-- **Asset:** file/đối tượng cụ thể như Maven `.jar`, `.pom`, `maven-metadata.xml` hoặc npm package metadata/tarball, tùy format.
-- **Blob:** dữ liệu nhị phân/metadata được lưu trong **blob store**; metadata quan hệ nằm trong database Nexus.
-- **Cached negative result:** dấu hiệu yêu cầu thất bại 404/không tìm thấy được Nexus ghi nhớ một thời gian để tránh liên tục hỏi upstream.
-- **Local client cache:** dữ liệu trên máy developer/runner; **không phải** cache server.
+- **Component:** a logical package unit (e.g., Maven `com.acme:billing:1.4.2` or npm `@acme/lib@1.4.2`). One component may contain multiple assets.
+- **Asset:** a specific file/object such as a Maven `.jar`, `.pom`, `maven-metadata.xml`, or npm package metadata/tarball, depending on format.
+- **Blob:** binary/metadata bytes stored in a **blob store**; relational metadata lives in the Nexus database.
+- **Cached negative result:** a 404/not-found failure indicator remembered by Nexus briefly to avoid hammering the upstream.
+- **Local client cache:** data on developer/runner machines; **not** server cache.
 
-Xóa **một asset** có phạm vi khác xóa **toàn component và các asset liên quan**. Trong Docker, tag, manifest, digest và layers có quan hệ chia sẻ; xóa bừa một đối tượng có thể làm pull theo tag hoặc digest bị lỗi.
+Deleting **one asset** has a different scope from deleting an **entire component and its related assets**. In Docker, tags, manifests, digests, and layers share references; deleting an object carelessly can break pulls by tag or digest.
 
-## 3. Bảng quyết định quan trọng nhất
+## 3. The Most Important Decision Matrix
 
-| Thao tác | Tác động chính | Xóa artifact/bytes đã có? | Khi nào hợp lý? | Nguy cơ |
+| Operation | Primary Effect | Deletes Existing Artifacts/Bytes? | When Appropriate? | Risks |
 |---|---|---|---|---|
-| **Invalidate Cache** (proxy/group) | Hết hạn tuổi metadata/component cache, xóa **Not Found Cache**, để request tiếp theo kiểm tra upstream | **Không**; không tự download lại toàn bộ | Version mới chưa hiện, cache 404, metadata cần kiểm tra lại | Tăng request/latency upstream, trên group ảnh hưởng nhiều member |
-| **Delete Asset** | Bỏ một asset đã lưu ở repository | **Có** ở mức nội dung được phục vụ; thu hồi bytes vật lý có thể trễ | Asset cụ thể sai/hỏng, cần ép lấy lại dữ liệu đã xác minh ở proxy, trường hợp metadata npm đặc thù | Mất file, phá manifest/POM/metadata, có thể bị refetch ngay |
-| **Delete Component** | Xóa package/version logic cùng các asset liên quan | **Có** ở mức component; có thể vẫn soft-delete trước khi compact | Component không còn được phép sử dụng, rollback/quy trình xóa được duyệt | Mất bản phát hành, ảnh hưởng consumer và audit |
-| **Cleanup Policy** | Tự động chọn/xóa các component theo age/usage/version và lịch task | **Có**, theo phạm vi rule; có thể soft-delete | Quản lý dung lượng proxy/snapshot, retention được phê duyệt | Xóa nhiều version, khó phát hiện nếu rule sai |
-| **Compact Blob Store** | Thu hồi blob đã bị đánh dấu xóa, theo backend/task | **Có**, thường là hard-delete/thu hồi storage | Sau cleanup/xóa khi cần lấy lại dung lượng | Có thể mất khả năng phục hồi dữ liệu soft-deleted, tải I/O |
-| **Rebuild Search Index** | Đồng bộ index để search thấy component/asset đã có | **Không**; không chữa stale proxy content | UI Search thiếu kết quả trong khi GET/Browse đúng | Tốn CPU/I/O; nhầm với metadata Maven |
-| **Xóa Maven/npm/Docker local cache** | Làm mới dữ liệu trên **một client/runner** | Chỉ ở client, không đụng Nexus | Client duy nhất thấy dữ liệu cũ hoặc metadata lỗi | Tốn tải lại, có thể xóa local package tự build |
-| **Delete Repository** | Xóa nguyên cấu hình/dữ liệu repo theo tính năng và phiên bản | **Rất rộng** | Chỉ khi decommission có kế hoạch | Mất URL, member, quyền, content và khả năng build |
+| **Invalidate Cache** (proxy/group) | Expires metadata/component cache age, clears **Not Found Cache**, so subsequent requests recheck upstream | **No**; does not re-download everything automatically | New version missing, cached 404, metadata needs recheck | Higher upstream requests/latency; on groups, affects multiple members |
+| **Delete Asset** | Removes a single stored asset from a repository | **Yes** at the served-content level; physical byte reclamation may lag | Specific corrupt/wrong asset, forcing re-fetch of verified proxy data, special npm metadata cases | Missing file, broken manifest/POM/metadata, may immediately re-fetch |
+| **Delete Component** | Removes logical package/version and associated assets | **Yes** at component level; may remain soft-deleted until compaction | Disallowed component, approved rollback/deletion workflow | Lost release, impacts consumers and audit trail |
+| **Cleanup Policy** | Automatically selects/deletes old/unused components by age/usage/version on a schedule | **Yes**, per rule scope; may soft-delete | Managing proxy/snapshot space, approved retention | Deletes many versions; hard to catch if rule is misconfigured |
+| **Compact Blob Store** | Reclaims blobs marked deleted, per backend/task | **Yes**, typically hard-deletes/reclaims storage | After cleanup/deletion when disk space must be freed | May lose soft-deleted recovery ability, adds I/O load |
+| **Rebuild Search Index** | Re-syncs search index so search shows existing components/assets | **No**; does not fix stale proxy content | Search UI misses results while GET/Browse work | CPU/I/O cost; sometimes confused with Maven metadata |
+| **Clear Maven/npm/Docker local cache** | Refreshes data on **a single client/runner** | Client-side only; untouched in Nexus | Only one client sees stale data or corrupt local metadata | Re-download cost, can wipe locally built packages |
+| **Delete Repository** | Removes entire repo config/data depending on features and version | **Very broad** | Only during planned decommissioning | Loss of URL, members, permissions, content, and build capability |
 
-Đặc biệt: **Invalidate Cache không phải “Clear cache data”**. Tài liệu [Repository Actions](https://help.sonatype.com/en/repository-actions.html) của Sonatype nói rõ: việc invalidate làm mới thời hạn kiểm tra và not-found cache, **không xóa components hoặc download lại tất cả binaries**. Trên group, hành động có thể tác động đến các member và phần metadata được group giữ.
+Notably: **Invalidate Cache is not “Clear cache data.”** Sonatype's [Repository Actions](https://help.sonatype.com/en/repository-actions.html) documentation explicitly states that invalidation resets check ages and not-found cache, **without deleting components or re-downloading all binaries**. On a group, the action can affect members and metadata held by the group.
 
-### 3.1. Phân biệt “người dùng không còn thấy” với “bytes đã được thu hồi”
+### 3.1. Distinguishing “No Longer Visible to Users” from “Bytes Reclaimed”
 
-Một component bị xóa qua UI/API hoặc cleanup có thể **không còn hiện trong Browse/GET**, nhưng blob vẫn ở trạng thái **soft-deleted** và còn chiếm không gian đến khi được compact/được object store xử lý. Vì vậy:
+A component deleted via UI/API or cleanup may **disappear from Browse/GET**, yet its blob remains **soft-deleted** and still occupies space until compacted or processed by object storage. Therefore:
 
 ```text
-Không còn thấy trên UI  ≠  không còn blob trên disk
-Invalidate Cache         ≠  xóa asset/component
-Delete Component         ≠  ngay lập tức giải phóng toàn bộ disk
-Rebuild Index            ≠  khôi phục binary bị xóa
+Gone from UI             ≠  blob gone from disk
+Invalidate Cache         ≠  delete asset/component
+Delete Component         ≠  immediate full disk reclamation
+Rebuild Index            ≠  restore deleted binaries
 ```
 
-Không can thiệp thủ công vào file trong blob store để “dọn nhanh”: xóa trực tiếp dưới filesystem/S3 có thể làm metadata database và binary mất đồng bộ, gây lỗi không thể tự động khôi phục.
+Never manipulate files inside a blob store manually for a “quick cleanup”: deleting files directly on the filesystem/S3 desynchronizes the metadata database from binaries, causing errors that cannot recover automatically.
 
-## 4. Nexus proxy quyết định cache còn hợp lệ như thế nào?
+## 4. How Nexus Proxy Decides Whether Cache Is Still Valid
 
-Một proxy hoạt động theo logic:
+A proxy operates with this logic:
 
-1. Client yêu cầu package hoặc metadata qua proxy (hoặc qua group tới proxy).
-2. Nếu cache **chưa có** asset, Nexus hỏi remote, lưu kết quả được phép rồi trả client.
-3. Nếu cache **đã có** asset, Nexus xem tuổi cache/policy và có thể phục vụ ngay.
-4. Khi dữ liệu cache đã đủ tuổi cần kiểm tra, Nexus gửi request có điều kiện hoặc request khác tới upstream để xác nhận cập nhật; không đồng nghĩa binary luôn bị tải lại.
-5. Nếu upstream trả 404, Nexus có thể lưu **negative cache** theo TTL, giảm số request vô ích.
+1. Client requests a package or metadata through the proxy (or via a group to the proxy).
+2. If the asset is **not cached**, Nexus queries remote, stores permitted results, and returns to the client.
+3. If the asset **is cached**, Nexus evaluates cache age/policies and may serve immediately.
+4. When cached data reaches check age, Nexus sends a conditional or refresh request upstream to confirm updates; this does not necessarily re-download binaries.
+5. If upstream returns 404, Nexus may store a **negative cache** entry per TTL to reduce futile requests.
 
 ### 4.1. Maximum Component Age
 
-Trong **Settings → Repositories → proxy → Cache** (vị trí field tùy UI):
+Under **Settings → Repositories → proxy → Cache** (exact placement varies by UI):
 
-- **Maximum Component Age**: số phút Nexus có thể giữ component đã cache trước khi cần kiểm tra remote xem nó có thay đổi.
-- `1440` phút = 24 giờ; tài liệu Sonatype ghi đây là giá trị mặc định thường gặp cho proxy.
-- `-1`: không kiểm tra lại thành phần đã cache; hợp lý khi upstream thực thi **release bất biến**, nếu được duyệt.
-- `0`: kiểm tra khả năng cập nhật ở mỗi lượt cần thiết; tăng outbound requests, không đồng nghĩa xóa/tải binary toàn bộ.
+- **Maximum Component Age**: minutes Nexus keeps a cached component before checking remote for changes.
+- `1440` minutes = 24 hours; Sonatype documents this as a common proxy default.
+- `-1`: never recheck already-cached components; reasonable when upstream enforces **immutable releases**, if approved.
+- `0`: check for updates on every eligible request; increases outbound requests, does not wipe/re-download all binaries.
 
-Đối với Maven Central, release immutable giúp giảm request; với upstream tự cho phép redeploy hoặc repository phát hành nhiều lần/ngày, cần đặt TTL phù hợp nhưng **nên sửa quy trình release bất biến** thay vì dựa vào refresh liên tục.
+For Maven Central, immutable releases reduce requests; for upstreams allowing redeployments or releasing multiple times daily, set appropriate TTLs—though **fixing the release process to be immutable** is preferable to continuous revalidation.
 
 ### 4.2. Maximum Metadata Age
 
-- Điều khiển khi nào Nexus hỏi lại **metadata**, ví dụ Maven `maven-metadata.xml`, npm packument/version list hoặc registry-specific indexes.
-- Có thể cần ngắn hơn ở repository liên tục có version mới.
-- Sonatype mô tả với một số **component metadata**, proxy xét **giá trị lớn hơn** giữa Maximum Component Age và Maximum Metadata Age để quyết định lần kiểm tra remote tiếp theo; **không suy ra chỉ metadata=0 chắc chắn có phiên bản mới tức thì**.
-- Cần xét thêm upstream `ETag`, `Last-Modified`, cache ở CDN và phiên bản Nexus/format.
+- Governs when Nexus re-queries **metadata**, such as Maven `maven-metadata.xml`, npm packuments/version lists, or registry-specific indexes.
+- May need to be shorter for repositories with frequent new versions.
+- Sonatype documents that for certain **component metadata**, the proxy evaluates the **greater** of Maximum Component Age and Maximum Metadata Age to determine the next remote check; **do not assume metadata=0 guarantees instant visibility of new versions**.
+- Also consider upstream `ETag`, `Last-Modified`, CDN caches, and Nexus version/format behavior.
 
-**Phân biệt:** Maximum Component/Metadata Age là **cache phía Nexus server**, còn Maven `updatePolicy`, lệnh `-U` hay npm cache là **phía client**. Hai bộ chính sách hoạt động độc lập.
+**Distinction:** Maximum Component/Metadata Age is **Nexus server-side caching**, whereas Maven `updatePolicy`, `-U`, or npm cache are **client-side**. The two policy sets operate independently.
 
 ### 4.3. Not Found Cache (Negative Cache)
 
-Khi một package chưa tồn tại ở upstream, Nexus có thể ghi lại kết quả “không có” và không hỏi lại ngay:
+When a package does not yet exist upstream, Nexus can record the “absent” result and avoid immediately re-querying:
 
 ```mermaid
 sequenceDiagram
   participant C as CI Client
   participant P as Nexus Proxy
   participant U as Upstream Registry
-  C->>P: GET gói phiên bản 2.1.0
-  P->>U: GET (chưa cache)
+  C->>P: GET package version 2.1.0
+  P->>U: GET (uncached)
   U-->>P: 404 Not Found
-  P-->>C: 404, lưu Not Found Cache
-  Note over U: Upstream publish 2.1.0
-  C->>P: GET 2.1.0 lần nữa
-  P-->>C: Có thể trả 404 từ Negative Cache
-  Note over P: TTL hết hoặc Invalidate Cache
+  P-->>C: 404, store Not Found Cache
+  Note over U: Upstream publishes 2.1.0
+  C->>P: GET 2.1.0 again
+  P-->>C: May return 404 from Negative Cache
+  Note over P: TTL expires or Invalidate Cache
   C->>P: GET 2.1.0
-  P->>U: Kiểm tra lại
+  P->>U: Recheck
   U-->>P: 200 + artifact
-  P-->>C: 200, lưu proxy cache
+  P-->>C: 200, save to proxy cache
 ```
 
-**Default TTL thường là 1440 phút (24 giờ)** trên proxy, nhưng phải kiểm tra giá trị thực. Tắt hoàn toàn negative cache có thể tăng request và bị upstream rate-limit; chỉ giảm TTL khi thật sự có nhu cầu cập nhật nhanh và chấp nhận chi phí.
+**Default TTL is commonly 1440 minutes (24 hours)** on proxies, though always verify the active setting. Disabling negative caching completely can spike requests and trigger upstream rate limits; only lower TTL when fast visibility is genuinely needed and the cost is accepted.
 
-### 4.4. Khi Invalidate Cache không đủ
+### 4.4. When Invalidate Cache Is Not Enough
 
-Invalidate **không ép upstream thay metadata** nếu upstream vẫn trả HTTP `304 Not Modified` dựa trên ETag/Last-Modified cũ. Tài liệu Sonatype về **stale npm metadata sau khi registry public xóa tarball** ghi nhận một tình huống hiếm:
+Invalidating **cannot force an upstream to change metadata** if the upstream keeps returning HTTP `304 Not Modified` based on an unchanged ETag/Last-Modified. Sonatype documentation on **stale npm metadata after a public registry deletes a tarball** describes a rare case:
 
-- Upstream xóa tarball bị vi phạm/chứa thành phần độc hại nhưng **không cập nhật** header xác nhận metadata.
-- Nexus đã cache npm packument cũ; Invalidate Cache vẫn có thể hỏi lại và nhận kết quả **metadata chưa thay đổi**.
-- Với bằng chứng rõ ràng, Sonatype hướng dẫn **xóa chính metadata asset của package cụ thể** trong **npm proxy**, **không xóa thư mục cha**, rồi làm mới local npm cache ở client. Nếu đã có version mới và upstream cập nhật metadata đúng, invalidate/chờ tuổi cache có thể đủ.
+- Upstream deletes a policy-violating/malicious tarball yet **fails to update** metadata validation headers.
+- Nexus cached the old npm packument; Invalidate Cache re-queries upstream and still hears **metadata unchanged**.
+- With clear evidence, Sonatype advises **deleting only that specific package's metadata asset** inside the **npm proxy**—**not deleting the parent folder**—and then refreshing the client's local npm cache. If a new version exists and upstream properly updated metadata, invalidation or waiting out cache age suffices.
 
-Đây là **ngoại lệ xử lý metadata**, không phải lời khuyên “mọi lỗi npm nên delete metadata”. Cần ghi repo, package, response headers, asset ID, kiểm tra security và đánh giá tác động trước khi xóa. Nguồn: [Handling Stale npm Metadata After Registry Package Deletions](https://support.sonatype.com/hc/en-us/articles/44588764417171-Handling-Stale-npm-Metadata-in-Nexus-Repository-After-Registry-Package-Deletions).
+This is a **metadata-handling exception**, not advice to “delete metadata for every npm error.” Record repo, package, response headers, asset ID, run security checks, and assess impact before deleting. Source: [Handling Stale npm Metadata After Registry Package Deletions](https://support.sonatype.com/hc/en-us/articles/44588764417171-Handling-Stale-npm-Metadata-in-Nexus-Repository-After-Registry-Package-Deletions).
 
-## 5. Invalidate Cache: thao tác làm mới an toàn hơn xóa dữ liệu
+## 5. Invalidate Cache: Safer Refresh Than Deleting Data
 
-### 5.1. Khi nào nên invalidate?
+### 5.1. When Should You Invalidate?
 
-Các dấu hiệu phù hợp:
+Appropriate indicators:
 
-- Upstream mới publish version nhưng Nexus proxy vẫn báo **Not Found**.
-- Maven SNAPSHOT metadata chưa cập nhật theo cache age mong muốn.
-- Group tổng hợp metadata stale sau khi member/upstream cập nhật và đã kiểm tra quyền/URL.
-- Quản trị viên vừa chỉnh cache-age/negative TTL và muốn tác động ngay đối với request kế tiếp trên phạm vi đã chọn.
+- Upstream just published a new version, yet the Nexus proxy still reports **Not Found**.
+- Maven SNAPSHOT metadata did not update according to expected cache age.
+- Group aggregated metadata is stale after a member/upstream update and permissions/URLs are verified.
+- An administrator just tuned cache-age/negative TTLs and wants immediate effect on the next request within the chosen scope.
 
-**Không nên invalidate** chỉ vì:
+**Do not invalidate** solely because:
 
-- Một người dùng có Maven `~/.m2` hoặc npm local cache cũ.
-- Hosted release chưa được CI publish.
-- Group chưa chứa hosted đúng member.
-- Lỗi 401/403 do credentials và role.
-- Muốn lấy lại disk space hoặc xóa malware khỏi kho.
-- Search index thiếu dữ liệu trong khi download vẫn đúng.
+- A user has a stale Maven `~/.m2` or local npm cache.
+- A hosted release has not yet been published by CI.
+- A group is missing the proper hosted member.
+- 401/403 errors due to credentials and roles.
+- You want to reclaim disk space or purge malware from the repository.
+- Search index lacks entries while downloads still work.
 
-### 5.2. Thao tác qua UI
+### 5.2. UI Procedure
 
-1. Xác nhận **đúng environment**: dev/staging/prod, Nexus URL, edition/version.
-2. Kiểm tra **tên repository và type**. Ví dụ Maven Central là `maven-central` **proxy**, không phải `maven-public` group.
-3. Trong **Settings → Repositories** (Classic UI thường **Settings → Repository → Repositories**), chọn đúng proxy.
-4. Mở hành động **Invalidate Cache** và xác nhận, nếu tài khoản có quyền.
-5. Không kỳ vọng JAR/POM tự biến mất. **Request kế tiếp** mới có thể kích hoạt kiểm tra remote.
-6. Test GET metadata/component có kiểm soát, xem HTTP status, response content, Nexus logs và upstream.
-7. Ghi nhận thời điểm, scope, người làm, lý do và số request/latency sau thay đổi.
+1. Confirm the **correct environment**: dev/staging/prod, Nexus URL, edition/version.
+2. Verify **repository name and type**. For instance, Maven Central is `maven-central` **proxy**, not `maven-public` group.
+3. Under **Settings → Repositories** (Classic UI typically **Settings → Repository → Repositories**), select the exact proxy.
+4. Trigger **Invalidate Cache** and confirm, if your account is authorized.
+5. Do not expect JARs/POMs to disappear. The **next request** is what triggers remote revalidation.
+6. Run a controlled GET on metadata/component and check HTTP status, response body, Nexus logs, and upstream.
+7. Document timestamp, scope, operator, reason, and post-change request count/latency.
 
-Nếu **invalidate group**, Sonatype mô tả tác động tới member cache và metadata của group; hãy ghi danh sách member và chọn proxy riêng khi đủ để giải quyết vấn đề. Trong môi trường đông CI runner, invalidate rộng có thể làm nhiều request đồng loạt ra upstream.
+If **invalidating a group**, Sonatype notes it affects member caches and group metadata; list the members first and prefer targeting an individual proxy when sufficient. In environments with many CI runners, broad invalidation can cause simultaneous upstream request spikes.
 
-### 5.3. API làm mới cache
+### 5.3. Cache Refresh API
 
-Tài liệu REST API của Nexus có endpoint:
+The Nexus REST API includes:
 
 ```http
 POST /service/rest/v1/repositories/{repositoryName}/invalidate-cache
 ```
 
-API này áp dụng cho **proxy hoặc group**. Ví dụ chạy trong **lab**, với tài khoản quản trị đã được cấp quyền và secret lưu ở file `.netrc` được bảo vệ:
+This API applies to a **proxy or group**. Example run in a **lab**, with an authorized admin account and secret stored in a protected `.netrc` file:
 
 ```bash
-# NEXUS_URL=https://nexus.example.internal (không có dấu / cuối)
-# NEXUS_NETRC=/đường/dẫn/đã/bảo/vệ/.netrc
-# Thao tác thay đổi trạng thái cache, chỉ chạy sau phê duyệt.
+# NEXUS_URL=https://nexus.example.internal (no trailing slash)
+# NEXUS_NETRC=/protected/path/.netrc
+# Cache-mutating operation; run only after approval.
 curl --fail --silent --show-error \
   --netrc-file "$NEXUS_NETRC" \
   -X POST \
   "$NEXUS_URL/service/rest/v1/repositories/maven-central/invalidate-cache"
 ```
 
-**Kết quả HTTP thành công không có nghĩa metadata đã được tải lại**: phải phát sinh request phù hợp rồi so kết quả. Nếu client local vẫn giữ trạng thái lỗi 404, cần xử lý client sau khi server đã được kiểm tra.
+**A successful HTTP call does not mean metadata has already been re-downloaded**: you must issue an appropriate request afterward and inspect the result. If a local client still holds a 404 state, handle the client after verifying the server.
 
-Không dùng API `DELETE /service/rest/v1/repositories/{repositoryName}` để “clear cache”: endpoint đó **xóa cả repository**, nguy hiểm hơn rất nhiều và hoàn toàn khác `POST .../invalidate-cache`.
+Never call `DELETE /service/rest/v1/repositories/{repositoryName}` to “clear cache”: that endpoint **deletes the entire repository**, which is far more destructive and completely different from `POST .../invalidate-cache`.
 
-## 6. Delete Asset và Delete Component: xóa dữ liệu thật
+## 6. Delete Asset and Delete Component: Deleting Real Data
 
-### 6.1. Sự khác nhau
+### 6.1. The Difference
 
-| Đối tượng | Ví dụ Maven/npm | Khi xóa sẽ xảy ra |
+| Object | Maven/npm Example | What Happens When Deleted |
 |---|---|---|
-| **Asset** | Một `.jar`, `.pom`, npm metadata document hoặc tarball `.tgz` | Asset cụ thể không còn được Nexus phục vụ như trước; các asset khác của component có thể vẫn tồn tại |
-| **Component** | Maven GAV `com.acme:billing:1.4.2` hoặc npm `@acme/lib@1.4.2` | Component/version bị loại cùng các asset liên quan theo format và thao tác |
-| **Folder** (Browse/API) | Cả nhánh Maven group/artifact/version hoặc cây npm package | Có thể bao gồm nhiều component/asset; **nguy cơ xóa diện rộng** |
-| **Repository** | `maven-central`, `maven-releases` | Xóa toàn bộ container repository và có thể dữ liệu/cấu hình; **không phải dọn cache** |
+| **Asset** | A `.jar`, `.pom`, npm metadata document, or `.tgz` tarball | That specific asset is no longer served as before; sibling assets of the component may still exist |
+| **Component** | Maven GAV `com.acme:billing:1.4.2` or npm `@acme/lib@1.4.2` | The component/version and its associated assets are removed per format and operation |
+| **Folder** (Browse/API) | Entire Maven group/artifact/version branch or npm package tree | Can span many components/assets; **high risk of broad deletion** |
+| **Repository** | `maven-central`, `maven-releases` | Deletes the entire repository container and potentially its data/config; **not cache cleanup** |
 
-Dùng **Delete Asset** chỉ khi cần tác động file cụ thể; dùng **Delete Component** khi muốn loại cả package/version. Nhưng với format đặc thù như Docker, liên hệ tag/manifest/layers có thể phức tạp; trước khi xóa phải kiểm tra referential use và downstream.
+Use **Delete Asset** only when targeting a specific file; use **Delete Component** when removing an entire package/version. However, for formats like Docker, relationships across tags, manifests, and layers are intricate; check references and downstream impact before deleting.
 
-### 6.2. Proxy: xóa cache rồi request lại có thể tải lại
+### 6.2. Proxy: Deleting Cache Allows Re-Fetching on Next Request
 
-Giả sử proxy `maven-central` đã lưu:
+Suppose the `maven-central` proxy holds:
 
 ```text
 org/example/lib/1.2.3/lib-1.2.3.jar
 ```
 
-Nếu admin xóa asset/component đã cache, nhưng **upstream vẫn cung cấp** `lib:1.2.3`, client GET tương ứng có thể khiến Nexus **tải lại** package từ upstream. Xóa cache không phải phương thức **cấm sử dụng** một dependency nguy hiểm nếu upstream vẫn mở nó.
+If an admin deletes the cached asset/component while the **upstream still serves** `lib:1.2.3`, the next client GET can cause Nexus to **re-download** the package from upstream. Deleting from cache is **not** a mechanism to ban a dangerous dependency while the upstream still exposes it.
 
-Nếu artifact đã biến mất khỏi upstream, request mới có thể trả 404 và ghi negative cache. Nếu bản mới ở upstream có cùng tọa độ nhưng khác bytes, việc refetch có thể phá reproducibility của các build vốn kỳ vọng release bất biến. Vì vậy việc “xóa cache để ép tải binary mới” cần được xem xét là **thay đổi nguồn cung artifact**, không chỉ thao tác kỹ thuật.
+If the artifact has vanished upstream, new requests may return 404 and populate negative cache. If the upstream copy at the same coordinates now has different bytes, re-fetching can break reproducibility for builds expecting immutable releases. Therefore, “deleting cache to force downloading a new binary” must be treated as an **artifact supply change**, not a routine technical tweak.
 
-### 6.3. Hosted: xóa có thể làm mất nguồn gốc artifact
+### 6.3. Hosted: Deleting Can Destroy the Source of Truth
 
-Với `maven-releases` hosted nội bộ, không có remote upstream mà Nexus sẽ tự hỏi lại. Xóa `com.acme.billing:billing-client:1.4.2` có thể khiến môi trường production/rollback không còn tải được version đó.
+For an internal hosted `maven-releases` repo, there is no remote upstream for Nexus to re-query. Deleting `com.acme.billing:billing-client:1.4.2` can prevent production/rollback environments from downloading that version.
 
-Trước khi xóa hosted:
+Before deleting from hosted:
 
-1. Kiểm kê client đang dùng version; tìm build, release notes, SBOM, môi trường staging/prod và nhu cầu rollback.
-2. Đánh giá retention, backup và khả năng restore theo version/edition.
-3. Có change request, owner, approver và rollback plan.
-4. Ghi **component ID, asset IDs, checksum và URL** trước khi thao tác.
-5. Sau xóa, thử xác minh trạng thái trên **direct hosted** lẫn **group**; khi group có member khác cùng tọa độ, client có thể nhận **bản khác** thay vì 404.
-6. Theo dõi downstream; không tự động republish cùng version chỉ để “làm hoạt động lại”.
+1. Inventory clients using the version; check builds, release notes, SBOMs, staging/prod environments, and rollback needs.
+2. Check retention, backups, and restore capabilities per version/edition.
+3. Obtain a change request, owner, approver, and rollback plan.
+4. Record **component ID, asset IDs, checksums, and URLs** before acting.
+5. After deletion, verify status on both **direct hosted** and **group** endpoints; if another group member holds the same coordinates, clients may receive **a different copy** instead of 404.
+6. Monitor downstream consumers; do not automatically republish the same version just to “make it work again.”
 
-**Đặc biệt:** trên Nexus Repository **3.99.0+ có license và hỗ trợ Trash**, manual delete đối với hosted có thể đưa component/asset/repository vào **Trash**, cho phép restore trong thời gian retention cấu hình. Tuy nhiên **cleanup policies không đưa dữ liệu vào Trash**, và repo/edition cũ có thể không có khả năng này. Đừng coi “có soft-deleted blob” đồng nghĩa chắc chắn có nút Restore. Xem [Recover Deleted Entities From Trash](https://help.sonatype.com/en/trash.html).
+**Important note:** on Nexus Repository **3.99.0+ with licensing and Trash support**, manual deletions in hosted repositories can move components/assets/repositories to **Trash**, permitting restoration within the configured retention period. However, **cleanup policies do not send items to Trash**, and older versions/editions lack this capability. Never assume “soft-deleted blobs exist” means a Restore button is available. See [Recover Deleted Entities From Trash](https://help.sonatype.com/en/trash.html).
 
-### 6.4. Kiểm tra bằng API trước khi xóa
+### 6.4. Inspecting via API Before Deletion
 
-Nexus REST API có các endpoint đọc để định danh:
+Nexus REST API provides read endpoints for identification:
 
 ```http
 GET /service/rest/v1/assets?repository=maven-central
@@ -254,9 +254,9 @@ GET /service/rest/v1/assets/{id}
 GET /service/rest/v1/components/{id}
 ```
 
-Danh sách có thể **phân trang** qua continuation token, trả về các object ID; không lẫn ID trong URL download với ID của Asset/Component API.
+Lists can be **paginated** via continuation tokens and return object IDs; do not confuse download URL paths with Asset/Component API IDs.
 
-Ví dụ chỉ **đọc** danh sách asset:
+Example **read-only** asset listing:
 
 ```bash
 curl --fail --silent --show-error \
@@ -265,225 +265,225 @@ curl --fail --silent --show-error \
 jq '{items: [.items[] | {id, path, repository, downloadUrl}], continuationToken}'
 ```
 
-Khi nhiều kết quả, xử lý pagination; không lấy “item đầu tiên” làm mục tiêu xóa. Đối chiếu `repository`, `path`, `format`, component tọa độ và business owner. Trước khi thao tác, xuất biên bản ID/path/checksum sang hệ thống thay đổi đã được phê duyệt.
+When multiple items exist, handle pagination; never grab the “first item” as the deletion target. Cross-check `repository`, `path`, `format`, component coordinates, and business owner. Before taking action, export a record of IDs/paths/checksums to your approved change ticket.
 
-Các endpoint **xóa** tương ứng là:
+Corresponding **deletion** endpoints:
 
 ```http
 DELETE /service/rest/v1/assets/{id}
 DELETE /service/rest/v1/components/{id}
 ```
 
-**Không chạy các DELETE trong bài thực hành chung trên production.** Nếu cần minh họa API write trong lab, dùng account có quyền xóa tối thiểu, chọn **đúng asset ID sau khi xác minh qua GET**, xác nhận môi trường/backup, rồi thực thi theo change ticket. Một lệnh DELETE thành công có thể không hoàn tác được; đừng coi đây là “refresh cache”.
+**Never run DELETE commands in general exercises against production.** When demonstrating write APIs in a lab, use a least-privilege account, select the **exact asset ID verified via GET**, confirm environment/backups, and execute under a change ticket. A successful DELETE may be irreversible; never treat it as a “cache refresh.”
 
-### 6.5. Đừng xóa folder để làm mới một npm metadata asset
+### 6.5. Never Delete a Folder to Refresh One npm Metadata Asset
 
-Trong trường hợp npm packument cũ do upstream xóa tarball nhưng ETag không đổi, Sonatype hướng dẫn **Delete Asset** của **metadata package cụ thể** và nhấn mạnh **không chọn Delete Folder**. Vì folder có thể chứa nhiều version/tarball/component, xóa nhầm phạm vi rất rộng.
+In the scenario where an npm packument is stale because upstream removed a tarball without changing ETag, Sonatype advises **Delete Asset** on the **specific package metadata** and stresses **do not choose Delete Folder**. A folder can contain many versions, tarballs, and components, creating a massive unintended deletion risk.
 
-Chỉ dùng cách này sau khi đã xác minh upstream còn nguồn metadata hợp lệ, quyền security cho phép và phương pháp invalidate không hiệu quả. Ghi lại tên package, URL, asset ID, header `ETag`/`Last-Modified`, response trước/sau và khả năng làm mới client `npm cache`. Không xóa cả npm proxy hoặc reset blob store để xử lý một metadata document.
+Use this only after confirming upstream still holds valid metadata, security policies allow it, and invalidation failed. Record package name, URL, asset ID, `ETag`/`Last-Modified` headers, before/after responses, and client `npm cache` refresh actions. Never delete an entire npm proxy or reset a blob store over a single metadata document.
 
-## 7. Cleanup Policy khác thao tác thủ công như thế nào?
+## 7. How Does Cleanup Policy Differ from Manual Actions?
 
-**Cleanup Policy** được dùng để tự động chọn component cũ/không còn dùng, sau đó task sẽ xóa theo lịch. Đây là **quản trị vòng đời dữ liệu**, không phải giải quyết một 404 stale.
+**Cleanup Policy** automatically selects old/unused components so scheduled tasks can delete them. This is **data lifecycle management**, not a fix for a single stale 404.
 
-Các tiêu chí tùy format/edition có thể là:
+Criteria vary by format/edition and can include:
 
-| Tiêu chí | Ý nghĩa | Rủi ro nếu dùng sai |
+| Criterion | Meaning | Risk If Misused |
 |---|---|---|
-| **Component Age (Days)** | Tuổi theo ngày tải vào proxy hoặc ngày upload/update hosted | Xóa bản ít được publish nhưng production còn dùng |
-| **Component Usage (Days)** | Bao lâu từ lần download gần nhất; nếu chưa tải thì tính theo ngày publish/update | Xóa artifact cho rollback ít dùng nhưng cực kỳ quan trọng |
-| **Release Type** | Chỉ chọn releases/prereleases theo format | Nhận diện snapshot/prerelease sai với quy tắc version tổ chức |
-| **Retain Select Versions** | Giữ số phiên bản mới nhất theo nhóm/tọa độ (khi tính năng hỗ trợ) | Có thể xóa version cần tái lập/rollback; cần kiểm tra cảnh báo version |
-| **Asset Name Matcher** | Chọn asset/component theo pattern trong format được hỗ trợ | Pattern rộng có thể xóa nhiều thành phần ngoài dự kiến |
+| **Component Age (Days)** | Age since downloaded to proxy or uploaded/updated in hosted | Deletes infrequently published versions still needed in production |
+| **Component Usage (Days)** | Time since last download; if never downloaded, counted from publish/update date | Deletes seldom-used yet critical rollback artifacts |
+| **Release Type** | Targets only releases/prereleases per format | Misclassifies snapshots/prereleases relative to org versioning rules |
+| **Retain Select Versions** | Keeps the N newest versions per group/coordinates (where supported) | May remove versions needed for reproducibility/rollback; check version advisories |
+| **Asset Name Matcher** | Matches assets/components by pattern in supported formats | Overly broad patterns can wipe unexpected components |
 
-Theo tài liệu Sonatype hiện hành, phần cấu hình **Cleanup Policies** được mô tả cho các edition có license (Pro/Pro+/Enterprise, Cloud); cần kiểm tra entitlement của instance. Có những tác vụ dọn khác tồn tại theo phiên bản/edition. **Đừng giả định một thao tác có sẵn vì nhìn thấy ảnh chụp của bản Pro**.
+Per current Sonatype documentation, **Cleanup Policies** configuration is documented for licensed editions (Pro/Pro+/Enterprise, Cloud); verify your instance's entitlements. Other cleanup tasks exist depending on version/edition. **Do not assume a feature is available simply from seeing a Pro screenshot.**
 
-Quy trình nên dùng:
+Recommended workflow:
 
-1. Xác định **phạm vi**: proxy upstream cache, hosted snapshot, hosted release; không gộp tất cả.
-2. Có retention policy thành văn bản, được đội sản phẩm/QA/security phê duyệt.
-3. Tạo rule đủ cụ thể; thử **Preview Cleanup Policy Results** trước khi chạy.
-4. Lưu danh sách dự kiến bị xóa; so với deploy manifest, SBOM, release/rollback inventory.
-5. Chạy cleanup theo lịch và theo dõi tác động đến request/missing dependencies.
-6. Chỉ **compact** khi đã đủ thời gian giữ soft-deleted blob và có phương án backup/restore phù hợp.
-7. Đánh giá lại sau thay đổi lớn về phiên bản, edition, topology hoặc số lượng components.
+1. Define **scope**: upstream proxy caches, hosted snapshots, hosted releases; never lump everything into one rule.
+2. Establish a written retention policy approved by product/QA/security teams.
+3. Build specific rules; run **Preview Cleanup Policy Results** beforehand.
+4. Save the list of components slated for deletion; cross-check against deploy manifests, SBOMs, and release/rollback inventories.
+5. Run cleanup on schedule and watch for missing-dependency errors.
+6. Only **compact** once soft-deleted blob retention has elapsed and backup/restore readiness is confirmed.
+7. Re-evaluate after major changes in Nexus version, edition, topology, or component volume.
 
-**Preview là ảnh chụp tại thời điểm tạo báo cáo**, không phải lời hứa chính xác tuyệt đối khi task chạy: usage/age có thể đổi giữa lúc preview và lúc thực thi. Trên một số bản/format, hỗ trợ **Retain Select Versions** có cảnh báo bug; cần kiểm tra advisory và version trước khi bật/compact.
+**Preview is a point-in-time snapshot**, not an absolute guarantee of what runs later: usage/age can shift between preview and execution. On certain versions/formats, **Retain Select Versions** has documented bug advisories; review advisories and versions before enabling or compacting.
 
-Nguồn: [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) và [Tasks](https://help.sonatype.com/en/tasks.html).
+Sources: [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) and [Tasks](https://help.sonatype.com/en/tasks.html).
 
-## 8. Soft delete, hard delete và Compact Blob Store
+## 8. Soft Delete, Hard Delete, and Compact Blob Store
 
-Chuỗi điển hình trên Nexus self-hosted:
+Typical sequence on self-hosted Nexus:
 
 ```mermaid
 flowchart LR
-  A["Component đang phục vụ\nGET 200"] --> B["Delete / Cleanup\nkhông còn phục vụ"]
-  B --> C["Blob đánh dấu soft-deleted\nvẫn có thể chiếm disk"]
-  C --> D["Compact Blob Store\nsau retention nếu áp dụng"]
-  D --> E["Blob bị hard-delete\nthu hồi dung lượng"]
+  A["Active component\nGET 200"] --> B["Delete / Cleanup\nno longer served"]
+  B --> C["Blob marked soft-deleted\nmay still occupy disk"]
+  C --> D["Compact Blob Store\nafter retention if applicable"]
+  D --> E["Blob hard-deleted\nspace reclaimed"]
 ```
 
-**Phân biệt ba trạng thái:**
+**Distinguish three states:**
 
-- **Active:** database và blob cho phép GET, Browse/REST thấy component.
-- **Deleted/soft-deleted:** component không còn trong các truy vấn hoạt động thông thường; bytes có thể vẫn ở blob store, và việc phục hồi phụ thuộc tính năng/version/backup.
-- **Compacted/hard-deleted:** blob bị loại vật lý theo cơ chế lưu trữ; khả năng phục hồi thường chỉ còn qua backup hoặc versioning của object storage (nếu được cấu hình).
+- **Active:** database and blob allow GET; Browse/REST display the component.
+- **Deleted/soft-deleted:** component disappears from normal active queries; bytes may remain in the blob store, with recovery depending on features/version/backups.
+- **Compacted/hard-deleted:** blob is physically removed per storage backend; recovery typically relies solely on backups or object-storage versioning (if enabled).
 
-Trên self-hosted, task **Admin – Compact blob store** có thể giúp thu hồi dung lượng sau khi cleanup; từ Nexus **3.80.0**, option **Blobs Older Than** cho phép giữ blob đã xóa thêm số ngày trước khi compact. Với **Cloud**, Sonatype quản lý lịch compact, có độ trễ xóa thực tế và chính sách object storage. Với **S3/Azure**, cơ chế lifecycle/garbage collection khác filesystem; không suy ra task xong thì disk/object đã giảm ngay.
+On self-hosted deployments, the **Admin – Compact blob store** task reclaims space after cleanup; starting in Nexus **3.80.0**, the **Blobs Older Than** option preserves deleted blobs for an extra number of days before compaction. On **Cloud**, Sonatype manages compaction schedules, actual deletion delays, and object-storage policies. On **S3/Azure**, lifecycle/garbage-collection mechanics differ from local filesystems; never assume storage/object counts drop immediately upon task completion.
 
-### 8.1. Vì sao disk có thể chưa giảm dù xóa rất nhiều?
+### 8.1. Why Disk Usage Might Not Drop Even After Massive Deletions
 
-Ví dụ proxy cache chứa 250 GiB; cleanup chọn 100 GiB component cũ. Sau cleanup:
+Suppose a proxy cache holds 250 GiB and cleanup deletes 100 GiB of old components. Afterward:
 
-- Danh sách component và số lượng item có thể giảm.
-- Blob store vẫn có nhiều file được soft-delete.
-- Dung lượng vật lý chưa giảm tương ứng cho đến khi compact/lifecycle hoàn tất.
-- Một phần dung lượng có thể là index, metadata, temporary uploads hoặc blobs không thuộc rule.
-- Dữ liệu shared/referenced (đặc biệt Docker layers) không được xóa tùy ý nếu vẫn còn được sử dụng.
+- Component counts and item lists drop.
+- The blob store still holds many soft-deleted files.
+- Physical disk usage has not shrunk proportionally until compaction/lifecycle finishes.
+- Some space belongs to indexes, metadata, temporary uploads, or blobs outside the rule.
+- Shared/referenced data (especially Docker layers) is retained as long as anything still references it.
 
-Không kết luận “cleanup không chạy” chỉ vì dung lượng filesystem chưa giảm ngay; xem task status, log, metrics blob store và lịch compact.
+Do not conclude “cleanup failed to run” just because filesystem usage did not drop right away; inspect task status, logs, blob store metrics, and compaction schedules.
 
-### 8.2. Tránh compact trước khi đủ điều kiện
+### 8.2. Avoid Compacting Before Conditions Are Met
 
-Không chạy compact bừa trên blob store đang có vấn đề khôi phục, backup chưa kiểm tra hoặc mới phát hiện cleanup policy xóa nhầm. Với một số object storage, hard-delete là thao tác không thể hoàn tác bằng Nexus. Cần dừng task có rủi ro, giữ bằng chứng, làm rõ khả năng restore theo phiên bản/edition trước khi tiến hành.
+Never run compaction recklessly on a blob store with recovery issues, unverified backups, or a newly discovered accidental cleanup deletion. On some object stores, hard deletion is irreversible from Nexus's perspective. Pause risky tasks, preserve evidence, and verify restore capability for your version/edition before proceeding.
 
-## 9. Cache Nexus không phải cache trên Maven, npm hay Docker client
+## 9. Nexus Cache Is Not Maven, npm, or Docker Client Cache
 
-**Invalidate server xong nhưng một máy vẫn tải bản cũ** không chứng minh thao tác thất bại; client có thể đang dùng cache riêng.
+**Server invalidation completing while one machine still downloads an old version** does not prove the operation failed; the client may be using its own cache.
 
-| Client | Cache cục bộ | Chẩn đoán an toàn |
+| Client | Local Cache | Safe Diagnostics |
 |---|---|---|
-| **Maven/Gradle** | `~/.m2/repository` hoặc Gradle caches; metadata, file `.lastUpdated` | Thử `mvn -U` với version/SNAPSHOT, local repo test mới; kiểm tra settings mirror |
-| **npm** | npm cache `~/.npm`, lockfile có resolved tarball URL | So `npm config get registry`, `package-lock.json`; trong trường hợp thực sự stale, dùng npm cache verify hoặc làm sạch theo hướng dẫn |
-| **Docker** | Image/layers đã pull trên daemon/build node | Phân biệt image tag và digest; kiểm tra registry từ client mới/khác, pull lại đúng ref, không xóa toàn bộ images vô cớ |
-| **CI runner cache** | Cache tarball/volume của platform, có thể chứa Maven/npm/.docker data | Thử runner clean/isolated; kiểm tra cache key, không cache secrets |
+| **Maven/Gradle** | `~/.m2/repository` or Gradle caches; metadata, `.lastUpdated` files | Try `mvn -U` for versions/SNAPSHOTs, fresh local test repo; inspect settings mirrors |
+| **npm** | `~/.npm` cache, lockfile with resolved tarball URLs | Check `npm config get registry`, `package-lock.json`; if genuinely stale, run `npm cache verify` or guided cleanup |
+| **Docker** | Pulled images/layers on the daemon/build node | Distinguish image tag vs. digest; test from a clean/different client, pull exact ref, do not wipe all images blindly |
+| **CI runner cache** | Platform tarball/volume caches potentially holding Maven/npm/.docker data | Try a clean/isolated runner; inspect cache keys, never cache secrets |
 
-Ví dụ Maven:
+Maven example:
 
 ```bash
-# Chỉ làm mới chính sách cập nhật client; KHÔNG xóa dữ liệu Nexus.
+# Refreshes client update policy only; DOES NOT delete Nexus data.
 mvn -B -ntp -s ci-settings.xml -U dependency:tree
 
-# Test bằng local repo mới/isolated; chạy trong môi trường dev/lab.
+# Test with a fresh/isolated local repo; run in dev/lab environment.
 LAB_M2="$(mktemp -d)"
 mvn -B -ntp -s ci-settings.xml \
   -Dmaven.repo.local="$LAB_M2" \
   dependency:tree
 ```
 
-`-U` không buộc Nexus proxy bỏ qua Maximum Metadata/Component Age và Negative Cache; nó chỉ tác động hành vi Maven. `mvn -o` thì không gọi Nexus dù proxy server có cache nóng. `mvn clean` chỉ dọn output project, không xóa toàn bộ `.m2`.
+`-U` does not force a Nexus proxy to ignore Maximum Metadata/Component Age or Negative Cache; it only governs Maven client behavior. `mvn -o` never contacts Nexus even when the server cache is hot. `mvn clean` only deletes project build outputs, not `.m2`.
 
-Ví dụ npm:
+npm example:
 
 ```bash
 npm config get registry
 npm cache verify
-# Chỉ khi có bằng chứng local npm cache sai và theo runbook:
+# Only with evidence of corrupt local npm cache and per runbook:
 # npm cache clean --force
 ```
 
-**Không đặt `npm cache clean --force` là bước mặc định** vì sẽ làm mất cache local và tăng tải mạng. Nếu lockfile `resolved` trỏ thẳng npmjs.org, thay đổi Nexus server cache không thể sửa vấn đề URL phía client.
+**Do not make `npm cache clean --force` a default step**, as it wipes local caches and increases network load. If a lockfile's `resolved` URL points straight to npmjs.org, changing Nexus server cache cannot fix the client-side URL.
 
-Với Docker, tag mutable có thể trỏ tới digest khác; muốn bảo đảm CD chạy đúng image đã duyệt thì dùng **digest** trong deployment manifest, không dựa hoàn toàn vào hoạt động invalidate trên registry proxy.
+With Docker, mutable tags can move across digests; to guarantee CD runs the approved image, use **digests** in deployment manifests rather than relying solely on registry proxy invalidation.
 
-## 10. Các kịch bản thực tế và lựa chọn đúng
+## 10. Real-World Scenarios and the Right Choice
 
-### Tình huống A — upstream vừa có version mới, Nexus vẫn trả 404
+### Scenario A — Upstream Just Published a New Version, Nexus Still Returns 404
 
-**Bối cảnh:** Maven Central hoặc Nexus upstream vừa publish `com.vendor:lib:2.4.0`, nhưng `maven-public` trả 404.
+**Context:** Maven Central or an upstream Nexus just published `com.vendor:lib:2.4.0`, yet `maven-public` returns 404.
 
-1. Xác minh GAV/path và bản thực sự đã có trên upstream.
-2. Kiểm tra group có proxy đúng và tài khoản read đủ quyền.
-3. Thử GET trực tiếp proxy với account hợp lệ.
-4. Kiểm tra **Not Found Cache TTL**, trạng thái proxy/upstream, proxy remote URL và metadata cache.
-5. Nếu chứng cứ là negative cache: **Invalidate Cache trên đúng proxy**, hoặc chờ TTL nếu không khẩn cấp.
-6. Request lại rồi kiểm chứng file POM/JAR và checksum.
+1. Verify GAV/path and confirm the version truly exists upstream.
+2. Verify the group includes the right proxy and the read account has sufficient permissions.
+3. Try GET directly against the proxy with a valid account.
+4. Inspect **Not Found Cache TTL**, proxy/upstream status, proxy remote URL, and metadata cache.
+5. If evidence points to negative caching: **Invalidate Cache on that exact proxy**, or wait out TTL if non-urgent.
+6. Re-request and verify the POM/JAR files and checksums.
 
-**Không cần xóa asset** vì nguyên nhân ban đầu là đã cache kết quả “không có”, không phải binary cũ.
+**No asset deletion is needed** because the root cause was caching a “missing” response, not a bad binary.
 
-### Tình huống B — Maven SNAPSHOT mới có nhưng build lấy bản cũ
+### Scenario B — New Maven SNAPSHOT Exists, Build Pulls Older Copy
 
-1. Xác nhận CI đã publish SNAPSHOT mới vào đúng hosted hoặc upstream.
-2. Với Maven client, kiểm tra `updatePolicy`, `.lastUpdated` và thử `-U`/local repo mới.
-3. Với Nexus group, kiểm tra member order và metadata trả từ group.
-4. Nếu qua proxy, xem Maximum Metadata Age và trạng thái upstream.
-5. Chỉ invalidate proxy/group khi chỉ ra server metadata stale; không xóa JAR release.
-6. Lưu timestamped SNAPSHOT thực đã resolve trong build log.
+1. Confirm CI published the new SNAPSHOT to the right hosted or upstream repo.
+2. On the Maven client, check `updatePolicy`, `.lastUpdated`, and test `-U` / fresh local repo.
+3. On the Nexus group, inspect member order and metadata returned by the group.
+4. If via proxy, check Maximum Metadata Age and upstream health.
+5. Only invalidate proxy/group if server metadata is proven stale; never delete release JARs.
+6. Log the exact resolved timestamped SNAPSHOT in build logs.
 
-**Không dùng delete** để “chữa” một client local `.m2` cũ.
+**Do not use deletion** to “fix” a stale local `.m2` cache on a client.
 
-### Tình huống C — npm registry xóa gói độc hại nhưng packument vẫn liệt kê version
+### Scenario C — npm Registry Removed Malicious Package, Packument Still Lists Version
 
-1. Xác nhận thông báo bảo mật của upstream, package/version/digest nguy hiểm.
-2. **Ngăn consumer tiếp tục dùng** bằng policy/quarantine/firewall/ACL/denylists phù hợp; không chỉ xóa local/proxy nếu upstream vẫn có thể phục vụ lại.
-3. Kiểm tra package tarball có thực sự bị upstream xóa hay chưa; phân biệt stale metadata với bytes.
-4. Invalidate đúng npm proxy, quan sát ETag/Last-Modified và kết quả; nếu vẫn stale như trường hợp Sonatype mô tả, xóa **metadata asset cụ thể** theo hướng dẫn và được phê duyệt.
-5. **Không Delete Folder**. Sau đó làm mới cache npm client có kiểm soát và thử `npm view`/`npm install` trên runner test.
-6. Rà soát SBOM, lockfile và image/container đã build từ gói nguy hiểm; chỉ sửa cache server không khiến production binary tự an toàn.
+1. Confirm upstream security advisory and dangerous package/version/digest.
+2. **Block consumers from continuing to use it** via policies/quarantine/firewall/ACLs/denylists; deleting locally or from proxy alone fails if upstream still serves it.
+3. Check whether upstream actually removed the tarball; distinguish stale metadata from binary bytes.
+4. Invalidate that exact npm proxy and observe ETag/Last-Modified and response; if still stale per Sonatype's documented edge case, delete the **specific metadata asset** per guidance and approval.
+5. **Do not Delete Folder.** Then perform controlled npm client cache refresh and test `npm view`/`npm install` on a test runner.
+6. Audit SBOMs, lockfiles, and containers/images built from the compromised package; fixing server cache alone does not make production binaries safe.
 
-**Không giả định metadata liệt kê version nghĩa tarball còn download được**. Metadata và binary ở các trạng thái khác nhau; đọc package metadata không thay thế test tải bytes.
+**Never assume metadata listing a version means the tarball is downloadable.** Metadata and binaries live in different states; reading package metadata is no substitute for testing byte downloads.
 
-### Tình huống D — cần thu hồi 200 GiB trên proxy cache
+### Scenario D — Need to Reclaim 200 GiB on Proxy Cache
 
-- Không dùng Invalidate Cache: nó **không giải phóng disk** và còn có thể tăng lượt tải.
-- Kiểm kê proxy cache, blob store, tốc độ dùng lại và thời gian cần giữ dependency khi upstream outage.
-- Xây **Cleanup Policy** phù hợp entitlement/version, preview và ghi danh sách component dự kiến xóa.
-- Chạy cleanup theo lịch; đợi hoặc quản trị **Compact Blob Store** theo backend/retention.
-- Theo dõi disk đã thu hồi, ảnh hưởng cache hit/miss, outbound traffic và chi phí upstream.
-- Không áp dụng quy tắc proxy cache lên **hosted release** đang phục vụ production/rollback.
+- Do not use Invalidate Cache: it **does not free disk space** and can increase download traffic.
+- Inventory proxy caches, blob stores, reuse rates, and how long dependencies must survive upstream outages.
+- Build a **Cleanup Policy** matching your entitlement/version, preview it, and record candidate components.
+- Run scheduled cleanup; wait for or schedule **Compact Blob Store** per backend/retention.
+- Monitor reclaimed disk, cache hit/miss impact, outbound traffic, and upstream costs.
+- Never apply proxy cache cleanup rules to **hosted releases** needed for production/rollback.
 
-### Tình huống E — UI Search không thấy component nhưng GET URL vẫn 200
+### Scenario E — Search UI Misses Component, Yet GET URL Returns 200
 
-Không nhất thiết là cache stale. Nếu component có trong **Browse/GET**, vấn đề có thể ở **search index**. Dùng **Rebuild Index** hoặc task **Repair – Rebuild repository search** theo hướng dẫn, thay vì xóa artifact rồi tải lại.
+Not necessarily stale cache. If the component appears in **Browse/GET**, the problem may be the **search index**. Run **Rebuild Index** or the **Repair – Rebuild repository search** task per documentation rather than deleting and re-fetching the artifact.
 
-Với Maven, việc rebuild search index khác hoàn toàn với sửa `maven-metadata.xml`; không trộn hai loại metadata/index. Trên hệ thống lớn, index rebuild có thể tốn CPU và I/O.
+For Maven, rebuilding the search index is completely distinct from fixing `maven-metadata.xml`; do not mix the two concepts. On large instances, index rebuilds consume significant CPU and I/O.
 
-### Tình huống F — hosted release bị xóa nhầm
+### Scenario F — Hosted Release Accidentally Deleted
 
-1. **Dừng mọi cleanup/compact** có thể làm mất khả năng phục hồi, đánh giá mức độ ảnh hưởng.
-2. Kiểm tra bản Nexus/version/edition có **Trash** với retention còn hiệu lực không; nếu có, theo quy trình restore của Sonatype.
-3. Nếu không có Trash hoặc hết thời hạn, phục hồi từ backup nhất quán database/blob store, không copy file lẻ vào blob store.
-4. Xác minh POM/JAR/npm tarball/OCI digest và group membership/ACL sau khôi phục.
-5. Ghi incident report, thay đổi role, giới hạn delete và kiểm tra lại retention.
+1. **Halt any cleanup/compaction** that could destroy recovery options and assess blast radius.
+2. Check whether your Nexus version/edition has **Trash** with active retention; if so, follow Sonatype's restore procedure.
+3. If Trash is unavailable or expired, restore from a consistent database/blob store backup—never copy individual files into the blob store manually.
+4. Verify POM/JAR/npm tarball/OCI digests, group membership, and ACLs after restoration.
+5. Write an incident report, tighten roles, restrict delete permissions, and review retention policies.
 
-**Đừng kết luận có thể restore chỉ vì file còn nằm trong blob store soft-deleted.** Cơ chế khôi phục và metadata phụ thuộc version.
+**Do not assume a file can be restored merely because its soft-deleted blob remains on disk.** Recovery mechanics and metadata depend on version.
 
-## 11. Quy trình khoanh vùng: chọn invalidate hay delete?
+## 11. Triage Flow: Choose Invalidate or Delete?
 
 ```mermaid
 flowchart TD
-  A["Package thiếu / cũ / không đúng nội dung"] --> B{"Artifact có ở upstream/hosted?"}
-  B -->|Không| C["Kiểm tra publish, GAV, namespace,\nremote status và quyền"]
-  B -->|Có| D{"Lỗi chỉ một client?"}
-  D -->|Có| E["Kiểm tra local Maven/npm/Docker cache,\nsettings, lockfile, updatePolicy"]
-  D -->|Không| F{"Nexus trả 404 hoặc stale metadata?"}
-  F -->|Có| G["Kiểm tra proxy/group, TTL,\nNegative Cache, remote headers"]
-  G --> H{"TTL/negative stale phù hợp?"}
-  H -->|Có| I["Invalidate đúng proxy\nrồi GET lại"]
-  H -->|Không| J["Kiểm tra special-case metadata,\nNexus version và logs"]
-  F -->|Không| K{"Binary sai/hỏng, phải loại bỏ?"}
-  K -->|Có| L["Phê duyệt, backup, xác định asset/component\nrồi mới Delete có chọn lọc"]
-  K -->|Không| M["Kiểm tra search index,\nrole, group member, checksum"]
-  I --> N["Kiểm tra kết quả,\nclient readback & audit"]
+  A["Package missing / stale / wrong content"] --> B{"Artifact exists on upstream/hosted?"}
+  B -->|No| C["Check publish, GAV, namespace,\nremote status, and permissions"]
+  B -->|Yes| D{"Issue isolated to one client?"}
+  D -->|Yes| E["Check local Maven/npm/Docker cache,\nsettings, lockfile, updatePolicy"]
+  D -->|No| F{"Nexus returning 404 or stale metadata?"}
+  F -->|Yes| G["Check proxy/group, TTL,\nNegative Cache, remote headers"]
+  G --> H{"TTL/negative staleness matches?"}
+  H -->|Yes| I["Invalidate specific proxy\nthen re-GET"]
+  H -->|No| J["Check metadata edge case,\nNexus version, and logs"]
+  F -->|No| K{"Bad/corrupt binary must be removed?"}
+  K -->|Yes| L["Approval, backup, identify asset/component\nthen selective Delete"]
+  K -->|No| M["Check search index,\nroles, group members, checksums"]
+  I --> N["Verify outcome,\nclient readback & audit"]
   J --> N
   L --> N
   E --> N
 ```
 
-Điều chỉnh mục tiêu trước khi hành động:
+Align the action to the exact goal before proceeding:
 
-- **Muốn phiên bản mới xuất hiện:** ưu tiên kiểm tra upstream, client, metadata/negative cache, **invalidate**.
-- **Muốn loại bỏ một package bị cấm:** dùng security policy/quarantine/ACL và **delete được phê duyệt**; xem cả local cache và CI/CD image.
-- **Muốn lấy lại disk:** **cleanup + compact** theo retention và backend.
-- **Muốn sửa UI Search:** **rebuild index**, không xóa binary.
-- **Muốn rollback dữ liệu xóa nhầm:** kiểm tra **Trash (nếu có)** hoặc backup/restore, không dùng invalidate.
+- **Make a new version appear:** check upstream, client, metadata/negative cache, **invalidate**.
+- **Remove a banned package:** apply security policies/quarantine/ACLs plus **approved deletion**; check local caches and CI/CD images too.
+- **Reclaim disk space:** **cleanup + compact** per retention and backend.
+- **Fix Search UI:** **rebuild index**, do not delete binaries.
+- **Undo accidental deletion:** check **Trash (if available)** or backup/restore, do not invalidate.
 
-## 12. Runbook thực thi có kiểm soát
+## 12. Controlled Execution Runbook
 
-### 12.1. Trước thao tác
+### 12.1. Pre-Operation Checklist
 
-Ghi lại:
+Record:
 
 ```text
 Nexus base URL / environment: ________________________________
@@ -491,26 +491,26 @@ Nexus version / edition / Cloud-self-hosted: ___________________
 Repository name / format / type: _______________________________
 Proxy remote URL / group member order: _________________________
 Package GAV / npm name+version / OCI ref+digest: _______________
-Asset path / component ID / asset ID (nếu cần delete): __________
-Hiện tượng + HTTP response trước: _____________________________
+Asset path / component ID / asset ID (if delete needed): _______
+Observed symptom + prior HTTP response: ________________________
 Client tool/version, lockfile, local cache: ____________________
 Cache Component Age / Metadata Age / Negative Cache TTL: _______
 Upstream response + ETag/Last-Modified: ________________________
-Đường đọc trực tiếp proxy/hosted + group: _____________________
-Bằng chứng checksum/source/digest: ____________________________
-Mục tiêu: refresh / ban / free disk / repair index: ____________
-Quyền thao tác và người phê duyệt: _____________________________
-Backup/rollback/retention đối với delete: ____________________
-Khung giờ, tác động request và kế hoạch theo dõi: ______________
+Direct proxy/hosted + group read paths: ________________________
+Checksum/source/digest evidence: _______________________________
+Goal: refresh / ban / free disk / repair index: ________________
+Authorization and approver: ____________________________________
+Backup/rollback/retention for delete: __________________________
+Change window, request impact, monitoring plan: ________________
 ```
 
-### 12.2. Kiểm tra chỉ đọc trước khi can thiệp
+### 12.2. Read-Only Checks Before Intervening
 
-Ví dụ một Maven POM đã biết có trên upstream:
+Example using a Maven POM known to exist upstream:
 
 ```bash
-# Chạy GET với tài khoản read-only trong lab.
-# NEXUS_URL và NEXUS_READ_NETRC đã được cấp an toàn.
+# Run GET with a read-only account in the lab.
+# NEXUS_URL and NEXUS_READ_NETRC are securely provisioned.
 POM_PATH='org/example/lib/1.2.3/lib-1.2.3.pom'
 
 for repo in maven-public maven-central; do
@@ -522,7 +522,7 @@ for repo in maven-public maven-central; do
 done
 ```
 
-Nếu đang so dữ liệu thực, tải vào **thư mục test** rồi tính SHA-256, không chỉ nhìn HTTP status:
+When comparing actual payloads, download into a **test directory** and compute SHA-256 rather than relying solely on HTTP status codes:
 
 ```bash
 curl --fail --silent --show-error \
@@ -533,115 +533,115 @@ curl --fail --silent --show-error \
 sha256sum /tmp/nexus-lab-lib.pom
 ```
 
-`curl GET` qua proxy **có thể gây cache miss** và tải artifact từ upstream về blob store. Đây là kiểm thử đường đọc có tác động lên cache; nếu cần ảnh chụp “trước request”, hãy lưu logs/metadata trước khi gọi.
+A `curl GET` through a proxy **can trigger a cache miss** and download the artifact from upstream into the blob store. This is a read-path test with cache side effects; if you need a “before-request” snapshot, capture logs/metadata prior to running it.
 
-### 12.3. Thao tác theo mục tiêu
+### 12.3. Goal-Driven Actions
 
-| Mục tiêu | Hành động ưu tiên | Bước xác minh |
+| Goal | Priority Action | Verification Step |
 |---|---|---|
-| 404 stale, upstream đã publish | Invalidate đúng proxy khi cần | GET lại và so artifact/metadata |
-| Maven client cũ, Nexus GET đúng | `-U`, local repo test/cách ly | Maven resolve đúng version/checksum |
-| npm packument stale do ETag chưa đổi | Chẩn đoán theo support guidance, có thể Delete **metadata asset** cụ thể | Header/metadata sau refetch, npm test |
-| Malware trong proxy | Block/quarantine/ACL + xóa theo security runbook | Không thể pull artifact nguy hiểm, kiểm tra CI cache |
-| Dung lượng proxy vượt ngưỡng | Preview Cleanup Policy, cleanup, compact theo kế hoạch | Disk giảm và proxy refetch được khi cần |
-| Hosted release bị xóa nhầm | Khôi phục theo Trash/backup và incident response | Consumer tải đúng checksum, namespace/role còn đúng |
-| Search không thấy, GET đúng | Rebuild search index | UI Search thấy component, bytes không đổi |
+| Stale 404, upstream published | Invalidate specific proxy when needed | Re-GET and compare artifact/metadata |
+| Stale Maven client, Nexus GET valid | `-U`, fresh/isolated local repo | Maven resolves correct version/checksum |
+| Stale npm packument with unchanged ETag | Diagnose per support guidance, possibly Delete specific **metadata asset** | Headers/metadata after re-fetch, npm test |
+| Malware in proxy | Block/quarantine/ACL + delete per security runbook | Confirm hazardous artifact cannot be pulled, audit CI caches |
+| Proxy storage over threshold | Preview Cleanup Policy, cleanup, compact on schedule | Disk shrinks and proxy can re-fetch if needed |
+| Hosted release accidentally deleted | Restore via Trash/backup and incident response | Consumers pull exact checksum, namespaces/roles intact |
+| Missing in Search, GET returns 200 | Rebuild search index | Search UI finds component, bytes unchanged |
 
-### 12.4. Sau thao tác
+### 12.4. Post-Operation Verification
 
-- So HTTP status, body/metadata, checksum và timestamp trước/sau.
-- Kiểm tra ít nhất **một client thực** (Maven/npm/Docker) qua **group URL chính thức**, dùng tài khoản read-only.
-- Quan sát Nexus outbound requests, proxy remote auto-block, latency, 5xx, rate-limit và blob usage.
-- Đảm bảo không ảnh hưởng **hosted release** khác, group member order hoặc quyền chung.
-- Cập nhật ticket/runbook: người thực hiện, scope, phê duyệt, lệnh/tác vụ, kết quả và kế hoạch theo dõi.
-- Nếu khắc phục bằng cách xóa, xem lại policy ngăn lỗi tái diễn; xóa mà upstream vẫn có package sẽ không cấm tải lại.
+- Compare before/after HTTP status, body/metadata, checksums, and timestamps.
+- Test at least **one real client** (Maven/npm/Docker) via the **official group URL** with a read-only account.
+- Watch Nexus outbound requests, proxy remote auto-blocking, latency, 5xx errors, rate limits, and blob usage.
+- Confirm no unintended impact to **hosted releases**, group member order, or shared permissions.
+- Update ticket/runbook: operator, scope, approval, commands/tasks, results, and monitoring plan.
+- If resolved via deletion, review policies preventing recurrence; deleting while upstream still serves the package does not block re-downloading.
 
-## 13. Bài thực hành tự kiểm chứng
+## 13. Self-Verification Labs
 
-### Lab A — Invalidate không xóa JAR
+### Lab A — Invalidate Does Not Delete JARs
 
-**Thiết lập:** một Nexus lab có Maven proxy tới upstream lab, artifact `com.acme.demo:cache-test:1.0.0` đã được tải vào proxy.
+**Setup:** a Nexus lab with a Maven proxy to a lab upstream, with `com.acme.demo:cache-test:1.0.0` already cached in the proxy.
 
-1. Truy vấn GET POM/JAR và ghi size, SHA-256.
-2. Xác nhận proxy cache có artifact trong Browse.
-3. Thực hiện **Invalidate Cache** tại proxy lab.
-4. Kiểm tra artifact **không tự mất khỏi Browse**.
-5. Gọi GET lại, so SHA-256, quan sát log request đến upstream/HTTP conditional request.
-6. Ghi số lần outbound requests; nhận xét vì sao data không biến mất dù TTL đã reset.
+1. Run GET for the POM/JAR and record size and SHA-256.
+2. Confirm the proxy cache shows the artifact in Browse.
+3. Execute **Invalidate Cache** on the lab proxy.
+4. Verify the artifact **does not disappear from Browse**.
+5. Run GET again, compare SHA-256, and inspect upstream request / HTTP conditional request logs.
+6. Count outbound requests; explain why data remained even though TTLs were reset.
 
-**Kết luận cần đạt:** invalidate tác động **freshness**, không phải xóa content.
+**Expected conclusion:** invalidation affects **freshness**, not content deletion.
 
-### Lab B — Negative cache và version vừa xuất hiện
+### Lab B — Negative Cache and Newly Published Version
 
-1. Tạo một phiên bản thử chưa tồn tại trên upstream lab.
-2. GET qua proxy tạo 404 và negative cache.
-3. Publish version vào upstream lab, không đổi tọa độ GAV.
-4. GET lại proxy trong khoảng TTL; ghi response và status.
-5. Invalidate proxy (hoặc đợi TTL), GET lần nữa.
-6. So kết quả với một Maven local repo mới, tránh nhầm lỗi client.
+1. Pick a test version not yet on the lab upstream.
+2. GET through the proxy to trigger 404 and negative cache.
+3. Publish the version to the lab upstream using the exact GAV coordinates.
+4. Re-GET through the proxy within the TTL window; record response and status.
+5. Invalidate the proxy (or wait out TTL) and GET again.
+6. Compare against a fresh local Maven repo to avoid client-cache confusion.
 
-**Kết luận:** có thể cần refresh proxy metadata/not-found, nhưng không cần delete component.
+**Conclusion:** refreshing proxy metadata/not-found cache may be needed, without deleting components.
 
-### Lab C — Delete asset khác invalidate
+### Lab C — Delete Asset Differs from Invalidate
 
-**Chỉ thực hiện trên repository giả lập, không chứa artifact production:**
+**Run only on a simulated repository with no production artifacts:**
 
-1. Đưa một gói nhỏ lên **upstream lab**, rồi tải vào Nexus **proxy lab**.
-2. Ghi component ID, asset ID, checksum, URL, group membership.
-3. Invalidate cache, kiểm tra asset còn ở Browse.
-4. Với phê duyệt trong lab, dùng UI **Delete Asset** đúng file đã chọn; kiểm tra khác biệt với bước 3.
-5. Gọi lại GET proxy: nếu upstream còn artifact, Nexus có thể refetch.
-6. Thử tình huống upstream đã xóa gói (dữ liệu giả), xem response/negative cache. Không thử xóa group/repository thật.
+1. Upload a small package to the **lab upstream**, then pull it into the Nexus **lab proxy**.
+2. Record component ID, asset ID, checksum, URL, and group membership.
+3. Invalidate cache and verify the asset remains in Browse.
+4. With lab approval, use UI **Delete Asset** on the chosen file; note the difference from step 3.
+5. Re-GET through the proxy: if upstream still has the artifact, Nexus can re-fetch it.
+6. Test the case where upstream removed the package (dummy data) and observe the response/negative cache. Never test deleting real groups/repositories.
 
-**Kết luận:** delete là biến đổi nội dung lưu trữ/availability; refetch có thể phục hồi cache nhưng không bảo đảm.
+**Conclusion:** deletion mutates stored content/availability; re-fetching may repopulate the cache, but is not guaranteed.
 
-### Lab D — Cleanup/compact không đồng nghĩa cache refresh
+### Lab D — Cleanup/Compaction Is Not Cache Refresh
 
-1. Tạo một proxy/hosted lab với nhiều phiên bản test có ngày/thời gian hợp lệ cho rule.
-2. Tạo Cleanup Policy có phạm vi rất hẹp, dùng Preview.
-3. Ghi version nào sẽ xóa; xác minh không có production/rollback.
-4. Chạy task được phép và quan sát component bị ẩn/xóa ở mức logic.
-5. Đọc blob store usage trước/sau và sau compact (theo phiên bản, backend, retention).
-6. Ghi lại thời gian, tải I/O, dung lượng thu hồi thực tế. Không đụng blob store bằng file delete thủ công.
+1. Create a lab proxy/hosted repo with multiple test versions having ages eligible for a rule.
+2. Create a tightly scoped Cleanup Policy and run Preview.
+3. Record which versions will be deleted; confirm no production/rollback dependencies.
+4. Run the authorized task and observe components logically hidden/deleted.
+5. Check blob store usage before/after and after compaction (per version, backend, retention).
+6. Record duration, I/O load, and actual reclaimed space. Never manually delete files in the blob store.
 
-**Kết luận:** cleanup/compact phục vụ retention và capacity, không giải quyết trực tiếp metadata stale.
+**Conclusion:** cleanup/compaction serve retention and capacity, not fixing stale metadata directly.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-1. Invalidate Cache tác động lên những cache age và kết quả “không thấy” nào? Nó có xóa JAR trong blob store không?
-2. Vì sao invalidate **group** có thể gây ảnh hưởng rộng hơn invalidate **một proxy**?
-3. Maximum Component Age và Maximum Metadata Age khác nhau ở đâu? `0` và `-1` có ý nghĩa gì?
-4. Negative Cache có ích gì, và tại sao 404 có thể còn tồn tại sau khi upstream publish package?
-5. Khi một developer duy nhất thấy Maven SNAPSHOT cũ nhưng GET Nexus group đã mới, xử lý ở client hay Nexus?
-6. Xóa một asset Maven POM khác xóa cả Maven component GAV thế nào?
-7. Nếu xóa một artifact cache trên proxy nhưng upstream vẫn còn, điều gì có thể xảy ra khi client GET tiếp?
-8. Vì sao xóa hosted release nguy hiểm hơn xóa bản proxy cache cùng tọa độ?
-9. Trong trường hợp upstream npm xóa tarball nhưng metadata ETag không đổi, tại sao Invalidate Cache có thể không đủ?
-10. Vì sao Sonatype khuyến cáo **Delete Asset**, không **Delete Folder**, trong tình huống stale npm packument cụ thể?
-11. Cleanup Policy và Compact Blob Store khác nhau về thời điểm và tác động storage thế nào?
-12. Một component không còn trong UI nhưng disk vẫn chưa giảm: có phải xóa thất bại không?
-13. Khi nào sử dụng Rebuild Search Index thay vì invalidate hoặc delete?
-14. Vì sao xóa một malware asset khỏi proxy **không** tự bảo đảm người dùng ngừng tải nó?
-15. So sánh `-U`, `npm cache verify` và `Invalidate Cache` theo tầng mà chúng tác động.
-16. Với Docker, tại sao xóa một tag hoặc manifest phải xét layers và digest có thể đang được consumer khác sử dụng?
-17. Tính năng Trash mới có thể hỗ trợ restore trong điều kiện nào? Vì sao không nên coi mọi soft-deleted blob đều có thể restore?
-18. Lập checklist bằng chứng trước/sau khi operator định xóa một component release production.
+1. Which cache ages and “not found” entries does Invalidate Cache affect? Does it delete JARs in the blob store?
+2. Why can invalidating a **group** have a wider impact than invalidating **one proxy**?
+3. How do Maximum Component Age and Maximum Metadata Age differ? What do `0` and `-1` mean?
+4. How does Negative Cache help, and why can 404s persist after an upstream publishes a package?
+5. When a single developer sees an old Maven SNAPSHOT while GET on the Nexus group returns the new one, should you fix the client or Nexus?
+6. How does deleting one Maven POM asset differ from deleting the whole Maven GAV component?
+7. If you delete a cached artifact from a proxy while upstream still holds it, what happens on the next client GET?
+8. Why is deleting a hosted release far riskier than deleting a proxy-cached copy at the same coordinates?
+9. When an npm upstream deletes a tarball without changing metadata ETag, why might Invalidate Cache be insufficient?
+10. Why does Sonatype recommend **Delete Asset**, not **Delete Folder**, in that specific stale npm packument case?
+11. How do Cleanup Policy and Compact Blob Store differ in timing and storage impact?
+12. A component is gone from the UI yet disk usage has not shrunk: did deletion fail?
+13. When should you run Rebuild Search Index instead of invalidating or deleting?
+14. Why does deleting a malware asset from a proxy **not** guarantee users stop downloading it?
+15. Compare `-U`, `npm cache verify`, and `Invalidate Cache` by the layer each affects.
+16. For Docker, why must deleting a tag or manifest account for layers and digests possibly shared by other consumers?
+17. Under what conditions can the newer Trash feature support restoration? Why shouldn't every soft-deleted blob be assumed recoverable?
+18. Draft a before/after evidence checklist for an operator preparing to delete a production release component.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-Các nguồn Sonatype dưới đây mô tả rõ phạm vi thao tác; luôn kiểm tra phiên bản/edition và cảnh báo mới trước khi thay đổi production:
+The Sonatype sources below clearly describe operation scopes; always review version/edition specifics and recent advisories before modifying production:
 
-1. [Repository Actions](https://help.sonatype.com/en/repository-actions.html) — **Invalidate Cache** hết hạn metadata/component ages, xóa negative cache và không xóa binaries; group ảnh hưởng members.
-2. [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Maximum Component Age, Maximum Metadata Age, Negative Cache TTL và member order.
-3. [Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted, proxy, group; đường đi artifact và cache upstream.
-4. [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — `POST /v1/repositories/{repositoryName}/invalidate-cache`, GET/DELETE asset/component, nguy cơ DELETE repository.
-5. [Viewing Component Information](https://help.sonatype.com/en/viewing-component-information.html) — xác định component/asset và metadata trước khi thao tác.
-6. [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — retention criteria, preview, cleanup/compact và cảnh báo Docker.
-7. [Tasks](https://help.sonatype.com/en/tasks.html) — cleanup, compact, repair search index, những tác vụ không dùng cho hoạt động thường ngày.
-8. [Storage Guide](https://help.sonatype.com/en/storage-guide.html) — blob store, soft delete, hard delete và disk usage.
-9. [Recover Deleted Entities From Trash](https://help.sonatype.com/en/trash.html) — điều kiện version/edition cho khả năng restore manual delete của hosted.
-10. [Sonatype Support — Handling Stale npm Metadata After Registry Package Deletions](https://support.sonatype.com/hc/en-us/articles/44588764417171-Handling-Stale-npm-Metadata-in-Nexus-Repository-After-Registry-Package-Deletions) — trường hợp invalidate không đủ và cách xóa metadata asset có chọn lọc.
-11. [Sonatype Support — How Should I Configure Proxy Repository Cache Setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting) — lựa chọn cache age cho workload.
-12. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html) và [Maven Settings Reference](https://maven.apache.org/settings.html) — Maven local repository và remote repository riêng biệt.
+1. [Repository Actions](https://help.sonatype.com/en/repository-actions.html) — **Invalidate Cache** expires metadata/component ages, clears negative cache, and does not delete binaries; group invalidation affects members.
+2. [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Maximum Component Age, Maximum Metadata Age, Negative Cache TTL, and member order.
+3. [Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted, proxy, group; artifact paths and upstream caching.
+4. [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — `POST /v1/repositories/{repositoryName}/invalidate-cache`, asset/component GET/DELETE, and repository DELETE risks.
+5. [Viewing Component Information](https://help.sonatype.com/en/viewing-component-information.html) — identifying components/assets and metadata before acting.
+6. [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — retention criteria, preview, cleanup/compaction, and Docker caveats.
+7. [Tasks](https://help.sonatype.com/en/tasks.html) — cleanup, compaction, search index repair, and non-routine maintenance tasks.
+8. [Storage Guide](https://help.sonatype.com/en/storage-guide.html) — blob stores, soft delete, hard delete, and disk usage.
+9. [Recover Deleted Entities From Trash](https://help.sonatype.com/en/trash.html) — version/edition requirements for restoring manually deleted hosted entities.
+10. [Sonatype Support — Handling Stale npm Metadata After Registry Package Deletions](https://support.sonatype.com/hc/en-us/articles/44588764417171-Handling-Stale-npm-Metadata-in-Nexus-Repository-After-Registry-Package-Deletions) — when invalidation is insufficient and how to delete a metadata asset selectively.
+11. [Sonatype Support — How Should I Configure Proxy Repository Cache Setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting) — choosing cache ages by workload.
+12. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html) and [Maven Settings Reference](https://maven.apache.org/settings.html) — separate Maven local and remote repositories.
 
-> **Tiêu chí hoàn thành:** với một package thiếu/cũ/sai, xác định được vấn đề nằm ở client, hosted, group, proxy metadata/negative cache, upstream hay storage; chọn đúng **refresh**, **delete có phạm vi**, **cleanup/compact**, **rebuild index** hoặc **restore**, ghi bằng chứng đầy đủ và không gây mất release hoặc làm lộ dependency nguy hiểm.
+> **Completion criteria:** given a missing/stale/wrong package, identify whether the fault lies in the client, hosted repo, group, proxy metadata/negative cache, upstream, or storage; select the proper **refresh**, **scoped deletion**, **cleanup/compaction**, **index rebuild**, or **restore** action; record complete evidence; and avoid losing releases or exposing dangerous dependencies.

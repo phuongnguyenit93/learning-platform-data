@@ -1,18 +1,18 @@
-# Phiên bản WS-Addressing và yêu cầu tương thích giữa hai phía
+# WS-Addressing Versions and Bilateral Compatibility Requirements
 
-Trong một hệ thống tích hợp doanh nghiệp, hai dịch vụ có thể cùng sử dụng **SOAP 1.1**, trao đổi XML đúng **XSD/WSDL** và thậm chí dùng cùng URI `CreateOrder`, nhưng vẫn thất bại vì **khác phiên bản WS-Addressing**. Client gửi `wsa:Action` thuộc namespace tháng 8/2004, trong khi server chỉ xử lý WS-Addressing 1.0 với namespace tháng 8/2005; kết quả có thể là không tìm được endpoint, lỗi xử lý SOAP Header hoặc một SOAP Fault liên quan addressing.
+In an enterprise integration system, two services may both use **SOAP 1.1**, exchange **XSD/WSDL**-valid XML, and even use the exact same `CreateOrder` URI, yet still fail because of **different WS-Addressing versions**. The client sends `wsa:Action` in the August 2004 namespace while the server handles only WS-Addressing 1.0 in the August 2005 namespace; the result can be no endpoint found, a SOAP Header processing failure, or an addressing-related SOAP Fault.
 
-Đó là vấn đề chính của bài **“Phiên bản WS-Addressing và yêu cầu tương thích giữa hai phía”**, thuộc chương **WS-Addressing** của module `SPRING_WEB_SERVICES`. Chủ đề được đặt trong bối cảnh phát triển dịch vụ SOAP **contract-first** với XSD/WSDL, ánh xạ JAXB, xây dựng `@Endpoint` và SOAP client, xử lý interceptor, SOAP Fault, XML security, WS-Security, chứng chỉ và kiểm thử tương thích.
+That is the central topic of **“WS-Addressing Versions and Bilateral Compatibility Requirements”**, belonging to the **WS-Addressing** chapter of the `SPRING_WEB_SERVICES` module. The topic is framed within **contract-first** SOAP service development using XSD/WSDL, JAXB mapping, `@Endpoint` and SOAP clients, interceptors, SOAP Faults, XML security, WS-Security, certificates, and interoperability testing.
 
-**Mục tiêu sau bài học:** người học nhận diện được các phiên bản WS-Addressing qua namespace; phân biệt chúng với SOAP/WSDL/HTTP versions; cấu hình client và endpoint mapping Spring-WS nhất quán; đọc `Action`, `To`, `MessageID`, `RelatesTo`, `ReplyTo` và `FaultTo` đúng ý nghĩa; xử lý khác biệt chính sách response, security và Fault; xây dựng ma trận kiểm thử hai đầu trước khi triển khai.
+**Learning goals:** learners will identify WS-Addressing versions via namespaces; distinguish them from SOAP/WSDL/HTTP versions; configure Spring-WS clients and endpoint mappings consistently; interpret `Action`, `To`, `MessageID`, `RelatesTo`, `ReplyTo`, and `FaultTo` accurately; handle differences in response policies, security, and Faults; and build a two-way test matrix before deployment.
 
-Các ví dụ Java/XML bên dưới dùng tên miền và đơn hàng giả định. Chúng mô tả API có trong tài liệu **Spring-WS 4.1.4**, không bảo đảm tương ứng mọi phiên bản Spring-WS/Java/JAXB. Nếu dự án đang chạy bản khác, cần kiểm tra Javadoc và JAR thực tế trước khi áp dụng.
+The Java/XML examples below use hypothetical domains and orders. They illustrate APIs documented in **Spring-WS 4.1.4** and do not guarantee identical signatures across every Spring-WS/Java/JAXB version. If your project runs another version, check its actual Javadoc and JARs before applying.
 
-## 1. WS-Addressing là gì và giải quyết vấn đề nào?
+## 1. What Is WS-Addressing and What Problem Does It Solve?
 
-**WS-Addressing (WS-A)** là tập quy tắc biểu diễn **địa chỉ đích**, **ý nghĩa hành động**, **định danh bản tin** và **quan hệ request–response** ở dạng thông tin không lệ thuộc một HTTP connection cụ thể. Thay vì chỉ để HTTP URL hoặc HTTP `SOAPAction` quyết định luồng xử lý, WS-Addressing mô tả các **Message Addressing Properties (MAPs)** bằng SOAP Header.
+**WS-Addressing (WS-A)** is a set of rules for representing **destination addresses**, **action semantics**, **message identifiers**, and **request–response relationships** in a form independent of a specific HTTP connection. Instead of letting only the HTTP URL or HTTP `SOAPAction` govern processing flow, WS-Addressing expresses **Message Addressing Properties (MAPs)** as SOAP Headers.
 
-Ví dụ một SOAP request có thể mang:
+For example, a SOAP request may carry:
 
 ~~~xml
 <wsa:To>https://orders.example.test/ws</wsa:To>
@@ -20,75 +20,75 @@ Ví dụ một SOAP request có thể mang:
 <wsa:MessageID>urn:uuid:3d2d8d01-a914-4f25-a63f-c7400825f321</wsa:MessageID>
 ~~~
 
-Ý nghĩa tóm tắt:
+Summary of meanings:
 
-| Message Addressing Property | Dạng SOAP Header thường gặp | Câu hỏi nó trả lời |
+| Message Addressing Property | Typical SOAP Header form | Question it answers |
 | --- | --- | --- |
-| Destination | `wsa:To` | Bản tin được gửi đến endpoint logic nào? |
-| Action | `wsa:Action` | Bản tin thể hiện hành động/operation gì? |
-| Message ID | `wsa:MessageID` | Đây là thông điệp nào? |
-| Relationship | `wsa:RelatesTo` | Thông điệp này phản hồi/liên quan thông điệp nào? |
-| Reply endpoint | `wsa:ReplyTo` | Khi có response, gửi về đâu? |
-| Fault endpoint | `wsa:FaultTo` | Nếu có Fault, gửi về đâu? |
-| Reference parameters | `wsa:ReferenceParameters` trong EPR và các header tương ứng khi sử dụng | Định danh/định tuyến thêm cho một endpoint reference cụ thể? |
+| Destination | `wsa:To` | Which logical endpoint is this message sent to? |
+| Action | `wsa:Action` | Which action/operation does this message represent? |
+| Message ID | `wsa:MessageID` | Which message is this? |
+| Relationship | `wsa:RelatesTo` | Which message does this message reply/relate to? |
+| Reply endpoint | `wsa:ReplyTo` | When there is a response, where should it be sent? |
+| Fault endpoint | `wsa:FaultTo` | If there is a Fault, where should it be sent? |
+| Reference parameters | `wsa:ReferenceParameters` in an EPR and corresponding headers when used | Additional identification/routing for a specific endpoint reference? |
 
-Các SOAP headers không thay thế `soap:Body`: dữ liệu đơn hàng vẫn thuộc XSD của nghiệp vụ. Chúng cũng không tự tạo cơ chế **idempotency**, xác thực người gửi hay gửi bất đồng bộ. Mỗi khả năng đó cần hợp đồng và thành phần triển khai riêng.
+SOAP headers do not replace `soap:Body`: order data still belongs to the business XSD. Nor do they automatically provide **idempotency**, sender authentication, or asynchronous delivery. Each capability requires its own contract and implementation components.
 
-### 1.1. Một request có nhiều lớp metadata
+### 1.1. A Request Has Multiple Metadata Layers
 
 ~~~mermaid
 flowchart LR
-    A["JAXB CreateOrderRequest"] --> B["SOAP Body theo XSD"]
+    A["JAXB CreateOrderRequest"] --> B["SOAP Body per XSD"]
     C["WS-A Action/To/MessageID/ReplyTo"] --> D["SOAP Header"]
     E["WS-Security token/signature"] --> D
-    B --> F["SOAP Envelope 1.1 hoặc 1.2"]
+    B --> F["SOAP Envelope 1.1 or 1.2"]
     D --> F
     F --> G["HTTP POST + Content-Type/SOAPAction"]
     G --> H["TLS/mTLS, proxy, gateway"]
     H --> I["Spring-WS server"]
 ~~~
 
-**Kiểm tra tương thích WS-A** không thể tách khỏi toàn pipeline. Nhưng cần xác định chính xác trục nào sai: SOAP version, namespace addressing, URI `Action`, HTTP `SOAPAction`, WSDL/WS-Policy, địa chỉ `To` hay WS-Security.
+**WS-A compatibility testing** cannot be isolated from the rest of the pipeline. Still, you must pinpoint exactly which axis is wrong: SOAP version, addressing namespace, `Action` URI, HTTP `SOAPAction`, WSDL/WS-Policy, `To` address, or WS-Security.
 
-### 1.2. WS-Addressing không bắt buộc cho mọi SOAP service
+### 1.2. WS-Addressing Is Not Mandatory for Every SOAP Service
 
-Một Spring-WS endpoint chỉ dùng `@PayloadRoot` và SOAP Body QName có thể hoạt động mà **không cần WS-Addressing**. WS-A trở nên cần thiết khi hợp đồng/policy yêu cầu routing theo `Action`, định danh message, endpoint references hoặc quản lý reply/fault destination.
+A Spring-WS endpoint using only `@PayloadRoot` and SOAP Body QNames can operate **without WS-Addressing**. WS-A becomes necessary when the contract/policy requires `Action`-based routing, message identification, endpoint references, or reply/fault destination control.
 
-Vì vậy, không nên thêm WS-A Header vào tất cả SOAP clients chỉ vì framework hỗ trợ. Điều đúng là **hai bên thỏa thuận có dùng WS-A hay không, dùng phiên bản nào, các Header nào bắt buộc và reply policy là gì**.
+Therefore, do not add WS-A Headers to every SOAP client just because the framework supports it. The right practice is for **both sides to agree on whether WS-A is used, which version, which Headers are mandatory, and what the reply policy is**.
 
-## 2. Dòng phiên bản: August 2004 và W3C WS-Addressing 1.0
+## 2. Version Lineage: August 2004 vs. W3C WS-Addressing 1.0
 
-Các tài liệu kỹ thuật và SOAP stack có thể dùng tên **WS-Addressing 2004/08**, **WS-Addressing 1.0**, **W3C WS-A 2005/08**, **May 2006** hoặc chỉ ghi mơ hồ **WS-A enabled**. Một số tên đang chỉ cùng bản, một số chỉ các bản không tương thích về XML QName.
+Technical specs and SOAP stacks may refer to **WS-Addressing 2004/08**, **WS-Addressing 1.0**, **W3C WS-A 2005/08**, **May 2006**, or vaguely **WS-A enabled**. Some labels refer to the same specification, while others refer to versions incompatible at the XML QName level.
 
-### 2.1. Hai phiên bản phải nhận diện rõ
+### 2.1. Two Versions You Must Clearly Distinguish
 
-| Tiêu chí | WS-Addressing August 2004 | WS-Addressing 1.0 của W3C |
+| Criterion | WS-Addressing August 2004 | W3C WS-Addressing 1.0 |
 | --- | --- | --- |
-| Lịch sử | **W3C Member Submission**, ngày **10/08/2004**. | **W3C Recommendation**, Core/SOAP Binding ngày **09/05/2006**. |
-| Namespace của SOAP Addressing elements | `http://schemas.xmlsoap.org/ws/2004/08/addressing` | `http://www.w3.org/2005/08/addressing` |
-| Tên triển khai Spring-WS | `Addressing200408` | `Addressing10` |
-| Ví dụ Header | `wsa:Action` trong namespace 2004/08. | `wsa:Action` trong namespace 2005/08. |
+| History | **W3C Member Submission**, dated **10 August 2004**. | **W3C Recommendation**, Core/SOAP Binding dated **9 May 2006**. |
+| SOAP Addressing elements namespace | `http://schemas.xmlsoap.org/ws/2004/08/addressing` | `http://www.w3.org/2005/08/addressing` |
+| Spring-WS implementation name | `Addressing200408` | `Addressing10` |
+| Header example | `wsa:Action` in the 2004/08 namespace. | `wsa:Action` in the 2005/08 namespace. |
 | Anonymous reply URI | `http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous` | `http://www.w3.org/2005/08/addressing/anonymous` |
-| Nơi thường gặp | SOAP stacks/khách hàng legacy như WSE 3.0. | Các stack tuân WS-A 1.0/W3C hiện đại. |
-| Rủi ro tương thích | Server chỉ nhận 1.0 có thể không xử lý Header 2004. | Client legacy chỉ phát 2004 có thể không chấp nhận Header 1.0. |
+| Where commonly seen | Legacy SOAP stacks/clients such as WSE 3.0. | Modern WS-A 1.0 / W3C-compliant stacks. |
+| Compatibility risk | A 1.0-only server may fail to process 2004 Headers. | A legacy 2004-only client may reject 1.0 Headers. |
 
-Nguồn chuẩn để tự kiểm tra: [WS-Addressing Member Submission 2004](https://www.w3.org/submissions/ws-addressing/) và [WS-Addressing 1.0 SOAP Binding Recommendation](https://www.w3.org/TR/ws-addr-soap/).
+Authoritative specifications to verify against: [WS-Addressing Member Submission 2004](https://www.w3.org/submissions/ws-addressing/) and [WS-Addressing 1.0 SOAP Binding Recommendation](https://www.w3.org/TR/ws-addr-soap/).
 
-**Lưu ý về cách gọi:** **“2005/08”** trong namespace WS-A 1.0 **không có nghĩa bản Recommendation được ban hành tháng 8/2005**. Đây là namespace URI của đặc tả 1.0; bản Core/SOAP Binding chính thức đạt W3C Recommendation vào **tháng 5/2006**. Spring-WS dùng tên `Addressing10` và tài liệu nhắc tới “May 2006 edition”.
+**Naming note:** **“2005/08”** in the WS-A 1.0 namespace **does not mean the Recommendation was published in August 2005**. It is the 1.0 specification's namespace URI; Core/SOAP Binding officially became a W3C Recommendation in **May 2006**. Spring-WS names the class `Addressing10` and documentation refers to the “May 2006 edition.”
 
-### 2.2. Còn các namespace lịch sử khác?
+### 2.2. What About Other Historical Namespaces?
 
-Trong giai đoạn chuẩn hóa có các bản dự thảo với namespace khác, ví dụ:
+During standardization, earlier working drafts used other namespaces, for example:
 
 ~~~text
 http://www.w3.org/2004/12/addressing
 ~~~
 
-Đó là namespace trong các W3C Working Draft tháng 12/2004, **không phải** bản Member Submission August 2004 hoặc bản W3C 1.0 Recommendation cuối cùng. Không suy rằng Spring-WS hỗ trợ mọi working draft chỉ vì tài liệu nói “support WS-Addressing”.
+That was the namespace in the December 2004 W3C Working Drafts, **not** the August 2004 Member Submission or the final W3C 1.0 Recommendation. Never assume Spring-WS supports every working draft just because docs say “supports WS-Addressing.”
 
-Đối với Spring-WS 4.1.4, tài liệu/Javadoc công bố rõ hai implementation `Addressing200408` và `Addressing10` trong package `org.springframework.ws.soap.addressing.version`. Nếu gặp namespace khác, **phải xác minh adapter/version được hỗ trợ**, không tự thay prefix hoặc sửa một URI là đủ.
+For Spring-WS 4.1.4, documentation/Javadoc explicitly lists two implementations—`Addressing200408` and `Addressing10`—in `org.springframework.ws.soap.addressing.version`. If you encounter another namespace, **verify supported adapters/versions** rather than thinking renaming a prefix or editing one URI suffices.
 
-### 2.3. Một header có local name giống nhưng QName khác
+### 2.3. Same Local Name, Different QName
 
 ~~~xml
 <!-- WS-Addressing August 2004 -->
@@ -104,31 +104,31 @@ http://www.w3.org/2004/12/addressing
 </wsa:Action>
 ~~~
 
-Hai element đều có local name `Action` và text URI giống hệt, nhưng **QName khác**:
+Both elements share the local name `Action` and identical URI text, yet their **QNames differ**:
 
 ~~~text
 {http://schemas.xmlsoap.org/ws/2004/08/addressing}Action
 {http://www.w3.org/2005/08/addressing}Action
 ~~~
 
-Một server chỉ nhận `Addressing10` không được coi Header August 2004 là đúng chỉ vì có từ `Action`. Prefix `a`/`wsa` lại **không quyết định tương thích**: đổi prefix nhưng giữ namespace thì QName không đổi.
+A server accepting only `Addressing10` must not treat an August 2004 Header as valid merely because it contains the word `Action`. Conversely, prefixes `a`/`wsa` **do not affect compatibility**: changing a prefix while keeping the namespace leaves the QName unchanged.
 
-### 2.4. Phân biệt bốn “version” độc lập
+### 2.4. Distinguishing Four Independent “Versions”
 
-| Trục | Ví dụ | Chịu trách nhiệm chính |
+| Axis | Examples | Primary responsibility |
 | --- | --- | --- |
-| **SOAP version** | SOAP 1.1 / SOAP 1.2. | SOAP Envelope namespace, Content-Type, Fault structure và binding. |
-| **WS-Addressing version** | August 2004 / W3C 1.0. | Namespace và semantics của `Action`/`To`/`ReplyTo`, EPR, Fault addressing. |
-| **WSDL/XSD contract version** | `orders:v1` / `orders:v2`. | XML Body QName, schema, operation, Fault detail. |
-| **HTTP version** | HTTP/1.1 / HTTP/2. | Vận chuyển, connection management, proxies. |
+| **SOAP version** | SOAP 1.1 / SOAP 1.2. | SOAP Envelope namespace, `Content-Type`, Fault structure, and binding. |
+| **WS-Addressing version** | August 2004 / W3C 1.0. | Namespace and semantics of `Action`/`To`/`ReplyTo`, EPRs, addressing Faults. |
+| **WSDL/XSD contract version** | `orders:v1` / `orders:v2`. | XML Body QNames, schemas, operations, Fault details. |
+| **HTTP version** | HTTP/1.1 / HTTP/2. | Transport, connection management, proxies. |
 
-Ví dụ SOAP **1.1** vẫn có thể mang WS-Addressing **1.0**; W3C WS-A 1.0 SOAP Binding hỗ trợ SOAP 1.2 và tương thích SOAP 1.1. Không lập quy tắc “SOAP 1.1 chỉ được dùng WS-A 2004” hoặc “SOAP 1.2 tự động bật WS-A 1.0”.
+For instance, SOAP **1.1** can carry WS-Addressing **1.0**; W3C WS-A 1.0 SOAP Binding supports SOAP 1.2 and is compatible with SOAP 1.1. Never invent rules like “SOAP 1.1 must use WS-A 2004” or “SOAP 1.2 automatically enables WS-A 1.0.”
 
-## 3. So sánh SOAP request giữa hai phiên bản
+## 3. Comparing SOAP Requests Between the Two Versions
 
-Giả sử client muốn gọi operation `CreateOrder` với payload nghiệp vụ giống nhau.
+Suppose a client wants to call `CreateOrder` with the exact same business payload.
 
-### 3.1. WS-Addressing 1.0 trong SOAP 1.1
+### 3.1. WS-Addressing 1.0 in SOAP 1.1
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -156,9 +156,9 @@ Giả sử client muốn gọi operation `CreateOrder` với payload nghiệp v�
 </soap:Envelope>
 ~~~
 
-Trong mô hình request-response HTTP thông thường, URI **anonymous** thể hiện phản hồi trả trên kênh kết nối yêu cầu, không cần máy chủ tạo một HTTP request khác tới client. Đây là ví dụ dữ liệu giả; XSD thực tế còn phải khai báo các element trong Body.
+In a standard HTTP request-response model, the **anonymous** URI expresses returning the response over the request connection channel without the server opening a separate HTTP request to the client. This uses sample data; a real XSD must also declare the elements inside the Body.
 
-### 3.2. August 2004 trong SOAP 1.1
+### 3.2. August 2004 in SOAP 1.1
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -188,31 +188,31 @@ Trong mô hình request-response HTTP thông thường, URI **anonymous** thể 
 </soap:Envelope>
 ~~~
 
-**Hai ví dụ không khác nhau về XSD của `CreateOrderRequest`**, nhưng **khác namespace SOAP Header** và **anonymous reply URI**. Chính khác biệt này có thể quyết định endpoint mapping và response dispatch có hoạt động không.
+**The two examples do not differ in the `CreateOrderRequest` XSD**, yet they **differ in SOAP Header namespace** and **anonymous reply URI**. This exact difference can decide whether endpoint mapping and response dispatch work.
 
-### 3.3. Bảng “chỉ sửa prefix” là sai
+### 3.3. Why “Just Edit the Prefix” Is Wrong
 
-| Thao tác | Có đổi WS-A version không? | Hệ quả |
+| Change | Does it change the WS-A version? | Consequence |
 | --- | --- | --- |
-| Đổi `wsa` thành `a` nhưng giữ nguyên URI 2005/08. | **Không**. | QName không đổi; hợp lệ về XML namespace. |
-| Đổi namespace 2004/08 sang 2005/08. | **Có**. | Phải đánh giá toàn bộ headers, EPR, anonymous URI, Fault, WSDL/policy. |
-| Đổi HTTP `SOAPAction` nhưng giữ `wsa:Action`. | **Không**. | Có thể tạo action mismatch thay vì sửa WS-A version. |
-| Đổi SOAP Envelope 1.1 sang SOAP 1.2. | **Không tự động**. | Phải đổi Content-Type, SOAP Fault, message factory/binding. |
-| Đổi payload namespace `orders:v1` thành `orders:v2`. | **Không**. | Là thay đổi contract nghiệp vụ, không phải WS-A Header. |
+| Rename `wsa` to `a` while keeping the 2005/08 URI. | **No**. | QName is unchanged; valid XML namespace usage. |
+| Change namespace from 2004/08 to 2005/08. | **Yes**. | Must re-evaluate all headers, EPRs, anonymous URIs, Faults, and WSDL/policy. |
+| Change HTTP `SOAPAction` while keeping `wsa:Action`. | **No**. | May introduce action mismatch instead of changing WS-A version. |
+| Switch SOAP Envelope from 1.1 to 1.2. | **Not automatically**. | Must also update `Content-Type`, SOAP Faults, and message factory/binding. |
+| Change payload namespace from `orders:v1` to `orders:v2`. | **No**. | Business contract change, not a WS-A Header change. |
 
-## 4. MessageID, RelatesTo và response cần cùng phiên bản
+## 4. `MessageID`, `RelatesTo`, and Responses Must Share the Same Version
 
-Ngoài việc **request được route đúng**, hai phía phải thống nhất cách tạo **response** và **Fault**. Việc server đọc được `wsa:Action` 2004/08 nhưng gửi response theo 2005/08 có thể khiến client không nhận diện được `RelatesTo`, ngay cả khi nội dung nghiệp vụ hoàn toàn đúng XSD.
+Beyond **routing the request properly**, both sides must agree on how **responses** and **Faults** are produced. A server that parses `wsa:Action` 2004/08 yet responds in 2005/08 can prevent the client from recognizing `RelatesTo`, even when the business Body is completely XSD-valid.
 
-### 4.1. Response 1.0 có MessageID mới và RelatesTo request
+### 4.1. A 1.0 Response Has a New `MessageID` and `RelatesTo` Pointing to the Request
 
-Giả sử request ở mục 3.1 có `MessageID`:
+Suppose the request in Section 3.1 has `MessageID`:
 
 ~~~text
 urn:uuid:3d2d8d01-a914-4f25-a63f-c7400825f321
 ~~~
 
-Response SOAP 1.1 theo WS-A 1.0 có thể là:
+A SOAP 1.1 response under WS-A 1.0 might be:
 
 ~~~xml
 <soap:Envelope
@@ -238,70 +238,70 @@ Response SOAP 1.1 theo WS-A 1.0 có thể là:
 </soap:Envelope>
 ~~~
 
-**Đây là mẫu minh họa**, giả định contract quy định output action `urn:example:orders:v1/CreateOrderResponse` và mô hình anonymous response. Không mặc định Spring-WS luôn ghi mọi phần tử giống mẫu, vì header cần có hay không phụ thuộc WS-A spec, exchange pattern, version, endpoint mapping, client/server configuration và policy.
+**This is an illustrative sample**, assuming the contract specifies output action `urn:example:orders:v1/CreateOrderResponse` and an anonymous response model. Do not assume Spring-WS emits every element identically to this sample, because exact headers depend on WS-A spec, exchange pattern, version, endpoint mapping, client/server config, and policy.
 
-Các nguyên tắc phân biệt:
+Key rules to keep distinct:
 
-- **`MessageID`** của response mới là định danh **response message**; không dùng lại request MessageID nếu đang tạo thông điệp khác.
-- **`RelatesTo`** liên kết response tới request `MessageID`. Với WS-A 1.0, relationship mặc định của một reply có IRI `http://www.w3.org/2005/08/addressing/reply`.
-- **`CorrelationId` nghiệp vụ**, nếu contract có custom header, có thể giữ nguyên xuyên nhiều SOAP calls; nó không thay thế `RelatesTo`.
-- `wsa:Action` của **response** thường khác action của request. Phải đối chiếu WSDL/WS-A metadata và mapping output.
+- The response's new **`MessageID`** identifies the **response message**; do not reuse the request MessageID when creating a distinct message.
+- **`RelatesTo`** links the response to the request `MessageID`. In WS-A 1.0, the default reply relationship IRI is `http://www.w3.org/2005/08/addressing/reply`.
+- A business **`CorrelationId`**, if present as a custom header in the contract, can stay constant across multiple SOAP calls; it does not replace `RelatesTo`.
+- The **response** `wsa:Action` usually differs from the request action. Verify against WSDL/WS-A metadata and mapping `output`.
 
-### 4.2. Nếu phía nhận chỉ nhận August 2004
+### 4.2. When the Receiver Accepts Only August 2004
 
-Một client legacy có thể đòi response header nằm trong namespace:
+A legacy client may require response headers in the namespace:
 
 ~~~text
 http://schemas.xmlsoap.org/ws/2004/08/addressing
 ~~~
 
-và sử dụng anonymous reply URI:
+and use the anonymous reply URI:
 
 ~~~text
 http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous
 ~~~
 
-Khi server trả phần tử `RelatesTo` theo namespace 2005/08, client có thể bỏ qua hoặc từ chối nó, tùy SOAP processing policy. **Hỗ trợ nhận request hai version không đủ** nếu response serializer lại cố định một version.
+If the server returns `RelatesTo` in the 2005/08 namespace, the client may ignore or reject it depending on SOAP processing policy. **Supporting two versions on inbound requests is not enough** if the response serializer is hardcoded to a single version.
 
-Từ đây xuất hiện yêu cầu kiểm thử hai chiều: **client gửi đúng version → server parse/route → server trả response/Fault cùng addressing semantics → client kiểm tra được quan hệ message**.
+This creates a two-way testing requirement: **client sends the right version → server parses/routes → server returns response/Fault with matching addressing semantics → client verifies the message relationship**.
 
-### 4.3. MessageID không phải khóa idempotency
+### 4.3. `MessageID` Is Not an Idempotency Key
 
-Một yêu cầu tạo đơn bị timeout có thể đã được server commit. WS-Addressing `MessageID` giúp nhận diện message; ở một số mô hình retransmission, phiên bản/protocol có thể cho phép gửi lại cùng ID. Nhưng **không có nghĩa Spring-WS tự chống tạo đơn trùng**.
+An order-creation request that times out may already have committed on the server. WS-Addressing `MessageID` identifies a message; under some retransmission models, the version/protocol may permit resending the same ID. However, **this does not mean Spring-WS automatically prevents duplicate orders**.
 
-Nếu operation có side effect:
+For side-effecting operations:
 
 ~~~text
 CorrelationId:    corr-27a       (workflow)
 MessageID:        urn:uuid:...   (SOAP message)
-IdempotencyKey:   create-op-42   (một ý định tạo đơn)
-AttemptId:        attempt-02    (lần thử mới)
+IdempotencyKey:   create-op-42   (one order-creation intent)
+AttemptId:        attempt-02     (new attempt)
 ~~~
 
-Mỗi ID có semantics riêng. Bên server phải có chính sách **idempotency store/atomic checks** khi retry; không lấy `MessageID` hoặc `RelatesTo` làm bằng chứng chống duplicate giao dịch nếu hợp đồng chưa quy định rõ.
+Each ID has distinct semantics. The server must enforce an **idempotency store / atomic checks** on retry; never rely on `MessageID` or `RelatesTo` as duplicate-transaction protection unless explicitly contracted.
 
-## 5. WSDL, WS-Policy và Action: yêu cầu hợp đồng rõ ràng
+## 5. WSDL, WS-Policy, and Action: Explicit Contractual Requirements
 
-Một dịch vụ contract-first thường công bố WSDL 1.1 với XSD mô tả request/response. WS-Addressing bổ sung **metadata/binding/policy** để client generator biết nó phải gửi Header gì và action values nào là đúng.
+A contract-first service typically publishes WSDL 1.1 with XSD describing request/response payloads. WS-Addressing adds **metadata/bindings/policies** so client generators know which Headers to emit and which action values are valid.
 
-### 5.1. SOAPAction, WS-A Action và tên operation là ba giá trị có thể liên quan nhưng khác nhau
+### 5.1. `SOAPAction`, WS-A Action, and Operation Name Are Related Yet Distinct
 
-| Khái niệm | Ví dụ | Nơi xuất hiện |
+| Concept | Example | Where it appears |
 | --- | --- | --- |
-| Tên WSDL operation | `CreateOrder` | `wsdl:portType/wsdl:operation` và `wsdl:binding`. |
-| HTTP SOAPAction của SOAP 1.1 | `"urn:example:orders:v1/CreateOrder"` | HTTP header `SOAPAction`. |
-| WS-A Action | `urn:example:orders:v1/CreateOrder` | SOAP Header `wsa:Action` trong namespace WS-A được chọn. |
-| Body root QName | `{urn:example:orders:v1}CreateOrderRequest` | XML element trong SOAP Body. |
+| WSDL operation name | `CreateOrder` | `wsdl:portType/wsdl:operation` and `wsdl:binding`. |
+| SOAP 1.1 HTTP `SOAPAction` | `"urn:example:orders:v1/CreateOrder"` | HTTP `SOAPAction` header. |
+| WS-A Action | `urn:example:orders:v1/CreateOrder` | SOAP Header `wsa:Action` in the selected WS-A namespace. |
+| Body root QName | `{urn:example:orders:v1}CreateOrderRequest` | XML element in SOAP Body. |
 
-Chúng có thể được thiết kế nhất quán, nhưng **không đồng nghĩa** và không nằm ở cùng tầng.
+They can be designed consistently, yet they are **not synonymous** and do not live at the same layer.
 
-WS-Addressing 1.0 Metadata và SOAP Binding có quy tắc về cách liên hệ action với WSDL và SOAP action. Nếu hợp đồng yêu cầu WS-A, việc để `wsa:Action`, `wsam:Action` trong WSDL và HTTP `SOAPAction` mâu thuẫn có thể gây lỗi interoperability, thậm chí trong trường hợp SOAP Body QName khớp.
+WS-Addressing 1.0 Metadata and SOAP Binding define rules relating actions to WSDL and SOAP actions. When a contract requires WS-A, mismatches among `wsa:Action`, WSDL `wsam:Action`, and HTTP `SOAPAction` can cause interoperability failures—even when the SOAP Body QName matches.
 
-**Không đặt `wsa:Action` thành tên Java method như `"createOrder"` nếu contract đang dùng URI tuyệt đối khác.**
+**Do not set `wsa:Action` to a Java method name like `"createOrder"` if the contract uses a different absolute URI.**
 
-### 5.2. WSDL 1.1 khai báo rõ WS-A input/output Action
+### 5.2. WSDL 1.1 Explicitly Declaring WS-A Input/Output Actions
 
-Một trích đoạn WSDL 1.1 dùng metadata namespace của **WS-Addressing 1.0**:
+A WSDL 1.1 excerpt using the **WS-Addressing 1.0** metadata namespace:
 
 ~~~xml
 <wsdl:definitions
@@ -344,13 +344,13 @@ Một trích đoạn WSDL 1.1 dùng metadata namespace của **WS-Addressing 1.0
 </wsdl:definitions>
 ~~~
 
-Đây là **trích đoạn**, không phải WSDL độc lập: chưa khai báo `wsdl:message`, `wsdl:types`/XSD imports, `wsdl:service`/`soap:address`, policy attachment và namespaces của các XSD tương ứng. Nó tập trung vào `wsam:Action` trên input/output/fault và `soapAction` trong binding.
+This is an **excerpt**, not a standalone WSDL: it omits `wsdl:message`, `wsdl:types`/XSD imports, `wsdl:service`/`soap:address`, policy attachments, and XSD namespaces. It focuses on `wsam:Action` on input/output/fault and `soapAction` in the binding.
 
-**Điểm đặc biệt:** có `wsam:Action` không tự động có nghĩa endpoint **bắt buộc** dùng WS-A. Theo W3C WS-A 1.0 Metadata, chỉ riêng action attribute có tính thông tin nếu không có addressing policy assertion phù hợp. Cần khai báo/thỏa thuận **support/requirement** thông qua WS-Policy, ví dụ `wsam:Addressing` hoặc contract ngoài WSDL khi cần.
+**Key detail:** having `wsam:Action` does not automatically mean the endpoint **mandates** WS-A. Under W3C WS-A 1.0 Metadata, the action attribute alone is informational unless accompanied by an addressing policy assertion. Declare/agree on **support/requirement** via WS-Policy, such as `wsam:Addressing`, or an external contract when needed.
 
-### 5.3. Phân biệt wsam và wsaw, đừng coi là phiên bản message
+### 5.3. Distinguish `wsam` from `wsaw`; Do Not Confuse Them with Message Versions
 
-Các namespace thường gặp:
+Commonly encountered namespaces:
 
 ~~~text
 WS-A message headers (1.0):
@@ -359,38 +359,38 @@ WS-A message headers (1.0):
 WS-A 1.0 Metadata (WSDL/Policy):
   http://www.w3.org/2007/05/addressing/metadata
 
-WS-A WSDL Binding ở giai đoạn tài liệu khác:
+WS-A WSDL Binding from earlier specification stages:
   http://www.w3.org/2006/05/addressing/wsdl
   http://www.w3.org/2006/02/addressing/wsdl
 ~~~
 
-Tên prefix như `wsa`, `wsam`, `wsaw` có thể xuất hiện với **các đặc tả/bản metadata khác nhau**. Hãy luôn xem namespace URI và mục đích tài liệu, không so prefix. `wsam:Action` ở WSDL **không phải element SOAP Header** được gửi trên wire; SOAP Header 1.0 dùng `wsa:Action` namespace 2005/08.
+Prefixes like `wsa`, `wsam`, and `wsaw` can appear across **different specifications or metadata revisions**. Always inspect the namespace URI and document purpose rather than comparing prefixes. `wsam:Action` in WSDL is **not a SOAP Header element** sent on the wire; 1.0 SOAP Headers use `wsa:Action` in the 2005/08 namespace.
 
-Các hệ thống legacy có thể dùng `wsaw:UsingAddressing`, WS-Policy thế hệ cũ hoặc WCF policy assertion khác. **Không đổi chuỗi namespace metadata bằng search/replace rồi coi WSDL đã tương thích**. Cần xác minh generation của client, profile và policy parser ở hai phía.
+Legacy systems may use `wsaw:UsingAddressing`, older WS-Policy dialects, or different WCF policy assertions. **Do not search-and-replace metadata namespace strings and assume the WSDL is now compatible.** Verify client generation, profile compliance, and policy parsers on both sides.
 
-### 5.4. Policy thể hiện anonymous và non-anonymous responses
+### 5.4. Policy Expressing Anonymous and Non-Anonymous Responses
 
-Trong WS-Addressing 1.0 Metadata, các policy assertions có thể mô tả yêu cầu sử dụng addressing, bao gồm:
+In WS-Addressing 1.0 Metadata, policy assertions can express addressing requirements, including:
 
-- `wsam:Addressing`: endpoint sử dụng/yêu cầu WS-Addressing theo cách được policy biểu đạt.
-- `wsam:AnonymousResponses`: chính sách phản hồi anonymous.
-- `wsam:NonAnonymousResponses`: chính sách cho phép hoặc yêu cầu đáp ứng non-anonymous theo mô tả của assertion.
+- `wsam:Addressing`: the endpoint uses/requires WS-Addressing as expressed in the policy.
+- `wsam:AnonymousResponses`: anonymous response policy.
+- `wsam:NonAnonymousResponses`: policy permitting or requiring non-anonymous responses per the assertion's nesting.
 
-**Không mặc định mọi server hỗ trợ non-anonymous reply** chỉ vì nó biết `wsa:ReplyTo`. Nếu service request-response chỉ có HTTP đồng bộ và không hỗ trợ callback riêng, hợp đồng nên nói rõ anonymous responses. Khi gateway/partner dùng callback, phải xác định địa chỉ, transport, security và routing theo policy.
+**Never assume every server supports non-anonymous replies** just because it recognizes `wsa:ReplyTo`. If a request-response service runs only synchronously over HTTP without dedicated callbacks, the contract should explicitly state anonymous responses. When gateways/partners use callbacks, specify addresses, transports, security, and routing per policy.
 
-Với WSDL của hệ thống khác công nghệ, hãy kiểm tra cả **effective policy sau import/attachment**, không chỉ nhìn vài dòng ở WSDL chính.
+For WSDLs from other technology stacks, inspect the **effective policy after imports/attachments**, not just a few lines in the root WSDL.
 
-### 5.5. WSDL được sinh từ XSD không tự bao trọn WS-A policy
+### 5.5. WSDLs Generated from XSD Do Not Automatically Include Full WS-A Policies
 
-`DefaultWsdl11Definition` có thể sinh WSDL từ XSD/operation naming convention. Nhưng **không được giả định nó tự tạo đầy đủ WS-Addressing WSDL metadata/WS-Policy của đối tác**. Với hợp đồng bắt buộc WS-A, có thể cần WSDL tĩnh đã version hóa và được các bên kiểm chứng.
+`DefaultWsdl11Definition` can generate WSDLs from XSD and operation naming conventions. However, **never assume it automatically generates all partner-required WS-Addressing WSDL metadata/WS-Policy**. For contracts mandating WS-A, you may need a versioned, mutually verified static WSDL.
 
-Khi client tool như JAX-WS `wsimport`, Apache Axis, WCF/.NET đọc WSDL, nó có thể suy ra hoặc cấu hình WS-A theo policy **khác nhau**. Tài liệu hợp đồng phải xác nhận những thiết lập cần thiết thay vì dựa vào mặc định không được kiểm thử.
+When client tools like JAX-WS `wsimport`, Apache Axis, or WCF/.NET read a WSDL, they can infer or configure WS-A policies **differently**. Contractual docs must confirm required settings rather than relying on untested defaults.
 
-## 6. Tương thích giữa HTTP SOAPAction và wsa:Action
+## 6. Compatibility Between HTTP `SOAPAction` and `wsa:Action`
 
-Một lỗi liên hệ hay gặp là client gửi đúng `wsa:Action` nhưng HTTP `SOAPAction` sai hoặc rỗng không như WSDL.
+A frequent integration failure is sending the right `wsa:Action` while HTTP `SOAPAction` is wrong or empty compared to the WSDL.
 
-### 6.1. Ví dụ hai loại action trên cùng request SOAP 1.1
+### 6.1. Example of Both Action Types on One SOAP 1.1 Request
 
 ~~~http
 POST /ws HTTP/1.1
@@ -399,7 +399,7 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:v1/CreateOrder"
 ~~~
 
-Bên trong SOAP Header:
+Inside the SOAP Header:
 
 ~~~xml
 <wsa:Action xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -407,46 +407,46 @@ Bên trong SOAP Header:
 </wsa:Action>
 ~~~
 
-Hai giá trị trùng nhau trong mẫu này vì contract chọn như thế. Tuy nhiên:
+The two values match in this sample because the contract chose them so. Nevertheless:
 
-- **HTTP SOAPAction** là một HTTP header thuộc SOAP 1.1 binding, có thể được gateway/WAF hoặc `@SoapAction` mapping kiểm tra.
-- **WS-A Action** là một SOAP header được `AnnotationActionEndpointMapping` và `@Action` sử dụng.
-- **Body QName** vẫn do JAXB/XSD xác định và có thể được `@PayloadRoot` dùng để map endpoint.
+- **HTTP `SOAPAction`** is an HTTP header in the SOAP 1.1 binding, which may be checked by gateways/WAFs or `@SoapAction` mapping.
+- **WS-A Action** is a SOAP Header used by `AnnotationActionEndpointMapping` and `@Action`.
+- **Body QName** remains governed by JAXB/XSD and may be used by `@PayloadRoot` for endpoint mapping.
 
-Các endpoint mappings có thể khác thứ tự ưu tiên; không giả định ba cách chọn handler luôn suy ra cùng một method. Hãy giữ chúng nhất quán theo WSDL và kiểm tra conflict.
+Endpoint mappings have distinct precedence orders; never assume all three handler-selection strategies always resolve to the same method. Keep them consistent with the WSDL and check for conflicts.
 
-### 6.2. Trường hợp chỉ có SOAPAction mà thiếu WS-A Action
+### 6.2. When Only `SOAPAction` Is Present Without WS-A Action
 
-Nếu SOAP endpoint chỉ dùng `@SoapAction`/`@PayloadRoot`, request có thể hoạt động bình thường. Nhưng nếu phía server đã bật routing theo WS-A và **yêu cầu** `wsa:Action`, HTTP `SOAPAction` đúng **không đủ**.
+If a SOAP endpoint uses only `@SoapAction`/`@PayloadRoot`, requests may succeed normally. However, if the server has WS-A routing enabled and **requires** `wsa:Action`, a valid HTTP `SOAPAction` **is not enough**.
 
-Ngược lại, nếu phía client thêm `wsa:Action` nhưng dùng sai HTTP `Content-Type`/SOAP version, server có thể từ chối trước cả khi xử lý addressing. Phải kiểm tra thứ tự từ transport đến SOAP parser rồi addressing.
+Conversely, if a client adds `wsa:Action` while sending the wrong HTTP `Content-Type`/SOAP version, the server may reject the call before addressing runs. Trace in order from transport to SOAP parser to addressing.
 
-### 6.3. SOAP 1.2 không dùng cách diễn giải HTTP header giống SOAP 1.1
+### 6.3. SOAP 1.2 Does Not Interpret HTTP Headers Like SOAP 1.1
 
-SOAP 1.2 qua HTTP thường dùng media type:
+SOAP 1.2 over HTTP typically uses the media type:
 
 ~~~http
 Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:v1/CreateOrder"
 ~~~
 
-Giá trị action trong media type **không phải** một SOAP Header `wsa:Action`. Với một binding/policy yêu cầu WS-A, client vẫn phải tạo message addressing properties phù hợp. Không copy nguyên header `SOAPAction` SOAP 1.1 vào một SOAP 1.2 service mà không xem WSDL.
+The `action` parameter in the media type is **not** a `wsa:Action` SOAP Header. Under a binding/policy requiring WS-A, clients must still emit the proper message addressing properties. Never blindly copy SOAP 1.1's `SOAPAction` header onto a SOAP 1.2 service without checking the WSDL.
 
-**Bảng chẩn đoán:**
+**Diagnostic table:**
 
-| Dấu hiệu | Nên kiểm tra trước |
+| Symptom | Check first |
 | --- | --- |
-| `ActionNotSupported` | WS-A namespace đúng chưa? URI action có match operation/policy không? |
-| SOAP `VersionMismatch` | SOAP Envelope namespace và Content-Type có đúng không? |
-| Server không gọi endpoint | Action mapping, SOAPAction mapping, Body QName mapping có xung đột không? |
-| HTTP `415` | SOAP 1.1/1.2 Content-Type/binding mismatch trước WS-A. |
-| `MustUnderstand` | WS-A Header đang được target tới role/actor nào và có processor xử lý không? |
-| Client nhận response nhưng bỏ qua header | Response dùng addressing namespace khác request? Output Action/RelatesTo đúng chưa? |
+| `ActionNotSupported` | Is the WS-A namespace right? Does the action URI match operation/policy? |
+| SOAP `VersionMismatch` | Are the SOAP Envelope namespace and `Content-Type` consistent? |
+| Server never invokes endpoint | Do Action mapping, `SOAPAction` mapping, and Body QName mapping conflict? |
+| HTTP `415` | SOAP 1.1/1.2 `Content-Type`/binding mismatch before WS-A. |
+| `MustUnderstand` | Which role/actor is the WS-A Header targeted to, and is a processor handling it? |
+| Client receives response yet ignores headers | Did response use a different addressing namespace than request? Are output Action/`RelatesTo` right? |
 
-## 7. Spring-WS client: ActionCallback chọn phiên bản nào?
+## 7. Spring-WS Client: Which Version Does `ActionCallback` Choose?
 
-Spring-WS hỗ trợ WS-Addressing phía client thông qua `org.springframework.ws.soap.addressing.client.ActionCallback`. Đó là **callback thêm Message Addressing Properties**, khác với `SoapActionCallback` chuyên điều chỉnh HTTP SOAPAction.
+Spring-WS supports client-side WS-Addressing via `org.springframework.ws.soap.addressing.client.ActionCallback`. It is a **callback adding Message Addressing Properties**, distinct from `SoapActionCallback`, which sets HTTP `SOAPAction`.
 
-Javadoc **Spring-WS 4.1.4** công bố các constructor:
+**Spring-WS 4.1.4** Javadoc lists these constructors:
 
 ~~~java
 ActionCallback(String action)
@@ -455,9 +455,9 @@ ActionCallback(URI action, AddressingVersion version)
 ActionCallback(URI action, AddressingVersion version, URI to)
 ~~~
 
-Trong các constructor **chỉ cung cấp action**, version mặc định là **`Addressing10`**. Đây là chỗ dễ gây lỗi với đối tác legacy dùng WS-A 2004/08.
+In constructors **taking only action**, the default version is **`Addressing10`**. This is a common pitfall when talking to legacy partners using WS-A 2004/08.
 
-### 7.1. Khách hàng dùng WS-Addressing 1.0
+### 7.1. Client Using WS-Addressing 1.0
 
 ~~~java
 import java.net.URI;
@@ -485,13 +485,13 @@ public final class OrdersClient {
 }
 ~~~
 
-Ví dụ giả định `template` đã có JAXB marshaller/unmarshaller, message factory, sender/TLS/WS-Security phù hợp và `request` là JAXB root object hợp lệ. Trong project thật, thay `Object` bằng DTO sinh từ XSD và xử lý `JAXBElement` nếu schema dùng named complex types.
+This example assumes `template` already has a JAXB marshaller/unmarshaller, message factory, and sender/TLS/WS-Security configured, and that `request` is a valid JAXB root object. In real projects, replace `Object` with XSD-generated DTOs and handle `JAXBElement` when schemas use named complex types.
 
-**Kết quả quan trọng:** callback tạo WS-A Headers trong namespace `http://www.w3.org/2005/08/addressing`. Với constructor hai đối số này, `To` mặc định phản ánh **connection URI** theo tài liệu Spring-WS, trừ khi cấu hình cách khác.
+**Important result:** the callback creates WS-A Headers in `http://www.w3.org/2005/08/addressing`. With this two-argument constructor, `To` defaults to the **connection URI** per Spring-WS docs unless configured otherwise.
 
-### 7.2. Khách hàng legacy dùng August 2004
+### 7.2. Legacy Client Using August 2004
 
-Đối tác có thể yêu cầu namespace WS-A August 2004. Chọn phiên bản **rõ ràng**, không mong framework tự đoán theo response:
+A partner may require the August 2004 WS-A namespace. Select the version **explicitly** rather than expecting the framework to guess from responses:
 
 ~~~java
 import java.net.URI;
@@ -504,22 +504,22 @@ URI action = URI.create("urn:example:orders:v1/CreateOrder");
 ActionCallback legacyCallback =
         new ActionCallback(action, new Addressing200408());
 
-// Chỉ gọi khi WebServiceTemplate đã cấu hình đúng transport/contract.
+// Invoke only when WebServiceTemplate has matching transport/contract configured.
 // Object response = template.marshalSendAndReceive(request, legacyCallback);
 ~~~
 
-Đây là trích đoạn minh họa. **Khác biệt trọng tâm nằm ở `new Addressing200408()`**: nó chọn namespace và semantics tương ứng với bản August 2004. **Không chỉ đổi HTTP SOAPAction** hoặc thay prefix `wsa` sang `wsa04` để mô phỏng.
+This is an illustrative excerpt. **The key difference is `new Addressing200408()`**: it selects the namespace and semantics of August 2004. **Do not merely alter HTTP `SOAPAction`** or rename prefix `wsa` to `wsa04` to simulate it.
 
-### 7.3. Khi To là địa chỉ logic khác URL transport
+### 7.3. When `To` Is a Logical Address Different from the Transport URL
 
-Ví dụ SOAP request được gửi qua gateway:
+Suppose a SOAP request travels through a gateway:
 
 ~~~text
 HTTP POST transport URI: https://gateway.example.test/integration/orders
 WS-A To logical URI:    https://orders.example.test/ws
 ~~~
 
-Nếu policy phía đối tác yêu cầu `wsa:To` là logical endpoint URI, sử dụng constructor có `to`:
+If partner policy requires `wsa:To` to be the logical endpoint URI, use the constructor accepting `to`:
 
 ~~~java
 import java.net.URI;
@@ -533,13 +533,13 @@ ActionCallback callback = new ActionCallback(
 );
 ~~~
 
-Thành công phụ thuộc WSDL/policy/routing phía server: `@Address` hoặc To validation có thể so To với giá trị logical đã khai báo. **Không đặt `To` tùy ý để bypass routing**, và không dùng giá trị do user nhập mà chưa được kiểm soát để tạo endpoint đích.
+Success depends on server-side WSDL/policy/routing: `@Address` or `To` validation may match `To` against the declared logical address. **Never set `To` arbitrarily to bypass routing**, and never use unvalidated user input to build endpoint targets.
 
-Nếu không cần To khác physical connection URI, **cấu hình mặc định** thường ít phức tạp và dễ tương thích hơn.
+When there is no need for `To` to differ from the physical connection URI, the **default configuration** is usually simpler and easier to interoperate with.
 
-### 7.4. HTTP SOAPAction vẫn cần xử lý riêng
+### 7.4. HTTP `SOAPAction` Still Requires Separate Handling
 
-Mặc dù `ActionCallback` thêm WS-A `Action`, một số SOAP 1.1 server hoặc gateway còn kiểm tra HTTP `SOAPAction` theo WSDL. Có thể kết hợp ở một `WebServiceMessageCallback` khi contract yêu cầu:
+Even though `ActionCallback` adds WS-A `Action`, some SOAP 1.1 servers or gateways still inspect HTTP `SOAPAction` per WSDL. Both can be combined in a single `WebServiceMessageCallback` when required by contract:
 
 ~~~java
 import java.net.URI;
@@ -554,11 +554,11 @@ URI addressingAction = URI.create(
 );
 
 WebServiceMessageCallback callback = message -> {
-    // Tạo WS-Addressing Header theo version 1.0.
+    // Emit WS-Addressing Headers per version 1.0.
     new ActionCallback(addressingAction, new Addressing10())
         .doWithMessage(message);
 
-    // SOAP 1.1 HTTP SOAPAction theo WSDL.
+    // SOAP 1.1 HTTP SOAPAction per WSDL.
     ((SoapMessage) message).setSoapAction(
         "urn:example:orders:v1/CreateOrder"
     );
@@ -567,34 +567,34 @@ WebServiceMessageCallback callback = message -> {
 // template.marshalSendAndReceive(createOrderRequest, callback);
 ~~~
 
-Đoạn code giả định message là `SoapMessage` (SOAP client thực), và `ActionCallback#doWithMessage(...)` có thể ném các checked exceptions được khai báo bởi `WebServiceMessageCallback`. Không áp dụng cách ghép thủ công này nếu SOAP 1.2 binding/policy có quy tắc khác.
+This snippet assumes `message` is a `SoapMessage` (real SOAP client), and `ActionCallback#doWithMessage(...)` may throw the checked exceptions declared by `WebServiceMessageCallback`. Do not apply this manual combination if SOAP 1.2 binding/policy specifies different rules.
 
-**Đừng dùng lẫn hai class callback:**
+**Never confuse the two callback classes:**
 
-| Callback | Package | Thay đổi |
+| Callback | Package | Modifies |
 | --- | --- | --- |
-| `ActionCallback` | `org.springframework.ws.soap.addressing.client` | WS-A `Action` và những MAPs liên quan. |
-| `SoapActionCallback` | `org.springframework.ws.soap.client.core` | SOAP Action ở transport/binding SOAP message. |
+| `ActionCallback` | `org.springframework.ws.soap.addressing.client` | WS-A `Action` and related MAPs. |
+| `SoapActionCallback` | `org.springframework.ws.soap.client.core` | SOAP Action on SOAP message transport/binding. |
 
-### 7.5. ReplyTo, FaultTo, MessageID strategy cần phù hợp version
+### 7.5. `ReplyTo`, `FaultTo`, and `MessageID` Strategy Must Match the Version
 
-Javadoc của `ActionCallback` còn công bố các phương thức như `setReplyTo(...)`, `setFaultTo(...)` và `setMessageIdStrategy(...)`. Mặc định strategy phát sinh MessageID của Spring-WS là `UuidMessageIdStrategy` theo tài liệu.
+`ActionCallback` Javadoc also exposes `setReplyTo(...)`, `setFaultTo(...)`, and `setMessageIdStrategy(...)`. By default, Spring-WS uses `UuidMessageIdStrategy` per documentation.
 
-Tuy nhiên, không tự bật non-anonymous `ReplyTo` hoặc đặt custom MessageID strategy chỉ để “đầy đủ Header”. Khi dùng callback địa chỉ khác:
+Still, do not enable non-anonymous `ReplyTo` or install a custom `MessageID` strategy just to “fill out all Headers.” When setting alternative callback addresses:
 
-- Phải đối chiếu **anonymous/non-anonymous policy**, message exchange pattern và HTTP sender.
-- Địa chỉ ReplyTo/FaultTo có thể khiến server gửi **request mới sang một URL do client chỉ định**; cần ranh giới bảo mật rõ.
-- Khi dùng WS-Security, đảm bảo header được ký/xác minh theo policy nếu cần.
-- MessageID không phải idempotency key hoặc token bảo mật.
-- Kiểm tra Javadoc constructors của `EndpointReference` và setters phù hợp với đúng phiên bản thay vì đoán API.
+- Align with **anonymous/non-anonymous policy**, message exchange pattern, and HTTP sender.
+- `ReplyTo`/`FaultTo` addresses can cause the server to send **new requests to a client-supplied URL**; enforce clear security boundaries.
+- With WS-Security, ensure headers are signed/verified per policy where required.
+- `MessageID` is neither an idempotency key nor a security token.
+- Check Javadoc constructors of `EndpointReference` and setters for your exact version instead of guessing APIs.
 
-## 8. Spring-WS server: AnnotationActionEndpointMapping hỗ trợ những bản nào?
+## 8. Spring-WS Server: Which Versions Does `AnnotationActionEndpointMapping` Support?
 
-Spring-WS triển khai WS-Addressing phía server qua endpoint mapping, đặc biệt **`AnnotationActionEndpointMapping`**. Nó định tuyến bằng **WS-A `Action` SOAP Header**, không phải HTTP `SOAPAction` transport header.
+Spring-WS implements server-side WS-Addressing via endpoint mappings, notably **`AnnotationActionEndpointMapping`**. It routes on the **WS-A `Action` SOAP Header**, not the HTTP `SOAPAction` transport header.
 
-Trong Spring-WS **4.1.4**, reference và Javadoc của `AbstractAddressingEndpointMapping` xác nhận rằng mapping mặc định có thể xử lý **`Addressing200408` và `Addressing10`**. Đây là **khả năng được triển khai**, không có nghĩa mọi SOAP request đều tự được áp dụng WS-A nếu ứng dụng chưa dùng mapping/policy thích hợp.
+In Spring-WS **4.1.4**, the reference docs and `AbstractAddressingEndpointMapping` Javadoc confirm that the mapping supports **`Addressing200408` and `Addressing10`** by default. That is a **supported capability**, not a guarantee that every SOAP request uses WS-A if the application has not wired the mapping/policy properly.
 
-### 8.1. Endpoint dùng @Action
+### 8.1. Endpoint Using `@Action`
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -624,19 +624,19 @@ public class OrdersEndpoint {
 }
 ~~~
 
-`CreateOrderRequest`, `CreateOrderResponse` và `OrderApplicationService` là **loại ứng dụng được giả định**. Để chạy, dự án phải có JAXB model từ XSD, endpoint adapter, message factory và endpoint mappings phù hợp. API `@Action` với `value`, `output` và `fault` được công bố trong Javadoc 4.1.4.
+`CreateOrderRequest`, `CreateOrderResponse`, and `OrderApplicationService` are **assumed application types**. To run, the project needs JAXB models from XSD, endpoint adapters, a message factory, and matching endpoint mappings. The `@Action` API with `value`, `output`, and `fault` is documented in the 4.1.4 Javadoc.
 
-Mục đích ba URI trong annotation:
+Purpose of the three URIs in the annotation:
 
-- `value`: Action của request.
-- `output`: Action gắn lên response khi mapping hỗ trợ và operation trả response.
-- `fault`: Action gắn lên SOAP Fault response theo khả năng mapping/resolver.
+- `value`: request Action.
+- `output`: Action attached to the response when supported by the mapping and the operation returns a response.
+- `fault`: Action attached to SOAP Fault responses per mapping/resolver capabilities.
 
-Không bỏ qua action của response/fault nếu **WSDL/partner yêu cầu exact values**. Một server có thể route request thành công nhưng client vẫn từ chối response do output action không khớp contract.
+Do not omit response/fault actions if **WSDL/partner contracts require exact values**. A server might route the request cleanly while the client rejects the response because the output action violates the contract.
 
-### 8.2. Giới hạn @Address theo To
+### 8.2. Constraining `@Address` by `To`
 
-Ngoài `@Action`, Spring-WS có annotation `@Address` ở **class**, dùng để so với `To` destination:
+Alongside `@Action`, Spring-WS provides class-level `@Address` to match against the `To` destination:
 
 ~~~java
 import org.springframework.ws.soap.addressing.server.annotation.Address;
@@ -645,17 +645,17 @@ import org.springframework.ws.server.endpoint.annotation.Endpoint;
 @Endpoint
 @Address("https://orders.example.test/ws")
 public class OrdersEndpoint {
-    // Các @Action methods được rút gọn.
+    // @Action methods omitted for brevity.
 }
 ~~~
 
-Không nên đặt `@Address` với hostname public trong khi gateway chuyển `To` thành URI nội bộ, trừ khi routing đã được thống nhất. Nếu client gửi `wsa:To` khác, method có thể không được chọn dù `Action` và Body đúng.
+Do not declare `@Address` with a public hostname if a gateway rewrites `To` to an internal URI unless routing is explicitly aligned. If the client sends a different `wsa:To`, the method may fail to match even with valid `Action` and Body.
 
-Khi một hệ thống có nhiều môi trường dev/staging/prod, cần quản trị To address theo contract, reverse proxy và endpoint references, không hardcode hostname của production vào mọi runtime.
+Across dev/staging/prod environments, manage the `To` address consistently with contracts, reverse proxies, and endpoint references rather than hardcoding a production hostname everywhere.
 
-### 8.3. Giới hạn version server tiếp nhận
+### 8.3. Restricting Server-Accepted Versions
 
-Javadoc `AbstractAddressingEndpointMapping` công bố phương thức `setVersions(AddressingVersion[])`. Nếu đối tác chỉ dùng W3C 1.0 và bạn muốn từ chối WS-A legacy, có thể giới hạn:
+`AbstractAddressingEndpointMapping` Javadoc defines `setVersions(AddressingVersion[])`. If a partner uses only W3C 1.0 and you want to reject legacy WS-A, restrict it as follows:
 
 ~~~java
 import org.springframework.ws.soap.addressing.server.AnnotationActionEndpointMapping;
@@ -670,66 +670,66 @@ mapping.setVersions(
 );
 ~~~
 
-**Ví dụ tạo đối tượng cấu hình, không phải đoạn application chạy độc lập.** Phải tích hợp đối tượng này **đúng vào Spring ApplicationContext/WS configuration**. Một số cấu hình như `@EnableWs`/`WsConfigurationSupport` có thể đã tạo sẵn `AnnotationActionEndpointMapping`. **Không thêm bean mapping thứ hai** rồi để hai mapping trùng lặp/ưu tiên mâu thuẫn; hãy điều chỉnh mapping đang được sử dụng theo cách mà phiên bản framework hỗ trợ.
+**This shows object configuration, not a standalone runnable application.** You must wire this object **properly into your Spring `ApplicationContext`/WS config**. Configurations like `@EnableWs`/`WsConfigurationSupport` may already create an `AnnotationActionEndpointMapping`. **Do not register a second mapping bean** that causes duplicate mappings or conflicting priorities; customize the active mapping using the mechanism supported by your framework version.
 
-Nếu cần chỉ nhận August 2004, dùng implementation `Addressing200408` trong phiên bản cho phép. Nếu cần hỗ trợ cả hai, có thể giữ mặc định ở những bản Spring-WS công bố hỗ trợ. Không mở thêm namespace Working Draft chưa được hỗ trợ bằng cách tự thêm một chuỗi URI vào array: `setVersions` nhận các **AddressingVersion implementations**, không chỉ string.
+To accept only August 2004, use `Addressing200408` where supported. To support both, keep the default on Spring-WS versions that document dual support. Never try to enable an unsupported Working Draft namespace by stuffing a raw URI string into an array: `setVersions` accepts **`AddressingVersion` implementations**, not plain strings.
 
-### 8.4. Không nhầm route theo Action với route theo Body QName
+### 8.4. Do Not Confuse Routing by Action with Routing by Body QName
 
-Một endpoint class có thể được ánh xạ qua `@PayloadRoot`, `@SoapAction` hoặc `@Action` tùy endpoint mapping đang chạy:
+An endpoint class can be mapped via `@PayloadRoot`, `@SoapAction`, or `@Action` depending on active endpoint mappings:
 
-| Annotation | Định tuyến dựa trên | Dùng khi |
+| Annotation | Routes based on | Used when |
 | --- | --- | --- |
-| `@PayloadRoot` | SOAP Body root QName. | Contract-first payload-centric. |
-| `@SoapAction` | SOAP Action transport/binding. | Operation được chọn theo SOAPAction. |
-| `@Action` | WS-Addressing `Action` SOAP Header. | Hợp đồng WS-A yêu cầu routing bằng Action. |
+| `@PayloadRoot` | SOAP Body root QName. | Payload-centric contract-first services. |
+| `@SoapAction` | Transport/binding SOAP Action. | Operations dispatched by `SOAPAction`. |
+| `@Action` | WS-Addressing `Action` SOAP Header. | WS-A contract requires Action-based routing. |
 
-Không được giả định phương thức `createOrder` Java quyết định mọi mapping. Khi cùng bean có nhiều annotations, phải xác định **order/priority** của các endpoint mappings và test xem request thực tế chọn handler nào. Trong Spring-WS configuration hỗ trợ `@EnableWs`, tài liệu 4.1.4 mô tả `annotationActionEndpointMapping()` là mapping chuyên trách cho `@Action`; kiểm tra application context đúng version thay vì tự suy từ import.
+Never assume the Java method `createOrder` governs all mappings. When a bean uses multiple annotations, verify the **order/priority** of endpoint mappings and test which handler actually gets selected. In `@EnableWs` Spring-WS configurations, 4.1.4 docs note `annotationActionEndpointMapping()` as the dedicated mapping for `@Action`; verify your live application context rather than inferring from imports.
 
-### 8.5. Interceptor implicit của addressing mapping
+### 8.5. Implicit Interceptor of the Addressing Mapping
 
-Javadoc `AbstractAddressingEndpointMapping` nêu rằng nó có **interceptor WS-A nội bộ** trong `EndpointInvocationChain`. Vì vậy mapping không dùng cấu hình `interceptors` tiêu chuẩn theo đúng kiểu thông thường mà có **`preInterceptors`** và **`postInterceptors`** và quy tắc sắp xếp với các interceptors được tự phát hiện.
+`AbstractAddressingEndpointMapping` Javadoc notes that it embeds an **internal WS-A interceptor** in the `EndpointInvocationChain`. Hence the mapping does not use a plain `interceptors` property in the usual way, instead offering **`preInterceptors`** and **`postInterceptors`** along with ordering rules for auto-detected interceptors.
 
-Đối với dịch vụ dùng WS-Security, validation và logging:
+For services using WS-Security, validation, and logging:
 
-- Không đoán interceptor security sẽ chạy **trước** hay **sau** WS-A chỉ từ thứ tự `List` mà không xem implementation.
-- Kiểm tra thứ tự thực tế ở framework version triển khai.
-- Bảo đảm **security validation xảy ra trước hành động nhạy cảm**, đặc biệt nếu có non-anonymous `ReplyTo`/`FaultTo`.
-- Không log raw Header chứa UsernameToken, SAML assertion hoặc dữ liệu ký nếu không có chính sách bảo mật rõ.
+- Never guess whether security interceptors run **before** or **after** WS-A from `List` order alone without checking the implementation.
+- Verify real execution order in your deployed framework version.
+- Ensure **security validation executes before any sensitive action**, especially with non-anonymous `ReplyTo`/`FaultTo`.
+- Never log raw Headers containing `UsernameToken`, SAML assertions, or signature data without a clear security policy.
 
-## 9. Quy trình thương lượng phiên bản: không có “auto-negotiation” mặc định
+## 9. Version Negotiation: There Is No Default “Auto-Negotiation”
 
-WS-Addressing không tự làm HTTP-style content negotiation giữa hai namespace. Client phải tạo một message đúng version, server phải nhận và tạo response/Fault đúng semantics. Khả năng server **hỗ trợ hai version** không có nghĩa client tự biết nên chọn bản nào trong mỗi call.
+WS-Addressing does not perform HTTP-style content negotiation between two namespaces. The client must emit a valid versioned message, and the server must accept it and return responses/Faults with matching semantics. A server's ability to **support two versions** does not tell a client which version to pick on each call.
 
-### 9.1. Ma trận client–server tối thiểu
+### 9.1. Minimal Client–Server Compatibility Matrix
 
-| Client phát | Server chỉ 2004/08 | Server chỉ 1.0 | Server hỗ trợ cả hai |
+| Client sends | 2004/08-only server | 1.0-only server | Dual-version server |
 | --- | --- | --- | --- |
-| **August 2004** | Có thể tương thích, cần test policy. | **Không tương thích** WS-A theo namespace nếu không có adapter. | Có thể tương thích, phải kiểm tra response phiên bản 2004. |
-| **W3C 1.0** | **Không tương thích** WS-A theo namespace nếu không có adapter. | Có thể tương thích, cần test policy. | Có thể tương thích, phải kiểm tra response phiên bản 1.0. |
-| **Không có WS-A Header** | Tùy hợp đồng có bắt buộc WS-A hay không. | Tùy hợp đồng có bắt buộc WS-A hay không. | Hỗ trợ hai version **không có nghĩa** WS-A optional. |
-| **WS-A Working Draft namespace khác** | Không mặc định. | Không mặc định. | Không mặc định trừ khi có implementation/adapter riêng. |
+| **August 2004** | Potentially compatible; must test policy. | **Incompatible** WS-A namespace without an adapter. | Potentially compatible; verify 2004 response version. |
+| **W3C 1.0** | **Incompatible** WS-A namespace without an adapter. | Potentially compatible; must test policy. | Potentially compatible; verify 1.0 response version. |
+| **No WS-A Header** | Depends on whether contract mandates WS-A. | Depends on whether contract mandates WS-A. | Dual-version support **does not mean** WS-A is optional. |
+| **Other WS-A Working Draft namespace** | Not supported by default. | Not supported by default. | Not supported unless a custom implementation/adapter exists. |
 
-Cụm **“có thể tương thích”** là chủ đích: cùng addressing namespace **chưa đủ**. Hai phía còn phải khớp Action URI, WSDL/WS-Policy, anonymous response policy, Header mustUnderstand, EPR/reference parameters, SOAP version, TLS/WS-Security và Fault mappings.
+The phrase **“potentially compatible”** is intentional: matching addressing namespaces alone **is not enough**. Both sides must also align Action URIs, WSDL/WS-Policy, anonymous response rules, `mustUnderstand` headers, EPR/reference parameters, SOAP version, TLS/WS-Security, and Fault mappings.
 
-### 9.2. Cách xác định version của một đối tác
+### 9.2. How to Determine a Partner's Version
 
-Không hỏi chung “có WS-A không?”. Cần thu thập:
+Do not ask vaguely, “Do you use WS-A?” Gather:
 
-1. **Một SOAP request thật hoặc test fixture**, bao gồm namespace của `wsa:Action`/`To`.
-2. **WSDL**, các `wsam:Action` hoặc `wsaw:Action`, WS-Policy assertions và tài liệu profile.
-3. **SOAP version, HTTP headers và `soap:address`**.
-4. **Quy tắc ReplyTo/FaultTo**: anonymous only, non-anonymous callback, hoặc `none`.
-5. **Danh sách Action URI** cho input, output và Fault.
-6. **Quy tắc MessageID/RelatesTo** và policy retry/correlation.
-7. **WS-Security/mTLS requirements** và chữ ký có bao phủ WS-A Header không.
-8. **SOAP client stack/version** (Spring-WS, JAX-WS/Metro, Apache CXF, Axis, WCF) và các cấu hình WS-A thực tế.
+1. **A real SOAP request or test fixture**, including `wsa:Action`/`To` namespaces.
+2. **The WSDL**, `wsam:Action` or `wsaw:Action`, WS-Policy assertions, and profile docs.
+3. **SOAP version, HTTP headers, and `soap:address`**.
+4. **`ReplyTo`/`FaultTo` rules**: anonymous only, non-anonymous callback, or `none`.
+5. **The list of Action URIs** for input, output, and Fault.
+6. **`MessageID`/`RelatesTo` rules** and retry/correlation policy.
+7. **WS-Security/mTLS requirements** and whether signatures cover WS-A Headers.
+8. **SOAP client stack/version** (Spring-WS, JAX-WS/Metro, Apache CXF, Axis, WCF) and actual WS-A configuration.
 
-Chỉ sau khi có bằng chứng từ **hai phía**, mới đặt client `Addressing10` hay `Addressing200408` và giới hạn server mapping. **Tên sản phẩm** không đủ: WCF hoặc Apache CXF có thể được cấu hình hỗ trợ các profile khác nhau.
+Only after gathering evidence from **both sides**, choose `Addressing10` or `Addressing200408` on the client and constrain server mappings. **Product names alone are insufficient**: WCF or Apache CXF can be configured for different profiles.
 
-### 9.3. Không nên thử gửi hai phiên bản Header trong một Envelope
+### 9.3. Do Not Try Sending Two Header Versions in One Envelope
 
-Một giải pháp tạm thường bị đề xuất là đưa cả:
+A workaround people sometimes suggest is putting both:
 
 ~~~xml
 <wsa04:Action xmlns:wsa04="http://schemas.xmlsoap.org/ws/2004/08/addressing">
@@ -740,17 +740,17 @@ Một giải pháp tạm thường bị đề xuất là đưa cả:
 </wsa10:Action>
 ~~~
 
-vào cùng SOAP Header. **Không khuyến nghị**: có thể gây mơ hồ về phiên bản, duplicate addressing semantics, `mustUnderstand` Fault và chính sách chữ ký khó kiểm soát.
+into the same SOAP Header. **Not recommended**: it causes version ambiguity, duplicate addressing semantics, `mustUnderstand` Faults, and unmanageable signature policies.
 
-Cách phù hợp hơn là **một hợp đồng phiên bản rõ cho từng kết nối/partner**, hoặc một **gateway adapter có kiểm chứng** chuyển đổi toàn bộ WS-A metadata giữa các phiên bản, bao gồm EPR, response và Fault. Không coi chuyển đổi là đổi namespace string đơn giản.
+Prefer a **single explicit version contract per connection/partner**, or a **verified gateway adapter** translating full WS-A metadata across versions—including EPRs, responses, and Faults. Never treat version translation as a simple namespace string swap.
 
-## 10. Anonymous ReplyTo, non-anonymous ReplyTo và FaultTo
+## 10. Anonymous `ReplyTo`, Non-Anonymous `ReplyTo`, and `FaultTo`
 
-**Một trong những sai khác liên phiên bản dễ bỏ sót nhất** không nằm ở `wsa:Action` mà nằm ở **Endpoint References (EPR)** cho đường phản hồi. Cả hai phiên bản đều có khái niệm reply endpoint, nhưng **URI anonymous khác nhau**, và hệ thống còn có thể áp chính sách chỉ chấp nhận trả phản hồi trên HTTP connection gốc.
+**One of the most easily missed cross-version differences** lies not in `wsa:Action` but in **Endpoint References (EPRs)** for the return path. Both versions define a reply endpoint concept, yet their **anonymous URIs differ**, and systems may enforce policies allowing replies only on the original HTTP connection.
 
-### 10.1. Anonymous response: mô hình request-response thông thường
+### 10.1. Anonymous Response: Standard Request-Response Model
 
-Với WS-A 1.0:
+In WS-A 1.0:
 
 ~~~xml
 <wsa:ReplyTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -758,7 +758,7 @@ Với WS-A 1.0:
 </wsa:ReplyTo>
 ~~~
 
-Với August 2004:
+In August 2004:
 
 ~~~xml
 <wsa04:ReplyTo
@@ -769,13 +769,13 @@ Với August 2004:
 </wsa04:ReplyTo>
 ~~~
 
-**Đừng chỉ thay namespace của `ReplyTo` mà giữ anonymous URI của phiên bản cũ**. Cả element QName lẫn value của `Address` cần theo addressing version.
+**Do not change only the namespace of `ReplyTo` while keeping the old version's anonymous URI.** Both the element QName and the `Address` value must follow the addressing version.
 
-Trong mô hình anonymous thông thường, SOAP server trả response hoặc Fault trên **HTTP response của request ban đầu**. Khi không có `ReplyTo`, ý nghĩa mặc định theo đặc tả/binding và cách framework triển khai phải được đối chiếu; không yêu cầu client tự chèn mọi Header nếu thư viện đã hỗ trợ mặc định.
+In the standard anonymous model, the SOAP server returns the response or Fault on the **original request's HTTP response**. When `ReplyTo` is omitted, verify default semantics per specification/binding and framework behavior; do not force clients to insert every Header manually if the library handles defaults properly.
 
-### 10.2. Non-anonymous ReplyTo: server có thể gửi thông điệp mới
+### 10.2. Non-Anonymous `ReplyTo`: The Server May Send a New Message
 
-Ví dụ WS-A 1.0:
+WS-A 1.0 example:
 
 ~~~xml
 <wsa:ReplyTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -783,7 +783,7 @@ Ví dụ WS-A 1.0:
 </wsa:ReplyTo>
 ~~~
 
-Với địa chỉ này, server có thể cần tạo **kết nối outbound riêng** đến callback endpoint, thay vì ghi normal response vào HTTP response của request ban đầu. Điều đó thay đổi kiến trúc:
+With this address, the server may need to open a **separate outbound connection** to the callback endpoint rather than writing the normal response to the initial HTTP response. That changes the architecture:
 
 ~~~mermaid
 sequenceDiagram
@@ -792,21 +792,21 @@ sequenceDiagram
     participant O as Outbound Message Sender
     participant R as Partner Callback Endpoint
 
-    C->>S: SOAP request / wsa:ReplyTo non-anonymous
+    C->>S: SOAP request / non-anonymous wsa:ReplyTo
     Note over S: Validate addressing + security + policy
-    S-->>C: HTTP acknowledgement theo binding/policy
-    S->>O: Tạo reply SOAP message
+    S-->>C: HTTP acknowledgement per binding/policy
+    S->>O: Build reply SOAP message
     O->>R: POST SOAP response / wsa:RelatesTo
     R-->>O: HTTP acknowledgement
 ~~~
 
-Sơ đồ mô tả **một kiểu triển khai** callback, không cố định mọi status HTTP hoặc thời điểm xử lý. Với một số SOAP stacks, server có thể từ chối non-anonymous ReplyTo theo policy; không phải cứ thêm `ReplyTo` là có callback. Khi server gửi out-of-band, cần message sender, egress permission, TLS trust, retry/reliability strategy và endpoint availability ở callback side.
+This diagram illustrates **one callback implementation pattern**, not fixed HTTP statuses or timing. In many SOAP stacks, the server rejects non-anonymous `ReplyTo` by policy; adding `ReplyTo` does not automatically enable callbacks. Out-of-band server delivery requires a message sender, egress permission, TLS trust, retry/reliability strategy, and an available callback endpoint.
 
-### 10.3. FaultTo là một đích riêng
+### 10.3. `FaultTo` Is a Separate Destination
 
-`wsa:FaultTo` có thể quy định nơi nhận SOAP Fault, khác với `ReplyTo`. Nếu bị bỏ qua, Fault destination mặc định phụ thuộc spec/policy và reply properties đang có. Vì vậy phải kiểm tra **cả success response lẫn Fault**.
+`wsa:FaultTo` can specify a destination for SOAP Faults different from `ReplyTo`. If omitted, default Fault destination depends on the spec/policy and active reply properties. Always test **both success responses and Faults**.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <wsa:FaultTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -814,23 +814,23 @@ Ví dụ:
 </wsa:FaultTo>
 ~~~
 
-Đối tác có thể chấp nhận success callback nhưng không có endpoint nhận Fault. Hoặc server chỉ cho phép anonymous Fault; khi đó request nêu FaultTo non-anonymous có thể bị từ chối do policy. Tương thích yêu cầu **đường thành công và đường lỗi cùng được thống nhất**.
+A partner might support success callbacks while lacking a Fault receiver endpoint. Or the server might allow only anonymous Faults, rejecting requests with a non-anonymous `FaultTo` by policy. Compatibility requires **agreeing on both the success path and the error path**.
 
-### 10.4. URI none của WS-A 1.0 khác anonymous
+### 10.4. WS-A 1.0's `none` URI Differs from `anonymous`
 
-WS-A 1.0 có URI đặc biệt:
+WS-A 1.0 defines a special URI:
 
 ~~~text
 http://www.w3.org/2005/08/addressing/none
 ~~~
 
-Giá trị **none** không phải một URL callback thông thường và **không tương đương anonymous**. Việc sử dụng nó phụ thuộc message exchange pattern và WS-A Metadata policy. Đừng đặt `ReplyTo=none` trong một operation có output bắt buộc rồi mong HTTP response chứa `CreateOrderResponse`.
+**`none`** is not an ordinary callback URL and is **not equivalent to `anonymous`**. Its use depends on the message exchange pattern and WS-A Metadata policy. Do not set `ReplyTo=none` on an operation with mandatory output and still expect an HTTP response containing `CreateOrderResponse`.
 
-Cũng đừng sao chép `none` URI của 1.0 sang August 2004 khi đối tác legacy không hỗ trợ semantics đó.
+Likewise, do not copy 1.0's `none` URI into August 2004 when a legacy partner does not support that semantic.
 
-## 11. Ranh giới bảo mật: ReplyTo/FaultTo có thể tạo SSRF
+## 11. Security Boundaries: `ReplyTo`/`FaultTo` Can Cause SSRF
 
-Một SOAP request đến từ mạng có thể chỉ định một địa chỉ ReplyTo hoặc FaultTo ngoài ý muốn:
+An incoming SOAP request from the network may specify an unintended `ReplyTo` or `FaultTo` address:
 
 ~~~xml
 <wsa:ReplyTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -838,75 +838,75 @@ Một SOAP request đến từ mạng có thể chỉ định một địa chỉ
 </wsa:ReplyTo>
 ~~~
 
-**Đây là ví dụ địa chỉ cần từ chối**, không phải đích để gọi thử trên hệ thống thật. Nếu server tự gửi SOAP response/Fault đến mọi URI do client cung cấp, nó có thể bị lợi dụng để truy cập mạng nội bộ, metadata service, loopback hoặc các hệ thống không liên quan, gây **server-side request forgery (SSRF)** và rò dữ liệu.
+**This is an example address that must be rejected**, not a target to test against a live system. If a server automatically sends SOAP responses/Faults to arbitrary client-supplied URIs, it can be exploited to reach internal networks, metadata services, loopback interfaces, or unrelated systems—causing **server-side request forgery (SSRF)** and data leakage.
 
-### 11.1. Security policy đối với địa chỉ callback
+### 11.1. Security Policy for Callback Addresses
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 | --- | --- |
-| Allowlist hostname/scheme/port | Chỉ gửi callback tới endpoint hợp đồng đã duyệt. |
-| HTTPS và xác minh hostname/chứng chỉ | Bảo vệ kết nối, chống gửi response tới peer giả. |
-| Kiểm tra IP/resolution/redirect | Chống loopback, private/link-local, DNS rebinding và chuyển hướng đến đích cấm. |
-| Authentication/authorization | Chỉ đối tác có quyền mới được yêu cầu callback; sender có identity phù hợp. |
-| Giới hạn outbound connections/timeouts | Tránh lạm dụng tài nguyên hoặc DoS. |
-| Quản lý FaultTo tách biệt | Không gửi Fault detail chứa thông tin nhạy cảm sang đích không đáng tin. |
-| MessageID/RelatesTo tracing | Ghép response async với request đúng, không dùng ID như credential. |
-| Egress firewall/network policy | Một lớp phòng vệ độc lập với XML validation. |
+| Hostname/scheme/port allowlist | Send callbacks only to approved contractual endpoints. |
+| HTTPS and hostname/certificate verification | Protect the connection and prevent delivering responses to spoofed peers. |
+| IP/resolution/redirect checks | Block loopback, private/link-local ranges, DNS rebinding, and redirects to forbidden targets. |
+| Authentication/authorization | Only authorized partners may request callbacks; sender holds proper identity. |
+| Outbound connection/timeout limits | Prevent resource exhaustion or DoS. |
+| Isolated `FaultTo` handling | Never send Fault details containing sensitive data to untrusted targets. |
+| `MessageID`/`RelatesTo` tracing | Match async responses to the right request; never treat IDs as credentials. |
+| Egress firewall/network policy | An independent defense layer beyond XML validation. |
 
-Theo Javadoc Spring-WS 4.1.4, `AbstractAddressingEndpointMapping` có thuộc tính **`messageSenders`** cho out-of-band replies. Các sender kiểm tra `WebServiceMessageSender.supports(URI, UriSource.REMOTE)` khi xử lý ReplyTo/FaultTo do bên ngoài đưa vào. Reference 4.1.4 còn mô tả **`DestinationPolicy`** để kết hợp rule của ứng dụng với kiểm tra mặc định ở sender thích hợp.
+Per Spring-WS 4.1.4 Javadoc, `AbstractAddressingEndpointMapping` exposes **`messageSenders`** for out-of-band replies. Senders evaluate `WebServiceMessageSender.supports(URI, UriSource.REMOTE)` when handling externally supplied `ReplyTo`/`FaultTo`. Reference 4.1.4 also documents **`DestinationPolicy`** to combine application rules with default sender checks where appropriate.
 
-**Không tắt kiểm tra URI remote để “cho callback chạy được”**. Nếu quy tắc mặc định không khớp môi trường, cần thiết kế allowlist cụ thể, kiểm thử mọi trường hợp và chỉ sau đó điều chỉnh destination policy.
+**Never disable remote URI checks just to “make callbacks work.”** If default rules do not match your environment, design an explicit allowlist, test all cases, and only then configure the destination policy.
 
-### 11.2. WS-Security phải chạy trước phản hồi out-of-band nhạy cảm
+### 11.2. WS-Security Must Run Before Sensitive Out-of-Band Replies
 
-Một request không được xác thực có thể chứa `ReplyTo`/`FaultTo` do attacker chọn. Nếu server cố gửi SOAP Fault hoặc response đến địa chỉ đó trước khi kiểm tra danh tính/quyền, nó có thể trở thành proxy gửi dữ liệu ra ngoài.
+An unauthenticated request may contain an attacker-chosen `ReplyTo`/`FaultTo`. If the server attempts to send a SOAP Fault or response to that address before checking identity and permissions, it can be abused as an outbound proxy.
 
-Reference Spring-WS 4.1.4 lưu ý tương tác giữa **WS-Security interceptors** và **WS-Addressing interceptor** khi có out-of-band sender; thứ tự xử lý phải bảo đảm security được áp dụng trước việc kích hoạt gửi tới destination do peer cung cấp.
+Spring-WS 4.1.4 Reference specifically notes the interaction between **WS-Security interceptors** and the **WS-Addressing interceptor** when out-of-band senders are enabled; processing order must ensure security runs before triggering outbound sends to peer-supplied destinations.
 
-Bên cạnh đó:
+Additionally:
 
-- **TLS/mTLS** xác thực peer ở tầng kết nối, không tự xác minh mọi SOAP Header đã được ký.
-- **WS-Security XML Signature** chỉ bảo vệ những phần tử nằm trong phạm vi signed references/policy. `ReplyTo`, `FaultTo` và `To` phải được bảo vệ nếu ứng dụng dùng chúng cho quyết định nhạy cảm.
-- **MessageID** là metadata định danh thông điệp, không được dùng một mình làm credential hoặc authorization.
-- **XML parser** cần ngăn XXE/external entities/oversized messages; địa chỉ callback còn cần **network egress controls**, không giải quyết chỉ bằng XSD.
+- **TLS/mTLS** authenticates peers at the transport layer; it does not verify that all SOAP Headers were signed.
+- **WS-Security XML Signature** protects only elements covered by signed references/policy. `ReplyTo`, `FaultTo`, and `To` must be protected if the application bases sensitive decisions on them.
+- **`MessageID`** is message-identification metadata; never use it alone as a credential or authorization.
+- **XML parsers** must block XXE/external entities/oversized messages; callback addresses also require **network egress controls**, which XSD alone cannot enforce.
 
-### 11.3. Đổi phiên bản WS-A không được phá chữ ký XML
+### 11.3. Changing WS-A Versions Must Not Break XML Signatures
 
-Nếu một SOAP Header đã được ký trong WS-Security, đổi:
+If a SOAP Header is signed under WS-Security, changing:
 
 ~~~text
 {http://schemas.xmlsoap.org/ws/2004/08/addressing}To
 ~~~
 
-thành:
+to:
 
 ~~~text
 {http://www.w3.org/2005/08/addressing}To
 ~~~
 
-có thể làm thay đổi dữ liệu được ký, ảnh hưởng canonicalization và xác minh chữ ký. **Không chèn một bộ lọc thay namespace sau bước ký** rồi mong chữ ký vẫn hợp lệ.
+alters the signed data, breaking canonicalization and signature verification. **Do not insert a namespace-rewriting filter after signing** and expect the signature to stay valid.
 
-Một gateway chuyển đổi phiên bản WS-A phải là thành phần được **ủy quyền**: hiểu semantics, giữ/đổi MessageID và RelatesTo có chủ đích, xác thực inbound message, xây lại outbound message và ký/bảo vệ theo policy của chặng mới nếu cần. Không để lớp log/transformer vô tình thay signed XML.
+A gateway translating WS-A versions must be an **authorized component**: understanding semantics, intentionally preserving/mapping `MessageID` and `RelatesTo`, verifying the inbound message, rebuilding the outbound message, and re-signing/protecting it per the next hop's policy if needed. Never let logging/transform layers accidentally mutate signed XML.
 
-## 12. SOAP Fault do WS-Addressing version và routing
+## 12. SOAP Faults Caused by WS-Addressing Versions and Routing
 
-Không phải mọi lỗi WS-A đều tạo một Fault code giống nhau. SOAP version, addressing version, endpoint mapping, security interceptor và vị trí từ chối quyết định hình thức phản hồi.
+Not all WS-A failures produce the exact same Fault code. SOAP version, addressing version, endpoint mapping, security interceptors, and rejection point determine the response shape.
 
-### 12.1. Các nhóm Fault trong WS-A 1.0
+### 12.1. Fault Categories in WS-A 1.0
 
-Theo W3C WS-Addressing 1.0 SOAP Binding, các trường hợp có thể gặp:
+Under W3C WS-Addressing 1.0 SOAP Binding, possible faults include:
 
-| Nhóm Fault | Ý nghĩa | Nguyên nhân cần kiểm tra |
+| Fault category | Meaning | Causes to inspect |
 | --- | --- | --- |
-| `wsa:InvalidAddressingHeader` | Header addressing không hợp lệ. | Sai cú pháp, trùng/thiếu thuộc tính theo policy, namespace/EPR không khớp. |
-| `wsa:MessageAddressingHeaderRequired` | Thiếu Header addressing bắt buộc. | Client không bật WS-A hoặc Header bị gateway/handler bỏ. |
-| `wsa:ActionNotSupported` | Action không được hỗ trợ tại endpoint. | Sai URI action, mapping, WSDL/policy hoặc WS-A namespace. |
-| `wsa:DestinationUnreachable` | Destination không thể được định tuyến tới đích. | `To`, callback URI, resolver/transport; một số Fault là optional. |
-| `wsa:EndpointUnavailable` | Endpoint tạm hoặc vĩnh viễn không sẵn sàng. | Availability, policy; Fault có thể có `RetryAfter` tùy implementation. |
+| `wsa:InvalidAddressingHeader` | Invalid addressing header. | Malformed syntax, duplicate/missing properties per policy, namespace/EPR mismatch. |
+| `wsa:MessageAddressingHeaderRequired` | Required addressing Header missing. | Client omitted WS-A or Header stripped by gateway/handler. |
+| `wsa:ActionNotSupported` | Action not supported at endpoint. | Wrong action URI, mapping, WSDL/policy, or WS-A namespace. |
+| `wsa:DestinationUnreachable` | Destination cannot be routed to target. | `To`, callback URI, resolver/transport; some Faults are optional. |
+| `wsa:EndpointUnavailable` | Endpoint temporarily or permanently unavailable. | Availability, policy; Fault may carry `RetryAfter` depending on implementation. |
 
-Một số Fault ở chuẩn được đánh dấu **optional** về việc triển khai. Vì vậy không viết client theo giả định mọi Spring-WS server luôn trả chính xác tất cả các Fault code này. Nếu lỗi xảy ra trước addressing mapping (HTTP proxy, XML parser, TLS), client có thể chỉ nhận HTTP error hoặc network exception.
+Some standard Faults are marked **optional** to implement. Therefore, never write clients assuming every Spring-WS server returns these exact Fault codes in every case. If failure happens before addressing mapping (HTTP proxy, XML parser, TLS), the client may receive only an HTTP error or network exception.
 
-### 12.2. Ví dụ SOAP 1.2 ActionNotSupported
+### 12.2. SOAP 1.2 `ActionNotSupported` Example
 
 ~~~xml
 <env:Envelope
@@ -921,8 +921,8 @@ Một số Fault ở chuẩn được đánh dấu **optional** về việc tri�
         </env:Subcode>
       </env:Code>
       <env:Reason>
-        <env:Text xml:lang="vi">
-          WS-Addressing Action không được hỗ trợ
+        <env:Text xml:lang="en">
+          WS-Addressing Action is not supported
         </env:Text>
       </env:Reason>
       <env:Detail>
@@ -935,23 +935,23 @@ Một số Fault ở chuẩn được đánh dấu **optional** về việc tri�
 </env:Envelope>
 ~~~
 
-Đây là **mẫu giáo dục theo hình thức SOAP 1.2**, không phải output bảo đảm của Spring-WS. Với SOAP 1.1, cấu trúc `faultcode/faultstring/detail` khác; WS-A August 2004 có semantics/namespace Fault khác. Đừng ép client SOAP 1.1 đọc `env:Subcode` của SOAP 1.2.
+This is an **educational SOAP 1.2 sample**, not guaranteed Spring-WS output. SOAP 1.1 uses `faultcode`/`faultstring`/`detail`; WS-A August 2004 uses different Fault semantics/namespaces. Never force a SOAP 1.1 client to read SOAP 1.2 `env:Subcode`.
 
-### 12.3. Khi sai version nhưng server không báo ActionNotSupported
+### 12.3. When Version Mismatches Do Not Report `ActionNotSupported`
 
-Client gửi Header `wsa04:Action` August 2004, server chỉ chấp nhận 1.0:
+Suppose a client sends an August 2004 `wsa04:Action` Header to a 1.0-only server:
 
-- Server có thể không tạo được **Message Addressing Properties** đúng version.
-- Endpoint mapping có thể không tìm thấy handler.
-- SOAP processor có thể trả `MustUnderstand` nếu Header bắt buộc không được xử lý.
-- Security stack có thể từ chối trước mapping.
-- Client có thể nhận SOAP Fault chung hoặc HTTP error, không có Fault chuyên biệt.
+- The server may fail to construct version-matched **Message Addressing Properties**.
+- Endpoint mapping may fail to locate any handler.
+- The SOAP processor may return `MustUnderstand` if a mandatory Header goes unhandled.
+- The security stack may reject the request prior to mapping.
+- The client may receive a generic SOAP Fault or HTTP error rather than a specific WS-A Fault.
 
-Do đó, **không xuất hiện `ActionNotSupported` không loại trừ mismatch version**. Phải xem namespace thực tế, mapping/version policy và vị trí failure trong pipeline.
+Thus, **the absence of `ActionNotSupported` does not rule out a version mismatch**. Inspect actual namespaces, mapping/version policy, and where in the pipeline failure occurs.
 
-### 12.4. Đọc Fault phía Spring-WS client
+### 12.4. Reading Faults on the Spring-WS Client
 
-Spring-WS `WebServiceTemplate` dùng fault resolver để xử lý SOAP Fault; mặc định thường có `SoapFaultClientException`. Một pattern minh họa:
+Spring-WS `WebServiceTemplate` uses a fault resolver to handle SOAP Faults, typically raising `SoapFaultClientException` by default. Illustrative pattern:
 
 ~~~java
 import javax.xml.namespace.QName;
@@ -962,88 +962,88 @@ try {
         request,
         callback
     );
-    // Kiểm tra JAXB response và business status.
+    // Validate JAXB response and business status.
 } catch (SoapFaultClientException ex) {
     QName code = ex.getFaultCode();
 
-    // Ghi mã QName đã được kiểm soát; tránh dump raw SOAP
-    // chứa WS-Security tokens hoặc dữ liệu nhạy cảm.
+    // Log controlled QName code; avoid dumping raw SOAP
+    // containing WS-Security tokens or sensitive data.
     logger.warn("SOAP Fault code={}", code);
 
-    // Custom mapper của ứng dụng phân loại WS-A / security /
-    // business Fault bằng QName + detail đã khai báo.
+    // Application mapper classifies WS-A / security /
+    // business Faults by declared QName + detail.
     throw mapRemoteFault(ex);
 }
 ~~~
 
-`template`, `request`, `callback`, `logger` và `mapRemoteFault` là các thành phần ứng dụng giả định. `javax.xml.namespace.QName` vẫn là API Java SE, không có `jakarta.xml.namespace.QName` tương đương.
+`template`, `request`, `callback`, `logger`, and `mapRemoteFault` are assumed application components. `javax.xml.namespace.QName` remains a Java SE API—there is no `jakarta.xml.namespace.QName`.
 
-Không so `faultstring`/`Reason` chứa câu tiếng Anh hoặc tiếng Việt để quyết định version; **Fault code QName, namespace và detail schema** bền hơn. Cũng không coi mọi HTTP `500` thành SOAP Fault: gateway có thể trả HTML/empty body, TLS failure có thể không có HTTP response.
+Do not compare `faultstring`/`Reason` English or Vietnamese prose to determine versions; **Fault code QNames, namespaces, and detail schemas** are far more reliable. Likewise, do not treat every HTTP `500` as a SOAP Fault: gateways may return HTML or empty bodies, and TLS failures yield no HTTP response.
 
-## 13. Tương thích với SOAP client công nghệ khác
+## 13. Interoperability with Other SOAP Client Stacks
 
-Spring-WS có thể tích hợp với JAX-WS/Metro, Apache CXF, Axis, WCF/.NET và các SOAP client khác, nhưng **mỗi stack có cấu hình WS-A riêng**.
+Spring-WS integrates with JAX-WS/Metro, Apache CXF, Axis, WCF/.NET, and other SOAP clients, yet **each stack has its own WS-A configuration**.
 
-| Stack phía đối tác | Những thông tin phải xác minh | Điều không nên suy đoán |
+| Partner stack | What you must verify | What not to assume |
 | --- | --- | --- |
-| JAX-WS/Metro | WS-A feature/annotation, WSDL policy, phiên bản addressing, Action input/output/Fault. | Dùng JAX-WS thì chắc chắn bật WS-A 1.0 ở mọi operation. |
-| Apache CXF | WS-A interceptors/features và policy, EPR, SOAP version, security chain. | Tự động hỗ trợ mọi working draft namespace. |
-| Apache Axis 1/2 | Module/addressing version và serializer. | Cùng tên `Action` là cùng QName. |
-| WCF/.NET | MessageVersion/AddressingVersion, binding type, WS-Policy, anonymous callbacks. | Tên WCF bảo đảm cùng version với Spring-WS mặc định. |
-| Legacy WSE 3.0 | August 2004 support, reply/address behavior, WS-Security configuration. | Chỉ cần chuyển SOAPAction là đủ. |
-| Spring-WS client | `ActionCallback` phiên bản nào, transport, WS-Security interceptors. | Default callback tự đàm phán với server. |
-| Spring-WS server | `AnnotationActionEndpointMapping`, `setVersions`, `@Action`/`@Address`, interceptor order. | Có mapping trong thư viện nghĩa là đã được đăng ký/chọn trong ứng dụng. |
+| JAX-WS/Metro | WS-A feature/annotations, WSDL policy, addressing version, input/output/Fault Actions. | Using JAX-WS guarantees WS-A 1.0 is enabled on every operation. |
+| Apache CXF | WS-A interceptors/features and policies, EPRs, SOAP version, security chain. | Automatic support for every working draft namespace. |
+| Apache Axis 1/2 | Addressing module/version and serializer. | Same `Action` local name implies same QName. |
+| WCF/.NET | `MessageVersion`/`AddressingVersion`, binding type, WS-Policy, anonymous callbacks. | WCF naming guarantees matching Spring-WS defaults. |
+| Legacy WSE 3.0 | August 2004 support, reply/address behavior, WS-Security configuration. | Setting `SOAPAction` alone is enough. |
+| Spring-WS client | Which `ActionCallback` version, transport, WS-Security interceptors. | Default callback auto-negotiates with the server. |
+| Spring-WS server | `AnnotationActionEndpointMapping`, `setVersions`, `@Action`/`@Address`, interceptor order. | Presence in library means it is registered/selected in the app. |
 
-### 13.1. Tài liệu “supported” chưa chứng minh wire-level tương thích
+### 13.1. Documentation Saying “Supported” Does Not Prove Wire-Level Interop
 
-Hai vendor cùng công bố “supports WS-Addressing 1.0” nhưng có thể khác:
+Two vendors may both claim “supports WS-Addressing 1.0” yet differ on:
 
-- Mức độ bắt buộc `MessageID` và `ReplyTo` theo MEP.
-- Action URI được công bố hoặc được tính theo default pattern.
+- Whether `MessageID` and `ReplyTo` are mandatory per MEP.
+- Published Action URIs or default Action derivation patterns.
 - Anonymous/non-anonymous response policy.
-- ReferenceParameters và EndpointReference metadata.
-- Cách xử lý SOAP 1.1/1.2 và HTTP SOAPAction.
-- Fault code/detail và WS-Security signatures.
+- `ReferenceParameters` and `EndpointReference` metadata.
+- SOAP 1.1/1.2 and HTTP `SOAPAction` handling.
+- Fault codes/details and WS-Security signatures.
 
-Vì vậy phải có **mẫu SOAP request/response/Fault thực** và test hai đầu. Tương thích không thể được xác minh chỉ bằng việc constructor `new Addressing10()` compile được.
+Always exchange **real SOAP request/response/Fault samples** and run two-way tests. Compatibility cannot be verified just because `new Addressing10()` compiles.
 
-## 14. Ma trận kiểm thử tương thích hai phía
+## 14. Bilateral Compatibility Test Matrix
 
-**Một ca SOAP Body đúng và HTTP `200` chưa chứng minh WS-A tương thích.** Bộ test cần kiểm tra **namespace request**, **routing**, **output Action**, **RelatesTo**, **anonymous/non-anonymous semantics**, **Fault**, SOAP version và WS-Security.
+**One valid SOAP Body with HTTP `200` does not prove WS-A compatibility.** Your suite must test **request namespaces**, **routing**, **output Action**, **`RelatesTo`**, **anonymous/non-anonymous semantics**, **Faults**, SOAP versions, and WS-Security.
 
-### 14.1. Bộ ca kiểm thử bắt buộc
+### 14.1. Mandatory Test Cases
 
-| Ca thử | Request / điều kiện | Kỳ vọng cần xác nhận |
+| Test case | Request / condition | Expected outcome to verify |
 | --- | --- | --- |
-| WS-A 1.0 đúng | `{http://www.w3.org/2005/08/addressing}Action`, To, MessageID đúng. | Server chọn endpoint; response/Fault dùng 1.0 nếu hợp đồng yêu cầu. |
-| August 2004 đúng | `{http://schemas.xmlsoap.org/ws/2004/08/addressing}Action`. | Được chấp nhận chỉ khi mapping hỗ trợ 2004; response theo semantics 2004. |
-| Client 2004 → server chỉ 1.0 | Header 2004 với Action URI chính xác. | **Không bị xử lý nhầm** như request WS-A 1.0; trả lỗi theo pipeline/policy. |
-| Client 1.0 → server chỉ 2004 | Header 2005/08. | Không được nhận nhầm dựa trên local name đơn thuần. |
-| Đổi prefix | `wsa` thành `a`, namespace không đổi. | Vẫn cùng QName; routing không phụ thuộc prefix. |
-| Header bị thiếu | SOAP Body hợp lệ, không có WS-A Action. | Nếu WS-A required thì từ chối; nếu optional thì xử lý theo contract. |
-| Có hai phiên bản Action | Header 2004 và 1.0 cùng Envelope. | Không tự chọn ngẫu nhiên; chính sách duplicate/unsupported xử lý rõ. |
-| Sai Action URI | WS-A version đúng, URI `UnknownOperation`. | Fault/không tìm endpoint như hợp đồng; không vào business method sai. |
-| Sai To URI | Action đúng, To khác address được cho phép. | `@Address`/To validation từ chối hoặc routing theo policy. |
-| SOAPAction mâu thuẫn | HTTP SOAPAction khác WS-A Action. | Kết quả xác định theo WSDL/SOAP binding; không silent misroute. |
-| Sai SOAP version | SOAP 1.2 Envelope gửi vào binding chỉ SOAP 1.1. | Lỗi version/transport thích hợp, không nhầm với WS-A 2004. |
-| Anonymous ReplyTo 1.0 | `.../2005/08/addressing/anonymous`. | Response cùng HTTP exchange theo contract. |
-| Anonymous ReplyTo 2004 | `.../2004/08/addressing/role/anonymous`. | Response đúng version 2004 khi hỗ trợ. |
-| Non-anonymous ReplyTo hợp lệ | Callback URI đã allowlist, peer xác thực. | Callback được gửi đúng destination, có RelatesTo và action mong đợi. |
-| Non-anonymous ReplyTo không hợp lệ | Loopback/private host, redirect cấm. | Server không gửi outbound request, Fault/error theo policy. |
-| FaultTo khác ReplyTo | Cả hai được khai báo. | Fault đi đúng địa chỉ đã cho phép, không bị gửi lạc. |
-| MessageID/RelatesTo | Request ID A, response ID B. | Response RelatesTo = A, B khác A khi là message mới. |
-| WS-Security đã ký WS-A Header | Chữ ký bao phủ Action/To/ReplyTo theo policy. | Pass khi chưa sửa; fail khi sửa dữ liệu ký. |
-| WS-Security sai | Chữ ký/token/tenant identity không hợp lệ. | Không thực thi nghiệp vụ hoặc callback nhạy cảm. |
-| XSD response đúng | Body JAXB theo XSD, Header WS-A đúng. | Client unmarshal output và liên kết reply. |
-| SOAP Fault | Sai Action/To hoặc business exception. | Client phân loại đúng SOAP 1.1/1.2 Fault, không lấy faultstring làm key. |
-| Retry/timeouts | Request có side effect bị mất response. | Không tạo đơn trùng; idempotency xử lý riêng khỏi WS-A. |
-| Load/concurrency | Nhiều request có MessageIDs khác nhau. | Không trộn RelatesTo/ReplyTo và metadata giữa request đồng thời. |
+| Valid WS-A 1.0 | Valid `{http://www.w3.org/2005/08/addressing}Action`, `To`, `MessageID`. | Server picks endpoint; response/Fault uses 1.0 if contracted. |
+| Valid August 2004 | `{http://schemas.xmlsoap.org/ws/2004/08/addressing}Action`. | Accepted only if mapping supports 2004; response obeys 2004 semantics. |
+| 2004 client → 1.0-only server | 2004 Header with accurate Action URI. | **Not mistakenly processed** as WS-A 1.0; returns error per pipeline/policy. |
+| 1.0 client → 2004-only server | 2005/08 Header. | Not misaccepted by local name alone. |
+| Prefix change | `wsa` changed to `a`, namespace kept. | Still same QName; routing is prefix-independent. |
+| Missing header | Valid SOAP Body, no WS-A Action. | Rejected if WS-A is required; handled per contract if optional. |
+| Two Action versions | Both 2004 and 1.0 Headers in one Envelope. | Never picks randomly; duplicate/unsupported policy handles cleanly. |
+| Wrong Action URI | Valid WS-A version, `UnknownOperation` URI. | Contractual Fault / no endpoint found; wrong business method never runs. |
+| Wrong `To` URI | Right Action, `To` differs from allowed address. | `@Address`/`To` validation rejects or routes per policy. |
+| Conflicting `SOAPAction` | HTTP `SOAPAction` differs from WS-A Action. | Behavior matches WSDL/SOAP binding; no silent misroute. |
+| Wrong SOAP version | SOAP 1.2 Envelope sent to SOAP 1.1-only binding. | Proper version/transport error; not confused with WS-A 2004. |
+| 1.0 anonymous `ReplyTo` | `.../2005/08/addressing/anonymous`. | Response returns on same HTTP exchange per contract. |
+| 2004 anonymous `ReplyTo` | `.../2004/08/addressing/role/anonymous`. | 2004-compliant response when supported. |
+| Valid non-anonymous `ReplyTo` | Allowlisted callback URI, authenticated peer. | Callback sent to right target with `RelatesTo` and expected action. |
+| Invalid non-anonymous `ReplyTo` | Loopback/private host, disallowed redirect. | Server sends no outbound request; returns policy Fault/error. |
+| `FaultTo` differs from `ReplyTo` | Both declared. | Fault goes to allowed Fault address, never misdelivered. |
+| `MessageID`/`RelatesTo` | Request ID A, response ID B. | Response `RelatesTo` = A; B differs from A for new message. |
+| WS-Security signs WS-A Headers | Signature covers Action/`To`/`ReplyTo` per policy. | Passes untampered; fails if signed data is altered. |
+| Bad WS-Security | Invalid signature/token/tenant identity. | No business execution or sensitive callbacks. |
+| Valid XSD response | XSD-compliant JAXB Body, valid WS-A Headers. | Client unmarshals output and correlates reply. |
+| SOAP Fault | Wrong Action/`To` or business exception. | Client classifies SOAP 1.1/1.2 Fault properly without keying on `faultstring`. |
+| Retries/timeouts | Side-effecting request with lost response. | No duplicate orders; idempotency handled separately from WS-A. |
+| Load/concurrency | Multiple requests with distinct MessageIDs. | No cross-request mixing of `RelatesTo`/`ReplyTo` or metadata. |
 
-**Kết quả đạt phải được định nghĩa cho từng đối tác**. Đừng cho rằng test 2004/08 phải pass nếu server cố tình chỉ chấp nhận WS-A 1.0, hoặc ngược lại. Test đúng là chứng minh server **chấp nhận/không chấp nhận theo policy đã công bố**, không phải cố pass mọi phiên bản.
+**Pass criteria must be defined per partner.** Do not assume 2004/08 tests should pass when a server intentionally accepts only WS-A 1.0, or vice versa. Proper testing proves the server **accepts and rejects according to its published policy**, rather than forcing every version to pass.
 
-### 14.2. Test server với MockWebServiceClient và full SOAP Envelope
+### 14.2. Testing the Server with `MockWebServiceClient` and Full SOAP Envelopes
 
-Một test chỉ dùng `withPayload(...)` thường không tạo đầy đủ WS-A Header. Nếu mục tiêu là kiểm tra **Action namespace và MessageID**, hãy tạo full SOAP Envelope với `RequestCreators.withSoapEnvelope(...)` của Spring-WS Test (có trong API 4.1.4).
+Tests using only `withPayload(...)` normally omit WS-A Headers. When testing **Action namespaces and MessageIDs**, construct full SOAP Envelopes with Spring-WS Test's `RequestCreators.withSoapEnvelope(...)` (available in the 4.1.4 API).
 
 ~~~java
 import org.springframework.ws.test.server.MockWebServiceClient;
@@ -1052,8 +1052,8 @@ import org.springframework.xml.transform.StringSource;
 import static org.springframework.ws.test.server.RequestCreators.withSoapEnvelope;
 import static org.springframework.ws.test.server.ResponseMatchers.noFault;
 
-// applicationContext phải chứa @Endpoint, AnnotationActionEndpointMapping,
-// JAXB adapter, SOAP message factory và service stub cần thiết.
+// applicationContext must contain @Endpoint, AnnotationActionEndpointMapping,
+// JAXB adapter, SOAP message factory, and any required service stub.
 MockWebServiceClient client =
     MockWebServiceClient.createClient(applicationContext);
 
@@ -1081,15 +1081,15 @@ client.sendRequest(withSoapEnvelope(new StringSource(soapXml)))
       .andExpect(noFault());
 ~~~
 
-Đây là **đoạn test minh họa** với Java text block (JDK 15+), Spring-WS Test, JUnit/context tương ứng và JAXB DTO theo contract; không phải chương trình Java độc lập. `noFault()` chỉ xác nhận không có SOAP Fault. Cần bổ sung assertions cho **response Header QName, output Action, RelatesTo và Body schema** để khẳng định tương thích đầy đủ.
+This is an **illustrative test snippet** using Java text blocks (JDK 15+), Spring-WS Test, JUnit/test context, and contractual JAXB DTOs; it is not a standalone program. `noFault()` verifies only the absence of a SOAP Fault. Add assertions for **response Header QNames, output Action, `RelatesTo`, and Body schema** to confirm full compatibility.
 
-Đặc biệt, `<wsa:To>http://localhost/ws</wsa:To>` phải phù hợp `@Address`/mapping của test. Nếu server có policy To khác, thay bằng URI được thỏa thuận thay vì bỏ kiểm tra To cho test pass.
+Specifically, `<wsa:To>http://localhost/ws</wsa:To>` must align with your test's `@Address`/mapping. If the server enforces a different `To` policy, supply the agreed URI instead of disabling `To` checks to make tests green.
 
-Để kiểm thử August 2004, tạo fixture tương ứng, đổi **cả namespace header và anonymous URI** khi có `ReplyTo`. Đừng dùng một đoạn string replace qua toàn bộ XML rồi tự nhận đã test được semantics của phiên bản khác.
+To test August 2004, create a dedicated fixture updating **both header namespaces and the anonymous URI** whenever `ReplyTo` is present. Never run a global string replace on XML and claim you tested the other version's semantics.
 
-### 14.3. Test client với MockWebServiceServer
+### 14.3. Testing the Client with `MockWebServiceServer`
 
-Phía client, `MockWebServiceServer` có thể kiểm tra `WebServiceTemplate` tạo đúng WS-A `Action`. Các matchers của Spring-WS Test hỗ trợ kiểm tra sự tồn tại của SOAP Header theo QName.
+On the client side, `MockWebServiceServer` verifies that `WebServiceTemplate` produces the expected WS-A `Action`. Spring-WS Test matchers support checking SOAP Header presence by QName.
 
 ~~~java
 import java.net.URI;
@@ -1102,7 +1102,7 @@ import org.springframework.ws.soap.addressing.version.Addressing10;
 import static org.springframework.ws.test.client.RequestMatchers.soapHeader;
 import static org.springframework.ws.test.client.RequestMatchers.anything;
 
-// template và JAXB request đã được cấu hình trong test.
+// template and JAXB request are already configured in the test.
 MockWebServiceServer server =
     MockWebServiceServer.createServer(template);
 
@@ -1110,85 +1110,85 @@ server.expect(soapHeader(new QName(
     "http://www.w3.org/2005/08/addressing", "Action"
 )));
 
-// Cần cấu hình .andRespond(...) bằng response SOAP hợp lệ
-// trước khi thực thi request; đoạn này chỉ nêu matcher cần dùng.
+// Must configure .andRespond(...) with a valid SOAP response
+// before executing the request; this shows only the matcher.
 ~~~
 
-**Không chạy đoạn test này độc lập**: test thực phải có response creator (`withPayload` hoặc `withSoapEnvelope`), callback, lời gọi gửi và `server.verify()`. `soapHeader(QName)` chỉ xác nhận Header tồn tại; muốn kiểm tra giá trị Action URI, dùng matcher XPath namespace-aware hoặc so XML message trong test phù hợp, không chỉ assert local name.
+**Do not run this snippet standalone**: a real test requires a response creator (`withPayload` or `withSoapEnvelope`), callback, execution call, and `server.verify()`. `soapHeader(QName)` verifies only that the Header exists; to assert the Action URI value, use a namespace-aware XPath matcher or full XML inspection rather than checking only the local name.
 
-**Lưu ý quan trọng:** `MockWebServiceServer` thường thay sender thật bằng mock sender, vì vậy không chứng minh HTTP/TLS/proxy hoặc non-anonymous callback network hoạt động. Những phần đó cần integration test qua transport thật.
+**Important note:** `MockWebServiceServer` replaces the real sender with a mock sender, so it does not prove HTTP/TLS/proxies or non-anonymous callback networking work. Those require real transport integration tests.
 
-### 14.4. Test HTTP và SOAP message thực tế
+### 14.4. Testing Real HTTP and SOAP Messages
 
-Với một SOAP service test được công bố ở `http://localhost:8080/ws`, lưu bản tin **đầy đủ** ở mục 3 vào file `request.xml` UTF-8 và dùng:
+For a test SOAP service exposed at `http://localhost:8080/ws`, save the **complete** message from Section 3 to a UTF-8 `request.xml` file and run:
 
 ~~~powershell
 curl.exe --include --request POST --header 'Content-Type: text/xml; charset=utf-8' --header 'SOAPAction: "urn:example:orders:v1/CreateOrder"' --data-binary '@request.xml' "http://localhost:8080/ws"
 ~~~
 
-URL, SOAPAction và cả SOAP Envelope đều là **minh họa**; hãy đối chiếu WSDL `soap:address`, SOAP binding và XSD của server test. Lệnh curl không tự tạo WS-A headers: chúng phải nằm **trong SOAP Header của file request.xml**.
+The URL, `SOAPAction`, and SOAP Envelope are all **illustrative**; verify against your test server's WSDL `soap:address`, SOAP binding, and XSD. `curl` does not generate WS-A headers: they must already be **inside the SOAP Header of `request.xml`**.
 
-Kiểm tra **cả HTTP status, SOAP Envelope, response/Fault headers và log correlation**. Nếu nhận HTTP `500` với SOAP Fault, phân loại theo Fault QName; nếu nhận HTML `502`/`504` từ gateway, đó chưa chắc là SOAP Fault. Nếu mTLS/TLS handshake fail, có thể chưa có SOAP response.
+Inspect **HTTP status, SOAP Envelope, response/Fault headers, and correlation logs**. On HTTP `500` with a SOAP Fault, classify by Fault QName; HTML `502`/`504` from a gateway is not a SOAP Fault. On mTLS/TLS handshake failures, there may be no SOAP response at all.
 
-### 14.5. Test non-anonymous ReplyTo cần kiểm tra egress thực
+### 14.5. Testing Non-Anonymous `ReplyTo` Requires Real Egress Verification
 
-Đối với out-of-band callback, mock endpoint test không đủ. Tạo callback receiver do test kiểm soát, giới hạn destination trong allowlist và xác minh:
+For out-of-band callbacks, mock endpoint tests are insufficient. Stand up a test-controlled callback receiver, restrict destinations via an allowlist, and verify:
 
-1. ReplyTo non-anonymous được chấp nhận **chỉ khi** policy cho phép.
-2. Server thực hiện outbound call đến đúng URI đã thỏa thuận.
-3. SOAP callback có đúng addressing version, output Action và `RelatesTo`.
-4. Callback receiver xác minh WS-Security/TLS phù hợp và nhận đúng payload schema.
-5. `FaultTo` đi theo đường riêng khi business/validation Fault phát sinh.
-6. URI loopback, private, link-local, redirects bị cấm đều **không được gửi**.
-7. Thất bại khi callback network down được log và retry/queue theo contract mà không phát sinh side effect lặp.
+1. Non-anonymous `ReplyTo` is accepted **only when** policy permits.
+2. The server makes an outbound call to the exact agreed URI.
+3. The SOAP callback carries the right addressing version, output Action, and `RelatesTo`.
+4. The callback receiver verifies WS-Security/TLS properly and receives the expected payload schema.
+5. `FaultTo` takes its separate path when business/validation Faults occur.
+6. Loopback, private, link-local URIs, and prohibited redirects are **never sent**.
+7. Outbound failures when the callback network is down are logged and retried/queued per contract without duplicate side effects.
 
-**Không dùng địa chỉ ngoài Internet của một bên thứ ba để test callback**; hãy sử dụng test receiver được kiểm soát và thông tin giả.
+**Never use a third-party external Internet address for callback tests**; use a test-controlled receiver and synthetic data.
 
-## 15. Troubleshooting: phát hiện sai version trước khi sửa code
+## 15. Troubleshooting: Catch Version Mismatches Before Changing Code
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra cụ thể |
+| Symptom | Likely cause | Concrete check |
 | --- | --- | --- |
-| `@Action` không gọi vào method | WS-A namespace khác version, Action URI không match, mapping không đăng ký. | Capture Header QName; xem `AnnotationActionEndpointMapping` và `setVersions`. |
-| Client phát Action 1.0 khi đối tác đòi 2004 | Dùng constructor `new ActionCallback(String)` mặc định `Addressing10`. | Dùng explicit `new Addressing200408()` và test outgoing Header. |
-| Chỉ sửa prefix vẫn lỗi | Prefix không thay namespace URI. | So `{namespace}Action`, không so chữ `wsa`. |
-| SOAP Body hợp lệ nhưng WS-A Fault | Sai Action/To/MessageID/ReplyTo hoặc policy yêu cầu Header. | Xem SOAP Header, WSDL action metadata và response policy. |
-| HTTP SOAPAction đúng nhưng WS-A Action thiếu | Hai cơ chế action ở tầng khác nhau. | Kiểm tra `ActionCallback`, không chỉ `SoapActionCallback`. |
-| Header 2004 parse được, response bị client bỏ | Server tạo output Header 1.0 hoặc RelatesTo sai. | Capture response SOAP Envelope, so namespace + output Action. |
-| `MustUnderstand` Fault | Receiver không xử lý Header bắt buộc/role. | QName, actor/role, endpoint mapping, security processors. |
-| `ActionNotSupported` Fault | Action URI không được map hoặc WS-A version sai. | So URI exact, SOAPAction, WSDL/policy và mapping order. |
-| `DestinationUnreachable` | To/callback EPR URI sai hoặc network/policy chặn. | Tách logical To và HTTP address, kiểm tra egress. |
-| Callback gửi tới URI không mong muốn | Tin non-anonymous ReplyTo/FaultTo chưa validate. | Dừng outbound, kiểm tra policy allowlist, security và audit. |
-| Server trả XML thành công nhưng client timeout | Non-anonymous policy khác kỳ vọng đồng bộ hoặc network mất response. | Check ReplyTo, HTTP status, callback logs và message correlation. |
-| `RelatesTo` không tìm được request | MessageID mới không được ghi hoặc namespace version không thống nhất. | Compare request MessageID và response RelatesTo cùng version. |
-| SOAP 1.2 Fault parser lỗi | Client đang parse `faultcode` của SOAP 1.1. | SOAP message factory, Content-Type và Fault Code/Subcode. |
-| WSDL có `wsam:Action` nhưng client không gửi WS-A | Action attribute không tự đồng nghĩa WS-A required. | WS-Policy `wsam:Addressing`, generator configuration/feature. |
-| WCF/Axis không tương thích | Vendor default WS-A version hoặc metadata dialect khác. | Lấy full captured SOAP messages, không suy từ tên stack. |
-| WS-Security fail sau upgrade WS-A | Header đã ký đổi QName/URI, WS-Security references không khớp. | Verify signed parts/policy, ký lại tại đúng trust boundary. |
-| HTTP `404/415` trước SOAP mapping | Sai URL, Content-Type hoặc SOAP version. | WSDL `soap:address` và HTTP transport; không sửa WS-A trước. |
-| Retry tạo đơn trùng | Nhầm MessageID/correlation với idempotency key. | Chống trùng ở tầng nghiệp vụ với transaction store. |
+| `@Action` method never invoked | WS-A namespace version mismatch, Action URI mismatch, unregistered mapping. | Capture Header QName; inspect `AnnotationActionEndpointMapping` and `setVersions`. |
+| Client sends 1.0 Action when partner wants 2004 | Used `new ActionCallback(String)` defaulting to `Addressing10`. | Pass `new Addressing200408()` explicitly and inspect outgoing Headers. |
+| Editing prefix still fails | Prefix does not change namespace URI. | Compare `{namespace}Action`, not prefix `wsa`. |
+| Valid SOAP Body yet WS-A Fault | Wrong Action/`To`/`MessageID`/`ReplyTo` or policy requires Header. | Inspect SOAP Header, WSDL action metadata, and response policy. |
+| HTTP `SOAPAction` right, WS-A Action missing | Two action mechanisms at different layers. | Check `ActionCallback`, not just `SoapActionCallback`. |
+| 2004 Header parsed, response ignored by client | Server emitted 1.0 output Headers or wrong `RelatesTo`. | Capture response SOAP Envelope; compare namespace + output Action. |
+| `MustUnderstand` Fault | Receiver did not process mandatory Header/role. | QName, actor/role, endpoint mapping, security processors. |
+| `ActionNotSupported` Fault | Action URI unmapped or wrong WS-A version. | Compare exact URI, `SOAPAction`, WSDL/policy, and mapping order. |
+| `DestinationUnreachable` | Wrong `To`/callback EPR URI or network/policy block. | Separate logical `To` from HTTP address; check egress. |
+| Callback sent to unwanted URI | Trusted unvalidated non-anonymous `ReplyTo`/`FaultTo`. | Halt outbound sends; check policy allowlist, security, and audit logs. |
+| Server returns success XML, client times out | Non-anonymous policy vs. sync expectation, or dropped response. | Check `ReplyTo`, HTTP status, callback logs, and message correlation. |
+| `RelatesTo` fails to find request | New `MessageID` not recorded or mismatched namespace versions. | Compare request `MessageID` and response `RelatesTo` in same version. |
+| SOAP 1.2 Fault parser error | Client parsing SOAP 1.1 `faultcode`. | Check SOAP message factory, `Content-Type`, and Fault Code/Subcode. |
+| WSDL has `wsam:Action` yet client omits Headers | Action attribute alone does not make WS-A mandatory. | Check WS-Policy `wsam:Addressing`, generator config/features. |
+| WCF/Axis interoperability failure | Different vendor default WS-A version or metadata dialect. | Capture full wire SOAP messages; never guess from stack names. |
+| WS-Security fails after WS-A upgrade | Signed Header changed QName/URI; WS-Security references broken. | Verify signed parts/policy; re-sign at the right trust boundary. |
+| HTTP `404/415` before SOAP mapping | Wrong URL, `Content-Type`, or SOAP version. | Check WSDL `soap:address` and HTTP transport before touching WS-A. |
+| Retry creates duplicate orders | Confused `MessageID`/correlation with idempotency key. | Enforce deduplication at business layer with transaction store. |
 
-### 15.1. Quy trình debug từ ngoài vào trong
+### 15.1. Outside-In Debugging Procedure
 
 ~~~text
-1. HTTP endpoint, TLS/certificate, Content-Type và SOAP version
-2. SOAP Envelope có parse được không?
-3. WS-A Header namespace 2004/08 hay 2005/08?
-4. Action URI và To có khớp WSDL/policy/server mapping?
-5. MessageID, ReplyTo, FaultTo, anonymous URI có đúng version?
-6. @Action/@Address/AnnotationActionEndpointMapping và order?
-7. WS-Security/validation/interceptor có từ chối trước method?
-8. Response/Fault dùng version nào, output Action và RelatesTo gì?
-9. Client có parse được response và nối với request không?
-10. Nếu có retry/async: callback, idempotency và tracing ra sao?
+1. HTTP endpoint, TLS/certificate, Content-Type, and SOAP version
+2. Can the SOAP Envelope be parsed?
+3. Is WS-A Header namespace 2004/08 or 2005/08?
+4. Do Action URI and To match WSDL/policy/server mapping?
+5. Are MessageID, ReplyTo, FaultTo, and anonymous URI in the right version?
+6. Check @Action/@Address/AnnotationActionEndpointMapping and precedence
+7. Did WS-Security/validation/interceptors reject before the method?
+8. Which version, output Action, and RelatesTo do response/Fault use?
+9. Can the client parse the response and correlate it to the request?
+10. For retries/async: verify callbacks, idempotency, and tracing
 ~~~
 
-Ghi lại **tầng cuối cùng còn đúng** thay vì sửa ngẫu nhiên nhiều giá trị: HTTP SOAPAction, SOAP Body QName, WS-A Action và WSDL policy cùng lúc. Thay một nhóm yếu tố tại một thời điểm giúp xác định nguyên nhân thực.
+Record **the last layer that still worked** instead of randomly editing HTTP `SOAPAction`, SOAP Body QNames, WS-A Action, and WSDL policies all at once. Changing one group of factors at a time isolates the true root cause.
 
-## 16. Bài thực hành theo tình huống
+## 16. Scenario-Based Practice Exercises
 
-### Bài A — Cùng URI Action, khác namespace
+### Scenario A — Same Action URI, Different Namespaces
 
-Client A gửi:
+Client A sends:
 
 ~~~xml
 <a:Action xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing">
@@ -1196,7 +1196,7 @@ Client A gửi:
 </a:Action>
 ~~~
 
-Client B gửi:
+Client B sends:
 
 ~~~xml
 <b:Action xmlns:b="http://www.w3.org/2005/08/addressing">
@@ -1204,11 +1204,11 @@ Client B gửi:
 </b:Action>
 ~~~
 
-**Câu hỏi:** hai client có gửi cùng WS-A Action Header không?
+**Question:** Do the two clients send the same WS-A Action Header?
 
-**Đáp án:** Không, vì QName gồm **namespace + local name**, dù text của action URI và local name giống nhau. Client A dùng August 2004; client B dùng W3C 1.0. Đổi prefix `a`/`b` không làm chúng tương thích; cần chọn đúng `AddressingVersion` ở client và đảm bảo server hỗ trợ bản đó.
+**Answer:** No, because a QName consists of **namespace + local name**, even though the action URI text and local name are identical. Client A uses August 2004; Client B uses W3C 1.0. Renaming prefixes `a`/`b` does not make them compatible; choose the right `AddressingVersion` on the client and ensure the server supports it.
 
-### Bài B — Spring-WS client dùng callback mặc định
+### Scenario B — Spring-WS Client Using Default Callback
 
 Code:
 
@@ -1216,19 +1216,19 @@ Code:
 new ActionCallback("urn:example:orders:v1/CreateOrder")
 ~~~
 
-Đối tác WSE 3.0 yêu cầu namespace `http://schemas.xmlsoap.org/ws/2004/08/addressing`.
+The WSE 3.0 partner requires namespace `http://schemas.xmlsoap.org/ws/2004/08/addressing`.
 
-**Đáp án:** Theo Javadoc Spring-WS 4.1.4, constructor chỉ có action **mặc định `Addressing10`**, nên sẽ tạo Header W3C 1.0. Sửa thành `new ActionCallback(URI.create(action), new Addressing200408())`, rồi kiểm thử Header XML trên wire và response headers. Không chỉ sửa HTTP SOAPAction.
+**Answer:** Per Spring-WS 4.1.4 Javadoc, the action-only constructor **defaults to `Addressing10`**, producing W3C 1.0 Headers. Change it to `new ActionCallback(URI.create(action), new Addressing200408())`, then test the wire Header XML and response headers. Do not edit only HTTP `SOAPAction`.
 
-### Bài C — SOAP 1.1 + WS-A 1.0
+### Scenario C — SOAP 1.1 + WS-A 1.0
 
-Một nhóm nói rằng “SOAP Envelope 1.1 thì phải dùng WS-A 2004”. Nhóm khác đề xuất SOAP 1.1 Envelope với Header `http://www.w3.org/2005/08/addressing`.
+One team claims “SOAP Envelope 1.1 must use WS-A 2004.” Another proposes a SOAP 1.1 Envelope with `http://www.w3.org/2005/08/addressing` Headers.
 
-**Đáp án:** WS-A 1.0 SOAP Binding được thiết kế tương thích với SOAP 1.1 và SOAP 1.2; đây là **hai trục phiên bản độc lập**. Cần xem WSDL SOAP binding, media type và WS-A policy thực, không suy version WS-A chỉ từ Envelope namespace.
+**Answer:** WS-A 1.0 SOAP Binding is designed for both SOAP 1.1 and SOAP 1.2; these are **two independent version axes**. Check the actual WSDL SOAP binding, media type, and WS-A policy rather than inferring WS-A version from the Envelope namespace.
 
-### Bài D — WSDL có wsam:Action nhưng client bỏ Header
+### Scenario D — WSDL Has `wsam:Action`, Yet Client Omits Headers
 
-WSDL có:
+The WSDL has:
 
 ~~~xml
 <wsdl:input
@@ -1236,29 +1236,29 @@ WSDL có:
     wsam:Action="urn:example:orders:v1/CreateOrder"/>
 ~~~
 
-nhưng không có policy nào cho biết WS-A là bắt buộc. Client JAX-WS phát Body đúng, không có WS-A Header.
+but no policy indicates WS-A is mandatory. A JAX-WS client sends a valid Body with no WS-A Headers.
 
-**Đáp án:** Chỉ có `wsam:Action` không mặc định đồng nghĩa WS-A **required**. Phải xem **WS-Policy assertion `wsam:Addressing`**, binding profile và hợp đồng đã thỏa thuận. Nếu server thật sự yêu cầu WS-A, cần công bố/cấu hình rõ và kiểm thử client generator.
+**Answer:** `wsam:Action` alone does not automatically mean WS-A is **required**. Check the **WS-Policy assertion `wsam:Addressing`**, binding profile, and agreed contract. If the server genuinely requires WS-A, publish/configure that requirement explicitly and test the client generator.
 
-### Bài E — ReplyTo có anonymous URI của bản cũ
+### Scenario E — `ReplyTo` Carries the Old Version's Anonymous URI
 
-Client tạo `wsa:ReplyTo` QName 2005/08 nhưng con `wsa:Address` vẫn chứa:
+A client emits a 2005/08 `wsa:ReplyTo` QName, yet child `wsa:Address` still contains:
 
 ~~~text
 http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous
 ~~~
 
-**Đáp án:** Đây là **trộn semantics hai phiên bản**. WS-A 1.0 anonymous URI là `http://www.w3.org/2005/08/addressing/anonymous`. Không chỉ đổi QName Header; phải cập nhật EPR address và các phần liên quan theo version mới.
+**Answer:** This **mixes semantics across two versions**. The WS-A 1.0 anonymous URI is `http://www.w3.org/2005/08/addressing/anonymous`. Never change only the Header QName; update the EPR address and related parts for the new version.
 
-### Bài F — Response trả nhầm phiên bản
+### Scenario F — Response Returned in the Wrong Version
 
-Server hỗ trợ hai version ở inbound mapping. Client August 2004 gửi request thành công, server trả response đúng XML Body nhưng `RelatesTo` lại ở namespace 2005/08.
+The server supports both versions in inbound mapping. An August 2004 client sends a valid request, and the server returns a valid XML Body, yet `RelatesTo` uses the 2005/08 namespace.
 
-**Đáp án:** **Tương thích chưa hoàn chỉnh**. Phải xác minh response WS-A version, output Action, RelatesTo, anonymous URI và client correlation. Dùng test client legacy thật hoặc fixture SOAP response từ đối tác để bắt lỗi outbound mapping.
+**Answer:** **Incomplete compatibility.** Verify outbound WS-A version, output Action, `RelatesTo`, anonymous URI, and client correlation. Test with a real legacy client or partner SOAP response fixture to catch outbound mapping bugs.
 
-### Bài G — Out-of-band callback tới địa chỉ nội bộ
+### Scenario G — Out-of-Band Callback to an Internal Address
 
-Một request chưa được xác thực có:
+An unauthenticated request carries:
 
 ~~~xml
 <wsa:FaultTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -1266,125 +1266,118 @@ Một request chưa được xác thực có:
 </wsa:FaultTo>
 ~~~
 
-**Đáp án:** Không gửi Fault đến địa chỉ đó. Đây là **destination không đáng tin** và có nguy cơ SSRF. Cần authenticate/authorize và áp allowlist, URL/IP/redirect/egress policy theo implementation Spring-WS, trước khi gửi out-of-band message. XML schema validation một mình không đủ.
+**Answer:** Never send a Fault to that address. It is an **untrusted destination** posing an SSRF risk. Authenticate/authorize first and enforce allowlists and URL/IP/redirect/egress policies per your Spring-WS implementation before sending out-of-band messages. XML schema validation alone is insufficient.
 
-### Bài H — Retry sau timeout
+### Scenario H — Retry After Timeout
 
-Một request `CreateOrder` gửi với `MessageID=A`, server tạo đơn nhưng response bị mất. Client muốn retry với `MessageID=B` và **idempotency key mới**, vì cho rằng “message mới thì nghiệp vụ mới”.
+A `CreateOrder` request is sent with `MessageID=A`; the server creates the order, but the response is lost. The client wants to retry with `MessageID=B` and a **new idempotency key**, assuming “new message means new business request.”
 
-**Đáp án:** Phải tách **message identity** khỏi **business intent**. Retry cùng ý định cần giữ idempotency key và tra cứu/lưu kết quả trên server để tránh tạo đơn trùng. MessageID mới hay giữ nguyên theo quy tắc retransmission/contract, nhưng không thay thế idempotency protection.
+**Answer:** Separate **message identity** from **business intent**. Retrying the same intent must keep the idempotency key and look up/store results server-side to avoid duplicate orders. Whether `MessageID` changes or stays the same follows retransmission/contract rules, but it never replaces idempotency protection.
 
-## 17. Kế hoạch nâng cấp từ August 2004 sang W3C 1.0
+## 17. Upgrade Plan from August 2004 to W3C 1.0
 
-Nâng phiên bản WS-A trong một hệ thống đang hoạt động không phải thay một dòng namespace trên SOAP XML. Nên tiến hành theo các giai đoạn sau:
+Upgrading WS-A versions in a live system is not a one-line namespace edit on SOAP XML. Proceed in stages:
 
-### 17.1. Khảo sát trạng thái hiện tại
+### 17.1. Audit Current State
 
-Xác định toàn bộ:
+Inventory everything:
 
-- Client nào gửi August 2004, client nào đã gửi WS-A 1.0.
-- Hệ thống backend nào bắt buộc anonymous response và hệ thống nào dùng callback.
-- Input/output/Fault Action URIs; WSDL bindings và WS-Policy dialects đang được công bố.
-- `@Action`, `@Address`, `AnnotationActionEndpointMapping`, `setVersions` ở Spring-WS server.
-- Client `ActionCallback` constructors/configuration, WCF binding và các SOAP handler của đối tác.
-- Thứ tự WS-Security/WS-A interceptors và phần Header nào nằm trong XML Signature references.
-- Test fixtures bản tin **success và Fault** của cả hai phiên bản.
-- Các log correlation/MessageID/RelatesTo đang được sử dụng để điều tra sự cố.
+- Which clients send August 2004 and which already send WS-A 1.0.
+- Which backends require anonymous responses and which use callbacks.
+- Published input/output/Fault Action URIs, WSDL bindings, and WS-Policy dialects.
+- `@Action`, `@Address`, `AnnotationActionEndpointMapping`, and `setVersions` on Spring-WS servers.
+- Client `ActionCallback` constructors/configs, WCF bindings, and partner SOAP handlers.
+- WS-Security/WS-A interceptor ordering and which Headers are in XML Signature references.
+- Both **success and Fault** message fixtures for both versions.
+- Correlation/`MessageID`/`RelatesTo` logs used in incident triage.
 
-Không dùng bản WSDL được lưu trên máy phát triển làm bằng chứng duy nhất; lấy **WSDL được công bố tại môi trường đích** và policy/imports đi kèm.
+Do not rely on a stale WSDL saved on a developer's laptop; pull the **deployed environment's published WSDL** and its attached policies/imports.
 
-### 17.2. Xác định chiến lược rollout
+### 17.2. Define a Rollout Strategy
 
-| Chiến lược | Khi phù hợp | Rủi ro |
+| Strategy | When appropriate | Risks |
 | --- | --- | --- |
-| Server tạm hỗ trợ cả 2004 và 1.0 | Nhiều client migrate theo đợt; mapping hỗ trợ hai version. | Response version/policy phải đúng từng client; bảo mật không bị nới lỏng. |
-| Hai logical endpoints hoặc gateway routes | Cần phân tách khách hàng legacy và mới. | Tăng cấu hình, WSDL/certificate/monitoring cần quản trị. |
-| Gateway chuyển đổi WS-A có kiểm chứng | Không thể sửa ngay client legacy. | Phải hiểu EPR, MessageID, RelatesTo, signature, non-anonymous callback; rủi ro bảo mật cao nếu chỉ rewrite XML. |
-| Big-bang switch một phiên bản | Tất cả đối tác đã được kiểm thử và có khả năng đổi đồng thời. | Dễ gây downtime nếu còn một client chưa nâng cấp. |
+| Server temporarily supports both 2004 and 1.0 | Clients migrate in waves; mapping supports both versions. | Response version/policy must match each client; security must not be weakened. |
+| Two logical endpoints or gateway routes | Need strict separation of legacy and modern clients. | More configuration, WSDLs, certificates, and monitoring to manage. |
+| Verified WS-A translating gateway | Legacy clients cannot be updated immediately. | Must translate EPRs, `MessageID`, `RelatesTo`, signatures, and non-anonymous callbacks; high security risk if doing naive XML rewrites. |
+| Big-bang single-version cutover | All partners tested and able to switch together. | Causes downtime if even one client remains unmigrated. |
 
-Chọn một chiến lược theo số đối tác, mức độ phụ thuộc legacy, chính sách WS-Security, callback và độ rủi ro được chấp nhận.
+Choose based on partner count, legacy coupling, WS-Security policies, callbacks, and acceptable risk.
 
-### 17.3. Kiểm thử trước khi chuyển
+### 17.3. Pre-Cutover Testing
 
-Các bước cụ thể:
+Concrete steps:
 
-1. Giữ snapshot hợp đồng WSDL/XSD và captured SOAP fixtures **đã che dữ liệu nhạy cảm**.
-2. Thêm test W3C 1.0 với input/output/Fault Action, MessageID/RelatesTo, To và ReplyTo.
-3. Thêm test negative để đảm bảo namespace 2004 chỉ được nhận nếu policy cho phép.
-4. Kiểm tra client Spring-WS, JAX-WS/Metro, CXF, WCF/.NET với WSDL/Policy thật.
-5. Kiểm tra SOAP 1.1/1.2 và HTTP status/Fault classification.
-6. Kiểm tra WS-Security ký đúng Header sau khi thay version; không sửa signed XML.
-7. Kiểm tra callback out-of-band, egress allowlist, TLS/mTLS và FaultTo.
-8. Giữ timeout/retry/idempotency semantics, không để chuyển WS-A gây side effect lặp.
-9. Deploy canary/partner opt-in nếu phù hợp, theo dõi tỷ lệ Fault và lỗi endpoint mapping.
-10. Có rollback route/version theo trạng thái đã được kiểm thử.
+1. Preserve snapshots of WSDL/XSD contracts and **redacted** captured SOAP fixtures.
+2. Add W3C 1.0 tests covering input/output/Fault Actions, `MessageID`/`RelatesTo`, `To`, and `ReplyTo`.
+3. Add negative tests confirming the 2004 namespace is accepted only when policy permits.
+4. Test Spring-WS, JAX-WS/Metro, CXF, and WCF/.NET clients against real WSDLs/Policies.
+5. Test SOAP 1.1/1.2 and HTTP status/Fault classification.
+6. Verify WS-Security signs the right Headers after version upgrade; never modify signed XML.
+7. Test out-of-band callbacks, egress allowlists, TLS/mTLS, and `FaultTo`.
+8. Preserve timeout/retry/idempotency semantics so WS-A upgrades never cause duplicate side effects.
+9. Deploy canary/partner opt-in where appropriate; monitor Fault rates and endpoint mapping errors.
+10. Keep a tested version/route rollback path ready.
 
-### 17.4. Tiêu chí hoàn thành migration
+### 17.4. Migration Completion Criteria
 
-Migration **chỉ được coi là hoàn tất** khi:
+A migration is **complete only when**:
 
-- Tất cả client theo hợp đồng mới gửi đúng namespace WS-A 1.0.
-- Server đọc được request và phát response/Fault đúng version, output Action và RelatesTo.
-- WSDL/policy public phản ánh hành vi thật, không mâu thuẫn với HTTP SOAPAction.
-- Không còn logic bảo mật cho phép URI ReplyTo/FaultTo không đáng tin.
-- Các client legacy đã được chuyển, được giữ trên route riêng hoặc có thời hạn sunset rõ.
-- Logs/metrics có thể phân biệt WS-A version mismatch với SOAP Fault nghiệp vụ và transport errors.
-- Các bài test XSD/WSDL/JAXB/WS-Security/certificate/interoperability đều pass trong môi trường đại diện.
+- All clients under the new contract emit the WS-A 1.0 namespace accurately.
+- The server parses requests and returns responses/Faults with the right version, output Action, and `RelatesTo`.
+- Published WSDLs/policies match live behavior without contradicting HTTP `SOAPAction`.
+- No security path permits untrusted `ReplyTo`/`FaultTo` URIs.
+- Legacy clients are migrated, isolated on dedicated routes, or scheduled with clear sunset dates.
+- Logs/metrics distinguish WS-A version mismatches from business SOAP Faults and transport failures.
+- XSD/WSDL/JAXB/WS-Security/certificate/interoperability suites all pass in representative environments.
 
-## 18. Checklist cuối bài và tài liệu chuẩn
+## 18. Final Checklist and Reference Specs
 
-### 18.1. Checklist xác nhận hai phía đã tương thích
+### 18.1. Bilateral Compatibility Verification Checklist
 
-| Câu hỏi kiểm tra | Điều kiện đạt |
+| Check | Pass condition |
 | --- | --- |
-| Phiên bản WS-A đã thống nhất? | Chọn **2004/08** hoặc **W3C 1.0**, không ghi chung chung “WS-A enabled”. |
-| Namespace Header chính xác? | `Action/To/MessageID/RelatesTo/ReplyTo/FaultTo` có QName đúng version. |
-| Không nhầm prefix? | Parser/mapping so QName namespace URI, không so chữ `wsa`. |
-| WSDL/WS-Policy phản ánh hợp đồng? | Action input/output/fault, addressing requirement và reply policy rõ ràng. |
-| SOAP version khác trục WS-A? | SOAP 1.1/1.2, Content-Type, Fault structure đúng binding. |
-| HTTP SOAPAction có nhất quán? | So với `wsa:Action` và WSDL SOAP binding khi cần. |
-| Spring-WS client chọn version? | `ActionCallback` dùng `Addressing10`/`Addressing200408` rõ ràng. |
-| Spring-WS server chọn version? | `AnnotationActionEndpointMapping` và `setVersions` tương thích với partner. |
-| Không có mapping cạnh tranh? | `@Action`, `@PayloadRoot`, `@SoapAction` không misroute do order. |
-| To và endpoint address hợp lệ? | Logical `To` khớp policy/reverse proxy/`@Address` nếu dùng. |
-| Message correlation đúng? | Reply có output Action/RelatesTo; MessageID khác theo message identity. |
-| Anonymous URI theo đúng bản? | 2004/08 và 1.0 không bị trộn. |
-| Callback chỉ gửi tới đích tin cậy? | Allowlist/destination policy, egress control, TLS/mTLS và auth. |
-| WS-Security bảo vệ Header cần thiết? | Chữ ký được xác minh đúng scope; không mutate signed Header sau ký. |
-| SOAP Fault được phân loại? | Fault QName/Code/Detail theo version, không lệ thuộc faultstring. |
-| Idempotency độc lập WS-A? | Timeout/retry không tạo giao dịch trùng nhờ logic nghiệp vụ. |
-| Test hai chiều đã chạy? | Request, response, Fault, negative version và client khác công nghệ. |
-| Có kế hoạch migration/rollback? | Nếu đổi version, có canary, monitoring và đường quay lại. |
+| WS-A version agreed? | Explicitly **2004/08** or **W3C 1.0**, never vague “WS-A enabled.” |
+| Header namespaces exact? | `Action`/`To`/`MessageID`/`RelatesTo`/`ReplyTo`/`FaultTo` have version-matched QNames. |
+| No prefix confusion? | Parsers/mappings match QName namespace URIs, not prefix `wsa`. |
+| WSDL/WS-Policy matches contract? | Input/output/fault Actions, addressing requirement, and reply policy are explicit. |
+| SOAP version kept independent? | SOAP 1.1/1.2, `Content-Type`, and Fault structure match binding. |
+| HTTP `SOAPAction` consistent? | Checked against `wsa:Action` and WSDL SOAP binding where required. |
+| Spring-WS client picks version? | `ActionCallback` explicitly uses `Addressing10`/`Addressing200408`. |
+| Spring-WS server picks version? | `AnnotationActionEndpointMapping` and `setVersions` match partner needs. |
+| No competing mappings? | `@Action`, `@PayloadRoot`, and `@SoapAction` cannot misroute due to precedence. |
+| `To` and endpoint address valid? | Logical `To` matches policy/reverse proxy/`@Address` if used. |
+| Message correlation works? | Reply carries output Action/`RelatesTo`; `MessageID` differs per message identity. |
+| Anonymous URI matches version? | 2004/08 and 1.0 URIs never mixed. |
+| Callbacks sent only to trusted targets? | Allowlist/destination policy, egress controls, TLS/mTLS, and auth enforced. |
+| WS-Security protects critical Headers? | Signatures verified with right scope; signed Headers never mutated post-signing. |
+| SOAP Faults classified properly? | Fault QName/Code/Detail per version, not keyed on `faultstring`. |
+| Idempotency independent of WS-A? | Timeouts/retries do not duplicate transactions thanks to business logic. |
+| Bilateral tests executed? | Request, response, Fault, negative version, and cross-stack client tests pass. |
+| Migration/rollback plan ready? | Version changes include canary rollout, monitoring, and rollback path. |
 
-### 18.2. Tài liệu kỹ thuật nên đối chiếu
+### 18.2. Authoritative References
 
-Những nguồn chính thức này giúp kiểm chứng namespace, semantics và API theo đúng phiên bản:
+These official sources verify namespaces, semantics, and version-specific APIs:
 
-- **W3C — [WS-Addressing Member Submission, 10/08/2004](https://www.w3.org/submissions/ws-addressing/)**: namespace August 2004, anonymous URI và các message properties lịch sử.
-- **W3C — [WS-Addressing 1.0 Core](https://www.w3.org/TR/ws-addr-core/)**: endpoint references và Message Addressing Properties.
-- **W3C — [WS-Addressing 1.0 SOAP Binding](https://www.w3.org/TR/ws-addr-soap/)**: biểu diễn SOAP Headers, processing rules và addressing Faults.
-- **W3C — [WS-Addressing 1.0 Metadata](https://www.w3.org/TR/ws-addr-wsdl/)**: `wsam:Action`, WSDL 1.1/2.0, `wsam:Addressing` và policy response.
-- **Spring-WS — [Reference 4.1.4, WS-Addressing](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)**: `AnnotationActionEndpointMapping`, `@Action`, `ActionCallback` và out-of-band replies.
-- **Spring-WS — [ActionCallback API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/addressing/client/ActionCallback.html)**: constructors, version mặc định, To/ReplyTo/FaultTo và MessageID strategy.
-- **Spring-WS — [AddressingVersion package 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/addressing/version/package-summary.html)**: `Addressing10` và `Addressing200408`.
-- **Spring-WS — [AbstractAddressingEndpointMapping API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/addressing/server/AbstractAddressingEndpointMapping.html)**: `setVersions`, callback messageSenders và interceptor order.
-- **Spring-WS — [RequestCreators API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/RequestCreators.html)**: `withSoapEnvelope` để test full SOAP Header.
+- **W3C — [WS-Addressing Member Submission, 10 August 2004](https://www.w3.org/submissions/ws-addressing/)**: August 2004 namespace, anonymous URI, and historical message properties.
+- **W3C — [WS-Addressing 1.0 Core](https://www.w3.org/TR/ws-addr-core/)**: endpoint references and Message Addressing Properties.
+- **W3C — [WS-Addressing 1.0 SOAP Binding](https://www.w3.org/TR/ws-addr-soap/)**: SOAP Header representation, processing rules, and addressing Faults.
+- **W3C — [WS-Addressing 1.0 Metadata](https://www.w3.org/TR/ws-addr-wsdl/)**: `wsam:Action`, WSDL 1.1/2.0, `wsam:Addressing`, and response policies.
+- **Spring-WS — [Reference 4.1.4, WS-Addressing](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)**: `AnnotationActionEndpointMapping`, `@Action`, `ActionCallback`, and out-of-band replies.
+- **Spring-WS — [ActionCallback API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/addressing/client/ActionCallback.html)**: constructors, default version, `To`/`ReplyTo`/`FaultTo`, and `MessageID` strategy.
+- **Spring-WS — [AddressingVersion package 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/addressing/version/package-summary.html)**: `Addressing10` and `Addressing200408`.
+- **Spring-WS — [AbstractAddressingEndpointMapping API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/addressing/server/AbstractAddressingEndpointMapping.html)**: `setVersions`, callback `messageSenders`, and interceptor ordering.
+- **Spring-WS — [RequestCreators API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/RequestCreators.html)**: `withSoapEnvelope` for testing full SOAP Headers.
 
-Các liên kết tham chiếu ghi rõ phiên bản Spring-WS vì API và defaults có thể thay đổi. Đối với hệ thống cụ thể, **JAR, WSDL và SOAP message thực tế tại môi trường chạy** mới quyết định điều gì cần được kiểm thử.
+Reference links specify the Spring-WS version because APIs and defaults can evolve. For any live system, the **actual JARs, WSDL, and runtime SOAP messages** determine what must be verified.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **WS-Addressing August 2004** có namespace `http://schemas.xmlsoap.org/ws/2004/08/addressing`; **W3C WS-Addressing 1.0 (May 2006)** có namespace `http://www.w3.org/2005/08/addressing`. Hai QName `wsa:Action` khác phiên bản **không tương đương**.
-- **SOAP 1.1/1.2, WS-A 2004/1.0, WSDL/XSD và HTTP là bốn trục độc lập**. Đừng suy WS-A version từ SOAP version, HTTP status hoặc tên operation.
-- **Tương thích phải hai chiều**: client gửi đúng `Action/To/MessageID/ReplyTo`, server xử lý đúng rồi trả output/Fault với `Action/RelatesTo`, anonymous URI và security policy phù hợp phiên bản.
-- **Spring-WS `ActionCallback` mặc định dùng `Addressing10`** khi chỉ chỉ định action; dùng `new Addressing200408()` rõ ràng cho đối tác August 2004. Server `AnnotationActionEndpointMapping` trong phiên bản được tài liệu hóa có thể hỗ trợ cả hai, nhưng cần xác nhận configuration đang chạy.
-- **`wsam:Action` trong WSDL không tự biến WS-A thành bắt buộc**; phải kiểm tra WS-Policy, HTTP SOAPAction, binding và client generator.
-- **Non-anonymous `ReplyTo`/`FaultTo` là một trust boundary**: phải kiểm tra destination allowlist, WS-Security/TLS, egress và SSRF trước khi gửi callback.
-- **MessageID/RelatesTo hỗ trợ liên kết thông điệp, không thay thế idempotency hoặc authorization**. Kiểm thử response, SOAP Fault, timeout/retry và client đa công nghệ là phần bắt buộc khi nâng cấp phiên bản.
-
-
-
-
-
-
-
+- **WS-Addressing August 2004** uses `http://schemas.xmlsoap.org/ws/2004/08/addressing`; **W3C WS-Addressing 1.0 (May 2006)** uses `http://www.w3.org/2005/08/addressing`. Two `wsa:Action` QNames from different versions **are not equivalent**.
+- **SOAP 1.1/1.2, WS-A 2004/1.0, WSDL/XSD, and HTTP are four independent axes**. Never infer WS-A version from SOAP version, HTTP status, or operation name.
+- **Compatibility must be bilateral**: the client sends matching `Action`/`To`/`MessageID`/`ReplyTo`, and the server handles them properly and returns outputs/Faults with version-consistent `Action`/`RelatesTo`, anonymous URIs, and security policies.
+- **Spring-WS `ActionCallback` defaults to `Addressing10`** when given only an action; pass `new Addressing200408()` explicitly for August 2004 partners. Server `AnnotationActionEndpointMapping` in documented versions supports both, though active configuration must be verified.
+- **`wsam:Action` in WSDL does not automatically make WS-A mandatory**; verify WS-Policy, HTTP `SOAPAction`, binding, and client generator settings.
+- **Non-anonymous `ReplyTo`/`FaultTo` is a trust boundary**: enforce destination allowlists, WS-Security/TLS, egress controls, and SSRF protection before sending callbacks.
+- **`MessageID`/`RelatesTo` assist message correlation without replacing idempotency or authorization**. Testing responses, SOAP Faults, timeouts/retries, and cross-stack clients is mandatory during version upgrades.

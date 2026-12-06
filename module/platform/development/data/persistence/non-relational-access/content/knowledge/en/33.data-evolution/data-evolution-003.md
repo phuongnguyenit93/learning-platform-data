@@ -1,58 +1,58 @@
-# Thay đổi khóa, tách collection hoặc chuyển dữ liệu sang phân vùng mới
+# Changing Keys, Splitting Collections, or Moving Data to New Partitions
 
-Một ứng dụng Java có thể bắt đầu với collection `orders` dùng `orderId` làm khóa, sau đó chuyển thành dịch vụ đa khách hàng cần khóa `(tenantId, orderId)`. Khi dữ liệu tăng lên, một tài liệu lớn có thể cần tách thành các collection chuyên trách, hoặc các bản ghi phải được phân bố lại để tránh partition quá nóng. Những thay đổi này ảnh hưởng đến cách truy cập, tính duy nhất, thứ tự cập nhật và đường khôi phục dữ liệu.
+A Java application may start with an `orders` collection using `orderId` as its key, then evolve into a multi-tenant service requiring a `(tenantId, orderId)` key. As data grows, a large document may need to be split into specialized collections, or records may need to be redistributed to avoid hot partitions. These changes affect access patterns, uniqueness, update ordering, and data recovery paths.
 
-Trong các hệ NoSQL như MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph), **đổi mô hình khóa hoặc vị trí lưu dữ liệu thường là một cuộc di chuyển dữ liệu thực sự**. Dù tên trường hay collection được đổi rất nhanh, dữ liệu hiện có và các phiên bản ứng dụng đang chạy vẫn phải tiếp tục đọc/ghi đúng. Mục tiêu là thực hiện quá trình tiến hóa an toàn, đo được tiến độ, có điểm chuyển đổi rõ ràng và có phương án phục hồi.
+In NoSQL systems such as MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph), **changing the key model or storage location is typically a true data migration**. Even if a field or collection name can be changed quickly, existing data and running application versions must continue reading and writing correctly. The goal is to execute a safe evolution with measurable progress, clear cutover points, and a recovery plan.
 
-## 1. Ba dạng thay đổi cần phân biệt
+## 1. Three Types of Changes to Distinguish
 
-| Thay đổi | Trước → sau | Lý do | Rủi ro chủ yếu |
+| Change | Before → After | Reason | Primary Risks |
 | --- | --- | --- | --- |
-| **Đổi khóa định danh** | `_id = orderId` → `_id = tenantId + orderId` | Đa tenant, hợp nhất hệ thống, thay quy tắc định danh | Trùng khóa, tham chiếu cũ mất hiệu lực, sự kiện cập nhật sai bản ghi |
-| **Tách collection / mô hình dữ liệu** | `profiles` chứa cả thông tin cá nhân và tùy chọn → `profiles` + `preferences` | Giảm kích thước tài liệu, phân quyền, nhịp cập nhật khác nhau | Dữ liệu giữa các phần không đồng bộ, truy vấn cũ bị thiếu trường |
-| **Đổi khóa phân vùng hoặc phân bố lại** | Cassandra partition theo `tenantId` → `(tenantId, monthBucket)` | Tránh partition quá lớn/hot, phục vụ cách truy vấn mới | Bản ghi cũ và mới nằm ở hai vị trí, sai thứ tự ghi, bỏ sót dữ liệu khi quét |
+| **Changing identifier key** | `_id = orderId` → `_id = tenantId + orderId` | Multi-tenancy, system consolidation, new identifier rules | Key collisions, broken old references, events updating wrong record |
+| **Splitting collections / data model** | `profiles` holding both personal info and preferences → `profiles` + `preferences` | Reduce document size, access control, different update cadences | Desynchronized parts, old queries missing fields |
+| **Changing partition key or redistributing** | Cassandra partitioned by `tenantId` → `(tenantId, monthBucket)` | Avoid oversized/hot partitions, serve new query patterns | Old and new records in two locations, out-of-order writes, missed records on scan |
 
-Phải phân biệt **đổi khóa logic** với **di chuyển vật lý do hệ cơ sở dữ liệu điều phối**. Chẳng hạn, thêm node để Cassandra tự phân bố lại token range hay dùng chức năng resharding được MongoDB hỗ trợ là những thao tác topology cụ thể. Chuyển `tenantId` sang `(tenantId, monthBucket)` là đổi *mô hình khóa của ứng dụng*, đòi hỏi thiết kế dữ liệu và truy vấn mới. Không dùng hai khái niệm này thay thế cho nhau.
+Distinguish **logical key changes** from **physical data movement orchestrated by the database**. For example, adding nodes so Cassandra automatically rebalances token ranges or using MongoDB-supported resharding are topology operations. Changing `tenantId` to `(tenantId, monthBucket)` changes the *application key model*, requiring new data and query design. Do not use these two concepts interchangeably.
 
-Đối với dịch vụ Java, mọi nơi phụ thuộc khóa phải được rà soát: entity, repository, cache, event payload, API, URL, phân quyền tenant, key của message broker, chỉ mục, các batch job, báo cáo và tiến trình phục hồi.
+For a Java service, every place that depends on the key must be reviewed: entities, repositories, caches, event payloads, APIs, URLs, tenant authorization, message broker keys, indexes, batch jobs, reports, and recovery procedures.
 
-## 2. Xác định các bất biến trước khi di chuyển
+## 2. Defining Invariants Before Migrating
 
-Đừng bắt đầu bằng câu lệnh copy. Trước hết, hãy mô tả những điều phải đúng ở mọi trạng thái của hệ thống:
+Do not start with copy commands. First, state what must remain true in every system state:
 
-1. **Tính duy nhất:** một thực thể nghiệp vụ chỉ có một định danh chuẩn trong không gian khóa mới. Ví dụ, `(tenantId, orderId)` là duy nhất dù hai tenant được phép cùng dùng `orderId`.
-2. **Bảo toàn dữ liệu:** mọi đối tượng đang hoạt động tại mốc chuyển phải tìm được trong cấu trúc mới, kể cả bản ghi tạo/cập nhật/xóa trong khi backfill chạy.
-3. **Không đảo ngược phiên bản:** sự kiện cũ không được ghi đè lên giá trị mới hơn; xóa cũ không được làm sống lại bản ghi.
-4. **Đúng hợp đồng truy cập:** API Java trả đúng kết quả và kiểm tra tenant; truy vấn đọc không phụ thuộc cách lưu cũ.
-5. **Khả năng chuyển tiếp/khôi phục:** có thể xác định đang ở pha nào, thành phần nào giữ vai trò nguồn chuẩn (*source of truth*), và cần phát lại phần thay đổi nào.
-6. **Đúng giới hạn vận hành:** tốc độ backfill không làm hỏng SLO, không gây hết tài nguyên, quá tải write amplification hoặc làm tăng độ trễ quá mức.
+1. **Uniqueness:** a business entity has a single canonical identifier in the new key space. For instance, `(tenantId, orderId)` is unique even if two tenants are allowed to use the same `orderId`.
+2. **Data preservation:** every object active at the cutover point can be found in the new structure, including records created, updated, or deleted while backfill runs.
+3. **No version regression:** older events must not overwrite newer values; stale deletes must not resurrect records.
+4. **Correct access contract:** Java APIs return accurate results and enforce tenant checks; read queries do not depend on the old storage layout.
+5. **Forward/recovery capability:** it is clear which phase the system is in, which component is the *source of truth*, and which changes need to be replayed.
+6. **Within operational limits:** backfill rate does not breach SLOs, exhaust resources, cause excessive write amplification, or spike latency.
 
-Ví dụ đổi từ `orderId` sang khóa gồm tenant:
+Example changing from `orderId` to a tenant-scoped key:
 
-| Đối tượng | Khóa cũ | Khóa mới | Hợp đồng bắt buộc |
+| Object | Old Key | New Key | Required Contract |
 | --- | --- | --- | --- |
-| Đơn hàng | `ORD-42` | `(shop-a, ORD-42)` | Không nhập nhằng với `(shop-b, ORD-42)` |
-| Cache Redis | `order:ORD-42` | `order:v2:shop-a:ORD-42` | Cache cũ không được trả nhầm dữ liệu khác tenant |
-| Event | `orderId` | `tenantId`, `orderId`, `revision` | Consumer có thể định tuyến và bỏ qua bản cập nhật quá cũ |
-| Endpoint Java | `GET /orders/{id}` | `GET /tenants/{tenant}/orders/{id}` | Quyền truy cập theo tenant phải được kiểm tra phía server |
+| Order | `ORD-42` | `(shop-a, ORD-42)` | No ambiguity with `(shop-b, ORD-42)` |
+| Redis Cache | `order:ORD-42` | `order:v2:shop-a:ORD-42` | Old cache must never return another tenant's data |
+| Event | `orderId` | `tenantId`, `orderId`, `revision` | Consumers can route and discard stale updates |
+| Java Endpoint | `GET /orders/{id}` | `GET /tenants/{tenant}/orders/{id}` | Tenant access permissions must be enforced server-side |
 
-Nếu dữ liệu cũ thiếu `tenantId`, cần quy tắc xác định tenant và hàng đợi xử lý ngoại lệ. **Không được tự điền tenant mặc định** khi không thể chứng minh nó đúng.
+If old data lacks `tenantId`, you need a rule to determine the tenant and an exception-handling queue. **Never fill in a default tenant** when it cannot be proven correct.
 
-## 3. Khảo sát dữ liệu và thiết kế mô hình đích
+## 3. Data Assessment and Target Model Design
 
-Một bản thiết kế migration tốt có ba thành phần:
+A solid migration design has three components:
 
-- **Bản đồ ánh xạ:** cách biến đổi mỗi record cũ thành record mới, gồm default có căn cứ, chuẩn hóa khóa, kiểu dữ liệu, cấu trúc tham chiếu và quy tắc xử lý record không hợp lệ.
-- **Phương án đọc/ghi:** nơi ứng dụng tiếp nhận cập nhật trong từng pha; cơ chế lan truyền thay đổi sang cấu trúc mới; cách tránh đọc thiếu hoặc đọc nhầm.
-- **Bằng chứng hoàn tất:** chỉ số độ phủ, kiểm tra bất biến, offset/điểm nước (*watermark*), quy tắc cutover và điều kiện xóa cấu trúc cũ.
+- **Mapping specification:** how each old record transforms into a new record, including justified defaults, key normalization, data types, reference structures, and invalid-record rules.
+- **Read/write plan:** where the application accepts updates in each phase; how changes propagate to the new structure; how to avoid incomplete or erroneous reads.
+- **Completion evidence:** coverage metrics, invariant checks, offsets/*watermarks*, cutover criteria, and conditions for removing the old structure.
 
-Khảo sát trước về số bản ghi, kích thước, số tenant, tỷ lệ khóa null, trùng lặp, skew, TTL, lưu lượng update/delete, chỉ mục, giới hạn batch và đường truy vấn. Ví dụ, nếu 70% dữ liệu thuộc một tenant, phân vùng theo mỗi `tenantId` có thể tiếp tục tạo một partition nóng dù đã đổi từ khóa đơn sang khóa ghép.
+Survey record counts, sizes, tenant counts, null-key rates, duplicates, skew, TTLs, update/delete traffic, indexes, batch limits, and query paths up front. For example, if 70% of data belongs to one tenant, partitioning solely by `tenantId` will still create a hot partition even after switching from a single key to a composite key.
 
-### Chuẩn hóa khóa và phát hiện va chạm
+### Key Normalization and Collision Detection
 
-Cách ghép `tenant + ":" + orderId` chỉ an toàn nếu quy tắc escape/encoding được xác định. Với hai chuỗi chưa chuẩn hóa, `a:b + c` và `a + b:c` có thể sinh cùng kết quả. Hãy dùng kiểu khóa ghép thực của database khi có thể; nếu cần chuỗi khóa cho cache, encode từng thành phần.
+Concatenating `tenant + ":" + orderId` is only safe if escaping/encoding rules are defined. With two unnormalized strings, `a:b + c` and `a + b:c` can produce the same result. Use the database's native composite key type whenever possible; if a string key is needed for a cache, encode each component.
 
-Ví dụ Java dùng Base64 URL-safe để giữ ranh giới từng phần:
+Java example using URL-safe Base64 to preserve component boundaries:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -74,66 +74,66 @@ public final class OrderKeys {
 }
 ~~~
 
-Mã này tạo chuỗi biểu diễn không nhập nhằng cho các thành phần đã nhận, nhưng **không tự xử lý** quy tắc nghiệp vụ như phân biệt chữ hoa/thường, Unicode normalization hoặc alias tenant. Những quy tắc đó phải được thống nhất trước khi backfill. Nếu mã hiện hành đã có một chiến lược encoding an toàn, cần duy trì tính tương thích của nó.
+This code produces an unambiguous string representation for the received components, but it **does not automatically handle** business rules such as case sensitivity, Unicode normalization, or tenant aliases. Those rules must be agreed upon before backfill. If existing code already uses a safe encoding strategy, maintain compatibility with it.
 
-## 4. Quy trình online migration: mở rộng → đồng bộ → chuyển → thu gọn
+## 4. Online Migration Workflow: Expand → Sync → Switch → Contract
 
-Đối với hệ đang phục vụ lưu lượng thật, mô hình `expand–migrate–contract` giúp phiên bản ứng dụng cũ và mới cùng tồn tại trong giai đoạn chuyển đổi:
+For systems serving live traffic, the `expand–migrate–contract` model allows old and new application versions to coexist during the transition:
 
 ~~~mermaid
 flowchart TD
-    A[1. Mở rộng: tạo cấu trúc và chỉ mục mới] --> B[2. Thu thay đổi: outbox hoặc CDC]
-    B --> C[3. Backfill dữ liệu lịch sử theo checkpoint]
-    C --> D[4. Bắt kịp thay đổi và đối soát]
-    D --> E{Đạt các điều kiện cutover?}
-    E -- Không --> F[Tiếp tục replay / sửa sai lệch]
+    A[1. Expand: create new structure and indexes] --> B[2. Capture changes: outbox or CDC]
+    B --> C[3. Backfill historical data with checkpoints]
+    C --> D[4. Catch up on changes and reconcile]
+    D --> E{Cutover conditions met?}
+    E -- No --> F[Continue replay / fix discrepancies]
     F --> D
-    E -- Có --> G[5. Chuyển đọc, rồi chuyển nguồn ghi]
-    G --> H[6. Theo dõi và giữ cửa sổ rollback]
-    H --> I[7. Thu hồi đường cũ sau khi hết phụ thuộc]
+    E -- Yes --> G[5. Switch reads, then switch write authority]
+    G --> H[6. Monitor and retain rollback window]
+    H --> I[7. Retire old paths once dependencies are gone]
 ~~~
 
-### Pha 1 — Expand: chuẩn bị trước khi copy
+### Phase 1 — Expand: Prepare Before Copying
 
-Tạo collection/table/index/schema mới, cập nhật code chấp nhận cả hai định dạng và phát hành các phiên bản tương thích. Đường đọc cũ vẫn hoạt động. Với dữ liệu đa tenant, kiểm soát truy cập mới phải sẵn sàng trước khi mở endpoint mới.
+Create new collections/tables/indexes/schemas, update code to accept both formats, and deploy compatible versions. Old read paths keep working. For multi-tenant data, new access controls must be ready before exposing new endpoints.
 
-Xác lập một **nguồn chuẩn duy nhất** trong từng giai đoạn. Chẳng hạn, khi MongoDB `orders_v1` vẫn là nguồn chuẩn, cập nhật từ người dùng ghi vào `orders_v1` và sự kiện thay đổi; `orders_v2` là bản sao có thể tái dựng. Hai bên không nên tự nhận cập nhật nghiệp vụ độc lập mà thiếu cơ chế giải quyết xung đột.
+Establish a **single source of truth** in each phase. For instance, while MongoDB `orders_v1` remains the source of truth, user updates write to `orders_v1` and change events; `orders_v2` is a rebuildable replica. Both sides must not independently accept business updates without a conflict resolution mechanism.
 
-### Pha 2 — Thu thay đổi đồng thời
+### Phase 2 — Concurrent Change Capture
 
-Backfill có thể mất nhiều giờ. Nếu chỉ copy lúc 09:00 và kết thúc lúc 11:00, tất cả thay đổi 09:00–11:00 có thể bị mất trong bản đích. Cần **ghi nhận thay đổi từ trước hoặc tại mốc bắt đầu snapshot** và có chiến lược xử lý chồng lấp giữa backfill với luồng thay đổi.
+Backfills can take hours. If you simply copy at 09:00 and finish at 11:00, all changes between 09:00 and 11:00 may be missing in the target. You must **capture changes starting at or before the snapshot point** and have a strategy to handle overlap between backfill and the change stream.
 
-Các cách phổ biến:
+Common approaches:
 
-- **Transactional outbox:** cập nhật dữ liệu nguồn và ghi event vào outbox trong **cùng giao dịch hỗ trợ bởi database**. Worker chuyển event sang hệ đích; thao tác lặp lại phải idempotent.
-- **Change Data Capture (CDC):** đọc thay đổi từ oplog/change stream/log được hỗ trợ, lưu checkpoint và theo dõi nguy cơ log hết thời gian lưu trước khi backfill xong.
-- **Application dual write:** ghi đồng thời vào hai nơi; đơn giản để thử nhưng có thể thành công ở nguồn và lỗi ở đích. Nếu dùng, cần cơ chế retry bền vững, đối soát và mô tả rõ bên nào là nguồn chuẩn.
+- **Transactional outbox:** update source data and write an event to the outbox in **the same database-supported transaction**. A worker relays events to the target; repeated operations must be idempotent.
+- **Change Data Capture (CDC):** read changes from a supported oplog/change stream/log, store checkpoints, and monitor the risk of log retention expiring before backfill completes.
+- **Application dual write:** write to both places simultaneously; simple to prototype, but can succeed at the source and fail at the target. If used, it requires durable retries, reconciliation, and an explicit designation of which side is the source of truth.
 
-Cặp thao tác cập nhật nguồn và publish trực tiếp sang broker thường **không nguyên tử**. Nếu process crash giữa hai lệnh sẽ mất sự kiện. Outbox trong giao dịch nguồn giảm khoảng trống này, còn việc chuyển event và xác nhận offset thường là *at-least-once*: worker cần xử lý trùng.
+Updating the source and publishing directly to a broker are usually **not atomic**. If the process crashes between the two calls, the event is lost. An outbox inside the source transaction closes this gap, while event delivery and offset acknowledgment are typically *at-least-once*: workers must handle duplicates.
 
-### Pha 3 — Backfill có checkpoint
+### Phase 3 — Checkpointed Backfill
 
-Quét theo khóa ổn định, dùng phân trang theo cursor/range và giới hạn tốc độ; chia work unit nhỏ để có thể retry. Tránh dùng offset pagination trên một tập đang liên tục thêm/xóa vì vị trí bản ghi sẽ dịch chuyển; đừng dùng một transaction/snapshot giữ mở quá lâu nếu nó gây áp lực retention.
+Scan by a stable key, use cursor/range pagination, and rate-limit operations; keep work units small enough to retry. Avoid offset pagination on a dataset undergoing continuous inserts/deletes because record positions shift; avoid holding a single transaction/snapshot open too long if it creates retention pressure.
 
-Mỗi work unit nên lưu `lastProcessedKey`, thông tin mốc snapshot, số bản ghi đã xử lý, số thất bại và phiên bản chương trình. Khi retry, cùng một record được áp dụng lại phải cho cùng kết quả. Lỗi cấu trúc hoặc dữ liệu không khớp cần ghi vào danh sách đối soát có thể xử lý lại, không được âm thầm bỏ qua.
+Each work unit should record `lastProcessedKey`, snapshot boundary information, processed count, failure count, and program version. On retry, re-applying the same record must yield the same outcome. Structural errors or mismatched data must be logged to a reprocessable reconciliation queue, never silently ignored.
 
-### Pha 4 — Bắt kịp và đối soát
+### Phase 4 — Catch-Up and Reconciliation
 
-Replay log/outbox tới watermark được chọn, theo dõi độ trễ giữa nguồn và đích. Do thứ tự backfill và event có thể đảo, việc ghi đích phải dựa trên **phiên bản có thứ tự theo từng thực thể**, không dựa vào “job chạy sau thì mới hơn”. Sau đó so sánh số lượng, khóa, hash nội dung chuẩn hóa, các bất biến và các mẫu dữ liệu đại diện.
+Replay the log/outbox up to the chosen watermark and monitor source-to-target lag. Because backfill and event order can interleave out of sequence, applying writes at the target must be based on **per-entity ordered versions**, not "whichever job ran later is newer." Then compare counts, keys, canonical content hashes, invariants, and representative data samples.
 
-### Pha 5 — Cutover có kiểm soát
+### Phase 5 — Controlled Cutover
 
-Dùng feature flag hoặc bộ định tuyến request để chuyển đọc theo tỷ lệ nhỏ trước; quan sát chênh lệch và lỗi. Chỉ chuyển nguồn ghi khi đường mới đã ổn định, quyền truy cập đúng và lộ trình rollback đã được kiểm nghiệm. Nếu có phiên bản ứng dụng còn ghi cấu trúc cũ, phải xử lý dứt điểm khả năng ghi đó trước khi bỏ nguồn cũ.
+Use feature flags or request routing to switch reads for a small percentage first; monitor diffs and errors. Switch write authority only when the new path is stable, access controls are verified, and the rollback path has been tested. If any application version still writes the old structure, eliminate that write path completely before retiring the old source.
 
-### Pha 6 — Contract: thu hồi sau thời gian quan sát
+### Phase 6 — Contract: Retire After Observation Window
 
-Chỉ xóa dữ liệu, index, alias, endpoint hoặc consumer cũ sau khi xác nhận không còn người dùng, job nền, hệ tích hợp hoặc bản phát hành cũ phụ thuộc chúng; giữ bản sao lưu phù hợp chính sách. Thu hồi quá sớm biến một lỗi rollback đơn giản thành mất dữ liệu.
+Delete old data, indexes, aliases, endpoints, or consumers only after verifying no users, background jobs, integrations, or old releases still depend on them; retain backups per policy. Contracting too early turns a simple rollback into data loss.
 
-## 5. Đổi khóa trong MongoDB: tạo bản mới rồi chuyển tham chiếu
+## 5. Changing Keys in MongoDB: Create New Records Then Switch References
 
-MongoDB có trường `_id` bất biến trong tài liệu hiện hữu. Vì vậy khi muốn đổi `_id` của một order, hướng đi thông dụng là tạo tài liệu với khóa mới trong collection đích, sau đó chuyển các đường đọc/ghi; không thể cập nhật `_id` tại chỗ như một trường thông thường.
+MongoDB's `_id` field is immutable on existing documents. Therefore, when changing an order's `_id`, the standard approach is creating documents with the new key in a target collection, then switching read/write paths; `_id` cannot be updated in place like a regular field.
 
-Ví dụ document nguồn:
+Example source document:
 
 ~~~json
 {
@@ -144,7 +144,7 @@ Ví dụ document nguồn:
 }
 ~~~
 
-Định dạng đích:
+Target format:
 
 ~~~json
 {
@@ -157,24 +157,24 @@ Ví dụ document nguồn:
 }
 ~~~
 
-Ở ví dụ này, khóa `_id` là document lồng nhau trong MongoDB; đảm bảo mapper/serializer dùng **thứ tự field cố định** khi biểu diễn khóa document, hoặc chọn một giá trị khóa canonical ổn định. Tạo các index phục vụ truy vấn thực tế và kiểm tra query planner. Cấu trúc khóa mới phải được áp dụng đồng bộ trong API và cache.
+In this example, `_id` is a nested document in MongoDB; ensure mappers/serializers use a **fixed field order** when representing the document key, or choose a stable canonical key value. Create indexes serving real queries and inspect the query planner. The new key structure must be applied consistently across APIs and caches.
 
-Nếu hai order cũ cùng `orderId` nhưng khác tenant đã từng bị ép về một bản ghi, backfill không thể tự phục hồi dữ liệu bị ghi đè; phải xác định dữ liệu gốc từ audit/event log hoặc đánh dấu cần xử lý thủ công.
+If two old orders with the same `orderId` from different tenants were previously collapsed into one record, backfill cannot automatically recover overwritten data; original data must be identified from audit/event logs or flagged for manual handling.
 
-### Tham chiếu và alias
+### References and Aliases
 
-Khi client hoặc bảng khác đang lưu `orderId` cũ, có thể duy trì lớp ánh xạ:
+When clients or other tables still store the old `orderId`, you can maintain a mapping layer:
 
-| Khóa cũ | Tenant xác thực | Khóa đích |
+| Old Key | Authenticated Tenant | Target Key |
 | --- | --- | --- |
 | `ORD-42` | `shop-a` | `(shop-a, ORD-42)` |
 | `ORD-42` | `shop-b` | `(shop-b, ORD-42)` |
 
-Ở đây **không thể** tra chỉ theo `ORD-42`: thiếu tenant làm ánh xạ không đơn trị. Hãy thay đổi hợp đồng API hoặc lấy tenant từ ngữ cảnh đã được xác thực và kiểm soát quyền. Alias chỉ dùng trong cửa sổ chuyển đổi, có thời hạn và chỉ số sử dụng để quyết định lúc thu hồi.
+Here it is **impossible** to look up by `ORD-42` alone: lacking the tenant makes the mapping non-unique. Change the API contract or derive the tenant from authenticated context with authorization checks. Aliases are only for the transition window, with a defined expiration and usage metrics to decide when to retire them.
 
-## 6. Tách collection: nhất quán dữ liệu và hợp đồng đọc
+## 6. Splitting Collections: Data Consistency and Read Contracts
 
-Giả sử một collection MongoDB `customer_profiles` lưu cả thông tin nền tảng và tùy chọn thay đổi thường xuyên:
+Suppose a MongoDB `customer_profiles` collection stores both core info and frequently updated preferences:
 
 ~~~json
 {
@@ -187,7 +187,7 @@ Giả sử một collection MongoDB `customer_profiles` lưu cả thông tin n�
 }
 ~~~
 
-Sau migration:
+After migration:
 
 ~~~text
 customer_profiles_v2:
@@ -197,25 +197,25 @@ customer_preferences:
   { _id: "user-73", notificationPreferences, theme, revision }
 ~~~
 
-Tách giúp cập nhật preferences không kéo theo tài liệu profile, nhưng **hai collection không tự trở thành một cập nhật nguyên tử**. Trong MongoDB, có thể dùng giao dịch nhiều tài liệu nếu deployment hỗ trợ và đã cấu hình phù hợp. Cần cân nhắc chi phí giao dịch và contention; không nên mặc định mọi đường ghi buộc dùng transaction.
+Splitting prevents preference updates from rewriting the profile document, but **two collections do not automatically form an atomic update**. In MongoDB, multi-document transactions can be used if the deployment supports and configures them appropriately. Weigh transaction overhead and contention; do not force transactions on every write path by default.
 
-Nếu profile và preferences không cần đồng bộ tức thời, mô hình nguồn chuẩn + outbox/projection thường phù hợp hơn. Với hệ thống có độ trễ cho phép, đường đọc có thể ghép hai record cùng `revision` logic hoặc chấp nhận eventual consistency có mô tả rõ. Nếu nghiệp vụ yêu cầu cùng phiên bản, kiểm tra marker/version và retry khi hai phía chưa bắt kịp.
+If profiles and preferences do not require immediate synchronization, a source-of-truth + outbox/projection model is often more suitable. For systems tolerant of bounded lag, the read path can join two records with the same logical `revision` or accept clearly documented eventual consistency. If the business requires identical versions, check markers/versions and retry if the two sides have not converged.
 
-**Quy tắc tách data** cần làm rõ:
+**Data splitting rules** must clarify:
 
-- Trường nào thuộc collection nào; trường được phép null; default từ schemaVersion nào.
-- Ranh giới giao dịch: tạo/xóa account phải xử lý preferences ra sao; có cho phép preferences đến trễ không?
-- Index và uniqueness: index cũ trên profile có còn ý nghĩa khi trường đã được chuyển?
-- Bảo mật và vòng đời: dữ liệu nhạy cảm, TTL, chính sách xóa và backup giữa hai collection có cần chung mốc không?
-- Hiệu năng: tăng số lần đọc hay `$lookup` có thể làm chậm endpoint; cần tải thử trước cutover.
+- Which fields belong to which collection; which fields are nullable; defaults starting from which `schemaVersion`.
+- Transaction boundaries: how account creation/deletion handles preferences; whether preferences may arrive with lag.
+- Indexes and uniqueness: whether old profile indexes still make sense after fields move.
+- Security and lifecycle: whether sensitive data, TTLs, deletion policies, and backups across the two collections must share a common boundary.
+- Performance: extra reads or `$lookup` may slow endpoints; load test before cutover.
 
-Nếu tách để giảm hotspot, hãy kiểm tra thực tế rằng các cập nhật hai phần đã tách contention. Không có lợi ích nếu mọi request vẫn ghi cả hai collection.
+If splitting to reduce hotspots, verify in practice that updates to the two parts actually separate contention. There is no benefit if every request still writes to both collections.
 
-## 7. Chuyển sang khóa phân vùng mới trong Cassandra
+## 7. Moving to a New Partition Key in Cassandra
 
-Trong Cassandra, `PRIMARY KEY` quyết định partition key và clustering columns, đồng thời ràng buộc các dạng truy vấn hiệu quả. **Không thể đổi partition key của một row tại chỗ** bằng lệnh `UPDATE` như đổi giá trị thuộc tính thông thường. Để thay mô hình khóa, tạo table mới, ghi dữ liệu theo khóa mới rồi chuyển reader/writer.
+In Cassandra, `PRIMARY KEY` defines the partition key and clustering columns, constraining efficient query patterns. **A row's partition key cannot be changed in place** with an `UPDATE` statement like a regular attribute. To change the key model, create a new table, write data under the new key, and switch readers/writers.
 
-Giả sử table cũ gom đơn theo tenant:
+Suppose the old table groups orders by tenant:
 
 ~~~sql
 CREATE TABLE orders_by_tenant (
@@ -227,7 +227,7 @@ CREATE TABLE orders_by_tenant (
 );
 ~~~
 
-Khi tenant lớn tạo partition quá rộng, có thể chia theo tháng:
+When a large tenant creates overly wide partitions, you can split by month:
 
 ~~~sql
 CREATE TABLE orders_by_tenant_month (
@@ -241,36 +241,36 @@ CREATE TABLE orders_by_tenant_month (
 );
 ~~~
 
-Ở schema đích, mỗi `(tenant_id, yyyy_mm)` là một partition. Ứng dụng Java phải biết tháng của đơn hoặc có cơ chế tra cứu để định tuyến; muốn đọc nhiều tháng cần nhiều truy vấn hoặc bảng phụ được thiết kế sẵn. Nếu lưu lượng một tenant trong một tháng vẫn quá nóng, cần thêm bucket khác (ví dụ hash bucket) theo mục tiêu truy vấn và kích thước dữ liệu.
+In the target schema, each `(tenant_id, yyyy_mm)` is a partition. The Java application must know the order's month or have a lookup mechanism to route queries; reading multiple months requires multiple queries or a pre-designed auxiliary table. If one tenant's traffic in a single month is still too hot, add another bucket (such as a hash bucket) tailored to query targets and data volume.
 
-Những rủi ro đặc thù:
+Specific risks:
 
-- **Phân vùng và truy vấn:** đọc chỉ theo `tenantId` không còn là một truy vấn có partition key đầy đủ. Không dựa vào `ALLOW FILTERING` như giải pháp thay thế chiến lược truy cập.
-- **Replica và consistency:** backfill có thể đọc từ replica chưa nhận đủ bản cập nhật. Chọn consistency level và quy trình repair/đối soát phù hợp; nó không thay cho cơ chế capture change trong khi migration.
-- **Timestamp, tombstone, TTL:** Cassandra có cơ chế hòa giải cell theo timestamp và tombstone. Đổi thứ tự copy/replay, viết lại timestamp hoặc không giữ đúng TTL có thể làm sống lại bản ghi đã xóa hoặc khiến dữ liệu tồn tại quá lâu.
-- **Thứ tự sự kiện:** viết vào partition mới không bảo đảm mọi sự kiện từ các partition nguồn khác nhau có thứ tự toàn cục. Dùng `revision` theo thực thể và cơ chế conditional write (ví dụ LWT nếu thực sự cần) hoặc một worker được sắp thứ tự cho mỗi khóa.
-- **Quản trị lưu trữ:** migration có thể tăng gấp đôi lượng ghi/disk trong thời gian dài; compaction, GC, latency và dung lượng đĩa cần được theo dõi.
+- **Partitioning and queries:** reading by `tenantId` alone is no longer a query with a full partition key. Do not rely on `ALLOW FILTERING` as a substitute for an access strategy.
+- **Replicas and consistency:** backfill may read from a replica that has not received all updates. Choose appropriate consistency levels and repair/reconciliation processes; they do not replace change capture during migration.
+- **Timestamps, tombstones, TTLs:** Cassandra reconciles cells by timestamp and tombstones. Changing copy/replay order, rewriting timestamps, or failing to preserve TTLs can resurrect deleted records or cause data to outlive its intended retention.
+- **Event ordering:** writing to a new partition does not guarantee global ordering across events from different source partitions. Use per-entity `revision` with conditional writes (e.g., LWT if truly needed) or a per-key ordered worker.
+- **Storage management:** migrations can double write/disk volume for extended periods; monitor compaction, GC, latency, and disk capacity.
 
-Nếu yêu cầu là cân bằng lại token range do thêm/bớt node **mà không đổi primary key**, hãy dùng quy trình vận hành cluster được Cassandra hỗ trợ thay vì tự copy qua table mới. Tác vụ đó giải quyết bài toán vật lý khác.
+If the goal is rebalancing token ranges after adding/removing nodes **without changing the primary key**, use Cassandra's supported cluster operational procedures instead of copying to a new table. That task solves a different physical problem.
 
-## 8. Redis và Neo4j: khóa và tham chiếu có đặc điểm riêng
+## 8. Redis and Neo4j: Keys and References Have Distinct Characteristics
 
-### Redis: đổi keyspace an toàn
+### Redis: Safely Changing Keyspaces
 
-Redis thường có key phân tầng như `order:{tenant}:{orderId}`. Khi đổi prefix hoặc thêm tenant, cần xét TTL, kiểu dữ liệu, encoding, cache stampede và khả năng client còn đọc key cũ.
+Redis typically uses hierarchical keys such as `order:{tenant}:{orderId}`. When changing prefixes or adding a tenant, account for TTLs, data types, encodings, cache stampedes, and clients still reading old keys.
 
-- `SCAN` phù hợp để duyệt keyspace dần dần nhưng không phải một snapshot nhất quán; key có thể thay đổi trong quá trình quét, có thể thấy lặp và không bảo đảm không bỏ lỡ thay đổi đồng thời. Cần kết hợp ghi nhận mutation hoặc xây lại từ nguồn dữ liệu chuẩn.
-- `RENAME` có ý nghĩa thao tác trên key trong phạm vi máy/cluster được hỗ trợ. Với Redis Cluster, thao tác nhiều key thường bị ràng buộc **cùng hash slot**; không xem một lệnh rename xuyên slot như cách migration phổ quát.
-- Khi sao chép key cần bảo toàn hoặc tính lại TTL có chủ ý; cache của dữ liệu cũ có thể hết hạn trong lúc copy. Với dữ liệu cache tái tạo được, phát hành code đọc key v2 và nạp lại từ nguồn chuẩn thường dễ kiểm soát hơn chuyển mọi key cũ.
-- Với dữ liệu nghiệp vụ dùng Redis làm nguồn chuẩn, cần snapshot/backup và giao thức đồng bộ rõ ràng; không mặc định có thể xóa cache và dựng lại.
+- `SCAN` is suitable for iterating the keyspace incrementally, but it is not a consistent snapshot; keys can change during the scan, duplicates may appear, and concurrent mutations are not guaranteed to be captured. Pair it with mutation capture or rebuild from the authoritative source.
+- `RENAME` operates on keys within supported single-node/cluster limits. In Redis Cluster, multi-key operations are generally constrained to the **same hash slot**; do not treat cross-slot renaming as a universal migration mechanism.
+- When copying keys, preserve or intentionally recalculate TTLs; cached old data may expire during copy. For rebuildable cache data, deploying code that reads `v2` keys and repopulates from the source of truth is often easier to control than migrating every old key.
+- For business data where Redis is the source of truth, require snapshots/backups and an explicit synchronization protocol; never assume caches can simply be flushed and rebuilt.
 
-Nếu có cả key v1 và v2, đặt quy tắc nhất quán: dữ liệu v2 được chọn khi nào, trường hợp fallback có thể xảy ra và thời điểm ngừng đọc v1. Tránh dùng giá trị key v1 của một tenant để trả cho tenant khác.
+If both `v1` and `v2` keys exist, set a consistency rule: when `v2` data is preferred, when fallback occurs, and when `v1` reads stop. Prevent serving one tenant's `v1` key value to another tenant.
 
-### Neo4j: dùng khóa nghiệp vụ ổn định
+### Neo4j: Using Stable Business Keys
 
-Trong Neo4j, hãy ưu tiên property định danh nghiệp vụ cùng unique constraint phù hợp, thay vì dựa vào internal node ID như một định danh ổn định cho API hoặc migration.
+In Neo4j, prefer business-identifier properties with appropriate unique constraints rather than relying on internal node IDs as stable identifiers for APIs or migrations.
 
-Ví dụ định danh đơn hàng theo tenant trong graph:
+Example identifying tenant-scoped orders in a graph:
 
 ~~~cypher
 CREATE CONSTRAINT order_business_key IF NOT EXISTS
@@ -278,30 +278,30 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.orderId) IS UNIQUE;
 ~~~
 
-Constraint compound-property có thể phụ thuộc edition/phiên bản được triển khai; cần kiểm tra khả năng hỗ trợ của hệ Neo4j thực tế. Có thể dùng một property `orderKey` canonical và unique constraint trên property đó khi cần tính tương thích.
+Composite-property constraints may depend on the deployed edition/version; verify support in your actual Neo4j instance. A canonical `orderKey` property with a unique constraint on that property can be used when broader compatibility is needed.
 
-Khi đổi ID nghiệp vụ, những relationship đang nối với node hiện hữu cần được kiểm tra. Nếu giữ cùng node và sửa property có transaction/constraint phù hợp, các relationship vẫn gắn với node đó; nếu tạo node mới rồi chuyển dữ liệu, phải tái liên kết các relationship trước khi xóa node cũ. `MERGE` hỗ trợ định danh theo mẫu có index/constraint phù hợp nhưng bản thân nó không giải quyết tự động xung đột giữa nhiều nguồn cập nhật.
+When changing business IDs, inspect relationships attached to existing nodes. If keeping the same node and updating properties within an appropriate transaction/constraint, relationships stay attached; if creating a new node and migrating data, re-link relationships before deleting the old node. `MERGE` aids pattern-based identification with suitable indexes/constraints, but it does not automatically resolve conflicts across multiple update sources.
 
-## 9. Backfill và change stream: ngăn mất cập nhật và hồi sinh bản ghi xóa
+## 9. Backfill and Change Streams: Preventing Lost Updates and Resurrection of Deleted Records
 
-Đây là lỗi tinh vi nhất trong migration online:
+This is the subtlest failure mode in online migrations:
 
 ~~~mermaid
 sequenceDiagram
-    participant Source as Dữ liệu nguồn
+    participant Source as Source Data
     participant Copy as Backfill
-    participant Events as Luồng thay đổi
-    participant Target as Dữ liệu đích
-    Copy->>Source: Đọc order O, revision = 5
-    Source->>Events: Order O cập nhật revision = 6
-    Events->>Target: Ghi revision = 6
-    Copy->>Target: Ghi revision = 5 (đến muộn)
-    Note over Target: Nếu ghi đè mù, bản mới bị thay bởi dữ liệu cũ
+    participant Events as Change Stream
+    participant Target as Target Data
+    Copy->>Source: Read order O, revision = 5
+    Source->>Events: Order O updated to revision = 6
+    Events->>Target: Write revision = 6
+    Copy->>Target: Write revision = 5 (arrives late)
+    Note over Target: Blind overwrite replaces newer record with stale data
 ~~~
 
-Vì thế, **áp dụng ở đích phải có điều kiện**: chỉ nhận sự kiện nếu phiên bản cao hơn phiên bản đã áp dụng cho cùng khóa. Việc kiểm tra và ghi cần nguyên tử ở đích, hoặc ít nhất được tuần tự hóa theo entity; một lượt “đọc phiên bản rồi ghi” qua hai request riêng có thể bị race.
+Therefore, **target application must be conditional**: accept an event only if its version is higher than the version already applied for that key. The check-and-write must be atomic at the target, or at least serialized per entity; a separate "read version then write" across two requests is vulnerable to races.
 
-Pseudocode Java mô tả giao thức (các phương thức `applyIfNewer` và `commit` phải được triển khai theo datastore/broker thật):
+Java pseudocode describing the protocol (the `applyIfNewer` and `commit` methods must be implemented against the real datastore/broker):
 
 ~~~java
 record OrderChange(
@@ -314,24 +314,24 @@ record OrderChange(
 void consume(OrderChange event, String partition, long offset) {
     String key = OrderKeys.cacheKey(event.tenantId(), event.orderId());
 
-    // CAS hoặc upsert có điều kiện, nguyên tử theo một thực thể.
-    // Kể cả deletion cũng ghi tombstone/revision đủ lâu.
+    // Atomic CAS or conditional upsert per entity.
+    // Even deletions write a tombstone/revision retained long enough.
     target.applyIfNewer(key, event.revision(),
             event.deleted(), event.payload());
 
-    // Ack sau khi cập nhật đích đã bền vững.
-    // Nếu crash trước ack, broker gửi lại: xử lý trùng phải an toàn.
+    // Ack after target update is durable.
+    // If crash occurs before ack, broker redelivers: duplicate handling must be safe.
     checkpoints.commit(partition, offset);
 }
 ~~~
 
-**Không xóa vật lý ngay** nếu sự kiện cũ còn có thể đến sau. Ví dụ order ở revision 8 đã bị xóa, nhưng backfill mang revision 5 chạy muộn: nếu target không còn record hay tombstone thì nó có thể ghi lại revision 5 và “hồi sinh” order. Hãy lưu tombstone với revision/cutoff phù hợp tới khi chắc chắn mọi nguồn replay cũ đã hết khả năng quay lại. Thời gian giữ tombstone phải tính cả thời gian backfill, retry, log retention và cửa sổ rollback.
+**Do not physically delete immediately** if stale events can still arrive later. For example, if an order at revision 8 was deleted, a late-running backfill carrying revision 5 could write revision 5 back and "resurrect" the order if the target has no record or tombstone. Retain a tombstone with an appropriate revision/cutoff until all old replay sources can no longer return. Tombstone retention must cover backfill duration, retries, log retention, and the rollback window.
 
-Một `updatedAt` do các service tự ghi từ đồng hồ máy là cơ sở thứ tự yếu: clock skew có thể đảo dấu thời gian. Tốt hơn là sequence/revision đơn điệu theo thực thể tại nguồn chuẩn, hoặc token/offset được định nghĩa rõ theo stream (không tự so sánh offset giữa partition khác nhau). Khi có sửa đồng thời, phải xác định cơ chế giải quyết xung đột theo nghiệp vụ.
+A service-generated `updatedAt` from host clocks is a weak ordering basis: clock skew can invert timestamps. Prefer a monotonic per-entity sequence/revision at the source of truth, or well-defined stream tokens/offsets (never compare offsets across different partitions). When concurrent edits occur, define business conflict resolution rules.
 
-### Ghi dữ liệu nguồn và outbox từ Java
+### Writing Source Data and Outbox from Java
 
-Ví dụ ý tưởng với Spring Data MongoDB:
+Conceptual example with Spring Data MongoDB:
 
 ~~~java
 @Service
@@ -351,50 +351,50 @@ public class OrderApplicationService {
                 .orElseThrow();
         order.changeStatus(status);
 
-        // Entity có @Version và optimistic locking phù hợp.
+        // Entity has @Version and appropriate optimistic locking.
         orders.save(order);
 
-        // Cùng transaction MongoDB với cập nhật nguồn.
+        // Same MongoDB transaction as the source update.
         outbox.save(OrderChangedEvent.from(order));
     }
 }
 ~~~
 
-Đoạn mã minh họa **ý tưởng nghiệp vụ**, phụ thuộc các class repository/entity do dự án định nghĩa. `@Transactional` chỉ có tác dụng như mong muốn khi đã cấu hình `MongoTransactionManager`, sử dụng transaction-capable deployment và cùng resource/session phù hợp. `@Version` giúp tránh lost update theo phiên bản tại nguồn nếu cấu hình đúng; outbox event cần có `eventId` và `revision` ổn định. Không nên coi đoạn mã như một giao dịch xuyên MongoDB, Redis, Cassandra và Neo4j.
+This snippet illustrates the **business concept**, depending on project-defined repository/entity classes. `@Transactional` only behaves as intended when a `MongoTransactionManager` is configured, a transaction-capable deployment is used, and the same resource/session applies. `@Version` prevents lost updates at the source when configured properly; outbox events need stable `eventId` and `revision` values. Do not treat this snippet as a cross-store transaction spanning MongoDB, Redis, Cassandra, and Neo4j.
 
-Worker CDC/outbox nên ghi tiến độ theo từng partition, đo lag, có retry với backoff và dead-letter/reconciliation queue. Nếu thay đổi **partition key của event broker**, cùng một entity có thể chuyển sang partition mới; thứ tự theo partition cũ không còn tự được đảm bảo trên cả hai partition. Cần version fencing hoặc một pha drain/barrier rõ ràng.
+CDC/outbox workers should record per-partition progress, measure lag, and implement retries with backoff and a dead-letter/reconciliation queue. If changing the **event broker partition key**, the same entity may move to a new partition; ordering within the old partition is no longer automatically preserved across both partitions. Version fencing or an explicit drain/barrier phase is required.
 
-## 10. Chuyển đọc/ghi mà không gây split-brain
+## 10. Switching Reads/Writes Without Causing Split-Brain
 
-Một ma trận trạng thái vận hành giúp tránh để hai bên cùng là nguồn chuẩn:
+An operational state matrix helps prevent both sides from acting as the source of truth simultaneously:
 
-| Pha | Đọc của ứng dụng | Ghi nghiệp vụ | Đồng bộ | Điều kiện rời pha |
+| Phase | App Reads | Business Writes | Synchronization | Exit Criteria |
 | --- | --- | --- | --- | --- |
-| Chuẩn bị | Nguồn v1 | V1 | Bắt đầu outbox/CDC | Log capture sẵn sàng, schema v2 ổn định |
-| Backfill | V1 | V1 | Copy lịch sử + replay sang v2 | Độ phủ đạt yêu cầu, sai lệch có thể giải quyết |
-| Shadow/canary | Chủ yếu v1; so sánh kết quả v2 | V1 | Theo dõi offset/lag | Sai lệch về ngưỡng cho phép, p95 đạt yêu cầu |
-| Cutover | V2 cho nhóm đã chuyển | V2 theo kế hoạch chuyển nguồn chuẩn | Ngăn ghi v1 độc lập, duy trì đường phục hồi | Không có writer cũ, checkpoint phù hợp |
-| Ổn định | V2 | V2 | Theo dõi, đồng bộ ngược nếu chiến lược rollback yêu cầu | Hết cửa sổ rollback, các phụ thuộc v1 hết |
-| Thu hồi | V2 | V2 | Dừng path cũ | Đã xác minh backup/restore và kế hoạch lưu trữ |
+| Preparation | V1 source | V1 | Start outbox/CDC | Change capture ready, V2 schema stable |
+| Backfill | V1 | V1 | Copy history + replay to V2 | Coverage meets target, discrepancies resolvable |
+| Shadow/canary | Primarily V1; compare V2 results | V1 | Monitor offset/lag | Discrepancies within threshold, p95 meets target |
+| Cutover | V2 for migrated cohorts | V2 per authority-switch plan | Block independent V1 writes, keep recovery path | No old writers, checkpoints aligned |
+| Stabilization | V2 | V2 | Monitor, reverse-sync if rollback strategy requires | Rollback window closed, V1 dependencies gone |
+| Contract | V2 | V2 | Stop old paths | Backup/restore and retention plan verified |
 
-Lưu ý ở **cutover**: nếu v2 đã nhận ghi mới, việc “gạt feature flag về v1” có thể gây mất dữ liệu. Muốn rollback an toàn phải có một trong các phương án đã kiểm chứng: giữ đồng bộ ngược có kiểm soát, tạm dừng ghi để replay thay đổi từ v2 về v1, hoặc giữ một bản ghi sự kiện chuẩn để dựng lại. Cần một thời điểm quyết định sau đó rollback có thể phải trở thành **forward fix**.
+Note on **cutover**: once V2 has accepted new writes, simply "flipping a feature flag back to V1" can lose data. Safe rollback requires one of the tested options: maintaining controlled reverse synchronization, pausing writes to replay changes from V2 back to V1, or keeping an authoritative event log to rebuild. Define a point of no return after which rollback must become a **forward fix**.
 
-Đối với một API truy cập chéo hệ, route thống nhất tại service gateway/repository, tránh tình huống một request đọc v1 rồi ghi v2 trong cùng giao dịch nghiệp vụ mà không có quy tắc tương thích. Với nhiều instance Java, phiên bản cấu hình, schema contract và trạng thái cutover nên được theo dõi tập trung; cache cấu hình cũ có thể khiến instance tiếp tục ghi sai vị trí.
+For an API accessing across systems, route consistently at the service gateway/repository layer to avoid a single request reading V1 and writing V2 within one business operation without compatibility rules. Across multiple Java instances, configuration versions, schema contracts, and cutover state should be tracked centrally; stale config caches can cause an instance to keep writing to the wrong location.
 
-## 11. Đối soát: phải chứng minh đúng, không chỉ đủ số lượng
+## 11. Reconciliation: Proving Correctness, Not Just Matching Counts
 
-So sánh `count(*)` hay tổng số document chỉ phát hiện một phần lỗi. Hai bộ dữ liệu có cùng số record vẫn có thể khác nội dung hoặc đảo nhầm tenant.
+Comparing `count(*)` or total document counts detects only a subset of errors. Two datasets with identical record counts can still differ in content or mix up tenants.
 
-Các lớp kiểm tra nên gồm:
+Verification layers should include:
 
-- **Coverage:** phần trăm khóa nguồn đã ánh xạ sang đích; số khóa không xác định tenant; số bản ghi lỗi chuyển kiểu; số trùng đích.
-- **Tính mới:** `revision` hoặc watermark đích đã bắt kịp theo khóa/partition; event lag và số lần retry.
-- **Tính đúng:** so sánh một dạng serialize canonical của trường nghiệp vụ, checksum theo bucket hoặc tập mẫu phân tầng; kiểm tra cả dữ liệu bị xóa/tombstone.
-- **Bất biến nghiệp vụ:** mỗi đơn thuộc đúng tenant, không trùng khóa, tổng tiền đúng, order và payment có quan hệ hợp lệ, không sinh thông tin nhạy cảm ra tenant khác.
-- **Tính năng và hiệu năng:** các truy vấn chính cho kết quả và thứ tự tương đương theo hợp đồng; latency, error rate, hot key/partition, chi phí index và dung lượng disk nằm trong hạn mức.
-- **Khả năng phục hồi:** thử restart worker từ checkpoint, replay trùng một đoạn log, fail một batch và khôi phục dữ liệu sau khi rollback có kiểm soát.
+- **Coverage:** percentage of source keys mapped to target; count of unresolved tenant keys; count of type-conversion failures; count of target duplicates.
+- **Freshness:** whether target `revision` or watermark has caught up per key/partition; event lag and retry counts.
+- **Correctness:** compare a canonical serialized representation of business fields, bucketed checksums, or stratified samples; check deleted/tombstoned records as well.
+- **Business invariants:** each order belongs to the right tenant, no duplicate keys, accurate totals, valid order-payment links, no sensitive data leaking across tenants.
+- **Functionality and performance:** key queries return equivalent results and ordering per contract; latency, error rates, hot keys/partitions, index overhead, and disk usage stay within limits.
+- **Recoverability:** test restarting workers from checkpoints, replaying duplicate log segments, failing a batch, and restoring data after a controlled rollback.
 
-**Mẫu báo cáo đối soát** cho mỗi đơn vị migration:
+**Sample reconciliation report** per migration unit:
 
 ~~~yaml
 migrationId: "orders-tenant-key-v2"
@@ -411,42 +411,41 @@ missingDeletes: 0
 comparisonResult: PASS
 ~~~
 
-Các vị trí log, số lượng và khoảng dữ liệu trong ví dụ là minh họa; khi áp dụng cần lấy từ cơ chế checkpoint thực sự, có cách đối chiếu dữ liệu đang thay đổi và ghi nhận bằng chứng. Đừng lưu một con số `PASS` mà không lưu phiên bản code đối soát, phạm vi và thời điểm đo.
+The log positions, counts, and ranges in the example are illustrative; in practice they must come from the real checkpointing mechanism, with a way to reconcile live changing data and record evidence. Never store a bare `PASS` without recording the reconciler code version, scope, and measurement timestamp.
 
-## 12. Một số bẫy triển khai quan trọng
+## 12. Key Implementation Pitfalls
 
-| Bẫy | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Bắt đầu backfill trước khi thu thay đổi và không giữ snapshot mốc | Bỏ sót các cập nhật đang chạy | Thiết lập CDC/outbox cùng watermark trước; xác minh khoảng log liên tục |
-| Sao chép ghi đè vô điều kiện | Backfill revision cũ thay thế update mới | CAS/version monotonic tại đích |
-| Xóa vật lý ngay khi nhận delete event | Bản copy cũ hồi sinh dữ liệu | Tombstone/revision marker đủ dài |
-| Đổi khóa mà quên hệ thống sử dụng tham chiếu | API, cache hoặc consumer đọc nhầm/không tìm thấy | Danh sách phụ thuộc và giai đoạn alias có kiểm soát |
-| Ghi v1 và v2 trực tiếp rồi bỏ qua lỗi một bên | Hai nguồn dữ liệu khác nhau lâu dài | Một source of truth + outbox/CDC, idempotent replay |
-| Đổi partition key nhưng giữ nguyên truy vấn | Full scan, hotspot hoặc truy vấn không thực hiện được | Thiết kế bảng theo access pattern và benchmark |
-| Chuyển toàn bộ traffic cùng lúc | Không có tín hiệu sớm trước khi quá tải | Shadow read, canary và threshold rollback |
-| Thử rollback mà không nghĩ đến ghi mới v2 | Mất các thay đổi sau cutover | Cửa sổ rollback có replay/sync-back hoặc forward fix |
-| Quên TTL và dữ liệu hết hạn | Tồn tại dữ liệu quá lâu hoặc mất dữ liệu sớm | Quy tắc TTL tại mốc copy, kiểm thử expiration |
-| Chỉ chạy test với dữ liệu tĩnh | Không phát hiện race khi cập nhật/xóa đồng thời | Tạo concurrent traffic và inject failure trong môi trường thử |
+| Starting backfill before change capture without a snapshot boundary | Ongoing updates are missed | Set up CDC/outbox with watermark first; verify continuous log coverage |
+| Blindly overwriting on copy | Stale-revision backfill replaces newer updates | CAS / monotonic per-entity version at target |
+| Physically deleting immediately on delete event | Stale copy resurrects data | Retain tombstones/revision markers long enough |
+| Changing keys while forgetting downstream references | APIs, caches, or consumers misread or fail lookups | Dependency inventory and controlled alias phase |
+| Directly dual-writing V1 and V2 and ignoring one-sided errors | Persistent divergence between stores | Single source of truth + outbox/CDC, idempotent replay |
+| Changing partition key while keeping old queries | Full scans, hotspots, or unsupported queries | Design tables for access patterns and benchmark |
+| Shifting all traffic at once | No early warning before overload | Shadow reads, canaries, and rollback thresholds |
+| Attempting rollback without accounting for new V2 writes | Post-cutover changes are lost | Rollback window with replay/reverse-sync or forward fix |
+| Forgetting TTLs and expiring data | Data outlives retention or expires prematurely | TTL rules at copy time, test expiration |
+| Testing only against static data | Misses races under concurrent updates/deletes | Generate concurrent traffic and inject failures in staging |
 
-## 13. Bài thực hành: từ khóa `orderId` sang `(tenantId, orderId)`
+## 13. Hands-On Lab: From `orderId` Key to `(tenantId, orderId)`
 
-Xây dựng một ứng dụng Java thử nghiệm trên MongoDB với hai collection `orders_v1` và `orders_v2`. Dữ liệu ban đầu gồm nhiều tenant và có một số đơn ở hai tenant cùng `orderId` (lưu ý cấu trúc v1 phải cho phép hiện diện các bản ghi hợp lệ, chẳng hạn đang dùng khóa nội bộ hoặc dữ liệu nằm ở các namespace riêng; không thể tạo hai document cùng `_id` trong một collection).
+Build a prototype Java application on MongoDB with two collections `orders_v1` and `orders_v2`. Initial data spans multiple tenants and includes orders across two tenants sharing the same `orderId` (note that the V1 structure must validly allow such records, e.g., using an internal key or separate namespaces; two documents cannot share the same `_id` in a single collection).
 
-1. **Thiết kế:** mô tả khóa logic/khóa vật lý nguồn, ánh xạ đích, index, API có tenant và quy tắc xử lý khóa trùng; xác định bất biến bảo mật theo tenant.
-2. **Chuẩn bị:** tạo collection v2 và index cần thiết; cập nhật ứng dụng để ghi nguồn v1 cùng outbox trong transaction MongoDB được hỗ trợ.
-3. **Tạo tải:** chạy các luồng tạo/sửa/xóa order trong khi worker backfill đang quét từng batch với checkpoint.
-4. **Đồng bộ:** tiêu thụ outbox sang v2 theo `revision`; cố tình gửi lại event cũ và thử ghi backfill sau event mới; xác nhận không xảy ra ghi đè phiên bản.
-5. **Kiểm tra:** đối chiếu số khóa, checksum thuộc tính, tombstone, cùng tenant; chạy shadow reads và đo độ trễ.
-6. **Chuyển đổi:** bật đọc v2 cho một nhóm traffic, chuyển nguồn ghi khi đạt tiêu chí; mô phỏng lỗi consumer và khôi phục từ checkpoint.
-7. **Rollback:** thử quay lại nguồn v1 sau khi có ghi mới ở v2 bằng phương án đồng bộ ngược hoặc replay đã thiết kế; ghi rõ lúc nào không còn rollback an toàn.
+1. **Design:** specify logical/physical source keys, target mapping, indexes, tenant-scoped APIs, and duplicate-key handling rules; define tenant-isolation security invariants.
+2. **Prepare:** create the V2 collection and required indexes; update the application to write V1 and an outbox entry within a supported MongoDB transaction.
+3. **Generate load:** run concurrent order create/update/delete streams while a backfill worker scans in batches with checkpoints.
+4. **Synchronize:** consume the outbox into V2 ordered by `revision`; intentionally replay stale events and attempt a backfill write after a newer event; verify no version overwrite occurs.
+5. **Verify:** reconcile key counts, attribute checksums, tombstones, and tenant alignment; run shadow reads and measure latency.
+6. **Switch:** enable V2 reads for a traffic cohort, switch write authority once criteria are met; simulate consumer failure and recover from checkpoint.
+7. **Rollback:** test reverting to the V1 source after new V2 writes occur using the designed reverse-sync or replay plan; document the exact point where safe rollback ends.
 
-Có thể mở rộng cùng bài thực hành với Redis cache `order:v2:...` hoặc Cassandra `orders_by_tenant_month` để đánh giá tác động lên partition key và truy vấn. Nếu thử migration trên hệ đa node, chạy tải với phân bố tenant lệch thực tế và theo dõi write amplification.
+You can extend the same lab with a Redis cache `order:v2:...` or Cassandra `orders_by_tenant_month` to evaluate impacts on partition keys and queries. If testing on a multi-node setup, run workloads with realistic tenant skew and monitor write amplification.
 
-**Tiêu chí hoàn thành:** giải thích được mốc thu thay đổi, chứng minh bản ghi cập nhật/xóa trong lúc backfill không bị mất, không có va chạm khóa xuyên tenant, xác định được nguồn chuẩn ở từng pha và có bằng chứng đối soát trước/sau cutover.
+**Completion criteria:** explain the change-capture boundary, prove records updated/deleted during backfill are not lost, zero cross-tenant key collisions, identify the source of truth in every phase, and provide reconciliation evidence before and after cutover.
 
-## 14. Checklist quyết định trước khi vận hành
+## 14. Pre-Operation Decision Checklist
 
-Trước khi chạy migration, nhóm triển khai phải trả lời rõ: khóa mới có duy nhất và định tuyến đúng không; mọi writer/reader và tham chiếu đã được liệt kê chưa; log thay đổi bắt đầu từ mốc nào; retention có đủ để backfill và retry không; quy tắc revision/tombstone có ngăn dữ liệu cũ ghi đè không; Cassandra/MongoDB/Redis/Neo4j có hỗ trợ đúng thao tác định thực hiện không; đã thử rollback sau khi phát sinh ghi vào cấu trúc mới chưa; và ai có quyền quyết định cutover khi các chỉ số không đạt.
+Before running the migration, the deployment team must clearly answer: are the new keys unique and routed correctly; have all writers, readers, and references been inventoried; at what point does the change log begin; is retention long enough for backfill and retries; do revision/tombstone rules prevent stale data overwrites; do Cassandra/MongoDB/Redis/Neo4j support the exact planned operations; has rollback been tested after new writes hit the new structure; and who holds authority to decide cutover if metrics miss targets?
 
-Một cuộc tiến hóa dữ liệu an toàn kết thúc khi **mô hình mới đã trở thành nguồn chuẩn được xác nhận**, tất cả luồng cập nhật và truy vấn đáp ứng bất biến, backup/restore được kiểm thử và không còn phụ thuộc bắt buộc vào khóa hoặc collection cũ. Thời điểm job copy hoàn tất chỉ là một cột mốc trong quá trình đó.
-
+A safe data evolution concludes when **the new model has become the confirmed source of truth**, all update and query flows satisfy invariants, backup/restore has been tested, and no mandatory dependency on the old key or collection remains. The moment the copy job finishes is only one milestone along that journey.

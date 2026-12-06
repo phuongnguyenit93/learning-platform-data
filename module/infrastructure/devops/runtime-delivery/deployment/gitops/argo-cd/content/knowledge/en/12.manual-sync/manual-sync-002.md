@@ -1,58 +1,58 @@
-# Sử dụng UI hoặc `argocd app sync` để đồng bộ
+# Using the UI or `argocd app sync` to synchronize
 
-## 1. Mục tiêu của một lần đồng bộ thủ công
+## 1. The goal of a manual sync
 
-Một thay đổi đã được merge vào Git chưa đồng nghĩa thay đổi đó đã chạy trên Kubernetes. Với Application dùng chính sách đồng bộ thủ công, Argo CD vẫn quan sát nguồn, tạo manifest mong muốn và so sánh với cluster. Người vận hành quyết định thời điểm bắt đầu một sync operation.
+A change merged into Git does not automatically mean that change is running on Kubernetes. For an Application using a manual sync policy, Argo CD still observes the source, renders the desired manifests, and compares them against the cluster. The operator decides when to start a sync operation.
 
-Ví dụ, Git đã đổi ConfigMap từ `message: release-a` sang `message: release-b`, còn cluster vẫn giữ `release-a`. Application có thể hiển thị `OutOfSync`. Người vận hành kiểm tra đúng commit, đúng môi trường và phần chênh lệch, sau đó đồng bộ bằng UI hoặc CLI. Hai cách này cùng yêu cầu Argo CD thực hiện operation; không cần thực hiện cả hai cho cùng một thay đổi.
+For example, Git has changed a ConfigMap from `message: release-a` to `message: release-b`, while the cluster still holds `release-a`. The Application may show `OutOfSync`. The operator verifies the right commit, the right environment, and the differences, then syncs via the UI or CLI. Both methods ask Argo CD to execute the operation; there is no need to run both for the same change.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Xác định đúng Argo CD server, Application, nguồn và đích trước khi đồng bộ.
-- Thực hiện một lần sync bằng UI hoặc `argocd app sync`.
-- Đọc kết quả operation, kết quả từng resource và trạng thái ứng dụng sau đó.
-- Nhận biết trường hợp phải sửa nguồn, quyền hoặc môi trường trước khi thử lại.
+- Identify the right Argo CD server, Application, source, and destination before syncing.
+- Run a sync using the UI or `argocd app sync`.
+- Read the operation outcome, individual resource results, and Application status afterward.
+- Recognize when you must fix the source, permissions, or environment before retrying.
 
-Trọng tâm là một Application đã tồn tại. Việc cài Argo CD, kết nối repository, tạo Application và thiết kế quy trình phê duyệt là các bước chuẩn bị riêng.
+The focus is on an existing Application. Installing Argo CD, connecting repositories, creating Applications, and designing approval workflows are separate prerequisites.
 
-## 2. Phân biệt sync với các thao tác quan sát
+## 2. Distinguishing sync from observation operations
 
-| Thao tác | Mục đích | Có yêu cầu triển khai thay đổi lên resource đích không? |
+| Action | Purpose | Does it request deploying changes to target resources? |
 |---|---|---|
-| Refresh | Cập nhật dữ liệu so sánh và trạng thái Application | Không phải yêu cầu sync |
-| Hard refresh | Làm mới thêm cache manifest đích | Không phải yêu cầu sync |
-| Diff | Xem khác biệt giữa trạng thái mong muốn và trạng thái đang chạy | Không |
-| Sync | Khởi tạo operation áp dụng trạng thái được chọn | Có |
-| Wait | Chờ những điều kiện trạng thái được chỉ định | Không khởi tạo sync |
-| Rollback | Triển khai lại một trạng thái triển khai trước đó theo cơ chế rollback | Là operation riêng, cần xem xét trạng thái nguồn |
+| Refresh | Update comparison data and Application status | Not a sync request |
+| Hard refresh | Also refresh target manifest cache | Not a sync request |
+| Diff | View differences between desired state and running state | No |
+| Sync | Initiate an operation to apply the selected state | Yes |
+| Wait | Wait for specified status conditions | Does not initiate a sync |
+| Rollback | Redeploy a previous deployment state via the rollback mechanism | Separate operation; requires reviewing source state |
 
-Refresh có thể khiến bạn nhìn thấy thay đổi mới trong Git. Bấm Refresh liên tục không thay cho Sync. Ngược lại, nếu Application đang bật automated sync, một lần reconcile có thể dẫn tới đồng bộ tự động theo chính sách đó. Khi thực hành đồng bộ thủ công, hãy xác nhận chính sách thực tế trước khi quan sát hành vi. Tham khảo chức năng các cờ refresh trong [lệnh `argocd app get`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+Refresh can make you see new changes in Git. Clicking Refresh repeatedly does not substitute for Sync. Conversely, if the Application has automated sync enabled, a reconciliation may trigger an automatic sync according to that policy. When practicing manual sync, verify the actual policy before observing behavior. Refer to the refresh flags in the [`argocd app get` command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-Một lần sync cũng không sửa commit trong repository. Nếu bạn triển khai một revision khác với revision Application đang theo dõi, việc so sánh tiếp theo vẫn dựa trên cấu hình nguồn hiện hành của Application.
+A sync also does not modify commits in the repository. If you deploy a revision different from the one the Application is tracking, subsequent comparisons still rely on the Application's current source configuration.
 
-## 3. Xác nhận danh tính và phạm vi trước khi thao tác
+## 3. Confirming identity and scope before acting
 
-Tên `payment` có thể xuất hiện ở cả môi trường thử nghiệm và sản xuất. Chỉ kiểm tra tên ứng dụng là chưa đủ. Trước khi đồng bộ, ghi lại:
+The name `payment` can appear in both staging and production environments. Checking only the application name is not enough. Before syncing, record:
 
-1. Địa chỉ Argo CD server và tài khoản đang đăng nhập.
-2. Tên Application, namespace chứa Application và AppProject của nó.
-3. Repository, đường dẫn hoặc chart, cùng revision của từng nguồn.
-4. Cluster đích và namespace đích.
-5. Sync policy, sync options và các annotation ảnh hưởng tới operation.
+1. The Argo CD server address and logged-in account.
+2. The Application name, Application namespace, and its AppProject.
+3. The repository, path or chart, and revision of each source.
+4. The destination cluster and destination namespace.
+5. The sync policy, sync options, and annotations affecting operations.
 
-Namespace chứa đối tượng Application thuộc phía quản lý Argo CD. Namespace đích chứa workload được triển khai. Hai namespace này có thể khác nhau. Cờ `--app-namespace` dùng để chọn namespace của Application khi hệ thống hỗ trợ Application ở nhiều namespace; nó không đổi đích triển khai workload.
+The namespace containing the Application object belongs to Argo CD management. The destination namespace holds the deployed workloads. These two namespaces can differ. The `--app-namespace` flag selects the Application's namespace when the system supports Applications in multiple namespaces; it does not change the workload deployment destination.
 
-Trong chế độ CLI thông thường kết nối Argo CD API server, Argo CD context và Kubernetes context là hai cấu hình khác nhau. Lệnh sau liệt kê các Argo CD context đã cấu hình:
+In normal CLI mode connecting to the Argo CD API server, the Argo CD context and Kubernetes context are two separate configurations. The following command lists configured Argo CD contexts:
 
 ```sh
 argocd context
 ```
 
-Các ví dụ tiếp theo chỉ định `--argocd-context lab-argocd` để làm rõ server được sử dụng. Hãy thay `lab-argocd` bằng context thật đã đăng nhập. Không suy luận rằng đổi context của `kubectl` sẽ tự chuyển đích của Application. Đích đó nằm trong `spec.destination` và được Argo CD sử dụng khi đồng bộ. Cách liệt kê/chọn context được mô tả trong [tài liệu `argocd context`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_context/).
+The examples below specify `--argocd-context lab-argocd` to make the server being used explicit. Replace `lab-argocd` with a real logged-in context. Do not assume that switching `kubectl` context automatically changes the Application's destination. That destination lives in `spec.destination` and is used by Argo CD during sync. Listing/selecting contexts is described in the [`argocd context` documentation](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_context/).
 
-## 4. Đọc nguồn, manifest và diff
+## 4. Reading source, manifests, and diff
 
-Giả sử Application lab có tên `manual-sync-lab`. Đầu tiên cập nhật dữ liệu và xem thông tin của nó:
+Assume the lab Application is named `manual-sync-lab`. First refresh data and inspect its details:
 
 ```sh
 argocd app get manual-sync-lab --argocd-context lab-argocd --refresh
@@ -61,89 +61,89 @@ argocd app manifests manual-sync-lab --argocd-context lab-argocd
 argocd app diff manual-sync-lab --argocd-context lab-argocd
 ```
 
-Thông tin Application giúp xác nhận nguồn và đích. Manifest cho biết đầu ra thực tế sau khi Helm, Kustomize hoặc công cụ tương ứng render. Diff giúp xác định field nào sẽ thay đổi so với live resource. Không chỉ đọc file YAML nguồn rồi bỏ qua các tham số override hay quá trình render.
+Application details confirm the source and destination. Manifests show the actual output after Helm, Kustomize, or the corresponding tool renders them. Diff helps identify which fields will change compared to live resources. Do not just read source YAML files while ignoring parameter overrides or the rendering process.
 
-Khi đọc diff, trả lời ba câu hỏi: resource nào được tạo, resource nào được cập nhật và resource nào chỉ còn ở cluster nhưng không còn trong tập đích? Đặc biệt chú ý thay đổi namespace, selector, tên resource và thông tin lưu trữ. Một đổi tên có thể trở thành tạo resource mới và để lại resource cũ cần xử lý riêng.
+When reading the diff, answer three questions: which resources will be created, which resources will be updated, and which resources exist only in the cluster and are no longer in the target set? Pay special attention to changes in namespace, selectors, resource names, and storage specifications. A rename can turn into creating a new resource and leaving an old resource behind that needs separate handling.
 
-Lệnh diff có thể trả mã khác không khi phát hiện khác biệt. Trong script, cần phân biệt trường hợp có diff với lỗi lấy dữ liệu hoặc render; tài liệu hiện hành quy định mã `1` cho khác biệt và `2` cho lỗi chung. Ngoài ra, `argocd app diff` bỏ qua Kubernetes Secret, nên không dùng việc không thấy Secret trong diff để kết luận dữ liệu Secret không thay đổi. Xem [tham chiếu `argocd app diff`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+The diff command can return a non-zero exit code when differences are detected. In scripts, distinguish between differences found and errors fetching data or rendering; current documentation specifies exit code `1` for differences and `2` for general errors. Additionally, `argocd app diff` omits Kubernetes Secrets, so do not use the absence of a Secret in the diff to conclude Secret data has not changed. See the [`argocd app diff` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Không đưa dữ liệu bí mật từ manifest hoặc đầu ra chẩn đoán vào biên bản chia sẻ rộng rãi. Với bài lab này, chỉ dùng ConfigMap chứa chuỗi minh họa.
+Do not include sensitive data from manifests or diagnostic output in widely shared reports. For this lab, only use a ConfigMap containing an illustrative string.
 
-## 5. Đồng bộ bằng giao diện web
+## 5. Syncing via the web UI
 
-Luồng cơ bản trong UI là mở Application, chọn **Sync**, kiểm tra bảng tùy chọn rồi chọn **Synchronize**. Tên nút và vị trí hiển thị có thể thay đổi giữa các phiên bản. Luồng này được giới thiệu trong [Getting Started của Argo CD](https://argo-cd.readthedocs.io/en/stable/getting_started/).
+The basic UI flow is to open the Application, select **Sync**, review the options panel, and select **Synchronize**. Button names and layout positions may vary between versions. This flow is introduced in [Argo CD Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/).
 
-Thực hiện theo trình tự sau:
+Follow this sequence:
 
-1. Mở đúng địa chỉ Argo CD, tìm và mở `manual-sync-lab`.
-2. Xác nhận project, repository, path/chart và destination ngay trong chi tiết Application.
-3. Làm mới dữ liệu khi cần, xem diff và ghi nhận revision đang được hiển thị.
-4. Bấm **Sync** để mở bảng cấu hình operation.
-5. Kiểm tra revision và tập resource được chọn. Với bài lab, đồng bộ toàn bộ Application.
-6. Kiểm tra các tùy chọn như prune, force, replace và dry run. Chỉ bật tùy chọn có mục đích rõ ràng.
-7. Bấm **Synchronize** một lần, sau đó theo dõi operation vừa được tạo.
+1. Open the right Argo CD address, find and open `manual-sync-lab`.
+2. Confirm the project, repository, path/chart, and destination directly in the Application details.
+3. Refresh data if needed, inspect the diff, and note the revision being displayed.
+4. Click **Sync** to open the operation configuration panel.
+5. Check the revision and the selected resource set. For the lab, sync the entire Application.
+6. Check options such as prune, force, replace, and dry run. Only enable options with a clear purpose.
+7. Click **Synchronize** once, then monitor the operation that was created.
 
-Nếu bảng hiển thị nhiều revision do Application có nhiều source, phải đọc đúng source tương ứng. Không xem một commit Git của kho values như thể đó là phiên bản Helm chart.
+If the panel displays multiple revisions because the Application has multiple sources, read each corresponding source carefully. Do not treat a Git commit of a values repository as if it were a Helm chart version.
 
-Sau khi xác nhận, mở thông tin operation và các resource liên quan. Tìm trạng thái thành công/thất bại, thông báo lỗi, resource đã áp dụng và resource chưa xử lý. Chỉ nhìn màu tổng hợp trên danh sách Applications dễ bỏ qua một hook đang chờ hoặc một resource bị từ chối.
+After confirming, open the operation details and related resources. Look for success/failure status, error messages, applied resources, and unprocessed resources. Looking only at the summary color in the Applications list easily misses a waiting hook or a rejected resource.
 
-Không mặc định mọi màn hình xác nhận đều chọn toàn bộ resource. Nếu trước đó bạn đã chọn một số resource trong cây, hãy kiểm tra phạm vi được đưa vào bảng Sync. Việc chọn một phần có ý nghĩa khác với đồng bộ toàn Application.
+Do not assume every confirmation screen selects all resources. If you previously selected some resources in the tree, check the scope included in the Sync panel. Partial selection means something different from syncing the entire Application.
 
-## 6. Đồng bộ bằng CLI
+## 6. Syncing via the CLI
 
-Sau khi đã kiểm tra nguồn, đích và diff, lệnh tối thiểu cho một Application là:
+After checking the source, destination, and diff, the minimal command for an Application is:
 
 ```sh
 argocd app sync manual-sync-lab --argocd-context lab-argocd
 ```
 
-Lệnh này yêu cầu Argo CD bắt đầu sync. Nó không gọi `kubectl apply` từ máy của bạn để triển khai trực tiếp vào destination cluster. Argo CD thực thi operation bằng cơ chế và quyền truy cập cluster được cấu hình cho hệ thống.
+This command asks Argo CD to start a sync. It does not invoke `kubectl apply` from your machine to deploy directly to the destination cluster. Argo CD executes the operation using the mechanism and cluster access permissions configured for the system.
 
-Ví dụ cố ý chọn một Application theo tên. CLI còn hỗ trợ nhiều tên, selector hoặc project. Khi mới vận hành, tránh sao chép một lệnh chọn hàng loạt chỉ để tiết kiệm thao tác: số Application nằm trong phạm vi là một phần của quyết định triển khai.
+The example intentionally selects a single Application by name. The CLI also supports multiple names, selectors, or projects. When starting out operationally, avoid copying a bulk-selection command just to save keystrokes: how many Applications are in scope is part of the deployment decision.
 
-Mặc định không thêm `--async` trong luồng học này. Nếu dùng `--async`, CLI gửi yêu cầu rồi tiếp tục mà không chờ sync hoàn tất; bước quan sát và chờ kết quả vẫn cần được thực hiện sau đó. Một yêu cầu được server chấp nhận chưa chứng minh workload đã hoạt động. Các dạng lệnh và tùy chọn được mô tả trong [tham chiếu `argocd app sync`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+By default, do not add `--async` in this learning flow. With `--async`, the CLI sends the request and proceeds without waiting for the sync to finish; observing and waiting for the result still must happen afterward. A server accepting a request does not prove the workload is running. Command forms and options are described in the [`argocd app sync` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-Không giả định CLI luôn hỏi xác nhận tương tác. Hãy hoàn tất kiểm tra trước lệnh thay đổi trạng thái. Nếu phiên bản đang dùng hỗ trợ `--preview-changes`, có thể dùng nó để xem diff và xác nhận trong cùng luồng CLI; vẫn phải hiểu revision, phạm vi và sync options.
+Do not assume the CLI always prompts interactively for confirmation. Complete your checks before running state-changing commands. If your version supports `--preview-changes`, you can use it to view the diff and confirm in the same CLI flow; you still need to understand the revision, scope, and sync options.
 
-## 7. Chọn đúng revision cho operation
+## 7. Selecting the right revision for the operation
 
-Khi `targetRevision` trỏ tới branch như `main`, branch có thể tiến thêm commit trong khoảng thời gian từ lúc xem diff tới lúc gửi yêu cầu sync. Người vận hành cần biết lần triển khai được duyệt là triển khai đầu branch tại thời điểm chạy hay một commit cụ thể.
+When `targetRevision` points to a branch like `main`, the branch can advance by new commits between inspecting the diff and sending the sync request. The operator needs to know whether the approved deployment is the tip of the branch at execution time or a specific commit.
 
-Với Application một nguồn Git, có thể yêu cầu sync theo revision đã chọn:
+For a single-source Git Application, you can request a sync at a chosen revision:
 
 ```sh
-argocd app sync manual-sync-lab --argocd-context lab-argocd --revision COMMIT_DA_DUYET
+argocd app sync manual-sync-lab --argocd-context lab-argocd --revision APPROVED_COMMIT
 ```
 
-`COMMIT_DA_DUYET` là chỗ giữ chỗ, phải thay bằng revision thật đã kiểm tra. Dùng đầy đủ commit SHA khi quy trình cần định danh chính xác commit. Kiểm tra manifest và diff ở chính revision đó bằng các tùy chọn revision được CLI phiên bản đang dùng hỗ trợ. Không dùng diff của commit A để duyệt operation triển khai commit B.
+`APPROVED_COMMIT` is a placeholder and must be replaced with the real verified revision. Use the full commit SHA when the workflow requires exact commit identification. Inspect manifests and diff at that exact revision using the revision options supported by your CLI version. Do not use the diff of commit A to approve an operation deploying commit B.
 
-Cờ `--revision` chọn revision cho lần sync và vẫn giữ các parameter override. Nó không tự chuyển `spec.source.targetRevision` sang commit đó và không tạo commit mới trong Git. Nếu Application tiếp tục theo `main`, một lần so sánh sau có thể hiển thị `OutOfSync` với đầu branch mới hơn. Muốn thay đổi đích mong muốn lâu dài, cập nhật cấu hình nguồn qua nơi quản lý Application.
+The `--revision` flag selects the revision for that sync and preserves parameter overrides. It does not automatically switch `spec.source.targetRevision` to that commit and does not create a new commit in Git. If the Application continues tracking `main`, a subsequent comparison may show `OutOfSync` against the newer branch tip. To change the desired target long-term, update the source configuration through where the Application is managed.
 
-Với nhiều nguồn, cần ánh xạ từng revision tới source tương ứng. CLI hỗ trợ `--revisions` kết hợp `--source-positions` hoặc `--source-names`; vị trí source bắt đầu từ 1. Chỉ dùng cú pháp phù hợp với phiên bản CLI/server và xác nhận đủ các nguồn liên quan. Xem các ví dụ nhiều nguồn trong [lệnh sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+With multiple sources, map each revision to its corresponding source. The CLI supports `--revisions` combined with `--source-positions` or `--source-names`; source positions start at 1. Use only syntax compatible with your CLI/server version and verify all relevant sources. See the multi-source examples in the [sync command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-Một commit Git cố định cũng chưa đảm bảo image tag, dependency từ xa hay chart bên ngoài bất biến. Hồ sơ triển khai nên nhận diện những đầu vào thực tế quan trọng với ứng dụng.
+A pinned Git commit still does not guarantee immutable image tags, remote dependencies, or external charts. Deployment records should identify the actual inputs that matter to the application.
 
-## 8. Hiểu các tùy chọn trước khi bật
+## 8. Understanding options before enabling them
 
-| Tùy chọn hoặc cơ chế | Ý nghĩa cần xem xét |
+| Option or mechanism | Consideration to review |
 |---|---|
-| Prune | Cho phép xóa resource do Application quản lý nhưng không còn thuộc tập manifest đích, theo chính sách áp dụng |
-| Dry run | Xem trước việc áp dụng, giúp phát hiện một số vấn đề trước khi ghi lên cluster |
-| Force / Replace | Thay đổi cách xử lý resource; có thể dẫn đến thay thế hoặc tái tạo và gây gián đoạn |
-| Sync options của Application/resource | Vẫn có thể tác động dù dòng lệnh bạn gõ rất ngắn |
-| Resource selection | Giới hạn operation vào tập resource được chọn |
+| Prune | Allows deleting resources managed by the Application that are no longer in the target manifest set, per active policy |
+| Dry run | Previews the apply, helping catch some issues before writing to the cluster |
+| Force / Replace | Changes how resources are processed; can lead to replacement or recreation and cause disruption |
+| Application/resource sync options | Can still take effect even if the command line you typed is very short |
+| Resource selection | Restricts the operation to the selected set of resources |
 
-Trong bài lab cập nhật một ConfigMap giữ nguyên tên, không cần bật prune. Ở ứng dụng thật, không prune khi đã xóa manifest khỏi Git có thể để lại tài nguyên cũ. Chọn prune là quyết định về vòng đời resource, không phải cách làm cho mọi trạng thái `OutOfSync` biến mất.
+In the lab updating a ConfigMap that keeps the same name, enabling prune is unnecessary. In real applications, not pruning after deleting manifests from Git can leave old resources behind. Choosing prune is a resource lifecycle decision, not a way to make every `OutOfSync` status disappear.
 
-Đừng thêm force hoặc replace chỉ vì một lần sync báo lỗi. Lỗi immutable field cần được đánh giá theo vòng đời workload và dữ liệu; lỗi quyền cần sửa quyền phù hợp; lỗi render cần sửa đầu vào. Đổi cách áp dụng không giải quyết mọi nhóm lỗi.
+Do not add force or replace just because a sync reports an error. Immutable field errors must be evaluated against workload and data lifecycles; permission errors require fixing the appropriate permissions; render errors require fixing inputs. Changing how resources are applied does not solve every class of error.
 
-Dry run hữu ích để thăm dò, nhưng kết quả đó không bảo đảm rollout, health check, kết nối dịch vụ và nghiệp vụ sẽ thành công khi triển khai thật. Admission, trạng thái cluster và các controller có thể thay đổi giữa hai thời điểm.
+Dry run is useful for probing, but its result does not guarantee rollout, health checks, service connectivity, and business logic will succeed during a real deployment. Admission, cluster state, and controllers can change between the two points in time.
 
-Trước operation, kiểm tra cả `spec.syncPolicy.syncOptions` và annotation `argocd.argoproj.io/sync-options` trên resource. Các tùy chọn về apply, prune, validation hoặc xử lý namespace cần được hiểu theo tài liệu của phiên bản đang chạy. Xem [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+Before the operation, check both `spec.syncPolicy.syncOptions` and the `argocd.argoproj.io/sync-options` annotation on resources. Options for apply, prune, validation, or namespace handling must be understood from the documentation for the running version. See [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-## 9. Theo dõi operation và trạng thái sau sync
+## 9. Monitoring the operation and post-sync status
 
-Sau khi gửi yêu cầu, dùng các lệnh quan sát:
+After sending the request, use observation commands:
 
 ```sh
 argocd app get manual-sync-lab --argocd-context lab-argocd --show-operation
@@ -151,55 +151,55 @@ argocd app wait manual-sync-lab --argocd-context lab-argocd --sync --health --ti
 argocd app get manual-sync-lab --argocd-context lab-argocd --refresh
 ```
 
-`app wait` ở đây chờ đồng thời điều kiện sync và health trong tối đa 60 giây theo tùy chọn đã truyền. Nó không phát lệnh sync mới. Nếu hết thời gian, quay lại đọc trạng thái và thông báo; việc chờ thất bại không phải bằng chứng rằng mọi thay đổi đã bị hủy. Chi tiết các điều kiện chờ có trong [tham chiếu `argocd app wait`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
+Here `app wait` waits simultaneously for sync and health conditions for up to 60 seconds based on the passed flags. It does not issue a new sync. If it times out, inspect the status and messages again; a failed wait is not proof that all changes were rolled back. Details of wait conditions are in the [`argocd app wait` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
 
-Đọc kết quả theo ba lớp:
+Read results in three layers:
 
-- **Operation:** yêu cầu vừa gửi đang chạy, đã thành công hay đã thất bại? Revision được sử dụng là gì?
-- **Resource:** resource nào đã được tạo/cập nhật, resource nào lỗi và thông báo cụ thể là gì?
-- **Ứng dụng:** trạng thái so sánh hiện tại, health của workload và kiểm tra chức năng thực tế ra sao?
+- **Operation:** Is the submitted request running, succeeded, or failed? Which revision was used?
+- **Resources:** Which resources were created/updated, which failed, and what is the exact message?
+- **Application:** What are the current comparison status, workload health, and actual functional checks?
 
-`Synced` nói về so sánh manifest theo quy tắc của Argo CD. `Healthy` là đánh giá health theo các loại resource và customization đã cấu hình. Hai trạng thái này không thay thế kiểm tra đường đi người dùng, truy cập database hoặc tính đúng đắn của dữ liệu.
+`Synced` refers to manifest comparison under Argo CD's rules. `Healthy` is a health evaluation based on resource types and configured customizations. Neither status replaces checking user paths, database access, or data correctness.
 
-Một operation có thể thành công, rồi Git thay đổi tiếp và Application lại `OutOfSync`. Vì vậy, khi ghi nhận kết quả, luôn kèm revision và thời điểm. Không đối chiếu trạng thái hiện tại với một operation cũ mà bỏ qua thay đổi nguồn sau đó.
+An operation can succeed, and then Git changes again and the Application becomes `OutOfSync`. Therefore, when recording results, always include the revision and timestamp. Do not compare current status against an old operation while ignoring subsequent source changes.
 
-## 10. Không coi sync là giao dịch nguyên tử
+## 10. Do not treat sync as an atomic transaction
 
-Một Application có thể chứa nhiều resource. Resource A đã được áp dụng thành công nhưng resource B bị admission webhook từ chối. Lần sync thất bại không tự biến toàn bộ cluster về trạng thái trước operation. Người vận hành phải kiểm tra phần đã thay đổi.
+An Application can contain many resources. Resource A may apply successfully while resource B is rejected by an admission webhook. A failed sync does not automatically revert the entire cluster to its pre-operation state. The operator must inspect what has changed.
 
-Ứng dụng còn có thể sử dụng hooks, phases và waves để điều phối thứ tự và chờ điều kiện. Khi operation lâu hơn dự kiến, xác định nó đang chờ resource hoặc hook nào thay vì lập tức gửi lại lệnh. Xem [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Applications can also use hooks, phases, and waves to coordinate ordering and wait for conditions. When an operation takes longer than expected, identify which resource or hook it is waiting on rather than immediately re-sending the command. See [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Mất kết nối CLI, đóng cửa sổ terminal hoặc hết thời gian chờ ở máy khách không đủ để kết luận controller đã dừng operation. Hãy kết nối lại, đọc operation đang chạy và quyết định bước tiếp theo từ trạng thái thật.
+Losing the CLI connection, closing a terminal window, or hitting a client-side timeout is not enough to conclude the controller stopped the operation. Reconnect, inspect the running operation, and decide the next step from actual state.
 
-Khi cần dừng operation đang chạy, Argo CD có lệnh riêng:
+When you need to stop a running operation, Argo CD has a dedicated command:
 
 ```sh
 argocd app terminate-op manual-sync-lab --argocd-context lab-argocd
 ```
 
-Chỉ sử dụng sau khi xác nhận đúng operation và tác động của việc dừng. Terminate là yêu cầu chấm dứt operation, không phải rollback những thay đổi đã được áp dụng. Các Kubernetes controller vẫn có thể tiếp tục xử lý resource đã tạo. Xem [tham chiếu `argocd app terminate-op`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/).
+Use it only after confirming the right operation and the impact of stopping it. Terminate is a request to end the operation, not a rollback of changes already applied. Kubernetes controllers may continue processing resources already created. See the [`argocd app terminate-op` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/).
 
-Nếu phải khôi phục, đánh giá trạng thái hiện tại rồi chọn cập nhật Git, triển khai lại revision phù hợp hoặc quy trình rollback đã thiết kế. Đừng giả định triển khai lại manifest cũ sẽ đảo ngược được migration dữ liệu hay tác động bên ngoài cluster.
+If recovery is required, evaluate the current state and then choose updating Git, redeploying an appropriate revision, or following a designed rollback procedure. Do not assume redeploying old manifests reverses data migrations or side effects outside the cluster.
 
-## 11. Đồng bộ chọn lọc là một quyết định riêng
+## 11. Selective sync is a distinct decision
 
-UI và CLI cho phép chọn một phần resource để đồng bộ. Điều đó có thể cần thiết trong một tình huống được đánh giá rõ, nhưng dễ tạo trạng thái kết hợp: Deployment mới sử dụng ConfigMap cũ hoặc workload đã đổi mà Service chưa đổi.
+The UI and CLI allow selecting a subset of resources to sync. That can be necessary in a well-assessed situation, but it easily creates a mixed state: a new Deployment using an old ConfigMap, or an updated workload while its Service has not updated.
 
-Theo tài liệu selective sync, operation chọn lọc không được ghi vào deployment history như một lần sync toàn bộ, nên không có bản ghi đó để rollback; hooks cũng không chạy. Vì vậy, không dùng selective sync như cách rút ngắn tùy ý một quy trình có kiểm tra trước/sau bằng hook. Xem [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
+According to the selective sync documentation, selective operations are not recorded in deployment history as a full sync, so there is no entry to roll back to; hooks also do not run. Therefore, do not use selective sync as an arbitrary shortcut past a workflow that uses hooks for pre/post checks. See [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
 
-Bài thực hành dưới đây dùng một Application chỉ có ConfigMap và đồng bộ toàn bộ Application. Việc cấu hình chỉ áp dụng resource `OutOfSync` cũng cần được phân biệt với việc người vận hành tự chọn một danh sách resource; hãy đọc cơ chế cụ thể thay vì suy luận từ tên hiển thị trong UI.
+The lab below uses an Application with only a ConfigMap and syncs the entire Application. Configuring Argo CD to apply only `OutOfSync` resources must also be distinguished from an operator manually selecting a resource list; read the exact mechanism instead of inferring from UI labels.
 
-## 12. Bài thực hành: đưa ConfigMap từ Git lên cluster
+## 12. Practice lab: delivering a ConfigMap from Git to the cluster
 
-### Điều kiện chuẩn bị
+### Prerequisites
 
-Dùng một repository và namespace dành cho lab. Application `manual-sync-lab` đã tồn tại, trỏ tới thư mục `labs/manual-sync`, có destination namespace `manual-sync-lab` và đang dùng đồng bộ thủ công. Namespace đích đã được tạo theo cách quản trị lab của bạn. Tài khoản có quyền xem và sync Application; Argo CD có quyền quản lý ConfigMap ở đích.
+Use a dedicated lab repository and namespace. The Application `manual-sync-lab` already exists, points to the `labs/manual-sync` directory, has destination namespace `manual-sync-lab`, and uses manual sync. The destination namespace has been created according to your lab administration process. Your account has permission to view and sync the Application; Argo CD has permission to manage ConfigMaps at the destination.
 
-Đây là bài thao tác có ghi lên cluster khi bạn thực sự chạy Sync. Chỉ thay tên/context bằng môi trường lab đã xác nhận. Những lệnh trong bài không tự tạo repository, namespace hoặc Application.
+This lab writes to the cluster when you actually run Sync. Only substitute names/contexts with a confirmed lab environment. The commands here do not create the repository, namespace, or Application.
 
-### Bước 1: chuẩn bị trạng thái A trong Git
+### Step 1: prepare state A in Git
 
-Trong thư mục nguồn `labs/manual-sync`, tạo file `configmap.yaml`:
+In the source directory `labs/manual-sync`, create `configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -210,33 +210,33 @@ data:
   message: release-a
 ```
 
-Manifest không đặt namespace để Application đưa resource vào destination namespace. Commit và push file vào revision mà Application theo dõi. Ghi lại commit A. Trong UI hoặc CLI, refresh Application rồi kiểm tra manifest đã render, destination và diff.
+The manifest omits a namespace so the Application places the resource into the destination namespace. Commit and push the file to the revision the Application tracks. Record commit A. In the UI or CLI, refresh the Application and inspect the rendered manifests, destination, and diff.
 
-Nếu đây là lần triển khai đầu tiên, ConfigMap sẽ chưa tồn tại ở cluster. Trạng thái ban đầu có thể cho thấy resource thiếu và Application chưa đồng bộ. Điều cần xác nhận là tập đích chứa đúng một ConfigMap lab.
+If this is the first deployment, the ConfigMap will not yet exist in the cluster. The initial status may show the resource missing and the Application out of sync. Confirm that the target set contains the single lab ConfigMap.
 
-### Bước 2: đồng bộ trạng thái A
+### Step 2: sync state A
 
-Chọn một trong hai đường đi:
+Choose one of the two paths:
 
-- **UI:** mở đúng Application, chọn Sync, kiểm tra revision và danh sách resource, giữ tùy chọn phù hợp với lab rồi Synchronize.
-- **CLI:** chạy lệnh sau sau khi đã kiểm tra diff.
+- **UI:** open the right Application, select Sync, verify the revision and resource list, keep options appropriate for the lab, and click Synchronize.
+- **CLI:** run the following command after checking the diff.
 
 ```sh
 argocd app sync manual-sync-lab --argocd-context lab-argocd
 argocd app get manual-sync-lab --argocd-context lab-argocd --show-operation
 ```
 
-Xác nhận operation thành công. Dùng context Kubernetes đúng của destination cluster để đọc ConfigMap:
+Confirm the operation succeeded. Use the Kubernetes context for the destination cluster to inspect the ConfigMap:
 
 ```sh
 kubectl --context lab-cluster -n manual-sync-lab get configmap manual-sync-demo -o yaml
 ```
 
-`lab-cluster` là tên context minh họa và phải thay bằng context thật. Kết quả cần chứa `data.message: release-a`. Lệnh `kubectl get` này chỉ kiểm tra live resource; nó không thay cho bước sync của Argo CD.
+`lab-cluster` is an illustrative context name and must be replaced with your real context. The output should contain `data.message: release-a`. This `kubectl get` command only checks the live resource; it does not substitute for Argo CD's sync step.
 
-### Bước 3: đổi sang trạng thái B trong Git
+### Step 3: switch to state B in Git
 
-Sửa đúng field dữ liệu trong file nguồn:
+Edit only the data field in the source file:
 
 ```yaml
 apiVersion: v1
@@ -247,13 +247,13 @@ data:
   message: release-b
 ```
 
-Commit và push thay đổi, ghi lại commit B. Refresh Application, xem diff rồi đọc lại ConfigMap trong cluster. Với chính sách thủ công và chưa có tác nhân khác triển khai thay đổi, target là `release-b` còn live vẫn là `release-a`.
+Commit and push the change, and record commit B. Refresh the Application, check the diff, and read the ConfigMap in the cluster again. With a manual policy and no other actor deploying changes, target is `release-b` while live remains `release-a`.
 
-Khoảng chờ này là điểm chính của bài học: Argo CD đã nhìn thấy trạng thái mong muốn mới nhưng người vận hành chưa bắt đầu operation đưa nó lên cluster. Nếu live đã thành `release-b`, kiểm tra automated sync, automation khác hoặc thao tác của người khác trước khi diễn giải kết quả.
+This waiting interval is the core point of the lesson: Argo CD already sees the new desired state, but the operator has not yet started the operation to push it to the cluster. If live has already become `release-b`, check for automated sync, other automation, or actions by another user before interpreting the result.
 
-### Bước 4: đồng bộ trạng thái B và kiểm chứng
+### Step 4: sync state B and verify
 
-Dùng UI hoặc CLI, kiểm tra lại commit B và sync toàn Application. Sau đó quan sát:
+Using the UI or CLI, verify commit B again and sync the entire Application. Then observe:
 
 ```sh
 argocd app get manual-sync-lab --argocd-context lab-argocd --show-operation
@@ -261,45 +261,45 @@ argocd app wait manual-sync-lab --argocd-context lab-argocd --sync --health --ti
 kubectl --context lab-cluster -n manual-sync-lab get configmap manual-sync-demo -o yaml
 ```
 
-Kết quả cần xác nhận operation đã áp dụng revision dự kiến, ConfigMap có `release-b` và phần chênh lệch tương ứng đã hết sau khi dữ liệu so sánh cập nhật. Nếu Application chỉ có ConfigMap, đừng diễn giải health thành bằng chứng một dịch vụ nghiệp vụ đã chạy: bài lab không tạo dịch vụ đó.
+The results should confirm that the operation applied the expected revision, the ConfigMap has `release-b`, and the corresponding difference disappeared once comparison data updated. Since the Application contains only a ConfigMap, do not interpret health as proof that a business service is running: this lab creates no such service.
 
-Không xóa namespace để kết thúc bài. Nếu cần dọn lab, xử lý qua quy trình quản lý Application/resource đã chọn và hiểu rõ chính sách xóa, prune cùng quyền sở hữu. Chỉ xóa file khỏi Git chưa chắc đã xóa live ConfigMap khi chưa thực hiện operation cho phép prune.
+Do not delete the namespace to finish the exercise. If cleanup is needed, handle it through your chosen Application/resource management workflow while understanding deletion policies, prune, and ownership. Deleting the file from Git alone will not delete the live ConfigMap until an operation allowing prune runs.
 
-## 13. Xử lý các lỗi thường gặp
+## 13. Troubleshooting common errors
 
-| Hiện tượng | Hướng kiểm tra đầu tiên |
+| Symptom | First place to check |
 |---|---|
-| UI không có quyền Sync hoặc CLI báo permission denied | Danh tính đăng nhập, Argo CD RBAC, project và Application đúng phạm vi |
-| Server nhận yêu cầu nhưng ConfigMap bị forbidden | Quyền Kubernetes của kết nối destination cluster, namespace và loại resource |
-| Không lấy được repository hoặc render lỗi | Repository access, revision/path/chart, tham số render và thông báo conditions |
-| Báo một operation khác đang chạy | Đọc operation hiện tại; tránh gửi thêm yêu cầu trước khi biết nó đang làm gì |
-| Sync bị cửa sổ thời gian chặn | Sync windows của AppProject và chính sách cho phép manual sync |
-| Apply thành công nhưng health chưa đạt | Trạng thái controller, events, hook và readiness của resource liên quan |
-| Sync xong vẫn OutOfSync | Revision mới, resource chưa prune, selective sync, field bị controller khác đổi hoặc quy tắc diff |
-| CLI mất kết nối | Kết nối lại rồi đọc operation và live state trước khi chạy lại |
+| UI lacks Sync permission or CLI reports permission denied | Logged-in identity, Argo CD RBAC, project, and Application in scope |
+| Server accepts request but ConfigMap is forbidden | Kubernetes permissions of the destination cluster connection, namespace, and resource kind |
+| Cannot fetch repository or render error | Repository access, revision/path/chart, render parameters, and conditions messages |
+| Reports another operation is running | Inspect current operation; avoid sending another request before knowing what it is doing |
+| Sync blocked by time window | AppProject sync windows and policy allowing manual sync |
+| Apply succeeded but health not reached | Controller status, events, hooks, and readiness of related resources |
+| Still OutOfSync after sync | Newer revision, unpruned resources, selective sync, field modified by another controller, or diff rules |
+| CLI disconnected | Reconnect, then inspect the operation and live state before re-running |
 
-Quyền sync ở Argo CD và quyền ghi Kubernetes là hai lớp khác nhau. Có quyền gửi operation không bảo đảm mọi resource đều được Kubernetes chấp nhận.
+Argo CD sync permission and Kubernetes write permission are two distinct layers. Having permission to submit an operation does not guarantee Kubernetes will accept every resource.
 
-Manual sync cũng chịu sync windows theo cấu hình project. Một số window có thể cho phép thao tác thủ công, một số không. Không coi việc bấm nút hoặc chuyển sang CLI là cách vượt qua cửa sổ bị chặn. Xem [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
+Manual sync is also subject to sync windows per project configuration. Some windows allow manual operations, while others do not. Do not treat clicking the button or switching to the CLI as a way around a blocked window. See [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
 
-Mỗi lần thử lại nên gắn với một nguyên nhân đã hiểu và một thay đổi sửa lỗi cụ thể. Lặp lại cùng lệnh, đổi thêm force hoặc bật prune khi chưa đọc lỗi có thể làm phạm vi tác động lớn hơn mà không xử lý được nguyên nhân.
+Every retry should correspond to an understood root cause and a concrete fix. Repeating the same command, adding force, or enabling prune without reading the error can widen the blast radius without fixing the cause.
 
-## 14. Ghi nhận một lần triển khai có thể truy vết
+## 14. Recording a traceable deployment
 
-Một biên bản ngắn nên chứa tên server/context, Application/project/destination, revision của các nguồn, phạm vi resource, tùy chọn quan trọng, thời điểm bắt đầu/kết thúc, kết quả operation và bằng chứng kiểm tra sau triển khai. Với lab, hai commit A/B và giá trị ConfigMap trước/sau là đủ để giải thích luồng.
+A brief record should include server/context name, Application/project/destination, source revisions, resource scope, significant options, start/finish timestamps, operation outcome, and post-deployment verification evidence. For the lab, the two commits A/B and the ConfigMap values before/after are enough to explain the flow.
 
-Phân biệt ba thông tin trong biên bản: revision Application được cấu hình theo dõi, revision operation thực sự sử dụng và trạng thái live được kiểm tra sau operation. Chúng có thể không trùng nhau khi branch tiếp tục thay đổi hoặc operation triển khai một revision cụ thể.
+Distinguish three items in the record: the revision the Application is configured to track, the revision the operation actually used, and the live state checked after the operation. They may not match when the branch keeps changing or the operation deployed a specific revision.
 
-Giữ kết quả từng resource khi có lỗi một phần. Câu ghi nhận “sync failed” thiếu thông tin để người tiếp theo biết ConfigMap đã đổi nhưng Deployment chưa đổi. Với hệ thống có hooks hoặc dữ liệu, ghi nhận cả các bước đã chạy và tác động cần kiểm tra bên ngoài Kubernetes.
+Keep per-resource results when partial errors occur. A note saying “sync failed” lacks the information needed for the next person to know the ConfigMap changed while the Deployment did not. For systems with hooks or data, record both the steps that ran and any effects requiring inspection outside Kubernetes.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Refresh có đưa ConfigMap mới lên cluster trong Application dùng đồng bộ thủ công không?
-2. `--argocd-context` và `kubectl --context` ảnh hưởng tới những kết nối nào?
-3. Vì sao phải kiểm tra revision trong bảng Sync sau khi đã xem diff?
-4. Một lần wait hết 60 giây có tự hủy operation đang chạy không?
-5. Khi một resource apply thành công và resource khác lỗi, có thể xem cluster đã tự trở lại toàn bộ trạng thái trước đó không?
-6. Vì sao selective sync có thể phá vỡ giả định của quy trình dùng hooks?
-7. Sync thành công và `Healthy` có đủ để kết luận chức năng nghiệp vụ đúng không?
+1. Does Refresh push a new ConfigMap to the cluster in an Application using manual sync?
+2. Which connections do `--argocd-context` and `kubectl --context` affect?
+3. Why must you check the revision in the Sync panel after already inspecting the diff?
+4. Does a `wait` timing out after 60 seconds automatically cancel a running operation?
+5. When one resource applies successfully and another fails, can you assume the cluster automatically reverted entirely to its previous state?
+6. Why can selective sync break the assumptions of a hook-based workflow?
+7. Are a successful sync and `Healthy` enough to conclude business functionality is correct?
 
-Đáp án cốt lõi: refresh chỉ cập nhật dữ liệu quan sát; context Argo CD chọn server quản lý còn context Kubernetes chọn cluster cho lệnh Kubernetes tương ứng; revision có thể di chuyển theo branch; hết thời gian chờ không chứng minh operation đã dừng; sync không phải giao dịch tự hoàn tác toàn bộ; selective sync không chạy hooks theo cơ chế đã nêu; và trạng thái Argo CD cần được bổ sung bằng kiểm tra chức năng phù hợp.
+Core answers: refresh only updates observation data; the Argo CD context selects the management server while the Kubernetes context selects the cluster for the corresponding Kubernetes command; revisions can move with branches; timing out does not prove the operation stopped; sync is not an all-or-nothing self-reverting transaction; selective sync skips hooks under the mechanism described; and Argo CD statuses must be complemented by appropriate functional checks.

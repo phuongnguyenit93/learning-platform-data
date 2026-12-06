@@ -1,19 +1,19 @@
-# Lập dữ liệu đo và mẫu truy cập đại diện cho tình huống thực tế
+# Creating Representative Benchmark Datasets and Access Patterns for Real-World Scenarios
 
-## 1. Vì sao benchmark Hibernate bằng vài chục bản ghi thường cho kết luận sai?
+## 1. Why Does Benchmarking Hibernate with a Few Dozen Records Often Lead to Wrong Conclusions?
 
-Một truy vấn trên database local có 20 customers và 50 orders có thể chạy trong vài mili giây. Nhưng khi ứng dụng phục vụ hàng triệu orders, hàng trăm tenants và nhiều request đồng thời, cùng truy vấn đó có thể:
+A query on a local database with 20 customers and 50 orders may run in a few milliseconds. However, when the application serves millions of orders, hundreds of tenants, and many concurrent requests, the same query can:
 
-- Chuyển từ index lookup sang scan lớn.
-- Đọc hàng nghìn rows rồi mới lọc.
-- Tạo N+1 queries khi duyệt associations.
-- Giữ Persistence Context lớn và tiêu tốn heap.
-- Tranh chấp connection pool, row locks hoặc index pages.
-- Có latency p95/p99 tăng mạnh dù thời gian trung bình vẫn thấp.
+- Switch from an index lookup to a large scan.
+- Read thousands of rows before filtering.
+- Generate N+1 queries when traversing associations.
+- Retain a large Persistence Context and consume heap memory.
+- Contend for the connection pool, row locks, or index pages.
+- Exhibit sharply higher p95/p99 latency even while the average time remains low.
 
-Nguyên nhân là dữ liệu nhỏ thường không phản ánh **quy mô, phân bố, tương quan và mức độ cạnh tranh** của production. Mẫu truy cập cũng thường quá đơn giản: chỉ gọi `findById`, trong khi người dùng thực tế tìm kiếm, phân trang, tải quan hệ, cập nhật và xuất báo cáo.
+The reason is that small datasets usually do not reflect the **scale, distribution, correlations, and contention level** of production. Access patterns are also often overly simplified: calling only `findById`, whereas real users search, paginate, load relationships, update records, and export reports.
 
-Ví dụ:
+For example:
 
 ```text
 Local:
@@ -30,123 +30,123 @@ Production-like test:
   read + write + pagination + relation loading
 ```
 
-Các con số trên chỉ minh họa. Dataset và tải đo phải dựa vào quy mô, hành vi và mục tiêu dịch vụ thực tế của hệ thống đang đánh giá.
+The numbers above are illustrative only. The dataset and test load must be based on the actual scale, behavior, and service objectives of the system being evaluated.
 
-**Bài học này giải thích cách tạo dữ liệu đo và workload đại diện để đánh giá Hibernate ORM một cách có ý nghĩa.** Trọng tâm gồm mô hình hóa dữ liệu, tạo seed có thể tái lập, mô phỏng đường truy cập thực tế, điều khiển concurrency, đo SQL/database/ORM và đọc kết quả mà không nhầm lẫn giữa benchmark, load test và kiểm thử chức năng.
+**This lesson explains how to create representative benchmark data and workloads to meaningfully evaluate Hibernate ORM.** The focus covers data modeling, reproducible seeding, simulating realistic access paths, controlling concurrency, measuring SQL/database/ORM behavior, and interpreting results without confusing benchmarks, load tests, and functional tests.
 
-## 2. Bắt đầu từ câu hỏi hiệu năng, không bắt đầu từ script seed
+## 2. Start from the Performance Question, Not from the Seed Script
 
-Trước khi tạo dữ liệu, xác định quyết định kỹ thuật mà phép đo cần hỗ trợ.
+Before generating data, define the technical decision that the measurement needs to support.
 
-| Câu hỏi | Điều cần đo |
+| Question | What Needs to Be Measured |
 |---|---|
-| Có cần index (tenant_id, created_at) không? | Query latency, rows scanned, execution plan |
-| Có nên dùng DTO projection thay entity graph? | SQL count, bytes/rows đọc, heap allocation, latency |
-| JOIN FETCH có cải thiện N+1 không? | Query count, result row multiplication, memory, p95 |
-| Nên dùng offset hay keyset pagination? | Latency theo page depth, query plan |
-| Batch size 25 hay 100 phù hợp hơn? | Throughput, round trips, memory, transaction duration |
-| Connection pool 20 có đủ không? | Connection acquisition wait, active/pending, DB saturation |
-| Có cần chia nhỏ transaction import? | Commit time, locks, rollback cost, memory |
-| Một tenant lớn có ảnh hưởng tenant nhỏ không? | Per-tenant latency, queue wait, fairness |
+| Is an index on (tenant_id, created_at) needed? | Query latency, rows scanned, execution plan |
+| Should a DTO projection be used instead of an entity graph? | SQL count, bytes/rows read, heap allocation, latency |
+| Does JOIN FETCH improve N+1? | Query count, result row multiplication, memory, p95 |
+| Should offset or keyset pagination be used? | Latency by page depth, query plan |
+| Is batch size 25 or 100 more suitable? | Throughput, round trips, memory, transaction duration |
+| Is a connection pool of 20 sufficient? | Connection acquisition wait, active/pending, DB saturation |
+| Should import transactions be split into chunks? | Commit time, locks, rollback cost, memory |
+| Does a large tenant affect small tenants? | Per-tenant latency, queue wait, fairness |
 
-Một benchmark tốt phải cho biết **quyết định nào sẽ được đưa ra dựa trên kết quả**. Nếu chưa biết câu hỏi, rất dễ tạo hàng triệu bản ghi nhưng đo một truy vấn không đại diện cho vấn đề.
+A good benchmark must indicate **what decision will be made based on the results**. If the question is not yet clear, it is very easy to generate millions of records while measuring a query that does not represent the problem.
 
-## 3. Phân biệt các loại phép đo
+## 3. Distinguish Between Types of Measurements
 
-Ba loại test thường bị gọi chung là performance test:
+Three types of tests are often grouped together under the term performance test:
 
-| Loại | Mục tiêu | Đặc điểm |
+| Type | Goal | Characteristics |
 |---|---|---|
-| Microbenchmark | So sánh một thao tác nhỏ | Kiểm soát chặt, ít thành phần, tránh đo nhầm overhead |
-| Integration performance test | Đo một đường ứng dụng + Hibernate + DB | Có mapping, transaction, SQL, driver và dữ liệu thật |
-| Load/stress test | Đo hệ thống dưới nhiều người dùng/tác vụ đồng thời | Có arrival rate, concurrency, think time, queue và saturation |
+| Microbenchmark | Compare a small operation | Tightly controlled, few components, avoids measuring unrelated overhead |
+| Integration performance test | Measure an application + Hibernate + DB path | Includes mapping, transaction, SQL, driver, and real data |
+| Load/stress test | Measure the system under many concurrent users/tasks | Includes arrival rate, concurrency, think time, queueing, and saturation |
 
-Ví dụ:
+For example:
 
-- So sánh hai cách map một DTO có thể là microbenchmark.
-- Đo OrderService.searchOrders() với PostgreSQL và 2 triệu rows là integration performance test.
-- Mô phỏng 300 người dùng tìm kiếm và cập nhật Orders trong 15 phút là load test.
+- Comparing two ways of mapping a DTO can be a microbenchmark.
+- Measuring `OrderService.searchOrders()` against PostgreSQL with 2 million rows is an integration performance test.
+- Simulating 300 users searching and updating Orders for 15 minutes is a load test.
 
-Không dùng kết quả JMH trên collection trong memory để kết luận query Hibernate/SQL nhanh hơn trên production. Ngược lại, không dùng một load test end-to-end để kết luận chính xác chi phí của một getter Java.
+Do not use JMH results on in-memory collections to conclude that a Hibernate/SQL query is faster in production. Conversely, do not use an end-to-end load test to conclude the exact cost of a Java getter.
 
-## 4. Mô hình hóa workload thực tế
+## 4. Model Realistic Workloads
 
-Workload là tập hợp các thao tác mà hệ thống thực hiện theo tỷ lệ, thứ tự và mức đồng thời nhất định.
+A workload is the set of operations the system executes with specific proportions, order, and concurrency levels.
 
-Ví dụ một ứng dụng quản lý đơn hàng:
+Example for an order management application:
 
 ```text
-45%: Tìm danh sách đơn theo tenant, trạng thái và thời gian
-20%: Xem chi tiết đơn cùng customer và order lines
-15%: Tạo đơn mới
-10%: Cập nhật trạng thái/thanh toán
- 5%: Tra cứu một đơn bằng ID
- 5%: Báo cáo tổng hợp theo ngày
+45%: Search order list by tenant, status, and time
+20%: View order details with customer and order lines
+15%: Create a new order
+10%: Update status/payment
+ 5%: Look up a single order by ID
+ 5%: Daily summary report
 ```
 
-Tỷ lệ cần được tính trên request hoặc transaction một cách nhất quán. Khi có telemetry, dùng số liệu production đã được tổng hợp/anonymize để xác định phân bố thật.
+Proportions must be calculated consistently per request or per transaction. When telemetry is available, use aggregated/anonymized production metrics to determine the real distribution.
 
-Những thuộc tính cần ghi lại:
+Attributes to record:
 
-- Tỷ lệ read/write.
-- Số thao tác trên mỗi request.
-- Số entity/collection được nạp.
-- Kích thước page và độ sâu page.
-- Tỷ lệ cache hit/miss.
-- Tỷ lệ tenant nhỏ/lớn.
-- Số user đồng thời và tốc độ request đến.
-- Tần suất thao tác hiếm nhưng nặng như export/import.
-- Thời gian think time giữa các thao tác.
-- Số lần retry, conflict và transaction rollback.
+- Read/write ratio.
+- Number of operations per request.
+- Number of entities/collections loaded.
+- Page size and page depth.
+- Cache hit/miss ratio.
+- Ratio of small/large tenants.
+- Concurrent users and request arrival rate.
+- Frequency of rare but heavy operations such as export/import.
+- Think time between operations.
+- Number of retries, conflicts, and transaction rollbacks.
 
-Đừng lấy “mỗi endpoint được gọi một lần” làm mô hình workload. Production có phân bố không đều và những luồng nóng xuất hiện thường xuyên hơn nhiều luồng khác.
+Do not use “every endpoint is called once” as a workload model. Production has uneven distributions, and hot flows appear far more frequently than other flows.
 
-## 5. Chọn các mẫu truy cập Hibernate đại diện
+## 5. Select Representative Hibernate Access Patterns
 
-Trước hết liệt kê đường đi từ use case đến repository/EntityManager.
+First, list the paths from use cases to repositories/EntityManager.
 
-| Mẫu truy cập | Ví dụ | Điều cần quan sát |
+| Access Pattern | Example | What to Observe |
 |---|---|---|
 | Primary-key lookup | find(Order.class, id) | Cache, index lookup, entity hydration |
-| Unique-key lookup | Tìm theo order number | Unique index, query plan |
+| Unique-key lookup | Search by order number | Unique index, query plan |
 | Search/filter | Tenant + status + date range | Predicate selectivity, composite indexes |
 | Pagination | Page 1, page 1000 | OFFSET cost, sort, keyset |
 | To-one loading | Order → Customer | Lazy secondary select, join/fetch |
 | To-many loading | Order → Lines | N+1, row multiplication, collection size |
-| Aggregate/projection | Count/sum theo ngày | DB aggregation vs entity loading |
-| Insert | Tạo Order và Lines | ID strategy, batching, cascade |
-| Update | Đổi trạng thái | Dirty checking, optimistic locking |
-| Bulk DML | Hết hạn nhiều records | SQL count, persistence-context synchronization |
-| Batch import | Nhập hàng nghìn rows | Flush/clear, batch size, transaction size |
-| Export | Đọc nhiều trang DTO | Streaming, memory, connection lifetime |
+| Aggregate/projection | Daily count/sum | DB aggregation vs entity loading |
+| Insert | Create Order and Lines | ID strategy, batching, cascade |
+| Update | Change status | Dirty checking, optimistic locking |
+| Bulk DML | Expire many records | SQL count, persistence-context synchronization |
+| Batch import | Import thousands of rows | Flush/clear, batch size, transaction size |
+| Export | Read many pages of DTOs | Streaming, memory, connection lifetime |
 
-Chọn một số use case chi phối tải và một số use case có rủi ro cao. Không cần mô phỏng mọi method repository nếu chúng không tạo ra quyết định hiệu năng.
+Choose several use cases that dominate the load and several high-risk use cases. There is no need to simulate every repository method if they do not drive a performance decision.
 
-## 6. Dữ liệu đại diện không chỉ là “đủ nhiều rows”
+## 6. Representative Data Is More Than “Enough Rows”
 
-Hai dataset cùng có một triệu rows vẫn có thể tạo hiệu năng rất khác nhau.
+Two datasets with the same one million rows can still produce very different performance.
 
 ```text
 Dataset A:
   1,000,000 orders
-  mỗi customer có đúng 10 orders
-  status phân bố đều
-  created_at phân bố đều
+  every customer has exactly 10 orders
+  status uniformly distributed
+  created_at uniformly distributed
 
 Dataset B:
   1,000,000 orders
-  5% customers tạo 70% orders
-  80% orders thuộc 2 trạng thái phổ biến
-  60% dữ liệu tập trung trong 30 ngày gần nhất
+  5% of customers create 70% of orders
+  80% of orders belong to 2 popular statuses
+  60% of data is concentrated in the last 30 days
 ```
 
-Dataset B thường phản ánh các hệ thống có hot customers, trạng thái phổ biến và dữ liệu mới tập trung hơn. Một truy vấn chạy tốt trên phân bố đều có thể chậm khi một số tenant/customer chiếm phần lớn dữ liệu.
+Dataset B usually reflects systems with hot customers, popular statuses, and more concentrated recent data. A query that runs well on a uniform distribution may be slow when a few tenants/customers account for most of the data.
 
-### Những chiều cần mô hình hóa
+### Dimensions to Model
 
-**Volume:** ghi rõ số rows theo từng bảng, không chỉ tổng số:
+**Volume:** specify row counts per table, not just the total count:
 
-| Bảng | Số rows mục tiêu (ví dụ) |
+| Table | Target Row Count (Example) |
 |---|---:|
 | tenants | 100 |
 | customers | 100,000 |
@@ -155,34 +155,34 @@ Dataset B thường phản ánh các hệ thống có hot customers, trạng th�
 | order_lines | 6,000,000 |
 | payments | 1,800,000 |
 
-**Cardinality và selectivity:** status có ít giá trị; email gần unique; tenant_id có cardinality tùy số tổ chức; created_at có nhiều giá trị. Query status phổ biến có thể trả nhiều rows hơn rất nhiều so với query ID.
+**Cardinality and selectivity:** status has few values; email is nearly unique; tenant_id has cardinality depending on the number of organizations; created_at has many values. A query for a common status can return far more rows than an ID query.
 
-**Skew/hot keys:** một số tenant lớn, customer có nhiều orders, sản phẩm bán chạy, hoặc một vài IDs được truy cập lặp lại. Đừng dùng random đều cho mọi foreign key.
+**Skew/hot keys:** some large tenants, customers with many orders, best-selling products, or a few IDs accessed repeatedly. Do not use uniform randomness for every foreign key.
 
-**Tương quan:** Orders gần đây có thể chủ yếu ở trạng thái NEW/PROCESSING; tenant lớn có thể có tỷ lệ PAID cao hơn; customer mới có lịch sử ngắn. Nếu random độc lập từng cột, dataset có thể tạo những tổ hợp không có trong thực tế.
+**Correlations:** recent orders may mostly be in NEW/PROCESSING status; large tenants may have a higher PAID ratio; new customers have short histories. If each column is randomized independently, the dataset may produce combinations that do not exist in reality.
 
-**Phân bố thời gian:** dữ liệu nhiều năm nhưng phần lớn query lấy 30 ngày gần nhất; tạo cả dữ liệu mới, cũ, giai đoạn cao điểm và khoảng ít giao dịch.
+**Time distribution:** multi-year data where most queries read the last 30 days; create recent data, old data, peak periods, and low-traffic intervals.
 
-**NULL và giá trị biên:** nullable fields, chuỗi gần giới hạn, Unicode/diacritics, amount lớn/nhỏ, ngày đầu/cuối tháng, collection rỗng hoặc rất lớn.
+**NULLs and boundary values:** nullable fields, strings near length limits, Unicode/diacritics, large/small amounts, start/end of month dates, empty or very large collections.
 
-## 7. Tạo dataset theo nhiều tầng kích thước
+## 7. Create Datasets in Multiple Size Tiers
 
-| Tier | Quy mô | Mục tiêu |
+| Tier | Scale | Goal |
 |---|---|---|
-| Smoke | Vài trăm rows | Kiểm tra seed, mapping, query đúng |
-| Small | Hàng nghìn đến chục nghìn | Debug SQL và chức năng |
-| Medium | Hàng trăm nghìn | Thấy N+1, index và heap behavior |
-| Large | Gần production hoặc lớn hơn | Đánh giá query plan, throughput, storage |
+| Smoke | A few hundred rows | Verify seed, mapping, and query correctness |
+| Small | Thousands to tens of thousands | Debug SQL and functionality |
+| Medium | Hundreds of thousands | Expose N+1, index, and heap behavior |
+| Large | Production-like or larger | Evaluate query plans, throughput, storage |
 
-Không cần mọi developer chạy dataset lớn mỗi lần unit test. Nhưng kết luận về hiệu năng production phải dựa trên dataset đủ lớn để bộc lộ vấn đề đang cần đánh giá.
+Every developer does not need to run the large dataset on every unit test. However, conclusions about production performance must be based on a dataset large enough to expose the issue being evaluated.
 
-Có thể dùng projected scale để thử tăng trưởng 6–12 tháng, tenant lớn nhất, peak event, backfill hoặc báo cáo lịch sử. Ghi rõ dataset là current-scale hay projected-scale.
+Projected scale can be used to test 6–12 months of growth, the largest tenant, peak events, backfills, or historical reporting. Clearly state whether a dataset is current-scale or projected-scale.
 
-## 8. Tạo dữ liệu có thể tái lập
+## 8. Create Reproducible Data
 
-Một benchmark phải có thể chạy lại với cùng dữ liệu hoặc biết chính xác cách dữ liệu được tạo.
+A benchmark must be runnable again with the same data, or you must know exactly how the data was generated.
 
-Lưu metadata của dataset trong report:
+Record the dataset metadata in the report:
 
 ```text
 dataset_version = orders-perf-v3
@@ -196,27 +196,27 @@ db_engine = PostgreSQL
 db_version = ...
 ```
 
-Nếu lần chạy A dùng customer hot keys khác lần chạy B, query có thể chọn plan hoặc chạm cache khác nhau. Khi so sánh hai cách truy cập, giữ nguyên dataset, indexes/schema, DB version/configuration, workload mix, warmup protocol và concurrency/arrival rate. Chỉ thay đổi một yếu tố chính mỗi lần.
+If run A uses different hot customer keys than run B, queries may choose different plans or hit different caches. When comparing two access approaches, keep the dataset, indexes/schema, DB version/configuration, workload mix, warmup protocol, and concurrency/arrival rate identical. Change only one main factor at a time.
 
-Tránh random không kiểm soát. Dùng PRNG seed cố định hoặc công thức sinh ID/value xác định. Nếu generator thay đổi, tăng dataset version.
+Avoid uncontrolled randomness. Use a fixed PRNG seed or deterministic ID/value generation formulas. If the generator changes, increment the dataset version.
 
-## 9. Dữ liệu production: anonymize trước khi dùng
+## 9. Production Data: Anonymize Before Use
 
-Không copy nguyên dữ liệu cá nhân/nhạy cảm production vào máy developer hoặc môi trường benchmark không được phép.
+Do not copy raw personal/sensitive production data onto developer machines or unauthorized benchmark environments.
 
-Có thể dùng synthetic data, masking/tokenization, pseudonymization với mapping được kiểm soát, hoặc chỉ trích xuất thống kê aggregate.
+You can use synthetic data, masking/tokenization, pseudonymization with controlled mapping, or extract only aggregate statistics.
 
-Anonymization phải giữ đặc tính đo cần thiết:
+Anonymization must preserve the measurement characteristics needed:
 
-- Nếu mọi email được thay thành cùng một chuỗi, unique index và selectivity không còn đại diện.
-- Nếu mọi customer name đều ngắn, string storage/index behavior có thể khác production.
-- Nếu masking làm mọi tenant có cùng số records, sẽ mất skew theo tenant.
+- If every email is replaced with the same string, unique indexes and selectivity are no longer representative.
+- If every customer name is short, string storage/index behavior may differ from production.
+- If masking gives every tenant the same number of records, tenant skew is lost.
 
-Mục tiêu là giữ **hình dạng dữ liệu và quan hệ thống kê cần đo**, đồng thời loại bỏ thông tin nhận dạng theo chính sách bảo mật. Không lưu secret, access token, password hoặc thông tin thanh toán thật trong seed files/logs.
+The goal is to preserve **data shape and statistical relationships needed for measurement**, while removing identifying information according to security policies. Do not store secrets, access tokens, passwords, or real payment details in seed files/logs.
 
-## 10. Ví dụ schema cho dataset Order
+## 10. Example Schema for the Order Dataset
 
-Một schema rút gọn:
+A simplified schema:
 
 ```sql
 CREATE TABLE customers (
@@ -250,13 +250,13 @@ CREATE TABLE order_lines (
 );
 ```
 
-Trong hệ thống tenant-isolated nghiêm ngặt, foreign key và unique key nên phản ánh tenant scope nếu domain/schema yêu cầu. Schema rút gọn trên chỉ phục vụ minh họa quan hệ.
+In a strictly tenant-isolated system, foreign keys and unique keys should reflect tenant scope if the domain/schema requires it. The simplified schema above is for illustrating relationships only.
 
-## 11. Seed bằng SQL: nhanh và có thể sinh dữ liệu lớn
+## 11. Seeding with SQL: Fast and Capable of Generating Large Datasets
 
-Với PostgreSQL, generate_series thuận tiện để tạo hàng loạt rows mà không phải khởi tạo hàng triệu Java entities.
+With PostgreSQL, `generate_series` is convenient for creating rows in bulk without instantiating millions of Java entities.
 
-Tạo customers:
+Create customers:
 
 ```sql
 INSERT INTO customers (
@@ -272,7 +272,7 @@ SELECT
 FROM generate_series(1, 100000) AS n;
 ```
 
-Tạo orders:
+Create orders:
 
 ```sql
 INSERT INTO orders (
@@ -298,11 +298,11 @@ SELECT
 FROM generate_series(1, 2000000) AS n;
 ```
 
-Ví dụ sinh dữ liệu xác định theo ID và có phân bố status/time đơn giản. Nó không mô phỏng hoàn hảo tương quan nghiệp vụ hoặc skew; cần điều chỉnh công thức cho domain thật.
+The example generates data deterministically by ID and with a simple status/time distribution. It does not perfectly simulate business correlations or skew; adjust the formulas for the real domain.
 
-### Tạo hot customers có chủ đích
+### Intentionally Creating Hot Customers
 
-Thay customer ID bằng công thức có skew:
+Replace the customer ID with a skewed formula:
 
 ```sql
 CASE
@@ -312,9 +312,9 @@ CASE
 END
 ```
 
-Khoảng 70% rows đi vào nhóm 5.000 customers đầu trong ví dụ. Đây là cách tạo nhóm hot keys đơn giản và tái lập; hãy xác định nhóm hot theo business facts nếu có thống kê.
+Roughly 70% of rows go to the first 5,000 customers in the example. This is a simple, reproducible way to create a hot-key group; define hot groups according to business facts if statistics are available.
 
-### Tạo order lines
+### Creating Order Lines
 
 ```sql
 INSERT INTO order_lines (
@@ -330,9 +330,9 @@ FROM orders o
 CROSS JOIN generate_series(1, 3) AS line_no;
 ```
 
-Đoạn này tạo đúng ba lines cho mỗi Order. Nếu production có phân bố 1–20 lines/order với một số đơn rất lớn, hãy tạo phân bố đó thay vì cố định 3.
+This snippet creates exactly three lines per Order. If production has a distribution of 1–20 lines/order with some very large orders, generate that distribution instead of fixing it at 3.
 
-Sau bulk seed, chạy ANALYZE để cập nhật planner statistics:
+After bulk seeding, run `ANALYZE` to update planner statistics:
 
 ```sql
 ANALYZE customers;
@@ -340,15 +340,15 @@ ANALYZE orders;
 ANALYZE order_lines;
 ```
 
-Nếu tạo indexes sau bulk insert, có thể tiết kiệm chi phí seed; nhưng benchmark cuối phải có schema/indexes đúng như môi trường đo.
+Creating indexes after bulk insert can save seeding cost; however, the final benchmark must have the exact schema/indexes of the target measurement environment.
 
-## 12. Seed bằng Java/Hibernate: khi cần đo chính đường ghi ORM
+## 12. Seeding with Java/Hibernate: When Measuring the ORM Write Path Itself
 
-SQL seed phù hợp khi muốn tạo dữ liệu nhanh. Nhưng nếu cần đánh giá entity listeners/cascade, ID generation, Hibernate batching, dirty checking, mapping và converters thì seed qua ORM có thể là một workload riêng.
+SQL seeding is suitable when you want to generate data quickly. However, if you need to evaluate entity listeners/cascades, ID generation, Hibernate batching, dirty checking, mappings, and converters, seeding through the ORM can be a separate workload.
 
-Không nhất thiết dùng Hibernate để tạo mọi dataset performance. Hãy phân biệt **data preparation** với **operation being measured**.
+You do not always need Hibernate to create every performance dataset. Distinguish **data preparation** from **operation being measured**.
 
-Ví dụ batch seeder:
+Example batch seeder:
 
 ```java
 @Service
@@ -411,19 +411,19 @@ public class DatasetSeeder implements CommandLineRunner {
 }
 ```
 
-Đây là ví dụ khung: constructor của Customer phải khớp model thực tế; ID strategy phải cho phép gán ID như trên; tenant format cần thống nhất. CustomerSeedChunk là Spring bean riêng để lời gọi qua proxy mở transaction cho mỗi chunk.
+This is a skeleton example: the `Customer` constructor must match the actual model; the ID strategy must allow assigning IDs as above; the tenant format must be consistent. `CustomerSeedChunk` is a separate Spring bean so calls through the proxy open a transaction for each chunk.
 
-### Vì sao flush và clear?
+### Why Flush and Clear?
 
-- flush() đẩy pending inserts/updates xuống DB trong transaction hiện tại.
-- clear() detach các managed entities khỏi Persistence Context, hạn chế giữ hàng trăm nghìn objects trong heap.
-- Chunk transaction giới hạn thời gian giữ locks và chi phí rollback.
+- `flush()` pushes pending inserts/updates to the DB within the current transaction.
+- `clear()` detaches managed entities from the Persistence Context, avoiding holding hundreds of thousands of objects in the heap.
+- Chunk transactions limit lock hold times and rollback costs.
 
-clear() không commit. Transaction vẫn kết thúc theo boundary của method insertRange.
+`clear()` does not commit. The transaction still ends according to the boundary of the `insertRange` method.
 
-### Batching JDBC
+### JDBC Batching
 
-Với Hibernate, có thể cấu hình:
+With Hibernate, you can configure:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -431,11 +431,11 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Khả năng batch thực tế còn phụ thuộc ID generation, dialect, driver và SQL shape. Ví dụ IDENTITY có thể hạn chế insert batching so với sequence/table strategies. Hãy đo SQL/round trips thay vì chỉ nhìn property đã đặt.
+Actual batching capability also depends on ID generation, dialect, driver, and SQL shape. For example, `IDENTITY` can restrict insert batching compared to sequence/table strategies. Measure SQL/round trips rather than just looking at configured properties.
 
-## 13. Dùng deterministic generator thay vì hardcode vài records
+## 13. Use a Deterministic Generator Instead of Hardcoding a Few Records
 
-Một Java generator có thể dùng SplittableRandom với seed cố định:
+A Java generator can use `SplittableRandom` with a fixed seed:
 
 ```java
 SplittableRandom random = new SplittableRandom(20261115L);
@@ -448,15 +448,15 @@ String status =
     "CANCELLED";
 ```
 
-Nếu generator chạy song song hoặc chia chunk, hãy derive seed cho mỗi chunk từ base seed + chunk ID để thứ tự chạy không làm thay đổi toàn bộ dataset.
+If the generator runs in parallel or splits into chunks, derive a seed for each chunk from the base seed + chunk ID so execution order does not alter the entire dataset.
 
-Tránh generator thiếu thực tế: mọi record cùng timestamp; mọi foreign key phân bố đều; tất cả orders cùng số lines; mọi tenant cùng quy mô; không có NULL/trạng thái biên; không có dữ liệu cũ.
+Avoid unrealistic generators: every record having the same timestamp; every foreign key uniformly distributed; all orders having the same number of lines; every tenant having the same scale; no NULLs/boundary states; no historical data.
 
-Một generator tốt mô tả **quy tắc phân bố** chứ không chỉ sinh một dãy IDs.
+A good generator describes **distribution rules**, not just a sequence of IDs.
 
-## 14. Xác minh dataset sau khi seed
+## 14. Verify the Dataset After Seeding
 
-Đừng bắt đầu benchmark ngay sau khi script kết thúc. Kiểm tra dataset có đúng shape đã định.
+Do not start benchmarking immediately after the script finishes. Check that the dataset has the intended shape.
 
 ```sql
 SELECT COUNT(*) FROM customers;
@@ -483,11 +483,11 @@ SELECT MIN(created_at), MAX(created_at)
 FROM orders;
 ```
 
-Các thống kê này xác nhận tổng rows, tỷ lệ trạng thái, skew theo tenant, hot customers và phạm vi thời gian. Nếu dữ liệu không khớp giả định, benchmark có thể hợp lệ về kỹ thuật nhưng không trả lời câu hỏi cần đo.
+These statistics confirm total rows, status ratios, tenant skew, hot customers, and the time range. If the data does not match assumptions, the benchmark may be technically valid yet fail to answer the question being measured.
 
-## 15. Chuẩn bị indexes giống workload
+## 15. Prepare Indexes Matching the Workload
 
-Index ảnh hưởng trực tiếp query plan. Dataset benchmark phải được tạo với indexes tương ứng production hoặc phương án đang so sánh.
+Indexes directly affect the query plan. The benchmark dataset must be created with indexes matching production or the candidate designs being compared.
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -500,11 +500,11 @@ CREATE INDEX ix_order_lines_order
 ON order_lines(order_id);
 ```
 
-Không thêm tất cả indexes chỉ vì muốn benchmark nhanh. Mỗi index tốn storage, tăng chi phí INSERT/UPDATE/DELETE và có thể không được optimizer chọn.
+Do not add every possible index just to make a benchmark fast. Every index consumes storage, increases INSERT/UPDATE/DELETE cost, and may not even be chosen by the optimizer.
 
-Hãy so sánh schema/index candidates trên cùng dataset và workload, ghi lại migration và DDL cụ thể.
+Compare schema/index candidates on the same dataset and workload, recording the specific migrations and DDL.
 
-## 16. Access pattern: tìm theo primary key
+## 16. Access Pattern: Primary-Key Lookup
 
 ```java
 @Transactional(readOnly = true)
@@ -517,18 +517,18 @@ public OrderView getOrder(long orderId) {
 }
 ```
 
-Đo nhiều tình huống:
+Measure multiple scenarios:
 
-- ID tồn tại/không tồn tại.
+- Existing/non-existing ID.
 - L1 Persistence Context hit.
-- L2 cache hit/miss nếu bật.
-- Database buffer cache warm/cold.
-- Tenant nhỏ/tenant lớn.
-- Entity có to-one/collection associations.
+- L2 cache hit/miss if enabled.
+- Warm/cold database buffer cache.
+- Small tenant/large tenant.
+- Entity with to-one/collection associations.
 
-Nếu benchmark gọi find() lặp lại cùng ID trên cùng EntityManager, những lần sau có thể chỉ trả object trong first-level cache, không gửi SQL. Muốn đo database lookup, dùng Persistence Context mới cho mỗi unit of work hoặc truy vấn nhiều IDs theo phân bố phù hợp. Muốn đo cache hit, đó phải là kịch bản riêng.
+If the benchmark calls `find()` repeatedly with the same ID on the same EntityManager, subsequent calls may only return the object from the first-level cache without sending SQL. To measure database lookup, use a new Persistence Context for each unit of work or query many IDs following an appropriate distribution. Measuring cache hits should be a separate scenario.
 
-## 17. Access pattern: search theo điều kiện thường dùng
+## 17. Access Pattern: Search with Common Predicates
 
 ```java
 public interface OrderRepository
@@ -544,7 +544,7 @@ public interface OrderRepository
 }
 ```
 
-Query đại diện:
+Representative query:
 
 ```sql
 SELECT *
@@ -557,9 +557,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Dataset cần có tenant ít rows và tenant rất nhiều rows, status phổ biến và hiếm, khoảng ngày ngắn và dài. Nếu chỉ test một tenant/status có 10 rows, không đánh giá được query plan khi predicate trả hàng trăm nghìn rows.
+The dataset needs tenants with few rows and tenants with very many rows, common and rare statuses, and short and long date ranges. If you only test a tenant/status with 10 rows, you cannot evaluate the query plan when the predicate returns hundreds of thousands of rows.
 
-## 18. Access pattern: pagination và độ sâu trang
+## 18. Access Pattern: Pagination and Page Depth
 
 Offset pagination:
 
@@ -571,7 +571,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50 OFFSET 0;
 ```
 
-Trang sâu:
+Deep page:
 
 ```sql
 SELECT *
@@ -581,9 +581,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50 OFFSET 500000;
 ```
 
-DB có thể phải duyệt/bỏ qua lượng rows lớn trước khi trả page.
+The DB may have to scan/skip a large number of rows before returning the page.
 
-| Page | Offset nếu size 50 |
+| Page | Offset if Size Is 50 |
 |---:|---:|
 | 1 | 0 |
 | 10 | 450 |
@@ -591,7 +591,7 @@ DB có thể phải duyệt/bỏ qua lượng rows lớn trước khi trả page
 | 1,000 | 49,950 |
 | 10,000 | 499,950 |
 
-Không chỉ đo trang đầu rồi kết luận pagination scale tốt.
+Do not measure only the first page and conclude that pagination scales well.
 
 Keyset pagination:
 
@@ -610,9 +610,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Keyset cần cursor ổn định và index phù hợp. Dataset phải có nhiều rows cùng timestamp để test tie-breaker bằng ID. Giữ nguyên tenant, filter, order và page size khi so sánh offset với keyset.
+Keyset pagination requires a stable cursor and an appropriate index. The dataset must have many rows with identical timestamps to test the ID tie-breaker. Keep tenant, filter, ordering, and page size identical when comparing offset with keyset.
 
-## 19. Access pattern: tải entity graph và đo N+1
+## 19. Access Pattern: Loading Entity Graphs and Measuring N+1
 
 ```java
 @Entity
@@ -634,23 +634,23 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Nếu mỗi Order kích hoạt thêm query cho Customer và Lines, số statement có thể tăng nhanh.
+If each Order triggers additional queries for Customer and Lines, the statement count can grow rapidly.
 
-Dataset cần nhiều orders trong một page, customer dùng chung giữa nhiều orders, số lines khác nhau và một số orders có collection lớn. Nếu tất cả Orders chỉ có một line và một customer duy nhất, N+1 và row multiplication khó hiện rõ.
+The dataset needs many orders per page, customers shared across multiple orders, varying numbers of lines, and some orders with large collections. If all Orders have only one line and a single customer, N+1 and row multiplication are harder to observe clearly.
 
-So sánh riêng:
+Compare separately:
 
-1. Lazy loading như code ban đầu.
-2. JOIN FETCH cho to-one.
+1. Lazy loading as in the original code.
+2. JOIN FETCH for to-one.
 3. EntityGraph.
 4. Batch fetching.
-5. DTO projection cho màn hình chỉ cần một số fields.
+5. DTO projection for screens needing only a few fields.
 
-Đừng chỉ so query count. Join fetch collection có thể giảm số query nhưng nhân số rows do Cartesian multiplication, tăng bytes và heap hydration.
+Do not compare only query count. Join-fetching collections can reduce query count while multiplying row count due to Cartesian multiplication, increasing bytes transferred and heap hydration.
 
-## 20. Access pattern: DTO projection thay entity graph
+## 20. Access Pattern: DTO Projection Instead of Entity Graph
 
-Nếu màn hình danh sách chỉ cần ID, order number, customer name và total:
+If a list screen only needs ID, order number, customer name, and total:
 
 ```java
 public record OrderListRow(
@@ -684,11 +684,11 @@ Page<OrderListRow> searchRows(
 );
 ```
 
-DTO projection thường tránh hydrate toàn bộ entity graph và không cần dirty checking cho dữ liệu chỉ đọc. Nhưng query vẫn cần index, pagination và join plan phù hợp.
+DTO projections typically avoid hydrating the full entity graph and do not require dirty checking for read-only data. However, the query still needs appropriate indexes, pagination, and a join plan.
 
-Đo DB query time, số rows/columns trả về, entity hydration count, heap allocation/GC và tổng latency service. Không giả định projection luôn nhanh hơn; đo trên dataset và use case tương ứng.
+Measure DB query time, rows/columns returned, entity hydration count, heap allocation/GC, and total service latency. Do not assume projections are always faster; measure on the corresponding dataset and use case.
 
-## 21. Access pattern: aggregate trong database hay Java?
+## 21. Access Pattern: Aggregate in the Database or in Java?
 
 ```sql
 SELECT status, COUNT(*), SUM(total_amount)
@@ -698,11 +698,11 @@ WHERE tenant_id = ?
 GROUP BY status;
 ```
 
-So sánh với cách load tất cả Orders rồi tính trong Java. Với dữ liệu lớn, aggregate ở DB thường tránh chuyển hàng nghìn/hàng triệu entity về JVM.
+Compare this with loading all Orders and computing in Java. With large datasets, aggregating in the DB usually avoids transferring thousands/millions of entities to the JVM.
 
-Dataset cần đủ lớn và có phân bố status/tenant/date thực tế. Đo cả DB CPU và application heap, không chỉ thời gian method.
+The dataset must be large enough and have realistic status/tenant/date distributions. Measure both DB CPU and application heap, not just method duration.
 
-## 22. Access pattern: insert và write transactions
+## 22. Access Pattern: Inserts and Write Transactions
 
 ```java
 @Transactional
@@ -718,24 +718,24 @@ public long createOrder(CreateOrderCommand command) {
 }
 ```
 
-Đo ID generation strategy, số inserts/transaction, JDBC batch size, cascade behavior, flush/commit duration, index/FK write cost và contention trên hot rows.
+Measure ID generation strategy, inserts/transaction, JDBC batch size, cascade behavior, flush/commit duration, index/FK write cost, and contention on hot rows.
 
-Tạo workload có kích thước request khác nhau: một số đơn có 1 line, đa số 2–5, một số đơn có 50–100 lines. Nếu mọi đơn đều có 3 lines, benchmark không phản ánh tail cases.
+Create a workload with varying request sizes: some orders with 1 line, most with 2–5, and some with 50–100 lines. If every order has 3 lines, the benchmark will not reflect tail cases.
 
-## 23. Access pattern: update và optimistic locking
+## 23. Access Pattern: Updates and Optimistic Locking
 
-Một workload có thể gồm update các rows khác nhau, nhiều users cập nhật cùng một Order, update status/timestamp và update counters hoặc inventory hot rows.
+A workload may include updating different rows, multiple users updating the same Order, updating status/timestamp, and updating counters or hot inventory rows.
 
-Nếu entity có `@Version`, tạo conflict có chủ đích:
+If the entity has `@Version`, introduce intentional conflicts:
 
 ```java
 @Version
 private long version;
 ```
 
-Đo optimistic locking failures, retry count, transaction duration, lock waits và tỷ lệ request thành công. Không chỉ chạy updates trên IDs hoàn toàn riêng biệt nếu production thường có nhiều người cùng cập nhật một số tài nguyên nóng.
+Measure optimistic locking failures, retry count, transaction duration, lock waits, and request success rate. Do not only run updates on completely disjoint IDs if production frequently has multiple users concurrently updating a few hot resources.
 
-## 24. Access pattern: batch import và flush/clear
+## 24. Access Pattern: Batch Import and Flush/Clear
 
 ```java
 @Transactional
@@ -753,11 +753,11 @@ public void insertChunk(List<ImportRow> rows) {
 }
 ```
 
-So sánh chunk size 100, 500, 1.000 và JDBC batch size phù hợp. Đo rows/second, transaction duration, heap/GC, DB WAL/redo, connection occupancy, lock contention và failure/rollback cost.
+Compare chunk sizes of 100, 500, and 1,000 along with appropriate JDBC batch sizes. Measure rows/second, transaction duration, heap/GC, DB WAL/redo, connection occupancy, lock contention, and failure/rollback cost.
 
-Không chỉ đo tổng thời gian import; một transaction khổng lồ có thể nhanh trong dataset nhỏ nhưng gây vấn đề về rollback và recovery khi dữ liệu lớn.
+Do not measure only total import time; a giant transaction may appear fast on a small dataset yet cause rollback and recovery problems when data is large.
 
-## 25. Access pattern: bulk DML
+## 25. Access Pattern: Bulk DML
 
 ```java
 int updated = entityManager.createQuery("""
@@ -774,19 +774,19 @@ int updated = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Bulk DML có thể hiệu quả vì không hydrate từng entity, nhưng:
+Bulk DML can be efficient because it avoids hydrating each entity, but:
 
-- Bypass per-entity lifecycle callbacks/cascade.
-- Persistence Context có thể chứa state cũ.
-- Cần clear/refresh có chủ đích sau DML.
-- Tenant predicate phải rõ ràng.
-- Envers/entity listeners không nhất thiết ghi từng row như managed updates.
+- It bypasses per-entity lifecycle callbacks/cascades.
+- The Persistence Context may hold stale state.
+- Intentional clear/refresh is needed after DML.
+- Tenant predicates must be explicit.
+- Envers/entity listeners do not necessarily record per-row changes the way managed updates do.
 
-Benchmark phải đo cả semantics cần giữ, không so một bulk query bỏ qua validation/audit với managed update đầy đủ rồi kết luận cách nhanh hơn luôn thay thế được.
+A benchmark must measure all semantics that need to be preserved, rather than comparing a bulk query that skips validation/auditing against a full managed update and concluding the faster one can always replace the other.
 
-## 26. Mô phỏng tỷ lệ read/write
+## 26. Simulating Read/Write Ratios
 
-Giả sử workload:
+Suppose the workload is:
 
 ```text
 70% read:
@@ -801,78 +801,78 @@ Giả sử workload:
    5% import/update batch
 ```
 
-Tỷ lệ cần được tính trên request hoặc transaction một cách nhất quán. Một request search có thể phát nhiều SQL statements; không nhầm 70% read requests với 70% SQL statements.
+Proportions must be calculated consistently per request or per transaction. A search request may issue multiple SQL statements; do not confuse 70% read requests with 70% SQL statements.
 
-Read-heavy có thể bị giới hạn bởi cache/DB reads. Write-heavy có thể bị giới hạn bởi WAL, indexes, locks và commit. Mixed workload tạo cạnh tranh giữa reads và writes. Chạy riêng từng nhóm để tìm giới hạn, sau đó chạy mixed workload để xem tương tác.
+Read-heavy workloads can be bounded by cache/DB reads. Write-heavy workloads can be bounded by WAL, indexes, locks, and commits. Mixed workloads create contention between reads and writes. Run each group separately to find limits, then run the mixed workload to observe interactions.
 
-## 27. Concurrency và arrival rate
+## 27. Concurrency and Arrival Rate
 
-Hai cách mô tả tải:
+Two ways to describe load:
 
-- **Concurrency:** số virtual users/operations đang hoạt động cùng lúc.
-- **Arrival rate:** số requests bắt đầu mỗi giây.
+- **Concurrency:** the number of active virtual users/operations at the same time.
+- **Arrival rate:** the number of requests starting per second.
 
-Một hệ thống có thể giữ 100 users đồng thời nhưng arrival rate khác nhau tùy response time và think time.
+A system can maintain 100 concurrent users while having different arrival rates depending on response time and think time.
 
-Kịch bản ví dụ:
+Example scenario:
 
 ```text
-Warm-up:      2 phút
-Load 1:       20 users trong 3 phút
-Load 2:       50 users trong 5 phút
-Load 3:      100 users trong 5 phút
-Load 4:      200 users trong 5 phút
-Soak:        100 users trong 30 phút
+Warm-up:      2 minutes
+Load 1:       20 users for 3 minutes
+Load 2:       50 users for 5 minutes
+Load 3:      100 users for 5 minutes
+Load 4:      200 users for 5 minutes
+Soak:        100 users for 30 minutes
 ```
 
-Đây là ví dụ kế hoạch. Số users và thời gian phải dựa vào traffic mục tiêu, SLA và khả năng môi trường.
+This is an example plan. User counts and durations must be based on target traffic, SLAs, and environment capacity.
 
-Quan sát saturation khi throughput không tăng dù concurrency tăng, p95/p99 tăng nhanh, connection wait tăng, DB CPU/IO đạt giới hạn, queue backlog tăng liên tục hoặc error/timeout tăng.
+Observe saturation when throughput stops increasing despite rising concurrency, p95/p99 increases rapidly, connection wait increases, DB CPU/IO reaches limits, queue backlog grows continuously, or errors/timeouts rise.
 
-## 28. Think time và trình tự user journey
+## 28. Think Time and User Journey Sequence
 
-Một người dùng thật không gửi 100 request/giây không nghỉ. Họ mở trang danh sách, chờ kết quả, mở Order detail, xem Customer/Lines, cập nhật trạng thái rồi chuyển trang.
+A real user does not send 100 requests/second without pausing. They open the list page, wait for results, open Order details, inspect Customer/Lines, update status, and switch pages.
 
-Mô phỏng một user journey với think time giúp tạo workload gần thực tế hơn.
+Simulating a user journey with think time produces a more realistic workload.
 
-Để kiểm tra capacity ở arrival rate xác định, có thể dùng open workload model (tần suất bắt đầu requests độc lập với latency) để tránh coordinated omission. Closed workload model mô phỏng số users cố định chờ response rồi nghĩ/submit tiếp, phù hợp user journey.
+To test capacity at a defined arrival rate, an open workload model (request start frequency independent of latency) can be used to avoid coordinated omission. A closed workload model simulates a fixed number of users waiting for responses before thinking/submitting again, which fits user journeys.
 
-Không có model nào luôn đúng. Capacity planning thường cần arrival rate; user experience simulation có thể cần closed journeys. Ghi rõ load model và dùng tool có hỗ trợ histogram/latency correction khi phù hợp.
+Neither model is always right. Capacity planning often requires arrival rates; user experience simulation may need closed journeys. State the load model clearly and use a tool that supports histogram/latency correction when appropriate.
 
-## 29. Warm-up: JVM, Hibernate và database cache
+## 29. Warm-Up: JVM, Hibernate, and Database Caches
 
-Lần chạy đầu thường khác các lần sau vì:
+The first run usually differs from subsequent runs because:
 
-- JVM JIT chưa tối ưu code.
+- JVM JIT has not yet optimized code.
 - Class loading/metadata initialization.
 - Hibernate query plan/cache initialization.
-- Connection pool chưa được lấp đầy.
-- Database buffer cache chưa nóng.
-- Filesystem cache và index pages chưa được đọc.
+- Connection pool is not yet populated.
+- Database buffer cache is not warm.
+- Filesystem cache and index pages have not been read yet.
 
-Chia phase:
+Split into phases:
 
 ```text
 1. Prepare:
    seed dataset, build indexes, ANALYZE
 
 2. Warm-up:
-   chạy workload nhưng không ghi vào số đo chính
+   run workload without recording into primary measurements
 
 3. Measurement:
-   chạy đủ lâu và ghi metrics
+   run long enough and record metrics
 
 4. Cooldown:
-   kết thúc, thu logs và trạng thái DB
+   finish, collect logs and DB state
 ```
 
-Không xóa cache giữa mọi lần chạy nếu production cũng có cache nóng. Nếu đo cold-start/cold-cache, tạo kịch bản riêng và có cách reset được kiểm soát.
+Do not clear caches between every run if production also runs with warm caches. If measuring cold-start/cold-cache, create a separate scenario with a controlled reset procedure.
 
-Phân biệt Hibernate first-level cache (Session), second-level cache, query cache, database buffer cache, OS filesystem cache và application cache/Redis/CDN. Report phải nói rõ cache nào bật và trạng thái nào được đo.
+Distinguish Hibernate first-level cache (Session), second-level cache, query cache, database buffer cache, OS filesystem cache, and application cache/Redis/CDN. The report must clearly state which caches are enabled and which state is being measured.
 
-## 30. Không đo việc seed dữ liệu trong benchmark query
+## 30. Do Not Measure Data Seeding Inside Query Benchmarks
 
-Một benchmark tìm Orders không nên bao gồm khởi tạo 2 triệu rows, tạo indexes, chạy ANALYZE, khởi động Spring context hoặc chờ Hikari pool startup, trừ khi câu hỏi thực sự là hiệu năng provisioning/migration.
+A benchmark searching Orders should not include creating 2 million rows, building indexes, running `ANALYZE`, starting the Spring context, or waiting for Hikari pool startup, unless the question is specifically provisioning/migration performance.
 
 ```text
 Provision DB
@@ -883,35 +883,35 @@ Provision DB
   -> Measure access workload
 ```
 
-Nếu seed trong mỗi vòng đo, kết quả không còn là latency của access pattern đang quan tâm.
+If seeding runs inside every measurement loop, the results no longer represent the latency of the access pattern of interest.
 
-## 31. Chọn database giống môi trường mục tiêu
+## 31. Choose a Database Matching the Target Environment
 
-H2 có ích cho nhiều unit/integration tests, nhưng không thay thế DB production khi benchmark:
+H2 is useful for many unit/integration tests, but it does not replace the production DB for benchmarking:
 
-- Query optimizer khác.
-- Index types và expression indexes khác.
-- SQL dialect khác.
-- Locking/MVCC khác.
-- Transaction behavior khác.
-- JSON, arrays, sequences và pagination syntax khác.
-- JDBC driver và connection behavior khác.
+- Different query optimizer.
+- Different index types and expression indexes.
+- Different SQL dialect.
+- Different locking/MVCC.
+- Different transaction behavior.
+- Different JSON, arrays, sequences, and pagination syntax.
+- Different JDBC driver and connection behavior.
 
-Nếu production dùng PostgreSQL 16, benchmark query plan trên PostgreSQL cùng major version và cấu hình gần mục tiêu. Nếu production dùng MySQL/Oracle/SQL Server, dùng đúng engine/version tương ứng.
+If production uses PostgreSQL 16, benchmark query plans on the same major version of PostgreSQL and a configuration close to target. If production uses MySQL/Oracle/SQL Server, use the corresponding engine/version.
 
-Testcontainers có thể giúp khởi tạo DB vendor thật cho test tự động, nhưng container resources vẫn phải được cấu hình đủ và so sánh với production có ghi chú.
+Testcontainers can help spin up real vendor DBs for automated tests, though container resources must still be adequately provisioned and compared against production with notes.
 
-## 32. Đo Hibernate statistics
+## 32. Measure Hibernate Statistics
 
-Hibernate có Statistics API để quan sát hoạt động ORM.
+Hibernate provides a Statistics API to observe ORM activity.
 
-Cấu hình:
+Configuration:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Lấy statistics:
+Retrieving statistics:
 
 ```java
 SessionFactory sessionFactory =
@@ -922,7 +922,7 @@ statistics.setStatisticsEnabled(true);
 
 statistics.clear();
 
-// Chạy một workload đã xác định.
+// Run a defined workload.
 
 long statements = statistics.getPrepareStatementCount();
 long entityLoads = statistics.getEntityLoadCount();
@@ -938,15 +938,15 @@ import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 ```
 
-Các counters khác có thể hữu ích tùy version: entity insert/update/delete, collection load/recreate/remove/update, query execution count/time, second-level cache hit/miss/put và optimistic failure count.
+Other counters that may be useful depending on version: entity insert/update/delete, collection load/recreate/remove/update, query execution count/time, second-level cache hit/miss/put, and optimistic failure count.
 
-Statistics thường là counters ở cấp SessionFactory và có thể chịu ảnh hưởng của nhiều threads. Khi đo workload riêng, reset lúc không có workload khác, dùng test environment cô lập, lấy snapshot trước/sau và không tính seed/warmup vào số đo.
+Statistics are usually SessionFactory-wide counters and can be affected by multiple threads. When measuring a specific workload, reset when no other workload is running, use an isolated test environment, take before/after snapshots, and exclude seed/warmup from measurements.
 
-Statistics hỗ trợ chẩn đoán ORM, nhưng không thay thế DB metrics.
+Statistics assist ORM diagnostics, but do not replace DB metrics.
 
-## 33. Đếm SQL statements và phát hiện N+1
+## 33. Count SQL Statements and Detect N+1
 
-Ví dụ:
+Example:
 
 ```text
 Load page of 50 Orders:
@@ -956,22 +956,22 @@ Load page of 50 Orders:
 Total ~101 statements
 ```
 
-Đây là dạng N+1 có thể xảy ra khi mỗi Order tải lazy to-one và collection riêng.
+This is the N+1 pattern that can occur when each Order loads lazy to-one and collection associations individually.
 
-Nếu dùng fetch plan phù hợp, có thể giảm số statements. Nhưng query join nhiều collections có thể nhân rows:
+Using an appropriate fetch plan can reduce statement counts. However, a query joining multiple collections can multiply rows:
 
 ```text
 50 Orders × average 5 lines × average 2 adjustments
 = up to 500 joined row combinations
 ```
 
-Đây chỉ là minh họa multiplicative effect. Tùy mapping, hai collection fetch đồng thời còn có thể bị Hibernate từ chối hoặc tạo Cartesian product rất lớn.
+This is just an illustration of the multiplicative effect. Depending on the mapping, fetching two collections simultaneously may also be rejected by Hibernate or create a very large Cartesian product.
 
-Không chỉ đếm số query. Một SQL duy nhất có thể đọc 1 triệu rows và chậm hơn 20 queries index lookup nhỏ. Cần đo statement count, DB execution time, rows returned/rows scanned, network bytes, entity/collection hydration và heap/GC.
+Do not only count queries. A single SQL statement can read 1 million rows and be slower than 20 small index-lookup queries. Measure statement count, DB execution time, rows returned/rows scanned, network bytes, entity/collection hydration, and heap/GC.
 
-## 34. Đo database query plan
+## 34. Measure Database Query Plans
 
-Trên PostgreSQL:
+On PostgreSQL:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -984,15 +984,15 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Quan sát Seq Scan hay Index Scan, estimated rows so với actual rows, Sort/Incremental Sort, Rows Removed by Filter, shared hit/read buffers và execution time.
+Observe Seq Scan vs. Index Scan, estimated rows vs. actual rows, Sort/Incremental Sort, Rows Removed by Filter, shared hit/read buffers, and execution time.
 
-`EXPLAIN ANALYZE` **thực thi query**. Với SELECT, nó vẫn tạo tải và có thể làm nóng cache; không chạy tùy tiện trên production. Với DML, câu lệnh được thực thi thật và có side effects, nên cần transaction rollback hoặc môi trường test riêng nếu muốn phân tích.
+`EXPLAIN ANALYZE` **executes the query**. With SELECT, it still generates load and can warm caches; do not run it arbitrarily in production. With DML, the statement is actually executed and has side effects, so a transaction rollback or a dedicated test environment is needed for analysis.
 
-Nếu optimizer ước lượng 100 rows nhưng thực tế 500.000, plan có thể chọn join strategy/index không phù hợp. Chạy ANALYZE sau seed và xem statistics/column correlations khi cần.
+If the optimizer estimates 100 rows while actual is 500,000, the plan may pick an unsuitable join strategy/index. Run `ANALYZE` after seeding and examine statistics/column correlations when needed.
 
-## 35. Dùng dataset để kiểm tra index candidates
+## 35. Use the Dataset to Test Index Candidates
 
-Giả sử query:
+Suppose the query is:
 
 ```sql
 WHERE tenant_id = ?
@@ -1001,7 +1001,7 @@ WHERE tenant_id = ?
 ORDER BY created_at DESC, id DESC
 ```
 
-Thử các index:
+Test candidate indexes:
 
 ```sql
 -- Candidate A
@@ -1017,27 +1017,27 @@ CREATE INDEX ix_orders_tenant_date
 ON orders(tenant_id, created_at DESC, id DESC);
 ```
 
-So sánh query plan, latency theo selectivity, index size, insert/update throughput, write amplification và cache footprint.
+Compare query plans, latency across selectivities, index size, insert/update throughput, write amplification, and cache footprint.
 
-Không chọn index chỉ vì nó làm một query đọc nhanh nhất; hệ thống còn có writes và nhiều query patterns khác.
+Do not pick an index just because it makes one read query fastest; the system also has writes and many other query patterns.
 
-## 36. Đo connection pool và transaction behavior
+## 36. Measure Connection Pool and Transaction Behavior
 
-Với HikariCP, theo dõi active/idle/pending connections, connection acquisition time, connection usage/hold time và timeout count.
+With HikariCP, monitor active/idle/pending connections, connection acquisition time, connection usage/hold time, and timeout count.
 
-Ví dụ:
+Example:
 
 ```text
 HTTP requests: 100 concurrent
 Worker jobs:   20 concurrent
 Hikari max:    30
 
-Nếu request/worker cùng giữ connection lâu:
-  pending threads tăng
-  latency tăng
+If requests/workers hold connections for a long time:
+  pending threads increase
+  latency increases
 ```
 
-Một endpoint có tổng latency 900 ms có thể gồm:
+An endpoint with 900 ms total latency might break down as:
 
 ```text
 Connection acquisition: 500 ms
@@ -1046,13 +1046,13 @@ Entity hydration:        150 ms
 Business logic/response: 150 ms
 ```
 
-Tối ưu SQL không giải quyết được 500 ms chờ connection. Phân rã latency theo các thành phần trước khi chọn cách sửa.
+Optimizing SQL will not fix 500 ms spent waiting for a connection. Break down latency by component before choosing a fix.
 
-Transaction dài có thể giữ JDBC connection, row/table locks, MVCC snapshots và Persistence Context với nhiều managed entities. Trong benchmark write, đo thời gian begin đến commit, lock wait/deadlocks, hot rows và rollback duration.
+Long transactions can hold JDBC connections, row/table locks, MVCC snapshots, and a Persistence Context with many managed entities. In write benchmarks, measure begin-to-commit duration, lock waits/deadlocks, hot rows, and rollback duration.
 
-## 37. Metrics cần thu thập
+## 37. Metrics to Collect
 
-| Nhóm | Metrics |
+| Category | Metrics |
 |---|---|
 | User experience | p50, p90, p95, p99 latency; error rate |
 | Throughput | requests/sec, transactions/sec, rows/sec |
@@ -1061,13 +1061,13 @@ Transaction dài có thể giữ JDBC connection, row/table locks, MVCC snapshot
 | Connection pool | active/idle/pending, acquisition wait, usage time |
 | Database | CPU, memory, I/O, buffer hit, query plan, locks, deadlocks |
 | Storage/logging | table/index size, WAL/redo, replication lag |
-| Multi-tenant | latency/error/backlog theo tenant, hot-tenant share |
+| Multi-tenant | latency/error/backlog per tenant, hot-tenant share |
 
-Average 40 ms có thể che một nhóm request mất 2 giây. Với UI/API, tail latency ảnh hưởng trải nghiệm và timeout nhiều hơn giá trị trung bình. Báo cáo tối thiểu nên có p50/p95/p99, throughput và error rate trong cùng một khoảng đo.
+An average of 40 ms can hide a group of requests taking 2 seconds. For UI/APIs, tail latency affects user experience and timeouts far more than the average value. At minimum, reports should include p50/p95/p99, throughput, and error rate over the same measurement window.
 
-## 38. Không dùng query execution time làm toàn bộ endpoint latency
+## 38. Do Not Use Query Execution Time as Total Endpoint Latency
 
-Một request Hibernate có thể gồm:
+A Hibernate request may involve:
 
 ```text
 HTTP routing/authentication
@@ -1080,49 +1080,49 @@ HTTP routing/authentication
   -> JSON serialization
 ```
 
-Một SQL nhanh không bảo đảm endpoint nhanh nếu có N+1, hydrate entity graph quá lớn, serializer kích hoạt lazy loading, GC chạy lâu, thread chờ connection hoặc lock wait.
+Fast SQL does not guarantee a fast endpoint if there is N+1, an overly large entity graph is hydrated, the serializer triggers lazy loading, GC runs long, threads wait for connections, or lock waits occur.
 
-Đo cả service-level latency và các lớp thấp hơn để tìm bottleneck.
+Measure both service-level latency and lower layers to locate bottlenecks.
 
-## 39. Warm/cold cache phải được đặt tên rõ
+## 39. Warm/Cold Cache States Must Be Named Explicitly
 
-| Kịch bản | L1 | L2 | DB buffer cache | Ý nghĩa |
+| Scenario | L1 | L2 | DB Buffer Cache | Meaning |
 |---|---|---|---|---|
-| Fresh Session, warm DB | Miss | Tùy cấu hình | Warm | Query thường sau khi DB đã hoạt động |
-| Same Session repeat | Hit | Không quan trọng | Không nhất thiết query | First-level cache behavior |
-| New Session, L2 hit | Miss | Hit | Có thể không đọc DB | ORM second-level cache |
+| Fresh Session, warm DB | Miss | Depends on config | Warm | Normal query after DB has been active |
+| Same Session repeat | Hit | Irrelevant | Not necessarily queried | First-level cache behavior |
+| New Session, L2 hit | Miss | Hit | May skip DB read | ORM second-level cache |
 | New Session, L2 disabled, cold DB | Miss | Off | Cold/controlled | Cold database read |
 | New Session, L2 disabled, warm DB | Miss | Off | Warm | Database cache path |
 
-Không gọi tất cả các lần chạy lặp lại là cold benchmark. Nếu buffer cache còn nóng, đó là warm DB.
+Do not call all repeated runs cold benchmarks. If the buffer cache is still warm, it is a warm DB.
 
-## 40. So sánh Hibernate paths một cách công bằng
+## 40. Compare Hibernate Paths Fairly
 
-Giả sử so sánh A: entity + lazy associations; B: JOIN FETCH; C: DTO projection.
+Suppose comparing A: entity + lazy associations; B: JOIN FETCH; C: DTO projection.
 
-Giữ nguyên:
+Keep constant:
 
 1. Dataset/version/indexes.
 2. Tenant/status/date filters.
-3. Page size và sort.
+3. Page size and sort.
 4. Cache policy.
 5. User concurrency/arrival rate.
-6. Warmup và measurement duration.
+6. Warmup and measurement duration.
 7. DB/JVM resource limits.
 
-Ghi riêng mỗi path: statement_count, rows_returned, p95_latency, heap_delta. Nếu path B trả 10 lần số joined rows nhưng ít statements hơn, chỉ nhìn query count sẽ kết luận sai.
+Record separately for each path: `statement_count`, `rows_returned`, `p95_latency`, `heap_delta`. If path B returns 10 times as many joined rows while using fewer statements, looking only at query count will lead to the wrong conclusion.
 
-## 41. So sánh trước/sau bằng nhiều lần chạy
+## 41. Compare Before/After Across Multiple Runs
 
-Một lượt benchmark có thể bị ảnh hưởng bởi background DB maintenance, JVM JIT/GC, cache warmup, container CPU throttling hoặc workloads khác.
+A single benchmark run can be affected by background DB maintenance, JVM JIT/GC, cache warmup, container CPU throttling, or other workloads.
 
-Nên chạy warm-up riêng, thực hiện nhiều measurement runs, ghi distribution và variation phù hợp, so sánh median và tail latency, giữ môi trường ổn định. Không loại bỏ outliers nếu không có lý do và bằng chứng.
+Run a separate warm-up, execute multiple measurement runs, record distribution and variation appropriately, compare median and tail latency, and keep the environment stable. Do not discard outliers without reason and evidence.
 
-Nếu một lần chạy tốt hơn 5% nhưng độ dao động tự nhiên 15%, chưa có bằng chứng chắc chắn rằng thay đổi thực sự cải thiện.
+If one run is 5% better while natural variance is 15%, there is not yet solid evidence that the change truly improved performance.
 
-## 42. Đo seed và provisioning riêng nếu đó là mục tiêu
+## 42. Measure Seeding and Provisioning Separately If That Is the Goal
 
-Một số use case thực sự cần đo tạo tenant mới, migration schema, import ban đầu, rebuild indexes hoặc backfill.
+Some use cases genuinely need to measure creating a new tenant, schema migration, initial import, index rebuilds, or backfills.
 
 ```text
 Measure provisioning:
@@ -1138,31 +1138,31 @@ Measure runtime access:
   latency/throughput
 ```
 
-Không gộp hai kết quả thành một con số app performance.
+Do not merge the two results into a single application performance number.
 
-## 43. Tránh coordinated omission khi tạo tải
+## 43. Avoid Coordinated Omission When Generating Load
 
-Một load generator chỉ gửi request tiếp theo sau khi request trước hoàn tất có thể giảm tốc độ gửi khi server chậm. Khi đó nó ít tạo requests trong giai đoạn hệ thống tệ nhất và có thể báo latency lạc quan.
+A load generator that sends the next request only after the previous request finishes can slow down its sending rate when the server slows down. When that happens, it sends fewer requests during the system's worst period and can report overly optimistic latencies.
 
-Open workload model phát request theo arrival rate đã định, giúp kiểm tra hệ thống dưới áp lực đến độc lập với response time. Closed workload model mô phỏng số users cố định chờ response rồi nghĩ/submit tiếp.
+An open workload model sends requests at a fixed arrival rate, testing the system under incoming pressure independent of response time. A closed workload model simulates a fixed number of users waiting for a response before thinking/submitting again.
 
-Không có model nào luôn đúng: capacity planning thường cần arrival rate; user experience simulation có thể cần closed journeys. Ghi rõ load model và dùng tool có hỗ trợ histogram/latency correction khi phù hợp.
+Neither model is always right: capacity planning often needs arrival rates; user experience simulation may need closed journeys. State the load model clearly and use tools that support histogram/latency correction where appropriate.
 
-## 44. Đo hot-tenant và fairness
+## 44. Measure Hot-Tenant Behavior and Fairness
 
-Nếu 100 tenants đều có đúng 1.000 orders, hệ thống có thể trông cân bằng giả tạo.
+If all 100 tenants have exactly 1,000 orders, the system can look artificially balanced.
 
 ```text
-10 tenants lớn: 60% tổng orders
-30 tenants vừa: 30% tổng orders
-60 tenants nhỏ: 10% tổng orders
+10 large tenants: 60% of total orders
+30 medium tenants: 30% of total orders
+60 small tenants: 10% of total orders
 ```
 
-Đo p95 latency theo tenant tier, queue wait, DB query time, connection usage và hot index/row contention. Nếu tenant lớn làm tenant nhỏ tăng latency, cần xem fairness, partitioning, workload isolation hoặc quota.
+Measure p95 latency by tenant tier, queue wait, DB query time, connection usage, and hot index/row contention. If large tenants increase latency for small tenants, examine fairness, partitioning, workload isolation, or quotas.
 
-## 45. Test dữ liệu mới và dữ liệu lịch sử
+## 45. Test Recent and Historical Data
 
-Một bảng có thể gồm:
+A table might contain:
 
 ```text
 2022: archived/historical records
@@ -1172,26 +1172,26 @@ Một bảng có thể gồm:
 2026: current hot range
 ```
 
-Query màn hình thường chỉ đọc 30 ngày gần nhất, nhưng báo cáo có thể đọc toàn bộ 4 năm. Hãy có recent operational query, historical range query, archive lookup nếu ứng dụng hỗ trợ và data retention/partition pruning.
+Screen queries usually read only the last 30 days, while reports may read all 4 years. Include recent operational queries, historical range queries, archive lookups if supported by the application, and data retention/partition pruning.
 
-Nếu chỉ seed một tuần dữ liệu, không thể đánh giá query lịch sử nhiều năm.
+If you seed only one week of data, you cannot evaluate multi-year historical queries.
 
-## 46. Test nulls, missing associations và data skew
+## 46. Test Nulls, Missing Associations, and Data Skew
 
-Một số trường hợp ảnh hưởng query và ORM behavior:
+Several cases affect query and ORM behavior:
 
-- To-one optional có thể null.
-- Collection có thể rỗng hoặc rất lớn.
-- Child rows có thể bị soft-delete.
-- Một số status hiếm.
-- Timestamp có thể trùng.
-- Một số values có độ dài lớn.
+- Optional to-one associations may be null.
+- Collections may be empty or very large.
+- Child rows may be soft-deleted.
+- Some statuses are rare.
+- Timestamps may collide.
+- Some values have large lengths.
 
-Những trường hợp này ảnh hưởng join cardinality, fetch strategy, serialization, index selectivity và query planner estimates. Đừng seed dữ liệu quá sạch rồi kỳ vọng production có cùng latency.
+These cases affect join cardinality, fetch strategy, serialization, index selectivity, and query planner estimates. Do not seed overly clean data and expect production to have the same latency.
 
-## 47. Chạy benchmark trên Testcontainers hoặc database tương đương
+## 47. Run Benchmarks on Testcontainers or an Equivalent Database
 
-Testcontainers có thể tạo database cùng vendor cho integration tests:
+Testcontainers can spin up the same database vendor for integration tests:
 
 ```java
 @Testcontainers
@@ -1205,20 +1205,20 @@ class OrderPerformanceIT {
 }
 ```
 
-Đây là ví dụ khung; cần dependency Testcontainers và cấu hình datasource phù hợp.
+This is a skeleton example; it requires Testcontainers dependencies and proper datasource configuration.
 
-Giới hạn container benchmark:
+Limitations of container benchmarks:
 
-- Container CPU/memory limits có thể khác production.
-- Storage layer và I/O khác.
-- Database config có thể chưa giống production.
-- Một container local không mô phỏng network latency/replication.
+- Container CPU/memory limits may differ from production.
+- Storage layer and I/O differ.
+- Database config may not yet match production.
+- A local container does not simulate network latency/replication.
 
-Testcontainers tốt để tái lập DB semantics và regression performance ở mức kiểm soát. Capacity planning cuối cùng cần môi trường gần production.
+Testcontainers is good for reproducing DB semantics and catching performance regressions in a controlled manner. Final capacity planning requires an environment close to production.
 
-## 48. Ghi lại environment để so sánh có ý nghĩa
+## 48. Record the Environment for Meaningful Comparisons
 
-Mỗi report nên ghi:
+Every report should record:
 
 ```text
 Application:
@@ -1250,159 +1250,159 @@ Workload:
   cache state
 ```
 
-Thiếu thông tin môi trường khiến một con số latency khó được tái lập hoặc so sánh giữa các ngày.
+Missing environment details make a latency number hard to reproduce or compare across days.
 
-## 49. Ví dụ báo cáo benchmark
+## 49. Example Benchmark Report
 
-Giả sử đo ba cách tải trang 50 Orders:
+Suppose measuring three ways to load a page of 50 Orders:
 
-| Chỉ số | Lazy associations | Join fetch | DTO projection |
+| Metric | Lazy Associations | Join Fetch | DTO Projection |
 |---|---:|---:|---:|
 | SQL statements/request | 101 | 1 | 1 |
-| Result rows từ DB | 350 | 250 | 50 |
+| Result rows from DB | 350 | 250 | 50 |
 | p50 (ms) | 42 | 35 | 24 |
 | p95 (ms) | 110 | 96 | 61 |
 | Heap allocation (KB/request) | 480 | 720 | 120 |
 
-Các số liệu trên **hoàn toàn minh họa**, không phải kết quả Hibernate benchmark phổ quát.
+The numbers above are **purely illustrative**, not universal Hibernate benchmark results.
 
-Diễn giải:
+Interpretation:
 
-- Join fetch giảm statements nhưng có thể tăng rows/hydration.
-- DTO projection trả đúng số rows cần cho danh sách, giảm entity allocation.
-- Lazy loading tạo nhiều round trips.
-- Cần kiểm tra thêm behavior ở page khác, cache state và write paths.
+- Join fetch reduces statements but can increase rows/hydration.
+- DTO projection returns the exact rows needed for the list and reduces entity allocation.
+- Lazy loading causes many round trips.
+- Behavior at other page depths, cache states, and write paths still needs checking.
 
-Không chọn DTO chỉ dựa vào một bảng minh họa; hãy thay bằng kết quả đo của ứng dụng.
+Do not choose DTOs based solely on an illustrative table; replace it with measurements from your own application.
 
-## 50. Đọc kết quả khi p95 tốt hơn nhưng throughput thấp hơn
+## 50. Interpreting Results When p95 Is Better but Throughput Is Lower
 
-Có thể một phương án giới hạn concurrency nhiều hơn, giữ connection lâu hơn, giảm throughput nhưng phục vụ ít request hơn, hoặc trả kết quả nhanh cho một phần request nhưng queue phần còn lại.
+One option may restrict concurrency more, hold connections longer, reduce throughput while serving fewer requests, or return fast results for some requests while queueing the rest.
 
-Do đó không xem p95 riêng lẻ. Đánh giá throughput đạt được, latency distribution, error/timeout rate, resource utilization, queue/backlog growth và fairness theo tenant/operation.
+Therefore, do not view p95 in isolation. Evaluate achieved throughput, latency distribution, error/timeout rate, resource utilization, queue/backlog growth, and fairness across tenants/operations.
 
-Một hệ thống ổn định phải duy trì throughput và latency ở tải mục tiêu, không chỉ tạo một vài request nhanh.
+A stable system must sustain both throughput and latency at the target load, not just make a few requests fast.
 
-## 51. Dataset benchmark phải có lifecycle và reset strategy
+## 51. Benchmark Datasets Must Have a Lifecycle and Reset Strategy
 
-Write workload thay đổi dữ liệu. Nếu lần chạy sau dùng cùng DB, Orders có thể đã chuyển từ NEW sang PAID, jobs đã hoàn tất, stock đã giảm, unique keys đã tồn tại và cache state khác.
+Write workloads modify data. If the next run uses the same DB, Orders may already have transitioned from NEW to PAID, jobs may have completed, stock decreased, unique keys already exist, and cache state will differ.
 
-Các cách reset:
+Reset approaches:
 
-- Recreate database từ migrations + seed.
+- Recreate database from migrations + seed.
 - Restore snapshot.
-- Dùng schema/database riêng cho mỗi run.
-- Tạo partition/tenant namespace riêng nếu phù hợp.
-- Reset state bằng script idempotent được kiểm soát.
+- Use a separate schema/database per run.
+- Create a dedicated partition/tenant namespace if appropriate.
+- Reset state using a controlled idempotent script.
 
-Ghi rõ reset time nằm ngoài hay trong measurement window. Nếu reset rất tốn thời gian nhưng không phải mục tiêu, đừng tính nó vào latency của request.
+Clearly note whether reset time is outside or inside the measurement window. If resetting is expensive and not the target of measurement, do not include it in request latency.
 
-## 52. Tách dữ liệu seed khỏi dữ liệu đang đo
+## 52. Separate Data Seeding from Measured Data Access
 
-Seed runner có thể làm nóng DB cache, chiếm connection pool, tạo WAL/redo, cạnh tranh I/O hoặc làm planner statistics stale nếu chưa analyze.
+A seed runner can warm up the DB cache, occupy the connection pool, generate WAL/redo, contend for I/O, or leave planner statistics stale if not analyzed.
 
-Sau seed:
+After seeding:
 
-1. Đợi hoạt động seed kết thúc.
-2. Commit toàn bộ seed transactions.
-3. Tạo/rebuild indexes nếu kế hoạch yêu cầu.
-4. Chạy analyze/statistics update.
-5. Xác minh row counts/distributions.
-6. Đóng seed connections.
-7. Bắt đầu warmup/measurement theo protocol.
+1. Wait for seeding activity to finish.
+2. Commit all seed transactions.
+3. Create/rebuild indexes if required by the plan.
+4. Run analyze/statistics updates.
+5. Verify row counts/distributions.
+6. Close seed connections.
+7. Start warmup/measurement according to protocol.
 
-Không chạy seeder song song với load generator trừ khi đang đo chính xác workload ingest + read contention.
+Do not run the seeder concurrently with the load generator unless specifically measuring ingest + read contention.
 
-## 53. Những lỗi thường gặp khi chuẩn bị phép đo
+## 53. Common Mistakes When Preparing Measurements
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| Dataset quá nhỏ | Optimizer chọn plan khác; index/N+1 chưa lộ |
-| Dữ liệu phân bố đều giả tạo | Không mô phỏng hot keys, tenant skew |
-| Chỉ benchmark findById | Bỏ qua search, association, pagination, aggregate và writes |
-| Đo trên H2 nhưng production dùng PostgreSQL/MySQL | Dialect, planner, locks và indexes khác |
-| Dùng cùng EntityManager trong mọi vòng lặp | L1 cache khiến nhiều lần không query DB |
-| Không seed dữ liệu lịch sử | Không thấy range/partition/index behavior |
-| Mọi entity có cùng số child rows | Không mô phỏng tail cases |
-| Không tách warmup | Trộn cold start với steady state |
-| Chỉ báo average latency | Che p95/p99 và request chậm |
-| Chỉ đếm SQL statements | Một query có thể scan hàng triệu rows |
-| Seed bằng ORM rồi tính seed vào endpoint benchmark | Trộn provisioning và runtime access |
-| Dùng random không cố định | Dataset khác nhau giữa các lần chạy |
-| Chỉ đo tổng latency nhiều tenants | Không phát hiện hot tenant ảnh hưởng tenant nhỏ |
-| Không reset write state | Lần chạy sau không cùng initial conditions |
-| Bỏ qua query plan | Không biết thời gian nằm ở scan, sort, join, lock hay network |
-| Load generator bị giới hạn CPU | Server trông nhàn vì generator không gửi đủ tải |
-| Không phân biệt closed/open workload | Coordinated omission làm report lạc quan |
-| Copy dữ liệu thật chưa anonymize | Rủi ro bảo mật và tuân thủ |
+| Dataset too small | Optimizer picks a different plan; index/N+1 issues stay hidden |
+| Artificially uniform data distribution | Does not simulate hot keys or tenant skew |
+| Benchmarking only `findById` | Misses search, associations, pagination, aggregates, and writes |
+| Measuring on H2 when production uses PostgreSQL/MySQL | Different dialect, planner, locks, and indexes |
+| Reusing the same EntityManager in every loop iteration | L1 cache skips DB queries on subsequent iterations |
+| Not seeding historical data | Misses range/partition/index behavior |
+| Every entity has the same number of child rows | Does not simulate tail cases |
+| Not separating warmup | Mixes cold start with steady state |
+| Reporting only average latency | Hides p95/p99 and slow requests |
+| Counting only SQL statements | A single query might scan millions of rows |
+| Seeding via ORM and counting seed time in endpoint benchmark | Mixes provisioning and runtime access |
+| Using unfixed randomness | Dataset differs across runs |
+| Measuring only aggregate latency across tenants | Fails to detect hot tenants impacting small tenants |
+| Not resetting write state | Subsequent runs do not share initial conditions |
+| Ignoring query plans | Unclear whether time is in scan, sort, join, lock, or network |
+| CPU-bound load generator | Server looks idle because generator cannot send enough load |
+| Not distinguishing closed/open workloads | Coordinated omission makes reports overly optimistic |
+| Copying real un-anonymized data | Security and compliance risks |
 
-## 54. Quy trình thực hiện một benchmark có thể tái lập
+## 54. Process for Executing a Reproducible Benchmark
 
 ```mermaid
 flowchart TD
-    A["Xác định câu hỏi hiệu năng"] --> B["Liệt kê access patterns và workload mix"]
-    B --> C["Thiết kế data shape: volume, skew, cardinality, time"]
-    C --> D["Tạo generator có seed/version"]
-    D --> E["Tạo DB đúng engine/version + migrations"]
-    E --> F["Seed dữ liệu và indexes"]
-    F --> G["Verify row counts và distributions"]
-    G --> H["Warm-up JVM/Hibernate/DB theo protocol"]
-    H --> I["Chạy workload với concurrency/arrival rate xác định"]
-    I --> J["Thu latency, throughput, ORM, JVM, DB metrics"]
-    J --> K["Đọc query plans và xác định bottleneck"]
-    K --> L["Thay một yếu tố và chạy lại"]
-    L --> M["Lưu dataset/workload/environment manifest"]
+    A["Define performance question"] --> B["List access patterns and workload mix"]
+    B --> C["Design data shape: volume, skew, cardinality, time"]
+    C --> D["Create seeded/versioned generator"]
+    D --> E["Provision DB with matching engine/version + migrations"]
+    E --> F["Seed data and indexes"]
+    F --> G["Verify row counts and distributions"]
+    G --> H["Warm up JVM/Hibernate/DB per protocol"]
+    H --> I["Run workload with defined concurrency/arrival rate"]
+    I --> J["Collect latency, throughput, ORM, JVM, DB metrics"]
+    J --> K["Inspect query plans and identify bottlenecks"]
+    K --> L["Change one factor and rerun"]
+    L --> M["Save dataset/workload/environment manifest"]
 ```
 
-Quy trình này giúp kết quả có thể được nhóm khác tái lập và giải thích.
+This workflow ensures results can be reproduced and explained by another team.
 
-## 55. Bài thực hành 1: tạo dataset có skew
+## 55. Practice Exercise 1: Creating a Skewed Dataset
 
-Tạo schema Customers/Orders với:
+Create a Customers/Orders schema with:
 
 - 100 tenants.
-- 100.000 customers.
-- 2 triệu orders.
-- 5 trạng thái.
-- Dữ liệu trong 2 năm.
-- 70% orders tập trung vào 5% customers.
-- Một số tenants có dữ liệu nhiều hơn hẳn.
+- 100,000 customers.
+- 2 million orders.
+- 5 statuses.
+- Data spanning 2 years.
+- 70% of orders concentrated in 5% of customers.
+- Some tenants having significantly more data than others.
 
-Yêu cầu:
+Requirements:
 
-1. Viết SQL seed xác định bằng công thức hoặc seed cố định.
-2. Tạo indexes candidate.
-3. Chạy ANALYZE.
-4. Query GROUP BY tenant_id, status, customer_id.
-5. So sánh phân bố thực tế với mục tiêu.
-6. Lưu dataset version và generator seed.
+1. Write a deterministic SQL seed using formulas or a fixed seed.
+2. Create candidate indexes.
+3. Run `ANALYZE`.
+4. Query `GROUP BY tenant_id, status, customer_id`.
+5. Compare actual distribution against targets.
+6. Record the dataset version and generator seed.
 
-## 56. Bài thực hành 2: so sánh N+1 với fetch/projection
+## 56. Practice Exercise 2: Comparing N+1 vs. Fetch/Projection
 
-Tạo 50 Orders trong một page, mỗi Order có Customer và số Lines khác nhau.
+Create 50 Orders on a page, each Order having a Customer and varying numbers of Lines.
 
-1. Load Orders rồi lazy access Customer/Lines.
-2. Dùng EntityGraph cho to-one.
-3. Dùng JOIN FETCH phù hợp.
-4. Dùng DTO projection.
-5. Đo statement count, result rows, p95 và heap allocation.
-6. Kiểm tra page size 20, 50, 100.
-7. Kiểm tra một Order có 100 lines.
+1. Load Orders then lazily access Customer/Lines.
+2. Use EntityGraph for to-one.
+3. Use appropriate JOIN FETCH.
+4. Use DTO projection.
+5. Measure statement count, result rows, p95, and heap allocation.
+6. Test page sizes 20, 50, and 100.
+7. Test an Order with 100 lines.
 
-Giải thích vì sao query count thấp nhất không luôn đồng nghĩa tổng chi phí thấp nhất.
+Explain why the lowest query count does not always mean the lowest total cost.
 
-## 57. Bài thực hành 3: offset so với keyset
+## 57. Practice Exercise 3: Offset vs. Keyset
 
-Seed ít nhất 1 triệu Orders có nhiều rows trùng created_at.
+Seed at least 1 million Orders with many rows sharing the same `created_at`.
 
-1. Đo page 1, 100, 1.000 và 10.000 bằng offset.
-2. Đo keyset pagination với cursor (created_at, id).
-3. Dùng cùng tenant/status/filter/order.
-4. Xem EXPLAIN (ANALYZE, BUFFERS).
-5. So sánh index candidates.
-6. Kiểm tra không duplicate/skip rows khi chuyển page theo cursor.
+1. Measure pages 1, 100, 1,000, and 10,000 with offset.
+2. Measure keyset pagination with cursor `(created_at, id)`.
+3. Use identical tenant/status/filter/order.
+4. Inspect `EXPLAIN (ANALYZE, BUFFERS)`.
+5. Compare index candidates.
+6. Verify no duplicate/skipped rows when moving pages by cursor.
 
-## 58. Bài thực hành 4: read/write mixed load
+## 58. Practice Exercise 4: Read/Write Mixed Load
 
 ```text
 70% read:
@@ -1412,104 +1412,104 @@ Seed ít nhất 1 triệu Orders có nhiều rows trùng created_at.
   create, update status, import chunks
 ```
 
-1. Chạy từng nhóm riêng để có baseline.
-2. Chạy mixed workload ở 20/50/100/200 virtual users.
-3. Ghi p50/p95/p99, throughput, errors.
-4. Theo dõi Hikari pending/active.
-5. Theo dõi DB CPU, I/O, locks và WAL.
-6. Tìm điểm saturation.
-7. Chạy soak test 30 phút và quan sát backlog/GC.
+1. Run each group separately to establish a baseline.
+2. Run the mixed workload at 20/50/100/200 virtual users.
+3. Record p50/p95/p99, throughput, and errors.
+4. Monitor Hikari pending/active.
+5. Monitor DB CPU, I/O, locks, and WAL.
+6. Find the saturation point.
+7. Run a 30-minute soak test and observe backlog/GC.
 
-## 59. Bài thực hành 5: warm/cold cache và Hibernate statistics
+## 59. Practice Exercise 5: Warm/Cold Cache and Hibernate Statistics
 
-1. Bật Hibernate statistics.
-2. Chạy find nhiều lần trong cùng EntityManager.
-3. Chạy cùng ID trong EntityManager mới.
-4. Bật/tắt L2 cache.
-5. Chạy warm DB và cold DB theo môi trường có thể kiểm soát.
-6. Đo statement count, entity loads, cache hits/misses.
-7. Phân biệt lần nào thực sự phát SQL.
+1. Enable Hibernate statistics.
+2. Run `find` multiple times within the same EntityManager.
+3. Run with the same ID in a new EntityManager.
+4. Toggle L2 cache on/off.
+5. Run warm DB and cold DB under controlled conditions.
+6. Measure statement count, entity loads, and cache hits/misses.
+7. Distinguish which calls actually issue SQL.
 
-## 60. Bài thực hành 6: batch write và transaction size
+## 60. Practice Exercise 6: Batch Writes and Transaction Size
 
-Seed/import 100.000 rows:
+Seed/import 100,000 rows:
 
 1. Batch size 25/50/100.
-2. Chunk transaction 100/500/1.000/5.000.
-3. Flush/clear định kỳ.
-4. So sánh IDENTITY và SEQUENCE nếu mapping cho phép.
-5. Đo rows/sec, transaction duration, heap/GC, DB log volume.
-6. Tạo một lỗi ở giữa chunk và đo rollback/retry.
+2. Chunk transactions of 100/500/1,000/5,000.
+3. Periodic flush/clear.
+4. Compare IDENTITY and SEQUENCE if mapping permits.
+5. Measure rows/sec, transaction duration, heap/GC, and DB log volume.
+6. Trigger an error mid-chunk and measure rollback/retry.
 
-Không chỉ đo tổng elapsed time; kiểm tra khả năng recovery và connection usage.
+Do not measure only total elapsed time; verify recovery capability and connection usage.
 
-## 61. Bài thực hành 7: tenant skew và fairness
+## 61. Practice Exercise 7: Tenant Skew and Fairness
 
-Tạo 10 tenants lớn chiếm 60% dữ liệu, 30 tenants vừa chiếm 30%, 60 tenants nhỏ chiếm 10%.
+Create 10 large tenants accounting for 60% of data, 30 medium tenants for 30%, and 60 small tenants for 10%.
 
-1. Chạy workload mix đồng thời cho mọi tier.
-2. Đo latency theo tenant.
-3. Đo queue wait và connection acquisition.
-4. Tăng tải ở một tenant lớn.
-5. Quan sát tenant nhỏ có bị ảnh hưởng không.
-6. Thử per-tenant quotas hoặc queue partitioning.
+1. Run the mixed workload concurrently across all tiers.
+2. Measure latency per tenant.
+3. Measure queue wait and connection acquisition.
+4. Increase load on one large tenant.
+5. Observe whether small tenants are affected.
+6. Test per-tenant quotas or queue partitioning.
 
-## 62. Câu hỏi tự kiểm tra
+## 62. Self-Check Questions
 
-1. Vì sao dataset nhỏ có thể làm query plan khác production?
-2. Cardinality và selectivity ảnh hưởng gì đến optimizer?
-3. Vì sao dữ liệu skew/hot keys quan trọng?
-4. Tại sao tương quan giữa status và created_at nên được mô phỏng?
-5. Vì sao deterministic seed giúp so sánh hai cách truy cập công bằng?
-6. Tại sao anonymization phải giữ phân bố dữ liệu?
-7. Khi nào seed bằng SQL nhanh hơn seed bằng Hibernate?
-8. Khi nào cần seed qua ORM?
-9. Vì sao flush() khác commit()?
-10. Vì sao cần clear() khi seed hàng trăm nghìn entities?
-11. N+1 cần dataset có đặc điểm nào để bộc lộ?
-12. Vì sao JOIN FETCH collection có thể tăng số rows trả về?
-13. Offset pagination thường chậm ở page sâu vì sao?
-14. Keyset pagination cần cursor ổn định như thế nào?
-15. Vì sao aggregate trong DB có thể giảm chi phí hydration?
-16. Vì sao bulk DML không tương đương managed entity updates?
-17. Warm-up cần tách khỏi measurement vì sao?
-18. First-level cache khác second-level cache thế nào?
-19. Vì sao H2 không đủ để kết luận hiệu năng PostgreSQL?
-20. p95/p99 bổ sung thông tin gì so với average?
-21. Connection acquisition wait khác SQL execution time thế nào?
-22. Vì sao cần đo workload mix thay vì từng endpoint riêng?
-23. Closed workload model và open workload model khác nhau ra sao?
-24. Coordinated omission có thể làm latency report sai thế nào?
-25. Vì sao phải reset write state giữa các lần chạy?
-26. Vì sao benchmark một hot tenant và tenant nhỏ cùng lúc?
-27. EXPLAIN ANALYZE có thực thi query không?
-28. Vì sao chỉ đếm SQL statements không đủ?
-29. Khi nào cần đo provisioning/migration riêng?
-30. Dataset manifest nên lưu những thông tin nào?
+1. Why can a small dataset cause the query plan to differ from production?
+2. How do cardinality and selectivity affect the optimizer?
+3. Why is skewed/hot-key data important?
+4. Why should correlations between `status` and `created_at` be simulated?
+5. Why does a deterministic seed help compare two access approaches fairly?
+6. Why must anonymization preserve data distribution?
+7. When is seeding with SQL faster than seeding with Hibernate?
+8. When is it necessary to seed through the ORM?
+9. Why is `flush()` different from `commit()`?
+10. Why is `clear()` needed when seeding hundreds of thousands of entities?
+11. What dataset characteristics are needed to expose N+1?
+12. Why can `JOIN FETCH` on a collection increase returned row count?
+13. Why is offset pagination usually slow at deep pages?
+14. What makes a keyset pagination cursor stable?
+15. Why can aggregating in the DB reduce hydration cost?
+16. Why is bulk DML not equivalent to managed entity updates?
+17. Why should warm-up be separated from measurement?
+18. How does first-level cache differ from second-level cache?
+19. Why is H2 insufficient to conclude PostgreSQL performance?
+20. What information do p95/p99 add over average latency?
+21. How does connection acquisition wait differ from SQL execution time?
+22. Why should a workload mix be measured instead of each endpoint in isolation?
+23. How do a closed workload model and an open workload model differ?
+24. How can coordinated omission distort a latency report?
+25. Why must write state be reset between runs?
+26. Why benchmark a hot tenant and small tenants at the same time?
+27. Does `EXPLAIN ANALYZE` execute the query?
+28. Why is counting SQL statements alone insufficient?
+29. When should provisioning/migration be measured separately?
+30. What information should a dataset manifest store?
 
-**Gợi ý:** (1) index/scan/selectivity khác; (2) ước lượng rows và plan; (3) phản ánh traffic lệch; (4) tránh dữ liệu không thực; (5) giữ cùng input; (6) giữ shape nhưng bảo vệ PII; (7) bulk rows nhanh; (8) cần đo ORM lifecycle/batching; (9) flush đẩy SQL, commit kết thúc transaction; (10) giảm Persistence Context; (11) nhiều parents và associations; (12) join nhân rows; (13) DB bỏ qua nhiều rows; (14) có unique tie-breaker; (15) tránh load entity; (16) bypass lifecycle/dirty checking; (17) loại JIT/cache initialization; (18) scope Session vs cross-session cache; (19) engine semantics khác; (20) tail latency; (21) chờ connection vs chạy SQL; (22) cạnh tranh và tỷ lệ; (23) fixed users vs fixed arrival rate; (24) không gửi đủ requests khi server chậm; (25) cùng initial conditions; (26) phát hiện fairness; (27) có; (28) query có thể scan hàng triệu rows; (29) khi provisioning là mục tiêu; (30) version/seed/row counts/DB/workload/cache/environment.
+**Hints:** (1) index/scan/selectivity differ; (2) row estimates and plan choice; (3) reflects uneven traffic; (4) avoids unrealistic data; (5) keeps identical inputs; (6) preserves shape while protecting PII; (7) fast bulk rows; (8) need to measure ORM lifecycle/batching; (9) flush pushes SQL, commit ends transaction; (10) shrinks Persistence Context; (11) multiple parents and associations; (12) join multiplies rows; (13) DB skips many rows; (14) includes unique tie-breaker; (15) avoids loading entities; (16) bypasses lifecycle/dirty checking; (17) excludes JIT/cache initialization; (18) Session scope vs. cross-session cache; (19) different engine semantics; (20) tail latency; (21) waiting for connection vs. executing SQL; (22) contention and ratios; (23) fixed users vs. fixed arrival rate; (24) does not send enough requests when server is slow; (25) identical initial conditions; (26) exposes fairness issues; (27) yes; (28) a query may scan millions of rows; (29) when provisioning is the target; (30) version/seed/row counts/DB/workload/cache/environment.
 
-## 63. Nguyên tắc cần ghi nhớ
+## 63. Key Principles to Remember
 
-1. **Bắt đầu từ câu hỏi hiệu năng và access patterns**, rồi mới thiết kế dataset.
-2. **Dữ liệu đại diện gồm volume, cardinality, skew, correlations, time distribution, NULLs và relationship sizes**, không chỉ tổng số rows.
-3. **Dùng deterministic seed và dataset version** để tái lập, so sánh công bằng.
-4. **Giữ phân bố và quan hệ khi anonymize**, không dùng dữ liệu nhạy cảm thật ngoài phạm vi được phép.
-5. **Tách data preparation khỏi operation being measured.** Seed/migration/index build chỉ nằm trong phép đo khi đó là mục tiêu.
-6. **Mô phỏng những đường truy cập thật:** ID lookup, search, pagination, to-one/to-many, aggregates, inserts, updates, bulk DML và batch jobs.
-7. **Tạo skew/hot keys và tenant size khác nhau** để lộ contention và fairness problems.
-8. **Đo nhiều page depths, cache states và collection sizes**, không chỉ happy path trang đầu.
-9. **Giữ DB engine/version gần production**; H2 không thay thế benchmark của PostgreSQL/MySQL/Oracle.
-10. **Kết hợp Hibernate statistics với JVM, connection pool và DB metrics**; statement count riêng lẻ không đủ.
-11. **Ghi p50/p95/p99, throughput và error rate** cùng concurrency/arrival rate.
-12. **Tách warm-up khỏi measurement và mô tả cache state.**
-13. **Kiểm tra query plan, rows thực tế và buffers** để hiểu SQL làm gì.
-14. **Reset dữ liệu và trạng thái write giữa các runs** để giữ initial conditions.
-15. **Lưu environment, dataset manifest và workload profile** để nhóm khác tái lập kết quả.
+1. **Start from the performance question and access patterns**, then design the dataset.
+2. **Representative data includes volume, cardinality, skew, correlations, time distribution, NULLs, and relationship sizes**, not just total row count.
+3. **Use a deterministic seed and dataset version** for reproducibility and fair comparison.
+4. **Preserve distributions and relationships when anonymizing**; do not use real sensitive data outside permitted scope.
+5. **Separate data preparation from the operation being measured.** Seeding/migration/index builds belong in the measurement only when they are the target.
+6. **Simulate real access paths:** ID lookup, search, pagination, to-one/to-many, aggregates, inserts, updates, bulk DML, and batch jobs.
+7. **Create skew/hot keys and varying tenant sizes** to expose contention and fairness problems.
+8. **Measure multiple page depths, cache states, and collection sizes**, not just the first-page happy path.
+9. **Keep DB engine/version close to production**; H2 does not replace PostgreSQL/MySQL/Oracle benchmarks.
+10. **Combine Hibernate statistics with JVM, connection pool, and DB metrics**; statement count alone is insufficient.
+11. **Record p50/p95/p99, throughput, and error rate** together with concurrency/arrival rate.
+12. **Separate warm-up from measurement and describe the cache state.**
+13. **Inspect query plans, actual rows, and buffers** to understand what SQL is doing.
+14. **Reset data and write state between runs** to maintain identical initial conditions.
+15. **Save the environment, dataset manifest, and workload profile** so other teams can reproduce results.
 
-Một phép đo Hibernate chỉ có ý nghĩa khi nó mô phỏng được cả **hình dạng dữ liệu** lẫn **cách ứng dụng thực sự sử dụng dữ liệu**. Dataset đủ lớn nhưng phân bố sai vẫn có thể đánh lừa; workload nhiều users nhưng chỉ gọi một query đơn giản cũng không phản ánh hệ thống. Hãy xây một bộ dữ liệu có thể tái lập, chọn các access patterns chi phối, giữ điều kiện đo ổn định và quan sát đồng thời ORM, JVM, connection pool và database. Khi đó kết quả mới giúp quyết định fetch strategy, indexes, batching, pagination hoặc transaction design một cách có căn cứ.
+A Hibernate measurement is only meaningful when it simulates both the **data shape** and **how the application actually uses the data**. A large dataset with the wrong distribution can still mislead; a workload with many users calling a single simple query also fails to reflect the system. Build a reproducible dataset, select dominant access patterns, keep measurement conditions stable, and observe ORM, JVM, connection pool, and database simultaneously. Only then can the results soundly guide fetch strategies, indexes, batching, pagination, or transaction design.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Hibernate ORM User Guide — Batch processing](https://docs.hibernate.org/orm/current/userguide/html_single/#batch)
 - [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/orm/current/userguide/html_single/#fetching)

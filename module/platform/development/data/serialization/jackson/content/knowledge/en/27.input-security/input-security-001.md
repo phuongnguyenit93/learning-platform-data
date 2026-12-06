@@ -1,14 +1,14 @@
-# Coi dữ liệu JSON bên ngoài là đầu vào không tin cậy
+# Treat External JSON Data as Untrusted Input
 
-JSON là định dạng văn bản, nhưng không có nghĩa dữ liệu JSON nhận từ client, webhook, file import, message broker hoặc hệ thống đối tác là an toàn. Một payload có thể đúng cú pháp nhưng vẫn cố tình làm ứng dụng tiêu tốn bộ nhớ, CPU, tạo object ngoài dự kiến, ghi đè thuộc tính do server quản lý hoặc đưa dữ liệu độc hại vào log và hệ thống downstream.
+JSON is a text format, but that does not mean JSON data received from a client, webhook, imported file, message broker, or partner system is safe. A payload can be syntactically valid yet intentionally cause the application to consume excessive memory or CPU, instantiate unexpected objects, overwrite server-managed properties, or inject malicious data into logs and downstream systems.
 
-Jackson giúp parse JSON và ánh xạ token thành Java object. Nó không tự xác thực người gửi, không quyết định người dùng có quyền thực hiện thao tác hay không và không thay thế chính sách bảo mật của ứng dụng. Cần cấu hình parser và mapper có chủ đích, giới hạn tài nguyên ở tầng nhận dữ liệu, dùng DTO allowlist, kiểm soát polymorphic typing, kiểm tra dữ liệu sau binding và xử lý payload theo đúng ranh giới tin cậy.
+Jackson parses JSON and maps tokens into Java objects. It does not authenticate the sender on its own, decide whether the user is authorized to perform an operation, or replace the application's security policy. You must deliberately configure the parser and mapper, limit resources at the ingress layer, use DTO allowlists, control polymorphic typing, validate data after binding, and handle payloads according to clear trust boundaries.
 
-Bài học này tập trung vào Jackson Databind/Core trong ứng dụng Java. Các ví dụ dùng Jackson 2.x và package `com.fasterxml.jackson`. Một số API giới hạn parser có mặt ở các phiên bản Jackson 2.x mới; hãy đối chiếu với phiên bản thực tế trong dependency tree của dự án.
+This lesson focuses on Jackson Databind/Core in Java applications. Examples use Jackson 2.x and the `com.fasterxml.jackson` package. Some parser limit APIs are available in newer Jackson 2.x versions; verify against the actual version in your project's dependency tree.
 
-## 1. JSON hợp lệ không đồng nghĩa dữ liệu đáng tin
+## 1. Valid JSON Does Not Mean Trusted Data
 
-Parser chỉ có thể xác nhận dữ liệu tuân theo cú pháp JSON. Ví dụ sau là JSON hợp lệ:
+A parser can only confirm that data conforms to JSON syntax. The following example is valid JSON:
 
 ```json
 {
@@ -19,54 +19,54 @@ Parser chỉ có thể xác nhận dữ liệu tuân theo cú pháp JSON. Ví d�
 }
 ```
 
-Nhưng điều đó không chứng minh:
+However, that does not prove:
 
-- Người gửi được phép tự chọn `role`.
-- Số lượng lớn như vậy được phép trong nghiệp vụ.
-- `username` thuộc về người đang đăng nhập.
-- `note` không chứa dữ liệu độc hại khi hiển thị hoặc ghi log.
-- Payload có kích thước và độ sâu hợp lý.
-- Kiểu object được yêu cầu trong JSON là kiểu mà ứng dụng muốn khởi tạo.
+- The sender is allowed to choose `role` themselves.
+- Such a large quantity is permitted by business rules.
+- `username` belongs to the currently logged-in user.
+- `note` does not contain malicious data when displayed or logged.
+- The payload has a reasonable size and depth.
+- The object type requested in the JSON is a type the application wants to instantiate.
 
-Một cách nhìn hữu ích là phân biệt ba câu hỏi:
+A helpful perspective is to distinguish three questions:
 
-| Câu hỏi | Thành phần chịu trách nhiệm chính |
+| Question | Primary Responsible Component |
 |---|---|
-| Body có phải JSON hợp lệ và nằm trong giới hạn tài nguyên không? | HTTP ingress, Jackson Core parser và cấu hình stream constraints |
-| JSON có ánh xạ vào đúng kiểu dữ liệu được API cho phép không? | Jackson Databind, DTO, subtype allowlist và mapper configuration |
-| Dữ liệu có được phép và hợp lệ trong trạng thái hệ thống hiện tại không? | Authentication, authorization, Bean Validation và domain/application service |
+| Is the body valid JSON and within resource limits? | HTTP ingress, Jackson Core parser, and stream constraints configuration |
+| Does the JSON map to the exact data types allowed by the API? | Jackson Databind, DTOs, subtype allowlist, and mapper configuration |
+| Is the data authorized and valid in the current system state? | Authentication, authorization, Bean Validation, and domain/application service |
 
-Không gộp ba câu hỏi này thành một khái niệm “Jackson đã parse thành công”.
+Do not collapse these three questions into a single notion of "Jackson parsed it successfully."
 
-## 2. Xác định ranh giới tin cậy
+## 2. Identify Trust Boundaries
 
-Hãy coi dữ liệu đến từ những nguồn sau là không tin cậy cho tới khi được xác thực và kiểm tra:
+Treat data arriving from the following sources as untrusted until authenticated and validated:
 
-- HTTP request từ browser, mobile app hoặc client bên ngoài.
-- Webhook và callback từ đối tác.
-- Message từ queue/topic, kể cả khi broker nằm trong mạng nội bộ.
-- File JSON được tải lên hoặc lấy từ object storage.
-- Dữ liệu đồng bộ từ hệ thống khác.
-- Cache hoặc dữ liệu lưu lâu dài được tạo bởi phiên bản ứng dụng cũ.
-- Payload do một service nội bộ khác gửi nhưng service đó có thể bị lỗi hoặc bị xâm nhập.
+- HTTP requests from browsers, mobile apps, or external clients.
+- Webhooks and callbacks from partners.
+- Messages from a queue/topic, even when the broker resides in an internal network.
+- JSON files uploaded or fetched from object storage.
+- Synchronized data from other systems.
+- Cached or long-lived stored data created by older application versions.
+- Payloads sent by another internal service that could itself have bugs or be compromised.
 
-Mạng nội bộ, chữ ký webhook hợp lệ hoặc TLS không làm payload tự động đúng schema hay hợp lệ về nghiệp vụ. Chúng giúp xác thực nguồn hoặc bảo vệ đường truyền; ứng dụng vẫn cần kiểm tra nội dung.
+An internal network, a valid webhook signature, or TLS does not automatically make a payload conform to a schema or be valid for business logic. They authenticate the source or protect transport; the application still needs to validate the content.
 
-Phân loại nguồn dữ liệu giúp chọn chính sách:
+Classifying data sources helps choose the right policy:
 
-| Nguồn | Cần kiểm tra |
+| Source | Checks Needed |
 |---|---|
-| Public API | Body size, token/type, field allowlist, authorization, constraints và business rules |
-| Webhook | Chữ ký/timestamp chống replay, schema version, giới hạn payload và idempotency |
-| Message broker | Producer identity/ACL, schema version, retry/dead-letter policy và giới hạn record |
-| File import | Kích thước file, encoding, record count, duplicate ID và cách ly record lỗi |
-| Internal service | Contract version, service identity, timeout/retry và validation độc lập |
+| Public API | Body size, token/type, field allowlist, authorization, constraints, and business rules |
+| Webhook | Signature/timestamp against replay, schema version, payload limits, and idempotency |
+| Message broker | Producer identity/ACL, schema version, retry/dead-letter policy, and record limits |
+| File import | File size, encoding, record count, duplicate IDs, and error record quarantine |
+| Internal service | Contract version, service identity, timeout/retry, and independent validation |
 
-## 3. Không cho JSON quyết định tùy ý class Java được khởi tạo
+## 3. Do Not Let JSON Arbitrarily Decide Which Java Class Is Instantiated
 
-Một rủi ro quan trọng của Jackson Databind là polymorphic deserialization. Nếu payload có thể chỉ định class cần tạo, ứng dụng có thể bị dẫn tới việc khởi tạo một kiểu không nằm trong hợp đồng dự kiến.
+An important risk in Jackson Databind is polymorphic deserialization. If a payload can specify the class to instantiate, the application could be led into instantiating a type outside the intended contract.
 
-Ví dụ JSON có thể chứa thông tin class:
+For example, JSON might contain class information:
 
 ```json
 {
@@ -75,13 +75,13 @@ Ví dụ JSON có thể chứa thông tin class:
 }
 ```
 
-Không nên bật default typing rộng hoặc dùng `JsonTypeInfo.Id.CLASS` cho JSON đến từ nguồn không tin cậy chỉ để tự động deserialize object graph. Trong một số classpath và cấu hình, việc cho dữ liệu bên ngoài điều khiển kiểu runtime có thể mở đường cho gadget chain: một tập hợp class có sẵn thực hiện hành vi nguy hiểm trong quá trình khởi tạo hoặc binding.
+Do not enable broad default typing or use `JsonTypeInfo.Id.CLASS` for JSON from untrusted sources just to automatically deserialize an object graph. Under certain classpaths and configurations, allowing external data to control runtime types can open the path to gadget chains: a collection of existing classes that execute dangerous behavior during instantiation or binding.
 
-JSON không tự thực thi mã. Rủi ro xuất hiện khi ứng dụng cho phép type metadata điều khiển quá trình tạo object và class được chọn có hành vi nguy hiểm hoặc side effect.
+JSON does not execute code on its own. Risk arises when the application allows type metadata to drive object creation and the chosen class has dangerous behavior or side effects.
 
-### 3.1. Ưu tiên type ID logic với allowlist tường minh
+### 3.1. Prefer Logical Type IDs with an Explicit Allowlist
 
-Nếu một property thực sự cần đa hình, dùng `JsonTypeInfo.Id.NAME` và đăng ký các subtype mà use case chấp nhận:
+If a property truly requires polymorphism, use `JsonTypeInfo.Id.NAME` and register the subtypes accepted by the use case:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -100,7 +100,7 @@ public interface PaymentRequest {
 }
 ```
 
-Payload hợp lệ theo allowlist:
+A valid payload according to the allowlist:
 
 ```json
 {
@@ -109,9 +109,9 @@ Payload hợp lệ theo allowlist:
 }
 ```
 
-Jackson chỉ có mapping cho những tên đã đăng ký. Type ID không phải tên class Java nên refactor package không làm đổi wire contract.
+Jackson only has mappings for the registered names. Type IDs are not Java class names, so package refactoring does not alter the wire contract.
 
-Nếu đăng ký bằng module, hãy khai báo `NamedType` cụ thể:
+If registering via a module, declare concrete `NamedType` entries:
 
 ```java
 SimpleModule paymentTypes = new SimpleModule("payment-request-types");
@@ -124,27 +124,27 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(paymentTypes);
 ```
 
-Base type vẫn cần `@JsonTypeInfo` hoặc type resolver tương ứng. Việc đăng ký subtype chỉ định nghĩa mapping tên logic sang class; nó không tự bật polymorphic typing cho mọi property.
+The base type still needs `@JsonTypeInfo` or an equivalent type resolver. Registering subtypes only defines the mapping from logical names to classes; it does not automatically enable polymorphic typing for every property.
 
-### 3.2. Từ chối type ID không được hỗ trợ
+### 3.2. Reject Unsupported Type IDs
 
-Không tự động fallback một type lạ thành một implementation có quyền rộng. Ví dụ `"kind": "admin_command"` phải bị từ chối nếu subtype đó không nằm trong allowlist của API.
+Do not automatically fall back from an unrecognized type to an implementation with broad privileges. For example, `"kind": "admin_command"` must be rejected if that subtype is not in the API's allowlist.
 
-Jackson có `DeserializationFeature.FAIL_ON_INVALID_SUBTYPE`; giữ hành vi từ chối type ID không hợp lệ. Không tắt feature này để che lỗi hoặc âm thầm tạo null cho subtype không nhận diện.
+Jackson provides `DeserializationFeature.FAIL_ON_INVALID_SUBTYPE`; keep the behavior of rejecting invalid type IDs. Do not disable this feature to hide errors or silently produce null for an unrecognized subtype.
 
-Nếu cần hỗ trợ phiên bản payload cũ, đăng ký alias type ID có chủ đích hoặc viết bước chuyển đổi phiên bản rõ ràng. Không dùng `defaultImpl` để biến mọi type lạ thành một subtype có ý nghĩa nghiệp vụ nếu chưa xác định chính sách.
+If older payload versions must be supported, deliberately register type ID aliases or write an explicit version migration step. Do not use `defaultImpl` to turn any unknown type into a subtype with business meaning unless a clear policy is established.
 
-### 3.3. Chỉ dùng `PolymorphicTypeValidator` khi thật sự cần default typing
+### 3.3. Use `PolymorphicTypeValidator` Only When Default Typing Is Truly Needed
 
-Trong một hệ thống legacy có giao thức buộc phải dùng default typing, Jackson yêu cầu validator trong các API default typing hiện đại. Validator cần giới hạn loại class được phép ở phạm vi nhỏ nhất có thể.
+In a legacy system whose protocol forces default typing, Jackson requires a validator in modern default typing APIs. The validator must restrict allowed classes to the narrowest scope possible.
 
-Tuy nhiên, với dữ liệu bên ngoài, lựa chọn an toàn hơn thường là không bật default typing và chuyển sang type ID logic cùng danh sách subtype rõ ràng. `PolymorphicTypeValidator` không biến một thiết kế type metadata quá rộng thành an toàn một cách tự động; nó chỉ là một phần của chính sách cho phép subtype và phải được review theo classpath thực tế.
+However, for external data, the safer choice is usually not enabling default typing and switching to logical type IDs with an explicit subtype list. `PolymorphicTypeValidator` does not automatically make an overly broad type metadata design safe; it is only one part of a subtype allowlist policy and must be reviewed against the actual classpath.
 
-Tránh các allow rule kiểu “mọi class trong toàn bộ application package” nếu package đó chứa nhiều loại có side effect. Cũng không dùng `Id.CLASS` chỉ vì nó tiện khi serialize object graph nội bộ.
+Avoid allow rules like "every class in the entire application package" if that package contains many types with side effects. Also do not use `Id.CLASS` merely because it is convenient when serializing internal object graphs.
 
-## 4. Không deserialize trực tiếp vào class tùy ý hoặc model quá rộng
+## 4. Do Not Deserialize Directly into Arbitrary Classes or Overly Broad Models
 
-API nên có target type cụ thể:
+An API should have a concrete target type:
 
 ```java
 CreateOrderRequest request = mapper.readValue(
@@ -153,16 +153,16 @@ CreateOrderRequest request = mapper.readValue(
 );
 ```
 
-Hạn chế nhận dữ liệu bên ngoài vào các kiểu quá tổng quát như:
+Avoid receiving external data into overly general types such as:
 
-- `Object` rồi sau đó dùng reflection để tạo class theo field trong payload.
-- `Class<?>` hoặc tên class do client cung cấp.
-- Một entity nội bộ có nhiều property nhạy cảm và trạng thái quản trị.
-- Một model chứa nhiều implementation/plugin không cần thiết cho endpoint.
+- `Object` followed by using reflection to instantiate classes based on a field in the payload.
+- `Class<?>` or a class name supplied by the client.
+- An internal entity with many sensitive properties and administrative state.
+- A model containing many unnecessary implementations/plugins for the endpoint.
 
-Với JSON động, `JsonNode` hoặc `Map<String, JsonNode>` có thể phù hợp để giữ dữ liệu mà chưa khởi tạo kiểu tùy ý. Nhưng sau đó vẫn cần allowlist key, kiểm tra node type, kích thước và schema trước khi dùng dữ liệu.
+For dynamic JSON, `JsonNode` or `Map<String, JsonNode>` can be suitable for holding data without instantiating arbitrary types. Even then, you still need to allowlist keys and check node types, sizes, and schemas before using the data.
 
-Không gọi `Class.forName()` dựa trên chuỗi do JSON cung cấp. Nếu cần chọn handler, ánh xạ một mã logic đã kiểm tra qua map do server quản lý:
+Do not call `Class.forName()` based on a string provided by JSON. If a handler must be selected, map a validated logical code through a server-managed map:
 
 ```java
 Map<String, Handler> handlers = Map.of(
@@ -176,9 +176,9 @@ if (handler == null) {
 }
 ```
 
-## 5. Dùng DTO allowlist để tránh mass assignment
+## 5. Use DTO Allowlists to Prevent Mass Assignment
 
-Mass assignment xảy ra khi ứng dụng bind trực tiếp JSON vào object có nhiều field hơn client được phép thay đổi. Ví dụ entity:
+Mass assignment happens when the application binds JSON directly into an object that has more fields than the client is allowed to modify. For example, an entity:
 
 ```java
 public class UserAccount {
@@ -189,11 +189,11 @@ public class UserAccount {
     private String passwordHash;
     private Instant createdAt;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Nếu endpoint deserialize trực tiếp vào `UserAccount`, client có thể gửi:
+If an endpoint deserializes directly into `UserAccount`, a client can send:
 
 ```json
 {
@@ -204,9 +204,9 @@ Nếu endpoint deserialize trực tiếp vào `UserAccount`, client có thể g�
 }
 ```
 
-Việc field có setter và Jackson bind được không đồng nghĩa caller có quyền cập nhật field đó.
+Just because a field has a setter and Jackson can bind it does not mean the caller is authorized to update that field.
 
-Tạo DTO chỉ chứa field client được phép gửi:
+Create a DTO containing only the fields the client is allowed to send:
 
 ```java
 public record UpdateProfileRequest(
@@ -215,7 +215,7 @@ public record UpdateProfileRequest(
 }
 ```
 
-Service cập nhật rõ các property được cho phép:
+The service explicitly updates the allowed properties:
 
 ```java
 public UserProfile updateProfile(UserId actor, UserId target,
@@ -232,23 +232,23 @@ public UserProfile updateProfile(UserId actor, UserId target,
 }
 ```
 
-`admin`, `locked`, `id`, `passwordHash` và `createdAt` không có trong request DTO nên client không thể cập nhật chúng qua binding thông thường của endpoint này.
+`admin`, `locked`, `id`, `passwordHash`, and `createdAt` are not in the request DTO, so the client cannot update them through normal binding on this endpoint.
 
-### 5.1. `READ_ONLY` và `WRITE_ONLY` là lớp bảo vệ bổ sung
+### 5.1. `READ_ONLY` and `WRITE_ONLY` Are Additional Layers of Defense
 
-Với model dùng chung, `@JsonProperty(access = READ_ONLY)` có thể bỏ qua giá trị client gửi cho property do server quản lý; `WRITE_ONLY` cho phép nhận giá trị nhưng không serialize lại. `@JsonIgnore` có thể loại property khỏi binding theo cấu hình thông thường.
+For shared models, `@JsonProperty(access = READ_ONLY)` can ignore client-sent values for server-managed properties; `WRITE_ONLY` allows receiving a value without serializing it back out. `@JsonIgnore` can exclude a property from normal binding.
 
-Các annotation này hữu ích nhưng không thay thế DTO và authorization. Một endpoint khác có thể dùng mapper khác hoặc DTO khác; service vẫn cần kiểm tra quyền trước khi cập nhật trạng thái nhạy cảm.
+These annotations are useful, but they do not replace DTOs and authorization. Another endpoint might use a different mapper or a different DTO; the service still needs to verify permissions before updating sensitive state.
 
-### 5.2. Không dùng `@JsonIgnoreProperties(ignoreUnknown = true)` như bảo vệ mass assignment
+### 5.2. Do Not Rely on `@JsonIgnoreProperties(ignoreUnknown = true)` as Mass Assignment Protection
 
-`ignoreUnknown = true` chỉ bỏ qua field mà Jackson không nhận diện. Nếu entity có field `admin` và client gửi `admin`, field đó không phải unknown; Jackson có thể bind nó.
+`ignoreUnknown = true` only ignores fields that Jackson does not recognize. If an entity has an `admin` field and the client sends `admin`, that field is not unknown; Jackson can bind it.
 
-Để ngăn mass assignment, hãy loại field khỏi request type hoặc áp dụng allowlist input rõ ràng. Tính năng bỏ qua field lạ không ngăn client ghi vào field đã tồn tại.
+To prevent mass assignment, remove the field from the request type or apply an explicit input allowlist. Ignoring unknown fields does not prevent clients from writing to existing fields.
 
-## 6. Cấu hình mapper theo hướng strict có chủ đích
+## 6. Configure the Mapper Intentionally Toward Strictness
 
-Một mapper nhận input bên ngoài nên có cấu hình phù hợp với hợp đồng. Ví dụ:
+A mapper receiving external input should be configured to match the contract. For example:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -267,21 +267,21 @@ ObjectMapper mapper = new ObjectMapper(factory)
         .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
 ```
 
-Các giới hạn số trong ví dụ là giá trị minh họa, không phải khuyến nghị áp dụng nguyên trạng cho mọi ứng dụng. Chọn ngưỡng theo kích thước request hợp lệ, độ sâu model và nhu cầu nghiệp vụ.
+The numeric limits in the example are illustrative values, not recommendations to apply verbatim to every application. Choose thresholds based on valid request sizes, model depth, and business needs.
 
-`FAIL_ON_UNKNOWN_PROPERTIES` giúp phát hiện typo và field ngoài hợp đồng. Nếu API cần forward compatibility, có thể dùng `ObjectReader` tolerant cho endpoint cụ thể, nhưng hãy ghi rõ field nào được chấp nhận và test hành vi.
+`FAIL_ON_UNKNOWN_PROPERTIES` helps detect typos and out-of-contract fields. If an API requires forward compatibility, you can use a tolerant `ObjectReader` for that specific endpoint, while clearly documenting which fields are accepted and testing the behavior.
 
-`FAIL_ON_TRAILING_TOKENS` yêu cầu một lần đọc chỉ chứa một JSON value/document. Nếu giao thức là NDJSON hoặc nhiều root value, dùng parser/reader sequence riêng thay vì bật chế độ một document cho toàn stream.
+`FAIL_ON_TRAILING_TOKENS` requires a single read to contain only one JSON value/document. If the protocol is NDJSON or a sequence of multiple root values, use a dedicated parser/reader sequence rather than enforcing single-document mode across the entire stream.
 
-`FAIL_ON_NULL_FOR_PRIMITIVES` tránh một số trường hợp null bị chuyển thành giá trị primitive mặc định. Dùng wrapper type và Bean Validation khi cần phân biệt field thiếu, null và giá trị thực.
+`FAIL_ON_NULL_FOR_PRIMITIVES` prevents cases where null is converted to a primitive default value. Use wrapper types and Bean Validation when you need to distinguish a missing field, null, and an actual value.
 
-### 6.1. Đừng phụ thuộc vào default của mapper
+### 6.1. Do Not Rely on Mapper Defaults
 
-Framework có thể cấu hình `ObjectMapper` khác với mapper được tạo bằng `new ObjectMapper()`. Hãy khai báo các feature quan trọng trong cấu hình ứng dụng và kiểm tra mapper thực tế được HTTP converter hoặc message consumer dùng.
+A framework may configure `ObjectMapper` differently from a mapper created with `new ObjectMapper()`. Explicitly declare important features in application configuration and inspect the actual mapper used by HTTP converters or message consumers.
 
-Không thay đổi cấu hình global sau khi mapper đã bắt đầu được chia sẻ giữa nhiều luồng. Tạo `ObjectReader` hoặc `ObjectWriter` riêng cho những khác biệt theo use case.
+Do not mutate global configuration after the mapper has started being shared across multiple threads. Create separate `ObjectReader` or `ObjectWriter` instances for per-use-case differences.
 
-## 7. Phát hiện duplicate key để tránh parser disagreement
+## 7. Detect Duplicate Keys to Avoid Parser Disagreement
 
 Payload:
 
@@ -292,9 +292,9 @@ Payload:
 }
 ```
 
-Nếu gateway, WAF, audit logger và service xử lý duplicate key khác nhau, một thành phần có thể kiểm tra giá trị đầu trong khi thành phần khác dùng giá trị cuối. Sự khác biệt này có thể gây bypass validation hoặc tạo dấu vết audit sai.
+If a gateway, WAF, audit logger, and service handle duplicate keys differently, one component might inspect the first value while another uses the last value. This discrepancy can bypass validation or create an inaccurate audit trail.
 
-Bật strict duplicate detection:
+Enable strict duplicate detection:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -302,31 +302,31 @@ JsonFactory factory = JsonFactory.builder()
         .build();
 ```
 
-Parser sẽ báo lỗi khi cùng một object có tên field lặp. Đây là kiểm tra cấu trúc ở tầng parser, trước khi object được bind.
+The parser throws an error when the same object has repeated field names. This is a structural check at the parser layer, before objects are bound.
 
-Nếu hệ thống nhận JSON từ nhiều parser khác nhau, cần thống nhất duplicate-key policy ở gateway và consumer. Không để một lớp âm thầm chọn “first wins” trong khi lớp khác chọn “last wins”.
+If the system receives JSON through multiple different parsers, standardize the duplicate-key policy across the gateway and consumers. Do not let one layer silently apply "first wins" while another applies "last wins."
 
-## 8. Giới hạn kích thước body ở tầng HTTP hoặc ingress
+## 8. Limit Body Size at the HTTP or Ingress Layer
 
-Parser constraint chỉ hoạt động khi Jackson bắt đầu đọc. Trước đó, HTTP server, reverse proxy hoặc framework có thể đã nhận và buffer toàn bộ body.
+Parser constraints only take effect once Jackson begins reading. Before that, an HTTP server, reverse proxy, or framework may have already received and buffered the entire body.
 
-Vì vậy, cần giới hạn ở nhiều lớp:
+Therefore, limits are needed across multiple layers:
 
-- Reverse proxy/API gateway: giới hạn request body bytes.
-- HTTP server/framework: giới hạn nội dung được đọc hoặc buffer.
-- Jackson Core: giới hạn độ sâu, độ dài string và number.
-- DTO/validation: giới hạn số phần tử và độ dài nghiệp vụ.
-- Streaming consumer: giới hạn record count và batch size.
+- Reverse proxy/API gateway: limit request body bytes.
+- HTTP server/framework: limit content read or buffered.
+- Jackson Core: limit depth, string length, and number length.
+- DTO/validation: limit element counts and business lengths.
+- Streaming consumer: limit record count and batch size.
 
-Ví dụ, một file JSON 500 MB có thể chứa một array hợp lệ với hàng triệu phần tử. `maxStringLength` không giới hạn tổng kích thước array hoặc tổng số object. Nếu endpoint chỉ chấp nhận file 5 MB, hãy từ chối ở ingress trước khi parse.
+For instance, a 500 MB JSON file could contain a valid array with millions of elements. `maxStringLength` does not limit total array size or total object count. If an endpoint only accepts 5 MB files, reject them at ingress before parsing.
 
-Không đọc toàn bộ body vào `String` hoặc `byte[]` nếu kích thước có thể lớn và không có giới hạn chặt. Dùng stream, nhưng vẫn cần giới hạn tổng byte và số record.
+Do not read the entire body into a `String` or `byte[]` if the size can be large and lacks strict bounds. Use streams, while still limiting total bytes and record counts.
 
-## 9. Giới hạn nesting depth, string và number
+## 9. Limit Nesting Depth, Strings, and Numbers
 
-JSON lồng sâu có thể làm tăng chi phí parse, recursion trong binding hoặc gây stack/memory pressure. Chuỗi và số cực dài cũng tiêu tốn tài nguyên và có thể kích hoạt đường xử lý bất thường.
+Deeply nested JSON can increase parse cost, recursion during binding, or cause stack/memory pressure. Extremely long strings and numbers also consume resources and can trigger abnormal code paths.
 
-Jackson Core ở các phiên bản hỗ trợ `StreamReadConstraints`:
+In Jackson Core versions that support `StreamReadConstraints`:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -340,21 +340,21 @@ JsonFactory factory = JsonFactory.builder()
         .build();
 ```
 
-Các ngưỡng cần được chọn từ dữ liệu hợp lệ lớn nhất và margin phù hợp. Nếu một field nghiệp vụ chỉ chứa mã 32 ký tự, DTO constraint `@Size(max = 32)` vẫn cần được áp dụng sau binding; giới hạn parser string là lớp bảo vệ tổng quát trước khi validator chạy.
+Thresholds should be chosen from the largest valid data plus an appropriate margin. If a business field only holds a 32-character code, the DTO constraint `@Size(max = 32)` still needs to be applied after binding; parser string limits act as a general safeguard before validators run.
 
-Parser constraints không thay thế:
+Parser constraints do not replace:
 
-- Giới hạn request body bytes.
-- Giới hạn array/list size.
-- Timeout và rate limit.
-- Giới hạn CPU/worker concurrency.
-- Giới hạn kích thước dữ liệu được lưu hoặc chuyển tiếp.
+- Request body byte limits.
+- Array/list size limits.
+- Timeouts and rate limits.
+- CPU/worker concurrency limits.
+- Size limits on stored or forwarded data.
 
-## 10. Giới hạn số phần tử và xử lý collection lớn
+## 10. Limit Element Counts and Handle Large Collections
 
-Một array chứa hàng triệu phần tử có thể làm ứng dụng tạo lượng object lớn dù từng record nhỏ. Bean Validation `@Size(max = ...)` chỉ chạy sau khi Jackson đã tạo collection; nó không ngăn allocation trong lúc parse một list rất lớn.
+An array containing millions of elements can cause the application to allocate a massive number of objects even when each record is small. Bean Validation `@Size(max = ...)` only runs after Jackson has built the collection; it does not prevent allocation while parsing a huge list.
 
-Với endpoint cần danh sách nhỏ, kiểm tra số phần tử sau binding:
+For endpoints expecting small lists, check the element count after binding:
 
 ```java
 public record BulkUpdateRequest(
@@ -364,7 +364,7 @@ public record BulkUpdateRequest(
 }
 ```
 
-Nếu cần giới hạn cứng trước khi tạo toàn bộ list, có thể đọc streaming bằng `JsonParser` và dừng khi vượt số record cho phép:
+If a hard limit is required before instantiating the entire list, read in streaming mode using `JsonParser` and stop when the allowed record count is exceeded:
 
 ```java
 try (JsonParser parser = factory.createParser(inputStream)) {
@@ -384,93 +384,93 @@ try (JsonParser parser = factory.createParser(inputStream)) {
 }
 ```
 
-Đoạn code minh họa streaming từng item; trong triển khai thực tế cần xử lý end-of-input, trailing token, exception và quyền sở hữu stream theo contract. `process()` cũng cần giới hạn batch hoặc backpressure để không tích lũy tất cả item trong bộ nhớ.
+This snippet illustrates streaming one item at a time; in a real implementation, handle end-of-input, trailing tokens, exceptions, and stream ownership according to the contract. `process()` also needs batch limits or backpressure so all items do not accumulate in memory.
 
-## 11. Kiểm soát coercion và kiểu token
+## 11. Control Coercion and Token Types
 
-Coercion có thể khiến JSON token khác kiểu mong đợi vẫn được chuyển thành Java value. Ví dụ, một chuỗi số có thể được chuyển thành integer theo cấu hình mapper.
+Coercion can cause a JSON token of an unexpected type to still be converted into a Java value. For example, a numeric string might be converted to an integer depending on mapper configuration.
 
-Nếu API yêu cầu `quantity` phải là JSON integer, hãy từ chối string:
+If an API requires `quantity` to be a JSON integer, reject strings:
 
 ```json
 {"quantity":"3"}
 ```
 
-Với Jackson 2.12 trở lên, có thể cấu hình coercion theo logical type:
+With Jackson 2.12 and later, coercion can be configured per logical type:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Integer)
         .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ```
 
-API coercion và default có thể khác theo Jackson version và logical type. Hãy test token thực tế mà API nhận: string, number, boolean, null, empty string và array/object. Đừng chỉ kiểm tra Java result vì coercion có thể làm hai payload khác nhau cho cùng một giá trị.
+Coercion APIs and defaults may vary by Jackson version and logical type. Test the actual tokens your API receives: strings, numbers, booleans, null, empty strings, and arrays/objects. Do not check only the Java result, because coercion can make two distinct payloads yield the same value.
 
-Với enum, tránh cho phép ordinal number nếu contract dùng tên logic. Có thể bật `FAIL_ON_NUMBERS_FOR_ENUMS` để từ chối ánh xạ số sang vị trí enum:
+For enums, avoid allowing ordinal numbers if the contract uses logical names. You can enable `FAIL_ON_NUMBERS_FOR_ENUMS` to reject mapping numbers to enum positions:
 
 ```java
 mapper.enable(DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS);
 ```
 
-Tên enum trong JSON nên là wire value ổn định hoặc được ánh xạ qua `@JsonValue`/custom serializer theo contract. Không để client gửi ordinal phụ thuộc thứ tự khai báo enum.
+Enum names in JSON should be stable wire values or mapped via `@JsonValue`/custom serializer per the contract. Do not let clients send ordinals that depend on enum declaration order.
 
-## 12. Xử lý unknown property theo hợp đồng
+## 12. Handle Unknown Properties According to the Contract
 
-Strict unknown-property handling giúp phát hiện field ngoài schema:
+Strict unknown-property handling helps catch out-of-schema fields:
 
 ```java
 mapper.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Ví dụ client gửi `quanity` thay vì `quantity`; strict binding phát hiện lỗi thay vì âm thầm bỏ qua typo.
+For example, a client sends `quanity` instead of `quantity`; strict binding catches the error rather than silently ignoring the typo.
 
-Tuy nhiên, một số API cần forward compatibility để client mới thêm field mà server cũ có thể bỏ qua. Khi đó, hãy quyết định ở cấp endpoint/DTO:
+However, some APIs require forward compatibility so newer clients can add fields that older servers can ignore. In that case, decide at the endpoint/DTO level:
 
-- Strict: từ chối field không được định nghĩa.
-- Tolerant: bỏ qua field lạ nhưng vẫn chỉ bind vào DTO đã định nghĩa.
-- Extension field: cho phép một vùng riêng như `metadata` nhưng áp dụng giới hạn key, depth, type và size.
+- Strict: reject undefined fields.
+- Tolerant: ignore unknown fields while still binding only into the defined DTO.
+- Extension field: allow a dedicated area such as `metadata`, while applying limits on keys, depth, types, and sizes.
 
-Nếu cần tolerant input, tạo reader riêng:
+If tolerant input is needed, create a dedicated reader:
 
 ```java
 ObjectReader tolerantReader = mapper.readerFor(PartnerEvent.class)
         .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Không tắt strict mode toàn cục mà không đánh giá các endpoint khác. Và nhớ rằng unknown-property handling không ngăn mass assignment vào field đã tồn tại trong target class.
+Do not disable strict mode globally without evaluating other endpoints. And remember that unknown-property handling does not prevent mass assignment into fields that already exist on the target class.
 
-## 13. Kiểm tra trailing token và ranh giới document
+## 13. Check Trailing Tokens and Document Boundaries
 
-Một API nhận đúng một JSON document nên từ chối dữ liệu thừa sau root value:
+An API expecting a single JSON document should reject trailing data after the root value:
 
 ```java
 ObjectReader requestReader = mapper.readerFor(CreateOrderRequest.class)
         .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Ví dụ:
+For example:
 
 ```text
 {"quantity":1} {"admin":true}
 ```
 
-Nếu chỉ đọc object đầu và bỏ phần còn lại, các thành phần khác nhau có thể hiểu request không giống nhau. Với một request body, hãy định nghĩa rõ một document duy nhất.
+If only the first object is read and the remainder is ignored, different components may interpret the request differently. For a single request body, clearly enforce a single document.
 
-Đối với NDJSON hoặc sequence nhiều root value, dùng parser/reader sequence và framing theo giao thức. Không dùng reader một document rồi mong nó tự xử lý mọi record.
+For NDJSON or a sequence of multiple root values, use a parser/reader sequence and protocol-level framing. Do not use a single-document reader and expect it to handle every record automatically.
 
-## 14. Không để custom deserializer thực hiện side effect
+## 14. Do Not Let Custom Deserializers Perform Side Effects
 
-Custom deserializer nên chuyển đổi dữ liệu thành giá trị Java. Tránh để nó:
+A custom deserializer should convert data into Java values. Avoid letting it:
 
-- Ghi database hoặc gọi repository để thay đổi trạng thái.
-- Gửi email, gọi HTTP hoặc publish message.
-- Thực thi command, tải file hoặc mở URL từ payload.
-- Khởi tạo plugin/class theo tên do JSON cung cấp.
-- Đọc file hệ thống theo path do JSON cung cấp.
-- Dùng giá trị từ payload làm SQL fragment hoặc expression.
+- Write to a database or call a repository to mutate state.
+- Send emails, make HTTP calls, or publish messages.
+- Execute commands, download files, or open URLs from the payload.
+- Instantiate plugins/classes by names supplied by JSON.
+- Read filesystem files from paths supplied by JSON.
+- Use payload values as SQL fragments or expressions.
 
-Deserializer có thể được gọi lại khi retry, parse lại hoặc trong test; nó không phải ranh giới transaction của use case. Side effect ở đây khiến việc đọc JSON khó dự đoán và có thể tạo lỗ hổng khi payload được gửi lặp.
+Deserializers can be invoked again on retries, re-parsing, or in tests; they are not the transaction boundary of a use case. Side effects here make reading JSON unpredictable and can introduce vulnerabilities when payloads are replayed.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 public Product deserialize(JsonParser parser,
@@ -480,20 +480,20 @@ public Product deserialize(JsonParser parser,
 }
 ```
 
-Nên deserialize thành mã hoặc DTO:
+Instead, deserialize into a code or DTO:
 
 ```java
 public record CreateOrderRequest(String productCode, Integer quantity) {
 }
 ```
 
-Sau đó application service resolve product, kiểm tra quyền và trạng thái trong transaction phù hợp.
+Then the application service resolves the product, checks permissions, and validates state within the appropriate transaction.
 
-Custom deserializer vẫn có thể thực hiện chuyển đổi thuần như parse `Money`, chuẩn hóa định dạng hoặc tạo value object có invariant cục bộ. Không đưa truy vấn và hành động bên ngoài vào quá trình parse.
+A custom deserializer can still perform pure transformations such as parsing `Money`, normalizing formats, or constructing value objects with local invariants. Do not put external queries or actions inside the parsing phase.
 
-## 15. Kiểm tra dữ liệu sau khi bind
+## 15. Validate Data After Binding
 
-Sau khi Jackson tạo DTO, tiếp tục validate:
+After Jackson creates the DTO, continue validating:
 
 ```java
 public record CreateUserRequest(
@@ -507,7 +507,7 @@ public record CreateUserRequest(
 }
 ```
 
-Sau binding:
+After binding:
 
 ```java
 CreateUserRequest request = mapper.readValue(json, CreateUserRequest.class);
@@ -519,27 +519,27 @@ if (!violations.isEmpty()) {
 }
 ```
 
-Bean Validation kiểm tra constraint trên object. Nó không xác thực quyền truy cập và không xác nhận dữ liệu tham chiếu còn tồn tại. Application service vẫn cần kiểm tra:
+Bean Validation checks constraints on the object. It does not verify access permissions and does not confirm that referenced data exists. The application service still needs to check:
 
-- Người gọi có quyền cập nhật target không?
-- ID có thuộc tenant hiện tại không?
-- Trạng thái entity có cho phép chuyển đổi không?
-- Quan hệ được yêu cầu có hợp lệ không?
-- Dữ liệu có xung đột với trạng thái hiện tại không?
+- Is the caller authorized to update the target?
+- Does the ID belong to the current tenant?
+- Does the entity's state permit the transition?
+- Are the requested relationships valid?
+- Does the data conflict with the current state?
 
-## 16. Phân biệt authentication, authorization và validation
+## 16. Distinguish Authentication, Authorization, and Validation
 
-Các bước bảo vệ request không thay thế nhau:
+Request protection steps do not substitute for one another:
 
-- **Authentication:** xác định ai đang gửi request.
-- **Authorization:** xác định người đó được phép thực hiện hành động nào trên tài nguyên nào.
-- **JSON parsing/binding:** chuyển body thành kiểu dữ liệu được API định nghĩa.
-- **Validation:** kiểm tra giá trị và invariant dữ liệu.
-- **Business rule:** kiểm tra thao tác có hợp lệ trong trạng thái hiện tại không.
+- **Authentication:** determines who is sending the request.
+- **Authorization:** determines which actions that principal is allowed to perform on which resources.
+- **JSON parsing/binding:** converts the body into the data types defined by the API.
+- **Validation:** checks values and data invariants.
+- **Business rules:** checks whether the operation is valid in the current state.
 
-Không dùng field `userId`, `ownerId`, `role` hoặc `isAdmin` do client gửi làm bằng chứng danh tính/quyền. Lấy actor từ security context đã xác thực, sau đó kiểm tra quyền trên tài nguyên ở service.
+Do not use client-sent fields such as `userId`, `ownerId`, `role`, or `isAdmin` as proof of identity or permissions. Obtain the actor from the authenticated security context, then enforce resource-level authorization in the service.
 
-Ví dụ, request có thể chỉ chứa:
+For example, a request might contain only:
 
 ```json
 {
@@ -547,79 +547,79 @@ Ví dụ, request có thể chỉ chứa:
 }
 ```
 
-Server lấy user ID từ principal và tự xác định record cần cập nhật. Nếu API cần nhận một `targetUserId`, service vẫn phải kiểm tra caller có quyền thao tác trên target đó.
+The server obtains the user ID from the principal and determines the record to update itself. If the API needs to accept a `targetUserId`, the service must still verify that the caller has permission to act on that target.
 
-## 17. Bảo vệ dữ liệu nhạy cảm khi ghi log
+## 17. Protect Sensitive Data When Logging
 
-Payload không tin cậy có thể chứa password, token, dữ liệu cá nhân, ký tự điều khiển hoặc chuỗi rất dài. Không ghi toàn bộ request body hoặc `toString()` của DTO vào log theo mặc định.
+Untrusted payloads can contain passwords, tokens, personal data, control characters, or very long strings. Do not log the entire request body or DTO `toString()` by default.
 
-Thay vì log raw body, ưu tiên:
+Instead of logging the raw body, prefer:
 
 - Correlation ID/request ID.
-- Endpoint và loại thao tác.
-- Kích thước payload.
-- Mã lỗi phân loại.
-- Tên field lỗi và vị trí JSON nếu không chứa bí mật.
-- Actor/tenant ID đã được phép ghi log theo policy.
-- Hash hoặc fingerprint khi cần đối chiếu mà không lưu nội dung gốc.
+- Endpoint and operation type.
+- Payload size.
+- Categorized error code.
+- Failing field name and JSON location if they do not contain secrets.
+- Actor/tenant ID allowed to be logged by policy.
+- A hash or fingerprint when correlation is needed without storing raw content.
 
-Nếu cần log một phần payload để điều tra, hãy dùng allowlist field và masking đã được phê duyệt. Tránh ghi Authorization header, cookie, password, access token, refresh token, private key và secret.
+If logging part of a payload is necessary for investigation, use an approved field allowlist and masking. Avoid logging Authorization headers, cookies, passwords, access tokens, refresh tokens, private keys, and secrets.
 
-Ký tự newline/tab do người dùng cung cấp có thể làm giả nhiều dòng log hoặc phá cấu trúc log. Hãy encode/sanitize giá trị khi log. Không đưa raw JSON vào log format string mà không kiểm soát kích thước và ký tự.
+User-supplied newline/tab characters can forge multiple log lines or corrupt structured logs. Encode/sanitize values when logging. Do not pass raw JSON into a log format string without bounding size and characters.
 
-## 18. Không dùng JSON string trực tiếp làm HTML, SQL hoặc shell command
+## 18. Do Not Use JSON Strings Directly as HTML, SQL, or Shell Commands
 
-Jackson đảm bảo JSON serialization theo cú pháp JSON. Điều đó không làm chuỗi trở nên an toàn khi đưa vào context khác.
+Jackson guarantees JSON serialization according to JSON syntax. That does not make strings safe when placed into other contexts.
 
-Ví dụ:
+For example:
 
-- JSON string hiển thị trong HTML vẫn cần HTML escaping hoặc framework template auto-escaping.
-- Giá trị JSON dùng trong SQL phải truyền qua parameterized query, không nối chuỗi SQL.
-- Giá trị JSON dùng trong shell command không được nối trực tiếp vào command line; dùng API không gọi shell hoặc truyền arguments an toàn.
-- URL từ JSON cần kiểm tra scheme/host/allowlist trước khi server gọi ra ngoài.
+- JSON strings rendered in HTML still require HTML escaping or template framework auto-escaping.
+- JSON values used in SQL must be passed via parameterized queries, not SQL string concatenation.
+- JSON values used in shell commands must not be concatenated directly into command lines; use APIs that do not invoke a shell or pass arguments safely.
+- URLs from JSON require scheme/host/allowlist validation before the server makes outbound requests.
 
-Đây là các lỗi injection ở context đích, không phải lỗi parser JSON. Serialize một string thành JSON hợp lệ không bảo vệ các hệ thống sử dụng chuỗi đó sau này.
+These are injection flaws in the target context, not JSON parser bugs. Serializing a string into valid JSON does not protect systems that consume that string later.
 
-## 19. Cẩn thận với URL, path và tên file trong JSON
+## 19. Be Careful with URLs, Paths, and Filenames in JSON
 
-Nếu payload có field như `callbackUrl`, `fileName`, `path` hoặc `imageUrl`, đừng thực hiện thao tác mạng/file chỉ vì Jackson deserialize thành công.
+If a payload contains fields like `callbackUrl`, `fileName`, `path`, or `imageUrl`, do not perform network/file operations simply because Jackson deserialized them successfully.
 
-Với URL:
+For URLs:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS nếu có outbound fetch.
-- Kiểm tra host theo allowlist nếu use case biết trước domain.
-- Chặn loopback, link-local, private network và địa chỉ metadata theo chính sách SSRF.
-- Xử lý redirect và DNS resolution cẩn thận; kiểm tra lại đích sau redirect.
-- Đặt timeout, response size limit và giới hạn số lần gọi.
+- Allow only necessary schemes, typically HTTPS for outbound fetches.
+- Check hosts against an allowlist if the use case knows the allowed domains beforehand.
+- Block loopback, link-local, private networks, and metadata addresses per SSRF policy.
+- Handle redirects and DNS resolution carefully; re-validate the destination after redirects.
+- Set timeouts, response size limits, and call rate limits.
 
-Với path/file name:
+For paths/filenames:
 
-- Không dùng path client cung cấp trực tiếp để đọc/ghi file hệ thống.
-- Chuẩn hóa path và bảo đảm nằm trong thư mục được phép.
-- Tạo tên file server-side khi có thể.
-- Giới hạn extension, size và loại nội dung theo use case.
+- Do not pass client-supplied paths directly to filesystem read/write calls.
+- Normalize the path and ensure it stays within the permitted directory.
+- Generate filenames server-side whenever possible.
+- Restrict extensions, sizes, and content types per use case.
 
-Những kiểm tra này thuộc service xử lý hành động sau deserialize, không nên được ngầm thực hiện trong một setter hoặc custom deserializer.
+These checks belong in the service handling the action after deserialization, and should not be implicitly performed inside a setter or custom deserializer.
 
-## 20. Cẩn thận với payload lồng nhau và object graph lớn
+## 20. Be Careful with Deeply Nested Payloads and Large Object Graphs
 
-Một payload có thể chứa array rất lớn, object lồng nhiều tầng hoặc tham chiếu lặp. Các feature như `@JsonIdentityInfo` giúp biểu diễn object graph nhưng không tự giới hạn kích thước graph hoặc số lượng node.
+A payload can contain huge arrays, deeply nested objects, or repeated references. Features like `@JsonIdentityInfo` help represent object graphs but do not automatically bound graph size or node count.
 
-Hãy xác định:
+Define:
 
-- Độ sâu lồng nhau tối đa.
-- Tổng số record/node tối đa.
-- Kích thước tối đa của từng string/binary field.
-- Số lượng map key/array element.
-- Chính sách duplicate ID và unresolved reference.
-- Có cho phép chu trình không.
-- Thời gian xử lý tối đa và giới hạn concurrency.
+- Maximum nesting depth.
+- Maximum total record/node count.
+- Maximum size of each string/binary field.
+- Number of map keys/array elements.
+- Policy for duplicate IDs and unresolved references.
+- Whether cycles are permitted.
+- Maximum processing time and concurrency limits.
 
-Nếu file có hàng triệu record, dùng streaming parser/`MappingIterator` thay vì deserialize toàn bộ thành `List`. Nhưng streaming vẫn cần giới hạn tổng record, backpressure và batch size; nếu consumer tích lũy tất cả record, lợi ích bộ nhớ sẽ mất.
+If a file contains millions of records, use a streaming parser/`MappingIterator` instead of deserializing everything into a `List`. Even with streaming, you still need total record limits, backpressure, and batch sizes; if the consumer accumulates every record, the memory benefit is lost.
 
-## 21. Xử lý unknown fields và extension metadata an toàn
+## 21. Handle Unknown Fields and Extension Metadata Safely
 
-Một số giao thức cần trường mở rộng:
+Some protocols require extension fields:
 
 ```json
 {
@@ -632,7 +632,7 @@ Một số giao thức cần trường mở rộng:
 }
 ```
 
-Có thể định nghĩa `metadata` thành `Map<String, JsonNode>` thay vì cho phép mọi field top-level:
+You can define `metadata` as `Map<String, JsonNode>` instead of allowing arbitrary top-level fields:
 
 ```java
 public record EventEnvelope(
@@ -642,22 +642,22 @@ public record EventEnvelope(
 }
 ```
 
-Vùng mở rộng vẫn cần giới hạn:
+Extension areas still require bounds:
 
-- Số key tối đa.
-- Độ dài key và string value.
-- Loại node được chấp nhận.
-- Độ sâu nested object/array.
-- Tên key bị cấm hoặc reserved.
-- Cách dữ liệu được chuyển tiếp sang downstream.
+- Maximum number of keys.
+- Key and string value lengths.
+- Accepted node types.
+- Depth of nested objects/arrays.
+- Forbidden or reserved key names.
+- How data is forwarded downstream.
 
-Không biến `metadata` thành nơi nhận mọi object Java tùy ý hoặc nơi chứa command. Nếu downstream chỉ cần một tập key, hãy lọc allowlist trước khi chuyển tiếp.
+Do not turn `metadata` into a receptacle for arbitrary Java objects or commands. If downstream only needs a subset of keys, filter against an allowlist before forwarding.
 
-## 22. Quản lý phiên bản schema
+## 22. Manage Schema Versions
 
-Payload cũ có thể khác schema hiện tại. Không nên giải quyết mọi khác biệt bằng cách tắt strict mode hoặc chấp nhận coercion tùy ý.
+Older payloads may differ from the current schema. Do not resolve every difference by disabling strict mode or accepting arbitrary coercion.
 
-Có thể đưa version rõ ràng vào envelope:
+You can include an explicit version in an envelope:
 
 ```json
 {
@@ -670,9 +670,9 @@ Có thể đưa version rõ ràng vào envelope:
 }
 ```
 
-Application layer đọc version, chọn DTO/reader phù hợp và chuyển payload cũ sang model nội bộ chuẩn. Không dùng version do client cung cấp để chọn class tùy ý; ánh xạ version qua bảng cố định do server quản lý.
+The application layer reads the version, selects the matching DTO/reader, and converts older payloads to the canonical internal model. Do not use a client-supplied version to select arbitrary classes; map versions through a fixed server-managed table.
 
-Nếu cần hỗ trợ nhiều version:
+If multiple versions must be supported:
 
 ```java
 return switch (envelope.schemaVersion()) {
@@ -683,64 +683,64 @@ return switch (envelope.schemaVersion()) {
 };
 ```
 
-Mỗi version có schema và migration rule rõ ràng. Test payload đại diện cho từng version, payload version không hỗ trợ và field lạ theo chính sách tương ứng.
+Each version has an explicit schema and migration rules. Test representative payloads for each version, unsupported version payloads, and unknown fields according to the corresponding policy.
 
-## 23. Không tái sử dụng một ObjectMapper với cấu hình thay đổi theo request
+## 23. Do Not Reuse an ObjectMapper with Per-Request Configuration Changes
 
-`ObjectMapper` thường được chia sẻ và tái sử dụng giữa các thread sau khi cấu hình hoàn tất. Không bật/tắt feature, thay subtype registry hoặc đăng ký mix-in theo dữ liệu client trong mỗi request.
+`ObjectMapper` is typically shared and reused across threads once configuration is complete. Do not toggle features, modify the subtype registry, or register mix-ins based on client data on each request.
 
-Ví dụ thiết kế không an toàn:
+Example of an unsafe design:
 
 ```java
-// Không làm điều này trong request handler.
+// Do not do this in a request handler.
 mapper.activateDefaultTyping(...);
 mapper.addMixIn(ClientSuppliedType.class, ClientSuppliedMixin.class);
 ```
 
-Thay vào đó:
+Instead:
 
-- Cấu hình mapper ở startup.
-- Dùng DTO/type cụ thể cho endpoint.
-- Dùng `ObjectReader` với feature riêng nếu một use case cần policy khác.
-- Dùng mapper riêng cho integration có hợp đồng thực sự khác nhau.
-- Không để client điều khiển module hoặc subtype registration.
+- Configure mappers at startup.
+- Use endpoint-specific DTOs/types.
+- Use `ObjectReader` with specific features if a use case needs a different policy.
+- Use separate mappers for integrations that have genuinely different contracts.
+- Never let clients drive module or subtype registration.
 
-## 24. Cập nhật Jackson và quản lý dependency
+## 24. Keep Jackson Updated and Manage Dependencies
 
-Jackson là thư viện xử lý dữ liệu đầu vào nên cần được cập nhật theo chính sách dependency của tổ chức. Khi có advisory hoặc bản vá bảo mật:
+Because Jackson processes input data, it must be kept up to date according to the organization's dependency policy. When a security advisory or patch is released:
 
-1. Xác định version thực tế của `jackson-core`, `jackson-databind`, `jackson-annotations` và các module.
-2. Kiểm tra dependency tree để tìm version bắc cầu hoặc nhiều version cùng tồn tại.
-3. Nâng lên bản vá được hỗ trợ theo BOM/platform của dự án.
-4. Chạy test JSON contract, subtype, custom serializer/deserializer và integration.
-5. Kiểm tra các module Jackson đi kèm để tránh lệch version.
-6. Theo dõi advisory từ nguồn chính thức và quy trình quản lý lỗ hổng của tổ chức.
+1. Identify the actual versions of `jackson-core`, `jackson-databind`, `jackson-annotations`, and modules.
+2. Inspect the dependency tree for transitive versions or multiple coexisting versions.
+3. Upgrade to a supported patched version aligned with the project's BOM/platform.
+4. Run JSON contract, subtype, custom serializer/deserializer, and integration tests.
+5. Check accompanying Jackson modules to avoid version skew.
+6. Monitor advisories from official sources and follow the organization's vulnerability management process.
 
-Không dựa vào một danh sách “safe class” cố định từ bài viết cũ. Rủi ro polymorphic deserialization phụ thuộc version, classpath, cấu hình và subtype thực tế. Cập nhật dependency và thu hẹp type allowlist là hai việc bổ trợ nhau.
+Do not rely on a static "safe class" list from old articles. Polymorphic deserialization risk depends on version, classpath, configuration, and actual subtypes. Updating dependencies and narrowing type allowlists complement each other.
 
-## 25. Kiểm thử bảo mật cho đầu vào JSON
+## 25. Security Testing for JSON Input
 
-Ngoài test happy path, cần có test cho các trường hợp bất thường:
+Beyond happy-path tests, add tests for abnormal cases:
 
-| Nhóm | Payload/điều kiện | Kết quả mong đợi |
+| Category | Payload/Condition | Expected Outcome |
 |---|---|---|
-| Syntax | JSON thiếu dấu ngoặc hoặc dấu nháy | Parse thất bại, không gọi service |
-| Trailing data | Một root object theo sau bởi root value khác | Bị từ chối với reader một document |
-| Duplicate key | Cùng tên field xuất hiện hai lần | Parser từ chối nếu strict duplicate detection bật |
-| Wrong type | Object gửi vào property integer | Mapping thất bại |
-| Coercion | String number gửi vào integer strict | Bị từ chối theo policy |
-| Unknown field | Client gửi field ngoài DTO | Bị từ chối hoặc bỏ qua đúng policy đã công bố |
-| Polymorphism | Type ID không nằm trong allowlist | Deserialize thất bại |
-| Mass assignment | Client gửi `admin`, `ownerId` hoặc trạng thái server-managed | Field không được bind hoặc service từ chối cập nhật |
-| Resource limit | Body/string/number/nesting quá lớn | Bị từ chối trước hoặc trong parse theo giới hạn |
-| Collection size | Array vượt số phần tử cho phép | Dừng xử lý và không tích lũy vô hạn |
-| Validation | Chuỗi rỗng, số âm, nested object sai constraint | Bean Validation thất bại |
-| Business | ID không thuộc tenant hoặc không đủ tồn kho | Service từ chối theo rule |
-| Logging | Payload chứa secret/newline/chuỗi dài | Không log secret; log được giới hạn và sanitize |
+| Syntax | JSON missing braces or quotes | Parsing fails, service is not called |
+| Trailing data | A root object followed by another root value | Rejected by single-document reader |
+| Duplicate key | Same field name appears twice | Parser rejects if strict duplicate detection is enabled |
+| Wrong type | Object sent for an integer property | Mapping fails |
+| Coercion | Numeric string sent for a strict integer | Rejected per policy |
+| Unknown field | Client sends a field outside the DTO | Rejected or ignored per published policy |
+| Polymorphism | Type ID not in allowlist | Deserialization fails |
+| Mass assignment | Client sends `admin`, `ownerId`, or server-managed state | Field is not bound or service rejects the update |
+| Resource limit | Oversized body/string/number/nesting | Rejected before or during parsing per limits |
+| Collection size | Array exceeds allowed element count | Processing stops without unbounded accumulation |
+| Validation | Empty string, negative number, nested object violating constraints | Bean Validation fails |
+| Business | ID does not belong to tenant or insufficient stock | Service rejects per rules |
+| Logging | Payload contains secrets/newlines/long strings | Secrets not logged; logs bounded and sanitized |
 
-### 25.1. Test rằng service không chạy khi parse/binding thất bại
+### 25.1. Test That the Service Does Not Run When Parsing/Binding Fails
 
-Ở controller integration test, gửi JSON sai cú pháp hoặc sai kiểu và xác nhận service không được gọi. Ví dụ với Mockito:
+In controller integration tests, send malformed or mistyped JSON and verify the service is not invoked. For example with Mockito:
 
 ```java
 mockMvc.perform(post("/orders")
@@ -751,9 +751,9 @@ mockMvc.perform(post("/orders")
 verifyNoInteractions(orderService);
 ```
 
-Điều này xác nhận lỗi binding được xử lý trước khi use case chạy. Với test service, không cần mock Jackson; test trực tiếp các business rule.
+This confirms binding errors are handled before the use case runs. For service tests, do not mock Jackson; test business rules directly.
 
-### 25.2. Test type ID không hợp lệ
+### 25.2. Test Invalid Type IDs
 
 ```java
 @Test
@@ -770,24 +770,24 @@ void rejectsUnregisteredPaymentSubtype() {
 }
 ```
 
-Test cần mapper dùng đúng allowlist subtype. Không chỉ test subtype hợp lệ; phải chứng minh subtype không được đăng ký bị từ chối.
+Tests must use the mapper configured with the proper subtype allowlist. Do not test only valid subtypes; prove that unregistered subtypes are rejected.
 
-### 25.3. Fuzz và property-based testing
+### 25.3. Fuzz and Property-Based Testing
 
-Với parser boundary quan trọng, có thể bổ sung fuzz/property-based test tạo JSON ngẫu nhiên hoặc malformed input. Mục tiêu là phát hiện:
+For critical parser boundaries, consider adding fuzz/property-based tests generating random or malformed JSON inputs. The goal is to verify:
 
-- Parser ném exception có kiểm soát thay vì làm process crash.
-- Không có stack overflow hoặc memory blowup trong giới hạn đã đặt.
-- Deserializer không thực hiện side effect trước khi payload hợp lệ.
-- Các input lặp/biên không tạo object graph sai hoặc bypass policy.
+- The parser throws controlled exceptions instead of crashing the process.
+- No stack overflow or memory blowup occurs within configured limits.
+- Deserializers perform no side effects before a payload is valid.
+- Repeated/boundary inputs do not produce invalid object graphs or bypass policies.
 
-Fuzz test không thay thế test schema và business rule. Nó bổ sung khả năng khám phá các trường hợp parser/mapper ít gặp.
+Fuzz tests do not replace schema and business rule tests. They complement them by discovering uncommon parser/mapper edge cases.
 
-## 26. Xử lý lỗi mà không làm lộ dữ liệu
+## 26. Handle Errors Without Leaking Data
 
-Lỗi parse/mapping thường chứa thông tin về field, token hoặc input fragment. Không trả nguyên exception message cho client nếu nó có thể chứa secret hoặc dữ liệu nhạy cảm.
+Parse/mapping errors often include details about fields, tokens, or input fragments. Do not return raw exception messages to clients if they could contain secrets or sensitive data.
 
-Có thể chuẩn hóa:
+You can standardize responses:
 
 ```json
 {
@@ -797,54 +797,54 @@ Có thể chuẩn hóa:
 }
 ```
 
-Log nội bộ có thể lưu exception class, field path, correlation ID và kích thước payload theo policy. Nếu cần payload để điều tra, lưu vào vùng quarantine có quyền truy cập và retention rõ ràng, sau khi redact dữ liệu nhạy cảm.
+Internal logs can record the exception class, field path, correlation ID, and payload size according to policy. If a payload is needed for investigation, store it in a quarantine area with strict access control and retention, after redacting sensitive data.
 
-Không log raw body trong mọi trường hợp chỉ vì `JsonProcessingException` có message hữu ích. Không gửi stack trace, SQL, đường dẫn file hoặc classpath ra public response.
+Never log raw bodies unconditionally simply because `JsonProcessingException` has a helpful message. Do not expose stack traces, SQL, file paths, or classpath details in public responses.
 
-## 27. Checklist trước khi nhận JSON từ nguồn bên ngoài
+## 27. Checklist Before Accepting JSON from External Sources
 
-- [ ] Request body có giới hạn byte ở gateway/server.
-- [ ] Parser có giới hạn nesting depth, string length và number length phù hợp.
-- [ ] Duplicate key được xử lý theo một policy nhất quán.
-- [ ] API một document kiểm tra trailing token.
-- [ ] DTO chỉ chứa field caller được phép gửi.
-- [ ] Field server-managed không bị mass assignment.
-- [ ] Coercion được kiểm soát cho các kiểu quan trọng.
-- [ ] Unknown-property policy được chọn theo endpoint/schema version.
-- [ ] Polymorphic typing dùng logical ID và subtype allowlist tường minh.
-- [ ] Default typing rộng và class name do client điều khiển không được bật cho input không tin cậy.
-- [ ] Custom deserializer không gọi network, database hoặc thực hiện side effect.
-- [ ] Bean Validation và domain authorization được chạy sau binding.
-- [ ] Array/record count và batch size có giới hạn.
-- [ ] Log không chứa secret hoặc raw payload không kiểm soát.
-- [ ] Dependency Jackson được quản lý và cập nhật theo advisory.
-- [ ] Test có payload malformed, sai kiểu, type ID lạ, payload lớn và field bị cấm.
+- [ ] Request body has byte limits at the gateway/server.
+- [ ] Parser has appropriate limits for nesting depth, string length, and number length.
+- [ ] Duplicate keys are handled under a consistent policy.
+- [ ] Single-document APIs check for trailing tokens.
+- [ ] DTOs contain only fields the caller is permitted to send.
+- [ ] Server-managed fields are protected from mass assignment.
+- [ ] Coercion is controlled for critical types.
+- [ ] Unknown-property policy is chosen per endpoint/schema version.
+- [ ] Polymorphic typing uses logical IDs and an explicit subtype allowlist.
+- [ ] Broad default typing and client-controlled class names are disabled for untrusted input.
+- [ ] Custom deserializers make no network or database calls and cause no side effects.
+- [ ] Bean Validation and domain authorization run after binding.
+- [ ] Array/record counts and batch sizes are bounded.
+- [ ] Logs do not contain secrets or uncontrolled raw payloads.
+- [ ] Jackson dependencies are managed and updated per advisories.
+- [ ] Tests cover malformed payloads, wrong types, unknown type IDs, oversized payloads, and forbidden fields.
 
-## 28. Quy trình xử lý JSON an toàn
+## 28. Secure JSON Processing Pipeline
 
-Một pipeline thực tế có thể được tổ chức như sau:
+A practical pipeline can be structured as follows:
 
 ```text
-Nguồn bên ngoài
+External Source
       |
       v
 Ingress controls
-- xác thực nguồn / authn
-- giới hạn body bytes
+- source verification / authn
+- body byte limits
 - timeout / rate limit
       |
       v
 Jackson Core
 - strict duplicate detection
 - nesting/string/number constraints
-- một document hoặc sequence rõ ràng
+- single document or explicit sequence
       |
       v
 Jackson Databind
-- DTO cụ thể
+- concrete DTO
 - strict type/coercion policy
 - subtype allowlist
-- không class name tùy ý
+- no arbitrary class names
       |
       v
 Bean Validation
@@ -854,37 +854,37 @@ Bean Validation
       v
 Application / Domain
 - authorization
-- resolve ID và trạng thái
+- resolve IDs and state
 - business invariants
 - transaction / atomic update
       |
       v
 Output / downstream
-- DTO output allowlist
-- redact log
-- encode theo context đích
+- output DTO allowlist
+- redact logs
+- encode for target context
 ```
 
-Mỗi bước cần có giới hạn và lỗi riêng. Nếu parse hoặc binding thất bại, không tiếp tục gọi use case. Nếu Bean Validation thất bại, không thực hiện side effect. Nếu business rule thất bại, trả lỗi theo contract và giữ transaction nhất quán.
+Each step must have its own limits and failure handling. If parsing or binding fails, do not proceed to invoke the use case. If Bean Validation fails, perform no side effects. If business rules fail, return errors per contract and keep transactions consistent.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Mitigation |
 |---|---|---|
-| Cho rằng JSON hợp lệ là an toàn | Bỏ qua quyền, schema và giới hạn tài nguyên | Kiểm tra theo từng lớp |
-| Bật default typing rộng cho request | Cho payload ảnh hưởng class runtime được tạo | Dùng DTO và subtype allowlist `Id.NAME` |
-| Dùng `Id.CLASS` với JSON công khai | Gắn payload với tên class và mở rộng bề mặt polymorphic | Dùng type ID logic do server định nghĩa |
-| Deserialize thẳng vào entity | Mass assignment vào field server-managed | Request DTO allowlist |
-| Tắt unknown properties toàn cục | Che typo và thay đổi schema ngoài ý muốn | Reader/DTO riêng theo contract |
-| Dựa vào `@NotNull` để giới hạn payload | Constraint chạy sau khi object được tạo | Giới hạn body/parser trước binding |
-| Chỉ dùng `@Size` cho array khổng lồ | Collection đã được tạo trước khi validate | Streaming hoặc giới hạn trước khi materialize |
-| Gọi database trong deserializer | N+1 query, side effect và binding khó kiểm soát | Resolve ở service theo batch |
-| Log toàn bộ JSON | Lộ secret, PII và log injection | Allowlist/redact/sanitize |
-| Dùng URL/path từ payload trực tiếp | SSRF hoặc path traversal | Validate ở tầng hành động với allowlist và giới hạn |
-| Tắt lỗi subtype không hợp lệ | Type lạ bị bỏ qua hoặc thành null ngoài dự kiến | Giữ fail-fast và kiểm thử unknown type |
+| Assuming valid JSON is safe | Skips authorization, schema, and resource limits | Validate layer by layer |
+| Enabling broad default typing for requests | Lets payloads influence runtime classes instantiated | Use DTOs and `Id.NAME` subtype allowlists |
+| Using `Id.CLASS` with public JSON | Couples payloads to class names and widens polymorphic attack surface | Use server-defined logical type IDs |
+| Deserializing directly into entities | Mass assignment into server-managed fields | Request DTO allowlist |
+| Disabling unknown properties globally | Hides typos and unintended schema drift | Dedicated readers/DTOs per contract |
+| Relying on `@NotNull` to bound payloads | Constraints run after object creation | Bound body/parser before binding |
+| Using only `@Size` on massive arrays | Collection is already allocated before validation | Stream or bound before materializing |
+| Querying the database in a deserializer | N+1 queries, side effects, and unpredictable binding | Resolve in batches in the service |
+| Logging entire JSON payloads | Leaks secrets, PII, and enables log injection | Allowlist/redact/sanitize |
+| Using payload URLs/paths directly | SSRF or path traversal | Validate at the action layer with allowlists and bounds |
+| Disabling invalid subtype errors | Unknown types ignored or turned into unexpected nulls | Keep fail-fast behavior and test unknown types |
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-Dữ liệu JSON bên ngoài phải được xem là đầu vào không tin cậy, kể cả khi đến từ mạng nội bộ hoặc đối tác đã xác thực. Jackson chỉ parse và bind theo cấu hình; ứng dụng vẫn phải kiểm soát kiểu runtime, field được phép, kích thước, độ sâu, coercion, quyền và quy tắc nghiệp vụ.
+External JSON data must be treated as untrusted input, even when arriving from internal networks or authenticated partners. Jackson only parses and binds according to its configuration; the application still remains responsible for controlling runtime types, allowed fields, sizes, depth, coercion, permissions, and business rules.
 
-Ưu tiên DTO allowlist và type ID logic với subtype được đăng ký tường minh. Tránh default typing rộng và class name do client điều khiển. Giới hạn body ở ingress và token ở parser; bật các kiểm tra strict phù hợp như duplicate detection, trailing-token và unknown-property policy; không để custom deserializer thực hiện side effect; validate object và authorization ở application layer. Cuối cùng, kiểm thử cả payload bất thường và giới hạn tài nguyên, đồng thời không đưa secret hoặc raw payload không kiểm soát vào log.
+Prefer DTO allowlists and logical type IDs with explicitly registered subtypes. Avoid broad default typing and client-controlled class names. Limit body size at ingress and tokens in the parser; enable appropriate strict checks such as duplicate detection, trailing-token, and unknown-property policies; keep custom deserializers free of side effects; and validate objects and enforce authorization in the application layer. Finally, test malformed payloads and resource limits, and never emit secrets or uncontrolled raw payloads into logs.

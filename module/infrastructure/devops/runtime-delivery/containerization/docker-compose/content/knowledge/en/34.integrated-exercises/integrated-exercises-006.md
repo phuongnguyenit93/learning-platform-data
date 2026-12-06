@@ -1,16 +1,16 @@
-# Chạy integration test trong CI và trả đúng exit code của bộ kiểm thử
+# Running Integration Tests in CI and Returning the Test Suite's Exact Exit Code
 
-Một pipeline CI có thể chạy `docker compose up -d` thành công, thấy API và database `healthy`, rồi báo xanh dù **integration test đã thất bại**. Lỗi thường nằm ở cách điều khiển shell: người viết chỉ dùng `up -d` mà chưa chạy test, bỏ qua exit code của one-off container, nối output qua `tee` nhưng không bật `pipefail`, thêm `|| true` để pipeline “đi tiếp”, hoặc để lệnh cleanup cuối cùng ghi đè mã thất bại của test.
+A CI pipeline can run `docker compose up -d` successfully, observe the API and database turn `healthy`, and report green even though **the integration test suite failed**. The bug usually lies in shell control flow: the author ran `up -d` without executing tests, discarded the one-off container's exit code, piped output through `tee` without `pipefail`, appended `|| true` to keep the pipeline moving, or let a final cleanup command overwrite the test failure status.
 
-Ở chiều ngược lại, nếu database chưa start được và bộ test **chưa hề chạy**, pipeline phải báo **setup failure** chứ không gọi đó là “0 test đều đạt”. Nếu test đạt nhưng cleanup thất bại, job cũng nên làm rõ lỗi cleanup theo chính sách. Trạng thái của Docker container, trạng thái healthcheck và kết quả assertion là những lớp độc lập.
+Conversely, if the database fails to start and the test suite **never even ran**, the pipeline must report a **setup failure** instead of calling it "0 tests passed". If tests pass yet cleanup fails, the job should also surface the cleanup failure according to policy. Container state, healthcheck state, and assertion outcomes are independent layers.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **DEVOPS_DOCKER_COMPOSE**. Chúng ta sẽ dùng Docker Compose tạo một stack có **PostgreSQL + Python HTTP API + Python unittest runner**, hai network, named volume, secret, biến môi trường, healthcheck và `depends_on`. Test container sẽ gọi API và xác minh dữ liệu thực trong DB. Sau đó bạn sẽ xây CI workflow trả về **đúng exit code của bộ kiểm thử**, lưu logs khi thất bại và dọn project mà không ảnh hưởng Docker host hay job khác.
+This lesson belongs to the **Integrated Exercises** chapter of module **DEVOPS_DOCKER_COMPOSE**. We will use Docker Compose to build a **PostgreSQL + Python HTTP API + Python unittest runner** stack with two networks, a named volume, a secret, environment variables, healthchecks, and `depends_on`. The test container will call the API and verify real data inside the DB. You will then build a CI workflow that returns **the test suite's exact exit code**, captures logs on failure, and cleans up the project without disturbing the Docker host or other jobs.
 
-> **Giới hạn:** Các ví dụ dành cho Docker Compose V2 và Linux containers trên daemon/runner test được phê duyệt. Mật khẩu lab là dữ liệu giả, không dùng trong production. Lệnh dưới đây là hướng dẫn người học thực hiện; trong STEP 4 không chạy Docker runtime hay tạo các file demo ở ngoài Markdown được giao.
+> **Scope:** Examples target Docker Compose V2 and Linux containers on an approved test daemon/runner. Lab passwords are dummy values—never use them in production. The commands below are instructions for learners to run; in this step we do not execute Docker runtime commands or create demo files outside this Markdown document.
 
-## 1. Exit code nào thực sự quyết định CI xanh hay đỏ?
+## 1. Which Exit Code Actually Decides Green vs. Red in CI?
 
-Hầu hết CI runners xem tiến trình shell chính kết thúc `0` là thành công và **khác 0** là thất bại, trừ khi được cấu hình bỏ qua. Với Python `unittest`, một bài test có assertion fail/error thường làm test process trả mã `1`. Nhưng điều CI nhìn thấy là **mã thoát của câu lệnh shell/script cuối cùng**, không phải trực tiếp từng assertion.
+Most CI runners treat a primary shell step exiting `0` as success and **non-zero** as failure, unless configured to ignore errors. With Python `unittest`, an assertion failure or error normally causes the test process to exit `1`. However, what CI actually sees is **the exit code of the final shell command/script**, not individual assertions directly.
 
 ```text
                    Python unittest
@@ -21,7 +21,7 @@ Hầu hết CI runners xem tiến trình shell chính kết thúc `0` là thành
                         │
            docker compose run --rm -T tests
                         │
-                  mã thoát CLI
+                  CLI exit code
                         ▼
               Bash script / CI runner
                         │
@@ -30,30 +30,30 @@ Hầu hết CI runners xem tiến trình shell chính kết thúc `0` là thành
                 CI job PASS / FAIL
 ```
 
-| Lệnh | Mã thoát cho biết điều gì? | **Không** chứng minh |
+| Command | What Its Exit Code Indicates | What It Does **Not** Prove |
 | --- | --- | --- |
-| `docker compose config --quiet` | Compose model có thể được CLI đọc | Image chạy, DB sẵn sàng, test pass |
-| `docker compose build db api tests` | Build images thành công | Runtime và dữ liệu đúng |
-| `docker compose up -d` | Thao tác khởi chạy/điều phối được chấp nhận | Readiness và assertions đã đạt |
-| `docker compose up -d --wait` | Services đạt running/healthy theo cơ chế chờ | Business flow/end-to-end test đã pass |
-| `docker compose ps -a` | Lệnh liệt kê trạng thái thành công | Các container được liệt kê đều healthy |
-| `docker compose logs` | Lấy log thành công | Ứng dụng/test thành công |
-| `docker compose run --rm -T tests` | Thường phản ánh exit code của command test trong one-off container | Lỗi nonzero chắc chắn là assertion (cũng có thể build/daemon/setup) |
-| `docker compose down` | Teardown runtime thành công | Test trước đó đã pass |
+| `docker compose config --quiet` | Compose model can be parsed by CLI | Containers run, DB ready, tests pass |
+| `docker compose build db api tests` | Images built successfully | Runtime behavior and data are valid |
+| `docker compose up -d` | Start/orchestration accepted | Readiness and assertions passed |
+| `docker compose up -d --wait` | Services reached running/healthy per wait | Business flow or end-to-end tests passed |
+| `docker compose ps -a` | Status listing succeeded | Listed containers are healthy |
+| `docker compose logs` | Log retrieval succeeded | Application or tests succeeded |
+| `docker compose run --rm -T tests` | Usually reflects the test command's exit code in the one-off container | Non-zero is strictly an assertion failure (could also be build/daemon/setup) |
+| `docker compose down` | Runtime teardown succeeded | Preceding tests passed |
 
-Mã `137` thường liên quan `SIGKILL`; `143` thường liên quan `SIGTERM`. Không kết luận thiếu RAM chỉ vì thấy `137`: cần đối chiếu `State.OOMKilled`, logs, events và trạng thái runner. Trong một job nghiêm ngặt, cả lỗi setup lẫn test đều phải làm CI đỏ, nhưng log phải chỉ rõ **giai đoạn nào** không thành công.
+Exit code `137` typically relates to `SIGKILL`; `143` typically relates to `SIGTERM`. Never conclude out-of-memory solely from seeing `137`: correlate `State.OOMKilled`, logs, events, and runner status. In a strict job, both setup failures and test failures must turn CI red, while logs clearly distinguish **which stage** failed.
 
-## 2. Chọn `run`, `exec` hay `up --exit-code-from`
+## 2. Choosing `run`, `exec`, or `up --exit-code-from`
 
-| Cách chạy | Đối tượng | Hành vi mã thoát | Phù hợp |
+| Invocation | Target | Exit Code Behavior | Best For |
 | --- | --- | --- | --- |
-| `docker compose run --rm -T tests` | One-off container **mới** của service `tests` | Chờ command kết thúc và chuyển mã thoát về CLI | Integration tests chạy một lượt, độc lập app |
-| `docker compose run --rm -T --no-deps tests` | One-off tester không tự khởi động dependencies | Như trên; bạn phải chuẩn bị dependency trước | CI đã `up --wait db api` |
-| `docker compose exec -T api ...` | Process trong container API đang chạy | Mã process `exec` khi lệnh hoàn tất | Debug/smoke bên trong service đã tồn tại |
-| `docker compose up --exit-code-from tests` | Compose `up` attached theo lifecycle của services | Lấy mã từ `tests`, ngầm `--abort-on-container-exit` | Stack được thiết kế riêng cho flow `up` kiểu test |
-| `docker compose up -d` | Daemon services chạy nền | Không lấy assertion code của test | Dựng dependency, không phải chạy bộ test |
+| `docker compose run --rm -T tests` | **New** one-off container for service `tests` | Waits for command completion and propagates exit code to CLI | One-shot integration tests independent of app lifecycle |
+| `docker compose run --rm -T --no-deps tests` | One-off tester without auto-starting dependencies | Same as above; you must prepare dependencies beforehand | CI already ran `up --wait db api` |
+| `docker compose exec -T api ...` | Process inside an already-running API container | Command's exit code inside container | Debugging or smoke checks inside an existing service |
+| `docker compose up --exit-code-from tests` | Attached Compose `up` tied to service lifecycles | Takes exit code from `tests`, implies `--abort-on-container-exit` | Stacks specifically tailored to attached test-run flows |
+| `docker compose up -d` | Background daemon services | Does not capture test assertions | Standing up dependencies, not running test suites |
 
-Trong bài này chọn:
+This lesson chooses:
 
 ```text
 compose config --quiet
@@ -64,14 +64,14 @@ compose up -d --wait db api
        ↓
 compose run --rm -T --no-deps tests
        ↓
-thu mã thoát test → logs nếu fail → scoped cleanup
+capture test exit code → logs on failure → scoped cleanup
 ```
 
-**`-T`** tắt pseudo-TTY, phù hợp runner headless. **`--rm`** dọn one-off tester container sau khi chạy, không xóa DB named volume. **`--no-deps`** ngăn lệnh `run` tự start dependency vì job đã chuẩn bị DB và API. Nó **không** có nghĩa API/DB là tùy chọn: nếu bạn chưa `up --wait` mà dùng `--no-deps`, test có thể thất bại do môi trường chưa khởi tạo.
+**`-T`** disables pseudo-TTY allocation, suited for headless runners. **`--rm`** removes the one-off tester container afterward without touching the DB named volume. **`--no-deps`** prevents `run` from starting dependencies because the job already started DB and API. It does **not** make API/DB optional: running `--no-deps` without `up --wait` first will fail due to an uninitialized environment.
 
-`--exit-code-from tests` sẽ được phân tích ở phần sau: vì nó mang ý nghĩa abort khi container kết thúc, không nên chọn ngẫu nhiên khi Compose model còn có migration/seed one-off khác.
+`--exit-code-from tests` is analyzed later: because it implies aborting when any container exits, avoid choosing it carelessly if the Compose model includes other one-off migration/seed jobs.
 
-## 3. Topology lab: test thật sự đi qua API và database
+## 3. Lab Topology: Tests Truly Flow Through API and Database
 
 ```text
             CI runner / Docker CLI
@@ -81,31 +81,31 @@ thu mã thoát test → logs nếu fail → scoped cleanup
        │ app_net                         │
        │                                 │
        │  tests ── HTTP api:8080 ─► api  │
-       │  unittest                      │
-       │                                │
+       │  unittest                       │
+       │                                 │
        │                          data_net
-       │                                │
+       │                                 │
        │                            db:5432
-       │                                │
+       │                                 │
        │                         named volume
        │                            db_data
        └─────────────────────────────────┘
 
-Không publish host port: tester dùng Compose DNS service "api".
-DB chỉ nối data_net; tester không có mật khẩu SQL.
+No host ports published: tester uses Compose DNS service "api".
+DB attaches only to data_net; tester holds no SQL password.
 ```
 
-Ba service:
+Three services:
 
-1. **`db`**: PostgreSQL 16; named volume giữ PGDATA, SQL init tạo marker `CI_OK` và bộ đếm; password lấy từ Compose secret.
-2. **`api`**: Python HTTP server, dùng Psycopg để đọc/ghi PostgreSQL; endpoint `/health/live`, `/health/ready`, `/api/state` và `POST /api/counter`.
-3. **`tests`**: Python `unittest` đóng gói thành image riêng; chạy theo profile `test` khi được target trực tiếp, truy cập API qua `app_net`, **không** được cấp DB secret hay Docker socket.
+1. **`db`**: PostgreSQL 16; named volume stores PGDATA, init SQL creates marker `CI_OK` and a counter; password comes from a Compose secret.
+2. **`api`**: Python HTTP server using Psycopg to read/write PostgreSQL; endpoints `/health/live`, `/health/ready`, `/api/state`, and `POST /api/counter`.
+3. **`tests`**: Python `unittest` packaged into its own image; uses profile `test` when targeted directly, reaches the API over `app_net`, and receives **neither** the DB secret nor the Docker socket.
 
-`GET /health/ready` gọi DB thật thay vì chỉ kiểm tra HTTP process còn sống; test sẽ xác minh marker và một thao tác ghi-đọc bộ đếm. Như vậy đây là integration test đa container, không chỉ là unit test nội bộ.
+`GET /health/ready` queries the real DB instead of merely checking whether the HTTP process is alive; tests verify the marker and a counter write-then-read round trip. This is a true multi-container integration test rather than an internal unit test.
 
-## 4. Chuẩn bị thư mục lab và secret giả
+## 4. Preparing the Lab Directory and Dummy Secret
 
-Các file dưới đây do người học tạo trong một thư mục **riêng cho thực hành**, không phải các file được Worker tạo trong STEP 4:
+Create the files below inside a **dedicated practice directory** (not inside the documentation directory):
 
 ```text
 compose-ci-lab/
@@ -124,23 +124,23 @@ compose-ci-lab/
     └── db_password.txt
 ```
 
-Trên Bash/Zsh/WSL2:
+On Bash/Zsh/WSL2:
 
 ```bash
 mkdir -p db app tests secrets
 printf 'ci-lab-password-only\n' > secrets/db_password.txt
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\db', '.\app', '.\tests', '.\secrets' | Out-Null
 Set-Content -Path '.\secrets\db_password.txt' -Value 'ci-lab-password-only'
 ```
 
-Đây là password công khai dành riêng cho lab. Với CI thực tế, file secret phải được cấp từ secret manager/cơ chế CI bảo vệ, tránh commit hoặc in vào log. Không dùng credential có quyền ghi production để chạy thử integration.
+This is a public dummy password strictly for the lab. In real CI, secret files must come from a secret manager or protected CI mechanism—never committed or printed to logs. Never use credentials with production write access for integration testing.
 
-## 5. `compose.yaml` hoàn chỉnh
+## 5. Complete `compose.yaml`
 
 ```yaml
 services:
@@ -218,18 +218,18 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Giải thích những quyết định thiết kế:
+Design decisions explained:
 
-- **Không có `ports`:** test đi qua Docker network, không chiếm host port và ít phụ thuộc vị trí Docker daemon/CI runner.
-- `data_net.internal: true` hỗ trợ giảm đường egress của network DB, nhưng không thay SQL grants/firewall. `api` nằm trên cả `app_net` và `data_net`; `tests` chỉ ở `app_net`.
-- `POSTGRES_PASSWORD_FILE` giúp image PostgreSQL bootstrap credential từ secret file. Thay file secret sau khi volume đã có cluster **không tự đổi password role**.
-- SQL init được `COPY` vào image database qua `db/Dockerfile`; vì vậy tester và database không phụ thuộc bind mount source path của remote Docker daemon. Build service `db` cùng `api`/`tests` trước khi chạy.
-- `db_data` thuộc Compose project; với project name duy nhất, DB của từng job có volume tách biệt. Không dùng `external: true` hoặc `volumes.name` cố định trong lab CI.
-- DB healthcheck `pg_isready` chỉ kiểm tra khả năng nhận kết nối, không bảo đảm SQL schema/credential ứng dụng đúng. API readiness thực hiện truy vấn dữ liệu.
-- `tests` có profile `test` để không tự được chọn trong `up -d db api`. Khi target trực tiếp bằng `build tests`/`run tests`, Compose vẫn cho phép service có profile được dùng.
-- `tests` **không** có `restart` và không chạy daemon dài hạn; ta cần tester process kết thúc với exit code thật.
+- **No `ports`:** tests traverse the Docker network without occupying host ports or depending on Docker daemon vs. CI runner placement.
+- `data_net.internal: true` helps curb egress from the DB network, though it does not replace SQL grants or firewalls. `api` spans `app_net` and `data_net`; `tests` sits solely on `app_net`.
+- `POSTGRES_PASSWORD_FILE` lets PostgreSQL bootstrap credentials from a secret file. Editing the secret file after the volume already holds a cluster **does not automatically change the role password**.
+- Init SQL is `COPY`ed into the database image via `db/Dockerfile`; thus the tester and database do not depend on host bind-mount paths of a remote Docker daemon. Build `db` alongside `api` and `tests` before running.
+- `db_data` is scoped to the Compose project; unique project names isolate each job's DB volume. Never set `external: true` or fixed `volumes.name` in a CI lab.
+- DB healthcheck `pg_isready` only verifies connection acceptance, not schema or application credentials. API readiness executes real queries.
+- `tests` uses profile `test` so `up -d db api` does not start it automatically. Targeting `build tests` or `run tests` directly still allows profiled services to run.
+- `tests` defines **no** `restart` and does not run as a long-lived daemon; we want the test process to terminate with its true exit code.
 
-## 6. SQL fixture: `db/001-init.sql`
+## 6. SQL Fixture: `db/001-init.sql`
 
 ### `db/Dockerfile`
 
@@ -238,7 +238,7 @@ FROM postgres:16-alpine
 COPY 001-init.sql /docker-entrypoint-initdb.d/001-init.sql
 ```
 
-Image database trong lab được build từ official PostgreSQL 16 và chứa sẵn file init. Việc `COPY` vào image đảm bảo file luôn ở đúng vị trí khi Docker Engine tạo container trên máy local hoặc remote. Điều này **không** làm init SQL chạy lại khi PGDATA đã có cluster từ trước.
+The lab database image builds from official PostgreSQL 16 with the init script baked in. `COPY`ing into the image ensures the file is always in place whether Docker Engine runs locally or remotely. This **does not** re-run init SQL if PGDATA already contains a cluster.
 
 ### `db/001-init.sql`
 
@@ -262,9 +262,9 @@ VALUES (1, 0)
 ON CONFLICT (id) DO NOTHING;
 ```
 
-Official PostgreSQL image chỉ thực thi file trong `/docker-entrypoint-initdb.d` **khi data directory trống và cluster được khởi tạo lần đầu**. `down`/`up` trên cùng named volume không tự chạy lại SQL init. Nếu project name/volume bị dùng lại giữa các job, test có thể nhìn thấy dữ liệu cũ; cần một project riêng theo run ID để đảm bảo tái tạo.
+The official PostgreSQL image executes `/docker-entrypoint-initdb.d` files **only when the data directory is empty and the cluster initializes for the first time**. `down`/`up` on the same named volume will not re-run init SQL. If project names or volumes are reused across jobs, tests can see stale state; use a fresh project per run ID for reproducibility.
 
-## 7. API Python: Dockerfile, requirements và HTTP endpoints
+## 7. Python API: Dockerfile, Requirements, and HTTP Endpoints
 
 ### `app/requirements.txt`
 
@@ -286,7 +286,7 @@ EXPOSE 8080
 CMD ["python", "-u", "app.py"]
 ```
 
-Lần đầu build có thể cần registry/package index. Với production hãy pin image digest, dùng user ít quyền, TLS/auth, driver được cập nhật, connection pooling và kiểm soát resource. Ở đây ưu tiên tính dễ đọc của integration flow.
+First builds require registry/package index access. For production, pin image digests, run as a least-privilege user, add TLS/auth, keep drivers updated, pool connections, and enforce resource limits. Here, readability of the integration flow takes priority.
 
 ### `app/app.py`
 
@@ -374,9 +374,9 @@ print("API_LISTENING_8080", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-`GET /health/live` chỉ chứng minh process HTTP còn xử lý request. `GET /health/ready` và `GET /api/state` kiểm tra SQL thật. `POST /api/counter` thay đổi database bằng một câu `UPDATE ... RETURNING`. Ghi-đọc qua API là bằng chứng integration mạnh hơn việc chỉ xem container `running`. Endpoint POST trong lab không có idempotency key: **không retry mù quáng** sau timeout vì giao dịch có thể đã commit.
+`GET /health/live` only proves the HTTP process still handles requests. `GET /health/ready` and `GET /api/state` run real SQL queries. `POST /api/counter` mutates the database via `UPDATE ... RETURNING`. Writing and reading back through the API provides far stronger integration proof than checking `running` containers. Note the lab's POST endpoint has no idempotency key: **do not retry blindly** after a timeout because the transaction may already have committed.
 
-## 8. Test runner Python: mã thoát phải đến từ `unittest`
+## 8. Python Test Runner: Exit Codes Must Come from `unittest`
 
 ### `tests/Dockerfile`
 
@@ -389,7 +389,7 @@ COPY test_integration.py /tests/test_integration.py
 CMD ["python", "-m", "unittest", "discover", "-s", "/tests", "-p", "test_*.py", "-v"]
 ```
 
-Test được **COPY vào image**, không bind mount. Điều này tránh phụ thuộc đường dẫn host của remote Docker daemon trong CI. Exec-form `CMD` chạy `unittest` trực tiếp, không bọc bằng shell `|| true` có thể làm mất mã lỗi.
+Tests are **`COPY`ed into the image**, not bind-mounted. That avoids depending on host paths of a remote CI Docker daemon. Exec-form `CMD` launches `unittest` directly without wrapping in a shell `|| true` that could swallow error codes.
 
 ### `tests/test_integration.py`
 
@@ -432,13 +432,13 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-`unittest discover` chạy hai phương thức test và trả `0` nếu đạt; assertion failure hoặc exception khiến runner trả **nonzero**. Test thứ hai dùng một lượt ghi-đọc có side effect, do đó chỉ chạy với database CI riêng, không chạy song song với người dùng đang ghi vào cùng counter.
+`unittest discover` runs both test methods and exits `0` on pass; assertion failures or exceptions make the runner exit **non-zero**. The second test performs a write-then-read with a side effect, so run it strictly against an isolated CI database rather than concurrently with users mutating the same counter.
 
-**Điểm cần giữ:** `tests` không được cấp secret PostgreSQL, không nối `data_net`, không nhận Docker socket. Client test phải đi qua API bằng hostname service `api` của Compose network; không được bypass ứng dụng bằng SQL trực tiếp rồi tuyên bố đã kiểm thử cả luồng HTTP → API → DB.
+**Constraint to keep:** `tests` receives neither the PostgreSQL secret, nor `data_net` access, nor the Docker socket. The test client must go through the API using Compose service DNS `api`; never bypass the app with direct SQL and claim you tested the HTTP → API → DB flow.
 
-## 9. Chạy baseline thủ công và đọc chính xác exit code
+## 9. Manual Baseline Run and Reading Exact Exit Codes
 
-### Bước 1 — Xác minh đúng daemon/project
+### Step 1 — Verify the Right Daemon and Project
 
 ```bash
 docker context show
@@ -448,17 +448,17 @@ docker compose -p ci-lab-001 -f compose.yaml config --quiet
 docker compose -p ci-lab-001 -f compose.yaml config --services
 ```
 
-Lệnh `config` chỉ kiểm tra Compose model, không chứng minh test data/daemon đúng. **Không chạy trên production/shared daemon** hoặc project `ci-lab-001` đã thuộc người khác. Docker context tên `dev`/`default` không tự bảo đảm đây là máy test.
+`config` validates only the Compose model, not test data or the target daemon. **Never run on a production/shared daemon** or a `ci-lab-001` project owned by someone else. A Docker context named `dev` or `default` does not guarantee it is a test machine.
 
-### Bước 2 — Build API và tester trước
+### Step 2 — Build DB, API, and Tester First
 
 ```bash
 docker compose -p ci-lab-001 -f compose.yaml build db api tests
 ```
 
-Đây là bước build, **không chạy test**. Nếu Dockerfile, registry hoặc package index lỗi, pipeline phải fail ở giai đoạn setup.
+This is a build step, **not running tests**. If the Dockerfile, registry, or package index fails, the pipeline must fail at the setup stage.
 
-### Bước 3 — Khởi động DB/API và chờ healthcheck
+### Step 3 — Start DB/API and Wait for Healthchecks
 
 ```bash
 docker compose -p ci-lab-001 -f compose.yaml \
@@ -467,11 +467,11 @@ docker compose -p ci-lab-001 -f compose.yaml \
 docker compose -p ci-lab-001 -f compose.yaml ps -a
 ```
 
-`up --wait` trên Compose V2 hỗ trợ tính năng này chờ services đạt trạng thái running/healthy phù hợp, có timeout tính bằng giây. DB cần vượt `pg_isready`, API cần truy vấn marker/counter thành công. Nếu CLI quá cũ không hỗ trợ `--wait`, nâng cấp hoặc dùng bounded readiness polling; **không** dùng `sleep 5` cố định rồi giả định môi trường đã ready.
+`up --wait` on supporting Compose V2 releases waits until services reach `running`/`healthy` within the given seconds. The DB must pass `pg_isready`, and the API must query the marker and counter successfully. If an older CLI lacks `--wait`, upgrade or use bounded readiness polling; **never** drop in a fixed `sleep 5` and assume readiness.
 
-**Cảnh báo:** Kể cả cả hai container đều `healthy`, bạn vẫn chưa kiểm tra assertion nghiệp vụ. Đây là bước điều kiện trước khi chạy test, không phải kết quả của bộ test.
+**Warning:** Even when both containers report `healthy`, you have not tested business assertions yet. This is a pre-test readiness step, not the test suite result.
 
-### Bước 4 — Chạy tester one-off ở foreground
+### Step 4 — Run the One-Off Tester in the Foreground
 
 ```bash
 docker compose -p ci-lab-001 -f compose.yaml \
@@ -480,11 +480,11 @@ docker compose -p ci-lab-001 -f compose.yaml \
 echo "test_command_exit_code=$?"
 ```
 
-Trong một shell tương tác **chưa bật `set -e`**, kỳ vọng runner in `Ran 2 tests ... OK` và câu `echo` ngay sau in `test_command_exit_code=0`. Trong CI với `set -e`, nếu lệnh test trả nonzero thì shell có thể thoát trước `echo`; dùng `trap`/lưu mã khi cần thu thêm bằng chứng.
+In an interactive shell **without `set -e`**, expect the runner to print `Ran 2 tests ... OK` and the following `echo` to print `test_command_exit_code=0`. In CI with `set -e`, a non-zero test exit immediately aborts before `echo`; use a `trap` or status variable when collecting extra diagnostics.
 
-`--rm` gỡ container tester sau khi chạy; logs của nó nằm trong stdout/stderr **lệnh run**, không nhất thiết còn đọc được bằng `docker compose logs tests` sau khi one-off container đã bị xóa.
+`--rm` deletes the tester container once finished; its logs stream to stdout/stderr of **`run`**, so they are no longer available via `docker compose logs tests` after removal.
 
-### Bước 5 — Đối chiếu DB để xác nhận side effect
+### Step 5 — Inspect DB Directly to Confirm Side Effects
 
 ```bash
 docker compose -p ci-lab-001 -f compose.yaml exec -T db \
@@ -496,11 +496,11 @@ docker compose -p ci-lab-001 -f compose.yaml exec -T db \
   -c 'SELECT id, value FROM public.ci_counter;'
 ```
 
-Kỳ vọng marker `CI_OK` và counter tăng so với trước test. Không yêu cầu counter luôn bằng `1` nếu volume đã từng được dùng; bản thân test so sánh giá trị **trước, sau POST và sau GET**. Với CI thật, vẫn nên dùng volume/project mới cho từng lượt để tránh dữ liệu cũ.
+Expect marker `CI_OK` and the counter incremented compared to pre-test. Do not assume the counter is always `1` if the volume was reused; the test itself compares values **before, after POST, and after GET**. In real CI, still allocate a fresh project/volume per run to avoid stale data.
 
-## 10. Thử “red/green”: cố tình làm assertion thất bại
+## 10. "Red/Green" Drill: Intentionally Failing an Assertion
 
-Để kiểm chứng CI không chỉ chạy test khi mọi thứ thuận lợi, chạy lại tester với marker **kỳ vọng sai**. Dữ liệu thật trong DB không bị thay đổi:
+To verify CI does not just pass blindly, rerun the tester with a **wrong expected marker**. Real DB data remains untouched:
 
 ```bash
 docker compose -p ci-lab-001 -f compose.yaml \
@@ -510,7 +510,7 @@ docker compose -p ci-lab-001 -f compose.yaml \
 echo "test_command_exit_code=$?"
 ```
 
-Trong shell không bật `set -e`, kết quả dự kiến có dòng tương tự:
+In a shell without `set -e`, expected output includes lines like:
 
 ```text
 FAIL: test_marker_from_real_database
@@ -519,21 +519,21 @@ FAILED (failures=1)
 test_command_exit_code=1
 ```
 
-Output thực tùy Python version, nhưng **lệnh `run` phải trả nonzero**. Đây là một assertion failure có chủ đích; nó khác với `Connection refused` khi API chưa chạy hay lỗi build image. Chạy lại không có `-e EXPECTED_MARKER=...` để nhận kết quả xanh bình thường:
+Exact formatting varies by Python version, yet **`run` must return non-zero**. This is an intentional assertion failure, distinct from `Connection refused` when the API is down or an image build failure. Rerun without `-e EXPECTED_MARKER=...` to restore green status:
 
 ```bash
 docker compose -p ci-lab-001 -f compose.yaml \
   run --rm -T --no-deps tests
 ```
 
-**Nếu lần thử cố tình sai vẫn trả `0`**, đừng tin pipeline: phải kiểm tra command/entrypoint trong tester, shell script có `|| true`, `tee` không `pipefail` hoặc runner đang thu exit code của lệnh khác.
+**If the intentionally failing run still returns `0`**, do not trust your pipeline: inspect the tester's command/entrypoint, shell wrappers with `|| true`, `tee` without `pipefail`, or whether the runner is capturing a different command's exit code.
 
-## 11. Các bẫy shell khiến CI xanh giả
+## 11. Shell Traps That Produce False-Green CI
 
-### Bẫy A — Lệnh cuối là `ps` hoặc `down`
+### Trap A — Final Command Is `ps` or `down`
 
 ```bash
-# PHẢN VÍ DỤ: không set -e, không lưu mã test.
+# ANTI-PATTERN: no set -e, test exit code not saved.
 docker compose -p ci-lab-001 -f compose.yaml \
   run --rm -T --no-deps tests
 
@@ -541,24 +541,24 @@ docker compose -p ci-lab-001 -f compose.yaml ps -a
 docker compose -p ci-lab-001 -f compose.yaml down
 ```
 
-Nếu tester trả `1` mà `ps` và `down` trả `0`, mã cuối của script có thể là `0`. CI sẽ hiểu sai. **Exit code của thao tác liệt kê/dọn không phải exit code của assertions.**
+If `tests` returns `1` while `ps` and `down` return `0`, the script's final exit code is `0` and CI misreports success. **The exit code of listing or cleanup is not the exit code of assertions.**
 
-### Bẫy B — `|| true` và shell wrapper che lỗi
+### Trap B — `|| true` and Error-Swallowing Shell Wrappers
 
 ```bash
-# PHẢN VÍ DỤ: vô điều kiện che lỗi tester.
+# ANTI-PATTERN: unconditionally masks test failures.
 docker compose -p ci-lab-001 -f compose.yaml \
   run --rm -T --no-deps tests || true
 ```
 
-Ví dụ tương tự trong Dockerfile:
+Similar anti-pattern inside a Dockerfile:
 
 ```dockerfile
-# PHẢN VÍ DỤ: thất bại có thể biến thành thành công.
+# ANTI-PATTERN: failure turns into success.
 CMD ["sh", "-c", "python -m unittest discover -s /tests || true"]
 ```
 
-Khi buộc phải dùng shell wrapper, ưu tiên:
+When a shell wrapper is unavoidable, prefer:
 
 ```sh
 #!/bin/sh
@@ -566,17 +566,17 @@ set -e
 exec python -m unittest discover -s /tests -p 'test_*.py' -v
 ```
 
-`exec` thay shell bằng tiến trình Python để exit code và tín hiệu truyền rõ. `|| true` chỉ nên dùng cho **lệnh chẩn đoán phụ** sau khi đã lưu mã chính; không dùng cho lệnh kiểm thử.
+`exec` replaces the shell with the Python process so exit codes and signals propagate cleanly. Use `|| true` strictly on **auxiliary diagnostic commands** after saving the primary exit code—never on the test command itself.
 
-### Bẫy C — `tee` ghi log thành công dù test thất bại
+### Trap C — `tee` Succeeds Even When Tests Fail
 
 ```bash
-# Nếu không bật pipefail, Bash thường lấy mã của tee.
+# Without pipefail, Bash returns tee's exit code.
 docker compose -p ci-lab-001 -f compose.yaml \
   run --rm -T --no-deps tests 2>&1 | tee test-output.log
 ```
 
-Mặc định Bash trả status của lệnh cuối pipeline, nên `tee` có thể trả `0` dù test trả `1`. Cách cơ bản:
+By default, Bash returns the status of the last command in a pipeline, so `tee` can exit `0` even when `tests` exited `1`. Basic fix:
 
 ```bash
 set -o pipefail
@@ -585,7 +585,7 @@ docker compose -p ci-lab-001 -f compose.yaml \
 echo "pipeline_exit_code=$?"
 ```
 
-Nếu cần **đúng mã của test** riêng và cả mã `tee`, chụp `PIPESTATUS` **ngay sau pipeline**:
+To inspect **the exact test code** separately from `tee`'s code, capture `PIPESTATUS` **immediately after the pipeline**:
 
 ```bash
 set +e
@@ -606,19 +606,19 @@ if [ "$tee_rc" -ne 0 ]; then
 fi
 ```
 
-`PIPESTATUS` chỉ hoạt động trong Bash, không tự áp dụng cho `/bin/sh` hoặc PowerShell. Nếu `tee` không thể ghi artifact (ví dụ đĩa đầy), job có thể cần fail dù test pass; script trên phân biệt được lỗi ghi log với lỗi test. Trong CI tối giản, cho stdout/stderr của `run` đi trực tiếp tới log runner để giảm bước có thể làm thay đổi exit code.
+`PIPESTATUS` is Bash-specific and does not work directly in `/bin/sh` or PowerShell. If `tee` fails to write the log (e.g., disk full), the job may still need to fail even if tests passed; the snippet above distinguishes log-write errors from test failures. In minimal CI, streaming `run` stdout/stderr straight to the runner console avoids extra pipeline steps that might alter exit codes.
 
-### Bẫy D — Dấu `!` đảo mã trước khi lưu
+### Trap D — `!` Negates the Code Before Saving It
 
 ```bash
-# SAI NẾU MỤC TIÊU LÀ MÃ THOÁT GỐC:
+# WRONG IF YOU NEED THE ORIGINAL EXIT CODE:
 if ! docker compose -p ci-lab-001 -f compose.yaml \
   run --rm -T --no-deps tests; then
   echo "status after ! is $?"
 fi
 ```
 
-Dấu `!` đảo kết quả của command. Nếu cần xử lý thủ công, dùng:
+`!` inverts the command's exit status. To handle status manually without `set -e` aborting:
 
 ```bash
 if docker compose -p ci-lab-001 -f compose.yaml \
@@ -631,11 +631,11 @@ else
 fi
 ```
 
-Command trong điều kiện `if` được xử lý có chủ đích ngay cả khi script bật `set -e`; nhánh `else` lấy được mã test trước khi lệnh `echo` thay đổi `$?`.
+A command inside an `if` condition is handled intentionally even under `set -e`; the `else` branch captures the test exit code before `echo` overwrites `$?`.
 
-## 12. Dùng `EXIT trap` để giữ mã gốc trong khi thu logs và cleanup
+## 12. Using `EXIT trap` to Preserve the Original Exit Code Across Logging and Cleanup
 
-Một script Bash có thể chạy toàn bộ test và vẫn thu trạng thái sau khi có lỗi:
+A Bash script can run tests, collect diagnostics on failure, and clean up while returning the right exit code:
 
 ```bash
 #!/usr/bin/env bash
@@ -671,26 +671,26 @@ compose up -d --wait --wait-timeout 120 db api
 compose run --rm -T --no-deps tests
 ```
 
-Diễn giải:
+Explanation:
 
-1. `primary_rc=$?` được lấy **trước** `logs`, `ps` và `down`.
-2. `trap - EXIT` ngăn handler tự gọi lại khi chạy `exit`.
-3. `|| true` chỉ xuất hiện ở **diagnostics**, vì không nên cho một lỗi thu log xóa mã thất bại gốc.
-4. Nếu build/setup/test fail, script kết thúc với **mã fail của bước chính**, dù cleanup trả `0`.
-5. Nếu test pass nhưng cleanup fail, script trả cleanup nonzero — vì rò tài nguyên cũng là một lỗi vận hành cần xử lý.
-6. `down` ở mẫu cơ bản **không** xóa named volume; việc cleanup data disposable phải là quyết định riêng.
+1. `primary_rc=$?` is captured **before** `logs`, `ps`, and `down`.
+2. `trap - EXIT` prevents the handler from invoking itself recursively on `exit`.
+3. `|| true` appears only on **diagnostics** so a log-collection failure cannot erase the primary failure code.
+4. If build, setup, or tests fail, the script exits with the **primary step's non-zero code**, even if cleanup returns `0`.
+5. If tests pass yet cleanup fails, the script exits with cleanup's non-zero code—because leaked resources are also an operational failure.
+6. `down` in this basic pattern **does not** remove named volumes; wiping disposable data must be an explicit decision.
 
-Script trên chỉ minh họa bảo toàn mã; project `ci-lab-001` cố định **không an toàn cho CI song song**. Cần bổ sung project unique và xác minh daemon/owner trước các lệnh ghi/xóa.
+This script illustrates exit-code preservation only; a static project name `ci-lab-001` is **unsafe for parallel CI**. Add unique project names and verify daemon/ownership before mutating or deleting resources.
 
-## 13. Script CI hoàn chỉnh: fail-closed và cleanup đúng project
+## 13. Complete CI Script: Fail-Closed with Scoped Project Cleanup
 
-Giả sử **self-hosted CI runner test** có Docker context `ci-test` và Docker daemon ID nằm trong inventory đáng tin. Ta dùng ba biến môi trường:
+Suppose a **self-hosted CI test runner** uses Docker context `ci-test` and a Docker daemon ID recorded in a trusted inventory. We require three environment variables:
 
-- `CI_RUN_SLUG`: run/attempt ID duy nhất do CI cấp, ví dụ `12345-2`.
-- `APPROVED_CONTEXT`: Docker context đã được phê duyệt, ví dụ `ci-test`.
-- `EXPECTED_DAEMON_ID`: ID của daemon test đã được quản trị ghi nhận **độc lập**, không phải giá trị lấy từ chính daemon vừa kết nối trong cùng job.
+- `CI_RUN_SLUG`: unique run/attempt ID supplied by CI, e.g., `12345-2`.
+- `APPROVED_CONTEXT`: approved Docker context, e.g., `ci-test`.
+- `EXPECTED_DAEMON_ID`: test daemon ID recorded **independently** by admins, never queried from the connected daemon itself within the same job.
 
-Người học có thể tạo `scripts/integration-ci.sh` trong repo CI/lab với nội dung:
+Learners can create `scripts/integration-ci.sh` in the CI/lab repo:
 
 ```bash
 #!/usr/bin/env bash
@@ -729,8 +729,8 @@ compose() {
 
 compose config --quiet
 
-# Không dùng pipeline grep -q khi đang bật pipefail:
-# grep thoát sớm có thể khiến bên phát dữ liệu gặp SIGPIPE.
+# Avoid `grep -q` in a pipeline under pipefail:
+# early exit from grep can send SIGPIPE to the producer.
 existing_containers="$(
   docker --context "$APPROVED_CONTEXT" ps -a -q \
     --filter "label=com.docker.compose.project=$PROJECT"
@@ -766,8 +766,8 @@ cleanup() {
     compose logs --no-color --timestamps --tail=150 || true
   fi
 
-  # Chỉ hợp lệ vì toàn bộ project và volume của JOB NÀY
-  # là disposable và KHÔNG dùng resource production.
+  # Valid strictly because this job's entire project and volume
+  # are disposable and use NO production resources.
   cleanup_rc=0
   compose down --volumes --remove-orphans || cleanup_rc=$?
 
@@ -785,32 +785,32 @@ compose up -d --wait --wait-timeout 120 db api
 compose run --rm -T --no-deps tests
 ```
 
-### 13.1. Kết quả theo giai đoạn
+### 13.1. Outcomes by Stage
 
-| Tình huống | Script cần làm |
+| Scenario | What the Script Does |
 | --- | --- |
-| Daemon ID sai | Fail **trước khi tạo hoặc xóa** tài nguyên |
-| Project có tài nguyên từ trước | Fail closed, không overwrite người khác |
-| `compose build` fail | Fail setup; test chưa chạy |
-| `up --wait` timeout | Fail readiness; lưu DB/API logs, test chưa chạy |
-| Tester trả `1` | Thu logs, cleanup scoped, trả nonzero tester |
-| Tester trả `0`, cleanup trả `0` | Trả `0` |
-| Tester trả `0`, cleanup fail | Trả cleanup nonzero |
-| Tester fail và cleanup cũng fail | Ưu tiên nonzero gốc của test, ghi nhận lỗi cleanup |
+| Wrong daemon ID | Fails **before creating or deleting** any resources |
+| Project has pre-existing resources | Fails closed without overwriting anyone else's resources |
+| `compose build` fails | Setup failure; tests never ran |
+| `up --wait` times out | Readiness failure; dumps DB/API logs, tests never ran |
+| Tester exits `1` | Collects logs, performs scoped cleanup, returns tester's non-zero code |
+| Tester exits `0`, cleanup exits `0` | Exits `0` |
+| Tester exits `0`, cleanup fails | Exits with cleanup's non-zero code |
+| Tester fails and cleanup also fails | Preserves original non-zero test code, notes cleanup error |
 
-### 13.2. Ranh giới của script
+### 13.2. Boundaries of the Script
 
-Đây là **mẫu logic**, không phải giải pháp phân quyền Docker toàn diện. Giữa bước kiểm kê và `up` vẫn có thể có job khác tạo tài nguyên nếu runner không cô lập; Docker labels không phải security boundary, external volume không nhất thiết mang project label. Nên cấp **daemon/VM test riêng** hoặc có cơ chế khóa/ownership cấp hạ tầng cho CI. Không dùng `EXPECTED_DAEMON_ID` từ input pull request không tin cậy; xác thực SSH/TLS endpoint vẫn cần thực hiện bên ngoài mẫu guard.
+This is a **logic template**, not a complete Docker authorization solution. Between the inventory check and `up`, another job could create colliding resources if the runner is not isolated; Docker labels are not a security boundary, and external volumes need not carry project labels. Provision a **dedicated test daemon/VM** or infrastructure-level locking/ownership for CI. Never take `EXPECTED_DAEMON_ID` from untrusted pull request inputs; SSH/TLS endpoint authentication must still happen outside this guard.
 
-`down --volumes --remove-orphans` chỉ được dùng trong script này vì lab không dùng external resources và DB chứa **dữ liệu fixture được phép xóa**. Nếu cần giữ database để debug, xuất artifact/backup trước khi dọn; nếu project có dữ liệu thật, **không dùng lệnh này**. Không thay cleanup scoped bằng `docker system prune` hoặc `docker volume prune --all` trên daemon chung.
+`down --volumes --remove-orphans` is safe here only because the lab uses no external resources and the DB holds **disposable fixture data**. If you need to preserve the DB for debugging, export artifacts/backups before cleanup; if a project holds real data, **never run this command**. Never replace scoped cleanup with `docker system prune` or `docker volume prune --all` on a shared daemon.
 
-### 13.3. Runner ephemeral có daemon ID thay đổi?
+### 13.3. What About Ephemeral Runners with Changing Daemon IDs?
 
-Hosted CI runners có thể được cấp Docker Engine/VM mới mỗi job, khiến daemon ID không cố định. **Không** “sửa” guard bằng cách lấy ID runtime rồi gán luôn làm expected, vì đó là tự xác nhận chính endpoint đang cần kiểm chứng. Với hosted ephemeral runner, dùng bảo đảm của nền tảng CI về runner/daemon cô lập, network và quyền test-only, cộng cơ chế định danh endpoint phù hợp; mẫu trên dành cho **runner có inventory cố định**.
+Hosted CI runners may spin up a fresh Docker Engine/VM per job, making the daemon ID dynamic. **Do not** "fix" the guard by querying the runtime ID and assigning it as the expected ID, as that validates the endpoint against itself. With ephemeral hosted runners, rely on the CI platform's isolation guarantees (dedicated VM/daemon, network rules, test-only privileges) plus appropriate endpoint verification; the template above fits **fixed-inventory runners**.
 
-## 14. Ví dụ GitHub Actions gọi script và nhận đúng exit code
+## 14. Example GitHub Actions Calling the Script and Preserving Exit Code
 
-Một workflow rút gọn cho **self-hosted Linux test runner** có context `ci-test`:
+A minimal workflow for a **self-hosted Linux test runner** configured with context `ci-test`:
 
 ```yaml
 name: Compose integration
@@ -834,59 +834,59 @@ jobs:
         run: bash scripts/integration-ci.sh
 ```
 
-Để hoạt động, runner phải có Docker Engine/CLI/Compose V2, context `ci-test` và secret file test được cấp hợp lệ trước bước script. Biến `CI_TEST_DAEMON_ID` phải do quản trị cung cấp và bảo vệ. Một self-hosted runner xử lý mã pull request không tin cậy mà có quyền truy cập Docker daemon cũng có quyền rất mạnh; **không xem nhãn `docker-test` là security boundary**. Cần policy PR, network isolation, credentials tối thiểu và runner riêng.
+To run, the runner needs Docker Engine/CLI/Compose V2, context `ci-test`, and a valid test secret file provisioned before the script step. `CI_TEST_DAEMON_ID` must be administrator-managed and protected. A self-hosted runner executing untrusted pull request code with Docker daemon access holds broad host privileges; **never treat the `docker-test` label as a security boundary**. Enforce PR policies, network isolation, minimal credentials, and dedicated runners.
 
-GitHub Actions dùng exit code của `bash scripts/integration-ci.sh`. Không đặt `continue-on-error: true` khi integration test là điều kiện chặn merge. GitLab/Jenkins/Azure Pipelines có nguyên tắc tương tự: tránh `allow_failure` hoặc các wrapper chuyển mã lỗi thành `0`.
+GitHub Actions uses the exit code of `bash scripts/integration-ci.sh`. Never set `continue-on-error: true` when integration tests are a merge gate. GitLab, Jenkins, and Azure Pipelines follow the same rule: avoid `allow_failure` or wrappers that coerce error codes to `0`.
 
-### JUnit report không thay exit code
+### JUnit Reports Do Not Replace Exit Codes
 
-Lab dùng `unittest` in stdout/stderr, chưa xuất JUnit XML. Nếu test framework tạo report, CI có thể upload/report số test pass/fail, nhưng **report không thay mã thoát**. Nếu test command bị `|| true` thì job vẫn có thể xanh dù report ghi failures. Khi tester chạy `run --rm`, writable layer bị xóa sau khi hoàn tất: cần stream/copy/upload artifact **trước khi container bị gỡ**, hoặc thiết kế volume/artifact store riêng có quyền và retention phù hợp.
+The lab's `unittest` prints to stdout/stderr without emitting JUnit XML. If your test framework generates a report, CI can publish pass/fail counts, yet **reports do not replace the process exit code**. If the test command ends with `|| true`, the job can still turn green despite failures inside the report. When running `run --rm`, the container's writable layer disappears on exit: stream, copy, or upload report artifacts **before the container is removed**, or write to a dedicated artifact volume/store with proper permissions and retention.
 
-## 15. So sánh `run tests` với `up --exit-code-from tests`
+## 15. Comparing `run tests` vs. `up --exit-code-from tests`
 
-Compose có thể chạy toàn stack ở attached mode và lấy mã thoát từ một service:
+Compose can run the full stack attached and propagate the exit code from a designated service:
 
 ```bash
-# Cú pháp minh họa với project TEST RIÊNG.
+# Illustrative syntax on an ISOLATED TEST project.
 docker compose -p ci-alt-001 -f compose.yaml \
   --profile test \
   up --build --exit-code-from tests
 ```
 
-`--exit-code-from tests` **ngầm bật `--abort-on-container-exit`**. Nếu một container liên quan trong phiên `up` kết thúc, Compose có thể dừng các container còn lại; điều này khác hẳn việc dựng DB/API nền rồi chạy tester one-off `run`.
+`--exit-code-from tests` **implicitly enables `--abort-on-container-exit`**. Whenever any container in the `up` session exits, Compose stops the remaining containers—quite different from standing up DB/API in the background and executing a one-off `run` tester.
 
-| Tình huống | `up -d --wait` rồi `run --rm -T tests` | `up --exit-code-from tests` |
+| Scenario | `up -d --wait` then `run --rm -T tests` | `up --exit-code-from tests` |
 | --- | --- | --- |
-| DB/API là service chạy dài | Rõ pha setup và readiness | Có thể phù hợp khi graph đã thiết kế đúng |
-| Test chạy một lần, không cần lưu container | `run --rm` thuận tiện | Test là container trong lifecycle `up` |
-| Có migration one-off exit 0 | Chạy migration setup trước, assert exit 0 | `--abort-on-container-exit` có thể dừng sớm do migration đã kết thúc |
-| Muốn giữ DB/API để thu logs sau test fail | DB/API còn chạy trước cleanup | Stack có thể bị dừng ngay theo abort semantics |
-| Cần `up --wait` với timeout | Có pha riêng `--wait-timeout` | `--wait` detached không phải flow attached exit-code-from |
+| DB/API are long-running services | Clear setup and readiness phase | Can work when the graph is tailored for it |
+| One-off test without keeping container | `run --rm` is clean | Test is a service container in `up` lifecycle |
+| Includes one-off migration exiting 0 | Run migration setup first, assert exit 0 | `--abort-on-container-exit` can abort early when migration exits |
+| Need DB/API alive to fetch logs on test fail | DB/API stay running prior to cleanup | Stack may stop immediately under abort semantics |
+| Need `up --wait` with timeout | Dedicated `--wait-timeout` phase | Detached `--wait` is not attached exit-code-from flow |
 
-**Không dùng `--exit-code-from` như một mẹo lấy status khi có nhiều one-off services** mà chưa xét kỹ thời điểm container nào kết thúc. Với lab hiện tại, flow **build → up --wait → run** dễ quan sát và ít gây nhầm lẫn hơn.
+**Do not use `--exit-code-from` as a shortcut to grab status when multiple one-off services exist** without carefully checking which container exits first. For this lab, **build → up --wait → run** is easier to observe and less error-prone.
 
-## 16. Ma trận chẩn đoán lỗi test và lỗi CI
+## 16. Diagnostic Matrix for Test and CI Failures
 
-| Triệu chứng | Lớp lỗi có thể | Bước điều tra |
+| Symptom | Possible Fault Layer | Investigation Step |
 | --- | --- | --- |
-| `up -d` trả `0`, CI xanh nhưng không có test output | Chỉ chạy setup | Thêm `run --rm -T tests` ở foreground |
-| `build tests` lỗi | Dockerfile/registry/package index | Sửa setup, không đánh dấu test pass |
-| `up --wait` timeout | DB/API chưa healthy | `ps -a`, app/DB logs, Health.Log |
-| `pg_isready` healthy nhưng API unhealthy | DB nhận TCP nhưng SQL/schema/password app sai | Kiểm tra init SQL, DB credential, API readiness |
-| `unittest FAILED (failures=1)` | Assertion/fixture thực sự sai | So response/data và expected marker |
-| `unittest ERROR`, HTTP 503 | Dependency mất trong lúc test | API/DB logs, network, secret, query |
-| `Could not resolve host: api` | Không chung network, sai service/project | `compose config`, inspect networks |
-| `Connection refused` tới api:8080 | API chưa listen/exited | `ps -a api` và app logs |
-| Test fail nhưng CI xanh | `|| true`, `tee` không pipefail, cleanup overwrite | Bảo toàn `$?` hoặc `PIPESTATUS` |
-| Test pass, CI fail cleanup | `down` không gỡ được resources | Báo riêng cleanup code, xử lý ownership |
-| `Ran 0 tests OK` | Discovery sai path/pattern hoặc test không có trong image | Kiểm tra build/COPY và số lượng tests |
-| CI parallel có lỗi không tái hiện | Project/volume/host port dùng chung, data race | Project run ID riêng, bỏ host port |
-| Test output mất sau `--rm` | One-off container đã được gỡ | Thu stdout/stderr trong lúc `run` |
-| Exit code 137 | SIGKILL/OOM/cancel hoặc nguyên nhân khác | Inspect `OOMKilled`, runner resource/events |
-| Test treo vô hạn | Retry không deadline, tty, daemon bị lỗi | Timeout test/CI, `-T`, đúng lệnh foreground |
-| DB dữ liệu khác lần trước | Reuse volume, init SQL chỉ chạy khi PGDATA trống | Project/volume mới, không xóa data người khác |
+| `up -d` returns `0`, CI green yet no test output | Ran setup only | Add foreground `run --rm -T tests` |
+| `build tests` fails | Dockerfile/registry/package index | Fix setup; never mark tests as passing |
+| `up --wait` times out | DB/API never turned healthy | `ps -a`, app/DB logs, `Health.Log` |
+| `pg_isready` healthy yet API unhealthy | DB accepts TCP, yet SQL/schema/password wrong | Check init SQL, DB credentials, API readiness |
+| `unittest FAILED (failures=1)` | Real assertion/fixture failure | Compare response/data against expected marker |
+| `unittest ERROR`, HTTP 503 | Dependency lost mid-test | API/DB logs, network, secret, queries |
+| `Could not resolve host: api` | Different networks, wrong service/project | `compose config`, inspect networks |
+| `Connection refused` at `api:8080` | API not listening or exited | `ps -a api` and app logs |
+| Test fails yet CI turns green | `|| true`, `tee` missing pipefail, cleanup overwrite | Preserve `$?` or `PIPESTATUS` |
+| Test passes yet CI fails cleanup | `down` failed to remove resources | Report cleanup code separately; check ownership |
+| `Ran 0 tests OK` | Wrong discovery path/pattern or tests missing from image | Check build/`COPY` and expected test count |
+| Non-reproducible parallel CI failures | Shared project/volume/host port, data race | Unique run-ID projects, remove host ports |
+| Test output lost after `--rm` | One-off container already removed | Capture stdout/stderr during `run` |
+| Exit code 137 | SIGKILL/OOM/cancellation or other cause | Inspect `OOMKilled`, runner resources/events |
+| Tests hang forever | Unbounded retries, TTY hang, stuck daemon | Test/CI timeouts, `-T`, foreground invocation |
+| DB data differs from previous run | Reused volume; init SQL runs only on empty PGDATA | Fresh project/volume; never wipe others' data |
 
-### Lệnh chỉ đọc để thu bằng chứng
+### Read-Only Commands for Gathering Evidence
 
 ```bash
 docker compose -p ci-lab-001 -f compose.yaml ps -a
@@ -894,7 +894,7 @@ docker compose -p ci-lab-001 -f compose.yaml logs --tail=100 db api
 docker compose -p ci-lab-001 -f compose.yaml ps -q api
 ```
 
-Thay `CONTAINER_ID` bằng ID API hiện tại:
+Replace `CONTAINER_ID` with the current API ID:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -903,64 +903,64 @@ docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{json .State.Health.Log}}{{end}}'
 ```
 
-`running` không đồng nghĩa `healthy`, và `healthy` không đồng nghĩa test nghiệp vụ đúng. Không chỉ dựa vào `ps`/`logs` trả `0` để đánh dấu CI pass.
+`running` does not mean `healthy`, and `healthy` does not mean business tests pass. Never treat `ps` or `logs` exiting `0` as a green CI signal.
 
-## 17. Dữ liệu, secrets, artifacts và giới hạn cleanup
+## 17. Data, Secrets, Artifacts, and Cleanup Limits
 
-**Dữ liệu test phải là dữ liệu test:** `POST /api/counter` có side effect. Không trỏ `DB_HOST` tới staging/production DB, không cấp cloud token thực cho tester, không gắn Docker socket. `db` và `api` dùng password từ Compose secret; `tests` chỉ truy cập API qua network, không có DB password.
+**Test data must be test data:** `POST /api/counter` has side effects. Never point `DB_HOST` at staging/production DBs, never supply real cloud tokens to testers, and never mount the Docker socket. `db` and `api` read the password from a Compose secret; `tests` accesses only the API over the network and has no DB password.
 
-**State isolation:** Mỗi job/attempt nên có project name mới. `down` thông thường giữ named volume, nên retry project cũ có thể giữ dữ liệu, làm kết quả khác dự kiến. `down --volumes` xóa dữ liệu test chỉ khi dự án được xác minh disposable; nếu cần giữ DB cho debugging, backup/export trước cleanup. Không dùng `docker volume prune --all` hoặc `docker system prune` trên shared Docker daemon.
+**State isolation:** Every job/attempt should get a fresh project name. Standard `down` preserves named volumes, so retrying an old project can retain data and skew results. `down --volumes` deletes test data only when the project is verified disposable; if you need the DB for debugging, export/back up before cleanup. Never run `docker volume prune --all` or `docker system prune` on a shared Docker daemon.
 
-**Artifacts:** stdout/stderr của `docker compose run --rm` được stream về CI console. Nếu tạo JUnit XML, phải thiết kế artifact path/volume hoặc chuyển dữ liệu trước khi one-off container bị gỡ. Không in toàn bộ `docker inspect .Config.Env` hoặc nội dung secrets lên CI logs; test logs cũng có thể chứa response dữ liệu nhạy cảm nếu chạy sai môi trường.
+**Artifacts:** `docker compose run --rm` stdout/stderr streams to the CI console. If producing JUnit XML, design a dedicated artifact path/volume or extract files before the one-off container is removed. Never print full `docker inspect .Config.Env` or secret contents to CI logs; test logs can also leak sensitive responses if pointed at the wrong environment.
 
-**CI cancellation:** `EXIT trap` không phải cam kết cleanup sẽ chạy khi runner bị kill cứng, mất điện hoặc daemon mất kết nối. Với CI lớn, cần TTL/reaper theo project ownership hoặc runner/VM ephemeral; không dựa vào host prune mù quáng.
+**CI cancellation:** An `EXIT trap` is not guaranteed to execute if the runner is hard-killed, loses power, or loses daemon connectivity. Large CI setups need TTL/reaper jobs scoped by project ownership or ephemeral runner VMs—never blind host-wide pruning.
 
-## 18. Checklist và câu hỏi tự kiểm tra
+## 18. Checklist and Self-Test Questions
 
-- [ ] Docker context/daemon test đã được xác minh; không dùng production/shared DB có dữ liệu thật.
-- [ ] Project name duy nhất theo CI run/attempt; không có `container_name` hay volume external không được kiểm soát.
-- [ ] Compose model có `db`, `api`, `tests`, healthcheck, mạng và secrets cấp đúng service.
-- [ ] `tests` là one-off process, không có restart policy/wrapper nuốt lỗi.
-- [ ] Đã `config --quiet`, `build db api tests` và `up -d --wait` trước khi gọi tester.
-- [ ] `run --rm -T --no-deps tests` là lệnh foreground và mã thoát được truyền về CI.
-- [ ] Đã làm một lần **test pass** và một lần **test fail có chủ đích**, xác nhận CLI trả tương ứng `0`/nonzero.
-- [ ] Không gắn `|| true` vào lệnh test; dùng `pipefail`/`PIPESTATUS` khi có `tee`.
-- [ ] Không để `ps`, `logs` hay `down` cuối ghi đè original test exit code.
-- [ ] `EXIT trap` lưu `$?` ngay, thu logs khi fail, cleanup scoped theo policy.
-- [ ] Test pass nhưng cleanup fail được báo riêng, không che bằng kết quả xanh.
-- [ ] Không coi `Ran 0 tests` là PASS; test discovery và số assertions phải được kiểm soát.
-- [ ] Secrets không nằm trong repo/logs và tester không có quyền Docker socket.
-- [ ] DB named volume/SQL fixture có phạm vi CI riêng, dữ liệu không bị xóa trước khi thu artifacts cần thiết.
-- [ ] Có timeout và kế hoạch dọn tài nguyên trong trường hợp runner bị hủy.
+- [ ] Test Docker context/daemon verified; no production/shared DB with real data used.
+- [ ] Unique project name per CI run/attempt; no `container_name` or uncontrolled external volumes.
+- [ ] Compose model defines `db`, `api`, `tests`, healthchecks, networks, and service-scoped secrets.
+- [ ] `tests` runs as a one-off process with no restart policy or error-swallowing wrapper.
+- [ ] Executed `config --quiet`, `build db api tests`, and `up -d --wait` before invoking the tester.
+- [ ] `run --rm -T --no-deps tests` executes in the foreground and propagates its exit code to CI.
+- [ ] Verified both a **passing test** and an **intentional failing test**, confirming `0` vs. non-zero CLI exits.
+- [ ] No `|| true` on test commands; `pipefail`/`PIPESTATUS` used whenever `tee` is present.
+- [ ] Final `ps`, `logs`, or `down` never overwrites the original test exit code.
+- [ ] `EXIT trap` saves `$?` immediately, collects logs on failure, and performs scoped cleanup per policy.
+- [ ] Passing tests with failing cleanup are reported distinctly rather than masked as green.
+- [ ] `Ran 0 tests` is never accepted as PASS; test discovery and assertion counts are verified.
+- [ ] Secrets stay out of repos/logs and testers lack Docker socket access.
+- [ ] DB named volume / SQL fixture is isolated to the CI run, and data is not deleted before needed artifacts are collected.
+- [ ] Timeouts and resource cleanup plans exist for cancelled runners.
 
-**Câu hỏi 1:** `up -d --wait db api` trả `0`. Bộ integration test đã pass chưa? **Chưa.** Nó mới xác minh setup/readiness; cần chạy `tests` và kiểm tra assertion exit code.
+**Q1:** `up -d --wait db api` returns `0`. Has the integration test suite passed? **No.** That only confirms setup/readiness; you still must run `tests` and check its assertion exit code.
 
-**Câu hỏi 2:** `docker compose run tests` trả `1`, sau đó `down` trả `0` và CI báo xanh. Vì sao? **Script dùng mã cuối của cleanup**, không bảo toàn mã thất bại của tester.
+**Q2:** `docker compose run tests` returns `1`, then `down` returns `0` and CI turns green. Why? **The script returned cleanup's final exit code** instead of preserving the tester's failure code.
 
-**Câu hỏi 3:** `-T` và `--rm` có vai trò gì? **`-T` không cấp pseudo-TTY trong CI**, `--rm` xóa one-off tester khi hoàn tất, không tự xóa named volume DB.
+**Q3:** What do `-T` and `--rm` do? **`-T` disables pseudo-TTY allocation in CI**, and `--rm` removes the one-off tester container on completion without deleting the DB named volume.
 
-**Câu hỏi 4:** Vì sao `--no-deps` không được dùng trước khi dựng DB/API? **Vì nó ngăn Compose tự start dependencies**, nên test có thể lỗi môi trường.
+**Q4:** Why shouldn't `--no-deps` be used before starting DB/API? **Because it stops Compose from starting dependencies**, causing tests to fail against an unready environment.
 
-**Câu hỏi 5:** `tests` có profile `test`, gọi trực tiếp `run tests` có hợp lệ không? **Có.** Explicit targeting cho phép dùng service thuộc profile.
+**Q5:** `tests` has profile `test`; is calling `run tests` directly valid? **Yes.** Explicitly targeting a service lets Compose run profiled services.
 
-**Câu hỏi 6:** `compose run tests | tee log.txt` có thể che exit `1` bằng exit `0` của `tee` không? **Có**, nếu không bật `pipefail` hoặc không chụp `PIPESTATUS`.
+**Q6:** Can `compose run tests | tee log.txt` mask exit `1` with `tee`'s exit `0`? **Yes**, unless `pipefail` is set or `PIPESTATUS` is captured.
 
-**Câu hỏi 7:** `up --exit-code-from tests` có luôn tốt hơn `run` không? **Không.** Nó ngầm bật abort-on-container-exit; một job migration thoát sớm có thể cắt ngang phiên `up`.
+**Q7:** Is `up --exit-code-from tests` always better than `run`? **No.** It implicitly enables abort-on-container-exit; a migration job exiting early could prematurely tear down the `up` session.
 
-**Câu hỏi 8:** API container vẫn `running` nhưng healthcheck `unhealthy`; test fail. Có nên chỉ tăng `sleep`? **Không.** Cần đọc health log, DB init, credentials, readiness và nguyên nhân gốc.
+**Q8:** The API container stays `running` yet its healthcheck is `unhealthy`; tests fail. Should you just increase `sleep`? **No.** Inspect health logs, DB init, credentials, readiness, and the root cause.
 
-**Câu hỏi 9:** Một API request POST đã commit nhưng client timeout; retry tự động có an toàn không? **Không mặc định.** Không có idempotency key, việc retry có thể tăng counter hai lần.
+**Q9:** A POST API request committed on the server, yet the client timed out; is an automatic retry safe? **Not by default.** Without an idempotency key, retrying can double-increment the counter.
 
-**Câu hỏi 10:** Mã `0` của `docker compose logs` chứng minh suite đạt không? **Không.** Nó chỉ cho biết thao tác đọc log thành công.
+**Q10:** Does exit code `0` from `docker compose logs` prove the suite passed? **No.** It only proves reading logs succeeded.
 
-**Câu hỏi 11:** Vì sao tester gọi `http://api:8080` chứ không phải `localhost:8080`? **Localhost trong tester là chính tester container**, còn service-name DNS `api` trỏ API trên Compose network.
+**Q11:** Why does the tester call `http://api:8080` instead of `localhost:8080`? **`localhost` inside the tester is the tester container itself**, whereas service-name DNS `api` resolves the API over the Compose network.
 
-**Câu hỏi 12:** Test pass nhưng `down --volumes` fail, CI nên báo gì? **Cleanup failure** theo chính sách; đừng tuyên bố toàn job sạch thành công.
+**Q12:** If tests pass yet `down --volumes` fails, what should CI report? **Cleanup failure** per policy; never claim the entire job succeeded cleanly.
 
-**Câu hỏi 13:** Không còn `tests` container sau `run --rm` có nghĩa test chưa chạy? **Không.** Test đã chạy one-off và container được gỡ; stdout/stderr ở CI console.
+**Q13:** Does having no `tests` container left after `run --rm` mean the test didn't run? **No.** The test ran as a one-off and was removed; stdout/stderr appear in the CI console.
 
-**Câu hỏi 14:** `Ran 0 tests OK` có đáng tin không? **Không nên.** Kiểm tra file COPY, discovery path/pattern, class/method và số test dự kiến.
+**Q14:** Is `Ran 0 tests OK` trustworthy? **No.** Check `COPY` files, discovery paths/patterns, classes/methods, and expected test counts.
 
-**Câu hỏi 15:** Có nên dọn CI job bằng `docker system prune -af --volumes` không? **Không trên daemon chia sẻ.** Dùng project unique và scoped cleanup.
+**Q15:** Should CI jobs clean up via `docker system prune -af --volumes`? **Never on a shared daemon.** Use unique project names and scoped cleanup.
 
-**Kết luận:** Chạy integration test bằng Docker Compose trong CI phải **dựng dependency đến readiness**, **chạy tester one-off ở foreground** và **truyền đúng exit code của test process** tới shell/CI job. `run --rm -T --no-deps tests` giúp tách rõ setup khỏi assertion; `set -e`, `EXIT trap` và `pipefail` ngăn logs, `tee` hoặc cleanup ghi đè mã lỗi. Kết hợp project/volume riêng, secrets tối thiểu quyền, kết quả test pass **và fail có chủ đích**, cùng cleanup có kiểm soát để tránh những pipeline xanh giả.
+**Conclusion:** Running Docker Compose integration tests in CI requires **bringing dependencies to readiness**, **running a one-off tester in the foreground**, and **propagating the test process's exact exit code** to the shell/CI job. `run --rm -T --no-deps tests` cleanly separates setup from assertions; `set -e`, `EXIT trap`, and `pipefail` stop logging, `tee`, or cleanup from overwriting error codes. Combine isolated projects/volumes, least-privilege secrets, verification of both passing **and intentionally failing** runs, and controlled cleanup to prevent false-green pipelines.

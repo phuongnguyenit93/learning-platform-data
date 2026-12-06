@@ -1,45 +1,45 @@
-# Khi nào nên dùng Kafka và khi nào nên chọn giải pháp khác
+# When to Use Kafka and When to Choose Another Solution
 
-Apache Kafka là nền tảng event streaming phù hợp khi hệ thống cần ghi nhận luồng sự kiện bền vững, xử lý lượng dữ liệu lớn, cho phép nhiều ứng dụng tiêu thụ độc lập và có khả năng đọc lại dữ liệu trong một khoảng thời gian. Tuy nhiên, Kafka không phải lựa chọn mặc định cho mọi giao tiếp giữa các dịch vụ. Một API HTTP, hàng đợi công việc, cơ sở dữ liệu có outbox, dịch vụ pub/sub được quản lý hoặc một hệ thống lập lịch có thể giải quyết bài toán đơn giản hơn với chi phí vận hành thấp hơn.
+Apache Kafka is an event streaming platform suited for when a system needs to record durable event streams, handle high data volumes, allow multiple applications to consume independently, and support re-reading data over a period of time. However, Kafka is not the default choice for every communication between services. An HTTP API, a work queue, a database with an outbox, a managed pub/sub service, or a scheduling system can solve simpler problems with lower operational cost.
 
-Trong module KAFKA, bạn sẽ học cách xây dựng event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện bằng Java/Spring Kafka; xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams; rồi giám sát, tối ưu và phục hồi cụm. Trước khi học cách vận hành các thành phần đó, cần biết khi nào kiến trúc Kafka thực sự phù hợp và khi nào nên chọn giải pháp khác.
+In the KAFKA module, you will learn how to build event streaming with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement event streams using Java/Spring Kafka; handle retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, optimize, and recover clusters. Before learning how to operate those components, you need to know when a Kafka architecture truly fits and when another solution should be chosen.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt event streaming với request-response, message queue và pub/sub đơn giản.
-- Nhận diện các dấu hiệu cho thấy Kafka mang lại giá trị rõ rệt.
-- So sánh Kafka với HTTP/gRPC, RabbitMQ, dịch vụ queue/pub-sub được quản lý, Redis Streams, NATS và CDC.
-- Chọn giải pháp dựa trên độ bền dữ liệu, khả năng replay, fan-out, thứ tự, độ trễ, thông lượng và chi phí vận hành.
-- Phân tích một tình huống nghiệp vụ và đề xuất kiến trúc phù hợp.
-- Nhận biết các trường hợp dùng Kafka quá mức hoặc dùng Kafka sai mô hình.
+- Distinguish event streaming from request-response, message queues, and simple pub/sub.
+- Identify signs that Kafka brings clear value.
+- Compare Kafka with HTTP/gRPC, RabbitMQ, managed queue/pub-sub services, Redis Streams, NATS, and CDC.
+- Choose a solution based on data durability, replayability, fan-out, ordering, latency, throughput, and operational cost.
+- Analyze a business scenario and propose an appropriate architecture.
+- Recognize cases of overusing Kafka or using Kafka with the wrong model.
 
-## 2. Bắt đầu từ bài toán giao tiếp
+## 2. Start from the Communication Problem
 
-Trước khi chọn công nghệ, hãy trả lời câu hỏi: các thành phần trong hệ thống cần trao đổi điều gì?
+Before selecting technology, answer the question: what do the components in the system need to exchange?
 
-Có ba mô hình giao tiếp thường gặp:
+There are three common communication patterns:
 
-1. **Request-response:** một thành phần gọi thành phần khác và cần nhận kết quả để tiếp tục. Ví dụ, API đặt hàng gọi dịch vụ tính thuế và cần số tiền thuế ngay trong cùng yêu cầu.
-2. **Work queue:** một thành phần giao một công việc cho worker xử lý. Mỗi công việc thường cần được một worker nhận và xác nhận hoàn thành. Ví dụ, tạo ảnh thumbnail hoặc gửi một email.
-3. **Event streaming:** một thành phần công bố sự kiện đã xảy ra; một hoặc nhiều thành phần khác tự quyết định đọc, xử lý và có thể đọc lại sự kiện. Ví dụ, Order Service công bố OrderCreated để hệ thống kho, thanh toán, phân tích và thông báo cùng sử dụng.
+1. **Request-response:** one component calls another and needs the result to proceed. For example, an ordering API calls a tax calculation service and needs the tax amount immediately within the same request.
+2. **Work queue:** one component hands a job to a worker for processing. Each job typically needs to be received and acknowledged as complete by one worker. For example, generating thumbnail images or sending an email.
+3. **Event streaming:** one component publishes an event that has occurred; one or more other components independently decide to read, process, and potentially replay the event. For example, Order Service publishes OrderCreated so inventory, billing, analytics, and notifications can all use it.
 
-Các mô hình có thể kết hợp trong một hệ thống. Một API có thể trả lời người dùng bằng HTTP, ghi sự kiện vào outbox trong cùng giao dịch cơ sở dữ liệu, sau đó một tiến trình phát sự kiện sang Kafka. Không cần ép toàn bộ giao tiếp vào một công nghệ duy nhất.
+Patterns can be combined within one system. An API can respond to a user over HTTP, write an event to an outbox within the same database transaction, and then a process emits the event to Kafka. You do not need to force all communication onto a single technology.
 
-### 2.1. Kafka cung cấp mô hình log sự kiện
+### 2.1. Kafka Provides an Event Log Model
 
-Kafka lưu record theo topic và partition. Producer ghi record nối tiếp vào log của partition; mỗi record có offset. Consumer đọc record theo offset và quản lý vị trí đọc của mình thông qua offset đã commit.
+Kafka stores records by topic and partition. Producers append records sequentially to a partition's log; each record has an offset. Consumers read records by offset and manage their read position through committed offsets.
 
-Một số đặc điểm làm Kafka khác với hàng đợi truyền thống:
+Several characteristics differentiate Kafka from traditional queues:
 
-- Record được giữ lại theo chính sách retention hoặc log compaction, không bị xóa chỉ vì một consumer đã đọc hoặc xác nhận xử lý.
-- Nhiều consumer group có thể đọc cùng một topic độc lập. Mỗi group có offset riêng.
-- Một consumer group chia các partition cho các consumer trong group để xử lý song song. Trong một group, một partition tại một thời điểm chỉ được gán cho tối đa một consumer.
-- Thứ tự được bảo đảm trong từng partition. Nếu cần thứ tự theo một thực thể, producer thường dùng key ổn định để các sự kiện của thực thể đó đi vào cùng partition.
-- Consumer có thể đọc lại dữ liệu còn trong thời hạn lưu giữ bằng cách thay đổi offset hoặc tạo group mới.
+- Records are retained according to retention or log compaction policies, not deleted merely because one consumer has read or acknowledged processing.
+- Multiple consumer groups can read the same topic independently. Each group has its own offsets.
+- A consumer group divides partitions among consumers within the group for parallel processing. Within a group, a partition is assigned to at most one consumer at a time.
+- Ordering is guaranteed within each partition. If ordering per entity is needed, producers typically use a stable key so that entity's events go into the same partition.
+- Consumers can re-read data still within the retention period by changing offsets or creating a new group.
 
-Ví dụ, topic orders chứa các sự kiện đơn hàng. Order Service ghi OrderCreated. Inventory Service, Billing Service và Analytics Service là ba consumer group khác nhau. Mỗi group có thể đọc cùng luồng sự kiện theo tốc độ riêng; việc Billing Service đã đọc một record không làm record biến mất trước khi Analytics Service đọc.
+For example, the orders topic contains order events. Order Service writes OrderCreated. Inventory Service, Billing Service, and Analytics Service are three distinct consumer groups. Each group can read the same event stream at its own pace; Billing Service reading a record does not make the record disappear before Analytics Service reads it.
 
 ~~~mermaid
 flowchart LR
@@ -52,65 +52,65 @@ flowchart LR
     A --> WH[("Analytics warehouse")]
 ~~~
 
-Kafka phù hợp với mô hình này vì sự kiện có thể được chia sẻ giữa nhiều hệ thống, mỗi hệ thống có tiến độ xử lý riêng và dữ liệu có thể được đọc lại trong thời gian retention.
+Kafka fits this model because events can be shared across multiple systems, each system maintains its own processing pace, and data can be re-read during the retention window.
 
-### 2.2. Hàng đợi công việc có vòng đời khác
+### 2.2. Work Queues Have a Different Lifecycle
 
-Trong một work queue truyền thống, một message thường được giao cho một worker; sau khi worker xác nhận, message được loại khỏi hàng đợi. Nếu worker lỗi trước khi xác nhận, message có thể được giao lại. Broker thường cung cấp các tính năng như routing key, priority, delayed delivery, dead-letter queue và acknowledgement theo từng message.
+In a traditional work queue, a message is typically delivered to one worker; after the worker acknowledges it, the message is removed from the queue. If the worker fails before acknowledging, the message can be redelivered. Brokers often provide features such as routing keys, priorities, delayed delivery, dead-letter queues, and per-message acknowledgement.
 
-Kafka có thể được dùng để phân phối công việc, nhưng cơ chế xử lý khác. Consumer đọc theo offset của partition; commit offset thường xác nhận tiến độ của một đoạn log, không phải xóa riêng từng record. Retry và xử lý lỗi cần được thiết kế với partition ordering, offset commit, retry topic hoặc cơ chế tương ứng. Vì thế, nếu yêu cầu cốt lõi là giao từng công việc, xác nhận từng message, định tuyến linh hoạt và trì hoãn từng công việc, một hệ thống queue chuyên dụng có thể phù hợp hơn.
+Kafka can be used to distribute work, but the processing mechanism differs. Consumers read by partition offset; committing an offset typically confirms progress over a slice of the log rather than deleting individual records. Retries and error handling must be designed alongside partition ordering, offset commits, retry topics, or corresponding mechanisms. Thus, if the core requirement is dispatching individual jobs, per-message acknowledgement, flexible routing, and per-job delay, a dedicated queue system may fit better.
 
-## 3. Khi nào Kafka là lựa chọn phù hợp?
+## 3. When Is Kafka a Good Choice?
 
-Kafka thường đáng cân nhắc khi nhiều điều kiện sau cùng xuất hiện.
+Kafka is usually worth considering when several of the following conditions appear together.
 
-### 3.1. Có luồng sự kiện liên tục và thông lượng đáng kể
+### 3.1. Continuous Event Streams and Significant Throughput
 
-Hệ thống tạo ra nhiều sự kiện trong thời gian dài, ví dụ clickstream, telemetry, giao dịch, trạng thái thiết bị, nhật ký ứng dụng hoặc sự kiện nghiệp vụ. Kafka ghi dữ liệu theo log partition và mở rộng khả năng xử lý bằng cách tăng partition, broker và consumer song song.
+The system generates many events over extended periods, such as clickstreams, telemetry, transactions, device state, application logs, or business events. Kafka writes data to partition logs and scales processing capacity by increasing partitions, brokers, and parallel consumers.
 
-Không có một ngưỡng số record mỗi giây cố định để quyết định dùng Kafka. Một ứng dụng có vài trăm sự kiện mỗi giây vẫn có thể cần Kafka nếu yêu cầu replay và nhiều consumer rất quan trọng. Ngược lại, hàng triệu record mỗi ngày chưa tự động chứng minh Kafka là cần thiết nếu chỉ có một tác vụ đơn giản và không cần giữ lịch sử.
+There is no fixed records-per-second threshold for deciding to use Kafka. An application with a few hundred events per second may still need Kafka if replay and multiple consumers are critical. Conversely, millions of records per day do not automatically justify Kafka if there is only one simple task and no need to retain history.
 
-Hãy đánh giá thông lượng trung bình và đỉnh, kích thước record, số partition, thời gian lưu giữ, số consumer group, tốc độ tăng dữ liệu và khả năng chịu tải của hệ thống đích. Thông lượng không nên là tiêu chí duy nhất.
+Evaluate average and peak throughput, record size, partition count, retention duration, consumer group count, data growth rate, and target system capacity. Throughput should not be the sole criterion.
 
-### 3.2. Nhiều hệ thống cần sử dụng cùng một sự kiện
+### 3.2. Multiple Systems Need to Use the Same Event
 
-Một sự kiện có thể phục vụ nhiều mục đích. Ví dụ OrderCreated có thể được dùng bởi:
+A single event can serve multiple purposes. For example, OrderCreated can be used by:
 
-- Inventory Service để giữ hàng.
-- Payment Service để khởi tạo thanh toán.
-- Notification Service để gửi thông báo.
-- Analytics Service để cập nhật báo cáo.
-- Fraud Detection để đánh giá rủi ro.
+- Inventory Service to reserve stock.
+- Payment Service to initiate payment.
+- Notification Service to send notifications.
+- Analytics Service to update reports.
+- Fraud Detection to assess risk.
 
-Các consumer group có thể phát triển và triển khai độc lập. Producer không cần biết tất cả consumer hiện tại là ai. Khi thêm một consumer group mới, nhóm đó có thể đọc dữ liệu còn lưu trong topic theo chính sách offset của mình.
+Consumer groups can be developed and deployed independently. The producer does not need to know who all the current consumers are. When a new consumer group is added, that group can read retained data in the topic according to its offset policy.
 
-Đây là giá trị lớn của event streaming trong kiến trúc nhiều dịch vụ: producer công bố sự kiện nghiệp vụ, còn các hệ thống tiêu thụ độc lập với nhau về thời gian triển khai và tốc độ xử lý.
+This is a major value of event streaming in a multi-service architecture: producers publish business events, while consuming systems remain decoupled in deployment schedule and processing speed.
 
-### 3.3. Cần đọc lại dữ liệu để phục hồi hoặc xây dựng chức năng mới
+### 3.3. Need to Re-read Data for Recovery or Building New Features
 
-Replay hữu ích khi:
+Replay is useful when:
 
-- Một consumer bị lỗi trong vài giờ và cần xử lý bù.
-- Một dịch vụ mới cần xây dựng trạng thái từ các sự kiện đã phát sinh.
-- Logic xử lý được sửa và cần chạy lại trên dữ liệu cũ.
-- Một pipeline phân tích cần tái tạo dữ liệu trong một khoảng thời gian.
-- Một consumer group bị mất trạng thái cục bộ và cần khôi phục từ luồng sự kiện.
+- A consumer failed for several hours and needs to catch up.
+- A new service needs to build state from past events.
+- Processing logic was fixed and needs to be re-run over historical data.
+- An analytics pipeline needs to regenerate data for a time range.
+- A consumer group lost local state and needs to recover from the event stream.
 
-Khả năng replay phụ thuộc vào retention, offset, schema và khả năng xử lý lặp an toàn của ứng dụng. Kafka không lưu dữ liệu vô thời hạn theo mặc định. Nếu record đã hết hạn retention hoặc bị loại theo chính sách compaction, consumer không thể replay phần dữ liệu đã mất từ topic đó.
+Replay capability depends on retention, offsets, schemas, and the application's ability to handle repeated processing safely. Kafka does not retain data indefinitely by default. If records have expired past retention or been removed by compaction, consumers cannot replay the lost portion from that topic.
 
-Cũng cần phân biệt event log với hệ thống lưu trữ hồ sơ nghiệp vụ. Nếu pháp lý hoặc nghiệp vụ yêu cầu lưu trữ dài hạn, tra cứu chính xác hoặc chống sửa đổi, cần thiết kế chính sách archive, backup, kiểm soát truy cập và lưu trữ chuyên dụng. Không nên mặc định một topic Kafka là kho lưu trữ tuân thủ mọi yêu cầu.
+Also distinguish an event log from a business record-keeping archive. If legal or business rules require long-term retention, exact lookup, or tamper resistance, design dedicated archiving, backup, access control, and storage policies. Do not assume a Kafka topic is a compliant archive for every requirement.
 
-### 3.4. Cần tách producer khỏi thời điểm xử lý của consumer
+### 3.4. Need to Decouple Producer from Consumer Processing Time
 
-Producer có thể ghi sự kiện ngay cả khi một consumer đang tạm dừng, miễn là cụm còn khả năng nhận ghi theo cấu hình. Consumer có thể xử lý sau, theo tốc độ của nó. Điều này giúp các dịch vụ ít phụ thuộc vào trạng thái tức thời của nhau.
+Producers can write events even when a consumer is temporarily paused, as long as the cluster can still accept writes per configuration. Consumers can process later at their own speed. This makes services less dependent on each other's instantaneous availability.
 
-Tuy nhiên, Kafka không làm cho mọi lỗi downstream tự biến mất. Nếu consumer chậm hơn tốc độ phát sinh sự kiện trong thời gian dài, consumer lag và lượng dữ liệu tồn đọng sẽ tăng. Cần có cảnh báo, năng lực xử lý đủ lớn và kế hoạch khi dữ liệu tồn đọng vượt giới hạn thời gian hoặc dung lượng.
+However, Kafka does not make downstream failures disappear on their own. If a consumer remains slower than the event emission rate for a long time, consumer lag and backlogged data will grow. You need alerts, sufficient processing capacity, and a plan for when backlogged data exceeds time or storage limits.
 
-### 3.5. Cần thứ tự theo từng thực thể
+### 3.5. Need Ordering Per Entity
 
-Kafka bảo đảm thứ tự record trong một partition. Nếu tất cả sự kiện của cùng một order được ghi vào cùng partition, consumer có thể quan sát chúng theo thứ tự đã ghi trong partition đó.
+Kafka guarantees record ordering within a single partition. If all events for the same order are written to the same partition, consumers can observe them in the order written to that partition.
 
-Ví dụ:
+Example:
 
 ~~~text
 key = orderId
@@ -121,312 +121,312 @@ OrderPacked(order-123)
 OrderShipped(order-123)
 ~~~
 
-Khi các record cùng key được ánh xạ nhất quán vào một partition, thứ tự của chúng được giữ trong partition. Điều này hữu ích với trạng thái đơn hàng, tài khoản, thiết bị hoặc một thực thể có vòng đời.
+When records with the same key map consistently to one partition, their order is preserved in that partition. This is helpful for the state of an order, account, device, or any entity with a lifecycle.
 
-Kafka không cung cấp thứ tự toàn cục giữa các partition. Nếu một nghiệp vụ yêu cầu mọi sự kiện của mọi khách hàng phải theo một thứ tự duy nhất, một partition duy nhất có thể tạo nút thắt về thông lượng và khả năng song song. Hãy xác định chính xác phạm vi thứ tự cần bảo đảm trước khi thiết kế key và partition.
+Kafka does not provide global ordering across partitions. If a business requirement demands that all events across all customers follow a single global order, a single partition can create a bottleneck in throughput and parallelism. Define the exact scope of ordering required before designing keys and partitions.
 
-### 3.6. Cần xử lý luồng và tích hợp hệ sinh thái
+### 3.6. Need Stream Processing and Ecosystem Integration
 
-Kafka có hệ sinh thái phù hợp cho luồng dữ liệu: Kafka Connect hỗ trợ kết nối nguồn/đích; Kafka Streams hỗ trợ xử lý, kết hợp, tổng hợp và quản lý trạng thái trên luồng; các ứng dụng Java/Spring Kafka có thể tích hợp trực tiếp với producer, consumer và transaction.
+Kafka has an ecosystem suited for data streams: Kafka Connect supports source/sink connectors; Kafka Streams supports stream processing, joining, aggregation, and state management; Java/Spring Kafka applications can integrate directly with producers, consumers, and transactions.
 
-Khi cần chuyển dữ liệu từ cơ sở dữ liệu sang nhiều hệ thống, CDC có thể đưa thay đổi dữ liệu vào Kafka. Khi cần tổng hợp sự kiện theo thời gian hoặc kết hợp nhiều luồng, Kafka Streams có thể giảm nhu cầu tự xây dựng một hệ thống xử lý stream từ đầu.
+When you need to move data from a database to multiple systems, CDC can stream database changes into Kafka. When you need to aggregate events over time windows or join multiple streams, Kafka Streams can reduce the need to build a stream processing engine from scratch.
 
-Hệ sinh thái này có giá trị khi tổ chức thật sự cần pipeline dữ liệu lâu dài. Nếu chỉ cần một lần gọi API hoặc một job nhỏ, thêm Kafka Connect, Streams và schema infrastructure có thể tạo thêm gánh nặng.
+This ecosystem is valuable when the organization genuinely needs long-lived data pipelines. If you only need a single API call or a small job, adding Kafka Connect, Streams, and schema infrastructure may introduce unnecessary overhead.
 
-## 4. Khi nào nên chọn giải pháp khác?
+## 4. When Should You Choose Another Solution?
 
-### 4.1. Cần kết quả ngay trong cùng một yêu cầu: HTTP hoặc gRPC
+### 4.1. Need an Immediate Result Within the Same Request: HTTP or gRPC
 
-Nếu một dịch vụ cần câu trả lời để quyết định kết quả trả cho người dùng, request-response thường là lựa chọn trực tiếp nhất.
+If a service needs an answer to decide the response returned to the user, request-response is usually the most direct choice.
 
-Ví dụ: Checkout Service cần xác minh địa chỉ giao hàng hoặc tính phí vận chuyển trước khi trả tổng tiền. Gọi HTTP/gRPC giúp nhận kết quả ngay, có thể đặt timeout, deadline và xử lý lỗi theo yêu cầu.
+For example: Checkout Service needs to verify a shipping address or calculate shipping fees before returning the total amount. Calling HTTP/gRPC yields the result immediately, with straightforward timeouts, deadlines, and error handling.
 
-Kafka không phải lựa chọn tự nhiên cho request-response đồng bộ vì producer ghi record và consumer xử lý bất đồng bộ. Có thể xây dựng request-reply qua Kafka bằng correlation ID, reply topic và timeout, nhưng mô hình đó tăng độ phức tạp và không thay thế được lợi ích của một API đồng bộ khi người gọi thực sự cần câu trả lời tức thời.
+Kafka is not a natural fit for synchronous request-response because producers write records and consumers process asynchronously. You can build request-reply over Kafka using correlation IDs, reply topics, and timeouts, but that pattern adds complexity and does not replace the benefits of a synchronous API when the caller truly needs an immediate answer.
 
-Có thể kết hợp hai mô hình: API đồng bộ xử lý bước cần phản hồi nhanh, sau đó công bố sự kiện để các dịch vụ khác xử lý nền.
+Both models can be combined: a synchronous API handles the step requiring fast feedback, then emits an event for other services to process in the background.
 
-### 4.2. Cần hàng đợi tác vụ với xác nhận từng message: RabbitMQ hoặc queue service
+### 4.2. Need a Task Queue with Per-Message Acknowledgement: RabbitMQ or a Queue Service
 
-RabbitMQ hoặc dịch vụ queue được quản lý thường phù hợp khi mỗi message đại diện cho một công việc cần một worker nhận và xác nhận hoàn thành.
+RabbitMQ or a managed queue service is usually a better fit when each message represents a job that one worker must pick up and acknowledge upon completion.
 
-Ví dụ: gửi email, tạo thumbnail, xử lý hóa đơn PDF, gửi webhook hoặc chạy một tác vụ có thời gian trì hoãn. Các tính năng thường quan trọng là:
+Examples: sending emails, generating thumbnails, processing PDF invoices, dispatching webhooks, or running a delayed task. Commonly important features include:
 
-- Acknowledgement theo từng message.
-- Routing theo exchange, binding hoặc routing key.
-- Priority hoặc delayed delivery.
+- Per-message acknowledgement.
+- Routing by exchange, binding, or routing key.
+- Priority or delayed delivery.
 - Dead-letter exchange/queue.
-- Giới hạn số message đang xử lý và điều phối worker.
+- Limiting in-flight messages and coordinating workers.
 
-Kafka có thể triển khai các workflow tương tự, nhưng cần thiết kế retry topic, dead-letter topic, offset commit và thứ tự trong partition. Nếu hệ thống chủ yếu cần một work queue với nhiều quy tắc phân phối, RabbitMQ hoặc queue service thường dễ diễn đạt ý định hơn.
+Kafka can implement similar workflows, but requires designing retry topics, dead-letter topics, offset commits, and partition ordering. If the system primarily needs a work queue with rich dispatch rules, RabbitMQ or a queue service usually expresses the intent more cleanly.
 
-### 4.3. Muốn queue được quản lý và không muốn vận hành cụm: dịch vụ cloud queue
+### 4.3. Want a Managed Queue Without Operating a Cluster: Cloud Queue Services
 
-Nếu tổ chức chạy trên cloud và muốn giảm công việc quản trị broker, có thể chọn dịch vụ như Amazon SQS, Google Cloud Tasks hoặc Azure Service Bus tùy nền tảng và yêu cầu.
+If the organization runs in the cloud and wants to minimize broker administration, you can choose services such as Amazon SQS, Google Cloud Tasks, or Azure Service Bus depending on platform and requirements.
 
-Các dịch vụ này thường cung cấp queue, retry, visibility timeout, dead-letter queue, quyền truy cập và khả năng mở rộng do nhà cung cấp quản lý. Chúng phù hợp với tác vụ bất đồng bộ, tích hợp ứng dụng và workload không cần một event log dùng chung để replay dài hạn.
+These services typically provide queues, retries, visibility timeouts, dead-letter queues, access permissions, and provider-managed scaling. They suit asynchronous tasks, application integration, and workloads that do not require a shared event log for long-term replay.
 
-Nếu cần fan-out, có thể kết hợp dịch vụ notification/pub-sub với queue riêng cho từng subscriber. Cần xem xét giới hạn kích thước message, retention, thứ tự, throughput, chi phí theo request và mức độ phụ thuộc vào nhà cung cấp.
+If fan-out is needed, you can combine a notification/pub-sub service with separate queues per subscriber. Evaluate message size limits, retention, ordering, throughput, per-request pricing, and vendor lock-in.
 
-### 4.4. Cần luồng nhỏ, nhẹ hoặc giao tiếp thời gian thực đơn giản: Redis Streams hoặc NATS
+### 4.4. Need Lightweight Streams or Simple Real-Time Messaging: Redis Streams or NATS
 
-Redis Streams có thể phù hợp với luồng dữ liệu ở quy mô vừa phải khi hệ thống đã dùng Redis và muốn tận dụng consumer group, stream entry ID và cơ chế pending entry. Tuy nhiên, cần hiểu chính sách persistence, replication, memory, retention và giới hạn vận hành của Redis trong triển khai cụ thể.
+Redis Streams can fit moderate-scale data streams when the system already uses Redis and wants to leverage consumer groups, stream entry IDs, and pending entry mechanisms. However, understand Redis persistence, replication, memory, retention, and operational limits in your specific deployment.
 
-NATS phù hợp với giao tiếp message nhẹ, độ trễ thấp và mô hình pub/sub linh hoạt. NATS JetStream bổ sung persistence và khả năng lưu/đọc lại message. Đây có thể là lựa chọn tốt cho hệ thống cần messaging nhẹ hoặc kết nối dịch vụ, tùy vào yêu cầu replay, retention, ordering và quy mô.
+NATS fits lightweight, low-latency messaging and flexible pub/sub patterns. NATS JetStream adds persistence and message storage/replay capabilities. This can be a good choice for systems needing lightweight messaging or service connectivity, depending on replay, retention, ordering, and scale requirements.
 
-Không nên chọn chỉ dựa vào benchmark độ trễ. Hãy so sánh cách hệ thống xử lý consumer chậm, mất kết nối, replay, replication, xác nhận, phân quyền và vận hành khi có sự cố.
+Do not choose based solely on latency benchmarks. Compare how each system handles slow consumers, disconnections, replay, replication, acknowledgements, authorization, and incident operations.
 
-### 4.5. Cần lưu trạng thái hiện tại: cơ sở dữ liệu
+### 4.5. Need to Store Current State: A Database
 
-Nếu câu hỏi chính là “trạng thái đơn hàng hiện tại là gì?” hoặc “số dư tài khoản hiện tại bao nhiêu?”, cơ sở dữ liệu thường là nguồn truy vấn phù hợp. Kafka lưu luồng sự kiện và có thể giúp cập nhật các read model, nhưng không thay thế trực tiếp truy vấn có điều kiện, transaction và constraint của cơ sở dữ liệu.
+If the primary question is "what is the current status of this order?" or "what is the current account balance?", a database is usually the appropriate query source. Kafka stores event streams and can help update read models, yet it does not directly replace conditional queries, transactions, and database constraints.
 
-Một kiến trúc thường gặp là:
+A common architecture is:
 
-- Database lưu trạng thái nghiệp vụ và bảo đảm ràng buộc giao dịch.
-- Outbox ghi sự kiện cần phát trong cùng transaction với thay đổi nghiệp vụ.
-- CDC hoặc outbox relay chuyển sự kiện sang Kafka.
-- Consumer cập nhật read model, cache hoặc hệ thống downstream.
+- The database stores business state and enforces transactional constraints.
+- An outbox records events to emit within the same transaction as business changes.
+- CDC or an outbox relay transfers events to Kafka.
+- Consumers update read models, caches, or downstream systems.
 
-Không nên dùng Kafka làm nơi duy nhất để thay thế cơ sở dữ liệu quan hệ nếu ứng dụng cần transaction nhiều bản ghi, truy vấn tùy ý, join, constraint và cập nhật trạng thái có điều kiện.
+Do not use Kafka as the sole replacement for a relational database if the application requires multi-record transactions, ad-hoc queries, joins, constraints, and conditional state updates.
 
-### 4.6. Cần đưa thay đổi cơ sở dữ liệu thành sự kiện: CDC
+### 4.6. Need to Turn Database Changes into Events: CDC
 
-Nếu yêu cầu là chuyển các thay đổi insert/update/delete từ database vào luồng sự kiện, CDC như Debezium có thể phù hợp. CDC đọc transaction log của database và phát thay đổi ra Kafka hoặc đích khác.
+If the requirement is turning insert/update/delete changes from a database into an event stream, CDC tools like Debezium may fit. CDC reads the database transaction log and emits changes to Kafka or another target.
 
-CDC hữu ích khi cần đồng bộ dữ liệu, xây dựng search index, cập nhật cache, tạo data lake hoặc tích hợp hệ thống cũ. Nó giúp tránh polling bảng liên tục và có thể giữ thứ tự thay đổi theo cơ chế của nguồn.
+CDC is useful when syncing data, building search indexes, updating caches, feeding data lakes, or integrating legacy systems. It avoids continuous table polling and can preserve change order per source mechanism.
 
-Tuy nhiên, CDC không tự động thay thế sự kiện nghiệp vụ. Một row update có thể chỉ cho biết cột nào đã đổi; nó không nhất thiết thể hiện ý nghĩa nghiệp vụ như OrderApproved hoặc PaymentSettled. Nếu consumer cần ngữ nghĩa nghiệp vụ, hãy thiết kế domain event rõ ràng hoặc xây dựng lớp chuyển đổi phù hợp. Cũng cần hiểu snapshot ban đầu, schema evolution, delete/tombstone và khả năng xử lý lại.
+However, CDC does not automatically replace business events. A row update may only show which columns changed; it does not necessarily convey business meaning such as OrderApproved or PaymentSettled. If consumers need business semantics, design explicit domain events or build an appropriate transformation layer. Also understand initial snapshots, schema evolution, deletes/tombstones, and reprocessing behavior.
 
-### 4.7. Chỉ cần chạy định kỳ: scheduler hoặc batch
+### 4.7. Only Need Periodic Execution: Scheduler or Batch
 
-Nếu dữ liệu chỉ cần xử lý mỗi giờ, mỗi đêm hoặc theo lịch cố định, cron, scheduler, workflow engine hoặc batch job có thể đơn giản hơn Kafka.
+If data only needs processing hourly, nightly, or on a fixed schedule, cron, a scheduler, a workflow engine, or a batch job can be simpler than Kafka.
 
-Ví dụ, báo cáo doanh thu chạy lúc 02:00 mỗi ngày có thể đọc dữ liệu từ database hoặc data warehouse. Không cần đưa từng thay đổi nhỏ vào Kafka nếu không có nhu cầu streaming hoặc độ trễ gần thời gian thực.
+For example, a daily revenue report running at 02:00 can read from a database or data warehouse. There is no need to push every small change into Kafka if there is no need for streaming or near-real-time latency.
 
-Nếu tác vụ định kỳ cần phản ứng với sự kiện mới ngay khi chúng xuất hiện, có thể dùng Kafka để kích hoạt pipeline, sau đó scheduler đảm nhiệm các bước tổng hợp theo lịch. Chọn theo yêu cầu thời gian thực và độ phức tạp thật sự.
+If a periodic task needs to react to new events as soon as they appear, Kafka can trigger the pipeline while a scheduler handles scheduled aggregations. Choose based on real-time requirements and actual complexity.
 
-## 5. Bảng so sánh nhanh
+## 5. Quick Comparison Table
 
-Bảng dưới đây là hướng dẫn chọn mô hình ở mức khái quát. Tính năng cụ thể phụ thuộc phiên bản, dịch vụ được chọn và cách cấu hình.
+The table below is a high-level pattern selection guide. Specific capabilities depend on the chosen version, service, and configuration.
 
-| Nhu cầu chính | Lựa chọn thường phù hợp | Vì sao |
+| Primary Need | Typically Suitable Option | Why |
 |---|---|---|
-| Cần câu trả lời ngay | HTTP/REST hoặc gRPC | Request-response rõ ràng, timeout và phản hồi trực tiếp |
-| Phân phối công việc cho worker, xác nhận từng message | RabbitMQ, SQS, Azure Service Bus | Queue semantics, acknowledgement và retry phù hợp |
-| Event log bền vững, nhiều consumer group, replay | Kafka | Consumer độc lập, offset riêng và retention |
-| Pub/sub nhẹ, độ trễ thấp | NATS hoặc dịch vụ pub/sub | Giao tiếp message nhẹ, ít thành phần vận hành hơn trong một số trường hợp |
-| Luồng nhỏ trong hệ thống đã dùng Redis | Redis Streams | Tận dụng hạ tầng Redis và consumer group |
-| Phát thay đổi từ database | CDC như Debezium | Đọc transaction log và đưa thay đổi vào pipeline |
-| Lưu trạng thái, truy vấn và transaction nghiệp vụ | Database | Constraint, query và transaction phù hợp |
-| Xử lý theo lịch | Scheduler hoặc batch | Đơn giản hơn khi không cần streaming liên tục |
+| Need an immediate answer | HTTP/REST or gRPC | Clear request-response, timeouts, and direct feedback |
+| Dispatching jobs to workers, per-message ACK | RabbitMQ, SQS, Azure Service Bus | Queue semantics, acknowledgement, and retries fit well |
+| Durable event log, multiple consumer groups, replay | Kafka | Independent consumers, separate offsets, and retention |
+| Lightweight pub/sub, low latency | NATS or pub/sub service | Lightweight messaging, fewer operational components in some cases |
+| Small streams in an existing Redis setup | Redis Streams | Leverages Redis infrastructure and consumer groups |
+| Emitting changes from a database | CDC such as Debezium | Reads transaction logs and pushes changes into pipelines |
+| Storing state, queries, and business transactions | Database | Appropriate constraints, queries, and transactions |
+| Scheduled processing | Scheduler or batch | Simpler when continuous streaming is unnecessary |
 
-Không có công nghệ nào thắng ở mọi tiêu chí. Một lựa chọn phù hợp cần giải quyết yêu cầu quan trọng nhất với độ phức tạp chấp nhận được.
+No technology wins on every criterion. A suitable choice solves the most important requirements with acceptable complexity.
 
-## 6. Ma trận quyết định theo yêu cầu
+## 6. Requirement-Based Decision Matrix
 
-Hãy đánh giá các tiêu chí sau cho từng hệ thống:
+Evaluate the following criteria for each system:
 
-| Tiêu chí | Câu hỏi cần trả lời | Ý nghĩa với lựa chọn |
+| Criterion | Question to Answer | Impact on Choice |
 |---|---|---|
-| Replay | Có cần đọc lại sự kiện sau khi consumer đã xử lý không? | Nhu cầu replay mạnh là lý do quan trọng để chọn Kafka hoặc event log tương tự |
-| Fan-out | Có nhiều hệ thống tiêu thụ cùng một sự kiện với tiến độ riêng không? | Kafka và pub/sub phù hợp khi nhiều subscriber độc lập |
-| Acknowledgement | Cần xác nhận từng message hay commit tiến độ theo partition? | Queue truyền thống thường tự nhiên hơn với xác nhận từng công việc |
-| Ordering | Thứ tự cần bảo đảm toàn cục, theo key hay không cần? | Kafka bảo đảm thứ tự trong partition; phải thiết kế key và partition |
-| Latency | Có cần phản hồi đồng bộ trong vài mili giây hoặc giây không? | HTTP/gRPC phù hợp hơn khi caller phải chờ kết quả |
-| Throughput | Tải trung bình, đỉnh và kích thước payload là bao nhiêu? | Dùng số liệu đo được để thiết kế partition, broker và so sánh chi phí |
-| Retention | Dữ liệu cần được giữ bao lâu và ai có quyền replay? | Kafka cần chính sách retention, dung lượng, archive và kiểm soát truy cập |
-| Routing | Có nhiều quy tắc định tuyến, priority hoặc delay theo message không? | RabbitMQ hoặc queue service có thể phù hợp hơn |
-| Operations | Đội ngũ có thể vận hành, giám sát và khôi phục nền tảng không? | Managed service có thể giảm gánh nặng; Kafka tự quản trị đòi hỏi năng lực cụm |
-| Consistency | Thay đổi database và sự kiện phải nhất quán ra sao? | Cân nhắc outbox/CDC và idempotency thay vì chỉ gửi sự kiện sau commit |
+| Replay | Do events need to be re-read after a consumer has already processed them? | A strong replay requirement is a major reason to choose Kafka or a similar event log |
+| Fan-out | Do multiple systems consume the same event at their own pace? | Kafka and pub/sub fit when multiple subscribers operate independently |
+| Acknowledgement | Is per-message acknowledgement or per-partition progress commit needed? | Traditional queues are usually more natural for per-job acknowledgement |
+| Ordering | Must order be guaranteed globally, by key, or not at all? | Kafka guarantees order within a partition; keys and partitions must be designed |
+| Latency | Is synchronous feedback required within milliseconds or seconds? | HTTP/gRPC fits better when callers must wait for a result |
+| Throughput | What are the average load, peak load, and payload size? | Use measured numbers to design partitions, brokers, and compare cost |
+| Retention | How long must data be kept and who has permission to replay? | Kafka requires retention, storage, archiving, and access control policies |
+| Routing | Are complex routing rules, priorities, or per-message delays needed? | RabbitMQ or a queue service may fit better |
+| Operations | Can the team operate, monitor, and recover the platform? | Managed services reduce operational burden; self-managed Kafka requires cluster expertise |
+| Consistency | How must database changes and events stay consistent? | Consider outbox/CDC and idempotency instead of merely emitting events after commit |
 
-Một cách ra quyết định thực tế là xếp hạng ba yêu cầu quan trọng nhất, sau đó xác định các yêu cầu bắt buộc. Ví dụ, nếu replay và nhiều consumer group là bắt buộc, Kafka có lợi thế. Nếu acknowledgement theo từng công việc và delayed delivery là bắt buộc, hãy ưu tiên queue chuyên dụng. Nếu cần kết quả trước khi trả HTTP response, hãy giữ request-response cho bước đó.
+A practical way to decide is to rank the top three most important requirements, then identify mandatory constraints. For instance, if replay and multiple consumer groups are mandatory, Kafka has an advantage. If per-job acknowledgement and delayed delivery are mandatory, prioritize a dedicated queue. If a result is required before returning an HTTP response, keep request-response for that step.
 
-## 7. Cây quyết định chọn công nghệ
+## 7. Technology Selection Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu: xác định kiểu giao tiếp"] --> B{"Caller cần kết quả ngay?"}
-    B -->|Có| C["HTTP / REST / gRPC"]
-    B -->|Không| D{"Mỗi message là một công việc<br/>cần ack riêng, routing hoặc delay?"}
-    D -->|Có| E["RabbitMQ / SQS / Service Bus"]
-    D -->|Không| F{"Nhiều consumer độc lập<br/>cần replay luồng dữ liệu?"}
-    F -->|Có| G["Đánh giá Kafka hoặc event log tương tự"]
-    F -->|Không| H{"Chỉ cần pub/sub nhẹ<br/>hoặc message độ trễ thấp?"}
-    H -->|Có| I["NATS / dịch vụ pub-sub / Redis Streams"]
-    H -->|Không| J{"Nguồn là thay đổi database?"}
-    J -->|Có| K["CDC / Outbox, có thể đẩy vào Kafka"]
-    J -->|Không| L{"Chỉ xử lý theo lịch?"}
-    L -->|Có| M["Scheduler / Batch"]
-    L -->|Không| N["Đánh giá database hoặc mô hình tích hợp đơn giản"]
+    A["Start: identify communication pattern"] --> B{"Does caller need an immediate result?"}
+    B -->|Yes| C["HTTP / REST / gRPC"]
+    B -->|No| D{"Is each message a job<br/>needing individual ack, routing, or delay?"}
+    D -->|Yes| E["RabbitMQ / SQS / Service Bus"]
+    D -->|No| F{"Do multiple independent consumers<br/>need to replay the data stream?"}
+    F -->|Yes| G["Evaluate Kafka or similar event log"]
+    F -->|No| H{"Only lightweight pub/sub<br/>or low-latency messaging needed?"}
+    H -->|Yes| I["NATS / pub-sub service / Redis Streams"]
+    H -->|No| J{"Is the source database changes?"}
+    J -->|Yes| K["CDC / Outbox, optionally pushing to Kafka"]
+    J -->|No| L{"Only scheduled processing?"}
+    L -->|Yes| M["Scheduler / Batch"]
+    L -->|No| N["Evaluate database or simpler integration model"]
 ~~~
 
-Cây quyết định giúp thu hẹp lựa chọn, không thay thế việc kiểm chứng bằng thử nghiệm tải, kiểm thử lỗi và đánh giá chi phí vận hành.
+A decision tree narrows down options; it does not replace validating through load testing, failure testing, and operational cost evaluation.
 
-## 8. Các tình huống thực tế
+## 8. Real-World Scenarios
 
-### 8.1. Nền tảng thương mại điện tử phát sự kiện đơn hàng
+### 8.1. E-Commerce Platform Emitting Order Events
 
-**Bối cảnh:** Một đơn hàng mới cần cập nhật kho, thanh toán, thông báo và phân tích.
+**Context:** A new order needs to update inventory, payments, notifications, and analytics.
 
-**Lựa chọn:** Kafka phù hợp nếu các consumer cần tiến độ độc lập, có thể triển khai riêng và cần đọc lại sự kiện để phục hồi hoặc xây dựng pipeline mới.
+**Choice:** Kafka fits if consumers need independent progress, can be deployed separately, and need to replay events for recovery or building new pipelines.
 
-**Thiết kế gợi ý:**
+**Suggested design:**
 
-- Order Service ghi đơn hàng và bản ghi outbox trong cùng transaction database.
-- Outbox relay hoặc CDC phát OrderCreated vào topic orders.
-- Inventory, Payment, Notification và Analytics dùng consumer group riêng.
-- Record dùng orderId làm key nếu cần giữ thứ tự sự kiện theo đơn hàng.
-- Consumer xử lý idempotent để chịu được việc nhận lại record.
+- Order Service writes the order and an outbox record within the same database transaction.
+- Outbox relay or CDC emits OrderCreated to the orders topic.
+- Inventory, Payment, Notification, and Analytics each use their own consumer group.
+- Records use orderId as the key if event order per order must be preserved.
+- Consumers process idempotently to tolerate record redelivery.
 
-**Điểm cần chú ý:** Kafka không làm cho transaction database và việc gửi message tự động trở thành một transaction duy nhất. Outbox/CDC giúp tránh tình huống database commit thành công nhưng producer không phát được sự kiện. Consumer vẫn cần xử lý lặp an toàn.
+**Key note:** Kafka does not automatically make a database transaction and sending a message into a single transaction. Outbox/CDC avoids the case where the database commits successfully but the producer fails to emit the event. Consumers still need safe duplicate handling.
 
-### 8.2. Tạo thumbnail sau khi người dùng tải ảnh
+### 8.2. Generating Thumbnails After a User Uploads an Image
 
-**Bối cảnh:** Một API nhận ảnh, sau đó cần một worker tạo nhiều kích thước thumbnail. Công việc có thể retry và đưa vào dead-letter queue nếu thất bại.
+**Context:** An API receives an image, and a worker must generate multiple thumbnail sizes. Jobs can be retried and sent to a dead-letter queue if they fail.
 
-**Lựa chọn:** SQS, RabbitMQ hoặc queue service thường phù hợp hơn nếu mỗi ảnh là một công việc độc lập, cần acknowledgement riêng, retry và delay. Payload nên chứa object key hoặc URL tham chiếu; không nhất thiết truyền nội dung ảnh qua message.
+**Choice:** SQS, RabbitMQ, or a queue service usually fits better if each image is an independent job needing per-message acknowledgement, retries, and delays. The payload should carry an object key or reference URL; you do not necessarily pass image bytes through the message.
 
-**Khi Kafka có thể phù hợp:** Nếu sự kiện ImageUploaded đồng thời cần được nhiều pipeline tiêu thụ, ví dụ kiểm duyệt, phân tích, lập chỉ mục và xử lý ảnh, và tổ chức muốn lưu luồng sự kiện để replay. Khi đó có thể phát event vào Kafka, còn một queue riêng phân phối công việc thumbnail nếu semantics của tác vụ yêu cầu.
+**When Kafka might fit:** If the ImageUploaded event must simultaneously feed multiple pipelines—such as moderation, analytics, indexing, and image processing—and the organization wants to retain the event stream for replay. In that case, events can go to Kafka while a dedicated queue distributes thumbnail jobs if task semantics require it.
 
-### 8.3. Dịch vụ cần lấy trạng thái tồn kho để trả API
+### 8.3. A Service Needs Current Inventory Status to Return an API Response
 
-**Bối cảnh:** Checkout Service cần biết tồn kho hiện tại trước khi chấp nhận đơn hàng.
+**Context:** Checkout Service needs to know current stock before accepting an order.
 
-**Lựa chọn:** HTTP/gRPC tới Inventory Service hoặc đọc một read model phù hợp. Caller cần phản hồi ngay để quyết định có tiếp tục checkout hay không.
+**Choice:** HTTP/gRPC to Inventory Service or reading an appropriate read model. The caller needs an immediate response to decide whether to proceed with checkout.
 
-Kafka có thể giúp cập nhật read model tồn kho theo sự kiện, nhưng không nên bắt caller gửi request rồi chờ một consumer đọc Kafka và trả lời nếu một API đồng bộ giải quyết trực tiếp hơn.
+Kafka can help keep an inventory read model updated from events, yet callers should not send a request and wait for a consumer to read Kafka and reply when a synchronous API solves it directly.
 
-### 8.4. Thu thập telemetry từ hàng nghìn thiết bị
+### 8.4. Collecting Telemetry from Thousands of Devices
 
-**Bối cảnh:** Thiết bị gửi nhiệt độ, trạng thái và chỉ số theo chu kỳ. Nhiều hệ thống cần tiêu thụ dữ liệu để cảnh báo, lưu trữ, phân tích và phát hiện bất thường.
+**Context:** Devices periodically send temperature, status, and metrics. Multiple systems consume the data for alerting, storage, analytics, and anomaly detection.
 
-**Lựa chọn:** Kafka đáng cân nhắc khi luồng liên tục, thông lượng cao, cần nhiều consumer và replay. Cần thiết kế key theo deviceId hoặc nhóm thiết bị, số partition, retention, compression và năng lực downstream.
+**Choice:** Kafka is worth considering when the stream is continuous, high-throughput, requires multiple consumers, and needs replay. Design keys by deviceId or device group, partition count, retention, compression, and downstream capacity.
 
-Nếu hệ thống nhỏ, cần message nhẹ với độ trễ rất thấp hoặc đội ngũ không muốn vận hành cụm event log, NATS hoặc dịch vụ IoT/pub-sub được quản lý có thể hợp lý hơn.
+If the system is small, needs lightweight low-latency messaging, or the team does not want to run an event log cluster, NATS or a managed IoT/pub-sub service may be more sensible.
 
-### 8.5. Đồng bộ dữ liệu từ hệ thống cũ
+### 8.5. Syncing Data from a Legacy System
 
-**Bối cảnh:** Một hệ thống cũ lưu khách hàng trong relational database. Search Service và Data Warehouse cần nhận thay đổi gần thời gian thực.
+**Context:** A legacy system stores customers in a relational database. Search Service and Data Warehouse need changes in near real time.
 
-**Lựa chọn:** CDC có thể đọc transaction log, đưa thay đổi vào Kafka rồi phân phối tới các consumer. Nếu chỉ cần đồng bộ một bảng nhỏ theo lịch, batch hoặc cơ chế replication của database có thể đơn giản hơn.
+**Choice:** CDC can read the transaction log, push changes into Kafka, and distribute them to consumers. If you only need to sync a small table on a schedule, batch jobs or database replication may be simpler.
 
-**Điểm cần chú ý:** Phải xử lý snapshot ban đầu, schema thay đổi, delete, thứ tự cập nhật và khả năng consumer nhận lại record. Thay đổi row không tự động tương đương một domain event có ngữ nghĩa rõ ràng.
+**Key note:** You must handle initial snapshots, schema changes, deletes, update ordering, and consumers receiving duplicate records. A row change is not automatically equivalent to a domain event with clear semantics.
 
-### 8.6. Gửi email theo lịch hoặc sau một khoảng trì hoãn
+### 8.6. Sending Scheduled or Delayed Emails
 
-**Bối cảnh:** Người dùng yêu cầu gửi email sau 24 giờ nếu chưa hoàn tất thanh toán.
+**Context:** Users should receive an email 24 hours later if payment has not been completed.
 
-**Lựa chọn:** Scheduler, workflow engine hoặc queue hỗ trợ delayed delivery thường phù hợp hơn. Tác vụ cần thời điểm chạy, hủy hoặc cập nhật lịch và kiểm tra điều kiện trước khi thực hiện.
+**Choice:** A scheduler, workflow engine, or queue supporting delayed delivery usually fits better. The task needs a scheduled execution time, cancellation or rescheduling, and condition checks before executing.
 
-Có thể dùng Kafka để phát sự kiện PaymentReminderScheduled cho nhiều hệ thống, nhưng việc lập lịch chính xác và quản lý trạng thái chờ thường cần một thành phần scheduler/workflow chuyên trách.
+Kafka can emit a PaymentReminderScheduled event to multiple systems, but precise scheduling and managing waiting states usually require a dedicated scheduler/workflow component.
 
-## 9. Chi phí và trách nhiệm khi chọn Kafka
+## 9. Costs and Responsibilities When Choosing Kafka
 
-Kafka cung cấp nhiều khả năng, nhưng những khả năng đó đi kèm trách nhiệm thiết kế và vận hành. Trước khi chọn, hãy tính cả chi phí nền tảng và chi phí tổ chức.
+Kafka offers powerful capabilities, but those capabilities come with design and operational responsibilities. Before choosing it, account for both infrastructure and organizational costs.
 
-### 9.1. Chi phí hạ tầng
+### 9.1. Infrastructure Costs
 
-Cần dự toán:
+Estimate:
 
-- Dung lượng log theo thông lượng ghi, kích thước record và thời gian retention.
-- Số bản sao dữ liệu theo replication factor.
-- CPU, RAM, disk throughput và network bandwidth.
-- Số partition và số connection từ client.
-- Băng thông replication giữa broker và vùng lỗi.
-- Chi phí lưu trữ dài hạn hoặc archive nếu cần giữ dữ liệu lâu hơn retention online.
+- Log storage based on write throughput, record size, and retention period.
+- Number of data copies per replication factor.
+- CPU, RAM, disk throughput, and network bandwidth.
+- Number of partitions and client connections.
+- Replication bandwidth across brokers and fault zones.
+- Long-term storage or archiving costs if data must be kept beyond online retention.
 
-Ví dụ, nếu topic nhận 20 MB/s và giữ dữ liệu trong 24 giờ, dung lượng dữ liệu thô trước replication xấp xỉ 1,728 GB mỗi ngày. Với replication factor bằng 3, tổng dung lượng replica thô xấp xỉ 5,184 GB mỗi ngày, chưa tính overhead, index, khoảng trống vận hành và tăng trưởng. Đây chỉ là ước tính sơ bộ; cần dùng kích thước thực tế, compression, retention và dung lượng khả dụng để lập kế hoạch.
+For example, if a topic receives 20 MB/s and retains data for 24 hours, raw data size before replication is roughly 1,728 GB per day. With a replication factor of 3, total raw replica size is roughly 5,184 GB per day, excluding overhead, indexes, operational headroom, and growth. This is only a rough estimate; use actual sizes, compression, retention, and usable capacity for planning.
 
-### 9.2. Chi phí vận hành
+### 9.2. Operational Costs
 
-Một cụm Kafka tự quản trị cần có năng lực:
+A self-managed Kafka cluster requires capability in:
 
-- Cài đặt, cấu hình và nâng cấp broker/controller.
-- Thiết kế KRaft quorum, broker placement, listener và bảo mật.
-- Theo dõi ISR, under-replicated partition, offline partition và consumer lag.
-- Quản lý topic, partition, retention, replication và reassignment.
-- Xử lý disk full, broker failure, controller quorum failure và network partition.
-- Kiểm soát ACL, TLS, xác thực, schema và quyền replay.
-- Kiểm thử backup, restore, disaster recovery và quy trình ứng cứu.
+- Installing, configuring, and upgrading brokers/controllers.
+- Designing KRaft quorums, broker placement, listeners, and security.
+- Monitoring ISR, under-replicated partitions, offline partitions, and consumer lag.
+- Managing topics, partitions, retention, replication, and reassignments.
+- Handling disk full, broker failure, controller quorum failure, and network partitions.
+- Controlling ACLs, TLS, authentication, schemas, and replay permissions.
+- Testing backups, restores, disaster recovery, and incident playbooks.
 
-Dịch vụ Kafka được quản lý có thể giảm một phần việc quản trị hạ tầng, nhưng vẫn cần quản lý topic, schema, consumer, phân quyền, chi phí, capacity và chất lượng dữ liệu.
+Managed Kafka services can reduce part of the infrastructure administration, yet you still must manage topics, schemas, consumers, permissions, costs, capacity, and data quality.
 
-### 9.3. Chi phí phát triển và thay đổi dữ liệu
+### 9.3. Development and Data Evolution Costs
 
-Event streaming làm producer và consumer ít phụ thuộc trực tiếp hơn, nhưng hợp đồng sự kiện trở thành một giao diện dài hạn. Cần quy định:
+Event streaming reduces direct coupling between producers and consumers, yet event contracts become long-lived interfaces. You must define:
 
-- Tên event và ý nghĩa nghiệp vụ.
-- Key, partitioning và quy tắc ordering.
-- Schema, versioning và tương thích ngược/tiến.
-- Trường bắt buộc, timestamp, correlation ID và trace context.
-- Chính sách retention, replay và quyền truy cập.
-- Cách xử lý duplicate, poison message, retry và dead-letter.
-- Cách thay đổi hoặc ngừng sử dụng một event.
+- Event names and business semantics.
+- Keys, partitioning, and ordering rules.
+- Schemas, versioning, and backward/forward compatibility.
+- Required fields, timestamps, correlation IDs, and trace context.
+- Retention, replay, and access control policies.
+- Duplicate handling, poison messages, retries, and dead-letter policies.
+- How an event is evolved or deprecated.
 
-Không có quản trị schema và quyền sở hữu topic, một nền tảng Kafka có thể trở thành nơi các dịch vụ phát dữ liệu không nhất quán, khó hiểu và khó thay đổi.
+Without schema governance and topic ownership, a Kafka platform can become a place where services emit inconsistent data that is hard to understand and hard to change.
 
-## 10. Những hiểu nhầm dễ dẫn tới lựa chọn sai
+## 10. Misconceptions That Lead to Poor Choices
 
-### “Kafka nhanh nên mọi message đều phải đi qua Kafka”
+### "Kafka is fast, so every message must go through Kafka"
 
-Hiệu năng chỉ là một phần của bài toán. Nếu một API cần câu trả lời ngay, HTTP/gRPC có thể rõ ràng và đơn giản hơn. Nếu một công việc cần acknowledgement riêng và delayed delivery, queue chuyên dụng có thể phù hợp hơn.
+Performance is only part of the problem. If an API needs an immediate answer, HTTP/gRPC may be clearer and simpler. If a job needs per-message acknowledgement and delayed delivery, a dedicated queue may fit better.
 
-### “Kafka là queue và record sẽ biến mất khi consumer xử lý xong”
+### "Kafka is a queue and records disappear once a consumer finishes processing"
 
-Kafka giữ record theo retention hoặc compaction. Consumer commit offset để lưu tiến độ đọc; thao tác này không xóa record khỏi topic. Các consumer group khác vẫn có thể đọc cùng dữ liệu.
+Kafka retains records per retention or compaction policies. Consumers commit offsets to save reading progress; this operation does not delete records from the topic. Other consumer groups can still read the same data.
 
-### “Có thể tăng số consumer để tăng tốc bất kỳ topic nào”
+### "You can add consumers to speed up any topic"
 
-Số consumer hoạt động song song trong một group bị giới hạn bởi số partition được gán. Nếu topic có ba partition, group có mười consumer thì tối đa ba consumer có partition trong cùng thời điểm theo assignment đó. Tăng partition có thể tăng song song nhưng ảnh hưởng tới thứ tự, phân bố key, metadata và chi phí vận hành.
+The number of consumers working in parallel within one group is capped by the number of assigned partitions. If a topic has three partitions and a group has ten consumers, at most three consumers hold partitions simultaneously under that assignment. Increasing partitions can increase parallelism, yet it impacts ordering, key distribution, metadata, and operational cost.
 
-### “Kafka bảo đảm thứ tự của mọi sự kiện”
+### "Kafka guarantees ordering for all events"
 
-Kafka chỉ bảo đảm thứ tự trong một partition. Muốn thứ tự theo thực thể, cần chọn key và thiết kế partitioning. Không nên tuyên bố thứ tự toàn cục khi dữ liệu nằm trên nhiều partition.
+Kafka only guarantees ordering within a single partition. To preserve order per entity, choose keys and design partitioning. Do not claim global ordering when data spans multiple partitions.
 
-### “Kafka bảo đảm exactly-once cho toàn bộ nghiệp vụ”
+### "Kafka guarantees exactly-once for all business logic"
 
-Kafka hỗ trợ idempotent producer và transaction để cung cấp các bảo đảm nhất định trong luồng Kafka-to-Kafka. Khi consumer gọi API bên ngoài hoặc cập nhật database, cần thiết kế idempotency, transaction boundary, outbox/inbox hoặc cơ chế phối hợp phù hợp. Không thể mặc định mọi side effect bên ngoài được thực hiện đúng một lần chỉ nhờ cấu hình Kafka.
+Kafka supports idempotent producers and transactions to provide specific guarantees in Kafka-to-Kafka flows. When consumers call external APIs or update databases, you must design idempotency, transaction boundaries, outbox/inbox, or appropriate coordination mechanisms. You cannot assume all external side effects execute exactly once solely via Kafka configuration.
 
-### “Có Kafka là không cần database”
+### "With Kafka, you don't need a database"
 
-Kafka là event log và nền tảng streaming. Database vẫn cần cho trạng thái nghiệp vụ, constraint, transaction và truy vấn. Một số kiến trúc có thể xây dựng state store từ event log, nhưng đó là quyết định thiết kế riêng, không phải lý do để loại bỏ database một cách mặc định.
+Kafka is an event log and streaming platform. Databases are still needed for business state, constraints, transactions, and queries. Some architectures build state stores from event logs, but that is a specific design choice—not a reason to eliminate databases by default.
 
-### “Dùng Kafka thì không cần xử lý lỗi consumer”
+### "Using Kafka means you don't need consumer error handling"
 
-Consumer vẫn có thể lỗi do dữ liệu sai, schema không tương thích, downstream ngừng hoạt động, timeout hoặc lỗi nghiệp vụ. Cần thiết kế retry có giới hạn, dead-letter, quan sát lag và cách xử lý record độc hại. Retry không kiểm soát có thể làm chậm cả partition hoặc tạo vòng lặp lỗi.
+Consumers can still fail due to malformed data, incompatible schemas, downstream outages, timeouts, or business errors. You need bounded retries, dead-letter handling, lag observability, and poison-record handling. Unbounded retries can stall an entire partition or create retry loops.
 
-## 11. Quy trình chọn giải pháp cho một dự án Java/Spring
+## 11. Solution Selection Process for a Java/Spring Project
 
-Khi thiết kế một luồng tích hợp mới, có thể dùng quy trình sau.
+When designing a new integration flow, follow this process.
 
-**Bước 1: Mô tả sự kiện hoặc công việc.** Ghi rõ điều gì đã xảy ra, ai phát sinh, ai cần xử lý và kết quả có cần trả về ngay hay không. Phân biệt event (sự kiện đã xảy ra) với command (yêu cầu một hành động).
+**Step 1: Describe the event or task.** State clearly what happened, who emits it, who needs to process it, and whether a result must be returned immediately. Distinguish events (something that happened) from commands (a request for action).
 
-**Bước 2: Xác định vòng đời dữ liệu.** Dữ liệu cần tồn tại bao lâu? Có cần replay? Ai được phép đọc lại? Có cần archive hoặc xóa theo chính sách? Một message có thể được nhiều nhóm tiêu thụ hay chỉ một worker?
+**Step 2: Define the data lifecycle.** How long must data persist? Is replay needed? Who is allowed to replay? Is archiving or policy-based deletion required? Can a message be consumed by multiple groups or just one worker?
 
-**Bước 3: Đặt yêu cầu thứ tự và xác nhận.** Cần thứ tự theo orderId, accountId hay toàn hệ thống? Cần ack từng công việc, commit theo partition hay không cần xác nhận? Điều gì xảy ra khi consumer xử lý xong nhưng lỗi trước khi commit?
+**Step 3: Specify ordering and acknowledgement requirements.** Is ordering needed per orderId, accountId, or globally? Do you need per-job ACK, per-partition commit, or no acknowledgement? What happens if a consumer finishes processing but fails before committing?
 
-**Bước 4: Ước lượng tải và độ trễ.** Đo thông lượng trung bình, đỉnh, kích thước payload, số consumer, tốc độ tăng dữ liệu và thời gian phản hồi mục tiêu. Dùng dữ liệu thật hoặc thử nghiệm đại diện.
+**Step 4: Estimate load and latency.** Measure average and peak throughput, payload sizes, consumer counts, data growth rate, and target response time. Use real data or representative benchmarks.
 
-**Bước 5: Đánh giá năng lực vận hành.** Ai chịu trách nhiệm theo dõi, nâng cấp, bảo mật, backup, khôi phục và ứng cứu? Nếu không có năng lực vận hành cụm, cân nhắc managed Kafka hoặc một dịch vụ đơn giản hơn.
+**Step 5: Assess operational capability.** Who owns monitoring, upgrades, security, backups, recovery, and on-call response? Without cluster operations capability, consider managed Kafka or a simpler service.
 
-**Bước 6: So sánh ít nhất hai phương án.** Ví dụ Kafka với RabbitMQ; Kafka với SQS; Kafka với HTTP + outbox; hoặc Kafka với CDC. Ghi lại yêu cầu nào mỗi phương án đáp ứng, phần nào phải tự xây dựng và chi phí vận hành.
+**Step 6: Compare at least two alternatives.** For example, Kafka vs. RabbitMQ; Kafka vs. SQS; Kafka vs. HTTP + outbox; or Kafka vs. CDC. Document which requirements each option satisfies, what must be custom-built, and operational costs.
 
-**Bước 7: Kiểm chứng bằng prototype.** Thử tải đỉnh, consumer chậm, restart, duplicate, retry, schema thay đổi, mất kết nối và phục hồi. Đừng chỉ đo throughput trong trường hợp mọi thành phần đều khỏe.
+**Step 7: Validate with a prototype.** Test peak load, slow consumers, restarts, duplicates, retries, schema changes, disconnections, and recovery. Do not only measure throughput when every component is healthy.
 
-**Bước 8: Ghi lại quyết định kiến trúc.** Lưu lý do chọn, giả định, giới hạn, tiêu chí đo lường và điều kiện xem xét lại. Khi tải, số consumer hoặc yêu cầu nghiệp vụ thay đổi, quyết định có thể cần được đánh giá lại.
+**Step 8: Document the architecture decision.** Record rationale, assumptions, limits, measurement criteria, and review triggers. When load, consumer counts, or business requirements shift, the decision may need re-evaluation.
 
-## 12. Ví dụ lựa chọn trong ứng dụng Spring
+## 12. Selection Example in a Spring Application
 
-Giả sử một hệ thống quản lý đơn hàng cần ba luồng giao tiếp:
+Suppose an order management system needs three communication flows:
 
-| Luồng | Nhu cầu | Thiết kế đề xuất |
+| Flow | Need | Recommended Design |
 |---|---|---|
-| Checkout hỏi Inventory còn hàng không | Cần kết quả trước khi trả API | HTTP/gRPC |
-| OrderCreated được kho, thanh toán và phân tích sử dụng | Nhiều consumer độc lập, cần replay | Kafka |
-| Tạo hóa đơn PDF và retry khi lỗi | Một công việc, ack riêng, dead-letter | RabbitMQ hoặc queue service |
+| Checkout checks with Inventory whether stock is available | Needs result before returning API response | HTTP/gRPC |
+| OrderCreated used by inventory, billing, and analytics | Multiple independent consumers, needs replay | Kafka |
+| Generate PDF invoice and retry on failure | Single job, individual ack, dead-letter | RabbitMQ or queue service |
 
-Một hệ thống thực tế có thể dùng cả ba. Điều đó không làm kiến trúc kém nhất quán; mỗi công nghệ đang phục vụ một kiểu giao tiếp khác nhau.
+A real system can use all three. That does not make the architecture inconsistent; each technology serves a different communication pattern.
 
-Nếu chọn Kafka cho OrderCreated, ứng dụng Spring có thể cấu hình producer/consumer theo các nguyên tắc sau:
+If Kafka is chosen for OrderCreated, the Spring application can configure the producer/consumer following these principles:
 
 ~~~yaml
 spring:
@@ -445,56 +445,55 @@ spring:
         isolation.level: read_committed
 ~~~
 
-Đây là cấu hình minh họa, không phải cấu hình production hoàn chỉnh. Cần bổ sung xác thực, TLS, timeout, retry, serializer/deserializer, error handler, transaction nếu dùng và các thiết lập phù hợp với phiên bản Spring Kafka/Kafka client. Phía topic/broker cũng cần replication, min.insync.replicas, retention, ACL và giám sát.
+This is an illustrative snippet, not a complete production configuration. You must add authentication, TLS, timeouts, retries, serializers/deserializers, error handlers, transactions if used, and settings matching your Spring Kafka/Kafka client version. On the topic/broker side, configure replication, min.insync.replicas, retention, ACLs, and monitoring.
 
-Trong consumer, hãy thiết kế thao tác nghiệp vụ idempotent. Ví dụ, khi xử lý OrderCreated, Inventory Service có thể lưu eventId hoặc orderId đã xử lý trong transaction database. Nếu record được đọc lại sau restart hoặc rebalance, ứng dụng kiểm tra dấu vết xử lý để tránh giữ hàng hai lần. Cách triển khai cụ thể cần đảm bảo việc ghi dấu và cập nhật tồn kho nằm trong cùng transaction database.
+In the consumer, design idempotent business operations. For example, when processing OrderCreated, Inventory Service can store processed eventId or orderId values within a database transaction. If a record is re-read after a restart or rebalance, the application checks the processing marker to avoid reserving inventory twice. The concrete implementation must ensure recording the marker and updating inventory reside in the same database transaction.
 
-## 13. Checklist trước khi quyết định dùng Kafka
+## 13. Pre-Decision Checklist for Using Kafka
 
-Có thể xem Kafka là ứng viên mạnh khi phần lớn câu trả lời sau là “Có”:
+Kafka can be considered a strong candidate when most of the answers below are "Yes":
 
-- Nhiều ứng dụng cần tiêu thụ cùng một luồng sự kiện với tiến độ riêng.
-- Cần giữ dữ liệu trong một khoảng thời gian và đọc lại khi phục hồi hoặc phát triển consumer mới.
-- Luồng dữ liệu liên tục, có thông lượng hoặc khả năng mở rộng đáng kể.
-- Có thể xác định partition key và phạm vi ordering rõ ràng.
-- Xử lý bất đồng bộ là phù hợp với nghiệp vụ.
-- Đội ngũ có khả năng vận hành Kafka hoặc có dịch vụ được quản lý phù hợp.
-- Có kế hoạch cho schema, idempotency, retry, dead-letter, bảo mật và quan sát.
-- Chi phí hạ tầng và vận hành tương xứng với giá trị replay, fan-out và streaming.
+- Multiple applications need to consume the same event stream at their own pace.
+- Data must be retained for a period and re-read for recovery or building new consumers.
+- Data flows continuously with significant throughput or scaling needs.
+- Clear partition keys and ordering scopes can be defined.
+- Asynchronous processing fits the business domain.
+- The team can operate Kafka or has a suitable managed service.
+- Plans exist for schemas, idempotency, retries, dead-letter handling, security, and observability.
+- Infrastructure and operational costs align with the value of replay, fan-out, and streaming.
 
-Hãy cân nhắc giải pháp khác nếu yêu cầu cốt lõi là phản hồi đồng bộ, queue công việc với acknowledgement/routing/delay theo từng message, xử lý định kỳ đơn giản hoặc chỉ lưu/truy vấn trạng thái hiện tại. Nếu có cả hai nhóm yêu cầu, kết hợp các công nghệ theo ranh giới nghiệp vụ thường là lựa chọn hợp lý.
+Consider another solution if the core requirement is synchronous feedback, a work queue with per-message acknowledgement/routing/delay, simple scheduled jobs, or simply storing/querying current state. When both sets of requirements exist, combining technologies along business boundaries is often the sensible choice.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Câu 1.** Yếu tố nào tạo nên lợi thế nổi bật của Kafka khi nhiều dịch vụ cần cùng một sự kiện?
+**Question 1.** What factor gives Kafka a standout advantage when multiple services need the same event?
 
-**Đáp án:** Nhiều consumer group có thể đọc cùng topic với offset và tiến độ độc lập. Record được giữ theo retention/compaction nên một consumer không xóa dữ liệu của consumer khác.
+**Answer:** Multiple consumer groups can read the same topic with independent offsets and progress. Records are kept per retention/compaction, so one consumer does not delete data for another.
 
-**Câu 2.** Vì sao Kafka thường không phải lựa chọn đầu tiên cho một API cần phản hồi ngay?
+**Question 2.** Why is Kafka usually not the first choice for an API requiring an immediate response?
 
-**Đáp án:** Kafka được thiết kế cho ghi và đọc luồng sự kiện bất đồng bộ. Request-response HTTP/gRPC thể hiện trực tiếp việc caller gửi yêu cầu và chờ kết quả, với timeout và phản hồi rõ ràng.
+**Answer:** Kafka is designed for asynchronous event stream writing and reading. Request-response HTTP/gRPC directly expresses a caller sending a request and waiting for a result, with clear timeouts and responses.
 
-**Câu 3.** Một hệ thống cần giao từng công việc cho worker, xác nhận riêng, retry và delayed delivery. Nên đánh giá loại giải pháp nào trước?
+**Question 3.** A system needs to dispatch individual jobs to workers, acknowledge each separately, retry, and support delayed delivery. Which type of solution should be evaluated first?
 
-**Đáp án:** RabbitMQ hoặc dịch vụ queue như SQS/Azure Service Bus. Chúng thường cung cấp semantics queue và các tính năng phân phối công việc phù hợp hơn.
+**Answer:** RabbitMQ or a queue service like SQS/Azure Service Bus. They usually provide queue semantics and work distribution features that fit better.
 
-**Câu 4.** Kafka bảo đảm thứ tự trong phạm vi nào?
+**Question 4.** Within what scope does Kafka guarantee ordering?
 
-**Đáp án:** Trong một partition. Muốn giữ thứ tự theo một thực thể như orderId, producer cần chọn key và partitioning phù hợp để các sự kiện liên quan đi vào cùng partition.
+**Answer:** Within a single partition. To preserve order per entity such as orderId, the producer must choose an appropriate key and partitioning so related events go into the same partition.
 
-**Câu 5.** Consumer commit offset có làm record bị xóa khỏi topic không?
+**Question 5.** Does a consumer committing an offset delete the record from the topic?
 
-**Đáp án:** Không. Commit offset lưu tiến độ đọc của consumer group. Record được giữ hoặc loại bỏ theo retention và compaction policy của topic.
+**Answer:** No. Committing an offset saves the consumer group's reading progress. Records are kept or removed according to the topic's retention and compaction policies.
 
-**Câu 6.** Nếu database và Kafka phải phản ánh cùng một thay đổi nghiệp vụ, vì sao nên xem xét outbox hoặc CDC?
+**Question 6.** If a database and Kafka must reflect the same business change, why consider an outbox or CDC?
 
-**Đáp án:** Ghi database rồi gửi Kafka bằng hai thao tác độc lập có thể tạo khoảng hở: database commit nhưng publish thất bại, hoặc publish thành công nhưng transaction database rollback. Outbox/CDC giúp chuyển thay đổi một cách đáng tin cậy hơn; consumer vẫn cần idempotency.
+**Answer:** Writing to a database and sending to Kafka in two independent operations creates a gap: the database commits while publish fails, or publish succeeds while the database transaction rolls back. Outbox/CDC transfers changes more reliably; consumers still require idempotency.
 
-**Câu 7.** Kafka có thay thế database nghiệp vụ không?
+**Question 7.** Does Kafka replace a business database?
 
-**Đáp án:** Không theo mặc định. Kafka lưu luồng sự kiện; database đảm nhiệm trạng thái, constraint, transaction và truy vấn. Chúng thường bổ trợ nhau.
+**Answer:** Not by default. Kafka stores event streams; the database handles state, constraints, transactions, and queries. They typically complement each other.
 
 ---
 
-Quyết định dùng Kafka nên bắt đầu từ nhu cầu về luồng sự kiện, replay, fan-out, ordering và năng lực vận hành. Khi những yêu cầu đó quan trọng, Kafka có thể trở thành nền tảng chung cho nhiều pipeline. Khi bài toán chỉ cần một lời gọi đồng bộ, một công việc có xác nhận riêng hoặc một lịch chạy định kỳ, giải pháp chuyên biệt thường đơn giản và dễ vận hành hơn.
-
+The decision to use Kafka should begin with requirements for event streams, replay, fan-out, ordering, and operational capacity. When those requirements matter, Kafka can serve as a shared backbone for many pipelines. When the problem only requires a synchronous call, a job with per-message acknowledgement, or a scheduled batch run, a specialized solution is usually simpler and easier to operate.

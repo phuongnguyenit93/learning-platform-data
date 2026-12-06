@@ -1,26 +1,26 @@
-# Kiểm thử hợp đồng ánh xạ độc lập với giao diện
+# Testing mapping contracts independently of the UI
 
-Trong chương **Ánh xạ dữ liệu**, form của người dùng gửi các tham số HTTP để Spring Web Flow bind vào model của flow. Với **SPRING_WEB_FLOW**, hợp đồng ánh xạ xác định tên thuộc tính được nhận, kiểu dữ liệu đích, quy tắc chuyển đổi, validation và event được phép tiếp tục hành trình. Kiểm thử hợp đồng này giúp phát hiện lỗi khi model hoặc flow definition thay đổi, ngay cả khi chưa dựng JSP, HTML hay chạy trình duyệt.
+In the **Data Binding** chapter, user forms submit HTTP parameters so Spring Web Flow binds them into the flow's model. With **SPRING_WEB_FLOW**, the mapping contract specifies accepted property names, target data types, conversion rules, validation, and which events are allowed to advance the journey. Testing this contract catches regressions whenever a model or flow definition changes, even before building JSPs, HTML, or running a browser.
 
-Ta sẽ dùng một màn hình chỉnh sửa hồ sơ để kiểm tra rằng dữ liệu hợp lệ được bind đúng, dữ liệu sai bị chặn, và trường nhạy cảm không nằm trong danh sách cho phép sẽ không bị ghi đè từ request.
+We will use a profile editing screen to verify that valid data binds properly, invalid data is blocked, and sensitive fields outside the allowed list cannot be overwritten from a request.
 
-## 1. Hợp đồng ánh xạ gồm những gì?
+## 1. What does a mapping contract include?
 
-Hãy xem ánh xạ dữ liệu là một giao kèo giữa request và model. Giao kèo này có ít nhất năm phần:
+Think of data binding as an agreement between the request and the model. That agreement has at least five parts:
 
-1. **Tên tham số:** request gửi `displayName` thì flow bind vào thuộc tính `displayName`.
-2. **Danh sách thuộc tính được phép:** binder xác định những property nào được phép nhận từ request.
-3. **Kiểu dữ liệu và chuyển đổi:** ví dụ chuỗi `"32"` được chuyển thành `Integer`; chuỗi không chuyển đổi được phải tạo binding error.
-4. **Quy tắc validation:** giá trị chuyển đổi thành công vẫn phải thỏa mãn quy tắc nghiệp vụ, chẳng hạn tuổi phải nằm trong khoảng cho phép.
-5. **Kết quả flow:** chỉ khi binding và validation đạt yêu cầu, event `save` mới được phép đưa flow sang state tiếp theo.
+1. **Parameter names:** a request sending `displayName` binds to the `displayName` property.
+2. **Allowed property list:** the binder specifies which properties may accept data from the request.
+3. **Data types and conversion:** e.g., the string `"32"` converts to `Integer`; unconvertible strings must produce a binding error.
+4. **Validation rules:** converted values must still satisfy business constraints, such as age falling within an allowed range.
+5. **Flow outcome:** only when binding and validation succeed may the `save` event advance the flow to the next state.
 
-Các phần này không phụ thuộc vào cách trình bày giao diện. JSP, Thymeleaf hoặc một client khác đều có thể gửi cùng tên tham số và event. Vì vậy, ta có thể kiểm thử hợp đồng bằng request giả lập và flow execution mà không cần render view.
+These parts do not depend on how the UI is rendered. JSP, Thymeleaf, or any other client can submit the same parameter names and events. Thus you can test the contract using mock requests and a flow execution without rendering views.
 
-## 2. Khai báo binder như một danh sách cho phép
+## 2. Declaring the binder as an allowlist
 
-Giả sử model `ProfileForm` có ba thuộc tính `displayName`, `age` và `role`. Trong màn hình chỉnh sửa, người dùng chỉ được thay đổi tên hiển thị và tuổi. `role` là thuộc tính nhạy cảm do hệ thống quản lý, không được nhận từ form.
+Suppose `ProfileForm` has three properties: `displayName`, `age`, and `role`. On the edit screen, users may only change display name and age. `role` is a sensitive system-managed property and must never be accepted from the form.
 
-Flow definition khai báo rõ hai thuộc tính được bind:
+The flow definition explicitly declares the two bindable properties:
 
 ```xml
 <var name="profile" class="com.example.profile.ProfileForm" />
@@ -39,13 +39,13 @@ Flow definition khai báo rõ hai thuộc tính được bind:
 <view-state id="review" />
 ```
 
-Khi có `<binder>`, các phần tử `<binding>` liệt kê property được phép nhận dữ liệu. Request có thể chứa thêm tham số `role`, nhưng tham số đó không thuộc hợp đồng ánh xạ của view state này. Không nên dựa vào việc giao diện ẩn trường để bảo vệ dữ liệu; client có thể tự tạo request với bất kỳ tham số nào.
+When `<binder>` is present, `<binding>` elements enumerate the properties permitted to receive data. A request might include an extra `role` parameter, yet that parameter is not part of this view state's mapping contract. Never rely on hiding fields in the UI to protect data; clients can craft requests with any parameters.
 
-Đoạn `profileProbe.capture(profile)` là điểm quan sát được đăng ký trong môi trường kiểm thử. Nó chạy sau khi binding và validation cho phép transition `save` tiếp tục, giúp test kiểm tra model mà không cần đọc nội dung của view.
+The `profileProbe.capture(profile)` expression is an observation point registered in the test environment. It runs only after binding and validation allow the `save` transition to proceed, letting tests inspect the model without parsing view output.
 
-## 3. Model và validation cần kiểm thử
+## 3. Model and validation under test
 
-Model cần có getter/setter JavaBean cho property được bind. Ví dụ:
+The model needs JavaBean getters/setters for bindable properties. Example:
 
 ```java
 package com.example.profile;
@@ -63,7 +63,7 @@ public class ProfileForm {
             context.getMessageContext().addMessage(new MessageBuilder()
                     .error()
                     .source("displayName")
-                    .defaultText("Tên hiển thị không được để trống.")
+                    .defaultText("Display name must not be blank.")
                     .build());
         }
 
@@ -71,7 +71,7 @@ public class ProfileForm {
             context.getMessageContext().addMessage(new MessageBuilder()
                     .error()
                     .source("age")
-                    .defaultText("Tuổi phải nằm trong khoảng từ 1 đến 120.")
+                    .defaultText("Age must be between 1 and 120.")
                     .build());
         }
     }
@@ -85,20 +85,20 @@ public class ProfileForm {
 }
 ```
 
-Web Flow tìm phương thức validation theo quy ước `validate` cộng với tên state viết theo PascalCase. Với state `editProfile`, phương thức là `validateEditProfile`. `source` của message phải khớp tên property để view có thể hiển thị lỗi đúng trường.
+Web Flow looks up validation methods by convention: `validate` plus the PascalCase state name. For state `editProfile`, the method is `validateEditProfile`. The message `source` must match the property name so views can display errors next to the right field.
 
-Có hai trường hợp lỗi cần phân biệt:
+Two error cases must be distinguished:
 
-- **Binding/conversion error:** `age` có kiểu `Integer`, nhưng request gửi `age=thirty`. Giá trị không chuyển đổi được, nên binding thất bại.
-- **Validation error:** request gửi `age=0`. Chuỗi chuyển đổi được thành số nguyên, nhưng giá trị vi phạm quy tắc nghiệp vụ.
+- **Binding/conversion error:** `age` has type `Integer`, yet the request sends `age=thirty`. The value cannot be converted, so binding fails.
+- **Validation error:** the request sends `age=0`. The string converts cleanly to an integer, yet the value breaks a business rule.
 
-Trong cả hai trường hợp, transition `save` không được thực hiện và flow ở lại `editProfile`. Kiểm thử nên xác nhận cả nguyên nhân lẫn kết quả này, thay vì chỉ kiểm tra rằng một thông báo lỗi xuất hiện.
+In both cases, the `save` transition must not run and the flow stays on `editProfile`. Tests should verify both the cause and this outcome, rather than merely asserting that some error message appeared.
 
-## 4. Kiểm thử flow mà không cần giao diện
+## 4. Testing a flow without a UI
 
-Spring Web Flow cung cấp test support với `AbstractXmlFlowExecutionTests` và `MockExternalContext`. Test tạo flow execution, gửi event cùng request parameters giả lập, rồi kiểm tra state và kết quả của model. Không cần JSP, trình duyệt hoặc thao tác click.
+Spring Web Flow provides test support with `AbstractXmlFlowExecutionTests` and `MockExternalContext`. Tests create a flow execution, submit events with simulated request parameters, and assert states and model results—with no JSP, browser, or click automation required.
 
-Ví dụ dưới đây giả định flow XML nằm ở `src/test/resources/flows/profile/profile-flow.xml` và project đã thêm module test support cùng phiên bản Spring Web Flow vào test classpath:
+The example below assumes the flow XML resides at `src/test/resources/flows/profile/profile-flow.xml` and the project includes the matching Spring Web Flow test-support module on the test classpath:
 
 ```java
 import org.springframework.webflow.engine.builder.FlowBuilderContext;
@@ -171,7 +171,7 @@ public class ProfileFlowContractTests extends AbstractXmlFlowExecutionTests {
 }
 ```
 
-Probe chỉ là bean quan sát dùng trong test:
+`ProfileProbe` is simply an observer bean used in tests:
 
 ```java
 public class ProfileProbe {
@@ -191,72 +191,72 @@ public class ProfileProbe {
 }
 ```
 
-Trong test đầu tiên, request cố ý gửi thêm `role=ADMIN`. Sau khi flow chuyển sang `review`, probe vẫn nhận `role=USER`, chứng minh property không nằm trong binder không bị ghi đè. Hai test còn lại xác nhận dữ liệu sai không vượt qua được state chỉnh sửa. Nếu dùng JUnit mới hơn hoặc phiên bản Web Flow có API test khác, giữ nguyên các trường hợp kiểm thử và điều chỉnh lớp nền/helper theo phiên bản đang dùng.
+In the first test, the request intentionally injects `role=ADMIN`. After the flow transitions to `review`, the probe still observes `role=USER`, proving that properties outside the binder are not overwritten. The remaining two tests confirm that invalid data cannot advance past the edit state. If using a newer JUnit or a Web Flow version with different test APIs, keep the same test cases and adapt the base class/helpers to your version.
 
-## 5. Ma trận kiểm thử hợp đồng
+## 5. Contract test matrix
 
-Nên tổ chức test theo các trường hợp đầu vào và kết quả mong đợi:
+Organize tests by input scenarios and expected outcomes:
 
-| Trường hợp | Request mẫu | Kết quả mong đợi |
+| Case | Sample request | Expected outcome |
 |---|---|---|
-| Dữ liệu hợp lệ | `displayName=An`, `age=32`, event `save` | Model nhận đúng giá trị; flow sang `review`. |
-| Sai kiểu dữ liệu | `age=thirty` | Binding error; flow ở lại `editProfile`. |
-| Sai quy tắc nghiệp vụ | `age=0` | Validation error; flow ở lại `editProfile`. |
-| Thiếu property bắt buộc | Không gửi `displayName` | Validation báo lỗi; không sang `review`. |
-| Gửi property ngoài allowlist | `role=ADMIN` | `role` giữ nguyên giá trị do hệ thống đặt. |
-| Gửi event không được khai báo | Event khác `save` | Flow không thực hiện transition `save`; kiểm tra lỗi event theo cấu hình flow. |
+| Valid data | `displayName=An`, `age=32`, event `save` | Model receives properly typed values; flow moves to `review`. |
+| Wrong data type | `age=thirty` | Binding error; flow stays on `editProfile`. |
+| Business rule violation | `age=0` | Validation error; flow stays on `editProfile`. |
+| Missing required property | Omit `displayName` | Validation reports error; does not advance to `review`. |
+| Unlisted property sent | `role=ADMIN` | `role` retains its system-assigned value. |
+| Undeclared event sent | Event other than `save` | Flow does not execute `save` transition; check event error per flow config. |
 
-Với các property có định dạng đặc biệt như ngày, tiền tệ hoặc mã định danh, bổ sung trường hợp kiểm thử cho converter tương ứng. Ví dụ, nếu hợp đồng nhận ngày theo ISO `yyyy-MM-dd`, hãy kiểm tra một ngày hợp lệ, chuỗi sai định dạng và giá trị ngày không hợp lệ theo nghiệp vụ. Đừng chỉ kiểm thử converter riêng; ít nhất một flow execution test cần xác nhận converter thực sự được dùng trong cấu hình binding của state.
+For properties with special formats such as dates, currencies, or identifiers, add test cases for their converters. For example, if the contract accepts ISO `yyyy-MM-dd` dates, test a valid date, a malformed string, and a business-invalid date. Do not unit-test the converter in isolation only; at least one flow execution test should confirm the converter is actually wired into the state's binding configuration.
 
-## 6. Kiểm thử input/output và kiểu dữ liệu phức hợp
+## 6. Testing inputs/outputs and composite types
 
-Hợp đồng ánh xạ không chỉ dành cho các chuỗi đơn giản. Model có thể chứa thuộc tính lồng nhau hoặc collection. Ví dụ, form địa chỉ có thể gửi `address.city` và `address.postalCode`. Khi đó:
+Mapping contracts are not limited to simple scalars. Models may contain nested properties or collections. For example, an address form might submit `address.city` and `address.postalCode`. In that case:
 
-- Property path phải khớp cấu trúc object và có getter/setter phù hợp.
-- Binder chỉ nên cho phép các nhánh thực sự cần cập nhật.
-- Kiểm thử cả trường hợp object con đã tồn tại và trường hợp object con chưa được khởi tạo, theo cách model của ứng dụng tạo object.
-- Với collection, kiểm tra giới hạn số phần tử và cách xử lý index thiếu hoặc không liên tục.
+- Property paths must match the object structure with proper getters/setters.
+- The binder should allow only the nested paths that genuinely need updates.
+- Test both when child objects already exist and when they are initially uninitialized, matching how your model constructs objects.
+- For collections, test size limits and missing or non-contiguous indices.
 
-Nếu flow nhận dữ liệu từ subflow, hãy kiểm thử riêng mapping input và output: flow cha truyền đúng giá trị đầu vào; subflow trả đúng outcome; output chỉ cập nhật thuộc tính mà flow cha cho phép. Điều này giữ hợp đồng giữa các flow rõ ràng, không phụ thuộc vào giao diện của từng flow.
+If a flow receives data from a subflow, test input and output mapping separately: the parent passes the right input values; the subflow returns the right outcome; outputs update only the properties permitted by the parent. This keeps inter-flow contracts clear without depending on any flow's UI.
 
-Không nên bind trực tiếp các thuộc tính nhạy cảm như `role`, `accountStatus`, `ownerId` hoặc `approved`. Hãy đặt các giá trị đó từ service hoặc từ ngữ cảnh đã xác thực ở phía máy chủ. Binder là một lớp giới hạn đầu vào hữu ích, nhưng không thay thế việc kiểm tra quyền ở tầng nghiệp vụ.
+Never bind sensitive properties directly, such as `role`, `accountStatus`, `ownerId`, or `approved`. Set those values from services or from the server-side authenticated context. A binder is a helpful input-restriction layer, not a substitute for business-layer authorization.
 
-## 7. Phân tách test hợp đồng và test giao diện
+## 7. Separating contract tests from UI tests
 
-Hai nhóm test trả lời hai câu hỏi khác nhau:
+These two test suites answer different questions:
 
-| Test hợp đồng ánh xạ | Test giao diện |
+| Mapping contract tests | UI tests |
 |---|---|
-| Request parameter nào được nhận? | Form có hiển thị đúng label và input không? |
-| Property nào được phép thay đổi? | Nút submit có gửi đúng event không? |
-| Chuỗi được chuyển thành kiểu Java nào? | Lỗi có xuất hiện đúng vị trí và dễ hiểu không? |
-| Validation có chặn transition không? | Người dùng có thể sửa và gửi lại form thuận tiện không? |
-| Flow có đi đến state đúng không? | Bố cục, accessibility và hành vi responsive có đúng không? |
+| Which request parameters are accepted? | Does the form display the right labels and inputs? |
+| Which properties are allowed to change? | Does the submit button send the right event? |
+| Which Java types are strings converted into? | Do errors appear in the right place and read clearly? |
+| Does validation block the transition? | Can users fix inputs and resubmit conveniently? |
+| Does the flow reach the expected state? | Are layout, accessibility, and responsive behavior right? |
 
-Test hợp đồng nên chạy nhanh, ổn định và không phụ thuộc browser driver, CSS hoặc template engine. Test giao diện vẫn cần thiết để xác nhận form thực tế dùng đúng tên tham số và event. Hai lớp test bổ sung cho nhau: test hợp đồng bảo vệ logic ánh xạ, test giao diện bảo vệ trải nghiệm người dùng.
+Contract tests should run fast, reliably, and independently of browser drivers, CSS, or template engines. UI tests remain necessary to verify that the real form uses the right parameter names and events. Both test layers complement each other: contract tests protect mapping logic, while UI tests protect user experience.
 
-## 8. Khi hợp đồng thay đổi
+## 8. When the contract changes
 
-Đổi tên property, kiểu dữ liệu hoặc danh sách binder có thể ảnh hưởng đến mọi client gửi request cho flow. Trước khi thay đổi:
+Renaming a property, changing a type, or updating the binder list can affect every client submitting requests to the flow. Before making changes:
 
-1. Xác định tên tham số hiện tại và các client đang sử dụng nó.
-2. Cập nhật binder, model, converter và validation đồng bộ.
-3. Chạy test hợp đồng cho dữ liệu hợp lệ, dữ liệu sai và property ngoài allowlist.
-4. Cập nhật form hoặc client để gửi đúng tên tham số mới.
-5. Nếu cần tương thích ngược, hỗ trợ ánh xạ cũ trong một khoảng chuyển đổi có kiểm soát rồi mới loại bỏ.
+1. Identify current parameter names and every client using them.
+2. Update the binder, model, converters, and validation in sync.
+3. Run contract tests for valid data, invalid data, and unlisted properties.
+4. Update forms or clients to submit the new parameter names.
+5. If backward compatibility is required, support old mappings during a controlled transition window before removing them.
 
-Không đổi tên property chỉ vì muốn đổi label hiển thị. Label là nội dung giao diện; tên property là một phần hợp đồng dữ liệu. Giữ hai khái niệm tách biệt giúp thay đổi giao diện ít ảnh hưởng đến flow.
+Never rename a model property merely to change a display label. Labels are UI copy; property names are part of the data contract. Keeping these two concepts separate minimizes the impact of UI edits on flows.
 
-## 9. Thực hành
+## 9. Practice
 
-Tạo flow chỉnh sửa hồ sơ có ba property `displayName`, `age` và `role`, trong đó chỉ hai property đầu được phép bind từ request.
+Create a profile editing flow with three properties—`displayName`, `age`, and `role`—where only the first two are bindable from requests.
 
-1. Khai báo `ProfileForm` và state `editProfile` với binder chỉ chứa `displayName` và `age`.
-2. Viết `validateEditProfile` để kiểm tra tên không rỗng và tuổi từ 1 đến 120.
-3. Thêm transition `save` sang `review` và một probe test để quan sát model sau binding.
-4. Viết test gửi dữ liệu hợp lệ và xác nhận flow sang `review` với giá trị Java đúng kiểu.
-5. Gửi `age=thirty` và `age=0` trong hai test riêng; xác nhận cả hai đều ở lại `editProfile`.
-6. Gửi thêm `role=ADMIN`; xác nhận giá trị `role` vẫn là `USER`.
-7. Đổi tên một property trong model nhưng không đổi binder, quan sát test hợp đồng thất bại, sau đó cập nhật đồng bộ binder và client.
+1. Declare `ProfileForm` and state `editProfile` with a binder listing only `displayName` and `age`.
+2. Write `validateEditProfile` to check that name is non-blank and age is between 1 and 120.
+3. Add a `save` transition to `review` and a test probe to observe the model after binding.
+4. Write a test submitting valid data and assert the flow moves to `review` with properly typed Java values.
+5. Submit `age=thirty` and `age=0` in two separate tests; assert both remain on `editProfile`.
+6. Also submit `role=ADMIN`; assert `role` remains `USER`.
+7. Rename a property on the model without updating the binder, observe the contract test fail, then update the binder and client together.
 
-Bạn hoàn thành bài khi có thể chứng minh hợp đồng ánh xạ bằng request giả lập, phân biệt binding error với validation error, kiểm tra allowlist property và xác nhận state chuyển đúng mà không cần dựng giao diện.
+You have completed this exercise when you can prove the mapping contract using mock requests, distinguish binding errors from validation errors, verify the property allowlist, and assert state transitions without building any UI.

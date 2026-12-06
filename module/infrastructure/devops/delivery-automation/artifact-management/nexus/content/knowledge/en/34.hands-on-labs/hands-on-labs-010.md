@@ -1,301 +1,301 @@
-# Thiết kế chính sách lưu giữ cùng kế hoạch sao lưu và phục hồi
+# Designing Retention Policies Alongside Backup and Restore Plans
 
-Trong vận hành Sonatype Nexus Repository, chính sách lưu giữ quyết định artifact nào còn được giữ trong repository; kế hoạch sao lưu và phục hồi bảo vệ khả năng lấy lại metadata, cấu hình và nội dung artifact khi có sự cố. Hai việc này cần được thiết kế cùng nhau: nếu cleanup xóa nhầm component hoặc backup không chứa đúng blob store tương ứng với database, tổ chức có thể mất artifact cần cho build và phát hành.
+In operating Sonatype Nexus Repository, retention policies determine which artifacts remain in repositories; backup and restore plans protect the ability to recover metadata, configuration, and artifact content during an incident. These two must be designed together: if cleanup accidentally deletes a component or a backup does not contain the exact blob store matching the database, an organization can lose artifacts needed for builds and releases.
 
-Bài thực hành này đưa người học qua một tình huống giả lập: xây dựng retention policy cho Maven SNAPSHOT và proxy cache, bảo vệ release, lập backup set có mốc nhất quán, sau đó diễn tập restore trên môi trường cô lập. Người học sẽ tạo bằng chứng bằng preview cleanup, backup manifest, kết quả restore và kiểm tra checksum.
+This hands-on lab walks learners through a simulated scenario: building retention policies for Maven SNAPSHOTs and proxy caches, protecting releases, assembling a backup set with a consistent recovery point, and then practicing a restore in an isolated environment. Learners will produce evidence via cleanup previews, backup manifests, restore results, and checksum verification.
 
-Bài áp dụng cho Sonatype Nexus Repository 3 self-hosted. Các bước giao diện, tính năng cleanup và tên task có thể thay đổi theo phiên bản và entitlement đang sử dụng. Hãy kiểm tra license/edition, database backend và phiên bản Nexus của lab trước khi thực hiện.
+This lab applies to self-hosted Sonatype Nexus Repository 3. UI steps, cleanup features, and task names may vary depending on version and entitlement. Check your lab's license/edition, database backend, and Nexus version before proceeding.
 
-## 1. Mục tiêu và kết quả cần nộp
+## 1. Objectives and Deliverables
 
-Sau khi hoàn thành lab, người học có thể:
+After completing this lab, learners will be able to:
 
-- Phân loại repository theo mức độ quan trọng và thời gian cần giữ artifact.
-- Thiết kế cleanup policy riêng cho hosted SNAPSHOT, proxy cache và release.
-- Đọc preview để xác nhận policy chỉ chọn component dự kiến.
-- Phân biệt soft delete với việc compact blob store để giải phóng dung lượng.
-- Xác định RPO, RTO và các thành phần cần có trong backup set.
-- Lập kế hoạch backup nhất quán giữa database, blob store và filesystem.
-- Phục hồi bản sao Nexus trong môi trường cô lập và xác minh artifact sau restore.
+- Classify repositories by criticality and artifact retention requirements.
+- Design separate cleanup policies for hosted SNAPSHOTs, proxy caches, and releases.
+- Read previews to confirm policies select only the intended components.
+- Distinguish soft delete from blob store compaction for reclaiming disk space.
+- Define RPO, RTO, and the components required in a backup set.
+- Plan consistent backups across the database, blob stores, and filesystem.
+- Restore a Nexus copy in an isolated environment and verify artifacts post-restore.
 
-**Kết quả thực hành cần lưu:**
+**Lab deliverables to retain:**
 
-1. Bảng inventory và retention matrix cho các repository trong lab.
-2. Cleanup policy đã tạo, repository được gán và preview report.
-3. Backup runbook nêu RPO/RTO, thành phần backup, thời điểm và nơi lưu.
-4. Backup manifest ghi mốc thời gian, dung lượng, checksum và trạng thái từng phần.
-5. Biên bản restore drill với thời gian thực tế, kết quả kiểm tra và sai lệch còn lại.
+1. Inventory table and retention matrix for the lab repositories.
+2. Created cleanup policies, assigned repositories, and preview reports.
+3. Backup runbook stating RPO/RTO, backup components, schedule, and storage location.
+4. Backup manifest recording timestamps, sizes, checksums, and status of each part.
+5. Restore drill report with actual timings, verification results, and remaining gaps.
 
-## 2. Bối cảnh và chuẩn bị môi trường
+## 2. Context and Environment Setup
 
-### 2.1. Kịch bản giả lập
+### 2.1. Simulated scenario
 
-Một nhóm phát triển sử dụng Nexus để quản lý artifact cho build và phát hành. Môi trường có các repository sau:
+A development team uses Nexus to manage artifacts for builds and releases. The environment includes the following repositories:
 
-| Repository mẫu | Loại | Nội dung | Mức độ quan trọng |
+| Sample repository | Type | Contents | Criticality |
 |---|---|---|---|
-| **maven-releases** | Maven hosted | Release nội bộ đã được kiểm thử và dùng trong production | Rất cao |
-| **maven-snapshots** | Maven hosted | Bản build phát triển được cập nhật thường xuyên | Trung bình |
-| **maven-central-proxy** | Maven proxy | Dependency được cache từ Maven Central | Trung bình |
-| **maven-public** | Maven group | Endpoint đọc chung cho developer và CI | Cao |
-| **npm-hosted** | npm hosted | Package nội bộ | Cao |
-| **docker-hosted** | Docker hosted | Image nội bộ được phát hành | Cao |
+| **maven-releases** | Maven hosted | Tested internal releases used in production | Very high |
+| **maven-snapshots** | Maven hosted | Development builds updated frequently | Medium |
+| **maven-central-proxy** | Maven proxy | Dependencies cached from Maven Central | Medium |
+| **maven-public** | Maven group | Unified read endpoint for developers and CI | High |
+| **npm-hosted** | npm hosted | Internal packages | High |
+| **docker-hosted** | Docker hosted | Published internal images | High |
 
-Tên repository chỉ là ví dụ. Thay bằng repository thực tế trong lab và ghi rõ Blob Store mà từng repository sử dụng.
+Repository names are illustrative. Substitute the actual repositories in your lab and record which Blob Store each repository uses.
 
-Giả định mục tiêu khôi phục của môi trường lab:
+Simulated recovery objectives for the lab environment:
 
-- **RPO mục tiêu: 24 giờ.** Dữ liệu phát sinh sau recovery point gần nhất có thể phải tạo lại, tối đa theo mục tiêu này.
-- **RTO mục tiêu: 4 giờ.** Dịch vụ cần hoạt động trở lại trong khoảng thời gian này sau khi bắt đầu phục hồi.
+- **Target RPO: 24 hours.** Data generated after the latest recovery point may have to be recreated, up to this objective.
+- **Target RTO: 4 hours.** Service must return to operation within this timeframe after recovery begins.
 
-Đây là con số giả lập để luyện tập, không phải giá trị mặc định hay cam kết của Nexus. Môi trường production cần xác định RPO/RTO theo yêu cầu nghiệp vụ, dung lượng dữ liệu, thời gian truyền blob store và tốc độ restore thực tế.
+These are simulated numbers for practice, not Nexus defaults or guarantees. Production environments must define RPO/RTO based on business requirements, data volume, blob store transfer time, and actual restore speed.
 
-### 2.2. Điều kiện tiên quyết
+### 2.2. Prerequisites
 
-Chuẩn bị:
+Prepare:
 
-- Một Nexus Repository 3 self-hosted không phục vụ production, có quyền quản trị cần thiết.
-- Quyền chỉnh sửa repository và quyền quản lý task.
-- Cleanup Policies entitlement phù hợp. Tính năng này phụ thuộc edition/license; xác nhận trong môi trường trước khi bắt đầu.
-- Một repository Maven hosted dành cho SNAPSHOT, một Maven proxy và một Maven hosted dành cho release.
-- Quyền đọc thông tin database backend: PostgreSQL hoặc H2.
-- Quyền truy cập file system hoặc object storage chứa blob store.
-- Một vùng backup độc lập với máy chủ Nexus và quyền đọc/ghi vào vùng đó.
-- Một môi trường Nexus cô lập để diễn tập restore, không kết nối load balancer hoặc CI production.
-- Một số component mẫu đã có độ tuổi và lịch sử tải xuống đủ để preview cleanup.
+- A non-production self-hosted Nexus Repository 3 instance with required admin privileges.
+- Permissions to edit repositories and manage tasks.
+- Appropriate Cleanup Policies entitlement. Availability depends on edition/license; verify in your environment before starting.
+- One Maven hosted repository for SNAPSHOTs, one Maven proxy, and one Maven hosted repository for releases.
+- Read access to database backend information: PostgreSQL or H2.
+- Access to the filesystem or object storage containing blob stores.
+- A backup storage location independent of the Nexus server with read/write permissions.
+- An isolated Nexus environment for restore drills, disconnected from production load balancers and CI.
+- Sample components with sufficient age and download history to exercise cleanup preview.
 
-Không thực hiện cleanup, compact hoặc restore trên repository production trong lab. Nếu chưa có dữ liệu đủ tuổi để thỏa điều kiện cleanup, hãy dùng repository thử nghiệm riêng và chờ dữ liệu mẫu đạt tuổi yêu cầu; không chỉnh đồng hồ hệ thống hoặc sửa trực tiếp blob để tạo dữ liệu giả.
+Do not run cleanup, compaction, or restore on production repositories during this lab. If existing data is not yet old enough to trigger cleanup conditions, use a dedicated test repository and wait for test data to reach the required age; do not alter system clocks or edit blobs directly to fake data.
 
-## 3. Bước 1 — Lập inventory và phân loại dữ liệu
+## 3. Step 1 — Inventory and Data Classification
 
-Trước khi tạo cleanup policy, hãy ghi lại dữ liệu cần bảo vệ và nhu cầu sử dụng của từng repository. Đừng đặt cùng một thời hạn lưu giữ cho mọi loại artifact: release production, SNAPSHOT và proxy cache có vòng đời khác nhau.
+Before creating cleanup policies, document the data to protect and each repository's usage needs. Never apply the same retention period to every artifact type: production releases, SNAPSHOTs, and proxy caches have different lifecycles.
 
-Điền bảng inventory sau cho môi trường lab:
+Fill in the following inventory table for your lab environment:
 
-| Repository | Owner | Consumer | Blob Store | Dữ liệu cần giữ | Rủi ro khi xóa |
+| Repository | Owner | Consumer | Blob Store | Data to retain | Deletion risk |
 |---|---|---|---|---|---|
-| **maven-releases** | Release team | Production, UAT | [blob-store-name] | Release đã phát hành và dependency lịch sử | Build/deploy cũ không tái lập được |
-| **maven-snapshots** | Development team | CI, integration test | [blob-store-name] | SNAPSHOT đang được nhánh hoạt động tham chiếu | CI hoặc test branch không resolve được |
-| **maven-central-proxy** | Platform team | Developer, CI | [blob-store-name] | Dependency thường dùng hoặc cần build offline | Cache miss làm tăng thời gian tải và phụ thuộc upstream |
-| **maven-public** | Platform team | Maven clients | Không có blob riêng nếu chỉ là group | Endpoint và membership đúng | Client không tìm thấy nguồn artifact |
-| **npm-hosted** | Package owner | Application build | [blob-store-name] | Package nội bộ đang được ứng dụng sử dụng | Build ứng dụng không cài được package |
-| **docker-hosted** | Container team | Runtime, CI | [blob-store-name] | Image đang triển khai và image rollback | Không thể pull image để rollback |
+| **maven-releases** | Release team | Production, UAT | [blob-store-name] | Published releases and historical dependencies | Past builds/deployments cannot be reproduced |
+| **maven-snapshots** | Development team | CI, integration tests | [blob-store-name] | SNAPSHOTs referenced by active branches | CI or test branches fail to resolve |
+| **maven-central-proxy** | Platform team | Developers, CI | [blob-store-name] | Frequently used dependencies or offline build needs | Cache misses increase download time and upstream reliance |
+| **maven-public** | Platform team | Maven clients | No dedicated blob if group-only | Endpoint and accurate membership | Clients cannot locate artifact sources |
+| **npm-hosted** | Package owner | Application builds | [blob-store-name] | Internal packages referenced by applications | Application builds cannot install packages |
+| **docker-hosted** | Container team | Runtime, CI | [blob-store-name] | Running images and rollback images | Cannot pull image to roll back |
 
-Với mỗi repository, xác định:
+For each repository, determine:
 
-- Artifact nào bắt buộc phải giữ vì đang chạy trong production.
-- Artifact nào có thể tái tạo từ source hoặc upstream.
-- Artifact nào phải giữ vì yêu cầu kiểm toán, hợp đồng hoặc thời gian hỗ trợ.
-- Ai phê duyệt việc thay đổi retention.
-- Repository có được backup trong cùng một backup set hay dùng cơ chế snapshot/replication riêng.
-- Ai có quyền chạy cleanup, compact, backup và restore.
+- Which artifacts must be kept because they run in production.
+- Which artifacts can be regenerated from source or upstream.
+- Which artifacts must be retained for audit, contractual, or support-window reasons.
+- Who approves retention changes.
+- Whether the repository is backed up in the same backup set or uses a separate snapshot/replication mechanism.
+- Who is authorized to run cleanup, compaction, backup, and restore.
 
-**Phân biệt ba nhóm dữ liệu:**
+**Distinguish three data categories:**
 
-- Release đã phát hành cần chính sách bảo vệ nghiêm ngặt. Không dùng cleanup dựa trên tuổi hoặc lượt tải nếu chưa xác định được nghĩa vụ lưu giữ.
-- SNAPSHOT là dữ liệu phát triển có thể thay đổi và thường cần retention ngắn hơn.
-- Proxy cache có thể tải lại từ upstream, nhưng cần giữ đủ lâu để hỗ trợ build lặp lại, build offline hoặc upstream tạm thời không sẵn sàng.
+- Published releases require strict protection policies. Do not use age- or usage-based cleanup without confirmed retention obligations.
+- SNAPSHOTs are mutable development data and usually warrant shorter retention.
+- Proxy caches can be re-fetched from upstream, but should be retained long enough to support repeatable builds, offline builds, or temporary upstream unavailability.
 
-## 4. Bước 2 — Thiết kế retention matrix
+## 4. Step 2 — Design the Retention Matrix
 
-Dùng các chính sách mẫu dưới đây làm điểm bắt đầu cho lab. Các mốc 30 và 120 ngày là giả định thực hành; điều chỉnh theo nhịp release, tần suất build và nhu cầu sử dụng của nhóm.
+Use the sample policies below as a starting point for the lab. The 30- and 120-day thresholds are practice assumptions; adjust them to match your team's release cadence, build frequency, and usage patterns.
 
-| Nhóm dữ liệu | Chính sách mẫu | Repository áp dụng | Lý do |
+| Data group | Sample policy | Target repository | Rationale |
 |---|---|---|---|
-| Maven SNAPSHOT | Xóa SNAPSHOT cũ hơn 30 ngày | **maven-snapshots** | Giảm các bản build phát triển không còn được dùng |
-| Maven proxy cache | Xóa component không được tải trong 120 ngày | **maven-central-proxy** | Giữ cache đang được dùng và loại nội dung ít truy cập |
-| Maven release | Không áp dụng cleanup tự động trong lab | **maven-releases** | Bảo vệ khả năng tái lập build và rollback |
-| npm hosted | Giữ theo vòng đời package và chính sách deprecation của tổ chức | **npm-hosted** | Tránh xóa package vẫn được ứng dụng tham chiếu |
-| Docker hosted | Giữ image đang triển khai và các tag rollback đã duyệt | **docker-hosted** | Bảo đảm có thể pull image theo tag/digest |
+| Maven SNAPSHOT | Delete SNAPSHOTs older than 30 days | **maven-snapshots** | Prune unused development builds |
+| Maven proxy cache | Delete components not downloaded in 120 days | **maven-central-proxy** | Keep active cache and evict rarely accessed items |
+| Maven release | No automated cleanup in the lab | **maven-releases** | Protect build reproducibility and rollback capability |
+| npm hosted | Retain per package lifecycle and organizational deprecation policy | **npm-hosted** | Avoid deleting packages still referenced by apps |
+| Docker hosted | Retain running images and approved rollback tags | **docker-hosted** | Ensure images remain pullable by tag/digest |
 
-### 4.1. Hiểu các tiêu chí cleanup
+### 4.1. Understand cleanup criteria
 
-Các tiêu chí phổ biến có ý nghĩa khác nhau:
+Common criteria have distinct meanings:
 
-- **Component Age (Days):** dựa trên tuổi component. Với hosted repository, tuổi tính từ lúc upload hoặc cập nhật; với proxy repository, tính từ lần đầu được tải xuống.
-- **Component Usage (Days):** dựa trên lần tải gần nhất. Nếu component chưa từng được tải, ngày publish hoặc update được dùng làm mốc.
-- **Release Type:** phân biệt release và prerelease theo format. Với Maven, version chứa chuỗi **-SNAPSHOT** được xem là prerelease.
-- **Retain Select Versions:** giữ lại số phiên bản mới nhất theo format được hỗ trợ; khả năng này phụ thuộc edition, database và phiên bản Nexus.
+- **Component Age (Days):** based on component age. For hosted repositories, age is measured from upload or update time; for proxy repositories, from first download.
+- **Component Usage (Days):** based on last download time. If a component has never been downloaded, the publish or update date is used as the baseline.
+- **Release Type:** distinguishes releases from prereleases per format. For Maven, versions containing **-SNAPSHOT** are treated as prereleases.
+- **Retain Select Versions:** keeps the newest N versions for supported formats; availability depends on edition, database, and Nexus version.
 
-Các điều kiện trong cùng một cleanup policy được kết hợp theo logic AND: component phải thỏa mọi tiêu chí đã chọn mới được đánh dấu cleanup. Nhiều policy có thể cùng gán vào repository và có thể có điều kiện chồng lấn, vì vậy cần xem xét tổng hợp các policy trước khi áp dụng.
+Conditions within a single cleanup policy are combined with AND logic: a component must satisfy all selected criteria to be flagged for cleanup. Multiple policies can be assigned to a repository and may have overlapping conditions, so review the combined effect of all policies before applying.
 
-### 4.2. Tạo policy cho Maven SNAPSHOT
+### 4.2. Create a policy for Maven SNAPSHOTs
 
-Mục tiêu là chỉ chọn các SNAPSHOT cũ hơn 30 ngày trong repository **maven-snapshots**.
+The goal is to select only SNAPSHOTs older than 30 days in **maven-snapshots**.
 
-Trong Nexus:
+In Nexus:
 
-1. Mở **Settings → Cleanup Policies** ở giao diện mới. Với Classic UI, mở **Settings → Repository → Cleanup Policies**.
-2. Chọn **Create Cleanup Policy**.
-3. Đặt tên **maven-snapshots-30d**.
-4. Chọn format **Maven**.
-5. Chọn Release Type là **Pre-releases**.
-6. Chọn tiêu chí **Component Age (Days)** và nhập **30**.
-7. Lưu policy.
-8. Mở **maven-snapshots**, vào phần **Cleanup**, gán policy vừa tạo và lưu repository.
+1. Open **Settings → Cleanup Policies** in the newer UI. In Classic UI, open **Settings → Repository → Cleanup Policies**.
+2. Click **Create Cleanup Policy**.
+3. Name it **maven-snapshots-30d**.
+4. Choose format **Maven**.
+5. Set Release Type to **Pre-releases**.
+6. Select criterion **Component Age (Days)** and enter **30**.
+7. Save the policy.
+8. Open **maven-snapshots**, go to **Cleanup**, assign the newly created policy, and save the repository.
 
-Với Maven, Release Type Pre-releases chọn version chứa **-SNAPSHOT**. Component Age trên hosted repository được tính từ lúc component được upload hoặc cập nhật. Vì vậy, policy này nhắm tới SNAPSHOT đã cũ hơn ngưỡng đã chọn.
+For Maven, Release Type Pre-releases selects versions containing **-SNAPSHOT**. Component Age on hosted repositories is measured from upload or update time. Thus, this policy targets SNAPSHOTs older than the configured threshold.
 
-### 4.3. Tạo policy cho Maven proxy cache
+### 4.3. Create a policy for the Maven proxy cache
 
-Mục tiêu là đánh dấu component proxy không được tải trong 120 ngày.
+The goal is to flag proxy components not downloaded for 120 days.
 
-1. Mở **Settings → Cleanup Policies**.
-2. Tạo policy tên **maven-proxy-unused-120d**.
-3. Chọn format **Maven**.
-4. Chọn tiêu chí **Component Usage (Days)** và nhập **120**.
-5. Không chọn Release Type nếu chính sách muốn áp dụng cho cả release và SNAPSHOT trong cache.
-6. Lưu policy.
-7. Mở **maven-central-proxy**, vào phần **Cleanup**, gán policy và lưu.
+1. Open **Settings → Cleanup Policies**.
+2. Create a policy named **maven-proxy-unused-120d**.
+3. Choose format **Maven**.
+4. Select criterion **Component Usage (Days)** and enter **120**.
+5. Leave Release Type unselected if the policy should apply to both releases and SNAPSHOTs in cache.
+6. Save the policy.
+7. Open **maven-central-proxy**, go to **Cleanup**, assign the policy, and save.
 
-Tiêu chí Component Usage sử dụng lần tải cuối. Với component chưa từng được tải, ngày publish/update được dùng làm mốc. Hãy kiểm tra lịch sử tải của các dependency quan trọng trước khi dùng ngưỡng này.
+Component Usage uses the last download timestamp. For components never downloaded, the publish/update date serves as the baseline. Check download history of critical dependencies before applying this threshold.
 
-### 4.4. Bảo vệ release và các image production
+### 4.4. Protect releases and production images
 
-Trong lab, không gán cleanup policy cho **maven-releases**. Ghi rõ ngoại lệ này trong retention matrix và yêu cầu phê duyệt riêng nếu sau này tổ chức muốn dọn release cũ.
+In the lab, assign no cleanup policy to **maven-releases**. Document this exception in the retention matrix and require separate approval if the organization later wishes to prune old releases.
 
-Với Docker, phải xem xét cách tag và digest tham chiếu manifest/layer. Cleanup policy có thể nhắm đến tag/manifest theo tiêu chí của format; các image được pull theo digest nhưng không còn tag cần được đánh giá riêng. Không áp dụng quy tắc xóa theo tuổi đơn giản lên repository image production khi chưa biết tác động đến tag, manifest và layer.
+For Docker, consider how tags and digests reference manifests/layers. Cleanup policies can target tags/manifests per format criteria; images pulled by digest that no longer carry a tag must be evaluated separately. Do not apply simple age-based deletion rules to production image repositories without understanding the impact on tags, manifests, and layers.
 
-## 5. Bước 3 — Preview và phê duyệt cleanup
+## 5. Step 3 — Preview and Approve Cleanup
 
-Preview là bước bắt buộc trong lab trước khi chạy cleanup trên repository có dữ liệu cần giữ.
+Preview is a mandatory step in this lab before running cleanup on any repository containing data that may need to be kept.
 
-Với từng policy:
+For each policy:
 
-1. Mở trang Cleanup Policies và chọn policy.
-2. Chọn repository cần preview trong **Preview Cleanup Policy Results**.
-3. Tạo preview hoặc CSV report tùy giao diện.
-4. Đọc danh sách namespace, component name, version và path.
-5. Đối chiếu các component được chọn với inventory và danh sách artifact cần giữ.
-6. Ghi lại số lượng dự kiến, thời điểm preview và người review.
-7. Nếu có component cần giữ bị chọn, chỉnh policy hoặc tách repository/phạm vi trước khi tiếp tục.
+1. Open the Cleanup Policies page and select the policy.
+2. Select the target repository under **Preview Cleanup Policy Results**.
+3. Generate the preview or CSV report depending on the UI.
+4. Review the listed namespaces, component names, versions, and paths.
+5. Cross-check selected components against your inventory and retained artifacts list.
+6. Record the expected count, preview timestamp, and reviewer.
+7. If any protected component is selected, adjust the policy or separate repositories/scopes before proceeding.
 
-Preview là ảnh chụp tại một thời điểm, không phải audit cố định. Component mới có thể được publish hoặc tải xuống giữa lúc preview và lúc cleanup chạy; số lượng thực tế có thể khác preview. Với repository lớn, truy vấn preview cũng có thể mất thời gian.
+A preview is a point-in-time snapshot, not a static audit. New components can be published or downloaded between preview and actual cleanup execution; actual counts may differ from preview. On large repositories, preview queries may also take time.
 
-**Bài kiểm tra phê duyệt:**
+**Approval check:**
 
-| Policy | Repository | Component dự kiến | Có component cần giữ bị chọn? | Quyết định |
+| Policy | Repository | Projected components | Any protected component selected? | Decision |
 |---|---|---:|---|---|
-| **maven-snapshots-30d** | **maven-snapshots** | [điền từ preview] | Có/Không | Approve/Revise |
-| **maven-proxy-unused-120d** | **maven-central-proxy** | [điền từ preview] | Có/Không | Approve/Revise |
-| Không áp dụng | **maven-releases** | 0 | Không | Excluded |
+| **maven-snapshots-30d** | **maven-snapshots** | [fill from preview] | Yes/No | Approve/Revise |
+| **maven-proxy-unused-120d** | **maven-central-proxy** | [fill from preview] | Yes/No | Approve/Revise |
+| None applied | **maven-releases** | 0 | No | Excluded |
 
-Nếu preview không có dữ liệu, xác nhận repository có component phù hợp với điều kiện tuổi/lượt tải chưa. Không hạ ngưỡng trên repository thật chỉ để tạo ra kết quả preview.
+If preview returns no results, check whether the repository contains components meeting the age/usage criteria. Never lower thresholds on a real repository just to force preview results.
 
-## 6. Bước 4 — Chạy cleanup và hiểu thời điểm giải phóng dung lượng
+## 6. Step 4 — Run Cleanup and Understand Space Reclamation Timing
 
-Cleanup policy không tự xóa binary khỏi blob store ngay lập tức. Nexus dùng các task theo từng giai đoạn:
+A cleanup policy does not delete binaries from the blob store immediately. Nexus uses staged tasks:
 
-1. **Admin - Cleanup repositories using their associated policies** đánh dấu component phù hợp là soft-deleted.
-2. **Admin - Cleanup unused asset blobs** đánh dấu các asset blob mồ côi không còn được component tham chiếu.
-3. **Admin - Compact blob store** loại bỏ blob đã soft-delete khỏi storage để thu hồi dung lượng.
+1. **Admin - Cleanup repositories using their associated policies** marks matching components as soft-deleted.
+2. **Admin - Cleanup unused asset blobs** marks orphaned asset blobs no longer referenced by any component.
+3. **Admin - Compact blob store** removes soft-deleted blobs from storage to reclaim disk space.
 
-Soft delete giúp component biến mất khỏi giao diện và cho phép khôi phục trong giai đoạn còn giữ blob. Dữ liệu soft-deleted vẫn chiếm dung lượng. Compact blob store là bước xóa vật lý; sau khi blob bị hard-delete, việc khôi phục cần bản backup hoặc bản sao hợp lệ khác.
+Soft delete removes components from the UI and allows recovery while the blob is still retained. Soft-deleted data still consumes disk space. Blob store compaction is the physical deletion step; once a blob is hard-deleted, recovery requires a backup or another valid copy.
 
-Trong giao diện **Settings → Tasks**:
+In **Settings → Tasks**:
 
-- Kiểm tra task **Admin - Cleanup repositories using their associated policies**.
-- Kiểm tra task **Admin - Cleanup unused asset blobs** cho format liên quan.
-- Kiểm tra task **Admin - Compact blob store** cho từng blob store cần thu hồi dung lượng.
-- Đọc trạng thái, thời điểm chạy, log và phạm vi repository/blob store.
-- Với Compact Blob Store, cân nhắc cấu hình **Blobs Older Than** để giữ blob đã soft-delete trong một khoảng thời gian trước khi hard-delete. Thuộc tính này có từ Nexus Repository 3.80.0; xác minh giao diện và hành vi theo phiên bản đang chạy.
+- Inspect the task **Admin - Cleanup repositories using their associated policies**.
+- Inspect the task **Admin - Cleanup unused asset blobs** for the relevant formats.
+- Inspect the task **Admin - Compact blob store** for each blob store needing space reclamation.
+- Read status, run times, logs, and repository/blob store scope.
+- With Compact Blob Store, consider configuring **Blobs Older Than** to retain soft-deleted blobs for a grace period before hard deletion. This property was introduced in Nexus Repository 3.80.0; verify the UI and behavior for your running version.
 
-Trong lab, sau khi preview được phê duyệt, chạy cleanup policy trên repository thử nghiệm. Xác nhận component mục tiêu đã bị soft-delete và không còn xuất hiện trong browse. Kiểm tra log và số lượng component bị tác động.
+In the lab, once the preview is approved, run the cleanup policy on the test repository. Confirm the target components are soft-deleted and no longer appear in Browse. Inspect logs and affected component counts.
 
-Nếu mục tiêu là luyện khôi phục soft-deleted component, dừng trước bước compact. Nếu muốn luyện thu hồi dung lượng, chỉ chạy compact trên blob store thử nghiệm sau khi đã xác nhận backup và thời gian giữ soft-delete.
+If the objective is to practice restoring soft-deleted components, stop before the compaction step. If practicing space reclamation, run compaction only on the test blob store after confirming backups and soft-delete retention windows.
 
-Không kết luận dung lượng đã giảm chỉ vì component biến mất khỏi UI. Kiểm tra storage metrics và dung lượng blob store sau khi các task tương ứng hoàn tất.
+Do not conclude disk space has decreased simply because components vanished from the UI. Check storage metrics and blob store capacity after the corresponding tasks finish.
 
-## 7. Bước 5 — Xác định RPO, RTO và backup set
+## 7. Step 5 — Define RPO, RTO, and the Backup Set
 
-### 7.1. RPO và RTO
+### 7.1. RPO and RTO
 
-- **RPO (Recovery Point Objective):** mức dữ liệu tối đa có thể chấp nhận mất, đo bằng khoảng thời gian từ thời điểm sự cố đến recovery point gần nhất.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ và đưa nó trở lại trạng thái phục vụ.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, measured as the time span between an incident and the most recent recovery point.
+- **RTO (Recovery Time Objective):** target duration to restore the service and return it to serving state.
 
-Ví dụ trong lab:
+Lab example:
 
-| Thông số | Mục tiêu giả lập | Cách đáp ứng |
+| Metric | Simulated target | How to meet it |
 |---|---|---|
-| RPO | 24 giờ | Backup database, blob store và filesystem tối thiểu mỗi ngày theo cùng recovery point |
-| RTO | 4 giờ | Chuẩn bị runbook, tài nguyên restore, quyền truy cập và diễn tập theo lịch |
-| Backup retention | 30 bản daily, 12 bản weekly, 12 bản monthly | Giữ nhiều mốc để phục hồi về trước thời điểm dữ liệu hỏng |
-| Restore test | Mỗi quý | Khôi phục vào môi trường cô lập, đo thời gian và xác minh artifact |
+| RPO | 24 hours | Back up database, blob stores, and filesystem at least daily at the same recovery point |
+| RTO | 4 hours | Prepare runbooks, restore resources, access permissions, and conduct scheduled drills |
+| Backup retention | 30 daily, 12 weekly, 12 monthly | Retain multiple checkpoints to recover prior to data corruption |
+| Restore test | Quarterly | Restore into an isolated environment, measure timing, and verify artifacts |
 
-Retention của backup khác retention của component. Cleanup policy có thể xóa artifact khỏi repository đang chạy, còn backup retention quyết định còn bao nhiêu mốc lịch sử để phục hồi. Cần bảo đảm backup có thể khôi phục các artifact phải giữ theo chính sách lưu trữ.
+Backup retention differs from component retention. Cleanup policies delete artifacts from live repositories, whereas backup retention governs how many historical points are available for recovery. Ensure backups can still restore artifacts mandated by retention policies.
 
-### 7.2. Các thành phần cần backup
+### 7.2. Components requiring backup
 
-Nexus lưu nội dung repository trong blob store, metadata và cấu hình trong database. Backup chỉ database hoặc chỉ blob store đều không đủ.
+Nexus stores repository content in blob stores, and metadata and configuration in the database. Backing up only the database or only the blob stores is insufficient.
 
-| Thành phần | Nội dung | Cách bảo vệ |
+| Component | Contents | Protection method |
 |---|---|---|
-| Database | Component metadata, asset references, repository configuration và security data | PostgreSQL-native backup hoặc dịch vụ backup của nhà cung cấp; H2 dùng quy trình H2 tương ứng |
-| File blob store | Binary artifact trong thư mục blob | Filesystem snapshot/backup |
-| S3 hoặc object storage | Blob artifact trong bucket | Snapshot, versioning/replication và cơ chế backup của cloud provider |
-| Nexus data directory | Repository data và các dữ liệu do Nexus quản lý | Backup filesystem; loại trừ thư mục blobs nếu đã backup riêng |
-| Node ID | ID riêng của instance | Giữ thư mục **$data-dir/keystores/node/** và phục hồi đúng vị trí |
-| Application/configuration | Application directory, cấu hình, plugin/capability và thiết lập môi trường cần thiết | Backup cấu hình và ghi lại phiên bản, tham số triển khai |
-| Secrets và certificates | Credential database, object storage, TLS, external auth | Lưu trong secret manager/backup được mã hóa và kiểm soát quyền |
+| Database | Component metadata, asset references, repository configurations, and security data | PostgreSQL-native backup or managed provider backup; H2 uses corresponding H2 procedure |
+| File blob store | Binary artifacts in blob directories | Filesystem snapshot/backup |
+| S3 or object storage | Blob artifacts in buckets | Snapshots, versioning/replication, and cloud provider backup mechanisms |
+| Nexus data directory | Repository data and Nexus-managed state | Filesystem backup; exclude blobs directory if backed up separately |
+| Node ID | Unique instance identifier | Preserve **$data-dir/keystores/node/** and restore to exact path |
+| Application/configuration | Application directory, config files, plugins/capabilities, and required runtime settings | Back up configs and record version and deployment parameters |
+| Secrets and certificates | Database credentials, object storage keys, TLS certs, external auth | Store in an encrypted secret manager/backup with restricted access |
 
-Database có tham chiếu đến blob store. Nếu database và blob store được backup tại các thời điểm không tương ứng, metadata có thể trỏ đến blob không tồn tại hoặc blob còn nhưng thiếu database record.
+The database holds references to the blob store. If the database and blob stores are backed up at mismatched times, metadata may point to missing blobs, or blobs may exist without database records.
 
-Lên lịch backup database và repository data ở thời điểm gần nhau để giảm sai lệch. Với PostgreSQL-backed deployment, Nexus không hỗ trợ global read-only mode; ngay cả một số download request cũng có thể cập nhật metadata. Nếu cần mức nhất quán cao nhất giữa PostgreSQL và blob store, dừng Nexus trong backup window theo hướng dẫn Sonatype.
+Schedule database and repository data backups close together to minimize skew. For PostgreSQL-backed deployments, Nexus does not support a global read-only mode; even some download requests can update metadata. When maximum consistency between PostgreSQL and blob stores is needed, stop Nexus during the backup window per Sonatype guidance.
 
-### 7.3. Lập lịch backup cho PostgreSQL
+### 7.3. Schedule backups for PostgreSQL
 
-Với production, PostgreSQL là backend được khuyến nghị. Backup PostgreSQL được thực hiện bên ngoài Nexus bằng công cụ PostgreSQL hoặc khả năng backup của hạ tầng.
+For production, PostgreSQL is the recommended backend. PostgreSQL backups are performed outside Nexus using PostgreSQL tools or infrastructure backup capabilities.
 
-Ví dụ dùng **pg_dump** định dạng custom:
+Example using **pg_dump** in custom format:
 
 ~~~bash
 pg_dump -h <db-host> -U <backup-user> -d <nexus-db> -Fc -f nexus-db-YYYYMMDD.dump
 ~~~
 
-- Thay placeholder bằng host, user, database và đường dẫn backup của lab.
-- Cấp credential qua cơ chế an toàn như secret manager hoặc **.pgpass**; không ghi mật khẩu trực tiếp vào command line hoặc script được commit.
-- Định dạng custom đã được nén; không cần gzip thêm.
-- Lưu thời điểm bắt đầu/kết thúc, kích thước file, mã thoát và kết quả kiểm tra backup.
-- Với database lớn hoặc yêu cầu PITR, đánh giá **pg_basebackup**, WAL archiving và quy trình của PostgreSQL/nhà cung cấp hạ tầng.
+- Replace placeholders with your lab host, user, database, and backup path.
+- Supply credentials securely via a secret manager or **.pgpass**; never embed passwords directly in command lines or committed scripts.
+- Custom format is already compressed; additional gzip is unnecessary.
+- Record start/end times, file size, exit code, and backup verification results.
+- For large databases or PITR requirements, evaluate **pg_basebackup**, WAL archiving, and PostgreSQL/infrastructure provider workflows.
 
-Để có consistency mạnh nhất, đưa Nexus vào maintenance window, dừng ứng dụng, tạo backup PostgreSQL và snapshot/copy blob store cùng filesystem data, sau đó mới khởi động lại. Nếu sử dụng backup trực tuyến, phải hiểu rõ consistency guarantees của database và storage snapshot; ghi nhận recovery point của từng phần.
+For strongest consistency, place Nexus in a maintenance window, stop the application, take the PostgreSQL backup and snapshot/copy the blob stores and filesystem data, and then start Nexus again. If using online backups, understand the consistency guarantees of your database and storage snapshots and record the recovery point of each component.
 
-### 7.4. Backup blob store và filesystem
+### 7.4. Back up blob stores and filesystem
 
-Với File blob store, backup thư mục chứa blob; cấu hình phổ biến nằm dưới:
+For File blob stores, back up the blob directory; a common location is:
 
 ~~~text
 $data-dir/blobs/
 ~~~
 
-Với S3 hoặc cloud storage, dùng công cụ backup/replication được nhà cung cấp hỗ trợ. Nếu dùng S3 replication, bật versioning ở cả bucket nguồn và bucket đích theo yêu cầu của Sonatype.
+For S3 or cloud storage, use provider-supported backup/replication tools. If using S3 replication, enable versioning on both source and destination buckets as required by Sonatype.
 
-Khi backup toàn bộ data directory và blob store riêng, loại trừ **$data-dir/blobs** khỏi bản backup data directory để tránh lưu trùng dữ liệu lớn. Đồng thời giữ:
+When backing up the entire data directory and blob stores separately, exclude **$data-dir/blobs** from the data directory backup to avoid duplicating large binary data. At the same time, preserve:
 
 ~~~text
 $data-dir/keystores/node/
 ~~~
 
-Nếu phục hồi hoặc chuyển instance sang máy khác, đặt lại Node ID vào đúng vị trí trước khi Nexus khởi động.
+When restoring or migrating an instance to another host, place the Node ID back into its exact path before Nexus starts.
 
-Backup application directory và các file cấu hình cần thiết để tái tạo đúng phiên bản, Java/runtime, plugin, certificate và tham số khởi động. Secret cần được bảo vệ riêng với quyền truy cập hạn chế.
+Back up the application directory and configuration files needed to recreate the exact version, Java/runtime, plugins, certificates, and startup arguments. Secrets must be protected separately with restricted access.
 
-### 7.5. Trường hợp H2
+### 7.5. H2 case
 
-Nếu lab dùng H2 thay vì PostgreSQL:
+If the lab uses H2 instead of PostgreSQL:
 
-- Sonatype khuyến nghị backup offline thư mục **$data-dir/db** khi Nexus đã dừng.
-- Có thể dùng task **Admin - Backup H2 Database**; quyền ghi sẽ tạm thời bị đình chỉ trong lúc task chạy, nên đặt vào giờ thấp điểm.
-- Backup blob store tương ứng với cùng thời điểm backup database.
-- Giữ Node ID và các dữ liệu filesystem cần thiết.
-- Khi restore offline, phục hồi đầy đủ các file database từ cùng một mốc; không ghép từng file từ các lần backup khác nhau.
-- Khôi phục blob store tương ứng trước khi khởi động Nexus.
+- Sonatype recommends offline backup of **$data-dir/db** while Nexus is stopped.
+- You can use the **Admin - Backup H2 Database** task; write access is temporarily suspended while the task runs, so schedule it during off-peak hours.
+- Back up blob stores aligned with the same database backup timestamp.
+- Preserve the Node ID and necessary filesystem data.
+- During offline restore, restore all database files from the exact same checkpoint; never mix individual files from different backups.
+- Restore the matching blob store before starting Nexus.
 
-## 8. Bước 6 — Tạo backup manifest và xác minh bản backup
+## 8. Step 6 — Create a Backup Manifest and Verify the Backup
 
-Một backup job có trạng thái Success chưa chứng minh rằng có thể restore. Tạo manifest cho mỗi lần backup để nhận biết các thành phần có cùng recovery point.
+A backup job reporting Success does not prove it can be restored. Create a manifest for each backup to identify components sharing the same recovery point.
 
-Mẫu manifest:
+Sample manifest:
 
 ~~~text
 Backup ID: nexus-lab-2026-11-30T0200Z
@@ -314,212 +314,211 @@ Restore test date: <date>
 Owner: <team-or-person>
 ~~~
 
-Kiểm tra:
+Checks:
 
-1. Database backup tồn tại, có kích thước hợp lý và đọc được bằng công cụ kiểm tra tương ứng.
-2. Blob store snapshot/backup tồn tại cho tất cả blob store đã inventory.
-3. Filesystem backup chứa cấu hình cần thiết và Node ID.
-4. Thời điểm database và blob store khớp recovery point theo kế hoạch.
-5. Backup được mã hóa và có quyền truy cập/khôi phục khóa.
-6. Bản backup được sao chép tới vùng lưu trữ độc lập, có kiểm soát truy cập.
-7. Manifest, checksum file backup và log job được lưu cùng backup set.
+1. Database backup exists, has a reasonable size, and is readable by the corresponding verification tool.
+2. Blob store snapshot/backup exists for every inventoried blob store.
+3. Filesystem backup contains required configurations and Node ID.
+4. Database and blob store timestamps align with the planned recovery point.
+5. Backups are encrypted and key access/recovery is verified.
+6. Backups are copied to an independent storage location with access controls.
+7. Manifest, backup file checksums, and job logs are stored alongside the backup set.
 
-Ví dụ tạo SHA-256 cho file dump:
+Example generating SHA-256 for the dump file:
 
 ~~~bash
 sha256sum nexus-db-YYYYMMDD.dump
 ~~~
 
-Lưu hash trong manifest hoặc file checksum. Hash giúp phát hiện file backup bị thay đổi trong quá trình lưu/chuyển; nó không thay thế việc restore test.
+Record the hash in the manifest or checksum file. Hashes detect corruption during storage or transfer; they do not replace restore testing.
 
-## 9. Bước 7 — Diễn tập phục hồi trên môi trường cô lập
+## 9. Step 7 — Practice Restore in an Isolated Environment
 
-Mục tiêu là chứng minh backup có thể tạo lại một Nexus hoạt động, có repository và artifact đúng. Dùng môi trường restore riêng, tách khỏi load balancer, DNS và CI production.
+The goal is to prove the backup can recreate a working Nexus instance with accurate repositories and artifacts. Use a separate restore target isolated from production load balancers, DNS, and CI.
 
-### 9.1. Chuẩn bị restore target
+### 9.1. Prepare the restore target
 
-- Cài đúng phiên bản Nexus tương thích với backup và quy trình nâng cấp đã được hỗ trợ.
-- Chuẩn bị PostgreSQL tương thích nếu backup dùng PostgreSQL.
-- Chuẩn bị dung lượng cho blob store và filesystem.
-- Chuẩn bị credential, certificate, plugin và cấu hình cần thiết.
-- Chặn traffic production và ngăn CI/CD tự động publish vào restore target.
-- Ghi nhận thời điểm bắt đầu để đo RTO.
+- Install the exact Nexus version compatible with the backup and supported upgrade path.
+- Provision a compatible PostgreSQL instance if the backup uses PostgreSQL.
+- Provision storage capacity for blob stores and filesystem.
+- Prepare credentials, certificates, plugins, and required settings.
+- Block production traffic and prevent CI/CD from auto-publishing to the restore target.
+- Record the start time to measure RTO.
 
-### 9.2. Phục hồi PostgreSQL-backed deployment
+### 9.2. Restore a PostgreSQL-backed deployment
 
-Theo quy trình backup đã chọn, thực hiện ở mức tổng quát:
+Following your chosen backup procedure, perform at a high level:
 
-1. Dừng Nexus trên restore target.
-2. Phục hồi PostgreSQL database từ backup hoặc recovery point đã chọn.
-3. Phục hồi blob storage tương ứng với cùng recovery point.
-4. Phục hồi các filesystem data cần thiết, application/configuration và Node ID.
-5. Kiểm tra owner, permission, mount và credential truy cập storage/database.
-6. Khởi động Nexus trong mạng cô lập.
-7. Kiểm tra log startup và trạng thái database/blob store.
-8. Xác minh repository, component, asset và quyền truy cập.
+1. Stop Nexus on the restore target.
+2. Restore the PostgreSQL database from the selected backup or recovery point.
+3. Restore blob storage matching the same recovery point.
+4. Restore necessary filesystem data, application/configuration, and Node ID.
+5. Verify ownership, permissions, mounts, and storage/database credentials.
+6. Start Nexus on the isolated network.
+7. Inspect startup logs and database/blob store health.
+8. Verify repositories, components, assets, and access permissions.
 
-Với File blob store, phục hồi đúng thư mục blob. Với S3/object storage, trỏ cấu hình tới bucket/prefix đã phục hồi và xác nhận credential cùng version/replication state. Không trộn blob store từ recovery point khác với database mà chưa đánh giá consistency.
+For File blob stores, restore the exact blob directories. For S3/object storage, point configuration to the restored bucket/prefix and verify credentials and versioning/replication state. Do not mix a blob store from a different recovery point with the database without assessing consistency.
 
-### 9.3. Phục hồi H2-backed deployment
+### 9.3. Restore an H2-backed deployment
 
-Nếu sử dụng backup H2:
+If using an H2 backup:
 
-1. Dừng Nexus.
-2. Xác định gói backup H2 và thời điểm tương ứng.
-3. Phục hồi đầy đủ các file database thuộc cùng timestamp vào **$data-dir/db**.
-4. Phục hồi blob store được backup cùng thời điểm.
-5. Phục hồi Node ID vào **$data-dir/keystores/node/**.
-6. Kiểm tra permission và cấu hình.
-7. Khởi động Nexus và kiểm tra log.
+1. Stop Nexus.
+2. Identify the H2 backup bundle and matching timestamp.
+3. Restore all database files from the exact same timestamp into **$data-dir/db**.
+4. Restore the blob store backed up at the same point in time.
+5. Restore the Node ID into **$data-dir/keystores/node/**.
+6. Verify permissions and configuration.
+7. Start Nexus and inspect logs.
 
-Không khôi phục riêng lẻ các file H2 từ các timestamp khác nhau. Nếu database và blob store lệch thời điểm, cần đánh giá quy trình reconciliation phù hợp trước khi mở dịch vụ.
+Never restore individual H2 files from different timestamps. If database and blob store timestamps diverge, evaluate an appropriate reconciliation procedure before opening the service.
 
-### 9.4. Xử lý database và blob store không đồng bộ
+### 9.4. Handle database and blob store desynchronization
 
-Nếu restore cho thấy blob tồn tại nhưng database thiếu record, hoặc database tham chiếu nội dung không còn trong blob store, dừng việc mở traffic và lập kế hoạch xử lý.
+If a restore shows blobs present without database records, or database references pointing to blobs missing from the blob store, halt traffic exposure and plan remediation.
 
-Từ Nexus Repository 3.84.0, tên task trong UI gồm:
+Starting with Nexus Repository 3.84.0, UI task names include:
 
-| Tên cũ | Tên từ 3.84.0 |
+| Previous name | Name from 3.84.0 |
 |---|---|
 | Verify and Repair Data Consistency | Repair - Data Repair Plan |
 | Execute Plan Data Repair | Repair - Execute Data Repair Plan |
 
-Data Repair Plan tạo kế hoạch các hành động reconciliation để xem xét. Đọc chi tiết plan qua API trước khi thực thi. **Không cần execute chỉ để xem plan.**
+Data Repair Plan generates a plan of reconciliation actions for review. Inspect plan details via the API before executing. **Do not execute merely to view the plan.**
 
-Khi thực sự cần áp dụng:
+When execution is genuinely needed:
 
-1. Giữ nguyên backup và log trước repair.
-2. Xác định blob store, repository và khoảng thời gian cần reconcile.
-3. Chọn blob store và repository ưu tiên phù hợp.
-4. Tạo Data Repair Plan và đọc các hành động được đề xuất.
-5. Kiểm tra các mục tạo lại database record, metadata hoặc báo thiếu binary.
-6. Thực hiện review và phê duyệt.
-7. Bật Recovery Mode theo khuyến nghị Sonatype khi execute reconciliation plan.
-8. Chạy Repair - Execute Data Repair Plan và thu thập kết quả.
-9. Kiểm tra lại component và tải artifact thực tế.
+1. Preserve pre-repair backups and logs.
+2. Identify the blob store, repository, and time range to reconcile.
+3. Choose the appropriate authoritative source (blob store vs. repository).
+4. Generate a Data Repair Plan and review proposed actions.
+5. Inspect items that recreate database records, metadata, or report missing binaries.
+6. Conduct review and obtain approval.
+7. Enable Recovery Mode as recommended by Sonatype when executing the reconciliation plan.
+8. Run Repair - Execute Data Repair Plan and collect results.
+9. Re-verify components and actually download artifacts.
 
-Data Repair không thể tái tạo binary đã mất nếu không còn bản sao hợp lệ. Với database failure hoặc sai lệch lớn, thực hiện theo hướng dẫn Sonatype Support. Không dùng repair task như tác vụ bảo trì định kỳ.
+Data Repair cannot recreate lost binaries if no valid copy remains. For database failures or major discrepancies, follow Sonatype Support guidance. Do not treat repair tasks as routine maintenance.
 
-## 10. Bước 8 — Xác minh artifact và đo RTO/RPO
+## 10. Step 8 — Verify Artifacts and Measure RTO/RPO
 
-Sau khi Nexus khởi động, chạy kiểm tra theo từng lớp.
+After Nexus starts, validate layer by layer.
 
-### 10.1. Kiểm tra dịch vụ và repository
+### 10.1. Verify service and repositories
 
-- Gọi Status API để xác nhận Nexus có thể phục vụ request.
-- Kiểm tra log startup, database connection và blob store initialization.
-- Mở giao diện và xác nhận repository quan trọng ở trạng thái phù hợp.
-- Kiểm tra group membership và Remote Storage URL của proxy.
-- Xác minh user, role và service account có quyền đúng.
+- Call the Status API to confirm Nexus can serve requests.
+- Inspect startup logs, database connections, and blob store initialization.
+- Open the UI and confirm critical repositories are in the expected state.
+- Check group memberships and proxy Remote Storage URLs.
+- Verify users, roles, and service accounts retain proper permissions.
 
-Status API trả 200 chỉ chứng minh một phần trạng thái. Cần thực hiện request thực tế bằng tài khoản consumer và publisher thử nghiệm.
+Status API returning 200 proves only partial health. Execute real requests using test consumer and publisher accounts.
 
-### 10.2. Kiểm tra artifact mẫu
+### 10.2. Verify sample artifacts
 
-Chọn ít nhất một component đại diện từ mỗi loại:
+Select at least one representative component from each type:
 
-| Format | Thao tác | Bằng chứng |
+| Format | Operation | Evidence |
 |---|---|---|
-| Maven | Tải POM và JAR qua hosted/group | GAV đúng, file mở được, SHA-256 khớp |
-| npm | Cài package qua npm group | Package metadata và tarball đúng |
-| Docker | Pull image theo tag hoặc digest | Manifest và digest khớp |
-| Proxy | Tải component qua proxy | Cache hit hoặc upstream fetch thành công |
+| Maven | Download POM and JAR via hosted/group | Accurate GAV, valid file, SHA-256 matches |
+| npm | Install package via npm group | Accurate package metadata and tarball |
+| Docker | Pull image by tag or digest | Manifest and digest match |
+| Proxy | Download component via proxy | Cache hit or upstream fetch succeeds |
 
-Ví dụ so sánh SHA-256 cho Maven:
+Example SHA-256 check for Maven:
 
 ~~~bash
 sha256sum payment-api-2.4.0.jar
 ~~~
 
-So sánh hash với baseline trước backup hoặc nguồn phát hành có thẩm quyền. Với Docker, ghi digest; với npm, đối chiếu integrity/tarball theo lockfile. Nếu không có baseline, ghi rõ giới hạn xác minh.
+Compare the hash against a pre-backup baseline or authoritative release source. For Docker, record the digest; for npm, compare integrity/tarball against lockfiles. If no baseline exists, explicitly document the verification limitation.
 
-### 10.3. Đo RPO và RTO thực tế
+### 10.3. Measure actual RPO and RTO
 
-Ghi lại:
+Record:
 
-- Thời điểm backup database và blob store.
-- Thời điểm sự cố giả lập.
-- Recovery point được chọn.
-- Thời điểm Nexus sẵn sàng đọc.
-- Thời điểm repository/client smoke test đạt.
-- Thời điểm dịch vụ được xác nhận đủ điều kiện phục vụ.
+- Database and blob store backup timestamps.
+- Simulated incident timestamp.
+- Selected recovery point.
+- Time Nexus became ready for reads.
+- Time repository/client smoke tests passed.
+- Time service was certified fit for traffic.
 
-Tính:
+Calculate:
 
-- **RPO thực tế:** thời gian từ dữ liệu cuối cùng có thể khôi phục đến thời điểm sự cố giả lập.
-- **RTO thực tế:** thời gian từ lúc bắt đầu phục hồi đến lúc hoàn thành các kiểm tra bắt buộc và có thể mở traffic theo quy trình.
+- **Actual RPO:** elapsed time from the latest recoverable data to the simulated incident time.
+- **Actual RTO:** elapsed time from starting recovery until mandatory checks pass and traffic can open per procedure.
 
-Nếu RPO thực tế lớn hơn 24 giờ hoặc RTO lớn hơn 4 giờ trong kịch bản lab, đề xuất thay đổi tần suất backup, phương án storage snapshot, dung lượng mạng, tài nguyên restore hoặc mức độ tự động hóa runbook.
+If actual RPO exceeds 24 hours or actual RTO exceeds 4 hours in the lab scenario, recommend changes to backup frequency, storage snapshot methods, network bandwidth, restore compute resources, or runbook automation.
 
-## 11. Bảng xử lý lỗi trong lab
+## 11. Lab Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Cleanup preview chọn release cần giữ | Policy áp dụng nhầm repository hoặc tiêu chí quá rộng | Gỡ policy khỏi release repository, điều chỉnh criteria và preview lại |
-| Component bị soft-delete nhưng dung lượng không giảm | Blob chưa được compact | Kiểm tra cleanup unused asset blobs và Compact Blob Store |
-| Compact task không chạy | Thiếu quyền, task chưa cấu hình cho blob store hoặc storage lỗi | Kiểm tra task log, quyền và blob store state |
-| Proxy cache bị xóa quá nhiều | Component Usage threshold quá ngắn hoặc component ít được tải nhưng vẫn cần cho build | Tăng thời hạn, thêm ngoại lệ hoặc giữ component quan trọng trong hosted |
-| Backup database thành công nhưng artifact tải lỗi | Blob store không cùng recovery point hoặc thiếu backup | Đối chiếu manifest, snapshot timestamp và storage restore |
-| Nexus khởi động nhưng component biến mất | Database và blob store không đồng bộ hoặc metadata thiếu | Kiểm tra log và lập Data Repair Plan |
-| Restore báo không truy cập blob store | Sai mount, bucket, credential hoặc permission | Kiểm tra storage endpoint, secret, owner và cấu hình blob store |
-| Node ID metrics không đúng sau restore | Thiếu hoặc đặt sai Node ID files | Phục hồi **$data-dir/keystores/node/** đúng vị trí trước startup |
-| RTO vượt mục tiêu | Blob store lớn, restore chậm, thiếu tài nguyên hoặc runbook chưa đầy đủ | Đo riêng thời gian DB, storage, startup và validation; tối ưu từng giai đoạn |
-| Backup không thể giải mã hoặc đọc | Thiếu key, checksum lỗi hoặc backup không đầy đủ | Kiểm tra secret/key escrow, backup manifest và restore thử định kỳ |
+| Cleanup preview selects releases to keep | Policy applied to wrong repository or overly broad criteria | Remove policy from release repository, tighten criteria, and preview again |
+| Component soft-deleted but disk usage unchanged | Blobs not yet compacted | Check cleanup unused asset blobs and Compact Blob Store |
+| Compact task does not run | Missing permissions, task not configured for blob store, or storage error | Check task logs, permissions, and blob store state |
+| Proxy cache pruned too aggressively | Component Usage threshold too short or infrequently fetched build dependency | Extend retention, add exceptions, or host critical components internally |
+| Database backup succeeds but artifact download fails | Blob store from different recovery point or missing backup | Check manifest, snapshot timestamps, and storage restore |
+| Nexus starts but components are missing | Database and blob store out of sync or missing metadata | Inspect logs and generate a Data Repair Plan |
+| Restore reports blob store inaccessible | Wrong mount, bucket, credentials, or permissions | Check storage endpoint, secrets, ownership, and blob store config |
+| Node ID metrics incorrect after restore | Missing or misplaced Node ID files | Restore **$data-dir/keystores/node/** to exact path before startup |
+| RTO exceeds target | Large blob store, slow restore, under-provisioned host, or incomplete runbook | Measure DB, storage, startup, and validation phases separately; optimize bottlenecks |
+| Backup cannot be decrypted or read | Missing key, checksum failure, or incomplete backup | Check secret/key escrow, backup manifest, and periodic restore tests |
 
-## 12. Bài nộp và tiêu chí đánh giá
+## 12. Deliverables and Evaluation Criteria
 
-Hoàn thiện biên bản thực hành với các mục sau:
+Complete the lab report with the following items:
 
 ### A. Retention policy
 
-- [ ] Inventory có owner, consumer, blob store và mức độ quan trọng.
-- [ ] Có retention matrix cho SNAPSHOT, proxy cache và release.
-- [ ] Đã tạo policy **maven-snapshots-30d**.
-- [ ] Đã tạo policy **maven-proxy-unused-120d**.
-- [ ] Policy được gán đúng repository.
-- [ ] Preview report được lưu và đã kiểm tra component bị chọn.
-- [ ] Release production được bảo vệ khỏi cleanup ngoài ý muốn.
-- [ ] Đã phân biệt soft delete và hard delete/compact.
+- [ ] Inventory lists owner, consumer, blob store, and criticality.
+- [ ] Retention matrix covers SNAPSHOTs, proxy caches, and releases.
+- [ ] Created policy **maven-snapshots-30d**.
+- [ ] Created policy **maven-proxy-unused-120d**.
+- [ ] Policies assigned to the proper repositories.
+- [ ] Preview reports saved and selected components reviewed.
+- [ ] Production releases protected against unintended cleanup.
+- [ ] Soft delete distinguished from hard delete/compaction.
 
-### B. Backup và restore
+### B. Backup and restore
 
-- [ ] RPO/RTO mục tiêu được xác định.
-- [ ] Database backend và backup method được ghi rõ.
-- [ ] Tất cả blob store được đưa vào backup plan.
-- [ ] Filesystem data và Node ID được bảo vệ.
-- [ ] Backup database và blob store có recovery point tương ứng.
-- [ ] Backup manifest có checksum và trạng thái từng thành phần.
-- [ ] Đã restore vào môi trường cô lập.
-- [ ] Đã kiểm tra Maven/npm/Docker artifact theo format đang dùng.
-- [ ] Đã đo RPO/RTO thực tế.
-- [ ] Có danh sách sai lệch, người phụ trách và hành động tiếp theo.
+- [ ] Target RPO/RTO defined.
+- [ ] Database backend and backup method documented.
+- [ ] All blob stores included in backup plan.
+- [ ] Filesystem data and Node ID protected.
+- [ ] Database and blob store backups share aligned recovery points.
+- [ ] Backup manifest includes checksums and status of each component.
+- [ ] Restored into an isolated environment.
+- [ ] Verified Maven/npm/Docker artifacts for formats in use.
+- [ ] Actual RPO/RTO measured.
+- [ ] List of gaps, owners, and next actions recorded.
 
-### C. Mẫu kết quả nghiệm thu
+### C. Acceptance results template
 
-| Chỉ số | Kết quả lab | Đạt/Không đạt |
+| Metric | Lab result | Pass/Fail |
 |---|---|---|
-| RPO mục tiêu | 24 giờ | — |
-| RPO thực tế | [điền] | [điền] |
-| RTO mục tiêu | 4 giờ | — |
-| RTO thực tế | [điền] | [điền] |
-| Cleanup preview reviewed | [điền] | [điền] |
-| Database restore | [điền] | [điền] |
-| Blob store restore | [điền] | [điền] |
-| Artifact checksum/digest | [điền] | [điền] |
-| Client smoke tests | [điền] | [điền] |
-| Open issues | [điền] | [điền] |
+| Target RPO | 24 hours | — |
+| Actual RPO | [fill in] | [fill in] |
+| Target RTO | 4 hours | — |
+| Actual RTO | [fill in] | [fill in] |
+| Cleanup preview reviewed | [fill in] | [fill in] |
+| Database restore | [fill in] | [fill in] |
+| Blob store restore | [fill in] | [fill in] |
+| Artifact checksum/digest | [fill in] | [fill in] |
+| Client smoke tests | [fill in] | [fill in] |
+| Open issues | [fill in] | [fill in] |
 
-Bài thực hành đạt khi policy chỉ nhắm đúng nhóm artifact đã duyệt, backup set có thể khôi phục database cùng blob store, artifact quan trọng tải lại được và RPO/RTO thực tế được đo bằng bằng chứng. Một backup job báo Success nhưng chưa từng restore thử chưa đủ để kết luận kế hoạch phục hồi đã sẵn sàng.
+The lab passes when cleanup policies target only approved artifact groups, the backup set restores both database and blob stores, critical artifacts can be downloaded, and actual RPO/RTO are measured with evidence. A backup job reporting Success without ever being restore-tested is insufficient to declare a recovery plan ready.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype: Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — tạo/gán policy, criteria theo format, preview, soft delete và compact blob store.
-- [Sonatype: Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html) — blob store, Node ID, application/data directory và database backup.
-- [Sonatype: Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html) — phương án backup/restore theo database và storage backend.
-- [Sonatype: Backup and Restore a PostgreSQL-Backed Deployment](https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html) — phối hợp PostgreSQL, blob store, filesystem và recovery point.
-- [Sonatype: Backup and Restore H2 Database](https://help.sonatype.com/en/configure-and-run-the-backup-task.html) — offline backup, Backup H2 Database task và restore.
-- [Sonatype: Tasks](https://help.sonatype.com/en/tasks.html) — cleanup, compact blob store và các task bảo trì.
-- [Sonatype: Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html) — tạo kế hoạch và thực thi reconciliation khi database và blob store không đồng bộ.
-- [Sonatype: Backup/Same-Site Restore](https://help.sonatype.com/en/backup-same-site-restore.html) — RPO/RTO và yêu cầu diễn tập phục hồi.
-
+- [Sonatype: Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — creating/assigning policies, format-specific criteria, preview, soft delete, and blob store compaction.
+- [Sonatype: Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html) — blob stores, Node ID, application/data directories, and database backups.
+- [Sonatype: Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html) — backup/restore approaches by database and storage backend.
+- [Sonatype: Backup and Restore a PostgreSQL-Backed Deployment](https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html) — coordinating PostgreSQL, blob stores, filesystem, and recovery points.
+- [Sonatype: Backup and Restore H2 Database](https://help.sonatype.com/en/configure-and-run-the-backup-task.html) — offline backup, Backup H2 Database task, and restore.
+- [Sonatype: Tasks](https://help.sonatype.com/en/tasks.html) — cleanup, blob store compaction, and maintenance tasks.
+- [Sonatype: Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html) — generating plans and executing reconciliation when database and blob stores are out of sync.
+- [Sonatype: Backup/Same-Site Restore](https://help.sonatype.com/en/backup-same-site-restore.html) — RPO/RTO and recovery drill requirements.

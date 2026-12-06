@@ -1,16 +1,16 @@
-# Giới hạn độ phức tạp của truy vấn để bảo vệ tài nguyên hệ thống
+# Limiting Query Complexity to Protect System Resources
 
-Một API truy vấn danh sách có thể rất dễ sử dụng lúc mới ra mắt: client gửi bộ lọc, sắp xếp, chọn trường và phân trang, server trả các tài nguyên phù hợp. Nhưng khi lượng dữ liệu, số lượng consumer và khả năng truy vấn tăng lên, **một request hợp lệ về cú pháp chưa chắc an toàn về chi phí**. Cùng endpoint `GET /v1/orders`, việc lọc theo mã đơn có thể mất vài mili giây, trong khi kết hợp hàng chục điều kiện `OR`, sắp xếp trên trường không có index, `expand` nhiều quan hệ và phân trang hàng triệu dòng có thể chiếm CPU, RAM, kết nối database và thời gian của các request khác.
+A list-query API can feel effortless at launch: clients pass filters, sorts, field projections, and pagination, and the server returns matching resources. Yet as data volume, consumer count, and query flexibility grow, **a syntactically valid request is not necessarily cost-safe**. On the exact same `GET /v1/orders` endpoint, filtering by order ID may take a few milliseconds, while combining dozens of `OR` branches, sorting on an unindexed field, `expand`ing multiple relationships, and paging millions of rows can saturate CPU, RAM, database connections, and starve unrelated traffic.
 
-Vì vậy, **giới hạn độ phức tạp của truy vấn là một phần của hợp đồng API**, không chỉ là cấu hình tối ưu hiệu năng bên trong server. Client cần biết khả năng truy vấn và các giới hạn được công bố; server cần **từ chối sớm** yêu cầu vượt ngân sách, **giới hạn tài nguyên thực sự** ở tầng thực thi, đồng thời trả phản hồi lỗi để client có thể sửa truy vấn mà không phải đoán.
+Therefore, **query complexity limits are part of the API contract**, not merely internal server tuning. Clients need to know supported query capabilities and published bounds; the server must **reject over-budget requests early**, **enforce hard resource limits** during execution, and return actionable errors so clients can simplify queries without guessing.
 
-Bài học thuộc chương **Thiết kế truy vấn, tập hợp và phân trang** của module `INTEGRATION_API_FUNDAMENTALS`. Nội dung tiếp cận API như hợp đồng giao tiếp giữa các hệ thống, kết nối ngữ nghĩa HTTP, representation và schema với độ tin cậy, bảo mật, hiệu năng, tương thích và nhu cầu tích hợp thực tế.
+This lesson belongs to the chapter **Designing Queries, Collections, and Pagination** of the `INTEGRATION_API_FUNDAMENTALS` module. It approaches APIs as communication contracts between systems, connecting HTTP semantics, representations, and schemas with reliability, security, performance, compatibility, and real-world integration needs.
 
-Trong bài, các con số như `limit <= 100`, tối đa 12 nút bộ lọc, thời gian thực thi 2 giây hoặc ngân sách 1.000 điểm là **chính sách minh họa**, **không phải quy định của HTTP hay ngưỡng tối ưu cho mọi hệ thống**. Ngưỡng vận hành thật phải được đo, kiểm thử, đánh giá theo dữ liệu, SLO và năng lực hạ tầng.
+Throughout this lesson, numbers like `limit <= 100`, max 12 filter nodes, 2-second execution timeout, or a 1,000-point budget are **illustrative policies**, **not HTTP mandates or universal optimal thresholds**. Real production thresholds must be measured, tested, and tuned to your data, SLOs, and infrastructure capacity.
 
-## 1. Vì sao cần bảo vệ hệ thống khỏi truy vấn quá phức tạp?
+## 1. Why Protect the System Against Overly Complex Queries?
 
-Xét ba request cùng tới collection đơn hàng:
+Consider three requests to the same orders collection:
 
 ```http
 GET /v1/orders?status=confirmed&limit=25 HTTP/1.1
@@ -27,46 +27,46 @@ GET /v1/orders?filter=(...many-OR-conditions...)&expand=items,payments,shipments
 Accept: application/json
 ```
 
-Request đầu có thể dùng index theo `tenantId`, `status` và khóa sắp xếp. Request thứ hai có thể cần sort nhiều bản ghi nếu chưa có index phù hợp. Request thứ ba có thể phát sinh nhiều phép nối hoặc nhiều truy vấn phụ và tạo **fan-out** dữ liệu lớn.
+The first can use an index on `tenantId`, `status`, and sort keys. The second may sort huge row sets if no matching index exists. The third can trigger multi-way joins or secondary queries causing massive data **fan-out**.
 
-Dù một API hỗ trợ các tham số `sort`, `filter` và `expand`, không có nghĩa **mọi tổ hợp** của chúng phải được phép.
+Even when an API supports `sort`, `filter`, and `expand`, not **every combination** of them should be permitted.
 
-### Hậu quả thường thấy
+### Common Consequences
 
-- **Database quá tải:** scan bảng lớn, sort tốn bộ nhớ, aggregate, join tăng kích thước kết quả trung gian.
-- **N+1 query:** lấy 100 đơn rồi mỗi đơn lại gọi riêng service thanh toán và vận chuyển.
-- **Kết nối cạn:** request chạy lâu giữ connection, transaction hoặc worker thread.
-- **Timeout dây chuyền:** gateway ngắt trước khi database ngừng xử lý; các retry tạo thêm tải.
-- **Noisy neighbor:** một tenant hoặc consumer tạo truy vấn nặng khiến tenant khác chậm theo.
-- **Chi phí bất ngờ:** băng thông, cache miss, memory, I/O và chi phí dịch vụ downstream tăng.
-- **Rủi ro bảo mật:** truy vấn có thể gây từ chối dịch vụ (DoS), thăm dò trường nhạy cảm hoặc vượt scope tenant nếu triển khai sai.
+- **Database saturation:** large table scans, memory-heavy sorts, aggregations, and joins inflating intermediate results.
+- **N+1 queries:** fetching 100 orders and calling payment and shipment services individually for each.
+- **Connection exhaustion:** slow requests pinning DB connections, transactions, or worker threads.
+- **Cascading timeouts:** gateways abort before the database stops working; client retries pile on more load.
+- **Noisy neighbor:** one tenant or consumer issuing heavy queries slows down every other tenant.
+- **Unexpected costs:** surging bandwidth, cache misses, memory, I/O, and downstream service bills.
+- **Security risks:** queries abused for denial of service (DoS), probing sensitive fields, or escaping tenant scope if mishandled.
 
-**GET là phương thức an toàn (safe) theo ngữ nghĩa HTTP, không phải lời bảo đảm rằng truy vấn rẻ hoặc ít tiêu thụ tài nguyên.** Một GET có thể hợp lệ và không yêu cầu thay đổi dữ liệu nhưng vẫn tốn CPU/IO rất lớn.
+**`GET` being safe under HTTP semantics does not mean a query is cheap or lightweight.** A valid read-only GET can still consume massive CPU and I/O.
 
-## 2. Định nghĩa “độ phức tạp” gồm những chiều nào?
+## 2. Which Dimensions Define "Complexity"?
 
-Không nên đo độ phức tạp bằng **độ dài URL** đơn thuần. Truy vấn ngắn như `sort=-largeTextField` có thể rất đắt; truy vấn dài gồm nhiều ID trên một index tốt có thể rẻ hơn. Các chiều cần đánh giá:
+Never measure complexity by **URL length** alone. A short query like `sort=-largeTextField` can be very expensive; a longer query listing several indexed IDs can be cheap. Evaluate across these dimensions:
 
-| Chiều | Ví dụ | Tài nguyên bị ảnh hưởng |
+| Dimension | Example | Impacted Resources |
 |---|---|---|
-| **Kích thước đầu ra** | `limit=100000` hoặc trả payload có nhiều trường | Băng thông, RAM, serialization |
-| **Độ sâu logic lọc** | `(A OR (B AND (C OR D)))` lồng nhiều cấp | Parser, planner, CPU |
-| **Số nút/nhánh lọc** | Hàng trăm điều kiện `OR`, `IN` với hàng nghìn phần tử | Query planning, index, CPU |
-| **Loại toán tử** | `contains`, regex, fuzzy matching, wildcard đầu chuỗi | Scan, CPU, ReDoS |
-| **Sắp xếp** | Sort trên biểu thức tính toán hoặc trường không có index | CPU, memory, disk spill |
-| **Join/expand** | `expand=items,payments,shipments` | DB joins, fan-out, downstream RPC |
-| **Aggregate** | Count distinct, group-by nhiều chiều | Memory, scan, CPU |
-| **Độ sâu phân trang** | `offset=500000` | I/O, đọc/bỏ qua nhiều dòng |
-| **Tần suất và đồng thời** | 100 request nặng đồng thời | Queue, connection pool, tải tổng |
-| **Kích thước dữ liệu theo tenant** | Tenant có 10 triệu đơn | Chi phí không đồng đều theo phân vùng |
-| **Khả năng chọn lọc** | `status=confirmed` khớp 99% dữ liệu | Số dòng cần đọc |
-| **Độ mới và nhất quán** | Tổng số bản ghi chính xác theo snapshot | Khóa, tính toán, thời gian xử lý |
+| **Output size** | `limit=100000` or wide field payloads | Bandwidth, RAM, serialization |
+| **Filter logic depth** | Deeply nested `(A OR (B AND (C OR D)))` | Parser, planner, CPU |
+| **Filter node/branch count** | Hundreds of `OR` branches, thousands of `IN` elements | Query planning, indexes, CPU |
+| **Operator cost** | `contains`, regex, fuzzy match, leading wildcards | Scans, CPU, ReDoS |
+| **Sorting** | Computed expressions or unindexed columns | CPU, RAM, disk spill |
+| **Join / expand** | `expand=items,payments,shipments` | DB joins, fan-out, downstream RPCs |
+| **Aggregation** | Count distinct, high-dimensional group-by | RAM, scans, CPU |
+| **Pagination depth** | `offset=500000` | I/O, reading/skipping vast rows |
+| **Rate and concurrency** | 100 heavy queries concurrently | Queues, connection pools, total load |
+| **Per-tenant data volume** | Tenant holding 10 million orders | Skewed cost across partitions |
+| **Selectivity** | `status=confirmed` matches 99% of data | Rows needing inspection |
+| **Freshness and consistency** | Exact total count on a snapshot | Locks, compute, duration |
 
-Thay vì một cờ `tooComplex`, thiết kế thường cần **một tập giới hạn cứng** và **ngân sách chi phí tương đối**. Giới hạn cứng dễ kiểm tra trước khi truy cập database; ước lượng chi phí giúp phát hiện tổ hợp rất nặng dù từng tham số riêng lẻ đều hợp lệ.
+Rather than a single `tooComplex` flag, designs usually pair **hard structural limits** with a **relative cost budget**. Hard limits reject cheaply before touching the database; cost estimation catches heavy combinations even when every single parameter stays within its individual limit.
 
-## 3. Hợp đồng truy vấn minh họa cho collection đơn hàng
+## 3. Illustrative Query Contract for an Orders Collection
 
-Giả sử API có endpoint:
+Suppose an API exposes:
 
 ```http
 GET /v1/orders?status=confirmed&createdFrom=2026-01-01T00%3A00%3A00Z&sort=-createdAt,id&limit=25 HTTP/1.1
@@ -74,36 +74,36 @@ Accept: application/json
 Authorization: Bearer <token>
 ```
 
-Để tập trung vào thiết kế, ta giả định:
+To focus on design, assume:
 
-- Mọi request chỉ được truy vấn **đơn hàng trong tenant và phạm vi quyền hiện tại**.
-- Các tham số `status` và `createdFrom` là cú pháp query được tài liệu hóa.
-- `sort=-createdAt,id` nghĩa là `createdAt DESC, id ASC` theo quy ước API.
-- `limit` mặc định 25 và tối đa 100.
-- Client dùng `cursor` để lấy trang tiếp theo; không được tự phân tích cursor.
-- Một số truy vấn không được phép dùng `expand` hoặc `aggregate`; nếu có hỗ trợ thì phải định nghĩa riêng.
+- Every request queries **only orders within the caller's current tenant and permission scope**.
+- `status` and `createdFrom` follow documented query syntax.
+- `sort=-createdAt,id` means `createdAt DESC, id ASC` per API convention.
+- `limit` defaults to 25 and maxes at 100.
+- Clients use `cursor` for next pages without parsing cursor internals.
+- Certain queries disallow `expand` or `aggregate`; where supported, each has explicit bounds.
 
-### Bảng chính sách minh họa
+### Illustrative Policy Table
 
-| Thành phần | Chính sách ví dụ | Lý do |
+| Component | Example Policy | Rationale |
 |---|---|---|
-| `limit` | Mặc định 25, tối đa 100 | Chặn response quá lớn |
-| `filter` | Tối đa 12 node, depth tối đa 3 | Hạn chế parser/planner |
-| `OR` | Tối đa 4 nhánh trong một nhóm | Giảm các tổ hợp khó tối ưu |
-| `IN` | Tối đa 50 giá trị trên field được hỗ trợ | Giảm kích thước kế hoạch |
-| `sort` | Tối đa 2 khóa business + tie-breaker ID | Giới hạn sort và bảo đảm total order |
-| `expand` | Tối đa 2 quan hệ; không cho lồng tùy ý | Hạn chế fan-out |
-| `fields` | Chỉ tên trường thuộc allowlist, giới hạn số lượng | Tránh projection bất ngờ |
-| `offset` | Không hỗ trợ hoặc tối đa 1.000 cho API legacy | Hạn chế deep offset |
-| `cursor` | Opaque, bị ràng buộc với filter/sort/tenant | Bảo vệ tính đúng của phân trang |
-| `regex` | Không hỗ trợ ở endpoint này | Tránh ReDoS/full scan ngoài kiểm soát |
-| Chi phí ước lượng | Tối đa 1.000 điểm theo mô hình nội bộ | Chặn tổ hợp nặng |
-| Thời gian chạy truy vấn | Deadline minh họa 2 giây | Giữ SLO và tài nguyên |
-| Đồng thời per-tenant | Ví dụ 5 truy vấn nặng | Giảm noisy neighbor |
+| `limit` | Default 25, max 100 | Bounds response payload size |
+| `filter` | Max 12 nodes, max depth 3 | Bounds parser and planner work |
+| `OR` | Max 4 branches per group | Curbs hard-to-optimize combinations |
+| `IN` | Max 50 values on supported fields | Bounds plan size |
+| `sort` | Max 2 business keys + ID tie-breaker | Limits sort cost and ensures total order |
+| `expand` | Max 2 relationships; no arbitrary nesting | Bounds fan-out |
+| `fields` | Allowlisted names only, max count enforced | Prevents unexpected projections |
+| `offset` | Disallowed or capped at 1,000 for legacy APIs | Prevents deep-offset scans |
+| `cursor` | Opaque, bound to filter/sort/tenant | Protects pagination correctness |
+| `regex` | Unsupported on this endpoint | Prevents ReDoS and uncontrolled scans |
+| Estimated cost | Max 1,000 points per internal model | Blocks costly combinations |
+| Query runtime | Illustrative 2-second deadline | Protects SLOs and shared resources |
+| Per-tenant concurrency | E.g., 5 heavy queries | Mitigates noisy neighbors |
 
-Các con số chỉ là **một cấu hình thử nghiệm**. Không được sao chép vào hệ thống thật mà không xét số bản ghi, hạ tầng, peak traffic, độ chọn lọc, cache, quyền và ngân sách SLO.
+These figures are strictly **an example configuration**. Never copy them into production without evaluating row counts, infrastructure, peak traffic, selectivity, caching, permissions, and SLO budgets.
 
-### Ví dụ phản hồi có cấu trúc
+### Structured Response Example
 
 ```http
 HTTP/1.1 200 OK
@@ -122,36 +122,36 @@ Cache-Control: private, no-store
 }
 ```
 
-`page.limit` là giá trị áp dụng; số phần tử thực tế có thể nhỏ hơn limit. `nextCursor` là giá trị ví dụ, server có thể trả `null` hoặc bỏ trường khi hết trang, nhưng **phải thống nhất contract**.
+`page.limit` shows the applied limit; actual item counts can be smaller. `nextCursor` is illustrative; servers may return `null` or omit the field on the final page, provided **the contract is consistent**.
 
-## 4. Lớp bảo vệ thứ nhất: cú pháp truy vấn hữu hạn và allowlist
+## 4. First Layer of Defense: Bounded Query Syntax and Allowlists
 
-Một API cho client gửi mọi chuỗi SQL-like rồi ghép trực tiếp thành truy vấn là rủi ro cả về **chi phí** lẫn **injection**. Thay vào đó nên có **ngôn ngữ truy vấn nhỏ, được kiểm soát và tài liệu hóa**.
+Letting clients submit arbitrary SQL-like strings concatenated straight into queries threatens both **cost** and **injection**. Use a **small, controlled, well-documented query language**.
 
-Ví dụ API chỉ hỗ trợ:
+For example, the API supports only:
 
 ```text
 status        : eq, in
 createdAt     : gte, lte
 customerId    : eq
 totalAmount   : gte, lte
-sort          : createdAt, id, totalAmount (theo policy)
-limit         : integer trong khoảng đã công bố
+sort          : createdAt, id, totalAmount (per policy)
+limit         : integer within published bounds
 cursor        : opaque string
 ```
 
-Đối với người dùng, danh sách trường/toán tử được phép là **một phần của hợp đồng**. Với nhà cung cấp, đó là ranh giới để ánh xạ query sang truy vấn database an toàn.
+For consumers, the allowed field/operator list is **part of the contract**. For providers, it is the boundary for safely mapping queries to database statements.
 
-### Không nhận “tên cột bất kỳ”
+### Never Accept "Any Column Name"
 
-**Không nên:**
+**Avoid:**
 
 ```typescript
-// VÍ DỤ SAI: không đưa tên cột client tự nhập thẳng vào SQL.
+// WRONG EXAMPLE: never splice client-supplied column names straight into SQL.
 const sql = "SELECT * FROM orders ORDER BY " + request.query.sort;
 ```
 
-Việc dùng prepared statement cho **giá trị** không tự giải quyết vấn đề **SQL identifier** như tên cột hay chiều sắp xếp. Server cần **allowlist + ánh xạ sang cột/biểu thức đã biết**, ví dụ:
+Using prepared statements for **values** does not solve **SQL identifiers** like column names or sort directions. The server must maintain an **allowlist + mapping to known columns/expressions**, e.g.:
 
 ```typescript
 const sortColumns = {
@@ -168,25 +168,25 @@ function sqlSortColumn(field: string): string {
 }
 ```
 
-Đây là pseudocode; lúc xây SQL thật vẫn phải dùng binding cho **giá trị lọc**, kiểm tra chiều sort chỉ `ASC`/`DESC` đã cho phép và áp dụng tenant filter tin cậy.
+This is pseudocode; real SQL builders must still bind **filter values**, restrict sort directions strictly to `ASC`/`DESC`, and apply trusted tenant scoping.
 
-### Trả lỗi sớm khi request ngoài hợp đồng
+### Fail Early When Requests Exceed the Contract
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders?sort=rawDatabaseExpression&limit=25 HTTP/1.1
 ```
 
-Server nên từ chối thay vì “thử chạy” biểu thức từ client. Status như `400 Bad Request` phù hợp nếu tham số không hợp lệ theo contract. Client cần nhận mã lỗi ổn định, ví dụ `UNSUPPORTED_SORT_FIELD`, thay vì phụ thuộc vào câu thông báo tiếng Việt/Anh.
+Reject rather than "trying to run" client expressions. `400 Bad Request` fits invalid parameters per contract. Return stable machine codes like `UNSUPPORTED_SORT_FIELD` so clients do not parse localized messages.
 
-## 5. Giới hạn filter: node, depth, OR, IN và toán tử đắt tiền
+## 5. Filter Limits: Nodes, Depth, `OR`, `IN`, and Expensive Operators
 
-Filter thường là nguồn tạo chi phí không lường trước. Không đủ nếu chỉ giới hạn “tối đa 10 điều kiện” theo số dấu `=`, vì cú pháp có thể chứa cấu trúc lồng nhau, nhiều nhánh `OR` hoặc danh sách giá trị lớn.
+Filters are a frequent source of unpredictable cost. Capping "at most 10 conditions" by counting `=` signs fails when syntax allows nested groups, wide `OR`s, or huge lists.
 
-### 5.1. Cây biểu thức (AST) để phân tích
+### 5.1. Expression Tree (AST) for Analysis
 
-Một biểu thức dạng:
+An expression like:
 
 ```text
 (status = confirmed OR status = shipped)
@@ -194,7 +194,7 @@ AND createdAt >= 2026-01-01T00:00:00Z
 AND (totalAmount >= 100000)
 ```
 
-có thể được chuyển thành cây:
+parses into a tree:
 
 ```mermaid
 flowchart TB
@@ -205,26 +205,26 @@ flowchart TB
     B --> F["status = shipped"]
 ```
 
-Sau khi parse thành AST, server có thể đếm chính xác:
+Once parsed into an AST, the server accurately measures:
 
-- **Tổng số node**: operator và predicate.
-- **Độ sâu**: số tầng expression lồng nhau.
-- **Số nhánh OR**: mức fan-out logic.
-- **Số phần tử IN**: kích thước của danh sách.
-- **Loại toán tử**: so sánh theo index, prefix matching, fuzzy, full-text...
-- **Số trường khác nhau** và cách kết hợp, nếu policy quan tâm.
+- **Total node count:** operators and predicates.
+- **Depth:** nesting levels.
+- **`OR` branch count:** logical fan-out.
+- **`IN` element count:** list size.
+- **Operator types:** indexed comparisons, prefix matching, fuzzy, full-text...
+- **Distinct fields** and combinations, where policy restricts them.
 
-Không nên áp dụng giới hạn trước khi decode và parse rồi tin rằng độ dài chuỗi đã bảo vệ đủ. Một biểu thức ngắn nhưng có toán tử tốn tài nguyên vẫn có thể nguy hiểm.
+Never check limits only before decoding/parsing assuming string length protects you. Short expressions using costly operators can still be dangerous.
 
-### 5.2. OR và IN làm kế hoạch biến động
+### 5.2. `OR` and `IN` Cause Unpredictable Query Plans
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders?status=in:(draft,confirmed,shipped)&limit=25 HTTP/1.1
 ```
 
-là một hợp đồng query giả định và có thể chuyển về điều kiện theo danh sách nhỏ. Nhưng:
+uses a hypothetical query contract mapping to a small list predicate. Yet:
 
 ```text
 customerId IN (10000 values)
@@ -232,66 +232,66 @@ OR notes CONTAINS "..."
 OR totalAmount >= 0
 ```
 
-có thể khiến tập kết quả quá rộng hoặc planner khó tìm kế hoạch tốt.
+can match huge sets or prevent efficient index plans.
 
-Giới hạn số phần tử `IN` và nhóm `OR` giúp tránh input cực đoan, nhưng **không thay thế đo chi phí truy vấn thực**. Đôi khi một nhóm OR nhỏ vẫn gây scan lớn vì trường không có index và độ chọn lọc thấp.
+Capping `IN` elements and `OR` groups eliminates extremes, yet **never replaces measuring real query costs**. Even a small `OR` over unindexed, low-selectivity columns can force a large scan.
 
-### 5.3. Regex, contains và wildcard
+### 5.3. Regex, `contains`, and Wildcards
 
-Các toán tử tìm kiếm có mức chi phí khác nhau:
+Search operators vary drastically in cost:
 
-| Toán tử giả định | Ví dụ | Nguy cơ |
+| Hypothetical Operator | Example | Risk |
 |---|---|---|
-| `eq` trên ID có index | `customerId = cus_17` | Thường thấp nếu dữ liệu/index phù hợp |
-| `gte/lte` trên thời gian có index | Khoảng `createdAt` | Phụ thuộc kích thước khoảng và sort |
-| `prefix` trên chuỗi | `name STARTS_WITH "Lan"` | Có thể tối ưu tùy collation/index |
-| `contains` | `note CONTAINS "sale"` | Có thể cần full scan nếu không có search index |
-| `regex` | Regex do client gửi | Có thể gây regex backtracking, scan, ReDoS |
-| `fuzzy` | So gần đúng trên văn bản | Có thể cần search engine hoặc thuật toán đắt |
-| `geoWithin` | Tìm theo hình đa giác lớn | Chi phí phụ thuộc hình học và index |
+| `eq` on indexed ID | `customerId = cus_17` | Usually low with proper data/indexes |
+| `gte`/`lte` on indexed timestamp | `createdAt` range | Depends on range span and sort |
+| `prefix` on string | `name STARTS_WITH "Lan"` | Optimizable depending on collation/index |
+| `contains` | `note CONTAINS "sale"` | May require full scan without a search index |
+| `regex` | Client-supplied regex | Risks regex backtracking, scans, ReDoS |
+| `fuzzy` | Approximate text match | Requires search engine or costly algorithms |
+| `geoWithin` | Large polygon lookup | Cost depends on geometry and spatial indexes |
 
-Nếu sản phẩm không cần regex tổng quát, **không hỗ trợ** là lựa chọn hợp lý. Nếu cần, phải dùng engine phù hợp, giới hạn độ dài/mẫu, thời gian và không gian tìm kiếm; một regex “hợp lệ” vẫn có thể nguy hiểm với input dài.
+If the product does not genuinely need general regexes, **disallow them**. If needed, use an appropriate engine and bound pattern length, complexity, execution time, and search scope; even a "valid" regex can stall on long inputs.
 
-## 6. Sort: số khóa, index, giá trị null và total order
+## 6. Sorting: Key Count, Indexes, Nulls, and Total Order
 
-Sort không chỉ là thao tác trình bày. Với hàng triệu bản ghi, sort sai trường có thể làm database duyệt/sắp xếp rất nhiều dữ liệu.
+Sorting is not merely presentation. Across millions of rows, sorting on the wrong column forces huge scans or disk spills.
 
-### Giới hạn khóa sắp xếp
+### Bounding Sort Keys
 
-Ví dụ hợp đồng cho phép:
+An example contract permits:
 
 ```http
 GET /v1/orders?sort=-createdAt,id&limit=25 HTTP/1.1
 ```
 
-Trong đó:
+Here:
 
-- `createdAt DESC` xác định thứ tự chính.
-- `id ASC` là **tie-breaker duy nhất** để tạo total order.
-- Nếu client bỏ `id`, server có thể **tự bổ sung tie-breaker cố định** theo contract.
-- Chỉ cho sort những field được đánh giá chi phí/index và có ý nghĩa đối với consumer.
+- `createdAt DESC` defines primary order.
+- `id ASC` acts as a **unique tie-breaker** establishing total order.
+- If the client omits `id`, the server **appends a fixed tie-breaker** per contract.
+- Only fields vetted for cost/indexing and meaningful to consumers are sortable.
 
-Không nên âm thầm chấp nhận `sort=-notesText,-customerName,-paymentHistory.totalAmount` trên collection mà chưa đo chi phí.
+Never silently accept `sort=-notesText,-customerName,-paymentHistory.totalAmount` without measuring cost.
 
-### Ổn định thứ tự và giới hạn độ sâu
+### Order Stability and Depth Limits
 
-`ORDER BY created_at DESC` một mình không định nghĩa thứ tự giữa các đơn cùng timestamp. Cursor có thể bị trùng/bỏ sót item khi thiếu khóa duy nhất. Thêm `id` bảo đảm thứ tự **xác định trong một snapshot của dữ liệu**, nhưng không tự bảo đảm tập kết quả bất biến khi dữ liệu đổi giữa các trang.
+`ORDER BY created_at DESC` alone leaves tied timestamps unordered. Cursors duplicate or omit items without a unique secondary key. Appending `id` guarantees **deterministic order within a snapshot**, though not immutable membership across mutating pages.
 
-### Null/collation/timezone cũng là contract
+### Nulls, Collation, and Timezones Belong to the Contract
 
-Nếu sort theo tên, phải xác định cách so sánh chữ hoa/thường và dấu theo collation. Nếu sort theo số tiền, đơn vị và chuyển đổi currency có thể ảnh hưởng thứ tự. Nếu có `null`, phải quy định null đứng đầu/cuối hoặc không hỗ trợ sort trường nullable. Không để việc đổi database làm thay đổi thứ tự công khai mà không đánh giá tương thích.
+For name sorts, specify case and diacritic collation rules. For amounts, specify units and currency conversion rules. For nullable fields, define nulls first/last or disallow sorting on nullable fields. Never let a database swap alter public sort order without compatibility review.
 
-## 7. Pagination: giới hạn page size vẫn chưa đủ
+## 7. Pagination: Capping Page Size Alone Is Not Enough
 
-Một API có `limit <= 100` vẫn có thể bị quá tải bởi:
+An API enforcing `limit <= 100` can still be overwhelmed by:
 
 ```http
 GET /v1/orders?limit=100&offset=9000000 HTTP/1.1
 ```
 
-Dù cuối cùng chỉ trả 100 bản ghi, nhiều cách thực thi OFFSET phải **duyệt hoặc bỏ qua lượng lớn hàng trước đó**. Chi phí thường tăng theo độ sâu offset và cách query/index được triển khai.
+Despite returning only 100 rows, typical `OFFSET` execution must **walk or skip vast preceding rows**. Cost grows with offset depth, query shape, and indexing.
 
-### 7.1. Offset pagination
+### 7.1. Offset Pagination
 
 ```sql
 SELECT id, status, created_at
@@ -301,24 +301,24 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Ưu điểm: dễ hiểu, hỗ trợ UI nhảy trang khi dữ liệu nhỏ, tương đối đơn giản. Nhưng deep offset có thể tốn tài nguyên và dữ liệu mới thêm/xóa giữa các trang làm item trùng hoặc mất trong trải nghiệm duyệt.
+Pros: intuitive, supports page-number jumping on small datasets, simple. Cons: deep offsets consume heavy resources, and inserts/deletes between pages cause duplicates or omissions.
 
-Chính sách có thể:
+Policy options:
 
-- Chỉ cho offset trong một phạm vi nhỏ, ví dụ `0..1000`.
-- Dùng cursor cho duyệt sâu.
-- Không cho offset trên những collection có dữ liệu rất lớn.
-- Tách trường hợp cần **xuất toàn bộ** sang job bất đồng bộ.
+- Restrict offset to small ranges, e.g., `0..1000`.
+- Require cursors for deep traversal.
+- Disallow offset entirely on massive collections.
+- Offload **full-dataset exports** to asynchronous jobs.
 
-### 7.2. Cursor/keyset pagination
+### 7.2. Cursor/Keyset Pagination
 
-Một request:
+Request:
 
 ```http
 GET /v1/orders?status=confirmed&sort=-createdAt,-id&limit=25 HTTP/1.1
 ```
 
-Server trả:
+Server response:
 
 ```json
 {
@@ -333,13 +333,13 @@ Server trả:
 }
 ```
 
-Trang tiếp theo:
+Next page:
 
 ```http
 GET /v1/orders?status=confirmed&sort=-createdAt,-id&limit=25&cursor=opaque-signed-or-encrypted-token HTTP/1.1
 ```
 
-Với sort cả hai khóa giảm dần, keyset SQL có thể có điều kiện:
+When both keys sort descending, keyset SQL uses:
 
 ```sql
 SELECT id, status, created_at
@@ -354,119 +354,119 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size_plus_one;
 ```
 
-Đây là **ví dụ có hai khóa cùng giảm dần**. Nếu chiều sort khác nhau, predicate keyset phải tương ứng; không sao chép công thức này cho `createdAt DESC, id ASC`.
+This **example assumes both keys sort descending**. For mixed directions, adapt the predicate accordingly—never reuse this formula blindly for `createdAt DESC, id ASC`.
 
-Cursor nên:
+Cursors should:
 
-- **Opaque** với client; không giả định token chứa ID đọc được.
-- Bị ràng buộc với filter, sort, tenant và quyền nếu cần.
-- Có tuổi thọ/phiên bản định dạng hợp lý; từ chối token bị sửa, hết hạn hoặc dùng với filter khác.
-- Không nhúng dữ liệu bí mật dạng dễ đọc nếu không có lý do; ký hoặc mã hóa phù hợp mô hình đe dọa.
-- Duy trì một giới hạn page size.
-- Có phương án xử lý khi dữ liệu đổi giữa các lần đọc.
+- Be **opaque** to clients; never assume readable embedded IDs.
+- Bind to filters, sort, tenant, and permissions where needed.
+- Have bounded lifetimes and format versions; reject tampered, expired, or query-mismatched tokens.
+- Avoid leaking plaintext secrets; sign or encrypt per threat model.
+- Enforce page-size caps.
+- Define behavior when data mutates between reads.
 
-**Cursor không đồng nghĩa snapshot.** Keyset thường giảm vấn đề deep offset, nhưng record bị xóa, thêm, sửa sort key hoặc quyền thay đổi có thể làm kết quả qua nhiều trang không phản ánh một tập bất biến. Nếu cần báo cáo tại đúng một thời điểm, dùng snapshot/version token hoặc job phù hợp.
+**Cursors do not equal snapshots.** Keyset avoids deep-offset costs, yet deletes, inserts, sort-key edits, or permission changes still alter multi-page results. Point-in-time reports need snapshot/version tokens or export jobs.
 
-## 8. Expand và nested data: fan-out có thể bùng nổ
+## 8. `expand` and Nested Data: Fan-Out Can Explode
 
-Truy vấn:
+Query:
 
 ```http
 GET /v1/orders?limit=100&expand=items,payments,shipments HTTP/1.1
 ```
 
-có thể đơn giản với vài đơn, nhưng giả sử mỗi đơn có:
+looks harmless for a few orders, yet suppose each order has:
 
-- 5 dòng hàng.
-- 3 khoản thanh toán.
-- 4 đợt vận chuyển.
+- 5 line items.
+- 3 payments.
+- 4 shipments.
 
-Nếu ORM/SQL join trực tiếp **ba quan hệ một-nhiều cùng lúc**, kết quả trung gian có thể tới `5 × 3 × 4 = 60` hàng cho **một đơn**, hoặc `6.000` hàng cho 100 đơn trước khi ghép representation, dù response cuối chỉ có 100 đơn. Đây là ví dụ **cardinality multiplication**, không phải công thức cố định cho mọi query plan.
+If an ORM/SQL query JOINs **all three 1:N relationships simultaneously**, intermediate rows can reach `5 × 3 × 4 = 60` rows for **one order**, or `6,000` rows for 100 orders before deduplicating into 100 JSON objects. That illustrates **cardinality multiplication**, not a fixed formula for every query plan.
 
-Nếu dùng N+1, API có thể gọi:
+With N+1 loading instead, the API runs:
 
 ```text
-1 query lấy 100 đơn
-100 query lấy items
-100 query lấy payments
-100 query lấy shipments
+1 query   for 100 orders
+100 queries for items
+100 queries for payments
+100 queries for shipments
 --------------------------------
-301 query nội bộ
+301 internal queries
 ```
 
-Cả hai trường hợp đều có thể đắt. Server nên đánh giá **fan-out dự kiến** thay vì chỉ đếm số field `expand`.
+Both extremes are expensive. Measure and bound **expected fan-out**, not just the count of `expand` names.
 
-### Giới hạn được công bố
+### Published Bounds
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- Cho phép `expand=items` và `expand=payments`, nhưng không cho cả `shipments.events` lồng không giới hạn.
-- Tối đa hai quan hệ mở rộng; độ sâu tối đa một tầng.
-- Mỗi collection lồng nhau cũng có giới hạn hoặc phải phân trang riêng.
-- Không mở rộng các field có thể kéo dữ liệu từ service downstream đắt tiền nếu chưa có ngân sách.
-- Một số expand có thể bị cấm khi `limit` lớn, ví dụ `expand=items` chỉ cho `limit <= 25`.
+- Allow `expand=items` and `expand=payments`, yet forbid unbounded nested `shipments.events`.
+- Max two expanded relations; max nesting depth 1.
+- Bound embedded child collections or require separate child pagination.
+- Disallow expanding fields calling expensive downstream services unless budgeted.
+- Tighten limits on heavy expands, e.g., `expand=items` requires `limit <= 25`.
 
-**Không nên gộp toàn bộ cây dữ liệu vào một response** chỉ để tránh thêm request nếu cái giá là làm mọi request nặng và khó giới hạn.
+**Never stuff an entire object graph into one response** just to save round trips if every call becomes slow and unscalable.
 
-### Các phương án triển khai
+### Implementation Patterns
 
-- Batch-load theo danh sách ID thay vì N+1.
-- Truy vấn riêng từng quan hệ và hợp nhất an toàn, có giới hạn số item.
-- Dùng field selection hoặc API phụ như `GET /orders/{id}/shipments?limit=...`.
-- Tạo read model/materialized view khi nhu cầu truy vấn lặp thường xuyên.
-- Tách export/report tổng hợp sang async job.
+- Batch-load by ID lists instead of N+1 loops.
+- Query each relation separately and assemble safely with item caps.
+- Use field selection or child endpoints like `GET /orders/{id}/shipments?limit=...`.
+- Build read models / materialized views for frequent heavy patterns.
+- Move large aggregate reports to async jobs.
 
-Mọi lựa chọn phải giữ **authorization theo quan hệ**: có quyền xem order không tự động có quyền xem mọi payment detail.
+Every approach must enforce **per-relationship authorization**: permission to view an order never automatically grants permission to view all payment details.
 
-## 9. Field selection không luôn đồng nghĩa rẻ hơn
+## 9. Field Selection Is Not Always Cheaper
 
-API có thể hỗ trợ:
+An API may support:
 
 ```http
 GET /v1/orders?fields=id,status,createdAt&limit=100 HTTP/1.1
 ```
 
-Projection thường giảm payload nhưng có những bẫy:
+Projections shrink payloads yet have hidden traps:
 
-- Trường tính toán `totalRefunded` có thể cần gọi dịch vụ thanh toán hoặc aggregate.
-- Trường `riskScore` có thể kích hoạt model inference đắt tiền.
-- Một nested field `customer.address.history` có thể đi qua nhiều quan hệ.
-- Trả ít byte không bảo đảm truy vấn DB ít công hơn.
+- Derived field `totalRefunded` may require calling a payment service or aggregating rows.
+- `riskScore` may trigger expensive ML inference.
+- Nested `customer.address.history` may traverse multiple joins.
+- Fewer output bytes do not guarantee less DB work.
 
-Do đó **`fields` cũng cần allowlist và chi phí**. Nếu client chọn trường nặng, server có thể yêu cầu một endpoint chuyên dụng, giới hạn page size nhỏ hơn hoặc job async.
+Hence **`fields` also needs allowlists and cost weights**. If clients request heavy derived fields, route to a specialized endpoint, tighten page limits, or use async jobs.
 
-### Ví dụ mô hình “weight” cho field
+### Example Field "Weight" Model
 
-| Field | Chi phí minh họa | Lý do |
+| Field | Illustrative Cost | Rationale |
 |---|---:|---|
-| `id` | 1 | Cột khóa có sẵn |
-| `status` | 1 | Thuộc tính đơn giản |
-| `createdAt` | 1 | Thuộc tính đơn giản |
-| `totalAmount` | 2 | Có thể là giá trị lưu sẵn |
-| `itemCount` | 5 | Cần aggregate nếu không materialized |
-| `paymentSummary` | 15 | Có thể cần truy vấn quan hệ/dịch vụ |
+| `id` | 1 | Existing primary column |
+| `status` | 1 | Simple scalar attribute |
+| `createdAt` | 1 | Simple scalar attribute |
+| `totalAmount` | 2 | Likely stored column |
+| `itemCount` | 5 | Needs aggregation unless materialized |
+| `paymentSummary` | 15 | Requires related query or service call |
 
-**Điểm chỉ là thước đo tương đối**, không phải chi phí CPU thực hay cam kết độ trễ. Nếu đổi cách lưu trữ, trọng số có thể phải điều chỉnh mà không thay đổi semantics của field.
+**Points are strictly relative heuristics**, not exact CPU cost or latency promises. Changing storage layouts may warrant re-weighting without altering field semantics.
 
-## 10. Aggregate, count, group-by và export: tách truy vấn tương tác với công việc lớn
+## 10. Aggregates, Counts, Group-By, and Exports: Separate Interactive Queries from Heavy Work
 
-Một collection endpoint có thể cung cấp:
+A collection endpoint might offer:
 
 ```http
 GET /v1/orders?status=confirmed&includeTotalCount=true&limit=25 HTTP/1.1
 ```
 
-Nhưng `totalCount` chính xác có thể cần quét/đếm rất nhiều bản ghi cho filter phức tạp, kể cả khi client chỉ lấy 25 item. Nếu luôn trả `totalCount`, API có thể tạo tải âm thầm ở mọi request.
+Yet exact `totalCount` can scan/count massive sets under complex filters even when returning only 25 items. Always returning `totalCount` imposes silent overhead on every call.
 
-### Lựa chọn hợp đồng
+### Contract Options
 
-1. **Không trả totalCount mặc định:** client dựa vào `hasMore`/`nextCursor`.
-2. **Chỉ trả count khi yêu cầu và được phép:** có giới hạn query và chi phí cao hơn.
-3. **Trả count ước lượng:** phải ghi rõ là approximation, không dùng làm số liệu kế toán.
-4. **Trả count từ snapshot/index/materialized view:** chấp nhận độ trễ cập nhật đã công bố.
-5. **Tạo job cho báo cáo chính xác trên tập lớn:** có trạng thái, giới hạn và quyền riêng.
+1. **Omit `totalCount` by default:** clients rely on `hasMore`/`nextCursor`.
+2. **Compute count only when requested and allowed:** subject to tighter query bounds and higher cost weight.
+3. **Return estimated counts:** explicitly labeled as approximations, never used for accounting.
+4. **Serve counts from snapshots/indexes/materialized views:** accepting published freshness lag.
+5. **Use jobs for large exact reports:** with status tracking, quotas, and permissions.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -483,24 +483,24 @@ Ví dụ:
 }
 ```
 
-Đây là schema ví dụ; tên `accuracy` và `asOf` do API tự định nghĩa. Không nên lấy `estimated` rồi hiển thị như số kiểm toán chính xác.
+This schema is illustrative; `accuracy` and `asOf` are API-defined fields. Never present `estimated` figures as exact audit numbers.
 
-### Group-by và high-cardinality aggregation
+### Group-By and High-Cardinality Aggregation
 
-`GROUP BY tenantId, customerId, skuId, day` có thể tạo số nhóm cực lớn. Nếu API cho group-by tùy ý, giới hạn:
+`GROUP BY tenantId, customerId, skuId, day` can produce millions of groups. If group-by is supported, bound:
 
-- Danh sách trường group-by.
-- Số chiều và số nhóm dự kiến.
-- Khoảng thời gian.
-- Số phép aggregate phức tạp.
-- Kích thước dữ liệu tính toán.
-- Quyền với field đang group.
+- Allowed group-by fields.
+- Number of dimensions and expected group cardinality.
+- Time range span.
+- Number of complex aggregate functions.
+- Input data size.
+- Permissions on grouped fields.
 
-Các báo cáo nặng thường phù hợp với **data warehouse/analytics service hoặc async export** hơn là endpoint GET phục vụ màn hình tương tác p95 thấp.
+Heavy analytics fit **data warehouses/analytics services or async exports** far better than low-p95 interactive GET endpoints.
 
-## 11. Không nên chỉ giới hạn số tham số: cần ngân sách chi phí
+## 11. Do Not Count Parameters Alone: Use a Cost Budget
 
-Giả sử hai request đều có ba tham số:
+Two requests both have three parameters:
 
 ```http
 GET /v1/orders?customerId=cus_17&sort=-createdAt&limit=25 HTTP/1.1
@@ -510,11 +510,11 @@ GET /v1/orders?customerId=cus_17&sort=-createdAt&limit=25 HTTP/1.1
 GET /v1/orders?filter=notes_contains_risky_pattern&expand=payments&limit=25 HTTP/1.1
 ```
 
-Chúng không có cùng chi phí chỉ vì có cùng số dấu `&`. Một cơ chế **query budget** có thể tính điểm dựa trên AST, page size, phép lọc, sort, expand và aggregate.
+They do not cost the same merely because both contain two `&` characters. A **query budget** scores requests using AST shape, page size, operators, sort, expand, and aggregates.
 
-### Mô hình minh họa
+### Illustrative Scoring Model
 
-Giả sử:
+Suppose:
 
 ```text
 estimatedCost =
@@ -527,52 +527,52 @@ estimatedCost =
   + aggregateCost
 ```
 
-Ví dụ với chính sách nội bộ giả định:
+Example hypothetical internal weights:
 
-| Thành phần | Cách tính điểm minh họa |
+| Component | Illustrative Score |
 |---|---|
 | Base | 10 |
-| Mỗi predicate thông thường | +5 |
-| Một `contains` chưa có search index | +100 hoặc không cho phép |
-| Sort không thuộc index được hỗ trợ | +150 hoặc không cho phép |
+| Each ordinary predicate | +5 |
+| Unindexed `contains` | +100 or disallowed |
+| Sort lacking supported index | +150 or disallowed |
 | Expand `items` | +2 × pageSize |
 | Expand `payments` | +5 × pageSize |
 | Output | +pageSize |
-| Yêu cầu exactCount | +200 hoặc yêu cầu job |
-| Trần điểm | 1.000 |
+| Request `exactCount` | +200 or require job |
+| Budget ceiling | 1,000 |
 
-Request `limit=100, expand=payments` sẽ có chi phí ước lượng ít nhất `10 + 500 + 100 = 610`, chưa kể filter/sort. Nếu thêm exactCount + nhiều filter, có thể vượt trần.
+`limit=100, expand=payments` already scores at least `10 + 500 + 100 = 610` before filters or sort. Adding `exactCount` plus several filters exceeds the ceiling.
 
-**Đây không phải thuật toán chuẩn hóa.** Trọng số cần được điều chỉnh từ đo đạc (query plans, thực tế p95/p99, DB load), và estimate có thể sai do phân bố dữ liệu. Do đó phải kết hợp **giới hạn cứng, giới hạn runtime và kiểm soát tải đồng thời**.
+**This is not a standardized algorithm.** Tune weights empirically (via query plans, p95/p99 latency, and DB load), noting estimates can miss due to data skew. Combine **hard limits, runtime budgets, and concurrency controls**.
 
-### Hard limits và soft budgets có nhiệm vụ khác nhau
+### Hard Limits and Soft Budgets Serve Distinct Roles
 
-| Loại kiểm soát | Phát hiện | Tác dụng |
+| Control | Detects | Effect |
 |---|---|---|
-| Hard limit | `limit > 100`, AST depth > 3, không hỗ trợ regex | Từ chối rẻ và sớm |
-| Cost estimate | Tổ hợp sort + expand + count đắt | Từ chối trước khi chạy truy vấn |
-| Deadline/timeout | Query thực chạy quá lâu | Bảo vệ khi estimate sai |
-| Memory/output cap | Response hoặc hash/aggregate dùng quá nhiều RAM | Ngăn quá tải tiến trình |
-| Rate/concurrency quota | Nhiều request nặng cùng lúc | Chống noisy neighbor |
-| DB/resource governance | Scan, CPU, I/O vượt ngưỡng | Bảo vệ tầng lưu trữ |
-| Circuit breaker/backpressure | Downstream chậm hoặc đang lỗi | Ngăn khuếch đại sự cố |
+| Hard limit | `limit > 100`, AST depth > 3, disallowed regex | Cheap, instant rejection |
+| Cost estimate | Expensive sort + expand + count combos | Rejects before executing query |
+| Deadline / timeout | Query running too long in practice | Safety net when estimates miss |
+| Memory / output cap | Huge response or hash/sort buffer | Prevents OOM crashes |
+| Rate / concurrency quota | Flood of concurrent heavy requests | Prevents noisy-neighbor starvation |
+| DB / resource governance | Excessive scans, CPU, or I/O | Protects storage tier |
+| Circuit breaker / backpressure | Slow or failing downstream | Prevents cascading failure |
 
-**Không có một lớp bảo vệ duy nhất đủ an toàn.** Ví dụ điểm ước lượng thấp vẫn có thể bị timeout nếu dữ liệu hoặc index thay đổi.
+**No single defense suffices.** Even a low-scored query can time out if data skew or index plans shift.
 
-## 12. Thiết kế parser AST và bộ kiểm tra ngân sách
+## 12. Designing the AST Parser and Budget Checker
 
-Quy trình thích hợp:
+Recommended pipeline:
 
-1. **Parse query theo một grammar rõ ràng**; từ chối cú pháp không biết.
-2. **Xác thực danh tính/quyền** và áp bộ lọc tenant do server kiểm soát.
-3. **Chuẩn hóa các tham số** theo contract (giá trị mặc định, alias được phép).
-4. **Đếm hard limits**: page size, AST nodes/depth, OR, IN, expand, sort.
-5. **Ước lượng chi phí** trên AST đã được parse và cấu hình server.
-6. **Dùng query builder/parameterized SQL** và giới hạn ở tầng database.
-7. **Thực thi với deadline**, ghi metric và trả kết quả có giới hạn.
-8. **Trả lỗi có cấu trúc** khi vượt giới hạn và gợi ý cách làm request nhẹ hơn.
+1. **Parse query under a strict grammar**; reject unknown syntax.
+2. **Authenticate identity/permissions** and apply server-enforced tenant filters.
+3. **Normalize parameters** per contract (defaults, allowed aliases).
+4. **Enforce hard limits:** page size, AST nodes/depth, `OR`, `IN`, expand, sort.
+5. **Estimate cost** over the parsed AST and server config.
+6. **Build parameterized SQL/queries** with DB-level limits.
+7. **Execute under a deadline**, emit metrics, and cap output.
+8. **Return structured errors** on breach suggesting how to lighten the query.
 
-### Pseudocode TypeScript
+### TypeScript Pseudocode
 
 ```typescript
 type FilterNode =
@@ -600,7 +600,7 @@ const POLICY = {
   maxFilterDepth: 3,
   maxOrChildren: 4,
   maxInValues: 50,
-  maxSortKeys: 3, // Bao gồm tie-breaker đã chuẩn hóa.
+  maxSortKeys: 3, // Includes normalized tie-breaker.
   maxExpand: 2,
   maxCost: 1000
 } as const;
@@ -669,46 +669,46 @@ function validateQuery(q: QueryRequest) {
 }
 ```
 
-Đoạn code trên là **pseudocode minh họa**, chưa bao gồm định nghĩa helper, parser, giới hạn số byte, kiểm tra tenant, xác thực cursor và thực thi query. Trong triển khai production cần:
+This is **illustrative pseudocode**, omitting helper definitions, parsers, byte caps, tenant checks, cursor validation, and execution. In production:
 
-- Giới hạn size/độ sâu **ngay khi parse** để tránh client gửi cây cực sâu làm tràn stack trước khi kiểm tra.
-- Không tin client gửi AST đã hợp lệ; validate mọi node/field/operator.
-- Xử lý cả trường hợp **nhiều query parameter trùng tên** theo policy; không để framework parse khác nhau tạo bypass.
-- Không cho client tự gửi `estimatedCost` rồi tin nó.
-- Nếu query language hỗ trợ custom expression, chỉ biểu diễn thành AST thuộc allowlist; không thực thi code/SQL từ client.
-- Ước lượng chi phí và dữ liệu phát sinh còn phụ thuộc tenant, quyền và thống kê database.
+- Enforce size/depth limits **during parsing** so deeply nested inputs cannot blow the stack before validation.
+- Never trust client-supplied ASTs; validate every node, field, and operator.
+- Handle **duplicate query parameter names** per policy so parser discrepancies between gateway and backend cannot bypass rules.
+- Never trust client-supplied `estimatedCost`.
+- For custom query expressions, compile only into allowlisted ASTs—never execute client SQL or code.
+- Remember actual cost varies with tenant size, permissions, and DB statistics.
 
-### Xác thực trước hay sau khi tính cost?
+### Authenticate Before or After Costing?
 
-Có thể kiểm tra request size/syntax tổng quát trước auth để tránh tốn tài nguyên, nhưng cần cân nhắc lộ thông tin. **Đừng đọc dữ liệu tenant, tiết lộ tên field nhạy cảm hoặc trả chi tiết query plan cho caller chưa được xác thực**. Thứ tự hợp lý tùy mô hình bảo mật, nhưng quyền phải được kiểm tra trước khi trả kết quả hoặc thông tin nhạy cảm.
+Basic request size and syntax checks can run pre-auth to stop floods cheaply, though guard against leaks. **Never read tenant data, disclose sensitive field names, or expose query plan details to unauthenticated callers.** Order checks per your security model, always authorizing before returning results or sensitive details.
 
-## 13. Ước lượng chỉ là lớp đầu: timeout và resource budgets thực thi
+## 13. Estimation Is Only Layer One: Runtime Timeouts and Resource Budgets
 
-Ngay cả query đã qua kiểm tra AST và điểm ước lượng vẫn có thể chạy chậm vì:
+Queries passing AST and cost checks can still run slowly due to:
 
-- Dữ liệu phát triển nhanh hoặc phân phối thay đổi.
-- Index thiếu, thống kê lỗi thời, query plan thay đổi.
-- Hệ thống đang chịu tải cao.
-- Deadlock/lock contention hoặc chờ kết nối.
-- Service downstream chậm.
-- Một tenant lớn hơn mức điển hình.
+- Rapid data growth or shifting distributions.
+- Missing indexes, stale stats, or plan regressions.
+- High overall system contention.
+- Deadlocks, lock contention, or pool exhaustion.
+- Slow downstream services.
+- Outlier tenants far larger than average.
 
-Vì vậy cần các ranh giới tại runtime.
+Therefore enforce runtime boundaries.
 
-### Deadline theo chuỗi xử lý
+### End-to-End Deadline Propagation
 
-Giả sử SLO endpoint mong muốn p95 dưới 1 giây (chỉ ví dụ). API có thể chia budget:
+Suppose an endpoint targets p95 under 1 second (example only). Budget layers cleanly:
 
 ```text
-Gateway/client deadline:      3.0 s
-API request budget:           2.5 s
-Database statement timeout:  1.8 s
-Serialization/response:       phần còn lại
+Gateway / client deadline:     3.0 s
+API request budget:            2.5 s
+Database statement timeout:    1.8 s
+Serialization / response:      remainder
 ```
 
-Không nên đặt deadline database dài hơn rất nhiều so với gateway, vì request bên ngoài có thể đã ngắt nhưng query vẫn chạy và tiếp tục tiêu thụ tài nguyên.
+Never set a database timeout far longer than the gateway timeout, or disconnected requests keep burning DB resources invisibly.
 
-Tốt hơn là **truyền deadline/cancellation** xuống các lớp khi được hỗ trợ:
+Better yet, **propagate deadlines/cancellation** across layers wherever supported:
 
 ```mermaid
 sequenceDiagram
@@ -719,81 +719,81 @@ sequenceDiagram
     C->>G: GET /orders?filter=...
     G->>A: Request + deadline
     A->>A: Parse, authorize, estimate cost
-    alt Vượt policy
+    alt Exceeds policy
       A-->>G: 422 + QUERY_COMPLEXITY_LIMIT_EXCEEDED
-      G-->>C: 422 có hướng sửa query
-    else Hợp lệ
-      A->>D: Query có statement timeout
-      alt Hoàn tất trong budget
-        D-->>A: Page có giới hạn
+      G-->>C: 422 with query guidance
+    else Valid
+      A->>D: Query with statement timeout
+      alt Completes within budget
+        D-->>A: Bounded page
         A-->>G: 200 JSON
         G-->>C: 200 JSON
-      else Quá deadline
-        A->>D: Hủy query nếu hỗ trợ
-        A-->>G: Lỗi timeout/phụ thuộc phù hợp
-        G-->>C: Lỗi có cấu trúc
+      else Exceeds deadline
+        A->>D: Cancel query if supported
+        A-->>G: Appropriate timeout/dependency error
+        G-->>C: Structured error
       end
     end
 ```
 
-**Timeout không thay thế cancellation.** Nếu client ngắt kết nối nhưng DB query không bị hủy, hệ thống vẫn có thể chịu tải. Cần xem khả năng huỷ statement/RPC của từng thư viện và đo lượng công việc “mồ côi” sau disconnect.
+**Timeouts do not replace cancellation.** If a client disconnects yet the DB query keeps running, capacity still drains. Verify statement/RPC cancellation behavior in your stack and monitor "orphaned" work after disconnects.
 
-### Chặn response quá lớn
+### Guarding Against Oversized Responses
 
-Bên cạnh `limit`, có thể cần giới hạn:
+Beyond `limit`, consider bounding:
 
-- Số byte serialized response.
-- Tổng số nested item do expand.
-- Kích thước từng trường blob/long text.
-- Thời gian serialize.
-- Số dòng scan/stream từ database theo policy.
-- Bộ nhớ tối đa cho grouping và sort.
+- Serialized response bytes.
+- Total expanded nested items.
+- Individual blob/long-text field sizes.
+- Serialization CPU time.
+- Rows scanned/streamed from DB per policy.
+- Peak RAM for grouping and sorting.
 
-Nếu server đã stream một phần response rồi mới phát hiện vượt giới hạn, không phải lúc nào còn có thể đổi HTTP status sạch sẽ. Vì thế cần **dự trù kích thước, streaming có ràng buộc và cơ chế báo lỗi phù hợp**; tránh hứa rằng mọi lỗi trả Problem Details JSON sau khi response đã bắt đầu.
+Once the server begins streaming response chunks, it cannot always cleanly change the HTTP status code on an overflow error. **Estimate sizes early, bound streams, and design safe error boundaries** rather than promising JSON Problem Details after headers and partial bodies already flushed.
 
-## 14. Rate limiting và giới hạn đồng thời theo chi phí
+## 14. Cost-Weighted Rate Limiting and Concurrency Limits
 
-Trần `limit` xử lý kích thước **một request** nhưng không ngăn hàng nghìn request nhẹ hoặc hàng trăm request nặng chạy đồng thời.
+Capping `limit` bounds **one request**, yet cannot stop thousands of light requests or hundreds of heavy queries arriving concurrently.
 
-Một kiến trúc hợp lý có nhiều tầng:
+A layered architecture includes:
 
-1. **Rate limit theo identity/API key/tenant**: ví dụ số request mỗi phút, chia nhóm endpoint.
-2. **Weighted quota**: request ước lượng tốn 500 điểm tiêu thụ nhiều budget hơn request 10 điểm.
-3. **Concurrency limit**: chỉ cho một số truy vấn nặng chạy cùng lúc theo tenant hoặc service.
-4. **Global admission control**: từ chối tạm khi CPU/DB pool quá tải.
-5. **Fairness**: tránh một khách hàng chiếm toàn bộ capacity, bảo vệ traffic quan trọng.
+1. **Identity / API key / tenant rate limits:** requests per minute per endpoint tier.
+2. **Weighted quotas:** a 500-point query consumes more budget than a 10-point query.
+3. **Concurrency limits:** cap simultaneous heavy queries per tenant or service.
+4. **Global admission control:** shed load temporarily when CPU or DB pools saturate.
+5. **Fairness:** prevent one tenant from starving critical traffic.
 
-### Token bucket có trọng số — ý tưởng
+### Weighted Token Bucket — Concept
 
 ```text
-Tenant A budget: 3000 cost units / minute (ví dụ)
-Request X estimatedCost: 100 -> tiêu thụ 100 units
-Request Y estimatedCost: 850 -> tiêu thụ 850 units
-Nếu không đủ budget, từ chối/tạm hoãn theo contract.
+Tenant A budget: 3000 cost units / minute (example)
+Request X estimatedCost: 100 -> consumes 100 units
+Request Y estimatedCost: 850 -> consumes 850 units
+If budget is insufficient, reject/throttle per contract.
 ```
 
-**Điểm cost là đơn vị quản lý nội bộ**, không phải thanh toán hay mức CPU chính xác. Cần công bố điều gì consumer nên biết (giới hạn, khi nào bị từ chối, retry), nhưng không nhất thiết tiết lộ mọi trọng số có thể bị lợi dụng để chơi hệ thống.
+**Cost points are internal governance units**, not billing figures or exact CPU seconds. Publish what consumers need (limits, rejection signals, retry rules) without exposing every weight if doing so enables gaming.
 
-### 429 khác lỗi query quá phức tạp
+### `429` Differs from Over-Complexity Errors
 
-- **Query bản thân vượt policy:** client phải **đổi truy vấn** (giảm field, limit, expand, OR...); một lỗi `400` hoặc `422` được định nghĩa nhất quán có thể phù hợp.
-- **Query hợp lệ nhưng caller đang vượt tốc độ/quota tạm thời:** `429 Too Many Requests` thường phù hợp; có thể kèm `Retry-After`.
-- **Server/service tạm quá tải:** `503 Service Unavailable` có thể phù hợp, và `Retry-After` khi biết thời điểm thử lại thích hợp.
+- **Query inherently violates policy:** the client must **rewrite the query** (trim fields, limit, expand, `OR`...); a consistent `400` or `422` fits well.
+- **Valid query temporarily exceeds caller rate/quota:** `429 Too Many Requests` fits, optionally with `Retry-After`.
+- **Server/service temporarily overloaded:** `503 Service Unavailable` fits, with `Retry-After` when recovery timing is known.
 
-Không nên trả `429` cho mọi query vĩnh viễn vượt độ phức tạp, vì client sẽ nghĩ chỉ cần đợi rồi gửi lại nguyên request.
+Never return `429` for permanently invalid over-complex queries, or clients will keep waiting and retrying the exact broken request.
 
-## 15. Thiết kế lỗi để client có thể giảm chi phí truy vấn
+## 15. Designing Errors That Help Clients Trim Query Cost
 
-Một lỗi tốt có **HTTP status đúng** và **mã máy ổn định**, nhưng không tiết lộ query plan, cấu trúc index, thông tin tenant khác hoặc chi tiết hạ tầng nhạy cảm.
+A good error gives the **right HTTP status** and a **stable machine code**, without revealing query plans, index layouts, other tenants, or sensitive internals.
 
-Ví dụ yêu cầu vượt budget:
+Example over-budget request:
 
 ```http
 GET /v1/orders?limit=100&expand=items,payments&includeTotalCount=true HTTP/1.1
 Accept: application/problem+json
 ```
 
-Giả sử cost vượt chính sách, server trả:
+When cost exceeds policy, the server returns:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -820,42 +820,42 @@ X-Request-ID: req_c42
 }
 ```
 
-`code`, `limits` và `suggestions` là **extension của API ví dụ**; RFC Problem Details không quy định cấu trúc riêng cho query budget. Server có thể cung cấp thêm danh sách vi phạm như `filterDepth` nhưng nên tránh phản hồi quá nhiều thông tin nội bộ.
+`code`, `limits`, and `suggestions` are **illustrative API extensions**; RFC Problem Details mandates no specific schema for query budgets. You may include violated constraints like `filterDepth` while avoiding verbose internal leaks.
 
-### Bảng lỗi tham khảo
+### Reference Error Table
 
-| Tình huống | HTTP status thường phù hợp | Mã ứng dụng ví dụ |
+| Scenario | Typical HTTP Status | Illustrative App Code |
 |---|---|---|
-| `limit=-5` hoặc `sort` không hỗ trợ | `400 Bad Request` | `INVALID_QUERY_PARAMETER` |
-| Filter syntax không parse được | `400 Bad Request` | `INVALID_FILTER_SYNTAX` |
-| Query hợp lệ cú pháp nhưng vượt cost policy | `422 Unprocessable Content` hoặc `400` theo contract | `QUERY_COMPLEXITY_LIMIT_EXCEEDED` |
-| Request body quá lớn trên endpoint tìm kiếm POST | `413 Content Too Large` | `REQUEST_TOO_LARGE` |
-| Request URI quá dài | `414 URI Too Long` | `QUERY_URI_TOO_LONG` |
-| API key/tenant quá hạn rate limit | `429 Too Many Requests` | `RATE_LIMITED` |
-| Concurrent query quota bị vượt | `429` nếu gắn quota caller hoặc `503` khi quá tải service, theo contract | `TOO_MANY_ACTIVE_QUERIES` |
-| Resource tạm quá tải | `503 Service Unavailable` | `SERVICE_OVERLOADED` |
-| Gateway không nhận response downstream đúng hạn | `504 Gateway Timeout` ở gateway | `UPSTREAM_TIMEOUT` nếu gateway có lỗi có cấu trúc |
-| User không được truy vấn trường tài nguyên | `403 Forbidden` hoặc `404` theo chính sách che tồn tại | `QUERY_FIELD_NOT_AUTHORIZED` |
-| Cursor hết hạn/không khớp filter | `400` hoặc `422` theo contract | `INVALID_CURSOR` |
+| `limit=-5` or unsupported `sort` | `400 Bad Request` | `INVALID_QUERY_PARAMETER` |
+| Unparseable filter syntax | `400 Bad Request` | `INVALID_FILTER_SYNTAX` |
+| Syntactically valid query exceeding cost policy | `422 Unprocessable Content` or `400` per contract | `QUERY_COMPLEXITY_LIMIT_EXCEEDED` |
+| Oversized POST search body | `413 Content Too Large` | `REQUEST_TOO_LARGE` |
+| Oversized request URI | `414 URI Too Long` | `QUERY_URI_TOO_LONG` |
+| API key / tenant exceeded rate limit | `429 Too Many Requests` | `RATE_LIMITED` |
+| Concurrent query quota exceeded | `429` (caller quota) or `503` (service overload) per contract | `TOO_MANY_ACTIVE_QUERIES` |
+| Resource temporarily overloaded | `503 Service Unavailable` | `SERVICE_OVERLOADED` |
+| Gateway timed out awaiting downstream | `504 Gateway Timeout` at gateway | `UPSTREAM_TIMEOUT` if structured |
+| Unauthorized resource field queried | `403 Forbidden` or `404` per concealment policy | `QUERY_FIELD_NOT_AUTHORIZED` |
+| Expired / mismatched cursor | `400` or `422` per contract | `INVALID_CURSOR` |
 
-**`422` không phải quy tắc bắt buộc đối với mọi loại “quá phức tạp”.** Có API chọn `400` vì query bị từ chối theo chính sách input; điều quan trọng là mô tả và giữ nhất quán. Trong ví dụ HTTP `422` với GET, status có thể được API dùng để nói yêu cầu đúng cú pháp nhưng điều kiện truy vấn không được xử lý theo policy; đây là **lựa chọn thiết kế**, không phải HTTP tự đặt nghĩa query complexity.
+**`422` is not mandatory for all "too complex" errors.** Some APIs return `400` for any query rejected by input policy; document and stay consistent. In this `GET` example, `422` expresses that syntax parsed cleanly yet violated query policy—a **design choice**, not an HTTP-defined complexity status.
 
-### Không làm client retry vô hạn
+### Prevent Infinite Client Retries
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `QUERY_COMPLEXITY_LIMIT_EXCEEDED`: **sửa request**, không retry nguyên dạng.
-- `RATE_LIMITED` với `429`: **đợi theo `Retry-After`/backoff** rồi thử lại nếu phù hợp.
-- `SERVICE_OVERLOADED` với `503`: **retry có giới hạn**, chỉ khi an toàn, ưu tiên jitter.
-- `INVALID_CURSOR`: thường cần bắt đầu lại truy vấn/pagination theo policy, không gửi mãi cursor cũ.
+- `QUERY_COMPLEXITY_LIMIT_EXCEEDED`: **modify the request**; never retry verbatim.
+- `RATE_LIMITED` (`429`): **wait per `Retry-After`/backoff** before retrying if appropriate.
+- `SERVICE_OVERLOADED` (`503`): **bounded retry** only when safe, with jitter.
+- `INVALID_CURSOR`: typically restart the query/pagination per policy rather than resending the broken cursor.
 
-Bản dịch `title`/`detail` có thể đổi; logic client dựa vào code/status/header.
+Translated `title`/`detail` prose may change; clients should branch on `code`, `status`, and headers.
 
-## 16. Cách chuyển truy vấn lớn sang công việc bất đồng bộ
+## 16. Offloading Huge Queries to Asynchronous Jobs
 
-Một người dùng muốn xuất 2 triệu đơn hàng trong năm. Không nên tăng `limit=2000000` để biến endpoint list thành job xuất dữ liệu chạy nhiều phút.
+A user wants to export 2 million annual orders. Never bump `limit=2000000` to turn a list endpoint into a multi-minute export job.
 
-Một thiết kế riêng:
+Dedicated design:
 
 ```http
 POST /v1/order-export-jobs HTTP/1.1
@@ -872,7 +872,7 @@ Idempotency-Key: export-tenant-a-2026-req-1
 }
 ```
 
-Nếu job resource được tạo ngay:
+When the job resource is created immediately:
 
 ```http
 HTTP/1.1 201 Created
@@ -886,77 +886,77 @@ Content-Type: application/json
 }
 ```
 
-**`201 Created` ở đây là tạo job resource**, không có nghĩa file export đã xong. Với thiết kế chỉ tiếp nhận để xử lý, `202 Accepted` có thể phù hợp và cần cơ chế theo dõi.
+**`201 Created` indicates creating the job resource**, not that the export file is ready. Designs that merely accept processing may use `202 Accepted` with tracking mechanics.
 
-Client GET job để xem `queued → running → completed | failed`; khi hoàn thành có URL tải dữ liệu theo quyền đã xác minh.
+The client polls `GET` on the job through `queued → running → completed | failed`; upon completion, an authorized download URL is provided.
 
-### Async không có nghĩa bỏ giới hạn
+### Async Does Not Mean Unlimited
 
-Job xuất dữ liệu vẫn cần:
+Export jobs still require:
 
-- Quota theo tenant và người dùng; hạn mức job đồng thời.
-- Giới hạn thời gian, bytes, số bản ghi và dung lượng file.
-- Chính sách snapshot, retention và thời hạn link tải.
-- Kiểm soát quyền dữ liệu tại lúc tạo và lúc lấy kết quả.
-- Tránh lặp job khi POST timeout bằng `Idempotency-Key` hoặc đối soát.
-- Cách hủy, tiến độ, retry worker và trạng thái lỗi.
-- Đưa công việc nặng vào queue/worker pool riêng để không làm nghẽn API tương tác.
+- Per-tenant and per-user quotas; max concurrent jobs.
+- Caps on duration, output bytes, record count, and file size.
+- Snapshot policy, retention window, and download-link expiration.
+- Authorization checks at both job creation and artifact download.
+- Duplicate-job prevention on POST timeouts via `Idempotency-Key` or reconciliation.
+- Cancellation, progress reporting, worker retries, and failure states.
+- Dedicated queues/worker pools isolated from interactive API traffic.
 
-**Chuyển từ synchronous sang asynchronous là thay đổi hợp đồng**, phải công bố tài nguyên job, trạng thái và cách client sử dụng.
+**Moving from synchronous to asynchronous is a contract change** requiring documented job resources, states, and client flows.
 
-## 17. Cache, precomputation và hiệu năng: giảm tải mà không phá semantics
+## 17. Caching, Precomputation, and Performance: Cutting Load Without Breaking Semantics
 
-Có nhiều cách làm query rẻ hơn, nhưng mỗi cách có yêu cầu tính đúng riêng.
+Many optimizations lower query cost, each carrying correctness rules.
 
-### Cache theo filter/sort/cursor và scope
+### Caching by Filter, Sort, Cursor, and Scope
 
-Nếu API cache kết quả collection, khóa cache có thể cần bao gồm:
+When caching collection responses, cache keys typically must include:
 
-- Tenant và quyền liên quan hoặc partition dữ liệu có thể xem.
-- Bộ lọc, sort, limit, cursor đã **chuẩn hóa**.
-- Phiên bản schema/representation hoặc field selection.
-- Những chiều negotiation như `Accept` nếu response thay đổi theo header.
-- Trạng thái nhất quán hoặc snapshot version nếu contract yêu cầu.
+- Tenant and relevant permissions or visible partition.
+- **Canonicalized** filter, sort, limit, and cursor.
+- Schema/representation version or field selection.
+- Content-negotiation headers like `Accept` if responses vary.
+- Consistency mode or snapshot version if required by contract.
 
-**Không dùng một cache key chỉ có đường dẫn `/v1/orders`** để phục vụ mọi tenant/query. Lỗi cache isolation có thể trở thành rò rỉ dữ liệu nghiêm trọng.
+**Never key a shared cache solely on path `/v1/orders`** across tenants or queries. Broken cache isolation causes severe data leaks.
 
-### Cache không thay thế cost protection
+### Caching Does Not Replace Cost Protection
 
-Một truy vấn hiếm, duy nhất hoặc có filter đổi liên tục có cache hit thấp. Kẻ tấn công có thể thay một tham số để tạo cache miss hàng loạt. Vì vậy admission/cost limits vẫn cần ngay cả khi có CDN hoặc Redis.
+Unique, rare, or constantly shifting filters have terrible cache hit rates. Attackers can vary one parameter to trigger mass cache misses. Keep admission and cost bounds even behind CDNs or Redis.
 
-### Precomputation và materialized views
+### Precomputation and Materialized Views
 
-Với báo cáo hay dùng (ví dụ tổng đơn theo ngày), server có thể lưu read model đã tổng hợp, trả nhanh hơn `GROUP BY` trên dữ liệu thô. Hợp đồng cần ghi:
+For frequent reports (e.g., daily order totals), serve pre-aggregated read models faster than raw `GROUP BY` queries. Publish:
 
-- Dữ liệu có thể trễ bao lâu.
-- Thời điểm `asOf` hoặc `lastUpdatedAt`.
-- Có thể dùng làm chứng từ/kiểm toán chính xác không.
-- Hành vi khi nền tảng tổng hợp bị chậm.
+- Maximum data lag.
+- `asOf` or `lastUpdatedAt` timestamp.
+- Whether figures qualify as exact accounting/audit evidence.
+- Fallback behavior if aggregation pipelines lag.
 
-Không đổi từ count chính xác sang count ước lượng mà giữ nguyên trường/ý nghĩa nếu consumer đang dựa vào độ chính xác cũ.
+Never switch silently from exact counts to estimated read models under the same field/meaning if consumers rely on exactness.
 
-## 18. Quan sát chi phí thực và điều chỉnh chính sách
+## 18. Measuring Real Cost and Tuning Policies
 
-Một chính sách query budget viết ra từ đầu chỉ là **giả thuyết**. Phải dùng dữ liệu vận hành để hiệu chỉnh:
+An initial query budget is only a **hypothesis**. Calibrate using production telemetry:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `request_count` theo route/tenant class | Biết tải và phân phối request |
-| Tỷ lệ `QUERY_COMPLEXITY_LIMIT_EXCEEDED` | Biết query nào bị chặn và consumer bị ảnh hưởng |
-| Estimated cost vs actual CPU/IO | Hiệu chỉnh trọng số |
-| p50/p95/p99 latency theo query class | Phát hiện truy vấn chậm |
-| DB rows examined/returned | Phát hiện scan lớn dù output nhỏ |
-| Memory/disk spill khi sort/aggregate | Phát hiện kế hoạch đắt |
-| Connection pool usage và wait time | Nhận biết saturation |
-| Active expensive queries | Kiểm soát concurrency |
-| Cache hit/miss theo query shape | Đánh giá cache/precomputation |
-| Timeout, cancellation success | Xác nhận deadline bảo vệ thực sự |
-| Downstream RPC count/fan-out | Phát hiện N+1 và expand bất thường |
-| Queue depth của async jobs | Bảo vệ worker và thời gian chờ |
+| `request_count` by route / tenant tier | Measures traffic and skew |
+| `QUERY_COMPLEXITY_LIMIT_EXCEEDED` rate | Identifies blocked queries and impacted consumers |
+| Estimated cost vs. actual CPU/I/O | Calibrates scoring weights |
+| p50/p95/p99 latency by query shape | Surfaces slow query classes |
+| DB rows examined vs. returned | Catches large scans behind small outputs |
+| Memory / disk spill on sorts/aggregates | Detects expensive query plans |
+| Connection pool usage and wait time | Signals saturation |
+| Active expensive queries | Tracks concurrency pressure |
+| Cache hit/miss by query shape | Evaluates caching/precomputation |
+| Timeouts and cancellation success | Verifies runtime deadlines actually stop work |
+| Downstream RPC count / fan-out | Spots N+1 and heavy expansions |
+| Async job queue depth | Protects workers and wait times |
 
-### Gắn telemetry vào query shape, không vào dữ liệu nhạy cảm
+### Tag Telemetry with Query Shape, Not Sensitive Data
 
-Một event ví dụ:
+Example event:
 
 ```json
 {
@@ -974,148 +974,148 @@ Một event ví dụ:
 }
 ```
 
-Không nên dùng **giá trị tìm kiếm, email, tên khách hàng, raw filter, raw cursor hoặc ID duy nhất** làm metric label; chúng có thể chứa dữ liệu cá nhân và làm nổ cardinality. Nếu cần debug một truy vấn, log có phân quyền và cơ chế redaction.
+Never put **search terms, emails, customer names, raw filters, raw cursors, or unique IDs** into metric labels; they leak PII and explode cardinality. For debugging individual queries, use access-controlled, redacted logs.
 
-### Đo trước khi siết giới hạn
+### Measure Before Tightening Existing Limits
 
-Nếu API đã chạy trong production, thay đổi trần `maxLimit` hoặc cấm field sort có thể phá consumer. Có thể:
+In live production APIs, lowering `maxLimit` or banning sort fields can break consumers. Roll out safely:
 
-1. Đo sử dụng hiện tại của các mẫu truy vấn.
-2. Chạy **shadow evaluation**: tính cost nhưng chỉ ghi metric, chưa từ chối.
-3. Chọn ngưỡng theo capacity/SLO và phân tích tenant quan trọng.
-4. Công bố policy, thời hạn deprecation hoặc thêm endpoint thay thế.
-5. Bật enforcement theo rollout có kiểm soát.
-6. Theo dõi 4xx, 429, 503, latency và support tickets.
-7. Điều chỉnh trọng số/limit mà vẫn giữ hành vi hợp đồng được công bố.
+1. Measure current usage of query patterns.
+2. Run **shadow evaluation**: compute cost and emit metrics without rejecting.
+3. Pick thresholds aligned with capacity/SLOs and key tenant analysis.
+4. Announce policy, deprecation timelines, or alternative endpoints.
+5. Enable enforcement via controlled rollout.
+6. Monitor 4xx, 429, 503, latency, and support tickets.
+7. Tune weights/limits while keeping published contract semantics intact.
 
-Đây là cách giảm rủi ro khi biến cơ chế bảo vệ thành thay đổi public API.
+This minimizes breakage when turning internal protection into public API policy.
 
-## 19. Kiểm thử: đúng kết quả, đúng giới hạn, đúng sự cô lập tài nguyên
+## 19. Testing: Correct Results, Correct Limits, and Resource Isolation
 
-Các test không chỉ xác minh “truy vấn trả dữ liệu đúng”; còn phải kiểm tra **những request không được thực thi tốn kém**.
+Tests must prove not only that "valid queries return right data," but also that **expensive prohibited requests are blocked cheaply**.
 
-### Ma trận contract tests
+### Contract Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Không gửi `limit` | Áp default công bố, ví dụ 25 |
-| `limit=0`, âm, không nguyên | Trả lỗi tham số rõ, không coerce thành giá trị bất ngờ |
-| `limit=101` khi max=100 | Bị từ chối hoặc được clamp **chỉ nếu hợp đồng công bố clamp** |
-| Filter node đúng trần | Được xét tiếp theo policy |
-| Filter node vượt trần | Từ chối sớm, không truy cập DB nặng |
-| Filter lồng sâu quá policy | Parser/validator từ chối an toàn, không stack overflow |
-| OR/IN cực dài | Chặn trước khi tạo kế hoạch |
-| Trường/toán tử không cho phép | Trả lỗi ổn định, không SQL injection |
-| Sort có field không index/không hỗ trợ | Từ chối hoặc route sang khả năng được hỗ trợ |
-| Sort có timestamp trùng | Tie-breaker bảo đảm thứ tự xác định |
-| Deep offset | Bị từ chối theo limit hoặc có phương án cursor |
-| Cursor bị sửa/hết hạn/khác filter | Từ chối an toàn; không rò dữ liệu tenant |
-| Expand vượt depth/count | Từ chối sớm, không N+1 |
-| Expand một-nhiều có dữ liệu nhiều | Bảo đảm nested cap hoặc giới hạn fan-out |
-| Exact count trên tập lớn | Đúng policy, không giấu chi phí |
-| Vượt cost estimate | Lỗi query complexity với status/mã ổn định |
-| Query ước lượng thấp nhưng runtime chậm | Timeout/cancellation/resource limits phát huy tác dụng |
-| Nhiều tenant đồng thời | Fairness, không để tenant A làm tenant B tê liệt |
-| Burst request hợp lệ | 429/backoff theo quota |
-| Quá tải hệ thống | 503/backpressure, không retry storm |
-| Auth không đủ | Không lộ schema/plan hoặc record tenant khác |
-| Client ngắt giữa query | Query/RPC có thể bị hủy theo khả năng hạ tầng |
-| Job export quá lớn | Quota và retention/permission được áp dụng |
+| Omitted `limit` | Applies published default, e.g., 25 |
+| `limit=0`, negative, non-integer | Clear parameter error; never coerced unexpectedly |
+| `limit=101` when max is 100 | Rejected, or clamped **only if contract publishes clamping** |
+| Filter nodes right at ceiling | Accepted for further evaluation |
+| Filter nodes exceeding ceiling | Rejected early without heavy DB access |
+| Excessively nested filters | Parser/validator rejects safely without stack overflow |
+| Huge `OR` / `IN` lists | Blocked before query planning |
+| Disallowed fields / operators | Stable error, zero SQL injection |
+| Unindexed / unsupported sort fields | Rejected or routed only to supported capability |
+| Sort with tied timestamps | Tie-breaker ensures deterministic ordering |
+| Deep offset | Rejected per bound or guided to cursor |
+| Tampered / expired / wrong-filter cursor | Rejected safely; leaks zero tenant data |
+| `expand` exceeding depth/count | Rejected early; zero N+1 |
+| 1:N `expand` on huge child sets | Enforces nested caps or fan-out bounds |
+| Exact count on huge sets | Follows policy without hiding cost |
+| Exceeds estimated cost | Query complexity error with stable status/code |
+| Low estimated cost, slow runtime | Timeout/cancellation/resource caps engage |
+| Concurrent multi-tenant load | Fairness; tenant A cannot starve tenant B |
+| Valid request burst | `429`/backoff per quota |
+| System overload | `503`/backpressure; prevents retry storms |
+| Insufficient auth | Never leaks schema, query plans, or other-tenant rows |
+| Client disconnects mid-query | DB query/RPC cancels where supported |
+| Oversized export job | Quotas, retention, and permissions enforced |
 
-### Property-based và fuzz testing
+### Property-Based and Fuzz Testing
 
-Hãy tạo ngẫu nhiên các filter AST hợp lệ/không hợp lệ:
+Generate valid and invalid filter ASTs randomly:
 
-- Độ sâu gần giới hạn, số node gần giới hạn.
-- Chuỗi Unicode dài, nested object, empty groups.
-- Nhiều tham số lặp/trùng tên.
-- Các giá trị `IN` rất lớn, ID bất thường.
-- Regex phức tạp nếu endpoint cho phép.
-- Cursor bị tamper, đổi tenant, đổi filter, đổi sort.
-- Combine expand + sort + exactCount + limit ở nhiều biên.
+- Depth and node counts right around thresholds.
+- Long Unicode strings, nested objects, empty groups.
+- Repeated/duplicate parameter names.
+- Huge `IN` arrays, unusual IDs.
+- Complex regexes if supported.
+- Tampered cursors, cross-tenant tokens, mutated filters/sorts.
+- Boundary combinations of `expand` + `sort` + `exactCount` + `limit`.
 
-Kỳ vọng là: **parse không crash, dữ liệu không lộ, request vượt policy bị từ chối trước công việc đắt, request hợp lệ vẫn thực thi trong giới hạn**. Kiểm thử tải và fault injection với DB/downstream chậm để xác minh deadline thực sự cắt tải.
+Expectations: **parser never crashes, zero data leaks, policy violations fail before costly work, and valid queries execute within bounds**. Pair with load tests and fault injection (slow DB/downstream) to prove deadlines truly shed load.
 
-### Test truy vấn tương đương và phân trang
+### Testing Query Equivalence and Pagination
 
-Nếu API hứa cùng filter/sort cho cùng snapshot, các trang nên ghép đúng thứ tự và không trùng ID. Tuy nhiên nếu contract không có snapshot, test phải tách:
+When an API promises shared snapshots across pages, concatenating pages should preserve order with zero duplicate IDs. When the contract is non-snapshot, test separately:
 
-- **Tính nhất quán của một response**.
-- **Tính ổn định dưới cùng dữ liệu**.
-- **Hành vi khi insert/update/delete xảy ra giữa các trang**.
+- **Single-response consistency.**
+- **Stability over static data.**
+- **Behavior when inserts/updates/deletes occur between pages.**
 
-Không áp yêu cầu snapshot tuyệt đối lên keyset đơn giản rồi cho rằng API sai khi dữ liệu thực đã thay đổi.
+Never assert strict snapshot invariants against simple keyset pagination when underlying data mutated.
 
-## 20. Bài tập tình huống
+## 20. Case Study Exercises
 
-Giả sử API `GET /v1/orders` có chính sách minh họa: `limit` mặc định 25, tối đa 100; filter AST tối đa 12 node và depth tối đa 3; `expand` tối đa 2 quan hệ; chỉ cho sort `createdAt` và `id`; tối đa 1.000 điểm estimated cost; cursor phải giữ nguyên filter/sort/tenant; có rate limit riêng.
+Suppose `GET /v1/orders` uses an illustrative policy: default `limit=25`, max `100`; filter AST max 12 nodes and depth 3; max 2 `expand` relations; sort allowed only on `createdAt` and `id`; max 1,000 estimated cost points; cursors bound to filter/sort/tenant; separate rate limit.
 
-**Câu 1.** Client gọi `GET /orders?limit=5000`. Lỗi này thuộc giới hạn page size hay rate limiting? Có nên trả `429` và yêu cầu đợi rồi gọi lại không?
+**Q1.** A client calls `GET /orders?limit=5000`. Is this a page-size limit or rate-limit error? Should the server return `429` telling the client to wait and retry?
 
-**Câu 2.** Client gọi `limit=25` nhưng `offset=9000000`. Tại sao page nhỏ không bảo đảm chi phí nhỏ? Có thể thay bằng cơ chế nào?
+**Q2.** A client passes `limit=25` yet `offset=9000000`. Why doesn't a small page guarantee low cost? What alternative fits?
 
-**Câu 3.** Client gửi 2.000 giá trị `IN` trên `customerId`. Body/query đúng cú pháp nhưng vượt giới hạn số phần tử. Server nên xử lý lúc nào?
+**Q3.** A client sends 2,000 `IN` values on `customerId`. Syntax is valid, yet list size exceeds policy. When should the server reject it?
 
-**Câu 4.** Client yêu cầu sort theo `noteText` không có trong allowlist. Tại sao không ghép giá trị này trực tiếp vào `ORDER BY` rồi chạy thử?
+**Q4.** A client asks to sort by `noteText`, absent from the allowlist. Why not interpolate it into `ORDER BY` and try running it?
 
-**Câu 5.** Client xin `expand=items,payments,shipments` với `limit=100`. Dù chỉ có 3 tên quan hệ, vì sao có thể rất đắt?
+**Q5.** A client requests `expand=items,payments,shipments` with `limit=100`. Why can just 3 relation names become hugely expensive?
 
-**Câu 6.** GET collection luôn trả `totalCount` chính xác. UI cần 25 item, nhưng database có 20 triệu đơn. Có những phương án thiết kế nào thay thế?
+**Q6.** A GET collection unconditionally computes exact `totalCount`. The UI shows 25 items, while the DB holds 20 million orders. What alternative designs exist?
 
-**Câu 7.** Server đã giới hạn max filter depth=3 và cost <= 1000. Vậy có cần runtime timeout/cancellation nữa không?
+**Q7.** The server already caps filter depth=3 and cost <= 1000. Are runtime timeouts and cancellation still needed?
 
-**Câu 8.** Request hợp lệ bị `429 Too Many Requests` kèm `Retry-After: 20`. Client có nên ngay lập tức chia request thành 20 request nhỏ song song không?
+**Q8.** A valid request receives `429 Too Many Requests` with `Retry-After: 20`. Should the client immediately split it into 20 parallel smaller requests?
 
-**Câu 9.** Cursor của tenant A được chuyển cho tenant B. Server phải kiểm tra gì ngoài việc token đúng cú pháp?
+**Q9.** Tenant A's cursor is passed to tenant B. Beyond token syntax, what must the server verify?
 
-**Câu 10.** Người dùng yêu cầu xuất 2 triệu đơn hàng thành CSV. Tại sao không tăng `limit` lên 2 triệu? Thiết kế resource nào phù hợp?
+**Q10.** A user wants to export 2 million orders as CSV. Why not raise `limit` to 2 million? What resource design fits?
 
-**Câu 11.** Một query có 1 field duy nhất nhưng là `contains` trên cột không có index và khớp 90% dữ liệu. Nó có nhất thiết rẻ hơn filter 8 điều kiện chính xác trên ID không?
+**Q11.** A query has just 1 predicate—`contains` on an unindexed column matching 90% of rows. Is it necessarily cheaper than an 8-predicate exact ID filter?
 
-**Câu 12.** Khi bật chính sách mới, nhiều client cũ dùng `limit=500` bị lỗi. Cách rollout nào giảm breaking change?
+**Q12.** Enabling the new policy breaks legacy clients sending `limit=500`. How do you roll out with minimal breakage?
 
-**Câu 13.** Hai request dùng cùng GET URI nhưng thuộc hai tenant. Có thể dùng chung cached response nếu chỉ có khóa URL không?
+**Q13.** Two requests share the exact same GET URI across two tenants. Can a cache keyed solely on URL share responses?
 
-**Câu 14.** Một search API có field `riskScore` đòi gọi ML service 100 lần. Client chỉ chọn một field này với `fields=riskScore`. Vì sao field selection không đủ làm query rẻ?
+**Q14.** A search API has `riskScore` requiring 100 calls to an ML service. The client passes `fields=riskScore`. Why doesn't selecting a single field make the query cheap?
 
-**Câu 15.** Giới hạn cost estimate cao hơn threshold trong khi hệ thống hiện rất nhàn rỗi. Có nên bỏ qua policy cho request “có vẻ dễ” không?
+**Q15.** A query exceeds the cost threshold while the system happens to be idle. Should the server waive policy for "easy-looking" requests?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. Đây là **vi phạm giới hạn kích thước trang**. Thường trả `400` hoặc `422` có mã như `PAGE_SIZE_EXCEEDED` theo contract. **Không** dùng `429` chỉ để báo request vĩnh viễn không hợp lệ; chờ không giải quyết được.
-2. `OFFSET` sâu có thể khiến database phải đọc/bỏ qua lượng lớn dòng. Dùng **cursor/keyset** hoặc giới hạn offset và tách export sang job.
-3. **Parse/validate trước khi chạy query**, chặn bằng giới hạn `IN`, trả lỗi rõ; không để DB lập kế hoạch với danh sách cực lớn trước rồi mới timeout.
-4. Có nguy cơ **injection và query không được tối ưu**. Chỉ nhận field trong allowlist, ánh xạ nội bộ tới cột được phép, bind giá trị.
-5. Có thể xảy ra **fan-out join** (nhiều dòng con nhân lên) hoặc **N+1 RPC/SQL**, tăng nhiều lần chi phí dù parent page chỉ 100.
-6. Bỏ count mặc định, dùng `hasMore`/cursor, cung cấp count có điều kiện, ước lượng có nhãn rõ, materialized view hoặc async report.
-7. **Có.** Estimate sai khi dữ liệu và tải thay đổi; runtime timeout/cancellation, memory/output cap và concurrency quota là lớp bảo vệ bổ sung.
-8. **Không.** Điều đó có thể tạo retry storm/vượt quota hơn. Tôn trọng `Retry-After`, backoff/jitter và giới hạn song song.
-9. Kiểm tra tenant, identity/quyền, filter, sort, thời hạn và integrity của cursor; **không để token trở thành cơ chế vượt phân quyền**.
-10. Tạo `POST /order-export-jobs` (trả 201 nếu job resource tạo ngay) và `GET /order-export-jobs/{id}` để theo dõi, giới hạn quota/retention/quyền và link tải.
-11. **Không.** Loại toán tử, index, độ chọn lọc và thống kê dữ liệu quan trọng hơn số predicate đơn lẻ.
-12. Đo usage, shadow cost evaluation, thông báo/deprecation, cung cấp cursor hoặc endpoint thay thế, gradual rollout và contract test với consumer.
-13. **Không.** Cache key và chính sách phải cô lập theo tenant/quyền, filter và biến thể. Khóa URL đơn thuần có thể rò rỉ dữ liệu.
-14. Vì field tính toán có thể gây **100 lần gọi dịch vụ downstream** hoặc N+1. Cần weighting, batch/caching hay endpoint chuyên biệt, và giới hạn.
-15. **Không nên tùy tiện phá hợp đồng.** Có thể thiết kế adaptive admission control **có quy tắc và cơ chế bảo vệ runtime**, nhưng tính nhất quán với consumer và policy công bố phải được giữ.
+1. This is a **page-size limit violation**. Return `400` or `422` with a code like `PAGE_SIZE_EXCEEDED` per contract. **Never** use `429` for permanently invalid requests; waiting won't fix them.
+2. Deep `OFFSET` can force the DB to read/skip vast rows. Use **cursor/keyset** pagination, or cap offset and move exports to async jobs.
+3. **During parsing/validation before executing the query**, enforced via the `IN` cap with a clear error; never let the DB plan a massive list only to time out.
+4. Risks **SQL injection and unindexed sorts**. Allowlist permitted fields, map internally to approved columns, and bind values.
+5. Triggers **JOIN cardinality multiplication** or **N+1 RPC/SQL fan-out**, multiplying cost many times over a 100-item page.
+6. Omit count by default, use `hasMore`/cursors, offer opt-in counts, labeled estimates, materialized views, or async reports.
+7. **Yes.** Estimates miss as data and load shift; runtime timeouts, cancellation, output/memory caps, and concurrency quotas provide defense in depth.
+8. **No.** That triggers retry storms and blows past quotas. Honor `Retry-After`, apply backoff with jitter, and cap concurrency.
+9. Verify tenant, caller identity/permissions, filters, sort, expiry, and cursor integrity; **never let tokens bypass authorization**.
+10. Create `POST /order-export-jobs` (`201` if job resource creates immediately) and `GET /order-export-jobs/{id}` to track progress, enforcing quotas, retention, permissions, and secure downloads.
+11. **No.** Operator type, indexes, selectivity, and data stats outweigh raw predicate count.
+12. Measure usage, shadow-evaluate cost, announce deprecations, offer cursors or alternative endpoints, roll out gradually, and run consumer contract tests.
+13. **No.** Cache keys and policies must isolate by tenant/permissions, filters, and variants. URL-only keying leaks cross-tenant data.
+14. Computed fields can trigger **100 downstream RPCs** or N+1 calls. Apply field weights, batching/caching, dedicated endpoints, and bounds.
+15. **Never arbitrarily break the contract.** You may design explicit, rule-based adaptive admission controls with runtime safeguards, yet published policies and consumer predictability must hold.
 
-## 21. Checklist cho API collection có query budget
+## 21. Checklist for Query-Budgeted Collection APIs
 
-- [ ] Mỗi tham số `filter`, `sort`, `fields`, `expand`, `limit`, `cursor` có cú pháp và ý nghĩa công bố rõ.
-- [ ] Filter chỉ chấp nhận field/operator trong allowlist, không trực tiếp nhận SQL/code tùy ý.
-- [ ] Có giới hạn **kích thước request, số node/depth, OR, IN, sort keys và expand depth/fan-out**.
-- [ ] `limit` có default và max; `offset` sâu bị giới hạn hoặc thay bằng cursor.
-- [ ] Thứ tự phân trang xác định, có tie-breaker; cursor opaque và gắn scope.
-- [ ] Các trường có chi phí cao, quan hệ 1:N và exactCount được tính riêng.
-- [ ] Hệ thống có **hard limits + estimated cost budget**, không chỉ một trần page size.
-- [ ] Query runtime có timeout, cancellation và giới hạn memory/output.
-- [ ] Có rate limiting, weighted quota, concurrency limits và bảo vệ noisy neighbor.
-- [ ] Chính sách phân biệt lỗi query vĩnh viễn, quota tạm thời và service quá tải.
-- [ ] Response lỗi có mã máy ổn định, gợi ý giảm truy vấn, không lộ DB plan/PII.
-- [ ] SQL/query builder dùng binding an toàn, field allowlist và tenant filtering ở server.
-- [ ] Caching/precomputation giữ nguyên quyền, semantics và độ mới dữ liệu được công bố.
-- [ ] Job export/report có quyền, quota, thời hạn và idempotency/cancellation.
-- [ ] Có telemetry về estimated-vs-actual cost, DB scanned rows, p95/p99, fan-out và timeout.
-- [ ] Thử nghiệm biên, fuzz AST, concurrent load, cursor tamper và downstream failure.
-- [ ] Thay đổi policy công khai có đo usage, thông báo và lộ trình tương thích phù hợp.
+- [ ] Every `filter`, `sort`, `fields`, `expand`, `limit`, and `cursor` parameter has explicit syntax and semantics.
+- [ ] Filters allow only allowlisted fields/operators—never raw client SQL or code.
+- [ ] Caps exist on **request size, AST nodes/depth, `OR`, `IN`, sort keys, and `expand` depth/fan-out**.
+- [ ] `limit` defines default and max; deep `offset` is capped or replaced with cursors.
+- [ ] Pagination order is deterministic with a tie-breaker; cursors are opaque and scope-bound.
+- [ ] High-cost fields, 1:N expansions, and `exactCount` are budgeted separately.
+- [ ] Both **hard limits and estimated cost budgets** are enforced, not just a single page-size cap.
+- [ ] Query execution enforces timeouts, cancellation, and memory/output caps.
+- [ ] Rate limiting, weighted quotas, concurrency limits, and noisy-neighbor isolation are active.
+- [ ] Error policies distinguish permanently invalid queries, temporary quota exhaustion, and service overload.
+- [ ] Error payloads provide stable machine codes and query-reduction hints without leaking DB plans or PII.
+- [ ] SQL/query builders use safe binding, field allowlists, and server-side tenant scoping.
+- [ ] Caching and precomputation preserve permissions, semantics, and published freshness.
+- [ ] Export/reporting jobs enforce permissions, quotas, retention, idempotency, and cancellation.
+- [ ] Telemetry tracks estimated-vs-actual cost, DB rows scanned, p95/p99 latency, fan-out, and timeouts.
+- [ ] Tests cover boundaries, AST fuzzing, concurrent load, cursor tampering, and downstream failures.
+- [ ] Public policy changes use usage measurement, advance notice, and compatibility migration paths.
 
-**Kết luận:** Một API collection tốt không chỉ trả đúng kết quả mà còn **giữ chi phí mỗi truy vấn và tổng tải trong giới hạn có thể dự đoán**. Hãy thiết kế một ngôn ngữ truy vấn hữu hạn, giới hạn filter/sort/expand/aggregation/pagination, kiểm tra sớm bằng AST và cost budget; sau đó vẫn bảo vệ bằng deadline, resource cap, quota và quan sát vận hành. Những truy vấn thực sự lớn nên chuyển sang job/report chuyên biệt. Khi các giới hạn này được công bố như **một phần của hợp đồng API**, consumer có thể tự tối ưu yêu cầu, còn server bảo vệ hiệu năng, bảo mật, tính công bằng và độ tin cậy cho toàn bộ hệ thống tích hợp.
+**Conclusion:** A well-designed collection API not only returns accurate data, but also **keeps per-query cost and aggregate load within predictable bounds**. Design a bounded query language, constrain filter/sort/expand/aggregation/pagination, fail fast via AST checks and cost budgets, and reinforce with runtime deadlines, resource caps, quotas, and observability. Offload genuinely massive queries to dedicated jobs/reports. Publishing these bounds as **part of the API contract** empowers consumers to optimize requests while protecting performance, security, fairness, and reliability across the entire integration platform.

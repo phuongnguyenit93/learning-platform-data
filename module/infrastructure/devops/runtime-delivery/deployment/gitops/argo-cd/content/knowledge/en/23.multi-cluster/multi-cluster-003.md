@@ -1,74 +1,74 @@
-# Kiểm tra đường mạng và chứng thư tới Kubernetes API
+# Verifying Network Paths and Certificates to the Kubernetes API
 
-Một cluster đã được đăng ký trong Argo CD vẫn có thể không truy cập được từ application-controller. Máy cá nhân có VPN, DNS hoặc trust store khác Pod; endpoint trong kubeconfig có thể là localhost, địa chỉ nội bộ hoặc hostname không khớp chứng thư. Vì vậy, kiểm tra multi-cluster cần bắt đầu từ đúng nơi gửi request và đi lần lượt qua DNS, TCP, proxy, TLS rồi mới đến xác thực/phân quyền.
+A cluster already registered in Argo CD may still be unreachable from `application-controller`. A personal workstation has a different VPN, DNS, or trust store than a Pod; the endpoint in kubeconfig may be localhost, an internal address, or a hostname that does not match the certificate. Therefore, multi-cluster verification needs to start from the exact origin sending the request and proceed in order through DNS, TCP, proxy, TLS, and only then authentication/authorization.
 
-Bài học xây dựng một quy trình thu bằng chứng không cần in token hoặc private key. Phần thực hành dùng một management cluster và một cluster đích lab; các phép thử mạng/TLS ban đầu không gửi credential.
+This lesson builds a workflow to collect evidence without printing tokens or private keys. The hands-on section uses one management cluster and one target lab cluster; initial network/TLS probes send no credentials.
 
-## 1. Xác định đúng luồng cần kiểm tra
+## 1. Identifying the exact flow to verify
 
 ```mermaid
 flowchart LR
-    Laptop[Máy người vận hành] -->|CLI hoặc UI| Argo[Argo CD API server]
-    Controller[Application controller trong management cluster] --> DNS[DNS và route]
-    DNS --> Egress[Egress, NAT, firewall hoặc proxy]
-    Egress --> LB[Endpoint hoặc load balancer API]
-    LB --> API[Kubernetes API cluster đích]
+    Laptop[Operator workstation] -->|CLI or UI| Argo[Argo CD API server]
+    Controller[Application controller in management cluster] --> DNS[DNS and routing]
+    DNS --> Egress[Egress, NAT, firewall, or proxy]
+    Egress --> LB[API endpoint or load balancer]
+    LB --> API[Target cluster Kubernetes API]
 ```
 
-Application controller quan sát live state và reconcile tài nguyên cluster đích. Argo CD server cũng có các thao tác cần kết nối cluster, nhưng đường đi từ máy cá nhân tới UI không thay thế kiểm tra từ controller thực sự phụ trách cluster. [Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
+The application controller observes live state and reconciles target cluster resources. The Argo CD server also has operations requiring cluster connections, but the path from a personal machine to the UI does not substitute for testing from the controller actually responsible for the cluster. [Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
 
-Nếu dùng HA/sharding, ghi rõ Pod/controller shard nào đang xử lý cluster. Kết quả từ một Pod ở node A có thể khác Pod ở node B do route, NAT, DNS hoặc policy. Không chỉ thử một Pod rồi khẳng định mọi replica đều thông.
+If using HA/sharding, note which controller Pod/shard handles the cluster. Results from a Pod on node A can differ from a Pod on node B due to routes, NAT, DNS, or policies. Do not test only one Pod and claim every replica has connectivity.
 
-Phân biệt các kết nối TLS:
+Distinguish the TLS connections:
 
-| Kết nối | Chứng thư/CA liên quan |
+| Connection | Certificate/CA involved |
 | --- | --- |
-| CLI/trình duyệt → Argo CD server | Chứng thư endpoint Argo CD |
-| Repo-server → Git/Helm repository | Trust của nguồn repository |
-| Argo CD → Kubernetes API đích | CA và TLS settings trong cấu hình cluster |
-| Controller → HTTPS proxy, nếu có | Trust riêng cho proxy theo client và cấu hình |
+| CLI/browser → Argo CD server | Argo CD endpoint certificate |
+| Repo-server → Git/Helm repository | Repository source trust |
+| Argo CD → Target Kubernetes API | CA and TLS settings in cluster configuration |
+| Controller → HTTPS proxy, if present | Separate trust for the proxy per client and configuration |
 
-Sửa CA của Git hoặc dùng --insecure khi đăng nhập Argo CD server không phải cách sửa chứng thư Kubernetes API đích.
+Fixing Git's CA or using `--insecure` when logging in to the Argo CD server is not how you fix the target Kubernetes API certificate.
 
-## 2. Kiểm tra theo lớp, tránh thay token quá sớm
+## 2. Layer-by-layer testing instead of rotating tokens prematurely
 
-| Lớp | Câu hỏi | Bằng chứng phù hợp |
+| Layer | Question | Appropriate evidence |
 | --- | --- | --- |
-| Endpoint | Đang gọi đúng server URL, port, base path chưa? | Cluster registration và thông tin control plane được xác nhận |
-| DNS | Hostname phân giải thành địa chỉ nào từ Pod? | A/AAAA, resolver, thời điểm truy vấn |
-| TCP/route | Có kết nối được port đích theo đường thiết kế không? | Kết nối TCP và timeout/reset/refused |
-| Proxy | Request đi trực tiếp hay qua proxy? | Cấu hình proxy và CONNECT response nếu có |
-| TLS | CA, hostname, SNI, thời hạn có hợp lệ không? | Kiểm chứng chain/hostname và certificate metadata |
-| HTTP/API | Đầu bên kia có trả Kubernetes response không? | HTTP status, content type và body phù hợp |
-| Authentication/RBAC | Danh tính có được chấp nhận và đủ quyền không? | Lỗi 401/403, discovery/list/watch với đúng identity |
+| Endpoint | Calling the right server URL, port, and base path? | Verified cluster registration and control plane info |
+| DNS | What address does the hostname resolve to from the Pod? | A/AAAA records, resolver, query timestamp |
+| TCP/route | Can you connect to the target port over the designed path? | TCP connection and timeout/reset/refused |
+| Proxy | Does the request go direct or through a proxy? | Proxy config and CONNECT response if applicable |
+| TLS | Are CA, hostname, SNI, and validity period valid? | Chain/hostname verification and certificate metadata |
+| HTTP/API | Does the remote side return a Kubernetes response? | HTTP status, content type, and expected body |
+| Authentication/RBAC | Is the identity accepted and authorized? | 401/403 errors, discovery/list/watch with the right identity |
 
-Một lỗi TCP timeout thường chưa được sửa bằng thay bearer token. Lỗi x509 unknown authority thường chưa liên quan RBAC. Ngược lại, HTTP 403 sau khi TLS xác minh thành công không nên bị gọi chung là “không thông mạng”.
+A TCP timeout error will not be fixed by replacing a bearer token. An `x509` unknown authority error is not an RBAC issue. Conversely, an HTTP 403 after TLS verification succeeds should not be lumped under "no network connectivity".
 
-Không cần ping thành công để Kubernetes API hoạt động: ICMP có thể bị chặn trong khi TCP tới API vẫn được phép. Cũng không dùng một lần TCP connect thành công để kết luận chứng thư và API đã đúng.
+Successful ping is not required for the Kubernetes API to work: ICMP may be blocked while TCP to the API is allowed. Nor should a single successful TCP connect be used to conclude that the certificate and API are valid.
 
-## 3. Chọn endpoint mà controller có thể truy cập
+## 3. Choosing an endpoint reachable by the controller
 
-Cluster server URL cần đúng với vị trí của Argo CD, không chỉ với kubeconfig của người đăng ký:
+The cluster server URL must be valid from Argo CD's location, not only from the registrant's kubeconfig:
 
 ```text
 https://api.lab-b.example:6443
 ```
 
-Các trường hợp cần nhận diện:
+Cases to recognize:
 
-- https://127.0.0.1:<port> thường là local proxy/tunnel trên máy người dùng; trong Pod nó trỏ về chính Pod, không phải máy cá nhân.
-- Một IP private chỉ dùng được nếu management cluster có route, DNS và chính sách mạng phù hợp.
-- Endpoint public có thể giới hạn source IP; cần whitelist đúng địa chỉ NAT/egress, không mặc định là Pod IP hay IP laptop.
-- https://kubernetes.default.svc là API của cluster mà Pod đang chạy; nó không đại diện cho mọi remote cluster.
-- Endpoint có base path qua một gateway cần giữ đúng path trong cấu hình và phép thử.
+- `https://127.0.0.1:<port>` is typically a local proxy/tunnel on the user's workstation; inside a Pod it points to the Pod itself, not the personal machine.
+- A private IP only works if the management cluster has matching routes, DNS, and network policies.
+- A public endpoint may restrict source IPs; whitelist the actual NAT/egress addresses, not an assumed Pod IP or laptop IP.
+- `https://kubernetes.default.svc` is the API of the cluster where the Pod runs; it does not represent every remote cluster.
+- An endpoint with a base path through a gateway must preserve that path in configuration and probes.
 
-Lệnh đăng ký cluster có lựa chọn endpoint như kubeconfig, kube-public hoặc internal tùy trường hợp. Việc chọn internal không tạo route hoặc tunnel giữa hai cluster. Review URL thực tế sau đăng ký. [argocd cluster add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_add/).
+The cluster registration command offers endpoint options such as kubeconfig, kube-public, or internal depending on context. Choosing internal does not create a route or tunnel between two clusters. Review the actual URL after registration. [argocd cluster add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_add/).
 
-Với control plane private, kiểm tra cùng nhóm hạ tầng về peering/VPN/transit, route hai chiều, firewall/security group và đường DNS private. Ghi rõ source thực tế sau NAT; đừng sửa ingress API theo một địa chỉ suy đoán.
+For a private control plane, coordinate with the infrastructure team on peering/VPN/transit, bidirectional routing, firewall/security groups, and private DNS paths. Record the actual source after NAT; do not adjust API ingress for a guessed address.
 
-## 4. Hiểu cấu hình TLS của cluster Argo CD
+## 4. Understanding Argo CD cluster TLS configuration
 
-Cluster registration có cấu hình transport dạng JSON. Phần minh họa chỉ gồm các field mạng/TLS:
+Cluster registration has a JSON transport configuration. The illustration below shows only network/TLS fields:
 
 ```json
 {
@@ -81,35 +81,35 @@ Cluster registration có cấu hình transport dạng JSON. Phần minh họa ch
 }
 ```
 
-Không dùng JSON này để ghi đè toàn bộ config hiện có; config thật có thể chứa bearer token, client certificate/key hoặc exec/cloud authentication cần bảo toàn.
+Do not use this JSON to overwrite the entire existing config; real config may contain a bearer token, client certificate/key, or exec/cloud authentication that must be preserved.
 
-Ý nghĩa:
+Meaning:
 
-| Field | Vai trò |
+| Field | Role |
 | --- | --- |
-| caData | PEM CA bundle được mã hóa base64 trong cấu hình JSON |
-| serverName | Tên dùng cho SNI và kiểm tra chứng thư; nếu rỗng thì dùng hostname của endpoint |
-| insecure=false | Giữ xác minh chứng thư server |
-| proxyUrl | Proxy mà Kubernetes client dùng để tới API server |
-| certData/keyData | Client certificate/key nếu dùng xác thực TLS client |
+| `caData` | Base64-encoded PEM CA bundle in the JSON configuration |
+| `serverName` | Name used for SNI and certificate verification; if empty, uses the endpoint hostname |
+| `insecure=false` | Keeps server certificate verification enabled |
+| `proxyUrl` | Proxy used by the Kubernetes client to reach the API server |
+| `certData/keyData` | Client certificate/key if using TLS client authentication |
 
-caData là dữ liệu chứng thư CA, không phải bearer token và không phải private key. Không nhầm lớp base64 của field trong JSON với base64 của data.config trong Kubernetes Secret; có thể gặp hai lớp mã hóa khác nhau khi đọc từ Secret API. [Declarative cluster configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters).
+`caData` is CA certificate data, not a bearer token and not a private key. Do not confuse the base64 layer of the field inside JSON with the base64 encoding of `data.config` in a Kubernetes Secret; two separate encoding layers can appear when reading from the Secret API. [Declarative cluster configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters).
 
-serverName không thay DNS hay TCP target. Nó giúp client xác minh một danh tính TLS đã được thiết kế và cấp chứng thư phù hợp; không phải một giá trị tùy ý để che việc gọi nhầm cluster.
+`serverName` does not change DNS or the TCP target. It helps the client verify an intentionally designed TLS identity with an appropriate certificate; it is not an arbitrary value to mask calling the wrong cluster.
 
-### 4.1. Những gì cần đúng ở chứng thư
+### 4.1. What must be valid on the certificate
 
-- Chain phải xây được tới CA tin cậy đúng cho endpoint đích.
-- Tên xác minh phải khớp Subject Alternative Name của chứng thư; với endpoint IP cần danh tính IP phù hợp hoặc serverName được thiết kế chính thức.
-- Thời gian hiện tại phải nằm trong thời hạn chứng thư; kiểm tra cả clock của môi trường.
-- Load balancer/proxy phải đưa tới đúng certificate/endpoint, kể cả khi dùng SNI.
-- Nếu server cần mTLS, client certificate/key cũng phải hợp lệ và được cấp đúng mục đích.
+- The chain must build up to the right trusted CA for the target endpoint.
+- The verification name must match a Subject Alternative Name of the certificate; for an IP endpoint, an IP SAN or an officially designed `serverName` is required.
+- The current time must fall within the certificate validity period; check the environment clock as well.
+- The load balancer/proxy must route to the right certificate/endpoint, including when SNI is used.
+- If the server requires mTLS, the client certificate/key must also be valid and issued for the right purpose.
 
-Không lấy chứng thư vừa nhận từ một kết nối chưa tin cậy rồi tự thêm vào trust store chỉ để phép thử pass. CA phải được xác minh qua nguồn quản trị cluster hoặc PKI tin cậy. [Kubernetes certificate guidance](https://kubernetes.io/docs/tasks/administer-cluster/certificates/).
+Do not take a certificate just received from an untrusted connection and add it to the trust store simply to make the test pass. The CA must be verified through cluster administration or trusted PKI sources. [Kubernetes certificate guidance](https://kubernetes.io/docs/tasks/administer-cluster/certificates/).
 
-## 5. Thu inventory mà không làm lộ cluster credential
+## 5. Collecting inventory without leaking cluster credentials
 
-Bắt đầu bằng context và Pod controller:
+Start with contexts and controller Pods:
 
 ```bash
 export MGMT_CONTEXT='management-lab'
@@ -124,11 +124,11 @@ kubectl --context "$MGMT_CONTEXT" -n "$ARGO_NAMESPACE" get pods \
   -l app.kubernetes.io/name=argocd-application-controller -o wide
 ```
 
-Labels có thể khác theo cách cài; chọn đúng workload đã xác nhận. Ghi Pod name, UID, node, Pod IP và thời điểm. Với sharding, xác định controller phụ trách cluster bằng thông tin vận hành đang dùng.
+Labels may vary depending on installation method; choose the confirmed workload. Record Pod name, UID, node, Pod IP, and timestamp. With sharding, identify the controller responsible for the cluster using your operational tooling.
 
-Xem inventory cluster bằng quyền Argo CD được cấp; không xuất toàn bộ dữ liệu credential ra ticket. Nếu cần đọc registration Secret, chỉ người có quyền quản trị thực hiện và chỉ lấy field cần thiết.
+Inspect cluster inventory with granted Argo CD permissions; do not dump full credential data into tickets. If reading the registration Secret is necessary, only authorized administrators should do so, extracting only needed fields.
 
-Ví dụ với tên Secret đã biết, xem cấu hình đã rút gọn:
+For example, given a known Secret name, view a redacted summary of the configuration:
 
 ```bash
 export CLUSTER_SECRET='cluster-lab-b-registration'
@@ -148,9 +148,9 @@ kubectl --context "$MGMT_CONTEXT" -n "$ARGO_NAMESPACE" \
     }'
 ```
 
-Lệnh chỉ in các giá trị/boolean đã chọn, không in bearer token hoặc keyData. Proxy URL cũng có thể chứa credential nên ví dụ chỉ in trạng thái có cấu hình. Không thêm tee trước jq hoặc dump toàn Secret khi chia sẻ bằng chứng.
+The command prints only selected values/booleans, not the bearer token or `keyData`. `proxyUrl` can also contain credentials, so the example prints only whether it is configured. Do not insert `tee` before `jq` or dump the entire Secret when sharing evidence.
 
-Nếu CA được cấp qua nguồn PKI riêng, dùng bản CA bundle từ nguồn đó. Nếu cần kiểm tra chính CA đang lưu trong registration, trích riêng caData vào file ngoài Git ở môi trường được bảo vệ:
+If the CA is issued through an internal PKI source, use the CA bundle from that source. If you need to inspect the exact CA stored in the registration, extract only `caData` to a file outside Git in a protected environment:
 
 ```bash
 umask 077
@@ -163,30 +163,30 @@ kubectl --context "$MGMT_CONTEXT" -n "$ARGO_NAMESPACE" \
 openssl x509 -in target-ca.pem -noout -subject -issuer -dates -fingerprint -sha256
 ```
 
-Nếu caData rỗng, dừng bước dùng file này và xác định client đang dựa vào trust store nào. Không tạo file CA rỗng rồi dùng -k để bỏ qua lỗi. Lệnh x509 ở trên hiển thị certificate đầu tiên nếu bundle có nhiều certificate; cần kiểm tra bundle đầy đủ theo công cụ PKI khi cần.
+If `caData` is empty, skip using this file and determine which trust store the client relies on. Do not create an empty CA file and pass `-k` to bypass errors. The `x509` command above displays the first certificate if the bundle has multiple certificates; inspect the full bundle with PKI tools when needed.
 
-CA certificate không chứa private key, nhưng vẫn có thể lộ tên nội bộ. Chỉ chia sẻ metadata cần thiết. Không trích cả certData/keyData để phục vụ phép thử server TLS không cần xác thực client.
+A CA certificate contains no private key, yet can still reveal internal names. Share only necessary metadata. Do not extract `certData/keyData` for server TLS tests that do not require client authentication.
 
-## 6. Chọn môi trường chẩn đoán đại diện cho controller
+## 6. Choosing a representative diagnostic environment for the controller
 
-Kết quả lý tưởng đến từ network namespace/đường mạng của Pod controller đang có lỗi. Nếu image controller đã có công cụ phù hợp, có thể dùng exec chỉ để đọc/kiểm tra. Không mặc định image có sh, curl, openssl hoặc nc.
+Ideal results come from the network namespace/path of the failing controller Pod. If the controller image already includes suitable tools, `exec` may be used read-only for inspection. Do not assume the image has `sh`, `curl`, `openssl`, or `nc`.
 
-Khi thiếu công cụ, quản trị viên chọn một cách chẩn đoán đã được phép, chẳng hạn ephemeral debug container hoặc Pod công cụ riêng. Không cài thêm package hay sửa image production trực tiếp chỉ để chạy phép thử. [Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/).
+When tools are missing, administrators choose an approved diagnostic approach such as an ephemeral debug container or a dedicated utility Pod. Do not install packages or modify production images live just to run probes. [Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/).
 
-Pod công cụ cần đối chiếu:
+Utility Pod attributes to match:
 
-| Thuộc tính | Vì sao quan trọng |
+| Attribute | Why it matters |
 | --- | --- |
-| Namespace, labels và NetworkPolicy | Có thể bị chọn bởi egress policy khác controller |
-| Node/subnet/egress NAT | Source IP và route có thể khác |
-| DNS policy/config | Resolver và kết quả private DNS có thể khác |
-| Proxy/sidecar/service mesh | Request có thể đi theo đường khác |
-| Trust bundle | Công cụ dùng CA nào để kiểm tra TLS |
-| Identity cloud/ServiceAccount | Ảnh hưởng giai đoạn auth nếu có, không cần cho probe TLS ban đầu |
+| Namespace, labels, and NetworkPolicy | May be matched by different egress policies than the controller |
+| Node/subnet/egress NAT | Source IP and routing may differ |
+| DNS policy/config | Resolver and private DNS results may differ |
+| Proxy/sidecar/service mesh | Requests may traverse a different path |
+| Trust bundle | Which CA tools use to verify TLS |
+| Cloud identity/ServiceAccount | Affects the auth stage if used, not needed for initial TLS probes |
 
-Cùng namespace chưa chứng minh hai Pod có chính sách mạng giống nhau. Đừng sao chép mọi label/ServiceAccount của controller sang Pod debug một cách mù quáng; chọn cấu hình chẩn đoán theo runbook và ghi các khác biệt còn lại.
+Being in the same namespace does not prove two Pods share identical network policies. Do not blindly copy every label/ServiceAccount from the controller onto a debug Pod; configure diagnostics per runbook and note remaining differences.
 
-Trong lab, giả sử quản trị viên đã chuẩn bị Pod api-network-probe với curl, OpenSSL, getent hoặc nslookup, nc và timeout; CA công khai đúng cluster được mount read-only ở /diagnostics/target-ca.pem. Pod không cần token cluster đích cho các bước DNS/TCP/TLS.
+In the lab, assume the administrator has prepared the `api-network-probe` Pod with `curl`, OpenSSL, `getent` or `nslookup`, `nc`, and `timeout`; the right cluster's public CA is mounted read-only at `/diagnostics/target-ca.pem`. The Pod needs no target cluster token for DNS/TCP/TLS steps.
 
 ```bash
 export PROBE_POD='api-network-probe'
@@ -195,11 +195,11 @@ kubectl --context "$MGMT_CONTEXT" -n "$ARGO_NAMESPACE" \
   exec -it "$PROBE_POD" -c "$PROBE_CONTAINER" -- sh
 ```
 
-Chọn tên Pod/container thực tế đã được chuẩn bị, không dùng placeholder trên Pod bất kỳ. Phần lệnh tiếp theo chạy bên trong môi trường probe đó. Các URL/IP ví dụ phải thay bằng endpoint đích đã xác nhận.
+Select the actual prepared Pod/container name rather than running placeholders against an arbitrary Pod. Subsequent commands run inside that probe environment. Example URLs/IPs must be replaced with the confirmed target endpoint.
 
-## 7. Lab đi qua DNS và TCP trước
+## 7. Lab: walking through DNS and TCP first
 
-### 7.1. Khai báo bộ giá trị nhất quán
+### 7.1. Declaring a consistent set of values
 
 ```bash
 export API_HOST='api.lab-b.example'
@@ -209,50 +209,50 @@ export API_TLS_NAME='api.lab-b.example'
 export API_CA='/diagnostics/target-ca.pem'
 ```
 
-API_URL lấy từ server URL mà Argo CD thực sự dùng. API_TLS_NAME lấy từ serverName nếu cấu hình có override, nếu không thì là hostname của URL. Lab dùng hostname DNS và không có base path; nếu endpoint thực tế có gateway path hoặc IPv6, điều chỉnh lệnh tương ứng mà không làm mất cấu trúc URL.
+`API_URL` comes from the server URL Argo CD actually uses. `API_TLS_NAME` comes from `serverName` if the config overrides it, otherwise the hostname of the URL. The lab uses a DNS hostname with no base path; if the real endpoint has a gateway path or IPv6, adjust the commands accordingly without breaking URL structure.
 
-Đọc CA metadata trước khi kết nối:
+Read CA metadata before connecting:
 
 ```bash
 openssl x509 -in "$API_CA" -noout -subject -issuer -dates -fingerprint -sha256
 ```
 
-Đối chiếu fingerprint/nguồn cấp với cluster đích; không suy luận hai cluster cùng nhà cung cấp có cùng CA.
+Cross-check the fingerprint/issuer against the target cluster; do not deduce that two clusters from the same provider share the same CA.
 
-### 7.2. Kiểm tra phân giải tên
+### 7.2. Testing name resolution
 
 ```bash
 getent ahosts "$API_HOST"
 ```
 
-Nếu image không có getent, dùng nslookup/dig theo công cụ đã chuẩn bị. Ghi A/AAAA và resolver. So sánh với địa chỉ control plane/LB được quản trị xác nhận, không chỉ với kết quả từ laptop.
+If the image lacks `getent`, use `nslookup/dig` per your prepared tools. Record A/AAAA records and the resolver. Compare against control plane/LB addresses confirmed by administration, not solely against laptop results.
 
-Nếu lookup thất bại, kiểm tra tên sai, private DNS zone, forwarding, CoreDNS/upstream, policy cho DNS và DNS config của Pod. Nếu có nhiều địa chỉ, cần xem các địa chỉ có cùng đúng endpoint và đều reachable không; một địa chỉ lỗi có thể tạo hiện tượng chập chờn.
+If lookup fails, check typos, private DNS zones, forwarding, CoreDNS/upstream, DNS policies, and Pod DNS configuration. If multiple addresses are returned, check whether all point to the right endpoint and are reachable; one bad address can cause intermittent failures.
 
-### 7.3. Kiểm tra port theo đường trực tiếp đã thiết kế
+### 7.3. Testing the port over the designed direct path
 
 ```bash
 nc -vz -w 5 "$API_HOST" "$API_PORT"
 ```
 
-Cú pháp nc thay đổi theo bản cài; dùng tùy chọn timeout tương đương của công cụ đã xác nhận. Nếu hệ thống thiết kế bắt buộc qua proxy, phép thử TCP trực tiếp này không đại diện cho request của client đi proxy; chuyển sang phần proxy để kiểm tra đúng đường.
+`nc` syntax varies by implementation; use the equivalent timeout flag of your confirmed tool. If the system is designed to require a proxy, this direct TCP probe does not represent a proxied client request; move to the proxy section to test the right path.
 
-Phân loại kết quả:
+Classify the result:
 
-| Kết quả | Hướng xem tiếp |
+| Result | Next direction to inspect |
 | --- | --- |
-| Timeout | Route, egress policy, firewall/drop, private endpoint hoặc đường trả về |
-| Connection refused | Đích reachable nhưng không có listener hoặc bị reject chủ động |
-| Reset/EOF sớm | LB/proxy/backend hoặc protocol; cần log và thời điểm |
-| TCP connected | Tiếp tục TLS, chưa kết luận API đúng hoặc credential hợp lệ |
+| Timeout | Routing, egress policy, firewall/drop, private endpoint, or return path |
+| Connection refused | Target reachable but no listener or actively rejected |
+| Early Reset/EOF | LB/proxy/backend or protocol; check logs and timestamps |
+| TCP connected | Proceed to TLS; do not conclude API is right or credentials are valid |
 
-NetworkPolicy phụ thuộc plugin mạng thực thi và selector/source đích thực tế. Kiểm tra egress controller tới API cùng đường DNS cần thiết, thay vì mở mọi egress để làm phép thử pass. [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicy depends on the enforcing CNI plugin and actual target selectors/sources. Check controller egress to the API along with required DNS egress, rather than opening all egress just to make the probe pass. [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-## 8. Kiểm tra TLS có xác minh thật
+## 8. Testing TLS with real verification
 
-### 8.1. Handshake, chain và hostname
+### 8.1. Handshake, chain, and hostname
 
-Trong môi trường probe đã chuẩn bị, thử đường trực tiếp của lab:
+In the prepared probe environment, test the lab's direct path:
 
 ```bash
 timeout 15s openssl s_client \
@@ -264,15 +264,15 @@ timeout 15s openssl s_client \
   -brief < /dev/null
 ```
 
-Cần có kết quả verification thành công, tên xác minh đúng và không có lỗi chain/time/hostname. timeout là công cụ giới hạn thời gian bên ngoài; nếu image không có, dùng cơ chế thời gian tương đương đã được xác nhận.
+Require a successful verification result, the right verification name, and no chain/time/hostname errors. `timeout` is an external time-limiting utility; if missing in the image, use a confirmed equivalent timeout mechanism.
 
-`-servername` gửi SNI, còn `-verify_hostname` yêu cầu kiểm tra tên. `-verify_return_error` làm lỗi verify thất bại thay vì chỉ hiển thị rồi vẫn tiếp tục như hành vi debug mặc định của s_client. Chỉ thấy dòng CONNECTED chưa đủ để coi TLS hợp lệ. [OpenSSL s_client](https://docs.openssl.org/3.5/man1/openssl-s_client/).
+`-servername` sends SNI, while `-verify_hostname` enforces hostname checking. `-verify_return_error` causes verification errors to fail the command rather than merely printing them and continuing as `s_client`'s default debug behavior does. Seeing `CONNECTED` alone is insufficient to consider TLS valid. [OpenSSL s_client](https://docs.openssl.org/3.5/man1/openssl-s_client/).
 
-Lệnh OpenSSL này không tự áp dụng proxyUrl hoặc HTTP_PROXY của Kubernetes client. Nếu Argo CD đi proxy, cần thực hiện phép thử đúng proxy và dùng trạng thái client Argo CD làm bằng chứng cuối.
+This OpenSSL command does not automatically apply Kubernetes client `proxyUrl` or `HTTP_PROXY`. If Argo CD goes through a proxy, run the right proxy probe and use actual Argo CD client status as final evidence.
 
-### 8.2. Đọc metadata chứng thư server
+### 8.2. Inspecting server certificate metadata
 
-Sau khi xác minh endpoint, có thể thu certificate chain công khai để xem SAN/thời hạn:
+After verifying the endpoint, capture the public certificate chain to inspect SANs/validity:
 
 ```bash
 timeout 15s openssl s_client \
@@ -287,29 +287,29 @@ openssl x509 -in api-handshake.txt -noout \
   -subject -issuer -dates -ext subjectAltName -fingerprint -sha256
 ```
 
-Kiểm tra exit code của handshake trước khi diễn giải artifact là bằng chứng đã verify. x509 đọc certificate đầu tiên trong file; xem chain đầy đủ bằng công cụ PKI nếu cần tìm intermediate thiếu hoặc LB trả chain khác.
+Check the handshake exit code before interpreting the artifact as verified evidence. `x509` reads the first certificate in the file; inspect the full chain with PKI tools if looking for missing intermediates or an LB returning a different chain.
 
-Có thể kiểm tra chứng thư leaf có hết hạn trong bảy ngày tới không:
+You can check whether the leaf certificate expires within the next seven days:
 
 ```bash
 openssl x509 -in api-handshake.txt -noout -checkend 604800
 ```
 
-Phép checkend kiểm tra hạn dùng, không thay thế verify chain, hostname hoặc nguồn tin cậy. [OpenSSL x509](https://docs.openssl.org/3.5/man1/openssl-x509/).
+`checkend` checks expiration only; it does not replace verifying the chain, hostname, or trust anchor. [OpenSSL x509](https://docs.openssl.org/3.5/man1/openssl-x509/).
 
-Ghi UTC hiện tại của môi trường probe khi có lỗi not yet valid/expired. Kiểm tra clock node/client cùng lịch rotation của control plane; không kéo dài thời hạn giả hoặc tắt xác minh để bỏ qua lỗi thời gian.
+Record the current UTC time of the probe environment when `not yet valid/expired` errors occur. Check node/client clocks and control plane rotation schedules; do not spoof extended validity or disable verification to skip time errors.
 
-### 8.3. Hostname và địa chỉ IP không thay thế tùy ý
+### 8.3. Hostnames and IP addresses are not arbitrarily interchangeable
 
-Nếu URL gọi bằng IP nhưng certificate chỉ có DNS SAN, client xác minh IP có thể từ chối. Các hướng sửa có chủ đích là dùng endpoint DNS đúng, cấp chứng thư có SAN phù hợp hoặc dùng serverName đã được thiết kế cho danh tính endpoint đó.
+If calling the URL by IP while the certificate only has DNS SANs, a client verifying the IP may reject it. Intentional fixes are using the proper DNS endpoint, issuing a certificate with matching SANs, or using a `serverName` designed for that endpoint's identity.
 
-Không tùy tiện đặt serverName thành bất kỳ SAN nào nhìn thấy để làm lỗi biến mất. Phải xác nhận certificate thực sự thuộc API đích, route/LB đúng và danh tính TLS được quản trị chấp thuận.
+Do not arbitrarily set `serverName` to whatever SAN you see just to make an error vanish. Confirm the certificate genuinely belongs to the target API, routing/LB is right, and the TLS identity is approved by administration.
 
-Trong lab API_HOST và API_TLS_NAME giống nhau. Khi registration có serverName khác hostname URL, curl thông thường kiểm tra hostname của URL, không tự đọc field serverName từ Argo CD. Dùng OpenSSL để kiểm tra tên override đúng và đối chiếu client Argo CD thực tế; không nhầm một phép thử curl khác tên với hành vi controller.
+In the lab, `API_HOST` and `API_TLS_NAME` are identical. When a registration has a `serverName` different from the URL hostname, standard `curl` checks the URL hostname and does not read Argo CD's `serverName` field. Use OpenSSL to test the overridden name properly and cross-check the actual Argo CD client; do not confuse a `curl` probe against another name with controller behavior.
 
-## 9. HTTP probe không gửi credential
+## 9. Unauthenticated HTTP probe
 
-Với lab direct connection và hostname URL chính là tên TLS cần kiểm tra:
+For the lab's direct connection where the URL hostname is the TLS name to verify:
 
 ```bash
 curl --noproxy '*' \
@@ -322,26 +322,26 @@ curl --noproxy '*' \
   "${API_URL}/version"
 ```
 
-Không có Authorization header, client key hoặc bearer token trong phép thử này. `--noproxy '*'` chỉ dùng cho đường trực tiếp đã thiết kế của lab; nếu hệ thống dùng proxy, dùng phép thử proxy ở phần sau. Timeout tránh một phép đo treo không giới hạn.
+There is no Authorization header, client key, or bearer token in this probe. `--noproxy '*'` is only for the lab's designed direct path; if the system uses a proxy, use the proxy probe in the next section. Timeouts prevent measurements from hanging indefinitely.
 
-Đọc kết quả theo cả exit code curl và HTTP response:
+Read the result using both `curl` exit code and HTTP response:
 
-| Kết quả | Có thể kết luận | Chưa kết luận được |
+| Result | What can be concluded | What cannot yet be concluded |
 | --- | --- | --- |
-| TLS verify lỗi | Còn vấn đề trust/name/time hoặc đường tới endpoint | Chưa đánh giá token/RBAC |
-| HTTP 200 với JSON version phù hợp | Đường TCP/TLS/HTTP tới API đã hoạt động ở phép thử này | Danh tính deploy có quyền list/watch/apply |
-| HTTP 401 | Server yêu cầu/chưa chấp nhận xác thực cho request | Không đủ để kết luận mạng/TLS lỗi |
-| HTTP 403 từ Kubernetes API | Request tới tầng HTTP và bị từ chối theo identity/anonymous context | Identity Argo CD đã được xác thực và có quyền cần thiết |
-| HTTP 301/302 hoặc HTML login | Có thể đang tới proxy/SSO/gateway khác | Chưa chứng minh đúng Kubernetes API |
-| HTTP 502/503 từ gateway | Gateway có phản hồi nhưng backend/path có vấn đề | Control plane backend khỏe hoặc reachable |
+| TLS verify error | Trust/name/time or path-to-endpoint issue remains | Token/RBAC not yet evaluated |
+| HTTP 200 with expected version JSON | TCP/TLS/HTTP path to the API works in this probe | Deployment identity has list/watch/apply permissions |
+| HTTP 401 | Server requires/has not accepted authentication for the request | Insufficient to conclude network/TLS failed |
+| HTTP 403 from Kubernetes API | Request reached HTTP layer and was denied under identity/anonymous context | Argo CD identity is authenticated and holds needed permissions |
+| HTTP 301/302 or HTML login | May be hitting another proxy/SSO/gateway | Does not prove reaching the right Kubernetes API |
+| HTTP 502/503 from gateway | Gateway responded, but backend/path has an issue | Control plane backend is healthy or reachable |
 
-curl không được dùng --fail ở ví dụ vì cần quan sát 401/403. Exit code zero của curl chỉ nói transfer hoàn tất theo tùy chọn đã dùng, không biến mọi HTTP status thành kết quả nghiệp vụ thành công. [curl manual](https://curl.se/docs/manpage.html).
+`curl` intentionally omits `--fail` in the example because we need to observe 401/403. A zero exit code from `curl` only states that the transfer completed under the given options; it does not turn every HTTP status into business success. [curl manual](https://curl.se/docs/manpage.html).
 
-Không thêm -L và credential để đi theo mọi redirect một cách mù quáng. Xác định redirect và endpoint đúng trước khi gửi thông tin xác thực.
+Do not blindly add `-L` together with credentials to follow redirects. Identify redirects and the right endpoint before sending credentials.
 
-### 9.1. Thử từng IP nhưng giữ hostname TLS
+### 9.1. Probing each IP while preserving TLS hostname
 
-Nếu DNS trả nhiều IP, chọn một IP đã được nhóm control plane xác nhận, chẳng hạn địa chỉ tài liệu dưới đây chỉ là placeholder:
+If DNS returns multiple IPs, select one IP confirmed by the control plane team—for instance, the documentation address below is only a placeholder:
 
 ```bash
 export API_IP='192.0.2.20'
@@ -355,17 +355,17 @@ curl --noproxy '*' \
   "${API_URL}/version"
 ```
 
-Thay IP bằng địa chỉ thật của endpoint lab. URL vẫn dùng hostname nên phép thử giữ danh tính TLS theo hostname, trong khi TCP dùng IP đã chọn. Không đổi URL thành IP rồi bỏ xác minh chứng thư để “so sánh DNS”.
+Replace the IP with the real address of the lab endpoint. The URL still uses the hostname, so the probe keeps the TLS identity by hostname while TCP uses the chosen IP. Do not swap the URL to an IP and disable certificate verification just to "compare DNS".
 
-Nếu một IP pass còn IP khác timeout hoặc trả certificate khác, kiểm tra LB/backend/route và DNS records. --resolve là công cụ chẩn đoán, không phải cách cố định IP tạm vào cấu hình production để tránh sửa DNS.
+If one IP passes while another IP times out or returns a different certificate, inspect LB/backend/routes and DNS records. `--resolve` is a diagnostic tool, not a way to hardcode a temporary IP in production config to avoid fixing DNS.
 
-Với IPv6, dùng cú pháp địa chỉ/ngoặc của công cụ tương ứng. Nếu qua proxy, việc resolve hostname có thể ở proxy thay vì ở client; phép thử --resolve direct không còn đại diện đầy đủ cho đường proxy.
+For IPv6, use the address/bracket syntax of the corresponding tool. When going through a proxy, hostname resolution may happen at the proxy rather than the client; a direct `--resolve` probe no longer fully represents the proxied path.
 
-## 10. Kiểm tra proxy theo đúng cấu hình Kubernetes client
+## 10. Testing proxies per actual Kubernetes client configuration
 
-Nếu config có proxyUrl hoặc client sử dụng proxy từ môi trường, kiểm tra hostname/port của proxy, đường tới proxy, chính sách CONNECT và trust ở từng đoạn. Không suy luận repo-server truy cập Git qua proxy thì application-controller đã có proxy API giống vậy.
+If config contains `proxyUrl` or the client uses an environment proxy, check the proxy hostname/port, path to the proxy, CONNECT policy, and trust at each hop. Do not infer that because `repo-server` reaches Git through a proxy, `application-controller` has the same API proxy.
 
-Ví dụ proxy HTTP không chứa credential, trên đường được thiết kế:
+Example HTTP proxy without credentials, on a designed path:
 
 ```bash
 export API_PROXY='http://proxy.lab.example:3128'
@@ -378,36 +378,36 @@ curl --proxy "$API_PROXY" --noproxy '' \
   "${API_URL}/version"
 ```
 
-Ở phép thử này, remote_ip có thể là proxy, không phải API backend. Nếu có xác thực proxy, dùng cơ chế cung cấp credential được quản trị, không đặt password trong URL/dòng lệnh hoặc artifact.
+In this probe, `remote_ip` may be the proxy, not the API backend. If proxy authentication is enabled, use an administratively managed credential mechanism; do not put passwords in URLs, command lines, or artifacts.
 
-Với HTTPS proxy, cần trust cho chứng thư proxy riêng theo client; CA API và CA proxy không nên bị lẫn. TLS interception nếu được tổ chức thiết kế cũng thay danh tính/chain quan sát được, cần đối chiếu kiến trúc và trust đã duyệt thay vì tự thêm CA vừa nhận.
+With an HTTPS proxy, separate trust for the proxy certificate is needed per client; API CA and proxy CA must not be mixed up. TLS interception, if designed by the organization, also changes the observed identity/chain; cross-check architecture and approved trust rather than adding whatever CA was just received.
 
-Kiểm tra NO_PROXY theo đúng client/version và môi trường chạy thật. Các proxy implementation không nhất thiết có cùng quy tắc domain/CIDR. Một probe curl pass không tự chứng minh Kubernetes client đang chọn cùng proxy/bypass.
+Check `NO_PROXY` for the exact client/version and real runtime environment. Proxy implementations do not necessarily share identical domain/CIDR rules. A passing `curl` probe does not automatically prove the Kubernetes client picks the same proxy/bypass behavior.
 
-Cấu hình proxyUrl trong cluster config áp dụng cho kết nối Kubernetes API. Sửa nó qua chủ quản Secret/registration hiện có và bảo toàn các field xác thực khác; không ghi đè config bằng một JSON chỉ có proxy và TLS.
+`proxyUrl` in cluster config applies to Kubernetes API connections. Edit it through the existing Secret/registration owner and preserve other authentication fields; do not overwrite config with a JSON containing only proxy and TLS.
 
-## 11. Tách server TLS khỏi xác thực và RBAC
+## 11. Separating server TLS from authentication and RBAC
 
-Sau khi probe không credential đã xác minh đường mạng/TLS, kiểm tra kết nối thật của Argo CD. Chỉ dùng credential qua cơ chế quản trị đang có; không trích bearer token vào lệnh curl verbose hoặc mount toàn bộ cluster Secret vào Pod debug.
+After an unauthenticated probe verifies the network/TLS path, verify Argo CD's actual connection. Use credentials only through existing administrative mechanisms; do not pass bearer tokens into verbose `curl` commands or mount the entire cluster Secret into a debug Pod.
 
-Những trường hợp xác thực có thể phát sinh lỗi riêng:
+Authentication cases that can raise distinct errors:
 
-| Cơ chế | Điểm cần kiểm tra sau TLS server |
+| Mechanism | What to check after server TLS |
 | --- | --- |
-| Bearer token | Token còn hạn, audience/issuer phù hợp, identity còn được cấp quyền |
-| Client certificate | Cert/key khớp, cert còn hạn, issuer/client usage và identity được API chấp nhận |
-| Exec/cloud authentication | Binary có trong image, tham số/env/identity đúng, truy cập được dịch vụ cấp token |
-| RBAC Kubernetes | Quyền discovery/list/watch và thao tác resource/namespace theo phạm vi được giao |
+| Bearer token | Token still valid, matching audience/issuer, identity still authorized |
+| Client certificate | Cert/key match, cert valid, issuer/client usage and identity accepted by API |
+| Exec/cloud authentication | Binary in image, right args/env/identity, reaches token-issuing service |
+| Kubernetes RBAC | Discovery/list/watch and resource/namespace permissions per assigned scope |
 
-Lỗi lấy cloud token từ STS/identity endpoint có thể là một đường mạng khác; không sửa certificate Kubernetes API khi failure thực sự nằm ở credential provider.
+Failure to fetch a cloud token from an STS/identity endpoint may be a separate network path; do not alter Kubernetes API certificates when the failure actually lies in the credential provider.
 
-HTTP 401 thường liên quan request chưa được xác thực thành công; HTTP 403 có thể là identity hoặc anonymous context không đủ quyền. Cần đọc response và identity thực tế, không suy luận 403 luôn chứng minh token Argo CD hợp lệ. [Authenticating to Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/authentication/), [Controlling API access](https://kubernetes.io/docs/concepts/security/controlling-access/).
+HTTP 401 usually relates to a request not yet successfully authenticated; HTTP 403 may mean an authenticated identity or an anonymous context lacks permissions. Read the response and actual identity; do not infer that 403 always proves the Argo CD token is valid. [Authenticating to Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/authentication/), [Controlling API access](https://kubernetes.io/docs/concepts/security/controlling-access/).
 
-Từ máy người vận hành, kubectl với TARGET_CONTEXT admin thành công chỉ là phép đối chứng cho endpoint/control plane từ máy đó. Nó không chứng minh controller ở management cluster có cùng đường mạng hay cùng quyền.
+From an operator workstation, `kubectl` with admin `TARGET_CONTEXT` succeeding is only a control check for the endpoint/control plane from that workstation. It does not prove the controller in the management cluster has the same network path or the same permissions.
 
-## 12. Xác minh lại trong Argo CD sau khi sửa
+## 12. Re-verifying in Argo CD after fixes
 
-Thoát phiên probe, quay lại shell quản trị với các context đã chọn. Đặt server URL đúng như cluster registration:
+Exit the probe session and return to the admin shell with the chosen contexts. Set the exact server URL matching the cluster registration:
 
 ```bash
 export TARGET_SERVER='https://api.lab-b.example:6443'
@@ -416,9 +416,9 @@ argocd cluster get "$TARGET_SERVER" -o json --argocd-context "$ARGO_CONTEXT" \
   | jq '{name: .name, server: .server, connectionState: .connectionState}'
 ```
 
-Chỉ in các field cần thiết. Kết quả phản ánh trạng thái quan sát/cached của hệ thống và có thể có độ trễ; không thay thế kiểm tra controller thật nếu vừa thay route hoặc certificate. [argocd cluster get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_get/).
+Print only needed fields. Output reflects observed/cached system state and may lag; it does not replace checking the real controller right after changing routes or certificates. [argocd cluster get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_get/).
 
-Chọn một Application lab đã được phép triển khai tới cluster đích, đặt tên rõ ràng và refresh chỉ để so sánh trạng thái:
+Select a clearly named lab Application permitted to deploy to the target cluster and refresh only to compare state:
 
 ```bash
 export CHECK_APP='network-check-lab'
@@ -430,11 +430,11 @@ argocd app get "$CHECK_APP" --refresh -o json --argocd-context "$ARGO_CONTEXT" \
          sync: .status.sync, health: .status.health}'
 ```
 
-Thay CHECK_APP bằng Application lab thật nhắm đúng TARGET_SERVER. Nếu chưa có Application phù hợp, hoàn tất bước đăng ký/quyền theo quy trình lab trước; không sync một ứng dụng production chỉ để kiểm tra đường mạng.
+Replace `CHECK_APP` with a real lab Application targeting `TARGET_SERVER`. If no suitable Application exists yet, complete registration/permissions per the lab workflow first; do not sync a production application just to test the network path.
 
-Xác nhận controller có thể discovery/list/watch các resource/namespace trong phạm vi cần thiết. Một GET /version ngắn có thể pass trong khi watch bị proxy idle timeout hoặc credential không có quyền list resource. Quan sát thêm sự ổn định của cache/reconcile và lỗi controller trong khoảng phù hợp với chu kỳ vận hành.
+Confirm the controller can perform discovery/list/watch on resources/namespaces within the needed scope. A short `GET /version` can pass while `watch` hits a proxy idle timeout or the credential lacks resource list permissions. Observe cache/reconcile stability and controller errors over an interval suited to your operational cycle.
 
-Nếu cần đọc log:
+If reading logs is necessary:
 
 ```bash
 export CONTROLLER_POD='replace-with-the-controller-pod-handling-this-cluster'
@@ -442,102 +442,102 @@ kubectl --context "$MGMT_CONTEXT" -n "$ARGO_NAMESPACE" \
   logs "$CONTROLLER_POD" --since=10m --tail=200
 ```
 
-Chọn Pod/container thực tế của installation, lọc theo cluster/app và thời điểm trong công cụ log nếu có. Rút gọn/redact dữ liệu trước khi chia sẻ; không bật debug toàn hệ thống hoặc thu Secret chỉ để có thêm log.
+Choose the installation's actual Pod/container and filter by cluster/app and timestamp in your logging system if available. Redact data before sharing; do not enable global debug logging or capture Secrets just to gather more logs.
 
-## 13. Các mẫu lỗi và hướng sửa có chủ đích
+## 13. Error patterns and targeted fixes
 
-| Thông báo/triệu chứng | Tầng nghi ngờ | Thay đổi nên xác minh |
+| Message / Symptom | Suspected layer | Change to verify |
 | --- | --- | --- |
-| no such host | DNS | Tên endpoint, private zone, forwarding và DNS egress |
-| i/o timeout khi connect | Route/firewall/NAT/proxy | Source/đích thực tế và đường trả về |
-| connection refused | Listener/port/backend | Endpoint, LB port và health backend |
-| certificate signed by unknown authority | CA/chain | CA đúng cluster, intermediate và chain server cung cấp |
-| certificate valid for X, not Y | Hostname/SAN | URL, serverName và certificate được cấp cho endpoint |
-| certificate expired/not yet valid | Thời hạn/clock | Rotation, chain và thời gian client/node |
-| TLS handshake timeout | Mạng/endpoint/TLS middlebox | Proxy/LB, tải API và handshake path; chưa quy thành RBAC |
-| HTTP 401 | Authentication | Token/client cert/exec identity sau khi TLS đã được kiểm chứng |
-| HTTP 403 | Authorization hoặc anonymous access | Identity thật, resource/verb/namespace được yêu cầu |
-| GET ngắn pass, watch thường xuyên ngắt | Proxy/LB/session | Idle timeout, kết nối dài và log client/controller |
+| `no such host` | DNS | Endpoint name, private zone, forwarding, and DNS egress |
+| `i/o timeout` on connect | Route/firewall/NAT/proxy | Actual source/destination and return path |
+| `connection refused` | Listener/port/backend | Endpoint, LB port, and backend health |
+| `certificate signed by unknown authority` | CA/chain | Right cluster CA, intermediate, and server-provided chain |
+| `certificate valid for X, not Y` | Hostname/SAN | URL, `serverName`, and certificate issued for endpoint |
+| `certificate expired/not yet valid` | Validity/clock | Rotation, chain, and client/node clocks |
+| `TLS handshake timeout` | Network/endpoint/TLS middlebox | Proxy/LB, API load, and handshake path; do not blame RBAC yet |
+| HTTP 401 | Authentication | Token/client cert/exec identity after TLS has been verified |
+| HTTP 403 | Authorization or anonymous access | Real identity and requested resource/verb/namespace |
+| Short GET passes, watch frequently drops | Proxy/LB/session | Idle timeout, long-lived connections, and client/controller logs |
 
-Không sửa mọi lỗi bằng insecure=true. Tắt verify bỏ qua kiểm chứng danh tính server và có thể khiến credential được gửi tới endpoint không đúng. Sửa trust, hostname hoặc endpoint theo nguồn quản trị đã xác nhận.
+Do not fix every error with `insecure=true`. Disabling verification skips server identity checks and can allow credentials to be sent to the wrong endpoint. Fix trust, hostname, or endpoint per confirmed administrative sources.
 
-Đừng sửa firewall mở rộng đồng thời thay CA, proxy và credential rồi chỉ ghi “đã chạy”. Thay đổi từng lớp có giả thuyết và bằng chứng trước/sau để biết điều gì thực sự giải quyết lỗi.
+Do not open firewalls wide while simultaneously changing CA, proxy, and credentials and simply log "working now". Change one layer at a time with a hypothesis and before/after evidence so you know what actually solved the issue.
 
-## 14. Rotation CA hoặc thay endpoint
+## 14. CA rotation or endpoint replacement
 
-Một lần nâng cấp control plane, đổi LB hoặc rotate CA có thể làm đường kết nối đổi mà manifest Application không thay. Chuẩn bị inventory các client, endpoint, CA bundle và nguồn quản trị cluster registration trước maintenance.
+A control plane upgrade, LB swap, or CA rotation can change the connection path without Application manifests changing. Prepare an inventory of clients, endpoints, CA bundles, and cluster registration management sources before maintenance.
 
-Trình tự hợp lý:
+A sound sequence:
 
-1. Nhận endpoint/certificate/CA mới qua nguồn quản trị tin cậy và kiểm tra danh tính/SAN.
-2. Đánh giá route, DNS, proxy và source allowlist cho endpoint mới.
-3. Lập kế hoạch chuyển trust theo cơ chế rotation của cluster, có giai đoạn giao nhau nếu nền tảng hỗ trợ.
-4. Cập nhật cluster config qua secret manager/GitOps quản trị, giữ nguyên các field auth không liên quan.
-5. Chạy lại kiểm tra từ đường controller và xác nhận discovery/list/watch ổn định.
-6. Thu hồi trust/cấu hình cũ theo kế hoạch sau khi tất cả client đã chuyển.
+1. Obtain the new endpoint/certificate/CA from a trusted administrative source and verify identity/SANs.
+2. Evaluate routes, DNS, proxy, and source allowlists for the new endpoint.
+3. Plan the trust transition per the cluster's rotation mechanism, with an overlap phase if supported by the platform.
+4. Update cluster config via the secret manager/governing GitOps, preserving unrelated auth fields.
+5. Re-run verification from the controller path and confirm stable discovery/list/watch.
+6. Remove old trust/config as planned once all clients have migrated.
 
-Không thêm CA mới chưa xác minh chỉ vì lỗi xuất hiện ngay sau maintenance. Nếu hệ thống đang có sự cố, bảo toàn thông tin lỗi và inventory trước khi thay credential; một lỗi chain không tự chứng minh token bị hỏng.
+Do not add an unverified new CA just because errors appeared right after maintenance. During an incident, preserve error details and inventory before replacing credentials; a chain error does not prove the token is broken.
 
-Tạo cảnh báo thời hạn chứng thư và runbook kiểm tra từ management cluster giúp phát hiện vấn đề trước khi toàn fleet ngừng reconcile. Theo dõi cả leaf và CA liên quan, không chỉ certificate của UI Argo CD.
+Set up certificate expiration alerts and runbooks testing from the management cluster to catch issues before the entire fleet stops reconciling. Monitor both leaf and relevant CA certificates, not only the Argo CD UI certificate.
 
-## 15. Bài tập đối chứng và tiêu chí hoàn tất
+## 15. Control checks and completion criteria
 
-Trong lab, có thể thử các đối chứng không cần gửi credential:
+In the lab, you can try unauthenticated control checks:
 
-- Gọi từ laptop và probe Pod, ghi rõ sự khác biệt DNS/source route; không dùng kết quả laptop để thay kết quả controller.
-- Dùng một tên xác minh sai đã biết ở OpenSSL để thấy hostname verification thất bại, sau đó trở về tên đúng.
-- Dùng CA của một cluster lab khác để thấy verify không đạt; không nhập CA đó vào registration.
-- Nếu DNS có nhiều IP, thử từng IP bằng --resolve nhưng giữ cùng hostname.
-- Với thiết kế proxy, so sánh chỉ các đường direct/proxy đã được phép và ghi rõ đường Argo CD thực sự dùng.
+- Call from both laptop and probe Pod, noting DNS/source route differences; do not use laptop results in place of controller results.
+- Pass a known wrong verification name to OpenSSL to observe hostname verification failing, then return to the right name.
+- Pass a different lab cluster's CA to observe verification failing; do not import that CA into the registration.
+- If DNS returns multiple IPs, test each IP with `--resolve` while keeping the same hostname.
+- With a proxy design, compare only permitted direct/proxy paths and record which path Argo CD actually uses.
 
-Một phiếu bằng chứng cuối:
+A final evidence record:
 
 ```text
 Argo CD instance / management cluster: ...
 Controller Pod UID / node / shard: ...
-Cluster đích / server URL / base path: ...
-Probe location và khác biệt so với controller: ...
-DNS A/AAAA và resolver: ...
-TCP/proxy path và source egress đã xác nhận: ...
+Target cluster / server URL / base path: ...
+Probe location and differences vs. controller: ...
+DNS A/AAAA and resolver: ...
+Confirmed TCP/proxy path and source egress: ...
 TLS expected name / CA fingerprint / verify result: ...
-HTTP probe không credential: ...
+Unauthenticated HTTP probe: ...
 Argo CD actual auth + discovery/list/watch result: ...
-Thay đổi đã thực hiện / nguồn quản trị / thời điểm: ...
-Giới hạn còn lại và người theo dõi: ...
+Changes applied / governing source / timestamp: ...
+Remaining limitations and owner: ...
 ```
 
-Hoàn tất khi đường kết nối của controller đã được xác minh đúng endpoint, TLS verify bật và hợp lệ, identity Argo CD truy cập được phạm vi cần thiết, reconcile hoạt động ổn định. Không chỉ kết luận từ một dòng Connected hoặc một HTTP 200.
+Complete when the controller's connection path has been verified against the right endpoint, TLS verification is enabled and valid, Argo CD's identity accesses the required scope, and reconciliation runs steadily. Do not conclude solely from one `Connected` line or one HTTP 200.
 
-Dọn Pod/file công cụ tạm đúng theo người tạo và runbook. Không xóa cluster registration, CA bundle đang dùng hoặc credential production chỉ vì kết thúc bài kiểm tra. Artifact lưu lại chỉ gồm metadata cần thiết, không chứa token/private key.
+Clean up temporary Pods/files per their creator and runbook. Do not delete the cluster registration, active CA bundle, or production credentials just because the test finished. Saved artifacts should contain only needed metadata, with no tokens/private keys.
 
-## 16. Tự kiểm tra hiểu biết
+## 16. Self-check questions
 
-**1. Kubectl trên laptop thành công có chứng minh application-controller truy cập được cluster đích không?**
+**1. Does `kubectl` succeeding on a laptop prove `application-controller` can reach the target cluster?**
 
-Không. DNS, VPN, route, proxy, source IP và identity có thể khác.
+No. DNS, VPN, routes, proxies, source IP, and identity can all differ.
 
-**2. TCP connected có chứng minh certificate đúng không?**
+**2. Does TCP connected prove the certificate is right?**
 
-Không. Phải kiểm chứng chain, tên TLS và thời hạn bằng trust phù hợp.
+No. You must verify the chain, TLS name, and validity period against appropriate trust.
 
-**3. serverName có sửa route hoặc DNS không?**
+**3. Does `serverName` fix routing or DNS?**
 
-Không. Nó điều khiển SNI/tên xác minh; TCP vẫn đi theo endpoint/transport đã cấu hình.
+No. It controls SNI/verification name; TCP still follows the configured endpoint/transport.
 
-**4. Vì sao s_client cần verify_return_error trong phép thử này?**
+**4. Why does `s_client` need `verify_return_error` in this check?**
 
-Để lỗi xác minh thực sự làm phép kiểm tra thất bại, thay vì chỉ được in ra trong một phiên debug vẫn tiếp tục handshake.
+So verification errors actually fail the check, rather than only printing in a debug session that continues the handshake.
 
-**5. HTTP 403 trong phép thử không credential có nghĩa token Argo CD hợp lệ không?**
+**5. Does HTTP 403 in an unauthenticated probe mean the Argo CD token is valid?**
 
-Không. Request có thể bị xử lý dưới anonymous context; cần kiểm tra identity thật ở bước auth/RBAC riêng.
+No. The request may have been evaluated under an anonymous context; real identity must be checked in a separate auth/RBAC step.
 
-**6. Vì sao thử từng IP nên giữ hostname URL?**
+**6. Why should testing individual IPs keep the URL hostname?**
 
-Để tách việc chọn địa chỉ TCP khỏi danh tính TLS, tránh biến một phép đối chứng mạng thành kết nối bỏ qua hostname verification.
+To separate TCP address selection from TLS identity, avoiding turning a network control check into a connection that skips hostname verification.
 
-**7. Vì sao GET /version pass chưa đủ chứng minh reconcile ổn định?**
+**7. Why is a passing `GET /version` insufficient to prove stable reconciliation?**
 
-Argo CD còn cần các thao tác discovery/list/watch và kết nối kéo dài với quyền đúng; proxy hoặc RBAC có thể gây lỗi ở những bước đó.
+Argo CD also needs discovery/list/watch operations and long-lived connections with the right permissions; proxies or RBAC can still fail on those steps.
 
-Kiểm tra multi-cluster hiệu quả cần đi từ vị trí controller, giữ danh tính TLS được xác minh và phân loại lỗi theo từng lớp. Bằng chứng DNS/TCP/TLS giúp thu hẹp nguyên nhân; kết quả client Argo CD thực tế mới xác nhận đường phân phối đã hoạt động trở lại.
+Effective multi-cluster verification starts from the controller's location, keeps TLS identity verified, and isolates failures layer by layer. DNS/TCP/TLS evidence narrows the cause; actual Argo CD client results confirm the delivery path is working again.

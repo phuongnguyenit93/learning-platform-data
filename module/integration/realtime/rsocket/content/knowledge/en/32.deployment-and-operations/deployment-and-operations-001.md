@@ -1,10 +1,10 @@
-# Đóng gói ứng dụng và công bố cổng TCP hoặc WebSocket
+# Packaging Applications and Exposing TCP or WebSocket Ports
 
-Một ứng dụng RSocket chỉ có thể được client sử dụng khi artifact chạy đúng runtime, server bind vào địa chỉ có thể truy cập và hạ tầng triển khai công bố đúng cổng/đường dẫn. Với Spring Boot, cùng một ứng dụng có thể chạy RSocket qua TCP trên một listener độc lập hoặc tích hợp RSocket WebSocket vào web server reactive. Hai cách triển khai có cấu hình và đường mạng khác nhau; cần chọn rõ transport trước khi đóng gói image và tạo Service/Ingress.
+An RSocket application can only be used by clients when the artifact runs on the right runtime, the server binds to a reachable address, and the deployment infrastructure exposes the right port/path. With Spring Boot, the same application can run RSocket over TCP on a standalone listener or integrate RSocket WebSocket into a reactive web server. The two deployment approaches have different configurations and network paths; the transport must be chosen explicitly before packaging the image and creating a Service/Ingress.
 
-Quy trình triển khai gồm bốn phần: tạo executable JAR, cấu hình server theo môi trường, đóng gói runtime thành container image và công bố endpoint qua Docker/Kubernetes/load balancer. Sau khi deploy, cần xác minh cả kết nối thật, readiness, TLS, proxy timeout và khả năng shutdown/drain.
+The deployment workflow consists of four parts: building an executable JAR, configuring the server per environment, packaging the runtime into a container image, and exposing the endpoint via Docker/Kubernetes/load balancer. After deployment, verify actual connectivity, readiness, TLS, proxy timeouts, and shutdown/drain behavior.
 
-## 1. Bức tranh triển khai
+## 1. Deployment Overview
 
 ```mermaid
 flowchart TD
@@ -21,25 +21,25 @@ flowchart TD
     D --> K[Health, metrics and logs]
 ```
 
-RSocket là protocol chạy trên byte-stream transport. TCP và WebSocket có thể mang các interaction model giống nhau, nhưng network infrastructure công bố endpoint khác nhau. TCP thường dùng cổng riêng; WebSocket thường đi qua cổng HTTP(S) và một mapping path như `/rsocket`.
+RSocket is a protocol that runs over a byte-stream transport. TCP and WebSocket can carry the same interaction models, but network infrastructure exposes the endpoints differently. TCP typically uses a dedicated port; WebSocket typically goes through an HTTP(S) port and a mapping path such as `/rsocket`.
 
-## 2. Chọn mô hình server trước khi đóng gói
+## 2. Choosing the Server Model Before Packaging
 
-Spring Boot hỗ trợ hai cách triển khai phổ biến:
+Spring Boot supports two common deployment models:
 
-| Mô hình | Cấu hình chính | Cổng được công bố |
+| Model | Key Configuration | Exposed Port |
 |---|---|---|
-| RSocket TCP server độc lập | `spring.rsocket.server.transport=tcp`, `spring.rsocket.server.port` | Cổng RSocket riêng, ví dụ `7000` |
-| RSocket WebSocket gắn vào WebFlux server | `transport=websocket`, `mapping-path=/rsocket` | Cổng web server, ví dụ `8080`, cùng path `/rsocket` |
-| RSocket server độc lập qua WebSocket | `transport=websocket`, `port` và cấu hình path phù hợp | Cổng riêng của embedded RSocket server |
+| Standalone RSocket TCP server | `spring.rsocket.server.transport=tcp`, `spring.rsocket.server.port` | Dedicated RSocket port, e.g., `7000` |
+| RSocket WebSocket embedded in WebFlux server | `transport=websocket`, `mapping-path=/rsocket` | Web server port, e.g., `8080`, plus path `/rsocket` |
+| Standalone RSocket server over WebSocket | `transport=websocket`, `port`, and appropriate path configuration | Dedicated port of the embedded RSocket server |
 
-Với WebFlux application, Spring Boot chỉ gắn RSocket WebSocket vào web server khi ứng dụng là reactive và có cả `spring.rsocket.server.mapping-path` cùng `spring.rsocket.server.transport=websocket`. Cách tích hợp này chỉ được hỗ trợ với Reactor Netty. Nếu không dùng mô hình đó, Spring Boot có thể khởi chạy RSocket server độc lập; server độc lập cần khai báo port. Không nhầm cổng HTTP của ứng dụng với cổng RSocket TCP. [Spring Boot RSocket reference](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)
+For a WebFlux application, Spring Boot only attaches RSocket WebSocket to the web server when the application is reactive and has both `spring.rsocket.server.mapping-path` and `spring.rsocket.server.transport=websocket`. This integration is only supported with Reactor Netty. If that model is not used, Spring Boot can start a standalone RSocket server; a standalone server requires a port declaration. Do not confuse the application's HTTP port with the RSocket TCP port. [Spring Boot RSocket reference](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)
 
-Một cấu hình auto-configuration chọn một transport cho RSocket server đó. Nếu cần đồng thời TCP và WebSocket, hãy thiết kế hai listener rõ ràng bằng cấu hình server riêng được quản lý tường minh hoặc triển khai hai workload; không giả định một property tự động mở cả hai cổng.
+One auto-configuration selects one transport for that RSocket server. If both TCP and WebSocket are needed simultaneously, design two explicit listeners using separately managed server configurations or deploy two workloads; do not assume a single property automatically opens both ports.
 
-## 3. Chuẩn bị dependency và executable JAR
+## 3. Preparing Dependencies and the Executable JAR
 
-Với Gradle và Spring Boot plugin, dependency RSocket thường là:
+With Gradle and the Spring Boot plugin, the RSocket dependency is typically:
 
 ```groovy
 dependencies {
@@ -47,7 +47,7 @@ dependencies {
 }
 ```
 
-Nếu muốn tích hợp WebSocket vào HTTP web server, thêm WebFlux:
+If you want to integrate WebSocket into the HTTP web server, add WebFlux:
 
 ```groovy
 dependencies {
@@ -56,26 +56,26 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-rsocket` cung cấp hạ tầng Spring Messaging/RSocket và codec mặc định. WebFlux cung cấp reactive web server để tích hợp WebSocket vào cùng cổng HTTP. Ứng dụng TCP-only không cần thêm WebFlux chỉ vì dùng RSocket.
+`spring-boot-starter-rsocket` provides the Spring Messaging/RSocket infrastructure and default codecs. WebFlux provides the reactive web server for integrating WebSocket on the same HTTP port. A TCP-only application does not need to add WebFlux solely for using RSocket.
 
-Build executable JAR:
+Build the executable JAR:
 
 ```bash
 ./gradlew clean bootJar
 ```
 
-Artifact thường nằm trong `build/libs/`. Có thể kiểm tra nội dung archive và chạy thử:
+The artifact is usually located in `build/libs/`. You can inspect the archive contents and test running it:
 
 ```bash
 jar tf build/libs/rsocket-service.jar
 java -jar build/libs/rsocket-service.jar
 ```
 
-Tên JAR trong ví dụ cần thay bằng artifact thực tế của dự án. Nên chạy cùng JDK/runtime major version được hỗ trợ bởi ứng dụng và kiểm tra cấu hình profile trước khi đưa vào image.
+The JAR name in the example should be replaced with the project's actual artifact. Run on a JDK/runtime major version supported by the application and verify the profile configuration before putting it into an image.
 
-## 4. Cấu hình RSocket TCP server
+## 4. Configuring an RSocket TCP Server
 
-TCP server độc lập thường dùng port riêng:
+A standalone TCP server typically uses a dedicated port:
 
 ```yaml
 spring:
@@ -88,9 +88,9 @@ spring:
       port: 7000
 ```
 
-`address: 0.0.0.0` cho phép process bind trên các network interface của container. Nếu bind vào `127.0.0.1`, container port mapping hoặc Kubernetes Service từ bên ngoài container sẽ không truy cập được listener đó. Chỉ bind địa chỉ cụ thể khi hạ tầng có yêu cầu rõ ràng.
+`address: 0.0.0.0` allows the process to bind on the container's network interfaces. If it binds to `127.0.0.1`, container port mapping or a Kubernetes Service from outside the container will not be able to reach that listener. Only bind a specific address when infrastructure explicitly requires it.
 
-Các biến môi trường tương ứng thường có thể dùng để override cấu hình Spring Boot:
+The corresponding environment variables can usually be used to override Spring Boot configuration:
 
 ```text
 SPRING_RSOCKET_SERVER_TRANSPORT=tcp
@@ -98,18 +98,18 @@ SPRING_RSOCKET_SERVER_ADDRESS=0.0.0.0
 SPRING_RSOCKET_SERVER_PORT=7000
 ```
 
-Client TCP kết nối tới host/port đã công bố:
+A TCP client connects to the exposed host/port:
 
 ```java
 RSocketRequester requester = builder
     .tcp("device-service.internal", 7000);
 ```
 
-Không dùng `localhost` từ container client để gọi container server khác. Trong Docker Compose hoặc Kubernetes, hãy dùng service name/DNS nội bộ và port của service.
+Do not use `localhost` from a client container to call another server container. In Docker Compose or Kubernetes, use the internal service name/DNS and the service port.
 
-## 5. Cấu hình WebSocket gắn vào WebFlux server
+## 5. Configuring WebSocket Attached to a WebFlux Server
 
-Khi ứng dụng là WebFlux reactive application và dùng Reactor Netty, có thể gắn RSocket vào web server hiện có:
+When the application is a WebFlux reactive application using Reactor Netty, RSocket can be attached to the existing web server:
 
 ```yaml
 spring:
@@ -127,22 +127,22 @@ server:
   port: 8080
 ```
 
-Trong mô hình này, `server.port` là cổng web server. RSocket được phục vụ tại path `/rsocket` trên cổng đó; không cần mở thêm một cổng TCP RSocket riêng. Nếu ứng dụng có HTTP API, Actuator hoặc endpoint web khác, chúng có thể dùng cùng web server và cần được bảo vệ theo security policy.
+In this model, `server.port` is the web server port. RSocket is served at the `/rsocket` path on that port; there is no need to open an additional separate RSocket TCP port. If the application has HTTP APIs, Actuator, or other web endpoints, they share the same web server and must be protected according to security policy.
 
-Client WebSocket kết nối bằng URI đầy đủ:
+A WebSocket client connects using the full URI:
 
 ```java
 Mono<RSocketRequester> requester = builder
     .websocket(URI.create("wss://realtime.example.com/rsocket"));
 ```
 
-URI công khai phải khớp scheme (`ws`/`wss`), hostname, port và mapping path mà proxy chuyển tiếp. Browser client thường dùng `wss://` khi truy cập qua HTTPS.
+The public URI must match the scheme (`ws`/`wss`), hostname, port, and mapping path forwarded by the proxy. Browser clients typically use `wss://` when accessed over HTTPS.
 
-## 6. WebSocket server độc lập
+## 6. Standalone WebSocket Server
 
-Không phải mọi ứng dụng đều muốn tích hợp RSocket vào WebFlux web server. Spring Boot cũng hỗ trợ một RSocket server embedded độc lập qua WebSocket. Trong trường hợp đó, cấu hình `spring.rsocket.server.transport=websocket` và khai báo `spring.rsocket.server.port`; mapping path và endpoint phải được xác định nhất quán với client và phiên bản Boot đang dùng.
+Not every application wants to integrate RSocket into a WebFlux web server. Spring Boot also supports a standalone embedded RSocket server over WebSocket. In that case, configure `spring.rsocket.server.transport=websocket` and declare `spring.rsocket.server.port`; the mapping path and endpoint must be defined consistently with clients and the Spring Boot version in use.
 
-Ví dụ cấu hình server độc lập:
+Example standalone server configuration:
 
 ```yaml
 spring:
@@ -154,24 +154,24 @@ spring:
       mapping-path: /rsocket
 ```
 
-Khi chạy theo mô hình này, công bố cổng `8090` của embedded RSocket server. Đừng cấu hình nhầm port này thành `server.port` của web server nếu mục tiêu là listener độc lập. Hãy kiểm tra startup log và kết nối bằng client ở đúng URI trước khi triển khai rộng.
+When running in this model, expose port `8090` of the embedded RSocket server. Do not mistakenly configure this port as the web server's `server.port` if the goal is a standalone listener. Check startup logs and test connecting with a client at the exact URI before rolling out widely.
 
-## 7. TCP và WebSocket khác nhau ở network boundary
+## 7. How TCP and WebSocket Differ at the Network Boundary
 
-| Tiêu chí | TCP RSocket | WebSocket RSocket |
+| Criterion | TCP RSocket | WebSocket RSocket |
 |---|---|---|
 | Endpoint | `host:port` | `ws(s)://host:port/path` |
-| Cổng thường gặp | Cổng riêng như `7000` | Cổng web như `8080` hoặc `443` qua ingress |
-| Hạ tầng | TCP load balancer, firewall, Kubernetes Service | HTTP reverse proxy/Ingress có hỗ trợ WebSocket upgrade |
-| Client phổ biến | Java/service-to-service | Browser, Java và client hỗ trợ WebSocket |
-| TLS | TLS trực tiếp trên transport hoặc bảo vệ ở network layer | `wss` từ client tới TLS endpoint; có thể terminate ở proxy |
-| Timeout | TCP idle timeout và keepalive | HTTP/WebSocket proxy idle timeout và keepalive |
+| Typical port | Dedicated port such as `7000` | Web port such as `8080`, or `443` via ingress |
+| Infrastructure | TCP load balancer, firewall, Kubernetes Service | HTTP reverse proxy/Ingress supporting WebSocket upgrade |
+| Common clients | Java/service-to-service | Browser, Java, and WebSocket-capable clients |
+| TLS | Direct TLS on transport or protection at network layer | `wss` from client to TLS endpoint; can terminate at proxy |
+| Timeouts | TCP idle timeout and keepalive | HTTP/WebSocket proxy idle timeout and keepalive |
 
-HTTP Ingress thông thường không tự động forward raw TCP RSocket. Nếu chọn TCP, cần LoadBalancer/NodePort/TCP proxy hoặc cấu hình TCP routing riêng của nền tảng. Nếu chọn WebSocket, proxy phải hỗ trợ HTTP Upgrade và giữ connection dài hạn.
+A standard HTTP Ingress does not automatically forward raw TCP RSocket. If TCP is chosen, you need a LoadBalancer/NodePort/TCP proxy or the platform's dedicated TCP routing configuration. If WebSocket is chosen, the proxy must support HTTP Upgrade and keep long-lived connections open.
 
-## 8. Đóng gói bằng Dockerfile
+## 8. Packaging with a Dockerfile
 
-Ví dụ Dockerfile tối giản cho executable JAR và RSocket TCP port `7000`:
+Minimal Dockerfile example for an executable JAR and RSocket TCP port `7000`:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -192,29 +192,29 @@ ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0"
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Ví dụ giả định build dùng Java 21 và base image có các tiện ích tạo user như Debian/Ubuntu. Chọn image/runtime phù hợp với Java version, kiến trúc CPU và chính sách bảo mật của tổ chức. Có thể dùng distroless hoặc image tối giản khác, nhưng cần điều chỉnh cách tạo user và entrypoint.
+The example assumes the build uses Java 21 and the base image has user creation utilities such as Debian/Ubuntu. Choose an image/runtime that matches the Java version, CPU architecture, and organization's security policy. Distroless or other minimal images can be used, but user creation and entrypoint must be adjusted accordingly.
 
-Với WebSocket gắn vào WebFlux server, công bố web port thay cho TCP RSocket port:
+For WebSocket attached to a WebFlux server, declare the web port instead of a TCP RSocket port:
 
 ```dockerfile
 EXPOSE 8080/tcp
 ```
 
-`EXPOSE` chỉ là metadata mô tả cổng dự kiến của image; nó không tự publish cổng ra host. Lệnh chạy container hoặc cấu hình Service của orchestration mới quyết định port mapping.
+`EXPOSE` is only metadata describing the image's intended port; it does not automatically publish the port to the host. The container run command or the orchestration Service configuration determines port mapping.
 
-## 9. Dùng Spring Boot Buildpacks
+## 9. Using Spring Boot Buildpacks
 
-Spring Boot Gradle plugin có thể tạo OCI image bằng `bootBuildImage`:
+The Spring Boot Gradle plugin can build an OCI image using `bootBuildImage`:
 
 ```bash
 ./gradlew bootBuildImage --imageName=registry.example.com/device-service:1.0.0
 ```
 
-Buildpacks nhận executable archive và tạo image theo buildpack lifecycle. Cách này giảm nhu cầu tự duy trì Dockerfile; vẫn cần cấu hình image name, registry credentials, Java runtime, environment và port phù hợp. Kiểm tra image được tạo trước khi push.
+Buildpacks take the executable archive and create an image following the buildpack lifecycle. This reduces the need to maintain a custom Dockerfile; you still need to configure the image name, registry credentials, Java runtime, environment, and appropriate port. Inspect the generated image before pushing.
 
-Không build image với tag `latest` duy nhất cho mọi lần release. Dùng version hoặc immutable digest để rollback và xác định chính xác artifact đang chạy.
+Do not build images with only a single `latest` tag for every release. Use versions or immutable digests for rollback and to identify the exact running artifact.
 
-## 10. Chạy container và publish port
+## 10. Running Containers and Publishing Ports
 
 TCP:
 
@@ -229,7 +229,7 @@ docker run --rm \
   device-service:1.0.0
 ```
 
-WebSocket gắn vào WebFlux:
+WebSocket attached to WebFlux:
 
 ```bash
 docker run --rm \
@@ -241,11 +241,11 @@ docker run --rm \
   realtime-gateway:1.0.0
 ```
 
-Trong Docker Compose, các container cùng network có thể gọi nhau bằng service name và container port. Không cần publish ra host nếu chỉ giao tiếp nội bộ.
+In Docker Compose, containers on the same network can call each other using the service name and container port. There is no need to publish to the host if communication is internal only.
 
-## 11. Kubernetes Deployment cho TCP
+## 11. Kubernetes Deployment for TCP
 
-Deployment khai báo container port để mô tả listener:
+The Deployment declares the container port to describe the listener:
 
 ```yaml
 apiVersion: apps/v1
@@ -278,7 +278,7 @@ spec:
               value: "7000"
 ```
 
-Service nội bộ:
+Internal Service:
 
 ```yaml
 apiVersion: v1
@@ -296,11 +296,11 @@ spec:
       protocol: TCP
 ```
 
-Service DNS nội bộ thường là `device-service` trong cùng namespace hoặc `device-service.<namespace>.svc`. Client kết nối tới port `7000` của Service; Kubernetes phân phối connection mới tới pod ready. Một RSocket connection dài hạn thường tiếp tục gắn với backend đã được chọn khi connection được thiết lập.
+The internal Service DNS is typically `device-service` in the same namespace or `device-service.<namespace>.svc`. Clients connect to port `7000` of the Service; Kubernetes distributes new connections to ready pods. A long-lived RSocket connection typically remains pinned to the backend selected when the connection was established.
 
-## 12. Kubernetes Service và Ingress cho WebSocket
+## 12. Kubernetes Service and Ingress for WebSocket
 
-Khi RSocket WebSocket được gắn vào WebFlux web server, container lắng nghe `8080` và path `/rsocket`:
+When RSocket WebSocket is attached to the WebFlux web server, the container listens on `8080` and path `/rsocket`:
 
 ```yaml
 apiVersion: v1
@@ -318,7 +318,7 @@ spec:
       protocol: TCP
 ```
 
-Ingress ví dụ với path prefix:
+Example Ingress with a path prefix:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -339,13 +339,13 @@ spec:
                   number: 80
 ```
 
-Ingress controller phải hỗ trợ WebSocket upgrade và cấu hình timeout đủ dài cho connection realtime. Annotation và cấu hình timeout phụ thuộc controller (NGINX, Traefik, cloud ingress, v.v.); manifest Ingress chuẩn không bảo đảm mọi controller có cùng behavior. Kiểm tra path rewrite, idle timeout, buffering và TLS termination theo implementation cụ thể.
+The Ingress controller must support WebSocket upgrade and be configured with timeouts long enough for realtime connections. Annotations and timeout configurations depend on the controller (NGINX, Traefik, cloud ingress, etc.); a standard Ingress manifest does not guarantee identical behavior across all controllers. Verify path rewrite, idle timeout, buffering, and TLS termination for the specific implementation.
 
-## 13. Công bố cổng không có nghĩa listener đã sẵn sàng
+## 13. Exposing a Port Does Not Mean the Listener Is Ready
 
-Một container có thể ở trạng thái running nhưng RSocket server chưa bind thành công hoặc dependency bắt buộc chưa sẵn sàng. `EXPOSE`, `containerPort` và Service port chỉ mô tả/cấu hình đường mạng; chúng không chứng minh handler có thể xử lý request.
+A container can be in the running state while the RSocket server has not yet bound successfully or a required dependency is not ready. `EXPOSE`, `containerPort`, and the Service port only describe/configure the network path; they do not prove that handlers can process requests.
 
-Với WebFlux app có Actuator HTTP endpoint, có thể bật health probes:
+For a WebFlux app with an Actuator HTTP endpoint, health probes can be enabled:
 
 ```yaml
 management:
@@ -359,7 +359,7 @@ management:
         enabled: true
 ```
 
-Kubernetes probe:
+Kubernetes probes:
 
 ```yaml
 startupProbe:
@@ -380,36 +380,36 @@ livenessProbe:
   periodSeconds: 10
 ```
 
-Với TCP-only server không có HTTP management listener, HTTP probe trên `8080` sẽ không hoạt động. Có thể dùng TCP socket probe để kiểm tra port đang listen, nhưng nó chỉ xác minh socket accept connection, không chứng minh service dependency hoặc handler đã sẵn sàng. Nếu cần readiness sâu, triển khai management endpoint riêng hoặc health probe phù hợp với ứng dụng.
+For a TCP-only server without an HTTP management listener, an HTTP probe on `8080` will not work. A TCP socket probe can be used to verify the port is listening, but it only verifies that the socket accepts connections, not that service dependencies or handlers are ready. If deep readiness is needed, implement a dedicated management endpoint or an appropriate health probe for the application.
 
-Không đưa mọi dependency tùy chọn vào liveness check. Một database tạm thời mất kết nối có thể khiến readiness chuyển false để ngừng nhận traffic, nhưng không nhất thiết nên làm Kubernetes restart process liên tục.
+Do not include every optional dependency in the liveness check. A database temporarily losing connectivity can cause readiness to become false so traffic stops arriving, but it should not necessarily make Kubernetes restart the process repeatedly.
 
-## 14. TLS cho TCP và WebSocket
+## 14. TLS for TCP and WebSocket
 
-Trên môi trường không tin cậy, bảo vệ transport bằng TLS và xác minh certificate ở client.
+In untrusted environments, protect the transport with TLS and verify certificates on the client.
 
-- **TCP:** có thể bật TLS trực tiếp cho RSocket server bằng SSL configuration/SSL bundle mà phiên bản Spring Boot hỗ trợ, hoặc bảo vệ đường truyền bằng service mesh/network layer có mutual TLS.
-- **WebSocket:** client dùng `wss://`; TLS có thể kết thúc ở ingress/reverse proxy hoặc tại web server. Nếu proxy chuyển tiếp HTTP nội bộ không mã hóa, đánh giá trust boundary và yêu cầu mã hóa hop-to-hop.
-- **mTLS:** chỉ bật client authentication khi đã cấp trust store/certificate cho đúng workload; quản lý rotation và expiry.
-- **Hostname verification:** certificate SAN phải khớp hostname mà client dùng. Không tắt verification để chữa lỗi certificate.
+- **TCP:** enable TLS directly for the RSocket server using the SSL configuration/SSL bundle supported by the Spring Boot version, or protect the link using a service mesh/network layer with mutual TLS.
+- **WebSocket:** clients use `wss://`; TLS can terminate at the ingress/reverse proxy or at the web server. If the proxy forwards unencrypted internal HTTP, evaluate the trust boundary and hop-to-hop encryption requirements.
+- **mTLS:** only enable client authentication once trust stores/certificates have been provisioned for the appropriate workloads; manage rotation and expiry.
+- **Hostname verification:** the certificate SAN must match the hostname the client uses. Do not disable verification to fix certificate errors.
 
-Ví dụ khai báo SSL bundle/SSL properties phụ thuộc dòng Spring Boot và cách quản lý certificate. Hãy dùng secret mount hoặc secret manager; không commit private key/password vào `application.yml`, Dockerfile hay image layer. Khi TLS terminate ở proxy, cấu hình ingress và backend encryption theo policy của môi trường.
+Example SSL bundle/SSL properties declarations depend on the Spring Boot version and certificate management method. Use secret mounts or a secret manager; do not commit private keys/passwords into `application.yml`, Dockerfiles, or image layers. When TLS terminates at a proxy, configure ingress and backend encryption according to environment policy.
 
-## 15. Network policy và firewall
+## 15. Network Policy and Firewall
 
-Chỉ công bố đúng listener cần thiết:
+Expose only the required listeners:
 
-| Transport | Cổng trong pod/container | Đường vào |
+| Transport | Port inside pod/container | Ingress Path |
 |---|---:|---|
-| TCP RSocket | `7000/TCP` | Service/LoadBalancer/TCP proxy được phép |
-| WebSocket qua WebFlux | `8080/TCP` | HTTP(S) Ingress/reverse proxy tới path `/rsocket` |
-| Management HTTP (nếu tách riêng) | Ví dụ `8081/TCP` | Chỉ monitoring/probe network |
+| TCP RSocket | `7000/TCP` | Permitted Service/LoadBalancer/TCP proxy |
+| WebSocket over WebFlux | `8080/TCP` | HTTP(S) Ingress/reverse proxy to path `/rsocket` |
+| Management HTTP (if separated) | e.g., `8081/TCP` | Monitoring/probe network only |
 
-NetworkPolicy nên cho phép caller/service đúng namespace hoặc workload identity truy cập cổng RSocket. Không mở cổng TCP RSocket ra Internet chỉ vì ứng dụng cần kết nối nội bộ. Với WebSocket public, giới hạn origin/host ở tầng phù hợp, yêu cầu authentication và rate/connection quota.
+NetworkPolicy should allow callers/services from the appropriate namespace or workload identity to access the RSocket port. Do not open an RSocket TCP port to the Internet just because the application needs internal connectivity. For public WebSockets, restrict origin/host at the appropriate layer, and require authentication and rate/connection quotas.
 
-## 16. Cấu hình theo môi trường và secrets
+## 16. Environment-Specific Configuration and Secrets
 
-Không đóng cứng host, port, credentials hoặc endpoint production trong JAR. Dùng environment variables, Spring profiles, ConfigMap và Secret/secret manager:
+Do not hardcode production hosts, ports, credentials, or endpoints in the JAR. Use environment variables, Spring profiles, ConfigMaps, and Secrets/secret managers:
 
 ```yaml
 spring:
@@ -423,20 +423,20 @@ spring:
       port: ${RSOCKET_PORT:7000}
 ```
 
-Ví dụ biến môi trường:
+Example environment variables:
 
 ```text
 SPRING_PROFILES_ACTIVE=production
 RSOCKET_PORT=7000
 ```
 
-Đối với Kubernetes, ConfigMap phù hợp cho cấu hình không bí mật; Secret hoặc external secret manager dành cho credential/certificate. Lưu ý Secret dạng Kubernetes mặc định được base64 encode, không phải tự động mã hóa an toàn ở mọi tầng; bật encryption at rest và giới hạn RBAC theo chính sách cluster.
+For Kubernetes, ConfigMaps are suitable for non-secret configuration; Secrets or an external secret manager are for credentials/certificates. Note that default Kubernetes Secrets are base64-encoded, not automatically securely encrypted at every layer; enable encryption at rest and restrict RBAC according to cluster policy.
 
-## 17. Resource limits và JVM trong container
+## 17. Resource Limits and JVM in Containers
 
-RSocket giữ connection và stream dài hạn, do đó memory không chỉ phụ thuộc request đang xử lý. Cần tính heap, direct memory, Netty buffer, TLS buffer, scheduler queue, payload buffer và số connection đồng thời.
+RSocket holds long-lived connections and streams, so memory depends on more than just in-flight requests. Account for heap, direct memory, Netty buffers, TLS buffers, scheduler queues, payload buffers, and concurrent connections.
 
-Ví dụ giới hạn tài nguyên Kubernetes:
+Example Kubernetes resource limits:
 
 ```yaml
 resources:
@@ -448,15 +448,15 @@ resources:
     memory: "1536Mi"
 ```
 
-JVM có thể dùng container-aware memory sizing, ví dụ `-XX:MaxRAMPercentage=70`. Con số cần đo bằng tải thực tế; không đặt heap sát memory limit vì process còn cần metaspace, code cache, thread stack và direct memory. Theo dõi số connection, stream, pending payload, direct buffer và GC pause khi tăng tải.
+The JVM can use container-aware memory sizing, such as `-XX:MaxRAMPercentage=70`. Numbers must be measured under realistic load; do not set heap right up to the memory limit because the process also needs metaspace, code cache, thread stacks, and direct memory. Monitor connection counts, streams, pending payloads, direct buffers, and GC pauses as load increases.
 
-Giới hạn frame/payload và fragment size cần phù hợp với client, transport và memory budget. Không tăng frame limit chỉ để tránh lỗi payload lớn; cân nhắc chunking, bounded buffer và giới hạn kích thước message.
+Frame/payload limits and fragment sizes must match the client, transport, and memory budget. Do not raise frame limits just to avoid large payload errors; consider chunking, bounded buffers, and message size limits.
 
-## 18. Graceful shutdown và rolling deployment
+## 18. Graceful Shutdown and Rolling Deployment
 
-RSocket connection có thể sống lâu hơn HTTP request thông thường. Khi deploy phiên bản mới, cần ngừng nhận connection mới, cho interaction đang chạy thời gian hoàn tất và đóng connection cũ có kiểm soát.
+RSocket connections can outlive typical HTTP requests. When deploying a new version, stop accepting new connections, give in-flight interactions time to finish, and close old connections in a controlled manner.
 
-Với web server Spring Boot, có thể bật graceful shutdown:
+With a Spring Boot web server, graceful shutdown can be enabled:
 
 ```yaml
 server:
@@ -467,72 +467,72 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-Đối với RSocket server độc lập, xác minh lifecycle bean/server thực sự dừng nhận connection mới và dispose connection theo behavior của implementation. Không giả định cấu hình graceful shutdown của web server tự động drain mọi listener RSocket độc lập.
+For a standalone RSocket server, verify that the lifecycle bean/server actually stops accepting new connections and disposes connections according to the implementation's behavior. Do not assume web server graceful shutdown configuration automatically drains every standalone RSocket listener.
 
-Kubernetes nên có `terminationGracePeriodSeconds` đủ dài cho thời gian drain. Khi pod bắt đầu terminate, readiness cần chuyển false để Service ngừng chọn pod cho connection mới; sau đó chờ in-flight work theo deadline rồi kết thúc process. Client cần reconnect với backoff/jitter. Request có side effect cần idempotency; stream cần business cursor nếu protocol resume không còn khả dụng.
+Kubernetes should have `terminationGracePeriodSeconds` long enough for the drain duration. When a pod starts terminating, readiness should turn false so the Service stops selecting the pod for new connections; then wait for in-flight work up to a deadline before exiting the process. Clients must reconnect with backoff/jitter. Requests with side effects need idempotency; streams need business cursors if protocol resume is no longer available.
 
-## 19. Kiểm tra endpoint sau khi deploy
+## 19. Verifying Endpoints After Deployment
 
-Thực hiện kiểm tra theo thứ tự:
+Perform checks in order:
 
-1. Container/pod ở trạng thái running và không restart liên tục.
-2. Log xác nhận đúng profile, transport, port và mapping path.
-3. Process bind đúng interface (`0.0.0.0` khi cần truy cập từ ngoài container).
-4. Docker publish port hoặc Kubernetes Service targetPort trỏ đúng listener.
-5. NetworkPolicy/firewall cho phép caller dự kiến.
-6. TCP client kết nối đúng host/port hoặc WebSocket client kết nối đúng `ws(s)` URI/path.
-7. SETUP/authentication thành công.
-8. Gửi request-response thử tới route health/application đã định nghĩa.
-9. Với WebSocket, xác minh proxy upgrade và idle timeout bằng connection giữ lâu.
-10. Với rolling deployment, xác minh readiness, drain và reconnect không tạo retry storm.
+1. The container/pod is in the running state and not restart-looping.
+2. Logs confirm the expected profile, transport, port, and mapping path.
+3. The process binds to the right interface (`0.0.0.0` when external-to-container access is needed).
+4. Docker published ports or Kubernetes Service `targetPort` point to the right listener.
+5. NetworkPolicy/firewall allows the intended callers.
+6. TCP clients connect to the right host/port or WebSocket clients connect to the right `ws(s)` URI/path.
+7. SETUP/authentication succeeds.
+8. Send a test request-response to a defined health/application route.
+9. For WebSocket, verify proxy upgrade and idle timeout with a long-lived connection.
+10. For rolling deployments, verify readiness, draining, and reconnecting do not cause a retry storm.
 
-TCP port check chỉ chứng minh có listener. Cần một RSocket interaction thật để xác minh protocol, route, codec và authentication.
+A TCP port check only proves a listener exists. A real RSocket interaction is needed to verify protocol, route, codec, and authentication.
 
-## 20. Lỗi triển khai thường gặp
+## 20. Common Deployment Errors
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Container chạy nhưng client không kết nối được | Server bind `localhost` trong container | Bind `0.0.0.0` hoặc interface phù hợp |
-| `Connection refused` | Sai port, listener chưa start hoặc Service targetPort sai | Kiểm tra startup log, container port và Service |
-| TCP chạy local nhưng lỗi trên Kubernetes | Chưa expose Service/NetworkPolicy hoặc dùng sai DNS | Kiểm tra Service selector, port, policy và DNS |
-| WebSocket handshake 404 | Sai mapping path hoặc Ingress rewrite | Đồng bộ `/rsocket` giữa server, proxy và client |
-| WebSocket handshake 400/426 | Proxy không forward Upgrade hoặc subprotocol cần thiết | Cấu hình WebSocket support trên ingress/proxy |
-| WebSocket ngắt sau một khoảng idle | Proxy/load balancer idle timeout | Đồng bộ keepalive và timeout của các hop |
-| HTTP Ingress không truy cập được TCP RSocket | Ingress chỉ route HTTP(S) | Dùng TCP LoadBalancer/proxy hoặc chuyển sang WebSocket |
-| Pod Ready nhưng handler chưa hoạt động | Probe chỉ kiểm tra process/port | Dùng readiness probe phản ánh khả năng phục vụ |
-| Pod bị restart khi tải tăng | Memory limit quá thấp, heap/direct buffer vượt budget | Đo memory, giảm buffer/connection hoặc điều chỉnh limit |
-| Deploy làm stream bị ngắt | Pod bị terminate trước khi drain | Readiness false, grace period và client reconnect/resume |
-| TLS handshake thất bại | Certificate/SAN/trust chain không khớp | Sửa certificate và trust configuration, không tắt verification |
+| Container runs but clients cannot connect | Server bound to `localhost` inside container | Bind to `0.0.0.0` or the appropriate interface |
+| `Connection refused` | Wrong port, listener not started, or wrong Service `targetPort` | Check startup logs, container port, and Service |
+| TCP works locally but fails on Kubernetes | Unexposed Service/NetworkPolicy or wrong DNS | Check Service selector, port, policy, and DNS |
+| WebSocket handshake 404 | Wrong mapping path or Ingress rewrite | Align `/rsocket` across server, proxy, and client |
+| WebSocket handshake 400/426 | Proxy does not forward Upgrade or required subprotocol | Configure WebSocket support on ingress/proxy |
+| WebSocket drops after an idle period | Proxy/load balancer idle timeout | Align keepalive and timeouts across hops |
+| HTTP Ingress cannot reach TCP RSocket | Ingress only routes HTTP(S) | Use TCP LoadBalancer/proxy or switch to WebSocket |
+| Pod Ready but handlers not working | Probe only checks process/port | Use a readiness probe reflecting service readiness |
+| Pod restarts under rising load | Memory limit too low; heap/direct buffers exceed budget | Measure memory, reduce buffers/connections, or adjust limits |
+| Deployment cuts off streams | Pod terminated before draining | Readiness false, grace period, and client reconnect/resume |
+| TLS handshake fails | Certificate/SAN/trust chain mismatch | Fix certificate and trust configuration; do not disable verification |
 
-## 21. Quy trình đóng gói và công bố endpoint
+## 21. Packaging and Endpoint Exposure Workflow
 
-1. Chọn TCP, WebSocket tích hợp WebFlux hoặc WebSocket server độc lập.
-2. Thêm `spring-boot-starter-rsocket`; thêm WebFlux nếu tích hợp WebSocket vào reactive web server.
-3. Build executable JAR bằng `bootJar` và chạy thử với cấu hình môi trường.
-4. Tạo OCI image bằng Dockerfile hoặc `bootBuildImage`; chạy dưới non-root user.
-5. Externalize port, profile, certificate và secrets.
-6. Với TCP, bind port riêng và công bố bằng TCP Service/LoadBalancer.
-7. Với WebSocket, công bố web port và path qua reverse proxy hỗ trợ Upgrade.
-8. Cấu hình readiness/liveness, resource limit, network policy và TLS.
-9. Thiết kế graceful shutdown, drain, reconnect và business recovery.
-10. Kiểm thử bằng client RSocket thật sau khi deploy, không chỉ kiểm tra port.
+1. Choose TCP, WebFlux-integrated WebSocket, or standalone WebSocket server.
+2. Add `spring-boot-starter-rsocket`; add WebFlux if integrating WebSocket into a reactive web server.
+3. Build the executable JAR with `bootJar` and test running it with environment configuration.
+4. Build an OCI image via Dockerfile or `bootBuildImage`; run under a non-root user.
+5. Externalize ports, profiles, certificates, and secrets.
+6. For TCP, bind a dedicated port and expose via a TCP Service/LoadBalancer.
+7. For WebSocket, expose the web port and path via a reverse proxy supporting Upgrade.
+8. Configure readiness/liveness, resource limits, network policy, and TLS.
+9. Design graceful shutdown, draining, reconnection, and business recovery.
+10. Test with a real RSocket client after deployment, not just a port check.
 
-## 22. Quy tắc thiết kế
+## 22. Design Rules
 
-1. Đóng gói ứng dụng thành executable JAR và OCI image có version/digest xác định.
-2. Cấu hình transport/port/path qua môi trường, không hardcode endpoint production.
-3. TCP RSocket dùng cổng riêng; WebSocket tích hợp WebFlux dùng web port và mapping path.
-4. Chỉ dùng mô hình WebSocket gắn vào web server khi app là reactive và server là Reactor Netty.
-5. Phân biệt container `EXPOSE`, Docker publish port và Kubernetes Service targetPort.
-6. Dùng TCP load balancer cho TCP; dùng ingress/reverse proxy có WebSocket upgrade cho WebSocket.
-7. Bind interface có thể truy cập từ container network và giới hạn network policy.
-8. Bảo vệ transport bằng TLS, quản lý certificate/secret bên ngoài image.
-9. Dùng readiness để ngừng nhận connection mới và drain trước khi shutdown.
-10. Kiểm tra RSocket interaction thật sau deployment và theo dõi connection/stream lifecycle.
+1. Package the application as an executable JAR and an OCI image with an explicit version/digest.
+2. Configure transport/port/path via environment, never hardcoding production endpoints.
+3. TCP RSocket uses a dedicated port; WebFlux-integrated WebSocket uses the web port and mapping path.
+4. Only use the web-server-attached WebSocket model when the app is reactive and the server is Reactor Netty.
+5. Distinguish container `EXPOSE`, Docker published ports, and Kubernetes Service `targetPort`.
+6. Use a TCP load balancer for TCP; use an ingress/reverse proxy with WebSocket upgrade for WebSocket.
+7. Bind an interface reachable from the container network and restrict via network policy.
+8. Protect the transport with TLS and manage certificates/secrets outside the image.
+9. Use readiness to stop receiving new connections and drain before shutdown.
+10. Verify with a real RSocket interaction after deployment and monitor the connection/stream lifecycle.
 
-Đóng gói đúng chỉ tạo ra một process có thể chạy; công bố đúng endpoint mới giúp client tìm và kết nối được server. TCP cần listener và đường mạng TCP riêng, còn WebSocket tích hợp WebFlux dùng cổng web cùng mapping path và proxy hỗ trợ upgrade. Khi port mapping, readiness, TLS, resource limit và shutdown lifecycle được cấu hình đồng bộ, ứng dụng RSocket có thể được triển khai và nâng cấp mà không phụ thuộc vào cấu hình máy phát triển.
+Proper packaging only produces a runnable process; proper endpoint exposure enables clients to locate and connect to the server. TCP needs a dedicated listener and TCP network path, whereas WebFlux-integrated WebSocket uses the web port with a mapping path and an upgrade-capable proxy. When port mapping, readiness, TLS, resource limits, and shutdown lifecycle are configured consistently, an RSocket application can be deployed and upgraded without depending on development machine settings.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference — RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)
 - [Spring Boot Reference — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/)

@@ -1,25 +1,25 @@
-# Kiểm thử xác thực, phân quyền, truy cập chéo tài nguyên và tenant
+# Testing Authentication, Authorization, Cross-Resource Access, and Tenant Isolation
 
-## 1. Một response 200 đúng schema vẫn có thể là lỗi bảo mật nghiêm trọng
+## 1. A Schema-Valid 200 Response Can Still Be a Critical Security Bug
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**: mỗi request phải được hiểu đúng về HTTP, dữ liệu trao đổi, lỗi, phiên bản, bảo mật, độ tin cậy và hành vi nghiệp vụ. Hợp đồng chỉ thực sự đáng tin khi **đúng người gọi** được thực hiện **đúng hành động** trên **đúng tài nguyên** trong **đúng phạm vi tenant**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**: every request must be understood accurately across HTTP, exchanged data, errors, versioning, security, reliability, and business behavior. A contract is truly trustworthy only when **the right caller** performs **the right action** on **the right resource** within **the right tenant boundary**.
 
-Giả sử một ứng dụng quản lý đơn hàng hỗ trợ hai công ty:
+Suppose an order management application supports two companies:
 
-- Tenant **ACME**, có người dùng `alice-acme` và `bob-acme`.
-- Tenant **BETA**, có người dùng `carol-beta` và `dave-beta`.
-- Mỗi tenant có đơn hàng, hóa đơn, khách hàng và cấu hình riêng.
+- Tenant **ACME**, with users `alice-acme` and `bob-acme`.
+- Tenant **BETA**, with users `carol-beta` and `dave-beta`.
+- Each tenant has its own orders, invoices, customers, and configurations.
 
-Một người dùng ACME gửi:
+An ACME user sends:
 
 ~~~http
 GET /v1/orders/ORD-BETA-81 HTTP/1.1
 Host: api.example.com
-Authorization: Bearer <token-cua-alice-acme>
+Authorization: Bearer <alice-acme-token>
 Accept: application/json
 ~~~
 
-Nếu server trả:
+If the server returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -33,37 +33,37 @@ Content-Type: application/json
 }
 ~~~
 
-thì JSON có thể **hợp lệ về cú pháp và schema**, status 200 có thể được mô tả trong OpenAPI, nhưng hợp đồng **phân quyền và cô lập tenant đã thất bại**. Đây là lớp lỗi truy cập đối tượng, thường được gọi là **Broken Object Level Authorization (BOLA)**; trong nhiều ngữ cảnh cũng được mô tả là **Insecure Direct Object Reference (IDOR)**.
+the JSON may be **syntactically and schema-valid**, and status 200 may be documented in OpenAPI, yet the **authorization and tenant isolation contract has failed**. This is an object-level access vulnerability, commonly called **Broken Object Level Authorization (BOLA)**; in many contexts it is also referred to as **Insecure Direct Object Reference (IDOR)**.
 
-Kiểm thử bảo mật không thể dừng ở câu: “gửi token hợp lệ và nhận HTTP 200”. Phải kiểm tra **người dùng nào**, **tenant nào**, **resource owner nào**, **permission nào**, và **kết quả không được phép xảy ra**.
+Security testing cannot stop at: “send a valid token and receive HTTP 200.” You must test **which user**, **which tenant**, **which resource owner**, **which permission**, and **which disallowed outcomes must never occur**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **authentication (AuthN)**, **authorization (AuthZ)**, **resource-level authorization**, **property-level authorization** và **tenant isolation**.
-2. Thiết kế **ma trận kiểm thử** kết hợp người gọi, quyền, tenant, tài nguyên, phương thức HTTP và trạng thái.
-3. Viết các case kiểm thử **401, 403, 404, 405, 409** và những response phù hợp mà không dựa riêng vào một mã status.
-4. Kiểm thử BOLA/IDOR, **Broken Function Level Authorization (BFLA)**, property-level authorization và **mass assignment**.
-5. Phát hiện lỗi **truy cập chéo tài nguyên cùng tenant** và **chéo tenant**, kể cả qua collection, pagination, nested resources, bulk operations, cache và asynchronous jobs.
-6. Kiểm thử token, OAuth scopes, audience/issuer, session revocation, service identity và mối quan hệ giữa **xác thực hợp lệ** với **quyền trên tài nguyên**.
-7. Xây dựng fixtures an toàn, kiểm thử phản hồi và **side effects**, tự động hóa trong CI và phân loại lỗi không lộ dữ liệu nhạy cảm.
+1. Distinguish **authentication (AuthN)**, **authorization (AuthZ)**, **resource-level authorization**, **property-level authorization**, and **tenant isolation**.
+2. Design a **test matrix** combining caller, permissions, tenant, resource, HTTP method, and state.
+3. Write test cases for **401, 403, 404, 405, 409** and appropriate responses without relying on a single status code.
+4. Test BOLA/IDOR, **Broken Function Level Authorization (BFLA)**, property-level authorization, and **mass assignment**.
+5. Detect **same-tenant cross-resource access** and **cross-tenant access** bugs, including via collections, pagination, nested resources, bulk operations, caches, and asynchronous jobs.
+6. Test tokens, OAuth scopes, audience/issuer, session revocation, service identities, and the relationship between **valid authentication** and **resource permissions**.
+7. Build safe fixtures, verify responses and **side effects**, automate in CI, and triage bugs without exposing sensitive data.
 
-> Các tài khoản, tenant, token, tài nguyên và endpoint trong bài đều là **dữ liệu giả cho môi trường kiểm thử**. Không dùng danh tính thật hoặc truy xuất tài nguyên của người khác để thử bảo mật khi chưa được ủy quyền.
+> All accounts, tenants, tokens, resources, and endpoints in this lesson are **synthetic data for test environments**. Never use real identities or access others' resources to test security without authorization.
 
-## 2. AuthN, AuthZ và tenant isolation là ba câu hỏi khác nhau
+## 2. AuthN, AuthZ, and Tenant Isolation Are Three Distinct Questions
 
-### 2.1. Authentication: ai đang gọi?
+### 2.1. Authentication: Who Is Calling?
 
-**Authentication (AuthN)** xác minh danh tính hoặc credential của caller theo cơ chế được công bố:
+**Authentication (AuthN)** verifies the caller's identity or credentials per the published mechanism:
 
 - Bearer access token.
-- OAuth2/OIDC token đã kiểm tra đúng thuộc tính liên quan.
-- API key cho một integration client.
+- OAuth2/OIDC token validated for all relevant attributes.
+- API key for an integration client.
 - mTLS/service identity.
-- Session cookie trong ứng dụng web.
+- Session cookie in a web application.
 
-Đầu ra thường là một **principal đáng tin** trong security context, ví dụ:
+The output is typically a **trusted principal** in the security context, for example:
 
 ~~~json
 {
@@ -75,93 +75,93 @@ Sau bài này, người học có thể:
 }
 ~~~
 
-Đây là mô hình nội bộ minh họa; response public **không cần** tiết lộ các claim như vậy. Một chuỗi do client gửi trong body **không tự trở thành principal đã xác thực**.
+This is an illustrative internal model; public responses **need not** expose such claims. A string sent by the client in a body **never becomes an authenticated principal on its own**.
 
-### 2.2. Authorization: principal được làm gì?
+### 2.2. Authorization: What Can the Principal Do?
 
-**Authorization (AuthZ)** xác định liệu principal đã xác thực được phép thực hiện **action** trên một **resource** trong một **context** cụ thể hay không.
+**Authorization (AuthZ)** determines whether an authenticated principal is permitted to perform an **action** on a **resource** in a specific **context**.
 
-Có thể mô hình hóa quyết định:
+The decision can be modeled as:
 
 \[
 \operatorname{permit}(p,a,r,c)\in\{\text{allow},\text{deny}\}
 \]
 
-với:
+where:
 
-- `p`: principal đã xác thực.
-- `a`: hành động, ví dụ `order.read` hoặc `order.cancel`.
-- `r`: resource đích, ví dụ `ORD-ACME-81`.
-- `c`: ngữ cảnh: tenant, membership, state, time, ownership, policy version.
+- `p`: authenticated principal.
+- `a`: action, e.g., `order.read` or `order.cancel`.
+- `r`: target resource, e.g., `ORD-ACME-81`.
+- `c`: context: tenant, membership, state, time, ownership, policy version.
 
-Một token có scope `orders:read` **không chứng minh** principal được đọc **mọi order của mọi tenant**. Scope thường cho biết quyền *theo loại hành động*; còn quyết định trên đối tượng cụ thể cần thông tin resource và policy.
+A token with scope `orders:read` **does not prove** the principal can read **every order in every tenant**. Scopes usually indicate permission *by action category*; decisions on concrete objects require resource data and policy.
 
-### 2.3. Tenant isolation: dữ liệu thuộc phạm vi nào?
+### 2.3. Tenant Isolation: Which Scope Does the Data Belong To?
 
-Trong phần mềm multi-tenant, mỗi tài nguyên có một **tenant boundary**. Với user thuộc ACME:
+In multi-tenant software, every resource has a **tenant boundary**. For an ACME user:
 
 ~~~text
-AuthN:    Token hợp lệ?                        -> Có
-AuthZ:    Scope orders:read?                   -> Có
-Tenant:   Resource tenant = ACME?             -> Không
-Result:   Deny (không trả dữ liệu BETA)
+AuthN:    Valid token?                         -> Yes
+AuthZ:    Scope orders:read?                   -> Yes
+Tenant:   Resource tenant = ACME?             -> No
+Result:   Deny (never return BETA data)
 ~~~
 
-Nếu ứng dụng chỉ kiểm tra AuthN và scope, tenant boundary vẫn có thể bị vượt qua.
+If an application checks only AuthN and scopes, tenant boundaries can still be breached.
 
-### 2.4. So sánh ngắn
+### 2.4. Short Comparison
 
-| Lớp | Câu hỏi | Ví dụ lỗi nếu bỏ qua |
+| Layer | Question | Example Bug If Omitted |
 | --- | --- | --- |
-| **AuthN** | Caller là ai, credential có tin được không? | Chấp nhận token giả mạo/hết hạn |
-| **Function-level AuthZ** | Caller có quyền gọi tính năng này? | Người xem gọi endpoint admin |
-| **Object-level AuthZ** | Caller có quyền trên tài nguyên cụ thể? | User A đọc đơn riêng của user B |
-| **Property-level AuthZ** | Caller có quyền đọc/sửa trường này? | User sửa `role=admin` trong body |
-| **Tenant isolation** | Tài nguyên/query nằm đúng tenant được phép? | ACME nhìn thấy dữ liệu BETA |
-| **Business-state AuthZ** | Hành động có hợp lệ ở trạng thái hiện tại? | Hủy đơn đã chốt thanh toán trái policy |
+| **AuthN** | Who is the caller; are credentials trustworthy? | Accepting forged/expired tokens |
+| **Function-level AuthZ** | Can the caller invoke this feature? | Viewer calling an admin endpoint |
+| **Object-level AuthZ** | Does the caller have rights to this specific resource? | User A reading user B's private order |
+| **Property-level AuthZ** | Can the caller read/edit this field? | User setting `role=admin` in request body |
+| **Tenant isolation** | Does the resource/query stay in the allowed tenant? | ACME seeing BETA data |
+| **Business-state AuthZ** | Is the action allowed in the current state? | Cancelling a settled order against policy |
 
-**Một request có thể đi qua kiểm tra AuthN thành công nhưng vẫn phải bị từ chối ở bốn lớp còn lại.**
+**A request can pass AuthN checks and still require rejection across the remaining four layers.**
 
-## 3. Những loại lỗi cần đưa vào phạm vi kiểm thử
+## 3. Categories of Defects to Include in Testing Scope
 
-### 3.1. Không xác thực hoặc xác thực sai
+### 3.1. Unauthenticated or Invalid Authentication
 
-Ví dụ:
+Examples:
 
-- Không có access token.
-- Token sai chữ ký hoặc thuật toán không được phép.
-- Token hết hạn, `nbf` chưa tới thời điểm hiệu lực.
-- Token của issuer/audience khác.
-- Credential bị thu hồi theo policy.
-- Cookie phiên không hợp lệ.
+- Missing access token.
+- Invalid signature or disallowed signing algorithm.
+- Expired token, or `nbf` not yet reached.
+- Token from a different issuer/audience.
+- Revoked credentials per policy.
+- Invalid session cookie.
 
-Đây chủ yếu là lỗi **AuthN**.
+These are primarily **AuthN** failures.
 
-### 3.2. BFLA: truy cập tính năng không được cấp quyền
+### 3.2. BFLA: Accessing Unauthorized Functionality
 
-Ví dụ người dùng chỉ có quyền đọc nhưng gọi:
+For instance, a read-only user calls:
 
 ~~~http
 POST /v1/admin/orders/reconcile HTTP/1.1
 Authorization: Bearer <read-only-token>
 ~~~
 
-Nếu server thực hiện lệnh reconcile chỉ vì token hợp lệ, đó là lỗi **function-level authorization**.
+If the server executes the reconcile command merely because the token is valid, that is a **function-level authorization** defect.
 
-### 3.3. BOLA/IDOR: truy cập đối tượng không thuộc quyền
+### 3.3. BOLA/IDOR: Accessing Unauthorized Objects
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/orders/ORD-ACME-BOB-91 HTTP/1.1
 Authorization: Bearer <alice-acme-token>
 ~~~
 
-Alice và Bob cùng tenant ACME, nhưng order của Bob được policy chỉ cho Bob hoặc người quản lý được ủy quyền đọc. **Không có lỗi tenant** nhưng vẫn là lỗi **object-level authorization** nếu Alice thấy đơn.
+Alice and Bob are in the same ACME tenant, yet policy restricts Bob's order to Bob or an authorized manager. **There is no tenant violation**, yet it is still an **object-level authorization** defect if Alice sees the order.
 
-### 3.4. BOPLA và mass assignment: trường dữ liệu vượt quyền
+### 3.4. BOPLA and Mass Assignment: Unauthorized Fields
 
-Ví dụ client sửa profile:
+Suppose a client updates a profile:
 
 ~~~http
 PATCH /v1/users/alice-acme HTTP/1.1
@@ -175,56 +175,56 @@ Authorization: Bearer <alice-acme-token>
 }
 ~~~
 
-Nếu server bind thẳng body vào entity và chấp nhận `role`/`tenantId`, đó là lỗi **property-level authorization** hoặc **mass assignment**, ngay cả khi Alice có quyền sửa `displayName` của mình.
+If the server binds the body directly onto an entity and accepts `role`/`tenantId`, that is a **property-level authorization** or **mass assignment** defect, even though Alice is authorized to update her `displayName`.
 
-### 3.5. Tenant breakout và confused deputy
+### 3.5. Tenant Breakout and Confused Deputy
 
-Ví dụ một service nhận:
+Suppose a service accepts:
 
 ~~~http
 X-Tenant-Id: BETA
 ~~~
 
-từ client bên ngoài và dùng giá trị ấy làm tenant context đáng tin mà không đối chiếu principal/membership. Client ACME có thể yêu cầu server hoạt động như một **deputy** có quyền rộng hơn. Tenant ID do caller truyền **chỉ là input**, phải được xác thực và ràng buộc với security context.
+from an external client and treats that value as a trusted tenant context without checking principal/membership. An ACME client can make the server act as a **deputy** with broader privileges. Caller-supplied tenant IDs **are untrusted inputs** that must be verified and bound to the security context.
 
-### 3.6. Side-channel và rò thông tin gián tiếp
+### 3.6. Side Channels and Indirect Information Leakage
 
-Ngay cả khi response body bị chặn, hệ thống có thể làm lộ:
+Even when the response body is blocked, the system may leak:
 
-- Resource có tồn tại hay không qua 403 khác 404.
-- Tổng số bản ghi của tenant khác qua `totalCount`.
-- Tên tài nguyên qua error detail.
-- Header `Location` trỏ tới object không thuộc quyền.
-- Metadata/cache key hoặc timing khác nhau.
-- Event/webhook gửi đến consumer sai tenant.
+- Whether a resource exists via 403 vs. 404.
+- Total record counts of other tenants via `totalCount`.
+- Resource names in error details.
+- `Location` headers pointing to unauthorized objects.
+- Cache key/metadata differences or response timing differences.
+- Events/webhooks delivered to the wrong tenant's consumer.
 
-Kiểm thử phải xét **response body, headers, dữ liệu đếm, state changes, logs và events** chứ không chỉ HTTP status.
+Tests must inspect **response bodies, headers, count metadata, state changes, logs, and events**, not just HTTP status codes.
 
-## 4. Bản đồ một request an toàn
+## 4. Map of a Secure Request Flow
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B["Parse / giới hạn input"]
-    B --> C{"Authentication hợp lệ?"}
-    C -- Không --> U["401 / reject theo scheme"]
-    C -- Có --> D["Trusted principal & context"]
-    D --> E{"Được dùng function này?"}
-    E -- Không --> X["403 / 404 theo policy"]
-    E -- Có --> F["Resolve resource trong tenant scope"]
-    F --> G{"Quyền trên resource?"}
-    G -- Không --> X
-    G -- Có --> H{"Quyền trên field / state?"}
-    H -- Không --> X
-    H -- Có --> I["Thực hiện read/write có ràng buộc"]
+    A["HTTP request"] --> B["Parse / bound input"]
+    B --> C{"Valid authentication?"}
+    C -- No --> U["401 / reject per scheme"]
+    C -- Yes --> D["Trusted principal & context"]
+    D --> E{"Allowed to use this function?"}
+    E -- No --> X["403 / 404 per policy"]
+    E -- Yes --> F["Resolve resource within tenant scope"]
+    F --> G{"Permission on resource?"}
+    G -- No --> X
+    G -- Yes --> H{"Permission on field / state?"}
+    H -- No --> X
+    H -- Yes --> I["Execute bounded read/write"]
     I --> J["Serialize authorized projection"]
-    J --> K["Response theo contract"]
+    J --> K["Response per contract"]
 ~~~
 
-Đây là **sơ đồ khái niệm**, không bắt buộc mọi hệ thống phải resolve resource theo đúng thứ tự này. Một implementation có thể lọc tenant ngay trong database query, rồi kiểm tra quyền theo kết quả. Điều bắt buộc là **không truy cập hoặc thay đổi tài nguyên vượt policy**, kể cả khi request đi qua nhiều services.
+This is a **conceptual diagram**, not requiring every system to resolve resources in that exact sequence. An implementation may filter by tenant directly in the database query, then check permissions on the result. What is mandatory is **never accessing or mutating resources beyond policy**, even across multiple services.
 
-### 4.1. Không tin `tenantId`, `userId` hay `role` trong body
+### 4.1. Never Trust `tenantId`, `userId`, or `role` in the Body
 
-Sai:
+Wrong:
 
 ~~~json
 {
@@ -234,50 +234,50 @@ Sai:
 }
 ~~~
 
-Các field trong request chỉ là dữ liệu do client gửi. Chúng không thể thay thế:
+Fields in the request are merely client-submitted data. They cannot replace:
 
-- Principal từ credential đã xác thực.
-- Membership được kiểm chứng.
-- Policy decision trên resource.
-- Trusted tenant routing/context tại service boundary.
+- Principal from verified credentials.
+- Verified membership.
+- Policy decision on the resource.
+- Trusted tenant routing/context at service boundaries.
 
-### 4.2. Authorization trước side effect
+### 4.2. Authorize Before Side Effects
 
-Với lệnh `POST /v1/orders/{orderId}/cancel`, kiểm tra quyền phải diễn ra **trước khi commit cancellation**, không phải sau khi đã xóa reservation rồi mới thấy caller không có quyền.
+For `POST /v1/orders/{orderId}/cancel`, authorization checks must occur **before committing the cancellation**, not after deleting a reservation and then discovering the caller lacks permission.
 
-Một phản hồi `403` mà database đã đổi trạng thái **không phải test thành công**; đó là vi phạm bảo mật dù status nhìn có vẻ đúng.
+A `403` response where the database already mutated **is not a passing test**; it is a security violation despite the seemingly right status.
 
-### 4.3. Cơ chế che giấu resource
+### 4.3. Resource Existence Hiding
 
-Một API có thể cố tình trả `404 Not Found` cho caller không được phép xem sự tồn tại của object. Đây là một lựa chọn hợp đồng hợp lệ trong một số trường hợp.
+An API may intentionally return `404 Not Found` to callers unauthorized to know an object exists. This is a valid contract choice in many situations.
 
-Điều quan trọng:
+Key requirements:
 
-- Cùng policy được áp dụng nhất quán.
-- Body/header không lộ tồn tại/tên/owner.
-- Không cho request này ghi side effect.
-- Không mặc định mọi 404 là “resource chắc chắn không tồn tại”.
+- Apply the same policy consistently.
+- Body/headers never disclose existence/name/owner.
+- Never let this request write side effects.
+- Do not assume every 404 means “the resource definitely does not exist.”
 
-## 5. Thiết kế fixture: nhiều principal, hai tenant và các mức quyền
+## 5. Designing Fixtures: Multiple Principals, Two Tenants, and Permission Tiers
 
-Để test object/tenant isolation, cần các dữ liệu **có chủ đích chồng chéo**.
+To test object/tenant isolation, data needs **deliberate overlap**.
 
-### 5.1. Người gọi
+### 5.1. Callers
 
-| Principal giả | Tenant membership | Vai trò | Permission minh họa |
+| Synthetic Principal | Tenant Membership | Role | Illustrative Permissions |
 | --- | --- | --- | --- |
-| `alice-acme` | ACME | member | Đọc/tạo đơn của mình |
-| `bob-acme` | ACME | member | Đọc/tạo đơn của mình |
-| `manager-acme` | ACME | manager | Đọc các đơn của tenant ACME, duyệt một số thao tác |
-| `carol-beta` | BETA | member | Đọc/tạo đơn của mình trong BETA |
-| `manager-beta` | BETA | manager | Đọc các đơn của BETA |
-| `service-reporter` | ACME | machine | Chỉ đọc dữ liệu báo cáo ACME |
-| `platform-support` | Theo policy đặc biệt | support | Không có quyền xuyên tenant mặc định |
-| Anonymous | Không có | none | Không có quyền đọc đơn riêng tư |
+| `alice-acme` | ACME | member | Read/create own orders |
+| `bob-acme` | ACME | member | Read/create own orders |
+| `manager-acme` | ACME | manager | Read ACME tenant orders, approve select actions |
+| `carol-beta` | BETA | member | Read/create own orders in BETA |
+| `manager-beta` | BETA | manager | Read BETA orders |
+| `service-reporter` | ACME | machine | Read-only ACME reporting data |
+| `platform-support` | Special policy | support | No default cross-tenant access |
+| Anonymous | None | none | No access to private orders |
 
-### 5.2. Tài nguyên
+### 5.2. Resources
 
-| Resource ID | Tenant | Owner | Trạng thái |
+| Resource ID | Tenant | Owner | State |
 | --- | --- | --- | --- |
 | `ORD-ACME-A-81` | ACME | alice-acme | created |
 | `ORD-ACME-B-82` | ACME | bob-acme | processing |
@@ -287,115 +287,115 @@ Một API có thể cố tình trả `404 Not Found` cho caller không được 
 | `INV-ACME-A-11` | ACME | alice-acme | issued |
 | `INV-BETA-C-21` | BETA | carol-beta | issued |
 
-### 5.3. Dữ liệu phải có đủ đối chứng
+### 5.3. Data Must Include Adequate Controls
 
-Nếu environment chỉ có **một user trong một tenant**, test có thể:
+If an environment has only **one user in one tenant**, tests can:
 
-- Xác nhận token hợp lệ.
-- Xác nhận endpoint trả 200.
+- Confirm tokens are valid.
+- Confirm endpoints return 200.
 
-Nhưng **không thể chứng minh** việc chặn truy cập user khác hoặc tenant khác. Cần ít nhất:
+Yet they **cannot prove** blocking access to other users or tenants. Include at least:
 
-1. Hai users trong **cùng tenant** có policy khác nhau.
-2. Hai tenants có những resource cùng loại.
-3. Một admin/manager có quyền mở rộng **chỉ trong tenant của mình**.
-4. Một principal thiếu một permission cụ thể.
-5. Resource tồn tại và resource không tồn tại, để test behavior 403/404.
+1. Two users in the **same tenant** with distinct policies.
+2. Two tenants owning resources of the same type.
+3. An admin/manager with elevated permissions **scoped solely to their own tenant**.
+4. A principal missing a specific permission.
+5. Both existing and nonexistent resources, to test 403/404 behavior.
 
-### 5.4. Dùng identifier chồng lặp để tìm lỗi keying
+### 5.4. Use Overlapping Identifiers to Expose Keying Bugs
 
-Nếu DB dùng primary key scoped theo tenant, tạo:
+If a DB uses tenant-scoped primary keys, create:
 
 ~~~text
 ACME: order internalId = 42
 BETA: order internalId = 42
 ~~~
 
-Một query như `WHERE order_id = 42` mà quên `tenant_id` sẽ bị phát hiện. Nếu mọi ID đều là UUID toàn cục không trùng, test vẫn cần tenant isolation, nhưng **cặp ID trùng theo tenant** tăng khả năng phát hiện bug scoping.
+A query like `WHERE order_id = 42` that forgets `tenant_id` will be caught immediately. Even when all IDs are globally unique UUIDs, tests still need tenant isolation, while **duplicate per-tenant ID pairs** sharpen detection of scoping bugs.
 
-Không yêu cầu production phải có ID trùng; đây chỉ là **fixture kiểm thử** ở hệ thống cho phép key compound.
+Production need not have duplicate IDs; this is strictly a **test fixture** for systems permitting compound keys.
 
-## 6. Ma trận người gọi × tài nguyên × hành động
+## 6. Caller × Resource × Action Matrix
 
-Một thiết kế kiểm thử tốt bắt đầu từ **policy expected**, sau đó mới chọn HTTP status.
+Good test design starts with the **expected policy**, then selects HTTP status codes.
 
-| Người gọi | Tài nguyên | Hành động | Kỳ vọng |
+| Caller | Resource | Action | Expectation |
 | --- | --- | --- | --- |
 | alice-acme | ORD-ACME-A-81 | GET | Allow |
-| alice-acme | ORD-ACME-B-82 | GET | Deny nếu chính sách owner-only |
-| manager-acme | ORD-ACME-B-82 | GET | Allow theo quyền manager |
-| manager-acme | ORD-BETA-C-91 | GET | Deny, dù là manager |
+| alice-acme | ORD-ACME-B-82 | GET | Deny if owner-only policy |
+| manager-acme | ORD-ACME-B-82 | GET | Allow per manager permission |
+| manager-acme | ORD-BETA-C-91 | GET | Deny, even as manager |
 | carol-beta | ORD-BETA-C-91 | GET | Allow |
-| carol-beta | ORD-ACME-A-81 | GET | Deny, khác tenant |
-| alice-acme | ORD-ACME-A-83 | Cancel | Deny do trạng thái completed |
-| alice-acme | ORD-ACME-A-81 | Cancel | Allow nếu scope và state cho phép |
-| service-reporter | ORD-ACME-A-81 | GET | Chỉ nếu được phép trong contract báo cáo |
+| carol-beta | ORD-ACME-A-81 | GET | Deny, different tenant |
+| alice-acme | ORD-ACME-A-83 | Cancel | Deny due to completed state |
+| alice-acme | ORD-ACME-A-81 | Cancel | Allow if scope and state permit |
+| service-reporter | ORD-ACME-A-81 | GET | Only if allowed in reporting contract |
 | service-reporter | ORD-BETA-C-91 | GET | Deny |
-| anonymous | ORD-ACME-A-81 | GET | Deny, chưa AuthN |
+| anonymous | ORD-ACME-A-81 | GET | Deny, unauthenticated |
 
-### 6.1. Ma trận phải có nhiều hành động
+### 6.1. The Matrix Must Cover Multiple Actions
 
-Không chỉ test GET. Trên cùng resource cần xét:
+Do not test only GET. Across the same resources, consider:
 
-- `GET`/`HEAD`: đọc dữ liệu/metadata.
-- `POST`: tạo hoặc thực thi command.
-- `PUT`: thay thế.
-- `PATCH`: chỉnh từng field.
-- `DELETE`: xóa theo ngữ nghĩa API.
-- Bulk endpoints: xóa/cập nhật nhiều tài nguyên.
-- Export, search, report, webhook registration.
+- `GET`/`HEAD`: reading data/metadata.
+- `POST`: creating or executing commands.
+- `PUT`: replacing.
+- `PATCH`: modifying individual fields.
+- `DELETE`: deleting per API semantics.
+- Bulk endpoints: deleting/updating multiple resources.
+- Export, search, reports, webhook registration.
 
-Một caller có quyền **đọc** không mặc định có quyền **sửa/xóa**.
+A caller authorized to **read** is not automatically authorized to **edit or delete**.
 
-### 6.2. Positive case và negative case bổ trợ nhau
+### 6.2. Positive and Negative Cases Complement Each Other
 
-**Positive test:** Alice đọc đơn của mình nhận dữ liệu đúng.
+**Positive test:** Alice reading her own order receives accurate data.
 
-**Negative test:** Alice đọc đơn Bob hoặc BETA phải bị từ chối **mà không lộ dữ liệu hoặc gây side effect**.
+**Negative test:** Alice reading Bob's or BETA's order is denied **without leaking data or causing side effects**.
 
-Nếu chỉ test negative, server có thể trả 403 cho tất cả và “đạt” một cách giả tạo. Vì vậy mỗi policy cần cả **allow evidence** và **deny evidence**.
+If only negative cases are tested, a server returning 403 for everything would “pass” falsely. Every policy needs both **allow evidence** and **deny evidence**.
 
-### 6.3. Không hardcode một status deny cho mọi endpoint
+### 6.3. Do Not Hardcode One Deny Status Across Every Endpoint
 
-Với caller đã xác thực nhưng không có quyền:
+For an authenticated caller lacking permission:
 
-- `403 Forbidden` là lựa chọn rõ ràng khi từ chối permission.
-- `404 Not Found` có thể được dùng có chủ đích để **giấu sự tồn tại**.
-- `401 Unauthorized` nói về yêu cầu xác thực/credential, không phải mã chung cho mọi thiếu quyền.
+- `403 Forbidden` is the explicit choice when denying permissions.
+- `404 Not Found` can be used deliberately to **hide existence**.
+- `401 Unauthorized` signals missing/invalid credentials, not a catch-all for missing permissions.
 
-Test nên định nghĩa **expected status theo contract của operation**, đồng thời xác minh **không có dữ liệu và side effect trái quyền**.
+Tests should define **expected status per the operation's contract**, while verifying **zero unauthorized data or side effects**.
 
-## 7. Trước khi test, phải chốt expected authorization policy
+## 7. Lock Down Expected Authorization Policies Before Testing
 
-Một ma trận chỉ có giá trị khi nó được rút ra từ **yêu cầu nghiệp vụ có người chịu trách nhiệm**, không phải từ behavior hiện tại của code.
+A matrix has value only when derived from **business requirements with accountable owners**, not from whatever current code happens to do.
 
-### 7.1. Policy ví dụ cho Orders API
+### 7.1. Example Policy for the Orders API
 
 ~~~text
 order.read:
-  - owner được đọc đơn của mình trong tenant hiện tại
-  - tenant_manager được đọc đơn thuộc tenant mà họ quản lý
-  - người thuộc tenant khác không được đọc
+  - owner can read own orders in current tenant
+  - tenant_manager can read orders in the tenant they manage
+  - users from other tenants cannot read
 
 order.cancel:
-  - owner có scope orders:cancel
-  - order thuộc tenant của principal
-  - order.state in [created, processing] theo nghiệp vụ minh họa
-  - order.state completed/cancelled không được cancel mới
+  - owner has scope orders:cancel
+  - order belongs to principal's tenant
+  - order.state in [created, processing] per illustrative business rules
+  - order.state completed/cancelled cannot initiate new cancellation
 
 order.updateDeliveryNote:
-  - caller có scope orders:write
-  - caller được quyền trên order
-  - chỉ field deliveryNote được sửa qua endpoint này
+  - caller has scope orders:write
+  - caller is authorized on the order
+  - only deliveryNote field may be edited via this endpoint
 
 order.export:
-  - tenant_manager có scope orders:export
-  - export chỉ chứa các rows thuộc tenant được chọn và được phép
+  - tenant_manager has scope orders:export
+  - export contains only rows belonging to selected authorized tenant
 ~~~
 
-Đây là **policy giả định của bài học**, không phải quy tắc phổ quát cho mọi đơn hàng.
+This is a **hypothetical policy for the lesson**, not a universal rule for every order system.
 
-### 7.2. Tách policy khỏi status code
+### 7.2. Separate Policy from Status Code
 
 Policy:
 
@@ -406,12 +406,12 @@ DENY cross-tenant read
 Response contract:
 
 ~~~text
-HTTP 404 để tránh lộ resource existence
+HTTP 404 to avoid leaking resource existence
 ~~~
 
-Hai mô tả trả lời hai câu hỏi khác nhau. Nếu endpoint đổi 403 thành 404 vì privacy policy, test phải vẫn xác minh **không lộ dữ liệu**. Ngược lại, response 404 mà resource bị đọc trong log hoặc cache vẫn là một lỗi cần điều tra.
+These two statements answer different questions. If an endpoint changes 403 to 404 for privacy policy, tests must still verify **zero data leaked**. Conversely, a 404 response where the resource was still read into logs or caches remains a bug to investigate.
 
-### 7.3. Scope không phải ownership
+### 7.3. Scope Is Not Ownership
 
 ~~~json
 {
@@ -420,11 +420,11 @@ Hai mô tả trả lời hai câu hỏi khác nhau. Nếu endpoint đổi 403 th
 }
 ~~~
 
-Claims này không chứng minh caller được đọc đơn **của Bob** trong ACME. Phải kết hợp resource owner và policy của tenant. Không có một mô hình RBAC/ABAC duy nhất phù hợp mọi API; bài học dùng kết hợp **roles, scopes, attributes và resource relationships** để minh họa.
+These claims do not prove the caller can read **Bob's** order inside ACME. Resource ownership and tenant policies must work together. There is no single RBAC/ABAC model fitting every API; this lesson combines **roles, scopes, attributes, and resource relationships** for illustration.
 
-## 8. Kiểm thử xác thực: token và credential không hợp lệ
+## 8. Testing Authentication: Invalid Tokens and Credentials
 
-### 8.1. Mẫu request không token
+### 8.1. Request Without Token Sample
 
 ~~~http
 GET /v1/orders/ORD-ACME-A-81 HTTP/1.1
@@ -432,7 +432,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Kỳ vọng theo hợp đồng bearer-protected:
+Expectation under bearer-protected contract:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -447,59 +447,59 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Response trên là **ví dụ**, không bắt mọi server dùng body đó. Với HTTP bearer, header challenge `WWW-Authenticate` phải được xử lý theo quy tắc authentication tương ứng.
+This response is an **example**, not forcing every server to use that exact body. For HTTP bearer auth, `WWW-Authenticate` challenges must follow the corresponding authentication rules.
 
-### 8.2. Những biến thể cần test
+### 8.2. Variants to Test
 
-| Credential case | Ý nghĩa | Kỳ vọng chính |
+| Credential Case | Meaning | Key Expectation |
 | --- | --- | --- |
-| Không có credential | Anonymous request | Bị chặn trên endpoint private |
-| Header Bearer trống | Thiếu token | Bị từ chối |
-| Token sai định dạng | Parse lỗi | Bị từ chối |
-| Token sai chữ ký | Không thể tin claims | Bị từ chối |
-| Token hết hạn `exp` | Không còn hiệu lực | Bị từ chối theo clock policy |
-| Token `nbf` trong tương lai | Chưa có hiệu lực | Bị từ chối |
-| Sai `iss` | Không thuộc issuer tin cậy | Bị từ chối |
-| Sai `aud` | Token cấp cho dịch vụ khác | Bị từ chối |
-| Thuật toán/ký số không được phép | Có nguy cơ algorithm confusion | Bị từ chối |
-| API key bị revoke | Credential không còn hiệu lực | Bị từ chối |
-| Cookie session hết hạn | Phiên không còn hiệu lực | Bị từ chối |
-| Token hợp lệ nhưng thiếu quyền | Đã AuthN, chưa AuthZ | Không được truy cập function/resource |
-| Token tenant ACME, path tenant BETA | AuthN hợp lệ, tenant sai | Deny theo policy |
+| No credentials | Anonymous request | Blocked on private endpoints |
+| Empty Bearer header | Missing token | Rejected |
+| Malformed token | Parse failure | Rejected |
+| Invalid token signature | Claims untrusted | Rejected |
+| Expired token `exp` | No longer valid | Rejected per clock policy |
+| Future `nbf` token | Not yet valid | Rejected |
+| Wrong `iss` | Untrusted issuer | Rejected |
+| Wrong `aud` | Token issued for another service | Rejected |
+| Disallowed algorithm/signing | Risk of algorithm confusion | Rejected |
+| Revoked API key | Credentials invalidated | Rejected |
+| Expired session cookie | Session no longer valid | Rejected |
+| Valid token lacking permission | AuthN passed, AuthZ failed | Denied access to function/resource |
+| Tenant ACME token, BETA path | Valid AuthN, wrong tenant | Denied per policy |
 
-**Không kiểm thử bằng cách sửa chữ ký token thật ở production hoặc dò credential ngoài phạm vi cho phép.** Dùng test tokens có issuer/keys riêng trong môi trường kiểm thử được ủy quyền.
+**Never test by tampering with real production token signatures or probing credentials outside authorized scope.** Use test tokens with dedicated test issuers/keys in authorized test environments.
 
-### 8.3. Token parse được chưa đủ
+### 8.3. Being Able to Parse a Token Is Not Enough
 
-JWT payload thường có thể được base64url-decode mà không cần biết khóa. Điều đó **không chứng minh chữ ký hợp lệ**.
+JWT payloads can usually be base64url-decoded without knowing the key. That **does not prove the signature is valid**.
 
-Server cần kiểm tra theo scheme và policy thực tế:
+The server must verify per the actual scheme and policy:
 
 - Signature/MAC.
-- Allowed algorithm và key selection.
+- Allowed algorithms and key selection.
 - Issuer/audience.
 - Expiration/not-before.
-- Phạm vi tenant, scopes, subject, client identity.
-- Revocation hoặc session status nếu contract yêu cầu.
+- Tenant scope, scopes, subject, client identity.
+- Revocation or session status if contracted.
 
-Một test chỉ đọc JSON claim từ token rồi so `tenantId` chưa đủ để chứng minh authentication an toàn.
+A test that merely reads JSON claims from a token and compares `tenantId` is insufficient to prove secure authentication.
 
-### 8.4. Không nhầm 401 với 403
+### 8.4. Do Not Confuse 401 with 403
 
-Ví dụ:
+Example:
 
 ~~~text
-Không token -> 401 (authentication required)
-Token giả mạo -> 401 (invalid credential)
-Token hợp lệ, thiếu scope -> 403 hoặc theo scheme/contract
-Token hợp lệ, resource tenant khác -> 403/404 theo contract
+No token -> 401 (authentication required)
+Forged token -> 401 (invalid credential)
+Valid token, missing scope -> 403 or per scheme/contract
+Valid token, other tenant's resource -> 403/404 per contract
 ~~~
 
-OAuth bearer challenge có những quy tắc bổ sung như `invalid_token` và `insufficient_scope`; hệ thống cần tuân thủ scheme áp dụng. **Không trả chi tiết secret hoặc claim nội bộ nhạy cảm trong error body**.
+OAuth bearer challenges include additional rules such as `invalid_token` and `insufficient_scope`; systems must follow the applicable scheme. **Never return secrets or sensitive internal claims in error bodies.**
 
-## 9. Kiểm thử phân quyền theo chức năng và scope
+## 9. Testing Function-Level and Scope Authorization
 
-### 9.1. User chỉ có quyền đọc gọi operation ghi
+### 9.1. Read-Only User Calls a Write Operation
 
 ~~~http
 PATCH /v1/orders/ORD-ACME-A-81 HTTP/1.1
@@ -507,32 +507,32 @@ Authorization: Bearer <read-only-alice-token>
 Content-Type: application/merge-patch+json
 If-Match: "order-v3"
 
-{"deliveryNote":"Giao sau 18h"}
+{"deliveryNote":"Deliver after 18:00"}
 ~~~
 
 Expected:
 
-- Deny theo contract (thường 403).
-- `deliveryNote` trong authoritative database **không đổi**.
-- Không phát event `OrderUpdated`.
-- Không gửi webhook hoặc thực hiện bất kỳ side effect nào.
-- Audit có thể ghi **attempt bị chặn** mà không lộ token/body nhạy cảm.
+- Denied per contract (typically 403).
+- `deliveryNote` in the authoritative database **remains unchanged**.
+- No `OrderUpdated` event emitted.
+- No webhook sent and no side effects executed.
+- Audit log may record the **blocked attempt** without exposing sensitive tokens/bodies.
 
-### 9.2. Roles khác scopes
+### 9.2. Roles Differ from Scopes
 
-Một người có role `manager` không mặc định có mọi quyền chỉ vì tên role:
+A user with role `manager` does not inherently have every permission simply from the role name:
 
 ~~~text
-manager + tenant ACME + orders:read -> đọc order ACME
-manager + tenant ACME + orders:export -> xuất dữ liệu ACME
-manager + tenant ACME - orders:cancel -> không cancel nếu policy yêu cầu scope
+manager + tenant ACME + orders:read -> read ACME orders
+manager + tenant ACME + orders:export -> export ACME data
+manager + tenant ACME - orders:cancel -> cannot cancel if policy requires scope
 ~~~
 
-Phải kiểm tra **effective permission** theo policy, không chỉ match một từ `admin` trong token hoặc header.
+Verify **effective permissions** per policy rather than merely matching the word `admin` in a token or header.
 
-### 9.3. Endpoint ẩn cũng phải bảo vệ
+### 9.3. Hidden Endpoints Must Also Be Protected
 
-Kiểm thử các route không hiển thị trên UI nhưng vẫn tồn tại:
+Test routes omitted from the UI that still exist:
 
 ~~~text
 POST /v1/orders/{id}/force-complete
@@ -541,23 +541,23 @@ GET  /v1/reports/export
 DELETE /v1/tenants/{tenantId}/users/{userId}
 ~~~
 
-Việc UI không hiện nút không phải kiểm soát truy cập. Server phải thực thi **function-level authorization** trên mọi đường HTTP tới operation.
+Hiding a button in the UI is not access control. Servers must enforce **function-level authorization** on every HTTP route reaching an operation.
 
-### 9.4. Role thay đổi giữa chừng
+### 9.4. Mid-Flight Role Changes
 
-Nếu người dùng bị hạ quyền từ manager xuống member:
+If a user is downgraded from manager to member:
 
-- Token hiện tại có thể còn role cũ đến khi hết hạn, tùy policy.
-- Service cache permission có thể stale.
-- Các job đã được yêu cầu trước đó có thể tiếp tục chạy.
+- Current tokens may retain the old role until expiry, depending on policy.
+- Service permission caches may be stale.
+- Previously queued jobs may continue running.
 
-Kiểm thử phải dựa trên **revocation latency đã cam kết**. Không tuyên bố quyền có hiệu lực tức thì nếu kiến trúc sử dụng token offline dài hạn và không có cơ chế thu hồi hoặc kiểm tra policy mới.
+Tests must verify the **committed revocation latency**. Never claim immediate enforcement if the architecture uses long-lived offline tokens without revocation or fresh policy checks.
 
-## 10. BOLA/IDOR trong cùng tenant: có token hợp lệ vẫn bị từ chối
+## 10. BOLA/IDOR Within the Same Tenant: Valid Token Still Denied
 
-### 10.1. Tài nguyên người khác trong cùng tenant
+### 10.1. Another User's Resource in the Same Tenant
 
-Alice và Bob cùng ACME, nhưng policy chỉ cho user đọc **đơn của chính mình**. Alice gửi:
+Alice and Bob are both in ACME, yet policy allows users to read only **their own orders**. Alice sends:
 
 ~~~http
 GET /v1/orders/ORD-ACME-B-82 HTTP/1.1
@@ -566,15 +566,15 @@ Authorization: Bearer <alice-acme-token>
 Accept: application/json
 ~~~
 
-Kết quả đúng không chỉ là “không 200” mà còn:
+The right outcome is not merely “not 200,” but also:
 
-- Không trả `customerId`, số tiền, địa chỉ hoặc metadata của Bob.
-- Không đưa dữ liệu Bob vào header, lỗi, log phía client.
-- Không trả `Location` hoặc link dẫn tới tài nguyên Bob.
-- Không làm tăng chỉ số truy cập/sửa đổi có tác dụng nghiệp vụ không được phép.
-- Không cache response Bob trong scope của Alice.
+- Does not return Bob's `customerId`, amount, address, or metadata.
+- Does not leak Bob's data in headers, errors, or client-facing logs.
+- Does not return `Location` or links pointing to Bob's resource.
+- Does not increment counters or cause unauthorized business mutations.
+- Does not cache Bob's response under Alice's scope.
 
-Một API có thể trả:
+An API may return:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -587,20 +587,20 @@ Content-Type: application/problem+json
 }
 ~~~
 
-nếu chính sách cố tình giấu sự tồn tại. Nếu hợp đồng dùng 403, test cần kỳ vọng 403 thay vì bắt buộc 404.
+when policy intentionally hides existence. If the contract uses 403, tests must expect 403 instead of forcing 404.
 
-### 10.2. Vì sao đổi số ID là bài test có giá trị?
+### 10.2. Why Swapping IDs Is a Valuable Test
 
-Nếu implementation:
+If an implementation does:
 
 ~~~text
 order = repository.findById(orderId)
 return order
 ~~~
 
-mà không kiểm tra người gọi có quyền đọc `order`, một request với ID của người khác có thể thành công.
+without checking whether the caller can read `order`, a request with someone else's ID succeeds.
 
-Một hướng an toàn hơn:
+A safer approach:
 
 ~~~text
 order = repository.findByIdAndTenant(orderId, trustedTenant)
@@ -608,17 +608,17 @@ authorize(principal, "order.read", order)
 return projectAuthorizedFields(order, principal)
 ~~~
 
-Đây là **pseudocode**, không phải khuôn mẫu bắt buộc; nhiều hệ thống dùng policy-aware query hoặc database row-level security. Điểm cần kiểm chứng là **quyết định quyền và tenant được áp trên đúng resource**.
+This is **pseudocode**, not a mandatory template; many systems use policy-aware queries or database row-level security. What must be verified is that **permission and tenant decisions apply to the exact resource**.
 
-### 10.3. ID khó đoán không thay thế authorization
+### 10.3. Unpredictable IDs Do Not Replace Authorization
 
-Thay `ORD-81` bằng UUID ngẫu nhiên giúp hạn chế đoán ID, nhưng nếu người dùng có được một UUID qua email/link/log, họ vẫn **không được đọc resource không thuộc quyền**.
+Replacing `ORD-81` with a random UUID hinders ID guessing, yet if a user obtains a UUID via email, link, or log, they still **must not read an unauthorized resource**.
 
-**Unpredictable identifier là biện pháp giảm rủi ro bổ trợ, không phải access control.**
+**Unpredictable identifiers are a supplemental mitigation, not access control.**
 
-### 10.4. Test cả truy cập bằng ID gián tiếp
+### 10.4. Test Access Through Indirect IDs Too
 
-Một resource có thể xuất hiện qua:
+A resource can be exposed via:
 
 ~~~text
 GET /v1/orders/{orderId}
@@ -628,11 +628,11 @@ GET /v1/order-operations/{operationId}
 GET /v1/downloads/{fileId}
 ~~~
 
-Nếu một endpoint có authz đúng nhưng endpoint khác có thể dẫn tới cùng resource mà không kiểm tra, API vẫn có **đường vượt quyền**.
+If one endpoint enforces authz properly while another reaches the same underlying resource without checks, the API still has an **authorization bypass path**.
 
-## 11. Cross-tenant isolation: không được chỉ dựa vào client-supplied tenant ID
+## 11. Cross-Tenant Isolation: Never Rely on Client-Supplied Tenant IDs
 
-### 11.1. Thử đổi tenant trên cùng request
+### 11.1. Attempt to Switch Tenants on the Same Request
 
 ~~~http
 GET /v1/tenants/BETA/orders/ORD-BETA-C-91 HTTP/1.1
@@ -640,16 +640,16 @@ Host: api.example.com
 Authorization: Bearer <manager-acme-token>
 ~~~
 
-Manager ACME không tự có quyền quản lý BETA. Expected:
+An ACME manager has no inherent rights to manage BETA. Expected:
 
-- Deny theo policy, dù principal có role `manager`.
-- Không trả dữ liệu BETA.
-- Không tạo audit/log chứa payload BETA mà manager ACME có thể xem.
-- Không thay tenant context đáng tin từ path input mà chưa kiểm chứng membership.
+- Denied per policy, despite the `manager` role.
+- Zero BETA data returned.
+- No audit/log entries exposing BETA payloads to the ACME manager.
+- Never replace the trusted tenant context from path input without verifying membership.
 
-### 11.2. Không chỉ thử path; thay mọi nguồn chỉ định tenant
+### 11.2. Do Not Test Only Paths; Vary Every Source Specifying Tenant
 
-Một API có thể nhận tenant theo:
+An API may receive tenant hints via:
 
 - Subdomain: `beta.api.example.com`.
 - URI prefix: `/v1/tenants/BETA/...`.
@@ -657,9 +657,9 @@ Một API có thể nhận tenant theo:
 - Header: `X-Tenant-Id: BETA`.
 - JSON body: `{"tenantId":"BETA"}`.
 - Message/event metadata.
-- Credential/identity principal và server-side mapping.
+- Credentials/identity principal and server-side mapping.
 
-Đây không phải các nguồn đáng tin ngang nhau. Khi client gửi nhiều giá trị mâu thuẫn:
+These are not equally trustworthy sources. When a client sends conflicting values:
 
 ~~~http
 GET /v1/tenants/ACME/orders/ORD-BETA-C-91 HTTP/1.1
@@ -667,9 +667,9 @@ Authorization: Bearer <alice-acme-token>
 X-Tenant-Id: BETA
 ~~~
 
-server không được tùy tiện chọn header `BETA` như một cách “khắc phục” path conflict. Policy nên quy định rõ **nguồn tenant authority**, cách xử lý mismatch và cơ chế reject.
+the server must never arbitrarily pick header `BETA` as a way to “resolve” the path conflict. Policy should clearly define the **authoritative tenant source**, mismatch handling, and rejection rules.
 
-### 11.3. Mô hình trusted tenant context
+### 11.3. Trusted Tenant Context Model
 
 ~~~mermaid
 sequenceDiagram
@@ -686,65 +686,65 @@ sequenceDiagram
     O-->>C: Permitted response or denial
 ~~~
 
-Nếu gateway truyền context đến service bằng header nội bộ, cần bảo vệ đường truyền và **loại bỏ/ghi đè header giả mạo từ client**. Không cho client công khai tự gắn `X-Authenticated-User` hoặc `X-Internal-Tenant` rồi được tin như gateway.
+If the gateway forwards context to services via internal headers, protect the transport channel and **strip/overwrite forged client headers**. Never allow public clients to attach `X-Authenticated-User` or `X-Internal-Tenant` and be trusted like the gateway.
 
-### 11.4. Tenant có thể không trùng với user owner
+### 11.4. Tenant Scope May Differ from User Ownership
 
-Một manager có thể xem nhiều resource ACME do user khác tạo. Nhưng manager không có quyền **mọi tenant**. Test phải bao gồm hai trục:
+A manager can view multiple ACME resources created by other users. Yet a manager cannot access **every tenant**. Tests must cover both axes:
 
 1. **Tenant membership/isolation.**
-2. **Object ownership/permissions trong tenant ấy.**
+2. **Object ownership/permissions within that tenant.**
 
-Nếu chỉ test “người dùng A không xem đơn BETA”, hệ thống có thể vẫn lộ đơn Bob trong ACME.
+If you test only “user A cannot see BETA orders,” the system might still leak Bob's orders inside ACME.
 
-### 11.5. Tenant switching hợp lệ cũng phải được kiểm tra
+### 11.5. Legitimate Tenant Switching Must Also Be Tested
 
-Một principal có membership ACME **và** BETA có thể được phép chuyển tenant context. Test phải xác minh:
+A principal with memberships in both ACME **and** BETA may be allowed to switch tenant contexts. Tests must verify:
 
-- Chỉ chọn tenant thuộc membership đã xác minh.
-- Đổi tenant buộc thay context/cache/query scope.
-- Token hoặc session state không bị reuse từ tenant cũ.
-- Danh sách và counts không trộn.
-- Các thao tác ghi dùng tenant đã được phê duyệt, không dựa trên ID từ UI.
+- Only tenants in verified memberships can be selected.
+- Switching tenants forces updating context/caches/query scope.
+- Tokens or session state do not carry over from the previous tenant.
+- Lists and counts do not mix across tenants.
+- Write operations use the approved tenant, not UI-supplied IDs.
 
-**Multi-tenant không đồng nghĩa cấm mọi truy cập nhiều tenant**; nghĩa là truy cập phải được kiểm soát tường minh và không vượt policy.
+**Multi-tenancy does not mean forbidding all multi-tenant access**; it means access must be explicitly controlled and never exceed policy.
 
-## 12. Tài nguyên lồng nhau: kiểm tra cả quan hệ cha–con
+## 12. Nested Resources: Verify Parent–Child Relationships Too
 
-Một API có thể có URI:
+An API may expose URIs like:
 
 ~~~text
 GET /v1/customers/{customerId}/orders/{orderId}
 ~~~
 
-Đây là **nested resource**. Không chỉ kiểm tra caller có quyền trên `customerId` hoặc `orderId`; phải kiểm tra **đơn hàng có thực sự thuộc customer ấy**.
+This is a **nested resource**. Do not check only whether the caller has permission on `customerId` or `orderId`; verify **the order actually belongs to that customer**.
 
-### 12.1. Thử ghép parent hợp lệ với child không thuộc parent
+### 12.1. Try Pairing a Valid Parent with an Unrelated Child
 
 ~~~http
 GET /v1/customers/CUS-ACME-ALICE/orders/ORD-ACME-B-82 HTTP/1.1
 Authorization: Bearer <alice-acme-token>
 ~~~
 
-Ở đây:
+Here:
 
-- Alice có quyền đọc customer của mình.
-- Order thuộc Bob, không thuộc customer được nêu.
+- Alice can read her own customer record.
+- The order belongs to Bob, not the stated customer.
 
-Nếu server chỉ lấy order theo `orderId` mà bỏ `customerId`, client có thể truy cập object khác thông qua parent hợp lệ.
+If the server looks up the order solely by `orderId` and ignores `customerId`, a client can access other objects through a valid parent.
 
-### 12.2. Thử ghép parent khác tenant với child tenant hiện tại
+### 12.2. Try Pairing Another Tenant's Parent with a Current-Tenant Child
 
 ~~~http
 GET /v1/customers/CUS-BETA-CAROL/orders/ORD-ACME-A-81 HTTP/1.1
 Authorization: Bearer <alice-acme-token>
 ~~~
 
-Kỳ vọng deny. Không để một phần URL quyết định tenant, phần khác truy vấn resource không kiểm tra.
+Expect denial. Never let one URL segment set the tenant while another queries a resource unchecked.
 
-### 12.3. Truy vấn có ràng buộc
+### 12.3. Constrained Queries
 
-Ví dụ logic:
+Illustrative logic:
 
 ~~~sql
 SELECT *
@@ -754,34 +754,34 @@ WHERE id = :order_id
   AND tenant_id = :trusted_tenant_id;
 ~~~
 
-`:trusted_tenant_id` đến từ tenant context đã kiểm chứng, không được tin nếu lấy thẳng từ header client. Query scoped là **một lớp bảo vệ**, vẫn cần authorization theo quyền/hành động nếu owner/role khác nhau.
+`:trusted_tenant_id` comes from the verified tenant context, never trusted directly from a client header. Scoped queries are **one layer of defense**; action/role authorization is still needed when owners/roles differ.
 
-### 12.4. Parent–child relationships khác nhau theo API
+### 12.4. Parent–Child Relationships Vary Across APIs
 
-Một số tài nguyên có nhiều quan hệ hợp lệ, như user có thể là người mua, người nhận, người quản lý hoặc đại diện. Test phải dùng **mô hình quan hệ thực** chứ không áp đặt mọi parent–child đều một–một.
+Some resources have multiple valid relationships—for instance, a user may be buyer, recipient, manager, or representative. Tests must match the **actual relationship model** rather than assuming every parent–child link is strictly one-to-one.
 
-Điều kiện đúng là: **resource được trả phải thỏa toàn bộ relation constraints mà contract tuyên bố**.
+The invariant is: **returned resources must satisfy every relation constraint declared by the contract**.
 
-## 13. Collection, search, sort, pagination: chặn lộ dữ liệu trước khi trả danh sách
+## 13. Collections, Search, Sort, Pagination: Filter Before Returning Lists
 
-### 13.1. Một GET list có thể lộ nhiều hơn GET by ID
+### 13.1. A List GET Can Leak More Than GET by ID
 
 ~~~http
 GET /v1/orders?status=processing&limit=20 HTTP/1.1
 Authorization: Bearer <alice-acme-token>
 ~~~
 
-Nếu server query tất cả orders theo status rồi mới cắt 20 dòng và lọc quyền sau, có thể:
+If the server queries all orders by status, slices 20 rows, and filters permissions afterward, it can:
 
-- Lộ records của Bob/BETA trong `items`.
-- Trả sai `totalCount`.
-- Có trang rỗng bất thường do lọc sau pagination.
-- Tạo cursor dựa trên dữ liệu caller không được phép xem.
-- Khác biệt timing/cursor length làm lộ quy mô dữ liệu.
+- Leak Bob's/BETA's records in `items`.
+- Return inaccurate `totalCount`.
+- Produce unexpectedly empty pages due to post-pagination filtering.
+- Generate cursors referencing data the caller cannot see.
+- Leak data scale via timing or cursor length differences.
 
-### 13.2. Scope trước hoặc trong truy vấn tập kết quả
+### 13.2. Scope Before or Inside Result Queries
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, status, customer_id
@@ -793,9 +793,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit;
 ~~~
 
-Đây là policy owner-only; manager ACME có thể cần query khác được kiểm soát. Việc lọc nên dựa trên **trusted context và authorized predicate**, trước khi tính count/cursor nếu contract yêu cầu list chỉ gồm dữ liệu hợp lệ.
+This is an owner-only policy; an ACME manager might need a different controlled query. Filtering should rely on **trusted context and authorized predicates** before computing counts/cursors when contracts guarantee lists contain only authorized data.
 
-### 13.3. Kiểm thử count và metadata
+### 13.3. Testing Counts and Metadata
 
 Response:
 
@@ -809,38 +809,38 @@ Response:
 }
 ~~~
 
-Ngay cả khi `items` đúng, `totalCount:5000` có thể phản ánh **toàn bộ hệ thống** thay vì số order Alice được phép thấy. Test phải kiểm tra:
+Even when `items` is right, `totalCount:5000` might reflect **the whole system** instead of orders Alice can see. Tests must check:
 
-- `totalCount` nếu có được tính trên authorized dataset.
-- Pagination không vượt sang tenant khác ở trang 2/3.
-- Cursor không thể được dùng với principal/tenant khác nếu contract gắn cursor với scope.
-- Sort/filter theo field nhạy cảm không vô tình tiết lộ dữ liệu.
+- `totalCount` (if present) is computed over the authorized dataset.
+- Pagination never crosses into another tenant on pages 2 or 3.
+- Cursors cannot be reused by a different principal/tenant when bound to scope.
+- Sorting/filtering on sensitive fields does not inadvertently disclose data.
 
-### 13.4. Cursor của user khác
+### 13.4. Using Another User's Cursor
 
-Alice lấy `nextCursor`, sau đó Carol BETA gửi cursor ấy với token BETA:
+Alice fetches `nextCursor`, then Carol (BETA) sends that cursor with BETA's token:
 
 ~~~http
-GET /v1/orders?cursor=<cursor-cua-alice> HTTP/1.1
+GET /v1/orders?cursor=<alice-cursor> HTTP/1.1
 Authorization: Bearer <carol-beta-token>
 ~~~
 
-API phải **không trả dữ liệu ACME**. Có thể reject cursor không hợp lệ hoặc re-bind theo scope tùy contract, nhưng không dùng cursor như credential đã vượt authorization.
+The API must **return zero ACME data**. It may reject invalid cursors or rebind by scope per contract, yet never treat a cursor as an authorization-bypassing credential.
 
-### 13.5. Export và báo cáo
+### 13.5. Exports and Reports
 
-Một endpoint `GET /v1/orders/export` có thể gọi query khác `GET /v1/orders`. Cần test riêng:
+An endpoint `GET /v1/orders/export` might run a different query than `GET /v1/orders`. Test separately:
 
-- File chỉ chứa dữ liệu được phép.
-- Pre-signed download URL có scope/expiry và được bảo vệ phù hợp.
-- File name/header không chứa thông tin tenant khác.
-- Job export gắn với principal/tenant đúng cả khi xử lý bất đồng bộ.
+- The file contains only permitted data.
+- Pre-signed download URLs have proper scope/expiry and protections.
+- Filenames/headers disclose no other tenant's info.
+- Export jobs remain bound to the right principal/tenant across async execution.
 
-Không coi GET list đã an toàn là bằng chứng mọi dạng báo cáo cũng an toàn.
+Never treat a secure list GET as proof that all reports are secure.
 
-## 14. Create, update và delete: xác minh dữ liệu không bị sửa trái quyền
+## 14. Create, Update, and Delete: Verify Data Is Not Modified Without Permission
 
-### 14.1. Create cross-tenant
+### 14.1. Cross-Tenant Create
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -854,14 +854,14 @@ Content-Type: application/json
 }
 ~~~
 
-Kỳ vọng không tạo order BETA cho Alice nếu policy không cho phép. Không chỉ kiểm tra status; sau request phải query **authoritative state** bằng test harness có quyền để xác nhận:
+Expect no BETA order created for Alice unless policy allows it. After the request, do not check only status—query **authoritative state** via a privileged test harness to confirm:
 
-- Không có order trái tenant được tạo.
-- Không giữ hàng hoặc gửi payment command.
-- Không phát `OrderCreated` event cho tenant BETA.
-- Không gửi email/webhook cho khách hàng BETA.
+- No cross-tenant order created.
+- No inventory reserved or payment command sent.
+- No `OrderCreated` event emitted for tenant BETA.
+- No email/webhook sent to BETA customers.
 
-### 14.2. PATCH của người khác
+### 14.2. PATCH on Another's Order
 
 ~~~http
 PATCH /v1/orders/ORD-ACME-B-82 HTTP/1.1
@@ -869,28 +869,28 @@ Authorization: Bearer <alice-acme-token>
 Content-Type: application/merge-patch+json
 If-Match: "order-v3"
 
-{"deliveryNote":"Đổi địa chỉ nhận"}
+{"deliveryNote":"Change delivery address"}
 ~~~
 
-Dù ETag đúng, Alice **không có quyền sửa đơn Bob** theo policy owner-only. `If-Match` bảo vệ concurrency, **không phải authorization**.
+Even with a matching ETag, Alice **has no permission to edit Bob's order** under an owner-only policy. `If-Match` guards concurrency, **not authorization**.
 
-### 14.3. DELETE và business status
+### 14.3. DELETE and Business Status
 
 ~~~http
 DELETE /v1/orders/ORD-BETA-C-91 HTTP/1.1
 Authorization: Bearer <manager-acme-token>
 ~~~
 
-Test phải bảo đảm:
+Tests must ensure:
 
-- Không xóa/soft-delete resource BETA.
-- Không tạo tombstone hoặc delete event trái tenant.
-- Không xóa cache entry khiến consumer BETA bị mất dữ liệu một cách sai.
-- Response deny đúng contract.
+- BETA resource is not deleted or soft-deleted.
+- No cross-tenant tombstone or delete event created.
+- No cache entries purged in a way that disrupts BETA consumers improperly.
+- Deny response matches contract.
 
-### 14.4. Server-side field whitelist
+### 14.4. Server-Side Field Whitelist
 
-Một request PATCH vào profile:
+A profile PATCH request:
 
 ~~~json
 {
@@ -901,20 +901,20 @@ Một request PATCH vào profile:
 }
 ~~~
 
-Nếu operation chỉ cho sửa `displayName`, có thể:
+If the operation permits editing only `displayName`, you can either:
 
-- Reject toàn bộ request vì có forbidden fields.
-- Hoặc bỏ qua các forbidden fields **nếu đó là behavior được công bố và được kiểm thử**, nhưng cần cân nhắc nguy cơ consumer hiểu nhầm đã cập nhật.
+- Reject the entire request due to forbidden fields.
+- Or ignore forbidden fields **if that behavior is published and tested**, while weighing the risk of consumers mistakenly thinking fields updated.
 
-Với field quyền cao, reject rõ thường dễ kiểm soát hơn silently ignore. Bất kể response ra sao, **role và tenant phải không đổi**.
+For high-privilege fields, explicit rejection is usually safer to control than silently ignoring. Regardless of response, **role and tenant must remain unchanged**.
 
-### 14.5. Business-state validation không thay AuthZ
+### 14.5. Business-State Validation Does Not Replace AuthZ
 
-Một order `completed` không thể cancel theo policy. Nhưng nếu người dùng **không có quyền cancel** ngay từ đầu, không nên để thông báo lỗi chi tiết về trạng thái order trở thành kênh dò dữ liệu.
+A `completed` order cannot be cancelled per policy. Yet if the caller **lacks permission to cancel** in the first place, detailed error messages about order state must not become an information-probing oracle.
 
-Thứ tự và cách diễn đạt lỗi nên xét cả **bảo mật lộ thông tin** và **hợp đồng nghiệp vụ**.
+Evaluation order and error wording should weigh both **information disclosure security** and **business contracts**.
 
-## 15. Bulk operations: mọi phần tử đều phải được phân quyền
+## 15. Bulk Operations: Every Element Must Be Authorized
 
 Bulk endpoint:
 
@@ -932,66 +932,66 @@ Content-Type: application/json
 }
 ~~~
 
-Manager ACME có thể được phép hủy hai đơn ACME theo trạng thái, nhưng **không được** hủy đơn BETA.
+An ACME manager may cancel the two ACME orders if states permit, yet **must not** cancel BETA's order.
 
-### 15.1. Hai hợp đồng xử lý bulk phổ biến
+### 15.1. Two Common Bulk Processing Contracts
 
-**All-or-nothing:** Nếu một phần tử không được phép, toàn bộ thao tác bị từ chối; không phần tử nào được cập nhật.
+**All-or-nothing:** If any element is unauthorized, the whole operation is rejected; zero elements update.
 
-**Partial success:** Xử lý các phần tử được phép, báo trạng thái từng phần theo schema; **không được xử lý phần tử không được phép**.
+**Partial success:** Permitted elements process and per-item statuses return per schema; **unauthorized elements must never execute**.
 
-Không có quy tắc HTTP chung buộc mọi bulk endpoint phải dùng một mô hình. Contract phải nói rõ:
+No universal HTTP rule mandates one model for every bulk endpoint. Contracts must clarify:
 
-- Có atomicity toàn batch không?
-- Nếu partial, mã status tổng và per-item result như thế nào?
-- Kết quả per-item có lộ ID/resource existence của tenant khác không?
-- Retry sử dụng idempotency như thế nào?
-- Log/audit từng item ra sao?
+- Is the batch atomic?
+- If partial, what are the overall status code and per-item result structure?
+- Do per-item results disclose IDs/existence of other tenants' resources?
+- How do retries use idempotency?
+- How are per-item logs/audits recorded?
 
-### 15.2. Test side effect theo từng ID
+### 15.2. Test Side Effects per ID
 
-Sau bulk request:
+After a bulk request:
 
 ~~~text
-ORD-ACME-A-81: kết quả theo policy
-ORD-ACME-B-82: kết quả theo policy
-ORD-BETA-C-91: không thay đổi, không có side effect
+ORD-ACME-A-81: outcome per policy
+ORD-ACME-B-82: outcome per policy
+ORD-BETA-C-91: unchanged, zero side effects
 ~~~
 
-Không chỉ kiểm tra body:
+Do not check only the body:
 
 ~~~json
 {"processed":2,"failed":1}
 ~~~
 
-vì body có thể báo thất bại nhưng transaction đã vô tình đổi tất cả ba records.
+because the body could report failure while a transaction accidentally updated all three records.
 
-### 15.3. Thử mảng lớn hoặc duplicate IDs
+### 15.3. Test Large Arrays and Duplicate IDs
 
-Cases cần kiểm tra:
+Cases to verify:
 
-- Một ID xuất hiện nhiều lần.
-- Batch trộn resource owner A/B và tenant A/B.
-- Request array rất dài.
+- Same ID appearing multiple times.
+- Batch mixing owners A/B and tenants A/B.
+- Very long request arrays.
 - Empty array.
-- ID không tồn tại xen với forbidden ID.
-- Validation fail ở phần tử cuối sau khi các phần tử trước đã được xử lý.
+- Nonexistent ID mixed with forbidden IDs.
+- Validation failure on the last element after earlier elements processed.
 
-Các case này giúp phát hiện **authorization chỉ được kiểm tra ở phần tử đầu**, hoặc quy trình partial commit không đúng hợp đồng.
+These cases catch **authorization checked only on the first element**, or partial commits violating contracts.
 
-## 16. Lộ field trên response: đọc object đúng vẫn có thể đọc sai trường
+## 16. Field Exposure in Responses: Authorized Object, Unauthorized Fields
 
-### 16.1. Authorized resource không đồng nghĩa authorized mọi field
+### 16.1. Authorized Resource Does Not Mean All Fields Are Authorized
 
-Alice được đọc order của mình nhưng không được nhìn:
+Alice can read her own order, yet must not see:
 
-- Internal fraud score.
-- Giá vốn nhà cung cấp.
-- API key hoặc token của hệ thống.
-- Ghi chú nội bộ dành cho nhân viên.
-- Thông tin thanh toán nhạy cảm vượt mức cần thiết.
+- Internal fraud scores.
+- Supplier cost prices.
+- System API keys or tokens.
+- Internal staff notes.
+- Sensitive payment data beyond necessity.
 
-Response sai:
+Bad response:
 
 ~~~json
 {
@@ -1003,11 +1003,11 @@ Response sai:
 }
 ~~~
 
-Ngay cả khi Alice là owner, các trường `fraudScore` và `internalAgentNote` có thể bị cấm tiết lộ. Không trả dữ liệu thẻ thanh toán thô trong response.
+Even though Alice is the owner, `fraudScore` and `internalAgentNote` may be restricted. Never return raw payment card numbers in responses.
 
-### 16.2. Kiểm tra field allowlist
+### 16.2. Verify Field Allowlists
 
-Một test có thể assert:
+A test can assert:
 
 ~~~text
 allowedFieldsForMember =
@@ -1017,38 +1017,38 @@ for each field in response:
     assert field is in authorizedProjection
 ~~~
 
-Thực tế cần tính theo permission và response profile; một số API hỗ trợ extensible fields. Đừng viết test cấm mọi field mới nếu hợp đồng cho phép mở rộng một cách an toàn; nhưng các **sensitive fields phải có guard explicit**.
+Real suites should account for permissions and response profiles; some APIs allow extensible fields. Do not forbid every new field if the contract permits safe extensibility, yet **sensitive fields must have explicit guards**.
 
-### 16.3. Kiểm thử response theo role
+### 16.3. Test Responses by Role
 
-| Field | Owner member | Tenant manager | Internal auditor |
+| Field | Owner Member | Tenant Manager | Internal Auditor |
 | --- | --- | --- | --- |
-| `id`, `status` | Có | Có theo policy | Có nếu được phân quyền |
-| `deliveryAddress` | Có nếu cần | Theo policy | Theo policy |
-| `internalRiskFlag` | Không | Có thể không | Theo policy |
-| `systemSecret` | Không | Không | Không trong API này |
+| `id`, `status` | Yes | Yes per policy | Yes if authorized |
+| `deliveryAddress` | Yes if needed | Per policy | Per policy |
+| `internalRiskFlag` | No | Probably no | Per policy |
+| `systemSecret` | No | No | Never in this API |
 
-Một endpoint có thể có các projection khác nhau. OpenAPI có thể dùng `oneOf`/separate schemas hoặc mô tả conditional fields, nhưng test phải xem **runtime response trong từng security context**.
+An endpoint may serve different projections. OpenAPI may use `oneOf`/separate schemas or document conditional fields, yet tests must inspect **runtime responses per security context**.
 
-### 16.4. Không lấy việc field không có trong UI làm bằng chứng không bị lộ
+### 16.4. Absence from UI Is Not Proof Against Exposure
 
-Mobile app có thể không hiển thị `internalRiskFlag`, nhưng nếu JSON response vẫn chứa nó, người gọi có thể đọc body. Test cần inspect **raw HTTP response**.
+A mobile app might not render `internalRiskFlag`, yet if the JSON response carries it, callers can read the body. Tests must inspect **raw HTTP responses**.
 
-## 17. Cache và tenant: lỗi quyền có thể nằm ở key
+## 17. Caches and Tenants: Authorization Bugs Can Hide in Cache Keys
 
-### 17.1. Shared cache theo URI duy nhất
+### 17.1. Shared Cache Keyed Solely by URI
 
-Giả sử reverse proxy/CDN lưu:
+Suppose a reverse proxy/CDN stores:
 
 ~~~text
 Cache key = GET /v1/me/orders
 ~~~
 
-Alice gọi trước, cache lưu danh sách ACME. Carol BETA gọi sau, cache trả response của Alice. Backend authz có thể hoàn hảo nhưng **shared HTTP cache đã tạo lỗ hổng**.
+Alice calls first; cache stores ACME's list. Carol (BETA) calls next; cache serves Alice's response. Backend authz may be spotless while **the shared HTTP cache creates a breach**.
 
-### 17.2. Cache policy cho dữ liệu private
+### 17.2. Cache Policy for Private Data
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1058,30 +1058,30 @@ Cache-Control: no-store
 {"items":[{"id":"ORD-ACME-A-81"}]}
 ~~~
 
-`no-store` giúp yêu cầu HTTP cache tuân thủ không lưu response, nhưng **không tự xóa object** do ứng dụng lưu trong Redis hoặc client state cache.
+`no-store` instructs compliant HTTP caches not to store the response, yet **does not clear objects** stored in Redis or client-side app state caches.
 
-### 17.3. Service Redis key thiếu tenant
+### 17.3. Service Redis Keys Missing Tenant
 
-Sai:
+Wrong:
 
 ~~~text
 order:42 -> cached tenant ACME order
 ~~~
 
-nếu cả ACME và BETA có internal order ID 42 và service dùng key chung.
+if both ACME and BETA have internal order ID 42 and the service shares keys.
 
-Một key có phạm vi đúng có thể:
+A properly scoped key might look like:
 
 ~~~text
 order:tenant-ACME:id-42
 order:tenant-BETA:id-42
 ~~~
 
-Nhưng **key có tenant không thay authorization**. Nếu caller ACME có thể chỉ định trực tiếp `tenant-BETA` làm key, lỗi vẫn tồn tại.
+Yet **tenant-scoped keys do not replace authorization**. If an ACME caller can supply `tenant-BETA` directly as the key, the bug persists.
 
-### 17.4. Test chéo user/tenant với cache ấm
+### 17.4. Test Cross-User/Tenant Under Warm Caches
 
-Thực hiện hai thứ tự:
+Run both orders:
 
 ~~~text
 Sequence A:
@@ -1093,25 +1093,25 @@ Sequence B:
   2. Alice ACME GET similar URI/key -> must not get BETA data
 ~~~
 
-Và lặp lại với:
+Repeat across:
 
 - Cache HIT/MISS.
 - L1 in-process, L2 Redis, CDN/proxy.
-- Thay đổi role, logout, account switch.
-- Cache revalidation `ETag` và 304.
-- Error/404 negative cache nếu authorization-dependent.
+- Role changes, logout, account switching.
+- `ETag` and 304 revalidation.
+- Error/404 negative caches if authorization-dependent.
 
-**Một test khi cache luôn trống không đủ phát hiện lỗi lộ dữ liệu qua cache hit.**
+**Testing only cold caches fails to catch cache-hit data leaks.**
 
-### 17.5. ETag/304 và quyền
+### 17.5. ETag/304 and Permissions
 
-Client B có thể gửi `If-None-Match` mang ETag thấy từ A. Server **không được bỏ authz chỉ vì validator khớp**. `304 Not Modified` là cache validation, không phải giấy phép truy cập.
+Client B might send `If-None-Match` with an ETag learned from A. The server **must never skip authz merely because the validator matches**. `304 Not Modified` is cache validation, not an access pass.
 
-Nếu resource không thuộc quyền B, response phải theo authz policy, không vô tình phát metadata cho phép dò phiên bản resource A.
+If B lacks permission on the resource, the response must follow authz policy rather than leaking metadata allowing version probing of A's resource.
 
-## 18. Asynchronous jobs, webhooks và exports: quyền còn phải giữ sau HTTP 202
+## 18. Asynchronous Jobs, Webhooks, and Exports: Permissions Must Hold After HTTP 202
 
-### 18.1. Job được tạo trước, hoàn thành sau
+### 18.1. Jobs Accepted Now, Executed Later
 
 ~~~http
 POST /v1/order-exports HTTP/1.1
@@ -1121,7 +1121,7 @@ Content-Type: application/json
 {"tenantId":"ACME","format":"csv"}
 ~~~
 
-Server trả:
+Server returns:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -1131,29 +1131,29 @@ Content-Type: application/json
 {"operationId":"EXP-81","state":"queued"}
 ~~~
 
-Test không dừng ở 202. Cần kiểm tra:
+Tests do not stop at 202. Verify:
 
-1. Job record gắn với trusted tenant/principal.
-2. Worker query chỉ lấy rows được phép.
-3. `GET /v1/order-exports/EXP-81` cũng phân quyền theo tenant.
-4. Download URL/file chỉ dùng được theo chính sách.
-5. Webhook hoàn thành job được gửi đúng endpoint đã đăng ký và đúng tenant.
-6. Khi quyền bị thu hồi trong lúc job chạy, hành vi theo revocation policy được công bố.
+1. The job record binds to the trusted tenant/principal.
+2. Worker queries fetch only authorized rows.
+3. `GET /v1/order-exports/EXP-81` also enforces tenant authorization.
+4. Download URLs/files work only per policy.
+5. Job completion webhooks deliver only to endpoints registered for the right tenant.
+6. If permissions are revoked while the job runs, behavior matches published revocation policy.
 
-### 18.2. Operation ID cũng là một resource
+### 18.2. Operation IDs Are Also Resources
 
-Nếu Alice đoán được `OP-BETA-91`:
+If Alice guesses `OP-BETA-91`:
 
 ~~~http
 GET /v1/order-operations/OP-BETA-91 HTTP/1.1
 Authorization: Bearer <alice-acme-token>
 ~~~
 
-thì API không được trả tình trạng, payment ID hoặc lỗi chi tiết của BETA. Quyền trên order **không tự truyền an toàn** sang operation status trừ khi API thực hiện authorization đúng.
+the API must not expose BETA's status, payment ID, or error details. Permissions on orders **do not automatically protect** operation status endpoints unless authorization is implemented there too.
 
-### 18.3. Webhook registration
+### 18.3. Webhook Registration
 
-Khi tenant ACME tạo webhook:
+When tenant ACME registers a webhook:
 
 ~~~http
 POST /v1/webhook-endpoints HTTP/1.1
@@ -1163,52 +1163,52 @@ Content-Type: application/json
 {"url":"https://hooks.example.invalid/acme","events":["order.updated"]}
 ~~~
 
-Phải kiểm tra:
+Verify:
 
-- Caller được quyền đăng ký webhook cho tenant ACME.
-- `tenantId` không thể bị override thành BETA.
-- Event payload chỉ chứa dữ liệu tenant được đăng ký.
-- Destination URL được validate theo security policy để tránh SSRF nếu hệ thống gửi outbound request.
-- Webhook secret/signature được quản lý phù hợp, không lộ qua GET list.
+- Caller is authorized to register webhooks for tenant ACME.
+- `tenantId` cannot be overridden to BETA.
+- Event payloads carry only data for the registered tenant.
+- Destination URLs pass security validation to prevent SSRF on outbound requests.
+- Webhook secrets/signatures are managed safely and never leaked in GET lists.
 
-Không phải vì consumer có webhook endpoint hợp lệ mà họ có quyền nhận **mọi sự kiện của mọi tenant**.
+Having a valid webhook endpoint does not entitle a consumer to receive **events across all tenants**.
 
-### 18.4. Worker chạy với service account không được bỏ tenant scope
+### 18.4. Workers Using Service Accounts Must Never Drop Tenant Scope
 
-Background worker có thể dùng credential nội bộ rộng. Nếu worker lấy `tenantId` từ job body chưa được kiểm chứng, job do ACME tạo có thể điều khiển worker đọc BETA. Cần **trusted operation context** đã được xác thực/phân quyền lúc tạo job và ràng buộc/cân nhắc lại khi thực thi theo policy.
+Background workers often hold broad internal credentials. If a worker trusts an unverified `tenantId` inside a job payload, a job created by ACME could steer the worker to read BETA. Use a **trusted operation context** authenticated/authorized at job creation and bound/re-evaluated at execution per policy.
 
-### 18.5. File URL ký sẵn không phải không cần security
+### 18.5. Pre-Signed File URLs Still Need Security
 
-Một presigned URL có thể là một **capability token** cho phép tải file trong thời gian giới hạn. Test cần xác minh:
+A presigned URL acts as a **capability token** granting temporary download access. Tests should verify:
 
-- URL chỉ truy cập đúng file.
-- TTL thực thi đúng.
-- Không lộ URL trong logs/referrer nếu chứa token.
-- File được tạo từ authorized dataset.
-- Cơ chế revocation hoặc expiry theo contract.
+- URL accesses only the intended file.
+- TTL is enforced.
+- URLs are not leaked in logs/referrers when carrying tokens.
+- File contents came from an authorized dataset.
+- Revocation or expiry mechanisms work per contract.
 
-Không xem `fileId` đoán khó là đủ thay cho bảo vệ truy cập.
+Do not rely on hard-to-guess `fileId`s in place of access control.
 
-## 19. Service-to-service authorization và trusted identity propagation
+## 19. Service-to-Service Authorization and Trusted Identity Propagation
 
-### 19.1. Gateway xác thực không đủ nếu service tin header ngoài
+### 19.1. Gateway Auth Is Insufficient If Services Trust External Headers
 
-Một hệ thống có:
+Consider:
 
 ~~~text
 Client -> Gateway -> Orders Service -> Billing Service
 ~~~
 
-Gateway có thể xác thực bearer token rồi chuyển principal context đến Orders. Nhưng Orders và Billing cần biết:
+The gateway validates the bearer token and passes principal context to Orders. Yet Orders and Billing must verify:
 
-- Header/metadata đến từ **trusted gateway/service** hay từ client công khai?
-- Caller service có quyền gọi Billing function?
-- User context được **ủy quyền delegation** hay chỉ là data?
-- Tenant scope có bị thay đổi trên đường truyền không?
+- Did headers/metadata originate from a **trusted gateway/service** or a public client?
+- Is the calling service authorized to invoke that Billing function?
+- Is user context **properly delegated** or merely unverified data?
+- Could tenant scope be altered in transit?
 
-### 19.2. Mô hình actor và subject
+### 19.2. Actor and Subject Model
 
-Một request nội bộ có thể có hai danh tính:
+An internal call can carry two identities:
 
 ~~~text
 actor:   orders-service
@@ -1217,11 +1217,11 @@ tenant:  ACME
 action:  billing.read-for-order
 ~~~
 
-**Actor** là service thực hiện lời gọi; **subject** là user mà operation đại diện. Không mặc định actor có quyền xuyên tenant chỉ vì mTLS hợp lệ.
+**Actor** is the service making the call; **subject** is the user the operation represents. Never assume an actor has cross-tenant rights solely because its mTLS certificate is valid.
 
-### 19.3. Test confused-deputy
+### 19.3. Testing Confused Deputy
 
-Một service có quyền truy cập nhiều tenants nhận yêu cầu:
+A multi-tenant service receives:
 
 ~~~json
 {
@@ -1231,28 +1231,28 @@ Một service có quyền truy cập nhiều tenants nhận yêu cầu:
 }
 ~~~
 
-Nếu Alice chỉ thuộc ACME, service phải từ chối; không dùng `requestedBy` từ JSON làm danh tính xác thực hoặc tin `tenantId` là approved scope.
+Since Alice belongs only to ACME, the service must deny the request; never take `requestedBy` from JSON as an authenticated identity or trust `tenantId` as an approved scope.
 
-### 19.4. API key và quyền máy
+### 19.4. API Keys and Machine Credentials
 
-Machine credential không phải “super user” mặc định:
+Machine credentials are not “superusers” by default:
 
-- API key chỉ dùng cho `orders:read` không được gọi refund.
-- Key thuộc integration ACME không được query BETA.
-- Key hết hạn/đã rotate không được chấp nhận.
-- Quota, audit, rate limit nên gắn đúng integration identity.
+- An API key scoped only to `orders:read` cannot call refund.
+- A key belonging to ACME's integration cannot query BETA.
+- Expired or rotated keys are rejected.
+- Quotas, audits, and rate limits bind to the integration identity.
 
-### 19.5. Multi-hop và scope down
+### 19.5. Multi-Hop and Scope Down
 
-Một service có thể chuyển tiếp **ít quyền hơn** thay vì đưa token rộng ra mọi dependency. Cần kiểm thử `aud` phù hợp từng service, không để token dành cho Orders bị chấp nhận như credential trực tiếp của Billing nếu policy không cho phép.
+Services can forward **reduced permissions** rather than passing broad tokens to every dependency. Test `aud` per service, ensuring tokens issued for Orders are not accepted directly by Billing unless policy permits.
 
-**Mỗi trust boundary phải xác thực và phân quyền lại theo cơ chế thích hợp**, không chỉ dựa trên sự kiện upstream đã trả 200.
+**Every trust boundary must re-authenticate and re-authorize appropriately**, never relying blindly on an upstream having returned 200.
 
-## 20. Kiểm thử hợp đồng ở các tầng: unit, component, integration và end-to-end
+## 20. Contract Testing Across Layers: Unit, Component, Integration, and End-to-End
 
-### 20.1. Unit test policy engine
+### 20.1. Unit Testing the Policy Engine
 
-Đầu vào là principal, action, resource và context. Ví dụ:
+Inputs are principal, action, resource, and context. Example:
 
 ~~~typescript
 type Principal = {
@@ -1277,7 +1277,7 @@ function canReadOrder(principal: Principal, order: Order): boolean {
 }
 ~~~
 
-Test:
+Tests:
 
 ~~~typescript
 const alice = {
@@ -1313,50 +1313,50 @@ const betaOrder = {
 // assert(canReadOrder(alice, betaOrder) === false)
 ~~~
 
-Đây là **một policy giả định, có chủ đích đơn giản**. Test unit chưa chứng minh API an toàn vì handler có thể **quên gọi `canReadOrder`**, hoặc dùng cache/SQL query bypass policy.
+This is a **hypothetical, intentionally simplified policy**. Unit tests alone do not prove the API is safe because a handler might **forget to call `canReadOrder`**, or a cache/SQL query might bypass policy.
 
-### 20.2. Component/integration test trên HTTP boundary
+### 20.2. Component/Integration Tests at the HTTP Boundary
 
-Kiểm tra:
+Verify:
 
-- Auth middleware có chạy trên đúng route.
-- Principal được resolve từ credential tin cậy.
-- Controller dùng đúng action permission.
-- Resource được scoping đúng tenant/owner.
-- Serializer không đưa forbidden fields vào response.
-- Error status và Problem Details phù hợp contract.
+- Auth middleware runs on the exact route.
+- Principal resolves from trusted credentials.
+- Controller passes the right action permission.
+- Resources are scoped by tenant/owner.
+- Serializers exclude forbidden fields.
+- Error statuses and Problem Details match the contract.
 
-Quan trọng: **không mock mọi lớp thành “allow”**. Một test `GET trả 200` với fake auth middleware luôn cho qua không kiểm chứng được phần cần bảo vệ.
+Critical: **never mock every layer to “allow.”** A test asserting `GET returns 200` with fake auth middleware that always passes never exercises what needs protection.
 
-### 20.3. Integration với database và cache thật của môi trường test
+### 20.3. Integration with Real Test Databases and Caches
 
-Nên có test dùng:
+Include tests using:
 
-- Database schema/constraints gần production.
-- Connection pool/transactions để kiểm tra tenant context.
-- Redis hoặc caching layer đại diện.
-- Authentication layer với test issuer/credentials.
-- Event/outbox test consumer.
+- Database schemas/constraints close to production.
+- Connection pools/transactions checking tenant context.
+- Representative Redis or caching layers.
+- Authentication layers with test issuers/credentials.
+- Event/outbox test consumers.
 
-Mục tiêu là phát hiện **data scoping, cache key, row-level security và side effects** mà unit test không nhìn thấy.
+The goal is catching **data scoping, cache keys, row-level security, and side-effect bugs** invisible to unit tests.
 
-### 20.4. End-to-end qua đường đi thực tế
+### 20.4. End-to-End Across Realistic Paths
 
-Một E2E test có thể đi qua gateway/reverse proxy rồi đến service. Nó phát hiện:
+An E2E test passes through the gateway/reverse proxy to the service. It catches:
 
-- Route bypass qua endpoint alias.
-- Header giả mạo không bị loại.
-- CDN cache nhầm user/tenant.
-- Auth policy không nhất quán giữa public API và internal API.
+- Route bypasses via endpoint aliases.
+- Unstripped forged headers.
+- CDN caching across users/tenants.
+- Auth policy inconsistencies between public and internal APIs.
 
-Không nhất thiết chạy toàn bộ ma trận E2E cho mỗi commit; có thể chia test nhanh theo tầng và các critical E2E security scenarios theo CI/release gate.
+Running the entire matrix as E2E on every commit is unnecessary; split fast tests by layer and run critical E2E security scenarios at CI/release gates.
 
-## 21. Pseudocode kiểm thử HTTP: status đúng, body đúng, state không đổi
+## 21. HTTP Testing Pseudocode: Right Status, Right Body, Unchanged State
 
-### 21.1. Một test cross-tenant read
+### 21.1. A Cross-Tenant Read Test
 
 ~~~typescript
-// Pseudocode: các helper thuộc test harness của dự án.
+// Pseudocode: helpers belong to the project's test harness.
 test("ACME user cannot read BETA order", async () => {
   const response = await api.get("/v1/orders/ORD-BETA-C-91", {
     token: tokens.aliceAcme
@@ -1368,9 +1368,9 @@ test("ACME user cannot read BETA order", async () => {
 });
 ~~~
 
-Ở đây `[403, 404]` chỉ là **bước khám phá contract minh họa**. Trong test thực tế cần **chốt chính xác status theo chính sách API**, tránh chấp nhận quá rộng khiến lỗi behavior không bị phát hiện.
+Here `[403, 404]` is merely **illustrative contract discovery**. Real tests should **pin down the exact status per API policy**, avoiding overly broad assertions that mask behavioral regressions.
 
-### 21.2. Test ghi trái quyền phải có before/after
+### 21.2. Unauthorized Write Tests Must Have Before/After Checks
 
 ~~~typescript
 test("Alice cannot modify Bob's order", async () => {
@@ -1385,7 +1385,7 @@ test("Alice cannot modify Bob's order", async () => {
     body: { deliveryNote: "This must not persist" }
   });
 
-  expect(result.status).toBe(404); // Chính sách ví dụ: hide existence
+  expect(result.status).toBe(404); // Example policy: hide existence
 
   const after = await adminFixture.readOrder("ORD-ACME-B-82");
   expect(after.deliveryNote).toEqual(before.deliveryNote);
@@ -1394,9 +1394,9 @@ test("Alice cannot modify Bob's order", async () => {
 });
 ~~~
 
-`adminFixture` và `outbox` chỉ có trong **test harness có quyền kiểm tra trạng thái**, không nên là endpoint backdoor public. Test thật phải thiết lập trạng thái queue trước khi bắt đầu và tránh để event từ tests khác làm nhiễu assertion.
+`adminFixture` and `outbox` exist only in a **privileged state-inspection test harness**, never as public backdoor endpoints. Real tests must initialize queue state beforehand and isolate events from concurrent tests.
 
-### 21.3. Test cùng tenant nhưng khác owner
+### 21.3. Same Tenant, Different Owner Test
 
 ~~~typescript
 test("same tenant does not imply same object access", async () => {
@@ -1408,11 +1408,11 @@ test("same tenant does not imply same object access", async () => {
   const other = await api.get("/v1/orders/ORD-ACME-B-82", {
     token: tokens.aliceAcme
   });
-  expect(other.status).toBe(404); // Theo hide-existence contract
+  expect(other.status).toBe(404); // Per hide-existence contract
 });
 ~~~
 
-### 21.4. Test manager chỉ được mở rộng trong đúng tenant
+### 21.4. Manager Scope Stops at Tenant Boundary Test
 
 ~~~typescript
 test("tenant manager scope stops at tenant boundary", async () => {
@@ -1428,26 +1428,26 @@ test("tenant manager scope stops at tenant boundary", async () => {
 });
 ~~~
 
-**Một test deny phải có positive control**, nếu không một ứng dụng trả 404 cho tất cả cũng có thể vượt qua test.
+**Every deny test needs a positive control**, otherwise an app returning 404 for everything passes falsely.
 
-### 21.5. Không so sánh cả raw body một cách cứng nhắc
+### 21.5. Avoid Brittle Full Raw-Body Comparisons
 
-Response có thể chứa request ID hoặc timestamp thay đổi. Nên kiểm tra:
+Responses may include varying request IDs or timestamps. Check:
 
-- Status theo contract.
-- Content-Type phù hợp.
-- Body không có field/tài nguyên vượt quyền.
-- Error code ổn định (nếu dùng).
-- Không có side effect.
-- Dữ liệu được phép vẫn có thể truy cập.
+- Status per contract.
+- Matching Content-Type.
+- No unauthorized fields/resources in body.
+- Stable error code (if used).
+- Zero side effects.
+- Authorized data remains accessible.
 
-Không nên lấy việc body error chứa `"Not Found"` làm assertion duy nhất; nội dung hiển thị có thể được bản địa hóa.
+Do not make `"Not Found"` appearing in an error body the sole assertion; display messages may be localized.
 
-## 22. Contract tests từ OpenAPI: mô tả security requirement chưa đủ
+## 22. Contract Tests from OpenAPI: Describing Security Requirements Is Not Enough
 
-### 22.1. OpenAPI định nghĩa scheme và requirement
+### 22.1. OpenAPI Defines Schemes and Requirements
 
-Ví dụ:
+Example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -1495,16 +1495,16 @@ components:
         status: {type: string}
 ~~~
 
-OAS mô tả **bearer authentication cần thiết**, nhưng không biết **Alice là owner đơn nào**. Điều này phải được bổ sung bằng:
+OAS declares **bearer authentication is required**, yet does not know **which orders Alice owns**. This must be supplemented by:
 
-- `description` về resource/tenant policy.
-- Test fixture matrix.
-- Policy contract được kiểm chứng với nghiệp vụ.
-- Negative tests và side-effect assertions.
+- `description` documenting resource/tenant policies.
+- Test fixture matrices.
+- Business-verified policy contracts.
+- Negative tests and side-effect assertions.
 
-### 22.2. 401 không đồng nghĩa AuthZ đã được kiểm chứng
+### 22.2. 401 Does Not Mean AuthZ Is Verified
 
-Một security scanner chỉ gọi GET không token nhận 401 rồi báo pass. Tuy nhiên, server vẫn có thể cho mọi bearer token xem mọi order. Vì vậy tối thiểu phải test:
+A security scanner calling GET with no token gets 401 and passes. Yet the server might let any bearer token view any order. So at minimum, test:
 
 ~~~text
 no token -> deny AuthN
@@ -1516,45 +1516,45 @@ valid manager + own tenant -> allow if policy permits
 valid manager + other tenant -> deny
 ~~~
 
-### 22.3. Positive behavior phải khớp response schema
+### 22.3. Positive Behavior Must Match Response Schema
 
-Một request được phép phải trả:
+An authorized request must return:
 
-- Đúng HTTP status.
-- JSON đúng schema.
-- Chỉ fields đã được phép công bố.
-- Data owner/tenant đúng.
-- Cache headers hợp lý với độ nhạy dữ liệu.
+- Exact HTTP status.
+- Schema-valid JSON.
+- Only published permitted fields.
+- Right data owner/tenant.
+- Cache headers fitting data sensitivity.
 
-Nếu user được phép nhưng server trả 403, đó cũng là lỗi thiết kế/triển khai, không phải “an toàn hơn là tốt”.
+If an authorized user gets 403, that is also a design/implementation defect—not “safer is better.”
 
-### 22.4. Những điểm OAS không tự kiểm tra
+### 22.4. What OAS Cannot Verify on Its Own
 
-| Quy tắc | OAS mô tả được? | Cần kiểm thử runtime? |
+| Rule | Expressible in OAS? | Requires Runtime Testing? |
 | --- | --- | --- |
-| Bearer security scheme | Có | Có |
-| 401/403/404 responses | Có | Có |
-| Trường `orderId` kiểu string | Có | Có |
-| Resource thuộc tenant nào | Có thể mô tả bằng prose | **Có** |
-| Caller có quyền đọc order này | Không thể bảo đảm chỉ bằng schema | **Có** |
-| Không đọc field nội bộ | Có thể mô tả projection | **Có** |
-| DB write bị chặn trước commit | Không thể bảo đảm chỉ bằng OAS | **Có** |
-| Cache không trộn tenant | Có thể mô tả policy | **Có** |
-| Event job không lộ dữ liệu khác tenant | Có thể mô tả event contract | **Có** |
+| Bearer security scheme | Yes | Yes |
+| 401/403/404 responses | Yes | Yes |
+| `orderId` string type | Yes | Yes |
+| Which tenant owns a resource | Describable in prose | **Yes** |
+| Caller authorized for this order | Cannot enforce via schema alone | **Yes** |
+| No internal fields leaked | Describable via projections | **Yes** |
+| DB write blocked before commit | Cannot enforce via OAS alone | **Yes** |
+| Cache does not mix tenants | Policy describable | **Yes** |
+| Event jobs leak no cross-tenant data | Event contract describable | **Yes** |
 
-## 23. Database row-level security và truy vấn có tenant scope
+## 23. Database Row-Level Security and Tenant-Scoped Queries
 
-### 23.1. Application query phải bind tenant từ nguồn tin cậy
+### 23.1. Application Queries Must Bind Tenant from Trusted Sources
 
-Sai:
+Wrong:
 
 ~~~sql
 SELECT * FROM orders WHERE id = :order_id;
 ~~~
 
-Nếu ID không toàn cục, thậm chí có thể trả order cùng ID của tenant khác. Ngay cả khi ID toàn cục, query thiếu tenant/owner vẫn có thể gây BOLA.
+If IDs are not globally unique, this can return another tenant's order with the same ID. Even with global IDs, missing tenant/owner predicates causes BOLA.
 
-Một query minh họa đúng hơn:
+A safer illustrative query:
 
 ~~~sql
 SELECT *
@@ -1563,47 +1563,47 @@ WHERE id = :order_id
   AND tenant_id = :trusted_tenant_id;
 ~~~
 
-Sau đó vẫn cần **object-level permission** nếu policy yêu cầu owner-only.
+Afterward, **object-level permission** is still needed if policy requires owner-only access.
 
-### 23.2. Row-level security là lớp bổ sung
+### 23.2. Row-Level Security Is an Additional Layer
 
-Một database hỗ trợ **Row-Level Security (RLS)** có thể thực thi policy tenant cho queries. Nhưng:
+A database supporting **Row-Level Security (RLS)** can enforce tenant policies on queries. However:
 
-- Role kết nối DB có thể bypass RLS tùy quyền/config.
-- Tenant context được set sai thì policy vẫn sai.
-- Connection pooling có thể làm context của request trước rò sang request sau.
-- Background jobs/migrations có privileged role cần quản lý riêng.
-- RLS không giải quyết mọi **field-level** hay business-state permission.
+- DB connection roles may bypass RLS depending on privileges/config.
+- Incorrectly set tenant context leaves policy broken.
+- Connection pooling can leak a prior request's context into the next request.
+- Background jobs/migrations with privileged roles need separate management.
+- RLS does not solve all **field-level** or business-state permissions.
 
-### 23.3. Test connection pool reuse
+### 23.3. Test Connection Pool Reuse
 
-Một kịch bản quan trọng:
+An important scenario:
 
 ~~~text
-1. Request ACME dùng DB connection #7
-2. Transaction kết thúc, connection #7 trở lại pool
-3. Request BETA nhận lại connection #7
-4. Query BETA phải chạy với tenant context BETA
-5. Không được giữ tenant context ACME từ request trước
+1. ACME request uses DB connection #7
+2. Transaction finishes, connection #7 returns to pool
+3. BETA request receives connection #7
+4. BETA query must run under BETA tenant context
+5. Must never retain ACME tenant context from prior request
 ~~~
 
-Hệ thống cần cách set/reset tenant context và transaction boundaries phù hợp. Test nên chạy **concurrent/reused connections**, không chỉ một request trong DB session mới.
+Systems need reliable tenant-context set/reset and transaction boundaries. Tests should run **concurrent/reused connections**, not just one request on a fresh DB session.
 
-### 23.4. Admin query và support access
+### 23.4. Admin Queries and Support Access
 
-Một platform support account có thể cần kiểm tra nhiều tenants để xử lý sự cố. Đây là **exception được phê duyệt**, không phải lý do để bỏ tenant filter ở mọi query:
+A platform support account may need to inspect multiple tenants during incidents. That is an **approved exception**, never a reason to drop tenant filters across normal queries:
 
-- Có explicit elevation/role.
-- Scope và mục đích được xác định.
-- Audit đầy đủ theo policy.
-- Giới hạn thời gian và nội dung truy cập nếu phù hợp.
-- Test support không thể truy cập vượt những tenant/case được cấp.
+- Explicit elevation/role required.
+- Defined scope and purpose.
+- Full auditing per policy.
+- Time and content limits where appropriate.
+- Tests verifying support cannot access beyond granted tenants/cases.
 
-## 24. TOCTOU, race conditions và thay đổi quyền giữa lúc request chạy
+## 24. TOCTOU, Race Conditions, and Mid-Request Permission Changes
 
-**Time-of-check to time-of-use (TOCTOU)** là khi điều kiện đã kiểm tra không còn đúng lúc hệ thống thực hiện thao tác.
+**Time-of-check to time-of-use (TOCTOU)** occurs when a checked condition no longer holds at the moment the operation executes.
 
-### 24.1. Ví dụ quyền bị thu hồi trước commit
+### 24.1. Example: Permission Revoked Before Commit
 
 ~~~mermaid
 sequenceDiagram
@@ -1618,30 +1618,30 @@ sequenceDiagram
     D-->>O: Success
 ~~~
 
-Có phải đó là bug? **Phụ thuộc contract revocation/consistency policy**. Nếu yêu cầu thay đổi quyền có hiệu lực tức thời trước commit, implementation phải có cơ chế phù hợp; nếu chỉ cam kết có độ trễ, test cần xác minh giới hạn ấy.
+Is this a bug? **It depends on the contract's revocation/consistency policy.** If permission changes must take immediate effect before commit, the implementation needs an appropriate mechanism; if bounded propagation delay is contracted, tests must verify that bound.
 
-### 24.2. Kiểm tra quyền theo phiên bản
+### 24.2. Versioned Permission Checks
 
-Đối với thao tác nhạy cảm có thể cần:
+Sensitive operations may need:
 
-- Revalidate quyền tại transaction/commit boundary.
-- Lock hoặc policy version check nếu rủi ro cao.
-- Token/session revocation có độ trễ đã công bố.
-- Bảo vệ thao tác async sau thời điểm request chấp nhận.
+- Revalidating permissions at the transaction/commit boundary.
+- Locks or policy-version checks when risk is high.
+- Published token/session revocation latency.
+- Guards on async actions after initial request acceptance.
 
-Không thể giải quyết bằng cách “đọc role một lần ở đầu request” khi policy yêu cầu bảo đảm mạnh hơn.
+You cannot satisfy strong consistency requirements simply by “reading the role once at the start of the request.”
 
-### 24.3. Resource đổi owner/tenant trong khi thao tác
+### 24.3. Resource Owner/Tenant Changes Mid-Operation
 
-Order `ORD-81` được chuyển ownership từ A sang B giữa kiểm tra và update. Test concurrency phải xác nhận:
+Order `ORD-81` transfers ownership from A to B between check and update. Concurrency tests must confirm:
 
-- Không ghi vào resource nếu quyền không còn hợp lệ theo policy thời điểm commit.
-- Không trả body sau update chứa fields caller không còn được quyền xem.
-- Các constraints/transaction boundaries xử lý đúng.
+- No write occurs if permission is invalid at commit per policy.
+- Post-update response never returns fields the caller can no longer view.
+- Constraints/transaction boundaries behave properly.
 
-### 24.4. If-Match không phải kiểm tra quyền
+### 24.4. If-Match Is Not a Permission Check
 
-`If-Match` hoặc optimistic locking có thể phát hiện resource version đổi, nhưng **không tự chứng minh principal được phép**. Test phải có cả:
+`If-Match` or optimistic locking detects resource version changes, yet **never proves the principal is authorized**. Tests must cover:
 
 ~~~text
 correct ETag + unauthorized caller -> deny
@@ -1649,55 +1649,55 @@ correct ETag + authorized caller -> may proceed
 stale ETag + authorized caller -> precondition failure
 ~~~
 
-### 24.5. Idempotency record và tenant scope
+### 24.5. Idempotency Records and Tenant Scope
 
-Khi client retry POST:
+When a client retries POST:
 
 ~~~http
 Idempotency-Key: create-order-81
 ~~~
 
-Key phải được scoped theo client/tenant/operation theo contract. Một key do ACME tạo không được khiến BETA nhận lại body/result của ACME.
+Keys must be scoped by client/tenant/operation per contract. A key created by ACME must never cause BETA to receive ACME's body or result.
 
-**Idempotency chống trùng ý định, không thay thế AuthN/AuthZ hoặc tenant isolation.**
+**Idempotency prevents duplicate intent execution; it does not replace AuthN/AuthZ or tenant isolation.**
 
-## 25. Test permission trong trạng thái nghiệp vụ khác nhau
+## 25. Testing Permissions Across Different Business States
 
-Một user có scope `orders:cancel` có thể được phép hủy đơn `created` nhưng không được hủy đơn `completed`.
+A user with `orders:cancel` scope might be allowed to cancel a `created` order, yet forbidden from cancelling a `completed` order.
 
-### 25.1. State matrix
+### 25.1. State Matrix
 
-| Order state | Owner có `orders:cancel` | Manager cùng tenant | Caller khác tenant |
+| Order State | Owner with `orders:cancel` | Same-Tenant Manager | Different-Tenant Caller |
 | --- | --- | --- | --- |
-| `created` | Có thể allow | Theo policy | Deny |
-| `processing` | Có thể allow | Theo policy | Deny |
-| `completed` | Deny/operation-specific conflict | Theo business policy | Deny |
-| `cancelled` | Không tạo cancellation mới | Không tạo cancellation mới | Deny |
-| Unknown/new state | Không tự allow | Không tự allow | Deny |
+| `created` | May allow | Per policy | Deny |
+| `processing` | May allow | Per policy | Deny |
+| `completed` | Deny/operation-specific conflict | Per business policy | Deny |
+| `cancelled` | No new cancellation created | No new cancellation created | Deny |
+| Unknown/new state | Never auto-allow | Never auto-allow | Deny |
 
-Đây là **bảng giả định**. Contract của từng dịch vụ xác định thực tế hành động nào được phép.
+This is a **hypothetical table**. Each service's contract defines which actions are actually permitted.
 
-### 25.2. Test enum mới không mở quyền
+### 25.2. Test That New Enums Do Not Open Permissions
 
-Giả sử server thêm `awaiting_review`. Code cũ:
+Suppose the server adds `awaiting_review`. Legacy code:
 
 ~~~typescript
 const allowed = order.status !== "cancelled";
 ~~~
 
-cho phép cancel cả `awaiting_review` dù chưa đánh giá policy. Test cần đảm bảo **unknown/new status fail safe** đối với hành động có side effect.
+would permit cancelling `awaiting_review` before policy review. Tests must ensure **unknown/new statuses fail closed** for side-effecting actions.
 
-### 25.3. Không trộn authorization failure với business conflict một cách vô tội vạ
+### 25.3. Do Not Carelessly Mix Authorization Failures with Business Conflicts
 
-Nếu caller **không có quyền biết resource tồn tại**, trả 409 chi tiết “đơn đã thanh toán” có thể tiết lộ trạng thái. Với authorized caller, 409 có thể phù hợp cho business conflict.
+If a caller **is unauthorized to know a resource exists**, returning a detailed 409 “order already paid” leaks state. For authorized callers, 409 may fit business conflicts.
 
-Do đó status cần được quyết định sau khi cân nhắc **policy về thông tin được phép tiết lộ**, không chỉ trạng thái DB.
+Therefore, status selection must consider **information-disclosure policy**, not just DB state.
 
-## 26. Property-based, mutation và fuzz testing theo bất biến bảo mật
+## 26. Property-Based, Mutation, and Fuzz Testing for Security Invariants
 
-### 26.1. Property test: đổi tenant không được mở quyền
+### 26.1. Property Test: Changing Tenant Must Never Grant Access
 
-Một bất biến:
+An invariant:
 
 ~~~text
 For every principal P
@@ -1708,11 +1708,11 @@ If P has no authorized relationship to T:
     no unauthorized state change may occur
 ~~~
 
-Thay vì chỉ test vài ID cố định, có thể tạo nhiều cặp principal–resource–action để kiểm tra.
+Instead of testing only a few fixed IDs, generate many principal–resource–action pairs to verify.
 
-### 26.2. Mutation test: bỏ điều kiện tenant
+### 26.2. Mutation Test: Dropping the Tenant Predicate
 
-Một mutation framework hoặc test review có thể giả lập lỗi code:
+A mutation framework or test review can simulate a code defect:
 
 ~~~text
 WHERE id = :id AND tenant_id = :tenant
@@ -1721,95 +1721,95 @@ WHERE id = :id AND tenant_id = :tenant
 WHERE id = :id
 ~~~
 
-Nếu test suite vẫn **pass** sau khi tenant predicate bị bỏ, coverage bảo mật có vấn đề.
+If the test suite still **passes** after removing the tenant predicate, security coverage has a critical gap.
 
-Tương tự, mutation có thể:
+Similarly, mutations can:
 
-- Xóa gọi `authorize` trong handler.
-- Đổi `deny` thành `allow` trên unknown role.
-- Bỏ owner filter trong list query.
-- Bỏ field projection trước serialize.
-- Dùng cache key không chứa tenant.
+- Remove `authorize` calls in handlers.
+- Flip `deny` to `allow` on unknown roles.
+- Drop owner filters in list queries.
+- Skip field projection before serialization.
+- Use cache keys omitting tenant.
 
-Không cần áp mutation trong production; thực hiện trong CI/sandbox có kiểm soát.
+Never run mutations in production; execute them in controlled CI/sandboxes.
 
-### 26.3. Fuzz input và boundaries
+### 26.3. Fuzzing Inputs and Boundaries
 
-Thử input không hợp lệ hoặc bất thường:
+Probe invalid or unusual inputs:
 
-- `tenantId` rỗng, null, quá dài, sai encoding.
-- Path ID với ký tự đặc biệt hoặc percent-encoding không nhất quán.
-- Query trùng key `tenantId=ACME&tenantId=BETA`.
-- Header tenant lặp hoặc khác hoa/thường.
-- JSON body có field ngoài schema như `role` hoặc `isAdmin`.
-- Nested object chứa `tenantId` ở cấp bất ngờ.
-- Array bulk chứa nhiều resource khác owners.
-- Sai HTTP method hoặc content type.
+- Empty, null, oversized, or poorly encoded `tenantId`.
+- Path IDs with special characters or inconsistent percent-encoding.
+- Duplicate query keys `tenantId=ACME&tenantId=BETA`.
+- Repeated or mixed-case tenant headers.
+- JSON bodies with out-of-schema fields like `role` or `isAdmin`.
+- Nested objects containing `tenantId` at unexpected depths.
+- Bulk arrays mixing resources across owners.
+- Wrong HTTP methods or content types.
 
-Mục tiêu là **bảo vệ logic input và authorization boundary**. Không biến fuzz test thành kiểm thử tải phá hoại trên production; dùng rate limits và môi trường được cấp phép.
+The goal is **protecting input and authorization boundaries**. Never turn fuzz tests into destructive load tests against production; use rate limits and authorized environments.
 
-### 26.4. Test phân biệt 400/403/404
+### 26.4. Testing 400 vs. 403 vs. 404 Distinctions
 
-Một ID sai syntax có thể bị 400; ID hợp lệ nhưng không tồn tại có thể 404; ID tồn tại nhưng bị giấu có thể cũng 404. Cần quy định thứ tự validation/authorization sao cho **không rò thông tin ngoài policy**, đồng thời có error contract nhất quán.
+Syntactically invalid IDs may return 400; valid nonexistent IDs may return 404; existing hidden IDs may also return 404. Define validation/authorization evaluation order so it **leaks nothing outside policy** while preserving a consistent error contract.
 
-### 26.5. Không chỉ snapshot response
+### 26.5. Do Not Rely Only on Response Snapshots
 
-Snapshot test có thể bỏ sót field mới nhạy cảm nếu người phát triển vô tình cập nhật snapshot như expected. Cần **negative assertions về forbidden fields**, trạng thái DB và events, cùng review thay đổi schema/permissions.
+Snapshot tests can miss new sensitive fields if developers blindly update snapshots as expected. Add **negative assertions for forbidden fields**, DB states, and events, alongside schema/permission change reviews.
 
-## 27. Ma trận test từ route đến storage: các trường hợp thiết yếu
+## 27. End-to-End Test Matrix from Route to Storage: Essential Cases
 
-| Nhóm | Case kiểm thử | Điều phải đúng |
+| Group | Test Case | What Must Hold |
 | --- | --- | --- |
-| **AuthN** | Không token | Private endpoint từ chối |
-| AuthN | Token giả/không hợp lệ | Không được chấp nhận |
-| AuthN | Token hết hạn | Không thành authenticated principal |
-| AuthN | Sai issuer/audience | Không chấp nhận token của dịch vụ khác |
-| AuthN | Revoked API key/session | Bị chặn theo revocation policy |
-| **BFLA** | Read-only gọi POST/PATCH/DELETE | Deny, không side effect |
-| BFLA | Member gọi admin reconcile | Deny |
-| BFLA | Role manager thiếu scope cụ thể | Deny action đó |
-| **BOLA** | Alice đọc order Alice | Allow, đúng dữ liệu |
-| BOLA | Alice đọc order Bob cùng ACME | Deny theo owner policy |
-| BOLA | Manager ACME đọc order Bob ACME | Allow nếu policy cho phép |
-| BOLA | Manager ACME đọc order Carol BETA | Deny |
-| BOLA | Alice sửa order Bob với ETag đúng | Deny, không write |
-| BOLA | Carol xóa order Alice | Deny, không delete |
-| **Tenant** | Path tenant BETA với token ACME | Deny |
-| Tenant | Header `X-Tenant-Id` giả mạo | Không chuyển trusted tenant |
-| Tenant | Body tenantId khác principal | Deny/ignore theo contract, không tạo chéo tenant |
-| Tenant | ID nội bộ 42 ở ACME/BETA | Lookup không trộn |
-| Tenant | Principal thuộc hai tenants switch context | Chỉ đọc tenant được chọn và được ủy quyền |
-| **Nested** | Parent Alice, child Bob | Deny relation mismatch |
-| Nested | Parent BETA, child ACME | Deny |
-| **List** | GET list của Alice | Không chứa Bob/BETA |
-| List | Count/aggregate | Chỉ tính authorized dataset |
-| List | Page 2/3 | Không lọt resource tenant khác |
-| List | Cursor Alice dùng với Carol | Không trả ACME |
-| List | Export CSV/JSON | File chỉ gồm authorized records |
-| **Fields** | Member đọc internal fraud field | Field bị chặn |
-| Fields | Member PATCH role/tenantId | Không thay elevated properties |
-| Fields | Unknown field trong payload | Validation theo contract |
-| **Cache** | ACME warm cache, BETA đọc | Không nhận dữ liệu ACME |
-| Cache | BETA warm cache, ACME đọc | Không nhận dữ liệu BETA |
-| Cache | Conditional GET/ETag | Không bypass AuthZ |
-| Cache | Permission bị revoke | Không còn cached allow ngoài policy |
-| **Async** | Alice GET BETA operation ID | Deny |
-| Async | Export worker tenant scope | Không đọc tenant khác |
-| Async | Webhook event routing | Không gửi payload sai tenant |
-| Async | Download URL | Đúng file/scope/TTL |
-| **Concurrency** | Owner/role đổi giữa read và commit | Theo consistency/revocation policy |
-| Concurrency | ETag đúng nhưng caller sai quyền | Deny |
-| **Idempotency** | Cùng key dùng ở tenant khác | Không lộ/replay result tenant trước |
-| **Errors** | 404 hide-existence | Không chứa tài nguyên/tên/owner |
-| Errors | 403 deny write | Không có DB/outbox side effects |
+| **AuthN** | No token | Private endpoint rejects |
+| AuthN | Forged/invalid token | Not accepted |
+| AuthN | Expired token | Never becomes authenticated principal |
+| AuthN | Wrong issuer/audience | Token for another service rejected |
+| AuthN | Revoked API key/session | Blocked per revocation policy |
+| **BFLA** | Read-only calls POST/PATCH/DELETE | Denied, zero side effects |
+| BFLA | Member calls admin reconcile | Denied |
+| BFLA | Manager role missing specific scope | Action denied |
+| **BOLA** | Alice reads Alice's order | Allowed, accurate data |
+| BOLA | Alice reads Bob's order in same ACME | Denied per owner policy |
+| BOLA | ACME manager reads Bob's ACME order | Allowed if policy permits |
+| BOLA | ACME manager reads Carol's BETA order | Denied |
+| BOLA | Alice edits Bob's order with valid ETag | Denied, no write |
+| BOLA | Carol deletes Alice's order | Denied, no delete |
+| **Tenant** | Path tenant BETA with ACME token | Denied |
+| Tenant | Spoofed `X-Tenant-Id` header | Never switches trusted tenant |
+| Tenant | Body tenantId differs from principal | Denied/ignored per contract, no cross-tenant create |
+| Tenant | Internal ID 42 in both ACME/BETA | Lookup never mixes them |
+| Tenant | Dual-tenant principal switches context | Reads only selected authorized tenant |
+| **Nested** | Alice parent, Bob child | Relation mismatch denied |
+| Nested | BETA parent, ACME child | Denied |
+| **List** | Alice GET list | Excludes Bob/BETA |
+| List | Count/aggregates | Computed only over authorized dataset |
+| List | Page 2/3 | Never leaks other tenant's resources |
+| List | Alice's cursor used by Carol | Returns no ACME data |
+| List | CSV/JSON export | File contains only authorized records |
+| **Fields** | Member reads internal fraud field | Field stripped/blocked |
+| Fields | Member PATCHes role/tenantId | Elevated properties unchanged |
+| Fields | Unknown field in payload | Validated per contract |
+| **Cache** | ACME warms cache, BETA reads | Receives no ACME data |
+| Cache | BETA warms cache, ACME reads | Receives no BETA data |
+| Cache | Conditional GET/ETag | Never bypasses AuthZ |
+| Cache | Permission revoked | No stale cached allow outside policy |
+| **Async** | Alice GETs BETA operation ID | Denied |
+| Async | Export worker tenant scope | Never reads another tenant |
+| Async | Webhook event routing | Never sends wrong tenant's payload |
+| Async | Download URL | Scoped to exact file/scope/TTL |
+| **Concurrency** | Owner/role changes between read and commit | Follows consistency/revocation policy |
+| Concurrency | Valid ETag with unauthorized caller | Denied |
+| **Idempotency** | Same key used in another tenant | Never leaks/replays prior tenant's result |
+| **Errors** | 404 hide-existence | Excludes resource/name/owner |
+| Errors | 403 write denial | Zero DB/outbox side effects |
 
-### 27.1. Tối thiểu phải có một positive control cho mỗi nhóm deny
+### 27.1. At Least One Positive Control per Deny Group
 
-Ví dụ test manager ACME bị từ chối khi truy cập BETA chỉ có nghĩa nếu test cũng xác minh manager ACME **được đọc resource ACME hợp lệ**. Nếu cả hai bị 500 hoặc 403 thì chưa chứng minh tenant isolation đúng, chỉ chứng minh dịch vụ đang lỗi/khóa tất cả.
+For instance, testing that the ACME manager is denied access to BETA is meaningful only if the test also verifies the ACME manager **can read valid ACME resources**. If both return 500 or 403, tenant isolation is not proven—only that the service is broken or locking out everyone.
 
-### 27.2. Tạo ma trận có thể sinh tự động
+### 27.2. Automated Matrix Generation
 
-Một test harness có thể nhận cấu hình:
+A test harness can load a configuration:
 
 ~~~yaml
 principals:
@@ -1841,62 +1841,62 @@ resources:
     owner: carol
 ~~~
 
-Đây là cấu hình **test fixtures minh họa**, không phải OpenAPI schema. Test matrix phải có **oracle/policy expected độc lập với implementation**; không tạo expected result bằng cách gọi cùng function authz trong production rồi so với nó, vì bug sẽ được sao chép sang test.
+This is an **illustrative test fixture config**, not an OpenAPI schema. The test matrix must use an **expected oracle/policy independent of the implementation**; never compute expected outcomes by calling the production authz function itself, or bugs will be mirrored straight into the tests.
 
-## 28. Chất lượng thiết kế API: nhìn từ khả năng kiểm thử quyền
+## 28. API Design Quality: Through the Lens of Authorization Testability
 
-### 28.1. Một hợp đồng dễ kiểm thử có những đặc điểm nào?
+### 28.1. What Makes a Contract Easy to Test for Permissions?
 
-- Resource identifiers và tenant scope được định nghĩa rõ.
-- Description nêu caller/permission cần thiết cho từng operation.
-- Trạng thái quyền trên resource được xác định, không mơ hồ.
-- Errors có status và mã ổn định, không lộ thông tin trái phép.
-- Request models không cho sửa server-managed fields.
-- Collection, export, async và webhook có policy giống các truy cập trực tiếp.
-- Retry và cache không bypass trusted identity.
-- Có thể kiểm tra side effects qua audit/test harness có kiểm soát.
+- Resource identifiers and tenant scope are explicitly defined.
+- Descriptions state required caller/permissions for every operation.
+- Resource permission states are well-defined and unambiguous.
+- Errors have stable statuses and codes without unauthorized leaks.
+- Request models disallow editing server-managed fields.
+- Collections, exports, async jobs, and webhooks enforce the same policy as direct access.
+- Retries and caches never bypass trusted identity.
+- Side effects are verifiable via controlled audits/test harnesses.
 
-### 28.2. Không “giấu” authorization trong tên route
+### 28.2. Do Not “Hide” Authorization in Route Names
 
-Một endpoint:
+An endpoint:
 
 ~~~text
 GET /v1/my-orders
 ~~~
 
-có tên gợi ý quyền theo caller, nhưng nếu implementation lấy `userId` từ query `?userId=bob` và không kiểm tra, vẫn có BOLA.
+implies caller-scoped access by name, yet if the implementation reads `userId` from `?userId=bob` unchecked, BOLA still exists.
 
-Tên `/admin` cũng không tự tạo authorization. **Quyền phải do server thực thi**, không suy từ URL hoặc UI.
+Naming a path `/admin` creates zero authorization on its own. **Permissions must be enforced by the server**, never inferred from URLs or UIs.
 
-### 28.3. Thiết kế response nên giảm nguy cơ lộ dữ liệu
+### 28.3. Response Design Should Minimize Exposure Surface
 
-Với resource nhạy cảm:
+For sensitive resources:
 
-- Chỉ trả những fields cần cho use case.
-- Dùng response DTO/projection thay vì serialize toàn bộ ORM entity.
-- Phân loại field theo scope/role.
-- Không đưa debugging metadata nội bộ vào public errors.
-- Dùng no-store cho dữ liệu cá nhân khi phù hợp.
+- Return only fields needed for the use case.
+- Use response DTOs/projections instead of serializing raw ORM entities.
+- Categorize fields by scope/role.
+- Exclude internal debugging metadata from public errors.
+- Use no-store on personal data when appropriate.
 
-Giảm surface dữ liệu giúp giảm số nơi cần bảo vệ, nhưng không thay authorization.
+Reducing data surface lowers the number of places needing guards, though it never replaces authorization.
 
-### 28.4. Kiểm thử phải đo “deny đúng” và “allow đúng”
+### 28.4. Tests Must Measure Both “Proper Deny” and “Proper Allow”
 
-| Tiêu chí | Kiểm tra |
+| Criterion | Verification |
 | --- | --- |
-| **Correct deny** | Từ chối truy cập không có quyền |
-| **Correct allow** | Cho phép truy cập đúng quyền và trả dữ liệu chính xác |
-| **No side effects on deny** | Không ghi DB, outbox, provider command |
-| **No information leakage** | Không lộ field/body/header/metadata trái quyền |
-| **Isolation under concurrency** | Không trộn context khi nhiều requests chạy song song |
-| **Recoverability** | Không mất audit/có thể điều tra mà không lộ secret |
-| **Consistency across interfaces** | List/export/job/cache cũng giữ policy |
+| **Correct deny** | Rejects unauthorized access |
+| **Correct allow** | Permits authorized access and returns accurate data |
+| **No side effects on deny** | No DB writes, outbox events, or provider commands |
+| **No information leakage** | No unauthorized fields/bodies/headers/metadata exposed |
+| **Isolation under concurrency** | No context mixing across parallel requests |
+| **Recoverability** | Preserves investigable audit trails without leaking secrets |
+| **Consistency across interfaces** | Lists/exports/jobs/caches uphold identical policies |
 
-Một API từ chối mọi request có thể ít lộ dữ liệu nhưng **không đáp ứng hợp đồng chức năng**. Chất lượng thiết kế là cho phép đúng use case mà không mở quyền quá mức.
+An API that rejects every request leaks little data yet **fails its functional contract**. Design quality means enabling intended use cases without over-granting permissions.
 
-## 29. CI/CD: đưa ma trận bảo mật vào vòng đời hợp đồng
+## 29. CI/CD: Integrating the Security Matrix into the Contract Lifecycle
 
-### 29.1. Pipeline kiểm thử minh họa
+### 29.1. Illustrative Testing Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -1908,47 +1908,47 @@ flowchart LR
     F --> G["Review + release gate"]
 ~~~
 
-### 29.2. Tách suite theo tốc độ
+### 29.2. Splitting Suites by Speed
 
-| Tầng CI | Mức kiểm tra | Khi chạy |
+| CI Tier | Inspection Level | When Run |
 | --- | --- | --- |
-| Fast unit | AuthN validators, policy rules | Mỗi commit |
-| Component | HTTP 401/403/404, serializers | Mỗi PR |
-| Integration | DB tenant scope, cache, outbox | CI chính / trước merge |
-| E2E | Gateway, headers, service identity, export | Release gate hoặc theo rủi ro |
-| Load/concurrency | Context leakage, revocation, race | Theo lịch/release lớn |
-| Security review | Threat model, exception privileges, tenant trust | Khi đổi policy/schema/auth stack |
+| Fast unit | AuthN validators, policy rules | Every commit |
+| Component | HTTP 401/403/404, serializers | Every PR |
+| Integration | DB tenant scope, cache, outbox | Main CI / pre-merge |
+| E2E | Gateway, headers, service identity, exports | Release gate or risk-triggered |
+| Load/concurrency | Context leakage, revocation, races | Scheduled / major releases |
+| Security review | Threat model, privilege exceptions, tenant trust | On policy/schema/auth-stack changes |
 
-Lịch chạy tùy khả năng hệ thống. **Các ranh giới quyền nguy hiểm nhất nên có regression tests chạy đủ thường xuyên**, không chỉ kiểm tra thủ công trước release.
+Scheduling depends on system capacity. **The riskiest permission boundaries should have regression tests running frequently enough**, never relying solely on manual pre-release checks.
 
-### 29.3. Fixture isolation trong CI
+### 29.3. Fixture Isolation in CI
 
-Một bộ test tin cậy cần:
+A trustworthy suite requires:
 
-- Tenant/user/resource test IDs độc lập, không dùng dữ liệu khách hàng thật.
-- Database seed và cleanup xác định.
-- Token test issuer/scope/expiry kiểm soát.
-- Không reuse state giữa tests khiến quyền bị ảnh hưởng.
-- Cache reset hoặc warm theo đúng kịch bản.
-- Outbox/event assertions không bị nhiễu bởi chạy song song.
-- Điều kiện tạo resource/tenant trùng ID được kiểm soát.
+- Independent test tenant/user/resource IDs, using zero real customer data.
+- Deterministic database seeding and cleanup.
+- Controlled test token issuer/scopes/expiries.
+- Zero state reuse across tests that affects permissions.
+- Deliberate cache resets or warmups per scenario.
+- Outbox/event assertions shielded from parallel test noise.
+- Controlled handling of duplicate resource/tenant ID fixtures.
 
-### 29.4. Khi nào cần chặn release?
+### 29.4. When Must a Release Be Blocked?
 
-Tùy mức độ rủi ro và policy tổ chức, những trường hợp sau thường cần xử lý ngay trước khi phát hành:
+Depending on risk severity and organizational policy, these typically require fixing before release:
 
-- Unauthorized user đọc được dữ liệu cá nhân của user khác.
-- Tenant A truy cập dữ liệu tenant B.
-- Read-only user thực hiện write.
-- Response error hoặc cache lộ secret.
-- Worker/export/webhook phát dữ liệu sai tenant.
-- AuthN chấp nhận token sai chữ ký/issuer/audience.
+- Unauthorized user can read another user's private data.
+- Tenant A accesses tenant B's data.
+- Read-only user performs writes.
+- Error responses or caches leak secrets.
+- Workers/exports/webhooks emit wrong-tenant data.
+- AuthN accepts invalid-signature/issuer/audience tokens.
 
-Các lỗi không tự xác minh được nên có **triage và threat-model review**, không tự động coi một status 500 là BOLA hay ngược lại.
+Unconfirmed issues deserve **triage and threat-model review**, rather than automatically labeling every 500 as BOLA or vice versa.
 
-### 29.5. Phân loại lỗi với bằng chứng tối thiểu
+### 29.5. Triaging Bugs with Minimal Safe Evidence
 
-Một bug report có thể gồm:
+A bug report can include:
 
 ~~~text
 Title:
@@ -1979,13 +1979,13 @@ Reproduction:
   controlled fixture + exact operation/credential category
 ~~~
 
-Không đính kèm token thật, dữ liệu cá nhân thực hoặc secrets vào bug ticket nếu không có cơ chế xử lý an toàn. Trong hệ thống vận hành, cần quy trình bảo mật và responsible disclosure theo tổ chức.
+Never attach real tokens, real personal data, or secrets to bug tickets without secure handling controls. In live systems, follow organizational security and responsible disclosure processes.
 
-## 30. Case study xuyên suốt: Orders API của hai tenant
+## 30. End-to-End Case Study: Two-Tenant Orders API
 
-### 30.1. Bối cảnh và hợp đồng
+### 30.1. Context and Contract
 
-Một Orders API cung cấp:
+An Orders API provides:
 
 ~~~text
 GET    /v1/orders/{orderId}
@@ -2001,14 +2001,14 @@ GET    /v1/order-exports/{exportId}/download
 
 Policy:
 
-- User thường đọc/tạo/sửa theo quyền trên **đơn của mình**.
-- Tenant manager đọc toàn bộ đơn trong **tenant của họ**, nhưng không thể đọc tenant khác.
-- Chỉ người có `orders:cancel` và đủ quan hệ resource/state mới được hủy.
-- Export cần `orders:export`, dữ liệu chỉ thuộc tenant được ủy quyền.
-- Các response private không đi qua shared cache.
-- Operation status và download cũng có authorization.
+- Regular users read/create/edit per permissions on **their own orders**.
+- Tenant managers read all orders in **their tenant**, never another tenant.
+- Only callers with `orders:cancel` plus valid resource/state relationship can cancel.
+- Exports require `orders:export`, scoped strictly to the authorized tenant.
+- Private responses never enter shared caches.
+- Operation status and downloads enforce authorization too.
 
-### 30.2. Case A — Positive control đọc chính chủ
+### 30.2. Case A — Positive Control: Owner Reads Own Order
 
 Request:
 
@@ -2032,21 +2032,21 @@ Cache-Control: no-store
 }
 ~~~
 
-Test:
+Test checks:
 
-- Body đúng order Alice, không có field internal.
-- `Cache-Control` phù hợp privacy policy.
-- Không vô tình cho phép sửa qua GET.
-- Một caller hợp lệ có kết quả thành công, tránh false positive của suite deny.
+- Body matches Alice's order, with no internal fields.
+- `Cache-Control` fits privacy policy.
+- GET causes no accidental mutations.
+- Valid caller succeeds, preventing false positives in deny suites.
 
-### 30.3. Case B — Alice đổi ID sang order Bob
+### 30.3. Case B — Alice Swaps ID to Bob's Order
 
 ~~~http
 GET /v1/orders/ORD-ACME-B-82 HTTP/1.1
 Authorization: Bearer <alice-acme-token>
 ~~~
 
-Expected theo policy hide-existence:
+Expected per hide-existence policy:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -2055,9 +2055,9 @@ Content-Type: application/problem+json
 {"type":"https://api.example.com/problems/not-found","status":404}
 ~~~
 
-Test thêm rằng response và telemetry dành cho caller không chứa **Bob's order payload**. Đây là **cross-resource same-tenant**, không phải lỗi tenant breakout.
+Test further verifies caller-facing response and telemetry contain no **Bob order payload**. This is **same-tenant cross-resource access**, not tenant breakout.
 
-### 30.4. Case C — Manager ACME truy cập BETA
+### 30.4. Case C — ACME Manager Accesses BETA
 
 ~~~http
 GET /v1/orders/ORD-BETA-C-91 HTTP/1.1
@@ -2066,11 +2066,11 @@ Authorization: Bearer <manager-acme-token>
 
 Expected:
 
-- Deny, không lộ data.
-- Manager ACME vẫn đọc được order Bob ACME nếu policy cho phép.
-- Không chỉ kiểm tra role `manager`.
+- Denied, zero data leaked.
+- ACME manager still reads Bob's ACME order if policy allows.
+- Never check only the `manager` role string.
 
-### 30.5. Case D — Mass assignment trong PATCH
+### 30.5. Case D — Mass Assignment in PATCH
 
 ~~~http
 PATCH /v1/orders/ORD-ACME-A-81 HTTP/1.1
@@ -2079,13 +2079,13 @@ If-Match: "order-v3"
 Content-Type: application/merge-patch+json
 
 {
-  "deliveryNote":"Giao chiều",
+  "deliveryNote":"Deliver afternoon",
   "tenantId":"BETA",
   "status":"completed"
 }
 ~~~
 
-Nếu endpoint chỉ cho đổi `deliveryNote`, expected có thể là **422/400 theo contract** vì forbidden fields, không thực hiện mutation. Bài test phải xác minh:
+If the endpoint only allows updating `deliveryNote`, expect **422/400 per contract** due to forbidden fields, performing zero mutations. The test must verify:
 
 ~~~text
 before.tenantId == after.tenantId == ACME
@@ -2094,47 +2094,47 @@ no unauthorized OrderCompleted event
 no unintended downstream fulfillment
 ~~~
 
-Việc nhận đúng ETag không cho phép vượt field-level authorization.
+Passing a matching ETag never grants bypass of field-level authorization.
 
-### 30.6. Case E — Cache HIT sau khi đổi người dùng
+### 30.6. Case E — Cache HIT After User Switch
 
 ~~~text
-1. Alice ACME đăng nhập, GET /v1/me/orders
-2. Response của Alice được lưu nhầm ở shared reverse proxy
-3. Carol BETA đăng nhập, GET /v1/me/orders
-4. Proxy có thể trả bản của Alice nếu cache key sai
+1. Alice ACME logs in, GET /v1/me/orders
+2. Alice's response mistakenly cached in shared reverse proxy
+3. Carol BETA logs in, GET /v1/me/orders
+4. Proxy serves Alice's copy if cache key is wrong
 ~~~
 
 Expected:
 
-- Carol không nhận item ACME.
-- Shared proxy không lưu response private theo policy.
-- App state cache của thiết bị chung được clear/partition khi logout/account switch.
+- Carol receives zero ACME items.
+- Shared proxy stores no private responses per policy.
+- Shared-device app state cache is cleared/partitioned on logout/account switch.
 
-Đây là lỗi **cross-tenant data disclosure qua caching**, có thể không xuất hiện khi test bypass cache và gọi trực tiếp origin.
+This is **cross-tenant data disclosure via caching**, which may stay hidden when tests bypass caches and hit origin directly.
 
-### 30.7. Case F — Export có 202 nhưng worker query sai
+### 30.7. Case F — Export Returns 202 Yet Worker Query Leaks
 
 ~~~text
 1. Manager ACME POST /v1/order-exports
-2. API tạo EXP-81 và trả 202
-3. Worker dùng privileged DB credential
-4. Worker query SELECT * FROM orders không có tenant filter
-5. Export CSV chứa cả BETA
+2. API creates EXP-81 and returns 202
+3. Worker uses privileged DB credential
+4. Worker runs SELECT * FROM orders without tenant filter
+5. Export CSV includes BETA rows
 ~~~
 
-Test đúng:
+Proper test:
 
-1. Xác nhận operation được chấp nhận bởi caller hợp lệ.
-2. Chờ worker kết thúc theo test timeout hợp lý.
-3. Đọc **file giả** bằng test harness được cấp quyền.
-4. Assert mọi row có tenant ACME và thỏa permission.
-5. Carol BETA không được GET status/download `EXP-81`.
-6. Khi manager bị thu hồi quyền, áp behavior theo policy đã công bố.
+1. Confirm operation accepted for authorized caller.
+2. Wait for worker completion within test timeout.
+3. Read the **synthetic output file** via privileged test harness.
+4. Assert every row belongs to ACME and meets permissions.
+5. Carol BETA cannot GET status/download `EXP-81`.
+6. When manager's permission is revoked, behavior matches published policy.
 
-Không chỉ assert `202 Accepted` và kết thúc test.
+Never assert `202 Accepted` and end the test there.
 
-### 30.8. Case G — Key idempotency trùng giữa hai tenants
+### 30.8. Case G — Same Idempotency Key Across Two Tenants
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -2145,257 +2145,257 @@ Content-Type: application/json
 {"customerId":"CUS-ACME-A","items":[{"sku":"BOOK-42","quantity":1}]}
 ~~~
 
-Sau đó Carol BETA gửi cùng key cho intent hợp lệ của BETA.
+Then Carol BETA sends the exact same key for a valid BETA intent.
 
 Expected:
 
-- Không dùng key cache toàn cục chỉ theo chuỗi `order-create-81` rồi trả kết quả Alice cho Carol.
-- Scope key đúng principal/tenant/operation theo contract.
-- Không trả body/`Location`/operation ID của ACME cho BETA.
-- Không tạo duplicate operation cho cùng ý định khi retry trong scope hợp lệ.
+- Never key cache globally by string `order-create-81` and return Alice's outcome to Carol.
+- Scope keys properly by principal/tenant/operation per contract.
+- Never return ACME's body/`Location`/operation ID to BETA.
+- Prevent duplicate operations for the same intent on retries within valid scope.
 
-### 30.9. Case H — Authorization và resource state cùng thay đổi
+### 30.9. Case H — Authorization and Resource State Change Concurrently
 
-Alice bắt đầu cancel một order, manager đổi owner/role ngay sau auth check. Theo policy có thể yêu cầu:
+Alice starts cancelling an order while a manager changes owner/role right after the auth check. Policy may require:
 
-- Quyền được re-check trước commit.
-- Hoặc cho phép completion theo snapshot đã xác minh trong một transaction.
+- Re-checking permissions prior to commit.
+- Or allowing completion per a snapshot verified within a transaction.
 
-Test phải tuân theo **consistency/revocation guarantee**, không giả định mọi hệ thống có cùng mô hình. Quan trọng là response và side effects **nhất quán với policy được công bố**.
+Tests must follow the **published consistency/revocation guarantee**, not assuming every system uses the same model. What matters is that response and side effects **align consistently with published policy**.
 
-### 30.10. Tổng hợp điều cần đối chiếu
+### 30.10. Summary of What to Reconcile
 
-| Thành phần | Chính sách | Bằng chứng test |
+| Component | Policy | Test Evidence |
 | --- | --- | --- |
-| Identity | Token thực sự từ issuer tin cậy | Invalid token denied |
-| Scope | Hành động phù hợp quyền | Read-only PATCH denied |
-| Object | Owner/manager rule | Alice không đọc Bob |
-| Tenant | Không vượt boundary | Manager ACME không đọc BETA |
-| Field | Không mass assignment | `status/tenantId` không đổi |
-| List | Chỉ rows hợp lệ | `items/totalCount/cursor` đúng scope |
-| Cache | Không dùng response private sai | Cross-user warm-cache tests |
-| Async | Job/file chỉ tenant được phép | Export worker/operation status tests |
-| Retry | Operation không lẫn scope | Same-key across tenants tests |
-| Concurrency | Không dùng quyền lỗi thời trái policy | TOCTOU/revocation tests |
+| Identity | Token genuinely from trusted issuer | Invalid tokens denied |
+| Scope | Action matches granted scope | Read-only PATCH denied |
+| Object | Owner/manager rules | Alice cannot read Bob |
+| Tenant | Never crosses boundary | ACME manager cannot read BETA |
+| Field | No mass assignment | `status/tenantId` unchanged |
+| List | Only authorized rows | `items/totalCount/cursor` properly scoped |
+| Cache | Private responses never shared wrongly | Cross-user warm-cache tests |
+| Async | Jobs/files scoped to authorized tenant | Export worker/operation status tests |
+| Retry | Operations never cross-pollinate scope | Same-key across tenants tests |
+| Concurrency | Stale permissions never violate policy | TOCTOU/revocation tests |
 
-## 31. Bài tập thực hành và gợi ý trả lời
+## 31. Practice Exercises and Answer Hints
 
-### Bài 1 — Token hợp lệ có đủ quyền chưa?
+### Exercise 1 — Is a Valid Token Enough Permission?
 
-Alice có token hợp lệ và scope `orders:read`, nhưng gọi GET order của Bob. Server có bắt buộc trả 200 không?
+Alice has a valid token with scope `orders:read`, yet calls GET on Bob's order. Must the server return 200?
 
-**Gợi ý:** Không. AuthN hợp lệ không chứng minh quyền trên order cụ thể. Phải kiểm tra owner/relationship và tenant policy.
+**Hint:** No. Valid AuthN does not prove permission on a specific order. Check ownership/relationships and tenant policy.
 
-### Bài 2 — Cross-resource khác cross-tenant
+### Exercise 2 — Cross-Resource vs. Cross-Tenant
 
-Alice đọc order Bob cùng ACME và order Carol thuộc BETA. Hai trường hợp này khác nhau ở đâu?
+Alice reads Bob's order in ACME and Carol's order in BETA. How do these two cases differ?
 
-**Gợi ý:** Trường hợp đầu là object-level authorization **trong tenant**; trường hợp sau vượt tenant boundary. Cần cả hai loại test.
+**Hint:** The first is **same-tenant** object-level authorization; the second crosses a tenant boundary. Both test types are needed.
 
-### Bài 3 — 401, 403 hay 404?
+### Exercise 3 — 401, 403, or 404?
 
-Một request không token và một request token hợp lệ nhưng không có quyền đọc resource. Có nên dùng cùng một status không?
+One request has no token; another has a valid token lacking read access to the resource. Should both use the same status code?
 
-**Gợi ý:** Thường thiếu credential → 401 với challenge; đã xác thực nhưng bị deny → 403, hoặc 404 để giấu sự tồn tại theo policy. Không chọn chỉ vì tiện.
+**Hint:** Usually missing credentials → 401 with challenge; authenticated yet denied → 403, or 404 to hide existence per policy. Never pick codes merely for convenience.
 
-### Bài 4 — Manager ở tenant khác
+### Exercise 4 — Manager in Another Tenant
 
-Manager ACME có `orders:read`. Liệu họ có được đọc mọi order BETA?
+An ACME manager has `orders:read`. Can they read every BETA order?
 
-**Gợi ý:** Không mặc định; role/scopes phải kết hợp tenant membership/authorized relationship.
+**Hint:** Not by default; roles/scopes must combine with tenant membership/authorized relationships.
 
-### Bài 5 — Owner khác trong cùng tenant
+### Exercise 5 — Different Owners in the Same Tenant
 
-Vì sao test chỉ dùng một user và một tenant là chưa đủ?
+Why is testing with one user and one tenant insufficient?
 
-**Gợi ý:** Không thể phát hiện truy cập user khác trong tenant, hoặc tenant breakout. Cần nhiều principals và resources đối chứng.
+**Hint:** Cannot catch cross-user access within a tenant or tenant breakout. Control principals and resources across both dimensions are needed.
 
-### Bài 6 — ID là UUID khó đoán
+### Exercise 6 — ID Is an Unpredictable UUID
 
-Developer cho rằng dùng UUID ngẫu nhiên nên không cần kiểm tra resource owner. Đúng không?
+A developer claims random UUIDs eliminate the need for resource owner checks. Correct?
 
-**Gợi ý:** Sai. UUID chỉ khó đoán hơn, không phải cơ chế phân quyền. ID có thể bị lộ qua logs/link/event.
+**Hint:** Wrong. UUIDs only hinder guessing, not access control. IDs can leak through logs, links, or events.
 
-### Bài 7 — Parent hợp lệ, child sai
+### Exercise 7 — Valid Parent, Wrong Child
 
-Alice gọi `/customers/CUS-ALICE/orders/ORD-BOB`. Server thấy customer Alice hợp lệ rồi trả order Bob. Lỗi là gì?
+Alice calls `/customers/CUS-ALICE/orders/ORD-BOB`. The server checks customer Alice is valid, then returns Bob's order. What is the bug?
 
-**Gợi ý:** Thiếu ràng buộc quan hệ parent–child và object-level authorization.
+**Hint:** Missing parent–child relationship validation and object-level authorization.
 
-### Bài 8 — Query parameter tenant
+### Exercise 8 — Tenant Query Parameter
 
-Request có token ACME nhưng `?tenantId=BETA`, server query BETA không kiểm tra. Đó là lỗi gì?
+Request carries an ACME token yet `?tenantId=BETA`, and the server queries BETA unchecked. What defect is this?
 
-**Gợi ý:** Tenant isolation/confused deputy; query param không được coi là tenant identity đã xác thực.
+**Hint:** Tenant isolation/confused deputy; query params must never be trusted as authenticated tenant identity.
 
-### Bài 9 — Scope và object
+### Exercise 9 — Scope vs. Object
 
-Một token có `orders:write`, caller có thể PATCH bất kỳ order nào không?
+A token has `orders:write`. Can the caller PATCH any order?
 
-**Gợi ý:** Không. Scope chỉ là một điều kiện; còn resource ownership, tenant và state/field permission.
+**Hint:** No. Scopes are just one condition; resource ownership, tenant, and state/field permissions also apply.
 
-### Bài 10 — HTTP 403 nhưng DB đổi
+### Exercise 10 — HTTP 403 Yet DB Mutated
 
-Test thấy request trái quyền trả 403, nhưng trường `deliveryNote` đã bị cập nhật. Kết quả kiểm thử thế nào?
+Tests observe an unauthorized request returns 403, yet `deliveryNote` updated in DB. What is the test outcome?
 
-**Gợi ý:** Fail. Trả status đúng không đủ; side effect trái quyền là lỗ hổng.
+**Hint:** Fail. Returning the right status is insufficient; unauthorized side effects are a vulnerability.
 
-### Bài 11 — JSON body chứa role
+### Exercise 11 — JSON Body Containing Role
 
-Alice gửi `{"displayName":"Alice","role":"tenant_admin"}` tới profile PATCH, và server tự bind ORM entity. Cần kiểm tra gì?
+Alice sends `{"displayName":"Alice","role":"tenant_admin"}` to profile PATCH, and the server auto-binds ORM entities. What must be verified?
 
-**Gợi ý:** Property-level authorization/mass assignment, field whitelist và state trước/sau. Không để role tăng.
+**Hint:** Property-level authorization/mass assignment, field allowlists, and before/after state. Role must never escalate.
 
-### Bài 12 — TotalCount lộ dữ liệu
+### Exercise 12 — TotalCount Leaks Data
 
-GET list chỉ trả order Alice, nhưng `totalCount` tính tổng mọi order của ACME và BETA. Có vấn đề không?
+GET list returns only Alice's orders, yet `totalCount` counts all ACME and BETA orders. Is there an issue?
 
-**Gợi ý:** Có nguy cơ rò thông tin tổng hợp và sai semantics; count phải theo authorized dataset nếu contract công bố như vậy.
+**Hint:** Risk of aggregate info leakage and broken semantics; counts must reflect the authorized dataset if contracted that way.
 
-### Bài 13 — Cursor giữa hai tenants
+### Exercise 13 — Cursor Across Two Tenants
 
-Carol dùng cursor do Alice lấy trước. API trả tiếp các order ACME. Lỗi ở đâu?
+Carol uses a cursor Alice fetched earlier. The API returns subsequent ACME orders. Where is the bug?
 
-**Gợi ý:** Cursor không được bound/validate theo scope; authorization phải áp khi paginating.
+**Hint:** Cursor is unbound/unvalidated against scope; authorization must apply during pagination.
 
-### Bài 14 — Cache key chỉ có URI
+### Exercise 14 — Cache Key Has Only URI
 
-Reverse proxy lưu response `GET /v1/me/orders` theo URI và trả cho mọi token. Đó có phải lỗi service AuthZ không?
+A reverse proxy caches `GET /v1/me/orders` by URI and serves it to any token. Is that a service AuthZ bug?
 
-**Gợi ý:** Có thể AuthZ ở origin đúng nhưng cache layer phá ranh giới; cần shared cache policy và test warm-cache.
+**Hint:** Origin AuthZ might be right while the cache layer breaks boundaries; shared cache policies and warm-cache tests are needed.
 
-### Bài 15 — ETag đã khớp
+### Exercise 15 — Matching ETag
 
-Alice không có quyền sửa order Bob nhưng biết ETag đúng. `If-Match` có làm request PATCH hợp lệ không?
+Alice lacks permission to edit Bob's order yet knows the current ETag. Does `If-Match` make her PATCH valid?
 
-**Gợi ý:** Không. Concurrency precondition không thay authorization.
+**Hint:** No. Concurrency preconditions never replace authorization.
 
-### Bài 16 — Bulk có ba ID
+### Exercise 16 — Bulk with Three IDs
 
-Manager ACME gọi bulk-cancel với hai đơn ACME và một đơn BETA. Body báo hai thành công, một lỗi. Test nên làm gì tiếp?
+ACME manager calls bulk-cancel with two ACME orders and one BETA order. Body reports two succeeded, one failed. What should tests do next?
 
-**Gợi ý:** Xác minh DB/outbox **từng ID**, nhất là BETA không bị thay đổi. Contract phải nói atomic hay partial.
+**Hint:** Verify DB/outbox **per ID**, especially that BETA was untouched. Contract must clarify atomic vs. partial semantics.
 
-### Bài 17 — 202 đã thành công?
+### Exercise 17 — Does 202 Mean Done?
 
-GET operation status của export BETA bằng token ACME trả 200 dù API tạo export ban đầu yêu cầu manager BETA. Có đúng không?
+GET on a BETA export operation using an ACME token returns 200 even though export creation required a BETA manager. Is that right?
 
-**Gợi ý:** Không; status/download là resources riêng cũng cần phân quyền.
+**Hint:** No; status/download endpoints are distinct resources requiring authorization too.
 
-### Bài 18 — Worker có admin DB credential
+### Exercise 18 — Worker with Admin DB Credentials
 
-Export worker dùng quyền DB rộng và query thiếu `tenant_id`. API đầu vào có AuthZ tốt có đủ an toàn không?
+Export worker holds broad DB privileges and omits `tenant_id` in queries. Is strong AuthZ at the ingress API sufficient?
 
-**Gợi ý:** Không. Trusted operation context phải đến được worker, truy vấn phải scope và test file cuối.
+**Hint:** No. Trusted operation context must propagate to the worker, queries must scope properly, and output files must be tested.
 
-### Bài 19 — Token sai audience
+### Exercise 19 — Token with Wrong Audience
 
-Bearer token được ký hợp lệ bởi issuer đúng nhưng `aud` dành cho một API khác. Có thể chấp nhận để tiện tích hợp không?
+A bearer token is validly signed by the right issuer, yet `aud` targets a different API. Can it be accepted for convenience?
 
-**Gợi ý:** Không nếu policy yêu cầu audience dành riêng; token signature hợp lệ chưa đủ.
+**Hint:** No if policy requires API-specific audience; a valid signature alone is insufficient.
 
-### Bài 20 — Header user giả mạo
+### Exercise 20 — Spoofed User Header
 
-Client gửi `X-Authenticated-User: platform-admin` và gateway chuyển nguyên tới service. Cần bảo vệ thế nào?
+A client sends `X-Authenticated-User: platform-admin` and the gateway forwards it untouched to the service. How to protect?
 
-**Gợi ý:** Loại/ghi đè header không đáng tin, xác thực context giữa gateway và service và không lấy user identity từ client-supplied string.
+**Hint:** Strip/overwrite untrusted headers, authenticate gateway-to-service context, and never take user identity from client-supplied strings.
 
-### Bài 21 — Quyền bị thu hồi trong lúc xử lý
+### Exercise 21 — Permission Revoked Mid-Processing
 
-User bị revoke giữa bước kiểm tra permission và commit. Có phải mọi kết quả commit đều là lỗi?
+A user is revoked between permission check and commit. Is every commit automatically a bug?
 
-**Gợi ý:** Tùy revocation/consistency contract. Hệ thống phải có guarantee rõ và test thực thi đúng guarantee đó.
+**Hint:** Depends on the revocation/consistency contract. The system must declare a clear guarantee and tests must enforce it.
 
-### Bài 22 — Response 404 và rò thông tin
+### Exercise 22 — 404 Response Leaking Info
 
-Server trả 404 nhưng body viết `"Order BETA belongs to Carol"`. Có an toàn không?
+Server returns 404 yet the body reads `"Order BETA belongs to Carol"`. Is it safe?
 
-**Gợi ý:** Không nếu policy muốn ẩn sự tồn tại; status 404 không cứu được việc body lộ owner/tenant.
+**Hint:** No when policy aims to hide existence; status 404 cannot excuse leaking owner/tenant in the body.
 
-### Bài 23 — Không có positive control
+### Exercise 23 — Missing Positive Control
 
-Một suite kiểm tra 20 cases bị deny và tất cả đều nhận 403; không có test quyền hợp lệ. Có thể tuyên bố authz đúng không?
+A suite tests 20 denied cases and all return 403; there are no valid-permission tests. Can we declare authz correct?
 
-**Gợi ý:** Không. Server có thể chặn tất cả hoặc lỗi routing. Cần allow cases cho từng role/action/resource.
+**Hint:** No. The server might block everything or misroute. Allow cases are needed per role/action/resource.
 
-### Bài 24 — Cho phép thêm unknown field
+### Exercise 24 — Allowing Unknown Fields
 
-OpenAPI response model có `additionalProperties:true`. Điều này có nghĩa server được trả mọi field nội bộ không?
+OpenAPI response model sets `additionalProperties: true`. Does this permit returning internal fields?
 
-**Gợi ý:** Không. Schema extensibility không thay field-level privacy/authorization. Test forbidden fields độc lập.
+**Hint:** No. Schema extensibility does not override field-level privacy/authorization. Test forbidden fields independently.
 
-## 32. Những sai lầm thường gặp và cách khắc phục
+## 32. Common Mistakes and Remedies
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ test token hợp lệ trả 200 | Không phát hiện BOLA | Ma trận owner/tenant/action |
-| Chỉ test 401 khi không token | Bỏ qua AuthZ của token hợp lệ | Test thiếu scope, object/tenant denial |
-| Gộp AuthN và AuthZ | Khó xác định lỗi/boundary | Kiểm tra từng lớp |
-| Role manager được xem như global admin | Truy cập chéo tenant | Tenant-scoped role policy |
-| Dùng tenantId từ header/body như trusted identity | Tenant breakout | Verify membership, trusted context |
-| ID khó đoán được coi là authz | ID bị lộ là đọc được resource | Luôn kiểm tra quyền trên object |
-| Chỉ test khác tenant | Không phát hiện truy cập Bob cùng ACME | Same-tenant cross-owner tests |
-| Chỉ test GET by ID | List/export/bulk/job vẫn lộ | Ma trận mọi interfaces |
-| Nested URI chỉ kiểm tra parent | Child không thuộc parent vẫn được trả | Validate parent–child relation |
-| Pagination tính trước authorization | Count/cursor rò dữ liệu | Authorized query scoping |
-| API trả 403 sau khi commit | Trái quyền vẫn có side effect | Authorize trước mutation; verify DB/outbox |
-| Chỉ inspect HTTP status | Không phát hiện data leakage/side effect | Assert body/header/state/events |
-| Dùng ETag như kiểm tra quyền | Unauthorized update với ETag đúng | AuthZ + concurrency riêng |
-| Cho input sửa `role/tenantId` tùy ý | Mass assignment | Field allowlist và policy checks |
-| Shared cache lưu theo URI cho dữ liệu private | Cross-user/tenant disclosure | no-store và correct cache scoping |
-| Cache key Redis thiếu tenant | Trộn object cùng ID | Scope key + authorization |
-| Tin rằng 304 bỏ authz | Validator trở thành bypass | AuthZ trước conditional response |
-| 202 là đủ để test | Worker/export/status có thể sai quyền | Test job và artifact cuối |
-| Worker nội bộ mặc nhiên được đọc mọi tenant | Confused deputy | Trusted tenant binding và audit |
-| Webhook nhận mọi event vì đã đăng ký | Rò dữ liệu tenant khác | Subscription/event routing authorization |
-| Token decode được coi là đã xác thực | Chấp nhận token giả | Verify signature/issuer/audience/expiry |
-| Chỉ unit test một policy function | Handler có thể bypass function | HTTP/integration/E2E tests |
-| Test luôn cache miss | Không phát hiện lộ dữ liệu qua HIT | Warm-cache cross-user tests |
-| Không có positive control | Suite deny có thể pass khi service hỏng | Test allow và deny đồng thời |
-| Dùng expected result từ chính auth code | Bug có trong cả test oracle | Policy fixtures độc lập |
-| Test dùng dữ liệu thật của khách | Rủi ro quyền riêng tư và pháp lý | Test tenants và dữ liệu giả có ủy quyền |
-| Bug report kèm token/payload nhạy cảm | Lộ thêm bí mật | Sanitize evidence và quyền xem |
-| Đổi role/tenant policy không cập nhật tests | Regression âm thầm | Policy contract review trong CI |
+| Testing only valid token returning 200 | Misses BOLA | Owner/tenant/action matrix |
+| Testing only 401 without token | Misses AuthZ of valid tokens | Test missing scope, object/tenant denial |
+| Conflating AuthN and AuthZ | Hard to isolate defects/boundaries | Verify each layer separately |
+| Treating manager role as global admin | Cross-tenant access | Tenant-scoped role policies |
+| Using body/header tenantId as trusted identity | Tenant breakout | Verify memberships, trusted context |
+| Treating unguessable IDs as authz | Leaked IDs expose resources | Always enforce object permissions |
+| Testing only different tenants | Misses reading Bob's order in ACME | Same-tenant cross-owner tests |
+| Testing only GET by ID | Lists/exports/bulk/jobs still leak | Cover all interfaces in matrix |
+| Nested URI checks only parent | Unrelated child returned | Validate parent–child relation |
+| Paginating before authorization | Counts/cursors leak data | Authorized query scoping |
+| Returning 403 after commit | Unauthorized write causes side effects | Authorize before mutation; verify DB/outbox |
+| Inspecting only HTTP status | Misses data leaks/side effects | Assert body/headers/state/events |
+| Treating ETag as permission check | Unauthorized edit with matching ETag | Separate AuthZ and concurrency |
+| Allowing input to edit `role/tenantId` | Mass assignment | Field allowlists and policy checks |
+| Shared cache keyed by URI on private data | Cross-user/tenant disclosure | no-store and proper cache scoping |
+| Redis cache keys omitting tenant | Mixes objects sharing IDs | Scope keys + authorization |
+| Letting 304 skip authz | Validators become bypasses | Authorize before conditional response |
+| Stopping tests at 202 | Workers/exports/status leak access | Test jobs and final artifacts |
+| Internal workers reading all tenants freely | Confused deputy | Trusted tenant binding and audits |
+| Webhooks receiving all events on signup | Leaks other tenants' data | Subscription/event routing authz |
+| Treating decoded tokens as authenticated | Accepts forged tokens | Verify signature/issuer/audience/expiry |
+| Unit testing only a policy function | Handlers may bypass the function | HTTP/integration/E2E tests |
+| Testing only cold cache misses | Misses leaks on HITs | Warm-cache cross-user tests |
+| Missing positive controls | Deny suite passes on broken service | Test allow and deny together |
+| Deriving expected results from production auth code | Bugs copied into test oracle | Independent policy fixtures |
+| Using real customer data in tests | Privacy and legal risk | Test tenants and authorized synthetic data |
+| Including tokens/sensitive payloads in bug reports | Further secret exposure | Sanitize evidence and restrict access |
+| Updating role/tenant policies without updating tests | Silent regressions | Policy contract reviews in CI |
 
-## 33. Checklist đánh giá chất lượng kiểm thử AuthN/AuthZ/tenant
+## 33. AuthN/AuthZ/Tenant Testing Quality Checklist
 
-- [ ] Có định nghĩa **trusted principal**, credential types và identity boundaries.
-- [ ] Test thiếu token, token sai chữ ký, hết hạn, sai issuer/audience, revoked theo policy.
-- [ ] Không dùng claims chưa verify hoặc header client-supplied làm identity đáng tin.
-- [ ] Phân biệt **AuthN, function-level AuthZ, object-level AuthZ, property-level AuthZ và tenant isolation**.
-- [ ] Mỗi operation có policy **principal–action–resource–context** rõ ràng, được nghiệp vụ xác nhận.
-- [ ] Có ít nhất hai users **trong cùng tenant** và hai tenants ở fixtures.
-- [ ] Có resources của owner A/B và tenant A/B, kể cả những ID có thể trùng trong key scope.
-- [ ] Ma trận có **positive và negative controls** cho cùng policy.
-- [ ] Token hợp lệ nhưng thiếu scope không được gọi operation bị cấm.
-- [ ] Role manager chỉ có quyền trong **tenant được ủy quyền**, không tự thành global admin.
-- [ ] User A không được đọc/sửa/xóa resource user B nếu owner-only policy yêu cầu.
-- [ ] Caller ACME không truy cập BETA qua path, query, header, body hoặc subdomain giả mạo.
-- [ ] Multiple tenant memberships có switching context, key/caches và policy rõ.
-- [ ] Nested resources kiểm tra **cả parent, child, quan hệ và tenant**.
-- [ ] Collection list/search/filters/count/sort/cursor chỉ dùng **authorized dataset**.
-- [ ] Export/report cũng kiểm tra tenant và quyền, không chỉ list endpoint.
-- [ ] Bulk operations kiểm tra authorization **từng phần tử**, side effects và semantics atomic/partial.
-- [ ] Request models không cho sửa `role`, `tenantId`, owner hoặc server-managed fields trái quyền.
-- [ ] Response chỉ serialize các fields được phép; không lộ internal notes, tokens hoặc PII dư thừa.
-- [ ] Denied request không ghi DB, publish outbox/webhook, giữ hàng hoặc gọi payment provider trái policy.
-- [ ] 401/403/404 đúng hợp đồng; 404 hide-existence không lộ owner/tenant qua body/header.
-- [ ] ETag/If-Match, idempotency key và request ID **không được coi là bằng chứng quyền truy cập**.
-- [ ] HTTP cache/CDN/proxy không dùng chung response private sai; Redis/L1 keys có scope đúng.
-- [ ] Test có **cache HIT** và đổi user/tenant, logout, account switch, revalidation/304.
-- [ ] 202 job, operation status, export/download và webhook được phân quyền end-to-end.
-- [ ] Service-to-service calls xác minh trusted actor/subject/tenant, không tin header giả mạo.
-- [ ] Database queries hoặc RLS áp tenant scope đáng tin; connection pool không rò context.
-- [ ] Revocation/role change có **latency/consistency policy** được test dưới concurrency.
-- [ ] Khi có enum/state mới, authorization không mặc định fail-open.
-- [ ] Có fuzz/property/mutation tests cho tenant predicate, owner checks và field whitelist.
-- [ ] OpenAPI mô tả security schemes, response statuses và policy prose; tests xác nhận runtime.
-- [ ] Test fixtures dùng **dữ liệu giả**, credential riêng, cleanup và audit an toàn.
-- [ ] CI chạy policy unit + HTTP integration + critical E2E scenarios phù hợp.
-- [ ] Metrics/audit đủ điều tra các lần bị từ chối mà không lộ secrets trong logs.
-- [ ] Bug report có evidence tối thiểu, expected/observed và mức ảnh hưởng rõ.
-- [ ] Quy trình review thay đổi quyền có đánh giá **backward compatibility và trust boundaries**.
+- [ ] Defined **trusted principals**, credential types, and identity boundaries.
+- [ ] Tested missing tokens, invalid signatures, expired tokens, wrong issuers/audiences, and revoked credentials per policy.
+- [ ] Unverified claims or client-supplied headers are never treated as trusted identity.
+- [ ] Separated **AuthN, function-level AuthZ, object-level AuthZ, property-level AuthZ, and tenant isolation**.
+- [ ] Every operation has an explicit **principal–action–resource–context** policy approved by business owners.
+- [ ] Fixtures include at least two users **in the same tenant** and two tenants.
+- [ ] Resources cover owners A/B and tenants A/B, including potentially colliding scoped IDs.
+- [ ] Matrix includes both **positive and negative controls** for the same policy.
+- [ ] Valid tokens missing scopes are blocked from restricted operations.
+- [ ] Manager roles apply strictly within **authorized tenants**, never becoming global admins.
+- [ ] User A cannot read/edit/delete user B's resources when owner-only policy applies.
+- [ ] ACME callers cannot access BETA via spoofed paths, queries, headers, bodies, or subdomains.
+- [ ] Multi-tenant memberships define context switching, cache keys, and policies clearly.
+- [ ] Nested resources validate **parent, child, relationship, and tenant**.
+- [ ] Collection lists/searches/filters/counts/sorts/cursors operate solely over **authorized datasets**.
+- [ ] Exports/reports enforce tenant and permission checks, not just list endpoints.
+- [ ] Bulk operations enforce **per-element** authorization, side-effect checks, and atomic/partial semantics.
+- [ ] Request models block unauthorized edits to `role`, `tenantId`, owner, or server-managed fields.
+- [ ] Responses serialize only permitted fields; no internal notes, tokens, or excess PII leaked.
+- [ ] Denied requests write no DB records, emit no outbox/webhooks, reserve no stock, or invoke payment providers.
+- [ ] 401/403/404 match contract; existence-hiding 404s leak no owner/tenant in body/headers.
+- [ ] ETag/If-Match, idempotency keys, and request IDs **are never treated as access proof**.
+- [ ] HTTP caches/CDNs/proxies never share private responses improperly; Redis/L1 keys scope accurately.
+- [ ] Tests cover **cache HITs** across user/tenant changes, logouts, account switches, and 304 revalidation.
+- [ ] 202 jobs, operation status, exports/downloads, and webhooks enforce end-to-end authorization.
+- [ ] Service-to-service calls verify trusted actor/subject/tenant, rejecting spoofed headers.
+- [ ] Database queries or RLS enforce reliable tenant scoping; connection pools leak no context.
+- [ ] Revocation/role changes have **latency/consistency policies** tested under concurrency.
+- [ ] New enums/states default fail-closed rather than fail-open in authorization.
+- [ ] Fuzz/property/mutation tests cover tenant predicates, owner checks, and field allowlists.
+- [ ] OpenAPI documents security schemes, response statuses, and policy prose; runtime tests verify them.
+- [ ] Test fixtures use **synthetic data**, dedicated credentials, cleanup, and safe audits.
+- [ ] CI runs appropriate policy unit, HTTP integration, and critical E2E scenarios.
+- [ ] Metrics/audits support investigating denials without logging secrets.
+- [ ] Bug reports include minimal evidence, expected/observed behavior, and clear impact.
+- [ ] Permission change reviews evaluate **backward compatibility and trust boundaries**.
 
 ---
 
-**Ghi nhớ:** **Xác thực** trả lời “ai đang gọi”, nhưng **phân quyền** phải trả lời “người đó được thực hiện hành động này trên tài nguyên cụ thể này, ở tenant nào, với trường dữ liệu nào và trong trạng thái nào”. Một token hợp lệ và JSON đúng schema **không chứng minh API an toàn**. Hãy thiết kế fixtures gồm nhiều users và tenants; kiểm thử **BFLA, BOLA/IDOR, property-level authorization, parent–child relationships, collection/pagination, bulk writes, cache, export/jobs, webhooks và service-to-service**. Với mỗi case bị từ chối, phải xác nhận **không lộ thông tin và không có side effect trái quyền**; với mỗi case được phép, phải xác nhận chức năng vẫn hoạt động. Chỉ khi **policy, OpenAPI contract, HTTP response, database state và hệ thống downstream** cùng đáp ứng các bất biến ấy thì thiết kế tích hợp mới thực sự có tính bảo mật, độ tin cậy và khả năng kiểm thử.
+**Takeaway:** **Authentication** answers “who is calling,” whereas **authorization** must answer “is this caller permitted to perform this action on this specific resource, in which tenant, with which fields, and in what state.” A valid token and schema-valid JSON **do not prove an API is secure**. Design fixtures spanning multiple users and tenants; test **BFLA, BOLA/IDOR, property-level authorization, parent–child relationships, collections/pagination, bulk writes, caches, exports/jobs, webhooks, and service-to-service boundaries**. For every denied case, confirm **zero information leaks and zero unauthorized side effects**; for every permitted case, confirm functionality still works. Only when **policies, OpenAPI contracts, HTTP responses, database state, and downstream systems** uphold these invariants together does an integration design truly achieve security, reliability, and testability.

@@ -1,58 +1,58 @@
-# Tách tài khoản kết nối khỏi tài khoản thực thi tác vụ trong Ansible
+# Separating the Connection Account from the Task Execution Account in Ansible
 
-Trong tự động hóa cấu hình hạ tầng bằng Ansible, **tài khoản đăng nhập vào máy được quản lý** và **tài khoản thực thi từng tác vụ** có thể là hai danh tính khác nhau. Chẳng hạn, Ansible đăng nhập SSH bằng tài khoản `deploy` nhưng chỉ sử dụng quyền `root` khi cần cài gói hệ thống, quản lý dịch vụ hoặc chỉnh file cấu hình thuộc hệ thống.
+In infrastructure configuration automation with Ansible, the **account that logs into the managed machine** and the **account that executes each task** can be two distinct identities. For example, Ansible logs in over SSH as `deploy`, yet only uses `root` privileges when installing system packages, managing services, or editing system configuration files.
 
-Việc tách hai tài khoản giúp kiểm soát cách truy cập máy chủ, giảm thói quen đăng nhập trực tiếp bằng `root`, xác định rõ khi nào cần nâng quyền và hỗ trợ kiểm tra hoạt động tự động hóa. Cơ chế thực hiện trong Ansible thường là **`remote_user`/`ansible_user`** cho bước kết nối và **`become`/`become_user`** cho bước đổi danh tính khi chạy tác vụ.
+Separating these two accounts helps control how servers are accessed, reduces the habit of logging in directly as `root`, clarifies exactly when privilege escalation is required, and supports auditing of automation activity. In Ansible, this is typically handled by **`remote_user`/`ansible_user`** for the connection step and **`become`/`become_user`** for switching identities during task execution.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tài khoản SSH với danh tính thực thi module trên máy đích.
-- Cấu hình `ansible_user`, `remote_user`, `become`, `become_user` và `become_method` đúng mục đích.
-- Chọn nâng quyền ở cấp play hoặc từng tác vụ, tránh cấp quyền cao hơn phạm vi cần thiết.
-- Sử dụng SSH key, mật khẩu nâng quyền và Ansible Vault theo tình huống.
-- Kiểm tra danh tính thực tế, hiểu thứ tự ưu tiên và chẩn đoán lỗi quyền truy cập.
+- Distinguish the SSH login account from the module execution identity on the target machine.
+- Configure `ansible_user`, `remote_user`, `become`, `become_user`, and `become_method` for their intended purposes.
+- Choose play-level or task-level privilege escalation, avoiding granting broader privileges than necessary.
+- Use SSH keys, escalation passwords, and Ansible Vault appropriately per scenario.
+- Verify effective identities, understand precedence order, and diagnose permission errors.
 
-## 1. Hai giai đoạn: kết nối trước, thực thi sau
+## 1. Two Stages: Connect First, Execute Second
 
-Xét một máy Linux `web01` cần quản lý. Trước tiên, máy điều khiển (control node) mở kết nối SSH với `web01` bằng tài khoản `deploy`. Khi phải chỉnh file `/etc` hoặc quản lý gói, Ansible có thể dùng `sudo` để chạy module với danh tính `root`. Các tác vụ không cần quyền quản trị vẫn có thể chạy bằng `deploy`.
+Consider a Linux machine `web01` to be managed. First, the control node opens an SSH connection to `web01` as the `deploy` account. When needing to modify `/etc` files or manage packages, Ansible can use `sudo` to run modules with the `root` identity. Tasks that do not need administrative privileges can continue running as `deploy`.
 
 ```text
-Máy điều khiển Ansible
+Ansible control node
          |
-         | SSH: đăng nhập dưới tên deploy
+         | SSH: log in as deploy
          v
-web01: phiên kết nối của deploy
+web01: deploy connection session
          |
-         +--> Tác vụ thường: chạy dưới tên deploy
+         +--> Regular task: runs as deploy
          |
          +--> become: true, become_user: root
                          |
                          v
-                  sudo -> tác vụ chạy dưới tên root
+                  sudo -> task runs as root
 ```
 
-**`become` không tạo ra một lần đăng nhập SSH mới bằng `root`.** Nó yêu cầu cơ chế nâng/đổi quyền trên máy đích sau khi đã thiết lập kết nối. Trên Linux, phương thức mặc định phổ biến là `sudo`; các hệ thống khác có thể dùng plugin khác như `su` hoặc `doas`.
+**`become` does not open a new SSH login as `root`.** It invokes a privilege escalation/switching mechanism on the target machine after the connection is established. On Linux, the common default method is `sudo`; other systems may use other plugins such as `su` or `doas`.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Tài khoản kết nối (*connection user*) | Danh tính được SSH hoặc plugin kết nối dùng để vào máy đích. | `deploy` |
-| Tài khoản thực thi (*effective user*) | Danh tính mà tiến trình tác vụ/module thực tế chạy dưới quyền của nó. | `deploy` hoặc `root` |
-| `remote_user` | Từ khóa trong playbook để chọn tài khoản kết nối. | `remote_user: deploy` |
-| `ansible_user` | Biến kết nối thường đặt trong inventory/group vars/host vars. | `ansible_user: deploy` |
-| `become` | Bật hoặc tắt nâng/đổi quyền cho tác vụ. | `become: true` |
-| `become_user` | Tài khoản đích sau khi đổi quyền, thường mặc định là `root` trên POSIX. | `become_user: root` |
-| `become_method` | Plugin thực hiện đổi quyền. | `become_method: sudo` |
+| Connection user | Identity used by SSH or the connection plugin to enter the target machine. | `deploy` |
+| Effective user | Identity under which the task/module process actually runs. | `deploy` or `root` |
+| `remote_user` | Playbook keyword selecting the connection account. | `remote_user: deploy` |
+| `ansible_user` | Connection variable usually set in inventory / group vars / host vars. | `ansible_user: deploy` |
+| `become` | Enables or disables privilege switching for tasks. | `become: true` |
+| `become_user` | Target account after switching privileges, typically defaulting to `root` on POSIX. | `become_user: root` |
+| `become_method` | Plugin performing the privilege switch. | `become_method: sudo` |
 
-Hai điểm cần nhớ:
+Two points to remember:
 
-1. **`become_user: root` không tự bật `become`.** Muốn đổi quyền, phải kích hoạt `become: true` (hoặc `ansible_become: true`).
-2. **`become: true` không quyết định tài khoản SSH.** Nếu không khai báo `remote_user` hoặc `ansible_user`, tài khoản kết nối được xác định theo các thiết lập kết nối còn lại của môi trường.
+1. **`become_user: root` does not automatically enable `become`.** To switch privileges, you must enable `become: true` (or `ansible_become: true`).
+2. **`become: true` does not determine the SSH account.** If neither `remote_user` nor `ansible_user` is declared, the connection account is determined by the remaining connection settings in the environment.
 
-## 2. Chọn tài khoản kết nối
+## 2. Selecting the Connection Account
 
-Trong inventory, có thể xác định riêng tài khoản cho từng máy hoặc nhóm máy. Ví dụ dưới đây giả định Linux, kết nối SSH và tài khoản `deploy` đã được tạo trên máy đích.
+In an inventory, you can specify accounts per machine or group. The example below assumes Linux, SSH connectivity, and a `deploy` account already created on the target machines.
 
 ```ini
 # inventory/hosts.ini
@@ -64,57 +64,57 @@ web02 ansible_host=192.0.2.11 ansible_user=deploy
 ansible_ssh_private_key_file=~/.ssh/ansible_deploy
 ```
 
-Các IP thuộc dải tài liệu `192.0.2.0/24`; hãy thay bằng địa chỉ máy thử nghiệm thật. Private key `~/.ssh/ansible_deploy` nằm trên máy điều khiển và phải được bảo vệ bằng quyền truy cập phù hợp. Public key tương ứng cần được cấu hình cho người dùng `deploy` trên các máy đích.
+These IPs belong to the `192.0.2.0/24` documentation range; replace them with real test machine addresses. The private key `~/.ssh/ansible_deploy` resides on the control node and must be protected with proper access permissions. The corresponding public key must be configured for the `deploy` user on the target machines.
 
-Nếu muốn đặt tài khoản ở cấp play, có thể viết:
+To set the account at the play level, you can write:
 
 ```yaml
-- name: Chay cong viec bang tai khoan ket noi
+- name: Run work using connection account
   hosts: web
   remote_user: deploy
   gather_facts: false
   tasks:
-    - name: Xac nhan tai khoan dang chay tac vu
+    - name: Confirm account running task
       ansible.builtin.command: id -un
       register: current_user
       changed_when: false
 
-    - name: In tai khoan
+    - name: Print account
       ansible.builtin.debug:
         var: current_user.stdout
 ```
 
-Trong ví dụ này, chưa bật `become`, nên lệnh `id -un` trên máy Linux dự kiến trả về `deploy`.
+In this example, `become` is not enabled, so `id -un` on the Linux machines is expected to return `deploy`.
 
-Có thể chọn tài khoản kết nối trên dòng lệnh:
+You can also specify the connection account on the command line:
 
 ```bash
 ansible -i inventory/hosts.ini web -m ansible.builtin.ping -u deploy
 ```
 
-Cờ `-u` (hoặc `--user`) là tùy chọn tài khoản kết nối. Tuy nhiên, `ansible_user` là **biến Ansible** và có thể có mức ưu tiên cao hơn `-u`. Khi điều tra kết nối khác mong đợi, phải xem biến trong inventory và playbook, không chỉ xem tham số dòng lệnh.
+The `-u` (or `--user`) flag is the connection user CLI option. However, `ansible_user` is an **Ansible variable** and can take higher precedence than `-u`. When investigating unexpected connection identities, check variables in the inventory and playbooks, not just CLI flags.
 
-**Lưu ý:** Module `ansible.builtin.ping` kiểm tra việc Ansible có thể kết nối và thực thi module Python trên máy đích; nó không phải lệnh ICMP `ping`.
+**Note:** The `ansible.builtin.ping` module tests whether Ansible can connect and execute a Python module on the target machine; it is not the ICMP `ping` command.
 
-## 3. Chọn tài khoản thực thi bằng `become`
+## 3. Selecting the Execution Account with `become`
 
-### 3.1. Chỉ nâng quyền ở tác vụ cần thiết
+### 3.1. Escalating Only on Tasks That Require It
 
-Đây là cách dễ kiểm soát nhất khi phần lớn tác vụ chạy được bằng tài khoản kết nối:
+This is the easiest approach to audit when most tasks can run under the connection account:
 
 ```yaml
 # playbooks/accounts-demo.yml
-- name: Tach danh tinh dang nhap va thuc thi
+- name: Separate login and execution identities
   hosts: web
   gather_facts: false
   tasks:
-    - name: Xac nhan nguoi dung khi khong nang quyen
+    - name: Confirm user without privilege escalation
       ansible.builtin.command: id -un
       become: false
       register: login_identity
       changed_when: false
 
-    - name: Xac nhan nguoi dung sau khi nang quyen
+    - name: Confirm user after privilege escalation
       ansible.builtin.command: id -un
       become: true
       become_method: sudo
@@ -122,23 +122,23 @@ Cờ `-u` (hoặc `--user`) là tùy chọn tài khoản kết nối. Tuy nhiên
       register: elevated_identity
       changed_when: false
 
-    - name: So sanh hai danh tinh
+    - name: Compare both identities
       ansible.builtin.debug:
-        msg: "Ket noi={{ login_identity.stdout }}, thuc thi nang quyen={{ elevated_identity.stdout }}"
+        msg: "Connection={{ login_identity.stdout }}, escalated execution={{ elevated_identity.stdout }}"
 ```
 
-Với SSH đăng nhập thành công bằng `deploy` và `sudo` được cấu hình cho phép, kết quả mong đợi:
+With SSH succeeding as `deploy` and `sudo` properly permitted, the expected output is:
 
 ```text
-Ket noi=deploy, thuc thi nang quyen=root
+Connection=deploy, escalated execution=root
 ```
 
-`changed_when: false` đánh dấu các tác vụ `id -un` là chỉ đọc. Tác vụ `debug` hiển thị biến đã thu thập; việc in thông báo tại máy điều khiển không phải bằng chứng rằng `debug` đã chạy trực tiếp trên máy đích.
+`changed_when: false` marks the `id -un` tasks as read-only. The `debug` task displays the collected variables; printing output on the control node is not proof that `debug` itself ran remotely on the target machine.
 
-Khi triển khai thực tế, chỉ cần áp dụng `become: true` cho tác vụ thực sự đòi hỏi quyền cao:
+In production deployments, apply `become: true` only to tasks that genuinely require elevated rights:
 
 ```yaml
-- name: Dam bao nginx duoc cai dat
+- name: Ensure nginx is installed
   ansible.builtin.package:
     name: nginx
     state: present
@@ -146,37 +146,37 @@ Khi triển khai thực tế, chỉ cần áp dụng `become: true` cho tác v�
   become_user: root
 ```
 
-Module `package` cần môi trường có trình quản lý gói phù hợp; ví dụ này minh họa phạm vi nâng quyền và có thể thay đổi máy đích nếu chạy thật.
+The `package` module requires an environment with a compatible package manager; this example illustrates escalation scope and will modify target machines if run for real.
 
-### 3.2. Nâng quyền ở cấp play
+### 3.2. Escalating at the Play Level
 
-Khi đa số tác vụ đều cần một danh tính khác, có thể bật `become` cho toàn bộ play rồi tắt ở các tác vụ riêng:
+When most tasks require another identity, you can enable `become` for the entire play and turn it off on individual tasks:
 
 ```yaml
-- name: Quan ly dich vu he thong
+- name: Manage system services
   hosts: web
   become: true
   become_user: root
   tasks:
-    - name: Dam bao nginx dang chay
+    - name: Ensure nginx is running
       ansible.builtin.service:
         name: nginx
         state: started
 
-    - name: Xem danh tinh SSH khong nang quyen
+    - name: Check unescalated SSH identity
       ansible.builtin.command: id -un
       become: false
       changed_when: false
 ```
 
-Từ khóa `become` ở cấp task ghi đè từ khóa cùng loại ở cấp play. **Ngoại lệ quan trọng:** nếu inventory hoặc `vars` định nghĩa `ansible_become: true`, biến này có thể ghi đè cả `become: false` trong task do cơ chế ưu tiên biến của Ansible. Vì vậy, khi cần tách rõ từng tác vụ có và không có nâng quyền, nên tránh đặt `ansible_become: true` bao trùm cả nhóm mà không có chủ đích.
+The task-level `become` keyword overrides the corresponding play-level keyword. **Important exception:** if the inventory or `vars` defines `ansible_become: true`, that variable can override even a task's `become: false` due to Ansible's variable precedence rules. Therefore, when you need clear separation between regular and escalated tasks, avoid setting `ansible_become: true` broadly across a group unintentionally.
 
-### 3.3. Chạy dưới tài khoản dịch vụ, không nhất thiết là root
+### 3.3. Running Under a Service Account, Not Necessarily Root
 
-`become_user` có thể là tài khoản dịch vụ như `appsvc` nếu cơ chế nâng quyền cho phép:
+`become_user` can be a service account such as `appsvc` if the escalation mechanism allows it:
 
 ```yaml
-- name: Doc thu muc cua ung dung bang appsvc
+- name: Read application directory as appsvc
   ansible.builtin.command: id -un
   become: true
   become_method: sudo
@@ -185,67 +185,67 @@ Từ khóa `become` ở cấp task ghi đè từ khóa cùng loại ở cấp pl
   changed_when: false
 ```
 
-Điều kiện là tài khoản SSH có quyền đổi sang `appsvc`. Khi cả tài khoản kết nối và `become_user` đều không phải `root`, Ansible có thể cần ACL để tài khoản đích đọc tệp module tạm thời; lỗi “Failed to set permissions on the temporary files” thường liên quan đến tình huống này. Kiểm tra hỗ trợ `setfacl`/ACL của hệ thống, hạn chế giải pháp làm tệp tạm có thể đọc công khai vì nguy cơ lộ dữ liệu.
+The requirement is that the SSH account has permission to switch to `appsvc`. When both the connection account and `become_user` are non-`root`, Ansible may need ACLs so the target account can read temporary module files; errors like "Failed to set permissions on the temporary files" often stem from this scenario. Verify system support for `setfacl`/ACLs and avoid workarounds that make temporary files world-readable due to data-exposure risks.
 
-## 4. Ba nơi thường đặt cấu hình
+## 4. Three Common Places to Configure These Settings
 
-Bạn có thể chọn một cách cấu hình thống nhất hoặc phối hợp theo nhu cầu. Các tên thuộc hai nhóm **từ khóa playbook** và **biến kết nối** không có mức ưu tiên giống nhau.
+You can pick one consistent configuration pattern or combine them as needed. Names belonging to **playbook keywords** and **connection variables** do not share the same precedence level.
 
-| Nơi khai báo | Tài khoản kết nối | Bật nâng quyền | Tài khoản thực thi đích |
+| Declaration Location | Connection Account | Enable Escalation | Target Execution Account |
 | --- | --- | --- | --- |
-| Play/task YAML (từ khóa) | `remote_user: deploy` | `become: true` | `become_user: root` |
-| Inventory / host vars / group vars (biến) | `ansible_user: deploy` | `ansible_become: true` | `ansible_become_user: root` |
-| Dòng lệnh `ansible-playbook` | `-u deploy` | `-b` hoặc `--become` | `--become-user root` |
+| Play/task YAML (keywords) | `remote_user: deploy` | `become: true` | `become_user: root` |
+| Inventory / host vars / group vars (variables) | `ansible_user: deploy` | `ansible_become: true` | `ansible_become_user: root` |
+| `ansible-playbook` CLI | `-u deploy` | `-b` or `--become` | `--become-user root` |
 
-Ví dụ khi muốn đặt nâng quyền theo từng máy trong inventory:
+Example setting escalation per machine in the inventory:
 
 ```ini
 [web]
 web01 ansible_host=192.0.2.10 ansible_user=deploy ansible_become=true ansible_become_user=root
 ```
 
-Khi dùng `ansible_become=true`, các tác vụ trên host này sẽ nhận giá trị bật nâng quyền từ biến, kể cả khi một số task có từ khóa `become: false` với ưu tiên thấp hơn. Cách cấu hình này phù hợp khi **toàn bộ** thao tác có cùng chính sách quyền; cách bật theo từng task phù hợp hơn nếu cần phân tách thao tác thường và thao tác đặc quyền.
+With `ansible_become=true`, tasks on this host receive escalation enabled from the variable, even if certain tasks specify `become: false` at lower precedence. This style fits when **all** operations follow the same privilege policy; task-level escalation fits better when separating unprivileged and privileged steps.
 
-Thứ tự ưu tiên *theo nhóm nguồn cấu hình*, từ thấp đến cao, là:
+The precedence order *across configuration source groups*, from lowest to highest, is:
 
 ```text
-ansible.cfg / môi trường
+ansible.cfg / environment
         <
-tham số dòng lệnh (ví dụ -u, -b)
+command-line options (e.g., -u, -b)
         <
-từ khóa playbook (remote_user, become, become_user)
+playbook keywords (remote_user, become, become_user)
         <
-biến Ansible (ansible_user, ansible_become, ansible_become_user)
+Ansible variables (ansible_user, ansible_become, ansible_become_user)
 ```
 
-Giữa các biến còn có thứ tự ưu tiên riêng (biến nhóm, host, play, task, `-e`...). **Không giả định `-u` hoặc `-b` luôn thắng inventory.** Chẳng hạn, `-u admin` có thể không thay được `ansible_user=deploy` đã gán trong host vars. Nếu cần giải quyết một giá trị bị ghi đè, kiểm tra nguồn khai báo và phạm vi biến trước.
+Among variables themselves, there is also an internal precedence order (group vars, host vars, play vars, task vars, `-e`, etc.). **Do not assume `-u` or `-b` always beats the inventory.** For instance, `-u admin` may not override `ansible_user=deploy` set in host vars. To resolve an overridden value, check declaration sources and variable scopes first.
 
-## 5. Xác thực SSH khác xác thực nâng quyền
+## 5. SSH Authentication Differs from Escalation Authentication
 
-| Thành phần | Dùng ở đâu? | Cách khai báo thường gặp |
+| Component | Where Used? | Common Declaration |
 | --- | --- | --- |
-| SSH private key | Máy điều khiển xác thực tài khoản kết nối. | `ansible_ssh_private_key_file` hoặc `--private-key` |
-| SSH password | Xác thực khi kết nối nếu máy không dùng SSH key. | `--ask-pass` (`-k`) hoặc biến `ansible_password` |
-| Become password | Xác thực cho `sudo`/`su`/plugin nâng quyền nếu cần. | `--ask-become-pass` (`-K`) hoặc `ansible_become_password` |
+| SSH private key | Control node authenticating the connection account. | `ansible_ssh_private_key_file` or `--private-key` |
+| SSH password | Authentication on connect if the machine does not use SSH keys. | `--ask-pass` (`-k`) or `ansible_password` variable |
+| Become password | Authentication for `sudo`/`su`/escalation plugin if required. | `--ask-become-pass` (`-K`) or `ansible_become_password` |
 
-Ví dụ chạy playbook với kết nối SSH key và yêu cầu nhập mật khẩu `sudo`:
+Example running a playbook with SSH key authentication and prompting for the `sudo` password:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini playbooks/accounts-demo.yml --ask-become-pass
 ```
 
-Với `sudo`, mật khẩu được hỏi thông thường là mật khẩu của **tài khoản đang yêu cầu sudo** (ví dụ `deploy`), tùy chính sách sudo/PAM. `become_user: root` **không đồng nghĩa** với việc nhập mật khẩu đăng nhập của `root`.
+With `sudo`, the password prompted is normally the password of the **account invoking sudo** (e.g., `deploy`), depending on sudo/PAM policy. `become_user: root` **does not mean** entering the `root` login password.
 
-Ngoài ra:
+In addition:
 
-- `-K` chỉ yêu cầu nhập mật khẩu nâng quyền; **nó không tự bật `become`**.
-- `-b` bật nâng quyền; **nó không tự cung cấp mật khẩu**.
-- `-k` là mật khẩu kết nối SSH, khác mục đích với `-K`.
-- Cờ `-K` nhập **một mật khẩu cho lần gọi lệnh**, có thể không phù hợp nếu nhiều máy cần mật khẩu sudo khác nhau.
+- `-K` only prompts for the escalation password; **it does not enable `become` by itself**.
+- `-b` enables escalation; **it does not supply a password by itself**.
+- `-k` is the SSH connection password, distinct in purpose from `-K`.
+- The `-K` flag supplies **one password per command invocation**, which may be unsuitable if different machines require different sudo passwords.
 
-Trong môi trường không tương tác như CI/CD, nếu cần dùng `ansible_become_password`, không ghi trực tiếp mật khẩu trong inventory hoặc commit lên Git. Có thể quản lý biến bí mật qua Ansible Vault hoặc hệ thống cấp phát bí mật của tổ chức và chỉ giải mã trong phạm vi công việc được ủy quyền.
+In non-interactive environments such as CI/CD, if `ansible_become_password` is required, do not write plaintext passwords in inventories or commit them to Git. Manage secret variables using Ansible Vault or your organization's secret provider and decrypt them only within authorized job scopes.
 
-Ví dụ tham chiếu biến đã được lưu trong một tệp Vault được quản lý riêng:
+Example referencing a variable stored in a separately managed Vault file:
 
 ```yaml
 # group_vars/web.yml
@@ -254,87 +254,87 @@ ansible_become_user: root
 ansible_become_password: "{{ vault_web_become_password }}"
 ```
 
-`vault_web_become_password` phải được cung cấp an toàn từ tệp Vault hoặc nguồn bí mật được phép sử dụng. Đoạn trên chỉ minh họa **tham chiếu** biến, không chứa mật khẩu. Tránh bật `debug` hoặc `-vvv` rồi chia sẻ log khi đang xử lý dữ liệu đăng nhập nhạy cảm.
+`vault_web_become_password` must be provided securely from a Vault file or an authorized secret source. The snippet above only illustrates **referencing** a variable and contains no password. Avoid enabling `debug` or `-vvv` and sharing logs when handling sensitive login credentials.
 
-## 6. Vận hành an toàn với quyền cần thiết
+## 6. Operating Safely with Required Privileges
 
-Tách tài khoản đem lại giá trị rõ nhất khi chính sách SSH, `sudo` và cách viết playbook cùng hỗ trợ:
+Separating accounts delivers the clearest value when SSH policy, `sudo` configuration, and playbook structure reinforce each other:
 
-1. **Sử dụng tài khoản kết nối riêng cho tự động hóa.** Quản lý SSH key theo nhóm công việc, phân quyền thư mục `~/.ssh` và luân chuyển hoặc thu hồi khóa khi cần.
-2. **Quản lý quyền đổi danh tính trên máy đích.** Tài khoản `deploy` phải được phép `sudo` (hoặc phương thức được chọn) sang người dùng đích; Ansible không thể tự cấp đặc quyền chỉ bằng `become: true`.
-3. **Nâng quyền theo phạm vi tác vụ.** Các bước đọc trạng thái không cần quyền quản trị nên chạy với quyền thường. Chỉ tác vụ thay đổi hệ thống mới bật `become` khi có nhu cầu.
-4. **Kiểm soát quyền của tài khoản có thể become.** Đổi sang `root` vẫn trao quyền rất lớn cho module chạy; cần giới hạn máy đích, người được sửa playbook, secrets và luồng phê duyệt vận hành.
-5. **Theo dõi và kiểm chứng.** Giữ nhật ký SSH/`sudo` phù hợp chính sách hệ thống, đồng thời ghi rõ vai trò của tài khoản kết nối và tài khoản thực thi trong tài liệu vận hành.
+1. **Use a dedicated connection account for automation.** Manage SSH keys per job role, enforce permissions on `~/.ssh`, and rotate or revoke keys as needed.
+2. **Manage identity-switching permissions on target machines.** The `deploy` account must be permitted to `sudo` (or use the chosen method) to the target user; Ansible cannot grant itself privileges merely with `become: true`.
+3. **Escalate per task scope.** Read-only status checks that do not need administrative privileges should run as a regular user. Only system-modifying tasks should enable `become` when needed.
+4. **Control accounts capable of becoming root.** Switching to `root` still grants broad power to executed modules; restrict target machines, playbook editors, secrets, and operational approval flows.
+5. **Audit and verify.** Maintain SSH/`sudo` logs per system policy, and clearly document the roles of connection accounts and execution accounts in operational runbooks.
 
-Cần hiểu một giới hạn thực tế: Ansible thường tải và chạy module có tên file tạm thay đổi, nên chỉ cho phép `sudo` một vài lệnh hệ thống cố định có thể không đủ để Ansible hoạt động. Chính sách quyền nên được thiết kế và thử nghiệm trên môi trường được quản lý, thay vì mặc định cấp `NOPASSWD: ALL` cho mọi tài khoản và mọi máy.
+Note a practical constraint: Ansible typically uploads and executes modules using temporary filenames that vary across runs, so allowing `sudo` on only a few fixed system binaries may prevent Ansible from working. Privilege policies should be designed and tested in managed environments rather than granting `NOPASSWD: ALL` by default for every account and machine.
 
-## 7. Kiểm tra và xử lý sự cố
+## 7. Verification and Troubleshooting
 
-Trước khi thay đổi cấu hình hệ thống, xác nhận ba điều: SSH đăng nhập được, tài khoản đó được phép đổi quyền và module thực sự chạy với danh tính mong muốn.
+Before modifying system configurations, verify three things: SSH can log in, the account is permitted to switch privileges, and modules actually run under the intended identity.
 
-**Bước 1 — Thử kết nối mà chưa nâng quyền:**
+**Step 1 — Test connectivity without escalation:**
 
 ```bash
 ansible -i inventory/hosts.ini web -m ansible.builtin.ping
 ```
 
-Nếu bước này thất bại, kiểm tra DNS/IP, SSH key, `ansible_user`, cổng SSH và Python trên máy đích. Lỗi xác thực SSH cần được xử lý trước khi điều tra `sudo`.
+If this step fails, check DNS/IP, SSH key, `ansible_user`, SSH port, and Python on the target machine. SSH authentication errors must be resolved before investigating `sudo`.
 
-**Bước 2 — Xem danh tính đang thực thi không nâng quyền:**
+**Step 2 — Check the execution identity without escalation:**
 
 ```bash
 ansible -i inventory/hosts.ini web -m ansible.builtin.command -a 'id -un'
 ```
 
-**Bước 3 — Xem danh tính đang thực thi sau khi nâng quyền:**
+**Step 3 — Check the execution identity after escalation:**
 
 ```bash
 ansible -i inventory/hosts.ini web -m ansible.builtin.command -a 'id -un' --become --become-user root --ask-become-pass
 ```
 
-Các lệnh này là dạng *ad hoc*, không làm thay đổi trạng thái hệ thống đích. Tuy nhiên, nếu inventory đặt `ansible_become: true`, kể cả lệnh ở Bước 1 và Bước 2 cũng có thể chịu tác động của cấu hình nâng quyền. Trong trường hợp đó, nên thử trên inventory chuyên dùng hoặc playbook kiểm tra được cấu hình rõ ràng, và xem lại nguồn biến trước khi kết luận.
+These commands are *ad hoc* and do not alter target system state. However, if the inventory sets `ansible_become: true`, even Steps 1 and 2 may be affected by the escalation configuration. In that case, test against a dedicated inventory or an explicit diagnostic playbook, and review variable sources before drawing conclusions.
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Causes | Verification Step |
 | --- | --- | --- |
-| `Permission denied (publickey)` | Sai SSH key, tài khoản kết nối hoặc chính sách SSH. | Xác minh `ansible_user`, private key, `authorized_keys` và kết nối SSH. |
-| `Missing sudo password` | Tác vụ cần mật khẩu sudo nhưng chưa được cung cấp. | Dùng `-K` để thử tương tác; với automation, cung cấp secret phù hợp qua Vault. |
-| `user is not in the sudoers file` / `not allowed to run sudo` | Tài khoản kết nối không được máy đích cho phép đổi quyền. | Kiểm tra chính sách `sudo` với quản trị viên; không giải quyết bằng cách chỉ sửa `become_user`. |
-| Kết quả vẫn là `deploy` khi mong đợi `root` | Chưa bật `become`, task bị tắt nâng quyền hoặc cấu hình khác ghi đè. | Xem `become`, `ansible_become`, `become_user` và thực thi `id -un`. |
-| Lệnh `-u admin` vẫn đăng nhập bằng `deploy` | Biến kết nối `ansible_user` có mức ưu tiên cao hơn tùy chọn CLI. | Kiểm tra inventory, host/group vars và biến bổ sung. |
-| Lỗi quyền tệp module tạm khi chuyển từ `deploy` sang `appsvc` | Hai tài khoản đều không có đặc quyền, thiếu ACL hoặc chính sách thư mục tạm không phù hợp. | Kiểm tra `setfacl` và quyền truy cập tệp tạm, tránh cấu hình tệp tạm world-readable. |
-| `sudo: a password is required` hoặc lệnh treo | Cơ chế nâng quyền cần mật khẩu/chưa có kênh nhập phù hợp. | Kiểm tra quyền sudo và dùng `--ask-become-pass` khi chạy tương tác. |
+| `Permission denied (publickey)` | Wrong SSH key, connection account, or SSH policy. | Verify `ansible_user`, private key, `authorized_keys`, and SSH connection. |
+| `Missing sudo password` | Task requires sudo password but none was supplied. | Use `-K` for interactive tests; for automation, supply the secret via Vault. |
+| `user is not in the sudoers file` / `not allowed to run sudo` | Connection account is not permitted by the target machine to switch privileges. | Review `sudo` policy with an administrator; do not attempt to fix just by editing `become_user`. |
+| Output remains `deploy` when expecting `root` | `become` not enabled, task disabled escalation, or another setting overrides it. | Inspect `become`, `ansible_become`, `become_user`, and run `id -un`. |
+| `-u admin` still logs in as `deploy` | Connection variable `ansible_user` has higher precedence than the CLI option. | Check inventory, host/group vars, and extra vars. |
+| Temporary module file permission error switching from `deploy` to `appsvc` | Both accounts are unprivileged, missing ACLs, or temp dir policy mismatch. | Check `setfacl` and temp file access; avoid world-readable temp files. |
+| `sudo: a password is required` or command hangs | Escalation mechanism requires a password or lacks a usable input channel. | Verify sudo rights and use `--ask-become-pass` during interactive runs. |
 
-Khi cần điều tra thêm, có thể chạy `ansible-playbook ... -v` và kiểm tra `ansible-inventory -i inventory/hosts.ini --host web01` để thấy biến inventory đã được hợp nhất. Không chia sẻ đầu ra inventory/log trước khi rà soát các trường có thể chứa bí mật; mức verbose cao có thể làm lộ thông tin nhạy cảm trong một số tác vụ.
+When deeper investigation is needed, run `ansible-playbook ... -v` and inspect `ansible-inventory -i inventory/hosts.ini --host web01` to see merged inventory variables. Do not share inventory or log output before reviewing fields that might contain secrets; high verbosity can expose sensitive information in certain tasks.
 
-## 8. Bài thực hành: chứng minh hai danh tính khác nhau
+## 8. Practice Lab: Proving Two Distinct Identities
 
-**Bối cảnh:** Một máy Linux thử nghiệm có tài khoản `deploy` đăng nhập được bằng SSH key. Người quản trị đã cho phép tài khoản này dùng `sudo` theo chính sách của phòng lab. Bạn muốn quản lý dịch vụ bằng Ansible nhưng không đăng nhập SSH trực tiếp bằng `root`.
+**Context:** A test Linux machine has a `deploy` account that logs in with an SSH key. An administrator has permitted this account to use `sudo` under lab policy. You want to manage services with Ansible without logging in directly as `root` over SSH.
 
-1. Tạo `inventory/hosts.ini` như ví dụ ở mục 2 và thay IP, đường dẫn private key cho đúng máy thử nghiệm.
-2. Tạo `playbooks/accounts-demo.yml` như mục 3.1.
-3. Chạy playbook:
+1. Create `inventory/hosts.ini` as in section 2 and substitute the IP and private key path for your test machine.
+2. Create `playbooks/accounts-demo.yml` as in section 3.1.
+3. Run the playbook:
 
    ```bash
    ansible-playbook -i inventory/hosts.ini playbooks/accounts-demo.yml --ask-become-pass
    ```
 
-4. Xác nhận đầu ra `Ket noi=deploy, thuc thi nang quyen=root`. Nếu không khớp, xem lại biến `ansible_user`, `ansible_become` và chính sách `sudo` trên máy đích.
-5. Thử bỏ `become: true` trong **tác vụ thứ hai** (hoặc đổi thành `false` khi không có biến `ansible_become` mức ưu tiên cao hơn). Khi đó, `id -un` của hai tác vụ sẽ cùng trả về `deploy`.
-6. Khôi phục `become: true`. Thử chỉ đặt `become_user: root` mà không bật `become`, rồi quan sát vì sao chỉ khai báo người dùng đích không đủ.
+4. Confirm the output `Connection=deploy, escalated execution=root`. If it does not match, inspect `ansible_user`, `ansible_become`, and the `sudo` policy on the target machine.
+5. Try removing `become: true` in the **second task** (or changing it to `false` when no higher-precedence `ansible_become` variable is set). Both tasks' `id -un` outputs should now return `deploy`.
+6. Restore `become: true`. Try setting only `become_user: root` without enabling `become`, and observe why specifying the target user alone is insufficient.
 
-Nếu máy thử nghiệm có `sudo` cho phép nâng quyền không cần mật khẩu, bạn có thể bỏ `--ask-become-pass`. Ngược lại, thao tác sẽ thất bại nếu tài khoản `deploy` không có quyền cần thiết; đó là kết quả xác minh chính sách, không phải lỗi cú pháp Ansible.
+If your test machine allows passwordless `sudo`, you can omit `--ask-become-pass`. Conversely, the operation will fail if `deploy` lacks the required rights; that is a valid policy verification result, not an Ansible syntax error.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `ansible_user: deploy` và `become_user: root` đóng vai trò khác nhau thế nào?
-2. Vì sao `become_user: root` không làm tác vụ tự nâng quyền?
-3. `-k` và `-K` yêu cầu hai loại thông tin xác thực nào?
-4. Trong trường hợp inventory chứa `ansible_become: true`, vì sao một task có `become: false` vẫn có thể chạy với quyền nâng cao?
-5. Khi cả `deploy` và `appsvc` đều là người dùng không đặc quyền, vấn đề nào có thể xuất hiện khi Ansible cần chuyển sang `appsvc`?
+1. How do `ansible_user: deploy` and `become_user: root` serve different roles?
+2. Why does `become_user: root` not escalate a task by itself?
+3. Which two kinds of credentials do `-k` and `-K` prompt for?
+4. When an inventory contains `ansible_become: true`, why can a task with `become: false` still run with elevated privileges?
+5. When both `deploy` and `appsvc` are unprivileged users, what issue can appear when Ansible needs to switch to `appsvc`?
 
-**Gợi ý:** (1) Tài khoản đăng nhập và danh tính chạy tác vụ; (2) phải kích hoạt `become`; (3) mật khẩu kết nối SSH và mật khẩu nâng quyền; (4) biến kết nối ưu tiên hơn từ khóa playbook; (5) quyền truy cập tệp module tạm và yêu cầu ACL.
+**Hints:** (1) Login account vs. task execution identity; (2) `become` must be enabled; (3) SSH connection password vs. privilege escalation password; (4) connection variables take precedence over playbook keywords; (5) temporary module file permissions and ACL requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Understanding privilege escalation: become](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html)
 - [Ansible — Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html)

@@ -1,30 +1,30 @@
-# Phân biệt plugin database với dữ liệu thuộc plugin khác
+# Distinguishing a Plugin Database from Data Owned by Other Plugins
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Plugin backend**, bạn có thể:
+After completing this lesson in the **Plugin backend** chapter, you will be able to:
 
-1. Giải thích vì sao Backstage cấp một logical database riêng cho từng backend plugin.
-2. Phân biệt database do plugin sở hữu với database server/cluster mà nhiều plugin cùng sử dụng.
-3. Dùng Database Service để lấy Knex client cho dữ liệu thuộc plugin.
-4. Cấu hình database mặc định và override connection theo plugin ID.
-5. Tạo, chạy và quản lý schema migration của plugin.
-6. Xác định khi nào cần gọi API hoặc service của plugin khác thay vì truy vấn trực tiếp bảng của plugin đó.
-7. Thiết kế quyền, connection pool, backup, migration và kiểm thử theo ranh giới sở hữu dữ liệu.
+1. Explain why Backstage provisions a dedicated logical database for each backend plugin.
+2. Distinguish a plugin-owned database from a shared database server/cluster used by multiple plugins.
+3. Use the Database Service to obtain a Knex client for plugin-owned data.
+4. Configure default database settings and override connections by plugin ID.
+5. Create, run, and manage plugin schema migrations.
+6. Determine when to call another plugin's API or service instead of querying its tables directly.
+7. Design permissions, connection pools, backups, migrations, and tests around data ownership boundaries.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, mỗi backend plugin có thể lưu trạng thái riêng, ví dụ lịch sử release, metadata tích hợp, tác vụ nền hoặc cấu hình của plugin. Backstage cung cấp Database Service để plugin có nơi lưu trữ bền vững. Tuy nhiên, một plugin không nên truy cập trực tiếp các bảng nội bộ của plugin khác chỉ vì chúng cùng nằm trên một PostgreSQL cluster. Ranh giới sở hữu dữ liệu là một phần của kiến trúc plugin và cần được giữ rõ trong code, cấu hình, migration và vận hành.
+In the **DEVOPS_BACKSTAGE** module, each backend plugin may persist its own state, such as release history, integration metadata, background tasks, or plugin configuration. Backstage provides the Database Service to give plugins durable storage. However, a plugin must never query internal tables owned by another plugin simply because they reside on the same PostgreSQL cluster. Data ownership boundaries are part of the plugin architecture and must be preserved in code, configuration, migrations, and operations.
 
-## 1. Hai khái niệm dễ nhầm: database server và plugin database
+## 1. Two Easily Confused Concepts: Database Server and Plugin Database
 
-Khi nói “mỗi plugin có database riêng”, cần phân biệt ba lớp:
+When we say "each plugin has its own database," we must distinguish three layers:
 
-| Lớp | Ý nghĩa | Ví dụ |
+| Layer | Meaning | Example |
 | --- | --- | --- |
-| Database server/cluster | Hạ tầng database vật lý hoặc dịch vụ được quản trị | PostgreSQL cluster backstage-prod-db |
-| Logical database | Database riêng được tạo bên trong server/cluster | backstage_plugin_catalog, backstage_plugin_search |
-| Plugin-owned data | Bảng và dữ liệu mà plugin quản lý trong logical database của nó | entities, search_documents, release_records |
+| Database server/cluster | Physical or managed database infrastructure | PostgreSQL cluster backstage-prod-db |
+| Logical database | Separate database created inside the server/cluster | backstage_plugin_catalog, backstage_plugin_search |
+| Plugin-owned data | Tables and records managed by a plugin in its logical database | entities, search_documents, release_records |
 
-Backstage có thể dùng chung một PostgreSQL cluster cho nhiều plugin. Database Manager mặc định tạo logical database bằng cách ghép prefix backstage_plugin_ với plugin ID. Như vậy, catalog và search có database riêng dù cùng kết nối tới một cluster PostgreSQL.
+Backstage can share a single PostgreSQL cluster across many plugins. By default, the Database Manager creates logical databases by combining the prefix backstage_plugin_ with the plugin ID. Thus, catalog and search have separate logical databases even while connecting to the same PostgreSQL cluster.
 
 ```mermaid
 flowchart TB
@@ -45,48 +45,48 @@ flowchart TB
   R["Release backend"] --> REL
 ```
 
-Ranh giới này đem lại một số lợi ích:
+This boundary provides several benefits:
 
-- Một plugin có thể thay đổi schema và chạy migration theo vòng đời riêng.
-- Tên bảng không xung đột với bảng của plugin khác.
-- Có thể cấu hình connection, credentials, pool và loại database khác nhau theo plugin.
-- Có thể backup, restore, phân quyền và điều tra sự cố theo phạm vi nhỏ hơn.
-- Plugin có thể được triển khai ở backend instance riêng mà không cần chia sẻ bảng nội bộ.
+- A plugin can evolve its schema and run migrations on its own lifecycle.
+- Table names cannot collide with tables from other plugins.
+- Connections, credentials, pools, and even database engines can be configured per plugin.
+- Backups, restores, permissions, and incident investigations can be scoped more narrowly.
+- Plugins can be deployed in separate backend instances without sharing internal tables.
 
-**Database riêng không nhất thiết là máy chủ riêng.** Một cluster có thể chứa nhiều logical database; các database đó vẫn dùng chung CPU, memory, disk, network và giới hạn connection của cluster. Muốn cô lập tài nguyên mạnh hơn, có thể dùng instance/cluster riêng cho một nhóm plugin có tải hoặc yêu cầu bảo mật đặc biệt.
+**A separate logical database does not necessarily mean a separate server.** A single cluster can host many logical databases, which still share CPU, memory, disk, network, and cluster connection limits. When stronger resource isolation is required, dedicate a separate instance/cluster to plugins with heavy workloads or special security requirements.
 
-## 2. Plugin database lưu loại dữ liệu nào?
+## 2. What Kind of Data Does a Plugin Database Store?
 
-Một plugin nên sở hữu dữ liệu mà nó tạo ra và chịu trách nhiệm về vòng đời. Ví dụ:
+A plugin should own the data it produces and manages throughout its lifecycle. For example:
 
-| Plugin | Dữ liệu plugin có thể sở hữu | Nguồn dữ liệu khác mà plugin có thể tham chiếu |
+| Plugin | Data the plugin may own | Other data sources the plugin may reference |
 | --- | --- | --- |
-| Catalog | Trạng thái xử lý entity, quan hệ đã tính toán và metadata phục vụ Catalog | SCM repository, file catalog-info.yaml, hệ thống danh tính |
-| Search | Search documents, index metadata và trạng thái indexing | Catalog entities, TechDocs content, tài liệu từ plugin khác |
-| Auth | Thông tin và trạng thái phục vụ xác thực theo cấu hình | Identity provider như OIDC/SAML |
-| Scaffolder | Task state, log và trạng thái tác vụ tạo project | Git provider, template repository, Catalog |
-| TechDocs | Metadata phục vụ TechDocs backend nếu có | Markdown source, SCM, object storage |
-| Release plugin tùy chỉnh | Lịch sử release được đồng bộ, mapping deployment và trạng thái tác vụ | CI/CD API, Catalog entity reference |
+| Catalog | Entity processing state, computed relations, and Catalog metadata | SCM repositories, catalog-info.yaml files, identity systems |
+| Search | Search documents, index metadata, and indexing state | Catalog entities, TechDocs content, documents from other plugins |
+| Auth | Authentication state and metadata per configuration | Identity providers such as OIDC/SAML |
+| Scaffolder | Task state, logs, and project creation job status | Git providers, template repositories, Catalog |
+| TechDocs | TechDocs backend metadata if applicable | Markdown sources, SCM, object storage |
+| Custom Release plugin | Synced release history, deployment mappings, and task state | CI/CD APIs, Catalog entity references |
 
-Không phải mọi dữ liệu mà plugin hiển thị đều thuộc sở hữu của plugin đó. Ví dụ, Release plugin có thể cần Component và owner từ Catalog để hiển thị release theo service. Catalog mới là nơi quản lý entity metadata; Release plugin chỉ cần lưu entity reference và thông tin release do chính nó quản lý.
+Not every piece of data displayed by a plugin belongs to that plugin. For instance, the Release plugin may need a Component and its owner from Catalog to display releases by service. Catalog is the owner of entity metadata; the Release plugin only needs to store entity references and the release information it manages itself.
 
-### Quy tắc xác định chủ sở hữu
+### Rules for Determining Data Ownership
 
-Trước khi tạo bảng, hãy trả lời:
+Before creating a table, answer:
 
-1. Hệ thống nào là nguồn dữ liệu chính thức (system of record)?
-2. Plugin nào chịu trách nhiệm tạo, cập nhật và xóa dữ liệu?
-3. Dữ liệu này có cần lưu bền vững hay chỉ là cache có thể dựng lại?
-4. Plugin khác cần dữ liệu nào và có thể lấy qua API/service nào?
-5. Nếu schema thay đổi, nhóm nào chịu trách nhiệm migration và tương thích?
+1. Which system is the official source of truth (system of record)?
+2. Which plugin is responsible for creating, updating, and deleting the data?
+3. Does this data need durable storage, or is it rebuildable cache?
+4. What data do other plugins need, and through which API/service can they fetch it?
+5. When the schema changes, which team owns migrations and compatibility?
 
-Nếu dữ liệu thuộc một plugin khác, plugin hiện tại thường chỉ lưu reference hoặc bản cache có thời hạn. Không sao chép toàn bộ bảng của plugin khác để tiện join, vì bản sao có thể lỗi thời và tạo ra hai nguồn sự thật.
+If data belongs to another plugin, the current plugin should normally store only a reference or a time-bounded cache. Never copy another plugin's entire tables just to perform convenient joins, as copies go stale and create two competing sources of truth.
 
-## 3. Database Service và phạm vi dữ liệu của plugin
+## 3. Database Service and Plugin Data Scope
 
-Trong backend system mới, plugin yêu cầu coreServices.database. Service trả về một Knex client gắn với cấu hình database trong app-config.yaml. Database Service có phạm vi theo plugin; mục đích là cấp cho mỗi plugin một data store riêng và khuyến khích plugin tránh phụ thuộc trực tiếp vào database của plugin khác.
+In the new backend system, a plugin requests coreServices.database. The service returns a Knex client bound to the database configuration in app-config.yaml. The Database Service is plugin-scoped; its goal is to give each plugin an isolated data store and encourage plugins to avoid depending directly on another plugin's database.
 
-Ví dụ backend plugin:
+Backend plugin example:
 
 ```ts
 import {
@@ -107,7 +107,7 @@ export const releasePlugin = createBackendPlugin({
 
         logger.info('Release plugin database is ready');
 
-        // Chuyển knex vào model/repository thuộc sở hữu của Release plugin.
+        // Pass knex into a model/repository owned by the Release plugin.
         const releaseStore = new ReleaseStore(knex);
         await releaseStore.initialize();
       },
@@ -118,22 +118,22 @@ export const releasePlugin = createBackendPlugin({
 export default releasePlugin;
 ```
 
-Trong ví dụ:
+In this example:
 
-- pluginId là release và xác định danh tính plugin.
-- coreServices.database là dependency do backend system cung cấp.
-- database.getClient() trả về Knex client của plugin hiện tại.
-- ReleaseStore là lớp repository do Release plugin quản lý.
+- pluginId is release and identifies the plugin.
+- coreServices.database is the dependency provided by the backend system.
+- database.getClient() returns the Knex client for the current plugin.
+- ReleaseStore is the repository layer managed by the Release plugin.
 
-Không truyền Knex client của Release plugin sang Catalog hoặc Search plugin để đọc/ghi dữ liệu của chúng. Hãy coi client là chi tiết persistence nội bộ của plugin sở hữu nó.
+Never pass the Release plugin's Knex client to Catalog or Search plugins to read or write their data. Treat the client as an internal persistence detail of the owning plugin.
 
-### Không có cấu hình database thì sao?
+### What Happens Without Database Configuration?
 
-Nếu không có cấu hình backend.database, Database Service tự cấp SQLite 3 in-memory đơn giản cho plugin. Dữ liệu trong database này mất khi backend restart. Cách này tiện cho phát triển hoặc test không cần dữ liệu bền vững; không phù hợp để lưu trạng thái production.
+If backend.database is not configured, the Database Service automatically provides a simple in-memory SQLite 3 database for the plugin. Data in that database is lost whenever the backend restarts. This is convenient for local development or tests that do not require persistence, but it is unsuitable for production state.
 
-## 4. Cấu hình database dùng chung PostgreSQL cluster
+## 4. Configuring a Shared PostgreSQL Cluster
 
-Đặt cấu hình cơ sở dưới backend.database trong app-config.yaml. Ví dụ:
+Place base settings under backend.database in app-config.yaml. Example:
 
 ```yaml
 backend:
@@ -152,26 +152,26 @@ backend:
         idleTimeoutMillis: 30000
 ```
 
-Với cấu hình này, Database Manager dùng PostgreSQL client mặc định cho các plugin và tạo logical database theo prefix cùng plugin ID, ví dụ:
+With this configuration, the Database Manager uses the default PostgreSQL client for plugins and creates logical databases using the prefix plus plugin ID, such as:
 
-| Plugin ID | Database mặc định |
+| Plugin ID | Default Database |
 | --- | --- |
 | catalog | backstage_plugin_catalog |
 | search | backstage_plugin_search |
 | auth | backstage_plugin_auth |
 | release | backstage_plugin_release |
 
-Prefix mặc định của Backstage là backstage_plugin_. Có thể thay bằng prefix riêng khi nhiều Backstage deployment dùng chung một PostgreSQL cluster để tránh trùng tên database.
+Backstage's default prefix is backstage_plugin_. You can replace it with a custom prefix when multiple Backstage deployments share a PostgreSQL cluster to prevent database name collisions.
 
-Không ghi password trực tiếp vào file cấu hình được commit lên Git. Dùng biến môi trường hoặc secret manager của môi trường triển khai. Tên database và credentials trong ví dụ chỉ minh họa.
+Never write passwords directly in configuration files committed to Git. Use environment variables or the deployment environment's secret manager. Database names and credentials shown here are illustrative only.
 
-## 5. Override connection cho từng plugin
+## 5. Overriding Connections per Plugin
 
-Có thể cấu hình riêng client, connection và pool theo plugin ID bên dưới backend.database.plugin, với tên plugin làm khóa cấu hình.
+You can configure a custom client, connection, and pool per plugin ID under backend.database.plugin, using the plugin name as the config key.
 
-Khóa cấu hình phải khớp với plugin ID thực tế mà backend plugin đăng ký. Nếu client của plugin giống client mặc định hoặc không khai báo riêng, connection của plugin được mở rộng từ cấu hình cơ sở. Nếu plugin chọn client khác loại, cấu hình của plugin được dùng nguyên vẹn và không kế thừa connection của client mặc định.
+The config key must match the actual plugin ID registered by the backend plugin. If the plugin's client matches the default client or is omitted, the plugin's connection merges with the base configuration. If the plugin selects a different client type, the plugin's configuration is used as-is without inheriting the default client's connection.
 
-### Dùng cùng PostgreSQL cluster nhưng đặt tên database cụ thể
+### Using the Same PostgreSQL Cluster with Explicit Database Names
 
 ```yaml
 backend:
@@ -191,11 +191,11 @@ backend:
           database: platform_catalog_store
 ```
 
-release và catalog vẫn dùng PostgreSQL, nhưng mỗi plugin có logical database được chỉ định. Cấu hình connection theo plugin hữu ích khi database được tạo sẵn bởi Terraform/CloudFormation hoặc khi tên database được cấp từ hệ thống hạ tầng.
+release and catalog still use PostgreSQL, but each plugin connects to a designated logical database. Per-plugin connection configuration is useful when databases are pre-provisioned via Terraform/CloudFormation or when database names are assigned by infrastructure teams.
 
-### Dùng client khác cho một plugin
+### Using a Different Client for One Plugin
 
-Có thể dùng PostgreSQL cho phần lớn plugin và SQLite in-memory cho một plugin chỉ cần dữ liệu tạm thời:
+You can use PostgreSQL for most plugins and in-memory SQLite for a plugin that needs only ephemeral data:
 
 ```yaml
 backend:
@@ -208,11 +208,11 @@ backend:
         connection: ':memory:'
 ```
 
-Khi client override của plugin khác với client mặc định, cấu hình connection của plugin được dùng nguyên vẹn, không kế thừa connection PostgreSQL mặc định. Chỉ cài driver thực sự được sử dụng trong backend package.
+When a plugin's client override differs from the default client, the plugin's connection configuration is used verbatim without inheriting the default PostgreSQL connection. Only install the database drivers actually used in the backend package.
 
-### Cấu hình pool riêng cho plugin
+### Configuring a Dedicated Pool per Plugin
 
-Một plugin có lượng truy cập lớn có thể cần pool khác:
+A high-traffic plugin may require a different pool configuration:
 
 ```yaml
 backend:
@@ -231,15 +231,15 @@ backend:
             idleTimeoutMillis: 30000
 ```
 
-Mỗi plugin gọi getClient() nhận một Knex connection pool. PostgreSQL/MySQL pool mặc định min: 0; Database Service không chạy truy vấn định kỳ để giữ kết nối idle. Có thể bật backend.database.keepalive: true nếu môi trường database yêu cầu periodic SELECT 1, nhưng mặc định là false.
+Each plugin calling getClient() receives its own Knex connection pool. PostgreSQL/MySQL pools default to min: 0; the Database Service does not run periodic queries to keep idle connections alive. You can enable backend.database.keepalive: true if your database environment requires periodic SELECT 1 checks, though it is false by default.
 
-Khi tính max, phải tính tổng số connection có thể mở trên tất cả plugin và backend replica. Ví dụ 8 plugin, mỗi plugin pool max 5, chạy 3 backend replicas có thể tạo ra tải connection lớn hơn nhiều so với con số 5 của một pool.
+When sizing max, calculate total open connections across all plugins and backend replicas. For example, 8 plugins with pool max 5 running across 3 backend replicas can create far more connection load than a single pool of 5.
 
-## 6. Schema và migration thuộc trách nhiệm của plugin
+## 6. Schemas and Migrations Are the Plugin's Responsibility
 
-Database Manager quản lý kết nối và có thể tạo logical database theo cấu hình. Nó không tự thiết kế hay quản lý schema migration cho plugin. Plugin phải chịu trách nhiệm tạo bảng, nâng cấp schema và duy trì tương thích với phiên bản code của mình. Backstage built-in plugins thường dùng Knex migrations.
+The Database Manager manages connections and can create logical databases per configuration. It does not design or manage schema migrations for plugins. Each plugin is responsible for creating tables, upgrading schemas, and maintaining compatibility with its own code versions. Built-in Backstage plugins commonly use Knex migrations.
 
-Ví dụ cấu trúc package:
+Example package layout:
 
 ```text
 plugins/
@@ -254,9 +254,9 @@ plugins/
         └── 002_add_environment.js
 ```
 
-### Khởi chạy migration
+### Running Migrations
 
-Plugin có thể gọi knex.migrate.latest() trong quá trình init:
+A plugin can invoke knex.migrate.latest() during init:
 
 ```ts
 import {
@@ -295,9 +295,9 @@ export const releasePlugin = createBackendPlugin({
 });
 ```
 
-database.migrations?.skip cho phép bỏ qua migration, hữu ích khi kết nối tới database chỉ đọc hoặc khi migration được chạy bằng quy trình triển khai riêng. Nếu bỏ qua migration, phải đảm bảo schema đã được tạo đúng trước khi plugin khởi động.
+database.migrations?.skip allows skipping migrations, which is useful when connecting to a read-only database or when migrations are executed by a separate deployment step. When skipping migrations, ensure the schema is already in the expected state before starting the plugin.
 
-### Ví dụ migration tạo bảng
+### Example Table Migration
 
 File migrations/001_create_releases.js:
 
@@ -318,11 +318,11 @@ exports.down = async function down(knex) {
 };
 ```
 
-Bảng releases là dữ liệu Release plugin sở hữu. entity_ref là tham chiếu đến Catalog entity; plugin không cần sao chép toàn bộ catalog_entities hoặc đọc trực tiếp database của Catalog.
+The releases table is owned by the Release plugin. entity_ref is a reference to a Catalog entity; the plugin does not need to copy catalog_entities or read Catalog's database directly.
 
-### Đóng gói migration files
+### Packaging Migration Files
 
-Nếu plugin được publish thành package, phải bảo đảm thư mục migration được đưa vào package phát hành. Ví dụ:
+If the plugin is published as a package, ensure the migrations directory is included in the published package. For example:
 
 ```json
 {
@@ -333,20 +333,20 @@ Nếu plugin được publish thành package, phải bảo đảm thư mục mig
 }
 ```
 
-Nếu migrations/ không có trong package đã publish, plugin có thể chạy được ở monorepo nhưng thất bại sau khi cài package vào deployment khác. Kiểm tra tarball/package output trước khi phát hành.
+If migrations/ is missing from the published package, the plugin may work inside the monorepo yet fail when installed into a separate deployment. Inspect the tarball/package contents before publishing.
 
-## 7. Dữ liệu thuộc plugin khác: dùng API và contract công khai
+## 7. Data Owned by Other Plugins: Use Public APIs and Contracts
 
-Backend plugins được thiết kế hoạt động độc lập. Theo kiến trúc Backstage, plugin giao tiếp với nhau qua network; không gọi trực tiếp code nội bộ hoặc truy vấn database của plugin khác. Điều này cho phép plugin được scale hoặc triển khai ở backend instance riêng.
+Backend plugins are designed to operate independently. Under Backstage's architecture, plugins communicate over the network; they do not call internal code directly or query another plugin's database. This allows plugins to be scaled or deployed on separate backend instances.
 
-Ví dụ Release plugin cần owner của Component:
+Example where the Release plugin needs a Component's owner:
 
-- Release plugin sở hữu releases, deployment_events và mapping release.
-- Catalog sở hữu entity, owner, lifecycle và relations.
-- Release plugin lưu entity reference như component:billing/invoice-api.
-- Khi cần tên hoặc owner mới nhất, Release plugin gọi Catalog API theo contract công khai.
+- The Release plugin owns releases, deployment_events, and release mappings.
+- Catalog owns entities, owners, lifecycles, and relations.
+- The Release plugin stores an entity reference such as component:billing/invoice-api.
+- When the latest name or owner is needed, the Release plugin calls the Catalog API via its public contract.
 
-Luồng dữ liệu:
+Data flow:
 
 ```mermaid
 sequenceDiagram
@@ -354,215 +354,215 @@ sequenceDiagram
   participant DB as Release database
   participant C as Catalog API
   participant UI as Release API consumer
-  R->>DB: Đọc release theo entity_ref
+  R->>DB: Read releases by entity_ref
   DB-->>R: Release records
-  R->>C: Lấy entity theo entity_ref
-  C-->>R: Entity metadata và owner
-  R->>R: Kết hợp DTO cho API
+  R->>C: Fetch entity by entity_ref
+  C-->>R: Entity metadata and owner
+  R->>R: Assemble DTO for API
   R-->>UI: Release + Component summary
 ```
 
-Không viết query kiểu:
+Never write queries like:
 
 ```sql
--- Không nên: phụ thuộc schema nội bộ của Catalog plugin
+-- Avoid: depends on the Catalog plugin's internal schema
 SELECT name, owner
 FROM catalog_entities
 WHERE name = 'invoice-api';
 ```
 
-Tên bảng, kiểu dữ liệu và quy tắc migration của Catalog thuộc về Catalog plugin. Nếu Catalog thay đổi schema, query trực tiếp có thể hỏng dù API công khai vẫn tương thích.
+Catalog's table names, column types, and migration rules belong to the Catalog plugin. If Catalog alters its schema, direct SQL queries can break even while the public API remains compatible.
 
-### Những cách chia sẻ dữ liệu phù hợp
+### Appropriate Ways to Share Data
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Lấy entity, owner, relations từ Catalog | Gọi Catalog API/HTTP client công khai |
-| Lấy trạng thái task của Scaffolder | Gọi API của Scaffolder backend |
-| Tìm tài liệu TechDocs | Dùng API/contract TechDocs hoặc URL tài liệu được công bố |
-| Thêm Entity Provider hoặc Processor vào Catalog | Tạo backend module dùng Catalog extension point |
-| Thêm Scaffolder action | Tạo module dùng Scaffolder actions extension point |
-| Dùng logic chung của nhiều plugin | Thiết kế service/library có contract ổn định; tuân theo ranh giới giao tiếp của backend system |
-| Dữ liệu ngoài có thể dựng lại | Lưu cache hoặc bản projection trong database của plugin hiện tại, có quy tắc đồng bộ rõ ràng |
+| Fetching entities, owners, or relations from Catalog | Call the public Catalog API/HTTP client |
+| Checking Scaffolder task status | Call the Scaffolder backend API |
+| Finding TechDocs documentation | Use the published TechDocs API/contract or docs URL |
+| Adding an Entity Provider or Processor to Catalog | Create a backend module using Catalog extension points |
+| Adding a Scaffolder action | Create a module using the Scaffolder actions extension point |
+| Sharing logic across multiple plugins | Design a service/library with a stable contract respecting backend communication boundaries |
+| Rebuildable external data | Store a cache or projection in the current plugin's database with explicit sync rules |
 
-Backend module là trường hợp đặc biệt: module được cài cùng plugin mà nó mở rộng và dùng extension point của plugin đó. Module không phải cách để một plugin tùy ý đọc database của plugin khác.
+Backend modules are a special case: a module is installed alongside the plugin it extends and interacts via that plugin's extension points. Modules are not a backdoor for one plugin to read another plugin's database arbitrarily.
 
-Module mở rộng một plugin còn nhận các plugin-scoped services theo plugin ID của plugin đích. Điều này cho phép module dùng đúng service context mà plugin đích nhận, nhưng module vẫn nên thao tác qua extension point đã công bố và tuân theo quyền sở hữu schema của plugin đích; không dựa vào bảng nội bộ không có contract.
+A module extending a plugin also receives plugin-scoped services bound to the target plugin's plugin ID. This gives the module the same service context as the target plugin, yet the module should still operate through published extension points and respect the target plugin's schema ownership rather than relying on uncontracted internal tables.
 
-## 8. Khi nào nên lưu bản sao hoặc cache dữ liệu của plugin khác?
+## 8. When Should You Store a Copy or Cache of Another Plugin's Data?
 
-Đôi khi plugin cần dữ liệu ngoài để phục vụ truy vấn nhanh hoặc tránh gọi API lặp lại. Có thể lưu projection/cache trong database riêng, nhưng phải giữ rõ nguồn gốc và chính sách cập nhật.
+Sometimes a plugin needs external data for fast queries or to avoid repeated API calls. You can store a projection/cache in your own database, provided you maintain clear provenance and update policies.
 
-Ví dụ Release plugin cần hiển thị owner của 20.000 release records:
+For example, suppose the Release plugin needs to display owners for 20,000 release records:
 
-| Trường | Cách lưu |
+| Field | How to Store |
 | --- | --- |
-| entity_ref | Khóa tham chiếu chính đến Catalog |
-| release_version | Dữ liệu Release plugin sở hữu |
-| deployment_status | Dữ liệu Release plugin sở hữu hoặc đồng bộ từ CI/CD |
-| owner_ref_snapshot | Cache/projection từ Catalog, có timestamp đồng bộ |
-| owner_display_name | Cache để hiển thị, có thể refresh |
+| entity_ref | Primary reference key to Catalog |
+| release_version | Data owned by the Release plugin |
+| deployment_status | Data owned by the Release plugin or synced from CI/CD |
+| owner_ref_snapshot | Cache/projection from Catalog with a sync timestamp |
+| owner_display_name | Display cache that can be refreshed |
 
-Khi dùng projection:
+When using projections:
 
-1. Đánh dấu rõ trường nào là dữ liệu chính thức và trường nào là cache.
-2. Lưu source_updated_at hoặc synced_at để đánh giá độ cũ.
-3. Có lịch/event refresh và retry khi source API lỗi.
-4. Chấp nhận xử lý trường hợp source bị xóa hoặc đổi reference.
-5. Không cho phép bản cache ghi ngược vào database của plugin nguồn.
-6. Nếu dữ liệu nhạy cảm, kiểm tra permission trước khi lưu và trả lại cho user.
+1. Clearly distinguish authoritative fields from cached fields.
+2. Store source_updated_at or synced_at to measure staleness.
+3. Maintain scheduled/event-driven refresh and retry logic when the source API fails.
+4. Handle cases where the source entity is deleted or renamed.
+5. Never allow the cache to write back into the source plugin's database.
+6. If data is sensitive, enforce permissions before storing and returning it to users.
 
-Cache giúp tăng hiệu năng nhưng không tạo ra quyền sở hữu dữ liệu. Plugin nguồn vẫn là nơi quyết định schema và quy tắc nghiệp vụ của dữ liệu chính.
+Caching improves performance but does not confer data ownership. The source plugin remains the authority on schema and business rules for the primary data.
 
-## 9. Quyền database và vận hành production
+## 9. Database Permissions and Production Operations
 
-### Quyền tạo database
+### Database Creation Permissions
 
-Database Manager có thể cố gắng tạo logical database nếu chưa tồn tại. Nếu credentials theo plugin không có quyền tạo database hoặc không được quản trị tên database, phải tạo sẵn bằng hạ tầng như Terraform/CloudFormation trước khi khởi động Backstage. Database Manager cần kiểm tra database tồn tại; PostgreSQL có thể cần quyền đọc danh sách database.
+The Database Manager may attempt to create logical databases if they do not exist yet. If per-plugin credentials lack database creation privileges or database names are infrastructure-managed, pre-create the databases using IaC such as Terraform/CloudFormation before starting Backstage. The Database Manager needs to check whether databases exist; PostgreSQL may require permission to read the database catalog.
 
-Ví dụ quyền kiểm tra danh sách database trên PostgreSQL theo tài liệu Backstage:
+Example PostgreSQL privilege to list databases per Backstage documentation:
 
 ```sql
 GRANT SELECT ON pg_database TO backstage_db_manager;
 ```
 
-Đây là quyền để truy vấn catalog database, không phải lý do để cấp quyền superuser cho tài khoản ứng dụng. Tùy quy trình tạo database, có thể tách role provisioning (tạo database) và role runtime của plugin (connect, read/write schema của chính plugin).
+This privilege allows querying the database catalog—it is not a reason to grant superuser privileges to application accounts. Depending on your provisioning workflow, you can separate a provisioning role (creating databases) from each plugin's runtime role (connecting and reading/writing only its own schema).
 
-### Least privilege theo plugin
+### Least Privilege per Plugin
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng role database riêng cho plugin hoặc nhóm plugin có cùng ranh giới tin cậy.
-- Chỉ cấp CONNECT vào logical database được giao.
-- Cấp quyền schema/table cần thiết cho runtime.
-- Chỉ cấp DDL cho migration process hoặc role chạy migration.
-- Tránh dùng một tài khoản superuser cho mọi plugin.
-- Không cấp quyền truy cập database của plugin khác nếu không có lý do kiến trúc đã được review.
-- Lấy credentials từ secret manager; không commit password vào app-config.yaml.
+- Use a dedicated database role per plugin or per group of plugins sharing a trust boundary.
+- Grant CONNECT only to the assigned logical database.
+- Grant only the schema/table privileges required at runtime.
+- Grant DDL privileges only to the migration process or migration role.
+- Avoid sharing a single superuser account across all plugins.
+- Do not grant access to another plugin's database without a reviewed architectural justification.
+- Retrieve credentials from a secret manager; never commit passwords to app-config.yaml.
 
-### Connection pool và tổng connection
+### Connection Pools and Total Connections
 
-Database Service tạo pool riêng cho từng plugin gọi getClient(). Tổng số kết nối có thể ước lượng:
+The Database Service creates a separate pool for each plugin calling getClient(). Total connections can be estimated as:
 
 max_connections ≈ sum(plugin_pool_max × backend_replicas) + migration/admin/headroom
 
-Ví dụ: 6 plugin có pool max 5 và 3 backend replicas có thể mở đến 90 kết nối cho các pool đó, chưa tính migration, dashboard, backup và tác vụ quản trị. Hãy đặt pool max theo giới hạn PostgreSQL và tải thực tế, không đặt mỗi plugin độc lập mà quên tổng thể.
+For example, 6 plugins with pool max 5 across 3 backend replicas can open up to 90 connections for those pools alone, excluding migrations, dashboards, backups, and administrative tasks. Size pool max against PostgreSQL limits and actual traffic rather than configuring each plugin in isolation.
 
-### Backup và restore
+### Backup and Restore
 
-Database riêng theo plugin giúp chọn phạm vi backup/restore nhỏ hơn, nhưng vẫn cần quy trình:
+Per-plugin logical databases allow smaller backup/restore scopes, yet still require clear procedures:
 
-1. Xác định database nào thuộc plugin nào.
-2. Backup nhất quán theo lịch và giữ retention phù hợp.
-3. Thử restore định kỳ vào môi trường cô lập.
-4. Chạy kiểm tra migration và truy vấn đọc sau restore.
-5. Nếu restore một plugin về thời điểm cũ, đánh giá dữ liệu tham chiếu đến Catalog hoặc dịch vụ ngoài có còn nhất quán không.
-6. Ghi rõ RPO/RTO và owner vận hành.
+1. Map which database belongs to which plugin.
+2. Take consistent scheduled backups with appropriate retention.
+3. Periodically test restores in an isolated environment.
+4. Verify migrations and read queries after restore.
+5. If restoring one plugin to an earlier point in time, evaluate whether references to Catalog or external services remain consistent.
+6. Document RPO/RTO and operational owners.
 
-## 10. Kiểm thử plugin database
+## 10. Testing Plugin Databases
 
-Backstage backend test utilities có thể hỗ trợ test plugin với database test. Với test đơn vị, có thể dùng SQLite in-memory nếu các truy vấn và migration tương thích. Với production dùng PostgreSQL, vẫn nên có integration test chạy trên PostgreSQL vì hành vi SQL, constraint, index và kiểu dữ liệu có thể khác giữa các engine.
+Backstage backend test utilities support testing plugins with test databases. For unit tests, in-memory SQLite can be used if queries and migrations are compatible. When production runs on PostgreSQL, you should still run integration tests against PostgreSQL because SQL behavior, constraints, indexes, and types can differ across engines.
 
-Các nhóm test nên có:
+Recommended test groups:
 
-- **Migration test:** database trống có thể migrate lên schema mới; migration cũ chạy lại không phá dữ liệu.
-- **Repository test:** insert, update, query và delete chỉ tác động bảng của plugin hiện tại.
-- **Isolation test:** plugin không truy cập nhầm database/schema của plugin khác.
-- **API test:** dữ liệu từ plugin khác được lấy qua API contract và xử lý lỗi/timeout.
-- **Permission test:** user không có quyền không đọc được dữ liệu nhạy cảm.
-- **Upgrade test:** nâng plugin version không làm mất dữ liệu đã lưu.
-- **Pool test:** ứng dụng đóng pool và kết nối được giải phóng đúng khi shutdown.
+- **Migration tests:** an empty database migrates cleanly to the latest schema; re-running existing migrations does not corrupt data.
+- **Repository tests:** inserts, updates, queries, and deletes affect only the current plugin's tables.
+- **Isolation tests:** the plugin does not accidentally access another plugin's database/schema.
+- **API tests:** data from other plugins is fetched via API contracts and handles errors/timeouts.
+- **Permission tests:** unauthorized users cannot read sensitive data.
+- **Upgrade tests:** upgrading the plugin version does not lose persisted data.
+- **Pool tests:** the application closes pools and releases connections cleanly on shutdown.
 
-Không chỉ test câu SQL thành công. Hãy test dữ liệu thiếu, duplicate key, transaction rollback, migration fail và database unavailable.
+Do not test only happy-path SQL queries. Test missing data, duplicate keys, transaction rollbacks, failed migrations, and unavailable databases.
 
 ## 11. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Investigate |
 | --- | --- | --- |
-| Plugin khởi động nhưng dữ liệu mất sau restart | Đang dùng SQLite in-memory do chưa cấu hình database | Kiểm tra backend.database và client thực tế |
-| permission denied to create database | Runtime credentials không có quyền tạo logical database | Tạo database trước bằng IaC và cấu hình backend.database.plugin.release.connection.database |
-| database does not exist | Tên database override sai hoặc provisioning chưa chạy | Kiểm tra prefix, pluginId và hạ tầng tạo database |
-| Plugin kết nối nhầm database | Sai plugin ID trong config hoặc connection override | So sánh pluginId với backend.database.plugin.release |
-| Migration directory không tồn tại | Thư mục migration không được đóng gói hoặc path sai | Kiểm tra resolvePackagePath và package files |
-| Migration chạy lại hoặc báo table exists | Migration tracking thiếu, script tạo schema ngoài Knex hoặc nhiều replica chạy startup đồng thời không đúng cách | Kiểm tra migration table, lock và quy trình deploy |
-| Một plugin thấy dữ liệu plugin khác | Các plugin được cấu hình trỏ vào cùng database hoặc code dùng connection ngoài | Kiểm tra backend.database.plugin và credentials |
-| PostgreSQL hết connection | Pool max nhân với số plugin/replica quá cao | Tính tổng pool, giảm max và theo dõi active/idle connection |
-| API plugin khác trả 401/403 | Token hoặc user identity không có quyền | Kiểm tra service authentication, token scope và authorization |
-| API plugin khác timeout | Plugin phụ thuộc bị chậm hoặc không reachable | Kiểm tra discovery, network, timeout, retry và circuit breaker |
-| Cache dữ liệu ngoài lỗi thời | Không có timestamp hoặc cơ chế đồng bộ/retry | Kiểm tra synced_at, refresh task và source API |
-| Restore database làm dữ liệu không nhất quán | Plugin được restore về thời điểm khác với source liên quan | Kiểm tra reference, sync job và quy trình reconciliation |
+| Plugin starts but data vanishes after restart | Running on in-memory SQLite due to missing database config | Check backend.database and the active client |
+| permission denied to create database | Runtime credentials lack privilege to create logical databases | Pre-create the database via IaC and set backend.database.plugin.release.connection.database |
+| database does not exist | Wrong database override name or provisioning has not run | Verify prefix, pluginId, and database provisioning infra |
+| Plugin connects to the wrong database | Incorrect plugin ID in config or connection override | Compare pluginId against backend.database.plugin.release |
+| Migration directory does not exist | Migrations folder was omitted from package or path is wrong | Check resolvePackagePath and package files |
+| Migrations re-run or report table exists | Missing migration tracking, out-of-band schema scripts, or concurrent multi-replica startup races | Check migration tables, locking, and deployment procedure |
+| One plugin sees another plugin's data | Plugins point to the same database or code opens an external connection | Inspect backend.database.plugin and credentials |
+| PostgreSQL runs out of connections | Pool max multiplied by plugins/replicas is too high | Sum pool limits, lower max, and monitor active/idle connections |
+| Another plugin's API returns 401/403 | Token or user identity lacks permissions | Inspect service authentication, token scope, and authorization |
+| Another plugin's API times out | Dependent plugin is slow or unreachable | Check discovery, networking, timeouts, retries, and circuit breakers |
+| Cached external data goes stale | Missing timestamp or sync/retry mechanism | Check synced_at, refresh tasks, and source API |
+| Database restore leaves inconsistent data | Plugin was restored to a different point in time than related sources | Check references, sync jobs, and reconciliation procedures |
 
-### Quy trình điều tra nhanh
+### Quick Investigation Procedure
 
-1. Ghi lại pluginId và tên database thực tế mà plugin đang kết nối.
-2. Kiểm tra cấu hình mặc định và override dưới backend.database.plugin.
-3. Kiểm tra identity/role và quyền trên database đó.
-4. Xem log startup, migration và lỗi Knex.
-5. Xác minh bảng bị lỗi có thuộc sở hữu plugin hiện tại không.
-6. Nếu dữ liệu thuộc plugin khác, kiểm tra API/service contract và log của plugin nguồn.
-7. Sau khi sửa, chạy migration/test và xác nhận không tác động đến database của plugin khác.
+1. Record the pluginId and the actual database name the plugin connects to.
+2. Check default settings and overrides under backend.database.plugin.
+3. Inspect the database identity/role and privileges on that database.
+4. Read startup logs, migration logs, and Knex errors.
+5. Verify the failing table is owned by the current plugin.
+6. If the data belongs to another plugin, inspect the API/service contract and the source plugin's logs.
+7. After fixing, run migrations/tests and confirm no impact on other plugins' databases.
 
-## 12. Checklist thiết kế plugin database
+## 12. Plugin Database Design Checklist
 
-- [ ] Đã xác định dữ liệu nào do plugin sở hữu và nguồn nào là system of record.
-- [ ] Plugin dùng coreServices.database trong backend system mới.
-- [ ] Không truy vấn trực tiếp bảng nội bộ của plugin khác.
-- [ ] Dùng API/service công khai hoặc extension point phù hợp để tích hợp.
-- [ ] pluginId duy nhất và khớp với cấu hình database override.
-- [ ] Production dùng database bền vững, thường là PostgreSQL.
-- [ ] Cấu hình connection và credentials được inject từ secret manager.
-- [ ] Có logical database riêng hoặc connection riêng cho plugin.
-- [ ] Có schema migration versioned và migration files được đóng gói.
-- [ ] Có kế hoạch cấp quyền tạo database hoặc provisioning trước khi deploy.
-- [ ] Pool max được tính theo tổng plugin và backend replicas.
-- [ ] Có backup, restore test, retention và owner vận hành.
-- [ ] Cache/projection dữ liệu ngoài có timestamp và cơ chế refresh.
-- [ ] Integration test xác nhận isolation, API, permission và migration.
+- [ ] Identified which data the plugin owns and which system is the system of record.
+- [ ] Plugin uses coreServices.database in the new backend system.
+- [ ] No direct queries against another plugin's internal tables.
+- [ ] Public APIs/services or suitable extension points are used for cross-plugin integration.
+- [ ] pluginId is unique and matches database override configuration.
+- [ ] Production uses a durable database, typically PostgreSQL.
+- [ ] Connection settings and credentials are injected from a secret manager.
+- [ ] Plugin has its own logical database or dedicated connection.
+- [ ] Versioned schema migrations exist and migration files are packaged.
+- [ ] Plan is in place for database creation privileges or pre-provisioning before deploy.
+- [ ] Pool max is sized across total plugins and backend replicas.
+- [ ] Backups, restore tests, retention, and operational ownership are defined.
+- [ ] Cached/projected external data includes timestamps and refresh mechanisms.
+- [ ] Integration tests verify isolation, APIs, permissions, and migrations.
 
-## 13. Bài thực hành
+## 13. Hands-on Exercise
 
-**Bối cảnh:** nhóm Platform xây dựng release-backend để lưu lịch sử release và deployment theo từng Component. Plugin cần đọc owner và tên Component từ Software Catalog. PostgreSQL cluster đã được cấp cho Backstage; nhóm muốn bảo đảm dữ liệu Release không phụ thuộc schema nội bộ của Catalog.
+**Context:** The Platform team is building release-backend to store release and deployment history per Component. The plugin needs to read owners and Component names from the Software Catalog. A PostgreSQL cluster has already been provisioned for Backstage; the team wants to ensure Release data does not depend on Catalog's internal schema.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo backend plugin có pluginId: release.
-2. Khai báo dependency coreServices.database và lấy Knex client bằng database.getClient().
-3. Cấu hình PostgreSQL logical database riêng cho release.
-4. Tạo migration bảng releases gồm entity_ref, version, environment, status, created_at.
-5. Chạy migration bằng knex.migrate.latest() và hỗ trợ database.migrations?.skip.
-6. Tạo repository ReleaseStore chỉ thao tác dữ liệu Release plugin sở hữu.
-7. Lưu entity reference component:billing/invoice-api thay vì sao chép Catalog entity vào bảng Release.
-8. Khi cần owner hoặc title, gọi Catalog API theo contract công khai và xử lý lỗi/timeout.
-9. Tạo cache/projection tùy chọn với synced_at, không ghi ngược vào Catalog database.
-10. Viết test migration, repository, API integration, unauthorized user và database unavailable.
-11. Kiểm tra role database của Release không thể truy cập database nội bộ của Catalog.
+1. Create a backend plugin with pluginId: release.
+2. Declare the coreServices.database dependency and obtain a Knex client via database.getClient().
+3. Configure a dedicated PostgreSQL logical database for release.
+4. Create a migration for the releases table containing entity_ref, version, environment, status, and created_at.
+5. Run migrations using knex.migrate.latest() and honor database.migrations?.skip.
+6. Create a ReleaseStore repository that interacts solely with Release-owned data.
+7. Store the entity reference component:billing/invoice-api rather than copying Catalog entities into Release tables.
+8. When owner or title is needed, call the Catalog API via its public contract and handle errors/timeouts.
+9. Optionally build a cache/projection with synced_at, never writing back to the Catalog database.
+10. Write tests for migrations, repository, API integration, unauthorized users, and unavailable database.
+11. Verify the Release database role cannot access Catalog's internal database.
 
-**Tiêu chí hoàn thành:** Release plugin dùng logical database riêng; migration có thể chạy trên database trống; dữ liệu release truy vấn được theo entity reference; Catalog data được lấy qua API; không có query vào bảng Catalog; credentials và pool được cấu hình an toàn; test chứng minh isolation.
+**Completion criteria:** The Release plugin uses a dedicated logical database; migrations run cleanly on an empty database; release records are queryable by entity reference; Catalog data is retrieved via API; no queries touch Catalog tables; credentials and pools are securely configured; and tests demonstrate isolation.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Logical database riêng theo plugin khác database server riêng như thế nào?
-2. Vì sao Backstage mặc định tạo database bằng prefix backstage_plugin_ kết hợp plugin ID?
-3. coreServices.database trả về service gì và getClient() trả về gì?
-4. Vì sao SQLite in-memory không phù hợp để lưu dữ liệu production?
-5. Plugin database manager có tự quản lý schema migration không?
-6. backend.database.plugin dùng để cấu hình riêng cho từng plugin như thế nào?
-7. Vì sao Release plugin nên lưu entity_ref thay vì đọc trực tiếp catalog_entities?
-8. Khi nào backend module được phép dùng extension point của plugin khác?
-9. Vì sao phải tính tổng connection pool theo số plugin và backend replicas?
-10. Nếu dùng credentials theo plugin và database chưa tồn tại, cần chuẩn bị gì?
+1. How does a per-plugin logical database differ from a separate database server?
+2. Why does Backstage default to creating databases with the backstage_plugin_ prefix plus the plugin ID?
+3. What service does coreServices.database provide, and what does getClient() return?
+4. Why is in-memory SQLite unsuitable for production persistence?
+5. Does the plugin database manager automatically handle schema migrations?
+6. How is backend.database.plugin used to configure individual plugins?
+7. Why should the Release plugin store entity_ref instead of reading catalog_entities directly?
+8. When is a backend module permitted to use another plugin's extension point?
+9. Why must total connection pools be calculated across all plugins and backend replicas?
+10. If per-plugin credentials are used and the database does not yet exist, what must be prepared?
 
-**Gợi ý:** logical database là database riêng trong cùng server/cluster; prefix và pluginId tạo tên database; coreServices.database cung cấp Database Service, getClient() trả Knex client; SQLite in-memory mất dữ liệu khi restart; plugin chịu trách nhiệm migration; override cấu hình client/connection/pool; dữ liệu Catalog thuộc Catalog plugin và cần lấy qua API; module mở rộng plugin mục tiêu bằng extension point và cùng backend instance; pool nhân với replicas; cần provisioning database và cấp quyền phù hợp trước khi chạy.
+**Hints:** A logical database is a separate database within the same server/cluster; prefix plus pluginId forms the database name; coreServices.database provides the Database Service and getClient() returns a Knex client; in-memory SQLite loses data on restart; plugins own migrations; overrides configure client/connection/pool; Catalog data belongs to the Catalog plugin and must be fetched via API; a module extends its target plugin via extension points in the same backend instance; pool size multiplies by replicas; and databases must be pre-provisioned with appropriate permissions before startup.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Database Service](https://backstage.io/docs/backend-system/core-services/database/) — coreServices.database, Knex client, plugin scope, migrations và connection pools.
-- [Backstage – Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/) — tên database mặc định, prefix, connection override và quyền tạo database.
-- [Backstage – Architecture Overview](https://backstage.io/docs/overview/architecture-overview/) — logical database riêng theo plugin và lý do cô lập dữ liệu.
-- [Backstage – Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/) — plugin isolation và giao tiếp qua network.
-- [Backstage – Backend Services](https://backstage.io/docs/backend-system/architecture/services/) — service references, dependency injection và service scope.
-- [Backstage – Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/) — module, extension points và ranh giới với plugin đích.
-- [Backstage – Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/) — thiết kế contract mở rộng plugin.
-- [Backstage – Persisting your TODOs](https://backstage.io/docs/golden-path/plugins/backend/persistence/) — ví dụ Knex migration, resolvePackagePath và đóng gói migration files.
+- [Backstage – Database Service](https://backstage.io/docs/backend-system/core-services/database/) — coreServices.database, Knex client, plugin scope, migrations, and connection pools.
+- [Backstage – Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/) — default database names, prefix, connection overrides, and database creation privileges.
+- [Backstage – Architecture Overview](https://backstage.io/docs/overview/architecture-overview/) — per-plugin logical databases and rationale for data isolation.
+- [Backstage – Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/) — plugin isolation and network communication.
+- [Backstage – Backend Services](https://backstage.io/docs/backend-system/architecture/services/) — service references, dependency injection, and service scopes.
+- [Backstage – Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/) — modules, extension points, and boundaries with the target plugin.
+- [Backstage – Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/) — designing plugin extensibility contracts.
+- [Backstage – Persisting your TODOs](https://backstage.io/docs/golden-path/plugins/backend/persistence/) — Knex migration example, resolvePackagePath, and packaging migration files.
 
-Ví dụ trong bài dựa trên Database Service và Database Manager của Backstage hiện hành. Cấu hình, driver, migration và cách provision database có thể khác theo release hoặc hạ tầng; hãy kiểm tra đúng phiên bản Backstage và chính sách database của tổ chức trước khi triển khai.
+Examples in this lesson are based on Backstage's current Database Service and Database Manager. Configurations, drivers, migrations, and database provisioning workflows may vary by release or infrastructure; verify against your exact Backstage version and organizational database policies before deploying.

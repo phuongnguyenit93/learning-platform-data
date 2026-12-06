@@ -1,314 +1,314 @@
-# Đánh giá số người dùng, khách hàng, khu vực và dịch vụ bị ảnh hưởng
+# Assessing Affected Users, Customers, Regions, and Services
 
-Khi một cảnh báo xuất hiện, câu “checkout lỗi 10%” vẫn chưa đủ để Incident Commander (IC) đánh giá mức nghiêm trọng. Cần biết **10% của ai**, thuộc **hành trình nào**, trong **khoảng thời gian nào**, ở **những khu vực nào**, có bao nhiêu **khách hàng/tổ chức** bị tác động và những **dịch vụ phụ thuộc** nào đã phát sinh hậu quả thật. Một dịch vụ hạ tầng gặp lỗi không đồng nghĩa tất cả người dùng của mọi dịch vụ gọi nó đều bị ảnh hưởng; ngược lại, tỷ lệ lỗi toàn cầu nhỏ có thể che một nhóm khách hàng bị gián đoạn hoàn toàn.
+When an alert fires, saying "checkout has 10% errors" is still not enough for an Incident Commander (IC) to judge severity. You need to know **10% of whom**, on **which journey**, over **what timeframe**, in **which regions**, how many **customers/organizations** are impacted, and which **dependent services** suffered real consequences. An infrastructure service failing does not mean every user of every calling service is affected; conversely, a small global error rate can hide a customer group experiencing complete disruption.
 
-Bài thuộc chương **Phân cấp và ưu tiên** trong module **DEVOPS_INCIDENT_MANAGEMENT**, phục vụ năng lực phát hiện, phân cấp, điều phối Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi và cải tiến runbook. Trọng tâm là phương pháp **định lượng và xác nhận phạm vi ảnh hưởng (blast radius)** từ bốn góc nhìn: người dùng, khách hàng/tổ chức, khu vực và dịch vụ.
+This lesson belongs to the **Severity and Prioritization** chapter in the **DEVOPS_INCIDENT_MANAGEMENT** module, supporting detection, classification, Incident Command coordination, investigation and mitigation, recovery verification, urgent communication, blameless postmortems, and runbook improvement. Its focus is **quantifying and verifying blast radius** from four angles: users, customers/organizations, regions, and services.
 
-> **Nguyên tắc:** Đếm **đối tượng thực sự chịu hậu quả**, gắn với **hành trình nghiệp vụ** và **bằng chứng quan sát được**; tách rõ “đã xác nhận bị ảnh hưởng”, “có khả năng bị ảnh hưởng” và “đã xác minh không ảnh hưởng”. Đừng suy ra số người dùng chỉ từ số request lỗi hoặc số pod không khỏe.
+> **Principle:** Count **subjects actually experiencing consequences**, tied to **business journeys** and **observable evidence**; clearly separate "confirmed affected", "potentially affected", and "verified unaffected". Never infer user count solely from failed requests or unhealthy pods.
 
-Các ví dụ mã `SEV1–SEV4` và các con số trong bài chỉ để hướng dẫn cách đánh giá, **không phải ngưỡng severity chuẩn cho mọi tổ chức**. Quy tắc chính thức phải phù hợp với sản phẩm, hợp đồng, loại dữ liệu, SLO và quyền quyết định đã ban hành.
+The illustrative `SEV1–SEV4` codes and figures in this lesson serve only to guide assessment methodology—**they are not standard severity thresholds for all organizations**. Official rules must fit your products, contracts, data types, SLOs, and published decision authorities.
 
-## 1. Phạm vi ảnh hưởng không phải một con số duy nhất
+## 1. Blast Radius Is Not a Single Number
 
-### 1.1. Bốn góc nhìn và câu hỏi tương ứng
+### 1.1. Four Angles and Their Respective Questions
 
-| Chiều tác động | Đơn vị thường dùng | Cần trả lời | Ví dụ về sai lệch khi đo |
+| Impact Dimension | Common Units | Questions to Answer | Example Measurement Distortion |
 |---|---|---|---|
-| **Người dùng** | Người dùng duy nhất, phiên, hành trình, thao tác hợp lệ | Bao nhiêu người không thể hoàn thành tác vụ, bị chậm hoặc nhận kết quả sai? | 5 lần retry của một người bị đếm là 5 người |
-| **Khách hàng/tổ chức** | Tài khoản trả phí, doanh nghiệp, tenant, đối tác | Bao nhiêu khách hàng bị tác động, nhóm nào chịu ảnh hưởng toàn phần, có nghĩa vụ đặc thù nào? | 1 tenant được tính như 1 người dù tenant có hàng nghìn người dùng |
-| **Khu vực** | Vùng người dùng, quốc gia, khu vực nghiệp vụ, vùng hạ tầng | Tác động tập trung ở đâu, vùng đó bị ảnh hưởng bao nhiêu phần trăm và có thể chuyển vùng không? | Dùng vị trí data center thay cho vị trí người dùng |
-| **Dịch vụ** | Dịch vụ, API, hành trình phụ thuộc, thành phần hạ tầng | Dịch vụ nào trực tiếp lỗi, dịch vụ nào thực sự gây hại người dùng và dịch vụ nào mới có nguy cơ? | Đánh dấu mọi dịch vụ trong sơ đồ phụ thuộc là “down” |
+| **Users** | Unique users, sessions, journeys, valid attempts | How many people cannot finish tasks, are delayed, or get wrong outcomes? | 5 retries by one person counted as 5 people |
+| **Customers / organizations** | Paid accounts, enterprises, tenants, partners | How many customers are affected, which suffer total outage, are there special obligations? | 1 tenant counted as 1 person even though it has thousands of users |
+| **Regions** | User regions, countries, business zones, infra regions | Where is impact concentrated, what % of that region is hit, and can traffic fail over? | Using data center location instead of user location |
+| **Services** | Services, APIs, dependent journeys, infra components | Which service failed directly, which actually harms users, and which are merely at risk? | Marking every service on the dependency map as "down" |
 
-Một sự cố có thể làm tăng error rate của 12 service nhưng chỉ làm gián đoạn **một** hành trình hiển thị cho khách hàng; cũng có thể chỉ có **một** database bị lỗi nhưng chặn hoàn toàn nhiều hành trình cốt lõi. Vì vậy, cần báo cáo **cả bốn chiều**, tránh lấy số lượng service làm thước đo thay cho trải nghiệm người dùng.
+An incident can raise error rates across 12 services while disrupting only **one** customer-facing journey; equally, **one** broken database can completely block several core journeys. Therefore, report **all four dimensions**, avoiding using service counts as a proxy for user experience.
 
-### 1.2. Phân biệt các tập “bị ảnh hưởng”
+### 1.2. Distinguishing "Affected" Sets
 
-| Tập | Định nghĩa vận hành | Ví dụ |
+| Set | Operational Definition | Example |
 |---|---|---|
-| **Đã xác nhận bị ảnh hưởng (confirmed affected)** | Có bằng chứng người dùng/khách hàng/hành trình thật đã thất bại, chậm quá ngưỡng hoặc nhận kết quả sai | 850 người dùng duy nhất có ít nhất một lượt checkout thất bại do hệ thống |
-| **Có khả năng bị ảnh hưởng (potentially affected)** | Có thể gặp hậu quả vì thuộc vùng lỗi, dùng phiên bản lỗi hoặc dữ liệu đi qua đường xử lý rủi ro nhưng chưa xác minh từng đối tượng | 4.000 người dùng của một phiên bản ứng dụng có feature flag lỗi |
-| **Đã xác minh không bị ảnh hưởng (verified unaffected)** | Có phép kiểm tra phù hợp để loại trừ tác động trong phạm vi rõ ràng | Luồng thanh toán web ở vùng B đã qua synthetic và business metrics ổn định |
-| **Chưa biết (unknown)** | Không có quan sát hoặc độ bao phủ chưa đủ để kết luận | Ứng dụng offline không gửi telemetry; một region mất log |
+| **Confirmed affected** | Evidence shows real users/customers/journeys failed, exceeded latency threshold, or got wrong results | 850 unique users had at least one checkout attempt fail due to system errors |
+| **Potentially affected** | May suffer harm due to being in the failing region, on a buggy version, or crossing a risky path, not individually verified | 4,000 users on an app version with a faulty feature flag |
+| **Verified unaffected** | Appropriate check excludes impact within a clear boundary | Web payment flow in Region B passed synthetics and business metrics are stable |
+| **Unknown** | No observability or insufficient coverage to conclude | Offline app sends no telemetry; one region lost logs |
 
-Không lấy tập **có thể bị ảnh hưởng** làm tập **đã xác nhận**; cũng không báo cáo `unknown = 0`. Khi truyền thông, có thể viết: “Đã xác nhận 850 người dùng gặp lỗi; tối đa 4.000 người trong phạm vi cần kiểm tra”. Phải ghi rõ điều kiện và phương pháp ước tính “tối đa”.
+Never treat the **potentially affected** set as **confirmed**; nor report `unknown = 0`. In communications, you can write: "Confirmed 850 users experiencing errors; up to 4,000 users in scope requiring verification." Always document the conditions and method for estimating "up to".
 
-### 1.3. Severity gắn với hậu quả, priority gắn với hành động
+### 1.3. Severity Ties to Consequences, Priority Ties to Action
 
-Số đối tượng bị ảnh hưởng là đầu vào quan trọng của **severity**, nhưng phải kết hợp với **loại hậu quả** (mất khả dụng, độ trễ, sai/lộ/mất dữ liệu), **mức quan trọng của hành trình**, **thời lượng** và **khả năng khôi phục**. Một tenant chứa dữ liệu thiết yếu bị ghi sai có thể cần escalation rất cao dù chỉ có vài người dùng.
+Affected entity count is a major input to **severity**, yet must combine with **consequence type** (unavailability, latency, data corruption/exposure/loss), **journey criticality**, **duration**, and **recoverability**. One tenant holding essential data being miswritten may warrant very high escalation despite having only a few users.
 
-**Priority** thể hiện tính khẩn cấp của hành động: một lỗi đang tác động 0,2% người dùng nhưng sắp tự mở rollout lên 100% có thể cần **dừng rollout ngay**, dù severity hiện tại vẫn mô tả phạm vi đã quan sát. IC nên lưu hai quyết định và lý do riêng.
+**Priority** expresses action urgency: a bug currently hitting 0.2% of users that is about to auto-rollout to 100% may require **halting the rollout immediately**, even while current severity still describes the observed scope. The IC should record both decisions and rationales separately.
 
-## 2. Đo người dùng bị ảnh hưởng: chọn đúng mẫu số
+## 2. Measuring Affected Users: Choosing the Right Denominator
 
-### 2.1. Chọn đơn vị theo câu hỏi đang trả lời
+### 2.1. Pick the Unit Based on the Question Answered
 
-Giả sử một khách hàng bấm “Thanh toán” ba lần vì hai lần đầu timeout, lần cuối thành công. Các thước đo khác nhau:
+Suppose a customer clicks "Pay" three times because the first two timed out and the third succeeded. Different metrics show:
 
-- **Request lỗi:** có thể có hai hay nhiều request lỗi, tùy retry nội bộ.
-- **Checkout attempt thất bại:** có thể là hai lần thử thất bại, nếu mỗi lần thử được định nghĩa thành một đơn vị riêng.
-- **Người dùng gặp lỗi ít nhất một lần:** **một** người.
-- **Người dùng không hoàn tất thanh toán:** có thể là **không**, nếu cuối cùng vẫn hoàn thành trong thời hạn chấp nhận được.
-- **Người dùng bị chậm/bất tiện:** vẫn là **một** người, vì phải thử lại và chờ đợi.
+- **Failed requests:** Could be two or more failed requests, depending on internal retries.
+- **Failed checkout attempts:** Could be two failed attempts, if each attempt is defined as a separate unit.
+- **Users experiencing at least one error:** **One** user.
+- **Users unable to complete payment:** Could be **zero**, if they ultimately finished within an acceptable timeframe.
+- **Users experiencing delay/inconvenience:** Still **one** user, having had to retry and wait.
 
-Vì thế nên tách ít nhất ba chỉ số:
+Hence it helps to separate at least three metrics:
 
-1. **Affected users:** số định danh người dùng duy nhất gặp ít nhất một hậu quả được định nghĩa trong cửa sổ.
-2. **Blocked users:** số người không hoàn tất được hành trình trong thời hạn hữu ích, theo tiêu chí đã thống nhất.
-3. **Affected journey attempts:** số lượt thực hiện hành trình đủ điều kiện gặp thất bại, chậm quá ngưỡng hoặc sai kết quả.
+1. **Affected users:** Count of unique user identifiers experiencing at least one defined consequence in the window.
+2. **Blocked users:** Count of users failing to complete the journey within a useful timeframe, per agreed criteria.
+3. **Affected journey attempts:** Count of eligible journey attempts experiencing failure, threshold-breaching latency, or wrong outcomes.
 
-Trong sản phẩm không có đăng nhập, có thể dùng phiên, session ID hoặc định danh ẩn danh được cho phép, nhưng phải ghi giới hạn: một người dùng nhiều thiết bị có thể bị đếm nhiều lần, và nhiều người dùng cùng thiết bị có thể bị gộp. **Không khẳng định độ chính xác theo người duy nhất khi chỉ đo theo phiên**.
+In unauthenticated products, sessions, session IDs, or permitted anonymous identifiers may be used, but document limits: one user on multiple devices can be counted multiple times, and multiple users sharing a device can merge. **Never claim unique-person accuracy when measuring only by session.**
 
-### 2.2. Công thức với điều kiện rõ ràng
+### 2.2. Formulas with Clear Conditions
 
-Với hành trình `J`, cửa sổ `T` và tập người dùng đủ điều kiện `U(J,T)`:
+For journey `J`, window `T`, and eligible user population `U(J,T)`:
 
 ```text
-Số người dùng bị ảnh hưởng =
+Affected users =
   COUNT(DISTINCT user_id)
-  trên các user có >= 1 sự kiện hậu quả hợp lệ trong J, T
+  over users with >= 1 valid consequence event in J, T
 
-Tỷ lệ người dùng bị ảnh hưởng (%) =
-  100 × số người dùng duy nhất bị ảnh hưởng
-      / số người dùng duy nhất có cơ hội thực hiện J trong T
+Affected user rate (%) =
+  100 × unique affected users
+      / unique users with an opportunity to perform J in T
 
-Tỷ lệ lượt thử bị ảnh hưởng (%) =
-  100 × số journey attempts bị ảnh hưởng
-      / tổng số journey attempts đủ điều kiện trong T
+Affected attempt rate (%) =
+  100 × affected journey attempts
+      / total eligible journey attempts in T
 ```
 
-Hai tỷ lệ không thể dùng thay nhau. Một người dùng tạo 50 lần retry có thể đóng góp **một** vào tử số người dùng nhưng **nhiều** vào tử số lượt thử. Đồng thời mẫu số “có cơ hội thực hiện hành trình” cần được định nghĩa thực tế: thường là người đã bắt đầu/đủ điều kiện thực hiện `J` trong cửa sổ, không phải toàn bộ tài khoản từng đăng ký từ trước.
+These two percentages are not interchangeable. One user generating 50 retries contributes **one** to the user numerator yet **many** to the attempt numerator. Likewise, the denominator "opportunity to perform the journey" must be defined practically: usually users who started or were eligible for `J` in the window, not every account ever registered.
 
-**Không dùng tổng MAU, tổng tài khoản hay tổng request toàn trang làm mẫu số mặc định** cho lỗi của một hành trình ngắn hạn. Nếu đợt lỗi ngăn người dùng mở ứng dụng trước khi telemetry được gửi, tập người dùng đủ điều kiện có thể bị đo thiếu; cần synthetic, log ở edge hoặc phản ánh hỗ trợ để bổ sung.
+**Do not use total MAU, total accounts, or total site-wide requests as the default denominator** for a short-lived journey fault. If an outage blocks users from opening the app before telemetry fires, eligible users may be undercounted; supplement with synthetics, edge logs, or support reports.
 
-### 2.3. Chọn cửa sổ thời gian và đường cơ sở
+### 2.3. Choosing Time Windows and Baselines
 
-Một tỷ lệ trong 5 phút giúp phát hiện sớm; 30 phút cho thấy tác động liên tục; thống kê 24 giờ có thể làm mờ outage ngắn nhưng nghiêm trọng. Với mỗi phép đo, lưu:
+A 5-minute rate aids early detection; 30 minutes shows sustained impact; 24-hour stats can blur a short yet severe outage. For each measurement, store:
 
-- Thời điểm bắt đầu thực tế được ước lượng và **cửa sổ quan sát** của chỉ số.
-- Nhóm được tính vào mẫu số, điều kiện loại trừ (bot, test, lỗi nhập liệu hợp lệ), độ trễ ingestion và thời điểm cập nhật cuối.
-- So sánh với **baseline tương ứng** theo giờ/ngày/vùng khi hành trình có tỷ lệ thất bại tự nhiên.
-- Tình trạng dữ liệu thiếu: sự cố có làm mất log hoặc telemetry của chính nhóm bị ảnh hưởng không?
-- Độ tin cậy: đo trực tiếp, ước tính từ mẫu hay dựa trên phản ánh.
+- Estimated actual start time and the metric's **observation window**.
+- Cohort included in denominator, exclusion rules (bots, tests, valid input errors), ingestion lag, and last update time.
+- Comparison against **matching baseline** by hour/day/region when the journey has a natural failure rate.
+- Missing data status: did the incident itself drop logs or telemetry for the affected group?
+- Confidence: direct measurement, sample estimate, or based on user reports.
 
-Nếu 1.000 lượt thanh toán thất bại, cần tách **lỗi do hệ thống** khỏi thanh toán bị từ chối hợp lệ theo nghiệp vụ. Không tính mọi từ chối hợp lệ thành lỗi sản xuất.
+If 1,000 payment attempts fail, separate **system errors** from valid business declines. Never count valid declines as production errors.
 
-### 2.4. Khi không quan sát được người dùng bị chặn từ đầu
+### 2.4. When Users Blocked Early Are Unobservable
 
-Một trang đăng nhập không tải nổi có thể khiến người dùng chưa sinh `journey_id`. Nếu chỉ đếm phiên đã vào API, hệ thống sẽ báo sai tỷ lệ ảnh hưởng. Cần ghép bằng chứng từ **synthetic journey**, số lần truy cập edge/CDN, RUM đã lưu, telemetry của ứng dụng, hỗ trợ khách hàng và đường cơ sở lượt vào thường thấy. Kết luận nên nêu khoảng ước tính và phần chưa xác minh, ví dụ:
+A login page failing to load may prevent users from ever generating a `journey_id`. Counting only sessions reaching the API will misreport the impact rate. Combine evidence from **synthetic journeys**, edge/CDN hit counts, saved RUM, app telemetry, customer support, and typical entry-traffic baselines. State an estimated range and unverified portion, e.g.:
 
-> “Xác nhận 620 phiên đăng nhập thất bại tại edge; ước tính thêm 150–400 phiên không tới được API dựa trên mức traffic nền. Số người dùng duy nhất chưa xác định do thiếu định danh tại edge.”
+> "Confirmed 620 login sessions failing at the edge; estimated additional 150–400 sessions not reaching the API based on baseline traffic. Unique user count undetermined due to missing identity at edge."
 
-Khoảng ước tính phải có phương pháp và nguồn; không tùy ý làm đẹp bằng số chính xác giả.
+Estimated ranges must state method and source; never polish them into fake precision.
 
-## 3. Đánh giá khách hàng/tổ chức/tenant chịu ảnh hưởng
+## 3. Assessing Affected Customers / Organizations / Tenants
 
-### 3.1. Làm rõ từ “khách hàng”
+### 3.1. Clarifying the Word "Customer"
 
-Trong hệ thống B2C, “khách hàng” có thể chính là một người dùng cuối. Trong B2B/SaaS, **một khách hàng** thường là tổ chức hoặc **tenant**, có từ vài đến hàng nghìn người dùng, nhiều vùng hoạt động và nhiều hợp đồng dịch vụ. Trong hệ thống tích hợp, “khách hàng” còn có thể là đối tác API.
+In B2C systems, a "customer" may simply be an end user. In B2B/SaaS, **a customer** is usually an organization or **tenant**, spanning from a handful to thousands of users, multiple operating regions, and multiple service agreements. In integration platforms, a "customer" may also be an API partner.
 
-Runbook nên định nghĩa một **customer identifier ổn định** phù hợp mô hình kinh doanh. Đừng cộng số người dùng và số tổ chức vào một chỉ số vì đơn vị khác nhau.
+The runbook should define a **stable customer identifier** suited to the business model. Never add user counts and organization counts into a single metric because the units differ.
 
-| Chỉ số khách hàng | Mục đích | Ví dụ |
+| Customer Metric | Purpose | Example |
 |---|---|---|
-| **Số tenant bị ảnh hưởng** | Phạm vi tổ chức đã gặp hậu quả | 18/500 tenant có ít nhất một giao dịch thất bại do sự cố |
-| **Tỷ lệ người dùng bị ảnh hưởng bên trong tenant** | Phát hiện một khách hàng bị outage toàn phần | 100% người dùng có cơ hội đăng nhập của tenant A không đăng nhập được |
-| **Tỷ lệ giao dịch bị ảnh hưởng bên trong tenant** | Hiểu tác động với khách hàng có giao dịch lớn | 72% đơn hàng của tenant B lỗi, dù tỷ lệ toàn cầu chỉ 1,1% |
-| **Khách hàng trọng yếu hoặc nghĩa vụ riêng** | Xác định hậu quả theo hợp đồng, hạn nghiệp vụ, loại dữ liệu | Một đối tác phải hoàn thành đối soát trước giờ đóng sổ |
-| **Mức tập trung doanh thu/giao dịch** | Bổ sung bối cảnh kinh doanh khi có dữ liệu được phép sử dụng | 3 tenant bị ảnh hưởng chiếm tỷ trọng giao dịch lớn |
+| **Affected tenants count** | Organizational scope experiencing consequences | 18/500 tenants had at least one incident-related failed transaction |
+| **Affected user rate within tenant** | Detects one customer suffering total outage | 100% of Tenant A's login-eligible users cannot log in |
+| **Affected transaction rate within tenant** | Captures impact on high-volume customers | 72% of Tenant B's orders fail, though global rate is only 1.1% |
+| **Key customer or special obligations** | Assesses consequences per contracts, business cutoffs, data types | A partner must finish reconciliation before settlement close |
+| **Revenue/transaction concentration** | Adds business context where permitted data is available | 3 affected tenants account for a large share of transactions |
 
-Nhãn “khách hàng quan trọng” phải có **tiêu chí định nghĩa trước** theo chính sách nghiệp vụ, không dựa trên địa vị người gửi cảnh báo. Tính trọng yếu của hành trình và nghĩa vụ có thể khiến severity cao dù số tenant nhỏ, nhưng IC vẫn cần bằng chứng.
+A "key customer" label must follow **predefined criteria** per business policy, not the seniority of whoever escalated the alert. Journey criticality and obligations can drive high severity even with a small tenant count, yet the IC still needs evidence.
 
-### 3.2. Hai lát cắt cho mỗi tenant
+### 3.2. Two Slices per Tenant
 
-Để tránh sai lệch, trong triage nên ghi cả:
+To prevent distortion, record both during triage:
 
-- **Tác động tuyệt đối:** 120 người dùng duy nhất của tenant A gặp lỗi.
-- **Tác động tương đối trong tenant:** 120/130 người dùng đủ điều kiện của tenant A bị ảnh hưởng, tức khoảng 92,3%.
+- **Absolute impact:** 120 unique users in Tenant A experienced errors.
+- **Relative impact within tenant:** 120/130 eligible users in Tenant A affected, or ~92.3%.
 
-So sánh với tenant B có 300/20.000 người dùng bị ảnh hưởng (1,5%). Tenant B nhiều người bị lỗi hơn về số tuyệt đối, nhưng tenant A gần như mất toàn bộ hành trình. Hai trường hợp cần đánh giá theo cùng bộ tiêu chí có xét nghĩa vụ và hậu quả.
+Compare with Tenant B having 300/20,000 users affected (1.5%). Tenant B has more users hitting errors in absolute numbers, whereas Tenant A lost nearly the entire journey. Both cases must be evaluated under the same criteria accounting for obligations and consequences.
 
-### 3.3. Gộp các tenant đúng cách
+### 3.3. Aggregating Tenants Properly
 
-Một tổ chức có thể có nhiều tenant hoặc một tenant có nhiều môi trường; cấu trúc cây khách hàng cần được định nghĩa trước. Nếu đếm “số khách hàng pháp nhân” thì phải quy các tenant về cùng tổ chức theo phép ánh xạ có hiệu lực tại thời điểm sự cố. Nếu không có ánh xạ đáng tin, báo cáo trung thực là **tenant bị ảnh hưởng**, chưa gọi đó là số tổ chức độc lập.
+One organization may own several tenants, or one tenant may have multiple environments; customer hierarchy must be defined beforehand. If counting "legal entity customers", roll tenants up to organizations using the mapping valid at incident time. Without a reliable mapping, report honestly as **affected tenants**, rather than calling it unique organizations.
 
-Trong dữ liệu đa tenant, không đưa danh sách khách hàng, số hợp đồng hoặc thông tin nhạy cảm lên kênh incident công khai. Dùng tổng hợp hoặc mã tham chiếu được kiểm soát quyền.
+In multi-tenant data, never post customer lists, contract numbers, or sensitive info in public incident channels. Use aggregates or access-controlled reference IDs.
 
-## 4. Đánh giá khu vực: địa lý của ai và hệ thống nào?
+## 4. Assessing Regions: Whose Geography and Which System?
 
-### 4.1. Phân biệt ít nhất bốn loại “khu vực”
+### 4.1. Distinguish at Least Four Kinds of "Region"
 
-| Loại khu vực | Ý nghĩa | Khi nào dùng |
+| Region Type | Meaning | When to Use |
 |---|---|---|
-| **Vùng của người dùng** | Địa lý/nhóm thị trường mà người dùng hoạt động, theo dữ liệu được phép và có độ tin cậy phù hợp | Truyền thông tác động thực tế và hỗ trợ khách hàng |
-| **Vùng triển khai hạ tầng (cloud region/AZ)** | Nơi compute, database hoặc mạng phục vụ đang lỗi | Điều tra nguyên nhân, failover và khống chế |
-| **Vùng định tuyến/edge** | Điểm CDN/POP/load balancer đã nhận request | Phân tích đường đi, nhưng không nhất thiết là nơi người dùng sống |
-| **Vùng nghiệp vụ/hợp đồng** | Nhóm thị trường, đơn vị vận hành hoặc lãnh thổ theo cam kết | Xác định tác động doanh nghiệp và nghĩa vụ thông báo |
+| **User region** | Geography/market where users operate, per permitted data with adequate confidence | Communicating real impact and customer support |
+| **Infrastructure region (cloud region/AZ)** | Where compute, databases, or serving networks are failing | Root cause investigation, failover, and containment |
+| **Routing / edge region** | CDN/POP/load balancer point receiving requests | Path analysis, not necessarily where users reside |
+| **Business / contractual region** | Market group, operating unit, or territory per commitments | Determining enterprise impact and notification obligations |
 
-Ví dụ người dùng ở Singapore truy cập qua POP tại Tokyo rồi đến cơ sở dữ liệu ở Sydney. Sự cố cloud region Sydney không có nghĩa chỉ người dùng Australia chịu ảnh hưởng. Ngược lại, tỷ lệ lỗi tại POP Tokyo có thể ảnh hưởng nhiều quốc gia. Mỗi biểu đồ cần nêu **thuộc tính phân vùng nào** đang được sử dụng.
+For example, users in Singapore connect via a Tokyo POP to a database in Sydney. A Sydney cloud-region incident does not mean only Australian users are affected. Conversely, error rates at the Tokyo POP can affect multiple countries. Every chart should state **which region attribute** it uses.
 
-Nếu không thể xác định vị trí người dùng đáng tin hoặc hợp lệ, dùng nhóm `unknown_region`. Không suy địa chỉ cá nhân từ thông tin không cần thiết cho triage.
+If user location cannot be reliably or lawfully determined, use `unknown_region`. Never infer personal addresses from data unnecessary for triage.
 
-### 4.2. Luôn báo cáo tỷ lệ trong vùng và tỷ lệ toàn cầu
+### 4.2. Always Report Both Within-Region Rate and Global Rate
 
-Một chỉ số toàn cầu ổn có thể che vùng bị lỗi gần như hoàn toàn. Ví dụ:
+A healthy global metric can mask a region that is nearly completely down. Example:
 
-| Vùng phục vụ người dùng | Checkout attempts đủ điều kiện | Lượt lỗi do hệ thống | Tỷ lệ lỗi trong vùng |
+| User-Serving Region | Eligible Checkout Attempts | System Errors | Within-Region Error Rate |
 |---|---:|---:|---:|
-| Đông | 8.000 | 2.400 | 30,0% |
-| Tây | 12.000 | 240 | 2,0% |
-| Trung tâm | 5.000 | 50 | 1,0% |
-| **Tổng** | **25.000** | **2.690** | **10,76%** |
+| East | 8,000 | 2,400 | 30.0% |
+| West | 12,000 | 240 | 2.0% |
+| Central | 5,000 | 50 | 1.0% |
+| **Total** | **25,000** | **2,690** | **10.76%** |
 
-Trong khi tỷ lệ toàn cầu `2.690 / 25.000 = 10,76%`, riêng vùng Đông có **30%** lượt thử thất bại. Nếu vùng Đông có một tenant chiếm phần lớn giao dịch, cần phân tiếp theo tenant. Đừng dùng **trung bình đơn giản** của 30%, 2% và 1% (= 11%) để suy tỷ lệ toàn cầu: phải lấy tổng tử số/tổng mẫu số có cùng định nghĩa. Kết quả trung bình đơn giản ở đây tình cờ gần, nhưng không phải phép tính đúng.
+While the global rate is `2,690 / 25,000 = 10.76%`, the East region alone has **30%** failed attempts. If one tenant accounts for most East traffic, slice further by tenant. Never take a **simple average** of 30%, 2%, and 1% (= 11%) to infer the global rate: always divide total numerator by total denominator under the same definition. Here the simple average happens to look close by coincidence, yet it is mathematically invalid.
 
-Khi đưa số liệu lên dashboard, nên hiển thị cả **tử số, mẫu số, tỷ lệ, số lượng mẫu và thời gian cập nhật**. Một vùng có 1/1 lượt lỗi trong 5 phút là 100%, nhưng bằng chứng yếu hơn vùng có 2.400/8.000 lượt lỗi; cần xem thêm số tuyệt đối, telemetry và tác động tới khách hàng.
+On dashboards, display **numerator, denominator, rate, sample size, and update timestamp**. A region with 1/1 error in 5 minutes is 100%, yet far weaker evidence than 2,400/8,000 errors; examine absolute numbers, telemetry, and customer impact too.
 
-### 4.3. Đếm người dùng duy nhất qua nhiều vùng
+### 4.3. Counting Unique Users Across Regions
 
-Người dùng có thể di chuyển, bị điều hướng sang vùng dự phòng hoặc đăng nhập qua nhiều thiết bị; một tenant cũng có thể hoạt động tại nhiều vùng. **Không cộng các số DISTINCT của từng vùng để suy số DISTINCT toàn cầu.**
+Users may travel, fail over to backup regions, or log in across multiple devices; one tenant can also operate across multiple regions. **Never sum per-region DISTINCT counts to get a global DISTINCT count.**
 
-Trong ví dụ trên, giả sử số người dùng bị ảnh hưởng đã xác nhận theo vùng lần lượt là 900, 150 và 40. Tổng các lát cắt là `900 + 150 + 40 = 1.090` lượt đếm theo vùng. Nếu kiểm tra theo ID cho thấy **40 người được tính đúng hai lần ở hai vùng**, không có trường hợp được tính ba lần, thì số người duy nhất toàn cục là `1.090 - 40 = 1.050`. Nếu có giao nhau ba vùng, phải dùng phép **hợp tập hợp** với ID hoặc phương pháp tính cardinality hợp lệ; không đơn giản trừ số trùng một lần.
+In the example above, suppose confirmed affected users by region are 900, 150, and 40 respectively. The sum of slices is `900 + 150 + 40 = 1,090` region-level counts. If checking by ID shows **40 people were counted in exactly two regions** and none in all three, global unique users equal `1,090 - 40 = 1,050`. If three-way overlaps exist, compute the **set union** by ID or use a valid cardinality method—never just subtract overlap counts once.
 
-Tương tự, nếu có 35, 12 và 3 tenant bị ảnh hưởng theo ba vùng, tổng là 50 lượt đếm theo vùng; 5 tenant xuất hiện đúng hai vùng, không có trường hợp ở ba vùng thì số tenant độc lập là **45**, không phải 50.
+Similarly, if 35, 12, and 3 tenants are affected across three regions, the sum is 50 region-level counts; if 5 tenants appear in exactly two regions and none in three, unique affected tenants equal **45**, not 50.
 
-**Quy tắc:** số liệu theo vùng hữu ích cho phát hiện và điều phối; **số duy nhất toàn cục phải tính trực tiếp trên tập hợp có định danh hoặc phép ước lượng có sai số nêu rõ**.
+**Rule:** Regional numbers help detection and coordination; **global unique counts must be computed directly over identified sets or via estimation with stated margin of error**.
 
-### 4.4. Vùng chuyển tiếp và tình huống failover
+### 4.4. Transitional Regions and Failover Scenarios
 
-Trong quá trình chuyển vùng, số request tại vùng gốc có thể giảm về 0 và tỷ lệ lỗi nhìn tốt hơn chỉ vì traffic đã được chuyển đi. Cần kiểm tra **tác vụ người dùng có thật sự hoàn thành tại vùng đích không**, hệ thống đích có đủ năng lực không, dữ liệu có đồng bộ đúng không và liệu một nhóm đang bị bỏ rơi do routing.
+During failover, request volume in the origin region can drop to zero and error rates look better simply because traffic shifted away. Verify **whether user tasks actually succeed in the target region**, whether the target has enough capacity, whether data synced accurately, and whether any cohort was stranded by routing.
 
-Nếu dùng CDN cache hoặc hàng đợi, trạng thái vùng backend phục hồi chưa chứng minh người dùng nhận lại nội dung chính xác. Với ảnh hưởng xuyên biên giới hoặc liên quan thông tin nhạy cảm, phối hợp theo quy trình về dữ liệu và hợp đồng; không suy ra nghĩa vụ cụ thể chỉ từ mã vùng.
+With CDN caches or queues, backend recovery in a region does not prove users receive accurate content. For cross-border impacts or sensitive data, follow data and contract workflows; never infer specific obligations solely from region codes.
 
-## 5. Đánh giá dịch vụ bị ảnh hưởng: từ đồ thị phụ thuộc đến hành trình
+## 5. Assessing Affected Services: From Dependency Graph to Journeys
 
-### 5.1. Phân biệt “dịch vụ lỗi” và “dịch vụ gây tác động”
+### 5.1. Distinguishing "Failing Service" from "Impact-Causing Service"
 
-Với Incident Command, bảng trạng thái dịch vụ nên có ít nhất ba nhãn:
+For Incident Command, a service status table should have at least three labels:
 
-- **Lỗi trực tiếp (directly impaired):** có bằng chứng service không đáp ứng tiêu chí kỹ thuật hoặc nghiệp vụ của chính nó.
-- **Đã chịu tác động dây chuyền (confirmed downstream impact):** service/hành trình khác đã có bằng chứng thất bại hoặc suy giảm do phụ thuộc.
-- **Có nguy cơ chịu tác động (at risk):** phụ thuộc vào thành phần lỗi nhưng chưa có bằng chứng tác động vì có cache, đường dự phòng, giới hạn traffic hoặc cơ chế giảm thiểu.
+- **Directly impaired:** Evidence shows the service fails its own technical or business criteria.
+- **Confirmed downstream impact:** Another service/journey shows proven failures or degradation due to dependency.
+- **At risk:** Depends on a failing component yet shows no proven impact yet thanks to caching, fallback paths, traffic limits, or mitigations.
 
-Ví dụ một bộ xử lý thanh toán bị timeout có thể làm checkout thất bại, nhưng trang danh mục vẫn phục vụ nhờ cache và không bị ảnh hưởng. Không đưa trang danh mục vào danh sách “down” chỉ vì cùng dùng một cơ sở hạ tầng ở tầng sâu.
+For example, a timing-out payment processor may break checkout, while the catalog page still serves from cache unaffected. Do not list the catalog page as "down" just because it shares deep underlying infrastructure.
 
-### 5.2. Vẽ đồ thị phụ thuộc và điểm rẽ
+### 5.2. Mapping Dependencies and Divergence Points
 
 ```mermaid
 flowchart LR
-    U["Người mua hàng"] --> W["Web/Mobile"]
+    U["Shopper"] --> W["Web/Mobile"]
     W --> C["Checkout API"]
-    W --> S["Tìm kiếm/danh mục"]
+    W --> S["Search/Catalog"]
     C --> O["Order Service"]
     C --> P["Payment Orchestrator"]
     C --> I["Inventory Service"]
-    P --> G["Cổng thanh toán bên ngoài"]
-    O --> D["Cơ sở dữ liệu đơn hàng"]
-    I --> Q["Cơ sở dữ liệu tồn kho"]
-    G -. "Timeout có thể lan về checkout" .-> C
+    P --> G["External Payment Gateway"]
+    O --> D["Orders Database"]
+    I --> Q["Inventory Database"]
+    G -. "Timeouts can propagate back to checkout" .-> C
 ```
 
-Đồ thị chỉ là ví dụ phụ thuộc. Từ đây, người điều tra xác minh:
+This graph is an illustrative dependency map. From it, investigators verify:
 
-1. **Cạnh nào đang hoạt động?** Có circuit breaker, caching, fallback hoặc retry nào thay đổi đường đi?
-2. **Dịch vụ nào hỏng thật?** Không chỉ “có kết nối” mà request/tác vụ thực tế có thất bại?
-3. **Hành trình nào dùng đường hỏng?** Thanh toán có thể lỗi nhưng xem danh mục vẫn khỏe.
-4. **Có tác động dữ liệu không?** Checkout retry có tạo đơn trùng, hoặc timeout xảy ra sau khi bên thanh toán đã trừ tiền?
-5. **Lưu lượng và phạm vi nào đi qua đường đó?** Chỉ canary, tenant đặc biệt hay toàn bộ vùng?
+1. **Which edges are active?** Do circuit breakers, caching, fallbacks, or retries alter the path?
+2. **Which service is truly failing?** Not just "reachable", are actual requests/tasks failing?
+3. **Which journeys traverse the broken path?** Checkout may fail while catalog browsing stays healthy.
+4. **Is there data impact?** Do checkout retries create duplicate orders, or do timeouts occur after the payment provider already debited funds?
+5. **What traffic and scope traverse that path?** Only canary, specific tenants, or an entire region?
 
-Một service có nhiều người gọi chưa chắc có blast radius lớn nếu fallback xử lý được phần lớn traffic. Ngược lại, một dependency nhỏ nằm trên **đường tới hạn** của đăng nhập hoặc thanh toán có thể có hậu quả lớn.
+A service with many callers does not necessarily have a huge blast radius if a fallback handles most traffic. Conversely, a small dependency on the **critical path** of login or payment can carry huge consequences.
 
-### 5.3. Ước lượng blast radius khi chưa có telemetry đủ
+### 5.3. Estimating Blast Radius Before Telemetry Is Sufficient
 
-Giả sử payment orchestrator lỗi ở 60% request đi qua một endpoint, nhưng chỉ 35% checkout attempts sử dụng endpoint đó. Nếu **giả định** lưu lượng phân bố tương đối đồng đều và mỗi attempt đi qua endpoint tối đa một lần, có thể ước lượng ban đầu:
+Suppose payment orchestrator errors hit 60% of requests to one endpoint, yet only 35% of checkout attempts use that endpoint. **Assuming** traffic distributes relatively evenly and each attempt hits the endpoint at most once, an initial estimate is:
 
 ```text
-Tỷ lệ checkout attempts có nguy cơ lỗi
-≈ tỷ lệ checkout dùng dependency × tỷ lệ lỗi dependency
+Share of checkout attempts at risk of failure
+≈ share of checkouts using dependency × dependency error rate
 ≈ 35% × 60% = 21%
 ```
 
-**21% là ước lượng có điều kiện, không phải tác động đã xác nhận.** Retry, fallback, khách hàng phân tổ không đồng đều, request bị loại khỏi mẫu và thất bại chỉ ở bước phụ có thể làm tỷ lệ thực tế khác nhiều. Sau khi có journey outcome, ưu tiên số liệu trực tiếp thay cho phép nhân giả định.
+**21% is a conditional estimate, not confirmed impact.** Retries, fallbacks, uneven customer cohorts, excluded requests, and non-fatal secondary failures can make the actual rate differ markedly. Once journey outcomes are available, prefer direct numbers over multiplicative assumptions.
 
-Không cộng `60% + 35%`; không nhân nhiều phần trăm tùy tiện nếu các sự kiện phụ thuộc nhau. Nếu dependency chung phục vụ nhiều hành trình, phải khử trùng tập người dùng/hành trình để không đếm lặp giữa các service.
+Never add `60% + 35%`; never multiply arbitrary percentages when events are correlated. If a shared dependency serves multiple journeys, deduplicate user/journey sets to avoid double-counting across services.
 
-### 5.4. Bảng dịch vụ có căn cứ cho IC
+### 5.4. Evidence-Backed Service Table for the IC
 
-| Thành phần | Quan sát kỹ thuật | Trạng thái tác động | Bằng chứng người dùng |
+| Component | Technical Observation | Impact State | User Evidence |
 |---|---|---|---|
-| Payment Orchestrator | Timeout tăng trong vùng Đông | Lỗi trực tiếp | 2.400/8.000 checkout attempts thất bại trong vùng |
-| Checkout API | Nhiều request nhận lỗi từ payment dependency | Đã chịu tác động dây chuyền | Journey checkout lỗi khi hoàn tất giao dịch |
-| Order Service | API ổn, có rủi ro đơn pending | Có nguy cơ; cần kiểm tra dữ liệu | Chưa xác nhận đơn trùng, backlog đang đối soát |
-| Search Service | Truy vấn và synthetic ổn định | Chưa thấy tác động | Người dùng vẫn tìm kiếm thành công |
-| Notification Service | Queue có độ trễ tăng nhẹ | Đang xác minh | Chưa có bằng chứng thông báo trễ vượt hạn nghiệp vụ |
+| Payment Orchestrator | Timeouts rising in East region | Directly impaired | 2,400/8,000 checkout attempts failed in region |
+| Checkout API | Many requests receive payment dependency errors | Confirmed downstream impact | Checkout journey fails when completing payment |
+| Order Service | API healthy, risk of pending orders | At risk; data check needed | Duplicate orders not yet confirmed; backlog reconciling |
+| Search Service | Queries and synthetics stable | No impact observed | Users still search successfully |
+| Notification Service | Queue lag slightly elevated | Verifying | No evidence notifications delayed past business cutoff |
 
-Trường “trạng thái” cần cập nhật theo bằng chứng: `at risk` có thể chuyển sang `confirmed impacted` khi phát hiện giao dịch pending, hoặc sang `verified unaffected` sau phép kiểm tra đủ tin cậy.
+The "impact state" field updates with evidence: `at risk` may shift to `confirmed impacted` upon finding pending transactions, or to `verified unaffected` after sufficiently reliable checks.
 
-## 6. Ví dụ tổng hợp: đối chiếu bốn chiều trong một incident
+## 6. Integrated Example: Cross-Checking Four Dimensions in One Incident
 
-Giả sử một phiên bản payment orchestrator mới gây lỗi checkout trong 10 phút. Dữ liệu minh họa đã khử retry ở cấp journey attempts; các số người dùng/tenant được tính theo ID xuyên vùng:
+Suppose a new payment orchestrator release causes checkout errors over 10 minutes. Illustrative data has retries deduplicated at the journey-attempt level; user/tenant counts are computed by ID across regions:
 
-| Chỉ số | Kết quả | Cách diễn giải |
+| Metric | Result | Interpretation |
 |---|---:|---|
-| Checkout attempts đủ điều kiện | 25.000 | Mẫu số cho tỷ lệ lượt thử |
-| Checkout attempts thất bại do hệ thống | 2.690 | **10,76%** lượt thử bị ảnh hưởng |
-| Người dùng duy nhất có checkout đủ điều kiện | 11.000 | Mẫu số cho tỷ lệ người dùng |
-| Người dùng duy nhất gặp ít nhất một lỗi | 1.050 | **Khoảng 9,55%** người dùng đủ điều kiện |
-| Tenant có giao dịch checkout trong cửa sổ | 250 | Mẫu số tổ chức hoạt động trong hành trình |
-| Tenant xác nhận có ít nhất một lỗi | 45 | **18%** tenant hoạt động có ảnh hưởng |
-| Tỷ lệ lỗi cao nhất theo vùng | 30% ở vùng Đông | Không được làm mờ bằng trung bình toàn cục |
-| Dịch vụ lỗi trực tiếp | Payment Orchestrator | Có timeout tại dependency |
-| Hành trình đã xác nhận tác động | Checkout | Người dùng không hoàn tất thanh toán |
-| Dịch vụ có thể chịu hậu quả tiếp | Order/Notification | Cần kiểm tra đơn pending, trùng và thông báo trễ |
+| Eligible checkout attempts | 25,000 | Denominator for attempt rate |
+| Checkout attempts failed due to system | 2,690 | **10.76%** of attempts affected |
+| Unique users with eligible checkout | 11,000 | Denominator for user rate |
+| Unique users hitting at least one error | 1,050 | **~9.55%** of eligible users |
+| Tenants with checkout transactions in window | 250 | Active organizational denominator in journey |
+| Tenants confirmed with at least one error | 45 | **18%** of active tenants affected |
+| Highest regional error rate | 30% in East region | Must not be obscured by global average |
+| Directly impaired service | Payment Orchestrator | Dependency timeouts observed |
+| Confirmed impacted journey | Checkout | Users cannot complete payment |
+| Services facing follow-on risk | Order/Notification | Check pending/duplicate orders and delayed notices |
 
-Phép tính `1.050 / 11.000 × 100% ≈ 9,55%` khác `2.690 / 25.000 × 100% = 10,76%` vì một người có thể có nhiều attempts. Việc 45 tenant bị ảnh hưởng không chứng minh tất cả người dùng của 45 tenant đều thất bại. Với mỗi tenant trọng yếu cần đo riêng tỷ lệ trong tổ chức.
+Note `1,050 / 11,000 × 100% ≈ 9.55%` differs from `2,690 / 25,000 × 100% = 10.76%` because one user can make multiple attempts. Having 45 tenants affected does not prove all users of all 45 tenants failed. Measure within-organization rates for each critical tenant.
 
-Có thể tổng hợp cho IC:
+Summary for the IC:
 
-> **09:20 ICT — Đang ứng cứu lỗi checkout**
+> **09:20 ICT — Checkout Error Response Active**
 >
-> **Đã xác nhận:** 2.690/25.000 lượt thử checkout thất bại trong 10 phút (10,76%), ảnh hưởng 1.050/11.000 người dùng duy nhất có thao tác đủ điều kiện (khoảng 9,55%) và 45/250 tenant hoạt động (18%). Vùng Đông có tỷ lệ lỗi cao nhất: 2.400/8.000 (30%).
+> **Confirmed:** 2,690/25,000 checkout attempts failed over 10 minutes (10.76%), affecting 1,050/11,000 unique users with eligible attempts (~9.55%) and 45/250 active tenants (18%). East region has the highest error rate: 2,400/8,000 (30%).
 >
-> **Dịch vụ:** Payment Orchestrator lỗi trực tiếp; checkout đã chịu tác động; trạng thái dữ liệu đơn hàng và notification chưa xác minh đầy đủ.
+> **Services:** Payment Orchestrator directly impaired; checkout impacted; order data and notification states not yet fully verified.
 >
-> **Giới hạn quan sát:** Chưa khẳng định số người hoàn toàn không thể hoàn tất sau retry; chưa xác minh số người mất telemetry trước khi vào API.
+> **Observation limits:** Count of users completely blocked after retries not yet confirmed; users losing telemetry before hitting APIs unverified.
 >
-> **Hành động:** IC điều phối rollback, đội payment xác nhận phục hồi giao dịch, chủ Order đối soát đơn pending/trùng, đầu mối truyền thông cập nhật theo runbook.
+> **Actions:** IC coordinating rollback, payment team verifying transaction recovery, Order owner reconciling pending/duplicate orders, comms lead updating per runbook.
 
-Severity được gán theo **quy tắc tổ chức** xét tác động người dùng, hành trình thanh toán, thời lượng, dữ liệu và nghĩa vụ khách hàng; không thể tự kết luận một mức cố định chỉ từ các tỷ lệ trên. Priority rollback có thể khẩn cấp hơn việc điều tra nguyên nhân gốc trong lúc lỗi còn diễn ra.
+Severity is assigned per **organizational rules** considering user impact, payment journey, duration, data, and customer obligations; a fixed level cannot be concluded solely from the rates above. Rollback priority may be more urgent than root cause investigation while errors persist.
 
-## 7. Quy trình triage đo phạm vi ảnh hưởng
+## 7. Blast-Radius Measurement Triage Workflow
 
-### 7.1. Các bước trong lần đánh giá đầu
+### 7.1. Steps in the Initial Assessment
 
 ```mermaid
 flowchart TD
-    A["Nhận cảnh báo hoặc phản ánh"] --> B["Xác định hành trình, cửa sổ thời gian và bằng chứng"]
-    B --> C["Đo lượt thử lỗi và người dùng duy nhất"]
-    C --> D["Phân tổ theo tenant/khách hàng, vùng người dùng, nền tảng"]
-    D --> E["Đối chiếu service map và xác nhận tác động dây chuyền"]
-    E --> F["Ghi confirmed, potential, unknown và độ tin cậy"]
-    F --> G["IC phân cấp severity sơ bộ, chọn hành động giảm thiểu"]
-    G --> H["Mitigate, quan sát lại và xác minh phục hồi"]
-    H --> I{"Phạm vi hoặc hậu quả còn thay đổi?"}
-    I -->|"Có"| B
-    I -->|"Không"| J["Cập nhật truyền thông, lưu timeline và hậu kiểm"]
+    A["Receive alert or user report"] --> B["Identify journey, time window, and evidence"]
+    B --> C["Measure failed attempts and unique users"]
+    C --> D["Slice by tenant/customer, user region, platform"]
+    D --> E["Cross-check service map and verify downstream impact"]
+    E --> F["Record confirmed, potential, unknown, and confidence"]
+    F --> G["IC sets provisional severity, chooses mitigation action"]
+    G --> H["Mitigate, re-observe, and verify recovery"]
+    H --> I{"Is scope or consequence still changing?"}
+    I -->|"Yes"| B
+    I -->|"No"| J["Update comms, preserve timeline, and postmortem"]
 ```
 
-**Bước 1 — Chọn hành trình:** thay “lỗi Redis” bằng “đăng nhập bị treo cho những người dùng phải tải phiên từ Redis”; xác định chiều tác động (không khả dụng, chậm, kết quả sai), bắt đầu từ khi nào và ai báo.
+**Step 1 — Pick the journey:** Replace "Redis error" with "login hanging for users whose sessions load from Redis"; specify impact dimension (unavailable, slow, wrong outcome), start time, and reporter.
 
-**Bước 2 — Đo các số tuyệt đối/tỷ lệ:** số lượt thử đủ điều kiện, số lỗi do hệ thống, số người dùng duy nhất, tỷ lệ trong từng nhóm. Dùng cùng cửa sổ hoặc ghi rõ nếu không cùng cửa sổ.
+**Step 2 — Measure absolutes and rates:** Eligible attempt count, system error count, unique user count, and per-slice rates. Use identical windows or explicitly state differing windows.
 
-**Bước 3 — Phân tổ khách hàng và địa lý:** xem tenant nào bị ảnh hưởng toàn phần, vùng nào bị lệch hẳn so với baseline, dữ liệu của vùng nào đang thiếu.
+**Step 3 — Slice by customer and geography:** See which tenants are totally impacted, which regions deviate sharply from baseline, and which regions lack data.
 
-**Bước 4 — Xác minh dependency:** ghép trace, metric và trạng thái của hành trình. Tách dịch vụ lỗi trực tiếp, đã chịu tác động, đang có nguy cơ hoặc đã kiểm tra không tác động.
+**Step 4 — Verify dependencies:** Combine traces, metrics, and journey statuses. Separate directly impaired, downstream impacted, at-risk, or verified unaffected services.
 
-**Bước 5 — Chốt bằng chứng tạm thời:** IC xác nhận phạm vi ước lượng, severity theo chính sách, độ tin cậy và các điều chưa biết; chỉ định người/điều kiện cập nhật. Nếu có dấu hiệu mất dữ liệu hoặc phơi nhiễm thông tin, kích hoạt nhánh chuyên biệt, không đợi biết hết số người dùng.
+**Step 5 — Lock provisional evidence:** IC confirms estimated scope, severity per policy, confidence, and unknowns; assigns update owners and conditions. If signs of data loss or exposure appear, trigger the dedicated branch without waiting for full user counts.
 
-**Bước 6 — Giảm thiểu và theo dõi:** sau rollback/cắt traffic/failover, đo lại **người dùng thực sự hoàn thành hành trình**, không chỉ service health. Xác nhận queue/backlog, tính đúng đắn và tác động tồn dư theo runbook.
+**Step 6 — Mitigate and monitor:** After rollback/traffic cut/failover, re-measure **users actually completing the journey**, not just service health. Verify queues/backlogs, correctness, and residual impact per runbook.
 
-### 7.2. Truy vấn SQL minh họa để đếm đúng
+### 7.2. Illustrative SQL Query for Accurate Counting
 
-Ví dụ một bảng sự kiện đã được chuẩn hóa **mỗi dòng là một checkout attempt đủ điều kiện**, có định danh journey, người dùng, tenant, vùng người dùng, thời điểm và cờ lỗi thuộc phạm vi dịch vụ. SQL minh họa:
+Suppose a normalized event table has **one row per eligible checkout attempt**, containing journey, user, tenant, user-region IDs, timestamp, and a service-scope failure flag. Illustrative SQL:
 
 ```sql
 WITH eligible AS (
@@ -340,11 +340,11 @@ FROM eligible
 GROUP BY user_region;
 ```
 
-Đây là mẫu **đọc dữ liệu**, không phải truy vấn sẵn để chạy tại production. Trước khi sử dụng cần xác minh mô hình sự kiện: nếu một attempt có nhiều dòng/trạng thái, phải chuẩn hóa về kết quả cuối hoặc đánh dấu hậu quả đã định nghĩa trước khi đếm; nếu có `NULL user_id`, COUNT DISTINCT bỏ qua các định danh đó; nếu người dùng đổi vùng, tổng `affected_users` theo từng vùng **không bằng** số duy nhất toàn cục.
+This is a **data-reading pattern**, not a production-ready query. Before running it, verify the event model: if an attempt emits multiple rows/statuses, normalize to final outcome or flag defined consequences before counting; if `user_id` is `NULL`, `COUNT(DISTINCT ...)` skips those entries; if users change regions, the sum of per-region `affected_users` **does not equal** the global unique count.
 
-Để tính số duy nhất toàn cục, thực hiện thêm truy vấn `COUNT(DISTINCT user_id)` **không `GROUP BY user_region`**, dùng cùng điều kiện và cùng cửa sổ. Nếu ID không ổn định hoặc dữ liệu là mẫu, nêu sai số/phạm vi thay vì báo cáo chính xác tuyệt đối.
+To compute global uniques, run an additional `COUNT(DISTINCT user_id)` **without `GROUP BY user_region`**, using the same filters and window. If IDs are unstable or sampled, state the error margin/range instead of claiming exactness.
 
-### 7.3. Mẫu ghi nhận incident dạng cấu trúc
+### 7.3. Structured Incident Record Template
 
 ```yaml
 incident_id: INC-SCOPE-EXAMPLE
@@ -375,145 +375,145 @@ services:
   at_risk: [order-service, notification-service]
 confidence: medium
 unknowns:
-  - "Số người hoàn toàn bị chặn sau retry"
-  - "Phạm vi người dùng không gửi được telemetry"
-  - "Trạng thái đơn hàng pending hoặc trùng"
-next_action: "Rollback có kiểm soát và đối soát giao dịch"
-next_review: "Sau khi xác minh tỷ lệ checkout thành công"
+  - "Count of users completely blocked after retries"
+  - "Scope of users failing to send telemetry"
+  - "Pending or duplicate order statuses"
+next_action: "Controlled rollback and transaction reconciliation"
+next_review: "After verifying checkout success rate"
 ```
 
-Mẫu chỉ nhằm **minh họa các trường cần phân biệt**. Trong thực tế nên lưu query/dashboard snapshot, thời điểm số liệu, owner và số phiên bản cấu hình dùng khi phân cấp. Không chia sẻ các định danh người dùng/tenant thô trên kênh rộng khi không cần thiết.
+This template only **illustrates fields to distinguish**. In practice, save query/dashboard snapshots, data timestamps, owners, and config version numbers used during classification. Never share raw user/tenant identifiers in broad channels unnecessarily.
 
-## 8. Sáu tình huống khiến phạm vi dễ bị đánh giá sai
+## 8. Six Scenarios Where Scope Is Easily Misjudged
 
-### Tình huống A — Một vùng nhỏ ngừng hoàn toàn
+### Scenario A — Small Region Completely Down
 
-Một khu vực chiếm 1,5% tổng lưu lượng quốc tế. Trong 20 phút, 98% phiên đăng nhập đủ điều kiện của khu vực đó thất bại; toàn cầu vẫn có khoảng 98,5% phiên thành công.
+One region accounts for 1.5% of international traffic. Over 20 minutes, 98% of eligible login sessions in that region fail; globally ~98.5% of sessions still succeed.
 
-**Đánh giá:** phải ghi khu vực đó **gần như outage toàn phần**, số người dùng duy nhất và số tenant trong khu vực; không hạ severity chỉ vì global success cao. Nếu đây là vùng phục vụ hợp đồng hoặc tác vụ trọng yếu, cần đánh giá hậu quả cụ thể. **Xác nhận khôi phục** phải dựa trên phiên đăng nhập thật/synthetic trong vùng, không chỉ biểu đồ toàn cầu.
+**Assessment:** Record that region as **near-total outage**, along with unique users and tenants in the region; do not lower severity because global success is high. If this region serves critical contracts or tasks, evaluate specific consequences. **Recovery verification** must rely on real/synthetic login sessions inside that region, not only global charts.
 
-### Tình huống B — Một tenant bị ảnh hưởng, hàng nghìn người dùng
+### Scenario B — One Tenant Affected, Thousands of Users
 
-Một tenant của tổ chức lớn có 4.500 người dùng hoạt động; 4.200 người không thể dùng ứng dụng. Các tenant còn lại ổn định. Dashboard “1/900 tenant có lỗi” trông nhỏ.
+One large enterprise tenant has 4,500 active users; 4,200 cannot use the app. Remaining tenants are stable. A dashboard reading "1/900 tenants failing" looks tiny.
 
-**Đánh giá:** vừa ghi 1/900 tenant vừa ghi **4.200/4.500 người dùng** trong tenant bị ảnh hưởng; xem tác động chức năng, cam kết và hạn nghiệp vụ. Không đánh đồng số tenant nhỏ với severity thấp.
+**Assessment:** Record both 1/900 tenants and **4,200/4,500 users** within the affected tenant; examine functional impact, commitments, and business deadlines. Never equate a small tenant count with low severity.
 
-### Tình huống C — Cảnh báo nhiều service nhưng trải nghiệm chưa giảm
+### Scenario C — Alerts Across Many Services, Experience Unharmed
 
-Một cluster cache bị lỗi làm 15 dịch vụ phát cảnh báo tăng miss rate. Các dịch vụ có fallback sang dữ liệu gốc; telemetry end-to-end và synthetic journey vẫn trong ngưỡng, chưa có bằng chứng dữ liệu sai.
+A cache cluster fails, causing 15 services to alert on rising miss rates. Services fall back to origin data; end-to-end telemetry and synthetic journeys stay within thresholds, with no evidence of wrong data.
 
-**Đánh giá:** 15 dịch vụ có tín hiệu hạ tầng, nhưng **chưa xác nhận 15 dịch vụ gây ảnh hưởng người dùng**. Ghi rõ rủi ro tải lên database và theo dõi capacity. Severity theo tác động đã thấy; priority của hành động ngăn quá tải có thể cao nếu fallback sắp vượt năng lực.
+**Assessment:** 15 services show infra signals, yet **15 services are not confirmed harming users**. Record database load risk and monitor capacity. Severity reflects observed impact; priority for overload prevention may be high if fallback approaches capacity limits.
 
-### Tình huống D — Retry làm tăng request lỗi giả tạo
+### Scenario D — Retries Artificially Inflate Failed Requests
 
-Có 30.000 request thất bại trong 5 phút, nhưng phần lớn đến từ 150 người dùng đã retry tự động hàng trăm lần. Khoảng 120 người cuối cùng hoàn thành, 30 người không hoàn tất trước hạn.
+30,000 requests fail over 5 minutes, yet most come from 150 users auto-retrying hundreds of times. About 120 eventually succeed, while 30 fail to finish before timeout/cutoff.
 
-**Đánh giá:** báo riêng **request lỗi**, **150 người có trải nghiệm lỗi**, **30 người bị chặn** và thời gian chờ của 120 người còn lại. Không báo “30.000 người dùng bị ảnh hưởng”. Kiểm tra retry storm có làm lan lỗi sang dịch vụ khác không.
+**Assessment:** Report separately **failed requests**, **150 users experiencing errors**, **30 blocked users**, and wait time for the other 120. Never report "30,000 users affected". Check whether the retry storm is cascading errors to other services.
 
-### Tình huống E — Mất telemetry ở vùng bị lỗi
+### Scenario E — Telemetry Loss in the Failing Region
 
-Sau một sự cố mạng, traffic đo ở vùng A giảm gần 0 và tỷ lệ lỗi của region đó bất ngờ trở nên “0%” vì không còn request đến backend. Synthetic từ phía người dùng vẫn thất bại, bộ phận hỗ trợ ghi nhận không truy cập được.
+After a network outage, measured traffic in Region A drops near zero and its error rate abruptly becomes "0%" because requests no longer reach the backend. User-side synthetics still fail, and support reports loss of access.
 
-**Đánh giá:** mẫu số backend giảm do **mất quan sát**, không chứng minh dịch vụ khỏe. Ghi vùng A là tác động chưa lượng hóa đầy đủ, dùng dữ liệu edge, synthetic và baseline để ước lượng, đặt owner khôi phục đo lường và duy trì escalation theo bằng chứng người dùng.
+**Assessment:** The backend denominator shrank due to **loss of visibility**, not service health. Mark Region A as incompletely quantified impact, estimate via edge data, synthetics, and baseline, assign an owner to restore telemetry, and maintain escalation based on user evidence.
 
-### Tình huống F — Failover thành công nhưng người dùng vẫn có đơn pending
+### Scenario F — Failover Succeeded, Users Still Have Pending Orders
 
-Primary database tại vùng A lỗi; dịch vụ chuyển sang vùng B trong 3 phút và HTTP 5xx quay lại mức nền. Tuy nhiên 800 đơn đã nhận trước failover chưa được xác nhận trạng thái, một số đã thu tiền.
+Primary database in Region A fails; service switches to Region B in 3 minutes and HTTP 5xx returns to baseline. However, 800 orders accepted before failover remain unconfirmed in status, with some already charged.
 
-**Đánh giá:** tính sẵn sàng kỹ thuật đã phục hồi phần lớn nhưng **tác động nghiệp vụ vẫn tồn tại**. Báo số người/tenant liên quan đến 800 đơn theo ID sau đối soát, không mặc định có 800 người khác nhau. Chỉ xác nhận hồi phục toàn diện khi đơn, tiền và trạng thái được kiểm chứng hoặc có xử lý tồn dư được phê duyệt.
+**Assessment:** Technical availability largely recovered, yet **business impact persists**. Report user/tenant counts tied to the 800 orders by ID after reconciliation—do not assume 800 distinct users. Verify full recovery only when orders, funds, and statuses are confirmed or covered by approved residual handling.
 
-## 9. Độ tin cậy, sai số và cách báo cáo khi thiếu dữ liệu
+## 9. Confidence, Error Margins, and Reporting Under Missing Data
 
-### 9.1. Các nguồn sai lệch thường gặp
+### 9.1. Common Sources of Bias
 
-| Nguồn sai lệch | Biểu hiện | Cách kiểm soát |
+| Bias Source | Manifestation | Mitigation |
 |---|---|---|
-| **Retry và fan-out request** | Một journey tạo hàng chục request, tỷ lệ ảnh hưởng bị thổi phồng | Đếm theo journey ID, user ID; giữ request-level metrics để điều tra riêng |
-| **Định danh thay đổi** | Một người dùng đi qua hai vùng/thiết bị bị đếm nhiều lần | Dùng stable ID được phép, khử trùng xuyên vùng; nêu giới hạn anonymous |
-| **Thiếu telemetry** | Vùng lỗi mất log, tỷ lệ lỗi giảm giả | Kiểm tra freshness/volume, đối chiếu edge, synthetic và support |
-| **Sampling và ingestion lag** | Một nhóm ít được ghi log; số liệu cập nhật trễ | Ghi sampling, thời điểm đo, khoảng tin cậy/ước lượng khi cần |
-| **Mẫu số không đúng** | Tỷ lệ lỗi tính trên mọi API thay vì checkout attempts | Định nghĩa eligible journey; loại traffic test/bot hợp lý |
-| **Trùng khách hàng giữa tenant/vùng** | Cộng các nhóm cho ra số tổ chức sai | Đếm unique theo pháp nhân/tenant phù hợp; không cộng DISTINCT phân tổ |
-| **Hợp đồng/nhóm đặc biệt** | Outage toàn phần của một đối tác bị pha loãng | Báo cả tỷ lệ trong nhóm và ý nghĩa nghiệp vụ |
-| **Hệ thống phụ thuộc có fallback** | Dự đoán toàn bộ downstream “down” | Xác minh outcome người dùng và trạng thái fallback thực tế |
+| **Retries and request fan-out** | One journey creates dozens of requests; impact rate looks inflated | Count by journey ID and user ID; keep request metrics for separate investigation |
+| **Changing identifiers** | One user spanning two regions/devices is counted multiple times | Use permitted stable IDs, deduplicate cross-region; state anonymous limits |
+| **Missing telemetry** | Failing region loses logs; error rate drops artificially | Check freshness/volume, cross-check edge, synthetics, and support |
+| **Sampling and ingestion lag** | One cohort is under-logged; figures update late | Note sampling, measurement time, confidence intervals/estimates when needed |
+| **Wrong denominator** | Error rate over all APIs instead of checkout attempts | Define eligible journeys; reasonably exclude test/bot traffic |
+| **Customer overlap across tenants/regions** | Summing slices yields wrong organization count | Count unique legal entities/tenants properly; never sum sliced DISTINCTs |
+| **Special contracts/cohorts** | Full outage of one partner gets diluted | Report both within-group rate and business significance |
+| **Dependencies with fallback** | Assuming all downstream is "down" | Verify user outcomes and actual fallback state |
 
-### 9.2. Cách gắn độ tin cậy vào kết luận
+### 9.2. Attaching Confidence to Conclusions
 
-Có thể dùng mức độ tin cậy minh họa:
+Illustrative confidence levels:
 
-- **Cao:** định nghĩa mẫu rõ, đo trực tiếp, các nguồn độc lập nhất quán, đủ phân tổ và không có khoảng trống quan sát đáng kể.
-- **Trung bình:** có một số ước tính hoặc thiếu mẫu nhỏ, nhưng vẫn đủ căn cứ cho quyết định sơ bộ.
-- **Thấp/chưa xác định:** mất telemetry, sai số lớn, thiếu định danh hoặc mới có phản ánh không đại diện; cần người kiểm chứng và mốc cập nhật.
+- **High:** Clear sample definition, direct measurement, consistent independent sources, full slicing, no major observation gaps.
+- **Medium:** Some estimation or minor missing samples, yet sufficient basis for provisional decisions.
+- **Low / undetermined:** Missing telemetry, large margin of error, lacking IDs, or only unrepresentative reports; requires a verifier and update checkpoint.
 
-Độ tin cậy **không thay thế severity**. Một outage tiềm ẩn nghiêm trọng với độ tin cậy thấp cần điều tra và có thể phân cấp tạm thời thận trọng, không tự động thành SEV4. Đồng thời không trình bày con số ước lượng như số người dùng đã xác nhận.
+Confidence **does not replace severity**. A potentially severe outage with low confidence needs investigation and may warrant conservative provisional classification—never automatic SEV4. Likewise, never present estimated figures as confirmed user counts.
 
-### 9.3. Truyền thông theo cấu trúc dễ kiểm tra
+### 9.3. Structured, Verifiable Communication
 
-Một báo cáo ngắn nên có trật tự: **hành trình → thời gian → người dùng → khách hàng → vùng → dịch vụ → hậu quả → điều chưa biết → hành động → cập nhật tiếp theo**.
+A concise report should follow the order: **journey → timeframe → users → customers → regions → services → consequences → unknowns → actions → next update**.
 
-Ví dụ:
+Example:
 
-> “Từ 14:02 đến 14:17 ICT, tính năng đăng nhập mobile tại vùng Đông bị gián đoạn. Đã xác nhận 1.100 người dùng duy nhất gặp lỗi trên 4.000 người dùng đủ điều kiện của vùng (27,5%), thuộc 23 tenant. Các vùng khác chưa có bằng chứng chịu ảnh hưởng theo telemetry hiện có; tỷ lệ mất log ở một tuyến edge đang xác minh. Login API lỗi trực tiếp, dịch vụ báo cáo dùng token có nguy cơ bị kéo theo nhưng chưa xác nhận. Đội trực đã rollback; IC cập nhật lại sau khi synthetic và tỷ lệ đăng nhập thành công ổn định.”
+> "From 14:02 to 14:17 ICT, mobile login in the East region was disrupted. Confirmed 1,100 unique users encountered errors out of 4,000 eligible regional users (27.5%), spanning 23 tenants. Other regions show no evidence of impact in current telemetry; log loss rate along one edge path is under verification. Login API is directly impaired; the token-consuming reporting service is at risk but unconfirmed. On-call rolled back; IC will update once synthetics and login success rate stabilize."
 
-Cách viết này giúp stakeholder hiểu **ai bị ảnh hưởng và căn cứ nào hỗ trợ kết luận**, thay vì chỉ đọc một mã SEV hoặc danh sách host lỗi.
+This style helps stakeholders understand **who is affected and what evidence supports the conclusion**, rather than reading only a SEV code or a list of broken hosts.
 
-## 10. Xác nhận khôi phục theo đúng từng chiều
+## 10. Verifying Recovery Along Each Dimension
 
-Sau mitigation, cần kiểm chứng theo **cùng hành trình, cùng lát cắt và cùng đơn vị** đã dùng để phân cấp:
+After mitigation, verify using **the exact same journey, slices, and units** used during classification:
 
-| Chiều | Điều kiện cần kiểm tra | Bằng chứng |
+| Dimension | Conditions to Check | Evidence |
 |---|---|---|
-| **Người dùng** | Người bị chặn có thể hoàn thành hành trình; số người mới gặp lỗi giảm về baseline | End-to-end journey SLI, RUM, synthetic, phản ánh xác minh |
-| **Khách hàng** | Các tenant bị ảnh hưởng hoạt động đúng, không còn một nhóm bị outage toàn phần | SLI theo tenant và xác nhận nghiệp vụ với nhóm quan trọng |
-| **Khu vực** | Từng vùng bị ảnh hưởng đã khôi phục và có đủ lưu lượng quan sát | SLI theo vùng người dùng, edge health, lưu lượng, thử nghiệm sau failover |
-| **Dịch vụ** | Dependency và các downstream đã hồi phục hoặc hoạt động qua fallback an toàn | Trace/metric service, trạng thái circuit breaker, backlog và dữ liệu |
-| **Tính đúng đắn** | Không còn giao dịch sai/trùng, dữ liệu pending đã đối soát hoặc có remediation được duyệt | Reconciliation theo transaction ID, kiểm tra bất biến |
-| **Theo dõi ổn định** | Không tái phát trong khoảng theo dõi của runbook | Dashboard nhiều cửa sổ, error budget và timeline |
+| **Users** | Blocked users can complete the journey; new errors fall back to baseline | End-to-end journey SLI, RUM, synthetics, verification reports |
+| **Customers** | Affected tenants operate properly; no cohort remains in total outage | Per-tenant SLI and business confirmation with key cohorts |
+| **Regions** | Each affected region recovered and has sufficient observed traffic | User-region SLI, edge health, volume, post-failover checks |
+| **Services** | Dependencies and downstreams recovered or operate safely on fallback | Service traces/metrics, circuit breaker, backlog, and data states |
+| **Correctness** | No wrong/duplicate transactions; pending data reconciled or under approved remediation | Transaction ID reconciliation, invariant checks |
+| **Stability monitoring** | No recurrence within the runbook observation window | Multi-window dashboards, error budget, and timeline |
 
-Một dashboard tổng thể phục hồi chưa đủ để đóng incident nếu còn **một vùng, một tenant hoặc một hành trình bị ảnh hưởng nặng**. Cũng không được coi service “green” là bằng chứng giao dịch đã đúng sau retry/failover. Nếu quy trình cho phép chuyển hậu quả tồn dư sang công việc dài hạn, ghi rõ owner, thời hạn và tiêu chí đóng.
+Recovery of a global dashboard is insufficient to close an incident if **one region, one tenant, or one journey remains heavily impacted**. Nor is a "green" service proof that transactions stayed accurate after retries/failover. If policy allows transferring residual consequences to long-term tasks, specify owners, deadlines, and closure criteria.
 
-## 11. Diễn tập, hậu kiểm và cải tiến runbook
+## 11. Drills, Postmortems, and Runbook Improvement
 
-### 11.1. Bài tập tabletop đề xuất
+### 11.1. Suggested Tabletop Exercise
 
-Hãy đưa cho nhóm ứng cứu bốn bảng: metric request-level, metric journey-level, danh sách tenant và sơ đồ phụ thuộc. Trong 10 phút đầu chỉ cung cấp số request tổng. Sau đó đưa thêm sự kiện “đông đảo người dùng ở một vùng không kết nối được”, cuối cùng xuất hiện bằng chứng “một số đơn pending có thể đã thu tiền”.
+Give the response team four artifacts: request-level metrics, journey-level metrics, a tenant list, and a dependency map. For the first 10 minutes, provide only aggregate request counts. Then introduce "many users in one region cannot connect", followed finally by evidence that "some pending orders may have been charged".
 
-Người tham gia cần thực hiện:
+Participants must:
 
-1. Chỉ ra **mẫu số nào sai** khi dùng request làm đại diện cho người dùng.
-2. Tách **confirmed/potential/unknown**, nêu phép kiểm tra để thu hẹp từng tập.
-3. Tính **số unique toàn cục** khi người dùng/tenant xuất hiện ở nhiều vùng.
-4. Phân biệt **dịch vụ lỗi trực tiếp** và **dịch vụ phụ thuộc mới có nguy cơ**.
-5. Đề xuất severity có căn cứ, priority thao tác ngăn thiệt hại, người phụ trách và nhịp cập nhật.
-6. Xác định bằng chứng để khẳng định phục hồi ở vùng bị lỗi và tính đúng đắn giao dịch.
+1. Identify **which denominator is wrong** when using requests as a proxy for users.
+2. Separate **confirmed / potential / unknown** and name tests to narrow each set.
+3. Compute **global unique counts** when users/tenants span multiple regions.
+4. Distinguish **directly impaired services** from **merely at-risk dependencies**.
+5. Propose justified severity, harm-prevention action priority, owners, and update cadence.
+6. Define evidence proving recovery in the affected region and transaction correctness.
 
-Các câu trả lời khác nhau là tín hiệu cho thấy runbook cần làm rõ định nghĩa, không phải lỗi cá nhân.
+Divergent answers signal where the runbook needs clearer definitions—not individual error.
 
-### 11.2. Câu hỏi trong postmortem không đổ lỗi
+### 11.2. Questions for a Blameless Postmortem
 
-- Vì sao dashboard chỉ có global error rate mà thiếu **tỷ lệ trong tenant/vùng**?
-- Có ID đủ ổn định để **khử retry và đếm người dùng duy nhất** không, hay chỉ có request?
-- Cơ chế định tuyến/failover có làm **mất quan sát** của nhóm bị lỗi không?
-- Đồ thị service dependency có ghi rõ **fallback** và hành trình người dùng đi qua không?
-- Khi IC công bố “1.000 khách hàng bị ảnh hưởng”, lúc đó “khách hàng” được định nghĩa là user, tenant hay account?
-- Có lưu **cửa sổ đo, nguồn, thời điểm, độ tin cậy và người quyết định** trong timeline không?
-- Kết luận “khôi phục” đã kiểm tra các nhóm có tác động mạnh nhất và giao dịch tồn dư chưa?
+- Why did dashboards show only global error rate without **within-tenant/region rates**?
+- Were stable IDs available to **deduplicate retries and count unique users**, or only requests?
+- Did routing/failover cause **loss of visibility** into the failing cohort?
+- Did the service dependency map mark **fallbacks** and the user journeys passing through them?
+- When the IC stated "1,000 customers affected", was "customer" defined as user, tenant, or account?
+- Did the timeline preserve **measurement windows, sources, timestamps, confidence, and decision makers**?
+- Did the "recovered" conclusion verify the hardest-hit cohorts and residual transactions?
 
-Biến kết quả thành việc có **owner và tiêu chí nghiệm thu**: bổ sung journey ID, tăng phân tổ theo tenant/region, theo dõi freshness telemetry, thiết kế dashboard hội tụ số liệu từ edge/RUM/business event, bổ sung đường phụ thuộc có fallback, cải thiện đối soát và diễn tập ứng phó.
+Turn findings into work with **owners and acceptance criteria**: add journey IDs, expand tenant/region slicing, monitor telemetry freshness, build dashboards merging edge/RUM/business events, annotate dependency graphs with fallbacks, improve reconciliation, and run response drills.
 
-## 12. Checklist trước khi chốt phạm vi và severity
+## 12. Pre-Lock Checklist for Scope and Severity
 
-- [ ] Đã mô tả rõ **hành trình người dùng** và hậu quả: không hoàn thành, chậm, sai dữ liệu hoặc nguy cơ bảo mật.
-- [ ] Đã nêu **cửa sổ thời gian, mẫu số, điều kiện đủ, nguồn đo, baseline và giới hạn telemetry**.
-- [ ] Số **người dùng duy nhất**, **journey attempts** và **request lỗi** được tách đúng đơn vị.
-- [ ] “**Khách hàng**” được định nghĩa là user, tài khoản, tenant, tổ chức hay đối tác; số lượng được khử trùng phù hợp.
-- [ ] Đã phân tổ theo **vùng người dùng, nền tảng, tenant**, báo cả tỷ lệ toàn cục và tỷ lệ bên trong nhóm.
-- [ ] Không cộng **DISTINCT** giữa các vùng/tenant để suy số unique toàn hệ thống.
-- [ ] Đã phân biệt **cloud region, edge region và vùng của người dùng**, tránh dùng sai ý nghĩa địa lý.
-- [ ] Dịch vụ được phân loại **lỗi trực tiếp, đã chịu tác động, có nguy cơ hoặc đã kiểm chứng không ảnh hưởng**.
-- [ ] Có danh sách **confirmed, potentially affected, verified unaffected, unknown** và mức tin cậy.
-- [ ] Đã ghi **severity theo hậu quả**, **priority của hành động**, IC/owner và mốc đánh giá lại.
-- [ ] Đã xác nhận khôi phục ở **nhóm bị ảnh hưởng nặng nhất**, kể cả backlog và tính đúng đắn dữ liệu.
-- [ ] Timeline và postmortem giữ lại căn cứ phân loại để cải tiến runbook và giám sát.
+- [ ] Clearly described the **user journey** and consequences: incomplete, slow, corrupt data, or security risk.
+- [ ] Stated **time window, denominator, eligibility criteria, measurement source, baseline, and telemetry limits**.
+- [ ] Separated **unique users**, **journey attempts**, and **failed requests** in their proper units.
+- [ ] Defined "**customer**" as user, account, tenant, organization, or partner; deduplicated counts properly.
+- [ ] Sliced by **user region, platform, tenant**, reporting both global and within-group rates.
+- [ ] Avoided summing **DISTINCT** counts across regions/tenants to infer global uniques.
+- [ ] Distinguished **cloud region, edge region, and user region**, avoiding geographic misinterpretation.
+- [ ] Categorized services as **directly impaired, confirmed downstream impacted, at risk, or verified unaffected**.
+- [ ] Maintained **confirmed, potentially affected, verified unaffected, unknown** lists and confidence levels.
+- [ ] Recorded **consequence-based severity**, **action priority**, IC/owners, and re-evaluation checkpoints.
+- [ ] Verified recovery across **the hardest-hit cohorts**, including backlogs and data correctness.
+- [ ] Preserved classification rationale in the timeline and postmortem to improve runbooks and monitoring.
 
-**Ghi nhớ:** Blast radius là **tập người dùng và nghiệp vụ thực sự bị ảnh hưởng**, được nhìn từ nhiều lát cắt. Đếm đúng người dùng, hiểu đúng khách hàng, phân biệt vùng địa lý với vùng triển khai và xác minh tác động qua đồ thị dịch vụ sẽ giúp IC phân cấp chính xác hơn, giảm thiểu kịp thời, truyền thông minh bạch và xác nhận khôi phục có bằng chứng.
+**Key takeaway:** Blast radius is **the set of users and business operations truly impacted**, viewed across multiple slices. Counting users accurately, defining customers clearly, separating user geography from deployment regions, and verifying impact along the service graph will help the IC classify accurately, mitigate in time, communicate transparently, and verify recovery with evidence.

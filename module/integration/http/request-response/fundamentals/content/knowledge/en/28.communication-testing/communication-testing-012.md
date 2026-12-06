@@ -1,41 +1,41 @@
-# Tách kiểm thử giao thức, kiểm thử nghiệp vụ và kiểm thử tải
+# Separating Protocol Testing, Business Testing, and Load Testing
 
-## 1. Vì sao phải tách ba lớp kiểm thử giao tiếp?
+## 1. Why Separate Three Layers of Communication Testing?
 
-Một client gửi `GET /v1/products/P-42` tới server, nhận `HTTP/1.1 200 OK` và một JSON body. Có thể nói tích hợp đã đúng chưa? **Chưa đủ**:
+A client sends `GET /v1/products/P-42` to a server, receives `HTTP/1.1 200 OK`, and gets a JSON body. Can we declare the integration correct? **Not yet**:
 
-- HTTP message có thể **đúng giao thức**: status, headers, framing, content coding và kết thúc response hợp lệ.
-- JSON có thể parse được nhưng **sai nghiệp vụ**: sản phẩm P-42 có giá 120.000 VND mà server trả 12.000 VND.
-- Dữ liệu có thể chính xác khi chỉ một người dùng gọi, nhưng hệ thống **suy giảm khi tải tăng**: p95 latency vượt mục tiêu, gateway trả timeout hoặc pool connection bị cạn.
+- The HTTP message may be **protocol-valid**: status, headers, framing, content coding, and response termination all obey rules.
+- The JSON may parse cleanly yet be **business-wrong**: product P-42 costs 120,000 VND, yet the server returns 12,000 VND.
+- Data may be accurate when a single user calls, yet the system **degrades under load**: p95 latency breaches targets, the gateway times out, or connection pools exhaust.
 
-Ba câu hỏi chính:
+Three core questions:
 
-1. **Kiểm thử giao thức (protocol/conformance testing):** client và server có trao đổi HTTP đúng các quy tắc URL, method, status, headers, body, framing, phiên bản và kết nối không?
-2. **Kiểm thử nghiệp vụ (business/functional testing):** response và side effects có đúng quy tắc sản phẩm, đơn hàng, phân quyền, trạng thái và invariant của hệ thống không?
-3. **Kiểm thử tải (load/performance testing):** khi lượng người dùng, request rate và concurrency tăng theo workload được định nghĩa, hệ thống có giữ được latency, throughput, error rate, resource usage và tính đúng đắn không?
+1. **Protocol / conformance testing:** do client and server exchange HTTP properly regarding URL, method, status, headers, body, framing, version, and connections?
+2. **Business / functional testing:** do responses and side effects obey product, order, authorization, state, and system invariants?
+3. **Load / performance testing:** when user volume, request rate, and concurrency scale under a defined workload, does the system maintain latency, throughput, error rate, resource usage, and correctness?
 
-> **Nguyên tắc:** Một bài kiểm thử có thể chạm cả ba lớp, nhưng phải **định nghĩa rõ mục tiêu và assertion cho từng lớp**. `200 OK` không chứng minh giá tiền đúng; giá tiền đúng không chứng minh response HTTP framing hợp lệ; cả hai đúng với một request cũng không chứng minh hệ thống đủ sức phục vụ 1.000 request/giây.
+> **Principle:** A single test may touch all three layers, yet it must **explicitly define objectives and assertions for each layer**. `200 OK` does not prove prices are right; right prices do not prove HTTP framing is valid; and both passing on one request do not prove the system can handle 1,000 requests/second.
 
-Bài thuộc chương **Kiểm thử giao tiếp**, module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Phạm vi module là hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để giao tiếp client–server đúng ngữ nghĩa.
+This lesson belongs to the **Communication Testing** chapter, module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. The module scope covers understanding the complete HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; and practicing reading messages, analyzing caching, redirects, content negotiation, and transport errors so client–server communication is semantically accurate.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại một test case theo **mục tiêu chính**: giao thức, nghiệp vụ hoặc tải, tránh lẫn coverage.
-- Thiết kế test oracle: expected HTTP message, expected business state và expected SLO/performance riêng.
-- Tạo ma trận kết hợp method/status/headers/framing/cache/redirect/negotiation với các nghiệp vụ sản phẩm–đơn hàng.
-- Tạo test data cô lập, có thể khôi phục, không để state giữa tests làm kết quả giả.
-- Biết lúc nào nên dùng unit, component, integration, contract, end-to-end và load test.
-- Viết các phép thử Java `HttpClient`/`curl` có assertions rõ ràng.
-- Thiết kế workload đọc/ghi, tốc độ đến, concurrency, warm-up, p95/p99, error budget và resource monitoring.
-- Phân biệt lỗi HTTP, lỗi nghiệp vụ, lỗi mạng, lỗi timeout, lỗi test harness và bottleneck hạ tầng.
+- Classify a test case by its **primary goal**: protocol, business, or load, avoiding coverage confusion.
+- Design separate test oracles: expected HTTP message, expected business state, and expected SLO/performance targets.
+- Build matrices combining method/status/headers/framing/cache/redirect/negotiation with product–order business rules.
+- Create isolated, restorable test data without cross-test state pollution causing false results.
+- Know when to use unit, component, integration, contract, end-to-end, and load tests.
+- Write Java `HttpClient`/`curl` checks with explicit assertions.
+- Design read/write workloads, arrival rates, concurrency, warm-up, p95/p99, error budgets, and resource monitoring.
+- Distinguish HTTP errors, business errors, network errors, timeouts, test-harness errors, and infrastructure bottlenecks.
 
-## 2. Một ví dụ xuyên suốt: tra cứu sản phẩm và tạo đơn hàng
+## 2. An End-to-End Example: Looking Up Products and Creating Orders
 
-Giả định API chạy trên **localhost/sandbox riêng** trong các ví dụ; `api.shop.example` là tên miền minh họa, không phải endpoint đang tồn tại.
+Assume the API runs on **localhost/a dedicated sandbox** in the examples; `api.shop.example` is an illustrative domain name, not a live endpoint.
 
-### 2.1. Tra cứu sản phẩm
+### 2.1. Product Lookup
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -44,7 +44,7 @@ Accept: application/json
 
 ```
 
-Contract kỳ vọng:
+Expected contract:
 
 ```http
 HTTP/1.1 200 OK
@@ -55,9 +55,9 @@ Content-Length: 62
 {"id":"P-42","price":120000,"currency":"VND","available":true}
 ```
 
-*Đây là bản hiển thị dễ đọc, không phải raw byte dump:* HTTP/1.1 thực sử dụng CRLF cho các dòng. Body JSON ASCII trong ví dụ có đúng **62 byte**, nên CL là 62; khi thay đổi content/charset/coding, phải tính lại **bytes content thực**, không lấy số ký tự Markdown.
+*This is a human-readable display, not a raw byte dump:* real HTTP/1.1 uses CRLF for lines. The ASCII JSON body in the example is exactly **62 bytes**, so CL is 62; whenever content, charset, or coding changes, recompute **actual content bytes** rather than counting Markdown characters.
 
-### 2.2. Tạo đơn hàng
+### 2.2. Creating an Order
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -70,7 +70,7 @@ Content-Length: 33
 {"productId":"P-42","quantity":2}
 ```
 
-Ví dụ final response:
+Example final response:
 
 ```http
 HTTP/1.1 201 Created
@@ -81,217 +81,217 @@ Content-Length: 65
 {"id":"O-501","total":240000,"currency":"VND","status":"CREATED"}
 ```
 
-Quy tắc nghiệp vụ của **case study này**, không phải quy tắc của mọi cửa hàng:
+Business rules for **this case study**, not rules for every store:
 
-- Sản phẩm `P-42` tồn tại, giá **120.000 VND**, trạng thái còn hàng.
-- `quantity` là số nguyên **1–10** cho một đơn.
-- Tổng tiền trước thuế/khuyến mãi trong môi trường test = `price × quantity`.
-- Tạo đơn thành công trả `201`, `Location` trỏ tới đơn mới, và trạng thái ban đầu là `CREATED`.
-- `quantity=0` bị từ chối với `422 Unprocessable Content` theo contract đang kiểm thử.
-- Nếu API hỗ trợ `Idempotency-Key`, lặp lại cùng key và payload có outcome không tạo đơn trùng theo chính sách do server công bố.
+- Product `P-42` exists, price **120,000 VND**, status available.
+- `quantity` is an integer **1–10** per order.
+- Total before tax/promotions in the test environment = `price × quantity`.
+- Successful order creation returns `201`, `Location` pointing to the new order, and initial status `CREATED`.
+- `quantity=0` is rejected with `422 Unprocessable Content` per the contract under test.
+- If the API supports `Idempotency-Key`, repeating the same key and payload creates no duplicate order per the server's published policy.
 
-Những giả định này tạo **test oracle** rõ ràng. Nếu contract của hệ thống thực khác, phải lấy expected từ contract thực; đừng cố áp các giá trị minh họa vào production.
+These assumptions establish a clear **test oracle**. If a real system's contract differs, derive expected values from the real contract; never force illustrative values onto production.
 
-## 3. Ba lớp kiểm thử nhìn trên cùng một request
+## 3. Three Testing Layers Looking at the Same Request
 
-| Câu hỏi | Kiểm thử giao thức | Kiểm thử nghiệp vụ | Kiểm thử tải |
+| Question | Protocol testing | Business testing | Load testing |
 |---|---|---|---|
-| `GET /v1/products/P-42` | GET đúng method/URI, 200, JSON media type, body framing complete | Trả đúng P-42, giá 120.000 VND và còn hàng | 100 req/s trong 5 phút có giữ p95 dưới ngưỡng giả định không? |
-| `POST /v1/orders` | Content-Type, request length, 201, Location, response JSON parse được | Tổng tiền 240.000 VND, tạo **một** đơn, trạng thái CREATED | Tốc độ đặt hàng ổn định, DB/queue không quá tải |
-| `If-None-Match` | 304 no-body, ETag/validator đúng semantics | Client hiển thị dữ liệu cache đúng phiên bản | Cache-hit ratio, origin offload, latency dưới workload |
-| Upload body thiếu byte | Parser phát hiện incomplete CL/chunked | Không tạo đơn từ request chưa hoàn chỉnh | Tỷ lệ timeout/reset khi upload đồng thời |
-| 429 rate limit | Status/Retry-After hợp lệ khi triển khai | Không tính request bị từ chối là đơn đã tạo | 429 có phù hợp policy và được tính riêng trong capacity tests? |
-| Redirect 307 | Client theo Location, bảo toàn method/body đúng semantics | Không tạo thêm đơn ngoài ý muốn | Phần latency do redirects/gateway khi đông user |
+| `GET /v1/products/P-42` | GET right method/URI, 200, JSON media type, complete body framing | Returns P-42, price 120,000 VND, available | Does 100 req/s for 5 minutes keep p95 under hypothetical threshold? |
+| `POST /v1/orders` | Content-Type, request length, 201, Location, parseable JSON response | Total 240,000 VND, creates **one** order, status CREATED | Steady order rate, DB/queue do not overload |
+| `If-None-Match` | 304 no-body, ETag/validator semantics accurate | Client displays right cached version | Cache-hit ratio, origin offload, latency under workload |
+| Upload body missing bytes | Parser catches incomplete CL/chunked | Does not create order from incomplete request | Timeout/reset rate under concurrent uploads |
+| 429 rate limit | Valid status/Retry-After if implemented | Does not count rejected requests as created orders | Does 429 fit policy and get tracked separately in capacity tests? |
+| Redirect 307 | Client follows Location, preserves method/body per semantics | Does not create unintended duplicate orders | Extra latency from redirects/gateways under high user volume |
 
-**Cùng endpoint không đồng nghĩa cùng tiêu chí pass.** Một load test đo p95 response 200 mà **không kiểm tra JSON** có thể báo thành công dù server đã trả giá sai. Một business test có thể đúng khi server mock HTTP framing, nhưng vẫn cần protocol test trên stack thật.
+**Same endpoint does not mean same pass criteria.** A load test measuring 200 p95 latency **without checking JSON** can report success even if the server returned wrong prices. A business test may pass with mocked HTTP framing, yet still needs protocol tests on the real stack.
 
-## 4. Mục tiêu kiểm thử và “oracle” của từng lớp
+## 4. Test Objectives and the "Oracle" for Each Layer
 
-**Test oracle** là nguồn để biết kết quả nào là đúng. Không phải mọi kỳ vọng đều lấy trực tiếp từ HTTP status.
+A **test oracle** is the source of truth telling us what the right outcome is. Not every expectation comes directly from HTTP status.
 
-| Lớp | Input của test | Oracle | Những thứ có thể đo/so |
+| Layer | Test inputs | Oracle | Things measured/compared |
 |---|---|---|---|
-| Giao thức | Raw request/HTTP client options và network conditions | HTTP semantics, API wire contract, version constraints | Header grammar, status, no-body, length, chunk end, redirects, content coding |
-| Nghiệp vụ | Test fixture + trạng thái hệ thống đã chuẩn bị | Business rules, domain specification, DB/event state | Giá, tổng, quyền, tồn kho, transition, idempotency, side effects |
-| Tải | Workload mix, arrival rate, concurrency, duration, dataset, environment | SLO/SLA/ngưỡng thử nghiệm đã thống nhất | p50/p95/p99, goodput, HTTP/network error, 5xx, saturation |
+| Protocol | Raw requests/HTTP client options and network conditions | HTTP semantics, API wire contract, version constraints | Header grammar, status, no-body, length, chunk end, redirects, content coding |
+| Business | Test fixtures + prepared system state | Business rules, domain specs, DB/event state | Prices, totals, permissions, inventory, transitions, idempotency, side effects |
+| Load | Workload mix, arrival rate, concurrency, duration, dataset, environment | Agreed SLO/SLA/test thresholds | p50/p95/p99, goodput, HTTP/network errors, 5xx, saturation |
 
-### “Đã nhận 201” là oracle nào?
+### "Received 201" Belongs to Which Oracle?
 
-- Là một assertion **giao thức/contract response** nếu method tạo resource có quy định trả 201.
-- Chưa phải assertion **nghiệp vụ** rằng đơn có tổng đúng và chỉ tạo một lần.
-- Chưa phải assertion **tải** nếu chỉ chạy một lần không có workload, không có thời gian hay resource data.
+- It is a **protocol/response-contract** assertion when resource creation specifies returning 201.
+- It is not yet a **business** assertion that the order has the right total and was created only once.
+- It is not yet a **load** assertion if run once without a workload, duration, or resource metrics.
 
-### Có nhất thiết ba test suites hoàn toàn tách code không?
+### Must the Three Test Suites Be Completely Separate Codebases?
 
-Không. Có thể dùng chung HTTP client, fixture factory, correlation ID và schema validators. Điều cần tách là **mục đích, assertions, test ownership, thời điểm chạy và báo cáo lỗi**. Đừng trộn tất cả trong một script khó điều tra.
+No. They can share HTTP clients, fixture factories, correlation IDs, and schema validators. What must be separated are **objectives, assertions, test ownership, execution schedules, and failure reporting**. Never mix everything into one hard-to-debug script.
 
-## 5. Ma trận phân loại: test nào thuộc lớp nào?
+## 5. Classification Matrix: Which Layer Does a Test Belong To?
 
-| Test case | Lớp chính | Lớp bổ trợ |
+| Test case | Primary layer | Secondary layer |
 |---|---|---|
-| Header `Content-Length` mâu thuẫn với bytes body | Giao thức | Security, gateway integration |
-| Chunked H1 không có last chunk | Giao thức | Failure recovery |
-| HTTP/2 stream reset trước END_STREAM | Giao thức | Resilience |
-| `304` không chứa body | Giao thức | Cache/client state |
-| `Content-Encoding: gzip` giải nén được | Giao thức/representation | Load CPU |
-| Sản phẩm P-42 giá đúng theo fixture | Nghiệp vụ | Response contract |
-| Đặt 2 sản phẩm có tổng 240.000 VND | Nghiệp vụ | JSON schema |
-| Đơn của user A không được đọc bởi user B | Nghiệp vụ/security | 403/404 response semantics |
-| Retry POST với cùng idempotency key không tạo trùng | Nghiệp vụ | Transport failure/retry |
-| 300 concurrent users vẫn đạt p95 mục tiêu | Tải | 2xx/body validation |
-| Cache cold/warm tác động p95 | Tải | Cache semantics |
-| Burst làm pool DB đầy, xuất hiện 503 | Tải/capacity | HTTP error semantics |
-| Client retry 3 lần khi gateway timeout | Nhiều lớp | Protocol + business + load amplification |
+| `Content-Length` header conflicts with body bytes | Protocol | Security, gateway integration |
+| H1 chunked missing last chunk | Protocol | Failure recovery |
+| HTTP/2 stream reset before END_STREAM | Protocol | Resilience |
+| `304` contains no body | Protocol | Cache/client state |
+| `Content-Encoding: gzip` decompresses cleanly | Protocol/representation | Load CPU |
+| Product P-42 price matches fixture | Business | Response contract |
+| Ordering 2 items totals 240,000 VND | Business | JSON schema |
+| User A's order cannot be read by user B | Business/security | 403/404 response semantics |
+| Retrying POST with same idempotency key creates no duplicate | Business | Transport failure/retry |
+| 300 concurrent users still meet p95 target | Load | 2xx/body validation |
+| Cold/warm cache impact on p95 | Load | Cache semantics |
+| Burst fills DB pool, 503 appears | Load/capacity | HTTP error semantics |
+| Client retries 3 times on gateway timeout | Multi-layer | Protocol + business + load amplification |
 
-**Nhiều lớp** không phải một lỗi thiết kế test; chỉ cần có **nhãn mục tiêu** và tránh nhầm một kết quả PASS ở lớp này thành bằng chứng phủ hết lớp khác.
+**Multi-layer** is not a test-design flaw; simply assign **goal labels** and avoid mistaking a PASS in one layer for full coverage of the others.
 
-## 6. Thiết kế test case theo Given–When–Then và độ sâu assertion
+## 6. Designing Given–When–Then Test Cases and Assertion Depth
 
-Ví dụ giao thức:
+Protocol example:
 
-> **Given:** Response có `Content-Length: 100`.
+> **Given:** Response declares `Content-Length: 100`.
 >
-> **When:** server chỉ gửi 70 byte rồi đóng connection.
+> **When:** server sends only 70 bytes then closes the connection.
 >
-> **Then:** HTTP client nhận lỗi/incomplete body; không đánh dấu download hoàn chỉnh.
+> **Then:** HTTP client reports error/incomplete body; does not mark download complete.
 
-Ví dụ nghiệp vụ:
+Business example:
 
-> **Given:** P-42 giá 120.000 VND, quantity 2 và user có quyền đặt hàng.
+> **Given:** P-42 costs 120,000 VND, quantity 2, and user has ordering permission.
 >
-> **When:** client gọi POST tạo đơn.
+> **When:** client sends POST to create order.
 >
-> **Then:** chỉ tạo một đơn, total 240.000 VND, trạng thái CREATED và có thể tra cứu theo Location.
+> **Then:** creates exactly one order, total 240,000 VND, status CREATED, retrievable via Location.
 
-Ví dụ tải:
+Load example:
 
-> **Given:** sandbox riêng, seed dataset 100.000 sản phẩm và workload 100 req/s GET trong 5 phút.
+> **Given:** isolated sandbox, seeded dataset of 100,000 products, and workload of 100 GET req/s for 5 minutes.
 >
-> **When:** nguồn tải giữ arrival rate đúng theo kịch bản.
+> **When:** load generator sustains the scripted arrival rate.
 >
-> **Then:** p95 và error rate đạt **ngưỡng giả định được phê duyệt**, không phá business consistency hoặc gây saturation không chấp nhận được.
+> **Then:** p95 and error rate meet **approved hypothetical thresholds**, without breaking business consistency or causing unacceptable saturation.
 
-**Không được đổi Given/fixture hoặc expected âm thầm theo kết quả thực tế.** Nếu business rule đổi, test oracle được review và cập nhật như một phần của thay đổi contract.
+**Never silently alter Given/fixtures or expected values to match actual outputs.** When business rules change, review and update test oracles as part of contract changes.
 
-## 7. Ranh giới quan trọng: HTTP validity, API contract, domain invariant
+## 7. Key Boundaries: HTTP Validity, API Contract, Domain Invariant
 
-Ba khái niệm dễ bị dồn làm một:
+Three concepts frequently lumped together:
 
-- **HTTP protocol validity:** message hợp lệ theo RFC semantics, ví dụ `204` không có content, H1 chunked kết thúc đúng, header field syntax hợp lệ.
-- **API contract validity:** endpoint của hệ thống cam kết trả schema, status, field names, media type hay error format cụ thể. RFC không quy định `/v1/orders` bắt buộc trả `201` hoặc có field `total`.
-- **Domain invariant:** business không được sai, ví dụ không bán số lượng âm, tổng đúng, không truy cập đơn của người khác, không tạo trùng khi retry có key được hỗ trợ.
+- **HTTP protocol validity:** message conforms to RFC semantics, e.g. `204` has no content, H1 chunked terminates properly, header field syntax is valid.
+- **API contract validity:** system's endpoint promises specific schemas, statuses, field names, media types, or error formats. RFCs do not mandate that `/v1/orders` must return `201` or include a `total` field.
+- **Domain invariant:** business rules must hold, e.g. no negative quantities, accurate totals, no cross-user order access, no duplicates on supported idempotent retries.
 
-Một test suite tốt phân biệt rõ các tầng:
+A well-structured test suite separates these tiers clearly:
 
 ```mermaid
 flowchart TD
-    A["HTTP request / response"] --> B{"Protocol semantics hợp lệ?"}
-    B -- "Không" --> P["Protocol failure"]
-    B -- "Có" --> C{"API contract match?"}
-    C -- "Không" --> Q["Contract failure"]
-    C -- "Có" --> D{"Domain invariant giữ đúng?"}
-    D -- "Không" --> R["Business failure"]
-    D -- "Có" --> E["Functional transaction PASS"]
-    E --> F["Vẫn phải đo behavior dưới workload khi cần"]
+    A["HTTP request / response"] --> B{"Protocol semantics valid?"}
+    B -- "No" --> P["Protocol failure"]
+    B -- "Yes" --> C{"API contract matches?"}
+    C -- "No" --> Q["Contract failure"]
+    C -- "Yes" --> D{"Domain invariants preserved?"}
+    D -- "No" --> R["Business failure"]
+    D -- "Yes" --> E["Functional transaction PASS"]
+    E --> F["Still must measure behavior under workload when required"]
 ```
 
-**Contract test** thường là cầu nối giữa hai lớp đầu: nó kiểm tra các lời hứa HTTP/API ở ranh giới client–server, còn domain tests đi sâu vào trạng thái và side effects bên dưới.
+**Contract tests** often bridge the first two layers: verifying HTTP/API promises at the client–server boundary, while domain tests inspect underlying state and side effects.
 
-## 8. Không trộn environment và dữ liệu test của ba lớp
+## 8. Do Not Mix Environments and Test Data Across the Three Layers
 
-Các test dễ can thiệp lẫn nhau nếu chạy trên cùng database:
+Tests interfere with each other easily if sharing the same database:
 
-| Test suite | Môi trường nên dùng | Rủi ro nếu dùng chung vô kỷ luật |
+| Test suite | Recommended environment | Risk if shared indiscriminately |
 |---|---|---|
-| Unit/domain | Process nội bộ, fixtures cố định | Phụ thuộc network không cần thiết |
-| Protocol edge | Local HTTP server/controlled proxy | Đưa malformed HTTP vào production |
-| Contract/integration | Test environment với API/gateway thật, seed riêng | Fixtures bị thay bởi test khác |
-| End-to-end business | Sandbox có user roles và DB isolation | Đơn tạo trùng, không cleanup |
-| Load/performance | **Dedicated controlled environment** gần production về sizing/config | Tạo traffic phá các test khác, kết quả nhiễu |
+| Unit/domain | In-process, fixed fixtures | Unnecessary network dependencies |
+| Protocol edge | Local HTTP server/controlled proxy | Sending malformed HTTP into production |
+| Contract/integration | Test environment with real API/gateway, isolated seeds | Fixtures altered by other tests |
+| End-to-end business | Sandbox with user roles and DB isolation | Duplicate orders, missing cleanup |
+| Load/performance | **Dedicated controlled environment** near production sizing/config | Traffic disrupting other tests, noisy metrics |
 
-**Không chạy load hoặc malformed framing tests trên API ngoài quyền kiểm thử**. Nên dùng localhost trong bài học; với hạ tầng công ty, cần lịch chạy và giới hạn được phê duyệt, tài khoản thử nghiệm, quotas, cleanup và observability.
+**Never run load or malformed framing tests against APIs outside your testing authority**. Use localhost in lessons; for company infrastructure, obtain approved schedules and limits, test accounts, quotas, cleanup, and observability.
 
-### Nhận diện một test flaky
+### Spotting a Flaky Test
 
-Nếu test tạo đơn dựa vào “P-42 luôn còn tồn kho”, load test khác mua hết P-42 thì test có thể fail lúc được lúc không. Đây là vấn đề **fixture isolation**, không chứng minh giao thức HTTP sai.
+If an order-creation test assumes "P-42 is always in stock" while another load test buys out P-42, the test passes and fails intermittently. That is a **fixture isolation** issue, not proof that the HTTP protocol is broken.
 
-## 9. Bộ tiêu chí giao thức: request đúng ngay từ URL, method và headers
+## 9. Protocol Criteria: Requests Right from URL, Method, and Headers
 
-Những điều nên kiểm:
+Things to check:
 
-1. **URL/URI và percent-encoding:** đường dẫn, query, Unicode, reserved characters, normalization và routing.
-2. **Method semantics:** GET/HEAD không vô tình tạo side effect; POST/PUT/PATCH/DELETE theo contract; không giả định tất cả methods đều idempotent.
-3. **Request headers:** Host/authority, Accept, Content-Type, Authorization, conditional headers, field syntax và giới hạn.
-4. **Body framing:** CL, H1 chunked, H2/H3 DATA/stream end; không tạo ambiguous HTTP/1.1 length.
-5. **Content encoding:** gzip/br nếu được hỗ trợ; size encoded khác size decoded.
+1. **URL/URI and percent-encoding:** paths, queries, Unicode, reserved characters, normalization, and routing.
+2. **Method semantics:** GET/HEAD do not inadvertently trigger side effects; POST/PUT/PATCH/DELETE obey contract; do not assume all methods are idempotent.
+3. **Request headers:** Host/authority, Accept, Content-Type, Authorization, conditional headers, field syntax, and limits.
+4. **Body framing:** CL, H1 chunked, H2/H3 DATA/stream end; never construct ambiguous HTTP/1.1 lengths.
+5. **Content encoding:** gzip/br if supported; encoded size differs from decoded size.
 6. **No-body rules:** HEAD, 1xx, 204, 205, 304, CONNECT.
-7. **Connection behavior:** persistent connection reuse, timeout, cancellation, disconnect giữa body.
-8. **Intermediary behavior:** gateway/CDN có thể chuyển HTTP version, reframe, buffer hoặc transcode.
+7. **Connection behavior:** persistent connection reuse, timeouts, cancellations, mid-body disconnects.
+8. **Intermediary behavior:** gateways/CDNs may translate HTTP versions, reframe, buffer, or transcode.
 
-### Các phép thử URL tiêu biểu
+### Representative URL Tests
 
-| Input | Kỳ vọng HTTP/API |
+| Input | HTTP/API expectation |
 |---|---|
-| `/v1/products/P-42` | Match route của sản phẩm |
-| `/v1/products/P%2F42` | Không nhầm encoded slash với delimiter sau khi các tầng decode khác nhau; route policy cần rõ |
-| `/v1/products/P-42?lang=vi` | Query có thể thay representation theo contract |
-| URL sai encoding | Trả lỗi phù hợp, không crash parser |
-| Path traversal style input | Normalize/route an toàn; không truy cập file ngoài vùng được phép |
+| `/v1/products/P-42` | Matches product route |
+| `/v1/products/P%2F42` | Do not confuse encoded slash with delimiter across differing decode tiers; route policy must be explicit |
+| `/v1/products/P-42?lang=vi` | Query may alter representation per contract |
+| Malformed URL encoding | Returns appropriate error without crashing parser |
+| Path traversal-style input | Safe normalization/routing; no access outside permitted scope |
 
-**Không phải mọi biến thể đều có một expected status chung trong HTTP.** API/router contract quyết định 400/404/redirect khi phù hợp; HTTP protocol test kiểm tra không có parser ambiguity hoặc lệch định tuyến giữa gateway và origin.
+**Not every variant has one universal expected HTTP status.** API/router contracts decide 400/404/redirect where appropriate; HTTP protocol tests verify there is no parser ambiguity or routing mismatch between gateway and origin.
 
-## 10. Kiểm thử status code: status có đúng ngữ nghĩa không?
+## 10. Status Code Testing: Does the Status Express the Right Meaning?
 
-| Status | Case tiêu biểu | Assertion cần thiết |
+| Status | Typical case | Required assertions |
 |---|---|---|
-| `200 OK` | Tra cứu thành công | Có body hợp lệ nếu contract cần; không tự coi giá đúng |
-| `201 Created` | Tạo đơn | Có Location khi API cam kết; đơn thực sự tồn tại |
-| `202 Accepted` | Tạo report job | Không hiểu là job đã hoàn tất |
-| `204 No Content` | Thành công không có content | Không cố parse JSON body |
-| `301/302/303/307/308` | Redirect | Location, method rewriting/preservation đúng theo status/client |
-| `304 Not Modified` | Conditional GET | Không có body, dùng cached representation hợp lệ |
-| `400 Bad Request` | Request malformed | Lỗi an toàn và không tạo side effect |
-| `401/403` | Authentication/authorization | Không lộ dữ liệu riêng; challenge cho 401 phù hợp |
-| `404 Not Found` | Product/resource không có hoặc bị che | Không tiết lộ resource cấm |
-| `409 Conflict` | State/version conflict | Không commit trạng thái trái contract |
-| `412 Precondition Failed` | If-Match không thỏa | Không cập nhật tài nguyên |
-| `415 Unsupported Media Type` | Request format không hỗ trợ | Không xử lý body sai loại |
-| `422 Unprocessable Content` | Dữ liệu hợp lệ cú pháp nhưng sai rule | Error schema và không tạo đơn |
-| `429 Too Many Requests` | Rate limit | Xử lý Retry-After nếu có; không ghi đơn như thành công |
-| `500/502/503/504` | Lỗi server/gateway | Phân biệt tầng lỗi và retry policy |
+| `200 OK` | Lookup succeeds | Valid body if contract requires; do not assume prices are right |
+| `201 Created` | Order created | Location present if promised by API; order actually exists |
+| `202 Accepted` | Report job created | Do not interpret as job finished |
+| `204 No Content` | Success with no content | Do not try to parse JSON body |
+| `301/302/303/307/308` | Redirect | Location, method rewriting/preservation per status/client |
+| `304 Not Modified` | Conditional GET | No body, reuse valid cached representation |
+| `400 Bad Request` | Malformed request | Safe error and no side effects |
+| `401/403` | Authentication/authorization | No private data leaked; appropriate challenge for 401 |
+| `404 Not Found` | Product/resource absent or concealed | Do not disclose forbidden resources |
+| `409 Conflict` | State/version conflict | Do not commit state violating contract |
+| `412 Precondition Failed` | Unmet If-Match | Do not update resource |
+| `415 Unsupported Media Type` | Unsupported request format | Do not process wrong body type |
+| `422 Unprocessable Content` | Syntactically valid data violating rules | Error schema and no order created |
+| `429 Too Many Requests` | Rate limit | Handle Retry-After if present; do not record order as created |
+| `500/502/503/504` | Server/gateway error | Distinguish error layer and retry policy |
 
-### Lỗi phổ biến: assert “status dưới 500 là PASS”
+### Common Mistake: Asserting "Status Under 500 Means PASS"
 
-`422`, `403` hoặc `429` có thể là **behavior đúng** của một negative test, nhưng **không phải success** của test mua hàng. Test result được xác định bằng expected của case, không bằng một predicate chung cho mọi request.
+`422`, `403`, or `429` can be the **expected behavior** of a negative test, yet **not success** of a purchase test. Test outcomes are decided by each case's oracle, never a blanket predicate across all requests.
 
-## 11. Kiểm thử HTTP message framing và body completeness
+## 11. Testing HTTP Message Framing and Body Completeness
 
-Một message được đọc đến EOF không nhất thiết đầy đủ. Những testcase framing nên dùng **HTTP server/proxy test có kiểm soát**, vì HTTP client mức cao thường tự xử lý raw bytes trước khi trả application body.
+A message read until EOF is not necessarily complete. Framing tests should use a **controlled test HTTP server/proxy**, because high-level HTTP clients handle raw bytes internally before returning application bodies.
 
-| Case giao thức | Cách kích thích trên test server | Kết quả mong đợi |
+| Protocol case | How to trigger on test server | Expected result |
 |---|---|---|
-| H1 response `Content-Length: 100` nhưng chỉ gửi 70 bytes | Đóng connection khi thiếu 30 bytes | Client báo **incomplete**, không coi status 200 là full success |
-| H1 chunked có last chunk đúng | Chia thành chunks bất kỳ, kết thúc `0\\r\\n\\r\\n` | Client nhận đúng content sau dechunk |
-| H1 chunked thiếu last chunk | Ngắt trước terminal chunk | **Incomplete**; không dùng EOF thay last chunk |
-| H1 `Transfer-Encoding` cùng `Content-Length` | Tạo input malformed tại edge test | Từ chối/xử lý ambiguity an toàn |
-| H1 request không CL/TE | POST header-only | Theo framing request body dài **0** |
-| H1 response close-delimited | Không CL/TE, close sau content | Framing có thể complete; business completeness riêng |
-| H2 stream reset trước `END_STREAM` | Stream reset | Không đánh dấu full response |
-| H3 QUIC request stream reset | Simulate stream error | Không đánh dấu full response |
-| Gzip bytes đủ nhưng decoder lỗi | Encoded content hỏng | Framing có thể PASS, **representation FAIL** |
-| NDJSON hợp lệ nhưng thiếu footer/count | Kết thúc HTTP hợp lệ trước record cuối | **Business incomplete**, không gán cho framing |
+| H1 response `Content-Length: 100` yet sends only 70 bytes | Close connection missing 30 bytes | Client reports **incomplete**, never treats status 200 as full success |
+| H1 chunked with valid last chunk | Split into arbitrary chunks, end `0\\r\\n\\r\\n` | Client receives accurate content after dechunking |
+| H1 chunked missing last chunk | Cut before terminal chunk | **Incomplete**; never treat EOF as last chunk |
+| H1 `Transfer-Encoding` alongside `Content-Length` | Emit malformed input at edge test | Reject/handle ambiguity safely |
+| H1 request with neither CL nor TE | Header-only POST | Per framing, request body length is **0** |
+| H1 close-delimited response | No CL/TE, close after content | Framing may complete; business completeness checked separately |
+| H2 stream reset before `END_STREAM` | Stream reset | Do not mark full response |
+| H3 QUIC request stream reset | Simulate stream error | Do not mark full response |
+| Complete gzip bytes yet decoder fails | Corrupted encoded content | Framing may PASS, **representation FAILS** |
+| Valid NDJSON yet missing footer/count | Valid HTTP end before final record | **Business incomplete**, not blamed on framing |
 
-### Bộ ba test phân biệt lỗi
+### Three-Test Failure Isolation Trio
 
-1. **CL thiếu:** HTTP parser biết còn thiếu bytes.
-2. **JSON thiếu dấu đóng nhưng CL đúng:** HTTP parser hoàn tất, JSON parser lỗi.
-3. **JSON đúng cú pháp nhưng thiếu đơn hàng:** HTTP và JSON đều PASS, business invariant FAIL.
+1. **Missing CL bytes:** HTTP parser knows bytes are missing.
+2. **JSON missing closing brace yet CL matches:** HTTP parser completes, JSON parser fails.
+3. **Syntactically valid JSON yet missing order item:** HTTP and JSON both PASS, business invariant FAILS.
 
-Đây là ba **lớp failure khác nhau**. Dashboard chỉ có một nhãn “request failed” sẽ làm debugging chậm; nên giữ class `HTTP_INCOMPLETE`, `REPRESENTATION_INVALID` và `BUSINESS_MISMATCH` (các nhãn chỉ là quy ước minh họa).
+These are three **distinct failure classes**. Dashboards with a single "request failed" label slow debugging down; keep classes like `HTTP_INCOMPLETE`, `REPRESENTATION_INVALID`, and `BUSINESS_MISMATCH` (names are illustrative conventions).
 
-## 12. Kiểm thử content negotiation và content coding
+## 12. Testing Content Negotiation and Content Coding
 
-Server có thể chọn representation khác nhau theo `Accept`, `Accept-Language` hoặc coding theo `Accept-Encoding`:
+Servers may choose different representations per `Accept`, `Accept-Language`, or codings per `Accept-Encoding`:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -301,26 +301,26 @@ Accept-Encoding: gzip, br
 
 ```
 
-### Protocol/API assertions
+### Protocol/API Assertions
 
-- Nếu trả `Content-Type: application/json`, bytes sau decoding phải là JSON hợp lệ theo contract.
-- Nếu `Content-Encoding: gzip`, decoder phải đọc đúng gzip content, không đọc compressed bytes như JSON thô.
-- `Content-Length`, nếu có, mô tả **encoded content bytes**, không phải `String.length()` của JSON.
-- Nếu selection của cached representation phụ thuộc `Accept-Encoding`, cần xét `Vary: Accept-Encoding` theo cache semantics.
-- Nếu media type được yêu cầu không có lựa chọn phù hợp, server có thể dùng `406 Not Acceptable` tùy semantics; **không mặc định 406 cho mọi Accept header khác**.
-- Request `Content-Encoding: gzip` là thông tin **coding của request body**, không phải vì client viết `Accept-Encoding: gzip`.
+- If returning `Content-Type: application/json`, post-decoding bytes must be valid JSON per contract.
+- If `Content-Encoding: gzip`, decoders must read gzip content properly rather than parsing compressed bytes as raw JSON.
+- `Content-Length`, if present, describes **encoded content bytes**, not JSON `String.length()`.
+- If cached representation selection depends on `Accept-Encoding`, check `Vary: Accept-Encoding` per cache semantics.
+- If the requested media type has no match, the server may use `406 Not Acceptable` depending on semantics; **do not assume 406 for every differing Accept header**.
+- Request `Content-Encoding: gzip` describes the **coding of the request body**, not because the client sent `Accept-Encoding: gzip`.
 
-### Business assertions
+### Business Assertions
 
-Một giá P-42 đọc từ identity JSON phải **tương đương về ý nghĩa** với cùng selected resource khi gzip/br được hỗ trợ. Không so byte string encoded với decoded text; hãy so domain fields sau decode/parse.
+Reading P-42's price from identity JSON must be **semantically equivalent** to the same selected resource when gzip/br is supported. Never compare encoded byte strings against decoded text; compare domain fields after decoding/parsing.
 
-### Load assertions
+### Load Assertions
 
-Gzip/br có thể giảm egress bytes nhưng tốn CPU/memory, thay đổi p95 latency. Cần benchmark cả **identity và encoded variants** trong kịch bản hợp lệ, không suy “nén luôn nhanh hơn”.
+Gzip/br can shrink egress bytes yet consume CPU/memory, shifting p95 latency. Benchmark both **identity and encoded variants** in realistic scenarios instead of assuming "compression is always faster".
 
-## 13. Kiểm thử conditional requests, ETag và cache
+## 13. Testing Conditional Requests, ETag, and Caching
 
-Ví dụ quy trình:
+Example flow:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -339,7 +339,7 @@ Content-Length: 62
 {"id":"P-42","price":120000,"currency":"VND","available":true}
 ```
 
-Khi client có stored representation và muốn revalidate:
+When the client holds a stored representation and wants to revalidate:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -348,7 +348,7 @@ If-None-Match: "p42-v7"
 
 ```
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -357,131 +357,131 @@ Cache-Control: private, max-age=60
 
 ```
 
-**Test giao thức:** `304` không có response content; headers validators/cache được xử lý theo HTTP caching rules. **Test nghiệp vụ:** client kết hợp metadata 304 với stored representation **đúng phiên bản**, không hiển thị giá cũ khi server đã đổi ETag/giá. **Test tải:** đo cache hit/revalidation rate và mức giảm số lần origin phải phục vụ body.
+**Protocol test:** `304` has no response content; validator/cache headers follow HTTP caching rules. **Business test:** the client merges 304 metadata with the **right version's** stored representation and never shows stale prices after the server updated ETag/price. **Load test:** measure cache hit/revalidation rates and reduction in origin body serving.
 
-### Một test quan trọng khi thay đổi sản phẩm
+### Critical Test When Updating a Product
 
-1. Seed P-42 version `v7`, giá 120.000.
-2. Client cache representation tương ứng.
-3. Trong sandbox, update P-42 sang version `v8` và giá khác theo fixture.
-4. Gửi `If-None-Match: "p42-v7"`.
-5. Không được trả `304` nếu selected representation đã thay đổi theo validator đúng semantics.
+1. Seed P-42 version `v7`, price 120,000.
+2. Client caches the corresponding representation.
+3. In the sandbox, update P-42 to version `v8` and a new price per fixture.
+4. Send `If-None-Match: "p42-v7"`.
+5. Must not return `304` when the selected representation changed per validator semantics.
 
-**Đừng benchmark cache với dữ liệu luôn 304 rồi kết luận business throughput tăng** nếu sản phẩm thực tế luôn bị update. Phải mô tả rõ tỷ lệ cold, warm và invalidated keys trong workload.
+**Never benchmark caches using data that returns 304 100% of the time and claim business throughput increased** if real products change frequently. State cold, warm, and invalidated key ratios explicitly in the workload.
 
-## 14. Redirect: giữ đúng method và không nhân đôi side effect
+## 14. Redirects: Preserving Method and Avoiding Duplicate Side Effects
 
-Mỗi redirect là một HTTP response riêng và có thể làm client gửi request tiếp theo:
+Every redirect is a separate HTTP response that can trigger a subsequent client request:
 
-| Status | Quan điểm kiểm thử quan trọng |
+| Status | Key testing perspective |
 |---|---|
-| `301/302` | Một số client và ngữ cảnh có thể chuyển POST thành GET theo semantics/hành vi được cho phép; phải kiểm tra client đang dùng |
-| `303 See Other` | Thường dùng GET tới resource kết quả (đối với các method không phải HEAD) |
-| `307 Temporary Redirect` | **Giữ method và request body** khi follow |
-| `308 Permanent Redirect` | **Giữ method và request body** khi follow |
+| `301/302` | Some clients and contexts may switch POST to GET per permitted behavior/semantics; verify your client |
+| `303 See Other` | Typically switches to GET for the result resource (for non-HEAD methods) |
+| `307 Temporary Redirect` | **Preserves method and request body** when followed |
+| `308 Permanent Redirect` | **Preserves method and request body** when followed |
 
-### Protocol case
+### Protocol Case
 
 ```text
 POST /v1/orders
   ← 307 Temporary Redirect; Location: /v2/orders
-POST /v2/orders (same method + body, theo redirect policy)
+POST /v2/orders (same method + body, per redirect policy)
   ← 201 Created
 ```
 
-Kiểm tra target URL, redirect count, method preservation, authorization forwarding policy, loop detection và request body replay capability. Với cross-origin redirect, không chuyển credentials trái chính sách.
+Check target URL, redirect count, method preservation, authorization forwarding policy, loop detection, and request body replayability. On cross-origin redirects, never forward credentials outside policy.
 
-### Business case
+### Business Case
 
-Request tạo đơn không được tạo **hai** đơn vì client đã gọi lại khi redirect hoặc retry. Đối với POST không replay được body, client có thể cần trả lỗi thay vì tự theo; đó không tự là bug của HTTP standard.
+Order creation requests must not create **two** orders because the client re-sent during redirects or retries. For POSTs whose bodies cannot be replayed, clients may need to raise an error rather than following; that is not itself an HTTP standard bug.
 
-### Load case
+### Load Case
 
-Một request logic có thể tạo **2 HTTP requests** khi redirect. Phải phân biệt `logical_transactions_per_second` và `network_http_requests_per_second`; latency end-to-end phải tính cả chặng redirect nếu UX thực sự chịu nó.
+One logical request can generate **2 HTTP requests** on redirect. Distinguish `logical_transactions_per_second` from `network_http_requests_per_second`; end-to-end latency must include redirect hops if UX incurs them.
 
-## 15. Kiểm thử connection reuse, cancellation và phiên bản HTTP
+## 15. Testing Connection Reuse, Cancellation, and HTTP Versions
 
-HTTP không chỉ là status + JSON: transport connection có thể phục vụ nhiều exchanges, hoặc nhiều streams trong H2/H3.
+HTTP is more than status + JSON: transport connections can carry multiple exchanges, or multiple streams in H2/H3.
 
 ### HTTP/1.1
 
-- Response có CL/chunked hoàn chỉnh có thể cho phép keep-alive reuse khi mọi điều kiện hợp lệ.
-- Connection với framing ambiguity, body chưa được đọc đầy đủ hoặc EOF sớm **không được tái sử dụng như một connection sạch**.
-- Nếu server trả final sớm khi request body chưa gửi/đọc đủ, cần drain/discard hoặc đóng connection an toàn.
+- Complete CL/chunked responses allow keep-alive reuse when all conditions hold.
+- Connections with framing ambiguity, unread bodies, or premature EOFs **must never be reused as clean connections**.
+- If the server sends a final response early before the full request body is sent/read, safely drain/discard or close the connection.
 
-### HTTP/2 và HTTP/3
+### HTTP/2 and HTTP/3
 
-- Multiplex nhiều streams trên một connection.
-- Stream reset/cancellation cần chỉ ảnh hưởng stream đúng mức khi có thể.
-- Một DATA frame không tương đương một JSON/NDJSON record.
-- Flow control, stream limits và connection errors có thể ảnh hưởng latency/tải; không giả định HTTP/2 luôn nhanh hơn mọi trường hợp HTTP/1.1.
+- Multiplex multiple streams over one connection.
+- Stream resets/cancellations should isolate impact to the affected stream where possible.
+- One DATA frame does not equal one JSON/NDJSON record.
+- Flow control, stream limits, and connection errors affect latency/load; never assume HTTP/2 is faster than HTTP/1.1 in every case.
 
-### Tests đáng làm
+### Worthwhile Tests
 
-| Tình huống | Assertion |
+| Scenario | Assertion |
 |---|---|
-| 100 GET tuần tự trên một HttpClient | Không có response trộn body, correct resource mỗi lần |
-| Một response bị incomplete rồi request kế tiếp | Không có desynchronization; connection hỏng bị loại |
-| Client cancel upload giữa chừng | Không tạo business object hoàn chỉnh từ partial body |
-| H2 nhiều streams đồng thời và một stream reset | Các streams khác không bị sai payload |
-| H2/H3 gateway downgrade sang H1 | CL/chunked framing hợp lệ trên từng hop |
-| Server idle timeout | Client phân loại timeout thay vì gán 500 khi chưa có response |
+| 100 sequential GETs on one HttpClient | No body mixing across responses, right resource every time |
+| One incomplete response followed by next request | No desynchronization; broken connection evicted |
+| Client cancels upload midway | No complete business object created from partial body |
+| H2 concurrent streams with one reset | Other streams receive accurate payloads |
+| H2/H3 gateway downgrades to H1 | Valid CL/chunked framing on each hop |
+| Server idle timeout | Client classifies as timeout rather than inventing 500 without response |
 
-**Không phải mọi framework cho phép quan sát connection ID trực tiếp**. Dùng network traces/connection metrics khi cần, đừng lấy số lần gọi API làm số lượng TCP connections.
+**Not every framework exposes connection IDs directly**. Use network traces or connection metrics when needed; never equate API call counts with TCP connection counts.
 
-## 16. Negative protocol tests cần chạy ở ranh giới được phép
+## 16. Negative Protocol Tests Must Run Only Within Authorized Boundaries
 
-Các tests dạng malformed HTTP chỉ chạy trong **test server/proxy mà đội ngũ có quyền kiểm thử**. Không gửi request smuggling payload vào hạ tầng công khai.
+Malformed HTTP tests belong strictly on **test servers/proxies your team is authorized to test**. Never send request-smuggling payloads at public infrastructure.
 
-| Nhóm | Ví dụ case | Expected ở cấp phân loại |
+| Group | Example case | Classification expectation |
 |---|---|---|
-| Header grammar | Header name sai token, line quá dài | Từ chối an toàn theo parser/limits |
-| Length conflicts | Multiple CL mâu thuẫn, CL + TE | Không cho request desynchronization |
-| Framing incomplete | Chunked thiếu last chunk, CL thiếu bytes | Báo incomplete, không commit |
-| Request timeout | Headers/body gửi quá chậm | Timeout có giới hạn, cleanup |
-| Invalid media type/coding | Header khai gzip nhưng body sai | Error/unsupported/decoder failure theo contract |
-| URL ambiguity | Encoded slash/path traversal | Route normalization nhất quán |
-| Unexpected/no-body content | 204/304 cố mang body | Phân định message đúng, không parse body giả |
-| Redirect loops | A→B→A liên tục | Client dừng theo redirect limits |
-| Oversized body | Payload vượt quota actual bytes | Từ chối/cancel an toàn, resource bounded |
+| Header grammar | Invalid token in header name, overly long line | Safely rejected per parser/limits |
+| Length conflicts | Conflicting multiple CLs, CL + TE | Prevent request desynchronization |
+| Incomplete framing | Chunked missing last chunk, CL short on bytes | Report incomplete, no commit |
+| Request timeout | Headers/body trickle too slowly | Bounded timeout, cleanup |
+| Invalid media type/coding | Header declares gzip yet body invalid | Error/unsupported/decoder failure per contract |
+| URL ambiguity | Encoded slashes/path traversal | Consistent route normalization |
+| Unexpected no-body content | 204/304 attempting to carry body | Proper message framing, no fake body parsed |
+| Redirect loops | Continuous A→B→A | Client stops at redirect limits |
+| Oversized body | Payload exceeds actual byte quota | Safe rejection/cancellation, bounded resources |
 
-**Test oracle không nhất thiết là một mã HTTP cố định.** Khi connection đứt hoặc message malformed, một client có thể nhận transport exception mà không có response status. Điều quan trọng là không vượt kiểm soát, không xử lý dữ liệu sai và có logs.
+**Test oracles need not be a fixed HTTP code.** When connections drop or messages are malformed, clients may raise transport exceptions with no response status. What matters is remaining bounded, never processing bad data, and logging clearly.
 
-## 17. Kiểm thử nghiệp vụ: không chỉ JSON đúng schema
+## 17. Business Testing: Beyond Schema-Valid JSON
 
-Business assertions đi sâu vào **ý nghĩa** của dữ liệu và side effects.
+Business assertions inspect the **meaning** of data and side effects.
 
-### Với GET sản phẩm
+### For GET Product
 
-- ID trong body phải đúng P-42 được yêu cầu, không phải một bản ghi khác.
-- Giá từ fixture 120.000 VND, currency VND, `available=true`.
-- User không có quyền xem sản phẩm riêng tư **không** được nhận dữ liệu dù response có schema hợp lệ.
-- ETag/selected representation thay đổi khi version dữ liệu đổi theo contract.
+- `id` in body matches requested P-42, not a different record.
+- Price matches fixture 120,000 VND, currency VND, `available=true`.
+- Users lacking permission to view private products **never** receive data even if the response schema is valid.
+- ETag/selected representation changes when data version updates per contract.
 
-### Với POST đơn hàng
+### For POST Order
 
-- `quantity=2` và giá 120.000 cho `total=240000` khi không có thuế/giảm giá.
-- Trạng thái khởi tạo đúng `CREATED`; không được nhảy thẳng sang `PAID` nếu chưa thanh toán.
-- Chỉ một đơn được tạo cho một operation idempotent theo contract.
-- `quantity=0` hoặc vượt 10 phải bị từ chối, không tạo đơn hoặc làm mất tồn kho.
-- ID của đơn ở `Location` khớp ID của response body và resource đọc lại.
+- `quantity=2` at price 120,000 yields `total=240000` without tax/discounts.
+- Initial status equals `CREATED`; never jumps straight to `PAID` before payment.
+- Only one order created per idempotent operation per contract.
+- `quantity=0` or over 10 is rejected without creating an order or losing stock.
+- Order ID in `Location` matches response body ID and re-read resource.
 
-### Hậu kiểm side effect
+### Post-Check Side Effects
 
 ```mermaid
 flowchart TD
     A["POST /v1/orders, quantity=2"] --> B["HTTP 201 + JSON"]
-    B --> C["GET Location để đọc lại đơn"]
-    C --> D["So total, status, productId, owner"]
-    D --> E["Kiểm tra DB/event/outbox qua API hoặc test hooks"]
-    E --> F["Assert đúng một business transaction"]
+    B --> C["GET Location to read order back"]
+    C --> D["Compare total, status, productId, owner"]
+    D --> E["Inspect DB/events/outbox via API or test hooks"]
+    E --> F["Assert exactly one business transaction"]
 ```
 
-**Nếu chỉ assert response body, một bug ghi DB sai nhưng echo lại input vẫn có thể PASS.** Hậu kiểm nên dùng một nguồn quan sát đáng tin, không chỉ “GET lại cùng cache” nếu cache có thể trả dữ liệu cũ.
+**If you assert only the response body, a bug that writes wrong DB data while echoing input will still PASS.** Post-checks should query an authoritative source, not just "GET through the same cache" if caching could serve stale data.
 
-## 18. Business test fixtures: trạng thái trước, sau và isolation
+## 18. Business Test Fixtures: Pre-State, Post-State, and Isolation
 
-Trước test, cần xác định dữ liệu:
+Before testing, define data explicitly:
 
 ```text
 Product P-42
@@ -497,74 +497,74 @@ Order data
   no existing order with idempotency key order-test-001
 ```
 
-Sau test cần:
+After testing:
 
-- Xác nhận tạo đúng resource và invariants.
-- Xóa/quarantine orders do test tạo hoặc rollback transaction (nếu fixture/test environment hỗ trợ).
-- Không để test kế tiếp dùng lại idempotency key đã tiêu thụ hoặc sản phẩm có số lượng tồn thay đổi.
-- Bảo đảm **unique run ID** cho các dữ liệu ghi để song song không đụng nhau.
+- Confirm right resource creation and invariants.
+- Delete/quarantine test-created orders or roll back transactions (if supported by fixtures/test environment).
+- Prevent subsequent tests from reusing consumed idempotency keys or mutated product stock.
+- Ensure **unique run IDs** on writes so parallel tests do not collide.
 
-### Nguyên tắc độc lập
+### Independence Principle
 
-Một business test không nên cần chạy “test A rồi test B” để có state. Dùng setup fixture hoặc test data factory rõ ràng; nếu workflow phụ thuộc bước trước, nhóm thành **một test scenario có thứ tự được kiểm soát** thay vì các tests độc lập nhưng ngầm dựa nhau.
+A business test should not depend on running "test A then test B" to obtain state. Use explicit fixture setup or test data factories; if a workflow depends on earlier steps, group it into **one controlled ordered test scenario** rather than implicitly coupled independent tests.
 
-### Không dùng production customer data trong load test
+### Never Use Production Customer Data in Load Tests
 
-Nếu dùng dữ liệu thật mà không có phép, test có thể gây lộ thông tin và tác động kinh doanh. Dùng dữ liệu tổng hợp/đã ẩn danh theo chính sách, tài khoản thử nghiệm, credentials có hạn và lifecycle cleanup.
+Using real data without permission risks exposure and business impact. Use synthetic/anonymized data per policy, test accounts, expiring credentials, and lifecycle cleanup.
 
-## 19. Phân quyền và negative business flows
+## 19. Authorization and Negative Business Flows
 
-Các trường hợp sau cần phân biệt **authn (bạn là ai)** và **authz (bạn được làm gì)**:
+These cases distinguish **authn (who you are)** from **authz (what you may do)**:
 
-| Case | Kỳ vọng theo hợp đồng | Side effect |
+| Case | Contract expectation | Side effect |
 |---|---|---|
-| Không có token, endpoint yêu cầu login | `401` với challenge thích hợp | Không đọc/trả đơn riêng |
-| Token hợp lệ nhưng user A cố xem đơn user B | `403` hoặc `404` theo privacy contract | Không lộ dữ liệu B |
-| User BUYER tạo đơn của chính mình | `201` nếu request hợp lệ | Tạo resource owner=A |
-| User thiếu role phù hợp cố admin operation | `403` | Không đổi quyền/dữ liệu |
-| Product ID không tồn tại | `404` theo contract | Không tạo đơn trỏ tới resource không hợp lệ |
-| Quantity=0 | `422` theo case study | Không tạo đơn |
-| Quantity vượt stock lúc commit | `409`/`422` tùy contract | Không tạo oversell |
-| Idempotency key replay cùng request | Stable outcome theo hợp đồng | Không tạo duplicate |
-| Cùng key nhưng payload khác | `409` hoặc lỗi contract định nghĩa | Không silently reuse kết quả khác payload |
+| No token, login-required endpoint | `401` with appropriate challenge | Never read/return private order |
+| Valid token yet user A tries reading B's order | `403` or `404` per privacy contract | Never leak B's data |
+| BUYER user creates own order | `201` if request valid | Creates resource owner=A |
+| User lacking role attempts admin operation | `403` | No permission/data change |
+| Nonexistent Product ID | `404` per contract | No order pointing to invalid resource |
+| Quantity=0 | `422` per case study | No order created |
+| Quantity exceeds stock at commit | `409`/`422` per contract | No overselling |
+| Replay same idempotency key + request | Stable outcome per contract | No duplicate |
+| Same key yet different payload | `409` or contract-defined error | Never silently reuse another payload's result |
 
-**Không chỉ đo mã lỗi**. Với auth/privacy, cần kiểm tra **không có dữ liệu nhạy cảm rò rỉ** trong body, headers, logs và side effects của request bị từ chối.
+**Do not check error codes alone.** For auth/privacy, verify **no sensitive data leaks** in bodies, headers, logs, or side effects of rejected requests.
 
-## 20. Business state machine và cạnh tranh đồng thời
+## 20. Business State Machines and Concurrency Races
 
-Một đơn có thể đi qua các trạng thái:
+An order may transition through states:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CREATED: tạo đơn
-    CREATED --> PAID: thanh toán thành công
-    CREATED --> CANCELLED: hủy trước thanh toán
-    PAID --> FULFILLED: bàn giao hàng
-    PAID --> REFUND_PENDING: yêu cầu hoàn tiền
-    REFUND_PENDING --> REFUNDED: hoàn tiền hoàn tất
+    [*] --> CREATED: create order
+    CREATED --> PAID: payment succeeded
+    CREATED --> CANCELLED: cancel before payment
+    PAID --> FULFILLED: deliver goods
+    PAID --> REFUND_PENDING: refund requested
+    REFUND_PENDING --> REFUNDED: refund completed
     FULFILLED --> [*]
     CANCELLED --> [*]
     REFUNDED --> [*]
 ```
 
-**Đây là state machine giả định cho bài học**, không phải workflow áp dụng cho mọi hệ thống.
+**This is a hypothetical lesson state machine**, not a workflow universal to all systems.
 
-### Những tests quan trọng
+### Key Tests
 
-1. Tạo đơn mới chỉ ở `CREATED`.
-2. Không cho `CANCELLED → PAID` nếu business rule cấm.
-3. Một payment callback lặp không nhân đôi thanh toán.
-4. Hai người cùng mua sản phẩm tồn kho 1: không thể cả hai tạo đơn giữ stock mà không xử lý xung đột.
-5. Replayed `POST` cùng idempotency key không tạo một đơn mới.
-6. Concurrent updates với `If-Match`/version có thể nhận `412 Precondition Failed` khi validator không thỏa.
+1. Newly created orders start only in `CREATED`.
+2. Forbid `CANCELLED → PAID` if banned by business rules.
+3. Repeated payment callbacks never double-credit payment.
+4. Two buyers competing for stock of 1: both cannot reserve stock without conflict handling.
+5. Replayed `POST` with the same idempotency key never creates a second order.
+6. Concurrent updates with `If-Match`/version may receive `412 Precondition Failed` when validators fail.
 
-### Tách business race khỏi performance
+### Separate Business Races from Performance
 
-Hai requests đồng thời làm **tồn kho âm** là **business consistency failure**, dù p95 latency rất tốt. Load test có thể **phát hiện** bug này, nhưng bài test correctness nên tái hiện nó với concurrency nhỏ và state kiểm soát được trước khi bàn đến hàng nghìn users.
+Two concurrent requests producing **negative inventory** is a **business consistency failure**, even if p95 latency looks great. Load tests may **surface** this bug, yet correctness tests should reproduce it with small, controlled concurrency before scaling to thousands of users.
 
-## 21. Idempotency, retries và kết quả nghiệp vụ chưa rõ
+## 21. Idempotency, Retries, and Ambiguous Business Outcomes
 
-Giả sử client tạo đơn:
+Suppose a client creates an order:
 
 ```mermaid
 sequenceDiagram
@@ -574,31 +574,31 @@ sequenceDiagram
     C->>S: POST /v1/orders + key order-test-001
     S->>DB: Commit O-501
     DB-->>S: Commit OK
-    S--xC: Response 201 bị mất
-    Note over C: Client không biết chắc outcome
-    C->>S: Retry với cùng key theo contract
-    S-->>C: Trả outcome đã ghi nhận / xử lý replay
-    Note over C,DB: Không tạo O-502 chỉ vì response cũ mất
+    S--xC: 201 response lost
+    Note over C: Client uncertain of outcome
+    C->>S: Retry with same key per contract
+    S-->>C: Return recorded outcome / handle replay
+    Note over C,DB: Never create O-502 just because old response was lost
 ```
 
-**Protocol test:** connection reset/body error xảy ra, client phân loại đúng và không coi partial response hoàn chỉnh. **Business test:** retry không tạo đơn trùng, total không đổi, trạng thái lưu chính xác. **Load test:** retry storm có làm tăng traffic và DB contention khi backend đang chậm không?
+**Protocol test:** connection reset/body error occurs; client classifies properly and never treats partial response as complete. **Business test:** retry creates no duplicate order, total unchanged, stored state accurate. **Load test:** do retry storms amplify traffic and DB contention when the backend slows down?
 
-### Oracle cho idempotency
+### Oracle for Idempotency
 
-Server phải **thực sự hỗ trợ** idempotency key và có chính sách scope/TTL/request equivalence. Test có thể:
+The server must **actually support** idempotency keys and define scope/TTL/request equivalence policies. Tests can:
 
-1. Tạo order với key độc nhất cho test run.
-2. Phát lại cùng key và payload.
-3. Xác nhận chỉ có **một** order thật được tạo.
-4. So sánh resource ID, total, status theo contract.
-5. Gửi **cùng key nhưng payload khác** để kiểm tra conflict policy.
-6. Thử hai requests đồng thời cùng key để phát hiện race trong dedup store.
+1. Create an order with a run-unique key.
+2. Replay the exact same key and payload.
+3. Verify only **one** real order was created.
+4. Compare resource ID, total, and status per contract.
+5. Send the **same key with a different payload** to check conflict policy.
+6. Fire two concurrent requests with the same key to catch races in the dedup store.
 
-**Không tự thêm header rồi kết luận idempotent** nếu server chưa định nghĩa nó. Một mock server “lặp request chỉ trả cùng JSON tĩnh” cũng không chứng minh database không ghi trùng.
+**Never add the header and assume idempotency** if the server has not defined it. Nor does a mock server "echoing static JSON on repeats" prove the database did not write duplicates.
 
-## 22. Business tests cho nghiệp vụ dài, bất đồng bộ và eventual consistency
+## 22. Business Tests for Long-Running, Async, and Eventual-Consistency Flows
 
-Một API có thể trả `202 Accepted` rồi xử lý đơn qua queue:
+An API may return `202 Accepted` and process orders via a queue:
 
 ```text
 POST /v1/orders
@@ -611,255 +611,255 @@ GET /v1/jobs/J-42
   ← 200, {"state":"DONE","orderId":"O-501"}
 ```
 
-**Protocol test:** 202 là final HTTP response của request hiện tại, không phải `100 Continue`; Location và JSON hợp lệ theo API contract. **Business test:** job cuối có đúng một order, tổng tiền và trạng thái hợp lệ. **Load test:** queue depth, job completion latency, stale jobs và throughput under sustained arrival.
+**Protocol test:** 202 is the final HTTP response of the submission request, not `100 Continue`; Location and JSON match API contract. **Business test:** final job yields exactly one order, accurate total, and valid status. **Load test:** queue depth, job completion latency, stale jobs, and throughput under sustained arrival.
 
-### Không dùng `Thread.sleep(500)` rồi coi DONE là chắc chắn
+### Never Use `Thread.sleep(500)` and Assume DONE
 
-Với eventual consistency, test cần **poll có deadline**, backoff hợp lý và assert trạng thái cuối cùng. Một test thất bại vì queue mất 700 ms thay vì 500 ms là flaky nếu contract cho phép tối đa vài giây; nhưng nếu không có deadline, test có thể treo mãi.
+For eventual consistency, tests need **bounded polling with a deadline**, sensible backoff, and final-state assertions. A test failing because the queue took 700 ms instead of 500 ms is flaky if the contract allows a few seconds; without a deadline, however, tests can hang forever.
 
-| Điều nên đo | Giao thức | Nghiệp vụ | Tải |
+| What to measure | Protocol | Business | Load |
 |---|---|---|---|
-| Request tạo job | 202/Location đúng | Job liên kết user và payload | Time-to-accepted |
-| Poll job | Cache/headers/status hợp lệ | State progression hợp lệ | Poll requests/s |
-| Final result | Schema/response complete | Đơn đúng tổng/số lượng | End-to-end job p95/p99 |
-| Timeout/expired job | HTTP error đúng | Cleanup/compensation đúng | Queue saturation/recovery |
+| Job submission request | Valid 202/Location | Job bound to user and payload | Time-to-accepted |
+| Job polling | Valid cache/headers/status | Valid state progression | Poll requests/s |
+| Final result | Schema/response complete | Order right total/quantity | End-to-end job p95/p99 |
+| Timed-out/expired job | Right HTTP error | Proper cleanup/compensation | Queue saturation/recovery |
 
-## 23. Kiểm thử tải thật sự kiểm tra điều gì?
+## 23. What Does Load Testing Actually Measure?
 
-Kiểm thử tải không phải “gửi 10.000 requests càng nhanh càng tốt”. Nó phải có **workload model**, một hoặc nhiều mục tiêu **SLO/capacity**, môi trường và dữ liệu được kiểm soát.
+Load testing is not "blasting 10,000 requests as fast as possible". It requires a **workload model**, one or more **SLO/capacity** targets, controlled environments, and controlled data.
 
-### Các biến cần định nghĩa
+### Variables to Define
 
-- **Request rate / arrival rate:** bao nhiêu HTTP requests hoặc **logical transactions** bắt đầu mỗi giây?
-- **Concurrency:** tại một thời điểm có bao nhiêu request/user/session đang hoạt động?
-- **Think time:** người dùng thực dừng bao lâu giữa đọc sản phẩm và đặt hàng?
-- **Workload mix:** tỷ lệ GET, POST, conditional GET, cache cold/warm, compressed/uncompressed.
-- **Payload distribution:** body size, số dòng JSON, URI/cardinality, kích thước response.
-- **Duration:** warm-up, steady-state, ramp-up, ramp-down và thời gian phục hồi.
-- **Success criterion:** latency percentiles, error ratio, throughput, CPU/RAM/DB/connection pool và business correctness.
-- **Environment:** phiên bản application, instance count, gateway/CDN/cache policy, DB size, network path, rate-limit config.
+- **Request rate / arrival rate:** how many HTTP requests or **logical transactions** begin per second?
+- **Concurrency:** how many requests/users/sessions are active at one moment?
+- **Think time:** how long do real users pause between viewing a product and ordering?
+- **Workload mix:** ratio of GET, POST, conditional GET, cold/warm cache, compressed/uncompressed.
+- **Payload distribution:** body sizes, JSON line counts, URI/cardinality, response sizes.
+- **Duration:** warm-up, steady-state, ramp-up, ramp-down, and recovery periods.
+- **Success criteria:** latency percentiles, error ratio, throughput, CPU/RAM/DB/connection pools, and business correctness.
+- **Environment:** application version, instance count, gateway/CDN/cache policy, DB size, network path, rate-limit config.
 
-### Phân biệt các loại performance tests
+### Distinguishing Performance Test Types
 
-| Loại | Câu hỏi | Hình dạng tải |
+| Type | Question | Load shape |
 |---|---|---|
-| Load | Ở tải dự kiến có đạt SLO? | Tải ổn định đã thống nhất |
-| Stress | Hệ thống suy giảm ở điểm nào? | Tăng vượt tải dự kiến có kiểm soát |
-| Spike | Xử lý tăng/giảm đột ngột thế nào? | Burst arrival rate |
-| Soak/endurance | Sau nhiều giờ có leak/queue buildup? | Steady-state kéo dài |
-| Capacity | Bền vững tối đa bao nhiêu? | Nhiều mức tải và giới hạn |
-| Scalability | Thêm instance làm throughput/latency đổi ra sao? | So các topology/capacity |
-| Failover/resilience under load | Khi mất một dependency có hồi phục? | Inject failure trong workload có phê duyệt |
+| Load | At expected load, are SLOs met? | Agreed steady load |
+| Stress | Where does the system degrade? | Controlled ramp past expected load |
+| Spike | How does it handle sudden surges/drops? | Burst arrival rate |
+| Soak/endurance | After hours, are there leaks/queue buildups? | Extended steady-state |
+| Capacity | Maximum sustainable level? | Multiple load tiers and limits |
+| Scalability | How does adding instances affect throughput/latency? | Comparing topologies/capacities |
+| Failover/resilience under load | Does it recover when losing a dependency? | Approved fault injection under load |
 
-**Số người dùng đồng thời không đồng nghĩa RPS**. Một user với think time 10 giây sinh ít requests hơn một user không chờ; một request có thể gọi nhiều API hoặc retry tự động.
+**Concurrent users does not equal RPS**. A user with 10-second think time generates fewer requests than a zero-wait user; one request can also trigger multiple API calls or automatic retries.
 
-## 24. Open-loop và closed-loop workload: tránh mô hình sai
+## 24. Open-Loop vs Closed-Loop Workloads: Avoid the Wrong Model
 
-### Closed-loop (virtual users)
+### Closed-Loop (Virtual Users)
 
-Một số virtual users thực hiện:
-
-```text
-GET sản phẩm → đợi response → think time → POST đơn → đợi response → lặp
-```
-
-Khi server chậm, mỗi user **tự phát request ít hơn**. Vì thế arrival rate có thể giảm đúng lúc hệ thống đang nghẽn.
-
-### Open-loop (arrival rate)
-
-Tool lập lịch bắt đầu requests độc lập với tốc độ hoàn tất trước đó:
+A fixed set of virtual users runs:
 
 ```text
-Tại mỗi giây, bắt đầu ~100 request logic,
-kể cả khi request trước còn đang xử lý.
+GET product → wait response → think time → POST order → wait response → repeat
 ```
 
-Nếu server chậm, concurrency và queue tăng; đây thường phản ánh áp lực của một workload có tốc độ đến tương đối độc lập với latency.
+When the server slows down, each user **naturally sends fewer requests**. Thus, arrival rate drops precisely when the system bottlenecks.
 
-| Mục tiêu | Mô hình đáng cân nhắc |
+### Open-Loop (Arrival Rate)
+
+The tool schedules requests independently of prior completion speed:
+
+```text
+Every second, start ~100 logical requests,
+even if previous requests are still in flight.
+```
+
+When the server slows down, concurrency and queues grow; this typically reflects workloads whose arrival rate is largely independent of latency.
+
+| Goal | Worthwhile model |
 |---|---|
-| Mô phỏng một số users chờ kết quả rồi mới thao tác tiếp | Closed-loop |
-| Kiểm tra capacity dưới arrival rate cố định | Open-loop |
-| Kiểm tra hành trình người dùng có think time | User sessions/closed-loop với distribution hợp lý |
-| Kiểm tra queue dưới burst độc lập | Open-loop/rate-based |
+| Simulate users waiting for results before next action | Closed-loop |
+| Test capacity under fixed arrival rate | Open-loop |
+| Test user journeys with think time | User sessions/closed-loop with realistic distributions |
+| Test queues under independent bursts | Open-loop/rate-based |
 
-**Không có mô hình duy nhất đúng mọi sản phẩm.** Chọn theo traffic thực, không chỉ theo tính tiện của công cụ; báo cáo phải nói rõ mô hình nào đã chạy.
+**No single model fits every product.** Choose based on real traffic rather than tool defaults; reports must state which model ran.
 
-## 25. Từ RPS đến concurrency: áp dụng Little's Law một cách thận trọng
+## 25. From RPS to Concurrency: Applying Little's Law Carefully
 
-Trong trạng thái tương đối ổn định, với hệ thống có arrival rate `λ` và thời gian một request ở trong hệ thống `W`, quan hệ gần đúng:
+In a relatively stable steady state, for a system with arrival rate `λ` and average time a request spends in the system `W`, the approximate relation is:
 
 \[
 L = \lambda W
 \]
 
-trong đó:
+where:
 
-- `L`: số yêu cầu **đang ở trong hệ thống trung bình** (concurrency in-flight).
-- `λ`: arrival/completion rate cân bằng trong trạng thái ổn định, đơn vị requests/s.
-- `W`: thời gian request trong hệ thống trung bình, đơn vị giây.
+- `L`: average number of requests **currently in the system** (in-flight concurrency).
+- `λ`: balanced arrival/completion rate in steady state, unit requests/s.
+- `W`: average time a request spends in the system, unit seconds.
 
-Ví dụ nếu đo được **100 requests/s** và **latency trung bình 0,2 giây** trong một hệ thống ổn định:
+For example, measuring **100 requests/s** and **0.2 seconds average latency** in a stable system gives:
 
 \[
 L = 100 \times 0{,}2 = 20
 \]
 
-Con số **20 in-flight requests trung bình** không có nghĩa “phải tạo đúng 20 virtual users”. Một user có think time, nhiều requests song song, retries và queueing có thể làm quan hệ giữa VUs và in-flight requests rất khác.
+An average of **20 in-flight requests** does not mean "spawn exactly 20 virtual users". User think time, parallel requests, retries, and queueing can make VUs and in-flight requests differ substantially.
 
-### Khi nào công thức không nên dùng trực tiếp?
+### When Should the Formula Not Be Applied Directly?
 
-- Arrival rate đang ramp rất nhanh hoặc queue chưa ổn định.
-- Request sampling bias/timeout loại các requests chậm khỏi thống kê.
-- Có retries làm actual HTTP RPS khác logical transaction rate.
-- Dùng **p95** thay cho **average** trong công thức (không đúng phát biểu gốc).
-- Không tính các requests bị reject hoặc vẫn đang chờ hoàn thành.
+- Arrival rate is ramping rapidly or queues are unstable.
+- Sampling bias/timeouts exclude slow requests from statistics.
+- Retries make actual HTTP RPS differ from logical transaction rate.
+- Substituting **p95** instead of **average** in the formula (contradicts the theorem).
+- Ignoring rejected requests or requests still waiting to complete.
 
-**Không lấy công thức này để chứng minh capacity**, chỉ dùng để kiểm tra tính nhất quán của mô hình/metrics.
+**Never use this formula to prove capacity**, only to sanity-check model/metric consistency.
 
-## 26. Latency percentiles, error rate và goodput
+## 26. Latency Percentiles, Error Rate, and Goodput
 
-Một load test cần định nghĩa metric đủ chính xác để so sánh:
+A load test must define metrics precisely enough to compare:
 
-| Metric | Định nghĩa cần chốt | Lỗi diễn giải |
+| Metric | Definition to lock down | Interpretation pitfall |
 |---|---|---|
-| p50 | 50% requests có latency không vượt giá trị này theo tập mẫu | Chỉ xem median bỏ qua tail |
-| p95 | 95% requests trong tập mẫu hoàn thành trong ngưỡng | Tính trên requests thành công mà loại timeout im lặng |
-| p99 | Tail latency nhạy với outliers | So với trung bình như cùng ý nghĩa |
-| Error rate | Số requests được phân loại lỗi / số attempts theo chuẩn đếm đã định | Bỏ 429, 5xx, network errors hoặc parser errors tùy tiện |
-| HTTP RPS | Số HTTP requests được phát/hoàn thành mỗi giây | Nhầm với business transactions/s |
-| Goodput | Số **business transactions hợp lệ** hoàn tất/s | Đếm mọi 200 là đơn hàng thành công |
-| Throughput bytes/s | Content/encoded/wire bytes theo tầng đo | So encoded với decoded |
-| Saturation | CPU, DB pool, queue depth, memory, disk, network | Chỉ nhìn p95 mà không biết bottleneck |
+| p50 | 50% of sampled requests have latency ≤ this value | Looking only at median hides tail |
+| p95 | 95% of sampled requests finish within threshold | Computing over successful requests while silently dropping timeouts |
+| p99 | Tail latency sensitive to outliers | Comparing against average as if identical |
+| Error rate | Requests classified as errors / attempts per defined counting rule | Arbitrarily dropping 429, 5xx, network errors, or parser errors |
+| HTTP RPS | HTTP requests issued/completed per second | Confusing with business transactions/s |
+| Goodput | **Valid business transactions** completed/s | Counting every 200 as a valid order |
+| Throughput bytes/s | Content/encoded/wire bytes per measured layer | Comparing encoded vs decoded |
+| Saturation | CPU, DB pool, queue depth, memory, disk, network | Looking only at p95 without spotting bottlenecks |
 
-### Ví dụ Goodput
+### Goodput Example
 
-Trong 60 giây:
+In 60 seconds:
 
-- Load generator gửi **6.000 GET attempts**.
-- 5.700 nhận `200` hợp lệ và đúng product ID/price.
-- 100 nhận `200` nhưng body sai schema.
-- 100 bị timeout/network error.
-- 100 nhận `503`.
+- Load generator sends **6,000 GET attempts**.
+- 5,700 receive valid `200` with right product ID/price.
+- 100 receive `200` yet schema-invalid bodies.
+- 100 time out / fail on network.
+- 100 receive `503`.
 
-Theo định nghĩa case này, **goodput = 5.700 / 60 = 95 GET đúng/s**. Không được báo “100 req/s thành công” chỉ vì tool đã phát 6.000 requests. Tỷ lệ **business-correct success = 5.700/6.000 = 95%**; các nhóm lỗi phải được báo riêng.
+By this case's definition, **goodput = 5,700 / 60 = 95 valid GETs/s**. Never report "100 req/s succeeded" simply because the tool sent 6,000 requests. The **business-correct success rate = 5,700/6,000 = 95%**; error buckets must be reported separately.
 
-### Định nghĩa percentiles
+### Defining Percentiles
 
-Phải nêu tập mẫu: latency của tất cả completed attempts, của chỉ successful transactions, hay end-to-end logical transactions bao gồm retries? **Nếu chỉ tính những request nhanh thành công**, bạn có thể vô tình che timeout dài nhất. Nên báo **completion rate và timed-out requests** cạnh p95/p99.
+Specify the sample population: latencies of all completed attempts, only successful transactions, or end-to-end logical transactions including retries? **Counting only fast successful requests** hides the longest timeouts. Report **completion rates and timed-out requests** alongside p95/p99.
 
-## 27. Đặt SLO minh họa và tiêu chí pass/fail
+## 27. Setting Illustrative SLOs and Pass/Fail Criteria
 
-Một SLO là mục tiêu đã được thống nhất cho một service/workload. Các con số dưới **chỉ là ví dụ dạy học**, không phải SLO mặc định cho bất kỳ hệ thống nào.
+An SLO is an agreed target for a service/workload. Numbers below are **teaching examples only**, not default SLOs for any system.
 
-| Scenario | Mức tải giả định | Tiêu chí minh họa |
+| Scenario | Hypothetical load | Illustrative criteria |
 |---|---|---|
-| Tra cứu sản phẩm | 100 logical GET/s trong 5 phút | p95 ≤ 300 ms; correctness ≥ 99,5%; HTTP/network error ratio ≤ 1% |
-| Conditional GET với cache warm | 100 GET/s, 70% gửi validator | Cache/validator semantics đúng; p95 ≤ 180 ms |
-| Tạo đơn trong sandbox | 10 logical POST/s trong 5 phút | p95 ≤ 800 ms; không duplicate; total đúng; error ratio ≤ 0,5% |
-| Spike tra cứu | 100 → 300 → 100 GET/s | Không làm DB/connection pool không hồi phục |
-| Soak đọc dữ liệu | 50 GET/s trong 2 giờ | Không có memory leak/queue depth tăng không hồi phục |
+| Product lookup | 100 logical GET/s for 5 min | p95 ≤ 300 ms; correctness ≥ 99.5%; HTTP/network error ratio ≤ 1% |
+| Conditional GET with warm cache | 100 GET/s, 70% sending validator | Cache/validator semantics right; p95 ≤ 180 ms |
+| Sandbox order creation | 10 logical POST/s for 5 min | p95 ≤ 800 ms; zero duplicates; accurate totals; error ratio ≤ 0.5% |
+| Lookup spike | 100 → 300 → 100 GET/s | No unrecoverable DB/connection pool exhaustion |
+| Read soak | 50 GET/s for 2 hours | No unrecoverable memory leaks/queue growth |
 
-**Ngưỡng này phải được review theo sản phẩm, environment và UX.** Một môi trường test có 1/10 số instance của production không thể được suy trực tiếp là đạt/ngang production; còn cache đầy sẵn và DB có 100 bản ghi cũng không tương đương production với hàng triệu bản ghi.
+**These thresholds must be reviewed per product, environment, and UX.** A test environment with 1/10th of production instances cannot be extrapolated linearly to match production; pre-warmed caches and 100 DB rows do not match production tables with millions of rows.
 
-### Một phép tính error budget
+### Error Budget Calculation
 
-Với 6.000 attempts và mục tiêu error ratio ≤ 1%, tổng lỗi theo định nghĩa metric **không vượt 60 attempts**. Nhưng metric cần quyết định rõ 429 do rate-limit theo contract, cancellations do user và test harness errors có được tính trong error budget này hay báo ở bucket riêng.
+With 6,000 attempts and error ratio target ≤ 1%, total errors per metric definition **must not exceed 60 attempts**. Yet the metric must explicitly decide whether contract rate-limit 429s, user cancellations, and test harness errors count against this budget or sit in separate buckets.
 
-Không thay đổi bucket lỗi sau khi thấy kết quả để “đạt SLO”. Chốt classification **trước khi chạy**.
+Never alter error buckets after seeing results to "pass SLO". Lock classification **before running**.
 
-## 28. Thiết kế workload mix giống hành vi thực
+## 28. Designing a Workload Mix Resembling Real Behavior
 
-Không nên dùng mỗi GET P-42 từ một connection/cache rồi kết luận API order system có capacity cao. Một workload hợp lý có thể gồm:
+Do not run only GET P-42 from one connection/cache and conclude an order API has high capacity. A realistic workload might comprise:
 
-| Nhóm request | Tỷ lệ ví dụ | Dữ liệu | Đặc điểm |
+| Request group | Example share | Data | Characteristics |
 |---|---:|---|---|
-| GET product detail | 70% | 1.000 product IDs đã seed | Read-heavy, cache hot/cold phân bố |
-| GET product search | 15% | Query đa dạng có kiểm soát | Index/search DB behavior |
-| POST tạo đơn | 10% | Key duy nhất, product stock sandbox | Write/transaction và idempotency |
-| GET order status | 5% | Order IDs từ fixture/job | Read-after-write và eventual consistency |
+| GET product detail | 70% | 1,000 seeded product IDs | Read-heavy, hot/cold cache distribution |
+| GET product search | 15% | Controlled diverse queries | DB index/search behavior |
+| POST create order | 10% | Unique keys, sandbox product stock | Writes/transactions and idempotency |
+| GET order status | 5% | Order IDs from fixtures/jobs | Read-after-write and eventual consistency |
 
-**Tỷ lệ là giả định**, cần thay bằng traffic thực. Nếu chạy 1.000 requests/s với 10% POST, đó là **100 POST attempts/s**, có thể tạo **30.000 orders trong 5 phút** nếu tất cả thành công. Vì vậy phải lập kế hoạch cleanup/storage/DB quota **trước khi chạy**.
+**Ratios are hypothetical**; replace with real traffic. At 1,000 requests/s with 10% POST, that is **100 POST attempts/s**, potentially creating **30,000 orders in 5 minutes** if all succeed. Plan cleanup/storage/DB quotas **before running**.
 
-### Distribution quan trọng hơn tổng count
+### Distribution Matters More Than Total Count
 
-- Product IDs có thể có phân bố hot keys (một số sản phẩm được đọc thường xuyên).
-- Payload sizes có thể là 1 KB, 10 KB, 1 MB tùy route.
-- Authentication có thể cần token refresh, session cookies hoặc scopes khác.
-- Write traffic có tính contention; không được dùng 100% unique products nếu production thường tranh cùng tồn kho.
-- Một số GET đi qua cache/CDN, một số bypass; cần báo **cache hit/miss**.
+- Product IDs may follow hot-key distributions (some products read far more often).
+- Payload sizes may vary across 1 KB, 10 KB, 1 MB by route.
+- Auth may require token refreshes, session cookies, or varying scopes.
+- Write traffic involves contention; do not use 100% unique products if production frequently contends on the same inventory.
+- Some GETs hit cache/CDN while others bypass; report **cache hit/miss**.
 
-**Không dựa vào POST random với quantity=0 để tạo 100% HTTP 422 rồi xem đó là load capacity của order creation.** Negative workload có ích cho rate-limit/error handling, nhưng không thay workload ghi dữ liệu thành công.
+**Never rely on random POSTs with quantity=0 generating 100% HTTP 422 and call that order-creation load capacity.** Negative workloads test rate-limiting/error handling, not successful write capacity.
 
-## 29. Warm-up, ramp-up, steady-state, recovery
+## 29. Warm-Up, Ramp-Up, Steady-State, Recovery
 
 ```mermaid
 flowchart LR
-    A["Preflight: seed data, validate correctness"] --> B["Warm-up: JIT, pool, cache"]
-    B --> C["Ramp-up: tăng dần arrival rate"]
-    C --> D["Steady-state: giữ tải và thu metrics"]
-    D --> E["Ramp-down: ngừng tạo requests mới"]
-    E --> F["Recovery: queue/CPU/DB trở về mức ổn định"]
-    F --> G["Cleanup: hủy test resources và báo cáo"]
+    A["Preflight: seed data, validate correctness"] --> B["Warm-up: JIT, pools, caches"]
+    B --> C["Ramp-up: gradually increase arrival rate"]
+    C --> D["Steady-state: hold load and collect metrics"]
+    D --> E["Ramp-down: stop new requests"]
+    E --> F["Recovery: queues/CPU/DB return to baseline"]
+    F --> G["Cleanup: destroy test resources and report"]
 ```
 
-### Vì sao cần warm-up?
+### Why Warm Up?
 
-- Java JIT compilation, class loading và connection pool có thể làm cold-start chậm.
-- Cache cold và cache warm có đặc tính khác nhau.
-- TLS session/connection reuse, HTTP/2 multiplex và DNS caching ảnh hưởng latency.
-- Database plan cache và thread pools có thể chưa ổn định.
+- Java JIT compilation, class loading, and connection pools make cold starts slower.
+- Cold caches and warm caches behave differently.
+- TLS session/connection reuse, HTTP/2 multiplexing, and DNS caching shift latency.
+- Database plan caches and thread pools take time to stabilize.
 
-Không âm thầm loại bỏ cold-start nếu UX thực tế cần đáp ứng cold-start; có thể **báo riêng** cold-start test và steady-state test. Điều sai là trộn hai loại rồi diễn giải một p95 như thể chúng giống nhau.
+Do not silently discard cold starts if UX must survive cold starts; **report cold-start and steady-state tests separately**. What is wrong is mixing both and interpreting a single p95 as representative of both.
 
-### Cần theo dõi recovery
+### Monitor Recovery
 
-Một hệ thống vẫn phục vụ được 100 RPS ở cuối test nhưng có queue 2 triệu messages và DB backlog tăng liên tục **không thể coi bền vững**. Sau ramp-down, đo queue drain time, resource recovery, error count và stalled jobs.
+A system still serving 100 RPS at test end while holding a 2-million-message queue and growing DB backlog **cannot be called sustainable**. After ramp-down, measure queue drain time, resource recovery, error counts, and stalled jobs.
 
-## 30. Coordinated omission, retries và cách số liệu bị đẹp giả
+## 30. Coordinated Omission, Retries, and Artificially Pretty Numbers
 
-**Coordinated omission** xảy ra khi load generator **ngừng phát requests đúng lúc server chậm** (đặc biệt trong closed-loop) nhưng báo latency dựa trên các requests đã phát/hoàn thành, che mất độ chờ mà arrival schedule thực tế đáng lẽ có.
+**Coordinated omission** occurs when a load generator **stops issuing requests while the server slows down** (especially in closed-loop), yet reports latencies only over issued/completed requests—hiding wait times an actual arrival schedule would incur.
 
-Ví dụ:
+Example:
 
-- Mục tiêu hệ thống nhận 100 requests/s đều đặn.
-- Server bị stall 5 giây.
-- Closed-loop 10 workers đều đang chờ nên **không phát 500 requests mới** trong 5 giây.
-- Kết quả load tool có thể không phản ánh đầy đủ backlog/latency của traffic open-loop giả định.
+- Target system receives 100 requests/s steadily.
+- Server stalls for 5 seconds.
+- All 10 closed-loop workers block waiting, so **500 new requests are never issued** during those 5 seconds.
+- Load tool output may fail to reflect the true backlog/latency of a hypothetical open-loop workload.
 
-### Hướng xử lý
+### How to Address It
 
-1. Chọn load model phù hợp thực tế (open arrival rate hoặc closed user sessions).
-2. Có metrics **scheduled vs started vs completed** requests.
-3. Nếu tool hỗ trợ, dùng correction/coordinated-omission-aware latency histograms và nói rõ phương pháp.
-4. Ghi timeout, dropped/queued starts, saturation cùng p95/p99.
-5. Bảo đảm load generator không phải bottleneck CPU/network của chính nó.
+1. Pick a load model matching reality (open arrival rate or closed user sessions).
+2. Measure **scheduled vs started vs completed** requests.
+3. If supported by the tool, use coordinated-omission-corrected latency histograms and document the method.
+4. Report timeouts, dropped/queued starts, and saturation alongside p95/p99.
+5. Ensure the load generator itself is not CPU/network bottlenecked.
 
-### Retry amplification
+### Retry Amplification
 
-Nếu 100 logical operations/s mỗi cái trung bình retry thêm 2 lần khi 503, upstream có thể thấy **300 HTTP requests/s**. Load test phải đo cả:
+If 100 logical operations/s each average 2 retries on 503, upstream can see **300 HTTP requests/s**. Load tests must measure both:
 
 - **Logical transaction arrival rate**.
-- **Actual HTTP attempt rate** sau redirects/retries.
-- Success/error/cost theo transaction **và** theo attempt.
+- **Actual HTTP attempt rate** after redirects/retries.
+- Success/error/cost per transaction **and** per attempt.
 
-Không tự động retry POST vô hạn để kéo goodput lên; có thể khiến DB ghi trùng hoặc hệ thống đang nghẽn tệ hơn.
+Never auto-retry POSTs indefinitely to inflate goodput; it can duplicate DB writes or worsen congestion.
 
-## 31. Java: dựng server fixture trên localhost cho cả protocol và business tests
+## 31. Java: Building a Localhost Fixture Server for Both Protocol and Business Tests
 
-Để test **không phụ thuộc dịch vụ bên ngoài**, dùng `com.sun.net.httpserver.HttpServer` thuộc module JDK `jdk.httpserver`. Ví dụ dưới chủ yếu minh họa HTTP contract và idempotency trong **sandbox 127.0.0.1:8115**; đây **không phải** implementation thương mại đã có authentication, persistence hay transaction thật.
+To test **without external service dependencies**, use `com.sun.net.httpserver.HttpServer` from JDK module `jdk.httpserver`. The example below illustrates HTTP contracts and idempotency in **sandbox 127.0.0.1:8115**; it is **not** a production implementation with real authentication, persistence, or transactions.
 
 Endpoints:
 
-| Endpoint | Mục đích | Response |
+| Endpoint | Purpose | Response |
 |---|---|---|
 | `GET /v1/products/P-42` | Seeded product | `200` JSON, `ETag` |
-| GET trên với `If-None-Match: "p42-v7"` | Conditional cache | `304` no body |
-| `POST /v1/orders` payload hợp lệ | Tạo order theo key | `201`, `Location` và JSON |
-| Cùng idempotency key + payload | Replay | Cùng order ID, không tạo thêm |
-| Cùng key + payload khác | Conflict | `409` |
-| `quantity=0` | Negative business case | `422`, không ghi order |
-| `GET /v1/orders/{id}` | Read-after-write | `200` JSON với ID tương ứng |
+| Above GET with `If-None-Match: "p42-v7"` | Conditional cache | `304` no body |
+| `POST /v1/orders` valid payload | Create order by key | `201`, `Location`, and JSON |
+| Same idempotency key + payload | Replay | Same order ID, no duplicate created |
+| Same key + different payload | Conflict | `409` |
+| `quantity=0` | Negative business case | `422`, no order written |
+| `GET /v1/orders/{id}` | Read-after-write | `200` JSON for matching ID |
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -1032,28 +1032,28 @@ public class ShopFixtureServer {
 }
 ```
 
-### Giới hạn của fixture server
+### Limitations of the Fixture Server
 
-- Chỉ hoạt động trong JVM process, **không lưu DB**; sau khi restart, state mất.
-- Parser “JSON” chỉ so **hai chuỗi fixture cố định**; trong production phải dùng JSON parser và schema validation thật.
-- Không có auth, TLS, audit, input hardening, persistent storage, business transaction hay distributed idempotency.
-- Header `Accept` được kiểm tra đơn giản, không phải thuật toán content negotiation tổng quát.
-- Một order ID bị **nhảy số** do hai requests race trước `putIfAbsent` không phải đơn hàng trùng; fixture chỉ dùng để minh họa key uniqueness.
-- Endpoint `/v1/orders/...` không bảo vệ quyền truy cập; **không đưa code này ra ngoài localhost**.
-- HTTP server nhận request path qua URI đã parse; không dùng nó để kiểm tra raw URL ambiguities, malformed chunked hoặc HTTP/2/H3 wire protocol.
+- Runs strictly in JVM memory, **no DB persistence**; restarting wipes state.
+- "JSON" parsing compares only **two fixed fixture strings**; production must use real JSON parsers and schema validation.
+- No auth, TLS, auditing, input hardening, persistent storage, business transactions, or distributed idempotency.
+- `Accept` header check is simplistic, not a general content negotiation algorithm.
+- A **skipped** order ID when two requests race before `putIfAbsent` does not create a duplicate order; the fixture only illustrates key uniqueness.
+- `/v1/orders/...` has no access control; **never expose this code outside localhost**.
+- The HTTP server receives parsed request URIs; do not use it to test raw URL ambiguities, malformed chunking, or HTTP/2/H3 wire protocols.
 
-**Mục đích sư phạm:** test code có thể gửi requests thật tới một HTTP endpoint ổn định, nhưng **phạm vi assertions và ý nghĩa PASS vẫn phải được ghi rõ**.
+**Pedagogical purpose:** test code can send real requests to a stable HTTP endpoint, yet **assertion scope and what PASS means must remain explicitly documented**.
 
-## 32. Java 11+ HttpClient: protocol smoke tests và business assertions
+## 32. Java 11+ HttpClient: Protocol Smoke Tests and Business Assertions
 
-Chạy fixture server ở mục 31, sau đó chạy client test độc lập trong cùng máy:
+Start the fixture server from Section 31, then run the independent client test on the same machine:
 
 ```bash
 javac --add-modules jdk.httpserver ShopFixtureServer.java
 java --add-modules jdk.httpserver ShopFixtureServer
 ```
 
-Ở terminal khác, lưu lớp sau thành `LayeredApiChecks.java`:
+In another terminal, save the following class as `LayeredApiChecks.java`:
 
 ```java
 import java.net.URI;
@@ -1171,48 +1171,48 @@ public class LayeredApiChecks {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac LayeredApiChecks.java
 java LayeredApiChecks
 ```
 
-### Vì sao ví dụ không báo “LOAD PASS”?
+### Why Doesn't the Example Report "LOAD PASS"?
 
-Chương trình chỉ thực hiện một số requests tuần tự để minh họa:
+The program runs only a handful of sequential requests for demonstration:
 
-- Kiểm tra status/media type/ETag/304/no-body, có tính **giao thức/contract**.
-- Kiểm tra ID, total, state, idempotency và đọc lại order, có tính **nghiệp vụ**.
-- **Không tạo workload có lịch, concurrency, duration hoặc SLO**: tuyệt đối không thể coi là load test.
+- Checks status/media type/ETag/304/no-body, which are **protocol/contract** checks.
+- Checks ID, total, state, idempotency, and order read-back, which are **business** checks.
+- **Creates no scheduled workload, concurrency, duration, or SLO checks**: it must never be treated as a load test.
 
-Vì server fixture dùng chuỗi JSON cố định và không có DB thật, **đây là smoke test tự chứa** chứ không phải bằng chứng rằng service production xử lý đúng mọi schema/transaction. Trong production hãy dùng JSON parser, independent domain data oracle, auth và test environment có persistence thật.
+Because the fixture server uses hardcoded JSON strings without a real DB, **this is a self-contained smoke test**, not proof that the production service handles all schemas/transactions properly. In production, use a JSON parser, independent domain data oracle, auth, and a test environment with real persistence.
 
-### Về `status 304` trong `HttpClient`
+### About `status 304` in `HttpClient`
 
-Java HttpClient trả final response `304` và body rỗng; bản thân ví dụ không có HTTP cache đầy đủ. Ứng dụng thực phải gắn validator với **stored representation đúng variant**, xử lý headers mới và expiration theo cache rules. Test `304` không chứng minh hệ thống cache đang hoạt động end-to-end.
+Java `HttpClient` returns the final `304` response with an empty body; the example itself has no full HTTP cache. Real applications must bind validators to the **right-variant stored representation**, apply updated headers, and enforce expiration per cache rules. Testing `304` does not prove caching works end-to-end.
 
-## 33. `curl`: tách một protocol assertion khỏi business assertion
+## 33. `curl`: Separating a Protocol Assertion from a Business Assertion
 
-Với fixture server đang chạy ở `127.0.0.1:8115`:
+With the fixture server running at `127.0.0.1:8115`:
 
 ```bash
-# 1) Nhìn status, Content-Type và ETag:
+# 1) Inspect status, Content-Type, and ETag:
 curl --http1.1 -i http://127.0.0.1:8115/v1/products/P-42
 
-# 2) Conditional GET: test status 304 và không body:
+# 2) Conditional GET: test status 304 and no body:
 curl --http1.1 -i \
   -H 'If-None-Match: "p42-v7"' \
   http://127.0.0.1:8115/v1/products/P-42
 
-# 3) Tạo đơn với key do test cấp:
+# 3) Create order with test-issued key:
 curl --http1.1 -i \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: curl-demo-001' \
   --data-binary '{"productId":"P-42","quantity":2}' \
   http://127.0.0.1:8115/v1/orders
 
-# 4) Gửi lại cùng key + payload: kiểm tra Location không đổi.
+# 4) Resend same key + payload: verify Location stays unchanged.
 curl --http1.1 -i \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: curl-demo-001' \
@@ -1227,17 +1227,17 @@ curl --http1.1 -i \
   http://127.0.0.1:8115/v1/orders
 ```
 
-**Ghi chú:** Sau khi chạy lại server process, bộ nhớ idempotency key được reset. Nếu muốn chạy nhiều lượt trong cùng process mà dữ liệu test độc lập, dùng key mới/unique test run. Đừng dùng key của người dùng thật.
+**Note:** Restarting the server process resets in-memory idempotency keys. To run multiple passes in the same process with independent test data, use fresh/unique test-run keys. Never use real user keys.
 
-### Assertion khác nhau dù dùng cùng output
+### Different Assertions from the Same Output
 
-Với POST thành công:
+For a successful POST:
 
-- **Giao thức/API contract:** status 201, `Location` là path thích hợp, `Content-Type: application/json` và response body parse được.
-- **Nghiệp vụ:** `total=240000`, status CREATED, một order ID, đọc lại resource khớp.
-- **Tải:** hoàn toàn chưa được kiểm tra nếu chỉ gọi một lần bằng curl.
+- **Protocol/API contract:** status 201, valid `Location` path, `Content-Type: application/json`, and parseable response body.
+- **Business:** `total=240000`, status CREATED, single order ID, re-reading the resource matches.
+- **Load:** completely untested by calling once with curl.
 
-### Khi cần xuất status để script đọc
+### Printing Status for Scripts to Read
 
 ```bash
 curl --http1.1 -sS -o /dev/null \
@@ -1245,17 +1245,17 @@ curl --http1.1 -sS -o /dev/null \
   http://127.0.0.1:8115/v1/products/P-42
 ```
 
-Trên Windows PowerShell có thể dùng `curl.exe`; `/dev/null` ở ví dụ shell Unix cần thay bằng thiết bị/đường dẫn phù hợp trên Windows. **Không đồng nhất HTTP code với exit status của curl**: một response 404 có thể không làm curl exit nonzero nếu không có tùy chọn xử lý error, còn lỗi connection có thể không có HTTP status.
+On Windows PowerShell you can use `curl.exe`; `/dev/null` in the Unix shell example must be replaced with an appropriate Windows device/path. **Never equate HTTP code with curl exit status**: a 404 response need not make curl exit nonzero without error-handling flags, while connection failures may produce no HTTP status.
 
-### Không dùng `curl -I` để kiểm tra body GET
+### Do Not Use `curl -I` to Inspect GET Bodies
 
-`curl -I` gửi HEAD. HEAD **không có response content**, dù `Content-Length` có thể biểu thị hypothetical GET. Muốn test body/JSON/full framing phải dùng GET thực và đọc body.
+`curl -I` sends HEAD. HEAD **has no response content**, even though `Content-Length` may indicate a hypothetical GET. To test bodies/JSON/full framing, send an actual GET and read the body.
 
-## 34. Kịch bản tải có giới hạn bằng k6: đo read path và business correctness
+## 34. Bounded Load Scenario with k6: Measuring Read Path and Business Correctness
 
-Đây là ví dụ cho một công cụ load testing phổ biến, chỉ chạy khi **k6 đã được cài trong môi trường thử nghiệm**. Bài học **không yêu cầu** tải/cài hoặc chạy lệnh vào hệ thống ngoài quyền kiểm thử.
+This is an example for a popular load-testing tool, run only when **k6 is already installed in your test environment**. The lesson **does not require** downloading/installing it or running commands against unauthorized systems.
 
-Để tránh sinh hàng chục nghìn orders trong fixture, workload đầu tiên **chỉ đọc sản phẩm** với arrival rate thấp và giới hạn rõ:
+To avoid generating tens of thousands of orders in the fixture, the initial workload **reads products only** at a low arrival rate with clear bounds:
 
 ```javascript
 import http from "k6/http";
@@ -1296,7 +1296,7 @@ export default function () {
   try {
     data = response.json();
   } catch (_) {
-    // Parse error được tính business failure, không bỏ qua.
+    // Parse errors count as business failures, never ignored.
   }
   const mediaType =
     response.headers["Content-Type"] || "";
@@ -1316,45 +1316,45 @@ export default function () {
 }
 ```
 
-Chỉ chạy sau khi **Java fixture server đã được khởi động**, trong môi trường địa phương được phép:
+Run only after the **Java fixture server has started**, in an authorized local environment:
 
 ```bash
 k6 run load-products.js
 ```
 
-### Vì sao script này chưa chứng minh service production chịu tải?
+### Why Does This Script Not Yet Prove Production Load Capacity?
 
-- Chỉ chạy **localhost** trên cùng máy, với dữ liệu trả từ memory.
-- Chỉ có **một sản phẩm** và gần như không có DB, cache/edge thực, auth, TLS, nhiều kích thước payload hay phân bố hot keys.
-- Duration 30 giây quá ngắn để kiểm tra soak/leaks.
-- Arrival rate 20/s và p95 300 ms là **giá trị minh họa**, không phải SLO production.
-- k6 cần đủ VUs; khi capacity của **load generator** không đủ, metric về dropped iterations/độ trễ start phải được báo.
-- Script kiểm tra JSON và giá, nhưng không xác minh toàn bộ logic inventory/order creation.
+- Runs strictly on **localhost** on one machine, serving data from memory.
+- Uses **one product** with virtually no DB, real cache/edge, auth, TLS, payload variety, or hot-key distribution.
+- 30-second duration is too short to detect soak/leaks.
+- 20/s arrival rate and 300 ms p95 are **illustrative values**, not production SLOs.
+- k6 needs enough VUs; if the **load generator's** capacity is insufficient, dropped iterations/start delays must be reported.
+- The script checks JSON and prices, yet does not verify inventory or order-creation logic.
 
-**Do đó chỉ có thể kết luận:** fixture GET path đáp ứng bài test **trong điều kiện đã ghi rõ**, nếu thresholds và assertions đạt. Không suy ra concurrency/capacity production.
+**Therefore you can conclude only:** the fixture GET path satisfies the test **under the recorded conditions**, provided thresholds and assertions pass. Do not extrapolate production concurrency/capacity.
 
-### Lưu ý về Docker và loopback
+### Note on Docker and Loopback
 
-Nếu chạy k6 trong container riêng, `127.0.0.1` của container **không phải** máy host chạy Java server. Cần cấu hình networking phù hợp trong môi trường được phép; không sửa URL sang một endpoint công khai chỉ để test “chạy được”.
+If running k6 inside a separate container, `127.0.0.1` inside the container **is not** the host machine running the Java server. Configure appropriate networking in an authorized environment; never point the URL at a public endpoint just to make the test "run".
 
-## 35. Load test cho POST phải kiểm soát side effects và dữ liệu
+## 35. Load Tests for POST Must Control Side Effects and Data
 
-Mở rộng workload sang tạo đơn không phải chỉ đổi `http.get` thành `http.post`:
+Extending workloads to order creation is not just swapping `http.get` for `http.post`:
 
-1. **Mỗi logical order cần key riêng**, trừ khi cố ý test replay.
-2. Product inventory/stock phải được seed theo khối lượng POST dự kiến.
-3. Account/token sandbox phải có quyền hợp lệ nhưng không dùng credentials thật.
-4. DB/storage capacity phải đủ để không tạo artefact quá hạn hoặc phá các tests khác.
-5. Test phải xác nhận **total/status/order ID**, không chỉ status 201.
-6. Cần kiểm tra **dedup/idempotency** dưới concurrency.
-7. Sau test, đếm orders thực so với successful logical transactions và cleanup.
-8. Với retry/timeout, phân biệt operation chưa rõ kết quả và request đã thất bại.
+1. **Each logical order needs a distinct key**, unless intentionally testing replay.
+2. Product inventory/stock must be seeded for the planned POST volume.
+3. Sandbox accounts/tokens need valid permissions without using live credentials.
+4. DB/storage capacity must suffice without leaving expired artifacts or breaking other tests.
+5. Tests must verify **total/status/order ID**, not just status 201.
+6. Verify **dedup/idempotency** under concurrency.
+7. Afterward, compare actual order counts against successful logical transactions and clean up.
+8. On retries/timeouts, separate ambiguous operations from confirmed failures.
 
-### Một đoạn mẫu POST nhỏ có unique key
+### Small POST Snippet with Unique Keys
 
 ```javascript
-// Mảnh mã k6 minh họa, dùng trong một scenario write được phép.
-// Không dùng để bắn tải vào production.
+// Illustrative k6 snippet for an authorized write scenario.
+// Never use to blast load into production.
 const key = "load-" + __VU + "-" + __ITER;
 const payload = JSON.stringify({
   productId: "P-42",
@@ -1370,24 +1370,24 @@ const res = http.post(
     }
   }
 );
-// Phải validate status/Location, JSON, total và đối soát DB/state
-// trước khi công bố business-goodput.
+// Must validate status/Location, JSON, total, and reconcile DB/state
+// before claiming business goodput.
 ```
 
-`__VU`/`__ITER` là các biến bối cảnh k6 hữu ích cho demo, nhưng unique key thật cần gắn thêm **run ID** khi có nhiều runs hoặc agents, vì cùng VU/iteration có thể lặp ở lần chạy khác. Nếu chạy phân tán, dùng ID generation phù hợp toàn cụm.
+`__VU`/`__ITER` are convenient k6 context variables for demos, yet real unique keys should incorporate a **run ID** across multiple runs or agents, because VU/iteration pairs repeat on new runs. In distributed runs, use cluster-wide unique ID generation.
 
-### Kiểm tra áp lực hệ thống downstream
+### Checking Downstream System Pressure
 
-Một POST thành công có thể tạo:
+A successful POST can trigger:
 
-- Transaction DB.
-- Message/outbox event.
-- Thao tác inventory lock/update.
-- Audit log, search index hoặc notification asynchronous.
+- DB transactions.
+- Message/outbox events.
+- Inventory locks/updates.
+- Audit logs, search indexing, or async notifications.
 
-**Response 201 nhanh không chứng minh toàn bộ side effects đã xử lý xong**, đặc biệt khi queue tích backlog. Cần đo eventual consistency lag, queue age, failures/DLQ và đối chiếu số orders đã commit.
+**A fast 201 response does not prove all side effects finished processing**, especially when queues accumulate backlog. Measure eventual consistency lag, queue age, failures/DLQ, and reconcile committed order counts.
 
-## 36. Quan sát performance và định vị bottleneck theo tầng
+## 36. Observing Performance and Isolating Bottlenecks by Layer
 
 ```mermaid
 flowchart LR
@@ -1398,201 +1398,201 @@ flowchart LR
     S --> D["Database / cache / queue"]
 ```
 
-| Vị trí | Metrics/telemetry nên có | Lỗi dễ nhầm |
+| Location | Metrics/telemetry to capture | Common misattribution |
 |---|---|---|
-| Generator | Scheduled/started/completed, CPU, network, dropped iterations | Generator nghẽn nhưng đổ lỗi server |
-| Client HTTP | DNS/connect/TLS, time to headers, body read time, timeouts, retries | Chỉ đo response headers, không đọc body |
-| Edge/CDN | Cache-hit/miss, compression, 304, 429, request size | Cache nóng khiến origin hầu như không chịu tải |
-| Gateway | Route, upstream latency, 502/504, connection pools, request buffering | Trộn gateway error với business 500 |
-| App service | p95/p99, thread/event loop, GC, CPU, heap, connection queue | Latency thấp nhưng callback/queue chưa xử lý xong |
-| Database | Query p95, locks, pool wait, deadlocks, CPU/IO | Dồn contention vào một product ID |
-| Queue/worker | Enqueue/dequeue rate, queue age/depth, DLQ | HTTP 202/201 nhanh nhưng backlog tăng |
-| Business store | Orders created, duplicate count, inventory consistency | Throughput cao nhưng dữ liệu sai |
+| Generator | Scheduled/started/completed, CPU, network, dropped iterations | Generator bottleneck blamed on server |
+| HTTP Client | DNS/connect/TLS, time to headers, body read time, timeouts, retries | Measuring response headers only without reading body |
+| Edge/CDN | Cache-hit/miss, compression, 304, 429, request size | Hot cache leaving origin nearly unloaded |
+| Gateway | Routing, upstream latency, 502/504, connection pools, request buffering | Mixing gateway errors with business 500s |
+| App service | p95/p99, thread/event loop, GC, CPU, heap, connection queues | Low latency while callbacks/queues fall behind |
+| Database | Query p95, locks, pool waits, deadlocks, CPU/IO | Concentrating contention on one product ID |
+| Queue/worker | Enqueue/dequeue rate, queue age/depth, DLQ | Fast HTTP 202/201 while backlog grows |
+| Business store | Orders created, duplicate counts, inventory consistency | High throughput with corrupted data |
 
-### Dùng correlation ID
+### Use Correlation IDs
 
-Một logical transaction có thể gồm GET, redirect, POST, retries, DB transaction và events. Gắn **correlation ID** vào logs/traces để đối chiếu nguyên nhân. Không log token/cookie hoặc raw đơn hàng nhạy cảm để “làm rõ”.
+One logical transaction may span GET, redirects, POST, retries, DB transactions, and events. Attach **correlation IDs** to logs/traces to cross-check root causes. Never log tokens/cookies or raw sensitive orders just to "make debugging clearer".
 
-### So sánh cold/warm, H1/H2 và gzip/identity phải có kiểm soát
+### Comparing Cold/Warm, H1/H2, and gzip/identity Requires Control
 
-Chỉ đổi **một biến chính mỗi lần** nếu muốn so quan hệ nhân–quả. Thay cache hit ratio, HTTP version, số instance và dataset cùng lúc có thể tạo khác biệt latency nhưng không xác định nguyên nhân.
+Change **only one primary variable at a time** when establishing cause and effect. Changing cache hit ratios, HTTP versions, instance counts, and datasets simultaneously shifts latency without revealing which change mattered.
 
-## 37. Test pipeline: chạy lớp nào lúc nào?
+## 37. Test Pipeline: Which Layer Runs When?
 
-Một pipeline có thể tổ chức như sau:
+A pipeline can be organized as follows:
 
 ```mermaid
 flowchart TD
     A["Commit / PR"] --> B["Unit domain rules + static checks"]
     B --> C["Component API / protocol smoke"]
-    C --> D["Contract/integration tests trên sandbox"]
-    D --> E["End-to-end business flows ít ca nhưng sâu"]
+    C --> D["Contract/integration tests in sandbox"]
+    D --> E["Fewer but deeper end-to-end business flows"]
     E --> F{"Release candidate?"}
-    F -- "Có" --> G["Controlled load / capacity tests"]
-    F -- "Không" --> H["PR gate hoàn tất"]
-    G --> I["Review SLO, correctness, resource, changes"]
-    I --> J["Decision / deploy gate theo chính sách"]
+    F -- "Yes" --> G["Controlled load / capacity tests"]
+    F -- "No" --> H["PR gate complete"]
+    G --> I["Review SLO, correctness, resources, changes"]
+    I --> J["Decision / deploy gate per policy"]
 ```
 
-### Ví dụ phân bổ
+### Example Allocation
 
-| Giai đoạn | Tests chính | Tần suất gợi ý |
+| Stage | Primary tests | Suggested cadence |
 |---|---|---|
-| Local developer | Unit/domain + fast HTTP smoke | Mỗi thay đổi |
-| Pull request | Protocol invariants + business contract + focused integration | Mỗi PR |
-| Nightly | Nhiều edge cases, redirect/cache, concurrency correctness | Theo lịch team |
-| Release candidate | Load steady-state, spike, cold/warm caches, resource monitoring | Trước release quan trọng |
-| Post-deploy | Synthetic probes có tải nhẹ, health và business smoke | Có kiểm soát |
-| Production observability | SLO/error/latency/goodput traces | Liên tục, **không phải load tấn công production** |
+| Local developer | Unit/domain + fast HTTP smoke | Every change |
+| Pull request | Protocol invariants + business contract + focused integration | Every PR |
+| Nightly | Broad edge cases, redirect/cache, concurrency correctness | Team schedule |
+| Release candidate | Steady-state load, spike, cold/warm caches, resource monitoring | Before major releases |
+| Post-deploy | Light synthetic probes, health and business smoke | Controlled |
+| Production observability | SLO/error/latency/goodput traces | Continuous, **never load-attack production** |
 
-**Không nhất thiết chạy load 2 giờ trong mọi pull request.** Một smoke test protocol/business nhanh nên chặn lỗi cơ bản sớm; performance tests nặng cần dedicated environment và quy trình riêng để tránh flaky/noisy gating.
+**There is no need to run a 2-hour soak on every pull request.** Fast protocol/business smoke tests catch basic bugs early; heavy performance tests need dedicated environments and schedules to avoid flaky/noisy gating.
 
-### Khi nào load test “pass” nhưng vẫn không release?
+### When Does a Load Test "Pass" Yet Still Block Release?
 
-Ví dụ p95=200 ms đạt ngưỡng 300 ms, nhưng:
+For example, p95=200 ms meets a 300 ms threshold, yet:
 
-- Có 2 orders trùng do retry.
-- 304 trả sai version và làm cache hiển thị giá cũ.
-- Tỷ lệ 5xx tăng đột biến sau ramp-down.
-- Queue depth tăng không hồi phục.
+- 2 duplicate orders were created by retries.
+- 304 served the wrong version and caches displayed stale prices.
+- 5xx rates spiked after ramp-down.
+- Queue depth grew without recovering.
 
-**Một gate tổng thể** cần kiểm tra **correctness + error budget + capacity + security** theo chính sách; không chỉ một percentile.
+**A holistic release gate** evaluates **correctness + error budget + capacity + security** per policy, never a single percentile.
 
-## 38. Phân loại failure để tìm đúng lớp nguyên nhân
+## 38. Classifying Failures to Pinpoint the Right Root-Cause Layer
 
-Một kết quả lỗi nên ghi được **test intent, observed result, expected result và vị trí đầu tiên phát hiện lỗi**.
+A failure report should record **test intent, observed result, expected result, and the first point where failure was detected**.
 
-| Quan sát | Lớp phát hiện đầu tiên thường là | Bước chẩn đoán |
+| Observation | Typical first-detection layer | Diagnostic step |
 |---|---|---|
-| HTTP 200 nhưng CL khai 100, chỉ nhận 70 bytes | Giao thức/transport | Kiểm tra HTTP framing, origin/proxy disconnect |
-| HTTP 200, body đúng length nhưng gzip lỗi | Representation/content coding | Kiểm tra encoded bytes, decoder, gateway transcoding |
-| HTTP 200, JSON parse được, giá P-42 sai | Nghiệp vụ | Fixture/version/DB cache, không đổ lỗi chunked |
-| HTTP 201, tạo hai orders với cùng key | Nghiệp vụ/idempotency | Dedup store, concurrent race, retry policy |
-| HTTP 304 có body | Giao thức | Conditional response handling |
-| GET trả stale product vì dùng cache cũ | Business/cache contract | ETag invalidation, selected representation |
-| p95 1.200 ms ở tải mục tiêu 100/s | Tải | CPU/DB/network/queue/generator metrics |
-| p95 đẹp nhưng 30% requests timeout không được đếm | Load measurement | Sampling, timeout bucket, coordinated omission |
-| 503 tăng khi cache bypass | Tải/capacity | Cache miss/origin saturation |
-| Post-load DB backlog tăng liên tục | Tải/operational recovery | Queue, worker throughput và resource leak |
-| User B xem được order A | Nghiệp vụ/security | Authz, object ownership, data exposure |
-| Curl nhận no status và connection reset | Transport/protocol | Không bịa HTTP 500 khi chưa có final response |
-| Redirect POST tạo hai orders | Protocol/client follow + business | Request replay, idempotency, redirects |
-| Load generator CPU 100% rồi dropped iterations | Test harness | Scaling generator, không suy service đã đạt max capacity |
+| HTTP 200 yet CL declares 100 and only 70 bytes arrive | Protocol/transport | Inspect HTTP framing, origin/proxy disconnect |
+| HTTP 200, body length matches yet gzip fails | Representation/content coding | Inspect encoded bytes, decoder, gateway transcoding |
+| HTTP 200, JSON parses yet P-42 price is wrong | Business | Fixtures/versions/DB cache; do not blame chunked |
+| HTTP 201 creates two orders with same key | Business/idempotency | Dedup store, concurrent races, retry policy |
+| HTTP 304 carries a body | Protocol | Conditional response handling |
+| GET returns stale product due to old cache | Business/cache contract | ETag invalidation, selected representation |
+| p95 1,200 ms at 100/s target load | Load | CPU/DB/network/queue/generator metrics |
+| Pretty p95 yet 30% timed-out requests uncounted | Load measurement | Sampling, timeout buckets, coordinated omission |
+| 503 rises on cache bypass | Load/capacity | Cache miss / origin saturation |
+| Post-load DB backlog keeps growing | Load/operational recovery | Queues, worker throughput, and resource leaks |
+| User B sees User A's order | Business/security | Authz, object ownership, data exposure |
+| Curl receives no status and connection reset | Transport/protocol | Never fabricate HTTP 500 without a final response |
+| Redirected POST creates two orders | Protocol/client follow + business | Request replay, idempotency, redirects |
+| Load generator hits 100% CPU and drops iterations | Test harness | Scale generator; do not assume service hit max capacity |
 
-### Một flow chẩn đoán thực dụng
+### A Practical Triage Flow
 
 ```mermaid
 flowchart TD
-    A["Test thất bại"] --> B{"Có HTTP final response hợp lệ và body complete?"}
-    B -- "Không" --> C["Kiểm tra network, framing, status, proxy và timeout"]
-    B -- "Có" --> D{"Response media type/schema/contract đúng?"}
-    D -- "Không" --> E["Protocol/API contract mismatch"]
-    D -- "Có" --> F{"Business invariant và side effects đúng?"}
-    F -- "Không" --> G["Domain/business correctness"]
-    F -- "Có" --> H{"Có workload và SLO đã định nghĩa?"}
-    H -- "Không" --> I["Functional PASS; chưa kết luận load"]
-    H -- "Có" --> J{"Latency, goodput, errors, saturation đạt?"}
-    J -- "Không" --> K["Performance/capacity issue"]
-    J -- "Có" --> L["PASS trong điều kiện thử đã ghi"]
+    A["Test failed"] --> B{"Valid final HTTP response and complete body?"}
+    B -- "No" --> C["Check network, framing, status, proxy, and timeouts"]
+    B -- "Yes" --> D{"Response media type/schema/contract right?"}
+    D -- "No" --> E["Protocol/API contract mismatch"]
+    D -- "Yes" --> F{"Business invariants and side effects right?"}
+    F -- "No" --> G["Domain/business correctness"]
+    F -- "Yes" --> H{"Defined workload and SLO present?"}
+    H -- "No" --> I["Functional PASS; load untested"]
+    H -- "Yes" --> J{"Latency, goodput, errors, saturation met?"}
+    J -- "No" --> K["Performance/capacity issue"]
+    J -- "Yes" --> L["PASS under recorded test conditions"]
 ```
 
-**Đây là phân luồng theo điểm quan sát, không khẳng định nguyên nhân gốc luôn nằm đúng layer.** Một proxy bug có thể làm lỗi business JSON; một DB deadlock có thể biểu hiện là HTTP 504. Khi triage, bắt đầu ở lớp phát hiện rồi đi qua traces tới root cause.
+**This routes by detection point, not a claim that the root cause always lives in that exact layer.** A proxy bug can corrupt business JSON; a DB deadlock can surface as HTTP 504. Start triage at the detection layer and follow traces to root cause.
 
-### Những thông tin cần kèm theo failure report
+### Information to Include in a Failure Report
 
-- Test ID, lớp chính, test run ID và environment/version.
+- Test ID, primary layer, test run ID, and environment/version.
 - Request method, route, expected status/headers/schema/invariants.
-- HTTP version, cache hit/miss, redirect count và status thực.
+- HTTP version, cache hit/miss, redirect count, and actual status.
 - Error type: `HTTP_INCOMPLETE`, `PARSER_ERROR`, `BUSINESS_MISMATCH`, `TIMEOUT`, `SLO_BREACH`...
-- Correlation ID, timing, byte count và metrics liên quan.
-- Nếu dưới tải: request rate, VUs/concurrency, duration, load model, error bucket, p95/p99 và generator health.
-- Fixture state/version, cleanup status và khả năng tái hiện.
+- Correlation ID, timings, byte counts, and relevant metrics.
+- If under load: request rate, VUs/concurrency, duration, load model, error buckets, p95/p99, and generator health.
+- Fixture state/version, cleanup status, and reproducibility.
 
-**Không đưa raw credentials hoặc dữ liệu khách hàng vào bug report để làm evidence.** Dùng synthetic payload, redacted traces và IDs không nhạy cảm.
+**Never attach raw credentials or customer data to bug reports as evidence.** Use synthetic payloads, redacted traces, and non-sensitive IDs.
 
-## 39. Ma trận 36 tình huống thử nghiệm để thực hành phân lớp
+## 39. 36-Scenario Matrix to Practice Layer Classification
 
-Ký hiệu **P** = giao thức/API contract, **B** = nghiệp vụ, **L** = tải. Một dòng có thể liên quan nhiều lớp, nhưng cột **Mục tiêu chính** quyết định cách đánh giá PASS.
+Legend: **P** = protocol/API contract, **B** = business, **L** = load. A single row may touch multiple layers, yet the **Primary goal** column governs how PASS is evaluated.
 
-| ID | Mục tiêu chính | Bài thử | Assertion trọng tâm |
+| ID | Primary goal | Check | Core assertion |
 |---|---|---|---|
-| T01 | P | GET P-42 | 200, JSON media type, body complete |
+| T01 | P | GET P-42 | 200, JSON media type, complete body |
 | T02 | B | GET P-42 | ID, price 120000, currency VND, available true |
-| T03 | P | Conditional GET đúng ETag | 304 no body |
-| T04 | B | ETag thay sau update | Không hiển thị stale price |
-| T05 | P | HEAD product | Response không content, metadata phù hợp |
-| T06 | P | POST không Content-Type đúng contract | 415/validation theo API |
-| T07 | B | POST quantity=2 | Total=240000, state CREATED, một order |
-| T08 | B | POST quantity=0 | 422, không tạo order |
-| T09 | B | POST quantity>10 | Error theo rule, không tạo order |
-| T10 | B | Replay same key + payload | Không duplicate order |
-| T11 | B | Same key, payload khác | Conflict theo contract, không tạo outcome mới |
-| T12 | P+B | POST 201 + Location | Path hợp lệ, GET resource khớp body |
-| T13 | P | Redirect 307/308 | Preserve method/body khi follow |
-| T14 | B | Redirect/retry POST | Không tạo hai orders cho một operation |
-| T15 | P | GET `Accept: application/json` | Representation đúng format |
-| T16 | P | GET gzip | Content decoding hợp lệ; CL ở encoded layer |
-| T17 | P | H1 CL thiếu bytes | Incomplete body |
-| T18 | P | H1 chunked thiếu terminal chunk | Incomplete framing |
-| T19 | P | H2 reset trước END_STREAM | Không full success |
-| T20 | P | H3 stream error | Không full success |
-| T21 | P | CL + TE trong H1 malformed | Không message desync |
-| T22 | P | `204`/`304` no body | Không parse content giả |
-| T23 | B/security | User A đọc order user B | Bị từ chối, không lộ dữ liệu |
-| T24 | B | Hai buyer tranh stock=1 | Không oversell/double reserve |
-| T25 | B | Payment callback lặp | Không nhân đôi thanh toán |
-| T26 | P+B | POST body bị ngắt | Không commit request incomplete |
-| T27 | L | GET steady 100 req/s | p95/error/goodput đạt SLO minh họa |
-| T28 | L | GET spike 100→300 req/s | Có chính sách degrade/recover |
-| T29 | L | Cold cache vs warm cache | So p95 và origin rate có phân tầng |
-| T30 | L | Read 50 req/s trong 2h | Không leak/queue buildup đáng kể |
-| T31 | L+B | POST 10 operations/s | Goodput, totals, duplicate count và DB saturation |
-| T32 | L | Retry under 503/timeout | Không amplification vô hạn |
-| T33 | L | Generator VU/CPU saturation | Dropped starts được báo, không “đạt capacity” giả |
-| T34 | P+L | Redirect under load | Đếm logical transaction vs HTTP attempts |
-| T35 | B+L | Job 202, queue backlog | Job outcome đúng, completion latency/age |
-| T36 | P+B+L | End-to-end order path với tải kiểm soát | HTTP complete + invariants + SLO đạt |
+| T03 | P | Conditional GET matching ETag | 304 no body |
+| T04 | B | ETag changes after update | Never display stale price |
+| T05 | P | HEAD product | No content in response, matching metadata |
+| T06 | P | POST lacking contract Content-Type | 415/validation per API |
+| T07 | B | POST quantity=2 | Total=240000, state CREATED, one order |
+| T08 | B | POST quantity=0 | 422, no order created |
+| T09 | B | POST quantity>10 | Error per rule, no order created |
+| T10 | B | Replay same key + payload | No duplicate order |
+| T11 | B | Same key, different payload | Conflict per contract, no new outcome |
+| T12 | P+B | POST 201 + Location | Valid path, GET resource matches body |
+| T13 | P | Redirect 307/308 | Preserves method/body when followed |
+| T14 | B | Redirect/retry POST | Does not create two orders for one operation |
+| T15 | P | GET `Accept: application/json` | Representation matches format |
+| T16 | P | GET gzip | Valid content decoding; CL at encoded layer |
+| T17 | P | H1 CL short on bytes | Incomplete body |
+| T18 | P | H1 chunked missing terminal chunk | Incomplete framing |
+| T19 | P | H2 reset before END_STREAM | Not full success |
+| T20 | P | H3 stream error | Not full success |
+| T21 | P | CL + TE in malformed H1 | No message desync |
+| T22 | P | `204`/`304` no body | Do not parse fake content |
+| T23 | B/security | User A reads User B's order | Rejected, no data leaked |
+| T24 | B | Two buyers compete for stock=1 | No oversell / double reserve |
+| T25 | B | Repeated payment callback | Never double-charge payment |
+| T26 | P+B | Interrupted POST body | Do not commit incomplete request |
+| T27 | L | Steady GET 100 req/s | p95/errors/goodput meet illustrative SLO |
+| T28 | L | GET spike 100→300 req/s | Defined degrade/recover behavior |
+| T29 | L | Cold cache vs warm cache | Layered comparison of p95 and origin rate |
+| T30 | L | Read 50 req/s for 2h | No notable leaks/queue buildup |
+| T31 | L+B | POST 10 operations/s | Goodput, totals, duplicate count, and DB saturation |
+| T32 | L | Retries under 503/timeout | No unbounded amplification |
+| T33 | L | Generator VU/CPU saturation | Dropped starts reported, no false "capacity passed" |
+| T34 | P+L | Redirects under load | Count logical transactions vs HTTP attempts |
+| T35 | B+L | 202 job, queue backlog | Right job outcome, completion latency/age |
+| T36 | P+B+L | End-to-end order path under controlled load | HTTP complete + invariants + SLO met |
 
-### Không phải chạy cả 36 trường hợp ở mỗi pull request
+### You Do Not Need All 36 Cases on Every Pull Request
 
-Lựa chọn bộ **smoke tests nhanh** cho PR, bộ contract/integration rộng hơn cho nightly, và các bài performance dài cho release/capacity review. Mỗi test phải có owner, expected, test data, timeout và môi trường phù hợp.
+Run **fast smoke tests** on PRs, broader contract/integration suites nightly, and heavy performance runs for release/capacity reviews. Every test needs an owner, oracle, test data, timeout, and matching environment.
 
-## 40. Những anti-patterns khi kiểm thử giao tiếp
+## 40. Anti-Patterns in Communication Testing
 
-| Anti-pattern | Vì sao nguy hiểm | Thay bằng |
+| Anti-pattern | Why it is dangerous | Replace with |
 |---|---|---|
-| Chỉ `assert status == 200` | Không biết body, business hay performance | Assertions theo từng lớp |
-| Mọi status 2xx đều là business success | 202 chưa hoàn tất job, 204 không có body | Đọc semantics và contract |
-| Mọi 4xx đều là protocol failure | Negative test 422 có thể expected | Oracle theo test case |
-| Đọc `HEAD` như `GET` body | HEAD không có content | Test headers riêng |
-| Coi 304 là JSON rỗng lỗi | 304 không có response body | Test cache behavior |
-| So Content-Length với Java String length | UTF-8 và compression khác bytes/chars | So đúng byte layer |
-| Chunked mỗi chunk là một NDJSON record | Framing khác record delimiters | Line parser tăng dần |
-| Dùng mock trả JSON mà gọi là end-to-end | Bỏ qua HTTP gateway/DB thật | Ghi rõ phạm vi test |
-| Hardcode order ID O-501 giữa runs | Fixture thay đổi/parallel gây flaky | Capture Location, unique run ID |
-| Replay POST khác key rồi gọi là idempotency test | Có thể tạo resource mới hợp lệ | Replay cùng key/payload |
-| Không cleanup order sau test | State leak, DB quá tải | Staging, TTL, cleanup |
-| Dùng production account/data để load | Gây rủi ro an ninh/kinh doanh | Sandbox riêng |
-| Gửi malformed framing tới dịch vụ bên ngoài | Rủi ro request smuggling/đứt hạ tầng | Controlled local test |
-| Chạy 1 request rồi nói “p95 tốt” | Không có distribution/workload | Workload có duration, samples |
-| Chỉ nhìn average latency | Không phản ánh tail | p50/p95/p99 và timeouts |
-| Bỏ failed/timeouts khỏi latency báo cáo | Làm SLO đẹp giả | Error/completion rate đi kèm |
-| Nhầm 100 VUs với 100 RPS | Think time/latency thay arrival | Báo VUs, arrival và actual HTTP RPS |
-| Closed-loop nhưng báo chịu 1.000 req/s cố định | Rate giảm khi service chậm | Chọn arrival model đúng |
-| Load script 100% GET cache-hot | Không kiểm tra DB/write path | Workload mix hợp lý |
-| POST mỗi VU dùng cùng idempotency key | Thay 100 operations bằng một replay | Unique per intended operation |
-| Ignore 429/503 vì “bình thường dưới tải” | Có thể che capacity failure | Chốt error bucket trước |
-| Retry vô hạn để che errors | Amplification/duplicate | Bounded retry và idempotency |
-| p95 đạt nhưng queue sâu tăng | Không bền vững | Resource + recovery metrics |
-| Benchmark trên localhost rồi suy capacity production | Network, TLS, DB khác thực tế | Ghi environment và giới hạn |
-| Đổi dataset/cache/instance cùng lúc | Không biết thay đổi nào ảnh hưởng | Controlled A/B có căn cứ |
-| Load generator tự quá tải | Dữ liệu đo sai | Monitor generator và dropped starts |
-| Thay ngưỡng SLO sau khi xem kết quả | Mất tính khách quan | Review/approve trước test |
-| Treat “test flaky” bằng cách tăng sleep bừa | Che race và timeout design | Poll có deadline, isolation |
+| Only `assert status == 200` | Ignores body, business, and performance | Per-layer assertions |
+| Treating every 2xx as business success | 202 hasn't finished job, 204 has no body | Read semantics and contract |
+| Treating every 4xx as protocol failure | Negative test 422 may be expected | Case-specific oracle |
+| Reading `HEAD` like a `GET` body | HEAD has no content | Test headers separately |
+| Treating 304 as empty-JSON error | 304 has no response body | Test cache behavior |
+| Comparing Content-Length to Java String length | UTF-8 and compression alter bytes vs chars | Compare at exact byte layer |
+| Treating each chunk as one NDJSON record | Framing differs from record delimiters | Incremental line parser |
+| Using a JSON-returning mock and calling it end-to-end | Skips real HTTP gateway/DB | State test scope explicitly |
+| Hardcoding order ID O-501 across runs | Mutating fixtures/parallelism causes flakiness | Capture Location, unique run IDs |
+| Replaying POST with new keys and calling it idempotency testing | Validly creates new resources | Replay same key/payload |
+| Not cleaning up orders after tests | State leaks, DB bloat | Staging, TTL, cleanup |
+| Using production accounts/data for load | Security/business risks | Dedicated sandbox |
+| Sending malformed framing to external services | Request smuggling / infra disruption risk | Controlled local tests |
+| Running 1 request and claiming "good p95" | No distribution/workload | Workload with duration and samples |
+| Looking only at average latency | Hides tail | p50/p95/p99 and timeouts |
+| Excluding failures/timeouts from latency reports | Artificially prettifies SLOs | Report error/completion rates alongside |
+| Confusing 100 VUs with 100 RPS | Think time/latency shifts arrival | Report VUs, arrival, and actual HTTP RPS |
+| Closed-loop claiming fixed 1,000 req/s capacity | Rate drops when service slows | Pick right arrival model |
+| Load script 100% cache-hot GETs | Never tests DB/write path | Realistic workload mix |
+| Having every VU share one POST idempotency key | Turns 100 operations into one replay | Unique key per intended operation |
+| Ignoring 429/503 as "normal under load" | Can mask capacity failures | Lock error buckets beforehand |
+| Retrying forever to hide errors | Amplification/duplicates | Bounded retries and idempotency |
+| p95 passes yet queue depth climbs | Unsustainable | Resource + recovery metrics |
+| Benchmarking on localhost and claiming production capacity | Network, TLS, DB differ from reality | Document environment and limits |
+| Changing dataset/cache/instances together | Cannot isolate what shifted metrics | Controlled grounded A/B |
+| Load generator overloaded itself | Corrupted measurements | Monitor generator and dropped starts |
+| Adjusting SLO thresholds after seeing results | Loses objectivity | Review/approve pre-test |
+| "Fixing" flaky tests by increasing sleeps | Masks races and timeout design | Bounded polling, isolation |
 
-## 41. Tổ chức báo cáo kết quả sao cho ba lớp không lẫn nhau
+## 41. Structuring Result Reports So the Three Layers Never Blur
 
-Một báo cáo ngắn gọn có thể có mẫu:
+A concise report can follow this template:
 
 ```text
 RUN ID: communication-2026-11-29-demo
@@ -1617,243 +1617,243 @@ LIMITATIONS:
   - No claim of production capacity
 ```
 
-**Mẫu trên là kết quả minh họa về cách báo cáo**, không phải tuyên bố đã chạy Java/k6 trong quá trình soạn bài. Khi thực thi thực tế, thay PASS/FAIL/NOT RUN bằng số liệu có nguồn (tool report, traces, logs và fixture state) và ghi commit/build/config tương ứng.
+**The sample above illustrates report structure**, not a claim that Java/k6 was executed while authoring this lesson. In real execution, replace PASS/FAIL/NOT RUN with sourced numbers (tool reports, traces, logs, and fixture states) and record the matching commit/build/config.
 
-### Có nên gộp thành một “quality score”?
+### Should We Combine Them into One "Quality Score"?
 
-Có thể có dashboard tổng quan, nhưng không được lấy trung bình của protocol PASS, business FAIL và p95 PASS để kết luận release “66% an toàn”. Một vi phạm nghiêm trọng về quyền xem đơn của người khác **không được bù bằng latency đẹp**. Các gates nên có quy tắc rõ và nhóm lỗi độc lập.
+An overview dashboard is fine, yet never average protocol PASS, business FAIL, and p95 PASS to declare a release "66% safe". A severe breach letting users view others' orders **cannot be offset by fast latency**. Release gates need explicit rules and independent failure groups.
 
-## 42. Bài tập phân loại kiểm thử và đáp án gợi ý
+## 42. Classification Exercises and Suggested Answers
 
-### Bài 1 — `200 OK`
+### Exercise 1 — `200 OK`
 
-Client nhận `200 OK` cho `GET /v1/products/P-42`. Điều này đã chứng minh gì, và còn thiếu hai nhóm xác minh nào?
+Client receives `200 OK` for `GET /v1/products/P-42`. What has been proven, and which two verification groups remain?
 
-**Đáp án:** Đã biết server trả final HTTP 200, nhưng chưa chứng minh body/framing/media type đúng, giá/availability đúng hay p95/error rate dưới workload. Cần giao thức/contract, nghiệp vụ và tải theo mục tiêu.
+**Answer:** We know the server returned a final HTTP 200, yet haven't proven body/framing/media type are valid, price/availability are accurate, or p95/error rate hold under workload. Protocol/contract, business, and load tests are needed per goal.
 
-### Bài 2 — Phân loại test CL
+### Exercise 2 — Classifying a CL Test
 
-Response khai `Content-Length: 100` rồi đóng kết nối sau 70 byte. Test thuộc lớp nào?
+Response declares `Content-Length: 100` and closes the connection after 70 bytes. Which layer does this test belong to?
 
-**Đáp án:** **Giao thức/transport completeness**. Client phải phát hiện incomplete body dù thấy status 200; đây chưa phải bài kiểm tra giá tiền hay SLO.
+**Answer:** **Protocol/transport completeness**. The client must catch the incomplete body despite status 200; this does not yet test prices or SLOs.
 
-### Bài 3 — Phân loại test giá
+### Exercise 3 — Classifying a Price Test
 
-Response 200, valid JSON, nhưng P-42 có `price: 12000` thay vì 120000. Lỗi lớp nào?
+Response 200, valid JSON, yet P-42 has `price: 12000` instead of 120000. Which layer failed?
 
-**Đáp án:** **Nghiệp vụ/contract**. HTTP message có thể hoàn toàn hợp lệ.
+**Answer:** **Business/contract**. The HTTP message may be completely valid.
 
-### Bài 4 — Phân loại test p95
+### Exercise 4 — Classifying a p95 Test
 
-Ở 100 GET/s trong 5 phút, p95=420 ms trong khi SLO giả định ≤300 ms, dữ liệu trả đúng. Điều gì fail?
+At 100 GET/s for 5 minutes, p95=420 ms against an illustrative SLO ≤300 ms while returned data is accurate. What failed?
 
-**Đáp án:** **Kiểm thử tải/performance** đối với SLO được định nghĩa. Functional correctness có thể vẫn PASS.
+**Answer:** **Load/performance testing** against the defined SLO. Functional correctness may still PASS.
 
-### Bài 5 — Tổng đơn
+### Exercise 5 — Order Total
 
-P-42 giá 120.000 VND và `quantity=2`, không thuế/khuyến mãi. Tổng kỳ vọng?
+P-42 costs 120,000 VND and `quantity=2`, no tax/discounts. Expected total?
 
-**Đáp án:** **240.000 VND**. Assert trong **business test**, không chỉ nhìn status 201.
+**Answer:** **240,000 VND**. Assert in **business tests**, not just checking status 201.
 
-### Bài 6 — Quantity 0
+### Exercise 6 — Quantity 0
 
-Theo contract ví dụ, POST `quantity=0` trả 422 và không tạo đơn. Test có FAIL vì status không phải 2xx không?
+Per the example contract, POST `quantity=0` returns 422 and creates no order. Does the test FAIL because status is not 2xx?
 
-**Đáp án:** **Không** nếu test này dự kiến 422 và xác nhận không có side effect. Đây là negative test **PASS** khi behavior đúng.
+**Answer:** **No**, if the test expects 422 and verifies no side effects occurred. This negative test **PASSES** when behavior is accurate.
 
-### Bài 7 — 304
+### Exercise 7 — 304
 
-Client gửi `If-None-Match: "p42-v7"` và server trả 304 cùng body JSON. Lỗi gì?
+Client sends `If-None-Match: "p42-v7"` and server returns 304 with a JSON body. What bug is this?
 
-**Đáp án:** **Giao thức**: 304 không có response content. Phải kiểm tra no-body framing.
+**Answer:** **Protocol**: 304 carries no response content. Check no-body framing.
 
-### Bài 8 — Cache stale
+### Exercise 8 — Stale Cache
 
-Server đổi sản phẩm sang v8, nhưng client vẫn hiển thị giá của v7 do cache không revalidate đúng. Phân loại?
+Server updates product to v8, yet clients still show v7's price because the cache failed to revalidate properly. How do you classify this?
 
-**Đáp án:** **Business/cache correctness** và có thể có API/cache protocol contract issue; cần trace validators và selected representation.
+**Answer:** **Business/cache correctness**, likely alongside an API/cache protocol contract issue; trace validators and selected representations.
 
-### Bài 9 — Redirect 307
+### Exercise 9 — 307 Redirect
 
-POST được redirect bằng 307. Client đổi thành GET rồi không tạo đơn. Vấn đề?
+POST receives a 307 redirect. Client switches to GET and fails to create the order. What is the issue?
 
-**Đáp án:** **Giao thức/client redirect handling**: 307 yêu cầu bảo toàn method/body khi follow; hậu quả tác động **nghiệp vụ**.
+**Answer:** **Protocol/client redirect handling**: 307 requires preserving method/body when followed; the consequence impacts **business**.
 
-### Bài 10 — Hai đơn sau retry
+### Exercise 10 — Two Orders After Retry
 
-Một POST commit nhưng response bị mất; client retry và tạo thêm đơn khác. Đây là lỗi gì?
+A POST committed yet its response was lost; client retried and created another order. What kind of bug is this?
 
-**Đáp án:** **Nghiệp vụ/idempotency/retry policy**; transport error là tác nhân kích hoạt. Kiểm tra key contract, dedup và status lookup.
+**Answer:** **Business/idempotency/retry policy**; the transport error was the trigger. Check key contracts, dedup, and status lookups.
 
-### Bài 11 — 100 virtual users
+### Exercise 11 — 100 Virtual Users
 
-Một load tool có 100 VUs nhưng mỗi user đợi 10 giây giữa các requests. Có thể khẳng định đang tạo 100 requests/giây?
+A load tool runs 100 VUs, each waiting 10 seconds between requests. Can you claim it generates 100 requests/second?
 
-**Đáp án:** **Không**. Arrival rate phụ thuộc think time, request latency và số requests mỗi iteration; đo thực tế.
+**Answer:** **No**. Arrival rate depends on think time, request latency, and requests per iteration; measure directly.
 
-### Bài 12 — Little's Law
+### Exercise 12 — Little's Law
 
-Workload ổn định 100 requests/s, mean time in system 0,2 giây. Average in-flight requests gần bao nhiêu?
+Steady workload of 100 requests/s, mean time in system 0.2 seconds. Roughly how many average in-flight requests?
 
-**Đáp án:** **20**, từ `L = λW`. Không tự hiểu là 20 virtual users.
+**Answer:** **20**, from `L = λW`. Do not interpret this as 20 virtual users.
 
-### Bài 13 — Goodput
+### Exercise 13 — Goodput
 
-Trong 60 giây có 6.000 GET attempts, chỉ 5.700 trả đúng status + schema + giá. Goodput theo định nghĩa là bao nhiêu?
+In 60 seconds there are 6,000 GET attempts, with only 5,700 returning right status + schema + price. What is goodput by definition?
 
-**Đáp án:** **95 business-correct GET/s**; correctness success ratio **95%**.
+**Answer:** **95 business-correct GET/s**; correctness success ratio **95%**.
 
-### Bài 14 — Error budget
+### Exercise 14 — Error Budget
 
-Với 6.000 attempts và giới hạn 1% lỗi theo metric đã thống nhất, cho phép tối đa bao nhiêu failed attempts?
+With 6,000 attempts and a 1% error limit under the agreed metric, how many failed attempts at most are allowed?
 
-**Đáp án:** **60**. Định nghĩa bucket lỗi phải chốt trước test.
+**Answer:** **60**. Error bucket definitions must be locked before the test.
 
-### Bài 15 — POST workload
+### Exercise 15 — POST Workload
 
-1.000 HTTP requests/s gồm 10% POST trong 5 phút, tất cả đều tạo một đơn thành công. Có khoảng bao nhiêu đơn được tạo?
+1,000 HTTP requests/s with 10% POST for 5 minutes, all creating one order successfully. Roughly how many orders are created?
 
-**Đáp án:** **30.000 đơn** (100 POST/s × 300 giây). Cần sandbox capacity và cleanup trước khi chạy.
+**Answer:** **30,000 orders** (100 POST/s × 300 seconds). Sandbox capacity and cleanup are needed before running.
 
-### Bài 16 — Retry amplification
+### Exercise 16 — Retry Amplification
 
-100 logical operations/s, mỗi operation thêm hai lần retry. Upstream có thể thấy bao nhiêu HTTP attempts/s?
+100 logical operations/s, each adding two retries. How many HTTP attempts/s can upstream see?
 
-**Đáp án:** **300 HTTP attempts/s**, nếu mọi operation đều thực sự phát cả ba attempts.
+**Answer:** **300 HTTP attempts/s**, if every operation actually sends all three attempts.
 
-### Bài 17 — Closed vs open loop
+### Exercise 17 — Closed vs Open Loop
 
-Muốn đánh giá backend khi 100 requests mới tới mỗi giây ngay cả lúc response chậm, dùng mô hình nào?
+To evaluate the backend when 100 new requests arrive every second even during slow responses, which model should you use?
 
-**Đáp án:** **Open-loop/arrival-rate** phù hợp hơn. Closed-loop clients tự chậm lại khi chờ response.
+**Answer:** **Open-loop/arrival-rate** fits better. Closed-loop clients slow themselves down waiting on responses.
 
-### Bài 18 — Coordinated omission
+### Exercise 18 — Coordinated Omission
 
-Khi server stall 5 giây, closed-loop workers đều chờ nên không phát requests mới; p95 nhìn vẫn đẹp. Cần báo điều gì?
+During a 5-second server stall, closed-loop workers all block and issue no new requests; p95 still looks clean. What must be reported?
 
-**Đáp án:** **Scheduled/started/completed rates**, dropped starts, timeout và latency distribution theo mô hình thích hợp; không bỏ qua coordinated omission.
+**Answer:** **Scheduled/started/completed rates**, dropped starts, timeouts, and latency distributions under an appropriate model; never ignore coordinated omission.
 
-### Bài 19 — HTTP 503 under load
+### Exercise 19 — HTTP 503 Under Load
 
-Test trả 503 với tỷ lệ cao nhưng status 503 hợp lệ về protocol. Có thể gọi bài tải PASS không?
+A test returns a high rate of 503s, yet status 503 is protocol-valid. Can the load test be called PASS?
 
-**Đáp án:** Không nếu 503 vượt error budget/SLO. **Protocol legality** không bù cho **availability failure**.
+**Answer:** No, if 503s exceed error budgets/SLOs. **Protocol legality** does not compensate for **availability failure**.
 
-### Bài 20 — Generator bottleneck
+### Exercise 20 — Generator Bottleneck
 
-Load tool CPU 100% và dropped iterations tăng, còn server CPU chỉ 20%. Có thể kết luận server không chịu được arrival rate mục tiêu?
+Load tool CPU hits 100% and dropped iterations climb while server CPU sits at 20%. Can you conclude the server failed the target arrival rate?
 
-**Đáp án:** **Chưa**. Có thể generator không đủ sức phát tải; cần sửa mô hình/sizing và đo lại.
+**Answer:** **Not yet**. The generator may lack capacity to produce load; fix sizing/model and remeasure.
 
-### Bài 21 — Business concurrency
+### Exercise 21 — Business Concurrency
 
-Hai buyer mua sản phẩm tồn kho chỉ còn 1, cả hai orders đều được xác nhận giữ hàng. Thuộc lỗi gì?
+Two buyers purchase a product with stock of 1, and both orders succeed in reserving stock. What bug is this?
 
-**Đáp án:** **Business consistency/race**. Test concurrency nhỏ có thể tái hiện trước khi chạy load lớn.
+**Answer:** **Business consistency/race**. Small concurrency tests can reproduce this before running heavy load.
 
-### Bài 22 — HTTPS và Content-Length
+### Exercise 22 — HTTPS and Content-Length
 
-Response gzip có CL=30.000 encoded bytes nhưng sau decode thành 100.000 JSON bytes. Đây có phải body length mismatch?
+A gzipped response has CL=30,000 encoded bytes yet decodes to 100,000 JSON bytes. Is this a body length mismatch?
 
-**Đáp án:** **Không** chỉ từ hai con số ấy; đang so **encoded và decoded bytes** ở hai tầng khác nhau.
+**Answer:** **Not** from those two numbers alone; you are comparing **encoded vs decoded bytes** across two different layers.
 
-### Bài 23 — Thời gian tới final business result
+### Exercise 23 — Time to Final Business Result
 
-API `202 Accepted` trả sau 40 ms nhưng job mất 10 giây mới DONE. Metric nào phản ánh thời gian người dùng chờ kết quả?
+A `202 Accepted` API responds in 40 ms, yet the job takes 10 seconds to reach DONE. Which metric reflects how long users wait for results?
 
-**Đáp án:** **End-to-end job completion latency**, không chỉ latency của HTTP 202.
+**Answer:** **End-to-end job completion latency**, not merely HTTP 202 latency.
 
-### Bài 24 — Quyền truy cập
+### Exercise 24 — Access Control
 
-User A nhận 200 valid JSON chứa đơn của user B. Giao thức có thể đúng không và đây là loại lỗi gì?
+User A receives 200 valid JSON containing User B's order. Can the protocol be valid, and what bug is this?
 
-**Đáp án:** HTTP có thể đúng cú pháp/semantics, nhưng **nghiệp vụ/security authorization fail** nghiêm trọng.
+**Answer:** HTTP syntax/semantics may be valid, yet this is a severe **business/security authorization failure**.
 
-### Bài 25 — Partial response
+### Exercise 25 — Partial Response
 
-Client tải 600 dòng NDJSON rồi H2 stream reset. Có được commit toàn report khi 600 dòng đầu đều hợp lệ?
+A client downloads 600 NDJSON lines before an H2 stream resets. Should the entire report be committed if all 600 lines are valid?
 
-**Đáp án:** **Không**. HTTP stream chưa hoàn tất; nếu cần toàn dataset, dùng staging/rollback/end marker.
+**Answer:** **No**. The HTTP stream never finished; if the whole dataset is required, use staging/rollback/end markers.
 
-### Bài 26 — Idempotency test không thật
+### Exercise 26 — Unrealistic Idempotency Test
 
-Mock luôn trả `{"id":"O-501"}` cho mọi POST. Như vậy có chứng minh DB không tạo duplicate không?
+A mock always returns `{"id":"O-501"}` for every POST. Does this prove the DB does not create duplicates?
 
-**Đáp án:** **Không**. Cần quan sát **side effect thật** hoặc store/state của hệ thống under test, không chỉ echo JSON cố định.
+**Answer:** **No**. You must observe **real side effects** or the system under test's store/state, not static echoed JSON.
 
-### Bài 27 — Caching trong load
+### Exercise 27 — Caching in Load Tests
 
-Load test toàn bộ requests đến cùng P-42, CDN cache 100% hit. Có thể suy ra write path và DB search đã chịu tải không?
+A load test sends every request to P-42 with 100% CDN cache hits. Can you conclude the write path and DB search handle the load?
 
-**Đáp án:** **Không**. Workload không đánh vào hai path đó. Cần traffic mix, cache metrics và dataset đủ đa dạng.
+**Answer:** **No**. The workload never exercised those two paths. Diverse traffic mixes, cache metrics, and datasets are required.
 
-### Bài 28 — Chọn CI gate
+### Exercise 28 — Choosing CI Gates
 
-Nên chạy soak 2 giờ cho mọi thay đổi một dòng code trong PR không?
+Should a 2-hour soak run on every one-line PR change?
 
-**Đáp án:** Không bắt buộc. PR có thể dùng fast correctness/contract gates; load/soak nặng chạy theo lịch/release với môi trường riêng.
+**Answer:** Not required. PRs can use fast correctness/contract gates; heavy load/soaks run on schedules/releases in dedicated environments.
 
-### Bài 29 — “p95 pass” nhưng business fail
+### Exercise 29 — "p95 Passes" Yet Business Fails
 
-Load test đạt p95=200 ms nhưng 1% orders bị sai total. Có được release?
+Load test hits p95=200 ms yet 1% of orders have wrong totals. Can you release?
 
-**Đáp án:** Không được suy release an toàn. **Correctness gate** và performance gate độc lập; business mismatch cần xử lý theo chính sách.
+**Answer:** Never assume a safe release. **Correctness gates** and performance gates are independent; business mismatches must be addressed per policy.
 
-### Bài 30 — Chọn test case
+### Exercise 30 — Classifying a Complex Case
 
-Một bug khiến gateway đổi POST sang GET sau redirect, tạo 0 đơn và làm p95 tăng. Hãy gán cả ba lớp?
+A bug causes a gateway to switch POST to GET after redirect, creating 0 orders and raising p95. Assign all three layers?
 
-**Đáp án:** Giao thức/client redirect sai là dấu hiệu kỹ thuật ban đầu; business không tạo đơn như kỳ vọng; load p95 chịu thêm latency/requests. Cần **tách các assertions** để điều tra và đánh giá.
+**Answer:** Broken protocol/client redirect handling is the initial technical symptom; business fails to create the expected order; load p95 absorbs extra latency/requests. **Separate assertions** to investigate and evaluate each.
 
-## 43. Checklist xây bộ kiểm thử giao tiếp ba lớp
+## 43. Checklist for Building a Three-Layer Communication Test Suite
 
-1. **Mục tiêu:** test đang nhắm giao thức, nghiệp vụ hay tải? Có ghi primary layer?
-2. **Oracle:** expected lấy từ HTTP semantics, API contract, domain rules hay SLO được phê duyệt?
-3. **Test fixture:** product/price/user/order version có được seed độc lập?
-4. **Cô lập:** test chạy song song có tranh key, stock hoặc state ngoài dự kiến?
-5. **Cleanup:** có dọn orders/files/jobs sau test và theo dõi phần cleanup thất bại?
-6. **URL:** đường dẫn/query/encoding/normalization có ca positive/negative?
-7. **Methods:** GET/HEAD/POST/PUT/PATCH/DELETE có đúng semantics contract?
-8. **Status:** có phân biệt 1xx, 2xx, 3xx, 4xx, 5xx theo expected của từng case?
-9. **Headers:** Content-Type, Accept, authorization, validators, ETag, cache policy có đúng?
-10. **Body completeness:** H1 CL/chunked, H2/H3 stream end và connection errors được kiểm tra?
-11. **Content coding:** gzip/br/UTF-8 được decode đúng, không so bytes với characters?
-12. **No-body:** HEAD/1xx/204/304/205/CONNECT đã có test phù hợp?
-13. **Cache:** conditional GET/304/Vary/ETag và invalidation có assertions riêng?
-14. **Redirect:** 301/302/303/307/308 và method/body replay có test?
-15. **Version conversion:** gateway H1↔H2↔H3 có giữ semantics/framing đúng?
-16. **Error handling:** HTTP error body, timeout, reset, malformed response được phân loại?
-17. **Business fields:** product ID, price/currency, quantity, total, order state được kiểm?
-18. **Authz:** user A không thể truy cập resource B; logs/body không rò rỉ?
-19. **State transition:** không cho các transition bị cấm, có test race?
-20. **Idempotency:** retry same key/payload không tạo trùng; key conflict có quy tắc?
-21. **Side effect:** đã xác nhận DB/events/outbox hoặc nguồn độc lập, không chỉ echo body?
-22. **Async business:** 202/job cần poll có deadline và đo end-to-end completion?
-23. **Workload model:** open/closed loop phù hợp thực tế, có think time nếu cần?
-24. **Traffic mix:** GET/POST/search/status và cache hit ratio có được mô phỏng đúng?
-25. **Dataset:** cardinality/hot keys/size/stock và permission đủ giống thực tế?
-26. **Arrival/concurrency:** có đo scheduled, started, completed, RPS và in-flight separately?
-27. **Duration:** warm-up/ramp/steady/recovery có ranh giới rõ?
-28. **Latency:** p50/p95/p99 và timeouts có được báo cùng tập mẫu/định nghĩa?
-29. **Errors:** HTTP 429/5xx, network, parse và business mismatch có bucket nhất quán?
-30. **Goodput:** đếm **transactions đúng nghiệp vụ**/s, không chỉ HTTP attempts?
-31. **Generator:** CPU/network/dropped iterations không thành bottleneck của phép đo?
-32. **Resources:** app CPU/heap/GC, DB pool/locks, queue depth/age, cache/gateway metrics?
-33. **Recovery:** backlog sau ramp-down có giảm về mức chấp nhận không?
-34. **SLO:** ngưỡng được định nghĩa trước, phù hợp môi trường/tải, không sửa sau khi thấy kết quả?
-35. **CI scheduling:** tests nhanh chạy PR, nặng chạy dedicated stage theo kế hoạch?
-36. **Permission/safety:** chỉ load/malformed-test trên hệ thống được quyền kiểm thử, có rate limits?
-37. **Observability:** correlation IDs, environment/build/config và triage data đầy đủ?
-38. **Báo cáo:** ghi PASS/FAIL/NOT RUN cho **từng lớp** và nêu giới hạn kết luận?
+1. **Objective:** does the test target protocol, business, or load? Is the primary layer labeled?
+2. **Oracle:** do expectations come from HTTP semantics, API contracts, domain rules, or approved SLOs?
+3. **Test fixtures:** are product/price/user/order versions seeded independently?
+4. **Isolation:** can parallel tests collide on keys, stock, or shared state?
+5. **Cleanup:** are test orders/files/jobs cleaned up, with failed cleanups monitored?
+6. **URLs:** do paths/queries/encoding/normalization have positive/negative cases?
+7. **Methods:** do GET/HEAD/POST/PUT/PATCH/DELETE obey contract semantics?
+8. **Statuses:** are 1xx, 2xx, 3xx, 4xx, and 5xx verified per each case's oracle?
+9. **Headers:** are Content-Type, Accept, authorization, validators, ETag, and cache policies accurate?
+10. **Body completeness:** are H1 CL/chunked, H2/H3 stream ends, and connection errors tested?
+11. **Content coding:** are gzip/br/UTF-8 decoded accurately without comparing bytes to characters?
+12. **No-body:** do HEAD/1xx/204/304/205/CONNECT have appropriate tests?
+13. **Caching:** do conditional GET/304/Vary/ETag and invalidation have dedicated assertions?
+14. **Redirects:** are 301/302/303/307/308 and method/body replays tested?
+15. **Version conversion:** do gateways bridging H1↔H2↔H3 preserve semantics and framing?
+16. **Error handling:** are HTTP error bodies, timeouts, resets, and malformed responses classified?
+17. **Business fields:** are product ID, price/currency, quantity, total, and order state checked?
+18. **Authz:** is User A blocked from User B's resources without leaks in logs/bodies?
+19. **State transitions:** are forbidden transitions blocked, with race tests included?
+20. **Idempotency:** do same-key/payload retries avoid duplicates, and key conflicts follow policy?
+21. **Side effects:** are DB/events/outbox verified from independent sources rather than echoed bodies?
+22. **Async business:** do 202/jobs poll with deadlines and measure end-to-end completion?
+23. **Workload model:** do open/closed loops match reality, with think time when appropriate?
+24. **Traffic mix:** are GET/POST/search/status and cache hit ratios realistically represented?
+25. **Dataset:** are cardinality/hot keys/sizes/stock/permissions realistic enough?
+26. **Arrival/concurrency:** are scheduled, started, completed, RPS, and in-flight measured separately?
+27. **Duration:** are warm-up/ramp/steady/recovery boundaries explicit?
+28. **Latency:** are p50/p95/p99 and timeouts reported with sample populations/definitions?
+29. **Errors:** do HTTP 429/5xx, network, parse, and business mismatches have consistent buckets?
+30. **Goodput:** are **business-correct transactions**/s counted rather than HTTP attempts alone?
+31. **Generator:** are generator CPU/network/dropped iterations free of measurement bottlenecks?
+32. **Resources:** are app CPU/heap/GC, DB pool/locks, queue depth/age, and cache/gateway metrics captured?
+33. **Recovery:** does backlog drain back to acceptable levels after ramp-down?
+34. **SLOs:** are thresholds defined pre-test, matched to environment/load, and never edited post-hoc?
+35. **CI scheduling:** do fast tests gate PRs while heavy ones run in scheduled dedicated stages?
+36. **Permission/safety:** do load/malformed tests run strictly on authorized systems with rate limits?
+37. **Observability:** are correlation IDs, environment/build/config, and triage data complete?
+38. **Reporting:** are PASS/FAIL/NOT RUN reported for **each layer**, stating scope limitations?
 
-### Mẫu quyết định cuối
+### Final Decision Matrix
 
-| Protocol | Business | Load | Kết luận |
+| Protocol | Business | Load | Conclusion |
 |---|---|---|---|
-| PASS | PASS | NOT RUN | Đã có bằng chứng functional trong phạm vi test; **chưa** có kết luận capacity |
-| PASS | FAIL | PASS | **Không đạt correctness**, p95 tốt không bù |
-| FAIL | PASS | PASS | **Không đạt protocol**, có thể rủi ro interoperability |
-| PASS | PASS | FAIL | Functional đúng ở môi trường/test case, **không đạt SLO tải** |
-| PASS | PASS | PASS | Đạt **phạm vi và điều kiện đã kiểm thử**, không tự thành bằng chứng mọi tải/production |
+| PASS | PASS | NOT RUN | Functional evidence within test scope; **no** capacity conclusion yet |
+| PASS | FAIL | PASS | **Failed correctness**; fast p95 does not compensate |
+| FAIL | PASS | PASS | **Failed protocol**; potential interoperability risk |
+| PASS | PASS | FAIL | Functionally sound in test scope, **failed load SLO** |
+| PASS | PASS | PASS | Passed **within tested scope and conditions**; not automatic proof of all production loads |
 
-**Điểm cần ghi nhớ:** hãy coi kiểm thử giao tiếp là **ba góc nhìn bổ sung nhưng không thay thế nhau**. Kiểm thử **giao thức** chứng minh HTTP request–response đúng ngữ nghĩa URL, method, status, header, body, cache, redirect, content negotiation, framing và kết nối; kiểm thử **nghiệp vụ** chứng minh dữ liệu và side effects đúng domain invariants; kiểm thử **tải** chứng minh latency, error rate, goodput và resource behavior đạt mục tiêu dưới workload đã mô tả. Dùng chung fixtures, traces và công cụ khi hữu ích, nhưng **tách oracle, assertions, báo cáo và tiêu chí PASS**. Không lấy một status 200 để thay kiểm tra giá/đơn hàng; không lấy vài functional requests để tuyên bố capacity; và không lấy p95 đẹp để bỏ qua dữ liệu sai.
+**Key takeaway:** treat communication testing as **three complementary yet non-interchangeable perspectives**. **Protocol** testing proves HTTP request–response exchanges obey URL, method, status, header, body, caching, redirect, content negotiation, framing, and connection semantics; **business** testing proves data and side effects preserve domain invariants; and **load** testing proves latency, error rate, goodput, and resource behavior meet targets under a defined workload. Share fixtures, traces, and tools where helpful, yet **keep oracles, assertions, reports, and PASS criteria separate**. Never let status 200 substitute for verifying prices/orders; never let a few functional requests claim capacity; and never let a clean p95 excuse wrong data.

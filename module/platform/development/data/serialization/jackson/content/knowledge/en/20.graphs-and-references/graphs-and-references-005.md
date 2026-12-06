@@ -1,16 +1,16 @@
-# Biểu diễn định danh đối tượng bằng JsonIdentityInfo
+# Representing Object Identity with JsonIdentityInfo
 
-Một đồ thị object Java có thể chứa nhiều tham chiếu đến cùng một instance, hoặc có quan hệ vòng lặp giữa các object. Ví dụ, một User có nhiều Order, mỗi Order lại tham chiếu về User sở hữu nó. Nếu serialize theo cách bean thông thường, Jackson có thể lặp lại dữ liệu hoặc gặp vòng tham chiếu không thể kết thúc.
+A Java object graph may contain multiple references to the same instance, or circular relationships between objects. For example, a `User` has many `Order` objects, and each `Order` references back to the `User` that owns it. If serialized using ordinary bean serialization, Jackson may repeat data or encounter an endless reference cycle.
 
-Jackson cung cấp annotation @JsonIdentityInfo để biểu diễn định danh của object trong JSON. Khi một object được gặp lần đầu, Jackson ghi đầy đủ object cùng định danh của nó. Khi cùng object được tham chiếu lại, Jackson có thể ghi một giá trị ID thay cho toàn bộ object. Khi deserialize, Jackson dùng ID để liên kết các tham chiếu về cùng một instance.
+Jackson provides the `@JsonIdentityInfo` annotation to represent an object's identity in JSON. When an object is encountered for the first time, Jackson writes the full object along with its identifier. When the same object is referenced again, Jackson can write an ID value in place of the entire object. During deserialization, Jackson uses the ID to link references back to the same instance.
 
-Cơ chế này hữu ích khi cần giữ cấu trúc đồ thị, xử lý quan hệ hai chiều hoặc tránh lặp dữ liệu trong payload. Tuy nhiên, object identity trong Jackson là cơ chế liên kết object trong quá trình serialize/deserialize; nó không tự truy vấn database, không thay thế khóa chính của ORM và cũng không tự định nghĩa hợp đồng liên kết giữa nhiều tài liệu JSON độc lập.
+This mechanism is useful when you need to preserve graph structure, handle bidirectional relationships, or avoid data duplication in payloads. However, object identity in Jackson is a mechanism for linking objects during serialization/deserialization; it does not query a database, replace ORM primary keys, or define a linking contract across multiple independent JSON documents.
 
-## 1. Object graph và vấn đề tham chiếu lặp
+## 1. Object graphs and the repeated reference problem
 
-Một object graph là tập hợp object có liên kết tham chiếu với nhau. Các liên kết có thể tạo thành cây, đồ thị có chia sẻ node hoặc đồ thị có chu trình.
+An object graph is a collection of objects linked by references to one another. Links can form trees, graphs with shared nodes, or graphs with cycles.
 
-Ví dụ mô hình User và Order:
+Example `User` and `Order` model:
 
 ~~~java
 public class User {
@@ -26,9 +26,9 @@ public class Order {
 }
 ~~~
 
-Một User có thể sở hữu nhiều Order. Mỗi Order giữ tham chiếu ngược đến chính User đó.
+A `User` can own multiple `Order` objects. Each `Order` holds a back reference to that same `User`.
 
-Đồ thị trong bộ nhớ:
+In-memory graph:
 
 ~~~text
 User#1
@@ -44,33 +44,33 @@ User#1
                                 +---- owner ----> User#1
 ~~~
 
-Đây là đồ thị có chu trình. Nếu Jackson serialize User rồi đi vào orders, nó serialize Order. Khi đi tới owner, lại gặp User ban đầu. Nếu không có chính sách xử lý tham chiếu vòng, serializer có thể tiếp tục đi sâu, lặp dữ liệu hoặc báo lỗi self-reference tùy cấu trúc và cấu hình.
+This is a cyclic graph. If Jackson serializes `User` and traverses into `orders`, it serializes `Order`. Upon reaching `owner`, it encounters the original `User` again. Without a circular-reference handling policy, the serializer may continue recursing, duplicate data, or throw a self-reference error depending on structure and configuration.
 
-Một vấn đề khác là cùng một object có thể được tham chiếu từ nhiều nơi mà không tạo chu trình. Nếu mỗi lần gặp đều serialize toàn bộ object, JSON sẽ lặp dữ liệu và khi đọc lại có thể tạo nhiều instance độc lập thay vì một instance được chia sẻ.
+Another issue is that the same object can be referenced from multiple places without creating a cycle. If the entire object is serialized every time it is encountered, JSON will duplicate data, and reading it back may create multiple independent instances instead of one shared instance.
 
-## 2. @JsonIdentityInfo giải quyết điều gì?
+## 2. What does @JsonIdentityInfo solve?
 
-@JsonIdentityInfo đánh dấu kiểu object có định danh. Jackson dùng một object ID để nhận diện instance trong quá trình serialize và deserialize.
+`@JsonIdentityInfo` marks an object type as having identity. Jackson uses an object ID to recognize instances during serialization and deserialization.
 
-Mô hình tổng quát:
+General model:
 
 ~~~text
-Lần đầu gặp object
+First encounter with object
        |
        v
-Ghi object đầy đủ + object ID
+Write full object + object ID
        |
        v
-Gặp lại cùng object
+Encounter same object again
        |
        v
-Ghi giá trị ID thay cho object
+Write ID value instead of object
        |
        v
-Deserialize: tra ID và liên kết về instance
+Deserialize: look up ID and link to instance
 ~~~
 
-Ví dụ JSON có thể được biểu diễn như sau:
+Example JSON might be represented as follows:
 
 ~~~json
 {
@@ -86,20 +86,20 @@ Ví dụ JSON có thể được biểu diễn như sau:
 }
 ~~~
 
-User được ghi đầy đủ ở lần đầu. Khi Order.owner tham chiếu lại User đã được ghi, Jackson chỉ ghi ID 1.
+`User` is written in full the first time. When `Order.owner` references the already-written `User`, Jackson writes only the ID `1`.
 
-Lợi ích:
+Benefits:
 
-- Ngăn việc mở rộng đệ quy vô hạn trong đồ thị có chu trình.
-- Giảm lặp dữ liệu khi nhiều property tham chiếu cùng một object.
-- Có thể giữ quan hệ identity khi deserialize.
-- Biểu diễn được object graph phức tạp hơn cây JSON thông thường.
+- Prevents infinite recursive expansion in cyclic graphs.
+- Reduces data duplication when multiple properties reference the same object.
+- Can preserve identity relationships during deserialization.
+- Represents object graphs more complex than ordinary JSON trees.
 
-@JsonIdentityInfo không làm JSON trở thành một định dạng tham chiếu tự mô tả độc lập. Consumer phải hiểu rằng một giá trị ID tại vị trí được định nghĩa là tham chiếu tới object đã có định danh tương ứng.
+`@JsonIdentityInfo` does not turn JSON into an independent self-describing reference format. Consumers must understand that an ID value at the defined position is a reference to an object with the corresponding identity.
 
-## 3. Dùng PropertyGenerator với ID có sẵn
+## 3. Using PropertyGenerator with an existing ID
 
-Nếu object đã có thuộc tính định danh như id, có thể dùng ObjectIdGenerators.PropertyGenerator.
+If the object already has an identifying property like `id`, you can use `ObjectIdGenerators.PropertyGenerator`.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
@@ -117,7 +117,7 @@ public class User {
 }
 ~~~
 
-Order cũng có thể có identity riêng:
+`Order` can also have its own identity:
 
 ~~~java
 @JsonIdentityInfo(
@@ -132,7 +132,7 @@ public class Order {
 }
 ~~~
 
-Với dữ liệu:
+With data:
 
 ~~~java
 User user = new User();
@@ -147,13 +147,13 @@ order.owner = user;
 user.orders.add(order);
 ~~~
 
-Serialize User:
+Serialize `User`:
 
 ~~~java
 String json = mapper.writeValueAsString(user);
 ~~~
 
-Một biểu diễn điển hình:
+A typical representation:
 
 ~~~json
 {
@@ -169,25 +169,25 @@ Một biểu diễn điển hình:
 }
 ~~~
 
-PropertyGenerator lấy giá trị từ property đã có. Property được chỉ định phải tồn tại trong mô hình Jackson nhìn thấy và phải có giá trị định danh ổn định khi cần tạo tham chiếu.
+`PropertyGenerator` takes the value from an existing property. The specified property must exist in the model visible to Jackson and must have a stable identifier value when references need to be generated.
 
-### 3.1. ID phải duy nhất trong phạm vi identity
+### 3.1. IDs must be unique within the identity scope
 
-Nếu hai object khác nhau cùng có ID 1 nhưng được xem là cùng một identity namespace, Jackson có thể liên kết sai hoặc phát hiện xung đột tùy quá trình xử lý.
+If two different objects share ID `1` and are treated as belonging to the same identity namespace, Jackson may link them incorrectly or detect a conflict depending on processing.
 
-Vì vậy:
+Therefore:
 
-- ID phải duy nhất trong phạm vi object type/scope đã chọn.
-- Không dùng null làm ID cho các object cần tham chiếu.
-- Không tái sử dụng ID cho hai instance khác nhau trong cùng graph.
-- Giá trị ID cần ổn định trong suốt quá trình serialize/deserialize.
-- Property ID phải được serialize hoặc được cung cấp theo hợp đồng để consumer có thể giải quyết tham chiếu.
+- IDs must be unique within the chosen object type/scope.
+- Do not use null as an ID for objects that need to be referenced.
+- Do not reuse IDs across two different instances in the same graph.
+- ID values must remain stable throughout serialization/deserialization.
+- The ID property must be serialized or provided per the contract so consumers can resolve references.
 
-Với entity có khóa database, PropertyGenerator thường tự nhiên vì id đã là một phần của mô hình. Nhưng uniqueness trong database và uniqueness trong JSON identity scope cần được hiểu đúng. Nếu nhiều loại entity dùng chung một generator và scope, hãy phân tách scope hoặc namespace.
+For entities with database keys, `PropertyGenerator` is usually natural because `id` is already part of the model. However, database uniqueness and JSON identity scope uniqueness must be understood properly. If multiple entity types share a generator and scope, separate their scopes or namespaces.
 
-### 3.2. Dùng scope để tách không gian ID
+### 3.2. Using scope to separate ID spaces
 
-Thuộc tính scope của @JsonIdentityInfo giúp xác định phạm vi identity. Mặc định là Object.class. Có thể đặt scope theo kiểu:
+The `scope` attribute of `@JsonIdentityInfo` defines the identity scope. The default is `Object.class`. You can specify a scope per type:
 
 ~~~java
 @JsonIdentityInfo(
@@ -211,15 +211,15 @@ public class Order {
 }
 ~~~
 
-Điều này đặc biệt hữu ích khi User#1 và Order#1 có cùng giá trị số nhưng là hai object khác nhau.
+This is particularly useful when `User#1` and `Order#1` share the same numeric value but are two distinct objects.
 
-Không nên tùy tiện đặt cùng scope cho nhiều loại object có thể dùng chung giá trị ID. Thiết kế namespace rõ ràng giúp tránh tham chiếu nhầm.
+Do not arbitrarily assign the same scope to multiple object types that can share ID values. Clear namespace design prevents mis-referencing.
 
-## 4. Dùng ID do Jackson sinh ra
+## 4. Using Jackson-generated IDs
 
-Không phải object nào cũng có khóa định danh sẵn. Jackson có thể sinh object ID bằng generator.
+Not every object has a pre-existing identifying key. Jackson can generate object IDs using a generator.
 
-Ví dụ dùng IntSequenceGenerator:
+Example using `IntSequenceGenerator`:
 
 ~~~java
 @JsonIdentityInfo(
@@ -232,7 +232,7 @@ public class GraphNode {
 }
 ~~~
 
-JSON có thể chứa ID do Jackson tạo:
+The JSON can contain Jackson-generated IDs:
 
 ~~~json
 {
@@ -246,26 +246,26 @@ JSON có thể chứa ID do Jackson tạo:
 }
 ~~~
 
-ID sinh ra phục vụ việc nhận diện object trong lần serialize đó. Nó không phải ID database và không nên được xem là mã định danh lâu dài giữa nhiều lần xuất dữ liệu.
+Generated IDs serve to identify objects within that serialization pass. They are not database IDs and should not be treated as long-term identifiers across multiple data exports.
 
-Một số generator thường dùng:
+Commonly used generators:
 
-| Generator | Đặc điểm | Trường hợp phù hợp |
+| Generator | Characteristics | Suitable case |
 |---|---|---|
-| PropertyGenerator | Dùng property có sẵn trên object | Entity/value object đã có ID |
-| IntSequenceGenerator | Sinh ID số theo sequence | Đồ thị tạm thời không có ID tự nhiên |
-| UUIDGenerator | Sinh UUID | Cần ID khó trùng trong graph |
-| StringIdGenerator | Sinh ID dạng chuỗi theo cơ chế generator | Hợp đồng yêu cầu string identifier |
+| `PropertyGenerator` | Uses an existing property on the object | Entities/value objects that already have an ID |
+| `IntSequenceGenerator` | Generates sequential numeric IDs | Temporary graphs without natural IDs |
+| `UUIDGenerator` | Generates UUIDs | Need IDs unlikely to collide across a broad graph |
+| `StringIdGenerator` | Generates string IDs per generator mechanism | Contracts requiring string identifiers |
 
-Khi dùng generator sinh ID, property được chọn làm nơi ghi ID có thể là metadata được Jackson thêm vào output. Hãy kiểm tra JSON thực tế và thống nhất tên property với consumer.
+When using a generating ID generator, the property chosen to write the ID may be metadata added to the output by Jackson. Inspect the actual JSON and agree on the property name with consumers.
 
-Nếu cần deserialize lại payload, ID được sinh phải có mặt trong JSON và các reference phải dùng đúng giá trị đó. Không lấy sequence ID trong một document làm khóa để tra cứu entity ở lần gọi API sau.
+If you need to deserialize the payload back, the generated ID must be present in the JSON and references must use that exact value. Do not take a sequence ID from one document as a key to look up an entity in a later API call.
 
-## 5. Object ID được ghi như thế nào?
+## 5. How are object IDs written?
 
-Mặc định, khi object được serialize lần đầu, Jackson ghi đầy đủ object cùng ID. Khi gặp lại object đã được nhận diện, nó ghi ID thay cho object.
+By default, when an object is serialized for the first time, Jackson writes the full object along with its ID. When encountering an already-identified object again, it writes the ID in place of the object.
 
-Ví dụ cùng một Address được tham chiếu từ hai đơn hàng:
+For example, the same `Address` referenced from two orders:
 
 ~~~java
 Address sharedAddress = new Address();
@@ -281,7 +281,7 @@ second.id = 102L;
 second.shippingAddress = sharedAddress;
 ~~~
 
-Nếu Address dùng @JsonIdentityInfo với PropertyGenerator, JSON có thể biểu diễn:
+If `Address` uses `@JsonIdentityInfo` with `PropertyGenerator`, JSON can represent it as:
 
 ~~~json
 [
@@ -299,27 +299,27 @@ Nếu Address dùng @JsonIdentityInfo với PropertyGenerator, JSON có thể bi
 ]
 ~~~
 
-Địa chỉ được ghi đầy đủ lần đầu. Lần tham chiếu thứ hai chỉ cần ID.
+The address is written in full the first time. The second reference needs only the ID.
 
-Điều này có thể giảm kích thước payload đáng kể khi object dùng chung xuất hiện ở nhiều vị trí. Nó cũng giúp deserializer liên kết các vị trí về cùng một instance thay vì tạo các bản sao độc lập, miễn là tham chiếu được giải quyết trong cùng quá trình binding.
+This can significantly reduce payload size when shared objects appear in many places. It also enables the deserializer to link positions to the same instance instead of creating independent copies, provided references are resolved within the same binding pass.
 
-### 5.1. Identity dựa trên object graph, không phải equals()
+### 5.1. Identity is based on object graph, not equals()
 
-Cần phân biệt object identity với equals/hashCode.
+Object identity must be distinguished from `equals`/`hashCode`.
 
-Hai instance có thể có cùng dữ liệu và equals() trả true, nhưng vẫn là hai object khác nhau trong bộ nhớ. Ngược lại, cùng một instance có thể xuất hiện ở nhiều property.
+Two instances can have identical data and `equals()` returning `true`, yet still be two different objects in memory. Conversely, the same instance can appear across multiple properties.
 
-Jackson dùng cơ chế object ID để quản lý tham chiếu theo generator và ID được cấu hình. Không nên dựa vào equals() để suy luận rằng hai object sẽ tự động được gộp thành một identity.
+Jackson uses its object ID mechanism to manage references according to the configured generator and ID. Do not rely on `equals()` to infer that two objects will automatically be merged into a single identity.
 
-Nếu tạo hai instance User riêng biệt nhưng cùng ID 1, đó là xung đột định danh trong graph chứ không phải cách hợp lệ để biểu diễn hai object độc lập. Hãy bảo đảm mỗi ID đại diện duy nhất cho một object trong scope.
+If you create two separate `User` instances both having ID `1`, that is an identity conflict in the graph rather than a valid way to represent two independent objects. Ensure each ID uniquely represents one object within the scope.
 
-## 6. Dùng @JsonIdentityReference(alwaysAsId = true)
+## 6. Using @JsonIdentityReference(alwaysAsId = true)
 
-@JsonIdentityInfo quy định object có identity. @JsonIdentityReference có thể thay đổi cách một property tham chiếu object đó được serialize.
+`@JsonIdentityInfo` specifies that an object has identity. `@JsonIdentityReference` can change how a property referencing that object is serialized.
 
-Khi đặt alwaysAsId = true, property luôn được biểu diễn bằng ID, kể cả khi object chưa được ghi đầy đủ tại vị trí đó.
+When `alwaysAsId = true` is set, the property is always represented as an ID, even if the object has not yet been written in full at that position.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class OrderSummary {
@@ -330,7 +330,7 @@ public class OrderSummary {
 }
 ~~~
 
-Customer cần có @JsonIdentityInfo:
+`Customer` must have `@JsonIdentityInfo`:
 
 ~~~java
 @JsonIdentityInfo(
@@ -344,7 +344,7 @@ public class Customer {
 }
 ~~~
 
-OrderSummary có thể serialize thành:
+`OrderSummary` can serialize to:
 
 ~~~json
 {
@@ -353,34 +353,34 @@ OrderSummary có thể serialize thành:
 }
 ~~~
 
-Thay vì nhúng toàn bộ Customer.
+Instead of embedding the entire `Customer`.
 
-### 6.1. Chỉ dùng alwaysAsId khi consumer có thể giải quyết ID
+### 6.1. Only use alwaysAsId when consumers can resolve the ID
 
-Khi alwaysAsId = true, payload có thể chỉ chứa một ID mà không có object definition đầy đủ ở nơi khác trong document.
+With `alwaysAsId = true`, the payload may contain only an ID without a full object definition elsewhere in the document.
 
-Điều đó có nghĩa deserializer cần có object tương ứng đã được đăng ký trong cùng graph hoặc có resolver tùy chỉnh có khả năng tìm object. Nếu không có definition hoặc resolver phù hợp, Jackson không thể tự đoán Customer#7 là ai.
+This means the deserializer needs the corresponding object already registered in the same graph or a custom resolver capable of finding the object. Without an appropriate definition or resolver, Jackson cannot guess who `Customer#7` is.
 
-Không nên bật alwaysAsId trên mọi property chỉ để JSON ngắn hơn. Hãy bảo đảm hợp đồng chỉ rõ nguồn cung cấp object definition và cơ chế resolve.
+Do not enable `alwaysAsId` on every property merely to shorten JSON. Ensure the contract clearly specifies the source providing the object definition and the resolution mechanism.
 
-### 6.2. Mặc định và alwaysAsId khác nhau
+### 6.2. Difference between default and alwaysAsId
 
-| Cách dùng | Lần đầu gặp object | Tham chiếu lặp |
+| Usage | First encounter with object | Repeated reference |
 |---|---|---|
-| Chỉ @JsonIdentityInfo | Ghi object đầy đủ và ID | Ghi ID |
-| @JsonIdentityReference(alwaysAsId = true) | Ghi ID | Ghi ID |
-| Không dùng identity | Ghi object theo property thông thường | Có thể lặp dữ liệu hoặc gặp vòng tham chiếu |
+| `@JsonIdentityInfo` only | Writes full object and ID | Writes ID |
+| `@JsonIdentityReference(alwaysAsId = true)` | Writes ID | Writes ID |
+| Without identity | Writes object by normal properties | May duplicate data or hit reference cycles |
 
-@JsonIdentityReference có thể đặt trên property cụ thể để một quan hệ luôn là ID, trong khi các vị trí khác vẫn có thể ghi object đầy đủ lần đầu.
+`@JsonIdentityReference` can be placed on a specific property so one relationship is always an ID, while other locations can still write the full object on first encounter.
 
-## 7. Deserialize object và tham chiếu ID
+## 7. Deserializing objects and ID references
 
-Khi đọc JSON có identity, Jackson phải thực hiện hai việc:
+When reading JSON with identity, Jackson must perform two tasks:
 
-1. Khi gặp object đầy đủ, tạo instance và đăng ký object ID.
-2. Khi gặp giá trị ID ở vị trí tham chiếu, tìm instance đã đăng ký và gán vào property.
+1. Upon encountering a full object, create the instance and register its object ID.
+2. Upon encountering an ID value at a reference position, find the registered instance and assign it to the property.
 
-Ví dụ JSON:
+Example JSON:
 
 ~~~json
 {
@@ -406,13 +406,13 @@ Order order = user.orders.get(0);
 assertSame(user, order.owner);
 ~~~
 
-assertSame kiểm tra hai tham chiếu trỏ tới đúng cùng một instance Java. Đây là điều khác với assertEquals, vốn chỉ kiểm tra equality theo equals().
+`assertSame` checks that two references point to the exact same Java instance. This differs from `assertEquals`, which only checks equality via `equals()`.
 
-Nếu identity được cấu hình đúng và reference được giải quyết trong cùng quá trình deserialize, Order.owner trỏ lại User đã tạo ở root.
+If identity is configured properly and references are resolved within the same deserialization pass, `Order.owner` points back to the `User` created at the root.
 
-### 7.1. Tham chiếu phải có object definition
+### 7.1. References must have an object definition
 
-Một JSON chỉ có:
+A JSON document containing only:
 
 ~~~json
 {
@@ -420,34 +420,34 @@ Một JSON chỉ có:
 }
 ~~~
 
-không đủ để tạo Customer nếu không có object definition hoặc resolver cung cấp Customer#7.
+is not enough to construct a `Customer` if there is no object definition or resolver providing `Customer#7`.
 
-Jackson có thể báo lỗi unresolved object ID khi không tìm được ID tương ứng. Đây là hành vi đúng: một tham chiếu không có đích không thể trở thành object hợp lệ một cách tự động.
+Jackson can report an unresolved object ID error when the corresponding ID cannot be found. This is the right behavior: a reference without a target cannot automatically become a valid object.
 
-Nếu API chỉ muốn truyền customerId để service truy vấn database, hãy dùng DTO có field customerId thay vì giả định @JsonIdentityInfo sẽ tự tải entity.
+If the API merely wants to pass `customerId` for the service to query the database, use a DTO with a `customerId` field instead of assuming `@JsonIdentityInfo` will load the entity on its own.
 
-### 7.2. Tham chiếu xuất hiện trước object definition
+### 7.2. References appearing before object definitions
 
-Một số cấu trúc graph có thể gặp reference trước object đầy đủ. Jackson có hỗ trợ cơ chế deferred resolution cho một số forward reference trong quá trình databind, nhưng khả năng xử lý phụ thuộc ngữ cảnh property/container và resolver.
+Some graph structures may encounter a reference before the full object. Jackson supports a deferred resolution mechanism for certain forward references during databinding, though handling capability depends on property/container context and the resolver.
 
-Không nên dựa vào forward reference một cách tùy tiện. Cách đơn giản và dễ tương thích hơn là serialize object definition trước các reference đến nó. Nếu hợp đồng bắt buộc cho phép thứ tự tùy ý, hãy viết test cho đúng cấu trúc và phiên bản Jackson đang sử dụng.
+Do not rely on forward references arbitrarily. A simpler and more compatible approach is serializing object definitions before references to them. If the contract must allow arbitrary ordering, write tests for the exact structures and Jackson version in use.
 
-Nếu ID vẫn chưa được định nghĩa khi quá trình deserialize hoàn tất, lỗi unresolved reference có thể xảy ra.
+If an ID remains undefined when deserialization completes, an unresolved reference error may occur.
 
-## 8. ObjectIdResolver và phạm vi giải quyết ID
+## 8. ObjectIdResolver and ID resolution scope
 
-Jackson dùng ObjectIdResolver để quản lý việc liên kết ID với object trong quá trình deserialize.
+Jackson uses `ObjectIdResolver` to manage linking IDs to objects during deserialization.
 
-Resolver mặc định thường phù hợp với object graph trong một lần đọc JSON. Nó không phải repository và không tự gọi database.
+The default resolver is usually suitable for object graphs within a single JSON read. It is not a repository and does not automatically call the database.
 
-Một resolver có thể:
+A resolver can:
 
-- Lưu mapping từ object ID đến instance đã tạo.
-- Kiểm tra ID trùng.
-- Tra cứu tham chiếu trong phạm vi deserialize.
-- Định nghĩa chính sách bind/resolve theo hợp đồng.
+- Store mappings from object IDs to created instances.
+- Check for duplicate IDs.
+- Look up references within the deserialization scope.
+- Define bind/resolve policies per the contract.
 
-@JsonIdentityInfo cho phép chỉ định resolver:
+`@JsonIdentityInfo` allows specifying a resolver:
 
 ~~~java
 @JsonIdentityInfo(
@@ -462,38 +462,38 @@ public class Customer {
 }
 ~~~
 
-Trong phần lớn trường hợp, resolver mặc định đủ dùng. Chỉ triển khai resolver riêng khi có yêu cầu rõ ràng, chẳng hạn liên kết với một identity map được quản lý trong một phiên xử lý.
+In most cases, the default resolver suffices. Implement a custom resolver only when there is a clear requirement, such as linking with an identity map managed across a processing session.
 
-### 8.1. Vì sao resolver không phải ORM?
+### 8.1. Why is a resolver not an ORM?
 
-Giả sử JSON chứa customer ID 7. ObjectIdResolver mặc định không có nghĩa là Jackson sẽ gọi:
+Suppose JSON contains customer ID `7`. The default `ObjectIdResolver` does not mean Jackson will call:
 
 ~~~java
 customerRepository.findById(7L)
 ~~~
 
-Jackson không biết repository, transaction hay quy tắc authorization của ứng dụng. Identity resolver chỉ giải quyết mối liên hệ giữa ID và object theo cơ chế Jackson được cấu hình.
+Jackson knows nothing about your repositories, transactions, or authorization rules. An identity resolver only resolves associations between IDs and objects according to the configured Jackson mechanism.
 
-Nếu muốn ID trong JSON tham chiếu tới entity đã lưu, hãy dùng DTO chứa ID rồi thực hiện lookup ở service:
+If you want IDs in JSON to reference persisted entities, use a DTO containing the ID and perform the lookup in the service:
 
 ~~~java
 public record OrderRequest(Long customerId, List<OrderLineRequest> lines) {}
 ~~~
 
-Service có thể kiểm tra quyền truy cập và tìm Customer:
+The service can check permissions and find the `Customer`:
 
 ~~~java
 Customer customer = customerRepository.findById(request.customerId())
     .orElseThrow(CustomerNotFoundException::new);
 ~~~
 
-Cách này giữ database access và authorization ở tầng nghiệp vụ.
+This keeps database access and authorization in the business layer.
 
-## 9. Identity trong nhiều loại object
+## 9. Identity across multiple object types
 
-Khi graph có nhiều loại entity cùng dùng ID số, hãy định nghĩa identity namespace rõ ràng.
+When a graph has multiple entity types using numeric IDs, define clear identity namespaces.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonIdentityInfo(
@@ -517,17 +517,17 @@ public class Product {
 }
 ~~~
 
-Customer#10 và Product#10 là hai object khác nhau. Scope giúp phân biệt hai không gian định danh.
+`Customer#10` and `Product#10` are two different objects. Scope helps distinguish the two identifier spaces.
 
-Trong một hierarchy kế thừa, cần quyết định identity được định nghĩa ở base class hay từng subtype. Nếu mọi subtype chia sẻ một ID namespace, có thể dùng scope chung. Nếu mỗi subtype có ID riêng, hãy thiết kế scope và generator tương ứng.
+In an inheritance hierarchy, decide whether identity is defined on the base class or each subtype. If all subtypes share an ID namespace, a common scope can be used. If each subtype has its own IDs, design scopes and generators accordingly.
 
-Không nên gắn identity annotations tùy tiện ở cả base và subtype với các quy tắc xung đột. Hãy kiểm tra chính xác kiểu khai báo của property và kiểu runtime của instance trong test.
+Do not place identity annotations arbitrarily on both base and subtypes with conflicting rules. Verify the exact declared property types and runtime instance types in tests.
 
-## 10. Identity và quan hệ hai chiều trong domain model
+## 10. Identity and bidirectional relationships in domain models
 
-Một ví dụ thường gặp là Parent có danh sách Child, Child có tham chiếu ngược Parent.
+A common example is `Parent` having a list of `Child` objects, and `Child` having a back reference to `Parent`.
 
-Không có identity, object graph có chu trình:
+Without identity, the object graph has a cycle:
 
 ~~~text
 Parent
@@ -537,7 +537,7 @@ Parent
                          +---- parent ----> Parent
 ~~~
 
-Với identity:
+With identity:
 
 ~~~java
 @JsonIdentityInfo(
@@ -563,7 +563,7 @@ public class Child {
 }
 ~~~
 
-JSON có thể là:
+JSON can be:
 
 ~~~json
 {
@@ -584,54 +584,54 @@ JSON có thể là:
 }
 ~~~
 
-Parent được ghi đầy đủ ở root. Mỗi Child ghi đầy đủ ở lần đầu; parent của child là ID 1.
+`Parent` is written in full at the root. Each `Child` is written in full on its first encounter; the child's `parent` is ID `1`.
 
-Cơ chế này giữ được liên kết ngược mà không cần lặp toàn bộ Parent bên trong từng Child.
+This mechanism preserves the back link without repeating the entire `Parent` inside each `Child`.
 
-## 11. So sánh @JsonIdentityInfo với managed/back reference
+## 11. Comparing @JsonIdentityInfo with managed/back references
 
-Jackson còn có @JsonManagedReference và @JsonBackReference để xử lý quan hệ hai chiều dạng parent-child.
+Jackson also has `@JsonManagedReference` and `@JsonBackReference` for handling bidirectional parent-child relationships.
 
-| Cơ chế | Cách biểu diễn | Giữ shared identity tổng quát? | JSON reference bằng ID? |
-|---|---|---:|---:|
-| @JsonIdentityInfo | Object đầy đủ lần đầu, sau đó tham chiếu bằng ID | Có | Có |
-| @JsonManagedReference / @JsonBackReference | Serialize phía managed, bỏ phía back | Không phải mục tiêu chính | Không |
-| @JsonIgnore | Bỏ property được đánh dấu | Không | Không |
-| DTO chỉ chứa ID | Ứng dụng tự thiết kế liên kết | Tùy mô hình | Có thể |
+| Mechanism | Representation | Preserves general shared identity? | ID-based JSON references? |
+|---|---|---|---|
+| `@JsonIdentityInfo` | Full object first time, then ID reference | Yes | Yes |
+| `@JsonManagedReference` / `@JsonBackReference` | Serializes managed side, omits back side | Not the primary goal | No |
+| `@JsonIgnore` | Omits annotated property | No | No |
+| ID-only DTO | Application designs links explicitly | Model-dependent | Possible |
 
-Managed/back reference phù hợp với một quan hệ cha-con có hướng: parent chứa children, còn child không cần serialize parent ngược lại. Khi deserialize, Jackson có thể gán lại liên kết back reference.
+Managed/back references suit a directional parent-child relationship: parent contains children, while child does not need to serialize parent back. On deserialization, Jackson can re-establish the back-reference link.
 
-@JsonIdentityInfo phù hợp hơn khi cần giữ nhiều tham chiếu, object dùng chung ở nhiều vị trí hoặc graph có chu trình phức tạp hơn.
+`@JsonIdentityInfo` is better suited when preserving multiple references, objects shared across multiple positions, or graphs with more complex cycles.
 
-@JsonIgnore đơn giản nhất nếu quan hệ ngược không cần xuất hiện trong API. DTO có ID tường minh thường dễ kiểm soát nhất cho API công khai, vì consumer không phải hiểu quy tắc object identity của Jackson.
+`@JsonIgnore` is simplest if the reverse relationship does not need to appear in the API. DTOs with explicit IDs are usually easiest to control for public APIs, since consumers do not have to understand Jackson's object identity rules.
 
-## 12. Identity không phải cách thay thế DTO API
+## 12. Identity is not a substitute for API DTOs
 
-Có thể dùng @JsonIdentityInfo trên JPA entity để tránh lặp dữ liệu, nhưng điều đó không có nghĩa entity graph là hợp đồng API tốt.
+You can use `@JsonIdentityInfo` on JPA entities to avoid duplicating data, but that does not mean an entity graph makes a good API contract.
 
-Một entity có thể chứa:
+An entity may contain:
 
-- Lazy collection.
-- Proxy do ORM tạo.
-- Quan hệ nội bộ không được phép công khai.
-- Field nhạy cảm.
-- Quan hệ rất lớn hoặc có thể tải vô hạn.
-- Vòng đời gắn với persistence context.
+- Lazy collections.
+- ORM-generated proxies.
+- Internal relationships not permitted for public exposure.
+- Sensitive fields.
+- Very large or potentially unboundedly loaded relationships.
+- Lifecycles tied to the persistence context.
 
-Serialize trực tiếp entity có identity vẫn có thể kích hoạt lazy loading, lộ field hoặc tạo payload quá lớn. Jackson không thay thế việc thiết kế DTO và kiểm soát dữ liệu được phép công bố.
+Directly serializing entities with identity can still trigger lazy loading, leak fields, or produce oversized payloads. Jackson does not replace DTO design and output data governance.
 
-Với API công khai, thường nên:
+For public APIs, it is usually better to:
 
-1. Chọn dữ liệu được phép trả về.
-2. Tạo DTO response.
-3. Dùng ID scalar cho quan hệ cần liên kết.
-4. Chỉ dùng @JsonIdentityInfo nếu consumer thực sự cần object graph có identity trong cùng payload.
+1. Select the data allowed to be returned.
+2. Create response DTOs.
+3. Use scalar IDs for relationships needing links.
+4. Use `@JsonIdentityInfo` only if consumers truly need an identity-preserving object graph within the same payload.
 
-## 13. Identity và tham chiếu giữa nhiều JSON document
+## 13. Identity and references across multiple JSON documents
 
-Mặc định, object ID được quản lý trong phạm vi một lần serialize/deserialize và resolver/context tương ứng. Không nên giả định một ID trong file A sẽ tự động tham chiếu tới object được khai báo trong file B.
+By default, object IDs are managed within the scope of a single serialization/deserialization pass and its corresponding resolver/context. Do not assume an ID in File A will automatically reference an object declared in File B.
 
-Ví dụ hai payload độc lập:
+Example of two independent payloads:
 
 File A:
 ~~~json
@@ -648,49 +648,49 @@ File B:
 }
 ~~~
 
-Nếu đọc File B trong một lần deserialize riêng, Jackson không tự biết Customer#7 từ File A. Muốn giải quyết tham chiếu liên tài liệu, ứng dụng phải có một cơ chế ngoài như:
+If File B is read in a separate deserialization pass, Jackson does not know about `Customer#7` from File A. To resolve cross-document references, the application must have an external mechanism such as:
 
-- DTO chứa customerId rồi service tra cứu.
-- Registry/identity map được quản lý theo phiên.
-- Custom ObjectIdResolver với lifecycle và nguồn dữ liệu rõ.
-- API trả đầy đủ object ở nơi cần thiết.
+- A DTO containing `customerId` that the service looks up.
+- A session-managed registry/identity map.
+- A custom `ObjectIdResolver` with clear lifecycle and data source.
+- An API returning the full object where needed.
 
-Đừng coi @JsonIdentityInfo là cơ chế liên kết toàn cục giữa các request hoặc giữa các file.
+Do not treat `@JsonIdentityInfo` as a global linking mechanism across requests or files.
 
-## 14. Khi nào dùng generator tự sinh và khi nào dùng property ID?
+## 14. When to use generated IDs vs. property IDs?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Entity đã có khóa ổn định | PropertyGenerator |
-| DTO graph tạm thời không có ID | IntSequenceGenerator hoặc UUIDGenerator |
-| Consumer cần tham chiếu lại object trong cùng payload | @JsonIdentityInfo |
-| Consumer chỉ cần database key để gọi API khác | DTO chứa ID scalar |
-| ID trùng giữa các loại object | Đặt scope/namespace riêng |
-| Cần object luôn xuất thành ID | @JsonIdentityReference(alwaysAsId = true) với resolver/definition rõ |
-| Cần tham chiếu giữa nhiều document | Resolver hoặc lookup do ứng dụng quản lý |
+| Entity already has a stable key | `PropertyGenerator` |
+| Temporary DTO graph without IDs | `IntSequenceGenerator` or `UUIDGenerator` |
+| Consumer needs to reference objects within the same payload | `@JsonIdentityInfo` |
+| Consumer only needs database key to call another API | DTO containing scalar ID |
+| Colliding IDs across object types | Set distinct scope/namespace |
+| Need object always emitted as ID | `@JsonIdentityReference(alwaysAsId = true)` with clear resolver/definition |
+| Need references across multiple documents | Application-managed resolver or lookup |
 
-PropertyGenerator thường phù hợp với entity có ID ổn định. Generator tự sinh phù hợp khi chỉ cần ID nội bộ cho một lần serialize. Nếu ID được consumer lưu lại hoặc dùng qua nhiều API, cần mã định danh ổn định do hợp đồng quản lý.
+`PropertyGenerator` is usually suitable for entities with stable IDs. Auto-generating generators fit when internal IDs are only needed for one serialization pass. If IDs are stored by consumers or reused across APIs, stable contract-managed identifiers are required.
 
-## 15. Những lỗi thường gặp khi dùng JsonIdentityInfo
+## 15. Common pitfalls when using JsonIdentityInfo
 
-| Lỗi | Nguyên nhân | Hướng xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Không tìm thấy object ID khi deserialize | Có reference nhưng không có object definition hoặc resolver | Đưa definition vào graph hoặc cung cấp resolver phù hợp |
-| Hai object bị liên kết nhầm | ID trùng trong cùng scope | Bảo đảm ID duy nhất và tách scope |
-| ID property không được tìm thấy | Sai tên property hoặc property không được Jackson nhìn thấy | Kiểm tra tên, getter/field và annotation |
-| Reference xuất hiện trước definition gây lỗi | Forward reference không được giải quyết trong ngữ cảnh đó | Sắp xếp definition trước hoặc test resolver/context |
-| JSON có scalar ID nhưng consumer mong object | Hợp đồng reference chưa được thể hiện trong DTO | Dùng identity-aware base type hoặc DTO chứa ID |
-| Payload chỉ có ID nhưng không có object | alwaysAsId được bật mà không có resolver/definition | Chỉ dùng khi consumer có nguồn resolve |
-| ID sequence thay đổi giữa các lần export | Generator sinh ID tạm thời | Dùng property ID ổn định nếu cần persistence |
-| Entity graph tải quá nhiều dữ liệu | Serialize trực tiếp entity/proxy | Dùng DTO và kiểm soát fetch |
-| @JsonIdentityInfo không giải quyết tham chiếu liên file | Resolver mặc định chỉ có phạm vi context | Dùng lookup hoặc resolver có lifecycle rõ |
-| Vòng lặp vẫn xảy ra ở kiểu khác | Chỉ một số type có identity | Xác định mọi type trong chu trình cần identity hoặc dùng DTO |
+| Object ID not found on deserialization | Reference present without object definition or resolver | Include definition in graph or provide suitable resolver |
+| Two objects linked incorrectly | Duplicate IDs in the same scope | Ensure unique IDs and separate scopes |
+| ID property not found | Wrong property name or property invisible to Jackson | Check name, getter/field, and annotations |
+| Reference before definition causes failure | Forward reference unsupported in that context | Place definition first or test resolver/context |
+| JSON has scalar ID while consumer expects object | Reference contract not reflected in DTO | Use identity-aware base type or DTO with ID |
+| Payload has only ID without object | `alwaysAsId` enabled without resolver/definition | Use only when consumer has resolution source |
+| Sequence IDs change across exports | Generator creates temporary IDs | Use stable property ID if persistence is needed |
+| Entity graph loads too much data | Directly serializing entities/proxies | Use DTOs and control fetching |
+| `@JsonIdentityInfo` fails to resolve cross-file refs | Default resolver is context-scoped only | Use lookup or resolver with clear lifecycle |
+| Loop still happens in another type | Only some types have identity | Identify all types in cycle needing identity or use DTOs |
 
-## 16. Kiểm thử serialization và object identity
+## 16. Testing serialization and object identity
 
-Không chỉ kiểm tra JSON có đúng nội dung. Cần kiểm tra object reference sau deserialize có trỏ về cùng instance hay không.
+Do not only test that JSON has the right content. Verify whether object references after deserialization point to the same instance.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -716,9 +716,9 @@ void preservesBackReferenceUsingObjectIdentity() throws Exception {
 }
 ~~~
 
-assertSame là kiểm tra quan trọng: nó xác nhận Jackson đã liên kết Order.owner về đúng instance User ở root.
+`assertSame` is the critical check: it confirms Jackson linked `Order.owner` back to the exact `User` instance at the root.
 
-### 16.1. Test ID được ghi đúng
+### 16.1. Testing IDs are written properly
 
 ~~~java
 @Test
@@ -745,60 +745,59 @@ void writesObjectIdAndReference() throws Exception {
 }
 ~~~
 
-Test này xác nhận reference được biểu diễn bằng scalar ID theo hợp đồng đã chọn.
+This test confirms the reference is represented by a scalar ID per the chosen contract.
 
-### 16.2. Test ID trùng và reference không tồn tại
+### 16.2. Testing duplicate IDs and nonexistent references
 
-Nên kiểm thử:
+You should test:
 
-- Hai object khác nhau dùng cùng ID trong một scope.
-- Reference trỏ tới ID không được định nghĩa.
-- ID null hoặc thiếu khi dùng PropertyGenerator.
-- Cùng ID ở hai scope khác nhau.
-- Forward reference nếu hợp đồng cho phép.
-- Identity trong List và Map.
-- alwaysAsId khi object definition xuất hiện ở vị trí khác.
-- Resolver tùy chỉnh nếu có.
+- Two different objects using the same ID within one scope.
+- A reference pointing to an undefined ID.
+- Null or missing ID when using `PropertyGenerator`.
+- The same ID across two different scopes.
+- Forward references if the contract allows them.
+- Identity inside `List` and `Map`.
+- `alwaysAsId` when the object definition appears at another location.
+- Custom resolvers if present.
 
-### 16.3. Test round-trip chưa đủ
+### 16.3. Round-trip tests alone are not enough
 
-Một bài test serialize rồi deserialize thành công chưa chứng minh payload phù hợp với client. Hãy kiểm tra JSON literal hoặc cấu trúc JsonNode:
+A test that serializes and deserializes successfully does not prove the payload suits clients. Inspect literal JSON or `JsonNode` structure:
 
-- Lần đầu object được ghi đầy đủ.
-- Reference sau đó là ID.
-- Tên property ID đúng.
-- Giá trị ID có kiểu mong muốn.
-- Không có field nội bộ bị xuất ra ngoài.
-- Các quan hệ được liên kết lại bằng assertSame.
+- First occurrence writes the full object.
+- Subsequent references are IDs.
+- ID property name is correct.
+- ID value has the expected type.
+- No internal fields are leaked externally.
+- Relationships are linked back using `assertSame`.
 
-## 17. Quy trình thiết kế object identity cho một graph
+## 17. Workflow for designing object identity for a graph
 
-1. Xác định graph có chu trình hoặc nhiều property dùng chung một object không.
-2. Xác định consumer có cần giữ shared identity sau deserialize không.
-3. Nếu chỉ cần liên kết bằng database key, cân nhắc DTO chứa ID thay vì object graph.
-4. Chọn ID property ổn định hoặc generator tạm thời.
-5. Đặt @JsonIdentityInfo trên các kiểu cần nhận diện.
-6. Chọn scope phù hợp để tránh trùng ID giữa các loại object.
-7. Xác định reference mặc định hay luôn là ID bằng @JsonIdentityReference.
-8. Xác định object definition xuất hiện ở đâu và cách resolve reference.
-9. Chọn resolver mặc định hoặc custom resolver theo lifecycle rõ ràng.
-10. Test chu trình, shared reference, missing ID, duplicate ID và forward reference.
-11. Kiểm tra payload có phù hợp với schema công khai và giới hạn dữ liệu được phép xuất không.
+1. Determine whether the graph has cycles or multiple properties sharing an object.
+2. Determine whether consumers need shared identity preserved after deserialization.
+3. If only database-key linking is needed, consider DTOs containing IDs instead of an object graph.
+4. Choose a stable ID property or a temporary generator.
+5. Place `@JsonIdentityInfo` on types needing identification.
+6. Choose appropriate scopes to avoid ID collisions across object types.
+7. Decide between default references or always-as-ID using `@JsonIdentityReference`.
+8. Define where object definitions appear and how references are resolved.
+9. Choose the default resolver or a custom resolver with a clear lifecycle.
+10. Test cycles, shared references, missing IDs, duplicate IDs, and forward references.
+11. Verify the payload fits the public schema and data-exposure limits.
 
-## 18. Nguyên tắc nên giữ
+## 18. Principles to uphold
 
-- Dùng @JsonIdentityInfo khi cần biểu diễn object identity trong một graph JSON.
-- PropertyGenerator phù hợp khi object có ID ổn định và duy nhất.
-- Generator sequence/UUID tạo ID phục vụ graph serialize, không tự trở thành khóa database.
-- Scope giúp phân biệt các không gian ID.
-- Lần đầu object xuất hiện thường được ghi đầy đủ; tham chiếu sau có thể được ghi bằng ID.
-- @JsonIdentityReference(alwaysAsId = true) ép một property luôn xuất ID; consumer phải có nguồn resolve.
-- Deserialize cần object definition hoặc resolver cho mỗi reference.
-- Resolver mặc định không tự truy vấn database và không liên kết nhiều document độc lập.
-- Dùng assertSame để kiểm tra identity sau deserialize.
-- So sánh với managed/back reference, @JsonIgnore và DTO có ID trước khi chọn cơ chế.
-- Không serialize trực tiếp toàn bộ entity graph chỉ vì đã có identity annotation.
-- Xem tên và kiểu ID là một phần hợp đồng JSON nếu client nhìn thấy chúng.
+- Use `@JsonIdentityInfo` when you need to represent object identity within a JSON graph.
+- `PropertyGenerator` fits when objects have stable, unique IDs.
+- Sequence/UUID generators create IDs for graph serialization; they do not automatically become database keys.
+- Scope helps separate ID spaces.
+- The first occurrence of an object is usually written in full; later references can be written as IDs.
+- `@JsonIdentityReference(alwaysAsId = true)` forces a property to always emit an ID; consumers must have a resolution source.
+- Deserialization requires an object definition or resolver for every reference.
+- The default resolver does not automatically query databases or link across multiple independent documents.
+- Use `assertSame` to verify identity after deserialization.
+- Compare against managed/back references, `@JsonIgnore`, and ID-based DTOs before choosing a mechanism.
+- Do not directly serialize the entire entity graph just because identity annotations are present.
+- Treat ID names and types as part of the JSON contract if clients observe them.
 
-@JsonIdentityInfo giúp Jackson biểu diễn một đồ thị object có chia sẻ tham chiếu hoặc chu trình bằng cách gắn ID cho object và dùng ID đó ở các lần tham chiếu tiếp theo. Cơ chế này phù hợp khi consumer cần giữ liên kết giữa các object trong cùng payload. Hãy chọn ID và scope rõ ràng, bảo đảm mọi reference có thể được resolve, và phân biệt identity của Jackson với khóa persistence hoặc ID dùng để tra cứu qua nhiều request.
-
+`@JsonIdentityInfo` enables Jackson to represent an object graph with shared references or cycles by attaching an ID to objects and using that ID on subsequent references. This mechanism fits when consumers need to preserve links between objects within the same payload. Choose IDs and scopes clearly, ensure all references can be resolved, and distinguish Jackson identity from persistence keys or IDs used for lookups across requests.

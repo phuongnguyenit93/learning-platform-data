@@ -1,71 +1,71 @@
-# Quản lý trường thời gian và dấu vết thay đổi theo cách có thể kiểm thử
+# Managing Timestamps and Audit Trails in a Testable Way
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Sự kiện vòng đời
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Lifecycle Events
 
-Một ứng dụng lưu trữ dữ liệu bằng JPA thường cần biết **bản ghi được tạo khi nào, thay đổi lần cuối khi nào, ai tạo và ai sửa**. Những trường như `createdAt`, `updatedAt`, `createdBy` và `updatedBy` tưởng chừng chỉ cần gọi `Instant.now()` trong `@PrePersist` hoặc `@PreUpdate`. Tuy nhiên, một hệ thống thực tế phải giải quyết nhiều vấn đề hơn:
+Applications storing data with JPA commonly need to know **when a record was created, when it was last modified, who created it, and who modified it**. Fields like `createdAt`, `updatedAt`, `createdBy`, and `updatedBy` might appear to need nothing more than calling `Instant.now()` in `@PrePersist` or `@PreUpdate`. However, a real-world system must solve much more:
 
-- Đồng hồ trong ứng dụng có thể khác đồng hồ database; test không nên phụ thuộc thời gian thật.
-- Callback có thể chạy ở thời điểm `flush()`, **không phải thời điểm commit thành công**.
-- `@PreUpdate` không có nghĩa “mọi lần gọi repository.save()”; nó gắn với một hoạt động UPDATE thực tế theo lifecycle của provider.
-- JPQL bulk update, native SQL, triggers và writers bên ngoài có thể **bỏ qua callback JPA**.
-- Security principal có thể không tồn tại trong scheduled job hoặc asynchronous worker.
-- Hai giao dịch cập nhật cùng entity cần cơ chế concurrency control; `updatedAt` không thay thế `@Version`.
-- Một cặp “người sửa cuối/thời điểm sửa cuối” **không phải toàn bộ lịch sử thay đổi**, và callback “sau UPDATE” cũng **không phải sau COMMIT**.
-- Muốn kiểm thử chính xác, cần một nguồn thời gian có thể thay thế (`Clock`), một nguồn actor có hợp đồng rõ ràng và phép thử persistence thật có `flush`/`clear`.
+- The application's clock may differ from the database's clock; tests must not depend on wall-clock time.
+- Callbacks can run at `flush()`, **not at successful commit**.
+- `@PreUpdate` does not mean "every call to `repository.save()`"; it is tied to an actual UPDATE operation in the provider's lifecycle.
+- JPQL bulk updates, native SQL, triggers, and external writers can **bypass JPA callbacks**.
+- A security principal may be absent in scheduled jobs or asynchronous workers.
+- Two transactions updating the same entity require concurrency control; `updatedAt` does not replace `@Version`.
+- A pair of "last modifier / last modified time" fields **is not a full change history**, and an "after UPDATE" callback is **not after COMMIT**.
+- Reliable testing requires a replaceable time source (`Clock`), an actor source with a clear contract, and real persistence tests using `flush`/`clear`.
 
-Bài học này xây dựng một chiến lược audit có thể kiểm thử ở cả mức unit và integration: xác định semantics trước, chọn nơi gán dấu vết phù hợp, tách thời gian và người dùng ra khỏi static global state, rồi chứng minh hành vi qua transaction và database.
+This lesson builds a testable auditing strategy at both unit and integration levels: define semantics first, choose where to stamp audit fields, decouple time and actor from static global state, and verify behavior across transactions and the database.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa chính xác các trường `createdAt`, `updatedAt`, `createdBy` và `updatedBy`.
-2. Phân biệt **last-modified metadata**, **optimistic version**, **audit event/history** và **business event**.
-3. Giải thích lifecycle callbacks `@PrePersist`, `@PreUpdate`, `@PostPersist`, `@PostUpdate`, `@PostLoad` và giới hạn của chúng.
-4. Biết khi nào `@PreUpdate` có thể không chạy vì entity không có thay đổi dẫn tới UPDATE.
-5. Dùng `java.time.Clock` thay cho gọi trực tiếp `Instant.now()` trong logic cần test.
-6. Tách nguồn actor qua một interface để test không phụ thuộc SecurityContext thật.
-7. Triển khai entity và service gán audit metadata **theo một thời điểm cố định trong test**.
-8. Viết unit test không dùng `Thread.sleep()` hay khoảng thời gian phỏng đoán.
-9. Viết integration test với `EntityManager.flush()` và `clear()` để quan sát state persisted.
-10. Kiểm thử create, update, no-op, rollback, bulk update và concurrency conflict.
-11. Dùng `@Column(updatable=false)` phù hợp cho các trường chỉ tạo một lần, đồng thời hiểu giới hạn của mapping.
-12. Hiểu `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy` của Spring Data JPA auditing.
-13. Cung cấp `DateTimeProvider`/`AuditorAware` có thể kiểm thử khi sử dụng Spring Data auditing.
-14. Phân biệt thời điểm do ứng dụng sinh với thời điểm do database default/trigger sinh.
-15. Lựa chọn `Instant`, `OffsetDateTime`, `LocalDateTime`, loại cột SQL và độ chính xác phù hợp.
-16. Hiểu vì sao transaction rollback không được để lại audit event như một thay đổi đã commit.
-17. Biết khi nào cần audit history table, Hibernate Envers, CDC hoặc transactional outbox.
-18. Thiết kế test matrix đủ để phát hiện lỗi “timestamp đúng trên object nhưng sai trong DB”.
-19. Bảo vệ tenant identity, user ID và thông tin nhạy cảm trong metadata.
-20. Ghi lại giới hạn của giải pháp khi có native SQL, migration hoặc external writers.
+1. Define `createdAt`, `updatedAt`, `createdBy`, and `updatedBy` accurately.
+2. Distinguish **last-modified metadata**, **optimistic versions**, **audit events/history**, and **business events**.
+3. Explain lifecycle callbacks `@PrePersist`, `@PreUpdate`, `@PostPersist`, `@PostUpdate`, `@PostLoad`, and their limits.
+4. Recognize when `@PreUpdate` may not run because an entity has no changes leading to an UPDATE.
+5. Use `java.time.Clock` instead of calling `Instant.now()` directly in logic under test.
+6. Decouple the actor source behind an interface so tests do not depend on a real `SecurityContext`.
+7. Implement entities and services that assign audit metadata **at a fixed point in time in tests**.
+8. Write unit tests free of `Thread.sleep()` or guessed time windows.
+9. Write integration tests with `EntityManager.flush()` and `clear()` to inspect persisted state.
+10. Test creation, update, no-op, rollback, bulk update, and concurrency conflicts.
+11. Use `@Column(updatable=false)` appropriately for write-once fields while understanding mapping limits.
+12. Understand Spring Data JPA auditing's `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy`.
+13. Provide testable `DateTimeProvider`/`AuditorAware` beans when using Spring Data auditing.
+14. Distinguish application-generated timestamps from database default/trigger-generated timestamps.
+15. Choose suitable `Instant`, `OffsetDateTime`, `LocalDateTime`, SQL column types, and precision.
+16. Understand why a rolled-back transaction must not leave behind an audit event as a committed change.
+17. Know when an audit history table, Hibernate Envers, CDC, or transactional outbox is required.
+18. Design a test matrix sufficient to catch bugs where "the timestamp looks right on the object, yet wrong in the DB".
+19. Protect tenant identity, user IDs, and sensitive metadata.
+20. Document solution limits when native SQL, migrations, or external writers exist.
 
-## 2. Bắt đầu từ ý nghĩa nghiệp vụ, không bắt đầu từ annotation
+## 2. Start from business meaning, not from annotations
 
-Từ “thời gian thay đổi” có thể chỉ nhiều mốc khác nhau:
+The phrase "modification time" can refer to several distinct moments:
 
-| Trường/mốc | Câu hỏi | Mức bảo đảm nên định nghĩa |
+| Field/milestone | Question | Guarantee to define |
 |---|---|---|
-| `createdAt` | Bản ghi được tạo ở hệ thống vào lúc nào? | Thường một lần, không sửa |
-| `updatedAt` | Lần ghi nghiệp vụ cuối được ghi nhận là lúc nào? | Thay đổi khi có update theo policy |
-| `createdBy` | Actor nào tạo bản ghi? | Actor ID/nguồn tạo có thể audit |
-| `updatedBy` | Actor nào thực hiện thay đổi cuối? | Cần update cùng updatedAt |
-| `version` | Bản ghi đã qua bao nhiêu lần cập nhật có kiểm soát optimistic concurrency? | Dùng `@Version`/lock contract |
-| `deletedAt` | Bản ghi được soft-delete khi nào? | Chỉ khi dùng soft delete |
-| `effectiveAt` | Nghiệp vụ xem thay đổi có hiệu lực từ lúc nào? | Có thể khác thời điểm ghi |
-| `committedAt` | Giao dịch commit thành công lúc nào? | Không thể suy chính xác bằng `@PreUpdate` |
-| Audit event timestamp | Sự kiện thay đổi được ghi nhận khi nào? | Phụ thuộc chính sách event/history |
+| `createdAt` | When was the record created in the system? | Usually set once, immutable |
+| `updatedAt` | When was the last business write recorded? | Changes on updates per policy |
+| `createdBy` | Which actor created the record? | Auditable actor ID/source |
+| `updatedBy` | Which actor performed the last modification? | Must update alongside `updatedAt` |
+| `version` | How many optimistically controlled updates has the record undergone? | Use `@Version`/lock contract |
+| `deletedAt` | When was the record soft-deleted? | Only when soft delete is used |
+| `effectiveAt` | When does the business consider the change effective? | May differ from write time |
+| `committedAt` | When did the transaction commit successfully? | Cannot be deduced accurately via `@PreUpdate` |
+| Audit event timestamp | When was the change event recorded? | Depends on event/history policy |
 
-Một hệ thống có thể cần một số trường này, nhưng chúng **không thay thế nhau**.
+A system may need several of these fields, yet they **do not substitute for one another**.
 
-### 2.1. Một ví dụ dễ nhầm
+### 2.1. An easily confused example
 
-Người dùng nhấn “Lưu” lúc 10:00:00.000. Service kiểm tra dữ liệu trong 300 ms, gán `updatedAt` lúc 10:00:00.300, transaction chờ khóa thêm 500 ms và commit lúc 10:00:00.800.
+A user clicks "Save" at 10:00:00.000. The service validates data for 300 ms, stamps `updatedAt` at 10:00:00.300, the transaction waits 500 ms for a lock, and commits at 10:00:00.800.
 
-Trong trường hợp đó:
+In that case:
 
 ```text
 Action received:     10:00:00.000
@@ -74,11 +74,11 @@ Database flush:      10:00:00.600
 Commit completed:    10:00:00.800
 ```
 
-Nếu trường mang tên `updatedAt` theo hợp đồng “thời điểm ứng dụng chấp nhận thay đổi” thì 10:00:00.300 có thể hợp lý. Nếu hợp đồng yêu cầu **commit timestamp chính xác**, gọi `Clock.instant()` hoặc `@PreUpdate` không đáp ứng yêu cầu ấy.
+If `updatedAt` is defined by contract as "when the application accepted the change", then 10:00:00.300 may be reasonable. If the contract requires the **exact commit timestamp**, calling `Clock.instant()` or `@PreUpdate` cannot satisfy it.
 
-### 2.2. Audit metadata tối thiểu không phải lịch sử đầy đủ
+### 2.2. Minimal audit metadata is not full history
 
-Một row:
+One row:
 
 ```text
 Document#42
@@ -88,74 +88,74 @@ Document#42
   updatedBy = "user-93"
 ```
 
-không trả lời:
+does not answer:
 
-- Ai sửa ở lần thứ hai?
-- Giá trị cũ của title là gì?
-- Vì sao thay đổi?
-- Những lần sửa nào bị rollback?
-- Có UPDATE ngoài ORM xảy ra không?
+- Who edited it the second time?
+- What was the old value of `title`?
+- Why did it change?
+- Which edits rolled back?
+- Did an UPDATE happen outside the ORM?
 
-Để trả lời, cần một **audit history** có từng revision/event, không chỉ bốn cột trên entity.
+Answering those requires an **audit history** recording each revision/event, not just four columns on the entity.
 
 ---
 
-## 3. Một nguyên tắc thiết kế: chọn nguồn chân lý
+## 3. A design principle: choose the source of truth
 
-Trước khi viết code, quyết định **ai chịu trách nhiệm sinh timestamp và actor**.
+Before writing code, decide **who is responsible for generating timestamps and actors**.
 
-Các lựa chọn phổ biến:
+Common options:
 
-1. **Application service:** service lấy `Clock` và current actor, gán lên entity khi nghiệp vụ thay đổi.
-2. **JPA lifecycle callback/entity listener:** callback gán trước INSERT/UPDATE theo lifecycle event.
-3. **Spring Data JPA Auditing:** listener do Spring Data cung cấp, hỗ trợ nguồn thời gian và actor.
-4. **Database default/trigger:** database gán timestamp, kể cả với những writers không đi qua ORM nếu mọi write path tuân thủ schema/trigger.
-5. **Hybrid có chủ đích:** ví dụ application gán `createdBy`, database gán `updatedAt`, hoặc service vừa ghi metadata vừa ghi revision/outbox.
+1. **Application service:** the service reads `Clock` and current actor, stamping the entity when business state changes.
+2. **JPA lifecycle callback/entity listener:** callbacks stamp before INSERT/UPDATE on lifecycle events.
+3. **Spring Data JPA Auditing:** listeners provided by Spring Data, supporting time and actor providers.
+4. **Database default/trigger:** the database stamps timestamps, even for non-ORM writers provided all write paths adhere to the schema/triggers.
+5. **Intentional hybrid:** e.g., application sets `createdBy` while database sets `updatedAt`, or the service records both metadata and revision/outbox rows.
 
-Không có lựa chọn duy nhất đúng cho mọi hệ thống. Mỗi lựa chọn có điểm mạnh/giới hạn.
+No single option fits every system. Each has strengths and limits.
 
-| Tiêu chí | Service + Clock | JPA callback | Spring Data Auditing | DB trigger |
+| Criterion | Service + Clock | JPA callback | Spring Data Auditing | DB trigger |
 |---|---|---|---|---|
-| Test thời gian bằng fake Clock | Rất thuận tiện | Cần thiết kế dependency injection riêng | Có thể qua DateTimeProvider | Cần kiểm soát DB time/test DB |
-| Tự chạy khi entity dirty flush | Phải gán ở write path | Có | Có với lifecycle integration | Có khi DB UPDATE |
-| Có current actor | Truyền qua abstraction | Không có sẵn portable | AuditorAware | Cần session context/app truyền |
-| Áp dụng với JPQL bulk update | Không nếu không viết riêng | Không | Không | Có nếu trigger phù hợp |
-| Áp dụng với JDBC/external writer | Không | Không | Không | Có nếu cùng DB/trigger |
-| Dễ kiểm tra đơn vị (unit test) | Cao | Trung bình | Có thể, cần cấu hình | Thấp hơn, cần integration DB |
-| Khả năng ghi full history | Có thể kết hợp | Không tự đủ | Không tự đủ | Có thể, nhưng thêm độ phức tạp |
-| Phụ thuộc framework | JPA thuần + Clock | JPA thuần | Spring Data JPA | DBMS-specific |
+| Testing time with fake Clock | Very convenient | Needs dedicated DI design | Possible via DateTimeProvider | Needs DB time control/test DB |
+| Auto-runs on dirty entity flush | Must stamp on write path | Yes | Yes via lifecycle integration | Yes on DB UPDATE |
+| Has current actor | Passed via abstraction | Not built-in portably | AuditorAware | Needs session context/app passing |
+| Applies to JPQL bulk update | Not without writing explicitly | No | No | Yes if trigger fits |
+| Applies to JDBC/external writers | No | No | No | Yes if same DB/trigger |
+| Unit testability | High | Medium | Possible, needs setup | Lower, requires DB integration |
+| Full history capability | Can be combined | Insufficient alone | Insufficient alone | Possible, adds complexity |
+| Framework dependency | Plain JPA + Clock | Plain JPA | Spring Data JPA | DBMS-specific |
 
-Trong bài, ví dụ chính dùng **service + injected Clock**, sau đó đối chiếu với callbacks/Spring Data/database. Đây là cách minh họa rõ nhất tiêu chí **có thể kiểm thử** mà không cần giả định injection magic vào entity.
+In this lesson, the primary example uses **service + injected Clock**, then compares it against callbacks, Spring Data, and database approaches. This illustrates **testability** most clearly without relying on magic injection into entities.
 
 ---
 
-## 4. Các sự kiện vòng đời JPA liên quan
+## 4. Relevant JPA lifecycle events
 
-Jakarta Persistence hỗ trợ callbacks ở entity hoặc entity listener.
+Jakarta Persistence supports callbacks on entities or entity listeners.
 
-| Callback | Bối cảnh | Dùng cho audit? |
+| Callback | Context | Use for auditing? |
 |---|---|---|
-| `@PrePersist` | Trước khi INSERT entity mới, theo lifecycle của provider | Có thể gán createdAt/createdBy |
-| `@PostPersist` | Sau thao tác INSERT tương ứng | Không phải after commit |
-| `@PreUpdate` | Trước khi UPDATE entity được thực thi theo lifecycle | Có thể gán updatedAt/updatedBy |
-| `@PostUpdate` | Sau UPDATE tương ứng | Không chứng minh transaction đã commit |
-| `@PreRemove` | Trước DELETE entity qua lifecycle | Có thể chuẩn bị logic, nhưng không tự lưu lịch sử bền vững |
-| `@PostRemove` | Sau DELETE tương ứng | Không phải after commit |
-| `@PostLoad` | Sau khi entity được nạp | Thường dùng logic nội bộ, không nên gán audit modification |
-| `@PrePersist` + `@PreUpdate` | Có thể gắn nhiều callback type cho method theo khai báo hợp lệ | Nên tách logic để tránh thay createdAt khi update |
+| `@PrePersist` | Before INSERTing a new entity, per provider lifecycle | Can assign `createdAt`/`createdBy` |
+| `@PostPersist` | After the corresponding INSERT operation | Not after commit |
+| `@PreUpdate` | Before executing entity UPDATE per lifecycle | Can assign `updatedAt`/`updatedBy` |
+| `@PostUpdate` | After the corresponding UPDATE | Does not prove transaction committed |
+| `@PreRemove` | Before deleting entity via lifecycle | Can prepare logic, yet does not save durable history itself |
+| `@PostRemove` | After the corresponding DELETE | Not after commit |
+| `@PostLoad` | After entity is loaded | Typically internal logic; should not record modification audits |
+| `@PrePersist` + `@PreUpdate` | Multiple callback types allowed on one valid method | Better to split logic so `createdAt` is not overwritten on update |
 
-### 4.1. Các callback chỉ phản ánh một phần write paths
+### 4.1. Callbacks cover only a subset of write paths
 
-Ví dụ:
+For example:
 
 ```java
 entityManager.persist(document);
 entityManager.flush();
 ```
 
-có thể kích hoạt `@PrePersist` trước SQL INSERT.
+can trigger `@PrePersist` before the SQL INSERT.
 
-Khi sửa managed entity:
+When modifying a managed entity:
 
 ```java
 Document document = entityManager.find(Document.class, id);
@@ -163,9 +163,9 @@ document.rename(...);
 entityManager.flush();
 ```
 
-provider có thể kích hoạt `@PreUpdate` trước SQL UPDATE.
+the provider can trigger `@PreUpdate` before the SQL UPDATE.
 
-Nhưng câu lệnh:
+Yet this statement:
 
 ```java
 entityManager.createQuery(
@@ -175,11 +175,11 @@ entityManager.createQuery(
     .executeUpdate();
 ```
 
-là **bulk JPQL DML**, không thực hiện lifecycle callbacks cho từng entity như thay đổi state managed entity.
+is **bulk JPQL DML**, which does not execute per-entity lifecycle callbacks as managed entity state changes do.
 
-### 4.2. Callback không đồng nghĩa commit
+### 4.2. Callbacks do not mean commit
 
-Một đường đi:
+One path:
 
 ```text
 Service method
@@ -197,21 +197,21 @@ flush
    +-- @PostPersist / @PostUpdate
    |
    v
-... transaction còn đang mở ...
+... transaction still open ...
    |
-   +-- COMMIT thành công
+   +-- COMMIT succeeds
    |
-   hoặc
+   or
    +-- ROLLBACK
 ```
 
-`@PostUpdate` đã chạy **không có nghĩa thay đổi được commit**. Một constraint, deadlock hoặc lỗi hệ thống ở giai đoạn sau vẫn có thể khiến transaction rollback.
+`@PostUpdate` having run **does not mean the change committed**. A later constraint violation, deadlock, or system failure can still roll back the transaction.
 
 ---
 
-## 5. @PrePersist: gán thời điểm tạo
+## 5. `@PrePersist`: assigning creation timestamp
 
-Một implementation tối giản:
+A minimal implementation:
 
 ```java
 @Entity
@@ -236,52 +236,52 @@ public class Note {
 }
 ```
 
-Đoạn code này cho thấy cơ chế lifecycle callback nhưng **không phải lựa chọn tối ưu cho deterministic testing**: method tự gọi `Instant.now()` (system clock) và test khó gán chính xác mốc thời gian.
+This snippet demonstrates the lifecycle callback mechanism, yet **is not optimal for deterministic testing**: the method calls `Instant.now()` (the system clock) directly, making it hard for tests to control exact timestamps.
 
-### 5.1. Ý định đúng của createdAt
+### 5.1. Proper intent of `createdAt`
 
-Thông thường:
+Normally:
 
-- Gán **một lần** khi tạo.
-- Không cho API request tự sửa lại tùy tiện.
-- Không cập nhật trong `@PreUpdate`.
-- Không dựa vào ID được sinh trước khi `@PrePersist`; thời điểm sinh key phụ thuộc strategy/provider.
+- Set **once** upon creation.
+- Not arbitrarily editable by API requests.
+- Not updated inside `@PreUpdate`.
+- Not dependent on an ID generated before `@PrePersist`; key generation timing varies by strategy/provider.
 
-### 5.2. Tại sao createdAt và updatedAt thường bằng nhau khi tạo?
+### 5.2. Why are `createdAt` and `updatedAt` usually equal at creation?
 
-Nếu contract định nghĩa `updatedAt` là “thời điểm tạo hoặc sửa cuối”, thì một bản ghi vừa tạo có:
+If the contract defines `updatedAt` as "time of creation or last edit", a newly created record has:
 
 ```text
 createdAt = 2026-11-15T03:00:00Z
 updatedAt = 2026-11-15T03:00:00Z
 ```
 
-Nên lấy **một** giá trị `now` rồi gán cả hai, thay vì gọi đồng hồ hai lần:
+Capture **one** `now` value and assign both, instead of calling the clock twice:
 
 ```java
 createdAt = clock.instant();
 updatedAt = clock.instant();
 ```
 
-Hai lần gọi có thể lệch nanosecond và khiến test/analytics có sai khác vô nghĩa. Với một thao tác tạo, dùng **cùng một Instant** giúp contract rõ hơn.
+Two calls can differ by nanoseconds, introducing meaningless discrepancies in tests or analytics. Using the **same `Instant`** on creation makes the contract clearer.
 
-### 5.3. Trường createdBy
+### 5.3. The `createdBy` field
 
-Nếu metadata yêu cầu actor, `@PrePersist` thuần JPA không tự cung cấp username. Phải đưa actor vào ở nơi có security context hoặc cấu hình listener với dependency injection được môi trường hỗ trợ.
+If metadata requires an actor, pure JPA `@PrePersist` does not provide a username automatically. You must supply the actor where security context exists or configure a listener with environment-supported dependency injection.
 
-Đừng viết:
+Do not write:
 
 ```java
 createdBy = System.getProperty("user.name");
 ```
 
-để đại diện người dùng nghiệp vụ: đó thường là user của tiến trình OS, không phải người đang thao tác.
+to represent a business user: that is typically the OS process user, not the actor performing the operation.
 
 ---
 
-## 6. @PreUpdate: gán thời điểm sửa
+## 6. `@PreUpdate`: assigning modification timestamp
 
-Ví dụ:
+Example:
 
 ```java
 @PreUpdate
@@ -290,49 +290,49 @@ void beforeUpdate() {
 }
 ```
 
-Đây là một callback thông dụng, nhưng cần hiểu rõ:
+This is a common callback, yet understand clearly:
 
-1. Nó không nhất thiết chạy tại lúc gọi setter.
-2. Nó liên quan hoạt động UPDATE entity do provider thực thi.
-3. Nó có thể chạy khi `flush()` tự động diễn ra trước query hoặc commit.
-4. Một entity không bị thay đổi theo dirty checking có thể không có UPDATE và không gọi callback.
-5. Nó không chạy cho từng hàng bị tác động bởi bulk JPQL update.
-6. Nếu thay đổi chỉ ảnh hưởng quan hệ/collection ở bảng khác, callback UPDATE của owner entity không mặc nhiên phải chạy.
-7. Việc provider phát UPDATE vì lý do riêng và thời điểm gọi callback cần xác nhận qua integration test trên stack thật.
+1. It does not necessarily run at the moment a setter is called.
+2. It ties to an entity UPDATE operation executed by the provider.
+3. It can run when `flush()` happens automatically before a query or commit.
+4. An entity unchanged per dirty checking may emit no UPDATE and not call the callback.
+5. It does not run for every row affected by a bulk JPQL update.
+6. If a change affects only a relationship/collection in another table, the owner entity's UPDATE callback does not inherently have to run.
+7. Provider-initiated UPDATEs and callback timing must be verified via integration tests on the real stack.
 
-### 6.1. Không nên hiểu save() là đồng nghĩa @PreUpdate
+### 6.1. Do not equate `save()` with `@PreUpdate`
 
-Trong Spring Data JPA, `save(entity)` có thể dẫn tới persist hoặc merge tùy trạng thái entity. Với managed entity, dirty checking và flush quyết định các SQL cần phát. Không phải “gọi save” là một event thay đổi dữ liệu đã commit.
+In Spring Data JPA, `save(entity)` can result in either `persist` or `merge` depending on entity state. For managed entities, dirty checking and flush determine which SQL runs. Calling `save` is not a committed data-change event.
 
-### 6.2. Test no-op cần rõ contract
+### 6.2. No-op tests need a clear contract
 
-Giả sử:
+Suppose:
 
 ```java
 document.rename("Draft");
 document.rename("Draft");
 ```
 
-Nếu lần thứ hai không thay đổi dữ liệu, một yêu cầu hợp lý là **updatedAt không đổi**. Nhưng nếu ứng dụng có policy “mỗi request save đều ghi lại modifiedAt”, điều đó lại là một contract khác. Không áp mọi hệ thống cùng một kết luận.
+If the second call does not change the data, a sensible requirement is that **`updatedAt` does not change**. Yet if an application has a policy that "every save request updates `modifiedAt`", that is a different contract. Do not apply the exact same assumption to every system.
 
-Trong bài chọn contract: **updatedAt chỉ thay đổi khi một sửa đổi nghiệp vụ thực sự được chấp nhận**.
+This lesson adopts the contract: **`updatedAt` changes only when an actual business modification is accepted**.
 
-### 6.3. Không tự đặt updatedAt trong @PostUpdate
+### 6.3. Do not set `updatedAt` in `@PostUpdate`
 
-Nếu chỉ gán `updatedAt` sau SQL UPDATE, thay đổi field mới có thể chưa nằm trong UPDATE vừa thực hiện; sẽ cần flush tiếp hoặc dẫn tới trạng thái không nhất quán. Vì vậy nếu dùng callback cho column được update, `@PreUpdate` là lựa chọn thông thường hơn `@PostUpdate`.
+Assigning `updatedAt` after the SQL UPDATE means the new field value would miss the UPDATE that just ran, requiring another flush or leaving inconsistent state. Thus for updating a column via callbacks, `@PreUpdate` is standard rather than `@PostUpdate`.
 
 ---
 
-## 7. Vì sao nên tiêm Clock thay vì dùng thời gian thật?
+## 7. Why inject `Clock` instead of using real time?
 
-`java.time.Clock` là abstraction chuẩn JDK:
+`java.time.Clock` is the standard JDK abstraction:
 
 ```java
 Clock clock = Clock.systemUTC();
 Instant now = clock.instant();
 ```
 
-Trong test, có thể dùng:
+In tests, you can use:
 
 ```java
 Clock clock = Clock.fixed(
@@ -341,19 +341,19 @@ Clock clock = Clock.fixed(
 );
 ```
 
-Bất kỳ lần gọi `clock.instant()` nào đều trả đúng mốc đã chọn.
+Every call to `clock.instant()` returns that exact instant.
 
-### 7.1. Lợi ích cho kiểm thử
+### 7.1. Testing benefits
 
-- So sánh `assertEquals(expectedInstant, actualInstant)` chính xác.
-- Không phải dùng `Thread.sleep()` để chờ đồng hồ chạy.
-- Không phụ thuộc tốc độ máy CI hoặc scheduling.
-- Có thể tái hiện tình huống timestamp trước/sau.
-- Có thể thử clock skew, leap/timezone presentation rules.
-- Test nhanh, không có khoảng sleep dài.
-- Ghi rõ giả định UTC của ứng dụng.
+- Compare `assertEquals(expectedInstant, actualInstant)` exactly.
+- No need for `Thread.sleep()` waiting for the clock to advance.
+- Independent of CI machine speed or scheduling.
+- Can reproduce before/after timestamp scenarios.
+- Can test clock skew and leap/timezone presentation rules.
+- Fast tests with no long sleeps.
+- Documents the application's UTC assumptions explicitly.
 
-### 7.2. Clock.fixed và Clock.offset
+### 7.2. `Clock.fixed` and `Clock.offset`
 
 ```java
 Clock base = Clock.fixed(
@@ -365,52 +365,52 @@ Clock fiveMinutesLater =
     Clock.offset(base, Duration.ofMinutes(5));
 ```
 
-`fiveMinutesLater.instant()` có mốc năm phút sau, vẫn deterministic.
+`fiveMinutesLater.instant()` yields a deterministic timestamp five minutes later.
 
-### 7.3. Không sửa system clock trong test
+### 7.3. Do not mutate the system clock in tests
 
-Không thay đổi timezone/đồng hồ máy của CI hoặc mock static `Instant.now()` nếu có thể thay bằng Clock; các cách đó dễ tạo phụ thuộc toàn cục và test flaky, đặc biệt khi chạy song song.
+Do not alter the CI machine's timezone/clock or mock static `Instant.now()` when an injected `Clock` works instead; those approaches create global dependencies and flaky tests, especially under parallel execution.
 
 ---
 
-## 8. Tách nguồn actor khỏi security framework
+## 8. Decoupling the actor source from the security framework
 
-Hệ thống cần biết ai thực hiện thay đổi, nhưng entity không nên trực tiếp biết `SecurityContextHolder`, HTTP request hay token claims.
+The system needs to know who made a change, yet entities should not directly depend on `SecurityContextHolder`, HTTP requests, or token claims.
 
-Định nghĩa một interface nhỏ:
+Define a small interface:
 
 ```java
 package demo.audit;
 
 public interface CurrentActor {
 
-    /** Trả một định danh actor ổn định cho audit. */
+    /** Returns a stable actor identifier for auditing. */
     String requireActorId();
 }
 ```
 
-Implementation production có thể đọc từ authentication context của ứng dụng, còn test dùng stub:
+The production implementation can read from the application's authentication context, while tests use a stub:
 
 ```java
 CurrentActor fakeActor = () -> "test-user-17";
 ```
 
-### 8.1. Dùng ID ổn định, không dùng display name
+### 8.1. Use stable IDs, not display names
 
-`createdBy = "Trần Văn A"` có thể thay đổi khi người dùng đổi tên hiển thị. Nếu cần truy vết, nên lưu một ID bất biến như `user-17`, `service-billing` hoặc ID subject tương ứng.
+`createdBy = "Trần Văn A"` can go stale if the user changes their display name. For traceability, store an immutable ID such as `user-17`, `service-billing`, or the corresponding subject ID.
 
-### 8.2. Không giả định mọi thao tác đều có principal người dùng
+### 8.2. Do not assume every operation has a user principal
 
-Một scheduled job, migration, consumer hoặc batch process có thể không có web authentication. Hợp đồng cần quyết định:
+Scheduled jobs, migrations, consumers, or batch processes may lack web authentication. The contract must decide:
 
-- Từ chối nếu thiếu actor đối với thao tác user-driven.
-- Cho phép actor dịch vụ như `system:billing-job` trong luồng background đã xác thực.
-- Yêu cầu actor explicit từ command context.
-- Có fallback được kiểm soát và log, không âm thầm dùng `anonymous` cho mọi thay đổi.
+- Reject missing actors on user-driven operations.
+- Permit service actors such as `system:billing-job` in authenticated background flows.
+- Require an explicit actor from the command context.
+- Provide controlled, logged fallbacks rather than silently stamping `anonymous` on every change.
 
-### 8.3. Không tin actor ID do client tự gửi
+### 8.3. Do not trust actor IDs sent by the client
 
-Nếu HTTP request có JSON:
+If an HTTP request contains JSON:
 
 ```json
 {
@@ -419,13 +419,13 @@ Nếu HTTP request có JSON:
 }
 ```
 
-server không nên gán `updatedBy` trực tiếp từ field tự khai của client. Actor phải đến từ authentication/authorization context đáng tin hoặc workflow service đã kiểm chứng.
+the server must never assign `updatedBy` directly from a client-supplied field. The actor must come from a trusted authentication/authorization context or verified workflow service.
 
 ---
 
-## 9. Entity hoàn chỉnh theo hướng service stamping
+## 9. Complete entity using service-level stamping
 
-Bây giờ xây entity `Document` quản lý bốn trường audit.
+Let us build entity `Document` managing all four audit fields.
 
 ```java
 package demo.domain;
@@ -505,7 +505,7 @@ public class Document {
         return trimmed;
     }
 
-    /** Gọi một lần trước khi persist document mới. */
+    /** Called once before persisting a new document. */
     public void markCreated(Instant at, String actorId) {
         Objects.requireNonNull(at, "created time");
 
@@ -523,8 +523,8 @@ public class Document {
     }
 
     /**
-     * Chỉ ghi nhận dấu vết khi tên thực sự đổi.
-     * Giá trị thời gian và actor được caller cấp.
+     * Records audit trail only when title actually changes.
+     * Timestamp and actor values are provided by caller.
      */
     public boolean rename(
             String nextTitle,
@@ -562,34 +562,34 @@ public class Document {
 }
 ```
 
-### 9.1. Tại sao không đặt setter public cho createdAt?
+### 9.1. Why not expose a public setter for `createdAt`?
 
-`createdAt` thuộc quy tắc chỉ được thiết lập một lần. Nếu expose `setCreatedAt(...)` công khai, bất kỳ tầng nào cũng có thể sửa metadata tạo bản ghi. Method `markCreated` diễn đạt rõ lifecycle và bảo vệ invariant trong domain model.
+`createdAt` follows a write-once rule. Exposing `setCreatedAt(...)` publicly allows any layer to mutate creation metadata. The `markCreated` method expresses the lifecycle clearly and protects domain model invariants.
 
-### 9.2. Tại sao @Column(updatable=false) cho createdAt/createdBy?
+### 9.2. Why `@Column(updatable=false)` on `createdAt`/`createdBy`?
 
-Nó hướng dẫn ORM không đưa hai cột này vào UPDATE SQL mà ORM sinh. Đây là một **bảo vệ bổ sung ở mapping**, không phải constraint tuyệt đối ở database:
+It instructs the ORM to omit these two columns from ORM-generated SQL UPDATEs. This is **supplementary mapping protection**, not an absolute database constraint:
 
-- Native SQL vẫn có thể update.
-- Trigger hoặc external writer vẫn có thể thay.
-- Migration có thể sửa.
-- Database permissions/constraints mới có thể cung cấp bảo vệ độc lập nếu yêu cầu.
+- Native SQL can still update them.
+- Triggers or external writers can still modify them.
+- Migrations can alter them.
+- Only database permissions/constraints provide independent enforcement if required.
 
-### 9.3. Tại sao có @Version dù đã có updatedAt?
+### 9.3. Why include `@Version` even with `updatedAt`?
 
-`@Version` phục vụ optimistic locking. Hai updates có thể dùng cùng `Instant` nếu precision bị làm tròn hoặc clock cố định trong test; timestamp không phải một concurrency token an toàn. Version giúp phát hiện stale concurrent writes ở luồng ORM tương ứng.
+`@Version` serves optimistic locking. Two updates can share the same `Instant` if precision is rounded or the clock is fixed in tests; timestamps are not safe concurrency tokens. Versions detect stale concurrent writes along ORM paths.
 
-### 9.4. Tại sao không dùng @PreUpdate ở entity này?
+### 9.4. Why not use `@PreUpdate` in this entity?
 
-Ví dụ chọn **service/domain update stamping bằng Clock** làm nguồn audit metadata. Nếu đồng thời thêm `@PreUpdate` tự gọi `Instant.now()`, test và production sẽ có hai nguồn thời gian cạnh tranh.
+This example chose **service/domain update stamping with `Clock`** as its audit metadata source. Adding a `@PreUpdate` calling `Instant.now()` at the same time would give tests and production two competing time sources.
 
-Một hệ thống nên chọn policy thống nhất; không nên vừa stamp trong service vừa stamp lại trong lifecycle callback mà không có lý do.
+A system should choose a unified policy; do not stamp in both the service and a lifecycle callback without a compelling reason.
 
 ---
 
-## 10. Service lấy Clock và CurrentActor qua dependency injection
+## 10. Service obtaining `Clock` and `CurrentActor` via dependency injection
 
-Ví dụ với Spring transaction management:
+Example with Spring transaction management:
 
 ```java
 package demo.service;
@@ -630,8 +630,8 @@ public class DocumentService {
 
         em.persist(doc);
 
-        // Dùng flush để có ID chắc chắn trong ví dụ,
-        // không phải commit và không bắt buộc mọi project cần.
+        // Flush to guarantee ID availability in the example;
+        // not a commit and not mandatory in every project.
         em.flush();
 
         return doc.getId();
@@ -647,8 +647,8 @@ public class DocumentService {
                 "Document does not exist: " + id);
         }
 
-        // Kiểm tra no-op trước khi yêu cầu actor/time.
-        // Vì vậy retry một giá trị giống nhau không cập nhật audit.
+        // Check no-op before requiring actor/time.
+        // Thus retrying the same value does not update audit fields.
         if (doc.getTitle().equals(nextTitle.trim())) {
             return false;
         }
@@ -660,18 +660,18 @@ public class DocumentService {
             clock.instant(),
             actor
         );
-        // Dirty checking ghi UPDATE ở flush/commit.
+        // Dirty checking writes UPDATE at flush/commit.
     }
 }
 ```
 
-### 10.1. Lưu ý về validate đầu vào
+### 10.1. Note on input validation
 
-Đoạn code `nextTitle.trim()` yêu cầu `nextTitle != null`. Với API production nên validate request ở boundary hoặc gọi `Objects.requireNonNull(nextTitle)` trước khi kiểm tra no-op để tránh `NullPointerException` không có thông điệp phù hợp. Bài thực hành có thể bổ sung validation này. Domain method vẫn validate kỹ trước khi mutate.
+`nextTitle.trim()` requires `nextTitle != null`. In a production API, validate requests at the boundary or call `Objects.requireNonNull(nextTitle)` before the no-op check to avoid an unhelpful `NullPointerException`. Practice exercises can add this validation. The domain method still validates thoroughly before mutating.
 
-### 10.2. Thời điểm gán metadata ở service
+### 10.2. When metadata is stamped in the service
 
-Ở create:
+On create:
 
 ```text
 actor = currentActor.requireActorId()
@@ -682,32 +682,32 @@ em.persist(document)
 flush/commit
 ```
 
-Ở update:
+On update:
 
 ```text
 load Document
-kiểm tra title thật sự khác
+check title genuinely differs
 actor = currentActor.requireActorId()
 now   = clock.instant()
 doc.rename(newTitle, now, actor)
 flush/commit
 ```
 
-Không có static clock hoặc static security context bên trong entity.
+No static clock or static security context inside the entity.
 
-### 10.3. Không bắt buộc gọi repository.save() cho managed entity
+### 10.3. Calling `repository.save()` on a managed entity is optional
 
-Sau `em.find`, entity đang managed trong persistence context. Nếu method chạy trong transaction và thay đổi state, JPA dirty checking sẽ phát UPDATE khi flush thích hợp. Gọi thêm `save()` không phải yếu tố bắt buộc để audit fields được update.
+After `em.find`, the entity is managed in the persistence context. If the method runs inside a transaction and mutates state, JPA dirty checking emits the UPDATE at the proper flush. An extra `save()` call is not required for audit fields to update.
 
-### 10.4. Một write path mới phải đi qua domain rule
+### 10.4. New write paths must follow domain rules
 
-Nếu sau này thêm `changeBody`, `changeStatus` hoặc `archive` nhưng không gọi logic audit, service stamping có thể bị bỏ sót. Có thể tập trung mọi mutation qua domain methods nhận `AuditContext`, hoặc chọn Spring Data auditing/lifecycle callback nếu ưu tiên tự động hóa. Đó là trade-off rõ ràng.
+If later you add `changeBody`, `changeStatus`, or `archive` without calling audit logic, service stamping can be missed. You can route all mutations through domain methods accepting `AuditContext`, or choose Spring Data auditing/lifecycle callbacks if automation is preferred. That is an explicit trade-off.
 
 ---
 
-## 11. Bean Clock trong production
+## 11. `Clock` bean in production
 
-Trong ứng dụng Spring:
+In a Spring application:
 
 ```java
 package demo.config;
@@ -726,23 +726,23 @@ public class TimeConfig {
 }
 ```
 
-### 11.1. Vì sao Clock.systemUTC()?
+### 11.1. Why `Clock.systemUTC()`?
 
-`Instant` đại diện mốc thời gian tuyệt đối, không có timezone hiển thị. `Clock.systemUTC()` cung cấp nguồn thời gian theo UTC convention, giúp tránh nhầm lẫn giữa timezone máy chủ và timezone người dùng.
+`Instant` represents an absolute point in time with no display timezone. `Clock.systemUTC()` provides a time source following UTC conventions, avoiding confusion between server timezone and user timezone.
 
-### 11.2. UTC không giải quyết clock skew
+### 11.2. UTC does not solve clock skew
 
-Hai ứng dụng cùng dùng UTC nhưng đồng hồ máy sai vài giây vẫn có timestamp lệch nhau. UTC giải quyết cách diễn giải trục thời gian, không tự đồng bộ đồng hồ. Với hệ thống phân tán, cần hạ tầng time synchronization và policy xử lý clock drift.
+Two applications both using UTC whose machine clocks drift by several seconds still record skewed timestamps. UTC solves timeline interpretation, not physical clock synchronization. In distributed systems, time-sync infrastructure and clock-drift policies remain necessary.
 
-### 11.3. Business “ngày địa phương” khác audit instant
+### 11.3. Business "local date" differs from audit instant
 
-Nếu nghiệp vụ cần “hết hạn lúc 23:59 theo giờ Việt Nam”, đó là `LocalDate` + `ZoneId`/business rule. Không dùng `LocalDateTime.now()` ở server rồi coi đó là audit instant phổ quát.
+If business logic requires "expires at 23:59 Vietnam time", that is a `LocalDate` + `ZoneId`/business rule. Do not call `LocalDateTime.now()` on the server and treat it as a universal audit instant.
 
 ---
 
-## 12. MutableClock cho test nhiều mốc thời gian
+## 12. `MutableClock` for testing multiple timestamps
 
-`Clock.fixed` đủ cho test một mốc; để test create và update theo thứ tự, có thể xây một Clock chỉ dành cho test:
+`Clock.fixed` suffices for single-timestamp tests; to test create and update in sequence, you can build a test-only `Clock`:
 
 ```java
 package demo.testutil;
@@ -794,7 +794,7 @@ public final class MutableClock extends Clock {
 }
 ```
 
-### 12.1. Điều khiển thời gian không dùng sleep
+### 12.1. Controlling time without `sleep`
 
 ```java
 MutableClock clock = new MutableClock(
@@ -810,21 +810,21 @@ clock.set(
 Instant second = clock.instant();
 ```
 
-Test có hai mốc tường minh, không cần `Thread.sleep(4500)`.
+The test has two explicit points in time without `Thread.sleep(4500)`.
 
-### 12.2. Thread safety của clock test
+### 12.2. Thread safety of the test clock
 
-Ví dụ dùng `AtomicReference` để truy xuất thời điểm an toàn giữa threads. Tuy vậy, shared mutable clock giữa các tests chạy song song vẫn có thể gây interference. Trong mỗi test fixture nên cung cấp một Clock instance riêng hoặc cô lập test configuration.
+The example uses `AtomicReference` for safe timestamp reads across threads. Even so, sharing a mutable clock across tests running in parallel can cause interference. Provide a dedicated `Clock` instance per test fixture or isolate test configurations.
 
-### 12.3. Kiểm soát vùng giờ
+### 12.3. Zone handling
 
-`withZone` trả instance cùng nguồn mốc Instant với ZoneId mới. `Instant` không bị biến thành “giờ địa phương” khi đổi zone; zone ảnh hưởng các phép lấy ngày/giờ từ Clock, không đổi epoch instant.
+`withZone` returns an instance sharing the same `Instant` source with a new `ZoneId`. `Instant` does not turn into "local time" when switching zones; the zone affects calendar/date derivations from the `Clock`, not the epoch instant.
 
 ---
 
-## 13. Unit test domain model không cần database
+## 13. Unit testing the domain model without a database
 
-Vì entity nhận mốc thời gian/actor qua method, có thể test trực tiếp:
+Because the entity receives timestamps and actors via methods, it can be tested directly:
 
 ```java
 package demo.domain;
@@ -892,28 +892,28 @@ class DocumentTest {
 }
 ```
 
-### 13.1. Unit test chứng minh điều gì?
+### 13.1. What do unit tests prove?
 
-Nó chứng minh domain methods lưu metadata đúng với **input do caller cấp**. Nó không chứng minh:
+They prove the domain methods store metadata accurately given **caller-supplied inputs**. They do not prove:
 
-- JPA mapping ghi đúng các cột.
-- Transaction commit thành công.
-- Database giữ timestamp đủ precision.
-- `@Version` được tăng.
-- Callback nào được gọi.
-- Native SQL/bulk update cũng cập nhật metadata.
+- JPA mappings write the right columns.
+- Transactions commit successfully.
+- The database retains timestamp precision.
+- `@Version` increments.
+- Which callbacks run.
+- Native SQL/bulk updates also maintain metadata.
 
-Những điều đó cần integration tests.
+Those require integration tests.
 
-### 13.2. Tại sao assert equals tốt hơn assert within 2 seconds?
+### 13.2. Why is `assertEquals` better than "within 2 seconds"?
 
-Khi thời gian đã được inject, ta có thể so sánh tuyệt đối. Dùng khoảng “giữa before/after” khi có Clock kiểm soát được thường làm test kém chặt và che lỗi gán timestamp sai.
+When time is injected, exact equality assertions become possible. Using "between before/after" windows when a controllable `Clock` is available weakens tests and hides buggy timestamp assignments.
 
 ---
 
-## 14. Integration test phải vượt qua persistence context
+## 14. Integration tests must cross the persistence context
 
-Một test phổ biến:
+A common test:
 
 ```java
 Document doc = new Document("Draft");
@@ -923,9 +923,9 @@ em.persist(doc);
 assertEquals(t0, doc.getCreatedAt());
 ```
 
-chỉ kiểm tra **Java object**. Nó chưa chứng minh database có giá trị đúng.
+only checks the **Java object**. It does not prove the database holds the right value.
 
-### 14.1. Ghi rồi đọc lại bằng context sạch
+### 14.1. Write, then reload with a clean context
 
 ```java
 em.persist(doc);
@@ -939,27 +939,27 @@ assertEquals(t0, reloaded.getCreatedAt());
 assertEquals("user-7", reloaded.getCreatedBy());
 ```
 
-`flush()` gửi các thay đổi pending tới database trong transaction. `clear()` detach các managed instances để lần `find` mới không chỉ trả lại object đã ở L1.
+`flush()` sends pending changes to the database within the transaction. `clear()` detaches managed instances so the new `find` does not simply return the object sitting in L1.
 
-### 14.2. flush chưa phải commit
+### 14.2. `flush` is not `commit`
 
-Test trên có thể vẫn ở transaction test và sau test bị rollback (ví dụ Spring `@DataJpaTest`). Nó chứng minh mapping/SQL trong transaction, **không chứng minh dữ liệu đã commit và được transaction khác nhìn thấy**.
+The test above may still run inside a test transaction that rolls back afterward (e.g., Spring `@DataJpaTest`). It verifies mapping/SQL inside the transaction, **not that data committed and is visible to other transactions**.
 
-Nếu cần xác nhận transaction outcome, hãy thiết kế test riêng với commit thực và đọc ở transaction mới.
+To verify transaction outcomes, write a separate test with a real commit and read in a new transaction.
 
-### 14.3. Đọc lại cùng EM không đủ
+### 14.3. Re-reading in the same EM is not enough
 
 ```java
 Document reloaded = em.find(Document.class, id);
 ```
 
-nếu không `clear`/detach và entity vẫn managed, có thể trả cùng instance ban đầu, khiến test pass dù mapping cột SQL hoặc database default có vấn đề.
+without `clear`/detaching, while the entity remains managed, can return the exact same initial instance, letting the test pass even if SQL column mappings or database defaults are broken.
 
 ---
 
-## 15. Ví dụ Spring integration test với Clock test
+## 15. Spring integration test example with a test `Clock`
 
-Với Spring Boot test configuration phù hợp, cung cấp một bean `MutableClock` thay bean Clock production:
+With suitable Spring Boot test configuration, supply a `MutableClock` bean overriding the production Clock bean:
 
 ```java
 @TestConfiguration
@@ -974,9 +974,9 @@ public class FixedAuditClockConfig {
 }
 ```
 
-Nếu service constructor yêu cầu `Clock`, bean `MutableClock` cũng hợp lệ vì nó extends Clock. Cần import Spring `@TestConfiguration`, `@Bean`, `@Primary` và JDK `Instant`.
+If the service constructor asks for `Clock`, a `MutableClock` bean is valid because it extends `Clock`. Import Spring `@TestConfiguration`, `@Bean`, `@Primary`, and JDK `Instant`.
 
-### 15.1. Test tạo và sửa qua service
+### 15.1. Testing create and update through the service
 
 ```java
 @SpringBootTest
@@ -1029,7 +1029,7 @@ class DocumentServiceJpaTest {
 }
 ```
 
-Ở ví dụ này, test context cần thêm một **bean CurrentActor giả** trả `"test-user-17"`, có thể khai báo trong `FixedAuditClockConfig`:
+In this example, the test context also needs a **stub `CurrentActor` bean** returning `"test-user-17"`, which can be declared inside `FixedAuditClockConfig`:
 
 ```java
 @Bean
@@ -1039,23 +1039,23 @@ CurrentActor testCurrentActor() {
 }
 ```
 
-### 15.2. Test class phải nhập đúng dependencies
+### 15.2. Test classes must import proper dependencies
 
-Khi triển khai, thêm imports JUnit `@Test`/assertions; Spring `@SpringBootTest`, `@Import`, `@Autowired`; Spring `@Transactional`; JPA `EntityManager`/`@PersistenceContext`; các domain/service types. Test trên minh họa workflow, không phải dự án hoàn chỉnh với dependency/build files.
+When implementing, add imports for JUnit `@Test`/assertions; Spring `@SpringBootTest`, `@Import`, `@Autowired`; Spring `@Transactional`; JPA `EntityManager`/`@PersistenceContext`; and domain/service types. The test illustrates the workflow, not a full project with build/dependency files.
 
-### 15.3. Transaction test có thể bị rollback cuối test
+### 15.3. Test transactions may roll back at the end of the test
 
-Ở ví dụ `@Transactional` đặt trên test, service `@Transactional` với propagation mặc định thường tham gia cùng transaction. Test tập trung vào persisted state **sau flush trong cùng transaction**. Để thử commit, cần test khác với transaction lifecycle được quản lý rõ.
+With `@Transactional` on the test, the service's `@Transactional` with default propagation normally joins the same transaction. This test focuses on persisted state **after flush within the same transaction**. To test commit, use a separate test with explicit transaction lifecycle control.
 
-### 15.4. Cache có thể che kết quả?
+### 15.4. Can caching mask results?
 
-Với một context mới nhưng second-level cache enabled, dữ liệu vẫn có thể được phục vụ từ L2. Với test muốn đối chiếu DB storage sau flush, có thể dùng native SQL select, bypass shared cache hoặc cấu hình test cache phù hợp. Không kết luận “mở EM mới chắc chắn SQL SELECT” khi L2 cache đang hoạt động.
+Even in a fresh context, if second-level cache is enabled, data may be served from L2. For tests needing to verify DB storage after flush, use a native SQL select, bypass shared cache, or configure test caching appropriately. Do not assume "opening a new EM guarantees a SQL SELECT" while L2 cache is active.
 
 ---
 
-## 16. Test no-op ở mức persistence
+## 16. Testing no-op at the persistence level
 
-Contract đã chọn: gọi rename với cùng giá trị không làm cập nhật `updatedAt`.
+Chosen contract: calling `rename` with the same value does not update `updatedAt`.
 
 Scenario:
 
@@ -1066,7 +1066,7 @@ T0:
 
 T1:
   rename(Document, "Draft") -> false
-  updatedAt phải vẫn bằng T0
+  updatedAt must remain T0
 
 T2:
   rename(Document, "Reviewed") -> true
@@ -1074,27 +1074,27 @@ T2:
 
 T3:
   rename(Document, "Reviewed") -> false
-  updatedAt phải vẫn bằng T2
+  updatedAt must remain T2
 ```
 
-### 16.1. Điều cần kiểm tra
+### 16.1. What to verify
 
-- Java domain return true/false.
+- Java domain return value `true`/`false`.
 - Persisted `updatedAt`.
 - Persisted `updatedBy`.
-- Version của entity **không đổi khi no-op**, nếu provider không phát UPDATE vì lý do khác.
-- Không có SQL UPDATE không cần thiết do logic service.
-- Audit history (nếu có) không ghi revision cho no-op.
+- Entity `@Version` **remains unchanged on no-op**, unless the provider emits an UPDATE for another reason.
+- No unnecessary SQL UPDATE emitted by service logic.
+- Audit history (if present) records no revision for the no-op.
 
-### 16.2. Đừng phụ thuộc tuyệt đối vào số SQL khi có cấu hình khác
+### 16.2. Do not depend rigidly on SQL counts under other configs
 
-Một provider có thể flush những cập nhật khác trong cùng context hoặc có cascades/triggers khác. Nếu assert SQL UPDATE count chính xác, test cần cô lập transaction, dữ liệu và provider. Contract nghiệp vụ vẫn là dấu vết và persisted state tương ứng.
+A provider might flush other updates in the same context or have different cascades/triggers. If asserting exact SQL UPDATE counts, isolate the transaction, data, and provider. The business contract remains the audit trail and persisted state.
 
 ---
 
-## 17. Test rollback: dữ liệu đã flush nhưng không commit
+## 17. Testing rollback: data flushed yet not committed
 
-Một trường hợp quan trọng:
+An important case:
 
 ```text
 begin transaction
@@ -1105,11 +1105,11 @@ begin transaction
 rollback transaction
 ```
 
-Nếu rollback đúng, bản ghi và audit metadata trong cùng row không tồn tại như dữ liệu đã commit.
+If rollback works properly, neither the record nor the audit metadata in the same row exists as committed data.
 
-### 17.1. Dùng TransactionTemplate để kiểm soát outcome
+### 17.1. Using `TransactionTemplate` to control outcome
 
-Ví dụ Spring:
+Spring example:
 
 ```java
 TransactionTemplate txTemplate =
@@ -1129,21 +1129,21 @@ assertThrows(
 );
 ```
 
-Sau đó, dùng transaction khác kiểm tra bản ghi chưa commit không tồn tại (tìm bằng ID hoặc một business key test đã biết). Nếu entity dùng IDENTITY, ID sequence có thể **không quay lại** sau rollback tùy DBMS; đó không phải bằng chứng bản ghi đã commit.
+Then use a separate transaction to verify the uncommitted record does not exist (look up by ID or a known test business key). If the entity uses IDENTITY, the ID sequence may **not roll back** depending on the DBMS; that is not proof the record committed.
 
-### 17.2. Test callback không đồng nghĩa test commit
+### 17.2. Testing callbacks is not testing commit
 
-`@PostPersist` có thể chạy trước rollback. Nếu listener gửi email hoặc ghi external audit log không transactional ngay ở `@PostPersist`, email/log bên ngoài có thể đã phát dù database rollback. Đây là một lỗi thiết kế thường gặp.
+`@PostPersist` can run before rollback. If a listener sends an email or writes a non-transactional external audit log inside `@PostPersist`, that external email/log may still go out despite database rollback. That is a common design flaw.
 
-### 17.3. Khi ghi lịch sử cùng transaction
+### 17.3. When recording history in the same transaction
 
-Nếu revision/audit history row được ghi trong **cùng transaction** đúng cách, khi rollback cả entity và history rows sẽ rollback. Không ghi lịch sử “thành công” ra external system trước khi transaction outcome được xử lý phù hợp.
+If revision/audit history rows are written properly in the **same transaction**, rollback rolls back both entity and history rows. Do not write "successful" history to external systems before the transaction outcome is resolved properly.
 
 ---
 
-## 18. Callback trong @MappedSuperclass cho nhiều entity
+## 18. Callbacks in `@MappedSuperclass` for multiple entities
 
-Một hướng phổ biến là dùng base class:
+A common approach uses a base class:
 
 ```java
 package demo.audit;
@@ -1192,37 +1192,37 @@ public abstract class TimestampedEntity {
 }
 ```
 
-### 18.1. Ưu điểm
+### 18.1. Advantages
 
-- Cấu hình gọn.
-- Các entity kế thừa có createdAt/updatedAt.
-- Không cần mọi service nhớ gọi touch cho mỗi managed update.
-- Phù hợp khi chỉ cần timestamp convention đơn giản.
+- Concise configuration.
+- Inheriting entities gain `createdAt`/`updatedAt`.
+- No need for every service to remember calling touch on each managed update.
+- Fits simple timestamp conventions.
 
-### 18.2. Hạn chế đối với testability
+### 18.2. Testability limitations
 
-`Instant.now()` được hard-code trong entity superclass. Unit test muốn assert mốc chính xác phải dùng time-window assertion hoặc static mocking. Nếu cần deterministic test cao, nên thay bằng giải pháp injectable hoặc sử dụng Spring Data auditing DateTimeProvider.
+`Instant.now()` is hardcoded inside the entity superclass. Unit tests wanting exact timestamp assertions must rely on time-window assertions or static mocking. If high deterministic testability is required, switch to an injectable solution or Spring Data auditing's `DateTimeProvider`.
 
-### 18.3. Có thể inject Clock vào @MappedSuperclass không?
+### 18.3. Can `Clock` be injected into `@MappedSuperclass`?
 
-Entity là đối tượng do JPA quản lý, không được mặc định là Spring singleton bean có constructor injection hoạt động như service. Đừng tự thêm:
+Entities are managed by JPA, not by default Spring singleton beans with service-style constructor injection. Do not add:
 
 ```java
 @Autowired
 private Clock clock;
 ```
 
-rồi cho rằng mọi JPA runtime sẽ inject field đó vào entity. Cách dependency injection vào entity listeners có khác biệt giữa Jakarta EE CDI, Spring integration và provider. Cần xác nhận môi trường thực tế.
+assuming every JPA runtime will inject that field into entities. Dependency injection into entity listeners differs across Jakarta EE CDI, Spring integration, and providers. Verify your actual runtime environment.
 
-### 18.4. Không trộn base class callbacks với service stamping vô tình
+### 18.4. Do not accidentally mix base-class callbacks with service stamping
 
-Nếu entity vừa kế thừa `TimestampedEntity` gọi `Instant.now()` vừa được service gán `updatedAt=clock.instant()`, một flush callback có thể ghi đè thời gian fake của test. Chọn **một nguồn thời gian chủ đạo**.
+If an entity extends `TimestampedEntity` calling `Instant.now()` while the service also stamps `updatedAt=clock.instant()`, a flush callback can overwrite the test's fake time. Choose **one primary time authority**.
 
 ---
 
-## 19. @EntityListeners: tách callback khỏi entity
+## 19. `@EntityListeners`: separating callbacks from entities
 
-Có thể viết:
+You can write:
 
 ```java
 @Entity
@@ -1239,53 +1239,53 @@ public class AuditListener {
 
     @PrePersist
     public void beforeCreate(Article entity) {
-        // Gán các scalar audit fields của entity.
+        // Assign scalar audit fields of the entity.
     }
 
     @PreUpdate
     public void beforeUpdate(Article entity) {
-        // Gán last modification metadata.
+        // Assign last modification metadata.
     }
 }
 ```
 
-### 19.1. Listener giúp tái sử dụng lifecycle logic
+### 19.1. Listeners help reuse lifecycle logic
 
-Nó tách logic khỏi entity class, hữu ích khi nhiều entities dùng cùng convention hoặc muốn áp dụng callback ở một nơi.
+They decouple logic from entity classes, useful when many entities follow the same convention or when centralizing callbacks.
 
-### 19.2. Nhưng listener vẫn cần Clock và CurrentActor
+### 19.2. Yet listeners still need `Clock` and `CurrentActor`
 
-Nếu listener tự gọi `Instant.now()` và `SecurityContextHolder`, code vẫn khó unit test và phụ thuộc môi trường. Muốn inject dependency vào listener, phải xác nhận JPA provider/container hỗ trợ và cách cấu hình lifecycle injection phù hợp.
+If the listener calls `Instant.now()` and `SecurityContextHolder` directly, the code remains hard to unit test and environment-coupled. To inject dependencies into a listener, verify JPA provider/container support and configure lifecycle injection properly.
 
-Không giả định Spring constructor injection tự chạy trong bất kỳ `@EntityListeners` nào chỉ vì listener có annotation `@Component`.
+Do not assume Spring constructor injection automatically runs in any `@EntityListeners` class merely because it carries `@Component`.
 
-### 19.3. Không thao tác EntityManager tùy tiện trong callback
+### 19.3. Do not manipulate `EntityManager` arbitrarily inside callbacks
 
-JPA lifecycle callbacks có những hạn chế về khả năng gọi operations trên EntityManager/query/relationships trong cùng persistence context. Một quy tắc an toàn và portable là **giới hạn callback vào basic, non-relationship state của entity đang được xử lý**, tránh query DB, persist entity khác, mở transaction hoặc sửa associations bên trong callback.
+JPA lifecycle callbacks restrict calling EntityManager/query/relationship operations in the same persistence context. A safe, portable rule is **restricting callbacks to basic, non-relationship state of the entity being processed**, avoiding DB queries, persisting other entities, opening transactions, or modifying associations inside callbacks.
 
-Nếu nghiệp vụ cần lưu audit history row hoặc gọi service khác, hãy đưa logic ra service/transaction listener hoặc một audit framework có hỗ trợ cụ thể.
+If the business requires storing audit history rows or calling another service, move that logic to a service, transaction listener, or dedicated audit framework.
 
 ---
 
-## 20. Spring Data JPA Auditing: một lựa chọn hỗ trợ injection
+## 20. Spring Data JPA Auditing: an injection-friendly option
 
-Nếu dự án dùng Spring Data JPA, có sẵn annotations:
+If a project uses Spring Data JPA, built-in annotations exist:
 
 - `@CreatedDate`.
 - `@LastModifiedDate`.
 - `@CreatedBy`.
 - `@LastModifiedBy`.
 
-Và:
+And:
 
 - `@EnableJpaAuditing`.
 - `AuditingEntityListener`.
 - `AuditorAware<T>`.
 - `DateTimeProvider`.
 
-Đây là **Spring Data annotations**, không phải annotation chuẩn Jakarta Persistence. Chúng sử dụng cơ chế JPA entity listeners cùng hỗ trợ của Spring Data.
+These are **Spring Data annotations**, not standard Jakarta Persistence annotations. They build on JPA entity listeners alongside Spring Data integration.
 
-### 20.1. Entity dùng Spring Data Auditing
+### 20.1. Entity using Spring Data Auditing
 
 ```java
 package demo.domain;
@@ -1344,15 +1344,15 @@ public class AuditedTask {
 }
 ```
 
-### 20.2. Ghi nhớ cấu hình
+### 20.2. Remember configuration
 
-Chỉ đặt annotations trên fields **chưa đủ**. Cần bật auditing, đăng ký listener đúng, cấu hình nguồn actor và (nếu muốn deterministic test) nguồn thời gian. Tùy Spring Data version, cần thêm thành phần wiring/bytecode aspect hoặc dependencies phù hợp; kiểm tra framework đang dùng.
+Annotations on fields alone **are not enough**. You must enable auditing, register the listener properly, configure the actor source, and (for deterministic tests) configure the time source. Depending on Spring Data version, wiring/bytecode aspects or dependencies may be required; check your active framework.
 
 ---
 
-## 21. Cấu hình AuditorAware và DateTimeProvider
+## 21. Configuring `AuditorAware` and `DateTimeProvider`
 
-Một cấu hình Spring mẫu:
+A sample Spring configuration:
 
 ```java
 package demo.config;
@@ -1388,27 +1388,27 @@ public class AuditConfig {
 }
 ```
 
-### 21.1. Vì sao DateTimeProvider giúp test?
+### 21.1. Why does `DateTimeProvider` help testing?
 
-Thay bean `Clock` production bằng fixed/mutable clock trong test. `@CreatedDate` và `@LastModifiedDate` nhận đúng mốc từ provider, không phụ thuộc wall clock của JVM.
+Swap the production `Clock` bean for a fixed/mutable clock in tests. `@CreatedDate` and `@LastModifiedDate` receive the exact instant from the provider, independent of the JVM's wall clock.
 
-### 21.2. Vì sao AuditorAware giúp test?
+### 21.2. Why does `AuditorAware` help testing?
 
-Thay `CurrentActor` bằng stub trả `"test-user-17"`. Listener có actor ổn định dù test không có web authentication thực.
+Swap `CurrentActor` for a stub returning `"test-user-17"`. The listener gets a deterministic actor even in tests without real web authentication.
 
-### 21.3. Không coi Optional.empty() là mặc nhiên hợp lệ
+### 21.3. Do not assume `Optional.empty()` is always valid
 
-Nếu `AuditorAware` trả `Optional.empty()` và fields `createdBy/updatedBy` có `nullable=false`, việc persist có thể thất bại. Chính sách của application phải quyết định actor nào được sử dụng cho scheduled jobs hoặc khi người dùng không xác thực.
+If `AuditorAware` returns `Optional.empty()` and `createdBy`/`updatedBy` have `nullable=false`, persisting may fail. Application policy must define which actor is used for scheduled jobs or unauthenticated contexts.
 
-### 21.4. Mốc created/modified khi INSERT
+### 21.4. Created/modified values on INSERT
 
-Spring Data có cấu hình hành vi “modify on create” trong các phiên bản hỗ trợ, nên `@LastModifiedDate` có thể được gán khi INSERT. Nếu hợp đồng yêu cầu `updatedAt=createdAt` ở lần tạo, cần cấu hình và kiểm thử rõ, không tự giả định behavior của mọi phiên bản.
+Spring Data supports a "modify on create" setting in supported versions, so `@LastModifiedDate` can be set on INSERT. If the contract requires `updatedAt=createdAt` at creation, configure and test it explicitly rather than assuming behavior across all versions.
 
 ---
 
-## 22. Unit test Spring Data auditing khác integration test listener
+## 22. Unit testing Spring Data auditing vs. integration testing the listener
 
-Nếu chỉ test `DateTimeProvider`:
+If you only test `DateTimeProvider`:
 
 ```java
 Clock fixed = Clock.fixed(
@@ -1425,43 +1425,43 @@ assertEquals(
 );
 ```
 
-test này chứng minh provider trả thời gian đúng, **chưa chứng minh JPA listener được gọi và persist field**.
+this test proves the provider returns the right time, **not that the JPA listener was invoked and persisted the fields**.
 
-Một integration test cần:
+An integration test needs to:
 
-1. Bật `@EnableJpaAuditing`.
-2. Dùng entity có `@EntityListeners(AuditingEntityListener.class)`.
-3. Persist qua EntityManager/repository.
-4. `flush()` để kích hoạt SQL INSERT.
-5. `clear()` rồi đọc lại persisted state.
-6. Update field nghiệp vụ.
-7. Dịch Clock trong fixture.
-8. `flush/clear` rồi so sánh created/modified metadata.
-9. Thử no-op và ghi nhận behavior của provider.
-10. Thử rollback và bulk JPQL update.
+1. Enable `@EnableJpaAuditing`.
+2. Use an entity with `@EntityListeners(AuditingEntityListener.class)`.
+3. Persist via EntityManager/repository.
+4. Call `flush()` to trigger SQL INSERT.
+5. Call `clear()` and reload persisted state.
+6. Update a business field.
+7. Advance `Clock` in the test fixture.
+8. `flush/clear` and compare created/modified metadata.
+9. Test a no-op and verify provider behavior.
+10. Test rollback and bulk JPQL updates.
 
-### 22.1. Không dùng fixed Clock “một mốc” để chứng minh cập nhật thời gian
+### 22.1. Do not use a single fixed Clock timestamp to prove time updates
 
-Nếu Clock vẫn ở một mốc khi create và update, `createdAt` và `updatedAt` đều có thể giống nhau. Test không biết listener `@PreUpdate`/auditing có chạy hay không. Để kiểm chứng update, dùng **hai mốc khác nhau**.
+If `Clock` stays at one timestamp across both create and update, `createdAt` and `updatedAt` would look identical. Tests wouldn't know whether `@PreUpdate`/auditing actually ran. To verify updates, use **two distinct timestamps**.
 
-### 22.2. Test actor chuyển từ A sang B
+### 22.2. Test actor switching from A to B
 
-Lượt create actor A, lượt update actor B, rồi xác nhận:
+Create with actor A, update with actor B, then verify:
 
 ```text
 createdBy = A
 updatedBy = B
 ```
 
-Nếu chỉ test một actor cố định, dễ bỏ sót bug gán đè `createdBy` khi update.
+Testing with only one fixed actor easily misses bugs that overwrite `createdBy` on update.
 
 ---
 
-## 23. Database là nguồn thời gian: DEFAULT và trigger
+## 23. Database as time source: DEFAULT and triggers
 
-Đôi khi hệ thống yêu cầu **mọi writer** — ứng dụng JPA, JDBC, migration, service khác — đều tạo timestamp theo database.
+Sometimes systems require **every writer**—JPA apps, JDBC, migrations, other services—to generate timestamps from the database.
 
-Một bảng ví dụ theo SQL chung, có thể điều chỉnh theo DBMS:
+A generic SQL table example, adaptable per DBMS:
 
 ```sql
 CREATE TABLE documents (
@@ -1475,13 +1475,13 @@ CREATE TABLE documents (
 );
 ```
 
-### 23.1. DEFAULT chỉ tự áp dụng khi INSERT
+### 23.1. `DEFAULT` only applies automatically on INSERT
 
-`DEFAULT CURRENT_TIMESTAMP` thường áp dụng khi INSERT không cung cấp cột. Nó **không tự làm `updated_at` đổi trên mọi UPDATE**. Nếu cần database quản lý updatedAt khi update, phải dùng trigger hoặc tính năng tự cập nhật cột của DBMS cụ thể.
+`DEFAULT CURRENT_TIMESTAMP` usually applies when an INSERT omits the column. It **does not automatically make `updated_at` change on every UPDATE**. If the database must manage `updated_at` on updates, use a trigger or a DBMS-specific auto-updating column feature.
 
-### 23.2. Mapping cho cột do DB sinh
+### 23.2. Mapping for DB-generated columns
 
-Nếu application không gán timestamps mà DB default chịu trách nhiệm:
+If the application does not assign timestamps and DB defaults handle them:
 
 ```java
 @Column(
@@ -1492,9 +1492,9 @@ Nếu application không gán timestamps mà DB default chịu trách nhiệm:
 private Instant createdAt;
 ```
 
-Khi field không được gửi trong INSERT, DB default mới có cơ hội hoạt động. Sau persist/flush, JPA object **không mặc nhiên** có ngay giá trị DB-generated nếu provider không có mapping/generated-value fetching tương ứng.
+Only when the field is omitted from INSERT can the DB default take effect. After persist/flush, the JPA object **does not automatically** have the DB-generated value unless the provider has matching generated-value fetching/mapping configured.
 
-### 23.3. Khi nào refresh cần thiết?
+### 23.3. When is `refresh` needed?
 
 ```java
 em.persist(document);
@@ -1502,61 +1502,61 @@ em.flush();
 em.refresh(document);
 ```
 
-có thể được dùng để tải state DB sinh, nếu mapping và transaction cho phép. Một số providers có annotations/generated-property mechanisms riêng để đọc về giá trị này hiệu quả hơn. Không giả định mọi `DEFAULT` đều tự được đồng bộ vào Java field ngay lập tức.
+can load DB-generated state if mapping and transaction allow it. Some providers offer dedicated annotations/generated-property mechanisms to read these back more efficiently. Do not assume every `DEFAULT` syncs into Java fields immediately.
 
-### 23.4. CURRENT_TIMESTAMP không phải commit timestamp
+### 23.4. `CURRENT_TIMESTAMP` is not the commit timestamp
 
-Một số DBMS định nghĩa `CURRENT_TIMESTAMP`/`now()` theo thời điểm transaction hoặc statement, và timezone/precision cũng khác. Ví dụ PostgreSQL `now()` thường phản ánh thời điểm bắt đầu transaction. Không dùng default timestamp như bằng chứng commit thực tế trừ khi DBMS cung cấp một cơ chế chuyên biệt đáp ứng contract.
-
----
-
-## 24. Application Clock hay Database Clock?
-
-| Yếu tố | Clock ứng dụng | Đồng hồ database |
-|---|---|---|
-| Dễ unit test | Cao | Thấp hơn |
-| Chỉ một nguồn clock cho nhiều app nodes? | Phải đồng bộ các máy | Có thể tập trung ở DB instance, nhưng vẫn có topology/replica |
-| Được áp dụng cho external SQL writers? | Không | Có, nếu default/trigger đúng |
-| Audit actor từ security context | Dễ lấy ở service | Cần truyền qua session/statement/DB mechanism |
-| Kiểm soát format/type | Java time API | SQL types/DB dialect |
-| Không lệch khỏi domain command time | Dễ lấy tại command | Phụ thuộc khi SQL chạy |
-| Có commit timestamp chính xác | Không tự có | Không tự có nếu chỉ dùng CURRENT_TIMESTAMP |
-| Dễ tích hợp mock clock | Có | Cần fake DB time/trigger testing hoặc assertion khác |
-
-### 24.1. Không tạo hai nguồn clock ngầm định
-
-Nếu Java gán `updatedAt=clock.instant()` nhưng DB trigger ghi đè `updated_at=CURRENT_TIMESTAMP`, API response trong cùng persistence context có thể chứa thời gian Java trong khi DB đã lưu thời gian khác.
-
-Khi chọn DB làm authority, cần mapping và refresh/re-read strategy rõ. Khi chọn application làm authority, cần tránh trigger lặng lẽ ghi đè hoặc chấp nhận/chú thích cơ chế đó.
-
-### 24.2. Một hệ thống có thể cần cả hai mốc
-
-Ví dụ:
-
-- `requestedAt`: thời điểm service nhận command.
-- `recordedAt`: thời điểm database ghi row.
-- `effectiveAt`: thời điểm nghiệp vụ có hiệu lực.
-
-Nếu thật sự cần nhiều ý nghĩa, hãy dùng **tên trường khác nhau** thay vì cố gán một field có ba semantics.
+Some DBMSs define `CURRENT_TIMESTAMP`/`now()` as transaction start time or statement start time, and timezone/precision vary too. For instance, PostgreSQL `now()` typically reflects the start of the transaction. Do not treat default timestamps as proof of actual commit time unless the DBMS offers a specialized mechanism matching that contract.
 
 ---
 
-## 25. Chọn kiểu thời gian Java
+## 24. Application Clock or Database Clock?
 
-Các kiểu phổ biến:
-
-| Java type | Ý nghĩa | Phù hợp với |
+| Factor | Application Clock | Database clock |
 |---|---|---|
-| `Instant` | Một mốc tuyệt đối trên UTC timeline | Audit timestamps |
-| `OffsetDateTime` | Date-time cùng offset | API cần giữ offset được diễn đạt |
-| `ZonedDateTime` | Date-time cùng ZoneId và rules | Lịch nghiệp vụ/tái diễn theo múi giờ |
-| `LocalDateTime` | Ngày/giờ **không có timezone** | Lịch địa phương theo ngữ cảnh quy ước |
-| `LocalDate` | Ngày không kèm giờ | Ngày nghiệp vụ |
-| `java.util.Date`/`Timestamp` | Legacy temporal types | Tích hợp legacy, ít ưu tiên cho thiết kế mới |
+| Ease of unit testing | High | Lower |
+| Single clock across multiple app nodes? | Must sync machines | Centralized at DB instance, though topology/replicas still exist |
+| Applied to external SQL writers? | No | Yes, if defaults/triggers are right |
+| Audit actor from security context | Easy to read in service | Must pass via session/statement/DB mechanism |
+| Format/type control | Java time API | SQL types/DB dialects |
+| Aligned with domain command time | Easy to capture at command | Depends on when SQL runs |
+| Exact commit timestamp | Not automatic | Not automatic with just `CURRENT_TIMESTAMP` |
+| Mock clock integration | Yes | Needs fake DB time/trigger tests or different assertions |
 
-### 25.1. Vì sao Instant thường là default phù hợp cho audit?
+### 24.1. Do not create two implicit clock authorities
 
-Với `Instant`, `2026-11-15T09:30:00Z` là một mốc tuyệt đối. Khi hiển thị cho người dùng, có thể chuyển sang timezone:
+If Java assigns `updatedAt=clock.instant()` while a DB trigger overwrites `updated_at=CURRENT_TIMESTAMP`, an API response within the same persistence context may return the Java timestamp while the DB saved a different one.
+
+When choosing the DB as authority, define clear mapping and refresh/re-read strategies. When choosing the application as authority, avoid silent overwriting triggers or document/handle them explicitly.
+
+### 24.2. A system may need both timestamps
+
+For example:
+
+- `requestedAt`: when the service received the command.
+- `recordedAt`: when the database wrote the row.
+- `effectiveAt`: when the business change takes effect.
+
+If multiple meanings are genuinely needed, use **distinct field names** rather than overloading one field with three semantics.
+
+---
+
+## 25. Choosing Java temporal types
+
+Common types:
+
+| Java type | Meaning | Best suited for |
+|---|---|---|
+| `Instant` | Absolute point on the UTC timeline | Audit timestamps |
+| `OffsetDateTime` | Date-time with an offset | APIs needing to preserve expressed offsets |
+| `ZonedDateTime` | Date-time with `ZoneId` and rules | Business schedules/recurrences by timezone |
+| `LocalDateTime` | Date/time **without timezone** | Local calendars under agreed context |
+| `LocalDate` | Calendar date without time | Business dates |
+| `java.util.Date`/`Timestamp` | Legacy temporal types | Legacy integration; discouraged for new designs |
+
+### 25.1. Why is `Instant` usually the right default for auditing?
+
+With `Instant`, `2026-11-15T09:30:00Z` is an absolute instant. When displaying to users, convert to a timezone:
 
 ```java
 Instant savedAt = document.getUpdatedAt();
@@ -1565,151 +1565,151 @@ ZonedDateTime displayed =
     savedAt.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-Điều này không làm đổi instant đã lưu.
+This does not alter the stored instant.
 
-### 25.2. LocalDateTime có thể gây hiểu nhầm
+### 25.2. `LocalDateTime` can cause misunderstandings
 
-`2026-11-15T09:30:00` không có thông tin UTC hay HCM. Nếu máy A coi là UTC và máy B coi là local HCM, phép diễn giải có thể lệch 7 giờ.
+`2026-11-15T09:30:00` carries neither UTC nor HCM information. If machine A assumes UTC and machine B assumes local HCM, interpretation differs by 7 hours.
 
-Nếu phải dùng `LocalDateTime`, quy định rõ convention và conversion ở boundary.
+If `LocalDateTime` must be used, define explicit conventions and boundary conversions.
 
-### 25.3. Database column type
+### 25.3. Database column types
 
-PostgreSQL có `TIMESTAMP WITH TIME ZONE` (tên dễ gây hiểu nhầm: nó lưu một mốc, không giữ timezone ID gốc của người dùng). Các DBMS khác có types và JDBC mapping khác. Kiểm tra mapping `Instant` với provider/DBMS/version thực tế thay vì suy từ tên cột.
+PostgreSQL has `TIMESTAMP WITH TIME ZONE` (a misleading name: it stores an instant, not the user's original timezone ID). Other DBMSs have different types and JDBC mappings. Verify `Instant` mapping against your actual provider, DBMS, and version rather than guessing from column names.
 
 ---
 
-## 26. Precision: Java nanosecond và database timestamp
+## 26. Precision: Java nanoseconds vs. database timestamps
 
-`Instant` biểu diễn được nanosecond, nhưng nhiều database columns lưu microsecond, millisecond hoặc precision khác.
+`Instant` supports nanosecond precision, yet many database columns store microseconds, milliseconds, or other precisions.
 
-Ví dụ:
+Example:
 
 ```text
 Java Clock:
   2026-11-15T09:30:00.123456789Z
 
-Database column (microsecond):
+Database column (microseconds):
   2026-11-15T09:30:00.123457Z
-  hoặc 2026-11-15T09:30:00.123456Z
-  tùy DB/driver rounding-truncation semantics
+  or 2026-11-15T09:30:00.123456Z
+  depending on DB/driver rounding-truncation semantics
 ```
 
-### 26.1. Assertion có thể fail dù logic ứng dụng đúng
+### 26.1. Assertions can fail even when app logic is right
 
-Một integration test:
+An integration test:
 
 ```java
 assertEquals(clock.instant(), reloaded.getUpdatedAt());
 ```
 
-có thể fail nếu DB làm tròn/cắt fraction.
+can fail if the DB rounds or truncates fractional seconds.
 
-Giải pháp:
+Solutions:
 
-- Dùng mốc test nằm đúng precision DB hỗ trợ, ví dụ giây hoặc millisecond tròn.
-- Hoặc normalize expected value theo **quy tắc DB đã biết**.
-- Hoặc so sánh theo tolerance được yêu cầu bởi schema, nhưng phải giải thích chính sách; không tự đặt 2 giây để che mọi lỗi.
+- Use test timestamps aligned with supported DB precision, e.g., whole seconds or milliseconds.
+- Or normalize expected values using **known DB truncation/rounding rules**.
+- Or compare within a schema-defined tolerance, documenting the policy rather than throwing a 2-second window over every error.
 
-### 26.2. Mốc theo giây cho integration example
+### 26.2. Whole-second timestamps for integration examples
 
 ```java
 Instant t0 = Instant.parse("2026-11-15T09:00:00Z");
 Instant t1 = Instant.parse("2026-11-15T10:00:00Z");
 ```
 
-Dùng whole-second values giúp nhiều DBs lưu/đọc thống nhất hơn. Nó không thay thế việc kiểm chứng production precision nếu ứng dụng thực sự cần microseconds.
+Using whole-second values lets diverse DBs store and read values consistently. It does not replace verifying production precision if your application truly needs microseconds.
 
-### 26.3. updatedAt không phải khóa sắp xếp unique
+### 26.3. `updatedAt` is not a unique sort key
 
-Hai rows có thể cùng `updatedAt`, đặc biệt khi test dùng fixed clock hoặc DB precision thấp. Nếu phân trang theo thời gian:
+Two rows can share the exact same `updatedAt`, especially under fixed test clocks or low DB precision. When paginating chronologically:
 
 ```jpql
 ORDER BY d.updatedAt DESC, d.id DESC
 ```
 
-thì cần unique tie-breaker ID và policy khi timestamp thay đổi.
+you need a unique ID tie-breaker and a policy for timestamps changing during pagination.
 
 ---
 
-## 27. Đồng hồ đi lùi và monotonicity
+## 27. Backward clock jumps and monotonicity
 
-Không phải mọi thời điểm lấy từ system clock đều tăng theo thời gian thực trong mọi tình huống. NTP corrections, cấu hình sai, migration hoặc nhiều app nodes có thể làm timestamp sau **nhỏ hơn** timestamp trước.
+System clock values do not always advance monotonically in real time under all conditions. NTP corrections, misconfiguration, migrations, or multiple app nodes can produce a later timestamp that is **smaller than** a previous timestamp.
 
-### 27.1. Hợp đồng cần chọn
+### 27.1. Contracts to choose from
 
-Có thể yêu cầu:
+Requirements might specify:
 
-- `updatedAt` là **mốc wall-clock khi xử lý**; có thể đi lùi trong sự cố clock.
-- `updatedAt >= createdAt` phải luôn đúng; enforce qua domain logic/database.
-- Mỗi mutation phải có thứ tự tăng bằng `@Version`, không dùng timestamp để quyết định version ordering.
-- Một ordered event log có sequence/transaction IDs riêng.
+- `updatedAt` is the **wall-clock timestamp at processing time**; it may move backward during clock anomalies.
+- `updatedAt >= createdAt` must always hold; enforce via domain logic/database.
+- Every mutation is ordered strictly by `@Version`, not by comparing timestamps for version order.
+- An ordered event log has its own sequence or transaction IDs.
 
-### 27.2. Không âm thầm sửa clock skew bằng cách tăng 1 ns
+### 27.2. Do not silently hide clock skew by adding 1 ns
 
-Một giải pháp “updatedAt = max(now, old+1ns)” có thể làm timestamp không phản ánh giờ thực, và DB precision có thể cắt nanosecond. Nếu yêu cầu monotonic ordering là cốt lõi, dùng version/sequence phù hợp.
+A trick like `updatedAt = max(now, old+1ns)` makes timestamps diverge from real time, and DB precision can truncate nanoseconds anyway. If strict monotonic ordering is critical, use a version or sequence.
 
-### 27.3. Test clock skew
+### 27.3. Testing clock skew
 
 ```text
 Create at T1
 Set test Clock to T0 where T0 < T1
-Try update
+Attempt update
 ```
 
-Nếu domain yêu cầu updatedAt không thể nhỏ hơn createdAt, test phải mong một lỗi business rõ ràng hoặc một policy documented. Nếu domain chấp nhận mốc system-clock thực tế, test xác nhận behavior đó và không nhầm với version.
+If the domain forbids `updatedAt` earlier than `createdAt`, tests should expect an explicit business error or documented policy. If the domain accepts actual system-clock readings, tests confirm that behavior and do not confuse it with version ordering.
 
 ---
 
-## 28. @Version giúp phân biệt thứ tự thay đổi
+## 28. `@Version` distinguishes change ordering
 
-Một entity:
+An entity:
 
 ```java
 @Version
 private long version;
 ```
 
-JPA provider dùng version để kiểm tra optimistic concurrency theo semantics của mapping. Khi hai giao dịch tải cùng Document phiên bản N và sửa cạnh tranh, một giao dịch có thể thất bại với optimistic conflict khi flush/commit.
+The JPA provider uses version to enforce optimistic concurrency per mapping semantics. When two transactions load the same Document at version N and edit concurrently, one fails with an optimistic conflict at flush/commit.
 
-### 28.1. Tại sao updatedAt không thay thế @Version?
+### 28.1. Why does `updatedAt` not replace `@Version`?
 
-Nếu Clock fixed:
+With a fixed Clock:
 
 ```text
 Transaction A updatedAt = T
 Transaction B updatedAt = T
 ```
 
-timestamp bằng nhau không chứng minh hai giao dịch tương đương. Dùng updatedAt làm optimistic lock token có thể không phát hiện lost update, nhất là khi precision thấp.
+equal timestamps do not prove two transactions are identical. Using `updatedAt` as an optimistic lock token can miss lost updates, especially at coarse precision.
 
-### 28.2. Version không tự là audit history
+### 28.2. Version is not audit history
 
-`version = 7` cho biết một số lần cập nhật theo cơ chế versioning; nó không nói actor của các revisions cũ, field nào đổi hoặc vì sao. Cần audit trail nếu nghiệp vụ cần lịch sử.
+`version = 7` indicates a count of updates under versioning; it does not tell you the actors of older revisions, which fields changed, or why. An audit trail is needed if the business requires history.
 
-### 28.3. Khi test optimistic conflict
+### 28.3. How to test optimistic conflict
 
-Dùng hai EntityManagers/transactions độc lập:
+Use two independent EntityManagers/transactions:
 
 ```text
-A load Document#42(version=0)
-B load Document#42(version=0)
+A loads Document#42(version=0)
+B loads Document#42(version=0)
 
-A changes title + audit metadata
-A commit -> version advances
+A modifies title + audit metadata
+A commits -> version advances
 
-B changes title + audit metadata based on stale version
-B flush/commit -> optimistic conflict
-B rollback
+B modifies title + audit metadata based on stale version
+B flushes/commits -> optimistic conflict
+B rolls back
 ```
 
-Sau cùng, đọc document ở context mới. Audit metadata phải phản ánh **giao dịch thắng đã commit**, không phải actor/timestamp của giao dịch thua.
+Finally, read the document in a fresh context. Audit metadata must reflect the **winning committed transaction**, not the losing transaction's actor/timestamp.
 
 ---
 
-## 29. Không ghi external audit event trực tiếp trong @PostUpdate
+## 29. Do not emit external audit events directly in `@PostUpdate`
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 @PostUpdate
@@ -1718,39 +1718,39 @@ void afterUpdate() {
 }
 ```
 
-Nếu transaction sau đó rollback, message đã gửi ra ngoài không tự rollback. Hệ thống khác có thể nhìn thấy một sự kiện “đã cập nhật” trong khi DB không lưu thay đổi.
+If the transaction subsequently rolls back, the externally published message cannot roll back. Another system may observe an "updated" event even though the DB saved nothing.
 
-### 29.1. @PostUpdate không phải after commit
+### 29.1. `@PostUpdate` is not after commit
 
-`@PostUpdate` là JPA lifecycle callback liên quan UPDATE database. Transaction outcome có thể xảy ra sau đó.
+`@PostUpdate` is a JPA lifecycle callback tied to the database UPDATE. The transaction outcome happens afterward.
 
-### 29.2. Spring @TransactionalEventListener(AFTER_COMMIT)
+### 29.2. Spring `@TransactionalEventListener(AFTER_COMMIT)`
 
-Spring cho phép xử lý event sau khi transaction commit với `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` trong cấu hình phù hợp.
+Spring allows handling events after transaction commit via `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` in a properly configured setup.
 
-Điều này giúp tránh phát event quá sớm, nhưng **không tự bảo đảm delivery bền vững**: nếu process crash ngay sau commit nhưng trước khi event handler gửi message, thông báo có thể mất.
+This avoids premature publishing, yet **does not automatically guarantee durable delivery**: if the process crashes right after commit before the event handler dispatches the message, the notification can still be lost.
 
-### 29.3. Khi cần bảo đảm tin cậy: transactional outbox
+### 29.3. When reliability is required: transactional outbox
 
-Trong cùng transaction:
+In the same transaction:
 
 ```text
 UPDATE document metadata
 INSERT outbox event row
-COMMIT cả hai
+COMMIT both
 ```
 
-Sau commit, một worker/CDC đọc outbox, gửi event và đánh dấu đã xử lý với retry/idempotency. Lúc rollback, cả Document và outbox row đều rollback.
+After commit, a worker/CDC reads the outbox, dispatches the event, and marks it processed with retries and idempotency. On rollback, both Document and outbox row roll back.
 
-Đây là một chiến lược khác với callback timestamp đơn giản, được dùng khi cần audit/event integration đáng tin cậy.
+This is a different strategy from simple timestamp callbacks, used when reliable audit/event integration is needed.
 
 ---
 
-## 30. Last-modified fields và audit history khác nhau
+## 30. Last-modified fields vs. audit history
 
-Một entity có bốn cột audit chỉ lưu **trạng thái gần nhất**.
+An entity with four audit columns stores only the **most recent state**.
 
-Nếu nghiệp vụ yêu cầu lịch sử:
+If the business requires history:
 
 ```text
 Revision 1:
@@ -1772,36 +1772,36 @@ Revision 3:
   title: "Reviewed" -> "Approved"
 ```
 
-cần một bản ghi revision cho mỗi thay đổi phù hợp contract.
+you need a revision record for every change per contract.
 
-### 30.1. Các lựa chọn history
+### 30.1. History options
 
-1. Application service ghi `document_revisions` cùng transaction.
-2. Hibernate Envers hoặc audit provider tương ứng, theo version/configuration.
-3. Database triggers ghi history table.
-4. CDC (change data capture) dựa trên database log.
-5. Event sourcing nếu domain thật sự yêu cầu event log làm nguồn chân lý.
+1. Application service writes `document_revisions` in the same transaction.
+2. Hibernate Envers or an equivalent audit provider, per version/configuration.
+3. Database triggers writing a history table.
+4. CDC (change data capture) from database logs.
+5. Event sourcing if the domain truly treats the event log as the source of truth.
 
-### 30.2. Chọn đúng mục đích
+### 30.2. Choosing the right tool for the purpose
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable tool |
 |---|---|
-| Hiện “cập nhật lúc nào bởi ai” | created/updated metadata |
-| Phát hiện concurrent writes | `@Version` và transaction strategy |
-| Biết giá trị cũ của title | Audit revision/history |
-| Phân phối sự kiện cho service khác sau commit | Outbox/CDC |
-| Hỗ trợ truy xuất đúng tại thời điểm quá khứ | Temporal/audit history và snapshot policy |
-| Xóa dữ liệu cá nhân theo luật | Retention/erasure policy cho cả history |
+| Show "last modified when by whom" | created/updated metadata |
+| Detect concurrent writes | `@Version` and transaction strategy |
+| Know previous values of `title` | Audit revisions/history |
+| Distribute events to other services after commit | Outbox/CDC |
+| Query exact state at a historical point in time | Temporal/audit history and snapshot policy |
+| Erase personal data per legal regulations | Retention/erasure policy covering history too |
 
-### 30.3. Không gọi @PreUpdate là một audit log đầy đủ
+### 30.3. Do not call `@PreUpdate` a complete audit log
 
-`@PreUpdate` giúp stamp last-modified fields. Nó không tự capture reliable old/new snapshots, không xử lý mọi bulk/native writes và không có commit-boundary guarantee.
+`@PreUpdate` stamps last-modified fields. It does not capture reliable old/new snapshots, cover bulk/native writes, or provide commit-boundary guarantees.
 
 ---
 
-## 31. Bulk JPQL update bỏ qua entity callbacks
+## 31. Bulk JPQL updates skip entity callbacks
 
-Ví dụ:
+Example:
 
 ```java
 int changed = em.createQuery(
@@ -1815,11 +1815,11 @@ int changed = em.createQuery(
     .executeUpdate();
 ```
 
-Truy vấn này không gọi `Document.rename(...)`, `@PreUpdate` hay Spring Data auditing cho từng entity.
+This query does not invoke `Document.rename(...)`, `@PreUpdate`, or Spring Data auditing per entity.
 
-### 31.1. Tự gán audit fields khi bulk update
+### 31.1. Manually assign audit fields in bulk updates
 
-Nếu chọn application as authority:
+If the application is the authority:
 
 ```java
 Instant at = clock.instant();
@@ -1840,9 +1840,9 @@ int changed = em.createQuery(
     .executeUpdate();
 ```
 
-### 31.2. Đừng quên @Version khi bulk update
+### 31.2. Do not forget `@Version` on bulk updates
 
-Bulk JPQL không tự áp optimistic version checks/increments như dirty-checking updates của managed entities. Nếu consistency cần, query có thể phải cập nhật `version` và dùng version predicate hoặc quy tắc khác. Ví dụ minh họa ý tưởng:
+Bulk JPQL does not automatically apply optimistic version checks or increments like dirty-checking updates on managed entities. When consistency demands it, the query may need to increment `version` and include a version predicate or another policy. Conceptual example:
 
 ```jpql
 UPDATE Document d
@@ -1854,17 +1854,17 @@ WHERE d.id = :id
   AND d.version = :expectedVersion
 ```
 
-Sau đó kiểm tra `executeUpdate() == 1` trước khi coi update thành công. Với entity mapping/version type/JPQL provider cụ thể, cần kiểm chứng cú pháp và concurrency behavior trên DB mục tiêu.
+Then check `executeUpdate() == 1` before considering the update successful. Verify exact syntax and concurrency behavior on your target entity mapping, version type, JPQL provider, and DB.
 
-### 31.3. L1 vẫn có thể stale
+### 31.3. L1 can still become stale
 
-Nếu Document#42 đang managed trong EM trước bulk update, object Java vẫn có title cũ. `clear()/refresh` hoặc transaction boundary phù hợp cần được thiết kế; không mong bulk JPQL tự cập nhật mọi managed instances.
+If Document#42 was already managed in the EM before the bulk update, the Java object still holds the old title. Design `clear()/refresh` or transaction boundaries appropriately; do not expect bulk JPQL to update managed instances automatically.
 
 ---
 
-## 32. Native SQL, database triggers và writers bên ngoài
+## 32. Native SQL, database triggers, and external writers
 
-Nếu một job dùng JDBC:
+If a job uses JDBC:
 
 ```sql
 UPDATE documents
@@ -1872,30 +1872,30 @@ SET title = 'Migration'
 WHERE id = 42;
 ```
 
-JPA callbacks và Spring Data auditing không chạy vì thao tác không đi qua managed entity lifecycle.
+JPA callbacks and Spring Data auditing do not run because the operation bypasses the managed entity lifecycle.
 
-### 32.1. Hợp đồng “mọi writer” cần một chiến lược nhất quán
+### 32.1. An "all writers" contract needs a consistent strategy
 
-Nếu yêu cầu mọi UPDATE, kể cả ngoài ORM, luôn có updatedAt:
+If every UPDATE—even outside the ORM—must always update `updatedAt`:
 
-- Dùng database trigger đúng schema/engine.
-- Hoặc yêu cầu mọi write path tự gán updatedAt và kiểm thử từng đường.
-- Hoặc chặn direct writes, cung cấp một write API thống nhất.
-- Hoặc kết hợp trigger bảo vệ với application actor metadata, có conflict policy rõ.
+- Use a schema/engine-appropriate database trigger.
+- Or require every write path to set `updatedAt` explicitly and test each path.
+- Or block direct writes and expose a single unified write API.
+- Or combine protective triggers with application actor metadata under a clear conflict policy.
 
-### 32.2. Trigger không tự biết người dùng cuối
+### 32.2. Triggers do not automatically know the end user
 
-Database thường biết connection user/service account; nhiều end users cùng dùng một DB principal. Muốn ghi `updatedBy` theo actor nghiệp vụ, phải truyền actor từ ứng dụng qua một cơ chế đáng tin và bảo đảm pooling/session context không rò sang request khác.
+Databases typically see a connection user or service account; many end users share one DB principal. To record `updatedBy` as the business actor, pass the actor from the application via a reliable mechanism and ensure connection pooling/session context never leaks across requests.
 
-### 32.3. Cẩn thận khi ORM cũng tự ghi timestamp
+### 32.3. Watch out when the ORM also writes timestamps
 
-Nếu JPA và DB trigger cùng đặt updatedAt, kết quả persisted có thể khác object state. Phải chọn authority hoặc refresh đồng bộ sau database-generated values.
+If both JPA and a DB trigger set `updatedAt`, persisted state can diverge from in-memory object state. Pick one authority or establish a refresh strategy after database-generated values.
 
 ---
 
-## 33. Soft delete và dấu vết thay đổi
+## 33. Soft delete and audit trails
 
-Thay vì DELETE thật, một số domain dùng:
+Instead of hard DELETEs, some domains use:
 
 ```text
 deleted = true
@@ -1903,7 +1903,7 @@ deletedAt = T
 deletedBy = user-5
 ```
 
-Đây là **business state transition**. Có thể dùng domain method:
+This is a **business state transition**. A domain method can handle it:
 
 ```java
 public void softDelete(Instant now, String actorId) {
@@ -1919,25 +1919,25 @@ public void softDelete(Instant now, String actorId) {
 }
 ```
 
-Mẫu này minh họa trên entity **mở rộng** có các fields `deleted`, `deletedAt` và `deletedBy`, không phải method có thể đặt nguyên xi vào `Document` ở phần 9 mà không thêm mapping.
+This pattern illustrates an **extended** entity carrying `deleted`, `deletedAt`, and `deletedBy` fields; it cannot be pasted verbatim into `Document` from Section 9 without adding those mappings.
 
-### 33.1. Khi soft delete dùng bulk update
+### 33.1. When soft delete uses bulk update
 
-Nếu xóa mềm bằng JPQL bulk UPDATE, callback không chạy. Phải cập nhật `updatedAt/updatedBy/deletedAt/deletedBy` trong cùng bulk query hoặc giao trách nhiệm cho DB trigger.
+If soft-deleting via a JPQL bulk UPDATE, callbacks do not run. Update `updatedAt`/`updatedBy`/`deletedAt`/`deletedBy` in the same bulk query or delegate to a DB trigger.
 
-### 33.2. Khi hard delete
+### 33.2. On hard delete
 
-Xóa row làm last-modified fields biến mất khỏi primary table. Nếu cần truy vết ai xóa, phải có audit history/tombstone/event bền vững. `@PreRemove` không tự lưu dữ liệu lịch sử sau khi row đã bị xóa.
+Deleting the row removes last-modified fields from the primary table. If you need to trace who deleted it, maintain a durable audit history, tombstone, or event. `@PreRemove` does not preserve history after the row is gone.
 
-### 33.3. Query filter và audit
+### 33.3. Query filters and auditing
 
-Nếu repository mặc định lọc `deleted=false`, integration test về soft delete cần biết cách đọc row đã deleted để xác minh metadata. Không nhầm “find không trả kết quả” với “row đã bị xóa vật lý”.
+If repositories filter `deleted=false` by default, integration tests for soft delete need a way to read deleted rows to verify metadata. Do not confuse "find returned nothing" with "row was physically deleted".
 
 ---
 
-## 34. Tách event time khỏi processing time
+## 34. Separating event time from processing time
 
-Trong một hệ thống xử lý message:
+In a message-processing system:
 
 ```text
 User action happened:       09:00
@@ -1946,58 +1946,58 @@ Worker processed:           09:07
 DB committed:               09:07:01
 ```
 
-Các mốc này phục vụ nhu cầu khác nhau:
+These timestamps serve distinct purposes:
 
-- `occurredAt`: sự kiện xảy ra theo nguồn.
-- `receivedAt`: hệ thống nhận.
-- `processedAt`: worker xử lý.
-- `updatedAt`: ứng dụng ghi modification metadata theo contract.
-- `committedAt`: mốc commit nếu có cơ chế đo chuyên biệt.
+- `occurredAt`: when the event happened at the source.
+- `receivedAt`: when the system received it.
+- `processedAt`: when the worker processed it.
+- `updatedAt`: modification metadata written by the application per contract.
+- `committedAt`: commit time if measured by a dedicated mechanism.
 
-### 34.1. Không đánh đồng event timestamp do client cung cấp với audit now
+### 34.1. Do not equate client-provided event timestamps with audit "now"
 
-Client có thể gửi mốc thời gian do đồng hồ thiết bị sai. Với audit metadata đáng tin, nên sinh từ server/service/DB hoặc ghi riêng `clientOccurredAt` và nguồn tin cậy của nó.
+Clients can send timestamps from skewed device clocks. For trustworthy audit metadata, generate timestamps on the server/service/DB, or store `clientOccurredAt` separately alongside its trust level.
 
-### 34.2. Retry cùng message
+### 34.2. Retrying the same message
 
-Nếu worker retry một event idempotent, cần quyết định:
+When a worker retries an idempotent event, decide:
 
-- Retry mà dữ liệu không đổi có làm updatedAt đổi không?
-- Dùng event `occurredAt` cũ hay worker `processedAt` mới?
-- Có ghi thêm audit revision cho một event đã xử lý không?
-- Làm thế nào dùng idempotency key/version để ngăn xử lý trùng?
+- Should a retry that changes no data update `updatedAt`?
+- Keep the old `occurredAt` or stamp the worker's new `processedAt`?
+- Record an additional audit revision for an already-processed event?
+- How will idempotency keys/versions prevent duplicate processing?
 
-Chọn một hợp đồng rồi kiểm thử lại event nhiều lần.
+Pick one contract and test replaying the same event multiple times.
 
 ---
 
-## 35. Actor trong HTTP, batch và message consumer
+## 35. Actors in HTTP, batch jobs, and message consumers
 
-Một interface duy nhất `CurrentActor` có thể có nhiều implementations.
+A single `CurrentActor` interface can have multiple implementations.
 
-### 35.1. HTTP request
+### 35.1. HTTP requests
 
-Nguồn actor là authenticated subject ID do security layer cung cấp. Với Spring Security có thể tra `SecurityContextHolder` trong service adapter, nhưng entity không nên phụ thuộc vào API này.
+The actor source is the authenticated subject ID provided by the security layer. With Spring Security, a service adapter can inspect `SecurityContextHolder`, while entities remain independent of that API.
 
-### 35.2. Scheduled job
+### 35.2. Scheduled jobs
 
-Nguồn actor có thể là `system:nightly-cleanup` hoặc `service:catalog-sync`. Nếu thiếu identity mà vẫn cập nhật dữ liệu, audit mất ý nghĩa.
+The actor source can be `system:nightly-cleanup` or `service:catalog-sync`. Updating data without any identity strips auditing of meaning.
 
-### 35.3. Message consumer
+### 35.3. Message consumers
 
-Một message có thể mang initiator user ID, nhưng phải xác minh thông tin đó theo trust boundary và service authentication. Có thể lưu cả `initiatedBy` và `processedBy` nếu nghiệp vụ cần.
+A message may carry an initiator user ID, which must be verified according to trust boundaries and service authentication. Both `initiatedBy` and `processedBy` can be stored if the business requires both.
 
-### 35.4. Asynchronous thread
+### 35.4. Asynchronous threads
 
-Thread-local security context có thể không tự truyền qua executor/reactive pipeline. Không giả định gọi `CurrentActor` trên worker thread sẽ thấy cùng principal như HTTP thread. Có thể truyền actor explicit cùng command context hoặc dùng cơ chế context propagation được cấu hình/kiểm chứng.
+Thread-local security contexts do not automatically propagate across executors or reactive pipelines. Do not assume calling `CurrentActor` on a worker thread sees the same principal as the HTTP thread. Pass the actor explicitly in the command context or use verified context propagation.
 
-### 35.5. Test từng nguồn actor
+### 35.5. Test every actor source
 
-Kiểm tra đủ:
+Verify:
 
-- User hợp lệ.
-- Anonymous request bị từ chối khi cần.
-- Admin/impersonation: lưu initiator hay effective actor? Cần policy rõ.
+- Valid user.
+- Anonymous requests rejected when required.
+- Admin/impersonation: store initiator or effective actor? Policy must be explicit.
 - Service account.
 - Background job.
 - Async consumer.
@@ -2006,9 +2006,9 @@ Kiểm tra đủ:
 
 ---
 
-## 36. Multi-tenancy và audit
+## 36. Multi-tenancy and auditing
 
-Nếu hệ thống phục vụ nhiều tenants, một Document có thể cần:
+If the system serves multiple tenants, a Document may need:
 
 ```text
 tenantId
@@ -2018,36 +2018,36 @@ createdAt
 updatedAt
 ```
 
-### 36.1. Actor ID có thể trùng giữa tenants
+### 36.1. Actor IDs may collide across tenants
 
-`user-7` có thể chỉ duy nhất trong một tenant. Audit identity nên có scope rõ, ví dụ tuple `(tenantId,userId)` hoặc global user ID, theo mô hình auth.
+`user-7` might be unique only within one tenant. Audit identity should be properly scoped, e.g., `(tenantId, userId)` or a globally unique user ID matching the auth model.
 
-### 36.2. Không chỉ lưu tenant trong mutable actor string
+### 36.2. Do not bury tenant only inside a mutable actor string
 
-Nếu cần truy vết chắc chắn, lưu `tenantId` ở field riêng và đảm bảo mọi writes tôn trọng tenant authorization. Audit actor không thay thế tenant filter.
+For reliable traceability, store `tenantId` in a dedicated field and ensure every write enforces tenant authorization. Audit actor fields do not replace tenant filtering.
 
-### 36.3. Update cross-tenant phải bị từ chối
+### 36.3. Cross-tenant updates must be rejected
 
-Một request tenant A không được update Document tenant B chỉ vì biết ID. Nếu update thất bại do auth, không được để lại audit metadata hay history rows như thể update đã thành công.
+A request from tenant A must never update tenant B's Document merely by knowing its ID. If an update is rejected on auth, leave behind no audit metadata or history rows implying it succeeded.
 
-### 36.4. Cẩn trọng khi batch migration
+### 36.4. Watch out during batch migrations
 
-Nếu script di chuyển dữ liệu từ tenant A sang B, cần policy bảo toàn createdAt/createdBy cũ hay ghi migration actor/time. Không âm thầm giả rằng mọi metadata cũ đều vẫn diễn giải được sau migration.
+If a script migrates data from tenant A to tenant B, establish a policy on preserving old `createdAt`/`createdBy` versus stamping migration actor/time. Do not silently assume legacy metadata remains valid after migration.
 
 ---
 
-## 37. “Created” có phải luôn là lúc INSERT?
+## 37. Does "Created" always mean INSERT time?
 
-Tùy nghiệp vụ:
+It depends on the domain:
 
-- Nhập một hợp đồng ký ngày hôm qua vào hệ thống hôm nay: `contractSignedAt` là hôm qua, `createdAt` có thể là hôm nay.
-- Import dữ liệu legacy có original creation timestamp: có thể muốn bảo toàn `sourceCreatedAt` riêng.
-- Replay event log: `eventOccurredAt` không phải `processedAt`.
-- Sao chép document template: bản sao là entity mới, có createdAt mới; không sao chép metadata audit của nguồn trừ khi có yêu cầu cụ thể.
+- Entering a contract signed yesterday into the system today: `contractSignedAt` is yesterday, while `createdAt` may be today.
+- Importing legacy data with an original creation timestamp: you may want to preserve a separate `sourceCreatedAt`.
+- Replaying an event log: `eventOccurredAt` is not `processedAt`.
+- Duplicating a document template: the copy is a new entity with a fresh `createdAt`; do not copy source audit metadata unless explicitly required.
 
-### 37.1. Đặt tên rõ cho dữ liệu nguồn
+### 37.1. Name source timestamps explicitly
 
-Nếu cần giữ timestamp cũ:
+If historical timestamps must be preserved:
 
 ```text
 sourceCreatedAt
@@ -2055,27 +2055,27 @@ importedAt
 createdAt
 ```
 
-có thể là ba fields riêng. Dùng createdAt như một “túi chứa mọi loại ngày” sẽ khiến reports và tests khó hiểu.
+may be three distinct fields. Using `createdAt` as a catch-all bucket for every kind of date makes reports and tests confusing.
 
-### 37.2. Migration policy
+### 37.2. Migration policies
 
-Khi import 1 triệu rows, hãy ghi rõ:
+When importing 1 million rows, specify explicitly:
 
-- Preserve original createdAt hay stamp import time?
-- createdBy gốc còn xác định được không?
-- Dùng actor import hay actor cũ?
-- updatedAt của legacy có giữ không?
-- Đặt version khởi tạo thế nào?
-- Trigger có ghi đè timestamps không?
-- Batch JPQL/native insert có bypass JPA listeners không?
+- Preserve original `createdAt` or stamp import time?
+- Is the original `createdBy` still identifiable?
+- Use the import actor or the historical actor?
+- Keep legacy `updatedAt`?
+- How should initial `version` be set?
+- Will triggers overwrite timestamps?
+- Do batch JPQL/native inserts bypass JPA listeners?
 
-Đó là một phần của thiết kế audit dữ liệu, không chỉ của entity mapping.
+This is part of data audit design, not merely entity mapping.
 
 ---
 
-## 38. Tránh lưu time-sensitive data từ client
+## 38. Avoid accepting time-sensitive metadata from clients
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 @PostMapping("/documents")
@@ -2084,23 +2084,23 @@ public void create(@RequestBody Document document) {
 }
 ```
 
-Nếu entity được deserialize trực tiếp, client có thể gửi `createdAt`, `createdBy` hoặc `version`. Tùy binder/mapping, dữ liệu không tin cậy có thể đi sâu vào persistence layer.
+If entities are deserialized directly, clients can supply `createdAt`, `createdBy`, or `version`. Depending on binding and mappings, untrusted input can flow deep into the persistence layer.
 
-### 38.1. Dùng request DTO riêng
+### 38.1. Use dedicated request DTOs
 
 ```java
 public record CreateDocumentRequest(String title) {}
 ```
 
-Controller gọi:
+Controller calls:
 
 ```java
 Long id = service.create(request.title());
 ```
 
-Service tự lấy actor và time. Không dùng entity audit fields làm writable request contract.
+The service supplies actor and time itself. Never use entity audit fields as writable request contracts.
 
-### 38.2. Response DTO riêng
+### 38.2. Dedicated response DTOs
 
 ```java
 public record DocumentResponse(
@@ -2114,49 +2114,49 @@ public record DocumentResponse(
 ) {}
 ```
 
-Chọn fields được trả theo authorization/privacy policy. Có thể không expose `createdBy` hoặc `updatedBy` cho user không có quyền.
+Choose which fields to return according to authorization/privacy policies. You may omit `createdBy` or `updatedBy` for unauthorized viewers.
 
 ---
 
-## 39. Mối liên hệ với optimistic locking và REST
+## 39. Relationship with optimistic locking and REST
 
-Một API update có thể nhận expected version qua ETag/If-Match hoặc request body theo contract:
+An update API may accept an expected version via ETag/`If-Match` or request body per contract:
 
 ```text
 Document version = 7
-Client A update -> version = 8
-Client B dựa trên version = 7 -> conflict
+Client A updates -> version = 8
+Client B based on version = 7 -> conflict
 ```
 
-### 39.1. Version là công cụ concurrency
+### 39.1. Version is a concurrency tool
 
-Dùng optimistic locking để phát hiện stale updates. Audit metadata chỉ ghi nhận actor/time của **giao dịch thành công**.
+Use optimistic locking to detect stale updates. Audit metadata records only the actor/time of the **successful transaction**.
 
-### 39.2. Không cập nhật audit trước khi kiểm tra quyền
+### 39.2. Do not update audit fields before checking permissions
 
-Nếu người dùng không được sửa Document, service phải từ chối mà không thay đổi title/updatedAt. Trong transaction hợp lệ có thể đảm bảo rollback, nhưng tốt hơn là bố trí authorization trước mutations.
+If a user is unauthorized to modify a Document, the service must reject without mutating `title` or `updatedAt`. A valid transaction rolls back anyway, yet checking authorization before mutations is cleaner.
 
-### 39.3. Thứ tự actor/time trong service
+### 39.3. Order of actor/time resolution in services
 
-Để tránh source metadata sai:
+To prevent bad metadata sources:
 
 ```text
 authenticate -> authorize
 load entity
 validate command
 detect no-op
-get trusted actor/time
+read trusted actor/time
 mutate + stamp
 flush/commit
 ```
 
-Một số use cases cần lấy time sớm để ghi requestReceivedAt, nhưng khi đó hãy lưu riêng mốc đó.
+Some use cases capture time earlier as `requestReceivedAt`, in which case store that timestamp in its own field.
 
 ---
 
-## 40. @PreUpdate và việc thay đổi collection
+## 40. `@PreUpdate` and collection modifications
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -2172,145 +2172,145 @@ class Order {
 }
 ```
 
-Nếu chỉ thêm một `OrderLine` ở bảng con mà không update một basic column của `Order`, provider có thể không phát UPDATE cho Order root; `@PreUpdate` của Order không mặc nhiên chạy chỉ vì graph nghiệp vụ “đơn hàng đã thay đổi”.
+If code only adds an `OrderLine` in the child table without updating a basic column on the `Order` root, the provider may not emit an UPDATE for the Order root; Order's `@PreUpdate` does not automatically run merely because the business aggregate "changed".
 
-### 40.1. Chọn aggregate boundary
+### 40.1. Choosing aggregate boundaries
 
-Nếu business định nghĩa “updatedAt của Order” phải đổi khi Lines thay đổi, service cần touch Order root (hoặc có cơ chế phù hợp) khi thay đổi child collection.
+If the business defines that "Order's `updatedAt`" must change whenever Lines change, the service must touch the Order root (or use a suitable mechanism) when modifying the child collection.
 
 ### 40.2. Mapping ownership
 
-`mappedBy` có nghĩa association ownership ở phía child. SQL UPDATE/INSERT có thể chỉ tác động order_lines. Không dựa vào parent PreUpdate để đại diện toàn bộ child changes.
+`mappedBy` means association ownership resides on the child side. SQL UPDATE/INSERT may affect only `order_lines`. Do not rely on parent `@PreUpdate` to cover all child modifications.
 
-### 40.3. Test integration với children
+### 40.3. Integration testing with children
 
-- Tạo Order và OrderLine.
-- Ghi parent updatedAt.
-- Thêm child.
+- Create Order and OrderLine.
+- Record parent `updatedAt`.
+- Add a child.
 - Flush/commit.
-- Đọc lại parent updatedAt.
-- Đánh giá có cần change theo contract không.
-- Nếu cần, sửa service/aggregate method và test lại.
+- Reload parent `updatedAt`.
+- Evaluate whether the contract requires it to change.
+- If needed, update service/aggregate methods and re-test.
 
 ---
 
-## 41. Callback và transaction ordering
+## 41. Callbacks and transaction ordering
 
-Trong cùng transaction, có thể có nhiều thay đổi:
+Within one transaction, multiple changes can occur:
 
 ```text
 T0: load Document
 T1: rename "Draft" -> "Reviewed"
-T2: JPQL query khiến AUTO flush
+T2: JPQL query triggers AUTO flush
 T3: rename "Reviewed" -> "Approved"
-T4: commit gây flush nữa
+T4: commit triggers another flush
 ```
 
-Một `@PreUpdate` chạy theo SQL UPDATE có thể được gọi ở mỗi flush dẫn đến UPDATE, không nhất thiết một lần đúng bằng “một HTTP request”. Vì vậy:
+A `@PreUpdate` tied to SQL UPDATEs can run on each flush that issues an UPDATE, not necessarily once per "HTTP request". Therefore:
 
-- Nếu cần timestamp “thời điểm cuối SQL update”, callback có behavior gần hơn với flush.
-- Nếu cần timestamp “thời điểm business command”, service stamping rõ hơn.
-- Nếu cần một audit revision duy nhất cho command, đừng mặc định callback lần nào cũng là một command.
-- Nếu nhiều dirty transitions trong một transaction, số callback/UPDATE statements có thể khác suy đoán.
+- If you need "time of last SQL update", callbacks align closely with flushes.
+- If you need "time of business command", service stamping is clearer.
+- If you need one audit revision per command, do not assume every callback corresponds to one command.
+- When multiple dirty transitions occur in one transaction, callback and UPDATE statement counts may surprise you.
 
-### 41.1. Không dùng callback count làm số thao tác người dùng
+### 41.1. Do not use callback count as user action count
 
-Một người dùng có thể thay nhiều fields trong một command, provider có thể phát một UPDATE hoặc nhiều updates vì flushes. Một callback có thể tương ứng một SQL UPDATE, không phải một hành vi giao diện duy nhất.
+A user may edit multiple fields in one command, and a provider may issue one UPDATE or several due to flushes. A callback corresponds to a SQL UPDATE, not a single UI action.
 
-### 41.2. Retry cả transaction có thể gán timestamp mới
+### 41.2. Retrying an entire transaction can stamp a new time
 
-Nếu transaction retry do optimistic conflict/deadlock, service có thể gọi Clock lại, dẫn tới updatedAt mới ở lần retry. Nếu cần giữ “command received time”, đưa timestamp đó vào command context thay vì lấy mới ở mỗi attempt.
+If a transaction retries after an optimistic conflict or deadlock, the service may call `Clock` again, producing a newer `updatedAt` on the retry. If "command received time" must be preserved, pass that timestamp in the command context rather than reading it fresh on every attempt.
 
 ---
 
-## 42. Kiểm thử callback bằng counters: thận trọng
+## 42. Testing callbacks with counters: use caution
 
-Có thể tạo test listener ghi nhận `@PrePersist`, `@PreUpdate` để kiểm tra gọi khi flush. Nhưng một implementation phụ thuộc static counters có thể gây test interference khi chạy song song.
+You can build a test listener recording `@PrePersist` and `@PreUpdate` to verify invocation at flush. Yet implementations relying on static counters risk test interference when running in parallel.
 
-### 42.1. Ưu tiên persisted effects
+### 42.1. Prefer persisted effects
 
-Test nghiệp vụ thường quan tâm:
+Business tests usually care about:
 
-- Timestamp trong DB.
-- Actor trong DB.
+- Timestamps in the DB.
+- Actors in the DB.
 - Version.
-- Không bị đổi khi no-op.
-- Không tồn tại khi rollback.
+- Unchanged on no-op.
+- Absent on rollback.
 
-Đừng chỉ khẳng định callback method được gọi mà quên hiệu ứng cuối.
+Do not merely assert a callback method ran while ignoring the final persisted state.
 
-### 42.2. Nếu cần thử chính callback count
+### 42.2. When you must test the callback count itself
 
-Dùng test fixture/provider hook có scope theo test, hoặc log/SQL capture; tránh global mutable singleton nếu test chạy concurrent.
+Use a test-scoped fixture/provider hook or log/SQL capture; avoid global mutable singletons if tests run concurrently.
 
-### 42.3. Không xem callback ordering giữa các entities là thứ tự tuyệt đối
+### 42.3. Do not treat inter-entity callback ordering as absolute
 
-JPA có quy tắc callback invocation, nhưng thứ tự SQL updates giữa nhiều entities phụ thuộc provider, flush order, cascades, batching. Không thiết kế nghiệp vụ dựa trên giả định “callback của Parent luôn chạy trước callback Child” nếu không có contract thực tế bảo đảm.
-
----
-
-## 43. Kiểm thử timestamp với dữ liệu database-generated
-
-Nếu `createdAt` do database default sinh, một test deterministic bằng `Clock.fixed` ở Java không kiểm soát được DB clock. Có thể chọn:
-
-1. Dùng test database có cơ chế time injection/override được hỗ trợ.
-2. Kiểm tra giá trị nằm trong một khoảng trước/sau statement với tolerance phù hợp và đã hiểu DB semantics.
-3. Dùng SQL function giả/test schema tương thích nếu architecture cho phép.
-4. Kiểm tra invariant (không NULL, không thay đổi sau update) thay vì exact Instant.
-5. Dùng controllable trigger/time-source abstraction trong môi trường integration chuyên dụng.
-
-### 43.1. Không so SQL NOW() với system clock bằng tolerance tùy tiện
-
-Database có thể dùng transaction start time; statement kéo dài; application clock lệch. Một assertion “cách Java now không quá 1 giây” có thể flaky dù DB đúng. Hãy hiểu nguồn thời gian và kiểm soát điều kiện test.
-
-### 43.2. DB trigger và rollback
-
-Nếu trigger ghi vào history table trong **cùng transaction**, những writes thường rollback cùng transaction. Nếu trigger phát ra side effect ngoài DB transactional boundary, cần kiểm tra riêng. Không khẳng định “trigger luôn tạo audit bất biến kể cả khi rollback”.
+JPA specifies callback invocation rules, yet SQL update order across multiple entities depends on the provider, flush ordering, cascades, and batching. Do not design business logic assuming "Parent's callback always runs before Child's callback" without an actual guaranteed contract.
 
 ---
 
-## 44. Trường createdAt có thể null trước flush không?
+## 43. Testing database-generated timestamps
 
-Tùy chiến lược.
+If `createdAt` is generated by a database default, a deterministic `Clock.fixed` in Java cannot control the DB clock. Options:
 
-Với service stamping:
+1. Use a test database with a supported time-injection/override feature.
+2. Assert the value falls within a before/after window with an appropriate tolerance once DB semantics are understood.
+3. Use a test SQL function/compatible test schema if architecture permits.
+4. Assert invariants (non-NULL, unchanged on update) instead of an exact `Instant`.
+5. Use a controllable trigger/time-source abstraction in dedicated integration environments.
+
+### 43.1. Do not compare SQL `NOW()` against the system clock with arbitrary tolerance
+
+The database may use transaction start time; statements take time; application clocks drift. Asserting "within 1 second of Java now" can flake even when the DB behaves properly. Understand the time source and control test conditions.
+
+### 43.2. DB triggers and rollback
+
+If a trigger writes to a history table within the **same transaction**, those writes normally roll back with the transaction. If a trigger produces side effects outside the DB transactional boundary, test that separately. Do not claim "triggers always write immutable audits even on rollback".
+
+---
+
+## 44. Can `createdAt` be null before flush?
+
+It depends on the strategy.
+
+With service stamping:
 
 ```java
 Document d = new Document("Draft");
 d.markCreated(t0, "user-7");
-// createdAt có giá trị ngay, trước em.persist().
+// createdAt has a value immediately, before em.persist().
 ```
 
-Với `@PrePersist`:
+With `@PrePersist`:
 
 ```java
 Document d = new Document("Draft");
-// createdAt có thể còn null.
+// createdAt may still be null.
 em.persist(d);
-// @PrePersist gán khi lifecycle callback chạy theo provider.
+// @PrePersist sets it when lifecycle callback runs per provider.
 ```
 
-Với DB default:
+With DB defaults:
 
 ```java
 Document d = new Document("Draft");
 em.persist(d);
-// Java field có thể còn null tới khi giá trị DB được fetch/refresh.
+// Java field may still be null until DB value is fetched/refreshed.
 ```
 
-### 44.1. Không test sai thời điểm
+### 44.1. Do not test at the wrong milestone
 
-Nếu thiết kế dùng callback/DB default, unit test chỉ kiểm tra `new Document().getCreatedAt()` sẽ không có ý nghĩa “JPA auditing thất bại”. Cần test tại lifecycle boundary phù hợp.
+If the design relies on callbacks or DB defaults, a unit test checking `new Document().getCreatedAt()` does not mean "JPA auditing failed". Test at the appropriate lifecycle boundary.
 
-### 44.2. Dữ liệu chưa persist và validation
+### 44.2. Unpersisted data and validation
 
-Có thể thiết kế constructor phải nhận audit metadata hoặc dùng factory method để entity luôn đầy đủ ngay từ lúc tạo. Điều này hợp lý nếu domain yêu cầu audit invariants trước persistence.
+You can design constructors to require audit metadata or use factory methods so entities are complete right from instantiation. This fits domains requiring audit invariants prior to persistence.
 
 ---
 
-## 45. Dấu vết “ai sửa” trong Spring Security
+## 45. Tracking "who modified" in Spring Security
 
-Một adapter khái niệm:
+A conceptual adapter:
 
 ```java
 @Component
@@ -2343,45 +2343,45 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 ```
 
-### 45.1. auth.getName() là một điểm khởi đầu, không phải luôn global immutable ID
+### 45.1. `auth.getName()` is a starting point, not always a global immutable ID
 
-Trong production, nhiều hệ thống cần subject/user ID stable từ custom principal hoặc JWT claim đã xác thực. Username/email có thể thay đổi. Hãy chọn ID đúng với identity model.
+In production, many systems need a stable subject/user ID from a custom principal or verified JWT claim. Usernames and emails can change. Pick an ID matching your identity model.
 
-### 45.2. Actor context trong async
+### 45.2. Actor context in async tasks
 
-`SecurityContextHolder` thường dựa trên thread-local trong các cấu hình phổ biến. Nếu code chạy trong async executor mà context không được propagate, adapter có thể không tìm thấy principal. Test cần mô phỏng path thực tế hoặc truyền một `AuditActor` explicit.
+`SecurityContextHolder` typically uses thread-locals in common setups. If code runs on an async executor without context propagation, the adapter may find no principal. Tests must simulate real execution paths or pass an explicit `AuditActor`.
 
 ### 45.3. Impersonation
 
-Nếu admin thao tác “thay mặt” người khác, có thể cần lưu cả:
+If an admin acts "on behalf of" someone else, you may need to store both:
 
 ```text
 effectiveActorId = user-123
 initiatingActorId = admin-9
 ```
 
-Đừng chỉ lưu một tên rồi không phân biệt nguồn truy vết. Đây là quyết định audit/business security.
+Do not store a single name blurring the source of the action. That is an audit and business security decision.
 
 ---
 
-## 46. Dữ liệu sửa ngoài transaction có đúng không?
+## 46. Are edits outside a transaction valid?
 
-JPA managed mutations được đồng bộ vào database theo transaction semantics. Nếu code sửa entity sau khi persistence context đã đóng hoặc entity detached:
+JPA managed mutations synchronize to the database per transaction semantics. If code edits an entity after the persistence context closes or while detached:
 
 ```java
 Document detached = ...;
 detached.rename("New", t1, "user-7");
 ```
 
-metadata đổi trong Java object nhưng **không tự persist**. Nếu code cần lưu, phải dùng transaction/merge hoặc load managed entity rồi apply command đúng cách.
+metadata changes in the Java object, yet **does not persist automatically**. To save, you must run a transaction/merge or load the managed entity and apply the command properly.
 
-### 46.1. Merge detached state và metadata
+### 46.1. Merging detached state and metadata
 
-`em.merge(detached)` có thể copy state từ detached entity sang managed instance, gồm những fields không mong muốn nếu không kiểm soát. Một detached object từ client không nên được tin để ghi đè createdAt/createdBy/version.
+`em.merge(detached)` copies state from the detached entity onto a managed instance, including unwanted fields if uncontrolled. Never trust a detached object from a client to overwrite `createdAt`, `createdBy`, or `version`.
 
-### 46.2. Chọn command-based updates
+### 46.2. Prefer command-based updates
 
-Ưu tiên:
+Prefer:
 
 ```text
 load managed entity by ID
@@ -2391,44 +2391,44 @@ stamp audit
 flush/commit
 ```
 
-thay vì deserialize toàn bộ entity từ JSON rồi merge tùy tiện.
+instead of deserializing entire entities from JSON and merging arbitrarily.
 
-### 46.3. @Column(updatable=false) không thay access control
+### 46.3. `@Column(updatable=false)` does not replace access control
 
-Nó có thể ngăn ORM cập nhật cột trong SQL, nhưng không thay thế domain validation, API DTO và bảo vệ dữ liệu audit.
+It keeps the ORM from updating the column in SQL, yet does not replace domain validation, API DTOs, or audit data protection.
 
 ---
 
-## 47. Precision, sorting và kiểm thử biên
+## 47. Precision, sorting, and boundary testing
 
-Một test nghiêm túc nên bao gồm:
+A thorough test suite should cover:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Tạo và update cùng giây | Metadata có thể bằng timestamp; version riêng |
-| Update qua múi giờ DST | `Instant` không bị DST đổi mốc |
-| Hiển thị Asia/Ho_Chi_Minh | Chỉ chuyển presentation, không sửa DB instant |
-| Ngày 31/12 -> 01/01 | Date formatting không ảnh hưởng epoch |
-| DB cắt microseconds | Test dùng precision-aware assertion |
-| Clock chạy lùi | Theo policy đã chọn |
-| App nodes khác clock | Monitor clock skew, không dùng timestamp làm unique ID |
-| Sort theo updatedAt | Tie-breaker với ID |
-| User đổi display name | createdBy lưu stable ID |
-| Xóa account người dùng | Audit actor retention/privacy policy rõ |
+| Created and updated in same second | Metadata may share timestamp; version is separate |
+| Update across DST transition | `Instant` does not shift across DST |
+| Display in `Asia/Ho_Chi_Minh` | Only presentation converts; DB instant stays untouched |
+| Dec 31 -> Jan 1 boundary | Date formatting does not alter epoch |
+| DB truncates microseconds | Test uses precision-aware assertions |
+| Backward clock jump | Follows chosen policy |
+| App nodes with differing clocks | Monitor clock skew; never use timestamps as unique IDs |
+| Sort by `updatedAt` | Tie-breaker using ID |
+| User changes display name | `createdBy` holds stable ID |
+| User account deleted | Clear audit actor retention/privacy policy |
 
-### 47.1. Đừng dùng LocalDateTime.now() để làm audit UTC
+### 47.1. Do not use `LocalDateTime.now()` for UTC auditing
 
-`LocalDateTime.now()` phụ thuộc default zone của JVM. Nếu thật sự muốn absolute instant, dùng `Instant.now(clock)` rồi map/serialize theo agreed UTC contract.
+`LocalDateTime.now()` depends on the JVM default timezone. If an absolute instant is intended, use `Instant.now(clock)` and map/serialize per an agreed UTC contract.
 
-### 47.2. Tránh test bằng string thời gian địa phương
+### 47.2. Avoid asserting with local time strings
 
-Nên assert `Instant` value. Format string/offset là trách nhiệm serialization layer, có test riêng.
+Assert `Instant` values directly. String/offset formatting belongs to the serialization layer and should be tested separately.
 
 ---
 
-## 48. Dấu vết nhiều thay đổi trong một transaction
+## 48. Auditing multiple changes within one transaction
 
-Một service có thể sửa cùng entity hai lần:
+A service may modify the same entity twice:
 
 ```java
 document.rename("Reviewed", t1, "editor-1");
@@ -2436,7 +2436,7 @@ document.rename("Approved", t2, "editor-2");
 em.flush();
 ```
 
-Kết quả persisted theo service stamping ví dụ là:
+Persisted result under service stamping is:
 
 ```text
 title=Approved
@@ -2444,27 +2444,27 @@ updatedAt=t2
 updatedBy=editor-2
 ```
 
-Đây là **last-modified metadata**. Nó không ghi hai revisions “Reviewed” và “Approved”. Nếu cần lịch sử từng command, application phải ghi revision events/tables tương ứng và quyết định có lưu intermediate state chưa flush hay không.
+This is **last-modified metadata**. It does not record two revisions "Reviewed" and "Approved". If per-command history is needed, the application must write revision events/tables explicitly and decide whether to keep unflushed intermediate states.
 
-### 48.1. Một transaction không đồng nghĩa một audit event
+### 48.1. One transaction does not equal one audit event
 
-Một transaction có thể xử lý nhiều commands, hoặc một command có thể chạm nhiều entities. Phải xác định đơn vị audit revision:
+A transaction may process multiple commands, or one command may touch multiple entities. Define the unit of audit revision:
 
-- Một entity update.
-- Một business command.
-- Một transaction.
-- Một field change.
-- Một external event.
+- One entity update.
+- One business command.
+- One transaction.
+- One field change.
+- One external event.
 
-### 48.2. Một INSERT theo batch
+### 48.2. Batch INSERTs
 
-Nếu import 10.000 records với cùng một command time, có thể muốn tất cả cùng `importedAt`. Nếu dùng callback `Instant.now()` từng entity, timestamps có thể hơi khác. Truyền cùng `Clock.instant()`/AuditContext cho batch mang semantics rõ ràng hơn.
+When importing 10,000 records for one command time, you may want all rows to share the same `importedAt`. Calling `Instant.now()` in a callback per entity yields slightly differing timestamps. Passing one `Clock.instant()`/`AuditContext` for the batch yields clearer semantics.
 
 ---
 
-## 49. Một AuditContext thay vì truyền nhiều tham số
+## 49. One `AuditContext` instead of passing many parameters
 
-Khi domain methods cần cả actor, time, requestId, source, có thể đóng gói:
+When domain methods need actor, time, `requestId`, and source, bundle them:
 
 ```java
 package demo.audit;
@@ -2485,7 +2485,7 @@ public record AuditContext(
 }
 ```
 
-Một service factory:
+A service factory:
 
 ```java
 public AuditContext currentAuditContext(String requestId) {
@@ -2497,85 +2497,85 @@ public AuditContext currentAuditContext(String requestId) {
 }
 ```
 
-### 49.1. Lợi ích
+### 49.1. Benefits
 
-- Một timestamp dùng nhất quán cho các entities trong một business command.
-- Actor identity rõ.
-- Correlation/request ID có thể lưu ở history/outbox.
-- Test dễ cấp một context cố định.
-- Giảm khả năng service quên một trong các metadata.
+- Consistent timestamp across entities within one business command.
+- Explicit actor identity.
+- Correlation/`requestId` can be recorded in history/outbox.
+- Easy for tests to supply a fixed context.
+- Reduces risk of services forgetting one of the metadata fields.
 
-### 49.2. Không đưa mọi field audit vào entity
+### 49.2. Do not dump every audit field onto every entity
 
-`requestId` có thể hữu ích ở audit history nhưng không cần xuất hiện trong mọi row nghiệp vụ. Chọn trường nào được lưu theo use case.
+`requestId` can be valuable in audit history without needing to live on every business row. Choose which fields are stored per use case.
 
-### 49.3. AuditContext là dữ liệu, không phải security token
+### 49.3. `AuditContext` is data, not a security token
 
-RequestId và actorId do service cấp phải qua auth/trust policy. Không dùng một record này để thay toàn bộ authorization checks.
+`requestId` and `actorId` provided by the service must come through auth/trust policies. Do not use a record like this to bypass authorization checks.
 
 ---
 
-## 50. Test matrix tổng hợp
+## 50. Comprehensive test matrix
 
-| Scenario | Kiểm tra trên object | Kiểm tra DB | Ghi chú |
+| Scenario | Check on object | Check in DB | Notes |
 |---|---|---|---|
-| CREATE | createdAt=updatedAt=T0 | Persisted cả hai | Actor tạo/sửa |
-| UPDATE thật | updatedAt=T1 | persisted update | createdAt không đổi |
-| NO-OP update | updatedAt giữ nguyên | Không có metadata đổi | Theo policy |
-| ACTOR change | updatedBy actor B | createdBy vẫn actor A | Tách identity |
-| ROLLBACK create | Object có stamp | Không có committed row | Flush không commit |
-| ROLLBACK update | Object có stamp mới trước rollback | DB giữ giá trị cũ | New EM/transaction |
-| @PrePersist | Callback chạy theo lifecycle | Insert fields đúng | Test flush |
-| @PreUpdate | Callback khi UPDATE thực tế | timestamp đúng | Không chỉ gọi save |
-| Bulk JPQL UPDATE | Callbacks bypass | Audit phải xử lý riêng | Version/state |
-| Native SQL UPDATE | Không qua callback | Trigger/app policy | External writers |
-| Parent-only field update | Parent audit | Parent row update | ORM dirty checking |
-| Child-only update | Parent callback có thể không chạy | Theo aggregate policy | Touch parent nếu cần |
-| Clock skew | Domain behavior rõ | Precision-aware | Policy |
-| DB-generated timestamp | Object có thể chậm refresh | DB authority | Trigger/default |
-| Optimistic conflict | Giao dịch thua bị lỗi | Winner metadata persisted | Rollback/retry |
-| Soft delete | deletedAt/deletedBy | Persisted tombstone | No history nếu hard delete |
-| Concurrent node clocks | Mốc có thể lệch | Version/sequence | Không thay lock |
-| Batch import | Một AuditContext | Fields đúng mọi row | Không dùng global static |
-| Async worker | Actor rõ ràng | updatedBy service actor | Context propagation |
-| Tenant mismatch | Không mutate | Không có audit write | Authorization |
-| Audit history | Revision row/event | Rollback cùng transaction | Outbox nếu external |
+| CREATE | `createdAt=updatedAt=T0` | Both persisted | Creation/modification actor |
+| Real UPDATE | `updatedAt=T1` | Update persisted | `createdAt` unchanged |
+| NO-OP update | `updatedAt` unchanged | No metadata change | Per policy |
+| ACTOR change | `updatedBy` is actor B | `createdBy` remains actor A | Separate identities |
+| ROLLBACK create | Object stamped | No committed row | Flush is not commit |
+| ROLLBACK update | Object has new stamp before rollback | DB keeps old values | Fresh EM/transaction |
+| `@PrePersist` | Callback runs per lifecycle | Fields inserted properly | Test flush |
+| `@PreUpdate` | Callback on actual UPDATE | Timestamp accurate | Not just calling `save` |
+| Bulk JPQL UPDATE | Callbacks bypassed | Audit handled separately | Version/state |
+| Native SQL UPDATE | Bypasses callbacks | Trigger/app policy | External writers |
+| Parent-only field update | Parent audited | Parent row updated | ORM dirty checking |
+| Child-only update | Parent callback may not run | Per aggregate policy | Touch parent if needed |
+| Clock skew | Explicit domain behavior | Precision-aware | Policy |
+| DB-generated timestamp | Object may lag until refresh | DB authority | Trigger/default |
+| Optimistic conflict | Losing transaction errors | Winner metadata persisted | Rollback/retry |
+| Soft delete | `deletedAt`/`deletedBy` | Tombstone persisted | History needed if hard-deleted |
+| Concurrent node clocks | Timestamps may skew | Version/sequence | Do not replace locks |
+| Batch import | Single `AuditContext` | Consistent fields across rows | Avoid global statics |
+| Async worker | Explicit actor | `updatedBy` is service actor | Context propagation |
+| Tenant mismatch | No mutation | No audit write | Authorization |
+| Audit history | Revision row/event | Rolls back with transaction | Outbox if external |
 
 ---
 
-## 51. Test rollback update riêng biệt
+## 51. Testing update rollback separately
 
-Một integration test có thể:
+An integration test can:
 
-1. Tạo Document ban đầu với T0, actor A và **commit**.
-2. Mở transaction mới.
-3. Đặt Clock=T1, actor B.
-4. Rename Document và `flush()`.
-5. Cố ý throw exception để rollback.
-6. Mở EntityManager/transaction mới.
-7. Đọc lại Document.
-8. Xác nhận title, updatedAt, updatedBy và version vẫn là state committed T0/A.
+1. Create initial Document with T0, actor A, and **commit**.
+2. Open a new transaction.
+3. Set Clock=T1, actor B.
+4. Rename Document and `flush()`.
+5. Intentionally throw an exception to roll back.
+6. Open a fresh EntityManager/transaction.
+7. Reload Document.
+8. Verify `title`, `updatedAt`, `updatedBy`, and `version` still match the committed T0/A state.
 
-### 51.1. Không chỉ assert trên object sau rollback
+### 51.1. Do not assert only on the object after rollback
 
-Một managed Java object sau rollback có thể vẫn giữ field values được mutate trước đó hoặc không ở trạng thái đáng tin để tiếp tục làm việc. Mở context mới để kiểm tra DB.
+A managed Java object after rollback may retain previously mutated field values or sit in an unreliable state for continued use. Open a fresh context to verify the DB.
 
-### 51.2. Nếu có history/outbox
+### 51.2. If history/outbox exists
 
-Kiểm tra revision/event của update thất bại **không xuất hiện như committed data**. Đây là lý do history/outbox cần được ghi trong cùng transaction hoặc có một cơ chế đảm bảo transaction outcome.
+Verify that no revision/event for the failed update **appears as committed data**. This is why history/outbox rows must be written inside the same transaction or tied to transaction outcome.
 
-### 51.3. External notification
+### 51.3. External notifications
 
-Không assert “đã gửi email thành công” trước commit. Với outbox, assert outbox row chỉ tồn tại sau commit và worker có idempotency policy.
+Never assert "email sent successfully" before commit. With an outbox, assert the outbox row exists only after commit and the worker enforces idempotency.
 
 ---
 
-## 52. Test concurrency đúng cách
+## 52. Testing concurrency properly
 
-Một thí nghiệm hai giao dịch dùng hai EntityManagers:
+A two-transaction experiment using two EntityManagers:
 
 ```text
-DB ban đầu:
+Initial DB:
  Document#42 title="Draft", version=0
  updatedAt=T0, updatedBy=A
 
@@ -2591,550 +2591,550 @@ A:
 
 B:
  rename("Approved", T2, actor B1)
- flush/commit -> expected conflict với @Version
+ flush/commit -> expected conflict via @Version
  rollback
 
 Final:
  title="Reviewed"
  updatedAt=T1
  updatedBy=A1
- version tăng theo successful update
+ version incremented per successful update
 ```
 
-### 52.1. Khác với hai lần gọi service tuần tự
+### 52.1. Different from two sequential service calls
 
-Hai calls tuần tự thường chỉ đơn giản đọc version mới sau commit đầu. Muốn tạo optimistic conflict, hai transactions phải **cùng tải state cũ trước khi transaction nào commit**, rồi mới update.
+Two sequential calls simply read the new version after the first commit. To reproduce an optimistic conflict, both transactions must **load the old state before either commits**, then update.
 
-### 52.2. Dùng latch, không dùng sleep
+### 52.2. Use latches, not sleep
 
-Trong automated test, dùng `CountDownLatch`/barrier để điều phối "both loaded" và "A committed", không dựa vào `Thread.sleep()`.
+In automated tests, use `CountDownLatch`/barriers to coordinate "both loaded" and "A committed", rather than relying on `Thread.sleep()`.
 
-### 52.3. Phải quan sát exception ở flush/commit
+### 52.3. Observe exceptions at flush/commit
 
-`OptimisticLockException` có thể xuất hiện tại flush hoặc commit, tùy provider/transaction manager. Nếu Spring translate exceptions, class ngoài cùng có thể khác, cần xác nhận root cause/SQL state theo integration stack.
+`OptimisticLockException` may surface at flush or commit depending on the provider and transaction manager. If Spring translates exceptions, the outer exception class may differ; verify the root cause/SQL state against your integration stack.
 
 ### 52.4. Retry policy
 
-Nếu retry từ B, giao dịch mới phải reload state hiện tại và quyết định áp command thế nào. Không dùng lại stale detached object và audit timestamp của giao dịch thua mà không có policy.
+If retrying from B, the fresh transaction must reload current state and decide how to reapply the command. Do not reuse the stale detached object and audit timestamp from the losing transaction without an explicit policy.
 
 ---
 
-## 53. Audit metadata không thay thế event sourcing
+## 53. Audit metadata does not replace event sourcing
 
-Nếu yêu cầu:
+If the requirement is:
 
-> Phải tái dựng toàn bộ trạng thái Document vào ngày trước và biết thứ tự mỗi command đã được xử lý.
+> Reconstruct the full state of a Document as of yesterday and know the order in which every command was processed.
 
-bốn cột audit trên row chính **không đủ**.
+four audit columns on the primary row **are not enough**.
 
-Event sourcing/audit history đòi hỏi:
+Event sourcing/audit history requires:
 
-- Event identity và order.
-- Actor, occurred/recorded time.
+- Event identity and ordering.
+- Actor and occurred/recorded times.
 - Payload/field changes.
 - Schema evolution.
 - Transactional integrity.
 - Snapshot/replay strategy.
-- Retention/privacy policy.
-- Idempotency và uniqueness.
-- Kiểm thử replay.
-- Cách xử lý correction/deletion.
+- Retention/privacy policies.
+- Idempotency and uniqueness.
+- Replay testing.
+- Handling corrections/deletions.
 
-Không chọn event sourcing chỉ vì cần createdAt/updatedAt. Ngược lại, không hứa giải quyết audit pháp lý chỉ bằng hai lifecycle callbacks.
+Do not adopt event sourcing just because you need `createdAt`/`updatedAt`. Conversely, do not promise legal-grade auditing from two lifecycle callbacks alone.
 
 ---
 
-## 54. Bảo mật và privacy của audit fields
+## 54. Security and privacy of audit fields
 
-Audit metadata có thể là thông tin nhạy cảm:
+Audit metadata can contain sensitive data:
 
 - User IDs.
-- Email nếu lỡ dùng làm actor ID.
-- Device/request IP.
+- Email addresses if mistakenly used as actor IDs.
+- Device/request IPs.
 - Resource ownership.
-- Tên nhân viên xử lý dữ liệu.
+- Employee names handling records.
 
-### 54.1. Không cần expose toàn bộ audit metadata cho client
+### 54.1. Do not expose all audit metadata to clients unnecessarily
 
-Một response public có thể chỉ trả `updatedAt`. Back-office admin response có thể được phép xem `updatedBy`. Authorization controls cần áp dụng ở API/DTO layer.
+A public response might return only `updatedAt`. A back-office admin response might be authorized to see `updatedBy`. Enforce authorization controls at the API/DTO layer.
 
 ### 54.2. Retention
 
-Nếu có audit history, cần quy định thời gian lưu và chính sách data subject privacy. Không ghi mọi thay đổi vô hạn chỉ vì framework có khả năng.
+When maintaining audit history, define retention durations and data-subject privacy policies. Do not log every change forever merely because the framework makes it easy.
 
-### 54.3. Log chứa actor/request IDs
+### 54.3. Logs containing actor and request IDs
 
-Tránh nhét token access, session secrets hoặc full request bodies vào audit history hoặc logs. Correlation ID và stable user ID thường đủ cho nhiều nhu cầu.
+Avoid dumping access tokens, session secrets, or full request bodies into audit histories or logs. Correlation IDs and stable user IDs usually suffice.
 
-### 54.4. Audit trail cần chống sửa?
+### 54.4. Must the audit trail be tamper-evident?
 
-Nếu yêu cầu compliance, cần xem xét database permissions, write-once policy, signed records hoặc external immutable storage theo threat model. `@Column(updatable=false)` chỉ là hint ORM, không phải bảo đảm chống sửa có giá trị pháp lý.
+For compliance requirements, evaluate database permissions, write-once policies, signed records, or external immutable storage according to your threat model. `@Column(updatable=false)` is only an ORM hint, not a legally defensible tamper-proof guarantee.
 
 ---
 
-## 55. Performance: dấu vết thời gian có chi phí gì?
+## 55. Performance: what is the cost of audit metadata?
 
-Thêm bốn cột audit nhìn chung nhỏ, nhưng có những hệ quả:
+Adding four audit columns is generally lightweight, yet carries implications:
 
-- Mỗi update nghiệp vụ có thêm fields được ghi.
-- Nếu chỉ thay updatedAt do no-op, DB phải UPDATE không cần thiết.
-- Update có thể làm index `updated_at` thay đổi.
-- Sorting/filter theo updatedAt cần index phù hợp.
-- Audit history có thể tăng gấp nhiều lần lượng records.
-- Database triggers thêm latency và lock footprint.
-- Outbox/CDC tạo thêm writes/replication work.
-- Cache invalidation có thể tăng khi mọi request tạo UPDATE vô nghĩa.
+- Every business update writes additional fields.
+- Updating `updatedAt` on a no-op causes unnecessary DB UPDATEs.
+- Updates can churn an `updated_at` index.
+- Sorting/filtering by `updatedAt` requires suitable indexes.
+- Audit history can multiply record volume significantly.
+- Database triggers add latency and locking footprint.
+- Outbox/CDC generates extra writes and replication work.
+- Cache invalidation may spike if meaningless requests cause UPDATEs.
 
-### 55.1. Không touch metadata cho mỗi GET
+### 55.1. Do not touch metadata on every GET
 
-Một GET chỉ đọc không nên mặc định thay `updatedAt`. Nếu cần theo dõi `lastAccessedAt`, hãy định nghĩa field/collection riêng và cân nhắc tần suất ghi/analytics pipeline. Dùng `updatedAt` cho cả read access sẽ làm sai khái niệm last modified.
+A read-only GET must never modify `updatedAt` by default. If you need `lastAccessedAt`, define a separate field/collection and consider write frequency or an analytics pipeline. Using `updatedAt` for read accesses corrupts last-modified semantics.
 
-### 55.2. Chỉ touch khi business state thay đổi
+### 55.2. Touch only when business state changes
 
-Nếu contract yêu cầu, domain method return boolean/dirty flag rõ giúp tránh writes không cần.
+When the contract calls for it, domain methods returning a clear boolean/dirty flag help eliminate redundant writes.
 
-### 55.3. Index
+### 55.3. Indexes
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX idx_documents_updated_id
 ON documents(updated_at DESC, id DESC);
 ```
 
-Index có thể giúp danh sách “mới sửa nhất” nhưng làm tăng chi phí UPDATE. Cần đo workload thực tế, không tạo index chỉ vì có field audit.
+An index speeds up "recently modified" lists yet increases UPDATE cost. Measure actual workload rather than adding indexes blindly just because audit fields exist.
 
 ---
 
-## 56. Các lỗi thường gặp
+## 56. Common pitfalls
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Unit test timestamp flaky | `Instant.now()` gắn cứng | Inject Clock, dùng fixed Instant |
-| createdAt/updatedAt lệch vài ns khi CREATE | Gọi now hai lần | Lấy một Instant rồi gán cả hai |
-| @PreUpdate không chạy khi save | Không có dirty UPDATE/khác lifecycle | Test flush + thay đổi thật |
-| @PreUpdate không chạy khi bulk JPQL | Bulk bypass callbacks | Stamp trong query hoặc trigger |
-| @PostUpdate gửi event rồi DB rollback | Callback chưa phải after commit | Transactional outbox/after-commit policy |
-| updatedAt đổi khi không sửa gì | Service luôn touch | No-op detection, hợp đồng rõ |
-| createdBy bị đổi trên UPDATE | Logic setter/callback gán sai | Giữ immutable createdBy |
-| JPA @Column(updatable=false) vẫn bị native SQL sửa | Mapping không chặn native writer | DB constraints/permissions/trigger |
-| Spring auditing fields NULL | Chưa enable listener/provider | Enable auditing + AuditorAware/DateTimeProvider |
-| Batch job không có updatedBy | Không có principal web | Service actor explicit |
-| Async audit sai actor | Thread context không propagate | Command context/propagation |
-| Đọc lại trong test vẫn thấy object cũ | Persistence context identity map | flush/clear, transaction mới |
-| DB timestamp khác expected vài µs | Precision/rounding | Test precision-aware |
-| Test đọc default timestamp thấy null | Java chưa refresh generated DB value | fetch generated state/refresh |
-| Rollback test vẫn nhìn field đã sửa | Đọc cùng stale Java object | EntityManager mới để kiểm tra DB |
-| updatedAt nhỏ hơn createdAt | Clock skew hoặc nguồn time hỗn hợp | Chọn policy/nguồn rõ |
-| @Version không tăng ở bulk UPDATE | Bulk bypass version management | Kiểm soát version riêng |
-| Parent updatedAt không đổi khi thêm child | Parent SQL không UPDATE | Touch aggregate root khi cần |
-| Audit lịch sử thiếu events | Chỉ có last-modified columns | Revision table/Envers |
-| CreatedAt giống last imported date | Lẫn business time với system time | Tách fields theo semantics |
-| DB trigger ghi đè giá trị Java | Hai nguồn authority | Chọn một nguồn và refresh policy |
-| Spring @Cacheable bị nhầm auditing | Tên annotation giống nhau không liên quan | Dùng đúng package |
-| Actor từ request body bị giả mạo | Trust boundary sai | Lấy actor từ authenticated context |
-| Test pass trên H2 nhưng fail production | Mapping/time precision/dialect khác | Integration test DB mục tiêu |
-| SQL ghi updatedAt nhưng transaction chưa commit | Flush chưa commit | Test transaction outcome riêng |
+| Flaky timestamp unit tests | Hardcoded `Instant.now()` | Inject `Clock`, use fixed `Instant` |
+| `createdAt`/`updatedAt` off by a few ns on CREATE | Calling `now` twice | Capture one `Instant` and assign both |
+| `@PreUpdate` does not run on `save` | No dirty UPDATE / different lifecycle | Test flush + real change |
+| `@PreUpdate` does not run on bulk JPQL | Bulk bypasses callbacks | Stamp inside query or use trigger |
+| `@PostUpdate` emits event then DB rolls back | Callback is not after commit | Transactional outbox/after-commit policy |
+| `updatedAt` changes when nothing changed | Service always touches timestamp | No-op detection, clear contract |
+| `createdBy` changes on UPDATE | Buggy setter/callback assignment | Keep `createdBy` immutable |
+| JPA `@Column(updatable=false)` still modified by native SQL | Mapping does not block native writers | DB constraints/permissions/triggers |
+| Spring auditing fields are NULL | Listener/provider not enabled | Enable auditing + `AuditorAware`/`DateTimeProvider` |
+| Batch job lacks `updatedBy` | No web principal | Explicit service actor |
+| Async audit records wrong actor | Thread context not propagated | Command context/propagation |
+| Reloading in test still sees old object | Persistence context identity map | `flush`/`clear`, fresh transaction |
+| DB timestamp differs from expected by a few µs | Precision/rounding | Precision-aware tests |
+| Test reading default timestamp sees null | Java hasn't refreshed DB-generated value | Fetch generated state/refresh |
+| Rollback test still sees modified field | Inspecting stale Java object | Fresh EntityManager to inspect DB |
+| `updatedAt` earlier than `createdAt` | Clock skew or mixed time sources | Choose clear policy/source |
+| `@Version` does not increment on bulk UPDATE | Bulk bypasses version management | Manage version explicitly |
+| Parent `updatedAt` unchanged when child added | Parent row SQL did not UPDATE | Touch aggregate root when needed |
+| Audit history missing events | Only last-modified columns exist | Revision table/Envers |
+| `createdAt` equals last imported date | Confusing business time with system time | Separate fields by semantics |
+| DB trigger overwrites Java value | Two competing authorities | Pick one authority and refresh policy |
+| Spring `@Cacheable` confused with auditing | Similar annotation names unrelated | Use correct package |
+| Actor spoofed from request body | Broken trust boundary | Read actor from authenticated context |
+| Test passes on H2 yet fails in production | Different mapping/time precision/dialect | Integration test on target DB |
+| SQL wrote `updatedAt` yet transaction uncommitted | Flush is not commit | Test transaction outcome separately |
 
 ---
 
-## 57. Bài thực hành A — Service stamping và Clock.fixed
+## 57. Practice A — Service stamping and `Clock.fixed`
 
-1. Tạo entity Document có createdAt, updatedAt, createdBy, updatedBy.
-2. Thêm constructor chỉ nhận title.
-3. Thêm `markCreated(Instant, actor)` và `rename(title, Instant, actor)`.
-4. Viết `CurrentActor` interface.
-5. Tạo Clock cố định tại T0.
-6. Service create Document với actor A.
-7. Assert bốn audit fields trên Java object.
-8. Chuyển Clock sang T1 bằng MutableClock.
-9. Rename bằng actor B.
-10. Assert created fields vẫn T0/A và modified fields là T1/B.
-11. Thử rename cùng giá trị, bảo đảm updatedAt không đổi.
-12. Không dùng Thread.sleep.
+1. Create entity `Document` with `createdAt`, `updatedAt`, `createdBy`, and `updatedBy`.
+2. Add a constructor taking only `title`.
+3. Add `markCreated(Instant, actor)` and `rename(title, Instant, actor)`.
+4. Write the `CurrentActor` interface.
+5. Create a fixed Clock at T0.
+6. Have the service create Document with actor A.
+7. Assert all four audit fields on the Java object.
+8. Advance Clock to T1 using `MutableClock`.
+9. Rename using actor B.
+10. Assert creation fields remain T0/A and modification fields are T1/B.
+11. Try renaming to the same value and verify `updatedAt` does not change.
+12. Do not use `Thread.sleep`.
 
-## 58. Bài thực hành B — Từ unit test đến persisted state
+## 58. Practice B — From unit test to persisted state
 
-1. Tạo schema documents với bốn cột audit.
-2. Chạy test `em.persist` và `em.flush`.
-3. Lưu ID.
-4. Gọi `em.clear()`.
-5. Dùng `em.find` nạp lại.
-6. Assert các Instant/actor đúng.
-7. Dùng mốc whole-second để tránh precision mismatch không cần thiết.
-8. Thử update, flush, clear và assert lại.
-9. Ghi rõ test rollback cuối test hay commit thật.
-10. Thử L2 cache enabled và đọc theo query/native strategy phù hợp.
+1. Create the `documents` schema with the four audit columns.
+2. Run a test with `em.persist` and `em.flush`.
+3. Save the ID.
+4. Call `em.clear()`.
+5. Reload with `em.find`.
+6. Assert the `Instant`/actor values match.
+7. Use whole-second timestamps to avoid unnecessary precision mismatches.
+8. Try updating, flushing, clearing, and asserting again.
+9. Make explicit whether the test rolls back at the end or truly commits.
+10. Try with L2 cache enabled and read via suitable query/native strategy.
 
-## 59. Bài thực hành C — @PrePersist/@PreUpdate
+## 59. Practice C — `@PrePersist`/`@PreUpdate`
 
-1. Tạo `TimestampedEntity` có callbacks.
-2. Persist một entity kế thừa.
-3. Ghi thời điểm callback chạy so với SQL INSERT.
-4. Sửa một basic field.
-5. Flush và kiểm tra updatedAt.
-6. Gọi save/no-op, ghi có UPDATE/callback không trên provider.
-7. Tạo query SELECT khiến AUTO flush, quan sát callback timing.
-8. Thử hai flushes trong cùng transaction.
-9. Giải thích vì sao callback event không đồng nghĩa business command.
-10. So sánh khả năng test chính xác với injectable Clock.
+1. Create `TimestampedEntity` with callbacks.
+2. Persist a subclass entity.
+3. Record when callbacks run relative to SQL INSERT.
+4. Modify a basic field.
+5. Flush and verify `updatedAt`.
+6. Call save/no-op and note whether UPDATE/callbacks run on your provider.
+7. Execute a SELECT query triggering AUTO flush and observe callback timing.
+8. Try two flushes inside the same transaction.
+9. Explain why callback events do not equal business commands.
+10. Compare exact testability against an injectable `Clock`.
 
-## 60. Bài thực hành D — Spring Data auditing
+## 60. Practice D — Spring Data auditing
 
-1. Thêm AuditedTask có `@CreatedDate`/`@LastModifiedDate`.
-2. Thêm `@CreatedBy`/`@LastModifiedBy`.
-3. Gắn `AuditingEntityListener`.
-4. Bật `@EnableJpaAuditing`.
-5. Cung cấp `AuditorAware<String>` và `DateTimeProvider`.
-6. Trong test, dùng Clock.fixed/MutableClock.
-7. Persist với actor A.
-8. Flush/clear và assert created metadata.
-9. Advance time, update với actor B.
-10. Flush/clear và assert modified metadata.
-11. Thử không có auditor, kiểm tra policy.
-12. Thử bulk JPQL để chứng minh listener không chạy theo từng row.
+1. Add `AuditedTask` with `@CreatedDate`/`@LastModifiedDate`.
+2. Add `@CreatedBy`/`@LastModifiedBy`.
+3. Attach `AuditingEntityListener`.
+4. Enable `@EnableJpaAuditing`.
+5. Provide `AuditorAware<String>` and `DateTimeProvider`.
+6. In tests, use `Clock.fixed`/`MutableClock`.
+7. Persist with actor A.
+8. Flush/clear and assert creation metadata.
+9. Advance time and update with actor B.
+10. Flush/clear and assert modification metadata.
+11. Test with missing auditor and verify policy.
+12. Run bulk JPQL to prove the listener does not run per row.
 
-## 61. Bài thực hành E — Triggers và DB defaults
+## 61. Practice E — Triggers and DB defaults
 
-1. Tạo bảng có DEFAULT CURRENT_TIMESTAMP.
-2. Ánh xạ createdAt `insertable=false, updatable=false`.
-3. Persist entity không gán createdAt trong Java.
-4. Flush rồi refresh/read lại giá trị.
-5. Xác định DB timezone và timestamp precision.
-6. Update một field và xem DEFAULT có tự update updatedAt không.
-7. Thêm trigger update timestamp trên DB test.
-8. Lặp thử bằng JDBC trực tiếp.
-9. So sánh DB-generated timestamp và application Clock.
-10. Quyết định authority và refresh policy.
+1. Create a table with `DEFAULT CURRENT_TIMESTAMP`.
+2. Map `createdAt` with `insertable=false, updatable=false`.
+3. Persist an entity without setting `createdAt` in Java.
+4. Flush, then refresh/reload the value.
+5. Determine DB timezone and timestamp precision.
+6. Update a field and observe whether `DEFAULT` updates `updatedAt`.
+7. Add an update timestamp trigger on the test DB.
+8. Repeat via direct JDBC.
+9. Compare DB-generated timestamps with application `Clock`.
+10. Decide authority and refresh policy.
 
-## 62. Bài thực hành F — Rollback
+## 62. Practice F — Rollback
 
-1. Commit Document ban đầu T0/A.
-2. Mở transaction khác.
-3. Đổi title T1/B và flush.
-4. Ném exception, rollback.
-5. Mở EM mới.
-6. Đọc Document, xác nhận vẫn T0/A và title cũ.
-7. Kiểm tra version persisted không tăng do transaction rollback.
-8. Nếu có audit revisions/outbox, xác nhận không có committed row cho update thất bại.
-9. Giải thích tại sao `@PostUpdate` không phải after commit.
+1. Commit an initial Document at T0/A.
+2. Open another transaction.
+3. Change title at T1/B and flush.
+4. Throw an exception and roll back.
+5. Open a fresh EM.
+6. Load Document and confirm it still has T0/A and the old title.
+7. Confirm persisted `version` did not increment due to rollback.
+8. If audit revisions/outbox exist, confirm no committed row exists for the failed update.
+9. Explain why `@PostUpdate` is not after commit.
 
-## 63. Bài thực hành G — Bulk update và @Version
+## 63. Practice G — Bulk updates and `@Version`
 
-1. Load Document#42 version N.
-2. Dùng JPQL bulk UPDATE sửa title mà không set audit fields.
-3. Quan sát callback không tự chạy.
-4. Đọc DB và xác định metadata/version mismatch.
-5. Viết lại bulk query gán updatedAt/updatedBy.
-6. Thêm version increment/expectedVersion predicate nếu cần.
-7. Kiểm tra affected row count.
-8. Clear persistence context và load lại.
-9. Giải thích vì sao không thể chỉ dựa vào @PreUpdate.
-10. Lặp bằng native SQL/test trigger.
+1. Load Document#42 at version N.
+2. Use a JPQL bulk UPDATE to change `title` without setting audit fields.
+3. Observe that callbacks do not run automatically.
+4. Inspect the DB and observe the metadata/version mismatch.
+5. Rewrite the bulk query to set `updatedAt`/`updatedBy`.
+6. Add version increment/`expectedVersion` predicate if needed.
+7. Check affected row count.
+8. Clear persistence context and reload.
+9. Explain why you cannot rely solely on `@PreUpdate`.
+10. Repeat with native SQL/trigger test.
 
-## 64. Bài thực hành H — Concurrency
+## 64. Practice H — Concurrency
 
-1. Dùng hai EntityManagers/transactions độc lập.
-2. Cả hai load version N trước khi giao dịch nào commit.
-3. A sửa title với T1/A1.
-4. B sửa title với T2/B1.
-5. Cho A commit thành công.
-6. Cho B flush/commit và ghi exception.
-7. Rollback B.
-8. Đọc state từ context mới.
-9. Assert metadata của A1/T1, không bị B1/T2 ghi đè.
-10. Thử retry transaction B theo policy.
-11. Không dùng updatedAt như khóa concurrency thay @Version.
+1. Use two independent EntityManagers/transactions.
+2. Both load version N before either commits.
+3. A modifies `title` with T1/A1.
+4. B modifies `title` with T2/B1.
+5. Let A commit successfully.
+6. Let B flush/commit and record the exception.
+7. Roll back B.
+8. Read state from a fresh context.
+9. Assert A1/T1's metadata, un-overwritten by B1/T2.
+10. Attempt retrying transaction B per policy.
+11. Do not use `updatedAt` as a concurrency key instead of `@Version`.
 
-## 65. Bài thực hành I — Aggregate children
+## 65. Practice I — Aggregate children
 
-1. Tạo Order có Lines.
-2. Ghi parent Order updatedAt.
-3. Thêm một Line bằng JPA.
+1. Create an Order with Lines.
+2. Record parent Order `updatedAt`.
+3. Add a Line via JPA.
 4. Flush/commit.
-5. Quan sát parent @PreUpdate có chạy không.
-6. Định nghĩa business yêu cầu “Order được sửa khi Line thay đổi”.
-7. Bổ sung touch parent ở domain/service.
-8. Dùng injected Clock cho parent timestamp.
-9. Test lại persisted parent audit.
-10. Giải thích ownership và SQL operations khác nhau.
+5. Observe whether parent `@PreUpdate` ran.
+6. Define the business requirement "Order is modified when a Line changes".
+7. Add parent touch in domain/service.
+8. Use injected `Clock` for parent timestamp.
+9. Re-test persisted parent audit metadata.
+10. Explain ownership and differing SQL operations.
 
-## 66. Bài thực hành J — Actor và bảo mật
+## 66. Practice J — Actors and security
 
-1. Tạo HTTP command chỉ có title, không có createdBy.
-2. Lấy actor từ authenticated principal.
-3. Ghi createdBy stable user ID.
-4. Tạo update từ actor B.
-5. Không cho client sửa createdBy qua request body.
-6. Thử anonymous request và xác nhận không ghi metadata giả.
-7. Thử scheduled job với service actor.
-8. Thử async consumer với explicit audit context.
-9. Thử tenant mismatch.
-10. Kiểm tra các response DTO không lộ actor ngoài quyền.
+1. Create an HTTP command accepting only `title`, not `createdBy`.
+2. Obtain the actor from the authenticated principal.
+3. Record `createdBy` as a stable user ID.
+4. Perform an update from actor B.
+5. Reject attempts by clients to modify `createdBy` via request body.
+6. Test anonymous requests and verify no fake metadata is written.
+7. Test a scheduled job with a service actor.
+8. Test an async consumer with explicit audit context.
+9. Test tenant mismatch.
+10. Verify response DTOs do not leak unauthorized actor fields.
 
-## 67. Bài thực hành K — Audit history và outbox
+## 67. Practice K — Audit history and outbox
 
-1. Tạo bảng document_revisions.
-2. Khi cập nhật Document, ghi một revision row trong cùng transaction.
-3. Lưu actor, Instant, old/new title và request ID theo policy.
-4. Commit và xác nhận cả Document/revision persisted.
-5. Rollback và xác nhận cả hai không tồn tại như committed update.
-6. Thêm outbox table cho event DocumentUpdated.
-7. Ghi outbox cùng transaction.
-8. Viết consumer đọc outbox với retry/idempotency.
-9. Giả lập worker crash sau commit nhưng trước publish.
-10. Chứng minh outbox còn row để retry.
-11. Phân biệt last-modified fields với full history.
+1. Create table `document_revisions`.
+2. When updating Document, write a revision row in the same transaction.
+3. Store actor, `Instant`, old/new title, and request ID per policy.
+4. Commit and verify both Document and revision persisted.
+5. Roll back and verify neither exists as a committed update.
+6. Add an outbox table for `DocumentUpdated` events.
+7. Write outbox in the same transaction.
+8. Write a consumer reading the outbox with retries and idempotency.
+9. Simulate worker crash after commit but before publish.
+10. Prove the outbox row remains for retry.
+11. Distinguish last-modified fields from full history.
 
-## 68. Bài thực hành L — Timezone và precision
+## 68. Practice L — Timezones and precision
 
-1. Dùng Instant T0 có giây tròn.
-2. Persist và đọc lại trên DB mục tiêu.
-3. Dùng Instant có nanoseconds không tròn.
-4. Ghi precision/rounding của DB/driver.
-5. Tạo response hiển thị theo Asia/Ho_Chi_Minh.
-6. Kiểm tra UTC Instant không đổi sau format.
-7. Thử app server với default timezone khác.
-8. Tránh dùng `LocalDateTime.now()` cho audit absolute timestamp.
-9. Test clock đi lùi và policy monotonic.
-10. Thêm unique ID khi sort theo updatedAt.
+1. Use an `Instant` T0 with whole seconds.
+2. Persist and reload on the target DB.
+3. Use an `Instant` with non-zero nanoseconds.
+4. Record DB/driver precision and rounding behavior.
+5. Build a response formatted in `Asia/Ho_Chi_Minh`.
+6. Verify the underlying UTC `Instant` does not change after formatting.
+7. Test with an app server running a different default timezone.
+8. Avoid `LocalDateTime.now()` for absolute audit timestamps.
+9. Test backward clock jumps and monotonic policies.
+10. Add a unique ID when sorting by `updatedAt`.
 
 ---
 
-## 69. Checklist trước khi đưa vào production
+## 69. Pre-production checklist
 
-| Câu hỏi | Cần chốt |
+| Question | Decision required |
 |---|---|
-| createdAt nghĩa là mốc nào? | Insert time, processing time hay event time? |
-| updatedAt nghĩa là mốc nào? | Business modification, flush, DB update hay commit? |
-| createdBy/updatedBy lấy từ đâu? | Authenticated actor/service identity |
-| Actor ID có stable không? | Không dùng display name dễ đổi |
-| Có actor cho batch jobs không? | Service actor rõ ràng |
-| Dùng Clock abstraction chưa? | Không static system time trong core domain |
-| Unit test có assert exact Instant không? | Clock.fixed/MutableClock |
-| Một CREATE có dùng cùng Instant không? | createdAt=updatedAt theo policy |
-| No-op update có làm đổi updatedAt không? | Contract và test rõ |
-| Có @Version cho concurrency không? | Timestamp không thay version |
-| Có @Column(updatable=false) cho created fields không? | ORM bảo vệ bổ sung |
-| Có database constraints không? | NOT NULL, FK, permission/trigger nếu cần |
-| JPA callbacks có chạy trên write paths không? | Persist/dirty update vs bulk/native |
-| Có Spring Data auditing không? | Listener, enable, DateTimeProvider, AuditorAware |
-| Có hai nguồn timestamp không? | App vs DB trigger, chọn authority |
-| Có test flush/clear không? | Persisted state chứ không chỉ object |
-| Có test commit thật không? | Transaction outcome riêng |
-| Có test rollback không? | Không để audit “ma” |
-| Có integration DB mục tiêu không? | Precision, timezone, triggers, dialect |
-| Có mutable clock trong test không? | Không dùng sleep |
-| Có test async actor context không? | Thread propagation/explicit context |
-| Có child collections trong aggregate không? | Parent audit nếu business yêu cầu |
-| Có JPQL bulk/native writes không? | Stamp/trigger/version riêng |
-| Có external writers không? | Coherence strategy |
-| Có cần full history không? | Revision/Envers/trigger/CDC |
-| Có external events không? | Outbox/after commit policy |
-| Có soft delete không? | deletedAt/deletedBy |
-| Có audit PII không? | Retention/access control |
-| Có sort theo updatedAt không? | Index + unique tie-breaker |
-| Có migrations/imports không? | Source vs imported timestamps |
-| Có performance đo đạc không? | Avoid no-op writes/index churn |
-| Có stress/concurrency test không? | Optimistic conflict winner metadata |
+| What does `createdAt` mean? | Insert time, processing time, or event time? |
+| What does `updatedAt` mean? | Business modification, flush, DB update, or commit? |
+| Where do `createdBy`/`updatedBy` come from? | Authenticated actor/service identity |
+| Are actor IDs stable? | Do not use mutable display names |
+| Is there an actor for batch jobs? | Explicit service actor |
+| Is a `Clock` abstraction used? | No static system time in core domain |
+| Do unit tests assert exact `Instant`? | `Clock.fixed`/`MutableClock` |
+| Does CREATE use one `Instant`? | `createdAt=updatedAt` per policy |
+| Does a no-op update alter `updatedAt`? | Explicit contract and test |
+| Is `@Version` used for concurrency? | Timestamps do not replace version |
+| Is `@Column(updatable=false)` set on creation fields? | Extra ORM protection |
+| Are database constraints present? | NOT NULL, FK, permissions/triggers if needed |
+| Do JPA callbacks run on all write paths? | Persist/dirty update vs. bulk/native |
+| Is Spring Data auditing used? | Listener, enabled, `DateTimeProvider`, `AuditorAware` |
+| Are there two competing timestamp sources? | App vs. DB trigger; choose one authority |
+| Are `flush`/`clear` tested? | Persisted state, not just Java objects |
+| Is real commit tested? | Separate transaction outcome test |
+| Is rollback tested? | No "ghost" audits |
+| Are tests run on the target production DB? | Precision, timezone, triggers, dialect |
+| Is a mutable clock used in tests? | No `sleep` |
+| Is async actor context tested? | Thread propagation / explicit context |
+| Are child collections in aggregates covered? | Touch parent audit if required by business |
+| Are JPQL bulk/native writes handled? | Explicit stamps/triggers/versions |
+| Are external writers accounted for? | Coherence strategy |
+| Is full history needed? | Revision table/Envers/triggers/CDC |
+| Are external events emitted? | Outbox/after-commit policy |
+| Is soft delete used? | `deletedAt`/`deletedBy` |
+| Is audit PII handled properly? | Retention/access control |
+| Are results sorted by `updatedAt`? | Index + unique tie-breaker |
+| Are migrations/imports handled? | Source vs. imported timestamps |
+| Is performance measured? | Avoid no-op writes/index churn |
+| Are stress/concurrency tests run? | Optimistic conflict winner metadata |
 
 ---
 
-## 70. Các hiểu lầm phổ biến
+## 70. Common misconceptions
 
-### 70.1. “Đặt Instant.now() trong @PrePersist là đã kiểm thử được hoàn toàn”
+### 70.1. "Putting `Instant.now()` in `@PrePersist` makes it fully testable"
 
-Không. Callback có thể chạy đúng nhưng test chỉ kiểm tra khoảng thời gian tương đối, dễ flaky. Nếu cần deterministic test, inject Clock hoặc dùng nguồn thời gian kiểm soát được.
+No. Callbacks may work, yet tests can only assert approximate time ranges, making them flaky. For deterministic tests, inject `Clock` or use a controllable time source.
 
-### 70.2. “@PreUpdate chạy sau mỗi save()”
+### 70.2. "`@PreUpdate` runs after every `save()`"
 
-Không. Callback gắn với UPDATE lifecycle, không phải tên method repository. Nếu không có dirty UPDATE, provider có thể không gọi.
+No. Callbacks belong to the UPDATE lifecycle, not repository method names. Without a dirty UPDATE, providers may skip calling it.
 
-### 70.3. “@PostUpdate là sau commit”
+### 70.3. "`@PostUpdate` is after commit"
 
-Không. Nó chạy ở lifecycle UPDATE, có thể xảy ra trước transaction outcome và rollback sau đó.
+No. It runs during the UPDATE lifecycle, possibly before transaction completion and subsequent rollback.
 
-### 70.4. “flush tức là audit đã lưu bền vững”
+### 70.4. "`flush` means the audit is durably saved"
 
-Không. Flush phát SQL trong transaction nhưng vẫn có thể rollback.
+No. Flush sends SQL inside the transaction, which can still roll back.
 
-### 70.5. “createdAt và updatedAt đều nên gọi Instant.now() riêng khi tạo”
+### 70.5. "`createdAt` and `updatedAt` should each call `Instant.now()` separately on creation"
 
-Không cần. Nếu một creation event, lấy một Instant và gán cả hai rõ ràng hơn.
+Unnecessary. For a single creation event, capturing one `Instant` and assigning both is cleaner.
 
-### 70.6. “createdBy lấy từ System.getProperty(user.name)”
+### 70.6. "`createdBy` can be taken from `System.getProperty("user.name")`"
 
-Đó thường là user của tiến trình hệ điều hành, không phải authenticated actor nghiệp vụ.
+That is usually the OS process user, not the authenticated business actor.
 
-### 70.7. “Client có thể tự gửi updatedBy”
+### 70.7. "Clients can send `updatedBy` themselves"
 
-Không nên tin untrusted input để ghi audit identity. Server cần nguồn actor đã xác thực.
+Never trust untrusted input for audit identity. The server must use an authenticated actor source.
 
-### 70.8. “@Column(updatable=false) ngăn mọi SQL sửa createdAt”
+### 70.8. "`@Column(updatable=false)` stops all SQL from modifying `createdAt`"
 
-Không. Nó ảnh hưởng SQL do ORM quản lý, không phải database constraint cho native/external writes.
+No. It affects ORM-managed SQL, not database constraints against native or external writes.
 
-### 70.9. “@Version và updatedAt dùng thay nhau”
+### 70.9. "`@Version` and `updatedAt` are interchangeable"
 
-Không. Version phục vụ concurrency detection; timestamp phục vụ mô tả thời gian, có thể trùng hoặc bị làm tròn.
+No. Version handles concurrency detection; timestamps record time and can collide or round.
 
-### 70.10. “Bulk JPQL UPDATE sẽ tự gọi @PreUpdate cho từng row”
+### 70.10. "Bulk JPQL UPDATE automatically calls `@PreUpdate` on every row"
 
-Không. Bulk DML bỏ qua entity lifecycle callbacks trên từng managed instance.
+No. Bulk DML skips per-managed-instance entity lifecycle callbacks.
 
-### 70.11. “Spring Data @CreatedDate thuộc chuẩn Jakarta Persistence”
+### 70.11. "Spring Data `@CreatedDate` is part of the Jakarta Persistence standard"
 
-Không. Đó là Spring Data auditing extension.
+No. It is a Spring Data auditing extension.
 
-### 70.12. “Gắn @CreatedDate là đủ, không cần enable auditing”
+### 70.12. "Annotating `@CreatedDate` is enough without enabling auditing"
 
-Không. Cần listener và cấu hình Spring Data tương ứng.
+No. You still need the listener and Spring Data auditing configuration.
 
-### 70.13. “Clock.systemUTC() bảo đảm máy chủ nào cũng có giờ đúng”
+### 70.13. "`Clock.systemUTC()` guarantees every server has the right time"
 
-Không. UTC convention không đồng bộ physical clocks. Cần hạ tầng time sync và policy clock skew.
+No. UTC conventions do not synchronize physical clocks. Time-sync infrastructure and skew policies are still needed.
 
-### 70.14. “LocalDateTime có thể tự hiểu luôn là UTC”
+### 70.14. "`LocalDateTime` can be assumed to mean UTC"
 
-Không. Nó không mang timezone/offset.
+No. It carries neither timezone nor offset.
 
-### 70.15. “DB default CURRENT_TIMESTAMP tự đổi trên mọi UPDATE”
+### 70.15. "DB `DEFAULT CURRENT_TIMESTAMP` automatically updates on every UPDATE"
 
-Không. DEFAULT thường áp dụng khi INSERT; UPDATE cần trigger/statement/app logic riêng.
+No. `DEFAULT` typically applies on INSERT; UPDATE requires a trigger, statement, or application logic.
 
-### 70.16. “Database-generated timestamp luôn có ngay trong entity sau persist”
+### 70.16. "Database-generated timestamps appear immediately on the entity after `persist`"
 
-Không. Có thể cần generated-value mapping hoặc refresh.
+No. Generated-value mapping or explicit refresh may be needed.
 
-### 70.17. “Mở lại find trong cùng EntityManager chứng minh DB lưu đúng”
+### 70.17. "Calling `find` again in the same EntityManager proves the DB saved properly"
 
-Không. L1 có thể trả cùng managed object. Dùng flush/clear hoặc context mới, hiểu L2.
+No. L1 may return the same managed object. Use `flush`/`clear` or a fresh context, while accounting for L2.
 
-### 70.18. “Một callback update ở parent chắc chắn chạy khi child collection thay đổi”
+### 70.18. "An update callback on a parent definitely runs when a child collection changes"
 
-Không. SQL có thể chỉ cập nhật child/join table; cần test aggregate semantics.
+No. SQL may update only the child or join table; test aggregate semantics explicitly.
 
-### 70.19. “Mỗi callback tương ứng một thao tác người dùng”
+### 70.19. "Each callback corresponds to one user action"
 
-Không. Callbacks gắn với lifecycle persistence, không phải trực tiếp với business command.
+No. Callbacks track persistence lifecycle, not business commands directly.
 
-### 70.20. “Audit log chỉ cần updatedAt và updatedBy”
+### 70.20. "An audit log only needs `updatedAt` and `updatedBy`"
 
-Chỉ đủ cho last-modified metadata, không đủ cho full history hoặc compliance trail.
+That suffices only for last-modified metadata, not full history or compliance trails.
 
-### 70.21. “Gửi event từ @PostPersist bảo đảm không có event của rollback”
+### 70.21. "Emitting events from `@PostPersist` guarantees no events on rollback"
 
-Không. Callback không phải sau commit.
+No. Callbacks are not after commit.
 
-### 70.22. “Spring AFTER_COMMIT listener bảo đảm gửi message dù server crash”
+### 70.22. "A Spring `AFTER_COMMIT` listener guarantees delivery even if the server crashes"
 
-Không. Nếu cần guaranteed delivery, dùng transactional outbox/CDC hoặc cơ chế bền vững phù hợp.
+No. If guaranteed delivery is needed, use a transactional outbox/CDC or suitable durable mechanism.
 
-### 70.23. “Hễ actor là thread-local nên async sẽ hoạt động”
+### 70.23. "Because the actor uses thread-locals, async works automatically"
 
-Không. Context propagation phải được cấu hình/kiểm thử hoặc truyền explicit.
+No. Context propagation must be configured and tested, or the actor passed explicitly.
 
-### 70.24. “Không cần test trên DB production-target”
+### 70.24. "No need to test on the production-target DB"
 
-Precision, timestamp mapping, trigger behavior và transaction semantics khác nhau giữa DBMS. Integration test trên target giúp phát hiện lỗi mà in-memory DB không tái hiện.
-
----
-
-## 71. Câu hỏi ôn tập
-
-1. createdAt, updatedAt, createdBy và updatedBy khác nhau ở ý nghĩa nào?
-2. Vì sao “thời điểm sửa” cần được định nghĩa trước khi gắn annotation?
-3. @PrePersist được gọi liên quan thao tác nào?
-4. @PreUpdate có chạy khi không có dirty UPDATE không?
-5. @PostUpdate có thể chạy trước khi transaction rollback không?
-6. Tại sao @PostUpdate không thích hợp gửi message external ngay lập tức?
-7. Bulk JPQL UPDATE có gọi @PreUpdate từng entity không?
-8. Vì sao insert/update native SQL không kích hoạt listener JPA?
-9. Có những lựa chọn nguồn thời gian nào ở app/DB?
-10. Vì sao dùng Clock thay Instant.now() trong logic cần test?
-11. Cách tạo Clock.fixed tại một Instant là gì?
-12. MutableClock giúp test create/update ra sao?
-13. Vì sao test không cần Thread.sleep()?
-14. Tại sao createdAt và updatedAt lúc CREATE nên dùng cùng một Instant theo một số contracts?
-15. CurrentActor abstraction có lợi ích gì?
-16. Vì sao không dùng tên hiển thị hoặc user OS làm audit ID?
-17. Với scheduled job không có web principal, phải thiết kế actor thế nào?
-18. Actor trong async thread có tự xuất hiện không?
-19. Có nên nhận updatedBy từ JSON request không?
-20. @Column(updatable=false) bảo vệ được ở mức nào?
-21. Vì sao @Version không thay bằng updatedAt?
-22. Timestamp precision thấp ảnh hưởng concurrent version check thế nào?
-23. Service stamping giúp deterministic testing thế nào?
-24. Điểm yếu của service stamping khi thêm một write path mới là gì?
-25. Tại sao cần flush rồi clear khi test persistence?
-26. Flush có bằng commit không?
-27. Test @Transactional rollback cuối test chứng minh điều gì?
-28. Làm sao test commit thật và transaction visibility?
-29. Khi rollback, object Java sau mutate có nên dùng để khẳng định persisted state không?
-30. Spring Data @CreatedDate và @LastModifiedDate thuộc framework nào?
-31. Vai trò của @EnableJpaAuditing là gì?
-32. AuditorAware cung cấp dữ liệu nào?
-33. DateTimeProvider giúp test thế nào?
-34. Nếu AuditorAware trả empty mà createdBy nullable=false, chuyện gì có thể xảy ra?
-35. Khi dùng DB DEFAULT CURRENT_TIMESTAMP, tại sao Java field có thể chưa có giá trị ngay?
-36. Trigger và service cùng gán timestamp có thể gây lỗi gì?
-37. DB CURRENT_TIMESTAMP có chắc là commit timestamp không?
-38. Vì sao LocalDateTime không đủ diễn đạt một instant?
-39. Tại sao dùng Instant cho audit thường phù hợp hơn?
-40. Database precision ảnh hưởng assertEquals như thế nào?
-41. Clock.systemUTC có giải quyết clock skew không?
-42. Khi clock đi lùi, nên chọn policy ra sao?
-43. Tại sao timestamp không nên là unique sort key duy nhất?
-44. Parent @PreUpdate có chắc chạy khi thêm OrderLine không?
-45. Nếu aggregate yêu cầu parent updatedAt thay đổi, nên làm gì?
-46. Audit history khác last-modified metadata ra sao?
-47. Khi nào nên dùng revision table/Envers/CDC?
-48. Transactional outbox giải quyết vấn đề gì?
-49. After-commit event handler có bảo đảm delivery khi process crash không?
-50. Trong multi-tenant app, actor identity và tenant context phải thiết kế thế nào?
-51. Soft delete cần metadata gì?
-52. Hard delete có để lại last-modified columns không?
-53. Vì sao bulk update phải xử lý version riêng?
-54. Hai transactions update cùng entity cần test optimistic conflict thế nào?
-55. Final audit metadata sau conflict thuộc actor nào?
-56. Vì sao no-op update cần test?
-57. Có nên gán updatedAt trong mọi GET request không?
-58. Data migration cần phân biệt createdAt với sourceCreatedAt thế nào?
-59. Kiểm thử exact timestamps có thể chặt hơn time-window assertions khi nào?
-60. Một test matrix về audit metadata tối thiểu cần những scenarios nào?
+Precision, timestamp mappings, trigger behavior, and transaction semantics vary across DBMSs. Integration tests on the target catch issues in-memory DBs miss.
 
 ---
 
-## 72. Bảng ghi nhớ cuối bài
+## 71. Review questions
 
-| Nhu cầu | Giải pháp gợi ý | Giới hạn cần nhớ |
+1. How do `createdAt`, `updatedAt`, `createdBy`, and `updatedBy` differ in meaning?
+2. Why must "modification time" be defined before attaching annotations?
+3. Which operation is `@PrePersist` tied to?
+4. Does `@PreUpdate` run when there is no dirty UPDATE?
+5. Can `@PostUpdate` run before a transaction rolls back?
+6. Why is `@PostUpdate` unsuitable for immediately sending external messages?
+7. Does a bulk JPQL UPDATE invoke `@PreUpdate` per entity?
+8. Why do native SQL inserts/updates not trigger JPA listeners?
+9. What options exist for time sources in the app vs. DB?
+10. Why use `Clock` instead of `Instant.now()` in testable logic?
+11. How do you create a `Clock.fixed` at a given `Instant`?
+12. How does `MutableClock` help test create and update?
+13. Why do tests not need `Thread.sleep()`?
+14. Why should `createdAt` and `updatedAt` use the same `Instant` at CREATE under some contracts?
+15. What benefits does the `CurrentActor` abstraction bring?
+16. Why not use display names or OS users as audit IDs?
+17. For scheduled jobs lacking a web principal, how should actors be designed?
+18. Does an actor automatically appear inside an async thread?
+19. Should `updatedBy` be accepted from a JSON request?
+20. At what level does `@Column(updatable=false)` protect?
+21. Why does `updatedAt` not replace `@Version`?
+22. How does low timestamp precision affect concurrent version checks?
+23. How does service stamping aid deterministic testing?
+24. What is the weakness of service stamping when adding a new write path?
+25. Why are both `flush` and `clear` needed when testing persistence?
+26. Is `flush` equal to `commit`?
+27. What does a test rolling back `@Transactional` at the end prove?
+28. How do you test real commit and transaction visibility?
+29. After rollback, should the mutated Java object be used to assert persisted state?
+30. Which framework provides Spring Data `@CreatedDate` and `@LastModifiedDate`?
+31. What is the role of `@EnableJpaAuditing`?
+32. What data does `AuditorAware` supply?
+33. How does `DateTimeProvider` help testing?
+34. If `AuditorAware` returns empty while `createdBy` has `nullable=false`, what can happen?
+35. When using DB `DEFAULT CURRENT_TIMESTAMP`, why might the Java field not have a value immediately?
+36. What error can happen if both a trigger and service assign timestamps?
+37. Is DB `CURRENT_TIMESTAMP` guaranteed to be the commit timestamp?
+38. Why is `LocalDateTime` insufficient to express an instant?
+39. Why is `Instant` generally better suited for auditing?
+40. How does database precision affect `assertEquals`?
+41. Does `Clock.systemUTC()` solve clock skew?
+42. When a clock moves backward, what policies can be chosen?
+43. Why should a timestamp not be the sole sort key?
+44. Is a parent's `@PreUpdate` guaranteed to run when adding an `OrderLine`?
+45. If the aggregate requires parent `updatedAt` to change, what should be done?
+46. How does audit history differ from last-modified metadata?
+47. When should a revision table/Envers/CDC be used?
+48. What problem does a transactional outbox solve?
+49. Does an after-commit event handler guarantee delivery if the process crashes?
+50. In a multi-tenant app, how must actor identity and tenant context be designed?
+51. What metadata does soft delete require?
+52. Does hard delete leave behind last-modified columns?
+53. Why must bulk updates handle versions separately?
+54. How should two transactions updating the same entity be tested for optimistic conflict?
+55. After a conflict, which actor owns the final audit metadata?
+56. Why must no-op updates be tested?
+57. Should `updatedAt` be stamped on every GET request?
+58. How must data migrations distinguish `createdAt` from `sourceCreatedAt`?
+59. When can testing exact timestamps be stricter than time-window assertions?
+60. What minimum scenarios belong in an audit metadata test matrix?
+
+---
+
+## 72. End-of-lesson quick reference
+
+| Need | Suggested solution | Limits to remember |
 |---|---|---|
-| createdAt/updatedAt dễ unit test | Service + injected Clock | Phải bao phủ mọi write path |
-| createdBy/updatedBy test được | CurrentActor abstraction | Security context thật có nhiều variants |
-| Tự stamp khi JPA insert/update | @PrePersist/@PreUpdate | Không chạy cho bulk/native |
-| Dùng Spring Data | @CreatedDate/@LastModifiedDate + AuditingEntityListener | Enable auditing, provider, actor |
-| Test thời gian chính xác | Clock.fixed/MutableClock | DB precision cần kiểm chứng |
-| Test persisted state | flush/clear + reload | Flush chưa commit |
-| Test rollback | TransactionTemplate/EM khác | Đừng đọc stale object |
-| Cột tạo chỉ được ghi một lần | @Column(updatable=false) | Không bảo vệ native SQL |
-| Mọi writers cần DB timestamp | DEFAULT/trigger | App state cần refresh, DB-specific |
-| Tránh lost update | @Version/locking | updatedAt không đủ |
-| Khi child đổi, parent cũng được xem là đổi | Touch aggregate root | Không dựa parent callback |
-| Bulk JPQL | Set audit fields explicit, version policy | Bypass entity listeners |
-| Lưu full lịch sử | Revision table/Envers | Khác four metadata columns |
-| Gửi event tin cậy sau commit | Transactional outbox | Worker retry/idempotency |
-| Dùng UTC đúng | Instant + timezone conversion tại boundary | Không tự sửa clock skew |
-| Audit actor bảo mật | Server-authenticated stable ID | Không tin client field |
-| Sắp theo updatedAt | ORDER BY updatedAt, id | Timestamp có thể trùng |
-| Đo hiệu năng | SQL logs/metrics | Tránh no-op writes, index churn |
+| Easily unit-tested `createdAt`/`updatedAt` | Service + injected `Clock` | Must cover every write path |
+| Testable `createdBy`/`updatedBy` | `CurrentActor` abstraction | Real security contexts have many variants |
+| Auto-stamp on JPA insert/update | `@PrePersist`/`@PreUpdate` | Does not run for bulk/native |
+| Using Spring Data | `@CreatedDate`/`@LastModifiedDate` + `AuditingEntityListener` | Enable auditing, provider, actor |
+| Testing exact timestamps | `Clock.fixed`/`MutableClock` | Verify DB precision |
+| Testing persisted state | `flush`/`clear` + reload | Flush is not commit |
+| Testing rollback | `TransactionTemplate`/separate EM | Do not read stale objects |
+| Write-once creation columns | `@Column(updatable=false)` | Does not block native SQL |
+| All writers need DB timestamps | `DEFAULT`/triggers | App state needs refresh; DB-specific |
+| Prevent lost updates | `@Version`/locking | `updatedAt` is not enough |
+| Child change means parent changed | Touch aggregate root | Do not rely on parent callback |
+| Bulk JPQL | Set audit fields explicitly, version policy | Bypasses entity listeners |
+| Store full history | Revision table/Envers | Different from four metadata columns |
+| Reliable post-commit events | Transactional outbox | Worker retries/idempotency |
+| Proper UTC usage | `Instant` + timezone conversion at boundaries | Does not fix clock skew |
+| Secure audit actor | Server-authenticated stable ID | Never trust client fields |
+| Sorting by `updatedAt` | `ORDER BY updatedAt, id` | Timestamps can collide |
+| Measuring performance | SQL logs/metrics | Avoid no-op writes, index churn |
 
-### Sơ đồ quyết định
+### Decision diagram
 
 ```text
-                   CẦN AUDIT METADATA
+                   AUDIT METADATA NEEDED
                            |
                            v
-             Ai là nguồn thời gian/actor?
+              Who is the time/actor source?
                 /           |           \
            Application    Spring Data     Database
                 |         auditing         |
@@ -3150,7 +3150,7 @@ Precision, timestamp mapping, trigger behavior và transaction semantics khác n
             JPA persist    managed UPDATE  bulk/native
                  |             |             |
                  v             v             v
-         @PrePersist?     @PreUpdate?     bypass callbacks
+         @PrePersist?     @PreUpdate?     bypasses callbacks
                  |             |             |
                  +-------------+-------------+
                                |
@@ -3164,11 +3164,10 @@ Precision, timestamp mapping, trigger behavior và transaction semantics khác n
                 + optional history  change
                        |
                        v
-            Test persisted state with new EM
+            Test persisted state with fresh EM
                        |
                        v
              Test concurrency + clock + actor
 ```
 
-**Nguyên tắc cuối bài:** audit metadata có chất lượng không được quyết định bởi việc chọn `@PreUpdate` hay `@CreatedDate`, mà bởi **hợp đồng ý nghĩa của các trường, nguồn thời gian/actor đáng tin, coverage của tất cả write paths và phép thử transaction thực tế**. Muốn thời gian có thể kiểm thử, hãy tiêm `Clock` hoặc `DateTimeProvider` và dùng mốc cố định; muốn dấu vết actor đáng tin, hãy lấy từ auth/service context qua abstraction; muốn chắc dữ liệu đã lưu, hãy `flush`, tách persistence context và kiểm tra committed state; muốn full history hoặc external events, hãy thiết kế revision/outbox phù hợp. Callback JPA hữu ích nhưng **không phải after commit, không xử lý mọi bulk/native writes và không thay optimistic locking**. Khi những ranh giới đó được hiểu rõ, hệ thống mới có audit fields chính xác, dễ tái hiện và đủ cơ sở để mở rộng.
-
+**Closing principle:** high-quality audit metadata is not determined by choosing `@PreUpdate` over `@CreatedDate`, but by **a clear semantic contract for the fields, trustworthy time and actor sources, coverage across all write paths, and real transaction testing**. For testable time, inject `Clock` or `DateTimeProvider` and use fixed instants; for trustworthy actor trails, obtain them from auth/service contexts behind an abstraction; to verify data was saved, `flush`, separate persistence contexts, and inspect committed state; for full history or external events, design appropriate revisions and outboxes. JPA callbacks are helpful, yet **they are not after-commit hooks, do not handle bulk/native writes, and do not replace optimistic locking**. Only when these boundaries are well understood will a system have accurate, reproducible, and extensible audit fields.

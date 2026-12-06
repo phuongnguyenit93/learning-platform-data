@@ -1,22 +1,22 @@
-# Trọng số ưu tiên `q` và cách đọc các lựa chọn của người gọi
+# Quality Weight `q` and How to Read Caller Preferences
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc một danh sách lựa chọn trong các header `Accept`, `Accept-Language` và `Accept-Encoding` của HTTP request.
-- Giải thích `q` (quality value, còn gọi là **trọng số chất lượng/ưu tiên**) theo thang từ `0` đến `1`, kể cả giá trị mặc định khi không ghi.
-- Phân biệt **chấp nhận**, **ưu tiên**, **không chấp nhận** và **mẫu đại diện** (wildcard), tránh chọn sai biểu diễn vì chỉ sắp xếp `q`.
-- Xác định ảnh hưởng của **độ cụ thể khi khớp** trong `Accept` và hiểu vì sao không thể áp dụng một thuật toán xếp hạng chung cho mọi header.
-- Dự đoán kết quả hợp lý, kiểm tra response thực tế và nhận biết khi nào cần xem hợp đồng API, `Content-Type`, `Content-Language`, `Content-Encoding`, `Vary` hoặc `406 Not Acceptable`.
+- Read a list of choices in the `Accept`, `Accept-Language`, and `Accept-Encoding` headers of an HTTP request.
+- Explain `q` (quality value, also known as **quality/preference weight**) on a scale from `0` to `1`, including the default value when omitted.
+- Distinguish between **acceptance**, **preference**, **non-acceptance**, and **wildcards**, avoiding choosing the wrong representation by merely sorting on `q`.
+- Determine the impact of **match specificity** in `Accept` and understand why a single ranking algorithm cannot be applied across all headers.
+- Predict reasonable outcomes, inspect actual responses, and recognize when to consult the API contract, `Content-Type`, `Content-Language`, `Content-Encoding`, `Vary`, or `406 Not Acceptable`.
 
-Bài này thuộc chương **Thương lượng nội dung** của module *INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS*: toàn bộ quá trình đọc request/response từ URL, method, status, header và body. Trọng tâm là **đọc đúng ý định client gửi qua các trọng số `q`**, sau đó quan sát xem server đã chọn **biểu diễn** nào cho tài nguyên. Những ví dụ trong bài dùng server giả định, không ngầm định một framework có hành vi mặc định nào.
+This lesson belongs to the **Content Negotiation** chapter of module *INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS*: the complete process of reading requests/responses from URL, method, status, headers, and body. The focus is on **accurately reading client intent sent via `q` weights**, then observing which **representation** the server selected for the resource. The examples in this lesson use a hypothetical server and do not assume any framework's default behavior.
 
-## 1. `q` trả lời câu hỏi gì?
+## 1. What Question Does `q` Answer?
 
-Cùng tài nguyên `/articles/42` có thể được cung cấp dưới dạng HTML, JSON, tiếng Việt, tiếng Anh, hoặc với các cách nén khác nhau. Client có thể hỗ trợ nhiều biến thể nhưng thích một số biến thể hơn số còn lại.
+The same resource `/articles/42` can be provided in HTML, JSON, Vietnamese, English, or with different compressions. A client might support multiple variants but prefer some over others.
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/42 HTTP/1.1
@@ -24,35 +24,35 @@ Host: api.example.test
 Accept: application/json;q=1.0, text/html;q=0.6
 ```
 
-Client thông báo:
+The client announces:
 
-- `application/json`: được chấp nhận, **ưu tiên cao** (`q=1.0`).
-- `text/html`: cũng được chấp nhận nhưng **ưu tiên thấp hơn** (`q=0.6`).
+- `application/json`: accepted, **high priority** (`q=1.0`).
+- `text/html`: also accepted, but **lower priority** (`q=0.6`).
 
-`q` là **trọng số tương đối** trong một phép thương lượng, không phải phần trăm xác suất server sẽ chọn một biểu diễn. `q=0.6` không có nghĩa là 60% request sẽ trả HTML hay HTML có chất lượng thực tế bằng 60%. Nó cũng **không buộc** server phải hỗ trợ JSON.
+`q` is a **relative weight** in a negotiation, not a percentage probability that the server will pick a representation. `q=0.6` does not mean 60% of requests will return HTML or that HTML has an actual quality of 60%. It also does **not force** the server to support JSON.
 
-Server sẽ đối chiếu sở thích đó với danh sách biểu diễn có sẵn và với chính sách của mình. Với ví dụ trên, server có cả JSON và HTML thì chọn JSON là quyết định tự nhiên; nếu chỉ có HTML, server vẫn có thể trả HTML vì client đã chấp nhận HTML.
+The server compares those preferences against its list of available representations and its own policy. In the example above, if the server has both JSON and HTML, choosing JSON is a natural decision; if it only has HTML, the server can still return HTML because the client accepted HTML.
 
-### Bốn điều phải tách bạch
+### Four Things to Keep Separate
 
-| Câu hỏi | Trả lời bằng | Ví dụ |
+| Question | Answered By | Example |
 | --- | --- | --- |
-| Client **có thể nhận** biểu diễn nào? | Các mục và khoảng khớp trong request header | `Accept: application/json, text/html` |
-| Client **ưu tiên** lựa chọn nào? | Trọng số `q` và quy tắc khớp tương ứng | `application/json;q=1, text/html;q=0.5` |
-| Server **có thể tạo/trả** biểu diễn nào? | Khả năng triển khai, dữ liệu và hợp đồng API | Server có JSON, không có XML |
-| Server **đã trả** biểu diễn nào? | Response status, metadata và body | `Content-Type: application/json` |
+| Which representations **can** the client receive? | Items and matching ranges in the request header | `Accept: application/json, text/html` |
+| Which option does the client **prefer**? | `q` weights and corresponding matching rules | `application/json;q=1, text/html;q=0.5` |
+| Which representations **can** the server produce/return? | Implementation capability, data, and API contract | Server has JSON, lacks XML |
+| Which representation **did** the server return? | Response status, metadata, and body | `Content-Type: application/json` |
 
-**Không suy kiểu response chỉ từ `Accept`.** Hãy đọc response thực tế.
+**Do not infer the response type solely from `Accept`.** Read the actual response.
 
-## 2. Cú pháp và giới hạn của `q`
+## 2. Syntax and Limits of `q`
 
-Trong các header thương lượng, một mục thường có dạng:
+In negotiation headers, an item typically has the form:
 
 ```text
-<lựa-chọn>;q=<trọng-số>
+<choice>;q=<weight>
 ```
 
-Ví dụ:
+Examples:
 
 ```http
 Accept: application/json;q=0.9, text/html;q=0.4
@@ -60,137 +60,137 @@ Accept-Language: vi;q=1, en;q=0.7
 Accept-Encoding: br;q=1, gzip;q=0.8
 ```
 
-Các lựa chọn ngăn cách bằng dấu phẩy; mỗi mục có thể kèm tham số `;q=...`.
+Choices are separated by commas; each item can include the `;q=...` parameter.
 
-| Giá trị | Nghĩa khi đọc | Ghi chú |
+| Value | Meaning When Reading | Notes |
 | --- | --- | --- |
-| Không ghi `q` | Mặc định `q=1` cho mục đó | `Accept: application/json` tương đương `application/json;q=1` về trọng số |
-| `q=1` hoặc `q=1.000` | Mức ưu tiên cao nhất | Không khẳng định server bắt buộc chọn |
-| `q=0.8` | Chấp nhận, ưu tiên thấp hơn mục khớp có `q=1` trong cùng tiêu chí | Không phải xác suất |
-| `q=0.001` | Vẫn chấp nhận, nhưng mức ưu tiên rất thấp | Phân biệt rõ với `q=0` |
-| `q=0` | **Không chấp nhận** mục khớp theo quy tắc của header | Có thể dùng để loại trừ một lựa chọn |
-| `q=1.2` hoặc `q=-0.1` | Không hợp lệ | Ngoài thang `0..1` |
-| `q=0.1234` | Không đúng cú pháp chuẩn | HTTP giới hạn tối đa **3 chữ số sau dấu thập phân** |
+| `q` omitted | Defaults to `q=1` for that item | `Accept: application/json` is equivalent to `application/json;q=1` in weight |
+| `q=1` or `q=1.000` | Highest priority level | Does not assert the server is forced to pick it |
+| `q=0.8` | Accepted, lower priority than a matching item with `q=1` in the same criterion | Not a probability |
+| `q=0.001` | Still accepted, but very low priority | Clearly distinct from `q=0` |
+| `q=0` | **Not acceptable** for the matching item under the header's rules | Can be used to exclude an option |
+| `q=1.2` or `q=-0.1` | Invalid | Outside the `0..1` scale |
+| `q=0.1234` | Non-standard syntax | HTTP limits to at most **3 digits after the decimal point** |
 
-Dạng hợp lệ theo cú pháp chất lượng HTTP gồm các giá trị `0` tới `1`, với tối đa ba chữ số thập phân; nếu phần nguyên là `1`, các chữ số phía sau chỉ được là `0`. Ví dụ:
+Valid forms under HTTP quality syntax consist of values from `0` to `1`, with at most three decimal digits; if the integer part is `1`, trailing digits can only be `0`. Examples:
 
 ```text
-Hợp lệ: 0, 0.2, 0.75, 0.750, 1, 1.0, 1.000
-Không hợp lệ: -0.1, 0.1234, 1.001, 2
+Valid: 0, 0.2, 0.75, 0.750, 1, 1.0, 1.000
+Invalid: -0.1, 0.1234, 1.001, 2
 ```
 
-Nên ghi `q` chính xác theo chuẩn để hành vi các proxy, server và HTTP library có thể dự đoán. Đừng trông chờ parser sẽ tự sửa một giá trị sai thành giá trị gần nhất.
+Write `q` strictly according to the standard so that proxies, servers, and HTTP libraries behave predictably. Do not expect a parser to automatically fix an invalid value to the nearest valid one.
 
-> **Lưu ý:** dấu chấm trong `q=0.7` là dấu thập phân theo cú pháp HTTP, không đổi thành dấu phẩy như cách viết số trong một số ngôn ngữ tự nhiên.
+> **Note:** the period in `q=0.7` is the decimal point per HTTP syntax; do not replace it with a comma as in some natural language number conventions.
 
-## 3. Ba header thường dùng trọng số `q`
+## 3. Three Headers Commonly Using `q` Weights
 
-Cùng là `q` nhưng **mỗi header có loại lựa chọn và quy tắc đối sánh riêng**.
+Although all use `q`, **each header has its own option types and matching rules**.
 
-| Header trong request | Đối tượng thương lượng | Các lựa chọn điển hình | Header response để kiểm chứng |
+| Request Header | Subject of Negotiation | Typical Options | Response Header to Verify |
 | --- | --- | --- | --- |
-| `Accept` | Media type của biểu diễn nhận về | `application/json`, `text/html`, `text/*`, `*/*` | `Content-Type` |
-| `Accept-Language` | Ngôn ngữ nội dung ưu tiên | `vi`, `vi-VN`, `en-US`, `*` | `Content-Language` |
-| `Accept-Encoding` | Content coding có thể giải mã | `br`, `gzip`, `identity`, `*` | `Content-Encoding` (nếu có coding) |
+| `Accept` | Media type of the received representation | `application/json`, `text/html`, `text/*`, `*/*` | `Content-Type` |
+| `Accept-Language` | Preferred content language | `vi`, `vi-VN`, `en-US`, `*` | `Content-Language` |
+| `Accept-Encoding` | Decodable content coding | `br`, `gzip`, `identity`, `*` | `Content-Encoding` (if coding is used) |
 
-Vì vậy, không thể trộn `Accept: application/json;q=0.9` với `Accept-Language: en;q=0.8` rồi mặc định dùng phép nhân `0.9 × 0.8` làm đáp án chuẩn. HTTP cung cấp ngữ nghĩa các sở thích; **cách server kết hợp nhiều chiều** còn phụ thuộc thuật toán lựa chọn biểu diễn của hệ thống.
+Therefore, you cannot combine `Accept: application/json;q=0.9` with `Accept-Language: en;q=0.8` and assume the multiplication `0.9 × 0.8` is the standard answer. HTTP provides the semantics of preferences; **how the server combines multiple dimensions** also depends on the system's representation selection algorithm.
 
-## 4. Đọc `Accept`: trọng số đi cùng độ cụ thể
+## 4. Reading `Accept`: Weight Goes Together with Specificity
 
-Xem request sau:
+Look at the following request:
 
 ```http
 Accept: application/json;q=0.9, text/html;q=0.5, */*;q=0.1
 ```
 
-Client ưu tiên JSON, chấp nhận HTML với mức thấp hơn và có thể nhận media type khác qua `*/*` ở mức thấp. Ký hiệu `*/*` là **wildcard cho mọi media type**; `text/*` là wildcard cho các media type thuộc nhóm `text`.
+The client prefers JSON, accepts HTML at a lower level, and can receive other media types via `*/*` at a low level. The notation `*/*` is the **wildcard for any media type**; `text/*` is the wildcard for media types in the `text` group.
 
-Nhưng `q` **không thể được đọc tách khỏi quy tắc khớp**. Ví dụ quan trọng:
+However, `q` **cannot be read separately from matching rules**. An important example:
 
 ```http
 Accept: application/json;q=0.3, application/*;q=0.9, */*;q=0.1
 ```
 
-Giả sử server xét ba biểu diễn:
+Suppose the server evaluates three representations:
 
-| Biểu diễn có sẵn | Mục khớp cụ thể nhất | Trọng số hiệu lực để so sánh |
+| Available Representation | Most Specific Matching Item | Effective Weight for Comparison |
 | --- | --- | --- |
 | `application/json` | `application/json;q=0.3` | `0.3` |
 | `application/xml` | `application/*;q=0.9` | `0.9` |
 | `text/html` | `*/*;q=0.1` | `0.1` |
 
-**JSON không được tự nâng thành `q=0.9`** chỉ vì cũng khớp `application/*`. Trong thương lượng media type qua `Accept`, mức **cụ thể** hơn có độ ưu tiên khớp cao hơn: `type/subtype` cụ thể hơn `type/*`, rồi mới đến `*/*`; các media parameter còn có thể khiến một media range cụ thể hơn nữa.
+**JSON is not automatically promoted to `q=0.9`** just because it also matches `application/*`. In media type negotiation via `Accept`, **higher specificity** takes precedence in matching: `type/subtype` is more specific than `type/*`, which is more specific than `*/*`; media parameters can make a media range even more specific.
 
-Ví dụ về tham số media type:
+Example with media type parameters:
 
 ```http
 Accept: text/html;level=1;q=1, text/html;q=0.6, text/*;q=0.2
 ```
 
-Một biểu diễn `text/html;level=1` có mục khớp cụ thể hơn `text/html` thông thường. Lưu ý `level=1` là **media parameter**, còn `q=1` là **tham số trọng số**: chúng giữ hai vai trò khác nhau. Ví dụ này chỉ có ý nghĩa khi ứng dụng thực sự định nghĩa và sử dụng tham số `level` của media type.
+A `text/html;level=1` representation has a more specific match than plain `text/html`. Note that `level=1` is a **media parameter**, whereas `q=1` is a **quality weight parameter**: they serve two different roles. This example is only meaningful when the application actually defines and uses the `level` parameter of the media type.
 
-### `q=0` và ngoại lệ cụ thể
+### `q=0` and Specific Exceptions
 
 ```http
 Accept: */*;q=1, application/json;q=0
 ```
 
-Client nói chung chấp nhận mọi media type, **ngoại trừ JSON**. Mục cụ thể `application/json;q=0` phải được tính đến khi đối sánh JSON, dù wildcard mang `q=1`. Nếu server chỉ có JSON, không có biểu diễn nào đáp ứng sở thích được khai báo này. Server có thể trả `406 Not Acceptable` hoặc xử lý theo chính sách/hợp đồng API.
+The client generally accepts any media type, **except JSON**. The specific item `application/json;q=0` must be taken into account when matching JSON, even though the wildcard carries `q=1`. If the server only has JSON, no representation satisfies these declared preferences. The server may return `406 Not Acceptable` or handle it per API policy/contract.
 
-Đừng xây bộ chọn biểu diễn chỉ bằng bước “tìm `q` lớn nhất trong header”: làm vậy sẽ vô tình bỏ qua các ngoại lệ có độ cụ thể cao hơn.
+Do not build a representation selector with just a "find the highest `q` in the header" step: doing so will inadvertently ignore higher-specificity exceptions.
 
-## 5. Đọc `Accept-Language`: ưu tiên và đối sánh ngôn ngữ
+## 5. Reading `Accept-Language`: Preference and Language Matching
 
-Ví dụ:
+Example:
 
 ```http
 Accept-Language: vi-VN, vi;q=0.9, en-US;q=0.7, en;q=0.5
 ```
 
-Cách diễn giải ý định của client:
+Interpreting the client's intent:
 
-1. Thích nội dung tiếng Việt dành cho Việt Nam (`vi-VN`, mặc định `q=1`).
-2. Chấp nhận tiếng Việt nói chung (`vi`) với `q=0.9`.
-3. Chấp nhận tiếng Anh dành cho Mỹ (`en-US`) với `q=0.7`.
-4. Chấp nhận tiếng Anh nói chung (`en`) với `q=0.5`.
+1. Prefers Vietnamese for Vietnam (`vi-VN`, default `q=1`).
+2. Accepts general Vietnamese (`vi`) with `q=0.9`.
+3. Accepts US English (`en-US`) with `q=0.7`.
+4. Accepts general English (`en`) with `q=0.5`.
 
-**Thẻ ngôn ngữ không phải media type**: `vi-VN` diễn tả ngôn ngữ/vùng; nó không bảo đảm server có bản dịch khác biệt với `vi`. Thuật toán đối sánh/fallback cho ngôn ngữ có thể do ứng dụng quy định, ví dụ tìm bản khớp chính xác trước rồi mới xét ngôn ngữ gốc. Không được mặc định mọi server đều tự chuyển `vi-VN` thành `vi` hoặc mọi client đều muốn fallback giống nhau.
+**A language tag is not a media type**: `vi-VN` expresses language/region; it does not guarantee the server has a separate translation from `vi`. The matching/fallback algorithm for language can be defined by the application, such as looking for an exact match first and then checking the base language. Do not assume every server automatically maps `vi-VN` to `vi` or that all clients want identical fallback behavior.
 
-Một ví dụ khác:
+Another example:
 
 ```http
 Accept-Language: fr;q=1, en;q=0.8, *;q=0.1
 ```
 
-Client thích tiếng Pháp nhất, nhưng nếu chỉ có tiếng Anh, biểu diễn tiếng Anh vẫn có thể được chấp nhận. Wildcard `*` là fallback cho các ngôn ngữ khác với ưu tiên thấp.
+The client prefers French most, but if only English is available, the English representation can still be accepted. The wildcard `*` is a fallback for other languages with low priority.
 
-### Khi các trọng số bằng nhau
+### When Weights Are Equal
 
 ```http
 Accept-Language: vi;q=0.8, en;q=0.8
 ```
 
-Hai lựa chọn cùng trọng số. **Không có bảo đảm phổ quát rằng mục đứng trước luôn thắng**: một số hệ thống coi thứ tự là dấu hiệu ưu tiên, một số dùng chính sách riêng hoặc kiểm tra khả năng cung cấp. Nếu tính ổn định của ngôn ngữ là yêu cầu quan trọng, hãy dùng lựa chọn ngôn ngữ tường minh trong ứng dụng và có kiểm thử cho cơ chế fallback.
+The two options have the same weight. **There is no universal guarantee that the earlier item always wins**: some systems treat order as a preference cue, while others use custom policies or check availability. If language stability is a critical requirement, use explicit language selection in the application and test the fallback mechanism.
 
-### `q=0` có thể loại ngôn ngữ
+### Can `q=0` Exclude a Language?
 
 ```http
 Accept-Language: vi;q=1, en;q=0
 ```
 
-Client không muốn tiếng Anh theo danh sách khai báo; server vẫn phải xem xét khả năng cung cấp và chính sách phù hợp. Trong nhiều tình huống, server có thể trả ngôn ngữ mặc định thay vì coi `Accept-Language` là yêu cầu cứng không được vi phạm. Việc xử lý nên được ghi rõ trong hợp đồng ứng dụng.
+The client does not want English according to the declared list; the server still has to consider availability and appropriate policy. In many situations, the server may return a default language rather than treating `Accept-Language` as a hard requirement that cannot be violated. This handling should be documented clearly in the application contract.
 
-## 6. Đọc `Accept-Encoding`: ưu tiên nén và ý nghĩa của `identity`
+## 6. Reading `Accept-Encoding`: Compression Priority and the Meaning of `identity`
 
-Client có thể gửi:
+A client might send:
 
 ```http
 Accept-Encoding: br;q=1, gzip;q=0.8, identity;q=0.5
 ```
 
-Nó có thể giải mã Brotli (`br`), gzip, hoặc chấp nhận dữ liệu không nén (`identity`). Nếu server hỗ trợ `br`, việc chọn `br` là hợp lý; nếu chỉ hỗ trợ gzip, gzip vẫn được chấp nhận. Nếu server không sử dụng content coding, `identity` là lựa chọn không nén.
+It can decode Brotli (`br`), gzip, or accept uncompressed data (`identity`). If the server supports `br`, choosing `br` is reasonable; if it only supports gzip, gzip is still accepted. If the server does not use content coding, `identity` is the uncompressed choice.
 
-Response có gzip có thể trông như sau:
+A response with gzip might look like this:
 
 ```http
 HTTP/1.1 200 OK
@@ -198,101 +198,101 @@ Content-Type: application/json
 Content-Encoding: gzip
 Vary: Accept-Encoding
 
-[body là các byte nén gzip]
+[body is gzip-compressed bytes]
 ```
 
-`Content-Type` vẫn là JSON; client cần **giải nén gzip rồi mới parse JSON**. Không nhầm `Content-Encoding` với `Transfer-Encoding` hay header `Content-Type`.
+`Content-Type` is still JSON; the client needs to **decompress gzip before parsing JSON**. Do not confuse `Content-Encoding` with `Transfer-Encoding` or the `Content-Type` header.
 
-### Những trường hợp dễ đọc sai
+### Easily Misread Cases
 
-| Request header | Diễn giải chính |
+| Request Header | Primary Interpretation |
 | --- | --- |
-| Không gửi `Accept-Encoding` | Theo ngữ nghĩa HTTP, không có giới hạn content coding do header này khai báo; đừng tự suy ra “chỉ nhận identity” |
-| `Accept-Encoding:` với giá trị rỗng | Client **không muốn** response có content coding |
-| `Accept-Encoding: gzip;q=1` | Client chấp nhận gzip; `identity` nhìn chung vẫn chấp nhận nếu không bị loại trừ |
-| `Accept-Encoding: gzip;q=0` | Không được dùng gzip theo mục khớp này |
-| `Accept-Encoding: gzip;q=1, identity;q=0, *;q=0` | Chỉ gzip được chấp nhận trong số các content coding; dữ liệu không nén bị loại |
-| `Accept-Encoding: gzip;q=0, *;q=0.5` | Gzip bị loại rõ ràng; wildcard áp dụng cho coding không được nêu đích danh |
+| `Accept-Encoding` omitted | Under HTTP semantics, no content coding limit is declared by this header; do not automatically infer "only accepts identity" |
+| `Accept-Encoding:` with empty value | Client **does not want** a response with content coding |
+| `Accept-Encoding: gzip;q=1` | Client accepts gzip; `identity` is generally still accepted if not excluded |
+| `Accept-Encoding: gzip;q=0` | Gzip must not be used according to this match |
+| `Accept-Encoding: gzip;q=1, identity;q=0, *;q=0` | Only gzip is accepted among content codings; uncompressed data is excluded |
+| `Accept-Encoding: gzip;q=0, *;q=0.5` | Gzip is explicitly excluded; wildcard applies to codings not explicitly listed |
 
-**Đặc biệt với `identity`:** nếu không bị loại rõ bằng `identity;q=0` hoặc bằng wildcard `*;q=0` khi không có mục `identity` riêng, biểu diễn không nén thường vẫn được chấp nhận. Vì thế **`Accept-Encoding: gzip` không có nghĩa là “bắt buộc nén gzip”**.
+**Specifically regarding `identity`:** if not explicitly excluded via `identity;q=0` or via wildcard `*;q=0` without a separate `identity` entry, an uncompressed representation is usually still accepted. Therefore, **`Accept-Encoding: gzip` does not mean "gzip compression is mandatory."**
 
-Một số client library tự thêm `Accept-Encoding` và tự giải nén response. Khi gỡ lỗi, cần quan sát **request thực sự gửi trên mạng** và xem thư viện đã biến đổi body nhận được hay chưa.
+Some client libraries automatically add `Accept-Encoding` and automatically decompress responses. When debugging, inspect the **actual request sent over the network** and check whether the library already transformed the received body.
 
-## 7. Phương pháp đọc danh sách lựa chọn mà không mắc bẫy
+## 7. A Method for Reading Choice Lists Without Falling into Traps
 
-Một quy trình đọc phù hợp cho người phát triển API là:
+A good analysis workflow for API developers is:
 
-1. **Xác định header nào đang được phân tích.** Các mục của `Accept` là media ranges; `Accept-Language` là language ranges; `Accept-Encoding` là content codings.
-2. **Tách các mục theo dấu phẩy và đọc `q`.** Nếu `q` không được ghi, áp dụng mặc định `1`; giữ nguyên giá trị `0` vì đó là tín hiệu loại trừ.
-3. **Xét đối sánh cho từng biểu diễn có sẵn.** Dùng cú pháp và quy tắc cụ thể của header; với `Accept`, tính đến độ cụ thể `type/subtype`, wildcard và media parameter.
-4. **Tách lựa chọn còn chấp nhận khỏi lựa chọn bị loại.** Đừng để một wildcard ưu tiên cao che mất mục cụ thể có `q=0`.
-5. **Xét các yếu tố khác.** Nếu thương lượng đồng thời định dạng, ngôn ngữ và nén, server cần một chính sách nhất quán để kết hợp các tiêu chí.
-6. **Kiểm chứng response thực tế.** Đối chiếu status, `Content-Type`, `Content-Language`, `Content-Encoding`, body và `Vary`.
+1. **Identify which header is being parsed.** `Accept` items are media ranges; `Accept-Language` items are language ranges; `Accept-Encoding` items are content codings.
+2. **Split items by commas and read `q`.** If `q` is omitted, apply default `1`; preserve `0` because it is an exclusion signal.
+3. **Evaluate matching for each available representation.** Use the header's specific syntax and rules; for `Accept`, account for `type/subtype` specificity, wildcards, and media parameters.
+4. **Separate still-acceptable choices from excluded ones.** Do not let a high-priority wildcard mask a specific item with `q=0`.
+5. **Consider other factors.** If negotiating format, language, and compression simultaneously, the server needs a consistent policy to combine criteria.
+6. **Verify the actual response.** Cross-check status, `Content-Type`, `Content-Language`, `Content-Encoding`, body, and `Vary`.
 
-Đây là **quy trình phân tích và thiết kế**, không phải thuật toán chuẩn bắt buộc cho mọi server. HTTP không quy định duy nhất cách server phối hợp các trọng số đến từ những header khác nhau.
+This is an **analysis and design workflow**, not a mandatory standard algorithm for all servers. HTTP does not prescribe a single way for servers to combine weights coming from different headers.
 
-### Một minh họa quyết định phía server
+### An Illustration of Server-Side Decision Making
 
-Giả sử cùng tài nguyên có hai biến thể:
+Suppose the same resource has two variants:
 
-| Biến thể | Media type | Ngôn ngữ |
+| Variant | Media type | Language |
 | --- | --- | --- |
 | A | `application/json` | `en` |
 | B | `text/html` | `vi` |
 
-Client gửi:
+Client sends:
 
 ```http
 Accept: application/json;q=1, text/html;q=0.7
 Accept-Language: vi;q=1, en;q=0.6
 ```
 
-- Xét **media type**, A được ưu tiên (`1` so với `0.7`).
-- Xét **ngôn ngữ**, B được ưu tiên (`1` so với `0.6`).
-- **Không có câu trả lời duy nhất chỉ từ hai header** nếu không biết chính sách server. Server có thể ưu tiên media type, ngôn ngữ hoặc chiến lược điểm tổng hợp đã công bố.
+- Looking at **media type**, A is preferred (`1` vs `0.7`).
+- Looking at **language**, B is preferred (`1` vs `0.6`).
+- **There is no single answer from the two headers alone** without knowing server policy. The server might prioritize media type, language, or a published composite scoring strategy.
 
-Đừng tuyên bố `1 × 0.6 < 0.7 × 1` nên bắt buộc phải chọn B. Phép nhân có thể là **quy tắc nội bộ của một hệ thống**, chứ không phải công thức mà mọi server HTTP phải tuân thủ.
+Do not claim `1 × 0.6 < 0.7 × 1` so B must be chosen. Multiplication can be an **internal rule of one system**, not a formula every HTTP server must obey.
 
-Nếu hệ thống cần hành vi có thể dự đoán, hãy định nghĩa tiêu chí rõ ràng: ví dụ API bảo đảm JSON trước, rồi chọn ngôn ngữ trong những bản JSON hiện có; hoặc giao diện web bảo đảm ngôn ngữ trước, rồi chọn kiểu hiển thị. Có thể dùng URI theo ngôn ngữ/định dạng nếu muốn người dùng điều khiển lựa chọn trực tiếp.
+If a system needs predictable behavior, define clear criteria: e.g., an API guarantees JSON first, then picks a language among available JSON versions; or a web UI guarantees language first, then picks display format. Language/format-specific URIs can be used if users should control the selection directly.
 
-## 8. Bỏ qua header có nghĩa gì?
+## 8. What Does Omitting a Header Mean?
 
-Đặt ba trường hợp cạnh nhau để tránh nhầm giữa **không có header**, **không ghi `q`** và **`q=0`**.
+Put three cases side by side to avoid confusing **header absent**, **`q` omitted**, and **`q=0`**.
 
-| Trường hợp | `Accept` | `Accept-Language` | `Accept-Encoding` |
+| Case | `Accept` | `Accept-Language` | `Accept-Encoding` |
 | --- | --- | --- | --- |
-| Header **vắng mặt** | Không đặt giới hạn media type qua header này | Không khai báo ưu tiên ngôn ngữ | Không khai báo giới hạn content coding |
-| Mục **không có `q`** | Mục có `q=1` | Mục có `q=1` | Mục có `q=1` |
-| Mục có **`q=0`** | Loại media range khớp | Loại language range khớp theo ngữ nghĩa sở thích | Loại content coding khớp |
-| Có **wildcard** | `*/*` hoặc `type/*` mở rộng phạm vi media | `*` làm lựa chọn ngôn ngữ dự phòng | `*` áp dụng với coding không được liệt kê đích danh; có quy tắc riêng cho `identity` |
+| Header **absent** | Places no media type restriction via this header | Declares no language preference | Declares no content coding restriction |
+| Item **without `q`** | Item has `q=1` | Item has `q=1` | Item has `q=1` |
+| Item with **`q=0`** | Excludes matching media range | Excludes matching language range under preference semantics | Excludes matching content coding |
+| With **wildcard** | `*/*` or `type/*` widens media scope | `*` acts as a fallback language option | `*` applies to unlisted codings; special rules exist for `identity` |
 
-Ví dụ **khác nhau**:
+**Distinct** examples:
 
 ```http
-# Request A: không có Accept
+# Request A: no Accept
 GET /articles/42 HTTP/1.1
 Host: api.example.test
 
-# Request B: có Accept, nhưng không ghi q
+# Request B: has Accept, but q omitted
 GET /articles/42 HTTP/1.1
 Host: api.example.test
 Accept: application/json
 
-# Request C: từ chối JSON rõ ràng
+# Request C: explicitly rejects JSON
 GET /articles/42 HTTP/1.1
 Host: api.example.test
 Accept: application/json;q=0, text/html;q=1
 ```
 
-- A không khai báo chỉ muốn một loại media type nào.
-- B chỉ nêu JSON là loại chấp nhận được theo header `Accept`.
-- C nêu HTML chấp nhận được, còn JSON là loại bị từ chối.
+- A does not declare wanting only one specific media type.
+- B only states JSON is acceptable via the `Accept` header.
+- C states HTML is acceptable, while JSON is rejected.
 
-Điểm cần nhớ: **một mục thiếu `q`** không giống **toàn bộ header bị thiếu**.
+Key takeaway: **an item missing `q`** is not the same as **the entire header missing**.
 
-## 9. Một hành trình request–response với `q`
+## 9. A Request–Response Journey with `q`
 
-Giả sử server có thể trả JSON và HTML bằng tiếng Việt hoặc tiếng Anh, và hỗ trợ gzip. Client gửi:
+Suppose a server can return JSON and HTML in Vietnamese or English, and supports gzip. The client sends:
 
 ```http
 GET /articles/42 HTTP/1.1
@@ -302,7 +302,7 @@ Accept-Language: vi;q=1, en;q=0.6
 Accept-Encoding: gzip;q=0.9, identity;q=0.5
 ```
 
-Một response hợp lý nếu server có JSON tiếng Việt và chọn nén là:
+A reasonable response if the server has Vietnamese JSON and chooses to compress is:
 
 ```http
 HTTP/1.1 200 OK
@@ -311,23 +311,23 @@ Content-Language: vi
 Content-Encoding: gzip
 Vary: Accept, Accept-Language, Accept-Encoding
 
-[body JSON tiếng Việt đã được nén gzip]
+[gzip-compressed Vietnamese JSON body]
 ```
 
-Cách đọc kết quả:
+How to read the result:
 
-- Server chọn **JSON**: đọc `Content-Type`, không suy từ vị trí đầu tiên của `Accept`.
-- Server chọn **tiếng Việt**: đọc `Content-Language`, không suy chắc chỉ từ `Accept-Language`.
-- Server chọn **gzip**: đọc `Content-Encoding`; client phải giải mã để lấy JSON.
-- `Vary` báo cho cache rằng cách chọn response trong ví dụ này phụ thuộc vào các request header được liệt kê; cache cần xét chúng khi tái sử dụng response.
+- Server chose **JSON**: read `Content-Type`, do not infer solely from the first position of `Accept`.
+- Server chose **Vietnamese**: read `Content-Language`, do not assume solely from `Accept-Language`.
+- Server chose **gzip**: read `Content-Encoding`; the client must decode it to obtain JSON.
+- `Vary` tells caches that response selection in this example depended on the listed request headers; caches need to check them when reusing the response.
 
-Lưu ý `Vary` không tự khiến response được cache: việc lưu và dùng lại response còn phụ thuộc `Cache-Control`, status và các quy tắc HTTP caching khác. Một server chỉ phụ thuộc `Accept-Encoding` thì có thể chỉ cần `Vary: Accept-Encoding`. Không thêm header vào `Vary` tùy tiện khi chúng không ảnh hưởng đến lựa chọn.
+Note that `Vary` does not by itself make a response cacheable: storing and reusing a response still depends on `Cache-Control`, status, and other HTTP caching rules. A server that only depends on `Accept-Encoding` may only need `Vary: Accept-Encoding`. Do not arbitrarily add headers to `Vary` when they do not affect selection.
 
-Thông điệp trên dùng cú pháp HTTP/1.1 để dễ đọc. Với HTTP/2 và HTTP/3, cách đóng gói thông điệp thay đổi, nhưng trọng số `q` trong các trường thương lượng vẫn mang ý nghĩa ngữ nghĩa HTTP tương ứng.
+The messages above use HTTP/1.1 syntax for readability. With HTTP/2 and HTTP/3, message framing changes, but `q` weights in negotiation fields retain their corresponding HTTP semantics.
 
-## 10. Điều gì xảy ra nếu không có biểu diễn phù hợp?
+## 10. What Happens If No Representation Fits?
 
-Giả sử endpoint chỉ trả JSON, còn client gửi:
+Suppose an endpoint only returns JSON, while the client sends:
 
 ```http
 GET /articles/42 HTTP/1.1
@@ -335,7 +335,7 @@ Host: api.example.test
 Accept: application/xml;q=1, application/json;q=0
 ```
 
-Không có JSON nào được chấp nhận theo `Accept` ở ví dụ này; server có thể phản hồi:
+No JSON is acceptable per `Accept` in this example; the server can respond:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -344,9 +344,9 @@ Content-Type: application/problem+json
 {"title":"Not Acceptable","detail":"No acceptable representation is available."}
 ```
 
-`406 Not Acceptable` liên quan đến **không chọn được biểu diễn response phù hợp**. Tùy ngữ nghĩa HTTP và hợp đồng API, server cũng có thể bỏ qua các sở thích gửi trong `Accept` và trả một biểu diễn mặc định; ứng dụng cần định nghĩa rõ hành vi mong muốn. Body thông báo lỗi minh họa có thể dùng một media type khác với media type client kỳ vọng vì nó dùng để truyền đạt lỗi.
+`406 Not Acceptable` relates to **failing to select a suitable response representation**. Depending on HTTP semantics and the API contract, a server may also ignore preferences sent in `Accept` and return a default representation; the application needs to clearly define the expected behavior. The illustrative error message body may use a different media type from what the client expected because it is used to convey an error.
 
-Đừng nhầm `406` với `415 Unsupported Media Type`:
+Do not confuse `406` with `415 Unsupported Media Type`:
 
 ```http
 POST /articles HTTP/1.1
@@ -357,85 +357,85 @@ Accept: application/json;q=1
 <article><title>HTTP</title></article>
 ```
 
-Nếu server chỉ chấp nhận request body dạng JSON, vấn đề là **`Content-Type` của request không được hỗ trợ**, có thể dẫn đến `415`. Dù client chấp nhận response JSON với `q=1`, điều đó **không** biến request body XML thành JSON.
+If the server only accepts JSON request bodies, the issue is that the **request's `Content-Type` is unsupported**, which can lead to `415`. Even though the client accepts a JSON response with `q=1`, that does **not** turn the XML request body into JSON.
 
-Tương tự, `404 Not Found` là tài nguyên không tồn tại, `300 Multiple Choices` có thể liên quan đến cơ chế cho client lựa chọn trong một số thiết kế; chúng không phải hệ quả máy móc của `q`.
+Similarly, `404 Not Found` means the resource does not exist, and `300 Multiple Choices` can relate to letting the client choose in some designs; they are not mechanical consequences of `q`.
 
-## 11. Các lỗi đọc và triển khai `q` thường gặp
+## 11. Common Mistakes When Reading and Implementing `q`
 
-| Cách hiểu sai | Điều đúng cần áp dụng |
+| Misconception | Correct Rule to Apply |
 | --- | --- |
-| “`q=0.8` nghĩa là khả năng được chọn bằng 80%.” | `q` là trọng số sở thích; không gắn với xác suất |
-| “Mục nào có `q` lớn nhất thì server phải trả nó.” | Chỉ xét các **biểu diễn có sẵn và khớp được**; chính sách server vẫn quyết định |
-| “`application/*;q=1` sẽ thắng `application/json;q=0` khi chọn JSON.” | Với `Accept`, media range cụ thể hơn quyết định trọng số áp dụng cho JSON |
-| “Không viết `q` tức là `q=0`.” | Không viết `q` cho một mục có nghĩa `q=1` |
-| “Không gửi `Accept-Encoding` tức là chỉ nhận body không nén.” | HTTP không áp giới hạn content coding như vậy khi header vắng mặt |
-| “Thứ tự các mục cùng trọng số luôn quyết định kết quả.” | Không có quy tắc thắng theo thứ tự áp dụng chung cho mọi server/header |
-| “Nhân trọng số `Accept` và `Accept-Language` luôn được điểm chuẩn.” | Đây chỉ có thể là thuật toán ứng dụng tự chọn |
-| “`q=0` nghĩa là tạm thời ít ưu tiên.” | `q=0` biểu thị **không chấp nhận** đối với mục khớp |
-| “Server chọn JSON thì không cần xem `Content-Type`.” | Client cần dựa trên metadata response và xử lý trường hợp server chọn/ghi khác dự đoán |
-| “Có `Vary` là response chắc chắn được cache.” | `Vary` ảnh hưởng điều kiện tái sử dụng, không thay thế `Cache-Control` |
+| "`q=0.8` means an 80% chance of being selected." | `q` is a preference weight; unrelated to probability |
+| "The item with the highest `q` must be returned by the server." | Only **available and matching representations** are considered; server policy still decides |
+| "`application/*;q=1` beats `application/json;q=0` when selecting JSON." | For `Accept`, the more specific media range determines the weight applied to JSON |
+| "Omitting `q` means `q=0`." | Omitting `q` for an item means `q=1` |
+| "Not sending `Accept-Encoding` means only uncompressed bodies are accepted." | HTTP imposes no such content coding restriction when the header is absent |
+| "The order of equal-weight items always decides the result." | There is no universal order-wins rule across all servers/headers |
+| "Multiplying `Accept` and `Accept-Language` weights always yields the standard score." | That can only be an application-chosen algorithm |
+| "`q=0` means temporarily low priority." | `q=0` denotes **non-acceptance** for the matching item |
+| "If the server picks JSON, no need to check `Content-Type`." | The client must rely on response metadata and handle cases where the server picks/writes differently from expectations |
+| "Having `Vary` guarantees the response will be cached." | `Vary` affects reuse conditions, not replace `Cache-Control` |
 
-Ngoài ra, một số HTTP client tự sinh header thương lượng. Khi thử nghiệm, hãy xem **request đầy đủ trên dây** thay vì chỉ phần header bạn viết trong mã ứng dụng.
+In addition, some HTTP clients automatically generate negotiation headers. When testing, inspect the **full request on the wire** rather than only the headers you wrote in application code.
 
-## 12. Thực hành với request mẫu
+## 12. Practice with Sample Requests
 
-Nếu đã dựng API thử nghiệm hỗ trợ nhiều biểu diễn tại `http://localhost:8080/articles/42`, có thể quan sát response bằng các lệnh sau:
+If you have built a test API supporting multiple representations at `http://localhost:8080/articles/42`, you can observe responses with the following commands:
 
 ```bash
-# Ưu tiên JSON, vẫn chấp nhận HTML
+# Prefer JSON, still accept HTML
 curl -i \
   -H 'Accept: application/json;q=1, text/html;q=0.5' \
   http://localhost:8080/articles/42
 
-# Loại trừ JSON, cho phép media type khác
+# Exclude JSON, allow other media types
 curl -i \
   -H 'Accept: */*;q=1, application/json;q=0' \
   http://localhost:8080/articles/42
 
-# Đổi thứ tự ưu tiên ngôn ngữ
+# Swap language priority order
 curl -i \
   -H 'Accept-Language: vi;q=0.4, en;q=1' \
   http://localhost:8080/articles/42
 
-# Cho phép gzip và để curl tự xử lý body nén
+# Allow gzip and let curl handle compressed body automatically
 curl -i --compressed \
   -H 'Accept-Encoding: gzip;q=1, identity;q=0.5' \
   http://localhost:8080/articles/42
 ```
 
-Đây là **lệnh thử nghiệm dành cho endpoint do bạn triển khai**, không khẳng định có server đang chạy trên máy. Sau mỗi lệnh, ghi lại:
+These are **test commands for an endpoint you deploy yourself**, and do not assert that a server is running on your machine. After each command, note:
 
-1. Request có những lựa chọn và `q` nào?
-2. Server thực sự trả status code gì?
-3. `Content-Type`, `Content-Language` và `Content-Encoding` mô tả gì?
-4. Nếu response được cache, `Vary` có phản ánh các tiêu chí dùng để chọn biến thể không?
+1. Which choices and `q` values did the request contain?
+2. What status code did the server actually return?
+3. What do `Content-Type`, `Content-Language`, and `Content-Encoding` describe?
+4. If the response is cached, does `Vary` reflect the criteria used to choose the variant?
 
-Hãy thay đổi **một header mỗi lần** để xác định yếu tố nào thực sự ảnh hưởng đến output. Nếu thấy kết quả trái với dự đoán, kiểm tra số biến thể server hỗ trợ, chính sách fallback, các header mà thư viện tự thêm và hợp đồng endpoint.
+Change **one header at a time** to isolate which factor actually affects the output. If you observe unexpected results, check the variants the server supports, the fallback policy, headers added automatically by the library, and the endpoint contract.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** Với `Accept: application/json;q=0.8, text/html;q=1`, server có cả JSON và HTML. Media type nào được client ưu tiên hơn?
+**Question 1.** With `Accept: application/json;q=0.8, text/html;q=1`, the server has both JSON and HTML. Which media type is preferred higher by the client?
 
-**Câu 2.** Với `Accept: application/*;q=1, application/json;q=0`, JSON có được chấp nhận không? Vì sao không thể chỉ chọn giá trị `q` lớn nhất?
+**Question 2.** With `Accept: application/*;q=1, application/json;q=0`, is JSON accepted? Why can't you simply choose the highest `q` value?
 
-**Câu 3.** `Accept-Language: vi, en;q=0.5` nói gì về trọng số mặc định của `vi`? Nó có bảo đảm server có bản dịch tiếng Việt không?
+**Question 3.** What does `Accept-Language: vi, en;q=0.5` say about the default weight of `vi`? Does it guarantee the server has a Vietnamese translation?
 
-**Câu 4.** Với `Accept-Encoding: gzip;q=1`, server có thể trả dữ liệu không nén không nếu client không có khai báo loại trừ `identity`?
+**Question 4.** With `Accept-Encoding: gzip;q=1`, can the server return uncompressed data if the client has not declared an exclusion for `identity`?
 
-**Câu 5.** Một request có `Accept` thiên về JSON và `Accept-Language` thiên về tiếng Việt; server chỉ có JSON tiếng Anh và HTML tiếng Việt. Có một công thức chuẩn nào bắt buộc chọn một trong hai không?
+**Question 5.** A request has `Accept` favoring JSON and `Accept-Language` favoring Vietnamese; the server only has English JSON and Vietnamese HTML. Is there any standard formula mandating one over the other?
 
-**Câu 6.** Tại sao phải kiểm tra `Content-Type` và `Vary` sau khi đọc các giá trị `q` trong request?
+**Question 6.** Why must you inspect `Content-Type` and `Vary` after reading the `q` values in a request?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. HTML (`q=1`) được client ưu tiên hơn JSON (`q=0.8`), nếu các yếu tố khác tương đương.
-2. JSON bị loại bởi mục cụ thể có `q=0`. Wildcard không được ghi đè sự loại trừ đó khi tính mức chấp nhận cho JSON.
-3. `vi` có `q=1`; header chỉ nói lên ưu tiên, không tự cung cấp bản dịch.
-4. Có. `identity` nhìn chung vẫn được chấp nhận trừ khi có quy tắc loại trừ rõ.
-5. Không. Thuật toán kết hợp nhiều chiều là chính sách server/ứng dụng.
-6. `Content-Type` xác nhận biến thể thực tế; `Vary` giúp cache phân biệt response được tạo theo những request header có ảnh hưởng.
+1. HTML (`q=1`) is preferred over JSON (`q=0.8`) by the client, all else being equal.
+2. JSON is excluded by the specific item with `q=0`. A wildcard must not override that exclusion when computing acceptability for JSON.
+3. `vi` has `q=1`; the header only states preference and does not provide translations on its own.
+4. Yes. `identity` is generally still accepted unless an explicit exclusion rule is present.
+5. No. The algorithm combining multiple dimensions is a server/application policy.
+6. `Content-Type` confirms the actual variant; `Vary` helps caches distinguish responses generated from influential request headers.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trọng số `q` giúp client diễn tả **mức chấp nhận và thứ tự ưu tiên** trong content negotiation, nhưng `q` không tự chọn response. Cần đọc đồng thời **cú pháp**, **độ cụ thể của mục khớp**, **wildcard**, **`q=0`**, **biểu diễn server có sẵn** và **chính sách fallback**. Sau đó kiểm tra **status, header mô tả và body response** để biết server đã thực sự gửi gì. Cách đọc này giúp tránh các lỗi định dạng, ngôn ngữ, giải nén và cache trong giao tiếp HTTP client–server.
+`q` weights help clients express **acceptability and preference order** in content negotiation, but `q` does not select the response by itself. You must read **syntax**, **match specificity**, **wildcards**, **`q=0`**, **server-available representations**, and **fallback policy** together. Then inspect **status, descriptive headers, and response body** to know what the server actually sent. Reading this way prevents format, language, decompression, and caching bugs in HTTP client–server communication.

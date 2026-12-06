@@ -1,55 +1,55 @@
-# Đọc thông tin volume và xác minh dữ liệu sau khi container được tái tạo trong Docker Compose
+# Inspecting Volume Details and Verifying Data Persistence After Container Recreation in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Volume và dữ liệu  
-> **Bài học:** Đọc thông tin volume và xác minh dữ liệu sau khi container được tái tạo
+> **Chapter:** Volumes and Data  
+> **Lesson:** Inspecting volume details and verifying data after container recreation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **container mới không đồng nghĩa dữ liệu mới** nếu ứng dụng lưu vào volume bền vững.
-2. Phân biệt **named volume**, **anonymous volume**, **bind mount** và lớp ghi của filesystem container.
-3. Đọc kết quả `docker volume ls`, `docker volume inspect` và `docker container inspect` để biết volume có tên gì, dùng driver nào, được gắn ở đâu và thuộc Compose project nào.
-4. Thiết kế phép thử có bằng chứng để kiểm tra dữ liệu **trước và sau khi container được tái tạo** bằng `docker compose up --force-recreate`.
-5. Dự đoán ảnh hưởng của `docker compose stop`, `restart`, `up`, `down`, `down -v` và `--renew-anon-volumes` lên dữ liệu.
-6. Phân biệt lỗi mất dữ liệu thật với lỗi **gắn nhầm volume**, **thay project name**, **đổi đường dẫn mount**, **khác Docker Engine/context** hoặc **đọc sai database**.
-7. Biết rằng dữ liệu vẫn còn sau recreate **chưa phải là backup**, và cần kế hoạch backup, restore, migration, secrets, healthcheck riêng cho ứng dụng.
+1. Explain why a **new container does not mean new data** when an application writes to a persistent volume.
+2. Distinguish **named volumes**, **anonymous volumes**, **bind mounts**, and a container filesystem's writable layer.
+3. Read `docker volume ls`, `docker volume inspect`, and `docker container inspect` outputs to determine a volume's name, driver, mount destination, and Compose project.
+4. Design an evidence-backed test verifying data **before and after container recreation** via `docker compose up --force-recreate`.
+5. Predict the impact of `docker compose stop`, `restart`, `up`, `down`, `down -v`, and `--renew-anon-volumes` on data.
+6. Distinguish actual data loss from **wrong volume mounts**, **project name changes**, **mount path changes**, **different Docker Engines/contexts**, or **querying the wrong database**.
+7. Recognize that data surviving recreation **is not a backup**, and that applications still require dedicated backup, restore, migration, secrets, and healthcheck plans.
 
-## 1. Tình huống thực tế: Cập nhật container xong thấy “database trống”
+## 1. Real-World Scenario: Container Updated and Suddenly "Empty Database"
 
-Một stack Compose có thể gồm API, PostgreSQL, worker và một dịch vụ kiểm thử. Khi nâng cấp image hoặc thay cấu hình, người vận hành chạy:
+A Compose stack may consist of an API, PostgreSQL, a worker, and a test service. When upgrading an image or updating configuration, an operator runs:
 
 ~~~bash
 docker compose up -d --force-recreate
 ~~~
 
-Lệnh này có thể thay container cũ bằng container mới. Câu hỏi quan trọng là: **dữ liệu trong PostgreSQL có được giữ lại không?**
+This command can replace the old container with a new container. The crucial question is: **is PostgreSQL's data preserved?**
 
-Câu trả lời phụ thuộc vào **dữ liệu được ghi ở đâu**, không chỉ phụ thuộc vào ID của container.
+The answer depends on **where data is written**, not merely on the container ID.
 
-Nếu dữ liệu nằm trong thư mục của filesystem container và không có mount bền vững, xóa/tạo lại container có thể làm mất thay đổi ở lớp ghi cũ. Nếu database ghi vào **named volume** gắn đúng thư mục dữ liệu, volume tồn tại độc lập với vòng đời container và có thể được gắn lại vào container mới.
+If data lives inside a container filesystem directory without a persistent mount, removing/recreating the container can lose changes in the old writable layer. If the database writes to a **named volume** mounted at the exact data directory, the volume exists independently of the container lifecycle and can be reattached to the new container.
 
-### Ba đối tượng cần tách bạch
+### Three Entities to Keep Distinct
 
-| Đối tượng | Vai trò | Ví dụ |
+| Entity | Role | Example |
 | --- | --- | --- |
-| **Image** | Định nghĩa phần mềm và các layer chỉ đọc khi tạo container | `postgres:17-alpine` |
-| **Container** | Tiến trình, filesystem khả biến của container và cấu hình chạy tại một thời điểm | Container `db` trước/sau recreate |
-| **Volume** | Nơi lưu dữ liệu do Docker quản lý, có vòng đời tách khỏi container | `volume_recreate_lab_pg_data` |
+| **Image** | Defines software and read-only layers when creating containers | `postgres:17-alpine` |
+| **Container** | Process, mutable container filesystem, and runtime config at a point in time | Container `db` before/after recreate |
+| **Volume** | Docker-managed data storage with a lifecycle decoupled from containers | `volume_recreate_lab_pg_data` |
 
-Một phép kiểm tra đúng phải xác minh **cả hai**:
+A proper verification check must confirm **both**:
 
-1. **Container đã thay đổi thật** — ID mới khác ID cũ.
-2. **Dữ liệu vẫn được đọc từ đúng mount** — file hoặc bản ghi có cùng giá trị sau khi container mới chạy.
+1. **The container genuinely changed** — the new ID differs from the old ID.
+2. **Data is still readable from the right mount** — files or database rows hold the same values after the new container starts.
 
-Chỉ thấy `docker compose ps` báo `running` không chứng minh dữ liệu được giữ. Chỉ thấy volume có tên trong `docker volume ls` cũng chưa chứng minh ứng dụng đang dùng volume đó.
+Seeing `docker compose ps` report `running` does not prove data survived. Seeing a volume name in `docker volume ls` also does not prove the application is actually using that volume.
 
-## 2. Dữ liệu có thể nằm ở những đâu?
+## 2. Where Can Data Reside?
 
-### 2.1. Lớp ghi của container
+### 2.1. Container Writable Layer
 
-Nếu một service chạy:
+If a service runs:
 
 ~~~yaml
 services:
@@ -58,17 +58,17 @@ services:
     command: ["sleep", "3600"]
 ~~~
 
-và bạn tạo file trong container:
+and you create a file inside the container:
 
 ~~~bash
 docker compose exec files sh -c 'echo sample > /tmp/sample.txt'
 ~~~
 
-file được ghi vào filesystem khả biến của container nếu `/tmp` không được mount riêng. Nó thường tồn tại khi bạn **stop/start cùng container**, nhưng không phải một cơ chế lưu trữ bền vững khi container bị **xóa và tạo lại**.
+the file is written to the container's mutable filesystem if `/tmp` is not separately mounted. It normally persists across **stop/start of the same container**, yet is not persistent storage when the container is **removed and recreated**.
 
-Thực hành này không nên dùng để lưu database, user upload, queue state hay dữ liệu nghiệp vụ.
+This should never be used to store databases, user uploads, queue state, or business data.
 
-### 2.2. Named volume
+### 2.2. Named Volume
 
 ~~~yaml
 services:
@@ -82,11 +82,11 @@ volumes:
   notes_data: {}
 ~~~
 
-Compose tạo hoặc sử dụng một Docker-managed volume có khóa `notes_data` và mount nó tại `/data` trong container. Dữ liệu ghi trong `/data` nằm trên volume, không chỉ ở lớp ghi của container.
+Compose creates or reuses a Docker-managed volume keyed `notes_data` and mounts it at `/data` inside the container. Data written under `/data` resides on the volume, not solely in the container's writable layer.
 
-Ở cấu hình thông thường, Compose đặt **tên volume thực** dựa trên project name và khóa volume, ví dụ `volume_recreate_lab_notes_data`. Tên thực tế còn phụ thuộc `name`, `-p` hoặc biến cấu hình project; không nên đoán nếu chưa inspect.
+In standard configurations, Compose derives the **actual volume name** from the project name and volume key, e.g. `volume_recreate_lab_notes_data`. The actual name also depends on `name`, `-p`, or project environment config; never guess without inspecting.
 
-### 2.3. Anonymous volume
+### 2.3. Anonymous Volume
 
 ~~~yaml
 services:
@@ -97,13 +97,13 @@ services:
       - /data
 ~~~
 
-Không có tên nguồn ở trước `:/data` nên Docker tạo volume vô danh. Nó cũng nằm ngoài lớp ghi container, nhưng **khó tham chiếu và quản lý ổn định hơn**.
+With no source name before `:/data`, Docker creates an anonymous volume. It also resides outside the container's writable layer, yet is **harder to reference and manage reliably**.
 
-Compose có thể giữ/reuse anonymous volume khi tái tạo container trong một số luồng `up`, nhưng sau `down` các volume này không được tự gắn lại một cách ổn định bằng tên như named volume. `docker compose up --renew-anon-volumes` (hoặc `-V`) yêu cầu tạo anonymous volume mới thay vì dùng lại dữ liệu từ container trước.
+Compose may keep/reuse anonymous volumes during container recreation in some `up` flows, yet after `down` these volumes are not automatically reattached stably by name like named volumes. `docker compose up --renew-anon-volumes` (or `-V`) requests creating fresh anonymous volumes instead of reusing data from the previous container.
 
-**Đối với dữ liệu bền vững cần truy vết và tái gắn qua nhiều vòng đời, ưu tiên named volume hoặc một external volume được quản trị rõ ràng.**
+**For persistent data needing traceability and reattachment across multiple lifecycles, prefer a named volume or an explicitly managed external volume.**
 
-### 2.4. Bind mount
+### 2.4. Bind Mount
 
 ~~~yaml
 services:
@@ -114,45 +114,45 @@ services:
       - ./local-data:/data
 ~~~
 
-Đường dẫn `./local-data` là thư mục phía **host Docker Engine** theo cách Compose/runtime giải quyết bind mount; nội dung được chia sẻ vào `/data` trong container.
+The path `./local-data` is a directory on the **Docker Engine host** according to how Compose/runtime resolves bind mounts; its contents are shared into `/data` inside the container.
 
-Bind mount hữu ích cho source code hoặc file trao đổi với host, nhưng phụ thuộc vào đường dẫn, quyền file và môi trường chạy. Trên Docker Desktop, host path được chuyển qua lớp VM tích hợp; với Docker context từ xa, cần đặc biệt phân biệt đường dẫn CLI và filesystem mà daemon có thể truy cập.
+Bind mounts are useful for source code or exchanging files with the host, yet depend on host paths, file permissions, and runtime environment. On Docker Desktop, host paths pass through the built-in VM layer; with a remote Docker context, carefully distinguish CLI paths from the filesystem accessible to the daemon.
 
-### 2.5. Bảng so sánh cho mục đích “recreate vẫn giữ dữ liệu”
+### 2.5. Comparison Table for "Data Survives Recreate"
 
-| Nơi ghi | Stop/start cùng container | Recreate container | Sau `down` rồi `up` | Nên dùng cho dữ liệu cần giữ? |
+| Write location | Stop/start same container | Container recreate | After `down` then `up` | Recommended for data to keep? |
 | --- | --- | --- | --- | --- |
-| Filesystem container không mount | Thường còn | **Không bảo đảm; thường mất** lớp ghi cũ | **Không** | Không |
-| Named volume | Còn | **Còn** nếu gắn lại đúng volume | **Còn** theo mặc định | Có |
-| Anonymous volume | Còn | Có thể được reuse tùy thao tác | Không tự tái gắn ổn định | Không ưu tiên |
-| Bind mount | Còn trên nguồn host | Còn nếu cùng host path | Còn nếu cùng host path | Có, nếu kiểm soát nguồn/backup/quyền |
-| External named volume | Còn | Còn nếu vẫn tham chiếu đúng | Còn; không thuộc lifecycle Compose project | Có, nếu quy trình sở hữu rõ ràng |
+| Unmounted container filesystem | Usually retained | **Not guaranteed; old writable layer usually lost** | **No** | No |
+| Named volume | Retained | **Retained** if the same volume is reattached | **Retained** by default | Yes |
+| Anonymous volume | Retained | May be reused depending on operation | Not stably reattached automatically | Not preferred |
+| Bind mount | Retained on host source | Retained if same host path | Retained if same host path | Yes, if source/backup/permissions are controlled |
+| External named volume | Retained | Retained if still referenced properly | Retained; outside Compose project lifecycle | Yes, if ownership workflow is clear |
 
-Đây là **mô hình kỳ vọng** khi volume không bị xóa, sửa ngoài ý muốn hoặc hư hỏng. Nó không bảo đảm về backup, tính nhất quán ứng dụng hay khả năng truy cập cross-host.
+This is the **expected behavior** when the volume is not accidentally deleted, modified, or corrupted. It does not guarantee backups, application-level consistency, or cross-host accessibility.
 
-## 3. Hiểu đường đi của dữ liệu khi container được tái tạo
+## 3. Understanding Data Flow During Container Recreation
 
 ~~~mermaid
 flowchart TB
-    I["Image postgres:17-alpine"] --> C1["Container db cũ"]
-    I --> C2["Container db mới"]
-    V[("Named volume pg_data<br/>Giữ dữ liệu độc lập")]
+    I["Image postgres:17-alpine"] --> C1["Old container db"]
+    I --> C2["New container db"]
+    V[("Named volume pg_data<br/>Stores data independently")]
     C1 -->|"mount /var/lib/postgresql/data"| V
-    C2 -->|"mount lại cùng đích"| V
-    R["docker compose up --force-recreate"] -->|"xóa / thay container"| C1
-    R -->|"tạo container mới"| C2
+    C2 -->|"remounts same target"| V
+    R["docker compose up --force-recreate"] -->|"removes / replaces container"| C1
+    R -->|"creates new container"| C2
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Image có thể giữ nguyên hoặc đổi tag/digest.
-- Container cũ và mới có **ID khác nhau**.
-- `pg_data` được dùng lại nếu project name, cấu hình volumes và tên nguồn vẫn tương ứng.
-- PostgreSQL đọc cùng thư mục dữ liệu trên volume khi container mới khởi động.
+- The image may stay identical or change tag/digest.
+- The old and new containers have **different IDs**.
+- `pg_data` is reused provided the project name, volumes configuration, and source name still match.
+- PostgreSQL reads the same data directory on the volume when the new container starts.
 
-Không thể suy từ sơ đồ rằng **mọi** lần thay image PostgreSQL đều an toàn. Nâng cấp **major version** của PostgreSQL có yêu cầu migration tương ứng, và image có thể thay đổi đường dẫn dữ liệu mặc định ở những phiên bản khác. Ví dụ bài lab **cố định `postgres:17-alpine` và đích `/var/lib/postgresql/data`** để kiểm tra riêng hành vi lưu trữ khi recreate, không kiểm thử nâng cấp database.
+You cannot infer from this diagram that **every** PostgreSQL image change is safe. Upgrading a PostgreSQL **major version** requires a corresponding migration, and newer image releases may change the default data directory layout. The lab example **pins `postgres:17-alpine` and target `/var/lib/postgresql/data`** specifically to test recreation storage behavior, not database upgrades.
 
-## 4. Đọc danh sách volume bằng Docker CLI
+## 4. Reading Volume Lists via the Docker CLI
 
 ### 4.1. `docker volume ls`
 
@@ -160,7 +160,7 @@ Không thể suy từ sơ đồ rằng **mọi** lần thay image PostgreSQL đ�
 docker volume ls
 ~~~
 
-Kết quả điển hình:
+Typical output:
 
 ~~~text
 DRIVER    VOLUME NAME
@@ -168,31 +168,31 @@ local     volume_recreate_lab_notes_data
 local     volume_recreate_lab_pg_data
 ~~~
 
-Tên trong ví dụ chỉ đúng khi project name là `volume_recreate_lab` và các khóa volume tương ứng là `notes_data`, `pg_data`. Thực tế cần xem output lệnh thay vì giả định.
+The example names apply only when the project name is `volume_recreate_lab` and the volume keys are `notes_data` and `pg_data`. In practice, inspect the actual command output rather than assuming.
 
-Dùng bộ lọc theo tên:
+Filter by name:
 
 ~~~bash
 docker volume ls --filter "name=volume_recreate_lab"
 ~~~
 
-Bộ lọc theo tên hữu ích khi nghiên cứu nhanh nhưng có thể trả về nhiều volume có tên gần giống. Đừng coi sự trùng prefix là bằng chứng về quyền sở hữu.
+Name filtering is handy for quick exploration, though it can match multiple similarly named volumes. Do not treat a prefix match as proof of ownership.
 
-### 4.2. Lọc theo nhãn Compose
+### 4.2. Filtering by Compose Labels
 
-Volume được Compose quản lý thường có các nhãn như:
+Compose-managed volumes typically carry labels such as:
 
-- `com.docker.compose.project`: tên project mà Compose đã dùng khi tạo tài nguyên.
-- `com.docker.compose.volume`: khóa volume ở cấp `volumes` trong cấu hình Compose.
+- `com.docker.compose.project`: the project name Compose used when creating the resource.
+- `com.docker.compose.volume`: the volume key under `volumes` in the Compose configuration.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker volume ls --filter "label=com.docker.compose.project=volume_recreate_lab"
 docker volume ls --filter "label=com.docker.compose.volume=pg_data"
 ~~~
 
-Các nhãn này giúp truy vết volume của một project. Tuy nhiên, **external volume tạo trước bởi công cụ khác có thể không mang nhãn Compose**, và không phải tài nguyên nào có tên tương tự cũng thuộc project đang chạy.
+These labels help trace volumes belonging to a project. However, **external volumes pre-created by other tools may lack Compose labels**, and not every similarly named resource belongs to the active project.
 
 ### 4.3. `docker volume inspect`
 
@@ -200,7 +200,7 @@ Các nhãn này giúp truy vết volume của một project. Tuy nhiên, **exter
 docker volume inspect volume_recreate_lab_pg_data
 ~~~
 
-Output JSON có thể chứa những trường như:
+JSON output can contain fields such as:
 
 ~~~json
 [
@@ -219,21 +219,21 @@ Output JSON có thể chứa những trường như:
 ]
 ~~~
 
-**Đây là output minh họa**; thời gian tạo, đường dẫn mount, options, labels và thông tin driver thay đổi theo Docker Engine và volume thực tế.
+**This is illustrative output**; creation timestamps, mount paths, options, labels, and driver details vary with your Docker Engine and actual volume.
 
-| Trường | Cách đọc | Điều **không** thể kết luận chỉ từ trường đó |
+| Field | How to read it | What you **cannot** conclude from this field alone |
 | --- | --- | --- |
-| `Name` | Tên volume thật trong Docker Engine | Ứng dụng hiện đang dùng đúng volume này |
-| `Driver` | Plugin/driver quản lý volume, thường là `local` | Volume đã được backup |
-| `Mountpoint` | Vị trí mount mà Engine/driver báo | Có thể và nên sửa dữ liệu trực tiếp qua host path |
-| `Labels` | Metadata dùng truy vết và quản trị | Dữ liệu bên trong đã đúng hoặc an toàn |
-| `Scope` | Phạm vi mà driver/Engine thông báo | Nhiều Docker Engines tự động chia sẻ cùng dữ liệu |
-| `CreatedAt` | Thời điểm tạo volume | Thời điểm bản ghi cuối được ghi trong database |
-| `Options` | Tùy chọn driver nếu có | Ứng dụng đã sử dụng tùy chọn đúng |
+| `Name` | Actual volume name in Docker Engine | That the application is currently using this exact volume |
+| `Driver` | Plugin/driver managing the volume, usually `local` | That the volume has been backed up |
+| `Mountpoint` | Mount location reported by Engine/driver | That you can and should edit data directly via host path |
+| `Labels` | Metadata for tracking and governance | That internal data is valid or safe |
+| `Scope` | Scope reported by the driver/Engine | That multiple Docker Engines automatically share the same data |
+| `CreatedAt` | Volume creation timestamp | When the last record was written in the database |
+| `Options` | Driver options, if any | That the application used the right configuration |
 
-Trên Docker Desktop, `Mountpoint` thường là đường dẫn **trong Linux VM của Engine**, không phải đường dẫn trực tiếp trên macOS/Windows host. Với remote Docker context, đường dẫn thuộc host Engine từ xa. Không thao tác thủ công vào `_data` của database đang chạy: có nguy cơ sai quyền và hỏng dữ liệu.
+On Docker Desktop, `Mountpoint` is usually a path **inside the Engine's Linux VM**, not a direct path on the macOS/Windows host. With a remote Docker context, the path belongs to the remote Engine host. Never manipulate `_data` manually while a database is running: this risks permission errors and data corruption.
 
-### 4.4. Format để trích đúng trường cần thiết
+### 4.4. Formatting Output to Extract Exact Fields
 
 ~~~bash
 docker volume inspect volume_recreate_lab_pg_data --format '{{.Name}}'
@@ -242,26 +242,26 @@ docker volume inspect volume_recreate_lab_pg_data --format '{{.Mountpoint}}'
 docker volume inspect volume_recreate_lab_pg_data --format '{{json .Labels}}'
 ~~~
 
-Những lệnh trên lấy thông tin từ **Docker Engine hiện tại**, không phải từ YAML lý thuyết. Với volume dùng driver đặc biệt hoặc môi trường Desktop, cách hiển thị mountpoint có thể khác.
+These commands retrieve state from the **active Docker Engine**, not from theoretical YAML. On specialized volume drivers or Desktop environments, mountpoint display may vary.
 
-## 5. Đọc volume được gắn vào **container nào** bằng inspect
+## 5. Inspecting Which Volume Is Mounted to **Which Container**
 
-`docker volume inspect` mô tả volume, nhưng khi cần chắc chắn container đang dùng **đúng volume và đúng đường dẫn**, hãy xem `.Mounts` của container.
+`docker volume inspect` describes the volume, yet to be sure a container uses **the right volume and right path**, inspect the container's `.Mounts`.
 
-### 5.1. Lấy ID container từ service
+### 5.1. Get the Container ID from the Service
 
 ~~~bash
 docker compose ps -q files
 docker compose ps -q db
 ~~~
 
-Sau đó thay `CONTAINER_ID` bằng ID của service cần kiểm tra:
+Then replace `CONTAINER_ID` with the ID of the service to inspect:
 
 ~~~bash
 docker container inspect CONTAINER_ID --format '{{json .Mounts}}'
 ~~~
 
-Ví dụ một phần kết quả của container database:
+Example excerpt for the database container:
 
 ~~~json
 [
@@ -277,27 +277,27 @@ Ví dụ một phần kết quả của container database:
 ]
 ~~~
 
-Đây là JSON **minh họa** và đã rút gọn. Nếu container có secret mount, tmpfs hoặc các mount khác, danh sách thực tế có thể dài hơn.
+This JSON is **illustrative** and abbreviated. If the container has secret mounts, tmpfs, or other mounts, the real list can be longer.
 
-### 5.2. Những trường quyết định phép kiểm tra dữ liệu
+### 5.2. Fields That Determine Data Verification
 
-| Trường `.Mounts` | Ý nghĩa | Câu hỏi chẩn đoán |
+| `.Mounts` field | Meaning | Diagnostic question |
 | --- | --- | --- |
-| `Type` | `volume`, `bind`, `tmpfs`... | Có thật là named volume không, hay bind mount? |
-| `Name` | Tên Docker volume nếu là volume mount | Có đúng tên volume đã inspect? |
-| `Source` | Vị trí nguồn theo Engine | Có đang trỏ tới nguồn mong đợi? |
-| `Destination` | Đường dẫn trong container | Có đúng thư mục mà ứng dụng ghi? |
-| `RW` | Mount read-write hay read-only | Ứng dụng có quyền ghi dữ liệu không? |
-| `Driver` | Driver quản lý volume, nếu áp dụng | Có phải driver mà môi trường yêu cầu? |
+| `Type` | `volume`, `bind`, `tmpfs`... | Is it truly a named volume, or a bind mount? |
+| `Name` | Docker volume name if a volume mount | Does it match the inspected volume name? |
+| `Source` | Source location per Engine | Does it point to the expected source? |
+| `Destination` | Path inside the container | Is it the exact directory the app writes to? |
+| `RW` | Read-write or read-only mount | Does the mount allow the app to write data? |
+| `Driver` | Volume management driver, if applicable | Is it the driver the environment expects? |
 
-**Quan trọng:** volume tồn tại với tên đúng nhưng gắn ở `/data` trong khi ứng dụng thực sự ghi vào `/var/lib/postgresql/data` thì dữ liệu database vẫn có thể nằm ở nơi khác. Phải xác minh **đường dẫn ứng dụng thật sự dùng**.
+**Important:** if a volume exists with the right name yet is mounted at `/data` while the application actually writes to `/var/lib/postgresql/data`, database data will still go elsewhere. Always verify **the path the application actually uses**.
 
-### 5.3. Kết hợp nhãn, mount và nội dung
+### 5.3. Combining Labels, Mounts, and Contents
 
-Một quy trình truy vết tốt đi theo thứ tự:
+A solid trace sequence follows this order:
 
 ~~~text
-Compose project / service / khóa volume
+Compose project / service / volume key
                 │
                 ▼
 docker compose ps -q SERVICE
@@ -306,24 +306,24 @@ docker compose ps -q SERVICE
 docker container inspect ID → .Mounts
                 │
                 ▼
-docker volume inspect TÊN_VOLUME
+docker volume inspect VOLUME_NAME
                 │
                 ▼
-Đọc file / truy vấn DB bên trong container
+Read file / query DB inside container
 ~~~
 
-Không dùng một kết quả riêng lẻ thay thế toàn bộ chuỗi bằng chứng.
+Never substitute a single isolated output for the entire chain of evidence.
 
-## 6. Thực hành: Stack gồm file marker và PostgreSQL có named volume
+## 6. Practice: Stack with a Marker File and PostgreSQL Using Named Volumes
 
-Bài lab được thiết kế để kiểm chứng **đúng hai kiểu dữ liệu**:
+This lab is designed to verify **two exact data types**:
 
-1. Một file văn bản do chúng ta chủ động ghi vào `notes_data`.
-2. Một bản ghi SQL thật nằm trong `pg_data` của PostgreSQL.
+1. A plain text file we explicitly write to `notes_data`.
+2. A real SQL record stored in PostgreSQL's `pg_data`.
 
-Cả hai service chạy trong cùng một Compose project. Database có secret và healthcheck; có network nội bộ để mở rộng thành stack API hoặc worker khi cần.
+Both services run in the same Compose project. The database has a secret and a healthcheck; an internal network allows extending to an API or worker stack when needed.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ~~~text
 volume-recreate-lab/
@@ -333,7 +333,7 @@ volume-recreate-lab/
     └── db_password.txt
 ~~~
 
-Tạo thư mục mới cho bài thực hành. **Bash/Zsh:**
+Create a fresh directory for the lab. **Bash/Zsh:**
 
 ~~~bash
 mkdir -p volume-recreate-lab/secrets
@@ -353,16 +353,16 @@ Set-Location volume-recreate-lab
 )
 ~~~
 
-Tệp `.gitignore`:
+`.gitignore` file:
 
 ~~~gitignore
 secrets/
 .env
 ~~~
 
-Mật khẩu trong ví dụ **chỉ dành cho lab**. Trong môi trường thật, dùng cơ chế quản lý bí mật thích hợp và không commit secret.
+The password in this example is **strictly for the lab**. In real environments, use proper secret management and never commit secrets.
 
-### 6.2. `compose.yaml` đầy đủ
+### 6.2. Complete `compose.yaml`
 
 ~~~yaml
 name: volume_recreate_lab
@@ -407,20 +407,20 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### 6.3. Vì sao cấu hình này phù hợp để kiểm tra recreate?
+### 6.3. Why This Configuration Suits Recreation Testing
 
-- `name: volume_recreate_lab`: đặt project name ổn định cho bài thực hành. Nếu dùng thêm `-p` hoặc `COMPOSE_PROJECT_NAME`, tên project hiệu lực sẽ đổi theo mức ưu tiên của Compose.
-- `files.volumes: [notes_data:/data]`: file trong `/data` được ghi vào named volume `notes_data`.
-- `db.volumes: [pg_data:/var/lib/postgresql/data]`: thư mục dữ liệu PostgreSQL 17 được gắn named volume `pg_data`.
-- `volumes: notes_data, pg_data`: khai báo hai volume được Compose quản lý theo project.
-- `POSTGRES_PASSWORD_FILE`: image PostgreSQL đọc mật khẩu từ file secret; không cần đưa mật khẩu vào YAML.
-- `healthcheck`: dùng `pg_isready` để quan sát thời điểm PostgreSQL sẵn sàng nhận kết nối.
-- `backend`: network nội bộ của project; ví dụ không publish DB ra host.
-- `files` giữ tiến trình `sleep` để có thể chạy `docker compose exec` và đọc/ghi file qua CLI.
+- `name: volume_recreate_lab`: sets a stable project name for the lab. Passing `-p` or `COMPOSE_PROJECT_NAME` overrides the effective project name according to Compose precedence.
+- `files.volumes: [notes_data:/data]`: files under `/data` are written to named volume `notes_data`.
+- `db.volumes: [pg_data:/var/lib/postgresql/data]`: PostgreSQL 17's data directory is attached to named volume `pg_data`.
+- `volumes: notes_data, pg_data`: declares both project-managed volumes.
+- `POSTGRES_PASSWORD_FILE`: PostgreSQL image reads the password from the secret file, keeping passwords out of YAML.
+- `healthcheck`: uses `pg_isready` to observe when PostgreSQL is ready for connections.
+- `backend`: project-internal network; the example does not publish DB ports to the host.
+- `files` keeps a `sleep` process running so we can run `docker compose exec` to read/write files via CLI.
 
-**Lưu ý:** ví dụ sử dụng đúng target mount cho PostgreSQL **17**. Với phiên bản major khác, phải kiểm tra tài liệu image và layout `PGDATA` trước khi dùng lại nguyên dòng mount.
+**Note:** this example uses the exact mount target for PostgreSQL **17**. For another major version, verify the image documentation and `PGDATA` layout before reusing the mount line as-is.
 
-### 6.4. Kiểm tra cấu hình và khởi động
+### 6.4. Validate Config and Start
 
 ~~~bash
 docker context show
@@ -429,55 +429,55 @@ docker compose up -d
 docker compose ps
 ~~~
 
-`docker context show` nhắc bạn ghi nhận **Engine hiện hành**. `config --quiet` kiểm tra cú pháp và tham chiếu Compose; nó không chứng minh volume đã được tạo hoặc PostgreSQL đã sẵn sàng. `up -d` mới tạo tài nguyên cần thiết.
+`docker context show` reminds you which **active Engine** is targeted. `config --quiet` checks Compose syntax and references; it does not prove volumes are created or PostgreSQL is ready. `up -d` creates the needed resources.
 
-Quan sát logs và trạng thái health:
+Inspect logs and health status:
 
 ~~~bash
 docker compose logs --tail=30 db
 docker compose ps
 ~~~
 
-Chỉ tiếp tục thao tác SQL sau khi `db` healthy hoặc truy vấn `psql` kết nối thành công. `up -d` không bảo đảm mọi ứng dụng đã sẵn sàng ngay lập tức.
+Only proceed to SQL commands once `db` is healthy or `psql` connects successfully. `up -d` does not guarantee every service is ready immediately.
 
-### 6.5. Ghi dữ liệu vào named volume `notes_data`
+### 6.5. Write Data to Named Volume `notes_data`
 
 ~~~bash
 docker compose exec files sh -c 'printf "%s\n" "marker=before-recreate" > /data/checkpoint.txt'
 docker compose exec files cat /data/checkpoint.txt
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 marker=before-recreate
 ~~~
 
-Ta cố ý ghi vào `/data/checkpoint.txt` vì `/data` là **đích mount của named volume**.
+We deliberately write to `/data/checkpoint.txt` because `/data` is the **mount target of the named volume**.
 
-Nếu ghi vào `/tmp/checkpoint.txt` thay vì `/data/checkpoint.txt`, phép thử sẽ kiểm tra lớp ghi container hoặc một mount khác, không chứng minh tính bền vững của `notes_data`.
+Writing to `/tmp/checkpoint.txt` instead of `/data/checkpoint.txt` would test the container writable layer or another mount, not persistence of `notes_data`.
 
-### 6.6. Ghi một bản ghi PostgreSQL thật
+### 6.6. Write a Real PostgreSQL Record
 
-Tạo bảng:
+Create the table:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "CREATE TABLE IF NOT EXISTS milestones (id integer PRIMARY KEY, note text NOT NULL);"
 ~~~
 
-Ghi một marker có khóa cố định, cho phép chạy lại nếu cần:
+Insert a marker with a fixed key, allowing idempotent re-runs if needed:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "INSERT INTO milestones (id, note) VALUES (1, 'before-recreate') ON CONFLICT (id) DO UPDATE SET note = EXCLUDED.note;"
 ~~~
 
-Kiểm tra bản ghi:
+Query the row:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, note FROM milestones ORDER BY id;"
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
  id |       note
@@ -486,65 +486,65 @@ Kết quả minh họa:
 (1 row)
 ~~~
 
-`psql` trong container là công cụ PostgreSQL client. Ví dụ dựa vào cách image PostgreSQL 17 cấu hình truy cập local trong container và user `app` đã được khởi tạo qua `POSTGRES_USER`. Nếu kết nối local bị từ chối do chính sách xác thực đã tùy biến, hãy kiểm tra cấu hình database và cấp credential theo cơ chế được phép; không in mật khẩu vào logs.
+`psql` inside the container is the PostgreSQL CLI client. This relies on how the PostgreSQL 17 image configures local container access and the `app` user created via `POSTGRES_USER`. If local connection is denied due to customized auth policies, check database config and supply credentials via an authorized method; never print passwords into logs.
 
-### 6.7. Kiểm tra tên volume trên Engine
+### 6.7. Verify Volume Names on the Engine
 
 ~~~bash
 docker volume ls --filter "label=com.docker.compose.project=volume_recreate_lab"
 ~~~
 
-Bạn nên thấy hai volume do project tạo, với tên tương tự:
+You should see two project-created volumes named similarly to:
 
 ~~~text
 volume_recreate_lab_notes_data
 volume_recreate_lab_pg_data
 ~~~
 
-Inspect riêng từng volume:
+Inspect each volume individually:
 
 ~~~bash
 docker volume inspect volume_recreate_lab_notes_data
 docker volume inspect volume_recreate_lab_pg_data
 ~~~
 
-Nếu tên thực khác, dùng **tên trong `docker volume ls`** hoặc kết quả `.Mounts`, không cố truy vấn tên phỏng đoán.
+If the actual names differ, use **the names from `docker volume ls`** or `.Mounts`, never guessed names.
 
-### 6.8. Kiểm tra mount đang được container sử dụng
+### 6.8. Verify Mounts Used by Containers
 
-Lấy ID:
+Get the IDs:
 
 ~~~bash
 docker compose ps -q files
 docker compose ps -q db
 ~~~
 
-Thay `FILES_ID` và `DB_ID` bằng ID thực tế:
+Substitute actual IDs for `FILES_ID` and `DB_ID`:
 
 ~~~bash
 docker container inspect FILES_ID --format '{{json .Mounts}}'
 docker container inspect DB_ID --format '{{json .Mounts}}'
 ~~~
 
-Tìm ít nhất:
+Look for at least:
 
-| Container | `Type` | `Name` kỳ vọng | `Destination` |
+| Container | `Type` | Expected `Name` | `Destination` |
 | --- | --- | --- | --- |
 | `files` | `volume` | `volume_recreate_lab_notes_data` | `/data` |
 | `db` | `volume` | `volume_recreate_lab_pg_data` | `/var/lib/postgresql/data` |
 
-Không dựa vào một tên dự đoán mà bỏ qua `Destination`. Nếu DB ghi vào chỗ khác, phép thử persistence sẽ sai mục tiêu.
+Never rely on a guessed name while ignoring `Destination`. If the DB writes elsewhere, the persistence test tests the wrong path.
 
-## 7. Kiểm chứng chính: Recreate container rồi đối chiếu dữ liệu
+## 7. Primary Verification: Recreate Containers and Compare Data
 
-### 7.1. Ghi nhận ID trước khi recreate
+### 7.1. Record IDs Before Recreation
 
 ~~~bash
 docker compose ps -q files
 docker compose ps -q db
 ~~~
 
-Lưu hai ID vào ghi chú của bạn. Trong môi trường có Bash, có thể tự động hóa:
+Save both IDs in your notes. In Bash environments, you can automate this:
 
 ~~~bash
 FILES_BEFORE=$(docker compose ps -q files)
@@ -553,7 +553,7 @@ printf "files before: %s\n" "$FILES_BEFORE"
 printf "db before: %s\n" "$DB_BEFORE"
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $filesBefore = docker compose ps -q files
@@ -562,25 +562,25 @@ Write-Output "files before: $filesBefore"
 Write-Output "db before: $dbBefore"
 ~~~
 
-### 7.2. Tạo lại cả hai container
+### 7.2. Recreate Both Containers
 
 ~~~bash
 docker compose up -d --force-recreate
 docker compose ps
 ~~~
 
-`--force-recreate` yêu cầu Compose tạo lại container dù cấu hình/image chưa thay đổi. Lệnh này **không đồng nghĩa xóa named volume** và không tự gọi `down -v`.
+`--force-recreate` instructs Compose to recreate containers even when config and images are unchanged. This command **does not delete named volumes** and does not invoke `down -v`.
 
-Đợi `db` healthy; nếu dùng Compose plugin có hỗ trợ `up --wait`, có thể dùng cơ chế chờ đó thay vì tự polling. Không coi container `running` là đồng nghĩa PostgreSQL đã nhận query.
+Wait for `db` to report healthy; if your Compose plugin supports `up --wait`, you can use that instead of manual polling. Never treat container `running` as equivalent to PostgreSQL accepting queries.
 
-### 7.3. Chứng minh ID đã đổi
+### 7.3. Prove the Container IDs Changed
 
 ~~~bash
 docker compose ps -q files
 docker compose ps -q db
 ~~~
 
-Trong Bash, nếu đã lưu biến:
+In Bash, if variables were saved:
 
 ~~~bash
 FILES_AFTER=$(docker compose ps -q files)
@@ -590,7 +590,7 @@ test "$FILES_BEFORE" != "$FILES_AFTER" && echo "files container recreated"
 test "$DB_BEFORE" != "$DB_AFTER" && echo "db container recreated"
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $filesAfter = docker compose ps -q files
@@ -600,27 +600,27 @@ Write-Output "files changed: $($filesBefore -ne $filesAfter)"
 Write-Output "db changed: $($dbBefore -ne $dbAfter)"
 ~~~
 
-Nếu ID không đổi, kiểm tra bạn có đang so sánh đúng project/service, lệnh `up` có thành công hay không, hoặc có đang dùng cùng Docker context không. Với bài này, **đổi ID** là bằng chứng container thực sự đã được tạo lại; thao tác `restart` sẽ không cho bằng chứng đó.
+If an ID did not change, verify you are comparing the right project/service, whether `up` succeeded, and whether the same Docker context is active. For this lesson, **a changed ID** is proof that the container was genuinely recreated; `restart` does not provide that proof.
 
-### 7.4. Đọc lại dữ liệu file sau recreate
+### 7.4. Read Back the File After Recreation
 
 ~~~bash
 docker compose exec files cat /data/checkpoint.txt
 ~~~
 
-Kết quả kỳ vọng **không đổi**:
+Expected output **unchanged**:
 
 ~~~text
 marker=before-recreate
 ~~~
 
-### 7.5. Truy vấn lại database sau recreate
+### 7.5. Re-Query the Database After Recreation
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, note FROM milestones ORDER BY id;"
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
  id |       note
@@ -629,11 +629,11 @@ Kết quả kỳ vọng:
 (1 row)
 ~~~
 
-Nếu cả hai phép thử đều đạt và ID container đã đổi, bạn có bằng chứng mạnh rằng **named volumes được tái sử dụng đúng sau khi tạo container mới**.
+If both tests pass and the container IDs changed, you have strong evidence that **the named volumes were properly reused across container recreation**.
 
-### 7.6. Kiểm tra lại mount sau recreate
+### 7.6. Re-Verify Mounts After Recreation
 
-Không dừng ở việc file/SQL còn đó. Hãy đối chiếu lại:
+Do not stop at seeing the file/SQL still present. Re-verify:
 
 ~~~bash
 docker compose ps -q files
@@ -642,25 +642,25 @@ docker volume inspect volume_recreate_lab_notes_data --format '{{.Name}}'
 docker volume inspect volume_recreate_lab_pg_data --format '{{.Name}}'
 ~~~
 
-Inspect `.Mounts` của hai container **mới** bằng ID mới. Kết quả cần cho thấy cùng tên named volume và cùng destination. Điều này phân biệt **tái gắn nguồn cũ** với trường hợp ứng dụng tình cờ khởi tạo dữ liệu mặc định giống nhau trong một nguồn mới.
+Inspect `.Mounts` of both **new** containers using their new IDs. The output should show the exact same named volume names and destinations. This distinguishes **reattaching the old source** from an app accidentally seeding identical default data into a fresh source.
 
-### Bảng bằng chứng nên lưu
+### Evidence Table to Record
 
-| Bằng chứng | Trước recreate | Sau recreate | Kỳ vọng |
+| Evidence | Before recreate | After recreate | Expected |
 | --- | --- | --- | --- |
-| Container ID của `files` | ID A | ID B | **Khác** |
-| Container ID của `db` | ID C | ID D | **Khác** |
-| Tên volume ở `files.Mounts` | `..._notes_data` | `..._notes_data` | **Giống** |
-| Tên volume ở `db.Mounts` | `..._pg_data` | `..._pg_data` | **Giống** |
-| `/data/checkpoint.txt` | `marker=before-recreate` | `marker=before-recreate` | **Giống** |
-| SQL `milestones(id=1)` | `before-recreate` | `before-recreate` | **Giống** |
-| Healthcheck PostgreSQL | Healthy trước khi test | Healthy trước khi query | Đạt |
+| Container ID of `files` | ID A | ID B | **Different** |
+| Container ID of `db` | ID C | ID D | **Different** |
+| Volume name in `files.Mounts` | `..._notes_data` | `..._notes_data` | **Same** |
+| Volume name in `db.Mounts` | `..._pg_data` | `..._pg_data` | **Same** |
+| `/data/checkpoint.txt` | `marker=before-recreate` | `marker=before-recreate` | **Same** |
+| SQL `milestones(id=1)` | `before-recreate` | `before-recreate` | **Same** |
+| PostgreSQL healthcheck | Healthy before test | Healthy before query | Passed |
 
-Dòng ID và mount cùng với nội dung file/SQL cho phép diễn giải rõ: **tiến trình/container thay đổi, nơi lưu trữ bền vững không bị thay**.
+Recording IDs and mounts alongside file/SQL contents lets you state clearly: **the process/container changed while persistent storage remained untouched**.
 
-## 8. Phép kiểm tra bổ sung: `down` rồi `up`
+## 8. Additional Check: `down` Then `up`
 
-Sau khi đã kiểm chứng recreate, thử tiếp vòng đời project:
+After verifying recreate, test the wider project lifecycle:
 
 ~~~bash
 docker compose down
@@ -669,57 +669,57 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. `down` xóa container và network do project tạo, **nhưng mặc định không xóa named volume**.
-2. `docker volume ls` xác nhận `notes_data` và `pg_data` còn trên Engine.
-3. `up` tạo container mới và gắn lại các volume theo tên cấu hình.
-4. Sau khi DB healthy, truy vấn lại file và SQL.
+1. `down` removes project-created containers and networks, **yet preserves named volumes by default**.
+2. `docker volume ls` confirms `notes_data` and `pg_data` remain on the Engine.
+3. `up` creates new containers and reattaches the configured volumes by name.
+4. Once DB is healthy, re-query the file and SQL.
 
 ~~~bash
 docker compose exec files cat /data/checkpoint.txt
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, note FROM milestones ORDER BY id;"
 ~~~
 
-Kết quả kỳ vọng tiếp tục giữ `before-recreate` ở cả hai nguồn.
+Expected output continues to show `before-recreate` in both sources.
 
-### Chú ý: `down -v` là thao tác khác hoàn toàn
+### Caution: `down -v` Is an Entirely Different Operation
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh trên yêu cầu xóa các **named volumes được khai báo trong phần `volumes`** và **anonymous volumes gắn vào container** thuộc project (trong phạm vi Compose có thể quản lý); external volumes được khai báo `external: true` không bị Compose xóa.
+This command requests deleting **named volumes declared in `volumes`** and **anonymous volumes attached to containers** within the project (within Compose's management scope); volumes declared with `external: true` are not deleted by Compose.
 
-**Đây là lệnh phá hủy dữ liệu có chủ đích. Không chạy trong bài thực hành khi còn muốn xác minh dữ liệu cũ.**
+**This is an intentionally destructive data command. Do not run it in this lab while you still want to inspect existing data.**
 
-Nếu cần reset lab từ đầu, phải chắc chắn dữ liệu là dùng một lần và không chứa thông tin cần giữ. Một lệnh khác như `docker volume rm` hoặc các tùy chọn prune cũng có thể xóa dữ liệu nếu dùng sai; không áp dụng khi chưa xác nhận tên và quyền sở hữu volume.
+If you need to reset the lab from scratch, verify the data is disposable and holds nothing worth keeping. Other commands such as `docker volume rm` or prune flags can also delete data if misused; never execute them without verifying exact volume names and ownership.
 
-## 9. Vì sao đổi project name dễ bị hiểu nhầm là mất dữ liệu?
+## 9. Why Changing the Project Name Is Easily Mistaken for Data Loss
 
-Compose thường đặt tên named volume theo mẫu:
+Compose usually names named volumes following the pattern:
 
 ~~~text
 <project-name>_<volume-key>
 ~~~
 
-Giả sử ban đầu chạy:
+Suppose you initially ran:
 
 ~~~bash
 docker compose -p inventory_dev up -d
 ~~~
 
-nếu khóa volume là `pg_data`, volume thực có thể tên `inventory_dev_pg_data`.
+with volume key `pg_data`, the actual volume may be `inventory_dev_pg_data`.
 
-Sau đó một người chạy cùng `compose.yaml` nhưng đổi project:
+Later, someone runs the same `compose.yaml` under a different project:
 
 ~~~bash
 docker compose -p inventory_test up -d
 ~~~
 
-Compose có thể tạo `inventory_test_pg_data`, **một volume khác**. PostgreSQL thấy thư mục trống và khởi tạo database mới. Người vận hành tưởng dữ liệu đã mất, trong khi `inventory_dev_pg_data` có thể vẫn còn nguyên.
+Compose creates `inventory_test_pg_data`, **a different volume**. PostgreSQL sees an empty directory and initializes a new database. The operator thinks data was lost, while `inventory_dev_pg_data` may still sit untouched.
 
-### Cách phân biệt
+### How to Tell Them Apart
 
 ~~~bash
 docker volume ls
@@ -727,17 +727,17 @@ docker volume inspect inventory_dev_pg_data
 docker volume inspect inventory_test_pg_data
 ~~~
 
-Kiểm tra giá trị project name:
+Check the resolved project name:
 
 ~~~bash
 docker compose config
 ~~~
 
-Hoặc ghi rõ `-p` và dùng nhất quán ở toàn bộ chuỗi lệnh. `COMPOSE_PROJECT_NAME` và `name:` ở gốc Compose cũng ảnh hưởng tên project theo thứ tự ưu tiên riêng.
+Or specify `-p` explicitly and consistently across the entire command chain. `COMPOSE_PROJECT_NAME` and root `name:` also affect the project name according to Compose precedence.
 
-**Không đổi project name rồi kết luận volume cũ đã bị xóa.** Trước tiên tìm volume theo nhãn, tên và mount.
+**Never change the project name and conclude old volumes were deleted.** First search for volumes by label, name, and mounts.
 
-### Dùng `name` cố định cho volume khi thật sự cần
+### Use a Fixed Volume `name` Only When Truly Needed
 
 ~~~yaml
 services:
@@ -751,7 +751,7 @@ volumes:
     name: shared_pg_data
 ~~~
 
-`name: shared_pg_data` đặt tên Docker volume rõ ràng, không tự thêm project prefix. Tuy nhiên, khi Compose **quản lý** volume có tên cố định, nhiều projects có thể đụng cùng tài nguyên và lifecycle có thể gây xung đột. Với volume đã được quản trị bên ngoài, nên dùng `external: true` kèm `name` và quy trình ownership rõ ràng:
+`name: shared_pg_data` sets an explicit Docker volume name without prepending a project prefix. However, when Compose **manages** a fixed-name volume, multiple projects can collide on the same resource and lifecycle conflicts can arise. For externally governed volumes, use `external: true` alongside `name` and clear ownership rules:
 
 ~~~yaml
 volumes:
@@ -760,11 +760,11 @@ volumes:
     name: shared_pg_data
 ~~~
 
-External volume phải tồn tại trước; Compose không tự tạo hoặc xóa nó theo vòng đời project. **Không cho hai PostgreSQL instances cùng ghi vào một data directory chỉ để dùng chung dữ liệu**: đó không phải phương thức replication và có thể gây hỏng database.
+External volumes must exist beforehand; Compose neither creates nor deletes them with the project lifecycle. **Never allow two PostgreSQL instances to write concurrently to the same data directory to "share data"**: that is not replication and can corrupt the database.
 
-## 10. Named volume so với anonymous volume và bind mount sau recreate
+## 10. Named Volumes vs. Anonymous Volumes and Bind Mounts After Recreate
 
-### 10.1. Named volume: nguồn dễ truy vết
+### 10.1. Named Volume: Easily Traceable Source
 
 ~~~yaml
 services:
@@ -778,9 +778,9 @@ volumes:
   state: {}
 ~~~
 
-Khi thay container, Compose tìm đúng named volume dựa trên cấu hình. Bạn có thể `docker volume inspect` volume đó ngay cả sau `down`.
+When replacing containers, Compose locates the exact named volume from configuration. You can run `docker volume inspect` on that volume even after `down`.
 
-### 10.2. Anonymous volume: có dữ liệu nhưng không có tên ổn định do bạn quản lý
+### 10.2. Anonymous Volume: Holds Data Without a User-Managed Stable Name
 
 ~~~yaml
 services:
@@ -791,11 +791,11 @@ services:
       - /state
 ~~~
 
-Sau khi container bị xóa, anonymous volume có thể vẫn nằm trên Engine nhưng Compose không có **khóa named volume** ổn định để tìm và gắn lại trong lần `up` mới. `--renew-anon-volumes` tạo lại anonymous volumes mới khi recreate, nên dữ liệu ở anonymous volume trước đó không được dùng cho container mới.
+After a container is removed, the anonymous volume may still exist on the Engine, yet Compose has no stable **named volume key** to locate and reattach it on a new `up`. `--renew-anon-volumes` creates fresh anonymous volumes during recreation, so data in the previous anonymous volume is not carried into the new container.
 
-Có thể dùng anonymous volume cho dữ liệu tạm theo thiết kế, nhưng không nên dựa vào nó như kho lưu trữ cần truy vết qua `down`/`up`.
+Anonymous volumes are fine for intentionally ephemeral scratch data, but should not be relied on as storage traceable across `down`/`up`.
 
-### 10.3. Bind mount: tính bền vững phụ thuộc host path
+### 10.3. Bind Mount: Persistence Depends on the Host Path
 
 ~~~yaml
 services:
@@ -806,43 +806,43 @@ services:
       - ./host-state:/state
 ~~~
 
-Nếu một container mới dùng **cùng host path** và quyền đọc/ghi thích hợp, dữ liệu vẫn hiện diện. Nhưng nếu CI chạy ở thư mục khác, Engine khác hoặc đường dẫn host không tồn tại/không được chia sẻ, container mới có thể đọc một vị trí khác.
+If a new container uses **the same host path** with proper read/write permissions, data remains present. Yet if CI runs from a different directory, on a different Engine, or the host path does not exist/is not shared, the new container may read a different location.
 
-Một bind mount không xuất hiện trong `docker volume ls` như named volume. Để kiểm tra, dùng `docker container inspect ID --format '{{json .Mounts}}'`; `Type` sẽ là `bind` và `Source` là đường dẫn host.
+A bind mount does not appear in `docker volume ls` like a named volume. To inspect it, run `docker container inspect ID --format '{{json .Mounts}}'`; `Type` will be `bind` and `Source` will show the host path.
 
-### 10.4. Anonymous volume do image khai báo `VOLUME`
+### 10.4. Anonymous Volumes from Image `VOLUME` Declarations
 
-Một số image có Dockerfile `VOLUME /path` hoặc cơ chế tạo volume ngầm khi container chạy. Điều này có thể dẫn tới anonymous volume ngoài ý định nếu Compose không gắn nguồn cụ thể tại đường dẫn ứng dụng dùng.
+Some images have `VOLUME /path` in their Dockerfile or create volumes implicitly at container creation. This can yield unintended anonymous volumes if Compose does not explicitly mount a source at the path the app uses.
 
-Đừng dựa vào suy đoán từ Dockerfile. Kiểm tra `.Mounts` của **container thực tế** để biết `Type`, `Name`, `Destination`. Với database, hãy khai báo named volume rõ ràng tại đúng target.
+Do not rely on guessing from the Dockerfile. Inspect `.Mounts` of **the actual container** for `Type`, `Name`, and `Destination`. For databases, always declare an explicit named volume at the exact target.
 
-## 11. Những lỗi thường gặp khi “volume vẫn còn nhưng dữ liệu không thấy”
+## 11. Common Mistakes When "The Volume Exists Yet Data Is Missing"
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra ưu tiên |
+| Symptom | Possible cause | Priority check |
 | --- | --- | --- |
-| `docker volume ls` còn volume nhưng app trống | Container mới dùng volume khác hoặc mount khác | `docker container inspect ID --format '{{json .Mounts}}'` |
-| PostgreSQL vừa chạy đã khởi tạo database mới | Volume nguồn trống, project name đổi hoặc `PGDATA` đổi | Tên volume, destination, logs init database |
-| File `checkpoint.txt` mất sau recreate | Trước đó ghi vào `/tmp` chứ không phải `/data` | Đối chiếu nơi ghi với `Destination` |
-| `down` xong thấy không còn container | Đây là hành vi bình thường; named volume vẫn có thể còn | `docker volume ls`, sau đó `up` |
-| `down -v` xong mất dữ liệu | Đã yêu cầu xóa volume thuộc project | Kiểm tra kế hoạch backup/restore; tránh lặp lại trên môi trường thật |
-| Đổi `-p` rồi DB xuất hiện trống | Mỗi project dùng named volume có prefix khác | `docker volume ls` và Compose project name |
-| `docker volume inspect` báo không tồn tại | Sai tên, Docker context khác hoặc volume đã bị xóa | `docker context show` và `docker volume ls` |
-| Volume mount đúng nhưng ứng dụng không ghi được | UID/GID, mode, read-only mount hoặc policy filesystem | `RW`, user, logs, quyền file trong container |
-| Volume có mountpoint lạ trên Windows/macOS | Docker Desktop sử dụng VM Linux | Xem trong Engine/CLI; không tự sửa file theo đường dẫn VM |
-| CI lần nào cũng database mới | Runner/Engine ephemeral, project name và volume bị thay mỗi job | Thiết kế test data/seed; không kỳ vọng volume tự tồn tại qua runner |
-| Dữ liệu SQL không thấy nhưng file marker còn | Kết nối nhầm database, schema, user hoặc cluster | `psql -d appdb`, `SELECT current_database()`, mount DB |
-| App ghi được nhưng sau restart lỗi database | Data corruption, quyền hoặc migration; không chỉ volume lifecycle | Logs, backup, version compatibility, healthcheck |
-| Volume có `Driver: local` nhưng muốn dùng trên host khác | Local volume không tự được đồng bộ giữa Engines | Thiết kế replication/backup hoặc storage driver phù hợp |
-| `--renew-anon-volumes` khiến state mất | Đang dựa vào anonymous volume thay vì named | Chuyển sang named volume để truy vết |
-| Dữ liệu đã bị xóa bởi script cleanup | Lệnh prune/rm/down -v chạy ngoài ý muốn | Audit pipeline, tách môi trường, đặt policy bảo vệ dữ liệu |
+| `docker volume ls` shows volume yet app is empty | New container uses a different volume or mount | `docker container inspect ID --format '{{json .Mounts}}'` |
+| PostgreSQL initializes a fresh database on startup | Empty source volume, changed project name, or changed `PGDATA` | Volume name, destination, DB init logs |
+| `checkpoint.txt` disappears after recreate | Previously written to `/tmp` instead of `/data` | Compare write path against `Destination` |
+| No container left after `down` | Normal behavior; named volume may still exist | `docker volume ls`, then `up` |
+| Data lost after `down -v` | Explicitly requested deleting project volumes | Check backup/restore plan; avoid repeating on real environments |
+| Changed `-p` and DB appears empty | Each project uses a differently prefixed named volume | `docker volume ls` and Compose project name |
+| `docker volume inspect` says not found | Wrong name, different Docker context, or volume deleted | `docker context show` and `docker volume ls` |
+| Volume mounted right yet app cannot write | UID/GID, mode, read-only mount, or filesystem policy | `RW`, user, logs, file permissions inside container |
+| Volume has strange mountpoint on Windows/macOS | Docker Desktop runs inside a Linux VM | Inspect via Engine/CLI; never manually edit files at VM path |
+| CI starts with a fresh DB every run | Ephemeral runner/Engine, project name and volume differ per job | Design test data/seeding; do not expect volumes to survive across runners |
+| SQL data missing while marker file remains | Connected to wrong database, schema, user, or cluster | `psql -d appdb`, `SELECT current_database()`, DB mount |
+| App writes OK yet DB errors on restart | Data corruption, permissions, or migration; not purely volume lifecycle | Logs, backups, version compatibility, healthcheck |
+| Volume has `Driver: local` yet needed on another host | Local volumes do not sync across Engines automatically | Design replication/backup or appropriate storage driver |
+| `--renew-anon-volumes` loses state | Relying on anonymous volume instead of named volume | Switch to named volume for traceability |
+| Data deleted by cleanup script | Unintended prune/rm/`down -v` execution | Audit pipeline, isolate environments, set data protection policies |
 
-### Cách điều tra khi thấy database “mới tinh”
+### How to Investigate When Seeing a "Brand-New" Database
 
 ~~~text
-Xác định đúng Docker context / Engine
+Verify active Docker context / Engine
                    │
                    ▼
-Xác định project name thực tế (-p / COMPOSE_PROJECT_NAME / name)
+Verify effective project name (-p / COMPOSE_PROJECT_NAME / name)
                    │
                    ▼
 docker volume ls + docker volume inspect
@@ -854,144 +854,144 @@ docker compose ps -q db
 docker container inspect DB_ID → Mounts
                    │
                    ▼
-So sánh Name + Destination với đường dẫn data của ứng dụng
+Compare Name + Destination with app data path
                    │
                    ▼
-Kiểm tra logs DB, database/schema và truy vấn marker
+Check DB logs, database/schema, and query marker
                    │
                    ▼
-Chỉ sau đó mới đánh giá dữ liệu mất thật hay gắn nhầm nguồn
+Only then judge whether data was truly lost or mounted to wrong source
 ~~~
 
-Một sai sót phổ biến là xóa ngay các volume “trông có vẻ cũ” khi DB báo trống. Làm như vậy có thể xóa **chính dữ liệu cũ cần khôi phục**.
+A common mistake is immediately deleting volumes that "look old" when a DB reports empty. Doing so can destroy **the exact old data you needed to recover**.
 
-## 12. Tạo lại container khác nâng cấp dữ liệu ứng dụng
+## 12. Container Recreation Is Not Application Data Upgrading
 
-### 12.1. Recreate giữ volume nhưng không bảo đảm tương thích phiên bản
+### 12.1. Recreating Keeps the Volume, Not Version Compatibility
 
-Giả sử container DB cũ chạy PostgreSQL 17, dữ liệu volume có layout của PostgreSQL 17. Nếu bạn đổi sang một major version khác, việc gắn lại volume không tự nâng cấp định dạng dữ liệu. Cần quy trình migration/upgrade được database hỗ trợ, có backup và rollback plan.
+Suppose the old DB container ran PostgreSQL 17, so the volume uses PostgreSQL 17's on-disk layout. Switching to a different major version and reattaching the volume does not automatically upgrade the data format. You need a database-supported migration/upgrade workflow with backups and a rollback plan.
 
-Tương tự, image của ứng dụng mới có thể thay đổi:
+Similarly, a new application image may change:
 
-- Đường dẫn dữ liệu nội bộ.
-- Quyền UID/GID để truy cập dữ liệu.
-- Format file hoặc schema database.
-- Biến môi trường điều khiển vị trí lưu trữ.
-- Ý nghĩa của healthcheck và logic khởi tạo.
+- Internal data directories.
+- UID/GID permissions required to access data.
+- File formats or database schemas.
+- Environment variables controlling storage locations.
+- Healthcheck semantics and initialization logic.
 
-Vì vậy bài lab cố ý giữ **cùng phiên bản image**, chỉ thay **container ID** để cô lập biến cần kiểm thử.
+That is why the lab intentionally keeps **the same image version**, changing only **the container ID** to isolate the variable under test.
 
-### 12.2. Volume không tương đương backup
+### 12.2. Volumes Are Not Backups
 
-Ngay cả khi dữ liệu còn sau hàng chục lần recreate, nó vẫn có thể bị mất do:
+Even if data survives dozens of recreations, it can still be lost due to:
 
-- Lệnh xóa volume ngoài ý muốn.
-- Hỏng filesystem hoặc hỏng phần cứng.
-- Lỗi ứng dụng xóa/sửa dữ liệu hợp lệ về mặt filesystem.
-- Ransomware, quyền truy cập sai hoặc sự cố host.
-- Migration database lỗi.
-- Thất bại trong quá trình chuyển sang Engine hoặc máy khác.
+- Accidental volume deletion commands.
+- Filesystem corruption or hardware failure.
+- Application bugs performing filesystem-valid deletes or updates.
+- Ransomware, misconfigured permissions, or host outages.
+- Failed database migrations.
+- Errors when migrating to another Engine or host.
 
-Với PostgreSQL, sử dụng phương pháp backup/restore được hỗ trợ như `pg_dump`/`pg_restore` hoặc giải pháp backup vật lý nhất quán theo hướng dẫn database. Không sao chép thô thư mục dữ liệu PostgreSQL khi database đang ghi như thể đó là backup nhất quán.
+For PostgreSQL, use supported backup/restore methods such as `pg_dump`/`pg_restore` or consistent physical backup solutions per database guidance. Never treat raw copying of the PostgreSQL data directory while the database is actively writing as a consistent backup.
 
-**Phép thử persistence sau recreate trả lời “dữ liệu có còn trên cùng volume không?”, không trả lời “chúng ta có thể khôi phục sau sự cố host không?”.**
+**A recreation persistence test answers "does data remain on the same volume?", not "can we recover after a host disaster?".**
 
-### 12.3. Kiểm thử restore mới là bằng chứng backup
+### 12.3. Restore Testing Is Proof of Backup
 
-Một chiến lược thực tế có thể yêu cầu:
+A real-world strategy may require:
 
-1. Backup định kỳ và lưu ra nơi khác với host chứa volume.
-2. Kiểm tra file backup và quyền truy cập.
-3. Restore vào môi trường cô lập, không ghi đè DB chính.
-4. Chạy truy vấn kiểm chứng dữ liệu và ứng dụng.
-5. Ghi nhận thời gian khôi phục, mức dữ liệu có thể mất và cách quản lý secret.
+1. Regular backups stored separately from the host holding the live volume.
+2. Verifying backup files and access permissions.
+3. Restoring into an isolated environment without overwriting the live DB.
+4. Running queries to validate data and application behavior.
+5. Recording recovery duration, acceptable data loss, and secret management steps.
 
-Docker Compose có thể điều phối dịch vụ, volume và network cho quy trình test restore, nhưng không tự cung cấp backup nhất quán chỉ nhờ khai báo `volumes`.
+Docker Compose can orchestrate services, volumes, and networks for restore testing, yet it does not provide consistent backups merely by declaring `volumes`.
 
-## 13. Cẩn trọng với network, secrets và CI khi kiểm tra volume
+## 13. Caution with Networks, Secrets, and CI When Testing Volumes
 
-### 13.1. Không cần publish PostgreSQL để kiểm tra volume
+### 13.1. No Need to Publish PostgreSQL Ports to Verify Volumes
 
-Trong bài lab, SQL được chạy bằng:
+In the lab, SQL runs via:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, note FROM milestones ORDER BY id;"
 ~~~
 
-Vì lệnh chạy bên trong container `db`, không cần `ports: ["5432:5432"]`. Điều này giúp giảm phạm vi cổng mở ra host trong môi trường phát triển.
+Because the command runs inside the `db` container, `ports: ["5432:5432"]` is unnecessary. This reduces host port exposure in development environments.
 
-Nếu API cần kết nối database, API chỉ cần cùng network phù hợp và dùng hostname `db`, cổng container `5432`. Network và volume giải quyết **hai vấn đề khác nhau**.
+If an API needs to connect to the database, it only needs to share the appropriate network and use hostname `db` and container port `5432`. Networks and volumes solve **two different problems**.
 
-### 13.2. Secret không được dùng làm dữ liệu thử nghiệm bền vững
+### 13.2. Secrets Must Not Be Used as Persistent Test Data
 
-Mật khẩu ở `/run/secrets/db_password` phục vụ xác thực và có vòng đời/cách cấp riêng. Đừng dùng đường dẫn secret làm nơi ghi marker để chứng minh volume. Trong Docker Compose local, secret được cấp từ file theo cơ chế runtime; nó **không phải named volume** `pg_data` và không nhất thiết được quản lý theo cùng quy trình backup.
+The password at `/run/secrets/db_password` serves authentication and has its own lifecycle and delivery mechanism. Never use a secret path to store a marker proving volume persistence. In local Docker Compose, secrets are supplied from files at runtime; they are **not the named volume** `pg_data` and are not necessarily managed under the same backup workflow.
 
-### 13.3. CI cần phép thử có môi trường riêng
+### 13.3. CI Requires Environment-Isolated Persistence Tests
 
-Một bài kiểm thử tích hợp có thể thực hiện:
+An integration test job can run:
 
-1. Tạo Compose project name riêng cho job, ví dụ qua `-p`.
-2. Khởi động DB và chờ healthcheck.
-3. Ghi một marker dữ liệu qua SQL hoặc API.
-4. Lưu ID container và tên volume.
-5. Chạy `up -d --force-recreate`.
-6. Kiểm tra ID thay, volume giữ nguyên và marker còn.
-7. Dọn project theo chính sách test data.
+1. Assign a unique Compose project name for the job, e.g. via `-p`.
+2. Start the DB and wait for the healthcheck.
+3. Write a data marker via SQL or API.
+4. Record container IDs and volume names.
+5. Run `up -d --force-recreate`.
+6. Verify IDs changed, volume names stayed identical, and the marker survived.
+7. Clean up the project according to test-data policy.
 
-Nếu runner CI dùng Docker Engine ephemeral, **không nên kỳ vọng volume còn qua hai job hoặc hai runner khác nhau**. Mục tiêu của test là chứng minh persistence **trong cùng một phiên Engine** qua recreate, không phải giữa các máy khác nhau.
+If CI runners use ephemeral Docker Engines, **do not expect volumes to survive across two jobs or two different runners**. The test proves persistence **within the same Engine session** across recreation, not across machines.
 
-### 13.4. Cẩn trọng với cleanup của CI
+### 13.4. Caution with CI Cleanup
 
-Trên một môi trường test hoàn toàn dùng một lần, pipeline có thể được cấu hình xóa cả named volume sau khi đã thu thập bằng chứng. Tuy nhiên phải xác định đúng project name/Engine và không chạy dọn dẹp lên volume dev hoặc production.
+In a strictly disposable test environment, a pipeline may be configured to delete named volumes once evidence is collected. Still, verify the exact project name and Engine so cleanup never touches dev or production volumes.
 
-Trong pipeline chạy đồng thời, đừng đặt `volumes.<key>.name` chung cho mọi job nếu không có chủ đích chia sẻ state: dùng tên volume theo project mặc định sẽ giảm nguy cơ job nọ dùng nhầm dữ liệu job kia.
+In concurrent pipelines, avoid setting a shared `volumes.<key>.name` across jobs unless state sharing is intended: default project-scoped volume names prevent jobs from colliding on each other's data.
 
-## 14. Checklist trước khi kết luận dữ liệu được giữ qua recreate
+## 14. Checklist Before Concluding Data Survives Recreation
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Dữ liệu ghi vào đâu? | Đường dẫn file/PGDATA đúng mount destination |
-| Volume thuộc loại nào? | `Type` trong container `.Mounts`: `volume` hay `bind` |
-| Volume thực tên gì? | `Name` trong `.Mounts` và `docker volume inspect` |
-| Driver nào quản lý? | `Driver`/`Options` của volume |
-| Đang làm việc trên Engine nào? | `docker context show` |
-| Compose project name có ổn định không? | `name`, `-p` hoặc `COMPOSE_PROJECT_NAME` |
-| Container có được tạo lại thật không? | ID trước/sau **khác** |
-| Volume có được gắn lại đúng không? | `Name` và `Destination` trước/sau **giống** |
-| File marker còn không? | `cat /data/checkpoint.txt` có cùng nội dung |
-| SQL marker còn không? | `SELECT` trên đúng database/schema trả cùng bản ghi |
-| DB đã sẵn sàng chưa? | Healthcheck và truy vấn thành công |
-| Có lệnh xóa volume nào không? | Kiểm tra history/pipeline, đặc biệt `down -v`/`rm`/prune |
-| Có backup/restore plan không? | Bằng chứng backup ngoài volume và restore thử |
-| Có giữ nguyên major version DB không? | Version compatibility và migration plan |
+| Where is data written? | File path / PGDATA matches mount destination |
+| Which volume type is it? | `Type` in container `.Mounts`: `volume` or `bind` |
+| What is the actual volume name? | `Name` in `.Mounts` and `docker volume inspect` |
+| Which driver manages it? | Volume `Driver`/`Options` |
+| Which Engine is active? | `docker context show` |
+| Is the Compose project name stable? | `name`, `-p`, or `COMPOSE_PROJECT_NAME` |
+| Was the container truly recreated? | Before/after IDs **differ** |
+| Was the right volume reattached? | Before/after `Name` and `Destination` **match** |
+| Does the marker file remain? | `cat /data/checkpoint.txt` shows the same content |
+| Does the SQL marker remain? | `SELECT` on the right database/schema returns the same row |
+| Is the DB ready? | Healthcheck and query succeed |
+| Did any volume-deletion command run? | Check history/pipeline, especially `down -v`/`rm`/prune |
+| Is there a backup/restore plan? | Evidence of off-volume backup and restore testing |
+| Was the DB major version kept consistent? | Version compatibility and migration plan |
 
-Nếu tất cả bằng chứng cốt lõi đều đạt, bạn có thể kết luận ở phạm vi thử nghiệm: **container đã được tái tạo và dữ liệu còn trên named volume gắn lại đúng chỗ**.
+If all core evidence checks pass, you can conclude within the scope of the test: **containers were recreated and data remained on the properly reattached named volumes**.
 
-## 15. Câu hỏi và bài tập thực hành
+## 15. Questions and Practical Exercises
 
-**Bài 1 — Phân biệt dữ liệu.** Một container ghi `/tmp/a.txt` và `/data/b.txt`, trong đó `/data` là named volume. Khi chạy `up --force-recreate`, file nào có cơ sở để kỳ vọng vẫn còn? Vì sao?
+**Exercise 1 — Distinguishing Data.** A container writes `/tmp/a.txt` and `/data/b.txt`, where `/data` is a named volume. When running `up --force-recreate`, which file can reasonably be expected to survive? Why?
 
-**Bài 2 — Đọc volume inspect.** Cho metadata có `Name=inventory_pg_data`, `Driver=local`, `Mountpoint=/var/lib/docker/volumes/.../_data` và labels Compose. Những thông tin nào cho biết volume thuộc project? Những thông tin nào **chưa chứng minh** DB đang sử dụng volume?
+**Exercise 2 — Reading `volume inspect`.** Metadata shows `Name=inventory_pg_data`, `Driver=local`, `Mountpoint=/var/lib/docker/volumes/.../_data`, and Compose labels. Which fields indicate the volume belongs to the project? Which fields **do not yet prove** the DB is using the volume?
 
-**Bài 3 — Đọc container inspect.** `.Mounts` của `db` trả `Name=inventory_pg_data`, `Destination=/backup` trong khi PostgreSQL ghi dữ liệu tại `/var/lib/postgresql/data`. Vì sao kết quả `docker volume inspect` vẫn có thể hoàn toàn hợp lệ nhưng DB không bền vững như mong đợi?
+**Exercise 3 — Reading `container inspect`.** `db`'s `.Mounts` reports `Name=inventory_pg_data`, `Destination=/backup` while PostgreSQL writes data at `/var/lib/postgresql/data`. Why can `docker volume inspect` look completely valid yet the DB fails to persist as expected?
 
-**Bài 4 — Thực hành file.** Dựng stack ở mục 6, ghi `/data/checkpoint.txt`, ghi lại container ID, chạy `up -d --force-recreate` rồi kiểm tra ID mới và file còn nội dung cũ.
+**Exercise 4 — File Practice.** Bring up the stack in Section 6, write `/data/checkpoint.txt`, record the container ID, run `up -d --force-recreate`, and verify the new ID differs while the file keeps its old content.
 
-**Bài 5 — Thực hành SQL.** Tạo bảng `milestones`, ghi marker `before-recreate`, recreate service `db` và truy vấn lại. Tại sao phép thử SQL bổ sung bằng chứng mà việc chỉ đọc file trong volume không cung cấp?
+**Exercise 5 — SQL Practice.** Create table `milestones`, write marker `before-recreate`, recreate service `db`, and re-query it. Why does the SQL test provide evidence that simply reading a file in a volume does not?
 
-**Bài 6 — Vòng đời.** So sánh hậu quả của `docker compose restart`, `up --force-recreate`, `down` và `down -v` đối với named volume trong bài. Lệnh nào **có chủ đích xóa volume** và cần tránh khi dữ liệu còn quan trọng?
+**Exercise 6 — Lifecycle.** Compare the effects of `docker compose restart`, `up --force-recreate`, `down`, and `down -v` on the named volumes in this lesson. Which command **intentionally deletes volumes** and must be avoided when data still matters?
 
-**Bài 7 — Project name.** Ban đầu project `inventory_dev` dùng `pg_data`, sau đó chạy với `-p inventory_ci` và thấy DB trống. Hãy nêu lệnh kiểm tra xem volume cũ có còn không và vì sao đổi project name có thể tạo volume mới.
+**Exercise 7 — Project Name.** Project `inventory_dev` originally used `pg_data`, then ran with `-p inventory_ci` and showed an empty DB. List the commands to check whether the old volume still exists and explain why changing the project name creates a new volume.
 
-**Bài 8 — Anonymous volume.** Service khai báo `volumes: ["/state"]` mà không đặt tên nguồn. Vì sao không nên dùng cấu hình này để dựa vào dữ liệu qua nhiều lần `down`/`up`? `--renew-anon-volumes` có ý nghĩa gì?
+**Exercise 8 — Anonymous Volume.** A service declares `volumes: ["/state"]` with no source name. Why should this configuration not be relied on for data across multiple `down`/`up` cycles? What does `--renew-anon-volumes` do?
 
-**Bài 9 — Docker Desktop.** `docker volume inspect` trả `Mountpoint` bên trong Linux VM. Vì sao không nên tìm ngay đường dẫn đó trên host Windows/macOS rồi chỉnh tay file PostgreSQL?
+**Exercise 9 — Docker Desktop.** `docker volume inspect` returns a `Mountpoint` inside the Linux VM. Why should you not try to locate that path on your Windows/macOS host and edit PostgreSQL files by hand?
 
-**Bài 10 — CI.** Thiết kế job kiểm chứng database persistence: khởi động, chờ healthy, ghi marker, lưu IDs/mounts, recreate, truy vấn lại, dọn dẹp. Nêu cách tránh làm ảnh hưởng volume của job khác trên cùng Engine.
+**Exercise 10 — CI.** Design a job verifying database persistence: start, wait for healthy, write marker, save IDs/mounts, recreate, re-query, clean up. Describe how to avoid touching another job's volumes on the same Engine.
 
-**Bài 11 — Backup.** Vì sao một named volume được giữ qua recreate vẫn không phải backup? Đề xuất quy trình sao lưu và kiểm thử restore với PostgreSQL mà không sao chép thô thư mục đang được DB ghi.
+**Exercise 11 — Backup.** Why is a named volume preserved across recreate still not a backup? Propose a PostgreSQL backup and restore-testing workflow that does not raw-copy a live DB directory.
 
-**Bài 12 — External volume.** Cho:
+**Exercise 12 — External Volume.** Given:
 
 ~~~yaml
 volumes:
@@ -1000,12 +1000,12 @@ volumes:
     name: shared_data
 ~~~
 
-Ai chịu trách nhiệm tạo và xóa `shared_data`? `docker compose down -v` có phải cách phù hợp để xóa volume này không? Vì sao không nên cho hai database servers ghi đồng thời vào cùng một data directory?
+Who is responsible for creating and deleting `shared_data`? Is `docker compose down -v` an appropriate way to delete this volume? Why should two database servers never write concurrently to the same data directory?
 
-**Bài 13 — Điều tra sự cố.** Sau nâng cấp image, PostgreSQL không đọc được data directory dù `docker volume ls` vẫn có volume. Liệt kê thứ tự kiểm tra từ Docker context, project name, mount destination, quyền filesystem, database version đến logs; giải thích vì sao không nên xóa volume để “thử lại”.
+**Exercise 13 — Incident Investigation.** After an image upgrade, PostgreSQL cannot read the data directory even though `docker volume ls` still lists the volume. List an investigation order covering Docker context, project name, mount destination, filesystem permissions, database version, and logs; explain why you should not delete the volume to "retry".
 
-**Tiêu chí hoàn thành:** Bạn dùng được `docker volume ls/inspect` và `docker container inspect .Mounts`, chứng minh container ID đổi còn volume Name/Destination và marker dữ liệu được giữ nguyên, phân biệt được `down` với `down -v`, và nhận diện được giới hạn của persistence so với backup/restore.
+**Completion criteria:** you can use `docker volume ls/inspect` and `docker container inspect .Mounts`, prove container IDs changed while volume `Name`/`Destination` and data markers stayed intact, distinguish `down` from `down -v`, and identify the limits of persistence compared to backup/restore.
 
-## Kết luận
+## Conclusion
 
-**Container có thể được thay mới trong khi dữ liệu vẫn còn** vì named volume có vòng đời độc lập với container. Để chứng minh điều đó, đừng chỉ nhìn `running` hay tên volume: hãy đối chiếu **container ID trước/sau**, `.Mounts` của container mới, `docker volume inspect` và một **marker dữ liệu thật** trong file hoặc PostgreSQL. Phân biệt named, anonymous và bind mounts; giữ ổn định project name và đường dẫn dữ liệu; tránh `down -v` khi còn cần dữ liệu. Trong một stack Docker Compose có network, secrets và healthcheck, việc kiểm chứng persistence là bước quan trọng giúp tái tạo môi trường phát triển/kiểm thử tích hợp, nhưng vẫn phải có backup, restore và kế hoạch migration để bảo vệ dữ liệu trước những sự cố vượt ra ngoài vòng đời container.
+**Containers can be replaced while data stays intact** because named volumes have lifecycles independent of containers. To prove this, never look solely at `running` or a volume name: cross-check **before/after container IDs**, `.Mounts` of the new container, `docker volume inspect`, and a **real data marker** in a file or PostgreSQL. Distinguish named, anonymous, and bind mounts; keep project names and data paths consistent; and avoid `down -v` when data must be kept. In a Docker Compose stack with networks, secrets, and healthchecks, verifying persistence is an essential step toward reproducible dev and integration-testing environments, yet backups, restores, and migration plans remain mandatory to protect data against failures beyond container lifecycles.

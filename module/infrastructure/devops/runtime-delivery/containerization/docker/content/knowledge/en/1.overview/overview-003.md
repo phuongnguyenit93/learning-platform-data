@@ -1,73 +1,73 @@
-# Image, container, Dockerfile và registry liên hệ với nhau như thế nào?
+# How Do Images, Containers, Dockerfiles, and Registries Relate to Each Other?
 
-Trong Docker, **Dockerfile mô tả cách tạo image**, **image là gói phần mềm để triển khai**, **container là một phiên bản đang được tạo/chạy từ image**, còn **registry là nơi lưu trữ và phân phối image**. Bốn khái niệm kết nối thành một quy trình xuyên suốt: viết cấu hình đóng gói, build, phân phối, rồi triển khai ứng dụng.
+In Docker, **a Dockerfile describes how to create an image**, **an image is the software package for deployment**, **a container is an instance created/running from an image**, and **a registry is where images are stored and distributed**. These four concepts connect into an end-to-end workflow: writing the packaging definition, building, distributing, and then deploying the application.
 
-Bài này thuộc phần **Tổng quan** của Docker trong mảng DevOps Runtime Delivery và Containerization. Nắm được mối liên hệ này là nền tảng để học Docker Engine, BuildKit, Docker Compose, mạng, volume, tối ưu bản dựng, bảo mật chuỗi cung ứng và xử lý sự cố vận hành.
+This lesson belongs to the **Overview** section of Docker in DevOps Runtime Delivery and Containerization. Grasping this relationship provides the foundation for learning Docker Engine, BuildKit, Docker Compose, networking, volumes, build optimization, supply chain security, and operational troubleshooting.
 
-## 1. Phân biệt bốn thành phần
+## 1. Distinguishing the Four Components
 
-| Thành phần | Bản chất | Vai trò chính | Ví dụ |
+| Component | Nature | Primary role | Example |
 | --- | --- | --- | --- |
-| **Dockerfile** | Tệp văn bản chứa các chỉ thị build | Định nghĩa cách tạo image từ base image, mã nguồn và các bước cài đặt | `FROM nginx:stable-alpine`, `COPY index.html ...` |
-| **Image** | Tập hợp layer filesystem và metadata cấu hình, được xác định theo nội dung | Gói ứng dụng và môi trường cần thiết để tạo container | `demo-web:1.0`, `nginx:stable-alpine` |
-| **Container** | Một instance được tạo từ image, có trạng thái, lớp ghi riêng và cấu hình runtime | Chạy tiến trình của ứng dụng trong môi trường cách ly | Container tên `web-1` đang phục vụ HTTP |
-| **Registry** | Dịch vụ lưu trữ và phân phối image | Cho phép push/pull image giữa môi trường build và triển khai | Docker Hub, GitHub Container Registry, registry riêng |
+| **Dockerfile** | Text file containing build instructions | Defines how to build an image from a base image, source code, and installation steps | `FROM nginx:stable-alpine`, `COPY index.html ...` |
+| **Image** | Collection of filesystem layers and configuration metadata, content-addressed | Packages the application and the environment needed to create a container | `demo-web:1.0`, `nginx:stable-alpine` |
+| **Container** | Instance created from an image, with state, its own writable layer, and runtime config | Runs the application's process in an isolated environment | Container named `web-1` serving HTTP |
+| **Registry** | Service for storing and distributing images | Enables pushing/pulling images between build and deployment environments | Docker Hub, GitHub Container Registry, private registry |
 
-Có thể hình dung **Dockerfile như công thức**, **image như sản phẩm đã đóng gói**, **container như một lần sử dụng sản phẩm**, còn **registry như kho phân phối**. Phép so sánh chỉ để dễ nhớ: container thực tế là một tập hợp tiến trình được Docker Engine quản lý và cách ly bằng những cơ chế của hệ điều hành.
+You can think of a **Dockerfile as a recipe**, an **image as the packaged product**, a **container as one instance of using the product**, and a **registry as the distribution warehouse**. That analogy is only a memory aid: in reality, a container is a set of processes managed and isolated by Docker Engine using OS mechanisms.
 
-Hai ý cần phân biệt ngay từ đầu:
+Two points to distinguish from the start:
 
-- **Dockerfile không phải container**: nó được dùng lúc build. Một image đã tồn tại có thể chạy trên máy khác mà không cần chuyển Dockerfile theo.
-- **Image không phải container**: một image có thể tạo ra nhiều container độc lập. Xóa một container không mặc nhiên xóa image; sửa tệp bên trong container cũng không sửa image gốc.
+- **A Dockerfile is not a container:** it is used at build time. An existing image can run on another machine without transferring the Dockerfile along with it.
+- **An image is not a container:** one image can spawn multiple independent containers. Deleting a container does not automatically delete the image; modifying files inside a container does not modify the underlying image.
 
-## 2. Luồng liên hệ từ mã nguồn đến ứng dụng đang chạy
+## 2. Flow from Source Code to a Running Application
 
 ```mermaid
 flowchart LR
-    A["Mã nguồn + Dockerfile<br/>+ build context"] -->|docker build| B["Builder / BuildKit"]
-    R[("Registry")] -->|"pull base image<br/>khi cần"| B
-    B --> C["Image trên máy build"]
+    A["Source code + Dockerfile<br/>+ build context"] -->|docker build| B["Builder / BuildKit"]
+    R[("Registry")] -->|"pull base image<br/>when needed"| B
+    B --> C["Image on build machine"]
     C -->|"docker tag + docker push"| R
-    R -->|"docker pull"| D["Image trên máy triển khai"]
-    C -->|"docker run"| E["Container cục bộ"]
-    D -->|"docker run"| F["Container triển khai"]
+    R -->|"docker pull"| D["Image on deployment machine"]
+    C -->|"docker run"| E["Local container"]
+    D -->|"docker run"| F["Deployed container"]
 ```
 
-Quy trình thường diễn ra theo các bước:
+The workflow typically proceeds through these steps:
 
-1. **Tác giả viết Dockerfile** và chuẩn bị mã nguồn, dependency, cấu hình cần thiết trong *build context*.
-2. **Builder** (thường sử dụng BuildKit trong Docker hiện đại) đọc Dockerfile, tải base image nếu cần, thực thi các bước build và tạo **image**. Docker CLI gửi yêu cầu qua Docker Engine hoặc builder phù hợp.
-3. **Image nhận tên và tag**, chẳng hạn `demo-web:1.0`. Image có thể nằm ở kho image cục bộ của máy build.
-4. **Người triển khai push image lên registry** để hệ thống CI/CD hoặc máy khác có thể lấy về. Registry lưu các manifest và blob cấu thành image.
-5. **Máy triển khai pull image** từ registry, sau đó tạo và khởi động container bằng `docker run`, Docker Compose hoặc một hệ thống điều phối.
-6. **Docker Engine quản lý container**: filesystem, tiến trình, mạng, giới hạn tài nguyên, mount và vòng đời. Khi ứng dụng được nâng cấp, thường tạo container mới từ image phiên bản mới.
+1. **The author writes a Dockerfile** and prepares the source code, dependencies, and configuration required in the *build context*.
+2. **The builder** (typically using BuildKit in modern Docker) reads the Dockerfile, pulls the base image if needed, executes the build steps, and produces an **image**. The Docker CLI sends the request via Docker Engine or the appropriate builder.
+3. **The image receives a name and tag**, such as `demo-web:1.0`. The image may reside in the build machine's local image store.
+4. **The deployer pushes the image to a registry** so CI/CD systems or other hosts can retrieve it. The registry stores the manifests and blobs that make up the image.
+5. **The deployment host pulls the image** from the registry, then creates and starts containers via `docker run`, Docker Compose, or an orchestrator.
+6. **Docker Engine manages the container:** filesystem, processes, networking, resource limits, mounts, and lifecycle. When upgrading the application, you typically create a new container from a newer image version.
 
-Registry cũng có thể đóng vai trò **nguồn base image** ở bước build: chỉ thị `FROM` có thể yêu cầu Docker tải image nền từ registry. Nếu chạy `docker run` với image chưa có cục bộ, Docker thường tự pull image đó theo pull policy đang dùng.
+A registry can also serve as the **source of the base image** during the build step: the `FROM` instruction can tell Docker to pull a base image from a registry. If you run `docker run` with an image not present locally, Docker typically pulls it automatically according to the active pull policy.
 
-> **Quy tắc cốt lõi:** build tạo **image**; push/pull chuyển **image**; run tạo **container** từ **image**. Registry phân phối image, bản thân registry không thực thi ứng dụng.
+> **Core rule:** build creates an **image**; push/pull transfers an **image**; run creates a **container** from an **image**. The registry distributes images; the registry itself does not execute applications.
 
-## 3. Dockerfile biến đầu vào thành image ra sao?
+## 3. How Does a Dockerfile Turn Inputs into an Image?
 
-Dockerfile là tập hợp các chỉ thị được xử lý theo thứ tự. Một số chỉ thị thường gặp:
+A Dockerfile is a sequence of instructions processed in order. Common instructions include:
 
-| Chỉ thị | Tác dụng |
+| Instruction | Effect |
 | --- | --- |
-| `FROM` | Chọn base image hoặc stage trước đó; là điểm khởi đầu của stage build |
-| `WORKDIR` | Đặt thư mục làm việc cho các chỉ thị liên quan và mặc định của container |
-| `COPY` | Sao chép tệp từ build context hoặc stage khác vào image |
-| `RUN` | Chạy lệnh trong quá trình **build** để tạo filesystem/layer kết quả |
-| `ENV` | Khai báo biến môi trường trong image và mặc định cho container |
-| `CMD` | Cung cấp lệnh/đối số mặc định khi **container chạy**; có thể bị ghi đè |
-| `ENTRYPOINT` | Khai báo chương trình khởi chạy chính của container |
-| `EXPOSE` | Ghi nhận cổng mà ứng dụng dự kiến lắng nghe; **không tự publish cổng ra host** |
+| `FROM` | Selects a base image or earlier stage; starting point of a build stage |
+| `WORKDIR` | Sets the working directory for subsequent instructions and the container default |
+| `COPY` | Copies files from the build context or another stage into the image |
+| `RUN` | Executes commands during the **build** to produce the resulting filesystem/layer |
+| `ENV` | Declares environment variables in the image and defaults for the container |
+| `CMD` | Provides the default command/arguments when the **container runs**; can be overridden |
+| `ENTRYPOINT` | Declares the main executable of the container |
+| `EXPOSE` | Documents the port the application expects to listen on; **does not publish ports to the host** |
 
-Không phải mỗi chỉ thị đều tạo layer filesystem mới. Docker image gồm các lớp filesystem bất biến cùng với metadata như environment, working directory và lệnh chạy mặc định. Các lớp chia sẻ được giúp cache build, tái sử dụng dữ liệu và giảm lượng dữ liệu phải truyền khi push/pull. Khi dùng multi-stage build, chỉ nội dung được đưa vào stage cuối mới đi vào image kết quả.
+Not every instruction creates a new filesystem layer. A Docker image consists of immutable filesystem layers along with metadata such as environment variables, working directory, and default run command. Shared layers enable build caching, data reuse, and reduced transfer volume during push/pull. With multi-stage builds, only the content brought into the final stage ends up in the resulting image.
 
-**Build context** là tập tệp mà builder được phép truy cập từ vị trí truyền vào lệnh build, ví dụ dấu `.` trong `docker build -t demo-web:1.0 .`. Tệp `.dockerignore` giúp loại bỏ nội dung không cần thiết, như `.git`, log hoặc thư mục cache, khỏi context; điều này thường làm build nhanh hơn và hạn chế rò rỉ dữ liệu không cần thiết. Không đưa mật khẩu, token hoặc khóa riêng vào image qua `COPY`, `ARG` hoặc `ENV` như một cách truyền bí mật.
+The **build context** is the set of files the builder is allowed to access from the path passed to the build command—for example, `.` in `docker build -t demo-web:1.0 .`. A `.dockerignore` file excludes unnecessary items such as `.git`, logs, or cache directories from the context; this usually speeds up builds and reduces accidental data leaks. Never bake passwords, tokens, or private keys into an image via `COPY`, `ARG`, or `ENV` as a way to pass secrets.
 
-### Ví dụ: đóng gói một trang HTML bằng Nginx
+### Example: Packaging an HTML Page with Nginx
 
-Giả sử thư mục dự án có hai tệp:
+Suppose a project directory has two files:
 
 ```text
 demo-web/
@@ -75,17 +75,17 @@ demo-web/
 └── index.html
 ```
 
-Nội dung `index.html`:
+Contents of `index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head><meta charset="utf-8"><title>Docker Demo</title></head>
-  <body><h1>Xin chào từ Docker!</h1></body>
+  <body><h1>Hello from Docker!</h1></body>
 </html>
 ```
 
-Nội dung `Dockerfile`:
+Contents of `Dockerfile`:
 
 ```dockerfile
 FROM nginx:stable-alpine
@@ -93,22 +93,22 @@ COPY index.html /usr/share/nginx/html/index.html
 EXPOSE 80
 ```
 
-Giải thích:
+Explanation:
 
-- `FROM` lấy nền Nginx có sẵn, bao gồm web server và cấu hình khởi chạy của image đó.
-- `COPY` thêm trang HTML của ứng dụng vào thư mục Nginx phục vụ mặc định.
-- `EXPOSE 80` mô tả cổng HTTP trong container; việc ánh xạ cổng ra máy chủ diễn ra ở lệnh `docker run -p`.
+- `FROM` uses a prebuilt Nginx base image, including the web server and its startup configuration.
+- `COPY` adds the application's HTML page into the directory Nginx serves by default.
+- `EXPOSE 80` documents the HTTP port inside the container; host port mapping happens in the `docker run -p` command.
 
-Trong thư mục `demo-web`, chạy:
+Inside the `demo-web` directory, run:
 
 ```bash
 docker build -t demo-web:1.0 .
 docker image ls
 ```
 
-Lệnh đầu yêu cầu build từ Dockerfile trong context hiện tại và gắn tên/tag `demo-web:1.0` cho image. Lệnh thứ hai liệt kê image có trên máy. Nếu bản base image đã có sẵn và cache còn hợp lệ, builder có thể tái sử dụng kết quả thay vì tải/build lại.
+The first command builds from the Dockerfile in the current context and assigns the name/tag `demo-web:1.0` to the image. The second lists images on the machine. If the base image is already present and the cache is valid, the builder can reuse cached results rather than re-downloading or rebuilding.
 
-Tiếp theo, tạo container:
+Next, create a container:
 
 ```bash
 docker run -d --name demo-web -p 8080:80 demo-web:1.0
@@ -116,69 +116,69 @@ docker ps
 docker logs demo-web
 ```
 
-- `-d`: chạy ở chế độ detached.
-- `--name demo-web`: đặt tên container dễ tham chiếu.
-- `-p 8080:80`: ánh xạ cổng **8080 của host** đến cổng **80 của container**.
-- `demo-web:1.0`: image dùng làm mẫu để tạo container.
+- `-d`: runs in detached mode.
+- `--name demo-web`: sets an easy-to-reference container name.
+- `-p 8080:80`: maps **host port 8080** to **container port 80**.
+- `demo-web:1.0`: the image used as the template to create the container.
 
-Truy cập `http://localhost:8080` bằng trình duyệt, hoặc thử `curl http://localhost:8080` nếu hệ thống có curl. Trang sẽ trả về dòng **“Xin chào từ Docker!”**, với điều kiện Docker Engine đang hoạt động và cổng 8080 chưa bị chiếm.
+Open `http://localhost:8080` in a browser, or test with `curl http://localhost:8080` if curl is installed. The page returns **"Hello from Docker!"**, provided Docker Engine is running and port 8080 is not already occupied.
 
-Dừng và xóa container sau khi thực hành:
+Stop and remove the container after practicing:
 
 ```bash
 docker stop demo-web
 docker rm demo-web
 ```
 
-Hai lệnh này **không xóa image** `demo-web:1.0`; có thể dùng lại image để tạo container khác. Khi cần xóa image và không còn container tham chiếu đến nó, dùng `docker image rm demo-web:1.0`.
+These two commands **do not delete the image** `demo-web:1.0`; you can reuse it to create another container. When you need to delete an image and no containers reference it, run `docker image rm demo-web:1.0`.
 
-## 4. Một image tạo được nhiều container như thế nào?
+## 4. How Can One Image Spawn Multiple Containers?
 
-Khi Docker tạo container, các lớp filesystem của image được dùng làm nền **chỉ đọc**; container thường có thêm lớp filesystem **có thể ghi** riêng. Docker đồng thời cấu hình tiến trình, namespace, cgroups, network, mount và các tùy chọn runtime. Cơ chế lưu trữ thực tế phụ thuộc storage driver hoặc snapshotter đang dùng.
+When Docker creates a container, the image's filesystem layers serve as a **read-only** foundation; the container typically adds its own **writable** filesystem layer. Docker also configures processes, namespaces, cgroups, networking, mounts, and runtime options. The exact storage mechanism depends on the storage driver or snapshotter in use.
 
-Có thể chạy hai container từ cùng một image:
+You can run two containers from the same image:
 
 ```bash
 docker run -d --name web-a -p 8081:80 demo-web:1.0
 docker run -d --name web-b -p 8082:80 demo-web:1.0
 ```
 
-Cả hai dùng chung dữ liệu image nền nhưng có tiến trình, trạng thái, địa chỉ mạng và lớp ghi riêng. Host không thể ánh xạ hai container đến **cùng một cổng host** 8081 nếu không có thêm cơ chế định tuyến hoặc thay đổi cấu hình; vì thế ví dụ dùng 8081 và 8082.
+Both share the underlying base image data while having separate processes, state, network addresses, and writable layers. A host cannot map two containers to the **exact same host port** 8081 without additional routing or configuration changes; hence the example uses 8081 and 8082.
 
-Nếu bạn sửa tệp trong `web-a`, thay đổi đó không tự xuất hiện trong `web-b` và cũng không cập nhật image `demo-web:1.0`. Những thay đổi chỉ nằm ở lớp ghi của container sẽ mất khi container bị xóa. Dữ liệu cần tồn tại lâu dài, chẳng hạn database hoặc nội dung tải lên, nên đặt trong **Docker volume** hoặc bind mount có thiết kế quyền truy cập phù hợp.
+If you edit a file inside `web-a`, that change does not automatically appear in `web-b`, nor does it update the `demo-web:1.0` image. Changes stored only in a container's writable layer are lost when the container is removed. Persistent data, such as databases or user uploads, should be placed in a **Docker volume** or a bind mount with properly designed access permissions.
 
-Khi sửa Dockerfile hoặc mã nguồn, cần **build lại image** để tạo kết quả mới. Container đang chạy không tự chuyển sang image mới chỉ vì tag `demo-web:1.0` được build lại; thường phải dừng và tái tạo container từ image mong muốn. Đây là cơ sở của các chiến lược triển khai lặp lại và thay thế instance trong DevOps.
+When you modify the Dockerfile or source code, you must **rebuild the image** to create a new artifact. A running container does not automatically switch to a new image simply because the `demo-web:1.0` tag was rebuilt; you generally must stop and recreate the container from the desired image. This is the foundation of repeatable, immutable-instance replacement strategies in DevOps.
 
-Dọn hai container thử nghiệm:
+Clean up the two test containers:
 
 ```bash
 docker stop web-a web-b
 docker rm web-a web-b
 ```
 
-## 5. Registry lưu gì, và image được xác định bằng gì?
+## 5. What Does a Registry Store, and How Is an Image Identified?
 
-Một image có thể được tham chiếu bởi tên có dạng:
+An image can be referenced by a name of the form:
 
 ```text
 [registry-host[:port]/][namespace/]repository[:tag]
 ```
 
-Ví dụ:
+Examples:
 
-- `nginx:stable-alpine`: Docker mặc định tìm trên Docker Hub với namespace ngầm định phù hợp.
-- `ghcr.io/YOUR_NAMESPACE/demo-web:1.0`: một image trong GitHub Container Registry.
-- `registry.example.com/team/demo-web:1.0`: một registry riêng (địa chỉ minh họa).
+- `nginx:stable-alpine`: Docker defaults to searching Docker Hub with the appropriate implicit namespace.
+- `ghcr.io/YOUR_NAMESPACE/demo-web:1.0`: an image in GitHub Container Registry.
+- `registry.example.com/team/demo-web:1.0`: a private registry (illustrative address).
 
-**Repository** nhóm các phiên bản image có cùng tên logic. **Tag** là nhãn thuận tiện như `1.0`, `2026-11-30` hoặc `stable`, nhưng nhãn **có thể được trỏ sang nội dung khác** khi nhà phát hành push lại. Vì thế, tag không bảo đảm mã nguồn và dependency bất biến qua thời gian.
+A **repository** groups image versions sharing the same logical name. A **tag** is a human-friendly label such as `1.0`, `2026-11-30`, or `stable`, but a label **can be repointed to different content** when the publisher pushes again. Therefore, a tag does not guarantee that source code and dependencies remain immutable over time.
 
-**Digest** (thường ở dạng `sha256:...`) là định danh dựa trên nội dung của manifest hoặc image index được tham chiếu. Pull theo `repository@sha256:...` giúp chọn đúng đối tượng đã phát hành, có ích cho tái lập triển khai và kiểm soát chuỗi cung ứng. Cần lưu ý image nhiều kiến trúc CPU có thể dùng một image index trỏ đến các manifest con khác nhau, nên digest của index và digest của manifest theo nền tảng không nhất thiết giống nhau; image ID cục bộ cũng không mặc nhiên bằng registry digest.
+A **digest** (typically formatted `sha256:...`) is a content-based identifier of the referenced manifest or image index. Pulling by `repository@sha256:...` selects the exact published object, which aids deployment reproducibility and supply chain control. Note that multi-architecture images may use an image index pointing to separate child manifests, so the index digest and platform-specific manifest digest are not necessarily identical; a local image ID is also not automatically equal to the registry digest.
 
-Quá trình `docker push` thường chỉ tải các blob/layer còn thiếu lên registry; `docker pull` cũng tận dụng layer có sẵn trên máy. Quy trình này tận dụng tính định danh theo nội dung, tránh truyền lại toàn bộ image trong mọi lần phát hành.
+A `docker push` typically uploads only missing blobs/layers to the registry; `docker pull` similarly reuses layers already present on the machine. This leverages content addressing to avoid transferring the entire image on every release.
 
-### Đưa image của ví dụ lên registry
+### Pushing the Example Image to a Registry
 
-Giả sử bạn có quyền push đến repository `ghcr.io/YOUR_NAMESPACE/demo-web` (thay `YOUR_NAMESPACE` bằng namespace thật), thực hiện:
+Suppose you have push permissions to `ghcr.io/YOUR_NAMESPACE/demo-web` (replace `YOUR_NAMESPACE` with an actual namespace):
 
 ```bash
 docker tag demo-web:1.0 ghcr.io/YOUR_NAMESPACE/demo-web:1.0
@@ -186,22 +186,22 @@ docker login ghcr.io
 docker push ghcr.io/YOUR_NAMESPACE/demo-web:1.0
 ```
 
-- `docker tag` thêm một **tên tham chiếu** cho image có sẵn, không build lại hoặc tạo bản sao đầy đủ.
-- `docker login` xác thực với registry theo phương thức nhà cung cấp hỗ trợ; tài khoản phải có quyền push.
-- `docker push` xuất bản image để nơi khác có thể pull, theo quyền truy cập của repository.
+- `docker tag` adds a **reference name** to an existing image without rebuilding or creating a full copy.
+- `docker login` authenticates to the registry using a provider-supported method; the account must have push permissions.
+- `docker push` publishes the image so others can pull it according to repository access permissions.
 
-Trên một máy đã cài Docker và có quyền pull:
+On any machine with Docker installed and pull permissions:
 
 ```bash
 docker pull ghcr.io/YOUR_NAMESPACE/demo-web:1.0
 docker run -d --name deployed-web -p 8080:80 ghcr.io/YOUR_NAMESPACE/demo-web:1.0
 ```
 
-Máy nhận **không cần Dockerfile hoặc mã nguồn** để tạo container từ image đã phát hành. Với repository private, máy nhận cần xác thực và quyền pull phù hợp. Một image có thể chạy trên nhiều host nếu kiến trúc CPU, hệ điều hành và các yêu cầu runtime tương thích. Cần kiểm tra các cấu hình môi trường, secret, mạng và volume vì image không tự cung cấp mọi dữ liệu của môi trường vận hành.
+The receiving machine **does not need the Dockerfile or source code** to create a container from a published image. For private repositories, the receiving machine needs authentication and appropriate pull permissions. An image can run on multiple hosts provided CPU architecture, operating system, and runtime requirements are compatible. Always verify environment configurations, secrets, networking, and volumes, as an image does not supply all operational environment data on its own.
 
-## 6. Tag, image, container và registry trong một lần cập nhật ứng dụng
+## 6. Tags, Images, Containers, and Registries During an Application Update
 
-Giả sử trang demo được sửa. Một luồng phát hành nên dùng tag gắn với bản build cụ thể:
+Suppose the demo page is modified. A release flow should use a tag tied to the specific build:
 
 ```bash
 docker build -t demo-web:1.1 .
@@ -209,32 +209,32 @@ docker tag demo-web:1.1 ghcr.io/YOUR_NAMESPACE/demo-web:1.1
 docker push ghcr.io/YOUR_NAMESPACE/demo-web:1.1
 ```
 
-Ở môi trường triển khai, pull image `1.1` rồi **tạo container mới** từ nó. Container `1.0` đang chạy vẫn giữ filesystem và tiến trình của instance cũ cho đến khi bị thay thế. Việc cập nhật image trong registry, thay tag hoặc pull bản mới **không tự thay tiến trình bên trong container cũ**.
+In the deployment environment, pull image `1.1` and **create a new container** from it. The running `1.0` container retains the old instance's filesystem and process until replaced. Updating an image in the registry, repointing a tag, or pulling a new version **does not automatically replace the process inside an existing container**.
 
-Trong CI/CD, pipeline thường build → test/scan → gắn tag/digest → push → triển khai và kiểm tra sức khỏe ứng dụng. Docker Compose có thể mô tả nhiều service và hỗ trợ `build:` (build image) hoặc `image:` (chọn image), nhưng Compose cũng dựa trên cùng nguyên tắc: **container được tạo từ image**.
+In CI/CD, pipelines typically build → test/scan → tag/record digest → push → deploy and verify application health. Docker Compose can describe multiple services and supports `build:` (building an image) or `image:` (selecting an image), yet Compose follows the exact same principle: **containers are created from images**.
 
-Để tăng khả năng truy vết và bảo mật khi phát hành:
+To improve traceability and security during releases:
 
-- Ưu tiên tag theo phiên bản/commit và lưu **digest đã triển khai**; cân nhắc triển khai theo digest khi cần khóa chính xác artifact.
-- Cập nhật và kiểm tra lỗ hổng của base image/dependency; image cũ vẫn có thể chứa lỗ hổng dù container chạy bình thường.
-- Dùng multi-stage build và `.dockerignore` để giảm nội dung không cần thiết trong image.
-- Không đóng gói secret vào image; truyền secret bằng cơ chế phù hợp ở build/runtime, hạn chế quyền của container và registry.
-- Phân biệt **artifact image** với **cấu hình runtime** (biến môi trường, cổng, volume, giới hạn CPU/RAM, quyền, network) để điều tra đúng lớp khi có sự cố.
+- Prefer version/commit-based tags and record the **deployed digest**; consider deploying by digest when you need to lock the exact artifact.
+- Update and scan base images/dependencies for vulnerabilities; older images can still harbor vulnerabilities even while containers run normally.
+- Use multi-stage builds and `.dockerignore` to trim unnecessary content from images.
+- Never package secrets into images; pass secrets via appropriate build/runtime mechanisms and restrict container and registry permissions.
+- Distinguish the **image artifact** from **runtime configuration** (environment variables, ports, volumes, CPU/RAM limits, permissions, networks) so incidents can be investigated at the right layer.
 
-## 7. Những nhầm lẫn thường gặp và cách kiểm tra
+## 7. Common Confusions and How to Verify
 
-| Hiện tượng / nhận định | Giải thích chính xác | Kiểm tra gợi ý |
+| Symptom / statement | Accurate explanation | Suggested check |
 | --- | --- | --- |
-| “Có Dockerfile thì ứng dụng đang chạy.” | Dockerfile chỉ mô tả build; phải có image và tạo/khởi động container. | `docker image ls`, `docker ps -a` |
-| “Đổi tag nghĩa là tạo image mới.” | `docker tag` tạo thêm tham chiếu cho image đã có. | `docker image inspect` hai tag và so sánh ID |
-| “Push image sẽ khởi chạy ứng dụng trên registry.” | Registry lưu và phân phối image; runtime trên host mới chạy container. | `docker push`, sau đó kiểm tra `docker ps` trên host triển khai |
-| “Sửa source thì container đang chạy tự đổi.” | Source thay đổi cần build và tái tạo container theo phiên bản mới. | Kiểm tra image/tag mà container tham chiếu với `docker inspect` |
-| “Xóa container làm mất luôn image.” | Container có vòng đời riêng; image thường vẫn tồn tại. | `docker ps -a` và `docker image ls` |
-| “Dữ liệu ghi trong container luôn tồn tại.” | Lớp ghi của container gắn với vòng đời container; volume có vòng đời riêng. | `docker inspect` phần mounts |
-| “EXPOSE 80 mở cổng 80 trên host.” | `EXPOSE` chỉ khai báo metadata; `-p` mới publish cổng. | `docker port demo-web` hoặc `docker ps` |
-| “Tag stable luôn giống hệt qua mọi lần pull.” | Tag có thể bị cập nhật để trỏ sang manifest khác. | Kiểm tra digest khi pull/triển khai |
+| "Having a Dockerfile means the app is running." | A Dockerfile only describes the build; you must build an image and create/start a container. | `docker image ls`, `docker ps -a` |
+| "Changing a tag creates a new image." | `docker tag` creates an additional reference to an existing image. | `docker image inspect` both tags and compare IDs |
+| "Pushing an image starts the app on the registry." | A registry stores and distributes images; a runtime on a host runs containers. | `docker push`, then check `docker ps` on the deployment host |
+| "Editing source code automatically updates the running container." | Source changes require rebuilding and recreating containers from the new version. | Inspect the image/tag referenced by the container with `docker inspect` |
+| "Deleting a container deletes the image too." | Containers have a separate lifecycle; images generally remain intact. | `docker ps -a` and `docker image ls` |
+| "Data written inside a container always persists." | A container's writable layer is tied to the container's lifecycle; volumes have an independent lifecycle. | `docker inspect` mounts section |
+| "EXPOSE 80 opens port 80 on the host." | `EXPOSE` only declares metadata; `-p` publishes the port. | `docker port demo-web` or `docker ps` |
+| "The stable tag is always identical across every pull." | A tag can be updated to point to a different manifest. | Check the digest when pulling/deploying |
 
-Một số lệnh hỗ trợ chẩn đoán:
+Helpful diagnostic commands:
 
 ```bash
 docker image ls
@@ -245,13 +245,13 @@ docker inspect demo-web
 docker logs demo-web
 ```
 
-Trong đó `docker image inspect` cho biết metadata image, `docker history` giúp nhìn các bước/layer lịch sử build, còn `docker inspect` đối với container cung cấp thông tin image tham chiếu, cấu hình mạng, mount và runtime. Lệnh `docker logs` hiển thị output được thu thập qua logging driver phù hợp; không thay thế các hệ thống quan sát chuyên sâu.
+Here, `docker image inspect` shows image metadata, `docker history` shows build step/layer history, and `docker inspect` on a container provides the referenced image, network config, mounts, and runtime details. `docker logs` shows output collected through the configured logging driver; it does not replace dedicated observability systems.
 
-## 8. Tự kiểm tra hiểu biết
+## 8. Comprehension Self-Check
 
-1. Một nhóm build image `api:2.0`, push lên registry, sau đó triển khai trên ba máy. Máy triển khai có cần giữ Dockerfile không? **Không**, nếu đã có quyền lấy image tương thích và cấu hình runtime cần thiết.
-2. Hai container cùng khởi tạo từ `api:2.0` có dùng chung toàn bộ trạng thái? **Không**. Chúng có thể dùng chung các layer image nền, nhưng tiến trình và lớp ghi riêng; chỉ dữ liệu được chủ động chia sẻ qua mount, network hay dịch vụ ngoài mới được chia sẻ.
-3. Nếu `api:latest` bị push lại, container đang chạy từ lần pull trước có lập tức đổi mã ứng dụng? **Không**. Cần triển khai lại từ image mới.
-4. Khi cần biết chính xác mã đã chạy trong production, nên chỉ lưu `api:latest` hay ghi lại digest? **Ghi lại digest** (và metadata build/commit tương ứng) để truy vết đúng artifact.
+1. A team builds `api:2.0`, pushes it to a registry, and deploys it across three servers. Do the deployment servers need to keep the Dockerfile? **No**, provided they have access to pull the compatible image and the required runtime configuration.
+2. Do two containers initialized from `api:2.0` share all state? **No**. They may share underlying image layers, but each has its own processes and writable layer; only data explicitly shared via mounts, networks, or external services is shared.
+3. If `api:latest` is pushed again, does a container already running from a previous pull immediately switch application code? **No**. It must be redeployed from the new image.
+4. When you need to know the exact code running in production, should you record only `api:latest` or record the digest? **Record the digest** (and corresponding build/commit metadata) to trace the exact artifact.
 
-**Mô hình ghi nhớ:** **Dockerfile + build context** → **build bằng Docker/BuildKit** → **image** → **push/pull qua registry** → **run bằng Docker Engine** → **container**. Phân biệt rõ artifact khi build, nơi phân phối và instance khi chạy sẽ giúp bạn thiết kế pipeline, tối ưu dung lượng image và xử lý lỗi triển khai Docker nhất quán.
+**Mental model:** **Dockerfile + build context** → **built with Docker/BuildKit** → **image** → **push/pull via registry** → **run by Docker Engine** → **container**. Clearly distinguishing build artifacts, distribution storage, and runtime instances enables consistent pipeline design, image size optimization, and Docker deployment troubleshooting.

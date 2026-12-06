@@ -1,8 +1,8 @@
-# API key, cookie phiên và bearer token: các cách truyền thông tin truy cập
+# API keys, session cookies, and bearer tokens: ways to transmit access credentials
 
-Một HTTP API có thể nhận thông tin truy cập bằng **API key**, **session cookie** hoặc **Bearer access token**. Ba cơ chế có vẻ giống nhau vì đều khiến client gửi một giá trị bí mật trong request, nhưng chúng khác đáng kể về **ai được nhận diện**, **nơi đặt credential**, **cách cấp và thu hồi**, **hành vi tự động của trình duyệt** và **cách server quyết định quyền**.
+An HTTP API may receive access credentials via an **API key**, a **session cookie**, or a **Bearer access token**. The three mechanisms look similar because all cause the client to send a secret value in the request, yet they differ significantly in **who is identified**, **where the credential is placed**, **how it is issued and revoked**, **automatic browser behavior**, and **how the server decides permissions**.
 
-Chẳng hạn ba request sau có thể đều yêu cầu cùng một tài nguyên, nhưng không nên tự coi chúng tương đương:
+For instance, the following three requests may all ask for the same resource, yet should not be treated as equivalent:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -25,28 +25,28 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 ```
 
-Trong cả ba ví dụ, giá trị đặt giữa `<...>` là **placeholder**, không phải credential hoạt động. Domain `example.test` cũng chỉ dùng để minh họa.
+In all three examples, values inside `<...>` are **placeholders**, not active credentials. The `example.test` domain is also illustrative only.
 
-Bài **“API key, cookie phiên và bearer token: các cách truyền thông tin truy cập”** thuộc chương **Xác thực và phân quyền** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Theo mục tiêu module, ta sẽ đọc toàn bộ hành trình HTTP request–response qua **method, URL, header, body, status code, HTTP version và kết nối**, rồi phân tích hệ quả của **cache, redirect, content negotiation, proxy, CORS và lỗi truyền tải** với từng loại credential.
+The lesson **“API keys, session cookies, and bearer tokens: ways to transmit access credentials”** belongs to the **Authentication and Authorization** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Following the module goals, we trace the full HTTP request–response journey across **method, URL, headers, body, status code, HTTP version, and connections**, then analyze the consequences of **caching, redirects, content negotiation, proxies, CORS, and transport errors** for each credential type.
 
-> **Nguyên tắc xuyên suốt:** Credential cho biết client đang trình bày **bằng chứng truy cập** theo một cơ chế đã thỏa thuận; **server còn phải xác minh credential và kiểm tra quyền trên hành động, tài nguyên, tenant và ngữ cảnh cụ thể**. Việc có API key, cookie hoặc token không tự cho phép đọc mọi bản ghi.
+> **Overarching principle:** A credential indicates that the client is presenting **access proof** under an agreed mechanism; **the server still must verify the credential and check permissions for the specific action, resource, tenant, and context**. Holding an API key, cookie, or token does not automatically permit reading every record.
 
-## 1. Ba cách mang thông tin truy cập khác nhau thế nào?
+## 1. How do the three ways of carrying access credentials differ?
 
-| Tiêu chí | API key | Session cookie | Bearer access token |
+| Criterion | API key | Session cookie | Bearer access token |
 |---|---|---|---|
-| **Vị trí request điển hình** | Header do API quy định như `X-API-Key` | `Cookie: session=...` | `Authorization: Bearer ...` |
-| **Nguồn phát** | Hệ thống quản lý API/key hoặc developer portal | Server ứng dụng sau khi thiết lập phiên | Authorization server/identity platform hoặc cơ chế cấp token |
-| **Thường đại diện cho** | Ứng dụng, dự án, service account, tích hợp | Một phiên người dùng/browser hoặc principal gắn với session | Quyền truy cập của client, service hoặc truy cập thay mặt người dùng |
-| **Lưu trạng thái** | Có thể tra key và policy trên server | Thường tra session store; một số hệ thống dùng cookie chứa dữ liệu được bảo vệ | Có thể là opaque token cần tra cứu, hoặc token tự chứa như JWT |
-| **Vòng đời** | Thường dài hạn hơn, cần rotation/revocation | Hết hạn, logout, thu hồi phiên, rotation ID | Thường có thời hạn và scope/audience; thu hồi tùy kiến trúc |
-| **Browser tự gửi?** | Không mặc định; JavaScript hoặc client phải chủ động đặt header | Có thể tự gửi theo domain/path/SameSite/credentials mode | Không mặc định; ứng dụng phải đặt header |
-| **Mối nguy điển hình** | Rò khóa trong source/frontend/log, khóa quá rộng | CSRF, session fixation/hijacking, cookie scope sai | Đánh cắp/replay token, sai audience, scope quá rộng |
-| **Authorization tài nguyên** | Vẫn bắt buộc nếu API có đối tượng/quyền | Vẫn bắt buộc | Vẫn bắt buộc |
+| **Typical request location** | API-defined header such as `X-API-Key` | `Cookie: session=...` | `Authorization: Bearer ...` |
+| **Issuer** | API/key management system or developer portal | Application server after establishing a session | Authorization server/identity platform or token-issuing mechanism |
+| **Usually represents** | Application, project, service account, integration | A user/browser session or principal bound to a session | Access rights of a client, service, or delegated access on behalf of a user |
+| **State storage** | May look up key and policy on server | Typically looks up a session store; some systems place protected data in cookies | Can be an opaque token requiring lookup, or a self-contained token like JWT |
+| **Lifecycle** | Usually longer-lived, needs rotation/revocation | Expiry, logout, session revocation, ID rotation | Usually time-bounded with scope/audience; revocation depends on architecture |
+| **Sent automatically by browser?** | Not by default; JavaScript or client must explicitly set header | Can be sent automatically per domain/path/SameSite/credentials mode | Not by default; application must set header |
+| **Typical threats** | Key leaked in source/frontend/logs, over-scoped keys | CSRF, session fixation/hijacking, improper cookie scope | Token theft/replay, wrong audience, overly broad scope |
+| **Resource authorization** | Still mandatory if API has objects/permissions | Still mandatory | Still mandatory |
 
-**Đây là các cách triển khai thường gặp, không phải luật cứng.** Ví dụ một API key có thể đại diện cho người dùng cá nhân nếu hệ thống định nghĩa như vậy, hoặc một session cookie có thể chứa dữ liệu được ký/mã hóa thay vì chỉ là ID. Chính **API contract và cách server xác minh** quyết định ý nghĩa thực tế.
+**These are common implementation patterns, not rigid laws.** For instance, an API key can represent an individual user if a system defines it so, or a session cookie can hold signed/encrypted data rather than just an ID. The **API contract and server verification logic** determine actual meaning.
 
-### 1.1. Authentication và authorization vẫn là hai bước
+### 1.1. Authentication and authorization remain two steps
 
 ```text
 Request:
@@ -54,50 +54,50 @@ Request:
   Credential: API key / session cookie / Bearer token
 
 Authentication:
-  Xác minh credential theo đúng cơ chế
-  Thiết lập principal đáng tin
+  Verify credential per the exact mechanism
+  Establish trusted principal
 
 Authorization:
-  principal có quyền orders:write?
-  Có được sửa order 812?
-  Đúng tenant, owner, state và field?
+  Does principal have orders:write?
+  Permitted to edit order 812?
+  Matching tenant, owner, state, and fields?
 
 Response:
-  2xx nếu thành công theo contract
-  401 / 403 / 404 / mã khác nếu không
+  2xx if succeeded per contract
+  401 / 403 / 404 / other code otherwise
 ```
 
-Ví dụ client có Bearer token với scope `orders:read`. Token hợp lệ **không đủ** cho `PATCH` yêu cầu `orders:write`. Tương tự, session cookie hợp lệ của Alice **không** cho phép xem order của Bob ở tenant khác.
+For example, a client holds a Bearer token with scope `orders:read`. A valid token **is insufficient** for a `PATCH` requiring `orders:write`. Similarly, Alice's valid session cookie **does not** permit viewing Bob's order in another tenant.
 
-### 1.2. Ai là principal?
+### 1.2. Who is the principal?
 
-**Principal** có thể là end user, application, service account hoặc một chủ thể được hệ thống xác minh. Đặc biệt:
+A **principal** can be an end user, application, service account, or system-verified subject. Specifically:
 
-- API key thường xác định **client ứng dụng** hoặc một tích hợp; không nhất thiết xác định user đang bấm nút.
-- Cookie phiên thường liên kết tới **session**, có thể lưu principal và mức xác thực của người dùng.
-- Access token có thể đại diện cho **ứng dụng** trong luồng service-to-service, không phải lúc nào cũng có người dùng cuối.
+- An API key typically identifies an **application client** or integration; it does not necessarily identify the human clicking a button.
+- A session cookie typically links to a **session**, which can store the user's principal and authentication level.
+- An access token can represent an **application** in service-to-service flows, not always an end user.
 
-Không lấy `userId`, `role` hay `tenantId` từ query/body hoặc custom header do bên ngoài tự khai rồi coi đó là principal đã xác thực.
+Never extract `userId`, `role`, or `tenantId` from query/body or self-declared external custom headers and treat them as an authenticated principal.
 
-## 2. Nơi đặt credential và vai trò của HTTP
+## 2. Where credentials live and HTTP's role
 
-HTTP không có một “header chứa mọi loại secret” với ý nghĩa chung. Mỗi cách truyền có quy tắc riêng:
+HTTP has no generic “header for every secret.” Each transport mechanism follows its own rules:
 
-| Header/địa điểm | Ai gửi? | Mục đích |
+| Header/location | Who sends it? | Purpose |
 |---|---|---|
-| `X-API-Key` (ví dụ) | Client trong request | Khóa API theo contract riêng; không phải header auth tiêu chuẩn của HTTP |
-| `Authorization` | Client trong request | Credentials cho origin theo authentication scheme |
-| `Cookie` | Client/browser trong request | Gửi các cặp tên/giá trị cookie trong phạm vi phù hợp |
-| `Set-Cookie` | Server trong response | Đặt/sửa/xóa cookie ở client |
-| `WWW-Authenticate` | Server trong response | HTTP authentication challenge, đặc biệt trên `401` |
-| `Proxy-Authorization` | Client tới forward proxy | Credential cho proxy, khác origin |
-| `Proxy-Authenticate` | Proxy trong response | Challenge của proxy đi với `407` |
+| `X-API-Key` (example) | Client in request | API key per custom contract; not a standard HTTP auth header |
+| `Authorization` | Client in request | Origin credentials under an authentication scheme |
+| `Cookie` | Client/browser in request | Sends matching cookie name/value pairs within scope |
+| `Set-Cookie` | Server in response | Sets/modifies/deletes cookies on client |
+| `WWW-Authenticate` | Server in response | HTTP authentication challenge, especially on `401` |
+| `Proxy-Authorization` | Client to forward proxy | Credentials for the proxy, distinct from origin |
+| `Proxy-Authenticate` | Proxy in response | Proxy challenge paired with `407` |
 
-Đừng nhầm `Authorization` request với **quyết định phân quyền** ở server. Trường đó chỉ mang một credential theo cơ chế xác thực.
+Do not confuse the `Authorization` request header with **server-side authorization decisions**. That field merely carries credentials under an authentication scheme.
 
-### 2.1. Không đưa bí mật vào URL cho tiện
+### 2.1. Do not put secrets into URLs for convenience
 
-Tránh các request như:
+Avoid requests like:
 
 ```http
 GET /v1/orders/812?api_key=<API_KEY> HTTP/1.1
@@ -111,21 +111,21 @@ Host: api.example.test
 
 ```
 
-URL dễ đi vào **browser history, access log, telemetry, analytics, cache key, URL được copy hoặc hệ thống theo dõi**. TLS bảo vệ nội dung trên đường truyền, nhưng không xóa bí mật đã được ghi vào log ở endpoint/proxy. Có những giao thức hoặc API legacy cho phép query token trong ngữ cảnh hạn chế; **đừng xem chúng là mặc định an toàn**.
+URLs easily land in **browser history, access logs, telemetry, analytics, cache keys, copied links, or monitoring tools**. TLS protects payloads in transit, yet does not erase secrets already logged at endpoints/proxies. Certain protocols or legacy APIs permit query tokens in constrained contexts; **do not treat them as safe by default**.
 
-### 2.2. Body cũng không mặc nhiên là nơi an toàn hơn
+### 2.2. Request bodies are not automatically safer either
 
-Không tự chuyển token sang JSON body như:
+Do not arbitrarily move tokens into JSON bodies like:
 
 ```json
 {"token":"<ACCESS_TOKEN>","orderId":812}
 ```
 
-rồi cho rằng đã triển khai Bearer theo HTTP authentication. Bearer usage có các phương thức được quy định và hạn chế; **phải tuân thủ contract**. Body cũng có thể bị ghi log hoặc lưu trong telemetry. Với GET, body không phải cách vận chuyển credentials được thiết kế chung cho mọi API.
+and claim to have implemented standard HTTP Bearer authentication. Bearer usage specifies defined methods and constraints; **follow the contract**. Bodies can also be logged or captured by telemetry. For GET, request bodies are not a universally supported credential transport.
 
-### 2.3. HTTP version không thay cơ chế
+### 2.3. HTTP versions do not change the mechanism
 
-Trong HTTP/1.1, headers thường được minh họa bằng các dòng văn bản. Trong HTTP/2 và HTTP/3, header fields được đóng gói thành header blocks và tên header trên wire được viết thường, nhưng ngữ nghĩa không đổi:
+In HTTP/1.1, headers are commonly shown as text lines. In HTTP/2 and HTTP/3, header fields are packed into header blocks and wire header names are lowercase, yet semantics do not change:
 
 ```text
 HTTP/1.1: Authorization: Bearer <TOKEN>
@@ -133,13 +133,13 @@ HTTP/2:   authorization: Bearer <TOKEN>
 HTTP/3:   authorization: Bearer <TOKEN>
 ```
 
-Tên HTTP header không phân biệt hoa/thường, **giá trị secret không được tự ý đổi hoa/thường**. HTTP/2/3 không tự khắc phục lỗi API key bị hard-code hay token bị ghi log.
+HTTP header names are case-insensitive; **secret values must never be arbitrarily case-changed**. HTTP/2/3 does not fix hard-coded API keys or logged tokens.
 
-## 3. API key: khóa ứng dụng theo contract của API
+## 3. API keys: application keys per the API contract
 
-**API key** thường là một giá trị đủ khó đoán được server cấp cho một ứng dụng hoặc một tích hợp. Client trình bày khóa ở nơi API quy định và server **tra cứu/xác minh khóa cùng chính sách**.
+An **API key** is typically an unpredictable value issued by a server to an application or integration. The client presents the key where specified by the API, and the server **looks up/verifies the key alongside policies**.
 
-Ví dụ custom header:
+Custom header example:
 
 ```http
 GET /v1/usage HTTP/1.1
@@ -149,89 +149,89 @@ Accept: application/json
 
 ```
 
-Tên `X-API-Key` chỉ là **quy ước**. Có API dùng `Api-Key`, `x-api-key`, header riêng khác, hoặc:
+The name `X-API-Key` is only a **convention**. APIs may use `Api-Key`, `x-api-key`, another custom header, or:
 
 ```http
 Authorization: ApiKey <API_KEY>
 ```
 
-Ví dụ sau chỉ có ý nghĩa khi API **công bố và triển khai scheme ApiKey**. HTTP không mặc định định nghĩa một scheme `ApiKey` phổ quát. **Không tự đổi** từ `X-API-Key` sang `Authorization: Bearer` trừ khi contract xác nhận khóa ấy thực sự là Bearer credential.
+The latter example is meaningful only when the API **publishes and implements an ApiKey scheme**. HTTP does not define a universal `ApiKey` scheme by default. **Do not convert** `X-API-Key` to `Authorization: Bearer` unless the contract confirms the key is genuinely a Bearer credential.
 
-### 3.1. API key thường chứng minh điều gì?
+### 3.1. What does an API key usually prove?
 
-Một key có thể giúp server biết:
+A key can tell the server:
 
-- Ứng dụng nào đang gọi.
-- Chính sách quota/rate limit hoặc billing nào áp dụng.
-- Service account hay project nào đã được cấp quyền.
-- Những API products/endpoint nào key được phép sử dụng.
-- Key đã hết hạn, bị khóa, xoay vòng hay chưa.
+- Which application is calling.
+- Which quota/rate-limit or billing policy applies.
+- Which service account or project was authorized.
+- Which API products/endpoints the key may call.
+- Whether the key is expired, disabled, or rotated.
 
-**API key không nhất thiết chứng minh danh tính người dùng cuối.** Ví dụ website có cùng API key cho mọi người dùng thì server không thể suy ra ai đang sở hữu order 812 chỉ từ key đó.
+**An API key does not necessarily prove end-user identity.** For example, if a website uses one API key across all users, the server cannot infer who owns order 812 from that key alone.
 
-### 3.2. Tra cứu và xác minh key trên server
+### 3.2. Looking up and verifying keys on the server
 
-Luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 sequenceDiagram
-    participant C as Client tích hợp
+    participant C as Integration Client
     participant G as API Gateway
     participant S as Orders API
     C->>G: GET /v1/orders/812 + X-API-Key
-    Note over G: Kiểm tra key, trạng thái, quota, audience/policy nếu có
-    G->>S: Chuyển context client đã xác minh qua trust boundary
-    Note over S: Kiểm tra action + object + tenant
-    S-->>G: 200 / 403 / 404 hoặc kết quả khác
+    Note over G: Check key, state, quota, audience/policy if any
+    G->>S: Forward verified client context across trust boundary
+    Note over S: Check action + object + tenant
+    S-->>G: 200 / 403 / 404 or other outcome
     G-->>C: HTTP response
 ```
 
-Gateway có thể kiểm tra key nhưng không biết order 812 thuộc tenant nào. **Origin vẫn cần chính sách theo object** nếu có dữ liệu/tác vụ riêng tư.
+The gateway can verify the key yet not know which tenant owns order 812. **The origin still needs object-level policies** when private data/operations are involved.
 
-### 3.3. Phát hành, giới hạn và rotation API key
+### 3.3. Issuing, scoping, and rotating API keys
 
-Một vòng đời quản lý key phù hợp nên có:
+A sound key management lifecycle should include:
 
-1. **Tạo key khó đoán** bằng nguồn ngẫu nhiên mật mã an toàn, không dùng username hoặc số tăng dần.
-2. **Gắn key vào đúng client/project/service** cùng phạm vi và môi trường.
-3. **Chỉ hiển thị bí mật khi cần**; lưu tại secret manager hoặc nơi quản lý credential phù hợp.
-4. **Không lưu plaintext ngoài nhu cầu**; có thể lưu hash/verifier của key khi thiết kế cho phép, tương tự xử lý secret.
-5. **Cấp quyền tối thiểu** và quota; key dùng để đọc không mặc nhiên có quyền xóa.
-6. **Rotate** qua quy trình phát hành key mới, chuyển client, thu hồi key cũ; tránh gián đoạn khi rollout.
-7. **Thu hồi ngay khi nghi ngờ lộ** và kiểm tra những hệ thống có thể vẫn cache kết quả xác minh.
-8. **Audit** việc sử dụng theo ID/key prefix không nhạy cảm, không ghi nguyên key vào log.
+1. **Generate unpredictable keys** using a cryptographically secure random source, never usernames or sequential integers.
+2. **Bind keys to the right client/project/service** with explicit scope and environment.
+3. **Display secrets only when needed**; store them in a secret manager or proper credential store.
+4. **Avoid storing plaintext unnecessarily**; store a key hash/verifier where design allows, similar to handling secrets.
+5. **Grant least privilege** and quotas; read-only keys must not implicitly have delete rights.
+6. **Rotate** via issuing a new key, migrating clients, and revoking the old key without disrupting rollouts.
+7. **Revoke immediately upon suspected exposure** and check systems that may cache verification results.
+8. **Audit** usage via non-sensitive IDs/key prefixes without logging raw keys.
 
-API key **không phải password hash**. Việc lưu một giá trị hash của key tại server là một quyết định bảo mật, không làm key trên client trở nên công khai được.
+An API key **is not a password hash**. Storing a hashed representation of the key on the server is a security choice; it does not make client-side keys safe to expose publicly.
 
-### 3.4. API key trong frontend có thật sự là bí mật?
+### 3.4. Is an API key in the frontend truly a secret?
 
-Một API key nằm trong JavaScript bundle hoặc HTML tải xuống trình duyệt **có thể được người dùng và bên khác xem**. Vì vậy không được coi key đó là secret bảo vệ tài nguyên nhạy cảm. Một số public client keys chỉ dùng để nhận diện project/quota và được kết hợp với **origin restrictions, policy và các kiểm soát khác**, nhưng bản thân chúng **không xác thực được user**.
+An API key inside a JavaScript bundle or HTML downloaded to a browser **can be inspected by users and third parties**. Therefore, never treat such a key as a secret protecting sensitive resources. Some public client keys exist solely for project/quota identification combined with **origin restrictions, policies, and other controls**, yet by themselves **they do not authenticate users**.
 
-Nếu API key cần giữ bí mật, nên đặt nó ở backend/BFF đáng tin thay vì gửi tới browser:
+If an API key must stay secret, keep it on a trusted backend/BFF rather than shipping it to browsers:
 
 ```text
 Browser -> Backend/BFF -> Third-party API
                    |
-                   +-- API key được quản lý phía server
+                   +-- Server-managed API key
 ```
 
-Backend vẫn phải kiểm tra quyền người dùng trước khi dùng key thay mặt người đó. Không xây một proxy “ai cũng gọi được” chỉ vì key không xuất hiện ở frontend.
+The backend must still verify user permissions before invoking the key on the user's behalf. Never build an “anyone can call” proxy just because the key is absent from the frontend.
 
-### 3.5. API key hết hạn hoặc không hợp lệ trả mã gì?
+### 3.5. What status does an expired or invalid API key return?
 
-**Không có một status duy nhất được HTTP chuẩn hóa cho mọi custom API key header**. Một API có thể dùng `401` khi thiếu/sai credential, `403` khi key đã được nhận diện nhưng bị chặn/không đủ quyền, hoặc mã khác theo contract.
+**HTTP standardizes no single status across all custom API key headers.** An API may return `401` for missing/invalid credentials, `403` when a recognized key is blocked/under-privileged, or another code per contract.
 
-Nếu endpoint áp dụng **HTTP authentication framework** và trả `401`, response phải có `WWW-Authenticate` challenge phù hợp. Nhưng custom header `X-API-Key` **không tự trở thành một scheme có challenge chuẩn**. Thiết kế rõ contract để client không đoán hành vi từ tên key.
+If an endpoint applies the **HTTP authentication framework** and returns `401`, the response must include a suitable `WWW-Authenticate` challenge. However, a custom `X-API-Key` header **does not automatically become a scheme with a standard challenge**. Document the contract clearly so clients never guess behavior from header names.
 
-### 3.6. Quota không đồng nghĩa quyền
+### 3.6. Quota is not permission
 
-Một API key hợp lệ nhưng vượt quota thường có thể gặp `429 Too Many Requests` và `Retry-After` khi phù hợp. Nó **không chứng minh** caller bị thiếu quyền đọc dữ liệu; ngược lại, còn quota không có nghĩa key đủ quyền cho mọi endpoint.
+A valid API key exceeding its quota often hits `429 Too Many Requests` with `Retry-After` when applicable. That **does not mean** the caller lacks data-read permission; conversely, remaining quota does not mean the key has permission on every endpoint.
 
-## 4. Session cookie: trình duyệt mang định danh phiên
+## 4. Session cookies: browsers carrying session identifiers
 
-Với **session-based authentication**, server thường tạo một phiên sau khi người dùng đăng nhập thành công và gửi một cookie trong response. Browser lưu cookie theo quy tắc của mình rồi đính kèm nó trong các request đủ điều kiện.
+With **session-based authentication**, servers typically create a session upon successful login and send a cookie in the response. The browser stores the cookie under its rules and attaches it to eligible requests.
 
-Một response đăng nhập thành công minh họa:
+Illustrative successful login response:
 
 ```http
 HTTP/1.1 200 OK
@@ -242,7 +242,7 @@ Set-Cookie: __Host-session=<RANDOM_SESSION_ID>; Path=/; Secure; HttpOnly; SameSi
 {"authenticated":true}
 ```
 
-Request sau đó:
+Subsequent request:
 
 ```http
 GET /v1/account HTTP/1.1
@@ -252,11 +252,11 @@ Accept: application/json
 
 ```
 
-**`Set-Cookie` là response header** dùng để tạo/cập nhật cookie. **`Cookie` là request header** gửi tên và giá trị cookie hiện có. Browser không gửi các thuộc tính `Secure`, `HttpOnly`, `SameSite` hay `Path` trong request `Cookie`; chúng là **quy tắc lưu/gửi** được áp dụng ở phía client.
+**`Set-Cookie` is a response header** used to create/update cookies. **`Cookie` is a request header** sending existing cookie names and values. Browsers do not send `Secure`, `HttpOnly`, `SameSite`, or `Path` attributes inside the `Cookie` request header; those are **client-side storage/sending rules**.
 
-### 4.1. Session ID là gì?
+### 4.1. What is a Session ID?
 
-Trong cách triển khai stateful phổ biến:
+In a common stateful setup:
 
 ```text
 Cookie:
@@ -269,92 +269,92 @@ Server session store:
              -> security context
 
 Resource policy:
-  Alice có được GET /v1/orders/812 không?
+  May Alice GET /v1/orders/812 ?
 ```
 
-Session ID cần đủ **ngẫu nhiên, khó đoán**, được liên kết với trạng thái do server quản lý. Không dùng chuỗi `alice:admin`, số thứ tự tăng dần hoặc Base64 của email làm session ID.
+Session IDs must be **random and unpredictable**, linked to server-managed state. Never use `alice:admin`, sequential integers, or Base64 of an email as a session ID.
 
-**Cookie không phải session store**: cookie là cơ chế HTTP/browser để vận chuyển một cặp name/value. Một ứng dụng cũng có thể đặt token có cấu trúc trong cookie (chẳng hạn dữ liệu được ký/mã hóa); khi đó nó phải xác minh token và tuân thủ đầy đủ quy tắc cookie/session của kiến trúc đó.
+**A cookie is not a session store**: cookies are an HTTP/browser transport for name/value pairs. An application may also store structured tokens inside cookies (such as signed/encrypted data); in that case, it must verify the token and enforce all cookie/session rules of that architecture.
 
-### 4.2. Các thuộc tính Set-Cookie và giới hạn của chúng
+### 4.2. Set-Cookie attributes and their limits
 
-| Thuộc tính | Cách hiểu đúng | Không giải quyết điều gì? |
+| Attribute | Accurate understanding | What it does NOT solve |
 |---|---|---|
-| **`Secure`** | Hạn chế gửi cookie trên kết nối không an toàn theo quy tắc user agent | Không ngăn rò sau khi TLS terminate hoặc qua logs |
-| **`HttpOnly`** | Ngăn JavaScript đọc cookie qua `document.cookie` | Không ngăn browser **gửi** cookie và không tự chặn CSRF |
-| **`SameSite=Lax`** | Hạn chế nhiều trường hợp gửi cookie cross-site; cho phép một số top-level navigation theo quy tắc | Không thay thế mọi cơ chế CSRF |
-| **`SameSite=Strict`** | Hạn chế gửi cookie chặt hơn trong ngữ cảnh cross-site | Có thể ảnh hưởng trải nghiệm navigation/login |
-| **`SameSite=None`** | Cho phép sử dụng cookie trong các ngữ cảnh cross-site theo chính sách browser; trình duyệt hiện đại yêu cầu `Secure` | Không bảo đảm third-party cookies luôn được phép |
-| **`Path`** | Giới hạn đường dẫn mà browser gửi cookie | Không phải một ranh giới authorization đáng tin |
-| **`Domain`** | Giới hạn host/domain scope; vắng thuộc tính thường tạo host-only cookie | Không nên mở rộng sang mọi subdomain nếu không cần |
-| **`Max-Age`/`Expires`** | Quản lý thời gian lưu cookie ở client | Không thay thế expiration/revocation tại server |
+| **`Secure`** | Restricts sending cookies over insecure connections per user-agent rules | Does not prevent leaks after TLS termination or via logs |
+| **`HttpOnly`** | Prevents JavaScript from reading cookies via `document.cookie` | Does not prevent browsers from **sending** cookies and does not block CSRF |
+| **`SameSite=Lax`** | Restricts many cross-site cookie sends; allows certain top-level navigations per rules | Does not replace all CSRF defenses |
+| **`SameSite=Strict`** | Restricts cross-site cookie sending more strictly | Can impact navigation/login UX |
+| **`SameSite=None`** | Allows cookies in cross-site contexts per browser policy; modern browsers require `Secure` | Does not guarantee third-party cookies are always permitted |
+| **`Path`** | Limits URL path prefix where browsers send the cookie | Not a reliable authorization boundary |
+| **`Domain`** | Limits host/domain scope; omitting it creates a host-only cookie | Should not widen across all subdomains unnecessarily |
+| **`Max-Age`/`Expires`** | Governs client-side cookie retention duration | Does not replace server-side expiration/revocation |
 
-**Site khác origin:** hai subdomain có thể khác origin nhưng cùng site theo quy tắc schemeful same-site. Vì vậy **SameSite và CORS không phải hai tên của cùng cơ chế**. CORS giới hạn JavaScript đọc/cấp quyền cross-origin theo response, còn SameSite ảnh hưởng việc browser gửi cookie trong ngữ cảnh site.
+**Site differs from origin:** two subdomains may be different origins yet belong to the same site under schemeful same-site rules. Thus **SameSite and CORS are not two names for the same mechanism**. CORS limits JavaScript from reading/issuing cross-origin responses, whereas SameSite governs whether browsers attach cookies in site contexts.
 
-### 4.3. Prefix __Host- để giảm phạm vi cookie
+### 4.3. The `__Host-` prefix to narrow cookie scope
 
-Ví dụ tên `__Host-session` dùng prefix được các browser hỗ trợ áp dụng quy tắc chặt hơn:
+For example, `__Host-session` uses a prefix enforced by supporting browsers with stricter rules:
 
 ```http
 Set-Cookie: __Host-session=<SESSION_ID>; Secure; Path=/; HttpOnly; SameSite=Lax
 ```
 
-Đối với `__Host-`, cookie phải dùng `Secure`, `Path=/` và **không có thuộc tính Domain**. Nhờ đó cookie là host-only và tránh một số lỗi phạm vi cookie từ subdomain. Prefix là **biện pháp tăng cường**, không thay thế bảo vệ session, TLS hoặc authorization.
+For `__Host-`, the cookie must set `Secure`, `Path=/`, and **omit the Domain attribute**. This ensures the cookie is host-only and avoids certain subdomain cookie-scoping bugs. Prefixes are **defense-in-depth**, not replacements for session protection, TLS, or authorization.
 
-Đừng chỉ copy prefix vào tên rồi thêm `Domain=.example.test`: cấu hình này không thỏa ràng buộc của `__Host-`.
+Never copy the prefix into the name while adding `Domain=.example.test`: that configuration violates `__Host-` constraints.
 
-### 4.4. Nhiều cookie và tên trùng
+### 4.4. Multiple cookies and duplicate names
 
-Request có thể chứa nhiều cặp cookie:
+Requests can carry multiple cookie pairs:
 
 ```http
 Cookie: theme=dark; __Host-session=<SESSION_ID>; locale=vi
 ```
 
-Client không tự gửi thông tin `SameSite` của từng cookie trong header. Server phải dùng cookie parser đáng tin, xác định đúng tên session, và xử lý các trường hợp tên trùng/path/domain mơ hồ một cách an toàn.
+Clients do not transmit `SameSite` metadata per cookie in headers. Servers must use a reliable cookie parser, identify the right session name, and handle duplicate-name/path/domain ambiguity safely.
 
-Trong response, nhiều cookie thường được đặt bằng **nhiều trường `Set-Cookie` riêng biệt**:
+In responses, multiple cookies are typically set using **multiple separate `Set-Cookie` fields**:
 
 ```http
 Set-Cookie: __Host-session=<SESSION_ID>; Path=/; Secure; HttpOnly; SameSite=Lax
-Set-Cookie: locale=vi; Path=/; Secure; SameSite=Lax
+Set-Cookie: locale=vi; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Không gộp mọi `Set-Cookie` thành một trường dùng dấu phẩy đơn giản: cú pháp cookie, đặc biệt `Expires`, có thể chứa dấu phẩy; thư viện HTTP cần xử lý đúng semantics.
+Never merge multiple `Set-Cookie` headers into a single comma-joined field: cookie syntax—especially `Expires`—contains commas; HTTP libraries must preserve exact semantics.
 
-## 5. Vòng đời session: đăng nhập, dùng, làm mới và đăng xuất
+## 5. Session lifecycle: login, usage, renewal, and logout
 
-Session-based login là một quy trình ứng dụng; **HTTP Cookie chỉ vận chuyển trạng thái cần thiết**, không tự định nghĩa toàn bộ quy trình authentication.
+Session-based login is an application workflow; **HTTP cookies merely transport necessary state** and do not define the entire authentication workflow.
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant A as Web Application
     participant ST as Session Store
-    B->>A: POST /login + thông tin đăng nhập qua TLS
-    Note over A: Xác minh credential và chính sách login
-    A->>ST: Tạo session ID ngẫu nhiên gắn với principal
-    ST-->>A: Session mới
+    B->>A: POST /login + credentials over TLS
+    Note over A: Verify credentials and login policy
+    A->>ST: Create random session ID bound to principal
+    ST-->>A: New session
     A-->>B: 200/303 + Set-Cookie: __Host-session=...
     B->>A: GET /account + Cookie: __Host-session=...
-    A->>ST: Tra session, hết hạn, trạng thái tài khoản
-    ST-->>A: principal hợp lệ
-    Note over A: Kiểm tra quyền trên tài nguyên
-    A-->>B: 200 hoặc 403/404 theo policy
-    B->>A: POST /logout + Cookie + CSRF protection khi cần
+    A->>ST: Look up session, expiry, account state
+    ST-->>A: Valid principal
+    Note over A: Check resource permissions
+    A-->>B: 200 or 403/404 per policy
+    B->>A: POST /logout + Cookie + CSRF protection when needed
     A->>ST: Invalidate session
     A-->>B: Set-Cookie: __Host-session=; Max-Age=0; ...
 ```
 
-### 5.1. Session fixation và rotation ID
+### 5.1. Session fixation and ID rotation
 
-**Session fixation** xảy ra nếu kẻ tấn công có thể ép client dùng một session ID đã biết và server giữ nguyên ID đó sau khi người dùng đăng nhập. Bảo vệ thường gồm **tạo/đổi session ID khi nâng mức xác thực** (ví dụ sau login, step-up), và không chấp nhận session ID do attacker áp đặt từ nguồn không tin cậy.
+**Session fixation** happens if an attacker can force a client to use a known session ID and the server preserves that ID after user login. Protections typically include **regenerating/rotating the session ID upon authentication elevation** (e.g., after login or step-up) and rejecting attacker-supplied session IDs from untrusted sources.
 
-Không dùng session ID liên tục vô hạn chỉ vì browser chưa đóng tab; hãy áp dụng **idle timeout, absolute lifetime, revocation** và policy theo mức độ nhạy cảm.
+Never let a session ID live indefinitely just because a browser tab stays open; enforce **idle timeouts, absolute lifetimes, revocation**, and sensitivity-appropriate policies.
 
-### 5.2. Đăng xuất cần cả server và client
+### 5.2. Logout requires both server and client
 
-Ví dụ xóa cookie phía client:
+Example of clearing a client-side cookie:
 
 ```http
 HTTP/1.1 204 No Content
@@ -363,13 +363,13 @@ Cache-Control: no-store
 
 ```
 
-Để browser xóa đúng cookie, cần khớp các thuộc tính scope quan trọng như **name, Path, Domain** (nếu đã có Domain). Nhưng chỉ xóa cookie phía browser **chưa đủ**: session ID bị sao chép trước đó vẫn có thể được dùng nếu server không thu hồi phiên.
+For the browser to delete the right cookie, key scope attributes must match: **name, Path, Domain** (if Domain was set). Yet clearing the browser cookie alone **is not enough**: a previously copied session ID can still be used if the server fails to revoke the session.
 
-### 5.3. CSRF: vì sao cookie tự động gửi vừa tiện vừa có rủi ro?
+### 5.3. CSRF: why automatically sent cookies are both convenient and risky
 
-Khi browser tự gắn cookie cho một request phù hợp, một website không đáng tin có thể cố khiến browser gửi **request thay đổi trạng thái** thay mặt người dùng. Đó là nhóm rủi ro **Cross-Site Request Forgery (CSRF)**.
+When browsers attach matching cookies automatically, an untrusted website may try to trick the browser into sending **state-changing requests** on the user's behalf. That is the **Cross-Site Request Forgery (CSRF)** threat class.
 
-Ví dụ một ứng dụng không nên cho phép thay email chỉ dựa trên việc cookie tồn tại:
+For example, an app must not allow changing an email solely because a cookie is present:
 
 ```http
 POST /v1/profile/change-email HTTP/1.1
@@ -380,37 +380,37 @@ Content-Type: application/x-www-form-urlencoded
 email=new%40example.test
 ```
 
-Những lớp bảo vệ thường được kết hợp:
+Commonly combined defensive layers:
 
-- **CSRF token** ngẫu nhiên, ràng buộc phiên hoặc theo thiết kế đã kiểm chứng.
-- Kiểm tra `Origin` (và `Referer` khi thích hợp) cho các request ghi.
-- `SameSite` theo mô hình navigation và SSO/cross-site cần hỗ trợ.
-- Không dùng `GET` để thực hiện hành động có side effect.
-- Không thiết kế endpoint cho phép thay đổi trạng thái từ request thiếu kiểm soát chỉ vì browser đã có cookie.
+- Random, session-bound **CSRF tokens** per vetted design.
+- Checking `Origin` (and `Referer` where appropriate) on write requests.
+- `SameSite` matching navigation models and required SSO/cross-site flows.
+- Never using `GET` for actions with side effects.
+- Never designing endpoints that mutate state from unchecked requests merely because the browser holds a cookie.
 
-**HttpOnly không ngăn CSRF**: JavaScript bên ngoài không cần đọc cookie nếu browser đã tự gửi nó. **SameSite giảm nguy cơ nhưng không phải bảo vệ duy nhất**, nhất là các mô hình có nhiều subdomain hoặc exception browser.
+**HttpOnly does not prevent CSRF**: external JavaScript needs not read the cookie when the browser attaches it automatically. **SameSite lowers risk yet is not a sole defense**, especially in multi-subdomain setups or browser edge cases.
 
-### 5.4. XSS khác CSRF
+### 5.4. XSS differs from CSRF
 
-**Cross-Site Scripting (XSS)** là việc script không đáng tin chạy trong ngữ cảnh trang. `HttpOnly` giúp hạn chế script đọc trực tiếp cookie phiên, nhưng script có thể vẫn **gửi request bằng quyền của browser** và quan sát response được phép trong origin đó.
+**Cross-Site Scripting (XSS)** is untrusted script executing within page context. `HttpOnly` restricts scripts from directly reading session cookies, yet scripts can still **issue requests with browser authority** and read responses permitted within that origin.
 
-Vì thế bảo mật session cần chống XSS (sanitization/escaping, CSP thích hợp), CSRF controls, đúng cookie attributes và authorization ở server. Không quảng bá `HttpOnly` như một công tắc “chống được mọi tấn công phiên”.
+Therefore, session security requires XSS defenses (sanitization/escaping, proper CSP), CSRF controls, proper cookie attributes, and server authorization. Never market `HttpOnly` as a magic switch “stopping all session attacks.”
 
-### 5.5. Cookie không cấp quyền cho mọi tài nguyên
+### 5.5. Cookies do not grant permission to all resources
 
-Ngay khi server tra được principal Alice từ session:
+Even after the server resolves principal Alice from the session:
 
 ```text
-Cookie session hợp lệ: alice, tenant shop-a
-GET /v1/orders/812 thuộc alice/shop-a -> có thể 200
-GET /v1/orders/913 thuộc bob/shop-b   -> 403 hoặc masked 404
+Valid session cookie: alice, tenant shop-a
+GET /v1/orders/812 owned by alice/shop-a -> may return 200
+GET /v1/orders/913 owned by bob/shop-b   -> 403 or masked 404
 ```
 
-Server không được nhận `orderId` từ URL rồi trả luôn object nếu thiếu **object-level authorization**. Một ứng dụng session-based vẫn có thể mắc **BOLA/IDOR** giống API dùng Bearer token hoặc API key.
+The server must never accept `orderId` from the URL and immediately return the object without **object-level authorization**. Session-based apps can suffer **BOLA/IDOR** just like Bearer-token or API-key APIs.
 
-## 6. Bearer access token: trình bày quyền truy cập được cấp
+## 6. Bearer access tokens: presenting delegated access rights
 
-**OAuth 2.0 Bearer Token Usage (RFC 6750)** mô tả cách client gửi một access token tới protected resource bằng HTTP `Authorization`:
+**OAuth 2.0 Bearer Token Usage (RFC 6750)** describes how clients send access tokens to protected resources using HTTP `Authorization`:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -420,92 +420,92 @@ Accept: application/json
 
 ```
 
-**Bearer** là authentication scheme. Client trình bày **token do nó đang nắm giữ**; một bên khác lấy được token thuần Bearer thường có thể phát lại token đó trong phạm vi được chấp nhận. Bởi vậy Bearer token phải được bảo vệ như secret, không phải thông tin hiển thị công khai.
+**Bearer** is an authentication scheme. The client presents **a token it holds**; another party capturing a pure Bearer token can typically replay it within accepted bounds. Hence Bearer tokens must be protected as secrets, not public display strings.
 
-### 6.1. Bearer token không nhất thiết là JWT
+### 6.1. Bearer tokens are not necessarily JWTs
 
-| Định dạng | Ví dụ hình thức | Server thường xác minh thế nào? |
+| Format | Visual form example | How server typically verifies |
 |---|---|---|
-| **Opaque token** | Một chuỗi ngẫu nhiên không có claims đọc được | Tra cứu trạng thái/metadata trong kho token hoặc introspection đáng tin |
-| **JWT access token** | Ba phần base64url theo profile JWT được dùng | Xác minh signature/algorithm, issuer, audience, thời hạn, token purpose và các điều kiện |
-| **Sender-constrained access token** | Có cơ chế ràng buộc với khóa/chứng chỉ của client | Ngoài token, xác minh bằng chứng sở hữu khóa theo protocol thích hợp |
+| **Opaque token** | Random string with no readable claims | Looks up status/metadata in trusted token store or introspection |
+| **JWT access token** | Three base64url parts per used JWT profile | Verifies signature/algorithm, issuer, audience, lifetime, token purpose, and conditions |
+| **Sender-constrained access token** | Bound to client key/certificate | Beyond token check, verifies proof of key possession per matching protocol |
 
-Không tự tách mọi Bearer token theo dấu chấm rồi đọc `scope`; opaque token không cung cấp cấu trúc đó. Đối với JWT, **decode payload khác verify chữ ký và các claims**.
+Never split every Bearer token on dots to read `scope`; opaque tokens have no such structure. For JWTs, **decoding payload differs from verifying signatures and claims**.
 
-### 6.2. Scope là một điều kiện, không phải giấy phép toàn cục
+### 6.2. Scope is one condition, not a global license
 
-Giả sử token được cấp scope `orders:read`:
+Suppose a token was issued scope `orders:read`:
 
 ```text
-GET /v1/orders/812 (đơn của Alice)  -> có thể được phép
-PATCH /v1/orders/812                -> có thể 403 thiếu orders:write
-GET /v1/orders/913 (đơn của Bob)   -> có thể 403/404 do owner/tenant
+GET /v1/orders/812 (Alice's order)  -> may be allowed
+PATCH /v1/orders/812                -> may return 403 lacking orders:write
+GET /v1/orders/913 (Bob's order)    -> may return 403/404 per owner/tenant
 ```
 
-Chuỗi scope như `orders:read` là **quy ước của API**, không phải quyền định nghĩa sẵn trong mọi HTTP server. Resource server phải kiểm tra action, permission, tenant, ownership, state và field-level policy.
+Scope strings like `orders:read` are **API conventions**, not built-in permissions across every HTTP server. Resource servers must check action, permission, tenant, ownership, state, and field-level policies.
 
-### 6.3. Audience/issuer/time quan trọng
+### 6.3. Audience/issuer/time matter
 
-Khi chấp nhận access token, server có thể cần kiểm tra:
+When accepting access tokens, servers may need to verify:
 
-- **Issuer** (ví dụ `iss`) là nguồn đáng tin được cấu hình.
-- **Audience** (`aud` nếu profile dùng) dành cho đúng resource server.
-- **Expiration** (`exp`) và **not-before** (`nbf` nếu có).
-- **Chữ ký/token protection** theo thuật toán và key đã được cho phép.
-- **Token type/purpose**: access token, không nhầm OIDC ID token dành cho client.
-- **Scope và các chính sách** liên quan; revocation/user disable khi hệ thống yêu cầu.
+- **Issuer** (e.g., `iss`) matches a configured trusted authority.
+- **Audience** (`aud` if profile uses it) targets the exact resource server.
+- **Expiration** (`exp`) and **not-before** (`nbf` if present).
+- **Signature/token protection** per allowed algorithms and keys.
+- **Token type/purpose**: access token, not mistaking a client-targeted OIDC ID token.
+- **Scopes and related policies**; revocation/user disablement when required.
 
-Token có chữ ký hợp lệ nhưng `aud=payments-api` **không nên được Orders API chấp nhận** chỉ vì mọi API cùng chia sẻ issuer. Việc kiểm tra signature một mình không đủ.
+A token with a valid signature yet `aud=payments-api` **must not be accepted by Orders API** just because all APIs share an issuer. Signature verification alone is insufficient.
 
-### 6.4. Bearer, OAuth 2.0 và OIDC có vai trò khác nhau
+### 6.4. Bearer, OAuth 2.0, and OIDC play different roles
 
-**OAuth 2.0** cung cấp framework về authorization và cấp quyền truy cập. **Bearer** mô tả một cách dùng access token. **OpenID Connect (OIDC)** bổ sung lớp identity/authentication cho client dựa trên OAuth 2.0.
+**OAuth 2.0** provides an authorization and access-delegation framework. **Bearer** describes one way to use access tokens. **OpenID Connect (OIDC)** adds an identity/authentication layer for clients atop OAuth 2.0.
 
-Phân biệt:
+Distinguish:
 
-| Credential | Gửi cho ai? | Mục đích |
+| Credential | Sent to whom? | Purpose |
 |---|---|---|
-| **Access token** | Resource API có audience phù hợp | Gọi protected resources |
-| **Refresh token** | Authorization server/token endpoint, theo flow đã cấp | Xin access token mới |
-| **OIDC ID token** | Client trong ngữ cảnh OIDC | Chứng minh thông tin về sự kiện đăng nhập/identity theo contract |
+| **Access token** | Resource API with matching audience | Call protected resources |
+| **Refresh token** | Authorization server/token endpoint per issued flow | Obtain new access tokens |
+| **OIDC ID token** | Client in OIDC context | Prove login/identity event details per contract |
 
-**Không gửi refresh token trực tiếp tới Orders API** vì access token hết hạn. **Không dùng ID token như access token** chỉ vì cả hai có thể chứa JWT claims.
+**Never send a refresh token directly to the Orders API** because the access token expired. **Never use an ID token as an access token** merely because both can contain JWT claims.
 
-### 6.5. Vòng đời token và giới hạn thu hồi
+### 6.5. Token lifecycle and revocation limits
 
-Một access token có thể được cấp thời hạn tương đối ngắn, còn refresh token (nếu có) được quản lý với điều kiện chặt hơn. Khi access token hết hạn, client **chỉ được xin token mới theo flow hợp lệ** và giới hạn retry.
+An access token may be issued with a relatively short lifetime, while a refresh token (if any) is governed by stricter controls. When an access token expires, the client **may request a new token only via an authorized flow** with capped retries.
 
-Với opaque token, resource server có thể tra trạng thái trung tâm. Với JWT tự xác minh tại API, **việc thu hồi trước thời hạn không tự động có hiệu lực** nếu server không có policy lookup, revocation/invalidation hoặc lifetime phù hợp.
+With opaque tokens, resource servers can check central state. With locally self-verified JWTs, **early revocation does not automatically take effect** unless the server implements policy lookups, revocation/invalidation, or suitably short lifetimes.
 
-Đừng cam kết “logout lập tức hủy mọi JWT” khi kiến trúc chỉ chờ token hết hạn. Khác với session cookie tham chiếu session store, chiến lược thu hồi JWT cần thiết kế rõ.
+Never promise “logout immediately cancels every JWT” when the architecture simply waits for tokens to expire. Unlike session cookies referencing a session store, JWT revocation strategies require explicit design.
 
-### 6.6. Token bị đánh cắp có thể bị replay
+### 6.6. Stolen tokens can be replayed
 
-Bearer thuần túy không yêu cầu client chứng minh sở hữu một private key trong từng request. Vì vậy:
+Pure Bearer does not require clients to prove private-key possession on each request. Therefore:
 
-- Giữ token trong storage thích hợp.
-- Dùng TLS với xác minh hostname/certificate đúng.
-- Hạn chế scope, audience, thời gian sống và quyền của principal.
-- Redact header Authorization trong logs.
-- Không đưa token vào URI hoặc gửi qua redirect sang origin khác.
-- Khi threat model yêu cầu, nghiên cứu sender-constrained tokens như mTLS-bound tokens hoặc DPoP theo giao thức phù hợp; đó **không phải** tính năng tự có của mọi Bearer token.
+- Keep tokens in appropriate storage.
+- Use TLS with proper hostname/certificate verification.
+- Restrict scope, audience, lifetime, and principal permissions.
+- Redact Authorization headers in logs.
+- Never place tokens in URIs or send across redirects to other origins.
+- Where the threat model demands, evaluate sender-constrained tokens such as mTLS-bound tokens or DPoP under appropriate protocols; that is **not** an automatic feature of every Bearer token.
 
-## 7. Chọn cơ chế nào cho từng dạng client?
+## 7. Choosing which mechanism for each client type
 
-Không có một cơ chế tối ưu tuyệt đối. Nên bắt đầu từ **kiểu client**, **ai cần được nhận diện**, **nguy cơ chính** và **độ phức tạp vận hành**.
+No single mechanism is universally optimal. Start from **client type**, **who needs identification**, **primary threats**, and **operational complexity**.
 
-| Bối cảnh | Cách thường hợp lý | Điều kiện không thể bỏ qua |
+| Context | Often reasonable choice | Non-negotiable conditions |
 |---|---|---|
-| Browser web app phục vụ người dùng | Session cookie HttpOnly/Secure/SameSite, có thể qua BFF | CSRF/XSS, session lifecycle, object-level authorization |
-| Backend gọi dịch vụ đối tác theo project | API key hoặc access token theo contract | Secret management, rotate, least privilege, quota |
-| Service-to-service có identity platform | OAuth access token/workload identity hoặc mTLS theo kiến trúc | Đúng audience, principal, token lifetime, permissions |
-| Mobile/native app | Access token theo flow phù hợp | Secure storage, refresh, không hard-code secrets trong binary |
-| SPA gọi API thay mặt người dùng | OAuth/OIDC flow phù hợp hoặc BFF/session tùy thiết kế | XSS, CSRF nếu cookie, PKCE/redirect integrity khi thích hợp |
-| Public SDK từ trình duyệt | Key công khai *chỉ* cho identification/quota nếu contract cho phép | Không coi key công khai là bí mật hay user authentication |
+| Browser web app serving users | HttpOnly/Secure/SameSite session cookie, potentially via BFF | CSRF/XSS, session lifecycle, object-level authorization |
+| Backend calling partner service per project | API key or access token per contract | Secret management, rotation, least privilege, quota |
+| Service-to-service with identity platform | OAuth access token/workload identity or mTLS per architecture | Exact audience, principal, token lifetime, permissions |
+| Mobile/native app | Access token per fitting flow | Secure storage, refresh, never hard-code secrets in binaries |
+| SPA calling API on user's behalf | Fitting OAuth/OIDC flow or BFF/session per design | XSS, CSRF if cookies, PKCE/redirect integrity as fitting |
+| Public SDK from browser | Public key *only* for identification/quota if contract permits | Never treat public keys as secrets or user authentication |
 
-### 7.1. Khi API key và cookie/token được dùng đồng thời
+### 7.1. When API keys and cookies/tokens are used together
 
-Một API có thể yêu cầu **nhiều yếu tố hoặc nhiều tầng**:
+An API may require **multiple factors or layers**:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -515,53 +515,53 @@ Authorization: Bearer <USER_ACCESS_TOKEN>
 
 ```
 
-Theo một contract như vậy:
+Under such a contract:
 
-- API key có thể xác định **ứng dụng/project**, quota và môi trường.
-- Bearer token có thể xác định **quyền truy cập của client hoặc người dùng**.
-- Resource server vẫn phải kiểm tra **quyền trên order 812**.
+- The API key may identify the **application/project**, quota, and environment.
+- The Bearer token may identify **client or user access rights**.
+- The resource server still must verify **permissions on order 812**.
 
-Điều này chỉ hợp lệ nếu API **chủ động công bố hai trường cùng được dùng**. Không tự thêm nhiều credential không được yêu cầu; chúng tăng bề mặt rò rỉ và có thể tạo lỗi parse/thứ tự ưu tiên.
+This is valid only when the API **explicitly publishes that both fields are used together**. Do not attach extra unrequested credentials; they enlarge exposure surfaces and can create parsing/precedence bugs.
 
-Tương tự, một browser có cookie phiên và Bearer token trong cùng request cần một **chính sách chọn identity rõ ràng**: không để server chọn “user quyền cao hơn” tùy header/cookie nào được parse trước.
+Likewise, a browser sending both a session cookie and a Bearer token in the same request needs a **clear identity-precedence policy**: never let the server pick “whichever user has higher rights” depending on header/cookie parsing order.
 
-### 7.2. Sơ đồ lựa chọn theo nhu cầu
+### 7.2. Selection diagram by need
 
 ```mermaid
 flowchart TD
-    A["Client cần truy cập protected resource"] --> B{"Cần định danh user cuối?"}
-    B -- "Có, app browser với backend tin cậy" --> C["Cân nhắc session cookie + BFF"]
-    B -- "Có, client gọi API thay mặt user" --> D["Cân nhắc OAuth/OIDC và access token theo flow"]
-    B -- "Không, chỉ project/service" --> E{"API contract hỗ trợ gì?"}
-    E -- "API key" --> F["Quản lý key, quota, rotation, quyền tối thiểu"]
-    E -- "Access token/workload identity" --> G["Quản lý issuer, audience, lifetime, scope"]
-    C --> H["Áp dụng CSRF/XSS và session controls"]
-    D --> I["Bảo vệ token và refresh flow"]
+    A["Client needs to access protected resource"] --> B{"Need to identify end user?"}
+    B -- "Yes, browser app with trusted backend" --> C["Consider session cookie + BFF"]
+    B -- "Yes, client calling API on user's behalf" --> D["Consider OAuth/OIDC and access token per flow"]
+    B -- "No, project/service only" --> E{"What does API contract support?"}
+    E -- "API key" --> F["Manage keys, quota, rotation, least privilege"]
+    E -- "Access token/workload identity" --> G["Manage issuer, audience, lifetime, scope"]
+    C --> H["Apply CSRF/XSS and session controls"]
+    D --> I["Protect tokens and refresh flow"]
     F --> J["Resource-level authorization"]
     G --> J
     H --> J
     I --> J
 ```
 
-Sơ đồ không thay thế threat modeling: một app có thể sử dụng đồng thời nhiều cơ chế hoặc lựa chọn khác theo compliance, SSO, proxy và nền tảng triển khai.
+The diagram does not replace threat modeling: an app may combine mechanisms or choose differently based on compliance, SSO, proxies, and deployment platforms.
 
-## 8. HTTP status: thiếu credential, sai credential, thiếu quyền
+## 8. HTTP status: missing credential, invalid credential, insufficient permission
 
-Việc truyền secret ở header hay cookie **không tự định nghĩa status**. Cần hiểu semantics chung của HTTP và contract của từng cơ chế.
+Carrying secrets in headers or cookies **does not itself define status codes**. Understand general HTTP semantics and each mechanism's contract.
 
-| Tình huống | Kết quả HTTP phổ biến | Cách hiểu |
+| Situation | Common HTTP outcome | Interpretation |
 |---|---|---|
-| Protected API dùng HTTP auth, không có credentials | **`401 Unauthorized`** + `WWW-Authenticate` | Chưa có authentication hợp lệ |
-| Bearer token sai/hết hạn | **`401`** với Bearer `invalid_token` khi phù hợp | Credential không được chấp nhận |
-| Bearer token hợp lệ nhưng thiếu scope | **`403 Forbidden`**, có thể `insufficient_scope` | Authorization failure |
-| Session hết hạn ở web app | Có thể 401, hoặc redirect login cho navigation | Phụ thuộc contract web/session |
-| API key custom header bị thiếu/sai | Thường 401/403 theo contract | Không có một challenge chuẩn mặc định cho mọi API key |
-| Đã nhận diện principal nhưng thiếu quyền object | **`403`** hoặc masked **`404`** | Resource policy từ chối |
-| Proxy yêu cầu credential | **`407 Proxy Authentication Required`** | Proxy, không phải origin |
-| Quá nhiều requests/quota | **`429 Too Many Requests`** | Rate limit, có thể `Retry-After` |
-| TLS/DNS/timeout trước khi có headers | **Không có HTTP response status** | Transport failure, không tự gọi là 401/403 |
+| Protected API using HTTP auth, no credentials | **`401 Unauthorized`** + `WWW-Authenticate` | No valid authentication yet |
+| Wrong/expired Bearer token | **`401`** with Bearer `invalid_token` when applicable | Credential rejected |
+| Valid Bearer token lacking scope | **`403 Forbidden`**, possibly `insufficient_scope` | Authorization failure |
+| Expired session in web app | May be 401, or login redirect for navigation | Depends on web/session contract |
+| Missing/invalid custom API key header | Often 401/403 per contract | No single default standard challenge for all API keys |
+| Principal identified yet lacking object permission | **`403`** or masked **`404`** | Resource policy denied |
+| Proxy demands credentials | **`407 Proxy Authentication Required`** | Proxy, not origin |
+| Too many requests/quota exceeded | **`429 Too Many Requests`** | Rate limit, possibly `Retry-After` |
+| TLS/DNS/timeout before headers | **No HTTP response status** | Transport failure; do not label 401/403 |
 
-### 8.1. 401 cần challenge khi dùng HTTP authentication
+### 8.1. 401 requires a challenge when using HTTP authentication
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -571,11 +571,11 @@ Content-Length: 0
 
 ```
 
-Theo RFC 9110, **response 401 phải kèm ít nhất một `WWW-Authenticate` challenge áp dụng cho tài nguyên đích**. Đây là trách nhiệm của HTTP authentication framework; API key custom header và session-cookie login **không tự định nghĩa sẵn một challenge tương ứng**.
+Per RFC 9110, **a 401 response must accompany at least one `WWW-Authenticate` challenge applicable to the target resource**. That is an HTTP authentication framework obligation; custom API key headers and session-cookie logins **do not automatically define a standard matching challenge**.
 
-Vì vậy một ứng dụng cookie-based có thể chọn response 401 hoặc redirect cho luồng browser tùy contract, nhưng nếu nó gửi **401** thì vẫn cần cân nhắc yêu cầu `WWW-Authenticate` của HTTP. Đừng chế một schema Bearer challenge chỉ để “hợp thức hóa” API key custom header khi server không hỗ trợ Bearer.
+Thus a cookie-based app might choose 401 or a redirect for browser flows per contract, yet if it returns **401**, it must still respect HTTP's `WWW-Authenticate` requirement. Never invent a Bearer challenge schema just to “legalize” a custom API key header when the server does not support Bearer.
 
-### 8.2. 401 khác 403, và 404 có thể che giấu
+### 8.2. 401 differs from 403, and 404 can conceal
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -586,13 +586,13 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Forbidden","status":403}
 ```
 
-Ở đây Bearer token có thể đã được chấp nhận nhưng thiếu quyền `orders:write`. Nếu order thuộc tenant khác, server còn có thể trả **404 để không tiết lộ resource tồn tại**.
+Here a Bearer token may have been accepted yet lacked `orders:write`. If the order belongs to another tenant, the server could also return **404 to avoid disclosing the resource exists**.
 
-**Không phải mọi 403 đều yêu cầu `WWW-Authenticate`**: 403 có thể do owner/tenant policy, WAF hoặc các quy tắc khác. Status 403 nói server hiểu request nhưng từ chối thực hiện; nó **không tuyệt đối đòi hỏi authentication trước đó** trong mọi hoàn cảnh.
+**Not every 403 requires `WWW-Authenticate`**: 403 may stem from owner/tenant policies, a WAF, or other rules. Status 403 means the server understands the request yet refuses to execute it; it **does not strictly require prior authentication** in every circumstance.
 
-### 8.3. Body lỗi không thay status/headers
+### 8.3. Error bodies do not replace status/headers
 
-Một API có thể dùng **Problem Details (RFC 9457)**:
+An API can use **Problem Details (RFC 9457)**:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -607,26 +607,26 @@ Cache-Control: no-store
 }
 ```
 
-`code` trong JSON là **extension riêng** của API. `status` bên trong Problem Details chỉ là thông tin advisory; client phải xử lý theo **HTTP status thực nhận**. Gateway/WAF có thể trả HTML hoặc body rỗng thay vì JSON, nên luôn kiểm tra `Content-Type`.
+`code` in JSON is a **custom API extension**. `status` inside Problem Details is advisory only; clients must act on the **actual received HTTP status**. Gateways/WAFs can return HTML or empty bodies instead of JSON, so always check `Content-Type`.
 
-### 8.4. GET, HEAD, POST và 204/304 vẫn có quy tắc riêng
+### 8.4. GET, HEAD, POST, and 204/304 retain their own rules
 
-Cookie, key hoặc token không đổi HTTP method semantics:
+Cookies, keys, or tokens do not alter HTTP method semantics:
 
-- `HEAD` thường chịu cùng chính sách truy cập representation với GET nhưng **không có response content**.
-- `204 No Content` không mang content dù client đã gửi credential.
-- `304 Not Modified` không có content và **không cấp quyền** trên bản lưu cache.
-- `POST`/`PATCH` có thể có side effect; authentication retry và lỗi mạng phải xét idempotency/contract.
+- `HEAD` usually follows the same representation access policy as GET, yet **carries no response content**.
+- `204 No Content` carries no content even when credentials were sent.
+- `304 Not Modified` carries no content and **grants no permission** over cached entries.
+- `POST`/`PATCH` can cause side effects; authentication retries and network errors must account for idempotency/contract.
 
-Không cố parse JSON body sau `204`/`304` hoặc HEAD; không tự kết luận `200` nghĩa operation đã thành công ở cấp nghiệp vụ nếu body thể hiện một kết quả nghiệp vụ âm hợp lệ.
+Never attempt to parse a JSON body after `204`/`304` or HEAD; never conclude `200` means business success when the body reports a valid negative business result.
 
-## 9. Trình duyệt, CORS và CSRF: ba credential hoạt động khác nhau
+## 9. Browsers, CORS, and CSRF: the three credentials behave differently
 
-Browser thường **không tự đặt** `Authorization: Bearer ...` hoặc custom `X-API-Key` chỉ vì người dùng đang truy cập một trang. Nhưng browser có thể **tự đính kèm cookie** nếu domain, path, SameSite, Secure và request credentials mode cho phép.
+Browsers normally **do not automatically attach** `Authorization: Bearer ...` or custom `X-API-Key` just because a user visits a page. Yet browsers can **automatically attach cookies** when domain, path, SameSite, Secure, and request credentials mode allow.
 
-### 9.1. Ba request JavaScript khác nhau
+### 9.1. Three distinct JavaScript requests
 
-**Dùng API key qua custom header** (chỉ hợp lý khi key được phép công khai cho browser hoặc môi trường có kiểm soát):
+**Using an API key in a custom header** (appropriate only when the key is safe to expose to browsers or controlled environments):
 
 ```javascript
 fetch("https://api.example.test/v1/public-usage", {
@@ -634,7 +634,7 @@ fetch("https://api.example.test/v1/public-usage", {
 });
 ```
 
-**Dùng Bearer token đã được cấp đúng audience**:
+**Using an issued Bearer token with matching audience**:
 
 ```javascript
 fetch("https://api.example.test/v1/orders/812", {
@@ -642,7 +642,7 @@ fetch("https://api.example.test/v1/orders/812", {
 });
 ```
 
-**Dùng cookie session mà browser được phép gửi**:
+**Using a session cookie browsers are allowed to send**:
 
 ```javascript
 fetch("https://app.example.test/v1/account", {
@@ -650,11 +650,11 @@ fetch("https://app.example.test/v1/account", {
 });
 ```
 
-Ví dụ chỉ cho thấy **cách truyền**. Nó không giới thiệu cách an toàn để lưu/key/token hay xác thực người dùng. Với cross-origin fetch, server còn phải có chính sách CORS phù hợp.
+These examples show **transmission only**. They do not prescribe safe key/token storage or user authentication. With cross-origin fetches, servers must also enforce appropriate CORS policies.
 
-### 9.2. Authorization và custom header có thể gây preflight
+### 9.2. Authorization and custom headers can trigger preflight
 
-Một browser script muốn gửi `Authorization` hoặc `X-API-Key` tới một origin khác có thể kích hoạt **CORS preflight**:
+A browser script sending `Authorization` or `X-API-Key` to another origin can trigger a **CORS preflight**:
 
 ```http
 OPTIONS /v1/orders/812 HTTP/1.1
@@ -665,7 +665,7 @@ Access-Control-Request-Headers: authorization,x-api-key
 
 ```
 
-Một preflight response minh họa:
+Illustrative preflight response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -676,13 +676,13 @@ Vary: Origin
 
 ```
 
-Preflight **không phải request GET thực** và thông thường **không mang credential của request chính**. Thành công ở preflight chỉ cho phép browser tiếp tục theo **cross-origin policy**, **không** có nghĩa token/key hợp lệ hoặc user có quyền đọc order 812.
+Preflight **is not the real GET request** and normally **carries no credentials from the main request**. Preflight success merely allows the browser to proceed under **cross-origin policy**; it **does not** mean the token/key is valid or the user may read order 812.
 
-Một gateway buộc Authorization trên **mọi OPTIONS** mà không xử lý preflight phù hợp có thể khiến frontend báo lỗi CORS trước khi GET được gửi. Điều chỉnh đúng CORS/preflight policy **không có nghĩa mở mọi endpoint OPTIONS cho Internet mà không có kiểm soát**.
+A gateway requiring Authorization on **every OPTIONS** without proper preflight handling can cause frontend CORS failures before GET is even sent. Proper CORS/preflight policies **do not mean exposing all OPTIONS endpoints unchecked to the Internet**.
 
-### 9.3. Cookie cross-origin cần credentials mode và CORS riêng
+### 9.3. Cross-origin cookies require credentials mode and dedicated CORS
 
-Với cookie session trong browser, JavaScript cross-origin có thể dùng:
+For session cookies in browsers, cross-origin JavaScript can use:
 
 ```javascript
 const response = await fetch("https://app.example.test/v1/account", {
@@ -690,7 +690,7 @@ const response = await fetch("https://app.example.test/v1/account", {
 });
 ```
 
-Server cần response CORS phù hợp, ví dụ:
+The server needs matching CORS headers, e.g.:
 
 ```http
 Access-Control-Allow-Origin: https://portal.example.test
@@ -698,36 +698,36 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Ví dụ áp dụng khi frontend đang chạy tại `https://portal.example.test` và origin đó được server cho phép. **Không dùng `Access-Control-Allow-Origin: *` cùng credentialed browser requests**; browser không chấp nhận tổ hợp này để script đọc response theo cơ chế CORS credentials.
+This applies when the frontend runs at `https://portal.example.test` and the server permits that origin. **Never use `Access-Control-Allow-Origin: *` with credentialed browser requests**; browsers reject that combination for script response access under CORS credentials mode.
 
-Quan trọng: CORS cho phép JS đọc response **không tự làm cookie được gửi**. Browser còn xét cookie scope/SameSite/Secure, chính sách third-party cookies và credentials mode. Nếu cookie bị chặn, thêm `Access-Control-Allow-Credentials: true` một mình không sửa được.
+Crucially: CORS allowing JS to read responses **does not itself cause cookies to be sent**. Browsers still check cookie scope/SameSite/Secure, third-party cookie rules, and credentials mode. If a cookie is blocked, adding `Access-Control-Allow-Credentials: true` alone will not fix it.
 
-### 9.4. Vì sao không đặt Cookie header bằng JavaScript fetch?
+### 9.4. Why not set the Cookie header via JavaScript fetch?
 
-`Cookie` là một trong những **forbidden request headers** đối với JavaScript trong browser; browser tự quyết định cookie nào được đính kèm. Vì vậy đoạn sau **không phải** cách đúng để thiết lập phiên:
+`Cookie` is a **forbidden request header** for browser JavaScript; the browser controls which cookies are attached. Thus the following is **not** a valid way to establish a session:
 
 ```javascript
-// Ví dụ cố ý sai trong browser:
+// Intentionally wrong example in browsers:
 fetch("/account", {
   headers: { Cookie: "session=<ID>" }
 });
 ```
 
-Để browser dùng session cookie, server gửi `Set-Cookie`; browser tuân thủ cookie policy và request credentials mode. Nếu cần dùng cookie trên server-side HTTP client, thư viện có cookie jar/handler riêng theo hợp đồng.
+For browsers to use session cookies, the server issues `Set-Cookie`; the browser follows cookie policies and request credentials mode. When using cookies in a server-side HTTP client, libraries provide dedicated cookie jars/handlers per contract.
 
-### 9.5. CORS không phải cơ chế phân quyền
+### 9.5. CORS is not an authorization mechanism
 
-Kẻ gọi bằng cURL hoặc một backend không cần browser CORS để gửi request. CORS bảo vệ một phần **khả năng đọc response của JavaScript cross-origin**, không chứng minh user là ai hoặc có quyền trên object.
+Callers using cURL or backends do not need browser CORS to send requests. CORS partially guards **cross-origin JavaScript response reading**, not proving who the user is or what object permissions they hold.
 
-Với một request có cookie session, **CSRF protection** xử lý nguy cơ browser gửi request không mong muốn. Với Bearer do JS chủ động gắn, cần đặc biệt chú ý **XSS và token storage**; nếu token lại nằm trong cookie tự động gửi thì vẫn phải đánh giá CSRF như cookie session.
+For requests carrying session cookies, **CSRF protection** addresses browsers sending unintended requests. For JS-attached Bearer tokens, pay special attention to **XSS and token storage**; if a token sits inside an auto-sent cookie, CSRF still needs evaluation just like session cookies.
 
-### 9.6. Status thực nhận có thể bị browser che bởi CORS error
+### 9.6. Actual received status can be masked by browser CORS errors
 
-Một gateway có thể thật sự trả `403 Forbidden` nhưng **không thêm `Access-Control-Allow-Origin` đúng chính sách**. Browser sẽ không expose response cho frontend, nên JavaScript có thể chỉ thấy lỗi kiểu network/CORS.
+A gateway might genuinely return `403 Forbidden` yet **omit policy-compliant `Access-Control-Allow-Origin`**. The browser refuses to expose the response to the frontend, so JavaScript sees only a network/CORS-style error.
 
-Không kết luận “HTTP request không tới server” chỉ vì fetch reject. Dùng logs của gateway/origin và quan sát network theo quyền phù hợp; kiểm tra CORS headers trên **cả nhánh thành công và nhánh lỗi**.
+Never conclude “the HTTP request never reached the server” just because `fetch` rejected. Inspect gateway/origin logs and network tools under authorized access; verify CORS headers on **both success and error paths**.
 
-Nếu frontend cần đọc `WWW-Authenticate` từ 401/403 của Bearer, server có thể cần:
+If the frontend needs to read `WWW-Authenticate` on Bearer 401/403 responses, the server may need:
 
 ```http
 Access-Control-Allow-Origin: https://portal.example.test
@@ -736,53 +736,53 @@ Vary: Origin
 
 ```
 
-Việc expose header chỉ nên thực hiện theo chính sách, không đưa token hoặc bí mật vào challenge. `Access-Control-Expose-Headers` không cấp quyền mới cho user.
+Expose headers strictly per policy, keeping tokens and secrets out of challenges. `Access-Control-Expose-Headers` grants no new user permissions.
 
-## 10. Bảo mật đường truyền, gateway, logs và redirect
+## 10. Securing transport, gateways, logs, and redirects
 
-### 10.1. Cả ba loại credential đều cần bảo vệ trên đường truyền
+### 10.1. All three credential types need transport protection
 
-| Cơ chế | Nếu bị nghe lén/đánh cắp sẽ thế nào? |
+| Mechanism | What happens if eavesdropped/stolen? |
 |---|---|
-| API key | Bên khác có thể dùng key theo quyền/quota mà key được cấp |
-| Cookie session | Bên khác có thể chiếm phiên nếu session ID còn hợp lệ |
-| Bearer access token | Bên khác có thể replay token trong phạm vi nó được server chấp nhận |
+| API key | Another party can use the key within its granted permissions/quotas |
+| Session cookie | Another party can hijack the session while the session ID remains valid |
+| Bearer access token | Another party can replay the token within its server-accepted scope |
 
-**HTTPS/TLS được xác minh đúng** là nền tảng: bảo vệ HTTP request headers, body và response trên chặng kết nối đã mã hóa; xác minh hostname/certificate giúp giảm nguy cơ gửi credential cho endpoint giả.
+**Properly verified HTTPS/TLS** is foundational: it protects HTTP request headers, bodies, and responses over the encrypted hop; hostname/certificate verification reduces the risk of sending credentials to spoofed endpoints.
 
-Không dùng:
+Never use:
 
-- Kết nối HTTP plaintext để gửi credential thật.
-- Tùy chọn bỏ xác minh chứng chỉ như `curl -k` hoặc trust-all certificate manager.
-- URL query chứa API key/session ID/Bearer token.
-- Proxy không tin cậy có thể đọc hoặc ghi log các trường bí mật mà không có chính sách bảo vệ.
+- Plaintext HTTP connections for real credentials.
+- Certificate-verification bypass options like `curl -k` or trust-all certificate managers.
+- URL query parameters containing API keys/session IDs/Bearer tokens.
+- Untrusted proxies capable of reading or logging secret fields without protective policies.
 
-**TLS không bảo vệ credential sau khi proxy terminate TLS và ghi nó vào log.** Mỗi chặng client → gateway → origin → downstream có trust boundary riêng.
+**TLS does not protect credentials once a proxy terminates TLS and logs them.** Every hop—client → gateway → origin → downstream—has its own trust boundary.
 
-### 10.2. Gateway chỉ nên chuyển đúng thông tin cần thiết
+### 10.2. Gateways should forward only necessary context
 
 ```text
 Client
-  | HTTPS + credential theo contract
+  | HTTPS + credential per contract
   v
 API Gateway / Reverse Proxy
-  | kiểm tra API key / Bearer token / session khi có trách nhiệm
-  | strip identity headers do client tự khai
+  | verify API key / Bearer token / session when responsible
+  | strip self-declared client identity headers
   v
 Origin Application
-  | principal/context đáng tin từ trust boundary
+  | trusted principal/context from trust boundary
   | object/tenant/field-level authorization
   v
 Data Store / Downstream
 ```
 
-Một số gateway kiểm tra API key, token hoặc cookie; một số chỉ reverse proxy tới app. **Không mặc định gateway đã xác thực** nếu thiết kế thực tế không quy định.
+Some gateways verify API keys, tokens, or cookies; others simply reverse-proxy to the app. **Never assume the gateway already authenticated requests** unless the actual design specifies it.
 
-Nếu chuyển identity context qua headers như `X-User-ID` hoặc `X-Tenant-ID`, gateway phải **xóa/ghi đè dữ liệu do Internet client gửi** và origin chỉ tin chúng qua kết nối đã xác thực/bảo vệ. Đừng để client tự khai role `ADMIN` rồi bypass object-level policy.
+When forwarding identity context via headers like `X-User-ID` or `X-Tenant-ID`, the gateway must **strip/overwrite values sent by Internet clients**, and the origin must trust them only across an authenticated/protected link. Never allow clients to self-declare `ADMIN` roles to bypass object-level policies.
 
-### 10.3. Phân biệt Origin và Proxy credentials
+### 10.3. Distinguishing Origin and Proxy credentials
 
-Một forward proxy có thể đòi:
+A forward proxy can demand:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -791,11 +791,11 @@ Content-Length: 0
 
 ```
 
-Client dùng `Proxy-Authorization` khi xác thực với proxy; đây **không phải** API key, session cookie hoặc Bearer token dành cho origin theo request thông thường. Không forward proxy credential tới origin hay gửi access token của Orders API cho proxy chỉ vì thấy `407`.
+The client uses `Proxy-Authorization` when authenticating to the proxy; this is **not** an API key, session cookie, or origin Bearer token for normal requests. Never forward proxy credentials to the origin or send an Orders API access token to the proxy just because `407` appeared.
 
-### 10.4. Redirect có thể chuyển secret sai đích
+### 10.4. Redirects can send secrets to the wrong destination
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -804,7 +804,7 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 ```
 
-Server trả:
+The server returns:
 
 ```http
 HTTP/1.1 302 Found
@@ -813,23 +813,23 @@ Content-Length: 0
 
 ```
 
-Request theo `Location` tới **origin mới** phải được xử lý riêng. Không tự động gắn lại Bearer token hoặc API key cho host khác; một số HTTP clients sẽ xóa Authorization khi đổi origin nhưng **hành vi cụ thể phụ thuộc thư viện/cấu hình**.
+The request following `Location` targets a **new origin** and must be handled separately. Never automatically reattach Bearer tokens or API keys to another host; some HTTP clients strip Authorization across origins, yet **exact behavior depends on library/configuration**.
 
-Cookies do browser quản lý phạm vi theo domain/path/SameSite, song cấu hình cookie quá rộng cũng có thể đưa cookie tới nhiều hosts hơn cần thiết. Tránh `Domain` mở rộng khi không có nhu cầu và sử dụng cookie scope phù hợp.
+Browsers scope cookies by domain/path/SameSite, yet overly broad cookie configurations can expose cookies to more hosts than needed. Avoid broad `Domain` attributes unless necessary and apply tight cookie scoping.
 
-Khi redirect, xét đồng thời:
+On redirects, check simultaneously:
 
-1. Scheme có bị hạ từ HTTPS xuống HTTP không?
-2. Host/port có khác origin được phép nhận credential không?
-3. Có giữ hay đổi method/body theo loại `301`/`302`/`303`/`307`/`308` không?
-4. Có phát lại payload nhạy cảm hoặc non-idempotent operation không?
-5. Có loop hoặc quá nhiều hops không?
+1. Was the scheme downgraded from HTTPS to HTTP?
+2. Does host/port differ from origins permitted to receive credentials?
+3. Are method/body preserved or altered per `301`/`302`/`303`/`307`/`308`?
+4. Would sensitive payloads or non-idempotent operations be replayed?
+5. Are there redirect loops or excessive hops?
 
-Đối với SDK nhạy cảm, **tắt auto-follow redirect** để kiểm tra Location thủ công là một lựa chọn hữu ích.
+For sensitive SDKs, **disabling auto-follow redirects** to inspect `Location` manually is a helpful option.
 
-### 10.5. Logs, traces và audit cần redaction
+### 10.5. Logs, traces, and audits need redaction
 
-Không ghi nguyên:
+Never write verbatim:
 
 ```http
 X-API-Key: <API_KEY>
@@ -838,15 +838,15 @@ Authorization: Bearer <ACCESS_TOKEN>
 Set-Cookie: __Host-session=<SESSION_ID>; Secure; HttpOnly
 ```
 
-vào access logs, debug traces, APM spans, exception messages, crash dumps hay CI artifacts. Các trường này có thể **tái sử dụng để truy cập** khi chưa bị thu hồi.
+into access logs, debug traces, APM spans, exception messages, crash dumps, or CI artifacts. These fields can be **reused for unauthorized access** while unrevoked.
 
-Nên ghi các metadata không nhạy cảm như **request ID, mã client/key ID an toàn, tenant đã được xác minh, loại credential, route, status, policy decision và thời gian**, với quyền truy cập log được kiểm soát. Không dùng token nguyên văn làm correlation ID.
+Instead, log non-sensitive metadata like **request ID, safe client/key ID, verified tenant, credential type, route, status, policy decision, and timestamp**, with controlled log access. Never use raw tokens as correlation IDs.
 
-## 11. HTTP caching và dữ liệu tùy người gọi
+## 11. HTTP caching and caller-dependent data
 
-Cache có thể làm sai kết quả xác thực/phân quyền nếu một response cá nhân được lưu và phục vụ cho principal khác.
+Caching can violate authentication/authorization outcomes if a private response is stored and served to another principal.
 
-Một response đơn hàng nhạy cảm có thể chọn:
+A sensitive order response might choose:
 
 ```http
 HTTP/1.1 200 OK
@@ -857,34 +857,34 @@ Vary: Accept
 {"id":812,"owner":"alice","state":"PAID"}
 ```
 
-`no-store` yêu cầu cache không lưu response; `private` cho biết shared cache không được lưu response theo quy tắc. Đây là ví dụ lựa chọn chặt, không phải mọi tài nguyên có authentication đều phải cấm cache tuyệt đối.
+`no-store` forbids caches from storing the response; `private` tells shared caches not to store it per rules. This is an example strict choice; not every authenticated resource must forbid caching outright.
 
-### 11.1. Authorization và shared cache có quy tắc riêng
+### 11.1. Authorization and shared caches follow specific rules
 
-Theo **RFC 9111**, shared cache có các hạn chế khi request chứa `Authorization`. Một response của request như vậy chỉ được chia sẻ/tái sử dụng trong những trường hợp mà HTTP caching directives cho phép rõ theo chuẩn.
+Under **RFC 9111**, shared caches face restrictions when requests contain `Authorization`. A response to such a request may be shared/reused only under explicit standard-permitted HTTP caching directives.
 
-Đừng hiểu theo hai cực đoan:
+Avoid two extremes:
 
-- “Có Bearer token nên shared cache chắc chắn luôn an toàn.”
-- “Không bao giờ có thể cache bất kỳ response nào có Authorization.”
+- “Because there is a Bearer token, shared caches are always safe.”
+- “No response with Authorization can ever be cached.”
 
-Chính sách thực phải xét **Cache-Control, freshness, cache key, Vary, trạng thái quyền và nội dung representation**.
+Actual policy must consider **`Cache-Control`, freshness, cache keys, `Vary`, permission state, and representation contents**.
 
-### 11.2. Cookie và API key không tự cho shared cache cùng một bảo đảm
+### 11.2. Cookies and API keys do not give shared caches the same guarantee
 
-Request có `Cookie` hoặc một **custom API key header** không tự động kích hoạt chính xác những quy tắc đặc biệt dành cho header HTTP `Authorization`. Vì vậy proxy/CDN có thể lưu và tái sử dụng response nếu policy/config cho phép, dù nội dung thực tế là riêng tư.
+Requests carrying `Cookie` or a **custom API key header** do not automatically trigger the exact special rules defined for the HTTP `Authorization` header. Thus proxies/CDNs can store and reuse responses if policy/config permits, even when contents are private.
 
-**Không dựa vào việc response có `Set-Cookie` để tin nó tự động không thể cache**. Hãy đặt `Cache-Control` và thiết kế cache key theo yêu cầu bảo mật, đặc biệt ở login/session endpoints và các route trả dữ liệu cá nhân.
+**Never rely on `Set-Cookie` in a response to assume it is automatically uncacheable.** Set `Cache-Control` and design cache keys per security requirements, especially on login/session endpoints and personal-data routes.
 
-### 11.3. Vary không thay thế authorization
+### 11.3. Vary does not replace authorization
 
-`Vary: Accept` hoặc `Vary: Origin` xử lý những chiều khác nhau của representation/chính sách, không tạo một security boundary giữa Alice và Bob.
+`Vary: Accept` or `Vary: Origin` handles representation/policy dimensions, not creating a security boundary between Alice and Bob.
 
-Nếu một resource được phép cache theo người dùng, cần thiết kế rõ **cách cô lập bản lưu, trạng thái credential/session, invalidation khi quyền thay đổi**. Việc thêm `Vary: Cookie` hoặc `Vary: Authorization` mà không xét mọi quy tắc cache khác chưa đủ để chứng minh an toàn.
+If a resource is cached per user, explicitly design **entry isolation, credential/session state checks, and invalidation when permissions change**. Adding `Vary: Cookie` or `Vary: Authorization` without evaluating all other cache rules does not guarantee safety.
 
-### 11.4. 304 không cấp quyền truy cập
+### 11.4. 304 does not grant access
 
-Client gửi conditional GET:
+Client sends a conditional GET:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -894,31 +894,31 @@ If-None-Match: "order-812-v3"
 
 ```
 
-Nếu token đã bị thu hồi hoặc principal không còn được xem order, không dùng ETag khớp để trả `304 Not Modified` rồi cho client lấy lại dữ liệu cache trái phép. **Revalidation vẫn phải tuân thủ authentication, authorization và cache rules**.
+If the token was revoked or the principal may no longer view the order, never let a matching ETag return `304 Not Modified` to grant unauthorized access to cached data. **Revalidation remains subject to authentication, authorization, and cache rules**.
 
-### 11.5. Content negotiation và body lỗi
+### 11.5. Content negotiation and error bodies
 
-`Accept: application/json`, `Accept-Language: vi` hoặc `Accept-Encoding: gzip` có thể ảnh hưởng representation, nhưng **không thay đổi principal hay cấp quyền**.
+`Accept: application/json`, `Accept-Language: vi`, or `Accept-Encoding: gzip` can affect representation, yet **never change the principal or grant permissions**.
 
-Một lỗi `401`/`403` có thể dùng `Content-Type: application/problem+json`, HTML do gateway tạo hoặc body rỗng. Khi xử lý, cần đọc **status, headers và Content-Type thực nhận**, không tin request `Accept` đảm bảo server trả JSON.
+A `401`/`403` error may use `Content-Type: application/problem+json`, gateway-generated HTML, or an empty body. When handling it, read the **actual received status, headers, and Content-Type**, never assuming request `Accept` guarantees JSON.
 
-### 11.6. Lỗi truyền tải khác lỗi credentials
+### 11.6. Transport errors differ from credential errors
 
-| Tín hiệu | Cách diễn giải |
+| Signal | Interpretation |
 |---|---|
-| Response đầy đủ `401` | Authentication challenge hoặc credential không hợp lệ theo contract |
-| Response đầy đủ `403` | Từ chối request theo policy, có thể do API/WAF/gateway |
-| `429` với `Retry-After` | Giới hạn tần suất, không tự quy thành key/token sai |
-| `502`/`503`/`504` | Lỗi origin/upstream/hạ tầng, không tự chứng minh thiếu quyền |
-| TLS certificate failure trước headers | Chưa có HTTP status đáng tin |
-| Timeout sau POST | Server **có thể đã thực hiện thao tác**, cần idempotency hoặc tra trạng thái |
-| Body bị cắt sau khi nhận `200` | Status đã đến nhưng representation có thể chưa hoàn tất |
+| Complete `401` response | Authentication challenge or invalid credential per contract |
+| Complete `403` response | Policy denial, possibly from API/WAF/gateway |
+| `429` with `Retry-After` | Rate limiting; do not treat as invalid key/token |
+| `502`/`503`/`504` | Origin/upstream/infrastructure error; does not prove lacking permission |
+| TLS certificate failure before headers | No reliable HTTP status yet |
+| Timeout after POST | Server **may have executed the operation**; requires idempotency or status check |
+| Truncated body after receiving `200` | Status arrived yet representation may be incomplete |
 
-Không tự thử lại thao tác ghi với credential khác chỉ vì timeout; idempotency là vấn đề **tách biệt** với lựa chọn API key/cookie/Bearer.
+Never retry a write operation with a different credential just because of a timeout; idempotency is **separate** from choosing API key/cookie/Bearer.
 
-## 12. Java 11+: ba cách gọi bằng HttpClient
+## 12. Java 11+: three ways to call with HttpClient
 
-Ví dụ dưới đây dùng `java.net.http.HttpClient` của Java 11+ để minh họa **API key header, Bearer token và session cookie qua CookieManager**. Tất cả URI đều là domain giả định; code không tạo key/token/session thực. Các biến môi trường đại diện cho **credential thử nghiệm** được cấp theo contract.
+The example below uses Java 11+ `java.net.http.HttpClient` to illustrate **API key header, Bearer token, and session cookie via CookieManager**. All URIs are hypothetical domains; the code creates no real keys/tokens/sessions. Environment variables represent **test credentials** issued per contract.
 
 ```java
 import java.io.IOException;
@@ -947,7 +947,7 @@ public class CompareHttpCredentialTransport {
             HttpRequest keyRequest = HttpRequest.newBuilder()
                     .uri(API)
                     .timeout(Duration.ofSeconds(10))
-                    .header("X-API-Key", apiKey) // Chỉ khi API yêu cầu header này.
+                    .header("X-API-Key", apiKey) // Only when API requires this header.
                     .header("Accept", "application/json")
                     .GET().build();
             sendAndReport(apiClient, keyRequest, "API key");
@@ -964,8 +964,8 @@ public class CompareHttpCredentialTransport {
             sendAndReport(apiClient, tokenRequest, "Bearer");
         }
 
-        // Client dùng cookie jar riêng. Giả định ứng dụng có /login
-        // sử dụng application/x-www-form-urlencoded qua HTTPS.
+        // Client with dedicated cookie jar. Assumes app has /login
+        // using application/x-www-form-urlencoded over HTTPS.
         CookieManager cookieJar =
                 new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
         HttpClient sessionClient = HttpClient.newBuilder()
@@ -999,8 +999,8 @@ public class CompareHttpCredentialTransport {
 
                 if (loginResult.statusCode() >= 200
                         && loginResult.statusCode() < 300) {
-                    // CookieManager sẽ gửi các cookies phù hợp đã nhận
-                    // qua Set-Cookie trên response login.
+                    // CookieManager sends matching cookies received
+                    // via Set-Cookie on the login response.
                     HttpRequest account = HttpRequest.newBuilder()
                             .uri(URI.create(
                                     "https://app.example.test/v1/account"))
@@ -1009,7 +1009,7 @@ public class CompareHttpCredentialTransport {
                     sendAndReport(sessionClient, account, "Session cookie");
                 }
             } catch (IOException e) {
-                System.err.println("Lỗi mạng đăng nhập: "
+                System.err.println("Login network error: "
                         + e.getClass().getSimpleName());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -1026,14 +1026,14 @@ public class CompareHttpCredentialTransport {
             System.out.println(label + ": HTTP " + status);
 
             if (status == 401) {
-                System.out.println("Cần credential hợp lệ theo contract.");
-                // Với HTTP auth, xem WWW-Authenticate nếu có.
+                System.out.println("Valid credential required per contract.");
+                // For HTTP auth, inspect WWW-Authenticate if present.
             } else if (status == 403) {
-                System.out.println("Bị từ chối theo quyền/policy.");
+                System.out.println("Denied by permission/policy.");
             } else if (status >= 300 && status < 400) {
-                System.out.println("Kiểm tra Location/redirect trước.");
+                System.out.println("Inspect Location/redirect first.");
             } else if (status >= 200 && status < 300) {
-                System.out.println("HTTP success; xem nghiệp vụ nếu cần.");
+                System.out.println("HTTP success; inspect business result if needed.");
             }
         } catch (IOException e) {
             System.err.println(label + ": network/I/O error "
@@ -1045,28 +1045,28 @@ public class CompareHttpCredentialTransport {
 }
 ```
 
-### 12.1. Giới hạn của ví dụ
+### 12.1. Limitations of the example
 
-1. **API key:** `X-API-Key` chỉ hợp lệ nếu contract yêu cầu; không phải một header được chuẩn hóa cho mọi API.
-2. **Bearer:** token có sẵn trong môi trường; đoạn code không phát token, không xác minh signature, không refresh và không tự suy ra user.
-3. **Cookie:** `CookieManager` giúp Java HTTP client giữ/sử dụng cookie từ `Set-Cookie`. Điều này **không tái hiện đầy đủ browser security policy** như SameSite, preflight hay CSRF; ví dụ login endpoint là giả định.
-4. **Cookie scope:** chỉ reuse sessionClient cho origin được tin; không gộp tất cả sessions của nhiều người dùng vào một cookie jar.
-5. **TLS:** các URL dùng HTTPS, không cấu hình trust-all certificate. Production phải kiểm soát certificate/hostname.
-6. **Response body:** `BodyHandlers.discarding()` tiêu thụ rồi bỏ nội dung, thích hợp với response hữu hạn khi chỉ cần status. Với streaming/large bodies cần body handler và quản lý tài nguyên phù hợp.
-7. **Credentials:** không in `apiKey`, `token`, `password`, `Cookie` hoặc `Set-Cookie`. Environment variables chỉ minh họa; trong production cân nhắc secret management và giới hạn log/heap dump.
-8. **Retry:** ví dụ không auto retry hoặc auto redirect; một `403` không nên khiến client thử credential quyền cao hơn hoặc lặp request vô hạn.
+1. **API key:** `X-API-Key` is valid only if required by contract; it is not a universally standardized header for all APIs.
+2. **Bearer:** token is pre-supplied in the environment; the code does not issue tokens, verify signatures, refresh, or infer users.
+3. **Cookie:** `CookieManager` helps a Java HTTP client retain/send cookies from `Set-Cookie`. It **does not replicate full browser security policies** like SameSite, preflight, or CSRF; the login endpoint example is hypothetical.
+4. **Cookie scope:** reuse `sessionClient` only for trusted origins; never mix sessions of multiple users into one cookie jar.
+5. **TLS:** URLs use HTTPS with no trust-all certificate setup. Production must enforce certificate/hostname validation.
+6. **Response body:** `BodyHandlers.discarding()` consumes and drops content, suitable for finite responses when only status matters. Streaming/large bodies require fitting handlers and resource management.
+7. **Credentials:** never print `apiKey`, `token`, `password`, `Cookie`, or `Set-Cookie`. Environment variables are illustrative only; production requires secret management and log/heap-dump protections.
+8. **Retry:** the example performs no auto-retry or auto-redirect; a `403` must never cause the client to try higher-privileged credentials or loop infinitely.
 
-### 12.2. Java HttpClient không ném lỗi chỉ vì HTTP 403
+### 12.2. Java HttpClient does not throw solely for HTTP 403
 
-Khi server trả `401`/`403`/`404`, `client.send()` thường trả `HttpResponse` chứa `statusCode()`, **không tự ném IOException chỉ vì mã 4xx**. Ngược lại, DNS/TLS/connect timeout có thể ném `IOException` mà không có response status.
+When the server returns `401`/`403`/`404`, `client.send()` typically returns an `HttpResponse` with `statusCode()`, **without throwing IOException just for 4xx codes**. Conversely, DNS/TLS/connect timeouts throw `IOException` with no response status.
 
-Điều này giúp phân biệt rõ **status HTTP** và **transport exception**. Khi sử dụng body handler trả `InputStream`, cần đọc hết hoặc đóng stream trước khi bỏ request; đừng để các nhánh lỗi liên tục làm cạn connection pool.
+This cleanly separates **HTTP status** from **transport exceptions**. When using body handlers returning `InputStream`, drain or close the stream before discarding the request; never let repeated error paths exhaust the connection pool.
 
-## 13. JavaScript: so sánh ba cách truyền trong frontend
+## 13. JavaScript: comparing the three transmission methods in a frontend
 
-Các hàm dưới đây minh họa cách đặt credentials trong request, **không đề xuất hard-code key hoặc token thật vào mã frontend**.
+The functions below illustrate placing credentials in requests, **not advocating hard-coding real keys or tokens into frontend code**.
 
-### 13.1. Public API key dành cho quota/project
+### 13.1. Public API key for quota/project
 
 ```javascript
 async function readPublicUsage(projectKey) {
@@ -1082,9 +1082,9 @@ async function readPublicUsage(projectKey) {
 }
 ```
 
-**Chỉ dùng với key được API chủ động thiết kế cho public/browser client.** Một key bí mật dùng cấp quyền admin hoặc truy cập dữ liệu riêng không được nhúng vào JavaScript tải về trình duyệt.
+**Use only with keys explicitly designed by the API for public/browser clients.** A secret key granting admin rights or private data access must never be embedded in JavaScript shipped to browsers.
 
-### 13.2. Bearer access token theo flow hợp lệ
+### 13.2. Bearer access token from a permitted flow
 
 ```javascript
 async function readPrivateOrder(orderId, accessToken) {
@@ -1100,22 +1100,22 @@ async function readPrivateOrder(orderId, accessToken) {
     }
   );
   if (response.status === 401) {
-    throw new Error("Access token thiếu hoặc không hợp lệ");
+    throw new Error("Missing or invalid access token");
   }
   if (response.status === 403) {
-    throw new Error("Không có quyền với order này");
+    throw new Error("No permission for this order");
   }
   if (response.status === 404) {
-    throw new Error("Không tìm thấy/không thể truy cập order");
+    throw new Error("Order not found or inaccessible");
   }
   if (!response.ok) throw new Error("HTTP " + response.status);
   return response.json();
 }
 ```
 
-Token đã được cấp bởi một luồng được phép với đúng audience/scope; mã không xử lý cấp token hay lưu trữ an toàn. Không dựa trên việc token xuất hiện trong frontend để tin nó là credential bí mật **chống XSS**.
+The token was issued by a permitted flow with matching audience/scope; this code handles neither token issuance nor secure storage. Do not assume a token placed in a frontend acts as a secret credential **immune to XSS**.
 
-### 13.3. Session cookie do browser quản lý
+### 13.3. Browser-managed session cookie
 
 ```javascript
 async function readOwnProfile() {
@@ -1128,122 +1128,122 @@ async function readOwnProfile() {
     }
   );
   if (response.status === 401) {
-    throw new Error("Phiên không còn hợp lệ");
+    throw new Error("Session is no longer valid");
   }
   if (response.status === 403) {
-    throw new Error("Không có quyền xem hồ sơ này");
+    throw new Error("No permission to view this profile");
   }
   if (!response.ok) throw new Error("HTTP " + response.status);
   return response.json();
 }
 ```
 
-Không có header `Cookie` do JavaScript tự đặt. Browser chọn cookies theo policy. Vì URI này có thể cross-origin so với trang đang chạy, cần **CORS và credentials mode phù hợp**.
+No `Cookie` header is manually set by JavaScript. The browser selects cookies per policy. Since this URI may be cross-origin relative to the current page, **proper CORS and credentials mode** are needed.
 
-### 13.4. Vì sao fetch có thể reject dù server đã trả 403?
+### 13.4. Why fetch can reject even when the server returned 403
 
-`fetch()` thông thường **resolve với một Response** cho HTTP 401/403/500, sau đó code đọc `response.status`. Nhưng với lỗi TLS/network, redirect bị chặn hoặc CORS không cho script đọc response, Promise có thể **reject trước khi script có HTTP status**.
+Standard `fetch()` **resolves to a Response** for HTTP 401/403/500, allowing code to inspect `response.status`. Yet on TLS/network failures, blocked redirects, or CORS blocking script access to the response, the Promise can **reject before the script ever sees an HTTP status**.
 
-Khi debug, không hiển thị mọi lỗi `TypeError: Failed to fetch` như “Sai mật khẩu”. Phân loại CORS, network, request aborted, timeout và HTTP status qua telemetry thích hợp.
+When debugging, never display every `TypeError: Failed to fetch` as “Wrong password.” Distinguish CORS, network, aborted requests, timeouts, and HTTP statuses through appropriate telemetry.
 
-## 14. Thực hành cURL: API key, Bearer, cookie jar
+## 14. cURL practice: API key, Bearer, cookie jar
 
-Cú pháp dưới đây là ví dụ dành cho **shell Unix** và server giả định. Không chạy với credential thật trong terminal chia sẻ; không kiểm tra bằng cách sửa tài nguyên production.
+The syntax below illustrates **Unix shells** and hypothetical servers. Never run with real credentials in shared terminals; never test by modifying production resources.
 
 ```bash
-# A. API key theo custom header của một API có contract tương ứng.
+# A. API key in a custom header of an API with a matching contract.
 curl --http1.1 -i \
   -H "X-API-Key: $API_KEY" \
   https://api.example.test/v1/usage
 
-# B. Bearer token dành cho API.
+# B. Bearer token for an API.
 curl --http1.1 -i \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Accept: application/json, application/problem+json' \
   https://api.example.test/v1/orders/812
 
-# C. Session cookie từ một cookie jar thử nghiệm an toàn
-#    đã được tạo bởi luồng đăng nhập được phép.
+# C. Session cookie from a safe test cookie jar
+#    created by an authorized login flow.
 curl --http1.1 -i \
   --cookie cookie-jar.txt \
   https://app.example.test/v1/account
 
-# D. Không credentials: quan sát challenge/status.
+# D. No credentials: observe challenge/status.
 curl --http1.1 -i \
   https://api.example.test/v1/orders/812
 
-# E. Chỉ in HTTP status; bỏ body trên shell Unix.
+# E. Print HTTP status only; discard body on Unix shell.
 curl --http1.1 -sS -o /dev/null \
   -w 'HTTP=%{http_code}\n' \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   https://api.example.test/v1/orders/812
 ```
 
-**Lưu ý bảo mật về cookie jar:** `cookie-jar.txt` chỉ là tên file minh họa đã có từ bước login thử nghiệm, không phải tập tin được tạo sẵn trong module. Nó có thể chứa session IDs tái sử dụng được, nên cần **giới hạn quyền truy cập và xóa/thu hồi sau bài tập**; không commit vào git hoặc gửi kèm ticket.
+**Cookie jar security note:** `cookie-jar.txt` is just an illustrative filename from a test login step, not a pre-existing file in the module. It can contain reusable session IDs, so **restrict file permissions and delete/revoke it after the exercise**; never commit it to git or attach it to tickets.
 
-Một số thao tác cURL khác:
+Other cURL behaviors:
 
-- `--cookie-jar <file>` có thể lưu cookies từ `Set-Cookie` khi API login đã được thực hiện; file lưu đó là dữ liệu nhạy cảm.
-- `-i` in response headers/body; dữ liệu cá nhân có thể xuất hiện.
-- `-I` gửi **HEAD**, không phải GET thông thường.
-- `-v` và trace có thể làm lộ Authorization, API key, cookie và query string trong logs.
-- `-L` tự follow redirects; phải hiểu chính sách chuyển credential/host trước khi sử dụng với secret.
-- `-k`/`--insecure` bỏ kiểm tra TLS, không dùng để “sửa” lỗi certificate trên production.
-- Environment variables được shell expand vào command line của process, đôi khi lộ trong process inspection/debug; dùng phương thức cấp secret phù hợp với threat model.
+- `--cookie-jar <file>` can save cookies from `Set-Cookie` when an API login runs; that file is sensitive data.
+- `-i` prints response headers/body; personal data may appear.
+- `-I` sends **HEAD**, not an ordinary GET.
+- `-v` and traces can expose Authorization, API keys, cookies, and query strings in logs.
+- `-L` auto-follows redirects; understand credential/host forwarding policies before enabling with secrets.
+- `-k`/`--insecure` disables TLS checks; never use it to “fix” certificate errors in production.
+- Environment variables get shell-expanded onto process command lines, sometimes visible in process inspection/debugging; choose secret-passing mechanisms fitting your threat model.
 
-Trên Windows PowerShell, cú pháp biến môi trường khác (ví dụ `$env:ACCESS_TOKEN`) và `/dev/null` có thể cần đổi thành `NUL`. Đừng đem nguyên lệnh Unix rồi bỏ qua cảnh báo khi shell khác báo lỗi.
+On Windows PowerShell, environment variable syntax differs (e.g., `$env:ACCESS_TOKEN`) and `/dev/null` may need changing to `NUL`. Do not copy Unix commands blindly while ignoring shell quoting errors.
 
-### 14.1. Bảng đọc kết quả nhanh
+### 14.1. Quick result reading table
 
-| Khi thử | Có thể thấy | Cần kiểm tra |
+| When testing | What you may see | What to check |
 |---|---|---|
-| Không API key | 401/403 theo contract | Header đúng tên? API key scheme? |
-| API key bị thu hồi | 401/403 | Key state, project, environment, quota |
-| Cookie session hết hạn | 401 hoặc redirect login | Session store, cookie scope, logout |
-| Bearer token hết hạn | 401 `invalid_token` | Issuer, audience, exp/revocation |
-| Bearer hợp lệ thiếu scope | 403 `insufficient_scope` | Permission của action |
-| Credential hợp lệ nhưng object ngoài tenant | 403/404 | Ownership, tenant policy |
-| Browser lỗi CORS | Có thể không đọc được status | Preflight, allow-origin/credentials |
-| TLS handshake thất bại | Không có HTTP status | Certificate/hostname/trust |
+| Missing API key | 401/403 per contract | Correct header name? API key scheme? |
+| Revoked API key | 401/403 | Key state, project, environment, quota |
+| Expired session cookie | 401 or login redirect | Session store, cookie scope, logout |
+| Expired Bearer token | 401 `invalid_token` | Issuer, audience, exp/revocation |
+| Valid Bearer lacking scope | 403 `insufficient_scope` | Action permissions |
+| Valid credential, cross-tenant object | 403/404 | Ownership, tenant policy |
+| Browser CORS error | May be unable to read status | Preflight, allow-origin/credentials |
+| TLS handshake failure | No HTTP status | Certificate/hostname/trust |
 
-Không phán đoán chỉ từ response body; theo dõi **status thực, media type, challenge và tầng đã tạo response**.
+Never guess from the response body alone; track **actual status, media type, challenge, and which layer produced the response**.
 
-## 15. Thiết kế kiểm thử so sánh cả ba phương thức
+## 15. Designing tests comparing all three methods
 
-Một hệ thống kết hợp API key, cookie và Bearer cần **kiểm thử cả con đường thành công và bị từ chối**. Chỉ test “có credential thì 200” sẽ bỏ sót nhiều lỗi phân quyền.
+A system combining API keys, cookies, and Bearer must **test both success and denial paths**. Testing only “valid credential returns 200” misses numerous authorization flaws.
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 |---|---|
-| Không có credential trên protected resource | HTTP status/challenge đúng contract |
-| API key sai, key của môi trường khác, key bị thu hồi | Không cho phép; không leak key trong logs |
-| API key có quota nhưng thiếu quyền dữ liệu | Key hợp lệ không tự đọc/sửa mọi object |
-| Frontend lộ key trong JavaScript bundle | Key không được dùng như một secret cấp quyền nhạy cảm |
-| Cookie session chưa đăng nhập/hết hạn | Không còn principal hợp lệ; redirect/401 đúng contract |
-| Session ID bị thay đổi trước login | Có rotation ID/chống session fixation |
-| Logout từ một thiết bị | Server invalidate đúng session, browser xóa cookie đúng scope |
-| Cookie thiếu Secure/HttpOnly/SameSite theo policy | Cấu hình bị test/linter phát hiện |
-| POST có cookie nhưng thiếu CSRF proof | Bị từ chối theo chính sách, không gây side effect |
-| CORS preflight có Authorization hoặc X-API-Key | Preflight phù hợp và **request thật vẫn AuthN/AuthZ** |
-| Bearer hết hạn hoặc sai audience | 401 + challenge phù hợp; không chấp nhận token sai mục đích |
-| Bearer đủ scope nhưng khác tenant/owner | 403/404, không rò representation |
-| Refresh token gửi tới resource API | Bị từ chối; chỉ token đúng purpose được dùng |
-| Cùng request có cookie và Bearer khác principal | Không tự chọn principal có quyền cao hơn; xử lý theo contract |
-| Redirect sang HTTPS origin khác | Không forward credentials ngoài phạm vi cho phép |
-| Shared cache phục vụ dữ liệu riêng | Không trộn response giữa users/tenants |
-| Gateway chèn hoặc client giả mạo identity header | Origin không tin dữ liệu chưa qua trust boundary |
-| Response 401/403 từ WAF khác body API | Client đọc status/Content-Type thực nhận |
-| TLS failure hoặc timeout | Không tạo status giả; retry theo idempotency |
-| HEAD/204/304 | Không parse body không tồn tại; không bỏ qua quyền |
+| No credential on protected resource | HTTP status/challenge matches contract |
+| Wrong API key, wrong-env key, revoked key | Denied; key not leaked in logs |
+| API key with quota yet lacking data permissions | Valid key cannot automatically read/edit all objects |
+| Frontend exposes key in JavaScript bundle | Key is not used as a sensitive authorization secret |
+| Unauthenticated/expired session cookie | No valid principal; redirect/401 matches contract |
+| Session ID modified before login | ID rotation / session fixation protection works |
+| Logout from one device | Server invalidates session; browser clears scoped cookie |
+| Cookie missing Secure/HttpOnly/SameSite per policy | Misconfiguration caught by tests/linters |
+| POST with cookie missing CSRF proof | Rejected per policy with no side effects |
+| CORS preflight with Authorization or X-API-Key | Preflight succeeds and **real request still enforces AuthN/AuthZ** |
+| Expired or wrong-audience Bearer | 401 + proper challenge; wrong-purpose token rejected |
+| Bearer with scope yet wrong tenant/owner | 403/404, representation not leaked |
+| Refresh token sent to resource API | Rejected; only right-purpose token accepted |
+| Same request carries cookie and Bearer of different principals | Does not pick higher-privileged principal implicitly; follows contract |
+| Redirect to another HTTPS origin | Credentials not forwarded outside allowed scope |
+| Shared cache serving private data | Responses never mixed across users/tenants |
+| Gateway injects or client spoofs identity headers | Origin rejects data not crossing trust boundary |
+| WAF 401/403 differs from API body | Client reads actual received status/Content-Type |
+| TLS failure or timeout | Does not fabricate status; retries respect idempotency |
+| HEAD/204/304 | Does not parse nonexistent bodies; does not bypass permissions |
 
-### 15.1. Test ma trận principal × action × object
+### 15.1. Testing the principal × action × object matrix
 
-Ví dụ:
+Example:
 
 ```text
 Principals:
-  alice: customer của shop-a
-  bob: customer của shop-b
-  service-reporting: service account được cấp read-only
+  alice: customer of shop-a
+  bob: customer of shop-b
+  service-reporting: read-only service account
 
 Actions:
   GET /v1/orders/{id}
@@ -1255,30 +1255,30 @@ Objects:
   order-913: owner=bob, tenant=shop-b, state=SHIPPED
 
 Expected:
-  Alice GET order-812     -> allow nếu policy phù hợp
+  Alice GET order-812     -> allow if policy matches
   Alice GET order-913     -> deny/masked 404
-  Reporting PATCH any    -> deny
-  Bob PATCH order-913    -> deny nếu state policy không cho sửa
+  Reporting PATCH any     -> deny
+  Bob PATCH order-913     -> deny if state policy forbids editing
 ```
 
-Chạy cùng ma trận với **API key/service credential**, **session cookie** và **Bearer token** khi những cơ chế đó thực sự được API hỗ trợ. Mục tiêu là chứng minh **credential không bypass object-level authorization**.
+Run the same matrix across **API key/service credential**, **session cookie**, and **Bearer token** whenever those mechanisms are genuinely supported by the API. The goal is proving **credentials never bypass object-level authorization**.
 
-### 15.2. Test không gây side effect ngoài quyền
+### 15.2. Testing that no unauthorized side effects occur
 
-Nếu một `POST`/`PATCH` bị 403, kiểm thử không chỉ xem status:
+If a `POST`/`PATCH` returns 403, tests should check beyond status codes:
 
-1. Database chưa bị thay đổi trái phép.
-2. Không có event, email, webhook hoặc payment phát sinh ngoài quyền.
-3. Không trả field nhạy cảm trong response body.
-4. Logs không chứa nguyên key, cookie, token hoặc password.
-5. Các route khác truy cập cùng operation vẫn bị kiểm soát.
-6. Lỗi policy engine không tự động biến `DENY` thành `ALLOW`.
+1. Database was not illegally modified.
+2. No unauthorized events, emails, webhooks, or payments were emitted.
+3. No sensitive fields returned in response body.
+4. Logs contain no raw keys, cookies, tokens, or passwords.
+5. Alternate routes to the same operation remain protected.
+6. Policy engine errors never flip `DENY` to `ALLOW`.
 
-**Một response 403 sau khi đã thực hiện side effect** vẫn là lỗ hổng: status không thu hồi được hành động đã xảy ra.
+**A 403 response after executing a side effect** is still a vulnerability: a status code cannot undo an action that already happened.
 
-## 16. Bài tập tình huống
+## 16. Scenario exercises
 
-### A — Key public nằm trong frontend
+### A — Public key in frontend
 
 ```javascript
 const API_KEY = "PUBLIC_PROJECT_KEY_EXAMPLE";
@@ -1287,9 +1287,9 @@ fetch("https://api.example.test/v1/orders/812", {
 });
 ```
 
-**Hỏi:** Có thể dùng chuỗi được tải về browser này làm bí mật đảm bảo chỉ Alice truy cập order 812 không?
+**Question:** Can this string downloaded to browsers serve as a secret guaranteeing only Alice accesses order 812?
 
-### B — Cookie mang session còn hiệu lực
+### B — Cookie carrying a valid session
 
 ```http
 GET /v1/orders/913 HTTP/1.1
@@ -1298,20 +1298,20 @@ Cookie: __Host-session=<SESSION_ALICE>
 
 ```
 
-Order 913 thuộc Bob. **Hỏi:** Cookie hợp lệ có cho phép trả 200 và dữ liệu Bob không?
+Order 913 belongs to Bob. **Question:** Does the valid cookie permit returning 200 and Bob's data?
 
-### C — Token đủ scope nhưng sai audience
+### C — Sufficient scope, wrong audience
 
 ```text
-Token có signature hợp lệ và chưa hết hạn.
+Token has a valid signature and is unexpired.
 scope = orders:read
 aud   = payments-api
-Request: GET /v1/orders/812 tại orders-api
+Request: GET /v1/orders/812 at orders-api
 ```
 
-**Hỏi:** Resource server có nên chấp nhận token không?
+**Question:** Should the resource server accept the token?
 
-### D — Token hợp lệ, thiếu scope ghi
+### D — Valid token lacking write scope
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -1320,9 +1320,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Nên retry cùng token vô hạn hay xin quyền qua luồng được phép?
+**Question:** Should the client infinitely retry the same token or request permission via a permitted flow?
 
-### E — Cookie bị gửi tự động
+### E — Cookie sent automatically
 
 ```http
 POST /v1/profile/change-email HTTP/1.1
@@ -1333,38 +1333,38 @@ Content-Type: application/x-www-form-urlencoded
 email=attacker%40example.test
 ```
 
-**Hỏi:** `HttpOnly` có tự ngăn CSRF không? Server cần bảo vệ gì?
+**Question:** Does `HttpOnly` automatically block CSRF? What protections does the server need?
 
-### F — Custom API key và Bearer khác nhau
+### F — Different custom API key and Bearer
 
 ```http
 X-API-Key: <APP_KEY>
 Authorization: Bearer <USER_ACCESS_TOKEN>
 ```
 
-**Hỏi:** Khi nào có thể dùng cả hai trong một request? Có phải hai trường này tự động cùng đại diện cho một user không?
+**Question:** When can both be used in a single request? Do these two fields automatically represent the same user?
 
-### G — Trình duyệt báo lỗi CORS
-
-```text
-Frontend gửi Authorization tới một origin khác.
-OPTIONS preflight bị gateway trả 401 vì thiếu token.
-GET thực không được gửi.
-```
-
-**Hỏi:** Có phải resource server đã xác thực GET thất bại không? Nên kiểm tra gì?
-
-### H — Cookie đã bị xóa khi logout
+### G — Browser reports CORS error
 
 ```text
-Browser xóa cookie session theo Set-Cookie Max-Age=0.
-Server không xóa session tương ứng.
-Kẻ tấn công đã sao chép session ID trước logout.
+Frontend sends Authorization to another origin.
+OPTIONS preflight gets 401 from gateway for missing token.
+Actual GET is never sent.
 ```
 
-**Hỏi:** Kẻ tấn công có thể vẫn truy cập không? Cần hành động gì ở server?
+**Question:** Did the resource server fail authenticating the GET? What should be checked?
 
-### I — API key trong URL qua HTTPS
+### H — Cookie deleted on logout
+
+```text
+Browser deletes session cookie per Set-Cookie Max-Age=0.
+Server does not delete the corresponding session.
+Attacker copied the session ID prior to logout.
+```
+
+**Question:** Can the attacker still access the session? What action is required on the server?
+
+### I — API key in URL over HTTPS
 
 ```http
 GET /v1/usage?api_key=<SECRET_KEY> HTTP/1.1
@@ -1372,28 +1372,28 @@ Host: api.example.test
 
 ```
 
-**Hỏi:** HTTPS có đủ để URL này không bao giờ lộ key không?
+**Question:** Is HTTPS enough to ensure this URL never leaks the key?
 
-### J — Gateway đã xác minh API key
-
-```text
-Gateway thấy API key của project shop-a hợp lệ.
-Origin nhận GET /orders/913, order thuộc shop-b.
-Origin bỏ qua kiểm tra tenant và trả 200.
-```
-
-**Hỏi:** Lỗi ở đâu? Key hợp lệ có thay thế authorization của order không?
-
-### K — Session cookie và JWT trong cookie
+### J — Gateway already verified API key
 
 ```text
-Ứng dụng lưu JWT được ký dưới tên Cookie: session=...
-Browser tự gửi cookie này khi request phù hợp.
+Gateway sees shop-a project API key is valid.
+Origin receives GET /orders/913, an order belonging to shop-b.
+Origin skips tenant check and returns 200.
 ```
 
-**Hỏi:** Có thể khẳng định không còn nguy cơ CSRF chỉ vì giá trị cookie là JWT không?
+**Question:** Where is the bug? Does a valid key replace order-level authorization?
 
-### L — Refresh token bị dùng nhầm
+### K — Session cookie and JWT inside cookie
+
+```text
+Application stores a signed JWT under Cookie: session=...
+Browser automatically sends this cookie on matching requests.
+```
+
+**Question:** Can you claim CSRF risk is gone just because the cookie value is a JWT?
+
+### L — Misused refresh token
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1402,9 +1402,9 @@ Authorization: Bearer <REFRESH_TOKEN>
 
 ```
 
-**Hỏi:** Vì sao resource server không nên nhận token này thay access token?
+**Question:** Why should the resource server reject this token instead of treating it as an access token?
 
-### M — Redirect sang origin khác
+### M — Redirect to another origin
 
 ```http
 HTTP/1.1 302 Found
@@ -1413,80 +1413,80 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Client có được gửi lại API key/Bearer token dùng cho `api.example.test` đến origin mới không?
+**Question:** Should the client resend the API key/Bearer token used for `api.example.test` to the new origin?
 
-### N — Cache phục vụ nhầm người
-
-```text
-Alice GET /v1/account bằng cookie phiên -> 200 JSON của Alice.
-Một CDN cache theo URL, không tách principal.
-Bob GET /v1/account -> nhận JSON của Alice.
-```
-
-**Hỏi:** Lỗi thuộc authentication, cache hay authorization? Có thể sửa chỉ bằng thêm `Vary: Accept` không?
-
-### O — TLS timeout khi POST thanh toán
+### N — Cache serving the wrong user
 
 ```text
-Client POST /v1/payments với Bearer token hợp lệ.
-Client mất kết nối sau khi gửi request, chưa nhận HTTP headers.
+Alice GET /v1/account with session cookie -> 200 Alice's JSON.
+A CDN caches by URL without separating principals.
+Bob GET same path -> receives Alice's JSON.
 ```
 
-**Hỏi:** Có thể coi đây là 401 và xin token mới rồi POST lại ngay không?
+**Question:** Is this an authentication, caching, or authorization bug? Can it be fixed merely by adding `Vary: Accept`?
 
-### P — Multiple Set-Cookie
+### O — TLS timeout during payment POST
+
+```text
+Client POST /v1/payments with valid Bearer token.
+Client drops connection after sending request, before HTTP headers arrive.
+```
+
+**Question:** Can you treat this as 401, obtain a new token, and immediately POST again?
+
+### P — Multiple Set-Cookie headers
 
 ```http
 Set-Cookie: __Host-session=<SID>; Secure; HttpOnly; SameSite=Lax; Path=/
 Set-Cookie: locale=vi; Secure; SameSite=Lax; Path=/
 ```
 
-**Hỏi:** Request `Cookie` sau đó có gửi lại chữ `Secure; HttpOnly; SameSite=Lax` như những cặp cookie thông thường không?
+**Question:** Does the subsequent `Cookie` request header send back `Secure; HttpOnly; SameSite=Lax` like ordinary cookie pairs?
 
-### Đáp án và giải thích
+### Answers and explanations
 
-1. **A:** Không. Key trong frontend có thể được quan sát, chỉ nên dùng như project/public identifier khi API cho phép; server phải xác thực và phân quyền người dùng riêng.
-2. **B:** Không. Session xác định Alice nhưng object của Bob thuộc tenant khác; kiểm tra owner/tenant và trả 403/masked 404 theo policy.
-3. **C:** Không. Audience sai nghĩa là token không được cấp cho orders-api, dù signature/expiry đúng.
-4. **D:** `403 insufficient_scope` nói quyền token không đủ; retry cùng token không tạo quyền mới. Phải tuân thủ luồng cấp quyền/consent hợp lệ.
-5. **E:** Không. HttpOnly ngăn đọc cookie trực tiếp từ JS, không ngăn browser gửi cookie. Cần CSRF token/Origin check/SameSite và authorization phù hợp.
-6. **F:** Có thể dùng đồng thời **nếu contract chủ động yêu cầu** API key xác định project và Bearer token xác định principal/quyền. Không tự suy hai credential có cùng chủ thể.
-7. **G:** GET thực có thể chưa được gửi. Kiểm tra gateway xử lý preflight và CORS policy; preflight không thay thế authentication của GET.
-8. **H:** Có thể, nếu session vẫn còn hợp lệ tại server. Cần invalidate phiên phía server, đồng thời xóa cookie đúng scope.
-9. **I:** Không. HTTPS bảo vệ đường truyền nhưng URL có thể lưu vào access logs, analytics, history và bản sao.
-10. **J:** Object-level authorization/tenant check bị bỏ qua ở origin. API key đúng không cho phép xem dữ liệu shop-b.
-11. **K:** Không. Nếu browser tự gửi JWT trong cookie, mô hình CSRF còn liên quan đến cách request được gửi. JWT cần verify và áp dụng CSRF controls nếu phù hợp.
-12. **L:** Refresh token dành cho authorization server, không phải resource API. API phải kiểm tra token purpose/audience.
-13. **M:** Không tự động. Kiểm tra host, scheme, port, audience, cookie scope và redirect policy để tránh lộ credential.
-14. **N:** Lỗi nghiêm trọng ở shared caching/policy phân tách responses. `Vary: Accept` không phân tách theo principal; cần cache controls và key/isolation phù hợp.
-15. **O:** Không biết chắc server đã thực hiện payment chưa. Không có HTTP status; cần idempotency key hoặc tra trạng thái trước khi retry.
-16. **P:** Không. Browser gửi `Cookie: __Host-session=<SID>; locale=vi` khi đủ điều kiện; các attributes chỉ ảnh hưởng lưu/gửi ở user agent.
+1. **A:** No. Frontend keys are observable and should only serve as project/public identifiers when the API permits; the server must authenticate and authorize users separately.
+2. **B:** No. The session identifies Alice, yet Bob's object belongs to another tenant; check owner/tenant and return 403/masked 404 per policy.
+3. **C:** No. Wrong audience means the token was not issued for orders-api, even with valid signature/expiry.
+4. **D:** `403 insufficient_scope` states token permission is insufficient; retrying the same token grants no new rights. Follow an authorized permission/consent flow.
+5. **E:** No. HttpOnly stops JS from reading cookies directly, not browsers from sending cookies. Apply CSRF tokens/Origin checks/SameSite and proper authorization.
+6. **F:** Both may be used **when the contract explicitly requires** an API key identifying the project and a Bearer token identifying principal/permissions. Never assume both represent the same subject.
+7. **G:** The actual GET may never have been sent. Check gateway preflight handling and CORS policy; preflight does not replace GET authentication.
+8. **H:** Yes, if the session remains valid on the server. Invalidate the server-side session while clearing the scoped cookie.
+9. **I:** No. HTTPS protects in-transit payloads, yet URLs can be saved in access logs, analytics, history, and copies.
+10. **J:** Object-level authorization/tenant checks were skipped at the origin. A valid API key does not permit viewing shop-b data.
+11. **K:** No. Whenever the browser automatically attaches a JWT cookie, CSRF concerns depend on how requests are sent. Verify the JWT and apply CSRF controls where appropriate.
+12. **L:** Refresh tokens are for the authorization server, not resource APIs. APIs must check token purpose/audience.
+13. **M:** Not automatically. Check host, scheme, port, audience, cookie scope, and redirect policy to prevent leaking credentials.
+14. **N:** Severe flaw in shared caching/response isolation policies. `Vary: Accept` does not isolate by principal; apply proper cache controls and isolation keys.
+15. **O:** You cannot be sure whether the server executed the payment. There is no HTTP status; use an idempotency key or status lookup before retrying.
+16. **P:** No. The browser sends `Cookie: __Host-session=<SID>; locale=vi` when eligible; attributes govern user-agent storage/transmission only.
 
-## 17. Checklist chọn và vận hành cách truyền credentials
+## 17. Checklist for choosing and operating credential transport
 
-1. **Chọn đúng phạm vi nhận diện:** user, browser session, service account hay project.
-2. **Đọc đúng contract:** API key header tùy hệ thống; Bearer theo `Authorization`; cookie theo `Set-Cookie`/`Cookie`.
-3. **Đừng đưa credentials vào URL:** key, token và session ID đều là secret có thể bị ghi log.
-4. **Dùng TLS được xác minh:** không tắt certificate/hostname checks, bảo vệ mọi chặng tin cậy.
-5. **Bảo vệ key:** secret manager, rotation, revocation, quyền tối thiểu, quota và audit.
-6. **Bảo vệ session:** ID khó đoán, timeout, ID rotation, logout/invalidation và cookie attributes.
-7. **Hiểu Secure/HttpOnly/SameSite:** mỗi thuộc tính giải quyết một phần nguy cơ, không thay thế AuthZ.
-8. **Chống CSRF cho cookie-based writes:** Origin/CSRF token/SameSite và safe methods phù hợp.
-9. **Chống XSS và rò token:** không coi frontend key/token storage là nơi bí mật tuyệt đối.
-10. **Xác minh Bearer đầy đủ:** issuer, audience, expiry, signature/introspection, token purpose và revocation theo profile.
-11. **Phân quyền theo tài nguyên:** scope/role + owner/tenant/state/field, không chỉ kiểm tra credential hợp lệ.
-12. **Không nhầm OAuth ID token, access token và refresh token:** mục đích/bên nhận khác nhau.
-13. **CORS không phải authentication:** preflight chỉ là cross-origin policy, không cấp quyền trên object.
-14. **Chọn status hợp lý:** 401/challenge, 403, masked 404, 407 proxy, 429 quota, 5xx upstream.
-15. **Phân biệt cookie và Authorization:** header Cookie tự gửi trong browser có chính sách khác token do JS đặt.
-16. **Chú ý hỗn hợp credentials:** API key + Bearer hoặc cookie + token cần precedence/trust policy rõ.
-17. **Kiểm soát proxy/gateway:** strip identity headers tự khai, bảo vệ metadata nội bộ và tránh log secrets.
-18. **Kiểm soát cache:** response riêng không bị trộn giữa principals; không dựa chỉ vào `Vary`.
-19. **Kiểm soát redirect:** không forward key/token sang origin ngoài danh sách được phép.
-20. **Phân biệt HTTP status và lỗi transport:** TLS/DNS/timeout có thể xảy ra trước bất kỳ response nào.
-21. **Bảo đảm side effects không xảy ra sau deny:** test POST/PATCH/DELETE từ các principal không đủ quyền.
-22. **Dọn response streams:** 401/403 có body; đọc/đóng/hủy đúng cách để bảo vệ connection pool.
-23. **Đo được nhưng không lộ secret:** dùng request ID, client ID an toàn, policy decision, audit logs đã redact.
-24. **Kiểm thử vòng đời:** key rotation, session logout, token expiry, revoke và permission change.
+1. **Choose the right identification scope:** user, browser session, service account, or project.
+2. **Read the exact contract:** API key headers vary by system; Bearer uses `Authorization`; cookies use `Set-Cookie`/`Cookie`.
+3. **Never put credentials in URLs:** keys, tokens, and session IDs are secrets that can be logged.
+4. **Use verified TLS:** never disable certificate/hostname checks; protect every trusted hop.
+5. **Protect keys:** secret manager, rotation, revocation, least privilege, quotas, and auditing.
+6. **Protect sessions:** unpredictable IDs, timeouts, ID rotation, logout/invalidation, and cookie attributes.
+7. **Understand Secure/HttpOnly/SameSite:** each mitigates part of the risk, never replacing AuthZ.
+8. **Defend cookie-based writes against CSRF:** Origin/CSRF tokens/SameSite and safe methods where appropriate.
+9. **Defend against XSS and token leaks:** never treat frontend key/token storage as an absolute vault.
+10. **Verify Bearer thoroughly:** issuer, audience, expiry, signature/introspection, token purpose, and revocation per profile.
+11. **Authorize per resource:** scope/role + owner/tenant/state/fields, not merely checking credential validity.
+12. **Never confuse OAuth ID tokens, access tokens, and refresh tokens:** distinct purposes and recipients.
+13. **CORS is not authentication:** preflight is only cross-origin policy, granting no object permissions.
+14. **Choose appropriate statuses:** 401/challenge, 403, masked 404, 407 proxy, 429 quota, 5xx upstream.
+15. **Separate cookies from Authorization:** browser-auto-sent Cookie headers follow different policies than JS-attached tokens.
+16. **Handle mixed credentials carefully:** API key + Bearer or cookie + token need clear precedence/trust policies.
+17. **Guard proxies/gateways:** strip self-declared identity headers, protect internal metadata, and avoid logging secrets.
+18. **Control caching:** private responses must not mix across principals; never rely solely on `Vary`.
+19. **Control redirects:** never forward keys/tokens to origins outside allowed lists.
+20. **Separate HTTP status from transport errors:** TLS/DNS/timeouts can occur before any response exists.
+21. **Ensure no side effects occur after denials:** test POST/PATCH/DELETE from under-privileged principals.
+22. **Clean up response streams:** 401/403 responses carry bodies; drain/close/cancel properly to protect connection pools.
+23. **Measure without leaking secrets:** use request IDs, safe client IDs, policy decisions, and redacted audit logs.
+24. **Test lifecycles:** key rotation, session logout, token expiry, revocation, and permission changes.
 
-**Kết luận:** **API key**, **session cookie** và **Bearer access token** đều có thể truyền thông tin truy cập qua HTTP nhưng **không thay thế nhau**. API key thường gắn với ứng dụng/project và contract riêng; cookie mang trạng thái phiên theo quy tắc browser và cần quản lý CSRF/session; Bearer token trình bày quyền truy cập đã cấp qua `Authorization`, cần kiểm tra issuer/audience/scope/vòng đời và bảo vệ khỏi replay. Dù chọn cách nào, server vẫn phải **xác minh đúng credential, xác định principal đáng tin, kiểm tra quyền trên action/object/tenant**, chọn status đúng và bảo vệ secret qua TLS, logs, gateway, cache và redirect.
+**Conclusion:** **API keys**, **session cookies**, and **Bearer access tokens** all transmit access credentials over HTTP yet **do not replace one another**. API keys typically bind to applications/projects under custom contracts; cookies carry session state per browser rules and require CSRF/session management; Bearer tokens present granted access rights via `Authorization`, requiring issuer/audience/scope/lifecycle validation and replay protection. Whichever method you choose, the server still must **verify credentials properly, establish a trusted principal, check action/object/tenant permissions**, select accurate status codes, and guard secrets across TLS, logs, gateways, caches, and redirects.

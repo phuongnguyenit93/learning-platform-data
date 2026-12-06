@@ -1,62 +1,62 @@
-# Phân lập dữ liệu theo tổ chức trong khóa, truy vấn và kết quả trả về
+# Isolating Data by Organization in Keys, Queries, and Returned Results
 
-Một nền tảng học tập có nhiều tổ chức: **org-A** và **org-B** cùng lưu khóa học có mã **course-100**. Người dùng thuộc org-A gửi yêu cầu tìm khóa học; ứng dụng đọc MongoDB, lấy giá từ Redis, tra quan hệ ở Neo4j và tìm kiếm nội dung trong Elasticsearch/OpenSearch. Nếu bất kỳ bước nào chỉ dùng **courseId** mà bỏ qua **tenantId đã được cấp quyền**, kết quả có thể trả dữ liệu của org-B dù endpoint được bảo vệ bằng đăng nhập.
+A learning platform serves multiple organizations: **org-A** and **org-B** both store a course with code **course-100**. A user belonging to org-A sends a request to look up the course; the application reads MongoDB, fetches pricing from Redis, queries relationships in Neo4j, and searches content in Elasticsearch/OpenSearch. If any step uses only **courseId** and omits the **authorized tenantId**, the result may return org-B's data even though the endpoint is protected by login.
 
-Đây là bài toán **phân lập dữ liệu theo tổ chức (tenant isolation)**, không phải chỉ là đặt một tiền tố vào khóa Redis. Một thiết kế an toàn phải bảo vệ xuyên ba ranh giới:
+This is the **tenant isolation** problem, not merely adding a prefix to a Redis key. A secure design must protect across three boundaries:
 
-1. **Khóa và định danh (key/identity):** khóa lưu trữ, cache key, document ID, partition key và graph identity phải không va chạm giữa tổ chức; đồng thời không bị người dùng giả mạo phạm vi tenant.
-2. **Truy vấn và thao tác (query/write boundary):** mọi lookup, search, count, aggregate, join, graph traversal, update, delete, batch, cursor và stream phải được giới hạn theo **tenant đã xác thực và được cấp quyền**, không chỉ lọc sau khi đọc.
-3. **Kết quả trả về (response boundary):** không được gửi tài liệu thô chứa thông tin nội bộ; xác minh ownership/scope trước khi map thành DTO, tránh làm lộ tenant khác qua dữ liệu, số đếm, thông báo lỗi, bộ nhớ đệm hoặc các API phụ trợ.
+1. **Keys and identities (key/identity boundary):** storage keys, cache keys, document IDs, partition keys, and graph identities must not collide across organizations; meanwhile, users must not be able to forge tenant scope.
+2. **Queries and operations (query/write boundary):** every lookup, search, count, aggregate, join, graph traversal, update, delete, batch, cursor, and stream must be constrained by the **authenticated and authorized tenant**, not merely filtered after reading.
+3. **Returned results (response boundary):** never return raw documents containing internal information; verify ownership/scope before mapping into DTOs, avoiding leaks of other tenants through data, counts, error messages, caches, or auxiliary APIs.
 
-Bài thuộc chương **Bảo mật truy cập** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát cách ứng dụng Java truy cập các mô hình NoSQL document, key-value, wide-column và graph thông qua MongoDB, Redis, Cassandra, Neo4j; đồng thời xem xét chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài này áp dụng cùng một mô hình phân lập tenant cho các cơ sở dữ liệu đó, đồng thời nhắc đến search projection và các luồng đồng bộ khi chúng ảnh hưởng tới quyền truy cập.
+This lesson belongs to the **Access Security** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module examines how Java applications access NoSQL document, key-value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j, while addressing indexing, consistency, transactions, scaling, and error handling. This lesson applies a unified tenant-isolation model across those databases, while also covering search projections and synchronization flows when they affect access rights.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **authentication**, **tenant authorization**, **object-level authorization** và **data filtering**.
-- Thiết kế **trusted tenant scope** từ principal đã xác thực, không lấy tenantId trong request làm bằng chứng cấp quyền.
-- Chọn giữa mô hình **shared collection/table**, **schema/database per tenant** và **deployment per tenant** theo rủi ro, chi phí, vận hành.
-- Thiết kế **MongoDB compound keys/indexes**, **Redis namespaced keys**, **Cassandra partition keys** và **Neo4j relationship/path constraints**.
-- Bảo vệ cả **read/write/update/delete/upsert/bulk/aggregation/pagination**, không chỉ một phương thức findById.
-- Bảo vệ search, cache, stream/CDC và response DTO khỏi việc rò dữ liệu xuyên tenant.
-- Viết mẫu Java cho authorizer, repository và response mapper; kiểm thử IDOR/BOLA, tenant switching, stale cache và race conditions.
+- Distinguish **authentication**, **tenant authorization**, **object-level authorization**, and **data filtering**.
+- Construct a **trusted tenant scope** from the authenticated principal without treating `tenantId` in the request as proof of permission.
+- Choose among **shared collection/table**, **schema/database per tenant**, and **deployment per tenant** based on risk, cost, and operations.
+- Design **MongoDB compound keys/indexes**, **Redis namespaced keys**, **Cassandra partition keys**, and **Neo4j relationship/path constraints**.
+- Protect **reads/writes/updates/deletes/upserts/bulk/aggregations/pagination**, not just a single `findById` method.
+- Protect search, cache, streams/CDC, and response DTOs against cross-tenant data leakage.
+- Write Java patterns for authorizers, repositories, and response mappers; test IDOR/BOLA, tenant switching, stale caches, and race conditions.
 
-## 1. Tình huống xuyên tenant dù đã đăng nhập
+## 1. Cross-Tenant Scenarios Despite Authentication
 
-Giả sử MongoDB có hai documents:
+Suppose MongoDB holds two documents:
 
 ~~~json
 [
   {
     "tenantId": "org-A",
     "courseId": "course-100",
-    "title": "Java nền tảng",
+    "title": "Java Fundamentals",
     "status": "PUBLISHED"
   },
   {
     "tenantId": "org-B",
     "courseId": "course-100",
-    "title": "Java nội bộ doanh nghiệp",
+    "title": "Internal Enterprise Java",
     "status": "PRIVATE"
   }
 ]
 ~~~
 
-Một endpoint:
+An endpoint:
 
 ~~~text
 GET /tenants/org-A/courses/course-100
 Authorization: Bearer <access token>
 ~~~
 
-Truy vấn sai:
+Faulty query:
 
 ~~~javascript
 db.courses.findOne({ courseId: "course-100" })
 ~~~
 
-Vì **courseId** chỉ duy nhất trong **một** tenant, truy vấn không có tenantId có thể trả document của org-B hoặc cho ra kết quả không dự đoán được. Kể cả courseId là UUID ngẫu nhiên, nếu API cho phép một người dùng truyền ID của object thuộc tổ chức khác, kiểm tra **quyền đối với object** vẫn bắt buộc; ID khó đoán không phải là cơ chế authorization.
+Because **courseId** is unique only within **one** tenant, querying without `tenantId` can return org-B's document or yield unpredictable results. Even if `courseId` is a random UUID, if the API lets a user supply an object ID belonging to another organization, **object-level authorization** remains mandatory; hard-to-guess IDs are not an authorization mechanism.
 
-Truy vấn về mặt tenant scope:
+Query with tenant scope:
 
 ~~~javascript
 db.courses.findOne({
@@ -65,119 +65,119 @@ db.courses.findOne({
 })
 ~~~
 
-Nhưng còn một câu hỏi **đứng trước truy vấn**: người gọi có thực sự được xem dữ liệu của org-A không? Nếu app lấy tenantId trực tiếp từ URL rồi đưa vào query, kẻ tấn công có thể đổi đường dẫn thành **/tenants/org-B/**. Vì thế, chỉ thêm tenantId vào filter mà không kiểm tra quyền vẫn là lỗi.
+Yet a question **precedes the query**: is the caller actually allowed to view org-A's data? If the app takes `tenantId` directly from the URL and passes it into the query, an attacker can change the path to **/tenants/org-B/**. Therefore, adding `tenantId` to the filter without checking permissions is still a vulnerability.
 
-### 1.1. Luồng bảo vệ đúng
+### 1.1. Proper Protection Flow
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request + access token"] --> B["Authentication: kiểm tra signature, issuer, audience, expiry"]
-    B --> C["Authorization: user/service được phép ở tenant nào, quyền gì?"]
+    A["HTTP request + access token"] --> B["Authentication: verify signature, issuer, audience, expiry"]
+    B --> C["Authorization: which tenants and permissions does the user/service have?"]
     C --> D["Trusted TenantScope"]
     D --> E["Tenant-scoped key / query / write"]
     E --> F["DB/cache/search results"]
     F --> G["Ownership + visibility check"]
     G --> H["Allowlisted response DTO"]
     H --> I["HTTP response"]
-    C -- "Không có quyền" --> X["Fail closed: 403/404 theo policy"]
-    G -- "Sai scope" --> Y["Không trả dữ liệu, cảnh báo sự cố"]
+    C -- "Unauthorized" --> X["Fail closed: 403/404 per policy"]
+    G -- "Wrong scope" --> Y["Return no data, alert incident"]
 ~~~
 
-**Tenant isolation không phải một điều kiện WHERE đơn lẻ**, mà là **một invariant xuyên request → storage → response**.
+**Tenant isolation is not a single WHERE predicate**, but an **invariant spanning request → storage → response**.
 
-### 1.2. Bốn loại định danh khác nhau
+### 1.2. Four Distinct Identifier Types
 
-| Định danh | Ví dụ | Ai kiểm soát | Vai trò |
+| Identifier | Example | Controlled By | Role |
 | --- | --- | --- | --- |
-| **Principal/user ID** | user-7 | Hệ identity đã xác thực | Người đang gọi |
-| **Tenant ID** | org-A | Hệ tổ chức/membership | Phạm vi dữ liệu |
-| **Resource ID** | course-100 | Domain service | Object trong tenant |
-| **Operation/trace ID** | req-901 | Gateway/service | Theo dõi yêu cầu, idempotency |
+| **Principal/user ID** | user-7 | Authenticated identity system | Who is calling |
+| **Tenant ID** | org-A | Organization/membership system | Data scope |
+| **Resource ID** | course-100 | Domain service | Object within tenant |
+| **Operation/trace ID** | req-901 | Gateway/service | Request tracing, idempotency |
 
-Không dùng **traceId** để xác định tenant; không dùng **tenantId của request** làm danh tính user; không cho **resourceId** quyết định quyền bằng cách chỉ kiểm tra UUID đúng format.
+Never use **traceId** to determine the tenant; never treat **request tenantId** as user identity; never let **resourceId** imply permission merely by validating UUID format.
 
-## 2. Ba lựa chọn kiến trúc phân lập tenant
+## 2. Three Architectural Options for Tenant Isolation
 
-| Mô hình | Ví dụ | Ưu điểm | Rủi ro/chi phí |
+| Model | Example | Advantages | Risks/Costs |
 | --- | --- | --- | --- |
-| **Shared collection/table/index** | Một MongoDB collection có tenantId; một Redis database chung | Vận hành và hạ tầng tiết kiệm, dễ mở rộng số lượng tenants | Lỗi thiếu filter/key scope có thể đọc chéo; noisy neighbor |
-| **Database/schema/keyspace/index theo tenant** | Database riêng, keyspace riêng, index riêng | Ranh giới dữ liệu/quota/backup dễ riêng hóa hơn | Nhiều objects, migrations, connections, catalog quản lý phức tạp |
-| **Cluster/deployment theo tenant** | MongoDB/Redis/Cassandra/Neo4j riêng mỗi tổ chức | Giới hạn blast radius, phù hợp yêu cầu cách ly nghiêm ngặt | Chi phí hạ tầng, provisioning, monitoring và vận hành cao |
+| **Shared collection/table/index** | One MongoDB collection with `tenantId`; one shared Redis database | Economical operations and infrastructure, scales easily across many tenants | Missing filter/key scope causes cross-reads; noisy neighbor |
+| **Database/schema/keyspace/index per tenant** | Separate database, keyspace, or index | Cleaner data/quota/backup boundaries | Many objects, migrations, connections, complex catalog management |
+| **Cluster/deployment per tenant** | Dedicated MongoDB/Redis/Cassandra/Neo4j per organization | Limits blast radius, suits strict isolation requirements | High infrastructure, provisioning, monitoring, and operational cost |
 
-**Không mô hình nào tự động thay thế authorization.** Khi ứng dụng chọn sai cluster/tenant database từ input không được kiểm tra, vẫn có thể truy cập nhầm. Shared storage cần bảo vệ bằng ứng dụng và các cơ chế database hỗ trợ; dedicated storage giảm phạm vi ảnh hưởng nhưng không bảo đảm toàn bộ đường truy cập đúng.
+**None of these models replaces authorization automatically.** If the application picks the wrong cluster/tenant database from unvalidated input, wrongful access still occurs. Shared storage requires application enforcement plus supporting database controls; dedicated storage shrinks blast radius but does not guarantee every access path is right.
 
-### 2.1. Chọn mô hình theo rủi ro
+### 2.1. Choosing a Model by Risk
 
-Hãy hỏi:
+Ask:
 
-- Dữ liệu có PII, tài liệu bí mật, dữ liệu nhạy cảm hoặc yêu cầu pháp lý riêng không?
-- Có bao nhiêu tenants và mỗi tenant có bao nhiêu records/traffic?
-- Có cần backup/restore hoặc xóa toàn bộ dữ liệu theo từng tenant không?
-- Có cần tenant-specific encryption keys, keys rotation hoặc residency?
-- Có đủ khả năng vận hành database/keyspace/index riêng cho hàng nghìn tenants không?
-- Có thể giới hạn **noisy neighbor** bằng quota và partitioning không?
-- Có cần audit độc lập và tách quyền credential của các services không?
+- Does the data contain PII, confidential documents, sensitive records, or specific regulatory mandates?
+- How many tenants exist, and how many records/how much traffic does each generate?
+- Do you need per-tenant backup/restore or full data deletion?
+- Do you need tenant-specific encryption keys, key rotation, or data residency?
+- Can you operationally manage separate databases/keyspaces/indexes for thousands of tenants?
+- Can **noisy neighbors** be bounded using quotas and partitioning?
+- Do you need independent auditing and separated service credentials?
 
-Với một nền tảng học tập có hàng nghìn tổ chức nhỏ, **shared tables có tenantId** có thể hợp lý, nhưng phải có kiểm thử và authorization xuyên toàn bộ API. Với một nhóm tổ chức có yêu cầu cách ly mạnh, **dedicated deployment** có thể phù hợp hơn. Đây là quyết định kiến trúc theo mức độ rủi ro, không phải dấu hiệu “NoSQL nào bảo mật hơn”.
+For a learning platform with thousands of small organizations, **shared tables with `tenantId`** may make sense, provided testing and authorization span the entire API. For organizations demanding strong isolation, **dedicated deployments** may fit better. This is a risk-based architectural decision, not a question of "which NoSQL engine is more secure."
 
-### 2.2. Shared storage cần thống nhất business key
+### 2.2. Shared Storage Requires Unified Business Keys
 
-Một nguyên tắc thực dụng:
+A pragmatic rule:
 
 ~~~text
-Business identity của Course = (tenantId, courseId)
+Business identity of Course = (tenantId, courseId)
 
-MongoDB document key: (tenantId, courseId) hoặc _id ổn định từ cặp key
+MongoDB document key: (tenantId, courseId) or deterministic _id from key pair
 Redis cache key:      app:env:service:v1:t:<tenant>:course:<course>
-Cassandra primary key: partition chứa tenant và domain lookup key
+Cassandra primary key: partition includes tenant and domain lookup key
 Neo4j node ownership: Tenant -> OWNS -> Course
-Search document ID:  key ổn định tenant+course
+Search document ID:  deterministic tenant+course key
 ~~~
 
-**Cặp business key không thay thế kiểm tra quyền.** Nó chống va chạm dữ liệu và làm query scope rõ ràng; ai được phép sử dụng cặp key vẫn do tầng authorization quyết định.
+**Composite business keys do not replace permission checks.** They prevent data collisions and clarify query scope; who is allowed to use that key pair is still decided by the authorization layer.
 
-## 3. TenantScope phải được tạo từ nguồn đã tin cậy
+## 3. TenantScope Must Be Constructed from Trusted Sources
 
-### 3.1. Nơi tenantId không được tự tin
+### 3.1. Where `tenantId` Must Never Be Implicitly Trusted
 
-Các input sau **không tự chứng minh quyền truy cập**:
+These inputs **do not prove access rights on their own**:
 
-- **Path variable**: /tenants/org-B/courses.
-- **Query parameter**: ?tenantId=org-B.
-- **HTTP header**: X-Tenant-ID: org-B.
-- **JSON body**: {"tenantId":"org-B"}.
-- **JWT payload chỉ được decode**, chưa xác minh chữ ký/issuer/audience/expiration.
-- **Redis cache value**, document lấy từ NoSQL hoặc event từ một nguồn không được xác thực.
-- **ThreadLocal/Reactor Context** tự đặt từ request input không qua security checks.
+- **Path variable:** `/tenants/org-B/courses`.
+- **Query parameter:** `?tenantId=org-B`.
+- **HTTP header:** `X-Tenant-ID: org-B`.
+- **JSON body:** `{"tenantId":"org-B"}`.
+- **Decoded-only JWT payload**, before verifying signature/issuer/audience/expiration.
+- **Redis cache value**, NoSQL document, or event from an unverified source.
+- **ThreadLocal/Reactor Context** populated from request inputs bypassing security checks.
 
-Một JWT được xác minh hợp lệ có thể chứng minh identity/claims do issuer cấp, **nhưng authorization vẫn cần xét membership/role/entitlements và thời điểm hiện hành** theo policy hệ thống. Một người có quyền org-A không tự có quyền org-B.
+A validly verified JWT proves issuer-asserted identity/claims, **yet authorization still requires checking current membership/role/entitlements** per system policy. Permission for org-A does not grant permission for org-B.
 
-### 3.2. Hợp đồng API: yêu cầu tenant có thể chọn, nhưng phải được phép
+### 3.2. API Contract: Tenants May Be Requested, but Must Be Authorized
 
-Một người dùng có thể thuộc nhiều tổ chức và chủ động chuyển sang org-B. Điều này hợp lệ nếu:
+A user may belong to multiple organizations and deliberately switch to org-B. This is valid if:
 
-1. Token/session đã được xác thực từ provider tin cậy.
-2. Hệ xác định danh sách tenants người dùng có quyền truy cập (hoặc kiểm tra trực tiếp với authorization service).
-3. User chọn tenant qua path/header được **đối chiếu** với membership.
-4. Vai trò và resource policy cho hành động được kiểm tra (read, edit, delete, export...).
-5. Sau khi pass mới truyền một **trusted tenant scope** xuống storage adapter.
+1. The token/session is authenticated by a trusted provider.
+2. The system resolves the list of tenants the user is permitted to access (or queries the authorization service directly).
+3. The user's requested tenant via path/header is **checked against** membership.
+4. Roles and resource policies for the action (read, edit, delete, export...) are verified.
+5. Only after passing is a **trusted tenant scope** passed down to storage adapters.
 
-Không ngầm **fallback sang tenant mặc định** khi header thiếu hoặc membership lookup lỗi. Fail closed theo policy, đặc biệt với multi-tenant admin/export APIs.
+Never silently **fall back to a default tenant** when a header is missing or membership lookup fails. Fail closed per policy, especially on multi-tenant admin/export APIs.
 
-### 3.3. Java: kiểm tra membership trước khi xây scope
+### 3.3. Java: Checking Membership Before Building Scope
 
 ~~~java
 import java.util.Set;
 import org.springframework.security.access.AccessDeniedException;
 
-// Principal này chỉ được tạo từ security authentication infrastructure.
+// This principal is constructed solely by security authentication infrastructure.
 record TenantPrincipal(
     String userId,
     Set<String> readableTenantIds,
     Set<String> writableTenantIds
 ) {}
 
-// Domain value. Việc tạo object không tự là authorization.
+// Domain value. Instantiating the object does not perform authorization itself.
 record TenantScope(String tenantId) {
     TenantScope {
         if (tenantId == null
@@ -216,45 +216,45 @@ final class TenantAccessGuard {
 }
 ~~~
 
-**Đây là mã minh họa cho authorization boundary**: TenantPrincipal **phải đến từ Spring Security hoặc identity provider đã xác minh**, không được deserialize từ HTTP body. Những danh sách membership cần được lấy/kiểm tra với freshness phù hợp; nếu quyền có thể bị thu hồi ngay, chỉ dùng claims cache lâu có thể không đủ.
+**This code illustrates an authorization boundary**: `TenantPrincipal` **must originate from Spring Security or a verified identity provider**, never deserialized from an HTTP body. Membership lists must be retrieved/checked with appropriate freshness; if permissions can be revoked immediately, relying solely on long-lived cached claims is insufficient.
 
-Trong production, nên giới hạn việc tạo **TenantScope** ở một module security được kiểm soát và dùng tên **AuthorizedTenantContext** để người đọc dễ nhận biết ý định. Việc ai đó có thể gọi constructor **new TenantScope("org-B")** cho thấy một value object **không đủ tạo cơ chế bảo mật**; mọi storage entrypoint vẫn phải chỉ nhận scope từ luồng đã authorize và kiểm thử invariant.
+In production, restrict `TenantScope` instantiation to a controlled security module and consider naming it `AuthorizedTenantContext` to clarify intent. The fact that someone could invoke `new TenantScope("org-B")` proves a value object **is not enough to create security**; storage entrypoints must only receive scopes from authorized flows and test the invariant.
 
-### 3.4. Phân quyền theo object riêng với quyền theo tenant
+### 3.4. Object-Level Permissions Are Separate from Tenant Permissions
 
-Quyền xem tenant không đồng nghĩa được xem **mọi** document trong tenant. Ví dụ:
+Permission to view a tenant does not imply permission to view **every** document inside that tenant. For example:
 
 ~~~text
 Tenant org-A
-  course-100: PUBLIC với thành viên
-  course-200: PRIVATE cho instructors
-  course-300: DRAFT chỉ chủ sở hữu và reviewer
+  course-100: PUBLIC to members
+  course-200: PRIVATE to instructors
+  course-300: DRAFT only for owner and reviewer
 ~~~
 
-Một course query đúng tenant nhưng thiếu **visibility/role/owner predicate** vẫn có thể lộ course-200 cho người chỉ có quyền thành viên. Định nghĩa policy rõ và áp ở query khi có thể, rồi xác minh trước response. Với các hành động nhạy cảm, kiểm tra lại trạng thái/quyền hiện hành tại nguồn có thẩm quyền.
+A course query targeting the right tenant yet lacking **visibility/role/owner predicates** can still expose course-200 to a basic member. Define clear policies, push them into queries where possible, and re-verify before responding. For sensitive actions, re-check current state/permissions at the authoritative source.
 
-## 4. Ba vòng bảo vệ: trước query, trong query và sau query
+## 4. Three Defense Rings: Pre-Query, In-Query, and Post-Query
 
-| Vòng | Mục tiêu | Ví dụ |
+| Ring | Goal | Example |
 | --- | --- | --- |
-| **Authorization trước query** | Chặn người không có quyền chọn tenant/resource | TenantAccessGuard.requireRead |
-| **Tenant-scoped query/key** | Không truy vấn nhầm dữ liệu khác tổ chức | Mongo filter tenantId, Redis namespace, Cassandra partition key |
-| **Result validation + DTO** | Không trả dữ liệu ngoài scope hoặc field nhạy cảm | Kiểm tra tenantId, visibility, map allowlist |
+| **Pre-query authorization** | Block unauthorized tenant/resource selection | `TenantAccessGuard.requireRead` |
+| **Tenant-scoped query/key** | Never query another organization's data by mistake | Mongo `tenantId` filter, Redis namespace, Cassandra partition key |
+| **Result validation + DTO** | Never return out-of-scope data or sensitive fields | Check `tenantId`, visibility, allowlist mapping |
 
-**Không nên dùng hậu lọc ở vòng 3 thay cho vòng 2.** Nếu query đã đọc dữ liệu org-B rồi Java lọc đi, có thể đã:
+**Never use post-filtering at ring 3 to replace ring 2.** If a query already read org-B's data and Java filtered it afterward, it may have already:
 
-- Đọc/giải mã dữ liệu nhạy cảm không được phép.
-- Làm lộ thông tin qua **counts, aggregations, timing, cache, logs, metrics**.
-- Tạo hot keys, scan lớn hoặc tiêu hao quota của tenant khác.
-- Gửi data tới downstream service trước khi lọc.
+- Read/decrypted unauthorized sensitive data.
+- Leaked information via **counts, aggregations, timing, caches, logs, or metrics**.
+- Created hot keys, large scans, or consumed another tenant's quota.
+- Forwarded data to downstream services before filtering.
 
-Vòng 3 là **defense in depth** để phát hiện lỗi hoặc drift; vòng 1 và 2 vẫn bắt buộc.
+Ring 3 is **defense in depth** to catch bugs or drift; rings 1 and 2 remain mandatory.
 
-## 5. MongoDB: tenant phải nằm trong filter, index và write
+## 5. MongoDB: Tenant Must Appear in Filters, Indexes, and Writes
 
-MongoDB lưu document linh hoạt, dễ dùng cho Course aggregate. Trong mô hình **shared collection**, trường **tenantId** là một phần của identity và mọi thao tác đọc/ghi phải có điều kiện tenant.
+MongoDB stores flexible documents well suited for Course aggregates. In the **shared collection** model, `tenantId` is part of identity and every read/write operation must include the tenant condition.
 
-### 5.1. Tạo compound unique index
+### 5.1. Creating Compound Unique Indexes
 
 ~~~javascript
 db.courses.createIndex(
@@ -268,11 +268,11 @@ db.courses.createIndex(
 );
 ~~~
 
-Index thứ nhất cho phép **org-A/course-100** và **org-B/course-100** cùng tồn tại nhưng chặn trùng courseId **trong một tenant**. Index thứ hai có thể phù hợp truy vấn danh sách đã công bố theo tenant và ngày. Chọn index cuối cùng phải dựa trên workload/query plan và môi trường sharding; quy tắc tạo **unique index trên sharded collection** phụ thuộc shard key và phiên bản MongoDB, không tự giả định mọi compound unique index đều hợp lệ.
+The first index lets **org-A/course-100** and **org-B/course-100** coexist while preventing duplicate `courseId` values **within a single tenant**. The second fits listing published courses by tenant and date. Final index selection must consider workload/query plans and sharding topology; rules for **unique indexes on sharded collections** depend on the shard key and MongoDB version—never assume any compound unique index is valid automatically.
 
-**Không dùng index unique chỉ trên courseId** nếu courseId được định nghĩa unique theo tenant. Cũng không coi unique index là authorization: nó chỉ bảo vệ uniqueness.
+**Never create a unique index on `courseId` alone** if `courseId` is defined as unique per tenant. Nor should a unique index be treated as authorization: it only enforces uniqueness.
 
-### 5.2. Java synchronous repository: filter ở server trước khi trả kết quả
+### 5.2. Synchronous Java Repository: Filter on the Server Before Returning Results
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -299,12 +299,12 @@ final class MongoCourseReader {
 }
 ~~~
 
-Đây là synchronous driver; khi chạy Spring WebFlux, không gọi trực tiếp trên Netty event loop. Dùng reactive MongoDB driver hoặc cô lập lời gọi blocking lên scheduler phù hợp. **Thread scheduling khác với quyền dữ liệu**: dù dùng reactive/async, các predicate tenant/status vẫn cần có.
+This uses the synchronous driver; in Spring WebFlux, never call it directly on the Netty event loop. Use the reactive MongoDB driver or offload blocking calls onto an appropriate scheduler. **Thread scheduling is distinct from data permissions**: even in reactive/async code, tenant and status predicates are required.
 
-**Một lỗi phổ biến:**
+**A common bug:**
 
 ~~~java
-// SAI: truy vấn đã đọc dữ liệu ngoài scope trước khi hậu lọc.
+// WRONG: the query already read out-of-scope data before post-filtering.
 Document found = courses.find(
     eq("courseId", courseId)).first();
 if (found != null
@@ -314,9 +314,9 @@ if (found != null
 }
 ~~~
 
-Kết quả có thể trả nhầm hoặc che lỗi chỉ sau khi đã đọc; hiệu năng và side channels cũng khó kiểm soát. Query phải ràng tenant **ngay từ đầu**.
+This can return wrong results or mask bugs only after reading; performance and side channels also become hard to control. Queries must bind the tenant **up front**.
 
-### 5.3. Query danh sách cũng phải có tenant
+### 5.3. List Queries Must Also Include Tenant
 
 ~~~javascript
 db.courses.find(
@@ -335,9 +335,9 @@ db.courses.find(
 ).sort({ publishedAt: -1, courseId: 1 }).limit(20);
 ~~~
 
-**Projection MongoDB** chỉ lấy những fields cần cho tầng ứng dụng (bao gồm tenantId để kiểm tra nội bộ). Việc MongoDB không trả một trường trong projection **không tự tạo chính sách quyền** đối với credential có quyền đọc collection; quyền thật vẫn phải được enforce ở security/database layers.
+**MongoDB projection** retrieves only the fields needed by the application layer (including `tenantId` for internal checks). Omitting a field from projection **does not create a security policy** against a credential permitted to read the collection; true authorization must still be enforced at security/database layers.
 
-### 5.4. Update và delete phải scoped, không chỉ GET
+### 5.4. Updates and Deletes Must Be Scoped, Not Just GETs
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -382,69 +382,69 @@ final class MongoCourseWriter {
 }
 ~~~
 
-Đây là minh họa **tenant-scoped mutation**; caller phải có quyền EDIT/DELETE tương ứng, và cách kiểm tra workflow state phải theo domain policy. **expectedRevision** hỗ trợ optimistic concurrency: một update theo revision cũ không ghi đè thay đổi mới. Không cho HTTP client điều khiển tên field để cập nhật **tenantId**, quyền owner hoặc visibility một cách tùy ý.
+This illustrates **tenant-scoped mutations**; callers must still hold EDIT/DELETE permissions, and workflow-state checks must follow domain policy. `expectedRevision` provides optimistic concurrency: an update with a stale revision will not overwrite newer edits. Never allow HTTP clients to supply arbitrary field names to overwrite `tenantId`, owner rights, or visibility.
 
-**Lỗi nghiêm trọng:**
+**Critical bug:**
 
 ~~~javascript
-// SAI: xóa tất cả document cùng courseId ở mọi tenant.
+// WRONG: deletes every document with courseId across all tenants.
 db.courses.deleteMany({ courseId: "course-100" });
 
-// SAI: updateMany không ràng tenant.
+// WRONG: updateMany without tenant constraint.
 db.courses.updateMany(
   { status: "DRAFT" },
   { $set: { status: "ARCHIVED" } }
 );
 ~~~
 
-Thao tác **updateMany/deleteMany/bulkWrite** có blast radius rất lớn nếu thiếu tenant. Muốn chạy tác vụ admin xuyên nhiều tổ chức, cần **quyền riêng, phạm vi rõ, dry-run, số lượng dự kiến, audit và giới hạn batch**; không tái sử dụng endpoint user thường với một flag bypass.
+**updateMany/deleteMany/bulkWrite** operations carry a huge blast radius if missing tenant scope. Cross-organization admin tasks require **separate permissions, explicit scopes, dry-runs, expected counts, auditing, and batch limits**; never reuse normal user endpoints with a bypass flag.
 
-### 5.5. Upsert dễ tạo object nhầm tenant
+### 5.5. Upserts Easily Create Objects in the Wrong Tenant
 
-Với upsert, nếu ứng dụng lấy bộ filter từ request mà **không thêm tenantId**, có thể tạo một bản ghi không thuộc tenant nào hoặc gây trùng key. Nếu dùng upsert:
+With upserts, if an application takes filter criteria from a request **without adding `tenantId`**, it can insert a tenantless record or cause key collisions. When using upserts:
 
-- Filter phải chứa tenantId đã được cấp quyền và identity đúng.
-- Inserted document phải có tenantId **không thể được HTTP body ghi đè**.
-- Với update operator, dùng allowlist fields, tránh set tenantId/owner bởi input.
-- Có compound unique index bảo vệ race giữa hai upserts cùng key.
-- Kiểm tra **matchedCount/upsertedId** và conflict semantics, tránh cho user tạo tài nguyên trong tenant không được phép.
+- The filter must contain the authorized `tenantId` and full identity.
+- Inserted documents must carry an immutable `tenantId` **that the HTTP body cannot override**.
+- For update operators, allowlist fields and prevent input from setting `tenantId`/owner.
+- Back with a compound unique index to guard against races between two upserts with the same key.
+- Inspect `matchedCount/upsertedId` and conflict semantics so users cannot create resources in unauthorized tenants.
 
 ~~~javascript
-// Mô hình đúng về business key và insert-only tenant.
+// Proper pattern for business key and insert-only tenant.
 db.courses.updateOne(
   { tenantId: "org-A", courseId: "course-100" },
   {
-    $set: { title: "Java cơ bản" },
+    $set: { title: "Java Basics" },
     $setOnInsert: { status: "DRAFT" }
   },
   { upsert: true }
 );
 ~~~
 
-Ví dụ thể hiện ý định, **không cho phép client trực tiếp cung cấp JSON update/raw query**. Trong MongoDB modifier upsert, document được tạo từ những equality predicates của filter rồi áp các update operators theo semantics của engine; cần kiểm chứng đúng phiên bản driver/server và tránh những update operators sửa identity fields. Đối với tenant identity, mô hình insert/create riêng rồi update với filter chặt thường dễ review hơn một upsert tổng quát.
+This illustrates the intent—**never let clients supply raw JSON updates or raw queries directly**. In MongoDB modifier upserts, inserted documents inherit equality predicates from the filter before applying update operators per engine semantics; verify exact driver/server version behavior and avoid update operators mutating identity fields. For tenant identities, separate create/insert paths plus tightly filtered updates are often easier to review than generic upserts.
 
-### 5.6. Dynamic filters không được ghi đè tenant predicate
+### 5.6. Dynamic Filters Must Never Override the Tenant Predicate
 
-Một anti-pattern nguy hiểm:
+A dangerous anti-pattern:
 
 ~~~java
-// SAI: merged query map cuối cùng phụ thuộc key trùng nhau.
+// WRONG: final merged query map depends on duplicate keys.
 var query = new java.util.HashMap<String, Object>();
 query.put("tenantId", scope.tenantId());
 query.putAll(userSuppliedFilters);
 ~~~
 
-Client có thể gửi **tenantId=org-B** để ghi đè entry. Với raw NoSQL query expression (chứa $or, $where, operator objects), tác động còn rộng hơn. Thay vào đó:
+A client can pass `tenantId=org-B` to overwrite the entry. With raw NoSQL query expressions (containing `$or`, `$where`, operator objects), impact is even wider. Instead:
 
-1. Parse request thành một **DTO với field đã duyệt** như level, status, priceRange.
-2. Validate enum/range/cardinality.
-3. Dùng **Filters.and(tenantPredicate, allowlistedPredicates...)** từ typed API, không merge raw documents.
-4. Cấm request tự truyền **tenantId** như một filter chung nếu tenant đã ở path; path tenant được authorize trước.
-5. Test các payload chứa key trùng, $or, nested query, BSON document giả.
+1. Parse requests into a **DTO with approved fields** such as `level`, `status`, `priceRange`.
+2. Validate enums/ranges/cardinality.
+3. Build `Filters.and(tenantPredicate, allowlistedPredicates...)` using typed APIs, never merging raw documents.
+4. Reject requests passing `tenantId` as a generic filter when the tenant is already in the path; path tenants are authorized upfront.
+5. Test payloads containing duplicate keys, `$or`, nested queries, and forged BSON documents.
 
-### 5.7. Aggregation và $lookup cũng phải giữ tenant scope
+### 5.7. Aggregations and `$lookup` Must Also Preserve Tenant Scope
 
-Một MongoDB aggregation chỉ có **$match tenant ở pipeline chính** có thể vẫn đọc dữ liệu ở collection khác qua **$lookup** nếu pipeline lookup không kiểm tra tenant của join target. Ví dụ:
+A MongoDB aggregation with `$match` on tenant in the main pipeline can still read data from another collection via `$lookup` if the lookup pipeline omits tenant checks on the join target. Example:
 
 ~~~javascript
 db.courses.aggregate([
@@ -488,37 +488,37 @@ db.courses.aggregate([
 ]);
 ~~~
 
-**Hai phía join đều gắn tenant.** Nếu chỉ join bằng courseId, review của org-B/course-100 có thể bị trộn vào count org-A. Lưu ý rằng pipeline kiểu trên có thể tải mảng reviews lớn; để tối ưu production có thể dùng aggregate count trong lookup hoặc read model đã tính, nhưng vẫn giữ đúng tenant predicate và policy riêng đối với review visibility.
+**Both sides of the join bind tenant.** Joining solely on `courseId` mixes org-B/course-100 reviews into org-A's count. Note that the pipeline above may load large review arrays; in production, prefer an aggregated count inside `$lookup` or a precomputed read model, while preserving the tenant predicate and separate review-visibility policies.
 
-**Các thao tác khác cần review:** distinct, countDocuments, mapReduce/aggregation, facet, unionWith, $graphLookup, search index aggregation, full-text queries, export, background backfill. Bất kỳ đường dẫn đọc nào thiếu scope đều là ứng viên rò dữ liệu.
+**Other operations requiring review:** `distinct`, `countDocuments`, `mapReduce`/aggregation, `$facet`, `$unionWith`, `$graphLookup`, search index aggregations, full-text queries, exports, and background backfills. Any unscoped read path is a leak candidate.
 
-## 6. Redis: tên khóa theo tenant, nhưng prefix không phải phân quyền
+## 6. Redis: Tenant-Scoped Key Names, Yet Prefixes Are Not Authorization
 
-Redis thường được dùng cho cache, session, rate limit, idempotency hoặc lock. Trong Redis key-value, khóa thường là nơi **toàn bộ scope** được biểu diễn: cùng courseId ở hai tổ chức phải được ánh xạ thành hai keys khác nhau.
+Redis is commonly used for caching, sessions, rate limits, idempotency, or locks. In Redis key-value stores, keys usually carry **the entire scope**: identical `courseId`s across two organizations must map to distinct keys.
 
-### 6.1. Key naming convention
+### 6.1. Key Naming Convention
 
 ~~~text
 lp:prod:courses:v2:t:<tenant-key>:course:<course-key>
   |   |      |    | |           |      |
   app env   owner  v tenant     type   resource
 
-Ví dụ logic:
+Logical example:
   org-A + course-100 -> ...:t:b3JnLUE:course:Y291cnNlLTEwMA
   org-B + course-100 -> ...:t:b3JnLUI:course:Y291cnNlLTEwMA
 ~~~
 
-Trong ví dụ, các thành phần động được encode bằng **Base64 URL-safe không padding** để tránh ký tự phân cách, wildcard, dấu cách, các ký tự có thể làm sai pattern và nguy cơ xử lý chuỗi không nhất quán. Base64 **không phải mã hóa bí mật** và không bảo vệ tenant ID khỏi người nhìn log/keyspace; nếu key chứa danh tính nhạy cảm cần xem xét hashing/HMAC hoặc chính sách dữ liệu phù hợp.
+In this example, dynamic segments are encoded with **unpadded URL-safe Base64** to avoid delimiters, wildcards, spaces, pattern-breaking characters, and inconsistent string parsing. Base64 **is not secret encryption** and does not hide tenant IDs from anyone viewing logs/keyspaces; if keys contain sensitive identifiers, consider hashing/HMAC or appropriate data policies.
 
-Không dùng key:
+Never use:
 
 ~~~text
 course:course-100
 ~~~
 
-trong Redis cache dùng chung cho nhiều tenant. Người dùng thuộc org-A có thể cache course-100, rồi org-B lấy cùng key và nhận dữ liệu org-A. **Cache-key collision** có thể gây rò dữ liệu ngay cả khi MongoDB queries đã đúng.
+in a Redis cache shared by multiple tenants. An org-A user could cache `course-100`, and org-B would fetch the exact same key and receive org-A's data. **Cache-key collision** leaks data even when MongoDB queries are spotless.
 
-### 6.2. Java: KeyFactory tập trung hóa
+### 6.2. Java: Centralized KeyFactory
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -554,29 +554,29 @@ final class TenantRedisKeys {
 }
 ~~~
 
-**Một KeyFactory duy nhất** giúp giảm lỗi khi các services dùng Redis chung. Tên key có namespace theo app, môi trường, service, schema version, tenant, resource type và ID. Không cho HTTP client tự gửi Redis key raw; backend xây key sau khi đã authorize TenantScope.
+**A single KeyFactory** reduces mistakes when services share Redis. Keys are namespaced by app, environment, service, schema version, tenant, resource type, and ID. Never let HTTP clients pass raw Redis keys; the backend builds keys only after authorizing `TenantScope`.
 
-**Lưu ý:** Base64 encoding phần động tránh những delimiter trong key convention, nhưng **không tự chống việc user truy cập tenant khác** nếu họ có thể chọn scope tùy ý. KeyFactory cũng cần quy tắc canonical IDs ở domain (Unicode normalization, case, stable ID) để tránh cùng logical object có nhiều keys khác nhau.
+**Note:** Base64 encoding dynamic parts prevents delimiter ambiguities in key conventions, yet **does not stop users from accessing another tenant** if they can freely choose the scope. The `KeyFactory` also needs domain canonical-ID rules (Unicode normalization, casing, stable IDs) so the same logical object does not produce multiple keys.
 
-### 6.3. Cache value cũng phải có tenant identity
+### 6.3. Cache Values Must Also Carry Tenant Identity
 
-Một cache entry:
+A cache entry:
 
 ~~~json
 {
   "tenantId": "org-A",
   "courseId": "course-100",
-  "title": "Java nền tảng",
+  "title": "Java Fundamentals",
   "visibility": "PUBLIC",
   "revision": 14
 }
 ~~~
 
-Khi đọc Redis, adapter nên xác minh **value.tenantId** và **value.courseId** khớp scope/key yêu cầu; nếu không, báo lỗi contract hoặc quarantine cache entry. Đây là defense in depth để phát hiện key generation bug, deserialization lỗi hoặc dữ liệu cũ bị ghi nhầm.
+When reading Redis, the adapter should verify that `value.tenantId` and `value.courseId` match the requested scope/key; otherwise raise a contract error or quarantine the cache entry. This provides defense in depth to detect key-generation bugs, deserialization faults, or miswritten stale entries.
 
-**Không gửi toàn bộ cache value thẳng tới client** nếu có fields như internalNotes, ownerEmail, enrollmentSecrets; map sang DTO đã cho phép. Cached visibility có thể stale; endpoint trả nội dung nhạy cảm vẫn phải kiểm tra quyền hiện hành.
+**Never send raw cached values straight to clients** if they contain fields like `internalNotes`, `ownerEmail`, or `enrollmentSecrets`; map to allowlisted DTOs. Cached visibility can go stale; endpoints serving sensitive content must still verify current permissions.
 
-### 6.4. Spring Reactive Redis: bắt lỗi khi value sai tenant
+### 6.4. Spring Reactive Redis: Catching Tenant Mismatch in Values
 
 ~~~java
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
@@ -623,19 +623,19 @@ final class TenantCourseCache {
 }
 ~~~
 
-**Code là skeleton có thể tích hợp**, decoder implementation phải validate schema, kích thước payload và parse lỗi. Một cache miss trả **Mono.empty()** là kết quả hợp lệ; không dùng **onErrorResume(e -> Mono.empty())** cho mọi lỗi network, authentication, scope mismatch vì như vậy sẽ che sự cố. Cache phải có TTL/invalidation và chính sách về dữ liệu stale.
+**This code is an integrable skeleton**; the decoder implementation must validate schemas, payload sizes, and parse errors. Returning `Mono.empty()` on a cache miss is valid; never use `onErrorResume(e -> Mono.empty())` across network failures, auth errors, or scope mismatches, as doing so hides incidents. Caches require TTLs/invalidation and stale-data policies.
 
-**Spring Reactive Redis** dùng trong WebFlux khác **StringRedisTemplate đồng bộ**; bọc một lệnh đồng bộ trong Mono.just vẫn chặn caller. Không để việc sửa lỗi tenant isolation tạo thêm lỗi chặn event loop.
+**Spring Reactive Redis** in WebFlux differs from synchronous `StringRedisTemplate`; wrapping blocking calls in `Mono.just` still blocks the caller. Never fix tenant isolation by introducing event-loop blocking bugs.
 
-### 6.5. Redis ACL, prefix và cluster
+### 6.5. Redis ACLs, Prefixes, and Clusters
 
-**Redis key prefix không phải security boundary.** Nếu một Redis credential được phép chạy GET cho mọi key, code lỗi vẫn có thể đọc khóa org-B dù đặt tên rất đẹp. Có thể dùng **Redis ACL key patterns** và tách credentials/namespaces để giảm blast radius trong những cấu hình phù hợp; nhưng một credential ứng dụng dùng chung cho mọi tenant không thể tự biết user HTTP nào đang thao tác để chặn sai tenant nếu app gửi nhầm key.
+**Redis key prefixes are not a security boundary.** If a Redis credential is permitted to run `GET` on all keys, buggy code can still read org-B's keys regardless of clean naming. **Redis ACL key patterns** and separated credentials/namespaces can shrink blast radius where applicable, yet a single application credential shared across all tenants cannot know which HTTP user is acting to block wrong-tenant keys sent by the app.
 
-Với **Redis Cluster**, hash tags **{...}** ảnh hưởng slot placement. Đừng tự dùng toàn bộ tenant ID trong cùng một hash tag nếu tenant lớn: có thể dồn toàn bộ keys của tenant vào một hash slot, tạo hot slot. Khi cần Lua/multi-key commands trên cùng slot, thiết kế hash tag theo một aggregate nhỏ có giới hạn, không lấy raw user input không kiểm soát làm cấu trúc slot.
+With **Redis Cluster**, `{...}` hash tags affect slot placement. Avoid putting an entire large tenant ID in one hash tag, as all keys for that tenant collapse onto a single hash slot, creating a hot slot. When Lua/multi-key commands need co-located slots, scope hash tags to small bounded aggregates and never derive slot structures from uncontrolled raw user input.
 
-### 6.6. SCAN, xóa cache và TTL
+### 6.6. SCAN, Cache Deletion, and TTLs
 
-Không dùng:
+Never run:
 
 ~~~text
 FLUSHDB
@@ -643,25 +643,25 @@ KEYS *course*
 DEL course:course-100
 ~~~
 
-để “xóa cache cho một tenant” trong database Redis dùng chung. **FLUSHDB** ảnh hưởng toàn database; **KEYS** trên keyspace lớn có chi phí và không tạo cơ chế quyền; key không scoped có nguy cơ xóa entry khác tổ chức.
+to "clear cache for one tenant" in a shared Redis database. `FLUSHDB` wipes the entire database; `KEYS` on large keyspaces hurts latency and provides no authorization; unscoped keys risk deleting another organization's entry.
 
-Các hướng tốt hơn:
+Better approaches:
 
-- Xóa **đúng key tenant-scoped** khi biết courseId.
-- Dùng **TTL** và cache version/namespace để giới hạn thời gian stale.
-- Nếu cần xóa theo tenant, có **index keys theo tenant** được duy trì đúng, hoặc bounded SCAN theo prefix có đối soát; SCAN không phải snapshot nhất quán và trong cluster còn yêu cầu xét topology.
-- Không dùng một cache eviction job được quyền “mọi key” như một đường bypass HTTP tenant authorization.
-- Có metrics lỗi namespace, key collisions và cache value scope mismatch.
+- Delete the **exact tenant-scoped key** when `courseId` is known.
+- Use **TTLs** and cache versions/namespaces to bound staleness.
+- If per-tenant clearing is needed, maintain proper **per-tenant index keys** or run bounded prefix `SCAN` with reconciliation; `SCAN` is not a consistent snapshot and requires cluster topology awareness.
+- Never let a cache-eviction job holding "all-key" permissions act as a bypass around HTTP tenant authorization.
+- Emit metrics for namespace errors, key collisions, and cache-value scope mismatches.
 
-### 6.7. Idempotency/rate-limit/lock keys cũng cần tenant
+### 6.7. Idempotency, Rate-Limit, and Lock Keys Also Need Tenants
 
-Không chỉ cache course. Nếu cùng client-supplied operationId ở hai tổ chức dùng chung key:
+Not just course caches. If the same client-supplied `operationId` across two organizations shares a key:
 
 ~~~text
 idempotency:purchase-100
 ~~~
 
-org-B có thể nhận response cũ của org-A hoặc làm một request hợp lệ bị coi là duplicate. Dùng:
+org-B may receive org-A's cached response or cause a valid request to fail as duplicate. Use:
 
 ~~~text
 ...:t:<tenant>:idempotency:<operation>
@@ -669,11 +669,11 @@ org-B có thể nhận response cũ của org-A hoặc làm một request hợp 
 ...:t:<tenant>:lock:<aggregate>
 ~~~
 
-Trên rate limit, có thể cần cả giới hạn **per user**, **per tenant** và **global**; đây là ba policy riêng chứ không phải một key là đủ. Đặt lock key đúng scope và TTL/ownership token; không vì key tenant-scoped mà khóa phân tán tự an toàn trước race/unlock nhầm.
+For rate limits, you may need **per-user**, **per-tenant**, and **global** limits—three separate policies rather than one key. Give lock keys proper scope and TTL/ownership tokens; tenant-scoped keys alone do not protect distributed locks from races or mistaken unlocks.
 
-## 7. Cassandra: tenant nằm trong partition key và đường query
+## 7. Cassandra: Tenant Belongs in Partition Keys and Query Paths
 
-Cassandra được thiết kế theo **access pattern**. Nếu ứng dụng định danh course bằng (tenantId, courseId), bảng tra cứu theo ID có thể đặt cả hai trong partition key:
+Cassandra is modeled around **access patterns**. If the application identifies courses by `(tenantId, courseId)`, the ID lookup table can place both in the partition key:
 
 ~~~sql
 CREATE TABLE courses_by_id (
@@ -686,7 +686,7 @@ CREATE TABLE courses_by_id (
 );
 ~~~
 
-Lookup đúng:
+Proper lookup:
 
 ~~~sql
 SELECT tenant_id, course_id, title, status, revision
@@ -694,9 +694,9 @@ FROM courses_by_id
 WHERE tenant_id = ? AND course_id = ?;
 ~~~
 
-**Hai giá trị đều phải được bind sau authorization**. Với bảng dùng composite partition key, thiếu tenant_id thường không phải một query hợp lệ theo mô hình partition lookup; không giải quyết bằng **ALLOW FILTERING** hay scan toàn cluster để tìm courseId.
+**Both values must be bound after authorization.** With composite partition keys, omitting `tenant_id` is usually not even a valid partition lookup; never work around it with `ALLOW FILTERING` or cluster-wide scans to locate `courseId`.
 
-### 7.1. Java prepared statement cho lookup tenant-scoped
+### 7.1. Java Prepared Statements for Tenant-Scoped Lookups
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -738,13 +738,13 @@ final class CassandraCourseReader {
 }
 ~~~
 
-**CqlSession.prepare** ở constructor là bước initialization có thể làm I/O/chờ; không tạo reader/prepared statement cho mỗi request trên WebFlux event loop. Sau khi khởi tạo, **executeAsync** cung cấp CompletionStage theo driver API. Đây là mô hình đọc một row/partition; nếu cần nhiều pages, phải xử lý AsyncResultSet paging và resource budgets.
+`CqlSession.prepare` in the constructor is initialization work that can perform I/O or wait; never create readers or prepare statements per request on the WebFlux event loop. Once initialized, `executeAsync` returns a `CompletionStage` per the driver API. This pattern reads a single row/partition; multi-page reads require `AsyncResultSet` paging and resource budgets.
 
-**Prepared statements** ngăn việc ghép CQL từ input như tenantId/courseId thành cú pháp truy vấn, nhưng **không thay kiểm tra quyền**. Nếu caller tạo TenantScope org-B không hợp lệ, CQL binding vẫn đọc org-B.
+**Prepared statements** prevent concatenating `tenantId`/`courseId` into CQL syntax, yet **do not replace permission checks**. If a caller constructs an invalid `TenantScope` for org-B, bound CQL still reads org-B.
 
-### 7.2. Bảng listing cần partition có giới hạn
+### 7.2. Listing Tables Require Bounded Partitions
 
-Một tenant có hàng triệu khóa học; không nên mặc định dùng **PRIMARY KEY ((tenant_id), ...)** cho mọi item, vì một tenant lớn có thể tạo **partition quá rộng/hot**. Thiết kế danh sách theo bucket:
+A tenant may own millions of courses; avoid defaulting to `PRIMARY KEY ((tenant_id), ...)` for every item, because large tenants create **wide/hot partitions**. Design listings with buckets:
 
 ~~~sql
 CREATE TABLE courses_by_tenant_month (
@@ -764,7 +764,7 @@ CREATE TABLE courses_by_tenant_month (
 );
 ~~~
 
-Ví dụ query:
+Example query:
 
 ~~~sql
 SELECT course_id, title, published_at
@@ -774,9 +774,9 @@ WHERE tenant_id = ?
 LIMIT 20;
 ~~~
 
-**month_bucket** là bucket đã kiểm soát (ví dụ “2026-11”), phải được tạo theo domain policy và giới hạn số bucket đọc. Một tenant có quá nhiều events/tháng có thể vẫn tạo partition nóng; có thể bổ sung shard/bucket khác phù hợp workload. Đọc danh sách nhiều tháng phải có thuật toán fan-out/cursor và giới hạn rõ, không giả rằng CQL sẽ JOIN/sort xuyên partitions hiệu quả như SQL quan hệ.
+`month_bucket` is a controlled bucket (e.g. `"2026-11"`) computed per domain policy with bounded bucket reads. A tenant with high monthly volume can still create hot partitions; add further sharding/bucketing matching the workload. Listing across multiple months requires explicit fan-out/cursor algorithms and limits—never assume CQL joins/sorts across partitions like relational SQL.
 
-### 7.3. Cassandra write, batch và LWT cũng phải scoped
+### 7.3. Cassandra Writes, Batches, and LWTs Must Also Be Scoped
 
 ~~~sql
 UPDATE courses_by_id
@@ -786,21 +786,21 @@ WHERE tenant_id = ?
 IF revision = ?;
 ~~~
 
-Đây là **mẫu ý tưởng conditional update**, trước khi triển khai cần kiểm tra cấu trúc bảng, câu lệnh, tính năng và consistency semantics của đúng Cassandra version/driver. Application phải tính **nextRevision** theo một quy tắc tăng đơn điệu, bind cả giá trị revision mới và expected revision, xử lý compare-and-set/unknown outcome đúng; không chỉ đổi title mà quên tăng revision.
+This is a **conceptual conditional-update pattern**; before deploying, verify table structure, syntax, features, and consistency semantics on your exact Cassandra version/driver. The application must compute `nextRevision` monotonically, bind both new and expected revisions, and handle compare-and-set/unknown outcomes properly—never update `title` while forgetting to increment `revision`.
 
-Các lưu ý:
+Notes:
 
-- Batch theo tenant/partition và giới hạn kích thước; **logged batch không biến write nhiều partition thành một transaction ACID tổng quát**.
-- CQL DELETE phải có đủ tenant+course identity; không query/delete bằng courseId độc lập nếu schema không hỗ trợ.
-- Dữ liệu denormalized như **courses_by_id** và **courses_by_tenant_month** phải được đồng bộ/khắc phục lỗi đúng, tránh rò course đã chuyển PRIVATE.
-- Cassandra authorization/RBAC thường ở mức keyspace/table/role, không mặc định có **row-level tenant policy** cho shared table. App phải enforce tenant isolation, cân nhắc keyspace riêng nếu yêu cầu bảo mật cao.
-- Tenant ID nên dùng **stable internal identifier**, không lấy tên tổ chức hiển thị có thể đổi để làm partition key.
+- Scope batches by tenant/partition and limit size; **logged batches do not turn multi-partition writes into general ACID transactions**.
+- CQL `DELETE` must include full tenant+course identity; never query/delete by `courseId` alone unless modeled safely.
+- Denormalized tables like `courses_by_id` and `courses_by_tenant_month` must stay synchronized and recover from failures cleanly, preventing leaked courses switched to `PRIVATE`.
+- Cassandra authorization/RBAC operates at keyspace/table/role levels and does not natively provide **row-level tenant policies** for shared tables. Apps must enforce tenant isolation, or evaluate separate keyspaces when high security is required.
+- Tenant IDs should use **stable internal identifiers**, never mutable display organization names as partition keys.
 
-## 8. Neo4j: đường đi trong đồ thị phải giữ ranh giới tổ chức
+## 8. Neo4j: Graph Paths Must Preserve Organizational Boundaries
 
-Neo4j hỗ trợ dữ liệu dạng node/relationship. Một nguy cơ phổ biến là chỉ filter tenant ở **node bắt đầu**, sau đó traverse sang node của tổ chức khác qua một relationship dùng chung hoặc dữ liệu bị liên kết nhầm.
+Neo4j models nodes and relationships. A common vulnerability is filtering the tenant only at the **starting node**, then traversing into another organization's nodes via shared relationships or mislinked data.
 
-Giả sử mô hình:
+Suppose the model is:
 
 ~~~text
 (:Tenant {tenantId:"org-A"})-[:OWNS]->(:Course {tenantId:"org-A"})
@@ -810,9 +810,9 @@ Giả sử mô hình:
 (:Tenant {tenantId:"org-B"})-[:OWNS]->(:Course {tenantId:"org-B"})
 ~~~
 
-Nếu Course/Review có ID chỉ unique trong tenant, việc MATCH bằng courseId/reviewId **mà không kiểm tra tenant/ownership** có thể truy vấn sai node hoặc nối quan hệ xuyên tenant.
+If `Course`/`Review` IDs are unique only per tenant, matching by `courseId`/`reviewId` **without verifying tenant/ownership** can match the wrong node or traverse across tenants.
 
-### 8.1. Query course qua ownership relationship
+### 8.1. Querying Courses via Ownership Relationships
 
 ~~~cypher
 MATCH (t:Tenant {tenantId: $tenantId})-[:OWNS]->
@@ -824,25 +824,25 @@ RETURN c.courseId AS courseId,
        c.tenantId AS tenantId
 ~~~
 
-Hai điều kiện **Tenant-[:OWNS]->Course** và **c.tenantId** tạo một kiểm tra chéo hữu ích nếu data model lưu cả relationship lẫn property. Tuy nhiên, nếu dữ liệu graph chưa được đồng bộ hoặc quyền PUBLIC/PRIVATE có quy tắc theo role, chỉ query đó chưa đủ. Một tổ chức có thể sở hữu nhiều users/instructors với quyền khác nhau; phải kiểm tra role/relationship policy.
+Checking both `Tenant-[:OWNS]->Course` and `c.tenantId` provides a useful cross-check when the data model stores both relationship and property. However, if graph data lags behind or PUBLIC/PRIVATE rules vary by role, this query alone is insufficient. Organizations contain multiple users/instructors with differing privileges; check role/relationship policies as well.
 
-### 8.2. Query sai và cách khóa traversal
+### 8.2. Faulty Queries and Locking Down Traversals
 
 ~~~cypher
-// SAI: courseId có thể trùng giữa tenants.
+// WRONG: courseId can collide across tenants.
 MATCH (c:Course {courseId: $courseId})
 RETURN c
 ~~~
 
 ~~~cypher
-// NGUY HIỂM: bắt đầu đúng tenant, nhưng traversal
-// không kiểm tra target Review thuộc tenant hay không.
+// DANGEROUS: starts at the right tenant, yet traversal
+// does not verify whether target Reviews belong to that tenant.
 MATCH (t:Tenant {tenantId: $tenantId})-[:OWNS]->
       (c:Course)-[:HAS_REVIEW]->(r:Review)
 RETURN r
 ~~~
 
-Một câu query giữ cùng tenant ở các đối tượng có ownership:
+A query preserving the same tenant across owned entities:
 
 ~~~cypher
 MATCH (t:Tenant {tenantId: $tenantId})-[:OWNS]->
@@ -855,9 +855,9 @@ RETURN r.reviewId AS reviewId,
 LIMIT 100
 ~~~
 
-**Dữ liệu chung hợp lệ** như public taxonomy, topic hoặc shared skill node có thể không có tenantId. Khi đó không áp một cách mù quáng “mọi node phải có tenantId”; hãy định nghĩa **loại quan hệ và phạm vi được phép traverse**. Nếu graph có thể đi qua shared node rồi tới private Course của tenant khác, phải giới hạn target và mọi intermediate edge có khả năng rò dữ liệu.
+**Legitimately shared data** such as public taxonomies, topics, or shared skill nodes may lack `tenantId`. Avoid blindly asserting "every node must carry `tenantId`"; instead, define **permitted relationship types and traversal scopes**. If a graph path can step through a shared node into another tenant's private Course, constrain targets and any intermediate edges capable of leaking data.
 
-### 8.3. Java Neo4j driver: tham số hóa và kiểm tra kết quả
+### 8.3. Java Neo4j Driver: Parameterize and Verify Results
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -912,19 +912,19 @@ final class Neo4jCourseReader {
 }
 ~~~
 
-Đây là synchronous Neo4j driver example; nếu ứng dụng WebFlux có yêu cầu non-blocking, sử dụng reactive/async driver API đúng phiên bản hoặc offload phù hợp. **Không nối tên label, relationship, property hoặc câu Cypher tùy ý từ HTTP user**. Dùng parameters cho giá trị; nếu thật sự phải chọn dynamic label/property, sử dụng allowlist/code-defined query templates.
+This is a synchronous Neo4j driver example; in WebFlux applications requiring non-blocking I/O, use the version-appropriate reactive/async driver API or offload properly. **Never concatenate arbitrary label names, relationship names, properties, or Cypher fragments from HTTP users.** Use parameters for values; if dynamic labels/properties are genuinely needed, use allowlisted/code-defined query templates.
 
-### 8.4. Write/delete relationship cũng cần scope
+### 8.4. Relationship Writes and Deletes Also Need Scope
 
-Nếu có một endpoint “xóa review”, không chạy:
+For an endpoint "delete review," never run:
 
 ~~~cypher
-// SAI: chỉ match review ID.
+// WRONG: matches only review ID.
 MATCH (r:Review {reviewId: $reviewId})
 DETACH DELETE r
 ~~~
 
-Thay bằng một path xác thực ownership:
+Replace with an ownership-verifying path:
 
 ~~~cypher
 MATCH (t:Tenant {tenantId: $tenantId})-[:OWNS]->
@@ -935,11 +935,11 @@ WHERE c.tenantId = $tenantId
 DETACH DELETE r
 ~~~
 
-**DETACH DELETE** có thể loại bỏ mọi quan hệ của review; chỉ dùng nếu đó đúng là hành động domain và caller đã được cấp quyền. Với node/relationship có thể được chia sẻ, xóa nhầm cả node chung là một rủi ro khác. Thiết kế transaction, cardinality và quyền ở mỗi path trước khi thao tác.
+`DETACH DELETE` removes all relationships attached to the review; use it only when that matches domain intent and the caller is authorized. For shared nodes/relationships, accidentally deleting a shared node poses another risk. Design transactions, cardinality, and path-level permissions before mutating.
 
-### 8.5. Unique constraints và tenant-scoped graph IDs
+### 8.5. Uniqueness Constraints and Tenant-Scoped Graph IDs
 
-Nên có uniqueness phù hợp trên **Tenant.tenantId** và identity của các resources theo model. Ví dụ Cypher:
+Enforce uniqueness on `Tenant.tenantId` and resource identities per model. Cypher example:
 
 ~~~cypher
 CREATE CONSTRAINT tenant_id_unique IF NOT EXISTS
@@ -947,13 +947,13 @@ FOR (t:Tenant)
 REQUIRE t.tenantId IS UNIQUE;
 ~~~
 
-Nếu Course identity unique theo (tenantId, courseId), cân nhắc **composite uniqueness constraint** theo khả năng phiên bản/edition Neo4j đang dùng hoặc một khóa composite chuẩn hóa ổn định. Không tự cho rằng constraints chặn truy cập chéo tenant; chúng chỉ ràng tính toàn vẹn của graph.
+If Course identity is unique per `(tenantId, courseId)`, consider a **composite uniqueness constraint** supported by your Neo4j version/edition or a normalized deterministic composite key. Never assume constraints block cross-tenant reads; they only guard graph integrity.
 
-## 9. Search index: filter phải bảo vệ cả hits, counts và facets
+## 9. Search Indexes: Filters Must Protect Hits, Counts, and Facets
 
-Search projection có thể chứa khóa học từ nhiều tenant chung trong một Elasticsearch/OpenSearch index. Một search API không thể chỉ dựa vào matching text; phải ràng **tenantId, status/visibility và các chính sách khác** trước khi tính kết quả.
+A search projection may hold courses from multiple tenants in a single Elasticsearch/OpenSearch index. A search API cannot rely solely on text matching; it must constrain **`tenantId`, status/visibility, and other policies** before computing results.
 
-### 9.1. Mapping phục vụ exact tenant filter
+### 9.1. Mapping for Exact Tenant Filtering
 
 ~~~json
 {
@@ -971,9 +971,9 @@ Search projection có thể chứa khóa học từ nhiều tenant chung trong m
 }
 ~~~
 
-Đây là mapping fragment minh họa; query exact tenant nên dùng **term trên keyword**, không dùng full-text match trên text. Việc chọn tên fields/alias và analyzer phải theo contract của index đang triển khai.
+This is an illustrative mapping fragment; exact tenant queries must use **`term` on `keyword`**, never full-text match on `text`. Field names, aliases, and analyzers must match the deployed index contract.
 
-### 9.2. Query phải có tenant trong bool.filter
+### 9.2. Queries Must Place Tenant in `bool.filter`
 
 ~~~json
 {
@@ -1013,34 +1013,34 @@ Search projection có thể chứa khóa học từ nhiều tenant chung trong m
 }
 ~~~
 
-**tenantId trong query.filter** giúp giới hạn tập dữ liệu dùng cho **hits và aggregations**. Nếu chỉ thêm tenant vào **post_filter**, aggregation có thể vẫn tính số lượng tag/level từ các tenant khác, gây rò thông tin qua facets/counts dù danh sách hits đã lọc.
+**`tenantId` in `query.filter`** restricts the dataset used for both **hits and aggregations**. Putting tenant only in `post_filter` allows aggregations to count tags/levels across other tenants, leaking information through facets/counts even though the hits list was filtered.
 
-### 9.3. Filtered alias không thay authorization
+### 9.3. Filtered Aliases Do Not Replace Authorization
 
-Một alias theo tenant có filter định sẵn có thể là một hàng rào phụ trợ trong thiết kế index phù hợp, nhưng nếu credential ứng dụng vẫn có thể truy vấn index gốc hoặc alias của tenant khác, chỉ dựa vào alias không đủ. Backend phải:
+A per-tenant alias with a predefined filter can act as an extra barrier in an appropriate index design, yet if the application credential can still query the base index or another tenant's alias, relying on aliases alone is insufficient. The backend must:
 
-- Authorize tenant trước khi chọn alias/index.
-- Chỉ cho phép **index/alias từ cấu hình backend**, không lấy raw path từ HTTP.
-- Áp và kiểm tra tenant predicate trong query hoặc bảo đảm ranh giới truy cập mạnh hơn được kiểm chứng.
-- Có quyền credential/role phù hợp trên search cluster.
-- Không trả raw search DSL hoặc raw _source chứa internal fields cho client.
+- Authorize the tenant before choosing an alias/index.
+- Permit only **backend-configured index/alias names**, never raw paths from HTTP.
+- Apply and verify the tenant predicate in queries or enforce a stronger verified access boundary.
+- Configure appropriate credentials/roles on the search cluster.
+- Never return raw search DSL or raw `_source` containing internal fields to clients.
 
-### 9.4. Search index có thể stale so với nguồn
+### 9.4. Search Indexes Can Lag Behind the Source
 
-Khóa học org-A vừa chuyển PRIVATE nhưng outbox/CDC chưa cập nhật index. Query **status=PUBLISHED** vẫn có thể thấy document cũ. Đây là **rủi ro freshness và visibility**, không phải chỉ lỗi filter:
+An org-A course may just switch to `PRIVATE` while outbox/CDC has not updated the index yet. A `status=PUBLISHED` query can still see the stale document. This is a **freshness and visibility risk**, not purely a filter bug:
 
-- Với trang public catalogue, quy định độ trễ tối đa chấp nhận được và cơ chế xóa/cập nhật nhanh.
-- Với API tải video, thanh toán, truy cập tài liệu riêng, **xác nhận quyền và trạng thái hiện hành tại source-of-truth**.
-- Dùng revision và tombstones/version-aware indexing để tránh event cũ hồi sinh document đã bị thu hồi.
-- Theo dõi lag và đối soát index với nguồn; nếu cần, fail closed.
+- For public catalogue pages, define maximum acceptable lag and fast update/delete paths.
+- For video download, payment, or private-document APIs, **verify current permissions and state at the source-of-truth**.
+- Use revisions and tombstones/version-aware indexing so stale events cannot resurrect revoked documents.
+- Monitor lag and reconcile the index with the source; fail closed when necessary.
 
-### 9.5. Pagination, sort và multi-search
+### 9.5. Pagination, Sorting, and Multi-Search
 
-**search_after**, PIT và continuation token phải gắn với tenant, permission scope, query, sort và pageSize đã được cấp quyền. Một token trang tiếp từ org-A không được tái sử dụng khi user chuyển sang org-B; cần reject hoặc yêu cầu bắt đầu pagination mới. Một multi-search chứa nhiều truy vấn cũng phải enforce tenant cho **từng query**, không chỉ HTTP request bao ngoài.
+`search_after`, PIT, and continuation tokens must be bound to the authorized tenant, permission scope, query, sort, and pageSize. A next-page token from org-A must not be reused after switching to org-B; reject it or require starting pagination fresh. A multi-search carrying multiple queries must enforce tenant scope on **every individual query**, not just the outer HTTP request.
 
-## 10. Document key, index key và dữ liệu đồng bộ phải giống nhau về tenant
+## 10. Document Keys, Index Keys, and Synced Data Must Agree on Tenant
 
-Một projection/CDC consumer có thể nhận sự kiện:
+A projection/CDC consumer may receive an event:
 
 ~~~json
 {
@@ -1052,7 +1052,7 @@ Một projection/CDC consumer có thể nhận sự kiện:
 }
 ~~~
 
-Nếu indexer xây Elasticsearch document ID chỉ bằng courseId, sự kiện từ org-B/course-100 có thể **ghi đè** document của org-A. Cần deterministic ID:
+If the indexer builds Elasticsearch document IDs solely from `courseId`, an event for `org-B/course-100` can **overwrite** org-A's document. Use a deterministic ID:
 
 ~~~text
 documentKey = stableComposite(tenantId, courseId)
@@ -1061,32 +1061,32 @@ org-A/course-100 -> key A
 org-B/course-100 -> key B
 ~~~
 
-**stableComposite** phải encode hoặc length-prefix để tránh va chạm, không nối các raw IDs với dấu ":" nếu IDs có thể chứa delimiter. Một dấu gạch ở tenant/resource ID cũng có thể gây collisions khi ghép tùy ý. Không dùng hash không kiểm soát độ dài/va chạm để quyết định quyền.
+`stableComposite` must encode or length-prefix segments to prevent collisions rather than concatenating raw IDs with `:` if IDs can contain delimiters. Even a hyphen in tenant/resource IDs can collide under naive concatenation. Never rely on unverified short/collision-prone hashes for access decisions.
 
-Đối với consumers:
+For consumers:
 
-- Kiểm tra nguồn event có hợp lệ (broker credentials, topic rights, schema/provenance).
-- Không chấp nhận tenantId của event như chứng cứ rằng producer được phép làm thay đổi tenant đó, nếu producer không được ủy quyền.
-- Nếu hydrate lại source, query bằng **tenantId + resourceId**; không fetch resourceId đơn lẻ.
-- Khi viết target projection, dùng **tenant-scoped key** và version-aware upsert/delete.
-- Với sự kiện DELETE/PRIVATE, giữ cơ chế tombstone/watermark để event cũ không hồi sinh dữ liệu.
-- CDC snapshots và backfill phải giới hạn tenant, kiểm tra revision, hỗ trợ xóa và không bỏ qua tenant ở join.
-- Consumer group/DLQ/metrics không để lộ payload của tenant khác qua dashboard chung.
+- Verify valid event provenance (broker credentials, topic rights, schema/provenance).
+- Never accept an event's `tenantId` as proof that the producer was authorized to mutate that tenant if the producer lacks permission.
+- When re-hydrating from source, query by **`tenantId + resourceId`**; never fetch by `resourceId` alone.
+- When writing target projections, use **tenant-scoped keys** and version-aware upserts/deletes.
+- For `DELETE`/`PRIVATE` events, preserve tombstones/watermarks so older events never resurrect deleted data.
+- CDC snapshots and backfills must scope by tenant, verify revisions, support deletes, and never omit tenants in joins.
+- Consumer groups/DLQs/metrics must not expose other tenants' payloads on shared dashboards.
 
-**Sự kiện đến qua một durable broker không tự làm nó có quyền.** Security kiểm tra được truyền qua cả source, transport, consumer và target.
+**An event arriving via a durable broker does not make it authorized.** Security checks must span source, transport, consumer, and target.
 
-## 11. Result boundary: xác minh ownership và map DTO theo allowlist
+## 11. Result Boundary: Verify Ownership and Map Allowlisted DTOs
 
-Một document được database trả về không đồng nghĩa toàn bộ field trong nó được phép hiển thị. Ví dụ:
+A document returned by the database does not mean every field inside it may be exposed. Example:
 
 ~~~json
 {
   "tenantId": "org-A",
   "courseId": "course-100",
-  "title": "Java nền tảng",
+  "title": "Java Fundamentals",
   "status": "PUBLISHED",
   "ownerUserId": "user-12",
-  "internalNotes": "Đang điều tra lỗi thanh toán",
+  "internalNotes": "Investigating payment issue",
   "reviewerEmails": ["reviewer@internal.example"],
   "pricingRules": {
     "partnerDiscount": 0.27
@@ -1095,9 +1095,9 @@ Một document được database trả về không đồng nghĩa toàn bộ fie
 }
 ~~~
 
-Một response public không nên trả **ownerUserId, internalNotes, reviewerEmails, pricingRules** chỉ vì framework có thể serialize toàn bộ Document thành JSON. Cần **DTO output allowlist** rõ, khác với persistence model.
+A public response must not return `ownerUserId`, `internalNotes`, `reviewerEmails`, or `pricingRules` simply because the framework can serialize whole `Document` objects to JSON. Define an explicit **output DTO allowlist** distinct from the persistence model.
 
-### 11.1. Java mapper xác minh scope trước khi tạo DTO
+### 11.1. Java Mapper Verifying Scope Before Creating DTOs
 
 ~~~java
 import java.util.Objects;
@@ -1117,7 +1117,7 @@ final class CourseResponseMapper {
             document.getString("tenantId");
         if (!Objects.equals(
                 scope.tenantId(), actualTenant)) {
-            // Không log raw document: có thể chứa PII tenant khác.
+            // Never log raw document: may contain another tenant's PII.
             throw new IllegalStateException(
                 "Tenant result scope mismatch");
         }
@@ -1135,11 +1135,11 @@ final class CourseResponseMapper {
 }
 ~~~
 
-**Điều quan trọng:** mapper được gọi **sau khi** backend đã dùng tenant/status filter. Nó là **defense in depth** để phát hiện dữ liệu bất thường hoặc một query chưa scoped. Không cho client lựa chọn “fields=internalNotes,reviewerEmails” rồi tự động serialize raw Mongo Document.
+**Important:** this mapper runs **after** the backend applied tenant/status filters. It acts as **defense in depth** to detect anomalous data or an unscoped query. Never let clients request `fields=internalNotes,reviewerEmails` and auto-serialize raw Mongo Documents.
 
-Nếu có field không thể null hoặc bắt buộc đúng kiểu, cần thêm validation và mapping errors theo schema contract. Trong trường hợp lỗi scope mismatch, trả response an toàn và báo metric/alert; **không nuốt lỗi rồi trả document rỗng như thể đây là cache miss** vì sẽ che lỗi bảo mật.
+If fields are non-null or type-constrained, enforce validation and mapping errors per schema contract. On a scope mismatch, return a safe error response and trigger metrics/alerts—**never swallow the error and return an empty document as if it were a cache miss**, as that hides a security failure.
 
-### 11.2. Spring REST controller: authorization trước storage
+### 11.2. Spring REST Controller: Authorization Before Storage
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -1189,59 +1189,59 @@ final class CourseController {
 }
 ~~~
 
-Đây là **Spring MVC/synchronous controller minh họa**, không phải WebFlux pipeline. **MongoCourseReader** dùng synchronous MongoDB driver. Nếu dự án dùng Spring WebFlux, chuyển sang reactive driver hoặc offload đúng cách; **security invariants không đổi**.
+This is an **illustrative synchronous Spring MVC controller**, not a WebFlux pipeline. `MongoCourseReader` uses the synchronous MongoDB driver. For Spring WebFlux projects, switch to the reactive driver or offload properly; **security invariants remain unchanged**.
 
-**TenantPrincipal** chỉ hợp lệ nếu Authentication do cấu hình Spring Security tạo sau khi xác minh identity và membership; không chấp nhận Principal do HTTP JSON tự gửi. Ở production, **có thể** cần membership lookup hiện hành khi quyền có thể bị thu hồi nhanh hoặc khi access token có thời hạn dài.
+`TenantPrincipal` is valid only if `Authentication` was produced by Spring Security after verifying identity and membership; never accept a `Principal` deserialized from HTTP JSON. In production, a **live membership lookup** may be needed when permissions can be revoked rapidly or access tokens are long-lived.
 
-### 11.3. 403 hay 404 khi đối tượng ở tenant khác?
+### 11.3. 403 or 404 When an Object Belongs to Another Tenant?
 
-Có hai tình huống:
+Two scenarios arise:
 
-- User cố chọn org-B trong URL dù chỉ được org-A → **tenant authorization fail**. Có thể trả 403 (hoặc 404 theo policy không tiết lộ tenant existence).
-- User được org-A, nhưng courseId thuộc org-B → query với tenant org-A trả **không tìm thấy**; trả 404 theo contract, không thử lookup toàn hệ rồi báo “course này thuộc org-B”.
+- User requests org-B in the URL while only authorized for org-A → **tenant authorization failure**. Return `403` (or `404` under a policy hiding tenant existence).
+- User is authorized for org-A, yet `courseId` belongs to org-B → querying under org-A returns **not found**; return `404` per contract rather than querying globally and replying "this course belongs to org-B."
 
-**Không tiết lộ object tồn tại ở tenant khác** qua thông báo như “course-100 thuộc tổ chức Beta, yêu cầu chuyển tổ chức”. Với API nhạy cảm, thống nhất thông báo, status và chính sách timing/rate limit để giảm khả năng suy đoán object existence.
+**Never reveal that an object exists in another tenant** via messages like `"course-100 belongs to Beta org, please switch orgs"`. On sensitive APIs, align error messages, status codes, and timing/rate-limit policies to reduce existence inference.
 
-### 11.4. Bảo vệ nested fields và đối tượng liên quan
+### 11.4. Protecting Nested Fields and Related Objects
 
-Một Course response có thể bao gồm lessons, instructors, reviews, enrollments hoặc tài liệu đính kèm. Mỗi đối tượng liên quan có thể có:
+A Course response may include lessons, instructors, reviews, enrollments, or attachments. Each related object can have its own:
 
-- **Tenant riêng** hoặc shared/public policy rõ.
-- **Owner/role** riêng (giảng viên thấy bản nháp, học viên không).
-- **Visibility/consent** riêng (đánh giá ẩn danh, file nội bộ).
-- **Trạng thái xóa/thu hồi** riêng.
+- **Tenant** or explicit shared/public policy.
+- **Owner/role** rules (instructors see drafts; learners do not).
+- **Visibility/consent** rules (anonymous reviews, internal files).
+- **Deletion/revocation state**.
 
-Không chỉ kiểm tra Course rồi trả toàn bộ nested documents. Khi hydrate relation, mọi truy vấn/join phải gắn tenant hoặc quy tắc shared-resource tường minh, và mỗi DTO nested chỉ có các field được phép.
+Never check only the Course and then dump all nested documents. When hydrating relations, every query/join must apply tenant or explicit shared-resource rules, and every nested DTO must contain only permitted fields.
 
-## 12. Pagination, counts và aggregations cũng là dữ liệu có quyền
+## 12. Pagination, Counts, and Aggregations Are Also Permissioned Data
 
-Một API có thể không trả danh sách course org-B nhưng vẫn tiết lộ **“org-B có 520 khóa học”**, tag bí mật hoặc thời gian xuất bản thông qua count/facets. Đây là một kiểu rò rỉ **thông tin tổng hợp/side-channel**.
+An API might withhold org-B's course list yet still reveal **"org-B has 520 courses"**, secret tags, or publication timestamps via counts/facets. This is an **aggregated-information / side-channel** leak.
 
-### 12.1. Count phải tenant-scoped
+### 12.1. Counts Must Be Tenant-Scoped
 
 ~~~javascript
-// SAI nếu trả cho một user thuộc org-A:
+// WRONG if returned to an org-A user:
 db.courses.countDocuments({ status: "PUBLISHED" });
 
-// Đúng về tenant boundary:
+// Correct tenant boundary:
 db.courses.countDocuments({
   tenantId: "org-A",
   status: "PUBLISHED"
 });
 ~~~
 
-Phép count cũng có thể phải lọc **role, membership, document visibility, deletedAt**. Không cho client tự truyền một raw aggregation pipeline để thống kê các tenants khác.
+Counts may also need filters for **role, membership, document visibility, and `deletedAt`**. Never let clients submit raw aggregation pipelines to compute statistics across other tenants.
 
-### 12.2. Cursor và continuation token phải gắn scope
+### 12.2. Cursors and Continuation Tokens Must Bind Scope
 
-Giả sử UI lấy 20 Course của org-A, response có **nextCursor**. Sau đó user chuyển sang org-B và gửi cursor org-A kèm tenant org-B. Nếu backend chỉ tin cursor chứa document IDs rồi tiếp tục đọc, có thể:
+Suppose the UI fetches 20 Courses in org-A and receives a `nextCursor`. The user then switches to org-B and submits org-A's cursor alongside tenant org-B. If the backend trusts cursor document IDs blindly and keeps reading, it can:
 
-- Trả document khác tenant.
-- Tính sai trang và total.
-- Cho người dùng dò key ordering của tenant cũ.
-- Phá quota/rate limit hoặc gây query bất thường.
+- Return documents from another tenant.
+- Miscalculate pages and totals.
+- Let users probe key ordering of the previous tenant.
+- Bypass quotas/rate limits or trigger anomalous queries.
 
-Continuation token nên chứa hoặc tham chiếu:
+Continuation tokens should contain or reference:
 
 ~~~json
 {
@@ -1257,38 +1257,38 @@ Continuation token nên chứa hoặc tham chiếu:
 }
 ~~~
 
-Đây là **nội dung khái niệm**, không phải token được phép gửi thẳng không bảo vệ. Token thực tế cần **chữ ký/chống sửa hoặc state server-side**, giới hạn TTL, kích thước và ràng với **principal/tenant/role/query/sort** theo policy. Dùng Base64 không mã hóa hoặc bảo vệ chữ ký. Khi yêu cầu trang tiếp, **authorize lại tenant**, kiểm tra token và tiếp tục với tenant filter trong query. Không dùng thông tin scope từ token để bỏ qua quyền hiện hành.
+This shows **conceptual contents**, not an unprotected plaintext token to accept directly. Real tokens need **cryptographic signatures/tamper protection or server-side state**, bounded TTLs, size caps, and bindings to **principal/tenant/role/query/sort** per policy. Unauthenticated Base64 is neither encrypted nor tamper-proof. On subsequent page requests, **re-authorize the tenant**, verify the token, and keep the tenant filter in the query. Never use scope embedded inside the token to skip current permission checks.
 
-### 12.3. Offset, sort và kết quả trùng
+### 12.3. Offsets, Sorting, and Duplicate Results
 
-Ngay cả khi truy vấn có tenant, phân trang vẫn có thể sai nếu sort chỉ theo trường không duy nhất:
+Even with tenant filtering, pagination breaks if sorting only by a non-unique field:
 
 ~~~text
 sort: publishedAt DESC
 tenant org-A:
-  C1 và C2 có cùng publishedAt.
+  C1 and C2 share the same publishedAt.
 ~~~
 
-Thêm **courseId** như một tie-breaker trong phạm vi tenant (hoặc key global nếu query admin qua tenants), kiểm tra mapping/index, và dùng cursor/keyset hay search_after phù hợp. **Sort ổn định không tự làm snapshot bất biến** nếu dữ liệu thay đổi giữa các trang; với workload có yêu cầu consistency, dùng snapshot/PIT/transaction/cursor semantics tùy engine.
+Add `courseId` as a tie-breaker within the tenant (or global key for cross-tenant admin queries), check mappings/indexes, and use keyset/cursor or `search_after`. **Stable sorting does not create an immutable snapshot** if data changes between pages; for strict consistency workloads, use snapshots/PIT/transactions/cursors per engine support.
 
-### 12.4. Export/report phải dùng cùng authorization
+### 12.4. Exports and Reports Must Enforce the Same Authorization
 
-Một endpoint:
+An endpoint:
 
 ~~~text
 GET /tenants/org-A/courses/export.csv
 ~~~
 
-không được dùng query admin “all tenants” chỉ vì export chạy background. Export job cần lưu **principal/authorized tenant scope và policy version/expiry** theo thiết kế, kiểm tra quyền tại thời điểm chạy/đọc và không tạo file trong bucket public. Object storage key cũng cần tenant-scoped path, quyền bucket/prefix và signed URLs có thời hạn phù hợp. **File name chứa tenant không tự giới hạn quyền tải file**.
+must not run an "all-tenants" admin query just because the export runs in the background. Export jobs must capture the **principal/authorized tenant scope and policy version/expiry** per design, verify permissions at execution/download time, and never write files into public buckets. Object storage keys also need tenant-scoped paths, bucket/prefix permissions, and appropriately scoped signed URLs. **A filename containing a tenant name does not restrict download permissions.**
 
-**Excel/CSV output** cần escape dữ liệu khi phù hợp để giảm CSV formula injection, ngoài việc phân lập tenant và field allowlist.
+**Excel/CSV outputs** also require appropriate escaping to mitigate CSV formula injection alongside tenant isolation and field allowlisting.
 
-## 13. Không nên coi tenant filter là một phụ kiện tùy chọn
+## 13. Never Treat Tenant Filters as Optional Accessories
 
-Nhiều lỗ hổng xuất phát từ API có tham số tenant **nullable**:
+Many vulnerabilities stem from APIs accepting **nullable** tenant parameters:
 
 ~~~java
-// SAI: thiếu tenant biến thành truy vấn toàn bộ collection.
+// WRONG: missing tenant turns into a full-collection query.
 Document query = new Document();
 if (tenantId != null) {
     query.append("tenantId", tenantId);
@@ -1296,7 +1296,7 @@ if (tenantId != null) {
 return collection.find(query);
 ~~~
 
-Thay bằng **fail-closed**:
+Replace with **fail-closed**:
 
 ~~~java
 if (scope == null
@@ -1307,24 +1307,24 @@ if (scope == null
 }
 ~~~
 
-**Một request thiếu tenant không phải yêu cầu “tìm mọi tenants”**, trừ khi đó là một admin operation có authorization, API và audit độc lập.
+**A request lacking a tenant is not a request to "search all tenants"**, unless it is an explicit administrative operation with independent authorization, API, and auditing.
 
-### 13.1. Administrative cross-tenant access là một capability khác
+### 13.1. Administrative Cross-Tenant Access Is a Distinct Capability
 
-Một support/admin cần xem dữ liệu nhiều tenant có thể có lý do chính đáng, nhưng nên có:
+Support/admin personnel needing to inspect multiple tenants may have valid reasons, but require:
 
-- Endpoint/service riêng, không dùng **skipTenantCheck=true** trong API thông thường.
-- Role/capability rõ và phê duyệt theo policy, có thể break-glass theo thời hạn.
-- Audit **ai, vì sao, tenant nào, thời điểm, hành động gì**.
-- Chỉ quyền đọc khi đủ, tránh trả raw PII không cần thiết.
-- Bounded query, rate limit, export size và sensitive-field masking.
-- Giới hạn scope từng tenant hoặc tập tenants được phép thay vì “tất cả” khi không cần.
+- A separate endpoint/service—never a `skipTenantCheck=true` flag on normal APIs.
+- Explicit roles/capabilities and policy approvals, potentially time-limited break-glass access.
+- Audits recording **who, why, which tenant, when, and what action**.
+- Read-only rights when sufficient, avoiding unnecessary raw PII output.
+- Bounded queries, rate limits, export size caps, and sensitive-field masking.
+- Scoping to specific target tenants or subsets rather than "everything" when unnecessary.
 
-Đây là **tenant admin access**, không phải một “TenantScope=null” giả như dữ liệu vô chủ. Nếu code tái sử dụng một repository thông thường, hãy dùng một interface/authorization context riêng, có unit/integration tests kiểm tra không bypass được.
+This is **tenant admin access**, not a `TenantScope=null` pretending data has no owner. If code reuses a common repository, define a separate interface/authorization context with unit/integration tests verifying it cannot be bypassed.
 
-### 13.2. Không trộn tenant khi chạy batch job
+### 13.2. Never Mix Tenants in Batch Jobs
 
-Một worker nhận:
+A worker receives:
 
 ~~~json
 {
@@ -1334,95 +1334,95 @@ Một worker nhận:
 }
 ~~~
 
-Worker phải xác thực provenance của job producer, kiểm tra quyền/capability của service account với tenant, và xây **tenant-scoped query/write**. Khi xử lý jobs song song, không giữ biến tenant trong global mutable field hoặc ThreadLocal không được reset; điều này có thể làm job A dùng scope của job B.
+The worker must verify job-producer provenance, check service-account permissions for that tenant, and build **tenant-scoped queries/writes**. When processing jobs concurrently, never store the tenant in a global mutable field or unreset `ThreadLocal`; otherwise job A can inherit job B's scope.
 
-Các hệ dùng **Reactor Context** hoặc executor/virtual threads cần truyền context đáng tin đúng lifecycle. Context chỉ là **phương tiện mang thông tin**, không phải bằng chứng quyền nếu được tạo từ raw message.
+Systems using **Reactor Context** or executors/virtual threads must propagate trusted context cleanly across the lifecycle. Context is merely a **carrier**, not proof of permission if populated from raw messages.
 
-## 14. Race conditions và thay đổi quyền giữa hai thao tác
+## 14. Race Conditions and Permission Changes Between Operations
 
-Một user có quyền org-A lúc T1, nhưng membership bị thu hồi lúc T2 trong khi một export lớn đang chạy. Có thể có nhiều quyết định:
+A user holds org-A rights at T1, and membership is revoked at T2 while a large export runs. Several design choices exist:
 
-- **Authorize tại bắt đầu** và dùng authorization snapshot trong suốt request, nếu business policy cho phép.
-- **Re-authorize định kỳ/tại mỗi batch** cho công việc dài hoặc quyền nhạy cảm.
-- **Cancel/expire job** sau thu hồi hoặc khi token không còn hợp lệ.
-- **Giới hạn thời gian và dữ liệu** của access grants.
+- **Authorize at start** and keep an authorization snapshot for the request duration if business policy permits.
+- **Re-authorize periodically/per batch** for long-running jobs or sensitive permissions.
+- **Cancel/expire jobs** upon revocation or token expiration.
+- **Bound duration and data volume** of access grants.
 
-Không có một chính sách duy nhất hợp mọi hệ. Phải đặt yêu cầu cụ thể về revocation latency, dữ liệu đã phát ra và hành động có thể hủy. Một tài liệu đã tải xuống **không thể được “thu hồi” chỉ bằng xóa cache**; cần phân biệt quyền truy cập tương lai với bản sao đã phát hành.
+No single policy fits all systems. Specify concrete requirements for revocation latency, already-emitted data, and cancellable actions. An already downloaded file **cannot be "revoked" simply by clearing cache**; distinguish future access rights from already released copies.
 
-### 14.1. Time-of-check-to-time-of-use (TOCTOU)
+### 14.1. Time-of-Check-to-Time-of-Use (TOCTOU)
 
 ~~~text
 T1: check user can edit course-100.
-T2: role bị thu hồi.
+T2: role revoked.
 T3: updateOne course-100.
 ~~~
 
-Nếu yêu cầu không cho phép cửa sổ này, cần một giao thức authorization/transaction/version phù hợp thay vì tin vào kết quả check cũ. Với shared NoSQL storage, có thể thêm điều kiện **ownerId/roleVersion/visibilityVersion** vào mutation ở những domain có field phù hợp, hoặc kiểm tra quyền tại thời điểm commit qua policy engine/transaction nguồn. Không tuyên bố một auth check ngoài transaction tự là atomic với write.
+If this window is unacceptable, use an appropriate authorization/transaction/version protocol rather than trusting stale checks. In shared NoSQL storage, attach `ownerId/roleVersion/visibilityVersion` preconditions to mutations where domain fields support them, or verify permissions at commit time via source policy engines/transactions. Never claim an out-of-transaction auth check is atomic with a write.
 
-### 14.2. Cache và read model là bản sao có thể stale
+### 14.2. Caches and Read Models Are Potentially Stale Copies
 
-- Cache có thể chứa Course PUBLISHED sau khi nguồn đã PRIVATE.
-- Elasticsearch/OpenSearch có refresh/CDC lag.
-- Neo4j projection có thể còn relationship cũ.
-- Redis invalidation notification có thể mất.
+- Caches may still serve a Course as `PUBLISHED` after the source turned `PRIVATE`.
+- Elasticsearch/OpenSearch has refresh/CDC lag.
+- Neo4j projections may retain stale relationships.
+- Redis invalidation notifications can be lost.
 
-Vì vậy, với truy cập tài liệu mật, ghi danh/thanh toán hoặc tải file, endpoint phải xác minh **quyền/trạng thái hiện hành** ở hệ có thẩm quyền hoặc theo một cơ chế cấp quyền có bảo đảm tương ứng. Tenant prefix trong cache chỉ tách dữ liệu, **không giải quyết freshness**.
+Therefore, for confidential material, enrollments/payments, or file downloads, endpoints must verify **current permissions/state** at the authoritative system or via an equivalent guaranteed authorization mechanism. Tenant prefixes in caches partition data, **they do not solve freshness**.
 
-## 15. Defense in depth: credentials, network, encryption và quota
+## 15. Defense in Depth: Credentials, Networks, Encryption, and Quotas
 
-**Application-level tenant checks là bắt buộc trong shared datastore**, nhưng bảo mật không nên đặt hết vào một câu lệnh query. Sự cố code, misconfiguration hoặc credential bị lộ có thể vượt qua ranh giới ứng dụng.
+**Application-level tenant checks are mandatory in shared datastores**, yet security must not hinge on a single query predicate. Code bugs, misconfigurations, or leaked credentials can bypass application boundaries.
 
-### 15.1. Phân quyền service account tới đúng tài nguyên
+### 15.1. Scoping Service Accounts to Exact Resources
 
-| Thành phần | Ranh giới tối thiểu nên xem xét | Không mặc định được bảo đảm |
+| Component | Minimum Boundary to Consider | Not Guaranteed by Default |
 | --- | --- | --- |
-| MongoDB | Role/privilege theo database/collection, operations | Row/document-level tenant isolation trong shared collection |
-| Redis | ACL users, key patterns, command categories, TLS | ACL tự kiểm tra user HTTP thuộc tenant nào |
-| Cassandra | Role/GRANT theo keyspace/table/operations | Row-level tenant policy của shared table |
-| Neo4j | Role/database/graph privileges theo version/edition | Mỗi Cypher traversal tự giới hạn tenant |
-| Elasticsearch/OpenSearch | Index/alias privileges, API credentials, network | App có thể truy vấn index gốc rồi vẫn được tự động lọc tenant |
-| Messaging/CDC | Topic/stream/service permissions, producer/consumer identity | Mọi event chứa tenantId đều có provenance đáng tin |
+| MongoDB | Role/privilege by database/collection, operations | Row/document-level tenant isolation in shared collections |
+| Redis | ACL users, key patterns, command categories, TLS | ACL checking which HTTP user owns a tenant |
+| Cassandra | Roles/`GRANT` by keyspace/table/operations | Row-level tenant policy on shared tables |
+| Neo4j | Roles/database/graph privileges per version/edition | Every Cypher traversal self-limiting to one tenant |
+| Elasticsearch/OpenSearch | Index/alias privileges, API credentials, network | Preventing apps from querying base index unfiltered |
+| Messaging/CDC | Topic/stream/service permissions, producer/consumer identity | Every event containing `tenantId` having trusted provenance |
 
-Một service chỉ đọc catalogue không nên có quyền drop toàn database, flush Redis hoặc quản lý tất cả tenants' secrets. Với **dedicated database/index/cluster per tenant**, có thể dùng credentials/network controls riêng để giảm phạm vi ảnh hưởng. Khi shared collection/index, quyền DB thường dừng ở resource lớn hơn từng tenant; ứng dụng vẫn phải enforce per-tenant data access.
+A catalogue-reading service must not hold permissions to drop entire databases, flush Redis, or manage all tenants' secrets. With **dedicated databases/indexes/clusters per tenant**, separate credentials and network controls shrink blast radius. In shared collections/indexes, DB privileges stop at a coarser resource level than individual tenants; the app must still enforce per-tenant data access.
 
-### 15.2. Tenant key và encryption key không giống nhau
+### 15.2. Tenant Keys and Encryption Keys Are Different
 
-**Redis key namespace** hoặc **MongoDB compound key** là cách định danh và truy cập, **không tự mã hóa dữ liệu**. Với dữ liệu nhạy cảm, xét:
+**Redis key namespaces** and **MongoDB compound keys** address identification and lookup, **they do not encrypt data**. For sensitive data, evaluate:
 
-- TLS cho kết nối app → Mongo/Redis/Cassandra/Neo4j/search/broker.
-- Encryption at rest cho ổ lưu trữ/snapshot/backup.
-- Secret management và rotation cho DB credentials/API keys.
-- Khi yêu cầu cách ly mạnh, **envelope encryption/key management theo tenant** với KMS phù hợp; lưu key identifier/metadata và kiểm soát quyền decrypt.
-- Key rotation, decommission tenant và quy trình không làm mất khả năng đọc dữ liệu hợp lệ.
+- TLS for connections app → Mongo/Redis/Cassandra/Neo4j/search/broker.
+- Encryption at rest for disks/snapshots/backups.
+- Secret management and rotation for DB credentials/API keys.
+- When strict isolation is needed, **per-tenant envelope encryption/key management** with an appropriate KMS; store key identifiers/metadata and control decrypt permissions.
+- Key rotation, tenant decommissioning, and procedures that avoid losing access to valid data.
 
-Không gửi encryption key, access token, PII hoặc toàn bộ BSON document vào Redis key names, HTTP logs, traces hay message headers. Tên khóa và metadata có thể bị quan sát bởi người có quyền vận hành.
+Never place encryption keys, access tokens, PII, or full BSON documents inside Redis key names, HTTP logs, traces, or message headers. Key names and metadata can be observed by operators.
 
-### 15.3. Giới hạn noisy neighbor
+### 15.3. Bounding Noisy Neighbors
 
-Một tenant tạo hàng triệu requests có thể làm cạn connection pool, CPU, hot partition hoặc Redis memory của các tenant khác. Dù không lộ dữ liệu, đây vẫn là vấn đề **availability isolation**. Cân nhắc:
+One tenant generating millions of requests can exhaust connection pools, CPU, hot partitions, or Redis memory for other tenants. Even without data leaks, this breaks **availability isolation**. Consider:
 
 - Per-tenant request rate/concurrency quotas.
-- Giới hạn pageSize, batch size, query complexity, graph depth, scan phạm vi.
-- Connection pool, circuit breaker và timeout hợp lý theo service.
-- Sharding/bucketing cho tenant lớn, cân bằng partitions/hot slots.
-- Per-tenant usage metrics có cardinality và quyền quan sát được kiểm soát.
-- Graceful degradation khi cache/search không sẵn sàng mà không bỏ qua tenant auth.
+- Bounds on `pageSize`, batch size, query complexity, graph depth, and scan scope.
+- Service-level connection pools, circuit breakers, and timeouts.
+- Sharding/bucketing for large tenants, balancing partitions and hot slots.
+- Per-tenant usage metrics with controlled cardinality and access permissions.
+- Graceful degradation when caches/search are unavailable without bypassing tenant auth.
 
-**Quota là một lớp bảo vệ tài nguyên**, không thể thay thế scope filter. Một truy vấn nhanh nhưng đọc dữ liệu org-B vẫn là lỗi bảo mật.
+**Quotas protect resources**; they never replace scope filters. A fast query reading org-B's data is still a security breach.
 
-## 16. Tenant context trong reactive, async và jobs
+## 16. Tenant Context in Reactive, Async, and Background Jobs
 
-### 16.1. ThreadLocal không tự đi theo mọi thread
+### 16.1. ThreadLocal Does Not Automatically Follow Every Thread
 
-Một hệ thống Java imperative đôi khi lưu tenant hiện tại trong ThreadLocal. Khi chạy Reactor **subscribeOn/publishOn**, CompletionStage, callback từ driver, custom executor hoặc worker thread tái sử dụng, ThreadLocal có thể:
+Imperative Java systems sometimes hold the current tenant in a `ThreadLocal`. Across Reactor `subscribeOn/publishOn`, `CompletionStage`, driver callbacks, custom executors, or pooled worker threads, `ThreadLocal` may:
 
-- Không tồn tại ở thread mới.
-- Còn giá trị cũ nếu xử lý cleanup sai.
-- Bị ghi đè bởi request khác trong một thiết kế không thread-safe.
+- Be missing on the new thread.
+- Retain a stale value if cleanup fails.
+- Be overwritten by another request in non-thread-safe designs.
 
-**Không được fallback sang một tenant toàn cục hoặc "public" khi ThreadLocal rỗng**. Tốt nhất, truyền **TenantScope** như một tham số bắt buộc vào repository và KeyFactory. Trong reactive application có thể kết hợp Reactor Context cho metadata, nhưng authorization boundary vẫn phải được kiểm chứng ở đầu vào.
+**Never fall back to a global or "public" tenant when `ThreadLocal` is empty.** Ideally, pass `TenantScope` explicitly as a required parameter into repositories and `KeyFactory` methods. In reactive apps, Reactor Context can carry metadata, provided the authorization boundary is enforced at entry.
 
-### 16.2. Reactor Context mang phạm vi, không tạo quyền
+### 16.2. Reactor Context Carries Scope, Not Authority
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -1442,13 +1442,13 @@ Mono<String> requestScoped(
 }
 ~~~
 
-Đây là **mẫu truyền context**. **authorizedScope** phải được tạo sau authentication và authorization. Nếu một controller lấy raw tenantId từ HTTP body rồi trực tiếp đặt vào Reactor Context, người dùng vẫn có thể yêu cầu tenant khác. Tương tự, Context không tự giải quyết việc membership bị thu hồi trong lúc xử lý.
+This shows **context propagation**. `authorizedScope` must be created after authentication and authorization. If a controller reads raw `tenantId` from HTTP JSON and writes it straight into Reactor Context, users can still request another tenant. Likewise, Context does not handle mid-flight membership revocation.
 
-Với các operations chứa quyền quan trọng, **tham số typed TenantScope tại storage boundary dễ kiểm tra hơn một dependency ngầm vào Context/ThreadLocal**. Nếu dùng Context, định nghĩa policy fail-closed khi scope thiếu, type sai hoặc bị thay đổi.
+For security-critical operations, **an explicit typed `TenantScope` parameter at the storage boundary is easier to audit than an implicit Context/`ThreadLocal` dependency**. When using Context, define fail-closed behavior if scope is missing, mistyped, or mutated.
 
-### 16.3. Message consumer và scheduler
+### 16.3. Message Consumers and Schedulers
 
-Worker Search có thể tiêu thụ sự kiện nhiều tenant song song:
+A Search worker may consume events from multiple tenants concurrently:
 
 ~~~text
 event A: org-A/course-100
@@ -1456,120 +1456,120 @@ event B: org-B/course-100
 event C: org-A/course-101
 ~~~
 
-Không đặt tenant vào một biến singleton như **currentTenant** rồi cho nhiều threads đọc/ghi. Mỗi message cần:
+Never store the tenant in a singleton variable like `currentTenant` read/written across threads. Each message must:
 
-1. Kiểm tra nguồn message và quyền/capability của producer.
-2. Validate tenantId, eventId, resourceId, schemaVersion.
-3. Mang immutable tenant scope trong context **của message đó**.
-4. Query source và update projection bằng cặp tenant+resource.
-5. Chống event trùng/sai thứ tự bằng revision và idempotency.
-6. Không ACK/checkpoint trước khi side effect phù hợp hoàn tất.
+1. Verify message origin and producer permissions/capabilities.
+2. Validate `tenantId`, `eventId`, `resourceId`, and `schemaVersion`.
+3. Carry an immutable tenant scope in **that message's own** context.
+4. Query the source and update projections using the `(tenant, resource)` pair.
+5. Guard against duplicate/out-of-order events via revisions and idempotency.
+6. Never ACK/checkpoint before corresponding side effects succeed.
 
-Nếu consumer nhận message hợp lệ nhưng được phép cập nhật **chỉ một tập tenants** theo service account, phải kiểm tra tenant nằm trong tập ấy. Tin toàn bộ tenantId trong event JSON chỉ vì message đến từ queue có thể khiến một producer bị chiếm quyền tác động tới các tổ chức khác.
+If a consumer receives valid messages yet is only permitted to update **a specific subset of tenants** per its service account, verify the tenant is in that subset. Trusting `tenantId` in event JSON solely because it came from a queue lets a compromised producer affect other organizations.
 
-## 17. Sao lưu, di chuyển tenant và xóa dữ liệu
+## 17. Backups, Tenant Migration, and Data Deletion
 
-Phân lập theo khóa/query cần tồn tại cả trong **backup/restore, data migration, GDPR/privacy deletion hoặc quy trình đóng tài khoản doanh nghiệp**. Một delete API thành công không chứng minh mọi bản sao đã biến mất.
+Key/query isolation must extend into **backup/restore, data migration, GDPR/privacy deletion, and enterprise offboarding**. A successful delete API call does not prove every copy disappeared.
 
-### 17.1. Các bản sao cần kiểm kê
+### 17.1. Copies to Inventory
 
 ~~~text
 MongoDB source            Course, reviews, attachments metadata
 Cassandra read models     courses_by_id, courses_by_tenant_month
 Redis                     cache, rate limit, session, idempotency
-Neo4j                     Course nodes và relationships
+Neo4j                     Course nodes and relationships
 Search index              Public/private document projection
 Events/CDC/outbox         Change records, delete events, DLQ
 Object storage            Exports, videos, backups, snapshots
 Observability             Logs, traces, metrics
 ~~~
 
-Mỗi loại có retention/replication/backup lifecycle riêng. Nếu tenant rời hệ thống:
+Each layer has its own retention/replication/backup lifecycle. When a tenant leaves the platform:
 
-- Xác định **source authority** và trạng thái deletion có idempotency/operation ID.
-- Ngừng cấp quyền truy cập và/hoặc xóa dữ liệu theo policy.
-- Xóa/ẩn nguồn và phát event **tenant-scoped** cho projections.
-- Reconcile Cassandra/Redis/Neo4j/search bằng key và revision phù hợp.
-- Quản lý xóa dữ liệu trong exports, snapshots, backups và logs theo quy định/retention.
-- Bảo đảm không có event cũ/backfill hồi sinh bản ghi đã xóa.
-- Xác nhận kết quả, lưu audit tối thiểu được phép.
+- Identify **source authority** and deletion state with idempotency/operation IDs.
+- Revoke access and/or delete data per policy.
+- Delete/hide at the source and emit **tenant-scoped** events for projections.
+- Reconcile Cassandra/Redis/Neo4j/search using matching keys and revisions.
+- Manage deletion across exports, snapshots, backups, and logs per regulations/retention.
+- Ensure stale events/backfills cannot resurrect deleted records.
+- Confirm outcomes and retain only minimal allowed audit logs.
 
-### 17.2. Tenant migration có thể làm key/partition đổi
+### 17.2. Tenant Migration Can Change Keys/Partitions
 
-Khi chuyển org-A từ shared cluster sang dedicated cluster:
+When moving org-A from a shared cluster to a dedicated cluster:
 
-1. Xác định **stable tenant identity** bất biến giữa hai nơi.
-2. Tạo schema/index/roles/credentials mới.
-3. Snapshot/backfill với tenant filter tại nguồn.
-4. Catch-up các mutations sau snapshot; dùng revision/checkpoint.
-5. Reconcile document IDs, counts, nested relationships, cache, search, deletes.
-6. Chuyển route/config chỉ cho org-A sau khi đủ dữ liệu.
-7. Theo dõi dual reads/writes nếu có và rollback có kiểm soát.
-8. Thu hồi credentials/routes cũ và xử lý bản sao theo retention.
+1. Identify the **stable tenant identity** invariant across both environments.
+2. Provision new schemas/indexes/roles/credentials.
+3. Snapshot/backfill with a tenant filter at the source.
+4. Catch up post-snapshot mutations using revisions/checkpoints.
+5. Reconcile document IDs, counts, nested relationships, caches, search, and deletes.
+6. Switch routing/config for org-A only after data parity is verified.
+7. Monitor dual reads/writes if used, with controlled rollback.
+8. Revoke old credentials/routes and handle old copies per retention.
 
-Không lấy dữ liệu từ shared MongoDB bằng query **không tenant filter** rồi mới lọc ở destination. Việc copy toàn bộ source vào bộ nhớ, file tạm hoặc log trong migration đã là truy cập dữ liệu khác tenant không cần thiết.
+Never extract data from shared MongoDB using an **unfiltered query** and filter at the destination. Copying another tenant's data into memory, temp files, or migration logs already constitutes unnecessary cross-tenant access.
 
-### 17.3. Backup restore có thể tạo cross-tenant overwrite
+### 17.3. Backup Restores Can Cause Cross-Tenant Overwrites
 
-Một restore theo tenant cần biết đúng **target tenant ID/cluster**, migration mapping và định danh resources. Nếu restore org-A vào database chung với org-B mà dùng upsert theo **courseId đơn lẻ**, có thể ghi đè dữ liệu org-B. Trước restore, dùng dry-run, unique key tenant-aware, số lượng mục dự kiến và validation sau restore.
+A per-tenant restore requires knowing the exact **target tenant ID/cluster**, migration mapping, and resource identifiers. Restoring org-A into a database shared with org-B using upserts keyed on **`courseId` alone** can overwrite org-B's data. Before restoring, run dry-runs, enforce tenant-aware unique keys, check expected item counts, and validate post-restore.
 
-## 18. Các lỗi bảo mật và failure modes thực tế
+## 18. Real-World Security Bugs and Failure Modes
 
-| Lỗi | Nguyên nhân | Biện pháp |
+| Bug | Cause | Mitigation |
 | --- | --- | --- |
-| **BOLA/IDOR** | User org-A gọi /courses/{idB} rồi backend findById không tenant | Authorize tenant + object, query bằng cặp tenant+ID |
-| **Mass assignment** | JSON body cho sửa tenantId/ownerId/status tùy ý | Input DTO allowlist, tenant immutable, role checks |
-| **NoSQL query injection** | Merge raw filters, dùng dynamic operators/field names từ client | Typed query builder, allowlist, validation |
-| **Cache-key collision** | Redis key chỉ có courseId | KeyFactory bắt buộc tenant+resource |
-| **Cache value mismatch** | Key đúng nhưng value chứa document org-B | Kiểm tra tenant/ID trước DTO, alert/quarantine |
-| **Overly broad update/delete** | updateMany/deleteMany không tenant | Scope predicate + authorization + count limit |
-| **Aggregation leak** | Count/facet/$lookup không gắn tenant | Tenant scope trong pipeline và mọi join target |
-| **Graph traversal leak** | Start node thuộc org-A nhưng target org-B | Path/edge/target tenant policy |
-| **Cassandra hot tenant** | Partition chỉ tenantId, quá rộng | Bucket/shard theo access pattern, quota |
-| **Search alias bypass** | App chấp nhận raw index name | Backend-controlled index, credentials và query.filter |
-| **Cursor replay across tenant** | Token thiếu scope binding | Signed/stateful cursor gắn tenant/principal/query |
-| **Stale visibility** | PRIVATE/delete event chưa tới cache/index | Source reauthorization, lag SLO, fail closed |
-| **Tenant context contamination** | ThreadLocal/global variable reuse | Explicit immutable scope, Context propagation đúng |
-| **Export/backup leak** | Job/bucket path không scoped | Job authorization và storage permissions |
-| **Event payload forged** | Consumer tin tenantId trong raw message | Authenticated producer, ACL, schema/provenance |
-| **Timing/existence side channel** | 403/404/count/error khác nhau tiết lộ object | Error policy nhất quán, hạn mức và kiểm thử |
+| **BOLA/IDOR** | org-A user calls `/courses/{idB}` and backend runs `findById` without tenant | Authorize tenant + object, query with `(tenant, ID)` |
+| **Mass assignment** | JSON body allows editing `tenantId`/`ownerId`/`status` freely | Allowlisted input DTOs, immutable tenant, role checks |
+| **NoSQL query injection** | Merging raw filters, accepting dynamic operators/field names from clients | Typed query builders, allowlists, validation |
+| **Cache-key collision** | Redis key contains only `courseId` | `KeyFactory` enforcing tenant+resource |
+| **Cache value mismatch** | Right key yet value contains org-B's document | Verify tenant/ID before DTO mapping; alert/quarantine |
+| **Overly broad update/delete** | `updateMany`/`deleteMany` without tenant | Scope predicates + authorization + count limits |
+| **Aggregation leak** | Count/facet/`$lookup` missing tenant | Tenant scope in pipeline and every join target |
+| **Graph traversal leak** | Start node in org-A reaches target in org-B | Path/edge/target tenant policies |
+| **Cassandra hot tenant** | Partition keyed only on `tenantId` grows too large | Bucket/shard by access pattern, quotas |
+| **Search alias bypass** | App accepts raw index names | Backend-controlled indexes, credentials, and `query.filter` |
+| **Cross-tenant cursor replay** | Token lacks scope binding | Signed/stateful cursors bound to tenant/principal/query |
+| **Stale visibility** | `PRIVATE`/delete event has not reached cache/index | Source reauthorization, lag SLOs, fail closed |
+| **Tenant context contamination** | `ThreadLocal`/global variable reuse | Explicit immutable scope, proper Context propagation |
+| **Export/backup leak** | Unscoped job/bucket paths | Job authorization and storage permissions |
+| **Forged event payload** | Consumer trusts `tenantId` in raw message | Authenticated producers, ACLs, schema/provenance |
+| **Timing/existence side channel** | Differing 403/404/counts/errors reveal objects | Consistent error policy, rate limits, and testing |
 
-### 18.1. Phân biệt BOLA/IDOR với injection
+### 18.1. Distinguishing BOLA/IDOR from Injection
 
-Nếu API dùng **findById(courseId)** và trả document của người khác, đó là lỗi **broken object-level authorization (BOLA)/insecure direct object reference (IDOR)** ngay cả khi không có ký tự đặc biệt hay injection payload nào.
+If an API calls `findById(courseId)` and returns someone else's document, that is **broken object-level authorization (BOLA) / insecure direct object reference (IDOR)** even without special characters or injection payloads.
 
-Nếu API nhận raw query JSON và người dùng thêm **$or**, **$ne** hoặc đổi tenantId để bypass predicate, có thể xuất hiện **NoSQL query injection/filter manipulation**. Cả hai có thể cùng tồn tại nhưng cần biện pháp khác nhau: **authorization invariant** cho BOLA, **typed parameterization/allowlist** cho injection.
+If an API takes raw query JSON and a user injects `$or`, `$ne`, or overwrites `tenantId` to bypass predicates, that is **NoSQL query injection / filter manipulation**. Both can coexist and demand different fixes: **authorization invariants** for BOLA, **typed parameterization/allowlists** for injection.
 
-### 18.2. Sự cố cần fail closed
+### 18.2. Incidents Requiring Fail-Closed Behavior
 
-Các tình huống không nên tiếp tục truy vấn theo một tenant mặc định hoặc trả raw cached data:
+Situations where queries must not proceed with a default tenant or serve raw cached data:
 
-- Không xác định được principal/tenant membership.
-- Không đọc được authorization policy và policy yêu cầu kiểm tra hiện hành.
-- TenantScope bị thiếu hoặc mismatch với document trả về.
-- Cursor thuộc tenant khác, hết hạn hoặc chữ ký không hợp lệ.
-- Event producer không được phép gửi thay đổi vào tenant.
-- Database credential/ACL/tenant router bị cấu hình sai.
+- Principal or tenant membership cannot be determined.
+- Authorization policy cannot be read when policy requires current verification.
+- `TenantScope` is missing or mismatches returned documents.
+- Cursor belongs to another tenant, is expired, or fails signature checks.
+- Event producer is unauthorized to submit changes for that tenant.
+- Database credentials/ACLs/tenant routers are misconfigured.
 
-**Fail closed không có nghĩa trả 500 cho mọi lỗi.** Có thể chọn 401, 403, 404 hoặc 503 theo hợp đồng API và mức độ tiết lộ thông tin chấp nhận được, nhưng không lấy lỗi hạ tầng/security làm lý do bỏ qua giới hạn tenant.
+**Fail closed does not mean returning 500 for everything.** Choose `401`, `403`, `404`, or `503` per API contract and acceptable disclosure level, never using infrastructure/security errors as an excuse to drop tenant boundaries.
 
-## 19. Kiểm thử tenant isolation: ưu tiên test phủ định
+## 19. Testing Tenant Isolation: Prioritize Negative Tests
 
-Test chỉ có một tenant thường không phát hiện lỗi. Bộ dữ liệu kiểm thử cần **tối thiểu hai tenant có business IDs trùng**, thêm dữ liệu private/public và quan hệ liên tenant bị cấu hình sai để xác minh các hàng rào.
+Single-tenant tests rarely catch isolation bugs. Test datasets need **at least two tenants with colliding business IDs**, mixed private/public records, and mislinked cross-tenant relationships to verify guardrails.
 
-### 19.1. Dataset có chủ ý
+### 19.1. Deliberate Dataset
 
-| Key | Tenant | Course | Status | Title | Kỳ vọng |
+| Key | Tenant | Course | Status | Title | Expectation |
 | --- | --- | --- | --- | --- | --- |
-| A1 | org-A | course-100 | PUBLISHED | Java nền tảng A | User org-A được đọc |
-| B1 | org-B | course-100 | PUBLISHED | Java chuyên sâu B | User org-A không thấy |
-| A2 | org-A | course-200 | PRIVATE | Java nội bộ A | Student thường không thấy |
-| B2 | org-B | course-300 | DRAFT | An ninh B | Không hiển thị public |
-| A3 | org-A | course-400 | PUBLISHED | Cấu trúc dữ liệu A | Hiển thị và count đúng |
+| A1 | org-A | course-100 | PUBLISHED | Java Fundamentals A | org-A user can read |
+| B1 | org-B | course-100 | PUBLISHED | Advanced Java B | org-A user cannot see |
+| A2 | org-A | course-200 | PRIVATE | Internal Java A | Regular student cannot see |
+| B2 | org-B | course-300 | DRAFT | Security B | Hidden from public |
+| A3 | org-A | course-400 | PUBLISHED | Data Structures A | Displayed and counted properly |
 
-Tạo thêm Redis cache entries của cả hai tenant có **cùng courseId**, các Neo4j relationships bị nối nhầm tenant, Cassandra partitions đồng tên courseId, và search documents có cùng logical ID nhưng source tenant khác. Test cũng nên có một event **PRIVATE/DELETE** và một cache/search projection stale.
+Also seed Redis cache entries for both tenants with the **same `courseId`**, deliberately miswired cross-tenant Neo4j relationships, identically named Cassandra course partitions, and search documents with matching logical IDs from different source tenants. Include a `PRIVATE`/`DELETE` event and a stale cache/search projection.
 
-### 19.2. Unit test authorization boundary
+### 19.2. Authorization Boundary Unit Test
 
 ~~~java
 import java.util.Set;
@@ -1614,9 +1614,9 @@ class TenantAccessGuardTest {
 }
 ~~~
 
-Các tests trên kiểm tra logic membership đơn giản; chúng **không chứng minh token đã được xác minh** hoặc membership luôn mới. Cần integration test Spring Security với token/session thật theo security configuration của ứng dụng và test thu hồi quyền.
+These tests verify basic membership logic; they **do not prove tokens were verified** or memberships are fresh. Add Spring Security integration tests with real tokens/sessions matching your security config plus permission-revocation tests.
 
-### 19.3. Unit test Redis KeyFactory
+### 19.3. Redis KeyFactory Unit Test
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1652,9 +1652,9 @@ class TenantRedisKeysTest {
 }
 ~~~
 
-Một key-differentiation unit test **không chứng minh** cache không bao giờ bị rò: còn cần integration test cho value scope, Redis ACL, TTL, invalidation và trạng thái stale. Không log raw key nếu có thể chứa metadata cần bảo vệ.
+A key-differentiation unit test **does not prove** caches can never leak: integration tests are still needed for value scoping, Redis ACLs, TTLs, invalidation, and stale entries. Never log raw keys if they hold protected metadata.
 
-### 19.4. Unit test result mapper không trả internal fields
+### 19.4. Result Mapper Unit Test Ensuring No Internal Fields Leak
 
 ~~~java
 import org.bson.Document;
@@ -1670,7 +1670,7 @@ class CourseResponseMapperTest {
         Document source = new Document()
             .append("tenantId", "org-A")
             .append("courseId", "course-100")
-            .append("title", "Java nền tảng")
+            .append("title", "Java Fundamentals")
             .append("status", "PUBLISHED")
             .append("internalNotes", "private note")
             .append("reviewerEmails",
@@ -1680,7 +1680,7 @@ class CourseResponseMapperTest {
             new TenantScope("org-A"), source);
 
         assertEquals("course-100", dto.courseId());
-        assertEquals("Java nền tảng", dto.title());
+        assertEquals("Java Fundamentals", dto.title());
         assertEquals(2,
             PublicCourseDto.class
                 .getRecordComponents().length);
@@ -1691,7 +1691,7 @@ class CourseResponseMapperTest {
         Document other = new Document()
             .append("tenantId", "org-B")
             .append("courseId", "course-100")
-            .append("title", "Không được xem")
+            .append("title", "Forbidden")
             .append("status", "PUBLISHED");
 
         assertThrows(IllegalStateException.class,
@@ -1704,7 +1704,7 @@ class CourseResponseMapperTest {
         Document privateCourse = new Document()
             .append("tenantId", "org-A")
             .append("courseId", "course-200")
-            .append("title", "Nội bộ")
+            .append("title", "Internal")
             .append("status", "PRIVATE");
 
         assertThrows(IllegalStateException.class,
@@ -1714,300 +1714,300 @@ class CourseResponseMapperTest {
 }
 ~~~
 
-**Đây là unit tests cho DTO allowlist và defense-in-depth guard**. Các test không chứng minh MongoDB query đã có tenant predicate; phải kiểm tra repository/driver bằng integration tests hoặc spy đúng contract. Khi serializing JSON, kiểm tra response thực để chắc không có field bất ngờ do framework configuration/custom serializer.
+**These are unit tests for DTO allowlisting and defense-in-depth guards.** They do not prove MongoDB queries carried tenant predicates; verify repositories/drivers via integration tests or contract spies. When serializing JSON, inspect actual HTTP responses to ensure framework configurations or custom serializers do not expose unexpected fields.
 
-### 19.5. Integration test matrix
+### 19.5. Integration Test Matrix
 
-| Đường truy cập | Request giả lập | Điều phải xác nhận |
+| Access Path | Simulated Request | Must Confirm |
 | --- | --- | --- |
-| **HTTP path** | Token org-A, path org-B | Từ chối trước DB query |
-| **Object lookup** | Token org-A, courseId tồn tại chỉ ở org-B | Trả 404 hoặc policy không tiết lộ existence |
-| **Mongo list** | Tenant org-A + filter status | Không có document org-B |
-| **Mongo update** | Token org-A, update course org-B | MatchedCount=0; org-B không thay đổi |
-| **Mongo bulk** | Payload trộn IDs A/B | Reject hoặc chỉ xử lý A theo policy; không xóa B |
-| **Mongo aggregation/$lookup** | Course/review cùng courseId khác tenant | Reviews/count không lẫn |
-| **Redis cache** | Hai tenant cùng courseId | Keys khác nhau, value check đúng |
-| **Redis cached payload** | Cố ghi org-B value dưới key org-A | Mismatch bị phát hiện, không trả DTO |
-| **Cassandra lookup** | Tenant A + courseId của B | Không có row B |
-| **Cassandra list** | Tenant A/bucket A, B có same ID | Không có records B |
-| **Neo4j traversal** | Graph có edge nhầm đến node B | Query/path chặn và báo data-integrity issue |
-| **Search hits** | Multi-tenant index, query Java | Chỉ hit org-A |
-| **Search facets/counts** | Tag chỉ tồn tại trong org-B | Không đếm/tag lộ B |
-| **Cursor** | Reuse cursor A với tenant B | Reject, không đọc tiếp |
-| **Export** | Worker được yêu cầu export B từ user A | Deny và không tạo file chứa B |
-| **Event/CDC** | Event ghi nhầm tenantId | Không update projection khác tenant |
-| **PRIVATE/delete** | Source đổi PRIVATE, cache/index stale | Sensitive endpoint kiểm tra quyền hiện hành |
-| **Missing scope** | TenantScope null hoặc auth lookup lỗi | Fail closed |
-| **Admin** | User thường thử admin export/bypass flag | Deny, có audit phù hợp |
+| **HTTP path** | org-A token, org-B path | Rejected before DB query |
+| **Object lookup** | org-A token, `courseId` existing only in org-B | Returns `404` or policy hiding existence |
+| **Mongo list** | Tenant org-A + status filter | Zero org-B documents |
+| **Mongo update** | org-A token, update org-B course | `MatchedCount=0`; org-B unchanged |
+| **Mongo bulk** | Payload mixing A/B IDs | Rejected or processes only A per policy; B untouched |
+| **Mongo aggregation/`$lookup`** | Course/review with same `courseId` across tenants | Reviews/counts stay unmixed |
+| **Redis cache** | Two tenants, same `courseId` | Distinct keys, value check passes |
+| **Redis cached payload** | Poison org-A key with org-B value | Mismatch caught, DTO withheld |
+| **Cassandra lookup** | Tenant A + B's `courseId` | Zero B rows |
+| **Cassandra list** | Tenant A/bucket A, B shares same ID | Zero B records |
+| **Neo4j traversal** | Graph has wrong edge to B node | Query/path blocks and flags data-integrity issue |
+| **Search hits** | Multi-tenant index, query `"Java"` | Only org-A hits |
+| **Search facets/counts** | Tag existing only in org-B | Counts/tags do not leak B |
+| **Cursor** | Reuse A's cursor with tenant B | Rejected, stops paging |
+| **Export** | User A triggers worker to export B | Denied; no file containing B created |
+| **Event/CDC** | Event carrying forged `tenantId` | Does not update another tenant's projection |
+| **PRIVATE/delete** | Source becomes `PRIVATE`, stale cache/index | Sensitive endpoint checks current permissions |
+| **Missing scope** | Null `TenantScope` or auth lookup error | Fails closed |
+| **Admin** | Normal user attempts admin export/bypass flag | Denied, properly audited |
 
-Với data source thật, cần kiểm tra cả **positive cases**: user org-B vẫn phải đọc được course của chính họ; điều kiện quá chặt khiến tất cả requests bị chặn cũng là lỗi chức năng, không phải thành công về mặt thiết kế.
+With real data stores, also test **positive cases**: org-B users must still read their own courses; overly strict filters blocking everyone are functional bugs, not design success.
 
-### 19.6. Tình huống cạnh tranh và lỗi
+### 19.6. Concurrency and Failure Scenarios
 
-Thử:
+Test:
 
-1. Hai tenants đồng thời ghi cùng courseId, kiểm tra unique constraint không va chạm.
-2. Hai updates cùng revision trong một tenant, kiểm tra optimistic concurrency.
-3. Một user đổi tenant liên tục qua nhiều requests/concurrent streams, kiểm tra scope không rò qua ThreadLocal hoặc shared state.
-4. Redis cache trả entry stale sau khi source PRIVATE, kiểm tra sensitive content endpoint.
-5. CDC backfill đọc v17 sau event v18, kiểm tra projection không bị ghi đè sai.
-6. Broker consumer crash trước ACK, replay event phải idempotent và không ghi nhầm tenant.
-7. User gửi raw JSON chứa **$or**, **$ne** hoặc tenantId trùng để bypass filter; DTO/query builder phải từ chối.
-8. Cursor bị sửa, hết hạn hoặc chuyển giữa tenant/role; application phải reject.
-9. Driver timeout/connection failure, ensure không fallback sang unrestricted find.
-10. Export bị hủy giữa chừng, đảm bảo file tạm và logs không chứa dữ liệu ngoài tenant.
+1. Two tenants concurrently writing the same `courseId`; verify unique constraints do not collide.
+2. Two concurrent updates on the same revision within one tenant; verify optimistic concurrency.
+3. One user switching tenants rapidly across concurrent requests/streams; verify zero `ThreadLocal`/shared-state leaks.
+4. Redis cache returning a stale entry after source became `PRIVATE`; verify sensitive content endpoints.
+5. CDC backfill reading v17 after event v18; verify projection is not overwritten backward.
+6. Broker consumer crashing before ACK; replayed event must be idempotent and stay in the right tenant.
+7. User sending raw JSON containing `$or`, `$ne`, or duplicate `tenantId` to bypass filters; DTO/query builder must reject.
+8. Tampered, expired, or cross-tenant/cross-role cursors; application must reject.
+9. Driver timeouts/connection failures; verify no fallback to unrestricted finds.
+10. Cancelled mid-flight exports; verify temp files and logs contain no out-of-tenant data.
 
-**Không chạy fault/injection tests trên production**, và không dùng dữ liệu khách hàng thật chưa được phê duyệt trong logs/test fixtures.
+**Never run fault/injection tests against production**, and never place unapproved real customer data into logs or test fixtures.
 
-## 20. Quan sát và cảnh báo tenant isolation
+## 20. Observing and Alerting on Tenant Isolation
 
-Một tenant scope violation thường không xuất hiện như lỗi 500 rõ ràng; đôi khi nó trông như cache hit hoặc search response hợp lệ. Theo dõi các tín hiệu sau:
+A tenant-scope violation rarely surfaces as an obvious 500 error; sometimes it looks like a valid cache hit or search response. Monitor these signals:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| **Authorization deny count** | Có requests bị chặn hoặc client cấu hình sai |
-| **Cross-tenant result mismatch** | Query/cache/index trả record ngoài scope — mức nghiêm trọng cao |
-| **Missing TenantScope** | Có đường truy cập không qua security boundary |
-| **Unscoped storage query detection** | Repository query không có tenant predicate |
-| **Redis key/value scope mismatch** | Cache namespace bị trộn hoặc dữ liệu cũ sai |
-| **Cursor tenant mismatch/replay** | Token bị chuyển scope hoặc bị thao túng |
-| **Export cross-scope attempt** | Endpoint/jobs có nguy cơ trích dữ liệu ngoài quyền |
-| **PRIVATE/delete propagation lag** | Search/cache có thể vẫn phơi bày metadata stale |
-| **Tenant DB pool/latency quotas** | Noisy neighbor và capacity isolation |
-| **Security audit events** | Ai truy cập, tenant nào, operation nào, quyết định nào |
+| **Authorization deny count** | Requests blocked or misconfigured clients |
+| **Cross-tenant result mismatch** | Query/cache/index returned out-of-scope record — high severity |
+| **Missing `TenantScope`** | Access path bypassing the security boundary |
+| **Unscoped storage query detection** | Repository query lacking a tenant predicate |
+| **Redis key/value scope mismatch** | Mixed cache namespaces or stale miswritten data |
+| **Cursor tenant mismatch/replay** | Token switched scopes or tampered with |
+| **Cross-scope export attempt** | Endpoints/jobs risking out-of-scope data extraction |
+| **`PRIVATE`/delete propagation lag** | Search/cache still exposing stale metadata |
+| **Tenant DB pool/latency quotas** | Noisy neighbors and capacity isolation |
+| **Security audit events** | Who accessed which tenant, operation, and decision |
 
-**Cardinality và quyền quan sát:** đừng đưa raw tenantId/userId/email vào metric labels không kiểm soát, hoặc log payload có PII vào dashboard chung. Dùng trace ID, hashed IDs, event type, decision code, service/operation label với policy truy cập phù hợp. Audit đầy đủ có thể lưu ở kênh riêng được kiểm soát/retention đúng.
+**Cardinality and observability permissions:** never put raw `tenantId`/`userId`/email into uncontrolled metric labels, nor log PII payloads to shared dashboards. Use trace IDs, hashed IDs, event types, decision codes, and service/operation labels with proper access policies. Full audits belong in restricted, retention-governed channels.
 
-### 20.1. Phản ứng khi phát hiện mismatch
+### 20.1. Response When a Mismatch Is Detected
 
 ~~~text
-1. Không trả document nghi vấn cho client.
-2. Phát cảnh báo tenant-scope violation đã sanitize.
-3. Ghi traceId, tenant đã authorize, backend/query shape.
-4. Kiểm tra cache/key factory/query builder/indexer có lỗi.
-5. Giới hạn endpoint/credential nếu có nguy cơ lộ dữ liệu đang tiếp diễn.
-6. Đối soát data affected và đánh giá tác động theo incident policy.
-7. Sửa logic, bổ sung regression test và kiểm tra các code paths tương tự.
+1. Do not return the suspect document to the client.
+2. Emit a sanitized tenant-scope violation alert.
+3. Record traceId, authorized tenant, and backend/query shape.
+4. Inspect cache/KeyFactory/query builder/indexer for bugs.
+5. Restrict endpoint/credentials if ongoing leakage risk exists.
+6. Reconcile affected data and assess impact per incident policy.
+7. Fix logic, add regression tests, and audit similar code paths.
 ~~~
 
-Không để handler âm thầm nuốt mismatch rồi trả **Mono.empty()** trên mọi request; cách đó có thể che sự cố suốt nhiều tháng. Nếu cần fail-safe response cho người dùng, vẫn phải báo cáo/quan sát sự cố nội bộ.
+Never let handlers silently swallow mismatches and return `Mono.empty()` on every request; doing so can mask a breach for months. Even when returning a fail-safe response to the caller, report and observe the incident internally.
 
-## 21. Checklist triển khai cho mỗi endpoint NoSQL
+## 21. Implementation Checklist for Every NoSQL Endpoint
 
-- Đã định nghĩa tenant identity ổn định và mô hình storage isolation?
-- User/service đã được **authentication** trước khi chọn tenant?
-- Requested tenant có được **authorize** theo role/operation?
-- Object-level visibility/owner policy có được kiểm tra?
-- Không lấy raw path/header/body tenantId làm scope mà không xác minh?
-- Repository/KeyFactory có **tham số TenantScope bắt buộc**, fail closed khi thiếu?
-- MongoDB filter/read/write/delete/count/aggregate đều có tenantId?
-- MongoDB compound indexes/unique keys đúng business identity?
-- Cập nhật/upsert không cho client ghi đè tenantId, owner/role fields?
-- Redis key có app/env/service/version/tenant/resource và encode ổn định?
-- Cache value được xác minh tenant/resource; TTL/invalidation được quản lý?
-- Redis ACL/command rights, credentials và keyspace được giới hạn khi khả thi?
-- Cassandra partition key chứa tenant và access-pattern keys phù hợp?
-- Cassandra queries không dùng unrestricted ALLOW FILTERING/scan vì thiếu tenant?
-- Neo4j traversal kiểm tra tenant/ownership trên node và relationship liên quan?
-- Search query tenant ở filter context; facets/counts/PIT/multi-search cũng scoped?
-- CDC/outbox/consumer keys, event revision và deletes có tenant identity?
-- Pagination token ràng tenant/principal/query/sort và có chống sửa?
-- Output dùng allowlisted DTO, không serialize raw DB/Graph/Search document?
-- Embedded relations, download URLs, exports cũng theo tenant/visibility policy?
-- Không dùng error message khác biệt làm lộ object của tenant khác?
-- Admin cross-tenant capability tách riêng và được audit?
-- Background/reactive context không dùng global mutable tenant hoặc ThreadLocal không quản lý?
-- Quyền/PRIVATE stale được xác minh ở source trước hành động nhạy cảm?
-- Có per-tenant quotas, deadlines và bounded query/pagination?
-- Có credentials/TLS/encryption/backup/retention phù hợp mức nhạy cảm?
-- Có negative integration tests với **hai tenant cùng courseId** và cross-tenant relationships?
-- Có alert/incident runbook khi phát hiện scope mismatch?
+- Defined a stable tenant identity and storage isolation model?
+- User/service **authenticated** prior to tenant selection?
+- Requested tenant **authorized** for the role/operation?
+- Object-level visibility/owner policies enforced?
+- No raw path/header/body `tenantId` treated as scope without verification?
+- Repositories/`KeyFactory` require **non-null `TenantScope`**, failing closed if absent?
+- All MongoDB filters/reads/writes/deletes/counts/aggregations include `tenantId`?
+- MongoDB compound indexes/unique keys match business identity?
+- Updates/upserts prevent clients from overwriting `tenantId` or owner/role fields?
+- Redis keys encode app/env/service/version/tenant/resource deterministically?
+- Cache values checked for tenant/resource; TTLs/invalidation managed?
+- Redis ACLs/command rights, credentials, and keyspaces restricted where feasible?
+- Cassandra partition keys include tenant and match access patterns?
+- Cassandra queries avoid unrestricted `ALLOW FILTERING`/scans lacking tenant?
+- Neo4j traversals verify tenant/ownership across relevant nodes and relationships?
+- Search queries place tenant in filter context; facets/counts/PIT/multi-search also scoped?
+- CDC/outbox/consumer keys, event revisions, and deletes preserve tenant identity?
+- Pagination tokens bind tenant/principal/query/sort with tamper protection?
+- Outputs use allowlisted DTOs, never serializing raw DB/Graph/Search documents?
+- Embedded relations, download URLs, and exports enforce tenant/visibility policies?
+- Error messages avoid differing responses that leak cross-tenant object existence?
+- Cross-tenant admin capabilities are separated and audited?
+- Background/reactive contexts avoid global mutable tenants or unmanaged `ThreadLocal`s?
+- Stale permissions/`PRIVATE` status re-verified at source before sensitive actions?
+- Per-tenant quotas, deadlines, and bounded queries/pagination in place?
+- Credentials/TLS/encryption/backups/retention match data sensitivity?
+- Negative integration tests cover **two tenants sharing `courseId`** and cross-tenant relationships?
+- Alerts and incident runbooks exist for scope mismatches?
 
-## 22. Những hiểu lầm phổ biến
+## 22. Common Misconceptions
 
-**“Người dùng đã đăng nhập nên có quyền đọc mọi Course.”** Sai. Authentication chứng minh identity, không cấp mọi tenant/object permissions.
+**"The user is logged in, so they can read any Course."** False. Authentication proves identity; it does not grant all tenant or object permissions.
 
-**“Có tenantId trong URL là đủ.”** Không. Giá trị URL do client chọn, phải kiểm tra membership và role.
+**"Having `tenantId` in the URL is enough."** No. URL values are client-controlled and must be verified against memberships and roles.
 
-**“JWT có tenantId là luôn đáng tin.”** Không nếu token chưa được xác minh; kể cả token hợp lệ, quyền có thể bị thu hồi hoặc thiếu entitlement cho hành động.
+**"A JWT containing `tenantId` is always trustworthy."** Not if the token is unverified; even with valid tokens, permissions may be revoked or lack entitlements for the action.
 
-**“TenantScope object tự cấp quyền vì tên class là AuthorizedTenant.”** Không. Quyền đến từ security flow/authorizer, không từ constructor hay kiểu dữ liệu.
+**"A `TenantScope` object grants permission because the class is named `AuthorizedTenant`."** No. Authority comes from security flows/authorizers, not constructors or class names.
 
-**“UUID ngẫu nhiên làm IDOR không thể xảy ra.”** Sai. ID khó đoán không thay object-level authorization.
+**"Random UUIDs make IDOR impossible."** False. Unpredictable IDs do not replace object-level authorization.
 
-**“Thêm tenantId vào mọi response là đã phân lập.”** Sai. Tenant phải được kiểm tra trước query và response; trả tenantId không ngăn rò dữ liệu.
+**"Adding `tenantId` to every response ensures isolation."** False. Tenant must be checked prior to querying and responding; echoing `tenantId` does not stop leaks.
 
-**“Có tenant filter trong findById là đủ.”** Không. Còn list, count, update, delete, bulk, aggregation, export, search, cache và jobs.
+**"Adding a tenant filter to `findById` is sufficient."** No. You also have lists, counts, updates, deletes, bulk ops, aggregations, exports, search, caches, and jobs.
 
-**“Đọc toàn collection rồi filter bằng Java vẫn an toàn.”** Không. Đã truy cập dữ liệu ngoài scope, có thể rò qua logs/count/timing/cache và gây tải lớn.
+**"Reading the whole collection and filtering in Java is still safe."** No. Out-of-scope data was already accessed, risking leaks via logs/counts/timing/caches plus heavy load.
 
-**“unique(courseId) là tốt nhất cho mọi tenant.”** Không. Nếu courseId chỉ duy nhất trong tenant, cần compound identity và unique constraint tương ứng.
+**"`unique(courseId)` is best for all tenants."** No. If `courseId` is unique only per tenant, use compound identities and matching unique constraints.
 
-**“MongoDB index kiểm tra được quyền user.”** Không. Index giúp integrity/hiệu năng; authorization ở tầng security/DB privilege phù hợp.
+**"MongoDB indexes enforce user permissions."** No. Indexes aid integrity and performance; authorization lives in security layers and DB privileges.
 
-**“Merge raw filters sau tenant predicate luôn giữ tenant.”** Sai. Các key trùng, operator và logic OR có thể thay/loãng predicate.
+**"Merging raw filters after the tenant predicate always preserves tenant scope."** False. Duplicate keys, operators, and `OR` logic can overwrite or dilute predicates.
 
-**“Sử dụng prepared statement đã đủ chống đọc chéo tenant.”** Không. Parameterization chống injection, nhưng tenant parameter vẫn phải được authorize.
+**"Using prepared statements prevents cross-tenant reads."** No. Parameterization prevents injection, yet the tenant parameter itself still needs authorization.
 
-**“Redis prefix tách quyền tenant hoàn toàn.”** Sai. Một credential có GET mọi keys có thể đọc chéo nếu app gửi key sai.
+**"Redis prefixes isolate tenant permissions completely."** False. A credential allowed to `GET` all keys can cross-read if the app constructs the wrong key.
 
-**“Base64 key ID là mã hóa tenantId.”** Sai. Base64 là encoding, có thể decode được.
+**"Base64 key IDs encrypt `tenantId`."** False. Base64 is reversible encoding.
 
-**“Nếu Redis cache value sai tenant, cứ trả rỗng và bỏ qua.”** Không nên che lỗi contract/security; cần quarantine/alert và không trả dữ liệu.
+**"If a Redis cache value has the wrong tenant, just return empty and ignore it."** Never hide contract/security faults; quarantine/alert and return no data.
 
-**“Cassandra là NoSQL nên query không cần partition key.”** Sai. Thiết kế Cassandra phụ thuộc access path và khóa phân vùng; quét không được thay bằng authorization hậu lọc.
+**"Cassandra is NoSQL, so queries don't need partition keys."** False. Cassandra relies on access-path and partition modeling; scans cannot substitute for post-filtered authorization.
 
-**“Partition key chỉ tenantId luôn tối ưu.”** Không. Tenant lớn có thể tạo hot/wide partition; cần bucket/shard phù hợp.
+**"A partition key of just `tenantId` is always optimal."** No. Large tenants create hot/wide partitions; use appropriate buckets/shards.
 
-**“Neo4j query bắt đầu từ Tenant node thì mọi traversal sau đều thuộc tenant đó.”** Không. Edges/shared nodes có thể dẫn tới targets tenant khác; path policy phải rõ.
+**"A Neo4j query starting at a `Tenant` node guarantees the whole traversal stays in that tenant."** No. Wrong edges or shared nodes can reach other tenants' targets; enforce path policies.
 
-**“Search hits đã lọc tenant nên aggregations không thể lộ dữ liệu.”** Sai nếu tenant chỉ nằm trong post_filter hoặc các query phụ không scoped.
+**"Search hits filtered by tenant mean aggregations cannot leak."** False if tenant sits only in `post_filter` or unscoped sub-queries.
 
-**“Filtered search alias tự thay authentication/authorization.”** Không. Query tới index gốc/alias khác hoặc credential quá rộng vẫn là nguy cơ.
+**"Filtered search aliases replace authentication/authorization."** No. Queries against the base index or wrong aliases or broad credentials remain risky.
 
-**“Pagination cursor có ID là đủ, không cần tenant.”** Sai. Token phải gắn với tenant/principal/query và chống sửa, quyền được kiểm tra lại.
+**"Pagination cursors only need an ID, not tenant."** No. Tokens must bind tenant/principal/query, prevent tampering, and re-check permissions.
 
-**“HTTP 404 và 403 lúc nào cũng nên tiết lộ nguyên nhân chi tiết.”** Không. Cần cân nhắc object existence leaks và policy nhất quán.
+**"HTTP 404 and 403 should always reveal detailed causes."** No. Weigh object-existence leaks and enforce consistent policies.
 
-**“Mọi trường trong Document đều có thể serialize thành JSON.”** Sai. Phải map DTO allowlist và kiểm tra nested fields.
+**"Every Document field can be serialized to JSON."** False. Map to allowlisted DTOs and inspect nested fields.
 
-**“Course PUBLISHED trong search index chắc chắn vẫn PUBLIC ở source.”** Sai. Index/cache có thể trễ sự kiện PRIVATE/delete.
+**"A `PUBLISHED` course in the search index is guaranteed still `PUBLIC` at the source."** False. Indexes/caches can lag behind `PRIVATE`/delete events.
 
-**“Event có tenantId thì consumer được phép cập nhật tenant đó.”** Sai. Phải kiểm tra provenance/producer rights và payload scope.
+**"If an event carries `tenantId`, the consumer is allowed to update that tenant."** False. Verify producer provenance/rights and payload scope.
 
-**“Reactor Context luôn theo ThreadLocal và chứng minh user thuộc tenant.”** Sai. Context propagation và authorization là hai vấn đề khác.
+**"Reactor Context behaves like `ThreadLocal` and proves the user belongs to the tenant."** False. Context propagation and authorization are separate concerns.
 
-**“Admin có quyền tất cả nên dùng tenantId=null chung repository.”** Không nên. Cần capability/endpoint/audit riêng.
+**"Admins access everything, so pass `tenantId=null` to the normal repository."** Bad practice. Build separate admin capabilities/endpoints with auditing.
 
-**“Đã xóa dữ liệu MongoDB thì Redis/search/backup cũng biến mất.”** Sai. Mỗi bản sao có retention/deletion/reconciliation riêng.
+**"Deleting data in MongoDB removes Redis/search/backups too."** False. Every copy has its own retention, deletion, and reconciliation flow.
 
-**“Quotas đủ mạnh thì không cần tenant filters.”** Sai. Quota giúp availability isolation, không ngăn data disclosure.
+**"Strong quotas eliminate the need for tenant filters."** False. Quotas protect availability isolation, not data confidentiality.
 
-## 23. Bài tập tình huống
+## 23. Case Exercises
 
-**Câu 1 — Authentication vs authorization.** Một API yêu cầu access token hợp lệ nhưng không kiểm tra tenant. User org-A gọi đường dẫn org-B. Điều gì thiếu?
+**Q1 — Authentication vs. authorization.** An API requires a valid access token yet does not check tenant. An org-A user calls org-B's path. What is missing?
 
-**Câu 2 — HTTP input.** Service lấy X-Tenant-ID từ request rồi truyền thẳng vào MongoDB filter. Vì sao chưa đủ an toàn?
+**Q2 — HTTP inputs.** A service reads `X-Tenant-ID` from requests and passes it straight into a MongoDB filter. Why is this unsafe?
 
-**Câu 3 — Multi-membership.** User có quyền xem org-A và org-B nhưng chỉ sửa được org-A. Hãy mô tả hai kiểm tra khác nhau cho GET và PATCH.
+**Q3 — Multi-membership.** A user can read org-A and org-B yet can only edit org-A. Describe the two different checks for `GET` and `PATCH`.
 
-**Câu 4 — Object-level permission.** User có quyền org-A nhưng không phải giảng viên của course-200 DRAFT. Chỉ tenant filter có đủ không?
+**Q4 — Object-level permissions.** A user belongs to org-A yet is not the instructor of `course-200` (`DRAFT`). Is a tenant filter enough?
 
-**Câu 5 — IDs trùng.** org-A/course-100 và org-B/course-100 cùng tồn tại. MongoDB tạo unique index chỉ trên courseId gây vấn đề gì?
+**Q5 — Colliding IDs.** `org-A/course-100` and `org-B/course-100` coexist. What problem occurs if MongoDB creates a unique index on `courseId` alone?
 
-**Câu 6 — MongoDB read.** findById(courseId) trả document org-B trước khi Java kiểm tra tenant. Vì sao nên sửa query thay vì chỉ giữ hậu lọc?
+**Q6 — MongoDB read.** `findById(courseId)` returns org-B's document before Java checks the tenant. Why fix the query instead of keeping post-filtering?
 
-**Câu 7 — MongoDB mutation.** updateMany({status:"DRAFT"}, {$set:{status:"ARCHIVED"}}) chạy từ user org-A. Rủi ro gì?
+**Q7 — MongoDB mutation.** `updateMany({status:"DRAFT"}, {$set:{status:"ARCHIVED"}})` runs from an org-A user. What is the risk?
 
-**Câu 8 — Mass assignment.** Request PATCH cho phép payload có tenantId, ownerUserId, internalNotes. Thiết kế input DTO thế nào?
+**Q8 — Mass assignment.** A `PATCH` request accepts `tenantId`, `ownerUserId`, and `internalNotes`. How should the input DTO be designed?
 
-**Câu 9 — NoSQL injection.** Query builder tạo map tenant trước rồi putAll(userFilters). UserFilters chứa tenantId=org-B. Kết quả?
+**Q9 — NoSQL injection.** A query builder puts `tenantId` into a map first, then calls `putAll(userFilters)` where `userFilters` contains `tenantId=org-B`. Outcome?
 
-**Câu 10 — MongoDB $lookup.** Pipeline chính match tenantId nhưng lookup reviews chỉ bằng courseId. Có thể lộ gì?
+**Q10 — MongoDB `$lookup`.** The main pipeline matches `tenantId`, yet the review lookup joins solely on `courseId`. What can leak?
 
-**Câu 11 — Redis cache key.** Key là course:course-100. Vì sao kết quả có thể bị rò giữa org-A và org-B?
+**Q11 — Redis cache key.** The key is `course:course-100`. How can results leak between org-A and org-B?
 
-**Câu 12 — Redis namespace.** Key đã có Base64 tenant prefix. Có thể kết luận tenantId được mã hóa bí mật và ACL không cần nữa không?
+**Q12 — Redis namespace.** Keys carry a Base64 tenant prefix. Can you conclude `tenantId` is encrypted and ACLs are unnecessary?
 
-**Câu 13 — Redis cache value.** Request org-A đọc key org-A nhưng payload có tenantId=org-B. Phải xử lý thế nào?
+**Q13 — Redis cache value.** An org-A request reads org-A's key, yet the payload holds `tenantId=org-B`. How should it be handled?
 
-**Câu 14 — Idempotency key.** Hai tổ chức dùng operationId=purchase-7. Chỉ key idempotency:purchase-7 có thể gây lỗi gì?
+**Q14 — Idempotency key.** Both organizations use `operationId=purchase-7`. What failure can `idempotency:purchase-7` cause?
 
-**Câu 15 — Redis Cluster.** Toàn bộ khóa của tenant lớn dùng cùng hash tag {org-A}. Rủi ro hiệu năng nào?
+**Q15 — Redis Cluster.** All keys of a huge tenant use the same `{org-A}` hash tag. What performance risk arises?
 
-**Câu 16 — Cassandra query.** Bảng courses_by_id có partition key (tenant_id, course_id). Service chỉ biết course_id và thử ALLOW FILTERING. Đâu là lỗi thiết kế?
+**Q16 — Cassandra query.** Table `courses_by_id` has partition key `(tenant_id, course_id)`. The service knows only `course_id` and tries `ALLOW FILTERING`. Where is the design flaw?
 
-**Câu 17 — Cassandra hot partition.** Bảng danh sách partition theo tenant_id duy nhất, org-A có 50 triệu rows. Hướng thiết kế?
+**Q17 — Cassandra hot partition.** A listing table partitions solely by `tenant_id`, and org-A has 50 million rows. What design fix applies?
 
-**Câu 18 — Neo4j direct match.** MATCH (c:Course {courseId:$id}) RETURN c có an toàn khi ID chỉ unique trong tenant không?
+**Q18 — Neo4j direct match.** Is `MATCH (c:Course {courseId:$id}) RETURN c` safe when IDs are unique only per tenant?
 
-**Câu 19 — Neo4j traversal.** MATCH từ Course org-A tới Review không có tenant filter trên Review. Graph bị nối sai một edge tới Review org-B. Điều gì xảy ra?
+**Q19 — Neo4j traversal.** Matching from an org-A Course to Reviews lacks a tenant filter on Review. A wrong edge links to an org-B Review. What happens?
 
-**Câu 20 — Search facets.** Backend dùng post_filter tenantId, còn aggregations theo tags chạy trên toàn index. Có thể rò dữ liệu gì?
+**Q20 — Search facets.** The backend puts `tenantId` in `post_filter`, while tag aggregations run over the whole index. What data can leak?
 
-**Câu 21 — Search alias.** User org-A được phép tự chọn raw index name/alias qua query param. Vì sao đây là nguy cơ?
+**Q21 — Search alias.** An org-A user can pick a raw index/alias name via query param. Why is this dangerous?
 
-**Câu 22 — Continuation token.** Token trang hai của org-A được gửi sau khi user chuyển org-B. Backend nên làm gì?
+**Q22 — Continuation token.** A page-two token from org-A is sent after the user switches to org-B. What must the backend do?
 
-**Câu 23 — Result projection.** Mongo document có internalNotes, reviewerEmails và pricingRules. API public có nên trả raw Document không?
+**Q23 — Result projection.** A Mongo document has `internalNotes`, `reviewerEmails`, and `pricingRules`. Should a public API return the raw `Document`?
 
-**Câu 24 — 404 vs 403.** CourseId chỉ tồn tại ở tenant khác. Có nên trả tên tenant thực cho caller để giúp debug không?
+**Q24 — 404 vs. 403.** A `courseId` exists only in another tenant. Should the real tenant name be returned to help debugging?
 
-**Câu 25 — Export.** User org-A tạo export job, worker dùng quyền admin và query không tenant. Mối nguy?
+**Q25 — Export.** An org-A user starts an export job; the worker runs with admin rights and no tenant filter. What is the threat?
 
-**Câu 26 — Async ThreadLocal.** Hai requests tenant A/B chạy xen kẽ qua Reactor Scheduler. Nếu code lấy tenant từ global mutable variable, rủi ro?
+**Q26 — Async `ThreadLocal`.** Requests for tenants A and B interleave across Reactor Schedulers. What happens if code reads tenant from a global mutable variable?
 
-**Câu 27 — Reactor Context.** Controller đặt tenantId raw từ JSON vào Reactor Context rồi storage đọc. Context đã chứng minh quyền chưa?
+**Q27 — Reactor Context.** A controller puts raw `tenantId` from JSON into Reactor Context and storage reads it. Does Context prove authorization?
 
-**Câu 28 — CDC event.** Indexer nhận sự kiện course-100 của org-B nhưng target ID chỉ là course-100. Điều gì có thể xảy ra?
+**Q28 — CDC event.** An indexer processes org-B's `course-100` event using target ID `course-100` alone. What can happen?
 
-**Câu 29 — Stale visibility.** Course PRIVATE ở MongoDB nhưng Search index còn PUBLISHED trong 5 giây. Endpoint tải video có thể dựa vào Search hit không?
+**Q29 — Stale visibility.** A course turns `PRIVATE` in MongoDB, yet the Search index stays `PUBLISHED` for 5 seconds. Can a video-download endpoint rely on the Search hit?
 
-**Câu 30 — Delete tenant.** MongoDB xóa mọi documents org-A, nhưng Redis/search/event log/exports vẫn chứa dữ liệu. Cần làm gì?
+**Q30 — Tenant deletion.** MongoDB deletes all org-A documents, while Redis/search/event logs/exports still hold data. What must be done?
 
-**Câu 31 — Cross-tenant support.** Support admin cần xem nhiều tenant để xử lý sự cố. Có nên dùng tenantId=null ở repository thông thường không?
+**Q31 — Cross-tenant support.** Support admins need to inspect multiple tenants during incidents. Should `tenantId=null` be used in normal repositories?
 
-**Câu 32 — Quotas.** org-A tạo nhiều truy vấn chậm khiến org-B tăng p99. Tenant filters vẫn đúng. Hệ thiếu lớp bảo vệ gì?
+**Q32 — Quotas.** org-A sends many slow queries, raising org-B's p99 latency even though tenant filters are intact. Which protection layer is missing?
 
-**Câu 33 — Response mismatch.** Backend trả document tenant khác do một cache bug. Mapper phát hiện mismatch. Nên log raw payload và trả thành công không?
+**Q33 — Response mismatch.** Due to a cache bug, the backend fetches another tenant's document. The mapper detects the mismatch. Should it log the raw payload and return success?
 
-**Câu 34 — Revocation.** User bị thu hồi quyền giữa lúc export lớn đang chạy. Thiết kế lựa chọn nào để giảm rủi ro?
+**Q34 — Revocation.** A user's rights are revoked mid-way through a large export. Which design options mitigate the risk?
 
-**Câu 35 — Unique identifier.** Nếu courseId là UUID globally unique, có thể bỏ tenant filter vì khả năng collision cực thấp không?
+**Q35 — Unique identifiers.** If `courseId` is a globally unique UUID, can you omit tenant filters because collision risk is tiny?
 
-**Câu 36 — Ownership graph.** Một taxonomy node được chia sẻ hợp lệ giữa nhiều tenants. Có nên bắt mọi node đều có tenantId không? Nếu không, bảo vệ traversal ra sao?
+**Q36 — Ownership graph.** A taxonomy node is legitimately shared across tenants. Must every node carry `tenantId`? If not, how do you constrain traversals?
 
-**Câu 37 — Aggregated count.** Dashboard chỉ trả tổng số course, không trả courseId. Có phải thông tin đó không nhạy cảm nên được tính toàn tenants?
+**Q37 — Aggregated counts.** A dashboard returns only total course count without `courseId`s. Is that insensitive enough to compute across all tenants?
 
-**Câu 38 — Migration.** Di chuyển tenant org-A sang database riêng, job backfill dùng SELECT toàn bộ rồi lọc Java ở destination. Vấn đề gì?
+**Q38 — Migration.** Migrating org-A to a dedicated DB, a backfill job runs `SELECT *` and filters in Java at the destination. What is wrong?
 
-**Câu 39 — Cache fallback.** MongoDB query thiếu tenant nhưng Redis key đã có tenant. Trường hợp cache miss có an toàn không?
+**Q39 — Cache fallback.** The MongoDB query lacks tenant scope, yet the Redis key includes tenant. Is a cache miss safe?
 
-**Câu 40 — Security test.** Vì sao một bộ tests chỉ có một tenant với IDs duy nhất toàn hệ có thể pass nhưng production vẫn rò dữ liệu?
+**Q40 — Security testing.** Why can a single-tenant test suite with globally unique IDs pass while production leaks data?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Thiếu **tenant authorization** (membership và hành động), có nguy cơ BOLA/IDOR dù token hợp lệ.
-2. X-Tenant-ID do client kiểm soát; phải xác thực principal, kiểm tra quyền vào tenant và tạo trusted scope trước query.
-3. **GET** dùng membership/read entitlement, **PATCH** dùng write entitlement và quyền object/state hiện hành; read không suy ra write.
-4. Không. Phải thêm **object-level visibility/owner/role policy**, query/filter hoặc kiểm tra quyền tương ứng trước response.
-5. Unique chỉ courseId sẽ từ chối một document hợp lệ ở tenant thứ hai; identity cần **(tenantId, courseId)** với compound unique phù hợp.
-6. Hậu lọc diễn ra sau khi đã truy cập dữ liệu ngoài quyền và có thể rò qua logs, count, cache, timing; query phải tenant-scoped trước khi I/O.
-7. Có thể sửa bản nháp của **tất cả tenants**. Phải dùng tenant predicate, policy kiểm soát bulk, audit và giới hạn số affected rows.
-8. Chỉ nhận fields được phép như title/description; tenantId/ownerId/visibility phải từ server/domain policy; validate role và revision.
-9. UserFilters có thể ghi đè tenant predicate; dùng DTO allowlist và **Filters.and(trustedTenantFilter, ...)**.
-10. Review org-B có cùng courseId có thể bị đếm hoặc trả cùng Course org-A; lookup cần ràng tenant ở join target.
-11. Key collides giữa tenants; cache hit có thể trả dữ liệu người khác. Dùng namespace/KeyFactory tenant-scoped.
-12. Không. Base64 là encoding có thể giải mã; prefix không phải authorization. Cần app checks, TLS và ACL/credentials phù hợp.
-13. **Không trả** dữ liệu; báo scope mismatch, kiểm tra/quarantine entry và cảnh báo. Không che thành cache miss chung.
-14. Request org-B có thể bị coi là duplicate của org-A hoặc nhận cached response của A; idempotency key phải có tenant và context phù hợp.
-15. Dồn nhiều keys vào một Redis Cluster hash slot, gây hot slot và mất cân bằng; dùng tag theo aggregate/bucket khi multi-key operation cần.
-16. Thiếu tenant scope và access-path key, query sai partition design. Cần authorize tenant và bind **đủ partition key**, không dùng ALLOW FILTERING.
-17. Dùng **bucket/time/shard** theo access pattern, giới hạn fan-out và quota, kiểm tra sizing/hot partitions.
-18. Không. Có thể trả nhiều Course hoặc Course khác tenant; match qua Tenant ownership và/hoặc tenantId cùng object policy.
-19. Có thể trả Review org-B qua edge sai. Filter target tenant và xác minh relationship/visibility policy trên path.
-20. Aggregations có thể tiết lộ tags/counts tenant khác. Đặt tenant predicate trong query scope của cả hits lẫn aggregations.
-21. User có thể trỏ tới index gốc/tenant khác; tên index phải do backend chọn, kết hợp authz/credentials/filter đúng.
-22. **Reject cursor không khớp scope** hoặc yêu cầu trang đầu mới, authorize tenant lại; token cần ký/chống sửa và ràng query.
-23. Không. Trả **DTO allowlist** chứa đúng fields public và kiểm tra nested visibility; raw Document có thể lộ nội bộ/PII.
-24. Không nên mặc định tiết lộ tenant/resource existence. Trả 404 hoặc lỗi theo chính sách thống nhất, giữ thông tin debug ở audit bảo vệ.
-25. Job có quyền DB rộng, dễ xuất dữ liệu mọi tenants; phải lưu/kiểm tra authorization scope và query theo tenant trong worker.
-26. Thread/request có thể dùng nhầm scope của nhau. Truyền immutable TenantScope theo lời gọi/context đúng, không global state.
-27. Chưa. Context chỉ vận chuyển giá trị; tenant phải được authenticate/authorize trước.
-28. Sự kiện B có thể ghi đè search document của A; dùng deterministic key chứa tenant+course và revision.
-29. Không. Search là projection eventual; endpoint nhạy cảm phải kiểm tra nguồn có thẩm quyền/quyền hiện hành hoặc fail closed.
-30. Kiểm kê và xử lý **mọi bản sao**, event/backup retention, tombstones, reconciliation, audit và chống replay hồi sinh.
-31. Không. Thiết kế **admin capability/endpoint riêng**, scope rõ, least privilege, audit và break-glass theo policy.
-32. Thiếu **availability isolation**, như per-tenant quota/concurrency, resource budget, partitioning và circuit breakers.
-33. Không. Fail closed, không trả document, ghi alert/log đã sanitize và điều tra nguồn mismatch; không log PII raw.
-34. Chọn revocation policy: reauthorize theo batch, TTL job grant, cancel/export link expiration, giới hạn output và source validation.
-35. Không. Không thể dựa vào ID khó đoán để thay object-level authorization, nhất là IDs có thể lộ từ logs/links/events.
-36. Không nhất thiết. Shared node phải có policy rõ; constrain đường đi và target resource thuộc tenant, không để traversal từ shared node tới private data tenant khác.
-37. Không. Counts/facets cũng là thông tin có quyền, phải tính trên tenant/visibility scope đã được cấp.
-38. Job đã đọc dữ liệu tenant khác vào bộ nhớ/IO ngoài phạm vi, gây rò và tải lớn; filter ở **source query**, chỉ copy org-A.
-39. Không. Cache miss làm fallback MongoDB query không scoped và có thể trả Course tenant khác; cả hai nguồn phải giữ tenant boundary.
-40. Không có collisions/negative examples nên các repository thiếu tenant predicate vẫn pass. Cần **hai tenant cùng resourceId**, roles khác nhau, cache/key/facet/graph và failed-authorize assertions.
+1. **Tenant authorization** (membership and action) is missing, risking BOLA/IDOR despite valid tokens.
+2. `X-Tenant-ID` is client-controlled; authenticate the principal, verify tenant access, and construct a trusted scope before querying.
+3. **GET** requires membership/read entitlement; **PATCH** requires write entitlement plus current object/state permissions; read does not imply write.
+4. No. Enforce **object-level visibility/owner/role policies** in queries/filters or pre-response permission checks.
+5. Unique on `courseId` alone rejects valid documents in a second tenant; identity requires `(tenantId, courseId)` with a matching compound unique index.
+6. Post-filtering happens after accessing out-of-scope data and can leak via logs, counts, caches, and timing; queries must be tenant-scoped prior to I/O.
+7. Can overwrite drafts across **all tenants**. Require tenant predicates, bulk authorization policies, audits, and affected-row caps.
+8. Accept only editable fields like `title`/`description`; `tenantId`/`ownerId`/visibility must come from server/domain policy; validate roles and revisions.
+9. `userFilters` can overwrite the tenant predicate; use allowlisted DTOs and `Filters.and(trustedTenantFilter, ...)`.
+10. org-B reviews sharing `courseId` can be counted or returned with org-A's Course; bind tenant on the join target too.
+11. Keys collide across tenants; cache hits serve another tenant's data. Use tenant-scoped namespaces/`KeyFactory`.
+12. No. Base64 is decodable encoding; prefixes are not authorization. Enforce app checks, TLS, and proper ACLs/credentials.
+13. **Withhold** data; report scope mismatch, inspect/quarantine the entry, and alert. Never disguise it as a normal cache miss.
+14. org-B requests may be treated as org-A duplicates or receive A's cached response; idempotency keys require tenant and context.
+15. Collapses many keys into one Redis Cluster hash slot, causing hot slots and imbalance; tag per aggregate/bucket when multi-key ops require it.
+16. Lacks tenant scope and access-path key, breaking partition design. Authorize tenant and bind **the full partition key**; avoid `ALLOW FILTERING`.
+17. Use **time/shard bucketing** matching access patterns, bound fan-out and quotas, and monitor partition sizes/hot partitions.
+18. No. May match multiple Courses or another tenant's Course; match via Tenant ownership and/or `tenantId` plus object policies.
+19. Can return org-B Reviews across the wrong edge. Filter target tenant and verify relationship/visibility policies along the path.
+20. Aggregations can leak other tenants' tags/counts. Put the tenant predicate in `query.filter` covering both hits and aggregations.
+21. Users can target base indexes or other tenants; index names must be backend-selected alongside proper authz/credentials/filters.
+22. **Reject mismatched-scope cursors** or require starting from page 1, re-authorizing the tenant; tokens need tamper protection and query binding.
+23. No. Return **allowlisted DTOs** exposing only public fields and verify nested visibility; raw `Document`s leak internal/PII data.
+24. Do not reveal tenant/resource existence by default. Return `404` or errors per consistent policy, keeping debug details in protected audits.
+25. Jobs with broad DB rights can dump all tenants; persist/verify authorization scopes and run tenant-scoped queries inside workers.
+26. Threads/requests mix each other's scopes. Pass immutable `TenantScope` explicitly or propagate context properly without global mutable state.
+27. Not yet. Context only transports values; tenants must be authenticated and authorized first.
+28. Event B can overwrite A's search document; use deterministic composite keys `(tenant, course)` and revisions.
+29. No. Search is an eventual projection; sensitive endpoints must check authoritative sources/current permissions or fail closed.
+30. Inventory and purge **every copy**, manage event/backup retention, tombstones, reconciliation, audits, and prevent replay resurrection.
+31. No. Design **separate admin capabilities/endpoints** with explicit scopes, least privilege, audits, and break-glass policies.
+32. **Availability isolation** is missing: per-tenant quotas/concurrency, resource budgets, partitioning, and circuit breakers.
+33. No. Fail closed, withhold the document, emit sanitized alerts/logs, and investigate the mismatch source; never log raw PII.
+34. Choose a revocation policy: per-batch reauthorization, job grant TTLs, link/export expiration, output bounds, and source validation.
+35. No. Hard-to-guess IDs cannot replace object-level authorization, especially since IDs can leak via logs, links, or events.
+36. Not necessarily. Shared nodes need explicit policies; constrain paths and target resources to the tenant so traversals never step into another tenant's private data.
+37. No. Counts/facets are also permissioned information and must be computed within authorized tenant/visibility scopes.
+38. The job already read out-of-scope tenant data into memory/IO, causing leaks and excess load; filter in the **source query** to copy only org-A.
+39. No. Cache misses fall back to the unscoped MongoDB query and can return another tenant's Course; both layers must enforce tenant boundaries.
+40. Without colliding IDs or negative cases, repositories missing tenant predicates still pass. Test **two tenants sharing `resourceId`**, differing roles, caches/keys/facets/graphs, and denied assertions.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Phân lập dữ liệu theo tổ chức phải được đảm bảo từ khóa, qua truy vấn, tới kết quả trả về.** Trong Java, xác thực principal, kiểm tra membership và quyền hành động trước khi tạo **trusted TenantScope**. Với MongoDB, dùng **tenant-scoped filters và compound indexes** trên read/write/delete/aggregation; với Redis, dùng **key namespace theo tenant và kiểm tra cache value** nhưng không coi prefix là ACL; với Cassandra, đặt tenant vào **partition/access key** đúng thiết kế; với Neo4j, giới hạn **ownership paths và những node/relationship liên quan**; với search và CDC, dùng **tenant-aware document IDs, query filters, event keys và revision**. Trước HTTP response, xác minh scope/visibility và map sang **DTO allowlist**, bao gồm nested objects, counts, pagination, export và background jobs. Dữ liệu cache/index có thể stale, nên hành động nhạy cảm phải kiểm tra **quyền hiện hành tại nguồn có thẩm quyền**. Kiểm thử bằng ít nhất hai tenants **có cùng resource ID**, chú trọng các trường hợp truy cập sai phạm vi, và cảnh báo mọi tenant mismatch thay vì che lỗi.
+**Tenant data isolation must be guaranteed from keys, through queries, to returned results.** In Java, authenticate principals, check memberships and action permissions before constructing a **trusted `TenantScope`**. In MongoDB, apply **tenant-scoped filters and compound indexes** across reads, writes, deletes, and aggregations; in Redis, enforce **tenant-scoped key namespaces and cache-value checks** without treating prefixes as ACLs; in Cassandra, design **partition/access keys** with tenant; in Neo4j, constrain **ownership paths and traversed nodes/relationships**; in search and CDC, use **tenant-aware document IDs, query filters, event keys, and revisions**. Before returning HTTP responses, verify scope/visibility and map to **allowlisted DTOs**, covering nested objects, counts, pagination, exports, and background jobs. Because caches/indexes can go stale, sensitive actions must verify **current permissions at the authoritative source**. Test using at least two tenants **sharing identical resource IDs**, focus on out-of-scope cases, and alert on every tenant mismatch instead of masking errors.

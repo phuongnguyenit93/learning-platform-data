@@ -1,79 +1,79 @@
-# Chọn executor theo đặc điểm truy cập dữ liệu
+# Choosing an Executor Based on Data Access Characteristics
 
-Executor quyết định cách MyBatis sử dụng JDBC statement để thực thi công việc. Chọn đúng executor có thể giảm chi phí chuẩn bị statement hoặc giúp gom thao tác ghi, nhưng không tự sửa SQL chậm, không thay đổi ranh giới transaction và không làm mọi workload nhanh hơn.
+The executor determines how MyBatis uses JDBC statements to carry out work. Choosing the right executor can reduce statement preparation overhead or group write operations, but it does not fix slow SQL on its own, does not alter transaction boundaries, and does not make every workload faster.
 
-Ba lựa chọn phổ biến là SIMPLE, REUSE và BATCH. Cách chọn nên bắt đầu từ hình dạng truy cập dữ liệu: số thao tác, mức lặp SQL, nhu cầu nhận kết quả tức thời, generated keys, vòng đời session và hợp đồng thất bại.
+The three common options are SIMPLE, REUSE, and BATCH. Selection should start from the data access pattern: operation count, SQL repetition, need for immediate results, generated keys, session lifecycle, and failure contract.
 
-## 1. Ba lựa chọn giải quyết ba trọng tâm
+## 1. Three Options Addressing Three Focuses
 
-| Executor | Trọng tâm | Hợp đồng cần chú ý |
+| Executor | Focus | Contract to note |
 | --- | --- | --- |
-| SIMPLE | Thực thi statement theo cách thông thường cho từng thao tác | Dễ quan sát lỗi và số hàng tác động tại lời gọi DML |
-| REUSE | Giữ statement có SQL phù hợp để tái sử dụng trong session | Vẫn thực thi từng thao tác, cần phạm vi có SQL lặp lại |
-| BATCH | Tích lũy thao tác ghi và thực thi theo batch | Lỗi, số hàng tác động và generated keys có thể xuất hiện muộn |
+| SIMPLE | Executes statements normally per operation | Easy to observe errors and affected row counts at DML calls |
+| REUSE | Retains statements with matching SQL for reuse within the session | Still executes each operation; requires a scope with repeated SQL |
+| BATCH | Accumulates write operations and executes in batches | Errors, affected row counts, and generated keys may appear later |
 
-Không xem bảng này là thứ hạng SIMPLE < REUSE < BATCH về hiệu năng. Chúng có các đánh đổi khác nhau.
+Do not read this table as a performance ranking `SIMPLE < REUSE < BATCH`. They involve different trade-offs.
 
 ```mermaid
 flowchart TD
-    A[Xác định workload] --> B{Có cần kết quả DML ngay để quyết định bước sau?}
-    B -->|Có| C[SIMPLE hoặc REUSE]
-    B -->|Không| D{Có nhiều thao tác ghi tương thích để gom?}
-    D -->|Có| E[Đánh giá BATCH]
-    D -->|Không| C
-    C --> F{Cùng SQL lặp trong một session?}
-    F -->|Có| G[Đo REUSE so với SIMPLE]
-    F -->|Không| H[SIMPLE là điểm khởi đầu rõ ràng]
+    A[Identify workload] --> B{Need DML result immediately for next step?}
+    B -->|Yes| C[SIMPLE or REUSE]
+    B -->|No| D{Many compatible write operations to group?}
+    D -->|Yes| E[Evaluate BATCH]
+    D -->|No| C
+    C --> F{Same SQL repeated within one session?}
+    F -->|Yes| G[Benchmark REUSE vs SIMPLE]
+    F -->|No| H[SIMPLE is a clear starting point]
 ```
 
-Sơ đồ là cách sàng lọc ban đầu. Các yếu tố driver, cache, transaction và SQL thực tế vẫn cần được kiểm chứng.
+The diagram is an initial screening guide. Driver, cache, transaction, and actual SQL factors still need verification.
 
-## 2. Những câu hỏi phải trả lời trước khi đổi executor
+## 2. Questions to Answer Before Changing Executors
 
-1. Workload chủ yếu đọc hay ghi?
-2. Có bao nhiêu lần gọi mapper trong một đơn vị công việc?
-3. SQL cuối cùng có lặp lại không, hay mỗi lần có hình dạng khác?
-4. Các lần gọi có dùng cùng session hay session bị đóng sau mỗi call?
-5. Code có kiểm tra `rows == 1` ngay sau từng UPDATE không?
-6. Có cần ID sinh từ DB trước khi tạo dữ liệu con không?
-7. Toàn bộ công việc phải atomic hay được commit theo phần?
-8. Lỗi cần được báo ngay ở dòng nào, hay có thể xử lý tại ranh giới lô?
+1. Is the workload mostly reads or writes?
+2. How many mapper calls occur in a single unit of work?
+3. Does the final SQL repeat, or does each call take a different shape?
+4. Do the calls share one session, or is the session closed after every call?
+5. Does code check `rows == 1` immediately after each UPDATE?
+6. Are DB-generated IDs needed before creating child records?
+7. Must the entire job be atomic, or can it commit in parts?
+8. Must errors be reported immediately per row, or can they be handled at chunk boundaries?
 
-Một tùy chọn chỉ giảm prepare sẽ không giải quyết chi phí truyền lượng dữ liệu lớn. Một tùy chọn trì hoãn ghi có thể không phù hợp với code đang dùng kết quả UPDATE làm điều kiện nghiệp vụ ngay lập tức.
+An option that only reduces prepares will not solve the cost of transferring large data volumes. An option that defers writes may clash with code using UPDATE results as an immediate business condition.
 
-## 3. Truy vấn đơn lẻ hoặc các thao tác ít lặp: bắt đầu từ SIMPLE
+## 3. Single Queries or Low-Repetition Operations: Start with SIMPLE
 
-Ví dụ request đọc một tài khoản theo khóa hoặc cập nhật một dòng độc lập thường không có nhiều cơ hội tái sử dụng statement trong cùng session.
+For example, requests reading an account by key or updating an independent row rarely have much opportunity to reuse statements within the same session.
 
-SIMPLE thường là lựa chọn dễ hiểu khi:
+SIMPLE is usually an easy choice when:
 
-- Mỗi đơn vị công việc chỉ có ít thao tác.
-- Các statement khác nhau đáng kể.
-- Code cần biết lỗi và số hàng tác động ngay.
-- Chưa có số liệu chứng minh prepare là phần chi phí đáng kể.
+- Each unit of work has few operations.
+- Statements differ significantly.
+- Code needs errors and affected row counts immediately.
+- There is no data showing statement preparation is a significant cost.
 
-Mở phiên tường minh:
+Opening a session explicitly:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(
         ExecutorType.SIMPLE, false)) {
-    // Thực hiện đơn vị công việc rồi commit hoặc rollback.
+    // Perform unit of work then commit or rollback.
 }
 ```
 
-`ExecutorType` và `SqlSession` thuộc `org.apache.ibatis.session`.
+`ExecutorType` and `SqlSession` belong to `org.apache.ibatis.session`.
 
-SIMPLE không có nghĩa mọi câu SQL đều nhẹ hoặc không cần tối ưu. Nếu một SELECT scan nhiều triệu hàng, việc chọn executor không thay thế kiểm tra index, execution plan và điều kiện lọc.
+SIMPLE does not mean every SQL statement is lightweight or needs no tuning. If a SELECT scans millions of rows, choosing an executor does not replace checking indexes, execution plans, and filter predicates.
 
-## 4. Cùng SQL, nhiều bộ giá trị: cân nhắc REUSE
+## 4. Same SQL, Multiple Value Sets: Consider REUSE
 
-Giả sử một công việc cập nhật cùng cột trạng thái cho nhiều ID bằng SQL:
+Suppose a job updates the same status column for many IDs using SQL:
 
 ```sql
 UPDATE app_account SET enabled = #{enabled} WHERE id = #{id}
 ```
 
-Khi ID thay đổi, cấu trúc SQL có thể vẫn giống nhau. REUSE giữ JDBC statement phù hợp trong executor của session và bind lại giá trị cho từng lần thực thi.
+As IDs vary, the SQL structure can remain identical. REUSE keeps the matching JDBC statement in the session's executor and rebinds values for each execution.
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(
@@ -82,7 +82,7 @@ try (SqlSession session = sqlSessionFactory.openSession(
         AccountMapper mapper = session.getMapper(AccountMapper.class);
         for (Long id : ids) {
             int rows = mapper.setEnabled(id, true);
-            // Có thể xử lý kết quả của lần thực thi này theo hợp đồng.
+            // Can handle this execution's result per the contract.
         }
         session.commit();
     } catch (RuntimeException failure) {
@@ -92,28 +92,28 @@ try (SqlSession session = sqlSessionFactory.openSession(
 }
 ```
 
-Ví dụ giả định mapper đã được đăng ký và `setEnabled` là UPDATE trả `int`. Việc diễn giải số hàng tác động phải theo SQL và driver thực tế, nhất là cập nhật giá trị không đổi.
+This example assumes the mapper is registered and `setEnabled` is an UPDATE returning `int`. Interpreting affected row counts must follow the actual SQL and driver, especially when updating to an unchanged value.
 
-REUSE phù hợp hơn khi:
+REUSE fits better when:
 
-- Có nhiều thao tác cùng hình dạng SQL.
-- Các thao tác ở trong một session hợp lý.
-- Vẫn cần kết quả của từng thao tác ngay.
-- Số liệu cho thấy chi phí chuẩn bị statement đáng quan tâm.
+- Many operations share the same SQL shape.
+- Operations sit inside a reasonable session scope.
+- Immediate per-operation results are still needed.
+- Measurements show statement preparation cost matters.
 
-REUSE không gom các UPDATE thành một lần thực thi batch. Số execute vẫn có thể bằng số mapper call.
+REUSE does not combine UPDATEs into a single batch execution. The number of executions can still equal the number of mapper calls.
 
-### Những yếu tố giảm lợi ích REUSE
+### Factors Reducing REUSE Benefits
 
-SQL động thêm/bớt nhiều điều kiện, IN có số placeholder khác nhau hoặc nhiều comment khác nhau có thể tạo nhiều văn bản SQL. Khi mỗi lần SQL đều khác, ít statement được dùng lại.
+Dynamic SQL adding/removing many conditions, `IN` clauses with varying placeholder counts, or differing comments can produce distinct SQL texts. When SQL differs every time, few statements get reused.
 
-Không thay đổi ngữ nghĩa truy vấn chỉ để ép mọi lần có cùng hình dạng. Một câu SQL tổng quát khó tối ưu có thể tốn hơn chi phí prepare mà nó tiết kiệm.
+Do not alter query semantics just to force identical shapes every time. A generic, hard-to-optimize SQL statement can cost more than the prepare overhead it saves.
 
-## 5. Nhiều thao tác ghi không cần kết quả tức thời: đánh giá BATCH
+## 5. Many Writes Without Immediate Result Needs: Evaluate BATCH
 
-BATCH phù hợp để thử với import hoặc cập nhật hàng loạt khi nhiều thao tác có thể được gửi theo nhóm.
+BATCH is worth testing for imports or bulk updates where many operations can be sent in groups.
 
-Một khung MyBatis thuần:
+A plain MyBatis skeleton:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(
@@ -142,23 +142,23 @@ try (SqlSession session = sqlSessionFactory.openSession(
 }
 ```
 
-Đây là khung điều phối: `AccountImportRow` là command của ứng dụng, mapper chứa INSERT đã đăng ký, và `verifyResults` phải được viết theo hợp đồng JDBC cùng nghiệp vụ. `BatchResult` thuộc `org.apache.ibatis.executor`; `List` thuộc `java.util`.
+This is an orchestration skeleton: `AccountImportRow` is an application command, the mapper holds a registered INSERT, and `verifyResults` must be written per JDBC and business contracts. `BatchResult` belongs to `org.apache.ibatis.executor`; `List` belongs to `java.util`.
 
-Mốc 500 chỉ minh họa một ranh giới flush. Nó không phải kích thước tối ưu mặc định cho mọi hệ quản trị.
+The threshold 500 only illustrates a flush boundary. It is not a default optimal size for every DBMS.
 
-Với BATCH:
+With BATCH:
 
-- Giá trị trả ngay từ mapper không phải số hàng cuối cùng.
-- Lỗi có thể phát sinh khi flush hoặc commit.
-- Update counts có thể gồm `Statement.SUCCESS_NO_INFO` thay vì số đếm cụ thể.
-- Generated keys có thể chỉ được gán sau khi batch thực thi.
-- Flush nhiều lần vẫn có thể thuộc một transaction nếu chưa commit.
+- Immediate mapper return values are not final row counts.
+- Errors may arise at flush or commit.
+- Update counts may contain `Statement.SUCCESS_NO_INFO` instead of exact counts.
+- Generated keys may only be populated after batch execution.
+- Multiple flushes can still belong to one transaction until committed.
 
-Phải chấp nhận và thiết kế các điểm đó trước khi coi BATCH là một tùy chọn hiệu năng đơn giản.
+You must accept and design around those characteristics before treating BATCH as a simple performance toggle.
 
-## 6. Khi cần row count để bảo vệ nghiệp vụ
+## 6. When Row Counts Protect Business Invariants
 
-Ví dụ giữ hàng:
+Stock reservation example:
 
 ```sql
 UPDATE inventory
@@ -167,9 +167,9 @@ WHERE product_id = #{productId}
   AND available_quantity >= #{quantity}
 ```
 
-Ứng dụng cần biết UPDATE có tác động đúng một hàng hay không trước khi tiếp tục công bố việc giữ hàng thành công.
+The application needs to know whether the UPDATE affected exactly one row before announcing a successful reservation.
 
-Với SIMPLE hoặc REUSE, có thể đọc kết quả ngay trong cách thực thi thông thường. Với BATCH, mapper call mới có thể chỉ xếp thao tác; code sau không thể dựa vào giá trị trả ngay như trước.
+With SIMPLE or REUSE, the result can be read immediately under normal execution. With BATCH, the mapper call may only queue the operation; subsequent code cannot rely on the immediate return value as before.
 
 ```java
 int rows = mapper.decreaseAvailable(productId, quantity);
@@ -178,67 +178,67 @@ if (rows != 1) {
 }
 ```
 
-Đoạn trên chỉ có ý nghĩa khi executor và statement cung cấp kết quả thực thi ngay như hợp đồng đang giả định.
+The snippet above only makes sense when the executor and statement provide immediate execution results as the contract assumes.
 
-Có thể thiết kế batch rồi flush để kiểm tra kết quả trước bước tiếp theo, nhưng việc đó thêm ranh giới và có thể làm mất phần lớn lợi ích gom thao tác. Hãy chọn theo yêu cầu đúng trước, sau đó mới đo tối ưu.
+You could batch and then flush to check results before the next step, but that adds boundaries and can erase most grouping benefits. Design for correctness requirements first, then benchmark optimizations.
 
-Các mapper trả `boolean` hoặc `void` cũng không làm batch tự có kết quả tức thời. Đặc biệt, một boolean tính từ số hàng trả ngay không nên được hiểu là kết quả DB cuối cùng trong batch.
+Mappers returning `boolean` or `void` do not give batches immediate results either. In particular, a boolean computed from an immediate return count must not be read as a final DB outcome in a batch.
 
-## 7. Khi cần generated key để ghi cha-con
+## 7. When Generated Keys Are Needed for Parent-Child Writes
 
-Một luồng thường gặp:
+A common flow:
 
 ```text
-INSERT cha
-lấy ID cha
-INSERT nhiều con tham chiếu ID đó
+INSERT parent
+retrieve parent ID
+INSERT multiple children referencing that ID
 ```
 
-Với SIMPLE/REUSE và generated keys được driver hỗ trợ, ID có thể được nhận sau khi INSERT cha được thực thi. Với BATCH, ID có thể chưa có ngay tại mapper call.
+With SIMPLE/REUSE and driver-supported generated keys, the ID can be obtained right after executing the parent INSERT. With BATCH, the ID may not yet be available at the mapper call.
 
-Các hướng cân nhắc:
+Options to consider:
 
-| Nhu cầu | Hướng xử lý |
+| Need | Handling approach |
 | --- | --- |
-| Cần ID cha ngay, chỉ ít thao tác | SIMPLE hoặc REUSE thường dễ điều phối |
-| Muốn batch nhiều cha rồi nhiều con | Thiết kế pha thực thi và thời điểm nhận khóa rõ ràng |
-| ID được tạo trước ở ứng dụng hoặc bằng cơ chế khác | Có thể tránh phụ thuộc vào generated key sau flush, nhưng vẫn giữ đúng thứ tự và khóa ngoại |
-| Driver trả keys không đủ hoặc không theo kỳ vọng | Không suy đoán ID; chọn chiến lược đã được kiểm thử |
+| Parent ID needed immediately, few operations | SIMPLE or REUSE is usually easier to coordinate |
+| Want to batch many parents then many children | Design clear execution phases and key-retrieval timing |
+| IDs pre-generated by the application or another mechanism | Avoids waiting for post-flush generated keys while preserving order and foreign keys |
+| Driver returns insufficient or unexpected keys | Do not guess IDs; choose a tested strategy |
 
-Flush cha trước khi dựng con có thể là một thiết kế hợp lệ. Nó không đồng nghĩa đã commit cha. Các con và cha vẫn có thể cùng một transaction nếu ranh giới được giữ đúng.
+Flushing parents before building children can be a valid design. It does not mean parents are committed. Children and parents can still share one transaction if boundaries are maintained properly.
 
-Không chọn BATCH trước rồi sửa bằng cách lấy ID đầu tiên cộng dần cho các hàng khác.
+Do not pick BATCH first and try to patch around it by taking the first ID and incrementing for subsequent rows.
 
-## 8. Truy vấn đọc nhiều: executor không thay fetch size hoặc cách tiêu thụ
+## 8. Read-Heavy Queries: Executors Do Not Replace Fetch Size or Consumption Strategy
 
-Một báo cáo trả hàng triệu hàng thường bị chi phối bởi SQL, dữ liệu truyền, result mapping và việc ứng dụng giữ object trong bộ nhớ.
+A report returning millions of rows is usually dominated by SQL, transferred data, result mapping, and application object retention in memory.
 
-Chọn BATCH không biến các SELECT thành một lô truy vấn song song hoặc một lần đọc tiết kiệm bộ nhớ. Cần xem xét:
+Choosing BATCH does not turn SELECTs into parallel query batches or memory-efficient reads. Consider:
 
-- Danh sách cột và số hàng thực sự cần.
-- Execution plan và index.
-- Phân trang hoặc keyset pagination khi phù hợp.
-- Fetch size theo khả năng JDBC driver.
-- Cursor hoặc ResultHandler cùng phạm vi session còn mở.
-- Mapping nested results và các truy vấn phụ.
+- Exact columns and row counts actually needed.
+- Execution plans and indexes.
+- Offset or keyset pagination where appropriate.
+- Fetch size per JDBC driver capabilities.
+- Cursor or `ResultHandler` with an open session scope.
+- Nested result mapping and sub-queries.
 
-REUSE có thể hữu ích nếu có nhiều SELECT cùng SQL với các tham số khác nhau trong một session, nhưng nó không giảm số lần execute chỉ nhờ tái sử dụng statement.
+REUSE can help if there are many SELECTs with identical SQL and varying parameters in a session, but it does not reduce execution counts just by reusing statements.
 
-Nếu gọi cùng SELECT với cùng tham số mà không thấy SQL lần hai, có thể là local cache hoặc second-level cache. Không nhầm hiệu ứng cache kết quả với lựa chọn executor.
+If calling the same SELECT with identical parameters produces no second SQL log, it may be the local cache or second-level cache. Do not mistake result caching for an executor effect.
 
-## 9. N+1 và SQL không phù hợp cần được sửa ở tầng truy vấn
+## 9. N+1 and Poor SQL Must Be Fixed at the Query Layer
 
-Một SELECT cha rồi một SELECT con cho từng cha vẫn có thể tạo N+1 dù dùng REUSE. Nó có thể giảm prepare cho SQL con, nhưng không xóa số lần truy cập dữ liệu.
+A parent SELECT followed by a child SELECT per parent can still cause N+1 even with REUSE. It may cut down prepares for child SQL, but it does not eliminate database round trips.
 
-BATCH cũng không tự gộp những SELECT đó thành một câu truy vấn con theo danh sách ID.
+BATCH does not automatically merge those SELECTs into a single child query by ID list either.
 
-Nếu số round trip là vấn đề chính, đánh giá JOIN, đọc con theo lô bằng IN hoặc một chiến lược truy vấn khác, đồng thời giữ đúng cardinality và phân trang.
+If round-trip count is the main bottleneck, evaluate JOINs, batched child reads via `IN`, or another query strategy while preserving cardinality and pagination.
 
-Tương tự, một UPDATE có thể viết thành một câu SQL nhiều hàng phù hợp không nhất thiết phải được triển khai bằng hàng nghìn mapper call. So sánh các phương án theo SQL cuối cùng và hợp đồng nghiệp vụ, không chỉ theo tên executor.
+Similarly, an UPDATE expressible as one proper set-based SQL statement need not be implemented as thousands of mapper calls. Compare options by final SQL and business contract, not merely executor name.
 
-## 10. Hình dạng SQL và thứ tự thao tác ảnh hưởng batch
+## 10. SQL Shape and Operation Order Affect Batching
 
-Batch executor có thể gom các thao tác liên tiếp cùng mapped statement và SQL phù hợp. Nếu xen kẽ nhiều loại statement hoặc SQL động tạo nhiều biến thể, có thể có nhiều nhóm thực thi.
+The batch executor can group consecutive operations sharing the same mapped statement and matching SQL. Interleaving multiple statement types or dynamic SQL producing variants can yield multiple execution groups.
 
 ```text
 INSERT A
@@ -247,48 +247,48 @@ UPDATE B
 INSERT A
 ```
 
-Không mặc định mọi INSERT A trong chuỗi trên được tự gom lại thành một nhóm duy nhất bất chấp thứ tự.
+Do not assume all `INSERT A` calls above are merged into a single group regardless of order.
 
-Có thể sắp xếp công việc theo loại thao tác để tăng khả năng gom nếu nghiệp vụ cho phép. Nhưng không được đổi thứ tự khi nó ảnh hưởng khóa ngoại, version, kết quả kiểm tra hoặc ý nghĩa từng dòng đầu vào.
+You can group work by operation type to improve batching if business rules allow. However, do not reorder when it affects foreign keys, versions, validation outcomes, or input row semantics.
 
-Giữ được vị trí dòng gốc cũng quan trọng cho chẩn đoán import. Một tối ưu làm lỗi khó truy ngược tới dữ liệu đầu vào có thể tăng đáng kể chi phí vận hành.
+Preserving original row positions is also important for import diagnostics. An optimization that makes errors hard to trace back to input rows can substantially raise operational cost.
 
-## 11. Executor và transaction là hai trục riêng
+## 11. Executor and Transaction Are Two Orthogonal Axes
 
-| Lựa chọn | Điều nó quyết định |
+| Choice | What it determines |
 | --- | --- |
-| SIMPLE/REUSE/BATCH | Cách sử dụng và thực thi statement |
-| Auto-commit | Cách các statement được hoàn thành ở connection theo chế độ đó |
-| Commit theo toàn bộ công việc hoặc theo lô | Ranh giới atomicity |
-| Isolation | Quy tắc nhìn dữ liệu và tương tác đồng thời của transaction |
-| Kích thước flush | Lượng công việc chờ được đưa đi ở mỗi ranh giới batch |
+| SIMPLE/REUSE/BATCH | How statements are used and executed |
+| Auto-commit | How statements are completed on the connection in that mode |
+| Commit per entire job or per chunk | Atomicity boundary |
+| Isolation | Visibility rules and concurrent transaction interaction |
+| Flush size | Amount of pending work sent at each batch boundary |
 
-Flush mỗi 500 rồi commit một lần khác với commit sau mỗi 500. Phương án sau không rollback được những lô trước đã commit nếu lô cuối thất bại.
+Flushing every 500 then committing once differs from committing after every 500. The latter cannot roll back earlier committed chunks if the final chunk fails.
 
-REUSE cũng không cho phép giữ một session qua nhiều request chỉ để có thêm statement dùng lại. Vòng đời session phải phù hợp đơn vị công việc và tài nguyên.
+REUSE also does not permit holding a session open across multiple requests just to get more statement reuse. Session lifecycle must match the unit of work and resource bounds.
 
-Chọn executor không thay thế các kỹ thuật bảo vệ đồng thời như điều kiện atomic trong UPDATE, optimistic locking hoặc khóa phù hợp.
+Choosing an executor does not replace concurrency safeguards such as atomic UPDATE predicates, optimistic locking, or proper locking.
 
-## 12. Cấu hình trong Spring cần nhất quán theo phạm vi
+## 12. Spring Configuration Must Stay Consistent per Scope
 
-Có thể cấu hình `SqlSessionTemplate` với executor cụ thể, nhưng phải hiểu session gắn với transaction:
+You can configure `SqlSessionTemplate` with a specific executor, provided you understand session binding to transactions:
 
 ```java
 SqlSessionTemplate batchTemplate = new SqlSessionTemplate(
         sqlSessionFactory, ExecutorType.BATCH);
 ```
 
-Template singleton không giữ một raw session duy nhất xuyên mọi request. Lợi ích batch hoặc reuse chỉ xuất hiện khi các lời gọi được điều phối trong phạm vi phù hợp.
+A singleton template does not hold a single raw session across all requests. Batch or reuse benefits only appear when calls are coordinated inside an appropriate scope.
 
-Nếu cùng transaction đã có session cho factory với một executor type, không đổi sang executor khác tùy tiện qua một template khác. MyBatis-Spring có thể từ chối thay đổi đó để giữ nhất quán.
+If the same transaction already has a session bound for a factory with one executor type, do not arbitrarily switch to another executor via a different template. MyBatis-Spring may reject that switch to maintain consistency.
 
-Tách transaction chỉ để dùng executor khác cũng thay đổi atomicity. Phải xem đó là quyết định nghiệp vụ, không phải một mẹo cấu hình.
+Splitting transactions just to use a different executor also alters atomicity. Treat that as a business decision, not a configuration trick.
 
-Không tự gọi commit, rollback hoặc close template. Để transaction manager của Spring hoàn thành phạm vi đã khai báo.
+Do not manually call commit, rollback, or close on the template. Let Spring's transaction manager complete the declared scope.
 
-## 13. Không đổi mặc định toàn cục trước khi kiểm tra caller
+## 13. Do Not Change the Global Default Before Auditing Callers
 
-Cấu hình core có thể là:
+Core configuration might be:
 
 ```xml
 <settings>
@@ -296,64 +296,64 @@ Cấu hình core có thể là:
 </settings>
 ```
 
-Đổi sang REUSE hoặc BATCH ảnh hưởng những chỗ mở phiên không chọn riêng. Cần rà các giả định:
+Switching to REUSE or BATCH affects every site that opens a session without choosing explicitly. Audit existing assumptions:
 
-- Caller có cần update count ngay không?
-- Có đọc generated key ngay sau INSERT không?
-- Có logic catch lỗi tại từng dòng import không?
-- Có SELECT xen giữa ghi không?
-- Phạm vi session thực tế có đủ để gom hoặc reuse không?
-- Có mapper boolean đang diễn giải kết quả DML tức thời không?
+- Do callers need immediate update counts?
+- Are generated keys read right after INSERT?
+- Is there per-row error catching logic during imports?
+- Are SELECTs interleaved among writes?
+- Is the actual session scope long enough to group or reuse?
+- Do boolean mappers interpret immediate DML results?
 
-Cấu hình được dùng khi tạo session/executor; không xem nó như một công tắc thay nóng hành vi của các session đang hoạt động.
+Configuration takes effect when creating the session/executor; do not view it as a hot switch for active sessions.
 
-Một hướng triển khai dễ kiểm soát là chọn executor cho một tác vụ có ranh giới rõ, đo và kiểm thử nó trước, rồi mới cân nhắc mở rộng.
+A controllable rollout path is choosing the executor for one clearly bounded task, measuring and testing it first, and only then considering broader use.
 
-## 14. Đo theo giả thuyết cụ thể
+## 14. Measure Against Concrete Hypotheses
 
-| Giả thuyết | Số liệu cần quan sát |
+| Hypothesis | Metrics to observe |
 | --- | --- |
-| REUSE giảm chi phí chuẩn bị | Số prepare, số execute và thời gian trên cùng workload |
-| BATCH giảm chi phí gửi ghi | Execute batch, số nhóm, thời gian flush và tổng thời gian |
-| Bộ nhớ batch tăng quá lớn | Số thao tác chờ, object giữ lại và bộ nhớ khi thay đổi flush size |
-| Query chậm do DB | Execution plan, số hàng đọc, thời gian DB và chờ khóa |
-| Session quá ngắn không tận dụng tối ưu | Số session, số connection mượn và số call trong mỗi phạm vi |
+| REUSE reduces preparation overhead | Prepare count, execute count, and duration on the same workload |
+| BATCH reduces write-sending overhead | Batch executions, group count, flush time, and total duration |
+| Batch memory grows too large | Pending operations, retained objects, and heap as flush size varies |
+| Query is slow due to DB | Execution plan, rows read, DB time, and lock waits |
+| Session too short to benefit | Session count, borrowed connections, and calls per scope |
 
-Các phương án phải dùng dữ liệu tương đương, cùng ranh giới commit và cùng yêu cầu đúng đắn. Không so SIMPLE commit mỗi dòng với BATCH commit một lần rồi quy toàn bộ khác biệt cho executor.
+Approaches must use equivalent data, identical commit boundaries, and identical correctness requirements. Never compare per-row-commit SIMPLE against single-commit BATCH and attribute the entire difference to the executor.
 
-Driver và pool có thể có statement cache hoặc cơ chế tối ưu batch riêng. Số lần gọi JDBC API không luôn tương đương số lượt mạng hoặc số lần parse ở server, nên cần nói rõ tầng đang đo.
+Drivers and pools may have their own statement caches or batch optimizations. JDBC API call counts do not always equal network round trips or server parses, so state clearly which layer is being measured.
 
-Không bịa một ngưỡng số dòng mà cứ vượt qua là BATCH luôn thắng. Kích thước hàng, số bind parameter, driver, SQL và khả năng xử lý lỗi đều ảnh hưởng kết quả.
+Do not invent a fixed row-count threshold above which BATCH always wins. Row width, bind parameter count, driver, SQL, and error handling all affect the outcome.
 
-## 15. Ma trận lựa chọn thực tế
+## 15. Practical Selection Matrix
 
-| Đặc điểm công việc | Lựa chọn khởi đầu | Điều kiện cần kiểm tra |
+| Workload characteristic | Starting choice | Conditions to verify |
 | --- | --- | --- |
-| Một hoặc ít thao tác độc lập | SIMPLE | SQL và transaction đúng |
-| Nhiều thao tác cùng SQL, cần kết quả ngay | REUSE so với SIMPLE | Cùng session, prepare đáng kể, không giữ quá nhiều statement |
-| Nhiều INSERT/UPDATE có thể trì hoãn kết quả | BATCH | Flush, update counts, lỗi và keys được thiết kế |
-| UPDATE có điều kiện quyết định bước nghiệp vụ sau | SIMPLE hoặc REUSE | Diễn giải row count đúng với DB/driver |
-| Ghi cha-con phụ thuộc ID DB sinh | SIMPLE/REUSE hoặc batch có pha rõ | Thời điểm keys sẵn sàng |
-| Báo cáo nhiều hàng | Chọn theo mẫu statement, tối ưu cách đọc riêng | Cursor, fetch size, SQL và bộ nhớ |
-| N+1 | Sửa chiến lược truy vấn | Executor không loại số SELECT |
-| SQL thay đổi gần mọi lần | SIMPLE là mốc so sánh rõ | Lợi ích reuse/batch có thể thấp |
+| One or few independent operations | SIMPLE | Correct SQL and transactions |
+| Many operations with same SQL, immediate results needed | REUSE vs SIMPLE | Same session, meaningful prepare cost, bounded retained statements |
+| Many INSERT/UPDATEs where results can wait | BATCH | Flush, update counts, errors, and keys are designed |
+| Conditional UPDATE deciding next business step | SIMPLE or REUSE | Accurate row-count interpretation for DB/driver |
+| Parent-child writes depending on DB-generated IDs | SIMPLE/REUSE or phased batch | When keys become ready |
+| Large multi-row reports | Pick by statement pattern, optimize reading separately | Cursor, fetch size, SQL, and memory |
+| N+1 | Fix query strategy | Executors do not eliminate SELECT count |
+| SQL changes on nearly every call | SIMPLE is a clear baseline | Reuse/batch gains may be low |
 
-## 16. Kiểm thử trước khi chấp nhận lựa chọn
+## 16. Testing Before Accepting the Choice
 
-Cần chứng minh không chỉ tốc độ mà cả hợp đồng:
+Prove not only speed, but the contract:
 
-- Đủ thao tác được thực thi với đúng giá trị bind.
-- Các kết quả cần cho nghiệp vụ có ở đúng thời điểm.
-- Generated keys gán đúng object.
-- Lỗi giữa công việc rollback theo ranh giới mong muốn.
-- Batch lỗi ở flush/commit được báo với đủ thông tin chẩn đoán.
-- Không rò rỉ connection hoặc statement khi thành công và thất bại.
-- Không đổi phạm vi transaction chỉ để làm benchmark đẹp hơn.
+- All operations execute with the right bound values.
+- Business-required results are available at the right time.
+- Generated keys populate the right objects.
+- Mid-job failures roll back to the desired boundary.
+- Batch errors at flush/commit report sufficient diagnostic info.
+- No connection or statement leaks on success or failure.
+- Transaction scopes are not altered merely to make benchmarks look better.
 
-Với REUSE, kiểm tra cả prepare giảm và execute vẫn đủ. Với BATCH, tạo lỗi ở sau một lần flush thành công để xác nhận phần trước chưa commit được rollback đúng. Với Spring, chạy qua cấu hình và proxy thật thay vì chỉ mock mapper.
+For REUSE, verify both fewer prepares and complete executes. For BATCH, trigger an error after a successful flush to confirm prior uncommitted work rolls back properly. With Spring, run through real configuration and proxies rather than mocking mappers alone.
 
-## 17. Những điểm cần nhớ
+## 17. Key Takeaways
 
-SIMPLE phù hợp khi cần đường thực thi rõ và ít cơ hội tối ưu statement. REUSE đáng thử khi cùng SQL lặp lại trong một session nhưng vẫn cần kết quả từng thao tác. BATCH phù hợp với ghi theo lô nếu ứng dụng đã chấp nhận thời điểm thực thi và lỗi muộn hơn.
+SIMPLE works well when a clear execution path is needed and statement optimization opportunities are limited. REUSE is worth testing when identical SQL repeats in one session yet per-operation results remain necessary. BATCH suits bulk writes when the application accepts deferred execution and deferred errors.
 
-Chọn theo workload và hợp đồng đúng đắn trước, rồi đo prepare, execute, flush, bộ nhớ và transaction trên môi trường thực tế. Executor là một công cụ ở tầng thực thi; SQL, vòng đời session và invariant nghiệp vụ vẫn quyết định phần lớn chất lượng của thiết kế truy cập dữ liệu.
+Choose based on workload and correctness contract first, then measure prepares, executes, flushes, memory, and transactions in a realistic environment. The executor is an execution-layer tool; SQL, session lifecycle, and business invariants still determine most of a data access design's quality.

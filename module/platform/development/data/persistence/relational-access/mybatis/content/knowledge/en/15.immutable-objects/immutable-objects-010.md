@@ -1,55 +1,55 @@
-# Phân biệt mô hình đọc bất biến với mô hình dùng cho cập nhật
+# Distinguishing Immutable Read Models from Models Used for Updates
 
-Trong ứng dụng MyBatis, đối tượng nhận từ `SELECT` và đối tượng truyền vào `UPDATE` có thể cùng chứa `id`, `status` hoặc `version`, nhưng chúng phục vụ hai hợp đồng khác nhau. Mô hình đọc trả lời câu hỏi “dữ liệu hiện có hình dạng gì để phục vụ ca sử dụng này?”. Mô hình cập nhật trả lời câu hỏi “người gọi được phép yêu cầu thay đổi điều gì, với điều kiện nào?”.
+In a MyBatis application, an object received from `SELECT` and an object passed into `UPDATE` may both contain `id`, `status`, or `version`, yet they serve two different contracts. A read model answers "what shape does current data have to serve this use case?". An update model answers "what change is the caller permitted to request, and under what conditions?".
 
-Bất biến là đặc tính của một đối tượng Java sau khi được tạo. Nó không có nghĩa bản ghi trong cơ sở dữ liệu không bao giờ thay đổi. Một đơn hàng có thể được cập nhật nhiều lần, trong khi mỗi lần đọc tạo ra một snapshot bất biến riêng.
+Immutability is a property of a Java object after creation. It does not mean a database record never changes. An order can be updated many times, while each read creates its own immutable snapshot.
 
-Bài học này dùng MyBatis để ánh xạ kết quả vào constructor, truyền tham số cập nhật qua command và kiểm soát xung đột bằng SQL. Mục tiêu là chủ động viết truy vấn, giữ hợp đồng đọc và ghi rõ ràng, đồng thời tránh biến DTO hiển thị thành một yêu cầu cập nhật toàn bộ dữ liệu.
+This lesson uses MyBatis to map results into constructors, pass update parameters via commands, and control conflicts with SQL. The goal is to write queries deliberately, keep read and write contracts clear, and avoid turning a display DTO into a full-record overwrite request.
 
-## 1. Hai chiều ánh xạ, hai trách nhiệm
+## 1. Two Mapping Directions, Two Responsibilities
 
 ```text
-Cơ sở dữ liệu -- SELECT / resultMap --> OrderView bất biến
-                                             |
-                                  hiển thị, tính toán, trả API
+Database -- SELECT / resultMap --> Immutable OrderView
+                                              |
+                                   display, compute, return to API
 
-Yêu cầu nghiệp vụ --> ChangeOrderNote --> UPDATE có điều kiện
-                                             |
-                                  số dòng bị tác động
-                                             |
-                              SELECT lại khi cần kết quả mới
+Domain request --> ChangeOrderNote --> Conditional UPDATE
+                                              |
+                                   affected row count
+                                              |
+                               re-SELECT when fresh result is needed
 ```
 
-MyBatis thực thi statement mà ứng dụng gọi. Việc đọc một đối tượng rồi thay đổi nó trong Java không tự tạo ra câu `UPDATE`. Ngược lại, một đối tượng không có setter vẫn có thể cung cấp các giá trị đầu vào cho statement cập nhật thông qua getter.
+MyBatis executes the statement the application invokes. Reading an object and modifying it in Java does not automatically generate an `UPDATE` statement. Conversely, an object without setters can still supply input values to an update statement via getters.
 
-| Khía cạnh | Mô hình đọc bất biến | Mô hình dùng cho cập nhật |
+| Aspect | Immutable read model | Model used for updates |
 |---|---|---|
-| Mục đích | Biểu diễn kết quả truy vấn tại một thời điểm | Biểu diễn thay đổi được yêu cầu |
-| Nguồn dữ liệu | Cột và biểu thức trong `SELECT` | Đầu vào đã được kiểm tra, ngữ cảnh nghiệp vụ |
-| Hình dạng | Có thể join, tổng hợp, đổi tên cột | Chỉ mang dữ liệu cần cho thao tác ghi |
-| Trường chỉ hiển thị | Có thể có `customerName`, `totalLabel` | Thường không nhận các trường này |
-| Trường kiểm soát | Có thể có `version` để người gọi biết snapshot | Có thể có `expectedVersion` để kiểm tra xung đột |
-| Tính bất biến | Nên được giữ khi chia sẻ hoặc trả ra ngoài | Cũng có thể bất biến |
-| Kết quả sử dụng | Một snapshot, danh sách hoặc projection | Số dòng cập nhật, kết quả nghiệp vụ hoặc snapshot mới |
+| Purpose | Represents query results at a point in time | Represents a requested change |
+| Data source | Columns and expressions in `SELECT` | Validated input, domain context |
+| Shape | May join, aggregate, rename columns | Carries only data needed for the write operation |
+| Display-only fields | May include `customerName`, `totalLabel` | Typically excludes these fields |
+| Control fields | May include `version` so callers know the snapshot | May include `expectedVersion` for conflict checks |
+| Immutability | Should be preserved when shared or returned externally | Can also be immutable |
+| Usage outcome | A snapshot, list, or projection | Updated row count, domain result, or fresh snapshot |
 
-Không nên phân loại theo quy tắc “đọc thì immutable, ghi thì mutable”. Một command bất biến giúp giữ nguyên ý định cập nhật từ lúc kiểm tra đến lúc thực thi SQL. Nếu cần một JavaBean có setter để phục vụ cơ chế persistence cụ thể, hãy xem đó là lựa chọn kỹ thuật bên trong, không phải yêu cầu bắt buộc của MyBatis cho mọi `UPDATE`.
+Do not classify by the rule "reads are immutable, writes are mutable". An immutable command preserves update intent from validation through SQL execution. If a JavaBean with setters is needed to serve a particular persistence mechanism, treat that as an internal technical choice rather than a mandatory MyBatis requirement for every `UPDATE`.
 
-## 2. Vì sao không nên dùng trực tiếp snapshot đọc để cập nhật?
+## 2. Why Not Pass a Read Snapshot Directly to Update?
 
-Giả sử màn hình chi tiết đơn hàng đọc các thông tin sau:
+Suppose an order detail screen reads the following data:
 
 ```text
 id = 42
-customerName = "Nguyễn An"
+customerName = "Nguyen An"
 status = "DRAFT"
-note = "Giao giờ hành chính"
+note = "Deliver during business hours"
 total = 1250000
 version = 7
 ```
 
-Người dùng chỉ sửa `note`. Trong thời gian màn hình đang mở, một tiến trình khác thay đổi tổng tiền và tăng `version` lên 8.
+The user edits only `note`. While the screen is open, another process changes the total amount and increments `version` to 8.
 
-Nếu ứng dụng gửi toàn bộ snapshot cũ vào SQL dạng sau, nó có thể ghi đè tổng tiền mới bằng giá trị cũ:
+If the application sends the entire stale snapshot into SQL like this, it can overwrite the new total with the old value:
 
 ```sql
 UPDATE purchase_order
@@ -59,18 +59,18 @@ SET status = :status,
 WHERE id = :id;
 ```
 
-Đây là ví dụ SQL khái niệm; mapper MyBatis thực tế dùng cú pháp `#{...}` để bind giá trị. Có hai vấn đề độc lập:
+This is conceptual SQL; an actual MyBatis mapper uses `#{...}` syntax to bind values. There are two independent problems:
 
-1. Phạm vi cập nhật quá rộng: thao tác sửa ghi chú không cần quyền sửa trạng thái hay tổng tiền.
-2. Không có điều kiện phát hiện snapshot cũ: hệ thống không biết dữ liệu đã thay đổi từ lúc người dùng đọc.
+1. Overly broad update scope: editing a note does not need authority to overwrite status or total.
+2. No condition to detect a stale snapshot: the system cannot tell the data changed since the user read it.
 
-Tách command nhỏ giải quyết vấn đề thứ nhất. Điều kiện phiên bản hoặc một cơ chế đồng thời phù hợp giải quyết vấn đề thứ hai. Bất biến của đối tượng Java tự nó không ngăn được lost update trong cơ sở dữ liệu.
+Separating small commands solves the first problem. A version condition or an appropriate concurrency mechanism solves the second. Java object immutability by itself does not prevent lost updates in the database.
 
-Một projection đọc còn có thể chứa `customerName` lấy từ bảng khách hàng hoặc tổng số dòng hàng được tính bằng `COUNT`. Những giá trị đó không có quan hệ ghi ngược tự động về một bảng duy nhất. `resultMap` mô tả cách đọc dữ liệu, không xác lập chính sách ghi ngược toàn bộ đối tượng.
+A read projection can also contain `customerName` from the customer table or a line count computed via `COUNT`. Those values have no automatic write-back relationship to a single table. `resultMap` describes how to read data, not a write-back policy for the whole object.
 
-## 3. Xây dựng mô hình đọc bất biến bằng constructor
+## 3. Building an Immutable Read Model with a Constructor
 
-Ví dụ dùng các lớp trong package `com.example.orders`. Giả định bảng `purchase_order` có các cột `id`, `customer_id`, `status`, `note`, `total`, `version`; bảng `customer` có `id`, `name`. Các cột định danh, tổng tiền và phiên bản trong ví dụ không được `NULL`; `note` được phép `NULL`.
+The example places classes in the `com.example.orders` package. Assume the `purchase_order` table has columns `id`, `customer_id`, `status`, `note`, `total`, `version`; the `customer` table has `id`, `name`. Identifier, total, and version columns in the example are non-`NULL`; `note` may be `NULL`.
 
 ```java
 package com.example.orders;
@@ -105,9 +105,9 @@ public final class OrderView {
 }
 ```
 
-Lớp không có setter và chỉ giữ những giá trị cũng bất biến: `Long`, `String`, `BigDecimal`. Với cấu trúc này, người nhận không thể làm đổi snapshot qua API công khai của lớp.
+The class has no setters and holds only values that are themselves immutable: `Long`, `String`, `BigDecimal`. With this structure, recipients cannot alter the snapshot through the class's public API.
 
-Mapper đọc:
+Read Mapper:
 
 ```java
 package com.example.orders;
@@ -119,9 +119,9 @@ public interface OrderReadMapper {
 }
 ```
 
-`findById` trả về `null` khi không có đơn hàng phù hợp. Lớp ứng dụng phải chuyển trường hợp đó thành kết quả “không tìm thấy” phù hợp với API của mình.
+`findById` returns `null` when no matching order exists. The application layer must translate that case into a "not found" result matching its API.
 
-File XML tương ứng:
+Corresponding XML file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -156,15 +156,15 @@ File XML tương ứng:
 </mapper>
 ```
 
-`<constructor>` cho phép MyBatis truyền kết quả vào constructor. Ví dụ không dùng thuộc tính `name`, nên thứ tự và kiểu của các phần tử `idArg`/`arg` phải khớp constructor. Dùng tên lớp đầy đủ giúp phân biệt wrapper `Long` với primitive `long`. Xem [tài liệu constructor mapping của MyBatis](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
+`<constructor>` lets MyBatis pass results into the constructor. The example does not use the `name` attribute, so the order and types of `idArg`/`arg` elements must match the constructor. Using fully qualified class names distinguishes wrapper `Long` from primitive `long`. See the [MyBatis constructor mapping documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
 
-Các alias cột được ghi rõ để tránh nhầm `id` hoặc `name` khi join. `autoMapping="false"` giữ hợp đồng mapping tường minh. Nếu đổi thứ tự tham số constructor, cần cập nhật mapping tương ứng.
+Column aliases are written explicitly to avoid `id` or `name` collisions when joining. `autoMapping="false"` keeps the mapping contract explicit. If constructor parameter order changes, update the mapping accordingly.
 
-Giả định của truy vấn cũng là một phần hợp đồng đọc: `JOIN` này loại đơn hàng không có khách hàng tương ứng. Nếu nghiệp vụ cho phép khách hàng bị thiếu và cần `LEFT JOIN`, constructor phải chấp nhận `customerName` có thể `null` hoặc truy vấn phải cung cấp cách biểu diễn thay thế được thống nhất.
+The query's assumptions are also part of the read contract: this `JOIN` excludes orders without a corresponding customer. If the domain allows missing customers and requires a `LEFT JOIN`, the constructor must accept a nullable `customerName` or the query must provide an agreed substitute representation.
 
-## 4. Command cập nhật diễn đạt đúng một ý định
+## 4. Update Commands Express a Single Clear Intent
 
-Thao tác sửa ghi chú chỉ cần định danh đơn hàng, phiên bản người dùng đã đọc và giá trị ghi chú mới:
+Editing a note requires only the order identifier, the version the user read, and the new note value:
 
 ```java
 package com.example.orders;
@@ -181,10 +181,10 @@ public final class ChangeOrderNote {
         this.orderId = Objects.requireNonNull(orderId);
         this.expectedVersion = Objects.requireNonNull(expectedVersion);
         if (orderId <= 0 || expectedVersion < 0) {
-            throw new IllegalArgumentException("Định danh hoặc phiên bản không hợp lệ");
+            throw new IllegalArgumentException("Invalid orderId or version");
         }
         if (newNote != null && newNote.length() > 500) {
-            throw new IllegalArgumentException("Ghi chú vượt quá 500 ký tự");
+            throw new IllegalArgumentException("Note exceeds 500 characters");
         }
         this.newNote = newNote;
     }
@@ -195,7 +195,7 @@ public final class ChangeOrderNote {
 }
 ```
 
-Trong hợp đồng này, `newNote = null` có nghĩa chủ động xóa ghi chú. Command không có `total`, `customerName` hoặc `status`, vì thao tác này không cần cập nhật các giá trị ấy.
+Under this contract, `newNote = null` means intentionally clearing the note. The command does not include `total`, `customerName`, or `status`, because this operation does not need to update those values.
 
 ```java
 package com.example.orders;
@@ -221,23 +221,23 @@ public interface OrderWriteMapper {
 </mapper>
 ```
 
-MyBatis đọc getter của command để bind tham số. Đối tượng đầu vào không cần bị sửa trong quá trình này. `jdbcType=VARCHAR` làm rõ kiểu bind khi người gọi chủ động gửi `null`; `#{...}` tạo tham số cho prepared statement. Xem [tài liệu tham số và statement cập nhật](https://mybatis.org/mybatis-3/sqlmap-xml.html).
+MyBatis reads the command's getters to bind parameters. The input object does not need to be mutated in the process. `jdbcType=VARCHAR` clarifies the bind type when the caller intentionally passes `null`; `#{...}` creates prepared statement parameters. See the [parameters and update statements documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html).
 
-Sau khi câu lệnh thành công, `command.getExpectedVersion()` vẫn giữ phiên bản cũ. Điều đó đúng với ý nghĩa “phiên bản mà yêu cầu này kỳ vọng”. Phiên bản mới nằm trong cơ sở dữ liệu; nó không được MyBatis tự tăng trong command.
+After the statement succeeds, `command.getExpectedVersion()` still holds the old version. That matches the meaning "the version this request expected". The new version lives in the database; it is not incremented inside the command by MyBatis.
 
-Với executor thực thi cập nhật thông thường, kiểm tra số dòng bị tác động:
+With a standard update executor, check the affected row count:
 
-- `1`: đơn hàng có phiên bản phù hợp và đã được cập nhật.
-- `0`: không có bản ghi thỏa điều kiện; có thể đơn hàng không tồn tại, đã bị xóa hoặc đã đổi phiên bản.
-- Lớn hơn `1`: không phù hợp giả định `id` là khóa duy nhất; cần xem lại schema hoặc SQL.
+- `1`: the order had the matching version and was updated.
+- `0`: no record matched the condition; the order may not exist, may have been deleted, or may have changed version.
+- Greater than `1`: violates the assumption that `id` is a unique key; inspect the schema or SQL.
 
-Không thể chỉ dựa vào `0` để kết luận chắc chắn đó là xung đột phiên bản. Nếu sản phẩm cần phân biệt “không tồn tại” với “đã thay đổi”, phải thiết kế thêm cách đọc và chính sách phản hồi; dữ liệu vẫn có thể tiếp tục thay đổi giữa các statement.
+You cannot rely on `0` alone to conclude with certainty that a version conflict occurred. If the product needs to distinguish "does not exist" from "already modified", design an additional lookup and response policy; data can still change between statements.
 
-Ví dụ này dùng kiểm tra phiên bản do ứng dụng tự viết trong SQL. Chỉ thêm trường tên `version` vào một lớp Java không làm MyBatis tự áp dụng optimistic locking.
+This example uses application-written version checks in SQL. Merely adding a `version` field to a Java class does not cause MyBatis to apply optimistic locking automatically.
 
-## 5. Snapshot cũ vẫn là snapshot cũ sau khi ghi
+## 5. An Old Snapshot Remains an Old Snapshot After Writing
 
-Lớp ứng dụng có thể trả snapshot mới bằng cách cập nhật rồi đọc lại trong cùng giao dịch. Trong Spring Boot đã tích hợp MyBatis-Spring và transaction manager phù hợp, lớp service có thể viết như sau:
+The application layer can return a fresh snapshot by updating and then re-reading within the same transaction. In Spring Boot configured with MyBatis-Spring and an appropriate transaction manager, the service class can be written as follows:
 
 ```java
 package com.example.orders;
@@ -258,45 +258,45 @@ public class OrderNoteService {
 
     @Transactional
     public OrderView changeNote(ChangeOrderNote command) {
-        // Kiểm tra quyền truy cập đơn hàng trước khi thực hiện ghi.
+        // Check authorization to access the order before writing.
         int changed = writeMapper.changeNote(command);
         if (changed != 1) {
             throw new IllegalStateException(
-                    "Không thể cập nhật: đơn hàng không còn phù hợp với yêu cầu");
+                    "Unable to update: order no longer matches the request");
         }
 
         OrderView current = readMapper.findById(command.getOrderId());
         if (current == null) {
-            throw new IllegalStateException("Không đọc được đơn hàng sau cập nhật");
+            throw new IllegalStateException("Unable to read order after update");
         }
         return current;
     }
 }
 ```
 
-Ví dụ tập trung vào ranh giới đọc/ghi. Kiểm tra quyền, giới hạn dữ liệu và chuyển lỗi thành phản hồi nghiệp vụ cần được triển khai theo ứng dụng thực tế. `@Transactional` cần được gọi qua cơ chế proxy của Spring để có hiệu lực; mapper phải tham gia đúng giao dịch và cùng nguồn dữ liệu dự kiến.
+The example focuses on the read/write boundary. Authorization checks, data limits, and translating failures into domain responses should be implemented per the real application. `@Transactional` must be invoked through Spring's proxy mechanism to take effect; the mappers must participate in the right transaction and the expected data source.
 
-Một đối tượng `OrderView` đã lấy trước đó vẫn giữ `note` và `version` cũ. Service trả về đối tượng mới; nó không sửa đối tượng cũ để giả lập trạng thái hiện tại. Nếu một màn hình tiếp tục giữ snapshot cũ, màn hình phải thay bằng kết quả mới hoặc tải lại dữ liệu.
+A previously retrieved `OrderView` continues to hold the old `note` and `version`. The service returns a new object; it does not mutate the old object to simulate current state. If a screen continues holding an old snapshot, it must replace it with the new result or reload the data.
 
-Trong XML đọc, `useCache="false"` bỏ qua cache cấp hai cho truy vấn này. Hai mapper trong ví dụ có namespace khác nhau; khi bật cache cấp hai, cần thiết kế invalidation xuyên namespace thích hợp, chẳng hạn chia sẻ cache bằng `cache-ref`. Bất biến chỉ giúp tránh sửa nhầm đối tượng đã cache, không bảo đảm cache còn mới. Xem [tài liệu cache của MyBatis](https://mybatis.org/mybatis-3/sqlmap-xml.html#cache).
+In the read XML, `useCache="false"` bypasses the second-level cache for this query. The two mappers in the example have different namespaces; when second-level cache is enabled, design cross-namespace invalidation appropriately, such as sharing a cache via `cache-ref`. Immutability only prevents accidental mutation of cached objects; it does not guarantee a cache is fresh. See the [MyBatis cache documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html#cache).
 
-Nếu chọn `ExecutorType.BATCH`, không áp dụng trực tiếp logic kiểm tra `changed == 1` ngay sau từng lời gọi mapper như ví dụ này. Phải xử lý kết quả batch sau khi flush và kiểm tra hành vi driver. Ca cập nhật cần phát hiện xung đột ngay thường dễ triển khai hơn bằng executor không gom batch.
+If choosing `ExecutorType.BATCH`, do not directly apply `changed == 1` checks right after each mapper call as in this example. You must inspect batch results after flushing and check driver behavior. Update cases requiring immediate conflict detection are usually easier to implement with a non-batch executor.
 
-## 6. Không nhầm giá trị null với việc bỏ qua cập nhật
+## 6. Do Not Confuse Null Values with Skipping an Update
 
-Mô hình đọc chỉ cần mô tả giá trị hiện có. Mô hình cập nhật từng phần còn phải diễn đạt sự hiện diện của một yêu cầu.
+A read model only needs to describe the current value. A partial update model must also express the presence of a request.
 
-| Trạng thái đầu vào | Ý nghĩa nghiệp vụ | Hành động mong muốn |
+| Input state | Domain meaning | Desired action |
 |---|---|---|
-| Không gửi trường `note` | Không yêu cầu sửa ghi chú | Không đưa cột `note` vào phần cập nhật |
-| Gửi `note = null` | Chủ động xóa ghi chú | Ghi SQL `NULL` vào cột `note` |
-| Gửi `note = "Gọi trước khi giao"` | Thay ghi chú | Ghi giá trị mới |
+| `note` field not sent | No request to edit note | Do not include `note` column in the update |
+| Sent `note = null` | Intentionally clear note | Write SQL `NULL` to `note` column |
+| Sent `note = "Call before delivery"` | Replace note | Write new value |
 
-Một trường Java `String note` đơn lẻ thường không đủ phân biệt cả ba trạng thái nếu tầng nhận request làm mất thông tin trường có được gửi hay không.
+A single Java `String note` field is usually insufficient to distinguish all three states if the request-parsing layer drops whether the field was sent.
 
-Với `ChangeOrderNote`, bản thân việc gọi thao tác đã diễn đạt “cần sửa ghi chú”, nên `newNote` chỉ cần hai trạng thái: giá trị hoặc `null`. Nếu xây dựng một command PATCH gồm nhiều trường tùy chọn, có thể dùng cờ hiện diện riêng, kiểu wrapper ba trạng thái hoặc danh sách trường được cập nhật đã được kiểm soát.
+With `ChangeOrderNote`, invoking the operation itself expresses "edit the note", so `newNote` only needs two states: a value or `null`. If building a PATCH command with many optional fields, use an explicit presence flag, a tri-state wrapper type, or a controlled list of updated fields.
 
-Ví dụ dưới đây là đoạn XML minh họa cho một command khác có getter `isNoteSpecified()`, `getNewNote()`, `getOrderId()` và `getExpectedVersion()`:
+The XML snippet below illustrates another command that has getters `isNoteSpecified()`, `getNewNote()`, `getOrderId()`, and `getExpectedVersion()`:
 
 ```xml
 <update id="patchOrder">
@@ -312,22 +312,22 @@ Ví dụ dưới đây là đoạn XML minh họa cho một command khác có ge
 </update>
 ```
 
-Phải từ chối PATCH không có thay đổi tại tầng ứng dụng nếu hợp đồng không cho phép cập nhật rỗng. Nếu thiếu kiểm tra này, đoạn SQL trên vẫn chỉ tăng phiên bản dù không thay đổi ghi chú.
+Reject empty PATCH requests with no changes at the application layer if the contract disallows no-op updates. Without that check, the SQL above still increments the version even when the note did not change.
 
-`<set>` hỗ trợ ghép danh sách cột và bỏ dấu phẩy thừa; nó không quyết định ý nghĩa của trường vắng mặt hay `null` thay cho ứng dụng. Xem [tài liệu Dynamic SQL](https://mybatis.org/mybatis-3/dynamic-sql.html#trim-where-set).
+`<set>` helps assemble the column list and strip trailing commas; it does not decide the meaning of absent or `null` fields on the application's behalf. See the [Dynamic SQL documentation](https://mybatis.org/mybatis-3/dynamic-sql.html#trim-where-set).
 
-Không nên dùng điều kiện `newNote != null` khi `null` là một giá trị cập nhật hợp lệ, vì thao tác xóa ghi chú sẽ bị bỏ qua. Cũng không nhận tên cột bất kỳ từ request rồi ghép bằng `${...}` để tạo chức năng PATCH; tập trường cho phép ghi cần được xác định rõ trong mã và SQL.
+Do not use `newNote != null` as the condition when `null` is a valid update value, because clearing the note would be skipped. Never accept arbitrary column names from requests and interpolate them with `${...}` to implement PATCH; the set of writable fields must be explicitly controlled in code and SQL.
 
-## 7. Mô hình cập nhật không thay thế quy tắc nghiệp vụ
+## 7. Update Models Do Not Replace Domain Rules
 
-Tách lớp là bước thiết kế hợp đồng, chưa phải cơ chế kiểm soát quyền đầy đủ.
+Separating classes is a contract design step, not yet a complete authorization control.
 
-- `orderId` xác định bản ghi, không chứng minh người gọi có quyền sửa bản ghi đó.
-- `expectedVersion` bảo vệ trước thay đổi đồng thời theo giao thức phiên bản, không xác nhận trạng thái chuyển đổi là hợp lệ.
-- Chỉ có getter không bảo đảm giá trị đầu vào đúng; constructor, validator và service vẫn phải kiểm tra dữ liệu.
-- Command nhỏ giảm bề mặt ghi nhầm, nhưng SQL vẫn phải chỉ cập nhật các cột được phép.
+- `orderId` identifies the record; it does not prove the caller has permission to edit that record.
+- `expectedVersion` guards against concurrent modifications under the version protocol; it does not confirm the state transition is valid.
+- Having only getters does not guarantee input values are valid; constructors, validators, and services must still check data.
+- Small commands reduce the surface for accidental writes, yet SQL must still update only permitted columns.
 
-Nếu ghi chú chỉ được sửa khi đơn hàng còn `DRAFT`, có thể thêm điều kiện nghiệp vụ ngay trong statement:
+If a note can only be edited while the order is `DRAFT`, the domain condition can be added right inside the statement:
 
 ```sql
 UPDATE purchase_order
@@ -337,50 +337,50 @@ WHERE id = ?
   AND status = 'DRAFT';
 ```
 
-Điều kiện SQL này được đánh giá cùng thao tác ghi, tránh khoảng trống giữa một lần kiểm tra trạng thái và lần cập nhật sau đó. Khi có thêm điều kiện, kết quả `0` cũng có thể mang nghĩa trạng thái không còn cho phép thao tác. Service phải chọn chính sách lỗi phù hợp, không mặc định mọi thất bại đều là xung đột phiên bản.
+This SQL condition is evaluated atomically with the write operation, avoiding a gap between a status check and a subsequent update. With an extra condition, a count of `0` can also mean the status no longer permits the operation. The service must choose an appropriate error policy rather than assuming every failure is a version conflict.
 
-Mọi đường ghi có liên quan phải tuân thủ giao thức phiên bản. Nếu một tác vụ nền đổi đơn hàng nhưng không tăng `version`, yêu cầu dựa vào snapshot cũ có thể không phát hiện được thay đổi đó.
+Every related write path must follow the version protocol. If a background job modifies an order without incrementing `version`, requests relying on old snapshots may fail to detect that change.
 
-## 8. Khi nào cần nhiều lớp riêng, khi nào có thể đơn giản hơn?
+## 8. When Are Multiple Separate Classes Needed, and When Can It Be Simpler?
 
-Không cần tách thành một hệ thống CQRS với hai cơ sở dữ liệu chỉ để có read model và command riêng. Hai lớp có thể dùng cùng một bảng, cùng datasource, cùng giao dịch và cùng module ứng dụng.
+There is no need to split into a CQRS system with two databases just to have separate read models and commands. Both classes can share the same table, the same datasource, the same transaction, and the same application module.
 
-Nên tách rõ khi:
+Separate them clearly when:
 
-- Truy vấn đọc có join, số liệu tổng hợp hoặc trường chỉ để hiển thị.
-- Mỗi thao tác ghi có tập cột và quyền riêng, như sửa ghi chú, đổi địa chỉ giao hàng, hủy đơn.
-- Cần kiểm soát phiên bản, điều kiện chuyển trạng thái hoặc PATCH có giá trị `null`.
-- API đọc và API ghi có vòng đời phát triển khác nhau.
+- Read queries involve joins, aggregates, or display-only fields.
+- Each write operation has its own column set and permissions, such as editing notes, changing shipping address, or canceling an order.
+- Version control, state transition conditions, or PATCH with `null` values are needed.
+- Read APIs and write APIs evolve on different lifecycles.
 
-Một màn hình quản trị CRUD nhỏ có thể dùng lớp chung nếu hợp đồng thực sự trùng nhau và SQL ghi được kiểm soát chặt. Quyết định này nên dựa trên ý nghĩa dữ liệu, không chỉ vì tên trường giống nhau. Khi bắt đầu phải gắn nhiều cờ như “trường này chỉ để đọc”, “trường kia không được cập nhật”, việc tách lớp thường giúp giảm nhầm lẫn.
+A small admin CRUD screen can share a class if the contracts truly overlap and write SQL is tightly controlled. Base that decision on data semantics rather than merely matching field names. Once you start adding flags like "this field is read-only" or "that field must not be updated", separating classes usually reduces confusion.
 
-Không nên dùng một DTO hàng chục trường với mọi giá trị có thể `null` để đại diện cho tất cả thao tác ghi. Các tên như `ChangeOrderNote`, `CancelOrder` hoặc `ChangeShippingAddress` làm lộ ý định rõ hơn một phương thức `save` chung.
+Do not use a single DTO with dozens of nullable fields to represent all write operations. Names like `ChangeOrderNote`, `CancelOrder`, or `ChangeShippingAddress` reveal intent much more clearly than a generic `save` method.
 
-## 9. Bất biến sâu và các điểm dễ bỏ sót
+## 9. Deep Immutability and Easy-to-Miss Points
 
-Một lớp có các field `final` nhưng chứa `List<MutableLine>` chưa chắc bất biến sâu. Bên ngoài có thể sửa danh sách hoặc sửa từng phần tử nếu lớp để lộ chúng. Khi mở rộng `OrderView` với danh sách dòng hàng, cần sao chép bảo vệ danh sách và dùng phần tử bất biến, hoặc chuyển dữ liệu sang cấu trúc bất biến ở ranh giới đọc.
+A class with `final` fields containing `List<MutableLine>` is not necessarily deeply immutable. External code can mutate the list or individual elements if the class exposes them. When extending `OrderView` with a list of line items, defensively copy the list and use immutable elements, or convert data into an immutable structure at the read boundary.
 
-Tương tự, tạo bản sao từ snapshot chỉ tạo thêm một giá trị Java. Đoạn mã có dạng `oldView.withNote("Mới")` không ghi dữ liệu vào cơ sở dữ liệu trừ khi ứng dụng gọi statement cập nhật tương ứng. Bản sao ấy cũng không mặc nhiên có `version` hợp lệ cho trạng thái sau commit.
+Likewise, creating a copy from a snapshot only produces another Java value. Code like `oldView.withNote("New")` does not write to the database unless the application invokes the corresponding update statement. Nor does such a copy automatically carry a valid `version` for post-commit state.
 
-Với thao tác tạo mới và khóa do cơ sở dữ liệu sinh, cần cân nhắc riêng: `useGeneratedKeys`/`keyProperty` hướng tới gán khóa trở lại đối tượng tham số. Không nên giả định MyBatis sẽ sửa được mọi command bất biến. Có thể sinh định danh trước ở ứng dụng, dùng đối tượng nội bộ có chỗ nhận khóa hoặc chọn cơ chế trả dữ liệu được cơ sở dữ liệu và phiên bản MyBatis hỗ trợ. Thiết kế này không làm mất giá trị của read model bất biến.
+For insert operations with database-generated keys, separate consideration is needed: `useGeneratedKeys`/`keyProperty` aims to assign the generated key back onto the parameter object. Do not assume MyBatis can mutate every immutable command. You can generate identifiers upfront in the application, use an internal object with room to receive the key, or use a key-returning mechanism supported by your database and MyBatis version. That design does not diminish the value of immutable read models.
 
-## 10. Các tình huống kiểm chứng quan trọng
+## 10. Important Verification Scenarios
 
-Đây là các tình huống nên được hiện thực thành kiểm thử tích hợp với cơ sở dữ liệu và cấu hình mapper của dự án:
+These scenarios should be implemented as integration tests against your project's database and mapper configuration:
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 |---|---|
-| Đọc đơn hàng có ghi chú | Constructor nhận đúng alias, kiểu và thứ tự tham số |
-| Đọc đơn hàng có `note = NULL` | Tạo snapshot thành công với `getNote() == null` |
-| Cập nhật bằng phiên bản hiện tại | Chỉ `note` thay đổi, `version` tăng một |
-| Gửi command cùng phiên bản lần hai | Không cập nhật thêm; service xử lý kết quả không phù hợp |
-| Hai người cùng đọc phiên bản 7 | Sau khi một người ghi thành công, yêu cầu còn lại không ghi đè âm thầm |
-| Gửi `newNote = null` | Cột `note` trở thành SQL `NULL` |
-| Đơn hàng không tồn tại | Không xem là cập nhật thành công |
-| Đọc lại sau cập nhật | Snapshot mới chứa dữ liệu mới, snapshot cũ vẫn giữ giá trị cũ |
-| PATCH không có trường được gửi | Bị từ chối hoặc xử lý đúng chính sách cập nhật rỗng đã công bố |
-| Người gọi không có quyền sửa | Không thực hiện ghi trái phép dù biết `id` và `version` |
+| Read order with a note | Constructor receives right aliases, types, and parameter order |
+| Read order with `note = NULL` | Snapshot created successfully with `getNote() == null` |
+| Update with current version | Only `note` changes, `version` increments by one |
+| Send command with same version a second time | No further update; service handles mismatch result |
+| Two users both read version 7 | After one writes successfully, the other's request does not silently overwrite |
+| Send `newNote = null` | `note` column becomes SQL `NULL` |
+| Order does not exist | Not treated as a successful update |
+| Re-read after update | Fresh snapshot holds new data, old snapshot retains old values |
+| PATCH with no fields sent | Rejected or handled per documented empty-update policy |
+| Caller lacks edit permission | Unauthorized write is prevented even if `id` and `version` are known |
 
-Khi kiểm thử đồng thời, nên dùng các kết nối hoặc giao dịch độc lập để mô phỏng hai người dùng. Chỉ gọi hai mapper liên tiếp trong một giao dịch không tái hiện đầy đủ tranh chấp thực tế.
+When testing concurrency, use independent connections or transactions to simulate two users. Simply calling two mappers sequentially inside one transaction does not fully reproduce real contention.
 
-Điểm cần giữ xuyên suốt là sự khác nhau giữa **một giá trị mô tả dữ liệu đã đọc** và **một yêu cầu thay đổi có điều kiện**. Với MyBatis, constructor mapping tạo snapshot; command cung cấp tham số; SQL xác định phạm vi ghi; giao dịch và kiểm tra đồng thời quyết định việc thay đổi có được chấp nhận hay không.
+The core distinction to keep throughout is between **a value describing read data** and **a conditional request for change**. In MyBatis, constructor mapping builds snapshots; commands supply parameters; SQL defines write scope; transactions and concurrency checks determine whether a change is accepted.

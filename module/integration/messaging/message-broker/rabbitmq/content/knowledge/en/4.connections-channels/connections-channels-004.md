@@ -1,39 +1,39 @@
-# Heartbeat và phát hiện kết nối không còn hoạt động
+# Heartbeat and Detecting Dead Connections
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích tại sao kết nối TCP/AMQP có thể đã mất khả năng trao đổi dữ liệu nhưng ứng dụng hoặc RabbitMQ chưa biết ngay.
-- Mô tả **AMQP 0-9-1 heartbeat**, chu kỳ trao đổi, cách thương lượng giá trị và cơ chế phát hiện kết nối không còn hoạt động.
-- Phân biệt **heartbeat**, **TCP keepalive**, **connection timeout**, **publisher confirm** và **consumer acknowledgement**.
-- Cấu hình heartbeat và phục hồi kết nối cho **RabbitMQ Java Client** và **Spring Boot/Spring AMQP**.
-- Nhận diện false positive do độ trễ mạng, JVM pause hoặc quá tải; thực hành quan sát connection và chọn ngưỡng phù hợp.
+- Explain why a TCP/AMQP connection may have lost the ability to exchange data without the application or RabbitMQ knowing immediately.
+- Describe **AMQP 0-9-1 heartbeat**, its sending cadence, how values are negotiated, and how dead connections are detected.
+- Distinguish **heartbeat**, **TCP keepalive**, **connection timeout**, **publisher confirm**, and **consumer acknowledgement**.
+- Configure heartbeat and connection recovery for **RabbitMQ Java Client** and **Spring Boot/Spring AMQP**.
+- Identify false positives caused by network latency, JVM pauses, or overload; practice observing connections and choosing suitable thresholds.
 
-## 1. Bài toán: kết nối “vẫn mở” nhưng đã không còn dùng được
+## 1. The Problem: A Connection That "Looks Open" but Is No Longer Usable
 
-Giả sử dịch vụ xử lý đơn hàng (*Order Service*) giữ một kết nối TCP đến RabbitMQ để publish sự kiện `order.created`. Kết nối được thiết lập thành công lúc 09:00, nhưng đến 09:05 xảy ra sự cố mạng giữa ứng dụng và broker: router mất đường đi hoặc một firewall làm rơi gói tin mà không gửi tín hiệu đóng socket.
+Suppose an order processing service (*Order Service*) keeps a TCP connection to RabbitMQ to publish `order.created` events. The connection is established at 09:00, but at 09:05 a network failure occurs between the application and the broker: a router drops the route or a firewall drops packets without sending a socket-close signal.
 
-Trong tình huống này:
+In this situation:
 
-1. Ứng dụng có thể vẫn giữ đối tượng `Connection` và cho rằng nó đang dùng được.
-2. RabbitMQ có thể vẫn lưu trạng thái kết nối trong một khoảng thời gian.
-3. Gói tin gửi sau đó có thể bị chặn, treo hoặc chỉ phát sinh lỗi sau khi hệ điều hành hết thời gian retry TCP.
-4. Publisher không nên giả định sự kiện đã tới broker chỉ vì trước đây kết nối từng hoạt động.
+1. The application may still hold a `Connection` object and assume it is usable.
+2. RabbitMQ may still retain the connection state for some period of time.
+3. Subsequent packets sent may block, hang, or only raise an error after the OS exhausts TCP retry timeouts.
+4. The publisher must not assume an event reached the broker merely because the connection worked earlier.
 
-Đây là dạng **kết nối không còn hoạt động mà chưa được phát hiện** (*stale/half-open connection*). Trong hệ thống nhắn tin bất đồng bộ, phát hiện sớm tình huống này rất quan trọng: consumer không thể nhận công việc, publisher có thể bị mắc kẹt và tài nguyên connection/channel có thể bị chiếm dụng.
+This is an **undetected dead connection** (*stale/half-open connection*). In asynchronous messaging systems, detecting this situation early is critical: consumers cannot receive work, publishers can get stuck, and connection/channel resources can remain occupied.
 
-**AMQP heartbeat** là cơ chế gửi tín hiệu định kỳ ở tầng giao thức để hai đầu có cơ sở nhận ra đối tác không còn trao đổi được dữ liệu.
+**AMQP heartbeat** is a mechanism that sends periodic protocol-level signals so both sides have a basis for recognizing that the peer can no longer exchange data.
 
-> Heartbeat chỉ giúp kiểm tra tính sống của **đường truyền AMQP** ở một mức nhất định. Nó không chứng minh người dùng đã nhận thông báo, consumer đã xử lý nghiệp vụ hay database đã commit.
+> Heartbeat only verifies the liveness of the **AMQP transport link** to a certain degree. It does not prove a user received a notification, a consumer completed business processing, or a database transaction committed.
 
-## 2. Heartbeat nằm ở đâu trong kiến trúc RabbitMQ?
+## 2. Where Does Heartbeat Sit in RabbitMQ Architecture?
 
-Mô hình AMQP 0-9-1 thường có nhiều **channel** chạy bên trong một **connection**. Connection sử dụng kết nối TCP tới RabbitMQ; các channel là kênh logic giúp ứng dụng thực hiện publish/consume mà không phải mở một socket TCP cho mỗi thao tác.
+The AMQP 0-9-1 model typically runs multiple **channels** inside a single **connection**. The connection uses a TCP connection to RabbitMQ; channels are logical streams enabling the application to publish/consume without opening a TCP socket per operation.
 
 ```mermaid
 flowchart LR
-    subgraph APP["Ứng dụng Java / Spring AMQP"]
+    subgraph APP["Java / Spring AMQP Application"]
         CH1["Channel 1: publish"]
         CH2["Channel 2: consume"]
         CON["AMQP Connection"]
@@ -43,95 +43,95 @@ flowchart LR
     CON <-->|"TCP + AMQP frames + heartbeat"| RMQ[("RabbitMQ node")]
 ```
 
-**Heartbeat gắn với connection, không phải từng channel riêng.** Vì thế:
+**Heartbeat belongs to the connection, not individual channels.** Therefore:
 
-- Khi không có hoạt động trên các channel, client và broker vẫn có thể trao đổi heartbeat trên connection.
-- Nếu connection bị đóng do heartbeat timeout, những channel gắn với nó cũng không còn sử dụng được.
-- Một channel bị đóng do lỗi như khai báo queue sai tham số **không có nghĩa** TCP connection đã chết.
-- Một consumer xử lý tác vụ chậm **không nhất thiết** gây heartbeat timeout nếu luồng I/O/heartbeat của client vẫn được phục vụ bình thường.
+- When there is no activity on channels, the client and broker still exchange heartbeats over the connection.
+- If a connection is closed due to heartbeat timeout, all channels attached to it become unusable.
+- A channel closed by an error such as declaring a queue with mismatched parameters **does not mean** the TCP connection is dead.
+- A consumer running a slow task **does not necessarily** cause a heartbeat timeout if the client's I/O/heartbeat thread continues to be serviced normally.
 
-Heartbeat thuộc cơ chế của **AMQP 0-9-1** đang xét trong bài. Với AMQP 1.0 hoặc RabbitMQ Stream Protocol, cách kiểm tra kết nối, tham số và API client có thể khác; không nên áp dụng nguyên xi lệnh cấu hình của AMQP 0-9-1 cho mọi giao thức.
+Heartbeat belongs to **AMQP 0-9-1** discussed in this lesson. For AMQP 1.0 or the RabbitMQ Stream Protocol, connection checking, parameters, and client APIs may differ; do not blindly apply AMQP 0-9-1 configuration commands to every protocol.
 
-## 3. Heartbeat AMQP 0-9-1 hoạt động như thế nào?
+## 3. How Does AMQP 0-9-1 Heartbeat Work?
 
-### 3.1. Thương lượng heartbeat khi thiết lập connection
+### 3.1. Heartbeat Negotiation at Connection Setup
 
-Khi bắt tay AMQP 0-9-1, broker đề xuất một **heartbeat timeout** (đơn vị **giây**) và client gửi giá trị nó yêu cầu. Hai phía đi đến **một ngưỡng timeout đã thương lượng** dùng cho connection.
+During the AMQP 0-9-1 handshake, the broker proposes a **heartbeat timeout** (in **seconds**) and the client sends its requested value. Both sides arrive at **one negotiated timeout threshold** for the connection.
 
-Với cơ chế thương lượng thông dụng của RabbitMQ:
+With RabbitMQ's standard negotiation rules:
 
-- Nếu **cả hai giá trị đều lớn hơn 0**, chọn **giá trị nhỏ hơn**.
-- Nếu **một phía là 0**, chọn **giá trị lớn hơn**.
-- Chỉ khi **cả hai phía là 0**, heartbeat mới bị tắt.
+- If **both values are greater than 0**, the **smaller value** is chosen.
+- If **one side is 0**, the **larger value** is chosen.
+- Only when **both sides are 0** is heartbeat disabled.
 
-Do đó, việc đặt `0` ở riêng phía client **không chắc đã tắt heartbeat** khi broker vẫn đề xuất một số dương.
+Thus, setting `0` on the client side alone **does not guarantee heartbeat is disabled** if the broker still proposes a positive number.
 
-| Broker đề xuất | Client yêu cầu | Timeout thương lượng | Giải thích |
+| Broker Proposed | Client Requested | Negotiated Timeout | Explanation |
 |---:|---:|---:|---|
-| 60 s | 20 s | 20 s | Hai bên dương, lấy số nhỏ hơn |
-| 60 s | 90 s | 60 s | Hai bên dương, lấy số nhỏ hơn |
-| 60 s | 0 s | 60 s | Một bên bằng 0, lấy số lớn hơn |
-| 0 s | 20 s | 20 s | Một bên bằng 0, lấy số lớn hơn |
-| 0 s | 0 s | 0 s | Heartbeat bị vô hiệu hóa |
+| 60 s | 20 s | 20 s | Both positive, take the smaller |
+| 60 s | 90 s | 60 s | Both positive, take the smaller |
+| 60 s | 0 s | 60 s | One side is 0, take the larger |
+| 0 s | 20 s | 20 s | One side is 0, take the larger |
+| 0 s | 0 s | 0 s | Heartbeat disabled |
 
-Trong nhiều cấu hình RabbitMQ, broker mặc định đề xuất **60 giây**. Giá trị mặc định thực tế vẫn có thể khác khi quản trị viên cấu hình broker hoặc client dùng chính sách riêng, nên cần **xác minh giá trị đã thương lượng** trên connection.
+In many RabbitMQ configurations, the broker proposes **60 seconds** by default. Actual defaults can still vary when administrators configure the broker or clients use custom policies, so always **verify the negotiated value** on the connection.
 
-### 3.2. Nhịp gửi và cách phát hiện timeout
+### 3.2. Sending Cadence and Timeout Detection
 
-Nếu timeout được thương lượng là `T` giây, hai phía thường gửi **heartbeat frame** khoảng mỗi `T / 2` giây khi không có lưu lượng AMQP khác. **Bất kỳ frame AMQP hợp lệ nào nhận được** cũng thể hiện kết nối đang có hoạt động; không cần đòi riêng một heartbeat frame nếu bên kia liên tục publish/consume/ack.
+If the negotiated timeout is `T` seconds, both sides typically send a **heartbeat frame** roughly every `T / 2` seconds when there is no other AMQP traffic. **Any valid AMQP frame received** also indicates the connection is active; a separate heartbeat frame is not required if the peer is continuously publishing/consuming/acking.
 
-Khi một bên không nhận được frame nào đủ lâu để vượt quá ngưỡng, nó xem kết nối là không còn hoạt động và tiến hành đóng connection. Cách giải thích thực hành thường dùng là **hai nhịp heartbeat liên tiếp bị bỏ lỡ** có thể dẫn đến timeout.
+When one side receives no frames long enough to exceed the threshold, it treats the connection as dead and closes it. A common practical explanation is that **two consecutive missed heartbeats** can lead to a timeout.
 
 ```mermaid
 sequenceDiagram
     participant C as Java Client
     participant B as RabbitMQ
-    Note over C,B: Timeout T = 20 giây, nhịp heartbeat xấp xỉ 10 giây
+    Note over C,B: Timeout T = 20 seconds, heartbeat cadence approx. 10 seconds
     C->>B: AMQP heartbeat
     B->>C: AMQP heartbeat
-    Note over C,B: Sự cố mạng: không còn frame nào đến được
-    C--xB: Heartbeat / frame bị mất
-    B--xC: Heartbeat / frame bị mất
-    Note over C,B: Sau khoảng T không nhận frame, mỗi bên có thể phát hiện timeout
-    Note over C,B: Đóng connection; client thực hiện phục hồi nếu được cấu hình
+    Note over C,B: Network failure: frames can no longer arrive
+    C--xB: Heartbeat / frame lost
+    B--xC: Heartbeat / frame lost
+    Note over C,B: After approx. T without frames, each side can detect timeout
+    Note over C,B: Connection closed; client performs recovery if configured
 ```
 
-Đây là mô hình lý tưởng hóa để hiểu cơ chế. Thời điểm phát hiện thực tế **không chính xác tuyệt đối bằng `T`**: nó còn phụ thuộc bộ lập lịch, tải CPU, JVM/OS, lưu lượng trên connection và cách client/broker triển khai.
+This is an idealized model to understand the mechanism. Actual detection timing **is not strictly equal to `T`**: it also depends on scheduling, CPU load, JVM/OS behavior, traffic on the connection, and client/broker implementation.
 
-Ví dụ, với `T = 20 s` và connection không có lưu lượng nghiệp vụ, thường có heartbeat khoảng mỗi 10 giây. Nếu cả hai nhịp không đến nơi, một phía sẽ có cơ sở xem kết nối đã chết sau khoảng thời gian timeout.
+For example, with `T = 20 s` and an idle connection with no business traffic, heartbeats normally occur roughly every 10 seconds. If both beats fail to arrive, one side has grounds to consider the connection dead after roughly the timeout period.
 
-### 3.3. Heartbeat không phải lời hứa “đã xử lý xong”
+### 3.3. Heartbeat Is Not a Promise of "Processing Complete"
 
-| Cơ chế | Câu hỏi được trả lời | Không chứng minh được |
+| Mechanism | Question Answered | Does Not Prove |
 |---|---|---|
-| **AMQP heartbeat** | Đường truyền AMQP còn nhận được frame từ đối tác gần đây không? | Message đã được route, consumer đã xử lý |
-| **Publisher confirm** | Broker đã xác nhận publish tại ranh giới của nó chưa? | Consumer đã hoàn thành giao dịch nghiệp vụ |
-| **Consumer ack** | Consumer đã xác nhận delivery theo chính sách xử lý chưa? | Mọi tác dụng phụ ở hệ thống khác đã hoàn tất một cách không thể lặp |
-| **TCP keepalive** | Socket TCP có dấu hiệu không còn sống ở tầng hệ điều hành không? | Logic AMQP hoặc nghiệp vụ đã hoàn thành |
-| **Connection timeout** | Việc mở kết nối mới có vượt thời gian chờ đã định không? | Connection sau khi mở sẽ sống mãi |
+| **AMQP heartbeat** | Has the AMQP link received frames from the peer recently? | Message was routed, consumer processed it |
+| **Publisher confirm** | Has the broker acknowledged the publish at its boundary? | Consumer finished the business transaction |
+| **Consumer ack** | Has the consumer acknowledged the delivery per processing policy? | All side effects in external systems completed without duplication |
+| **TCP keepalive** | Does the TCP socket show signs of being dead at the OS layer? | AMQP or business logic completed |
+| **Connection timeout** | Did opening a new connection exceed the configured wait time? | Connection will stay alive after opening |
 
-Các cơ chế trên bổ sung cho nhau. Một hệ thống có thể có heartbeat hoạt động bình thường nhưng consumer bị lỗi logic nghiệp vụ, hoặc kết nối còn sống nhưng queue tích lũy backlog vì xử lý chậm.
+These mechanisms complement one another. A system can have healthy heartbeats while consumers fail business logic, or an active connection while queues build a backlog due to slow processing.
 
-## 4. Chọn thời gian heartbeat thế nào?
+## 4. How to Choose a Heartbeat Interval?
 
-Một timeout ngắn giúp phát hiện mất kết nối sớm hơn, nhưng cũng dễ **đánh dấu nhầm** connection là chết (*false positive*) khi mạng trễ, CPU quá tải hoặc JVM bị tạm dừng lâu. Timeout dài giảm khả năng báo nhầm nhưng khiến hệ thống giữ connection hỏng lâu hơn.
+A short timeout detects connection loss earlier, but also increases the risk of **falsely marking** a connection as dead (*false positive*) during network latency, CPU overload, or long JVM pauses. A long timeout reduces false positives but keeps broken connections around longer.
 
-| Timeout thương lượng | Đặc điểm | Khi nào cân nhắc |
+| Negotiated Timeout | Characteristics | When to Consider |
 |---|---|---|
-| Rất ngắn, ví dụ 1–4 s | Dễ báo nhầm khi có jitter, GC pause hoặc mạng chập chờn | Thường không phù hợp làm mặc định |
-| Khoảng 5–20 s | Phát hiện khá nhanh; cần hạ tầng và tải ổn định | Có thể phù hợp nhiều ứng dụng có yêu cầu phát hiện nhanh |
-| Khoảng 20–60 s | Khoan dung hơn với những đợt trễ ngắn | Hợp lý nếu mạng/tải khó dự đoán hoặc không cần phát hiện tức thì |
-| 0 s khi cả hai phía cùng đồng ý | Không còn AMQP heartbeat | Chỉ nên dùng khi đã có cơ chế thay thế, hiểu rõ đánh đổi |
+| Very short, e.g., 1–4 s | Prone to false positives during jitter, GC pauses, or unstable networks | Usually unsuitable as a default |
+| Around 5–20 s | Fairly fast detection; requires stable infrastructure and load | May fit many apps needing fast detection |
+| Around 20–60 s | More tolerant of brief latency spikes | Reasonable if network/load is unpredictable or instant detection is unnecessary |
+| 0 s when both sides agree | No AMQP heartbeat | Use only when an alternative exists and trade-offs are understood |
 
-**Điểm khởi đầu cho lab:** đặt client yêu cầu khoảng **20 giây**, quan sát timeout thương lượng và hành vi ứng dụng. Giá trị vận hành thực tế cần được kiểm tra dưới tải và độ trễ mạng của môi trường triển khai; không có một con số tối ưu chung.
+**Starting point for labs:** configure the client to request around **20 seconds**, and observe the negotiated timeout and application behavior. Actual operational values must be tested under production-like load and network latency; there is no single universal optimum.
 
-Nếu broker hoặc application thường có những khoảng dừng dài hơn timeout, cân nhắc cải thiện sức khỏe hệ thống, tăng timeout và xử lý nguyên nhân gây dừng trước khi giảm ngưỡng một cách cực đoan.
+If the broker or application frequently experiences pauses longer than the timeout, consider improving system health, increasing the timeout, and fixing the root cause of pauses before aggressively lowering the threshold.
 
-## 5. Thực hành: cấu hình heartbeat bằng RabbitMQ Java Client
+## 5. Hands-On: Configuring Heartbeat with RabbitMQ Java Client
 
-Ví dụ sau dùng **RabbitMQ Java Client** (thư viện `com.rabbitmq:amqp-client`) và một môi trường lab có RabbitMQ chạy ở `localhost:5672`, vhost `rabbitmq_lab`, user `lab_student`. Bạn cần cung cấp mật khẩu bằng biến môi trường `RABBITMQ_PASSWORD`.
+The following example uses **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`) in a lab environment with RabbitMQ running at `localhost:5672`, vhost `rabbitmq_lab`, user `lab_student`. You must provide the password via the `RABBITMQ_PASSWORD` environment variable.
 
-### 5.1. Mở connection với heartbeat và tự động khôi phục
+### 5.1. Opening a Connection with Heartbeat and Automatic Recovery
 
 ```java
 import com.rabbitmq.client.Connection;
@@ -143,7 +143,7 @@ public class HeartbeatLab {
     public static void main(String[] args) throws Exception {
         String password = System.getenv("RABBITMQ_PASSWORD");
         if (password == null || password.isBlank()) {
-            throw new IllegalStateException("Chua dat RABBITMQ_PASSWORD");
+            throw new IllegalStateException("RABBITMQ_PASSWORD is not set");
         }
 
         ConnectionFactory factory = new ConnectionFactory();
@@ -153,11 +153,11 @@ public class HeartbeatLab {
         factory.setUsername("lab_student");
         factory.setPassword(password);
 
-        // Thời gian chờ khi THIẾT LẬP TCP connection (milliseconds).
+        // Wait time when ESTABLISHING the TCP connection (milliseconds).
         factory.setConnectionTimeout(10_000);
-        // Thời gian heartbeat mà client YÊU CẦU (seconds).
+        // Heartbeat interval REQUESTED by the client (seconds).
         factory.setRequestedHeartbeat(20);
-        // Java Client tự kết nối lại khi có lỗi kết nối đủ điều kiện.
+        // Java Client reconnects automatically on eligible connection errors.
         factory.setAutomaticRecoveryEnabled(true);
         factory.setNetworkRecoveryInterval(5_000);
 
@@ -169,75 +169,75 @@ public class HeartbeatLab {
                 recoverable.addRecoveryListener(new RecoveryListener() {
                     @Override
                     public void handleRecoveryStarted(Recoverable r) {
-                        System.out.println("Bat dau khoi phuc ket noi");
+                        System.out.println("Starting connection recovery");
                     }
 
                     @Override
                     public void handleRecovery(Recoverable r) {
-                        System.out.println("Da khoi phuc ket noi");
+                        System.out.println("Connection recovered");
                     }
                 });
             }
 
-            System.out.println("Connection da mo; giu idle 120 giay");
-            // Không gửi message: heartbeat vẫn có thể được trao đổi.
+            System.out.println("Connection open; keeping idle for 120 seconds");
+            // No messages sent: heartbeats can still be exchanged.
             Thread.sleep(120_000);
         }
     }
 }
 ```
 
-**Đọc cấu hình đúng đơn vị:**
+**Reading configuration units accurately:**
 
-- `setRequestedHeartbeat(20)` dùng **giây**; giá trị 20 là yêu cầu của client, còn giá trị dùng thực tế phụ thuộc thương lượng với broker.
-- `setConnectionTimeout(10_000)` dùng **mili giây** cho bước thiết lập connection; không thay thế heartbeat trên connection đang tồn tại.
-- `setNetworkRecoveryInterval(5_000)` dùng **mili giây** để định khoảng thử kết nối lại khi automatic recovery hoạt động.
-- `setAutomaticRecoveryEnabled(true)` bật khôi phục kết nối của **RabbitMQ Java Client**. Kết nối lại không có nghĩa ứng dụng đã khôi phục tất cả trạng thái nghiệp vụ hoặc mọi thao tác đang gửi dở.
+- `setRequestedHeartbeat(20)` uses **seconds**; 20 is the client's request, while the effective value depends on negotiation with the broker.
+- `setConnectionTimeout(10_000)` uses **milliseconds** for connection establishment; it does not replace heartbeat on an existing connection.
+- `setNetworkRecoveryInterval(5_000)` uses **milliseconds** to space out reconnection attempts during automatic recovery.
+- `setAutomaticRecoveryEnabled(true)` enables **RabbitMQ Java Client** connection recovery. Reconnecting does not mean the application has recovered all business state or in-flight operations.
 
-Đoạn mã dùng cú pháp `instanceof` với pattern variable, phù hợp với JDK hiện đại (ví dụ JDK 17+). Đối với Java cũ hơn, có thể thay bằng ép kiểu sau khi `instanceof` thông thường.
+The code uses `instanceof` pattern matching suitable for modern JDKs (e.g., JDK 17+). For older Java versions, cast after a standard `instanceof` check.
 
-**Điều cần đặc biệt lưu ý:** automatic recovery không làm thao tác publish đang bị ngắt trở thành thành công. Nếu connection mất giữa lúc publisher gửi message và chờ confirm, trạng thái message có thể **không xác định**. Ứng dụng cần retry có kiểm soát, dùng message ID/idempotency hoặc transactional outbox khi cần đồng bộ với transaction dữ liệu; không tự giả định “đã recover thì message cũ chắc chắn được gửi”.
+**Crucial note:** automatic recovery does not turn an interrupted publish into a successful one. If the connection drops while a publisher is sending a message and awaiting confirm, the message state may be **unknown**. Applications need controlled retries, message IDs/idempotency, or a transactional outbox when synchronizing with data transactions; never assume "once recovered, the previous message was definitely sent."
 
-### 5.2. Quan sát connection trên broker
+### 5.2. Observing the Connection on the Broker
 
-Nếu dùng container RabbitMQ đặt tên `rabbitmq-lab` trong môi trường lab, mở một terminal khác khi chương trình Java đang ở trạng thái chờ:
+If using a RabbitMQ container named `rabbitmq-lab` in the lab environment, open another terminal while the Java program is waiting:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_connections name state timeout channels
 ```
 
-Các cột thường hữu ích:
+Useful columns typically include:
 
-- `name`: định danh connection tại broker.
-- `state`: trạng thái connection.
-- `timeout`: ngưỡng heartbeat đã thương lượng (giây), nếu cột được phiên bản broker hỗ trợ.
-- `channels`: số channel dùng trên connection đó.
+- `name`: connection identifier at the broker.
+- `state`: connection state.
+- `timeout`: negotiated heartbeat threshold (seconds), if the column is supported by your broker version.
+- `channels`: number of channels open on that connection.
 
-Bạn cũng có thể mở **RabbitMQ Management UI** (thường là `http://localhost:15672` nếu đã cấu hình và bật plugin), vào mục Connections để xem connection. Nếu không thấy connection, cần kiểm tra chương trình có đang chạy, có kết nối đúng node/vhost, và kết nối đã bị đóng do lỗi hay kết thúc thời gian chờ chưa.
+You can also open **RabbitMQ Management UI** (typically `http://localhost:15672` if configured and plugin enabled) and navigate to Connections to inspect it. If the connection is missing, verify whether the program is running, connecting to the right node/vhost, or has already closed due to an error or wait completion.
 
-> `rabbitmqctl list_connections` quan sát trạng thái mà **broker hiện biết**. Nó không tự chứng minh đường truyền từ client đến broker vẫn hoạt động từng mili giây hoặc ứng dụng xử lý nghiệp vụ thành công.
+> `rabbitmqctl list_connections` observes the state **currently known by the broker**. It does not prove the client-to-broker link is healthy every millisecond or that the application is processing business logic successfully.
 
-### 5.3. Thử nghiệm mất kết nối có kiểm soát
+### 5.3. Controlled Disconnection Experiments
 
-Trong **môi trường lab cô lập**, có thể làm hai thí nghiệm:
+In an **isolated lab environment**, you can perform two experiments:
 
-1. **Đóng broker rõ ràng:** khi chương trình `HeartbeatLab` đang chạy, dừng container lab rồi khởi động lại. Client sẽ nhận tín hiệu lỗi socket/đóng connection hoặc phát hiện mất liên lạc và thử phục hồi theo cấu hình.
-2. **Mất kết nối âm thầm:** sử dụng công cụ mô phỏng mạng riêng của lab để làm rơi gói giữa client và broker **không gửi FIN/RST**. Quan sát khoảng thời gian không nhận frame cho đến khi một phía phát hiện heartbeat timeout.
+1. **Explicit broker shutdown:** while `HeartbeatLab` is running, stop the lab container and start it again. The client will receive a socket/connection-close error or detect lost contact and attempt recovery per configuration.
+2. **Silent connection loss:** use a dedicated lab network simulation tool to drop packets between client and broker **without sending FIN/RST**. Observe how long no frames arrive before one side detects a heartbeat timeout.
 
-Ví dụ cho thí nghiệm thứ nhất, **chỉ trên container RabbitMQ lab do bạn kiểm soát**:
+Example for the first experiment, **only on a lab RabbitMQ container you control**:
 
 ```powershell
 docker stop rabbitmq-lab
 docker start rabbitmq-lab
 ```
 
-Lệnh trên **không phải phép đo riêng của heartbeat**: dừng broker có thể làm socket đóng/đứt rõ ràng và client báo lỗi trước khi tới heartbeat timeout. Thí nghiệm thứ hai mới giúp mô phỏng chính xác một kết nối “mất âm thầm”; cần môi trường mạng thử nghiệm để tránh ảnh hưởng ứng dụng khác.
+The commands above **do not isolate heartbeat behavior alone**: stopping the broker can close/break the socket explicitly, causing the client to report an error before the heartbeat timeout expires. The second experiment is what accurately simulates a "silent loss"; a test network environment is needed to avoid affecting other applications.
 
-Trước khi chạy lệnh dừng, xác nhận broker lab không phục vụ người dùng hoặc dịch vụ quan trọng. Không dùng broker sản xuất để thử nghiệm gây gián đoạn.
+Before running stop commands, verify the lab broker is not serving users or critical services. Never use a production broker for disruptive testing.
 
-## 6. Cấu hình heartbeat cho Spring Boot và Spring AMQP
+## 6. Configuring Heartbeat for Spring Boot and Spring AMQP
 
-Với ứng dụng Spring Boot dùng `spring-boot-starter-amqp`, có thể yêu cầu heartbeat trong `application.yml`:
+In a Spring Boot application using `spring-boot-starter-amqp`, request a heartbeat in `application.yml`:
 
 ```yaml
 spring:
@@ -251,13 +251,13 @@ spring:
     connection-timeout: 10s
 ```
 
-`requested-heartbeat` là thời gian client đề xuất (ví dụ `20s`); broker và client vẫn phải thương lượng ngưỡng sử dụng thực tế. `connection-timeout` là giới hạn thời gian mở connection, khác hoàn toàn với thời gian kiểm tra heartbeat.
+`requested-heartbeat` is the duration proposed by the client (e.g., `20s`); broker and client still negotiate the actual threshold used. `connection-timeout` limits how long opening a connection may take, which is completely different from the heartbeat check interval.
 
-Trong Spring AMQP, `CachingConnectionFactory` và các thành phần listener/container có cơ chế quản lý kết nối và tạo lại consumer riêng. Khi Spring AMQP quản lý vòng đời connection, hãy **để Spring xử lý phục hồi theo cơ chế của nó**; tránh tùy ý bật thêm recovery của Java Client trên cùng connection nếu dẫn đến hai tầng quản lý cùng tranh quyền phục hồi.
+In Spring AMQP, `CachingConnectionFactory` and listener/container components have their own connection management and consumer re-creation mechanisms. When Spring AMQP manages the connection lifecycle, **let Spring handle recovery through its own mechanism**; avoid arbitrarily enabling Java Client recovery on top of the same connection if it leads to two management layers competing to recover.
 
-### 6.1. Điều gì xảy ra với `@RabbitListener`?
+### 6.1. What Happens with `@RabbitListener`?
 
-Giả sử một ứng dụng dùng:
+Suppose an application uses:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -267,146 +267,146 @@ import org.springframework.stereotype.Component;
 class OrderEventListener {
     @RabbitListener(queues = "lab.hello")
     public void consume(String body) {
-        // Thực hiện nghiệp vụ; đừng giả định chỉ nhận một lần.
-        System.out.println("Nhan: " + body);
+        // Execute business logic; do not assume exactly-once delivery.
+        System.out.println("Received: " + body);
     }
 }
 ```
 
-Nếu kết nối mất và listener container tái tạo consumer, những delivery chưa được xác nhận trước khi mất connection **có thể được phân phối lại**. Vì vậy, một listener cần xử lý trường hợp message đến trùng và ghi nhận thay đổi nghiệp vụ một cách idempotent. Cấu hình retry, manual acknowledgement, dead-letter và prefetch là các vấn đề riêng, nhưng cần được cân nhắc cùng khả năng đứt kết nối.
+If the connection drops and the listener container recreates the consumer, deliveries not acknowledged before connection loss **may be redelivered**. Therefore, a listener must handle duplicate messages and persist business changes idempotently. Retry configuration, manual acknowledgement, dead-lettering, and prefetch are separate concerns, but must be considered alongside connection drops.
 
-Ví dụ trên chỉ minh họa nơi consumer chạy; ứng dụng thực tế còn cần khai báo queue `lab.hello`, xử lý lỗi, cấu hình xác nhận và kiểm thử tính nhất quán.
+The example above only illustrates where the consumer runs; a real application also needs to declare the `lab.hello` queue, handle errors, configure acknowledgements, and test consistency.
 
-### 6.2. Heartbeat không thay thế health check
+### 6.2. Heartbeat Does Not Replace Health Checks
 
-Một connection có thể còn nhận heartbeat nhưng ứng dụng không xử lý thông điệp vì:
+A connection may still receive heartbeats while the application fails to process messages because:
 
-- Thread pool consumer bị kẹt.
-- Database hoặc dịch vụ phụ thuộc chậm.
-- Queue có quá nhiều message chờ.
-- Lỗi logic khiến consumer cứ retry.
+- The consumer thread pool is blocked.
+- The database or a dependent service is slow.
+- The queue has accumulated too many pending messages.
+- A logic bug causes the consumer to retry endlessly.
 
-Vì thế, health check của ứng dụng nên bổ sung tín hiệu như **trạng thái listener**, số message ready/unacked, tốc độ consume/ack và thời gian xử lý, tùy mục tiêu vận hành. Chỉ kiểm tra “connection còn mở” là chưa đủ để tuyên bố luồng xử lý nghiệp vụ khỏe mạnh.
+Thus, application health checks should include signals such as **listener status**, ready/unacked counts, consume/ack rates, and processing duration, depending on operational goals. Checking only "is the connection open" is insufficient to declare the business processing pipeline healthy.
 
-## 7. Heartbeat và TCP keepalive: khác nhau thế nào?
+## 7. Heartbeat vs. TCP Keepalive: How Do They Differ?
 
-**TCP keepalive** là cơ chế ở tầng hệ điều hành, gửi probe trên socket TCP khi không có lưu lượng trong một khoảng thời gian. Nó có thể hỗ trợ phát hiện kết nối mất, nhưng thường có ngưỡng mặc định khá dài và khác nhau giữa hệ điều hành.
+**TCP keepalive** is an OS-level mechanism that sends probes on a TCP socket when there is no traffic for a period of time. It can help detect dead connections, but typically has long default thresholds that vary across operating systems.
 
-**AMQP heartbeat** chạy ở tầng giao thức AMQP, có ngưỡng được client/broker thương lượng theo giây và được hiểu bởi chính các thành phần messaging.
+**AMQP heartbeat** runs at the AMQP protocol layer, has thresholds negotiated in seconds between client and broker, and is understood directly by messaging components.
 
-| Tiêu chí | AMQP heartbeat | TCP keepalive |
+| Criterion | AMQP Heartbeat | TCP Keepalive |
 |---|---|---|
-| Tầng hoạt động | Giao thức ứng dụng AMQP | Giao vận TCP/OS |
-| Ai cấu hình | RabbitMQ và AMQP client | Hệ điều hành, socket option và môi trường |
-| Cách phát hiện | Không nhận AMQP frame trong ngưỡng | TCP không nhận phản hồi từ các probe theo cấu hình |
-| Thời gian thường dùng | Có thể cỡ vài chục giây | Tùy OS; mặc định có thể dài |
-| Quan sát | Log RabbitMQ/client và negotiated timeout | Công cụ hệ điều hành, network diagnostics |
-| Vai trò | Phát hiện kết nối AMQP mất liên lạc | Bổ trợ ở tầng TCP; không thay cho kiểm tra logic AMQP |
+| Operating layer | AMQP application protocol | TCP/OS transport |
+| Configured by | RabbitMQ and AMQP client | Operating system, socket options, and environment |
+| Detection method | No AMQP frames received within threshold | TCP receives no response to configured probes |
+| Typical duration | Can be tens of seconds | OS-dependent; defaults can be long |
+| Observability | RabbitMQ/client logs and negotiated timeout | OS tools, network diagnostics |
+| Role | Detects loss of AMQP connection reachability | Complements at TCP layer; does not replace AMQP checks |
 
-Trong hệ thống thực tế, có thể sử dụng **cả heartbeat và TCP keepalive**. Cũng cần xem xét thời gian rỗi mà firewall, proxy hoặc load balancer cho phép: một thiết bị mạng có thể xóa kết nối im lặng nếu lưu lượng không xuất hiện đủ lâu.
+In production systems, **both heartbeat and TCP keepalive** can be used. You should also consider idle timeouts enforced by firewalls, proxies, or load balancers: a network device may tear down a silent connection if no traffic appears for too long.
 
-**Connection timeout** lại là một cấu hình khác: nó giới hạn thời gian chờ khi thiết lập kết nối mới, không phải chu kỳ giám sát connection đang chạy.
+**Connection timeout** is yet another setting: it limits the wait time when establishing a new connection, not the monitoring interval of an active connection.
 
-## 8. Vì sao xảy ra heartbeat timeout dù mạng vẫn có vẻ ổn?
+## 8. Why Do Heartbeat Timeouts Happen Even When the Network Looks Healthy?
 
-Một kết nối bị đóng do heartbeat timeout không nhất thiết có nghĩa dây mạng đã đứt. Một số nguyên nhân thường gặp:
+A connection closed due to heartbeat timeout does not necessarily mean a physical cable was cut. Common causes include:
 
-| Hiện tượng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Heartbeat timeout xuất hiện khi CPU tải cao | Client hoặc broker không được lập lịch chạy kịp | CPU, thread scheduling, mức tải hệ thống |
-| Chỉ xảy ra khi ứng dụng có đợt dừng dài | JVM stop-the-world GC pause hoặc process bị treo | GC logs, JVM metrics, thời gian pause |
-| Chỉ xảy ra giữa các mạng/vùng khác nhau | Packet loss, latency spike, firewall/NAT/proxy | Network metrics, TCP retransmission, thiết bị trung gian |
-| Kết nối rớt sau khoảng thời gian rỗi cố định | Idle timeout của load balancer/firewall | Cấu hình timeout và đường đi mạng |
-| Broker đóng connection khi client không phản hồi | Client không gửi/nhận frame đủ lâu | RabbitMQ logs, runtime client, negotiated timeout |
-| Ứng dụng gửi được nhưng consumer chậm | Backlog, prefetch, xử lý nghiệp vụ chậm | Queue ready/unacked, consume/ack rate, latency |
-| Sau reconnect gửi trùng | Publish in-flight chưa rõ đã tới broker hay chưa, hoặc consumer redelivery | Publisher confirms, message ID, idempotency |
+| Heartbeat timeout occurs under high CPU load | Client or broker is not scheduled in time | CPU, thread scheduling, system load |
+| Occurs only during long application pauses | JVM stop-the-world GC pause or suspended process | GC logs, JVM metrics, pause durations |
+| Occurs only across different networks/zones | Packet loss, latency spikes, firewall/NAT/proxy | Network metrics, TCP retransmissions, intermediate devices |
+| Connection drops after a fixed idle period | Load balancer/firewall idle timeout | Timeout settings and network path |
+| Broker closes connection when client is unresponsive | Client failed to send/receive frames for too long | RabbitMQ logs, client runtime, negotiated timeout |
+| App sends fine but consumer is slow | Backlog, prefetch, slow business logic | Queue ready/unacked, consume/ack rate, latency |
+| Duplicates appear after reconnect | In-flight publish outcome unknown, or consumer redelivery | Publisher confirms, message IDs, idempotency |
 
-**Không vội tắt heartbeat khi xuất hiện false positive.** Thay vào đó, đo khoảng dừng thực tế của ứng dụng/broker, kiểm tra lỗi mạng, đánh giá lại ngưỡng T và kiểm tra chính sách phục hồi.
+**Do not rush to disable heartbeat when false positives appear.** Instead, measure actual pauses in the application/broker, investigate network errors, re-evaluate threshold T, and review recovery policies.
 
-### Một tình huống dễ nhầm: consumer xử lý lâu
+### A Common Pitfall: Slow Consumer Processing
 
-Consumer nhận một message cần gọi dịch vụ ngoài trong 90 giây; trong khi heartbeat là 20 giây. Nếu client vẫn duy trì I/O và heartbeat, **không nhất thiết** connection sẽ chết chỉ vì handler chạy lâu. Nhưng nếu toàn bộ process hoặc I/O loop bị block 90 giây, heartbeat có thể không được gửi/đọc đúng hạn và connection bị đóng.
+A consumer receives a message requiring a 90-second external service call while the heartbeat is 20 seconds. If the client maintains its I/O and heartbeat loop, the connection **will not necessarily** die just because the handler runs long. However, if the entire process or I/O loop is blocked for 90 seconds, heartbeats cannot be sent/read on time and the connection will close.
 
-Vì thế, khi thiết kế consumer, cần tránh chặn thread I/O của thư viện, hạn chế thời gian dừng JVM và kiểm tra cấu hình executor/thread pool. Ngoài heartbeat, phải đánh giá **consumer acknowledgement timeout** (nếu broker cấu hình) như một cơ chế riêng, tránh nhầm nó với heartbeat timeout.
+Therefore, when designing consumers, avoid blocking library I/O threads, minimize JVM pauses, and review executor/thread pool configuration. Beyond heartbeat, also evaluate **consumer acknowledgement timeout** (if configured on the broker) as a separate mechanism so you do not confuse it with heartbeat timeout.
 
-## 9. Heartbeat, phục hồi kết nối và độ tin cậy của message
+## 9. Heartbeat, Connection Recovery, and Message Reliability
 
-Phát hiện mất connection chỉ là **bước đầu** của một luồng phục hồi:
+Detecting a lost connection is only the **first step** of a recovery flow:
 
 ```mermaid
 flowchart TD
-    A["Connection hoạt động"] --> B{"Có frame AMQP đến trong thời gian T?"}
-    B -->|Có| A
-    B -->|Không| C["Heartbeat timeout hoặc lỗi transport"]
-    C --> D["Connection/Channel không còn dùng được"]
-    D --> E["Client reconnect với backoff"]
-    E --> F["Phục hồi consumer/topology phù hợp"]
-    F --> G["Kiểm tra và xử lý lại tác vụ chưa chắc hoàn tất"]
+    A["Connection active"] --> B{"AMQP frame arrived within time T?"}
+    B -->|Yes| A
+    B -->|No| C["Heartbeat timeout or transport error"]
+    C --> D["Connection/Channel no longer usable"]
+    D --> E["Client reconnects with backoff"]
+    E --> F["Recover consumers/topology appropriately"]
+    F --> G["Check and reprocess uncertain operations"]
     G --> A
 ```
 
-Trong quá trình reconnect:
+During reconnection:
 
-1. **Publisher:** một lần publish có thể đã được broker nhận nhưng publisher chưa nhận confirm. Nếu gửi lại, có thể xuất hiện message trùng; dùng `messageId`/`eventId` và idempotency. Nếu event phải gắn chặt với transaction database, cân nhắc **transactional outbox**.
-2. **Consumer:** delivery đã xử lý nhưng chưa ack trước khi mất connection có thể được giao lại. Chỉ ack sau khi nghiệp vụ hoàn tất theo chính sách và thiết kế chống tác dụng phụ trùng.
-3. **Topology:** một số client/framework có khả năng khôi phục khai báo exchange, queue, binding hoặc consumer; mức độ phục hồi phụ thuộc client, cấu hình và loại tài nguyên. Không giả định mọi queue tạm thời hoặc trạng thái phiên làm việc sẽ tồn tại qua sự cố.
-4. **Quorum queue và durability:** liên quan đến cách queue lưu/sao chép message trước sự cố; chúng **không thay thế** heartbeat. Heartbeat cũng không chứng minh message được lưu bền vững.
-5. **Backpressure và giới hạn tải:** khi reconnect hàng loạt, nhiều producer/consumer có thể tạo tải đột biến. Nên dùng lịch retry có khoảng nghỉ/backoff phù hợp và giới hạn số kết nối, channel, consumer đồng thời.
+1. **Publisher:** a publish may have been received by the broker before the publisher received the confirm. Retrying can produce duplicate messages; use `messageId`/`eventId` and idempotency. If events must stay tightly coupled with a database transaction, consider a **transactional outbox**.
+2. **Consumer:** a delivery that was processed but not acked before connection loss may be redelivered. Ack only after business processing completes per policy, and design against duplicate side effects.
+3. **Topology:** some clients/frameworks can recover exchange, queue, binding, or consumer declarations; the extent depends on client, configuration, and resource type. Do not assume temporary queues or session state survive outages.
+4. **Quorum queues and durability:** govern how queues store/replicate messages against failures; they **do not replace** heartbeat. Heartbeat also does not prove messages are durably stored.
+5. **Backpressure and load limits:** during mass reconnects, many producers/consumers can create load spikes. Use retry schedules with appropriate delays/backoff and bound concurrent connections, channels, and consumers.
 
-Trong hệ thống phân tán, phát hiện kết nối mất không thể ngay lập tức phân biệt chính xác “peer đã chết” với “mạng tạm thời không truyền được”. Vì vậy cần xem heartbeat timeout như tín hiệu **mất liên lạc đủ lâu**, không phải phép kiểm tra tuyệt đối trạng thái của tiến trình ở đầu kia.
+In distributed systems, detecting a lost connection cannot instantly distinguish "the peer crashed" from "the network is temporarily unable to deliver." Treat a heartbeat timeout as a signal of **prolonged loss of communication**, not an absolute health check of the remote process.
 
-## 10. Hướng dẫn xử lý sự cố theo triệu chứng
+## 10. Troubleshooting Guide by Symptom
 
-### Trường hợp A — Java Client báo connection closed do missed heartbeats
+### Case A — Java Client Reports Connection Closed Due to Missed Heartbeats
 
-Kiểm tra tuần tự:
+Check sequentially:
 
-1. Xác định **timeout đã thương lượng** trong Connection details hoặc `rabbitmqctl list_connections` khi kết nối còn mở.
-2. Đối chiếu thời gian lỗi của client và broker; kiểm tra cả hai phía, vì bên phát hiện timeout đầu tiên có thể là client hoặc broker.
-3. Kiểm tra CPU, GC pause, thread starvation và số connection/channel trên cả hai phía.
-4. Kiểm tra packet loss, network jitter, NAT, proxy/firewall idle timeout.
-5. Nếu ngưỡng quá sát với những đợt trễ bình thường, tăng timeout hợp lý và đo lại; giữ cơ chế recovery đã kiểm chứng.
+1. Determine the **negotiated timeout** in Connection details or `rabbitmqctl list_connections` while the connection is still open.
+2. Correlate failure timestamps on both client and broker; inspect both sides, because either client or broker may detect the timeout first.
+3. Check CPU, GC pauses, thread starvation, and connection/channel counts on both sides.
+4. Check packet loss, network jitter, NAT, and proxy/firewall idle timeouts.
+5. If the threshold is too close to normal latency spikes, increase the timeout reasonably and re-measure; keep verified recovery mechanisms intact.
 
-### Trường hợp B — Java Client vẫn thấy connection object nhưng publish treo hoặc lỗi
+### Case B — Java Client Still Sees the Connection Object, but Publish Hangs or Fails
 
-Kiểm tra thêm socket, network path và tín hiệu publish confirm. Khi có sự cố, **đừng suy luận tình trạng gửi message từ giá trị `isOpen()` duy nhất**. Một connection object chưa được cập nhật trạng thái có thể không phản ánh ngay việc mạng đã chết; ngược lại, broker có thể đã nhận message trước khi client thấy lỗi.
+Inspect sockets, network path, and publisher confirm signals. During incidents, **do not infer message delivery status solely from `isOpen()`**. A connection object whose state has not yet updated may not immediately reflect a dead network; conversely, the broker may have received the message before the client saw the error.
 
-### Trường hợp C — Sau kết nối lại, xử lý message bị trùng hoặc thiếu
+### Case C — Duplicate or Missing Messages After Reconnection
 
-Heartbeat thường chỉ là **tác nhân giúp phát hiện mất liên lạc**. Cần điều tra publisher confirm, trạng thái publish đang dở, consumer acknowledgement, retry, dead-letter và tính idempotent của consumer. Khi nghi ngờ message thất lạc, xem đồng thời log publisher, broker và trạng thái nghiệp vụ thay vì chỉ kiểm tra heartbeat.
+Heartbeat is usually just the **trigger that detects lost communication**. Investigate publisher confirms, in-flight publish states, consumer acknowledgements, retries, dead-lettering, and consumer idempotency. When suspecting lost messages, inspect publisher logs, broker state, and business state together rather than checking only heartbeat.
 
-### Trường hợp D — Cần phát hiện nhanh nhưng sợ false positive
+### Case D — Need Fast Detection Without False Positives
 
-Hãy thử các giá trị theo từng môi trường, ví dụ `20s` rồi `15s` khi số liệu thực tế cho thấy đủ ổn định. Theo dõi tỷ lệ reconnect, lỗi publish, GC pause, RTT/packet loss và tải broker trong khoảng thời gian có ý nghĩa. Đánh đổi giữa độ trễ phát hiện và tỷ lệ báo nhầm nên dựa trên quan sát, không chỉ đặt T ngắn nhất có thể.
+Test values per environment, such as `20s` then `15s` once real metrics show sufficient stability. Monitor reconnect rates, publish errors, GC pauses, RTT/packet loss, and broker load over a meaningful window. The trade-off between detection latency and false positive rate should be driven by observation, not simply setting T as low as possible.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Broker đề xuất 60 giây, Java Client yêu cầu 20 giây. Timeout cuối cùng là bao nhiêu?
+**Question 1.** The broker proposes 60 seconds, and the Java Client requests 20 seconds. What is the final timeout?
 
-**Đáp án:** 20 giây, vì cả hai dương nên lấy giá trị nhỏ hơn.
+**Answer:** 20 seconds, because both are positive so the smaller value is chosen.
 
-**Câu 2.** Client đặt heartbeat bằng `0`, broker đề xuất `60`. Heartbeat có bị tắt không?
+**Question 2.** The client sets heartbeat to `0`, and the broker proposes `60`. Is heartbeat disabled?
 
-**Đáp án:** Không theo quy tắc thương lượng thông dụng của RabbitMQ; giá trị cuối cùng là 60 giây. Muốn tắt, cả hai phía phải đồng ý 0 — và đây không phải cấu hình khuyến nghị cho hệ thống bình thường.
+**Answer:** No, under RabbitMQ's standard negotiation rules; the final value is 60 seconds. To disable it, both sides must agree on 0—and that is not a recommended configuration for normal systems.
 
-**Câu 3.** Timeout 20 giây có nghĩa broker gửi heartbeat đúng 20 giây một lần?
+**Question 3.** Does a 20-second timeout mean the broker sends a heartbeat strictly once every 20 seconds?
 
-**Đáp án:** Không. Nhịp gửi heartbeat thường khoảng `T/2`, tức 10 giây khi không có AMQP traffic khác; frame AMQP thông thường cũng được tính là hoạt động.
+**Answer:** No. The heartbeat cadence is typically around `T/2`, i.e., 10 seconds when there is no other AMQP traffic; regular AMQP frames also count as activity.
 
-**Câu 4.** Consumer xử lý một yêu cầu trong 60 giây có nhất thiết bị mất connection khi heartbeat là 20 giây?
+**Question 4.** Will a consumer taking 60 seconds to process a request necessarily lose its connection when the heartbeat is 20 seconds?
 
-**Đáp án:** Không nhất thiết. Nếu luồng I/O/heartbeat của client vẫn chạy, connection có thể tiếp tục khỏe. Nếu JVM hoặc I/O bị chặn lâu, heartbeat timeout có thể xảy ra.
+**Answer:** Not necessarily. If the client's I/O/heartbeat thread keeps running, the connection can remain healthy. If the JVM or I/O is blocked for a long time, a heartbeat timeout can occur.
 
-**Câu 5.** Vì sao publisher có thể cần gửi lại message sau khi reconnect mà vẫn phải chống gửi trùng?
+**Question 5.** Why might a publisher need to resend a message after reconnecting while still needing duplicate prevention?
 
-**Đáp án:** Connection có thể mất sau khi broker đã nhận message nhưng trước khi publisher nhận confirm. Nếu gửi lại trong trạng thái chưa rõ kết quả, message có thể được publish hai lần.
+**Answer:** The connection may drop after the broker received the message but before the publisher received the confirm. Resending in that uncertain state can publish the message twice.
 
-**Câu 6.** AMQP heartbeat có thay thế TCP keepalive, publisher confirm và consumer ack được không?
+**Question 6.** Can AMQP heartbeat replace TCP keepalive, publisher confirms, and consumer acks?
 
-**Đáp án:** Không. Các cơ chế hoạt động ở những tầng và mục tiêu khác nhau; heartbeat theo dõi liên lạc AMQP, còn confirm/ack gắn với vòng đời delivery.
+**Answer:** No. These mechanisms operate at different layers and serve different purposes; heartbeat monitors AMQP link reachability, whereas confirms/acks govern delivery lifecycle.
 
-## 12. Tổng kết
+## 12. Summary
 
-**Heartbeat của AMQP 0-9-1** giúp RabbitMQ và client phát hiện connection bị mất liên lạc, đặc biệt khi TCP socket chưa báo lỗi rõ ràng. Hai phía thương lượng **heartbeat timeout T** khi kết nối; khi rảnh, chúng thường gửi heartbeat khoảng **T/2** giây một lần, và xem connection không còn sống nếu không nhận được AMQP frame đủ lâu.
+**AMQP 0-9-1 heartbeat** helps RabbitMQ and clients detect unreachable connections, especially when the TCP socket has not yet reported an explicit error. Both sides negotiate a **heartbeat timeout T** upon connecting; when idle, they typically send heartbeats roughly every **T/2** seconds and consider the connection dead if no AMQP frames arrive for long enough.
 
-Hãy cấu hình heartbeat phù hợp với mạng và tải thực tế, quan sát timeout đã thương lượng, bổ sung TCP keepalive khi có ích và **thiết kế phục hồi kết nối** cho Java Client/Spring AMQP. Quan trọng hơn, heartbeat **không bảo đảm message đã được xử lý**: các hệ thống RabbitMQ đáng tin cậy vẫn cần publisher confirms, consumer acknowledgements, retry/dead-letter, chống trùng, giới hạn tải, bảo mật và giám sát vận hành.
+Configure heartbeat to match your real network and load, monitor the negotiated timeout, add TCP keepalive where helpful, and **design connection recovery** for Java Client/Spring AMQP. More importantly, heartbeat **does not guarantee message processing**: reliable RabbitMQ systems still require publisher confirms, consumer acknowledgements, retry/dead-lettering, deduplication, load limiting, security, and operational monitoring.

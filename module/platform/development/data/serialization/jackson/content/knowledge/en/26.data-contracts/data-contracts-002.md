@@ -1,35 +1,35 @@
-# Tách kiểm tra cú pháp, ánh xạ kiểu và kiểm tra nghiệp vụ
+# Separating Syntax Checking, Type Mapping, and Business Validation
 
-Khi nhận JSON từ client hoặc hệ thống bên ngoài, ứng dụng cần xác định dữ liệu có hợp lệ hay không. Tuy nhiên, “hợp lệ” có nhiều nghĩa khác nhau. Một chuỗi có thể là JSON đúng cú pháp nhưng không phù hợp với kiểu Java mà API yêu cầu; một object có thể ánh xạ thành DTO thành công nhưng vẫn vi phạm quy tắc nghiệp vụ.
+When receiving JSON from a client or external system, an application must determine whether the data is valid. However, "valid" has several different meanings. A string can be syntactically valid JSON yet fail to match the Java type required by the API; an object can map into a DTO successfully yet still violate business rules.
 
-Vì vậy, nên tách quá trình kiểm tra đầu vào thành các lớp rõ ràng:
+Therefore, you should separate input validation into distinct layers:
 
-1. **Kiểm tra cú pháp và cấu trúc JSON:** dữ liệu có phải JSON hợp lệ, có đúng một document, không vượt giới hạn đọc và có hình dạng cơ bản phù hợp không?
-2. **Ánh xạ kiểu:** JSON có chuyển được thành DTO/Java type theo hợp đồng Jackson không? Field có đúng kiểu, tên, format và subtype được phép không?
-3. **Kiểm tra ràng buộc dữ liệu:** các giá trị sau khi ánh xạ có đáp ứng constraint như bắt buộc, độ dài, định dạng email, số dương hoặc quan hệ giữa các field không?
-4. **Kiểm tra nghiệp vụ:** thao tác có hợp lệ trong trạng thái hệ thống hiện tại không, ví dụ số lượng tồn kho đủ, tài khoản có quyền, ngày giao hàng không trước ngày đặt hàng và mã tham chiếu có tồn tại không?
+1. **JSON syntax and structure checking:** Is the input valid JSON, is it a single document, is it within reading limits, and does it have the appropriate basic shape?
+2. **Type mapping:** Can the JSON be converted into the DTO/Java type according to the Jackson contract? Do fields have the right types, names, formats, and allowed subtypes?
+3. **Data constraint validation:** Do the mapped values satisfy constraints such as requiredness, length, email format, positive numbers, or cross-field relationships?
+4. **Business validation:** Is the operation valid in the current system state—for example, is stock sufficient, does the account have permission, is the delivery date not before the order date, and do referenced codes exist?
 
-Mỗi lớp có mục tiêu, công cụ và loại lỗi khác nhau. Jackson chủ yếu xử lý parse JSON và binding dữ liệu vào Java type. Bean Validation kiểm tra constraint trên object đã tạo. Domain/application service kiểm tra invariant và quy tắc phụ thuộc nghiệp vụ hoặc dữ liệu bên ngoài. Không nên dồn mọi quy tắc vào custom deserializer hoặc coi việc deserialize thành công là bằng chứng request hợp lệ.
+Each layer has different goals, tools, and error categories. Jackson primarily handles JSON parsing and binding data into Java types. Bean Validation checks constraints on the constructed object. Domain/application services check invariants and rules that depend on business logic or external data. You should not cram every rule into a custom deserializer or treat successful deserialization as proof that a request is valid.
 
-Các ví dụ sử dụng Jackson 2.x, Java 17 và Jakarta Bean Validation (`jakarta.validation`). Với dự án cũ dùng Bean Validation 2.0, import có thể là `javax.validation`; hãy dùng namespace tương ứng với phiên bản framework.
+The examples use Jackson 2.x, Java 17, and Jakarta Bean Validation (`jakarta.validation`). For older projects using Bean Validation 2.0, imports may be `javax.validation`; use the namespace matching your framework version.
 
-## 1. Bốn lớp kiểm tra có trách nhiệm khác nhau
+## 1. Four Validation Layers with Distinct Responsibilities
 
-Một luồng xử lý request điển hình:
+A typical request processing flow:
 
 ```text
 HTTP body / message / file
           |
           v
   1. Parse JSON syntax
-     - token hợp lệ
-     - đúng một document
-     - giới hạn kích thước/depth
+     - valid tokens
+     - single document
+     - size/depth limits
           |
           v
   2. Jackson data binding
      - JSON -> DTO/Java type
-     - tên field, kiểu, format, subtype
+     - field names, types, formats, subtypes
           |
           v
   3. Bean Validation
@@ -38,25 +38,25 @@ HTTP body / message / file
           |
           v
   4. Domain/business validation
-     - quyền, trạng thái, tồn kho
-     - dữ liệu tham chiếu, transaction
+     - permissions, state, inventory
+     - reference data, transaction
           |
           v
-       Thực hiện use case
+       Execute use case
 ```
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ lỗi | Nơi xử lý phù hợp |
+| Layer | Question to Answer | Error Examples | Appropriate Handler |
 |---|---|---|---|
-| Cú pháp JSON | Body có phải JSON hợp lệ không? | Thiếu dấu `}`, dấu nháy không đóng, token sai | Jackson Core parser / HTTP message converter |
-| Ánh xạ kiểu | JSON có phù hợp DTO và kiểu Java không? | `quantity` là object trong khi cần integer; ngày sai format; subtype không biết | Jackson Databind, DTO và cấu hình mapper |
-| Ràng buộc dữ liệu | Giá trị trong DTO có đáp ứng constraint khai báo không? | Tên rỗng, email sai format, số lượng âm | Jakarta Bean Validation |
-| Nghiệp vụ | Yêu cầu có hợp lệ với trạng thái hệ thống không? | Hết hàng, đơn đã hủy, người gọi không sở hữu tài nguyên | Domain model / application service |
+| JSON syntax | Is the body valid JSON? | Missing `}`, unclosed quote, invalid token | Jackson Core parser / HTTP message converter |
+| Type mapping | Does the JSON match the DTO and Java types? | `quantity` is an object when integer is expected; invalid date format; unknown subtype | Jackson Databind, DTO, and mapper config |
+| Data constraints | Do values in the DTO satisfy declared constraints? | Blank name, malformed email, negative quantity | Jakarta Bean Validation |
+| Business logic | Is the request valid given the system state? | Out of stock, cancelled order, caller does not own the resource | Domain model / application service |
 
-Một request có thể vượt qua ba lớp đầu nhưng vẫn thất bại ở lớp nghiệp vụ. Ví dụ `quantity = 2` là JSON hợp lệ, ánh xạ thành `int` được, thỏa `@Positive`, nhưng kho chỉ còn một sản phẩm. Đây không phải lỗi cú pháp hay lỗi Jackson.
+A request can pass the first three layers and still fail at the business layer. For instance, `quantity = 2` is valid JSON, maps to `int`, and satisfies `@Positive`, yet inventory only has one item left. That is neither a syntax error nor a Jackson error.
 
-## 2. Lớp 1: kiểm tra cú pháp JSON
+## 2. Layer 1: JSON Syntax Checking
 
-JSON parser kiểm tra cấu trúc từ vựng và cú pháp của JSON: dấu ngoặc, dấu nháy, dấu phẩy, dấu hai chấm, literal `true`/`false`/`null` và dạng number. Ví dụ sau hợp lệ:
+The JSON parser checks the lexical and syntactic structure of JSON: braces, quotes, commas, colons, `true`/`false`/`null` literals, and number formats. The following example is valid:
 
 ```json
 {
@@ -66,7 +66,7 @@ JSON parser kiểm tra cấu trúc từ vựng và cú pháp của JSON: dấu n
 }
 ```
 
-Các ví dụ sau không hợp lệ về cú pháp:
+The following examples are syntactically invalid:
 
 ```text
 {"orderId":"ORD-100", "quantity": 2,}
@@ -80,11 +80,11 @@ Các ví dụ sau không hợp lệ về cú pháp:
 {"orderId":"ORD-100" "quantity":2}
 ```
 
-Lỗi ở lớp này thường được biểu diễn bằng `JsonParseException` hoặc một subtype của `JsonProcessingException`. Parser chưa cần biết `quantity` có phải số lượng hợp lệ trong nghiệp vụ hay không; nó chỉ biết token JSON có hợp lệ không.
+Errors at this layer are usually represented by `JsonParseException` or a subtype of `JsonProcessingException`. The parser does not yet know whether `quantity` is a business-valid quantity; it only knows whether the JSON tokens are valid.
 
-### 2.1. Parse thành `JsonNode` để kiểm tra cú pháp độc lập
+### 2.1. Parsing into `JsonNode` to check syntax independently
 
-Nếu cần phân biệt rõ bước parse với bước binding DTO, có thể parse body thành cây:
+If you need to cleanly separate the parsing step from DTO binding, you can parse the body into a tree:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -95,32 +95,32 @@ if (root == null || !root.isObject()) {
 }
 ```
 
-`readTree()` buộc Jackson đọc JSON thành `JsonNode`; lỗi cú pháp sẽ được phát hiện trong lúc parse. Kiểm tra `isObject()` là kiểm tra hình dạng root, không phải kiểm tra toàn bộ schema hay nghiệp vụ.
+`readTree()` forces Jackson to read the JSON into a `JsonNode`; syntax errors are detected during parsing. Checking `isObject()` verifies the root shape, not the entire schema or business logic.
 
-Nếu JSON hợp lệ nhưng root là array trong khi API yêu cầu object, parse vẫn thành công. Ứng dụng cần kiểm tra root shape hoặc để bước binding vào DTO báo lỗi phù hợp.
+If the JSON is valid but the root is an array when the API expects an object, parsing still succeeds. The application needs to check the root shape or let DTO binding report the appropriate error.
 
-### 2.2. Đảm bảo chỉ có một JSON document
+### 2.2. Ensuring a single JSON document
 
-Một số API cần từ chối nội dung có JSON value thứ hai nối sau document đầu tiên. Có thể bật `FAIL_ON_TRAILING_TOKENS`:
+Some APIs must reject content that has a second JSON value appended after the first document. You can enable `FAIL_ON_TRAILING_TOKENS`:
 
 ```java
 ObjectMapper strictMapper = new ObjectMapper()
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Ví dụ body:
+Example body:
 
 ```text
 {"orderId":"ORD-100"} {"admin":true}
 ```
 
-JSON object đầu tiên hợp lệ, nhưng toàn bộ body chứa thêm một root value. Với hợp đồng một document, phần dữ liệu thừa phải bị từ chối. `FAIL_ON_TRAILING_TOKENS` yêu cầu Jackson kiểm tra rằng không còn token ngoài whitespace sau value đã đọc.
+The first JSON object is valid, but the overall body contains an extra root value. For a single-document contract, trailing data must be rejected. `FAIL_ON_TRAILING_TOKENS` instructs Jackson to verify that no tokens other than whitespace remain after reading the value.
 
-Nếu giao thức chủ đích là nhiều root JSON value hoặc NDJSON, không áp dụng chính sách một document cho toàn bộ sequence. Hãy dùng API sequence tương ứng và định nghĩa framing rõ ràng.
+If the protocol intentionally carries multiple root JSON values or NDJSON, do not apply a single-document policy to the entire sequence. Use the appropriate sequence API and define clear framing.
 
-### 2.3. Phát hiện duplicate object key
+### 2.3. Detecting duplicate object keys
 
-JSON object nên có tên property duy nhất. Payload sau có duplicate key:
+JSON objects should have unique property names. The following payload has a duplicate key:
 
 ```json
 {
@@ -129,7 +129,7 @@ JSON object nên có tên property duy nhất. Payload sau có duplicate key:
 }
 ```
 
-Nhiều parser có thể giữ giá trị xuất hiện sau cùng hoặc xử lý theo quy tắc riêng. Nếu duplicate key có thể gây khác biệt giữa gateway, validator và service, hãy bật strict duplicate detection ở parser factory:
+Many parsers keep the last occurrence or apply their own rules. If duplicate keys could cause discrepancies between a gateway, validator, and service, enable strict duplicate detection on the parser factory:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -139,11 +139,11 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Tùy version Jackson 2.x, API cũ `JsonParser.Feature.STRICT_DUPLICATE_DETECTION` cũng có thể xuất hiện; nên dùng API factory/stream feature phù hợp với version được quản lý trong dự án. Duplicate detection có thêm chi phí bộ nhớ và CPU, vì parser phải theo dõi tên field trong object hiện tại.
+Depending on the Jackson 2.x version, the older `JsonParser.Feature.STRICT_DUPLICATE_DETECTION` API may also appear; use the factory/stream feature API suited to your project's managed version. Duplicate detection adds memory and CPU overhead because the parser must track field names in the current object.
 
-### 2.4. Giới hạn tài nguyên khi parse
+### 2.4. Resource limits during parsing
 
-JSON có thể đúng cú pháp nhưng quá lớn hoặc quá sâu để xử lý an toàn. Hãy giới hạn request body ở HTTP server/gateway và cân nhắc `StreamReadConstraints` ở Jackson Core trong version hỗ trợ:
+JSON can be syntactically valid yet too large or too deeply nested to process safely. Limit request body sizes at the HTTP server/gateway and consider `StreamReadConstraints` in Jackson Core on supported versions:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -157,11 +157,11 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Các ngưỡng trong ví dụ chỉ minh họa; chọn giới hạn theo kích thước payload hợp lệ của ứng dụng. `StreamReadConstraints` có từ các version Jackson 2.x mới hơn; kiểm tra version thực tế trước khi dùng. Giới hạn ở parser không thay thế giới hạn body ở HTTP server vì server có thể đã nhận hoặc buffer dữ liệu trước khi Jackson đọc.
+The thresholds in the example are illustrative; choose limits based on your application's valid payload sizes. `StreamReadConstraints` was introduced in newer Jackson 2.x versions; check your actual version before using it. Parser-level limits do not replace HTTP server body limits because the server may already have read or buffered the data before Jackson processes it.
 
-## 3. Lớp 2: ánh xạ JSON sang Java type
+## 3. Layer 2: Mapping JSON to Java Types
 
-Sau khi JSON parse được, Jackson Databind chuyển token thành object Java theo target type. Ví dụ:
+Once JSON is parsed, Jackson Databind converts tokens into Java objects according to the target type. Example:
 
 ```java
 public class CreateOrderRequest {
@@ -169,7 +169,7 @@ public class CreateOrderRequest {
     private int quantity;
     private LocalDate deliveryDate;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
@@ -183,13 +183,13 @@ JSON:
 }
 ```
 
-Jackson kiểm tra các token có thể được chuyển thành kiểu property hay không. Nếu `quantity` nhận một object thay vì number, binding thất bại. Nếu `deliveryDate` có format không được hỗ trợ hoặc thiếu Java Time module, binding có thể thất bại dù JSON vẫn đúng cú pháp.
+Jackson checks whether tokens can be converted into the property types. If `quantity` receives an object instead of a number, binding fails. If `deliveryDate` uses an unsupported format or the Java Time module is missing, binding can fail even though the JSON is syntactically valid.
 
-Lỗi ở lớp này thường là `JsonMappingException` hoặc subtype, ví dụ `MismatchedInputException`, `InvalidFormatException`, `UnrecognizedPropertyException` hay lỗi không tìm được subtype. Đây là lỗi ánh xạ, không phải lỗi JSON syntax.
+Errors at this layer are usually `JsonMappingException` or subtypes such as `MismatchedInputException`, `InvalidFormatException`, `UnrecognizedPropertyException`, or missing subtype errors. These are mapping errors, not JSON syntax errors.
 
-### 3.1. Dùng DTO rõ ràng cho hợp đồng input
+### 3.1. Using explicit DTOs for the input contract
 
-Không nên deserialize mọi request vào entity database hoặc một `Map<String, Object>` không có schema nếu hợp đồng cần kiểu cụ thể. DTO cho biết field nào được hỗ trợ và kiểu mong đợi:
+Do not deserialize every request into a database entity or a schemaless `Map<String, Object>` if the contract expects specific types. A DTO specifies which fields are supported and their expected types:
 
 ```java
 public record CreateOrderRequest(
@@ -199,11 +199,11 @@ public record CreateOrderRequest(
 }
 ```
 
-Wrapper type như `Integer` giúp phân biệt giá trị thiếu/null với số 0. Nếu dùng primitive `int`, giá trị mặc định có thể là `0` khi field bị thiếu, tùy creator/binding mode. Với dữ liệu bắt buộc, wrapper thường kết hợp tốt hơn với `@NotNull`.
+Wrapper types like `Integer` help distinguish missing/null values from zero. Using primitive `int` can result in a default of `0` when the field is absent, depending on creator/binding mode. For required data, wrappers usually pair better with `@NotNull`.
 
-### 3.2. Cấu hình unknown property
+### 3.2. Configuring unknown properties
 
-Mặc định Jackson Databind thường bật `FAIL_ON_UNKNOWN_PROPERTIES`, nhưng framework có thể cấu hình khác. Khi bật, JSON có field không có trong DTO sẽ gây lỗi:
+By default, Jackson Databind normally enables `FAIL_ON_UNKNOWN_PROPERTIES`, though frameworks may configure this differently. When enabled, JSON containing a field not present in the DTO causes an error:
 
 ```json
 {
@@ -213,9 +213,9 @@ Mặc định Jackson Databind thường bật `FAIL_ON_UNKNOWN_PROPERTIES`, nh�
 }
 ```
 
-Nếu `CreateOrderRequest` không có `debug`, Jackson có thể báo `UnrecognizedPropertyException`.
+If `CreateOrderRequest` does not have `debug`, Jackson may throw `UnrecognizedPropertyException`.
 
-Có thể tắt feature cho một reader cụ thể:
+You can disable the feature for a specific reader:
 
 ```java
 ObjectReader reader = mapper.readerFor(CreateOrderRequest.class)
@@ -224,31 +224,31 @@ ObjectReader reader = mapper.readerFor(CreateOrderRequest.class)
 CreateOrderRequest request = reader.readValue(jsonText);
 ```
 
-Tolerant input hữu ích khi API cần tương thích với client gửi thêm field, nhưng cũng có thể che typo như `quanity`. Chọn strict hay tolerant theo hợp đồng; không nên tắt toàn cục chỉ vì một endpoint cần tương thích.
+Tolerant input is useful when an API must remain compatible with clients sending extra fields, but it can also mask typos like `quanity`. Choose strict or tolerant per contract; do not disable it globally just because one endpoint needs tolerance.
 
-### 3.3. Kiểm soát coercion và sai kiểu
+### 3.3. Controlling coercion and type mismatches
 
-Jackson có thể chuyển đổi một số giá trị giữa các scalar type theo cấu hình coercion. Ví dụ, tùy mapper và version, chuỗi `"2"` có thể được chuyển thành integer `2`.
+Jackson can convert certain scalar values between types according to coercion settings. For example, depending on mapper configuration and version, the string `"2"` may be converted into the integer `2`.
 
-Nếu API yêu cầu JSON number, không nên vô tình chấp nhận JSON string:
+If the API requires a JSON number, do not accidentally accept a JSON string:
 
 ```json
 {"quantity":"2"}
 ```
 
-Hãy kiểm soát coercion bằng cấu hình phù hợp với Jackson version, hoặc dùng custom deserializer khi contract yêu cầu strict token type. Test phải phân biệt `2` và `"2"`; đừng chỉ assert giá trị Java cuối cùng nếu cả hai input đều có thể được coercion.
+Control coercion using settings appropriate for your Jackson version, or use a custom deserializer when the contract requires strict token types. Tests should distinguish `2` from `"2"`; do not just assert the final Java value if both inputs could be coerced.
 
-Với Jackson 2.12 trở lên, `CoercionConfig` cho phép đặt hành vi theo logical type hoặc class cụ thể. Vì default và API có thể khác giữa version, hãy cấu hình rõ và test input biên thay vì phụ thuộc vào hành vi ngầm.
+In Jackson 2.12 and later, `CoercionConfig` lets you set behavior per logical type or specific class. Since defaults and APIs can vary across versions, configure explicitly and test boundary inputs instead of relying on implicit behavior.
 
-### 3.4. Kiểm tra định dạng và module
+### 3.4. Format checking and modules
 
-Một JSON string có thể parse được nhưng không ánh xạ được thành kiểu đích. Ví dụ:
+A JSON string may parse cleanly yet fail to map to the target type. Example:
 
 ```json
 {"deliveryDate":"12/11/2026"}
 ```
 
-Nếu DTO dùng `LocalDate` và mapper chỉ chấp nhận ISO `yyyy-MM-dd`, binding thất bại. Có thể quy định format bằng `@JsonFormat`:
+If the DTO uses `LocalDate` and the mapper only accepts ISO `yyyy-MM-dd`, binding fails. You can specify a format with `@JsonFormat`:
 
 ```java
 public record CreateOrderRequest(
@@ -259,7 +259,7 @@ public record CreateOrderRequest(
 }
 ```
 
-Mapper cũng cần Java Time module:
+The mapper also needs the Java Time module:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -267,11 +267,11 @@ ObjectMapper mapper = new ObjectMapper()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Format kiểm soát cách biểu diễn/parse kiểu dữ liệu. Nó không chứng minh ngày đó có ý nghĩa hợp lệ trong nghiệp vụ. `31/02/2026` vẫn là chuỗi JSON hợp lệ nhưng không phải ngày lịch hợp lệ và sẽ bị từ chối ở bước parse date.
+Format controls how a data type is represented or parsed. It does not prove the date makes sense in business terms. `31/02/2026` is a valid JSON string, yet it is not a valid calendar date and will be rejected during date parsing.
 
-## 4. Ánh xạ kiểu thành công không đồng nghĩa dữ liệu có giá trị hợp lệ
+## 4. Successful Type Mapping Does Not Mean Valid Data
 
-Giả sử DTO:
+Suppose the DTO is:
 
 ```java
 public record CreateOrderRequest(
@@ -289,35 +289,35 @@ JSON:
 }
 ```
 
-Jackson có thể ánh xạ thành công vì `productCode` là string và `quantity` là integer. Nhưng dữ liệu không đáp ứng yêu cầu đầu vào: mã sản phẩm rỗng và số lượng âm.
+Jackson can map this successfully because `productCode` is a string and `quantity` is an integer. Yet the data does not meet input requirements: the product code is empty and the quantity is negative.
 
-Đây là nhiệm vụ của validation layer. Jackson không nên tự quyết định `quantity` phải lớn hơn 0 chỉ vì nó đang deserialize một property có kiểu `Integer`.
+That is the job of the validation layer. Jackson should not decide that `quantity` must be greater than 0 merely because it is deserializing an `Integer` property.
 
-Một phân chia trách nhiệm tốt:
+A clean separation of responsibilities:
 
-- Jackson: “Token này có thể trở thành `Integer` không?”
-- Bean Validation: “Giá trị `Integer` này có lớn hơn 0 không?”
-- Domain service: “Sản phẩm này có bán được và kho có đủ số lượng không?”
+- Jackson: "Can this token become an `Integer`?"
+- Bean Validation: "Is this `Integer` value greater than 0?"
+- Domain service: "Is this product sellable and does the warehouse have enough stock?"
 
-## 5. Lớp 3: kiểm tra constraint bằng Bean Validation
+## 5. Layer 3: Constraint Checking with Bean Validation
 
-Jakarta Bean Validation cung cấp annotation khai báo constraint trên DTO hoặc domain object. Các constraint phổ biến:
+Jakarta Bean Validation provides annotations to declare constraints on DTOs or domain objects. Common constraints:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@NotNull` | Giá trị không được null |
-| `@NotBlank` | String phải khác null và có ít nhất một ký tự không phải whitespace |
-| `@NotEmpty` | String/collection/map/array không được null hoặc rỗng |
-| `@Size(min, max)` | Giới hạn độ dài hoặc số phần tử |
-| `@Positive` | Số phải lớn hơn 0 |
-| `@PositiveOrZero` | Số phải lớn hơn hoặc bằng 0 |
-| `@Min` / `@Max` | Giới hạn số nguyên theo ngưỡng |
-| `@DecimalMin` / `@DecimalMax` | Giới hạn số thập phân |
-| `@Email` | Kiểm tra định dạng email theo validator implementation |
-| `@Pattern` | Kiểm tra chuỗi theo regular expression |
-| `@Past` / `@Future` | Kiểm tra mốc thời gian tương đối với hiện tại |
+| `@NotNull` | Value must not be null |
+| `@NotBlank` | String must be non-null and contain at least one non-whitespace character |
+| `@NotEmpty` | String/collection/map/array must not be null or empty |
+| `@Size(min, max)` | Length or element count limit |
+| `@Positive` | Number must be greater than 0 |
+| `@PositiveOrZero` | Number must be greater than or equal to 0 |
+| `@Min` / `@Max` | Integer bounds |
+| `@DecimalMin` / `@DecimalMax` | Decimal bounds |
+| `@Email` | Validates email format according to validator implementation |
+| `@Pattern` | Matches string against a regular expression |
+| `@Past` / `@Future` | Checks point in time relative to the present |
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -340,7 +340,7 @@ public record CreateOrderRequest(
 }
 ```
 
-Sau khi Jackson tạo DTO, gọi validator:
+After Jackson constructs the DTO, invoke the validator:
 
 ```java
 ValidatorFactory factory = Validation.buildDefaultValidatorFactory();
@@ -354,29 +354,29 @@ if (!violations.isEmpty()) {
 }
 ```
 
-`Validator` kiểm tra các annotation constraint trên object đã có. Nó không parse JSON và không thể kiểm tra property đã bị Jackson từ chối trước đó.
+`Validator` checks constraint annotations on an existing object. It does not parse JSON and cannot inspect properties that Jackson already rejected earlier.
 
-Trong ứng dụng server, `ValidatorFactory` thường được tạo và quản lý ở application startup; không tạo mới cho từng request. Framework như Spring Boot thường tự cấu hình Bean Validation khi dependency phù hợp đã có.
+In server applications, `ValidatorFactory` is typically created and managed at application startup; do not create a new one per request. Frameworks like Spring Boot usually auto-configure Bean Validation when the appropriate dependency is present.
 
-## 6. Phân biệt `@NotNull`, `@NotBlank` và `@NotEmpty`
+## 6. Distinguishing `@NotNull`, `@NotBlank`, and `@NotEmpty`
 
-Ba constraint này không thay thế cho nhau:
+These three constraints are not interchangeable:
 
-| Giá trị | `@NotNull` | `@NotEmpty` | `@NotBlank` |
+| Value | `@NotNull` | `@NotEmpty` | `@NotBlank` |
 |---|---:|---:|---:|
-| `null` | Không hợp lệ | Không hợp lệ | Không hợp lệ |
-| `""` | Hợp lệ | Không hợp lệ | Không hợp lệ |
-| `"   "` | Hợp lệ | Hợp lệ | Không hợp lệ |
-| `"An"` | Hợp lệ | Hợp lệ | Hợp lệ |
-| Collection rỗng | Hợp lệ | Không hợp lệ | Không áp dụng cho collection |
+| `null` | Invalid | Invalid | Invalid |
+| `""` | Valid | Invalid | Invalid |
+| `"   "` | Valid | Valid | Invalid |
+| `"An"` | Valid | Valid | Valid |
+| Empty collection | Valid | Invalid | Not applicable to collections |
 
-Ví dụ, `productCode` thường cần `@NotBlank`; danh sách item có thể cần `@NotEmpty`; `quantity` cần `@NotNull` kết hợp `@Positive`.
+For example, `productCode` usually needs `@NotBlank`; an items list may need `@NotEmpty`; `quantity` needs `@NotNull` combined with `@Positive`.
 
-Không giả định `@NotNull` sẽ loại chuỗi rỗng hoặc `@Size(min = 1)` sẽ tự từ chối null. Hầu hết constraint như `@Size` coi null là hợp lệ để có thể kết hợp với `@NotNull` khi cần.
+Do not assume `@NotNull` rejects empty strings or that `@Size(min = 1)` rejects null. Most constraints such as `@Size` treat null as valid so they can be composed with `@NotNull` when required.
 
-## 7. Cascade validation cho object lồng nhau
+## 7. Cascade Validation for Nested Objects
 
-Nếu request chứa object con, dùng `@Valid` để kích hoạt validation đệ quy:
+If a request contains child objects, use `@Valid` to trigger recursive validation:
 
 ```java
 public record AddressRequest(
@@ -391,9 +391,9 @@ public record CreateCustomerRequest(
 }
 ```
 
-`@Valid` yêu cầu validator kiểm tra các constraint trong `AddressRequest`. Nếu thiếu `@Valid`, constraint bên trong object con có thể không được duyệt khi validate object cha.
+`@Valid` instructs the validator to validate constraints inside `AddressRequest`. Without `@Valid`, constraints inside the child object may not be evaluated when validating the parent object.
 
-Với collection:
+For collections:
 
 ```java
 public record CreateOrderRequest(
@@ -402,13 +402,13 @@ public record CreateOrderRequest(
 }
 ```
 
-Ví dụ này yêu cầu danh sách không rỗng, mỗi phần tử không null và mỗi `OrderLineRequest` được validate. Cú pháp container element validation cần Bean Validation 2.0 trở lên.
+This example requires the list to be non-empty, each element to be non-null, and each `OrderLineRequest` to be validated. Container element validation syntax requires Bean Validation 2.0 or higher.
 
-Cascade validation chỉ kiểm tra constraint được khai báo trên object. Nó không tự tải entity liên quan từ database hoặc kiểm tra quyền sở hữu.
+Cascade validation only checks constraints declared on objects. It does not automatically load related entities from a database or verify ownership.
 
-## 8. Kiểm tra quan hệ giữa các field bằng class-level constraint
+## 8. Cross-Field Validation Using Class-Level Constraints
 
-Một số quy tắc liên quan nhiều property, ví dụ `endDate` phải sau `startDate`. Có thể dùng class-level constraint.
+Some rules involve multiple properties, such as `endDate` having to be after `startDate`. You can use a class-level constraint.
 
 Annotation:
 
@@ -435,7 +435,7 @@ public class DateRangeValidator
         if (value == null
                 || value.startDate() == null
                 || value.endDate() == null) {
-            return true; // @NotNull kiểm tra riêng hai field.
+            return true; // @NotNull checks both fields separately.
         }
 
         return !value.endDate().isBefore(value.startDate());
@@ -453,13 +453,13 @@ public record BookingRequest(
 }
 ```
 
-Validator trả `true` khi field null để tránh lặp trách nhiệm với `@NotNull`. Nếu muốn gắn lỗi vào một property cụ thể, có thể dùng `ConstraintValidatorContext` để tạo property node.
+The validator returns `true` when fields are null to avoid duplicating `@NotNull` responsibilities. If you want to attach the error to a specific property, use `ConstraintValidatorContext` to add a property node.
 
-Class-level constraint phù hợp với quy tắc thuần dữ liệu trên object. Nếu quy tắc phụ thuộc trạng thái database, thời điểm giao dịch hoặc quyền của caller, nên chuyển sang domain/application layer.
+Class-level constraints fit pure data rules on an object. If a rule depends on database state, transaction timing, or caller permissions, move it to the domain/application layer.
 
-## 9. Lớp 4: kiểm tra nghiệp vụ trong domain/application service
+## 9. Layer 4: Business Validation in Domain/Application Services
 
-Bean Validation không thể trả lời mọi câu hỏi. Ví dụ request có:
+Bean Validation cannot answer every question. For example, a request contains:
 
 ```json
 {
@@ -468,17 +468,17 @@ Bean Validation không thể trả lời mọi câu hỏi. Ví dụ request có:
 }
 ```
 
-DTO có thể thỏa `@NotBlank` và `@Positive`, nhưng hệ thống vẫn cần kiểm tra:
+The DTO may satisfy `@NotBlank` and `@Positive`, yet the system still needs to verify:
 
-- Sản phẩm `KB-01` có tồn tại và đang được phép bán không?
-- Người gọi có quyền đặt sản phẩm này không?
-- Kho có ít nhất hai sản phẩm không?
-- Đơn hàng hiện tại có còn ở trạng thái cho phép thêm item không?
-- Giá được áp dụng có còn hiệu lực trong thời điểm đặt hàng không?
+- Does product `KB-01` exist and is it currently available for sale?
+- Does the caller have permission to purchase this product?
+- Does the warehouse have at least two items in stock?
+- Is the current order still in a state that allows adding items?
+- Is the applied price still valid at the time of ordering?
 
-Đây là các quy tắc phụ thuộc dữ liệu và trạng thái hệ thống. Đặt chúng trong application service hoặc domain model để có thể kiểm soát transaction và authorization.
+These are rules that depend on system data and state. Place them in an application service or domain model so transactions and authorization can be controlled.
 
-Ví dụ:
+Example:
 
 ```java
 public Order createOrder(CreateOrderRequest request, UserId currentUser) {
@@ -501,27 +501,27 @@ public Order createOrder(CreateOrderRequest request, UserId currentUser) {
 }
 ```
 
-Đoạn code minh họa thứ tự trách nhiệm; việc kiểm tra tồn kho và tạo order cần nằm trong transaction phù hợp hoặc dùng cơ chế reservation/locking để tránh race condition. Một lần đọc tồn kho trước rồi ghi đơn sau không tự bảo đảm còn hàng khi có nhiều request đồng thời.
+The snippet illustrates the order of responsibilities; checking inventory and creating the order must happen within an appropriate transaction or use reservation/locking mechanisms to avoid race conditions. Simply reading inventory beforehand and writing the order afterward does not guarantee stock remains available under concurrent requests.
 
-## 10. Không đưa truy vấn database vào custom deserializer
+## 10. Do Not Put Database Queries Inside Custom Deserializers
 
-Custom deserializer phù hợp để chuyển đổi JSON token thành kiểu Java, ví dụ parse một mã tiền tệ hoặc ngày theo format riêng. Nó thường không phải nơi phù hợp để kiểm tra sản phẩm có tồn tại trong database.
+A custom deserializer is meant for converting JSON tokens into a Java type, such as parsing a currency code or custom date format. It is usually not the right place to query whether a product exists in a database.
 
-Nếu deserializer gọi repository:
+If a deserializer calls a repository:
 
-- Parse JSON trở nên phụ thuộc database và transaction.
-- Một request có thể gây nhiều query trong lúc binding.
-- Unit test cần dựng cả mapper lẫn repository.
-- Lỗi dữ liệu tham chiếu bị trộn với lỗi format/typing.
-- Việc deserialize lại payload trong batch hoặc cache có thể gây side effect ngoài dự kiến.
+- JSON parsing becomes coupled to databases and transactions.
+- A single request can trigger multiple queries during binding.
+- Unit tests have to set up both the mapper and repositories.
+- Reference data errors get mixed with format/typing errors.
+- Re-deserializing payloads in batches or caches can trigger unexpected side effects.
 
-Thay vào đó, deserialize `productCode` thành string hoặc value object, validate hình thức mã, rồi resolve product trong application service. Nếu cần batch, thu thập các mã duy nhất và truy vấn một lần.
+Instead, deserialize `productCode` as a string or value object, validate the code format, and resolve the product in the application service. For batches, collect unique codes and query once.
 
-Một ngoại lệ có thể là custom value type có parser thuần, không truy cập trạng thái bên ngoài, ví dụ `Money`, `PhoneNumber` hoặc `CurrencyCode`. Dù vậy, các quy tắc phụ thuộc vùng/quốc gia hoặc dữ liệu thay đổi vẫn nên được kiểm tra ở tầng nghiệp vụ.
+An exception can be a custom value type with a pure parser that accesses no external state, such as `Money`, `PhoneNumber`, or `CurrencyCode`. Even then, rules depending on regions/countries or mutable data should still be checked at the business layer.
 
-## 11. Một pipeline xử lý thủ công bằng Jackson và Validator
+## 11. A Manual Processing Pipeline with Jackson and Validator
 
-Nếu không dùng framework HTTP tự động binding, có thể thể hiện các bước rõ ràng:
+If you are not using an HTTP framework with automatic binding, you can express the steps explicitly:
 
 ```java
 public final class OrderRequestProcessor {
@@ -539,44 +539,44 @@ public final class OrderRequestProcessor {
     }
 
     public Order handle(String json, UserId currentUser) throws IOException {
-        // Bước 1 + 2: Jackson parse JSON và bind thành DTO.
+        // Steps 1 + 2: Jackson parses JSON and binds it into a DTO.
         CreateOrderRequest request = reader.readValue(json);
 
-        // Bước 3: kiểm tra constraint trên DTO.
+        // Step 3: Check constraints on the DTO.
         Set<ConstraintViolation<CreateOrderRequest>> violations =
                 validator.validate(request);
         if (!violations.isEmpty()) {
             throw new RequestValidationException(violations);
         }
 
-        // Bước 4: kiểm tra quy tắc nghiệp vụ và thực hiện use case.
+        // Step 4: Check business rules and execute the use case.
         return orderService.createOrder(request, currentUser);
     }
 }
 ```
 
-Trong ví dụ, `ObjectReader` thực hiện cả parse và binding trong một lần đọc. Nếu cần báo lỗi syntax riêng với mapping, có thể phân loại exception Jackson hoặc parse bằng Core/Tree trước, nhưng không nhất thiết phải parse toàn bộ body hai lần trong mọi API.
+In this example, `ObjectReader` performs both parsing and binding in a single pass. If you need to report syntax errors separately from mapping errors, you can categorize Jackson exceptions or parse via Core/Tree first, though parsing the entire body twice is not necessary for every API.
 
-Validation không nên bị bỏ qua khi deserialize thành công. Ngược lại, không chạy Bean Validation trên object nếu Jackson đã thất bại và không tạo được DTO.
+Validation should not be skipped when deserialization succeeds. Conversely, do not run Bean Validation on an object if Jackson failed and did not produce a DTO.
 
-## 12. Có cần parse JSON hai lần không?
+## 12. Is It Necessary to Parse JSON Twice?
 
-Không phải lúc nào cũng cần tách parse và binding thành hai lần đọc. `ObjectMapper.readValue()` đã dùng parser để đọc cú pháp và bind token trực tiếp thành target object.
+You do not always need to split parsing and binding into two read passes. `ObjectMapper.readValue()` already uses the parser to read syntax and bind tokens directly into the target object.
 
-Tách hai bước có ích khi:
+Splitting into two steps is useful when:
 
-- Cần kiểm tra root shape trước khi chọn DTO.
-- Cần xử lý JSON động hoặc discriminator bên ngoài schema.
-- Cần lưu/biến đổi cây JSON trước khi bind.
-- Cần trả thông báo lỗi khác nhau cho cú pháp và cấu trúc.
+- You need to inspect the root shape before choosing a DTO.
+- You need to handle dynamic JSON or an out-of-schema discriminator.
+- You need to store or transform the JSON tree before binding.
+- You need to return different error messages for syntax versus structure.
 
-Nhưng parse thành `JsonNode` rồi serialize/parse lại thành DTO có thể tăng CPU và bộ nhớ. Với API có DTO cố định, đọc thẳng bằng `ObjectReader` thường đủ; phân loại lỗi dựa trên exception type và xử lý Bean Validation sau đó.
+However, parsing into `JsonNode` and then serializing/re-parsing into a DTO increases CPU and memory usage. For APIs with fixed DTOs, reading directly with `ObjectReader` is usually sufficient; classify errors based on exception types and run Bean Validation afterward.
 
-Nếu parse tree trước rồi bind từ tree, hãy tránh gọi `readValue()` lần nữa trên raw body; dùng `treeToValue()` hoặc `convertValue()` khi phù hợp. `convertValue()` không thay thế hoàn toàn một lần parse JSON từ bên ngoài và không nên được dùng như một bước validation nghiệp vụ.
+If you parse a tree first and bind from the tree, avoid calling `readValue()` again on the raw body; use `treeToValue()` or `convertValue()` when appropriate. `convertValue()` does not fully replace parsing external JSON and should not be used as a business validation step.
 
-## 13. Kiểm tra cấu trúc object và array rõ ràng
+## 13. Checking Object and Array Structures Explicitly
 
-Một số API cần phân biệt root object, array hoặc scalar. Với tree model:
+Some APIs need to distinguish root objects, arrays, or scalars. With the tree model:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -591,19 +591,19 @@ if (lines == null || !lines.isArray()) {
 }
 ```
 
-Đây là structural validation ở ranh giới JSON. Sau đó, từng phần tử vẫn cần được kiểm tra kiểu và constraint. Nếu DTO khai báo `List<OrderLineRequest>`, Jackson có thể thực hiện phần lớn kiểm tra cấu trúc/kiểu tự động.
+This is structural validation at the JSON boundary. Afterward, each element still needs type and constraint checking. If a DTO declares `List<OrderLineRequest>`, Jackson handles most structural/type checks automatically.
 
-Không nên dùng `path()` rồi gọi `asInt()` mà không kiểm tra node type nếu contract yêu cầu number nghiêm ngặt. Các accessor coercive như `asInt()` có thể trả default hoặc chuyển đổi giá trị; hãy kiểm tra `isInt()`/`isNumber()` và phạm vi giá trị khi cần.
+Do not call `path()` followed by `asInt()` without checking node types if the contract strictly requires a number. Coercive accessors like `asInt()` can return defaults or convert values; check `isInt()`/`isNumber()` and value ranges when needed.
 
-## 14. Missing, null và default value là ba trạng thái khác nhau
+## 14. Missing, Null, and Default Value Are Three Distinct States
 
-Một field có thể:
+A field can:
 
-1. Không xuất hiện trong JSON.
-2. Xuất hiện với JSON `null`.
-3. Xuất hiện với một giá trị cụ thể.
+1. Be absent in JSON.
+2. Appear with JSON `null`.
+3. Appear with a specific value.
 
-Ví dụ:
+Examples:
 
 ```json
 {}
@@ -617,53 +617,53 @@ Ví dụ:
 {"quantity":0}
 ```
 
-Với `Integer quantity`, Jackson thường để null cho trường hợp field thiếu hoặc explicit null, nếu không có creator/default/custom handling khác. Với primitive `int`, field thiếu có thể giữ giá trị mặc định `0`; explicit null có thể được xử lý theo `FAIL_ON_NULL_FOR_PRIMITIVES` và cấu hình coercion.
+With `Integer quantity`, Jackson normally leaves null for both missing fields and explicit null unless another creator/default/custom handling applies. With primitive `int`, a missing field may retain the default `0`; explicit null may be handled according to `FAIL_ON_NULL_FOR_PRIMITIVES` and coercion settings.
 
-Nếu API cần phân biệt “không gửi field” với “gửi null để xóa giá trị”, DTO thông thường có thể chưa đủ. Có thể dùng wrapper ba trạng thái, custom deserializer, `JsonNode`/`Optional` theo thiết kế riêng hoặc một kiểu `PatchField<T>` biểu diễn `ABSENT`, `NULL`, `VALUE`.
+If the API needs to distinguish "field not sent" from "null sent to clear a value", a plain DTO may be insufficient. You can use a tri-state wrapper, custom deserializer, `JsonNode`/`Optional` by custom design, or a `PatchField<T>` type representing `ABSENT`, `NULL`, `VALUE`.
 
-Không nên tự động coi `null` là giá trị mặc định nếu điều đó có thể ghi đè dữ liệu hiện tại ngoài ý muốn.
+Do not automatically treat `null` as a default value if doing so could unintentionally overwrite existing data.
 
-## 15. Kiểm tra cú pháp, mapping và Bean Validation bằng các lỗi khác nhau
+## 15. Distinguishing Syntax, Mapping, and Bean Validation with Different Errors
 
-Ví dụ các payload:
+Example payloads:
 
-**A. JSON syntax sai:**
+**A. Invalid JSON syntax:**
 
 ```text
 {"quantity": 2,
 ```
 
-Parser không thể hoàn tất object. Đây là parse error.
+The parser cannot complete the object. This is a parse error.
 
-**B. JSON hợp lệ nhưng sai kiểu:**
+**B. Valid JSON but wrong type:**
 
 ```json
 {"quantity":{"value":2}}
 ```
 
-JSON parse được, nhưng object không thể ánh xạ thành `Integer`. Đây là mapping error.
+The JSON parses, but an object cannot map to `Integer`. This is a mapping error.
 
-**C. JSON hợp lệ, ánh xạ thành công nhưng vi phạm constraint:**
+**C. Valid JSON, mapping succeeds, but violates a constraint:**
 
 ```json
 {"quantity":-2}
 ```
 
-Jackson tạo `Integer(-2)`. `@Positive` từ chối giá trị. Đây là validation error.
+Jackson produces `Integer(-2)`. `@Positive` rejects the value. This is a validation error.
 
-**D. Dữ liệu thỏa constraint nhưng sai nghiệp vụ:**
+**D. Data satisfies constraints but violates business rules:**
 
 ```json
 {"productCode":"KB-01","quantity":2}
 ```
 
-Mã sản phẩm hợp lệ về hình thức và số lượng dương, nhưng sản phẩm có thể đã ngừng bán hoặc không đủ tồn kho. Đây là business rule violation.
+The product code format is valid and quantity is positive, yet the product may be discontinued or out of stock. This is a business rule violation.
 
-Phân loại đúng giúp API trả mã lỗi và thông điệp có ý nghĩa, đồng thời giúp log và metric không gộp mọi lỗi vào một nhóm “bad request” không rõ nguyên nhân.
+Proper classification helps the API return meaningful error codes and messages, while keeping logs and metrics from lumping every error into an opaque "bad request" bucket.
 
-## 16. Thiết kế lỗi đầu vào nhất quán
+## 16. Designing Consistent Input Error Responses
 
-Có thể chuẩn hóa lỗi thành một cấu trúc response chung:
+Errors can be standardized into a common response structure:
 
 ```json
 {
@@ -679,23 +679,23 @@ Có thể chuẩn hóa lỗi thành một cấu trúc response chung:
 }
 ```
 
-Các nhóm lỗi có thể được ánh xạ như sau:
+Error groups can be mapped as follows:
 
-| Lỗi nội bộ | Mã API gợi ý | HTTP thường dùng |
+| Internal Error | Suggested API Code | Common HTTP Status |
 |---|---|---|
 | JSON parse error | `MALFORMED_JSON` | 400 Bad Request |
-| Jackson mapping/type error | `INVALID_FIELD_TYPE` hoặc `INVALID_REQUEST_FORMAT` | 400 Bad Request |
-| Bean Validation violation | `VALIDATION_FAILED` | 400 hoặc 422 theo API contract |
-| Business rule violation | Mã nghiệp vụ cụ thể, ví dụ `INSUFFICIENT_STOCK` | 409, 422 hoặc mã phù hợp contract |
+| Jackson mapping/type error | `INVALID_FIELD_TYPE` or `INVALID_REQUEST_FORMAT` | 400 Bad Request |
+| Bean Validation violation | `VALIDATION_FAILED` | 400 or 422 per API contract |
+| Business rule violation | Specific business code, e.g. `INSUFFICIENT_STOCK` | 409, 422, or status matching contract |
 | Authentication/authorization failure | `UNAUTHENTICATED` / `FORBIDDEN` | 401 / 403 |
 
-HTTP status phải nhất quán với contract của API. Một số hệ thống dùng 400 cho mọi request invalid; hệ thống khác phân biệt 400 và 422. Điều quan trọng là client có thể nhận diện loại lỗi và biết có nên sửa payload, xác thực lại hay thử lại sau.
+HTTP status codes must be consistent with the API contract. Some systems use 400 for all invalid requests; others distinguish 400 and 422. What matters is that clients can identify the error category and know whether to fix the payload, re-authenticate, or retry later.
 
-Không trả stack trace, tên class nội bộ, SQL hoặc raw payload nhạy cảm trong error response.
+Never expose stack traces, internal class names, SQL, or sensitive raw payloads in error responses.
 
-## 17. Ví dụ Spring MVC: Jackson binding trước, Bean Validation sau
+## 17. Spring MVC Example: Jackson Binding First, Bean Validation Second
 
-Trong Spring MVC, `@RequestBody` thường được xử lý bởi Jackson HTTP message converter; `@Valid` yêu cầu Bean Validation kiểm tra object sau khi deserialize thành công.
+In Spring MVC, `@RequestBody` is typically handled by the Jackson HTTP message converter; `@Valid` asks Bean Validation to check the object after successful deserialization.
 
 DTO:
 
@@ -727,19 +727,19 @@ public class OrderController {
 }
 ```
 
-Thứ tự xảy ra:
+Execution order:
 
-1. HTTP converter đọc body và dùng Jackson deserialize thành `CreateOrderRequest`.
-2. Nếu JSON sai cú pháp hoặc sai kiểu, converter ném lỗi và controller method không được gọi.
-3. Nếu deserialize thành công, Spring chạy Bean Validation do `@Valid` yêu cầu.
-4. Nếu constraint thất bại, Spring thường ném `MethodArgumentNotValidException` và không gọi method controller.
-5. Nếu DTO hợp lệ, controller gọi service; service tiếp tục kiểm tra nghiệp vụ và quyền.
+1. The HTTP converter reads the body and uses Jackson to deserialize it into `CreateOrderRequest`.
+2. If the JSON has syntax or type errors, the converter throws an error and the controller method is not called.
+3. If deserialization succeeds, Spring runs Bean Validation requested by `@Valid`.
+4. If constraints fail, Spring typically throws `MethodArgumentNotValidException` and does not call the controller method.
+5. If the DTO is valid, the controller invokes the service; the service then checks business rules and permissions.
 
-Trong Spring Boot, cần dependency Bean Validation implementation phù hợp, thường là starter validation. Chỉ thêm annotation mà không có provider thì validation có thể không được thực thi.
+In Spring Boot, you need the appropriate Bean Validation implementation dependency, usually the validation starter. Adding annotations alone without a provider means validation may not run.
 
-## 18. Xử lý riêng lỗi Jackson và lỗi Bean Validation trong Spring
+## 18. Handling Jackson Errors and Bean Validation Errors Separately in Spring
 
-Có thể dùng `@RestControllerAdvice` để chuẩn hóa response:
+You can use `@RestControllerAdvice` to standardize responses:
 
 ```java
 @RestControllerAdvice
@@ -777,15 +777,15 @@ public class ApiExceptionHandler {
 }
 ```
 
-`HttpMessageNotReadableException` có thể bao lỗi parse JSON, lỗi mapping, lỗi format hoặc lỗi đọc body khác; nếu cần phân loại sâu hơn, kiểm tra cause chain có kiểm soát và ánh xạ các subtype Jackson phù hợp. Không giả định mọi lỗi trong wrapper exception đều là syntax error.
+`HttpMessageNotReadableException` can wrap JSON parse errors, mapping errors, format errors, or other body-reading errors; if you need finer classification, inspect the cause chain carefully and map appropriate Jackson subtypes. Do not assume every error inside the wrapper exception is a syntax error.
 
-`MethodArgumentNotValidException` đại diện cho lỗi Bean Validation trên argument được đánh dấu `@Valid`. Nếu dùng method validation hoặc validate service method qua `@Validated`, có thể gặp `ConstraintViolationException` hoặc exception theo framework version.
+`MethodArgumentNotValidException` represents Bean Validation errors on an argument marked `@Valid`. If using method validation or validating service methods via `@Validated`, you may encounter `ConstraintViolationException` or framework-version-specific exceptions.
 
-Hãy giữ error response ổn định, không phụ thuộc toàn bộ message nội bộ của Jackson vì wording có thể thay đổi giữa version.
+Keep error responses stable and avoid relying on full internal Jackson messages, as wording may change across versions.
 
-## 19. Kiểm tra nghiệp vụ và lỗi xung đột trạng thái
+## 19. Business Validation and State Conflict Errors
 
-Business validation thường phụ thuộc dữ liệu hiện tại. Ví dụ:
+Business validation typically depends on current data. Example:
 
 ```java
 public OrderResponse create(CreateOrderRequest request, String username) {
@@ -804,13 +804,13 @@ public OrderResponse create(CreateOrderRequest request, String username) {
 }
 ```
 
-Các lỗi `ProductNotFoundException`, `ProductUnavailableException` hoặc lỗi tồn kho không phải `JsonMappingException`. Chúng mô tả trạng thái nghiệp vụ và nên có mã lỗi riêng.
+`ProductNotFoundException`, `ProductUnavailableException`, or inventory errors are not `JsonMappingException`. They describe business state and should have dedicated error codes.
 
-Nếu trạng thái có thể thay đổi đồng thời, validation và hành động cần được thực hiện trong transaction hoặc qua cơ chế atomic phù hợp. Không nên kiểm tra một điều kiện ở controller rồi giả định nó vẫn đúng khi service ghi dữ liệu sau đó.
+If state can change concurrently, validation and action must execute within a transaction or via an appropriate atomic mechanism. You should not check a condition in the controller and assume it still holds when the service writes data later.
 
-## 20. Dùng Bean Validation group khi có nhiều giai đoạn kiểm tra DTO
+## 20. Using Bean Validation Groups for Multi-Stage DTO Validation
 
-Một DTO có thể được dùng ở nhiều bước với constraint khác nhau. Bean Validation groups cho phép chia nhóm:
+A single DTO may be used across multiple steps with different constraints. Bean Validation groups allow separating them:
 
 ```java
 public interface CreateChecks {}
@@ -825,22 +825,22 @@ public class AccountRequest {
     @NotBlank(groups = {CreateChecks.class, UpdateChecks.class})
     private String username;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Gọi validation theo nhóm:
+Invoke validation by group:
 
 ```java
 validator.validate(request, CreateChecks.class);
 validator.validate(request, UpdateChecks.class);
 ```
 
-Group giúp phân biệt constraint theo use case, nhưng không nên biến DTO thành một model dùng cho mọi endpoint nếu contract quá khác nhau. DTO riêng thường rõ ràng hơn khi create/update có ý nghĩa field khác nhau, đặc biệt với missing/null semantics.
+Groups help distinguish constraints by use case, but you should not turn one DTO into a universal model for every endpoint if contracts differ significantly. Separate DTOs are usually clearer when create and update have different field semantics, especially for missing/null handling.
 
-## 21. Constraint tùy chỉnh không nên phụ thuộc trạng thái thay đổi nếu có thể tránh
+## 21. Custom Constraints Should Not Depend on Mutable State When Avoidable
 
-Có thể tạo custom `ConstraintValidator` cho quy tắc định dạng, ví dụ mã sản phẩm theo pattern:
+You can create a custom `ConstraintValidator` for format rules, such as a product code pattern:
 
 ```java
 @Target({ElementType.FIELD, ElementType.PARAMETER})
@@ -866,15 +866,15 @@ public class ProductCodeValidator
 }
 ```
 
-Validator trên chỉ kiểm tra format. Nó không hỏi database mã sản phẩm có tồn tại hay không. Quy tắc “mã phải có format hợp lệ” ổn định và thuần dữ liệu; quy tắc “sản phẩm đang active và thuộc tenant của user” phụ thuộc trạng thái hệ thống và nên nằm ở service.
+This validator only checks format. It does not query the database to check whether the product code exists. The rule "code must have a valid format" is stable and pure data; the rule "product is active and belongs to the user's tenant" depends on system state and belongs in the service.
 
-Nếu custom validator cần dependency injection hoặc repository, kiểm soát lifecycle/provider rõ ràng và tránh query riêng cho từng phần tử collection. Với nhiều mã, batch lookup ở service thường hiệu quả hơn.
+If a custom validator requires dependency injection or a repository, control the lifecycle/provider carefully and avoid issuing a separate query per collection element. For multiple codes, batch lookup in the service is usually more efficient.
 
-## 22. Kiểm thử từng lớp độc lập
+## 22. Testing Each Layer Independently
 
-Để biết lỗi thuộc lớp nào, hãy viết test tập trung cho từng giai đoạn.
+To pinpoint which layer produces an error, write focused tests for each stage.
 
-### 22.1. Test cú pháp và document framing
+### 22.1. Testing syntax and document framing
 
 ```java
 @Test
@@ -894,9 +894,9 @@ void rejectsTrailingRootValue() {
 }
 ```
 
-Test thứ hai cần `strictReader` bật `FAIL_ON_TRAILING_TOKENS`.
+The second test requires `strictReader` with `FAIL_ON_TRAILING_TOKENS` enabled.
 
-### 22.2. Test mapping type
+### 22.2. Testing type mapping
 
 ```java
 @Test
@@ -908,9 +908,9 @@ void rejectsObjectWhereIntegerIsExpected() {
 }
 ```
 
-Test này không nên phụ thuộc vào Bean Validation vì DTO chưa được tạo thành công.
+This test should not depend on Bean Validation because the DTO was never created.
 
-### 22.3. Test Bean Validation
+### 22.3. Testing Bean Validation
 
 ```java
 @Test
@@ -927,9 +927,9 @@ void rejectsNonPositiveQuantity() throws Exception {
 }
 ```
 
-Jackson thành công; validator thất bại. Test này chứng minh hai lớp có thể cho kết quả khác nhau trên cùng payload.
+Jackson succeeds; the validator fails. This test demonstrates that the two layers can produce different outcomes on the same payload.
 
-### 22.4. Test business rule
+### 22.4. Testing business rules
 
 ```java
 @Test
@@ -943,42 +943,42 @@ void rejectsOrderWhenInventoryIsInsufficient() {
 }
 ```
 
-Đây là test application/domain service. Không cần dựng JSON parser vì mục tiêu là xác nhận quy tắc tồn kho sau khi request đã được chuyển thành DTO.
+This is an application/domain service test. There is no need to set up a JSON parser because the goal is verifying the inventory rule after the request has already become a DTO.
 
-## 23. Test tích hợp toàn pipeline
+## 23. Full-Pipeline Integration Testing
 
-Sau unit test từng lớp, cần một số integration test đi qua ranh giới thật:
+After unit testing each layer, include integration tests that exercise the real boundary:
 
-- Body malformed trả lỗi parse/bad request.
-- JSON đúng cú pháp nhưng sai kiểu trả lỗi mapping.
-- DTO ánh xạ được nhưng vi phạm `@NotBlank`/`@Positive` trả lỗi validation.
-- DTO hợp lệ nhưng thiếu quyền hoặc không đủ tồn kho trả lỗi nghiệp vụ tương ứng.
-- Request hợp lệ đi qua tất cả bước và tạo kết quả đúng.
+- Malformed body returns a parse/bad-request error.
+- Syntactically valid JSON with wrong type returns a mapping error.
+- Mapped DTO violating `@NotBlank`/`@Positive` returns a validation error.
+- Valid DTO lacking permission or sufficient stock returns the corresponding business error.
+- Valid request passes all steps and produces the expected result.
 
-Với Spring, có thể dùng `MockMvc` hoặc `WebTestClient` để đi qua HTTP converter, Bean Validation và exception handler. Test chỉ gọi method controller trực tiếp sẽ bỏ qua một phần pipeline HTTP.
+With Spring, you can use `MockMvc` or `WebTestClient` to pass through the HTTP converter, Bean Validation, and exception handler. Tests that call controller methods directly bypass part of the HTTP pipeline.
 
-Một test matrix ví dụ:
+Example test matrix:
 
-| Payload / trạng thái | Parse | Mapping | Bean Validation | Business | Kết quả |
+| Payload / State | Parse | Mapping | Bean Validation | Business | Result |
 |---|---|---|---|---|---|
-| JSON thiếu dấu `}` | Fail | Chưa chạy | Chưa chạy | Chưa chạy | 400 malformed body |
-| `quantity` là object | Pass syntax | Fail | Chưa chạy | Chưa chạy | 400 invalid type |
-| `quantity = -1` | Pass | Pass | Fail | Chưa chạy | Validation error |
-| `quantity = 2`, tồn kho = 1 | Pass | Pass | Pass | Fail | Insufficient stock |
-| `quantity = 2`, đủ hàng, có quyền | Pass | Pass | Pass | Pass | Tạo đơn |
+| JSON missing `}` | Fail | Not run | Not run | Not run | 400 malformed body |
+| `quantity` is an object | Pass syntax | Fail | Not run | Not run | 400 invalid type |
+| `quantity = -1` | Pass | Pass | Fail | Not run | Validation error |
+| `quantity = 2`, stock = 1 | Pass | Pass | Pass | Fail | Insufficient stock |
+| `quantity = 2`, in stock, authorized | Pass | Pass | Pass | Pass | Order created |
 
-## 24. Không biến mọi lỗi thành cùng một thông báo
+## 24. Do Not Turn Every Error Into the Same Message
 
-Nếu mọi lỗi đều trả `"Invalid JSON"`, client khó biết cách sửa request:
+If every error returns `"Invalid JSON"`, clients struggle to know how to fix the request:
 
-- JSON malformed cần sửa dấu ngoặc/dấu nháy.
-- Sai kiểu cần gửi đúng JSON token type.
-- Constraint violation cần sửa giá trị.
-- Business conflict có thể cần chọn sản phẩm khác hoặc thử lại sau.
+- Malformed JSON needs braces/quotes fixed.
+- Type mismatch needs the correct JSON token type.
+- Constraint violations need corrected values.
+- Business conflicts may require choosing another product or retrying later.
 
-Hãy dùng error code ổn định và field path khi có thể. Không nhất thiết phải tiết lộ chi tiết implementation của Jackson; có thể chuyển lỗi kỹ thuật thành thông báo API rõ ràng.
+Use stable error codes and field paths whenever possible. You do not need to expose Jackson implementation details; translate technical errors into clear API messages.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -993,7 +993,7 @@ Ví dụ response:
 }
 ```
 
-Với lỗi nghiệp vụ:
+For business errors:
 
 ```json
 {
@@ -1003,40 +1003,40 @@ Với lỗi nghiệp vụ:
 }
 ```
 
-Thông điệp không nên chứa thông tin nội bộ như số tồn kho chính xác nếu chính sách không cho phép tiết lộ.
+Messages should not reveal internal information such as exact stock counts if policy forbids disclosing them.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Problem | Better Approach |
 |---|---|---|
-| Coi deserialize thành công là request hợp lệ | DTO có thể chứa null, chuỗi rỗng hoặc số âm | Chạy Bean Validation sau binding |
-| Đưa kiểm tra database vào deserializer | Binding phụ thuộc hạ tầng, dễ tạo N+1 query | Resolve tham chiếu ở application service |
-| Dùng `@NotNull` để kiểm tra JSON syntax | Constraint chỉ chạy sau khi object được tạo | Để Jackson parser xử lý cú pháp |
-| Dùng `readTree()` và gọi `asInt()` không kiểm tra type | Có thể chấp nhận/coerce input sai kiểu | Kiểm tra node type hoặc bind DTO strict |
-| Tắt unknown-property toàn cục | Che typo và thay đổi contract ở mọi endpoint | Dùng reader/DTO riêng theo use case |
-| Bỏ qua missing/null distinction | Có thể vô tình xóa hoặc ghi đè dữ liệu | Dùng DTO patch ba trạng thái khi cần |
-| Đưa mọi rule vào custom deserializer | Trộn parse, binding, validation và nghiệp vụ | Phân tầng theo trách nhiệm |
-| Trả stack trace hoặc raw body trong lỗi | Có thể lộ dữ liệu nhạy cảm | Chuẩn hóa error response và redact log |
-| Chỉ test unit mapper tự tạo | Không phản ánh mapper/framework production | Có integration test qua converter thật |
-| Không giới hạn kích thước/depth JSON | Có thể bị tiêu tốn CPU/RAM bất thường | Giới hạn HTTP body và parser constraints |
+| Treating successful deserialization as a valid request | DTO may hold null, empty strings, or negative numbers | Run Bean Validation after binding |
+| Putting database queries inside deserializers | Binding depends on infrastructure and easily causes N+1 queries | Resolve references in the application service |
+| Using `@NotNull` to check JSON syntax | Constraints only run after object creation | Let the Jackson parser handle syntax |
+| Using `readTree()` and `asInt()` without checking type | May accept/coerce wrong input types | Check node types or bind a strict DTO |
+| Disabling unknown-property failure globally | Hides typos and alters contracts on all endpoints | Use dedicated readers/DTOs per use case |
+| Ignoring missing/null distinction | Can accidentally delete or overwrite data | Use a tri-state patch DTO when needed |
+| Putting every rule in a custom deserializer | Mixes parsing, binding, validation, and business logic | Separate layers by responsibility |
+| Returning stack traces or raw bodies in errors | Can leak sensitive data | Standardize error responses and redact logs |
+| Testing only with a self-created unit mapper | Does not reflect production mapper/framework config | Add integration tests via the real converter |
+| Not limiting JSON size/depth | Can cause excessive CPU/RAM consumption | Limit HTTP body size and parser constraints |
 
-## 26. Quy trình triển khai đề xuất
+## 26. Recommended Implementation Workflow
 
-Khi xây dựng một endpoint nhận JSON, có thể thực hiện theo trình tự:
+When building an endpoint that accepts JSON, follow this sequence:
 
-1. Định nghĩa DTO input và kiểu Java phản ánh đúng JSON contract.
-2. Quy định strict/tolerant behavior cho unknown fields, trailing tokens, duplicate keys và coercion.
-3. Cấu hình Jackson module, format và subtype allowlist cần thiết.
-4. Giới hạn request body, độ sâu lồng nhau, độ dài string/number theo nhu cầu.
-5. Deserialize vào DTO bằng mapper/reader được cấu hình đúng.
-6. Chạy Bean Validation cho required, length, range, format và nested object.
-7. Chạy domain/application validation cho quyền, trạng thái, dữ liệu tham chiếu và invariant.
-8. Thực hiện thay đổi trong transaction hoặc cơ chế atomic thích hợp.
-9. Chuẩn hóa lỗi theo lớp để client hiểu cần sửa payload hay xử lý xung đột.
-10. Test riêng từng lớp và test tích hợp qua pipeline thật.
+1. Define input DTOs and Java types accurately reflecting the JSON contract.
+2. Specify strict/tolerant behavior for unknown fields, trailing tokens, duplicate keys, and coercion.
+3. Configure necessary Jackson modules, formats, and subtype allowlists.
+4. Limit request body size, nesting depth, and string/number lengths as needed.
+5. Deserialize into the DTO using a properly configured mapper/reader.
+6. Run Bean Validation for requiredness, length, range, format, and nested objects.
+7. Run domain/application validation for permissions, state, reference data, and invariants.
+8. Perform state changes inside an appropriate transaction or atomic mechanism.
+9. Standardize errors by layer so clients know whether to fix the payload or handle a conflict.
+10. Test each layer individually and run integration tests through the real pipeline.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-Kiểm tra cú pháp JSON, ánh xạ kiểu và kiểm tra nghiệp vụ là ba trách nhiệm khác nhau; Bean Validation thường là lớp ràng buộc dữ liệu nằm giữa mapping và domain rule. Jackson xác nhận token JSON hợp lệ và chuyển chúng thành Java type theo cấu hình. Bean Validation kiểm tra giá trị của object đã tạo. Domain/application service kiểm tra quy tắc phụ thuộc quyền, trạng thái và dữ liệu hệ thống.
+JSON syntax checking, type mapping, and business validation are three distinct responsibilities; Bean Validation typically serves as the data-constraint layer between mapping and domain rules. Jackson verifies valid JSON tokens and converts them into Java types according to configuration. Bean Validation checks values on the constructed object. Domain/application services check rules that depend on permissions, state, and system data.
 
-Hãy để mỗi lớp xử lý loại lỗi mà nó hiểu rõ nhất. Cấu hình Jackson tường minh cho syntax/framing và type binding; dùng DTO cùng Bean Validation cho constraint; dùng domain/service cho quy tắc nghiệp vụ. Kiểm thử độc lập từng lớp rồi kiểm thử tích hợp toàn pipeline sẽ giúp lỗi được phân loại chính xác, contract dễ bảo trì và logic nghiệp vụ không bị trộn vào quá trình parse JSON.
+Let each layer handle the category of errors it understands best. Configure Jackson explicitly for syntax/framing and type binding; use DTOs with Bean Validation for constraints; use domain/services for business rules. Testing each layer independently and then running full-pipeline integration tests keeps error classification accurate, contracts maintainable, and business logic cleanly separated from JSON parsing.

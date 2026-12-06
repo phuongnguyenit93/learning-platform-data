@@ -1,46 +1,46 @@
-# Phân biệt xử lý null, giá trị thiếu và dữ liệu sai kiểu
+# Distinguishing Handling of Null, Missing Values, and Wrong-Type Data
 
-## 1. Ba trạng thái đầu vào khác nhau
+## 1. Three Distinct Input States
 
-Khi Jackson đọc JSON vào một đối tượng Java, ba tình huống thường bị nhầm lẫn:
+When Jackson reads JSON into a Java object, three situations are often confused:
 
-1. **Giá trị null tường minh:** property có mặt trong JSON và giá trị là null.
-2. **Giá trị bị thiếu:** property hoàn toàn không xuất hiện trong JSON.
-3. **Dữ liệu sai kiểu:** property có mặt nhưng giá trị không phù hợp với kiểu mà ứng dụng mong đợi.
+1. **Explicit null value:** the property is present in JSON and its value is null.
+2. **Missing value:** the property does not appear in JSON at all.
+3. **Wrong-type data:** the property is present, but its value does not match the type the application expects.
 
-Ví dụ, với property quantity:
+For example, with a quantity property:
 
 ~~~json
 {}
 ~~~
 
-Property quantity bị thiếu.
+The quantity property is missing.
 
 ~~~json
 {"quantity": null}
 ~~~
 
-Property quantity có mặt với giá trị JSON null.
+The quantity property is present with a JSON null value.
 
 ~~~json
 {"quantity": "twelve"}
 ~~~
 
-Property quantity có mặt nhưng mang kiểu string, trong khi ứng dụng có thể mong đợi một số nguyên.
+The quantity property is present with a string type, while the application expects an integer.
 
-Ba trạng thái này thường có ý nghĩa nghiệp vụ khác nhau. Trong một request cập nhật một phần:
+These three states often carry different business meanings. In a partial update request:
 
-- Thiếu trường có thể có nghĩa là giữ nguyên giá trị hiện tại.
-- Null có thể có nghĩa là xóa giá trị hoặc đặt trạng thái chưa biết.
-- Giá trị sai kiểu thường là dữ liệu không hợp lệ và cần báo lỗi.
+- A missing field may mean keeping the current value unchanged.
+- Null may mean clearing the value or setting an unknown state.
+- A wrong-type value is usually invalid data and should raise an error.
 
-Một custom deserializer cần tôn trọng sự khác biệt này. Điểm quan trọng là Jackson không xử lý cả ba trạng thái bằng cùng một lời gọi deserialize().
+A custom deserializer needs to respect this distinction. Importantly, Jackson does not handle all three states through the same deserialize() call.
 
-## 2. Jackson xử lý JSON null qua null value provider
+## 2. Jackson Handles JSON Null via the Null Value Provider
 
-Trong quá trình deserialization, khi parser gặp token JSON null, Jackson thường không gọi phương thức deserialize() của custom deserializer như với một giá trị không null. Thay vào đó, null được xử lý thông qua cơ chế null value provider của property, thường lấy giá trị từ phương thức getNullValue() của deserializer.
+During deserialization, when the parser encounters a JSON null token, Jackson normally does not invoke the custom deserializer's deserialize() method as it does for a non-null value. Instead, null is handled through the property's null value provider, typically obtaining the value from the deserializer's getNullValue() method.
 
-Ví dụ, custom deserializer:
+For example, a custom deserializer:
 
 ~~~java
 public class StrictIntegerDeserializer
@@ -55,21 +55,21 @@ public class StrictIntegerDeserializer
             JsonParser parser,
             DeserializationContext context
     ) throws IOException {
-        // Xử lý token không null.
+        // Handle non-null tokens.
         return parser.getIntValue();
     }
 }
 ~~~
 
-Nếu JSON có:
+If the JSON contains:
 
 ~~~json
 {"quantity": null}
 ~~~
 
-không nên giả định đoạn code trong deserialize() sẽ nhận token VALUE_NULL. Với cách xử lý mặc định, Jackson hỏi deserializer giá trị null bằng getNullValue(context). Phương thức này mặc định trả về Java null trong nhiều deserializer.
+do not assume the code inside deserialize() will receive the VALUE_NULL token. Under default handling, Jackson asks the deserializer for the null value via getNullValue(context). This method returns Java null by default in many deserializers.
 
-Có thể override rõ ràng:
+You can override it explicitly:
 
 ~~~java
 @Override
@@ -79,19 +79,19 @@ public Integer getNullValue(DeserializationContext context)
 }
 ~~~
 
-Khi property là wrapper Integer, Jackson có thể gán giá trị null này vào property. Nếu muốn null được chuyển thành một giá trị đặc biệt, có thể trả về giá trị đó từ getNullValue(), nhưng chỉ nên làm khi hợp đồng dữ liệu định nghĩa rõ ý nghĩa thay thế.
+When the property is an Integer wrapper, Jackson can assign this null value to the property. If you want null converted into a special value, you can return that value from getNullValue(), but only when the data contract clearly defines that replacement meaning.
 
-Ví dụ, chuyển null thành 0 có thể làm mất khác biệt giữa “client gửi null” và “client gửi số 0”. Không nên chọn giá trị thay thế chỉ để tránh null nếu hai trạng thái có ý nghĩa khác nhau.
+For example, turning null into 0 can erase the difference between "the client sent null" and "the client sent 0". Do not choose a substitute value solely to avoid null if the two states have different meanings.
 
-## 3. Thuộc tính bị thiếu không tạo ra token JSON
+## 3. A Missing Property Produces No JSON Token
 
-Một property bị thiếu không có token tương ứng trong luồng JSON. Với bean mutable được tạo bằng constructor không tham số, Jackson thường chỉ gán property khi nó xuất hiện trong tài liệu. Nếu property không xuất hiện:
+A missing property has no corresponding token in the JSON stream. For a mutable bean created with a no-arg constructor, Jackson typically sets a property only when it appears in the document. If a property does not appear:
 
-- Setter thường không được gọi.
-- Field không được cập nhật bởi quá trình binding.
-- Giá trị do field initializer hoặc constructor thiết lập được giữ lại.
+- The setter is normally not called.
+- The field is not updated by binding.
+- Any value set by a field initializer or constructor is preserved.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Settings {
@@ -107,35 +107,35 @@ public class Settings {
 }
 ~~~
 
-Với JSON:
+With JSON:
 
 ~~~json
 {}
 ~~~
 
-pageSize vẫn là 20 vì Jackson không nhận được property để gọi setter.
+pageSize remains 20 because Jackson receives no property for which to call the setter.
 
-Với JSON:
+With JSON:
 
 ~~~json
 {"pageSize": null}
 ~~~
 
-Jackson xử lý null theo null policy của property. Với hành vi mặc định thông thường, setter được gọi với Java null và giá trị initializer 20 bị thay thế.
+Jackson processes null according to the property's null policy. Under typical default behavior, the setter is called with Java null and the initializer value 20 is replaced.
 
-Với JSON:
+With JSON:
 
 ~~~json
 {"pageSize": 50}
 ~~~
 
-setter được gọi với 50.
+the setter is called with 50.
 
-Như vậy, initializer có thể giúp biểu diễn giá trị mặc định cho property bị thiếu, còn null tường minh vẫn có thể thay thế giá trị đó.
+Thus, an initializer can represent the default value for a missing property, while explicit null can still replace that value.
 
-## 4. Ví dụ đầy đủ: phân biệt missing, null và số nguyên hợp lệ
+## 4. Full Example: Distinguishing Missing, Null, and Valid Integer
 
-Custom deserializer sau chỉ chấp nhận JSON integer token. Nó không chấp nhận chuỗi số, số thập phân, boolean, object hoặc array:
+The following custom deserializer accepts only JSON integer tokens. It rejects numeric strings, decimals, booleans, objects, and arrays:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonParser;
@@ -159,7 +159,7 @@ public class StrictIntegerDeserializer
             DeserializationContext context
     ) throws IOException {
         if (parser.currentToken() == JsonToken.VALUE_NUMBER_INT) {
-            // getIntValue() cũng kiểm tra nếu số vượt miền int.
+            // getIntValue() also checks if the number exceeds int range.
             return parser.getIntValue();
         }
 
@@ -176,7 +176,7 @@ public class StrictIntegerDeserializer
 }
 ~~~
 
-Áp dụng deserializer cho một bean:
+Applying the deserializer to a bean:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -198,52 +198,52 @@ public class QuantityRequest {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-| JSON | Hành vi | Giá trị quantity sau khi đọc |
+| JSON | Behavior | quantity Value After Reading |
 |---|---|---:|
-| {} | Setter không được gọi; giữ initializer | 10 |
-| {"quantity": null} | Null handler trả về Java null; setter nhận null | null |
-| {"quantity": 25} | Custom deserializer đọc integer token | 25 |
-| {"quantity": "25"} | Custom deserializer từ chối string token | Lỗi mapping |
-| {"quantity": 25.5} | Custom deserializer từ chối floating-point token | Lỗi mapping |
-| {"quantity": true} | Custom deserializer từ chối boolean token | Lỗi mapping |
+| {} | Setter not called; initializer kept | 10 |
+| {"quantity": null} | Null handler returns Java null; setter receives null | null |
+| {"quantity": 25} | Custom deserializer reads integer token | 25 |
+| {"quantity": "25"} | Custom deserializer rejects string token | Mapping error |
+| {"quantity": 25.5} | Custom deserializer rejects floating-point token | Mapping error |
+| {"quantity": true} | Custom deserializer rejects boolean token | Mapping error |
 
-Đây là ví dụ về ba nhánh xử lý riêng:
+This illustrates the three separate handling branches:
 
 ~~~text
                  JSON object
                       |
-             property quantity?
+             quantity property?
                 /           \
               No             Yes
               |               |
-       Giữ initializer    Giá trị là null?
+       Keep initializer   Is value null?
                           /          \
                         Yes           No
                          |             |
                    getNullValue()   deserialize()
                          |             |
-                    Java null      Kiểm tra token
+                    Java null      Check token
                                       |
-                               đúng kiểu / sai kiểu
-                                  |       |
-                                value    lỗi
+                               valid / invalid type
+                                 |       |
+                               value   error
 ~~~
 
-## 5. Null policy với @JsonSetter
+## 5. Null Policy with @JsonSetter
 
-Jackson cho phép điều khiển null tường minh ở cấp property bằng @JsonSetter và enum Nulls. Chính sách này có thể thay đổi việc setter hoặc field được cập nhật như thế nào.
+Jackson allows controlling explicit null at the property level using @JsonSetter and the Nulls enum. This policy can change how a setter or field is updated.
 
-| Chính sách | Hành vi khi JSON property có giá trị null |
+| Policy | Behavior When JSON Property Has Value null |
 |---|---|
-| Nulls.SET | Gán giá trị null do null provider cung cấp; đây là hành vi thông thường |
-| Nulls.SKIP | Bỏ qua thao tác gán; giữ giá trị hiện tại |
-| Nulls.FAIL | Báo lỗi khi gặp null |
-| Nulls.AS_EMPTY | Dùng giá trị rỗng do deserializer định nghĩa |
-| Nulls.DEFAULT | Dùng null policy mặc định của mapper/property |
+| Nulls.SET | Assign the null value provided by the null provider; this is the normal behavior |
+| Nulls.SKIP | Skip the assignment; keep the current value |
+| Nulls.FAIL | Report an error on null |
+| Nulls.AS_EMPTY | Use the empty value defined by the deserializer |
+| Nulls.DEFAULT | Use the mapper/property default null policy |
 
-### Giữ giá trị hiện tại khi nhận null
+### Keeping the Current Value on Null
 
 ~~~java
 public class UserPreferences {
@@ -260,11 +260,11 @@ public class UserPreferences {
 }
 ~~~
 
-Với JSON {"pageSize": null}, Jackson bỏ qua thao tác gán và pageSize giữ 20. Với JSON {"pageSize": 50}, giá trị được cập nhật thành 50. Với JSON {}, setter cũng không được gọi và initializer tiếp tục được giữ.
+With JSON {"pageSize": null}, Jackson skips the assignment and pageSize stays 20. With JSON {"pageSize": 50}, the value updates to 50. With JSON {}, the setter is also not called and the initializer remains preserved.
 
-Lưu ý: Nulls.SKIP có thể làm setter không được gọi cho null tường minh. Nếu setter đang dùng để đánh dấu rằng client đã gửi property, cờ presence sẽ không được bật trong trường hợp này. Hãy cân nhắc null policy cùng với yêu cầu theo dõi sự hiện diện.
+Note: Nulls.SKIP may prevent the setter from being called for explicit null. If the setter is used to record that the client sent the property, the presence flag will not be set in that case. Consider null policy together with presence-tracking requirements.
 
-### Từ chối null
+### Rejecting Null
 
 ~~~java
 public class RequiredQuantityRequest {
@@ -277,27 +277,27 @@ public class RequiredQuantityRequest {
 }
 ~~~
 
-Nulls.FAIL từ chối JSON {"quantity": null}. Nó không tự động từ chối JSON {} vì property bị thiếu không đi qua null handler. Nếu quantity bắt buộc phải xuất hiện, cần kiểm tra missing riêng.
+Nulls.FAIL rejects JSON {"quantity": null}. It does not automatically reject JSON {} because a missing property does not pass through the null handler. If quantity must be present, check for missing separately.
 
-### Giá trị rỗng không đồng nghĩa với null
+### Empty Value Is Not Synonyms with Null
 
-Nulls.AS_EMPTY yêu cầu deserializer cung cấp giá trị rỗng qua getEmptyValue(). “Rỗng” phụ thuộc kiểu dữ liệu:
+Nulls.AS_EMPTY asks the deserializer to provide an empty value via getEmptyValue(). "Empty" depends on the data type:
 
-- Với collection, thường là collection rỗng.
-- Với kiểu có custom deserializer, có thể là giá trị rỗng do deserializer định nghĩa.
-- Không nên giả định mọi kiểu đều chuyển null thành 0, false hoặc chuỗi rỗng.
+- For collections, typically an empty collection.
+- For types with custom deserializers, possibly an empty value defined by the deserializer.
+- Do not assume every type turns null into 0, false, or an empty string.
 
-## 6. Null và dữ liệu thiếu trong creator hoặc record
+## 6. Null and Missing Data in Creators or Records
 
-Khi Jackson tạo object qua constructor hoặc creator, property bị thiếu có thể được xử lý khác bean mutable. Creator cần nhận một tập tham số để gọi constructor, vì vậy Jackson phải quyết định giá trị cho tham số không có trong JSON.
+When Jackson instantiates an object via a constructor or creator, missing properties may be handled differently from mutable beans. A creator needs a set of arguments to invoke the constructor, so Jackson must decide what value to pass for parameters absent from JSON.
 
-Các feature thường liên quan:
+Commonly relevant features:
 
-- FAIL_ON_MISSING_CREATOR_PROPERTIES: từ chối nếu tham số creator bắt buộc không được cung cấp.
-- FAIL_ON_NULL_CREATOR_PROPERTIES: từ chối nếu tham số creator nhận null.
-- FAIL_ON_NULL_FOR_PRIMITIVES: từ chối JSON null ánh xạ vào kiểu primitive.
+- FAIL_ON_MISSING_CREATOR_PROPERTIES: reject if a required creator parameter is not provided.
+- FAIL_ON_NULL_CREATOR_PROPERTIES: reject if a creator parameter receives null.
+- FAIL_ON_NULL_FOR_PRIMITIVES: reject JSON null mapped to primitive types.
 
-Ví dụ với record:
+Example with a record:
 
 ~~~java
 public record CreateOrder(
@@ -307,7 +307,7 @@ public record CreateOrder(
 }
 ~~~
 
-Có thể cấu hình strict:
+Strict configuration can be applied:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -317,13 +317,13 @@ ObjectMapper strictMapper = JsonMapper.builder()
         .build();
 ~~~
 
-Với cấu hình này, creator properties phải có mặt và không được null. Nếu ứng dụng cho phép một component tùy chọn, không nên bật chính sách bắt buộc toàn cục mà không xem xét từng kiểu dữ liệu.
+With this configuration, creator properties must be present and non-null. If the application allows an optional component, do not enable mandatory policies globally without checking each data type.
 
-### getAbsentValue() và getNullValue()
+### getAbsentValue() and getNullValue()
 
-Trong các phiên bản Jackson có hỗ trợ getAbsentValue(), JsonDeserializer có thể cung cấp riêng giá trị cho creator property bị thiếu. Mặc định, getAbsentValue(context) thường ủy quyền cho getNullValue(context). Vì vậy, nếu custom deserializer thay đổi null value, cần hiểu rằng absent creator value có thể kế thừa hành vi đó nếu không override.
+In Jackson versions that support getAbsentValue(), JsonDeserializer can provide a separate value for a missing creator property. By default, getAbsentValue(context) usually delegates to getNullValue(context). Thus, if a custom deserializer alters the null value, keep in mind that an absent creator value may inherit that behavior unless overridden.
 
-Có thể override riêng:
+It can be overridden separately:
 
 ~~~java
 @Override
@@ -333,30 +333,30 @@ public Integer getAbsentValue(DeserializationContext context)
 }
 ~~~
 
-getNullValue() trả lời câu hỏi “JSON đã gửi null thì giá trị Java là gì?”. getAbsentValue() trả lời câu hỏi “creator property không được gửi thì dùng giá trị nào?”. Hai phương thức có thể trả cùng kết quả, nhưng không bắt buộc phải có cùng chính sách.
+getNullValue() answers "JSON sent null, so what is the Java value?". getAbsentValue() answers "the creator property was not sent, so which value should be used?". Both methods may return the same result, though they do not have to share the same policy.
 
-Đối với bean mutable thông thường, property bị thiếu thường không làm setter được gọi; không nên trông chờ getAbsentValue() là cách chung để nhận diện mọi property thiếu. Nếu cần phân biệt trạng thái ở mọi kiểu DTO, hãy dùng một mô hình presence rõ ràng hoặc đọc JsonNode trước.
+For ordinary mutable beans, a missing property usually causes the setter not to be called; do not rely on getAbsentValue() as a universal way to detect all missing properties. If you need to distinguish states across all DTO kinds, use an explicit presence model or read JsonNode first.
 
-## 7. Kiểu primitive và wrapper làm thay đổi kết quả null
+## 7. Primitive vs. Wrapper Types Change Null Outcomes
 
-Primitive không thể giữ Java null. Wrapper là kiểu tham chiếu và có thể giữ null.
+Primitives cannot hold Java null. Wrappers are reference types and can hold null.
 
-| Kiểu Java | JSON null mặc định thường được xử lý | Khi muốn từ chối |
+| Java Type | How JSON Null Is Typically Handled | To Reject Null |
 |---|---|---|
-| int | Giá trị primitive mặc định, thường là 0 | FAIL_ON_NULL_FOR_PRIMITIVES |
-| long | Giá trị primitive mặc định, thường là 0L | FAIL_ON_NULL_FOR_PRIMITIVES |
+| int | Default primitive value, usually 0 | FAIL_ON_NULL_FOR_PRIMITIVES |
+| long | Default primitive value, usually 0L | FAIL_ON_NULL_FOR_PRIMITIVES |
 | boolean | false | FAIL_ON_NULL_FOR_PRIMITIVES |
-| Integer | Java null | Nulls.FAIL hoặc validation |
-| Long | Java null | Nulls.FAIL hoặc validation |
-| Boolean | Java null | Nulls.FAIL hoặc validation |
+| Integer | Java null | Nulls.FAIL or validation |
+| Long | Java null | Nulls.FAIL or validation |
+| Boolean | Java null | Nulls.FAIL or validation |
 
-Với custom deserializer cho wrapper, getNullValue() có thể trả null. Với kiểu primitive, Java không thể chứa kết quả null; Jackson có các quy tắc riêng để xử lý null primitive hoặc từ chối qua feature tương ứng.
+With a custom deserializer for a wrapper, getNullValue() can return null. With a primitive type, Java cannot store a null result; Jackson has specific rules to handle primitive null or reject it via the corresponding feature.
 
-Nếu miền dữ liệu cần phân biệt “chưa có giá trị” với số 0 hoặc false, wrapper thường thể hiện rõ hơn. Tuy nhiên, wrapper không tự phân biệt property bị thiếu với property có null. Muốn biết client có gửi trường hay không, cần thêm presence tracking.
+If the domain needs to distinguish "no value yet" from 0 or false, wrappers express this more clearly. However, a wrapper does not by itself distinguish a missing property from a property with null. To know whether the client sent the field, add presence tracking.
 
-## 8. Phát hiện property thiếu và null bằng JsonNode
+## 8. Detecting Missing Properties and Null Using JsonNode
 
-Khi cần kiểm soát rõ cả ba trạng thái trước khi binding, có thể đọc payload thành cây JSON:
+When you need explicit control over all three states before binding, you can read the payload into a JSON tree:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -369,35 +369,35 @@ boolean present = root.has("quantity");
 JsonNode quantityNode = root.get("quantity");
 
 if (!present) {
-    // Property không tồn tại.
+    // Property does not exist.
 } else if (quantityNode == null || quantityNode.isNull()) {
-    // Property tồn tại nhưng giá trị JSON là null.
+    // Property exists, but JSON value is null.
 } else if (quantityNode.isIntegralNumber()) {
     int quantity = quantityNode.intValue();
-    // Property có giá trị số nguyên.
+    // Property has an integer value.
 } else {
-    // Property có mặt nhưng sai kiểu.
+    // Property is present, but wrong type.
 }
 ~~~
 
-Các API quan trọng:
+Important APIs:
 
-| API | Kết quả |
+| API | Result |
 |---|---|
-| get("quantity") | Trả Java null nếu property không tồn tại; trả NullNode nếu property có JSON null |
-| has("quantity") | true nếu property tồn tại, kể cả khi giá trị là JSON null |
-| hasNonNull("quantity") | true nếu property tồn tại và không phải JSON null |
-| path("quantity") | Trả MissingNode nếu không tồn tại, tránh Java null khi điều hướng |
-| isMissingNode() | Kiểm tra node đại diện cho property không tồn tại |
-| isNull() | Kiểm tra node có giá trị JSON null |
-| isIntegralNumber() | Kiểm tra node là số nguyên |
-| isTextual() | Kiểm tra node là string |
+| get("quantity") | Returns Java null if the property does not exist; returns NullNode if the property has JSON null |
+| has("quantity") | true if the property exists, even when its value is JSON null |
+| hasNonNull("quantity") | true if the property exists and is not JSON null |
+| path("quantity") | Returns MissingNode if absent, avoiding Java null during navigation |
+| isMissingNode() | Checks whether the node represents a missing property |
+| isNull() | Checks whether the node has a JSON null value |
+| isIntegralNumber() | Checks whether the node is an integer |
+| isTextual() | Checks whether the node is a string |
 
-Không dùng hasNonNull() một mình nếu cần phân biệt missing và explicit null, vì cả hai đều cho kết quả false. Kết hợp has() với isNull() hoặc kiểm tra get() để xác định chính xác trạng thái.
+Do not use hasNonNull() alone if you need to distinguish missing from explicit null, because both return false. Combine has() with isNull() or inspect get() to determine the exact state.
 
-## 9. Theo dõi presence bằng setter
+## 9. Tracking Presence via a Setter
 
-Một cách khác dành cho bean mutable là lưu thêm cờ cho biết property đã xuất hiện trong JSON hay chưa:
+Another approach for mutable beans is storing an extra flag indicating whether the property appeared in JSON:
 
 ~~~java
 public class QuantityPatch {
@@ -421,7 +421,7 @@ public class QuantityPatch {
 }
 ~~~
 
-Với null policy SET thông thường:
+With the normal SET null policy:
 
 ~~~java
 QuantityPatch absent = mapper.readValue("{}", QuantityPatch.class);
@@ -442,11 +442,11 @@ System.out.println(explicitNull.getQuantity() == null);// true
 System.out.println(supplied.getQuantity());             // 12
 ~~~
 
-Đối với payload có sai kiểu, custom deserializer ném lỗi trước khi setter nhận giá trị; request không được xem là hợp lệ. Nếu dùng Nulls.SKIP, null tường minh có thể không gọi setter và cờ presence sẽ không được bật. Nếu nghiệp vụ cần ghi nhận cả null tường minh, dùng Nulls.SET hoặc xử lý trạng thái trước khi áp dụng null policy.
+For payloads with the wrong type, the custom deserializer throws before the setter receives a value; the request is not considered valid. If Nulls.SKIP is used, explicit null may not call the setter and the presence flag will not be set. If business logic must record explicit null as well, use Nulls.SET or handle state before applying null policy.
 
-## 10. Thiết kế kiểu ba trạng thái cho request PATCH
+## 10. Designing a Three-State Type for PATCH Requests
 
-Trong một API PATCH, có thể cần biểu diễn ba trạng thái rõ ràng:
+In a PATCH API, it may be necessary to represent three explicit states:
 
 ~~~java
 public enum FieldState {
@@ -470,7 +470,7 @@ public record PatchField<T>(FieldState state, T value) {
 }
 ~~~
 
-Sau khi đọc JsonNode, có thể tạo PatchField:
+After reading JsonNode, you can build PatchField:
 
 ~~~java
 PatchField<Integer> readQuantityPatch(JsonNode root) {
@@ -493,40 +493,40 @@ PatchField<Integer> readQuantityPatch(JsonNode root) {
 }
 ~~~
 
-Tầng nghiệp vụ có thể xử lý rõ từng trạng thái:
+The business layer can handle each state explicitly:
 
 ~~~java
 switch (patch.state()) {
     case ABSENT -> {
-        // Giữ quantity hiện tại.
+        // Keep current quantity.
     }
     case NULL -> {
-        // Xóa quantity nếu hợp đồng cho phép.
+        // Clear quantity if contract permits.
     }
     case VALUE -> {
-        // Cập nhật bằng patch.value().
+        // Update with patch.value().
     }
 }
 ~~~
 
-Đây là một mô hình hữu ích khi API cần semantics rõ ràng. Nó tránh việc dùng một giá trị sentinel như -1 hoặc 0 để biểu diễn “không gửi”, vì các giá trị đó có thể hợp lệ trong miền dữ liệu.
+This is a useful pattern when an API needs clear semantics. It avoids using sentinel values like -1 or 0 to represent "not sent", since those values may be valid in the domain.
 
-## 11. Phân biệt dữ liệu sai kiểu với dữ liệu có thể coercion
+## 11. Distinguishing Wrong-Type Data from Coercible Data
 
-Jackson có thể chuyển đổi một số kiểu đầu vào theo coercion policy. Ví dụ, một số cấu hình có thể cho phép đọc chuỗi số thành số hoặc chuyển số thập phân sang số nguyên. Hành vi cụ thể phụ thuộc kiểu đích, phiên bản Jackson và cấu hình coercion.
+Jackson can convert certain input types according to coercion policy. For instance, some configurations allow reading numeric strings into numbers or converting decimals into integers. Specific behavior depends on target type, Jackson version, and coercion config.
 
-Nếu dùng custom deserializer kiểm tra trực tiếp JsonToken như ví dụ StrictIntegerDeserializer, chương trình có thể chủ động từ chối string token và floating-point token, thay vì dựa vào coercion mặc định.
+Using a custom deserializer that directly inspects JsonToken like StrictIntegerDeserializer allows the program to actively reject string tokens and floating-point tokens rather than relying on default coercion.
 
-Nếu muốn chấp nhận nhiều dạng:
+If you want to accept multiple forms:
 
-- JSON integer: chấp nhận 25.
-- JSON string: có thể chấp nhận "25" nếu hợp đồng cho phép.
-- JSON floating point: quyết định có cho phép 25.0 hay phải từ chối.
-- Boolean, object, array: thường từ chối nếu field là số nguyên.
+- JSON integer: accept 25.
+- JSON string: may accept "25" if the contract permits.
+- JSON floating point: decide whether to allow 25.0 or reject it.
+- Boolean, object, array: normally reject when the field is an integer.
 
-Hãy viết quy tắc rõ ràng. Đừng dùng getValueAsInt() một cách vô điều kiện nếu muốn phân biệt sai kiểu, vì các phương thức tiện ích có thể trả giá trị fallback hoặc chuyển đổi theo cách không thể hiện lỗi rõ ràng.
+Write explicit rules. Do not call getValueAsInt() unconditionally if you want to distinguish type errors, as convenience methods may return fallback values or convert without clearly signaling an error.
 
-### Ví dụ chấp nhận string số có chủ đích
+### Example of Intentionally Accepting Numeric Strings
 
 ~~~java
 @Override
@@ -566,13 +566,13 @@ public Integer deserialize(
 }
 ~~~
 
-Đây là chính sách coercion do ứng dụng định nghĩa. Nếu API không muốn chấp nhận string số, bỏ nhánh VALUE_STRING. Nếu muốn chấp nhận decimal có phần lẻ, phải định nghĩa cách làm tròn hoặc từ chối phần lẻ; không nên âm thầm cắt phần thập phân.
+This is an application-defined coercion policy. If the API does not want to accept numeric strings, remove the VALUE_STRING branch. If you want to accept decimals with fractional parts, define rounding or reject non-zero fractions; never silently truncate decimals.
 
-## 12. Dùng CoercionConfig cho kiểu chuẩn
+## 12. Using CoercionConfig for Standard Types
 
-Nếu chỉ cần điều chỉnh coercion của kiểu chuẩn như Integer, có thể xem xét CoercionConfig thay vì viết custom deserializer. Jackson Databind 2.12+ cung cấp API cấu hình coercion theo logical type hoặc kiểu Java.
+If you only need to adjust coercion for standard types like Integer, consider CoercionConfig instead of writing a custom deserializer. Jackson Databind 2.12+ provides an API for configuring coercion by logical type or Java type.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder().build();
@@ -584,15 +584,15 @@ mapper.coercionConfigFor(LogicalType.Integer)
         );
 ~~~
 
-Với cấu hình này, ứng dụng có thể từ chối string khi ánh xạ sang logical integer type. Có thể cấu hình các input shape khác theo hợp đồng.
+With this configuration, the application can reject strings when mapping to a logical integer type. Other input shapes can be configured according to the contract.
 
-CoercionConfig phù hợp khi muốn áp dụng quy tắc thống nhất cho kiểu dữ liệu chuẩn. Custom deserializer phù hợp khi quy tắc phụ thuộc vào domain, cần thông báo lỗi riêng hoặc cần chuyển đổi sang một kiểu nghiệp vụ không được Jackson hỗ trợ sẵn.
+CoercionConfig fits when you want uniform rules across standard data types. A custom deserializer fits when rules are domain-dependent, require custom error messages, or convert to a business type not natively supported by Jackson.
 
-Khi một property đã gắn custom deserializer, logic trong deserializer có thể quyết định trực tiếp token nào được chấp nhận. Hãy tránh cấu hình coercion ở mapper rồi giả định custom deserializer sẽ tự động tuân theo mọi chính sách đó; cần kiểm thử đúng đường xử lý thực tế.
+When a property already has a custom deserializer attached, the deserializer's logic directly controls which tokens are accepted. Avoid configuring coercion on the mapper and assuming a custom deserializer will automatically follow all those policies; test the actual execution path.
 
-## 13. Null trong collection và phần tử collection
+## 13. Null in Collections and Collection Elements
 
-Một property collection có thể nhận null ở hai cấp:
+A collection property can receive null at two levels:
 
 ~~~json
 {"tags": null}
@@ -602,7 +602,7 @@ Một property collection có thể nhận null ở hai cấp:
 {"tags": ["java", null, "jackson"]}
 ~~~
 
-Trường hợp đầu, chính property tags là null. Trường hợp thứ hai, collection tồn tại nhưng một phần tử là null. Jackson cho phép đặt chính sách riêng bằng nulls và contentNulls:
+In the first case, the tags property itself is null. In the second case, the collection exists, while one element is null. Jackson lets you set separate policies via nulls and contentNulls:
 
 ~~~java
 public class TagRequest {
@@ -622,20 +622,20 @@ public class TagRequest {
 }
 ~~~
 
-Với cấu hình trên, null của property được chuyển thành giá trị rỗng theo deserializer của List; null ở một phần tử bị từ chối. Điều này minh họa rằng null policy của container và null policy của nội dung là hai quy tắc riêng.
+With this configuration, null at the property level is converted into an empty value via List's deserializer; null in an element is rejected. This illustrates that container null policy and content null policy are two separate rules.
 
-Nếu một phần tử có sai kiểu, ví dụ số thay cho string, deserializer của phần tử sẽ xử lý coercion hoặc báo lỗi theo cấu hình. contentNulls chỉ điều khiển null, không thay thế validation kiểu cho mọi phần tử.
+If an element has the wrong type, such as a number instead of a string, the element deserializer handles coercion or reports an error according to configuration. contentNulls controls only null, not type validation for all elements.
 
-## 14. Tạo thông báo lỗi hữu ích
+## 14. Producing Helpful Error Messages
 
-Một custom deserializer nên báo rõ:
+A custom deserializer should clearly report:
 
-- Tên hoặc ý nghĩa field nếu biết.
-- Kiểu JSON thực tế nhận được.
-- Kiểu mà ứng dụng mong đợi.
-- Giá trị có thể hợp lệ nếu quy tắc không hiển nhiên.
+- Field name or meaning if known.
+- Actual JSON type received.
+- Expected type in the application.
+- Valid example or rule if non-obvious.
 
-Ví dụ:
+Example:
 
 ~~~java
 throw JsonMappingException.from(
@@ -645,30 +645,30 @@ throw JsonMappingException.from(
 );
 ~~~
 
-Jackson có thể bọc lỗi trong một ngoại lệ mapping kèm path đến property. Thông tin path giúp xác định vị trí sai trong payload lồng nhau.
+Jackson can wrap the error in a mapping exception with the path to the property. Path information helps locate the mistake in nested payloads.
 
-Không nên đưa toàn bộ giá trị đầu vào vào log hoặc thông báo lỗi công khai nếu nó có thể chứa dữ liệu nhạy cảm. Tên field, token type và đường dẫn thường đủ để chẩn đoán.
+Do not place raw input values in logs or public error messages if they may contain sensitive data. Field name, token type, and path are usually sufficient for diagnosis.
 
-## 15. Ma trận kiểm thử cho custom deserializer
+## 15. Test Matrix for a Custom Deserializer
 
-Một custom deserializer cần được kiểm thử riêng cho từng trạng thái:
+A custom deserializer should be tested separately for each state:
 
-| Ca | Payload | Mục tiêu |
+| Case | Payload | Goal |
 |---|---|---|
-| T01 | {} | Property thiếu; xác nhận initializer hoặc absent policy |
-| T02 | {"quantity": null} | Explicit null; xác nhận getNullValue/null policy |
-| T03 | {"quantity": 12} | Giá trị đúng kiểu |
-| T04 | {"quantity": "12"} | String token; chấp nhận hoặc từ chối theo hợp đồng |
-| T05 | {"quantity": 12.5} | Floating-point token; kiểm tra chính sách decimal |
-| T06 | {"quantity": true} | Boolean token phải bị từ chối với integer field |
-| T07 | {"quantity": {}} | Object token phải bị từ chối |
-| T08 | {"quantity": []} | Array token phải bị từ chối |
-| T09 | {"quantity": 2147483648} | Số vượt miền int |
-| T10 | {"quantity": null} với Nulls.SKIP | Setter có bị bỏ qua theo null policy không |
-| T11 | Creator property bị thiếu | FAIL_ON_MISSING_CREATOR_PROPERTIES hoặc getAbsentValue |
-| T12 | Creator property null | FAIL_ON_NULL_CREATOR_PROPERTIES hoặc getNullValue |
+| T01 | {} | Missing property; verify initializer or absent policy |
+| T02 | {"quantity": null} | Explicit null; verify getNullValue/null policy |
+| T03 | {"quantity": 12} | Valid value of expected type |
+| T04 | {"quantity": "12"} | String token; accept or reject per contract |
+| T05 | {"quantity": 12.5} | Floating-point token; verify decimal policy |
+| T06 | {"quantity": true} | Boolean token must be rejected for integer field |
+| T07 | {"quantity": {}} | Object token must be rejected |
+| T08 | {"quantity": []} | Array token must be rejected |
+| T09 | {"quantity": 2147483648} | Number outside int range |
+| T10 | {"quantity": null} with Nulls.SKIP | Whether setter is skipped per null policy |
+| T11 | Missing creator property | FAIL_ON_MISSING_CREATOR_PROPERTIES or getAbsentValue |
+| T12 | Null creator property | FAIL_ON_NULL_CREATOR_PROPERTIES or getNullValue |
 
-Ví dụ kiểm thử JUnit cho bean:
+JUnit example for a bean:
 
 ~~~java
 class QuantityRequestTest {
@@ -717,26 +717,26 @@ class QuantityRequestTest {
 }
 ~~~
 
-Các test nên chạy trên đúng phiên bản Jackson mà ứng dụng sử dụng. Null provider, creator handling và coercion có thể chịu ảnh hưởng bởi phiên bản và cấu hình mapper; fixture giúp ghi lại hành vi hợp đồng mong muốn.
+Tests should run on the exact Jackson version used by the application. Null providers, creator handling, and coercion can vary across versions and mapper configurations; fixtures help document the desired contract behavior.
 
-## 16. Chọn cơ chế phù hợp với yêu cầu
+## 16. Choosing the Right Mechanism for Requirements
 
-| Yêu cầu | Cơ chế nên xem xét |
+| Requirement | Mechanism to Consider |
 |---|---|
-| Chuyển explicit null thành Java null | getNullValue() hoặc Nulls.SET |
-| Từ chối explicit null | Nulls.FAIL |
-| Bỏ qua explicit null và giữ giá trị cũ | Nulls.SKIP |
-| Dùng giá trị rỗng cho explicit null | Nulls.AS_EMPTY và getEmptyValue() |
-| Bắt buộc creator property phải xuất hiện | FAIL_ON_MISSING_CREATOR_PROPERTIES |
-| Bắt buộc creator property không được null | FAIL_ON_NULL_CREATOR_PROPERTIES |
-| Từ chối null cho primitive | FAIL_ON_NULL_FOR_PRIMITIVES |
-| Phân biệt missing với explicit null trong bean PATCH | Setter presence flag hoặc JsonNode |
-| Kiểm soát kiểu JSON được chấp nhận | Custom deserializer kiểm tra JsonToken |
-| Điều chỉnh coercion của kiểu chuẩn | CoercionConfig |
-| Giữ trạng thái ABSENT/NULL/VALUE rõ ràng | PatchField hoặc kiểu tri-state riêng |
+| Convert explicit null to Java null | getNullValue() or Nulls.SET |
+| Reject explicit null | Nulls.FAIL |
+| Skip explicit null and keep old value | Nulls.SKIP |
+| Use an empty value for explicit null | Nulls.AS_EMPTY and getEmptyValue() |
+| Require creator property to be present | FAIL_ON_MISSING_CREATOR_PROPERTIES |
+| Require creator property to be non-null | FAIL_ON_NULL_CREATOR_PROPERTIES |
+| Reject null for primitives | FAIL_ON_NULL_FOR_PRIMITIVES |
+| Distinguish missing vs. explicit null in PATCH bean | Setter presence flag or JsonNode |
+| Control accepted JSON token types | Custom deserializer checking JsonToken |
+| Adjust coercion for standard types | CoercionConfig |
+| Keep explicit ABSENT/NULL/VALUE states | PatchField or custom tri-state type |
 
-Không nên viết custom deserializer cho mọi property chỉ để xử lý null. Các annotation và feature có sẵn thường đủ cho chính sách chung. Custom deserializer hữu ích khi cần quy tắc kiểu dữ liệu cụ thể, validation token nghiêm ngặt hoặc thông báo lỗi theo domain.
+Do not write custom deserializers for every property just to handle null. Built-in annotations and features are usually enough for general policies. A custom deserializer is useful when you need type-specific data rules, strict token validation, or domain-oriented error messages.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Jackson xử lý explicit JSON null qua null value provider, thường là getNullValue(), chứ custom deserialize() không nhất thiết nhận token VALUE_NULL. Property bị thiếu không tạo token; với bean mutable, setter thường không được gọi và initializer được giữ nguyên. Với creator hoặc record, cần xem xét absent-value handling và các feature kiểm tra creator property. Dữ liệu sai kiểu đi qua deserializer và nên được kiểm tra token hoặc coercion theo hợp đồng. Nếu API cần phân biệt ABSENT, NULL và VALUE, hãy theo dõi presence bằng setter hoặc đọc JsonNode trước khi binding. Khi ba trạng thái được xử lý riêng, custom deserializer có thể báo lỗi chính xác mà không vô tình biến dữ liệu thiếu, null và sai kiểu thành cùng một giá trị.
+Jackson handles explicit JSON null via the null value provider, typically getNullValue(), rather than necessarily passing VALUE_NULL to a custom deserialize() method. Missing properties emit no tokens; for mutable beans, setters are usually not called and initializers are kept. For creators or records, consider absent-value handling and creator property validation features. Wrong-type data enters the deserializer and should undergo token checks or coercion according to the contract. When an API needs to distinguish ABSENT, NULL, and VALUE, track presence via setters or read JsonNode before binding. When the three states are handled separately, custom deserializers can report errors accurately without accidentally turning missing data, null, and wrong-type data into the same value.

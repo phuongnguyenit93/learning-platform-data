@@ -1,56 +1,56 @@
-# Thiết kế outbox event ID, aggregate key và thứ tự sự kiện
+# Designing Outbox Event IDs, Aggregate Keys, and Event Ordering
 
-## Ba câu hỏi phải trả lời cho mỗi outbox event
+## Three Questions Every Outbox Event Must Answer
 
-Khi ứng dụng ghi thay đổi nghiệp vụ và event vào cùng database transaction, transactional outbox bảo đảm rằng event cần phát không bị tách rời khỏi thay đổi đã commit. Tuy nhiên, để downstream xử lý đúng khi có retry, restart, replay hoặc nhiều request cập nhật cùng một aggregate, mỗi event cần có ba thuộc tính được thiết kế rõ ràng:
+When an application writes business changes and events in the same database transaction, the transactional outbox ensures the event to emit is never detached from the committed change. However, for downstream to process correctly during retries, restarts, replays, or concurrent requests updating the same aggregate, every event needs three clearly designed properties:
 
-- **Event ID:** định danh ổn định của một sự kiện logic, dùng để nhận diện và chống xử lý trùng.
-- **Aggregate key:** khóa đại diện cho đối tượng nghiệp vụ mà event thuộc về, dùng để route các event liên quan vào cùng Kafka partition.
-- **Aggregate sequence:** số thứ tự tăng đơn điệu trong phạm vi aggregate, dùng để kiểm tra thứ tự và phát hiện event đến trễ hoặc thiếu.
+- **Event ID:** a stable identifier of a logical event, used to identify it and prevent duplicate processing.
+- **Aggregate key:** a key representing the business entity the event belongs to, used to route related events to the same Kafka partition.
+- **Aggregate sequence:** a monotonically increasing number scoped to an aggregate, used to verify order and detect late or missing events.
 
-Ba giá trị này có mục đích khác nhau. Event ID trả lời “đây có phải cùng một event đã gặp trước đó không?”. Aggregate key trả lời “các event nào cần đi cùng một luồng có thứ tự?”. Sequence trả lời “event này đứng ở vị trí nào trong lịch sử aggregate?”. Không nên dùng một trường cho cả ba vai trò.
+These three values serve distinct purposes. Event ID answers "is this the same event encountered before?". Aggregate key answers "which events must share an ordered stream?". Sequence answers "where does this event sit in the aggregate's history?". One field should never carry all three roles.
 
-Trong module KAFKA, thiết kế đúng ba thuộc tính này giúp CDC/outbox phát event có thể retry và replay an toàn, đồng thời giữ ordering theo đơn hàng, tài khoản, khách hàng hoặc aggregate khác.
+In the KAFKA module, properly designing these three attributes lets CDC/outbox emit events that can be retried and replayed safely while preserving ordering per order, account, customer, or other aggregate.
 
-## 1. Event ID: định danh ổn định của event
+## 1. Event ID: Stable Identity of an Event
 
-### 1.1 Event ID khác aggregate ID
+### 1.1 Event ID Differs from Aggregate ID
 
-Một aggregate có thể phát nhiều event trong suốt vòng đời. Ví dụ order `order-42` lần lượt phát `OrderPlaced`, `PaymentAuthorized`, `OrderPacked` và `OrderShipped`. Các event này cùng thuộc aggregate `order-42`, nhưng phải có event ID riêng.
+An aggregate can emit multiple events over its lifecycle. For instance, order `order-42` sequentially emits `OrderPlaced`, `PaymentAuthorized`, `OrderPacked`, and `OrderShipped`. These events belong to aggregate `order-42`, yet each must have its own event ID.
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| `event_id` | `0194...` | Định danh một event logic |
-| `aggregate_id` | `order-42` | Định danh order sở hữu event |
-| `aggregate_type` | `Order` | Loại aggregate |
-| `aggregate_sequence` | `7` | Vị trí event trong lịch sử aggregate |
+| `event_id` | `0194...` | Identifies a single logical event |
+| `aggregate_id` | `order-42` | Identifies the order owning the event |
+| `aggregate_type` | `Order` | Aggregate type |
+| `aggregate_sequence` | `7` | Event position in the aggregate's history |
 
-Không dùng `aggregate_id` làm event ID vì nhiều event của cùng order sẽ bị xem là một event. Không dùng sequence đơn lẻ làm event ID vì sequence chỉ duy nhất trong phạm vi aggregate, không duy nhất toàn hệ thống.
+Never use `aggregate_id` as the event ID because multiple events of the same order would be mistaken for one event. Never use sequence alone as the event ID because sequence is only unique per aggregate, not globally across the system.
 
-### 1.2 Chọn định dạng event ID
+### 1.2 Choosing an Event ID Format
 
-Event ID thường là UUID hoặc một định danh duy nhất do hệ thống cấp. Ví dụ:
+Event IDs are typically UUIDs or another system-generated unique identifier. For example:
 
 ```java
 UUID eventId = UUID.randomUUID();
 ```
 
-UUID ngẫu nhiên có xác suất va chạm rất thấp và không cần central ID generator. UUIDv7 có tính chất sắp xếp gần theo thời gian tạo, có thể hữu ích cho index/database, nhưng không thay thế aggregate sequence.
+Random UUIDs have negligible collision probability and require no central ID generator. UUIDv7 provides near-time-ordered sorting, which can benefit database/index locality, though it does not replace aggregate sequence.
 
-Không dùng timestamp đơn lẻ làm event ID: nhiều event có thể được tạo trong cùng đơn vị thời gian, clock giữa các instance có thể lệch và timestamp không thể hiện thứ tự commit đáng tin cậy.
+Do not use a timestamp alone as the event ID: multiple events can be generated within the same time unit, clocks across instances can skew, and timestamps do not reliably represent commit order.
 
-Nếu một command được gửi lại do client retry, cần phân biệt hai trường hợp:
+If a command is resent due to a client retry, distinguish two cases:
 
-- Command retry là cùng một yêu cầu nghiệp vụ: dùng `command_id` hoặc idempotency key ổn định để tránh tạo hai aggregate transition và hai event logic.
-- Một nghiệp vụ mới thực sự xảy ra: tạo event ID mới, dù payload có thể giống event trước.
+- Command retry for the same business request: use a stable `command_id` or idempotency key to avoid creating two aggregate transitions and two logical events.
+- A genuinely new business action occurred: generate a new event ID, even if the payload resembles an earlier event.
 
-Không tạo lại event ID khi relay/CDC đọc lại cùng một outbox row. ID được sinh và lưu cùng outbox row trong database; mọi lần publish lại phải giữ nguyên ID đó.
+Never regenerate the event ID when a relay/CDC re-reads the same outbox row. The ID is generated and persisted with the outbox row in the database; all republish attempts must keep that exact ID.
 
-### 1.3 Event ID là khóa deduplication
+### 1.3 Event ID Is the Deduplication Key
 
-Consumer có thể nhận cùng event nhiều lần do connector restart, producer retry ở tầng ứng dụng, offset commit thất bại hoặc replay. Consumer dùng `event_id` để phát hiện event đã xử lý.
+Consumers can receive the same event multiple times due to connector restarts, application-level producer retries, failed offset commits, or replays. Consumers use `event_id` to detect already-processed events.
 
-Một bảng inbox đơn giản:
+A simple inbox table:
 
 ```sql
 CREATE TABLE processed_events (
@@ -61,17 +61,17 @@ CREATE TABLE processed_events (
 );
 ```
 
-Đặt `consumer_name` trong khóa để nhiều consumer logic độc lập có thể xử lý cùng một event. Trong cùng database transaction với side effect, consumer insert event ID vào bảng này. Nếu vi phạm unique constraint, event đã được xử lý trước đó và có thể bỏ qua theo chính sách.
+Include `consumer_name` in the key so multiple independent logical consumers can handle the same event. Within the same database transaction as the side effect, the consumer inserts the event ID into this table. If a unique constraint violation occurs, the event was already processed and can be skipped per policy.
 
-Không ghi inbox marker trong một transaction riêng rồi mới thực hiện side effect ở transaction khác. Nếu marker commit nhưng side effect thất bại, lần phát lại sau có thể bị deduplicate và side effect không bao giờ được thực hiện. Inbox marker và side effect cần cùng transaction tại database đích.
+Never record the inbox marker in a separate transaction before executing the side effect in another transaction. If the marker commits and the side effect fails, subsequent redeliveries will be deduplicated away and the side effect will never execute. The inbox marker and side effect must share the same transaction at the target database.
 
-## 2. Aggregate key: đưa event liên quan vào cùng partition
+## 2. Aggregate Key: Routing Related Events to the Same Partition
 
-### 2.1 Aggregate key là khóa route
+### 2.1 Aggregate Key Is the Routing Key
 
-Kafka producer dùng record key để chọn partition. Khi các event của cùng aggregate dùng cùng key và cùng topic, chúng được route vào cùng partition theo partitioner hiện hành. Kafka bảo đảm thứ tự append/read trong một partition.
+The Kafka producer uses the record key to choose a partition. When events for the same aggregate share the same key and topic, they are routed to the same partition by the active partitioner. Kafka guarantees append/read order within a single partition.
 
-Ví dụ:
+Example:
 
 ```text
 Topic: order-events
@@ -84,19 +84,19 @@ Key=Order:order-99  -> Partition 0
 Key=Order:order-99  -> Partition 0
 ```
 
-Các event của `order-42` có thể được xử lý tuần tự trong partition 2; `order-99` có thể được xử lý song song ở partition 0.
+Events for `order-42` can be processed sequentially in partition 2; `order-99` can be processed in parallel in partition 0.
 
-### 2.2 Tạo key ổn định và không mơ hồ
+### 2.2 Creating a Stable, Unambiguous Key
 
-Nếu ID chỉ duy nhất trong từng loại aggregate, ghép `aggregate_type` với `aggregate_id` để tạo key canonical:
+If IDs are only unique within each aggregate type, combine `aggregate_type` and `aggregate_id` into a canonical key:
 
 ```java
 String aggregateKey = aggregateType + ":" + aggregateId;
 ```
 
-Ví dụ `Order:42` và `Customer:42` là hai key khác nhau. Key phải ổn định giữa các phiên bản ứng dụng, không chứa timestamp ngẫu nhiên, request ID hoặc thông tin cá nhân không cần thiết.
+For example, `Order:42` and `Customer:42` are distinct keys. Keys must stay stable across application versions and exclude random timestamps, request IDs, or unnecessary personal data.
 
-Khi producer gửi event:
+When a producer sends an event:
 
 ```java
 ProducerRecord<String, OutboxEvent> record = new ProducerRecord<>(
@@ -108,27 +108,27 @@ ProducerRecord<String, OutboxEvent> record = new ProducerRecord<>(
 kafkaTemplate.send(record);
 ```
 
-Với Debezium Outbox Event Router, cấu hình cột aggregate ID làm Kafka record key theo schema outbox và phiên bản SMT đang dùng. Nếu dùng SMT, hãy xác minh key thực tế trong Kafka bằng consumer hoặc công cụ quan sát record; không chỉ dựa vào tên cột trong bảng.
+With Debezium Outbox Event Router, configure the aggregate ID column as the Kafka record key per your outbox schema and SMT version. When using SMTs, verify the actual key in Kafka using a consumer or record inspection tool rather than relying solely on table column names.
 
-### 2.3 Cùng key nhưng khác topic không tạo ordering chung
+### 2.3 Same Key Across Different Topics Does Not Create Shared Ordering
 
-Kafka ordering chỉ áp dụng trong một partition. Nếu `OrderPlaced` được route vào topic `order-events` và `PaymentAuthorized` vào topic `payment-events`, dù hai record có cùng aggregate key, chúng nằm ở hai log độc lập. Consumer subscribe cả hai topic không có một thứ tự tổng thể được Kafka bảo đảm giữa chúng.
+Kafka ordering applies only within a single partition. If `OrderPlaced` routes to `order-events` and `PaymentAuthorized` routes to `payment-events`, even with identical aggregate keys, they reside in two independent logs. A consumer subscribing to both topics gets no Kafka-guaranteed global order between them.
 
-Nếu consumer cần thứ tự aggregate xuyên nhiều event type, cân nhắc route chúng vào cùng topic với một event envelope có `event_type`, hoặc dùng transaction metadata/sequence để consumer tự đồng bộ. Không giả định cùng key trên hai topic tạo một hàng đợi chung.
+If consumers need aggregate ordering across multiple event types, consider routing them into one topic using an event envelope with `event_type`, or using transaction metadata/sequences so the consumer coordinates order itself. Do not assume identical keys across two topics form a shared queue.
 
-## 3. Aggregate sequence: thứ tự nghiệp vụ có thể kiểm chứng
+## 3. Aggregate Sequence: Verifiable Business Order
 
-### 3.1 Vì sao cần sequence nếu Kafka đã có offset?
+### 3.1 Why Use a Sequence When Kafka Already Has Offsets?
 
-Kafka offset là vị trí record trong một partition. Nó không phải phiên bản nghiệp vụ của aggregate:
+A Kafka offset is a record's position within one partition. It is not the business version of an aggregate:
 
-- Một aggregate có thể chuyển sang partition khác nếu partition count hoặc partitioner thay đổi.
-- Nhiều aggregate cùng chia sẻ một partition nên offset của chúng xen kẽ.
-- Consumer có thể nhận event qua retry topic hoặc DLT replay, không còn theo thứ tự gốc.
-- Một event có thể được gửi lại với offset mới dù cùng event ID.
-- Consumer có thể subscribe nhiều topic/partition và không có một offset chung.
+- An aggregate can move to a different partition if partition count or the partitioner changes.
+- Multiple aggregates share one partition, interleaving their offsets.
+- Consumers may receive events from retry topics or DLT replays, no longer in original order.
+- An event can be re-emitted at a new offset with the same event ID.
+- Consumers may subscribe to multiple topics/partitions with no single shared offset.
 
-`aggregate_sequence` là số tăng đơn điệu do nguồn nghiệp vụ cấp cho mỗi event của một aggregate. Ví dụ:
+`aggregate_sequence` is a monotonically increasing number assigned by the business source to each event of an aggregate. Example:
 
 | Aggregate | Event ID | Event type | Sequence |
 |---|---|---|---:|
@@ -138,32 +138,32 @@ Kafka offset là vị trí record trong một partition. Nó không phải phiê
 | `Order:99` | `evt-b1` | `OrderPlaced` | 1 |
 | `Order:42` | `evt-a4` | `OrderPacked` | 4 |
 
-Sequence chỉ cần liên tục trong phạm vi aggregate/stream đã định nghĩa. Không cần là số toàn cục cho cả hệ thống.
+Sequence only needs to be contiguous within the defined aggregate/stream scope. It does not need to be globally unique across the entire system.
 
-### 3.2 Sequence không phải timestamp
+### 3.2 Sequence Is Not a Timestamp
 
-Timestamp biểu diễn thời điểm theo clock; sequence biểu diễn thứ tự logic đã được serialize cho aggregate. Hai transaction có thể chạy trên hai application instance với clock lệch nhau. Timestamp tạo event sớm hơn không chứng minh transaction đó commit trước.
+Timestamps represent clock time; sequences represent serialized logical order for an aggregate. Two transactions can run on two application instances with skewed clocks. An earlier event creation timestamp does not prove that transaction committed first.
 
-Không sort event theo `created_at` hoặc UUIDv7 để thay thế sequence nếu nghiệp vụ yêu cầu thứ tự chính xác. Dùng sequence được cấp nguyên tử trong database transaction.
+Do not sort events by `created_at` or UUIDv7 as a replacement for sequence when business rules demand exact ordering. Use a sequence assigned atomically inside the database transaction.
 
-### 3.3 Aggregate version và event sequence
+### 3.3 Aggregate Version vs. Event Sequence
 
-Một số domain model có `aggregate_version` tăng một lần cho mỗi lần cập nhật aggregate. Nếu mỗi lần cập nhật luôn tạo đúng một event, version có thể dùng làm sequence. Nếu một transaction tạo nhiều event, cần một event sequence riêng hoặc cấp một dải sequence cho các event trong transaction.
+Some domain models have an `aggregate_version` that increments once per aggregate update. If every update always emits exactly one event, version can serve as sequence. If a single transaction emits multiple events, you need a dedicated event sequence or must allocate a contiguous range for the events in that transaction.
 
-Không mặc định `aggregate_version` và `aggregate_sequence` là cùng một thứ. Hãy xác định rõ sequence đếm mỗi command, mỗi state transition hay mỗi event được phát.
+Do not assume `aggregate_version` and `aggregate_sequence` are identical by default. Explicitly define whether the sequence counts each command, each state transition, or each emitted event.
 
-## 4. Cấp sequence an toàn trong database
+## 4. Safely Assigning Sequences in the Database
 
-### 4.1 Lưu bộ đếm trên aggregate
+### 4.1 Storing the Counter on the Aggregate
 
-Ví dụ PostgreSQL có cột `event_sequence` trong bảng `orders`:
+PostgreSQL example with an `event_sequence` column in `orders`:
 
 ```sql
 ALTER TABLE orders
     ADD COLUMN event_sequence BIGINT NOT NULL DEFAULT 0;
 ```
 
-Trong cùng transaction ghi order và outbox, cấp sequence bằng câu lệnh atomic:
+Within the same transaction writing the order and outbox, allocate the sequence atomically:
 
 ```sql
 UPDATE orders
@@ -172,13 +172,13 @@ WHERE id = :order_id
 RETURNING event_sequence;
 ```
 
-Kết quả trả về được dùng làm `aggregate_sequence` của event vừa tạo. Cập nhật row khóa aggregate trong transaction; hai transaction cùng cập nhật một order sẽ phải tuần tự hóa trên row đó. Nếu transaction rollback, thay đổi bộ đếm và outbox row cùng rollback.
+The returned value becomes `aggregate_sequence` for the newly created event. Updating the row locks the aggregate inside the transaction; two concurrent transactions updating the same order serialize on that row. If the transaction rolls back, both the counter change and outbox row roll back.
 
-Nếu một transaction cần tạo ba event, có thể tăng bộ đếm thêm ba và cấp ba số liên tiếp trong cùng transaction. Hãy xác định thứ tự event trong command trước khi insert outbox rows.
+If one transaction needs to emit three events, increment the counter by three and assign three consecutive numbers within the same transaction. Determine event order inside the command before inserting outbox rows.
 
-### 4.2 Bảo vệ bằng unique constraint
+### 4.2 Protecting with a Unique Constraint
 
-Outbox schema có thể lưu các trường sau:
+The outbox schema can store:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -199,21 +199,21 @@ CREATE INDEX idx_outbox_aggregate_order
     ON outbox_events (aggregate_type, aggregate_id, aggregate_sequence);
 ```
 
-Primary key bảo vệ event ID; unique constraint bảo vệ sequence không bị cấp trùng trong một aggregate. Hai ràng buộc này bắt được lỗi ở tầng database thay vì chỉ dựa vào code ứng dụng.
+The primary key guards event ID; the unique constraint prevents duplicate sequence numbers within an aggregate. Both constraints catch bugs at the database layer rather than relying solely on application code.
 
-### 4.3 Không cấp sequence ngoài transaction
+### 4.3 Never Assign Sequences Outside the Transaction
 
-Nếu ứng dụng lấy sequence trong bộ nhớ, dùng timestamp hoặc tăng một biến local trước khi commit database, nhiều instance có thể tạo cùng sequence hoặc commit theo thứ tự khác với thứ tự cấp số.
+If the application picks a sequence in memory, uses a timestamp, or increments a local variable prior to database commit, multiple instances can issue colliding sequences or commit in an order different from number assignment.
 
-Sequence phải được cấp và ghi outbox trong cùng database transaction với aggregate update. Dùng row lock, optimistic locking/retry hoặc một cơ chế serialize theo aggregate đã được kiểm chứng.
+Sequences must be allocated and written to the outbox in the same database transaction as the aggregate update. Use row locks, optimistic locking with retries, or a proven per-aggregate serialization mechanism.
 
-Với optimistic locking, nếu hai command cùng đọc version cũ, chỉ một transaction có thể commit update. Transaction còn lại phải đọc lại state và tạo lại event/sequence từ state mới; không gửi event cũ với sequence đã xung đột.
+With optimistic locking, if two commands read the same old version, only one transaction can commit the update. The losing transaction must reload state and regenerate the event/sequence from the new state; never emit the old event with a conflicting sequence.
 
-## 5. Ghi outbox event trong Spring transaction
+## 5. Writing Outbox Events in a Spring Transaction
 
-### 5.1 Event envelope
+### 5.1 Event Envelope
 
-Một event envelope có thể có cấu trúc:
+An event envelope can follow this structure:
 
 ```json
 {
@@ -234,9 +234,9 @@ Một event envelope có thể có cấu trúc:
 }
 ```
 
-`occurred_at` hỗ trợ audit và quan sát; `aggregate_sequence` mới là trường kiểm soát thứ tự. `correlation_id` liên kết nhiều hoạt động trong một luồng; `causation_id` chỉ ra command/event đã dẫn đến event hiện tại.
+`occurred_at` aids auditing and observability; `aggregate_sequence` governs ordering. `correlation_id` links activities across a flow; `causation_id` identifies the command/event that triggered the current event.
 
-### 5.2 Ví dụ service
+### 5.2 Service Example
 
 ```java
 @Service
@@ -250,8 +250,8 @@ public class OrderService {
         Order order = Order.create(command);
         orders.save(order);
 
-        // Trong triển khai thực tế, repository gọi UPDATE ... RETURNING
-        // hoặc cơ chế lock/version tương đương để cấp sequence nguyên tử.
+        // In real implementations, the repository runs UPDATE ... RETURNING
+        // or an equivalent lock/version mechanism to allocate sequence atomically.
         long sequence = orders.nextEventSequence(order.getId());
 
         UUID eventId = UUID.randomUUID();
@@ -276,19 +276,19 @@ public class OrderService {
 }
 ```
 
-`orders.nextEventSequence()` là API repository minh họa; nó phải thực hiện cấp số atomically trong cùng transaction, không phải đọc rồi tăng một biến Java thông thường. `orders.save()` và `outbox.save()` phải dùng cùng database transaction manager.
+`orders.nextEventSequence()` is an illustrative repository method; it must perform atomic sequence allocation inside the same transaction, not read and increment a plain Java variable. `orders.save()` and `outbox.save()` must share the same database transaction manager.
 
-### 5.3 Idempotency cho command tạo event
+### 5.3 Idempotency for Event-Creating Commands
 
-Nếu client gửi lại `PlaceOrder` vì không nhận response, ứng dụng có thể tạo order/event lần thứ hai nếu không có command idempotency. Dùng một `idempotency_key` duy nhất theo client/command và unique constraint trong database để một yêu cầu retry trả về kết quả đã có.
+If a client resends `PlaceOrder` because it did not receive a response, the application could create a second order/event unless command idempotency exists. Use a unique `idempotency_key` per client/command with a database unique constraint so retried requests return the existing outcome.
 
-Command idempotency ngăn tạo hai nghiệp vụ; event ID ngăn xử lý cùng một event nhiều lần. Hai lớp bảo vệ giải quyết hai tình huống khác nhau.
+Command idempotency prevents duplicating business actions; event IDs prevent processing the same event multiple times. These two layers protect against two distinct scenarios.
 
-## 6. Giữ ordering khi phát outbox sang Kafka
+## 6. Preserving Ordering When Emitting the Outbox to Kafka
 
-### 6.1 Kafka key và partition
+### 6.1 Kafka Key and Partition
 
-Khi relay/CDC publish outbox row, record key cần là aggregate key ổn định, ví dụ `Order:order-42`. Producer partitioner sẽ route các event có cùng key vào cùng partition trong một topic với cùng partitioning configuration.
+When a relay/CDC publishes outbox rows, the record key should be a stable aggregate key such as `Order:order-42`. The producer partitioner routes events sharing that key to the same partition within a topic given consistent partitioning config.
 
 ```text
 Database outbox
@@ -298,38 +298,38 @@ Database outbox
   Order:42 seq=3  -> Kafka key Order:42 -> topic P2
 ```
 
-Kafka giữ thứ tự record append trong partition 2. Để bảo đảm thứ tự nghiệp vụ, producer/relay còn phải gửi sequence 1 trước sequence 2 và sequence 3. Cùng key không tự sửa được trường hợp relay gửi sequence 3 trước sequence 2.
+Kafka preserves append order in partition 2. To preserve business order, the producer/relay must also send sequence 1 before sequence 2 and sequence 3. Sharing a key does not fix a relay sending sequence 3 ahead of sequence 2.
 
-### 6.2 Concurrent relay có thể đảo thứ tự
+### 6.2 Concurrent Relays Can Scramble Order
 
-Một polling relay có thể lấy nhiều outbox row rồi chia cho nhiều worker. Nếu worker xử lý song song các row của cùng aggregate, event sequence 8 có thể publish trước sequence 7 dù database lưu đúng thứ tự.
+A polling relay can fetch multiple outbox rows and dispatch them to multiple workers. If workers process rows for the same aggregate in parallel, sequence 8 may publish before sequence 7 even though the database stored them in order.
 
-Các cách tránh:
+Ways to avoid this:
 
-- Phân công cùng aggregate vào một worker/queue theo key.
-- Chỉ publish event kế tiếp khi sequence trước của aggregate đã được gửi thành công.
-- Dùng CDC đọc transaction log và giữ source ordering theo khả năng connector, đồng thời route cùng aggregate key vào cùng Kafka partition.
-- Có sequence ở event để consumer phát hiện reorder thay vì tin hoàn toàn vào relay.
+- Route the same aggregate to a single worker/queue by key.
+- Publish the next sequence only after the previous sequence for that aggregate succeeds.
+- Use CDC reading the transaction log to maintain source ordering within connector capabilities while routing identical aggregate keys to the same Kafka partition.
+- Include sequences on events so consumers detect reordering instead of blindly trusting the relay.
 
-Nếu dùng nhiều relay instance, cần ownership/partitioning hoặc khóa phù hợp để hai instance không đồng thời phát cùng aggregate. Lease/lock phải có fencing hoặc cơ chế hết hạn an toàn để instance cũ không tiếp tục publish sau khi mất quyền sở hữu.
+When running multiple relay instances, use ownership/partitioning or proper locking so two instances never publish the same aggregate simultaneously. Leases/locks must include fencing or safe expiration so a stale instance cannot keep publishing after losing ownership.
 
-### 6.3 Producer idempotence giúp gì?
+### 6.3 What Does Producer Idempotence Help With?
 
-Bật `enable.idempotence=true` giúp Kafka producer xử lý retry request mà không append trùng batch trong phạm vi producer ID/sequence. `acks=all` và cấu hình retry tương thích giúp tăng độ bền khi broker lỗi.
+Enabling `enable.idempotence=true` lets the Kafka producer handle request retries without appending duplicate batches within a producer ID/sequence scope. Compatible `acks=all` and retry settings improve durability during broker failures.
 
-Idempotent producer không deduplicate hai lần gọi `send()` độc lập từ application relay, cũng không tự bảo đảm sequence 7 được gửi trước sequence 8 nếu code gọi send sai thứ tự. Event ID và aggregate sequence vẫn cần thiết.
+An idempotent producer does not deduplicate two independent `send()` calls from an application relay, nor does it ensure sequence 7 is sent before sequence 8 if code invokes send out of order. Event ID and aggregate sequence remain necessary.
 
-### 6.4 Thay đổi partition count có thể ảnh hưởng ordering
+### 6.4 Changing Partition Count Can Affect Ordering
 
-Với partitioner dựa trên hash key và số partition, tăng partition count có thể làm cùng aggregate key được ánh xạ sang partition khác trong tương lai. Các event cũ vẫn nằm ở partition cũ, event mới có thể sang partition mới; Kafka không bảo đảm thứ tự giữa hai partition.
+With hash-based partitioners, increasing partition count can map an existing aggregate key to a different partition going forward. Old events stay in the old partition while new events land in the new partition; Kafka provides no ordering guarantee across two partitions.
 
-Nếu ordering theo aggregate là yêu cầu cứng, cần kế hoạch mở rộng partition có kiểm soát: dùng routing/partition mapping ổn định, tạo topic version mới và migrate, hoặc dùng sequence ở consumer để phát hiện/gỡ reorder. Không tăng partition count của topic quan trọng mà chưa đánh giá tác động đến key routing.
+When per-aggregate ordering is a strict requirement, plan partition expansion carefully: use stable routing/partition mappings, create a new topic version and migrate, or rely on consumer-side sequence checks to detect/resolve reordering. Never raise partition counts on critical topics without evaluating key routing impact.
 
-## 7. Consumer kiểm tra duplicate và sequence
+## 7. Consumers Checking Duplicates and Sequences
 
-### 7.1 Inbox deduplication
+### 7.1 Inbox Deduplication
 
-Consumer thực hiện side effect và ghi event ID đã xử lý trong cùng transaction database:
+The consumer executes side effects and records the processed event ID inside the same database transaction:
 
 ```java
 @Transactional
@@ -340,18 +340,18 @@ public void handle(OrderEvent event) {
     );
 
     if (!firstDelivery) {
-        return; // Event ID đã được xử lý
+        return; // Event ID already processed
     }
 
     orderProjection.apply(event);
 }
 ```
 
-`insertIfAbsent()` cần được thực hiện bằng unique constraint/upsert có kiểm tra kết quả. Nếu insert inbox marker và update projection cùng transaction, rollback sẽ hoàn tác cả hai. Khi Kafka giao lại event, consumer có thể thử lại an toàn.
+`insertIfAbsent()` must be backed by a unique constraint/upsert whose result is checked. When inbox marker insertion and projection update share a transaction, a rollback reverts both. When Kafka redelivers the event, the consumer can retry safely.
 
-### 7.2 Kiểm tra sequence theo aggregate
+### 7.2 Checking Sequences Per Aggregate
 
-Consumer có thể lưu sequence cuối đã áp dụng:
+The consumer can persist the last applied sequence:
 
 ```sql
 CREATE TABLE aggregate_checkpoints (
@@ -363,129 +363,129 @@ CREATE TABLE aggregate_checkpoints (
 );
 ```
 
-Khi nhận event:
+Upon receiving an event:
 
-- `sequence <= last_sequence`: event cũ hoặc duplicate; kiểm tra event ID và bỏ qua theo policy.
-- `sequence = last_sequence + 1`: event kế tiếp; có thể áp dụng.
-- `sequence > last_sequence + 1`: có gap; tạm hoãn/retry hoặc lấy event thiếu trước khi tiếp tục.
+- `sequence <= last_sequence`: stale or duplicate event; check event ID and skip per policy.
+- `sequence = last_sequence + 1`: next expected event; apply it.
+- `sequence > last_sequence + 1`: gap detected; defer/retry or fetch missing events before continuing.
 
-Chỉ dùng quy tắc contiguous sequence nếu consumer nhận đầy đủ mọi event trong phạm vi sequence đó. Nếu topic chỉ chứa một số loại event hoặc connector filter bớt bảng/event, sequence có thể có gap hợp lệ. Khi đó cần sequence riêng cho stream/consumer contract hoặc một cơ chế xác định gap nào được phép.
+Only enforce contiguous sequence rules if the consumer receives every event in that sequence range. If a topic only holds certain event types or a connector filters tables/events, sequences can legitimately have gaps. In that case, use a stream-specific sequence for the consumer contract or a mechanism defining allowable gaps.
 
-### 7.3 Event đến sai thứ tự
+### 7.3 Out-of-Order Events
 
-Giả sử consumer đã áp dụng sequence 10 nhưng nhận sequence 12 trước 11. Không nên áp dụng 12 rồi hy vọng 11 sẽ không gây lỗi. Có thể:
+Suppose a consumer has applied sequence 10 and receives sequence 12 before 11. Do not apply 12 hoping 11 will be harmless. Options include:
 
-1. Đưa sequence 12 vào buffer có giới hạn theo aggregate.
-2. Tìm sequence 11 trong Kafka/replay source hoặc chờ retry có giới hạn.
-3. Khi sequence 11 được áp dụng, xử lý tiếp 12.
-4. Nếu gap không được lấp trong deadline, đưa aggregate vào trạng thái cần điều tra/reconciliation.
+1. Place sequence 12 into a bounded per-aggregate buffer.
+2. Locate sequence 11 from Kafka/replay source or wait for bounded retries.
+3. Once sequence 11 is applied, proceed to process 12.
+4. If the gap is not filled within a deadline, transition the aggregate to an investigation/reconciliation state.
 
-Buffer phải bounded để tránh một aggregate bị thiếu event làm đầy bộ nhớ. Nếu event 11 bị mất do retention hoặc routing sai, cần quy trình rebuild projection từ snapshot/event history.
+Buffers must be bounded so a single aggregate missing an event cannot exhaust memory. If event 11 was lost due to retention or misrouting, rebuild the projection from a snapshot/event history.
 
-### 7.4 Kafka offset và aggregate sequence bổ sung cho nhau
+### 7.4 Kafka Offsets and Aggregate Sequences Complement Each Other
 
-Kafka committed offset giúp consumer tiếp tục đọc partition sau restart. Aggregate sequence giúp kiểm tra thứ tự nghiệp vụ của từng aggregate. Không thay thế offset bằng sequence; một partition chứa nhiều aggregate và consumer vẫn phải commit offset theo partition.
+Kafka committed offsets help consumers resume reading a partition after a restart. Aggregate sequences verify the business order of each individual aggregate. Never replace offsets with sequences; one partition contains many aggregates and consumers must still commit partition offsets.
 
-Khi side effect database thành công nhưng Kafka offset commit thất bại, record có thể được giao lại. Inbox event ID chặn side effect trùng; sequence bảo vệ khỏi áp dụng event cũ hoặc bỏ qua gap.
+When database side effects succeed yet the Kafka offset commit fails, the record may be redelivered. The inbox event ID blocks duplicate side effects; the sequence guards against applying stale events or skipping gaps.
 
-## 8. Retry, DLT và replay có thể làm thay đổi thứ tự
+## 8. Retries, DLTs, and Replays Can Alter Order
 
-### 8.1 Retry topic tách event khỏi luồng gốc
+### 8.1 Retry Topics Detach Events from the Original Stream
 
-Nếu sequence 20 lỗi và được đưa sang retry topic, consumer có thể tiếp tục xử lý sequence 21 trên topic chính. Khi sequence 20 quay lại sau, thứ tự quan sát không còn là 20 rồi 21.
+If sequence 20 fails and moves to a retry topic, the consumer may continue processing sequence 21 on the main topic. When sequence 20 returns later, the observed order is no longer 20 followed by 21.
 
-Nếu aggregate yêu cầu ordering nghiêm ngặt, không dùng retry topic theo cách cho phép event sau vượt event lỗi. Có thể pause partition/aggregate, giữ trạng thái pending hoặc dùng sequence gate ở consumer.
+When an aggregate demands strict ordering, avoid retry topics that allow later events to overtake failed ones. Pause the partition/aggregate, hold pending state, or enforce a sequence gate in the consumer.
 
-### 8.2 DLT replay
+### 8.2 DLT Replay
 
-Khi replay DLT, giữ nguyên event ID, aggregate key và aggregate sequence gốc. Không cấp event ID hoặc sequence mới chỉ vì đang replay; đó vẫn là cùng event logic.
+When replaying from a DLT, preserve the original event ID, aggregate key, and aggregate sequence. Never mint a new event ID or sequence just because it is a replay; it remains the exact same logical event.
 
-Replay nên có rate limit và kiểm tra sequence trước khi áp dụng. Nếu aggregate đã tiến đến sequence 30 mà replay sequence 24, consumer cần quyết định đây là duplicate/stale, rebuild hay event cần bù trừ; không áp dụng mù quáng.
+Replays should be rate-limited and check sequence before applying. If an aggregate has already advanced to sequence 30 and sequence 24 is replayed, the consumer must decide whether it is a duplicate/stale event, requires a rebuild, or warrants compensation—never apply it blindly.
 
-### 8.3 Snapshot và rebuild projection
+### 8.3 Snapshots and Rebuilding Projections
 
-Khi không thể lấp gap bằng replay, có thể rebuild projection từ snapshot nhất quán cộng event stream sau snapshot. Snapshot cần gắn mốc sequence/version cho từng aggregate hoặc checkpoint rõ ràng để consumer biết event nào đã được bao gồm.
+When gaps cannot be filled via replay, projections can be rebuilt from a consistent snapshot plus the event stream after that snapshot. Snapshots must record each aggregate's sequence/version or a clear checkpoint so consumers know which events are already included.
 
-Không ghép snapshot ở thời điểm T với event stream từ vị trí tùy ý; nếu mốc snapshot và checkpoint không nhất quán, projection có thể bỏ sót hoặc áp dụng trùng thay đổi.
+Never combine a snapshot at time T with an arbitrary starting offset in the event stream; if the snapshot point and checkpoint are inconsistent, projections can drop or double-apply changes.
 
-## 9. Các nguyên tắc thiết kế schema outbox
+## 9. Outbox Schema Design Principles
 
-Một schema outbox production thường cần các trường:
+A production outbox schema typically needs these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `event_id` | Khóa duy nhất và deduplication |
-| `aggregate_type` | Phân loại aggregate |
-| `aggregate_id` | Định danh aggregate |
-| `aggregate_sequence` | Thứ tự event trong aggregate |
-| `event_type` | Tên event domain |
-| `event_version` | Version của payload contract |
-| `payload` | Nội dung event đã serialize |
-| `occurred_at` | Thời điểm nghiệp vụ theo clock nguồn |
-| `correlation_id` | Liên kết một luồng xử lý |
-| `causation_id` | Command/event gây ra event hiện tại |
+| `event_id` | Unique key and deduplication |
+| `aggregate_type` | Aggregate classification |
+| `aggregate_id` | Aggregate identifier |
+| `aggregate_sequence` | Event order within the aggregate |
+| `event_type` | Domain event name |
+| `event_version` | Payload contract version |
+| `payload` | Serialized event content |
+| `occurred_at` | Business timestamp per source clock |
+| `correlation_id` | Links a processing flow |
+| `causation_id` | Command/event that caused the current event |
 
-Các trường bổ sung như `tenant_id`, `traceparent`, `schema_ref` hoặc `source_service` có thể hữu ích. Tránh lưu thông tin nhạy cảm không cần thiết và tránh phụ thuộc vào cột database nội bộ trong contract public.
+Additional fields such as `tenant_id`, `traceparent`, `schema_ref`, or `source_service` can be useful. Avoid storing unnecessary sensitive information and avoid exposing internal database columns in public contracts.
 
-Ràng buộc database nên bảo vệ:
+Database constraints should protect:
 
 - `PRIMARY KEY (event_id)`.
-- `UNIQUE (aggregate_type, aggregate_id, aggregate_sequence)` nếu sequence duy nhất cho từng aggregate.
-- Index phục vụ connector/relay và quy trình cleanup.
-- Foreign key hoặc retention policy phù hợp với aggregate lifecycle nếu cần.
+- `UNIQUE (aggregate_type, aggregate_id, aggregate_sequence)` if sequences are unique per aggregate.
+- Indexes serving the connector/relay and cleanup jobs.
+- Foreign keys or retention policies matching the aggregate lifecycle if needed.
 
-Không tạo index quá nhiều trên bảng outbox có write rate cao mà chưa đo tác động đến transaction và WAL.
+Avoid creating too many indexes on high-write-rate outbox tables without measuring transaction and WAL impact.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng aggregate ID làm event ID | Các event của cùng aggregate bị deduplicate nhầm | Tạo event ID riêng cho từng event |
-| Tạo event ID mới mỗi lần relay retry | Consumer không nhận ra cùng event được phát lại | Lưu ID trong outbox và giữ nguyên khi publish lại |
-| Dùng timestamp để suy ra thứ tự | Clock skew và timestamp trùng gây reorder | Cấp aggregate sequence trong DB transaction |
-| Không có aggregate key | Event của cùng aggregate rơi vào nhiều partition | Dùng key canonical ổn định |
-| Cùng key nhưng route nhiều topic | Không có ordering tổng thể giữa topic | Dùng topic chung hoặc sequence/coordination |
-| Relay xử lý song song cùng aggregate | Sequence sau có thể publish trước sequence trước | Serialize dispatch theo aggregate |
-| Tăng partition count không đánh giá key mapping | Event mới của aggregate có thể sang partition khác | Migration/routing plan và sequence validation |
-| Chỉ dựa vào Kafka offset | Không phát hiện event stale/gap sau replay | Dùng aggregate sequence |
-| Inbox marker commit riêng với side effect | Có thể đánh dấu đã xử lý dù side effect thất bại | Cùng DB transaction và unique constraint |
-| Retry topic cho event strict-order | Event sau vượt event lỗi | Pause/gate theo aggregate hoặc thiết kế retry có thứ tự |
-| Replay cấp ID/sequence mới | Phá deduplication và lịch sử aggregate | Giữ nguyên metadata gốc khi replay |
+| Using aggregate ID as event ID | Events of the same aggregate falsely deduplicated | Generate a unique event ID per event |
+| Generating new event ID on relay retry | Consumers fail to recognize redelivery of same event | Persist ID in outbox and preserve on republish |
+| Using timestamps to infer order | Clock skew and identical timestamps cause reordering | Allocate aggregate sequence in DB transaction |
+| Omitting aggregate key | Events of same aggregate scatter across partitions | Use stable canonical key |
+| Same key routed to multiple topics | No global ordering across topics | Use a shared topic or sequence/coordination |
+| Relay processes same aggregate in parallel | Later sequence publishes before earlier sequence | Serialize dispatch per aggregate |
+| Increasing partition count without checking key mapping | New aggregate events route to different partitions | Plan migration/routing and sequence validation |
+| Relying solely on Kafka offset | Fails to detect stale events or gaps after replay | Use aggregate sequence |
+| Committing inbox marker separately from side effect | Can mark processed even when side effect failed | Share DB transaction and unique constraint |
+| Retry topic for strict-order events | Later events overtake failing ones | Pause/gate per aggregate or design ordered retries |
+| Generating new IDs/sequences on replay | Breaks deduplication and aggregate history | Preserve original metadata on replay |
 
-## 11. Quy trình thiết kế và kiểm thử
+## 11. Design and Testing Process
 
-1. Xác định aggregate boundary và event type cần phát.
-2. Định nghĩa event ID ổn định, command idempotency key và quy tắc tạo ID.
-3. Chọn aggregate key canonical, không chứa dữ liệu nhạy cảm.
-4. Định nghĩa sequence: đếm mỗi event hay mỗi state transition; xác định phạm vi stream.
-5. Cấp sequence trong cùng database transaction bằng row lock, optimistic locking hoặc cơ chế atomic tương đương.
-6. Thêm primary/unique constraint cho event ID và aggregate sequence.
-7. Ghi business state và outbox event trong cùng transaction.
-8. Cấu hình CDC/relay route cùng aggregate key vào một Kafka topic/partition.
-9. Bảo đảm relay không dispatch ngược thứ tự các event cùng aggregate.
-10. Consumer ghi inbox marker cùng transaction với side effect.
-11. Consumer kiểm tra sequence/gap nếu contract yêu cầu contiguous ordering.
-12. Kiểm thử concurrent command, DB rollback, connector restart, producer timeout, duplicate delivery, retry topic, DLT replay và partition expansion.
+1. Define aggregate boundaries and event types to emit.
+2. Define stable event IDs, command idempotency keys, and ID generation rules.
+3. Choose canonical aggregate keys containing no sensitive data.
+4. Define sequence semantics: per event or per state transition; define stream scope.
+5. Allocate sequences in the same database transaction using row locks, optimistic locking, or an equivalent atomic mechanism.
+6. Add primary/unique constraints for event ID and aggregate sequence.
+7. Write business state and outbox events in the same transaction.
+8. Configure CDC/relay to route matching aggregate keys to the same Kafka topic/partition.
+9. Ensure the relay does not dispatch events for the same aggregate out of order.
+10. Consumers persist inbox markers in the same transaction as side effects.
+11. Consumers validate sequences/gaps if the contract requires contiguous ordering.
+12. Test concurrent commands, DB rollbacks, connector restarts, producer timeouts, duplicate deliveries, retry topics, DLT replays, and partition expansion.
 
-## 12. Checklist production
+## 12. Production Checklist
 
-- Event ID duy nhất cho mỗi event logic và không đổi qua retry/replay.
-- Command idempotency được xử lý riêng với event deduplication.
-- Aggregate key ổn định, canonical và được gửi làm Kafka record key.
-- Các event cần ordering dùng cùng topic và cùng partitioning strategy.
-- Aggregate sequence được cấp atomically trong database transaction.
-- Unique constraint bảo vệ `(aggregate_type, aggregate_id, aggregate_sequence)`.
-- Relay/CDC giữ thứ tự publish trong phạm vi aggregate.
-- Producer idempotence bật phù hợp nhưng không được xem là deduplication nghiệp vụ.
-- Consumer inbox marker và side effect cùng transaction.
-- Consumer có chính sách cho duplicate, stale event và sequence gap.
-- Retry/DLT/replay giữ nguyên event ID, aggregate key và sequence.
-- Partition expansion được đánh giá vì có thể đổi mapping của key.
-- Metrics theo dõi duplicate rate, sequence gap, reorder, outbox lag và retry/DLT age.
-- Có quy trình rebuild/reconciliation khi event bị thiếu hoặc aggregate sequence không thể tiếp tục.
+- Event ID is unique per logical event and immutable across retries/replays.
+- Command idempotency is handled separately from event deduplication.
+- Aggregate key is stable, canonical, and sent as the Kafka record key.
+- Events requiring ordering share the same topic and partitioning strategy.
+- Aggregate sequence is allocated atomically in the database transaction.
+- Unique constraint enforces `(aggregate_type, aggregate_id, aggregate_sequence)`.
+- Relay/CDC preserves publish order within each aggregate.
+- Producer idempotence is enabled appropriately but not mistaken for business deduplication.
+- Consumer inbox marker and side effect share one transaction.
+- Consumer defines policies for duplicates, stale events, and sequence gaps.
+- Retries/DLTs/replays preserve original event ID, aggregate key, and sequence.
+- Partition expansion is evaluated because it can shift key mappings.
+- Metrics track duplicate rate, sequence gaps, reorders, outbox lag, and retry/DLT age.
+- Rebuild/reconciliation procedures exist when events go missing or aggregate sequences stall.
 
-## Kết luận
+## Conclusion
 
-Thiết kế outbox event tin cậy cần tách biệt ba khái niệm: event ID định danh một event logic, aggregate key route event liên quan vào cùng Kafka partition và aggregate sequence thể hiện thứ tự nghiệp vụ trong aggregate. Event ID phải giữ nguyên qua retry/replay; aggregate key phải ổn định; sequence phải được cấp nguyên tử trong cùng database transaction với business update và outbox insert.
+Reliable outbox event design requires separating three concepts: event ID identifies a logical event, aggregate key routes related events to the same Kafka partition, and aggregate sequence expresses business order within the aggregate. Event IDs must survive retries/replays unchanged; aggregate keys must stay stable; sequences must be allocated atomically inside the same database transaction as business updates and outbox inserts.
 
-Kafka bảo đảm thứ tự trong một partition, nhưng không tự bảo đảm relay gửi đúng sequence, không tạo thứ tự chung giữa nhiều topic và không ngăn consumer xử lý song song làm đảo thứ tự. Kết hợp key routing, relay serialization, producer idempotence, inbox deduplication và sequence validation giúp hệ thống KAFKA phát lại an toàn, phát hiện gap/reorder và giữ đúng lịch sử của từng aggregate.
+Kafka guarantees ordering within a single partition, yet does not ensure the relay sends sequences in order, create cross-topic order, or prevent parallel consumer processing from scrambling order. Combining key routing, relay serialization, producer idempotence, inbox deduplication, and sequence validation enables a KAFKA system to replay safely, detect gaps/reordering, and preserve accurate history for every aggregate.

@@ -1,81 +1,81 @@
-# Đo thời gian init, refresh, plan và apply trước khi tối ưu
+# Measuring init, refresh, plan, and apply timings before optimizing
 
-## 1. Vì sao phải đo trước khi tối ưu?
+## 1. Why measure before optimizing?
 
-Khi repository Terraform lớn dần, một lần triển khai có thể mất nhiều phút hoặc hàng chục phút. Nhóm thường nghĩ ngay đến việc tăng `-parallelism`, thêm cache hoặc tách module. Tuy nhiên, tổng thời gian chạy có thể bị chi phối bởi nhiều nguyên nhân khác nhau: tải provider, truy cập registry, đọc state từ backend, gọi API để refresh hàng trăm resource, tính toán dependency graph, giới hạn tốc độ API hoặc chờ resource hoàn tất ở cloud.
+As a Terraform repository grows, a single deployment can take several minutes or tens of minutes. Teams often immediately consider increasing `-parallelism`, adding caching, or splitting modules. However, total runtime can be dominated by many different factors: downloading providers, accessing registries, reading state from the backend, calling APIs to refresh hundreds of resources, computing the dependency graph, API rate limits, or waiting for resources to finish provisioning in the cloud.
 
-Nếu chưa đo, thay đổi cấu hình có thể làm quy trình phức tạp hơn mà không cải thiện thời gian. Một biện pháp tăng song song có thể làm API throttling nhiều hơn; tách state có thể giảm lock contention nhưng tăng số pipeline và thao tác vận hành.
+Without measuring first, configuration changes can make workflows more complex without improving runtime. Increasing concurrency may cause more API throttling; splitting state may reduce lock contention at the cost of more pipelines and operational overhead.
 
-Mục tiêu của bài học là xây dựng cách đo có thể lặp lại cho bốn giai đoạn `init`, `refresh`, `plan` và `apply`, tìm đúng phần chiếm thời gian, sau đó thử một thay đổi có kiểm soát và so sánh kết quả trước/sau.
+The goal of this lesson is to establish a repeatable measurement approach for the four phases—`init`, `refresh`, `plan`, and `apply`—pinpoint where time is actually spent, then test one controlled change at a time and compare before-and-after results.
 
-## 2. Phân biệt bốn giai đoạn
+## 2. Distinguishing the four phases
 
-| Giai đoạn | Công việc chính | Các yếu tố ảnh hưởng thời gian |
+| Phase | Main work | Factors affecting duration |
 | --- | --- | --- |
-| `terraform init` | Khởi tạo backend, tải module, chọn/cài provider và chuẩn bị metadata | Network, registry, Git, provider package, cache, checksum và quyền truy cập |
-| Refresh | Đọc trạng thái thực tế từ provider API để cập nhật góc nhìn của Terraform | Số resource/data source, API latency, throttling, provider behavior và concurrency |
-| `terraform plan` | Đọc cấu hình/state, refresh theo mặc định, tính dependency graph và tạo kế hoạch thay đổi | Refresh, độ phức tạp expression, số resource, data source, graph và backend |
-| `terraform apply` | Thực hiện các thao tác tạo/cập nhật/xóa theo kế hoạch và ghi state | Thời gian provisioning, API latency, dependency graph, health checks, locking và state writes |
+| `terraform init` | Initialize backend, download modules, select/install providers, and prepare metadata | Network, registry, Git, provider packages, cache, checksums, and access permissions |
+| Refresh | Read actual state from provider APIs to update Terraform's view | Number of resources/data sources, API latency, throttling, provider behavior, and concurrency |
+| `terraform plan` | Read configuration/state, refresh by default, compute dependency graph, and generate change plan | Refresh, expression complexity, number of resources, data sources, graph, and backend |
+| `terraform apply` | Execute planned create/update/delete operations and write state | Provisioning time, API latency, dependency graph, health checks, locking, and state writes |
 
-Refresh thường là một phần của `plan` và có thể diễn ra trong quá trình apply. Vì vậy, không cộng thời gian refresh riêng với thời gian plan nếu phép đo plan đã bao gồm refresh; làm như vậy sẽ đếm trùng.
+Refresh is usually part of `plan` and can occur during apply. Therefore, do not add separate refresh time to plan time if the plan measurement already includes refresh; doing so double-counts it.
 
-`terraform apply` không có saved plan thường thực hiện cả bước lập kế hoạch rồi mới áp dụng. Để đo riêng execution time, tạo saved plan trước và apply chính file đó.
+`terraform apply` without a saved plan normally performs both planning and execution. To measure execution time separately, generate a saved plan first and apply that exact file.
 
-## 3. Xác định phạm vi phép đo
+## 3. Defining the measurement scope
 
-Trước khi chạy benchmark, ghi rõ điều gì đang được đo. Một lần `init` trên máy mới với cache trống khác đáng kể với lần init tiếp theo khi provider và module đã có trong cache. Một plan không có thay đổi khác với plan phải thay thế nhiều resource. Một apply tạo instance mới khác với apply chỉ cập nhật tag.
+Before running a benchmark, document exactly what is being measured. An `init` run on a fresh machine with an empty cache differs significantly from a subsequent init when providers and modules are already cached. A plan with no changes differs from a plan that must replace many resources. An apply creating new instances differs from an apply that only updates tags.
 
-Mỗi lần đo nên ghi tối thiểu:
+Each measurement should record at minimum:
 
-- Commit SHA và trạng thái working tree.
-- Terraform CLI version và hệ điều hành/kiến trúc runner.
-- Provider versions trong `.terraform.lock.hcl`.
-- Backend, workspace và loại state đang sử dụng; không ghi secret hoặc state content vào báo cáo.
-- Số resource/data source, số module và số thay đổi dự kiến.
-- Cache provider/module là cold hay warm.
-- Region/account, runner CPU/RAM, network path và proxy.
-- `-parallelism`, lock timeout và các tùy chọn CLI liên quan.
-- Thời điểm chạy, kết quả thành công/thất bại và thời gian wall-clock.
+- Commit SHA and working tree status.
+- Terraform CLI version and runner OS/architecture.
+- Provider versions in `.terraform.lock.hcl`.
+- Backend, workspace, and state type in use; do not record secrets or state contents in the report.
+- Number of resources/data sources, modules, and expected changes.
+- Whether provider/module cache is cold or warm.
+- Region/account, runner CPU/RAM, network path, and proxy.
+- `-parallelism`, lock timeout, and relevant CLI flags.
+- Run timestamp, success/failure outcome, and wall-clock duration.
 
-Không so sánh hai lần chạy nếu khác nhau về commit, runner, cache, state, provider version hoặc số lượng thay đổi mà không ghi rõ khác biệt. Nếu môi trường thay đổi, hãy xem đó là một biến trong phép đo.
+Do not compare two runs that differ in commit, runner, cache, state, provider version, or change volume without explicitly noting the difference. If the environment changes, treat it as a variable in the measurement.
 
-## 4. Quy trình đo tổng thể
+## 4. Overall measurement workflow
 
-Một quy trình benchmark cơ bản:
+A basic benchmarking workflow:
 
-1. Chọn root module và workspace đại diện.
-2. Chọn runner, Terraform version, provider lock file và network path cố định.
-3. Ghi baseline với cache trống và cache ấm nếu muốn hiểu ảnh hưởng cache.
-4. Đo `init` riêng.
-5. Đo plan có refresh và plan refresh-only để quan sát phần đọc remote state.
-6. Đo plan no-op và plan có thay đổi đại diện.
-7. Tạo saved plan rồi đo riêng thời gian apply trong môi trường an toàn.
-8. Lặp lại nhiều lần để giảm ảnh hưởng của biến động mạng/API.
-9. So sánh median, p95, số thao tác và lỗi/throttling.
-10. Chỉ thay đổi một yếu tố mỗi vòng rồi đo lại.
+1. Select a representative root module and workspace.
+2. Fix the runner, Terraform version, provider lock file, and network path.
+3. Record baselines with both an empty cache and a warm cache if you want to understand cache impact.
+4. Measure `init` separately.
+5. Measure a plan with refresh and a refresh-only plan to observe remote state reads.
+6. Measure a no-op plan and a plan with representative changes.
+7. Generate a saved plan and measure apply time separately in a safe environment.
+8. Repeat multiple times to reduce noise from network/API variability.
+9. Compare median, p95, operation counts, and errors/throttling.
+10. Change only one factor per iteration and re-measure.
 
-Không benchmark bằng cách apply thay đổi phá hủy trên production. Dùng sandbox hoặc một workload đại diện có thể tạo/xóa an toàn, và tuân thủ quy trình approval của môi trường.
+Never benchmark by applying destructive changes on production. Use a sandbox or a representative workload that can be safely created and destroyed, and follow the environment's approval process.
 
 ```mermaid
 flowchart TD
-  A[Chốt commit, runner, Terraform và provider versions] --> B[Đo init với cold và warm cache]
-  B --> C[Đo refresh-only và no-op plan]
-  C --> D[Đo plan có thay đổi]
-  D --> E[Đo apply bằng saved plan trong sandbox]
-  E --> F[Thu log, API, backend và runner metrics]
-  F --> G{Đã xác định bottleneck?}
-  G -->|Chưa| H[Bổ sung telemetry và lặp lại baseline]
+  A[Fix commit, runner, Terraform, and provider versions] --> B[Measure init with cold and warm cache]
+  B --> C[Measure refresh-only and no-op plan]
+  C --> D[Measure plan with changes]
+  D --> E[Measure apply using saved plan in sandbox]
+  E --> F[Collect logs, API, backend, and runner metrics]
+  F --> G{Bottleneck identified?}
+  G -->|No| H[Add telemetry and repeat baseline]
   H --> F
-  G -->|Rồi| I[Thử một thay đổi có kiểm soát]
-  I --> J[Đo lại và so sánh median/p95]
-  J --> K{Nhanh hơn và vẫn an toàn?}
-  K -->|Không| L[Rollback và ghi nhận]
-  K -->|Có| M[Cập nhật performance budget]
+  G -->|Yes| I[Test one controlled change]
+  I --> J[Re-measure and compare median/p95]
+  J --> K{Faster and still safe?}
+  K -->|No| L[Rollback and document]
+  K -->|Yes| M[Update performance budget]
 ```
 
-## 5. Đo wall-clock trên PowerShell và Bash
+## 5. Measuring wall-clock time on PowerShell and Bash
 
-Trên Windows PowerShell, có thể đo thời gian một lệnh bằng `Measure-Command`:
+On Windows PowerShell, you can measure a command's duration with `Measure-Command`:
 
 ```powershell
 $initTime = Measure-Command { terraform init -input=false }
@@ -85,176 +85,176 @@ $planTime = Measure-Command { terraform plan -input=false -no-color }
 $planTime.TotalSeconds
 ```
 
-Trên Linux/macOS, có thể dùng lệnh `time`:
+On Linux/macOS, you can use the `time` command:
 
 ```bash
 /usr/bin/time -p terraform init -input=false
 /usr/bin/time -p terraform plan -input=false -no-color
 ```
 
-Đây là thời gian wall-clock của toàn bộ tiến trình, không phải thời gian riêng cho từng provider API call. Nó hữu ích để so sánh tổng trải nghiệm nhưng cần kết hợp log và metrics để tìm giai đoạn chậm.
+This measures the wall-clock duration of the entire process, not individual provider API calls. It is useful for comparing overall experience, but it must be combined with logs and metrics to locate the slow phase.
 
-Nếu lệnh thất bại, ghi nhận cả thời gian và exit code. Không chỉ lấy thời gian của các lần chạy thành công vì lỗi retry hoặc timeout cũng là một phần hiệu năng vận hành.
+If a command fails, record both the duration and the exit code. Do not only measure successful runs, because retry delays and timeouts are also part of operational performance.
 
-## 6. Thiết kế phép đo cold cache và warm cache
+## 6. Designing cold cache and warm cache measurements
 
-`terraform init` có thể tải provider package và module source. Kết quả cold cache thường bao gồm chi phí download; warm cache có thể chủ yếu là xác minh và chuẩn bị metadata.
+`terraform init` may download provider packages and module sources. Cold cache results typically include download overhead; warm cache runs may consist mainly of verification and metadata preparation.
 
-Nên đo riêng hai tình huống:
+Measure these two scenarios separately:
 
-| Tình huống | Điều kiện | Câu hỏi cần trả lời |
+| Scenario | Condition | Question to answer |
 | --- | --- | --- |
-| Cold cache | Runner mới hoặc cache rỗng được chuẩn bị có chủ đích | Một máy/runner mới cần bao lâu để sẵn sàng? |
-| Warm cache | Cùng provider/module versions đã có trong cache | Các lần init thường xuyên mất bao lâu? |
+| Cold cache | Fresh runner or intentionally prepared empty cache | How long does a new machine/runner take to become ready? |
+| Warm cache | Same provider/module versions already present in cache | How long do routine init runs take? |
 
-Không xóa `.terraform` hoặc plugin cache dùng chung chỉ để tạo cold run. Hãy tạo runner/workspace benchmark riêng hoặc dùng cache directory riêng được quản lý rõ ràng. Thư mục `.terraform` có metadata backend/module; không xem nó như cache vô hại.
+Do not delete `.terraform` or a shared plugin cache just to simulate a cold run. Create a dedicated benchmark runner/workspace or use a separate, explicitly managed cache directory. The `.terraform` directory contains backend/module metadata; do not treat it as a harmless cache.
 
-Ghi rõ cache có bao gồm provider plugin, module source và network proxy cache hay không. Một runner có plugin cache ấm nhưng module cache trống vẫn có thể mất nhiều thời gian tải module.
+Document whether the cache covers provider plugins, module sources, and network proxy caches. A runner with a warm plugin cache but an empty module cache can still spend significant time downloading modules.
 
-## 7. Đo riêng terraform init
+## 7. Measuring terraform init separately
 
-`terraform init` thực hiện nhiều công việc. Để phân tích, ghi thời gian tổng và quan sát các bước được in ra trong output: backend initialization, module installation và provider installation.
+`terraform init` performs multiple tasks. To analyze it, record the total duration and inspect the steps printed in the output: backend initialization, module installation, and provider installation.
 
-Ví dụ chạy với input không tương tác:
+Example non-interactive run:
 
 ```bash
 terraform init -input=false -no-color
 ```
 
-Nếu backend đã được khởi tạo và mục tiêu chỉ là khảo sát dependency installation trong một môi trường test, có thể so sánh với:
+If the backend is already initialized and the goal is strictly to inspect dependency installation in a test environment, you can compare against:
 
 ```bash
 terraform init -backend=false -input=false -no-color
 ```
 
-Lệnh thứ hai bỏ qua backend initialization; nó không đại diện cho toàn bộ quy trình init thực tế. Chỉ dùng để cô lập một phần phép đo trong working directory phù hợp, không thay thế init bình thường của workspace cần backend.
+The second command skips backend initialization; it does not represent a full real-world init workflow. Use it only to isolate part of the measurement in an appropriate working directory, not as a substitute for normal init in a workspace that requires a backend.
 
-Ghi nhận:
+Record:
 
-- Thời gian backend initialization.
-- Số provider package được cài và dung lượng tải.
-- Số module/source cần tải.
-- Thời gian DNS/TLS/registry/Git nếu có thể quan sát.
-- Lỗi retry, timeout hoặc checksum verification.
+- Backend initialization duration.
+- Number of provider packages installed and download size.
+- Number of modules/sources downloaded.
+- DNS/TLS/registry/Git timing if observable.
+- Retry errors, timeouts, or checksum verification failures.
 
-Nếu init chậm chủ yếu do tải provider/module, tăng `-parallelism` của plan/apply thường không giải quyết nguyên nhân.
+If init is slow mainly because of provider/module downloads, increasing `-parallelism` for plan/apply usually will not address the root cause.
 
-## 8. Đo thời gian refresh
+## 8. Measuring refresh time
 
-Terraform thường refresh resource trong plan để so sánh state với remote infrastructure. Có thể dùng refresh-only plan để quan sát riêng các thay đổi mà Terraform phát hiện từ hệ thống thực tế:
+Terraform normally refreshes resources during plan to compare state with remote infrastructure. You can use a refresh-only plan to observe changes Terraform detects from the live system in isolation:
 
 ```bash
 terraform plan -refresh-only -input=false -no-color
 ```
 
-Refresh-only plan vẫn là một lần plan và có thể thực hiện nhiều API read. Nó không tự ghi thay đổi vào state; muốn chấp nhận các thay đổi refresh vào state cần quyết định và apply refresh-only plan theo quy trình riêng.
+A refresh-only plan is still a plan operation and can execute many API reads. It does not automatically write changes to state; accepting refreshed changes into state requires reviewing and applying the refresh-only plan under a separate workflow.
 
-Có thể so sánh với một lần plan bỏ qua refresh trong môi trường chẩn đoán:
+You can compare this with a plan that skips refresh in a diagnostic environment:
 
 ```bash
 terraform plan -refresh=false -input=false -no-color
 ```
 
-`-refresh=false` sử dụng dữ liệu state hiện có mà không hỏi provider để refresh resource. Kết quả có thể stale và không phản ánh drift; không dùng plan kiểu này làm cơ sở apply production. Chênh lệch thời gian giữa plan có refresh và plan bỏ refresh chỉ là ước lượng tác động của refresh trong điều kiện phép đo đó.
+`-refresh=false` uses existing state data without querying providers to refresh resources. Results may be stale and miss drift; do not use this type of plan as the basis for a production apply. The time difference between a plan with refresh and a plan without refresh is only an estimate of refresh impact under those measurement conditions.
 
-Khi phân tích refresh, xem số resource cần đọc, số data source, API latency, rate limit và thời gian chờ provider. Một data source có thể thực hiện nhiều truy vấn hoặc phân trang, nên số block HCL không luôn tương đương số API request.
+When analyzing refresh, inspect the number of resources read, number of data sources, API latency, rate limits, and provider wait times. A single data source may perform multiple queries or pagination calls, so the number of HCL blocks does not always equal the number of API requests.
 
-## 9. Đo plan no-op và plan có thay đổi
+## 9. Measuring no-op plans and plans with changes
 
-Plan no-op cho biết chi phí đánh giá một cấu hình ổn định sau khi refresh. Plan có thay đổi còn bao gồm việc tính toán action, replacement và dependency liên quan.
+A no-op plan shows the cost of evaluating a stable configuration after refresh. A plan with changes also includes computing actions, replacements, and related dependencies.
 
-Đo hai loại riêng:
+Measure both types separately:
 
 ```bash
-# Plan không kỳ vọng có thay đổi
+# Plan expected to have no changes
 terraform plan -input=false -no-color
 
-# Tạo saved plan cho một thay đổi đã được chuẩn bị trong sandbox
+# Generate a saved plan for a prepared change in sandbox
 terraform plan -input=false -no-color -out=tfplan
 ```
 
-Không dùng một plan chứa nhiều destroy/replace để đại diện cho mọi lần plan. Ghi số resource `no-op`, `create`, `update`, `replace` và `delete` theo output plan, cùng với số data source và module.
+Do not use a plan with many destroys/replacements as representative of all plans. Record the count of `no-op`, `create`, `update`, `replace`, and `delete` resources from the plan output, along with the number of data sources and modules.
 
-Nếu plan no-op đã chậm, hãy xem refresh, backend/state, expression và graph. Nếu chỉ plan có thay đổi lớn chậm, xem các resource/data source phụ thuộc và các biểu thức cần tính toán.
+If a no-op plan is already slow, inspect refresh, backend/state, expressions, and the graph. If only large change plans are slow, examine dependent resources/data sources and evaluated expressions.
 
-## 10. Đo apply tách khỏi plan
+## 10. Measuring apply separately from plan
 
-Để đo execution time riêng, tạo saved plan rồi apply chính plan đó trong môi trường có approval:
+To measure execution time separately, create a saved plan and apply that exact plan in an approved environment:
 
 ```bash
 terraform plan -input=false -no-color -out=tfplan
 terraform apply -input=false -no-color tfplan
 ```
 
-Thời gian của lệnh `terraform apply tfplan` phản ánh việc thực thi kế hoạch đã lưu, bao gồm provider operations, chờ resource và cập nhật state. Nó không bao gồm toàn bộ thời gian lập plan ban đầu.
+The duration of `terraform apply tfplan` reflects executing the saved plan, including provider operations, waiting for resources, and updating state. It excludes the initial planning time.
 
-Saved plan có thể chứa dữ liệu nhạy cảm. Lưu và truyền file này như artifact nhạy cảm, giới hạn quyền đọc/tải xuống và đặt retention phù hợp. Xóa file theo chính sách sau khi hoàn tất, không đưa plan vào repository.
+A saved plan can contain sensitive data. Store and transfer this file as a sensitive artifact, restrict read/download permissions, and set an appropriate retention policy. Delete the file per policy once complete, and never commit plan files to the repository.
 
-Nếu apply chạy lâu, ghi nhận resource nào bắt đầu/chờ lâu, API operation nào retry, thời gian provisioning ở cloud và state write/lock. Một resource mất 10 phút để cloud service chuyển sang trạng thái ready không thể được giải quyết chỉ bằng tối ưu HCL.
+If apply takes a long time, record which resources start or wait the longest, which API operations retry, cloud provisioning duration, and state write/lock times. A resource that takes 10 minutes for a cloud service to reach a ready state cannot be fixed solely by optimizing HCL.
 
-## 11. Phân biệt thời gian Terraform với thời gian cloud provisioning
+## 11. Separating Terraform time from cloud provisioning time
 
-Terraform có thể gửi request tạo resource rất nhanh nhưng phải chờ API báo resource sẵn sàng. Ví dụ máy ảo, database, load balancer hoặc cluster có thể cần nhiều phút để khởi tạo.
+Terraform can send a resource creation request very quickly and then wait for the API to report the resource as ready. For example, VMs, databases, load balancers, or clusters can take several minutes to provision.
 
-Tổng apply time có thể gồm:
+Total apply time can consist of:
 
-- Đọc saved plan và khởi tạo provider.
-- Lấy state lock và đọc/ghi backend.
-- Gọi API tạo/cập nhật/xóa.
-- Polling hoặc chờ waiter cho resource sẵn sàng.
-- Retry khi gặp lỗi tạm thời hoặc throttling.
-- Chạy provisioner hoặc thao tác phụ thuộc.
-- Ghi state sau khi hoàn thành các operation.
+- Reading the saved plan and initializing providers.
+- Acquiring the state lock and reading/writing the backend.
+- Calling create/update/delete APIs.
+- Polling or waiting in waiters for resources to become ready.
+- Retrying on transient errors or throttling.
+- Running provisioners or dependent operations.
+- Writing state after operations complete.
 
-Khi resource mất nhiều thời gian, đối chiếu Terraform log với cloud activity/audit log và event của dịch vụ. Nếu cloud API cho biết resource đã mất 8 phút để provision, tối ưu expression Terraform có thể chỉ tiết kiệm một phần nhỏ.
+When a resource takes a long time, correlate Terraform logs with cloud activity/audit logs and service events. If the cloud API shows the resource took 8 minutes to provision, optimizing Terraform expressions may only save a small fraction.
 
-## 12. Đọc log Terraform để tìm nút thắt
+## 12. Reading Terraform logs to find bottlenecks
 
-Khi output thông thường chưa đủ, có thể bật log tạm thời:
+When standard output is insufficient, enable logging temporarily:
 
 ```bash
 TF_LOG=INFO TF_LOG_PATH=terraform-info.log terraform plan -input=false -no-color
 ```
 
-Trong một lần điều tra chi tiết hơn:
+For a more detailed investigation:
 
 ```bash
 TF_LOG=DEBUG TF_LOG_PATH=terraform-debug.log terraform plan -input=false -no-color
 ```
 
-Terraform có các mức log như `TRACE`, `DEBUG`, `INFO`, `WARN` và `ERROR`. Log chi tiết có thể chứa request metadata, URL, resource attributes hoặc dữ liệu nhạy cảm tùy provider. Giới hạn quyền truy cập, retention và rà soát log trước khi chia sẻ.
+Terraform supports log levels such as `TRACE`, `DEBUG`, `INFO`, `WARN`, and `ERROR`. Detailed logs may include request metadata, URLs, resource attributes, or sensitive data depending on the provider. Restrict access, enforce retention, and review logs before sharing.
 
-Để quan sát sâu hơn, có thể tách log core và provider nếu phiên bản Terraform hỗ trợ:
+For deeper visibility, you can separate core and provider logs if supported by your Terraform version:
 
 ```bash
 TF_LOG_CORE=DEBUG TF_LOG_PROVIDER=INFO TF_LOG_PATH=terraform.log terraform plan -input=false
 ```
 
-Không để debug logging bật thường trực trên production runner. Tắt biến log sau khi đo và xử lý file log theo chính sách bảo mật.
+Do not leave debug logging enabled permanently on production runners. Unset log environment variables after measuring and handle log files according to security policy.
 
-## 13. Metrics nên thu thập
+## 13. Metrics to collect
 
-Chỉ đo tổng số giây thường chưa đủ để quyết định. Nên kết hợp nhiều nhóm chỉ số:
+Measuring total seconds alone is rarely enough to make decisions. Combine multiple metric groups:
 
-| Nhóm | Metrics | Ý nghĩa |
+| Group | Metrics | Purpose |
 | --- | --- | --- |
-| Thời gian | Wall-clock, median, p95, thời gian từng giai đoạn | Biết trải nghiệm thực tế và biến động |
-| Quy mô cấu hình | Resource, data source, module, graph node, action count | Đặt thời gian trong ngữ cảnh kích thước workload |
-| Provider/API | Request count, latency, retry, throttling/429, error rate | Phát hiện giới hạn dịch vụ hoặc provider |
-| Backend/state | Lock wait, state read/write latency, object size | Phát hiện backend hoặc lock contention |
-| Runner | CPU, RAM, disk I/O, network throughput | Phát hiện giới hạn tài nguyên thực thi |
-| Cache | Provider/module cache hit, bytes downloaded | Đánh giá lợi ích cache/mirror |
-| Kết quả | Exit code, diagnostic, operation success | Đảm bảo nhanh hơn không làm giảm độ tin cậy |
+| Timing | Wall-clock, median, p95, per-phase duration | Understand actual experience and variance |
+| Configuration scale | Resources, data sources, modules, graph nodes, action count | Put timing in context of workload size |
+| Provider/API | Request count, latency, retries, throttling/429, error rate | Detect service or provider limits |
+| Backend/state | Lock wait, state read/write latency, object size | Detect backend or lock contention |
+| Runner | CPU, RAM, disk I/O, network throughput | Detect execution resource limits |
+| Cache | Provider/module cache hits, bytes downloaded | Evaluate cache/mirror benefit |
+| Outcome | Exit code, diagnostics, operation success | Ensure speedups do not reduce reliability |
 
-Nếu không có telemetry trực tiếp cho từng API request, dùng log provider/cloud audit và metrics nền tảng có sẵn. Không suy ra API latency chính xác chỉ từ tổng thời gian Terraform.
+If direct telemetry per API request is unavailable, use provider/cloud audit logs and available platform metrics. Do not infer exact API latency solely from total Terraform duration.
 
-## 14. So sánh kết quả bằng median và p95
+## 14. Comparing results using median and p95
 
-Thời gian chạy có thể dao động do network, registry, API throttling và tải của runner. Một lần đo đơn lẻ dễ gây kết luận sai.
+Execution times can fluctuate due to network, registry, API throttling, and runner load. A single measurement can easily lead to wrong conclusions.
 
-Ví dụ kết quả giả định của năm lần chạy:
+Hypothetical example of five runs:
 
-| Lần chạy | Plan no-op (giây) |
+| Run | No-op plan (seconds) |
 | --- | ---: |
 | 1 | 48 |
 | 2 | 44 |
@@ -262,227 +262,227 @@ Ví dụ kết quả giả định của năm lần chạy:
 | 4 | 46 |
 | 5 | 90 |
 
-Median là 48 giây, phản ánh trung tâm của nhóm mẫu. Giá trị 90 giây có thể là outlier do API retry hoặc tải runner; không nên xóa nó mà không tìm nguyên nhân. Khi có nhiều mẫu hơn, p95 giúp theo dõi tail latency và trải nghiệm ở những lần chạy chậm.
+The median is 48 seconds, reflecting the center of the sample set. The 90-second value could be an outlier caused by API retries or runner load; do not discard it without investigating the cause. With more samples, p95 helps track tail latency and the experience of slower runs.
 
-So sánh trước/sau cần cùng số lần chạy, điều kiện cache và workload. Báo cáo cả median, p95, min/max và số lần thất bại; không chỉ chọn lần nhanh nhất.
+Before/after comparisons require the same number of runs, cache conditions, and workloads. Report median, p95, min/max, and failure counts; do not cherry-pick the fastest run.
 
-## 15. Chuẩn hóa baseline và ghi kết quả
+## 15. Standardizing baselines and recording results
 
-Một baseline có thể lưu dưới dạng bảng hoặc artifact benchmark nội bộ:
+A baseline can be stored as a table or internal benchmark artifact:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Commit | `a1b2c3d` |
 | Terraform | `1.10.x` |
 | Runner | Linux x86_64, 4 vCPU, 8 GiB RAM |
 | Cache | Warm provider/module cache |
-| Backend | Remote backend, state đã có lock |
-| Resource/data source | 420 / 38 |
-| Module | 27 |
+| Backend | Remote backend, state locking enabled |
+| Resources/data sources | 420 / 38 |
+| Modules | 27 |
 | Init | 12 s |
 | Refresh-only plan | 61 s |
 | No-op plan | 64 s |
 | Saved-plan apply | 185 s |
 | Parallelism | 10 |
 
-Các số liệu chỉ là ví dụ minh họa, không phải benchmark chuẩn cho Terraform. Khi lưu kết quả thật, không ghi token, secret, nội dung state hoặc plan binary vào bảng báo cáo.
+These numbers are illustrative examples, not standard Terraform benchmarks. When saving real results, do not include tokens, secrets, state contents, or plan binaries in the report table.
 
-Baseline nên có owner, ngày đo, commit, runner image và cách tái lập. Đo lại sau khi nâng Terraform/provider, đổi backend, đổi runner hoặc thay đổi đáng kể số lượng resource.
+A baseline should include owner, measurement date, commit, runner image, and reproduction steps. Re-measure after upgrading Terraform/providers, changing backends, changing runners, or significantly changing resource counts.
 
-## 16. Nhận diện refresh hoặc provider API là bottleneck
+## 16. Identifying refresh or provider APIs as the bottleneck
 
-Refresh có thể chiếm phần lớn plan time khi state có nhiều resource hoặc provider cần nhiều API call để đọc trạng thái. Các dấu hiệu:
+Refresh can dominate plan time when state contains many resources or providers need many API calls to read state. Signs include:
 
-- Plan no-op vẫn chậm dù số thay đổi bằng không.
-- Log cho thấy nhiều lượt đọc resource hoặc data source.
-- Cloud/API metrics có latency cao, throttling hoặc retry.
-- Một số data source gọi API nhiều lần hoặc phân trang.
-- Plan time tăng gần tương ứng với số resource được quản lý.
+- No-op plans remain slow even with zero changes.
+- Logs show many resource or data source reads.
+- Cloud/API metrics show high latency, throttling, or retries.
+- Some data sources make multiple API calls or paginate.
+- Plan time scales roughly linearly with managed resource count.
 
-Hướng điều tra:
+Investigation steps:
 
-1. Đo refresh-only plan và plan no-refresh trong sandbox để ước lượng phần refresh.
-2. Xác định resource/data source có latency hoặc retry cao.
-3. Kiểm tra provider version và các thay đổi hành vi API.
-4. Giảm data source lặp lại nếu có thể tái sử dụng output/state phù hợp.
-5. Tránh quản lý cùng một resource qua nhiều state hoặc module độc lập.
-6. Làm việc với owner API/provider nếu giới hạn nằm ở dịch vụ từ xa.
+1. Measure a refresh-only plan and a no-refresh plan in a sandbox to estimate refresh overhead.
+2. Identify resources/data sources with high latency or retries.
+3. Check provider versions and API behavior changes.
+4. Reduce duplicate data sources where outputs/state can be safely reused.
+5. Avoid managing the same resource across multiple independent states or modules.
+6. Coordinate with the API/provider owner if the limit lies in the remote service.
 
-Không bỏ refresh trong pipeline chỉ để giảm thời gian. Một plan không refresh có thể bỏ qua drift và tạo quyết định thay đổi dựa trên state cũ.
+Do not disable refresh in production pipelines just to save time. A plan without refresh can miss drift and base change decisions on stale state.
 
-## 17. Nhận diện backend và state lock là bottleneck
+## 17. Identifying backend and state locks as the bottleneck
 
-Remote backend cần đọc state, lấy lock và ghi state. Nếu backend có latency cao, state lớn hoặc nhiều job cùng tranh lock, thời gian chờ có thể đáng kể.
+A remote backend must read state, acquire locks, and write state. If the backend has high latency, state is large, or multiple jobs contend for the lock, wait times can become substantial.
 
-Các dấu hiệu:
+Signs include:
 
-- Log cho thấy chờ state lock trong thời gian dài.
-- Các pipeline cùng workspace thường xuyên phải đợi nhau.
-- Backend storage có request latency hoặc throttling cao.
-- State file lớn và thay đổi thường xuyên.
-- Nhiều nhóm không liên quan dùng chung một state.
+- Logs show long waits for state locks.
+- Pipelines in the same workspace frequently wait on one another.
+- Backend storage shows high request latency or throttling.
+- The state file is large and changes frequently.
+- Multiple unrelated teams share a single state.
 
-Hướng xử lý:
+Remediation steps:
 
-- Đo lock wait riêng với thời gian plan/apply thực tế.
-- Giảm chạy đồng thời trên cùng state bằng queue/CI concurrency control.
-- Tách state theo ranh giới ownership/lifecycle hợp lý khi có bằng chứng cần thiết.
-- Giảm dữ liệu không cần thiết trong state bằng cách thiết kế resource ownership rõ, không xóa state thủ công.
-- Kiểm tra backend region, network path, encryption và service limits.
+- Measure lock wait separately from actual plan/apply time.
+- Reduce concurrent runs on the same state using queues or CI concurrency controls.
+- Split state along sensible ownership/lifecycle boundaries when evidence supports it.
+- Reduce unnecessary data in state through clear resource ownership design rather than manually editing state.
+- Check backend region, network path, encryption, and service limits.
 
-Không tắt state locking để giảm thời gian. Locking bảo vệ tính nhất quán khi nhiều tiến trình ghi state; bỏ khóa có thể gây corruption hoặc ghi đè state.
+Do not disable state locking to save time. Locking protects consistency when multiple processes write state; disabling locks risks state corruption or overwrites.
 
-## 18. Đánh giá dependency graph và cấu hình HCL
+## 18. Evaluating the dependency graph and HCL configuration
 
-Terraform xây dependency graph từ tham chiếu resource/module và các quan hệ phụ thuộc rõ ràng. Một graph có chuỗi phụ thuộc dài có thể làm apply phải chờ tuần tự, dù runner có nhiều CPU.
+Terraform builds a dependency graph from resource/module references and explicit dependencies. A graph with a long dependency chain can force apply to wait sequentially even on a runner with many CPUs.
 
-Có thể xuất graph để quan sát cấu trúc:
+You can export the graph to inspect its structure:
 
 ```bash
 terraform graph > terraform-graph.dot
 ```
 
-Graph DOT giúp tìm dependency chain dài, resource phụ thuộc không cần thiết và `depends_on` rộng. Nó không tự cung cấp thời gian thực thi từng node; cần kết hợp log/telemetry để xác định node nào thực sự chậm.
+The DOT graph helps locate long dependency chains, unnecessary resource dependencies, and overly broad `depends_on` declarations. It does not provide per-node execution times on its own; combine it with logs and telemetry to determine which nodes are actually slow.
 
-Các yếu tố cấu hình có thể làm plan phức tạp:
+Configuration factors that can complicate plans:
 
-- Nhiều nested `for` expression trên collection lớn.
-- Data source phụ thuộc nhiều resource khác.
-- Module lồng nhau quá sâu và interface không rõ.
-- `depends_on` ở phạm vi rộng khiến graph bị tuần tự hóa.
-- Nhiều resource được quản lý trong một state dù thuộc lifecycle/owner khác nhau.
+- Many nested `for` expressions over large collections.
+- Data sources depending on many other resources.
+- Deeply nested modules with unclear interfaces.
+- Broad `depends_on` attributes serializing the graph.
+- Many resources managed in a single state despite having different lifecycles or owners.
 
-Không tối ưu chỉ vì graph nhìn lớn. Đánh giá số operation, thời gian thực tế và lợi ích của thay đổi trước khi refactor cấu hình.
+Do not optimize merely because the graph looks large. Evaluate operation counts, actual durations, and the benefit of changes before refactoring configuration.
 
-## 19. Đánh giá parallelism
+## 19. Evaluating parallelism
 
-Terraform mặc định cho phép tối đa 10 operation đồng thời trong graph đối với nhiều lệnh plan/apply. Có thể thay đổi bằng `-parallelism=n`:
+Terraform defaults to allowing up to 10 concurrent graph operations for many plan/apply commands. This can be changed with `-parallelism=n`:
 
 ```bash
 terraform plan -parallelism=10
 terraform apply -parallelism=10
 ```
 
-Tăng parallelism có thể rút ngắn thời gian khi có nhiều operation độc lập và provider/API còn capacity. Nhưng nếu API có rate limit, tăng concurrency có thể làm tăng HTTP 429, retry, lỗi tạm thời và tổng thời gian.
+Increasing parallelism can shorten runtime when there are many independent operations and provider/API capacity remains available. However, if APIs enforce rate limits, raising concurrency can increase HTTP 429s, retries, transient failures, and total runtime.
 
-Đo theo một ma trận nhỏ trong sandbox, ví dụ 5, 10 và 15; giữ nguyên commit, runner, state và workload. Ghi thời gian, retry, throttling và lỗi ở mỗi mức. Không chọn mức cao nhất chỉ vì một lần chạy nhanh hơn.
+Test across a small matrix in a sandbox—for example 5, 10, and 15—holding commit, runner, state, and workload constant. Record duration, retries, throttling, and errors at each level. Do not pick the highest setting solely because a single run was faster.
 
-Giảm parallelism có thể cải thiện độ ổn định với provider/API nhạy với concurrency. Mục tiêu là throughput ổn định và an toàn, không phải số request đồng thời lớn nhất.
+Lowering parallelism can improve stability with concurrency-sensitive providers/APIs. The goal is steady, safe throughput, not the maximum number of simultaneous requests.
 
-## 20. Phân tích init chậm do provider/module download
+## 20. Analyzing slow init from provider/module downloads
 
-Nếu init chậm, kiểm tra provider/module source và cache trước:
+If init is slow, check provider/module sources and caching first:
 
-- Provider package có được tải lại ở mỗi job không?
-- Runner có plugin cache hoặc network mirror không?
-- Module source có dùng Git branch thay vì tag/commit ổn định không?
-- Registry/Git host có latency hoặc rate limit không?
-- Runner phải đi qua proxy/TLS inspection nào?
-- Có nhiều module lặp lại cùng source nhưng dùng version khác nhau không?
+- Are provider packages re-downloaded on every job?
+- Does the runner have a plugin cache or network mirror?
+- Do module sources point to a Git branch instead of a stable tag/commit?
+- Does the registry/Git host have latency or rate limits?
+- Does the runner traverse a proxy or TLS inspection appliance?
+- Are multiple modules repeatedly referencing the same source with different versions?
 
-Biện pháp có thể thử:
+Measures to try:
 
-- Dùng plugin cache có quản lý và phân quyền đúng.
-- Dùng provider mirror nội bộ khi cần kiểm soát network hoặc giảm download lặp lại.
-- Giữ `.terraform.lock.hcl` trong repository và kiểm soát provider version.
-- Chốt module version/ref để tránh tải source thay đổi không kiểm soát.
-- Tối ưu VCS/registry integration và runner network path.
+- Use a managed plugin cache with proper permissions.
+- Use an internal provider mirror when network control is needed or to eliminate repeated downloads.
+- Keep `.terraform.lock.hcl` in the repository and control provider versions.
+- Pin module versions/refs to prevent downloading uncontrolled moving sources.
+- Optimize VCS/registry integration and the runner network path.
 
-Không dùng cache như nguồn chân lý về dependency; lock file, checksum và registry/source tin cậy vẫn cần được xác minh.
+Do not treat a cache as the source of truth for dependencies; lock files, checksums, and trusted registries/sources must still be verified.
 
-## 21. Phân tích apply chậm do provisioning và retry
+## 21. Analyzing slow apply from provisioning and retries
 
-Apply thường chậm vì một hoặc nhiều resource mất thời gian để cloud service hoàn tất. Cần phân biệt:
+Apply is often slow because one or more resources take time for the cloud service to finish. Distinguish between:
 
-- Terraform chưa gửi request vì dependency chưa hoàn tất.
-- Provider đang gọi API và chờ response.
-- Cloud resource ở trạng thái provisioning/pending.
-- Provider đang poll hoặc retry do lỗi tạm thời.
-- Resource bị throttling hoặc quota/capacity.
+- Terraform has not sent the request because an upstream dependency has not completed.
+- The provider is calling the API and waiting for a response.
+- The cloud resource is in a provisioning/pending state.
+- The provider is polling or retrying due to transient errors.
+- The resource is experiencing throttling or quota/capacity limits.
 
-Đối chiếu Terraform log với cloud activity log, event service và metrics của resource. Nếu chỉ một resource chiếm phần lớn thời gian, hãy tập trung vào resource/provider/service đó thay vì refactor toàn bộ module.
+Correlate Terraform logs with cloud activity logs, service events, and resource metrics. If a single resource accounts for most of the runtime, focus on that resource/provider/service rather than refactoring all modules.
 
-Kiểm tra quota, capacity theo AZ/region, API rate limits, waiter behavior và timeout setting. Không giảm timeout chỉ để job kết thúc sớm; điều đó có thể biến một provisioning chậm thành lỗi giả hoặc để resource ở trạng thái chưa rõ.
+Check quotas, AZ/region capacity, API rate limits, waiter behavior, and timeout settings. Do not lower timeouts just to make jobs fail faster; that can turn slow provisioning into false failures or leave resources in an unknown state.
 
-## 22. Quyết định tối ưu dựa trên bằng chứng
+## 22. Evidence-based optimization decisions
 
-| Bằng chứng | Hướng tối ưu có thể thử | Điều cần theo dõi |
+| Evidence | Optimization to try | What to monitor |
 | --- | --- | --- |
-| Init chậm do download provider | Plugin cache hoặc provider mirror | Cache hit, checksum, thời gian download và bảo mật package |
-| Init chậm do module Git | Pin tag/commit, cải thiện Git access hoặc registry | Ref ổn định, auth và thời gian clone |
-| Plan chậm do refresh/API | Giảm truy vấn dư thừa, xem lại data source và provider/API | Drift visibility, API calls, retry và tính đúng |
-| Plan chậm do graph/expression | Đơn giản hóa expression và dependency không cần thiết | Kết quả plan và số operation không đổi ngoài ý muốn |
-| Apply chậm do API throttling | Điều chỉnh parallelism hoặc phối hợp rate limit | 429, retry, throughput và tổng thời gian |
-| Apply chậm do provisioning | Xem lại service config, capacity, rollout và readiness | Health, SLO và trạng thái resource |
-| Lock wait dài | CI queue hoặc tách state theo ownership hợp lý | Tính nhất quán, số state và độ phức tạp vận hành |
-| Runner CPU/RAM/disk bị bão hòa | Tăng tài nguyên runner hoặc cải thiện I/O | Cost, utilization và thời gian thực tế |
+| Init slow due to provider downloads | Plugin cache or provider mirror | Cache hits, checksums, download time, and package security |
+| Init slow due to Git modules | Pin tags/commits, improve Git access or registry | Stable refs, auth, and clone time |
+| Plan slow due to refresh/API | Reduce redundant queries, review data sources and provider/API | Drift visibility, API calls, retries, and correctness |
+| Plan slow due to graph/expressions | Simplify expressions and unnecessary dependencies | Plan output and operation counts remain free of unintended changes |
+| Apply slow due to API throttling | Adjust parallelism or coordinate rate limits | 429s, retries, throughput, and total runtime |
+| Apply slow due to provisioning | Review service config, capacity, rollout, and readiness | Health, SLOs, and resource state |
+| Long lock waits | CI queues or split state along ownership boundaries | Consistency, state count, and operational complexity |
+| Runner CPU/RAM/disk saturated | Increase runner resources or improve I/O | Cost, utilization, and actual runtime |
 
-Mỗi thay đổi cần có giả thuyết, metric kỳ vọng, cách rollback và tiêu chí dừng. Không áp dụng nhiều thay đổi cùng lúc vì sẽ khó biết yếu tố nào tạo ra cải thiện hoặc regression.
+Each change needs a hypothesis, expected metric impact, rollback plan, and stop criteria. Do not apply multiple changes simultaneously, or it will be difficult to tell which factor caused an improvement or regression.
 
-## 23. Những cách tối ưu dễ gây hiểu nhầm
+## 23. Misleading optimization shortcuts
 
-- Dùng `-refresh=false` trong pipeline production: nhanh hơn nhưng có thể bỏ qua drift.
-- Dùng `-target` như cơ chế tăng tốc thường xuyên: có thể bỏ qua thay đổi liên quan và tạo trạng thái chưa hội tụ.
-- Tăng `-parallelism` không đo API throttling: có thể làm tổng thời gian tăng.
-- Xóa lock file: mất tính ổn định và kiểm soát checksum provider.
-- Xóa `.terraform`/cache liên tục: khiến init phải tải lại và làm benchmark sai lệch.
-- Tắt state locking: tăng rủi ro ghi đè hoặc corruption.
-- Tách state quá nhỏ: giảm lock contention nhưng tăng số backend, pipeline và quan hệ liên state.
-- Giảm timeout: không làm cloud provisioning nhanh hơn.
-- So sánh một lần chạy trước và một lần chạy sau: dễ bị ảnh hưởng bởi network và tải dịch vụ.
+- Using `-refresh=false` in production pipelines: faster, but can miss drift.
+- Using `-target` as a routine speedup mechanism: can skip related changes and leave infrastructure unconverged.
+- Raising `-parallelism` without measuring API throttling: can increase total runtime.
+- Deleting the lock file: loses stability and provider checksum verification.
+- Repeatedly deleting `.terraform`/caches: forces init to re-download and skews benchmarks.
+- Disabling state locking: increases risk of overwrites or corruption.
+- Splitting state too small: lowers lock contention but multiplies backends, pipelines, and cross-state relationships.
+- Shortening timeouts: does not make cloud provisioning faster.
+- Comparing a single before run and a single after run: easily skewed by network and service load.
 
-Một tối ưu chỉ có ý nghĩa khi giảm thời gian trong cùng điều kiện, không làm giảm tính đúng, bảo mật hoặc khả năng quan sát.
+An optimization only counts when it reduces time under identical conditions without degrading correctness, security, or observability.
 
-## 24. Đặt performance budget và theo dõi regression
+## 24. Setting performance budgets and tracking regressions
 
-Sau khi có baseline, nhóm có thể đặt ngưỡng thời gian theo loại workload. Ví dụ, init warm cache dưới 30 giây, no-op plan dưới 90 giây hoặc apply sandbox cho một thay đổi nhỏ dưới 5 phút. Các ngưỡng phải dựa trên dữ liệu thực tế và không dùng chung cho mọi repository.
+Once a baseline exists, teams can set time thresholds by workload type. For example, warm-cache init under 30 seconds, no-op plan under 90 seconds, or sandbox apply for a small change under 5 minutes. Thresholds must be grounded in real data and not copied blindly across all repositories.
 
-Trong CI, có thể lưu thời gian các stage và cảnh báo khi median/p95 vượt ngưỡng trong nhiều lần chạy liên tiếp. Tránh fail pipeline vì một lần chậm đơn lẻ nếu môi trường có biến động bình thường; kết hợp số lần vi phạm, mức regression và loại thay đổi.
+In CI, stage durations can be recorded and alerted when median/p95 breaches thresholds over multiple consecutive runs. Avoid failing pipelines on a single slow run if normal environment variance exists; combine breach count, regression magnitude, and change type.
 
-Theo dõi theo thời gian:
+Track over time:
 
 - Init cold/warm cache.
-- Refresh-only plan và no-op plan.
-- Plan có thay đổi theo số action.
-- Apply theo loại resource và môi trường.
-- Lock wait và API throttling.
-- Tỷ lệ thất bại/retry.
+- Refresh-only plans and no-op plans.
+- Plans with changes by action count.
+- Apply by resource type and environment.
+- Lock wait and API throttling.
+- Failure/retry rates.
 
-Khi Terraform/provider version thay đổi, chạy lại benchmark đại diện trước khi rollout rộng để phát hiện regression sớm.
+When Terraform/provider versions change, re-run representative benchmarks before broad rollout to detect regressions early.
 
-## 25. Ví dụ báo cáo benchmark
+## 25. Sample benchmark report
 
-Một báo cáo ngắn có thể trình bày:
+A concise report can be structured as:
 
-| Giai đoạn | Baseline median | Sau thay đổi median | Chênh lệch | Ghi chú |
+| Phase | Baseline median | Post-change median | Delta | Notes |
 | --- | ---: | ---: | ---: | --- |
-| Init warm | 18 s | 7 s | -61% | Bật plugin cache trên runner |
-| Refresh-only plan | 72 s | 70 s | -3% | Gần như không đổi; API latency là phần lớn |
-| No-op plan | 78 s | 75 s | -4% | Giảm nhẹ theo refresh |
-| Saved-plan apply | 240 s | 238 s | -1% | Provisioning service chi phối |
+| Init warm | 18 s | 7 s | -61% | Enabled plugin cache on runner |
+| Refresh-only plan | 72 s | 70 s | -3% | Nearly unchanged; API latency dominates |
+| No-op plan | 78 s | 75 s | -4% | Slight decrease following refresh |
+| Saved-plan apply | 240 s | 238 s | -1% | Service provisioning dominates |
 
-Số liệu chỉ minh họa cách trình bày. Một báo cáo thực cần nêu số lần chạy, median/p95, cache condition, commit, Terraform/provider version, runner và workload. Không ghi nhận phần trăm cải thiện nếu số mẫu hoặc điều kiện không đủ để so sánh.
+These numbers only illustrate formatting. An actual report should specify run count, median/p95, cache state, commit, Terraform/provider versions, runner, and workload. Do not claim percentage improvements if sample size or conditions are insufficient for comparison.
 
-## 26. Checklist trước khi tối ưu Terraform performance
+## 26. Checklist before optimizing Terraform performance
 
-- [ ] Đã xác định rõ đang đo init, refresh, plan hay apply.
-- [ ] Đã cố định commit, Terraform/provider version, runner và backend.
-- [ ] Đã tách cold cache và warm cache.
-- [ ] Đã đo nhiều lần và ghi median/p95 cùng lỗi/throttling.
-- [ ] Plan có refresh được phân biệt với refresh-only và no-refresh diagnostic.
-- [ ] Apply execution được đo bằng saved plan khi cần tách khỏi plan time.
-- [ ] Đã ghi số resource, data source, module và action count.
-- [ ] Đã quan sát runner CPU/RAM/disk/network.
-- [ ] Đã kiểm tra backend lock wait và state read/write latency.
-- [ ] Đã kiểm tra provider API latency, retry, rate limit và cloud provisioning.
-- [ ] Đã xem dependency graph và các dependency không cần thiết.
-- [ ] Thay đổi `-parallelism`, cache hoặc state được thử từng yếu tố trong sandbox.
-- [ ] Không dùng `-refresh=false`, `-target` hoặc tắt locking để che vấn đề.
-- [ ] Debug log và saved plan được bảo vệ như dữ liệu nhạy cảm.
-- [ ] Có baseline, performance budget và tiêu chí rollback/regression.
+- [ ] Clearly identified whether measuring init, refresh, plan, or apply.
+- [ ] Fixed commit, Terraform/provider versions, runner, and backend.
+- [ ] Separated cold cache and warm cache runs.
+- [ ] Measured multiple runs and recorded median/p95 along with errors/throttling.
+- [ ] Distinguished standard plan with refresh from refresh-only and diagnostic no-refresh plans.
+- [ ] Measured apply execution with a saved plan when isolating from plan time.
+- [ ] Recorded resource, data source, module, and action counts.
+- [ ] Observed runner CPU/RAM/disk/network.
+- [ ] Checked backend lock wait and state read/write latency.
+- [ ] Checked provider API latency, retries, rate limits, and cloud provisioning.
+- [ ] Reviewed the dependency graph and unnecessary dependencies.
+- [ ] Tested changes to `-parallelism`, cache, or state one factor at a time in a sandbox.
+- [ ] Avoided using `-refresh=false`, `-target`, or disabling locking to mask issues.
+- [ ] Protected debug logs and saved plans as sensitive data.
+- [ ] Established baseline, performance budget, and rollback/regression criteria.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Muốn tối ưu Terraform có căn cứ, trước tiên phải đo riêng thời gian `init`, refresh, `plan` và `apply`. Init chủ yếu liên quan backend, provider/module download và cache; refresh phụ thuộc provider API; plan còn tính dependency graph và biểu thức; apply chịu ảnh hưởng provisioning, concurrency, retry, state lock và backend write. Refresh thường nằm bên trong plan/apply nên cần tránh cộng trùng thời gian.
+To optimize Terraform based on evidence, first measure `init`, refresh, `plan`, and `apply` separately. Init mainly involves backend, provider/module downloads, and caching; refresh depends on provider APIs; plan also computes the dependency graph and expressions; apply is affected by provisioning, concurrency, retries, state locking, and backend writes. Refresh is usually embedded inside plan/apply, so avoid double-counting it.
 
-Hãy giữ điều kiện benchmark nhất quán, đo cold/warm cache, lặp lại nhiều lần và so sánh median/p95 cùng số resource/action. Kết hợp wall-clock với Terraform log, backend metrics, cloud audit/event và runner utilization để xác định bottleneck. Chỉ sau khi có bằng chứng mới thử cache, mirror, điều chỉnh parallelism, đơn giản hóa graph hoặc tách state. Không đánh đổi refresh, locking, checksum hay bảo mật artifact để có một con số thời gian đẹp hơn. Một tối ưu tốt phải cải thiện hiệu năng mà vẫn giữ tính đúng, khả năng phục hồi và độ tin cậy của quy trình triển khai.
+Keep benchmark conditions consistent, measure cold/warm caches, repeat runs, and compare median/p95 alongside resource/action counts. Combine wall-clock timing with Terraform logs, backend metrics, cloud audit/events, and runner utilization to locate bottlenecks. Only with supporting evidence should you test caching, mirrors, parallelism tuning, graph simplification, or state splitting. Never trade away refresh, locking, checksums, or artifact security just for a better timing number. Good optimization improves performance while preserving correctness, recoverability, and deployment reliability.

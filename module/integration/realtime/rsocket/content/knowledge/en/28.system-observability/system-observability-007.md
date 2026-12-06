@@ -1,39 +1,39 @@
-# Log theo vòng đời luồng và giới hạn dữ liệu payload được ghi
+# Logging Stream Lifecycles and Limiting Logged Payload Data
 
-RSocket tạo ra các interaction bất đồng bộ và có thể kéo dài: request-response, fire-and-forget, request-stream và request-channel. Để vận hành hệ thống, log cần cho biết interaction bắt đầu khi nào, kết thúc ra sao, có lỗi hay bị client hủy, mất bao lâu và đã xử lý bao nhiêu phần tử. Đồng thời, log phải giới hạn dữ liệu payload được ghi để tránh làm lộ thông tin nhạy cảm, tăng chi phí lưu trữ hoặc làm chậm luồng realtime.
+RSocket produces asynchronous and potentially long-lived interactions: request-response, fire-and-forget, request-stream, and request-channel. To operate the system, logs must show when an interaction started, how it ended, whether it errored or was cancelled by the client, how long it took, and how many items were processed. At the same time, logging must restrict the payload data recorded to avoid exposing sensitive information, inflating storage costs, or slowing down realtime streams.
 
-Một nguyên tắc hữu ích là **ghi nhận vòng đời và đặc điểm của payload, không mặc định ghi nội dung payload**. Route, interaction type, correlation ID, thời lượng, số phần tử, kích thước data/metadata và kết quả kết thúc thường đủ để chẩn đoán. Nếu nghiệp vụ thật sự cần ghi một phần nội dung, chỉ ghi các trường đã được cho phép, đã che dữ liệu nhạy cảm và có giới hạn kích thước rõ ràng.
+A useful principle is **record lifecycle events and payload characteristics, not payload contents by default**. Route, interaction type, correlation ID, duration, item count, data/metadata sizes, and terminal outcome are usually sufficient for diagnosis. When business needs genuinely require logging partial contents, log only allowlisted fields, redact sensitive values, and enforce strict size limits.
 
-Bài học trình bày cách log ở tầng Spring RSocket và Reactor, truyền correlation context qua pipeline, phân biệt complete/error/cancel, giới hạn nội dung log, xử lý MDC trong môi trường reactive, tránh log quá nhiều phần tử và kiểm thử để bảo đảm token hoặc payload riêng tư không lọt vào log.
+This lesson covers logging at the Spring RSocket and Reactor layers, propagating correlation context through pipelines, distinguishing complete/error/cancel, bounding logged content, handling MDC in reactive environments, avoiding excessive item logging, and testing to ensure tokens or private payloads never leak into logs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các sự kiện vòng đời cần log cho bốn interaction model của RSocket.
-- Dùng Reactor để ghi nhận subscribe, next, error, complete và cancel.
-- Gắn correlation ID và route vào structured log.
-- Phân biệt log ứng dụng, metrics và distributed tracing.
-- Ghi kích thước payload mà không đọc hoặc làm thay đổi buffer.
-- Thiết kế allowlist, redaction và giới hạn kích thước trường log.
-- Tránh ghi bearer token, credential, dữ liệu cá nhân hoặc toàn bộ binary payload.
-- Tránh tạo quá nhiều log trong request-stream và request-channel.
-- Hiểu giới hạn của MDC khi Reactor chuyển thread.
-- Kiểm thử lifecycle log và xác minh dữ liệu nhạy cảm không xuất hiện.
+- Identify lifecycle events to log across all four RSocket interaction models.
+- Use Reactor operators to record subscribe, next, error, complete, and cancel.
+- Attach correlation IDs and routes to structured logs.
+- Distinguish application logs, metrics, and distributed tracing.
+- Record payload sizes without reading or mutating buffers.
+- Design allowlists, redaction, and log field size caps.
+- Avoid logging bearer tokens, credentials, personal data, or raw binary payloads.
+- Avoid excessive logging in request-stream and request-channel.
+- Understand MDC limitations when Reactor switches threads.
+- Test lifecycle logs and verify sensitive data does not appear.
 
-## 1. Vì sao cần log theo vòng đời interaction?
+## 1. Why Log Interaction Lifecycles?
 
-Một request-response thường kết thúc nhanh, nhưng request-stream hoặc request-channel có thể hoạt động nhiều phút hoặc nhiều giờ. Một log chỉ ghi lúc handler được gọi sẽ không cho biết stream có kết thúc bình thường, phát lỗi hay bị client hủy. Ngược lại, log từng payload có thể tạo ra hàng triệu dòng và làm lộ dữ liệu.
+A request-response usually ends quickly, whereas a request-stream or request-channel may run for minutes or hours. Logging only when the handler is invoked will not reveal whether a stream completed normally, failed with an error, or was cancelled by the client. Conversely, logging every payload can generate millions of lines and expose data.
 
-Một bản ghi lifecycle nên trả lời các câu hỏi:
+A lifecycle log record should answer:
 
-- Interaction nào đang chạy? Route và interaction type là gì?
-- Request đến từ client hoặc connection nào?
-- Interaction bắt đầu và kết thúc lúc nào?
-- Kết thúc do complete, error hay cancel?
-- Thời lượng và số phần tử đã xử lý là bao nhiêu?
-- Kích thước data và metadata có bất thường không?
-- Nếu lỗi, lỗi thuộc loại nào và có correlation ID nào để truy vết?
+- Which interaction is running? What are the route and interaction type?
+- Which client or connection sent the request?
+- When did the interaction start and end?
+- Did it terminate via complete, error, or cancel?
+- What were the duration and processed item count?
+- Were data and metadata sizes abnormal?
+- If it failed, what error type occurred and which correlation ID traces it?
 
 ~~~mermaid
 sequenceDiagram
@@ -42,51 +42,51 @@ sequenceDiagram
     participant P as Reactor publisher
     participant L as Structured logger
     C->>H: Request + route + metadata
-    H->>P: Tạo publisher
+    H->>P: Create publisher
     P->>L: interaction.started
     P-->>L: item count / payload size (sampled)
-    alt Hoàn tất
+    alt Complete
         P->>L: interaction.terminated, complete
-    else Có lỗi
+    else Error
         P->>L: interaction.error
         P->>L: interaction.terminated, error
-    else Client hủy
+    else Client cancel
         P->>L: interaction.terminated, cancel
     end
 ~~~
 
-Log lifecycle không thay thế protocol metrics hoặc tracing. Nó bổ sung bối cảnh để người vận hành hiểu một interaction cụ thể đã đi qua hệ thống như thế nào.
+Lifecycle logs do not replace protocol metrics or tracing. They add context so operators can understand how a specific interaction moved through the system.
 
-## 2. Các điểm cần quan sát trong bốn interaction model
+## 2. What to Observe Across the Four Interaction Models
 
-Mỗi interaction có vòng đời và số lượng phần tử khác nhau:
+Each interaction has a different lifecycle and item count:
 
-| Interaction | Sự kiện nên ghi | Điều cần chú ý |
+| Interaction | Events to Log | Key Considerations |
 |---|---|---|
-| Request-response | start, complete/error/cancel, duration | Thường có tối đa một response payload |
-| Fire-and-forget | start, handler completion/error | Không có response payload để requester nhận |
-| Request-stream | start, count/sample, complete/error/cancel, duration | Có thể kéo dài và phát rất nhiều phần tử |
-| Request-channel | start, inbound count, outbound count, complete/error/cancel | Hai phía có thể gửi dữ liệu đồng thời |
+| Request-response | start, complete/error/cancel, duration | Usually at most one response payload |
+| Fire-and-forget | start, handler completion/error | No response payload sent back to requester |
+| Request-stream | start, count/sample, complete/error/cancel, duration | Can run long and emit many items |
+| Request-channel | start, inbound count, outbound count, complete/error/cancel | Both sides can send data concurrently |
 
-Đừng suy ra rằng một request-stream đã thành công chỉ vì handler được gọi. Stream chỉ hoàn tất khi publisher complete; client có thể hủy trước đó. Tương tự, một request-channel có thể nhận một số phần tử rồi bị hủy giữa chừng.
+Do not assume a request-stream succeeded simply because the handler was called. A stream finishes only when the publisher completes; the client can cancel before then. Similarly, a request-channel may receive several items and then be cancelled mid-stream.
 
-### 2.1. Phân biệt complete, error và cancel
+### 2.1. Distinguishing Complete, Error, and Cancel
 
-Reactor cung cấp các tín hiệu kết thúc:
+Reactor provides terminal signals:
 
-| SignalType | Ý nghĩa | Ví dụ log |
+| SignalType | Meaning | Log Example |
 |---|---|---|
-| ON_COMPLETE | Publisher hoàn tất bình thường | termination=complete |
-| ON_ERROR | Publisher kết thúc do lỗi | termination=error |
-| CANCEL | Subscriber hủy subscription | termination=cancel |
+| ON_COMPLETE | Publisher completed normally | termination=complete |
+| ON_ERROR | Publisher terminated with an error | termination=error |
+| CANCEL | Subscriber cancelled the subscription | termination=cancel |
 
-Cancellation không nhất thiết là lỗi. Client có thể rời màn hình, đổi route, hết nhu cầu dữ liệu hoặc đóng stream có chủ đích. Ghi cancel như một trạng thái kết thúc riêng để dashboard không hiểu nhầm mọi cancel là lỗi server.
+Cancellation is not necessarily an error. A client may navigate away, switch routes, stop needing updates, or close a stream intentionally. Log cancel as a separate terminal state so dashboards do not misclassify all cancellations as server errors.
 
-Một connection RSocket có thể multiplex nhiều interaction. Cancel một stream không đồng nghĩa toàn bộ connection bị đóng. Log theo interaction ID/route để tránh gộp các sự kiện của nhiều stream thành một vòng đời duy nhất.
+A single RSocket connection can multiplex many interactions. Cancelling one stream does not mean the whole connection closed. Log by interaction ID/route to avoid conflating events from multiple streams into one lifecycle.
 
-## 3. Structured logging cho RSocket
+## 3. Structured Logging for RSocket
 
-Log có cấu trúc lưu dữ liệu theo các field ổn định thay vì nối mọi thông tin vào một chuỗi văn bản. Ví dụ một bản ghi:
+Structured logging stores fields under stable keys rather than concatenating everything into plain text. Example record:
 
 ~~~json
 {
@@ -105,28 +105,28 @@ Log có cấu trúc lưu dữ liệu theo các field ổn định thay vì nối
 }
 ~~~
 
-Field nên dùng tên nhất quán giữa các service. Một bộ field cơ bản:
+Field names should be consistent across services. Baseline field set:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| timestamp | Thời điểm theo UTC |
-| event | Tên sự kiện lifecycle |
-| service | Tên service phát log |
-| interactionType | request-response, fire-and-forget, request-stream hoặc request-channel |
-| route | Route RSocket đã được chuẩn hóa |
-| correlationId | ID nối request với các log liên quan |
-| connectionId | ID nội bộ của connection nếu có |
-| termination | complete, error hoặc cancel |
-| durationMs | Thời lượng interaction |
-| itemsIn / itemsOut | Số phần tử nhận và phát |
-| dataBytesIn / metadataBytesIn | Kích thước phần data và metadata |
-| errorType | Tên loại exception, không phải toàn bộ payload |
+| timestamp | UTC timestamp |
+| event | Lifecycle event name |
+| service | Emitting service name |
+| interactionType | request-response, fire-and-forget, request-stream, or request-channel |
+| route | Normalized RSocket route |
+| correlationId | ID linking the request with related logs |
+| connectionId | Internal connection identifier if applicable |
+| termination | complete, error, or cancel |
+| durationMs | Interaction duration |
+| itemsIn / itemsOut | Inbound and outbound item counts |
+| dataBytesIn / metadataBytesIn | Data and metadata sizes |
+| errorType | Exception class name, not the full payload |
 
-Không cần mọi log đều chứa mọi field. Chọn field phù hợp với sự kiện và tránh tạo một schema log quá lớn, khó truy vấn.
+Not every log needs every field. Choose fields appropriate for the event and avoid bloated log schemas that are hard to query.
 
-### 3.1. Dùng SLF4J parameterized logging
+### 3.1. Using SLF4J Parameterized Logging
 
-Với logger thông thường:
+With a standard logger:
 
 ~~~java
 log.info(
@@ -136,9 +136,9 @@ log.info(
         correlationId);
 ~~~
 
-Không nối payload vào log bằng string concatenation. Parameterized logging giúp tránh tạo chuỗi không cần thiết khi level bị tắt, nhưng bản thân nó không tự che dữ liệu nhạy cảm.
+Never concatenate payloads into log strings. Parameterized logging avoids building unnecessary strings when a log level is disabled, though it does not automatically redact sensitive data.
 
-Nếu hệ thống dùng SLF4J 2 fluent API hoặc JSON encoder của Logback, có thể thêm field có cấu trúc:
+If your stack uses the SLF4J 2 fluent API or a Logback JSON encoder, attach structured key-value pairs:
 
 ~~~java
 log.atInfo()
@@ -149,19 +149,19 @@ log.atInfo()
         .log("RSocket interaction started");
 ~~~
 
-Chọn một cách biểu diễn nhất quán. Không dùng correlation ID, user ID hoặc device ID làm metric label có cardinality cao; chúng phù hợp hơn với log hoặc trace attributes có kiểm soát.
+Pick one consistent representation. Never use correlation ID, user ID, or device ID as high-cardinality metric labels; they belong in controlled logs or trace attributes.
 
-## 4. Log lifecycle bằng Reactor
+## 4. Logging Lifecycles with Reactor
 
-Các operator chính:
+Core operators:
 
-- doOnSubscribe: ghi nhận subscription bắt đầu.
-- doOnNext: đếm phần tử hoặc ghi log mẫu.
-- doOnError: ghi loại lỗi và stack trace theo chính sách.
-- doFinally: ghi kết thúc do complete, error hoặc cancel.
-- doOnCancel: chạy riêng khi subscriber hủy.
+- doOnSubscribe: records when subscription starts.
+- doOnNext: counts items or emits sampled logs.
+- doOnError: logs error type and stack trace per policy.
+- doFinally: logs termination for complete, error, or cancel.
+- doOnCancel: runs specifically when the subscriber cancels.
 
-Với request-stream:
+For request-stream:
 
 ~~~java
 public Flux<TelemetryEvent> watch(
@@ -200,11 +200,11 @@ public Flux<TelemetryEvent> watch(
 }
 ~~~
 
-Flux.defer tạo bộ đếm và thời điểm bắt đầu riêng cho từng subscription. Lớp defer bên trong cũng chuyển lỗi đồng bộ khi tạo nguồn thành tín hiệu onError để terminal logging vẫn chạy. doFinally chạy ở cả ba trường hợp complete, error và cancel. doOnError ghi thêm exception để chẩn đoán; bản ghi terminated vẫn giữ trạng thái kết thúc tổng quát.
+Flux.defer creates a fresh counter and start timestamp for each subscription. The inner defer also converts synchronous errors during source creation into onError signals so terminal logging still runs. doFinally runs for all three cases: complete, error, and cancel. doOnError logs the exception for diagnostics; the terminated record keeps the overall termination state.
 
-Trong service thật, hãy cân nhắc level log: start/terminated có thể ở DEBUG nếu lưu lượng rất lớn; lỗi có thể ở WARN hoặc ERROR tùy khả năng phục hồi. Tránh log cùng một exception nhiều lần ở mọi lớp nếu đã có một điểm chịu trách nhiệm ghi stack trace.
+In real services, consider log levels carefully: start/terminated may be DEBUG under very high traffic, while errors may be WARN or ERROR depending on recoverability. Avoid logging the same exception repeatedly at every layer once a single layer owns stack-trace logging.
 
-### 4.1. Request-response
+### 4.1. Request-Response
 
 ~~~java
 public Mono<DeviceStatus> status(
@@ -236,9 +236,9 @@ public Mono<DeviceStatus> status(
 }
 ~~~
 
-### 4.2. Fire-and-forget
+### 4.2. Fire-and-Forget
 
-Fire-and-forget không trả response payload. Handler vẫn có thể log khi xử lý bắt đầu và khi Mono hoàn tất:
+Fire-and-forget returns no response payload. The handler can still log when processing begins and when the Mono completes:
 
 ~~~java
 public Mono<Void> recordEvent(
@@ -269,11 +269,11 @@ public Mono<Void> recordEvent(
 }
 ~~~
 
-Hoàn tất handler không đồng nghĩa requester nhận được receipt nghiệp vụ. FNF chỉ phù hợp khi caller chấp nhận semantics không có response payload.
+Handler completion does not mean the requester receives a business receipt. FNF is only suitable when the caller accepts no-response semantics.
 
-### 4.3. Request-channel
+### 4.3. Request-Channel
 
-Channel cần theo dõi riêng số phần tử đầu vào và đầu ra:
+Channels must track inbound and outbound item counts separately:
 
 ~~~java
 public Flux<CommandResult> process(
@@ -312,21 +312,21 @@ public Flux<CommandResult> process(
 }
 ~~~
 
-concatMap giữ thứ tự xử lý command. Nếu dùng flatMap, có thể tăng concurrency nhưng kết quả hoàn tất không nhất thiết theo thứ tự đầu vào. Log count riêng cho hai chiều giúp phát hiện tình huống nhận nhiều command nhưng trả ít kết quả.
+concatMap preserves command processing order. Using flatMap can increase concurrency, though completion order will not necessarily match input order. Logging separate counts for both directions helps detect cases where many commands arrive but few results are emitted.
 
-## 5. Correlation ID và Reactor Context
+## 5. Correlation IDs and Reactor Context
 
-Correlation ID nối các log của một interaction qua nhiều component. Nên lấy ID từ một nguồn có kiểm soát:
+Correlation IDs link an interaction's logs across components. Obtain the ID from a controlled source:
 
-- Metadata do gateway hoặc client gửi, sau khi validate định dạng và độ dài.
-- ID do server tạo nếu client không gửi.
-- Trace ID từ hệ thống distributed tracing nếu đã có trace context.
+- Metadata sent by a gateway or client, after validating format and length.
+- An ID generated by the server if the client did not send one.
+- Trace ID from distributed tracing if trace context is already present.
 
-Không tin giá trị correlation ID tùy ý mà không giới hạn độ dài và ký tự. Giá trị được log phải được sanitize để tránh log injection qua ký tự xuống dòng hoặc delimiter.
+Never trust arbitrary correlation IDs without bounding length and allowed characters. Logged values must be sanitized to prevent log injection via newline or delimiter characters.
 
-### 5.1. Truyền correlation ID bằng Reactor Context
+### 5.1. Propagating Correlation ID via Reactor Context
 
-Reactor Context gắn dữ liệu với subscription, phù hợp hơn việc dựa vào ThreadLocal trong pipeline có thể đổi thread:
+Reactor Context attaches data to a subscription, making it safer than relying on ThreadLocal in pipelines that can switch threads:
 
 ~~~java
 private static final String CORRELATION_ID = "correlationId";
@@ -350,19 +350,19 @@ public Mono<Receipt> handle(
 }
 ~~~
 
-contextWrite làm giá trị có sẵn cho các operator upstream trong subscription. deferContextual đọc giá trị tại thời điểm subscribe, nên nhiều subscription có correlation ID khác nhau không ghi đè lẫn nhau.
+contextWrite makes the value available to upstream operators in the subscription. deferContextual reads the value at subscription time, so concurrent subscriptions with different correlation IDs never overwrite each other.
 
-### 5.2. MDC là ThreadLocal
+### 5.2. MDC Is ThreadLocal
 
-MDC của SLF4J thường gắn với thread. Reactor có thể chuyển xử lý giữa nhiều thread; do đó không nên đặt MDC ở đầu request rồi giả định giá trị sẽ tự xuất hiện trong mọi callback.
+SLF4J's MDC is typically thread-bound. Reactor can switch execution across threads; therefore, do not set MDC at request start and expect it to appear automatically in every callback.
 
-Các lựa chọn:
+Options:
 
-1. Dùng Reactor Context làm nguồn dữ liệu correlation chính.
-2. Dùng Micrometer Context Propagation khi ứng dụng đã tích hợp context propagation và cấu hình phù hợp.
-3. Nếu phải ghi MDC thủ công, đặt và xóa trong phạm vi callback đồng bộ bằng try/finally hoặc MDCCloseable.
+1. Use Reactor Context as the primary correlation source.
+2. Use Micrometer Context Propagation when the application integrates context propagation with appropriate configuration.
+3. If MDC must be set manually, populate and clear it within a synchronous callback scope using try/finally or MDCCloseable.
 
-Ví dụ đặt MDC trong một callback:
+Example setting MDC inside a callback:
 
 ~~~java
 .doOnEach(signal -> {
@@ -380,11 +380,11 @@ Ví dụ đặt MDC trong một callback:
 })
 ~~~
 
-Không để MDC tồn tại sau callback vì thread có thể được dùng lại cho request khác. Nếu hệ thống dùng Micrometer Tracing hoặc Observation, ưu tiên tích hợp context propagation chuẩn của hệ sinh thái thay vì tự viết một cơ chế ThreadLocal riêng.
+Never leave MDC populated after a callback returns, because the thread may be reused for another request. If your system uses Micrometer Tracing or Observation, prefer the ecosystem's standard context propagation instead of building a custom ThreadLocal mechanism.
 
-## 6. Ghi kích thước payload mà không ghi nội dung
+## 6. Logging Payload Sizes Without Logging Content
 
-Một log thường chỉ cần biết payload lớn bao nhiêu, không cần biết toàn bộ bytes bên trong. Với RSocket raw Payload, có thể đo số byte có thể đọc:
+Logs typically need to know how large a payload is, not every byte inside it. For a raw RSocket Payload, measure readable bytes:
 
 ~~~java
 int dataBytes = payload.data().readableBytes();
@@ -396,36 +396,36 @@ log.debug(
         metadataBytes);
 ~~~
 
-Đọc readableBytes không cần chuyển buffer thành String và không làm lộ nội dung payload. Không gọi readBytes hoặc thay đổi readerIndex chỉ để ghi log. Payload có thể sử dụng reference-counted ByteBuf; code quan sát không được retain/release tùy tiện hoặc thay đổi quyền sở hữu buffer.
+Reading readableBytes requires no String conversion and does not expose payload content. Do not call readBytes or advance readerIndex merely to log. Payloads may be backed by reference-counted ByteBufs; observation code must not arbitrarily retain/release or alter buffer ownership.
 
-Ở tầng Spring Messaging, handler thường nhận DTO đã decode thay vì raw Payload. Khi đó có thể log kích thước từ transport instrumentation hoặc từ serializer có kiểm soát; không serialize DTO lần nữa chỉ để tính kích thước nếu việc đó tốn CPU hoặc có thể tạo side effect.
+At the Spring Messaging layer, handlers normally receive decoded DTOs rather than raw Payloads. In that case, log sizes from transport instrumentation or a controlled serializer; do not re-serialize DTOs just to compute size if doing so costs CPU or triggers side effects.
 
-### 6.1. Data và metadata có độ nhạy khác nhau
+### 6.1. Data and Metadata Have Different Sensitivities
 
-Metadata có thể chứa route, correlation ID, MIME type, tenant context hoặc bearer authentication. Không mặc định metadata là an toàn chỉ vì nó không phải data section.
+Metadata can contain routes, correlation IDs, MIME types, tenant context, or bearer authentication. Never assume metadata is safe simply because it is not the data section.
 
-Một số trường nên tránh ghi:
+Fields to avoid logging:
 
-- Authorization hoặc bearer token.
-- Cookie, session ID, API key và secret.
-- Password, mã xác thực một lần và private key.
-- Nội dung message có PII, thông tin thanh toán hoặc dữ liệu sức khỏe.
-- Binary payload hoặc nội dung người dùng chưa được phân loại.
+- Authorization or bearer tokens.
+- Cookies, session IDs, API keys, and secrets.
+- Passwords, one-time verification codes, and private keys.
+- Message contents containing PII, payment details, or health data.
+- Binary payloads or unclassified user content.
 
-Metadata size cũng có thể hữu ích cho việc phát hiện payload bất thường, nhưng không ghi nguyên metadata buffer.
+Metadata size can also help detect abnormal payloads, without logging the raw metadata buffer.
 
-## 7. Giới hạn dữ liệu payload được ghi
+## 7. Limiting Logged Payload Data
 
-Mặc định an toàn là không ghi raw payload. Nếu có yêu cầu nghiệp vụ cần ghi một phần nội dung, hãy áp dụng nhiều lớp kiểm soát:
+The safe default is not logging raw payloads. If a business requirement calls for logging partial content, apply layered controls:
 
-1. **Allowlist**: chỉ chọn field cụ thể đã được phê duyệt.
-2. **Redaction**: che token, email, số điện thoại hoặc định danh nhạy cảm theo chính sách.
-3. **Truncation**: giới hạn số ký tự hoặc byte sau khi redaction.
-4. **Sanitization**: loại hoặc escape CR, LF và control characters để tránh log injection.
-5. **Access control**: giới hạn ai có thể đọc log chứa dữ liệu nghiệp vụ.
-6. **Retention**: đặt thời hạn lưu trữ phù hợp với mục đích vận hành.
+1. **Allowlist**: select only explicitly approved fields.
+2. **Redaction**: mask tokens, emails, phone numbers, or sensitive identifiers per policy.
+3. **Truncation**: cap character or byte count after redaction.
+4. **Sanitization**: strip or escape CR, LF, and control characters to prevent log injection.
+5. **Access control**: restrict who can read logs containing business data.
+6. **Retention**: set retention periods aligned with operational purpose.
 
-Ví dụ một DTO có thể được chuyển thành log summary:
+Example converting a DTO into a log summary:
 
 ~~~java
 public record CommandLogSummary(
@@ -448,39 +448,39 @@ CommandLogSummary summarize(
 }
 ~~~
 
-Summary chỉ chứa các trường đã chọn. Nếu deviceId hoặc correlationId được xem là dữ liệu nhạy cảm trong hệ thống, cần hash bằng HMAC với khóa bí mật hoặc thay bằng ID nội bộ; hash thường không khóa của các giá trị ít entropy có thể bị dò ngược.
+The summary contains only selected fields. If deviceId or correlationId is considered sensitive in your system, hash it via HMAC with a secret key or replace it with an internal ID; unkeyed plain hashes of low-entropy values can be reversed.
 
-### 7.1. Truncation không thay thế redaction
+### 7.1. Truncation Does Not Replace Redaction
 
-Không cắt payload trước rồi cho rằng phần còn lại an toàn. Token hoặc số định danh nhạy cảm có thể nằm ngay đầu chuỗi. Trình tự đúng là chọn field, redaction, sanitize, rồi mới truncation.
+Never truncate a payload first and assume the remainder is safe. A token or sensitive identifier may sit right at the start of the string. The correct order is field selection, redaction, sanitization, and then truncation.
 
-Nếu cắt chuỗi Unicode, dùng giới hạn code point hoặc byte theo một quy tắc rõ ràng; không cắt tùy tiện giữa một ký tự UTF-8. Với binary payload, chỉ ghi kích thước và content type, trừ khi có bộ parser chuyên biệt và chính sách rõ ràng.
+When truncating Unicode strings, enforce code-point or byte limits using clear rules; never slice arbitrarily inside a UTF-8 character. For binary payloads, log only size and content type unless a specialized parser and explicit policy apply.
 
-### 7.2. Giới hạn log sample
+### 7.2. Limiting Sampled Logs
 
-Nếu có lý do cần sample một phần nội dung đã được cho phép:
+If there is a valid reason to sample approved content:
 
-- Giới hạn rất nhỏ, ví dụ tối đa 256 ký tự sau redaction.
-- Không sample authentication metadata.
-- Không sample payload thuộc loại dữ liệu bị cấm ghi.
-- Đặt sampling rate để không log tất cả request.
-- Ghi thêm field payloadTruncated=true khi nội dung đã bị cắt.
+- Keep limits very small, e.g., at most 256 characters after redaction.
+- Never sample authentication metadata.
+- Never sample payloads belonging to prohibited data categories.
+- Apply a sampling rate so not all requests are logged.
+- Add a field such as payloadTruncated=true whenever content was trimmed.
 
-Không dùng ví dụ 256 ký tự như một giới hạn bắt buộc cho mọi hệ thống. Giá trị thực tế cần được xác định bởi chính sách dữ liệu, loại payload và chi phí lưu trữ.
+Do not treat the 256-character example as a mandatory limit for every system. Actual limits should reflect data policy, payload types, and storage costs.
 
-## 8. Tránh log quá nhiều phần tử trong stream
+## 8. Avoiding Excessive Item Logging in Streams
 
-Một request-stream có thể phát hàng nghìn hoặc hàng triệu phần tử. Ghi một log INFO cho từng item sẽ làm tăng I/O, chi phí ingest và áp lực lên logging pipeline. Nó còn có thể làm chậm chính stream đang được quan sát.
+A request-stream can emit thousands or millions of items. Writing an INFO log per item increases I/O, ingestion costs, and pressure on the logging pipeline. It can also slow down the stream being observed.
 
-Thay vì log từng item:
+Instead of logging every item:
 
-- Ghi một log start và một log terminal.
-- Đếm số phần tử vào/ra.
-- Ghi sample theo tỷ lệ hoặc mỗi N phần tử ở DEBUG.
-- Ghi log WARN khi payload vượt ngưỡng hoặc stream có hành vi bất thường.
-- Dùng metrics histogram/counter cho số lượng và thời lượng.
+- Log one start event and one terminal event.
+- Count inbound/outbound items.
+- Sample by rate or every N items at DEBUG.
+- Log WARN when payloads exceed thresholds or streams misbehave.
+- Use metric histograms/counters for volumes and durations.
 
-Ví dụ sample mỗi 100 phần tử:
+Example sampling every 100 items:
 
 ~~~java
 AtomicLong count = new AtomicLong();
@@ -496,22 +496,22 @@ return source.doOnNext(item -> {
 });
 ~~~
 
-Với nhiều subscriber, bộ đếm phải được tạo bên trong defer để mỗi subscription có trạng thái riêng. Nếu nguồn được share, hãy quyết định rõ đang đếm phần tử ở upstream một lần hay đếm số phần tử mỗi client nhận.
+With multiple subscribers, create the counter inside defer so each subscription has independent state. If the source is shared, decide explicitly whether to count upstream items once or items delivered to each client.
 
-## 9. Log payload lớn và cảnh báo kích thước
+## 9. Logging Large Payloads and Size Warnings
 
-Giới hạn payload được ghi trong log khác với giới hạn payload được phép nhận qua transport:
+Limits on logged payload data differ from limits on payloads accepted over the transport:
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 |---|---|
-| Maximum inbound payload size | Bảo vệ memory, decoder và server trước message quá lớn |
-| Maximum logged field size | Giới hạn dung lượng log và dữ liệu được lưu |
-| Maximum metadata size | Giảm rủi ro metadata bất thường hoặc chứa quá nhiều thông tin |
-| Maximum stream item count/rate | Giới hạn công việc hoặc log phát sinh theo thời gian |
+| Maximum inbound payload size | Protects memory, decoders, and servers from oversized messages |
+| Maximum logged field size | Caps log volume and stored data |
+| Maximum metadata size | Reduces risk of abnormal or bloated metadata |
+| Maximum stream item count/rate | Caps work or logs generated over time |
 
-Một payload có thể hợp lệ với transport nhưng vẫn không được phép ghi nội dung vào log. Ngược lại, log chỉ ghi size không thay thế việc đặt giới hạn payload ở protocol, server hoặc application layer.
+A payload can be valid for the transport yet still prohibited from being logged in full. Conversely, logging size alone does not replace enforcing payload limits at the protocol, server, or application layer.
 
-Ví dụ cảnh báo khi payload vượt ngưỡng:
+Example warning when payloads exceed a threshold:
 
 ~~~java
 private static final int WARN_PAYLOAD_BYTES = 64 * 1024;
@@ -538,107 +538,107 @@ void logPayloadSize(
 }
 ~~~
 
-Ngưỡng trong ví dụ chỉ minh họa. Hãy căn cứ vào payload contract, transport frame limits, memory budget và kích thước message thực tế.
+The threshold in the example is illustrative. Base thresholds on payload contracts, transport frame limits, memory budgets, and actual message sizes.
 
-## 10. Log ở đâu trong Spring RSocket?
+## 10. Where to Log in Spring RSocket
 
-Có ba lớp quan sát phổ biến:
+Three common observation layers exist:
 
-| Lớp | Thông tin phù hợp |
+| Layer | Appropriate Information |
 |---|---|
-| RSocket transport/protocol instrumentation | Connection, frame/interaction type, setup, cancel và lỗi transport |
-| Spring Messaging handler | Route, nghiệp vụ, correlation ID và kết quả xử lý |
-| Reactor publisher | Subscription, item count, error, completion, cancellation và duration |
+| RSocket transport/protocol instrumentation | Connections, frame/interaction types, setup, cancel, and transport errors |
+| Spring Messaging handler | Route, business context, correlation ID, and processing outcome |
+| Reactor publisher | Subscription, item count, error, completion, cancellation, and duration |
 
-Không nên chỉ dựa vào log ở controller nếu cần biết cancellation hoặc lỗi xảy ra sau khi handler đã trả publisher. Operator đặt trong pipeline theo dõi toàn bộ vòng đời subscription.
+Do not rely solely on controller-entry logs if you need to see cancellations or errors occurring after the handler returns a publisher. Operators placed in the pipeline observe the entire subscription lifecycle.
 
-Ở raw RSocket API, có thể dùng interceptor hoặc wrapper quanh RSocket để quan sát interaction ở mức protocol. Khi làm vậy, interceptor phải bảo toàn semantics của publisher, demand, cancellation và ownership của Payload. Không đọc buffer, subscribe thêm hoặc thay đổi subscription chỉ để ghi log.
+At the raw RSocket API, interceptors or wrappers around RSocket can observe protocol-level interactions. When doing so, interceptors must preserve publisher semantics, demand, cancellation, and Payload ownership. Never consume buffers, add extra subscriptions, or alter subscriptions just to log.
 
-Với Spring Messaging, cách đơn giản thường là đặt logging operator quanh publisher mà handler trả về. Điều này giúp log gắn trực tiếp với route và nghiệp vụ, trong khi framework tiếp tục quản lý subscription.
+With Spring Messaging, placing logging operators around the publisher returned by the handler is usually the simplest approach. This ties logs directly to routes and business logic while the framework continues managing subscriptions.
 
-## 11. Phân biệt log, metrics và tracing
+## 11. Distinguishing Logs, Metrics, and Tracing
 
-Ba loại telemetry bổ sung cho nhau:
+The three telemetry types complement each other:
 
-| Loại | Trả lời câu hỏi | Ví dụ |
+| Type | Answers | Examples |
 |---|---|---|
-| Log | Điều gì đã xảy ra với interaction cụ thể? | route, correlation ID, exception, termination |
-| Metric | Hệ thống có đang hoạt động tốt trên diện rộng? | request rate, error count, duration histogram, active streams |
-| Trace | Một request đi qua những service/span nào? | RSocket ingress → broker publish → downstream service |
+| Log | What happened to a specific interaction? | route, correlation ID, exception, termination |
+| Metric | Is the system healthy overall? | request rate, error count, duration histogram, active streams |
+| Trace | Which services/spans did a request traverse? | RSocket ingress → broker publish → downstream service |
 
-Không dùng log thay thế metric. Để biết p95 latency hoặc số stream đang hoạt động, dùng histogram/gauge. Để nối một request qua nhiều service, dùng distributed tracing với trace context đã được truyền đúng cách.
+Do not use logs as a replacement for metrics. To obtain p95 latency or active stream counts, use histograms/gauges. To connect a request across services, use distributed tracing with properly propagated trace context.
 
-Tránh đưa user ID, connection ID, correlation ID hoặc device ID vào label metric có cardinality cao. Các giá trị đó phù hợp với log/trace khi đã có chính sách bảo vệ dữ liệu.
+Avoid placing user ID, connection ID, correlation ID, or device ID into high-cardinality metric labels. Those values fit logs/traces when governed by data protection policies.
 
-## 12. Async logging và ảnh hưởng tới realtime
+## 12. Async Logging and Realtime Impact
 
-Logging có thể tạo I/O và serialization. Nếu appender ghi đồng bộ vào file hoặc mạng, callback xử lý có thể bị chậm. Với stream có tần suất cao, cân nhắc async appender nhưng cần cấu hình rõ:
+Logging introduces I/O and serialization overhead. If an appender writes synchronously to disk or network, processing callbacks can stall. For high-rate streams, consider an async appender with explicit configuration:
 
-- Queue có giới hạn để tránh tăng heap vô hạn.
-- Chính sách khi queue đầy: block, drop hoặc discard theo level.
-- Theo dõi số log bị drop và queue utilization.
-- Không chuyển log audit bắt buộc sang một appender có thể âm thầm drop.
-- Không tạo thread hoặc executor mới cho từng interaction.
+- Bounded queue to prevent unbounded heap growth.
+- Full-queue policy: block, drop, or discard by level.
+- Monitor dropped log counts and queue utilization.
+- Do not route mandatory audit logs to an appender that can silently drop them.
+- Never create a new thread or executor per interaction.
 
-Async logging giảm công việc ghi log trên thread xử lý, nhưng không làm miễn phí việc tạo event, format và serialize. Sampling và giảm field vẫn cần thiết.
+Async logging offloads log writing from processing threads, though event creation, formatting, and serialization are still not free. Sampling and field reduction remain necessary.
 
-Không dùng một scheduler reactive riêng cho mỗi log event. Hãy để logging framework quản lý appender và queue.
+Do not dedicate a separate reactive scheduler per log event. Let the logging framework manage appenders and queues.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-### Ghi toàn bộ payload ở INFO
+### Logging Entire Payloads at INFO
 
-Điều này dễ làm lộ dữ liệu, tăng chi phí lưu trữ và làm chậm stream. Chỉ ghi field allowlist và size.
+This risks leaking data, inflating storage costs, and slowing streams. Log only allowlisted fields and sizes.
 
-### Chỉ log lúc handler bắt đầu
+### Logging Only at Handler Start
 
-Không biết stream hoàn tất, phát lỗi hay bị hủy. Gắn doFinally để ghi terminal state.
+You miss whether the stream completed, errored, or was cancelled. Attach doFinally to record terminal state.
 
-### Xem cancel là lỗi server
+### Treating Cancel as a Server Error
 
-Client có thể hủy hợp lệ. Ghi termination=cancel riêng với error.
+Clients can cancel legitimately. Log termination=cancel separately from errors.
 
-### Ghi log từng item của request-stream
+### Logging Every Item of a Request-Stream
 
-Lưu lượng log có thể lớn hơn lưu lượng nghiệp vụ. Đếm, sample hoặc log định kỳ.
+Log volume can exceed business traffic. Count, sample, or log periodically.
 
-### Đọc raw buffer chỉ để log
+### Reading Raw Buffers Just to Log
 
-Có thể làm thay đổi reader index, copy dữ liệu hoặc gây lỗi ownership. Chỉ đọc readableBytes khi cần đo kích thước.
+This can advance reader indices, copy bytes, or cause ownership bugs. Read only readableBytes when measuring size.
 
-### Log metadata vì nghĩ metadata không nhạy cảm
+### Logging Metadata Assuming It Is Non-Sensitive
 
-Metadata có thể chứa bearer token hoặc credential. Không log nguyên metadata section.
+Metadata may hold bearer tokens or credentials. Never log the raw metadata section.
 
-### Dùng MDC như context tự động trong Reactor
+### Treating MDC as Automatic Context in Reactor
 
-MDC là ThreadLocal; thread switch có thể làm mất hoặc rò giá trị. Dùng Reactor Context và cơ chế context propagation phù hợp.
+MDC is ThreadLocal; thread switches can lose or leak values. Use Reactor Context and proper context propagation.
 
-### Nuốt lỗi sau khi log
+### Swallowing Errors After Logging
 
-Logging không phải xử lý lỗi. Không chuyển error thành complete chỉ để tránh stack trace nếu caller hoặc framework cần biết request thất bại.
+Logging is not error handling. Do not convert errors into completions just to hide stack traces when callers or frameworks need to know a request failed.
 
-### Đưa ID duy nhất vào metric labels
+### Putting Unique IDs in Metric Labels
 
-Cardinality tăng nhanh và làm hệ thống metrics tốn bộ nhớ. Dùng log hoặc trace cho ID chi tiết.
+Cardinality explodes and exhausts metrics memory. Keep detailed IDs in logs or traces.
 
-## 14. Kiểm thử lifecycle log và giới hạn payload
+## 14. Testing Lifecycle Logs and Payload Limits
 
-Kiểm thử cần xác minh cả sự kiện lẫn dữ liệu được phép xuất hiện:
+Tests must verify both expected events and permitted data:
 
-1. Request-response phát log start và terminal complete.
-2. Request-stream bị client cancel có terminal cancel.
-3. Publisher phát lỗi có error log và terminal error.
-4. Request-channel đếm inbound và outbound riêng.
-5. Correlation ID đúng theo từng subscription và không rò giữa hai request.
-6. Payload summary chỉ chứa field allowlist.
-7. Bearer token và credential không xuất hiện trong log.
-8. Payload vượt ngưỡng chỉ tạo log size/warning, không ghi raw content.
-9. Stream lớn không tạo một log INFO cho mỗi phần tử.
-10. MDC được xóa sau callback và không xuất hiện trên request tiếp theo.
-11. Log appender queue có giới hạn và hành vi khi đầy được kiểm tra.
+1. Request-response emits start and terminal complete logs.
+2. Client-cancelled request-stream records terminal cancel.
+3. Failing publisher records an error log and terminal error.
+4. Request-channel counts inbound and outbound separately.
+5. Correlation IDs stay accurate per subscription and never bleed between two requests.
+6. Payload summaries include only allowlisted fields.
+7. Bearer tokens and credentials never appear in logs.
+8. Oversized payloads produce only size/warning logs without raw content.
+9. Large streams do not produce one INFO log per item.
+10. MDC is cleared after callbacks and does not leak to the next request.
+11. Log appender queues are bounded and full-queue behavior is verified.
 
-### 14.1. Kiểm thử complete và cancel
+### 14.1. Testing Complete and Cancel
 
 ~~~java
 @Test
@@ -657,9 +657,9 @@ void logsCancellationAsItsOwnTermination() {
 }
 ~~~
 
-Test trên xác minh Reactor phát tín hiệu CANCEL ở terminal hook. Với logger thực tế, dùng test appender để kiểm tra event name và field termination.
+This test verifies Reactor emits CANCEL in the terminal hook. With a real logger, use a test appender to verify event names and termination fields.
 
-### 14.2. Kiểm thử không ghi secret
+### 14.2. Testing That Secrets Are Not Logged
 
 ~~~java
 @Test
@@ -678,36 +678,36 @@ void payloadSummaryDoesNotExposeBearerToken() {
 }
 ~~~
 
-Test này kiểm tra summary allowlist. Nên bổ sung test appender cho toàn bộ lifecycle logger để bảo đảm exception message, metadata hoặc debug log không vô tình chứa token.
+This test verifies the summary allowlist. Add test-appender tests across the full lifecycle logger to ensure exception messages, metadata, and debug logs never leak tokens accidentally.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-Trước khi bật logging cho RSocket trong production, hãy xác nhận:
+Before enabling RSocket logging in production, confirm:
 
-1. Mỗi interaction có log start và terminal state phù hợp.
-2. Complete, error và cancel được phân biệt.
-3. Request-channel đếm inbound và outbound riêng.
-4. Log dùng route, interaction type và correlation ID có kiểm soát.
-5. Reactor Context là nguồn context phù hợp; MDC không bị giữ qua thread reuse.
-6. Payload mặc định không ghi raw content.
-7. Chỉ field allowlist được ghi; dữ liệu nhạy cảm được redacted.
-8. Payload sample có giới hạn và sanitize CR/LF.
-9. Data bytes và metadata bytes được đo mà không thay đổi buffer ownership.
-10. Stream item log được sample hoặc aggregate.
-11. Log level và sampling phù hợp với lưu lượng.
-12. Async appender có queue hữu hạn và chính sách overflow rõ.
-13. Metrics và tracing được dùng cho latency, rate và distributed flow.
-14. Correlation ID chi tiết không được dùng làm metric label.
-15. Test xác minh token/secret không xuất hiện trong log.
-16. Retention và quyền truy cập log phù hợp với dữ liệu được ghi.
+1. Every interaction logs appropriate start and terminal states.
+2. Complete, error, and cancel are distinguished.
+3. Request-channel counts inbound and outbound separately.
+4. Logs use controlled routes, interaction types, and correlation IDs.
+5. Reactor Context is the primary context source; MDC is not retained across thread reuse.
+6. Raw payload content is not logged by default.
+7. Only allowlisted fields are logged; sensitive data is redacted.
+8. Sampled payloads are bounded and sanitized for CR/LF.
+9. Data bytes and metadata bytes are measured without changing buffer ownership.
+10. Stream item logs are sampled or aggregated.
+11. Log levels and sampling match traffic volume.
+12. Async appenders use bounded queues and explicit overflow policies.
+13. Metrics and tracing are used for latency, rates, and distributed flows.
+14. Detailed correlation IDs are not used as metric labels.
+15. Tests verify tokens/secrets never appear in logs.
+16. Log retention and access permissions match the sensitivity of logged data.
 
-## 16. Tổng kết
+## 16. Summary
 
-Log RSocket hiệu quả cần mô tả vòng đời interaction thay vì ghi tràn lan nội dung payload. Dùng Reactor operator để quan sát start, error và terminal signal; phân biệt complete, error và cancel; ghi duration, item count, route, correlation ID và kích thước data/metadata. Với stream lớn, hãy sample hoặc aggregate thay vì log từng phần tử.
+Effective RSocket logging describes interaction lifecycles rather than dumping payload contents indiscriminately. Use Reactor operators to observe start, error, and terminal signals; distinguish complete, error, and cancel; record duration, item counts, routes, correlation IDs, and data/metadata sizes. For large streams, sample or aggregate instead of logging each item.
 
-Payload mặc định không nên được ghi nguyên văn. Hãy dùng allowlist, redaction, sanitization và truncation có giới hạn; không log bearer token hoặc metadata chưa được phân loại. Trong pipeline reactive, truyền correlation bằng Reactor Context và chỉ dùng MDC trong phạm vi callback có cleanup. Kết hợp log với metrics và tracing để chẩn đoán hệ thống mà không làm logging trở thành nguồn rò rỉ dữ liệu hoặc nút thắt của luồng realtime.
+Payloads should not be logged verbatim by default. Apply allowlists, redaction, sanitization, and bounded truncation; never log bearer tokens or unclassified metadata. In reactive pipelines, propagate correlation via Reactor Context and scope MDC strictly to callbacks with cleanup. Combine logs with metrics and tracing to diagnose systems without turning logging into a data leak or realtime bottleneck.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Project Reactor Reference — Reactor Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html)

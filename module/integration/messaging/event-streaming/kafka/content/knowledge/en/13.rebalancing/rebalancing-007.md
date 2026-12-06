@@ -1,110 +1,110 @@
-# Xử lý partition bị mất và tránh ghi kết quả từ chủ sở hữu cũ
+# Handling Lost Partitions and Preventing Stale-Owner Writes
 
-Trong một consumer group, Kafka có thể chuyển partition từ consumer này sang consumer khác khi member tham gia, rời group, mất kết nối hoặc không gọi `poll()` đúng hạn. Đôi khi consumer cũ không còn sở hữu partition trước khi ứng dụng kịp hoàn tất xử lý. Worker chạy nền của consumer cũ vẫn có thể tiếp tục ghi database hoặc gọi API sau khi consumer mới đã nhận cùng partition.
+In a consumer group, Kafka can move partitions from one consumer to another when members join, leave the group, disconnect, or fail to call `poll()` on time. Sometimes an old consumer loses ownership of a partition before the application finishes processing. Background workers on the old consumer may still write to the database or call APIs after the new consumer has already taken over the same partition.
 
-Đây là tình huống **stale owner**: một tiến trình đã mất quyền sở hữu nhưng vẫn cố ghi kết quả. Chỉ hủy thread hoặc kiểm tra `isRunning` ở phía ứng dụng không đủ để ngăn mọi ghi muộn. Cần phân biệt callback thu hồi partition và callback báo partition đã mất, dừng công việc cũ, quản lý offset an toàn và dùng cơ chế fencing ở hệ thống nhận side effect.
+This is a **stale owner** scenario: a process that has lost ownership still attempts to write results. Simply canceling threads or checking an application-level `isRunning` flag is insufficient to prevent every late write. You must distinguish partition revocation callbacks from lost-partition callbacks, stop old work, manage offsets safely, and apply fencing at the system receiving side effects.
 
-## 1. Vì sao partition có thể bị mất?
+## 1. Why Can Partitions Be Lost?
 
-Kafka gán partition cho consumer member trong một consumer group. Việc phân công có thể thay đổi khi:
+Kafka assigns partitions to consumer members within a consumer group. Assignments can change when:
 
-- Một consumer mới tham gia group hoặc consumer hiện tại rời group.
-- Consumer dừng đột ngột, mất kết nối hoặc không gửi heartbeat trong thời hạn.
-- Ứng dụng không gọi `poll()` trong thời gian vượt `max.poll.interval.ms`.
-- Topic được thêm partition hoặc metadata/assignment thay đổi.
-- Group chuyển sang một giao thức phân công hoặc trạng thái rebalance mới.
+- A new consumer joins the group or an existing consumer leaves the group.
+- A consumer stops abruptly, disconnects, or fails to send heartbeats within the timeout.
+- The application fails to call `poll()` within `max.poll.interval.ms`.
+- Partitions are added to a topic or metadata/assignments change.
+- The group transitions to a new assignment protocol or rebalance state.
 
-Với xử lý đồng bộ trên consumer thread, callback rebalance thường có thể điều phối việc dừng xử lý trước khi consumer tiếp tục. Với mô hình poll thread kết hợp worker pool, worker có thể chạy độc lập lâu hơn vòng đời assignment. Khi partition đã được giao cho consumer khác, worker cũ vẫn có thể hoàn tất tác vụ đang chạy nếu ứng dụng không dừng hoặc fencing nó.
+With synchronous processing on the consumer thread, rebalance callbacks can typically coordinate stopping work before the consumer proceeds. With a poll-thread plus worker-pool model, workers can run independently beyond the assignment lifecycle. Once a partition has been assigned to another consumer, old workers may still complete in-flight tasks unless the application stops or fences them.
 
-Ví dụ tình huống:
+Example scenario:
 
-1. Consumer A nhận record offset 120 của partition 2 và chuyển record cho worker A1.
-2. Worker A1 gọi dịch vụ thanh toán và mất 40 giây để hoàn tất.
-3. Consumer A bị rebalance và partition 2 được giao cho consumer B.
-4. Consumer B đọc lại offset 120 vì tiến độ của A chưa được commit.
-5. B xử lý và ghi kết quả mới vào database.
-6. Worker A1 hoàn tất muộn và ghi kết quả cũ đè lên kết quả của B.
+1. Consumer A receives record offset 120 from partition 2 and dispatches it to worker A1.
+2. Worker A1 calls a payment service that takes 40 seconds to complete.
+3. Consumer A undergoes a rebalance and partition 2 is assigned to consumer B.
+4. Consumer B re-reads offset 120 because A's progress was not committed.
+5. B processes it and writes the new result to the database.
+6. Worker A1 finishes late and overwrites B's result with stale data.
 
-Ngay cả khi event được xử lý idempotent theo `eventId`, một lần ghi cũ vẫn có thể ghi đè trạng thái mới hơn nếu hệ thống chỉ chống duplicate mà không kiểm tra thứ tự hoặc quyền sở hữu.
+Even if events are processed idempotently by `eventId`, a stale write can overwrite newer state if the system only deduplicates without checking ordering or ownership.
 
-## 2. Phân biệt `onPartitionsRevoked` và `onPartitionsLost`
+## 2. Distinguishing `onPartitionsRevoked` and `onPartitionsLost`
 
-`ConsumerRebalanceListener` có các callback quan trọng để xử lý vòng đời partition:
+`ConsumerRebalanceListener` provides key callbacks to handle the partition lifecycle:
 
-| Callback | Ý nghĩa | Việc nên làm |
+| Callback | Meaning | What to Do |
 |---|---|---|
-| `onPartitionsRevoked` | Partition sắp bị thu hồi trong quá trình rebalance; consumer đang có cơ hội xử lý việc bàn giao | Ngừng nhận thêm việc cho partition sắp rời, chờ công việc an toàn trong thời hạn, commit offset liên tục đã xử lý nếu vẫn hợp lệ và giải phóng tài nguyên/lease |
-| `onPartitionsLost` | Partition đã mất quyền sở hữu; member khác có thể đã tiếp quản | Dừng phát sinh side effect mới, hủy hoặc đánh dấu worker cũ, vô hiệu token sở hữu và không cố commit offset cho partition đã mất |
-| `onPartitionsAssigned` | Consumer được giao partition | Tạo trạng thái xử lý mới, lấy fencing token/lease nếu hệ thống dùng cơ chế ownership và bắt đầu nhận việc khi đã sẵn sàng |
+| `onPartitionsRevoked` | Partitions are about to be revoked during a rebalance; the consumer has an opportunity to handle handover | Stop accepting new work for departing partitions, wait safely for work within a deadline, commit contiguously processed offsets if still valid, and release resources/leases |
+| `onPartitionsLost` | Partitions have already lost ownership; another member may have taken over | Stop generating new side effects, cancel or mark old workers, invalidate ownership tokens, and never attempt to commit offsets for lost partitions |
+| `onPartitionsAssigned` | The consumer is assigned partitions | Create new processing state, acquire a fencing token/lease if the system uses ownership tracking, and start accepting work when ready |
 
-`onPartitionsLost` có trong các phiên bản Kafka Java Consumer hiện đại; nếu client cũ không có callback này, cần dựa vào phiên bản API đang dùng và thiết kế cleanup an toàn cho các đường thoát khác. Không được coi `onPartitionsRevoked` và `onPartitionsLost` là cùng một sự kiện.
+`onPartitionsLost` is present in modern Kafka Java Consumer versions; if using an older client without this callback, check your API version and design safe cleanup for other exit paths. Never treat `onPartitionsRevoked` and `onPartitionsLost` as the same event.
 
-### Thu hồi có trật tự
+### Orderly Revocation
 
-Trong `onPartitionsRevoked`, partition đang được thu hồi nhưng consumer được thông báo để hoàn tất bàn giao. Đây là thời điểm phù hợp để:
+In `onPartitionsRevoked`, partitions are being revoked, yet the consumer is notified to complete handover. This is the appropriate place to:
 
-- Ngừng phân phối record mới của các partition bị thu hồi.
-- Chờ worker đang xử lý hoàn tất trong một deadline có giới hạn.
-- Tính offset liên tục đã xử lý thành công cho từng partition.
-- Commit những offset an toàn nếu consumer còn quyền sở hữu.
-- Giải phóng lease/tài nguyên bằng thao tác có điều kiện theo token hiện tại.
+- Stop dispatching new records for revoked partitions.
+- Wait for active workers to complete within a bounded deadline.
+- Compute contiguously succeeded offsets per partition.
+- Commit safe offsets if the consumer still holds ownership.
+- Release leases/resources conditionally matching the current token.
 
-Với eager rebalance, assignment cũ có thể bị thu hồi rộng hơn. Với cooperative rebalance, chỉ những partition thực sự cần chuyển mới bị revoke; các partition được giữ lại tiếp tục thuộc consumer. Chỉ dừng và xóa trạng thái cho các partition được liệt kê trong callback, không xóa toàn bộ assignment một cách máy móc.
+With eager rebalance, old assignments may be revoked more broadly. With cooperative rebalance, only partitions needing transfer are revoked; retained partitions stay with the consumer. Only stop and delete state for partitions listed in the callback—never blindly wipe the entire assignment.
 
-### Partition đã mất
+### Lost Partitions
 
-Trong `onPartitionsLost`, consumer đã mất quyền sở hữu partition. Không commit offset tại callback này vì consumer mới có thể đã bắt đầu xử lý. Callback chủ yếu dùng để ngăn worker cũ tiếp tục tạo side effect, hủy task nếu có thể và vô hiệu hóa thông tin ownership cũ.
+In `onPartitionsLost`, the consumer has already lost partition ownership. Do not commit offsets in this callback because the new consumer may already have begun processing. This callback is primarily for stopping old workers from producing further side effects, canceling tasks if possible, and invalidating old ownership metadata.
 
-Hủy một `Future` hoặc gửi interrupt không bảo đảm tác vụ bên ngoài dừng ngay. Một HTTP request đã được gửi, một câu lệnh database đang chạy hoặc một thư viện không hỗ trợ interrupt vẫn có thể hoàn tất. Vì vậy, callback cleanup là bước giảm công việc còn chạy; fencing ở nơi ghi dữ liệu mới là lớp bảo vệ cuối cùng.
+Canceling a `Future` or sending an interrupt does not guarantee an external task stops immediately. An HTTP request already dispatched, an executing database statement, or an interrupt-unaware library can still complete. Therefore, callback cleanup reduces in-flight work, while fencing at the write target serves as the final line of defense.
 
-## 3. Vì sao kiểm tra cờ hoặc hủy worker là chưa đủ?
+## 3. Why Flag Checks or Worker Cancellation Are Not Enough
 
-Một cách triển khai thường thấy là đặt cờ `cancelled=true` khi partition bị revoke. Cách này hữu ích nhưng có khoảng đua:
+A common implementation sets a `cancelled=true` flag when a partition is revoked. This helps, but still leaves a race window:
 
-1. Worker kiểm tra cờ và thấy `false`.
-2. Partition bị mất, poll thread đặt cờ thành `true`.
-3. Worker tiếp tục câu lệnh ghi database đã bắt đầu trước đó.
-4. Ghi cũ hoàn tất sau khi consumer mới đã xử lý record.
+1. Worker checks the flag and sees `false`.
+2. Partition is lost; the poll thread sets the flag to `true`.
+3. Worker proceeds with a database write statement that had already started.
+4. The stale write completes after the new consumer has already processed the record.
 
-Tương tự, `Future.cancel(true)` chỉ yêu cầu hủy và ngắt thread. Nó không tự rollback một side effect đã được hệ thống bên ngoài chấp nhận. `Thread.interrupt()` cũng chỉ có tác dụng nếu code đang chạy kiểm tra hoặc phản ứng với interrupt.
+Similarly, `Future.cancel(true)` only requests cancellation and interrupts the thread. It does not automatically roll back a side effect already accepted by an external system. `Thread.interrupt()` also works only if the running code checks or responds to interrupts.
 
-Các biện pháp ở phía consumer vẫn cần thiết:
+Consumer-side measures remain necessary:
 
-- Dùng queue có giới hạn và theo dõi task theo `TopicPartition`.
-- Không dispatch thêm record cho partition đang revoke/lost.
-- Hủy hoặc drain task theo deadline, không chờ vô hạn trong callback.
-- Gắn token ownership vào task tại thời điểm dispatch.
-- Không để worker gọi API `KafkaConsumer`; consumer chỉ được điều khiển bởi poll thread.
+- Use bounded queues and track tasks by `TopicPartition`.
+- Stop dispatching further records for revoking/lost partitions.
+- Cancel or drain tasks within a deadline; never wait indefinitely in callbacks.
+- Attach an ownership token to each task at dispatch time.
+- Never allow workers to call `KafkaConsumer` APIs; the consumer must be controlled solely by the poll thread.
 
-Nhưng để ngăn ghi muộn thực sự, hệ thống nhận kết quả phải kiểm tra quyền sở hữu hoặc phiên bản trước khi áp dụng thay đổi.
+However, to truly prevent late writes, the target data store must verify ownership or version before applying changes.
 
-## 4. Fencing token: ngăn chủ sở hữu cũ ghi dữ liệu
+## 4. Fencing Tokens: Preventing Stale Owners from Writing Data
 
-**Fencing token** là một giá trị tăng đơn điệu theo mỗi lần cấp quyền sở hữu. Khi consumer mới nhận partition, hệ thống ownership cấp token mới. Mọi tác vụ của consumer phải mang token đã nhận; hệ thống lưu dữ liệu chỉ chấp nhận thao tác có token hiện hành.
+A **fencing token** is a value that increases monotonically on each ownership grant. When a new consumer receives a partition, the ownership system issues a new token. Every consumer task must carry its assigned token; the data store accepts operations only with the current valid token.
 
-Ví dụ:
+Example:
 
 ```text
 Partition 2
-  Consumer A được cấp epoch 41
-  Consumer A mất partition
-  Consumer B được cấp epoch 42
+  Consumer A is granted epoch 41
+  Consumer A loses partition
+  Consumer B is granted epoch 42
 
-  Worker cũ của A gửi write(epoch=41) -> bị từ chối
-  Worker của B gửi write(epoch=42)     -> được chấp nhận
+  Old worker from A sends write(epoch=41) -> rejected
+  Worker from B sends write(epoch=42)     -> accepted
 ```
 
-Token phải được cấp và kiểm tra tại một nơi có thể tuần tự hóa việc đổi chủ sở hữu, ví dụ database chứa dữ liệu nghiệp vụ hoặc một dịch vụ lease có fencing semantics. Một biến `AtomicLong` trong từng JVM không đủ vì consumer A và B có bộ nhớ riêng, có thể khởi động lại và không chia sẻ thứ tự token.
+Tokens must be issued and checked at a point capable of serializing ownership transfers—for example, the database holding business data or a lease service with fencing semantics. An `AtomicLong` inside each JVM is insufficient because consumers A and B have separate memory spaces, can restart, and do not share token ordering.
 
-### Token nên gắn với điều gì?
+### What Should a Token Be Tied To?
 
-Thông thường, ownership được quản lý theo `groupId + topic + partition`. Nếu nhiều consumer group cùng xử lý một topic, mỗi group có quyền sở hữu độc lập. Token phải bao gồm phạm vi group để một group không vô tình fencing group khác.
+Typically, ownership is tracked per `groupId + topic + partition`. If multiple consumer groups process the same topic, each group holds independent ownership. Tokens must be scoped by group so one group does not accidentally fence another.
 
-Định danh chủ sở hữu nên nhận diện một lần chạy cụ thể của process, chẳng hạn `instanceId` kèm UUID khởi động. Không chỉ dùng hostname hoặc một tên pod có thể được tái sử dụng, vì tiến trình cũ và mới có thể cùng mang một tên trong thời gian chuyển tiếp.
+Owner identifiers should uniquely identify a specific process incarnation, such as `instanceId` plus a startup UUID. Do not rely solely on hostnames or reusable pod names, because old and new processes can share the same name during transitions.
 
-## 5. Lưu fencing epoch trong database
+## 5. Storing Fencing Epochs in the Database
 
-Một cách triển khai là duy trì bảng ownership cho từng partition:
+One implementation maintains an ownership table per partition:
 
 ```sql
 CREATE TABLE kafka_partition_lease (
@@ -118,7 +118,7 @@ CREATE TABLE kafka_partition_lease (
 );
 ```
 
-Khi consumer được giao partition, ownership service cập nhật chủ sở hữu và tăng epoch một cách nguyên tử. Ví dụ về ý tưởng SQL (cú pháp cụ thể tùy database):
+When a consumer is assigned a partition, the ownership service atomically updates the owner and increments the epoch. Conceptual SQL example (exact syntax varies by database):
 
 ```sql
 UPDATE kafka_partition_lease
@@ -131,9 +131,9 @@ WHERE group_id = :group_id
 RETURNING epoch;
 ```
 
-Nếu chưa có row, ứng dụng cần tạo row theo cách xử lý xung đột insert đồng thời. Trong thực tế, nên đóng gói việc acquire thành một stored procedure hoặc transaction có khóa để hai consumer không cùng nhận một epoch hiện hành.
+If no row exists yet, the application must insert one in a way that handles concurrent insert conflicts. In practice, wrap acquisition in a stored procedure or locked transaction so two consumers cannot simultaneously receive the same active epoch.
 
-Consumer giữ epoch trả về và gắn nó vào từng task:
+The consumer holds the returned epoch and attaches it to every task:
 
 ```java
 public record OwnershipToken(
@@ -149,11 +149,11 @@ public record WorkItem(
 ) {}
 ```
 
-Worker không tự lấy token hiện tại từ một biến toàn cục khi bắt đầu ghi. Nó phải dùng token đã được gắn vào `WorkItem` lúc dispatch. Nếu worker cũ lấy token mới sau khi partition được chuyển giao, fencing sẽ mất tác dụng.
+Workers must not read the current token from a global variable when starting to write. They must use the token attached to the `WorkItem` at dispatch time. If an old worker fetches the new token after partition transfer, fencing loses its effect.
 
-### Kiểm tra token cùng transaction với side effect
+### Checking Tokens in the Same Transaction as Side Effects
 
-Việc kiểm tra token và cập nhật dữ liệu nghiệp vụ phải được thực hiện nguyên tử trong cùng transaction hoặc bằng một câu lệnh có điều kiện. Ví dụ quy trình:
+Token verification and business data updates must occur atomically within the same transaction or via a conditional statement. Example flow:
 
 ```sql
 BEGIN;
@@ -165,8 +165,8 @@ WHERE group_id = :group_id
   AND partition_id = :partition
 FOR UPDATE;
 
--- Ứng dụng kiểm tra epoch = :task_epoch và owner_id = :task_owner.
--- Nếu không khớp: ROLLBACK và từ chối stale write.
+-- Application verifies epoch = :task_epoch and owner_id = :task_owner.
+-- If mismatched: ROLLBACK and reject the stale write.
 
 UPDATE order_projection
 SET status = :new_status,
@@ -176,22 +176,22 @@ WHERE order_id = :order_id;
 COMMIT;
 ```
 
-Khóa row ownership trong cùng transaction giúp việc cấp epoch mới và side effect được tuần tự hóa. Nếu transaction cũ đã khóa row trước, thao tác cấp ownership mới phải chờ transaction đó hoàn tất; sau khi epoch mới được cấp, mọi transaction bắt đầu với token cũ sẽ bị từ chối. Nếu chỉ đọc epoch rồi đóng transaction, sau đó mới ghi business table, vẫn có race giữa kiểm tra và ghi.
+Locking the ownership row in the same transaction serializes issuing new epochs with applying side effects. If an older transaction already locked the row, acquiring new ownership must wait for that transaction to finish; once a new epoch is granted, any transaction starting with the old token will be rejected. Simply reading the epoch, closing the transaction, and then writing to the business table still leaves a race between checking and writing.
 
-Trong hệ thống có nhiều bảng hoặc nhiều side effect, mọi thay đổi cần được bảo vệ bởi cùng quy tắc fencing. Một thao tác ghi không kiểm tra token vẫn có thể bị worker cũ thực hiện muộn.
+In systems spanning multiple tables or multiple side effects, every mutation must be guarded by the same fencing rule. Any unguarded write can still be executed late by a stale worker.
 
-## 6. Kết hợp fencing với event ID và entity version
+## 6. Combining Fencing with Event ID and Entity Version
 
-Fencing token, event ID và entity version giải quyết các vấn đề khác nhau:
+Fencing tokens, event IDs, and entity versions solve distinct problems:
 
-| Cơ chế | Ngăn vấn đề nào? | Phạm vi |
+| Mechanism | What Problem Does It Prevent? | Scope |
 |---|---|---|
-| Fencing epoch | Chủ sở hữu partition cũ ghi sau khi quyền đã chuyển giao | Quyền ghi của một owner đối với partition/group |
-| `eventId` duy nhất | Cùng một event bị áp dụng nhiều lần | Deduplication của từng sự kiện |
-| Entity version/sequence | Cập nhật cũ ghi đè trạng thái mới hơn | Thứ tự thay đổi của một entity nghiệp vụ |
-| Idempotent operation | Lặp cùng thao tác không tạo thêm tác động | Một nghiệp vụ hoặc API cụ thể |
+| Fencing epoch | Stale partition owner writing after ownership transferred | Write authorization of an owner for a partition/group |
+| Unique `eventId` | Same event applied multiple times | Per-event deduplication |
+| Entity version/sequence | Older update overwriting newer state | Change ordering for a single business entity |
+| Idempotent operation | Repeating the same operation creates no extra effect | Specific business operation or API |
 
-Ví dụ cập nhật projection theo version:
+Example of version-guarded projection update:
 
 ```sql
 UPDATE order_projection
@@ -201,24 +201,24 @@ WHERE order_id = :order_id
   AND version < :event_version;
 ```
 
-Điều kiện version ngăn event cũ ghi đè version mới hơn của cùng đơn hàng. Tuy nhiên, nó không thay thế fencing khi cần ngăn owner cũ ghi vào nhiều entity khác nhau. Ngược lại, fencing không thay thế event ID vì cùng một owner vẫn có thể nhận lại cùng event sau khi offset chưa được commit.
+The version condition prevents an older event from overwriting a newer version of the same order. However, it does not replace fencing when preventing an old owner from writing across multiple entities. Conversely, fencing does not replace event IDs because the same owner can still re-receive the same event after an uncommitted offset.
 
-Một thiết kế chắc chắn thường kết hợp cả ba: ownership epoch để xác thực writer, event ID để deduplicate và entity version để từ chối cập nhật nghiệp vụ đến sai thứ tự.
+A robust design often combines all three: ownership epoch to authenticate the writer, event ID to deduplicate, and entity version to reject out-of-order business updates.
 
-## 7. Xử lý task khi partition revoke hoặc lost
+## 7. Handling Tasks When Partitions Are Revoked or Lost
 
-Poll thread nên quản lý một trạng thái cho mỗi partition, chẳng hạn `ACTIVE`, `REVOKING`, `LOST` hoặc `PAUSED`. Worker chỉ nhận task khi partition đang `ACTIVE` và token hợp lệ.
+The poll thread should maintain a state per partition, such as `ACTIVE`, `REVOKING`, `LOST`, or `PAUSED`. Workers accept tasks only when the partition is `ACTIVE` and the token is valid.
 
-Luồng xử lý gợi ý:
+Recommended flow:
 
-1. Khi `onPartitionsAssigned`, tạo ownership epoch mới và chỉ dispatch sau khi acquire thành công.
-2. Khi `onPartitionsRevoked`, chuyển partition sang `REVOKING`, ngừng dispatch và chờ task hoàn tất trong deadline.
-3. Commit offset sau dãy record liên tục đã xử lý thành công, nếu còn quyền sở hữu.
-4. Giải phóng lease có điều kiện theo đúng `ownerId` và `epoch`; không xóa lease của owner mới.
-5. Khi `onPartitionsLost`, chuyển ngay sang `LOST`, vô hiệu token trong poll thread, hủy task có thể hủy và không commit offset.
-6. Khi task cũ hoàn tất muộn, hệ thống ghi dữ liệu phải từ chối token cũ.
+1. On `onPartitionsAssigned`, acquire a new ownership epoch and dispatch only after acquisition succeeds.
+2. On `onPartitionsRevoked`, transition the partition to `REVOKING`, stop dispatching, and wait for tasks to finish within a deadline.
+3. Commit offsets after the contiguously succeeded sequence of records, if still owning the partition.
+4. Release the lease conditionally matching exact `ownerId` and `epoch`; never delete a new owner's lease.
+5. On `onPartitionsLost`, immediately transition to `LOST`, invalidate the token on the poll thread, cancel cancelable tasks, and do not commit offsets.
+6. When an old task completes late, the data-writing system must reject the old token.
 
-Ví dụ callback rút gọn:
+Condensed callback example:
 
 ```java
 consumer.subscribe(List.of("orders.events"), new ConsumerRebalanceListener() {
@@ -228,7 +228,7 @@ consumer.subscribe(List.of("orders.events"), new ConsumerRebalanceListener() {
             partitionWorkers.stopDispatch(tp);
         }
 
-        // Chờ có giới hạn và lấy offset liên tục đã xử lý an toàn.
+        // Wait within bounds and collect contiguously safe offsets.
         Map<TopicPartition, OffsetAndMetadata> safeOffsets =
                 partitionWorkers.drainAndGetSafeOffsets(partitions, revokeDeadline);
 
@@ -248,13 +248,13 @@ consumer.subscribe(List.of("orders.events"), new ConsumerRebalanceListener() {
             partitionWorkers.markLostAndCancel(tp);
             ownership.invalidateLocal(oldToken);
         }
-        // Không commit ở đây: partition đã mất quyền sở hữu.
+        // Do not commit here: partition ownership is already lost.
     }
 
     @Override
     public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
         for (TopicPartition tp : partitions) {
-            // Acquire epoch mới trước khi cho phép worker ghi dữ liệu.
+            // Acquire a new epoch before allowing workers to write data.
             activeTokens.put(tp, ownership.acquire(tp, processIncarnationId));
             partitionWorkers.activate(tp);
         }
@@ -262,92 +262,92 @@ consumer.subscribe(List.of("orders.events"), new ConsumerRebalanceListener() {
 });
 ```
 
-Đây là khung minh họa; `partitionWorkers`, `ownership`, `activeTokens`, `revokeDeadline` và `processIncarnationId` là thành phần ứng dụng tự triển khai. Không gọi các thao tác `KafkaConsumer` từ worker thread. Trong production, việc acquire/release lease trong callback phải có timeout ngắn; nếu thao tác ownership có thể chậm, hãy pause partition, tiếp tục poll và hoàn tất acquire qua completion queue trước khi dispatch.
+This is an illustrative skeleton; `partitionWorkers`, `ownership`, `activeTokens`, `revokeDeadline`, and `processIncarnationId` are application-implemented components. Never invoke `KafkaConsumer` operations from worker threads. In production, acquiring/releasing leases in callbacks must have short timeouts; if ownership operations can be slow, pause the partitions, keep polling, and complete acquisition via a completion queue before dispatching.
 
-`releaseIfCurrent` phải có điều kiện `ownerId` và `epoch` khớp. Nếu consumer cũ gọi release muộn sau khi consumer mới đã acquire epoch mới, thao tác release phải không ảnh hưởng lease mới.
+`releaseIfCurrent` must require both `ownerId` and `epoch` to match. If an old consumer calls release late after the new consumer has already acquired a new epoch, the release operation must not affect the new lease.
 
-## 8. Không commit offset khi partition đã lost
+## 8. Do Not Commit Offsets When Partitions Are Lost
 
-Offset commit là tiến độ của consumer group, không phải bằng chứng rằng side effect đã được thực hiện đúng một lần. Khi partition đã lost, consumer cũ không được commit offset của partition đó. Consumer mới sẽ bắt đầu từ offset đã commit trước đó và có thể đọc lại record.
+Offset commits reflect consumer group progress, not proof that side effects occurred exactly once. When a partition is lost, the old consumer must not commit offsets for that partition. The new consumer will start from the previously committed offset and may re-read records.
 
-Trong `onPartitionsRevoked`, chỉ commit offset kế tiếp sau các record đã xử lý liên tục. Nếu record 101 và 103 đã hoàn tất nhưng 102 chưa hoàn tất, không được commit 104. Với xử lý song song, cần theo dõi completion theo từng partition và chỉ tiến offset qua phần đầu liên tục đã hoàn tất.
+In `onPartitionsRevoked`, commit only the next offset after contiguously succeeded records. If records 101 and 103 finished while 102 has not finished, do not commit 104. With parallel processing, track completion per partition and advance offsets only across the contiguous completed prefix.
 
-Trong `onPartitionsLost`, không cố gọi `commitSync()` để “giữ” tiến độ. Việc commit có thể bị coordinator từ chối do generation/member đã thay đổi; quan trọng hơn, partition đã thuộc về owner mới và việc xử lý tiếp phải dựa trên tiến độ đã commit trước đó. Nếu side effect cũ đã hoàn tất, deduplication/fencing phải giúp lần đọc lại an toàn.
+In `onPartitionsLost`, do not attempt to call `commitSync()` to "preserve" progress. The commit may be rejected by the coordinator because the generation/member changed; more importantly, the partition now belongs to a new owner and further processing must rely on previously committed progress. If old side effects already succeeded, deduplication/fencing must make re-reads safe.
 
-## 9. Kafka transaction bảo vệ luồng Kafka-to-Kafka
+## 9. Kafka Transactions Protect Kafka-to-Kafka Pipelines
 
-Nếu consumer đọc record rồi ghi kết quả sang topic Kafka khác, Kafka transaction có thể kết hợp output records và input offsets trong một transaction nguyên tử:
+If a consumer reads records and writes results to another Kafka topic, Kafka transactions can bundle output records and input offsets into a single atomic transaction:
 
-1. Consumer đọc input record.
-2. Producer transactional gửi output record.
-3. Producer gọi `sendOffsetsToTransaction(offsets, consumer.groupMetadata())`.
-4. Producer commit transaction.
+1. Consumer reads input records.
+2. Transactional producer sends output records.
+3. Producer calls `sendOffsetsToTransaction(offsets, consumer.groupMetadata())`.
+4. Producer commits the transaction.
 
-Khi group generation thay đổi, coordinator có thể từ chối việc commit offset của consumer cũ. Transaction sẽ không commit thành công như một kết quả hoàn chỉnh; consumer downstream cấu hình `isolation.level=read_committed` chỉ nhìn thấy output đã commit.
+When the group generation changes, the coordinator can reject the old consumer's offset commit. The transaction will not commit as a completed unit; downstream consumers configured with `isolation.level=read_committed` see only committed output.
 
-Transaction Kafka phù hợp cho pipeline Kafka-to-Kafka. Nó không tự bao gồm ghi database, gửi email hoặc gọi API ngoài Kafka. Những side effect đó vẫn cần fencing/idempotency ở hệ thống đích. Không gọi `consumer.commitSync()` riêng cho input offsets nếu đang dùng `sendOffsetsToTransaction` để bảo đảm tính nguyên tử.
+Kafka transactions are suitable for Kafka-to-Kafka pipelines. They do not automatically cover database writes, sending emails, or external API calls. Those side effects still require fencing/idempotency at the destination system. Do not call `consumer.commitSync()` separately for input offsets if using `sendOffsetsToTransaction` to guarantee atomicity.
 
-## 10. Static membership và cooperative rebalance có thay thế fencing không?
+## 10. Do Static Membership and Cooperative Rebalance Replace Fencing?
 
-`group.instance.id` bật static membership và giúp một instance giữ danh tính ổn định qua một số lần restart. Cooperative assignor chuyển partition theo từng phần thay vì thu hồi toàn bộ assignment, giúp giảm gián đoạn và công việc lặp lại.
+`group.instance.id` enables static membership and helps an instance maintain a stable identity across some restarts. Cooperative assignors transfer partitions incrementally rather than revoking the entire assignment, reducing disruption and duplicated work.
 
-Hai cơ chế này cải thiện độ ổn định của group nhưng **không bảo vệ hệ thống ngoài Kafka khỏi worker cũ đang chạy**:
+These two mechanisms improve group stability, yet **do not protect systems outside Kafka from stale running workers**:
 
-- Static membership không dừng một thread cũ đã gửi request tới database.
-- Cooperative rebalance không bảo đảm task cũ kết thúc trước khi partition được giao lại trong mọi tình huống mất quyền sở hữu.
-- Một instance ID ổn định không phải fencing token cho database/API.
-- Heartbeat và poll timeout quản lý membership; chúng không rollback side effect đã xảy ra.
+- Static membership does not stop an old thread that already sent a request to the database.
+- Cooperative rebalance does not guarantee old tasks finish before partition reassignment in every lost-ownership scenario.
+- A stable instance ID is not a fencing token for databases/APIs.
+- Heartbeat and poll timeouts manage membership; they do not roll back side effects that already occurred.
 
-Hãy dùng static membership/cooperative assignor để giảm rebalance không cần thiết, đồng thời dùng fencing và idempotency để bảo vệ dữ liệu nghiệp vụ.
+Use static membership/cooperative assignors to reduce unnecessary rebalances, while using fencing and idempotency to protect business data.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Worker cũ ghi sau khi consumer mới xử lý | Task chạy ngoài poll thread vẫn tiếp tục sau revoke/lost | Gắn ownership token vào task và kiểm tra fencing tại nơi ghi dữ liệu |
-| `onPartitionsRevoked` không được gọi trước khi mất partition | Consumer đã mất quyền sở hữu trước khi nhận callback revoke | Dùng `onPartitionsLost` nếu client hỗ trợ; cleanup task và không commit |
-| `Future.cancel(true)` nhưng side effect vẫn xảy ra | Tác vụ không phản ứng với interrupt hoặc request đã được gửi | Không dựa vào cancel làm bảo đảm; dùng fencing ở database/API |
-| Consumer cũ release lease của consumer mới | Release không kiểm tra epoch/owner | Dùng conditional release theo đúng token đã cấp |
-| Event cũ ghi đè trạng thái mới | Có dedup event nhưng không kiểm tra entity version hoặc owner epoch | Kết hợp fencing, event ID và version condition |
-| Commit offset thất bại sau rebalance | Consumer không còn là owner hợp lệ | Không retry mù; để consumer mới đọc từ offset đã commit và xử lý idempotent |
-| Callback rebalance bị block quá lâu | Drain worker hoặc gọi ownership service không có deadline | Đặt deadline, giới hạn số task và tiếp tục cleanup theo cơ chế ngoài callback nếu cần |
-| Hai consumer cùng nhận cùng epoch | Acquire lease không nguyên tử hoặc storage ownership không có khóa | Dùng transaction/atomic update để tăng epoch và cấp owner duy nhất |
-| Dùng generation ID làm token bền vững cho mọi hệ thống | Generation có phạm vi group lifecycle và phụ thuộc trạng thái coordinator | Dùng epoch do hệ thống ownership lưu bền vững; chỉ dùng group metadata như ngữ cảnh bổ sung |
+| Old worker writes after new consumer processes | Off-poll-thread task keeps running after revoke/lost | Attach ownership token to tasks and enforce fencing at the write target |
+| `onPartitionsRevoked` not called before losing partition | Consumer already lost ownership before receiving revoke callback | Use `onPartitionsLost` if supported by client; clean up tasks and do not commit |
+| `Future.cancel(true)` called yet side effect still happens | Task ignores interrupts or request was already sent | Do not rely on cancel as a guarantee; enforce fencing in database/API |
+| Old consumer releases new consumer's lease | Release does not check epoch/owner | Use conditional release matching the exact issued token |
+| Old event overwrites newer state | Event dedup exists but lacks entity version or owner epoch check | Combine fencing, event ID, and version conditions |
+| Offset commit fails after rebalance | Consumer is no longer a valid owner | Do not blindly retry; let the new consumer read from committed offset and process idempotently |
+| Rebalance callback blocks too long | Draining workers or calling ownership service without deadline | Set deadlines, cap task counts, and continue cleanup outside callback if needed |
+| Two consumers receive the same epoch | Non-atomic lease acquisition or unlocked ownership storage | Use transactions/atomic updates to increment epoch and assign a single owner |
+| Using generation ID as a durable token across systems | Generation is scoped to group lifecycle and coordinator state | Use epochs durably persisted by an ownership system; use group metadata only as extra context |
 
-## 12. Quy trình kiểm tra trong staging
+## 12. Verification Procedure in Staging
 
-Có thể tạo một bài thử nghiệm để xác minh fencing:
+You can construct a test to verify fencing:
 
-1. Chạy consumer A và gán một partition cho A.
-2. A nhận token epoch 41 và bắt đầu task có thời gian xử lý dài.
-3. Kích hoạt rebalance có kiểm soát để partition được giao cho consumer B.
-4. B acquire epoch 42 và xử lý lại record chưa commit.
-5. Cho worker A hoàn tất muộn sau khi B đã acquire epoch 42.
-6. Xác minh database/API từ chối write mang epoch 41.
-7. Xác minh write epoch 42 được chấp nhận và trạng thái không bị ghi đè bởi owner cũ.
-8. Lặp lại với lỗi giữa xử lý và commit để xác minh event ID deduplication.
+1. Run consumer A and assign a partition to A.
+2. A acquires epoch 41 and starts a long-running task.
+3. Trigger a controlled rebalance so the partition is assigned to consumer B.
+4. B acquires epoch 42 and reprocesses the uncommitted record.
+5. Let A's worker finish late after B has already acquired epoch 42.
+6. Verify the database/API rejects the write carrying epoch 41.
+7. Verify the write with epoch 42 is accepted and state is not overwritten by the stale owner.
+8. Repeat with a failure between processing and commit to verify event ID deduplication.
 
-Ghi lại group ID, topic-partition, owner ID, epoch, event ID, offset, thời điểm revoke/lost và kết quả ghi. Không chỉ kiểm tra log của consumer; cần xác minh trạng thái cuối cùng trong hệ thống nhận side effect.
+Record the group ID, topic-partition, owner ID, epoch, event ID, offset, revoke/lost timestamps, and write outcomes. Do not inspect only consumer logs; verify the final state in the system receiving side effects.
 
-## 13. Checklist production
+## 13. Production Checklist
 
-- Phân biệt rõ `onPartitionsRevoked` và `onPartitionsLost` theo Kafka client version.
-- Theo dõi task đang chạy theo từng topic-partition.
-- Ngừng dispatch ngay khi partition bắt đầu revoke/lost.
-- Dùng deadline để drain worker; không block callback vô hạn.
-- Chỉ commit offset liên tục đã xử lý thành công trong callback revoke khi còn quyền sở hữu.
-- Không commit offset trong callback lost.
-- Gắn token ownership vào task tại thời điểm dispatch.
-- Cấp fencing epoch mới một cách nguyên tử khi partition được giao.
-- Kiểm tra epoch/owner cùng transaction với side effect.
-- Conditional release để owner cũ không xóa lease của owner mới.
-- Kết hợp event ID deduplication và entity version để ngăn duplicate/ghi đè cũ.
-- Với Kafka-to-Kafka, cân nhắc transaction để commit output và input offset nguyên tử.
-- Kiểm thử stale worker hoàn tất sau khi partition đã được giao cho owner mới.
-- Theo dõi rebalance rate, lost partition, worker task còn chạy, commit failure và stale-write rejection.
+- Clearly distinguish `onPartitionsRevoked` and `onPartitionsLost` per Kafka client version.
+- Track in-flight tasks per topic-partition.
+- Stop dispatching immediately once a partition begins revoking/lost.
+- Use a deadline to drain workers; never block callbacks indefinitely.
+- Commit only contiguously succeeded offsets in the revoke callback while still owning partitions.
+- Never commit offsets in the lost callback.
+- Attach ownership tokens to tasks at dispatch time.
+- Atomically issue a new fencing epoch whenever a partition is assigned.
+- Verify epoch/owner in the same transaction as side effects.
+- Conditionally release leases so an old owner cannot delete a new owner's lease.
+- Combine event ID deduplication and entity versioning to prevent duplicates/stale overwrites.
+- For Kafka-to-Kafka pipelines, consider transactions to commit output and input offsets atomically.
+- Test stale workers completing after a partition has been handed to a new owner.
+- Monitor rebalance rate, lost partitions, active worker tasks, commit failures, and stale-write rejections.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-`onPartitionsRevoked` là cơ hội bàn giao có trật tự: ngừng dispatch, drain trong deadline và commit offset an toàn nếu còn quyền sở hữu. `onPartitionsLost` báo rằng partition đã mất; không commit ở đây và phải ngăn worker cũ tạo side effect mới.
+`onPartitionsRevoked` is the opportunity for an orderly handover: stop dispatching, drain within a deadline, and commit safe offsets if still holding ownership. `onPartitionsLost` signals that partitions are already lost; do not commit here and prevent old workers from generating new side effects.
 
-Hủy task và kiểm tra cờ giúp giảm công việc còn chạy nhưng không ngăn chắc chắn một request bên ngoài đã bắt đầu hoàn tất muộn. Để bảo vệ dữ liệu, cấp fencing epoch mới cho mỗi lần ownership và buộc hệ thống nhận side effect kiểm tra token một cách nguyên tử. Kết hợp fencing với event ID, entity version và Kafka transaction đúng phạm vi sẽ giúp consumer group chịu được rebalance mà không để chủ sở hữu cũ ghi đè kết quả mới.
+Canceling tasks and checking flags reduces in-flight work, but cannot reliably stop an already-started external request from finishing late. To protect data, issue a new fencing epoch on each ownership transfer and enforce atomic token verification at the side-effect target. Combining fencing with event IDs, entity versions, and properly scoped Kafka transactions helps consumer groups survive rebalances without letting stale owners overwrite newer results.

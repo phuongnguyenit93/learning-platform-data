@@ -1,462 +1,462 @@
-# Đặt nhịp cập nhật theo mức nghiêm trọng và diễn biến thực tế
+# Setting Update Cadence Based on Severity and Live Developments
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **nhịp cập nhật (update cadence)** trong Incident Command là gì và vì sao sự cố cần các mốc thông tin định kỳ bên cạnh cảnh báo theo sự kiện.
-2. Thiết lập nhịp cập nhật dựa trên **severity, mức ảnh hưởng, tốc độ thay đổi, độ bất định, giai đoạn ứng phó và nhu cầu từng nhóm nhận tin**, thay vì áp một khoảng thời gian cho tất cả.
-3. Phân biệt **mốc cập nhật nội bộ, mốc báo việc của từng owner, thông báo cho các bên liên quan, thông báo khách hàng** và **ETA khôi phục**.
-4. Xác định các sự kiện buộc **cập nhật ngay** trước lịch; điều chỉnh nhịp khi nâng/hạ severity hoặc chuyển sang theo dõi phục hồi.
-5. Viết thông điệp nhất quán khi có tin mới, không có tin mới, số liệu mâu thuẫn, công cụ giám sát mất dữ liệu hoặc người chịu trách nhiệm cập nhật vắng mặt.
-6. Duy trì và đánh giá được cơ chế cập nhật từ lúc tuyên bố sự cố đến xác nhận khôi phục, bàn giao và postmortem không đổ lỗi.
+1. Explain what **update cadence** means in Incident Command and why incidents require scheduled status checkpoints alongside event-driven alerts.
+2. Set update cadences based on **severity, impact scale, rate of change, uncertainty, response phase, and each audience's needs**, rather than forcing one fixed interval on everything.
+3. Distinguish **internal command checkpoints, individual task report-back times, stakeholder updates, customer updates**, and **recovery ETA**.
+4. Identify triggers requiring **immediate off-schedule updates**; adjust cadence when severity escalates/de-escalates or when transitioning to recovery monitoring.
+5. Write consistent updates when news arrives, when nothing new is confirmed, when metrics conflict, when monitoring loses data, or when an update owner is unavailable.
+6. Sustain and evaluate update mechanisms from incident declaration through recovery confirmation, handoff, and blameless postmortem.
 
-Bài học thuộc chương **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**: quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập. Nhịp cập nhật là cơ chế giữ **một bức tranh chung** khi nhiều nhóm đang hành động song song.
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency: managing service incidents from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and drills. Update cadence keeps **one shared operational picture** while multiple teams act concurrently.
 
-> **Nguyên tắc cốt lõi:** Cam kết **khi nào sẽ có bản cập nhật tiếp theo** ngay cả khi chưa biết khi nào dịch vụ phục hồi. Tin có ảnh hưởng lớn phải được báo **ngay khi được xác minh đủ để hành động**, còn nhịp định kỳ giúp mọi người biết quá trình ứng phó vẫn được điều phối.
+> **Core Principle:** Commit to **when the next update will arrive** even before knowing when the service will recover. High-impact developments must be reported **as soon as verified enough to act on**, while periodic checkpoints prove response remains actively coordinated.
 
-## 1. Nhịp cập nhật là gì?
+## 1. What Is Update Cadence?
 
-**Nhịp cập nhật** là lịch và quy tắc phát hành thông tin trong vòng đời sự cố. Nó gồm:
+**Update cadence** is the schedule and rule set governing information releases across the incident lifecycle. It consists of:
 
-- **Tần suất/cadence:** khoảng cách dự kiến giữa các lần tổng hợp tình trạng.
-- **Mốc kế tiếp (`next_update_at`):** thời điểm cụ thể mà người nhận có thể chờ một thông điệp mới.
-- **Người chịu trách nhiệm:** ai tổng hợp, duyệt và gửi bản cập nhật.
-- **Đối tượng/kênh:** chỉ huy ứng phó, nhóm kỹ thuật, hỗ trợ khách hàng, lãnh đạo, đối tác hay người dùng.
-- **Sự kiện phá lịch:** điều gì phải thông báo ngay, không chờ đến mốc định kỳ.
-- **Quy tắc đổi nhịp:** khi severity, tác động, rủi ro hoặc giai đoạn ứng phó thay đổi, ai quyết định điều chỉnh và công bố thế nào.
+- **Frequency/cadence:** expected interval between consolidated status updates.
+- **Next checkpoint (`next_update_at`):** concrete timestamp when recipients can expect a new bulletin.
+- **Accountable owner:** who compiles, approves, and sends the update.
+- **Audience/channel:** response command, technical teams, customer support, leadership, partners, or end users.
+- **Schedule-breaking triggers:** developments that must be announced immediately rather than waiting for the next tick.
+- **Cadence-adjustment rules:** when severity, impact, risk, or phase shifts, who decides to adjust and how it is announced.
 
-Nhịp cập nhật **không phải** lịch họp bắt buộc tất cả kỹ sư phải dừng để nói chuyện. IC có thể tổng hợp bằng bảng hành động, tin nhắn có cấu trúc và một cuộc đồng bộ ngắn; các nhóm vẫn tiếp tục điều tra hoặc giảm thiểu nếu không cần tham dự.
+Update cadence is **not** a mandatory meeting forcing every engineer to stop working and talk. The IC can synthesize updates via an action board, structured messages, and brief syncs; teams keep investigating or mitigating unless their input is directly required.
 
-Một phản ứng tốt có cả **lịch định kỳ** và **đường báo khẩn theo sự kiện**. Chỉ dùng lịch sẽ khiến thay đổi quan trọng được thông báo quá muộn. Chỉ báo khi có tin mới sẽ khiến người liên quan không biết đội ngũ đang hoạt động hay đã mất liên lạc.
+Good response combines **periodic scheduling** and **event-driven urgent paths**. Relying solely on schedules communicates critical shifts too late. Communicating only upon news leaves stakeholders unable to tell active work from lost contact.
 
-### 1.1. Mỗi nhịp trả lời một câu hỏi khác nhau
+### 1.1. Each Cadence Answers a Different Question
 
-| Loại nhịp | Câu hỏi cần trả lời | Người phát hành chính |
+| Cadence Type | Question Answered | Primary Publisher |
 | --- | --- | --- |
-| **Báo công việc (`report_by`)** | Nhiệm vụ A đang ở đâu, có bằng chứng, blocker hay quyết định cần hỗ trợ không? | Owner từng nhiệm vụ gửi Ops/IC. |
-| **Đồng bộ chỉ huy / SITREP** | Tác động, mục tiêu ưu tiên, rủi ro và hành động tiếp theo của toàn sự cố thay đổi ra sao? | IC hoặc Scribe theo phân công; IC chịu trách nhiệm nội dung quyết định. |
-| **Cập nhật nội bộ cho các bên liên quan** | Các đội phụ thuộc, CS, vận hành kinh doanh hoặc người quản lý cần biết điều gì để phối hợp? | Communications Lead (Comms) với IC. |
-| **Cập nhật khách hàng / status page** | Dịch vụ nào bị ảnh hưởng, tiến độ giảm thiểu, hướng dẫn an toàn và lần cập nhật sau là gì? | Người có quyền công bố theo chính sách, phối hợp Comms. |
-| **Báo ngay theo sự kiện** | Có thay đổi nghiêm trọng nào cần hành động hoặc sửa thông tin đã phát? | Người phát hiện báo IC/owner liên quan ngay; Comms phát tin phù hợp sau xác minh/phê duyệt cần thiết. |
-| **Bàn giao ca** | Người nhận trách nhiệm mới có đủ trạng thái, quyết định và mốc thông tin đang cam kết không? | Người bàn giao và người nhận ACK, IC/Scribe cập nhật. |
+| **Task report-back (`report_by`)** | Where does task A stand; any evidence, blockers, or decisions needed? | Individual task owner to Ops/IC. |
+| **Command sync / SITREP** | How have overall impact, priority objectives, risks, and next actions changed? | IC or delegated Scribe; IC owns decision content. |
+| **Internal stakeholder updates** | What do dependent teams, CS, business ops, or managers need to coordinate? | Communications Lead (Comms) with IC. |
+| **Customer / status page updates** | Which service is impacted, what mitigation progress exists, what safe guidance applies, and when is the next update? | Policy-authorized publisher with Comms. |
+| **Event-driven urgent alert** | Did a critical shift occur requiring immediate action or correction of published info? | Discoverer alerts IC/owners immediately; Comms updates audiences after needed verification/approval. |
+| **Shift handoff** | Does the incoming owner have current state, decisions, and committed update deadlines? | Outgoing and incoming ACKed owners, updated by IC/Scribe. |
 
-Những nhịp này có thể trùng giờ nhưng **không đồng nghĩa một người phải gửi cùng một bản tin cho tất cả**. Đối tượng khác nhau cần độ sâu và quyền truy cập khác nhau, còn **dữ kiện nền tảng phải nhất quán**.
+These cadences may coincide in time, yet **that does not mean sending the exact same message to everyone**. Different audiences need different detail levels and access scopes, while **the underlying verified facts must remain consistent**.
 
-### 1.2. Những mốc thời gian không được đánh đồng
+### 1.2. Timestamps That Must Never Be Conflated
 
-- `detected_at`: khi phát hiện tín hiệu.
-- `declared_at`: khi sự cố được tuyên bố chính thức.
-- `as_of`: thời điểm bản tóm tắt mô tả tình trạng.
-- `observed_window`: khoảng thời gian mà số liệu thống kê áp dụng.
-- `published_at`: khi thông báo thực sự được gửi/hiển thị.
-- `next_update_at`: mốc đã cam kết cập nhật lần tiếp.
-- `report_by`: thời điểm chủ nhiệm vụ phải báo tình hình.
-- **ETA khôi phục:** thời gian ước lượng dịch vụ phục hồi, chỉ nêu khi có cơ sở.
+- `detected_at`: when the signal was detected.
+- `declared_at`: when the incident was formally declared.
+- `as_of`: effective time of the state described in the summary.
+- `observed_window`: time span covered by cited metrics.
+- `published_at`: when the bulletin was actually sent/posted.
+- `next_update_at`: committed time for the next update.
+- `report_by`: when a task owner must report status.
+- **Recovery ETA:** estimated time until service meets recovery criteria, stated only with sound basis.
 
-Ví dụ, “SITREP `as_of 09:20`, metrics cửa sổ `09:15–09:19`, phát lúc `09:22`, cập nhật tiếp `09:32 ICT`” là thông tin rõ. **`09:32` là giờ cập nhật, không phải cam kết khôi phục**.
+For example, "SITREP `as_of 09:20`, metrics window `09:15–09:19`, published `09:22`, next update `09:32 ICT`" is unambiguous. **`09:32` is an update deadline, not a recovery promise**.
 
-Ưu tiên lưu timestamp ISO 8601 có offset hoặc UTC trong hệ thống (ví dụ `2026-04-16T09:22:00+07:00`). Nếu hiển thị cho đội tại Việt Nam, ghi **ICT (UTC+07:00)**. Khi khán giả ở nhiều múi giờ, nên dùng một múi giờ chuẩn và tránh các cụm “mười phút nữa” không có mốc tuyệt đối.
+Store ISO 8601 timestamps with offsets or UTC in systems (e.g., `2026-04-16T09:22:00+07:00`). Display **ICT (UTC+07:00)** for teams in Vietnam. Across multiple timezones, anchor to one canonical timezone and avoid vague phrases like "in ten minutes" without an absolute time.
 
-## 2. Cơ sở chọn nhịp: severity và những gì đang diễn ra
+## 2. Basis for Choosing Cadence: Severity Plus Live Reality
 
-Severity là điểm xuất phát hợp lý: sự cố nghiêm trọng thường cần **ra quyết định và chia sẻ thông tin thường xuyên hơn**. Tuy vậy, severity không đủ để chọn cadence.
+Severity is a sensible starting point: severe incidents usually demand **more frequent decisions and status sharing**. Yet severity alone is insufficient to pick cadence.
 
-Một sự cố `SEV-2` đang lan rộng nhanh, xuất hiện khả năng mất dữ liệu có thể cần nhịp xử lý tức thời tương đương sự cố mức cao hơn trước khi việc đổi cấp chính thức hoàn tất. Ngược lại, sau khi giảm thiểu ổn định, sự cố còn theo dõi dài có thể giảm nhịp họp chỉ huy dù vẫn phải giữ cam kết cập nhật cho khách hàng.
+A rapidly spreading `SEV-2` showing potential data loss may require immediate tight cadence matching a higher level before formal reclassification finishes. Conversely, after mitigation stabilizes, a long-tail monitoring incident may loosen command sync frequency while still honoring customer update promises.
 
-### 2.1. Các biến cần cân nhắc
+### 2.1. Variables to Weigh
 
-| Biến | Khi nào nên tăng nhịp? | Khi nào có thể xem xét giảm nhịp? |
+| Variable | When to Tighten Cadence? | When to Consider Loosening Cadence? |
 | --- | --- | --- |
-| **Severity và quy mô ảnh hưởng** | Chức năng trọng yếu ngừng trên diện rộng, tác động tài chính/dữ liệu hoặc người dùng lớn | Ảnh hưởng đã được kiểm soát, phạm vi thu hẹp có chứng cứ. |
-| **Tốc độ thay đổi** | Error rate, latency, backlog hoặc phạm vi vùng thay đổi nhanh | Chỉ số ổn định qua cửa sổ quan sát phù hợp. |
-| **Độ bất định và rủi ro** | Chưa rõ tính toàn vẹn dữ liệu, khả năng lan rộng, tính hiệu quả của biện pháp | Các giả thuyết/rủi ro chính đã được kiểm tra và có guardrail. |
-| **Giai đoạn** | Vừa tuyên bố, đang chọn mitigation, thay đổi production có nguy cơ cao | Đang monitoring sau mitigation, chưa có dấu hiệu tái phát. |
-| **Số nhóm và phụ thuộc** | Nhiều nhóm phải ra quyết định phối hợp, thay đổi tài nguyên chung | Owner, hành động và phụ thuộc đã rõ; phần lớn việc có thể theo dõi bất đồng bộ. |
-| **Nhu cầu người nhận** | CS cần hướng dẫn an toàn, khách hàng đang chịu ảnh hưởng lớn, quyết định kinh doanh đang chờ | Chỉ còn theo dõi theo mốc được hứa, không cần hành động tức thời. |
-| **Quy định/chính sách** | SLO, SLA, cam kết status page hoặc nghĩa vụ thông báo đặt yêu cầu riêng | Chỉ được thay đổi khi chính sách cho phép và đã công bố lại mốc. |
+| **Severity and impact scale** | Core functions down broadly, high financial/data/user impact | Impact contained and scope narrowing with evidence. |
+| **Rate of change** | Error rate, latency, backlog, or affected regions shifting fast | Metrics stable across a valid observation window. |
+| **Uncertainty and risk** | Data integrity, blast radius, or mitigation effectiveness unclear | Core hypotheses/risks checked and guardrails active. |
+| **Phase** | Just declared, choosing mitigation, running high-risk production edits | Post-mitigation monitoring with no signs of recurrence. |
+| **Team count and dependencies** | Multiple teams making coordinated decisions on shared resources | Owners, actions, and dependencies clear; mostly async verification. |
+| **Audience needs** | CS needs safe guidance, heavy customer impact, business decisions pending | Only scheduled monitoring checkpoints remain, no urgent action needed. |
+| **Policy / compliance** | SLOs, SLAs, status page commitments, or notification obligations mandate intervals | Loosen only if policy allows and revised schedule is announced. |
 
-Một số biến có thể xung đột. Chẳng hạn IC cần nhận tin rất nhanh để quyết định rollback, nhưng việc buộc toàn bộ SME điền báo cáo dài mỗi vài phút có thể **làm chậm khắc phục**. Giải pháp là cập nhật ngắn, rõ người tổng hợp và báo sự kiện lớn ngay; điều chỉnh độ dài và kênh, không tăng số cuộc họp một cách máy móc.
+Some variables pull in opposite directions. For instance, the IC wants rapid updates to decide on rollback, yet forcing every SME to write long reports every few minutes **slows remediation**. Solve this with short delta updates, single workstream leads, and immediate urgent-event reporting—tuning format and channel rather than mechanically multiplying meetings.
 
-### 2.2. Ma trận cadence tham khảo, không phải tiêu chuẩn bắt buộc
+### 2.2. Reference Cadence Matrix, Not a Rigid Mandate
 
-Bảng dưới đây **chỉ là ví dụ thiết kế runbook**. Các khoảng thời gian không phải yêu cầu mặc định của ngành, không thay thế severity policy, SLO/SLA, hợp đồng khách hàng hoặc nghĩa vụ pháp lý của tổ chức.
+The table below is **strictly a runbook-design example**. Its intervals are not universal industry rules and do not replace your organization's severity policy, SLOs/SLAs, customer contracts, or legal obligations.
 
-| Trạng thái minh họa | Đồng bộ IC/SITREP nội bộ | Bản tin bên liên quan/khách hàng* | Cách vận hành |
+| Illustrative State | Internal IC / SITREP Sync | Stakeholder / Customer Bulletin* | Operational Approach |
 | --- | --- | --- | --- |
-| **SEV-1, ảnh hưởng lớn và biến động nhanh** | Có thể cần bản tin ngắn mỗi **5–10 phút** cùng báo khẩn theo sự kiện | Ví dụ **15–30 phút**, hoặc nhanh hơn theo chính sách và ảnh hưởng | IC ưu tiên tình trạng, quyết định, blocker; Comms có nguồn dữ kiện hiện hành. |
-| **SEV-2, ảnh hưởng đáng kể nhưng có thể điều phối theo nhịp** | Ví dụ **10–20 phút** | Ví dụ **30–60 phút**, nếu chính sách yêu cầu thông báo | Theo dõi task `report_by` và điều chỉnh nhanh nếu rủi ro tăng. |
-| **SEV-3, ảnh hưởng giới hạn/đã kiểm soát** | Có thể cập nhật theo cột mốc hoặc ví dụ **30–60 phút** khi đang xử lý | Theo ngưỡng ảnh hưởng và quy tắc công bố riêng | Tránh họp không cần thiết; vẫn giữ owner và mốc kiểm tra. |
-| **Đã giảm thiểu, đang xác minh/monitoring** | Theo cửa sổ quan sát và rủi ro tái phát | Tiếp tục đúng mốc đã hứa; thông báo trạng thái khi đủ bằng chứng | Ghi rõ ai theo dõi và điều kiện mở lại nhịp dày. |
+| **SEV-1, major impact & fast-moving** | May need short updates every **5–10 minutes** plus immediate event alerts | E.g., **15–30 minutes**, or faster per policy and impact | IC prioritizes status, decisions, blockers; Comms keeps current facts ready. |
+| **SEV-2, significant impact, steady coordination** | E.g., **10–20 minutes** | E.g., **30–60 minutes** if policy requires messaging | Track task `report_by` and tighten fast if risk rises. |
+| **SEV-3, limited/contained impact** | Milestone-based or e.g., **30–60 minutes** while active | Per impact thresholds and publication rules | Skip unnecessary meetings; retain clear owners and check times. |
+| **Mitigated, verifying / monitoring** | Per observation window and recurrence risk | Keep promised checkpoints; update status once evidence suffices | Specify who monitors and what triggers returning to tight cadence. |
 
-\* Không phải mọi incident đều cần status page công khai. **Một khi đã cam kết thông báo với đối tượng nào**, phải thực hiện hoặc công bố rõ thay đổi lịch theo quyền được giao. Các tổ chức có thể dùng dải khác hoàn toàn; **nguy cơ dữ liệu/an ninh và quy định pháp lý** có thể yêu cầu một luồng thông báo chuyên biệt, hạn chế người nhận.
+\* Not every incident warrants a public status page post. **Once an update commitment is made to an audience**, honor it or announce a revised schedule under proper authority. Organizations may use completely different bands; **data/security risks and legal regulations** may require separate, access-restricted notification workflows.
 
-Những con số minh họa chỉ giúp thấy quan hệ: tần suất cho **quyết định nội bộ** thường dày hơn thông tin **đối ngoại**, vì các bên cần lượng chi tiết khác nhau. Không suy ra mọi bản tin nội bộ phải chờ đúng 5 phút hay thông báo đối ngoại luôn chậm hơn.
+Illustrative figures highlight one relationship: **internal decision cadence** is usually tighter than **external updates** because audiences require different granularity. Never infer that internal bulletins must always wait 5 minutes or external notices must always lag.
 
-### 2.3. Không lấy nhịp làm mục tiêu riêng
+### 2.3. Never Treat Cadence as an End in Itself
 
-Mục đích cadence là hỗ trợ **giảm thời gian ảnh hưởng, giảm độ bất định và giữ niềm tin của người liên quan**. Một nhịp “mỗi 5 phút” không hữu ích nếu IC phải dừng Ops làm việc chỉ để hỏi lại cùng một câu. Có thể điều chỉnh bằng:
+Cadence exists to **cut impact duration, reduce uncertainty, and sustain stakeholder trust**. A "every 5 minutes" rhythm hurts if the IC interrupts Ops just to ask the same question again. Improve signal-to-noise by:
 
-- Chỉ yêu cầu **thay đổi kể từ lần trước**, không đọc toàn bộ timeline.
-- Cho owner báo bất đồng bộ theo mẫu một đoạn, Scribe/IC tổng hợp.
-- Tách cuộc họp xử lý blocker ngắn khỏi cập nhật status page.
-- Giữ nguồn dữ kiện chuẩn với link dashboard/timeline.
-- Dồn câu hỏi không khẩn của stakeholder về Comms để giảm gián đoạn Ops.
+- Requesting only **deltas since the last update**, not the entire timeline.
+- Letting owners post async paragraph updates for Scribe/IC synthesis.
+- Separating short blocker-clearing calls from status page updates.
+- Keeping one canonical source of facts linking dashboards and timeline.
+- Routing non-urgent stakeholder questions to Comms so Ops stays focused.
 
-## 3. Phân loại các sự kiện phải thông báo ngay
+## 3. Classifying Events That Require Immediate Notification
 
-**Cập nhật theo sự kiện (event-driven update)** có ưu tiên hơn lịch định kỳ khi sự kiện thay đổi hành động, đánh giá rủi ro hoặc thông tin đã công bố. Nó không nhất thiết là một bản SITREP dài: người phát hiện gửi tín hiệu rõ, IC quyết định phối hợp, Comms xử lý đối tượng nhận.
+**Event-driven updates** take priority over scheduled ticks whenever an event alters actions, risk assessments, or previously published claims. This need not be a long SITREP: the discoverer sends a crisp signal, the IC coordinates decisions, and Comms updates relevant audiences.
 
-### 3.1. Những trigger điển hình
+### 3.1. Typical Immediate Triggers
 
-| Sự kiện | Phải báo ai ngay? | Nội dung tối thiểu |
+| Event | Who Must Be Notified Immediately? | Minimum Content |
 | --- | --- | --- |
-| Ảnh hưởng lan sang vùng/dịch vụ mới hoặc tăng mạnh | IC, Ops, chủ dịch vụ; Comms khi tác động đến người nhận tin | Nguồn, thời điểm, phạm vi mới, mức chắc chắn, hành động trước mắt. |
-| Phát hiện rủi ro mất/ghi trùng/lộ dữ liệu | IC, người phụ trách an toàn dữ liệu/Security và Ops theo playbook | Bằng chứng phù hợp quyền, guardrail, việc cần dừng, người có thẩm quyền. |
-| Severity thay đổi hoặc chính sách yêu cầu escalation | IC, các vai trò nhận điều phối, Comms và đầu mối quản lý | Cấp cũ/mới, căn cứ, thời điểm, tác động lên cadence và lực lượng. |
-| Mitigation không hiệu quả hoặc làm xấu tình hình | IC, Ops, owner hành động xung đột | Kết quả đo trước/sau, điều kiện dừng, phương án đảo ngược/escalation. |
-| Có quyết định thay đổi production quan trọng | IC, Ops, Scribe; Comms nếu ảnh hưởng khách hàng | Phương án, quyền phê duyệt, executor, blast radius, điểm đo. |
-| Có bằng chứng quan trọng bác bỏ giả thuyết | IC, Investigation/Ops | Nguồn, giả thuyết bị loại, hệ quả với kế hoạch. |
-| Đạt điều kiện giảm thiểu/khôi phục hoặc tái phát | IC, Ops, Comms | Bằng chứng, cửa sổ xác minh, còn rủi ro nào và trạng thái chính thức. |
-| Mất kênh/công cụ thông tin chính | IC, Scribe, Comms và người trực liên quan | Kênh dự phòng, owner, mốc tiếp, cách đồng bộ lại timeline. |
+| Impact spreads to new region/service or spikes sharply | IC, Ops, service owners; Comms if messaging affected | Source, timestamp, new scope, certainty level, immediate action. |
+| Potential data loss, duplication, or exposure found | IC, Data Safety/Security leads, and Ops per playbook | Access-appropriate evidence, guardrails, actions to halt, authorized deciders. |
+| Severity changes or policy triggers escalation | IC, coordination role holders, Comms, management contacts | Old/new level, rationale, timestamp, impact on cadence and staffing. |
+| Mitigation ineffective or worsens system | IC, Ops, owners of conflicting actions | Before/after measurements, stop conditions, revert/escalation plan. |
+| Major production change decision made | IC, Ops, Scribe; Comms if customer-visible | Option, approval authority, executor, blast radius, measurement points. |
+| Key evidence disproves active hypothesis | IC, Investigation/Ops | Source, eliminated hypothesis, plan implications. |
+| Mitigation/recovery criteria met, or recurrence occurs | IC, Ops, Comms | Evidence, verification window, residual risks, official state. |
+| Primary comms channel or incident tool fails | IC, Scribe, Comms, active responders | Fallback channel, owner, next checkpoint, timeline backfill plan. |
 
-**Nguyên tắc phân quyền:** với nghi vấn an ninh, dữ liệu cá nhân hoặc thông tin pháp lý nhạy cảm, dùng playbook và kênh hạn chế phù hợp. “Báo ngay” không có nghĩa phát công khai chi tiết chưa được phê duyệt; có thể thông báo ảnh hưởng ở mức được phép trong lúc xử lý chứng cứ ở kênh riêng.
+**Access-control rule:** for suspected security, personal data, or legally sensitive events, use designated playbooks and restricted channels. "Report immediately" never means publishing unapproved sensitive details publicly; high-level service impact can be communicated appropriately while evidence stays restricted.
 
-### 3.2. Sự kiện lớn xảy ra giữa hai kỳ: xử lý lịch thế nào?
+### 3.2. Major Event Between Two Scheduled Ticks: How to Handle the Clock
 
-Ví dụ bản tin nội bộ tiếp theo đã hẹn **09:30 ICT**, nhưng lúc **09:23** Ops phát hiện rollback gây lỗi mới:
+Suppose the next internal bulletin is promised at **09:30 ICT**, and at **09:23** Ops discovers the rollback introduced new errors:
 
-1. Người phát hiện gửi `[RISK]` hoặc `[EVENT]` vào kênh chính **ngay**.
-2. IC quyết định hành động, cập nhật SITREP hoặc phát cảnh báo ngắn với dữ kiện đã biết.
-3. Comms xác định bên nào phải nhận tin ngay theo chính sách; không để họ đợi tới 09:30 nếu rủi ro làm thay đổi hướng dẫn an toàn.
-4. **Mốc 09:30 vẫn còn hiệu lực nếu chưa có thông báo thay đổi lịch rõ ràng.** Bản tin 09:23 không tự động “xóa” lời hứa 09:30.
-5. Nếu IC/Comms chủ động đặt nhịp mới, công bố chính xác mốc cập nhật mới, kênh và người chịu trách nhiệm.
+1. Discoverer posts `[RISK]` or `[EVENT]` in the primary channel **immediately**.
+2. IC decides next actions, updates SITREP, or sends a brief alert with verified facts.
+3. Comms checks which audiences need immediate updates per policy—never holding them until 09:30 if safety guidance changes.
+4. **The 09:30 checkpoint stays active unless explicitly rescheduled.** A 09:23 urgent update does not automatically erase the 09:30 promise.
+5. If IC/Comms sets a new cadence, announce the exact revised checkpoint, channel, and owner.
 
-Điều này giải quyết một lỗi thường gặp: đội ngũ có tin đột xuất rồi âm thầm tính lại đồng hồ, khiến khách hàng/CS chờ đến giờ đã hứa mà không thấy bản tin.
+This avoids a classic error: sending an off-cycle bulletin and silently resetting the clock while customers/CS wait at the promised time for an update that never arrives.
 
-## 4. Thiết lập cadence ở thời điểm tuyên bố sự cố
+## 4. Setting Cadence at Incident Declaration
 
-Trình tự có thể dùng trong runbook:
+A sequence fit for runbooks:
 
-1. **Tra cứu chính sách:** lấy severity hiện hành, yêu cầu status page/hợp đồng và cadence theo từng đối tượng. Nếu severity còn tạm, dùng đánh giá rủi ro thận trọng và xem lại khi có chứng cứ.
-2. **Chọn người chịu trách nhiệm:** IC chốt nhịp chỉ huy; Comms sở hữu lịch gửi đến stakeholder/khách hàng; Ops/Investigation giao các task có `report_by`. Scribe duy trì timeline.
-3. **Chọn điểm cập nhật đầu tiên:** thời điểm cụ thể, có múi giờ; không dùng “sẽ cập nhật sớm” mà không có giới hạn.
-4. **Xác định nguồn thông tin:** incident ID, kênh, bản SITREP hiện hành, metrics/nguồn kiểm chứng, quyết định và danh sách task mở.
-5. **Công bố trigger báo ngay:** ảnh hưởng mở rộng, severity thay đổi, rủi ro dữ liệu, rollback thất bại, khôi phục được xác nhận.
-6. **Kiểm tra tính khả thi:** owner có ACK không, có backup không, mốc báo của Ops có đủ sớm để Comms tổng hợp không?
-7. **Ghi vào incident record:** giờ, cadence, người sở hữu, đường dẫn, lý do hoặc điều kiện đổi nhịp.
+1. **Check policy:** look up active severity, status-page/contract requirements, and per-audience cadences. If severity is provisional, apply cautious risk judgment and review once evidence arrives.
+2. **Assign owners:** IC sets command cadence; Comms owns stakeholder/customer schedules; Ops/Investigation set task `report_by` times. Scribe maintains timeline.
+3. **Pick the first checkpoint:** concrete timestamp with timezone; never write "will update soon" open-endedly.
+4. **Link sources:** incident ID, channel, current SITREP, verification metrics, decisions, and open task list.
+5. **Announce immediate triggers:** spreading impact, severity shift, data risk, failed rollback, confirmed recovery.
+6. **Sanity-check feasibility:** did owners ACK, are backups ready, do Ops deadlines arrive early enough for Comms to synthesize?
+7. **Log in the incident record:** timestamps, cadence, owners, links, and criteria for changing cadence.
 
-### 4.1. Mẫu ghi lịch cập nhật ban đầu
+### 4.1. Initial Cadence Notice Template
 
 ```text
 [UPDATE CADENCE] INC-20260416-0042 | 09:15 ICT (UTC+07:00)
-Severity: SEV-2 (tạm) | State: INVESTIGATING
-IC: @ic-oncall (đã ACK)
-SITREP kênh chỉ huy: cập nhật tiếp trước 09:25 ICT, owner @ic-oncall
-Ops/Investigation: các task then chốt báo lại trước 09:23 ICT,
-  hoặc NGAY khi phát hiện tác động mở rộng/rủi ro giao dịch.
-Bản tin CS/stakeholder: trước 09:30 ICT, owner @comms-oncall (đã ACK)
-Status page: theo chính sách công bố và approval của tổ chức;
-  Comms xác nhận lịch nếu kích hoạt.
-Các trigger: dữ liệu có rủi ro, severity đổi, mitigation xấu đi,
-  dịch vụ tái phát hoặc xác minh khôi phục.
-Nguồn dữ kiện: <incident record/SITREP> | Timeline: <link>
+Severity: SEV-2 (provisional) | State: INVESTIGATING
+IC: @ic-oncall (ACKed)
+Command channel SITREP: next update before 09:25 ICT, owner @ic-oncall
+Ops/Investigation: key tasks report back before 09:23 ICT,
+  or IMMEDIATELY if impact spreads or transaction risk appears.
+CS/stakeholder bulletin: before 09:30 ICT, owner @comms-oncall (ACKed)
+Status page: per organizational publication policy and approval;
+  Comms will confirm schedule if activated.
+Immediate triggers: data risk, severity change, worsening mitigation,
+  service recurrence, or recovery verification.
+Source of truth: <incident record/SITREP> | Timeline: <link>
 ```
 
-Mẫu chỉ minh họa cơ chế. Nếu Comms chưa nhận vai, không ghi như đã có owner: IC chỉ định người kiêm tạm và gọi dự phòng. Nếu doanh nghiệp có cam kết công bố nhanh hơn, phải tuân theo cam kết ấy.
+This template illustrates the mechanism. If Comms has not ACKed yet, do not list them as confirmed owner: the IC assigns interim coverage and pages backup. If business commitments mandate faster notices, honor those commitments.
 
-### 4.2. Sắp nhịp task để phục vụ nhịp công bố
+### 4.2. Staggering Task Deadlines to Feed Publishing Deadlines
 
-Giả sử IC cần SITREP **09:25**, Comms phát bản tin CS **09:30**. Không nên bắt owner kỹ thuật gửi dữ kiện đầu tiên đúng **09:30**, khi Comms không còn thời gian kiểm chứng/duyệt. Cách phối hợp:
+Suppose the IC needs a SITREP at **09:25** and Comms updates CS at **09:30**. Never set technical owners' first `report_by` at **09:30**, leaving Comms zero time to verify or get approval. Coordinate instead:
 
-| Mốc minh họa | Chủ việc | Sản phẩm |
+| Illustrative Checkpoint | Owner | Deliverable |
 | --- | --- | --- |
-| **09:21** | Investigation | Bằng chứng mới nhất, điều chưa rõ, mức chắc chắn. |
-| **09:23** | Ops | Hành động đã làm, hiệu quả, rủi ro, quyết định cần IC. |
-| **09:25** | IC/Scribe | Chốt SITREP và mục tiêu trước mắt. |
-| **Trước 09:30** | Comms và người có quyền duyệt | Bản tin phù hợp đối tượng, trạng thái đã gửi/được duyệt. |
-| **09:30** | Comms | Phát bản tin CS theo cam kết; ghi mốc tiếp theo. |
+| **09:21** | Investigation | Latest evidence, unknowns, confidence level. |
+| **09:23** | Ops | Actions executed, measured effect, risks, IC decisions needed. |
+| **09:25** | IC / Scribe | Lock SITREP and immediate objectives. |
+| **Before 09:30** | Comms and approver | Audience-appropriate bulletin drafted and approved. |
+| **09:30** | Comms | Send committed CS update; state next checkpoint. |
 
-Đây không phải một quy trình tuần tự cứng: nếu có tình huống khẩn lúc 09:19, tất cả vai trò liên quan phải được báo ngay.
+This is not a rigid waterfall: if an emergency surfaces at 09:19, every relevant role gets notified immediately.
 
-## 5. Cấu trúc một bản cập nhật ngắn nhưng có thể hành động
+## 5. Structure of a Brief Yet Actionable Update
 
-SITREP cho Incident Command phải đủ thông tin để IC trả lời: **ảnh hưởng hiện tại là gì, từ lần trước đã thay đổi gì, ai đang làm gì, điều gì cần quyết định và khi nào biết thêm?**
+An Incident Command SITREP must let the IC answer: **what is current impact, what changed since last time, who is doing what, what needs deciding, and when do we learn more?**
 
-Các phần chính:
+Core sections:
 
-| Trường | Yêu cầu |
+| Field | Requirement |
 | --- | --- |
-| **ID, severity, trạng thái, `as_of`** | Khớp incident record; có múi giờ. |
-| **Impact và trend** | Dịch vụ/người dùng/vùng, số liệu có đơn vị/mẫu số/cửa sổ đo. |
-| **New since last update** | Phát hiện, thay đổi kỹ thuật, ảnh hưởng hoặc rủi ro mới. |
-| **Confirmed vs unknown** | Tách dữ kiện đã kiểm chứng, ước lượng và giả thuyết. |
-| **Actions và owner** | Việc đang làm, kết quả, blocker, quyết định đang chờ. |
-| **Guardrails** | Điều không được làm khi chưa được phép; rủi ro lớn phải theo dõi. |
-| **Next update** | Giờ cụ thể và người chịu trách nhiệm. |
-| **Evidence links** | Timeline, dashboard, quyết định, ticket đã cấp quyền. |
+| **ID, severity, state, `as_of`** | Matches incident record; includes timezone. |
+| **Impact and trend** | Affected services/users/regions; metrics cite units, denominators, and windows. |
+| **New since last update** | New findings, technical changes, impact shifts, or risks. |
+| **Confirmed vs unknown** | Separates verified facts, estimates, and hypotheses. |
+| **Actions and owners** | Active tasks, outcomes, blockers, pending decisions. |
+| **Guardrails** | Prohibited actions without authorization; major risks watched. |
+| **Next update** | Specific timestamp and accountable owner. |
+| **Evidence links** | Timeline, dashboards, decisions, authorized tickets. |
 
-### 5.1. Cập nhật có tiến triển
+### 5.1. Update Showing Progress
 
 ```text
 [SITREP] INC-20260416-0042 | as of 09:25 ICT
 Severity: SEV-2 | State: MITIGATING
-Impact: Checkout APAC còn lỗi, một phần giao dịch không hoàn tất.
-Evidence: Gateway 5xx giảm từ ~16% (09:15–09:19)
-          xuống ~9% (09:22–09:24); synthetic vẫn lỗi tại một vùng.
-New: Đã dừng rollout và chuyển traffic từng phần theo quyết định D-03.
-Unknown: Backlog callback và tính toàn vẹn giao dịch vẫn đang đối soát.
-In progress: @ops-lead đo sau thay đổi; @db-oncall kiểm tra timeout/commit.
-Risk: Không replay batch trước khi xác minh an toàn và được phê duyệt.
-Decision needed: Có mở rộng traffic shift không? Ops báo đề xuất trước 09:29.
+Impact: APAC checkout still seeing errors; some transactions fail to complete.
+Evidence: Gateway 5xx fell from ~16% (09:15–09:19)
+          to ~9% (09:22–09:24); synthetics still failing in one region.
+New: Rollout halted and partial traffic shift applied per decision D-03.
+Unknown: Callback backlog and transaction integrity remain under reconciliation.
+In progress: @ops-lead measuring post-change; @db-oncall checking timeouts/commits.
+Risk: Do not batch-replay before safety verification and approval.
+Decision needed: Expand traffic shift? Ops reports proposal before 09:29.
 Next SITREP: 09:35 ICT | Record/timeline: <link>
 ```
 
-**“Error rate giảm” không bằng “dịch vụ đã khôi phục”.** Cần kiểm tra trải nghiệm người dùng, thời gian quan sát, hàng đợi, giao dịch và điều kiện riêng của runbook.
+**"Error rate fell" does not equal "service recovered."** Verify user journeys, observation durations, queues, transactions, and runbook-specific criteria.
 
-### 5.2. Không có phát hiện mới vẫn phải giữ cam kết
+### 5.2. Keeping Commitments When Nothing New Was Found
 
 ```text
 [SITREP — NO MATERIAL CHANGE] INC-20260416-0042 | 09:35 ICT
-Ảnh hưởng và severity chưa có thay đổi đã xác minh so với 09:25.
-Ops tiếp tục theo dõi traffic shift; DB tiếp tục đối soát callback.
-Chưa đủ bằng chứng xác nhận khôi phục; các guardrail giữ nguyên.
-Blocker: Chờ log hàng đợi trong phạm vi quyền được phê duyệt.
-Owner gỡ blocker: @queue-oncall, báo lại trước 09:40.
+No verified changes to impact or severity since 09:25.
+Ops continues monitoring traffic shift; DB continues callback reconciliation.
+Insufficient evidence to confirm recovery; all guardrails remain active.
+Blocker: Awaiting callback queue logs within approved access scope.
+Blocker owner: @queue-oncall, reporting back before 09:40.
 Next SITREP: 09:45 ICT | Timeline: <link>
 ```
 
-Nội dung “chưa có thay đổi” vẫn có ích nếu nêu **việc đang diễn ra, điều cần chờ và mốc kế**. Không sao chép nguyên văn bản cũ rồi gắn timestamp mới nếu nguồn số liệu đã lỗi thời hoặc các hành động đã thay đổi.
+"No change" still delivers value when it states **active work, what is blocking, and the next checkpoint**. Never copy-paste stale metrics under a fresh timestamp if underlying sources aged out or actions shifted.
 
-### 5.3. Dữ kiện mâu thuẫn hoặc thiếu telemetry
+### 5.3. Conflicting Facts or Missing Telemetry
 
 ```text
 [SITREP — INCOMPLETE EVIDENCE] INC-20260416-0042 | 09:45 ICT
-Gateway 5xx giảm theo metrics 09:39–09:43; chưa thể xác nhận
-checkout end-to-end vì synthetic Singapore vẫn thất bại 4/5 lần.
-Telemetry từ cụm B bị thiếu từ 09:41, chưa kết luận cụm B khỏe.
-Owner: @ops-lead xác minh vùng/client và độ trễ collector.
-Giữ state MITIGATING, chưa báo RESOLVED.
-Cập nhật tiếp: 09:55 ICT hoặc ngay khi phát hiện ảnh hưởng mở rộng.
+Gateway 5xx declined per 09:39–09:43 metrics; cannot confirm end-to-end
+checkout as Singapore synthetic still fails 4/5 attempts.
+Cluster B telemetry missing since 09:41; cannot conclude cluster B healthy.
+Owner: @ops-lead checking region/client segmentation and collector lag.
+Remaining in MITIGATING, not declaring RESOLVED.
+Next update: 09:55 ICT or immediately if impact widens.
 ```
 
-**Không đồng nhất “không có dữ liệu” với “không có lỗi”.** Khi nguồn đo không đáng tin, công bố giới hạn và chỉ định chủ việc tìm dữ kiện thay thế.
+**Never equate "no data" with "no errors."** When measurement sources degrade, state the limitation explicitly and assign someone to obtain alternative evidence.
 
-## 6. Điều chỉnh nhịp theo giai đoạn ứng phó
+## 6. Adapting Cadence Across Response Phases
 
-Một quy trình ứng phó thường có những pha khác nhau. Nhịp cập nhật nên được **đánh giá lại** tại các điểm chuyển pha có chứng cứ:
+Response typically moves through distinct phases. Cadence should be **re-evaluated** at evidence-backed phase transitions:
 
 ```mermaid
 flowchart TD
-    A["Tuyên bố incident: chọn cadence ban đầu theo policy/severity"] --> B["Đang điều tra: phát SITREP, owner/task report_by"]
-    B --> C{"Ảnh hưởng/rủi ro thay đổi đáng kể?"}
-    C -- "Có" --> D["Báo ngay, đánh giá severity và tăng nhịp nếu cần"]
+    A["Declare incident: choose initial cadence by policy/severity"] --> B["Investigating: issue SITREPs, track task report_by"]
+    B --> C{"Did impact or risk change significantly?"}
+    C -- "Yes" --> D["Report immediately, review severity, tighten cadence if needed"]
     D --> B
-    C -- "Không" --> E["Đang giảm thiểu: đo trước/sau, giữ cadence phù hợp"]
-    E --> F{"Đã giảm tác động và đủ an toàn để theo dõi?"}
-    F -- "Chưa" --> B
-    F -- "Có" --> G["MONITORING: công bố nhịp mới và điều kiện quay lại"]
-    G --> H{"Tái phát hoặc kết quả xác minh thất bại?"}
-    H -- "Có" --> D
-    H -- "Không" --> I["Xác nhận khôi phục theo runbook, Comms phát thông báo"]
-    I --> J["Đóng lịch sự cố, bàn giao việc hậu kiểm"]
+    C -- "No" --> E["Mitigating: measure before/after, keep fitting cadence"]
+    E --> F{"Impact reduced and safe enough to monitor?"}
+    F -- "Not yet" --> B
+    F -- "Yes" --> G["MONITORING: announce new cadence and revert triggers"]
+    G --> H{"Recurrence or verification check failed?"}
+    H -- "Yes" --> D
+    H -- "No" --> I["Confirm recovery per runbook, Comms sends final notice"]
+    I --> J["Close incident schedule, hand off post-incident follow-ups"]
 ```
 
-### 6.1. Giai đoạn mới tuyên bố hoặc ảnh hưởng tăng nhanh
+### 6.1. Newly Declared or Rapidly Worsening Phase
 
-Ưu tiên **thông tin ngắn, thường xuyên, ra quyết định được**. IC cần biết ảnh hưởng, các nhóm đã ACK, nhiệm vụ nào bị chặn, phương án nào cần quyền duyệt. Nếu nhận quá nhiều tín hiệu, giao Scribe tổng hợp; Ops chỉ cần báo sự khác biệt và rủi ro.
+Prioritize **short, frequent, decision-oriented updates**. The IC needs current impact, ACKed teams, blocked tasks, and proposals awaiting approval. If signal volume spikes, delegate consolidation to Scribe; Ops reports deltas and risks only.
 
-Một nhịp quá thưa khiến các nhóm không biết phương án nào đang được thực hiện. Một nhịp quá dày có thể khiến thao tác quan trọng bị phân mảnh; chọn cadence dựa trên tốc độ thay đổi và năng lực thực tế.
+Too slow a cadence leaves teams unaware of active changes. Too fast a cadence fragments critical engineering work; tune interval to rate of change and real team capacity.
 
-### 6.2. Đang giảm thiểu
+### 6.2. Actively Mitigating
 
-Có thể đặt **điểm kiểm tra theo hành động**: trước thao tác, ngay khi chạm guardrail, khi thao tác hoàn tất và sau cửa sổ đo phù hợp. Đừng suy ra rằng cứ đủ 5 phút là đã đủ mẫu để kết luận. Thời gian đo phụ thuộc traffic volume, độ trễ telemetry, chu kỳ hàng đợi và tính chất dịch vụ.
+Set **action-linked checkpoints**: pre-change, immediately if guardrails trip, upon completion, and after a valid measurement window. Never assume a fixed 5 minutes always suffices for sampling. Measurement time depends on traffic volume, telemetry lag, queue cycles, and service behavior.
 
-Khi thao tác làm tình hình xấu đi, **báo ngay**, xem xét dừng/rollback theo quyền và runbook. Mốc SITREP tiếp theo có thể cần kéo gần lại; IC ghi lịch thay đổi rõ ràng.
+When a change worsens conditions, **report immediately**, and evaluate halting/reverting per authority and runbook. The next SITREP may need to pull closer; the IC records schedule adjustments explicitly.
 
-### 6.3. Đang theo dõi sau giảm thiểu
+### 6.3. Post-Mitigation Monitoring
 
-Có thể **giảm tần suất đồng bộ chỉ huy** nếu:
+You may **reduce command sync frequency** when:
 
-- Chức năng trọng yếu đã cải thiện có bằng chứng, rủi ro lan rộng thấp hơn.
-- Các tác vụ xác minh, backlog và dữ liệu còn mở có owner/`report_by` rõ.
-- Phạm vi và nguồn monitoring còn đáng tin; tiêu chí tái phát được xác định.
-- Comms biết lịch công bố tiếp theo và những điều chưa được xác nhận.
-- IC công bố điều kiện quay lại cadence dày, ví dụ lỗi tăng vượt ngưỡng runbook hoặc kiểm tra transaction thất bại.
+- Core functions show evidenced improvement and risk of spread is lower.
+- Open verification, backlog, and data tasks have clear owners and `report_by` times.
+- Monitoring coverage remains trustworthy and recurrence criteria are defined.
+- Comms knows the upcoming publishing schedule and remaining unverified caveats.
+- The IC announces triggers for returning to tight cadence—such as errors crossing runbook limits or failed transaction checks.
 
-**Không giảm nhịp chỉ vì nhóm mệt hoặc số lượng message đã nhiều**; cần điều kiện an toàn và một người trực vẫn chịu trách nhiệm.
+**Never loosen cadence just because responders are tired or chat is noisy**; verify safety conditions and retain an accountable monitoring owner.
 
-### 6.4. Xác nhận khôi phục và kết thúc nhịp
+### 6.4. Confirming Recovery and Ending Cadence
 
-Khi Ops/chủ dịch vụ đã cung cấp bằng chứng đáp ứng tiêu chí runbook và người có quyền chốt trạng thái, IC/Comms gửi bản thông báo phù hợp: dịch vụ đã phục hồi theo phạm vi nào, thời điểm xác minh, còn phần hậu xử lý nào và nơi tìm thông tin tiếp. Đối với incident đã kết thúc, **kết thúc lịch cập nhật khẩn công khai** và chuyển action items hậu kiểm sang lịch làm việc riêng.
+Once Ops/service owners supply evidence meeting runbook criteria and the authorized role confirms state, IC/Comms send appropriate closure messaging: which scope recovered, verification timestamp, remaining post-incident cleanup, and where follow-ups live. Once the incident closes, **formally end emergency update cadences** and move follow-up action items to standard work queues.
 
-Không đóng kênh nhắc cập nhật trước khi đã hoàn tất trách nhiệm thông tin đã hứa; cũng không duy trì nhịp khẩn vô thời hạn cho việc hậu kiểm không còn tác động tức thời.
+Never turn off update reminders before fulfilling committed bulletins; conversely, never sustain an emergency cadence indefinitely for long-term postmortem tasks lacking immediate user impact.
 
-## 7. Quyền sở hữu, ACK và phương án dự phòng cho lịch cập nhật
+## 7. Ownership, ACK, and Backups for Update Cadences
 
-Một lịch chỉ hoạt động khi có người phụ trách **thực sự nhận trách nhiệm**. IC có thể đặt nhịp chung nhưng không nên tự viết mọi bản tin trong khi điều phối. Nên phân vai như sau:
+A schedule works only when someone **genuinely accepts responsibility**. The IC sets overall rhythm yet should not draft every bulletin while commanding. Split roles cleanly:
 
-| Vai trò | Trách nhiệm với cadence |
+| Role | Cadence Responsibility |
 | --- | --- |
-| **Incident Commander** | Chọn và điều chỉnh nhịp điều phối, quyết định sự kiện nào cần nâng cấp/đổi hướng, bảo đảm SITREP phản ánh trạng thái hiện hành. |
-| **Operations/Investigation Lead** | Đặt thời điểm báo việc, tổng hợp bằng chứng và rủi ro cho SITREP; báo ngay khi chạm điều kiện nguy hiểm. |
-| **Communications Lead** | Quản lý lịch thông báo từng nhóm, kiểm tra thông tin và phê duyệt, duy trì lời hứa `next_update_at`. |
-| **Scribe / Timeline Keeper** | Lưu thời điểm hẹn, thời điểm thực gửi, phiên bản SITREP, link bản tin và các quyết định đổi nhịp. |
-| **Backup/on-call kế nhiệm** | Nhận ACK bàn giao, biết bản tin nào đang hẹn và thông điệp nào đã phát; bảo đảm không bỏ khoảng trống. |
+| **Incident Commander** | Sets and adjusts command cadence, decides when events require escalation/pivots, ensures SITREP reflects live state. |
+| **Operations / Investigation Lead** | Sets task report-back times, compiles evidence and risks for SITREP; alerts immediately upon hazard triggers. |
+| **Communications Lead** | Manages per-audience schedules, verifies facts and approvals, honors `next_update_at` commitments. |
+| **Scribe / Timeline Keeper** | Logs promised vs. actual send times, SITREP versions, bulletin links, and cadence-change decisions. |
+| **Backup / Incoming On-call** | ACKs handoff, knows scheduled bulletins and published messages; prevents gaps across shifts. |
 
-### 7.1. Mẫu xác nhận lịch
+### 7.1. Cadence Assignment Template
 
 ```text
 [CADENCE ASSIGN] INC-20260416-0042 | 09:16 ICT
-@comms-primary: nhận lịch cập nhật CS trước 09:30 ICT,
-theo SITREP của IC; dùng quy trình duyệt đang áp dụng.
-Xin [ACK COMMS CADENCE] hoặc [DECLINE COMMS CADENCE].
+@comms-primary: take CS update schedule before 09:30 ICT,
+based on IC's SITREP; follow active approval workflow.
+Please [ACK COMMS CADENCE] or [DECLINE COMMS CADENCE].
 
 [ACK COMMS CADENCE] INC-20260416-0042
-Tôi nhận lịch CS từ 09:16 ICT. Mốc tiếp 09:30 ICT.
-Nếu cần đổi mốc hoặc không đủ dữ kiện, tôi sẽ báo IC trước deadline.
+Accepting CS schedule from 09:16 ICT. Next checkpoint 09:30 ICT.
+If schedule adjustment is needed or facts are insufficient, I will notify IC before deadline.
 ```
 
-Nếu chưa có ACK, ghi người chịu trách nhiệm tạm và gọi backup theo runbook. Khi cần escalte, không tiếp tục hứa mốc mới nếu không có ai được giao và có khả năng thực hiện.
+Without an ACK, record interim ownership and page backup per runbook. When escalating, stop promising new deadlines unless an available owner is assigned to deliver them.
 
-### 7.2. Khi sắp đến deadline nhưng chưa có dữ kiện
+### 7.2. Approaching a Deadline Without Fresh Facts
 
-Comms có thể báo **trạng thái đã kiểm chứng gần nhất**, nêu đang điều tra điều gì, không tự phát ETA. Nếu còn chờ một số liệu quyết định, gửi bản tin hiện tại đúng mốc hoặc thông báo rõ việc đổi lịch theo quyền phù hợp **trước khi quá hạn**. Không lặng im chỉ vì “đợi số liệu tốt hơn”.
+Comms can publish the **latest verified status**, note what is under investigation, and omit any unverified ETA. If waiting on a decisive metric, publish the current verified update on time or formally announce a revised schedule under appropriate authority **before the deadline passes**. Never go silent just "waiting for better numbers."
 
-Một bản cập nhật đúng giờ có nội dung “chưa có thông tin mới đã xác minh, vẫn đang xử lý” có thể hữu ích; nhưng phải đi kèm owner, hành động và mốc tiếp theo, không dùng như câu trả lời mặc định kéo dài mà không đánh giá blocker.
+An on-time message saying "no new verified updates; work continues" helps—provided it includes owners, active work, and the next checkpoint, rather than becoming a mindless placeholder hiding unresolved blockers.
 
-### 7.3. Khi một người vắng mặt hoặc lịch bị trễ
+### 7.3. When an Owner Is Absent or a Bulletin Runs Late
 
-Quy trình:
+Procedure:
 
-1. Scribe/Comms phát hiện mốc sắp trễ hoặc đã trễ, báo IC và người dự phòng.
-2. Xác định **ai hiện có thể phát tin có thẩm quyền** và dữ kiện nào còn hiệu lực.
-3. Gửi thông báo cập nhật hoặc thông báo trễ rõ ràng qua kênh phù hợp, kèm mốc mới có người nhận trách nhiệm.
-4. Ghi nguyên nhân vận hành thực tế: thiếu owner ACK, approval, dữ kiện hay sự cố công cụ; không sửa timestamp cũ để che trễ.
-5. IC sửa lịch, quyền hoặc đầu mối để không tái diễn; phục vụ postmortem không đổ lỗi.
+1. Scribe/Comms spots an imminent or missed deadline and alerts the IC and backup.
+2. Identify **who currently holds publishing authority** and which facts remain valid.
+3. Send a clear status or delay notice through the appropriate channel with a newly owned checkpoint.
+4. Log the real operational cause: missing owner ACK, approval bottleneck, data lag, or tool outage; never backdate timestamps to hide lateness.
+5. IC adjusts schedule, permissions, or owners to prevent recurrence—feeding the blameless postmortem.
 
-**Không tự động phát lại dữ liệu cũ** chỉ để đạt SLA cập nhật nếu nội dung khiến người nhận hiểu sai tình trạng hiện tại.
+**Never auto-repost stale content** just to satisfy an update SLA if it misleads recipients about live status.
 
-### 7.4. Bàn giao ca và nhiều múi giờ
+### 7.4. Shift Handoffs Across Timezones
 
 ```text
 [CADENCE HANDOFF] INC-20260416-0042 | 10:00 ICT
-Comms cũ: @comms-a -> đề xuất Comms mới: @comms-b
-Bản đã gửi: CS 09:30, nội bộ 09:45, status page 09:50.
-Severity/state hiện hành: SEV-2 / MONITORING.
-Điều còn chưa rõ: Tình trạng callback backlog; owner @db-oncall.
-Cam kết: CS trước 10:15 ICT; status page theo lịch đã công bố.
-Bản dự thảo chờ duyệt: <link>.
-Cần thông báo ngay nếu synthetic thất bại hoặc severity tăng.
-@comms-b xin phản hồi [ACK CADENCE HANDOFF] sau khi kiểm tra nguồn dữ kiện.
+Outgoing Comms: @comms-a -> proposed Incoming Comms: @comms-b
+Sent bulletins: CS 09:30, internal 09:45, status page 09:50.
+Current severity/state: SEV-2 / MONITORING.
+Open unknowns: Callback backlog state; owner @db-oncall.
+Commitments: CS before 10:15 ICT; status page per published schedule.
+Draft awaiting approval: <link>.
+Immediate escalation required if synthetics fail or severity rises.
+@comms-b please reply [ACK CADENCE HANDOFF] after reviewing sources.
 
-[ACK CADENCE HANDOFF] Tôi nhận từ 10:00 ICT, đã kiểm tra bản đã gửi,
-mốc còn mở, quyền công bố và người duyệt.
+[ACK CADENCE HANDOFF] Accepting from 10:00 ICT; reviewed sent notices,
+open deadlines, publishing permissions, and approver.
 
-[ROLE UPDATE] Comms chuyển @comms-a -> @comms-b lúc 10:00 ICT.
+[ROLE UPDATE] Comms transferred @comms-a -> @comms-b at 10:00 ICT.
 ```
 
-Đến khi có ACK, người đang chịu trách nhiệm theo runbook vẫn phải bảo đảm lịch không bị bỏ trống; không coi “đã tag ca mới” là bàn giao xong.
+Until ACK arrives, the outgoing or runbook-designated owner keeps commitments covered; never assume "@mentioning the next shift" completes transfer.
 
-## 8. Một bản nguồn, nhiều đối tượng, nhiều lịch
+## 8. One Source of Facts, Multiple Audiences, Multiple Schedules
 
-Thực tế có thể có **ba đồng hồ thông tin**:
+In practice, **three information clocks** run concurrently:
 
-1. **Đồng hồ kỹ thuật:** nhiệm vụ và tín hiệu thay đổi theo giây/phút; chủ việc báo rủi ro ngay.
-2. **Đồng hồ chỉ huy:** IC chốt mục tiêu và tình trạng theo nhịp phù hợp với quyết định.
-3. **Đồng hồ stakeholder:** nội bộ/khách hàng cần thông tin đã xác minh, đúng người nhận và cam kết đã công bố.
+1. **Technical clock:** tasks and telemetry shift second-by-second/minute-by-minute; owners report hazards immediately.
+2. **Command clock:** IC locks objectives and situation status on a cadence matching decision needs.
+3. **Stakeholder clock:** internal teams/customers receive verified facts tailored by audience on committed schedules.
 
-Đây là ba tần suất khác nhau **cùng tham chiếu một nguồn sự thật hiện hành**: incident record, SITREP, decision log và dashboard có quyền truy cập phù hợp.
+These are three frequencies **referencing one live source of truth**: incident record, SITREP, decision log, and appropriately permissioned dashboards.
 
-### 8.1. Chuyển dữ kiện thành thông điệp theo đối tượng
+### 8.1. Translating Facts into Audience-Specific Messaging
 
-| Khía cạnh | Kênh kỹ thuật/chỉ huy | CS và người phụ trách nghiệp vụ | Khách hàng/status page |
+| Dimension | Technical / Command Channel | CS and Business Owners | Customers / Status Page |
 | --- | --- | --- | --- |
-| Tác động | Phân đoạn, số liệu và nguồn đo | Chức năng, khách hàng liên quan và hướng dẫn hỗ trợ | Tác động khách hàng ở mức được xác nhận. |
-| Nguyên nhân | Có thể nêu giả thuyết được gắn nhãn và bằng chứng | Chỉ nêu phần phù hợp để định hướng xử lý | Không công bố giả thuyết thành kết luận. |
-| Hành động | Thao tác, owner, guardrail và approval | Tiến trình có thể ảnh hưởng hoạt động kinh doanh | Nêu đang điều tra/giảm thiểu/giám sát khi được phép. |
-| Mốc | Owner report_by, điểm quyết định, SITREP tiếp | Lần cập nhật CS và hành động cần phối hợp | Thời điểm cập nhật tiếp, tránh hứa ETA thiếu cơ sở. |
-| Dữ liệu nhạy cảm | Phân quyền tối thiểu theo nhiệm vụ | Loại chi tiết không cần thiết | Không đưa dữ liệu nội bộ/PII/token/chứng cứ bảo mật. |
+| Impact | Segments, metrics, measurement sources | Affected functions, customer segments, support guidance | Confirmed customer-facing impact. |
+| Cause | Labeled hypotheses and supporting/refuting evidence | Only guidance needed to direct handling | Never publish hypotheses as conclusions. |
+| Actions | Technical edits, owners, guardrails, approvals | Progress affecting business operations | Investigating/mitigating/monitoring when authorized. |
+| Checkpoints | Owner `report_by`, decision gates, next SITREP | Next CS update and coordination tasks | Next update timestamp; avoid unfounded ETAs. |
+| Sensitive data | Least-privilege access per task | Omit unnecessary technical detail | Never expose internal details/PII/tokens/security evidence. |
 
-Ví dụ Comms có thể nói “Dịch vụ checkout đang cải thiện, vẫn kiểm tra giao dịch tồn đọng” dù nội bộ Ops đang tranh luận về routing hay connection pool. Đó là **cùng dữ kiện nền**, được diễn đạt vừa đủ cho đối tượng khác nhau.
+For example, Comms can state "Checkout is improving while we verify pending transactions" even while Ops debates routing vs. connection pools internally. That is **the same underlying reality**, tailored appropriately per audience.
 
-### 8.2. Cập nhật đồng thời mà không gây ra ba sự thật
+### 8.2. Concurrent Updates Without Creating Three Truths
 
-Nên tạo một bản SITREP có `as_of` rõ rồi dẫn xuất thông tin cho các kênh. Khi có sự kiện ngay sau khi duyệt bản tin, Comms kiểm tra liệu nội dung còn đúng không; nếu không, dừng phiên bản lỗi thời, soạn lại và ghi rõ sự thay đổi. Đừng phát “dịch vụ đã phục hồi” dựa trên SITREP cũ khi IC vừa xác minh lỗi tái phát.
+Publish one `as_of`-stamped SITREP and derive channel messages from it. If a major event breaks right after approving a draft, Comms checks whether the draft stays accurate; if not, halt the stale version, revise, and highlight what changed. Never post "service recovered" off an old SITREP right after the IC confirmed a recurrence.
 
-Nếu hệ thống hỗ trợ tự động xuất bản, phải có kiểm tra phiên bản và quyền duyệt; bot không nên suy ra trạng thái khôi phục từ một metric hoặc gửi lại dữ liệu đã stale.
+If tooling supports automated publishing, enforce version checks and approval gates; bots must never infer recovery from one metric or resend stale text.
 
-## 9. Case study xuyên suốt: checkout suy giảm, severity tăng rồi giảm
+## 9. End-to-End Case Study: Checkout Degradation with Escalating Then De-escalating Severity
 
-Kịch bản mô phỏng một nền tảng thương mại điện tử có Checkout API, Payments Service và hàng đợi callback. Tất cả số liệu, thời gian và quy tắc nhịp bên dưới **chỉ dùng để học tập**.
+Simulated scenario for an e-commerce platform with Checkout API, Payments Service, and a callback queue. All metrics, times, and cadence rules below **are for learning only**.
 
-Sự cố `INC-20260416-0042` được tuyên bố lúc **09:12 ICT** vì một phần checkout APAC thất bại. IC đã được xác nhận. Theo chính sách **giả định của đội diễn tập**, lúc `SEV-2` nhóm dùng SITREP khoảng 10 phút và cập nhật CS theo mốc đã công bố; khi `SEV-1` cần nhịp nội bộ dày hơn. Thực tế phải tra runbook của tổ chức.
+Incident `INC-20260416-0042` is declared at **09:12 ICT** due to failing APAC checkouts. IC is confirmed. Under the **simulated drill team's policy**, `SEV-2` uses roughly 10-minute SITREPs and scheduled CS updates; `SEV-1` demands tighter internal cadence. Always consult your real organizational runbook.
 
-### 9.1. Dòng thời gian và nhịp cam kết
+### 9.1. Timeline and Cadence Commitments
 
-| Giờ ICT | Diễn biến | Nhịp và thông tin cần làm |
+| Time (ICT) | Development | Cadence and Required Updates |
 | --- | --- | --- |
-| **09:12** | Tuyên bố `SEV-2`, checkout APAC lỗi, chưa rõ nguyên nhân. | IC chỉ định owner, Comms nhận vai; chốt SITREP đầu lúc 09:15. |
-| **09:15** | SITREP đầu: Gateway 5xx ~16%, synthetic thất bại, chưa rõ giao dịch đã commit hay chưa. | Hẹn SITREP **09:25**, bản tin CS **09:30**; task dữ liệu báo trước 09:23. |
-| **09:20** | DB phát hiện một số timeout đã commit; rủi ro replay chưa rõ. | **Báo ngay** cho IC/Ops, ghi guardrail không replay; cập nhật diễn biến trước lịch. |
-| **09:21** | IC đánh giá tăng rủi ro, chuyển severity tạm lên `SEV-1` theo giả định chính sách diễn tập. | Công bố đổi cadence: SITREP ngắn tiếp **09:25** rồi theo mốc mới; Comms xem đối tượng cần cập nhật ngay. |
-| **09:25** | Ops đã dừng rollout; có phương án chuyển traffic có giới hạn. | SITREP theo lịch, nêu nguồn, owner, quyết định chờ; công bố tiếp **09:35** nếu chính sách và diễn biến cho phép. |
-| **09:28** | Traffic shift được thực thi theo quyền; Gateway 5xx giảm nhưng synthetic chưa ổn định. | Ops báo kết quả và rủi ro ngay, IC ghi “đang cải thiện”, không báo đã phục hồi. |
-| **09:30** | Đến mốc CS đã cam kết. | Comms phát thông điệp đã xác minh đúng hạn, dù chưa có ETA khôi phục. |
-| **09:35** | SITREP theo nhịp: backlog vẫn đang đối soát, không có dấu hiệu rủi ro mới. | Giữ lịch quan sát, bổ sung bằng chứng; chưa giảm nhịp nếu xác minh còn thiếu. |
-| **09:42** | Synthetic tại các vùng kiểm thử cải thiện; tiếp tục kiểm tra callback. | Có thể báo tiến triển ngay nếu làm thay đổi kỳ vọng người nhận; IC đánh giá chuyển sang monitoring. |
-| **09:45** | IC chốt chuyển sang `MONITORING` theo điều kiện diễn tập, vẫn còn task xác minh. | Công bố nhịp SITREP thưa hơn, ví dụ mốc tiếp **10:05**, và trigger quay lại khẩn nếu lỗi tăng. |
-| **09:50** | Đến mốc status page đã công bố trong tình huống diễn tập. | Comms cập nhật “đang theo dõi”, chưa gọi là resolved khi backlog chưa đạt tiêu chí. |
-| **10:05** | Ops xác nhận kết quả kiểm tra end-to-end và đối soát đáp ứng runbook giả định. | IC xem xét xác nhận phục hồi, Comms chuẩn bị cập nhật kết thúc; giữ timeline. |
-| **10:10** | Người có quyền xác nhận khôi phục và công bố theo quy trình. | Kết thúc lịch khẩn khi đã làm tròn các cam kết cập nhật; chuyển sang action items hậu kiểm. |
+| **09:12** | Declared `SEV-2`, APAC checkout errors, cause unknown. | IC assigns owners, Comms ACKs; sets first SITREP at 09:15. |
+| **09:15** | First SITREP: Gateway 5xx ~16%, synthetics failing, unknown if timed-out transactions committed. | Commits SITREP **09:25**, CS bulletin **09:30**; data task due before 09:23. |
+| **09:20** | DB finds some timeouts committed; replay risk unclear. | **Immediate report** to IC/Ops, logs no-replay guardrail; off-cycle risk update. |
+| **09:21** | IC sees higher risk, provisionally escalates to `SEV-1` per drill policy. | Announces cadence change: next short SITREP **09:25** then tighter cadence; Comms checks who needs immediate notice. |
+| **09:25** | Ops halted rollout; limited traffic-shift plan ready. | Scheduled SITREP citing sources, owners, pending approval; next **09:35** if policy/events allow. |
+| **09:28** | Approved traffic shift executes; Gateway 5xx drops, synthetics still unstable. | Ops reports results and risks immediately; IC notes "improving," not recovered. |
+| **09:30** | Promised CS checkpoint arrives. | Comms delivers verified update on time, without fabricating recovery ETA. |
+| **09:35** | Scheduled SITREP: backlog still reconciling, no new risks seen. | Keeps monitoring schedule, adds evidence; does not loosen cadence while verification remains open. |
+| **09:42** | Synthetics across test probes improve; callback checks continue. | May report progress early if it alters stakeholder expectations; IC evaluates moving to monitoring. |
+| **09:45** | IC transitions to `MONITORING` per drill criteria; verification tasks stay open. | Announces looser SITREP cadence, e.g., next **10:05**, plus urgent trigger if errors spike. |
+| **09:50** | Published status-page checkpoint arrives in drill. | Comms updates "monitoring," refraining from "resolved" until backlog criteria pass. |
+| **10:05** | Ops confirms end-to-end tests and reconciliation meet simulated runbook criteria. | IC reviews recovery confirmation, Comms prepares closing update; timeline preserved. |
+| **10:10** | Authorized role confirms recovery and publishes per workflow. | Closes emergency cadence after fulfilling update promises; hands off post-incident action items. |
 
-**Điểm học tập quan trọng:**
+**Key learning points:**
 
-- Lúc **09:20**, rủi ro dữ liệu phải báo ngay, dù đã hẹn SITREP lúc 09:25.
-- Lúc **09:30**, việc đã có tin trước lịch **không xóa cam kết** gửi bản tin CS.
-- Lúc **09:45**, chỉ giảm tần suất sau khi có bằng chứng cải thiện và các chủ việc theo dõi đã rõ; công bố **mốc mới** cùng điều kiện tăng nhịp trở lại.
-- Lúc **10:05**, chỉ số lỗi giảm chưa tự động đóng sự cố; cần xác nhận chức năng và dữ liệu theo runbook.
-- Trong toàn bộ quá trình, `INC-20260416-0042` vẫn là định danh chuẩn, không đổi theo severity hoặc giai đoạn.
+- At **09:20**, data risk reports immediately despite a 09:25 SITREP scheduled.
+- At **09:30**, earlier off-cycle news **does not cancel the committed** CS bulletin.
+- At **09:45**, tighten-to-loose cadence changes happen only after evidenced improvement and clear monitoring owners; announce **the new checkpoint** alongside re-escalation triggers.
+- At **10:05**, falling errors alone do not close the incident; functional and data criteria per runbook must pass.
+- Throughout, `INC-20260416-0042` stays the canonical identifier regardless of severity or phase changes.
 
-### 9.2. Đổi severity và cadence một cách minh bạch
+### 9.2. Transparently Changing Severity and Cadence
 
 ```text
 [SEVERITY / CADENCE CHANGE] INC-20260416-0042 | 09:21 ICT
-Severity: SEV-2 -> SEV-1 (theo policy giả định của diễn tập)
-Lý do: Phát hiện rủi ro giao dịch timeout đã commit; cần điều tra
-        phạm vi và phòng tránh replay không an toàn.
-State: INVESTIGATING / MITIGATING theo trạng thái chính thức của công cụ.
-Đã làm: Dừng mọi replay tự phát, phân công DB đối soát và Ops giảm lỗi.
-SITREP tiếp: 09:25 ICT, sau đó IC công bố mốc phù hợp diễn biến.
-Bản tin CS đã hứa: trước 09:30 ICT, không tự thay đổi.
-Báo NGAY nếu phát hiện ghi trùng, mất dữ liệu hoặc ảnh hưởng mở rộng.
+Severity: SEV-2 -> SEV-1 (per simulated drill policy)
+Reason: Discovered risk of committed timed-out transactions; must investigate
+        scope and prevent unsafe replay.
+State: INVESTIGATING / MITIGATING per tool's official state.
+Done: Halted ad-hoc replays; tasked DB reconciliation and Ops error reduction.
+Next SITREP: 09:25 ICT, after which IC will announce fitting cadence.
+Promised CS update: before 09:30 ICT, unchanged.
+Notify IMMEDIATELY upon signs of duplicate writes, data loss, or wider impact.
 IC: @ic-oncall | Comms: @comms-oncall | Timeline: <link>
 ```
 
-Trong vận hành thật, phần `State` phải là **một trạng thái chính thức hiện hành**; ví dụ trên thể hiện hai loại pha có thể đang chồng nhau, không nên để dấu “/” gây mơ hồ trong registry.
+In real operations, `State` must show **one current official state**; the example displays two possibilities to illustrate overlapping phases and should not use a slash in a live registry.
 
-### 9.3. Công bố giảm nhịp sau khi đã an toàn hơn
+### 9.3. Announcing Reduced Cadence Once Safer
 
 ```text
 [CADENCE CHANGE] INC-20260416-0042 | 09:45 ICT
-Severity: theo đánh giá hiện hành, không tự suy ra đã hạ cấp.
-State: MONITORING (đã chốt theo tiêu chí chuyển pha)
-Căn cứ: Lỗi và synthetic đang cải thiện, không có dấu hiệu lan rộng;
-        vẫn cần hoàn tất đối soát backlog.
-IC/SITREP: chuyển mốc tiếp sang 10:05 ICT.
-Ops @ops-lead: giám sát synthetic/error rate, báo ngay khi tái phát.
-DB @db-oncall: xác minh backlog, báo lại trước 10:00 ICT.
-Comms: tiếp tục cập nhật CS/status page theo mốc đã cam kết.
-Điều kiện tăng nhịp lại: kiểm tra giao dịch thất bại, lỗi tăng,
-                       xuất hiện rủi ro dữ liệu hoặc severity thay đổi.
+Severity: per current assessment; do not infer downgrade automatically.
+State: MONITORING (confirmed per phase-transition criteria)
+Basis: Errors and synthetics improving, no signs of spread;
+       backlog reconciliation still needs completion.
+IC/SITREP: next checkpoint shifted to 10:05 ICT.
+Ops @ops-lead: monitor synthetics/error rate, report immediately on recurrence.
+DB @db-oncall: verify backlog, report back before 10:00 ICT.
+Comms: continue CS/status page updates on committed schedule.
+Re-tightening triggers: failed transaction check, rising errors,
+                       new data risk, or severity change.
 Timeline: <link>
 ```
 
-Giảm nhịp **không phải hạ severity**. Severity chỉ được điều chỉnh theo định nghĩa và quyền của tổ chức. Chuyển sang monitoring cũng không tự động có nghĩa đã khôi phục đầy đủ.
+Loosening cadence **is not lowering severity**. Severity changes only per organizational definitions and authority. Entering monitoring also does not mean full recovery is confirmed.
 
-## 10. Lịch cập nhật trong công cụ: mẫu cấu hình và kiểm tra
+## 10. Update Schedules in Tooling: Config Examples and Checks
 
-Một incident-management tool có thể lưu cadence riêng cho từng loại bản tin. Ví dụ **YAML vận hành minh họa**:
+An incident-management tool may store separate cadences per bulletin stream. **Illustrative operational YAML example**:
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -485,163 +485,163 @@ streams:
       owner: ops-lead
       report_by: "2026-04-16T09:23:00+07:00"
 immediate_update_triggers:
-  - "Ảnh hưởng lan rộng hoặc severity tăng"
-  - "Nghi vấn mất/ghi trùng/lộ dữ liệu"
-  - "Mitigation làm xấu hệ thống hoặc chạm điều kiện dừng"
-  - "Phát hiện khôi phục hoặc tái phát có bằng chứng"
+  - "Impact widens or severity escalates"
+  - "Suspected data loss, duplication, or exposure"
+  - "Mitigation worsens system or hits stop condition"
+  - "Evidenced recovery or recurrence detected"
 fallback:
   owner: comms-backup
   channel: "<approved-backup-channel>"
 source_of_truth: "<incident-record-and-timeline>"
 ```
 
-Cấu trúc là **ví dụ**, không phải metadata của bài học hay schema bắt buộc. Khi triển khai thật, các trường owner/ACK, severity và state phải lấy từ nguồn có thẩm quyền. Không cho bot tự suy ra owner đã nhận việc chỉ vì được nhắc tên.
+This structure is an **example**, not lesson metadata or a mandatory schema. In real systems, owner/ACK, severity, and state fields must pull from authoritative sources. Never let bots infer task acceptance merely from an `@mention`.
 
-### 10.1. Logic nhắc cập nhật nên bảo vệ điều gì?
+### 10.1. What Should Reminder Logic Safeguard?
 
-Một scheduler hoặc bot nhắc việc nên:
+A scheduler or reminder bot should:
 
-1. Theo dõi **mốc cụ thể** của từng đối tượng/kênh thay vì một đồng hồ chung.
-2. Nhắc owner và backup phù hợp **trước mốc**, theo thiết lập của tổ chức.
-3. Đánh dấu đã gửi chỉ sau khi có **bằng chứng phát hành thành công**, kèm thời gian thực.
-4. Khi không phát được, báo IC/Comms và kích hoạt kênh dự phòng; không tự đánh dấu hoàn tất.
-5. Giữ lịch sử đổi cadence, người chốt, nguyên nhân và mốc cũ/mới.
-6. Không tự xóa một lời hứa đã công bố khi nhận event update, trừ khi có thao tác đổi lịch rõ.
-7. Kiểm tra tránh phát hai phiên bản mâu thuẫn khi một bản đang chờ phê duyệt.
-8. Ngăn xuất bản dữ liệu stale; ghi `as_of` và yêu cầu người có trách nhiệm xác minh.
+1. Track **distinct checkpoints** per audience/channel rather than one global timer.
+2. Remind the right owner and backup **ahead of deadline** per organizational configuration.
+3. Mark sent only after **confirmed publication proof** with actual timestamp.
+4. On send failure, alert IC/Comms and trigger fallback channels rather than auto-completing.
+5. Preserve cadence-change history: who decided, rationale, old/new timestamps.
+6. Never silently erase a published deadline upon an event update unless explicitly rescheduled.
+7. Guard against publishing two conflicting versions while one awaits approval.
+8. Block publishing stale data; require `as_of` and accountable verification.
 
-Cần **chống gửi trùng** với mỗi lần xuất bản: một thông báo retry sau timeout phải kiểm tra tin nhắn đã được gửi chưa, dùng ID bản tin/khóa idempotency khi công cụ hỗ trợ. Điều này khác với việc tự động hóa nội dung: bản tin bên ngoài vẫn cần tuân quyền phê duyệt.
+Prevent **duplicate sends** on retries: if a notification times out, check whether the message already posted, using message IDs / idempotency keys where supported. Content automation differs from governance: external bulletins still obey approval authority.
 
-## 11. Đo chất lượng nhịp và cải tiến runbook
+## 11. Measuring Cadence Quality and Improving Runbooks
 
-Một lịch cập nhật tốt không được đánh giá chỉ bằng “gửi càng nhiều càng tốt”. Các chỉ số nên phản ánh **độ kịp thời, độ tin cậy, ích lợi và chi phí gián đoạn**.
+A good update cadence is not judged by "sending as often as possible." Metrics should reflect **timeliness, accuracy, usefulness, and interruption cost**.
 
-| Chỉ số/câu hỏi | Dùng để cải tiến điều gì? | Cảnh báo khi diễn giải |
+| Metric / Question | What It Helps Improve | Interpretation Warning |
 | --- | --- | --- |
-| **Tỷ lệ cập nhật đúng mốc cam kết** | Chủ sở hữu, backup, vòng duyệt và công cụ nhắc | Đúng giờ nhưng nội dung sai hoặc cũ vẫn là thất bại về chất lượng. |
-| **Độ trễ báo sự kiện quan trọng** | Tốc độ truyền rủi ro đến người ra quyết định | Không đánh giá nếu thiếu dữ liệu thời điểm sự kiện và khi được xác minh. |
-| **Tỷ lệ bản tin có `as_of`, nguồn và `next_update_at`** | Tính rõ ràng và khả năng truy vết | Điền đủ trường không bảo đảm thông tin hữu ích. |
-| **Số lần stakeholder phải hỏi lại “tình trạng hiện tại?”** | Tính dễ tìm và đầy đủ của bản tin | Có thể do khả năng truy cập hoặc đối tượng chưa được xác định. |
-| **Số bản tin phải sửa vì mâu thuẫn/chưa kiểm chứng** | Vòng xác nhận giữa Ops, IC, Comms | Cần xem nguyên nhân dữ liệu, deadline và quyền duyệt; không quy lỗi cá nhân. |
-| **Thời gian chuyên gia bị gián đoạn bởi các cuộc họp cập nhật** | Điều chỉnh độ dài, tần suất và cách báo bất đồng bộ | Giảm gián đoạn quá mức có thể làm IC mất bức tranh chung. |
-| **Tính liên tục khi bàn giao** | Đào tạo backup, danh sách thông báo đã gửi và còn hẹn | ACK nhanh chưa đủ nếu người mới thiếu nguồn dữ kiện hoặc quyền. |
+| **On-time update rate vs. commitments** | Ownership, backups, approval loops, reminder tooling | On-time updates containing wrong or stale facts remain quality failures. |
+| **Lag in escalating critical events** | Speed of routing risks to decision-makers | Cannot evaluate without separating event occurrence time from verification time. |
+| **Rate of bulletins citing `as_of`, source, and `next_update_at`** | Clarity and traceability | Filling all fields does not guarantee useful content. |
+| **How often stakeholders ask "what is the current status?"** | Discoverability and completeness of updates | May indicate missing access permissions or unmapped audiences. |
+| **Bulletins revised due to contradiction/unverified claims** | Sync loop among Ops, IC, and Comms | Inspect data sources, deadlines, and approval gates; never blame individuals. |
+| **Specialist time lost to status meetings** | Tuning length, frequency, and async reporting | Cutting syncs too aggressively can blind the IC. |
+| **Continuity across handoffs** | Backup training, logs of sent and pending bulletins | Fast ACK fails if incoming owners lack data sources or permissions. |
 
-Trong postmortem **không đổ lỗi**, câu hỏi nên là: “Vì sao chúng ta không thể gửi thông tin đúng mốc và đáng tin? Cơ chế phân công, quyền, sự chậm của telemetry hoặc vòng phê duyệt tạo điều kiện gì?” Tránh biến tỷ lệ gửi đúng giờ thành công cụ đánh giá cá nhân tách khỏi bối cảnh.
+In a **blameless postmortem**, ask: "Why couldn't we deliver accurate, on-time updates? What did assignment mechanics, permissions, telemetry lag, or approval loops contribute?" Never turn on-time percentages into context-free individual scorecards.
 
-### 11.1. Các phản mẫu hay gặp
+### 11.1. Common Anti-Patterns
 
-| Phản mẫu | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Cố định nhịp 5 phút cho mọi severity | Thừa tiếng ồn, làm gián đoạn việc quan trọng | Dựa vào policy, độ biến động, pha và đối tượng. |
-| Chỉ thông báo khi có kết luận nguyên nhân | Mất liên lạc khi điều tra kéo dài | Cam kết mốc cập nhật ngay khi tuyên bố; nêu điều chưa biết. |
-| Tin khẩn tới rồi tự lùi mọi deadline | Bỏ lỡ lời hứa thông tin | Giữ mốc cũ hoặc công bố lịch mới rõ ràng. |
-| Hứa “sẽ khôi phục lúc 10:00” vì đã hẹn cập nhật 10:00 | Tạo ETA không có cơ sở | Tách giờ cập nhật và dự báo phục hồi. |
-| Nói “không có lỗi” khi monitoring mất dữ liệu | Đánh giá sai an toàn của người dùng | Ghi telemetry thiếu; tìm nguồn thay thế. |
-| Chỉ nói “không có gì mới” nhiều kỳ | Người nhận không biết công việc có tiến triển | Nêu owner, blocker, việc đang làm và điểm đánh giá. |
-| Hạ nhịp ngay sau khi 5xx giảm | Bỏ lỡ tái phát, backlog và vấn đề dữ liệu | Giảm nhịp sau khi có điều kiện và owner monitoring rõ. |
-| Comms không biết quyết định Ops | Bản tin sai trạng thái hoặc chậm | Dùng SITREP chuẩn, trigger event và đường đồng bộ. |
-| Không có backup khi Comms hết ca | Trễ lịch, bỏ đối tượng nhận | Bàn giao lịch đã cam kết có ACK và người dự phòng. |
-| Phát số liệu kỹ thuật chưa duyệt cho khách hàng | Rủi ro bảo mật, nhầm lẫn và mất niềm tin | Chia thông điệp theo đối tượng, dùng quyền duyệt và bằng chứng. |
-| Chỉ xem nhịp gửi mà quên nội dung | Lịch “đúng” nhưng không ai quyết định được | Kiểm tra bản tin có tác động, rủi ro, hành động và mốc tiếp. |
+| Hard-coding a 5-minute cadence for every severity | Excess noise, interrupts critical work | Base cadence on policy, volatility, phase, and audience. |
+| Updating only after root cause is known | Stakeholders go dark during long investigations | Commit to update checkpoints at declaration; state unknowns. |
+| Urgent news arrives and silently pushes all deadlines | Broken information commitments | Keep existing deadline or explicitly announce a revised schedule. |
+| Promising "will recover at 10:00" because update is at 10:00 | Creates unfounded ETAs | Separate update checkpoints from recovery forecasts. |
+| Saying "no errors" when monitoring drops data | False sense of user safety | Report missing telemetry; use alternative signals. |
+| Repeating "nothing new" for multiple cycles | Audience doubts work is progressing | Name owners, blockers, active steps, and review checkpoints. |
+| Loosening cadence right when 5xx drops | Misses recurrence, backlogs, and data bugs | Loosen only once criteria pass and monitoring ownership is confirmed. |
+| Comms out of sync with Ops decisions | Stale or contradictory bulletins | Use canonical SITREP, event triggers, and sync channels. |
+| No backup when Comms goes off shift | Missed updates, dropped audiences | Hand off committed schedules with ACK and backups. |
+| Sending unapproved technical figures externally | Security exposure, confusion, lost trust | Tailor messaging by audience via approvals and evidence. |
+| Tracking send frequency while ignoring substance | "On-time" updates that enable zero decisions | Verify updates include impact, risks, actions, and next checkpoint. |
 
-## 12. Checklist dùng ngay trong Incident Command
+## 12. Ready-to-Use Incident Command Cadence Checklist
 
-**Khi bắt đầu sự cố:**
+**At incident start:**
 
-- [ ] Có incident ID, severity tạm/chính thức, IC và kênh điều phối chuẩn.
-- [ ] Đã xác định đối tượng nhận: đội ứng phó, CS, nghiệp vụ, quản lý, khách hàng/đối tác nếu áp dụng.
-- [ ] Đã tra severity policy, yêu cầu thông báo, quyền phát hành và giới hạn nhạy cảm.
-- [ ] Có lịch SITREP, lịch Comms và `report_by` các task quan trọng; các mốc có múi giờ.
-- [ ] Mỗi luồng cập nhật có owner ACK, backup và kênh dự phòng khi cần.
-- [ ] Đã công bố lần cập nhật tiếp theo và trigger báo ngay.
-- [ ] Scribe ghi các cam kết vào bản ghi sự cố chuẩn.
+- [ ] Incident ID, provisional/official severity, IC, and canonical coordination channel exist.
+- [ ] Audiences identified: responders, CS, business ops, management, customers/partners if applicable.
+- [ ] Checked severity policy, notification requirements, publishing authority, and sensitivity limits.
+- [ ] SITREP schedule, Comms schedule, and key task `report_by` times set with timezones.
+- [ ] Every update stream has an ACKed owner, backup, and fallback channel if needed.
+- [ ] Next update checkpoint and immediate-notification triggers announced.
+- [ ] Scribe logs commitments in the canonical incident record.
 
-**Trong khi ứng phó:**
+**During response:**
 
-- [ ] Mỗi bản tin có `as_of`, ảnh hưởng, thay đổi, điều chưa biết, hành động, rủi ro và mốc tiếp.
-- [ ] Owner kỹ thuật báo đúng `report_by` dù chưa hoàn tất, báo ngay khi có thay đổi nghiêm trọng.
-- [ ] IC điều chỉnh cadence khi severity, rủi ro, mức biến động hoặc trạng thái thay đổi.
-- [ ] Tin khẩn không làm mất mốc đã cam kết, trừ khi thông báo đổi lịch rõ ràng.
-- [ ] Comms chỉ phát thông tin phù hợp đối tượng và quyền, không biến giả thuyết thành kết luận.
-- [ ] Metrics có cửa sổ, mẫu số và giới hạn; không suy “không có lỗi” từ “không có dữ liệu”.
-- [ ] Nếu mốc bị trễ, ghi sự thật về giờ phát và báo người nhận/backup kịp thời.
+- [ ] Every bulletin has `as_of`, impact, deltas, unknowns, actions, risks, and next checkpoint.
+- [ ] Technical owners report at `report_by` even if unfinished, and immediately on major changes.
+- [ ] IC adjusts cadence when severity, risk, volatility, or phase shifts.
+- [ ] Urgent updates do not erase existing commitments unless explicitly rescheduled.
+- [ ] Comms releases only audience- and permission-appropriate verified facts, never guessing causes.
+- [ ] Metrics cite window, denominator, and caveats; never infer "no errors" from "no data."
+- [ ] If a deadline slips, log true send time and notify recipients/backups promptly.
 
-**Khi giảm thiểu, phục hồi và bàn giao:**
+**During mitigation, recovery, and handoff:**
 
-- [ ] Chỉ giảm nhịp sau khi có bằng chứng và điều kiện tăng lại đã được công bố.
-- [ ] Có người theo dõi synthetic, error rate, backlog và tính toàn vẹn theo runbook.
-- [ ] Người nhận ca mới ACK cả các mốc đã hứa và bản tin đang chờ duyệt.
-- [ ] Có quyết định xác nhận khôi phục theo quyền và bằng chứng; Comms phát thông báo kết thúc phù hợp.
-- [ ] Các action items hậu kiểm được giao riêng; lịch cập nhật khẩn được kết thúc rõ.
-- [ ] Timeline đủ để phục vụ postmortem không đổ lỗi và cải tiến cadence/runbook.
+- [ ] Cadence loosens only after confirming evidence and announcing re-escalation triggers.
+- [ ] Accountable owners monitor synthetics, error rates, backlogs, and integrity per runbook.
+- [ ] Incoming shift ACKs committed deadlines and pending drafts awaiting approval.
+- [ ] Recovery confirmed under proper authority and evidence; Comms issues closing notice.
+- [ ] Post-incident action items handed off separately; emergency cadence formally closed.
+- [ ] Timeline preserves data for blameless postmortem and cadence/runbook improvements.
 
-## 13. Bài tập thực hành và tự đánh giá
+## 13. Practice Exercises and Self-Assessment
 
-### Bài tập A — Thiết kế lịch cho hai tình huống khác nhau
+### Exercise A — Designing Cadences for Two Different Scenarios
 
-**Tình huống 1:** Checkout toàn khu vực ngừng phần lớn giao dịch, có nguy cơ ghi trùng, đội điều tra chưa rõ nguyên nhân.  
-**Tình huống 2:** Một chức năng báo cáo nội bộ suy giảm nhẹ, đã có workaround, chỉ ảnh hưởng một nhóm người dùng.
+**Scenario 1:** Region-wide checkout fails most transactions, duplicate-write risk exists, investigators do not yet know the cause.  
+**Scenario 2:** An internal reporting feature is mildly degraded with an available workaround, affecting one user group.
 
-**Yêu cầu:** Nêu cách chọn nhịp cập nhật cho IC và stakeholder ở mỗi tình huống, theo **nguyên tắc** thay vì một số phút bắt buộc. Chỉ ra hai trigger yêu cầu cập nhật ngay.
+**Prompt:** Explain how to select IC and stakeholder cadences for each scenario by **principles** rather than mandatory minute counts. Name two triggers requiring immediate updates.
 
-*Gợi ý đáp án:* Tình huống 1 cần cập nhật IC thường xuyên hơn, có owner Comms/CS và escalation theo chính sách; ưu tiên thông tin an toàn dữ liệu, phương án giảm thiểu, người có thẩm quyền. Tình huống 2 có thể báo theo cột mốc hoặc nhịp thưa hơn nếu phạm vi ổn định. Cả hai vẫn cần mốc cập nhật rõ. Trigger: mất/ghi trùng dữ liệu, ảnh hưởng lan rộng, mitigation thất bại hoặc severity đổi.
+*Suggested answer:* Scenario 1 needs tighter IC updates, clear Comms/CS ownership, and policy-based escalation; prioritize data safety, mitigation choices, and approvers. Scenario 2 can update by milestones or looser intervals if scope stays stable. Both still need clear next checkpoints. Triggers: data loss/duplication, spreading impact, failed mitigation, or severity shift.
 
-### Bài tập B — Có tin khẩn trước giờ đã hứa
+### Exercise B — Urgent News Arrives Before a Promised Checkpoint
 
-Comms hẹn cập nhật CS **14:30 ICT**. Lúc **14:23**, Ops xác nhận lỗi lan sang khu vực thứ hai và IC tăng severity.
+Comms promised a CS update at **14:30 ICT**. At **14:23**, Ops confirms errors spread to a second region and IC raises severity.
 
-**Yêu cầu:** Nêu các bước phối hợp ngay lúc 14:23 và xử lý cam kết 14:30.
+**Prompt:** Outline immediate coordination steps at 14:23 and how to handle the 14:30 commitment.
 
-*Gợi ý đáp án:* Ops báo IC ngay với nguồn và phạm vi; IC cập nhật severity/quyết định và thông báo các vai trò liên quan; Comms phát cảnh báo phù hợp chính sách cho người cần biết sớm. Mốc 14:30 không tự biến mất: vẫn cập nhật theo hẹn, hoặc công bố thay đổi lịch chính thức với người nhận và mốc mới, bảo đảm owner ACK.
+*Suggested answer:* Ops alerts IC immediately with source and scope; IC updates severity/decisions and notifies role holders; Comms sends an early policy-appropriate alert to impacted audiences. The 14:30 deadline does not vanish: still update as promised, or formally announce a rescheduled checkpoint with owner ACK.
 
-### Bài tập C — Đến giờ cập nhật mà chưa biết root cause
+### Exercise C — Update Checkpoint Arrives Without Root Cause
 
-Đến giờ SITREP, chưa có nguyên nhân gốc. Metrics vẫn xấu, nhóm DB đang kiểm tra transaction, Ops đã dừng rollout nhưng chưa biết hiệu quả.
+At SITREP time, root cause remains unknown. Metrics remain bad, DB checks transactions, and Ops paused rollout without yet seeing whether it helped.
 
-**Yêu cầu:** Soạn một SITREP 6–10 dòng có incident ID, ảnh hưởng, dữ liệu đã biết, điều chưa rõ, owner, blocker/rủi ro và thời gian cập nhật mới.
+**Prompt:** Draft a 6–10 line SITREP with incident ID, impact, known facts, unknowns, owners, blockers/risks, and next update time.
 
-*Gợi ý đáp án:* Nêu các ảnh hưởng có nguồn/cửa sổ, “nguyên nhân chưa xác minh”, “Ops dừng rollout và đang theo dõi trước/sau”, “DB kiểm tra transaction để loại trừ ghi trùng”; tránh tuyên bố phục hồi hoặc ETA, cam kết mốc tiếp theo. Một bản tin thiếu phát hiện mới vẫn có thể chính xác và hữu ích.
+*Suggested answer:* Cite impact with source/window, "root cause unverified," "Ops paused rollout and monitoring before/after," "DB checking transactions to rule out duplicate writes"; avoid declaring recovery or ETA, and commit to the next checkpoint. A timely bulletin without a new discovery can still be accurate and valuable.
 
-### Bài tập D — Giảm cadence hay chưa?
+### Exercise D — Loosen Cadence Now or Not Yet?
 
-Sau rollback, lỗi 5xx giảm nhưng synthetic checkout tại một vùng vẫn thất bại; backlog chưa đối soát. IC đề nghị giảm nhịp từ 10 phút xuống 1 giờ vì “đã đỡ hơn”.
+Post-rollback, 5xx falls, yet synthetic checkout in one region still fails and backlog remains unreconciled. IC proposes loosening cadence from 10 minutes to 1 hour because "it's better now."
 
-**Yêu cầu:** Nêu bằng chứng còn thiếu, quyết định phù hợp và cách điều chỉnh khi thực sự đủ điều kiện.
+**Prompt:** Identify missing evidence, the right decision, and how to adjust once criteria genuinely pass.
 
-*Gợi ý đáp án:* Cần kiểm tra hành trình end-to-end, các vùng ảnh hưởng, tính toàn vẹn giao dịch và backlog; giữ nhịp phù hợp với rủi ro đang mở. Nếu sau đó đủ điều kiện chuyển monitoring theo runbook, IC công bố mốc mới, owner theo dõi và trigger quay lại nhịp dày; Comms vẫn giữ các mốc đã cam kết.
+*Suggested answer:* Verify end-to-end journeys, affected regions, transaction integrity, and backlog; keep cadence aligned to open risks. Once runbook monitoring criteria genuinely pass, IC announces the new checkpoint, monitoring owners, and triggers to tighten cadence again; Comms honors existing commitments.
 
-### Bài tập E — Bàn giao Comms giữa hai múi giờ
+### Exercise E — Cross-Timezone Comms Handoff
 
-Comms ca trước đã gửi status page lúc **09:50 ICT**, cam kết cập nhật tiếp **10:20 ICT**. Ca mới nhận lúc 10:00 nhưng chưa ACK, trong khi bản dự thảo 10:20 đang chờ phê duyệt.
+Outgoing Comms sent a status page update at **09:50 ICT**, promising the next at **10:20 ICT**. Incoming shift starts at 10:00 without ACKing yet, while the 10:20 draft awaits approval.
 
-**Yêu cầu:** Viết tin nhắn bàn giao và nêu điều gì phải xảy ra trước khi ca cũ rời trách nhiệm.
+**Prompt:** Write the handoff message and state what must happen before the outgoing shift steps down.
 
-*Gợi ý đáp án:* Ghi ID, severity/state, bản đã gửi, lịch tiếp theo, ai duyệt, link SITREP, các trigger báo khẩn và kênh dự phòng. Người mới phải ACK nhận lịch, có quyền truy cập nguồn và biết bản nào đang chờ duyệt. Nếu chưa ACK, người được chính sách quy định tiếp tục giữ trách nhiệm tạm/escalate.
+*Suggested answer:* Include ID, severity/state, sent updates, next deadline, approver, SITREP link, urgent triggers, and fallback channel. Incoming Comms must ACK schedule ownership, verify source access, and know which draft awaits approval. Without ACK, the policy-designated owner keeps interim coverage/escalates.
 
-### Bài tập F — Diễn tập cadence thích ứng
+### Exercise F — Adaptive Cadence Drill
 
-Chia thành IC, Ops, Investigation, Communications Lead và Scribe. Người hướng dẫn đưa bốn sự kiện mô phỏng:
+Split into IC, Ops, Investigation, Communications Lead, and Scribe. Facilitator injects four simulated events:
 
-1. Incident `SEV-2` mới tuyên bố, chưa rõ nguyên nhân.
-2. Sau một phần nhịp, có rủi ro dữ liệu và severity tăng.
-3. Rollback có dấu hiệu cải thiện nhưng synthetic vẫn lỗi.
-4. Sau xác minh, hệ thống ổn định và đủ điều kiện monitoring rồi khôi phục.
+1. Newly declared `SEV-2` incident, cause unknown.
+2. Mid-cycle, data risk appears and severity escalates.
+3. Rollback shows improvement, yet synthetics still fail.
+4. Post-verification, system stabilizes into monitoring and recovery.
 
-Tại từng sự kiện, nhóm phải công bố **mốc SITREP**, **mốc stakeholder**, các **`report_by`**, **trigger báo ngay**, **owner ACK** và **lý do đổi hoặc giữ cadence**. Scribe ghi những mốc đã hứa và thực gửi.
+At each event, the team must announce **SITREP checkpoint**, **stakeholder checkpoint**, task **`report_by`** times, **immediate triggers**, **owner ACKs**, and **why cadence changed or held**. Scribe records promised vs. actual send times.
 
-Người quan sát chỉ cần mở incident record/timeline để trả lời: **SITREP mới nhất là bản nào? Điều gì đã đổi? Ai phải cập nhật tiếp, lúc nào, cho ai? Nếu có rủi ro mới ngay bây giờ thì báo theo đường nào?** Nếu không trả lời được, kịch bản điều phối chưa đạt yêu cầu.
+Observers need only open the incident record/timeline to answer: **Which SITREP is latest? What changed? Who updates next, when, and for whom? If a new risk surfaces right now, how is it reported?** If unanswerable, coordination fell short.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao cadence phải dựa trên cả severity **và** diễn biến thực tế?
-2. `report_by`, `next_update_at` và ETA khôi phục khác nhau thế nào?
-3. Tại sao một event update không tự động xóa cam kết cập nhật định kỳ?
-4. Khi chưa có phát hiện mới, bản tin đúng giờ cần chứa những gì để hữu ích?
-5. Các điều kiện nào cho phép giảm nhịp khi chuyển sang monitoring?
-6. Vì sao không thể suy “dịch vụ khỏe” khi telemetry thiếu dữ liệu?
-7. Cách bảo đảm Comms không phát một bản tin cũ sau khi severity vừa tăng là gì?
-8. Khi người phụ trách hết ca, những mốc và bằng chứng nào phải bàn giao?
-9. Những chỉ số nào giúp đánh giá nhịp cập nhật mà không khuyến khích gửi thông báo vô ích?
-10. Dữ kiện nào cần lưu để postmortem đánh giá việc trễ thông báo theo hướng không đổ lỗi?
+1. Why must cadence reflect both severity **and** live developments?
+2. How do `report_by`, `next_update_at`, and recovery ETA differ?
+3. Why doesn't an off-schedule event update automatically cancel a committed periodic update?
+4. When no new findings exist, what must an on-time bulletin include to be useful?
+5. What conditions permit loosening cadence when moving into monitoring?
+6. Why can't you infer "service healthy" when telemetry stops reporting?
+7. How do you prevent Comms from sending an outdated draft right after severity escalates?
+8. At shift change, what commitments and records must be handed over?
+9. Which metrics evaluate update cadence without encouraging pointless spam?
+10. What data must be preserved so a postmortem can examine missed updates blamelessly?
 
-**Kết quả mong đợi:** Người học có thể thiết kế, vận hành và điều chỉnh **nhịp cập nhật phù hợp mức nghiêm trọng và diễn biến**, bảo đảm thay đổi quan trọng được báo đúng lúc, các cam kết thông tin được giữ, và mọi thông báo dựa trên dữ kiện đáng tin, có người chịu trách nhiệm rõ ràng. Khi ấy, Incident Command duy trì được quyết định nhất quán mà không làm gián đoạn quá mức công việc điều tra, giảm thiểu và xác nhận khôi phục.
+**Expected outcome:** Learners can design, operate, and adapt **update cadences matching severity and live developments**, ensuring critical changes surface promptly, communication commitments hold, and every bulletin rests on credible facts with clear accountability—allowing Incident Command to maintain aligned decisions without needlessly interrupting investigation, mitigation, and recovery verification.

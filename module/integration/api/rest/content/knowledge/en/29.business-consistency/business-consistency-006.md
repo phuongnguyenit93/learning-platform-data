@@ -1,22 +1,22 @@
-# Đồng bộ dữ liệu với cache, tìm kiếm và hệ thống ngoài
+# Synchronizing Data with Caches, Search, and External Systems
 
-## 1. Một lệnh cập nhật, nhiều nơi phải nhìn thấy kết quả
+## 1. One Update Command, Multiple Places That Must Observe the Result
 
-Orders API cho phép nhân viên chuyển đơn hàng từ **CREATED** sang **PAID**. Dữ liệu chính lưu trong PostgreSQL; Redis cache tăng tốc GET; search index hỗ trợ tìm kiếm; một hệ thống hóa đơn bên ngoài cần biết đơn đã thanh toán. Nếu API ghi DB thành công nhưng cập nhật search thất bại, người dùng có thể **GET /orders/{id} thấy PAID** trong khi **GET /orders?status=PAID** chưa tìm thấy đơn. Nếu một notification được gửi hai lần, đối tác có thể tạo hai hóa đơn nếu thiếu kiểm soát trùng.
+The Orders API lets staff transition an order from **CREATED** to **PAID**. Primary data lives in PostgreSQL; Redis speeds up GETs; a search index powers queries; an external invoicing system must know the order was paid. If the API writes to the DB successfully yet updating search fails, a user might run **GET /orders/{id} and see PAID** while **GET /orders?status=PAID** still misses the order. If a notification is delivered twice, the partner may create two invoices if deduplication is missing.
 
-Đây là vấn đề **nhất quán giữa hệ thống (cross-system consistency)**, không chỉ là “cache cần làm mới”. Mỗi nơi có vòng đời và cơ chế thất bại khác nhau. Một transaction trong DB **không tự bao trùm** Redis, search engine, message broker hoặc HTTP API đối tác.
+This is a **cross-system consistency** problem, not merely "the cache needs refreshing." Each store has its own lifecycle and failure modes. A single DB transaction **does not automatically cover** Redis, a search engine, a message broker, or a partner HTTP API.
 
-Bài thuộc chương **Nhất quán nghiệp vụ** của module **INTEGRATION_API_REST**: học thiết kế REST theo resource/URI, phương thức và status HTTP, hợp đồng dữ liệu rõ ràng, phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring. Trọng tâm ở đây là **đưa thay đổi đã commit tới các read models và hệ thống ngoài một cách phục hồi được**.
+This lesson belongs to the **Business Consistency** chapter of the **INTEGRATION_API_REST** module: designing REST APIs around resources/URIs, HTTP methods and statuses, clear data contracts, pagination, caching, idempotency, OpenAPI, authn/authz, error handling, and testing in Java/Spring. Focus here: **propagating committed changes to read models and external systems in a recoverable way**.
 
-**Mục tiêu:** chọn nguồn sự thật, xác định mức độ chậm có thể chấp nhận, triển khai transactional outbox/CDC, consumer idempotent chống sự kiện trùng hoặc đảo thứ tự, thiết kế invalidation cache và indexing tìm kiếm, đối soát với đối tác, đồng thời viết HTTP contract và kiểm thử failure cases.
+**Objective:** pick a source of truth, define acceptable lag, implement transactional outbox/CDC, build idempotent consumers resilient to duplicates and out-of-order delivery, design cache invalidation and search indexing, reconcile with partners, and write HTTP contracts and failure tests.
 
-## 2. Phân biệt dữ liệu gốc, projection và yêu cầu về độ mới
+## 2. Separating Authoritative Data, Projections, and Freshness Expectations
 
 ~~~mermaid
 flowchart LR
     C["REST client"] --> API["Orders REST API"]
-    API --> DB[("Orders DB: nguồn sự thật")]
-    DB --> OUT[("Outbox cùng transaction")]
+    API --> DB[("Orders DB: source of truth")]
+    DB --> OUT[("Outbox in same transaction")]
     OUT --> PUB["Publisher / CDC"]
     PUB --> BUS[("Broker: at-least-once")]
     BUS --> CACHE["Cache invalidator"]
@@ -24,77 +24,77 @@ flowchart LR
     BUS --> INT["External integration worker"]
     CACHE --> REDIS[("Redis cache")]
     SEARCH --> IDX[("Search index")]
-    INT --> EXT["Hệ thống đối tác"]
+    INT --> EXT["Partner system"]
 ~~~
 
-**Nguồn sự thật (source of truth)** là nơi quyết định trạng thái nghiệp vụ đã được chấp nhận. Trong ví dụ: **Orders DB** là bản ghi chuẩn; cache, search và dữ liệu đối tác là các **bản chiếu (projection)/bản sao** phục vụ nhu cầu riêng. Một integration có thể có trạng thái riêng trong DB của đối tác; đừng nhầm “đối tác đã nhận” với “đối tác đã xử lý thành công”.
+The **source of truth** determines accepted business state. Here, **Orders DB** is authoritative; caches, search indices, and partner copies are **projections** or downstream replicas serving specific needs. An external integration also has its own state in the partner's database; do not confuse "partner received the request" with "partner finished processing."
 
-| Nơi lưu/đọc | Kỳ vọng điển hình | Có thể chậm? | Tác động nếu chậm |
+| Store / Read Path | Typical Expectation | Can It Lag? | Impact When Lagging |
 | --- | --- | --- | --- |
-| **Primary Orders DB** | Transaction commit, version/concurrency rõ. | Không nên trả thành công khi transaction chưa commit, trừ API async có contract riêng. | Quyết định nghiệp vụ sai. |
-| **Redis cache** | Giảm latency, hỗ trợ GET phổ biến. | Có, nếu công bố độ mới phù hợp. | GET có thể trả dữ liệu cũ. |
-| **Search index** | Tìm kiếm/filter/full-text nhanh. | Thường eventual consistency. | Kết quả tìm kiếm thiếu hoặc còn bản ghi đã xóa. |
-| **External system** | Nhận thông tin, thực hiện quy trình riêng. | Thường bất đồng bộ/phụ thuộc mạng. | Trễ hóa đơn, notification, fulfillment. |
+| **Primary Orders DB** | Transactional commits, explicit versioning/concurrency | Should not claim success before commit, unless an async API contract applies | Wrong business decisions |
+| **Redis cache** | Lower latency, accelerates common GETs | Yes, if documented freshness permits | GET may return stale data |
+| **Search index** | Fast search, filtering, full-text queries | Usually eventually consistent | Missing matches or lingering deleted records |
+| **External system** | Receives updates, runs its own workflow | Usually asynchronous / network-dependent | Delayed invoices, notifications, fulfillment |
 
-**Không có một mức consistency đúng cho mọi API.** Chọn mức độ từ yêu cầu:
+**No single consistency level fits every API.** Derive requirements from use cases:
 
-- **Strong/read-your-write tại API cốt lõi:** sau POST/PATCH thành công, GET trực tiếp cùng resource phải thấy trạng thái đã commit hoặc có cơ chế read consistency rõ ràng. Nếu đọc từ replica/cache, phải thiết kế để không vi phạm cam kết.
-- **Eventual consistency cho tìm kiếm:** cho phép kết quả trễ vài giây nếu UI công bố/thiết kế phù hợp; những thao tác quan trọng phải kiểm lại resource gốc.
-- **External workflow:** chấp nhận xử lý kéo dài và retries; cần trạng thái tích hợp, deadline và đối soát.
+- **Strong / read-your-writes on core APIs:** after a successful POST/PATCH, direct GETs for that resource observe the committed state or use an explicit read-consistency mechanism. Reads backed by replicas or caches must not violate this promise.
+- **Eventual consistency for search:** a few seconds of lag is fine if UX communicates it appropriately; critical decisions must re-check the authoritative resource.
+- **External workflows:** tolerate prolonged execution and retries; maintain integration state, deadlines, and reconciliation.
 
-Định nghĩa **SLO độ trễ projection** (ví dụ “99% events được phản ánh trong search trong 10 giây”) khác với bảo đảm “luôn đúng ngay”. SLO là mục tiêu quan sát vận hành, **không phải thuộc tính cơ chế Kafka/Redis**.
+Defining a **projection lag SLO** (e.g., "99% of events appear in search within 10 seconds") differs from guaranteeing "always immediately consistent." An SLO is an operational target, **not an automatic guarantee of Kafka or Redis**.
 
-### 2.1. Phân biệt ba thời điểm
+### 2.1. Distinguishing Three Moments in Time
 
-| Thời điểm | Sự kiện | Ý nghĩa |
+| Moment | Event | Meaning |
 | --- | --- | --- |
-| **T1** | Transaction Orders DB commit. | Lệnh đã được hệ thống nguồn chấp nhận. |
-| **T2** | Event được publisher chuyển đến broker và consumer bắt đầu xử lý. | Hệ thống phụ có cơ hội nhận thay đổi, chưa chắc apply. |
-| **T3** | Search/cache/đối tác xác nhận cập nhật. | Projection hoặc tích hợp cụ thể đã được cập nhật. |
+| **T1** | Orders DB transaction commits | Command accepted by the authoritative system |
+| **T2** | Publisher delivers event to broker and consumer starts | Secondary systems have a chance to see the change; not yet applied |
+| **T3** | Search/cache/partner confirms update | That specific projection or integration is updated |
 
-**T1 ≠ T2 ≠ T3.** Trả HTTP **200/201** cho lệnh sync DB có thể chính xác tại T1 dù search chưa kịp ở T3. **202 Accepted** chỉ phù hợp nếu bản thân thao tác nghiệp vụ **chưa hoàn thành** và có hợp đồng theo dõi, không dùng 202 chỉ vì mọi projection đang async.
+**T1 ≠ T2 ≠ T3.** Returning HTTP **200/201** for a synchronous DB command can be accurate at T1 even though search has not reached T3 yet. **202 Accepted** applies only when the business command itself **is still incomplete** with a tracking contract—not merely because downstream projections update asynchronously.
 
-## 3. Vì sao “ghi DB rồi gửi message” dễ mất nhất quán?
+## 3. Why "Write DB Then Send Message" Loses Consistency
 
-Xét code ngây thơ:
+Consider naive code:
 
 ~~~java
 ordersRepository.save(order);
 messageBroker.publish(new OrderPaid(order.id()));
 ~~~
 
-Hai thao tác không chung transaction:
+The two operations do not share a transaction:
 
-1. **DB commit thành công, publish thất bại** (process chết, broker unreachable): không có message; search và đối tác có thể không biết đơn PAID.
-2. **Publish thành công, DB rollback**: consumer thấy một trạng thái chưa từng được commit.
-3. **Publish thành công nhưng ACK bị mất**: publisher retry, consumer có thể nhận **hai bản message**.
-4. **Thứ tự đổi trạng thái bị đảo**: event version 9 đến trước version 8, hệ thống phụ có thể quay lùi nếu apply mù.
+1. **DB commits, publish fails** (process crashes, broker unreachable): no event emitted; search and partner never learn the order is `PAID`.
+2. **Publish succeeds, DB rolls back**: consumers act on a state that was never committed.
+3. **Publish succeeds, ACK is lost**: publisher retries; consumers may receive **duplicate messages**.
+4. **State order flips**: version 9 arrives before version 8; secondary stores regress if they apply updates blindly.
 
-Không sửa bằng cách “đặt hai lời gọi trong **@Transactional**”: transaction manager của PostgreSQL không tự đưa broker/HTTP/Redis vào cùng atomic commit. Distributed transaction/2PC chỉ phù hợp một số môi trường có đầy đủ hỗ trợ và chi phí vận hành được chấp nhận; thường không phải lựa chọn mặc định cho REST API tích hợp bên ngoài.
+You cannot fix this simply by wrapping both calls in **@Transactional**: PostgreSQL's transaction manager does not fold brokers, HTTP, or Redis into an atomic commit. Distributed transactions / 2PC suit only environments with full protocol support and acceptable operational cost—rarely the default for REST APIs integrating external systems.
 
-### 3.1. Không nhầm thứ tự lệnh với atomicity
+### 3.1. Do Not Confuse Execution Order with Atomicity
 
-| Cách làm | Vấn đề tồn tại |
+| Pattern | Remaining Flaw |
 | --- | --- |
-| Ghi DB → publish trực tiếp. | Mất event nếu chết sau DB commit. |
-| Publish → ghi DB. | Event “ma” nếu DB rollback. |
-| Ghi DB → xóa cache. | Có thể bỏ lỡ invalidation, hoặc refill stale bởi request đang chạy. |
-| Ghi DB → gọi HTTP đối tác trong transaction. | Transaction giữ lock trong lúc chờ mạng; đối tác có thể thành công khi DB rollback. |
-| Retry publish không có idempotency. | Duplicate side effect và sai thứ tự. |
+| Write DB → publish directly | Lost event if process dies right after DB commit |
+| Publish → write DB | "Phantom" event if DB rolls back |
+| Write DB → delete cache | Missed invalidation, or stale refill by concurrent reader |
+| Write DB → call partner HTTP inside transaction | Transaction holds locks across network wait; partner may succeed while DB rolls back |
+| Retry publish without idempotency | Duplicate side effects and out-of-order state |
 
-**Nguyên tắc:** commit thay đổi nguồn và **ý định cần phát sự kiện** một cách bền vững trong **cùng DB transaction**. Sau đó một worker/CDC chuyển sự kiện đến các đích, có retry và idempotency.
+**Rule:** commit both the source change and **the intent to emit an event** durably in the **same DB transaction**. Then let a worker or CDC pipeline deliver events to destinations with retries and idempotency.
 
-## 4. Transactional outbox: commit dữ liệu cùng tín hiệu thay đổi
+## 4. Transactional Outbox: Committing Data Alongside Change Signals
 
-**Transactional outbox** có bảng sự kiện nằm trong cùng database với aggregate. Trong một transaction:
+A **transactional outbox** stores an event table in the same database as the aggregate. Inside one transaction:
 
-1. Khóa/kiểm version và business rules của order.
-2. Cập nhật hàng order và tăng **aggregate version**.
-3. Ghi một hàng **outbox event** chứa định danh ổn định, aggregateId, version, type và payload cần thiết.
-4. Commit cả hai. Nếu transaction rollback, **không có order mới và không có event**.
+1. Lock/check the order's version and business rules.
+2. Update the order row and increment **aggregate version**.
+3. Insert an **outbox event** row carrying a stable identifier, `aggregateId`, version, type, and required payload.
+4. Commit both. If the transaction rolls back, **neither the order update nor the event exists**.
 
 ~~~sql
--- PostgreSQL: giản lược để minh họa ý nghĩa.
+-- PostgreSQL: simplified for clarity.
 CREATE TABLE orders (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,
@@ -117,9 +117,9 @@ CREATE TABLE order_outbox (
 );
 ~~~
 
-**UNIQUE (aggregate_id, aggregate_version)** minh họa quy tắc **mỗi thay đổi version chỉ có một event** khi hệ thống chọn một event/transition. Nếu transaction sinh nhiều domain events cho cùng version, cần thêm **sequence/event type** trong khóa; không áp constraint mẫu một cách máy móc. **event_id** phục vụ dedupe, còn **aggregate_version** giúp phát hiện thứ tự.
+**`UNIQUE (aggregate_id, aggregate_version)`** illustrates the rule **one event per version change** when a design emits one event per transition. If a transaction emits multiple domain events for one version, include **sequence/event type** in the key rather than copying the sample constraint blindly. **`event_id`** enables deduplication, while **`aggregate_version`** enables ordering checks.
 
-### 4.1. Java/Spring: cập nhật version và ghi outbox trong cùng transaction
+### 4.1. Java/Spring: Updating Version and Writing Outbox in One Transaction
 
 ~~~java
 import java.util.UUID;
@@ -145,7 +145,7 @@ class OrderStatusService {
     @Transactional
     public StatusChangeResult changeStatus(
             UUID tenant, UUID id, long expectedVersion, String newStatus) {
-        // Trước đây service đã kiểm business transition và quyền tenant.
+        // Earlier logic verified business transition and tenant authorization.
         var params = new MapSqlParameterSource()
                 .addValue("tenant", tenant)
                 .addValue("id", id)
@@ -181,11 +181,11 @@ interface OutboxRepository {
 }
 ~~~
 
-**Giả định:** OutboxRepository.insert thực hiện **SQL INSERT dùng cùng datasource/transaction manager**, không publish mạng ở đây; DB commit thành công mới coi cập nhật hoàn tất. @Transactional chỉ có hiệu lực qua Spring proxy phù hợp. **newStatus** phải qua enum/business validation, không cho caller tùy tiện đặt trạng thái; tenant lấy từ identity đáng tin và kiểm quyền từng order.
+**Assumptions:** `OutboxRepository.insert` executes a **SQL INSERT using the same datasource and transaction manager**, doing no network publishing here; the update is complete only once the DB commits. `@Transactional` works only when invoked through the proper Spring proxy. **`newStatus`** must pass enum/business validation—never let callers assign arbitrary states; derive `tenant` from a trusted identity and authorize each order.
 
-UPDATE với điều kiện version là **optimistic concurrency control**: hai request cùng đọc version 7 chỉ một request thành công. Khi không có hàng được cập nhật, có thể là **không tồn tại, khác tenant hoặc version conflict**; phân loại 404/412 theo security policy, không tự trả 500. Nếu dùng JPA @Version, cần test tương đương trong transaction.
+The version-predicated `UPDATE` implements **optimistic concurrency control**: if two requests both read version 7, at most one succeeds. Zero updated rows can mean **not found, wrong tenant, or version conflict**; distinguish 404 vs 412 per security policy rather than returning 500. If using JPA `@Version`, verify equivalent transactional behavior with tests.
 
-### 4.2. Event envelope đủ thông tin để replay
+### 4.2. Self-Contained Event Envelope for Replay
 
 ~~~json
 {
@@ -200,18 +200,18 @@ UPDATE với điều kiện version là **optimistic concurrency control**: hai 
 }
 ~~~
 
-Envelope có identity, version, tenant và schema version để consumer **dedupe**, bỏ event cũ, truy vết và tiến hóa schema. **occurredAt** để đo độ trễ, **không dùng timestamp để quyết định thứ tự** khi đồng hồ lệch. Tránh PII/token/payment details không cần thiết trong event, broker hay log.
+The envelope includes identity, version, tenant, and schema version so consumers can **deduplicate**, discard stale events, trace requests, and evolve schemas. **`occurredAt`** measures lag—**never use timestamps to determine ordering** across nodes with drifting clocks. Keep unnecessary PII, tokens, and payment details out of events, brokers, and logs.
 
-## 5. Outbox publisher/CDC: giao hàng được nhưng không hứa exactly-once toàn cục
+## 5. Outbox Publisher/CDC: Guaranteed Delivery Attempt, Not Global Exactly-Once
 
-Outbox **giải quyết atomicity giữa dữ liệu chính và việc ghi nhận sự kiện**; nó **không tự đưa message tới broker**. Có hai cách phổ biến:
+An outbox **solves atomicity between primary data and recording the event**; it **does not deliver messages to the broker by itself**. Two common patterns exist:
 
-- **Polling publisher:** worker đọc hàng chưa publish, claim trong thời gian ngắn, gửi message, chờ broker ACK rồi đánh dấu published.
-- **Change Data Capture (CDC):** connector đọc commit log và chuyển hàng outbox đã commit thành event; vẫn phải quản lý offset, schema và duplicate deliveries.
+- **Polling publisher:** a worker reads unpublished rows, leases them briefly, sends to the broker, awaits broker ACK, and marks them published.
+- **Change Data Capture (CDC):** a connector streams committed outbox rows from the DB commit log to the broker; you still must handle offsets, schemas, and duplicate deliveries.
 
-Không nên giữ **DB transaction và row lock** trong cuộc gọi mạng. Với polling, có thể dùng **SELECT ... FOR UPDATE SKIP LOCKED** trong transaction ngắn để claim batch và ghi **lease/claimed_until**; sau commit mới publish. Bảng mẫu ở phần 4 cần thêm cột lease nếu dùng cách này; lease hết hạn cho phép worker khác nhận lại event.
+Never hold a **DB transaction and row lock** open across network calls. With polling, use **`SELECT ... FOR UPDATE SKIP LOCKED`** in a short transaction to claim a batch and set **`lease/claimed_until`**, committing before publishing. Add lease columns to the sample table if using this design; expired leases allow another worker to reclaim stuck events.
 
-### 5.1. Pseudocode Java/Spring cho dispatcher
+### 5.1. Java/Spring Dispatcher Pseudocode
 
 ~~~java
 import java.util.List;
@@ -223,14 +223,14 @@ record OutboxEvent(
         long version, String payload) {}
 
 interface OutboxDispatchStore {
-    // Claim bằng lease trong transaction ngắn.
+    // Claim via lease inside a short transaction.
     List<OutboxEvent> claimBatch(int limit);
     void markPublished(java.util.UUID eventId);
     void scheduleRetry(java.util.UUID eventId, String safeReason);
 }
 
 interface BrokerPublisher {
-    // Chỉ return sau ACK thành công theo delivery policy.
+    // Returns only after durable ACK per delivery policy.
     void publishAndAwaitAck(OutboxEvent event);
 }
 
@@ -258,23 +258,23 @@ class OutboxDispatcher {
 }
 ~~~
 
-Mẫu trên **chưa hiện thực claim/retry**, và cần bật scheduling tại ứng dụng. Với broker client bất đồng bộ phải **đợi ACK thật**, không markPublished ngay sau khi gọi send(). Nếu broker ACK nhưng worker chết trước khi ghi published, event sẽ được phát **lại**. Consumer phải idempotent, kể cả broker có tính năng dedupe hoặc exactly-once trong phạm vi riêng. Hãy thiết kế lease timeout, retry/backoff/jitter, attempts, DLQ, retention, replay và cleanup mà không giữ transaction qua network.
+This skeleton **leaves claim/retry unimplemented** and requires enabling scheduling. With async broker clients, **wait for the real ACK** rather than calling `markPublished` right after `send()`. If the broker ACKs and the worker crashes before recording `published`, the event will be **redelivered**. Consumers must be idempotent regardless of broker-level dedup or scoped exactly-once features. Design lease timeouts, retry/backoff/jitter, attempt limits, DLQs, retention, replay, and cleanup without holding transactions across network I/O.
 
-### 5.2. Thứ tự theo aggregate, không theo thời điểm nhận
+### 5.2. Ordering by Aggregate, Not Receipt Time
 
 ~~~text
-Nguồn: v7 CREATED -> v8 PAID -> v9 FULFILLED
-Consumer nhận: v9, v8, v8, v7
+Source: v7 CREATED -> v8 PAID -> v9 FULFILLED
+Consumer receives: v9, v8, v8, v7
 ~~~
 
-Nếu cứ áp message cuối cùng, search có thể quay ngược **FULFILLED → PAID → CREATED**. Nên:
+Applying whichever message arrived last would regress search **FULFILLED → PAID → CREATED**. Instead:
 
-1. Partition theo **aggregateId** khi broker hỗ trợ để giảm đảo thứ tự; retry/replay vẫn có thể làm trùng.
-2. Lưu **lastAppliedVersion** cùng projection, chỉ áp version **lớn hơn** bằng một thao tác nguyên tử.
-3. Với event chứa **full snapshot trạng thái**, có thể bỏ qua phiên bản trung gian khi nhảy v7 → v9; với **delta cần mọi bước**, phải phát hiện gap và replay theo thứ tự.
-4. Không dùng **occurredAt**/đồng hồ làm bằng chứng về thứ tự commit giữa nhiều node.
+1. Partition by **`aggregateId`** when supported by the broker to minimize reordering; retries and replays can still produce duplicates.
+2. Store **`lastAppliedVersion`** on the projection and apply only **strictly newer** versions atomically.
+3. For events carrying **full state snapshots**, intermediate versions can be skipped when jumping v7 → v9; for **deltas requiring every step**, detect gaps and replay in order.
+4. Never use **`occurredAt`** or wall clocks as proof of commit order across nodes.
 
-### 5.3. Consumer idempotent tại DB projection
+### 5.3. Idempotent Consumer on a DB Projection
 
 ~~~sql
 CREATE TABLE order_projection (
@@ -296,61 +296,61 @@ ON CONFLICT (id) DO UPDATE
  WHERE order_projection.source_version < EXCLUDED.source_version;
 ~~~
 
-PostgreSQL chỉ apply bản mới hơn ngay trong một statement nguyên tử. Nhận v9 trước v8 **không quay lùi dữ liệu**, nhận lại v9 không nhân đôi side effect. Đây là SQL minh họa dùng named parameters do client JDBC bind, giả định **order ID duy nhất toàn cục** và event mang **full snapshot của các field trong projection**. Delta như trừ tiền/tăng số lượng phải kiểm gap và không được áp vượt bước.
+PostgreSQL applies only newer versions inside a single atomic statement. Receiving v9 before v8 **never regresses state**, and receiving v9 twice causes no duplicate side effect. This illustrative SQL uses client-bound named parameters, assumes **globally unique order IDs**, and assumes events carry **full snapshots of projection fields**. Deltas such as balance deductions or counter increments must detect gaps and never skip steps.
 
-**Deletion/tombstone:** nếu consumer xóa hẳn row sau Deleted version 10, một Update version 9 đến muộn có thể **tạo lại bản ghi**. Giữ tombstone/high-watermark ít nhất đến khi hết khả năng replay, rồi mới cleanup theo policy. External search cũng cần version/tombstone tương tự.
+**Deletion/tombstones:** if a consumer hard-deletes the row on `Deleted` version 10, a late `Update` version 9 can **recreate the record**. Retain tombstones/high-watermarks at least past any replay window before purging per policy. External search indices need equivalent versioning/tombstones.
 
-### 5.4. Inbox dedupe và giới hạn ACK
+### 5.4. Inbox Deduplication and the Limits of ACKs
 
-Với side effect thực hiện **trong cùng local DB**, tạo **consumer_inbox(consumer_name, event_id)** unique, **INSERT inbox + update projection trong cùng transaction**. Event đã có thì bỏ qua/ACK; transaction rollback thì inbox rollback để retry.
+For side effects inside **the same local DB**, create a unique **`consumer_inbox(consumer_name, event_id)`** and **INSERT into inbox + update projection in the same transaction**. If the event already exists, skip and ACK; if the transaction rolls back, the inbox insert rolls back too so it can retry.
 
-Nếu side effect là **HTTP đối tác hoặc search engine ở hệ khác**, ghi inbox trước call có thể **mất việc** khi chết; ghi sau call có thể **làm hai lần**. Cần idempotency key/version ở destination, workflow state bền vững và đối soát. **Exactly-once end-to-end qua nhiều hệ độc lập không có chỉ nhờ một cờ của broker.**
+When the side effect is a **partner HTTP call or separate search engine**, writing inbox before the call risks **dropping work** on crash, while writing after the call risks **running twice**. Enforce idempotency keys/versions at the destination, durable workflow state, and reconciliation. **End-to-end exactly-once across independent systems does not come from flipping one broker flag.**
 
-## 6. Cache: invalidation là một phần consistency contract
+## 6. Caches: Invalidation Is Part of the Consistency Contract
 
-### 6.1. Cache-aside và khoảng thời gian stale
+### 6.1. Cache-Aside and Stale Windows
 
 ~~~text
 GET /api/orders/123
-  1. Kiểm authentication/authorization của actor.
-  2. Đọc cache key có tenant scope.
-  3. Miss: đọc DB gốc rồi điền cache có TTL.
+  1. Check actor authentication/authorization.
+  2. Read tenant-scoped cache key.
+  3. On miss: read source DB and populate cache with TTL.
 
 PATCH /api/orders/123
-  1. DB commit trạng thái mới + outbox.
-  2. Consumer nhận event rồi invalidate/refresh cache.
+  1. DB commits new state + outbox.
+  2. Consumer receives event and invalidates/refreshes cache.
 ~~~
 
-Ví dụ Redis key: **orders:{tenantId}:{orderId}**. Tenant phải từ identity đáng tin và kiểm membership; nếu response thay theo **vai trò, trường ẩn hoặc locale**, cache key/data phải phân biệt representation. Cache hit **không miễn kiểm authorization**: quyền có thể đổi độc lập với order.
+Example Redis key: **`orders:{tenantId}:{orderId}`**. Derive `tenantId` from a trusted identity and check membership; if responses vary by **role, hidden fields, or locale**, separate keys per representation. A cache hit **does not bypass authorization**: permissions can change independently of order data.
 
-Sau DB commit nhưng trước invalidation, Redis có thể còn v7 trong khi DB v8. Nếu invalidation mất, TTL có thể buộc miss về sau, nhưng **TTL không thay outbox/replay/monitoring**, và không nên công bố strong consistency khi cache có thể stale.
+Between DB commit and invalidation, Redis may serve v7 while DB has v8. If invalidation drops, TTL eventually forces a miss, yet **TTL does not replace outboxes, replay, or monitoring**, and you must not claim strong consistency while stale cache hits are possible.
 
-### 6.2. Race: stale refill sau invalidation
+### 6.2. Race: Stale Refill After Invalidation
 
 ~~~text
-R1: GET miss -> đọc DB v7 (chưa ghi cache)
-W : PATCH DB commit v8
-W : invalidate key
-R1: ghi v7 vào cache
-R2: GET hit v7, dù invalidation đã chạy
+R1: GET miss -> reads DB v7 (has not written cache yet)
+W : PATCH DB commits v8
+W : invalidates key
+R1: writes v7 into cache
+R2: GET hits v7 even though invalidation already ran
 ~~~
 
-**Xóa key sau commit chưa đủ**. Chọn theo yêu cầu:
+**Deleting the key after commit is not enough.** Pick a strategy based on requirements:
 
-- **Value có sourceVersion + compare-and-set**: write v7 không ghi đè dữ liệu v8.
-- **Versioned keys/generation**: lookup dựa trên version được xác minh, không dùng pointer stale.
-- **TTL ngắn/revalidation**, chấp nhận stale trong giới hạn đã công bố.
-- **Bypass cache hoặc đọc primary DB** cho endpoint/operation yêu cầu read-your-writes.
+- **Values with `sourceVersion` + compare-and-set**: a v7 write cannot overwrite v8 data.
+- **Versioned keys / generations**: look up against a verified version rather than a stale pointer.
+- **Short TTL / revalidation**, tolerating bounded staleness per contract.
+- **Bypass cache or read primary DB** for endpoints/operations requiring read-your-writes.
 
-“Xóa hai lần sau một khoảng ngủ” chỉ giảm rủi ro ở một số workload, **không chứng minh correctness**. List/search result caches còn khó invalidate hơn per-order key, nên cần tag/generation hoặc TTL cho từng loại projection.
+"Delete twice after a sleep" only lowers probability under certain workloads; **it does not prove correctness**. List and search-result caches are even harder to invalidate than per-order keys, requiring tags/generations or dedicated TTLs per projection type.
 
-### 6.3. Redis cache khác HTTP cache
+### 6.3. Redis Cache Differs from HTTP Caching
 
-**ETag/If-None-Match** và **Cache-Control** là hợp đồng client/proxy; khác Redis nội bộ. Với response cá nhân, dùng **private/no-store hoặc revalidation** theo threat model. **304 Not Modified** phải dựa trên validator của đúng representation; đừng trả 304 từ Redis stale khi bản ghi nguồn đã đổi. Cache keys không được bỏ tenant/authorization scope chỉ để tăng cache-hit rate.
+**ETag/`If-None-Match`** and **`Cache-Control`** are client/proxy contracts, distinct from internal Redis caches. For personal responses, use **`private`/`no-store` or revalidation** per threat model. **`304 Not Modified`** must evaluate validators against the authoritative representation—never serve 304 from stale Redis when the source record changed. Cache keys must never omit tenant or authorization scope just to boost hit rates.
 
-## 7. Search index: projection để tìm kiếm, không phải quyết định quyền cuối
+## 7. Search Index: A Query Projection, Not the Final Authorization Gate
 
-Một document trong Elasticsearch/OpenSearch hoặc công cụ tương đương có thể trông như:
+A document in Elasticsearch/OpenSearch or an equivalent engine may look like:
 
 ~~~json
 {
@@ -363,49 +363,49 @@ Một document trong Elasticsearch/OpenSearch hoặc công cụ tương đương
 }
 ~~~
 
-Chính sách indexing:
+Indexing policy:
 
-1. **Chỉ index thay đổi đã commit** qua outbox/CDC hay cơ chế tương đương.
-2. Dùng **document ID ổn định** từ aggregate ID; nếu ID chỉ duy nhất trong tenant, kết hợp tenant vào key.
-3. Áp **version ordering/external versioning/CAS** của search engine, không cho event v8 ghi đè document v9.
-4. Xử lý **delete/tombstone**, kể cả khi event cũ đến sau khi xóa.
-5. Retry 429/5xx có backoff, giám sát **indexing lag**, xử lý lỗi mapping/schema và hỗ trợ rebuild.
+1. **Index only committed changes** via outbox/CDC or an equivalent mechanism.
+2. Use a **stable document ID** derived from the aggregate ID; if IDs are unique only within a tenant, include `tenantId` in the key.
+3. Enforce **version ordering / external versioning / CAS** in the search engine so v8 events never overwrite v9 documents.
+4. Handle **deletes/tombstones**, including late events arriving after deletion.
+5. Retry 429/5xx with backoff, monitor **indexing lag**, handle mapping/schema errors, and support index rebuilds.
 
-**Search không phải lớp authorization cuối.** Index có thể chưa nhận thay đổi quyền hoặc thông tin xóa; nên lọc tenant theo identity đáng tin và kiểm quyền khi người dùng đọc chi tiết resource gốc. Với kết quả chứa dữ liệu nhạy cảm ngay trong danh sách, phải áp privacy policy nghiêm hơn (ví dụ truy vấn DB kiểm lại trước khi trả), không chỉ trông vào index stale. Search result có thể tạm thời thiếu order vừa cập nhật; **GET /api/orders/{id}** từ primary là nguồn tra cứu cần ưu tiên cho hành động quan trọng.
+**Search is not the final authorization layer.** The index may lag behind permission revocations or deletions; filter by trusted tenant identity and re-verify permissions when reading details from the authoritative DB. If search results themselves display sensitive fields, apply stricter privacy rules (e.g., DB re-verification before returning) instead of relying solely on a lagging index. Search results can temporarily omit a newly updated order; **`GET /api/orders/{id}`** from the primary remains the authoritative lookup for critical actions.
 
-### 7.1. Rebuild index không được bỏ thay đổi trong lúc backfill
+### 7.1. Rebuilding Indices Must Not Drop Updates During Backfill
 
 ~~~text
-1. Tạo index mới có schema/mapping N+1, chưa phục vụ traffic.
-2. Ghi checkpoint của source/CDC/outbox.
-3. Backfill snapshot DB vào index mới, kèm sourceVersion.
-4. Replay changes phát sinh trong lúc backfill, dùng version/tombstone.
-5. So sánh số lượng, độ mới, quyền tenant, mapping và search quality.
-6. Chuyển search alias theo cơ chế atomic alias của engine.
-7. Duy trì catch-up/rollback plan rồi mới dọn index cũ.
+1. Create new index with vN+1 schema/mapping, not yet serving traffic.
+2. Record source/CDC/outbox checkpoint.
+3. Backfill DB snapshot into new index, including sourceVersion.
+4. Replay changes occurring during backfill using version/tombstone checks.
+5. Verify document counts, freshness, tenant scoping, mappings, and search quality.
+6. Switch search alias using engine atomic alias swap.
+7. Retain catch-up/rollback capability before deleting the old index.
 ~~~
 
-Nếu chỉ scan DB rồi đổi alias, một order cập nhật trong lúc scan có thể **mất khỏi index hoặc quay về bản cũ**. Cần biết snapshot/CDC offset và đủ log retention để replay. **Đếm số document bằng nhau chưa chứng minh giá trị/index quyền bằng nhau**.
+If you simply scan the DB and swap the alias, an order updated mid-scan can **vanish from the index or revert to an older version**. Record snapshot/CDC offsets and maintain sufficient log retention for replay. **Matching document counts do not prove field values or authorization flags match.**
 
-### 7.2. Hợp đồng REST cho tìm kiếm eventual
+### 7.2. REST Contracts for Eventual Search
 
-Không mặc định hứa **GET /api/orders?status=PAID** có snapshot giống ngay **GET /api/orders/{id}**. Nếu trải nghiệm cần read-your-writes, có thể điều hướng thẳng tới resource mới commit, đợi watermark/version của projection có giới hạn, hoặc thực hiện truy vấn DB cho tình huống đó. Metadata như **asOf** hay watermark có thể giúp UI hiển thị “đang đồng bộ” nếu được định nghĩa chính xác và không lộ thông tin tenant khác.
+Do not implicitly promise that **`GET /api/orders?status=PAID`** always matches **`GET /api/orders/{id}`**. When UX needs read-your-writes, navigate directly to the committed resource, wait boundedly for a projection watermark/version, or query the DB directly for that view. Metadata like **`asOf`** or a watermark helps the UI display "syncing" when accurately defined and free of cross-tenant leakage.
 
-Cursor pagination trên index đang thay đổi có thể thấy trùng/thiếu document; nếu yêu cầu phân trang snapshot ổn định, dùng cơ chế snapshot/PIT/search_after hoặc hợp đồng tương đương, không chỉ OFFSET trên tập biến động.
+Cursor pagination over a mutating index can return duplicate or skipped documents; when stable snapshot pagination is required, use snapshots/PIT/`search_after` or equivalent contracts rather than raw `OFFSET` over shifting results.
 
-## 8. Hệ thống ngoài: gửi yêu cầu và hoàn thành nghiệp vụ là hai trạng thái
+## 8. External Systems: Sending a Request and Business Completion Are Two States
 
-Đối tác hóa đơn nhận **POST /invoices** khi đơn PAID. Phân biệt:
+An invoicing partner receives **`POST /invoices`** when an order becomes `PAID`. Distinguish:
 
-| Tình huống | Thực tế có thể xảy ra | Cách xử lý |
+| Scenario | What May Have Happened | Handling |
 | --- | --- | --- |
-| HTTP timeout, không nhận response. | Đối tác **có thể đã tạo hóa đơn**. | Giữ idempotency key, tra trạng thái; không thử lại bằng key mới mù quáng. |
-| Đối tác trả **202 Accepted**. | Đã nhận yêu cầu nhưng chưa hoàn tất. | Theo job/monitor, callback hoặc polling theo contract. |
-| Đối tác trả **201** nhưng ACK bị mất. | Remote side effect đã xảy ra. | Dedupe ổn định từ đối tác và reconciliation. |
+| HTTP timeout, no response received | Partner **may already have created the invoice** | Keep idempotency key, query status; never blindly retry with a new key |
+| Partner returns **202 Accepted** | Request accepted, not yet finished | Track via job/monitor, callback, or polling per contract |
+| Partner returns **201**, ACK lost | Remote side effect already occurred | Stable partner deduplication and reconciliation |
 
-Outbox chỉ giữ được **ý định gửi**, không chứng minh remote business result. Worker tích hợp nên có trạng thái bền vững như **PENDING, IN_FLIGHT, ACKNOWLEDGED, SUCCEEDED, FAILED_RETRYABLE, NEEDS_REVIEW**. Đối tác trả 202 có thể là ACKNOWLEDGED, nhưng **không được tự đánh dấu SUCCEEDED**.
+An outbox preserves **the intent to send**, not proof of remote business completion. Integration workers should persist durable states like **`PENDING`, `IN_FLIGHT`, `ACKNOWLEDGED`, `SUCCEEDED`, `FAILED_RETRYABLE`, `NEEDS_REVIEW`**. A partner `202` maps to `ACKNOWLEDGED`, **never directly to `SUCCEEDED`**.
 
-### 8.1. Outbound POST có idempotency key ổn định
+### 8.1. Outbound POST with a Stable Idempotency Key
 
 ~~~http
 POST /invoices HTTP/1.1
@@ -422,26 +422,26 @@ X-Request-ID: c9c158a0-52b5-4e7b-9d17-4dfa8e80c644
 }
 ~~~
 
-**Key ổn định cho cùng logical command** qua các lần retry, được namespace theo provider/tenant/operation nếu cần. Đối tác phải có contract thực thi key, retention và cùng key khác payload; chỉ gửi header **Idempotency-Key không bảo đảm** nếu họ bỏ qua. Không sinh key mới mỗi lần retry. Không gửi access token người dùng sang service đối tác có audience khác.
+**Keep the key stable for the same logical command** across retries, namespaced by provider/tenant/operation as needed. The partner must enforce key contracts, retention, and payload-mismatch rejection; merely sending **`Idempotency-Key` guarantees nothing** if they ignore it. Never mint a new key per retry. Never forward end-user access tokens to partner services with a different audience.
 
-### 8.2. Webhook inbound: xác thực trước khi đưa vào inbox
+### 8.2. Inbound Webhooks: Authenticate Before Enqueuing to Inbox
 
-Webhook phản hồi kết quả cần:
+Result webhooks require:
 
-1. **TLS và signature/HMAC** bằng thuật toán/secret được thống nhất trên **raw body bytes** và timestamp/nonce. Không ký sau khi parse và serialize lại JSON.
-2. Chống replay bằng **time window** và unique provider/event ID; chữ ký của event cũ có thể vẫn hợp lệ nếu không kiểm timestamp. Nếu tự so chữ ký, dùng constant-time compare.
-3. **Lưu inbox/event bền vững trước khi ACK 2xx** nếu sẽ xử lý async; worker riêng cập nhật trạng thái tích hợp và order theo state machine/transaction.
-4. Đối chiếu tenant/order/amount với integration request đã lưu, **không tin trực tiếp** các ID từ payload dù chữ ký hợp lệ.
+1. **TLS and signature/HMAC** using an agreed algorithm and secret over **raw body bytes**, timestamp, and nonce. Never compute signatures after parsing and re-serializing JSON.
+2. Replay protection via **time windows** and unique provider/event IDs; old event signatures remain valid without timestamp checks. Use constant-time comparison when verifying signatures manually.
+3. **Durably persist to inbox/event store before ACKing 2xx** when processing asynchronously; a separate worker updates integration and order state via state-machine transactions.
+4. Cross-check tenant, order, and amount against stored integration requests—**never blindly trust** payload IDs even with a valid signature.
 
-**2xx của webhook thường chỉ xác nhận đã nhận**, không chứng minh mọi xử lý sau đó thành công. Signature sai → 401/403, payload sai → 400, lỗi hạ tầng tạm thời → 5xx để provider retry nếu họ có chính sách này. Cần kiểm provider thực sự retry status nào, cách ký và retention của event IDs.
+**Webhook 2xx normally acknowledges receipt only**, not downstream processing success. Invalid signatures → 401/403; malformed payloads → 400; transient infrastructure failures → 5xx so the provider retries per policy. Verify which status codes the provider actually retries, their signing format, and event-ID retention.
 
-### 8.3. Ranh giới credential và SSRF
+### 8.3. Credential Boundaries and SSRF
 
-Chỉ gọi **base URL đã allowlist**, HTTPS/TLS validation, giới hạn redirect và không forward bearer token của người dùng. Dùng service credential có audience/scope riêng, timeout/circuit breaker, rate limit và secret rotation. Không ghi payment details, token, raw webhook body nhạy cảm vào logs hoặc DLQ không được kiểm soát.
+Call **allowlisted base URLs only**, validate HTTPS/TLS, restrict redirects, and never forward user bearer tokens. Use dedicated service credentials with narrow audience/scope, timeouts/circuit breakers, rate limits, and secret rotation. Keep payment details, tokens, and sensitive raw webhook bodies out of logs and uncontrolled DLQs.
 
-## 9. HTTP contract: commit của API khác độ mới của projection
+## 9. HTTP Contract: API Commit vs Projection Freshness
 
-Một client đọc order version 7 rồi muốn chuyển sang PAID. Dùng precondition để ngăn ghi đè khi có người cập nhật trước:
+A client reads order version 7 and updates it to `PAID`, using preconditions to prevent overwriting concurrent updates:
 
 ~~~http
 PATCH /api/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -465,20 +465,20 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Đây là **request và response minh họa đặt liên tiếp**, không phải một HTTP message. API trả **200 sau transaction DB + outbox commit**, không đợi search/đối tác. Ví dụ ETag là dạng **strong validator do server kiểm soát**; trong production nó phải đại diện đúng phiên bản representation/biến thể, không chỉ tùy tiện đặt từ một cột nếu representation có thể đổi độc lập. Controller kiểm If-Match theo contract, map thành **expectedVersion** trước khi gọi service.
+This shows an **illustrative request/response pair sequentially**, not a single HTTP message. The API returns **200 after the DB + outbox transaction commits**, without waiting for search or the partner. The ETag is a **server-controlled strong validator**; in production it must represent actual representation/variant state rather than an arbitrary column if representations can vary independently. The controller parses `If-Match` per contract and maps it to **`expectedVersion`** before calling the service.
 
-| Tình huống | Status/hành vi |
+| Situation | Status / Behavior |
 | --- | --- |
-| PATCH hợp lệ, commit DB + outbox thành công | **200** với representation/ETag mới hoặc **204** không body theo contract. |
-| If-Match không khớp version hiện tại | **412 Precondition Failed**; không ghi thay đổi/outbox. |
-| API bắt buộc precondition nhưng thiếu If-Match | Có thể dùng **428 Precondition Required**. |
-| Không tìm thấy order hoặc không được tiết lộ | **404** theo chính sách quyền; không để 412 làm lộ order thuộc tenant khác. |
-| Không xác thực/không có quyền | **401/403**; kiểm quyền trước khi phản hồi nội dung riêng. |
-| Business transition không hợp lệ | **409 Conflict** hoặc **422** theo hợp đồng nghiệp vụ. |
-| DB commit thất bại | **5xx** phù hợp, không trả 200 vì đã gửi message trước đó. |
-| Chỉ search hoặc đối tác đang chậm sau DB commit | Trạng thái order vẫn là **đã commit**; tracking projection tách riêng. |
+| Valid PATCH, DB + outbox committed | **200** with new representation/ETag or **204** without body per contract |
+| `If-Match` mismatches current version | **412 Precondition Failed**; no DB/outbox changes |
+| Mandatory `If-Match` omitted | **428 Precondition Required** may be used |
+| Order missing or hidden | **404** per authorization policy; never leak another tenant's order via 412 |
+| Unauthenticated / unauthorized | **401/403**; check authorization before returning private details |
+| Invalid business state transition | **409 Conflict** or **422** per business contract |
+| DB commit failed | Appropriate **5xx**; never return 200 after sending a prior message |
+| Only search or partner lagging after DB commit | Order remains **committed**; track projection separately |
 
-**202 Accepted** phù hợp khi **chính command** mới được đưa vào hàng đợi và chưa được thực thi. Nếu chọn mô hình đó, dùng resource theo dõi:
+**202 Accepted** applies when **the command itself** was queued and has not yet executed. If using that model, return a monitor resource:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -489,72 +489,72 @@ Content-Type: application/json
 {"operationId":"op-7f3d","status":"PENDING"}
 ~~~
 
-Không lẫn **operation chưa commit** với **order đã commit nhưng search chưa index**. Một status endpoint có thể công bố trạng thái kết nối đối tác mà không làm thay đổi kết quả nghiệp vụ của GET order. Nếu API đòi read-your-writes, route GET sau PATCH tới primary hoặc một nguồn có watermark/version phù hợp, không mặc định đọc cache/replica có lag.
+Do not confuse an **uncommitted operation** with a **committed order whose search index hasn't updated yet**. A status endpoint can surface partner integration state without altering the authoritative result of `GET /orders/{id}`. When read-your-writes is required, route post-PATCH GETs to the primary or a source meeting the required version watermark rather than reading lagging caches or replicas by default.
 
-## 10. Reconciliation và replay: kế hoạch khi event bị mất hoặc projection lệch
+## 10. Reconciliation and Replay: Planning for Lost Events and Projection Drift
 
-Outbox, retry và consumer idempotent giúp giảm lỗi nhưng vẫn có thể xảy ra **schema mismatch, thao tác thủ công trên DB, bug consumer, retention quá ngắn hoặc đối tác xử lý khác dự kiến**. Cần **reconciliation** độc lập với việc message đã được ACK.
+Outboxes, retries, and idempotent consumers reduce failures, yet **schema mismatches, manual DB edits, consumer bugs, short retention, or unexpected partner behavior** still occur. Implement **reconciliation** independently of message ACKs.
 
-### 10.1. Đối soát nội bộ
+### 10.1. Internal Reconciliation
 
-Một job theo chu kỳ:
+A periodic job:
 
-1. Chọn phạm vi theo tenant, aggregate/time window hoặc checkpoint; đọc **version/trạng thái DB chuẩn**.
-2. So sánh với **lastAppliedVersion** ở search/projection, hoặc bản ghi trạng thái publish/integration.
-3. Nếu projection chậm nhưng còn event, **replay có idempotency** từ checkpoint; nếu hết event hoặc schema bị sai, **rebuild snapshot + catch-up**.
-4. Đối với deleted resources, kiểm **tombstone**; đừng để replay cũ khôi phục thông tin đã xóa.
-5. Ghi kết quả đối soát, retry schedule, người xử lý và bằng chứng đã repair. Giới hạn rate để job không gây quá tải hệ chính.
+1. Scope by tenant, aggregate/time window, or checkpoint; read **authoritative DB version and state**.
+2. Compare against **`lastAppliedVersion`** in search/projections or publish/integration status records.
+3. If the projection lags while events still exist, **replay idempotently** from the checkpoint; if events expired or schemas changed, **rebuild snapshots + catch up**.
+4. For deleted resources, check **tombstones**; never let old replays resurrect deleted data.
+5. Record reconciliation outcomes, retry schedules, operators, and repair evidence. Rate-limit jobs to avoid overloading primary systems.
 
-**Không chỉ so số row.** Hai bên có thể cùng 1.000 order nhưng khác status/version/tenant. So checksum/schema hash có kiểm soát, lấy mẫu chi tiết và so aggregateVersion tùy chi phí. Với search eventual, đối soát chỉ nên báo drift sau **grace window** đã định nghĩa, tránh phát hiện giả mọi thay đổi đang chờ index.
+**Do not compare row counts alone.** Both sides can have 1,000 orders yet disagree on statuses, versions, or tenants. Compare controlled checksums/schema hashes, spot-check details, and verify `aggregateVersion` as budget allows. For eventual search, trigger drift alerts only after a defined **grace window** so normal indexing lag does not cause false alarms.
 
-### 10.2. Đối soát với đối tác
+### 10.2. Partner Reconciliation
 
-Khi gọi POST hóa đơn timeout, worker không biết remote đã tạo chưa. Tìm bằng **external request ID/idempotency key** hoặc API tra cứu của đối tác, cập nhật local integration state theo response có thể chứng minh, sau đó mới quyết định retry/compensation. Nếu remote không có cơ chế tra cứu/dedupe, cần chính sách xử lý thủ công, giới hạn attempt và tránh tự động tạo yêu cầu thứ hai gây mất tiền.
+When an invoice POST times out, the worker does not know whether the partner created it. Look it up by **external request ID / idempotency key** or partner query API, update local integration state from verifiable evidence, and only then decide between retry and compensation. If the partner lacks lookup or deduplication, escalate to manual handling, cap attempts, and avoid blindly creating a duplicate charge or invoice.
 
-**Compensation** không nhất thiết là rollback kỹ thuật: hóa đơn đã phát hành có thể cần một **credit note** hoặc thao tác nghiệp vụ đảo tác động, chứ không xóa row DB. Đó là quy tắc domain và quy định đối tác, phải thiết kế riêng; outbox không tự thực hiện Saga.
+**Compensation** is not necessarily a technical rollback: an issued invoice may require a **credit note** or reversing business entry rather than deleting a DB row. That belongs to domain rules and partner contracts; an outbox does not implement a Saga automatically.
 
-### 10.3. DLQ không phải “thùng rác an toàn”
+### 10.3. DLQs Are Not "Safe Trash Bins"
 
-Một event bị schema mismatch hoặc input không hợp lệ không nên retry nóng mãi. Đưa vào **quarantine/DLQ** với lỗi đã redacted, lưu correlation, tenant scope và lý do. Có quy trình phân loại, sửa schema/bug, **replay** và xác nhận projection sau replay. Giới hạn quyền đọc DLQ vì payload có thể nhạy cảm, đặt retention tương ứng và tránh ghi secrets.
+An event failing due to schema mismatch or invalid input must not hot-retry forever. Move it to **quarantine/DLQ** with redacted errors, correlation ID, tenant scope, and failure reason. Maintain a workflow to triage, fix the schema/bug, **replay**, and confirm projections afterward. Restrict read access to DLQs since payloads may be sensitive, enforce retention, and never log secrets.
 
-## 11. SLO, telemetry và an toàn vận hành
+## 11. SLOs, Telemetry, and Operational Safety
 
-| Chỉ số | Cách đo / câu hỏi |
+| Metric | Measurement / Question |
 | --- | --- |
-| **Outbox oldest unprocessed age** | Sự kiện lâu nhất chưa publish đã chờ bao lâu? |
-| **Broker/consumer lag** | Consumer chậm bao nhiêu event/thời gian so với checkpoint? |
-| **Projection apply latency p95/p99** | Từ DB commit đến search/cache apply mất bao lâu? |
-| **Stale read rate** | Bao nhiêu request trả bản cũ hơn nguồn trong mẫu đối soát? |
-| **Duplicate/stale event count** | Có nhiều retry/đảo thứ tự bất thường không? |
-| **DLQ depth / retry exhaustion** | Event nào cần người can thiệp? |
-| **External pending age / success rate** | Đối tác đã ACK nhưng chưa SUCCEEDED bao lâu? |
-| **Reconciliation drift** | Có bao nhiêu order sai version/trạng thái quá grace window? |
+| **Outbox oldest unprocessed age** | How long has the oldest unpublished event been waiting? |
+| **Broker/consumer lag** | How many events / how much time behind the checkpoint is the consumer? |
+| **Projection apply latency p95/p99** | How long from DB commit until search/cache reflects the update? |
+| **Stale read rate** | What share of reconciliation samples return older versions than source? |
+| **Duplicate/stale event count** | Are unusual retries or out-of-order deliveries occurring? |
+| **DLQ depth / retry exhaustion** | Which events require human intervention? |
+| **External pending age / success rate** | How long have partner-ACKed integrations remained short of `SUCCEEDED`? |
+| **Reconciliation drift** | How many orders show mismatched version/state past the grace window? |
 
-Log/traces nên nối **request ID → transaction/orderId → outbox eventId → broker messageId → consumer action → partner request ID**. Không đặt **orderId, eventId, token, email** làm metric label có cardinality vô hạn; dùng trace/log có retention và kiểm quyền. Cấu hình alert theo SLO và backlog age, không chỉ tổng count message; có thể 0 failure nhưng hệ thống ngừng tiến nên độ trễ tăng mãi.
+Connect logs and traces across **`request ID → transaction/orderId → outbox eventId → broker messageId → consumer action → partner request ID`**. Never put **`orderId`, `eventId`, tokens, or emails** into high-cardinality metric labels; keep them in access-controlled traces/logs with proper retention. Alert on SLO breaches and backlog age, not just error counts: 0 failures can still accompany a stalled consumer whose lag grows unboundedly.
 
-**Thứ tự xử lý sự cố đề xuất:** tạm dừng consumer lỗi gây side effect, bảo toàn outbox/offset, xác định mốc commit và version đúng, sửa root cause, replay theo idempotent/version guards, đối soát và ghi lại kết quả. Không reset offset và replay toàn bộ vào đối tác trước khi kiểm idempotency.
+**Recommended incident response sequence:** pause the buggy consumer causing bad side effects, preserve outbox/offsets, identify the authoritative commit point and versions, fix root cause, replay with idempotency and version guards, reconcile, and record outcomes. Never reset offsets and replay blindly to partners before verifying idempotency.
 
-## 12. Kiểm thử đúng failure windows, không chỉ happy path
+## 12. Testing Failure Windows, Not Just Happy Paths
 
-| ID | Kịch bản | Điều cần chứng minh |
+| ID | Scenario | What to Prove |
 | --- | --- | --- |
-| T01 | Cập nhật order thành công | **Order + outbox commit cùng transaction**, version tăng đúng một lần. |
-| T02 | Outbox INSERT thất bại sau UPDATE | **Rollback toàn transaction**; không có order changed mà thiếu outbox. |
-| T03 | DB commit rồi publisher chết trước broker send | Outbox vẫn pending; worker mới gửi được. |
-| T04 | Broker ACK rồi worker chết trước markPublished | Event phát lại nhưng consumer **không áp side effect hai lần**. |
-| T05 | Consumer nhận v9, v8, v8, v7 | Projection không quay lùi khỏi v9. |
-| T06 | Deleted v10 rồi Update v9 tới muộn | Tombstone/high-watermark chặn phục hồi dữ liệu. |
-| T07 | Cache miss v7, commit v8 + invalidate, refill v7 | Chính sách CAS/version/TTL ngăn hoặc giới hạn stale đúng cam kết. |
-| T08 | Search index down/429, broker vẫn nhận | Retry/backoff, DLQ, backfill; API cốt lõi không bị hỏng do search. |
-| T09 | Reindex chạy khi có cập nhật | Snapshot + replay không bỏ hoặc ghi đè version mới. |
-| T10 | Đối tác timeout sau khi đã commit hóa đơn | Retry cùng key hoặc reconcile; không tạo hai hóa đơn. |
-| T11 | Webhook giả chữ ký/replay/cross-tenant | Bị từ chối/dedupe; không mutate order. |
-| T12 | Người dùng POST với If-Match cũ | **412** và không phát outbox. |
-| T13 | Cùng order, hai tenant/actor khác quyền | Cache/search/GET không lộ dữ liệu hoặc status nhạy cảm. |
+| T01 | Order update succeeds | **Order + outbox commit in same transaction**; version increments once |
+| T02 | Outbox INSERT fails after UPDATE | **Full transaction rollback**; no updated order without outbox |
+| T03 | DB commits, publisher dies before broker send | Outbox stays pending; replacement worker publishes it |
+| T04 | Broker ACKs, worker dies before `markPublished` | Event redelivered, consumer **never applies side effect twice** |
+| T05 | Consumer receives v9, v8, v8, v7 | Projection never regresses below v9 |
+| T06 | Deleted v10, then late Update v9 arrives | Tombstone/high-watermark prevents resurrection |
+| T07 | Cache miss v7, commit v8 + invalidate, v7 refill | CAS/version/TTL policy prevents or bounds staleness per contract |
+| T08 | Search index down/429 while broker accepts | Retry/backoff, DLQ, backfill; core API unaffected by search |
+| T09 | Reindex runs alongside concurrent updates | Snapshot + replay neither drops nor overwrites newer versions |
+| T10 | Partner times out after committing invoice | Retry with same key or reconcile; never creates two invoices |
+| T11 | Forged/replayed/cross-tenant webhook | Rejected/deduplicated; order untouched |
+| T12 | Client sends stale `If-Match` | **412** and no outbox event emitted |
+| T13 | Same order, two tenants/actors with different roles | Cache/search/GET never leaks unauthorized data or status |
 
-### 12.1. Một integration test cho atomic update + outbox
+### 12.1. Integration Test for Atomic Update + Outbox
 
-Với **Spring Boot**, **JdbcTemplate** và DB test cô lập (ví dụ PostgreSQL qua Testcontainers), sau khi cấu hình repository thật:
+Using **Spring Boot**, **`JdbcTemplate`**, and an isolated test DB (e.g., PostgreSQL via Testcontainers) with real repositories configured:
 
 ~~~java
 import java.util.UUID;
@@ -594,32 +594,32 @@ class OrderOutboxIT {
 }
 ~~~
 
-Đây là **test mẫu**: cần datasource/transaction manager, implementation OutboxRepository ghi cùng transaction, fixture database riêng và cleanup của test suite. Test này kiểm success path; **T02 phải chủ động gây lỗi INSERT outbox và xác nhận UPDATE rollback**, T04/T05 cần thử duplicate/out-of-order và các test đối tác cần fake server điều khiển ACK/timeout. Đừng bọc toàn bộ test bằng test-level transaction rollback nếu mục đích là chứng minh hành vi **commit thật và publish sau commit**.
+This is a **sample test**: configure the datasource/transaction manager, an `OutboxRepository` writing inside the same transaction, isolated DB fixtures, and suite cleanup. This checks the success path; **T02 must actively force an outbox INSERT failure and assert the UPDATE rolled back**, T04/T05 must inject duplicates and out-of-order events, and partner tests need a controllable fake server simulating ACKs and timeouts. Do not wrap the whole test in a test-level rollback transaction when proving **real commits and post-commit publishing**.
 
-### 12.2. Contract test HTTP và bảo mật
+### 12.2. HTTP and Security Contract Tests
 
-Với **MockMvc hoặc WebTestClient**, kiểm **PATCH + If-Match → 200/412**, response ETag, JSON/Problem Details, authorization theo tenant và service chỉ gọi khi được phép. Trên test tích hợp end-to-end, tách **GET trực tiếp** với **GET search** để kiểm đúng freshness contract. Dùng fake broker/partner có khả năng gửi duplicate, đảo thứ tự, delay và timeout; chỉ có unit test một hàm mapper **không đủ chứng minh eventual consistency**.
+With **MockMvc or WebTestClient**, test **PATCH + `If-Match` → 200/412**, response ETag, JSON/Problem Details, tenant authorization, and that the service runs only when permitted. In end-to-end integration tests, test **direct GET** separately from **search GET** to verify freshness contracts. Use fake brokers/partners capable of duplicates, reordering, delays, and timeouts; unit-testing a mapper alone **never proves eventual consistency**.
 
-## 13. Bài tập: đơn PAID nhưng search vẫn CREATED
+## 13. Exercise: Order Is PAID Yet Search Still Shows CREATED
 
-**Tình huống:** DB đã commit order v8 PAID lúc 10:00; outbox có event e8. Redis còn v7; search index hiện v7. Broker phân phối e8 hai lần, rồi nhận muộn e7. Một cuộc gọi tạo invoice tới đối tác timeout, nhưng dashboard đối tác báo đã có invoice với externalRequestId e8.
+**Scenario:** The DB committed order v8 `PAID` at 10:00; outbox holds event e8. Redis still holds v7; the search index shows v7. The broker delivers e8 twice and then delivers e7 late. A partner invoice creation call timed out, though the partner dashboard shows an invoice already exists for `externalRequestId` e8.
 
-**Yêu cầu:** (1) Khi nào PATCH nên trả 200 hay 202? (2) Làm sao bảo đảm DB commit không mất e8? (3) Consumer/search xử lý chuỗi e8,e8,e7 thế nào? (4) Kể một race làm cache quay lại v7 sau khi invalidate và cách ngăn. (5) Có nên POST invoice lần nữa với key mới? (6) Đề xuất năm chỉ số giám sát và bốn test lỗi. (7) Khi nào nên sửa index bằng reindex + CDC replay thay vì sửa thủ công một document?
+**Tasks:** (1) When should PATCH return 200 vs 202? (2) How do you ensure DB commit never loses e8? (3) How do consumers/search handle the sequence e8, e8, e7? (4) Name one race that reverts the cache to v7 after invalidation and how to prevent it. (5) Should you POST the invoice again with a new key? (6) Propose five monitoring metrics and four failure tests. (7) When should you fix the index with reindex + CDC replay instead of patching one document manually?
 
-**Hướng giải:** PATCH trả **200/204 khi DB+outbox đã commit**; 202 nếu chỉ mới queue nghiệp vụ. Outbox trong cùng transaction và publisher retry sau commit. Search apply **v8**, bỏ duplicate e8 và e7 cũ, giữ tombstone/version cho delete. Cache-aside có thể refill v7 sau invalidation, xử lý bằng version/CAS, read-through có nguồn xác minh hoặc TTL theo freshness contract. **Không tạo invoice lần hai với key mới**; đối soát theo externalRequestId/idempotency key cũ và cập nhật trạng thái. Theo dõi outbox age, consumer lag, search apply latency, cache stale rate, integration pending age/DLQ. Reindex + replay khi drift hàng loạt hoặc mapping sai, tránh sửa lẻ thiếu lịch sử.
+**Solution Outline:** PATCH returns **200/204 once DB+outbox commit**; 202 only when merely queuing an async command. Write the outbox in the same transaction and retry publishing post-commit. Search applies **v8**, ignores duplicate e8 and stale e7, and tracks tombstones/versions for deletes. Cache-aside can refill v7 after invalidation; prevent with version/CAS, verified read-through, or contract-aligned TTLs. **Never create a second invoice with a new key**; reconcile using the original `externalRequestId`/idempotency key and update status. Monitor outbox age, consumer lag, search apply latency, cache stale rate, and integration pending age/DLQ. Reindex + replay on widespread drift or mapping changes rather than ad-hoc manual patches lacking history.
 
-## 14. Checklist phát hành
+## 14. Release Checklist
 
-- [ ] Có **source of truth** và freshness contract riêng cho GET trực tiếp, cache, search, hệ thống ngoài.
-- [ ] Commit DB + outbox **cùng transaction**; không gọi broker/HTTP network trong DB transaction.
-- [ ] Publisher có lease/ACK/retry/backoff/DLQ/retention; consumer chịu được duplicate.
-- [ ] Event có **eventId, aggregateId, tenantId, aggregateVersion, schemaVersion** và chỉ dữ liệu cần thiết.
-- [ ] Consumer áp monotonic version, hiểu snapshot/delta và **tombstone/deletion**.
-- [ ] Cache keys/TTL/permissions an toàn, xử lý stale refill và HTTP validators đúng semantics.
-- [ ] Search index có id ổn định, version ordering, rebuild snapshot + CDC replay và tenant controls.
-- [ ] Đối tác có stable idempotency key, trạng thái tích hợp, webhook verification và reconciliation.
-- [ ] PATCH/POST trả status theo **commit nghiệp vụ**, không đánh đồng với projection lag.
-- [ ] Đo outbox age, projection lag, external pending age, drift; diễn tập crash/replay.
-- [ ] Test duplicate, out-of-order, stale cache, delete, partner timeout, rollback và cross-tenant.
+- [ ] Defined **source of truth** and distinct freshness contracts for direct GETs, caches, search, and external systems.
+- [ ] DB + outbox commit **in the same transaction**; zero broker or HTTP calls inside DB transactions.
+- [ ] Publisher enforces leases, ACKs, retries, backoff, DLQs, and retention; consumers tolerate duplicates.
+- [ ] Events include **`eventId`, `aggregateId`, `tenantId`, `aggregateVersion`, `schemaVersion`** and minimal necessary payload.
+- [ ] Consumers enforce monotonic versions, handle snapshots vs deltas, and respect **tombstones/deletions**.
+- [ ] Cache keys, TTLs, and permissions are safe, handling stale refills and HTTP validators properly.
+- [ ] Search indices use stable IDs, version ordering, snapshot + CDC-replay rebuilds, and tenant scoping.
+- [ ] Partner integrations use stable idempotency keys, integration states, webhook verification, and reconciliation.
+- [ ] PATCH/POST return statuses reflecting **business commits**, not conflated with projection lag.
+- [ ] Measure outbox age, projection lag, external pending age, and drift; drill crash/replay recovery.
+- [ ] Test duplicates, out-of-order events, stale caches, deletes, partner timeouts, rollbacks, and cross-tenant isolation.
 
-**Kết luận:** nhất quán nghiệp vụ khi đồng bộ cache, search và hệ thống ngoài không đến từ việc “gọi cập nhật ở cả bốn nơi”. Thiết kế bền vững bắt đầu bằng **nguồn sự thật và transaction rõ**, ghi outbox cùng commit, phát sự kiện có thể retry, consumer **idempotent và có version guard**, cache/search có chính sách độ mới phù hợp, đối tác có idempotency/reconciliation, và các tình huống lỗi đều được kiểm thử. REST API phải nói chính xác **điều gì đã commit** và **điều gì còn đang được đồng bộ**.
+**Conclusion:** Business consistency across caches, search, and external systems does not come from "calling update in all four places." Resilient design starts with a clear **source of truth and transaction boundary**, records an outbox on commit, emits retryable events, builds **idempotent consumers with version guards**, applies appropriate freshness rules to caches and search, uses idempotency and reconciliation with partners, and tests every failure window. REST APIs must state accurately **what has committed** and **what is still converging**.

@@ -1,45 +1,45 @@
-# Định tuyến theo tenant và giới hạn của việc tạo quá nhiều queue trong RabbitMQ
+# Tenant-Based Routing and Limits of Creating Too Many Queues in RabbitMQ
 
-## 1. Bài toán multi-tenant: đúng người nhận nhưng không làm broker quá tải
+## 1. The Multi-Tenant Problem: Reaching the Right Recipient Without Overloading the Broker
 
-Một nền tảng SaaS có hàng nghìn **tenant** (khách hàng/tổ chức) cùng sử dụng dịch vụ. Tenant `acme` gửi yêu cầu tạo đơn hàng, tenant `nova` phát sự kiện thanh toán, tenant `orbit` cần nhận thông báo. Publisher và consumer có thể cùng chạy trong một cụm RabbitMQ, nhưng phải giải quyết hai yêu cầu:
+A SaaS platform has thousands of **tenants** (customers/organizations) sharing the same service. Tenant `acme` sends order-creation requests, tenant `nova` emits payment events, and tenant `orbit` needs to receive notifications. Publishers and consumers can run within the same RabbitMQ cluster, yet two requirements must be solved:
 
-1. **Định tuyến đúng:** message thuộc tenant nào phải được đưa đến đúng luồng xử lý, tránh lộ hoặc xử lý nhầm dữ liệu của tenant khác.
-2. **Mở rộng có kiểm soát:** số lượng exchange, queue, binding, consumer và replica không được tăng vô hạn theo lượng tenant.
+1. **Accurate routing:** messages belonging to a tenant must reach the right processing stream, avoiding leaking or misprocessing another tenant's data.
+2. **Bounded scaling:** the number of exchanges, queues, bindings, consumers, and replicas must not grow unboundedly with tenant count.
 
-Giải pháp tưởng như đơn giản là tạo **mỗi tenant một queue**. Với vài tenant, cách này trực quan. Khi có hàng chục nghìn tenant, nó có thể tạo quá nhiều tài nguyên topology và gây khó khăn cho việc khai báo, giám sát, phục hồi node và vận hành cluster.
+The seemingly simple solution is creating **one queue per tenant**. For a handful of tenants, this is intuitive. With tens of thousands of tenants, it can create too many topology resources and complicate declaration, monitoring, node recovery, and cluster operations.
 
-Trong chương **Topology và định tuyến**, bài này hướng dẫn lựa chọn kiến trúc thay vì áp dụng một công thức duy nhất. Ví dụ tập trung vào RabbitMQ AMQP 0-9-1 cùng Java Client và Spring AMQP, rồi liên hệ đến publisher confirms, consumer acknowledgements, dead-letter/retry, quorum queue, bảo mật, giới hạn tải và vận hành.
+Within the **Topology and Routing** chapter, this lesson guides architectural selection rather than forcing a single formula. Examples focus on RabbitMQ AMQP 0-9-1 with Java Client and Spring AMQP, then connect to publisher confirms, consumer acknowledgements, dead-letter/retry, quorum queues, security, load limits, and operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Phân biệt **tenant identity**, **routing key**, **binding**, **vhost** và **queue**.
-- So sánh queue riêng cho từng tenant, queue dùng chung và **shard/bucket queues** cố định.
-- Ước lượng số queue, binding, consumer, connection và quorum replica cần quản lý.
-- Hiểu vì sao **routing không phải security boundary**, cách bảo vệ dữ liệu khi dùng chung queue.
-- Xây dựng ví dụ publish/consume Java/Spring AMQP có tenant ID được xác thực.
-- Thực hành, theo dõi và di chuyển topology an toàn khi lượng tenant tăng.
+- Distinguish **tenant identity**, **routing key**, **binding**, **vhost**, and **queue**.
+- Compare dedicated queues per tenant, shared queues, and fixed **shard/bucket queues**.
+- Estimate the number of queues, bindings, consumers, connections, and quorum replicas to manage.
+- Understand why **routing is not a security boundary**, and how to protect data when sharing queues.
+- Build Java/Spring AMQP publish/consume examples using authenticated tenant IDs.
+- Practice, monitor, and migrate topology safely as tenant count grows.
 
-## 2. Những thành phần tham gia định tuyến theo tenant
+## 2. Components Involved in Tenant-Based Routing
 
-Trong RabbitMQ, publisher không “gửi trực tiếp cho tenant” theo một API bảo mật riêng. Nó gửi message tới **exchange** với một **routing key**; exchange dùng binding để chọn queue. Tenant ID là dữ liệu nghiệp vụ mà ứng dụng phải xác thực và kiểm soát.
+In RabbitMQ, a publisher does not "send directly to a tenant" via a dedicated security API. It sends messages to an **exchange** with a **routing key**; the exchange uses bindings to pick queues. Tenant ID is business data that the application must authenticate and enforce.
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 |---|---|---|
-| Tenant identity | `acme` | Danh tính tổ chức do hệ thống xác thực/quản lý cấp, không tin dữ liệu client tự khai nếu chưa kiểm tra. |
-| Vhost | `/saas` hoặc vhost riêng | Không gian tên topology và quyền truy cập của RabbitMQ. |
-| Exchange | `saas.orders.events` | Điểm publisher gửi message; loại direct/topic/fanout quyết định quy tắc routing. |
-| Routing key | `tenants.acme.orders.created` | Khóa do publisher đưa vào **mỗi lần publish**. |
-| Binding | `tenants.acme.orders.*` | Quy tắc định tuyến từ exchange tới một queue trên topic exchange. |
-| Queue | `saas.acme.orders.q` | Tài nguyên lưu và giao message cho consumer. |
-| Message header/body | `tenantId=acme`, `eventId=...` | Dữ liệu để consumer kiểm chứng tính đúng và thực thi chính sách nghiệp vụ. |
-| Consumer | Order processor | Nhận message từ queue, thực hiện nghiệp vụ, ack/nack. |
+| Tenant identity | `acme` | Organization identity issued by authentication/management, never trusting unverified client-supplied strings. |
+| Vhost | `/saas` or dedicated vhost | Topology namespace and RabbitMQ access-permission boundary. |
+| Exchange | `saas.orders.events` | Entry point where publishers send messages; direct/topic/fanout determines routing rules. |
+| Routing key | `tenants.acme.orders.created` | Key supplied by the publisher on **each publish**. |
+| Binding | `tenants.acme.orders.*` | Routing rule from an exchange to a queue on a topic exchange. |
+| Queue | `saas.acme.orders.q` | Resource storing and delivering messages to consumers. |
+| Message header/body | `tenantId=acme`, `eventId=...` | Data for consumers to verify correctness and enforce business policies. |
+| Consumer | Order processor | Reads messages from queues, executes business logic, ACKs/NACKs. |
 
-**Một tenant có thể có nhiều queue, và một queue có thể chứa message của nhiều tenant** nếu kiến trúc cho phép. Tên queue không tự xác lập quyền sở hữu tenant. Cùng tên queue ở hai vhost khác nhau là hai tài nguyên khác nhau, nhưng các vhost trên cùng cluster vẫn chia sẻ nhiều tài nguyên hạ tầng.
+**One tenant can have multiple queues, and one queue can hold messages for multiple tenants** if the architecture permits. A queue name does not establish tenant ownership on its own. The same queue name in two different vhosts refers to two distinct resources, though vhosts on the same cluster still share many underlying infrastructure resources.
 
-### 2.1. Quy ước routing key dễ bảo trì
+### 2.1. Maintainable Routing Key Convention
 
-Ví dụ dùng **topic exchange**:
+Example using a **topic exchange**:
 
 ```text
 tenants.<tenantKey>.<domain>.<event>
@@ -50,24 +50,24 @@ tenants.nova.orders.created
 tenants.nova.billing.paid
 ```
 
-Binding `tenants.acme.orders.*` khớp hai khóa `tenants.acme.orders.created` và `tenants.acme.orders.cancelled`, **không** khớp `tenants.nova.orders.created`.
+Binding `tenants.acme.orders.*` matches `tenants.acme.orders.created` and `tenants.acme.orders.cancelled`, and does **not** match `tenants.nova.orders.created`.
 
-Trong topic exchange, dấu `*` khớp **đúng một từ**, còn `#` khớp **không hoặc nhiều từ**, với dấu chấm là ký tự phân cách từ. Nếu tenant ID có dấu chấm, dấu cách, dấu `*` hoặc `#`, đừng nối trực tiếp dữ liệu đó thành routing key. Hãy chuyển tenant ID được xác thực sang **tenant key chuẩn hóa** có một segment ổn định; lưu mapping này ở hệ thống quản lý tenant.
+In a topic exchange, `*` matches **exactly one word** and `#` matches **zero or more words**, with dots separating words. If a tenant ID contains dots, spaces, `*`, or `#`, never concatenate that raw string into a routing key. Map the authenticated tenant ID to a **normalized tenant key** forming one stable segment; store this mapping in the tenant management system.
 
 ```mermaid
 flowchart LR
-    P["Ứng dụng publisher<br/>Tenant đã xác thực"] -->|"tenants.acme.orders.created"| X{"Topic exchange<br/>saas.orders.events"}
+    P["Publisher app<br/>Authenticated tenant"] -->|"tenants.acme.orders.created"| X{"Topic exchange<br/>saas.orders.events"}
     X -->|"tenants.acme.orders.*"| A[("saas.acme.orders.q")]
     X -->|"tenants.nova.orders.*"| N[("saas.nova.orders.q")]
     A --> AC["Acme consumer"]
     N --> NC["Nova consumer"]
 ```
 
-Sơ đồ là **định tuyến**, chưa chứng minh ứng dụng hay người dùng bị ngăn đọc queue tenant khác. Bảo mật phải được thiết kế riêng ở lớp xác thực, phân quyền RabbitMQ, bảo vệ dữ liệu và xử lý nghiệp vụ.
+The diagram shows **routing**; it does not prove an application or user is prevented from reading another tenant's queue. Security must be designed separately in authentication, RabbitMQ authorization, data protection, and business logic.
 
-### 2.2. Không nhầm tenant ID trong payload với routing key
+### 2.2. Do Not Confuse Payload Tenant ID with Routing Key
 
-Giả sử message có body:
+Suppose a message has body:
 
 ```json
 {
@@ -78,11 +78,11 @@ Giả sử message có body:
 }
 ```
 
-Nếu publisher gửi body này với routing key `tenants.nova.orders.created`, **RabbitMQ topic exchange vẫn route theo routing key của lệnh publish**, không tự đọc trường `tenantId` để sửa sai. Consumer hoặc middleware phải phát hiện sự không nhất quán; tốt hơn, publisher chỉ tạo key từ **tenant context đã xác thực** và kiểm tra tenant ID trong payload tương ứng.
+If a publisher sends this body with routing key `tenants.nova.orders.created`, **the RabbitMQ topic exchange still routes by the publish command's routing key**, without inspecting the `tenantId` field to correct the mistake. Consumers or middleware must detect the inconsistency; better yet, publishers should derive the key solely from an **authenticated tenant context** and validate the payload's tenant ID against it.
 
-## 3. Ba mô hình topology phổ biến
+## 3. Three Common Topology Patterns
 
-### 3.1. Mô hình A — Một hoặc nhiều queue riêng cho mỗi tenant
+### 3.1. Pattern A — One or More Dedicated Queues Per Tenant
 
 ```text
 Exchange: saas.orders.events (topic)
@@ -91,13 +91,13 @@ Exchange: saas.orders.events (topic)
     tenants.orbit.orders.* -> saas.orbit.orders.q
 ```
 
-**Ưu điểm:** backlog và consumer theo từng tenant dễ nhận diện; có thể đặt prefetch, queue length, TTL/DLX và tốc độ xử lý khác nhau; dễ cô lập retry và dọn tài nguyên của một tenant mà không tác động trực tiếp tới queue tenant khác.
+**Pros:** per-tenant backlog and consumers are easy to see; prefetch, queue length, TTL/DLX, and processing rate can be tuned separately; easy to isolate retries and clean up one tenant's resources without directly impacting other tenants' queues.
 
-**Nhược điểm:** số queue/binding tăng theo tenant; nếu mỗi queue có consumer riêng thì số consumer/channel cũng tăng. Quorum queue tạo thêm chi phí replica, disk và Raft; các thao tác declare, policy, theo dõi alarm, backup/restore và khôi phục node có thể phức tạp hơn khi topology cực lớn.
+**Cons:** queue/binding count grows linearly with tenants; if each queue has its own consumers, consumer/channel counts also rise. Quorum queues add replica, disk, and Raft overhead; declares, policies, alarm monitoring, backup/restore, and node recovery become harder at extreme topology scale.
 
-**Thích hợp:** ít tenant; tenant VIP có SLA riêng; tenant có lượng traffic đáng kể; hoặc bài toán cần tách backlog ở mức queue vì yêu cầu vận hành/tuân thủ rõ ràng.
+**Best suited for:** few tenants; VIP tenants with dedicated SLAs; high-traffic tenants; or workloads needing queue-level backlog separation for clear operational/compliance reasons.
 
-### 3.2. Mô hình B — Queue dùng chung cho nhiều tenant
+### 3.2. Pattern B — Shared Queue Across Multiple Tenants
 
 ```text
 Exchange: saas.orders.events (topic)
@@ -105,28 +105,28 @@ Exchange: saas.orders.events (topic)
     tenants.*.orders.cancelled -> saas.orders.shared.q
 ```
 
-Nhiều tenant gửi event vào một queue; consumer đọc message và dùng **tenantId đáng tin cậy** để gọi đúng cơ sở dữ liệu, schema, tenant context và chính sách nghiệp vụ.
+Multiple tenants send events into one queue; consumers read messages and use the **trusted `tenantId`** to target the right database, schema, tenant context, and business policy.
 
-**Ưu điểm:** ít queue và binding; dễ điều chỉnh quy mô một nhóm consumer theo tổng tải; đơn giản hóa topology cho hàng nghìn tenant ít traffic.
+**Pros:** very few queues and bindings; easy to scale a single consumer pool to total load; simplifies topology for thousands of low-traffic tenants.
 
-**Nhược điểm:** một tenant phát quá nhiều có thể gây **noisy neighbor**: chiếm phần lớn queue/consumer, tăng latency cho tenant khác. Queue-level TTL, max length, dead-letter và prefetch áp dụng cho **queue chung**, không tự tạo hạn mức công bằng cho từng tenant. Một thao tác purge/delete sai ảnh hưởng tất cả tenant có dữ liệu trong queue.
+**Cons:** one high-volume tenant can cause **noisy neighbor** effects: hogging queue space/consumers and raising latency for others. Queue-level TTL, max length, dead-lettering, and prefetch apply to the **shared queue**, rather than enforcing per-tenant fairness quotas. An accidental purge/delete impacts all tenants with data in the queue.
 
-**Thích hợp:** nhiều tenant lưu lượng nhỏ hoặc trung bình, cùng chính sách giữ dữ liệu và xử lý; có thể chấp nhận chia sẻ backlog nhưng có **rate limiting, xác thực context và giám sát công bằng** ở ứng dụng.
+**Best suited for:** many low-to-medium traffic tenants sharing retention and processing policies; acceptable to share backlogs provided the app enforces **rate limiting, context validation, and fairness monitoring**.
 
-### 3.3. Mô hình C — Chia tenant vào số shard queue cố định
+### 3.3. Pattern C — Partitioning Tenants Across a Fixed Number of Shard Queues
 
-Thay vì mỗi tenant một queue, ứng dụng ánh xạ tenant vào một trong **N shard**. Ví dụ N = 4:
+Instead of one queue per tenant, the application maps each tenant to one of **N shards**. For example, N = 4:
 
 ```text
 tenant acme  -> shard 0 -> saas.orders.shard.0.q
 tenant nova  -> shard 3 -> saas.orders.shard.3.q
 tenant orbit -> shard 1 -> saas.orders.shard.1.q
-... 
+...
 ```
 
 ```mermaid
 flowchart LR
-    P["Publisher<br/>tenant context"] --> H["Ánh xạ shard<br/>stable hash / registry"]
+    P["Publisher<br/>tenant context"] --> H["Shard mapper<br/>stable hash / registry"]
     H -->|"shard.0.orders"| X{"Direct exchange<br/>saas.orders.sharded"}
     H -->|"shard.1.orders"| X
     H -->|"shard.2.orders"| X
@@ -137,109 +137,109 @@ flowchart LR
     X --> S3[("shard.3.q")]
 ```
 
-Ở cách này, topology chỉ cần khoảng **N queue + N binding** cho một nhóm sự kiện nếu publisher chọn shard và xuất routing key `shard.<n>.orders`. Cần mang tenant ID được xác thực trong payload/header và consumer **luôn kiểm tra** tenant context trước khi xử lý. Shard queue vẫn có thể bị noisy neighbor nội bộ; nhưng nó hạn chế phạm vi ảnh hưởng so với **một queue cho mọi tenant**.
+With this approach, the topology needs only about **N queues + N bindings** for an event group when publishers pick the shard and emit routing key `shard.<n>.orders`. Authenticated tenant IDs must travel in payload/headers, and consumers **must always verify** tenant context before processing. Shard queues can still suffer intra-shard noisy neighbors, but they contain the blast radius compared to **one queue for all tenants**.
 
-**Chú ý quan trọng:** không đổi tùy tiện N hoặc hàm hash khi đã có message tồn đọng. Cùng một tenant có thể bị đưa sang shard khác trong lúc migration, khiến **thứ tự xử lý theo tenant** thay đổi và buộc ứng dụng xử lý trùng. Dùng thuật toán mapping được phiên bản hóa, registry hoặc quy trình rebalancing có kế hoạch.
+**Important note:** never arbitrarily change N or the hash function while messages remain in flight. The same tenant could map to a different shard during migration, altering **per-tenant processing order** and forcing duplicate handling. Use versioned mapping algorithms, a registry, or a planned rebalancing workflow.
 
-### 3.4. So sánh ba lựa chọn
+### 3.4. Comparing the Three Options
 
-| Tiêu chí | Queue/tenant | Một shared queue | N shard queues |
+| Criterion | Queue/tenant | One shared queue | N shard queues |
 |---|---|---|---|
-| Số queue khi có T tenant | T × số loại queue mỗi tenant | Gần như hằng số theo workload | N × số loại queue |
-| Quan sát backlog từng tenant | Trực tiếp tại queue | Cần metric ở ứng dụng | Cần metric theo tenant trong mỗi shard |
-| Cô lập consumer congestion | Tốt hơn ở mức queue | Thấp | Trung bình, mỗi shard cô lập với shard khác |
-| Giới hạn queue length/TTL từng tenant | Có thể cấu hình riêng | Không có giới hạn tự nhiên từng tenant | Thường áp dụng theo shard |
-| Chi phí tài nguyên broker | Lớn nếu tenant rất nhiều | Nhỏ nhất theo số queue | Có giới hạn theo N |
-| Đọc lại history sau ack | Không | Không | Không |
-| Rủi ro tenant sai khi lập trình | Vẫn cần kiểm soát | Cao nếu thiếu tenant validation | Vẫn cần tenant validation |
-| Migration khi lượng tenant tăng | Di chuyển queue/consumer | Tách workload, thay routing | Rebalance mapping và xử lý in-flight |
+| Queue count for T tenants | T × queue types per tenant | Nearly constant per workload | N × queue types |
+| Observing per-tenant backlog | Directly on the queue | Needs app-level metrics | Needs per-tenant metrics inside each shard |
+| Isolating consumer congestion | Better at queue level | Low | Medium, shards isolated from each other |
+| Per-tenant queue length/TTL limits | Configurable per queue | No natural per-tenant limit | Usually applied per shard |
+| Broker resource cost | High if tenant count is large | Lowest by queue count | Bounded by N |
+| Re-reading history after ACK | No | No | No |
+| Risk of wrong-tenant bugs in code | Still requires validation | High without tenant validation | Still requires tenant validation |
+| Migration as tenants grow | Move queues/consumers | Split workloads, change routing | Rebalance mapping and handle in-flight messages |
 
-Nếu cần **replay lịch sử** theo tenant sau khi consumer hoàn tất, hãy xem xét **stream** với retention/offset và thiết kế partition phù hợp; queue dùng chung hoặc queue theo tenant vẫn không biến thành event log có thể replay sau ack.
+If **historical replay** per tenant after consumer completion is required, evaluate **streams** with retention/offsets and appropriate partition design; neither shared queues nor per-tenant queues turn into replayable event logs after ACK.
 
-## 4. Vì sao tạo quá nhiều queue có thể trở thành vấn đề?
+## 4. Why Creating Too Many Queues Becomes a Problem
 
-Queue không chỉ là một chuỗi tên trong RabbitMQ. Một queue có metadata, trạng thái ready/unacked, lịch sử lưu trữ, tiến trình quản lý và quan hệ binding; tùy loại queue, còn có leader, replica và replication log.
+A queue is not just a string name in RabbitMQ. Each queue carries metadata, ready/unacked state, storage history, management processes, and binding relationships; depending on queue type, it also involves leaders, replicas, and replication logs.
 
-### 4.1. Ước lượng số lượng tài nguyên
+### 4.1. Estimating Resource Counts
 
-Giả sử một nền tảng có **2.000 tenant**, mỗi tenant được tạo:
+Suppose a platform has **2,000 tenants**, and each tenant gets:
 
-- 1 queue nhận event nghiệp vụ;
-- 1 queue retry;
+- 1 queue for business events;
+- 1 retry queue;
 - 1 dead-letter queue.
 
-Khi đó:
+Then:
 
 ```text
-Số queue ≈ 2.000 tenant × 3 queue/tenant = 6.000 queue
+Queue count ≈ 2,000 tenants × 3 queues/tenant = 6,000 queues
 ```
 
-Nếu **mỗi queue chính** là quorum queue có 3 replica, riêng 2.000 queue chính đã tương ứng khoảng **6.000 vị trí replica** trên các node. Nếu tất cả 6.000 queue đều quorum 3 replica, mức ước lượng lý thuyết là **18.000 vị trí replica**, chưa tính exchange, binding, consumer, channel, index, metadata, tải Raft và dữ liệu message.
+If **each primary queue** is a 3-replica quorum queue, the 2,000 primary queues alone correspond to roughly **6,000 replica placements** across nodes. If all 6,000 queues are 3-replica quorum queues, the theoretical placement count is **18,000 replicas**, before counting exchanges, bindings, consumers, channels, indices, metadata, Raft load, and message data.
 
-Con số replica không phải lượng tiến trình hay mức RAM chính xác; chi phí phụ thuộc RabbitMQ version, cấu hình, kiểu queue và workload. Nhưng nó cho thấy **queue count có thể trở thành yếu tố chi phối thiết kế** ngay cả khi mỗi tenant phát rất ít message.
+Replica counts do not equal exact process counts or RAM figures; actual overhead depends on RabbitMQ version, configuration, queue type, and workload. Still, it shows **queue count can become a dominant design constraint** even when each tenant emits very few messages.
 
-### 4.2. Những nơi phát sinh chi phí
+### 4.2. Where Overhead Accumulates
 
-| Tài nguyên | Vì sao số lượng lớn gây tác động? | Hậu quả có thể quan sát |
+| Resource | Why high counts create impact | Observable consequences |
 |---|---|---|
-| Queue metadata và runtime | Mỗi queue cần được quản lý trong broker | Tăng memory/CPU và độ phức tạp topology |
-| Binding | Nhiều quy tắc cần lưu, quản lý và đối chiếu | Khó kiểm tra routing, thao tác declare/bind chậm hoặc tốn tài nguyên |
-| Quorum queue members | Replication log, consensus, disk/network | Khôi phục node và cluster membership tốn thời gian hơn |
-| Consumer, channel, connection | Listener/connection dùng broker resources và thread phía ứng dụng | Channel/consumer tăng mạnh, nhiều kết nối bị churn |
-| Metrics và Management UI | Nhiều series/đối tượng cần thu thập, hiển thị | Dashboard chậm, cardinality cao, alert khó vận hành |
-| Policy/permissions | Cấu hình và vòng đời nhiều tenant | Rủi ro nhầm tenant, xóa sai queue, cấp quyền quá rộng |
-| Backlog và retry/DLQ | Tồn đọng phân tán trên rất nhiều queue | Khó đánh giá tổng nợ xử lý và lập kế hoạch capacity |
+| Queue metadata and runtime | Each queue must be managed inside the broker | Higher memory/CPU usage and topology complexity |
+| Bindings | Many rules to store, manage, and evaluate | Harder routing inspection, slower or heavier declare/bind operations |
+| Quorum queue members | Replication logs, consensus, disk/network | Slower node recovery and cluster membership changes |
+| Consumers, channels, connections | Listeners/connections consume broker resources and app threads | Spike in channels/consumers, connection churn |
+| Metrics and Management UI | Many series/objects to collect and render | Sluggish dashboards, high cardinality, hard-to-operate alerts |
+| Policies/permissions | Lifecycle and config across many tenants | Risk of tenant mix-ups, deleting wrong queues, overly broad permissions |
+| Backlog and retry/DLQ | Backlogs scattered across thousands of queues | Hard to assess total processing debt and plan capacity |
 
-**Không có một ngưỡng “tối đa X queue” dùng chung cho mọi RabbitMQ cluster.** Số queue chịu được phụ thuộc loại queue, replica, message rate/size, số consumer, metrics, disk, CPU, node count và cấu hình. Cần đo bằng benchmark và vận hành thử với quy mô/traffic gần thực tế, không suy luận từ bài lab vài queue.
+**There is no universal "max X queues" threshold for every RabbitMQ cluster.** Sustainable queue counts depend on queue type, replicas, message rate/size, consumer count, metrics, disk, CPU, node count, and configuration. Benchmark and test at near-production scale/traffic rather than extrapolating from a small lab.
 
-### 4.3. Lỗi thường gặp: mỗi tenant × mọi loại event × mọi phiên bản
+### 4.3. Common Mistake: Every Tenant × Every Event Type × Every Version
 
-Nếu tạo queue riêng cho từng **tenant**, **domain**, **event type** và **retry tier**, số queue có thể tăng theo tích các chiều. Ví dụ:
+Creating separate queues per **tenant**, **domain**, **event type**, and **retry tier** multiplies queue count across dimensions. For example:
 
 ```text
-T=5.000 tenants, D=4 domains, R=3 loại queue/đường xử lý
-Q ≈ T × D × R = 60.000 queues
+T=5,000 tenants, D=4 domains, R=3 queue/path types
+Q ≈ T × D × R = 60,000 queues
 ```
 
-Thêm một queue lỗi/retry cho mỗi queue chính có thể làm số lượng tăng tiếp. Hãy kiểm tra liệu một tenant có thật sự cần **queue riêng cho từng event type** hay một queue theo domain kèm routing/filter hợp lệ đã đủ.
+Adding error/retry queues per main queue pushes counts even higher. Verify whether a tenant truly needs a **dedicated queue per event type**, or whether one domain queue with valid routing/filtering suffices.
 
-## 5. Định tuyến đúng không đồng nghĩa cô lập bảo mật
+## 5. Accurate Routing Does Not Equal Security Isolation
 
-### 5.1. Routing key không phải quyền truy cập
+### 5.1. Routing Keys Are Not Access Controls
 
-Một consumer có quyền `read` trên queue chứa nhiều tenant có thể nhận message của **mọi tenant nằm trong queue ấy**. RabbitMQ không tự lọc message theo tenant ID của người đang dùng ứng dụng SaaS. Tương tự, nếu một publisher có quyền gửi vào một exchange chung và không bị giới hạn routing key, nó có thể thử gửi message mang key của tenant khác.
+A consumer with `read` permission on a multi-tenant queue can read messages from **any tenant in that queue**. RabbitMQ does not filter messages by the SaaS user's tenant ID automatically. Likewise, if a publisher has write access to a shared exchange without routing key restrictions, it can attempt to send messages bearing another tenant's key.
 
-Không được dựa vào lập luận “queue này tên `acme` nên dữ liệu chỉ acme đọc được”. Phải trả lời:
+Never rely on the argument "this queue is named `acme`, so only acme can read the data". Answer:
 
-- **Ai đã xác thực tenant?** API gateway/service lấy tenant identity từ token/session/claims đã kiểm chứng hay từ một chuỗi người dùng tùy ý?
-- **Ai có quyền publish vào exchange?** Mỗi tenant có credential riêng hay chỉ có backend service tin cậy?
-- **Ai có quyền read queue?** Ứng dụng xử lý chung có thể đọc dữ liệu của tất cả tenant hay mỗi tenant có consumer riêng?
-- **Ai thực thi phân vùng dữ liệu downstream?** Sau khi lấy message, consumer có ngăn đọc/ghi nhầm database, bucket, schema hoặc endpoint của tenant khác không?
+- **Who authenticated the tenant?** Did the API gateway/service extract tenant identity from a verified token/session/claims or from an arbitrary user-supplied string?
+- **Who can publish to the exchange?** Does each tenant have separate credentials or only trusted backend services?
+- **Who can read the queue?** Does a shared processing app read all tenants' data or does each tenant run its own consumer?
+- **Who enforces downstream data partitioning?** After popping a message, does the consumer prevent reading/writing another tenant's database, bucket, schema, or endpoint?
 
-### 5.2. Ba mức ranh giới cô lập
+### 5.2. Three Isolation Tiers
 
-| Thiết kế | Ranh giới thực tế | Điều vẫn cần bảo vệ |
+| Design | Actual boundary | What still must be protected |
 |---|---|---|
-| **Vhost riêng cho tenant** | Tách namespace exchange/queue/binding và quyền RabbitMQ theo vhost | Các vhost trên cùng node/cluster vẫn chia sẻ CPU/RAM/đĩa; cần phân quyền user và quản trị tốt |
-| **Chung vhost, queue riêng** | Có thể cấp quyền tài nguyên theo tên/regex và tách backlog | Vhost vẫn chung; sai credential/regex hoặc publisher có quyền quá rộng vẫn nguy hiểm |
-| **Chung vhost, shared/shard queue** | Cô lập chủ yếu ở ứng dụng và chính sách xử lý dữ liệu | Consumer chung đọc nhiều tenant; phải kiểm tra tenant context, rate limit, idempotency và bảo vệ dữ liệu |
+| **Dedicated vhost per tenant** | Separates exchange/queue/binding namespaces and RabbitMQ permissions per vhost | Vhosts on the same node/cluster still share CPU/RAM/disk; needs solid user permissions and governance |
+| **Shared vhost, dedicated queues** | Allows resource permissions by name/regex and separates backlogs | Vhost is shared; bad credentials/regexes or overly permissive publishers remain dangerous |
+| **Shared vhost, shared/shard queues** | Isolation relies mainly on application logic and data-access policies | Shared consumer reads multiple tenants; must enforce tenant context, rate limits, idempotency, and data isolation |
 
-Vhost **không phải một máy chủ vật lý riêng**. Nếu yêu cầu **cô lập tài nguyên nghiêm ngặt, phạm vi ảnh hưởng riêng hoặc tuân thủ đặc biệt**, có thể cần cụm/broker độc lập cho nhóm tenant thay vì chỉ tạo nhiều vhost.
+A vhost **is not a dedicated physical server**. When strict **resource isolation, separate blast radius, or special compliance** is required, separate clusters/brokers per tenant group may be necessary rather than merely adding vhosts.
 
-### 5.3. Quyền RabbitMQ và topic permissions
+### 5.3. RabbitMQ Permissions and Topic Permissions
 
-RabbitMQ có các quyền `configure`, `write`, `read` theo vhost/tài nguyên. Với topic exchange, hệ thống còn có khả năng giới hạn **topic routing keys** thông qua topic permissions nếu được cấu hình đúng theo phiên bản và cơ chế xác thực. Nhưng không nên tự coi một binding key hoặc routing key là access-control list.
+RabbitMQ enforces `configure`, `write`, and `read` permissions per vhost/resource. With topic exchanges, the broker can also restrict **topic routing keys** via topic permissions when properly configured for your version and auth backend. Still, never treat a binding key or routing key alone as an access-control list.
 
-Một thiết kế có thể phân vai:
+A clean role separation:
 
-1. **Provisioning principal:** tạo exchange, queue, binding theo danh sách tenant được phép.
-2. **Publisher principal:** gửi vào exchange cần thiết, có các giới hạn quyền/routing phù hợp.
-3. **Consumer principal:** chỉ đọc queue được phân công, hoặc consumer xử lý chung có quyền đọc shard queues và bị ràng buộc bởi logic tenant trong ứng dụng.
-4. **Operator principal:** quan sát và thay đổi policies theo quy trình kiểm soát, không dùng tài khoản ứng dụng để quản trị toàn cluster.
+1. **Provisioning principal:** creates exchanges, queues, and bindings per approved tenant list.
+2. **Publisher principal:** sends to required exchanges, subject to appropriate permissions/routing restrictions.
+3. **Consumer principal:** reads only assigned queues, or a shared worker reads shard queues and enforces tenant isolation in app logic.
+4. **Operator principal:** monitors and updates policies through controlled procedures, never using application accounts for cluster administration.
 
-Nếu mỗi tenant trực tiếp kết nối RabbitMQ bằng credential của riêng họ, cần đặc biệt quan tâm việc phân tách quyền từng tenant. Nếu chỉ backend tin cậy kết nối, vẫn cần validate tenant identity từ yêu cầu đầu vào và bảo đảm **không ai gửi message với tenant key do client tự chọn**.
+If each tenant connects directly to RabbitMQ with its own credentials, pay special attention to per-tenant permission isolation. If only trusted backends connect, validate tenant identity on ingress requests and ensure **nobody can publish messages with a client-chosen tenant key**.
 
-### 5.4. Luồng xác thực tenant an toàn
+### 5.4. Secure Tenant Authentication Flow
 
 ```mermaid
 flowchart LR
@@ -252,22 +252,22 @@ flowchart LR
     C --> DB[("Tenant-scoped storage")]
 ```
 
-Tenant context phải được rút ra từ **identity đã kiểm chứng**, không chỉ dựa trên `tenantId` trong JSON hay header của một nguồn không đáng tin. Header do service tin cậy đặt giúp hệ thống vận hành, nhưng bản thân header không tạo ra cơ chế chứng thực mật mã.
+Tenant context must come from a **verified identity**, not solely from `tenantId` in JSON or a header from an untrusted source. Headers set by trusted services help operations, though a header itself provides no cryptographic authentication.
 
-## 6. Thiết kế shard queues không tăng tuyến tính theo tenant
+## 6. Designing Shard Queues That Do Not Scale Linearly with Tenants
 
-### 6.1. Ánh xạ tenant tới shard
+### 6.1. Mapping Tenants to Shards
 
-Giả sử chọn `SHARD_COUNT=4`, sử dụng ánh xạ xác định:
+Suppose `SHARD_COUNT=4`, using deterministic mapping:
 
 ```text
 shardId = floorMod(stableHash(canonicalTenantKey), 4)
 routingKey = "orders.shard." + shardId
 ```
 
-Để minh họa trong Java có thể dùng `String.hashCode()`, kết hợp `Math.floorMod` nhằm tránh số âm. **Trong production phải cố định thuật toán và version mapping**, vì việc đổi số shard, đổi ngôn ngữ hoặc hàm hash có thể khiến một tenant chuyển sang shard khác. Khi cần rebalancing có kiểm soát, có thể lưu `tenantKey → shardId` trong registry thay vì tính lại toàn bộ theo phép modulo.
+For illustration in Java, `String.hashCode()` combined with `Math.floorMod` avoids negative numbers. **In production, freeze the algorithm and mapping version**, because changing shard counts, languages, or hash functions can move a tenant to a different shard. When controlled rebalancing is needed, store `tenantKey → shardId` in a registry rather than recomputing everything via modulo.
 
-### 6.2. Topology cho bốn shard
+### 6.2. Topology for Four Shards
 
 ```text
 Exchange: saas.orders.sharded    type=direct, durable=true
@@ -278,27 +278,27 @@ Binding "orders.shard.2" -> saas.orders.shard.2.q
 Binding "orders.shard.3" -> saas.orders.shard.3.q
 ```
 
-Publisher phải gửi **routing key của shard**, còn `tenantId` được đưa vào payload/header sau khi xác thực. Mỗi shard queue chứa message của nhiều tenant. Consumer xử lý theo tenant ID, kiểm tra quyền và lưu dữ liệu vào không gian của đúng tenant.
+Publishers must send the **shard routing key**, while placing the verified `tenantId` in payload/headers. Each shard queue holds messages from multiple tenants. Consumers process by tenant ID, verify permissions, and store data in the right tenant's space.
 
-Mô hình này khác cách `topic exchange` với **binding cho từng tenant** trỏ tới bucket queue. Cách đó có thể giữ queue count cố định nhưng **binding count vẫn tăng theo tenant**. Khi muốn hạn chế cả queue count **lẫn binding count**, publisher có thể chọn shard rồi gửi vào direct exchange với số binding cố định như ví dụ.
+This differs from a `topic exchange` with **per-tenant bindings** pointing to bucket queues. That alternative keeps queue counts fixed, yet **binding counts still grow with tenants**. When you want to bound both queue count **and binding count**, publishers can select the shard and publish to a direct exchange with a fixed set of bindings as shown.
 
-### 6.3. Không ngầm hứa hẹn phân phối công bằng
+### 6.3. Do Not Implicitly Promise Fair Distribution
 
-Hashing có thể phân bổ số tenant tương đối đều, nhưng **không bảo đảm traffic đều**. Một tenant có lưu lượng gấp 100 lần những tenant khác có thể làm shard chứa nó quá tải. Các biện pháp bổ sung:
+Hashing can spread tenant counts fairly evenly, yet **does not guarantee even traffic**. One tenant generating 100x the traffic of others can overload its assigned shard. Additional safeguards:
 
-- Ghi nhận số message/giây và backlog/latency **theo tenant**, không chỉ theo shard.
-- Rate limit producer theo tenant hoặc gói dịch vụ.
-- Giới hạn số công việc đang xử lý của từng tenant tại consumer/worker pool.
-- Cô lập tenant có traffic rất cao bằng queue riêng hoặc một nhóm shard riêng nếu có căn cứ đo lường.
-- Thực hiện rebalancing có kế hoạch khi số tenant hoặc phân bố tải thay đổi.
+- Record messages/sec and backlog/latency **per tenant**, not only per shard.
+- Rate-limit producers by tenant or service tier.
+- Bound concurrent in-flight work per tenant in consumer/worker pools.
+- Isolate ultra-high-traffic tenants into dedicated queues or a separate shard group when telemetry justifies it.
+- Execute planned rebalancing when tenant counts or load distributions shift.
 
-**Queue prefetch giới hạn delivery chưa ack theo consumer**, không tự cấp quota công bằng theo tenant. Tương tự, `x-max-length` và `overflow` áp dụng cho queue/shard, không tự nhận biết tenant nào đã vượt quota.
+**Queue prefetch limits unacked deliveries per consumer**, not per-tenant fairness quotas. Similarly, `x-max-length` and `overflow` apply to the queue/shard, without knowing which tenant exceeded its quota.
 
-## 7. Ví dụ Java Client: publisher chọn shard từ tenant đã xác thực
+## 7. Java Client Example: Publisher Selects Shard from Authenticated Tenant
 
-Ví dụ dùng RabbitMQ Java Client (AMQP 0-9-1), Java 17+, môi trường `RABBITMQ_URI` trỏ đúng broker/vhost. Mã minh họa cách tạo topology bốn shard và publish một message; đây **không phải** mã xác thực tenant từ JWT. Biến `canonicalTenantKey` phải được **thành phần authentication/tenant registry** cấp trước khi gọi phương thức publish.
+This example uses RabbitMQ Java Client (AMQP 0-9-1), Java 17+, and `RABBITMQ_URI` pointing to the target broker/vhost. The code demonstrates creating a four-shard topology and publishing a message; it is **not** JWT tenant authentication code. The `canonicalTenantKey` variable must be supplied by an **authentication/tenant registry component** before calling publish.
 
-### 7.1. Khai báo topology cố định
+### 7.1. Declaring Fixed Topology
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -314,7 +314,7 @@ public class ShardTopology {
     public static void main(String[] args) throws Exception {
         String uri = System.getenv("RABBITMQ_URI");
         if (uri == null || uri.isBlank()) {
-            throw new IllegalStateException("Thiếu RABBITMQ_URI");
+            throw new IllegalStateException("Missing RABBITMQ_URI");
         }
         ConnectionFactory factory = new ConnectionFactory();
         factory.setUri(uri);
@@ -333,15 +333,15 @@ public class ShardTopology {
                 );
                 channel.queueBind(queue, EXCHANGE, key);
             }
-            System.out.println("Tạo 4 queues và 4 bindings");
+            System.out.println("Created 4 queues and 4 bindings");
         }
     }
 }
 ```
 
-Ví dụ khai báo **classic queue durable** để có thể chạy trên lab đơn giản. Nếu yêu cầu HA thì cần cân nhắc quorum queue, đủ node/replica và chi phí quorum tương ứng; không thể đổi loại của queue đã tồn tại chỉ bằng sửa `x-queue-type`.
+The example declares **durable classic queues** so it runs easily in a simple lab. If HA is required, evaluate quorum queues, sufficient nodes/replicas, and corresponding quorum costs; you cannot change an existing queue's type merely by editing `x-queue-type`.
 
-### 7.2. Publish với shard key và tenant metadata
+### 7.2. Publishing with Shard Key and Tenant Metadata
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -353,13 +353,13 @@ public final class TenantShardPublisher {
     private static final String EXCHANGE = "saas.orders.sharded";
     private static final int SHARDS = 4;
 
-    // Chỉ nhận tenantKey đã được cấp từ trusted auth/tenant registry.
+    // Only accept tenantKey issued by a trusted auth/tenant registry.
     private static int shardFor(String canonicalTenantKey) {
         if (canonicalTenantKey == null ||
             !canonicalTenantKey.matches("[a-z0-9-]{1,32}")) {
-            throw new IllegalArgumentException("Tenant key không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenant key");
         }
-        // Demo: giữ nguyên hash function và SHARDS giữa các lần chạy.
+        // Demo: keep hash function and SHARDS identical across runs.
         return Math.floorMod(canonicalTenantKey.hashCode(), SHARDS);
     }
 
@@ -382,26 +382,26 @@ public final class TenantShardPublisher {
             .headers(Map.of("tenant-id", trustedTenantKey))
             .build();
 
-        channel.confirmSelect(); // Demo một channel publisher
+        channel.confirmSelect(); // Demo single-channel publisher
         channel.basicPublish(
             EXCHANGE, routingKey, true,
             props, json.getBytes(StandardCharsets.UTF_8)
         );
         channel.waitForConfirmsOrDie(5_000);
-        // Production: xử lý basic.return để phát hiện unroutable.
+        // Production: handle basic.return to detect unroutable messages.
     }
 }
 ```
 
-Lưu ý quan trọng:
+Important notes:
 
-1. Ví dụ không được gọi bằng `tenantId` lấy thẳng từ JSON của client; phải dùng tenant context đã xác thực.
-2. `String.hashCode()` là phép ánh xạ minh họa; hàm hash và số shard phải được **phiên bản hóa** khi triển khai nhiều service/ngôn ngữ.
-3. `mandatory=true` chỉ có ích để phát hiện unroutable nếu ứng dụng đăng ký **ReturnListener** và xử lý `basic.return`. Publisher confirm `ack` có thể xuất hiện dù message không route được.
-4. `waitForConfirmsOrDie` đợi publisher confirms, **không** đợi consumer xử lý xong. Nếu mất confirm, retry có thể tạo bản trùng; dùng `eventId` và idempotency.
-5. Đừng gọi `confirmSelect` cho mỗi message trong hệ thống throughput cao; bật một lần trên channel publisher đã quản lý phù hợp và pipeline confirms theo số thứ tự/correlation.
+1. Never invoke this with an unvalidated `tenantId` pulled directly from client JSON; always use the authenticated tenant context.
+2. `String.hashCode()` is an illustrative mapping; the hash function and shard count must be **versioned** when deployed across services/languages.
+3. `mandatory=true` detects unroutable messages only if the application registers a **ReturnListener** and handles `basic.return`. A publisher confirm `ack` can still arrive even if the message could not be routed.
+4. `waitForConfirmsOrDie` waits for publisher confirms, **not** for consumer completion. If confirms are lost, retries can create duplicates; use `eventId` and idempotency.
+5. Do not call `confirmSelect` per message in high-throughput systems; enable it once on a properly managed publisher channel and pipeline confirms by sequence number/correlation.
 
-### 7.3. Consumer xử lý đúng tenant
+### 7.3. Consumer Processing the Right Tenant
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -420,7 +420,7 @@ channel.basicConsume(
                 delivery.getProperties().getHeaders();
             Object tenantValue =
                 headers == null ? null : headers.get("tenant-id");
-            // AMQP field-table string có thể được client trả về LongString.
+            // AMQP field-table strings may be returned as LongString by the client.
             String tenantKey;
             if (tenantValue instanceof LongString value) {
                 tenantKey = value.toString();
@@ -428,22 +428,22 @@ channel.basicConsume(
                 tenantKey = value;
             } else {
                 throw new IllegalArgumentException(
-                    "Thiếu hoặc sai định dạng tenant-id header"
+                    "Missing or malformed tenant-id header"
                 );
             }
             if (!tenantKey.matches("[a-z0-9-]{1,32}")) {
-                throw new IllegalArgumentException("Tenant key không hợp lệ");
+                throw new IllegalArgumentException("Invalid tenant key");
             }
             String body = new String(
                 delivery.getBody(), StandardCharsets.UTF_8
             );
-            // Production: parse schema, đối chiếu tenantId trong body,
-            // tenant registry, domain authorization và dedup eventId.
-            // Thực hiện transaction ở storage đúng tenant, commit trước ack.
+            // Production: parse schema, match tenantId in body,
+            // tenant registry, domain authorization, and dedup eventId.
+            // Execute transaction in the right tenant's storage, commit before ACK.
             processForTenant(tenantKey, body);
             channel.basicAck(tag, false);
         } catch (Exception error) {
-            // Cần retry/DLX/DLQ rõ ràng cho lỗi tạm thời/vĩnh viễn.
+            // Needs explicit retry/DLX/DLQ for transient vs. permanent errors.
             channel.basicNack(tag, false, false);
         }
     },
@@ -451,15 +451,15 @@ channel.basicConsume(
 );
 ```
 
-`processForTenant(...)` là **hàm nghiệp vụ giả định** để chỉ rõ vị trí kiểm tra và xử lý; phải triển khai bằng hệ thống tenant registry/database và authorization của ứng dụng. Code không tự xác thực header từ producer độc hại: chỉ nên cho **publisher principal tin cậy** gửi vào exchange, đồng thời xác minh schema/tenant context tại consumer. Nếu không cấu hình DLX/binding, `basicNack(requeue=false)` có thể khiến message bị loại.
+`processForTenant(...)` is a **hypothetical business function** marking where checks and processing belong; implement it against your tenant registry/database and application authorization. The snippet does not authenticate headers against malicious producers on its own: allow only **trusted publisher principals** to write to the exchange, while verifying schema/tenant context in consumers. Without a configured DLX/binding, `basicNack(requeue=false)` can discard the message.
 
-Consumer đã giao message cho một shard không bảo đảm công bằng theo tenant trong shard. Có thể tách executor hoặc đưa các công việc vào hàng đợi nội bộ có giới hạn theo tenant, nhưng đừng ack trước khi transaction thật hoàn tất.
+A consumer receiving messages for a shard does not ensure per-tenant fairness within the shard. You can separate executors or use bounded internal per-tenant queues, but never ACK before the real transaction commits.
 
-## 8. Ví dụ Spring AMQP: topology chia shard và xử lý có tenant context
+## 8. Spring AMQP Example: Sharded Topology and Tenant-Aware Processing
 
-Spring AMQP quản lý các `DirectExchange`, `Queue` và `Binding` bằng bean `Declarables`, cùng `RabbitTemplate` và các listener container. Khi dùng Spring Boot, connection/vhost, publisher confirms và quyền có thể được quản lý bằng cấu hình triển khai.
+Spring AMQP manages `DirectExchange`, `Queue`, and `Binding` via `Declarables` beans, alongside `RabbitTemplate` and listener containers. With Spring Boot, connection/vhost, publisher confirms, and permissions can be managed through deployment configuration.
 
-### 8.1. Tạo bốn shard queues qua Declarables
+### 8.1. Creating Four Shard Queues via Declarables
 
 ```java
 import java.util.ArrayList;
@@ -503,9 +503,9 @@ public class TenantShardedTopologyConfig {
 }
 ```
 
-Ví dụ giả định `RabbitAdmin` phù hợp được cấu hình để auto-declare các đối tượng này. Trong môi trường production có thể tách quyền provisioning topology khỏi quyền publish/consume và quản lý topology qua quy trình triển khai. Một queue đã tồn tại với type hoặc arguments không tương đương có thể gây `PRECONDITION_FAILED`; việc thêm hoặc thay đổi shard cần kế hoạch thay vì xóa queue đang có message.
+The example assumes an appropriately configured `RabbitAdmin` auto-declares these objects. In production, topology provisioning permissions can be separated from publish/consume permissions and managed through a deployment pipeline. An existing queue with incompatible type or arguments can cause `PRECONDITION_FAILED`; adding or changing shards requires a plan instead of deleting queues holding messages.
 
-### 8.2. Publisher chỉ sử dụng tenant key đã xác thực
+### 8.2. Publisher Uses Only Authenticated Tenant Keys
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -520,7 +520,7 @@ public class TenantOrderPublisher {
         this.rabbitTemplate = rabbitTemplate;
     }
 
-    // trustedTenantKey được resolve từ auth context đã kiểm chứng.
+    // trustedTenantKey is resolved from a verified auth context.
     public void publishOrderCreated(
         String trustedTenantKey, String eventId, String json
     ) {
@@ -551,9 +551,9 @@ public class TenantOrderPublisher {
 }
 ```
 
-Ở đây, `json` phải được serialize/validate từ dữ liệu mà service kiểm soát và trường `tenantId` bên trong phải khớp **trustedTenantKey**. Nếu producer nhận nguyên JSON từ client mà không kiểm tra, việc tính shard từ trusted tenant vẫn chưa ngăn giả mạo tenant trong **body nghiệp vụ**.
+Here, `json` must be serialized/validated from service-controlled data, and the `tenantId` inside it must match **trustedTenantKey**. If a producer forwards raw client JSON unchecked, computing the shard from a trusted tenant still fails to stop tenant spoofing inside the **business body**.
 
-Khi cần gửi tin cậy, cấu hình Spring Boot có thể bao gồm:
+For reliable sending, Spring Boot configuration may include:
 
 ```yaml
 spring:
@@ -562,9 +562,9 @@ spring:
     publisher-returns: true
 ```
 
-Bên cạnh đó cần thiết lập `mandatory` và xử lý confirms, returns, correlation/timeout ở `RabbitTemplate`; các cờ không tự bảo đảm rằng message đã vào queue hay consumer đã xử lý. Để nối transaction database và phát sự kiện tin cậy, có thể dùng **transactional outbox**.
+In addition, set `mandatory` and handle confirms, returns, and correlation/timeouts on `RabbitTemplate`; these flags alone do not guarantee messages entered queues or consumers processed them. To bridge database transactions and reliable event publishing, use a **transactional outbox**.
 
-### 8.3. Listener đọc shard queue
+### 8.3. Listener Reading Shard Queues
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -591,26 +591,26 @@ public class ShardOrderListener {
         String json = new String(
             message.getBody(), StandardCharsets.UTF_8
         );
-        // Production: đối chiếu body tenantId, kiểm tra tenant registry,
-        // eventId/schema, quyền nghiệp vụ và transaction idempotent.
+        // Production: match body tenantId, check tenant registry,
+        // eventId/schema, business permissions, and idempotent transaction.
         processBusinessEvent(tenantKey, json);
     }
 
     private void processBusinessEvent(String tenantKey, String json) {
-        // Điểm mở rộng: transaction/commit ở kho dữ liệu đúng tenant.
-        // Ví dụ cố ý không thực hiện side effect thật.
+        // Extension point: transaction/commit in the right tenant's data store.
+        // Example intentionally performs no real side effect.
         System.out.println("Received tenant=" + tenantKey);
     }
 }
 ```
 
-Đoạn listener chỉ minh họa vòng đời message. Trong Spring AMQP, `AcknowledgeMode.AUTO` thường để container ack sau khi method trả về thành công, **khác AMQP `autoAck=true`**. Nếu side effect nghiệp vụ cần commit database, phải commit rồi mới để listener hoàn tất/ack. Nếu listener throw exception, cấu hình reject/requeue, retry và DLQ phải được kiểm soát để tránh vòng lặp nóng.
+The listener illustrates message lifecycle only. In Spring AMQP, `AcknowledgeMode.AUTO` normally lets the container ACK after the method returns cleanly, **different from AMQP `autoAck=true`**. If business side effects require a database commit, commit before letting the listener return/ACK. If the listener throws an exception, reject/requeue, retry, and DLQ configuration must be controlled to prevent hot loops.
 
-**Không xem header `tenant-id` là bằng chứng xác thực độc lập:** RabbitMQ field-table header là metadata do publisher gửi; consumer cần chỉ nhận message từ nguồn tin cậy và kiểm tra body/tenant registry trước khi truy cập dữ liệu riêng của tenant.
+**Do not treat the `tenant-id` header as standalone authentication proof:** a RabbitMQ field-table header is metadata sent by a publisher; consumers must only accept messages from trusted sources and check the body/tenant registry before accessing tenant-specific data.
 
-### 8.4. So sánh với Spring topic routing cho từng tenant
+### 8.4. Comparison with Spring Per-Tenant Topic Routing
 
-Nếu chỉ có một số tenant cần queue riêng, Spring AMQP có thể khai báo:
+If only a small number of tenants need dedicated queues, Spring AMQP can declare:
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -634,78 +634,78 @@ Declarables topology = new Declarables(
 );
 ```
 
-Đây là **đoạn cấu hình minh họa**, chưa phải `@Bean` hoàn chỉnh. Với tenant onboarding động, không tạo/bind tài nguyên theo mỗi yêu cầu HTTP: hãy dùng provisioning workflow có kiểm soát, xử lý trường hợp tạo trùng và thu hồi tài nguyên khi tenant rời hệ thống.
+This is an **illustrative configuration snippet**, not a complete `@Bean`. For dynamic tenant onboarding, never create/bind resources on every HTTP request: use a controlled provisioning workflow, handle duplicate creations, and reclaim resources when tenants offboard.
 
-## 9. Chính sách vận hành để kiểm soát queue explosion
+## 9. Operational Policies to Prevent Queue Explosion
 
-### 9.1. Tài nguyên không nên được tạo trong hot path
+### 9.1. Resources Should Not Be Created on the Hot Path
 
-Một publisher thông thường **không nên `queueDeclare` và `queueBind` mỗi lần gửi message** theo tên tenant do request truyền vào. Làm vậy mở đường cho topology explosion, cấu hình race, quyền quá rộng và thậm chí tấn công làm cạn tài nguyên nếu kẻ gửi kiểm soát tenant ID.
+A normal publisher **should not call `queueDeclare` and `queueBind` on every message send** using a request-supplied tenant name. Doing so opens the door to topology explosion, declaration races, overly broad permissions, and even resource-exhaustion attacks if callers control tenant IDs.
 
-Lựa chọn phù hợp:
+Suitable options:
 
-1. **Provisioning có kiểm soát:** chỉ tạo queue/vhost sau khi tenant đã được cấp và có quota.
-2. **Shared/sharded topology cố định:** deploy queue/binding một lần, sau đó publisher chỉ publish vào key shard đã định.
-3. **Cấp riêng có điều kiện:** tenant nhiều traffic/SLA cao được chuyển sang queue riêng qua quy trình migration.
-4. **Dọn tài nguyên:** khi tenant offboard, đối soát backlog, DLQ, message retention và yêu cầu pháp lý trước khi xóa.
+1. **Controlled provisioning:** create queues/vhosts only after a tenant is provisioned and passes quota checks.
+2. **Fixed shared/sharded topology:** deploy queues/bindings once, then publishers simply publish to the computed shard key.
+3. **Conditional dedicated allocation:** high-traffic/high-SLA tenants migrate to dedicated queues via a controlled workflow.
+4. **Resource cleanup:** when a tenant offboards, reconcile backlogs, DLQs, retention, and legal requirements before deletion.
 
-Tránh xóa queue “không thấy traffic” chỉ dựa trên một lần quan sát. Queue có thể là nơi giữ tác vụ hiếm nhưng quan trọng, hoặc đang chờ consumer được lên lịch theo đợt.
+Avoid deleting queues that "show no traffic" based on a single snapshot. A queue may hold rare yet critical tasks, or await scheduled batch consumers.
 
-### 9.2. Vhost limits, policies và quotas
+### 9.2. Vhost Limits, Policies, and Quotas
 
-RabbitMQ hỗ trợ cơ chế **vhost limits** cho một số loại tài nguyên (ví dụ số queue hoặc connection theo chức năng/phiên bản hỗ trợ), cùng policies/operator policies để giới hạn queue length, TTL, DLX và các thuộc tính được quản lý. Cần xác minh cú pháp, tính năng và phạm vi theo phiên bản RabbitMQ triển khai.
+RabbitMQ supports **vhost limits** for certain resource types (e.g., queue or connection counts per supported version/feature), plus policies/operator policies to bound queue length, TTL, DLX, and managed attributes. Verify exact syntax, features, and scope for your deployed RabbitMQ version.
 
-Điều quan trọng là **quota queue-level không tự là quota tenant-level**:
+Crucially, **queue-level quotas are not automatically tenant-level quotas**:
 
-| Cơ chế | Kiểm soát được | Không tự kiểm soát được |
+| Mechanism | Controls | Does not automatically control |
 |---|---|---|
-| Vhost queue/connection limit | Số tài nguyên thuộc vhost | Một tenant chiếm bao nhiêu traffic trong shared queue |
-| `x-max-length`, `x-max-length-bytes` | Backlog của một queue | Lượng message riêng từng tenant trong queue đó |
-| Publisher rate limit ở API/app | Số yêu cầu publish theo tenant | Độ trễ consumer nếu không giới hạn downstream |
-| Consumer prefetch/concurrency | Số delivery chưa ack và mức xử lý song song | Công bằng tự động giữa mọi tenant |
-| DLX/DLQ | Đường xử lý message thất bại/hết hạn theo cấu hình | Giới hạn vô điều kiện số retry hoặc xác thực tenant |
-| Vhost riêng | Namespace và quyền RabbitMQ | Cô lập CPU/RAM/đĩa vật lý trên cùng broker |
+| Vhost queue/connection limit | Resources inside the vhost | How much traffic one tenant consumes inside a shared queue |
+| `x-max-length`, `x-max-length-bytes` | Backlog of one queue | Per-tenant message counts inside that queue |
+| Publisher rate limit in API/app | Publish requests per tenant | Consumer lag if downstream is unthrottled |
+| Consumer prefetch/concurrency | Unacked deliveries and parallelism | Automatic fairness across all tenants |
+| DLX/DLQ | Path for failed/expired messages per config | Unconditional retry limits or tenant authentication |
+| Separate vhost | Namespace and RabbitMQ permissions | Physical CPU/RAM/disk isolation on the same broker |
 
-Khi có strict SLO cho tenant VIP, có thể kết hợp queue riêng, worker pool riêng và quota publish/consume riêng; nếu yêu cầu phạm vi ảnh hưởng độc lập thực sự, xem xét cụm hoặc broker riêng.
+When strict SLOs apply to VIP tenants, combine dedicated queues, dedicated worker pools, and dedicated publish/consume quotas; if true fault-domain isolation is required, consider separate clusters or brokers.
 
-### 9.3. Quorum queue: tính số bản sao trước khi nhân số queue
+### 9.3. Quorum Queues: Count Replicas Before Multiplying Queues
 
-Với quorum queue, không nên chọn topology “mỗi tenant một quorum queue” chỉ vì mỗi tenant cần độ tin cậy. Có thể chọn **một số shard quorum queues** đáp ứng replication và majority, nhưng vẫn cần đánh giá **noisy neighbor, ordering, tenant privacy và DLQ**.
+With quorum queues, do not pick a "one quorum queue per tenant" topology just because every tenant needs reliability. You can use **a fixed number of sharded quorum queues** that satisfy replication and majority rules, while still evaluating **noisy neighbors, ordering, tenant privacy, and DLQs**.
 
-Số queue và số replica tăng sẽ tác động đến leader distribution, replication traffic, disk, khôi phục node và cả các thao tác quản trị. Nếu mỗi tenant cần một hàng đợi riêng có replication, phải chứng minh nhu cầu này và benchmark đúng quy mô dự kiến.
+Increasing queue and replica counts affects leader distribution, replication traffic, disk, node recovery, and administrative operations. If every tenant truly needs its own replicated queue, justify the requirement and benchmark at target scale.
 
-Đối với stream, tạo một stream riêng cho mọi tenant cũng có thể gây chi phí tương tự; một stream hoặc một số partition/super stream được chia sẻ có thể phù hợp hơn nếu workload cần replay. Chia partition/offset không tự cung cấp quyền riêng từng tenant hay thứ tự toàn cục qua mọi partition.
+For streams, creating a dedicated stream for every tenant carries similar costs; one shared stream or a set of partitions/super stream may fit better if workloads need replay. Partitioning/offsets alone do not provide per-tenant access control or global ordering across partitions.
 
-## 10. Backpressure, retry và dead-letter trong shared/shard queues
+## 10. Backpressure, Retries, and Dead-Lettering in Shared/Shard Queues
 
-### 10.1. Noisy neighbor làm thay đổi latency của tenant khác
+### 10.1. Noisy Neighbors Alter Other Tenants' Latency
 
-Giả sử một shard chứa 100 tenant, nhưng một tenant chiếm 80% số message đến. Các tenant còn lại có thể phải đợi lâu dù từng tenant chỉ gửi ít message. Tăng prefetch và concurrency không phải lúc nào cũng giúp: nếu consumer gọi chung một database pool đã bão hòa, tăng số worker càng làm thời gian chờ và memory tăng.
+Suppose a shard holds 100 tenants, and one tenant generates 80% of incoming messages. Remaining tenants can face long delays even if each sends very few messages. Increasing prefetch and concurrency does not always help: if consumers share an already saturated database pool, adding workers increases waiting time and memory consumption.
 
-Thiết kế cần cân nhắc:
+Consider in your design:
 
-- **Rate limit khi nhận yêu cầu:** giới hạn số sự kiện/giây của từng tenant dựa trên gói dịch vụ và loại event.
-- **Bounded in-flight work:** giới hạn số task mỗi tenant đang xử lý hoặc chờ downstream.
-- **Fair scheduling:** nếu SLA yêu cầu, phân bổ worker slots theo tenant/nhóm tenant; RabbitMQ không tự có hàng đợi công bằng từng tenant trong shared queue.
-- **Tenant VIP isolation:** chuyển tenant có traffic lớn sang queue hoặc worker pool riêng khi đo lường cho thấy lợi ích.
-- **Backpressure tới publisher:** giảm tốc khi queue/shard backlog vượt ngưỡng và xử lý confirms bị chậm, tránh làm đầy heap và disk.
+- **Ingress rate limiting:** cap events/sec per tenant based on plan tier and event type.
+- **Bounded in-flight work:** limit concurrent tasks per tenant being processed or awaiting downstream calls.
+- **Fair scheduling:** if SLAs require it, allocate worker slots per tenant/group; RabbitMQ does not maintain per-tenant fair sub-queues inside a shared queue.
+- **VIP tenant isolation:** move high-traffic tenants to dedicated queues or worker pools when measurements justify it.
+- **Backpressure to publishers:** slow down when queue/shard backlogs exceed thresholds and confirms slow down, avoiding exhausting heap and disk.
 
-Lưu ý: đã đọc message khỏi queue nhưng đưa vào bộ nhớ ứng dụng chờ xử lý có thể làm mất tác dụng backpressure ở broker. Không nên ack rồi chỉ giữ công việc trong RAM mà không có lưu trữ phục hồi. Ưu tiên commit/ghi nhận nhiệm vụ an toàn trước khi ack.
+Note: popping messages from a queue into in-memory application buffers bypasses broker backpressure. Do not ACK and hold work solely in RAM without durable storage. Prefer committing/persisting work safely before ACKing.
 
-### 10.2. Retry/DLQ trong môi trường nhiều tenant
+### 10.2. Retry/DLQ in a Multi-Tenant Environment
 
-Một event lỗi không hợp lệ của tenant `acme` không nên khiến toàn shard bị vòng lặp `nack(requeue=true)` nóng, liên tục chiếm tài nguyên và trì hoãn event hợp lệ của tenant `nova`.
+An invalid event from tenant `acme` must not trap an entire shard in a hot `nack(requeue=true)` loop, burning resources and delaying valid events from tenant `nova`.
 
-Một quy trình xử lý thường gồm:
+A typical processing workflow includes:
 
-1. Phân loại lỗi **tạm thời** (downstream timeout) và **vĩnh viễn** (schema sai, tenant không có quyền).
-2. Retry có **giới hạn và backoff**, cân nhắc một hoặc vài retry queues theo shard/nhóm workload.
-3. Khi vượt giới hạn, đưa message vào **DLQ** với `eventId`, tenant identity đáng tin cậy, error category và metadata phục vụ điều tra, không in dữ liệu nhạy cảm tùy tiện.
-4. Công cụ replay DLQ **phải kiểm tra tenant authorization**; không cho một tenant tự ý replay message của tenant khác.
+1. Classify **transient** errors (downstream timeout) vs. **permanent** errors (bad schema, unauthorized tenant).
+2. Retry with **limits and backoff**, considering one or a few retry queues per shard/workload group.
+3. Once limits are exceeded, route to a **DLQ** with `eventId`, trusted tenant identity, error category, and diagnostic metadata without casually logging sensitive payloads.
+4. DLQ replay tools **must check tenant authorization**; never let one tenant arbitrarily replay another tenant's messages.
 
-Với **shared DLQ**, dù số queue ít hơn, quyền xem message và thao tác replay có thể tác động nhiều tenant. Với **DLQ riêng từng tenant**, cô lập dễ hơn nhưng số tài nguyên lại tăng. Có thể chọn DLQ theo shard và xây dashboard/replay tool phân quyền theo tenant.
+With a **shared DLQ**, while queue count is smaller, viewing messages and running replays can affect multiple tenants. With **per-tenant DLQs**, isolation is easier yet resource counts grow. A middle ground is per-shard DLQs paired with tenant-authorized dashboards/replay tools.
 
-### 10.3. Delivery guarantees vẫn độc lập với topology
+### 10.3. Delivery Guarantees Remain Independent of Topology
 
 ```mermaid
 sequenceDiagram
@@ -717,53 +717,53 @@ sequenceDiagram
     B-->>P: publisher confirm
     B->>W: deliver(message)
     W->>W: validate tenant + eventId
-    W->>DB: transaction idempotent trong tenant đúng
-    DB-->>W: commit thành công
+    W->>DB: idempotent transaction in right tenant
+    DB-->>W: commit succeeded
     W-->>B: basic.ack
 ```
 
-Publisher confirm nói broker đã nhận trách nhiệm với message theo queue semantics, **không** có nghĩa consumer đã commit. Consumer ack bị mất sau commit có thể gây redelivery; confirm bị mất dù broker đã nhận message có thể khiến publisher retry tạo bản trùng. Đó là lý do cần `eventId` ổn định, idempotency theo **cặp (tenantId, eventId)** nếu ID không bảo đảm duy nhất toàn hệ thống và transactional outbox/inbox khi cần.
+A publisher confirm states the broker accepted responsibility per queue semantics; it does **not** mean the consumer committed. A lost consumer ACK after commit can cause redelivery; a lost confirm after the broker accepted the message can cause publisher retries creating duplicates. That is why you need stable `eventId`s, idempotency keyed by **(tenantId, eventId)** if IDs are not globally unique, and transactional outbox/inbox when required.
 
-## 11. Migration từ queue-per-tenant sang shard queues
+## 11. Migrating from Queue-Per-Tenant to Shard Queues
 
-Giả sử ban đầu nền tảng có 300 tenant, mỗi tenant một queue. Khi mở rộng lên 5.000 tenant, broker phải quản lý quá nhiều queue và consumer. Đổi mọi publisher sang shard routing trong một lần triển khai có thể gây message mất, trùng hoặc sai thứ tự.
+Suppose a platform starts with 300 tenants, one queue each. When scaling to 5,000 tenants, the broker has to manage too many queues and consumers. Switching all publishers to shard routing in a single deploy risks lost, duplicated, or out-of-order messages.
 
-### 11.1. Kế hoạch từng bước
+### 11.1. Step-by-Step Plan
 
-1. **Khảo sát:** xuất danh sách queue/binding/consumer **do đội vận hành quản lý**, số backlog, thông lượng và `Ready/Unacked` theo tenant; xác định tenant có SLA/retention đặc biệt.
-2. **Tạo đích mới:** khai báo `saas.orders.sharded` cùng N shard queues/bindings cố định. Kiểm chứng queue type, durable, publisher confirm, DLX và permissions.
-3. **Phiên bản hóa routing:** sử dụng `routingVersion` hoặc registry mapping tenant → shard, có kiểm soát rollout/cutover. Producer và consumer hiểu cả dữ liệu cũ lẫn mới trong giai đoạn chuyển tiếp.
-4. **Thiết lập consumer mới:** worker đọc shard queues, validate tenant, dedup `eventId`, kiểm tra tenant-scoped DB và xử lý retry.
-5. **Chuyển publisher có kiểm soát:** theo tenant/batch thay vì toàn bộ một lúc; giám sát số message publish/confirm/return, backlog và kết quả nghiệp vụ.
-6. **Giải quyết in-flight:** đợi queue cũ drain hoặc dùng bridge được kiểm chứng. Nếu dual-publish, phải chấp nhận khả năng bản trùng và có đối soát; không giả định RabbitMQ tự chuyển message sang topology mới.
-7. **Đối soát và dọn dẹp:** xác nhận không còn message chưa ack, retry/DLQ còn treo hoặc event bị bỏ sót; chỉ xóa queue cũ khi đã đạt tiêu chí nghiệm thu và yêu cầu retention.
+1. **Audit:** export **operations-managed** lists of queues/bindings/consumers, backlog counts, throughput, and `Ready/Unacked` per tenant; identify tenants with special SLAs/retention.
+2. **Provision new targets:** declare `saas.orders.sharded` and N fixed shard queues/bindings. Verify queue types, durability, publisher confirms, DLX, and permissions.
+3. **Version routing:** introduce `routingVersion` or a tenant → shard registry with controlled rollout/cutover. Producers and consumers understand both old and new formats during transition.
+4. **Stand up new consumers:** workers reading shard queues, validating tenants, deduplicating `eventId`, querying tenant-scoped DBs, and handling retries.
+5. **Cut over publishers gradually:** per tenant/batch rather than all at once; monitor publish/confirm/return counts, backlogs, and business outcomes.
+6. **Handle in-flight messages:** let old queues drain or use a verified bridge. If dual-publishing, tolerate duplicates and reconcile; never assume RabbitMQ moves existing messages to new topology automatically.
+7. **Reconcile and clean up:** confirm zero unacked messages, pending retries/DLQs, or missed events; delete old queues only after meeting acceptance criteria and retention rules.
 
-### 11.2. Các rủi ro phải chấp nhận hoặc kiểm soát
+### 11.2. Risks to Accept or Mitigate
 
-| Rủi ro migration | Ví dụ | Giảm thiểu |
+| Migration risk | Example | Mitigation |
 |---|---|---|
-| Thay đổi thứ tự theo tenant | Event cũ còn ở queue riêng, event mới đi qua shard và được xử lý trước | Drain/đóng băng ngắn có kiểm soát hoặc sequence/version + ordering logic |
-| Publish trùng | Event phát vào cả đường cũ và mới | Dedup bằng tenantId + eventId, outbox, đối soát |
-| Mapping không nhất quán | Publisher A dùng 4 shard, publisher B dùng 8 shard | Registry/version routing chung, rollout phối hợp |
-| Thiếu binding mới | Publisher confirm nhưng message không route đúng queue | `mandatory`/returns, routing integration tests |
-| Tenant context sai | Header, body và auth mapping không khớp | Validate ở ingress, publisher và consumer; kiểm tra anomaly |
-| Mất dữ liệu khi xóa queue cũ | Backlog, Unacked hoặc DLQ chưa xử lý | Không xóa trước khi drain/đối soát và ký nhận chuyển đổi |
+| Per-tenant ordering shift | Old event sits in dedicated queue while new event travels through shard and finishes earlier | Controlled drain/brief pause or sequence/version + ordering logic |
+| Duplicate publishes | Event emitted to both old and new paths | Dedup by `tenantId + eventId`, outbox, reconciliation |
+| Inconsistent mapping | Publisher A uses 4 shards, publisher B uses 8 shards | Shared routing registry/version, coordinated rollout |
+| Missing new bindings | Publisher confirms yet messages miss the right queue | `mandatory`/returns, routing integration tests |
+| Wrong tenant context | Header, body, and auth mapping mismatch | Validate at ingress, publisher, and consumer; anomaly checks |
+| Data loss deleting old queues | Unhandled Ready, Unacked, or DLQ backlog | Never delete before draining/reconciling and sign-off |
 
-**Giữ một tenant trên cùng shard không tự bảo đảm strict per-tenant ordering** nếu nhiều consumer của shard có thể xử lý đồng thời. Nếu yêu cầu xử lý tuần tự theo tenant/orderId, cần cơ chế serialize, partitioning hợp lý hoặc concurrency control ở downstream.
+**Keeping a tenant on one shard does not guarantee strict per-tenant ordering** if multiple consumers on that shard process concurrently. If strict sequential processing per `tenant/orderId` is required, use serialization, appropriate partitioning, or downstream concurrency control.
 
-## 12. Bài thực hành: hai tenant, sau đó mở rộng bằng shard
+## 12. Hands-On Lab: Two Tenants, Then Scaling with Shards
 
-### 12.1. Chuẩn bị RabbitMQ lab
+### 12.1. Preparing the Lab RabbitMQ Instance
 
-Dùng broker/vhost **lab**, RabbitMQ Management UI (thường `http://localhost:15672` khi bật management plugin) và account có quyền tạo exchange/queue/binding, publish và đọc. Không thao tác trên queue production hoặc tài nguyên chứa dữ liệu thật.
+Use a **lab** broker/vhost, RabbitMQ Management UI (typically `http://localhost:15672` with management plugin enabled), and an account authorized to create exchanges/queues/bindings, publish, and consume. Never touch production queues or real data.
 
-Đặt hai tenant giả lập `acme` và `nova`. Không cần tạo user RabbitMQ thực cho từng tenant ở lab này; thay vào đó bài thực hành nhằm kiểm tra routing, rồi phân tích riêng yêu cầu security boundary.
+Create two mock tenants `acme` and `nova`. You do not need real RabbitMQ users per tenant in this lab; instead, the lab verifies routing first and analyzes security boundaries separately.
 
-### 12.2. Phần A — Queue riêng theo tenant
+### 12.2. Part A — Dedicated Queue Per Tenant
 
-1. Trong **Exchanges**, tạo `saas.orders.events` với type **topic**, durable.
-2. Trong **Queues and Streams/Queues**, tạo `saas.acme.orders.q` và `saas.nova.orders.q`, durable, cùng vhost.
-3. Mở chi tiết exchange và tạo hai binding:
+1. Under **Exchanges**, create `saas.orders.events` of type **topic**, durable.
+2. Under **Queues and Streams/Queues**, create `saas.acme.orders.q` and `saas.nova.orders.q`, durable, in the same vhost.
+3. Open exchange details and create two bindings:
 
 ```text
 source exchange: saas.orders.events (topic)
@@ -771,7 +771,7 @@ binding to saas.acme.orders.q: tenants.acme.orders.*
 binding to saas.nova.orders.q: tenants.nova.orders.*
 ```
 
-4. Publish message với routing key `tenants.acme.orders.created`:
+4. Publish a message with routing key `tenants.acme.orders.created`:
 
 ```json
 {
@@ -782,99 +782,99 @@ binding to saas.nova.orders.q: tenants.nova.orders.*
 }
 ```
 
-5. Publish message tương tự với `tenantId=nova`, eventId khác và routing key `tenants.nova.orders.created`.
-6. Khi không có consumer, **mỗi queue** tương ứng nên tăng `Ready` một message. Đổi routing key thành `tenants.acme.orders.cancelled` để xác nhận queue acme nhận do `*` khớp đúng một segment sự kiện.
+5. Publish a similar message with `tenantId=nova`, a different `eventId`, and routing key `tenants.nova.orders.created`.
+6. With no consumers running, **each corresponding queue** should increase `Ready` by one message. Change the routing key to `tenants.acme.orders.cancelled` to confirm the acme queue receives it because `*` matches one event segment.
 
-### 12.3. Phần B — Thử mismatch để hiểu giới hạn của broker
+### 12.3. Part B — Test a Mismatch to Understand Broker Boundaries
 
-Trên **môi trường lab riêng**, publish với routing key `tenants.acme.orders.created` nhưng JSON payload chứa `"tenantId":"nova"`.
+In your **isolated lab environment**, publish with routing key `tenants.acme.orders.created` while the JSON payload contains `"tenantId":"nova"`.
 
-**Kết quả cần giải thích:** broker topic exchange vẫn route vào **queue acme** vì nó đối chiếu routing key, không đọc và xác thực `tenantId` trong JSON. Một consumer an toàn phải **từ chối hoặc cách ly** message không khớp tenant context, ghi nhận security event và không ghi vào database của tenant sai.
+**Result to explain:** the broker topic exchange still routes into the **acme queue** because it matches the routing key, without parsing and validating `tenantId` inside the JSON. A secure consumer must **reject or quarantine** messages with mismatched tenant context, log a security event, and never write to the wrong tenant's database.
 
-Đây không phải minh họa cách vượt quyền truy cập RabbitMQ: user ở lab đã được phép publish vào exchange. Trong production, cần giới hạn publisher credentials và dựng quy tắc xác thực/ủy quyền trước khi tạo routing key.
+This is not demonstrating how to bypass RabbitMQ access control: the lab user already had publish rights to the exchange. In production, restrict publisher credentials and enforce authentication/authorization before constructing routing keys.
 
-### 12.4. Phần C — Chuyển sang bốn shard cố định
+### 12.4. Part C — Switching to Four Fixed Shards
 
-1. Tạo exchange `saas.orders.sharded` loại **direct** và 4 queue `saas.orders.shard.0.q` đến `saas.orders.shard.3.q`.
-2. Tạo bốn binding chính xác `orders.shard.0` đến `orders.shard.3`.
-3. Trong code Java/Spring, lấy tenant key đã xác thực, tính shard bằng cùng một thuật toán rồi publish với routing key tương ứng; đặt tenant ID trong header/body.
-4. Xem queue nào tăng `Ready`, so sánh với shard đã tính. Thử thêm 20 tenant giả lập: số queue vẫn là **4**, không tăng thành 20.
-5. Quan sát giới hạn: nếu các tenant có traffic không đều, một shard vẫn có thể tích tụ backlog lớn hơn những shard khác.
+1. Create direct exchange `saas.orders.sharded` and 4 queues `saas.orders.shard.0.q` through `saas.orders.shard.3.q`.
+2. Create four exact bindings `orders.shard.0` through `orders.shard.3`.
+3. In Java/Spring code, take the authenticated tenant key, compute its shard with the same algorithm, and publish with the corresponding routing key; include tenant ID in headers/body.
+4. Observe which queue increments `Ready`, comparing against the computed shard. Try 20 simulated tenants: the queue count remains **4**, rather than growing to 20.
+5. Observe limitations: if tenants have uneven traffic, one shard can still accumulate a larger backlog than others.
 
-**Kiểm chứng không phụ thuộc thứ tự UI:** nếu có consumer chạy hoặc chương trình Get messages sử dụng Ack mode tiêu thụ message, `Ready=0` có thể đúng ngay sau publish. Đọc kỹ chế độ requeue/ack và xem deliver/ack metrics.
+**Order-independent UI verification:** if consumers are running or you use Get messages with Ack mode consuming messages, `Ready=0` immediately after publish can be normal. Check the requeue/ack mode carefully and inspect deliver/ack metrics.
 
-### 12.5. Bảng ghi nhận
+### 12.5. Observation Log Table
 
-| Tiêu chí | Queue riêng (2 tenant) | Bốn shard queues |
+| Criterion | Dedicated queues (2 tenants) | Four shard queues |
 |---|---|---|
-| Số queue của lab | 2 | 4 |
-| Tăng lên 1.000 tenant | Khoảng 1.000 queue nếu mỗi tenant một queue | Vẫn 4 queue cho cùng workload |
-| Routing message acme | Qua topic binding acme | Publisher chọn shard của acme |
-| Tenant context consumer phải kiểm tra? | Có | Có, đặc biệt quan trọng |
-| Backlog từng tenant trên UI | Quan sát trực tiếp | Cần metrics ứng dụng theo tenant |
-| Tenant gửi nhiều ảnh hưởng tenant khác | Ít hơn ở cấp queue | Có thể ảnh hưởng tenant cùng shard |
+| Lab queue count | 2 | 4 |
+| Scaling to 1,000 tenants | ~1,000 queues if one queue per tenant | Still 4 queues for the same workload |
+| Routing acme messages | Via acme topic binding | Publisher selects acme's shard |
+| Must consumer verify tenant context? | Yes | Yes, especially critical |
+| Per-tenant backlog in UI | Directly observable | Requires per-tenant application metrics |
+| High-volume tenant affects others | Less at queue level | Can impact co-located tenants on same shard |
 
-## 13. Quan sát, cảnh báo và chẩn đoán
+## 13. Observability, Alerting, and Diagnostics
 
-### 13.1. Không chỉ đo tổng số queue
+### 13.1. Do Not Measure Only Total Queue Count
 
-Cần theo dõi:
+Monitor:
 
-- Số **queue theo type** (classic/quorum/stream), vhost và nhóm workload; xu hướng tăng khi tenant onboarding.
-- Số **bindings, consumers, channels, connections**, tốc độ declare/delete và các lỗi `PRECONDITION_FAILED`/`ACCESS_REFUSED`.
-- **Ready/Unacked**, publish/confirm/return rate, redelivery, DLQ backlog, consumer latency và age của message.
-- **CPU, memory, disk, leader/replica/quorum state**, replication traffic và thời gian phục hồi node.
-- **Throughput, error rate, processing latency theo tenant**; thiết kế metric tránh cardinality quá lớn bằng cách dùng báo cáo top-N, aggregation hoặc sampling có kiểm soát.
+- **Queue counts by type** (classic/quorum/stream), vhost, and workload group; growth trend during tenant onboarding.
+- Counts of **bindings, consumers, channels, connections**, declare/delete rates, and `PRECONDITION_FAILED`/`ACCESS_REFUSED` errors.
+- **Ready/Unacked**, publish/confirm/return rates, redeliveries, DLQ backlogs, consumer latency, and message age.
+- **CPU, memory, disk, leader/replica/quorum state**, replication traffic, and node recovery times.
+- **Throughput, error rate, and processing latency per tenant**; design metrics to avoid excessive cardinality using top-N reporting, aggregation, or controlled sampling.
 
-Khi dùng shared/shard queues, metric queue đơn thuần **không cho biết tenant nào đang chiếm backlog**. Cần ghi nhận `tenantId` đã chuẩn hóa và `eventId` ở telemetry ứng dụng với quyền truy cập phù hợp, không làm lộ payload nhạy cảm.
+When using shared/shard queues, queue metrics alone **do not reveal which tenant owns the backlog**. Record normalized `tenantId` and `eventId` in application telemetry with proper access controls, without exposing sensitive payloads.
 
-### 13.2. Chẩn đoán theo triệu chứng
+### 13.2. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguồn gốc có thể | Hướng xử lý |
+| Symptom | Likely root cause | Remediation |
 |---|---|---|
-| Message tenant acme vào queue nova | Routing key sai, binding quá rộng, provisioning lỗi | Kiểm tra exchange type, key, binding và auth tenant |
-| Queue trống nhưng publisher confirm ack | Message unroutable hoặc consumer đã ack, TTL/limit | Xem `mandatory`/returns, metrics deliver/ack, policy |
-| Số queue tăng theo mỗi request | Ứng dụng declare queue trong hot path hoặc ID tenant không được kiểm tra | Đưa provisioning ra khỏi hot path, quota và kiểm tra identity |
-| CPU/RAM tăng dù traffic thấp | Quá nhiều queue/consumer/metadata, nhiều quorum replica | Kiểm tra topology inventory, replica và metric node |
-| Một shard có backlog lớn | Tenant quá tải, hash skew, downstream chậm | Đo theo tenant, rate limit, cân bằng lại có kế hoạch |
-| Nhiều event bị retry nóng | Nack requeue vòng lặp hoặc downstream lỗi | Retry có backoff/giới hạn, DLQ và circuit breaker |
-| Chuyển shard xong có event trùng | Dual publish, retry khi confirm mất, consumer redelivery | Dedup tenantId + eventId, outbox/inbox và đối soát |
-| Hai tenant nhìn thấy dữ liệu nhau | Quyền RabbitMQ quá rộng hoặc consumer không kiểm tra tenant-scoped DB | Phân quyền, audit authz, cách ly dữ liệu và xử lý sự cố bảo mật |
-| Quorum queue mất khả năng ghi | Không còn majority/leader hoặc tài nguyên không đủ | Kiểm tra replica, node, network và disk trước khi retry |
+| Tenant acme message enters nova queue | Wrong routing key, overly broad binding, provisioning bug | Check exchange type, keys, bindings, and tenant auth |
+| Queue empty despite publisher confirm ACK | Unroutable message, consumer already ACKed, or TTL/limit | Check `mandatory`/returns, deliver/ack metrics, policies |
+| Queue count grows on every request | App declares queues on hot path or unvalidated tenant ID | Move provisioning off hot path, enforce quotas and identity validation |
+| High CPU/RAM despite low traffic | Too many queues/consumers/metadata, many quorum replicas | Audit topology inventory, replicas, and node metrics |
+| One shard has huge backlog | Overloaded tenant, hash skew, slow downstream | Measure per tenant, rate-limit, rebalance with a plan |
+| Many events hot-retrying | Nack-requeue loop or downstream outage | Bounded backoff retries, DLQ, circuit breaker |
+| Duplicate events after shard migration | Dual publish, retry on lost confirm, consumer redelivery | Dedup `tenantId + eventId`, outbox/inbox, reconciliation |
+| Two tenants see each other's data | Overly broad RabbitMQ permissions or consumer lacks tenant-scoped DB check | Fix ACLs, audit authz, isolate data, security incident response |
+| Quorum queue loses write availability | Lost majority/leader or exhausted resources | Inspect replicas, nodes, network, and disk before retrying |
 
-### 13.3. Các lỗi thiết kế dễ gặp
+### 13.3. Common Design Mistakes
 
-1. **Một queue mỗi tenant mặc định:** hợp lý ở quy mô nhỏ nhưng có thể gây queue explosion khi tenant tăng nhanh.
-2. **Một shared queue cho mọi dữ liệu bất kể SLA:** thiếu cách ly tải, giữ dữ liệu và retry giữa tenant có yêu cầu khác nhau.
-3. **Định tuyến bằng tenant ID từ request chưa xác thực:** cho phép nhập key tùy ý và gây sai đích/khả năng lộ dữ liệu.
-4. **Dùng binding wildcard quá rộng:** ví dụ `tenants.#` đẩy mọi tenant vào queue không dành cho toàn bộ hệ thống.
-5. **Tin rằng queue riêng là bảo mật tuyệt đối:** RabbitMQ permissions, vhost, quản lý secret và tenant isolation trong ứng dụng vẫn cần thiết.
-6. **Tăng số shard không có migration:** cùng tenant chuyển shard gây mất thứ tự hoặc duplicate trong giai đoạn cutover.
-7. **Ack trước commit:** mất message khi worker crash sau ack nhưng trước side effect; cần acknowledgement và idempotency đúng.
+1. **One queue per tenant by default:** works at small scale, yet causes queue explosion as tenants grow rapidly.
+2. **One shared queue for everything regardless of SLA:** lacks load, retention, and retry isolation across tenants with differing needs.
+3. **Routing with unverified tenant IDs from requests:** lets callers supply arbitrary keys, causing misrouting/data exposure risks.
+4. **Overly broad wildcard bindings:** e.g., `tenants.#` pulling all tenants into a queue not meant for system-wide access.
+5. **Believing separate queues equal absolute security:** RabbitMQ permissions, vhosts, secret management, and app-level tenant isolation remain mandatory.
+6. **Increasing shard count without migration:** the same tenant switching shards causes out-of-order processing or duplicates during cutover.
+7. **ACKing before commit:** loses messages if workers crash after ACK yet before side effects; enforce proper acknowledgement and idempotency.
 
-## 14. Checklist lựa chọn kiến trúc và tổng kết
+## 14. Architecture Selection Checklist and Summary
 
-Trước khi quyết định topology multi-tenant, hãy trả lời:
+Before deciding on a multi-tenant topology, answer:
 
-- [ ] Có bao nhiêu tenant hiện tại và dự kiến sau 12–24 tháng? Mỗi tenant có bao nhiêu queue, DLQ, binding và consumer?
-- [ ] Tenant ID được xác thực ở đâu, tenant key được chuẩn hóa ra sao và ai được phép publish/consume?
-- [ ] Cần cô lập **dữ liệu, backlog, tài nguyên hay SLA** ở mức nào? Shared vhost/queue có đáp ứng không?
-- [ ] Đã ước lượng số queue × replica và benchmark với queue types/traffic thật chưa?
-- [ ] Nếu chọn shard, có mapping/version ổn định và quy trình rebalancing không?
-- [ ] Có rate limit theo tenant, prefetch/concurrency phù hợp và cảnh báo noisy neighbor không?
-- [ ] Publisher có confirms/returns; consumer có ack sau commit, idempotency và retry/DLQ có giới hạn không?
-- [ ] Có phương án offboarding, dọn queue và lưu giữ dữ liệu theo yêu cầu nghiệp vụ/tuân thủ không?
-- [ ] Tenant có yêu cầu đặc biệt có cần queue riêng, vhost riêng hoặc cluster riêng không?
+- [ ] How many tenants exist today and are projected in 12–24 months? How many queues, DLQs, bindings, and consumers per tenant?
+- [ ] Where is tenant ID authenticated, how is the tenant key normalized, and who is allowed to publish/consume?
+- [ ] What level of **data, backlog, resource, or SLA isolation** is needed? Are shared vhosts/queues sufficient?
+- [ ] Have you calculated queues × replicas and benchmarked with real queue types/traffic?
+- [ ] If sharding, do you have a stable mapping/version and rebalancing procedure?
+- [ ] Are per-tenant rate limits, appropriate prefetch/concurrency, and noisy-neighbor alerts in place?
+- [ ] Do publishers handle confirms/returns, and consumers handle ACK-after-commit, idempotency, and bounded retry/DLQ?
+- [ ] Is there an offboarding, queue cleanup, and data retention plan matching business/compliance rules?
+- [ ] Do special tenants need dedicated queues, dedicated vhosts, or dedicated clusters?
 
-### Một vài câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Có 3.000 tenant, mỗi tenant ba queue. Tổng cộng khoảng bao nhiêu queue? Nếu cả ba loại đều là quorum ba replica thì có khoảng bao nhiêu vị trí replica?
-2. Trong topic exchange, binding `tenants.acme.orders.*` có nhận `tenants.nova.orders.created` không?
-3. Shared queue có tự bảo đảm consumer chỉ đọc được message của tenant mà người dùng HTTP được phép truy cập không?
-4. Với bốn shard queues, thêm 500 tenant có nhất thiết phải thêm 500 queue không?
-5. Vì sao tăng số shard từ 4 lên 8 mà không có migration có thể làm thứ tự xử lý theo tenant thay đổi?
-6. Publisher confirm `ack` có chứng minh consumer đã xử lý event và dữ liệu tenant đã được commit không?
+1. With 3,000 tenants and three queues each, roughly how many queues exist in total? If all three types are 3-replica quorum queues, roughly how many replica placements exist?
+2. In a topic exchange, does binding `tenants.acme.orders.*` receive `tenants.nova.orders.created`?
+3. Does a shared queue automatically guarantee a consumer only reads messages belonging to the tenant an HTTP user is authorized to access?
+4. With four shard queues, does adding 500 tenants necessarily require adding 500 queues?
+5. Why can increasing shards from 4 to 8 without a migration alter per-tenant processing order?
+6. Does a publisher confirm `ack` prove the consumer processed the event and committed tenant data?
 
-**Đáp án:** (1) khoảng 9.000 queue và 27.000 vị trí replica lý thuyết, chưa tính overhead; (2) không; (3) không, cần authz/validation và phân quyền; (4) không, nếu dùng topology shard cố định; (5) cùng tenant có thể bị ánh xạ sang shard khác trong lúc message cũ còn tồn; (6) không, consumer processing và acknowledgement là giai đoạn khác.
+**Answers:** (1) roughly 9,000 queues and 27,000 theoretical replica placements, before overhead; (2) no; (3) no, authz/validation and access control are needed; (4) no, when using a fixed shard topology; (5) the same tenant may map to a new shard while older messages remain in the old shard; (6) no, consumer processing and acknowledgement are separate stages.
 
-**Kết luận:** Routing theo tenant là một quyết định **topology + an toàn dữ liệu + khả năng mở rộng**, không chỉ là nối tenant ID vào tên queue. Queue riêng từng tenant cho mức cô lập backlog tốt hơn nhưng có nguy cơ tăng tài nguyên tuyến tính; shared queue giảm số lượng tài nguyên nhưng chia sẻ tải và yêu cầu xác thực tenant chặt chẽ; sharded queues cân bằng hai mục tiêu nhưng cần mapping ổn định, fairness và migration có kiểm soát. Bất kể chọn cách nào, hãy bảo vệ tenant context từ đầu đến cuối, đo chi phí queue/replica, xử lý publisher confirms, consumer acknowledgements, retry/DLQ và giám sát cluster theo yêu cầu hệ thống.
+**Conclusion:** Tenant-based routing is a combined **topology + data security + scalability** decision, not just appending a tenant ID to a queue name. Per-tenant queues provide stronger backlog isolation at the cost of linear resource growth; shared queues minimize resource count while sharing load and demanding strict tenant validation; sharded queues balance both goals yet require stable mappings, fairness controls, and managed migrations. Whichever option you choose, protect tenant context end-to-end, measure queue/replica overhead, handle publisher confirms, consumer acknowledgements, retry/DLQ, and monitor cluster health per system requirements.

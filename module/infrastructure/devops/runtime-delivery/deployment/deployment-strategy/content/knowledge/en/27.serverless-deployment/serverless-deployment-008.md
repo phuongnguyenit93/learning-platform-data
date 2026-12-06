@@ -1,253 +1,253 @@
-# Quay lui điểm gọi và kiểm tra sự kiện đã giao cho phiên bản mới
+# Rolling Back Invocation Points and Auditing Events Delivered to the New Version
 
-## 1. Vì sao rollback serverless phải kiểm tra cả điểm gọi lẫn sự kiện?
+## 1. Why Must Serverless Rollbacks Check Both Invocation Points and Events?
 
-Trong serverless, một function có thể được gọi từ API Gateway, HTTP endpoint, queue, event bus, object storage, stream hoặc workflow. Nhiều nền tảng cho phép tạo phiên bản bất biến rồi dùng alias, revision, traffic rule hoặc endpoint để chọn phiên bản nhận request.
+In serverless, a function can be triggered by API Gateway, HTTP endpoints, queues, event buses, object storage, streams, or workflows. Many platforms allow publishing immutable versions and then using aliases, revisions, traffic rules, or endpoints to pick which version handles requests.
 
-Khi bản phát hành mới gặp lỗi, thao tác rollback thường là chuyển điểm gọi về phiên bản trước. Ví dụ:
+When a new release fails, rolling back typically means pointing the invocation target back to the previous version. Examples:
 
-- Alias `orders-live` đang trỏ tới Lambda version 42; chuyển alias về version 41.
-- Cloud Run service đang chia traffic 90% cho revision mới và 10% cho revision cũ; chuyển traffic về revision cũ.
-- API route hoặc event subscription đang trỏ vào endpoint candidate; cập nhật về endpoint stable.
+- Alias `orders-live` points to Lambda version 42; switch the alias back to version 41.
+- A Cloud Run service splits 90% traffic to the new revision and 10% to the old revision; shift traffic back to the old revision.
+- An API route or event subscription points to a candidate endpoint; update it back to the stable endpoint.
 
-Thao tác này điều khiển các lần gọi tiếp theo theo cơ chế định tuyến của nền tảng. Nó không thể tự thu hồi một sự kiện đã được giao, một invocation đã bắt đầu, một message đã được consumer xác nhận hoặc một side effect đã ghi vào hệ thống bên ngoài.
+This operation governs future invocations per the platform's routing mechanism. It cannot recall an event already delivered, an invocation already started, a message already acknowledged by a consumer, or a side effect already written to an external system.
 
-Ví dụ: phiên bản mới nhận một sự kiện `OrderPaid`, gửi yêu cầu tạo shipment rồi trả lỗi trước khi ghi trạng thái hoàn tất. Sau đó alias được rollback về phiên bản cũ. Shipment đã được tạo vẫn tồn tại; queue có thể giao lại sự kiện và phiên bản cũ có thể tạo shipment lần thứ hai nếu thiếu idempotency.
+For instance: the new version receives an `OrderPaid` event, sends a shipment creation request, and then errors before persisting completion status. Next, the alias rolls back to the old version. The created shipment still exists; the queue may redeliver the event, and the old version may create a second shipment if idempotency is missing.
 
-Vì vậy, rollback serverless cần hai luồng kiểm tra song song:
+Therefore, serverless rollback requires two parallel verification tracks:
 
-1. **Invocation routing:** request hoặc event mới sẽ được gửi tới function version/revision nào sau rollback?
-2. **Event disposition:** sự kiện đã được nhận, xếp hàng, dispatch, xử lý, retry hoặc hoàn tất bởi phiên bản mới đang ở trạng thái nào?
+1. **Invocation routing:** which function version/revision will receive new requests or events after rollback?
+2. **Event disposition:** what state are events already received, queued, dispatched, processed, retried, or completed by the new version in?
 
-Không được xem việc đổi alias hoặc traffic weight thành bằng chứng rằng mọi sự kiện đã quay về trạng thái trước deployment.
+Never treat changing an alias or traffic weight as proof that all events have reverted to their pre-deployment state.
 
-## 2. Phân biệt version, alias, revision và điểm gọi
+## 2. Distinguishing Version, Alias, Revision, and Invocation Point
 
-| Thành phần | Ý nghĩa | Vai trò khi rollback |
+| Component | Meaning | Role During Rollback |
 | --- | --- | --- |
-| Function version | Bản function đã publish, thường bất biến | Là đích thực thi cụ thể |
-| Alias | Tên ổn định trỏ tới một version hoặc cấu hình routing | Có thể đổi đích để chuyển các lần gọi qua alias |
-| Service revision | Bản triển khai bất biến của service serverless | Là phiên bản có thể nhận traffic |
-| Traffic rule | Tỷ lệ hoặc điều kiện route tới từng revision | Điều khiển traffic giữa stable/candidate |
-| Trigger binding | Cấu hình nguồn sự kiện gọi function/service | Quyết định event source gọi endpoint/ARN nào |
-| Event source mapping | Cầu nối poll/consume stream hoặc queue rồi gọi function | Điều khiển cách event được lấy và chuyển tới function |
-| Invocation | Một lần thực thi function | Có thể đang chạy, thành công, lỗi hoặc timeout |
-| Event/message | Dữ liệu sự kiện được gửi tới consumer | Có thể đang chờ, đang xử lý, đã xử lý hoặc được retry |
+| Function version | Published function build, typically immutable | Specific execution target |
+| Alias | Stable name pointing to a version or routing config | Target can be switched to redirect calls passing through the alias |
+| Service revision | Immutable deployment of a serverless service | Version eligible to receive traffic |
+| Traffic rule | Percentage or conditions routing to each revision | Controls traffic between stable/candidate |
+| Trigger binding | Event source configuration invoking a function/service | Determines which endpoint/ARN the event source calls |
+| Event source mapping | Bridge polling/consuming a stream or queue to invoke a function | Controls how events are fetched and passed to the function |
+| Invocation | A single function execution | May be running, succeeded, failed, or timed out |
+| Event/message | Event payload sent to a consumer | May be waiting, processing, processed, or retrying |
 
-**Version và revision** nên được xem là artifact triển khai. **Alias và traffic rule** là điểm điều khiển định tuyến có thể thay đổi. **Trigger binding** là liên kết giữa event source và điểm gọi; nó có thể trỏ vào alias, service URL, revision URL hoặc function ARN cụ thể.
+**Versions and revisions** should be treated as deployment artifacts. **Aliases and traffic rules** are mutable routing controls. **Trigger bindings** connect event sources to invocation points; they may point to an alias, service URL, revision URL, or specific function ARN.
 
-Trước khi rollback, phải lập bản đồ mọi điểm gọi. Nếu API dùng alias nhưng SQS event source mapping gọi version ARN trực tiếp, đổi alias chỉ khôi phục API traffic mà không đổi đích của consumer đó.
+Before rolling back, map every invocation point. If the API uses an alias while an SQS event source mapping calls a version ARN directly, reverting the alias restores API traffic without changing that consumer's target.
 
-## 3. Event lifecycle: sự kiện đã đi tới đâu?
+## 3. Event Lifecycle: How Far Did the Event Go?
 
-Một sự kiện bất đồng bộ thường đi qua nhiều trạng thái. Tên trạng thái cụ thể phụ thuộc queue, stream, event bus và provider, nhưng cần phân loại tối thiểu:
+An asynchronous event typically passes through multiple states. Exact state names depend on the queue, stream, event bus, and provider, yet require at least this classification:
 
-| Trạng thái | Ý nghĩa | Điều cần làm khi rollback |
+| State | Meaning | Action Needed During Rollback |
 | --- | --- | --- |
-| Produced | Producer đã tạo event | Xác định event ID, schema và thời điểm |
-| Accepted | Nền tảng đã nhận event | Xác nhận nguồn lưu trữ và delivery contract |
-| Queued/Buffered | Event đang chờ trong queue/buffer | Xác định consumer/target sẽ nhận khi dispatch |
-| Dispatched | Event đã được giao tới endpoint/function | Ghi nhận target version và delivery attempt |
-| In-flight | Invocation đang chạy | Theo dõi completion/timeout; không mặc định đã hủy |
-| Succeeded | Handler báo hoàn tất theo contract | Xác minh side effect và business state |
-| Failed | Invocation lỗi hoặc timeout | Kiểm tra retry policy, visibility timeout và retry count |
-| Retried | Event được giao lại | Dùng idempotency để tránh side effect trùng |
-| Dead-lettered | Event đã vào DLQ/failure destination | Giữ nguyên để phân tích; không tự động xóa |
-| Replayed | Event được phát lại có chủ đích | Kiểm soát cohort, thứ tự và idempotency |
+| Produced | Producer created the event | Identify event ID, schema, and timestamp |
+| Accepted | Platform accepted the event | Confirm storage source and delivery contract |
+| Queued/Buffered | Event waiting in queue/buffer | Identify which consumer/target will receive it upon dispatch |
+| Dispatched | Event handed to endpoint/function | Record target version and delivery attempt |
+| In-flight | Invocation currently running | Monitor completion/timeout; do not assume cancelled |
+| Succeeded | Handler reported completion per contract | Verify side effects and business state |
+| Failed | Invocation errored or timed out | Check retry policy, visibility timeout, and retry count |
+| Retried | Event redelivered | Use idempotency to avoid duplicate side effects |
+| Dead-lettered | Event moved to DLQ/failure destination | Retain for analysis; never auto-delete |
+| Replayed | Event deliberately re-emitted | Control cohort, ordering, and idempotency |
 
 ~~~mermaid
 flowchart TD
-    P[Producer tạo event] --> Q[Queue / stream / event bus]
-    Q --> D[Dispatch tới trigger target]
-    D --> V[Function version mới]
+    P[Producer creates event] --> Q[Queue / stream / event bus]
+    Q --> D[Dispatch to trigger target]
+    D --> V[New function version]
     V --> R{Invocation result}
-    R -->|Success| S[Event được xác nhận]
-    R -->|Error / timeout| T[Retry theo delivery policy]
+    R -->|Success| S[Event acknowledged]
+    R -->|Error / timeout| T[Retry per delivery policy]
     T --> D
-    T -->|Hết retry / hết tuổi thọ| DLQ[DLQ / failure destination]
-    V --> FX[Side effect: DB / payment / email]
-    S --> AUD[Event audit và đối soát]
+    T -->|Retries / max age exhausted| DLQ[DLQ / failure destination]
+    V --> FX[Side effects: DB / payment / email]
+    S --> AUD[Event audit and reconciliation]
     DLQ --> AUD
     FX --> AUD
 ~~~
 
-Rollback invocation target không làm mũi tên trong sơ đồ quay ngược. Những event đã được dispatch tới version mới vẫn có thể đang chạy hoặc đã tạo side effect.
+Rolling back the invocation target does not reverse arrows in this diagram. Events already dispatched to the new version may still be running or have already created side effects.
 
-## 4. Lập bản đồ tất cả invocation points trước khi rollback
+## 4. Mapping All Invocation Points Before Rollback
 
-Một service serverless có thể có nhiều đường gọi cùng lúc:
+A serverless service can have multiple concurrent entry points:
 
-- HTTP/API Gateway hoặc load balancer.
-- Queue trigger như SQS, Pub/Sub, Service Bus.
-- Stream trigger như Kinesis, DynamoDB Streams, Event Hubs.
-- Event bus hoặc event routing như EventBridge, Eventarc.
-- Object storage notification.
-- Scheduled trigger hoặc cron.
-- Workflow/orchestrator gọi function.
-- Service khác gọi trực tiếp function ARN, revision URL hoặc endpoint.
-- Operator hoặc công cụ vận hành gọi thủ công.
+- HTTP/API Gateway or load balancers.
+- Queue triggers such as SQS, Pub/Sub, Service Bus.
+- Stream triggers such as Kinesis, DynamoDB Streams, Event Hubs.
+- Event buses or event routers such as EventBridge, Eventarc.
+- Object storage notifications.
+- Scheduled triggers or cron jobs.
+- Workflows/orchestrators invoking functions.
+- Other services directly calling a function ARN, revision URL, or endpoint.
+- Operators or operational scripts invoking manually.
 
-Lập inventory:
+Build an inventory:
 
-| Source | Trigger/Integration | Target hiện tại | Cần xác minh |
+| Source | Trigger/Integration | Current Target | What to Verify |
 | --- | --- | --- | --- |
-| Public API | API route | Alias/service URL | Route có trỏ qua stable pointer không? |
-| Orders queue | Event source mapping/subscription | Alias, ARN hoặc URL | Message đang chờ sẽ resolve target lúc nào? |
-| Event bus | Rule/target | Function/service endpoint | Có retry, archive hoặc DLQ không? |
-| Workflow | Task definition | Alias/version/URL | Execution đang chạy giữ target nào? |
-| Schedule | Timer trigger | Function endpoint | Lần chạy tiếp theo gọi target nào? |
-| Manual invocation | CLI/SDK/operator | Có thể là version cụ thể | Có caller bypass alias không? |
+| Public API | API route | Alias/service URL | Does the route point via a stable pointer? |
+| Orders queue | Event source mapping/subscription | Alias, ARN, or URL | When do queued messages resolve their target? |
+| Event bus | Rule/target | Function/service endpoint | Are there retries, archives, or DLQs? |
+| Workflow | Task definition | Alias/version/URL | Which target do running executions retain? |
+| Schedule | Timer trigger | Function endpoint | Which target will the next tick call? |
+| Manual invocation | CLI/SDK/operator | May be a specific version | Do callers bypass aliases? |
 
-Tìm cả direct version ARN/revision URL. Một alias rollback không ảnh hưởng caller bỏ qua alias và gọi version cố định. Tương tự, service traffic split không nhất thiết điều khiển request đi thẳng tới URL riêng của một revision.
+Hunt down direct version ARNs/revision URLs as well. An alias rollback does not affect callers bypassing the alias and pinning a fixed version. Similarly, a service traffic split does not necessarily govern requests sent directly to a revision's dedicated URL.
 
-## 5. Xác định phạm vi rollback
+## 5. Scoping the Rollback
 
-Không phải lúc nào cũng cần rollback toàn bộ event processing. Phân loại lỗi:
+You do not always need to roll back all event processing. Classify symptoms:
 
-| Triệu chứng | Hướng xử lý thường gặp |
+| Symptom | Common Approach |
 | --- | --- |
-| HTTP request mới lỗi do code mới | Chuyển API alias/traffic về stable |
-| Event mới được dispatch tới candidate và xử lý sai | Dừng promotion, đổi trigger target, đối soát event/side effect |
-| Queue backlog tăng nhưng candidate chưa xử lý event | Đổi target theo binding semantics, kiểm soát tốc độ drain |
-| Candidate đang xử lý event dài | Theo dõi in-flight, chờ hoàn tất hoặc xử lý theo cancellation contract |
-| Event lỗi lặp và bị retry | Kiểm tra retry budget, idempotency và DLQ |
-| Event đã hoàn tất nhưng business state sai | Chạy compensation/reconciliation; đổi alias không hoàn tác side effect |
-| Schema event không tương thích | Giữ event, chuyển consumer tương thích hoặc transform/replay có kiểm soát |
-| Chỉ một tenant/route bị ảnh hưởng | Cân nhắc cô lập cohort hoặc tắt feature thay vì đổi mọi target |
+| New HTTP requests fail due to new code | Shift API alias/traffic back to stable |
+| New events dispatch to candidate and process wrongly | Halt promotion, switch trigger target, reconcile events/side effects |
+| Queue backlog grows before candidate processes events | Switch target per binding semantics, control drain rate |
+| Candidate actively processing long events | Monitor in-flight work, let complete or follow cancellation contract |
+| Events fail repeatedly and retry | Check retry budgets, idempotency, and DLQ |
+| Events completed with corrupted business state | Run compensation/reconciliation; switching alias does not undo side effects |
+| Incompatible event schemas | Retain events, switch to compatible consumer, or controlled transform/replay |
+| Single tenant/route affected | Consider isolating cohort or toggling feature rather than flipping every target |
 
-Xác định blast radius theo function version, event type, tenant, region, queue partition và thời gian phát hành. Ghi rõ rollback áp dụng cho request mới, event mới, event tồn đọng hay cả ba.
+Scope the blast radius by function version, event type, tenant, region, queue partition, and release window. Explicitly state whether rollback applies to new requests, new events, backlogged events, or all three.
 
-## 6. Quy trình rollback an toàn
+## 6. Safe Rollback Workflow
 
-Một trình tự tổng quát:
+A general sequence:
 
-1. **Freeze promotion:** dừng tăng traffic và không phát hành tiếp candidate.
-2. **Capture evidence:** lưu release ID, version, alias/traffic config, event source config, logs và metrics.
-3. **Inventory triggers:** xác định mọi invocation point và target thực tế.
-4. **Stop new candidate deliveries:** chuyển alias/route/trigger về stable hoặc tạm dừng consumer theo policy.
-5. **Handle in-flight:** theo dõi invocation đang chạy, timeout và batch đang xử lý.
-6. **Classify events:** phân loại queued, dispatched, succeeded, failed, retried và DLQ.
-7. **Verify side effects:** đối soát database, payment, email, shipment và external API.
-8. **Resume stable processing:** cho stable consumer nhận event theo tốc độ kiểm soát.
-9. **Replay or compensate:** chỉ replay event đã chọn hoặc tạo compensation cho side effect sai.
-10. **Observe and close:** theo dõi backlog, duplicate, error, business KPI và ghi audit.
+1. **Freeze promotion:** stop increasing traffic and stop deploying further candidates.
+2. **Capture evidence:** save release ID, versions, alias/traffic configs, event source configs, logs, and metrics.
+3. **Inventory triggers:** identify every invocation point and actual target.
+4. **Stop new candidate deliveries:** switch aliases/routes/triggers back to stable or pause consumers per policy.
+5. **Handle in-flight:** monitor running invocations, timeouts, and active batches.
+6. **Classify events:** group queued, dispatched, succeeded, failed, retried, and DLQ events.
+7. **Verify side effects:** reconcile databases, payments, emails, shipments, and external APIs.
+8. **Resume stable processing:** allow stable consumers to receive events at a controlled rate.
+9. **Replay or compensate:** replay only selected events or execute compensations for erroneous side effects.
+10. **Observe and close:** track backlogs, duplicates, errors, business KPIs, and record audits.
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện lỗi candidate] --> B[Freeze promotion]
+    A[Detect candidate failure] --> B[Freeze promotion]
     B --> C[Inventory API, queue, stream, event bus, workflow]
     C --> D[Capture routing and event evidence]
     D --> E[Restore stable invocation pointers]
     E --> F[Inspect in-flight and queued events]
     F --> G[Reconcile completed side effects]
-    G --> H{Có event cần xử lý lại?}
-    H -->|Không| I[Resume stable delivery]
-    H -->|Có| J[Replay có kiểm soát hoặc compensation]
+    G --> H{Events needing reprocessing?}
+    H -->|No| I[Resume stable delivery]
+    H -->|Yes| J[Controlled replay or compensation]
     J --> I
     I --> K[Verify SLO, backlog, duplicates, business state]
     K --> L[Close incident and audit]
 ~~~
 
-Thứ tự cụ thể phụ thuộc provider và nguồn sự kiện. Với một số queue, pause trigger có thể làm backlog tăng nhưng giữ message an toàn; với stream, cần giữ offset/checkpoint và retention; với HTTP push, cần kiểm soát retry của producer. Không xóa queue hoặc reset offset chỉ để giảm backlog.
+Exact sequencing depends on provider and event source. With some queues, pausing triggers grows backlogs while keeping messages safe; with streams, preserve offsets/checkpoints and retention; with HTTP pushes, manage producer retries. Never purge queues or reset offsets just to shrink backlogs.
 
-## 7. Rollback alias hoặc traffic pointer
+## 7. Rolling Back Aliases or Traffic Pointers
 
-### 7.1. Dùng alias làm stable invocation contract
+### 7.1. Using Aliases as Stable Invocation Contracts
 
-Caller nên gọi một alias ổn định thay vì pin trực tiếp version trong code của caller. Alias giúp thay đổi version đích mà không cần sửa mọi producer. Tuy nhiên, tất cả caller phải thực sự sử dụng alias đó.
+Callers should target a stable alias rather than pinning versions directly in caller code. Aliases allow changing the target version without modifying every producer. However, all callers must genuinely use that alias.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-orders-live -> version 42  (candidate hiện tại)
+orders-live -> version 42  (current candidate)
 orders-prev -> version 41  (rollback target)
 
 Rollback:
 orders-live -> version 41
 ~~~
 
-Lưu trước/sau của alias, version number, routing weights, timestamp và actor. Kiểm tra alias đã trỏ đúng version sau khi cập nhật; không chỉ tin lệnh update trả về thành công.
+Record pre/post alias targets, version numbers, routing weights, timestamps, and actors. Verify the alias points to the right version after updating; do not merely trust an update command returning success.
 
-### 7.2. Weighted routing
+### 7.2. Weighted Routing
 
-Nếu alias/service đang chia traffic:
+When an alias/service splits traffic:
 
-| Trạng thái | Stable | Candidate |
+| State | Stable | Candidate |
 | --- | ---: | ---: |
-| Canary ban đầu | 95% | 5% |
-| Mở rộng | 50% | 50% |
-| Candidate lỗi | 100% | 0% |
+| Initial canary | 95% | 5% |
+| Expansion | 50% | 50% |
+| Candidate failed | 100% | 0% |
 
-Traffic weight không đồng nghĩa số invocation chính xác theo phần trăm trong cửa sổ ngắn. Cache, connection reuse, sampling, concurrency và provider-specific routing có thể làm tỷ lệ quan sát khác kỳ vọng. Đo traffic thực theo version.
+Traffic weight does not mean exact percentage invocation counts over short windows. Caching, connection reuse, sampling, concurrency, and provider-specific routing can make observed shares diverge from expectations. Measure actual traffic per version.
 
-### 7.3. Kiểm tra caller bypass alias
+### 7.3. Checking for Callers Bypassing the Alias
 
-Tìm trong:
+Search inside:
 
-- API integration configuration.
-- Event source mapping/subscription target.
-- Environment variables và service discovery.
+- API integration configurations.
+- Event source mapping/subscription targets.
+- Environment variables and service discovery.
 - Workflow definitions.
 - IaC/CloudFormation/Terraform/ARM manifests.
-- CI/CD variables và operational scripts.
+- CI/CD variables and operational scripts.
 
-Nếu có direct version ARN hoặc revision URL, quyết định rõ có cần cập nhật nó không. Đừng giả định rollback alias đã bao phủ toàn bộ hệ thống.
+If direct version ARNs or revision URLs exist, decide explicitly whether they need updating. Never assume an alias rollback covers the entire system.
 
-## 8. Sự kiện đã xếp hàng hoặc đang in-flight
+## 8. Queued or In-Flight Events
 
-### 8.1. Event đang queued
+### 8.1. Queued Events
 
-Event chưa được consumer nhận có thể được route theo target hiện tại khi dispatch, hoặc có thể gắn với một target cụ thể tùy integration. Cần kiểm tra semantics của provider và cấu hình nguồn:
+Events not yet pulled by consumers may route to the current target upon dispatch, or bind to a specific target depending on the integration. Verify provider semantics and source settings:
 
-- Queue subscription gọi service URL nào?
-- Event source mapping gọi function name, alias ARN hay version ARN?
-- Trigger có cache target hoặc giữ endpoint riêng không?
-- Event được resolve target lúc publish, lúc poll hay lúc invocation?
+- Which service URL does the queue subscription call?
+- Does the event source mapping invoke a function name, alias ARN, or version ARN?
+- Does the trigger cache targets or hold separate endpoints?
+- Is the target resolved at publish time, poll time, or invocation time?
 
-Không suy đoán từ tên alias. Xác nhận bằng cấu hình và thử nghiệm có kiểm soát trong môi trường test.
+Never guess from alias names. Confirm via configuration and controlled testing in a test environment.
 
-### 8.2. Event đã dispatched
+### 8.2. Dispatched Events
 
-Event đã giao tới function mới có thể đã được nhận vào runtime hoặc queue nội bộ của nền tảng. Chuyển alias không nhất thiết chuyển invocation đó sang version cũ. Ghi nhận request/event ID, version thực thi, attempt, start time và completion status.
+Events already delivered to the new function may have entered the runtime or an internal platform queue. Switching the alias does not necessarily move that invocation back to the old version. Record request/event ID, executed version, attempt, start time, and completion status.
 
-Nếu invocation chưa hoàn tất:
+If an invocation has not finished:
 
-- Theo dõi thời gian còn lại và timeout.
-- Xác định có cancellation API/contract hay không.
-- Tránh terminate runtime nếu side effect có thể đã xảy ra một phần.
-- Nếu phải dừng, thiết kế handler để thao tác có thể retry an toàn.
+- Monitor remaining execution time and timeouts.
+- Check whether a cancellation API/contract exists.
+- Avoid forcefully terminating runtimes if partial side effects may have occurred.
+- If forced to stop, design handlers so operations can safely retry.
 
-### 8.3. Event đã hoàn tất
+### 8.3. Completed Events
 
-Nếu function báo success, không tự động replay chỉ vì release bị rollback. Trước tiên kiểm tra business state và side effect. Event có thể đã tạo order, charge payment, gửi email hoặc cập nhật một hệ thống khác.
+If a function reported success, do not automatically replay simply because the release rolled back. First check business state and side effects. The event may have created an order, captured payment, sent an email, or updated another system.
 
-Nếu kết quả sai, dùng compensation/reconciliation có kiểm soát. Nếu kết quả đúng, giữ event là completed và không giao lại.
+If the outcome is wrong, run controlled compensation/reconciliation. If the outcome is valid, keep the event marked completed and do not redeliver.
 
-### 8.4. Event đang retry hoặc nằm trong DLQ
+### 8.4. Retrying or DLQ Events
 
-Giữ nguyên metadata retry và DLQ. Trước khi redrive, phân loại:
+Preserve retry and DLQ metadata. Before redriving, classify:
 
-- Event lỗi do bug candidate hay do dependency?
-- Event có thể xử lý bởi stable version không?
-- Payload có schema mà stable hiểu được không?
-- Side effect có thể đã thực hiện một phần không?
-- Retry có gây duplicate hoặc đảo thứ tự không?
+- Did the event fail due to a candidate bug or a dependency?
+- Can the stable version process the event?
+- Does the payload have a schema stable understands?
+- Could side effects have executed partially?
+- Will retries cause duplicates or reorder events?
 
-DLQ là vùng cách ly để điều tra và xử lý, không phải nơi lưu tạm để xóa khi rollback.
+A DLQ is a quarantine zone for investigation and remediation, not temporary storage to wipe on rollback.
 
-## 9. Idempotency và duplicate delivery
+## 9. Idempotency and Duplicate Delivery
 
-Nhiều hệ thống event-driven cung cấp at-least-once delivery. Một event có thể được giao nhiều lần do timeout, mất acknowledgement, retry hoặc consumer crash sau khi side effect đã thành công nhưng trước khi ack.
+Many event-driven systems offer at-least-once delivery. An event may be delivered multiple times due to timeouts, lost acknowledgments, retries, or consumer crashes after side effects succeed yet before acking.
 
-Handler nên idempotent:
+Handlers should be idempotent:
 
-1. Producer tạo event ID ổn định, duy nhất cho business event.
-2. Consumer lưu idempotency key cùng kết quả xử lý trong transaction phù hợp.
-3. Trước side effect, kiểm tra event đã hoàn tất hay chưa.
-4. Ghi trạng thái xử lý và side effect bằng transaction/outbox hoặc cơ chế nhất quán tương đương.
-5. Retry cùng event ID không tạo side effect thứ hai.
+1. Producers generate a stable, unique event ID per business event.
+2. Consumers store idempotency keys alongside processing outcomes in a suitable transaction.
+3. Before executing side effects, check whether the event already completed.
+4. Persist processing state and side effects via transactions/outboxes or equivalent consistency mechanisms.
+5. Retrying the same event ID creates no second side effect.
 
-Ví dụ:
+Example:
 
 ~~~text
 eventId = order-paid:ORD-1042
@@ -260,27 +260,27 @@ else:
     persist result and idempotency key
 ~~~
 
-Ví dụ pseudo-code chỉ minh họa logic. Trong thực tế, kiểm tra key và ghi side effect phải tránh race condition; nếu side effect nằm ở external API, truyền idempotency key tới API đó khi được hỗ trợ.
+This pseudocode illustrates logic only. In practice, checking keys and writing side effects must avoid race conditions; if side effects target external APIs, pass the idempotency key to those APIs when supported.
 
-Idempotency không thay thế event ordering, transaction design hoặc reconciliation. Với hai version cùng chạy, cả hai phải dùng chung namespace/key semantics để cùng nhận ra một event đã được xử lý.
+Idempotency does not replace event ordering, transaction design, or reconciliation. When two versions run concurrently, both must share identical namespace/key semantics to recognize already-processed events.
 
-## 10. Event schema compatibility trong rollback window
+## 10. Event Schema Compatibility Across the Rollback Window
 
-Một event do candidate phát ra có thể được stable consumer nhận sau rollback. Vì vậy, schema của producer và consumer phải tương thích qua khoảng thời gian coexistence.
+An event emitted by the candidate may be consumed by the stable consumer after rollback. Therefore, producer and consumer schemas must remain compatible across the coexistence window.
 
-### 10.1. Expand-contract cho event contract
+### 10.1. Expand–Contract for Event Contracts
 
-Một quy trình an toàn:
+A safe sequence:
 
-1. Mở rộng schema theo hướng additive: thêm field optional hoặc event type mới có version rõ.
-2. Deploy consumer có thể đọc cả payload cũ và mới.
-3. Deploy producer bắt đầu phát payload mới.
-4. Theo dõi consumer lag và lỗi parse.
-5. Chỉ loại bỏ field cũ sau khi mọi consumer cũ đã nâng cấp và retention/replay window đã qua.
+1. Expand schemas additively: add optional fields or new explicitly versioned event types.
+2. Deploy consumers capable of reading both old and new payloads.
+3. Deploy producers emitting the new payload.
+4. Monitor consumer lag and parse errors.
+5. Remove old fields only after all old consumers upgrade and retention/replay windows expire.
 
-Không đổi ý nghĩa một field đang dùng mà vẫn giữ cùng schema version. Field có cùng tên nhưng semantics khác có thể gây lỗi âm thầm.
+Never change the meaning of an active field while keeping the same schema version. Fields sharing names with changed semantics cause silent corruption.
 
-### 10.2. Ghi schema version và event type
+### 10.2. Recording Schema Version and Event Type
 
 ~~~json
 {
@@ -300,100 +300,100 @@ Không đổi ý nghĩa một field đang dùng mà vẫn giữ cùng schema ver
 }
 ~~~
 
-Event metadata nên cho biết event type/schema version và producer release. Không đưa dữ liệu cá nhân hoặc secret vào metadata nếu không cần.
+Event metadata should identify event type/schema version and producer release. Do not put personal data or secrets into metadata unnecessarily.
 
-### 10.3. Consumer compatibility matrix
+### 10.3. Consumer Compatibility Matrix
 
-| Producer | Consumer cũ | Consumer mới | Quyết định |
+| Producer | Old Consumer | New Consumer | Decision |
 | --- | --- | --- | --- |
-| Payload v1 | Đọc được | Đọc được | Có thể coexist |
-| Payload v2 additive | Đọc được nếu bỏ qua field mới | Đọc được | Thường an toàn nếu contract cho phép |
-| Payload v2 breaking | Có thể lỗi hoặc đọc sai | Đọc được | Không phát khi stable consumer còn cần đọc |
-| Event type mới | Consumer cũ có thể bỏ qua hoặc fail | Consumer mới xử lý | Cần routing/filter policy rõ |
+| Payload v1 | Readable | Readable | Can coexist |
+| Payload v2 additive | Readable if ignoring new fields | Readable | Usually safe if contract allows |
+| Payload v2 breaking | May fail or misread | Readable | Do not emit while stable consumer must still read |
+| New event type | Old consumer may ignore or fail | New consumer handles | Needs explicit routing/filtering policy |
 
-Kiểm thử backward/forward compatibility trước khi phát event schema mới. Rollback code không rollback được message đã lưu trong queue hoặc archive.
+Test backward/forward compatibility before emitting new event schemas. Rolling back code does not roll back messages stored in queues or archives.
 
-## 11. Retry, timeout, batch và dead-letter handling
+## 11. Retries, Timeouts, Batching, and Dead-Letter Handling
 
-### 11.1. Retry policy
+### 11.1. Retry Policies
 
-Mỗi nguồn sự kiện có retry semantics khác nhau. Xác minh:
+Each event source has distinct retry semantics. Verify:
 
-- Số lần retry tối đa.
-- Khoảng delay/backoff và jitter.
-- Message visibility timeout hoặc ack deadline.
+- Maximum retry attempts.
+- Delay/backoff intervals and jitter.
+- Message visibility timeout or ack deadline.
 - Maximum event age/retention.
-- Batch size và batch window.
+- Batch size and batch window.
 - Partial batch failure semantics.
-- Concurrency và maximum in-flight.
-- DLQ hoặc failure destination.
+- Concurrency and maximum in-flight items.
+- DLQ or failure destination.
 
-Khi rollback, không tăng retry vô hạn để cố xử lý bằng stable. Retry quá dày có thể làm dependency quá tải và tạo retry storm.
+During rollback, never raise retries infinitely to force stable to cope. Overly aggressive retries overload dependencies and cause retry storms.
 
-### 11.2. Batch có thể chứa nhiều event
+### 11.2. Batches Can Contain Multiple Events
 
-Một invocation xử lý batch có thể thành công một phần. Nếu handler chỉ báo batch failure chung, toàn bộ batch có thể được giao lại dù một số record đã tạo side effect.
+A batch invocation can partially succeed. If the handler signals a generic batch failure, the entire batch may redeliver even though some records already generated side effects.
 
-Ưu tiên partial batch response nếu provider hỗ trợ; ghi rõ record nào thành công/thất bại. Dùng idempotency cho từng event, không chỉ cho batch ID.
+Prefer partial batch responses when supported by the provider; report specifically which records succeeded/failed. Implement idempotency per event, not just per batch ID.
 
-### 11.3. DLQ và failure destination
+### 11.3. DLQs and Failure Destinations
 
-Giữ payload/reference, event ID, error type, attempt count, source, target version và timestamp. Giới hạn quyền truy cập và retention theo chính sách dữ liệu.
+Retain payload/reference, event ID, error type, attempt count, source, target version, and timestamp. Restrict access permissions and retention per data policies.
 
-Trước redrive:
+Before redriving:
 
-1. Sửa nguyên nhân lỗi.
-2. Xác minh consumer version có đọc được schema.
-3. Chọn một cohort nhỏ để thử.
-4. Kiểm tra idempotency và business state.
-5. Theo dõi duplicate, retry và backlog.
-6. Mở rộng redrive theo batch có kiểm soát.
+1. Fix the root cause.
+2. Confirm the consumer version can read the schema.
+3. Test on a small cohort.
+4. Check idempotency and business state.
+5. Monitor duplicates, retries, and backlogs.
+6. Scale redrives in controlled batches.
 
-## 12. Theo dõi event đã xử lý bởi phiên bản mới
+## 12. Tracking Events Processed by the New Version
 
-Để rollback có bằng chứng, mỗi event invocation nên có audit fields:
+To make rollbacks auditable, every event invocation should record audit fields:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| eventId | Định danh business event |
-| source / subscription | Nguồn phát và trigger |
-| functionName / service | Handler được gọi |
-| executedVersion / revision | Phiên bản thực thi thực tế |
-| releaseId | Lần phát hành |
-| invocationId / requestId | Định danh lần chạy |
-| attempt | Số lần giao/thử |
-| eventTime / receivedAt / startedAt / completedAt | Dòng thời gian |
-| outcome | Success, failure, timeout, partial |
-| idempotencyKey | Khóa chống side effect trùng |
-| sideEffectReference | ID tham chiếu payment/order/shipment |
+| `eventId` | Identifies the business event |
+| `source` / `subscription` | Origin and trigger |
+| `functionName` / `service` | Invoked handler |
+| `executedVersion` / `revision` | Actual executing version |
+| `releaseId` | Release identifier |
+| `invocationId` / `requestId` | Execution run identifier |
+| `attempt` | Delivery/retry attempt number |
+| `eventTime` / `receivedAt` / `startedAt` / `completedAt` | Timeline |
+| `outcome` | Success, failure, timeout, partial |
+| `idempotencyKey` | Key preventing duplicate side effects |
+| `sideEffectReference` | Reference ID for payment/order/shipment |
 
-Không log toàn bộ payload nếu payload chứa PII hoặc secret. Có thể lưu event ID, schema version, hash và pointer tới kho dữ liệu có kiểm soát.
+Avoid logging full payloads if they contain PII or secrets. You can store event ID, schema version, hashes, and pointers to access-controlled stores.
 
-### 12.1. Báo cáo event theo release
+### 12.1. Event Reporting per Release
 
-Tạo truy vấn/dashboard có thể trả lời:
+Build queries/dashboards answering:
 
-- Có bao nhiêu event được candidate nhận?
-- Bao nhiêu invocation success/failure/timeout?
-- Bao nhiêu event đã retry hoặc vào DLQ?
-- Bao nhiêu event đã tạo side effect?
-- Có event nào chưa xác định được trạng thái?
-- Event nào cần replay hoặc compensation?
-- Backlog và age của oldest event hiện tại là bao nhiêu?
+- How many events did the candidate receive?
+- How many invocations succeeded/failed/timed out?
+- How many events retried or entered the DLQ?
+- How many events generated side effects?
+- Are any events in an unknown state?
+- Which events require replay or compensation?
+- What is the current backlog and age of the oldest event?
 
-Phân đoạn theo event type, source, tenant/region nếu phù hợp, release ID và schema version.
+Segment by event type, source, tenant/region where appropriate, release ID, and schema version.
 
-### 12.2. Event ledger hoặc processing table
+### 12.2. Event Ledgers or Processing Tables
 
-Một processing ledger có thể lưu event ID, handler version, trạng thái, attempt và side effect reference. Ledger giúp đối soát khi alias rollback nhưng không thay thế transaction/idempotency. Cần xác định retention, quyền truy cập và cách xử lý trạng thái chưa rõ khi consumer crash giữa hai bước.
+A processing ledger can store event ID, handler version, status, attempts, and side-effect references. Ledgers aid reconciliation after alias rollbacks, though they do not replace transactions/idempotency. Define retention, access controls, and how indeterminate states are resolved if a consumer crashes mid-execution.
 
-## 13. AWS Lambda: version, alias và event source mapping
+## 13. AWS Lambda: Versions, Aliases, and Event Source Mappings
 
-### 13.1. Publish version và trỏ alias
+### 13.1. Publishing Versions and Pointing Aliases
 
-Lambda version được publish để đóng băng code/config version theo mô hình của Lambda. Alias là tên có thể thay đổi để trỏ tới version. Caller nên invoke alias ARN khi muốn có một điểm gọi ổn định.
+Lambda versions are published to freeze code/config versions per Lambda's model. Aliases are mutable names pointing to versions. Callers should invoke alias ARNs for a stable invocation point.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 orders:41          immutable published version
@@ -404,222 +404,222 @@ Rollback:
 orders:live        alias -> version 41
 ~~~
 
-Khi cập nhật alias, xác minh FunctionVersion và routing configuration sau thay đổi. Lưu alias state trước/sau để có thể audit.
+When updating aliases, verify `FunctionVersion` and routing configuration afterward. Save pre/post alias states for auditing.
 
-### 13.2. API và asynchronous invocation
+### 13.2. APIs and Asynchronous Invocations
 
-API Gateway hoặc SDK caller có thể được cấu hình gọi alias ARN. Kiểm tra mọi integration có dùng alias hay gọi version cụ thể.
+API Gateway or SDK callers can be configured to invoke alias ARNs. Verify whether every integration uses the alias or calls a specific version.
 
-Với asynchronous invocation, Lambda có cơ chế queue nội bộ, retry và event age. Một event đã được nhận và gắn với lần thực thi có thể tiếp tục theo semantics của invocation đó dù alias đã đổi. Không giả định event đã accepted sẽ tự chuyển sang version cũ.
+For asynchronous invocations, Lambda maintains an internal queue, retries, and event age limits. An accepted event bound to an execution may follow that invocation's semantics even after the alias changes. Never assume accepted events automatically switch back to the old version.
 
-### 13.3. Event source mapping
+### 13.3. Event Source Mappings
 
-SQS, Kinesis và DynamoDB Streams thường được kết nối qua event source mapping. Xác minh FunctionName/ARN mà mapping sử dụng: function ARN, alias ARN hay version ARN; đồng thời kiểm tra batch size, maximum batching window, retry/record age, bisect batch và partial batch response nếu có.
+SQS, Kinesis, and DynamoDB Streams typically connect via event source mappings. Verify which `FunctionName`/ARN the mapping uses: unqualified function ARN, alias ARN, or version ARN; also verify batch size, maximum batching window, retries/record age, bisect batch, and partial batch responses if used.
 
-Nếu mapping gọi alias, việc alias đổi có thể ảnh hưởng các lần invoke tiếp theo theo cơ chế resolve target của Lambda. Event đã được poll, batch đang xử lý hoặc invocation đã bắt đầu cần được theo dõi riêng. Nếu mapping gọi version ARN trực tiếp, đổi alias không đổi target của mapping.
+If a mapping invokes an alias, updating the alias can affect subsequent invocations per Lambda's target-resolution semantics. Already-polled events, active batches, or running invocations must be tracked separately. If a mapping invokes a version ARN directly, changing the alias leaves the mapping target unchanged.
 
-### 13.4. Retry và destinations
+### 13.4. Retries and Destinations
 
-Kiểm tra asynchronous invocation retry policy, maximum event age, on-failure destination hoặc DLQ. Với stream/queue mapping, kiểm tra checkpoint/iterator behavior, partial batch failure và source retention. Những thiết lập này khác nhau theo event source; không áp một quy trình redrive giống nhau cho mọi nguồn.
+Check asynchronous invocation retry policies, maximum event age, and on-failure destinations or DLQs. For stream/queue mappings, verify checkpoint/iterator behavior, partial batch failures, and source retention. These settings vary by event source; do not apply one generic redrive workflow across all sources.
 
-Không xóa event source mapping hoặc purge queue để "hoàn tất rollback". Nếu cần disable mapping để dừng candidate, ghi rõ tác động lên backlog và cách resume.
+Never delete an event source mapping or purge a queue to "finish rollback." If disabling a mapping to halt the candidate, document backlog impact and resume steps.
 
-## 14. Google Cloud Run và các nền tảng function khác
+## 14. Google Cloud Run and Other Function Platforms
 
-### 14.1. Cloud Run revisions
+### 14.1. Cloud Run Revisions
 
-Cloud Run service tạo revision mới khi cấu hình hoặc image thay đổi. Traffic có thể được chia giữa các revision. Rollback thường là cập nhật traffic allocation để đưa phần lớn hoặc toàn bộ traffic về revision trước.
+A Cloud Run service creates a new revision whenever configuration or image changes. Traffic can split across revisions. Rollback usually involves updating traffic allocation to send most or all traffic back to the previous revision.
 
-Kiểm tra:
+Check:
 
-- Service URL có dùng traffic split hay không.
-- Caller có dùng revision-tagged URL trực tiếp không.
-- Eventarc/Pub/Sub push target trỏ vào service URL hay revision URL.
-- Request đang chạy có được phép hoàn tất không.
-- Retry của event source có thể giao lại event nào.
+- Whether the service URL uses traffic splitting.
+- Whether callers invoke revision-tagged URLs directly.
+- Whether Eventarc/Pub/Sub push targets point to the service URL or a revision URL.
+- Whether running requests are allowed to finish.
+- Which events source retries might redeliver.
 
-Chuyển traffic allocation không thu hồi request đã gửi tới revision mới. Nếu caller dùng URL gắn trực tiếp một revision, service traffic split có thể không điều khiển caller đó; cần cập nhật target riêng.
+Changing traffic allocation does not cancel requests already sent to the new revision. If callers hit a revision-specific URL, service traffic splits may not govern them; update those targets separately.
 
-### 14.2. Azure Functions và deployment slots
+### 14.2. Azure Functions and Deployment Slots
 
-Deployment slot có thể hỗ trợ kiểm thử và swap cấu hình/code, nhưng slot không nên được mặc định xem như alias version của Lambda. Trigger, host ID, storage binding và slot-specific setting có semantics riêng.
+Deployment slots support testing and swapping configs/code, yet slots should not be assumed identical to Lambda version aliases. Triggers, host IDs, storage bindings, and slot-specific settings have their own semantics.
 
-Trước swap/rollback, kiểm tra slot nào đang sở hữu event trigger, có consumer chạy đồng thời hay không, host ID có tránh xử lý trùng không, và message nào đã được ack hoặc đang retry. Với trigger queue, cần bảo đảm hai slot không cùng xử lý một workload ngoài ý muốn.
+Before swapping/rolling back, verify which slot owns event triggers, whether concurrent consumers exist, whether host IDs prevent duplicate processing, and which messages are acked or retrying. For queue triggers, ensure two slots do not process the same workload unintentionally.
 
-### 14.3. Nguyên tắc chung đa nền tảng
+### 14.3. Cross-Platform Principles
 
-| Câu hỏi | Cần xác minh |
+| Question | What to Verify |
 | --- | --- |
-| Điểm gọi ổn định là gì? | Alias, service URL, route, slot hay subscription |
-| Target được resolve lúc nào? | Khi publish event, dispatch, poll hay invocation |
-| Event in-flight có bị ảnh hưởng không? | Timeout, cancellation và completion semantics |
-| Retry nằm ở đâu? | Provider queue, event source, SDK hay application |
-| Event đã ack có replay được không? | Archive, retention, offset hoặc DLQ |
-| Rollback có thay đổi trigger không? | Alias update, traffic rule, subscription target |
+| What is the stable invocation point? | Alias, service URL, route, slot, or subscription |
+| When is the target resolved? | At event publish, dispatch, poll, or invocation |
+| Are in-flight events affected? | Timeouts, cancellation, and completion semantics |
+| Where do retries live? | Provider queue, event source, SDK, or application |
+| Can acked events be replayed? | Archives, retention, offsets, or DLQ |
+| Does rollback change triggers? | Alias updates, traffic rules, subscription targets |
 
-Luôn kiểm chứng theo tài liệu và cấu hình đúng phiên bản provider đang dùng. Không giả định hai nền tảng có cùng semantics chỉ vì đều gọi là serverless.
+Always validate against official docs and configuration for the exact provider version in use. Never assume two platforms share identical semantics merely because both are called serverless.
 
-## 15. Replay và compensation: hai việc khác nhau
+## 15. Replay and Compensation: Two Different Actions
 
-### 15.1. Replay event
+### 15.1. Event Replay
 
-Replay là giao lại một event để consumer xử lý lại. Chỉ replay khi:
+Replay means redelivering an event for a consumer to reprocess. Replay only when:
 
-- Event thực sự chưa được xử lý thành công hoặc cần rebuild projection.
-- Consumer đã sửa lỗi và tương thích schema.
-- Idempotency được xác minh.
-- Có giới hạn tốc độ và cohort.
-- Thứ tự event/partition được bảo toàn nếu nghiệp vụ yêu cầu.
+- The event genuinely failed to process or projections need rebuilding.
+- The consumer is fixed and schema-compatible.
+- Idempotency is verified.
+- Rate limits and cohorts are defined.
+- Event/partition ordering is preserved if required by business rules.
 
-Replay không đồng nghĩa với undo. Nếu event đã tạo shipment hoặc charge payment, replay có thể tạo side effect thứ hai.
+Replay is not undo. If an event created a shipment or charged a payment, replaying can cause a second side effect.
 
 ### 15.2. Compensation
 
-Compensation là hành động nghiệp vụ mới để bù một side effect đã xảy ra. Ví dụ:
+Compensation is a new business action offsetting an already executed side effect. Examples:
 
-- Hủy shipment đã tạo sai.
-- Hoàn tiền một payment bị charge nhầm.
-- Phát event OrderCorrected để sửa downstream projection.
-- Đảo trạng thái workflow bằng một command có audit.
+- Cancelling a mistakenly created shipment.
+- Refunding an erroneous payment charge.
+- Emitting an `OrderCorrected` event to repair downstream projections.
+- Reverting workflow state via an audited command.
 
-Compensation phải được thiết kế theo business invariant, quyền phê duyệt và khả năng idempotent. Không sửa trực tiếp database để che lịch sử side effect.
+Compensations must obey business invariants, authorization approvals, and idempotency. Never edit databases manually to hide side-effect history.
 
 ### 15.3. Reconciliation
 
-Reconciliation so sánh trạng thái giữa các hệ thống để tìm event thiếu, trùng hoặc sai. Nó có thể phát hiện:
+Reconciliation compares state across systems to detect missing, duplicate, or corrupted events. It can uncover:
 
-- Event success nhưng business record chưa tồn tại.
-- Business record tồn tại nhưng event ledger đang pending.
-- Một event tạo nhiều side effect.
-- Payment/shipment reference không khớp.
-- Consumer checkpoint vượt qua record chưa xử lý đúng.
+- Succeeded events missing corresponding business records.
+- Existing business records whose event ledger still shows pending.
+- One event causing multiple side effects.
+- Mismatched payment/shipment references.
+- Consumer checkpoints advancing past improperly processed records.
 
-Reconciliation là bằng chứng quan trọng trước khi kết luận incident đã được khắc phục.
+Reconciliation provides essential proof before declaring an incident resolved.
 
-## 16. Runbook rollback invocation target và kiểm tra event
+## 16. Runbook: Rolling Back Invocation Targets and Auditing Events
 
-### Trước khi đổi điểm gọi
+### Before Changing Invocation Points
 
-1. Ghi incident ID, service, release ID và candidate version/revision.
-2. Lưu alias/traffic config và trigger binding hiện tại.
-3. Liệt kê API, queue, stream, event bus, schedule và workflow callers.
-4. Chụp backlog, oldest event age, in-flight count, retry và DLQ.
-5. Xác định stable target và schema compatibility.
+1. Record incident ID, service, release ID, and candidate version/revision.
+2. Save current alias/traffic configurations and trigger bindings.
+3. List API, queue, stream, event bus, schedule, and workflow callers.
+4. Snapshot backlog, oldest event age, in-flight count, retries, and DLQ.
+5. Identify the stable target and verify schema compatibility.
 
-### Khi rollback
+### During Rollback
 
-1. Freeze promotion và dừng candidate traffic tăng thêm.
-2. Chuyển alias/traffic pointer về stable theo runbook.
-3. Kiểm tra từng trigger có thực sự dùng stable pointer.
-4. Nếu cần pause consumer, giữ nguyên queue/stream data và checkpoint.
-5. Theo dõi invocation đang chạy và batch chưa hoàn tất.
-6. Không replay event đã success trước khi đối soát side effect.
+1. Freeze promotion and stop ramping candidate traffic.
+2. Switch alias/traffic pointer back to stable per runbook.
+3. Verify each trigger genuinely resolves to the stable pointer.
+4. If pausing consumers, preserve queue/stream data and checkpoints.
+5. Monitor running invocations and incomplete batches.
+6. Do not replay succeeded events before reconciling side effects.
 
-### Sau rollback
+### After Rollback
 
-1. Đảm bảo event mới được dispatch tới stable target.
-2. Phân loại event candidate đã nhận theo trạng thái.
-3. Đối soát event success với database và external side effects.
-4. Sửa event lỗi/schema trước khi redrive.
-5. Replay có chọn lọc, idempotent và rate-limited.
-6. Compensation các side effect sai theo quy trình nghiệp vụ.
-7. Theo dõi backlog, duplicate, retries, DLQ và business KPI.
-8. Lưu audit và kết thúc incident khi event disposition đã rõ.
+1. Verify new events dispatch to the stable target.
+2. Classify candidate-received events by state.
+3. Reconcile succeeded events against databases and external side effects.
+4. Fix failing events/schemas before redriving.
+5. Replay selectively, idempotently, and under rate limits.
+6. Compensate bad side effects following business workflows.
+7. Monitor backlogs, duplicates, retries, DLQs, and business KPIs.
+8. Save audits and close the incident once event dispositions are clear.
 
-### Khi chưa xác định được trạng thái event
+### When Event State Cannot Be Determined
 
-Giữ event ở trạng thái cách ly/hold nếu hệ thống hỗ trợ, lưu ID và bằng chứng, không xóa hoặc replay hàng loạt. Điều tra idempotency ledger, invocation logs, external references và source checkpoint trước khi quyết định.
+Keep events quarantined/on hold if supported, record IDs and evidence, and avoid bulk deletion or replay. Inspect idempotency ledgers, invocation logs, external references, and source checkpoints before deciding.
 
-## 17. Bài thực hành: rollback orders processor nhưng không xử lý trùng event
+## 17. Hands-On Exercise: Rolling Back Orders Processor Without Duplicate Events
 
-**Bối cảnh:** orders processor v2 được phát hành qua alias `orders-live`. API và queue trigger đều gọi processor. Candidate đã xử lý một phần event `OrderPaid`, tạo shipment và sau đó timeout trước khi xác nhận message. On-call cần rollback về v1.
+**Context:** `orders processor` v2 was released via the `orders-live` alias. Both API and queue triggers invoke the processor. The candidate partially processed an `OrderPaid` event, created a shipment, and then timed out before acknowledging the message. On-call needs to roll back to v1.
 
-### Phần A – Inventory invocation points
+### Part A – Inventory Invocation Points
 
-1. Liệt kê API route, queue mapping, schedule và workflow caller.
-2. Xác định từng target là alias, version ARN hay URL cụ thể.
-3. Ghi candidate/stable release ID và routing config.
-4. Chụp backlog, in-flight invocation, retry count và DLQ.
+1. List API routes, queue mappings, schedules, and workflow callers.
+2. Identify whether each target is an alias, version ARN, or specific URL.
+3. Record candidate/stable release IDs and routing configs.
+4. Snapshot backlog, in-flight invocations, retry counts, and DLQ.
 
-**Kết quả cần ghi:** invocation map và event inventory.
+**Output to record:** invocation map and event inventory.
 
-### Phần B – Rollback pointer
+### Part B – Roll Back Pointers
 
 1. Freeze promotion.
-2. Đổi alias `orders-live` về v1.
-3. Xác minh API gọi v1.
-4. Kiểm tra queue mapping có gọi alias hay direct version.
-5. Nếu cần pause trigger, ghi lại checkpoint/backlog và kế hoạch resume.
+2. Switch alias `orders-live` back to v1.
+3. Verify API invokes v1.
+4. Verify whether queue mapping calls the alias or a direct version.
+5. If pausing triggers, record checkpoints/backlog and a resume plan.
 
-**Kết quả cần ghi:** routing before/after và bằng chứng target thực tế.
+**Output to record:** before/after routing and proof of actual targets.
 
-### Phần C – Đối soát event
+### Part C – Reconcile Events
 
-1. Tìm event ID đã được candidate nhận.
-2. Phân loại queued, in-flight, success, failure, retry và DLQ.
-3. Đối chiếu shipment/payment references trong business database.
-4. Xác định event nào đã tạo side effect dù invocation timeout.
-5. Kiểm tra idempotency key dùng chung giữa v1 và v2.
+1. Locate event IDs received by the candidate.
+2. Classify queued, in-flight, succeeded, failed, retried, and DLQ states.
+3. Cross-check shipment/payment references in business databases.
+4. Identify events that caused side effects despite invocation timeouts.
+5. Verify the shared idempotency key between v1 and v2.
 
-**Kết quả cần ghi:** event disposition table và side-effect reconciliation.
+**Output to record:** event disposition table and side-effect reconciliation.
 
-### Phần D – Resume, replay và compensation
+### Part D – Resume, Replay, and Compensate
 
-1. Cho stable consumer xử lý event mới theo tốc độ kiểm soát.
-2. Chỉ redrive event thất bại sau khi sửa nguyên nhân và kiểm tra schema.
-3. Không replay event đã success và có shipment hợp lệ.
-4. Tạo compensation cho shipment/payment sai nếu cần.
-5. Theo dõi duplicate, backlog, oldest event age và order completion.
+1. Let the stable consumer process new events at a controlled rate.
+2. Redrive failed events only after fixing root causes and checking schemas.
+3. Do not replay events that already succeeded with valid shipments.
+4. Run compensations for erroneous shipments/payments if needed.
+5. Monitor duplicates, backlogs, oldest event age, and order completions.
 
-**Tiêu chí hoàn thành:** người học rollback đúng invocation points; chứng minh event queued/in-flight/succeeded/failed đã được phân loại; không replay mù; tránh duplicate bằng idempotency; và xác minh business state sau rollback.
+**Completion criteria:** learners roll back the proper invocation points; demonstrate queued/in-flight/succeeded/failed events are classified; avoid blind replays; prevent duplicates via idempotency; and verify business state after rollback.
 
-## 18. Lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đổi alias | Trigger khác vẫn gọi version cũ/mới trực tiếp | Inventory mọi invocation point |
-| Nghĩ alias rollback hủy invocation đang chạy | Side effect vẫn hoàn tất hoặc lỗi giữa chừng | Theo dõi in-flight và completion |
-| Replay mọi event của candidate | Tạo order/payment/shipment trùng | Phân loại event và idempotency |
-| Xóa queue để dọn backlog | Mất dữ liệu và không thể audit | Giữ event, pause/limit consumer có kiểm soát |
-| Reset stream checkpoint tùy tiện | Bỏ sót hoặc xử lý trùng dữ liệu | Theo dõi offset và retention |
-| Không kiểm tra schema | Stable consumer không đọc được payload mới | Expand-contract và compatibility test |
-| Retry quá nhanh | Retry storm làm dependency quá tải | Backoff, jitter và concurrency limit |
-| Bỏ qua partial batch failure | Record thành công bị giao lại | Partial failure response và idempotency per event |
-| Không đối soát external side effect | Incident còn tồn tại sau rollback | Ledger, reconciliation và compensation |
-| Log toàn bộ payload | Lộ PII/secret | Log ID, version, hash và reference |
+| Changing only the alias | Other triggers keep calling old/new versions directly | Inventory every invocation point |
+| Assuming alias rollback cancels in-flight invocations | Side effects complete or fail mid-way | Monitor in-flight runs and completion |
+| Replaying all candidate events | Duplicate orders/payments/shipments | Classify events and enforce idempotency |
+| Purging queues to clear backlogs | Data loss and broken audits | Retain events; pause/throttle consumers safely |
+| Resetting stream checkpoints arbitrarily | Missed or duplicated data | Track offsets and retention |
+| Skipping schema checks | Stable consumer fails to parse new payloads | Expand–contract and compatibility tests |
+| Retrying too aggressively | Retry storms overload dependencies | Backoff, jitter, and concurrency caps |
+| Ignoring partial batch failures | Succeeded records redeliver | Partial failure responses and per-event idempotency |
+| Failing to reconcile external side effects | Incident persists post-rollback | Ledgers, reconciliation, and compensation |
+| Logging full payloads | Leaks PII/secrets | Log IDs, versions, hashes, and references |
 
-## 19. Checklist rollback serverless và event disposition
+## 19. Checklist for Serverless Rollback and Event Disposition
 
-### Invocation routing
+### Invocation Routing
 
-- [ ] Đã xác định stable và candidate version/revision.
-- [ ] Đã inventory API, queue, stream, event bus, schedule và workflow.
-- [ ] Đã tìm caller dùng direct version ARN hoặc revision URL.
-- [ ] Alias/traffic pointer đã được đổi và xác minh sau update.
-- [ ] Trigger binding được kiểm tra riêng, không suy luận từ API route.
+- [ ] Stable and candidate versions/revisions identified.
+- [ ] APIs, queues, streams, event buses, schedules, and workflows inventoried.
+- [ ] Callers using direct version ARNs or revision URLs located.
+- [ ] Aliases/traffic pointers switched and verified post-update.
+- [ ] Trigger bindings inspected individually rather than inferred from API routes.
 
-### Event disposition
+### Event Disposition
 
-- [ ] Đã ghi backlog, oldest event age, in-flight, retry và DLQ.
-- [ ] Đã phân loại queued/dispatched/succeeded/failed/retried.
-- [ ] Đã xác định event nào được candidate xử lý.
-- [ ] Invocation timeout không bị mặc định coi là side effect chưa xảy ra.
-- [ ] Event success không bị replay nếu không có lý do.
+- [ ] Backlogs, oldest event age, in-flight runs, retries, and DLQ recorded.
+- [ ] Queued/dispatched/succeeded/failed/retried states classified.
+- [ ] Events handled by the candidate identified.
+- [ ] Invocation timeouts not blindly assumed to lack side effects.
+- [ ] Succeeded events not replayed without explicit reason.
 
-### Data safety
+### Data Safety
 
-- [ ] Stable consumer đọc được schema event trong rollback window.
-- [ ] Idempotency key ổn định giữa các version.
-- [ ] Side effect được đối soát với business database/external system.
-- [ ] Replay có chọn lọc, rate limit và giữ thứ tự nếu cần.
-- [ ] Compensation có approval, audit và idempotency.
+- [ ] Stable consumer reads event schemas throughout the rollback window.
+- [ ] Idempotency keys remain consistent across versions.
+- [ ] Side effects reconciled against business databases/external systems.
+- [ ] Replays are selective, rate-limited, and order-preserving where needed.
+- [ ] Compensations have approvals, audits, and idempotency.
 
-### Recovery và observability
+### Recovery and Observability
 
-- [ ] Retry/backoff/visibility timeout/ack deadline được xác minh.
-- [ ] DLQ/failure destination được giữ nguyên và có kế hoạch redrive.
-- [ ] Event logs có event ID, source, release/version, attempt và outcome.
-- [ ] Theo dõi backlog, duplicate, error, latency và business KPI.
-- [ ] Có audit record routing before/after và event disposition.
+- [ ] Retries/backoff/visibility timeouts/ack deadlines verified.
+- [ ] DLQ/failure destinations preserved with a redrive plan.
+- [ ] Event logs capture event ID, source, release/version, attempt, and outcome.
+- [ ] Backlogs, duplicates, errors, latency, and business KPIs monitored.
+- [ ] Audit records kept for before/after routing and event disposition.
 
-**Ghi nhớ:** rollback alias hoặc traffic pointer chỉ thay đổi đích của những lần gọi được điều khiển bởi điểm gọi đó. Event đã dispatch, invocation đang chạy và side effect đã hoàn tất cần được kiểm tra riêng. Hãy inventory mọi trigger, phân loại event theo trạng thái, giữ queue/checkpoint, dùng idempotency, replay có chọn lọc và compensation khi nghiệp vụ yêu cầu.
+**Remember:** rolling back an alias or traffic pointer changes only the destination of calls governed by that pointer. Dispatched events, running invocations, and completed side effects require separate verification. Inventory every trigger, classify events by state, preserve queues/checkpoints, enforce idempotency, replay selectively, and compensate when business rules require.

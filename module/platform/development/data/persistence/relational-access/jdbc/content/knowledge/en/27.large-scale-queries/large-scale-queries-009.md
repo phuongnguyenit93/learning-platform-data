@@ -1,99 +1,99 @@
-# Xử lý dữ liệu thay đổi trong lúc đọc nhiều trang
+# Handling Mutating Data While Reading Multiple Pages
 
-## 1. Vì sao đọc nhiều trang lại khó khi dữ liệu liên tục thay đổi?
+## 1. Why is multi-page reading hard when data changes continuously?
 
-Trong ứng dụng Java sử dụng **JDBC** để truy cập cơ sở dữ liệu quan hệ, tầng truy cập dữ liệu thường nhận `Connection` từ `DataSource`, chuẩn bị SQL bằng `PreparedStatement` rồi chuyển từng hàng của `ResultSet` thành đối tượng Java. Khi bảng chỉ có vài trăm hàng, ta có thể đọc toàn bộ kết quả. Nhưng với hàng triệu đơn hàng, giao dịch, sự kiện hoặc bản ghi xuất báo cáo, ứng dụng thường phải **đọc theo nhiều trang** để giới hạn bộ nhớ, thời gian giữ kết nối và tải lên cơ sở dữ liệu.
+In a Java application using **JDBC** to access a relational database, the data-access layer typically obtains a `Connection` from a `DataSource`, prepares SQL via `PreparedStatement`, and maps each `ResultSet` row into Java objects. When a table has only a few hundred rows, reading the entire result is simple. Yet for millions of orders, transactions, events, or report records, the application usually must **read in multiple pages** to bound memory, connection hold times, and database load.
 
-Vấn đề phát sinh khi các trang không được đọc tại cùng một thời điểm:
+Trouble arises when pages are not read at the same instant:
 
-1. Ứng dụng đọc trang thứ nhất.
-2. Người dùng khác chèn, xóa hoặc chỉnh sửa các hàng.
-3. Ứng dụng đọc trang thứ hai dựa trên vị trí của trang đầu.
-4. Tiến trình tổng hợp hoặc xuất dữ liệu nhận **hàng trùng, hàng bị bỏ sót, hoặc các giá trị thuộc những thời điểm khác nhau**.
+1. The application reads page 1.
+2. Other users insert, delete, or update rows.
+3. The application reads page 2 based on page 1's position.
+4. The aggregator or export receives **duplicate rows, missing rows, or values belonging to different points in time**.
 
-Đây không chỉ là vấn đề hiệu năng của SQL. Nó là một vấn đề **tính nhất quán trong quá trình quét dữ liệu**. Để giải quyết đúng, trước tiên cần biết ứng dụng cần cam kết điều gì:
+This is not merely a SQL performance issue. It is a **consistency problem during data scans**. To solve it properly, first clarify what the application promises:
 
-- **Duyệt danh sách cho người dùng:** một hàng có thể đổi trạng thái giữa các lần chuyển trang; mục tiêu thường là không lặp không cần thiết và phản hồi nhanh.
-- **Xuất báo cáo tại một thời điểm:** cần một tập dữ liệu nhất quán, tránh trộn nhiều phiên bản hoặc bỏ sót các hàng thuộc cùng snapshot.
-- **Tác vụ xử lý nền có thể tiếp tục sau lỗi:** cần checkpoint và idempotency để không tạo tác dụng phụ hai lần khi xử lý lại.
-- **Đồng bộ các thay đổi phát sinh liên tục:** có thể cần luồng sự kiện, bảng thay đổi hoặc CDC (*change data capture*), chứ không chỉ đọc lại một bảng bằng SQL.
+- **User-facing list browsing:** a row may change status between page turns; the goal is typically avoiding needless duplicates and responding fast.
+- **Point-in-time report export:** requires a consistent dataset, avoiding mixing versions or skipping rows belonging to the same snapshot.
+- **Resumable background job:** needs checkpoints and idempotency so reprocessing never triggers duplicate side effects.
+- **Continuous change synchronization:** may require event streams, change tables, or CDC (*change data capture*), rather than repeatedly scanning a table with SQL.
 
-**Mục tiêu bài học:** hiểu các sai lệch do `OFFSET`, thiết kế keyset pagination với thứ tự ổn định, sử dụng mốc giới hạn và transaction isolation một cách đúng đắn, phân tích những thay đổi của khóa sắp xếp/bộ lọc, đồng thời áp dụng JDBC, checkpoint và đối soát để quét dữ liệu lớn an toàn.
+**Lesson objectives:** understand `OFFSET` skew, design keyset pagination with deterministic ordering, apply boundary watermarks and transaction isolation properly, analyze mutations to sort keys/filters, and apply JDBC, checkpoints, and reconciliation for safe large-scale scans.
 
-## 2. Cách phân trang bằng OFFSET có thể bỏ sót hoặc lặp hàng
+## 2. How OFFSET pagination can skip or duplicate rows
 
-Giả sử bảng `orders` có các ID được sắp xếp:
+Suppose the `orders` table has ordered IDs:
 
 ```text
-Ban đầu: [10, 20, 30, 40, 50]
-Mỗi trang: 2 hàng
+Initial:   [10, 20, 30, 40, 50]
+Page size: 2 rows
 ```
 
-Hai câu SQL thường được dùng:
+Two common SQL queries:
 
 ```sql
--- Trang 1:
+-- Page 1:
 SELECT id FROM orders ORDER BY id ASC LIMIT 2 OFFSET 0;
 
--- Trang 2:
+-- Page 2:
 SELECT id FROM orders ORDER BY id ASC LIMIT 2 OFFSET 2;
 ```
 
-Nếu **không có thay đổi**, trang 1 trả `[10, 20]`, trang 2 trả `[30, 40]`.
+With **no mutations**, page 1 returns `[10, 20]` and page 2 returns `[30, 40]`.
 
-### 2.1. Xóa hàng ở trước vị trí OFFSET
+### 2.1. Deleting a row before the OFFSET position
 
-Giữa hai lần đọc, một transaction khác xóa hàng `10`:
-
-```text
-Trang 1 đã đọc:       [10, 20]
-Dữ liệu sau khi xóa:  [20, 30, 40, 50]
-Trang 2 OFFSET 2:     [40, 50]
-                         ↑
-                       Bỏ sót 30
-```
-
-`OFFSET 2` nghĩa là **bỏ qua hai hàng đầu của kết quả tại thời điểm truy vấn thứ hai**, không phải “bắt đầu từ hàng tiếp theo của snapshot trang 1”. Sau khi xóa, vị trí của `30` đã dịch chuyển.
-
-### 2.2. Chèn hàng trước vị trí OFFSET
-
-Giữa hai trang, một giao dịch chèn ID `15`:
+Between the two reads, another transaction deletes row `10`:
 
 ```text
-Trang 1 đã đọc:      [10, 20]
-Dữ liệu sau khi chèn:[10, 15, 20, 30, 40, 50]
-Trang 2 OFFSET 2:    [20, 30]
+Page 1 already read:  [10, 20]
+Data after delete:    [20, 30, 40, 50]
+Page 2 OFFSET 2:      [40, 50]
                        ↑
-                     Lặp lại 20
+                   Skipped 30
 ```
 
-Các thao tác cập nhật **cột dùng trong `ORDER BY`** cũng có thể làm vị trí hàng dịch chuyển và gây lỗi tương tự.
+`OFFSET 2` means **skip the first two rows of the result at the moment of the second query**, not "resume right after page 1's snapshot." After the deletion, row `30`'s position shifted.
 
-### 2.3. Không ORDER BY còn khó kiểm soát hơn
+### 2.2. Inserting a row before the OFFSET position
+
+Between pages, a transaction inserts ID `15`:
+
+```text
+Page 1 already read:  [10, 20]
+Data after insert:    [10, 15, 20, 30, 40, 50]
+Page 2 OFFSET 2:      [20, 30]
+                       ↑
+                  Repeated 20
+```
+
+Updates to **columns used in `ORDER BY`** can similarly shift row positions and produce the same bugs.
+
+### 2.3. Missing ORDER BY is even harder to control
 
 ```sql
 SELECT id, status FROM orders LIMIT 100 OFFSET 100;
 ```
 
-Khi thiếu `ORDER BY`, cơ sở dữ liệu không phải cam kết thứ tự trả hàng ổn định. Ngay cả khi không có người khác sửa dữ liệu, kế hoạch thực thi và thứ tự quét có thể thay đổi. **Luôn dùng thứ tự xác định** khi phân trang, và bổ sung một cột duy nhất để giải quyết trường hợp nhiều hàng có cùng giá trị sắp xếp.
+Without `ORDER BY`, the database does not guarantee a stable row order. Even with no concurrent writes, execution plans and scan orders can change. **Always specify a deterministic order** when paginating, adding a unique column to resolve ties among rows sharing sort values.
 
-`OFFSET` không phải lúc nào cũng sai: nó thuận tiện cho giao diện yêu cầu “trang số 12”, kết quả tương đối tĩnh hoặc khi các trang đều đọc trên cùng một snapshot giao dịch phù hợp. Nhưng với tập dữ liệu thay đổi liên tục và nhiều trang lớn, nó không phải cơ chế đáng tin cậy để duyệt đúng một lần.
+`OFFSET` is not always wrong: it suits UIs asking for "page 12," relatively static datasets, or pages read within a single consistent snapshot transaction. For continuously mutating datasets and deep multi-page scans, however, it is unreliable for exactly-once traversal.
 
-## 3. Keyset pagination: dùng khóa của hàng cuối thay vì vị trí
+## 3. Keyset pagination: using the last row's key instead of position
 
-**Keyset pagination** (còn gọi là seek pagination hoặc cursor pagination) chọn trang tiếp theo theo **giá trị khóa sắp xếp cuối cùng đã đọc**, thay vì đếm và bỏ qua `OFFSET` hàng.
+**Keyset pagination** (also called seek or cursor pagination) selects the next page using the **last sort-key value already read**, rather than counting and skipping `OFFSET` rows.
 
-Với khóa `id` duy nhất và **không thay đổi**, câu SQL có dạng:
+With a unique, **immutable** `id` key, the SQL looks like:
 
 ```sql
--- Trang đầu, last_id = 0 (giả sử tất cả id > 0):
+-- First page, last_id = 0 (assuming all ids > 0):
 SELECT id, status
 FROM orders
 WHERE id > ?
 ORDER BY id ASC
 LIMIT ?;
 
--- Trang tiếp theo, last_id = id cuối của trang trước:
+-- Next page, last_id = last id from previous page:
 SELECT id, status
 FROM orders
 WHERE id > ?
@@ -101,53 +101,53 @@ ORDER BY id ASC
 LIMIT ?;
 ```
 
-Nếu trang đầu đã đọc `[10, 20]` và hàng `10` bị xóa, điều kiện `id > 20` vẫn chọn `[30, 40]`. Nếu chèn ID `15`, hàng `20` không xuất hiện lại. Đây là lợi thế quan trọng so với `OFFSET`.
+If page 1 returned `[10, 20]` and row `10` is deleted, `id > 20` still picks `[30, 40]`. If ID `15` is inserted, row `20` does not reappear. That is a major advantage over `OFFSET`.
 
 ```mermaid
 flowchart LR
-    Start["lastId = 0"] --> Page1["Trang 1: 10, 20"]
+    Start["lastId = 0"] --> Page1["Page 1: 10, 20"]
     Page1 --> Cursor1["lastId = 20"]
-    Cursor1 --> Page2["Trang 2: id > 20 → 30, 40"]
+    Cursor1 --> Page2["Page 2: id > 20 → 30, 40"]
     Page2 --> Cursor2["lastId = 40"]
-    Cursor2 --> Page3["Trang 3: id > 40 → 50"]
-    Page3 --> End["Trang rỗng: kết thúc"]
+    Cursor2 --> Page3["Page 3: id > 40 → 50"]
+    Page3 --> End["Empty page: done"]
 ```
 
-### Điều kiện để kết quả đáng tin cậy
+### Conditions for reliable results
 
-- Thứ tự phải **xác định**: `ORDER BY id ASC` với `id` duy nhất, hoặc một bộ khóa có phần tử cuối duy nhất.
-- Cột được dùng làm vị trí cursor nên **bất biến** trong suốt thời gian quét. Nếu hàng đổi khóa sắp xếp và chuyển từ phía trước sang phía sau cursor, nó có thể được đọc hai lần.
-- Điều kiện lọc quan trọng phải được giữ **giống nhau ở mọi trang**, ví dụ `tenant_id`, quyền truy cập và tiêu chí thời gian.
-- Không đổi hướng sắp xếp giữa các trang; với `DESC` phải đổi phép so sánh cho phù hợp.
-- Keyset giảm sai lệch do dịch chuyển vị trí, nhưng **không tự tạo snapshot cố định**: một hàng bị xóa trước khi đến lượt vẫn không được đọc; một hàng mới đủ điều kiện phía sau cursor có thể xuất hiện.
+- Ordering must be **deterministic**: `ORDER BY id ASC` on unique `id`, or a key tuple ending in a unique key.
+- Cursor columns should remain **immutable** throughout the scan. If a row changes its sort key from before the cursor to after it, it can be read twice.
+- Essential filter predicates must remain **identical across every page**, such as `tenant_id`, authorization scope, and time bounds.
+- Never flip sort direction mid-traversal; for `DESC`, adjust comparison operators accordingly.
+- Keyset prevents positional drift, yet **does not create a fixed snapshot**: a row deleted before its turn will not be read; a new qualifying row inserted past the cursor may appear.
 
-| Thuộc tính | `OFFSET` | Keyset |
+| Property | `OFFSET` | Keyset |
 |---|---|---|
-| Định vị trang kế tiếp | Số hàng phải bỏ qua | Khóa cuối đã đọc |
-| Ảnh hưởng khi chèn/xóa trước trang hiện tại | Dễ dịch vị trí, dẫn đến trùng/bỏ sót | Không dịch vị trí theo số lượng hàng trước cursor |
-| Đi đến “trang 500” trực tiếp | Tự nhiên hơn | Thường cần đi theo chuỗi cursor hoặc chỉ mục bổ sung |
-| Truy vấn rất sâu | DB có thể phải duyệt/bỏ qua nhiều hàng | Có thể seek qua chỉ mục phù hợp |
-| Tính nhất quán snapshot | Không tự bảo đảm | Không tự bảo đảm |
-| Yêu cầu khóa sắp xếp | Thứ tự ổn định vẫn cần thiết | Bắt buộc có khóa sắp xếp rõ ràng và cursor tương ứng |
+| Positioning next page | Number of rows to skip | Last key read |
+| Effect of inserts/deletes before current page | Shifts positions, causing duplicates/skips | Does not shift cursor based on preceding row count |
+| Jumping directly to "page 500" | More natural | Usually requires stepping through cursors or extra indexing |
+| Very deep queries | DB may have to scan/skip many rows | Can seek via an appropriate index |
+| Snapshot consistency | Not guaranteed automatically | Not guaranteed automatically |
+| Sort key requirements | Stable order still required | Explicit sort key and matching cursor required |
 
-## 4. Thứ tự nhiều cột phải có tie-breaker duy nhất
+## 4. Multi-column orderings require a unique tie-breaker
 
-Nhiều ứng dụng sắp xếp theo `created_at` hoặc `updated_at`. Tuy nhiên, hai bản ghi có thể mang cùng timestamp, nên:
+Many applications sort by `created_at` or `updated_at`. Because two records can carry identical timestamps,
 
 ```sql
 ORDER BY created_at ASC
 ```
 
-chưa tạo thứ tự xác định. Nên dùng:
+does not establish deterministic ordering. Use:
 
 ```sql
 ORDER BY created_at ASC, id ASC
 ```
 
-Sau khi đọc hàng cuối với `created_at = :lastCreatedAt` và `id = :lastId`, trang tiếp theo phải lấy hàng **lớn hơn theo thứ tự từ điển**:
+After reading a last row with `created_at = :lastCreatedAt` and `id = :lastId`, the next page must fetch rows **greater in lexicographic order**:
 
 ```sql
--- Minh họa cú pháp LIMIT của PostgreSQL/MySQL.
+-- Illustrative LIMIT syntax for PostgreSQL/MySQL.
 SELECT id, created_at, status
 FROM audit_events
 WHERE tenant_id = ?
@@ -159,30 +159,30 @@ ORDER BY created_at ASC, id ASC
 LIMIT ?;
 ```
 
-Ánh xạ tham số lần lượt là `tenantId`, `lastCreatedAt`, `lastCreatedAt`, `lastId` và `pageSize`. Khi dùng `PreparedStatement`, cả hai vị trí timestamp phải nhận **cùng giá trị** từ hàng cuối; `id` giải quyết các bản ghi cùng thời điểm.
+Parameter bindings in order are `tenantId`, `lastCreatedAt`, `lastCreatedAt`, `lastId`, and `pageSize`. In `PreparedStatement`, both timestamp positions must receive the **exact same value** from the last row; `id` breaks ties at that instant.
 
-| Thời điểm tạo | ID | Sau cursor `(10:00, 21)`? |
+| Creation time | ID | After cursor `(10:00, 21)`? |
 |---|---:|---|
-| 09:59 | 90 | Không |
-| 10:00 | 19 | Không |
-| 10:00 | 21 | Không, đã đọc |
-| 10:00 | 22 | Có |
-| 10:01 | 2 | Có |
+| 09:59 | 90 | No |
+| 10:00 | 19 | No |
+| 10:00 | 21 | No, already read |
+| 10:00 | 22 | Yes |
+| 10:01 | 2 | Yes |
 
-Một số DB cho phép so sánh tuple, ví dụ `(created_at, id) > (?, ?)`, nhưng cú pháp và hành vi tối ưu hóa có thể khác giữa hệ quản trị. Biểu thức `OR` phía trên thể hiện điều kiện rõ ràng và dễ kiểm tra.
+Some DBs allow tuple comparisons like `(created_at, id) > (?, ?)`, though syntax and optimizer handling vary across DBMSs. The expanded `OR` expression above states the condition explicitly and is easy to inspect.
 
-**Chú ý kiểu dữ liệu:**
+**Data-type caveats:**
 
-- `created_at` nên `NOT NULL` hoặc phải có quy tắc phân trang dành riêng cho `NULL`. So sánh `NULL` bằng `>`/`=` không hoạt động như giá trị thông thường.
-- Với timestamp, cần giữ nguyên **độ chính xác và quy ước múi giờ** khi lấy và bind lại cursor. Tránh chuyển qua chuỗi thiếu precision khiến các hàng cùng microsecond bị bỏ sót.
-- `updated_at` thường **thay đổi** sau mỗi lần ghi. Dùng nó làm khóa phân trang có thể khiến hàng nhảy qua cursor hoặc xuất hiện lần thứ hai. Nếu mục tiêu là duyệt mỗi bản ghi một lần, nên dùng khóa ổn định hoặc cơ chế ghi nhận thay đổi chuyên biệt.
-- Nếu sắp xếp giảm dần theo cả hai cột, dùng phép so sánh `<` tương ứng, không chỉ đảo `ORDER BY`.
+- `created_at` should be `NOT NULL`, or you need dedicated pagination rules for `NULL`. Standard `>`/`=` comparisons against `NULL` do not behave like ordinary values.
+- For timestamps, preserve **exact precision and timezone conventions** when reading and re-binding cursors. Avoid string conversions that truncate precision and cause microsecond-tied rows to be skipped.
+- `updated_at` normally **changes** on every write. Using it as a pagination key allows rows to jump past the cursor or reappear a second time. If the goal is processing every record once, use an immutable key or a dedicated change-tracking mechanism.
+- If sorting descending on both columns, switch comparisons to `<`, rather than changing `ORDER BY` alone.
 
-## 5. Cố định ranh giới trên: high-water mark
+## 5. Fixing an upper boundary: high-water mark
 
-Keyset đơn thuần sẽ tiếp tục nhìn thấy các hàng mới có khóa lớn hơn cursor. Với một tác vụ cần “quét tới tập dữ liệu tại lúc bắt đầu” nhưng không muốn giữ transaction dài, có thể ghi nhận **mốc khóa trên** (*high-water mark*).
+Plain keyset will keep seeing newly inserted rows with keys larger than the cursor. For a job aiming to "scan data up to when the job started" without holding a long transaction, you can record an **upper key bound** (*high-water mark*).
 
-Ví dụ khóa chính `id` số dương và tăng khi tạo:
+Example with a positive primary key `id` that increases on creation:
 
 ```sql
 SELECT COALESCE(MAX(id), 0)
@@ -190,7 +190,7 @@ FROM work_orders
 WHERE tenant_id = ?;
 ```
 
-Giả sử mốc ban đầu là `upperId = 5000`. Mỗi trang:
+Suppose the initial bound is `upperId = 5000`. Each page runs:
 
 ```sql
 SELECT id, status, version
@@ -202,21 +202,21 @@ ORDER BY id ASC
 LIMIT ?;
 ```
 
-Tham số: `tenantId`, `lastId`, `upperId`, `pageSize`. Các hàng mới có ID lớn hơn `5000` không vào lần quét này, nên tác vụ có điểm kết thúc hữu hạn.
+Parameters: `tenantId`, `lastId`, `upperId`, `pageSize`. Newly inserted rows with IDs above `5000` stay outside this scan, giving the job a finite end.
 
-Nhưng **high-water mark không phải snapshot**:
+However, **a high-water mark is not a snapshot**:
 
-1. Một hàng `id = 2500` có thể bị xóa trước khi cursor tới, nên sẽ không được nhìn thấy.
-2. Hàng `id = 3200` vẫn tồn tại nhưng `status` có thể khác lúc bắt đầu; ta nhận **phiên bản mới hơn**.
-3. Nếu ID được cấp trước khi transaction chèn commit, có thể xảy ra **late commit** của một hàng `id <= upperId` sau khi cursor đã đi qua vị trí đó; lần quét vẫn bỏ sót.
-4. Nếu cho phép chèn dữ liệu backfill với ID nhỏ hơn mốc, hoặc thay đổi khóa chính, điều kiện `id <= upperId` cũng không đóng băng tập kết quả.
-5. Một hàng đang ở ngoài bộ lọc khi cursor đi qua, sau đó trở thành đủ điều kiện, có thể bị bỏ sót dù `id` không đổi.
+1. Row `id = 2500` may be deleted before the cursor reaches it, so it will not be seen.
+2. Row `id = 3200` still exists, yet its `status` may differ from start time; you observe the **newer version**.
+3. If IDs are allocated before the inserting transaction commits, a **late commit** of a row with `id <= upperId` can happen after the cursor has already passed that spot; the scan still misses it.
+4. If backfilling with IDs below the watermark or mutating primary keys is permitted, `id <= upperId` does not freeze the dataset either.
+5. A row falling outside the filter when the cursor passes, and later updated to match the filter, can be missed even though its `id` never changed.
 
-Do đó, high-water mark phù hợp để **giới hạn phạm vi và thời lượng của lần quét best-effort**, hoặc những hệ thống có quy ước cấp phát/commit ID phù hợp đã được kiểm chứng. Không quảng bá nó thành bảo đảm “mọi hàng tồn tại tại thời điểm T” trên mọi DB.
+Thus, a high-water mark works well for **bounding the scope and runtime of a best-effort scan**, or in systems with verified ID allocation/commit rules. Never advertise it as guaranteeing "every row existing at time T" on arbitrary DBs.
 
-## 6. Mô hình dữ liệu và ví dụ JDBC phân trang bằng ID
+## 6. Data model and JDBC example paginating by ID
 
-Giả sử ứng dụng dùng bảng:
+Suppose the application uses this table:
 
 ```sql
 CREATE TABLE work_orders (
@@ -226,14 +226,14 @@ CREATE TABLE work_orders (
     version    BIGINT NOT NULL DEFAULT 0
 );
 
--- Chỉ mục hữu ích nếu truy vấn thực tế lọc tenant và sắp xếp ID:
+-- Helpful index if actual queries filter by tenant and sort by ID:
 CREATE INDEX idx_work_orders_tenant_id
     ON work_orders (tenant_id, id);
 ```
 
-Cú pháp `CREATE TABLE` và hỗ trợ kiểu dữ liệu có thể khác giữa RDBMS. Các ví dụ phân trang sau sử dụng `LIMIT ?` như PostgreSQL/MySQL; trên SQL Server, Oracle hoặc DB khác, đổi thành cú pháp lấy N hàng tương ứng và giữ nguyên điều kiện keyset.
+`CREATE TABLE` syntax and data-type support vary across RDBMSs. The pagination examples below use `LIMIT ?` as in PostgreSQL/MySQL; on SQL Server, Oracle, or others, replace with the matching row-limiting syntax while keeping the keyset predicate intact.
 
-### 6.1. Repository dùng DataSource, PreparedStatement và ResultSet
+### 6.1. Repository using DataSource, PreparedStatement, and ResultSet
 
 ```java
 import java.sql.Connection;
@@ -276,14 +276,14 @@ public final class WorkOrderPager {
         this.dataSource = Objects.requireNonNull(dataSource);
     }
 
-    // Độc lập: mỗi lần lấy một Connection mới.
+    // Standalone: borrows a fresh Connection each call.
     public long currentUpperBound(long tenantId) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
             return upperBound(connection, tenantId);
         }
     }
 
-    // Dùng lại một Connection nếu tầng gọi quản lý snapshot transaction.
+    // Reuses a Connection when the caller manages a snapshot transaction.
     public long upperBound(Connection connection, long tenantId)
             throws SQLException {
         if (tenantId <= 0) {
@@ -297,12 +297,12 @@ public final class WorkOrderPager {
                 if (!rs.next()) {
                     throw new SQLException("MAX(id) returned no result row");
                 }
-                return rs.getLong(1); // COALESCE trả 0 khi không có hàng.
+                return rs.getLong(1); // COALESCE returns 0 when empty.
             }
         }
     }
 
-    // Độc lập: mỗi trang là một truy vấn trên Connection mới.
+    // Standalone: each page is a query on a fresh Connection.
     public Page nextPage(long tenantId, long lastId,
                          long upperId, int pageSize) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
@@ -310,7 +310,7 @@ public final class WorkOrderPager {
         }
     }
 
-    // Nhận Connection của tầng transaction nếu cần cùng snapshot.
+    // Accepts caller's Connection when sharing a transaction snapshot.
     public Page nextPage(Connection connection, long tenantId, long lastId,
                          long upperId, int pageSize) throws SQLException {
         if (tenantId <= 0 || lastId < 0 || upperId < 0 ||
@@ -324,7 +324,7 @@ public final class WorkOrderPager {
             ps.setLong(2, lastId);
             ps.setLong(3, upperId);
             ps.setInt(4, pageSize);
-            ps.setFetchSize(pageSize);   // Gợi ý cho driver, không bắt buộc.
+            ps.setFetchSize(pageSize);   // Driver hint, not mandatory.
             ps.setQueryTimeout(15);
 
             try (ResultSet rs = ps.executeQuery()) {
@@ -345,16 +345,16 @@ public final class WorkOrderPager {
 }
 ```
 
-Các tính chất kỹ thuật của ví dụ:
+Technical properties of the example:
 
-- `Connection` được đóng qua `try-with-resources` ở các phương thức độc lập. Với overload nhận `Connection`, **tầng gọi sở hữu connection**; repository chỉ đóng `PreparedStatement` và `ResultSet`.
-- Không đưa giá trị `tenantId`, `lastId`, `upperId` trực tiếp vào chuỗi SQL; `PreparedStatement` dùng bind tham số để tránh SQL injection.
-- `setFetchSize(pageSize)` là **gợi ý** cho driver về số hàng đọc mỗi đợt. Nó không thay `LIMIT` và không bảo đảm truyền dữ liệu theo từng đợt trên mọi driver.
-- `Page` chứa tối đa `pageSize` bản ghi trong bộ nhớ. Vì chỉ chọn `id/status/version`, tránh kéo theo các cột lớn không cần thiết.
-- Cursor được tính từ **hàng cuối thực sự đọc**; khi trang rỗng, `lastId` không tăng. Vòng lặp phải **dừng khi trang rỗng** để tránh lặp vô hạn.
-- `MAX(id)` có thể là `0` trên bảng rỗng; ví dụ giả định các ID đều dương và không bị tái sử dụng/đổi khóa.
+- `Connection` closes via `try-with-resources` in the standalone methods. In the overloads accepting `Connection`, **the caller owns the connection**; the repository closes only `PreparedStatement` and `ResultSet`.
+- Never inline `tenantId`, `lastId`, or `upperId` into SQL strings; `PreparedStatement` binds parameters to prevent SQL injection.
+- `setFetchSize(pageSize)` is a **hint** to the driver about rows per fetch trip. It does not replace `LIMIT` and does not guarantee incremental transfer across all drivers.
+- `Page` holds at most `pageSize` records in memory. Projecting only `id/status/version` avoids pulling unneeded wide columns.
+- The cursor is taken from the **last row actually read**; when a page is empty, `lastId` does not advance. Loops must **break on empty pages** to avoid spinning forever.
+- `MAX(id)` can be `0` on an empty table; the example assumes IDs are positive and never reused/mutated.
 
-### 6.2. Duyệt lần lượt nhiều trang
+### 6.2. Iterating through multiple pages sequentially
 
 ```java
 WorkOrderPager pager = new WorkOrderPager(dataSource);
@@ -371,7 +371,7 @@ while (true) {
     }
 
     for (WorkOrderPager.OrderRow row : page.rows()) {
-        // Chỉ minh họa việc duyệt; không log dữ liệu nghiệp vụ nhạy cảm.
+        // Illustrates iteration only; never log sensitive business data.
         scannedRows++;
     }
 
@@ -379,28 +379,28 @@ while (true) {
 }
 ```
 
-Với các phương thức tự mở connection, mỗi trang có thể nhìn thấy một trạng thái DB khác nhau. Vì thế `scannedRows` là **số hàng thực tế đã quan sát** trong lần quét, không nhất thiết bằng số hàng tại một thời điểm cố định. `upperId` hạn chế quét các ID lớn hơn mốc, không khóa tập dữ liệu.
+With methods that open their own connections, each page can see a different DB state. Therefore, `scannedRows` reflects **the rows actually observed** during the scan, not necessarily the exact row count at a single point in time. `upperId` keeps IDs above the bound out, without locking the dataset.
 
-Ứng dụng thật nên đặt giới hạn số trang, thời gian tổng, timeout, phân quyền tenant, xử lý `SQLException` và chiến lược retry. Nếu cần một báo cáo nhất quán tại một thời điểm, hãy xem transaction snapshot ở mục 8.
+Production code should add page-count caps, total runtime budgets, timeouts, tenant authorization, `SQLException` handling, and retry logic. When a consistent point-in-time report is needed, see snapshot transactions in section 8.
 
-## 7. Các kiểu thay đổi làm lệch kết quả ngay cả với keyset
+## 7. Types of mutations that still skew results even with keyset
 
-Keyset với `id` bất biến ngăn một số lỗi dịch `OFFSET`, nhưng nó không triệt tiêu mọi biến động:
+Keyset with an immutable `id` eliminates `OFFSET`-shift bugs, yet does not prevent all anomalies:
 
-| Thay đổi giữa hai trang | `OFFSET` | Keyset theo ID bất biến | Ý nghĩa |
+| Mutation between two pages | `OFFSET` | Keyset by immutable ID | Meaning |
 |---|---|---|---|
-| Chèn hàng có ID phía trước vị trí đã đọc | Có thể làm trang kế tiếp lặp hàng | Không đọc lại hàng đã qua, nhưng có thể bỏ qua bản ghi mới | Cần quyết định hàng mới có thuộc kỳ quét không |
-| Xóa hàng đã đọc | Có thể làm dịch vị trí và bỏ sót hàng khác | Không dịch cursor | Nội dung lịch sử của hàng đã đọc không bị hồi tố |
-| Xóa hàng chưa đọc | Có thể bỏ qua hàng | Hàng đó không còn để đọc | Không còn đầy đủ tập dữ liệu ban đầu |
-| Cập nhật `status` trên hàng chưa đọc | Có thể thấy giá trị mới | Cũng có thể thấy giá trị mới | Tập kết quả không nhất thiết là một snapshot |
-| Cập nhật cột dùng trong bộ lọc | Có thể làm hàng xuất hiện/biến mất | Có thể xuất hiện/biến mất, kể cả phía sau cursor | Keyset không bảo vệ điều kiện lọc biến động |
-| Thay đổi cột sắp xếp `updated_at` | Có thể dịch vị trí | Nếu dùng `updated_at` làm keyset, hàng có thể nhảy qua cursor | Dùng khóa bất biến hoặc cơ chế ghi thay đổi |
-| Chèn hàng ID lớn hơn high-water mark | Có thể xuất hiện ở trang sau | Bị loại nếu có `id <= upperId` | Hạn chế hàng phát sinh sau mốc theo khóa |
-| Late commit của hàng có ID thấp | Có thể gây dịch trang | Có thể không xuất hiện nếu cursor đã qua | Mốc MAX(id) không bảo đảm snapshot |
+| Row inserted with ID before current position | May cause next page to repeat rows | Never re-reads past rows, though may miss the new record | Decide whether new rows belong in the current scan |
+| Read row deleted | May shift positions and skip another row | Does not shift cursor | Historical record of already-read row is not retroactively removed |
+| Unread row deleted | May skip another row | Deleted row is no longer there to read | Initial dataset is no longer complete |
+| `status` updated on unread row | May see new value | May also see new value | Result set is not necessarily a snapshot |
+| Column used in filter predicate updated | Row may appear or vanish | May appear or vanish, even behind the cursor | Keyset does not shield mutable filter predicates |
+| `updated_at` sort column modified | May shift positions | If `updated_at` is the keyset, row may jump past cursor | Use immutable keys or change-tracking mechanisms |
+| Row inserted with ID > high-water mark | May appear on later pages | Excluded by `id <= upperId` | Bounds post-watermark rows by key |
+| Late commit of row with low ID | May shift pages | May be missed if cursor already passed | `MAX(id)` bound does not guarantee a snapshot |
 
-### Thay đổi điều kiện lọc dễ bị bỏ sót
+### Filter mutations are easily missed
 
-Giả sử cần xử lý tất cả đơn hàng có `status = 'PENDING'`:
+Suppose you need to process all orders with `status = 'PENDING'`:
 
 ```sql
 SELECT id, status
@@ -412,31 +412,31 @@ ORDER BY id ASC
 LIMIT ?;
 ```
 
-Trang đầu đã đi qua `id = 100`. Sau đó một transaction đổi `id = 80` từ `DRAFT` sang `PENDING`. Lần quét này **không bao giờ quay lại ID 80**, nên không xử lý một hàng vừa trở thành đủ điều kiện. Ngược lại, một hàng `PENDING` chưa đến lượt có thể chuyển sang `DONE` và biến mất khỏi truy vấn.
+Page 1 has already passed `id = 100`. Then another transaction updates `id = 80` from `DRAFT` to `PENDING`. This scan **never goes back to ID 80**, missing a row that just became eligible. Conversely, a `PENDING` row not yet reached may transition to `DONE` and vanish from the query.
 
-Nếu yêu cầu là **xử lý mọi lần chuyển sang PENDING**, giải pháp không phải chỉ đổi `OFFSET` thành keyset. Cần mô hình phát hiện **sự kiện thay đổi**, ví dụ:
+If the requirement is **processing every transition into PENDING**, switching `OFFSET` to keyset is not enough. You need a **change-event model**, such as:
 
-- Bảng sự kiện/outbox được ghi cùng transaction khi trạng thái đổi.
-- CDC từ transaction log với offset/position được quản lý.
-- Một trường hoặc bảng version/change sequence tăng theo sự kiện và được tiêu thụ có checkpoint.
-- Job quét lại có đối soát, chấp nhận độ trễ và có idempotency, nếu yêu cầu cho phép.
+- An event/outbox table written in the same transaction when status changes.
+- CDC from the transaction log with managed offsets/positions.
+- A monotonically advancing change-sequence column or table consumed with checkpoints.
+- Periodic reconciliation re-scans, tolerating latency with idempotency where requirements allow.
 
-Mỗi cách có hợp đồng riêng về thứ tự commit, lặp sự kiện và khả năng phục hồi; không tự coi `updated_at` là một change log hoàn chỉnh.
+Each option has its own contract for commit order, duplicate events, and recovery; never assume `updated_at` is a complete change log by itself.
 
-## 8. Khi cần snapshot nhất quán: transaction isolation
+## 8. When a consistent snapshot is needed: transaction isolation
 
-Một báo cáo cần nói “trạng thái của tất cả đơn hàng tại cùng một thời điểm” khác với danh sách cập nhật liên tục. Nếu DB cung cấp snapshot nhất quán cho nhiều câu SELECT trong cùng transaction, có thể đặt **mọi trang trong một transaction trên cùng một `Connection`**.
+A report claiming "the state of all orders at the exact same moment" differs from a continuously updating list. If the DB provides a consistent snapshot across multiple `SELECT` statements in a single transaction, you can run **all pages inside one transaction on the same `Connection`**.
 
-### 8.1. Các mức isolation liên quan
+### 8.1. Relevant isolation levels
 
-| Mức JDBC | Điều thường xảy ra khi đọc nhiều trang | Giới hạn cần hiểu |
+| JDBC Level | Typical behavior across multiple page reads | Limitations to understand |
 |---|---|---|
-| `TRANSACTION_READ_COMMITTED` | Nhiều DB cho mỗi statement một ảnh nhìn đã commit mới; trang sau có thể thấy thay đổi mới | Không mặc định có snapshot cố định xuyên suốt nhiều SELECT |
-| `TRANSACTION_REPEATABLE_READ` | Nhiều hệ DB dùng snapshot ổn định cho các lần đọc trong một transaction | Ngữ nghĩa MVCC/khóa và phantom khác nhau giữa các DB; phải xác minh |
-| `TRANSACTION_SERIALIZABLE` | DB hướng đến lịch thực thi tương đương tuần tự | Có thể chặn, deadlock hoặc báo serialization failure; cần chính sách retry toàn transaction |
-| `TRANSACTION_NONE` | Không hỗ trợ transaction | Không đáp ứng yêu cầu snapshot nhiều câu lệnh |
+| `TRANSACTION_READ_COMMITTED` | Many DBs give each statement a fresh committed view; later pages see newer commits | No default fixed snapshot across multiple SELECTs |
+| `TRANSACTION_REPEATABLE_READ` | Many DBs provide a stable snapshot across reads within one transaction | MVCC/locking and phantom semantics vary by DB; must verify |
+| `TRANSACTION_SERIALIZABLE` | DB enforces serializability-equivalent execution | May block, deadlock, or throw serialization failures; requires full-transaction retry policies |
+| `TRANSACTION_NONE` | Transactions unsupported | Cannot satisfy multi-statement snapshot requirements |
 
-Kiểm tra khả năng hỗ trợ:
+Checking support:
 
 ```java
 DatabaseMetaData metadata = connection.getMetaData();
@@ -445,11 +445,11 @@ boolean repeatableReadSupported =
                 Connection.TRANSACTION_REPEATABLE_READ);
 ```
 
-**Không khẳng định tất cả DB ở `REPEATABLE_READ` đều tạo cùng một snapshot giống nhau.** Ví dụ, PostgreSQL hỗ trợ snapshot nhất quán của một transaction ở `REPEATABLE READ`; những DB khác có thể dùng khóa hoặc các quy tắc đọc riêng. Cần kiểm tra và thử tình huống chèn/xóa/update đồng thời với driver thực tế.
+**Never assume every DB at `REPEATABLE_READ` produces the exact same snapshot.** For example, PostgreSQL provides a transaction-wide consistent snapshot at `REPEATABLE READ`; other DBs may use locks or distinct read rules. Test concurrent inserts/deletes/updates against your actual driver.
 
-### 8.2. Ví dụ đọc các trang trên cùng một Connection
+### 8.2. Example reading pages on the same Connection
 
-Ví dụ sau dùng `WorkOrderPager` ở mục 6. Không mở connection mới cho từng trang, và đặt mức cô lập **trước** các câu SELECT của transaction:
+The example below uses `WorkOrderPager` from section 6. It does not open a new connection per page, and sets isolation **before** the transaction's `SELECT` statements:
 
 ```java
 import java.sql.Connection;
@@ -494,7 +494,7 @@ public static long countInOneTransaction(
                 lastId = page.lastId();
             }
 
-            // Kết thúc transaction chỉ đọc theo cơ chế DB.
+            // End the read-only transaction per DB mechanics.
             connection.commit();
             ended = true;
             return count;
@@ -507,9 +507,9 @@ public static long countInOneTransaction(
             }
             throw failure;
         } finally {
-            // Chỉ khôi phục trạng thái sau khi transaction đã kết thúc.
-            // Nếu rollback thất bại, không bật auto-commit
-            // vì có thể dẫn đến commit ngoài ý muốn.
+            // Restore state only after transaction has ended.
+            // If rollback failed, do not enable auto-commit
+            // because it might trigger an unintended commit.
             if (ended) {
                 connection.setAutoCommit(true);
                 connection.setTransactionIsolation(previousIsolation);
@@ -519,43 +519,43 @@ public static long countInOneTransaction(
 }
 ```
 
-Lưu ý:
+Notes:
 
-1. **Cùng `Connection`** là điều kiện bắt buộc để các statement tham gia cùng transaction JDBC thông thường. Không gọi phiên bản `pager.nextPage(tenantId, ...)` tự mở connection ở giữa.
-2. Nếu DB thực sự cung cấp snapshot ổn định ở isolation đã chọn, các trang có thể đọc từ một ảnh nhìn nhất quán, hạn chế sự lệch do transaction khác chèn/xóa/sửa.
-3. `commit()` ở cuối kết thúc transaction đọc; nó không có nghĩa đã ghi dữ liệu nghiệp vụ.
-4. Với truy vấn lớn, transaction kéo dài có thể giữ snapshot/phiên bản cũ trong MVCC, duy trì khóa, tăng tài nguyên và chiếm một connection lâu. Không dùng cách này mặc định cho hàng triệu bản ghi chạy nhiều giờ.
-5. `supportsTransactionIsolationLevel()` chỉ báo khả năng; cần xác minh ngữ nghĩa snapshot thực tế. Một số DB chỉ cho snapshot ổn định ở chế độ riêng, có yêu cầu khởi tạo transaction hoặc cách xử lý lỗi đặc thù.
-6. `SERIALIZABLE` có thể buộc ứng dụng retry **toàn transaction** sau lỗi đồng thời; không retry một trang riêng trong một transaction đã bị DB đánh dấu lỗi.
+1. **Sharing the same `Connection`** is mandatory for statements to join the same standard JDBC transaction. Never call `pager.nextPage(tenantId, ...)` which opens a separate connection mid-loop.
+2. If the DB genuinely provides a stable snapshot under the chosen isolation, pages read from a consistent view, avoiding skew from concurrent inserts/deletes/edits.
+3. `commit()` at the end simply closes the read transaction; it does not imply business data was written.
+4. For large queries, prolonged transactions can retain old MVCC snapshots/versions, hold locks, consume resources, and pin a connection long. Do not use this by default for multi-hour scans of millions of records.
+5. `supportsTransactionIsolationLevel()` only reports capability; verify actual snapshot semantics. Some DBs only give stable snapshots in specific modes, with special transaction initialization or error-handling rules.
+6. `SERIALIZABLE` may require retrying the **entire transaction** after concurrency errors; never retry a single page inside a transaction already aborted by the DB.
 
-Đối với xuất báo cáo rất dài, có thể cân nhắc tạo **bản chụp vật lý/bảng kết quả có version**, công cụ snapshot/export của DB, hoặc kho dữ liệu phân tích thay vì giữ một transaction trực tuyến quá lâu.
+For very long report exports, consider creating a **materialized/versioned snapshot table**, DB snapshot/export tools, or an analytical warehouse rather than holding an online transaction open too long.
 
-## 9. Keyset cùng high-water mark hay snapshot: chọn theo mục tiêu
+## 9. Keyset with high-water mark vs. snapshot: choosing by goal
 
-| Mục tiêu | Cách tiếp cận thường phù hợp | Cam kết thực tế |
+| Goal | Typical suitable approach | Realistic guarantee |
 |---|---|---|
-| Người dùng xem danh sách hoạt động | Keyset theo khóa bất biến, mỗi trang truy vấn mới | Tránh drift do OFFSET, nhưng dữ liệu có thể thay đổi giữa các trang |
-| Job quét tập ID đến mốc giới hạn | Keyset + upperId, checkpoint | Phạm vi hữu hạn theo ID, **không phải snapshot hoàn toàn** |
-| Xuất dữ liệu nhất quán tại một thời điểm | Snapshot transaction đã kiểm thử hoặc công cụ export snapshot của DB | Dữ liệu nhất quán theo ngữ nghĩa isolation/snapshot |
-| Xử lý mọi thay đổi trạng thái | Event log/outbox/CDC với offset | Theo dõi sự kiện thay đổi thay vì đoán từ snapshot hiện tại |
-| Báo cáo cực lớn, chạy lâu | Snapshot materialized hoặc hệ phân tích, xuất theo phần | Tránh transaction đọc kéo dài và giảm tải DB giao dịch |
-| Chấp nhận dữ liệu gần thời gian thực | Keyset + tái quét/đối soát | Đơn giản hơn, cần chịu được dữ liệu đến muộn và xử lý lặp |
+| User browsing an active list | Keyset over immutable key, fresh query per page | Avoids OFFSET drift, though data may change between pages |
+| Job scanning IDs up to a watermark | Keyset + upperId, checkpoints | Finite scope by ID, **not a full snapshot** |
+| Consistent point-in-time data export | Tested snapshot transaction or DB snapshot export tool | Data consistent per isolation/snapshot semantics |
+| Processing every state transition | Event log/outbox/CDC with offsets | Tracks change events instead of guessing from current state |
+| Huge, long-running report | Materialized snapshot or analytics store, partitioned export | Avoids long read transactions and lowers OLTP DB load |
+| Near-real-time consistency acceptable | Keyset + re-scan/reconciliation | Simpler; must tolerate late arrivals and idempotent reprocessing |
 
-Sự khác biệt quan trọng là **một tập ID giới hạn** không đồng nghĩa **một tập bản ghi được chụp lại tại thời điểm T**. Nếu yêu cầu liên quan tài chính, kiểm toán hoặc báo cáo mang tính pháp lý, phải viết rõ hợp đồng thời điểm và kiểm chứng bằng dữ liệu thử có thay đổi đồng thời.
+The crucial distinction is that **a bounded set of IDs** is not equivalent to **a set of records captured at time T**. Where finance, audits, or regulatory reporting are involved, document the exact point-in-time contract and test against concurrent mutations.
 
-## 10. Checkpoint để tiếp tục sau lỗi mà không xử lý lặp sai
+## 10. Checkpoints to resume after failure without broken duplicates
 
-Khi một job cần đọc hàng triệu bản ghi, nó thường không thể hoàn tất trong một request hoặc một transaction. Nếu job bị lỗi sau trang thứ 2000, việc quét lại từ đầu có thể đắt và nguy hiểm nếu mỗi hàng tạo một tác dụng phụ.
+When a job must read millions of records, it often cannot finish inside a single request or transaction. If it fails after page 2,000, restarting from the beginning can be costly and risky if each row triggers a side effect.
 
-Một checkpoint thường lưu:
+A checkpoint typically stores:
 
-- `job_id`: định danh lần chạy, dùng để đối soát hoặc kiểm soát worker.
-- `tenant_id` và bộ lọc truy vấn đã cố định: không để job khôi phục với phạm vi khác.
-- `upper_id`: mốc trên của lần quét, giữ nguyên sau khi khôi phục.
-- `last_processed_id`: ID cuối cùng **đã xử lý thành công theo hợp đồng**, không chỉ là ID cuối được fetch.
-- `status`, `updated_at`, thông tin lần thử và lỗi kỹ thuật đã chuẩn hóa.
+- `job_id`: run identifier for reconciliation or worker coordination.
+- `tenant_id` and fixed query filters: prevent resuming a job with a different scope.
+- `upper_id`: scan ceiling, kept constant across resumes.
+- `last_processed_id`: last ID **successfully processed per contract**, not merely the last fetched ID.
+- `status`, `updated_at`, attempt counters, and normalized error info.
 
-Ví dụ lược đồ:
+Example schema:
 
 ```sql
 CREATE TABLE scan_checkpoints (
@@ -568,34 +568,34 @@ CREATE TABLE scan_checkpoints (
 );
 ```
 
-**Quy tắc tiến độ:** chỉ tăng `last_processed_id` sau khi tác dụng của các hàng trước đó đã được xác nhận. Nếu lưu cursor ngay sau `SELECT` nhưng trước khi hoàn tất xử lý trang, crash có thể khiến các hàng chưa xử lý bị bỏ qua vĩnh viễn khi job tiếp tục.
+**Progress rule:** advance `last_processed_id` only after effects of prior rows are confirmed. Saving the cursor right after `SELECT` before finishing page processing risks permanently skipping unprocessed rows if a crash happens.
 
-### 10.1. Tình huống dễ gây mất hoặc lặp công việc
+### 10.1. Scenarios prone to lost or duplicate work
 
 ```text
-Checkpoint trước khi chạy: last_processed_id = 100
-Trang tiếp theo:         [120, 130, 150]
+Checkpoint before run: last_processed_id = 100
+Next page:             [120, 130, 150]
 
-Cách sai:
-  1. Lưu checkpoint = 150.
-  2. Gửi sự kiện cho 120 thành công.
-  3. Crash trước khi gửi cho 130 và 150.
-  4. Khởi động lại từ id > 150.
-=> Mất xử lý 130 và 150.
+Wrong approach:
+  1. Save checkpoint = 150.
+  2. Emit event for 120 successfully.
+  3. Crash before emitting 130 and 150.
+  4. Restart from id > 150.
+=> 130 and 150 are lost.
 
-Cách an toàn hơn:
-  1. Xử lý và xác nhận từng hàng hoặc cả trang.
-  2. Lưu checkpoint sau phần việc đã xác nhận.
-  3. Khi crash giữa phần xử lý và lưu checkpoint,
-     một số hàng có thể được chạy lại.
-=> Cần idempotency/deduplication cho tác dụng phụ.
+Safer approach:
+  1. Process and confirm each row or full page.
+  2. Save checkpoint after confirmed work.
+  3. If crash happens between processing and saving checkpoint,
+     some rows may be re-executed.
+=> Requires idempotency/deduplication for side effects.
 ```
 
-Nếu tác dụng phụ và checkpoint đều là thay đổi **trong cùng một database**, có thể dùng một transaction JDBC để ghi chúng cùng lúc. Nếu tác dụng phụ là gửi HTTP, email hoặc ghi sang hệ thống ngoài, `commit()` của DB không bao trùm hệ thống đó; cân nhắc outbox, idempotency key và cơ chế đối soát.
+If both side effects and checkpoints are mutations **in the same database**, a single JDBC transaction can persist them atomically. If side effects involve HTTP, email, or external systems, DB `commit()` does not cover those systems; consider outbox, idempotency keys, and reconciliation.
 
-### 10.2. Checkpoint có kiểm soát worker cạnh tranh
+### 10.2. Checkpoints with competing workers
 
-Khi nhiều worker có thể cập nhật cùng checkpoint, đừng chỉ ghi đè `last_processed_id` không điều kiện. Có thể dùng câu cập nhật dạng compare-and-set:
+When multiple workers might update the same checkpoint, never unconditionally overwrite `last_processed_id`. Use a compare-and-set style update:
 
 ```sql
 UPDATE scan_checkpoints
@@ -606,71 +606,71 @@ WHERE job_id = ?
   AND job_status = 'RUNNING';
 ```
 
-Tham số lần lượt là `newLastProcessedId`, `jobId`, `expectedOldId`. `executeUpdate() == 1` chứng tỏ điều kiện checkpoint tại thời điểm ghi đã khớp; `0` báo có thể worker khác đã cập nhật hoặc job không còn chạy. Tuy nhiên, cách này **chưa đủ** để bảo đảm chỉ một worker tạo tác dụng phụ; cần thêm cơ chế lease/fencing hoặc khóa nghiệp vụ nếu muốn điều phối độc quyền.
+Parameters are `newLastProcessedId`, `jobId`, and `expectedOldId`. `executeUpdate() == 1` confirms the checkpoint matched at write time; `0` indicates another worker updated it or the job stopped. Still, this alone **is not enough** to ensure only one worker produces external side effects; add leases/fencing or business locks when exclusive execution is required.
 
-Nếu chọn checkpoint theo composite cursor `(created_at, id)`, phải lưu **đủ hai giá trị** cùng thứ tự và độ chính xác của timestamp; chỉ lưu `id` sẽ không thể khôi phục chính xác vị trí.
+When checkpointing a composite cursor `(created_at, id)`, store **both values** along with sort order and full timestamp precision; storing only `id` cannot restore the exact position.
 
-## 11. Chính xác một lần hay xử lý ít nhất một lần?
+## 11. Exactly-once or at-least-once processing?
 
-Giả sử tiến trình đọc đơn hàng và gửi yêu cầu lập hóa đơn tới dịch vụ ngoài. Worker gửi yêu cầu thành công rồi bị lỗi **trước** khi cập nhật checkpoint. Khi chạy lại, cùng một đơn được gửi lần nữa.
+Suppose a worker reads orders and calls an external invoicing service. It sends a request successfully, then crashes **before** updating the checkpoint. On restart, the same order is sent again.
 
-Để xử lý an toàn:
+To handle this safely:
 
-1. Tạo **idempotency key** từ nghiệp vụ, ví dụ `invoice:create:order-101:v2`, thay vì dựa vào số thứ tự trang.
-2. Bên nhận hoặc hệ thống xuất hóa đơn cần từ chối/tái sử dụng kết quả cho yêu cầu trùng khóa theo hợp đồng của nó.
-3. Nếu vừa thay đổi DB vừa gửi sự kiện, dùng outbox trong cùng transaction; một worker riêng chuyển sự kiện và xử lý lặp.
-4. Lưu checkpoint **sau** khi phần việc được xác nhận, chấp nhận khả năng retry và bảo vệ khỏi tác dụng phụ trùng.
-5. Theo dõi trạng thái các hàng thất bại riêng; không đẩy cursor vượt một hàng cần xử lý lại trừ khi có cơ chế dead-letter/đối soát được phê duyệt.
+1. Derive a business **idempotency key**, such as `invoice:create:order-101:v2`, rather than using page numbers.
+2. The receiver or invoicing service must reject or return the cached result for duplicate keys per contract.
+3. When both updating the DB and emitting events, write an outbox record in the same transaction; a separate worker relays events and handles retries.
+4. Persist checkpoints **after** work is confirmed, embracing safe retries with duplicate protection.
+5. Track failed rows separately; never advance the cursor past a row needing retry unless an approved dead-letter/reconciliation path handles it.
 
-Đừng gọi keyset pagination hoặc `OFFSET` là cơ chế **exactly once**. Chúng chỉ quyết định **thứ tự và cửa sổ dữ liệu được đọc**. Cam kết xử lý đúng một lần còn phụ thuộc transaction, trạng thái checkpoint, định danh tác vụ, khả năng retry và hệ thống nhận kết quả.
+Never call keyset pagination or `OFFSET` an **exactly-once** mechanism. They only govern **reading order and windowing**. Exactly-once processing also depends on transactions, checkpoint state, task identity, retry behavior, and destination idempotency.
 
-### Tập dữ liệu thay đổi khi khôi phục
+### Mutating data on resume
 
-Nếu job đang dùng `upperId` và `lastProcessedId` rồi tạm dừng vài giờ, khi khôi phục nó vẫn quét phần còn lại của bảng **ở thời điểm mới**. Một số hàng cũ có thể đã bị xóa, sửa `status` hoặc đổi điều kiện lọc. Vì vậy, checkpoint + high-water mark không thể tạo lại snapshot của lần chạy ban đầu.
+If a job using `upperId` and `lastProcessedId` pauses for hours, resuming scans the remaining rows **at the new point in time**. Older rows may have been deleted, had `status` changed, or fallen out of filters. Thus, checkpoint + high-water mark cannot reconstruct the original run's snapshot.
 
-Để tái tạo chính xác báo cáo từ một thời điểm, cần sử dụng dữ liệu bất biến, lưu bản snapshot/export, hoặc cơ chế lịch sử/versioning của DB phù hợp. Nếu mục tiêu chỉ là xử lý những bản ghi vẫn còn hợp lệ, có thể chấp nhận cập nhật tại thời điểm xử lý và ghi rõ hợp đồng này.
+To reproduce a point-in-time report faithfully, use immutable data, saved snapshots/exports, or DB history/versioning features. If the goal is merely processing records still eligible at execution time, document that contract explicitly.
 
-## 12. Hiệu năng: chỉ mục, kích thước trang và giới hạn vận hành
+## 12. Performance: indexes, page size, and operational limits
 
-Keyset pagination thường hiệu quả khi DB có chỉ mục khớp **bộ lọc và thứ tự**:
+Keyset pagination performs best when the DB has an index matching **filters and ordering**:
 
 ```sql
--- Truy vấn WHERE tenant_id = ? AND id > ?
+-- Query WHERE tenant_id = ? AND id > ?
 -- ORDER BY id, LIMIT ...
 CREATE INDEX idx_work_orders_tenant_id
     ON work_orders (tenant_id, id);
 
--- Nếu duyệt theo thời gian bất biến và ID:
+-- If traversing by immutable timestamp and ID:
 CREATE INDEX idx_audit_events_tenant_created_id
     ON audit_events (tenant_id, created_at, id);
 ```
 
-Đây là các chỉ mục **minh họa cho từng bảng**. Không tạo trùng chỉ mục nếu schema đã có cấu trúc phù hợp. Tùy DB, primary key và cách tổ chức dữ liệu có thể đã đáp ứng một phần hoặc toàn bộ truy vấn. Dùng `EXPLAIN` hoặc công cụ plan của DB để xác nhận.
+These are **illustrative per-table indexes**. Never create duplicate indexes if the schema already has a suitable structure. Depending on the DB, primary keys and table clustering may already cover part or all of the query. Verify with `EXPLAIN` or your DB's plan analyzer.
 
-### Đừng chọn pageSize chỉ bằng cảm giác
+### Never pick pageSize by gut feeling
 
-| Chỉ số | Để đánh giá |
+| Metric | What it evaluates |
 |---|---|
-| `pageSize` | Số hàng tối đa mỗi lần đọc; tác động lượng SQL round-trip và RAM |
-| P95/P99 thời gian đọc một trang | Trang quá lớn có thể vượt timeout hoặc làm chậm request khác |
-| Tổng thời gian quét | Bao gồm cả xử lý nghiệp vụ, checkpoint và retry |
-| Lượng dữ liệu mỗi hàng | Hàng có CLOB/BLOB lớn có thể khiến trang nhỏ vẫn chiếm nhiều bộ nhớ |
-| Thời gian giữ connection/transaction | Ảnh hưởng pool, khóa, MVCC retention và các request khác |
-| Thời gian đọc trang sâu | `OFFSET` cao có thể tốn công bỏ qua nhiều hàng; keyset có thể seek qua index |
-| Số hàng trùng/bỏ sót được phát hiện | Có ích khi kiểm tra chiến lược retry, trạng thái thay đổi và đối soát |
-| Tỷ lệ lỗi/serialization/deadlock | Quan trọng nếu giữ snapshot transaction hoặc có worker ghi đồng thời |
+| `pageSize` | Maximum rows per read; drives SQL round trips and RAM |
+| P95/P99 page read latency | Oversized pages can exceed timeouts or delay other requests |
+| Total scan duration | Includes business processing, checkpoints, and retries |
+| Bytes per row | Wide CLOB/BLOB rows can make even small pages memory-heavy |
+| Connection/transaction hold time | Affects pool, locks, MVCC retention, and concurrent requests |
+| Deep-page read latency | High `OFFSET` may waste work skipping rows; keyset can index-seek |
+| Duplicate/missed rows detected | Useful when testing retries, state mutations, and reconciliation |
+| Error/serialization/deadlock rate | Critical when holding snapshot transactions alongside concurrent writers |
 
-**Đọc thêm hàng không đồng nghĩa tối ưu.** Chọn thử các mức như 100, 250, 500 hoặc 1000 hàng/trang theo kích thước bản ghi và khả năng DB. Tránh `SELECT *` khi chỉ cần `id` và một vài trường; dùng query timeout, bảo vệ memory và backpressure cho consumer.
+**Reading more rows per trip is not always optimal.** Test values like 100, 250, 500, or 1,000 rows/page according to record width and DB capacity. Avoid `SELECT *` when only `id` and a few fields are needed; apply query timeouts, memory guards, and consumer backpressure.
 
-`PreparedStatement.setFetchSize(n)` chỉ gợi ý số hàng driver lấy từ DB mỗi đợt. Nó **khác `LIMIT n`** (số hàng tối đa thuộc trang) và khác `OFFSET` (số hàng bỏ qua). Một driver có thể đệm toàn bộ `ResultSet` dù đã đặt fetch size; phải kiểm tra với driver thật.
+`PreparedStatement.setFetchSize(n)` only hints how many rows the driver pulls per trip. It is **not `LIMIT n`** (max rows in a page) and not `OFFSET` (skipped rows). A driver may buffer an entire `ResultSet` despite fetch size; verify with the real driver.
 
-### Cursor của một ResultSet và phân trang bằng nhiều truy vấn
+### One streaming ResultSet cursor vs. multi-query pagination
 
-Giữ một `ResultSet` mở lâu để đọc từng hàng có thể tránh việc tái thực thi nhiều câu SELECT, nhưng lại giữ `Connection` và đôi khi transaction/khóa trong suốt thời gian quét. Phân trang nhiều truy vấn cho phép đóng connection giữa các trang và checkpoint dễ hơn, song xuất hiện vấn đề snapshot ở trên. Lựa chọn phụ thuộc thời lượng xử lý, khả năng stream của driver và yêu cầu nhất quán.
+Keeping one `ResultSet` open to stream row by row avoids re-executing multiple `SELECT`s, yet holds a `Connection` and sometimes transactions/locks for the full scan. Multi-query pagination lets you close connections between pages and simplifies checkpointing, at the trade-off of snapshot issues noted above. Choose based on processing duration, driver streaming support, and consistency requirements.
 
-## 13. Thiết kế cursor cho API nhiều trang
+## 13. Designing cursors for multi-page APIs
 
-Với API HTTP trả `nextCursor`, thông tin tối thiểu có thể gồm:
+For an HTTP API returning `nextCursor`, minimal state might look like:
 
 ```text
 lastId = 250
@@ -679,81 +679,81 @@ sort = "id_asc"
 filterVersion = "tenant-7/work-orders-v1"
 ```
 
-Đây chỉ là minh họa cấu trúc nội bộ, **không phải token sẵn sàng để đưa ra Internet**. Nếu client được phép truyền cursor về server:
+This illustrates internal structure only, **not a token ready for the public Internet**. Whenever clients send cursors back to the server:
 
-- Xác thực và **gắn tenant/quyền** từ ngữ cảnh đáng tin cậy; không lấy `tenantId` do client sửa để vượt phân quyền.
-- Kiểm tra cursor có khớp bộ lọc, hướng sắp xếp và phiên bản API của truy vấn không.
-- Giới hạn `pageSize`, độ dài cursor và thời hạn hiệu lực; tránh token làm lộ ID hoặc metadata nhạy cảm nếu không cần thiết.
-- Có thể ký (HMAC) hoặc mã hóa token nếu kiến trúc yêu cầu chống sửa đổi/che nội dung, nhưng việc ký không thay thế kiểm tra quyền.
-- Không dùng `totalCount` của lần gọi trước để kết luận tập hàng hiện tại vẫn giữ nguyên; tổng có thể thay đổi đồng thời.
-- Nếu cursor hết hạn hoặc dataset thay đổi mà API yêu cầu snapshot, trả lỗi phù hợp hoặc yêu cầu khách bắt đầu lại; không âm thầm diễn giải cursor cũ theo truy vấn mới.
+- Authenticate and **bind tenant/permissions** from a trusted context; never trust client-edited `tenantId` values to bypass authorization.
+- Verify the cursor matches the query's filters, sort direction, and API version.
+- Cap `pageSize`, cursor length, and token lifetime; avoid exposing internal IDs or sensitive metadata unnecessarily.
+- Sign (HMAC) or encrypt tokens if architecture requires tamper resistance/confidentiality, remembering signing never replaces authorization checks.
+- Never rely on a prior call's `totalCount` to assume current results stay unchanged; totals shift concurrently.
+- If a cursor expires or the dataset changes when the API promises a snapshot, return an appropriate error or ask the client to restart; never silently reinterpret old cursors under new rules.
 
-Với người dùng bấm “Trang tiếp”, keyset thường dễ hiểu. Với yêu cầu chuyển ngẫu nhiên đến trang 320, cần thiết kế khác như offset trên snapshot cố định, mốc chỉ mục đã lưu, hoặc giao diện tìm kiếm theo điều kiện thay vì nhảy theo số trang.
+For users clicking "Next page," keyset is intuitive. When users must jump randomly to page 320, use a different design such as offset over a fixed snapshot, precomputed index markers, or search filters instead of page-number jumping.
 
-## 14. Lỗi triển khai thường gặp
+## 14. Common implementation mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Phân trang không có `ORDER BY` | Thứ tự không được DB bảo đảm | Dùng thứ tự rõ ràng, có tie-breaker duy nhất |
-| Dùng `OFFSET` cho job quét dữ liệu liên tục thay đổi | Có thể đọc trùng/bỏ sót hàng | Dùng keyset và làm rõ yêu cầu snapshot |
-| Dùng `ORDER BY created_at` khi timestamp trùng | Cursor có thể bỏ qua hàng cùng thời điểm | Thêm `id` và so sánh composite cursor |
-| Dùng `updated_at` làm cursor và cho phép nó đổi | Hàng có thể nhảy qua cursor hoặc được đọc lại | Chọn khóa bất biến hoặc dùng change log |
-| Gọi `MAX(id)` một lần rồi tuyên bố có snapshot | Late commit, xóa và sửa vẫn làm kết quả khác | Ghi rõ high-water chỉ giới hạn phạm vi; dùng snapshot transaction khi cần |
-| Thay `tenant_id` hoặc bộ lọc giữa các trang | Cursor không còn cùng tập dữ liệu | Gắn cursor với phạm vi và kiểm tra quyền mỗi lần |
-| Lưu last ID ngay sau `SELECT` trước khi xử lý | Crash có thể bỏ qua dữ liệu chưa xử lý | Checkpoint sau phần việc được xác nhận |
-| Xử lý tác vụ ngoài DB không có idempotency | Retry có thể tạo tác dụng phụ trùng | Dùng định danh nghiệp vụ, outbox hoặc deduplication |
-| Tự mở connection mới khi tin rằng còn cùng snapshot | Các trang không còn chung transaction | Dùng cùng connection và isolation phù hợp hoặc snapshot materialized |
-| Giữ transaction snapshot quá lâu mà không theo dõi | Pool cạn, tăng chi phí MVCC/khóa | Giới hạn thời gian; cân nhắc export snapshot |
-| `setFetchSize()` được coi là `LIMIT` | Có thể nhận rất nhiều hàng hoặc đệm dữ liệu lớn | Giới hạn ở SQL và kiểm tra driver |
-| Dùng `SELECT *` trên bảng có payload lớn | Tăng I/O, RAM, độ trễ | Chỉ chọn cột cần xử lý |
-| Bỏ qua `SQLException` rồi tiếp tục cursor | Transaction/trang có thể không hoàn tất | Rollback khi cần, phân loại retry theo SQLState và nghiệp vụ |
-| Coi mọi hàng đã đọc là cùng một thời điểm | Báo cáo có thể trộn nhiều phiên bản | Dùng hợp đồng snapshot hoặc lịch sử dữ liệu |
+| Paginating without `ORDER BY` | DB provides no order guarantee | Use explicit ordering with a unique tie-breaker |
+| Using `OFFSET` for scanning continuously mutating data | Can read duplicates or skip rows | Use keyset and clarify snapshot requirements |
+| Using `ORDER BY created_at` when timestamps collide | Cursor can skip tied timestamps | Add `id` and compare composite cursors |
+| Using mutable `updated_at` as cursor | Rows can jump past cursor or be re-read | Pick immutable keys or change logs |
+| Calling `MAX(id)` once and claiming a snapshot | Late commits, deletes, and updates still skew results | Note high-water only bounds range; use snapshot transactions when needed |
+| Changing `tenant_id` or filters across pages | Cursor no longer matches the same dataset | Bind cursor to scope and verify authorization every call |
+| Saving last ID right after `SELECT` before processing | Crash can skip unprocessed rows | Checkpoint only after confirmed completion |
+| Performing external side effects without idempotency | Retries can cause duplicate side effects | Use business keys, outbox, or deduplication |
+| Opening new connections while expecting the same snapshot | Pages leave the shared transaction | Share connection with appropriate isolation or use materialized snapshots |
+| Holding snapshot transactions too long unmonitored | Pool exhaustion, MVCC/lock overhead | Bound duration; consider snapshot exports |
+| Treating `setFetchSize()` as `LIMIT` | May receive huge row counts or buffer heavily | Cap in SQL and verify driver |
+| Using `SELECT *` on tables with large payloads | Inflates I/O, RAM, latency | Project only needed columns |
+| Swallowing `SQLException` and continuing cursor | Transaction/page may be invalid | Rollback as needed, classify retries by SQLState and business rules |
+| Treating all read rows as from a single instant | Reports may mix versions | Use a snapshot contract or versioned history |
 
-## 15. Bài thực hành tự kiểm chứng
+## 15. Self-verification exercises
 
-### Thực hành A — Chèn/xóa giữa hai trang
+### Exercise A — Inserts/deletes between pages
 
-1. Tạo dữ liệu ID `10, 20, 30, 40, 50`, page size `2`.
-2. Đọc trang đầu bằng `ORDER BY id LIMIT 2 OFFSET 0`.
-3. Xóa hàng `10`, đọc trang hai bằng `OFFSET 2`; xác nhận có thể bỏ sót `30`.
-4. Khôi phục dữ liệu ban đầu, đọc trang đầu, rồi chèn `15`; trang hai có thể lặp `20`.
-5. Lặp lại với keyset `WHERE id > lastId` và đối chiếu.
+1. Populate rows with IDs `10, 20, 30, 40, 50`, page size `2`.
+2. Read page 1 with `ORDER BY id LIMIT 2 OFFSET 0`.
+3. Delete row `10`, read page 2 with `OFFSET 2`; confirm `30` can be skipped.
+4. Restore data, read page 1, then insert `15`; page 2 can repeat `20`.
+5. Repeat with keyset `WHERE id > lastId` and compare.
 
-### Thực hành B — Keyset với high-water mark
+### Exercise B — Keyset with high-water mark
 
-1. Tạo bảng `work_orders` và các hàng tenant 7, với ID dương tăng.
-2. Gọi `currentUpperBound(7)`, sau đó duyệt `nextPage(...)` theo `lastId`.
-3. Trong lúc duyệt, chèn một hàng có ID **lớn hơn upperId**; xác nhận không thuộc kỳ quét.
-4. Đổi `status` của một hàng chưa đọc rồi xác nhận trang sau có thể nhìn thấy giá trị mới.
-5. Giả lập một hàng có ID nhỏ commit muộn hoặc một hàng bị xóa; thảo luận vì sao mốc trên không tạo snapshot.
+1. Create `work_orders` and rows for tenant 7 with increasing positive IDs.
+2. Call `currentUpperBound(7)`, then iterate `nextPage(...)` by `lastId`.
+3. Mid-scan, insert a row with ID **greater than `upperId`**; verify it stays outside the scan.
+4. Change `status` of an unread row and verify the next page can observe the new value.
+5. Simulate a late-committed low-ID row or deleted row; discuss why the upper bound does not create a snapshot.
 
-### Thực hành C — Snapshot transaction
+### Exercise C — Snapshot transaction
 
-1. Kiểm tra `supportsTransactions()` và `supportsTransactionIsolationLevel(...)`.
-2. Dùng `countInOneTransaction(...)` và mở transaction khác để chèn/xóa hàng trong lúc quét.
-3. Ghi lại hành vi ở `READ_COMMITTED` và `REPEATABLE_READ`; quan sát xem DB đang dùng snapshot, lock hay báo xung đột.
-4. Đo thời gian giữ connection và chi phí transaction nếu quét nhiều trang.
-5. Kiểm thử lại sau khi thay driver/DB: không mặc định ngữ nghĩa isolation giống nhau.
+1. Check `supportsTransactions()` and `supportsTransactionIsolationLevel(...)`.
+2. Run `countInOneTransaction(...)` while another transaction inserts/deletes mid-scan.
+3. Record behavior under `READ_COMMITTED` vs. `REPEATABLE_READ`; observe whether the DB uses snapshots, locks, or conflict errors.
+4. Measure connection hold duration and transaction cost across many pages.
+5. Re-test after switching drivers/DBs: never assume identical isolation semantics.
 
-### Thực hành D — Checkpoint và lỗi giữa trang
+### Exercise D — Checkpoints and mid-page failures
 
-1. Tạo checkpoint `last_processed_id = 100`, `upper_id = 1000`.
-2. Xử lý các hàng `120, 130, 150` và giả lập lỗi sau `120`.
-3. So sánh trường hợp lưu checkpoint trước xử lý (bỏ sót) và sau xử lý (có thể lặp).
-4. Thêm idempotency key hoặc bảng ghi nhận đã xử lý; chạy lại và kiểm tra không tạo tác dụng phụ kép.
-5. Thử cập nhật checkpoint qua `WHERE last_processed_id = ?` khi hai worker cạnh tranh.
+1. Create checkpoint `last_processed_id = 100`, `upper_id = 1000`.
+2. Process rows `120, 130, 150` and simulate failure after `120`.
+3. Compare saving the checkpoint before processing (missed rows) vs. after processing (possible duplicates).
+4. Add idempotency keys or a processed-tracking table; rerun and verify no duplicate side effects occur.
+5. Test concurrent checkpoint updates via `WHERE last_processed_id = ?` across two competing workers.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- Vì sao xóa một hàng trước vị trí `OFFSET` có thể khiến trang kế tiếp bỏ sót dữ liệu?
-- Keyset với `WHERE id > lastId` giải quyết vấn đề nào, và **không** giải quyết vấn đề nào?
-- Tại sao `ORDER BY created_at` chưa đủ khi nhiều hàng có cùng thời điểm tạo?
-- `upperId = MAX(id)` có chứng minh mọi hàng `id <= upperId` đều đã commit trước khi bắt đầu quét không?
-- Tại sao một hàng đã nằm trong vùng khóa đi qua, sau đó đổi trạng thái từ `DRAFT` sang `PENDING`, có thể bị bỏ sót?
-- Khi nào các trang nên được đọc trên cùng một `Connection` và transaction?
-- Vì sao checkpoint cần lưu **hàng đã xử lý thành công**, không chỉ hàng cuối vừa fetch?
-- Có thể hứa “exactly once” chỉ nhờ `PreparedStatement` và keyset pagination không?
+- Why can deleting a row before an `OFFSET` position cause the next page to skip data?
+- Which problems does keyset with `WHERE id > lastId` solve, and which does it **not** solve?
+- Why is `ORDER BY created_at` insufficient when multiple rows share creation timestamps?
+- Does `upperId = MAX(id)` prove every row `id <= upperId` committed before the scan started?
+- Why can a row in an already-scanned key range that transitions from `DRAFT` to `PENDING` be missed?
+- When should multiple pages be read on the same `Connection` and transaction?
+- Why must checkpoints save the **last successfully processed row**, not just the last fetched row?
+- Can you promise "exactly once" solely with `PreparedStatement` and keyset pagination?
 
-### Ghi nhớ
+### Takeaways
 
-**Đọc nhiều trang trên dữ liệu thay đổi** cần cả chiến lược định vị và hợp đồng nhất quán. `LIMIT/OFFSET` dễ bị dịch vị trí khi chèn/xóa; keyset dùng khóa sắp xếp ổn định cùng tie-breaker duy nhất để tránh nhiều lỗi trùng/bỏ sót do vị trí. High-water mark giúp giới hạn phạm vi nhưng **không tạo snapshot**; nếu cần dữ liệu tại một thời điểm, hãy dùng transaction isolation/snapshot hoặc phương án lưu snapshot được DB hỗ trợ và kiểm thử. Với job dài, checkpoint chỉ nên tiến sau khi xử lý được xác nhận, đồng thời phải có idempotency, đối soát và quản lý lỗi. Qua JDBC, dùng `DataSource`, `PreparedStatement`, `ResultSet`, transaction và chỉ mục phù hợp để thực hiện mỗi trang hiệu quả, nhưng luôn phân biệt **đã đọc hàng**, **đã xử lý hàng** và **đã commit kết quả nghiệp vụ**.
+**Reading multiple pages over mutating data** requires both a positioning strategy and a consistency contract. `LIMIT/OFFSET` suffers positional drift under inserts/deletes; keyset relies on stable sort keys plus a unique tie-breaker to avoid positional duplicates and skips. High-water marks bound key ranges yet **do not create snapshots**; when point-in-time data is required, use tested DB transaction isolation/snapshots or snapshot storage. For long jobs, advance checkpoints only after confirmed processing alongside idempotency, reconciliation, and error handling. With JDBC, combine `DataSource`, `PreparedStatement`, `ResultSet`, transactions, and proper indexes to execute each page efficiently, while always distinguishing **row read**, **row processed**, and **business result committed**.

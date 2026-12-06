@@ -1,12 +1,12 @@
-# ContainerRequestFilter, ContainerResponseFilter và interceptor
+# ContainerRequestFilter, ContainerResponseFilter, and Interceptors
 
-> **Module:** INTEGRATION_API_REST — học thiết kế REST API theo resource, URI, HTTP method/status và hợp đồng dữ liệu rõ ràng; thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.  
-> **Chương:** Jakarta REST.  
-> **Trọng tâm:** Phân biệt **`ContainerRequestFilter`**, **`ContainerResponseFilter`** và **`ReaderInterceptor`/`WriterInterceptor`**; hiểu thời điểm chạy, phạm vi, thứ tự, cách dừng request, ranh giới bảo mật và kiểm thử hợp đồng HTTP.
+> **Module:** INTEGRATION_API_REST — learn REST API design around resources, URIs, HTTP methods/status codes, and clear data contracts; practice pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent technologies.  
+> **Chapter:** Jakarta REST.  
+> **Focus:** Distinguish **`ContainerRequestFilter`**, **`ContainerResponseFilter`**, and **`ReaderInterceptor`/`WriterInterceptor`**; understand execution timing, scope, ordering, aborting requests, security boundaries, and HTTP contract testing.
 
-## 1. Bài toán: xử lý xuyên suốt mà không lặp code trong resource
+## 1. Problem: Cross-Cutting Concerns Without Duplicating Resource Code
 
-Giả sử một API có các endpoint:
+Suppose an API exposes endpoints such as:
 
 ```http
 GET /api/orders/ord-501 HTTP/1.1
@@ -15,24 +15,24 @@ Accept: application/json
 X-Request-Id: req-123
 ```
 
-Ta muốn mọi request được gắn mã theo dõi, một số resource yêu cầu quyền `orders.read`, body upload/JSON bị giới hạn kích thước, và response luôn chứa `X-Request-Id`. Nếu viết logic này trong từng resource method, nó dễ trùng lặp, thiếu nhất quán và khó kiểm thử.
+We want every request tagged with a trace ID, certain resources to require the `orders.read` permission, uploaded/JSON bodies bounded in size, and responses to always include `X-Request-Id`. Writing this logic inside every resource method creates duplication, inconsistency, and testing pain.
 
-Jakarta REST cung cấp các **provider mở rộng pipeline**:
+Jakarta REST offers **pipeline extension providers**:
 
-- **`ContainerRequestFilter`:** đọc/thay đổi metadata request, kiểm tra/chặn trước khi resource method xử lý.
-- **`ContainerResponseFilter`:** đọc/thay đổi metadata response (status, headers, entity metadata) trước khi ghi ra HTTP.
-- **`ReaderInterceptor`:** bao quanh bước **đọc entity từ byte stream** qua `MessageBodyReader`.
-- **`WriterInterceptor`:** bao quanh bước **ghi entity ra byte stream** qua `MessageBodyWriter`.
+- **`ContainerRequestFilter`:** reads/modifies request metadata and inspects/aborts before the resource method runs.
+- **`ContainerResponseFilter`:** reads/modifies response metadata (status, headers, entity metadata) before writing to HTTP.
+- **`ReaderInterceptor`:** wraps **reading the entity from the byte stream** via `MessageBodyReader`.
+- **`WriterInterceptor`:** wraps **writing the entity to the byte stream** via `MessageBodyWriter`.
 
-Các API thuộc namespace `jakarta.ws.rs.*` (Jakarta REST). Chúng **không đồng nhất** với Servlet `Filter`, Spring MVC `HandlerInterceptor` hoặc Spring WebFlux `WebFilter`.
+These APIs belong to the `jakarta.ws.rs.*` (Jakarta REST) namespace. They are **not identical** to Servlet `Filter`, Spring MVC `HandlerInterceptor`, or Spring WebFlux `WebFilter`.
 
-**Mục tiêu học tập:** chọn đúng extension point; thiết kế `@PreMatching`, `@NameBinding`, `@Priority`; dùng `abortWith` an toàn; tránh đọc body trong filter metadata; kiểm thử thứ tự, status, headers, entity và authorization.
+**Learning objectives:** choose the right extension point; design `@PreMatching`, `@NameBinding`, and `@Priority`; use `abortWith` safely; avoid reading the body inside metadata filters; and test ordering, status codes, headers, entities, and authorization.
 
-## 2. Pipeline và thời điểm can thiệp
+## 2. Pipeline and Interception Points
 
 ```mermaid
 flowchart TD
-    C["Client"] --> F["Gateway/Servlet/Security ngoài JAX-RS"]
+    C["Client"] --> F["Gateway/Servlet/Security outside JAX-RS"]
     F --> P["Pre-matching request filter"]
     P --> M["Resource matching"]
     M --> Q["Post-matching request filter"]
@@ -45,23 +45,23 @@ flowchart TD
     Q -->|abortWith| RF
 ```
 
-Sơ đồ là **luồng khái niệm**: request/response không có entity có thể không gọi reader/writer interceptor.
+This diagram is a **conceptual flow**: requests/responses without an entity may skip reader/writer interceptors.
 
-| Extension point | Vai trò |
+| Extension Point | Role |
 |---|---|
-| `@PreMatching ContainerRequestFilter` | Trước resource matching: request ID/metadata toàn cục |
-| Post-match `ContainerRequestFilter` | Sau resource matching: role, quota, header policy theo endpoint |
-| `ReaderInterceptor` | Bọc bytes khi `MessageBodyReader` deserialize |
-| `ContainerResponseFilter` | Chỉnh status/header/entity metadata trước khi ghi response |
-| `WriterInterceptor` | Bọc bytes khi `MessageBodyWriter` serialize |
+| `@PreMatching ContainerRequestFilter` | Before resource matching: global request ID/metadata |
+| Post-match `ContainerRequestFilter` | After resource matching: roles, quotas, per-endpoint header policies |
+| `ReaderInterceptor` | Wraps bytes while `MessageBodyReader` deserializes |
+| `ContainerResponseFilter` | Adjusts status/headers/entity metadata before writing the response |
+| `WriterInterceptor` | Wraps bytes while `MessageBodyWriter` serializes |
 
-`ContainerRequestContext` cung cấp method, URI, headers, security context, properties, `abortWith`. `ContainerResponseContext` cung cấp status, headers và entity. **Không đọc hết body trong filter metadata** chỉ để xem dữ liệu JSON.
+`ContainerRequestContext` exposes method, URI, headers, security context, properties, and `abortWith`. `ContainerResponseContext` exposes status, headers, and entity. **Never consume the full body in a metadata filter** just to inspect JSON fields.
 
-## 3. ContainerRequestFilter: pre-matching, post-matching và abort
+## 3. ContainerRequestFilter: Pre-Matching, Post-Matching, and Aborting
 
-`ContainerRequestFilter.filter(ContainerRequestContext)` chạy trong request pipeline. `@Provider` hỗ trợ runtime khám phá provider nếu đã cấu hình đúng package/registration.
+`ContainerRequestFilter.filter(ContainerRequestContext)` executes in the request pipeline. `@Provider` enables runtime discovery when packages/registration are properly configured.
 
-### 3.1. Pre-matching: chưa có resource method
+### 3.1. Pre-Matching: No Resource Method Yet
 
 ```java
 import jakarta.annotation.Priority;
@@ -83,27 +83,27 @@ public class RequestIdFilter implements ContainerRequestFilter {
 }
 ```
 
-Trước matching không dựa vào `ResourceInfo`/annotation của resource method. Việc thay URI/method từ `Host`, `Forwarded` hoặc tenant header chưa được xác thực có thể phá routing và security.
+Before matching, do not rely on `ResourceInfo` or resource method annotations. Rewriting URIs or methods based on unverified `Host`, `Forwarded`, or tenant headers can break routing and security.
 
-### 3.2. Post-matching và dừng request
+### 3.2. Post-Matching and Aborting Requests
 
-Filter thông thường chạy sau resource matching, có thể dùng `ResourceInfo` để biết method. Nếu phải từ chối:
+Standard filters run after resource matching and can inspect `ResourceInfo` for method metadata. To reject a request:
 
 ```java
 request.abortWith(Response.status(403)
     .type("application/problem+json")
     .entity(Map.of(
         "type", "https://api.example.com/problems/forbidden",
-        "title", "Không đủ quyền", "status", 403))
+        "title", "Insufficient permissions", "status", 403))
     .build());
 return;
 ```
 
-`abortWith` ngăn resource chạy; response filters vẫn có thể xử lý response bị abort, còn reader interceptor chưa đến bước thực thi thì không chạy. `Map` cần JSON provider tương thích. Không trả 200 khi thiếu quyền; role filter không thay object-level authorization.
+`abortWith` prevents the resource from running; response filters may still process the aborted response, while reader interceptors that have not yet run are skipped. `Map` requires a compatible JSON provider. Never return 200 on missing permissions; a role filter does not replace object-level authorization.
 
-## 4. ContainerResponseFilter: headers và status
+## 4. ContainerResponseFilter: Headers and Status
 
-Response filter nhận request/response contexts:
+Response filters receive both request and response contexts:
 
 ```java
 import jakarta.ws.rs.container.*;
@@ -124,23 +124,23 @@ public class RequestIdResponseFilter
 }
 ```
 
-`setProperty/getProperty` giữ state **theo request**. Không giữ request ID trong mutable field của provider có thể được dùng chung giữa nhiều request.
+`setProperty/getProperty` keeps state **per request**. Never store a request ID in a mutable provider field that may be shared across concurrent requests.
 
-Response filter phù hợp để đặt `Cache-Control`, `Vary`, `X-Request-Id` hoặc metadata theo policy. Ví dụ dữ liệu riêng:
+Response filters are well suited for setting `Cache-Control`, `Vary`, `X-Request-Id`, or policy metadata. For private data, for example:
 
 ```java
 response.getHeaders().putSingle("Cache-Control", "no-store");
 ```
 
-Đừng áp `no-store` lên mọi public resource ngoài chủ đích; cũng đừng ghi đè `private` thành `public`, đoán `Content-Length` trước serialization/nén, sửa `Content-Type` không phù hợp writer, thêm body vào 204/304 hoặc ép lỗi thành 200.
+Do not blindly apply `no-store` to public resources if unintended; never overwrite `private` with `public`, guess `Content-Length` before serialization/compression, alter `Content-Type` to mismatch the writer, attach bodies to 204/304, or force error statuses to 200.
 
-Nếu request bị chặn **trước Jakarta REST** bởi gateway/Servlet/Spring Security, Jakarta REST response filter không bảo đảm chạy. Header correlation phải được bảo đảm ở tầng chặn đó nếu hợp đồng yêu cầu.
+If a request is blocked **before Jakarta REST** by a gateway/Servlet/Spring Security layer, the Jakarta REST response filter is not guaranteed to run. Correlation headers must also be ensured by that blocking layer if required by contract.
 
-## 5. ReaderInterceptor: bọc luồng đọc entity
+## 5. ReaderInterceptor: Wrapping Entity Input Streams
 
-`ReaderInterceptor` chạy khi `MessageBodyReader` deserialize body. `ReaderInterceptorContext` cho phép lấy/thay `InputStream`, xem headers/media type và gọi **`proceed()`** để chuyển điều khiển cho reader.
+`ReaderInterceptor` runs when `MessageBodyReader` deserializes the body. `ReaderInterceptorContext` lets you inspect/replace the `InputStream`, inspect headers/media types, and call **`proceed()`** to pass control to the reader.
 
-Ví dụ giới hạn bytes thực đọc ngay cả khi không có `Content-Length`:
+Example enforcing a real byte limit even when `Content-Length` is absent:
 
 ```java
 import java.io.*;
@@ -183,15 +183,15 @@ public class LimitedBodyReader implements ReaderInterceptor {
 }
 ```
 
-Giới hạn này chỉ áp ở **entity reading**; proxy, Servlet và multipart parser vẫn cần bảo vệ sớm khỏi buffering lớn. Body nén cần giới hạn cả bytes nén/sau giải nén. ReaderInterceptor không thay Bean Validation; không đọc hết stream rồi làm provider mất JSON. Scope 1 MiB không phù hợp endpoint upload file lớn.
+This limit applies only during **entity reading**; proxies, Servlets, and multipart parsers still need early limits against excessive buffering. Compressed bodies require bounding both compressed and decompressed bytes. `ReaderInterceptor` does not replace Bean Validation; never drain the stream and starve the JSON provider. A 1 MiB cap does not fit large file-upload endpoints.
 
-`WebApplicationException(413)` là status dự kiến, nhưng provider có thể wrap lỗi ở lúc đọc. **Kiểm thử HTTP thật** để bảo đảm không thành 500 và không lộ thông tin nội bộ.
+`WebApplicationException(413)` is the intended status, though a provider may wrap read errors. **Run real HTTP tests** to ensure it does not turn into 500 or leak internals.
 
-## 6. WriterInterceptor: bọc luồng ghi entity
+## 6. WriterInterceptor: Wrapping Entity Output Streams
 
-`WriterInterceptor` chạy quanh `MessageBodyWriter` và phải gọi `proceed()` để serialization tiếp tục. Khác response filter (metadata), nó can thiệp vào **bytes**.
+`WriterInterceptor` wraps `MessageBodyWriter` and must call `proceed()` for serialization to continue. Unlike response filters (metadata), it operates on **bytes**.
 
-Ví dụ đếm bytes serializer ghi mà không log body:
+Example counting bytes written by the serializer without logging the body:
 
 ```java
 import java.io.*;
@@ -224,19 +224,19 @@ public class CountingWriterInterceptor
             ctx.proceed();
         } finally {
             ctx.setOutputStream(original);
-            // metrics.record(count.get()); không log PII.
+            // metrics.record(count.get()); do not log PII.
         }
     }
 }
 ```
 
-Không đóng stream của container tùy tiện. Metric đếm bytes đi qua writer, không nhất thiết bằng bytes qua TLS/chunking hoặc async streaming.
+Never close container-managed streams arbitrarily. Metrics count bytes emitted by the writer, which may differ from wire bytes after TLS/chunking or async streaming.
 
-Nếu triển khai gzip, phải thương lượng `Accept-Encoding`, đặt `Content-Encoding: gzip` và `Vary: Accept-Encoding`, xử lý `Content-Length`/range/response không body, tránh nén lại. **Không thể chỉ bọc `GZIPOutputStream` rồi bỏ mặc HTTP headers**. Khi output đã commit, WriterInterceptor không bảo đảm đổi status thành JSON Problem Details được nữa.
+If implementing gzip, negotiate `Accept-Encoding`, set `Content-Encoding: gzip` and `Vary: Accept-Encoding`, handle `Content-Length`/ranges/bodyless responses, and avoid double-compressing. **Never wrap `GZIPOutputStream` while ignoring HTTP headers.** Once output is committed, `WriterInterceptor` cannot reliably switch the status to a JSON Problem Details response.
 
-## 7. `@NameBinding`: scope provider theo resource
+## 7. `@NameBinding`: Scoping Providers to Resources
 
-Provider global dễ chặn nhầm endpoint public. `@NameBinding` cho phép chỉ áp filter/interceptor lên resource/class/method có annotation:
+Global providers can accidentally block public endpoints. `@NameBinding` applies filters/interceptors only to resource classes or methods carrying the annotation:
 
 ```java
 import jakarta.ws.rs.NameBinding;
@@ -268,13 +268,13 @@ public class OrderRoleFilter implements ContainerRequestFilter {
                 .header("WWW-Authenticate", "Bearer")
                 .type("application/problem+json")
                 .entity(Map.of("type", "about:blank",
-                        "title", "Chưa xác thực", "status", 401))
+                        "title", "Unauthenticated", "status", 401))
                 .build());
         } else if (!sc.isUserInRole("orders.read")) {
             request.abortWith(Response.status(403)
                 .type("application/problem+json")
                 .entity(Map.of("type", "about:blank",
-                        "title", "Không đủ quyền", "status", 403))
+                        "title", "Insufficient permissions", "status", 403))
                 .build());
         }
     }
@@ -301,31 +301,31 @@ public class OrderResource {
 }
 ```
 
-`OrderService`, DTO và CDI integration do dự án định nghĩa. Filter chỉ kiểm tra **role**, service vẫn phải xác nhận order thuộc tenant được phép, chống IDOR. `SecurityContext` phải đến từ nguồn xác thực đáng tin (JWT signature, issuer, audience, expiry, scope mapping), không phải một header giả mạo. `Map` lỗi cần JSON provider được cấu hình.
+`OrderService`, DTOs, and CDI integration are defined by the project. The filter checks only **role**; the service must still confirm the order belongs to an authorized tenant to prevent IDOR. `SecurityContext` must come from a trusted authentication source (verifying JWT signature, issuer, audience, expiry, scope mapping), not a spoofable header. Error `Map`s need a configured JSON provider.
 
-Có thể dùng `DynamicFeature.configure(ResourceInfo, FeatureContext)` để đăng ký provider dựa trên metadata resource. `@NameBinding` theo resource không có ý nghĩa với pre-matching filter trước khi method được chọn.
+You can also use `DynamicFeature.configure(ResourceInfo, FeatureContext)` to register providers dynamically from resource metadata. Resource-level `@NameBinding` does not apply to pre-matching filters running before method selection.
 
-## 8. Thứ tự chạy: `@Priority` và các chuỗi provider
+## 8. Execution Order: `@Priority` and Provider Chains
 
-Nếu nhiều providers cùng áp vào request, thứ tự có thể quyết định tính đúng.
+When multiple providers apply to a request, ordering can determine correctness.
 
-Các hằng số trong `jakarta.ws.rs.Priorities` thể hiện mức ưu tiên thông dụng:
+Constants in `jakarta.ws.rs.Priorities` express common precedence levels:
 
-| Priority | Ý tưởng |
+| Priority | Purpose |
 |---|---|
-| `AUTHENTICATION` | Xác thực |
-| `AUTHORIZATION` | Kiểm tra quyền |
-| `HEADER_DECORATOR` | Thêm metadata |
-| `ENTITY_CODER` | Đọc/ghi content encoding |
-| `USER` | Logic ứng dụng mặc định |
+| `AUTHENTICATION` | Authentication |
+| `AUTHORIZATION` | Permission checks |
+| `HEADER_DECORATOR` | Adding metadata |
+| `ENTITY_CODER` | Reading/writing content encoding |
+| `USER` | Default application logic |
 
-**Giá trị số nhỏ hơn là ưu tiên cao hơn.** Request filters trong cùng nhóm pre-matching hoặc post-matching được sắp theo **priority tăng dần**; response filters được gọi theo **thứ tự priority giảm dần**. Chuỗi Reader/WriterInterceptor cũng tuân quy tắc đăng ký và priority của runtime/đặc tả; **đừng suy ra vị trí serialize chỉ từ tên class**, hãy có test ghi nhận thứ tự.
+**Lower numeric values have higher priority.** Request filters within the pre-matching or post-matching group run in **ascending priority**; response filters run in **descending priority**. Reader/WriterInterceptor chains follow runtime/spec registration and priority rules; **never infer serialization order from class names alone**—write tests verifying the order.
 
-Một thứ tự khái niệm:
+Conceptual ordering:
 
 ```text
 PRE MATCH : request ID → routing
-MATCH     : chọn resource/method
+MATCH     : select resource/method
 POST MATCH: authentication/authorization → quota/headers
 ENTITY IN : reader interceptors → JSON reader
 RESOURCE  : application service
@@ -333,22 +333,22 @@ RESPONSE  : response filters
 ENTITY OUT: writer interceptors → JSON writer
 ```
 
-Thực tế **authentication ở Servlet/gateway** có thể xảy ra trước toàn bộ Jakarta REST; không có bảo đảm `@Priority(AUTHENTICATION)` của một filter sẽ chạy trước hệ thống auth ở ngoài container JAX-RS.
+In practice, **authentication at the Servlet/gateway layer** may run before all of Jakarta REST; there is no guarantee that `@Priority(AUTHENTICATION)` on a filter runs ahead of external auth outside the JAX-RS container.
 
-**Tránh phụ thuộc vào thứ tự giữa hai providers có cùng priority**. Nếu thứ tự ảnh hưởng kết quả, đặt priorities tường minh và kiểm thử trên Jersey/RESTEasy/CXF hoặc implementation đang dùng. Không bao giờ xử lý side effect nghiệp vụ trong một filter chỉ vì nó “chạy trước”; transaction và idempotency thuộc service.
+**Avoid depending on order between two providers with equal priority.** When order affects outcomes, assign explicit priorities and test on Jersey/RESTEasy/CXF or your active implementation. Never perform business side effects in a filter just because it "runs earlier"; transactions and idempotency belong in the service.
 
-## 9. Hợp đồng HTTP khi thành công hoặc bị chặn
+## 9. HTTP Contract on Success and Interception
 
-Với `GET /orders/ord-501` có `@RequireOrderRead`, kết quả cần phân biệt:
+For `GET /orders/ord-501` with `@RequireOrderRead`, outcomes must be clearly distinguished:
 
-| Tình huống | HTTP | Điều cần kiểm chứng |
+| Scenario | HTTP | What to Verify |
 |---|---|---|
-| Không có credential hợp lệ | 401 + `WWW-Authenticate: Bearer` | Resource không chạy; không lộ thông tin |
-| Có principal nhưng thiếu role | 403 Forbidden | Resource không chạy, không lộ order |
-| Role đúng nhưng order thuộc tenant khác | 403 hoặc 404 theo policy | Service chặn object-level access |
-| Có quyền và order tồn tại | 200 + JSON | Body đúng schema, có `X-Request-Id` |
+| No valid credentials | 401 + `WWW-Authenticate: Bearer` | Resource does not run; no data leaked |
+| Principal present, missing role | 403 Forbidden | Resource does not run, no order leaked |
+| Right role, different tenant's order | 403 or 404 per policy | Service blocks object-level access |
+| Authorized and order exists | 200 + JSON | Schema-valid body with `X-Request-Id` |
 
-Một response lỗi an toàn:
+A safe error response:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -357,49 +357,49 @@ Cache-Control: no-store
 X-Request-Id: 0edbd87c-76b0-4245-b388-b26eef0557b2
 
 {"type":"https://api.example.com/problems/forbidden",
- "title":"Không đủ quyền","status":403}
+ "title":"Insufficient permissions","status":403}
 ```
 
-`X-Request-Id` hỗ trợ đối soát, **không phải token truy cập**. Nếu một Servlet/gateway security filter chặn **trước** Jakarta REST, chính tầng đó phải bảo đảm challenge và request ID; không kỳ vọng response filter JAX-RS được gọi.
+`X-Request-Id` aids correlation and **is not an access token**. If a Servlet/gateway security filter blocks **before** Jakarta REST, that layer must supply the challenge and request ID; do not expect a JAX-RS response filter to be invoked.
 
-## 10. Bảo mật và ổn định: tránh biến filter thành nguồn rủi ro
+## 10. Security and Stability: Keeping Filters from Becoming a Risk
 
-### 10.1. Những giới hạn cần đặt đúng tầng
+### 10.1. Controls at the Right Layers
 
-- **Authentication:** ưu tiên runtime/container/gateway có cấu hình xác minh credential; filter authorization chỉ tin `SecurityContext` đã được xác minh.
-- **Object-level authorization:** kiểm tra tenant/resource trong service, không chỉ role của method.
-- **Request size:** reverse proxy/multipart parser cần chặn sớm; ReaderInterceptor bổ sung kiểm tra bytes khi entity được đọc.
-- **Logging:** không log Authorization, cookie, raw JSON, file upload hoặc thông tin PII. Dùng route template, request ID và status.
-- **Timeout/backpressure:** interceptor đọc/ghi stream không được buffer toàn bộ body hoặc chặn I/O lâu không có giới hạn.
-- **Concurrency:** provider có thể là singleton, nhiều request dùng chung; không giữ request state trong mutable instance fields.
-- **CORS/CSRF:** với browser, xử lý OPTIONS preflight trước khi policy auth gây chặn sai; nếu dùng cookie, đánh giá CSRF riêng.
-- **Error responses:** không trả stack trace/SQL/exception message; tuân `application/problem+json` và không để filter biến lỗi thành 200.
-- **Entity encoding:** không nén lại dữ liệu đã nén, không làm sai ETag/Content-Length/Range; xác minh `Vary` và cache.
-- **Resource cleanup:** stream do container quản lý phải được đóng/flush đúng, tránh leak và double-close.
+- **Authentication:** prefer runtime/container/gateway credential verification; authorization filters trust only an already-verified `SecurityContext`.
+- **Object-level authorization:** enforce tenant/resource checks in the service, not just method roles.
+- **Request size:** reverse proxies/multipart parsers must block oversized requests early; `ReaderInterceptor` adds a byte cap when reading entities.
+- **Logging:** never log `Authorization`, cookies, raw JSON, uploaded files, or PII. Log route template, request ID, and status.
+- **Timeouts/backpressure:** stream interceptors must not buffer entire bodies or perform unbounded blocking I/O.
+- **Concurrency:** providers may be singletons shared across requests; never store per-request state in mutable instance fields.
+- **CORS/CSRF:** for browsers, handle `OPTIONS` preflight before auth policies reject it; if using cookies, evaluate CSRF separately.
+- **Error responses:** never return stack traces, SQL, or exception messages; follow `application/problem+json` and never let a filter turn errors into 200.
+- **Entity encoding:** never double-compress already compressed data or corrupt `ETag`/`Content-Length`/`Range`; verify `Vary` and caching.
+- **Resource cleanup:** container-managed streams must be flushed/closed properly, avoiding leaks and double-closes.
 
-### 10.2. Một rủi ro ít thấy: pre-matching thay URI
+### 10.2. A Subtle Risk: Pre-Matching URI Rewriting
 
-Nếu pre-matching filter tự rewrite `/tenant-a/orders` thành `/tenant-b/orders` dựa trên header không đáng tin cậy, kiểm tra quyền ở service có thể nhận sai tenant scope. Hãy để nguồn tenant đến từ principal đã xác thực hoặc một routing policy đáng tin; không cho client dùng `X-Tenant-Id` tự khai để vượt qua authorization.
+If a pre-matching filter rewrites `/tenant-a/orders` to `/tenant-b/orders` using an untrusted header, service permission checks may receive the wrong tenant scope. Derive tenant scope from the verified principal or a trusted routing policy—never let clients pass a self-declared `X-Tenant-Id` to bypass authorization.
 
-### 10.3. Filter không thể “cứu” response đã commit
+### 10.3. Filters Cannot "Rescue" a Committed Response
 
-Nếu một WriterInterceptor phát hiện lỗi sau khi đã ghi một phần JSON/bytes, HTTP status có thể đã được gửi. Lúc đó không thể đảm bảo trả Problem Details chuẩn bằng cách đổi `response.setStatus(500)`. Những validation quyết định request có hợp lệ phải chạy **trước** khi bắt đầu output; stream interceptors chủ yếu phục vụ I/O transformation và telemetry.
+If a `WriterInterceptor` hits an error after already writing partial JSON/bytes, the HTTP status may already be on the wire. At that point you cannot reliably return clean Problem Details by calling `response.setStatus(500)`. Validations that determine request validity must run **before** output begins; stream interceptors are primarily for I/O transformations and telemetry.
 
-## 11. So sánh với Spring MVC và Spring WebFlux
+## 11. Comparison with Spring MVC and Spring WebFlux
 
-Jakarta REST là một API chuẩn cho REST resources; Spring MVC dùng mô hình annotation/controller khác. Tên “interceptor” ở hai bên **không đồng nghĩa**.
+Jakarta REST is a standard API for REST resources; Spring MVC uses a different annotation/controller model. The word "interceptor" does **not mean the same thing** on both sides.
 
-| Jakarta REST | Tương đương gần nhất trong Spring MVC | Khác biệt |
+| Jakarta REST | Closest Spring MVC Equivalent | Difference |
 |---|---|---|
-| Pre-match request filter | Servlet `Filter` / `OncePerRequestFilter` | Servlet filter có thể chạy trước `DispatcherServlet` |
-| Post-match request filter | `HandlerInterceptor.preHandle` hoặc security layer | Spring mapping và lifecycle riêng |
-| ContainerResponseFilter | `HandlerInterceptor.postHandle`, `ResponseBodyAdvice` hoặc Servlet response filter | Không có một API 1:1 cho mọi status/header/body |
-| ReaderInterceptor | `RequestBodyAdvice`, `HttpMessageConverter` wrapper | Spring phân biệt advice và converter |
-| WriterInterceptor | `ResponseBodyAdvice`/converter, Servlet output wrapper | `ResponseBodyAdvice` thao tác object trước khi serialize, không phải byte-stream interceptor |
-| `ExceptionMapper` / `abortWith` | `@RestControllerAdvice`/`ResponseEntity`/Spring Security handlers | Error path và filter chain khác |
-| JAX-RS `@NameBinding` | Custom annotation + MVC interceptor/security matcher | Registration và scope khác |
+| Pre-match request filter | Servlet `Filter` / `OncePerRequestFilter` | Servlet filters can run before `DispatcherServlet` |
+| Post-match request filter | `HandlerInterceptor.preHandle` or security layer | Distinct Spring mapping and lifecycle |
+| `ContainerResponseFilter` | `HandlerInterceptor.postHandle`, `ResponseBodyAdvice`, or Servlet response filter | No single 1:1 API for every status/header/body case |
+| `ReaderInterceptor` | `RequestBodyAdvice`, `HttpMessageConverter` wrapper | Spring separates advice from converters |
+| `WriterInterceptor` | `ResponseBodyAdvice`/converter, Servlet output wrapper | `ResponseBodyAdvice` inspects objects pre-serialization, not byte streams |
+| `ExceptionMapper` / `abortWith` | `@RestControllerAdvice`/`ResponseEntity`/Spring Security handlers | Distinct error paths and filter chains |
+| JAX-RS `@NameBinding` | Custom annotation + MVC interceptor/security matcher | Different registration and scoping |
 
-Một Spring MVC `OncePerRequestFilter` để sinh response header:
+A Spring MVC `OncePerRequestFilter` setting a response header:
 
 ```java
 @Component
@@ -416,19 +416,19 @@ class RequestIdServletFilter extends OncePerRequestFilter {
         try {
             chain.doFilter(request, response);
         } finally {
-            // Ghi telemetry đã loại dữ liệu nhạy cảm nếu cần.
+            // Record sanitized telemetry if needed.
         }
     }
 }
 ```
 
-Đoạn code là **mẫu Spring MVC/Servlet**, không phải implementation của `ContainerRequestFilter`. Nó dùng các imports của Servlet, Spring Web và `UUID` tương ứng.
+This snippet is a **Spring MVC/Servlet sample**, not an implementation of `ContainerRequestFilter`. It requires Servlet, Spring Web, and `UUID` imports.
 
-**Spring WebFlux** dùng `WebFilter`/Reactor, non-blocking backpressure và lifecycle khác; không đưa blocking `InputStream` interceptor của Jakarta REST vào reactive pipeline rồi giả định nó non-blocking. Nếu ứng dụng chạy cả hai framework, xác định runtime chịu trách nhiệm endpoint nào trước khi đăng ký provider/filter.
+**Spring WebFlux** uses `WebFilter`/Reactor with non-blocking backpressure and a different lifecycle; never drop a blocking `InputStream` Jakarta REST interceptor into a reactive pipeline assuming it is non-blocking. If an app runs both frameworks, define which runtime owns which endpoints before registering providers/filters.
 
-## 12. OpenAPI: mô tả hành vi ngoài filter
+## 12. OpenAPI: Documenting Filter-Driven Behavior
 
-OpenAPI mô tả **hợp đồng HTTP quan sát được**, không khai báo chính xác thứ tự Java provider. Vì vậy filter sinh header hoặc chặn request phải được phản ánh ở response/security schema:
+OpenAPI describes the **observable HTTP contract**, not Java provider execution order. Therefore headers added or requests blocked by filters must appear in response/security schemas:
 
 ```yaml
 openapi: 3.1.2
@@ -438,7 +438,7 @@ info:
 paths:
   /orders/{id}:
     get:
-      summary: Đọc đơn hàng trong phạm vi được phép
+      summary: Read an order within permitted scope
       security:
         - bearerAuth: []
       parameters:
@@ -448,7 +448,7 @@ paths:
           schema: {type: string}
       responses:
         "200":
-          description: Đơn hàng
+          description: Order
           headers:
             X-Request-Id:
               schema: {type: string}
@@ -461,7 +461,7 @@ paths:
                   id: {type: string}
                   status: {type: string}
         "401":
-          description: Chưa xác thực
+          description: Unauthenticated
           headers:
             WWW-Authenticate:
               schema: {type: string}
@@ -470,12 +470,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "403":
-          description: Không đủ quyền
+          description: Insufficient permissions
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
-        "404": {description: Không tìm thấy hoặc bị ẩn}
+        "404": {description: Not found or hidden}
 components:
   securitySchemes:
     bearerAuth:
@@ -493,27 +493,27 @@ components:
         detail: {type: string}
 ```
 
-`bearerFormat: JWT` chỉ mô tả cơ chế, không thực thi xác minh token. Nếu request size limit từ ReaderInterceptor có thể trả 413, mô tả 413 và media type lỗi tương ứng trên các endpoints áp dụng giới hạn; đừng hứa mọi endpoint đều nhận body 1 MiB nếu policy khác.
+`bearerFormat: JWT` only documents the scheme; it does not enforce token verification. If a `ReaderInterceptor` size limit can emit 413, document 413 and its error media type on endpoints subject to that limit; do not promise every endpoint accepts 1 MiB bodies if policies vary.
 
-## 13. Kiểm thử filter/interceptor đúng tầng
+## 13. Testing Filters and Interceptors at the Right Layer
 
-Unit test provider có ích, nhưng **không chứng minh discovery, priority và abort path**. Cần integration test bằng runtime Jakarta REST thực tế (Jersey/RESTEasy/CXF hoặc tương đương), có authentication/tenant fixture.
+Unit tests on provider classes help, yet **do not prove discovery, priority, or abort paths**. Run integration tests on a real Jakarta REST runtime (Jersey/RESTEasy/CXF or equivalent) with authentication/tenant fixtures.
 
-| Test | Trạng thái và assertion |
+| Test | Status and Assertions |
 |---|---|
-| Không có token / thiếu role | 401 + challenge / 403, resource không chạy |
-| Role đúng nhưng tenant khác | 403/404, không rò order body |
-| Filter `@NameBinding` | Chỉ chặn method đã đánh dấu, không chặn health endpoint |
-| `abortWith` | Response filter có thể chạy; reader interceptor/resource không chạy |
-| Concurrent requests | `X-Request-Id` khác nhau, state không lẫn giữa requests |
-| JSON nhỏ/chunked vượt giới hạn | Deserialize đúng / 413 trước khi vào service |
-| JSON sai cú pháp | 400, không đổi nhầm thành 413/500 |
-| WriterInterceptor | Không thay JSON, số bytes/stream lỗi được xử lý |
-| 204/304 | Không có body; writer interceptor có thể không được gọi |
-| OPTIONS/CORS | Preflight theo policy, không bị authorization chặn nhầm |
-| Gzip nếu có | Header `Content-Encoding`/`Vary` đúng, không double compression |
+| Missing token / missing role | 401 + challenge / 403, resource never invoked |
+| Right role, different tenant | 403/404, no order body leaked |
+| `@NameBinding` filter | Intercepts annotated methods only, leaves health endpoint untouched |
+| `abortWith` | Response filter may run; reader interceptor/resource do not run |
+| Concurrent requests | Distinct `X-Request-Id`, no cross-request state bleed |
+| Small / chunked oversized JSON | Deserializes cleanly / returns 413 before reaching service |
+| Malformed JSON | 400, not misclassified as 413/500 |
+| `WriterInterceptor` | JSON unchanged; byte counts / stream faults handled |
+| 204/304 | No body; writer interceptor may not be called |
+| OPTIONS/CORS | Preflight succeeds per policy without false auth blocks |
+| Gzip if enabled | Proper `Content-Encoding`/`Vary` headers, no double compression |
 
-### 13.1. Ví dụ JUnit gửi HTTP qua runtime
+### 13.1. JUnit HTTP Test Example Through the Runtime
 
 ```java
 import java.net.URI;
@@ -523,7 +523,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FilterHttpTest {
-    // Fixture khởi chạy server và tạo data/tenant/token riêng.
+    // Fixture starts server and provisions data/tenant/token.
     URI baseUri = URI.create("http://localhost:8080/api");
 
     @Test
@@ -540,7 +540,7 @@ class FilterHttpTest {
 
     @Test
     void permittedRequestHasCorrelationId() {
-        String token = TestTokens.orderReader(); // Fixture giả định.
+        String token = TestTokens.orderReader(); // Hypothetical fixture.
         try (Client client = ClientBuilder.newClient();
              Response response = client.target(baseUri)
                      .path("orders/ord-501")
@@ -554,65 +554,65 @@ class FilterHttpTest {
 }
 ```
 
-Đây là **test minh họa, chưa chạy**; cần Jakarta REST Client implementation, khởi tạo test server, `TestTokens` và provider registration. Nếu security filter bên ngoài JAX-RS chặn sớm, correlation header có thể do tầng khác cấp.
+This is an **illustrative, unexecuted test**; it requires a Jakarta REST Client implementation, test server startup, `TestTokens`, and provider registration. If a security filter outside JAX-RS aborts early, the correlation header may come from that outer layer.
 
-### 13.2. Kiểm tra thứ tự và concurrency
+### 13.2. Verifying Ordering and Concurrency
 
-Dùng **test-only provider** ghi tên stage vào recorder theo request (không log body). Với request có entity, assert luồng: `pre-match → post-match → reader → resource → response filter → writer`. Với `abortWith`, assert không chạy reader/resource. Đặt `@Priority` tường minh và test trên runtime dùng thật; đừng dựa vào log bất đồng bộ để suy thứ tự. Test hai request đồng thời nhằm chứng minh không có request state trong mutable field singleton.
+Use a **test-only provider** that records stage names in a per-request recorder (never logging bodies). For requests with an entity, assert the flow: `pre-match → post-match → reader → resource → response filter → writer`. For `abortWith`, assert reader and resource do not run. Set `@Priority` explicitly and test on your actual runtime; never rely on asynchronous logs to deduce order. Run two concurrent requests to prove no request state lives in mutable singleton fields.
 
-## 14. Phản mẫu thường gặp
+## 14. Common Anti-Patterns
 
-| Phản mẫu | Cách sửa |
+| Anti-Pattern | Fix |
 |---|---|
-| Request filter đọc sạch body rồi bỏ stream | Dùng ReaderInterceptor và `proceed`, giới hạn bytes |
-| Response filter “nén” entity bằng cách đổi header | Dùng WriterInterceptor + negotiation/encoding đúng |
-| Interceptor quên `proceed` | Tiếp tục chain chính xác hoặc short-circuit có chủ đích |
-| Pre-match dựa vào `@Path` annotation | Chờ post-match hoặc dùng DynamicFeature |
-| Provider global chặn nhầm endpoint | `@NameBinding`/registration đúng |
-| Request ID nằm trong field singleton | Dùng request properties |
-| Role filter thay tenant authorization | Service kiểm tra object/tenant |
-| Tự tin Bearer token chưa xác minh | Auth provider kiểm tra signature/issuer/audience |
-| Response filter đổi mọi lỗi thành 200 | Giữ status, headers và Problem Details |
-| Mock unit test thay cho HTTP test | Kiểm tra discovery, priority, abort, streaming qua runtime |
+| Request filter drains body and drops stream | Use `ReaderInterceptor` and `proceed`, bound bytes |
+| Response filter "compresses" entity by changing header only | Use `WriterInterceptor` + proper negotiation/encoding |
+| Interceptor forgets `proceed` | Continue chain properly or short-circuit intentionally |
+| Pre-match relies on `@Path` annotations | Wait for post-match or use `DynamicFeature` |
+| Global provider blocks unintended endpoints | Use `@NameBinding` / selective registration |
+| Request ID stored in singleton field | Use request properties |
+| Role filter replaces tenant authorization | Service enforces object/tenant checks |
+| Trusting unverified Bearer token | Auth provider verifies signature/issuer/audience |
+| Response filter turns all errors into 200 | Preserve status, headers, and Problem Details |
+| Mock unit tests instead of HTTP tests | Verify discovery, priority, abort, streaming via runtime |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài A — Chọn đúng extension point
+### Exercise A — Pick the Right Extension Point
 
-Với mỗi yêu cầu sau, chọn **pre-matching request filter, post-matching request filter, response filter, reader interceptor hay writer interceptor** và giải thích:
+For each requirement, choose **pre-matching request filter, post-matching request filter, response filter, reader interceptor, or writer interceptor** and explain why:
 
-1. Sinh `X-Request-Id` cho API.
-2. Kiểm tra role khi method có annotation `@RequireOrderRead`.
-3. Chặn JSON request lớn hơn 1 MiB dù `Content-Length` vắng.
-4. Thêm `Cache-Control: no-store` cho response chứa dữ liệu riêng.
-5. Nén response JSON khi client chấp nhận gzip, không nén 204.
-6. Kiểm tra người dùng có quyền với order ID thuộc tenant khác.
-7. Trả 409 khi giao dịch update vi phạm trạng thái đơn hàng.
+1. Generate `X-Request-Id` for the API.
+2. Check role when a method is annotated with `@RequireOrderRead`.
+3. Reject JSON requests larger than 1 MiB even when `Content-Length` is missing.
+4. Add `Cache-Control: no-store` on responses holding private data.
+5. Compress JSON responses when the client accepts gzip, excluding 204.
+6. Check whether the user has access to an order ID belonging to another tenant.
+7. Return 409 when an update transaction violates order state rules.
 
-*Gợi ý:* Mục 6–7 chủ yếu thuộc application service/domain, không phải giải quyết bằng filter.
+*Hint:* Items 6–7 belong primarily in the application service/domain rather than filters.
 
-### Bài B — Code review về stream và abort
+### Exercise B — Code Review on Streams and Aborts
 
-Một filter đọc hết `request.getEntityStream()` để log nội dung, rồi để request tiếp tục. Hãy giải thích lỗi gì xảy ra với `MessageBodyReader`, đề xuất phương án không log PII và giới hạn bytes. Viết test cho JSON nhỏ, JSON lớn, request chunked, request lỗi parse và case resource method không được gọi sau `abortWith`.
+A filter reads all of `request.getEntityStream()` to log the payload, then lets the request proceed. Explain what breaks in `MessageBodyReader`, propose an approach that avoids logging PII and bounds bytes, and write tests for small JSON, large JSON, chunked requests, parse failures, and verifying the resource method is skipped after `abortWith`.
 
-### Bài C — Thiết kế authorization đúng scope
+### Exercise C — Designing Properly Scoped Authorization
 
-Tạo `@NameBinding` cho endpoint đọc đơn hàng. Filter kiểm tra role `orders.read` bằng `SecurityContext`; service kiểm tra tenant/owner thực tế. Thiết kế HTTP 401/403/404, `WWW-Authenticate`, Problem Details, các test thiếu token/sai role/sai tenant và chứng minh không trả order body khi lỗi.
+Create a `@NameBinding` for order-read endpoints. The filter checks the `orders.read` role via `SecurityContext`; the service enforces real tenant/owner ownership. Design HTTP 401/403/404, `WWW-Authenticate`, Problem Details, and tests for missing token, wrong role, and wrong tenant, proving no order body leaks on failure.
 
-### Bài D — So sánh với Spring MVC
+### Exercise D — Comparing with Spring MVC
 
-Triển khai `X-Request-Id` bằng `ContainerRequestFilter`/`ContainerResponseFilter` của Jakarta REST và bằng `OncePerRequestFilter` của Spring MVC. Thử request thành công, request lỗi validation và request bị security filter chặn. Lập bảng tầng nào bảo đảm header và khi nào phải đưa trách nhiệm lên gateway.
+Implement `X-Request-Id` using Jakarta REST `ContainerRequestFilter`/`ContainerResponseFilter` and using Spring MVC's `OncePerRequestFilter`. Test a successful request, a validation failure, and a request blocked by a security filter. Create a table showing which layer guarantees the header and when responsibility must move up to the gateway.
 
-## 16. Checklist và ghi nhớ
+## 16. Checklist and Takeaways
 
-- [ ] Chọn **request/response metadata filter** hoặc **entity interceptor** đúng nhu cầu.
-- [ ] `@PreMatching` không phụ thuộc resource; `@NameBinding` và `@Priority` được đăng ký/test đúng.
-- [ ] `abortWith` giữ HTTP status/headers và dừng resource; không lộ dữ liệu.
-- [ ] Reader/WriterInterceptor gọi `proceed`; không làm mất stream hoặc buffer body lớn.
-- [ ] Giới hạn size ở proxy/Servlet và stream layer; chống nội dung nén độc hại.
-- [ ] Provider không giữ state request trong mutable field; không log PII/token.
-- [ ] 401 có challenge; 403/404 theo tenant; cache và encoding metadata đúng.
-- [ ] Có HTTP integration tests cho permission, abort, stream, concurrency, CORS và gateway.
-- [ ] Tách rõ Jakarta REST với Servlet filter, Spring MVC và Spring WebFlux.
+- [ ] Choose the right **request/response metadata filter** or **entity interceptor** for the job.
+- [ ] `@PreMatching` does not depend on resources; `@NameBinding` and `@Priority` are registered and tested.
+- [ ] `abortWith` preserves HTTP status/headers, halts the resource, and leaks no data.
+- [ ] `Reader`/`WriterInterceptor` call `proceed`, never lose the stream, and never buffer huge bodies.
+- [ ] Size limits enforced at proxy/Servlet and stream layers; compressed payloads bounded safely.
+- [ ] Providers store no per-request state in mutable fields and never log PII/tokens.
+- [ ] 401 includes challenge; 403/404 respect tenant policy; caching and encoding metadata are accurate.
+- [ ] HTTP integration tests cover permissions, aborts, streams, concurrency, CORS, and gateway paths.
+- [ ] Clearly separate Jakarta REST from Servlet filters, Spring MVC, and Spring WebFlux.
 
-**`ContainerRequestFilter` xử lý request metadata và chặn sớm; `ContainerResponseFilter` điều khiển response metadata; `ReaderInterceptor` và `WriterInterceptor` bọc bytes khi đọc/ghi entity.** Các provider giúp tái sử dụng xử lý xuyên suốt nhưng không thay authentication, object-level authorization, transaction hay idempotency của service. Kiểm thử trên **HTTP và runtime thật** quan trọng hơn việc chỉ gọi trực tiếp phương thức của provider.
+**`ContainerRequestFilter` processes request metadata and aborts early; `ContainerResponseFilter` controls response metadata; `ReaderInterceptor` and `WriterInterceptor` wrap entity bytes during read/write.** Providers reuse cross-cutting logic, yet never replace authentication, object-level authorization, transactions, or idempotency in the service. Testing on **real HTTP and the target runtime** matters far more than calling provider methods directly.

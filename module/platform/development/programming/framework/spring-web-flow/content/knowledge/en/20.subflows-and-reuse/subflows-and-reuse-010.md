@@ -1,24 +1,24 @@
-# Tránh phụ thuộc ngầm vào biến của flow cha
+# Avoiding Implicit Dependencies on Parent Flow Variables
 
-## Bối cảnh và mục tiêu
+## Context and Goals
 
-Bài học thuộc chương **Subflow và tái sử dụng** của module `SPRING_WEB_FLOW`. Spring Web Flow mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow. Subflow giúp tách một phần hành trình thành flow có thể gọi lại ở nhiều nơi, chẳng hạn nhập địa chỉ, xác minh danh tính hoặc xử lý thanh toán. Để tái sử dụng an toàn, flow con cần có ranh giới dữ liệu rõ ràng và không được dựa vào những biến nội bộ mà flow cha tình cờ đang giữ.
+This lesson belongs to the **Subflows and Reuse** chapter of the `SPRING_WEB_FLOW` module. Spring Web Flow models multi-step web journeys using states, events, transitions, and subflows. Subflows extract part of a journey into a flow callable from multiple places, such as entering an address, verifying identity, or processing payment. For safe reuse, a child flow needs clear data boundaries and must not rely on internal variables that a parent flow happens to hold.
 
-Một subflow có thể hoạt động trong cùng flow execution với flow cha, nhưng mỗi flow session có flowScope riêng. Các flow session cùng execution có thể chia sẻ conversationScope; HttpSession cũng có thể được nhiều flow execution trong cùng phiên người dùng truy cập. Những vùng chia sẻ này dễ tạo ra phụ thuộc ngầm: flow con đọc một biến mà hợp đồng gọi không thể hiện, hoặc ghi đè dữ liệu mà flow cha và các subflow khác đang sử dụng.
+A subflow runs inside the same flow execution as its parent flow, yet each flow session has its own `flowScope`. Flow sessions in the same execution can share `conversationScope`; `HttpSession` can also be accessed by multiple flow executions within the same user session. These shared regions easily introduce implicit dependencies: a child flow reads a variable missing from its calling contract, or overwrites data used by the parent flow and other subflows.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao subflow cần hợp đồng input/output độc lập với biến nội bộ của flow cha.
-- Phân biệt flowScope riêng của từng flow session với conversationScope dùng chung.
-- Thiết kế input, output và event kết thúc để flow con có thể tái sử dụng.
-- Tránh chia sẻ object mutable và dữ liệu qua HttpSession một cách ngầm định.
-- Kiểm thử subflow từ nhiều flow cha khác nhau mà không phụ thuộc thứ tự chạy hay trạng thái còn sót lại.
+- Explain why a subflow needs an input/output contract independent of the parent flow's internal variables.
+- Distinguish each flow session's isolated `flowScope` from shared `conversationScope`.
+- Design inputs, outputs, and end events so child flows remain reusable.
+- Avoid implicitly sharing mutable objects and data through `HttpSession`.
+- Test a subflow from multiple parent flows without relying on execution order or leftover state.
 
-## 1. Phụ thuộc ngầm là gì?
+## 1. What Is an Implicit Dependency?
 
-Một flow có phụ thuộc ngầm khi nó cần một giá trị hoặc hành vi từ bên ngoài nhưng không khai báo rõ trong hợp đồng của nó. Với subflow, tình huống thường gặp là flow con được viết dựa trên giả định rằng flow cha đã đặt sẵn một biến có tên cụ thể trong scope dùng chung.
+A flow has an implicit dependency when it requires an external value or behavior without declaring it in its contract. With subflows, the common case is writing a child flow under the assumption that the parent flow has already placed a specifically named variable in a shared scope.
 
-Ví dụ, flow cha đặt mã đơn hàng vào conversationScope:
+For example, the parent flow places the order ID into `conversationScope`:
 
 ```xml
 <on-start>
@@ -31,7 +31,7 @@ Ví dụ, flow cha đặt mã đơn hàng vào conversationScope:
 </subflow-state>
 ```
 
-Flow con sau đó tự đọc biến đó:
+The child flow then reads that variable directly:
 
 ```xml
 <on-start>
@@ -40,45 +40,45 @@ Flow con sau đó tự đọc biến đó:
 </on-start>
 ```
 
-Flow `payment` có vẻ chạy được, nhưng nó chỉ hoạt động khi được gọi từ một flow cha biết phải tạo `conversationScope.currentOrderId`. Nếu một flow khác gọi `payment` mà quên thiết lập biến, subflow có thể nhận null, dùng nhầm giá trị còn sót lại hoặc thất bại ở thời điểm khó truy vết.
+The `payment` flow appears to work, but it only succeeds when called from a parent flow that knows to populate `conversationScope.currentOrderId`. If another flow invokes `payment` and forgets to set that variable, the subflow may receive null, pick up stale leftover data, or fail at a hard-to-trace moment.
 
-Phụ thuộc ngầm không chỉ xuất hiện ở conversationScope. Nó còn có thể nằm trong:
+Implicit dependencies do not appear only in `conversationScope`. They can also hide in:
 
-- Thuộc tính của HttpSession do một controller hoặc flow khác ghi.
-- Biến static hoặc trạng thái mutable trong một Spring singleton.
-- Một bean dùng chung mà flow con giả định đã được khởi tạo theo một thứ tự cụ thể.
-- Một key request, cookie hoặc tham số URL mà flow con tự đọc thay vì nhận qua contract.
-- Một object được truyền bằng tham chiếu rồi bị sửa ở nhiều nơi mà không có quy ước quyền sở hữu.
+- `HttpSession` attributes written by another controller or flow.
+- Static fields or mutable state inside a Spring singleton.
+- A shared bean that the child flow assumes was initialized in a specific order.
+- A request key, cookie, or URL parameter read directly by the child flow instead of via contract.
+- An object passed by reference and mutated in multiple places without ownership conventions.
 
-Điểm chung là người gọi không thể nhìn vào khai báo subflow để biết flow con cần dữ liệu gì, và người dùng subflow không thể xác định rõ kết quả nào sẽ được trả về.
+The common symptom is that callers cannot look at the subflow's declaration to know what data it needs, and callers cannot reliably determine what result will come back.
 
-## 2. Ranh giới scope giữa flow cha và flow con
+## 2. Scope Boundaries Between Parent Flow and Child Flow
 
-Cần phân biệt các scope trước khi thiết kế cách truyền dữ liệu:
+Distinguish the scopes before designing data exchange:
 
-| Scope | Phạm vi | Ý nghĩa đối với subflow |
+| Scope | Reach | Meaning for Subflows |
 | --- | --- | --- |
-| `requestScope` | Request hiện tại | Dữ liệu tạm của lần xử lý request; không phải kênh truyền trạng thái qua nhiều bước |
-| `viewScope` | View state hiện tại | Dữ liệu phục vụ một màn hình trong flow session tương ứng |
-| `flowScope` | Một flow session | Flow cha và mỗi subflow có flowScope riêng |
-| `conversationScope` | Flow execution gốc | Các flow session thuộc cùng execution có thể cùng truy cập |
-| HttpSession | Phiên người dùng Servlet | Có thể được nhiều execution và nhiều tab trong cùng phiên truy cập |
+| `requestScope` | Current request | Temporary data for one request turn; not a channel for multi-step state |
+| `viewScope` | Current view state | Data serving one screen within the corresponding flow session |
+| `flowScope` | Single flow session | Parent flow and each subflow have separate `flowScope`s |
+| `conversationScope` | Root flow execution | Flow sessions in the same execution can access it jointly |
+| `HttpSession` | Servlet user session | Can be accessed by multiple executions and multiple tabs in the same session |
 
-Khi flow cha gọi subflow, flow con có flow session riêng. Vì vậy, `flowScope.order` trong flow cha không tự động trở thành `flowScope.order` trong flow con. Tên biến giống nhau không làm cho hai vùng dữ liệu trở thành một.
+When a parent flow calls a subflow, the child flow gets its own flow session. Therefore, `flowScope.order` in the parent does not automatically become `flowScope.order` in the child. Having the same variable name does not merge the two data regions.
 
-Ngược lại, conversationScope được chia sẻ trong cùng flow execution. Nếu flow cha ghi `conversationScope.currentOrderId`, flow con có thể đọc nó. Đây là chia sẻ có thật, nhưng nếu việc đọc biến không được thể hiện trong input của subflow thì contract vẫn bị ẩn. Một người phát triển nhìn vào khai báo subflow sẽ không biết flow con cần `currentOrderId`.
+Conversely, `conversationScope` is shared across the same flow execution. If the parent writes `conversationScope.currentOrderId`, the child can read it. That is genuine sharing, but if reading that variable is not expressed in the subflow's inputs, the contract remains hidden. A developer reading the subflow's definition will not know the child requires `currentOrderId`.
 
-HttpSession còn rộng hơn conversationScope: nhiều flow execution có thể cùng dùng một session. Dùng một key cố định như `session.currentOrder` làm kênh trao đổi giữa flow cha và con có thể gây xung đột giữa hai wizard mở ở hai tab.
+`HttpSession` is even broader than `conversationScope`: multiple flow executions can share one session. Using a fixed key like `session.currentOrder` as an exchange channel between parent and child can cause collisions between two wizards open in two tabs.
 
-Quy tắc thiết kế: dùng scope để quản lý vòng đời dữ liệu trong phạm vi đã xác định; dùng input/output để thể hiện dữ liệu đi qua ranh giới của subflow.
+Design rule: use scopes to manage data lifecycles within defined boundaries; use inputs/outputs to express data crossing the subflow boundary.
 
-## 3. Khai báo input tường minh
+## 3. Declaring Explicit Inputs
 
-Input là hợp đồng đầu vào của flow con. Mỗi input cần có tên ổn định, kiểu dữ liệu rõ ràng và quy tắc bắt buộc/tùy chọn phù hợp. Flow cha chịu trách nhiệm ánh xạ giá trị của nó vào input đó khi gọi subflow.
+Inputs form the child flow's inbound contract. Each input should have a stable name, clear data type, and appropriate required/optional rules. The parent flow is responsible for mapping its values into those inputs when calling the subflow.
 
-Ví dụ, subflow thanh toán chỉ cần mã đơn hàng:
+For example, the payment subflow only needs the order ID:
 
-**Flow cha:**
+**Parent flow:**
 
 ```xml
 <subflow-state id="makePayment" subflow="payment">
@@ -98,7 +98,7 @@ Ví dụ, subflow thanh toán chỉ cần mã đơn hàng:
 </subflow-state>
 ```
 
-**Flow con `payment`:**
+**Child flow `payment`:**
 
 ```xml
 <flow>
@@ -109,7 +109,7 @@ Ví dụ, subflow thanh toán chỉ cần mã đơn hàng:
                   result="flowScope.order"/>
     </on-start>
 
-    <!-- Các state nhập và xác nhận phương thức thanh toán -->
+    <!-- States for entering and confirming payment method -->
 
     <end-state id="authorized">
         <output name="paymentResult"
@@ -125,47 +125,47 @@ Ví dụ, subflow thanh toán chỉ cần mã đơn hàng:
 </flow>
 ```
 
-Flow con khai báo `orderId` ngay tại đầu định nghĩa. Người đọc có thể biết subflow cần gì mà không cần tìm trong flow cha hoặc trong một biến dùng chung. Flow cha cũng thể hiện rõ giá trị nào được truyền vào.
+The child flow declares `orderId` right at the top of its definition. Readers immediately know what the subflow needs without hunting through the parent flow or shared variables. The parent flow also makes explicit which value is passed in.
 
-Ví dụ trên minh họa hợp đồng input/output; cần bổ sung model, view state, action và cấu hình service tương ứng trong ứng dụng. Kiểu `long` phải phù hợp kiểu ID thực tế của dự án.
+The example above illustrates the input/output contract; corresponding models, view states, actions, and service configuration must be added in the application. The `long` type must match the project's actual ID type.
 
-### Chọn dữ liệu đầu vào nhỏ và ổn định
+### Choosing Small and Stable Input Data
 
-Ưu tiên truyền những dữ liệu tối thiểu mà subflow cần:
+Prefer passing the minimum data the subflow needs:
 
-- ID của entity thay vì toàn bộ object lớn nếu flow con có thể tải dữ liệu từ service.
-- Một command/DTO chuyên biệt thay vì một object chứa cả trạng thái nội bộ của flow cha.
-- Giá trị đã được xác thực ở mức phù hợp, nhưng vẫn để flow con kiểm tra điều kiện riêng mà nó chịu trách nhiệm.
-- Các tham số có ý nghĩa nghiệp vụ rõ ràng, không dùng tên chung như `data`, `context` hoặc `payload` nếu không có schema giải thích.
+- Entity IDs instead of entire large objects if the child flow can load data from a service.
+- A dedicated command/DTO instead of an object holding the parent flow's internal state.
+- Appropriately validated values, while still letting the child flow check invariants it owns.
+- Parameters with clear business meaning; avoid generic names like `data`, `context`, or `payload` without a documented schema.
 
-Nếu flow con cần nhiều giá trị, có thể dùng một DTO input có cấu trúc. Tuy nhiên, DTO cần có hợp đồng rõ ràng, chỉ chứa dữ liệu subflow được phép dùng và có quy tắc tương thích khi thay đổi.
+If the child flow needs many values, you can use a structured input DTO. However, the DTO needs a clear contract, must contain only data the subflow is permitted to use, and must follow compatibility rules when evolving.
 
-## 4. Trả kết quả bằng output và end-state event
+## 4. Returning Results via Outputs and End-State Events
 
-Output là hợp đồng kết quả của flow con. Flow con công bố dữ liệu khi kết thúc bằng một end state; flow gọi nhận event có ID tương ứng với end state và có thể đọc các output qua thuộc tính của event.
+Outputs form the child flow's outcome contract. The child flow publishes data when terminating at an end state; the calling flow receives an event whose ID matches the end state and can read outputs via event attributes.
 
-Trong ví dụ thanh toán:
+In the payment example:
 
-- End state `authorized` tạo event `authorized` và công bố `paymentResult`.
-- End state `cancelled` tạo event `cancelled`, không cần output nếu không có kết quả nào cần trả.
-- End state `declined` tạo event `declined` và công bố `reasonCode`.
+- End state `authorized` emits event `authorized` and publishes `paymentResult`.
+- End state `cancelled` emits event `cancelled`, needing no outputs if there is no result to return.
+- End state `declined` emits event `declined` and publishes `reasonCode`.
 
-Flow cha định nghĩa transition tương ứng trên subflow state. Nhờ vậy, luồng thành công, hủy và từ chối đều có ý nghĩa rõ ràng. Đừng buộc flow cha suy đoán kết quả bằng cách đọc một biến conversationScope sau khi subflow kết thúc.
+The parent flow defines matching transitions on the `subflow-state`. As a result, success, cancellation, and rejection paths all have clear semantics. Never force the parent flow to guess the outcome by inspecting a `conversationScope` variable after the subflow finishes.
 
-Output nên được thiết kế theo kết quả nghiệp vụ:
+Outputs should be designed around business outcomes:
 
-| Kết quả subflow | Event | Output có thể trả |
+| Subflow Outcome | Event | Output That Can Be Returned |
 | --- | --- | --- |
-| Thanh toán được chấp thuận | `authorized` | Mã giao dịch, trạng thái thanh toán hoặc DTO kết quả |
-| Người dùng hủy | `cancelled` | Thường không cần output |
-| Thanh toán bị từ chối | `declined` | Mã lý do an toàn để flow cha chọn thông báo phù hợp |
-| Dịch vụ tạm thời không sẵn sàng | `unavailable` | Mã lỗi phân loại hoặc thông tin cho nhánh thử lại |
+| Payment approved | `authorized` | Transaction code, payment status, or result DTO |
+| User cancelled | `cancelled` | Usually no output needed |
+| Payment declined | `declined` | Safe reason code so the parent picks an appropriate message |
+| Service temporarily unavailable | `unavailable` | Categorized error code or info for the retry branch |
 
-Không nên trả toàn bộ object nội bộ của flow con nếu flow cha chỉ cần một vài giá trị. Output càng nhỏ và có ý nghĩa, mức độ phụ thuộc giữa hai flow càng thấp.
+Do not return the child flow's entire internal object if the parent flow only needs a few values. The smaller and more meaningful the output, the lower the coupling between the two flows.
 
-### Xử lý output ở flow cha
+### Handling Outputs in the Parent Flow
 
-Flow cha đọc output qua event attributes trong transition của subflow state, sau đó lưu vào scope thuộc quyền sở hữu của nó:
+The parent flow reads outputs via event attributes inside the `subflow-state` transition, then saves them into scope it owns:
 
 ```xml
 <transition on="authorized" to="confirmation">
@@ -174,32 +174,32 @@ Flow cha đọc output qua event attributes trong transition của subflow state
 </transition>
 ```
 
-Khi chuyển state, flow cha sử dụng `flowScope.paymentResult` của chính nó. Flow con không cần biết tên biến nội bộ mà cha dùng để lưu kết quả. Nếu ngày mai flow cha đổi tên biến thành `flowScope.completedPayment`, định nghĩa flow con không cần thay đổi.
+When transitioning states, the parent flow uses its own `flowScope.paymentResult`. The child flow does not need to know the internal variable name the parent uses to store the result. If tomorrow the parent renames its variable to `flowScope.completedPayment`, the child flow definition does not need to change.
 
-## 5. conversationScope: chỉ dùng khi chia sẻ là chủ đích
+## 5. `conversationScope`: Use Only When Sharing Is Intentional
 
-conversationScope hữu ích khi nhiều flow session trong cùng execution thực sự cần truy cập một dữ liệu chung. Ví dụ, một correlation ID phục vụ truy vết toàn bộ hành trình hoặc một context nghiệp vụ được định nghĩa rõ là dùng chung giữa checkout và subflow.
+`conversationScope` is helpful when multiple flow sessions in the same execution genuinely need access to a shared piece of data—for example, a correlation ID for end-to-end tracing or a business context explicitly defined as shared between checkout and its subflows.
 
-Tuy nhiên, việc dùng conversationScope nên được xem như một quyết định thiết kế công khai. Cần trả lời:
+However, using `conversationScope` should be treated as an explicit public design decision. You must answer:
 
-- Những flow nào được phép đọc giá trị?
-- Flow nào được phép thay đổi?
-- Giá trị được khởi tạo ở đâu và khi nào?
-- Giá trị có thể null không?
-- Khi subflow bị hủy hoặc lỗi, thay đổi đã ghi có cần hoàn tác không?
-- Khi root flow kết thúc, dữ liệu có còn được tham chiếu ở nơi khác không?
+- Which flows are allowed to read the value?
+- Which flow is allowed to modify it?
+- Where and when is the value initialized?
+- Can the value be null?
+- When a subflow is cancelled or fails, must written changes be rolled back?
+- Once the root flow ends, is the data still referenced anywhere else?
 
-Nếu một giá trị là bắt buộc để subflow hoạt động, hãy ưu tiên khai báo nó thành input. Nếu nhiều flow cần chia sẻ một đối tượng có vòng đời chung, có thể đặt đối tượng trong conversationScope nhưng cần ghi rõ hợp đồng chia sẻ và quyền cập nhật.
+If a value is required for the subflow to operate, prefer declaring it as an input. If multiple flows must share an object with a common lifecycle, it can live in `conversationScope`, provided the sharing contract and write permissions are clearly documented.
 
-Ví dụ, correlation ID có thể được khởi tạo ở root flow và được nhiều flow con đọc. Nếu flow con cần nó như một phần hợp đồng của mình, cách truyền qua input vẫn làm yêu cầu rõ ràng hơn. conversationScope có thể được dùng cho thông tin truy vết dùng chung khi kiến trúc đã xác định rõ phạm vi.
+For instance, a correlation ID may be initialized in the root flow and read by many child flows. If a child flow requires it as part of its contract, passing it via an input still makes the requirement clearer. `conversationScope` can serve shared tracing info when the architecture has clearly defined that boundary.
 
-Không dùng conversationScope chỉ để tránh phải khai báo input/output. Khi mọi flow đều có thể đọc và sửa mọi biến chung, việc thay đổi một flow có thể phá vỡ các flow khác mà không có lỗi cấu hình dễ nhận biết.
+Do not use `conversationScope` merely to avoid declaring inputs and outputs. When every flow can read and mutate every shared variable, changing one flow can break others without obvious configuration errors.
 
-## 6. Tránh chia sẻ object mutable qua ranh giới subflow
+## 6. Avoiding Shared Mutable Objects Across Subflow Boundaries
 
-Một input có thể là giá trị nguyên thủy, ID, DTO hoặc object nghiệp vụ. Khi truyền một object mutable, không nên mặc định rằng framework tạo một bản sao độc lập cho flow con. Tùy cách thực thi, biểu thức input có thể trả về chính object đang được flow cha giữ; nếu flow con sửa object đó, thay đổi có thể xuất hiện ở phía cha.
+An input can be a primitive value, an ID, a DTO, or a business object. When passing a mutable object, never assume the framework makes an independent copy for the child flow. Depending on execution details, the input expression may return the exact object held by the parent flow; if the child mutates that object, changes can become visible on the parent side.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```xml
 <subflow-state id="editAddress" subflow="address">
@@ -208,145 +208,144 @@ Ví dụ rủi ro:
 </subflow-state>
 ```
 
-Nếu flow con nhận object `order` và sửa trực tiếp địa chỉ trên object đó trước khi người dùng xác nhận, flow cha có thể quan sát thay đổi ngay cả khi người dùng hủy subflow. Kết quả này làm mờ ranh giới quyền sở hữu và khiến rollback khó dự đoán.
+If the child flow receives the `order` object and mutates its address directly before user confirmation, the parent flow may observe the modification even if the user cancels the subflow. That blurs ownership boundaries and makes rollback unpredictable.
 
-Các lựa chọn an toàn hơn:
+Safer alternatives:
 
-1. Truyền `orderId`; flow con tải dữ liệu cần thiết và tạo bản nháp riêng.
-2. Truyền một DTO chỉ chứa field cần chỉnh sửa, rồi trả DTO đã xác nhận qua output.
-3. Tạo bản sao có chủ đích trước khi gọi subflow nếu nghiệp vụ yêu cầu chỉnh sửa bản nháp.
-4. Chỉ dùng object chung khi chia sẻ mutable state là chủ đích, có quy tắc cập nhật và kiểm thử rõ ràng.
+1. Pass `orderId`; the child flow loads needed data and creates its own draft.
+2. Pass a DTO containing only the editable fields, then return the confirmed DTO via output.
+3. Explicitly make a copy before calling the subflow if business rules require editing a draft.
+4. Share an object only when shared mutable state is intentional, with clear update rules and tests.
 
-Đặc biệt, không đưa entity đang được quản lý bởi persistence context vào nhiều flow rồi để các flow cùng sửa mà không xác định thời điểm commit. Subflow không thay thế transaction boundary. Flow cha nên quyết định thời điểm lưu thay đổi chính thức hoặc gọi service nghiệp vụ chịu trách nhiệm transaction.
+In particular, never pass an entity managed by a persistence context across multiple flows and let them mutate it without a clear commit point. A subflow does not replace a transaction boundary. The parent flow should decide when to save official changes or call a business service responsible for transactions.
 
-## 7. Không dùng HttpSession làm kênh trao đổi riêng cho subflow
+## 7. Do Not Use `HttpSession` as a Private Subflow Exchange Channel
 
-HttpSession thuộc phiên người dùng, không thuộc một flow execution cụ thể. Hai tab trình duyệt thường dùng cùng session cookie. Nếu mỗi lần gọi subflow đều ghi dữ liệu vào key cố định như `currentPayment`, execution ở tab này có thể ghi đè dữ liệu ở tab khác.
+`HttpSession` belongs to the user's HTTP session, not a specific flow execution. Two browser tabs typically share the same session cookie. If every subflow invocation writes to a fixed key such as `currentPayment`, an execution in one tab can overwrite data from another tab.
 
-Ví dụ không nên dùng:
+Anti-pattern example:
 
 ```java
 request.getSession().setAttribute("currentOrder", order);
 ```
 
-rồi để flow con đọc `currentOrder` mà không nhận input. Flow con sẽ phụ thuộc vào một giá trị được thiết lập ở đâu đó trong cùng phiên. Nếu có nhiều execution đồng thời, giá trị có thể không thuộc flow đang xử lý.
+and then having the child flow read `currentOrder` without declaring an input. The child flow becomes dependent on a value set somewhere in the same session. With concurrent executions, that value may not even belong to the active flow.
 
-Nếu dữ liệu thật sự thuộc cấp người dùng, chẳng hạn locale hoặc tùy chọn giao diện, HttpSession có thể phù hợp. Nếu dữ liệu thuộc một hành trình, hãy giữ nó trong flowScope/conversationScope hoặc truyền qua input/output. Nếu buộc phải lưu một dữ liệu execution-specific ngoài flow, key phải được phân vùng theo execution và có quy tắc dọn dẹp; nhưng đó là một cơ chế lưu trữ riêng cần thiết kế, không phải cách thay thế contract của subflow.
+If data truly belongs at the user level, such as locale or UI preferences, `HttpSession` may fit. If data belongs to a journey, keep it in `flowScope`/`conversationScope` or pass it via inputs/outputs. If you are forced to store execution-specific data outside the flow, keys must be partitioned by execution with cleanup rules; that is a separate storage mechanism to design, not a substitute for a subflow contract.
 
-## 8. Tách trách nhiệm để subflow có thể tái sử dụng
+## 8. Separating Responsibilities So Subflows Stay Reusable
 
-Một subflow dễ tái sử dụng khi nó tập trung vào một nhiệm vụ có ranh giới rõ ràng. Ví dụ, subflow `address` nên chịu trách nhiệm thu thập và xác thực địa chỉ. Nó không nên tự quyết định flow cha đang ở bước checkout nào, hoặc tự chuyển sang state `payment` của một flow cụ thể.
+A subflow is easy to reuse when it focuses on a task with clear boundaries. For example, the `address` subflow should be responsible for collecting and validating an address. It should not decide which checkout step the parent flow is on, or jump directly to a specific flow's `payment` state.
 
-| Trách nhiệm | Thuộc về đâu |
+| Responsibility | Where It Belongs |
 | --- | --- |
-| Quyết định khi nào cần thu thập địa chỉ | Flow cha |
-| Cung cấp customer ID hoặc địa chỉ khởi tạo | Input của subflow |
-| Hiển thị form, bind và validate địa chỉ | Subflow |
-| Quyết định nhánh thành công/hủy/lỗi | End state của subflow và transition của flow cha |
-| Lưu địa chỉ vào đơn hàng chính thức | Service nghiệp vụ hoặc flow cha theo transaction design |
-| Chọn state kế tiếp sau khi địa chỉ được xác nhận | Flow cha |
+| Deciding when address collection is needed | Parent flow |
+| Providing customer ID or initial address | Subflow input |
+| Rendering form, binding, and validating address | Subflow |
+| Deciding success/cancel/error branches | Subflow end state and parent transition |
+| Saving address to the official order | Business service or parent flow per transaction design |
+| Choosing the next state after address confirmation | Parent flow |
 
-Cùng một subflow có thể được gọi từ flow đăng ký, flow checkout và flow quản lý hồ sơ. Mỗi flow cha có thể ánh xạ input khác nhau và xử lý output theo nhu cầu riêng, trong khi flow con giữ một contract ổn định.
+The same subflow can be invoked from registration, checkout, and profile management flows. Each parent flow can map inputs differently and handle outputs according to its own needs, while the child flow maintains a stable contract.
 
-Ví dụ:
+For example:
 
-- Flow đăng ký truyền `accountId` và nhận `verifiedAddress`.
-- Flow checkout truyền `orderId` và nhận `shippingAddress`.
-- Flow hồ sơ truyền `customerId` và nhận `updatedAddress`.
+- Registration flow passes `accountId` and receives `verifiedAddress`.
+- Checkout flow passes `orderId` and receives `shippingAddress`.
+- Profile flow passes `customerId` and receives `updatedAddress`.
 
-Nếu ba flow cha cần cùng một khái niệm dữ liệu, có thể thống nhất DTO input/output hoặc dùng tên input chung. Nhưng không nên để flow con đoán nguồn gọi hoặc đọc biến riêng của một flow cha cụ thể.
+If all three parent flows share the same data concept, they can standardize an input/output DTO or common input name. However, never let the child flow guess its caller or read variables belonging to one specific parent flow.
 
-## 9. Quản lý thay đổi contract
+## 9. Managing Contract Changes
 
-Subflow có thể được nhiều flow cha sử dụng. Vì vậy, thay đổi input/output cần được xem như thay đổi API nội bộ.
+A subflow may be used by multiple parent flows. Therefore, changing inputs/outputs must be treated like changing an internal API.
 
-Khi thay đổi contract:
+When changing a contract:
 
-- Thêm input bắt buộc mới có thể làm các flow cha hiện tại không khởi chạy được.
-- Đổi tên input hoặc output có thể làm binding của flow cha bị sai.
-- Đổi kiểu dữ liệu có thể gây lỗi chuyển đổi hoặc lỗi expression.
-- Đổi ID end state làm thay đổi event mà flow cha phải xử lý.
-- Xóa một output có thể làm transition action ở flow cha không tìm thấy event attribute.
+- Adding a new required input can break existing parent flows on startup.
+- Renaming an input or output can break parent flow bindings.
+- Changing data types can cause conversion or expression failures.
+- Changing an end-state ID alters the event the parent flow must handle.
+- Removing an output can cause parent transition actions to miss an event attribute.
 
-Nên ưu tiên thay đổi tương thích:
+Prefer backward-compatible changes:
 
-1. Thêm output tùy chọn nếu flow cha cũ không cần nó.
-2. Nếu thêm input, cân nhắc giá trị mặc định hoặc cho phép tùy chọn trong giai đoạn chuyển tiếp.
-3. Nếu cần đổi tên, hỗ trợ contract cũ trong một giai đoạn hoặc cập nhật đồng bộ mọi caller.
-4. Ghi rõ ý nghĩa, kiểu, điều kiện null và vòng đời của mỗi input/output.
-5. Có test cho từng flow cha đang sử dụng subflow.
+1. Add optional outputs if older parent flows do not need them.
+2. If adding an input, consider a default value or making it optional during a transition period.
+3. If renaming is necessary, support the old contract temporarily or update all callers in lockstep.
+4. Document the semantics, type, nullability, and lifecycle of each input/output.
+5. Maintain tests for every parent flow calling the subflow.
 
-Không nên thay đổi âm thầm ý nghĩa của một input giữ nguyên tên. Ví dụ, `customerId` trước đây là ID người dùng nhưng sau đó lại được hiểu là ID tài khoản thanh toán. Dù flow vẫn khởi chạy, hành vi nghiệp vụ có thể sai.
+Do not silently change the meaning of an input while keeping the same name. For example, `customerId` previously meant user ID and is later reinterpreted as billing account ID. Even though the flow still launches, business behavior will be wrong.
 
-## 10. Kiểm thử để phát hiện phụ thuộc ngầm
+## 10. Testing to Catch Implicit Dependencies
 
-Kiểm thử subflow độc lập cần khởi chạy nó với đúng input contract và xác minh các output/end event. Sau đó, kiểm thử tích hợp từ nhiều flow cha khác nhau để phát hiện giả định bị ẩn.
+Isolated subflow tests should launch the subflow using its exact input contract and verify outputs/end events. Next, run integration tests from multiple different parent flows to catch hidden assumptions.
 
-| Ca kiểm thử | Cách thực hiện | Điều cần xác minh |
+| Test Case | How to Execute | What to Verify |
 | --- | --- | --- |
-| Thiếu input bắt buộc | Gọi subflow mà không cung cấp `orderId` | Flow không âm thầm lấy dữ liệu từ conversationScope hoặc HttpSession |
-| Input sai kiểu | Truyền giá trị không chuyển được sang kiểu khai báo | Lỗi được phát hiện tại ranh giới input |
-| Hai caller khác nhau | Gọi subflow từ checkout và profile | Subflow hoạt động với contract chung, không đọc biến riêng của caller |
-| Output thành công | Kết thúc bằng end state thành công | Flow cha nhận đúng event và output |
-| Nhánh hủy | Kết thúc bằng end state cancel | Flow cha nhận event hủy và không xử lý output thành công |
-| Nhánh lỗi nghiệp vụ | Kết thúc bằng end state lỗi đã định nghĩa | Flow cha đi đúng nhánh phục hồi |
-| FlowScope cô lập | Đặt biến cùng tên ở cha và con | Hai flowScope độc lập, không ghi đè nhau |
-| Conversation có chủ đích | Đọc giá trị chia sẻ trong cùng execution | Chỉ những flow session thuộc execution đó nhìn thấy dữ liệu |
-| Hai execution cùng HttpSession | Mở hai wizard ở hai tab | Dữ liệu của execution này không bị execution kia ghi đè |
-| Hủy sau khi sửa bản nháp | Subflow sửa DTO rồi bị hủy | Dữ liệu chính thức của cha không bị thay đổi ngoài ý muốn |
-| Thay đổi contract | Đổi tên input/output trong test fixture | Các caller không tương thích bị phát hiện |
+| Missing required input | Invoke subflow without providing `orderId` | Flow does not silently fall back to `conversationScope` or `HttpSession` |
+| Wrong-typed input | Pass a value not convertible to declared type | Error is caught at the input boundary |
+| Two different callers | Call subflow from checkout and profile | Subflow runs on the shared contract without reading caller-private variables |
+| Success output | Terminate at success end state | Parent receives exact event and outputs |
+| Cancel branch | Terminate at cancel end state | Parent receives cancel event and does not process success outputs |
+| Business error branch | Terminate at defined error end state | Parent takes the proper recovery branch |
+| Isolated `flowScope` | Set same-named variable in parent and child | Both `flowScope`s remain independent, no overwrites |
+| Intentional conversation | Read shared value within same execution | Only flow sessions in that execution see the data |
+| Two executions in one `HttpSession` | Open two wizards in two tabs | Data of one execution is not overwritten by the other |
+| Cancel after editing draft | Subflow edits DTO then cancels | Parent's official data is not unexpectedly modified |
+| Contract change | Rename an input/output in test fixture | Incompatible callers are flagged |
 
-Một cách kiểm tra hữu ích là chạy subflow từ một flow cha tối giản chỉ cung cấp đúng các input được khai báo. Nếu subflow chỉ hoạt động khi một flow cha cụ thể khởi tạo thêm conversationScope hoặc session attribute, đó là dấu hiệu phụ thuộc ngầm.
+A useful check is running the subflow from a minimal parent flow that supplies only the declared inputs. If the subflow only works when a specific parent flow pre-populates extra `conversationScope` or session attributes, that is a clear sign of an implicit dependency.
 
-Có thể thêm kiểm thử với conversationScope rỗng, session mới và hai execution chạy song song. Không nên chỉ kiểm thử đường đi thành công trong một execution duy nhất, vì các lỗi chia sẻ dữ liệu thường chỉ xuất hiện khi có nhiều caller hoặc nhiều tab.
+Add tests with an empty `conversationScope`, a fresh session, and two concurrent executions. Do not test only the happy path in a single execution, as data-sharing bugs often surface only with multiple callers or multiple tabs.
 
-## 11. Quy trình tìm phụ thuộc ngầm trong một subflow hiện có
+## 11. Workflow for Finding Implicit Dependencies in an Existing Subflow
 
-Khi cần tái sử dụng một subflow đang gắn chặt với flow cha, hãy kiểm tra theo trình tự:
+When you need to reuse a subflow currently tightly coupled to a parent flow, audit it in order:
 
-1. Liệt kê mọi biến mà flow con đọc trong expression, action, validator và view.
-2. Phân loại mỗi biến thuộc input, flowScope riêng, conversationScope, request, HttpSession hay service.
-3. Với biến conversation/session, tìm nơi khởi tạo và mọi nơi có thể sửa nó.
-4. Xác định dữ liệu nào là yêu cầu đầu vào thực sự; chuyển chúng thành input có tên và kiểu rõ ràng.
-5. Xác định kết quả mà caller cần; chuyển chúng thành output trên end state phù hợp.
-6. Thay việc đọc trực tiếp biến của caller bằng input; thay việc caller dò biến chung bằng output/event.
-7. Với object mutable, xác định quyền sở hữu và quyết định truyền ID, DTO hay bản sao.
-8. Chạy test subflow độc lập và test từ ít nhất hai flow cha.
-9. Kiểm tra các nhánh cancel, decline, lỗi dịch vụ và execution bị gián đoạn.
+1. List every variable the child flow reads in expressions, actions, validators, and views.
+2. Classify each variable as input, isolated `flowScope`, `conversationScope`, request, `HttpSession`, or service.
+3. For conversation/session variables, find where they are initialized and every place they can be mutated.
+4. Identify which data is a genuine input requirement; turn those into named, typed inputs.
+5. Identify which results callers need; turn those into outputs on appropriate end states.
+6. Replace direct reads of caller variables with inputs; replace caller polling of shared variables with outputs/events.
+7. For mutable objects, define ownership and decide whether to pass IDs, DTOs, or copies.
+8. Run standalone subflow tests and tests from at least two parent flows.
+9. Test cancel, decline, service failure, and interrupted execution branches.
 
-Khi hoàn thành, người đọc định nghĩa subflow có thể biết yêu cầu đầu vào và kết quả đầu ra mà không cần mở flow cha để tìm biến nào đó được đặt trước.
+Once finished, anyone reading the subflow definition can understand its required inputs and returned outputs without opening a parent flow to see which variables were pre-populated.
 
-## 12. Checklist thiết kế subflow
+## 12. Subflow Design Checklist
 
-- [ ] Mọi dữ liệu bắt buộc từ caller được khai báo bằng input.
-- [ ] Mỗi input có tên, kiểu và điều kiện bắt buộc/tùy chọn rõ ràng.
-- [ ] Flow con không đọc biến flowScope riêng của flow cha.
-- [ ] Không dùng conversationScope như một kho biến toàn cục không có hợp đồng.
-- [ ] Mọi dữ liệu chia sẻ trong conversationScope có chủ sở hữu và quy tắc cập nhật rõ.
-- [ ] Kết quả được công bố bằng output trên end state phù hợp.
-- [ ] ID end state và transition event của flow cha khớp nhau.
-- [ ] Có nhánh thành công, hủy và lỗi nghiệp vụ phù hợp.
-- [ ] Object mutable được truyền qua ranh giới có quy tắc quyền sở hữu/copy rõ ràng.
-- [ ] HttpSession không được dùng làm vùng lưu dữ liệu riêng cho một execution bằng key cố định.
-- [ ] Flow con không phụ thuộc vào state hoặc tên biến riêng của caller.
-- [ ] Có test độc lập, test nhiều caller và test hai execution song song.
-- [ ] Thay đổi contract được đánh giá tác động tới mọi flow cha đang gọi subflow.
+- [ ] All required data from callers is declared via inputs.
+- [ ] Every input has a clear name, type, and required/optional rule.
+- [ ] Child flow does not read private `flowScope` variables of the parent flow.
+- [ ] `conversationScope` is not used as an uncontracted global variable bag.
+- [ ] All data shared in `conversationScope` has a clear owner and update rules.
+- [ ] Results are published via outputs on the appropriate end states.
+- [ ] End-state IDs match parent flow transition events.
+- [ ] Appropriate success, cancel, and business error branches exist.
+- [ ] Mutable objects crossing the boundary have clear ownership/copying rules.
+- [ ] `HttpSession` is not used as per-execution storage via fixed keys.
+- [ ] Child flow does not depend on specific caller state names or private variables.
+- [ ] Standalone tests, multi-caller tests, and two-concurrent-execution tests exist.
+- [ ] Contract changes are evaluated for impact on every calling parent flow.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Có một subflow `address` ban đầu được viết riêng cho flow `checkout`. Flow con đọc `conversationScope.currentCustomerId`, sửa `conversationScope.currentOrder.address` và kết thúc bằng event `done`. Hãy refactor để subflow có thể được gọi từ cả flow đăng ký và flow quản lý hồ sơ.
+An `address` subflow was originally written specifically for the `checkout` flow. The child flow reads `conversationScope.currentCustomerId`, mutates `conversationScope.currentOrder.address`, and terminates with a `done` event. Refactor it so the subflow can be invoked from both the registration flow and the profile management flow.
 
-1. Xác định dữ liệu đầu vào tối thiểu mà subflow cần trong mỗi trường hợp.
-2. Thiết kế input contract với ID hoặc DTO phù hợp; không để flow con đọc trực tiếp biến của caller.
-3. Thiết kế output cho địa chỉ đã xác nhận và các nhánh cancel/invalid.
-4. Quyết định liệu có dữ liệu nào thực sự cần dùng chung trong conversationScope hay không; ghi rõ quyền đọc/ghi.
-5. Đảm bảo hủy subflow không làm thay đổi dữ liệu chính thức của flow cha.
-6. Viết test chạy subflow từ checkout và profile, test thiếu input, test cancel và test hai execution đồng thời trong cùng HttpSession.
-7. Thử đổi tên một output và quan sát test nào phát hiện caller chưa được cập nhật.
+1. Identify the minimal input data the subflow needs in each case.
+2. Design the input contract with appropriate IDs or DTOs; do not let the child flow read caller variables directly.
+3. Design outputs for the confirmed address and the cancel/invalid branches.
+4. Decide whether any data genuinely needs to be shared in `conversationScope`; document read/write permissions.
+5. Ensure cancelling the subflow does not alter official data in the parent flow.
+6. Write tests invoking the subflow from checkout and profile, testing missing inputs, cancellation, and two concurrent executions within the same `HttpSession`.
+7. Try renaming one output and observe which tests catch callers that have not been updated.
 
-**Tiêu chí hoàn thành:** subflow không còn dựa vào biến riêng của checkout; mọi dữ liệu cần thiết được thể hiện qua input; kết quả được trả bằng output và event; hai flow cha có thể gọi lại subflow với cùng contract; và kiểm thử chứng minh dữ liệu của các execution không bị trộn.
+**Completion criteria:** the subflow no longer relies on checkout-specific variables; all required data is expressed through inputs; results are returned via outputs and events; both parent flows can invoke the subflow with the same contract; and tests prove execution data does not bleed across runs.
 
-## Kết luận
+## Conclusion
 
-Subflow chỉ thực sự có thể tái sử dụng khi nó khai báo rõ dữ liệu cần nhận và kết quả sẽ trả về. flowScope thuộc từng flow session; conversationScope có thể chia sẻ trong một execution nhưng cần được dùng có chủ đích; HttpSession rộng hơn và không phù hợp làm kênh trao đổi riêng giữa caller và subflow. Dùng input/output, event kết thúc rõ ràng, dữ liệu có quyền sở hữu và kiểm thử nhiều caller giúp giảm phụ thuộc ngầm, giữ flow độc lập và làm thay đổi trong tương lai dễ kiểm soát.
-
+A subflow is truly reusable only when it explicitly declares the data it requires and the results it returns. `flowScope` belongs to each flow session; `conversationScope` can be shared within an execution but must be used intentionally; `HttpSession` is broader and unsuitable as a private channel between caller and subflow. Using explicit inputs/outputs, clear end events, clear data ownership, and multi-caller tests eliminates implicit dependencies, keeps flows decoupled, and makes future changes easier to control.

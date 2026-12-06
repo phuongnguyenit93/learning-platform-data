@@ -1,58 +1,58 @@
-# Ứng phó DNS, load balancer và định tuyến sai
+# Responding to DNS, Load Balancer, and Misrouting Incidents
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Vẽ và kiểm tra đường phục vụ **client → DNS resolver → authoritative DNS → địa chỉ đích → TLS/L4/L7 load balancer → ingress/gateway → Service/EndpointSlice → Pod/VM → dependency**.
-- Phân biệt lỗi **DNS** (`NXDOMAIN`, `SERVFAIL`, timeout, bản ghi sai, cache/TTL, split-horizon, DNSSEC), lỗi **load balancer** (listener, target health, kết nối, TLS, quá tải) và lỗi **định tuyến sai** (route IP, host/path, policy, gateway, vùng/zone/region).
-- Xác định **điểm quan sát** và **nơi phát lỗi** để tránh kết luận “DNS hỏng” chỉ vì không truy cập được một hostname hoặc “ứng dụng lỗi” chỉ vì gateway trả 503.
-- Dùng các phép kiểm tra **chủ yếu chỉ đọc**, gồm `dig`/`nslookup`, `curl`, `openssl s_client`, công cụ mạng, `kubectl`, metrics/logs của DNS, LB và gateway, theo đúng quyền được cấp.
-- Hiểu tác động của TTL, resolver cache, negative caching, DNS propagation, session/connection reuse, health check và cross-zone capacity tới quyết định chuyển lưu lượng.
-- Chọn biện pháp giảm thiểu an toàn: khôi phục bản ghi/route đúng, cô lập target lỗi, chuyển traffic từng bước, giữ fallback, bảo vệ session và dữ liệu, không mở toàn bộ firewall hoặc tắt TLS/DNSSEC tùy tiện.
-- Tổ chức phản ứng theo **Incident Command**, phân vai DNS, Network, Platform, Application, Data, Communications và provider liaison; ghi rõ giả thuyết, thẩm quyền và quyết định.
-- Xác minh khôi phục bằng **SLI, hành trình người dùng, TLS, traffic distribution, dữ liệu, backlog và khả năng chịu lỗi**, không chỉ bằng một lần `dig` trả IP hoặc LB đổi trạng thái `healthy`.
-- Viết runbook, diễn tập và postmortem không đổ lỗi để giảm sự cố lặp lại do thay đổi DNS, LB và cấu hình route.
+- Trace and inspect the serving path **client → DNS resolver → authoritative DNS → destination IP → TLS/L4/L7 load balancer → ingress/gateway → Service/EndpointSlice → Pod/VM → dependency**.
+- Distinguish **DNS** errors (`NXDOMAIN`, `SERVFAIL`, timeouts, wrong records, cache/TTL, split-horizon, DNSSEC), **load balancer** errors (listeners, target health, connections, TLS, overload), and **misrouting** errors (IP routes, host/path rules, policies, gateways, zone/region).
+- Identify the **observation point** and **error origin** to avoid concluding "DNS is broken" solely because one hostname is unreachable or "the app is buggy" solely because a gateway returns 503.
+- Use **primarily read-only** checks including `dig`/`nslookup`, `curl`, `openssl s_client`, networking utilities, `kubectl`, and DNS/LB/gateway metrics/logs within granted permissions.
+- Understand how TTLs, resolver caching, negative caching, DNS propagation, session/connection reuse, health checks, and cross-zone capacity impact traffic-shifting decisions.
+- Choose safe mitigations: restoring accurate records/routes, isolating broken targets, shifting traffic incrementally, retaining fallbacks, and protecting sessions and data—without opening all firewalls or disabling TLS/DNSSEC arbitrarily.
+- Organize response under **Incident Command**, assigning DNS, Network, Platform, Application, Data, Communications, and provider liaison roles; explicitly track hypotheses, authority, and decisions.
+- Verify recovery via **SLIs, user journeys, TLS, traffic distribution, data, backlog, and fault tolerance**, rather than a single `dig` returning an IP or an LB flipping to `healthy`.
+- Write runbooks, run drills, and conduct blameless postmortems to reduce repeat incidents from DNS, LB, and routing changes.
 
-Bài học thuộc chương **Sự cố nền tảng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module đào tạo cách quản lý sự cố từ **phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục** đến **truyền thông trong khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập**. Với DNS và routing, một thay đổi nhỏ có thể làm sai đường đi của lượng lớn request; vì vậy mọi kết luận và thao tác cần bám vào **bằng chứng theo từng tầng**.
+This lesson belongs to the **Platform Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module trains incident management from **detection, impact triage, Incident Command, investigation, mitigation, and recovery verification** to **emergency communications, blameless postmortems, runbook improvements, and drills**. With DNS and routing, one small edit can misdirect massive request volume; therefore every conclusion and action must rest on **layer-by-layer evidence**.
 
-> **Nguyên tắc:** DNS trả đúng địa chỉ **không bảo đảm** kết nối TCP/TLS hoặc giao dịch thành công. Load balancer báo backend `healthy` **không bảo đảm** luồng nghiệp vụ đúng. Một request timeout **không chứng minh** có lỗi DNS hay mất route. Hãy xác định **request đi được đến bước nào, theo nguồn nào, ở thời điểm nào**, rồi chọn phép thử nhỏ nhất để phân biệt giả thuyết.
+> **Principle:** DNS returning the right IP **does not guarantee** TCP/TLS connectivity or successful transactions. A load balancer reporting backends `healthy` **does not guarantee** valid business flows. A request timeout **does not prove** a DNS error or lost route. Determine **which step the request reached, from which source, at what time**, then choose the smallest test that separates hypotheses.
 
-## 1. Bản đồ failure domain và loại định tuyến
+## 1. Failure-Domain Map and Routing Layers
 
-Từ “định tuyến” có thể chỉ nhiều cơ chế khác nhau, không nên dùng lẫn.
+The word "routing" spans multiple distinct mechanisms and must not be conflated.
 
-| Tầng | Thành phần ví dụ | Quyết định | Triệu chứng khi sai |
+| Layer | Example Components | Decision Made | Symptoms When Wrong |
 | --- | --- | --- | --- |
-| **DNS resolution** | Authoritative nameserver, recursive resolver, CoreDNS, cache | Hostname được trả về bản ghi nào? | NXDOMAIN, SERVFAIL, IP/alias cũ hoặc sai |
-| **IP routing / network** | VPC route table, BGP, subnet, firewall, NAT, CNI | Gói IP đi qua đường nào? | Connect timeout, packet loss, route lệch/không đối xứng |
-| **Transport/L4 LB** | TCP/UDP load balancer, listener, target group | Kết nối được phân tới target nào? | Connection timeout/refused/reset, thiếu healthy target |
-| **TLS** | SNI, certificate, mTLS, TLS termination/passthrough | Client và server có bắt tay/được xác thực? | Certificate mismatch, handshake failure |
-| **L7 LB / proxy** | Ingress, API gateway, HTTP proxy, service mesh | Host/path/header/method/weight tới backend nào? | 404, 502/503/504, sai backend, loop/redirect |
-| **Kubernetes Service discovery** | Service, EndpointSlice, proxy hoặc eBPF data path | Backend pod/IP/port nào được chọn? | Service tồn tại nhưng không có endpoint đúng |
-| **Ứng dụng/dependency** | Handler, database, queue, vendor API | Request được xử lý/ghi dữ liệu ra sao? | 5xx/timeout dù DNS, route, TLS đều đúng |
+| **DNS resolution** | Authoritative nameservers, recursive resolvers, CoreDNS, caches | Which record is returned for the hostname? | NXDOMAIN, SERVFAIL, stale or wrong IP/alias |
+| **IP routing / network** | VPC route tables, BGP, subnets, firewalls, NAT, CNI | Which path do IP packets traverse? | Connect timeouts, packet loss, skewed/asymmetric routes |
+| **Transport/L4 LB** | TCP/UDP load balancers, listeners, target groups | Which target receives the connection? | Connection timeouts/refused/resets, missing healthy targets |
+| **TLS** | SNI, certificates, mTLS, TLS termination/passthrough | Can client and server handshake/authenticate? | Certificate mismatch, handshake failures |
+| **L7 LB / proxy** | Ingress, API gateway, HTTP proxy, service mesh | Which backend receives host/path/header/method/weight? | 404, 502/503/504, wrong backend, redirect loops |
+| **Kubernetes Service discovery** | Service, EndpointSlice, kube-proxy or eBPF data path | Which backend pod/IP/port is picked? | Service exists yet lacks valid endpoints |
+| **Application/dependency** | Handlers, databases, queues, vendor APIs | How is the request processed/persisted? | 5xx/timeouts even when DNS, routes, and TLS are valid |
 
-Một sự cố có thể cắt ngang nhiều tầng. Ví dụ một thay đổi `Service selector` làm EndpointSlice rỗng; gateway trả 503, nhưng DNS của domain vẫn hoàn toàn đúng. Ngược lại, gateway và backend khỏe có thể bị toàn bộ khách hàng bỏ lỡ vì CNAME công khai trỏ sai.
+One incident can cut across layers. For instance, changing a `Service selector` leaves EndpointSlices empty; the gateway returns 503 while public DNS remains completely fine. Conversely, a healthy gateway and backends can be bypassed by every user if a public CNAME points to the wrong target.
 
-### 1.1. Data plane và control plane
+### 1.1. Data Plane vs. Control Plane
 
-- **DNS data plane:** resolver trả lời truy vấn từ bản ghi/cached data; **DNS control plane:** nơi cập nhật zone/record, registrar, automation và provider API.
-- **LB data plane:** listener, proxy, target connections thực sự nhận traffic; **LB control plane:** API tạo target group/rule, controller sync trạng thái.
-- **Kubernetes data plane:** Pod, Service routing và app đang phục vụ; **Kubernetes control plane:** API server, controller, scheduler cập nhật desired state.
+- **DNS data plane:** resolvers answering queries from zone data/caches; **DNS control plane:** where zones/records, registrars, automation, and provider APIs are edited.
+- **LB data plane:** listeners, proxies, and target connections handling live traffic; **LB control plane:** APIs configuring target groups/rules and controllers syncing state.
+- **Kubernetes data plane:** Pods, Service routing, and live apps; **Kubernetes control plane:** API server, controllers, and scheduler updating desired state.
 
-Một control plane có thể lỗi trong khi data plane cũ vẫn phục vụ. Đừng làm mất cấu hình khỏe chỉ vì không đọc được API quản trị.
+A control plane can fail while the existing data plane keeps serving. Never wipe out healthy serving configuration simply because a management API is unreachable.
 
-### 1.2. Ranh giới lỗi không nhất thiết là một AZ
+### 1.2. Fault Boundaries Are Not Always One AZ
 
-DNS resolver công khai có thể dùng hạ tầng khác với vùng chạy app. LB ở một region có thể phụ thuộc IAM/API quản trị dùng chung. Global DNS/traffic manager có thể chọn region sai dù các region riêng đều khỏe. Cần ghi **failure domain của từng thành phần**, không mặc định “đa AZ” là đã chịu mọi lỗi định tuyến.
+Public DNS resolvers run on infrastructure separate from app zones. A regional LB may depend on shared IAM/management APIs. Global DNS/traffic managers can pick an unhealthy region even while individual regions stay healthy. Record the **failure domain of each component** rather than assuming "multi-AZ" protects against every routing failure.
 
-## 2. Đường đi của request và điểm kiểm tra
+## 2. Request Path and Inspection Points
 
 ~~~mermaid
 flowchart LR
     C["Client / synthetic"] --> R["Recursive DNS resolver"]
-    R -. "Hỏi khi cần" .-> A["Authoritative DNS"]
-    R --> IP["IP / alias được phân giải"]
+    R -. "Queries when needed" .-> A["Authoritative DNS"]
+    R --> IP["Resolved IP / alias"]
     IP --> LB["L4/L7 Load Balancer"]
     LB --> GW["Ingress / Gateway / Reverse proxy"]
     GW --> S["Service / EndpointSlice"]
@@ -60,369 +60,369 @@ flowchart LR
     S --> PB["Pod / VM - AZ B"]
     PA --> DB["Database / Queue / Vendor"]
     PB --> DB
-    CP["DNS/LB/K8s control planes"] -. "Cấu hình" .-> A
-    CP -. "Cấu hình" .-> LB
-    CP -. "Cấu hình" .-> S
+    CP["DNS/LB/K8s control planes"] -. "Configures" .-> A
+    CP -. "Configures" .-> LB
+    CP -. "Configures" .-> S
 ~~~
 
-Sơ đồ là **mô hình**, không bắt buộc mọi hệ thống có tất cả các hop. Có hệ dùng DNS → CDN → WAF → LB → gateway; có hệ dùng L4 load balancer trực tiếp tới VM; có hệ mesh định tuyến east-west giữa Pod.
+This diagram is a **model**; not every system includes every hop. Some run DNS → CDN → WAF → LB → gateway; some route an L4 load balancer directly to VMs; some use a service mesh for east-west pod traffic.
 
-### 2.1. Câu hỏi theo từng chặng
+### 2.1. Questions at Each Hop
 
-| Chặng | Phép đo ưu tiên | Câu hỏi |
+| Hop | Priority Measurements | Questions |
 | --- | --- | --- |
-| **Tên → DNS** | RCODE, answer, CNAME chain, TTL, resolver và location | Có bản ghi hợp lệ, nhất quán theo client segment không? |
-| **DNS → IP** | Địa chỉ A/AAAA, public/private, routing scope | IP trả về có thuộc đích mong đợi và có tuyến tới đó không? |
-| **IP → TCP** | Connect duration, SYN/retransmit, reset, port/listener | Có thiết lập được kết nối đúng port từ vantage point đó? |
-| **TCP → TLS** | SNI, certificate SAN, chain, expiry, mTLS | TLS lỗi dù TCP đã kết nối thành công? |
-| **TLS → LB target** | Listener/rule, LB access log, healthy targets, backend metrics | LB chọn backend nào, có quá tải, drop hay retry không? |
-| **Gateway → Service** | Host/path route, Service selector, ports, EndpointSlice | Request có đến đúng Service, namespace và endpoint? |
-| **Service → app** | Request ID, tracing, app logs, readiness, version | Handler có nhận request và trả đúng dữ liệu? |
-| **App → data** | Database/queue status, transaction, I/O, backlog | Timeout có gây mất/trùng công việc, đã commit chưa? |
+| **Name → DNS** | RCODE, answer, CNAME chain, TTL, resolver, and location | Is a valid record returned consistently across client segments? |
+| **DNS → IP** | A/AAAA addresses, public/private scope, routing scope | Does the returned IP match expected targets and have a route? |
+| **IP → TCP** | Connect timing, SYN/retransmits, resets, port/listener | Can a connection establish on the right port from that vantage point? |
+| **TCP → TLS** | SNI, certificate SAN, chain, expiry, mTLS | Does TLS fail despite successful TCP connection? |
+| **TLS → LB target** | Listeners/rules, LB access logs, healthy targets, backend metrics | Which backend did LB pick; is it overloaded, dropping, or retrying? |
+| **Gateway → Service** | Host/path routes, Service selectors, ports, EndpointSlices | Did requests reach the intended Service, namespace, and endpoints? |
+| **Service → app** | Request IDs, traces, app logs, readiness, version | Did the handler receive the request and return accurate data? |
+| **App → data** | Database/queue status, transactions, I/O, backlog | Did timeouts drop/duplicate work; was data committed? |
 
-### 2.2. “Tôi thử ở máy mình chạy được” chưa phải kết luận
+### 2.2. "Works on My Machine" Is Not a Conclusion
 
-Khác biệt theo **vantage point** có thể gồm DNS resolver, IPv4/IPv6, mạng công ty/VPN, region/AZ, nguồn client, cache, route, TLS policy và quyền. Một phép `curl` trên bastion thành công **không chứng minh khách hàng dùng mạng di động ở khu vực khác thành công**. Cần kết hợp synthetic ở ngoài hệ thống và nguồn có phạm vi đại diện.
+Differences across **vantage points** include DNS resolvers, IPv4/IPv6, corporate networks/VPNs, region/AZ, client origin, caches, routes, TLS policies, and permissions. A succeeding `curl` from a bastion **does not prove mobile users in another region succeed**. Combine external synthetics with representative vantage points.
 
-## 3. Phát hiện, phân cấp tác động và kích hoạt Incident Command
+## 3. Detection, Impact Triage, and Activating Incident Command
 
-Sự cố DNS/routing có thể làm **toàn bộ dịch vụ biến mất ở một nhóm khách hàng** mà CPU/Pod vẫn bình thường. Severity dựa vào tác động, không chỉ số lượng record/LB rule bị lỗi.
+DNS/routing incidents can make an **entire service vanish for a customer segment** while CPU and Pods look completely normal. Severity depends on impact, not record or LB-rule counts.
 
-### 3.1. Những dữ kiện tối thiểu
+### 3.1. Minimum Facts to Gather
 
-1. Dịch vụ và **user journey** nào bị lỗi? Giao dịch thanh toán, đăng nhập, API đọc, webhook?
-2. **Phạm vi:** tất cả client hay một ISP, region, AZ, VPC, tenant, IPv6 hoặc hostname?
-3. **Tỷ lệ thành công, latency, thời gian bắt đầu** và số request bị ảnh hưởng?
-4. Có nguy cơ **giao dịch timeout nhưng đã commit**, retry tạo trùng hoặc queue bị tồn?
-5. **Bằng chứng đường request:** DNS trả gì, TCP/TLS ra sao, gateway status do đâu phát?
-6. Có thay đổi DNS, LB, Ingress, Gateway, NetworkPolicy, cert, firewall hoặc rollout gần thời điểm đó?
-7. Có **fallback** và headroom vùng còn lại, hay chuyển traffic sẽ gây cascade?
-8. Alert đã có **người ACK**, có cần mở Incident Command theo chính sách không?
+1. Which service and **user journeys** are failing? Payments, login, read APIs, webhooks?
+2. **Scope:** all clients or a specific ISP, region, AZ, VPC, tenant, IPv6, or hostname?
+3. **Success rate, latency, start time**, and impacted request volume?
+4. Is there risk of **timed-out yet committed transactions**, duplicate retries, or backed-up queues?
+5. **Request-path evidence:** what does DNS return, how do TCP/TLS behave, and who emitted gateway statuses?
+6. Were there DNS, LB, Ingress, Gateway, NetworkPolicy, cert, firewall, or rollout changes nearby?
+7. Are **fallbacks** and surviving-zone headroom available, or would shifting traffic trigger cascades?
+8. Has an alert **responder ACKed**, and does policy call for Incident Command?
 
-### 3.2. Ma trận ảnh hưởng minh họa
+### 3.2. Illustrative Impact Matrix
 
-| Tình trạng | Tác động có thể có | Hướng xử lý |
+| Condition | Potential Impact | Response Direction |
 | --- | --- | --- |
-| DNS record sai trong staging, không có khách hàng | Tác động thử nghiệm | Ticket/chuyển cấp theo chính sách |
-| Một subset resolver trả NXDOMAIN cho hostname production | Khách hàng theo mạng/region bị lỗi | Page DNS/network/service owner, đánh giá severity |
-| LB một target lỗi nhưng replica khác đủ tải | Dự phòng giảm, có thể chưa mất giao dịch | Triage target, theo dõi capacity và SLI |
-| LB không còn healthy backend cho API thanh toán | Giao dịch thất bại rộng | Incident Command nếu đạt ngưỡng tác động |
-| Route Ingress chuyển sang nhầm service/tenant | Giao dịch sai hoặc lộ dữ liệu tiềm ẩn | Bảo vệ dữ liệu/bảo mật; gọi Security/Data owner |
-| DNSSEC chain lỗi khiến validating resolver SERVFAIL | Một số hoặc nhiều client không phân giải được | Khẩn cấp theo phạm vi, cần DNS/registrar specialist |
-| Multi-region traffic manager chọn region chưa sẵn sàng | Lỗi diện rộng, thiếu capacity vùng sống | IC, cloud/network, business owner, DR authority |
+| Wrong DNS record in staging, zero customers | Testing impact only | Ticket/escalation per policy |
+| Subset of resolvers returns NXDOMAIN for production hostname | Customers on affected networks/regions fail | Page DNS/network/service owner, assess severity |
+| One LB target unhealthy while other replicas cover load | Redundancy reduced, transactions may still succeed | Triage target, watch capacity and SLIs |
+| LB has zero healthy backends for payment API | Widespread transaction failure | Incident Command if impact criteria met |
+| Ingress routes to wrong service/tenant | Wrong transactions or potential data exposure | Protect data/security; engage Security/Data owners |
+| Broken DNSSEC chain makes validating resolvers SERVFAIL | Some or many clients cannot resolve | Urgent per scope; requires DNS/registrar specialist |
+| Multi-region traffic manager picks unready region | Broad outage, surviving region short on capacity | IC, cloud/network, business owner, DR authority |
 
-Các nhãn Sev1/Sev2 phải theo **ma trận của tổ chức**, không dựa máy móc vào số phút hoặc số record.
+Sev1/Sev2 labels must follow **the organization's matrix**, not mechanical minute or record counts.
 
-## 4. Phân vai trong Incident Command
+## 4. Roles in Incident Command
 
-| Vai trò | Phạm vi trách nhiệm |
+| Role | Scope of Responsibility |
 | --- | --- |
-| **Incident Commander (IC)** | Severity, điều phối, quyết định theo policy, timeline, update cadence |
-| **Service/technical lead** | Đường request và tác động end-to-end, lựa chọn phương án giảm thiểu |
-| **DNS owner** | Zone, registrar/delegation, record, DNSSEC, authoritative/recursive evidence |
-| **Network/LB SME** | Listener, targets, route, firewall, NAT, packet loss, cross-zone capacity |
+| **Incident Commander (IC)** | Severity, coordination, policy-compliant decisions, timeline, update cadence |
+| **Service/technical lead** | End-to-end request path and impact, evaluating mitigation options |
+| **DNS owner** | Zones, registrar/delegation, records, DNSSEC, authoritative/recursive evidence |
+| **Network/LB SME** | Listeners, targets, routes, firewalls, NAT, packet loss, cross-zone capacity |
 | **Platform/Kubernetes SME** | Ingress/Gateway, Service, EndpointSlice, CNI, Pod readiness, controller sync |
-| **Application owner** | Handler, host/path contract, version, redirect, TLS dependencies, retry |
-| **Data/Storage SME** | Idempotency, commit, queue, replication, backlogs và data correctness |
-| **Cloud/CDN/provider liaison** | Support tickets, provider status, DNS/LB management service, capacity |
-| **Communications lead** | Thông báo tác động đã xác minh và mốc cập nhật tiếp |
-| **Scribe** | Ghi giả thuyết, nguồn bằng chứng, thay đổi, operator, guardrail và kết quả |
-| **Authority approver** | Quyết định chi phí, DR/cross-region, dữ liệu/compliance hoặc scope vượt quyền |
+| **Application owner** | Handlers, host/path contracts, versions, redirects, TLS dependencies, retries |
+| **Data/Storage SME** | Idempotency, commits, queues, replication, backlogs, and data correctness |
+| **Cloud/CDN/provider liaison** | Support tickets, provider status, DNS/LB managed services, capacity |
+| **Communications lead** | Sharing verified impact updates and next update times |
+| **Scribe** | Hypotheses, evidence sources, changes, operators, guardrails, and outcomes |
+| **Authority approver** | Decisions on cost, DR/cross-region, data/compliance, or scope beyond operational authority |
 
-**Không giao tất cả thao tác cho IC**. IC điều phối quyết định và phân rõ operator. Với sự cố kéo dài, cần người thay ca được **read-back/ACK vai trò** và giữ một responder/backup cho alert critical mới.
+**Do not hand every action to the IC.** The IC coordinates decisions and assigns clear operators. For prolonged incidents, ensure shift replacements complete **role read-back/ACK** and retain a primary/backup for new critical alerts.
 
-### 4.1. Chuyển cấp theo mục đích
+### 4.1. Purpose-Driven Escalation
 
-- **No-ACK:** không ai nhận page đúng hạn → backup/tuyến cuối.
-- **Functional:** cần DNS registrar/DNSSEC, cloud LB, CNI, networking, TLS, data hoặc vendor support.
-- **Management/authority:** cần thay đổi rủi ro cao, chi phí cross-region, quy định dữ liệu hoặc policy.
-- **Incident Command:** điều phối nhiều workstream và truyền thông, không thay thế approval chuyên môn.
+- **No-ACK:** no one acknowledges the page on time → backup/last-resort escalation.
+- **Functional:** requires DNS registrar/DNSSEC, cloud LB, CNI, networking, TLS, data, or vendor support expertise.
+- **Management/authority:** requires high-risk changes, cross-region costs, data-regulation decisions, or policy exceptions.
+- **Incident Command:** coordinates multiple workstreams and communications, never replacing specialist approval.
 
-## 5. Triệu chứng mạng và DNS thường bị nhầm
+## 5. Commonly Confused Network and DNS Symptoms
 
-| Triệu chứng | Những giả thuyết cần phân biệt | Bằng chứng có giá trị |
+| Symptom | Hypotheses to Separate | High-Value Evidence |
 | --- | --- | --- |
-| **NXDOMAIN** | Tên không tồn tại trong view/zone được truy vấn, nhầm hostname, negative cache | RCODE, authoritative zone, resolver location, record/delegation |
-| **SERVFAIL** | DNSSEC validation, authoritative lỗi, recursive lỗi, timeout upstream | DNSSEC/DS, query tới nhiều validating resolvers và authoritative |
-| **DNS timeout** | Không kết nối resolver, UDP/TCP 53 bị chặn, resolver quá tải | Resolver reachability, network metrics, timeout từng vantage |
-| **Trả IP cũ** | TTL cache, stale resolver, split-horizon, geo/weighted answer | TTL, resolver IP, authoritative answer, change timeline |
-| **Chỉ IPv6 lỗi** | AAAA trỏ sai, IPv6 path/health khác, client chọn family khác | A vs AAAA, `curl -4` / `-6` và route |
-| **TCP connect timeout** | Route, firewall, target không phản hồi, packet loss | Connect timing, flow logs, LB listener/target |
-| **Connection refused/reset** | Listener/port, policy reject, proxy reset, process không nghe | TCP outcome, port, backend/proxy logs |
+| **NXDOMAIN** | Name absent in queried view/zone, wrong hostname, negative cache | RCODE, authoritative zone, resolver location, records/delegation |
+| **SERVFAIL** | DNSSEC validation, authoritative failure, recursive failure, upstream timeout | DNSSEC/DS, queries to multiple validating resolvers and authoritative |
+| **DNS timeout** | Unreachable resolver, UDP/TCP 53 blocked, overloaded resolver | Resolver reachability, network metrics, per-vantage timeouts |
+| **Stale IP returned** | TTL cache, stale resolver, split-horizon, geo/weighted answers | TTL, resolver IP, authoritative answer, change timeline |
+| **Only IPv6 fails** | Wrong AAAA target, broken IPv6 path/health, client address family preference | A vs AAAA, `curl -4` / `-6`, and routes |
+| **TCP connect timeout** | Routes, firewalls, unresponsive target, packet loss | Connect timings, flow logs, LB listeners/targets |
+| **Connection refused/reset** | Listener/port, active policy reject, proxy reset, process not listening | TCP outcomes, ports, backend/proxy logs |
 | **TLS handshake fail** | SNI, certificate, trust chain, mTLS, protocol mismatch | Certificate SAN/expiry, `openssl`, LB/TLS logs |
-| **HTTP 404** | Host/path routing, rewrite hoặc app path | Nơi phát status, gateway rule và app request ID |
-| **HTTP 502/503/504** | Gateway/backend selection, upstream lỗi/chậm, app tự trả | LB status vs upstream status, target health, traces |
-| **Một AZ lỗi** | Target placement, subnet/route/CNI, zone storage | Per-zone traffic/SLI, target health, capacity |
-| **LB healthy nhưng nghiệp vụ lỗi** | Probe quá nông, application/dependency, data inconsistency | Synthetic transaction, tracing, DB/queue correctness |
+| **HTTP 404** | Host/path routing, rewrites, or app path | Status emitter, gateway rules, and app request IDs |
+| **HTTP 502/503/504** | Gateway/backend selection, failing/slow upstream, app self-emitted | LB status vs upstream status, target health, traces |
+| **One AZ failing** | Target placement, subnets/routes/CNI, zone storage | Per-zone traffic/SLIs, target health, capacity |
+| **LB healthy yet business fails** | Shallow probes, application/dependencies, data inconsistency | Synthetic transactions, tracing, DB/queue correctness |
 
-**Một dòng lỗi có thể là hậu quả của tầng khác.** App timeout database có thể gây LB 504; DNS bị đổi sai có thể khiến client không hề chạm tới LB. Hãy tìm **nguồn phát và quan hệ thời gian**.
+**An error line may be the downstream effect of another layer.** App database timeouts can cause LB 504s; a misconfigured DNS edit can keep clients from ever touching the LB. Track **origin and timing relationships**.
 
-## 6. Kiến thức DNS cần có khi ứng phó
+## 6. Essential DNS Knowledge for Responders
 
-### 6.1. Recursive và authoritative
+### 6.1. Recursive vs. Authoritative
 
-- **Authoritative DNS:** quản lý câu trả lời cho zone thuộc quyền, với bản ghi, TTL và thông tin delegation liên quan.
-- **Recursive resolver:** thay client tìm câu trả lời, có thể cache bản ghi, negative responses và trạng thái lỗi.
-- **Stub/client resolver:** thư viện/hệ điều hành/ứng dụng gọi resolver; cũng có thể cache hoặc dùng quy tắc chọn DNS server riêng.
+- **Authoritative DNS:** holds canonical answers for its zone, including records, TTLs, and delegation data.
+- **Recursive resolver:** fetches answers on behalf of clients, caching records, negative responses, and error states.
+- **Stub/client resolver:** OS/library/application DNS stub calling resolvers; may also cache or apply custom server selection rules.
 
-Khi authoritative đã sửa nhưng recursive vẫn trả giá trị cũ, **không nhất thiết authoritative đang lỗi**. Cần biết cache nào còn hiệu lực, có stale answer nào được sử dụng và client dùng resolver nào.
+When authoritative records are fixed yet recursive resolvers still serve old values, **the authoritative server is not necessarily broken**. Identify which caches remain valid, whether stale answers are being served, and which resolvers clients use.
 
-### 6.2. Các loại record
+### 6.2. Record Types
 
-| Record / cơ chế | Mục đích | Lỗi dễ gặp |
+| Record / Mechanism | Purpose | Common Pitfalls |
 | --- | --- | --- |
-| **A** | Hostname → IPv4 | IP cũ/sai zone, trỏ tới target không phục vụ |
-| **AAAA** | Hostname → IPv6 | IPv6 bị lỗi trong khi IPv4 khỏe |
-| **CNAME** | Alias tới tên khác | Alias chain sai, đích không tồn tại hoặc quá nhiều bước |
-| **NS** | Delegation nameserver | Delegation sai sau đổi provider |
-| **SOA** | Thông tin zone, trong đó có giá trị liên quan negative caching | Quên tính cache phủ định khi record vừa bị xóa |
-| **TXT** | Policy/verification và metadata theo ứng dụng | Không phải địa chỉ backend; dùng sai có thể gây lỗi xác minh |
-| **SRV** | Service discovery trong một số hệ thống | Target/port không hợp lệ |
-| **DS/DNSKEY/RRSIG** | Chuỗi tin cậy DNSSEC | DS không khớp key, chữ ký hết hạn → validation failure |
-| **ALIAS/ANAME** | Tính năng tổng hợp của provider cho tên apex, không phải loại record DNS chuẩn chung | Cách trả lời/health failover tùy provider |
+| **A** | Hostname → IPv4 | Stale/wrong-zone IP, pointing to non-serving target |
+| **AAAA** | Hostname → IPv6 | Broken IPv6 while IPv4 stays healthy |
+| **CNAME** | Alias to another name | Broken alias chain, missing destination, or excessive hops |
+| **NS** | Nameserver delegation | Mismatched delegation after provider migration |
+| **SOA** | Zone metadata including negative caching parameters | Forgetting negative cache duration when records were briefly missing |
+| **TXT** | Policy/verification and app metadata | Not a backend address; misuse can break verification |
+| **SRV** | Service discovery in certain systems | Invalid target/port |
+| **DS/DNSKEY/RRSIG** | DNSSEC chain of trust | DS mismatching key or expired signatures → validation failures |
+| **ALIAS/ANAME** | Provider-specific synthetic apex feature, not universal standard DNS | Answer formatting/health failover differs by vendor |
 
-Không tự viết CNAME ở zone apex nếu công nghệ DNS đang dùng không hỗ trợ theo hợp đồng provider; các tính năng ALIAS/ANAME không đồng nhất giữa các hãng.
+Do not put a CNAME at a zone apex unless supported by your DNS provider's contract; ALIAS/ANAME behavior is not uniform across providers.
 
-### 6.3. RCODE và ý nghĩa
+### 6.3. RCODEs and Their Meanings
 
-- **NOERROR:** truy vấn xử lý được; vẫn có thể không có record thuộc loại hỏi (*NODATA*), không chứng minh endpoint hoạt động.
-- **NXDOMAIN:** tên được hỏi không tồn tại theo view và dữ liệu resolver đang có. Có thể bị cache phủ định.
-- **SERVFAIL:** resolver không thể hoàn tất; có thể do DNSSEC, authoritative hoặc vấn đề upstream.
-- **REFUSED:** server từ chối trả lời theo policy/quyền, không tự suy ra tên không tồn tại.
-- **Timeout:** không nhận response trong thời gian công cụ chờ, có thể do network/UDP/TCP/server.
+- **NOERROR:** query processed cleanly; may still return zero records of the requested type (*NODATA*), which does not prove the endpoint works.
+- **NXDOMAIN:** queried name does not exist in the resolver's view and data. Subject to negative caching.
+- **SERVFAIL:** resolver could not complete resolution; often DNSSEC, authoritative, or upstream failures.
+- **REFUSED:** server declined to answer by policy/permission; never infer non-existence.
+- **Timeout:** no response arrived within tool timeout; could be network/UDP/TCP/server.
 
-`dig +short` chỉ hiện phần answer ngắn, **không đủ để phân biệt NXDOMAIN, SERVFAIL, REFUSED và NOERROR/NODATA**. Khi sự cố, ưu tiên xem header/status và nguồn DNS server.
+`dig +short` prints only brief answers and **cannot separate NXDOMAIN, SERVFAIL, REFUSED, and NOERROR/NODATA**. During incidents, read full headers/statuses and responding server details.
 
-## 7. Chẩn đoán DNS từ nhiều vantage point
+## 7. Diagnosing DNS Across Multiple Vantage Points
 
-### 7.1. Lệnh quan sát với tên giả lập
+### 7.1. Observation Commands Using Documentation Names
 
 ~~~bash
-# api.example.com là tên tài liệu minh họa, không phải endpoint thật.
-# Xem đầy đủ RCODE, Answer, Authority, TTL và server đã trả lời.
+# api.example.com is an illustrative documentation name, not a live endpoint.
+# Inspect full RCODE, Answer, Authority, TTL, and responding server.
 dig api.example.com A
 dig api.example.com AAAA
 dig api.example.com CNAME
 
-# Truy vấn một resolver CÓ QUYỀN sử dụng, ví dụ resolver lab.
+# Query an AUTHORIZED resolver, e.g., a lab resolver.
 dig @192.0.2.53 api.example.com A
 
-# Xem delegation NS và thông tin SOA.
+# Inspect NS delegation and SOA info.
 dig example.com NS
 dig example.com SOA
 
-# Nếu mạng/OS có nslookup thay cho dig.
+# If network/OS provides nslookup instead of dig.
 nslookup api.example.com
 ~~~
 
-Các địa chỉ `192.0.2.0/24` và `example.com` là **dải/miền dành cho tài liệu**, không đại diện tài nguyên có thể kết nối thật. Chỉ thay bằng resolver, hostname và môi trường đã được cấp phép. Đừng gửi tên nội bộ nhạy cảm tới public resolver khi chính sách không cho phép.
+Addresses in `192.0.2.0/24` and `example.com` are **documentation ranges/domains**, not real reachable assets. Substitute only authorized resolvers, hostnames, and environments. Never leak sensitive internal hostnames to public resolvers against policy.
 
-### 7.2. Bảng điều tra câu trả lời khác nhau
+### 7.2. Interpreting Divergent Answers
 
-| Vantage point | Kết quả | Cách diễn giải đúng |
+| Vantage Point | Result | Accurate Interpretation |
 | --- | --- | --- |
-| DNS server authoritative | A mới | Dữ liệu zone đã được cập nhật tại nguồn đó; chưa chứng minh mọi authoritative đồng bộ |
-| Recursive 1 | A cũ, TTL còn | Có thể là cache hợp lệ, cần theo dõi TTL/chuỗi alias |
-| Recursive 2 | NXDOMAIN | Có thể negative cache, delegation/view khác hoặc thay đổi sai |
-| Pod trong cluster | SERVFAIL | Kiểm tra CoreDNS/forwarding, DNSSEC, network policy |
-| Máy cá nhân qua VPN | IP private | Split-horizon có thể là thiết kế đúng, không phải record public sai |
-| Client IPv6 | AAAA trỏ vùng lỗi | Phạm vi IPv6-specific; không kết luận toàn bộ client lỗi |
+| Authoritative DNS server | New A | Zone updated at that source; does not prove all authoritative servers synced |
+| Recursive 1 | Old A, TTL left | Likely valid cache; track TTL/alias chain |
+| Recursive 2 | NXDOMAIN | Possibly negative cache, different delegation/view, or bad edit |
+| Pod inside cluster | SERVFAIL | Check CoreDNS/forwarding, DNSSEC, network policies |
+| Personal machine via VPN | Private IP | Split-horizon may be intentional design, not a broken public record |
+| IPv6 client | AAAA points to broken zone | IPv6-specific scope; do not assume all clients fail |
 
-Ghi **resolver IP, vị trí, record type, TTL, RCODE, answer, timestamp với timezone và thuộc tính internal/public view**. Đừng tổng hợp “DNS chập chờn” mà không biết kiểu khác biệt nào.
+Record **resolver IP, location, record type, TTL, RCODE, answer, timestamp with timezone, and internal/public view**. Never report "DNS is flaky" without specifying how answers diverge.
 
-### 7.3. Kiểm tra delegation khi phù hợp
+### 7.3. Checking Delegation When Appropriate
 
-`dig +trace` có thể giúp hiểu đường delegation trong public DNS nhưng **không hoạt động tương đương với internal/split-horizon DNS**, có thể bị chặn bởi firewall và có thể phát truy vấn trực tiếp tới nhiều server. Chỉ dùng khi được phép, không coi một trace thất bại là bằng chứng authoritative down.
+`dig +trace` helps inspect public DNS delegation paths, yet **behaves differently for internal/split-horizon DNS**, may be blocked by firewalls, and directly queries multiple servers. Use only when permitted, and never treat a blocked trace as proof authoritative servers are down.
 
-## 8. TTL, cache, negative caching và DNS propagation
+## 8. TTLs, Caching, Negative Caching, and DNS Propagation
 
-### 8.1. TTL không phải công tắc chuyển traffic tức thời
+### 8.1. TTL Is Not an Instant Traffic Switch
 
-**TTL** hướng dẫn resolver thời gian có thể cache một bản ghi. Trên thực tế còn có:
+**TTL** advises resolvers how long a record may be cached. Real-world caching also involves:
 
-- Cache ở recursive resolver, OS, browser, runtime/JVM, proxy và ứng dụng.
-- CNAME chain có nhiều TTL khác nhau.
-- Cache phủ định đối với `NXDOMAIN` hoặc không có bản ghi theo cơ chế DNS.
-- Resolver dùng chính sách min/max TTL hoặc phục vụ bản ghi cũ khi upstream lỗi.
-- Kết nối TCP/TLS/HTTP2/QUIC **đang mở** có thể tiếp tục đi tới địa chỉ cũ mà không hỏi DNS lại.
-- DNS failover dựa health check có thời gian phát hiện, kiểm chứng và cập nhật riêng.
+- Caches in recursive resolvers, OSes, browsers, runtimes/JVMs, proxies, and apps.
+- Multi-hop CNAME chains with differing TTLs.
+- Negative caching of `NXDOMAIN` or empty responses per DNS rules.
+- Resolvers enforcing min/max TTL floors or serving stale entries when upstreams fail.
+- **Already-open TCP/TLS/HTTP2/QUIC connections** continuing to hit old IPs without re-querying DNS.
+- Health-check-driven DNS failover carrying its own detection, verification, and update delays.
 
-Do đó giảm TTL từ 300 giây xuống 30 giây **ngay lúc incident** không buộc các cache đã lưu TTL cũ hết hạn lập tức.
+Thus lowering TTL from 300 seconds to 30 seconds **mid-incident** will not expire caches already holding the old TTL.
 
-### 8.2. Lịch thay đổi có chuẩn bị
+### 8.2. Planned Cutover Schedule
 
-Ví dụ dự kiến chuyển `api.example.com` sang LB mới:
+Example migrating `api.example.com` to a new LB:
 
-1. Xác minh LB mới đã có listener, TLS, backend và capacity.
-2. Giảm TTL **trước thay đổi đủ sớm** theo kế hoạch có hiệu lực với các cache hiện hữu.
-3. Kiểm tra CNAME/A/AAAA/alias và cả DNSSEC/delegation nếu liên quan.
-4. Dùng canary/weighted routing nếu provider hỗ trợ và chính sách cho phép.
-5. Quan sát câu trả lời từ các resolver/vantage points và traffic thực tới hai đích.
-6. Đảm bảo đích cũ còn hoạt động đủ lâu hoặc có phương án chuyển traffic trong mạng.
-7. Chỉ decommission đích cũ sau khi kiểm tra traffic, cache và rủi ro session.
-8. Có rollback plan rõ, không giả định record đổi trở lại sẽ có hiệu lực tức thì.
+1. Verify the new LB has listeners, TLS, backends, and capacity ready.
+2. Lower TTL **early enough ahead of the cutover** so existing caches expire on schedule.
+3. Verify CNAME/A/AAAA/alias records plus DNSSEC/delegation if relevant.
+4. Use canary/weighted routing if supported by provider and policy.
+5. Monitor answers across resolvers/vantage points and live traffic on both destinations.
+6. Keep the old destination serving long enough or plan network-level fallback.
+7. Decommission the old destination only after checking traffic, caches, and session risks.
+8. Prepare a clear rollback plan, never assuming reverting records takes instant effect.
 
-### 8.3. Negative cache
+### 8.3. Negative Caching
 
-Nếu một hostname mới được truy vấn **trước khi record tạo**, resolver có thể cache negative response theo thông tin SOA và policy DNS. Sau khi tạo A/CNAME, một số khách hàng **vẫn nhận NXDOMAIN trong một thời gian**. Cần xem negative TTL và kết quả từ recursive cụ thể; tránh kết luận toàn bộ DNS chưa cập nhật.
+If a new hostname is queried **before its record exists**, resolvers may cache the negative response per SOA parameters and DNS policy. After creating the A/CNAME record, some clients **still receive NXDOMAIN temporarily**. Check negative TTLs and specific recursive resolvers rather than claiming global DNS failed to update.
 
-### 8.4. Split-horizon là chủ ý hoặc nguyên nhân
+### 8.4. Split-Horizon as Intentional Design or Fault
 
-Cùng `api.example.com` có thể trả IP private trên VPN và IP public ngoài Internet. Đây có thể là thiết kế hợp lệ. Khi chỉnh DNS, phải làm rõ **view/zone nào đang được sửa**, ai sở hữu và những client thuộc nhóm nào. Không “sửa đồng bộ” hai view nếu một view phục vụ hệ thống nội bộ với policy khác.
+The same `api.example.com` may return private IPs on VPN and public IPs on the Internet—a valid design. When editing DNS, clarify **which view/zone is being modified**, who owns it, and which clients use it. Never "sync" two views blindly when one serves internal systems under separate policy.
 
-## 9. DNSSEC, delegation và sự cố khó nhìn thấy
+## 9. DNSSEC, Delegation, and Subtle Incidents
 
-### 9.1. DNSSEC tạo rủi ro khác với bản ghi A sai
+### 9.1. DNSSEC Creates Different Failure Modes from Wrong A Records
 
-DNSSEC cho phép validating resolver xác minh chuỗi tin cậy dựa trên DNSKEY/DS/RRSIG. Khi chuyển nhà cung cấp authoritative, thay key hoặc thay delegation mà DS không còn khớp, các resolver xác minh DNSSEC có thể trả **SERVFAIL**, trong khi một số resolver khác không xác minh vẫn trả A/AAAA.
+DNSSEC lets validating resolvers verify trust chains via DNSKEY/DS/RRSIG. When switching authoritative providers, rotating keys, or changing delegation without matching DS records, validating resolvers return **SERVFAIL**, while non-validating resolvers still return A/AAAA answers.
 
-### 9.2. Câu hỏi bắt buộc trước khi sửa
+### 9.2. Mandatory Questions Before Editing
 
-- Zone có đang ký DNSSEC? DS ở parent zone/registrar là gì?
-- DNSKEY/RRSIG hiện tại có phù hợp, còn hiệu lực và trả đủ qua authoritative không?
-- Delegation NS tại parent zone có khớp authoritative mới?
-- Các authoritative có phục vụ dữ liệu nhất quán không?
-- SERVFAIL xảy ra ở **validating resolvers** nào, từ những vantage points nào?
-- Có thay đổi registrar, DNS provider, key rotation hoặc zone signing gần lúc lỗi?
-- Cần phối hợp với ai để sửa DS/delegation một cách an toàn?
+- Is the zone DNSSEC-signed? What is the DS record at the parent zone/registrar?
+- Are current DNSKEY/RRSIG records consistent, unexpired, and served across authoritative servers?
+- Does NS delegation at the parent zone match the new authoritative nameservers?
+- Do all authoritative servers serve identical data?
+- Which **validating resolvers** and vantage points see SERVFAIL?
+- Were there recent registrar, DNS provider, key rotation, or zone signing changes?
+- Who must coordinate to safely fix DS/delegation?
 
-**Không hướng dẫn tắt kiểm chứng DNSSEC trên client đại trà để chữa cháy.** Điều chỉnh key, DS, signing hoặc delegation là thay đổi có blast radius lớn, cần DNSSEC SME và approver.
+**Never instruct clients broadly to disable DNSSEC validation as a quick fix.** Changing keys, DS records, signing, or delegation carries a huge blast radius and requires a DNSSEC SME and approver.
 
-### 9.3. Trả lời lớn, UDP/TCP và EDNS
+### 9.3. Large Responses, UDP/TCP, and EDNS
 
-Một số phản hồi DNS lớn (nhiều record, DNSSEC) có thể gặp vấn đề fragmentation/EDNS/path MTU hoặc bị chặn TCP/53. Kết quả có thể giống DNS timeout theo từng mạng. Không mặc định giảm số record sẽ sửa được; kiểm tra kích thước response, transport, resolver và firewall theo chuyên môn.
+Large DNS responses (many records, DNSSEC signatures) can hit fragmentation/EDNS/path MTU issues or blocked TCP/53. This can look like DNS timeouts on specific networks. Never assume trimming records fixes it; have specialists inspect response size, transport, resolvers, and firewalls.
 
-## 10. DNS trong Kubernetes: CoreDNS, Service và Pod
+## 10. DNS Inside Kubernetes: CoreDNS, Services, and Pods
 
-Trong cluster Kubernetes, Pod thường dùng cấu hình resolver theo `dnsPolicy`, search suffix và hạ tầng DNS như CoreDNS; cách triển khai tùy cluster.
+In Kubernetes clusters, Pods use resolver configs driven by `dnsPolicy`, search suffixes, and DNS infrastructure such as CoreDNS; exact setup varies by cluster.
 
-### 10.1. Các loại tên thường gặp
+### 10.1. Common Name Forms
 
-- `service.namespace.svc.cluster.local` là cấu trúc thường thấy **nếu domain cluster là cluster.local**.
-- Tên ngắn `service` có thể được mở rộng bằng search path trong namespace hiện tại.
-- `service.namespace` có thể được giải theo policy resolver tương ứng.
-- Một số StatefulSet/headless Service công bố DNS names theo Pod identity.
-- Hostname bên ngoài thường được chuyển qua upstream resolver theo CoreDNS config.
+- `service.namespace.svc.cluster.local` is typical **if the cluster domain is `cluster.local`**.
+- Short names like `service` may expand via search paths in the current namespace.
+- `service.namespace` resolves per configured resolver policies.
+- StatefulSets/headless Services often publish Pod-identity DNS names.
+- External hostnames typically forward to upstream resolvers per CoreDNS configuration.
 
-Không coi `cluster.local` là mặc định trong mọi cluster; **cluster domain thực tế có thể khác**.
+Never assume `cluster.local` applies everywhere; **actual cluster domains vary**.
 
-### 10.2. Lệnh kiểm tra trạng thái chỉ đọc
+### 10.2. Read-Only Status Commands
 
 ~~~bash
-# Kiểm tra context/namespace và ứng dụng bị ảnh hưởng.
+# Check context/namespace and affected applications.
 kubectl config current-context
 kubectl get pods -n <namespace> -o wide
 
-# Kiểm tra Service và backend discovery.
+# Inspect Services and backend discovery.
 kubectl get services -n <namespace>
 kubectl get endpointslices -n <namespace>
 
-# Nếu hệ thống triển khai DNS tại kube-system.
+# If DNS is deployed in kube-system.
 kubectl get deployments,pods -n kube-system -o wide
 
-# Đọc sự kiện ở nơi xuất hiện triệu chứng.
+# Read events where symptoms appear.
 kubectl get events -n <namespace> \
   --sort-by=.metadata.creationTimestamp
 ~~~
 
-Không giả định deployment DNS luôn tên `coredns` hoặc namespace cố định nếu cluster khác. Việc xem logs/config của DNS component phải do người có quyền và bảo vệ thông tin truy vấn.
+Never assume the DNS deployment is always named `coredns` or sits in a fixed namespace across clusters. Viewing DNS component logs/configs requires authorized access and protecting query data.
 
-### 10.3. Phân biệt DNS lỗi với Service không có endpoint
+### 10.3. Distinguishing DNS Faults from Missing Service Endpoints
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | Possibilities to Inspect |
 | --- | --- |
-| Service FQDN không resolve trong Pod | Pod resolver config, CoreDNS, network policy, cluster domain |
-| Service FQDN resolve ClusterIP nhưng request 503 | EndpointSlice, readiness, port, gateway/proxy, app |
-| Service không có Pod Ready | Selector/labels/probe/rollout, không nhất thiết là DNS |
-| Headless Service trả danh sách IP Pod cũ | Endpoint updates, readiness, client cache, Pod lifecycle |
-| Tên ngoài cluster fail nhưng tên internal OK | CoreDNS forwarder, upstream DNS, egress/firewall |
-| Chỉ một namespace fail | NetworkPolicy, dnsPolicy, Pod config hoặc RBAC/namespace-specific settings |
+| Service FQDN fails to resolve in Pod | Pod resolver config, CoreDNS, network policies, cluster domain |
+| Service FQDN resolves to ClusterIP yet requests 503 | EndpointSlice, readiness, ports, gateway/proxy, app |
+| Service has zero Ready Pods | Selectors/labels/probes/rollouts, not necessarily DNS |
+| Headless Service returns stale Pod IPs | Endpoint updates, readiness, client caches, Pod lifecycle |
+| External names fail while internal names work | CoreDNS forwarders, upstream DNS, egress/firewalls |
+| Only one namespace fails | NetworkPolicy, dnsPolicy, Pod config, or namespace-specific settings |
 
-**Không sửa toàn bộ CoreDNS forwarder/ConfigMap giữa Sev1** khi chỉ một ứng dụng có hostname sai. Hãy so sánh Pod cùng namespace/zone và các resolver có quyền trước.
+**Never edit cluster-wide CoreDNS forwarders/ConfigMaps mid-Sev1** when only one app has a typoed hostname. Compare Pods in the same namespace/zone and query authorized resolvers first.
 
-### 10.4. `ndots` và search paths
+### 10.4. `ndots` and Search Paths
 
-Pod có thể thử nhiều dạng tên trước khi truy vấn tên tuyệt đối tùy `resolv.conf` và runtime. Điều này có thể làm tăng lượng DNS query hoặc tạo kết quả khác mong đợi. Khi nghi vấn, xem cấu hình resolver theo cách được cấp phép và **so sánh tên FQDN tuyệt đối với tên ngắn**. Không tự sửa toàn bộ `ndots` để chữa lỗi một dịch vụ trước khi đánh giá ảnh hưởng discovery.
+Pods may try multiple domain suffixes before issuing an absolute lookup depending on `resolv.conf` and runtime. This multiplies DNS queries or yields unexpected matches. When investigating, read resolver configs per access rules and **compare fully qualified domain names (FQDNs) against short names**. Never alter cluster-wide `ndots` to patch one service without evaluating discovery impact.
 
-## 11. Load balancer lớp 4 và lớp 7
+## 11. Layer 4 and Layer 7 Load Balancers
 
-### 11.1. L4 và L7 khác nhau ở nơi quyết định
+### 11.1. L4 and L7 Differ in Where Decisions Happen
 
-| Kiểu | Dữ liệu thường nhìn | Có thể dùng để route theo | Điều cần xác minh |
+| Type | Typically Inspects | Can Route Based On | Must Verify |
 | --- | --- | --- | --- |
-| **L4 TCP/UDP LB** | Kết nối, 5-tuple, target, port, health ở mức kết nối | IP/port/connection và policy LB | Backend listen, network path, TLS passthrough nếu có |
-| **L7 HTTP(S) LB** | Host, path, headers, method, response codes, TLS/SNI | Rule L7, weighted target groups, listener policy | Route/rewrites, auth, proxy timeouts, backend health |
-| **Gateway/API proxy** | Auth/rate limit/circuit breaker, version/service routing | API policies, tenants, path/metadata | Nơi phát 401/403/429/5xx và contract |
+| **L4 TCP/UDP LB** | Connections, 5-tuple, targets, ports, connection-level health | IP/port/connection and LB policies | Backend listeners, network paths, TLS passthrough if used |
+| **L7 HTTP(S) LB** | Host, path, headers, methods, status codes, TLS/SNI | L7 rules, weighted target groups, listener policies | Routes/rewrites, auth, proxy timeouts, backend health |
+| **Gateway/API proxy** | Auth/rate limits/circuit breakers, version/service routing | API policies, tenants, path/metadata | Who emits 401/403/429/5xx and contracts |
 
-Không phải mọi cloud LB đều tách L4/L7 theo cùng tên sản phẩm. Cần xem kiến trúc thực và logging để biết TLS được **terminate ở đâu**, có re-encrypt tới backend hay không, và proxy nào phát lỗi.
+Not all cloud LBs split L4/L7 under identical product names. Inspect real architecture and logs to know where TLS **terminates**, whether traffic re-encrypts to backends, and which proxy emits errors.
 
-### 11.2. Các đối tượng cần có trong snapshot
+### 11.2. Items Needed in an LB Snapshot
 
-- **Frontend/listener:** IP, protocol, port, TLS certificate, routing rules.
-- **Backend/target group:** target IP/port, zone/region, health trạng thái và lý do.
+- **Frontend/listener:** IPs, protocols, ports, TLS certificates, routing rules.
+- **Backend/target group:** target IPs/ports, zones/regions, health states, and reasons.
 - **Health check:** protocol, path, interval, success codes, timeout, thresholds.
 - **Connection handling:** draining, keep-alive, HTTP2/QUIC, session affinity.
 - **Capacity:** requests/s, new/active connections, connection errors, latency, saturation.
-- **Network:** security group/firewall, subnet/NAT, route, cross-zone.
-- **Controller:** ai quản lý LB config, có drift giữa khai báo và thực tế không.
+- **Network:** security groups/firewalls, subnets/NAT, routes, cross-zone settings.
+- **Controller:** who manages LB config, and whether drift exists between declared and live state.
 
-### 11.3. LB báo healthy nhưng người dùng vẫn lỗi
+### 11.3. LB Reports Healthy While Users Still Fail
 
-Health check có thể chỉ gọi `/healthz` hoặc kiểm tra TCP. Ứng dụng vẫn có thể:
+Health checks may only hit `/healthz` or check TCP ports. The app can still:
 
-- Trả 200 cho health nhưng checkout cần database đang lỗi.
-- Phục vụ sai version/tenant/region.
-- Bị timeout ở một endpoint dài hơn health check.
-- Có kết nối TLS backend không phù hợp với traffic thật.
-- Nhận request nhưng ghi giao dịch sai hoặc queue bị nghẽn.
+- Return 200 on health while checkout fails on a broken database.
+- Serve the wrong version/tenant/region.
+- Time out on a business endpoint slower than the health check.
+- Use backend TLS settings incompatible with real traffic.
+- Accept requests yet miswrite transactions or stall queues.
 
-Cần **synthetic user journey** và kiểm tra dữ liệu; không dùng healthy target count làm điều kiện recovery duy nhất.
+Always run **synthetic user journeys** and data checks; never use healthy target count as the sole recovery condition.
 
-## 12. Target health, readiness và cơ chế loại backend
+## 12. Target Health, Readiness, and Backend Removal
 
-### 12.1. Phân biệt các khái niệm
+### 12.1. Separating Related Concepts
 
-- **Pod Ready:** điều kiện Kubernetes của Pod; không phải global LB health.
-- **EndpointSlice ready:** điều kiện backend trong Service discovery; có thể khác traffic routing thực tế.
-- **LB target healthy:** LB probe thành công theo chính sách cụ thể.
-- **Application healthy:** endpoint nghiệp vụ và dependency đang hoạt động đúng.
-- **Customer journey healthy:** client ngoài thực hiện giao dịch thành công trong phạm vi kỳ vọng.
+- **Pod Ready:** Kubernetes condition on a Pod; not global LB health.
+- **EndpointSlice ready:** backend eligibility in Service discovery; may differ from live traffic routing.
+- **LB target healthy:** LB probe passing under configured rules.
+- **Application healthy:** business endpoints and dependencies functioning properly.
+- **Customer journey healthy:** external clients completing real transactions within expectations.
 
-Năm khái niệm trên có thể khác nhau mà không có một thành phần nào “báo sai” theo định nghĩa của nó.
+All five can disagree simultaneously without any component "lying" by its own definition.
 
-### 12.2. Vì sao LB không bỏ target ngay?
+### 12.2. Why Doesn't an LB Drop Failing Targets Immediately?
 
-- Health threshold cần nhiều lần probe thất bại mới đánh unhealthy.
-- Probe path khác với đường request thật.
-- Control plane/backend controller có độ trễ đồng bộ.
-- Session affinity hoặc kết nối giữ lâu khiến traffic tiếp tục đi target cũ.
-- TLS termination/health protocol không phản ánh backend.
-- Zone cross-target routing hoặc target registration không chính xác.
+- Health thresholds require multiple consecutive probe failures before marking unhealthy.
+- Probe paths differ from real business request paths.
+- Control-plane/backend controller sync lag.
+- Session affinity or long-lived connections pinning traffic to old targets.
+- TLS termination/health protocol mismatching real backend traffic.
+- Cross-zone routing or inaccurate target registration.
 
-**Đừng giảm health check threshold về mức cực thấp để “failover ngay”** khi chưa đánh giá flapping và capacity: target có thể bị luân phiên rút/đưa vào, gây outage lớn hơn.
+**Never slash health check thresholds to extremes for "instant failover"** before assessing flapping and capacity: targets can oscillate rapidly in and out, worsening the outage.
 
-### 12.3. Draining và kết nối đang mở
+### 12.3. Draining and Active Connections
 
-Khi thay LB target:
+When rotating LB targets:
 
-- Có request đang chạy, kết nối keep-alive, WebSocket/gRPC stream hoặc session affinity.
-- Thời gian draining/termination grace phải phù hợp workload.
-- Với API có thao tác ghi, cần xem retry/idempotency và trạng thái đã commit.
-- Một target được rút khỏi **kết nối mới** chưa chắc mọi kết nối hiện hữu đã kết thúc.
-- Một thay đổi DNS không buộc client đóng kết nối TCP/HTTP2 cũ.
+- Account for in-flight requests, keep-alives, WebSocket/gRPC streams, and session affinity.
+- Draining/termination grace periods must match workload durations.
+- For mutating APIs, account for retries/idempotency and committed states.
+- Pulling a target from **new connections** does not end existing open connections.
+- Changing DNS does not force clients to close existing TCP/HTTP2 connections.
 
-Cần hiểu behavior cụ thể của load balancer và client; không có “thời gian cutover tức thì” chung.
+Understand specific load balancer and client behavior; there is no universal "instant cutover."
 
-## 13. Host/path routing, Ingress, Gateway và Service selector
+## 13. Host/Path Routing, Ingress, Gateway, and Service Selectors
 
-### 13.1. Bốn lỗi config thường gặp
+### 13.1. Four Common Config Mistakes
 
-1. **Hostname/Host header:** rule chỉ match `api.example.com` nhưng request đến `www.example.com`.
-2. **Path/precedence:** rule `/api`/`/payments`/regex bị ưu tiên sai, chuyển sang service khác.
-3. **Port/protocol:** gateway gọi Service `port` hoặc `targetPort` sai, HTTP/backend TLS mismatch.
-4. **Selector/labels:** Service chọn không đúng Pods hoặc không có endpoints khi canary rollout.
+1. **Hostname/Host header:** rule matches `api.example.com` while requests arrive for `www.example.com`.
+2. **Path/precedence:** `/api`/`/payments`/regex precedence sends requests to the wrong service.
+3. **Port/protocol:** gateway targets wrong Service `port` or `targetPort`, or HTTP/backend TLS mismatch.
+4. **Selectors/labels:** Service matches wrong Pods or has zero endpoints during canary rollouts.
 
-### 13.2. Lệnh chỉ đọc cho Kubernetes
+### 13.2. Read-Only Kubernetes Commands
 
 ~~~bash
 kubectl config current-context
@@ -437,17 +437,17 @@ kubectl get endpointslices -n <namespace> \
 
 kubectl get pods -n <namespace> -o wide --show-labels
 
-# Chỉ dùng khi cluster có Gateway API và quyền tương ứng.
+# Use only if the cluster has Gateway API and matching permissions.
 kubectl get gateways -n <namespace>
 kubectl get httproutes -n <namespace>
 ~~~
 
-Ở cluster không cài Gateway API, `kubectl get httproutes` có thể báo resource type không tồn tại; đó **không tự chứng minh outage**. Thứ tự route và precedence phụ thuộc API/controller; không suy từ tên object hoặc thứ tự YAML.
+On clusters without Gateway API, `kubectl get httproutes` reports resource type not found; that **does not prove an outage**. Route ordering and precedence depend on the API/controller, never guessed from object names or YAML order.
 
-### 13.3. Một Service tồn tại nhưng không có endpoint
+### 13.3. Service Exists With Zero Endpoints
 
 ~~~yaml
-# Ví dụ cấu hình học tập, không áp dụng trực tiếp production.
+# Educational example only; do not apply directly to production.
 apiVersion: v1
 kind: Service
 metadata:
@@ -462,155 +462,155 @@ spec:
       port: 80
       targetPort: 8080
 
-# Pod template mới:
+# New Pod template:
 # labels:
 #   app: payment-api
 #   track: canary
 ~~~
 
-Nếu không còn Pod `track=stable` đủ điều kiện, Service không chọn Pod `track=canary` theo selector này, dù Pod canary có thể Running. **Không đổi selector để đổ 100% traffic lên canary** chỉ vì muốn có endpoints; cần hiểu rollout strategy và version/data compatibility.
+If zero eligible `track=stable` Pods exist, this Service ignores `track=canary` Pods even when canary Pods are Running. **Never change selectors to send 100% traffic to canary** merely to populate endpoints; verify rollout strategy and version/data compatibility.
 
-### 13.4. Định tuyến nhầm tenant hoặc môi trường
+### 13.4. Routing to the Wrong Tenant or Environment
 
-Một rule L7 sai có thể chuyển traffic production sang staging hoặc sang backend không đúng tenant. Đây không chỉ là vấn đề availability; có thể gây **rò rỉ dữ liệu, xử lý đơn hàng sai hoặc sai data residency**. Cần phân cấp theo rủi ro bảo mật/dữ liệu và kích hoạt Security/Data/authority owner, không chỉ sửa route rồi đóng incident.
+A misconfigured L7 rule can route production traffic to staging or a different tenant's backend. Beyond availability, this risks **data leakage, corrupted orders, or data-residency violations**. Escalate by security/data risk and engage Security/Data/authority owners—do not simply patch the route and close the incident.
 
-## 14. IP route, firewall, NAT, CNI và asymmetry
+## 14. IP Routing, Firewalls, NAT, CNI, and Asymmetry
 
-### 14.1. DNS đúng nhưng kết nối không đến đích
+### 14.1. DNS Works Yet Connections Fail to Arrive
 
-Có thể do:
+Possible causes:
 
-- Route table VPC/subnet chọn next hop sai hoặc blackhole.
-- ACL, security group, firewall, NetworkPolicy hoặc service mesh chặn.
-- VPN/peering/private link/border routing lỗi theo đường nguồn–đích.
-- NAT gateway hoặc SNAT ephemeral port/conntrack cạn.
-- CNI overlay/pod IP routing sai sau node upgrade.
-- IP version mismatch: AAAA trả IPv6 nhưng đường IPv6 không đi được.
-- Asymmetric routing làm firewall stateful không cho response quay về.
-- Path MTU/fragmentation gây lỗi chỉ với request/response lớn.
-- Backend target không nghe cổng hoặc service đã chuyển IP.
+- VPC/subnet route tables select wrong next hop or blackhole.
+- ACLs, security groups, firewalls, NetworkPolicies, or service mesh deny traffic.
+- VPN/peering/private-link/border routing broken along source–destination pair.
+- NAT gateway or SNAT ephemeral ports/conntrack exhausted.
+- Broken CNI overlay/pod IP routing after node upgrades.
+- IP version mismatch: AAAA returns IPv6 while the IPv6 path is broken.
+- Asymmetric routing causes stateful firewalls to drop return packets.
+- Path MTU/fragmentation breaks large payloads only.
+- Backend target stopped listening or service changed IPs.
 
-### 14.2. Phân biệt network và app
+### 14.2. Separating Network from App
 
-| Tín hiệu | Điều kiện gợi ý | Cần thêm |
+| Signal | Indicative Condition | Additional Checks Needed |
 | --- | --- | --- |
-| DNS trả IP đúng nhưng TCP timeout | Network policy/route/target im lặng | Source–destination/port, flow logs, LB listener |
-| TCP refused | Không listener hoặc chủ động reject | Backend process/port, firewall behavior |
-| TCP thành công, TLS fail | SNI/cert/mTLS/protocol | TLS logs, certificate và Host |
-| TCP/TLS thành công, app 500 | Lỗi app/dependency có thể có | Request ID, trace, database |
-| Chỉ pod ở một node/zone mất kết nối | CNI/node network/route theo failure domain | Node health, network flows, policy |
-| Chỉ public client lỗi, nội bộ khỏe | Edge DNS/LB/WAF/ISP route | Vantage points và ingress logs |
+| DNS returns right IP yet TCP times out | Silent drop via network policy/route/target | Source–destination/port, flow logs, LB listeners |
+| TCP refused | No listener or active reject | Backend process/port, firewall behavior |
+| TCP succeeds, TLS fails | SNI/cert/mTLS/protocol | TLS logs, certificates, and Host |
+| TCP/TLS succeed, app returns 500 | Likely app/dependency fault | Request IDs, traces, databases |
+| Only pods on one node/zone drop connections | CNI/node networking/route in failure domain | Node health, network flows, policies |
+| Only public clients fail, internal healthy | Edge DNS/LB/WAF/ISP path | Vantage points and ingress logs |
 
-**ICMP ping không thay được phép thử TCP/TLS/HTTP**. Một thiết bị có thể chặn ICMP dù application traffic hoạt động hoặc cho ICMP qua trong khi port ứng dụng bị chặn.
+**ICMP ping cannot substitute for TCP/TLS/HTTP checks.** Firewalls often block ICMP while passing app traffic, or allow ICMP while blocking app ports.
 
-### 14.3. Quan sát có quyền trên Linux
+### 14.3. Authorized Observation on Linux
 
 ~~~bash
-# Chỉ đọc route và socket từ host/VM được cấp phép.
+# Read-only route and socket inspection from authorized hosts/VMs.
 ip route get <destination-ip>
 ip -brief address
 ss -s
 
-# Quan sát thời gian và giao diện để đối chiếu timeline.
+# Check timestamps and interfaces for timeline alignment.
 date -Is
 ip route
 ~~~
 
-Không dùng thay đổi route, firewall hoặc cấu hình CNI cấp cluster như phép thử đầu tiên. Những thay đổi này có **blast radius** lớn, cần Network/Platform SME, operator, approval và rollback.
+Never treat modifying cluster-wide routes, firewalls, or CNI config as a first-step experiment. These carry a massive **blast radius**, requiring Network/Platform SMEs, operators, approvals, and rollbacks.
 
-## 15. HTTP 502/503/504: tìm nơi phát status
+## 15. HTTP 502/503/504: Locating the Status Emitter
 
-Các mã 5xx có thể được tạo ở **edge, gateway, proxy hoặc application**. Số 503 trong client log không tự cho biết backend đã trả 503.
+5xx codes can be emitted by **edge, gateway, proxy, or application**. Seeing 503 in client logs does not prove the backend returned 503.
 
-| Status | Ví dụ nguồn ở LB/gateway | Ví dụ nguồn ở application | Phép xác minh |
+| Status | Example LB/Gateway Source | Example Application Source | Verification Test |
 | --- | --- | --- | --- |
-| **502 Bad Gateway** | Upstream kết nối reset hoặc response không hợp lệ | App có thể tự dùng 502 theo thiết kế | Gateway access/error logs, upstream status |
-| **503 Service Unavailable** | Không healthy target, circuit breaker, rate/capacity | App chủ động báo quá tải/dependency down | LB status và app request ID, target health |
-| **504 Gateway Timeout** | Upstream không trả kịp timeout proxy | App có thể trả 504 do gateway nội bộ | Upstream latency, TCP/read timeout, trace |
-| **404 Not Found** | Host/path rule không match | Route/handler không tồn tại | Nơi phát response, Host/path |
-| **421/handshake error** | Host/TLS/SNI không phù hợp cấu hình | Server rejects authority | SNI/certificate/HTTP host, route config |
-| **429 Too Many Requests** | Rate limit WAF/gateway | API contract/tenant limiter | Rate policy, Retry-After, source headers |
+| **502 Bad Gateway** | Upstream reset connection or invalid response | App explicitly returns 502 by design | Gateway access/error logs, upstream status |
+| **503 Service Unavailable** | No healthy targets, open circuit breaker, rate/capacity | App proactively signals overload/dependency down | LB status and app request IDs, target health |
+| **504 Gateway Timeout** | Upstream missed proxy timeout | App returns 504 from internal gateway call | Upstream latency, TCP/read timeouts, traces |
+| **404 Not Found** | No matching host/path rule | Missing route/handler | Status emitter, Host/path |
+| **421/handshake error** | Host/TLS/SNI mismatch in config | Server rejects authority | SNI/certificate/HTTP host, route config |
+| **429 Too Many Requests** | WAF/gateway rate limit | API contract/tenant limiter | Rate policies, Retry-After, source headers |
 
-Không chỉnh timeout lên rất cao chỉ vì 504; tăng thời gian giữ kết nối có thể làm **cạn connection pool, thread, FD hoặc upstream capacity**. Phải xác minh downstream latency và timeout budget end-to-end.
+Never crank timeouts way up solely because of 504s: holding connections open longer **exhausts connection pools, threads, FDs, and upstream capacity**. Verify downstream latency and end-to-end timeout budgets.
 
-### 15.1. Correlate request ID
+### 15.1. Correlating Request IDs
 
-Khi có request ID/trace ID:
+When request IDs/trace IDs exist:
 
-1. Tìm request ở edge/CDN/WAF.
-2. Tìm entry tương ứng ở LB/ingress.
-3. Xác định backend target/version/zone được chọn.
-4. Tìm application span/log.
-5. Nếu có, đối chiếu DB/queue/downstream.
-6. Ghi **điểm cuối cùng có bằng chứng request hiện diện**.
+1. Locate request at edge/CDN/WAF.
+2. Locate matching entry at LB/ingress.
+3. Identify selected backend target/version/zone.
+4. Locate application span/log.
+5. Cross-check DB/queue/downstream if present.
+6. Record **the last hop proving the request arrived**.
 
-Không thấy request trong app logs có thể do sampling/logging outage; cần xác minh pipeline hoạt động trước khi kết luận request chưa đến app.
+Absence from app logs may stem from sampling or logging outages; verify logging pipeline health before concluding traffic never reached the app.
 
-## 16. Cookbook DNS, TCP, TLS và HTTP chỉ để quan sát
+## 16. Read-Only Observation Cookbook for DNS, TCP, TLS, and HTTP
 
-Các lệnh sau dùng hostname, địa chỉ và endpoint **ví dụ**. Chỉ chạy trên hệ thống được cấp quyền, không tạo giao dịch sản xuất. GET `/healthz` phải được thiết kế an toàn và không thay đổi dữ liệu; nếu không, dùng synthetic được tổ chức duyệt.
+Commands below use **example** hostnames, IPs, and endpoints. Run only on authorized systems without creating production transactions. GET `/healthz` must be safe and non-mutating; otherwise use approved synthetics.
 
-### 16.1. Kiểm tra bản ghi và full DNS status
+### 16.1. Checking Records and Full DNS Status
 
 ~~~bash
 dig api.example.com A
 dig api.example.com AAAA
 dig api.example.com CNAME
 
-# Hiển thị đường trả lời qua resolver đã được tổ chức cho phép.
+# Query through an organization-authorized resolver.
 dig @192.0.2.53 api.example.com A
 
-# Xem thông tin zone và delegation.
+# Inspect zone and delegation info.
 dig example.com NS
 dig example.com SOA
 ~~~
 
-Ghi **rcode/answer/TTL/server** từ kết quả đầy đủ. `NOERROR` với answer rỗng khác `NXDOMAIN`, không được gộp.
+Record **rcode/answer/TTL/server** from full output. `NOERROR` with an empty answer differs from `NXDOMAIN`—never merge them.
 
-### 16.2. Phân biệt DNS với kết nối tới IP cụ thể
+### 16.2. Separating DNS from Direct IP Connectivity
 
 ~~~bash
-# HTTP GET từ một vantage point có quyền.
+# HTTP GET from an authorized vantage point.
 curl --max-time 6 -sS -o /dev/null \
   -w 'http=%{http_code} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total}\n' \
   https://api.example.com/healthz
 
-# Cố định IP tài liệu để thử đường tới backend,
-# vẫn giữ hostname cho Host header và TLS SNI.
+# Pin a documentation IP to test backend path
+# while preserving hostname for Host header and TLS SNI.
 curl --max-time 6 --resolve api.example.com:443:198.51.100.10 \
   -sS -o /dev/null -w 'http=%{http_code} total=%{time_total}\n' \
   https://api.example.com/healthz
 ~~~
 
-`curl --resolve` **bỏ qua DNS thông thường cho hostname:port chỉ ở phép thử đó**, nên hữu ích khi so sánh DNS route với một IP cụ thể. Nó **không** chứng minh toàn bộ backend khỏe, không tự bypass LB khi IP là LB frontend, và có thể bị ảnh hưởng proxy, IPv6 hoặc chính sách mạng. Không dùng nó để kiểm tra endpoint nội bộ nhạy cảm từ mạng không được phép.
+`curl --resolve` **bypasses normal DNS for `hostname:port` in that test only**, making it useful to isolate DNS vs a specific IP. It **does not** prove all backends are healthy, does not bypass the LB if the IP is the LB frontend, and remains subject to proxies, IPv6, and network policies. Never use it to probe sensitive internal endpoints from unauthorized networks.
 
-### 16.3. IPv4, IPv6 và TLS
+### 16.3. IPv4, IPv6, and TLS
 
 ~~~bash
-# So sánh kết nối theo địa chỉ, khi đường mạng hỗ trợ.
+# Compare connectivity by address family when networks support both.
 curl -4 --max-time 6 -I https://api.example.com/healthz
 curl -6 --max-time 6 -I https://api.example.com/healthz
 
-# Chỉ xem TLS handshake/certificate của endpoint được phép.
+# Inspect TLS handshake/certificate only for authorized endpoints.
 openssl s_client -connect api.example.com:443 \
   -servername api.example.com -brief
 ~~~
 
-`curl -I` gửi HTTP HEAD; **không phải mọi ứng dụng hỗ trợ HEAD giống GET**. Nếu kết quả HEAD khác GET, đừng kết luận DNS hoặc LB lỗi ngay. Lệnh `openssl` có thể kết nối thành công nhưng **application data vẫn lỗi**. Không tắt xác minh TLS để biến test thành “PASS”.
+`curl -I` sends HTTP HEAD; **not all apps handle HEAD identically to GET**. If HEAD differs from GET, do not blame DNS or LB immediately. `openssl` can connect cleanly while **application data still fails**. Never disable TLS verification just to make a test pass.
 
-### 16.4. Khi DNS đang lỗi, phép thử IP nói được gì?
+### 16.4. When DNS Is Failing, What Does a Direct IP Test Tell You?
 
-Nếu DNS query trả `SERVFAIL` nhưng `curl --resolve` tới IP đúng trả application health tốt, có **bằng chứng mạnh lỗi ở phân giải tên/đường DNS từ vantage point đó**. Tuy nhiên vẫn cần xem:
+If DNS returns `SERVFAIL` while `curl --resolve` to the right IP returns healthy app status, you have **strong evidence the fault lies in name resolution/DNS path from that vantage point**. Still verify:
 
-- IP còn đúng và có giới hạn ở một vùng không?
-- Client khác có resolver/cache riêng?
-- Bản ghi AAAA/IPv6 có trả giá trị khác không?
-- Có split-horizon / private DNS view đang hoạt động không?
-- Kết quả health endpoint có đại diện transaction và dữ liệu không?
+- Is the IP still current and scoped to one zone?
+- Do other clients use separate resolvers/caches?
+- Do AAAA/IPv6 records return something different?
+- Is split-horizon / private DNS view active?
+- Does the health endpoint represent transactions and data?
 
-## 17. Cookbook Kubernetes Service/Ingress và cloud LB
+## 17. Kubernetes Service/Ingress and Cloud LB Cookbook
 
-### 17.1. Tài nguyên Kubernetes chỉ đọc
+### 17.1. Read-Only Kubernetes Resources
 
 ~~~bash
 kubectl config current-context
@@ -627,361 +627,361 @@ kubectl describe pod <pod-name> -n <namespace>
 kubectl get ingress -n <namespace>
 kubectl describe ingress <ingress-name> -n <namespace>
 
-# Nếu cluster có Gateway API.
+# If cluster supports Gateway API.
 kubectl get gateways -n <namespace>
 kubectl get httproutes -n <namespace>
 ~~~
 
-Đây là lệnh **quan sát API**, không thay đổi resource. Vẫn cần RBAC và giới hạn chia sẻ annotations/metadata. `Gateway`/`HTTPRoute` có thể không tồn tại nếu cluster không cài Gateway API.
+These are **API observation** commands and do not mutate resources. RBAC still applies and sharing annotations/metadata must stay controlled. `Gateway`/`HTTPRoute` may not exist without Gateway API installed.
 
-### 17.2. Điều tra LB/cloud provider
+### 17.2. Investigating LB/Cloud Providers
 
-Các cloud API khác nhau; không có một lệnh chung. Nhóm có quyền cần lấy:
+Cloud APIs differ; no single command fits all. Authorized teams must inspect:
 
-- Frontend IP/hostname, listener và certificate.
-- Target group, target IP/port và AZ/region.
-- Healthy/unhealthy count theo thời gian, lý do thay trạng thái.
-- LB-generated status và upstream/application status nếu có.
-- Request/error/connectivity metrics, latency, dropped connections.
-- Rule precedence/weight, session stickiness, timeout và draining.
-- Cloud controller reconciliation events, audit/change ID và quyền.
-- Quota, regional capacity và subnet routes ảnh hưởng target.
+- Frontend IPs/hostnames, listeners, and certificates.
+- Target groups, target IPs/ports, and AZ/region.
+- Healthy/unhealthy counts over time and transition reasons.
+- LB-generated statuses vs upstream/application statuses if separated.
+- Request/error/connection metrics, latency, and dropped connections.
+- Rule precedence/weights, session stickiness, timeouts, and draining.
+- Cloud controller reconciliation events, audit/change IDs, and permissions.
+- Quotas, regional capacity, and subnet routes affecting targets.
 
-Một LB đã đủ healthy targets nhưng lỗi xảy ra trên **path nghiệp vụ cụ thể** có thể là L7 routing/config hoặc application; không quy tất cả vào networking.
+An LB with ample healthy targets failing on a **specific business path** points to L7 routing/config or application logic—do not blame everything on networking.
 
-## 18. Cây quyết định tìm tầng đang hỏng
+## 18. Decision Tree for Locating the Broken Layer
 
 ~~~mermaid
 flowchart TD
-    A["User-facing SLI lỗi / client báo không truy cập"] --> B{"DNS từ vantage point lỗi trả lời?"}
-    B -- "NXDOMAIN/SERVFAIL/timeout" --> C["Resolver, authoritative, NS, DNSSEC, cache và DNS policy"]
-    B -- "Có địa chỉ" --> D{"TCP tới địa chỉ/listener thành công?"}
-    D -- "Không" --> E["IP route, ACL/firewall, LB listener, NAT, network path"]
-    D -- "Có" --> F{"TLS handshake với đúng SNI hợp lệ?"}
-    F -- "Không" --> G["Certificate, trust, SNI, TLS termination/mTLS"]
-    F -- "Có" --> H{"LB/Gateway route đúng và có healthy backend?"}
-    H -- "Không" --> I["Host/path, target group, health, Service selector, endpoints"]
-    H -- "Có" --> J{"Request tới app và dependency?"}
-    J -- "Không/không rõ" --> K["Proxy logs, CNI, port, policy, request IDs"]
-    J -- "Có" --> L["App logs, traces, DB/queue, SLI, retry và dữ liệu"]
-    C --> M["Kiểm tra bằng chứng đa vantage point và blast radius"]
+    A["User-facing SLI failing / client cannot connect"] --> B{"Does DNS from failing vantage point respond?"}
+    B -- "NXDOMAIN/SERVFAIL/timeout" --> C["Resolver, authoritative, NS, DNSSEC, cache, and DNS policy"]
+    B -- "Returns address" --> D{"Does TCP to address/listener succeed?"}
+    D -- "No" --> E["IP routes, ACLs/firewalls, LB listener, NAT, network path"]
+    D -- "Yes" --> F{"Is TLS handshake with right SNI valid?"}
+    F -- "No" --> G["Certificate, trust, SNI, TLS termination/mTLS"]
+    F -- "Yes" --> H{"Does LB/Gateway route properly to healthy backends?"}
+    H -- "No" --> I["Host/path, target groups, health, Service selectors, endpoints"]
+    H -- "Yes" --> J{"Do requests reach app and dependencies?"}
+    J -- "No/unclear" --> K["Proxy logs, CNI, ports, policies, request IDs"]
+    J -- "Yes" --> L["App logs, traces, DB/queues, SLIs, retries, and data"]
+    C --> M["Check multi-vantage evidence and blast radius"]
     E --> M
     G --> M
     I --> M
     K --> M
     L --> M
-    M --> N["IC duyệt mitigation an toàn + operator + rollback"]
-    N --> O["Đo lại user SLI, data và capacity"]
+    M --> N["IC approves safe mitigation + operator + rollback"]
+    N --> O["Re-measure user SLIs, data, and capacity"]
 ~~~
 
-Cây là **heuristic**, không thay thế điều tra song song khi Sev1. Nếu DNS trả A đúng nhưng AAAA sai, client có thể biểu hiện rất khác nhau; nếu TLS đã thành công nhưng L7 route sai, xử lý bằng chứng **Host/path** thay vì sửa IP.
+This tree is a **heuristic**, not a replacement for parallel investigation in Sev1. If DNS returns right A yet wrong AAAA, clients behave inconsistently; if TLS succeeds yet L7 routes fail, follow **Host/path** evidence instead of changing IPs.
 
-### 18.1. Nhánh dành riêng cho control plane
+### 18.1. Dedicated Control-Plane Branch
 
-Nếu DNS/LB/Kubernetes management API không trả lời nhưng user-facing data plane hiện ổn:
+If DNS/LB/Kubernetes management APIs stop responding while the user-facing data plane stays healthy:
 
-- Xác định không thể thêm/sửa route, target, certificate hay backend trong bao lâu.
-- Kiểm tra headroom, redundancy và nguy cơ nếu một target/node khác lỗi.
-- Hạn chế thay đổi không thiết yếu; giữ cấu hình data plane đang phục vụ.
-- Sử dụng telemetry độc lập và provider support.
-- Nâng severity theo **rủi ro khả năng phục hồi và cam kết**, không tự công bố user outage chưa được xác minh.
+- Determine how long you can go without adding/editing routes, targets, certificates, or backends.
+- Check headroom, redundancy, and risk if another target/node fails.
+- Freeze non-essential changes; preserve serving data-plane configs.
+- Use independent telemetry and provider support.
+- Set severity by **resilience risk and commitments**, avoiding unverified user-outage claims.
 
-## 19. Quy trình điều tra có cấu trúc trong incident
+## 19. Structured Investigation Workflow During Incidents
 
-### 19.1. Giai đoạn A – Chụp ảnh tác động
+### 19.1. Phase A – Capture an Impact Snapshot
 
-Ghi:
+Record:
 
-- Incident ID, thời điểm, timezone, người ACK và IC.
-- Service/hostname, endpoint/port, environment, region/AZ và tenant segment.
-- SLI và synthetic theo khu vực/ISP/IPv4–IPv6.
-- DNS result từng resolver, RCODE, TTL, authoritative và recursive.
-- LB frontend, listener, target health, HTTP status source và route rules.
-- Ingress/Gateway/Service/EndpointSlice, Pod version/zone và dependency.
-- Thay đổi config gần đây, operator/approval và mốc bắt đầu ảnh hưởng.
+- Incident ID, timestamp, timezone, ACK responder, and IC.
+- Service/hostname, endpoint/port, environment, region/AZ, and tenant segment.
+- SLIs and synthetics by region/ISP/IPv4–IPv6.
+- DNS results per resolver, RCODE, TTL, authoritative vs recursive.
+- LB frontends, listeners, target health, HTTP status emitters, and route rules.
+- Ingress/Gateway/Service/EndpointSlice, Pod versions/zones, and dependencies.
+- Recent config changes, operators/approvers, and impact onset time.
 
-### 19.2. Giai đoạn B – Giả thuyết phân biệt được
+### 19.2. Phase B – Falsifiable Hypotheses
 
-| Giả thuyết | Bằng chứng ủng hộ | Phép thử tiếp | Owner |
+| Hypothesis | Supporting Evidence | Next Test | Owner |
 | --- | --- | --- | --- |
-| DNS CNAME sai | Resolver trả alias không thuộc backend mong đợi | Đối chiếu authoritative, change log, các resolver | DNS |
-| DNSSEC lỗi | Validating resolvers SERVFAIL, nonvalidating trả answer | Kiểm tra DS/DNSKEY/delegation theo quyền | DNSSEC SME |
-| IPv6 bị sai route | `curl -4` OK, `-6` fail từ cùng segment | AAAA, IPv6 listener/route/target | Network |
-| LB không có healthy backend | Target health suy giảm trước gateway 503 | Backend readiness, health check và capacity | LB/Platform |
-| L7 host/path route sai | Internal path OK, public path 404/503 | Gateway logs, Host/path, request IDs | Gateway |
-| Service selector sai | Ready Pod có nhưng EndpointSlice thiếu | Đối chiếu selector/labels/ports | Platform |
-| Mạng AZ B phân đoạn | Packet loss và lỗi tập trung AZ B | Flow logs, network telemetry, cross-zone | Network |
-| App/dependency chậm | Request vào app, DB spans dài | DB/server-side metrics, pool, I/O | App/Data |
+| Wrong DNS CNAME | Resolvers return alias outside expected backend | Check authoritative, change logs, multiple resolvers | DNS |
+| DNSSEC error | Validating resolvers SERVFAIL, non-validating return answers | Inspect DS/DNSKEY/delegation per permissions | DNSSEC SME |
+| Broken IPv6 route | `curl -4` OK, `-6` fails from same segment | AAAA, IPv6 listener/route/targets | Network |
+| LB lacks healthy backends | Target health drops before gateway 503s | Backend readiness, health checks, and capacity | LB/Platform |
+| Wrong L7 host/path route | Internal path OK, public path 404/503 | Gateway logs, Host/path, request IDs | Gateway |
+| Wrong Service selector | Ready Pods exist yet EndpointSlice missing | Compare selectors/labels/ports | Platform |
+| AZ B network partitioned | Packet loss and errors concentrated in AZ B | Flow logs, network telemetry, cross-zone | Network |
+| Slow app/dependency | Requests enter app, DB spans long | DB/server metrics, pools, I/O | App/Data |
 
-### 19.3. Giai đoạn C – Chọn phép thử ít rủi ro
+### 19.3. Phase C – Select the Lowest-Risk Test
 
-Ưu tiên **quan sát, logs, metrics, synthetic đã được duyệt và đối chứng giữa cohort**. Nếu cần thay đổi trạng thái, mỗi thay đổi phải nêu:
+Prioritize **observation, logs, metrics, approved synthetics, and cohort comparisons**. If a state change is required, every change must specify:
 
-1. Giả thuyết và bằng chứng cho hành động.
-2. **Blast radius**: hostname, zone, path, target, percentage traffic, tenants.
-3. Người có quyền/approver và **một operator chịu trách nhiệm**.
-4. Phạm vi canary/gradual change nếu hỗ trợ.
-5. Chỉ số trước/sau và **stop condition**.
-6. Phương án rollback/fallback và giới hạn cache/connection.
-7. Rủi ro dữ liệu, security và compliance.
-8. Thời điểm cập nhật IC và stakeholder.
+1. Hypothesis and supporting evidence.
+2. **Blast radius**: hostnames, zones, paths, targets, traffic percentage, tenants.
+3. Approver/authority and **one accountable operator**.
+4. Canary/gradual rollout scope if supported.
+5. Before/after metrics and **stop conditions**.
+6. Rollback/fallback plan plus cache/connection bounds.
+7. Data, security, and compliance risks.
+8. Checkpoint to update IC and stakeholders.
 
-## 20. Chiến lược giảm thiểu: DNS, LB và routing
+## 20. Mitigation Strategies: DNS, LB, and Routing
 
-### 20.1. Ma trận theo failure mode
+### 20.1. Matrix by Failure Mode
 
-| Điều đã xác minh | Phương án cân nhắc | Điều kiện an toàn |
+| Verified Condition | Candidate Options | Safety Preconditions |
 | --- | --- | --- |
-| A/CNAME trỏ sai | Khôi phục bản ghi đúng theo change runbook | Kiểm tra alias/TTL/DNSSEC/views và đích healthy |
-| Một authoritative NS cấu hình sai | Đồng bộ zone/delegation, liên hệ provider | Không gây split authoritative responses; approval DNS |
-| DNSSEC DS/keys sai | Recovery theo DNSSEC/registrar runbook | Chuyên gia DNSSEC, bảo vệ validation, theo dõi cache |
-| Một resolver nội bộ lỗi | Sửa forwarder, resolver capacity hoặc failover nội bộ | Không gửi query private ra public ngoài chính sách |
-| LB target thuộc AZ lỗi | Rút/điều chỉnh weight có kiểm soát | Vùng còn lại đủ capacity, tránh session/data breakage |
-| LB listener/certificate sai | Khôi phục listener/cert/SNI theo change log | Cert hợp lệ, chain, expiry, rollback, audit |
-| Gateway host/path trỏ sai backend | Sửa rule precedence/route | Tránh production→staging/tenant leak, kiểm tra auth/data |
-| Service selector sai | Khôi phục selector/labels theo release contract | Không vô tình đưa canary vào 100% traffic |
-| IPv6 route hỏng | Khắc phục IPv6 path hoặc thay công bố AAAA theo policy | Không giả định mọi client fallback IPv4, DNS cache |
-| NetworkPolicy/firewall deny | Thay rule phạm vi nhỏ nhất | Review security, nguồn–đích–port, test lại |
-| Provider region/AZ suy giảm | Chuyển traffic hoặc kích hoạt DR policy | Headroom, replication, RPO/RTO, thẩm quyền |
-| LB/controller management lỗi | Giữ data plane đang khỏe, dùng fallback đã chuẩn bị | Không thực hiện thay đổi thiếu quan sát |
-| Backend app/dependency lỗi | App/Data runbook, retry control, scale/rollback nếu hợp lệ | Không chỉ sửa DNS/LB khi backend hỏng |
+| A/CNAME points wrong | Restore right record per change runbook | Check alias/TTL/DNSSEC/views and target health |
+| Misconfigured authoritative NS | Sync zone/delegation, contact provider | Avoid split authoritative responses; DNS approval |
+| Wrong DNSSEC DS/keys | Recover per DNSSEC/registrar runbook | DNSSEC specialist, protect validation, watch caches |
+| Internal resolver failing | Fix forwarders, resolver capacity, or internal failover | Never leak private queries publicly against policy |
+| LB targets in failed AZ | Drain/adjust weights carefully | Surviving zones have capacity; avoid session/data breakage |
+| Wrong LB listener/certificate | Restore listener/cert/SNI per change log | Valid cert, chain, expiry, rollback, audit |
+| Gateway host/path points to wrong backend | Fix rule precedence/route | Prevent production→staging/tenant leaks, check auth/data |
+| Wrong Service selector | Restore selector/labels per release contract | Avoid sending 100% traffic to untested canary |
+| Broken IPv6 path | Fix IPv6 path or adjust AAAA publishing per policy | Do not assume all clients fall back to IPv4; watch DNS cache |
+| NetworkPolicy/firewall deny | Apply narrowest rule change | Security review, source–dest–port check, retest |
+| Provider region/AZ degraded | Shift traffic or activate DR policy | Headroom, replication, RPO/RTO, authority |
+| LB/controller management down | Keep healthy data plane intact, use prepared fallback | Avoid unobservable changes |
+| Backend app/dependency broken | App/Data runbook, retry controls, scale/rollback if valid | Do not just tweak DNS/LB when backends are broken |
 
-### 20.2. Thứ tự ưu tiên thực tế
+### 20.2. Practical Order of Priorities
 
-- **Bảo vệ dữ liệu/tenant/secret** trước tiên nếu route sai gây nguy cơ lộ hoặc ghi dữ liệu nhầm.
-- Giảm lỗi người dùng bằng **đường đã được kiểm chứng** và không tăng quá tải nơi còn khỏe.
-- Không tắt toàn bộ rate limit, TLS validation, DNSSEC, WAF hoặc firewall vì muốn request “đi được”.
-- Tránh đồng thời đổi DNS, LB rule và Service selector nếu không bắt buộc: sẽ khó xác định nguyên nhân cải thiện/xấu đi.
-- Nếu DNS cache giữ record cũ, có thể cần giữ đích cũ phục vụ hoặc phương án network-side fallback theo policy.
-- Nếu target đang phục vụ ghi dữ liệu, cần hiểu session/retry/idempotency và draining trước khi rút.
+- **Protect data/tenants/secrets** first if misrouting risks exposure or wrong-tenant writes.
+- Reduce user errors via **verified paths** without overloading healthy capacity.
+- Never disable rate limits, TLS validation, DNSSEC, WAF, or firewalls globally just to let requests "go through."
+- Avoid changing DNS, LB rules, and Service selectors simultaneously unless forced: attribution becomes impossible.
+- If DNS caches hold old records, keep old targets serving or use network-side fallbacks per policy.
+- If targets handle writes, verify sessions/retries/idempotency and draining before removal.
 
-### 20.3. Failover bằng DNS và failover bằng LB khác nhau
+### 20.3. DNS Failover vs. LB Failover
 
-**DNS failover:** đổi answer/weight/record theo health/traffic policy; chịu ảnh hưởng recursive cache, TTL, client behavior và active connections. Một số client có thể tiếp tục tới đích cũ.
+**DNS failover:** alters answers/weights/records via health/traffic policies; governed by recursive caches, TTLs, client behavior, and active connections. Some clients continue hitting old targets.
 
-**LB target failover:** frontend có thể giữ hostname/IP, thay target hoặc weight phía sau; vẫn chịu ảnh hưởng health check, propagation control→data plane, active connections và capacity.
+**LB target failover:** keeps frontend hostname/IP steady while changing backend targets or weights; still governed by health check intervals, control→data plane sync lag, active connections, and capacity.
 
-Không nói một cách tuyệt đối cách nào “tức thì” hoặc “an toàn hơn”. Phụ thuộc kiến trúc, failure domain, TTL, LB provider, giao thức và dữ liệu.
+Never declare one universally "instant" or "safer." It depends on architecture, failure domain, TTL, LB provider, protocols, and data.
 
-## 21. Capacity và nguy cơ cascade khi chuyển traffic
+## 21. Capacity and Cascade Risk During Traffic Shifts
 
-Giả sử Payment API có ba AZ A/B/C, mỗi AZ chịu tải ổn định **400 request/giây** với latency chấp nhận. Traffic hiện tại **1.000 request/giây**.
+Suppose Payment API spans three AZs A/B/C, each handling **400 requests/second** stably at acceptable latency. Current traffic is **1,000 requests/second**.
 
 ~~~text
-Capacity lý tưởng trước outage = 3 × 400 = 1.200 req/s
-Current traffic                = 1.000 req/s
+Ideal pre-outage capacity = 3 × 400 = 1,200 req/s
+Current traffic           = 1,000 req/s
 
-Nếu AZ B mất:
-Capacity còn (A + C)            = 2 × 400 = 800 req/s
-Capacity thiếu                 = 1.000 - 800 = 200 req/s
-Mức thiếu theo lưu lượng        = 200 / 1.000 = 20%
+If AZ B is lost:
+Remaining capacity (A+C)  = 2 × 400 = 800 req/s
+Capacity shortfall        = 1,000 - 800 = 200 req/s
+Shortfall share of load   = 200 / 1,000 = 20%
 ~~~
 
-**Không chuyển toàn bộ 1.000 req/s sang A+C một cách mù quáng** nếu chỉ chịu ổn định được 800 req/s. Cần mở rộng capacity có kiểm soát, giảm tải không cốt lõi, backpressure, retry budget hoặc degraded mode theo policy.
+**Do not blindly shift all 1,000 req/s onto A+C** when they stably hold only 800 req/s. Scale capacity carefully, shed non-core load, or apply backpressure, retry budgets, or policy-approved degraded mode.
 
-### 21.1. Tác động thứ cấp
+### 21.1. Secondary Effects
 
-- Retry khi gateway timeout tăng tải lên backend và DB.
-- LB đổi target khiến cache cold start, session affinity thay đổi.
-- DNS cutover làm nhiều client reconnect đồng thời.
-- Connection pool, NAT/SNAT port, TLS handshakes hoặc DB connections bị bão hòa.
-- Autoscaler chậm vì thiếu quota, IP, image pull hoặc cloud API đang lỗi.
-- Zone lành thiếu replica theo topology hoặc volume locality.
-- Queue job retry có thể phát sinh giao dịch trùng nếu thao tác không idempotent.
+- Retries on gateway timeouts amplify backend and DB load.
+- LB target rotation causes cache cold starts and broken session affinity.
+- DNS cutovers trigger simultaneous client reconnect storms.
+- Connection pools, NAT/SNAT ports, TLS handshakes, or DB connections saturate.
+- Autoscalers lag due to missing quotas, IPs, image pulls, or broken cloud APIs.
+- Healthy zones lack replicas per topology or volume locality.
+- Retried queue jobs can duplicate non-idempotent transactions.
 
-### 21.2. Guardrail cho traffic shift
+### 21.2. Traffic-Shift Guardrails
 
-- **Error rate/latency SLI** theo từng cohort và toàn dịch vụ.
-- **Healthy target count**, capacity headroom của vùng còn lại.
-- **Connection/saturation/retry rate** và DB downstream.
-- **Transaction correctness**, queue/backlog và data reconciliation.
-- **TLS errors** hoặc client IPv6/ISP riêng sau thay đổi.
-- **Rollback condition**, mốc dừng và operator.
-- **Critical alerting** còn hoạt động, không bị silence do incident.
+- **Error rate/latency SLIs** per cohort and service-wide.
+- **Healthy target counts** and surviving-zone capacity headroom.
+- **Connection/saturation/retry rates** and downstream DB metrics.
+- **Transaction correctness**, queues/backlog, and data reconciliation.
+- **TLS errors** or IPv6/ISP-specific failures post-change.
+- **Rollback conditions**, stop thresholds, and operator.
+- **Critical alerting** remains active, never silenced during the incident.
 
-## 22. Case study tích hợp: DNS đổi đúng, nhưng checkout vẫn lỗi
+## 22. Integrated Case Study: DNS Updated Right Yet Checkout Still Fails
 
-**Tình huống giả định:** Checkout API dùng `checkout.example.com` trỏ CNAME tới frontend của LB production. Nền tảng triển khai đa AZ và có DNS provider riêng. Đội vừa thay đổi LB backend target group, đồng thời chuẩn bị chuyển DNS có kiểm soát sang frontend mới. Trong giờ cao điểm, nhiều khách hàng báo checkout 503/timeout.
+**Hypothetical scenario:** Checkout API uses `checkout.example.com` CNAMEd to a production LB frontend. The platform runs multi-AZ with a separate DNS provider. The team updated the LB backend target group while preparing a controlled DNS cutover to a new frontend. During peak hours, many customers report checkout 503s/timeouts.
 
-### 22.1. Timeline minh họa
+### 22.1. Illustrative Timeline
 
-| Thời điểm ICT | Quan sát | Quyết định/giả thuyết |
+| Time ICT | Observations | Decisions/Hypotheses |
 | --- | --- | --- |
-| **09:00** | Change DNS/LB đã được phê duyệt, synthetic baseline khỏe | Ghi bản ghi, TTL, LB targets, SLI trước |
-| **09:04** | CNAME authoritative đổi sang frontend mới | Không suy rằng mọi resolver đã đổi |
-| **09:07** | Một số resolver trả CNAME cũ, một số trả mới | Phân đoạn cache/resolver, ghi TTL/RCODE |
-| **09:10** | Checkout success giảm ở một số ISP, HTTP 503 tăng | Primary ACK, service owner đo customer impact |
-| **09:12** | Client đến frontend mới có TCP/TLS thành công | DNS/TLS tới frontend không phải lỗi duy nhất |
-| **09:14** | LB mới báo ít healthy targets ở AZ B | Điều tra health check, target registration, zone |
-| **09:17** | Gateway rule mới route `/checkout` sang backend `canary` chưa Ready | Nghi vấn host/path/target group configuration |
-| **09:20** | IC mở incident, chia DNS/LB/Platform/App/Data | Ngăn nhiều đội tự đổi cấu hình song song |
-| **09:24** | Đội xác minh backend stable cũ vẫn đủ headroom có giới hạn | Cân nhắc rollback route/weight có canary và giám sát |
-| **09:30** | Traffic một phần được chuyển lại backend stable theo phương án duyệt | Theo dõi cache và cả frontend cũ/mới |
-| **09:37** | 503 giảm nhưng queue retry tăng | Ghi mitigated, Data owner đối soát |
-| **10:05** | Synthetic đa ISP/IPv4–IPv6 tốt hơn, DNS vẫn còn một phần cached answer cũ | Chưa decommission frontend cũ |
-| **10:30** | Transaction, backlog và capacity đạt tiêu chí giả định | IC cân nhắc recovered theo policy |
-| **Ca kế tiếp** | Kế hoạch failback/cleanup LB rules, DNS TTL và verification | Handover có ACK, owner và mốc |
+| **09:00** | Approved DNS/LB change; baseline synthetics healthy | Record prior records, TTLs, LB targets, SLIs |
+| **09:04** | Authoritative CNAME switches to new frontend | Do not assume all resolvers updated |
+| **09:07** | Some resolvers return old CNAME, others new | Segment caches/resolvers, record TTL/RCODE |
+| **09:10** | Checkout success drops for some ISPs, HTTP 503 rises | Primary ACKs, service owner measures customer impact |
+| **09:12** | Clients hitting new frontend succeed on TCP/TLS | DNS/TLS to frontend is not the sole issue |
+| **09:14** | New LB reports few healthy targets in AZ B | Inspect health checks, target registration, zones |
+| **09:17** | New gateway rule routes `/checkout` to unready `canary` backend | Suspect host/path/target-group config |
+| **09:20** | IC opens incident, splits DNS/LB/Platform/App/Data | Prevent multiple teams editing configs concurrently |
+| **09:24** | Team verifies old stable backend retains limited headroom | Consider canary/monitored route/weight rollback |
+| **09:30** | Partial traffic shifted back to stable backend per approval | Monitor caches plus both old/new frontends |
+| **09:37** | 503s drop while retry queue rises | Mark mitigated; Data owner reconciles |
+| **10:05** | Multi-ISP/IPv4–IPv6 synthetics improve; some DNS caches still stale | Do not decommission old frontend yet |
+| **10:30** | Transactions, backlog, and capacity meet hypothetical criteria | IC considers recovery per policy |
+| **Next shift** | Plan failback/cleanup of LB rules, DNS TTL, and verification | Handover with ACK, owners, and checkpoints |
 
-Tình huống và thời điểm là **hư cấu để đào tạo**, không mô tả SLA hay một sự cố thực.
+The scenario and timestamps are **fictional for training**, representing no real SLA or incident.
 
-### 22.2. Vì sao “dig thấy IP mới” chưa đủ?
+### 22.2. Why Is "`dig` Shows New IP" Not Enough?
 
-Một máy quản trị hỏi một resolver chỉ chứng minh **resolver đó đang trả answer trong thời điểm đo**. Một số khách hàng vẫn dùng CNAME cũ do TTL, DNS cache, split view hoặc kết nối đang mở. Cần quan sát:
+An admin laptop querying one resolver only proves **that resolver returned that answer right then**. Some customers stay on the old CNAME due to TTLs, DNS caches, split views, or persistent open connections. Observe:
 
-- Vantage points từ nhiều resolver/client segment.
-- LB traffic tới cả frontend cũ và mới.
-- CNAME/A/AAAA theo từng view.
-- Gateway routes và target health trên frontend mới.
-- User-facing SLI, không chỉ `dig` output.
+- Vantage points across multiple resolvers/client segments.
+- LB traffic hitting both old and new frontends.
+- CNAME/A/AAAA per view.
+- Gateway routes and target health on the new frontend.
+- User-facing SLIs, not merely `dig` output.
 
-### 22.3. Vì sao “LB mới healthy một vài target” chưa đủ?
+### 22.3. Why Is "New LB Has a Few Healthy Targets" Not Enough?
 
-Nếu route `/checkout` chọn nhầm canary và một vài Pod canary Ready nhưng chưa đủ capacity, LB có thể có target healthy mà API vẫn trả 503. Cần so sánh Host/path rule, Service selector, EndpointSlice, version và SLI theo route.
+If `/checkout` routes to canary and only a few canary Pods are Ready without sufficient capacity, the LB shows healthy targets yet the API still returns 503s. Compare Host/path rules, Service selectors, EndpointSlices, versions, and per-route SLIs.
 
-### 22.4. Nếu buộc phải rollback?
+### 22.4. What If Rollback Is Unavoidable?
 
-**Rollback DNS** cũng chịu TTL/cache và không tự cắt kết nối tới frontend mới. Có thể an toàn hơn nếu **khôi phục route/target group tại frontend mới** để cả client cũ và mới cùng được phục vụ, nhưng chỉ khi mạng, capacity, quyền và architecture cho phép. IC và owner phải chọn phương án có blast radius thấp nhất, có dữ liệu trước/sau và rollback.
+**DNS rollback** also faces TTL/caching and cannot drop active connections to the new frontend. It may be safer to **restore routes/target groups on the new frontend** so both old and new clients are served cleanly—only if networking, capacity, permissions, and architecture permit. The IC and owners pick the lowest-blast-radius path with before/after telemetry and rollback.
 
-### 22.5. Rủi ro dữ liệu sau mitigation
+### 22.5. Post-Mitigation Data Risk
 
-Checkout request timeout có thể đã được commit. Khi client retry qua frontend mới/stable, hệ thống phải xử lý **idempotency key, session consistency, transaction status và queue backlog**. Không tuyên bố “khôi phục 100%” vì HTTP 503 giảm trong vài phút nếu dữ liệu chưa xác minh.
+Timed-out checkout requests may have committed. When clients retry through the new or stable frontend, systems must reconcile **idempotency keys, session consistency, transaction states, and queue backlogs**. Never declare "100% recovered" simply because HTTP 503s dropped for a few minutes if data remains unverified.
 
-## 23. Case study bổ sung theo failure mode
+## 23. Additional Failure-Mode Case Studies
 
-### 23.1. DNSSEC SERVFAIL chỉ ở một nhóm resolver
+### 23.1. DNSSEC SERVFAIL on Only a Subset of Resolvers
 
-**Dữ liệu:** Sau chuyển authoritative DNS, validating resolvers trả SERVFAIL; nonvalidating resolver vẫn có A. Kết quả khác biệt sau thay NS/DS.
+**Facts:** After migrating authoritative DNS, validating resolvers return SERVFAIL while non-validating resolvers still return A records. Divergence began after editing NS/DS.
 
-**Phân biệt:** Kiểm tra delegation ở parent, DS/DNSKEY/RRSIG và zone signing theo quyền. Không chỉ sửa A record hoặc restart ứng dụng.
+**Discrimination:** Inspect parent delegation, DS/DNSKEY/RRSIG, and zone signing per permissions. Do not just tweak A records or restart apps.
 
-**Giảm thiểu:** DNSSEC/registrar SME thực hiện quy trình sửa key/DS/delegation có phê duyệt, theo dõi cả authoritative và recursive caching. Không hướng dẫn người dùng tắt DNSSEC validation đại trà.
+**Mitigation:** DNSSEC/registrar SME follows approved key/DS/delegation repair runbooks while monitoring both authoritative and recursive caches. Never instruct users broadly to disable DNSSEC validation.
 
-### 23.2. AAAA sai, IPv4 vẫn tốt
+### 23.2. Wrong AAAA While IPv4 Stays Healthy
 
-**Dữ liệu:** Client IPv4 thành công; client dùng IPv6 timeout ở cùng hostname. DNS trả A đúng nhưng AAAA trỏ địa chỉ không có listener/route phù hợp.
+**Facts:** IPv4 clients succeed; IPv6 clients time out on the same hostname. DNS returns a valid A record while AAAA points to an IP without an active listener/route.
 
-**Phân biệt:** `dig A` và `AAAA`, `curl -4`/`-6` từ các vantage points, IPv6 LB listener/cert/routing.
+**Discrimination:** `dig A` and `AAAA`, `curl -4`/`-6` from vantage points, IPv6 LB listener/cert/routing.
 
-**Giảm thiểu:** Khôi phục IPv6 path hoặc xử lý AAAA theo change policy, xét cache và client behavior; không giả định tự động fallback sẽ cứu tất cả user.
+**Mitigation:** Restore the IPv6 path or adjust AAAA publishing per change policy, accounting for caching and client behavior; never assume Happy Eyeballs fallback saves every user.
 
-### 23.3. Gateway trả 404 sau cập nhật path rule
+### 23.3. Gateway Returns 404 After Path Rule Update
 
-**Dữ liệu:** Backend trực tiếp trả 200 cho endpoint kiểm tra, gateway trả 404 cho hostname mới; chỉ `/v2/payments` lỗi.
+**Facts:** Direct backend returns 200 on test endpoint, gateway returns 404 on new hostname; only `/v2/payments` fails.
 
-**Phân biệt:** Request ID và gateway logs cho thấy route precedence hoặc rewrite sai. DNS/TCP/TLS tới gateway đều thành công.
+**Discrimination:** Request IDs and gateway logs reveal wrong route precedence or rewrite. DNS/TCP/TLS to gateway all succeed.
 
-**Giảm thiểu:** Sửa host/path rule theo quyền và canary, không thay toàn bộ DNS hay restart cluster.
+**Mitigation:** Fix host/path rules with authorization and canary rollout; do not alter global DNS or restart the cluster.
 
-### 23.4. LB healthy target nhưng sai tenant
+### 23.4. LB Has Healthy Targets Yet Wrong Tenant
 
-**Dữ liệu:** Gateway rule theo header/host gửi production request tới backend tenant khác, phản hồi HTTP 200 nhưng dữ liệu sai.
+**Facts:** Header/host gateway rule sends production requests to another tenant's backend, returning HTTP 200 with wrong data.
 
-**Phân biệt:** Trace, route match, tenant identity và data-level authorization.
+**Discrimination:** Traces, route matches, tenant identity, and data-level authorization.
 
-**Giảm thiểu:** Ưu tiên cô lập đường sai, gọi Security/Data owner, bảo vệ bằng chứng và xem nghĩa vụ thông báo. **HTTP 200 không đồng nghĩa sự cố đã khôi phục.**
+**Mitigation:** Immediately isolate the bad route, engage Security/Data owners, preserve evidence, and assess notification obligations. **HTTP 200 does not mean the incident is resolved.**
 
-### 23.5. DNS và LB đều khỏe nhưng network route bất đối xứng
+### 23.5. Both DNS and LB Healthy Yet Asymmetric Network Routing
 
-**Dữ liệu:** DNS trả IP đúng, LB listener hoạt động, một subnet có TCP timeout; flow logs cho thấy request đi được nhưng response không về đúng đường/thiết bị stateful.
+**Facts:** DNS returns right IP, LB listener is active, one subnet suffers TCP timeouts; flow logs show requests arriving yet replies miss the stateful device/return path.
 
-**Phân biệt:** Route tables, NAT, firewall state, source/destination và vantage points. Không kết luận application lỗi khi request chưa vào app.
+**Discrimination:** Route tables, NAT, firewall state, source/destination pairs, and vantage points. Do not blame the app when requests never enter the app.
 
-**Giảm thiểu:** Network SME xem lại route/peering/firewall có phạm vi nhỏ, quan sát TCP flows và rollback; không mở firewall toàn bộ.
+**Mitigation:** Network SME narrows route/peering/firewall fixes, monitors TCP flows, and prepares rollback; never open firewalls globally.
 
-## 24. Truyền thông khi nguyên nhân chưa rõ
+## 24. Communicating When Root Cause Is Unclear
 
-### 24.1. Mẫu cập nhật stakeholder
+### 24.1. Stakeholder Update Template
 
-> **[INC-EXAMPLE-510 | Checkout API | 09:22 ICT]** Chúng tôi đang xử lý tỷ lệ giao dịch checkout thất bại tăng ở một số nhóm khách hàng. Đã xác minh đường DNS và gateway trả kết quả khác nhau theo một số điểm truy cập; đồng thời một nhóm LB backend không đủ healthy capacity. Đội đang xác minh mối liên hệ giữa thay đổi DNS/LB và route ứng dụng, chưa kết luận nguyên nhân cuối cùng. IC đã giao DNS, Network/Platform và Application triển khai phép kiểm tra, Data team theo dõi các giao dịch timeout và retry. Cập nhật tiếp theo theo mốc đã công bố.
+> **[INC-EXAMPLE-510 | Checkout API | 09:22 ICT]** We are investigating elevated checkout transaction failures for a subset of customers. We verified DNS and gateway paths return divergent outcomes across access points, while one LB backend pool lacks healthy capacity. The team is verifying links between DNS/LB changes and app routing; final root cause is unconfirmed. IC has assigned DNS, Network/Platform, and Application teams to run discriminating checks, while Data team tracks timed-out transactions and retries. Next update per announced schedule.
 
-### 24.2. Mẫu báo provider
+### 24.2. Provider Support Notice Template
 
-> **[Platform/DNS/LB support]** Incident INC-EXAMPLE-510: một phần recursive resolvers trả DNS answer khác nhau, trong khi LB frontend mới ghi nhận lỗi backend cho path `/checkout`. Đã đính kèm mốc thời gian với UTC offset, RCODE/TTL, request IDs và target health qua kênh bảo mật. Đề nghị hỗ trợ xác minh scope DNS propagation/provider, trạng thái listener/targets và các thay đổi control plane. Chúng tôi đang giữ phương án giảm thiểu an toàn trong hệ thống của mình.
+> **[Platform/DNS/LB support]** Incident INC-EXAMPLE-510: a subset of recursive resolvers return divergent DNS answers while the new LB frontend logs backend errors on `/checkout`. Attached UTC-offset timestamps, RCODE/TTL, request IDs, and target health via secure channel. Requesting assistance confirming DNS propagation/provider scope, listener/target states, and recent control-plane changes. We are maintaining safe mitigations on our side.
 
-Không đưa secret, token, dữ liệu khách hàng hay thông tin nội bộ nhạy cảm vào support ticket không được phép.
+Never place secrets, tokens, customer data, or sensitive internal details in unauthorized support tickets.
 
-### 24.3. Nói rõ mức chắc chắn
+### 24.3. Explicitly Stating Certainty Levels
 
-- **Đã quan sát:** “DNS resolver X trả A trong lúc Y trả AAAA khác”.
-- **Có bằng chứng mạnh:** “Lỗi chỉ trên đường IPv6 từ những điểm đo này”.
-- **Đang kiểm tra:** “Có thể do listener IPv6 hoặc route theo AZ”.
-- **Chưa xác minh:** “DNS change có phải nguyên nhân duy nhất không”.
-- **Đã loại trừ trong phạm vi:** “TLS handshake thành công với IP kiểm thử từ location A”.
+- **Observed:** "DNS resolver X returns A while Y returns a different AAAA."
+- **Strong evidence:** "Errors appear only on the IPv6 path from these measurement points."
+- **Investigating:** "Possibly an IPv6 listener or per-AZ route issue."
+- **Unverified:** "Whether the DNS change is the sole cause."
+- **Ruled out within scope:** "TLS handshake succeeded against the test IP from location A."
 
-Không hứa ETA khôi phục khi thiếu bằng chứng; công bố **thời điểm cập nhật tiếp theo** và rủi ro khách hàng bằng ngôn ngữ dễ hiểu.
+Never promise recovery ETAs without evidence; publish **the next update timestamp** and customer risk in plain language.
 
-## 25. Runbook Markdown có thể sao chép và điều chỉnh
+## 25. Copyable and Adaptable Markdown Runbook
 
 ~~~markdown
 # DNS / LB / Routing incident runbook — <service/environment>
 
-## 1. Tiếp nhận và impact
+## 1. Intake and Impact
 - Alert/Incident ID, severity, timestamp/offset:
 - Service, hostname, protocol, port, endpoint:
-- User journey, success rate, latency, client segments:
-- IC, technical lead, primary/backup, communication channel:
-- Rủi ro dữ liệu, giao dịch timeout, retry/backlog:
+- User journeys, success rate, latency, client segments:
+- IC, technical lead, primary/backup, communication channels:
+- Data risks, timed-out transactions, retries/backlog:
 
-## 2. DNS snapshot
+## 2. DNS Snapshot
 - Public/private zone, registrar/authoritative provider:
-- Record types: A/AAAA/CNAME/NS/DS, answer và TTL:
+- Record types: A/AAAA/CNAME/NS/DS, answers, and TTLs:
 - RCODE (NOERROR/NXDOMAIN/SERVFAIL/REFUSED/timeout):
-- Recursive resolver + location/vantage point:
-- DNSSEC/negative cache/split-horizon nếu liên quan:
-- Recent changes, người phê duyệt, rollback plan:
+- Recursive resolvers + locations/vantage points:
+- DNSSEC/negative cache/split-horizon if relevant:
+- Recent changes, approvers, rollback plan:
 
-## 3. Network và TLS
+## 3. Network and TLS
 - Destination IP, source network/AZ/client type:
-- TCP connect/refused/timeout và route/firewall:
+- TCP connect/refused/timeout and routes/firewalls:
 - TLS SNI/certificate/termination/expiry:
-- IPv4 vs IPv6, NAT/conntrack/IP path:
-- Quan sát độc lập và hạn chế dữ liệu:
+- IPv4 vs IPv6, NAT/conntrack/IP paths:
+- Independent observations and data limits:
 
-## 4. Load balancer
+## 4. Load Balancer
 - Frontend/listener/target group, region/AZ:
-- Health check rules và healthy/unhealthy targets:
-- LB-generated status, upstream status và request IDs:
-- Target port, draining, stickiness, current connections:
-- Capacity vùng còn lại, traffic weights, quota:
+- Health check rules and healthy/unhealthy targets:
+- LB-generated status, upstream status, and request IDs:
+- Target ports, draining, stickiness, active connections:
+- Surviving zone capacity, traffic weights, quotas:
 
 ## 5. Gateway/Ingress/Service
 - Host/path/priority/rewrites, API version:
 - Ingress/Gateway controller reconciliation:
 - Service selector, Pod labels, ports/targetPort:
-- EndpointSlice addresses/conditions/zone:
+- EndpointSlice addresses/conditions/zones:
 - App logs, distributed traces, downstream data:
 
-## 6. Giả thuyết và quyết định
-| H | Giả thuyết | Bằng chứng | Phép phân biệt | Owner | Kết quả |
+## 6. Hypotheses and Decisions
+| H | Hypothesis | Evidence | Discriminating Test | Owner | Result |
 | - | - | - | - | - | - |
 | H1 | ... | ... | ... | ... | ... |
 
-- Phương án được chọn, expected result:
-- Authority/approver và một operator cho từng change:
-- Blast radius, canary, stop condition, rollback:
-- Session/TTL/cache và data correctness guardrail:
+- Selected option, expected result:
+- Authority/approver and one operator per change:
+- Blast radius, canary, stop conditions, rollback:
+- Session/TTL/cache and data-correctness guardrails:
 
-## 7. Kiểm chứng phục hồi
-- User SLI, synthetic đa resolver/ISP/IPv4–IPv6:
-- DNS RCODE/answer/TTL, traffic tới old/new targets:
-- LB/gateway route, target health và backend capacity:
-- TLS, app/business transaction, database/queue/backlog:
-- Quan sát đủ lâu theo policy, owner recovery:
-- Open work/failback, mốc cập nhật và handover ACK:
+## 7. Recovery Verification
+- User SLIs, multi-resolver/ISP/IPv4–IPv6 synthetics:
+- DNS RCODE/answers/TTL, traffic to old/new targets:
+- LB/gateway routes, target health, and backend capacity:
+- TLS, app/business transactions, DB/queues/backlog:
+- Sufficient observation window per policy, recovery owner:
+- Open work/failback, update checkpoints, and handover ACK:
 
-## 8. Sau sự cố
-- Timeline, dữ kiện chắc chắn/giả thuyết sai:
-- Root/contributing factors, no-blame postmortem:
-- Record/config review, IaC tests, canary và drills:
-- Owner, deadline, evidence retest:
+## 8. Post-Incident
+- Timeline, verified facts/disproved hypotheses:
+- Root/contributing factors, blameless postmortem:
+- Record/config reviews, IaC tests, canaries, and drills:
+- Owners, deadlines, retest evidence:
 ~~~
 
-Mẫu dùng placeholder cho công cụ và địa chỉ; không chứa bí mật. Team phải gắn URL dashboard/runbook thực trong kho được phép và điều chỉnh theo nhà cung cấp.
+This template uses placeholders for tools and addresses and contains no secrets. Teams should attach authorized dashboard/runbook URLs and adapt to their providers.
 
-## 26. Pseudo-policy cho guardrail và diễn tập
+## 26. Pseudo-Policy for Guardrails and Drills
 
 ~~~yaml
-# PSEUDO-POLICY — chỉ phục vụ học tập, không triển khai trực tiếp.
+# PSEUDO-POLICY — for learning only, do not deploy directly.
 service_id: checkout-api-production
 module: DEVOPS_INCIDENT_MANAGEMENT
 chapter: su_co_nen_tang
@@ -1029,263 +1029,261 @@ recovery:
   postmortem_and_drill_retest: true
 ~~~
 
-## 27. Ma trận diễn tập DNS, LB và định tuyến sai
+## 27. DNS, LB, and Misrouting Drill Matrix
 
-Các bài thử phải diễn ra trong **tabletop, sandbox, staging hoặc môi trường production có phê duyệt rõ ràng**, giới hạn blast radius và phương án dừng. Tránh gây DNS outage thật để thử sự sẵn sàng, đặc biệt với public domains.
+Tests must take place in **tabletop, sandbox, staging, or explicitly approved production environments** with bounded blast radius and stop controls. Never induce real DNS outages to test readiness, especially on public domains.
 
-| ID | Tình huống | Điều kiện đạt |
+| ID | Scenario | Pass Criteria |
 | --- | --- | --- |
-| **DL01** | CNAME trỏ frontend cũ | So sánh authoritative, recursive TTL và traffic old/new |
-| **DL02** | NXDOMAIN do record chưa tạo | Nhận ra negative caching và điều kiện cập nhật |
-| **DL03** | NOERROR nhưng không có A/AAAA | Không nhầm NODATA với NXDOMAIN |
-| **DL04** | SERVFAIL ở validating resolver sau đổi NS | Kiểm tra DNSSEC chain/DS và escalation |
-| **DL05** | Một NS authoritative trả answer khác | Phát hiện inconsistency, không kết luận từ một resolver |
-| **DL06** | Internal DNS trả private IP, public trả public IP | Phân biệt split-horizon đúng/sai theo design |
-| **DL07** | IPv4 khỏe, IPv6/AAAA sai | Tách record type và path qua `curl -4/-6` |
-| **DL08** | Cache TTL còn sau rollback | Không hứa propagation tức thì; giữ old target |
-| **DL09** | Một client giữ kết nối HTTP2 sau DNS change | Phân biệt DNS cache và active connection |
-| **DL10** | Resolver nội bộ bị quá tải | Có fallback/scope policy, không lộ private query |
-| **DL11** | DNS UDP thành công nhưng TCP/53 bị chặn | Nhận diện vấn đề DNS response/transport có điều kiện |
-| **DL12** | DNS name resolve nhưng TCP timeout | Điều tra listener/route/firewall thay vì sửa record |
-| **DL13** | TCP thành công, TLS cert mismatch | Kiểm tra SNI/SAN/chain/termination |
-| **DL14** | TLS passthrough tới backend sai | Nhận diện SNI/backend certificate và LB mode |
-| **DL15** | LB target không healthy sau deploy | So health probe, readiness, port và zone |
-| **DL16** | LB healthy nhưng checkout transaction lỗi | Synthetic/data check chặn kết luận recovered |
-| **DL17** | LB 503 do target group rỗng | Xác định gateway-generated 503, không quy bug app |
-| **DL18** | App chủ động trả 503 | Request ID chứng minh đã vào handler |
-| **DL19** | LB 504 vì backend DB chậm | Trace/DB metrics, không tăng timeout mù |
-| **DL20** | LB/ingress path rewrite sai | Xác định host/path/precedence bằng log |
-| **DL21** | Service selector lệch Pod labels | EndpointSlice chứng minh thiếu backend đúng |
-| **DL22** | Service targetPort sai | So port/protocol và Pod listen |
-| **DL23** | Gateway API chưa cài | Không nhầm `resource not found` với outage |
-| **DL24** | NetworkPolicy chỉ deny một namespace | Đọc source/destination/port, sửa scope nhỏ |
-| **DL25** | Route bất đối xứng qua stateful firewall | Network SME phân biệt traffic đi/về |
-| **DL26** | NAT/SNAT cạn ephemeral ports | Phát hiện connection exhaustion thay vì DNS failure |
-| **DL27** | AZ B LB targets lỗi nhưng AZ A/C đủ capacity | Traffic shift có canary, SLI guardrail |
-| **DL28** | AZ còn lại thiếu 20% capacity | Không chuyển mù toàn bộ traffic, có backpressure |
-| **DL29** | Health probe quá nông | End-to-end health/SLI và data correctness bộc lộ lỗi |
-| **DL30** | Target draining với gRPC/WebSocket dài | Không cắt session/ghi dữ liệu tùy tiện |
-| **DL31** | DNS failover trỏ region chưa đủ data replication | RPO/RTO và authority escalation ngăn failover sai |
-| **DL32** | Public LB route vào staging/tenant khác | Bảo mật và dữ liệu được xử lý như critical impact |
-| **DL33** | DNS provider management API lỗi, data plane khỏe | Bảo toàn cấu hình và giám sát độc lập |
-| **DL34** | SLI một ISP lỗi, synthetic nội bộ khỏe | Phân đoạn vantage point và resolver |
-| **DL35** | Alert paging phụ thuộc DNS đang lỗi | Dùng kênh emergency độc lập và no-ACK |
-| **DL36** | Hai incident xảy ra cùng lúc khi IC bận | Backup nhận alert critical mới, phân vai rõ |
-| **DL37** | DNS và LB change xảy ra đồng thời | Có timeline và evidence phân biệt, tránh thay tiếp vô tổ chức |
-| **DL38** | HTTP success trở lại nhưng queue chưa đối soát | Ghi mitigated, chưa recovered thiếu data owner |
-| **DL39** | DNS revert nhưng client còn dùng IP cũ | Đánh giá TTL/cache/old target, không kết luận sai |
-| **DL40** | Handover xuyên ca khi DNS chưa ổn định | Có read-back, owner cho old/new targets và mốc review |
-| **DL41** | WAF/gateway tạo 429 khác LB 503 | Xác định nơi phát status, không tắt bảo vệ mù |
-| **DL42** | Cert renewal sai chain giữa giờ cao điểm | TLS test và rollback cert theo quyền |
-| **DL43** | Health check rule thay đổi gây flapping | Tìm threshold và false positives trước tuning |
-| **DL44** | Region mới bị mất quota/IP trong failover | Capacity/quota check chặn chuyển tải thiếu |
-| **DL45** | Synthetic kiểm thử bằng HEAD bị lỗi, GET khỏe | Phân biệt method semantics và test design |
+| **DL01** | CNAME points to old frontend | Compare authoritative, recursive TTLs, and old/new traffic |
+| **DL02** | NXDOMAIN before record creation | Recognize negative caching and update conditions |
+| **DL03** | NOERROR with empty A/AAAA | Do not confuse NODATA with NXDOMAIN |
+| **DL04** | SERVFAIL on validating resolvers after NS edit | Inspect DNSSEC chain/DS and escalate |
+| **DL05** | One authoritative NS returns different answer | Spot inconsistency without concluding from one resolver |
+| **DL06** | Internal DNS returns private IP, public returns public IP | Separate valid vs invalid split-horizon by design |
+| **DL07** | IPv4 healthy, IPv6/AAAA broken | Separate record types and paths via `curl -4/-6` |
+| **DL08** | Cache TTL lingers post-rollback | Do not promise instant propagation; retain old targets |
+| **DL09** | Client keeps HTTP2 connection open after DNS change | Distinguish DNS caches from active connections |
+| **DL10** | Internal resolver overloaded | Apply fallback/scope policy without leaking private queries |
+| **DL11** | DNS UDP succeeds yet TCP/53 blocked | Identify conditional DNS response/transport issue |
+| **DL12** | DNS resolves yet TCP times out | Investigate listeners/routes/firewalls instead of editing records |
+| **DL13** | TCP succeeds, TLS cert mismatch | Check SNI/SAN/chain/termination |
+| **DL14** | TLS passthrough hits wrong backend | Identify SNI/backend cert and LB mode |
+| **DL15** | LB target unhealthy post-deploy | Compare health probes, readiness, ports, and zones |
+| **DL16** | LB healthy yet checkout transactions fail | Synthetics/data checks block premature recovery |
+| **DL17** | LB 503 due to empty target group | Identify gateway-generated 503, not app bug |
+| **DL18** | App explicitly returns 503 | Request ID proves traffic entered handler |
+| **DL19** | LB 504 due to slow backend DB | Traces/DB metrics inspected; avoid blind timeout increases |
+| **DL20** | LB/ingress path rewrite wrong | Pinpoint host/path/precedence via logs |
+| **DL21** | Service selector mismatches Pod labels | EndpointSlice proves missing valid backends |
+| **DL22** | Wrong Service `targetPort` | Compare ports/protocols and Pod listeners |
+| **DL23** | Gateway API not installed | Do not mistake `resource not found` for an outage |
+| **DL24** | NetworkPolicy denies only one namespace | Read source/destination/port, apply narrow fix |
+| **DL25** | Asymmetric route across stateful firewall | Network SME separates forward/return paths |
+| **DL26** | NAT/SNAT exhausts ephemeral ports | Detect connection exhaustion rather than DNS failure |
+| **DL27** | AZ B LB targets fail while A/C have capacity | Canary traffic shift with SLI guardrails |
+| **DL28** | Surviving AZs short 20% capacity | Avoid blind full shift; apply backpressure |
+| **DL29** | Health probe too shallow | End-to-end health/SLIs and data checks reveal failure |
+| **DL30** | Draining targets with long gRPC/WebSockets | Avoid abruptly severing sessions/writes |
+| **DL31** | DNS failover points to region lagging on data replication | RPO/RTO and authority escalation stop unsafe failover |
+| **DL32** | Public LB routes to staging/wrong tenant | Treated as critical security/data incident |
+| **DL33** | DNS provider management API down, data plane healthy | Preserve config and monitor independently |
+| **DL34** | One ISP's SLIs fail, internal synthetics healthy | Segment vantage points and resolvers |
+| **DL35** | Alert paging relies on broken DNS | Use independent emergency channels and no-ACK |
+| **DL36** | Two concurrent incidents while IC busy | Backup catches new critical alert, clear role split |
+| **DL37** | DNS and LB edits overlap | Timeline/evidence separates effects, halting chaotic further edits |
+| **DL38** | HTTP success returns while queue awaits reconciliation | Mark mitigated only; recovery needs data owner |
+| **DL39** | DNS reverted yet clients still hit old IP | Account for TTL/caches/old targets without misdiagnosing |
+| **DL40** | Shift handover while DNS remains unstable | Read-back, owners for old/new targets, and review checkpoint |
+| **DL41** | WAF/gateway 429 vs LB 503 | Pinpoint emitter without blindly disabling protection |
+| **DL42** | Cert renewal breaks chain during peak | TLS test and authorized cert rollback |
+| **DL43** | Health check rule change causes flapping | Identify thresholds and false positives before tuning |
+| **DL44** | New region hits quota/IP cap during failover | Capacity/quota checks block blind traffic shift |
+| **DL45** | Synthetic HEAD check fails while GET succeeds | Distinguish HTTP method semantics and test design |
 
-### 27.1. Bằng chứng bắt buộc khi đánh giá diễn tập
+### 27.1. Mandatory Evidence When Assessing Drills
 
-- Kịch bản, service, môi trường, **quyền và phạm vi**.
-- DNS RCODE/answer/TTL, loại record, authoritative/recursive, resolver và vantage.
-- TCP/TLS/HTTP results, Host/path, request ID, IPv4/IPv6.
-- LB listener, target health, rule/weight, zone, current connections.
-- Service/EndpointSlice/Pod nếu liên quan, user SLI và transaction correctness.
-- Người ACK, IC, technical lead, các SME và decision log.
-- Thao tác thay đổi được phép, operator/approver, guardrail/rollback.
-- PASS/FAIL/BLOCKED với nguyên nhân, người sửa và ngày thử lại.
+- Scenario, service, environment, **permissions, and scope**.
+- DNS RCODE/answers/TTL, record type, authoritative/recursive, resolvers, and vantage points.
+- TCP/TLS/HTTP results, Host/path, request IDs, IPv4/IPv6.
+- LB listeners, target health, rules/weights, zones, active connections.
+- Service/EndpointSlice/Pods if relevant, user SLIs, and transaction correctness.
+- ACK responder, IC, technical lead, SMEs, and decision log.
+- Authorized state changes, operators/approvers, guardrails/rollbacks.
+- PASS/FAIL/BLOCKED with reasons, remediation owner, and retest date.
 
-### 27.2. Nguyên tắc an toàn bài thử
+### 27.2. Drill Safety Principles
 
-Không phát trang khẩn cấp tới người không biết mình tham gia drill; không dùng tài khoản/secret thật trong script; không đổi public NS/DS/route để thử khi chưa có kế hoạch có phê duyệt. Nếu incident thật xuất hiện, **dừng bài thử và ưu tiên phản ứng thật**.
+Never send emergency pages to people unaware they are in a drill; never embed real accounts/secrets in scripts; never alter public NS/DS/routes for tests without an approved plan. If a real incident begins, **abort the drill and prioritize real response**.
 
-## 28. Chỉ số đánh giá năng lực ứng phó
+## 28. Metrics for Evaluating Response Capability
 
-| Chỉ số | Mục đích | Giới hạn |
+| Metric | Purpose | Limitations |
 | --- | --- | --- |
-| **DNS resolution success/RCODE share** | Phát hiện NXDOMAIN, SERVFAIL, timeout theo resolver/location | Chỉ đo một resolver dễ che lỗi phân đoạn |
-| **DNS answer divergence** | So bản ghi theo authoritative, recursive và view | Split-horizon có thể là chủ ý |
-| **Time to detect user impact** | Đo phát hiện theo end-to-end SLI | Monitoring có thể cùng failure domain |
-| **Qualified ACK/engagement time** | Biết đã có responder đủ khả năng điều tra | Delivered khác ACK |
-| **Time to isolate broken hop** | Biết khi nào có bằng chứng phân biệt DNS/TCP/TLS/LB/app | Không đòi root cause tuyệt đối ngay |
-| **LB healthy target capacity** | Đánh giá năng lực nhận traffic theo zone | Health check không thay business SLI |
-| **Gateway-generated error share** | Phân biệt lỗi proxy và backend | Phải xem logs/headers theo cách triển khai |
-| **TLS handshake/cert validity failures** | Phát hiện lỗi trust/SNI/expiry | Chỉ một vantage không đại diện mọi client |
-| **Traffic distribution drift** | Phát hiện route sai region/AZ/tenant | Route có chủ ý cần baseline |
-| **Post-change error/latency** | Đo guardrail canary và rollback | Có thể bị cache/connection làm chậm |
-| **Time to mitigation** | Khi customer impact giảm theo tiêu chí | Không bằng thời điểm record mới được lưu |
-| **Time to verified recovery** | Khi DNS/LB/app/data/backlog đạt ngưỡng | Có thể sau mitigation |
-| **Open-work closure with retest** | Kiểm tra rủi ro còn mở đã được sửa | Đóng ticket chưa chứng minh retest thành công |
-| **Critical routing drill coverage** | Đảm bảo các failure mode có bài diễn tập | Nhiều bài test không tự bảo đảm chất lượng |
+| **DNS resolution success/RCODE share** | Catch NXDOMAIN, SERVFAIL, timeouts by resolver/location | Single-resolver checks hide segmented faults |
+| **DNS answer divergence** | Compare answers across authoritative, recursive, and views | Split-horizon may be intentional |
+| **Time to detect user impact** | Measure detection via end-to-end SLIs | Monitoring may share failure domain |
+| **Qualified ACK/engagement time** | Confirm capable responder started triage | Delivered is not ACK |
+| **Time to isolate broken hop** | Time to evidence separating DNS/TCP/TLS/LB/app | Do not demand instant final root cause |
+| **LB healthy target capacity** | Assess traffic capacity per zone | Health checks do not replace business SLIs |
+| **Gateway-generated error share** | Separate proxy vs backend errors | Requires implementation-specific logs/headers |
+| **TLS handshake/cert validity failures** | Spot trust/SNI/expiry issues | One vantage point does not represent all clients |
+| **Traffic distribution drift** | Spot misrouted regions/AZs/tenants | Intentional routing needs baselines |
+| **Post-change error/latency** | Measure canary and rollback guardrails | Lagged by caches/persistent connections |
+| **Time to mitigation** | When customer impact drops per criteria | Not when new record is saved |
+| **Time to verified recovery** | When DNS/LB/app/data/backlog meet thresholds | Often lags behind mitigation |
+| **Open-work closure with retest** | Confirm open risks got fixed | Closed ticket alone does not prove successful retest |
+| **Critical routing drill coverage** | Ensure failure modes have drills | High test count alone does not guarantee quality |
 
-### 28.1. Đừng tối ưu chỉ số sai
+### 28.1. Do Not Optimize the Wrong Metric
 
-- Rút health check interval rất ngắn có thể làm target flapping.
-- Tăng TTL quá cao giảm truy vấn DNS nhưng làm failover chậm theo cache.
-- Giảm TTL cực thấp làm tăng query load và vẫn không buộc client cũ hết cache ngay.
-- Chuyển 100% traffic sang vùng còn lại có thể làm error rate tăng do quá tải.
-- Sửa gateway để luôn trả 200 không khiến giao dịch hoặc dữ liệu đúng.
-- Đóng incident ngay sau khi DNS record đổi không đo được trạng thái client còn cached.
+- Cranking health check intervals ultra-short can cause target flapping.
+- Setting TTLs very high cuts DNS queries yet slows cache failover.
+- Setting TTLs ultra-low increases query load without expiring existing caches immediately.
+- Shifting 100% traffic to surviving zones can spike errors from overload.
+- Making the gateway always return 200 never fixes broken transactions or data.
+- Closing incidents immediately after editing a DNS record ignores cached clients.
 
-## 29. Postmortem không đổ lỗi và cải tiến phòng ngừa
+## 29. Blameless Postmortems and Preventive Improvements
 
-### 29.1. Những câu hỏi cần trả lời
+### 29.1. Questions to Answer
 
-1. Khách hàng nào chịu ảnh hưởng, ở đâu và theo loại kết nối nào?
-2. Lỗi bắt đầu ở DNS, TLS, LB target, L7 rule, Service discovery hay backend? Bằng chứng?
-3. Có bao nhiêu nhóm client dùng A cũ/AAAA sai/negative cache hoặc connection cũ?
-4. Vì sao change review không phát hiện CNAME/record/view/DS/NS/rule sai?
-5. Health checks có phản ánh được **hành trình nghiệp vụ** không?
-6. Có thiếu capacity vùng lành hoặc thiếu kiểm thử N-1 load?
-7. Có thay đổi đồng thời ở DNS và LB khiến chẩn đoán khó không?
-8. Tracing/logging có đủ **request ID qua edge→LB→backend** không?
-9. Quy trình rollback có tính TTL, cache, draining và idempotency không?
-10. Có khoảng no-ACK, sai service owner hoặc thiếu người có quyền sửa DNS?
-11. Có giao dịch timeout cần đối soát hoặc client bị route nhầm tenant không?
-12. Hành động nào có owner, deadline và **bài test tái kiểm**?
+1. Which customers were impacted, where, and over which connection types?
+2. Did the fault start in DNS, TLS, LB targets, L7 rules, Service discovery, or backend? Evidence?
+3. How many client cohorts hit stale A/wrong AAAA/negative caches or persistent connections?
+4. Why didn't change reviews catch the wrong CNAME/record/view/DS/NS/rule?
+5. Did health checks reflect **business user journeys**?
+6. Was there insufficient healthy-zone capacity or missing N-1 load tests?
+7. Did concurrent DNS and LB edits complicate diagnosis?
+8. Did tracing/logging preserve **request IDs across edge→LB→backend**?
+9. Did rollback plans account for TTLs, caches, draining, and idempotency?
+10. Were there no-ACK gaps, wrong service owners, or missing DNS edit access?
+11. Were there timed-out transactions needing reconciliation or cross-tenant misrouting?
+12. Which action items have owners, deadlines, and **retest verification**?
 
-### 29.2. Bảng action items
+### 29.2. Action Items Table
 
-| Phát hiện | Cải tiến | Bằng chứng đạt |
+| Finding | Improvement | Pass Evidence |
 | --- | --- | --- |
-| Authoritative và registrar delegation không khớp | IaC/CI check NS/DS/zone provider contract | Drill DNS delegation/DNSSEC |
-| CNAME được đổi trước khi LB đủ capacity | Change gate xác minh frontend/TLS/targets/SLI | Test canary trước DNS cutover |
-| Only IPv4 synthetic | Thêm synthetic IPv4+IPv6 đa vùng/ISP | Drill AAAA sai |
-| Host/path route sai | Lint Gateway/Ingress rule precedence, contract tests | Test endpoint và tenant isolation |
-| Health probe chỉ kiểm tra TCP | Thêm journey synthetic và backend dependency signals | Simulate DB unavailable |
-| DNS rollback thiếu kế hoạch cache | Dual-serving/old-target retention, TTL preplan | Drill client cache TTL dài |
-| Không đối soát retry | Idempotency/reconciliation runbook | Test timeout đã commit |
-| Không có người sửa registrar ngoài giờ | Qualified on-call/backup, break-glass đúng quyền | Drill DNS provider access unavailable |
-| Incident kéo dài gây mất coverage alert khác | Điều phối responder relief và fallback | Drill hai Sev1 cùng lúc |
-| Thiếu request IDs giữa LB và app | Chuẩn hóa trace correlation và phân quyền logs | Drill LB-generated 503 vs app 503 |
+| Authoritative and registrar delegation mismatched | IaC/CI checks on NS/DS/zone provider contracts | DNS delegation/DNSSEC drill |
+| CNAME switched before LB had enough capacity | Change gates verifying frontends/TLS/targets/SLIs | Canary test prior to DNS cutover |
+| IPv4-only synthetics | Add multi-region/ISP IPv4+IPv6 synthetics | Wrong-AAAA drill |
+| Wrong host/path routing | Lint Gateway/Ingress rule precedence, contract tests | Endpoint and tenant-isolation test |
+| Health probe only checks TCP | Add journey synthetics and backend dependency signals | Simulate DB unavailable |
+| DNS rollback lacked cache plan | Dual-serving/old-target retention, TTL pre-planning | Long-TTL client cache drill |
+| No retry reconciliation | Idempotency/reconciliation runbook | Committed-timeout test |
+| Nobody authorized for off-hours registrar edits | Qualified on-call/backups, audited break-glass | DNS-provider-access-unavailable drill |
+| Long incident dropped coverage on other alerts | Coordinate responder relief and fallbacks | Concurrent-Sev1s drill |
+| Missing request IDs between LB and app | Standardize trace correlation and log access | LB-503 vs app-503 drill |
 
-**Postmortem không tìm người để trách** vì đã đổi DNS hoặc chọn sai thao tác lúc áp lực. Nó phân tích các điều kiện như **review gate thiếu, thiếu staging, quyền, quan sát, canary, DR/capacity model và quy trình chuyển ca**, rồi làm cho lựa chọn an toàn trở nên dễ thực hiện.
+**Postmortems do not hunt for someone to blame** for editing DNS or picking an imperfect step under stress. They analyze systemic conditions—**missing review gates, missing staging, permissions, observability, canaries, DR/capacity models, and shift handovers**—and make the safe path easy to follow.
 
-## 30. Bài tập tình huống: cùng lỗi 503 nhưng ba tầng khác nhau
+## 30. Scenario Exercise: One 503 Error Across Three Different Layers
 
-### 30.1. Dữ liệu
+### 30.1. Facts
 
-Hệ thống Payment API production có hostname `pay.example.com`, hai frontend LB ở AZ A/B và ứng dụng chạy Kubernetes. Khách hàng báo lỗi từ **10:20 ICT**. Dữ liệu được giả lập:
+Production Payment API uses hostname `pay.example.com`, two LB frontends in AZ A/B, and runs on Kubernetes. Customers report errors starting at **10:20 ICT**. Simulated facts:
 
-- Authoritative DNS trả CNAME frontend LB mới; recursive resolver R1 vẫn có answer cũ với TTL còn, R2 trả answer mới.
-- `dig A` thành công nhưng một số `dig AAAA` ở client segment cho IPv6 route không phục vụ.
-- `curl -4` tới hostname từ vantage point M thành công; `-6` timeout.
-- Frontend LB mới có healthy targets ít hơn dự kiến.
-- Gateway log cho thấy `/payments` route tới Service `payment-canary`.
-- Pod canary `Running` nhưng chưa Ready ở AZ B.
-- Service stable còn backend khỏe với headroom giới hạn.
-- Một phần client checkout timeout rồi retry; transaction có thể đã commit.
-- DNS control plane hoạt động, nhưng client cũ vẫn kết nối frontend cũ qua keep-alive.
+- Authoritative DNS returns the new LB frontend CNAME; recursive resolver R1 still serves the old answer with remaining TTL, while R2 returns the new answer.
+- `dig A` succeeds, yet some `dig AAAA` queries in client segments point to a non-serving IPv6 route.
+- `curl -4` to the hostname from vantage point M succeeds; `-6` times out.
+- The new LB frontend has fewer healthy targets than expected.
+- Gateway logs show `/payments` routing to Service `payment-canary`.
+- Canary Pods are `Running` yet unready in AZ B.
+- The stable Service still has healthy backends with limited headroom.
+- Some checkout clients timed out and retried; transactions may have committed.
+- DNS control plane works, yet older clients stay on the old frontend via keep-alive.
 
-### 30.2. Câu hỏi
+### 30.2. Questions
 
-1. Nên xác định severity từ thông tin gì thay vì nhìn số bản ghi DNS sai?
-2. Vì sao R1 và R2 có CNAME khác nhau chưa chứng minh authoritative DNS hỏng?
-3. `dig A` thành công có loại trừ hoàn toàn lỗi DNS không? Tại sao?
-4. `curl -4` khỏe và `-6` timeout gợi ý vấn đề nào?
-5. TCP/TLS vào LB mới tốt có chứng minh đường checkout khỏe không?
-6. Làm sao xác minh 503 do gateway hay application phát?
-7. Vì sao Pod `Running` nhưng không Ready có thể làm LB thiếu backend?
-8. Service `payment-canary` có thể bị chọn sai bởi những loại rule nào?
-9. Có nên đổi ngay toàn bộ DNS về frontend cũ không? Cần cân nhắc gì?
-10. Nếu stable backend chỉ chịu 70% traffic khi peak, có nên chuyển 100% sang stable?
-11. Có thể dùng phép thử nào tách DNS routing khỏi IP/backend cụ thể?
-12. Vì sao giảm TTL trong lúc incident không làm mọi client đổi ngay?
-13. Khi nào cần Security/Data owner tham gia ngoài DNS/LB/Platform?
-14. Điều kiện nào chứng minh **mitigated**, điều kiện nào cần thêm để **recovered**?
-15. Nêu năm bài drill nên thêm vào quy trình change.
-16. Viết bản bàn giao nếu incident còn kéo dài khi primary đổi ca.
+1. What data should determine severity instead of counting wrong DNS records?
+2. Why do divergent CNAMEs on R1 and R2 not prove authoritative DNS is broken?
+3. Does a successful `dig A` completely rule out DNS faults? Why or why not?
+4. What issue does healthy `curl -4` alongside timed-out `-6` suggest?
+5. Does clean TCP/TLS to the new LB prove the checkout path is healthy?
+6. How do you verify whether 503s were emitted by the gateway or the application?
+7. Why can `Running` yet unready Pods starve the LB of backends?
+8. Which rule types could mistakenly select Service `payment-canary`?
+9. Should all DNS be immediately reverted to the old frontend? What must be weighed?
+10. If stable backends only hold 70% of peak traffic, should 100% be shifted to stable?
+11. Which test isolates DNS routing from a specific backend IP?
+12. Why doesn't lowering TTL mid-incident switch every client immediately?
+13. When must Security/Data owners join beyond DNS/LB/Platform?
+14. Which criteria prove **mitigated**, and what more is needed for **recovered**?
+15. Name five drills to add to the change process.
+16. Write a handover summary if the incident continues across a primary shift change.
 
-### 30.3. Gợi ý lời giải
+### 30.3. Suggested Solution Guide
 
-**1.** User-facing success rate, latency, khu vực/ISP/IPv4–IPv6, tỷ lệ giao dịch thất bại và nguy cơ data correctness, áp theo severity policy.
+**1.** User-facing success rate, latency, affected regions/ISPs/IPv4–IPv6, failed transaction rate, and data-correctness risk per severity policy.
 
-**2.** Recursive cache có TTL, stale responses hoặc policy khác; cần đối chiếu authoritative answer, RCODE, TTL, view và change timeline của từng resolver.
+**2.** Recursive caches have TTLs, stale responses, or distinct policies; inspect authoritative answers, RCODEs, TTLs, views, and change timelines per resolver.
 
-**3.** Không. A chỉ nói về IPv4 answer của resolver/vantage point đó; AAAA, CNAME chain, DNSSEC, cache, split-horizon và những resolver khác có thể vẫn lỗi.
+**3.** No. `A` covers only IPv4 answers from that resolver/vantage point; AAAA, CNAME chains, DNSSEC, caches, split-horizon, and other resolvers may still fail.
 
-**4.** Có thể AAAA trỏ frontend IPv6 không khỏe, IPv6 listener/route/firewall không phù hợp hoặc vướng path network từ vantage point đó. Cần xác minh record, listener và network, không kết luận nguyên nhân duy nhất.
+**4.** Suggests AAAA pointing to an unhealthy IPv6 frontend, broken IPv6 listener/route/firewall, or network path fault from that vantage point. Verify records, listeners, and routes without assuming one cause.
 
-**5.** Không. Còn health target, host/path rule, Service/Pod readiness, ứng dụng, database/queue và dữ liệu.
+**5.** No. Health targets, host/path rules, Service/Pod readiness, app logic, databases/queues, and data still remain unverified.
 
-**6.** Correlate request ID, gateway-generated vs upstream HTTP status, LB access/error logs và app traces theo cùng request.
+**6.** Correlate request IDs, gateway-generated vs upstream HTTP statuses, LB access/error logs, and app traces for the same requests.
 
-**7.** Kubernetes readiness thường quyết định Pod có đủ điều kiện trở thành backend cho Service; cần so labels, Service selector, EndpointSlice conditions và LB target registration.
+**7.** Kubernetes readiness governs whether Pods qualify as Service backends; inspect labels, Service selectors, EndpointSlice conditions, and LB target registration.
 
-**8.** Host, path prefix/exact, method/header, route precedence, rewrite, weights, canary policy hoặc Gateway/Ingress rule khác. Cần đọc controller-specific precedence thay vì đoán.
+**8.** Host, exact/prefix paths, methods/headers, route precedence, rewrites, weights, canary policies, or other Gateway/Ingress rules. Check controller-specific precedence rather than guessing.
 
-**9.** Không đổi mù. DNS revert chịu cache/active connections; cần đảm bảo frontend cũ còn capacity/TLS/dữ liệu, và cân nhắc sửa route ở frontend mới để phục vụ cả client cũ/mới theo phương án ít rủi ro.
+**9.** Do not revert blindly. DNS reverts face caches/active connections; confirm old frontend retains capacity/TLS/data, and consider fixing routes on the new frontend to serve both old and new clients cleanly.
 
-**10.** Không, vì sẽ làm stable quá tải. Cân nhắc capacity, backpressure, giảm tải không cốt lõi hoặc canary target khác được duyệt.
+**10.** No—it will overload stable backends. Evaluate capacity, backpressure, shedding non-core load, or other approved canary targets.
 
-**11.** `curl --resolve` với hostname/SNI giữ nguyên và IP đích xác định trong phạm vi có quyền. Kết quả chỉ áp vào IP và vantage point được thử.
+**11.** `curl --resolve` keeping hostname/SNI intact against a pinned destination IP within authorized access. Results apply only to that tested IP and vantage point.
 
-**12.** Cache cũ đã lưu theo TTL trước thay đổi; thêm OS/runtime caches và TCP/HTTP2 connections có thể giữ đường cũ.
+**12.** Old caches hold prior TTLs; OS/runtime caches and open TCP/HTTP2 connections also keep using old destinations.
 
-**13.** Nếu route production tới staging/tenant khác, dữ liệu có nguy cơ lộ/sai; hoặc thanh toán timeout rồi retry có nguy cơ trùng/mất giao dịch.
+**13.** If production routes hit staging/another tenant risking exposure/corruption; or timed-out payments retried risking duplicates/lost transactions.
 
-**14.** Mitigated: user SLI giảm lỗi theo tiêu chí đã định. Recovered: SLI ổn đủ thời gian, DNS đa resolver/client, IPv4/IPv6, LB/route/targets và data correctness/backlog đạt ngưỡng, rủi ro còn mở có owner.
+**14.** Mitigated: user SLIs drop errors per defined criteria. Recovered: SLIs stable long enough, multi-resolver/client DNS, IPv4/IPv6, LB/routes/targets, and data correctness/backlog meet thresholds, with owners on open risks.
 
-**15.** Chọn DL02, DL04, DL07, DL17, DL20, DL28, DL30, DL32, DL38 hoặc bài tương đương; phải bao gồm cache, DNSSEC, IPv6, L7 route, capacity và dữ liệu.
+**15.** Pick DL02, DL04, DL07, DL17, DL20, DL28, DL30, DL32, DL38 or equivalent; must span caches, DNSSEC, IPv6, L7 routing, capacity, and data.
 
-**16.** Bàn giao incident/severity, RCODE/TTL/resolver, frontend old/new, LB targets, canary/stable capacity, các thay đổi/guardrail, vấn đề chưa biết, owner DNS/LB/App/Data, alert new-primary/backup, ACK của người nhận và mốc cập nhật.
+**16.** Hand over incident/severity, RCODE/TTL/resolvers, old/new frontends, LB targets, canary/stable capacity, changes/guardrails, unknowns, DNS/LB/App/Data owners, alert new-primary/backup coverage, incoming ACK, and next update time.
 
-### 30.4. Tiêu chí đánh giá
+### 30.4. Evaluation Criteria
 
-Bài làm đạt khi người học:
+- Does not treat one `dig` or one healthy target as proof the whole service is healthy.
+- Separates DNS caches, IPv4/IPv6, TLS, L4/L7, and Service backends.
+- Designs safe control tests specifying source/time/hostname/IP/port.
+- Never shifts traffic past capacity or ignores sessions/data correctness.
+- Maintains Incident Command, operators, approvals, stop/rollback, and proper handovers.
+- Verifies recovery through users **and data**, not merely config edits.
 
-- Không dùng một `dig` hoặc một healthy target làm bằng chứng toàn dịch vụ khỏe.
-- Phân biệt DNS cache, IPv4/IPv6, TLS, L4/L7 và Service backend.
-- Có phép đối chứng an toàn với source/time/hostname/IP/port cụ thể.
-- Không chuyển traffic vượt capacity hoặc bỏ qua session/data correctness.
-- Có Incident Command, operator, approval, stop/rollback và bàn giao đúng trách nhiệm.
-- Xác minh recovery bằng người dùng **và dữ liệu**, không chỉ sửa config.
+## 31. On-Call Checklist for DNS, LB, or Routing Incidents
 
-## 31. Checklist trực vận hành khi DNS, LB hoặc route có sự cố
+### Scoping and Evidence
 
-### Xác định phạm vi và bằng chứng
+- [ ] Incident/alert ID, ACK responder, severity, timestamp, and IC (if warranted) recorded.
+- [ ] SLIs/user journeys, regions, ISPs, tenants, and client IPv4/IPv6 verified.
+- [ ] Hostname/record types, authoritative/recursive DNS, RCODE, TTL, and answers recorded.
+- [ ] NXDOMAIN, NODATA, SERVFAIL, REFUSED, and timeouts distinguished.
+- [ ] DNSSEC/delegation/negative cache/split-horizon inspected when indicated.
+- [ ] DNS returning right IP never substituted for TCP/TLS/HTTP checks.
+- [ ] Independent vantage points and divergent results timestamped together.
+- [ ] Control plane and data plane assessed separately.
 
-- [ ] Có incident/alert ID, người ACK, severity, timestamp và IC khi phù hợp.
-- [ ] SLI/user journey, region, ISP, tenant, client IPv4/IPv6 được xác minh.
-- [ ] Hostname/record type, DNS authoritative/recursive, RCODE, TTL và answer được ghi rõ.
-- [ ] Đã phân biệt NXDOMAIN, NODATA, SERVFAIL, REFUSED và timeout.
-- [ ] Đã kiểm tra DNSSEC/delegation/negative cache/split-horizon khi có dấu hiệu.
-- [ ] DNS trả IP đúng không bị dùng làm thay thế phép kiểm tra TCP/TLS/HTTP.
-- [ ] Vantage points độc lập và kết quả khác nhau được lưu cùng thời điểm.
-- [ ] Control plane và data plane được đánh giá riêng.
+### LB, Routing, and Backends
 
-### LB, route và backend
+- [ ] Frontends/listeners, TLS termination/SNI/certs, and target groups accurate.
+- [ ] Healthy targets by AZ/region, health probes, and backend ports verified.
+- [ ] LB-generated vs upstream statuses separated via logs/request IDs.
+- [ ] Host/path/weight/rewrites and API Gateway/Ingress/Gateway rules compared.
+- [ ] Service selectors, Pod labels, EndpointSlices, and readiness match.
+- [ ] Network routes/firewalls/CNI/NAT/SNAT checked on TCP timeouts.
+- [ ] Cross-zone/region traffic shifts account for capacity, quotas, and downstream systems.
+- [ ] Client sessions, TTLs, and connection draining included in plans.
 
-- [ ] Frontend/listener, TLS termination/SNI/cert và target groups chính xác.
-- [ ] Healthy targets theo AZ/region, health probe và backend ports được đối chiếu.
-- [ ] LB-generated vs upstream status được phân biệt bằng logs/request ID.
-- [ ] Host/path/weight/rewrites, API Gateway/Ingress/Gateway rules được đối chiếu.
-- [ ] Service selector, Pod labels, EndpointSlice và readiness khớp.
-- [ ] Network route/firewall/CNI/NAT/SNAT được xét khi TCP timeout.
-- [ ] Cross-zone/region traffic shift có đánh giá capacity, quota và downstream.
-- [ ] Client sessions, TTL và connection draining có trong phương án.
+### Actions and Safety
 
-### Hành động và an toàn
+- [ ] DNS, LB/Network, Platform, App, Data, and communications owners assigned as needed.
+- [ ] NS/DS/DNSSEC or global routes never altered without approval and runbooks.
+- [ ] TLS validation, WAF, firewalls, rate limits, or DNSSEC never disabled broadly.
+- [ ] 100% traffic never shifted onto unverified or under-provisioned targets.
+- [ ] Avoid simultaneous multi-layer edits unless required; decisions logged in timeline.
+- [ ] Every change has one operator, blast radius, canary, guardrails, stop conditions, and rollback.
+- [ ] Paging/communication channels exist independent of the broken DNS/LB.
+- [ ] Across shift changes, IC/technical lead/responders perform read-back/ACK and backups remain ready.
 
-- [ ] Có owner DNS, LB/Network, Platform, App, Data và communications khi cần.
-- [ ] Không đổi NS/DS/DNSSEC hoặc global route thiếu approval và runbook.
-- [ ] Không tắt TLS validation, WAF, firewall, rate limit hoặc DNSSEC đại trà.
-- [ ] Không chuyển 100% traffic tới target chưa được kiểm chứng/còn thiếu capacity.
-- [ ] Không thay đồng thời nhiều tầng nếu không cần thiết; quyết định có timeline.
-- [ ] Mọi change có một operator, blast radius, canary, guardrail, stop condition và rollback.
-- [ ] Có kênh paging/communication không phụ thuộc duy nhất DNS/LB đang lỗi.
-- [ ] Nếu chuyển ca, IC/technical lead/responder có read-back/ACK và backup vẫn sẵn sàng.
+### Verification and Improvements
 
-### Xác minh và cải tiến
+- [ ] Multi-vantage/ISP/IPv4–IPv6 synthetics and user SLIs meet criteria.
+- [ ] DNS answers/TTL/RCODE and traffic across old/new frontends monitored.
+- [ ] LB/target/Service routes accurate and surviving zones retain spare capacity.
+- [ ] TLS, end-to-end transactions, idempotency, data, and backlog verified.
+- [ ] Failback/decommissioning of old targets has its own plan and owner.
+- [ ] Communications state knowns/unknowns without guessing ETAs.
+- [ ] Postmortem focuses on systemic conditions, producing tickets and retests.
+- [ ] Incident never closed merely because a new DNS record appeared or LB dashboards turned green.
 
-- [ ] Synthetic đa vantage/ISP/IPv4–IPv6 và SLI người dùng đạt tiêu chí.
-- [ ] DNS answer/TTL/RCODE và traffic tới frontend old/new được theo dõi.
-- [ ] LB/target/Service route đúng và capacity vùng lành đủ dự phòng.
-- [ ] TLS, giao dịch end-to-end, idempotency, dữ liệu và backlog đã được xác minh.
-- [ ] Failback/decommission target cũ có plan riêng và owner.
-- [ ] Truyền thông công bố điều biết/chưa biết, không hứa ETA thiếu dữ kiện.
-- [ ] Postmortem tập trung điều kiện hệ thống, có ticket và bài test lại.
-- [ ] Không đóng incident chỉ vì DNS record mới xuất hiện hoặc LB dashboard đổi xanh.
+## Summary
 
-## Tổng kết
+Responding to DNS, load balancer, and misrouting incidents requires **separating multiple independent yet interconnected layers**. DNS can return the exact right record while TCP/TLS or LB routes fail; LBs can report healthy while transactions fail; Kubernetes Services can exist while selecting zero backends; record edits may not reach every client due to TTLs, caches, and persistent open connections.
 
-Ứng phó DNS, load balancer và định tuyến sai đòi hỏi **phân biệt nhiều tầng độc lập nhưng liên kết**. DNS có thể trả bản ghi đúng mà TCP/TLS hoặc LB route sai; LB có thể báo healthy trong khi giao dịch thất bại; Kubernetes Service có thể tồn tại nhưng không chọn được backend; thay đổi record có thể chưa đến mọi client do TTL, cache và các kết nối đang mở.
-
-Quy trình đáng tin cậy là **đo tác động người dùng → lập bản đồ request path → thu bằng chứng DNS từ nhiều resolver/vantage → kiểm tra TCP/TLS/LB/Ingress/Service → đối chiếu ứng dụng và dữ liệu → Incident Command chọn giảm thiểu có guardrail → kiểm chứng SLI, traffic, transaction và capacity → bàn giao/failback → postmortem không đổ lỗi**. Khi đội vận hành lưu được bằng chứng ở từng hop và diễn tập cả cache, DNSSEC, IPv6, health checks, route rules và overload sau failover, họ có thể khôi phục chính xác hơn mà không tạo thêm sự cố vì sửa nhầm tầng.
+A reliable workflow is **measure user impact → map request path → gather DNS evidence across multiple resolvers/vantage points → inspect TCP/TLS/LB/Ingress/Services → correlate apps and data → Incident Command selects guarded mitigations → verify SLIs, traffic, transactions, and capacity → handover/failback → blameless postmortem**. When operations teams preserve per-hop evidence and drill caches, DNSSEC, IPv6, health checks, route rules, and post-failover overload, they recover faster and more accurately without compounding incidents by editing the wrong layer.

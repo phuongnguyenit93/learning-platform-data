@@ -1,40 +1,40 @@
-# Mô phỏng apply thất bại, khóa còn sót và phục hồi từ state đã sao lưu
+# Simulating Failed Apply, Stale Lock, and Recovery from Backed-Up State
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Trong bài thực hành này, bạn dựng một môi trường Terraform cục bộ để mô phỏng ba tình huống thường gặp khi vận hành hạ tầng:
+In this lab, you build a local Terraform environment to simulate three common infrastructure operations incidents:
 
-- Một lần `terraform apply` tạo được một số resource rồi thất bại ở một bước sau đó.
-- Một lần chạy khác không thể lấy state lock vì một tiến trình đang giữ khóa; từ đó phân biệt khóa đang hoạt động với khóa bị bỏ lại sau sự cố.
-- State bị mất hoặc cần khôi phục từ bản sao lưu, sau đó phải xác minh Terraform tiếp tục quản lý đúng resource.
+- A `terraform apply` creates several resources and then fails at a later step.
+- Another run cannot acquire the state lock because a process holds it, letting you distinguish an active lock from a lock orphaned after an incident.
+- State is lost or must be restored from a backup, after which you verify Terraform continues managing the exact resources.
 
-Sau bài, bạn có thể đọc log, kiểm tra resource address trong state, xác minh lock metadata, chọn cách xử lý khóa và phục hồi state có kiểm soát. Bài lab dùng `terraform_data` và local backend để tránh tạo tài nguyên đám mây hoặc phát sinh chi phí. Các lệnh và thao tác đều thực hiện trong thư mục lab riêng.
+Afterward, you will be able to read logs, inspect resource addresses in state, verify lock metadata, choose how to handle locks, and restore state safely. The lab uses `terraform_data` and the local backend to avoid creating cloud resources or incurring costs. All commands and actions run inside a dedicated lab directory.
 
-## Bối cảnh và nguyên tắc an toàn
+## Context and Safety Principles
 
-Terraform thực hiện các thao tác theo dependency graph. Những resource độc lập có thể chạy song song; resource phụ thuộc phải chờ các bước trước hoàn tất. Khi một thao tác thất bại, các thao tác đã hoàn thành có thể vẫn tồn tại và được ghi vào state. Terraform không cung cấp một giao dịch nguyên tử bao trùm mọi API nhà cung cấp, vì vậy không được giả định một lần apply lỗi đã tự hoàn tác toàn bộ thay đổi.
+Terraform executes operations following the dependency graph. Independent resources may run concurrently; dependent resources wait for upstream steps to finish. When an operation fails, previously completed steps may remain in place and be recorded in state. Terraform does not provide an atomic transaction spanning all provider APIs, so never assume a failed apply automatically rolled back all changes.
 
-State lock bảo vệ state khỏi nhiều tiến trình cùng ghi đồng thời. Nếu một tiến trình vẫn đang chạy, lỗi lock là tín hiệu cần chờ hoặc phối hợp với tiến trình đó. Nếu tiến trình kết thúc bất thường và backend còn giữ lock record, cần xác minh chủ sở hữu trước khi gỡ khóa. `force-unlock` không phải lệnh dọn dẹp thường kỳ.
+State locks protect state from concurrent writes by multiple processes. If a process is still running, a lock error is a signal to wait or coordinate with that process. If a process terminated abnormally and the backend still retains a lock record, verify ownership before removing the lock. `force-unlock` is not a routine cleanup command.
 
-State backup lưu thông tin Terraform dùng để liên kết resource address với đối tượng được quản lý. Nó không phải backup dữ liệu ứng dụng. Trong bài lab, resource là `terraform_data` nên state có thể được khôi phục mà không tác động đến máy chủ, database hay volume thật. Khi làm việc với backend production, state có thể chứa dữ liệu nhạy cảm và việc ghi đè state sai có thể làm Terraform mất liên kết với tài nguyên đang tồn tại.
+State backups preserve the information Terraform uses to link resource addresses to managed objects. They are not application data backups. In this lab, resources are `terraform_data`, so state can be restored without touching real servers, databases, or volumes. When working with production backends, state can hold sensitive data, and overwriting state incorrectly can cause Terraform to lose track of live infrastructure.
 
-Giữ toàn bộ bài thực hành trong một thư mục mới, không trỏ backend tới workspace hoặc state thật. Không dùng credential cloud trong lab. Không xóa lock file thủ công và không dùng `-lock=false` để né khóa.
+Keep the entire lab inside a fresh directory, never pointing backends to real workspaces or state. Use no cloud credentials in this lab. Never manually delete lock files and never pass `-lock=false` to bypass locks.
 
-## Chuẩn bị thư mục lab
+## Preparing the Lab Directory
 
-Tạo thư mục `terraform-recovery-lab` và mở terminal tại thư mục đó. Ví dụ PowerShell trên Windows:
+Create a `terraform-recovery-lab` directory and open a terminal inside it. Example PowerShell on Windows:
 
 ```powershell
 New-Item -ItemType Directory -Force state, state-backups, quarantine | Out-Null
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 mkdir -p state state-backups quarantine
 ```
 
-Tạo file `.gitignore` để tránh commit state, plan và dữ liệu làm việc:
+Create `.gitignore` to avoid committing state, plans, and working data:
 
 ```gitignore
 .terraform/
@@ -46,11 +46,11 @@ state-backups/
 quarantine/
 ```
 
-State và plan file có thể chứa thông tin nhạy cảm. Thư mục backup phải có quyền truy cập hạn chế, được mã hóa theo chính sách máy làm việc và không được tải lên repository công khai.
+State and plan files can contain sensitive information. Backup directories must have restricted access, follow workstation encryption policies, and never be uploaded to public repositories.
 
-## Tạo cấu hình mô phỏng
+## Creating the Simulation Configuration
 
-Tạo file `main.tf` với nội dung sau. Cấu hình dùng local backend và các resource `terraform_data` có sẵn trong Terraform 1.4 trở lên.
+Create `main.tf` with the following contents. The configuration uses the local backend and `terraform_data` resources built into Terraform 1.4 and later.
 
 ```hcl
 terraform {
@@ -62,25 +62,25 @@ terraform {
 }
 
 variable "simulate_failure" {
-  description = "Khi true, bước kiểm tra chủ động trả mã lỗi để mô phỏng apply thất bại"
+  description = "When true, the check step intentionally exits non-zero to simulate a failed apply"
   type        = bool
   default     = true
 }
 
 variable "lock_demo_token" {
-  description = "Đổi token để buộc chạy lại resource minh họa giữ khóa"
+  description = "Change token to force re-running the resource demonstrating lock holding"
   type        = string
   default     = "initial"
 }
 
 variable "lock_demo_seconds" {
-  description = "Thời gian giữ tiến trình apply trong phần minh họa lock"
+  description = "Duration to hold the apply process during the lock demonstration"
   type        = number
   default     = 0
 
   validation {
     condition     = var.lock_demo_seconds >= 0 && var.lock_demo_seconds <= 120
-    error_message = "lock_demo_seconds phải nằm trong khoảng 0 đến 120."
+    error_message = "lock_demo_seconds must be between 0 and 120."
   }
 }
 
@@ -131,9 +131,9 @@ resource "terraform_data" "lock_demo" {
 }
 ```
 
-Resource `failure_point` có create-time provisioner trả mã lỗi khi `simulate_failure=true`. Đây là cách tạo lỗi có chủ đích trong môi trường lab; provisioner không phải lựa chọn mặc định để triển khai ứng dụng thật. Vì `application` phụ thuộc vào `failure_point`, Terraform không thể tạo application trước khi bước kiểm tra thành công. `lock_demo` phụ thuộc application để phần minh họa khóa chỉ chạy sau khi chuỗi chính đã hoàn tất.
+The `failure_point` resource has a create-time provisioner that returns a non-zero exit code when `simulate_failure=true`. This is an intentional way to simulate failure in the lab; provisioners are not the default choice for deploying real applications. Because `application` depends on `failure_point`, Terraform cannot create `application` until the check step succeeds. `lock_demo` depends on `application` so the lock demonstration runs only after the main chain completes.
 
-Nếu dùng Linux hoặc macOS, thay phần provisioner của `failure_point` bằng:
+On Linux or macOS, replace the `failure_point` provisioner with:
 
 ```hcl
 provisioner "local-exec" {
@@ -142,7 +142,7 @@ provisioner "local-exec" {
 }
 ```
 
-Và thay provisioner của `lock_demo` bằng:
+And replace the `lock_demo` provisioner with:
 
 ```hcl
 provisioner "local-exec" {
@@ -151,45 +151,45 @@ provisioner "local-exec" {
 }
 ```
 
-Không trộn hai loại interpreter trong cùng lần chạy. Chọn cấu hình phù hợp với hệ điều hành của runner.
+Do not mix the two interpreter styles in the same run. Pick the configuration matching your runner's operating system.
 
-Khởi tạo backend:
+Initialize the backend:
 
 ```powershell
 terraform init
 ```
 
-Kiểm tra phiên bản Terraform và cấu hình:
+Check Terraform version and configuration:
 
 ```powershell
 terraform version
 terraform validate
 ```
 
-Backend `local` lưu state trong `state/terraform.tfstate`. Bài lab không cần provider cloud. Nếu Terraform không nhận diện `terraform_data`, kiểm tra phiên bản CLI đã đạt yêu cầu trước khi tiếp tục.
+The `local` backend stores state in `state/terraform.tfstate`. This lab needs no cloud provider. If Terraform does not recognize `terraform_data`, verify the CLI version meets the requirement before proceeding.
 
-## Phần 1: mô phỏng apply thất bại một phần
+## Part 1: Simulating a Partially Failed Apply
 
-Giữ `simulate_failure=true` như giá trị mặc định. Tạo plan:
+Keep `simulate_failure=true` as the default. Generate a plan:
 
 ```powershell
 terraform plan -out=partial-failure.tfplan
 terraform show partial-failure.tfplan
 ```
 
-Quan sát dependency graph trong plan: `foundation` đứng trước `network`, sau đó đến `failure_point`; `application` và `lock_demo` phụ thuộc các bước trước. Plan sẽ hiển thị các resource dự kiến được tạo. Không cần thêm `-target` vì mục tiêu là quan sát thứ tự tự nhiên của graph.
+Observe the dependency graph in the plan: `foundation` precedes `network`, followed by `failure_point`; `application` and `lock_demo` depend on earlier steps. The plan displays the resources scheduled for creation. Do not add `-target`, as the objective is observing natural graph ordering.
 
-Áp dụng plan:
+Apply the plan:
 
 ```powershell
 terraform apply partial-failure.tfplan
 ```
 
-**Kết quả dự kiến**
+**Expected Outcome**
 
-Provisioner của `failure_point` trả mã thoát khác 0. Terraform báo apply thất bại. Các resource đã tạo thành công trước đó có thể vẫn ở trong state; resource có create-time provisioner thất bại thường bị đánh dấu tainted để Terraform thử tạo lại ở lần sau. Resource `application` và `lock_demo` chưa được tạo vì phụ thuộc chưa hoàn thành.
+The `failure_point` provisioner exits non-zero. Terraform reports an apply failure. Previously created resources remain in state; the resource whose create-time provisioner failed is marked tainted so Terraform retries creating it next time. `application` and `lock_demo` are not created because their dependency failed.
 
-Đọc trạng thái sau lỗi:
+Inspect state after the failure:
 
 ```powershell
 terraform state list
@@ -199,91 +199,91 @@ terraform state show terraform_data.failure_point
 terraform show
 ```
 
-Ghi lại những điều quan sát được:
+Record your observations:
 
-- Resource address nào đã xuất hiện trong state?
-- Resource nào có trạng thái tainted?
-- `application` và `lock_demo` đã được tạo chưa?
-- Log chỉ ra bước nào thất bại và mã thoát nào được trả về?
+- Which resource addresses now appear in state?
+- Which resource is marked tainted?
+- Were `application` and `lock_demo` created?
+- Which step did the logs report as failing and what exit code was returned?
 
-Không kết luận rằng toàn bộ lần apply đã rollback. Đối chiếu state với log của lần chạy. Trong lab này, `terraform_data` không tạo hạ tầng từ xa nên không có tài nguyên cloud cần tìm trên console.
+Never assume the entire apply rolled back. Cross-check state with run logs. In this lab, `terraform_data` creates no remote infrastructure, so there are no cloud resources to look up in a console.
 
-### Khôi phục nguyên nhân và chạy lại
+### Fixing the Root Cause and Re-Running
 
-Đổi biến `simulate_failure` thành false. Tạo plan mới, không tái sử dụng plan cũ:
+Set `simulate_failure` to `false`. Create a fresh plan rather than reusing the old one:
 
 ```powershell
 terraform plan -var="simulate_failure=false" -out=recovery.tfplan
 terraform show recovery.tfplan
 ```
 
-Plan mới sẽ xử lý resource `failure_point` bị taint và tiếp tục tạo `application`, sau đó `lock_demo`. Đọc các hành động create/update/delete/replace trước khi apply.
+The new plan handles the tainted `failure_point` resource and proceeds to create `application`, followed by `lock_demo`. Inspect all create/update/delete/replace actions before applying.
 
 ```powershell
 terraform apply recovery.tfplan
 ```
 
-Xác minh:
+Verify:
 
 ```powershell
 terraform state list
 terraform plan -var="simulate_failure=false"
 ```
 
-Sau khi apply thành công, cả năm resource dự kiến đều có trong state và plan tiếp theo không còn thay đổi ngoài dự kiến. Nếu resource bị thay thế hoặc plan vẫn có hành động khác, đọc diff và trạng thái taint trước khi tiếp tục.
+After a successful apply, all five expected resources appear in state and the next plan shows no unexpected changes. If resources show replacements or further actions, inspect the diff and taint status before continuing.
 
-## Phần 2: quan sát state lock khi có tiến trình đang chạy
+## Part 2: Observing State Locks While a Process Is Running
 
-Local backend hỗ trợ khóa state. Ta sẽ làm cho một lần apply giữ khóa trong 45 giây bằng cách thay `lock_demo_token`, khiến resource `terraform_data.lock_demo` được thay thế và provisioner chạy lại.
+The local backend supports state locking. We will make an apply hold the lock for 45 seconds by changing `lock_demo_token`, forcing `terraform_data.lock_demo` to be replaced and its provisioner to run again.
 
-Mở hai terminal tại cùng thư mục lab. Trong Terminal A, chạy:
+Open two terminals in the same lab directory. In Terminal A, run:
 
 ```powershell
 terraform apply -var="simulate_failure=false" -var="lock_demo_token=hold-45-a" -var="lock_demo_seconds=45"
 ```
 
-Khi lệnh đang chạy và provisioner đang ngủ, chuyển sang Terminal B và thử đọc state bằng một lệnh cần lock:
+While the command is running and the provisioner is sleeping, switch to Terminal B and attempt to read state using a lock-requiring command:
 
 ```powershell
 terraform plan -lock-timeout=0s -var="simulate_failure=false" -var="lock_demo_token=hold-45-a" -var="lock_demo_seconds=45"
 ```
 
-Terminal B dự kiến nhận thông báo không lấy được state lock vì Terminal A đang giữ khóa. Đây là lock contention bình thường: tiến trình A còn hoạt động. Không chạy `force-unlock` trong tình huống này.
+Terminal B should report failing to acquire the state lock because Terminal A holds it. This is normal lock contention: process A is still active. Never run `force-unlock` in this situation.
 
-Chờ Terminal A hoàn thành, sau đó chạy lại plan ở Terminal B. Khi không còn tiến trình apply, lệnh sẽ lấy được khóa và kiểm tra state.
+Wait for Terminal A to finish, then re-run `plan` in Terminal B. Once no apply process remains, the command acquires the lock and inspects state.
 
-### Phân biệt khóa đang hoạt động và khóa bị bỏ lại
+### Distinguishing Active Locks from Orphaned Locks
 
-Lock đang hoạt động có một tiến trình hoặc run hợp lệ sở hữu. Khóa bị bỏ lại là lock record còn tồn tại sau khi tiến trình đã kết thúc bất thường và backend chưa tự giải phóng. Hai tình huống có cùng biểu hiện ban đầu là lệnh khác không lấy được khóa, vì vậy cần kiểm tra metadata và chủ sở hữu trước khi hành động.
+An active lock is held by a valid running process or run. An orphaned lock is a lock record left behind after a process terminated abnormally without the backend releasing it. Both scenarios present the same initial symptom—other commands fail to acquire the lock—so check metadata and ownership before taking action.
 
-Để quan sát lock bị bỏ lại, có thể mở rộng bài lab trên một backend từ xa chuyên dụng có hỗ trợ lock, chẳng hạn S3 native lock file hoặc HCP Terraform. Không dùng backend production. Chạy một apply dài trong sandbox, xác nhận lock đã được tạo, rồi chỉ trong môi trường thử nghiệm mới mô phỏng runner bị dừng bất thường theo quy trình vận hành của nền tảng. Sau đó:
+To observe an orphaned lock, you can extend this lab onto a dedicated remote sandbox backend that supports locking, such as S3 native lock files or HCP Terraform. Never use a production backend. Run a long apply in the sandbox, confirm the lock exists, and only in that test environment simulate an abnormally terminated runner per platform operational guidance. Then:
 
-1. Kiểm tra danh sách run/job và xác nhận không còn tiến trình apply đang hoạt động.
-2. Đọc lock metadata: lock ID, operation, người giữ khóa, thời điểm tạo, đường dẫn state và thông tin host/version nếu backend cung cấp.
-3. Đối chiếu với log runner và lịch sử pipeline để chắc chắn lock thuộc lần chạy đã kết thúc.
-4. Chỉ khi xác nhận lock thực sự bị bỏ lại, dùng lock ID chính xác để gỡ.
+1. Check active runs/jobs and confirm no apply process is still running.
+2. Read the lock metadata: lock ID, operation, holder, creation time, state path, and host/version details if provided by the backend.
+3. Cross-check runner logs and pipeline history to confirm the lock belongs to the terminated run.
+4. Only after confirming the lock is genuinely orphaned, unlock using the exact lock ID:
 
 ```powershell
 terraform force-unlock LOCK_ID
 ```
 
-Thay `LOCK_ID` bằng ID đã đọc từ thông báo hoặc metadata của backend. Lệnh có thể yêu cầu xác nhận. Không đoán ID, không xóa object/file lock trực tiếp và không dùng `-force` nếu chưa hiểu hậu quả. Sau khi gỡ khóa, chạy plan để kiểm tra state và tài nguyên trước khi apply tiếp.
+Replace `LOCK_ID` with the ID read from the error message or backend metadata. The command may prompt for confirmation. Never guess IDs, never delete lock objects/files directly, and never pass `-force` without understanding the consequences. After unlocking, run `plan` to inspect state and resources before applying further.
 
-Local backend có thể tự giải phóng khóa hệ điều hành khi tiến trình kết thúc, kể cả khi bị dừng. Nếu sau khi kết thúc tiến trình không còn lock, hãy ghi nhận đó là hành vi của backend và dừng phần mô phỏng stale lock tại đây. Không tạo lock giả hoặc xóa lock file để ép ra lỗi. Mục tiêu là học cách xác minh trạng thái thực tế, không phải buộc mọi backend biểu hiện giống nhau.
+The local backend may rely on OS-level locks that release automatically when a process ends, even if killed abruptly. If no lock remains after terminating the process, record that as the backend's behavior and stop the stale-lock simulation there. Do not fabricate fake locks or delete lock files to force an error. The goal is learning how to verify live state, not forcing every backend to behave identically.
 
-### Khi nào không được force-unlock?
+### When Must You Never Run `force-unlock`?
 
-- Khi tiến trình giữ khóa vẫn đang chạy hoặc trạng thái run chưa rõ.
-- Khi có pipeline khác đang apply cùng state.
-- Khi chưa xác minh backend, workspace, state path hoặc lock ID.
-- Khi chỉ thấy thông báo lock mà chưa kiểm tra owner và thời điểm.
-- Khi định dùng force-unlock để bỏ qua lỗi quyền, mạng hoặc backend.
+- When the lock-holding process is still running or run status is unclear.
+- When another pipeline is applying against the same state.
+- When you have not verified the backend, workspace, state path, or lock ID.
+- When you have seen only a lock error without checking owner and timestamp.
+- When attempting to use `force-unlock` to bypass permission, network, or backend errors.
 
-Nếu không chắc chắn, chờ người vận hành sở hữu run xác nhận hoặc chuyển sự cố theo quy trình của nhóm. `-lock=false` làm mất bảo vệ đồng thời và có thể khiến state bị ghi đè; không dùng nó như cách sửa lỗi lock.
+If uncertain, wait for the run owner to confirm or escalate per team procedure. `-lock=false` disables concurrency protection and risks overwriting state; never use it as a fix for lock errors.
 
-## Phần 3: sao lưu state sau khi hệ thống ổn định
+## Part 3: Backing Up State Once Stable
 
-Sau khi apply thành công với `simulate_failure=false`, liệt kê resource và tạo bản sao state. Với local backend, file state nằm tại `state/terraform.tfstate`:
+After a successful apply with `simulate_failure=false`, list resources and take a state copy. With the local backend, the state file sits at `state/terraform.tfstate`:
 
 ```powershell
 terraform state list
@@ -291,90 +291,90 @@ Copy-Item -LiteralPath state/terraform.tfstate -Destination state-backups/checkp
 Get-Item state-backups/checkpoint.tfstate
 ```
 
-Lưu lại thời điểm, commit/cấu hình, workspace và phiên bản Terraform đi kèm bản backup. Không sửa nội dung backup bằng tay. Bảo vệ file vì state có thể chứa dữ liệu nhạy cảm.
+Record the timestamp, commit/configuration, workspace, and Terraform version alongside the backup. Never edit backup contents manually. Protect the file because state can contain sensitive data.
 
-Với remote backend, không giả định có một file state cục bộ để copy. Dùng cơ chế versioning/snapshot của backend hoặc xuất state bằng:
+For remote backends, do not assume a local state file exists to copy. Use the backend's versioning/snapshot mechanisms or export state via:
 
 ```bash
 terraform state pull > state-backups/checkpoint.tfstate
 ```
 
-Lưu file ở vị trí được mã hóa và phân quyền. Không commit file state vào Git. Với PowerShell, cần ghi output thành UTF-8 không BOM theo quy trình của tổ chức; không dùng một lệnh ghi file mặc định nếu nó chuyển JSON sang UTF-16.
+Store the file in an encrypted, access-controlled location. Never commit state files to Git. In PowerShell, write output as UTF-8 without BOM per organizational standards; avoid default redirection commands that encode JSON as UTF-16.
 
-## Phần 4: mô phỏng mất state và khôi phục từ bản sao lưu
+## Part 4: Simulating State Loss and Restoring from Backup
 
-Phần này chỉ thực hiện trên local backend trong thư mục lab. Trước khi thao tác, xác nhận không có Terraform process nào đang chạy và không có terminal nào giữ lock.
+Perform this part only on the local backend inside the lab directory. Before starting, confirm no Terraform processes are running and no terminal holds a lock.
 
-Kiểm tra file state hiện tại và bản backup:
+Verify the current state file and backup:
 
 ```powershell
 Get-Item state/terraform.tfstate
 Get-Item state-backups/checkpoint.tfstate
 ```
 
-Giả lập state file bị mất bằng cách chuyển nó vào thư mục cách ly, không xóa:
+Simulate losing the state file by moving it into the quarantine directory rather than deleting it:
 
 ```powershell
 Move-Item -LiteralPath state/terraform.tfstate -Destination quarantine/terraform.tfstate.before-restore
 ```
 
-Khôi phục snapshot đã lưu:
+Restore the saved snapshot:
 
 ```powershell
 Copy-Item -LiteralPath state-backups/checkpoint.tfstate -Destination state/terraform.tfstate
 ```
 
-Đọc lại state và lập plan:
+Re-read state and generate a plan:
 
 ```powershell
 terraform state list
 terraform plan -var="simulate_failure=false" -var="lock_demo_token=hold-45-a" -var="lock_demo_seconds=45"
 ```
 
-Trong bài lab, plan dự kiến không có thay đổi vì bản backup được tạo sau lần apply thành công và resource `terraform_data` không đại diện cho tài nguyên từ xa. Nếu plan đề xuất tạo lại hoặc xóa resource, dừng lại và so sánh backup với state trước khi khôi phục. Không apply một plan chưa hiểu rõ.
+In this lab, the plan is expected to show zero changes because the backup was taken after a successful apply and `terraform_data` has no external resources. If a plan proposes recreating or deleting resources, stop and compare the backup with pre-restore state. Never apply an unexplained plan.
 
-Giữ file `quarantine/terraform.tfstate.before-restore` cho đến khi hoàn tất xác minh. Sau khi bài lab kết thúc, có thể dọn thư mục lab theo chính sách máy làm việc; không áp dụng quy trình dọn dẹp này cho state hoặc backup thật.
+Keep `quarantine/terraform.tfstate.before-restore` until verification finishes. After finishing the lab, clean up the lab directory per workstation policy; never apply such cleanup steps to real state or backups.
 
-### Phục hồi state từ xa cần thêm bước kiểm soát
+### Remote State Restoration Requires Extra Controls
 
-Khi state thuộc remote backend, quy trình phục hồi cần:
+When state resides in a remote backend, recovery requires:
 
-1. Dừng pipeline và xác nhận không còn apply đang chạy.
-2. Xác minh backend, workspace, state key, lineage và serial.
-3. Lưu bản state hiện tại để đối chiếu trước khi thay đổi.
-4. Chọn đúng version backup từ lịch sử backend và xác minh thời điểm của nó.
-5. So sánh các resource address/ID trong bản backup với tài nguyên thực tế.
-6. Dùng quy trình khôi phục được backend và tổ chức hỗ trợ; không tự ghi đè state đang được cập nhật.
-7. Chạy plan và review toàn bộ hành động sau phục hồi.
+1. Stopping pipelines and confirming no apply is running.
+2. Verifying backend, workspace, state key, lineage, and serial.
+3. Saving the current state copy for comparison before making changes.
+4. Selecting the exact backup version from backend history and verifying its timestamp.
+5. Comparing resource addresses/IDs in the backup against live infrastructure.
+6. Using a restoration workflow supported by the backend and organization; never blindly overwrite an actively updated state.
+7. Running `plan` and reviewing every action post-recovery.
 
-Nếu dùng `terraform state push`, Terraform kiểm tra lineage và serial để tránh ghi đè state mới hơn. Không dùng `-force` để vượt qua các kiểm tra này chỉ nhằm làm lệnh thành công. Một bản backup cũ có thể thiếu resource được tạo sau thời điểm backup; phục hồi nó mà không đối chiếu có thể làm Terraform mất binding và đề xuất tạo trùng tài nguyên.
+If using `terraform state push`, Terraform checks lineage and serial to prevent overwriting newer state. Never use `-force` to bypass these checks just to make the command succeed. An older backup may lack resources created after the backup timestamp; restoring it without reconciliation causes Terraform to lose bindings and propose creating duplicate resources.
 
-## Phần 5: đọc kết quả và hoàn thành runbook
+## Part 5: Reading Results and Completing the Runbook
 
-Điền kết quả quan sát vào bảng sau trong ghi chú thực hành của bạn:
+Fill in your observations in the table below within your lab notes:
 
-| Điểm kiểm tra | Bằng chứng cần ghi nhận |
+| Checkpoint | Evidence to Record |
 |---|---|
-| Apply lỗi một phần | Resource address đã tạo, resource bị taint, resource bị chặn bởi dependency và dòng lỗi chính |
-| Apply phục hồi | Thay đổi biến đã sửa, hành động trong recovery plan và trạng thái sau apply |
-| Lock contention | Lệnh ở Terminal B, lock ID/metadata được hiển thị và tiến trình đang giữ khóa |
-| Stale lock (nếu backend tái hiện được) | Bằng chứng tiến trình đã kết thúc, lock metadata, lý do xác định stale và thao tác gỡ khóa |
-| State backup | Thời điểm tạo, vị trí, kích thước file và quyền truy cập |
-| State restore | Resource address trước/sau, kết quả plan và các khác biệt cần giải thích |
+| Partially failed apply | Created resource addresses, tainted resource, dependency-blocked resources, and primary error line |
+| Recovery apply | Modified variable, actions in the recovery plan, and post-apply state |
+| Lock contention | Command in Terminal B, displayed lock ID/metadata, and lock-holding process |
+| Stale lock (if reproducible by backend) | Evidence the process terminated, lock metadata, stale determination rationale, and unlock action |
+| State backup | Creation timestamp, location, file size, and access permissions |
+| State restore | Before/after resource addresses, plan outcome, and any diffs needing explanation |
 
-Trả lời các câu hỏi:
+Answer these questions:
 
-1. Vì sao resource đã tạo trước khi lỗi vẫn có thể tồn tại sau một lần apply thất bại?
-2. Vì sao `terraform state list` không đủ để chứng minh tài nguyên từ xa còn tồn tại và đang hoạt động?
-3. Dấu hiệu nào chứng minh một lock đang hoạt động? Bằng chứng nào cần có trước khi kết luận lock bị bỏ lại?
-4. Vì sao không được dùng `force-unlock` khi một apply khác vẫn chạy?
-5. Bản state backup phục hồi được thông tin gì? Nó không phục hồi được dữ liệu nào?
-6. Nếu bản backup có serial cũ hơn state hiện tại, cần kiểm tra điều gì trước khi phục hồi?
-7. Nếu plan sau restore đề xuất tạo lại resource production, bạn cần làm gì trước khi apply?
+1. Why can resources created before an error still exist after a failed apply?
+2. Why is `terraform state list` insufficient to prove remote resources still exist and are healthy?
+3. What evidence proves a lock is active? What evidence is needed before concluding a lock is orphaned?
+4. Why must `force-unlock` never be used while another apply is still running?
+5. What information does a state backup restore? What data does it not restore?
+6. If a backup has an older serial than current state, what must you check before restoring?
+7. If a post-restore plan proposes recreating a production resource, what must you do before applying?
 
-## Mở rộng: áp dụng vào backend từ xa
+## Extension: Applying to a Remote Backend
 
-Sau khi hoàn thành lab local, có thể lặp lại phần lock và backup trong một tài khoản sandbox riêng. Ví dụ backend S3 hỗ trợ native lock file:
+After completing the local lab, repeat the lock and backup portions in an isolated sandbox account. Example S3 backend supporting native lock files:
 
 ```hcl
 terraform {
@@ -387,27 +387,27 @@ terraform {
 }
 ```
 
-Bucket, key và region phải là giá trị của sandbox đã được phê duyệt. Dùng danh tính ngắn hạn với quyền tối thiểu cần thiết cho state object và lock file. Bật versioning, mã hóa và audit theo chính sách của tổ chức. Không dùng bucket chứa state production để thử nghiệm.
+Bucket, key, and region must be approved sandbox values. Use short-lived credentials with least-privilege permissions for the state object and lock file. Enable versioning, encryption, and auditing per organizational policy. Never test against a bucket holding production state.
 
-Chạy một apply dài ở terminal A và thử một plan khác ở terminal B để quan sát lock contention. Nếu muốn mô phỏng tiến trình bị dừng bất thường, chỉ thực hiện trên sandbox, sau khi đã hiểu cách backend xử lý lock và có thể kiểm tra run đang hoạt động. Sau khi xác minh lock bị bỏ lại, dùng `terraform force-unlock` với đúng ID. Không xóa trực tiếp `.tflock` trong bucket.
+Run a long apply in Terminal A and attempt another plan in Terminal B to observe lock contention. If simulating an abnormally terminated process, do so strictly in the sandbox after understanding how the backend handles locks and how to check active runs. Once verified orphaned, run `terraform force-unlock` with the exact ID. Never delete `.tflock` directly in the bucket.
 
-Khi chuyển từ local backend sang backend từ xa, Terraform có thể yêu cầu migrate state. Đọc kỹ thông báo, xác nhận đích là key sandbox và backup state local trước khi chấp nhận migration. Không đổi backend trong một thư mục đang chứa state thật chỉ để thực hiện phần mở rộng.
+When switching from the local backend to a remote backend, Terraform may ask to migrate state. Read the prompt carefully, verify the target is the sandbox key, and back up local state before accepting migration. Never change the backend in a directory holding real state just to run this extension.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Đã khởi tạo lab với local backend và không dùng credential cloud.
-- [ ] Đã tạo được một lần apply thất bại có chủ đích và đọc state sau lỗi.
-- [ ] Đã xác định resource bị taint và resource chưa được tạo do dependency.
-- [ ] Đã sửa input, tạo recovery plan mới và apply thành công.
-- [ ] Đã quan sát lock contention bằng hai terminal và không gỡ khóa đang hoạt động.
-- [ ] Đã phân biệt rõ stale lock với lock đang được tiến trình hợp lệ giữ; nếu local backend tự giải phóng thì đã ghi nhận kết quả đó.
-- [ ] Đã tạo bản backup state sau khi hệ thống lab ổn định.
-- [ ] Đã mô phỏng mất state bằng cách cách ly file và khôi phục từ backup.
-- [ ] Đã chạy plan sau restore và giải thích mọi hành động được đề xuất.
-- [ ] Đã ghi lại bằng chứng, điểm cần cải thiện và giới hạn của bài mô phỏng.
+- [ ] Initialized the lab with the local backend and no cloud credentials.
+- [ ] Intentionally triggered a partially failed apply and inspected state after failure.
+- [ ] Identified the tainted resource and resources uncreated due to dependencies.
+- [ ] Fixed inputs, generated a fresh recovery plan, and applied successfully.
+- [ ] Observed lock contention across two terminals without unlocking an active lock.
+- [ ] Clearly distinguished stale locks from active locks held by legitimate processes; recorded if the local backend auto-released on exit.
+- [ ] Created a state backup once the lab system stabilized.
+- [ ] Simulated state loss by quarantining the file and restored from backup.
+- [ ] Ran `plan` after restore and explained all proposed actions.
+- [ ] Documented evidence, areas for improvement, and simulation limitations.
 
-## Kết luận
+## Conclusion
 
-Một lần apply thất bại có thể để lại các resource đã tạo thành công và state ở trạng thái trung gian. Người vận hành cần đọc log, kiểm tra state và hiểu dependency graph trước khi chạy lại. State lock bảo vệ các lần ghi đồng thời; chỉ gỡ khóa khi đã xác minh tiến trình giữ khóa kết thúc và backend thực sự còn lock bị bỏ lại. Bản sao lưu state giúp khôi phục quan hệ quản lý của Terraform, còn dữ liệu ứng dụng cần backup và quy trình restore riêng.
+A failed apply can leave behind successfully created resources and an intermediate state. Operators must read logs, inspect state, and understand the dependency graph before re-running. State locking protects concurrent writes; unlock only after confirming the lock-holding process terminated and an orphaned lock genuinely remains in the backend. State backups restore Terraform's management bindings, whereas application data requires its own backup and restore procedures.
 
-Bài lab này tạo một quy trình có thể lặp lại: cố ý gây lỗi trong môi trường cô lập, sửa nguyên nhân, quan sát lock, sao lưu state, phục hồi bản sao và kiểm tra plan. Khi chuyển các bước đó sang môi trường thật, phải bổ sung kiểm tra tài nguyên từ xa, bảo vệ bí mật, phê duyệt thay đổi và quy trình backup/restore của từng dịch vụ.
+This lab establishes a repeatable drill: intentionally induce failure in an isolated environment, fix the root cause, observe locking, back up state, restore a copy, and verify the plan. When applying these steps to real environments, incorporate live resource verification, secret protection, change approvals, and service-specific backup/restore workflows.

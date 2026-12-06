@@ -1,101 +1,101 @@
-# Phân biệt sự kiện, cảnh báo, sự cố, vấn đề và yêu cầu thay đổi
+# Distinguishing Events, Alerts, Incidents, Problems, and Change Requests
 
-Trong một hệ thống đang hoạt động, một thông điệp “pod restarted”, một cảnh báo “tỷ lệ lỗi tăng”, một cuộc gọi của khách hàng “không thể thanh toán”, một lỗi cấu hình chưa được sửa và một đề xuất thay cấu hình có thể liên quan đến cùng một chuỗi sự việc. Tuy nhiên, **chúng không phải cùng một loại đối tượng vận hành**. Nếu gọi tất cả là “sự cố”, đội ngũ sẽ mất khả năng ưu tiên phản ứng; nếu coi mọi cảnh báo là bằng chứng hệ thống hỏng, nhóm trực sẽ bị ngập trong nhiễu.
+In a running system, a "pod restarted" message, an "error rate rising" alert, a customer call saying "cannot pay," an unfixed configuration bug, and a proposal to update configuration may all belong to the same chain of occurrences. However, **they are not the same type of operational entity**. Calling everything an "incident" destroys the team's ability to prioritize responses; treating every alert as proof of a broken system floods the on-call team with noise.
 
-Bài học thuộc chương **Tổng quan** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**, tập trung vào cách phân loại và liên kết năm khái niệm nền tảng: **event, alert, incident, problem và change request**. Đây là nền tảng để phát hiện, đánh giá ảnh hưởng, tổ chức Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Overview** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency, focusing on how to classify and link five foundational concepts: **event, alert, incident, problem, and change request**. This is the foundation for detection, impact assessment, organizing Incident Command, investigation and mitigation, recovery validation, emergency communication, writing blameless postmortems, improving runbooks, and running response drills.
 
-> **Nguyên tắc cốt lõi:** Một quan sát trong hệ thống chưa chắc gây ảnh hưởng; một cảnh báo chưa chắc là sự cố; một sự cố chưa cần biết nguyên nhân; một vấn đề có thể tồn tại trước hoặc sau sự cố; và một yêu cầu thay đổi là cách quản trị việc điều chỉnh hệ thống, dù có hay không có sự cố.
+> **Core principle:** An observation in a system does not necessarily cause impact; an alert is not necessarily an incident; an incident does not require knowing the root cause; a problem can exist before or after an incident; and a change request is how system modifications are governed, with or without an incident.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa và nhận diện đúng năm loại bản ghi vận hành.
-2. Giải thích mối quan hệ một-nhiều, nhiều-một giữa event, alert, incident, problem và change request.
-3. Đưa ra quyết định triage dựa trên bằng chứng về **ảnh hưởng tới người dùng và dịch vụ**, thay vì tên thông báo hoặc mức độ “đáng sợ” của log.
-4. Chọn quy trình và người chịu trách nhiệm phù hợp cho việc ứng phó tức thời, điều tra dài hạn hay thực hiện thay đổi.
-5. Ghi nhận liên kết giữa các bản ghi để có thể truy vết từ tín hiệu ban đầu đến việc khôi phục và phòng ngừa tái diễn.
+1. Define and accurately identify the five types of operational records.
+2. Explain one-to-many and many-to-one relationships among event, alert, incident, problem, and change request.
+3. Make triage decisions based on evidence of **impact on users and services**, rather than message names or how "scary" logs look.
+4. Select the appropriate workflow and accountable owner for immediate response, long-term investigation, or executing changes.
+5. Record links between records for end-to-end traceability from initial signal through recovery and recurrence prevention.
 
-## 2. Bảng phân biệt nhanh
+## 2. Quick Comparison Table
 
-| Khái niệm | Câu hỏi cốt lõi | Bản chất | Khi nào phát sinh? | Kết quả cần quản lý |
+| Concept | Core Question | Nature | When Does It Arise? | Outcome to Manage |
 |---|---|---|---|---|
-| **Event – Sự kiện** | “Điều gì vừa xảy ra hoặc thay đổi trạng thái?” | Dữ kiện quan sát được | Khi hệ thống, ứng dụng hoặc công cụ phát hiện một hành vi/chuyển trạng thái | Ghi nhận, phân loại, tương quan; chỉ hành động khi có ý nghĩa |
-| **Alert – Cảnh báo** | “Tín hiệu nào cần một người hoặc cơ chế tự động chú ý?” | Thông báo dựa trên quy tắc/phát hiện bất thường | Khi điều kiện cảnh báo được thỏa mãn | Xác minh, xử lý hoặc đóng sau khi có bằng chứng |
-| **Incident – Sự cố** | “Dịch vụ đang bị gián đoạn/suy giảm hoặc đối mặt nguy cơ đáng kể nào?” | Tình huống cần ứng phó phối hợp, dựa trên tác động | Khi xác nhận hoặc có căn cứ hợp lý về ảnh hưởng không mong muốn | Hạn chế tác hại, khôi phục dịch vụ, thông tin và xác nhận ổn định |
-| **Problem – Vấn đề** | “Nguyên nhân hoặc điều kiện tiềm ẩn nào có thể tạo ra một hay nhiều sự cố?” | Đối tượng phân tích, quản lý nguyên nhân và tái diễn | Khi phát hiện mẫu lỗi, rủi ro nền, hoặc sau một incident | Làm rõ nguyên nhân/điều kiện góp phần, giải pháp lâu dài, workaround |
-| **Change Request – Yêu cầu thay đổi** | “Cần thay đổi điều gì trong hệ thống, với rủi ro và quyền phê duyệt ra sao?” | Đề xuất có kiểm soát để sửa đổi sản phẩm, cấu hình hoặc hạ tầng | Khi dự định thay đổi một thành phần hay cách vận hành được quản lý | Đánh giá, phê duyệt theo chính sách, triển khai, xác minh, đóng |
+| **Event** | "What just happened or changed state?" | Observable fact | When systems, apps, or tools detect a behavior or state transition | Record, classify, correlate; act only when meaningful |
+| **Alert** | "Which signal needs human or automated attention?" | Rule-based or anomaly notification | When an alerting condition is satisfied | Verify, act on, or close with evidence |
+| **Incident** | "How is the service disrupted/degraded or facing significant risk?" | Situation needing coordinated response, based on impact | When unwanted impact is confirmed or reasonably grounded | Limit harm, restore service, communicate, and verify stability |
+| **Problem** | "What underlying cause or condition could generate one or more incidents?" | Object for root-cause and recurrence management | When error patterns or systemic risks emerge, or after an incident | Clarify cause/contributing conditions, long-term fix, workaround |
+| **Change Request** | "What needs to change in the system, with what risk and approval?" | Controlled proposal to modify product, config, or infrastructure | When planning changes to a managed component or operation | Assess, approve per policy, deploy, verify, close |
 
-Sự khác biệt quan trọng nhất là **đối tượng được quản trị**:
+The most important distinction is **what is being governed**:
 
-- **Event** mô tả **đã quan sát thấy gì**.
-- **Alert** mô tả **điều gì cần được chú ý**.
-- **Incident** mô tả **dịch vụ/người dùng đang chịu tác động gì và cần phục hồi ra sao**.
-- **Problem** mô tả **điều gì khiến rủi ro hoặc lỗi lặp lại tồn tại**.
-- **Change request** mô tả **cần thay đổi hệ thống như thế nào và kiểm soát rủi ro thực hiện ra sao**.
+- **Event** describes **what was observed**.
+- **Alert** describes **what needs attention**.
+- **Incident** describes **how services/users are impacted and how to restore them**.
+- **Problem** describes **what causes recurring errors or systemic risk to persist**.
+- **Change request** describes **how to modify the system and control execution risk**.
 
-Định nghĩa tên, trạng thái và chính sách có thể khác nhau giữa tổ chức hoặc công cụ IT Service Management (ITSM). Bài này dùng cách hiểu nhất quán với thực hành vận hành DevOps/SRE: **phân loại theo mục đích và tác động**, rồi ánh xạ vào quy trình nội bộ của đội.
+Naming, states, and policies may vary across organizations or IT Service Management (ITSM) tools. This lesson uses a consistent DevOps/SRE operational interpretation: **classify by purpose and impact**, then map to your team's internal processes.
 
-## 3. Event: dữ kiện quan sát, chưa phải lời kêu cứu
+## 3. Event: An Observable Fact, Not Yet a Call for Help
 
-Một **event** là một sự kiện được hệ thống hoặc công cụ giám sát ghi nhận, thường có timestamp, nguồn và loại sự kiện. Ví dụ:
+An **event** is an occurrence recorded by a system or monitoring tool, typically carrying a timestamp, source, and event type. Examples:
 
-- Kubernetes tạo thêm replica khi lưu lượng tăng.
-- Một tiến trình khởi động lại hoặc một container bị OOMKilled.
-- Một phiên bản phần mềm vừa được triển khai.
-- Job đồng bộ dữ liệu kết thúc thành công hoặc chạy lâu hơn thường lệ.
-- Trạng thái kiểm tra sức khỏe của một phụ thuộc chuyển từ *healthy* sang *unhealthy*.
-- Người dùng thực hiện thao tác đăng nhập thất bại.
+- Kubernetes creates additional replicas as traffic rises.
+- A process restarts or a container is OOMKilled.
+- A software version has just been deployed.
+- A data sync job finishes successfully or runs longer than usual.
+- A dependency's health check transitions from *healthy* to *unhealthy*.
+- A user performs a failed login attempt.
 
-Event có thể là **bình thường**, **có tính thông tin**, **bất thường** hoặc **cần can thiệp**. Tự bản thân một event chưa cho biết người dùng có bị ảnh hưởng hay không. Ví dụ, một pod restart trong lúc rolling deployment có thể là hành vi dự kiến; mười pod liên tục crash trong vùng duy nhất có thể làm hệ thống ngừng phục vụ.
+Events can be **normal**, **informational**, **anomalous**, or **actionable**. By itself, a single event does not tell you whether users are impacted. For instance, a pod restarting during a rolling deployment may be expected behavior; ten pods crashing continuously in the sole region can take the service down.
 
-### 3.1. Event khác log, metric và trace như thế nào?
+### 3.1. How Do Events Differ from Logs, Metrics, and Traces?
 
-- **Log** là bản ghi thông điệp/trạng thái, thường có ngữ cảnh chi tiết. Một dòng log có thể biểu diễn một event.
-- **Metric** là số đo có nhãn theo thời gian, ví dụ số yêu cầu hoặc độ trễ. Một mẫu metric chưa nhất thiết là event trong hệ thống quản trị sự kiện.
-- **Trace** mô tả hành trình thực thi xuyên nhiều thành phần; các span và dấu mốc trong trace cung cấp bằng chứng cho việc điều tra.
-- **Event vận hành** thường là một bản ghi có ý nghĩa về chuyển trạng thái hoặc hành động, có thể được tổng hợp từ log, metric, trace, webhook và hệ thống triển khai.
+- **Log:** a message/state record, usually with detailed context. A log line may represent an event.
+- **Metric:** a labeled numerical measurement over time, such as request count or latency. A single metric sample is not necessarily an event in an event management system.
+- **Trace:** describes an execution path across multiple components; spans and milestones in a trace provide evidence for investigation.
+- **Operational event:** typically a meaningful record of a state transition or action, aggregated from logs, metrics, traces, webhooks, and deployment systems.
 
-Không nên tạo ticket incident cho mỗi event. Công việc đầu tiên của *event management* là **thu thập, lọc, bổ sung ngữ cảnh và tương quan** để nhận ra tín hiệu hữu ích. Nếu hàng nghìn event restart đến từ cùng một rollout, nhóm vận hành nên thấy bối cảnh rollout thay vì nhận hàng nghìn thông báo rời rạc.
+Do not create an incident ticket for every event. The first job of *event management* is **collecting, filtering, enriching context, and correlating** to surface useful signals. If thousands of restart events stem from one rollout, operations should see the rollout context rather than thousands of isolated notifications.
 
-### 3.2. Một event hữu ích chứa gì?
+### 3.2. What Does a Useful Event Contain?
 
-| Trường | Ví dụ | Công dụng |
+| Field | Example | Purpose |
 |---|---|---|
-| Thời điểm | 10:02:14 UTC+7 | Đặt vào timeline và so sánh trước/sau |
-| Nguồn | deployment-controller | Biết nơi phát sinh |
-| Đối tượng | checkout / vùng ap-southeast-1 | Khoanh vùng thành phần |
-| Loại | config-deployed | Phân biệt thay đổi có chủ đích với bất thường |
-| Giá trị/ngữ cảnh | phiên bản cấu hình v42 | Tương quan với lỗi sau đó |
-| Correlation ID | deploy-742 | Liên kết bản ghi có liên quan |
+| Timestamp | 10:02:14 UTC+7 | Place on timeline and compare before/after |
+| Source | deployment-controller | Know where it originated |
+| Target | checkout / region ap-southeast-1 | Scope the component |
+| Type | config-deployed | Distinguish intentional change from anomaly |
+| Value/context | config version v42 | Correlate with subsequent errors |
+| Correlation ID | deploy-742 | Link related records |
 
-Event có thể là điểm khởi đầu của chuỗi điều tra, nhưng **không được coi là nguyên nhân chỉ vì nó xảy ra gần thời điểm sự cố**.
+An event can be the starting point of an investigation chain, but **must not be treated as the cause merely because it occurred near the incident time**.
 
-## 4. Alert: yêu cầu chú ý, không phải kết luận có incident
+## 4. Alert: A Request for Attention, Not a Conclusion of an Incident
 
-**Alert** là kết quả của một quy tắc hoặc mô hình phát hiện thấy điều kiện cần được kiểm tra hoặc xử lý. Cảnh báo thường kết hợp phép đo, ngưỡng, thời gian duy trì và cách chuyển thông tin đến người phù hợp.
+An **alert** is the output of a rule or model detecting a condition that needs inspection or action. Alerts typically combine a measurement, threshold, sustained duration, and routing to the right person.
 
-Ví dụ:
+Examples:
 
-- Tỷ lệ yêu cầu checkout thất bại lớn hơn 5% trong 5 phút.
-- Ổ đĩa còn ít hơn 10% dung lượng và tiếp tục giảm.
-- Queue tồn đọng nhiều hơn mức xử lý được trong thời gian mục tiêu.
-- Một synthetic check thất bại liên tiếp từ nhiều địa điểm.
-- Bằng chứng về người dùng không thể truy cập một hành trình cốt lõi.
+- Checkout request failure rate exceeds 5% for 5 minutes.
+- Disk space falls below 10% and continues dropping.
+- Queue backlog exceeds processing capacity within the target timeframe.
+- A synthetic check fails consecutively from multiple locations.
+- Evidence that users cannot access a core user journey.
 
-Một alert có thể đúng về mặt **quy tắc** nhưng không tương đương một incident. Chẳng hạn, CPU một node vượt 90% trong 2 phút nhưng các replica còn lại vẫn đảm bảo chất lượng dịch vụ. Ngược lại, sự cố có thể xảy ra trước khi alert đủ thời gian kích hoạt hoặc trên một luồng nghiệp vụ chưa có giám sát.
+An alert may be accurate by **rule** yet not equal an incident. For instance, CPU on one node exceeds 90% for 2 minutes while remaining replicas maintain service quality. Conversely, an incident can occur before an alert threshold window completes or on a business flow lacking monitoring.
 
-### 4.1. Alert cần có hành động rõ ràng
+### 4.1. Alerts Must Be Actionable
 
-Một cảnh báo hữu ích thường trả lời được:
+A useful alert typically answers:
 
-1. **Tín hiệu nào vượt điều kiện?** Metric, luật, cửa sổ thời gian và phạm vi.
-2. **Vì sao đáng quan tâm?** Liên hệ với chất lượng dịch vụ, phụ thuộc hoặc nguy cơ.
-3. **Ai nhận?** Đội on-call và đường leo thang nếu không phản hồi.
-4. **Làm gì đầu tiên?** Link dashboard, runbook, bước xác minh an toàn.
-5. **Khi nào coi là được xử lý?** Điều kiện phục hồi của tín hiệu và việc đánh giá tác động.
+1. **Which signal crossed the condition?** Metric, rule, time window, and scope.
+2. **Why does it matter?** Link to service quality, dependencies, or risk.
+3. **Who receives it?** On-call team and escalation path if unresponsive.
+4. **What to do first?** Dashboard link, runbook, safe verification steps.
+5. **When is it considered handled?** Signal recovery condition and impact assessment.
 
-Ví dụ một đặc tả cảnh báo mang tính minh họa (không phải cấu hình dùng trực tiếp cho một sản phẩm giám sát):
+An illustrative alert specification (not a drop-in configuration for a specific monitoring product):
 
 ~~~yaml
 alert_name: CheckoutHighFailureRate
@@ -109,218 +109,218 @@ first_action: verify impact with dashboard and safe test transaction
 escalate_when: core payment flow affected or impact growing
 ~~~
 
-Quy tắc thực tế cần xác định mẫu số hợp lệ, xử lý khi rất ít/không có lưu lượng, phân đoạn theo vùng/nhóm người dùng và kiểm soát nhiễu. Nếu ngưỡng đơn thuần quá nhạy, alert fatigue có thể khiến người trực bỏ lỡ tín hiệu nguy hiểm.
+Production rules must define valid denominators, handle very low/zero traffic, segment by region/user group, and control noise. If thresholds are overly sensitive, alert fatigue can cause responders to miss dangerous signals.
 
-### 4.2. Các trạng thái và kết quả xử lý alert
+### 4.2. Alert States and Triage Outcomes
 
-Một hệ thống giám sát có thể ghi *firing*, *acknowledged*, *silenced* hoặc *resolved*. Đây là **trạng thái của tín hiệu**, không nhất thiết là trạng thái dịch vụ. Alert đã *resolved* chỉ cho biết quy tắc không còn thỏa mãn; incident liên quan có thể vẫn mở vì queue chưa thoát backlog hoặc còn dữ liệu cần đối soát.
+A monitoring system may record *firing*, *acknowledged*, *silenced*, or *resolved*. These are **states of the signal**, not necessarily the state of the service. A *resolved* alert only means the rule condition is no longer met; the linked incident may still be open because queues have not drained backlog or data still needs reconciliation.
 
-Một cảnh báo sau triage có thể dẫn đến:
+After triage, an alert can lead to:
 
-- **Không có incident:** kết quả là hành vi dự kiến, cảnh báo sai/ngưỡng kém hoặc nguy cơ chưa thành tác động; ghi nhận và điều chỉnh giám sát nếu cần.
-- **Mở hoặc liên kết incident:** có tác động tới người dùng, hoặc nguy cơ đủ lớn cần phản ứng có điều phối.
-- **Mở problem:** phát hiện bất thường tái diễn cần phân tích dài hạn, dù hiện tại chưa tác động trực tiếp.
-- **Đề xuất change request:** có thay đổi cấu hình/giám sát/hạ tầng cần kiểm soát để xử lý nguy cơ.
+- **No incident:** expected behavior, false alert/poor threshold, or risk without impact; record and tune monitoring if needed.
+- **Open or link an incident:** user impact exists, or risk is large enough to require coordinated response.
+- **Open a problem:** recurring anomaly found needing long-term analysis, even without immediate impact.
+- **Propose a change request:** configuration/monitoring/infrastructure change needed under change control to address a risk.
 
-## 5. Incident: đối tượng ưu tiên khôi phục dịch vụ
+## 5. Incident: Prioritizing Service Restoration
 
-**Incident** là một gián đoạn hoặc suy giảm chất lượng dịch vụ ngoài dự kiến, hoặc tình huống rủi ro đủ nghiêm trọng cần tổ chức phản ứng vận hành. Đích đến của *incident management* là **giảm tác động và khôi phục trạng thái phục vụ chấp nhận được càng sớm và an toàn càng tốt**.
+An **incident** is an unexpected service disruption or quality degradation, or a risk serious enough to mobilize an operational response. The goal of *incident management* is to **reduce impact and restore an acceptable level of service as quickly and safely as possible**.
 
-Một incident có thể được mở từ nhiều nguồn:
+An incident can be opened from multiple sources:
 
-- Alert cho biết tỷ lệ lỗi cao, được xác minh có ảnh hưởng thực.
-- Khách hàng hoặc bộ phận hỗ trợ báo một luồng thanh toán không thực hiện được dù dashboard vẫn xanh.
-- Hệ thống phát hiện nguy cơ nghiêm trọng về tính toàn vẹn dữ liệu, dù chưa chứng minh được có dữ liệu sai.
-- Kỹ sư nhận ra một dependency trọng yếu bị gián đoạn, có nguy cơ tác động dây chuyền.
+- An alert indicating high error rates, verified to have real impact.
+- Customers or support reporting that a payment flow fails even though dashboards are green.
+- System detecting serious risk to data integrity, even before corrupted data is proven.
+- An engineer noticing a critical dependency is down with cascading failure risk.
 
-Điểm mấu chốt: **chưa tìm ra root cause vẫn có thể và thường nên khai báo incident**. Việc trì hoãn chỉ để điều tra nguyên nhân làm chậm huy động nguồn lực, truyền thông và các biện pháp giảm ảnh hưởng.
+The key takeaway: **an incident can and usually should be declared before root cause is found**. Delaying just to investigate root cause slows resource mobilization, communication, and mitigation actions.
 
-### 5.1. Incident trả lời những câu hỏi nào?
+### 5.1. What Questions Does an Incident Answer?
 
-| Câu hỏi | Ví dụ nội dung |
+| Question | Example Content |
 |---|---|
-| Người dùng chịu tác động gì? | 30% yêu cầu tạo đơn thất bại tại vùng A |
-| Từ lúc nào? | Dấu hiệu đầu tiên lúc 10:03; xác nhận lúc 10:08 |
-| Mức độ ảnh hưởng và độ cấp thiết? | Luồng thanh toán cốt lõi, không có đường vòng an toàn |
-| Ai điều phối? | IC, technical lead, communications lead, người ghi timeline |
-| Đang giảm thiểu bằng cách nào? | Rollback cấu hình, giảm tải, chuyển tuyến có kiểm soát |
-| Khi nào công bố khôi phục? | Khi SLI, luồng người dùng và các dữ liệu liên quan đạt tiêu chí |
+| How are users affected? | 30% of order creation requests fail in region A |
+| Since when? | First signs at 10:03; confirmed at 10:08 |
+| Impact and urgency? | Core payment flow, no safe workaround |
+| Who is coordinating? | IC, technical lead, communications lead, scribe |
+| How is it being mitigated? | Config rollback, load shedding, controlled rerouting |
+| When is recovery declared? | When SLIs, user flows, and related data meet criteria |
 
-Đội trực có thể gán cấp **SEV1/SEV2/SEV3** dựa trên chính sách tổ chức, quy mô và mức độ ảnh hưởng. Không có quy tắc phổ quát rằng cứ một alert “critical” thì phải là SEV1: nhãn cảnh báo phản ánh quy tắc giám sát, còn SEV phản ánh tác động và cách huy động.
+On-call teams can assign **SEV1/SEV2/SEV3** based on organizational policy, scale, and impact severity. There is no universal rule that a "critical" alert automatically means SEV1: alert labels reflect monitoring rules, whereas SEV reflects impact and mobilization.
 
-Khi nhiều alert cùng bắt nguồn từ một nguyên nhân, **thường chỉ cần một incident đại diện cho cùng tác động và quá trình ứng phó**, liên kết các alert làm bằng chứng. Ngược lại, cùng một loại alert xuất hiện tại hai hệ thống độc lập có thể cần hai incident nếu phạm vi, người xử lý và kế hoạch khôi phục khác nhau.
+When multiple alerts stem from one cause, **typically a single incident represents the shared impact and response**, linking alerts as evidence. Conversely, the same alert type appearing on two independent systems may require two incidents if scope, responders, and recovery plans differ.
 
-### 5.2. Đóng incident không đồng nghĩa sửa triệt để
+### 5.2. Closing an Incident Does Not Mean Permanent Remediation
 
-Incident có thể được đóng khi dịch vụ đã khôi phục và hậu quả vận hành tức thời được kiểm soát theo tiêu chí rõ ràng. Bản sửa dài hạn có thể chưa hoàn thành và cần theo dõi dưới **problem** hoặc **change request**. Việc đóng incident vì alert biến mất, khi backlog hoặc lỗi dữ liệu vẫn đang ảnh hưởng người dùng, là kết luận thiếu bằng chứng.
+An incident can be closed when service is restored and immediate operational consequences are controlled under clear criteria. The permanent fix may still be incomplete and tracked under a **problem** or **change request**. Closing an incident just because an alert clears, while backlog or data errors still affect users, is an unsubstantiated conclusion.
 
-## 6. Problem: tìm và quản lý nguyên nhân, điều kiện tái diễn
+## 6. Problem: Finding and Managing Causes and Recurrence Conditions
 
-Trong thực hành ITSM, **problem** đại diện cho nguyên nhân hoặc nguyên nhân tiềm ẩn của một hay nhiều incident. Tại thời điểm mở bản ghi problem, đội ngũ **có thể chưa biết chính xác nguyên nhân**; điều quan trọng là có câu hỏi phân tích và trách nhiệm theo dõi rõ ràng.
+In ITSM practice, a **problem** represents the cause or potential cause of one or more incidents. When opening a problem record, the team **may not yet know the exact cause**; what matters is having clear analytical questions and tracking ownership.
 
-Ví dụ:
+Examples:
 
-- Nhiều incident timeout tái diễn mỗi khi tải tăng vào cuối tháng.
-- Rollback phục hồi checkout, nhưng đội chưa biết vì sao kiểm thử không phát hiện cấu hình timeout sai.
-- Độ lệch dữ liệu giữa hai vùng chưa gây gián đoạn thấy được, nhưng có nguy cơ dẫn tới lỗi nghiêm trọng.
-- Đội vận hành phát hiện một dependency có điểm nghẽn đơn, cần đánh giá trước khi xảy ra incident.
+- Recurring timeout incidents every end-of-month load spike.
+- Rollback restored checkout, but the team does not yet know why tests missed the bad timeout config.
+- Data drift between two regions has not caused visible disruption yet, but risks severe errors.
+- Operations discovers a dependency single point of failure requiring assessment before an incident happens.
 
-**Incident hỏi “làm sao phục vụ lại?”; problem hỏi “vì sao sự cố có thể phát sinh/tái diễn và cần ngăn chặn thế nào?”** Hai luồng công việc cần trao đổi bằng chứng với nhau nhưng có ưu tiên và thời hạn khác nhau.
+**Incident asks "how do we restore service?"; problem asks "why can this incident arise/recur and how do we prevent it?"** Both workstreams exchange evidence but have different priorities and timelines.
 
-### 6.1. Đừng nhầm triệu chứng, tác nhân và nguyên nhân
+### 6.1. Do Not Confuse Symptoms, Triggers, and Causes
 
-Với hệ thống checkout:
+For the checkout system:
 
-- **Triệu chứng:** giao dịch thất bại, độ trễ tăng.
-- **Tác nhân kích hoạt:** deployment cấu hình timeout ở 10:02.
-- **Cơ chế lỗi:** timeout mới nhỏ hơn thời gian đáp ứng thực tế của backend ở tải cao.
-- **Điều kiện góp phần:** không thử nghiệm với tải đại diện, thiếu canary/guardrail, alert chỉ tổng hợp theo toàn hệ thống nên phát hiện chậm.
+- **Symptom:** failing transactions, rising latency.
+- **Trigger:** timeout configuration deployment at 10:02.
+- **Failure mechanism:** new timeout is shorter than actual backend response time under high load.
+- **Contributing conditions:** lack of testing under representative load, missing canary/guardrails, global aggregate alerting slowing detection.
 
-Nói “do kỹ sư đặt timeout sai” vừa bỏ qua điều kiện hệ thống vừa không gợi ý đầy đủ biện pháp phòng ngừa. Postmortem không đổ lỗi tập trung vào điều kiện, công cụ, quyết định với thông tin sẵn có và hành động có thể kiểm chứng.
+Saying "the engineer set the wrong timeout" ignores systemic conditions and fails to suggest adequate preventive measures. Blameless postmortems focus on conditions, tools, decisions made with available information, and verifiable actions.
 
-### 6.2. Workaround, known error và permanent fix
+### 6.2. Workaround, Known Error, and Permanent Fix
 
-- **Workaround:** biện pháp tạm để giảm ảnh hưởng, chẳng hạn chuyển một loại giao dịch sang tuyến xử lý dự phòng có giới hạn.
-- **Known error:** vấn đề đã được phân tích đủ để biết cơ chế lỗi và/hoặc cách xử lý tạm, theo cách đặt tên trong nhiều quy trình ITSM; cách quản trị cụ thể tùy tổ chức.
-- **Permanent fix:** thay đổi dài hạn giúp loại bỏ hoặc giảm xác suất/cường độ tái diễn, thường cần đi qua cơ chế quản lý thay đổi.
+- **Workaround:** a temporary measure to reduce impact, such as routing one transaction type to a limited fallback path.
+- **Known error:** a problem analyzed sufficiently to know the failure mechanism and/or workaround, per naming conventions in many ITSM workflows; specific governance varies by organization.
+- **Permanent fix:** a long-term change eliminating or reducing recurrence probability/severity, usually going through change management.
 
-Một problem có thể liên kết nhiều incident; một incident cũng có thể liên quan nhiều problem nếu có nhiều cơ chế lỗi độc lập. Không nên ép mọi sự cố vào giả định “một nguyên nhân gốc duy nhất”.
+One problem can link to multiple incidents; one incident can also relate to multiple problems if multiple independent failure mechanisms were involved. Do not force every incident into a "single root cause" assumption.
 
-## 7. Change request: đề xuất thay đổi có kiểm soát
+## 7. Change Request: Controlled Modification Proposals
 
-**Change request** (thường gọi RFC – *Request for Change*) là đề xuất có cấu trúc nhằm bổ sung, sửa hoặc loại bỏ một thành phần dịch vụ, cấu hình, hạ tầng hay quy trình thuộc phạm vi quản lý thay đổi.
+A **change request** (often called an RFC – *Request for Change*) is a structured proposal to add, modify, or remove a service component, configuration, infrastructure, or process under change management.
 
-Ví dụ:
+Examples:
 
-- Tăng timeout sau khi kiểm tra phân phối độ trễ thật.
-- Bổ sung circuit breaker và retry có giới hạn để chịu lỗi tốt hơn.
-- Thiết lập canary rollout và điều kiện tự dừng triển khai.
-- Thay phiên bản database, chuyển tuyến lưu lượng hoặc mở rộng dung lượng hạ tầng.
-- Chỉnh quy tắc alert để giảm nhiễu mà vẫn phát hiện nhanh lỗi thực.
+- Increasing timeout after inspecting actual latency distributions.
+- Adding a circuit breaker and bounded retries for better fault tolerance.
+- Setting up canary rollouts with automatic deployment halt conditions.
+- Upgrading a database version, rerouting traffic, or scaling infrastructure capacity.
+- Tuning alert rules to reduce noise while catching real errors quickly.
 
-Change request không phải bản ghi mô tả ảnh hưởng hiện tại. Nó là **cơ chế ra quyết định trước và trong khi thực hiện thay đổi**, nhằm cân nhắc lợi ích, rủi ro, kế hoạch triển khai, xác minh và khôi phục nếu thất bại.
+A change request is not a record describing current impact. It is a **decision-making mechanism before and during change execution** to weigh benefits, risks, implementation plans, verification, and rollback if things fail.
 
-Một RFC hữu ích có:
+A useful RFC contains:
 
-1. **Mục tiêu và lý do:** cần thay đổi gì; liên quan incident/problem/SLO nào hoặc nhu cầu phát triển nào.
-2. **Phạm vi và rủi ro:** hệ thống, người dùng, dữ liệu, dependency, tương thích và cửa sổ ảnh hưởng.
-3. **Kế hoạch thực hiện:** người chịu trách nhiệm, các bước, điều kiện tiên quyết và thời điểm triển khai.
-4. **Cách kiểm chứng:** metric/SLI, kiểm tra chức năng, dấu hiệu dừng.
-5. **Kế hoạch hoàn tác hoặc ứng phó dự phòng:** khi nào rollback, ai quyết định và hậu quả có thể tồn tại.
-6. **Phê duyệt/kiểm soát theo chính sách:** đúng người, đúng mức rủi ro, có lưu vết.
+1. **Objective and rationale:** what needs changing; linked incident/problem/SLO or development need.
+2. **Scope and risks:** systems, users, data, dependencies, compatibility, and impact window.
+3. **Implementation plan:** owner, steps, prerequisites, and deployment timing.
+4. **Verification method:** metrics/SLIs, functional checks, stop signals.
+5. **Backout or contingency plan:** when to roll back, who decides, and potential lingering consequences.
+6. **Approval/controls per policy:** right approvers, proportionate to risk level, with audit trail.
 
-### 7.1. Phân biệt change request và bản thân thay đổi
+### 7.1. Distinguishing Change Request from the Change Itself
 
-Một **change** là hành động đã thực hiện trên hệ thống; **change request** là bản ghi quản trị việc đề xuất, đánh giá và điều phối hành động đó. Sự kiện “đã deploy cấu hình v42” có thể được ghi nhận dưới dạng event; bản RFC là hồ sơ xác nhận vì sao và bằng cách nào việc deploy được thực hiện.
+A **change** is the action executed on the system; a **change request** is the governance record proposing, evaluating, and coordinating that action. The occurrence "deployed config v42" can be recorded as an event; the RFC is the record confirming why and how the deployment was carried out.
 
-Các loại thay đổi thường được quản trị theo mức rủi ro:
+Changes are typically governed by risk level:
 
-| Loại thường gặp | Đặc điểm | Ví dụ |
+| Common Type | Characteristics | Example |
 |---|---|---|
-| **Standard change** | Lặp lại được, rủi ro thấp, quy trình và điều kiện đã phê duyệt trước | Xoay vòng chứng chỉ theo runbook đã kiểm chứng |
-| **Normal change** | Cần đánh giá/phê duyệt tương ứng trước triển khai | Thay topology database hoặc chính sách timeout |
-| **Emergency change** | Khẩn cấp để khắc phục rủi ro/sự cố nghiêm trọng; đi theo quy trình phê duyệt khẩn rút gọn | Vá khẩn hoặc thay cấu hình để khôi phục dịch vụ |
+| **Standard change** | Repeatable, low risk, procedure and conditions pre-approved | Rotating certificates following a verified runbook |
+| **Normal change** | Requires proportionate review/approval before deployment | Changing database topology or timeout policy |
+| **Emergency change** | Urgent fix for severe risk/incident; follows expedited emergency approval | Emergency patch or config change to restore service |
 
-Phân loại và quyền phê duyệt phụ thuộc chính sách tổ chức. **Khẩn cấp không có nghĩa là bỏ qua mọi kiểm soát**: vẫn cần người chịu trách nhiệm, lý do, rủi ro, kết quả xác minh và lưu vết sau thực hiện.
+Classification and approval authority depend on organizational policy. **Urgency does not mean bypassing all controls**: you still need an accountable owner, rationale, risks, verification results, and post-execution audit trail.
 
-### 7.2. Incident có luôn cần RFC không?
+### 7.2. Does an Incident Always Require an RFC?
 
-Không. Có incident được khôi phục khi phụ thuộc bên ngoài hoạt động lại, không cần thay đổi cấu hình của đội. Ngược lại, một RFC có thể do yêu cầu kinh doanh hoặc phòng ngừa chủ động, hoàn toàn không liên quan incident. Nếu rollback là hành động khẩn để phục hồi, hãy ghi lại trong timeline incident và tuân thủ chính sách emergency change áp dụng; không trì hoãn xử lý nguy cấp chỉ vì nhầm RFC thông thường với mọi thao tác ứng cứu.
+No. Some incidents recover when an external dependency comes back up, requiring no team config change. Conversely, an RFC may stem from business needs or proactive prevention, completely unrelated to any incident. If rollback is an emergency recovery action, record it in the incident timeline and follow applicable emergency change policy; do not delay urgent recovery by confusing standard RFCs with every rescue operation.
 
-## 8. Quan hệ giữa năm đối tượng: có thể liên kết, không phải chuỗi bắt buộc
+## 8. Relationships Among the Five Entities: Linkable, Not a Mandatory Sequence
 
 ~~~mermaid
 flowchart LR
-    E["Event<br/>Quan sát"] -->|Có điều kiện đáng chú ý| A["Alert<br/>Cần xác minh"]
-    A -->|Có ảnh hưởng hoặc rủi ro đủ lớn| I["Incident<br/>Khôi phục dịch vụ"]
-    I -->|Điều tra nguyên nhân, nguy cơ tái diễn| P["Problem<br/>Quản lý nguyên nhân"]
-    P -->|Đề xuất khắc phục lâu dài| C["Change request<br/>Kiểm soát thay đổi"]
-    E -.->|Phản ánh người dùng hoặc tín hiệu khác| I
-    A -.->|Chưa có ảnh hưởng, nhưng rủi ro tồn tại| P
-    I -.->|Cần rollback hoặc hotfix khẩn| C
-    C -.->|Triển khai tạo thêm event| E
-    C -.->|Thay đổi thất bại có thể gây ảnh hưởng| I
+    E["Event<br/>Observation"] -->|Notable condition| A["Alert<br/>Needs verification"]
+    A -->|Sufficient impact or risk| I["Incident<br/>Restore service"]
+    I -->|Investigate cause, recurrence risk| P["Problem<br/>Manage root causes"]
+    P -->|Propose long-term fix| C["Change request<br/>Control change"]
+    E -.->|User report or other signal| I
+    A -.->|No impact yet, but risk exists| P
+    I -.->|Needs emergency rollback or hotfix| C
+    C -.->|Deployment generates new events| E
+    C -.->|Failed change can cause impact| I
 ~~~
 
-Sơ đồ biểu diễn **các đường đi thường gặp**, không phải luồng bắt buộc. Một số quan hệ thực tế:
+The diagram depicts **common paths**, not mandatory flows. Practical relationships include:
 
-- **Nhiều event → một alert:** nhiều mẫu tỷ lệ lỗi vượt ngưỡng được gộp vào một cảnh báo.
-- **Nhiều alert → một incident:** alert độ trễ, lỗi 5xx và backlog cùng phản ánh một lần gián đoạn checkout.
-- **Không có alert → vẫn có incident:** khách hàng báo lỗi thanh toán mà metric hạ tầng chưa phản ánh.
-- **Nhiều incident → một problem:** ba lần gián đoạn trong tháng có chung điểm yếu timeout.
-- **Một problem → nhiều RFC:** thêm canary, điều chỉnh kiểm thử, sửa thư viện retry.
-- **RFC → event, đôi khi → incident:** triển khai có kế hoạch tạo event; nếu gây gián đoạn ngoài dự kiến, cần xử lý incident.
+- **Many events → one alert:** multiple samples exceeding error threshold grouped into one alert.
+- **Many alerts → one incident:** latency, 5xx, and backlog alerts reflecting one checkout outage.
+- **No alert → still an incident:** customers report payment errors not yet captured by infrastructure metrics.
+- **Many incidents → one problem:** three outages in a month sharing the same timeout weakness.
+- **One problem → many RFCs:** adding canary, adjusting load tests, fixing retry library.
+- **RFC → event, sometimes → incident:** planned deployment creates an event; if it causes unexpected disruption, handle as an incident.
 
-Sự tương quan thời gian là dữ kiện để điều tra, không tự động chứng minh nhân quả. Nếu một alert xuất hiện ngay sau deployment, hãy kiểm tra đường đi kỹ thuật và thực nghiệm phù hợp trước khi kết luận deployment gây lỗi.
+Temporal correlation is an investigative clue, not automatic proof of causation. If an alert fires right after a deployment, check the technical path and appropriate empirical evidence before concluding the deployment caused the failure.
 
-## 9. Quy tắc phân loại khi tiếp nhận thông tin
+## 9. Triage Classification Rules on Intake
 
-Người on-call có thể áp dụng chuỗi câu hỏi sau:
+On-call responders can apply the following sequence of questions:
 
-| Câu hỏi khi triage | Nếu “có” | Việc nên làm |
+| Triage Question | If "Yes" | Recommended Action |
 |---|---|---|
-| Đây chỉ là bản ghi một hành động/trạng thái đã quan sát? | **Event** | Bổ sung nguồn, thời gian, đối tượng; tương quan với trạng thái khác |
-| Có quy tắc phát hiện yêu cầu chú ý? | **Alert** | Xác minh tính đúng của tín hiệu, phạm vi và hành trình người dùng |
-| Dịch vụ bị suy giảm/gián đoạn hoặc có nguy cơ đáng kể cần ứng phó tức thời? | **Incident** | Khai báo, đánh giá SEV, phân vai, giảm thiểu, truyền thông |
-| Có cơ chế lỗi/điểm yếu cần phân tích và ngăn tái diễn? | **Problem** | Tạo/ghép hồ sơ phân tích, ghi điều kiện góp phần và hành động |
-| Có chủ đích sửa đổi hệ thống/cấu hình/quy trình được quản lý? | **Change request** | Đánh giá rủi ro, kế hoạch, xác minh và phê duyệt phù hợp |
+| Is this just a record of an observed action/state? | **Event** | Enrich source, timestamp, target; correlate with other states |
+| Did a detection rule flag something needing attention? | **Alert** | Verify signal accuracy, scope, and user journey |
+| Is the service degraded/disrupted or facing major risk needing immediate response? | **Incident** | Declare, assess SEV, assign roles, mitigate, communicate |
+| Is there an error mechanism/weakness needing analysis and recurrence prevention? | **Problem** | Create/link analysis record, log contributing conditions and actions |
+| Is there intent to modify a managed system/config/process? | **Change request** | Assess risk, plan, verification, and appropriate approval |
 
-Các câu trả lời **không loại trừ nhau**. Một sự kiện triển khai có thể tạo alert và mở incident; problem được điều tra song song; một change request cho rollback khẩn hoặc bản sửa lâu dài được liên kết vào cùng hồ sơ.
+The answers are **not mutually exclusive**. A deployment event can trigger an alert and open an incident; a problem is investigated in parallel; a change request for emergency rollback or permanent fix is linked to the same record.
 
-### 9.1. Tình huống phân loại nhanh
+### 9.1. Quick Classification Scenarios
 
-| Tình huống | Phân loại hợp lý | Giải thích |
+| Scenario | Reasonable Classification | Explanation |
 |---|---|---|
-| Kubernetes thêm ba pod do autoscaling, SLI ổn định | Event | Trạng thái dự kiến, chưa cần cảnh báo/incident |
-| Dung lượng đĩa đạt 85%, chưa ảnh hưởng dịch vụ, có thời gian để xử lý | Event + Alert nếu vượt ngưỡng đã định | Yêu cầu chú ý và lập kế hoạch; chưa tự động là incident |
-| Synthetic check lỗi hai lần nhưng mẫu thật vẫn tốt; sau đó check tự ổn định | Alert, có thể là false positive | Xác minh; điều chỉnh probe nếu cần; không ép thành incident |
-| Người dùng ở một vùng không thể đăng nhập, chưa có cảnh báo | Incident | Tác động xác thực đủ rõ dù hệ thống giám sát bỏ sót |
-| Cứ mỗi kỳ chốt sổ queue tăng vượt khả năng xử lý, từng gây nhiều incident | Problem, liên kết các incident cũ | Điều kiện nền/tái diễn cần giải quyết lâu dài |
-| Đề xuất bổ sung autoscaling theo queue depth | Change request | Cần đánh giá tính ổn định, giới hạn, chi phí và rollback |
-| Hotfix được triển khai làm lỗi tăng và phải rollback | Change + event triển khai + incident nếu ảnh hưởng đáng kể | Cần lưu cả kế hoạch/thao tác và hậu quả |
+| Kubernetes adds three pods via autoscaling; SLIs stable | Event | Expected state, no alert/incident needed |
+| Disk usage hits 85%, no service impact yet, time to handle | Event + Alert if configured threshold crossed | Requires attention and planning; not automatically an incident |
+| Synthetic check fails twice while real traffic is healthy; check recovers | Alert, likely false positive | Verify; tune probe if needed; do not force into an incident |
+| Users in one region cannot log in, no alert fired | Incident | Verified impact is clear despite monitoring blind spot |
+| Every billing close, queue exceeds capacity, causing multiple incidents | Problem, linked to past incidents | Underlying/recurring condition needing long-term resolution |
+| Proposal to add queue-depth-based autoscaling | Change request | Needs evaluation of stability, limits, cost, and rollback |
+| Deployed hotfix increases errors and requires rollback | Change + deployment event + incident if significant impact | Must record plan/execution as well as consequences |
 
-### 9.2. Khi thông tin còn mơ hồ
+### 9.2. When Information Is Ambiguous
 
-Đừng chờ dữ liệu tuyệt đối đầy đủ. Ghi rõ **điều đã xác nhận**, **giả thuyết**, **dữ liệu còn thiếu** và **thời điểm đánh giá lại**. Nếu nguy cơ mất dữ liệu hoặc gián đoạn diện rộng là đáng kể, ưu tiên khai báo và huy động sớm; có thể hạ SEV hoặc đóng theo quy trình khi đã loại trừ ảnh hưởng.
+Do not wait for 100% complete data. Record **confirmed facts**, **hypotheses**, **missing data**, and **re-evaluation time**. If data loss or broad disruption risk is significant, prioritize early declaration and mobilization; you can downgrade SEV or close per process once impact is ruled out.
 
-Mục đích phân loại là đưa hành động về đúng nhịp độ, không phải tranh luận đặt tên trong lúc người dùng còn bị ảnh hưởng.
+The purpose of classification is putting actions on the right cadence, not debating naming while users are still affected.
 
-## 10. Case study xuyên suốt: lỗi thanh toán sau thay đổi timeout
+## 10. End-to-End Case Study: Payment Errors After Timeout Change
 
-**Bối cảnh giả định:** Hệ thống thương mại điện tử sử dụng dịch vụ checkout gọi backend xử lý thanh toán. Một thay đổi cấu hình làm timeout ngắn hơn độ trễ thực tế dưới tải. Luồng thanh toán xuất hiện tỷ lệ thất bại cao. Đội ngũ có monitoring, trực on-call và hệ thống lưu change request.
+**Hypothetical context:** An e-commerce system uses a checkout service calling a payment processing backend. A configuration change sets the timeout shorter than actual latency under load. The payment flow shows a high failure rate. The team has monitoring, on-call rotation, and a change request tracking system.
 
-### 10.1. Timeline và cách đặt loại bản ghi
+### 10.1. Timeline and Record Assignment
 
-| Thời điểm (UTC+7) | Điều xảy ra | Bản ghi / quyết định |
+| Time (UTC+7) | What Happened | Record / Decision |
 |---|---|---|
-| **09:40** | Đề xuất thay đổi timeout để tối ưu khả năng phản hồi | **CHG-044**: RFC, đánh giá và phê duyệt theo chính sách |
-| **10:02** | Triển khai cấu hình v42 | **EVT-101**: event triển khai, liên kết CHG-044 |
-| **10:03** | Tỷ lệ checkout thất bại bắt đầu tăng | Các metric/log/trace là bằng chứng, chưa cần gọi tất cả là incident record |
-| **10:06** | Quy tắc tỷ lệ lỗi trên 5% trong 3 phút kích hoạt | **ALT-201**: alert gửi on-call |
-| **10:08** | On-call xác minh lỗi ở hành trình thanh toán, tác động lớn | **INC-301**: mở incident, gán SEV theo ảnh hưởng; chỉ định IC |
-| **10:11** | Thông báo tình hình đã xác nhận, ghi mốc cập nhật tiếp theo | Bản cập nhật thuộc hồ sơ INC-301 |
-| **10:16** | Đội kỹ thuật đánh giá và chọn rollback cấu hình | Hành động khôi phục ghi vào INC-301; kiểm soát thay đổi khẩn nếu chính sách yêu cầu |
-| **10:20** | Triển khai rollback; tạo event deployment mới | Event triển khai và bản ghi thao tác được liên kết |
-| **10:26** | Tỷ lệ lỗi giảm; đội kiểm tra thanh toán mẫu, queue và đơn hàng | Bằng chứng xác minh khôi phục trong INC-301 |
-| **10:34** | Ảnh hưởng chính chấm dứt sau khi kiểm tra tiêu chí dịch vụ | IC xác nhận phục hồi và cập nhật trạng thái incident |
-| **Ngày kế tiếp** | Postmortem xác định cơ chế timeout và khoảng trống kiểm thử | **PRB-401**: problem theo dõi nguyên nhân/điều kiện góp phần |
-| **Sau postmortem** | Đề xuất canary, kiểm thử tải và cơ chế rollback tự động | **CHG-045, CHG-046**: RFC phòng ngừa; liên kết PRB-401 |
+| **09:40** | Proposed timeout change to optimize responsiveness | **CHG-044**: RFC, reviewed and approved per policy |
+| **10:02** | Deployed configuration v42 | **EVT-101**: deployment event, linked to CHG-044 |
+| **10:03** | Checkout failure rate starts rising | Metrics/logs/traces serve as evidence, not every signal needs an incident record |
+| **10:06** | Rule for >5% failure rate over 3 minutes triggers | **ALT-201**: alert paged to on-call |
+| **10:08** | On-call verifies errors in payment journey, large impact | **INC-301**: open incident, assign SEV by impact; assign IC |
+| **10:11** | Communicate confirmed status, set next update time | Update logged under INC-301 |
+| **10:16** | Engineering assesses and chooses configuration rollback | Recovery action logged in INC-301; emergency change control if policy requires |
+| **10:20** | Execute rollback; generates new deployment event | Deployment event and action log linked |
+| **10:26** | Error rate drops; team verifies test payments, queues, and orders | Recovery verification evidence in INC-301 |
+| **10:34** | Primary impact ends after checking service criteria | IC confirms recovery and updates incident status |
+| **Next day** | Postmortem identifies timeout mechanism and testing gaps | **PRB-401**: problem tracking root cause/contributing conditions |
+| **Post-postmortem** | Propose canary, load testing, and auto-rollback | **CHG-045, CHG-046**: preventive RFCs; linked to PRB-401 |
 
-Một timeline như trên cho thấy sự khác biệt giữa **bằng chứng xuất hiện**, **người trực nhận cảnh báo**, **dịch vụ được xác nhận hỏng**, **đội tìm nguyên nhân** và **kế hoạch thay đổi lâu dài**. Không nên thay thế tất cả bằng một ticket “checkout error” thiếu thông tin.
+A timeline like this shows the difference between **evidence appearing**, **on-call receiving an alert**, **service confirmed broken**, **team finding root cause**, and **long-term change plan**. Do not replace all of these with a single vague "checkout error" ticket.
 
-### 10.2. Các đối tượng cùng liên kết, không chồng mục đích
+### 10.2. Linked Entities Without Overlapping Purposes
 
-- **EVT-101** giúp trả lời thay đổi nào đã diễn ra ngay trước khi lỗi tăng.
-- **ALT-201** cho biết vì sao đội on-call được gọi và độ trễ cảnh báo.
-- **INC-301** tập hợp quyết định, SEV, phạm vi ảnh hưởng, giảm thiểu, thông tin khách hàng và tiêu chí khôi phục.
-- **PRB-401** giữ câu hỏi vì sao ngưỡng timeout không phù hợp được triển khai và vì sao hệ thống không ngăn được.
-- **CHG-045/046** kiểm soát giải pháp phòng ngừa, người triển khai, kiểm thử, phê duyệt và phương án rollback.
+- **EVT-101** answers which change occurred right before errors spiked.
+- **ALT-201** explains why on-call was paged and alert latency.
+- **INC-301** consolidates decisions, SEV, impact scope, mitigation, customer comms, and recovery criteria.
+- **PRB-401** tracks why an unsuitable timeout threshold was deployed and why the system did not prevent it.
+- **CHG-045/046** govern preventive solutions, implementers, tests, approvals, and rollback plans.
 
-Ngay cả khi các bản ghi tham chiếu chung một hệ thống, **mỗi bản ghi có chủ đích và điều kiện đóng riêng**. INC-301 có thể được đóng sau khôi phục, trong khi PRB-401 và CHG-045 vẫn mở để hoàn thành cải tiến.
+Even when records reference the same system, **each record has its own purpose and closure criteria**. INC-301 can close after recovery, while PRB-401 and CHG-045 remain open to complete improvements.
 
-## 11. Mẫu dữ liệu và cách liên kết hồ sơ vận hành
+## 11. Data Model and Linking Operational Records
 
-Không có một schema phổ quát cho tất cả công cụ ITSM, nhưng nên duy trì các định danh ổn định và liên kết hai chiều.
+There is no universal schema across all ITSM tools, but stable identifiers and bidirectional links should be maintained.
 
 ~~~yaml
 event:
@@ -360,106 +360,106 @@ change_request:
   verification: Canary aborts on unacceptable failure rate
 ~~~
 
-*Lưu ý:* Tất cả ID, thời gian, metric và trạng thái trong ví dụ là giả định. Đây là **mô hình minh họa quan hệ**, không phải schema chuẩn bắt buộc. Trong hệ thống thật cần áp dụng quy định lưu trữ, giới hạn dữ liệu nhạy cảm và nhất quán tên trường.
+*Note:* All IDs, timestamps, metrics, and states in this example are hypothetical. This is an **illustrative relationship model**, not a mandatory standard schema. Real systems must enforce retention policies, restrict sensitive data, and maintain field naming consistency.
 
-Tối thiểu, mỗi hồ sơ nên có **người sở hữu, trạng thái, thời điểm tạo/cập nhật, phạm vi hệ thống, mô tả có thể kiểm chứng và liên kết liên quan**. Với incident cần thêm tác động người dùng, SEV, timeline quyết định và bằng chứng khôi phục. Với problem cần giả thuyết, bằng chứng, điều kiện góp phần và công việc phòng ngừa. Với RFC cần rủi ro, kế hoạch, quyền quyết định và bước xác minh.
+At minimum, each record should have an **owner, status, created/updated timestamps, system scope, verifiable description, and related links**. Incidents additionally need user impact, SEV, decision timeline, and recovery evidence. Problems need hypotheses, evidence, contributing conditions, and preventive work. RFCs need risks, plan, decision authority, and verification steps.
 
-## 12. Tách nhiệm vụ của từng quy trình trong tổ chức
+## 12. Separating Responsibilities Across Processes in the Organization
 
-| Đối tượng/quy trình | Người phụ trách thường gặp | Tiêu chí hoàn thành thực tế |
+| Entity / Process | Typical Owner | Practical Completion Criteria |
 |---|---|---|
-| **Event management** | Platform/observability team, nhóm sở hữu dịch vụ | Tín hiệu được ghi, gắn ngữ cảnh, tương quan/lọc đúng |
-| **Alert response** | On-call của dịch vụ | Alert được xác minh, hành động hoặc đóng với lý do; không bị bỏ quên |
-| **Incident management** | Incident Commander, technical lead, communications lead và các chuyên gia | Ảnh hưởng đã được xử lý/xác minh, các bên được thông tin, phần việc còn lại có chủ sở hữu |
-| **Problem management** | Chủ dịch vụ, SRE, kỹ sư phụ trách phân tích, nhóm kiến trúc | Rủi ro/điều kiện góp phần được hiểu và xử lý ở mức được chấp nhận; action items có bằng chứng |
-| **Change enablement / management** | Người đề xuất, người kiểm tra/phê duyệt theo mức rủi ro, người triển khai | Thay đổi được thực hiện và xác minh hoặc hoàn tác theo kế hoạch, có lưu vết |
+| **Event management** | Platform/observability team, service owners | Signals recorded, enriched with context, properly correlated/filtered |
+| **Alert response** | Service on-call | Alert verified, acted upon, or closed with rationale; never left orphaned |
+| **Incident management** | Incident Commander, technical lead, communications lead, and SMEs | Impact mitigated/verified, stakeholders informed, remaining work owned |
+| **Problem management** | Service owner, SRE, investigating engineers, architecture team | Risks/contributing conditions understood and reduced to acceptable level; action items verified |
+| **Change enablement / management** | Proposer, reviewer/approver per risk, implementer | Change executed and verified or rolled back per plan, with audit trail |
 
-Một người có thể giữ nhiều vai ở nhóm nhỏ, nhưng nên phân biệt **người xử lý phục hồi** với **người theo dõi sửa lâu dài** để các action items không bị bỏ qua sau khi ứng cứu.
+One person may wear multiple hats in small teams, but **recovery responders** should be distinguished from **long-term fix owners** so action items are not dropped after firefighting.
 
-Trong sự cố nghiêm trọng, **Incident Commander (IC)** điều phối ưu tiên, quyền quyết định, nhóm thực hiện và nhịp truyền thông; IC không nhất thiết phải trực tiếp sửa hệ thống. Khi khôi phục, việc điều tra problem và triển khai change có thể chuyển sang nhịp công việc bình thường với người sở hữu mới được xác nhận rõ.
+In severe incidents, the **Incident Commander (IC)** coordinates priorities, decision authority, execution teams, and communication cadence; the IC does not have to fix the system directly. Upon recovery, problem investigation and change deployment can shift to normal work cadences with clearly confirmed new owners.
 
-## 13. Những ca dễ nhầm và cách giải quyết
+## 13. Borderline Cases and How to Resolve Them
 
-### 13.1. Alert “critical” nhưng chưa có người dùng bị ảnh hưởng
+### 13.1. "Critical" Alert but No Users Affected Yet
 
-Ví dụ: memory usage của node đạt ngưỡng critical nhưng ứng dụng có replica dự phòng, SLI bình thường. Đây chắc chắn là **alert cần xác minh**, chưa mặc nhiên là SEV1. Nếu có nguy cơ sập toàn bộ cụm trong vài phút và không có biện pháp dự phòng, vẫn có cơ sở để khai báo incident **do nguy cơ nghiêm trọng**, kể cả chưa thấy lỗi ở người dùng. Phải nêu rõ cơ sở rủi ro này.
+Example: a node's memory usage hits a critical threshold, but the app has redundant replicas and SLIs are normal. This is definitely an **alert requiring verification**, not automatically a SEV1. If there is risk of whole-cluster collapse within minutes with no redundancy, there are still grounds to declare an incident **due to severe risk**, even before user errors appear. State that risk basis explicitly.
 
-### 13.2. Không có alert nhưng người dùng không đăng nhập được
+### 13.2. No Alert, Yet Users Cannot Log In
 
-Incident vẫn cần khai báo khi bằng chứng hỗ trợ đáng tin cậy cho thấy ảnh hưởng. Sau khi phục hồi, mở problem/action item để tìm vì sao hệ thống giám sát không phát hiện lỗi nghiệp vụ; một change request có thể cần thiết để bổ sung synthetic checks.
+An incident still needs declaration when credible support evidence demonstrates impact. After recovery, open a problem/action item to investigate why monitoring missed the business failure; a change request may be needed to add synthetic checks.
 
-### 13.3. Một lỗi lặp lại đã có workaround
+### 13.3. A Recurring Failure with a Known Workaround
 
-Mỗi lần dịch vụ bị ảnh hưởng theo tiêu chí khai báo vẫn cần được ghi nhận dưới **incident** phù hợp. **Problem** chung lưu điều kiện nền và workaround đã xác minh. Việc có workaround không xóa bỏ tác động thực tế, và việc sự cố tái diễn không có nghĩa phải mở một problem mới mỗi lần.
+Each time the service experiences impact meeting declaration criteria, it still needs an appropriate **incident** record. A shared **problem** stores the underlying condition and verified workaround. Having a workaround does not erase real impact, and recurring incidents do not mean opening a brand-new problem each time.
 
-### 13.4. Thay đổi có kế hoạch gây thời gian ngừng dịch vụ
+### 13.4. Planned Change Causing Downtime
 
-Nếu bảo trì đã được thông báo, phạm vi và thời lượng đúng theo cửa sổ cho phép, đây có thể là **thay đổi có kế hoạch** và event vận hành liên quan. Nếu vượt phạm vi đã cam kết, kéo dài bất ngờ hoặc làm hỏng dịch vụ ngoài dự kiến, đội ngũ phải đánh giá **incident**. Đừng dùng nhãn “planned maintenance” để che tác động ngoài mong đợi.
+If maintenance was announced and its scope and duration stay within the approved window, it may be a **planned change** and associated operational event. If it exceeds committed scope, runs unexpectedly long, or breaks service unexpectedly, the team must evaluate declaring an **incident**. Never use a "planned maintenance" label to hide unexpected impact.
 
-### 13.5. Khắc phục incident bằng thao tác khẩn
+### 13.5. Resolving an Incident via Emergency Action
 
-Một rollback hoặc thay đổi cấu hình trong ứng cứu có thể là **hành động kỹ thuật trong incident** đồng thời thuộc chính sách quản lý **emergency change**. Hãy lưu lý do, rủi ro, người ra quyết định, người thực hiện, điều kiện đảo ngược và kết quả. Bản ghi này giúp postmortem thấy điều gì thật sự khiến hệ thống phục hồi.
+A rollback or config change during response can be both a **technical action within an incident** and fall under **emergency change** governance. Record the rationale, risk, decision-maker, executor, reversal conditions, and outcome. This record helps postmortems see what truly restored the system.
 
-### 13.6. Yêu cầu người dùng khác gì yêu cầu thay đổi?
+### 13.6. How Does a User Request Differ from a Change Request?
 
-Một *service request* thường là yêu cầu cung cấp một dịch vụ có sẵn, chẳng hạn cấp quyền đúng theo quy trình; không phải mọi service request đều là RFC. Một yêu cầu tính năng mới có thể trở thành backlog sản phẩm; khi có kế hoạch đưa thay đổi vào thành phần được kiểm soát thì quy trình change request thích hợp có thể được áp dụng. **Không nên gọi mọi ticket hỗ trợ là incident hoặc RFC.**
+A *service request* is usually a request to provision an existing service, such as granting access per standard workflow; not every service request is an RFC. A new feature request may go to the product backlog; once planned for deployment to a controlled component, the appropriate change request process applies. **Do not call every support ticket an incident or RFC.**
 
-## 14. Chỉ số phù hợp với từng đối tượng
+## 14. Appropriate Metrics for Each Entity
 
-Mỗi loại bản ghi trả lời một câu hỏi khác nhau nên không nên đo thành công bằng một con số chung.
+Each record type answers a different question, so success should not be measured by one common number.
 
-| Đối tượng | Chỉ số có thể tham khảo | Cần tránh |
+| Entity | Reference Metrics | Avoid |
 |---|---|---|
-| Event | Độ phủ nguồn dữ liệu, độ trễ thu nhận, độ đầy đủ trường/tương quan | Coi càng nhiều event càng có nghĩa giám sát càng tốt |
-| Alert | Tỷ lệ alert có hành động hữu ích, thời gian acknowledge, tỷ lệ lặp/nhiễu, số incident bị phát hiện muộn | Ép mọi alert thành incident để chứng minh cảnh báo “đúng” |
-| Incident | Thời gian phát hiện, thời gian giảm thiểu, thời gian phục hồi, tác động thực tế tới SLI/SLO/người dùng | Chỉ đếm số incident rồi khuyến khích không khai báo |
-| Problem | Tỷ lệ tái diễn, rủi ro được giải quyết, action items đã kiểm chứng | Đóng problem khi chưa có bằng chứng rủi ro được chấp nhận |
-| Change request | Tỷ lệ triển khai đạt tiêu chí, change failure rate, rollback, thời gian hoàn tất theo loại rủi ro | Tối ưu số lượng thay đổi bằng cách bỏ kiểm soát cần thiết |
+| Event | Source coverage, ingestion latency, field/correlation completeness | Assuming more events means better monitoring |
+| Alert | Actionable alert ratio, time to acknowledge, duplicate/noise ratio, late-detected incidents | Forcing every alert into an incident to prove alerts are "accurate" |
+| Incident | Time to detect, time to mitigate, time to restore, actual impact on SLI/SLO/users | Counting only incident volume and discouraging declarations |
+| Problem | Recurrence rate, risks mitigated, verified action items | Closing problems without evidence that risk is acceptable |
+| Change request | Change success rate, change failure rate, rollbacks, lead time by risk type | Optimizing change throughput by skipping necessary controls |
 
-Các chỉ số thời gian cần có **định nghĩa mốc bắt đầu và kết thúc nhất quán**. Ví dụ, “time to detect” tính từ khi ảnh hưởng bắt đầu đến khi được phát hiện, khác với “time to acknowledge” tính từ khi alert gửi đến lúc người trực nhận. Không dùng “MTTR” đơn độc khi các đội hiểu khác nhau giữa *repair*, *restore* và *recover*.
+Time-based metrics need **consistent start and end timestamp definitions**. For example, "time to detect" runs from impact start to detection, differing from "time to acknowledge" which runs from alert delivery to responder pickup. Do not use "MTTR" standalone when teams interpret *repair*, *restore*, and *recover* differently.
 
-## 15. Bài tập áp dụng
+## 15. Practice Exercises
 
-Xem từng tình huống và tự xác định **cần tạo hoặc liên kết những loại bản ghi nào**, rồi đối chiếu với gợi ý.
+Review each scenario and determine **which record types should be created or linked**, then compare with the suggested answer.
 
-### Bài tập A — CPU cao sau khi tăng lưu lượng
+### Exercise A — High CPU After Traffic Increase
 
-Hệ thống ghi nhận nhiều event scale-up. CPU của một nhóm node cao hơn 85% trong 8 phút; cảnh báo tài nguyên gửi on-call. Tỷ lệ lỗi, độ trễ người dùng và các giao dịch cốt lõi vẫn ổn định.
+The system logs multiple scale-up events. CPU on a node group exceeds 85% for 8 minutes; a resource alert pages on-call. Error rate, user latency, and core transactions remain stable.
 
-**Gợi ý:** Có **event** và **alert**. Tiếp tục quan sát xu hướng và kiểm tra năng lực dự phòng; chưa đủ dữ kiện để khẳng định có incident. Nếu đây là rủi ro dung lượng kéo dài, mở **problem** hoặc đầu việc cải tiến theo quy trình; khi cần nâng dung lượng, lập **change request** tương ứng.
+**Suggested answer:** There are **events** and an **alert**. Continue watching trends and check headroom; not enough evidence to claim an incident. If this is a sustained capacity risk, open a **problem** or improvement item per process; when capacity needs increasing, file a corresponding **change request**.
 
-### Bài tập B — Người dùng báo checkout lỗi nhưng metric xanh
+### Exercise B — Users Report Checkout Errors While Metrics Are Green
 
-Nhân viên hỗ trợ ghi nhận nhiều khách hàng tại một khu vực không thể hoàn tất thanh toán. Dashboard backend tổng thể không bất thường; kiểm tra đầu cuối tại khu vực đó tái hiện lỗi.
+Support receives reports from multiple customers in one region unable to complete payment. The aggregate backend dashboard shows no anomalies; end-to-end checks in that region reproduce the error.
 
-**Gợi ý:** Mở **incident** trên cơ sở ảnh hưởng đã xác minh dù không có alert. Trong incident, kiểm tra phân đoạn metric theo khu vực và luồng nghiệp vụ. Sau khi khôi phục, theo dõi **problem** về khoảng trống quan sát và đề xuất **change request** nếu cần bổ sung kiểm thử/giám sát.
+**Suggested answer:** Open an **incident** based on verified impact even without an alert. During the incident, check metrics segmented by region and business flow. After recovery, track a **problem** for the observability gap and propose a **change request** if additional tests/monitoring are needed.
 
-### Bài tập C — Sửa lỗi chốc lát, tái diễn hàng tuần
+### Exercise C — Quick Fix, Weekly Recurrence
 
-Mỗi khi queue lớn, đội trực khởi động lại worker và dịch vụ tạm ổn. Sự cố quay lại tuần sau. Kỹ sư đề xuất sửa cơ chế retry và triển khai canary.
+Whenever the queue grows large, on-call restarts workers and service stabilizes temporarily. The issue returns the next week. Engineers propose fixing the retry mechanism and deploying with canary.
 
-**Gợi ý:** Mỗi lần ảnh hưởng cần có **incident record** tương ứng; các lần liên kết tới một **problem** về nguyên nhân tái diễn. Restart có thể là workaround. Phương án retry/canary cần được quản trị bằng **change request** với kiểm thử và kế hoạch rollback.
+**Suggested answer:** Each impact occurrence needs a corresponding **incident record**; occurrences link to one **problem** for the recurring cause. Restarting may be a workaround. The retry/canary solution should be governed via a **change request** with testing and a rollback plan.
 
-### Bài tập D — Deployment mới hoàn toàn bình thường
+### Exercise D — New Deployment Completely Normal
 
-Một bản cập nhật được phê duyệt, triển khai thành công, metric và luồng nghiệp vụ sau triển khai không suy giảm.
+An approved update deploys cleanly; post-deploy metrics and business flows show no degradation.
 
-**Gợi ý:** Có **change request** và **event triển khai**. Không có lý do để tự tạo alert, incident hoặc problem nếu không tồn tại tín hiệu/rủi ro cần quản lý tương ứng.
+**Suggested answer:** There is a **change request** and a **deployment event**. There is no reason to invent alerts, incidents, or problems when no corresponding signal or risk exists to manage.
 
-## 16. Checklist thao tác cho người trực và người điều phối
+## 16. Operations Checklist for On-Call and Coordinators
 
-Khi tiếp nhận tín hiệu hoặc ticket mới, kiểm tra:
+When receiving a new signal or ticket, verify:
 
-1. **Phân loại ban đầu:** Đây là quan sát, cảnh báo, tác động cần phục hồi, nguyên nhân cần xử lý dài hạn hay đề xuất thay đổi?
-2. **Ảnh hưởng và tính cấp bách:** Người dùng nào, hành trình nào, thời lượng bao lâu, rủi ro có lan rộng không?
-3. **Liên kết:** Đã có incident/problem/change request liên quan chưa? Có nên gắn vào hồ sơ hiện hữu để tránh trùng?
-4. **Chủ sở hữu:** Ai đang on-call, ai là IC khi cần, ai phụ trách truyền thông, ai chịu trách nhiệm sửa lâu dài?
-5. **Quyết định và bằng chứng:** Điều gì đã được xác minh, điều gì chỉ là giả thuyết, hành động nào được thực hiện, kết quả ra sao?
-6. **Điều kiện đóng:** Alert hết điều kiện kích hoạt, incident khôi phục, problem giảm rủi ro và RFC đã triển khai/kiểm chứng đều có tiêu chí riêng.
-7. **Học hỏi:** Có lỗ hổng runbook, giám sát hoặc phối hợp cần đưa vào postmortem và diễn tập tiếp theo không?
+1. **Initial classification:** Is this an observation, an alert, an impact needing recovery, a cause needing long-term work, or a change proposal?
+2. **Impact and urgency:** Which users, which journeys, how long, is risk spreading?
+3. **Links:** Is there an existing related incident/problem/change request? Should it attach to an existing record to avoid duplication?
+4. **Ownership:** Who is on-call, who is IC if needed, who handles comms, who owns the long-term fix?
+5. **Decisions and evidence:** What has been verified, what is only a hypothesis, what action was taken, what was the result?
+6. **Closure criteria:** Alert condition cleared, incident recovered, problem risk reduced, and RFC deployed/verified each have separate criteria.
+7. **Learning:** Are there runbook, monitoring, or coordination gaps to bring into the postmortem and next drill?
 
-Hãy nhớ năm câu hỏi định hướng:
+Remember the five guiding questions:
 
-> **Event:** Điều gì xảy ra? **Alert:** Điều gì đáng chú ý? **Incident:** Ai đang bị ảnh hưởng và khôi phục thế nào? **Problem:** Vì sao điều đó xảy ra hoặc có thể tái diễn? **Change request:** Chúng ta sẽ thay đổi hệ thống một cách kiểm soát ra sao?
+> **Event:** What happened? **Alert:** What needs attention? **Incident:** Who is affected and how do we recover? **Problem:** Why did it happen or could it recur? **Change request:** How do we modify the system in a controlled way?
 
-Phân biệt được năm khái niệm giúp đội DevOps tránh ba sai lệch thường gặp: bị ngập bởi tín hiệu không hành động được, chậm ứng phó vì mải tìm nguyên nhân, và bỏ quên biện pháp phòng ngừa khi dịch vụ đã hoạt động trở lại. Các bản ghi được **liên kết đúng, có người chịu trách nhiệm và có bằng chứng**, từ đó hỗ trợ toàn bộ vòng đời quản lý sự cố của một dịch vụ tin cậy.
+Distinguishing these five concepts helps DevOps teams avoid three common traps: drowning in unactionable signals, delaying response to hunt root cause, and forgetting preventive measures once the service is back up. Records that are **properly linked, clearly owned, and backed by evidence** support the entire incident management lifecycle of a reliable service.

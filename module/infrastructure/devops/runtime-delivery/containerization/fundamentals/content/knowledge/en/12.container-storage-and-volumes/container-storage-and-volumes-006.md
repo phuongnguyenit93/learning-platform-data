@@ -1,43 +1,16 @@
-# Mount tệp hoặc thư mục ở chế độ chỉ đọc
+# Mounting Files or Directories in Read-Only Mode
 
-Container thường cần đọc cấu hình, chứng chỉ, file tài nguyên hoặc dữ liệu đầu vào được quản lý bên ngoài image. Bind mount cho phép đưa một tệp hoặc thư mục từ máy host vào filesystem của container. Khi mount ở chế độ chỉ đọc, ứng dụng có thể sử dụng dữ liệu nhưng không thể ghi thay đổi qua mount đó. Đây là cách hữu ích để bảo vệ cấu hình, dữ liệu đầu vào và các thư mục dùng chung khỏi thao tác ghi ngoài dự kiến.
+Containers often need to read configuration, certificates, resource files, or input data managed outside the image. Bind mounts allow bringing a file or directory from the host machine into the container's filesystem. When mounted in read-only mode, the application can use the data but cannot write changes through that mount. This is a useful way to protect configuration, input data, and shared directories from unintended writes.
 
-Chế độ chỉ đọc có phạm vi cụ thể: nó áp dụng cho mount được khai báo. Nó không tự làm toàn bộ root filesystem của container chỉ đọc, không ngăn host hoặc một container khác ghi vào cùng dữ liệu nguồn, và không thay thế quyền sở hữu, quyền truy cập file hay các cơ chế bảo mật khác. Cần phân biệt rõ read-only mount với read-only root filesystem, đồng thời kiểm tra các mount lồng bên dưới.
+Read-only mode has a specific scope: it applies to the declared mount. It does not automatically make the container's entire root filesystem read-only, does not prevent the host or another container from writing to the same source data, and does not replace file ownership, file access permissions, or other security mechanisms. You must clearly distinguish a read-only mount from a read-only root filesystem, and also check any nested submounts underneath.
 
-Trong chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs**, người học tìm hiểu cách cung cấp dữ liệu cho container và quản lý vòng đời lưu trữ. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành đóng gói, chạy và bảo mật container, quản lý mạng, lưu trữ, tài nguyên và vòng đời triển khai.
+In the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs**, learners explore how to provide data to containers and manage storage lifecycles. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice packaging, running, and securing containers, as well as managing networking, storage, resources, and deployment lifecycles.
 
-## 1. Bind mount là gì?
+## 1. What is a bind mount?
 
-Bind mount ánh xạ một đường dẫn có sẵn trên host vào một đường dẫn bên trong container. Đường dẫn nguồn nằm trên filesystem của máy chạy Docker Engine; đường dẫn đích là vị trí container nhìn thấy dữ liệu.
+A bind mount maps an existing path on the host to a path inside the container. The source path resides on the filesystem of the machine running Docker Engine; the target path is where the container sees the data.
 
-Ví dụ:
-
-~~~bash
-docker run --rm \
-  --mount type=bind,src=/srv/orders/config,dst=/etc/orders,readonly \
-  example/orders-service:1.0
-~~~
-
-Trong ví dụ:
-
-- /srv/orders/config là thư mục nguồn trên host.
-- /etc/orders là đường dẫn đích bên trong container.
-- readonly yêu cầu mount chỉ đọc từ góc nhìn container.
-- Ứng dụng có thể đọc file cấu hình trong /etc/orders nhưng không thể ghi thay đổi qua mount đó.
-
-Bind mount hữu ích khi dữ liệu cần được quản lý độc lập với image, chẳng hạn cấu hình theo môi trường, chứng chỉ CA công khai, file mẫu, dữ liệu đầu vào hoặc thư mục nội dung tĩnh.
-
-### 1.1. Bind mount che nội dung có sẵn tại đường dẫn đích
-
-Khi mount một thư mục vào đường dẫn đã có nội dung trong image, nội dung ở đường dẫn đích bị che trong thời gian mount hoạt động. File vẫn nằm trong image layer nhưng không nhìn thấy qua mount point.
-
-Ví dụ image có file /etc/orders/default.yaml, nhưng container mount thư mục host vào /etc/orders. Khi đó, ứng dụng nhìn thấy nội dung từ host; file default.yaml trong image bị che nếu thư mục host không chứa file tương ứng.
-
-Điều này thường gây nhầm lẫn khi ứng dụng báo thiếu file sau khi mount. Hãy kiểm tra nội dung của thư mục nguồn và chọn mount target phù hợp. Nếu chỉ cần thay một file cấu hình, mount đúng file vào đúng file đích có thể giảm phạm vi che khuất.
-
-## 2. Mount một thư mục ở chế độ chỉ đọc
-
-Để mount thư mục chỉ đọc, dùng tùy chọn readonly hoặc ro trong cú pháp mount. Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -45,9 +18,36 @@ docker run --rm \
   example/orders-service:1.0
 ~~~
 
-Ứng dụng có thể đọc các file trong /etc/orders, duyệt thư mục và mở file theo quyền được cấp. Các thao tác tạo file, xóa file, đổi tên hoặc ghi nội dung qua mount sẽ bị từ chối bởi kernel với lỗi read-only filesystem hoặc lỗi tương ứng.
+In this example:
 
-Có thể dùng cú pháp volume ngắn:
+- `/srv/orders/config` is the source directory on the host.
+- `/etc/orders` is the target path inside the container.
+- `readonly` requires the mount to be read-only from the container's perspective.
+- The application can read configuration files in `/etc/orders`, but cannot write changes through that mount.
+
+Bind mounts are useful when data needs to be managed independently of the image, such as per-environment configuration, public CA certificates, template files, input data, or static content directories.
+
+### 1.1. Bind mounts obscure existing contents at the target path
+
+When mounting a directory onto a path that already contains content in the image, the contents at the target path are obscured while the mount is active. The files still reside in the image layer, but are not visible through the mount point.
+
+For example, an image has the file `/etc/orders/default.yaml`, but the container mounts a host directory onto `/etc/orders`. In that case, the application sees the content from the host; `default.yaml` in the image is obscured if the host directory does not contain a corresponding file.
+
+This often causes confusion when an application reports missing files after mounting. Check the contents of the source directory and select an appropriate mount target. If you only need to replace a single configuration file, mounting that exact file to the exact target file can reduce the scope of obscuration.
+
+## 2. Mounting a directory in read-only mode
+
+To mount a directory read-only, use the `readonly` or `ro` option in the mount syntax. Example:
+
+~~~bash
+docker run --rm \
+  --mount type=bind,src=/srv/orders/config,dst=/etc/orders,readonly \
+  example/orders-service:1.0
+~~~
+
+The application can read files in `/etc/orders`, traverse directories, and open files according to granted permissions. Operations to create, delete, rename, or write file contents through the mount will be rejected by the kernel with a read-only filesystem error or equivalent error.
+
+You can use the short volume syntax:
 
 ~~~bash
 docker run --rm \
@@ -55,38 +55,38 @@ docker run --rm \
   example/orders-service:1.0
 ~~~
 
-Phần :ro đặt bind mount ở chế độ chỉ đọc. Cả hai ví dụ đều không làm thư mục nguồn trên host trở thành read-only. Người dùng hoặc tiến trình khác trên host vẫn có thể sửa dữ liệu nếu quyền host cho phép.
+The `:ro` part sets the bind mount to read-only mode. Neither example makes the source directory on the host read-only. Other users or processes on the host can still modify the data if host permissions allow.
 
-### 2.1. Dùng --mount hay -v?
+### 2.1. Use --mount or -v?
 
-Docker hỗ trợ cả cú pháp --mount và --volume (viết tắt -v). Hai cú pháp có thể tạo bind mount chỉ đọc, nhưng cách xử lý đường dẫn nguồn không tồn tại khác nhau:
+Docker supports both `--mount` and `--volume` (abbreviated `-v`) syntaxes. Both syntaxes can create read-only bind mounts, but they handle nonexistent source paths differently:
 
-| Đặc điểm | --mount | -v hoặc --volume |
+| Characteristic | --mount | -v or --volume |
 |---|---|---|
-| Khai báo loại mount | Ghi rõ type=bind | Suy ra bind mount từ đường dẫn host |
-| Chỉ đọc | Dùng readonly hoặc ro | Dùng hậu tố :ro |
-| Nguồn không tồn tại | Mặc định báo lỗi | Có thể tự tạo thư mục nguồn |
-| Khả năng mở rộng tùy chọn | Cú pháp key-value rõ ràng | Cú pháp ngắn gọn, dễ đọc |
-| Phù hợp | Script triển khai cần kiểm soát lỗi đường dẫn | Lệnh ngắn hoặc cấu hình quen thuộc |
+| Mount type declaration | Explicitly states `type=bind` | Infers bind mount from the host path |
+| Read-only | Uses `readonly` or `ro` | Uses `:ro` suffix |
+| Nonexistent source | Fails with an error by default | May automatically create the source directory |
+| Option extensibility | Clear key-value syntax | Concise, readable syntax |
+| Suitable for | Deployment scripts needing path error control | Short commands or familiar configurations |
 
-Với cấu hình production, --mount thường dễ nhận biết và tránh vô tình tạo thư mục host khi gõ sai đường dẫn. Khi dùng -v, nếu đường dẫn nguồn bị sai, Docker có thể tạo một thư mục rỗng rồi mount vào container; ứng dụng sau đó báo thiếu cấu hình trong khi nguyên nhân thực sự là đường dẫn nguồn không đúng.
+For production configurations, `--mount` is usually clearer and avoids accidentally creating host directories when a path is mistyped. When using `-v`, if the source path is wrong, Docker can create an empty directory and mount it into the container; the application then reports missing configuration when the real cause is an incorrect source path.
 
-### 2.2. Kiểm tra đường dẫn nguồn
+### 2.2. Checking the source path
 
-Với --mount type=bind, source phải tồn tại trên máy chạy Docker Engine. Nếu thư mục hoặc file không tồn tại, lệnh thường thất bại thay vì tự tạo nguồn.
+With `--mount type=bind`, the source must exist on the machine running Docker Engine. If the directory or file does not exist, the command usually fails instead of automatically creating the source.
 
-Kiểm tra trước khi chạy:
+Check before running:
 
 ~~~bash
 test -d /srv/orders/config
 test -f /srv/orders/config/app.yaml
 ~~~
 
-Trong môi trường CI hoặc script triển khai, nên kiểm tra loại đường dẫn, nội dung và quyền đọc trước khi tạo container. Điều này giúp phát hiện nhầm file với thư mục hoặc sai đường dẫn sớm hơn.
+In CI environments or deployment scripts, verify the path type, contents, and read permissions before creating the container. This helps catch file-vs-directory mix-ups or incorrect paths earlier.
 
-## 3. Mount một tệp ở chế độ chỉ đọc
+## 3. Mounting a single file in read-only mode
 
-Có thể mount riêng một file cấu hình vào một đường dẫn file trong container:
+You can mount a single configuration file onto a file path inside the container:
 
 ~~~bash
 docker run --rm \
@@ -94,9 +94,9 @@ docker run --rm \
   example/orders-service:1.0
 ~~~
 
-Ứng dụng đọc /etc/orders/app.yaml từ file nguồn trên host. Các thao tác ghi, truncate hoặc thay nội dung qua mount này không được phép.
+The application reads `/etc/orders/app.yaml` from the source file on the host. Write, truncate, or content replacement operations through this mount are disallowed.
 
-Ví dụ với cú pháp -v:
+Example with `-v` syntax:
 
 ~~~bash
 docker run --rm \
@@ -104,23 +104,23 @@ docker run --rm \
   example/orders-service:1.0
 ~~~
 
-### 3.1. Nguồn và đích phải đúng loại
+### 3.1. Source and target must match in type
 
-Khi mount file, đường dẫn nguồn cần là file và đường dẫn đích cần phù hợp với vị trí file trong container. Nếu đường dẫn đích là thư mục hoặc Docker tạo một thư mục do nguồn bị khai báo sai theo cú pháp -v, ứng dụng có thể nhận cấu trúc khác với mong đợi.
+When mounting a file, the source path must be a file and the target path must match a file location inside the container. If the target path is a directory or Docker creates a directory because the source was misdeclared with `-v` syntax, the application may receive a different structure than expected.
 
-Với file mount, nên dùng --mount và xác minh file nguồn tồn tại trước khi chạy. Kiểm tra image để biết thư mục cha ở đường dẫn đích đã có hay chưa. Không mount file vào một thư mục mà ứng dụng mong đợi là file cấu hình.
+For file mounts, use `--mount` and verify the source file exists before running. Check the image to see whether the parent directory at the target path already exists. Do not mount a file onto a directory where the application expects a configuration file.
 
-### 3.2. Cập nhật file trên host có thể ảnh hưởng ứng dụng
+### 3.2. Updating files on the host can affect the application
 
-Bind mount phản ánh dữ liệu của đường dẫn nguồn trên host. Nếu một người vận hành cập nhật file nguồn, container có thể nhìn thấy nội dung mới tùy cách ứng dụng mở và đọc file. Một số ứng dụng chỉ đọc cấu hình lúc khởi động, vì vậy cần reload hoặc restart để áp dụng thay đổi.
+A bind mount reflects data from the source path on the host. If an operator updates the source file, the container may see the new content depending on how the application opens and reads files. Some applications only read configuration at startup, so a reload or restart is needed to apply changes.
 
-Nếu host thay file bằng thao tác ghi file mới rồi rename nguyên tử, mount file cụ thể có thể tiếp tục tham chiếu inode cũ thay vì tự chuyển sang file mới theo đường dẫn. Hành vi phụ thuộc cách cập nhật file và filesystem. Với cấu hình cần cập nhật có kiểm soát, hãy thử nghiệm phương thức thay file và cơ chế reload của ứng dụng; mount cả thư mục cấu hình thường dễ quản lý phiên bản file hơn trong nhiều trường hợp.
+If the host replaces a file by writing a new file and performing an atomic rename, a single-file mount may continue referencing the old inode instead of switching to the new file at that path. Behavior depends on the file update method and filesystem. For configuration needing controlled updates, test the file replacement method and the application's reload mechanism; mounting the entire configuration directory is often easier for managing file versions in many cases.
 
-## 4. Read-only mount khác read-only root filesystem
+## 4. Read-only mount vs. read-only root filesystem
 
-Docker có tùy chọn --read-only để làm root filesystem của container chỉ đọc. Đây là phạm vi rộng hơn một mount chỉ đọc riêng lẻ.
+Docker has a `--read-only` option to make the container's root filesystem read-only. This has a broader scope than an individual read-only mount.
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~bash
 docker run --rm \
@@ -130,28 +130,28 @@ docker run --rm \
   example/orders-service:1.0
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- --read-only làm root filesystem của container chỉ đọc.
-- /tmp là tmpfs được cấp riêng để ứng dụng ghi dữ liệu tạm.
-- /etc/orders là bind mount chỉ đọc chứa cấu hình.
-- Các đường dẫn ghi khác cần được thiết kế và mount rõ ràng.
+- `--read-only` makes the container's root filesystem read-only.
+- `/tmp` is a dedicated tmpfs provided for the application to write temporary data.
+- `/etc/orders` is a read-only bind mount containing configuration.
+- Other writable paths need to be explicitly designed and mounted.
 
-Nếu ứng dụng cần ghi log, cache, PID file hoặc dữ liệu làm việc, hãy xác định chính xác vị trí và cấp volume hoặc tmpfs riêng. Không chuyển toàn bộ root filesystem sang chế độ ghi chỉ để giải quyết một thư mục tạm nếu có thể cấp mount ghi hẹp hơn.
+If the application needs to write logs, caches, PID files, or working data, identify the exact locations and provide dedicated volumes or tmpfs. Do not switch the entire root filesystem to writable just to fix one temporary directory when a narrower writable mount can be provided.
 
-### 4.1. Ma trận phạm vi
+### 4.1. Scope matrix
 
-| Cấu hình | Root filesystem | Mount cấu hình | Mount dữ liệu khác |
+| Configuration | Root Filesystem | Config Mount | Other Data Mounts |
 |---|---|---|---|
-| Bind mount readonly | Mặc định vẫn có thể ghi | Chỉ đọc | Theo cấu hình riêng |
-| --read-only | Chỉ đọc | Theo cấu hình mount | Theo cấu hình mount |
-| --read-only cùng bind readonly | Chỉ đọc | Chỉ đọc | Cần khai báo rõ mount ghi nếu ứng dụng cần |
+| Read-only bind mount | Writable by default | Read-only | Per separate configuration |
+| `--read-only` | Read-only | Per mount configuration | Per mount configuration |
+| `--read-only` with read-only bind | Read-only | Read-only | Must explicitly declare writable mounts if needed by the app |
 
-Read-only root filesystem không tự làm mọi bind mount chỉ đọc. Một mount riêng có thể vẫn được cấu hình ghi nếu runtime cho phép. Ngược lại, một bind mount readonly không ngăn ứng dụng ghi vào những vị trí khác trong root filesystem nếu root filesystem vẫn writable.
+A read-only root filesystem does not automatically make all bind mounts read-only. A separate mount can still be configured writable if the runtime allows it. Conversely, a read-only bind mount does not prevent the application from writing to other locations in the root filesystem if the root filesystem remains writable.
 
-### 4.2. Cấp vùng ghi tạm bằng tmpfs
+### 4.2. Providing temporary writable space with tmpfs
 
-Nếu ứng dụng cần ghi dữ liệu tạm nhưng không cần lưu sau khi container dừng, tmpfs có thể phù hợp:
+If the application needs to write temporary data that does not need to persist after the container stops, tmpfs can be suitable:
 
 ~~~bash
 docker run --rm \
@@ -161,15 +161,15 @@ docker run --rm \
   example/orders-service:1.0
 ~~~
 
-Tmpfs nằm trong bộ nhớ của host theo cơ chế kernel và có thể dùng swap tùy cấu hình hệ thống. Dữ liệu tmpfs biến mất khi mount hoặc container kết thúc; không dùng nó cho dữ liệu cần tồn tại lâu dài.
+tmpfs resides in host memory via the kernel mechanism and may use swap depending on system configuration. tmpfs data disappears when the mount or container ends; do not use it for data that needs long-term persistence.
 
-## 5. Quyền truy cập file vẫn được áp dụng
+## 5. File access permissions still apply
 
-Read-only mount điều khiển khả năng ghi qua mount, nhưng không tự cấp quyền đọc. Tiến trình trong container vẫn phải vượt qua kiểm tra quyền Unix, ACL và chính sách bảo mật của host.
+A read-only mount controls write capability through the mount, but does not automatically grant read permission. Processes inside the container must still pass Unix permission checks, ACLs, and host security policies.
 
-Ví dụ, file có mode 0600 và thuộc sở hữu UID 1000 trên host. Nếu ứng dụng trong container chạy bằng UID khác, nó có thể không đọc được file dù mount là readonly. Tương tự, thư mục cần quyền execute để tiến trình duyệt qua đường dẫn.
+For example, a file has mode `0600` and is owned by UID `1000` on the host. If the application in the container runs under a different UID, it may not be able to read the file even though the mount is `readonly`. Similarly, directories require execute permission for a process to traverse the path.
 
-Kiểm tra quyền trên host:
+Check permissions on the host:
 
 ~~~bash
 ls -ld /srv/orders/config
@@ -177,7 +177,7 @@ ls -l /srv/orders/config
 stat /srv/orders/config/app.yaml
 ~~~
 
-Chạy ứng dụng bằng UID/GID phù hợp:
+Run the application with the matching UID/GID:
 
 ~~~bash
 docker run --rm \
@@ -186,27 +186,27 @@ docker run --rm \
   example/orders-service:1.0
 ~~~
 
-Không nên thay đổi quyền thành 0777 chỉ để xử lý lỗi permission denied. Hãy cấp quyền đọc và quyền duyệt thư mục tối thiểu cho UID/GID thực tế của ứng dụng.
+Do not change permissions to `0777` merely to work around permission denied errors. Grant minimal read and directory traverse permissions for the application's actual UID/GID.
 
-### 5.1. User namespace và ánh xạ UID/GID
+### 5.1. User namespaces and UID/GID mapping
 
-Nếu Docker dùng user namespace remapping hoặc rootless mode, UID/GID nhìn thấy bên trong container có thể được ánh xạ sang UID/GID khác trên host. Một file thuộc UID 10001 bên trong container không nhất thiết tương ứng UID 10001 trên host.
+If Docker uses user namespace remapping or rootless mode, the UID/GID seen inside the container may be mapped to a different UID/GID on the host. A file owned by UID `10001` inside the container does not necessarily correspond to UID `10001` on the host.
 
-Khi mount chỉ đọc, quyền ghi đã bị chặn ở mount, nhưng quyền đọc vẫn phụ thuộc ánh xạ UID/GID, mode bit, ACL và chính sách host. Nếu gặp permission denied, kiểm tra user thực tế của process, cấu hình user namespace và quyền trên đường dẫn nguồn.
+When a mount is read-only, writes are blocked at the mount level, but read permissions still depend on UID/GID mapping, mode bits, ACLs, and host policies. If you encounter permission denied, check the process's actual user, user namespace configuration, and permissions on the source path.
 
-### 5.2. SELinux và nhãn bảo mật
+### 5.2. SELinux and security labels
 
-Trên host bật SELinux, quyền Unix thông thường có thể chưa đủ. Nhãn SELinux của file hoặc thư mục nguồn cần cho phép container đọc dữ liệu. Docker hỗ trợ các tùy chọn relabel như z hoặc Z trong cú pháp bind volume trên một số môi trường.
+On hosts with SELinux enabled, standard Unix permissions may not be enough. The SELinux label of the source file or directory must allow the container to read the data. Docker supports relabel options such as `z` or `Z` in bind volume syntax in some environments.
 
-Các tùy chọn relabel có thể thay đổi nhãn trên host; không thêm chúng tùy tiện vào thư mục dùng chung hoặc thư mục hệ thống. Hãy làm theo chính sách SELinux của nền tảng và chỉ relabel đúng dữ liệu được dành cho container. Chế độ readonly không tự vượt qua SELinux denial.
+Relabel options can change labels on the host; do not add them indiscriminately to shared or system directories. Follow the platform's SELinux policy and only relabel data dedicated to the container. `readonly` mode does not automatically bypass an SELinux denial.
 
-## 6. Submount và mount lồng bên trong thư mục nguồn
+## 6. Submounts and nested mounts inside the source directory
 
-Một thư mục nguồn trên host có thể chứa mount point khác. Ví dụ /srv/data có một filesystem con được mount tại /srv/data/archive. Khi bind mount /srv/data vào container, hành vi đối với submount phụ thuộc cấu hình recursive bind và kernel.
+A source directory on the host may contain another mount point. For example, `/srv/data` has a child filesystem mounted at `/srv/data/archive`. When bind mounting `/srv/data` into a container, behavior for submounts depends on recursive bind configuration and the kernel.
 
-Mặc định, bind mount có thể bao gồm các submount theo chế độ recursive. Việc đặt mount cha là readonly không phải lúc nào cũng bảo đảm mọi submount lồng bên dưới cũng chỉ đọc trên mọi phiên bản kernel.
+By default, bind mounts may include submounts recursively. Setting the parent mount as `readonly` does not always guarantee every nested submount underneath also becomes read-only across all kernel versions.
 
-Với Docker hỗ trợ tùy chọn bind-recursive, có thể yêu cầu submount cũng readonly:
+With Docker supporting the `bind-recursive` option, you can require submounts to also be read-only:
 
 ~~~bash
 docker run --rm \
@@ -214,38 +214,38 @@ docker run --rm \
   example/data-reader:1.0
 ~~~
 
-Chế độ recursive readonly yêu cầu Linux kernel 5.12 trở lên. Trên kernel cũ hơn, không thể bảo đảm các submount được remount readonly theo yêu cầu; tùy phiên bản Docker và cách mount, thao tác có thể thất bại hoặc submount giữ trạng thái riêng. Hãy kiểm tra phiên bản kernel và tài liệu Docker đang sử dụng.
+Recursive read-only mode requires Linux kernel 5.12 or later. On older kernels, there is no guarantee submounts can be remounted read-only as requested; depending on Docker version and how mounts are configured, the operation may fail or submounts may retain their own state. Check the kernel version and Docker documentation in use.
 
-Các giá trị bind-recursive thường gặp trong Docker gồm:
+Common `bind-recursive` values in Docker include:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| enabled | Bao gồm các submount theo hành vi recursive mặc định |
-| disabled | Không đưa submount vào bind mount |
-| writable | Bao gồm submount và giữ trạng thái ghi của chúng |
-| readonly | Bao gồm submount và yêu cầu chúng chỉ đọc |
+| `enabled` | Includes submounts with default recursive behavior |
+| `disabled` | Does not bring submounts into the bind mount |
+| `writable` | Includes submounts and retains their writable state |
+| `readonly` | Includes submounts and requires them to be read-only |
 
-Không chọn writable khi mục tiêu là bảo vệ toàn bộ cây dữ liệu khỏi ghi. Nếu nguồn chứa submount, hãy quyết định rõ có cần đưa chúng vào container không và kiểm tra từng mount point sau khi khởi chạy.
+Do not choose `writable` when the goal is to protect the entire data tree from writes. If the source contains submounts, decide explicitly whether they need to be brought into the container and inspect each mount point after startup.
 
-### 6.1. Kiểm tra mount lồng
+### 6.1. Inspecting nested mounts
 
-Trên Linux host, có thể xem các mount liên quan bằng:
+On a Linux host, you can inspect related mounts with:
 
 ~~~bash
 findmnt -R /srv/data
 ~~~
 
-Trong container, xem mount table:
+Inside the container, check the mount table:
 
 ~~~bash
 cat /proc/self/mountinfo
 ~~~
 
-Các công cụ hiển thị trạng thái có thể khác nhau giữa host và container. Cần xác nhận cả mount cha lẫn submount, đặc biệt khi container đọc dữ liệu có nhiều filesystem hoặc volume được gắn lồng.
+Tools displaying mount state can differ between host and container. Confirm both the parent mount and submounts, especially when the container reads data spanning multiple filesystems or nested volumes.
 
-## 7. Cấu hình read-only mount bằng Docker Compose
+## 7. Configuring read-only mounts with Docker Compose
 
-Compose hỗ trợ khai báo bind mount ở dạng ngắn hoặc dài. Dạng ngắn có thể dùng hậu tố :ro:
+Compose supports declaring bind mounts in short or long syntax. The short syntax can use the `:ro` suffix:
 
 ~~~yaml
 services:
@@ -255,7 +255,7 @@ services:
       - ./config:/etc/orders:ro
 ~~~
 
-Dạng dài biểu đạt rõ source, target và thuộc tính read_only:
+The long syntax clearly expresses source, target, and the `read_only` attribute:
 
 ~~~yaml
 services:
@@ -270,9 +270,9 @@ services:
           create_host_path: false
 ~~~
 
-create_host_path: false yêu cầu Compose không tự tạo thư mục nguồn nếu nó chưa tồn tại. Tùy chọn này giúp phát hiện cấu hình sai sớm hơn. Hãy xác nhận phiên bản Compose hỗ trợ thuộc tính này.
+`create_host_path: false` tells Compose not to automatically create the source directory if it does not exist yet. This option helps catch misconfigurations earlier. Verify that your Compose version supports this attribute.
 
-### 7.1. Mount riêng file cấu hình
+### 7.1. Mounting a single configuration file
 
 ~~~yaml
 services:
@@ -287,9 +287,9 @@ services:
           create_host_path: false
 ~~~
 
-Khi mount file, source phải là file có sẵn và target phải là đường dẫn file mà ứng dụng mong đợi. Nếu target bị che bởi mount hoặc parent directory không phù hợp, ứng dụng có thể không khởi động.
+When mounting a file, the source must be an existing file and the target must be the file path expected by the application. If the target is obscured by another mount or the parent directory does not match, the application may fail to start.
 
-### 7.2. Kết hợp read-only root filesystem
+### 7.2. Combining with a read-only root filesystem
 
 ~~~yaml
 services:
@@ -313,11 +313,11 @@ volumes:
   orders-data:
 ~~~
 
-Trong ví dụ, root filesystem và thư mục cấu hình chỉ đọc. Volume dữ liệu vẫn được mount theo quyền ghi mặc định để ứng dụng lưu dữ liệu bền vững; tmpfs cung cấp vùng ghi tạm. Nếu dữ liệu volume chỉ cần đọc, có thể khai báo volume mount với read_only: true.
+In this example, the root filesystem and configuration directory are read-only. The data volume remains mounted with default write permissions so the application can store persistent data; tmpfs provides temporary writable space. If the volume data only needs to be read, you can declare the volume mount with `read_only: true`.
 
-## 8. Read-only với named volume
+## 8. Read-only with named volumes
 
-Chế độ readonly không chỉ dành cho bind mount. Named volume cũng có thể được gắn chỉ đọc:
+Read-only mode is not limited to bind mounts. Named volumes can also be mounted read-only:
 
 ~~~bash
 docker run --rm \
@@ -325,92 +325,92 @@ docker run --rm \
   example/config-reader:1.0
 ~~~
 
-Named volume do Docker quản lý và thường được dùng cho dữ liệu tồn tại qua vòng đời container. Khi chỉ cần đọc dữ liệu từ volume, mount readonly giúp ngăn ứng dụng ghi qua mount đó.
+Named volumes are managed by Docker and are typically used for data persisting across container lifecycles. When data from a volume only needs to be read, mounting it `readonly` prevents the application from writing through that mount.
 
-Tuy nhiên, một container khác có thể mount cùng volume ở chế độ writable, và tiến trình quản trị host cũng có thể thay đổi dữ liệu trong vùng lưu trữ. Read-only chỉ giới hạn mount của container hiện tại; nó không biến volume thành kho dữ liệu bất biến.
+However, another container can mount the same volume in writable mode, and host administrative processes can also alter data in the storage area. Read-only only restricts the current container's mount; it does not turn the volume into an immutable data store.
 
-## 9. Read-only mount bảo vệ điều gì và không bảo vệ điều gì?
+## 9. What does a read-only mount protect, and what does it not protect?
 
-Read-only mount giúp bảo vệ tính toàn vẹn của dữ liệu nguồn khỏi thao tác ghi phát sinh qua mount trong container. Ví dụ, ứng dụng có lỗi ghi nhầm vào file cấu hình sẽ nhận lỗi thay vì sửa nội dung host.
+A read-only mount helps protect the integrity of source data against writes originating through the mount inside the container. For example, an application with a bug that mistakenly writes to a config file will receive an error instead of modifying host contents.
 
-Nó không cung cấp tính bí mật. Tiến trình vẫn đọc được nội dung mà quyền file cho phép. Nếu dữ liệu nhạy cảm cần bảo vệ khỏi việc đọc, cần kiểm soát ai được mount và đọc dữ liệu, dùng secret manager, giới hạn user và quyền filesystem.
+It does not provide confidentiality. Processes can still read any contents permitted by file permissions. If sensitive data needs protection from reading, control who can mount and read the data, use a secret manager, and restrict users and filesystem permissions.
 
-Nó cũng không bảo vệ nguồn khỏi:
+It also does not protect the source from:
 
-- Người dùng hoặc tiến trình có quyền ghi trên host.
-- Container khác mount cùng nguồn ở chế độ writable.
-- Một mount writable khác trỏ đến cùng dữ liệu.
-- Quản trị viên hoặc tiến trình đặc quyền có thể thay đổi mount hay filesystem.
-- Các kênh ghi khác không đi qua mount readonly.
+- Users or processes with write permissions on the host.
+- Another container mounting the same source in writable mode.
+- Another writable mount pointing to the same data.
+- Administrators or privileged processes capable of modifying mounts or filesystems.
+- Other write channels that do not pass through the read-only mount.
 
-Vì vậy, read-only mount là một lớp kiểm soát quyền ghi trong container, không phải cơ chế bất biến toàn hệ thống.
+Therefore, a read-only mount is a write-control layer inside a container, not a system-wide immutability mechanism.
 
-### 9.1. Container đặc quyền và quyền quản trị mount
+### 9.1. Privileged containers and mount administration capabilities
 
-Container chạy không đặc quyền thông thường không thể tự ý remount bind mount thành writable. Tuy nhiên, container có quyền đặc biệt như privileged hoặc capability quản trị mount trong phạm vi phù hợp có thể làm thay đổi giả định cô lập. Không cấp --privileged hoặc CAP_SYS_ADMIN chỉ để ứng dụng truy cập file.
+Normally, an unprivileged container cannot arbitrarily remount a bind mount as writable. However, a container with special privileges—such as `--privileged` or mount administration capabilities within an applicable scope—can alter isolation assumptions. Never grant `--privileged` or `CAP_SYS_ADMIN` merely so an application can access files.
 
-Nếu workload cần bảo vệ dữ liệu quan trọng, kết hợp mount readonly với cấu hình user không đặc quyền, loại bỏ capability không cần thiết, seccomp và chính sách host. Đồng thời, bảo vệ nguồn dữ liệu trên host bằng quyền filesystem và quy trình quản trị.
+If a workload needs to protect important data, combine read-only mounts with non-privileged user configuration, dropping unnecessary capabilities, seccomp, and host policies. At the same time, protect the data source on the host with filesystem permissions and administrative procedures.
 
-### 9.2. Một mount readonly không làm mount khác readonly
+### 9.2. One read-only mount does not make another mount read-only
 
-Giả sử cùng một thư mục nguồn /srv/config được mount vào /etc/config với readonly, nhưng cũng được mount vào /mnt/config với quyền ghi. Tiến trình có thể sửa dữ liệu qua đường dẫn writable nếu quyền filesystem cho phép. Vì thế, phải kiểm kê tất cả mount trỏ đến cùng nguồn và các đường dẫn chồng lấn.
+Suppose the same source directory `/srv/config` is mounted into `/etc/config` as `readonly`, but is also mounted into `/mnt/config` with write access. Processes can modify the data through the writable path if filesystem permissions allow. Therefore, inventory all mounts pointing to the same source and overlapping paths.
 
-Tương tự, một thư mục con được mount riêng ở chế độ ghi có thể tạo đường ghi vào cây dữ liệu dù thư mục cha là readonly. Kiểm tra toàn bộ mount table thay vì chỉ kiểm tra một mount point.
+Similarly, a subdirectory mounted separately in writable mode can create a write path into the data tree even if the parent directory is `readonly`. Inspect the entire mount table instead of checking only a single mount point.
 
-## 10. Xác minh mount thực sự chỉ đọc
+## 10. Verifying the mount is actually read-only
 
-Sau khi container chạy, cần kiểm tra cấu hình runtime thay vì chỉ tin vào lệnh triển khai.
+After the container starts, inspect the runtime configuration instead of trusting only the deployment command.
 
-### 10.1. Xem thông tin mount bằng docker inspect
+### 10.1. Viewing mount details with docker inspect
 
 ~~~bash
 docker inspect -f '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' orders
 ~~~
 
-Trường RW của mount thường là false khi mount chỉ đọc và true khi mount cho phép ghi. Kiểm tra đúng container và đúng destination; một container có thể có nhiều mount với chế độ khác nhau.
+The mount's `RW` field is typically `false` when read-only and `true` when writable. Check the right container and the right destination; a container can have multiple mounts with different modes.
 
-### 10.2. Kiểm tra mount options bên trong Linux container
+### 10.2. Checking mount options inside a Linux container
 
 ~~~bash
 docker exec orders cat /proc/self/mountinfo
 ~~~
 
-Mount table cung cấp thông tin mount point và các tùy chọn liên quan. Có thể dùng findmnt nếu image có công cụ đó:
+The mount table provides mount point details and related options. You can use `findmnt` if the image includes that tool:
 
 ~~~bash
 docker exec orders findmnt /etc/orders
 ~~~
 
-Trong kết quả, kiểm tra trạng thái ro và các mount con liên quan. Cấu trúc output mountinfo khá chi tiết; không nên chỉ tìm một chuỗi ro ở bất kỳ vị trí nào mà không xác định đúng dòng mount.
+In the output, verify the `ro` status and any related submounts. The `mountinfo` output structure is quite detailed; do not simply search for the string `ro` anywhere without identifying the exact mount line.
 
-### 10.3. Thử thao tác ghi trong môi trường kiểm thử
+### 10.3. Testing a write operation in a test environment
 
-Có thể xác minh ứng dụng không ghi được vào mount bằng cách chạy một thử nghiệm trong môi trường kiểm thử:
+You can verify the application cannot write to the mount by running a test in a test environment:
 
 ~~~bash
 docker exec orders sh -c 'touch /etc/orders/.readonly-check'
 ~~~
 
-Lệnh này dự kiến thất bại khi mount thực sự chỉ đọc và tiến trình không có một đường ghi khác tới cùng dữ liệu. Nếu lệnh thành công, dừng kiểm tra và xem lại cấu hình mount, mount lồng và quyền đặc biệt của container. Chỉ thực hiện phép thử trên đường dẫn thử nghiệm được phép; nếu lệnh thành công ngoài dự kiến, xóa file thử nghiệm và điều tra trước khi triển khai.
+This command is expected to fail when the mount is truly read-only and the process has no other write path to the same data. If the command succeeds, stop testing and review mount configuration, nested mounts, and special container privileges. Only perform write tests on permitted test paths; if the command succeeds unexpectedly, remove the test file and investigate before deploying.
 
-Không dùng phép thử ghi trên file cấu hình thật. Kiểm tra bằng docker inspect và mountinfo thường đủ để xác minh cấu hình mà không làm thay đổi dữ liệu.
+Do not run write tests on real configuration files. Checking with `docker inspect` and `mountinfo` is usually sufficient to verify the configuration without altering data.
 
-## 11. Lỗi thường gặp
+## 11. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ứng dụng báo không tìm thấy file sau khi mount thư mục | Bind mount che nội dung có sẵn trong image | Kiểm tra thư mục nguồn và target; mount đúng file hoặc thư mục cần thiết |
-| Container thấy thư mục rỗng | Dùng -v với source sai hoặc source chưa tồn tại nên Docker tạo thư mục | Dùng --mount, kiểm tra source trước khi chạy |
-| Ứng dụng không đọc được file | UID/GID, mode bit, ACL hoặc SELinux không cho phép đọc | Kiểm tra user process và quyền host |
-| Ứng dụng ghi file thất bại | Mount đang readonly hoặc root filesystem readonly | Xác định vị trí cần ghi; cấp volume/tmpfs riêng nếu hợp lý |
-| Thư mục con vẫn ghi được | Submount không được chuyển readonly hoặc có mount writable khác | Kiểm tra findmnt và bind-recursive |
-| Thay file trên host nhưng ứng dụng vẫn đọc nội dung cũ | Ứng dụng giữ file descriptor hoặc mount file tham chiếu inode cũ | Reload/restart hoặc mount thư mục và cập nhật theo quy trình |
-| Compose tự tạo thư mục nguồn | Dùng short syntax hoặc create_host_path mặc định | Dùng long syntax với create_host_path: false khi được hỗ trợ |
-| Container đọc được dữ liệu nhưng không nên thấy dữ liệu đó | Read-only không hạn chế quyền đọc | Thu hẹp source, quyền file và người được phép mount |
+| Application reports file not found after mounting directory | Bind mount obscures existing contents in the image | Check source directory and target; mount the exact file or directory needed |
+| Container sees an empty directory | Used `-v` with wrong or nonexistent source, so Docker created a directory | Use `--mount`, verify source before running |
+| Application cannot read file | UID/GID, mode bits, ACL, or SELinux disallow reading | Check process user and host permissions |
+| Application fails to write file | Mount is `readonly` or root filesystem is `readonly` | Identify where writes are needed; provide a dedicated volume/tmpfs if appropriate |
+| Subdirectory is still writable | Submount was not switched to read-only or another writable mount exists | Check `findmnt` and `bind-recursive` |
+| File replaced on host, but app still reads old content | App holds an open file descriptor or file mount points to old inode | Reload/restart or mount the directory and update per procedure |
+| Compose automatically creates source directory | Used short syntax or default `create_host_path` | Use long syntax with `create_host_path: false` when supported |
+| Container can read data it should not see | Read-only does not restrict read permissions | Narrow the source, file permissions, and who is allowed to mount |
 
-## 12. Ví dụ triển khai cấu hình chỉ đọc
+## 12. Example read-only configuration deployment
 
-Giả sử ứng dụng orders-service cần đọc hai file cấu hình từ host và ghi dữ liệu vận hành vào named volume. Root filesystem không cần ghi, nhưng ứng dụng cần /tmp để tạo file tạm.
+Suppose the `orders-service` application needs to read two configuration files from the host and write operational data to a named volume. The root filesystem does not need writes, but the application needs `/tmp` to create temporary files.
 
 Docker Compose:
 
@@ -438,45 +438,45 @@ volumes:
   orders-data:
 ~~~
 
-Thiết kế này có ba vùng với mục đích khác nhau:
+This design has three areas with distinct purposes:
 
-- Image root filesystem chỉ đọc, giúp tránh thay đổi ngoài dự kiến.
-- Thư mục /etc/orders chỉ đọc, chứa cấu hình được quản lý ngoài image.
-- /var/lib/orders là named volume có thể ghi để lưu dữ liệu ứng dụng.
-- /tmp là tmpfs cho dữ liệu tạm và bị loại bỏ khi container dừng.
+- The image root filesystem is read-only, helping prevent unintended modifications.
+- The `/etc/orders` directory is read-only, holding configuration managed outside the image.
+- `/var/lib/orders` is a writable named volume for storing application data.
+- `/tmp` is a tmpfs for temporary data and is discarded when the container stops.
 
-Trước khi triển khai, cần bảo đảm thư mục config tồn tại và UID/GID 10001 có quyền đọc file. Named volume cần được khởi tạo quyền ghi phù hợp. Nếu ứng dụng ghi log ra stdout/stderr, không cần cấp thư mục log riêng trong container.
+Before deploying, ensure the `config` directory exists and UID/GID `10001` has read permission on the files. The named volume needs to be initialized with appropriate write permissions. If the application writes logs to stdout/stderr, there is no need to provide a separate log directory inside the container.
 
-## 13. Quy trình thiết kế read-only mount
+## 13. Read-only mount design workflow
 
-1. Xác định file hoặc thư mục nào ứng dụng chỉ cần đọc.
-2. Xác định chính xác đường dẫn nguồn trên host hoặc named volume.
-3. Chọn đường dẫn đích không che mất nội dung cần thiết trong image.
-4. Dùng --mount với readonly để khai báo rõ loại mount và chế độ truy cập.
-5. Xác minh source tồn tại và đúng loại file/thư mục trước khi chạy.
-6. Kiểm tra UID/GID, mode bit, ACL và SELinux để ứng dụng có thể đọc.
-7. Kiểm tra submount, mount chồng lấn và các đường dẫn writable khác.
-8. Nếu ứng dụng cần ghi, cấp riêng volume hoặc tmpfs ở đúng vị trí.
-9. Dùng docker inspect và mountinfo để xác minh mount thực tế.
-10. Thử nghiệm trong môi trường tương đương production và ghi lại cấu hình.
+1. Identify which files or directories the application only needs to read.
+2. Identify the exact source path on the host or named volume.
+3. Choose a target path that does not obscure necessary contents in the image.
+4. Use `--mount` with `readonly` to explicitly declare the mount type and access mode.
+5. Verify the source exists and is the correct type (file/directory) before running.
+6. Check UID/GID, mode bits, ACLs, and SELinux so the application can read.
+7. Check submounts, overlapping mounts, and other writable paths.
+8. If the application needs to write, provide a dedicated volume or tmpfs at the right location.
+9. Use `docker inspect` and `mountinfo` to verify the actual mounts.
+10. Test in a production-like environment and document the configuration.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-release checklist
 
-- Source mount đúng đường dẫn và tồn tại trên máy Docker Engine.
-- File được mount vào file target; thư mục được mount vào thư mục target phù hợp.
-- Mount được khai báo readonly hoặc :ro.
-- Không vô tình che file mặc định cần thiết trong image.
-- Ứng dụng chạy bằng UID/GID có quyền đọc dữ liệu.
-- SELinux hoặc ACL không chặn truy cập hợp lệ.
-- Submount được xử lý theo yêu cầu và kernel hỗ trợ.
-- Không có mount writable khác mở đường ghi vào cùng dữ liệu.
-- Read-only root filesystem được đánh giá riêng với read-only mount.
-- Vùng ghi cần thiết được cấp bằng volume hoặc tmpfs có phạm vi hẹp.
-- Không mount thêm dữ liệu nhạy cảm ngoài nhu cầu ứng dụng.
-- docker inspect và mountinfo xác nhận trạng thái mong muốn.
+- Mount source has the correct path and exists on the Docker Engine machine.
+- Files are mounted to file targets; directories are mounted to appropriate directory targets.
+- Mount is declared `readonly` or `:ro`.
+- Essential default files in the image are not accidentally obscured.
+- Application runs under a UID/GID with read permissions to the data.
+- SELinux or ACLs do not block legitimate access.
+- Submounts are handled as required and supported by the kernel.
+- No other writable mount opens a write path to the same data.
+- Read-only root filesystem is evaluated separately from read-only mounts.
+- Necessary writable areas are provided via narrow-scoped volumes or tmpfs.
+- No sensitive data is mounted beyond application needs.
+- `docker inspect` and `mountinfo` confirm the intended state.
 
-## 15. Nguyên tắc kết luận
+## 15. Concluding principles
 
-Mount file hoặc thư mục ở chế độ chỉ đọc là cách giới hạn quyền ghi của một workload vào dữ liệu được cung cấp từ bên ngoài image. Dùng --mount với readonly hoặc cú pháp -v có hậu tố :ro; xác minh source, target và quyền đọc; đồng thời kiểm tra submount và các đường dẫn writable khác. Khi cần giới hạn toàn bộ filesystem của container, kết hợp --read-only rồi cấp riêng volume hoặc tmpfs cho những vị trí thực sự cần ghi.
+Mounting files or directories in read-only mode limits a workload's write access to data provided from outside the image. Use `--mount` with `readonly` or `-v` with the `:ro` suffix; verify source, target, and read permissions; and check submounts and other writable paths. When you need to restrict the entire container filesystem, combine `--read-only` and provide separate volumes or tmpfs for locations that genuinely need writes.
 
-Read-only mount bảo vệ dữ liệu khỏi thao tác ghi qua mount đó trong container thông thường. Nó không làm dữ liệu bí mật, không ngăn host hoặc container khác thay đổi nguồn và không thay thế quyền filesystem hay các cơ chế cô lập khác. Thiết kế tốt cần kết hợp mount hẹp, user không đặc quyền, quyền đọc tối thiểu và kiểm tra cấu hình runtime trước khi phát hành.
+A read-only mount protects data from writes through that mount in a standard container. It does not make data confidential, does not prevent the host or another container from modifying the source, and does not replace filesystem permissions or other isolation mechanisms. Good design combines narrow mounts, non-privileged users, least-privilege read permissions, and runtime configuration checks before release.

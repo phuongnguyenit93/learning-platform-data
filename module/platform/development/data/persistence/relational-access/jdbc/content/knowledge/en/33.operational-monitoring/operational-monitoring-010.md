@@ -1,29 +1,29 @@
-# Xác minh khả năng phục hồi sau khi cơ sở dữ liệu khởi động lại
+# Verifying Recovery After a Database Restart
 
-Một dịch vụ Java có thể chạy ổn định hàng tháng, nhưng cơ sở dữ liệu vẫn cần khởi động lại vì bảo trì, cập nhật phiên bản, sự cố tài nguyên hoặc chuyển đổi hạ tầng. Sau khi database hoạt động trở lại, **ứng dụng JDBC không tự nhiên được xem là đã phục hồi** chỉ vì cổng TCP mở hoặc `DataSource.getConnection()` không còn báo lỗi. Các kết nối vật lý được tạo trước khi database restart có thể đã hỏng; connection pool cần phát hiện và thay thế chúng; request đang chạy có thể bị lỗi; và một transaction vừa gửi `COMMIT` trước khi mất kết nối có thể để lại **kết quả chưa xác định**.
+A Java service may run steadily for months, yet the database still needs restarts for maintenance, version upgrades, resource incidents, or infrastructure swaps. Once the database comes back up, **a JDBC application cannot automatically be considered recovered** merely because the TCP port opens or `DataSource.getConnection()` stops throwing. Physical connections opened before the restart may be broken; the connection pool must detect and replace them; in-flight requests may have failed; and a transaction that sent `COMMIT` right before losing connectivity may have an **indeterminate outcome**.
 
-Vì vậy, kiểm thử phục hồi phải trả lời được một câu hỏi cụ thể: **Sau khi database khởi động lại, ứng dụng có tự quay về khả năng phục vụ các thao tác JDBC đúng và an toàn mà không cần khởi động lại chính ứng dụng không?** Ta cần quan sát **đường đi nghiệp vụ thật**, không chỉ tín hiệu “database process đã chạy”.
+Therefore, recovery testing must answer a concrete question: **After the database restarts, does the application automatically regain the ability to serve JDBC operations accurately and safely without restarting the application itself?** You must observe **real business paths**, not merely a “database process running” signal.
 
-Bài học thuộc chương **Giám sát vận hành** của module **JDBC**. Nội dung kết hợp `DataSource`, connection pool, `Connection`, `PreparedStatement`, `ResultSet`, transaction, timeout, SQLState, health check và fault-injection có kiểm soát để thiết kế một phép thử phục hồi có thể lặp lại.
+This lesson belongs to the **Operational Monitoring** chapter of the **JDBC** module. It combines `DataSource`, connection pools, `Connection`, `PreparedStatement`, `ResultSet`, transactions, timeouts, SQLState, health checks, and controlled fault injection to design repeatable recovery verification tests.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vòng đời của connection trước, trong và sau khi DB restart.
-2. Phân biệt database **đã chạy**, **sẵn sàng nhận kết nối** và **ứng dụng đã phục hồi nghiệp vụ**.
-3. Thiết kế kiểm thử khởi động lại database trong môi trường test, có baseline, fault window và recovery assertions.
-4. Xác minh pool không tiếp tục phát connection vật lý đã hỏng, và những connection mới có thể truy vấn thành công.
-5. Kiểm tra `Connection.isValid(...)`, query thực tế và commit được quan sát từ connection độc lập.
-6. Phân biệt lỗi kết nối với lỗi SQL thông thường; hiểu giới hạn của phân loại `SQLException`/SQLState.
-7. Kiểm soát timeout và số lần retry để ứng dụng không treo hoặc tạo **retry storm** khi DB chưa sẵn sàng.
-8. Nhận diện và xử lý transaction có **commit outcome bất định** bằng idempotency và đối soát.
-9. Định nghĩa tiêu chí phục hồi, metric, cảnh báo và thời gian phục hồi có thể đo.
-10. Viết một kịch bản integration test có thể chạy trong CI hoặc diễn tập vận hành được cấp phép.
+1. Describe connection lifecycles before, during, and after a DB restart.
+2. Distinguish a database that is **running**, **accepting connections**, and an **application that has functionally recovered**.
+3. Design a database restart test in a test environment with baseline, fault window, and recovery assertions.
+4. Verify the pool stops handing out broken physical connections and new connections query successfully.
+5. Verify `Connection.isValid(...)`, real business queries, and commits observed from an independent connection.
+6. Distinguish connection failures from ordinary SQL errors and understand the limits of `SQLException`/SQLState classification.
+7. Control timeouts and retry counts so the application neither hangs nor triggers a **retry storm** while the DB is not yet ready.
+8. Identify and handle transactions with an **indeterminate commit outcome** using idempotency and reconciliation.
+9. Define measurable recovery criteria, metrics, alerts, and recovery durations.
+10. Write an integration test script suitable for CI or authorized operational game days.
 
-## 2. Điều gì xảy ra với JDBC khi database restart?
+## 2. What Happens to JDBC When a Database Restarts?
 
-Giả sử service sử dụng connection pool. Trước sự cố, pool giữ một số connection vật lý tới DBMS:
+Suppose a service uses a connection pool. Before the outage, the pool holds physical connections to the DBMS:
 
 ~~~mermaid
 flowchart LR
@@ -34,66 +34,66 @@ flowchart LR
     C2 --> D
 ~~~
 
-Khi database process bị dừng rồi chạy lại, các session cũ thường không còn hợp lệ. Tùy hạ tầng mạng, client có thể thấy socket bị đóng, nhận lỗi I/O ngay, hoặc tiếp tục chờ cho tới khi timeout phát hiện được mất kết nối.
+When the database process stops and restarts, old sessions usually become invalid. Depending on network infrastructure, clients may see closed sockets, immediate I/O failures, or hang until timeouts detect lost connectivity.
 
 ~~~mermaid
 flowchart TD
-    S["Trước restart: connection còn hợp lệ"] --> F["DB dừng / session cũ mất hiệu lực"]
-    F --> E["Request đang chạy nhận lỗi, timeout hoặc outcome bất định"]
-    F --> I["Idle connection trong pool có thể đã hỏng"]
-    I --> B["Pool validate khi mượn / driver phát hiện lỗi"]
-    B --> R["Loại connection hỏng, tạo connection vật lý mới"]
-    R --> H["DB đã sẵn sàng nhận SQL"]
-    H --> V["Đọc/ghi và commit thành công qua JDBC"]
-    V --> G["Phục hồi ổn định theo tiêu chí đo"]
+    S["Before restart: connections valid"] --> F["DB stops / old sessions invalidated"]
+    F --> E["In-flight requests fail, time out, or hit unknown outcome"]
+    F --> I["Idle connections in pool may now be broken"]
+    I --> B["Pool validates on borrow / driver detects error"]
+    B --> R["Discard broken connections, create new physical connections"]
+    R --> H["DB ready to accept SQL"]
+    H --> V["Reads/writes and commits succeed via JDBC"]
+    V --> G["Stable recovery per measurable criteria"]
 ~~~
 
-**Điểm cốt lõi:** Reference Java kiểu `Connection` không tương đương một session database còn sống. Một connection được mượn trước khi restart **không được mặc định sử dụng lại**. Một connection pool tốt có thể tự hủy và tạo lại connection vật lý, nhưng hành vi cụ thể phụ thuộc pool, driver, cấu hình validation và thời điểm lỗi.
+**Core point:** a Java `Connection` reference is not equivalent to a live database session. A connection borrowed before restart **must not be assumed reusable**. A good connection pool destroys and recreates broken physical connections automatically, though exact behavior depends on pool, driver, validation configuration, and failure timing.
 
-### Ba trạng thái không nên đánh đồng
+### Three States Never to Equate
 
-| Trạng thái | Dấu hiệu minh họa | Điều **chưa** chứng minh |
+| State | Illustrative signal | What it does **not** prove |
 | --- | --- | --- |
-| Database process chạy | Container/process báo running | DB đã nạp xong schema, hoàn tất recovery và nhận truy vấn |
-| Có thể kết nối tới DB | TCP connect/login hoặc `getConnection()` thành công | Mọi câu SQL, bảng, quyền, transaction và pool đều lành mạnh |
-| Ứng dụng thực sự phục hồi | Đường truy vấn và giao dịch JDBC thật thành công, lặp lại ổn định | Mọi nghiệp vụ phức tạp đều đúng nếu chưa test các đường đó |
+| Database process running | Container/process reports running | DB finished schema loading, crash recovery, and accepts queries |
+| Able to connect to DB | TCP connect/login or `getConnection()` succeeds | All SQL, tables, permissions, transactions, and pools are healthy |
+| Application truly recovered | Real JDBC read and write paths succeed repeatedly and stably | Unexercised complex flows also work without testing them |
 
-Một phép thử chỉ gọi `SELECT 1` là **liveness smoke check cho đường SQL**, không phải kiểm chứng đủ một nghiệp vụ có bảng, quyền, mapping, transaction và commit.
+A check that only runs `SELECT 1` is a **SQL-path liveness smoke check**, not proof that business tables, permissions, mappers, transactions, and commits work.
 
-## 3. Xác định tiêu chí phục hồi trước khi gây sự cố
+## 3. Define Recovery Criteria Before Injecting Faults
 
-Trước khi restart database test, hãy viết rõ **điều kiện nào khiến phép thử được xem là PASS**. Nếu chỉ đợi đến khi không còn exception, kết quả có thể là dương tính giả.
+Before restarting a test database, write down **exact PASS conditions**. Waiting solely until exceptions stop can produce false positives.
 
-Ví dụ hợp đồng phục hồi:
+Example recovery contract:
 
-- **R1 — Trước sự cố:** cùng đường JDBC có thể đọc bản ghi fixture và ghi một thao tác thử đã commit.
-- **R2 — Khi DB không khả dụng:** request thất bại có giới hạn thời gian; không treo vô thời hạn hoặc giữ toàn bộ thread của pool.
-- **R3 — DB lên lại:** ứng dụng **không cần restart** vẫn mượn được connection sử dụng được từ cùng `DataSource`.
-- **R4 — Đọc:** truy vấn vào bảng nghiệp vụ trả đúng dữ liệu được commit **trước restart** (nếu DB dùng lưu trữ bền vững).
-- **R5 — Ghi:** một transaction **mới**, có khóa thao tác duy nhất, được commit và quan sát lại từ một connection khác.
-- **R6 — Tài nguyên:** pool dần loại kết nối cũ bị hỏng; không còn dấu hiệu tăng không giới hạn số connection pending/active hoặc số thread JDBC bị kẹt.
-- **R7 — Ổn định:** nhiều truy vấn liên tiếp trong một khoảng quan sát đều thành công, không chỉ một lần ngay khi DB vừa mở.
-- **R8 — Bất định:** các thao tác ghi bị gián đoạn trong lúc restart **không bị retry mù** và có cách kiểm tra trạng thái bằng idempotency key.
+- **R1 — Pre-fault:** the exact same JDBC path reads a fixture record and commits a test write.
+- **R2 — While DB is unavailable:** requests fail within bounded time; threads and the pool do not hang indefinitely.
+- **R3 — DB comes back:** **without restarting the app**, the service obtains usable connections from the **same `DataSource`**.
+- **R4 — Read:** queries against business tables return exact data committed **prior to restart** (on persistent storage).
+- **R5 — Write:** a **new** transaction with a unique operation key commits and is observed from a separate connection.
+- **R6 — Resources:** the pool gradually discards broken old connections; pending/active counts and blocked JDBC threads do not grow unbounded.
+- **R7 — Stability:** consecutive queries across an observation window succeed consistently, not just once right as the DB opens.
+- **R8 — Uncertainty:** writes interrupted during restart **are not blindly retried** and have state lookup via idempotency keys.
 
-Có thể định nghĩa một khoảng chờ phục hồi tối đa cho môi trường test, ví dụ **60 giây**, rồi đo thực tế thay vì mặc định cứ đúng 60 giây là đạt. Giá trị này là ngưỡng minh họa: DBMS có recovery log hoặc migration dài có thể cần cấu hình khác.
+You can set a maximum recovery budget for the test environment—for example, **60 seconds**—and measure actual time rather than assuming 60 seconds guarantees pass. That number is illustrative: DBMSs with long WAL replay or migrations need tailored budgets.
 
-### RTO và RPO liên quan nhưng khác nhau
+### RTO and RPO Are Related Yet Distinct
 
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để dịch vụ trở lại khả năng đáp ứng nghiệp vụ chấp nhận được.
-- **RPO (Recovery Point Objective):** lượng dữ liệu có thể mất tối đa theo chính sách khôi phục.
+- **RTO (Recovery Time Objective):** target duration for the service to regain acceptable business responsiveness.
+- **RPO (Recovery Point Objective):** maximum data loss tolerated under recovery policy.
 
-Một **restart thông thường trên lưu trữ bền vững** kỳ vọng dữ liệu đã commit vẫn còn; mất dữ liệu đã commit không phải kết quả chấp nhận được cho test này. Nhưng nếu bài kiểm thử cố ý xóa volume, khôi phục backup hoặc chuyển sang replica có độ trễ, nó đã trở thành một bài toán **disaster recovery/failover** với giả định RPO khác, không chỉ là restart database.
+A **normal restart on durable storage** expects committed data to survive; losing committed records is unacceptable for this test. If a test wipes volumes, restores backups, or fails over to an asynchronous replica, it becomes a **disaster recovery/failover** exercise with different RPO assumptions, not a plain DB restart.
 
-## 4. Thiết kế phép thử theo ba giai đoạn
+## 4. Designing a Three-Phase Test
 
-Một kịch bản diễn tập rõ ràng:
+A clear game-day or test sequence:
 
-| Giai đoạn | Hoạt động | Dữ liệu quan sát |
+| Phase | Activity | Observed data |
 | --- | --- | --- |
-| **Baseline** | Khởi động app và DB test, tạo fixture đã commit, đọc/ghi thành công | ID bản ghi, marker, pool metric, latency |
-| **Fault window** | Restart có kiểm soát DB, đồng thời phát request đọc và một số thao tác có chủ đích | SQLException, thời gian timeout, trạng thái thread/pool |
-| **Recovery** | DB báo sẵn sàng, service vẫn chạy, retry đọc **có giới hạn**, thực hiện giao dịch ghi mới | Đọc đúng marker cũ, ghi mới được commit, ổn định qua nhiều lần |
-| **Cleanup/Report** | Dừng fault injection, dọn fixture, thu log/metric và phân loại kết quả | Mốc thời gian, PASS/FAIL, tài nguyên rò rỉ |
+| **Baseline** | Start app and test DB, seed committed fixture, run successful read/write | Record IDs, markers, pool metrics, latency |
+| **Fault window** | Controlled DB restart while issuing read probes and deliberate operations | `SQLException`, timeout durations, thread/pool state |
+| **Recovery** | DB reports ready while service stays up; **bounded** read retries and new write transaction | Old marker intact, new write committed, sustained stability |
+| **Cleanup/Report** | Stop fault injection, clean fixtures, collect logs/metrics, classify results | Timeline milestones, PASS/FAIL, resource leaks |
 
 ~~~mermaid
 sequenceDiagram
@@ -105,25 +105,25 @@ sequenceDiagram
     A->>DB: SELECT / INSERT / COMMIT
     DB-->>A: Success
     T->>DB: Restart DB (test only)
-    T->>A: Thử đường JDBC khi outage
-    A--xDB: Connection lỗi / timeout
-    Note over A: Xử lý lỗi, đóng connection hỏng
-    T->>DB: Đợi database ready
-    T->>A: Recovery probe bằng DataSource hiện có
+    T->>A: Probe JDBC path during outage
+    A--xDB: Connection error / timeout
+    Note over A: Handle error, close broken connection
+    T->>DB: Wait for database ready
+    T->>A: Recovery probe using existing DataSource
     A->>DB: Borrow/validate/new SELECT
-    DB-->>A: Marker đã commit
-    A->>DB: INSERT token mới + COMMIT
+    DB-->>A: Previously committed marker
+    A->>DB: INSERT new token + COMMIT
     DB-->>A: Success
-    T->>A: Quan sát lại từ connection độc lập
-    A->>DB: SELECT theo token
-    DB-->>A: Bản ghi đã commit
+    T->>A: Verify from independent connection
+    A->>DB: SELECT by token
+    DB-->>A: Committed record
 ~~~
 
-**Không khởi động lại Java service cùng lúc với DB** nếu mục tiêu là kiểm chứng khả năng tự hồi phục của connection pool đang chạy. Khi cả hai cùng restart, ứng dụng chỉ chứng minh được nó *khởi động sạch*, không chứng minh xử lý được các connection stale trong một tiến trình sống lâu.
+**Never restart the Java service alongside the DB** if the goal is verifying a running connection pool's self-healing. Restarting both proves only *clean startup*, not recovery from stale connections in a long-lived process.
 
-## 5. Chuẩn bị schema và fixture có thể đối soát
+## 5. Preparing Verifiable Schemas and Fixtures
 
-Ví dụ một schema test tối giản, tương đối phổ biến giữa các DBMS:
+Minimal test schema largely portable across DBMSs:
 
 ~~~sql
 CREATE TABLE jdbc_recovery_marker (
@@ -137,17 +137,17 @@ CREATE TABLE jdbc_recovery_operation (
 );
 ~~~
 
-Các nguyên tắc sử dụng:
+Usage rules:
 
-1. **Tạo bảng qua migration hoặc test setup trước kịch bản**; không chạy `DROP TABLE`/`CREATE TABLE` trong lúc đo restart.
-2. Dùng **database hoặc schema test có phân quyền**; không dùng bảng production.
-3. Dùng `marker_id` và `operation_key` duy nhất cho từng lần diễn tập để tránh test khác tác động nhầm.
-4. Seed marker bằng `PreparedStatement` và **commit thành công trước restart**.
-5. Dữ liệu lưu trên volume bền vững, không phải container filesystem tạm bị xóa cùng lúc DB restart.
-6. Sau restart, không chỉ kiểm tra server đáp ứng mà còn kiểm tra **marker cũ còn nguyên**.
-7. Xóa fixture sau test bằng transaction rõ ràng; nếu có lỗi ghi giữa restart, **đối soát trước khi cleanup**.
+1. **Create tables via migrations or test setup beforehand**; never run `DROP TABLE`/`CREATE TABLE` mid-restart measurement.
+2. Use a **dedicated, permissioned test database or schema**; never touch production tables.
+3. Use unique `marker_id` and `operation_key` per run to isolate concurrent or repeated tests.
+4. Seed markers with `PreparedStatement` and **commit before restart**.
+5. Store data on durable volumes, not ephemeral container storage wiped on DB restart.
+6. After restart, verify not only server responsiveness but also that **the pre-restart marker remains intact**.
+7. Clean fixtures after the test in an explicit transaction; if writes failed mid-restart, **reconcile before cleanup**.
 
-Ví dụ seed có bind tham số:
+Parameterized seed snippet:
 
 ~~~java
 String sql = "INSERT INTO jdbc_recovery_marker "
@@ -158,22 +158,22 @@ try (Connection c = dataSource.getConnection();
     ps.setLong(1, markerId);
     ps.setString(2, "baseline-v1");
     if (ps.executeUpdate() != 1) {
-        throw new SQLException("Không tạo được recovery marker");
+        throw new SQLException("Failed to insert recovery marker");
     }
 }
 ~~~
 
-Đoạn seed dùng giả định `DataSource` cấp connection ở `autoCommit=true` và statement kết thúc bình thường. Trong hạ tầng test có transaction manager hoặc pool đặt auto-commit khác, **phải commit tường minh** trước khi bắt đầu fault injection. Không dùng trạng thái “seed đã gọi hàm” thay cho xác nhận đã commit.
+This snippet assumes `DataSource` provides connections with `autoCommit=true` and normal statement completion. In test setups with transaction managers or `autoCommit=false` pools, **commit explicitly** before injecting faults. Never treat “seed method returned” as proof of commit.
 
-### Vì sao cần operation key duy nhất?
+### Why Is a Unique Operation Key Necessary?
 
-Một request ghi có thể đến DB ngay trước khi mất mạng, nhưng client không nhận được phản hồi. Nếu client chạy lại `INSERT` bằng **khóa mới**, nó có thể tạo tác động trùng. Dùng `operation_key` làm **idempotency key**, và đối chiếu payload sau khi kết nối mới hoạt động, sẽ giúp xác định liệu thao tác trước đó đã lưu hay chưa.
+A write request may reach the DB right before disconnect, yet the client loses the response. Re-issuing `INSERT` under a **new key** risks duplicate effects. Using `operation_key` as an **idempotency key** and checking payload state after connectivity returns tells you whether the prior write persisted.
 
-Khóa duy nhất trong database là một phần của cơ chế idempotency; ứng dụng vẫn phải có chính sách khi cùng khóa nhưng payload khác nhau, hoặc khi outcome chưa thể xác minh.
+A unique constraint is one building block of idempotency; the application also needs rules for matching keys with differing payloads or outcomes still in flight.
 
-## 6. Ví dụ Java: recovery probe đọc qua cùng DataSource
+## 6. Java Example: Recovery Probe Reading Through the Same DataSource
 
-Đoạn mã sau dùng Java 8+ và **API JDBC chuẩn**. Nó **không restart DB bằng JDBC**; phần restart do test orchestrator (container, CI hoặc công cụ vận hành được cấp quyền) thực hiện ở mục sau.
+This snippet uses Java 8+ and **standard JDBC APIs**. It **does not restart the DB via JDBC**; an external test orchestrator (container, CI, or authorized tooling) performs the restart in section 13.
 
 ~~~java
 import java.sql.Connection;
@@ -196,13 +196,13 @@ public final class JdbcRecoveryProbe {
                    + "FROM jdbc_recovery_marker "
                    + "WHERE marker_id = ?";
 
-        // Dùng CHÍNH DataSource đang được ứng dụng sử dụng.
+        // Use the EXACT SAME DataSource used by the application.
         try (Connection c = dataSource.getConnection()) {
-            // isValid() là phép kiểm tra bổ sung, không thay
-            // cho việc thực thi truy vấn nghiệp vụ.
+            // isValid() is an extra check, not a substitute
+            // for executing a real business query.
             if (!c.isValid(2)) {
                 throw new SQLException(
-                        "Connection không hợp lệ sau khi mượn");
+                        "Connection invalid after borrow");
             }
 
             try (PreparedStatement ps = c.prepareStatement(sql)) {
@@ -212,18 +212,18 @@ public final class JdbcRecoveryProbe {
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
                         throw new SQLException(
-                                "Thiếu marker đã commit trước restart");
+                                "Missing marker committed before restart");
                     }
 
                     String marker = rs.getString(1);
                     if (marker == null) {
                         throw new SQLException(
-                                "Marker không được phép NULL");
+                                "Marker must not be NULL");
                     }
 
                     if (rs.next()) {
                         throw new SQLException(
-                                "Trùng marker_id bất thường");
+                                "Unexpected duplicate marker_id");
                     }
                     return marker;
                 }
@@ -244,7 +244,7 @@ public final class JdbcRecoveryProbe {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return null; // Chưa tìm thấy thao tác.
+                    return null; // Operation not found yet.
                 }
                 return rs.getString(1);
             }
@@ -253,22 +253,22 @@ public final class JdbcRecoveryProbe {
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- `dataSource` được **tiêm từ ứng dụng đang chạy**, không tạo một pool mới trong mỗi lần probe. Nếu tạo pool mới, test có thể pass mà không kiểm tra pool cũ có loại stale connection hay không.
-- `Connection.isValid(2)` yêu cầu driver kiểm tra connection với timeout tính bằng **giây**, nếu được hỗ trợ. Kết quả `true` vẫn **không chứng minh** bảng/permission/transaction hoạt động; vì vậy tiếp tục thực thi `SELECT` thật.
-- `ps.setQueryTimeout(5)` dùng **giây** và phụ thuộc khả năng hỗ trợ của driver. Nó không giới hạn thời gian `dataSource.getConnection()` chờ pool.
-- `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` kể cả khi `SQLException` xảy ra. Với pool, `Connection.close()` thường trả logical connection về pool; pool/driver phải chịu trách nhiệm loại bỏ connection vật lý đã hỏng.
-- Nếu `marker_id` không tồn tại, probe **thất bại** thay vì trả “ready” giả.
-- Không log nguyên giá trị marker, SQL parameter hoặc thông tin kết nối nếu chúng có thể chứa dữ liệu nhạy cảm.
+- `dataSource` is **injected from the running application**, never instantiated per probe. Creating a fresh pool would pass without verifying whether the live pool evicts stale connections.
+- `Connection.isValid(2)` asks the driver to validate the connection within a timeout in **seconds**, where supported. Returning `true` still **does not prove** tables, permissions, or transactions work—hence the real `SELECT` follows.
+- `ps.setQueryTimeout(5)` takes **seconds** and depends on driver support. It does not bound how long `dataSource.getConnection()` waits in the pool.
+- `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` even when `SQLException` occurs. With pools, `Connection.close()` usually returns the logical connection; the pool/driver must evict broken physical connections.
+- If `marker_id` is missing, the probe **fails** instead of reporting false readiness.
+- Never log raw marker values, SQL parameters, or connection strings if they could contain sensitive data.
 
-**Quan trọng về độ trễ:** Khi driver đang kẹt ở network I/O, thời gian thực tế để phát hiện lỗi còn phụ thuộc connect/socket/network timeout của driver và cơ chế pool. `isValid(2)` hoặc `setQueryTimeout(5)` không bảo đảm toàn bộ lời gọi trả về trong 2 hoặc 5 giây trong mọi hoàn cảnh.
+**Latency note:** when a driver blocks in network I/O, actual failure detection time depends on driver connect/socket/network timeouts and pool behavior. `isValid(2)` and `setQueryTimeout(5)` do not guarantee every call returns within 2 or 5 seconds under all faults.
 
-## 7. Giao dịch ghi sau restart: xác minh từ connection độc lập
+## 7. Post-Restart Write Transactions: Verifying from an Independent Connection
 
-Một phép đọc thành công là điều kiện cần, nhưng chưa đủ nếu nghiệp vụ của ứng dụng còn **ghi dữ liệu**. Cần kiểm tra một transaction **mới bắt đầu sau khi DB đã hồi phục**, rồi đọc kết quả đã commit từ connection khác.
+A successful read is necessary yet insufficient when the application **writes data**. Verify a **fresh transaction started after DB recovery**, then read committed results from a separate connection.
 
-Ví dụ trong cùng lớp `JdbcRecoveryProbe`, hoặc một helper test riêng:
+Add inside `JdbcRecoveryProbe` or a dedicated test helper:
 
 ~~~java
 public void insertCommittedOperation(
@@ -290,7 +290,7 @@ public void insertCommittedOperation(
 
                 if (ps.executeUpdate() != 1) {
                     throw new SQLException(
-                            "INSERT không tác động đúng một dòng");
+                            "INSERT did not affect exactly one row");
                 }
             }
 
@@ -298,8 +298,8 @@ public void insertCommittedOperation(
             c.commit();
 
         } catch (SQLException | RuntimeException failure) {
-            // Rollback best effort khi còn connection; không suy
-            // rằng rollback làm kết quả commit đã thử trở nên chắc chắn.
+            // Best-effort rollback while connection remains open; never assume
+            // rollback makes an attempted commit outcome certain.
             try {
                 if (!c.isClosed()) {
                     c.rollback();
@@ -309,8 +309,8 @@ public void insertCommittedOperation(
             }
 
             if (commitAttempted) {
-                // Đánh dấu outcome có thể chưa xác định ở
-                // tầng điều phối test/nghiệp vụ, KHÔNG retry mù.
+                // Flag outcome as potentially indeterminate in test/business
+                // orchestrator; DO NOT retry blindly.
             }
             throw failure;
         }
@@ -318,34 +318,34 @@ public void insertCommittedOperation(
 }
 ~~~
 
-**Cách sử dụng và xác minh:**
+**Usage and verification:**
 
 ~~~java
-String token = "recovery-run-20261117-01"; // Duy nhất mỗi test run.
+String token = "recovery-run-20261117-01"; // Unique per test run.
 String payload = "post-restart-write";
 
 probe.insertCommittedOperation(token, payload);
 
-// findOperation mở một connection độc lập sau commit.
+// findOperation opens an independent connection after commit.
 String stored = probe.findOperation(token);
 
 if (!payload.equals(stored)) {
     throw new AssertionError(
-            "Dữ liệu ghi sau restart không được commit đúng");
+            "Post-restart write was not committed properly");
 }
 ~~~
 
-Khối `insertCommittedOperation` được đặt **bên trong lớp `JdbcRecoveryProbe`** ở mục 6, trước dấu `}` cuối. Các giá trị ví dụ phải được thay bằng token duy nhất cho mỗi lần chạy. Nếu bản ghi đã tồn tại vì một test trước, không bỏ qua lỗi duplicate để tuyên bố “write mới thành công”.
+`insertCommittedOperation` belongs **inside `JdbcRecoveryProbe`** from section 6, before the closing brace. Replace the example token with a unique value per run. If the record already exists from an earlier run, never ignore duplicate errors and claim “new write succeeded”.
 
-**Vì sao cần observer mới?** Writer có thể tự đọc thấy thay đổi chưa commit. Test cần chứng minh database đã lưu thay đổi khi transaction writer kết thúc và một session khác có thể nhìn thấy nó.
+**Why use a fresh observer?** The writer session can read its own uncommitted changes. Tests must prove the database durably persisted changes upon writer commit so a separate session sees them.
 
-### Không đồng nhất lỗi ghi với rollback chắc chắn
+### Never Equate Write Errors with Guaranteed Rollback
 
-Khi `commit()` ném `SQLException` vì mất phản hồi, database có thể đã commit nhưng client không nhận được xác nhận. Gọi `rollback()` trong `catch` chỉ là **best effort**, không biến kết quả thành “chưa commit”. Trước khi retry, cần đối soát `operation_key` trên một connection lành mạnh và áp dụng chính sách idempotency. Một lần `SELECT` không thấy bản ghi trong khi transaction cũ vẫn có thể đang hoàn tất cũng **chưa đủ** để kết luận an toàn cho mọi kiến trúc; cần biết quá trình recovery/failover đã ổn định và quy tắc nghiệp vụ cụ thể.
+When `commit()` throws `SQLException` from a lost response, the database may have committed without acknowledging. Calling `rollback()` in `catch` is **best effort**, not proof of non-commit. Before retrying, look up `operation_key` over a healthy connection and apply idempotency rules. Even one `SELECT` not finding the row while a prior transaction might still be finishing is **not universally safe** across every architecture; wait for recovery/failover to settle and follow domain rules.
 
-## 8. Poll có giới hạn: chờ đúng điều kiện, không chờ vô hạn
+## 8. Bounded Polling: Wait for the Right Condition, Never Forever
 
-Sau khi DB process chạy lại, service có thể cần thời gian để pool loại connection cũ và tạo kết nối mới. Một recovery test nên thử lại **phép đọc an toàn** trong một khoảng thời gian hữu hạn.
+After the DB restarts, the service may need time for its pool to evict stale connections and open fresh ones. Recovery tests should retry a **safe read** within a finite deadline.
 
 ~~~java
 import java.sql.SQLException;
@@ -363,7 +363,7 @@ public final class RecoveryAwait {
 
         if (timeoutSeconds <= 0) {
             throw new IllegalArgumentException(
-                    "timeoutSeconds phải dương");
+                    "timeoutSeconds must be positive");
         }
 
         long deadline = System.nanoTime()
@@ -378,58 +378,58 @@ public final class RecoveryAwait {
 
                 if (!expected.equals(actual)) {
                     throw new AssertionError(
-                            "Marker đã commit bị thay đổi sau restart");
+                            "Committed marker changed after restart");
                 }
                 return;
 
             } catch (SQLException transientFailure) {
                 lastFailure = transientFailure;
-                // Chỉ thao tác SELECT thuần được thử lại.
-                // Không suy quy tắc này sang INSERT/UPDATE.
+                // Retry ONLY pure SELECT operations.
+                // Never extrapolate this rule to INSERT/UPDATE.
             }
 
             Thread.sleep(250L);
         }
 
         throw new AssertionError(
-                "Không phục hồi đọc JDBC trong thời hạn",
+                "JDBC read did not recover within deadline",
                 lastFailure);
     }
 }
 ~~~
 
-Ví dụ này biểu diễn cơ chế polling **theo trạng thái**, thay vì `Thread.sleep(30000)` rồi mặc định DB đã sẵn sàng.
+This example illustrates **condition-based polling**, rather than calling `Thread.sleep(30000)` and assuming the DB is ready.
 
-**Những giới hạn cần nêu rõ:**
+**Explicit limitations:**
 
-1. `timeoutSeconds` là **ngân sách vòng polling**, nhưng một lần `getConnection()` hay network read có thể vẫn chặn lâu hơn. Vì vậy phải cấu hình **pool acquisition timeout**, driver connect/socket/network timeout và query timeout tương ứng.
-2. Không bắt `AssertionError` về marker bị thay đổi rồi tiếp tục retry. Đây là sai lệch dữ liệu, phải fail ngay.
-3. Không bắt mọi `RuntimeException` rồi xem như DB chưa sẵn sàng. Lỗi lập trình/validation không phải lỗi recovery tạm thời.
-4. Một lần thành công chứng minh đường đọc đã hoạt động **tại thời điểm đó**, chưa chứng minh độ ổn định. Có thể thêm các vòng đo thành công liên tiếp, theo dõi tỷ lệ lỗi và pool metric.
-5. `Thread.sleep` ở đây chỉ là **backoff**, không phải điều kiện đúng sai. Dùng `System.nanoTime` cho deadline đơn điệu, không dùng đồng hồ hệ thống có thể bị chỉnh giờ.
-6. Không dùng đoạn này để tự retry một thao tác thanh toán hay thay đổi dữ liệu chưa có idempotency.
+1. `timeoutSeconds` caps the **polling loop budget**, yet a single `getConnection()` or network read can block longer. Configure **pool acquisition timeout**, driver connect/socket/network timeouts, and query timeouts accordingly.
+2. Never catch an `AssertionError` for a mutated marker and retry—that signals data corruption and must fail immediately.
+3. Never catch every `RuntimeException` as “DB not ready yet”. Programming or validation bugs are not transient recovery errors.
+4. One successful read proves the read path worked **at that instant**, not sustained stability. Add consecutive verification rounds while tracking error rates and pool gauges.
+5. `Thread.sleep` here is solely **backoff**, not a correctness condition. Use `System.nanoTime` for monotonic deadlines rather than wall-clock time that can jump.
+6. Never adapt this snippet to auto-retry payments or non-idempotent writes.
 
-### Có nên retry mọi SQLException?
+### Should You Retry Every SQLException?
 
-Không. Demo trên retry `SELECT` trong một **kịch bản test đang biết DB sẽ restart**. Trong ứng dụng production, phải phân loại lỗi thận trọng:
+No. The demo above retries a `SELECT` inside a **controlled test expecting a DB restart**. In production apps, classify failures conservatively:
 
-- Có thể thử lại thao tác đọc **idempotent** khi lỗi kết nối tạm thời và còn ngân sách deadline.
-- Không tự động thử lại vô hạn khi schema sai, thiếu quyền, dữ liệu không hợp lệ hay constraint violation.
-- Không coi mọi lỗi SQLState nhóm `08` là bảo đảm rằng việc ghi trước đó chưa được áp dụng.
-- Với `SQLTransientConnectionException`, `SQLNonTransientConnectionException` hoặc `SQLRecoverableException`, hiểu đó là tín hiệu phân loại từ driver, không phải lời bảo đảm giao dịch an toàn để replay.
-- `SQLTimeoutException` có thể liên quan query timeout hoặc các loại timeout khác tùy driver; cần đối chiếu ngữ cảnh và mã lỗi.
-- Dùng retry có giới hạn, exponential backoff có jitter khi cần tránh nhiều instance cùng retry một thời điểm.
+- Retry **idempotent** reads on transient connection failures within remaining deadlines.
+- Never auto-retry endlessly on bad schemas, missing permissions, invalid inputs, or constraint violations.
+- Never treat SQLState class `08` as proof a preceding write was not applied.
+- Treat `SQLTransientConnectionException`, `SQLNonTransientConnectionException`, and `SQLRecoverableException` as driver classification hints, not guarantees that replaying transactions is safe.
+- `SQLTimeoutException` can reflect query or other timeouts per driver; check phase and error codes.
+- Use bounded retries with exponential backoff and jitter to avoid synchronized retry bursts across instances.
 
-## 9. Kết nối cũ, connection pool và connection validation
+## 9. Stale Connections, Connection Pools, and Validation
 
-Mục tiêu quan trọng của bài test là chứng minh pool **loại bỏ session cũ bị hỏng và phục hồi khả năng cho mượn connection**.
+A central test goal is proving the pool **discards broken old sessions and restores healthy borrowing**.
 
-### 9.1. Connection đang mượn trước restart
+### 9.1. Connections Borrowed Before Restart
 
-Một request có thể đang giữ `Connection` khi DB restart. Đừng thiết kế application theo kiểu:
+A request may hold a `Connection` across a DB restart. Never design applications like:
 
 ~~~java
-// Không nên giữ connection này như một session bất tử.
+// Do NOT treat this connection as an immortal session.
 Connection cachedConnection = dataSource.getConnection();
 
 // ... DB restart ...
@@ -437,86 +437,86 @@ Connection cachedConnection = dataSource.getConnection();
 cachedConnection.prepareStatement("SELECT ...");
 ~~~
 
-Connection vật lý có thể đã bị đóng ở server hoặc network. Sau lỗi liên quan mất kết nối, hãy đóng/discard connection qua vòng đời thích hợp và để pool cấp một connection **mới, đã được kiểm chứng**. Không chia sẻ một `Connection` như singleton toàn service.
+The physical connection may have been dropped on the server or network. After connection-loss errors, close/discard the connection cleanly and let the pool issue a **fresh, validated** handle. Never store one `Connection` as a service-wide singleton.
 
-### 9.2. Idle connection bị stale
+### 9.2. Stale Idle Connections
 
-Pool có thể giữ nhiều connection idle từ trước restart. Một số pool kiểm tra khi mượn và bỏ kết nối chết, một số phụ thuộc vào validation/driver signal. Sau database restart, **lần mượn đầu tiên** có thể thất bại hoặc bị chậm trước khi pool loại hết stale connections.
+A pool may hold idle connections opened prior to restart. Some pools validate on borrow and discard dead sockets, while others rely on background validation or driver signals. Right after restart, the **first few borrows** may fail or stall while the pool purges stale connections.
 
-Phép thử nên quan sát:
+Observe during testing:
 
-- Sau restart, một số request đầu có gặp lỗi kết nối không?
-- Pool có tiếp tục phân phối cùng physical connection đã hỏng không?
-- Mất bao lâu để tỉ lệ lỗi đọc/ghi trở về mức chấp nhận được?
-- Số connection đang mượn, idle, pending có ổn định không?
-- Có connection leak vì code bỏ qua `close()` sau exception không?
-- Pool có tiếp tục mở kết nối mới quá nhanh khiến DB vừa lên lại bị quá tải không?
+- Do the first post-restart requests hit connection errors?
+- Does the pool keep handing out the same broken physical connection?
+- How long until read/write error rates return to acceptable levels?
+- Do active, idle, and pending counts stabilize?
+- Are connections leaking because code skips `close()` after exceptions?
+- Does the pool open replacements so aggressively that it overloads the newly started DB?
 
-### 9.3. `isClosed`, `isValid` và câu SQL thật
+### 9.3. `isClosed`, `isValid`, and Real SQL
 
-| Công cụ | Có ích cho | Không đủ để kết luận |
+| Tool | Useful for | Insufficient to prove |
 | --- | --- | --- |
-| `Connection.isClosed()` | Trạng thái đóng mà JDBC object biết | Session server thực sự còn khỏe |
-| `Connection.isValid(seconds)` | Kiểm tra validity theo driver trong thời gian chỉ định | Schema, quyền, dữ liệu nghiệp vụ, transaction commit |
-| `SELECT 1` hoặc validation query | Smoke test SQL đơn giản nếu dialect hỗ trợ | Bảng nghiệp vụ và quyền cụ thể |
-| Query vào marker fixture | Kiểm chứng đường đọc thực, dữ liệu trước restart | Đường ghi/commit và nghiệp vụ khác |
-| `INSERT` + `COMMIT` + observer khác | Kiểm chứng đường ghi và commit | Mọi transaction hoặc nghiệp vụ phức tạp |
-| Metrics của pool/driver | Phát hiện tái tạo connection, lỗi và backlog | Tính đúng đắn dữ liệu nếu không có assertion |
+| `Connection.isClosed()` | Local close state known to the JDBC handle | Server-side session is still alive |
+| `Connection.isValid(seconds)` | Driver-level validity check within timeout | Tables, permissions, business data, transaction commits |
+| `SELECT 1` or validation query | Simple SQL smoke check if dialect supports it | Business tables and specific privileges |
+| Marker fixture query | Real read path and pre-restart data survival | Write/commit paths and other workflows |
+| `INSERT` + `COMMIT` + separate observer | Real write and commit path | All complex transactions or business paths |
+| Pool/driver metrics | Connection churn, errors, backlogs | Data correctness without assertions |
 
-**Không dùng `isClosed()==false` làm bằng chứng DB session còn hoạt động.** Một lỗi mạng có thể chưa được phát hiện cho tới khi thực hiện I/O tiếp theo.
+**Never treat `isClosed()==false` as proof the DB session is alive.** A dropped socket often goes unnoticed until the next network I/O call.
 
-### 9.4. Cấu hình pool cần được kiểm thử, không phỏng đoán
+### 9.4. Pool Settings Must Be Tested, Not Guessed
 
-Một số tham số thường liên quan:
+Relevant setting groups:
 
-| Nhóm cấu hình | Ý nghĩa | Ghi chú |
+| Setting group | Meaning | Notes |
 | --- | --- | --- |
-| Acquisition timeout | Không chờ mượn connection vô hạn | Tên thuộc tính theo HikariCP/DBCP/pool khác |
-| Connection validation | Kiểm tra trước hoặc trong khi mượn connection | Dùng `isValid` hoặc query kiểm tra theo pool |
-| Max pool size | Giới hạn kết nối đồng thời tới DB | Pool quá lớn gây tải nặng khi reconnect |
-| Max lifetime / idle timeout | Chu kỳ thay thế connection | Không bảo đảm riêng lẻ phát hiện sự cố restart tức thì |
-| Connect/login timeout | Hạn chế chờ thiết lập session mới | Cấu hình JDBC driver và `DataSource` |
-| Socket/network timeout | Hạn chế các thao tác chờ network I/O | Hành vi theo driver; `setNetworkTimeout` là cơ chế JDBC ở cấp connection |
-| Keepalive / health checks | Phát hiện idle connection bị hỏng trước khi dùng | Chi phí ping và hỗ trợ tùy pool/driver |
+| Acquisition timeout | Cap wait time when borrowing a connection | Property name varies across HikariCP/DBCP/other pools |
+| Connection validation | Check health before or during borrow | Uses `isValid` or test query per pool |
+| Max pool size | Cap concurrent DB connections | Overly large pools cause heavy reconnect storms |
+| Max lifetime / idle timeout | Connection rotation schedule | Alone does not guarantee instant restart detection |
+| Connect/login timeout | Cap establishing a new session | Configured on driver and `DataSource` |
+| Socket/network timeout | Cap blocking network I/O | Driver-dependent; `setNetworkTimeout` operates at JDBC connection level |
+| Keepalive / health checks | Detect broken idle connections proactively | Ping cost and support vary by pool/driver |
 
-Không có một bộ tên property hoặc giá trị mặc định áp dụng được cho mọi pool. Hãy dùng **tài liệu phiên bản pool/driver đang triển khai** và kiểm thử thực tế thay vì sao chép nguyên cấu hình trên Internet.
+No single set of property names or defaults works for every pool. Consult **exact documentation for your deployed pool and driver versions** and verify under test rather than copying settings blindly.
 
-## 10. Readiness, liveness và hành vi khi DB chưa sẵn sàng
+## 10. Readiness, Liveness, and Behavior While the DB Is Down
 
-Giám sát vận hành cần phân biệt sức khỏe của **tiến trình Java** với khả năng **phục vụ request có DB**.
+Operational monitoring separates the health of the **Java process** from its ability to **serve DB-backed requests**.
 
-| Kiểm tra | Ý nghĩa | Có nên phụ thuộc DB? |
+| Check | Meaning | Should it depend on the DB? |
 | --- | --- | --- |
-| **Liveness** | Tiến trình Java còn sống và có thể tiếp tục hoạt động | Thường **không**; DB outage không nên gây restart-loop app |
-| **Readiness** | Instance hiện có thể nhận loại request được giao | Có thể kiểm tra DB nếu API thực sự phụ thuộc DB |
-| **Startup probe** | Ứng dụng đã hoàn tất bước khởi động cần thiết | Tùy yêu cầu khởi động/migration |
-| **Synthetic business probe** | Đọc/ghi qua đường nghiệp vụ thực | Nên chạy có giới hạn ở môi trường phù hợp, không phải mỗi lần liveness |
+| **Liveness** | Is the Java process alive and healthy enough to keep running? | Usually **no**; DB outages should not trigger app restart loops |
+| **Readiness** | Can this instance currently accept assigned traffic? | May check DB if the service's APIs truly require DB |
+| **Startup probe** | Has the app completed required startup steps? | Depends on startup/migration needs |
+| **Synthetic business probe** | End-to-end read/write along real business path | Run bounded in suitable environments, not on every liveness check |
 
-Nếu liveness thất bại mỗi khi database tạm dừng, nền tảng orchestration có thể liên tục restart service trong lúc DB đang khởi động, làm tăng tải reconnect và khiến việc phục hồi khó hơn.
+If liveness fails whenever the database pauses briefly, orchestrators repeatedly restart app pods while the DB recovers, triggering heavy reconnect storms and slowing recovery.
 
-Ngược lại, readiness có thể báo **not ready** trong giai đoạn DB không khả dụng, để ngừng đưa request phụ thuộc DB tới instance. Nhưng một probe SQL liên tục cũng tạo tải: cần timeout ngắn, cadence phù hợp, tài khoản ít quyền và giới hạn số phép thử khi có nhiều instance.
+Readiness can report **not ready** during DB outages to halt incoming DB-dependent traffic. Still, continuous SQL probes add load: keep timeouts short, cadence moderate, accounts least-privileged, and fleet-wide volume bounded.
 
-### Phân biệt “DB đã start” và “app phục hồi”
+### Distinguishing “DB Started” from “App Recovered”
 
-Một container có thể chuyển trạng thái `running` trước khi DBMS:
+A container may report `running` before the DBMS has:
 
-- Hoàn tất crash recovery hoặc replay log.
-- Mở endpoint nhận SQL.
-- Áp dụng cấu hình quyền, schema hoặc migration.
-- Sẵn sàng phục vụ nhiều connection đồng thời.
-- Hoàn tất failover/leader election nếu hệ thống có HA.
+- Completed crash recovery or WAL replay.
+- Opened SQL endpoints.
+- Applied roles, schemas, or migrations.
+- Become ready for concurrent connections.
+- Finished HA failover or leader election.
 
-Vì vậy đừng đợi process status duy nhất rồi tuyên bố PASS. Hãy **đợi readiness của DB**, sau đó chạy probe **qua cùng DataSource của app** và xác minh truy vấn/commit.
+Never watch process status alone and declare PASS. **Wait for DB readiness**, then probe **through the app's existing `DataSource`** and verify real queries and commits.
 
-## 11. Xử lý transaction đang chạy khi restart
+## 11. Handling In-Flight Transactions During Restart
 
-Đây là phần cần đặc biệt thận trọng. Cùng một “connection lost” có thể dẫn tới nhiều kết quả nghiệp vụ khác nhau, tùy lúc sự cố xảy ra.
+Extra caution is warranted here. The exact same “connection lost” error yields different business outcomes depending on timing.
 
-### 11.1. Restart trước khi COMMIT được gửi
+### 11.1. Restart Before COMMIT Is Sent
 
-Nếu transaction đang ghi DML nhưng chưa gửi commit, database thường hủy phần chưa commit khi session mất, theo cơ chế phục hồi của DBMS hỗ trợ transaction. Tuy nhiên ứng dụng vẫn phải xử lý connection hỏng, và nếu có hệ thống ngoài DB đã nhận side effect (email, HTTP, message), rollback JDBC **không hoàn tác** những side effect đó.
+If a transaction ran DML without sending `COMMIT`, transaction-capable DBMSs normally roll back uncommitted work on session loss during crash recovery. Still, the app must discard the broken connection, and if external systems already received side effects (emails, HTTP calls, messages), JDBC rollback **does not undo** them.
 
-### 11.2. Restart giữa COMMIT và phản hồi
+### 11.2. Restart Between COMMIT and Response
 
 ~~~mermaid
 sequenceDiagram
@@ -525,105 +525,104 @@ sequenceDiagram
     A->>DB: UPDATE business record
     DB-->>A: Statement success
     A->>DB: COMMIT
-    Note over DB: Có thể đã durable commit
-    Note over A,DB: DB restart / response bị mất
-    A--xDB: SQLException hoặc timeout
-    Note over A: Outcome không xác định
+    Note over DB: May have durably committed
+    Note over A,DB: DB restarts / response lost
+    A--xDB: SQLException or timeout
+    Note over A: Outcome indeterminate
 ~~~
 
-Khi `Connection.commit()` báo lỗi vì mất kết nối, **không thể kết luận database chưa commit**. Database có thể đã hoàn tất commit rồi nhưng phản hồi bị mất. `rollback()` trên connection đã chết cũng không thể chứng minh rollback thành công.
+When `Connection.commit()` fails due to connection loss, **you cannot conclude the database did not commit**. The server may have finished committing right before the reply dropped. Calling `rollback()` on a dead connection likewise proves nothing.
 
-Nếu ứng dụng retry cùng một thao tác bằng **khóa mới**, có thể xảy ra ghi trùng. Với thanh toán, chuyển tiền hoặc tạo đơn hàng, hậu quả có thể nghiêm trọng.
+Retrying the same action under a **new key** risks duplicate records. For payments, transfers, or order creation, the consequences can be severe.
 
-### 11.3. Thiết kế retry với idempotency key
+### 11.3. Designing Retries with Idempotency Keys
 
-Một hướng phổ biến:
+A common pattern:
 
-1. Caller cấp hoặc server tạo một **operation key ổn định** cho một ý định nghiệp vụ.
-2. Database lưu operation key trong một bảng có **UNIQUE/PRIMARY KEY** cùng kết quả/tác động nghiệp vụ.
-3. Nếu có lỗi mạng sau khi gửi write/commit, **không tự kết luận fail**.
-4. Khi DB và connection mới đã sẵn sàng, tra cứu operation key và xác minh payload/trạng thái.
-5. Nếu key tồn tại với cùng nội dung và trạng thái đã commit, trả lại kết quả hoặc đánh dấu đã hoàn tất.
-6. Nếu key tồn tại nhưng payload khác, báo xung đột; không tự ghi đè.
-7. Nếu chưa thấy key, quyết định replay phải dựa trên quy tắc transaction/failover đã ổn định, idempotency và khả năng thao tác trước còn đang chạy; không xem một lần đọc vắng mặt là bằng chứng phổ quát.
+1. Caller provides or server generates a **stable operation key** representing one business intent.
+2. Database stores the operation key in a table with a **UNIQUE/PRIMARY KEY** alongside business state/results.
+3. On network error after sending writes/commit, **do not assume failure**.
+4. Once DB and fresh connections recover, query the operation key and verify payload/status.
+5. If found with matching payload and committed state, return the existing result or mark complete.
+6. If found with a conflicting payload, raise a conflict error without overwriting.
+7. If absent, decide whether to replay based on settled transaction/failover state, idempotency rules, and whether an earlier attempt might still be executing—never treat one absent read as universal proof across every architecture.
 
-Ở nơi lưu trạng thái, có thể phân biệt `PENDING`, `COMMITTED`, `FAILED` và `UNKNOWN` theo mô hình nghiệp vụ. Cơ chế xác nhận phải được thiết kế phù hợp với hệ thống thật.
+In state stores, distinguish `PENDING`, `COMMITTED`, `FAILED`, and `UNKNOWN` per domain model. Verification mechanics must match your production architecture.
 
-### 11.4. Retry cho READ khác retry cho WRITE
+### 11.4. Read Retries Differ from Write Retries
 
-| Thao tác | Khi mất kết nối | Cách xử lý gợi ý |
+| Operation | On connection loss | Recommended handling |
 | --- | --- | --- |
-| `SELECT` thuần, không side effect | Có thể thử lại bằng connection mới nếu còn deadline | Bounded retry, kiểm tra kết quả, không retry vô hạn |
-| `UPDATE` có khóa idempotency và điều kiện rõ | Có thể cần đối soát trước khi retry | Chỉ retry theo contract nghiệp vụ |
-| `INSERT` tạo bản ghi bằng ID tự tăng | Có nguy cơ tạo hai bản ghi nếu lần đầu đã commit | Dùng operation key/unique constraint |
-| `COMMIT` báo lỗi network | Outcome có thể không xác định | Tra cứu trạng thái khi DB phục hồi |
-| `rollback()` thất bại | Không chắc transaction đã được hoàn tác | Không dùng connection cũ, ghi nhận và đối soát |
-| `SAVEPOINT` trong transaction chết | Không thể coi savepoint là nơi khôi phục session mới | Bắt đầu transaction mới theo logic nghiệp vụ |
+| Pure `SELECT`, no side effects | Safe to retry on fresh connection within deadline | Bounded retry, validate results, never infinite |
+| `UPDATE` with idempotency key and guards | May need reconciliation before retry | Retry strictly per business contract |
+| `INSERT` generating auto-increment IDs | Risk of duplicate rows if first committed | Use operation key / unique constraint |
+| `COMMIT` network error | Outcome may be indeterminate | Query state after DB recovery |
+| `rollback()` fails | Cannot be sure transaction rolled back | Discard old connection, log and reconcile |
+| `SAVEPOINT` in dead transaction | Cannot resume savepoints on a new session | Start a fresh transaction per business logic |
 
-**Không lấy việc SQLState bắt đầu bằng `08` làm giấy phép replay một giao dịch ghi.** Nhóm SQLState 08 thường nói về lỗi kết nối, không chứng minh transaction cuối cùng chưa được commit.
+**Never treat SQLState starting with `08` as permission to replay a write.** Class `08` signals a connection error, not proof the prior transaction failed to commit.
 
-## 12. Timeouts và tránh “retry storm” khi DB vừa lên
+## 12. Timeouts and Preventing “Retry Storms” When the DB Returns
 
-Sau restart, nhiều instance Java có thể cùng phát hiện DB hoạt động trở lại và đồng loạt tạo connection hoặc replay request. Nếu retry không giới hạn, DB vừa phục hồi có thể bị quá tải.
+After restart, multiple Java instances may detect the DB returning at once and stampede to open connections or replay requests. Unbounded retries can overwhelm the recovering DB.
 
-Một chính sách hợp lý cần đồng bộ:
+A cohesive policy aligns:
 
-- **Pool acquisition timeout**: hạn chế chờ connection khi pool đang khôi phục.
-- **Login/connect timeout**: hạn chế thời gian mở session mới.
-- **Statement query timeout**: hạn chế thời gian thực thi SQL, theo khả năng driver.
-- **Connection network/socket timeout**: xử lý network I/O treo, theo JDBC/driver.
-- **Request/job deadline**: giới hạn tổng thời gian nghiệp vụ, không chỉ một câu SQL.
-- **Số lần retry tối đa** và **backoff có jitter**: giảm thundering herd.
-- **Circuit breaker/load shedding** khi cần: từ chối có kiểm soát thay vì để toàn bộ request chiếm thread.
-- **Quy tắc idempotency**: đặc biệt quan trọng với thao tác ghi.
+- **Pool acquisition timeout**: limits waiting on the pool during recovery.
+- **Login/connect timeout**: limits opening new physical sessions.
+- **Statement query timeout**: limits SQL execution per driver support.
+- **Connection network/socket timeout**: prevents hung network I/O per JDBC/driver.
+- **Request/job deadline**: caps end-to-end business duration, not just one SQL call.
+- **Max retry attempts** and **backoff with jitter**: dampens thundering herds.
+- **Circuit breaker/load shedding** where needed: fails fast cleanly instead of exhausting threads.
+- **Idempotency rules**: essential for write paths.
 
-### Ví dụ các ngưỡng chỉ để thảo luận
+### Illustrative Thresholds for Discussion Only
 
-| Giới hạn | Giá trị ví dụ | Thực chất áp dụng |
+| Limit | Example value | Actual enforcement |
 | --- | ---: | --- |
-| Pool acquisition | 2 giây | Tùy connection pool |
-| Connect/login | 5 giây | Tùy driver/`DataSource` |
-| Statement query | 3 giây | `Statement.setQueryTimeout(3)` |
-| Network | 10 giây | `Connection.setNetworkTimeout(executor, 10_000)` khi hỗ trợ |
-| Tổng recovery polling | 60 giây | Test harness theo `System.nanoTime` |
-| Khoảng backoff ban đầu | 250 ms | Policy test/retry; production nên có jitter |
+| Pool acquisition | 2 seconds | Pool-dependent |
+| Connect/login | 5 seconds | Driver/`DataSource`-dependent |
+| Statement query | 3 seconds | `Statement.setQueryTimeout(3)` |
+| Network | 10 seconds | `Connection.setNetworkTimeout(executor, 10_000)` where supported |
+| Total recovery polling | 60 seconds | Test harness via `System.nanoTime` |
+| Initial backoff interval | 250 ms | Test/retry policy; production needs jitter |
 
-Không cộng các số trên thành một deadline chính xác. Một request có thể mượn connection nhiều lần, thực thi nhiều statement hoặc fetch kết quả qua nhiều yêu cầu mạng. Network timeout không phải tổng thời gian request, và `setQueryTimeout` không bảo đảm giới hạn bước `getConnection()`.
+Never sum these numbers into an exact end-to-end deadline. One request may borrow multiple times, run multiple statements, or fetch rows across multiple network round-trips. Network timeout does not cap total request duration, and `setQueryTimeout` does not bound `getConnection()`.
 
-**Cẩn trọng khi shutdown executor của network timeout:** Nếu ứng dụng dùng `setNetworkTimeout(Executor, ms)`, executor cần còn hoạt động khi driver có thể cần hủy connection. Không tạo executor mới mỗi request rồi `shutdown()` trong khi connection còn mở.
+**Be careful shutting down network-timeout executors:** when using `setNetworkTimeout(Executor, ms)`, that executor must stay alive whenever the driver needs to abort a connection. Never spin up a fresh executor per request and shut it down while the connection remains open.
 
-## 13. Kịch bản integration test điều phối DB restart
+## 13. Orchestrating a DB Restart Integration Test
 
-Chúng ta tách rõ **thao tác điều khiển môi trường** và **xác minh JDBC**.
+Keep **environment control** cleanly separated from **JDBC verification**.
 
-### 13.1. Test orchestrator chịu trách nhiệm gì?
+### 13.1. What Does the Test Orchestrator Own?
 
-Test harness có quyền trên **database test được cấp phép** cần:
+A test harness authorized on a **permitted test database** must:
 
-1. Khởi động DB test ở trạng thái sạch nhưng **không xóa dữ liệu bền vững** giữa các lần restart.
-2. Khởi chạy hoặc giữ nguyên ứng dụng/JVM chứa `DataSource`.
-3. Seed marker, xác minh baseline, ghi thời điểm bắt đầu fault.
-4. Thực hiện một lệnh restart DB bằng công cụ test môi trường (container/process/service).
-5. Chờ DB không khả dụng đủ để test quan sát failure, nếu cần kịch bản outage.
-6. Cho phép DB khởi động lại và đợi cơ chế readiness của DB.
-7. Gọi recovery probe **qua cùng DataSource/JVM đang sống**.
-8. Xác minh marker cũ, giao dịch mới được commit và kết quả đọc bằng connection mới.
-9. Lặp lại truy vấn cho giai đoạn ổn định, thu pool metric, dọn fixture và xuất báo cáo.
+1. Start the test DB cleanly **without wiping durable storage** across restarts.
+2. Start or retain the application/JVM holding the `DataSource`.
+3. Seed the marker, verify baseline, and record fault start time.
+4. Trigger a DB restart via test infra tooling (container/process/service).
+5. Wait until the DB is visibly down long enough for outage assertions, if testing outage behavior.
+6. Allow the DB to start and await DB readiness.
+7. Run recovery probes **through the still-running `DataSource`/JVM**.
+8. Verify old marker survival, a newly committed transaction, and independent-connection reads.
+9. Run repeated reads for the stability window, collect pool metrics, clean fixtures, and report results.
 
-**JDBC không có API chuẩn “restart database server”.** Không đưa quyền restart production vào ứng dụng nghiệp vụ. Trong CI có thể dùng Testcontainers hoặc một môi trường tích hợp tương đương; trong diễn tập vận hành cần phê duyệt và phương án khôi phục rõ.
+**JDBC has no standard “restart database server” API.** Never put production restart privileges inside business apps. In CI, use Testcontainers or an equivalent integration harness; in operational game days, require formal approval and rollback plans.
 
-### 13.2. Pseudocode JUnit 5 có ranh giới rõ
+### 13.2. JUnit 5 Pseudocode with Clear Boundaries
 
 ~~~java
-// Pseudocode test harness: RestartController và
-// TestDatabaseContext là thành phần do dự án triển khai.
-// KHÔNG có sẵn trong JDBC hay JUnit.
+// Test harness pseudocode: RestartController and TestDatabaseContext
+// are project-implemented utilities, NOT part of JDBC or JUnit.
 
 @Test
 void sameApplicationRecoversAfterDatabaseRestart()
         throws Exception {
 
-    // Context giữ một DataSource/JVM xuyên suốt bài test.
+    // Context preserves one DataSource/JVM throughout the test.
     TestDatabaseContext context =
             TestDatabaseContext.startPersistentTestDatabase();
 
@@ -637,7 +636,7 @@ void sameApplicationRecoversAfterDatabaseRestart()
         assertEquals("baseline-v1",
                 probe.readCommittedMarker(markerId));
 
-        // Restart database test, KHÔNG restart Java service.
+        // Restart test database only, NOT the Java service.
         context.restartDatabaseOnly();
         context.awaitDatabaseReady();
 
@@ -658,162 +657,162 @@ void sameApplicationRecoversAfterDatabaseRestart()
 }
 ~~~
 
-Ví dụ này thể hiện **kiến trúc của phép thử**, không thể biên dịch chỉ với JDK/JUnit vì các method `TestDatabaseContext` là test harness giả định. Khi triển khai, phải bảo đảm:
+This illustrates **test architecture** and will not compile on plain JDK/JUnit alone because `TestDatabaseContext` is a hypothetical harness. When implementing, verify:
 
-- `restartDatabaseOnly()` thực sự restart **cùng DB dùng storage bền vững**, không tạo database rỗng mới.
-- `applicationDataSource()` trả về **cùng một instance pool** mà app dùng trước restart. Nếu context tạo pool mới ở giai đoạn recovery, test sẽ không kiểm tra được stale pool.
-- `awaitDatabaseReady()` không chỉ kiểm tra process running.
-- `context.close()` dọn fixture và hạ tầng đúng phạm vi; nếu test thất bại phải giữ thông tin lỗi gốc và ghi nhận lỗi cleanup.
+- `restartDatabaseOnly()` restarts the **same DB with durable storage**, not an empty fresh instance.
+- `applicationDataSource()` returns the **exact same pool instance** used before restart. Creating a new pool during recovery bypasses stale-pool verification.
+- `awaitDatabaseReady()` verifies more than process running status.
+- `context.close()` cleans up fixtures and infra safely; on test failure, preserve original exceptions alongside cleanup errors.
 
-### 13.3. Có nên dùng Thread.sleep để xác nhận phục hồi?
+### 13.3. Should You Use `Thread.sleep` as Recovery Proof?
 
-Không dùng `Thread.sleep(30000)` làm **oracle**. Có thể sử dụng delay ngắn có giới hạn làm **backoff giữa các lần probe** như mục 8, nhưng quyết định PASS phải dựa trên **đọc/ghi thật thành công** và các assertion dữ liệu.
+Never use `Thread.sleep(30000)` as the **test oracle**. Bounded short delays work as **backoff between probes** as in section 8, while PASS must come from **real reads/writes succeeding** and data assertions.
 
-### 13.4. Phân biệt hard restart và graceful restart
+### 13.4. Distinguish Hard Restarts from Graceful Restarts
 
-Cần chạy ít nhất hai loại fault nếu hệ thống có yêu cầu độ tin cậy cao:
+High-reliability systems should test at least two fault modes:
 
-| Kịch bản | Vì sao hữu ích |
+| Scenario | Why useful |
 | --- | --- |
-| **Graceful DB restart** | Server có thể đóng session có thứ tự, cho transaction hoàn tất trước khi dừng |
-| **Abrupt process stop/crash** | Kiểm tra mất socket bất ngờ, crash recovery, rollback transaction chưa commit |
-| **Network interruption** | Client có thể treo mà DB vẫn đang chạy; kiểm tra socket/network timeout khác với restart |
-| **HA failover** | Endpoint/leader có thể thay đổi; cần kiểm tra DNS, proxy, role và khả năng ghi |
-| **Application restart** | Kiểm tra startup sạch, nhưng **không thay** bài test DB restart khi app giữ pool cũ |
+| **Graceful DB restart** | Server may drain/close sessions orderly and let active transactions finish |
+| **Abrupt process stop/crash** | Tests sudden socket drops, crash recovery, rollback of uncommitted transactions |
+| **Network interruption** | Client may stall while DB stays up; tests socket/network timeouts differently from restart |
+| **HA failover** | Endpoint/leader may shift; tests DNS, proxy, read/write roles, and write capability |
+| **Application restart** | Tests clean startup, yet **does not replace** DB restart tests with an existing pool |
 
-Từng kịch bản cần phạm vi và chỉ tiêu riêng. Không suy kết quả của graceful restart sang crash hoặc failover.
+Each scenario needs its own scope and pass criteria. Never extrapolate graceful-restart results to crashes or failovers.
 
-## 14. Kịch bản in-flight: request đang chạy lúc DB biến mất
+## 14. In-Flight Scenarios: Requests Running When the DB Vanishes
 
-Chỉ kiểm tra đọc sau restart chưa đủ để mô tả hành vi trong **khoảng lỗi**. Có thể cần ít nhất những biến thể:
+Checking reads after restart does not capture behavior during the **fault window**. Cover these variants:
 
-### 14.1. Truy vấn đọc đang chạy
+### 14.1. In-Flight Read Query
 
-1. Bắt đầu một truy vấn có thời gian đủ dài hoặc một `ResultSet` đang fetch từ server test.
-2. Orchestrator restart DB giữa lúc truy vấn.
-3. Xác minh Java không kẹt mãi, lỗi được trả lên/tạo response thất bại có kiểm soát.
-4. Đóng `ResultSet`, `PreparedStatement`, `Connection` nhờ `try-with-resources`.
-5. Mượn **connection mới** sau recovery để đọc lại.
-6. Không coi một phần dữ liệu đã xuất là một báo cáo hoàn chỉnh.
+1. Start a sufficiently long query or a `ResultSet` actively streaming from the test server.
+2. Have the orchestrator restart the DB mid-query.
+3. Verify Java does not hang forever and returns/propagates a bounded failure cleanly.
+4. Confirm `ResultSet`, `PreparedStatement`, and `Connection` close via `try-with-resources`.
+5. Borrow a **fresh connection** after recovery to re-read.
+6. Never treat partial streamed rows as a complete report.
 
-### 14.2. Transaction có thay đổi chưa commit
+### 14.2. Uncommitted Write Transaction
 
-1. Bắt đầu transaction `setAutoCommit(false)`.
-2. Ghi DML và **chưa commit**.
-3. Restart DB.
-4. Sau recovery, mở connection mới, xác minh các thay đổi chưa commit không được lưu nếu DBMS bảo đảm rollback phần chưa commit khi crash.
-5. Không thử dùng lại connection/savepoint của transaction trước restart.
+1. Start a transaction with `setAutoCommit(false)`.
+2. Execute DML **without committing**.
+3. Restart the DB.
+4. After recovery, open a fresh connection and verify uncommitted changes did not persist (per DBMS crash-recovery rollback guarantees).
+5. Never attempt reusing the pre-restart connection or savepoints.
 
-### 14.3. Commit vừa được gửi
+### 14.3. Commit Already Sent
 
-Đây là kịch bản khó kiểm soát timing nhất. Test harness cần fault injection đúng vị trí và **operation key** để đối chiếu. Kết quả hợp lệ của test không nên mặc định là “mọi lần commit lỗi đều rollback”. Thay vào đó, assert hệ thống **không tạo trùng thao tác và có cách phân loại outcome** sau khi DB đã hoạt động ổn định.
+This is the hardest timing to control. The harness needs targeted fault injection and an **operation key** for reconciliation. Valid test assertions must not assume “every failed commit rolled back”. Instead, assert the system **creates zero duplicates and classifies/reconciles the outcome** once the DB stabilizes.
 
-### 14.4. Nhiều request đồng thời
+### 14.4. Concurrent Requests
 
-Một connection pool có thể hoạt động ổn với một request thử nhưng thất bại khi nhiều request cùng reconnect:
+A pool might recover cleanly for one sequential request yet fail when dozens reconnect simultaneously:
 
-- Cần kiểm tra giới hạn pool và số thread pending.
-- Request không được giữ connection hỏng trong một vòng retry không giới hạn.
-- Có biện pháp giảm tải khi DB chưa ready.
-- Sau hồi phục, lượng connection mới không vượt ngân sách DBMS.
-- Có cơ chế quan sát latency, lỗi và hồi phục, không chỉ một phép SELECT thành công.
+- Verify pool bounds and pending thread counts.
+- Ensure requests do not hold broken connections inside unbounded retry loops.
+- Shed or bound load while the DB is not ready.
+- Ensure post-recovery connection spikes stay within DBMS budgets.
+- Monitor latency, errors, and recovery across the burst, not just one `SELECT`.
 
-Dùng test concurrency có giới hạn thread và deadline. Không tạo hàng nghìn request vô hạn chỉ để “thử tải” lên một hạ tầng chưa được chuẩn bị.
+Use bounded thread counts and deadlines in concurrency tests. Never unleash unbounded threads to “stress” unprepared infrastructure.
 
-## 15. Metric cần thu để chứng minh recovery
+## 15. Metrics to Collect as Recovery Proof
 
-Một phép thử vận hành tốt cần **mốc thời gian và số liệu** để so sánh các lần chạy.
+Strong operational tests record **milestones and metrics** for run-to-run comparison.
 
-| Metric / sự kiện | Mục đích |
+| Metric / event | Purpose |
 | --- | --- |
-| `db_restart_triggered_at` | Mốc orchestrator bắt đầu restart |
-| `db_ready_at` | DB báo đã sẵn sàng |
-| `first_successful_jdbc_read_at` | Lần đầu app đọc marker thành công |
-| `first_successful_post_restart_commit_at` | Lần đầu ghi và commit mới được quan sát |
-| `stable_recovery_at` | Mốc đáp ứng tiêu chí ổn định nhiều lần liên tiếp |
-| JDBC connection failures | Phân biệt lỗi trong fault window với lỗi kéo dài sau recovery |
-| Connection pool active/idle/pending | Phát hiện connection hỏng bị giữ, backlog và cạn pool |
-| Connection creation/validation failures | Kiểm tra khả năng thay thế stale connection |
-| Request error rate / latency | Đo tác động lên chức năng thực tế |
-| Query timeout / pool timeout / network timeout | Phân biệt loại timeout thay vì gom chung |
-| Thread đang chờ JDBC | Nhận diện yêu cầu treo hoặc leak |
-| Pending/unknown operations | Theo dõi thao tác ghi cần đối soát sau restart |
+| `db_restart_triggered_at` | Timestamp when orchestrator begins DB restart |
+| `db_ready_at` | Timestamp when DB reports ready |
+| `first_successful_jdbc_read_at` | First successful marker read by app |
+| `first_successful_post_restart_commit_at` | First verified post-restart write and commit |
+| `stable_recovery_at` | Timestamp meeting consecutive stability criteria |
+| JDBC connection failures | Distinguish fault-window errors from lingering post-recovery errors |
+| Pool active/idle/pending | Spot broken connections held, backlogs, and pool exhaustion |
+| Connection creation/validation failures | Verify stale-connection replacement |
+| Request error rate / latency | Measure impact on real endpoints |
+| Query / pool / network timeouts | Separate timeout types rather than lumping together |
+| Threads waiting on JDBC | Catch hung requests or leaks |
+| Pending/unknown operations | Track writes requiring post-restart reconciliation |
 
-Không phải pool nào cũng có cùng tên metric. Hãy lấy tên thực tế từ công cụ giám sát đang dùng và **định nghĩa phép đo** rõ ràng. Ví dụ “recovery duration” có thể đo từ lúc gây sự cố tới khi ổn định, hoặc từ lúc DB ready tới khi app phục hồi. Hai phép đo này trả lời **hai câu hỏi khác nhau**; không nên trộn mà không ghi nhãn.
+Pools expose different metric names. Use your actual monitoring stack's names and **define measurements explicitly**. For example, “recovery duration” could mean fault-start to stability or DB-ready to app-recovered—two **different questions** that must be labeled distinctly.
 
-### Định nghĩa một phép đo có thể so sánh
+### Defining Comparable Measurements
 
 ~~~text
-T0 = lúc orchestrator bắt đầu restart DB
-T1 = lúc DB readiness thành công
-T2 = lúc probe đọc marker thành công lần đầu
-T3 = lúc probe ghi/commit và observer xác nhận thành công
-T4 = lúc giai đoạn ổn định đạt chuẩn
+T0 = orchestrator initiates DB restart
+T1 = DB readiness succeeds
+T2 = probe first reads marker successfully
+T3 = probe write/commit and independent observer verify success
+T4 = stability phase meets target criteria
 
-DB downtime        = T1 - T0
-App recovery lag   = T4 - T1
+DB downtime         = T1 - T0
+App recovery lag    = T4 - T1
 End-to-end recovery = T4 - T0
 ~~~
 
-Nếu T2 xảy ra trước khi pool xử lý xong các connection stale khác, chỉ đọc thành công một lần vẫn chưa chắc T4 đã đạt. Có thể yêu cầu ví dụ **10 lượt đọc liên tiếp thành công trong 10 giây** và một giao dịch ghi mới được xác nhận; ngưỡng là hợp đồng của môi trường/ứng dụng, không phải quy tắc JDBC cố định.
+If T2 happens before the pool finishes clearing other stale connections, one successful read does not prove T4 is reached. You might require, for instance, **10 consecutive successful reads over 10 seconds** plus a verified new write transaction; exact thresholds are app/environment contracts, not fixed JDBC rules.
 
-### Logging an toàn
+### Safe Logging
 
-Nên log:
+Do log:
 
-- Query ID cố định, như `recovery.marker.read.v1`.
-- Loại lỗi, thời điểm, SQLState và vendor error code nếu chính sách cho phép.
-- Pool instance/role, thời gian chờ, số retry, trạng thái connection bị loại.
-- Operation key **đã băm hoặc được quản lý theo chính sách**, tránh đưa định danh khách hàng làm metric labels.
+- Fixed query IDs like `recovery.marker.read.v1`.
+- Error class, timestamp, SQLState, and vendor error code when permitted by policy.
+- Pool instance/role, wait duration, retry count, and evicted connection state.
+- **Hashed or policy-managed** operation keys, avoiding customer IDs in metric labels.
 
-Không log:
+Do not log:
 
-- Mật khẩu/URL chứa credential.
-- SQL có tham số nhạy cảm được nội suy.
-- Dữ liệu hàng hoặc payload nghiệp vụ.
-- Full stack trace JDBC chưa được kiểm soát trong response HTTP.
-- Raw operation ID/tenant/user ID làm nhãn metric high-cardinality.
+- Passwords or credentialed URLs.
+- SQL with interpolated sensitive parameters.
+- Row data or business payloads.
+- Uncontrolled full JDBC stack traces inside HTTP responses.
+- Raw operation IDs/tenant/user IDs as high-cardinality metric labels.
 
-## 16. Định nghĩa PASS/FAIL bằng trạng thái dữ liệu và tài nguyên
+## 16. Defining PASS/FAIL via Data State and Resources
 
-Một bảng kiểm định gợi ý:
+Suggested verification rubric:
 
-| Điều kiện | PASS | FAIL |
+| Condition | PASS | FAIL |
 | --- | --- | --- |
-| Marker đã commit trước restart | Đọc lại đúng giá trị | Thiếu hoặc giá trị thay đổi |
-| Pool phục hồi | Có connection mới dùng được qua cùng DataSource | Chỉ hoạt động sau khi restart app / tạo pool mới |
-| Request trong outage | Có giới hạn thời gian và lỗi được kiểm soát | Treo vô hạn, cạn thread/pool không phục hồi |
-| Giao dịch ghi sau restart | Commit thành công, observer mới đọc thấy | Chỉ writer nhìn thấy, hoặc kết quả không nhất quán |
-| Connection cũ | Được đóng/loại khi phát hiện hỏng | Liên tục đưa session chết vào thao tác mới |
-| Ổn định sau phục hồi | Đạt số lượt/độ trễ/tỉ lệ lỗi đã định | Chỉ một lần probe pass rồi lỗi trở lại |
-| Ghi bị gián đoạn | Có đối soát/idempotency | Retry tạo bản ghi trùng hoặc mất theo dõi |
-| Dọn tài nguyên | Không có dấu hiệu leak connection/thread | Pool pending/active tăng không giảm sau recovery |
-| Quan sát | Có timeline và phân loại lỗi | Chỉ có log “DB started” |
-| Phạm vi test | Chỉ trên môi trường được cấp quyền | Tác động dữ liệu/DB production ngoài kế hoạch |
+| Pre-restart committed marker | Reads back exact value | Missing or altered value |
+| Pool recovery | New usable connections via same `DataSource` | Works only after app restart / creating a new pool |
+| Requests during outage | Bounded duration and controlled errors | Hangs forever; threads/pool exhaust permanently |
+| Post-restart write transaction | Commits cleanly; fresh observer reads it | Visible only to writer, or inconsistent state |
+| Stale connections | Closed/evicted once detected broken | Repeatedly handed out to new operations |
+| Post-recovery stability | Meets defined consecutive counts/latency/error rate | Passes once then errors return |
+| Interrupted writes | Reconciled via idempotency | Retries duplicate records or lose tracking |
+| Resource cleanup | Zero signs of connection/thread leaks | Pool pending/active keep climbing after recovery |
+| Observability | Clear timeline and categorized errors | Only a generic “DB started” log |
+| Test scope | Authorized test environment only | Unplanned impact on production data/DB |
 
-Không nên thiết kế test **chỉ thành công nếu có một loại exception cụ thể** trong outage. Tùy thời điểm và driver, lỗi có thể xuất hiện ở `getConnection`, `isValid`, `executeQuery`, `ResultSet.next` hoặc `commit`. Oracle chính của phép thử là **thời gian thất bại có giới hạn, tài nguyên được giải phóng và sau recovery nghiệp vụ hoạt động đúng**.
+**Never make a test pass solely on seeing one specific exception type** during the outage. Depending on timing and driver, errors may surface in `getConnection`, `isValid`, `executeQuery`, `ResultSet.next`, or `commit`. The true test oracle is **bounded failure duration, clean resource release, and accurate business functionality after recovery**.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-### 17.1. Restart ứng dụng cùng database
+### 17.1. Restarting the App Together with the Database
 
-Nếu mỗi lần DB restart đều restart Java service, pool luôn được tạo mới. Test không chứng minh pool **tự phục hồi** sau stale connections. Phải để JVM và `DataSource` giữ nguyên trong kịch bản chính.
+Restarting the Java service whenever the DB restarts creates a brand-new pool. That never proves the pool **self-heals** from stale connections. Keep the JVM and `DataSource` alive across the main scenario.
 
-### 17.2. Chỉ kiểm tra `Connection.isClosed()`
+### 17.2. Checking Only `Connection.isClosed()`
 
 ~~~java
 if (!connection.isClosed()) {
-    // Sai: coi connection đã chắc chắn khỏe.
+    // Wrong: assuming connection is definitely healthy.
 }
 ~~~
 
-`isClosed()==false` không phải bằng chứng server-side session vẫn sống. Hãy dùng validation theo driver/pool và thao tác JDBC thật.
+`isClosed()==false` does not prove the server-side session is alive. Rely on driver/pool validation and real JDBC operations.
 
-### 17.3. Tạo một DataSource mới riêng cho recovery probe
+### 17.3. Creating a Separate DataSource for the Recovery Probe
 
-Nếu probe tạo pool mới sau restart, nó tránh được vấn đề stale connection trong pool cũ, làm test **dương tính giả**. Probe phải sử dụng cùng DataSource mà application đang dùng trước và sau sự cố.
+If the probe creates a new pool after restart, it bypasses stale handles in the main pool and yields a **false positive**. The probe must share the exact `DataSource` the application uses before and after the fault.
 
-### 17.4. Retry write vô hạn
+### 17.4. Retrying Writes Infinitely
 
 ~~~java
 while (true) {
@@ -821,128 +820,128 @@ while (true) {
         createPayment();
         break;
     } catch (SQLException ignored) {
-        // Nguy cơ tạo nhiều payment nếu lần trước đã commit.
+        // Risk of creating multiple payments if the prior attempt committed.
     }
 }
 ~~~
 
-Mất phản hồi không chứng minh câu ghi thất bại. Dùng idempotency/đối soát và giới hạn retry, không loop vô hạn.
+Lost responses do not prove failed writes. Use idempotency/reconciliation and bounded retries, never infinite loops.
 
-### 17.5. Xem `SELECT 1` là mọi nghiệp vụ đã khỏe
+### 17.5. Treating `SELECT 1` as Proof All Business Flows Are Healthy
 
-Một validation query có thể thành công trong khi bảng nghiệp vụ chưa có quyền, schema sai hoặc transaction ghi bị lỗi. Hãy kiểm tra **marker đã commit** và **ghi mới/đọc lại** theo phạm vi ứng dụng.
+A validation query can pass while business tables lack permissions, schemas drift, or write transactions fail. Verify **committed markers** and **new writes/independent reads** matching application scope.
 
-### 17.6. Không kiểm soát timeout mượn connection
+### 17.6. Neglecting Connection Borrow Timeouts
 
-`Statement.setQueryTimeout` không giúp khi thread đang chờ `DataSource.getConnection()` vì pool cạn. Pool acquisition và connect timeout phải được cấu hình riêng.
+`Statement.setQueryTimeout` does nothing while threads wait inside `DataSource.getConnection()` on an exhausted pool. Configure pool acquisition and connect timeouts explicitly.
 
-### 17.7. Dùng readiness lỗi để kích hoạt restart-loop
+### 17.7. Letting Failing Readiness Trigger Restart Loops
 
-Nếu liveness phụ thuộc DB, orchestration có thể restart hàng loạt instance khi DB bảo trì ngắn. Tách readiness với liveness theo mục tiêu hệ thống.
+When liveness depends on the DB, orchestrators restart entire fleets during brief DB maintenance. Separate readiness from liveness per system goals.
 
-### 17.8. Ghi nhầm kết quả ngay sau restart
+### 17.8. Declaring Success Immediately After Restart
 
-Một lần `SELECT` thành công có thể xảy ra khi pool vẫn có nhiều connection stale hoặc DB vừa nhận một vài request rồi lại thất bại. Cần tiêu chí **ổn định liên tiếp**, đo lỗi và tài nguyên.
+One passing `SELECT` can happen while stale connections remain in the pool or the DB handles a couple of requests before failing again. Require **sustained consecutive stability**, tracking errors and resources.
 
-### 17.9. Thử trên database không có dữ liệu bền vững
+### 17.9. Testing Against Non-Persistent Storage
 
-Nếu test restart làm xóa volume hoặc tạo DB mới, marker trước restart sẽ mất vì test harness, không phải vì driver không phục hồi. Phải ghi rõ phạm vi restart giữ nguyên storage.
+If a restart test wipes volumes or spawns a blank DB, pre-restart markers vanish due to the test harness rather than driver failure. Explicitly verify storage persistence across restarts.
 
-### 17.10. Nuốt mọi `SQLException` rồi trả dữ liệu mặc định
+### 17.10. Swallowing `SQLException` and Returning Defaults
 
 ~~~java
 try {
     return repository.load();
 } catch (SQLException ignored) {
-    return Collections.emptyList(); // Có thể che DB outage.
+    return Collections.emptyList(); // Can hide a DB outage.
 }
 ~~~
 
-Đây là lỗi thiết kế nghiêm trọng nếu “không có bản ghi” có nghĩa nghiệp vụ khác với “DB đang không khả dụng”. Tầng service cần lỗi được chuẩn hóa và chính sách fallback có chủ đích.
+This is a severe design flaw when “no records” has a completely different business meaning from “DB unavailable”. Services need properly categorized errors and deliberate fallback policies.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Phân biệt ba loại sẵn sàng
+### Exercise 1 — Distinguishing Three Kinds of Readiness
 
-Database container báo `running`, ứng dụng mượn được `Connection` nhưng query vào bảng `orders` ném lỗi vì migration chưa xong.
+A database container reports `running` and the app acquires a `Connection`, yet querying `orders` fails because migrations are still running.
 
-**Hỏi:** Có thể tuyên bố ứng dụng đã phục hồi nghiệp vụ chưa?
+**Question:** Can you declare the application functionally recovered?
 
-**Gợi ý:** Chưa. Process running và connection thành công không chứng minh schema/permission/business query đã sẵn sàng.
+**Hint:** No. A running process and open connection do not prove schemas, permissions, or business queries are ready.
 
-### Bài 2 — Stale connection pool
+### Exercise 2 — Stale Connection Pool
 
-Service vẫn chạy; DB restart; pool giữ 20 connection idle từ trước restart. Sau đó một request dùng `isClosed()==false` để quyết định tiếp tục truy vấn.
+The service stays up while the DB restarts; the pool holds 20 idle connections from before restart. A request checks `isClosed()==false` and tries querying immediately.
 
-**Hỏi:** Điều gì có thể sai? Test nên kiểm tra hành vi nào?
+**Question:** What can go wrong, and what should the test verify?
 
-**Gợi ý:** Session thật có thể chết dù Java object chưa biết. Pool cần validation/loại connection hỏng rồi tạo mới; test qua cùng DataSource và SQL thật.
+**Hint:** Server sessions may be dead even though Java handles look open. The pool must validate/evict broken connections and create fresh ones; test via the same `DataSource` and real SQL.
 
-### Bài 3 — Đo thời gian phục hồi
+### Exercise 3 — Measuring Recovery Duration
 
-Mốc `T0` là 10:00:00, DB ready ở `T1` 10:00:18, lần đọc đầu thành công `T2` 10:00:21, lần commit mới được xác minh `T3` 10:00:23, trạng thái ổn định `T4` 10:00:29.
+`T0` is 10:00:00, DB ready at `T1` 10:00:18, first successful read at `T2` 10:00:21, verified new commit at `T3` 10:00:23, and stable criteria met at `T4` 10:00:29.
 
-**Hỏi:** App recovery lag và end-to-end recovery là bao nhiêu?
+**Question:** What are the app recovery lag and end-to-end recovery duration?
 
-**Gợi ý:** `T4-T1 = 11 giây`; `T4-T0 = 29 giây`. Không dùng riêng T2 để tuyên bố đã ổn định.
+**Hint:** `T4-T1 = 11 seconds`; `T4-T0 = 29 seconds`. Never declare stability at T2 alone.
 
-### Bài 4 — Commit chưa chắc chắn
+### Exercise 4 — Indeterminate Commit
 
-Ứng dụng gửi `COMMIT` cho một order, network bị ngắt và JDBC ném `SQLException`. Request được gửi lại.
+An app sends `COMMIT` for an order, the network drops, and JDBC throws `SQLException`. The request is re-sent.
 
-**Hỏi:** Có nên tạo order mới ngay không? Cần thiết kế điều gì?
+**Question:** Should it insert a new order immediately? What design is needed?
 
-**Gợi ý:** Không retry mù. Dùng idempotency key/unique constraint và tra cứu trạng thái đã commit khi DB phục hồi, sau đó mới quyết định.
+**Hint:** Never retry blindly. Use an idempotency key/unique constraint and look up committed state once DB recovers before deciding.
 
-### Bài 5 — Vì sao query timeout không đủ?
+### Exercise 5 — Why Query Timeout Is Not Enough
 
-Pool không có connection khả dụng; 100 thread chờ `getConnection()`. Mọi `PreparedStatement` đều có `setQueryTimeout(3)`.
+A pool has zero available connections; 100 threads wait on `getConnection()`. Every `PreparedStatement` sets `setQueryTimeout(3)`.
 
-**Hỏi:** Timeout đó có giải phóng các thread đang chờ pool không?
+**Question:** Does that timeout free the pool-waiting threads?
 
-**Gợi ý:** Không; chưa tạo statement để áp dụng query timeout. Cần pool acquisition timeout, quản lý thread và backpressure.
+**Hint:** No; no statement exists yet for query timeout to apply. Configure pool acquisition timeouts, thread bounds, and backpressure.
 
-### Bài 6 — Thiết kế fault injection
+### Exercise 6 — Designing Fault Injection
 
-Hãy mô tả phép thử gồm hai biến thể: restart DB khi không có transaction đang chạy, và restart ngay lúc một transaction ghi chuẩn bị commit.
+Describe a two-variant test: restarting the DB while no transactions are running, and restarting right as a write transaction is about to commit.
 
-**Gợi ý:** Biến thể đầu xác minh pool reconnect, marker và giao dịch mới. Biến thể thứ hai phải có operation key và phép đối soát, không assert mọi lỗi commit đồng nghĩa rollback.
+**Hint:** The first verifies pool reconnection, pre-restart marker survival, and new writes. The second requires operation keys and reconciliation, without asserting every commit error rolled back.
 
-### Bài 7 — Health checks
+### Exercise 7 — Health Checks
 
-Một hệ thống đặt liveness probe thực hiện `SELECT 1`. Khi DB bảo trì, toàn bộ pod Java tự restart liên tục.
+A system configures its liveness probe to run `SELECT 1`. During DB maintenance, every Java pod restarts repeatedly.
 
-**Hỏi:** Cách tách liveness/readiness phù hợp hơn là gì?
+**Question:** What is a better separation between liveness and readiness?
 
-**Gợi ý:** Liveness kiểm tra tiến trình Java còn khỏe; readiness có thể phản ánh khả năng đáp ứng chức năng phụ thuộc DB. Synthetic business probe riêng kiểm tra sâu có tần suất/timeout phù hợp.
+**Hint:** Liveness checks Java process health; readiness reflects ability to serve DB-dependent requests. Separate synthetic business probes run with bounded frequency and timeouts.
 
-### Bài 8 — Phân tích số liệu
+### Exercise 8 — Analyzing Metrics
 
-Sau DB ready, request error rate giảm về 0 nhưng `pool.pendingConnections` tiếp tục tăng và số thread chờ JDBC không giảm.
+After the DB becomes ready, request error rate drops to 0, yet `pool.pendingConnections` keeps climbing and JDBC-waiting threads do not decline.
 
-**Hỏi:** Có nên tuyên bố phục hồi hoàn toàn không?
+**Question:** Can you declare full recovery?
 
-**Gợi ý:** Chưa. Cần kiểm tra load, connection leak, acquire timeout, số thread bị kẹt và tiêu chí ổn định tài nguyên; error rate ngắn hạn có thể che backlog chưa xử lý.
+**Hint:** No. Check load, connection leaks, acquire timeouts, stuck threads, and resource stability criteria; brief zero error rates can mask growing backlogs.
 
-## 19. Checklist diễn tập phục hồi an toàn
+## 19. Safe Recovery Drill Checklist
 
-- [ ] Test được thực hiện trên **database test được cấp phép**, không gây restart production ngoài kế hoạch.
-- [ ] Có bản sao/volume bền vững để dữ liệu đã commit tồn tại qua restart.
-- [ ] Java service và **DataSource instance giữ nguyên** trong kịch bản chính.
-- [ ] Có marker được seed/commit trước restart và mã định danh test run riêng.
-- [ ] Có readiness của DB, nhưng không xem readiness đó là bằng chứng app recovery.
-- [ ] Dùng `PreparedStatement` tham số hóa để đọc marker và ghi operation key.
-- [ ] Có thời gian chờ mượn pool, connect/login, query và network phù hợp với driver.
-- [ ] Probe đọc có retry **giới hạn** và không nuốt sai khác dữ liệu.
-- [ ] Giao dịch ghi sau restart được **commit và kiểm tra qua connection khác**.
-- [ ] Có kịch bản connection stale, in-flight read và transaction ghi bị gián đoạn.
-- [ ] Không tự động replay thao tác ghi có **uncertain commit outcome**.
-- [ ] Có idempotency key/unique constraint và chiến lược đối soát.
-- [ ] Pool loại connection hỏng, không có leak hoặc backlog tăng không giới hạn.
-- [ ] Liveness không gây restart-loop khi DB tạm không khả dụng.
-- [ ] Có timeline T0..T4, metric pool, lỗi SQL và request latency.
-- [ ] Dữ liệu log và metric không chứa credential, SQL parameters hay payload nhạy cảm.
-- [ ] Fixture, pool và tài nguyên fault injection được dọn an toàn sau test.
-- [ ] Kết quả PASS chỉ được tuyên bố khi **đọc, ghi và tiêu chí ổn định** cùng đạt.
+- [ ] Tests run strictly against an **authorized test database**, never causing unplanned production restarts.
+- [ ] Persistent volumes/storage ensure committed data survives restarts.
+- [ ] The Java service and **same `DataSource` instance remain running** in the primary scenario.
+- [ ] Pre-restart marker is seeded/committed with a per-run unique identifier.
+- [ ] DB readiness is checked without treating it as proof of app recovery.
+- [ ] Parameterized `PreparedStatement`s read the marker and write the operation key.
+- [ ] Pool borrow, connect/login, query, and network timeouts align with driver capabilities.
+- [ ] Read probes use **bounded** retries and fail immediately on data corruption.
+- [ ] Post-restart writes are **committed and verified from an independent connection**.
+- [ ] Scenarios cover stale idle connections, in-flight reads, and interrupted write transactions.
+- [ ] Writes with **uncertain commit outcomes** are never replayed blindly.
+- [ ] Idempotency keys/unique constraints and reconciliation logic exist.
+- [ ] Pool evicts broken connections with zero leaks or unbounded backlog growth.
+- [ ] Liveness probes do not trigger restart loops during brief DB outages.
+- [ ] Timeline T0..T4, pool metrics, SQL errors, and request latency are recorded.
+- [ ] Logs and metrics omit credentials, SQL parameters, and sensitive payloads.
+- [ ] Fixtures, pools, and fault-injection resources are cleaned up safely post-test.
+- [ ] PASS is declared only when **read, write, and stability criteria** all succeed.
 
-**Kết luận:** Trong JDBC, **xác minh khả năng phục hồi sau khi cơ sở dữ liệu khởi động lại** không dừng ở việc quan sát DB process hay gọi `Connection.isValid()`. Một phép thử đáng tin cậy phải giữ **Java service và DataSource đang chạy**, gây restart có kiểm soát, xác nhận các connection cũ không còn được sử dụng sai, đo việc pool tạo kết nối lành mạnh, **đọc lại dữ liệu đã commit** và **ghi/commit dữ liệu mới được quan sát từ connection độc lập**. Khi kết hợp timeout, retry có giới hạn, idempotency, giám sát tài nguyên và tiêu chí ổn định rõ ràng, hệ thống mới có cơ sở để khẳng định đã phục hồi **đúng chức năng và an toàn dữ liệu**.
+**Conclusion:** In JDBC, **verifying recovery after a database restart** goes far beyond watching the DB process or calling `Connection.isValid()`. A trustworthy test keeps the **Java service and `DataSource` running**, performs a controlled restart, confirms stale connections are not misused, measures the pool establishing healthy connections, **re-reads pre-restart committed data**, and **commits/verifies new writes from an independent connection**. Combining timeouts, bounded retries, idempotency, resource monitoring, and explicit stability criteria gives teams solid proof that recovery is both **functionally accurate and data-safe**.

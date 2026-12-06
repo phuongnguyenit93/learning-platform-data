@@ -1,71 +1,71 @@
-# Cấp chứng thư thay thế và cập nhật thành phần TLS sử dụng
+# Issuing Replacement Certificates and Updating Consuming TLS Components
 
-Trong chương **Chứng thư PKI**, chúng ta dùng HashiCorp Vault PKI làm nơi phát hành chứng thư X.509 cho ứng dụng Java. Một chứng thư TLS chỉ có hiệu lực trong khoảng thời gian từ `Not Before` đến `Not After`. Vì vậy, đưa chứng thư vào hệ thống mới là một nửa công việc: trước khi hết hạn, cần **cấp chứng thư thay thế, phân phối đúng cặp khóa/chứng thư, kích hoạt ở nơi sử dụng và xác minh kết nối TLS thực sự dùng chứng thư mới**.
+In the **PKI Certificates** chapter, we use HashiCorp Vault PKI as the issuer of X.509 certificates for Java applications. A TLS certificate is only valid between `Not Before` and `Not After`. Therefore, bringing a certificate into the system is only half the job: before expiration, you must **issue a replacement certificate, distribute the matching key/certificate pair, activate it where it is consumed, and verify that TLS connections actually serve the new certificate**.
 
-Bài này đặt việc cấp lại chứng thư trong bối cảnh **SPRING_VAULT**: ứng dụng Java truy cập Vault qua `VaultTemplate`/`VaultOperations`, xác thực bằng workload identity, giới hạn thao tác bằng policy; đồng thời phải quản lý vòng đời token, xử lý lỗi Vault, kiểm thử tích hợp và giám sát tình trạng TLS.
+This lesson places certificate replacement in the context of **SPRING_VAULT**: a Java application accesses Vault via `VaultTemplate`/`VaultOperations`, authenticates using a workload identity, and restricts operations via policies, while managing token lifecycles, Vault error handling, integration testing, and TLS observability.
 
-Ví dụ xuyên suốt: dịch vụ Spring Boot `orders.svc.example.internal` đang sử dụng chứng thư máy chủ được cấp từ mount PKI `pki/`, role `orders-server`. Chứng thư hiện tại sắp hết hạn; mục tiêu là thay nó mà vẫn duy trì các kết nối HTTPS hợp lệ.
+Running example: the Spring Boot service `orders.svc.example.internal` uses a server certificate issued from PKI mount `pki/` under role `orders-server`. The current certificate is nearing expiration; the goal is to replace it while maintaining valid HTTPS connections.
 
-## 1. Vì sao phải cấp chứng thư **thay thế**?
+## 1. Why must a **replacement** certificate be issued?
 
-### Chứng thư, khóa và niềm tin của máy khách
+### Certificates, keys, and client trust
 
-Một triển khai TLS thường liên quan đến các thành phần sau:
+A TLS deployment typically involves the following components:
 
-| Thành phần | Ý nghĩa | Có thay khi cấp lại? |
+| Component | Meaning | Changes on reissuance? |
 | --- | --- | --- |
-| **Leaf certificate** (`tls.crt`) | Chứng thư X.509 của dịch vụ, chứa public key, DNS SAN, thời hạn và serial number | **Có**: nhận chứng thư mới với serial/thời hạn mới |
-| **Private key** (`tls.key`) | Khóa bí mật tương ứng public key trên leaf certificate | **Nên có**: tạo cặp khóa mới khi rotation |
-| **Intermediate CA / chain** | Chuỗi chứng thực giúp máy khách xây đường tin cậy đến CA gốc | Chỉ đổi khi issuer/chuỗi CA thay đổi |
-| **Truststore** | Tập CA được máy khách tin cậy | Thường giữ nguyên nếu issuer vẫn thuộc chuỗi CA đã tin; phải cập nhật khi thay CA |
-| **TLS runtime** | Web server, reverse proxy, client HTTP, gRPC client, sidecar, ingress... thực sự nạp chứng thư/khóa | **Phải xác minh đã nạp mới**, qua reload, thay SSL context, rolling restart hoặc cơ chế do sản phẩm hỗ trợ |
+| **Leaf certificate** (`tls.crt`) | The service's X.509 certificate carrying public key, DNS SAN, validity period, and serial number | **Yes**: receives a new certificate with a new serial/validity |
+| **Private key** (`tls.key`) | Secret key corresponding to the leaf certificate's public key | **Recommended**: generate a new keypair during rotation |
+| **Intermediate CA / chain** | Certification chain helping clients build trust up to a root CA | Changes only when the issuer/CA chain changes |
+| **Truststore** | Set of CAs trusted by clients | Usually unchanged if the issuer stays under an already-trusted CA; must update when changing CAs |
+| **TLS runtime** | Web server, reverse proxy, HTTP client, gRPC client, sidecar, ingress, etc. actually loading the cert/key | **Must verify reload**, via hot reload, SSL context swap, rolling restart, or product-supported mechanism |
 
-**Cấp mới không đồng nghĩa kích hoạt mới.** Vault có thể phát hành chứng thư thành công trong khi web server vẫn phục vụ chứng thư cũ trong bộ nhớ. Tương tự, đổi file trong container không đảm bảo mọi thư viện TLS tự động đọc lại.
+**Issuing a new certificate does not mean activating it.** Vault can issue a certificate cleanly while the web server keeps serving the old certificate from memory. Likewise, updating a file inside a container does not guarantee every TLS library automatically re-reads it.
 
-X.509 không có phép “gia hạn trực tiếp” để thay `Not After` trên chứng thư đã ký. Thao tác thường gọi là *renew certificate* về mặt vận hành thực chất là **cấp chứng thư mới**, có thể bằng cách tạo khóa mới và yêu cầu phát hành, hoặc gửi CSR để CA ký.
+X.509 has no "direct renewal" that edits `Not After` on an already-signed certificate. What is operationally called *renewing a certificate* is actually **issuing a new certificate**, either by generating a new key and calling issue, or by submitting a CSR for the CA to sign.
 
-### Không nhầm với Vault lease/token
+### Do not confuse with Vault leases/tokens
 
-- **Vault token**: cho phép workload gọi API của Vault; tùy loại token có thể được gia hạn hoặc cấp mới theo cơ chế auth. Token hết hạn có thể khiến lần cấp chứng thư tiếp theo bị từ chối.
-- **PKI certificate**: có `Not After` độc lập, được client TLS xác minh theo thời gian và chuỗi tin cậy. `vault lease renew` không kéo dài thời hạn X.509 của leaf certificate đang dùng.
-- **PKI lease**: tùy cấu hình role như `generate_lease`, Vault có thể tạo lease khi phát hành, nhưng nhiều mô hình PKI khuyến nghị quản lý vòng đời bằng thời hạn chứng thư và khả năng thu hồi theo serial. Không lấy `lease_duration` thay cho kiểm tra `X509Certificate.getNotAfter()`.
+- **Vault token:** authorizes a workload to call Vault APIs; depending on token type, it can be renewed or re-issued via auth methods. An expired token can cause the next certificate issuance attempt to be rejected.
+- **PKI certificate:** has an independent `Not After` verified by TLS clients against clock and trust chain. `vault lease renew` does not extend the X.509 validity of the active leaf certificate.
+- **PKI lease:** depending on role settings like `generate_lease`, Vault may attach a lease on issuance, though many PKI models recommend managing lifecycles via certificate validity and serial-based revocation. Never use `lease_duration` in place of inspecting `X509Certificate.getNotAfter()`.
 
-Vì thế, lịch cấp thay thế cần dựa vào **thời điểm hết hạn trên chứng thư** và lượng thời gian đủ để triển khai, thử kết nối, xử lý lỗi.
+Consequently, replacement schedules must rely on **the certificate's expiration timestamp** plus sufficient lead time for deployment, connection verification, and error handling.
 
-## 2. Quy trình cấp và kích hoạt không gián đoạn
+## 2. Zero-downtime issuance and activation flow
 
-Một quy trình an toàn tách rõ **tạo vật liệu mật mã** và **đưa vật liệu đó vào TLS runtime**:
+A safe workflow cleanly separates **generating cryptographic material** from **activating it in the TLS runtime**:
 
 ~~~mermaid
 flowchart TD
-    A[Theo dõi hạn chứng thư đang phục vụ] --> B{Đến ngưỡng thay thế?}
-    B -- Chưa --> A
-    B -- Có --> C[Xác thực workload, gọi Vault PKI]
-    C --> D[Cấp leaf mới và khóa mới hoặc ký CSR]
-    D --> E[Kiểm tra SAN, EKU, CA chain, hạn và key pair]
-    E --> F{Hợp lệ?}
-    F -- Không --> G[Ghi nhận lỗi, retry có giới hạn, cảnh báo]
+    A[Monitor active certificate expiration] --> B{Replacement threshold reached?}
+    B -- No --> A
+    B -- Yes --> C[Authenticate workload, call Vault PKI]
+    C --> D[Issue new leaf and key or sign CSR]
+    D --> E[Verify SAN, EKU, CA chain, validity, and keypair]
+    E --> F{Valid?}
+    F -- No --> G[Log error, bounded retry, alert]
     G --> A
-    F -- Có --> H[Stage vật liệu TLS bản mới an toàn]
-    H --> I[Activate qua reload hoặc rolling deployment]
-    I --> J[Thử HTTPS/mTLS, đọc serial và hạn đang phục vụ]
-    J --> K{Dịch vụ dùng chứng thư mới?}
-    K -- Không --> L[Giữ/khôi phục cấu hình còn hợp lệ, cảnh báo]
+    F -- Yes --> H[Stage new TLS material securely]
+    H --> I[Activate via reload or rolling deployment]
+    I --> J[Test HTTPS/mTLS, inspect served serial and expiry]
+    J --> K{Service serving new cert?}
+    K -- No --> L[Keep/restore valid config, alert]
     L --> A
-    K -- Có --> M[Ghi nhận phiên bản, dọn vật liệu cũ theo chính sách]
+    K -- Yes --> M[Record version, clean up old material per policy]
     M --> A
 ~~~
 
-Với chứng thư hợp lệ 24 giờ, có thể đặt ngưỡng cấp thay thế ở khoảng 1/2–2/3 vòng đời, kèm biên an toàn cho thời gian gián đoạn, nhiều lần retry và rollout. Đây là **ví dụ về chính sách**, không phải công thức bắt buộc; ngưỡng thực tế phụ thuộc TTL, độ ổn định Vault, số instance, tốc độ rollout và rủi ro hết hạn. Với nhiều replica, thêm jitter để tránh tất cả cùng yêu cầu cấp mới trong một giây.
+For a 24-hour certificate, a replacement threshold around 1/2–2/3 of the lifetime leaves buffer for outages, retries, and rollouts. This is an **illustrative policy**, not a mandatory formula; actual thresholds depend on TTL, Vault reliability, replica count, rollout speed, and expiration risk. Across multiple replicas, add jitter so all instances do not request replacements in the same second.
 
-Sự kiện **certificate issued** hoặc **file updated** là tín hiệu trung gian; điểm hoàn thành phải là **handshake TLS thành công với chứng thư mới trên mọi instance được kỳ vọng**.
+Events like **certificate issued** or **file updated** are intermediate milestones; completion requires **a successful TLS handshake presenting the new certificate across all expected instances**.
 
-## 3. Chuẩn bị quyền cấp chứng thư ở Vault PKI
+## 3. Preparing issuance permissions in Vault PKI
 
-Giả sử người quản trị đã enable mount `pki/`, cấu hình root/intermediate CA và CA chain phù hợp. Người quản trị định nghĩa một role giới hạn tên miền, mục đích và thời gian sống của chứng thư. Ví dụ cấu hình tham khảo cho **máy chủ**:
+Assume an administrator has enabled `pki/` and configured root/intermediate CAs and the appropriate CA chain. The administrator defines a role constraining domain names, usage, and lifetimes. Reference configuration for a **server**:
 
 ~~~bash
-# Lệnh quản trị, không phải quyền của ứng dụng Spring Boot.
+# Administrative command, not a permission for the Spring Boot app.
 vault write pki/roles/orders-server \
   allowed_domains="svc.example.internal" \
   allow_subdomains=true \
@@ -80,64 +80,64 @@ vault write pki/roles/orders-server \
   generate_lease=false
 ~~~
 
-Role giới hạn việc cấp chứng thư theo domain và EKU server authentication. Trong môi trường thực tế, hãy chọn `allowed_domains` và SAN theo tên DNS mà client **thật sự** dùng, quy định rõ wildcard/IP/URI SAN, TTL và thuật toán khóa. TTL chứng thư còn bị giới hạn bởi thời gian sống của issuer CA và cấu hình PKI.
+The role limits certificate issuance by domain and server authentication EKU. In real environments, set `allowed_domains` and SANs to the exact DNS names clients **actually** use, and explicitly govern wildcard/IP/URI SANs, TTL, and key algorithms. Certificate TTL is also bounded by the issuing CA's lifetime and PKI config.
 
-Ứng dụng chuyên **cấp chứng thư thay thế** chỉ cần capability `update` trên endpoint role tương ứng:
+An application solely **issuing replacement certificates** only needs the `update` capability on the corresponding role endpoint:
 
 ~~~hcl
-# Policy cho workload có quyền cấp chứng thư máy chủ.
+# Policy for a workload authorized to issue server certificates.
 path "pki/issue/orders-server" {
   capabilities = ["update"]
 }
 ~~~
 
-Nếu khóa riêng được tạo ở phía client và chỉ gửi CSR cho Vault ký, policy có thể tách riêng:
+If the private key is generated on the client side and only a CSR is sent for Vault to sign, separate the policy:
 
 ~~~hcl
-# Policy cho workload sử dụng CSR.
+# Policy for a workload using CSRs.
 path "pki/sign/orders-server" {
   capabilities = ["update"]
 }
 ~~~
 
-Không cấp quyền quản trị CA, sửa role, thay issuer hay `pki/revoke` cho workload chỉ cần yêu cầu chứng thư. `pki/revoke` có thể thu hồi chứng thư theo serial của đối tượng khác; đây là quyền nhạy cảm nên thuộc quy trình quản trị hoặc thành phần được ủy quyền phù hợp.
+Never grant CA admin permissions, role modification, issuer switching, or `pki/revoke` to a workload that only requests certificates. `pki/revoke` can revoke another party's certificate by serial; that sensitive privilege belongs to an administrative workflow or properly authorized component.
 
-Token sử dụng từ Kubernetes auth, AppRole hay cơ chế workload khác phải được cấp policy đúng role và còn hợp lệ trước thời điểm rotation. Sử dụng HTTPS/TLS để kết nối Vault, xác minh danh tính máy chủ Vault, tránh lưu token cố định trong mã nguồn.
+Tokens obtained via Kubernetes auth, AppRole, or other workload auth must hold the exact role policy and be valid before rotation runs. Connect to Vault over HTTPS/TLS, verify the Vault server's identity, and avoid storing static tokens in source code.
 
-## 4. Hai cách tạo chứng thư thay thế
+## 4. Two ways to create replacement certificates
 
-### Cách A: Vault tạo khóa riêng và phát hành chứng thư
+### Option A: Vault generates the private key and issues the certificate
 
-Gọi `POST /v1/pki/issue/orders-server`, với `common_name` và `ttl` phù hợp. Ví dụ khi dùng Vault CLI trong **môi trường thử nghiệm được bảo vệ**:
+Call `POST /v1/pki/issue/orders-server` with an appropriate `common_name` and `ttl`. Example using the Vault CLI in a **protected test environment**:
 
 ~~~bash
-# Lệnh sinh ra chứng thư MỚI; response chứa PRIVATE KEY.
-# Không chạy trong CI/log terminal được lưu công khai.
+# Command generates a NEW certificate; response contains PRIVATE KEY.
+# Do not run in CI/terminal logs stored publicly.
 vault write pki/issue/orders-server \
   common_name="orders.svc.example.internal" \
   ttl=24h
 ~~~
 
-Phản hồi điển hình chứa:
+Typical response includes:
 
 ~~~text
 certificate       -----BEGIN CERTIFICATE-----...
 issuing_ca        -----BEGIN CERTIFICATE-----...
-ca_chain          [các chứng thư CA theo chuỗi]
+ca_chain          [CA certificates in the chain]
 private_key       -----BEGIN PRIVATE KEY-----...
-serial_number     <serial mới>
-expiration        <thời điểm hết hạn>
+serial_number     <new serial>
+expiration        <expiration timestamp>
 ~~~
 
-**Lưu ý:** Vault PKI chỉ cung cấp private key được sinh ở endpoint `issue` trong phản hồi phát hành; không nên dựa vào việc đọc lại private key từ Vault về sau. Phải có kênh chuyển giao an toàn ngay tại thời điểm cấp.
+**Note:** Vault PKI returns a private key generated at the `issue` endpoint only in the issuance response; do not rely on retrieving that private key from Vault later. Ensure a secure transfer channel at issuance time.
 
-Khi cần lưu các trường trong một script, chỉ thực hiện **một lần phát hành** và xử lý toàn bộ response trong bộ nhớ/điểm lưu được bảo vệ. Không gọi `pki/issue` ba lần riêng để lấy `certificate`, `private_key` và `ca_chain` vì mỗi lần sẽ tạo một chứng thư/cặp khóa **khác nhau**.
+When capturing fields in a script, perform **a single issuance call** and process the entire response in memory or protected storage. Never call `pki/issue` three separate times to extract `certificate`, `private_key`, and `ca_chain`, as each call produces a **different** certificate and keypair.
 
-### Cách B: Tạo khóa riêng tại workload rồi gửi CSR
+### Option B: Generate the private key on the workload and send a CSR
 
-Nếu chính sách yêu cầu private key không rời HSM, keystore hoặc máy chủ ứng dụng, hãy sinh khóa **ở phía sử dụng**, xây PKCS#10 CSR rồi gọi `POST /v1/pki/sign/orders-server`. Vault chỉ ký CSR và trả về chứng thư cùng CA chain; private key **không được gửi lên Vault**.
+If policy requires that the private key never leave an HSM, keystore, or application host, generate the key **on the consuming side**, build a PKCS#10 CSR, and call `POST /v1/pki/sign/orders-server`. Vault only signs the CSR and returns the certificate and CA chain; the private key is **never sent to Vault**.
 
-Ví dụ OpenSSL đơn giản trên một máy thử nghiệm an toàn (đã cấu hình Vault CLI):
+Simple OpenSSL example on a secure test host (with Vault CLI configured):
 
 ~~~bash
 umask 077
@@ -150,28 +150,28 @@ openssl req -new -newkey ec \
   -subj "/CN=orders.svc.example.internal" \
   -addext "subjectAltName=DNS:orders.svc.example.internal"
 
-# Cần role cho phép dùng tên CN/SAN từ CSR.
+# Role must permit using CN/SAN names from the CSR.
 vault write pki/sign/orders-server \
   csr=@tls-next.csr \
   ttl=24h
 ~~~
 
-Trong trường hợp này, phải giữ an toàn file `tls-next.key` (hoặc giữ khóa trong thiết bị/keystore được kiểm soát), ghép chứng thư kết quả với **chính private key đã tạo CSR**. Các lựa chọn `use_csr_common_name`, `use_csr_sans` và ràng buộc của role ảnh hưởng dữ liệu thực tế trên chứng thư; sau khi ký cần **đọc lại X.509** để xác minh DNS SAN/KU/EKU, không chỉ tin vào nội dung CSR ban đầu.
+In this case, keep `tls-next.key` safe (or store the key in a controlled device/keystore) and pair the resulting certificate with **the exact private key that generated the CSR**. Role options `use_csr_common_name`, `use_csr_sans`, and role constraints affect the resulting certificate fields; after signing, **parse the X.509 certificate** to verify DNS SAN/KU/EKU rather than trusting the initial CSR alone.
 
-| Tiêu chí | `pki/issue/<role>` | `pki/sign/<role>` |
+| Criterion | `pki/issue/<role>` | `pki/sign/<role>` |
 | --- | --- | --- |
-| Nơi sinh private key | Vault sinh theo request/role rồi trả về cho caller | Workload/HSM sinh và giữ khóa |
-| Dữ liệu caller nhận | Chứng thư, khóa riêng, issuer/CA chain, metadata | Chứng thư đã ký, issuer/CA chain, metadata; không có private key |
-| Phù hợp khi | Hệ thống quản lý và phân phối secret/keystore tập trung | Không được phép để private key rời workload hoặc HSM |
-| Trách nhiệm chính | Giữ bí mật bundle trả về, phân phối đúng máy | Quản lý khóa/CSR và chứng minh key pair khớp |
+| Where private key is generated | Vault generates per request/role and returns to caller | Workload/HSM generates and retains the key |
+| Data caller receives | Certificate, private key, issuer/CA chain, metadata | Signed certificate, issuer/CA chain, metadata; no private key |
+| Best fit | Centralized secret/keystore management and distribution | Private key must never leave workload or HSM |
+| Primary responsibility | Keep returned bundle secret, distribute to the right host | Manage key/CSR and prove keypair correspondence |
 
-### Trường hợp nào cần thay CA?
+### When does the CA need to change?
 
-Đổi **leaf certificate** và đổi **issuing CA** là hai công việc khác nhau. Nếu cùng intermediate CA còn hợp lệ, client thường không phải đổi truststore. Khi CA/issuer thay đổi, cần triển khai trust anchor mới tới các client, thiết kế khoảng chồng lấn tin cậy, cập nhật chain được máy chủ gửi và kiểm thử cả hai phía trước khi rút CA cũ. Không tự thêm một leaf certificate đơn lẻ vào truststore để thay thế cơ chế tin cậy CA nếu thiết kế đang dùng PKI chuẩn.
+Rotating a **leaf certificate** and rotating an **issuing CA** are two separate operations. While the same intermediate CA remains valid, clients normally do not need truststore updates. When changing a CA/issuer, roll out the new trust anchor to clients first, plan a trust overlap window, update the chain sent by servers, and verify both sides before retiring the old CA. Never add a standalone leaf certificate to truststores as a substitute for standard CA trust when using PKI.
 
-## 5. Cấp chứng thư bằng Spring Vault
+## 5. Issuing certificates with Spring Vault
 
-Spring Vault cung cấp `VaultPkiOperations` để phát hành và ký chứng thư. Giả sử ứng dụng đã có `VaultOperations` do cấu hình Vault endpoint, TLS, workload authentication và session management cung cấp:
+Spring Vault provides `VaultPkiOperations` to issue and sign certificates. Assume the application has a `VaultOperations` bean configured with Vault endpoint, TLS, workload authentication, and session management:
 
 ~~~java
 import java.security.cert.CertificateException;
@@ -197,8 +197,8 @@ public class OrdersCertificateIssuer {
     }
 
     /**
-     * Gọi Vault một lần và nhận một bộ chứng thư/khóa thống nhất.
-     * Đối tượng trả về có PRIVATE KEY: không log, không serialize công khai.
+     * Calls Vault once and returns a consistent certificate/key bundle.
+     * Returned object contains PRIVATE KEY: never log or publicly serialize.
      */
     public CertificateBundle issueReplacement() throws CertificateException {
         VaultCertificateRequest request = VaultCertificateRequest.builder()
@@ -211,10 +211,10 @@ public class OrdersCertificateIssuer {
                 .getRequiredData();
 
         X509Certificate leaf = bundle.getX509Certificate();
-        leaf.checkValidity(); // Kiểm tra NotBefore và NotAfter tại thời điểm cấp.
+        leaf.checkValidity(); // Checks NotBefore and NotAfter at issuance time.
 
         if (!hasDnsSan(leaf, HOST)) {
-            throw new CertificateException("Chứng thư không có DNS SAN mong đợi");
+            throw new CertificateException("Certificate does not contain expected DNS SAN");
         }
 
         return bundle;
@@ -227,7 +227,7 @@ public class OrdersCertificateIssuer {
             return false;
         }
         for (List<?> item : names) {
-            // GeneralName dNSName có type = 2.
+            // GeneralName dNSName has type = 2.
             if (Integer.valueOf(2).equals(item.get(0))
                     && dns.equalsIgnoreCase((String) item.get(1))) {
                 return true;
@@ -238,17 +238,17 @@ public class OrdersCertificateIssuer {
 }
 ~~~
 
-Sau khi nhận `CertificateBundle`, thành phần triển khai có thể sử dụng `bundle.getCertificate()`, `bundle.getPrivateKey()`, `bundle.getCaChain()`, `bundle.getSerialNumber()` hoặc `bundle.createKeyStore(...)` để chuẩn bị vật liệu TLS. **Không ghi trực tiếp cả bundle ra log**, không trả private key qua REST endpoint, không dùng những đối tượng có `toString()` chứa khóa riêng trong log.
+After obtaining `CertificateBundle`, the deployment component can use `bundle.getCertificate()`, `bundle.getPrivateKey()`, `bundle.getCaChain()`, `bundle.getSerialNumber()`, or `bundle.createKeyStore(...)` to prepare TLS material. **Never log the entire bundle**, expose the private key via REST endpoints, or log objects whose `toString()` prints private keys.
 
-Ví dụ trên kiểm tra hạn và DNS SAN để minh họa, **chưa phải trình kiểm định X.509 đầy đủ**. Trong luồng cài đặt phải kiểm tra thêm mục đích `serverAuth` hoặc `clientAuth` (EKU), `KeyUsage`, chữ ký/chains, thời hạn tối thiểu còn lại và tính tương thích thuật toán; TLS handshake thật mới xác nhận cấu hình end-to-end.
+The example checks validity dates and DNS SAN for illustration and **is not a complete X.509 validator**. In the installation workflow, also verify `serverAuth` or `clientAuth` EKU, `KeyUsage`, signatures/chains, minimum remaining lifetime, and algorithm compatibility; a real TLS handshake confirms end-to-end configuration.
 
-Khi dùng CSR:
+When using a CSR:
 
 ~~~java
 import org.springframework.vault.support.Certificate;
 import org.springframework.vault.support.VaultSignCertificateRequestResponse;
 
-// csrPem chứa CSR được tạo bởi thư viện PKI/HSM bên ngoài.
+// csrPem holds a CSR generated by an external PKI/HSM library.
 VaultCertificateRequest request = VaultCertificateRequest.builder()
         .commonName("orders.svc.example.internal")
         .ttl(Duration.ofHours(24))
@@ -259,16 +259,16 @@ VaultSignCertificateRequestResponse result = vault
         .signCertificateRequest("orders-server", csrPem, request);
 
 Certificate signedCertificate = result.getRequiredData();
-// Cài đặt chứng thư cùng private key đang nằm phía workload.
+// Install certificate alongside the private key retained on the workload side.
 ~~~
 
-Không đồng nhất **thành công của API Spring Vault** với **chứng thư đã được runtime TLS sử dụng**. `issueReplacement()` chỉ cấp và kiểm tra dữ liệu ban đầu; cơ chế bảo quản và cập nhật thành phần TLS phải được thiết kế riêng.
+Do not equate **Spring Vault API success** with **the TLS runtime already using the new certificate**. `issueReplacement()` only requests and performs initial checks on the material; storing and updating TLS components must be designed separately.
 
-## 6. Cập nhật thành phần TLS đang dùng chứng thư
+## 6. Updating the TLS component consuming the certificate
 
-### 6.1. Trường hợp HTTPS server Spring Boot
+### 6.1. Spring Boot HTTPS server case
 
-Ví dụ Spring Boot sử dụng **SSL bundle PEM** với file ở ổ đĩa/volume ngoài ứng dụng:
+Example Spring Boot setup using a **PEM SSL bundle** backed by files on an external volume/disk:
 
 ~~~yaml
 spring:
@@ -286,60 +286,60 @@ server:
     bundle: orders-tls
 ~~~
 
-Đây là khả năng của **Spring Boot** có hỗ trợ SSL bundle reload (ví dụ các phiên bản Spring Boot 3.2+ phù hợp), **không phải chức năng tự động của Vault PKI**. Bộ file phải do một controller/agent/sidecar/quy trình cấp chứng thư khác cập nhật. Tomcat và Netty là các web server được Spring Boot hỗ trợ reload SSL bundle theo tài liệu; hãy kiểm tra đúng phiên bản Boot và server nhúng đang dùng. Với server hoặc TLS consumer không hỗ trợ reload, sử dụng rolling restart hoặc tái tạo SSL context theo cơ chế được hỗ trợ.
+This relies on **Spring Boot's** SSL bundle reload feature (e.g., supported Spring Boot 3.2+ versions), **not an automatic Vault PKI feature**. The files must be updated by a controller, agent, sidecar, or certificate rotation job. According to Spring Boot docs, Tomcat and Netty support SSL bundle reloading; verify exact support for your Boot version and embedded server. For servers or TLS consumers that do not support hot reload, use rolling restarts or re-initialize the SSL context per supported mechanism.
 
-`fullchain.pem` thường gồm **leaf certificate trước, sau đó các intermediate certificate cần thiết**, tránh gửi root CA dư thừa khi không cần. `tls.key` phải là private key tương ứng với leaf. Cả hai file phải được phân quyền chặt, không nằm trong Git, Docker image công khai hay artefact build.
+`fullchain.pem` usually contains **the leaf certificate first, followed by required intermediate certificates**, omitting the root CA when unneeded. `tls.key` must be the private key matching the leaf. Both files must have strict permissions and never appear in Git, public Docker images, or build artifacts.
 
-Quy trình cập nhật file:
+File update procedure:
 
-1. Cấp chứng thư/khóa mới và nhận đủ chain từ **một** kết quả.
-2. Ghi vào thư mục staging có quyền truy cập tối thiểu (thường chỉ chủ sở hữu đọc private key), không ghi đè bản đang dùng khi chưa kiểm định.
-3. Kiểm tra private key khớp public key trên leaf, DNS SAN/EKU/CA chain và hạn hiệu lực.
-4. Kích hoạt **theo một phiên bản nhất quán**: dùng cơ chế triển khai/secret mount hỗ trợ cập nhật có phối hợp, hoặc tạo PKCS#12 và thay một artifact thống nhất, hoặc triển khai rolling instance mới. Tránh trạng thái watcher thấy `fullchain.pem` mới nhưng `tls.key` vẫn cũ.
-5. Đợi reload/rolling readiness thành công, mở kết nối TLS mới, xác nhận **serial/fingerprint** đang phục vụ thuộc chứng thư mới.
-6. Chỉ hoàn tất khi instance đã cập nhật và health check đạt; giữ bản cũ còn hợp lệ trong khoảng rollback thích hợp nếu không có sự cố lộ khóa.
+1. Issue the new certificate/key and receive the complete chain from **one** result.
+2. Write to a staging directory with least-privilege permissions (typically owner-only read for the private key); do not overwrite the active version before validation.
+3. Verify the private key matches the leaf's public key, DNS SAN/EKU/CA chain, and validity dates.
+4. Activate **as a consistent version**: use a secret mount/deployment mechanism supporting atomic coordinated updates, or package PKCS#12 and swap a single artifact, or roll out new instances. Avoid states where the file watcher sees the new `fullchain.pem` while `tls.key` is still the old one.
+5. Wait for reload/rolling readiness to succeed, open a fresh TLS connection, and verify the served **serial/fingerprint** belongs to the new certificate.
+6. Mark complete only after instances are updated and health checks pass; keep the prior valid version available for a rollback window if no key compromise occurred.
 
-Với các file PEM cập nhật riêng rẽ, file watcher của Spring Boot có thuộc tính `spring.ssl.bundle.watch.file.quiet-period` để chờ file ổn định trước khi reload. Tính năng đó giúp giảm lỗi trong lúc ghi file, nhưng **không thay thế** kiểm tra sự đồng bộ của cặp khóa/chứng thư và xác minh handshake.
+When PEM files are updated separately, Spring Boot's file watcher provides `spring.ssl.bundle.watch.file.quiet-period` to wait for files to stabilize before reloading. That reduces partial-write glitches, yet **does not replace** verifying key/cert consistency and testing handshakes.
 
-### 6.2. Trường hợp ứng dụng Java gọi dịch vụ khác qua mTLS
+### 6.2. Java application calling other services over mTLS
 
-Với client mTLS, ứng dụng thường có **keystore chứa chứng thư/khóa của client**, đồng thời có **truststore tin CA phía server**. Khi cấp lại client certificate:
+For an mTLS client, the application typically holds a **keystore with the client certificate/key** and a **truststore trusting the server's CA**. When replacing the client certificate:
 
-- Thay identity bundle (private key + leaf + chain) được HTTP/gRPC client sử dụng; áp dụng reload hoặc khởi tạo TLS client/SSL context mới theo khả năng của thư viện.
-- Xác minh endpoint phía server vẫn chấp nhận chứng thư mới dựa trên CA, SAN/subject, EKU `clientAuth` và chính sách xác thực của hệ thống.
-- Làm mới các connection pool, HTTP/2 connections hoặc phiên TLS sống lâu nếu cần. Kiểm thử bằng **handshake mới**; kết nối đã mở từ trước không phải bằng chứng đã cập nhật chứng thư.
-- Nếu CA thay đổi, chuẩn bị truststore phía cả hai chiều trong thời gian chuyển tiếp, tránh cắt đứt mTLS giữa các service.
+- Swap the identity bundle (private key + leaf + chain) used by the HTTP/gRPC client; trigger reload or initialize a new TLS client/SSL context per library capabilities.
+- Verify the server endpoint accepts the new certificate based on CA, SAN/subject, `clientAuth` EKU, and authorization policy.
+- Refresh connection pools, HTTP/2 connections, or long-lived TLS sessions if necessary. Test with a **fresh handshake**; pre-existing open connections are not proof that the certificate updated.
+- If the CA changes, prepare truststores on both sides during the transition so inter-service mTLS does not break.
 
-Ví dụ một ứng dụng dùng `SslBundle` có thể gọi `sslBundle.createSslContext()` để tạo ngữ cảnh TLS cho kết nối **mới**. Việc bundle có thể reload không đồng nghĩa thư viện client bất kỳ sẽ tự thay SSL context/connection pool; hãy làm theo hợp đồng của client thực tế.
+For example, an app using `SslBundle` can invoke `sslBundle.createSslContext()` to build a TLS context for **new** connections. Bundle reloadability does not mean every client library automatically replaces existing SSL contexts or connection pools; follow the exact client library's contract.
 
-### 6.3. Ingress, proxy, Kubernetes và các thành phần khác
+### 6.3. Ingress, proxy, Kubernetes, and other layers
 
-Nếu TLS terminate ở ingress controller hoặc reverse proxy, việc thay chứng thư bên trong ứng dụng Spring Boot **không đổi** chứng thư trên endpoint internet. Phải cập nhật tại **đúng nơi terminate TLS**.
+If TLS terminates at an ingress controller or reverse proxy, replacing certificates inside the Spring Boot application **does not change** the certificate presented on the public endpoint. Update **where TLS actually terminates**.
 
-Trên Kubernetes, cert-manager với Vault issuer là một phương án quản lý CSR/cấp mới và Kubernetes Secret. Tuy vậy, controller chỉ bảo đảm Secret được cập nhật theo cơ chế của nó; các Pod/ingress/proxy còn cần hỗ trợ reload Secret hoặc rollout. Với mỗi tầng, ghi rõ **chủ sở hữu vật liệu TLS**, cách phát hiện thay đổi, hành động kích hoạt và bằng chứng handshake.
+On Kubernetes, cert-manager with a Vault issuer is a common option for managing CSRs/reissuance and Kubernetes Secrets. Still, the controller only updates the Secret according to its mechanics; Pods, ingresses, and proxies still need Secret reload support or rollouts. For each layer, document **the owner of the TLS material**, change detection, activation action, and handshake verification.
 
-## 7. Kiểm tra chứng thư trước và sau khi kích hoạt
+## 7. Verifying certificates before and after activation
 
-Một số kiểm tra bằng OpenSSL; các lệnh dưới đây chỉ đọc chứng thư/khóa ở **môi trường thử nghiệm có quyền hợp lệ**. Không đưa private key vào stdout/log.
+Useful OpenSSL checks; run the commands below only against certificates/keys in **an authorized test environment**. Never send private keys to stdout or logs.
 
 ~~~bash
-# Xem tên, serial, hạn và SAN trên chứng thư sắp cài đặt.
+# Inspect subject, issuer, serial, validity, and SANs on the candidate certificate.
 openssl x509 -in fullchain.pem \
   -noout -subject -issuer -serial -dates -ext subjectAltName
 
-# Trả về exit 0 nếu leaf chưa hết hạn trong 12 giờ tới.
+# Returns exit 0 if the leaf does not expire within the next 12 hours.
 openssl x509 -in fullchain.pem -checkend 43200 -noout
 
-# Fingerprint SHA-256 của chứng thư sắp cài.
+# SHA-256 fingerprint of the candidate certificate.
 openssl x509 -in fullchain.pem -noout -fingerprint -sha256
 
-# Kiểm tra khả năng xây chain đến CA gốc được tin cậy.
-# ca-root.pem là trust anchor; intermediate.pem chứa intermediate CA.
+# Verify chain construction up to a trusted root CA.
+# ca-root.pem is the trust anchor; intermediate.pem contains intermediate CAs.
 openssl verify -CAfile ca-root.pem \
   -untrusted intermediate.pem fullchain.pem
 ~~~
 
-Đối chiếu public key lấy từ chứng thư và private key tương ứng bằng digest của phần DER public key:
+Cross-check the leaf certificate's public key against the private key using the DER public key digest:
 
 ~~~bash
 openssl x509 -in fullchain.pem -pubkey -noout \
@@ -350,103 +350,103 @@ openssl pkey -in tls.key -pubout -outform DER \
   | openssl dgst -sha256
 ~~~
 
-Hai digest phải giống nhau. Đây là bước xác minh key pair; **không** so sánh chuỗi PEM vì encoding/định dạng có thể khác dù chứa cùng khóa.
+Both digests must match. This verifies the keypair; **do not** compare PEM strings directly because encoding/formatting can differ even for the same key.
 
-Sau khi reload/rollout, kiểm tra từ mạng tới đúng endpoint đang phục vụ:
+After reload/rollout, verify over the network against the live serving endpoint:
 
 ~~~bash
-# Chỉ đọc chứng thư máy chủ qua một TLS handshake mới.
+# Inspect the server certificate via a fresh TLS handshake.
 openssl s_client \
   -connect orders.svc.example.internal:8443 \
   -servername orders.svc.example.internal \
   -showcerts </dev/null
 
-# Thử HTTPS thực sự, với CA đã tin cậy và hostname verification.
+# Perform a real HTTPS check with trusted CA and hostname verification.
 curl --cacert ca-root.pem \
   https://orders.svc.example.internal:8443/actuator/health
 ~~~
 
-Kết quả `s_client` cần được kiểm tra chứng thư leaf, serial/fingerprint, chain và trạng thái xác minh; endpoint có thể cần cung cấp CA bằng `-CAfile`. `curl --cacert` là ví dụ xác thực CA và hostname, nhưng endpoint kiểm tra sức khỏe có thể đặt ở đường dẫn khác hoặc yêu cầu xác thực. **Không sử dụng `curl -k`/`--insecure` để tuyên bố TLS đã an toàn**.
+Inspect `s_client` output for the leaf certificate, serial/fingerprint, chain, and verification status; pass `-CAfile` if needed. `curl --cacert` demonstrates CA and hostname verification, though health endpoints may use another path or require auth. **Never use `curl -k`/`--insecure` to claim TLS is working safely**.
 
-Nếu trước ứng dụng có load balancer, một lần handshake chỉ đại diện cho backend được chọn. Cần kiểm tra từng instance hoặc dùng telemetry/health gate về phiên bản chứng thư; nếu có SNI hoặc nhiều port TLS, kiểm tra đúng hostname và port.
+If a load balancer sits in front of the app, one handshake tests only the selected backend instance. Check every instance or use telemetry/health gates tracking certificate version; if SNI or multiple TLS ports are used, test the exact hostname and port.
 
-## 8. Thu hồi chứng thư cũ và quản lý rollback
+## 8. Revoking old certificates and managing rollbacks
 
-Thay chứng thư không nhất thiết phải thu hồi ngay leaf cũ. Với vòng thay bình thường, có thể duy trì ngắn hạn hai chứng thư còn hợp lệ để hỗ trợ rollout và rollback, miễn tuân thủ chính sách bảo mật. Nếu private key cũ bị lộ, danh tính máy chủ bị chiếm dụng hoặc quy định yêu cầu chấm dứt tin cậy, việc **thu hồi** cần xử lý khẩn cấp.
+Replacing a certificate does not always require revoking the old leaf immediately. During routine rotation, keeping two valid certificates briefly overlapping supports rollouts and rollbacks, provided security policy permits. If the old private key is compromised, host identity is hijacked, or policy mandates ending trust, **revocation** is urgent.
 
-Vault PKI cho phép thu hồi theo serial, ví dụ thao tác **quản trị được phân quyền riêng**:
+Vault PKI supports revoking by serial, for instance via a **separately authorized admin operation**:
 
 ~~~bash
-vault write pki/revoke serial_number="<serial-cua-chung-thu-cu>"
+vault write pki/revoke serial_number="<old-certificate-serial>"
 ~~~
 
-Thu hồi không có nghĩa mọi TLS client lập tức biết chứng thư cũ không còn hợp lệ. Hiệu quả phụ thuộc việc máy khách tải và kiểm tra CRL/OCSP theo thiết kế PKI, thời gian cache và cách triển khai kiểm tra trạng thái thu hồi. Với chứng thư rất ngắn hạn, chính sách có thể chủ yếu dựa vào TTL và cô lập workload; quyết định cần xét yêu cầu bảo mật cụ thể.
+Revocation does not mean every TLS client instantly knows the old certificate is invalid. Enforcement depends on whether clients download and check CRL/OCSP per PKI design, cache lifetimes, and revocation implementation. For very short-lived certificates, policies may rely primarily on short TTLs and workload isolation; decisions should match specific security requirements.
 
-Khi rotation thất bại, có thể rollback về bản cũ **nếu bản đó còn hiệu lực, khóa chưa bị lộ và policy cho phép**. Không rollback sang chứng thư đã hết hạn, bị thu hồi hoặc sai SAN chỉ để “khôi phục dịch vụ”. Nếu mọi chứng thư hiện có đều không hợp lệ, chuyển sang quy trình khôi phục sự cố và cấp vật liệu hợp lệ mới.
+When rotation fails, rolling back to the prior version is acceptable **only if it is still valid, its key was not compromised, and policy permits**. Never roll back to an expired, revoked, or wrong-SAN certificate just to "restore service." If all existing certificates are invalid, switch to incident recovery and issue fresh valid material.
 
-## 9. Lỗi thường gặp, cảnh báo và kế hoạch dự phòng
+## 9. Common errors, alerts, and contingency plans
 
-| Hiện tượng | Khả năng nguyên nhân | Hành động |
+| Symptom | Potential cause | Action |
 | --- | --- | --- |
-| Vault trả 403 khi cấp lại | Token hết hạn, workload auth sai, policy thiếu `update` cho `pki/issue/<role>` | Kiểm tra quá trình auth/token và policy đúng endpoint; không đưa token vào log |
-| Vault trả 400 | CN/SAN không được role chấp nhận, TTL vượt giới hạn, CSR không hợp lệ | Kiểm tra role, request, SAN và giới hạn của issuer |
-| API trả chứng thư nhưng TLS vẫn dùng serial cũ | Chưa cập nhật nơi terminate TLS, chưa reload, một replica bị bỏ sót | Đối chiếu cert trên runtime và từng instance; kích hoạt lại theo cơ chế được hỗ trợ |
-| TLS handshake lỗi ngay sau reload | Private key không khớp leaf, thiếu chain, SAN/EKU sai, CA chưa tin cậy | Validate ở staging, khôi phục bản hợp lệ và kiểm tra chain/hostname |
-| Cert mới hết hạn sớm hơn dự kiến | CA sắp hết hạn, role/backend giới hạn TTL | Đọc `Not After` thực tế trên leaf và theo dõi hạn của intermediate CA |
-| Rotation hàng loạt gây tải lên Vault | Mọi workload cấp lại cùng một thời điểm | Giảm tần suất phù hợp, thêm jitter, giới hạn song song và retry có backoff |
-| Lỗi Vault trong lúc rotation | Timeout, 429, 5xx, mất mạng hoặc leader failover | Giữ chứng thư cũ còn hợp lệ, retry hữu hạn, phát cảnh báo trước sát hạn; fail closed khi không còn cert hợp lệ |
+| Vault returns 403 during reissuance | Expired token, broken workload auth, policy lacks `update` on `pki/issue/<role>` | Inspect auth/token flow and exact endpoint policy; never log tokens |
+| Vault returns 400 | CN/SAN rejected by role, TTL exceeds cap, invalid CSR | Check role, request, SANs, and issuer limits |
+| API returns new cert but TLS still serves old serial | Wrong TLS termination layer updated, reload missed, or a replica skipped | Compare runtime certs across instances; re-trigger reload via supported mechanism |
+| TLS handshake fails right after reload | Private key mismatches leaf, missing chain, wrong SAN/EKU, untrusted CA | Validate in staging, restore valid bundle, and inspect chain/hostname |
+| New cert expires earlier than expected | CA nearing expiration, role/backend TTL cap | Read actual `Not After` on the leaf and monitor intermediate CA expiry |
+| Mass rotation spikes load on Vault | All workloads reissue at the exact same moment | Adjust cadence, add jitter, cap concurrency, and use backoff retries |
+| Vault outage during rotation | Timeout, 429, 5xx, network partition, or leader failover | Keep valid existing certificate, use bounded retries, alert before expiry; fail closed if no valid cert remains |
 
-Giám sát cần phân biệt ít nhất ba mốc:
+Monitoring should distinguish at least three signals:
 
-- **`certificate_remaining_seconds`**: thời gian còn lại của **chứng thư đang phục vụ**, không chỉ chứng thư vừa được Vault cấp.
-- **`certificate_rotation_last_success_timestamp`** và số lần/thời gian lỗi cấp mới, staging, reload, handshake; log chỉ nên chứa role, hostname, issuer ID/serial/fingerprint không nhạy cảm theo chính sách.
-- **Độ đồng nhất** giữa các replica: còn bao nhiêu instance dùng serial cũ, serial mới; thời gian hoàn thành rollout và cảnh báo khi vượt ngưỡng.
+- **`certificate_remaining_seconds`**: remaining lifetime of **the actively served certificate**, not only a newly issued certificate from Vault.
+- **`certificate_rotation_last_success_timestamp`** and failure counts/durations for issuance, staging, reload, and handshakes; logs should contain only policy-approved non-sensitive role, hostname, issuer ID/serial/fingerprint.
+- **Consistency** across replicas: how many instances still serve the old serial vs. new serial, rollout completion time, and alerts when thresholds are exceeded.
 
-Các tên metric trên chỉ là ví dụ để xây hệ thống quan sát, **không mặc định là metric có sẵn của Spring Vault**. Có thể đưa vào Micrometer/Prometheus và tạo cảnh báo nhiều mức, chẳng hạn cảnh báo sớm khi chạm ngưỡng rotation, cảnh báo khẩn khi gần hết hạn hoặc lỗi toàn bộ lần retry.
+These metric names are observability examples, **not built-in Spring Vault metrics**. Export them via Micrometer/Prometheus and configure multi-tier alerts, such as early warnings at the rotation threshold and urgent alerts near expiration or after all retries fail.
 
-## 10. Kiểm thử tích hợp theo vòng đời
+## 10. Lifecycle integration testing
 
-Một bài lab nên sử dụng Vault test instance có cấu hình PKI/issuer/role sẵn và một ứng dụng Spring Boot test chạy HTTPS. Phân tách tài khoản quản trị PKI và tài khoản cấp chứng thư của workload.
+A lab setup should use a test Vault instance with pre-configured PKI/issuer/role and a test Spring Boot HTTPS application. Keep PKI admin accounts separate from workload certificate-issuance accounts.
 
-| Tình huống | Cách thử | Điều kiện đạt |
+| Scenario | How to test | Pass criteria |
 | --- | --- | --- |
-| Phát hành cơ bản | Dùng `VaultPkiOperations.issueCertificate` hai lần cùng CN | Hai lần tạo chứng thư với serial khác nhau; thông tin SAN/TTL hợp lệ |
-| Không có quyền | Workload thiếu `pki/issue/orders-server` | API báo lỗi phân quyền; không tạo/triển khai chứng thư |
-| CN/SAN không hợp lệ | Yêu cầu domain ngoài `allowed_domains` | Vault từ chối yêu cầu theo role |
-| Thay key pair | Cấp cert + key mới, dùng OpenSSL kiểm tra | Public key trên leaf khớp private key mới; không nhầm khóa cũ |
-| Reload TLS thành công | Gắn vật liệu mới vào Spring Boot SSL bundle được hỗ trợ | Handshake tới server mới nhận serial/fingerprint mới; HTTPS health OK |
-| Không reload được | Giả lập consumer không hỗ trợ hoặc cố ý không kích hoạt | Hệ thống phát hiện serial runtime còn cũ, không báo rotation hoàn tất |
-| Mất Vault khi còn hạn | Ngắt Vault trong cửa sổ rotation | Service vẫn dùng chứng thư cũ còn hiệu lực; retry, cảnh báo và không tạo file rỗng |
-| Cấp gần hết hạn | Yêu cầu TTL/issuer sát hạn | Chính sách ngăn cài chứng thư không còn đủ thời gian phục vụ |
-| Client mTLS | Thay chứng thư client, tạo kết nối mTLS mới | Server chấp nhận đúng client identity, EKU/CA và chính sách phân quyền |
-| CA thay đổi | Đổi issuer theo kế hoạch, cập nhật truststore | Client tin cả chain chuyển tiếp rồi mới rút CA cũ theo gate |
+| Basic issuance | Call `VaultPkiOperations.issueCertificate` twice with the same CN | Two calls produce certificates with distinct serials and valid SAN/TTL |
+| Unauthorized | Workload lacks `pki/issue/orders-server` | API fails with authorization error; no certificate generated/deployed |
+| Invalid CN/SAN | Request domain outside `allowed_domains` | Vault rejects request per role |
+| Keypair rotation | Issue new cert + key and inspect with OpenSSL | Leaf public key matches new private key, not the old key |
+| TLS reload succeeds | Place new material into a supported Spring Boot SSL bundle | New handshake to server sees new serial/fingerprint; HTTPS health OK |
+| Reload fails | Simulate unsupported consumer or skip activation | Runtime monitoring detects stale serial and does not report rotation complete |
+| Vault outage while valid | Disconnect Vault during rotation window | Service keeps using valid existing cert, retries, alerts, and writes no empty files |
+| Near-expiry issuance | Request TTL/issuer near expiration | Guard policy blocks installing a certificate with insufficient remaining lifetime |
+| mTLS client | Rotate client cert and open a fresh mTLS connection | Server accepts expected client identity, EKU/CA, and authorization policy |
+| CA change | Rotate issuer per plan and update truststore | Clients trust both chains during transition before retiring old CA per gate |
 
-Khi viết test tự động, đừng chỉ assert kết quả `issueCertificate`. Hãy chứng minh trạng thái **trước/sau** qua X.509 đọc từ socket TLS, kiểm tra riêng happy path, rollback và failure path. Test không nên phụ thuộc vào việc Vault trả đúng một số serial hay một timestamp cố định; đó là dữ liệu động.
+When writing automated tests, do not assert only on `issueCertificate` outputs. Prove **before/after** state via X.509 certificates read from a TLS socket, and test happy paths, rollbacks, and failure paths separately. Tests must not hardcode specific serials or timestamps from Vault, as those values are dynamic.
 
-## 11. Checklist triển khai thực tế
+## 11. Practical deployment checklist
 
-Trước khi rollout, người phụ trách cần trả lời được:
+Before rollout, owners should be able to answer:
 
-1. **Ai sở hữu renewal?** Scheduler trong Java, controller riêng, cert-manager, sidecar hay nền tảng vận hành? Chỉ một nơi được chủ động cấp mới cho cùng bộ vật liệu TLS.
-2. **Ai sở hữu key?** Vault tạo/trao bundle, hay workload/HSM tạo key và gửi CSR? Bảo vệ private key ở điểm nào và trong bao lâu?
-3. **Đường đi TLS ở đâu?** Spring Boot, ingress, proxy hay client outbound? Mỗi nơi dùng cert/keystore/truststore nào?
-4. **Khi nào rotate?** Ngưỡng tính từ `Not After` thực tế, có biên an toàn, jitter, retry/backoff và cảnh báo trước hết hạn.
-5. **Làm sao biết đã thành công?** Serial/fingerprint trên handshake mới, readiness và kiểm tra hostname/CA, có xác minh đủ các replica.
-6. **Điều gì xảy ra khi lỗi?** Không ghi đè bản đang hoạt động trước validate; rollback chỉ về chứng thư còn tin cậy; có kịch bản khi Vault không sẵn sàng.
-7. **Khi nào thu hồi cert cũ?** Quy trình vận hành bình thường khác với khóa bị lộ; quyền revoke và phân phối CRL/OCSP phải rõ ràng.
+1. **Who owns renewal?** Java scheduler, dedicated controller, cert-manager, sidecar, or platform tooling? Only one owner should actively renew a given TLS asset set.
+2. **Who owns the key?** Does Vault generate/return the bundle, or does the workload/HSM generate keys and send CSRs? Where and for how long is the private key protected?
+3. **Where is the TLS path?** Spring Boot, ingress, proxy, or outbound client? Which cert/keystore/truststore does each layer use?
+4. **When do we rotate?** Threshold computed from actual `Not After`, with safety margin, jitter, retry/backoff, and pre-expiry alerts.
+5. **How do we know it succeeded?** Serial/fingerprint on a fresh handshake, readiness, and hostname/CA checks across all replicas.
+6. **What happens on failure?** Never overwrite active valid material before validation; roll back only to trusted valid certs; handle Vault unavailability cleanly.
+7. **When do we revoke old certs?** Routine rotation differs from key compromise; revocation permissions and CRL/OCSP distribution must be clear.
 
-Nhớ nguyên tắc trung tâm: **Vault PKI phát hành chứng thư mới; bộ phận triển khai đưa nó vào đúng thành phần TLS; handshake thực tế xác nhận toàn bộ quá trình đã có hiệu lực.** Với Spring Vault, mọi bước đều cần tôn trọng phân quyền workload, vòng đời token, sự nhất quán key pair và khả năng hoạt động khi Vault tạm thời không truy cập được.
+Keep the core principle in mind: **Vault PKI issues the new certificate; the deployment pipeline places it into the right TLS component; a real handshake confirms the entire transition took effect.** With Spring Vault, every step must respect workload authorization, token lifecycles, keypair consistency, and resilience when Vault is temporarily unreachable.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao gọi `vault lease renew` không thể kéo dài `Not After` của chứng thư X.509 hiện đang phục vụ?
-2. Hai endpoint `pki/issue/<role>` và `pki/sign/<role>` khác nhau như thế nào về vị trí của private key?
-3. Sau khi `VaultPkiOperations.issueCertificate` thành công, còn những bước nào để một server Spring Boot dùng chứng thư mới?
-4. Vì sao cập nhật `tls.crt` trước `tls.key` có thể gây lỗi TLS, và có những biện pháp nào để tránh?
-5. Khi cùng một CA tiếp tục cấp leaf mới, có cần thay truststore client không? Trường hợp nào câu trả lời thay đổi?
-6. Sự khác nhau giữa “Vault cấp cert mới”, “file đã thay” và “TLS runtime dùng cert mới” được kiểm chứng bằng chỉ số hoặc thao tác nào?
+1. Why cannot running `vault lease renew` extend `Not After` on an actively served X.509 certificate?
+2. How do `pki/issue/<role>` and `pki/sign/<role>` differ regarding where the private key resides?
+3. After `VaultPkiOperations.issueCertificate` succeeds, what additional steps are needed for a Spring Boot server to serve the new certificate?
+4. Why can updating `tls.crt` before `tls.key` cause TLS failures, and how can that be prevented?
+5. When the same CA continues issuing new leaf certificates, do client truststores need to change? In what scenario does that answer change?
+6. Which metrics or checks verify the difference between "Vault issued a new cert," "files updated," and "TLS runtime serves the new cert"?
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — Set up and use the PKI secrets engine](https://developer.hashicorp.com/vault/docs/secrets/pki/setup)
 - [HashiCorp Vault — PKI Secrets Engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki)

@@ -1,55 +1,55 @@
-# Thêm thư viện Java client và tạo `ConnectionFactory`
+# Adding the Java Client Library and Creating a `ConnectionFactory`
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Khi một ứng dụng Java cần gửi hoặc nhận thông điệp qua RabbitMQ, bước đầu tiên là thêm **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`) và cấu hình `ConnectionFactory` để mở kết nối AMQP tới broker. Đây là nền tảng cho các bài thực hành tiếp theo về exchange, queue, binding, routing, publisher confirm, consumer acknowledgement, retry, dead-letter và quorum queue.
+When a Java application needs to send or receive messages via RabbitMQ, the first step is to add the **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`) and configure `ConnectionFactory` to open an AMQP connection to the broker. This is the foundation for subsequent hands-on lessons on exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, and quorum queues.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thêm thư viện RabbitMQ Java Client bằng Maven hoặc Gradle.
-- Phân biệt `ConnectionFactory`, `Connection` và `Channel`.
-- Cấu hình host, port, virtual host, tài khoản, heartbeat và timeout.
-- Viết chương trình Java kết nối RabbitMQ, mở channel và giải phóng tài nguyên đúng cách.
-- Nhận biết các lỗi thường gặp khi thiết lập kết nối; biết những điểm cần thay đổi khi chuyển từ môi trường học tập sang production.
+- Add the RabbitMQ Java Client library using Maven or Gradle.
+- Distinguish between `ConnectionFactory`, `Connection`, and `Channel`.
+- Configure host, port, virtual host, credentials, heartbeat, and timeouts.
+- Write a Java program that connects to RabbitMQ, opens a channel, and releases resources properly.
+- Recognize common errors when establishing a connection; know what needs to change when moving from a learning environment to production.
 
-Trong chương **RabbitMQ Java Client** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, ta làm việc trực tiếp với thư viện Java sử dụng giao thức **AMQP 0-9-1**. Nếu dự án dùng Spring Boot/Spring AMQP, tầng `CachingConnectionFactory` của Spring có cách cấu hình và quản lý tài nguyên riêng; không nên áp dụng nguyên xi vòng đời connection/channel ở ví dụ Java thuần vào các bean Spring.
+In the **RabbitMQ Java Client** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, we work directly with the Java library using the **AMQP 0-9-1** protocol. If a project uses Spring Boot/Spring AMQP, Spring's `CachingConnectionFactory` layer has its own configuration and resource management approach; you should not apply the connection/channel lifecycle from plain Java examples verbatim to Spring beans.
 
-## 2. Ba đối tượng cần phân biệt
+## 2. Three Objects to Distinguish
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Java] --> F[ConnectionFactory<br/>Cấu hình kết nối]
-    F --> C[Connection<br/>Kết nối TCP/AMQP tới broker]
-    C --> H1[Channel A<br/>Gửi thông điệp]
-    C --> H2[Channel B<br/>Nhận thông điệp]
-    C --> H3[Channel C<br/>Khai báo tài nguyên]
+    A[Java Application] --> F[ConnectionFactory<br/>Connection configuration]
+    F --> C[Connection<br/>TCP/AMQP connection to broker]
+    C --> H1[Channel A<br/>Publish messages]
+    C --> H2[Channel B<br/>Consume messages]
+    C --> H3[Channel C<br/>Declare resources]
     H1 --> R[(RabbitMQ broker)]
     H2 --> R
     H3 --> R
 ```
 
-| Đối tượng | Vai trò | Cách sử dụng điển hình |
+| Object | Role | Typical Usage |
 | --- | --- | --- |
-| `ConnectionFactory` | Giữ cấu hình và tạo kết nối; bản thân việc khởi tạo factory **chưa** mở kết nối mạng. | Cấu hình khi ứng dụng khởi động, dùng lại để tạo connection khi cần. |
-| `Connection` | Kết nối vật lý/logical AMQP với broker; tạo các channel. | Duy trì lâu dài trong service, tránh tạo mới cho từng thông điệp. |
-| `Channel` | Kênh AMQP chạy trên một connection; thực hiện khai báo queue/exchange, publish, consume, ack... | Tạo theo công việc hoặc từng luồng xử lý; tránh truy cập đồng thời cùng một channel từ nhiều thread. |
+| `ConnectionFactory` | Holds configuration and creates connections; instantiating the factory itself does **not** open a network connection. | Configured at application startup and reused to create connections when needed. |
+| `Connection` | Physical/logical AMQP connection to the broker; creates channels. | Kept long-lived in a service; avoid creating a new one per message. |
+| `Channel` | AMQP channel running on a connection; performs queue/exchange declarations, publishing, consuming, acks, etc. | Created per task or processing thread; avoid concurrent access to the same channel from multiple threads. |
 
-**Luồng thực tế:** `ConnectionFactory` → `newConnection()` → `createChannel()` → thao tác AMQP → đóng `Channel` và `Connection` lúc phù hợp. Việc tạo `ConnectionFactory` thành công **không chứng minh** RabbitMQ có thể truy cập; lỗi mạng hoặc xác thực thường chỉ xuất hiện lúc gọi `newConnection()`.
+**Practical flow:** `ConnectionFactory` → `newConnection()` → `createChannel()` → AMQP operations → close `Channel` and `Connection` at the appropriate time. Successfully creating a `ConnectionFactory` **does not prove** that RabbitMQ is reachable; network or authentication errors usually surface only when calling `newConnection()`.
 
-## 3. Điều kiện trước khi chạy
+## 3. Prerequisites Before Running
 
-1. Có dự án Java (ví dụ JDK 17 trở lên) dùng Maven hoặc Gradle.
-2. RabbitMQ broker đang chạy và có địa chỉ/port truy cập được. Kết nối AMQP thông thường dùng **5672**; AMQP qua TLS thường dùng **5671**, nếu broker đã cấu hình listener TLS.
-3. Có **username**, **password** và quyền truy cập **virtual host** (`vhost`) tương ứng. Vhost mặc định thường là `/`, nhưng tài khoản ứng dụng production nên sử dụng vhost và quyền riêng do quản trị viên cấp.
-4. Firewall, DNS và chính sách mạng cho phép ứng dụng truy cập broker. **15672** là port giao diện quản trị HTTP (nếu được bật), không phải port AMQP cho Java Client.
+1. Have a Java project (for example, JDK 17 or higher) using Maven or Gradle.
+2. Have a running RabbitMQ broker with a reachable address/port. Standard AMQP connections use **5672**; AMQP over TLS typically uses **5671**, if the broker has a TLS listener configured.
+3. Have a **username**, **password**, and access permissions on the corresponding **virtual host** (`vhost`). The default vhost is usually `/`, but production application accounts should use a dedicated vhost and permissions granted by an administrator.
+4. Firewalls, DNS, and network policies allow the application to reach the broker. **15672** is the HTTP management UI port (if enabled), not the AMQP port for the Java Client.
 
-> Tài khoản mặc định `guest` thường bị RabbitMQ giới hạn kết nối từ `localhost` của chính máy chạy broker. Khi ứng dụng chạy trên máy/container khác, hãy dùng tài khoản ứng dụng được cấp quyền thay vì coi `guest/guest` là cấu hình dùng chung.
+> The default `guest` account is typically restricted by RabbitMQ to connections from `localhost` on the machine running the broker itself. When the application runs on another machine or container, use an application account with granted permissions instead of treating `guest/guest` as a shared configuration.
 
-## 4. Thêm thư viện Java Client
+## 4. Adding the Java Client Library
 
 ### Maven (`pom.xml`)
 
-Thêm dependency sau vào phần `<dependencies>` của dự án:
+Add the following dependency to your project's `<dependencies>` section:
 
 ```xml
 <dependency>
@@ -59,7 +59,7 @@ Thêm dependency sau vào phần `<dependencies>` của dự án:
 </dependency>
 ```
 
-`5.22.0` là **phiên bản minh họa** cho ví dụ trong bài, không phải cam kết đó là bản mới nhất. Dự án thực tế cần chọn bản tương thích với JDK và chính sách nâng cấp/bảo mật của đội phát triển. Khi dùng BOM hoặc dependency management của hệ thống, có thể để cơ chế đó quản lý phiên bản.
+`5.22.0` is an **illustrative version** for the examples in this lesson, not a guarantee that it is the latest release. Real-world projects must choose a version compatible with the JDK and the development team's upgrade/security policies. When using a BOM or system dependency management, you can let that mechanism manage the version.
 
 ### Gradle (Groovy DSL, `build.gradle`)
 
@@ -77,27 +77,27 @@ dependencies {
 }
 ```
 
-**Giải thích:** artifact `amqp-client` cung cấp `com.rabbitmq.client.ConnectionFactory`, `Connection`, `Channel` và API AMQP 0-9-1. Nó không tự khởi chạy RabbitMQ broker. Nếu sử dụng `spring-boot-starter-amqp`, Spring đã quản lý dependency của Java client, nên cần kiểm tra dependency tree trước khi thêm một phiên bản độc lập để tránh xung đột.
+**Explanation:** The `amqp-client` artifact provides `com.rabbitmq.client.ConnectionFactory`, `Connection`, `Channel`, and the AMQP 0-9-1 API. It does not start a RabbitMQ broker itself. If you use `spring-boot-starter-amqp`, Spring already manages the Java client dependency, so inspect the dependency tree before adding a standalone version to avoid conflicts.
 
-## 5. Cấu hình `ConnectionFactory` bằng Java
+## 5. Configuring `ConnectionFactory` in Java
 
-### Những thuộc tính thường dùng
+### Commonly Used Properties
 
-| API | Tác dụng | Lưu ý |
+| API | Effect | Notes |
 | --- | --- | --- |
-| `setHost("localhost")` | Hostname/IP của broker. | Trong Docker/Kubernetes, `localhost` là máy/container đang chạy **ứng dụng**, không tự động trỏ đến broker. |
-| `setPort(5672)` | Port listener AMQP. | TLS thường sử dụng listener 5671 nếu được cấu hình. |
-| `setVirtualHost("/")` | Vhost chứa tài nguyên mà client sẽ truy cập. | Tài khoản phải được cấp quyền trên đúng vhost. |
-| `setUsername(...)`, `setPassword(...)` | Thông tin xác thực AMQP. | Đọc từ biến môi trường/secret manager, không ghi mật khẩu vào source code. |
-| `setRequestedHeartbeat(30)` | Đề xuất heartbeat 30 giây, giúp phát hiện kết nối mất liên lạc. | Giá trị heartbeat được thương lượng với broker, không nhất thiết bằng giá trị đề xuất. |
-| `setConnectionTimeout(10_000)` | Timeout thiết lập kết nối TCP (mili giây). | Không đồng nghĩa tổng timeout của mọi thao tác AMQP. |
-| `setHandshakeTimeout(10_000)` | Giới hạn thời gian handshake AMQP (mili giây). | Cần xem xét cùng độ trễ mạng và chính sách broker. |
-| `setAutomaticRecoveryEnabled(true)` | Cho phép client tự khôi phục connection đã kết nối rồi bị gián đoạn. | Không thay thế logic retry cho lần `newConnection()` ban đầu thất bại. |
-| `setTopologyRecoveryEnabled(true)` | Khôi phục topology mà client theo dõi sau khi reconnect. | Không bảo đảm thông điệp đã publish được gửi lại hoặc xử lý đúng một lần. |
+| `setHost("localhost")` | Broker hostname/IP. | In Docker/Kubernetes, `localhost` refers to the machine/container running the **application**, not automatically the broker. |
+| `setPort(5672)` | AMQP listener port. | TLS typically uses listener 5671 if configured. |
+| `setVirtualHost("/")` | Vhost containing the resources the client will access. | The account must have permissions on that exact vhost. |
+| `setUsername(...)`, `setPassword(...)` | AMQP authentication credentials. | Read from environment variables/secret manager; never hardcode passwords in source code. |
+| `setRequestedHeartbeat(30)` | Requests a 30-second heartbeat to help detect dropped connections. | The actual heartbeat value is negotiated with the broker and may not equal the requested value. |
+| `setConnectionTimeout(10_000)` | TCP connection establishment timeout (milliseconds). | Does not represent the total timeout for all AMQP operations. |
+| `setHandshakeTimeout(10_000)` | AMQP handshake time limit (milliseconds). | Should be evaluated alongside network latency and broker policies. |
+| `setAutomaticRecoveryEnabled(true)` | Allows the client to automatically recover an established connection after interruption. | Does not replace retry logic when the initial `newConnection()` call fails. |
+| `setTopologyRecoveryEnabled(true)` | Recovers client-tracked topology after reconnecting. | Does not guarantee that published messages are re-sent or processed exactly once. |
 
-### Ví dụ Java hoàn chỉnh
+### Complete Java Example
 
-Tạo file `src/main/java/example/RabbitMqConnectionDemo.java`:
+Create the file `src/main/java/example/RabbitMqConnectionDemo.java`:
 
 ```java
 package example;
@@ -147,26 +147,26 @@ public final class RabbitMqConnectionDemo {
 }
 ```
 
-**Vì sao cấu hình như vậy?**
+**Why is it configured this way?**
 
-- `envOrDefault` sử dụng mặc định cho thông số không nhạy cảm, thuận tiện khi chạy broker cục bộ; `requiredEnv` buộc người chạy truyền thông tin xác thực từ môi trường.
-- `factory.newConnection("java-client-demo")` mới thực sự thực hiện kết nối và xác thực với broker. Tên connection giúp nhận diện ứng dụng trong công cụ quản trị và khi quan sát kết nối.
-- `connection.createChannel()` xác minh ứng dụng có thể mở một kênh AMQP. Ví dụ chỉ kiểm tra kết nối nên không tạo queue hay gửi thông điệp lên hệ thống.
-- `try-with-resources` đóng channel và connection khi chương trình kết thúc, kể cả khi có ngoại lệ. Đối với service chạy liên tục, nên giữ connection sống cho tới khi service dừng.
+- `envOrDefault` uses defaults for non-sensitive settings, which is convenient when running a local broker; `requiredEnv` forces the runner to supply credentials via the environment.
+- `factory.newConnection("java-client-demo")` is what actually connects and authenticates with the broker. The connection name helps identify the application in the management tool and when observing connections.
+- `connection.createChannel()` verifies that the application can open an AMQP channel. This example only tests connectivity, so it does not declare queues or publish messages to the system.
+- `try-with-resources` closes the channel and connection when the program ends, even if an exception occurs. For long-running services, keep the connection alive until the service stops.
 
-### Chạy thử
+### Running the Example
 
-Đặt các biến môi trường sau trong cấu hình chạy của IDE hoặc môi trường triển khai:
+Set the following environment variables in your IDE run configuration or deployment environment:
 
 ```text
 RABBITMQ_HOST=localhost
 RABBITMQ_PORT=5672
 RABBITMQ_VHOST=/
-RABBITMQ_USERNAME=<tai-khoan-duoc-cap>
-RABBITMQ_PASSWORD=<mat-khau-tu-secret>
+RABBITMQ_USERNAME=<assigned-account>
+RABBITMQ_PASSWORD=<password-from-secret>
 ```
 
-Sử dụng broker và tài khoản thực sự có quyền trên vhost. Mở `RabbitMqConnectionDemo.main()` trong IDE để chạy. Kết quả mong đợi khi kết nối thành công:
+Use a real broker and an account that actually has permissions on the vhost. Open `RabbitMqConnectionDemo.main()` in your IDE to run it. Expected output on successful connection:
 
 ```text
 Connection open: true
@@ -174,25 +174,25 @@ Channel open: true
 Connected to RabbitMQ successfully.
 ```
 
-Sau khi chương trình kết thúc, connection sẽ được đóng do `try-with-resources`; vì vậy nó có thể xuất hiện rất ngắn trong màn hình quản trị. Nếu chương trình báo thiếu biến môi trường, hãy thiết lập `RABBITMQ_USERNAME` và `RABBITMQ_PASSWORD` trước khi chẩn đoán vấn đề mạng.
+After the program finishes, the connection is closed due to `try-with-resources`; therefore, it may appear only very briefly in the management screen. If the program reports a missing environment variable, set `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD` before diagnosing network issues.
 
-## 6. Các cách cấu hình khác và nguyên tắc bảo mật
+## 6. Alternative Configuration Methods and Security Principles
 
-### Sử dụng URI
+### Using a URI
 
-Java client cũng hỗ trợ cấu hình qua URI:
+The Java client also supports configuration via a URI:
 
 ```java
 ConnectionFactory factory = new ConnectionFactory();
 factory.setUri(System.getenv("RABBITMQ_URI"));
-// Ví dụ cú pháp: amqp://user:password@broker.example:5672/my-vhost
+// Example syntax: amqp://user:password@broker.example:5672/my-vhost
 ```
 
-Với URI, thông tin host, port, tài khoản và vhost nằm trong cùng một chuỗi. Các ký tự đặc biệt trong username/password/vhost phải được **percent-encode** theo quy tắc URI; đặc biệt vhost `/` cần được biểu diễn đúng. Không in URI chứa mật khẩu ra log, không nhúng URI có secret vào Git. Trường hợp cần dùng thêm cấu hình heartbeat/timeout, vẫn có thể thiết lập bằng các setter tương ứng sau khi gọi `setUri(...)`.
+With a URI, the host, port, credentials, and vhost are combined in a single string. Special characters in the username/password/vhost must be **percent-encoded** according to URI rules; in particular, the `/` vhost must be properly represented. Do not log URIs containing passwords, and do not commit URIs with secrets into Git. If you also need heartbeat/timeout settings, you can still configure them using the corresponding setters after calling `setUri(...)`.
 
-### Sử dụng TLS (`amqps`)
+### Using TLS (`amqps`)
 
-Đối với kết nối qua mạng không tin cậy hoặc môi trường có yêu cầu mã hóa, bật TLS **sau khi broker đã có listener TLS và chứng chỉ hợp lệ**. Ví dụ cấu hình các bước cơ bản khi dùng CA đã được JVM tin cậy:
+For connections over untrusted networks or environments requiring encryption, enable TLS **after the broker has a TLS listener and valid certificates**. Example configuring the basic steps when using a CA already trusted by the JVM:
 
 ```java
 ConnectionFactory factory = new ConnectionFactory();
@@ -206,39 +206,39 @@ factory.useSslProtocol();
 factory.enableHostnameVerification();
 ```
 
-Ở môi trường có CA riêng, cần cấu hình **trust store** hoặc `SSLContext` phù hợp để client xác minh chuỗi chứng chỉ của broker. `enableHostnameVerification()` yêu cầu tên máy trong kết nối khớp tên trên chứng chỉ; bản thân việc đặt port 5671 không tự bật TLS. Nếu broker yêu cầu chứng chỉ phía client (mutual TLS), cần cấu hình thêm key material. Không tắt xác thực chứng chỉ chỉ để giải quyết lỗi handshake.
+In environments with a private CA, configure an appropriate **trust store** or `SSLContext` so the client verifies the broker's certificate chain. `enableHostnameVerification()` requires the hostname in the connection to match the name on the certificate; setting port 5671 alone does not enable TLS automatically. If the broker requires client certificates (mutual TLS), configure the key material as well. Never disable certificate validation just to work around handshake errors.
 
-## 7. Vòng đời connection trong ứng dụng thật
+## 7. Connection Lifecycle in a Real Application
 
-Ví dụ `main()` phía trên chủ động đóng connection ngay sau smoke test. Trong một ứng dụng chạy lâu dài, cách tổ chức thường là:
+The `main()` example above deliberately closes the connection immediately after the smoke test. In a long-running application, the typical organization is:
 
-1. Nạp cấu hình và khởi tạo `ConnectionFactory` khi service khởi động.
-2. Mở một hoặc một số `Connection` phục vụ nhu cầu của ứng dụng, theo tải và cách cô lập publisher/consumer.
-3. Mỗi worker hoặc luồng thao tác sử dụng `Channel` phù hợp; **không chia sẻ một `Channel` để publish đồng thời giữa nhiều thread** vì có thể gây lỗi giao thức và sai thứ tự frame.
-4. Khi service dừng, ngừng luồng xử lý trước rồi đóng channel và connection có kiểm soát.
+1. Load configuration and initialize `ConnectionFactory` at service startup.
+2. Open one or a few `Connection` instances serving the application's needs, based on load and publisher/consumer isolation.
+3. Each worker or processing thread uses an appropriate `Channel`; **do not share a single `Channel` for concurrent publishing across multiple threads**, as this can cause protocol errors and frame interleaving issues.
+4. When the service stops, stop processing threads first, then close channels and connections in a controlled manner.
 
-**Lưu ý về phục hồi:** `setAutomaticRecoveryEnabled(true)` giúp khôi phục connection sau khi kết nối đang hoạt động bị đứt. Nó không tự retry vô hạn khi lần khởi tạo `newConnection()` đầu tiên thất bại, không tự khôi phục toàn bộ trạng thái nghiệp vụ, và không thay thế cơ chế **publisher confirm, consumer acknowledgement, idempotency** trong các bài sau. Khi broker quá tải, cần theo dõi tài nguyên, giới hạn tải và thiết kế retry có backoff, thay vì mở thêm connection liên tục.
+**Notes on recovery:** `setAutomaticRecoveryEnabled(true)` helps recover a connection after an active connection drops. It does not retry infinitely when the initial `newConnection()` fails, does not automatically restore all business state, and does not replace **publisher confirms, consumer acknowledgements, and idempotency** covered in subsequent lessons. When the broker is overloaded, monitor resources, apply load limits, and design retries with backoff rather than continuously opening more connections.
 
-## 8. Sự cố thường gặp
+## 8. Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `Connection refused`, `ConnectException` | Broker chưa chạy, sai host/port hoặc listener chưa bật. | Kiểm tra tên máy, port AMQP 5672/5671, network policy, trạng thái listener. |
-| `UnknownHostException` | DNS/hostname sai hoặc không phân giải được. | Kiểm tra hostname trong đúng môi trường chạy Java. |
-| `ACCESS_REFUSED`, `Login was refused` | Sai tài khoản/mật khẩu, cơ chế xác thực không phù hợp, dùng `guest` từ xa. | Kiểm tra credentials, user và log xác thực tại broker. |
-| Lỗi quyền truy cập vhost | Tài khoản không có quyền trên vhost cấu hình. | Kiểm tra `setVirtualHost(...)` và permission tại broker. |
-| `SSLHandshakeException` | Client/broker lệch cấu hình TLS; CA hoặc hostname chứng chỉ không hợp lệ. | Kiểm tra listener TLS, trust store, SAN/CN của chứng chỉ, cấu hình mTLS nếu áp dụng. |
-| Timeout khi khởi tạo | Mạng có độ trễ, firewall chặn, broker phản hồi chậm hoặc sai port. | Kiểm tra kết nối TCP, heartbeat/handshake, log broker và timeout client. |
-| Kết nối thành công rồi bị ngắt | Kết nối mạng bất ổn, heartbeat bị trễ, broker restart hoặc resource alarm. | Kiểm tra log hai phía, cơ chế recovery, trạng thái tài nguyên và số connection. |
+| `Connection refused`, `ConnectException` | Broker is not running, wrong host/port, or listener not enabled. | Check hostname, AMQP port 5672/5671, network policy, and listener status. |
+| `UnknownHostException` | Incorrect or unresolvable DNS/hostname. | Verify the hostname in the exact Java runtime environment. |
+| `ACCESS_REFUSED`, `Login was refused` | Wrong username/password, incompatible authentication mechanism, using `guest` remotely. | Check credentials, user configuration, and authentication logs on the broker. |
+| Vhost access permission error | Account lacks permissions on the configured vhost. | Check `setVirtualHost(...)` and user permissions on the broker. |
+| `SSLHandshakeException` | Client/broker TLS configuration mismatch; invalid CA or certificate hostname. | Check TLS listener, trust store, certificate SAN/CN, and mTLS config if applicable. |
+| Timeout during initialization | High network latency, blocked by firewall, slow broker response, or wrong port. | Check TCP connectivity, heartbeat/handshake, broker logs, and client timeouts. |
+| Connected successfully, then disconnected | Unstable network, missed heartbeats, broker restart, or resource alarm. | Check logs on both sides, recovery mechanism, resource status, and connection count. |
 
-Nên log **hostname, port, vhost, tên connection và loại ngoại lệ** để dễ chẩn đoán, nhưng tuyệt đối không log password hay URI chứa password. Đừng chỉ dựa vào `connection.isOpen()` để kết luận mọi thao tác publish/consume đã thành công; kết quả nghiệp vụ phải được kiểm tra ở chính thao tác tương ứng.
+Log **hostname, port, vhost, connection name, and exception type** for easier diagnosis, but never log passwords or URIs containing passwords. Do not rely solely on `connection.isOpen()` to conclude that all publish/consume operations succeeded; business outcomes must be verified on the corresponding operations themselves.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check Questions
 
-1. Vì sao tạo được `new ConnectionFactory()` nhưng vẫn có thể gặp `ACCESS_REFUSED` khi chạy ứng dụng?
-2. Khi dùng Docker, tại sao `setHost("localhost")` đôi khi không kết nối được tới RabbitMQ dù broker đang chạy?
-3. Nếu ứng dụng cần publish từ 10 worker thread, vì sao không nên dùng chung một `Channel` cho tất cả?
-4. Điểm khác nhau giữa `setConnectionTimeout(...)` và `setRequestedHeartbeat(...)` là gì?
-5. Khi broker tạm ngừng rồi khởi động lại, vì sao bật automatic recovery chưa đủ để đảm bảo không mất hoặc xử lý trùng thông điệp?
+1. Why is it possible to instantiate `new ConnectionFactory()` successfully and still encounter `ACCESS_REFUSED` when running the application?
+2. When using Docker, why does `setHost("localhost")` sometimes fail to connect to RabbitMQ even though the broker is running?
+3. If an application needs to publish from 10 worker threads, why shouldn't all of them share a single `Channel`?
+4. What is the difference between `setConnectionTimeout(...)` and `setRequestedHeartbeat(...)`?
+5. When a broker temporarily stops and restarts, why is enabling automatic recovery not enough to guarantee no lost or duplicate message processing?
 
-**Tiêu chí hoàn thành bài thực hành:** dự án resolve được dependency `amqp-client`, chương trình tạo `ConnectionFactory` bằng cấu hình từ môi trường, kết nối thành công tới đúng broker/vhost, mở được một channel, và đóng tài nguyên đúng vòng đời. Đây là điểm xuất phát để xây dựng publisher/consumer qua Java hoặc tích hợp Spring AMQP trong các bài tiếp theo.
+**Practice completion criteria:** the project resolves the `amqp-client` dependency, the program creates a `ConnectionFactory` using environment configuration, connects successfully to the right broker/vhost, opens a channel, and closes resources with the proper lifecycle. This is the starting point for building publishers/consumers in Java or integrating Spring AMQP in the following lessons.

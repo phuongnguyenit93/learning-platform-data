@@ -1,33 +1,33 @@
-# Message converter, JSON và bảo vệ deserialization
+# Message Converters, JSON, and Deserialization Protection
 
-Kafka lưu key, value và headers dưới dạng bytes. Khi xây dựng ứng dụng Spring Kafka, dữ liệu có thể đi qua nhiều lớp chuyển đổi: Kafka `Serializer`/`Deserializer` làm việc ở ranh giới byte của Kafka client, còn Spring `RecordMessageConverter` chuyển đổi giữa `ProducerRecord`/`ConsumerRecord` và Spring `Message<?>` hoặc tham số của `@KafkaListener`.
+Kafka stores keys, values, and headers as bytes. When building Spring Kafka applications, data can pass through multiple conversion layers: Kafka `Serializer`/`Deserializer` operates at the Kafka client's byte boundary, while Spring `RecordMessageConverter` converts between `ProducerRecord`/`ConsumerRecord` and Spring `Message<?>` or `@KafkaListener` parameters.
 
-Với JSON, cần chọn rõ nơi thực hiện việc parse: dùng `JsonSerializer`/`JsonDeserializer` để chuyển trực tiếp giữa POJO và bytes, hoặc dùng `StringDeserializer`/`ByteArrayDeserializer` kết hợp JSON message converter. Cấu hình không nhất quán dễ gây lỗi kiểu dữ liệu, mất header hoặc lỗi deserialization ngay trong `poll()`. Vì dữ liệu Kafka có thể đến từ nhiều producer và không phải lúc nào cũng đáng tin, consumer còn cần giới hạn type resolution, validate payload, xử lý record lỗi và bảo vệ dữ liệu gốc khi chuyển sang DLT.
+With JSON, clearly choose where parsing happens: use `JsonSerializer`/`JsonDeserializer` to convert directly between POJOs and bytes, or use `StringDeserializer`/`ByteArrayDeserializer` combined with a JSON message converter. Inconsistent configuration easily causes type errors, lost headers, or deserialization failures right inside `poll()`. Because Kafka data may arrive from multiple producers and is not always trustworthy, consumers also need to restrict type resolution, validate payloads, handle failing records, and preserve original data when forwarding to a DLT.
 
-## 1. Hai lớp chuyển đổi trong Spring Kafka
+## 1. Two Conversion Layers in Spring Kafka
 
-Kafka protocol không truyền Java object. Producer phải serialize key/value thành bytes trước khi gửi; consumer phải deserialize bytes sau khi fetch. Spring Kafka bổ sung message conversion để tích hợp với Spring Messaging và `@KafkaListener`.
+The Kafka protocol does not transmit Java objects. Producers must serialize keys/values into bytes before sending; consumers must deserialize bytes after fetching. Spring Kafka adds message conversion to integrate with Spring Messaging and `@KafkaListener`.
 
-| Thành phần | Thời điểm hoạt động | Đầu vào | Đầu ra |
+| Component | When It Runs | Input | Output |
 |---|---|---|---|
-| Kafka `Serializer` | Trước khi producer gửi record | Key/value Java object | `byte[]` |
-| Kafka `Deserializer` | Khi consumer đọc record | `byte[]` | Key/value Java object |
-| Spring `RecordMessageConverter` | Giữa Kafka record và Spring `Message<?>` | `ProducerRecord`/`ConsumerRecord` hoặc Spring message | Spring message/record đã ánh xạ |
-| JSON message converter | Trong lớp Spring message conversion | JSON dạng `String`, `byte[]` hoặc `Bytes` | POJO/JSON payload và ngược lại |
+| Kafka `Serializer` | Before producer sends record | Key/value Java object | `byte[]` |
+| Kafka `Deserializer` | When consumer reads record | `byte[]` | Key/value Java object |
+| Spring `RecordMessageConverter` | Between Kafka record and Spring `Message<?>` | `ProducerRecord`/`ConsumerRecord` or Spring message | Mapped Spring message/record |
+| JSON message converter | Inside Spring message conversion layer | JSON as `String`, `byte[]`, or `Bytes` | POJO/JSON payload and vice versa |
 
-Luồng producer khi gửi object bằng KafkaTemplate:
+Producer flow when sending objects via KafkaTemplate:
 
-1. Ứng dụng tạo POJO hoặc Spring `Message<?>`.
-2. Nếu gửi Spring `Message<?>`, `RecordMessageConverter` có thể lấy topic, key, partition, timestamp và headers để tạo `ProducerRecord`.
-3. Kafka `Serializer` của `ProducerFactory` chuyển key/value thành bytes.
-4. Kafka producer gửi record tới broker.
+1. The application creates a POJO or Spring `Message<?>`.
+2. If sending a Spring `Message<?>`, `RecordMessageConverter` can extract topic, key, partition, timestamp, and headers to build a `ProducerRecord`.
+3. `ProducerFactory`'s Kafka `Serializer` converts key/value into bytes.
+4. The Kafka producer sends the record to the broker.
 
-Luồng consumer:
+Consumer flow:
 
-1. Kafka consumer fetch record bytes từ broker.
-2. Kafka `Deserializer` chuyển key/value bytes thành kiểu Java đã cấu hình.
-3. Listener container dùng `RecordMessageConverter` để ánh xạ `ConsumerRecord` thành Spring message/đối số listener.
-4. `@KafkaListener` nhận payload và headers theo chữ ký method.
+1. The Kafka consumer fetches record bytes from the broker.
+2. The Kafka `Deserializer` converts key/value bytes into configured Java types.
+3. The listener container uses `RecordMessageConverter` to map `ConsumerRecord` into a Spring message/listener argument.
+4. `@KafkaListener` receives the payload and headers according to its method signature.
 
 ```mermaid
 flowchart TD
@@ -39,34 +39,34 @@ flowchart TD
     F --> G[@KafkaListener payload / headers]
 ```
 
-Điểm cần nhớ: `RecordMessageConverter` không thay thế Kafka serializer/deserializer. Nếu dùng `JsonDeserializer`, payload đã được chuyển thành POJO trước khi listener container xử lý message. Nếu dùng `ByteArrayDeserializer` hoặc `StringDeserializer`, JSON converter có thể đảm nhận bước parse JSON ở lớp Spring.
+Key point: `RecordMessageConverter` does not replace Kafka serializers/deserializers. If using `JsonDeserializer`, the payload is already converted to a POJO before the listener container handles the message. If using `ByteArrayDeserializer` or `StringDeserializer`, a JSON converter can perform the JSON parsing step at the Spring layer.
 
-## 2. Phân biệt `JsonDeserializer` và JSON message converter
+## 2. Distinguishing `JsonDeserializer` and JSON Message Converters
 
-Hai cách đều có thể đưa JSON thành POJO nhưng đặt trách nhiệm ở lớp khác nhau.
+Both approaches can turn JSON into POJOs, but place the responsibility at different layers.
 
-| Tiêu chí | `JsonSerializer`/`JsonDeserializer` | JSON `RecordMessageConverter` |
+| Criterion | `JsonSerializer`/`JsonDeserializer` | JSON `RecordMessageConverter` |
 |---|---|---|
-| Lớp chuyển đổi | Kafka client serialization | Spring Messaging conversion |
-| Producer | POJO được serializer chuyển thành JSON bytes | Converter chuyển Spring message/payload thành record; serializer vẫn phải ghi bytes |
-| Consumer | Deserializer parse bytes thành POJO trước listener | Consumer thường trả `String`/`byte[]`, converter parse thành POJO cho listener |
-| Kiểu dữ liệu Kafka client | Có thể dùng `JsonDeserializer<OrderCreated>` | Thường dùng `StringDeserializer` hoặc `ByteArrayDeserializer` |
-| Type metadata | Có thể dùng type headers của Spring JSON serializer/deserializer | Có thể suy luận kiểu từ method listener hoặc converter configuration |
-| Phù hợp | Ứng dụng dùng DTO Java thống nhất và muốn deserialization ở client | Ứng dụng cần tận dụng Spring Message conversion hoặc muốn tách bytes khỏi DTO |
+| Conversion layer | Kafka client serialization | Spring Messaging conversion |
+| Producer | POJO is serialized to JSON bytes by the serializer | Converter transforms Spring message/payload into record; serializer still writes bytes |
+| Consumer | Deserializer parses bytes into POJO before the listener | Consumer typically returns `String`/`byte[]`, and converter parses into POJO for the listener |
+| Kafka client data type | Can use `JsonDeserializer<OrderCreated>` | Typically uses `StringDeserializer` or `ByteArrayDeserializer` |
+| Type metadata | Can use Spring JSON serializer/deserializer type headers | Can infer types from listener method parameters or converter configuration |
+| Best suited for | Applications with uniform Java DTOs wanting client-level deserialization | Applications needing Spring Message conversion or separating bytes from DTOs |
 
-Không cấu hình cả `JsonDeserializer` và JSON converter với giả định cả hai đều phải parse cùng một JSON payload. Nếu deserializer đã trả về `OrderCreated`, converter không nên tiếp tục parse object đó như JSON bytes. Hãy chọn một đường đi rõ ràng và kiểm thử bằng record thật.
+Do not configure both `JsonDeserializer` and a JSON converter assuming both should parse the same JSON payload. If the deserializer already returns `OrderCreated`, the converter should not attempt to parse that object as JSON bytes again. Pick one clear path and test with real records.
 
-## 3. Khi nào dùng `MessagingMessageConverter`?
+## 3. When to Use `MessagingMessageConverter`?
 
-Spring Kafka có `MessagingMessageConverter` làm converter cơ bản giữa Kafka record và Spring `Message<?>`. Converter này ánh xạ payload và metadata như:
+Spring Kafka provides `MessagingMessageConverter` as the basic converter between Kafka records and Spring `Message<?>`. It maps payloads and metadata such as:
 
-- Topic, partition, key và timestamp.
-- Kafka headers và Spring message headers.
-- Consumer metadata như topic, partition, offset, timestamp và consumer group theo các header tương ứng.
+- Topic, partition, key, and timestamp.
+- Kafka headers and Spring message headers.
+- Consumer metadata such as topic, partition, offset, timestamp, and consumer group via corresponding headers.
 
-Converter cơ bản không tự động biến mọi JSON string thành POJO. Nếu consumer dùng `StringDeserializer`, listener có thể nhận `String`; muốn nhận DTO, cần JSON converter hoặc tự chuyển đổi trong ứng dụng.
+The basic converter does not automatically turn every JSON string into a POJO. If the consumer uses `StringDeserializer`, the listener receives `String`; to receive a DTO, use a JSON converter or convert manually in the application.
 
-Với `@KafkaListener`, có thể nhận trực tiếp `ConsumerRecord<K,V>` nếu cần truy cập đầy đủ metadata, hoặc nhận payload cùng các tham số `@Header` khi chỉ cần một số header.
+With `@KafkaListener`, you can accept `ConsumerRecord<K,V>` directly when full metadata access is needed, or accept the payload along with `@Header` parameters when only specific headers are required.
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "order-handler")
@@ -80,11 +80,11 @@ public void listen(
 }
 ```
 
-Ví dụ trên giả định consumer/deserializer hoặc message converter đã tạo được `OrderCreated`. Tên header và cách inject có thể khác theo Spring Kafka version; dùng các constant `KafkaHeaders` thay vì tự gõ chuỗi header để giảm lỗi chính tả.
+This example assumes the consumer/deserializer or message converter has already produced `OrderCreated`. Header names and injection patterns may vary by Spring Kafka version; use `KafkaHeaders` constants rather than typing header strings manually to avoid typos.
 
-## 4. Gửi JSON bằng `JsonSerializer` và `JsonDeserializer`
+## 4. Sending JSON with `JsonSerializer` and `JsonDeserializer`
 
-Đây là cách phổ biến khi producer và consumer đều là ứng dụng Java/Spring và đã thống nhất DTO.
+This is a common approach when both producer and consumer are Java/Spring applications sharing an agreed DTO.
 
 ### Producer configuration
 
@@ -98,7 +98,7 @@ spring:
         "[spring.json.add.type.headers]": false
 ```
 
-Producer gửi object:
+Producer sending an object:
 
 ```java
 public record OrderCreated(
@@ -123,9 +123,9 @@ public class OrderPublisher {
 }
 ```
 
-`JsonSerializer` chuyển object thành JSON bytes. `spring.json.add.type.headers=false` tắt việc thêm Java type headers của Spring JSON serializer. Điều này hữu ích khi không muốn ràng buộc contract của event vào fully-qualified class name trong Java producer.
+`JsonSerializer` converts the object into JSON bytes. `spring.json.add.type.headers=false` disables Spring JSON serializer's addition of Java type headers. This is helpful when you do not want to couple the event contract to the Java producer's fully qualified class name.
 
-### Consumer configuration với một loại event cố định
+### Consumer configuration for a fixed event type
 
 ```yaml
 spring:
@@ -140,22 +140,22 @@ spring:
         "[spring.json.use.type.headers]": false
 ```
 
-Consumer dùng `OrderCreated` làm kiểu đích đã biết và không dựa vào type header do producer gửi. `trusted.packages` giới hạn package được phép dùng khi JSON deserializer cần resolve kiểu. Khi đã tắt type headers và dùng default type cố định, package allowlist vẫn nên được giới hạn thay vì dùng wildcard.
+The consumer uses `OrderCreated` as the known target type and ignores type headers sent by the producer. `trusted.packages` restricts packages allowed when the JSON deserializer resolves types. Even when disabling type headers and using a fixed default type, keep the package allowlist restricted rather than using a wildcard.
 
-Đường đi này phù hợp khi topic chỉ chứa một loại event hoặc mỗi consumer biết rõ kiểu payload. Nếu một topic chứa nhiều loại event, cần một chiến lược type resolution rõ ràng thay vì để dữ liệu tự chọn bất kỳ Java class nào.
+This path fits when a topic holds a single event type or each consumer knows the exact payload type. If a topic carries multiple event types, establish a clear type-resolution strategy instead of letting incoming data select arbitrary Java classes.
 
-## 5. Type headers và type mapping
+## 5. Type Headers and Type Mapping
 
-Spring JSON serializer có thể thêm type metadata vào Kafka headers, thường gồm các header như `__TypeId__`, `__KeyTypeId__` hoặc `__ContentTypeId__` tùy payload. Deserializer có thể dùng metadata này để xác định lớp Java cần tạo.
+The Spring JSON serializer can attach type metadata to Kafka headers, typically `__TypeId__`, `__KeyTypeId__`, or `__ContentTypeId__` depending on the payload. The deserializer can use this metadata to determine which Java class to instantiate.
 
-Type headers tiện lợi trong hệ sinh thái Java, nhưng tạo ra một số rủi ro và phụ thuộc:
+Type headers are convenient in a Java ecosystem, but introduce risks and coupling:
 
-- Producer và consumer bị gắn với tên class/package Java.
-- Refactor package hoặc đổi class name có thể ảnh hưởng consumer cũ.
-- Consumer có thể bị dẫn tới kiểu không mong muốn nếu tin metadata từ producer không đáng tin.
-- Hệ thống viết bằng ngôn ngữ khác không biết cách diễn giải Java class name.
+- Producers and consumers become coupled to Java class/package names.
+- Refactoring packages or renaming classes can break older consumers.
+- Consumers can be directed toward unintended types if trusting metadata from untrusted producers.
+- Systems written in other languages do not know how to interpret Java class names.
 
-Nếu cần nhiều loại event trong một topic, Spring JSON hỗ trợ type mapping để dùng alias thay cho tên class đầy đủ. Ví dụ cấu hình khái niệm:
+When multiple event types share a topic, Spring JSON supports type mapping to use aliases instead of full class names. Conceptual configuration example:
 
 ```yaml
 spring:
@@ -170,15 +170,15 @@ spring:
         "[spring.json.use.type.headers]": true
 ```
 
-Alias phải được thống nhất giữa producer và consumer. Mapping giúp giảm phụ thuộc vào tên class trên wire, nhưng vẫn là cơ chế của Spring JSON serializer/deserializer; nó không phải schema registry hay hợp đồng đa ngôn ngữ tự mô tả đầy đủ.
+Aliases must be agreed upon between producer and consumer. Mapping reduces wire-level coupling to class names, though it remains a Spring JSON serializer/deserializer mechanism; it is not a schema registry or full cross-language self-describing contract.
 
-Nếu producer không kiểm soát được hoặc record đến từ nhiều nguồn, lựa chọn an toàn hơn thường là một envelope có `eventType` rõ ràng, registry/schema phù hợp và consumer dispatch qua danh sách loại đã cho phép. Không dùng class name tùy ý từ payload hoặc header để gọi `Class.forName()`.
+If producers are outside your control or records come from multiple sources, a safer option is usually an envelope with an explicit `eventType`, an appropriate schema/registry, and consumer dispatching through an allowlisted type map. Never use arbitrary class names from payloads or headers to invoke `Class.forName()`.
 
-## 6. Dùng JSON message converter với `StringDeserializer` hoặc `ByteArrayDeserializer`
+## 6. Using a JSON Message Converter with `StringDeserializer` or `ByteArrayDeserializer`
 
-Một lựa chọn khác là để Kafka client chỉ chuyển bytes thành `String`/`byte[]`, sau đó Spring converter parse JSON thành DTO. Spring Kafka cung cấp các converter JSON tương ứng với kiểu đầu vào như byte array, `Bytes` hoặc string; tên class cụ thể tùy phiên bản Spring Kafka.
+Another option is having the Kafka client only convert bytes into `String`/`byte[]`, and then letting a Spring converter parse JSON into a DTO. Spring Kafka provides JSON converters for input types such as byte arrays, `Bytes`, or strings; exact class names depend on the Spring Kafka version.
 
-Ví dụ cấu hình consumer dùng `ByteArrayDeserializer` và `ByteArrayJsonMessageConverter`:
+Example configuring a consumer with `ByteArrayDeserializer` and `ByteArrayJsonMessageConverter`:
 
 ```java
 @Bean
@@ -198,7 +198,7 @@ ConcurrentKafkaListenerContainerFactory<String, byte[]> orderKafkaListenerContai
 }
 ```
 
-Consumer factory cần dùng `StringDeserializer` cho key và `ByteArrayDeserializer` cho value. Listener có thể nhận DTO:
+The consumer factory should use `StringDeserializer` for keys and `ByteArrayDeserializer` for values. The listener can receive a DTO:
 
 ```java
 @KafkaListener(
@@ -210,19 +210,19 @@ public void listen(OrderCreated event) {
 }
 ```
 
-Converter sử dụng kiểu tham số listener để hỗ trợ chuyển JSON bytes thành `OrderCreated`. Nếu cần cấu hình `ObjectMapper`, custom module hoặc quy tắc property cụ thể, dùng constructor/API của converter phù hợp với Spring Kafka version đang chạy.
+The converter uses the listener parameter type to convert JSON bytes into `OrderCreated`. If you need a custom `ObjectMapper`, custom modules, or specific property rules, use the converter constructor/API matching your running Spring Kafka version.
 
-### Khi nào chọn `String` và khi nào chọn `byte[]`?
+### When to Choose `String` vs. `byte[]`?
 
-- `StringDeserializer` phù hợp khi ứng dụng cần xử lý JSON text trực tiếp, ghi log có kiểm soát hoặc dùng `StringJsonMessageConverter`.
-- `ByteArrayDeserializer` giữ nguyên bytes gốc, hữu ích khi cần xác minh encoding, xử lý payload không phải UTF-8 hoặc chuyển raw bytes sang DLT.
-- `JsonDeserializer` phù hợp khi muốn client deserialize trực tiếp thành DTO và có chiến lược type resolution rõ ràng.
+- `StringDeserializer` fits when the application needs to inspect JSON text directly, perform controlled logging, or use `StringJsonMessageConverter`.
+- `ByteArrayDeserializer` preserves exact original bytes, useful when verifying encoding, handling non-UTF-8 payloads, or forwarding raw bytes to a DLT.
+- `JsonDeserializer` fits when you want client-side deserialization straight into DTOs and have an explicit type-resolution strategy.
 
-Nếu payload có thể không phải UTF-8 hoặc cần giữ dữ liệu nguyên bản cho điều tra, `byte[]` thường linh hoạt hơn `String`.
+If payloads might not be UTF-8 or raw data must be preserved for investigation, `byte[]` is usually more flexible than `String`.
 
-## 7. Dùng JSON converter cho `KafkaTemplate` và Spring `Message<?>`
+## 7. Using JSON Converters with `KafkaTemplate` and Spring `Message<?>`
 
-Khi gửi `Message<?>`, `KafkaTemplate` dùng `RecordMessageConverter` để lấy payload và Kafka metadata từ Spring headers. Ví dụ:
+When sending `Message<?>`, `KafkaTemplate` uses `RecordMessageConverter` to extract payload and Kafka metadata from Spring headers. Example:
 
 ```java
 Message<OrderCreated> message = MessageBuilder
@@ -235,13 +235,13 @@ Message<OrderCreated> message = MessageBuilder
 kafkaTemplate.send(message);
 ```
 
-Với cách gửi này, converter giúp ánh xạ `Message<?>` thành `ProducerRecord`. Serializer của producer factory vẫn chịu trách nhiệm serialize key/value thành bytes. Nếu converter tạo JSON bytes, cấu hình serializer phải tương ứng với kiểu bytes đó; nếu serializer là `JsonSerializer`, không serialize JSON bytes lần thứ hai như một object JSON thông thường.
+With this send style, the converter maps `Message<?>` into a `ProducerRecord`. The producer factory's serializer remains responsible for serializing key/value into bytes. If the converter produces JSON bytes, the serializer must match that byte type; if the serializer is `JsonSerializer`, do not serialize JSON bytes a second time as an ordinary JSON object.
 
-Các header đặc biệt như topic, key, partition và timestamp cần dùng đúng constant `KafkaHeaders` của phiên bản Spring Kafka. Header nghiệp vụ tùy chỉnh nên có tên ổn định, kiểu đơn giản và không chứa secret.
+Special headers like topic, key, partition, and timestamp should use the exact `KafkaHeaders` constants for your Spring Kafka version. Custom business headers should have stable names, simple types, and no secrets.
 
-## 8. Chọn kiểu payload và contract rõ ràng
+## 8. Choosing Clear Payload Types and Contracts
 
-Với topic chỉ có một event type, có thể dùng DTO cụ thể như `OrderCreated`. Với topic nhiều event type, có thể dùng envelope:
+For a topic with a single event type, a specific DTO like `OrderCreated` works well. For a topic carrying multiple event types, an envelope can be used:
 
 ```java
 public record EventEnvelope<T>(
@@ -252,7 +252,7 @@ public record EventEnvelope<T>(
         T data) {}
 ```
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -268,49 +268,49 @@ Ví dụ JSON:
 }
 ```
 
-Consumer đọc envelope, kiểm tra `eventType` trong allowlist rồi dispatch sang DTO handler tương ứng. Không dùng `eventType` làm tên class tùy ý; hãy ánh xạ alias đã đăng ký sang kiểu Java cố định.
+The consumer reads the envelope, validates `eventType` against an allowlist, and dispatches to the matching DTO handler. Do not treat `eventType` as an arbitrary class name; map registered aliases to fixed Java types.
 
-Envelope giúp contract tách khỏi tên class, nhưng ứng dụng vẫn phải kiểm tra version, required field, nullability, đơn vị và quy tắc nghiệp vụ. Nếu nhiều ngôn ngữ cùng trao đổi event hoặc cần compatibility check tập trung, cân nhắc Avro/Protobuf/JSON Schema cùng Schema Registry.
+An envelope decouples the contract from class names, though the application must still check versions, required fields, nullability, units, and business rules. If multiple languages exchange events or centralized compatibility checks are needed, consider Avro/Protobuf/JSON Schema with Schema Registry.
 
-## 9. Bảo vệ deserialization: không tin type metadata từ producer
+## 9. Deserialization Protection: Never Trust Type Metadata from Producers
 
-Consumer có thể đọc record do nhiều producer tạo ra, record cũ được replay hoặc dữ liệu bị gửi nhầm topic. Vì vậy, type header và JSON payload phải được xem là input không đáng tin cho tới khi được xác thực.
+Consumers may read records produced by multiple producers, replayed historical records, or data sent to the wrong topic. Therefore, treat type headers and JSON payloads as untrusted input until validated.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Ưu tiên target type cố định hoặc allowlist type rõ ràng.
-- Giới hạn `spring.json.trusted.packages` vào package DTO cần thiết; tránh `*` trong production.
-- Nếu topic có một loại event, cân nhắc `spring.json.use.type.headers=false` và cấu hình `spring.json.value.default.type`.
-- Nếu có nhiều loại event, dùng alias mapping/allowlist thay vì cho phép class name tùy ý.
-- Không bật Jackson default typing rộng cho payload Kafka không đáng tin.
-- Không dùng `Class.forName()` trên `eventType`, type header hoặc field do producer kiểm soát.
-- Dùng DTO chuyên biệt, không deserialize trực tiếp vào entity chứa method hoặc hành vi nhạy cảm.
-- Giới hạn kích thước message, độ sâu JSON, số phần tử collection và độ dài string theo nhu cầu ứng dụng.
-- Sau khi parse, vẫn phải validate dữ liệu và business invariant.
+- Prefer a fixed target type or an explicit type allowlist.
+- Restrict `spring.json.trusted.packages` to required DTO packages; avoid `*` in production.
+- If a topic has one event type, consider `spring.json.use.type.headers=false` and configure `spring.json.value.default.type`.
+- If multiple event types exist, use alias mapping/allowlists rather than permitting arbitrary class names.
+- Never enable broad Jackson default typing for untrusted Kafka payloads.
+- Never call `Class.forName()` on `eventType`, type headers, or producer-controlled fields.
+- Use dedicated DTOs; never deserialize directly into entities containing methods or sensitive behavior.
+- Enforce limits on message size, JSON nesting depth, collection sizes, and string lengths according to application needs.
+- Even after parsing succeeds, validate data and business invariants.
 
-`trusted.packages` là một lớp giới hạn class resolution của Spring Kafka JSON deserializer, không thay thế authentication, ACL, schema validation, kiểm tra payload hay cập nhật thư viện Jackson. Không coi một package rộng như `com.example` là allowlist chặt nếu package đó chứa nhiều lớp không liên quan.
+`trusted.packages` is a class-resolution restriction in Spring Kafka's JSON deserializer; it does not replace authentication, ACLs, schema validation, payload checks, or keeping Jackson libraries patched. Do not treat a broad package like `com.example` as a tight allowlist if it contains many unrelated classes.
 
-## 10. Type header không phải data contract đa ngôn ngữ
+## 10. Type Headers Are Not a Cross-Language Data Contract
 
-Nếu Java producer ghi `__TypeId__=com.example.events.OrderCreated`, một consumer Python/Go không có cùng Java classpath không thể dùng tên đó để deserialize tự động. Nó cần hợp đồng JSON/Avro/Protobuf được công bố độc lập.
+If a Java producer writes `__TypeId__=com.example.events.OrderCreated`, a Python or Go consumer lacking that Java classpath cannot use that name to deserialize automatically. It needs an independently published JSON/Avro/Protobuf contract.
 
-Với hệ thống nhiều ngôn ngữ:
+In multi-language systems:
 
-- Định nghĩa event schema trong repository/registry dùng chung.
-- Dùng field `eventType`/version hoặc schema ID theo contract đã thống nhất.
-- Không để package Java trở thành tên event công khai.
-- Kiểm tra backward/forward compatibility trong CI.
-- Giữ ví dụ payload và contract test cho consumer ở các ngôn ngữ.
+- Define event schemas in a shared repository/registry.
+- Use `eventType`/version fields or schema IDs per an agreed contract.
+- Do not let Java package names become public event names.
+- Run backward/forward compatibility checks in CI.
+- Maintain sample payloads and contract tests for consumers in each language.
 
-Type headers có thể hữu ích trong nội bộ một hệ sinh thái Java được kiểm soát, nhưng không nên là tài liệu hợp đồng duy nhất của event.
+Type headers can be convenient inside a controlled Java-only ecosystem, but should not serve as the sole event contract documentation.
 
-## 11. Xử lý lỗi deserialization với `ErrorHandlingDeserializer`
+## 11. Handling Deserialization Errors with `ErrorHandlingDeserializer`
 
-Một lỗi xảy ra trước khi listener được gọi có thể làm poll thất bại. Ví dụ JSON không hợp lệ, enum không nhận diện, field sai kiểu hoặc payload bị cắt. Nếu dùng deserializer thông thường, exception có thể thoát ra từ quá trình `poll()` và container không có đủ thông tin để xử lý record theo cơ chế error handler như một lỗi listener bình thường.
+An error occurring before the listener is invoked can fail the poll. Examples include malformed JSON, unrecognized enums, wrong field types, or truncated payloads. With a standard deserializer, exceptions can escape out of `poll()`, leaving the container without enough context to process the record through the normal error handler flow.
 
-Spring Kafka cung cấp `ErrorHandlingDeserializer` để bọc deserializer thực. Khi delegate deserialize thất bại, wrapper giữ thông tin exception và dữ liệu gốc trong header đặc biệt để container/error handler có thể xử lý.
+Spring Kafka provides `ErrorHandlingDeserializer` to wrap the actual deserializer. When the delegate fails to deserialize, the wrapper captures the exception details and original data in special headers so the container/error handler can process them.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 spring:
@@ -326,22 +326,22 @@ spring:
         "[spring.json.use.type.headers]": false
 ```
 
-Ở đây cả key và value đều được bọc. Nếu chỉ value có khả năng lỗi deserialize, có thể bọc riêng value; nhưng cần quyết định rõ cách xử lý key lỗi vì key cũng có thể bị hỏng hoặc sai encoding.
+Here both key and value are wrapped. If only values can fail deserialization, you can wrap just the value; however, clearly decide how to handle malformed keys because keys can also be corrupted or mis-encoded.
 
-Khi delegate thất bại, ứng dụng không nên coi payload `null` là event hợp lệ. Error handler cần kiểm tra deserialization exception header và chuyển record sang quy trình recover/DLT. Header chứa exception và raw data cần được bảo vệ vì có thể chứa payload nhạy cảm.
+When the delegate fails, the application must not treat a `null` payload as a valid event. The error handler should inspect deserialization exception headers and route the record to recovery/DLT. Headers containing exceptions and raw data must be protected because they may hold sensitive payloads.
 
-## 12. Chuyển record lỗi sang DLT và giữ raw bytes
+## 12. Sending Failed Records to DLT While Preserving Raw Bytes
 
-Khi deserialization thất bại, consumer có thể chưa tạo được POJO. DLT cần giữ đủ thông tin để điều tra và replay, bao gồm raw key/value nếu có thể, topic/partition/offset nguồn, exception và event ID nếu trích xuất được an toàn.
+When deserialization fails, the consumer has not materialized a POJO. The DLT needs enough information for investigation and replay, including raw key/value if possible, source topic/partition/offset, exception details, and event ID if safely extractable.
 
-Một điểm quan trọng là DLT producer có thể cần serialize cả hai loại value:
+An important detail is that the DLT producer may need to serialize two kinds of values:
 
-- `byte[]` gốc của record deserialize thất bại.
-- POJO đã deserialize của record lỗi trong listener/business logic.
+- Original `byte[]` from records that failed deserialization.
+- Deserialized POJOs from records that failed inside listener/business logic.
 
-Nếu DLT template chỉ dùng `JsonSerializer`, raw `byte[]` có thể bị serialize thành JSON/base64 hoặc sai kiểu so với mong muốn. Hãy cấu hình serializer phù hợp, ví dụ serializer dispatch theo runtime type, hoặc dùng template riêng cho raw bytes và object đã deserialize. Kiểm tra hành vi thực tế của `DeadLetterPublishingRecoverer` và version Spring Kafka.
+If the DLT template only uses `JsonSerializer`, raw `byte[]` may be serialized as JSON/base64 or an unintended format. Configure an appropriate serializer—such as a delegating serializer dispatching by runtime type, or separate templates for raw bytes and deserialized objects. Verify the actual behavior of `DeadLetterPublishingRecoverer` for your Spring Kafka version.
 
-Ví dụ cấu hình error handler ở mức khái niệm:
+Conceptual error handler configuration:
 
 ```java
 @Bean
@@ -349,35 +349,35 @@ DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> dltTemplate)
     DeadLetterPublishingRecoverer recoverer =
             new DeadLetterPublishingRecoverer(dltTemplate);
 
-    // DeserializationException thường được xem là fatal trong cấu hình mặc định
-    // của một số phiên bản; xác minh danh sách exception và retry policy thực tế.
+    // DeserializationException is typically treated as fatal by default
+    // in several versions; verify the actual exception list and retry policy.
     return new DefaultErrorHandler(recoverer, new FixedBackOff(1_000L, 2L));
 }
 ```
 
-Đây là ví dụ khung; DLT topic phải tồn tại hoặc được tạo theo policy, template phải serialize được key/value tương ứng và error handler phải được gắn vào listener container factory. Một số lỗi deserialization được mặc định phân loại non-retryable/fatal để chuyển thẳng tới recoverer; không giả định mọi lỗi đều retry hai lần. Kiểm tra danh sách fatal exception trong phiên bản Spring Kafka đang dùng.
+This is a skeleton example; the DLT topic must exist or be provisioned per policy, the template must be able to serialize the corresponding keys/values, and the error handler must be attached to the listener container factory. Some deserialization errors are classified as non-retryable/fatal by default to go straight to the recoverer; do not assume every error retries twice. Check the fatal exception list in your Spring Kafka version.
 
-Nếu publish DLT thất bại, không đánh dấu record nguồn đã recover thành công. Cần giám sát lỗi publish DLT và bảo đảm retry/recovery không làm mất raw payload.
+If publishing to the DLT fails, do not mark the source record as recovered. Monitor DLT publish failures and ensure retries/recovery do not lose raw payloads.
 
-## 13. Phân biệt lỗi deserialization, message conversion và validation
+## 13. Distinguishing Deserialization, Message Conversion, and Validation Errors
 
-Các lỗi có thể xảy ra ở các giai đoạn khác nhau:
+Errors can happen at different stages:
 
-| Giai đoạn | Ví dụ | Cách xử lý |
+| Stage | Example | Handling Approach |
 |---|---|---|
-| Kafka deserialization | JSON bytes không hợp lệ, type header không được chấp nhận | `ErrorHandlingDeserializer`, error handler, DLT |
-| Spring message conversion | Payload có kiểu không phù hợp với tham số listener hoặc converter không chuyển được | Sửa converter/target type; phân loại lỗi và recover phù hợp |
-| Bean validation | `amount` âm, `orderId` rỗng, field bắt buộc thiếu | Validate sau parse; thường không retry nếu dữ liệu sai vĩnh viễn |
-| Business validation | Đơn hàng đã hủy, trạng thái không cho phép | Áp dụng business policy; có thể bỏ qua, reject hoặc phát event lỗi nghiệp vụ |
-| Downstream processing | Database timeout, HTTP 503 | Retry có giới hạn nếu lỗi transient và side effect idempotent |
+| Kafka deserialization | Invalid JSON bytes, disallowed type header | `ErrorHandlingDeserializer`, error handler, DLT |
+| Spring message conversion | Payload type incompatible with listener parameter or converter fails | Fix converter/target type; classify error and recover appropriately |
+| Bean validation | Negative `amount`, blank `orderId`, missing required field | Validate after parsing; normally do not retry permanently invalid data |
+| Business validation | Order already canceled, disallowed state transition | Apply business policy; skip, reject, or emit business failure event |
+| Downstream processing | Database timeout, HTTP 503 | Bounded retries if transient and side effects are idempotent |
 
-Không dùng retry mạng để chữa JSON sai cú pháp. Một payload hỏng sẽ tiếp tục hỏng sau 10 lần thử; cần chuyển sang DLT/quy trình sửa dữ liệu.
+Do not use network retries to fix syntactically invalid JSON. A malformed payload will still be malformed after 10 attempts; route it to a DLT/data remediation workflow.
 
-## 14. Validate DTO sau khi deserialize
+## 14. Validating DTOs After Deserialization
 
-Deserialization chỉ chứng minh bytes có thể được chuyển thành object theo quy tắc parser. Nó không chứng minh event hợp lệ về nghiệp vụ.
+Successful deserialization only proves the bytes conform to parser rules. It does not prove the event is valid for business processing.
 
-Có thể dùng Bean Validation:
+Bean Validation can be used:
 
 ```java
 public record OrderCreated(
@@ -387,7 +387,7 @@ public record OrderCreated(
         @NotBlank String currency) {}
 ```
 
-Trong listener:
+In the listener:
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "order-handler")
@@ -396,121 +396,121 @@ public void listen(@Valid @Payload OrderCreated event) {
 }
 ```
 
-Việc tự động kích hoạt Bean Validation trên listener payload phụ thuộc cách tích hợp method validation và phiên bản Spring; nếu không được kích hoạt tự động, gọi `Validator` hoặc một validation service rõ ràng trong listener/service. Khi validation thất bại, phân loại lỗi là non-retryable trừ khi có điều kiện cụ thể cho thấy dữ liệu sẽ trở nên hợp lệ sau đó.
+Automatic Bean Validation on listener payloads depends on method-validation integration and the Spring version; if not triggered automatically, invoke `Validator` or a validation service explicitly in the listener/service. When validation fails, classify the error as non-retryable unless specific conditions indicate the data will later become valid.
 
-## 15. Headers, type information và dữ liệu nhạy cảm
+## 15. Headers, Type Information, and Sensitive Data
 
-Type headers là metadata, nhưng vẫn được lưu cùng Kafka record. Không đưa secret, token xác thực hoặc dữ liệu cá nhân vào header. Tránh ghi toàn bộ headers ra log vì chúng có thể chứa:
+Type headers are metadata, yet they are still stored with Kafka records. Do not put secrets, auth tokens, or personal data into headers. Avoid logging all headers verbatim because they may expose:
 
-- `__TypeId__` hoặc alias nội bộ tiết lộ package/class structure.
-- Correlation ID, tenant ID hoặc customer reference.
-- Metadata routing và retry.
-- Header exception có raw bytes hoặc stack trace.
+- `__TypeId__` or internal aliases revealing package/class structure.
+- Correlation IDs, tenant IDs, or customer references.
+- Routing and retry metadata.
+- Exception headers containing raw bytes or stack traces.
 
-Khi chuyển record sang DLT, kiểm tra header được sao chép, loại bỏ hoặc bổ sung như thế nào. Redact dữ liệu nhạy cảm theo policy, nhưng giữ lại metadata đủ để truy nguyên topic/partition/offset và event ID. Hạn chế quyền đọc DLT tương đương hoặc chặt hơn topic nguồn nếu DLT chứa raw payload lỗi.
+When forwarding records to a DLT, verify which headers are copied, stripped, or added. Redact sensitive data per policy while preserving metadata needed to trace source topic/partition/offset and event ID. Restrict DLT read access at least as tightly as—or tighter than—the source topic if the DLT retains raw failed payloads.
 
-## 16. Cấu hình `ObjectMapper` và giới hạn parser
+## 16. Configuring `ObjectMapper` and Parser Limits
 
-Nếu ứng dụng cần custom `ObjectMapper`, hãy cấu hình module và naming strategy một cách nhất quán giữa producer và consumer. Tránh bật polymorphic default typing rộng cho JSON nhận từ Kafka.
+When an application needs a custom `ObjectMapper`, configure modules and naming strategies consistently across producers and consumers. Avoid enabling broad polymorphic default typing for JSON received from Kafka.
 
-Các kiểm soát nên cân nhắc:
+Controls to consider:
 
-- Chỉ đăng ký module cần thiết (Java Time, datatype module theo DTO).
-- Không bật default typing toàn cục để tự tạo mọi subtype từ metadata trong payload.
-- Dùng subtype allowlist nếu polymorphism là yêu cầu thực sự.
-- Cấu hình giới hạn độ sâu nesting, độ dài string, số phần tử và kích thước message theo parser/runtime hỗ trợ.
-- Xử lý unknown fields theo chiến lược tương thích đã chọn: bỏ qua, giữ lại hoặc từ chối có chủ đích.
-- Không cho phép parser tự truy cập URL, file hoặc class tùy ý từ payload.
-- Cập nhật Jackson và thư viện liên quan để nhận bản vá bảo mật.
+- Register only required modules (Java Time, datatype modules matching DTOs).
+- Do not enable global default typing to instantiate arbitrary subtypes from payload metadata.
+- Use a subtype allowlist if polymorphism is genuinely required.
+- Configure limits on nesting depth, string length, element counts, and message sizes supported by the parser/runtime.
+- Handle unknown fields according to the chosen compatibility strategy: ignore, retain, or reject deliberately.
+- Do not allow the parser to access arbitrary URLs, files, or classes from payloads.
+- Keep Jackson and related libraries updated for security patches.
 
-Không nên cấu hình `FAIL_ON_UNKNOWN_PROPERTIES=false` một cách mặc định cho mọi DTO mà không có contract test. Bỏ qua field mới có thể giúp forward compatibility trong một số tình huống, nhưng cũng có thể che giấu lỗi producer gửi sai schema. Chọn policy theo loại event và yêu cầu tương thích.
+Do not set `FAIL_ON_UNKNOWN_PROPERTIES=false` by default across every DTO without contract tests. Ignoring new fields can help forward compatibility in some cases, but can also mask producers sending the wrong schema. Choose the policy per event type and compatibility requirement.
 
-## 17. Cấu hình theo phiên bản Spring Kafka
+## 17. Configuration by Spring Kafka Version
 
-Tên class converter, constructor, setter, default type header và cách bind property có thể thay đổi giữa các thế hệ Spring Kafka/Jackson. Khi triển khai:
+Converter class names, constructors, setters, default type headers, and property bindings can vary across Spring Kafka/Jackson generations. When implementing:
 
-1. Xác định phiên bản Spring Boot, Spring Kafka, Kafka client và Jackson thực tế.
-2. Dùng serializer/deserializer và converter thuộc cùng hệ phiên bản được hỗ trợ.
-3. Kiểm tra property metadata/autoconfiguration của đúng Spring Boot version.
-4. Không trộn Jackson 2 và Jackson 3 types trong cùng converter/serializer nếu artifact không hỗ trợ.
-5. Chạy contract test với record được tạo bởi phiên bản producer cũ và mới.
-6. Kiểm thử khi Registry/type metadata không sẵn sàng nếu luồng có dependency tương ứng.
+1. Identify actual Spring Boot, Spring Kafka, Kafka client, and Jackson versions.
+2. Use serializers/deserializers and converters from the supported compatible set.
+3. Check property metadata/auto-configuration for your exact Spring Boot version.
+4. Do not mix Jackson 2 and Jackson 3 types within the same converter/serializer unless the artifact supports it.
+5. Run contract tests using records created by both older and newer producer versions.
+6. Test behavior when registry/type metadata is unavailable if the flow depends on it.
 
-Đặc biệt, các ví dụ `ByteArrayJsonMessageConverter`, `JsonDeserializer` và `ErrorHandlingDeserializer` cần dependency `spring-kafka` phù hợp. Nếu IDE không tìm thấy class hoặc setter, hãy xác minh version API thay vì thay bằng class có tên gần giống.
+In particular, examples with `ByteArrayJsonMessageConverter`, `JsonDeserializer`, and `ErrorHandlingDeserializer` require matching `spring-kafka` dependencies. If the IDE cannot locate a class or setter, verify the version API instead of substituting a similarly named class.
 
-## 18. Test deserialization và message conversion
+## 18. Testing Deserialization and Message Conversion
 
-Một bộ kiểm thử hữu ích nên bao gồm:
+A solid test suite should cover:
 
-- JSON hợp lệ với đầy đủ field.
-- JSON hợp lệ nhưng thiếu optional field.
-- JSON có field mới mà consumer cũ chưa biết.
-- JSON sai cú pháp hoặc bị cắt giữa chừng.
-- Field sai kiểu, ví dụ `amount` là object thay vì số.
-- Type header không được cho phép hoặc alias không tồn tại.
-- Event type không nằm trong allowlist.
-- Payload quá lớn hoặc nesting quá sâu.
-- Key deserialize lỗi.
-- Registry/schema dependency không truy cập được nếu sử dụng.
-- DLT giữ đúng raw bytes, original topic/partition/offset và exception metadata.
-- Consumer không commit offset khi record chưa được recover an toàn.
+- Valid JSON with all fields populated.
+- Valid JSON missing optional fields.
+- JSON with new fields unknown to an older consumer.
+- Malformed or truncated JSON.
+- Wrong field types, such as `amount` as an object instead of a number.
+- Disallowed type headers or nonexistent aliases.
+- Event types not in the allowlist.
+- Oversized payloads or excessive nesting depth.
+- Key deserialization failures.
+- Unreachable registry/schema dependencies if used.
+- DLT preserving raw bytes, original topic/partition/offset, and exception metadata.
+- Consumer not committing offsets when records are not safely recovered.
 
-Với Spring Kafka, có thể dùng `spring-kafka-test` và `EmbeddedKafka` hoặc Kafka container test phù hợp với dự án. Test converter riêng với `RecordMessageConverter` cũng hữu ích, nhưng cần ít nhất một integration test để xác minh serializer, broker record, deserializer, listener và DLT phối hợp đúng.
+With Spring Kafka, you can use `spring-kafka-test` and `EmbeddedKafka` or Kafka containers suited to your project. Unit-testing `RecordMessageConverter` directly is useful, yet at least one integration test is needed to verify serializers, broker records, deserializers, listeners, and DLT working together.
 
-## 19. Lỗi thường gặp
+## 19. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Listener nhận `String` thay vì POJO | Dùng `StringDeserializer` nhưng chưa cấu hình JSON converter | Cấu hình JSON `RecordMessageConverter` hoặc dùng `JsonDeserializer` |
-| JSON bị parse hai lần hoặc lỗi kiểu | Vừa dùng `JsonDeserializer` vừa cấu hình converter parse bytes | Chọn một tầng thực hiện JSON deserialization |
-| `No type information in headers` hoặc không xác định được target type | Tắt type headers nhưng không đặt default type hoặc listener type | Cấu hình default type cố định hoặc type mapping rõ ràng |
-| `ClassNotFoundException` khi đọc record | Producer gửi Java class name mà consumer không có class/package tương ứng | Dùng alias mapping, DTO contract chung hoặc schema đa ngôn ngữ |
-| `The class ... is not in the trusted packages` | Type header chỉ tới package chưa được allowlist | Xác minh producer/type header; chỉ thêm package cụ thể nếu tin cậy |
-| Consumer có thể deserialize class ngoài mong muốn | Trusted packages quá rộng hoặc bật polymorphic typing không giới hạn | Thu hẹp allowlist, tắt type headers nếu không cần và dùng fixed target type |
-| Deserialization exception làm container dừng | Dùng deserializer thường, không có error-handling wrapper hoặc error handler phù hợp | Cấu hình `ErrorHandlingDeserializer` và recoverer |
-| DLT value bị đổi thành JSON/base64 thay vì raw bytes | DLT serializer không hỗ trợ đồng thời byte[] và object | Dùng serializer dispatch theo type hoặc template riêng, kiểm thử raw payload |
-| DLT publish thất bại | Topic/ACL/serializer không đúng | Kiểm tra DLT topology, quyền ghi, serializer và không đánh dấu recover thành công |
-| JSON parse thành công nhưng nghiệp vụ sai | Thiếu Bean Validation hoặc semantic validation | Validate field, đơn vị, version và business invariant sau parse |
-| Consumer cũ không đọc được event mới | Schema/type/field evolution không theo compatibility plan | Expand-contract, contract test và rollout consumer trước producer |
+| Listener receives `String` instead of POJO | Using `StringDeserializer` without configuring a JSON converter | Configure a JSON `RecordMessageConverter` or use `JsonDeserializer` |
+| JSON parsed twice or type mismatch error | Combining `JsonDeserializer` with a byte-parsing converter | Pick one layer to perform JSON deserialization |
+| `No type information in headers` or unable to resolve target type | Disabled type headers without setting default type or listener type | Configure a fixed default type or explicit type mapping |
+| `ClassNotFoundException` when reading records | Producer sends Java class name missing from consumer classpath | Use alias mapping, shared DTO contract, or cross-language schema |
+| `The class ... is not in the trusted packages` | Type header points to a non-allowlisted package | Verify producer/type header; add specific packages only if trusted |
+| Consumer can deserialize unintended classes | `trusted.packages` too broad or unrestricted polymorphic typing | Narrow the allowlist, disable type headers if unneeded, and use a fixed target type |
+| Deserialization exception stops the container | Using standard deserializer without error-handling wrapper or error handler | Configure `ErrorHandlingDeserializer` and a recoverer |
+| DLT value becomes JSON/base64 instead of raw bytes | DLT serializer does not support both `byte[]` and objects | Use a type-dispatching serializer or separate templates, and test raw payloads |
+| DLT publish fails | Wrong topic/ACL/serializer | Check DLT topology, write permissions, serializers, and do not mark recovery successful |
+| JSON parses cleanly yet business data is invalid | Missing Bean Validation or semantic validation | Validate fields, units, versions, and business invariants after parsing |
+| Older consumer fails to read new events | Schema/type/field evolution lacks a compatibility plan | Use expand-contract, contract tests, and deploy consumers before producers |
 
-## 20. Checklist production
+## 20. Production Checklist
 
-**Chọn đường chuyển đổi:**
+**Choosing the conversion path:**
 
-- Xác định serializer/deserializer của Kafka client.
-- Xác định `RecordMessageConverter` có tham gia hay không.
-- Không parse JSON hai lần.
-- Dùng kiểu payload cụ thể cho từng topic/listener khi có thể.
-- Nếu gửi Spring `Message<?>`, ánh xạ topic/key/partition/timestamp bằng Kafka headers đúng constant.
+- Identify Kafka client serializers/deserializers.
+- Determine whether `RecordMessageConverter` is involved.
+- Avoid parsing JSON twice.
+- Use concrete payload types per topic/listener whenever possible.
+- When sending Spring `Message<?>`, map topic/key/partition/timestamp via proper `KafkaHeaders` constants.
 
-**Bảo vệ type và payload:**
+**Protecting types and payloads:**
 
-- Tắt type headers nếu topic có một target type cố định và không cần metadata Java.
-- Nếu dùng type headers, dùng alias mapping và allowlist.
-- Giới hạn `trusted.packages`; không dùng `*` trong production.
-- Không bật Jackson default typing rộng cho payload không đáng tin.
-- Validate DTO và business rule sau deserialization.
-- Giới hạn kích thước/độ sâu payload và cập nhật thư viện parser.
+- Disable type headers if a topic has one fixed target type and Java metadata is unnecessary.
+- When using type headers, use alias mapping and allowlists.
+- Restrict `trusted.packages`; never use `*` in production.
+- Never enable broad Jackson default typing for untrusted payloads.
+- Validate DTOs and business rules after deserialization.
+- Enforce payload size/depth limits and keep parser libraries updated.
 
-**Xử lý lỗi:**
+**Error handling:**
 
-- Dùng `ErrorHandlingDeserializer` khi cần error handler xử lý lỗi xảy ra trong poll.
-- Phân loại deserialization/validation lỗi vĩnh viễn và lỗi downstream transient.
-- Cấu hình DLT serializer giữ được raw `byte[]` và object đã deserialize.
-- Bảo đảm publish DLT thành công trước khi xem record đã recover.
-- Giữ original topic, partition, offset, event ID và exception metadata cần thiết.
-- Không log payload/header nhạy cảm.
+- Use `ErrorHandlingDeserializer` when the error handler must process errors occurring during poll.
+- Separate permanent deserialization/validation errors from transient downstream failures.
+- Configure DLT serializers to preserve raw `byte[]` as well as deserialized objects.
+- Ensure DLT publishing succeeds before treating a record as recovered.
+- Preserve original topic, partition, offset, event ID, and necessary exception metadata.
+- Never log sensitive payloads or headers.
 
-**Kiểm thử và vận hành:**
+**Testing and operations:**
 
-- Kiểm thử payload hợp lệ, malformed, unknown type, missing field và payload quá lớn.
-- Kiểm thử record cũ/mới qua schema/type evolution.
-- Kiểm tra DLT raw bytes và offset commit behavior.
-- Theo dõi deserialization error, conversion error, validation failure và DLT rate.
-- Xác minh cấu hình theo đúng Spring Boot/Spring Kafka/Jackson version.
+- Test valid, malformed, unknown-type, missing-field, and oversized payloads.
+- Test old/new records across schema/type evolution.
+- Verify DLT raw bytes and offset commit behavior.
+- Monitor deserialization errors, conversion errors, validation failures, and DLT rates.
+- Verify configuration against your exact Spring Boot/Spring Kafka/Jackson versions.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Kafka `Serializer`/`Deserializer` chuyển key/value giữa Java object và bytes ở ranh giới Kafka client. Spring `RecordMessageConverter` chuyển đổi giữa Kafka record và Spring `Message<?>`/listener payload. Dùng `JsonDeserializer` khi muốn client parse JSON thành DTO; dùng JSON message converter khi consumer nhận `String`/`byte[]` và muốn Spring conversion thực hiện parse. Không cấu hình hai lớp cùng parse một payload.
+Kafka `Serializer`/`Deserializer` converts keys/values between Java objects and bytes at the Kafka client boundary. Spring `RecordMessageConverter` converts between Kafka records and Spring `Message<?>`/listener payloads. Use `JsonDeserializer` when you want the client to parse JSON into DTOs; use a JSON message converter when the consumer receives `String`/`byte[]` and you want Spring conversion to handle parsing. Never configure two layers to parse the same payload.
 
-Type headers và trusted packages cần được giới hạn vì producer không phải nguồn metadata luôn đáng tin. Với topic một loại event, dùng target type cố định và có thể tắt type headers; với nhiều loại event, dùng alias/allowlist hoặc envelope/schema rõ ràng. `ErrorHandlingDeserializer` giúp đưa lỗi phát sinh trong poll vào cơ chế xử lý lỗi của Spring Kafka; DLT cần giữ raw bytes và metadata nguồn. Cuối cùng, deserialize thành công không đồng nghĩa event hợp lệ: vẫn phải validate schema, dữ liệu và business invariant trước khi thực hiện side effect.
+Type headers and trusted packages must be restricted because producers are not always trusted metadata sources. For single-event topics, use a fixed target type and consider disabling type headers; for multi-event topics, use aliases/allowlists or explicit envelopes/schemas. `ErrorHandlingDeserializer` brings poll-time errors into Spring Kafka's error-handling pipeline; DLTs must preserve raw bytes and source metadata. Finally, successful deserialization does not mean an event is valid: always validate schemas, fields, and business invariants before executing side effects.

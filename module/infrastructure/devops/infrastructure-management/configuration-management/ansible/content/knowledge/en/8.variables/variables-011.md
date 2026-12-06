@@ -1,39 +1,39 @@
-# Kiểm tra kiểu và ràng buộc đầu vào bằng `assert`
+# Validating Input Types and Constraints with `assert`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Sử dụng module `ansible.builtin.assert` để kiểm tra biến đầu vào trước khi chạy các task thay đổi cấu hình.
-- Phân biệt **biến đã được khai báo**, **biến có kiểu phù hợp** và **biến đáp ứng quy tắc nghiệp vụ**.
-- Áp dụng các test Jinja2 như `is defined`, `is string`, `is integer`, `is boolean`, `is mapping`, `is sequence` cùng phép so sánh và biểu thức chính quy.
-- Kiểm tra miền giá trị, chuỗi, danh sách, dictionary và quan hệ phụ thuộc giữa các tham số.
-- Chẩn đoán lỗi do YAML, `--extra-vars`, ép kiểu và thứ tự ưu tiên biến gây ra.
-- Thiết kế bước xác thực đầu vào sớm trong `pre_tasks` hoặc role để vận hành nhiều host Ansible nhất quán hơn.
+- Use the `ansible.builtin.assert` module to validate input variables before running tasks that alter configuration.
+- Distinguish a **defined variable**, a **properly typed variable**, and a **variable satisfying business rules**.
+- Apply Jinja2 tests such as `is defined`, `is string`, `is integer`, `is boolean`, `is mapping`, and `is sequence` alongside comparisons and regular expressions.
+- Validate value ranges, strings, lists, dictionaries, and cross-parameter dependencies.
+- Diagnose errors caused by YAML, `--extra-vars`, type casting, and variable precedence.
+- Design early input validation in `pre_tasks` or roles to operate consistently across many Ansible hosts.
 
-## 1. Vì sao cần kiểm tra đầu vào trước khi chạy playbook?
+## 1. Why Validate Inputs Before Running a Playbook?
 
-Trong tự động hóa cấu hình hạ tầng, playbook thường nhận biến từ inventory, `group_vars`, `host_vars`, role defaults, file biến hoặc `--extra-vars`. Cùng một playbook có thể triển khai ứng dụng lên hàng chục máy, mỗi môi trường dùng giá trị riêng.
+In infrastructure configuration automation, playbooks regularly receive variables from inventory, `group_vars`, `host_vars`, role defaults, variable files, or `--extra-vars`. The same playbook may deploy an application to dozens of machines, with each environment supplying its own values.
 
-Ví dụ một playbook quản lý dịch vụ nhận các tham số:
+Suppose a service-management playbook accepts these parameters:
 
-| Biến | Giá trị hợp lệ kỳ vọng | Nếu đầu vào sai |
+| Variable | Expected Valid Value | If Input Is Wrong |
 | --- | --- | --- |
-| `app_port` | Số nguyên từ 1 đến 65535 | Dịch vụ không thể bind cổng hoặc mở nhầm cổng |
-| `replica_count` | Số nguyên từ 1 đến 10 | Tạo quá ít hoặc quá nhiều instance |
-| `enable_tls` | Boolean `true`/`false` | Nhầm chuỗi `"false"` với giá trị Boolean |
-| `deploy_env` | Một trong `dev`, `staging`, `production` | Triển khai sai môi trường hoặc chọn nhánh logic không mong muốn |
-| `allowed_regions` | Danh sách không rỗng, các phần tử thuộc tập cho phép | Phân bổ tài nguyên sang vùng ngoài chính sách |
+| `app_port` | Integer from 1 to 65535 | Service fails to bind or opens the wrong port |
+| `replica_count` | Integer from 1 to 10 | Creates too few or too many instances |
+| `enable_tls` | Boolean `true`/`false` | Confuses string `"false"` with a Boolean value |
+| `deploy_env` | One of `dev`, `staging`, `production` | Deploys to the wrong environment or picks an unintended branch |
+| `allowed_regions` | Non-empty list with elements in an allowed set | Provisions resources into unapproved regions |
 
-Nếu biến `app_port` bị ghi thành `"8080"` (chuỗi) thay vì `8080` (số nguyên), một số module hoặc template có thể tự chuyển kiểu; module khác lại báo lỗi khi chạy. Kết quả phụ thuộc nơi biến được sử dụng, khiến sự cố xuất hiện muộn và khó kiểm tra.
+If `app_port` is written as `"8080"` (a string) instead of `8080` (an integer), one module or template may coerce it silently while another fails at runtime. Results vary by consumer, causing failures to surface late and making debugging harder.
 
-**`ansible.builtin.assert` giúp playbook dừng với thông báo rõ ràng khi đầu vào không đáp ứng điều kiện.** Thay vì bắt đầu cài gói, tạo thư mục hoặc sửa tệp rồi mới phát hiện biến sai, ta xác thực cấu hình trước các tác vụ có tác động.
+**`ansible.builtin.assert` halts the playbook with a clear message whenever inputs fail to meet conditions.** Rather than installing packages, creating directories, or editing files before noticing bad variables, you validate configuration prior to impactful tasks.
 
 ```text
 Inventory / group_vars / host_vars / vars_files / extra_vars
                            |
                            v
-                  Du lieu bien dau vao
+                  Input variable data
                            |
                            v
               ansible.builtin.assert
@@ -41,22 +41,22 @@ Inventory / group_vars / host_vars / vars_files / extra_vars
               PASS                 FAIL
                |                     |
                v                     v
-      Thuc hien task       Dung host co loi, bao
-      cau hinh tiep         ro rang buoc khong dat
+      Proceed with          Fail host early, clearly
+      config tasks          reporting unmet constraint
                |
                v
-         Doc PLAY RECAP
+         Read PLAY RECAP
 ```
 
-Lưu ý: `assert` là một lớp kiểm tra **điều kiện do người viết định nghĩa**. Nếu điều kiện thiếu hoặc sai, `assert` vẫn có thể thành công dù giá trị chưa phù hợp với yêu cầu thực. Nó cũng không thay thế kiểm thử kết nối, quyền truy cập, sự tồn tại của tài nguyên hoặc kiểm thử ứng dụng.
+Note: `assert` enforces **conditions defined by the author**. If conditions are incomplete or flawed, `assert` can still pass even when values are unsuitable in reality. Nor does it replace testing connectivity, permissions, resource existence, or application behavior.
 
-## 2. Cú pháp cơ bản của `ansible.builtin.assert`
+## 2. Basic Syntax of `ansible.builtin.assert`
 
-Ví dụ kiểm tra hai biến được định nghĩa trong play:
+Example validating two variables defined in a play:
 
 ```yaml
 ---
-- name: Kiem tra tham so cau hinh
+- name: Validate configuration parameters
   hosts: localhost
   connection: local
   gather_facts: false
@@ -66,208 +66,208 @@ Ví dụ kiểm tra hai biến được định nghĩa trong play:
     deploy_env: staging
 
   tasks:
-    - name: Xac nhan du lieu hop le
+    - name: Confirm data is valid
       ansible.builtin.assert:
         that:
           - app_port is integer
           - app_port >= 1
           - app_port <= 65535
           - deploy_env in ['dev', 'staging', 'production']
-        fail_msg: "Thong so trien khai khong hop le."
-        success_msg: "Da xac thuc cac tham so trien khai."
+        fail_msg: "Invalid deployment parameters."
+        success_msg: "Deployment parameters validated."
         quiet: true
 ```
 
-Trong task trên:
+In this task:
 
-- `that` nhận **một danh sách biểu thức điều kiện**. Tất cả biểu thức cần đánh giá là đúng để task thành công.
-- `fail_msg` là thông báo khi điều kiện không đạt; dùng lời giải thích hữu ích cho người vận hành.
-- `success_msg` là thông báo tùy chọn khi các điều kiện hợp lệ.
-- `quiet: true` giảm thông tin chi tiết của các biểu thức thành công trong kết quả.
+- `that` takes **a list of conditional expressions**. Every expression must evaluate to true for the task to pass.
+- `fail_msg` is the message shown when any condition fails; provide actionable guidance for operators.
+- `success_msg` is an optional message shown when all conditions pass.
+- `quiet: true` suppresses verbose per-expression output for successful checks.
 
-Biểu thức trong `that` sử dụng cú pháp điều kiện của Ansible/Jinja2, **không cần bao quanh bằng `{{ ... }}`**. Nếu viết điều kiện dài hoặc chứa dấu nháy, ký tự đặc biệt, hãy đặt toàn bộ biểu thức trong chuỗi YAML:
+Expressions inside `that` use Ansible/Jinja2 conditional syntax, **without wrapping in `{{ ... }}`**. If a condition is long or contains quotes or special characters, wrap the whole expression as a YAML string:
 
 ```yaml
-- name: Kiem tra ten ung dung
+- name: Validate application name
   ansible.builtin.assert:
     that:
       - "app_name is string and app_name is match('^[a-z][a-z0-9-]{2,39}$')"
-    fail_msg: "app_name phai dai 3-40 ky tu, chu thuong, so hoac dau gach ngang."
+    fail_msg: "app_name must be 3-40 characters of lowercase letters, digits, or hyphens."
 ```
 
-FQCN `ansible.builtin.assert` làm rõ module thuộc `ansible-core`. Module này là một action plugin xử lý phần đánh giá điều kiện trên **control node**, với ngữ cảnh biến của host đang được xử lý. Bản thân task `assert` không yêu cầu module Python chạy trên máy đích; tuy nhiên, các task khác trong play như `gather_facts` hoặc tác vụ cấu hình vẫn có thể cần kết nối. Vì vậy, `gather_facts: false` và việc đặt assert ở đầu play giúp thực hiện kiểm tra đầu vào mà chưa cần tương tác với máy đích.
+The FQCN `ansible.builtin.assert` clarifies that the module comes from `ansible-core`. It runs as an action plugin evaluating conditions on the **control node** using each host's variable context. The `assert` task itself does not require Python execution on target machines; however, other tasks in the play such as `gather_facts` or configuration tasks still need connectivity. Setting `gather_facts: false` and placing `assert` at the top of the play lets you validate inputs before interacting with target hosts.
 
-### Kết quả thành công và thất bại
+### Success and Failure Output
 
-Với các giá trị hợp lệ, task thường hiện:
+With valid inputs, the task normally prints:
 
 ```text
-TASK [Xac nhan du lieu hop le] ***************************************
+TASK [Confirm data is valid] ***************************************
 ok: [localhost]
 ```
 
-Khi một điều kiện sai, ví dụ `app_port` vượt quá 65535, đầu ra có thể tương tự:
+When a condition fails—for example, `app_port` exceeds 65535—output resembles:
 
 ```text
-TASK [Xac nhan du lieu hop le] ***************************************
+TASK [Confirm data is valid] ***************************************
 fatal: [localhost]: FAILED! => {
     "assertion": "app_port <= 65535",
     "changed": false,
     "evaluated_to": false,
-    "msg": "Thong so trien khai khong hop le."
+    "msg": "Invalid deployment parameters."
 }
 ```
 
-Định dạng chính xác phụ thuộc callback plugin và phiên bản Ansible. `assert` không thực hiện thay đổi cấu hình; khi kiểm tra thành công, task thường có `changed: false`. Khi điều kiện không đạt, host bị lỗi theo cơ chế xử lý task thông thường, giúp phát hiện vấn đề trước khi thực hiện việc có thể gây tác động.
+Exact formatting depends on callback plugins and Ansible version. `assert` makes no configuration changes; when checks succeed, it typically reports `changed: false`. When a check fails, the host fails under standard task error handling, catching issues before impactful tasks run.
 
-## 3. Ba lớp kiểm tra: tồn tại, kiểu và ràng buộc
+## 3. Three Validation Layers: Existence, Type, and Constraints
 
-Một biến được xem là phù hợp khi đáp ứng cả ba câu hỏi.
+A variable is fit for use when it passes all three checks.
 
-### 3.1. Biến có được định nghĩa không?
+### 3.1. Is the Variable Defined?
 
-Sử dụng test `is defined` hoặc `is not defined`:
+Use `is defined` or `is not defined`:
 
 ```yaml
-- name: Dam bao da cung cap ma moi truong
+- name: Ensure environment code was provided
   ansible.builtin.assert:
     that:
       - deploy_env is defined
-    fail_msg: "Thieu bien deploy_env trong cau hinh."
+    fail_msg: "Missing deploy_env variable in configuration."
 ```
 
-`is defined` chỉ kiểm tra biến có tồn tại trong ngữ cảnh hay không. Nó **không bảo đảm biến có giá trị hữu ích**. Ví dụ:
+`is defined` checks only whether the variable exists in context. It **does not guarantee the variable holds a useful value**. For instance:
 
 ```yaml
 deploy_env: null
 ```
 
-Biến vẫn được định nghĩa nhưng có giá trị `null` (Jinja2: `none`). Có thể kiểm tra thêm:
+The variable is still defined yet holds `null` (Jinja2: `none`). You can add checks:
 
 ```yaml
-- name: Dam bao moi truong khong rong
+- name: Ensure environment is non-empty
   ansible.builtin.assert:
     that:
       - "deploy_env is defined and deploy_env is not none"
       - "deploy_env is string and (deploy_env | trim | length) > 0"
 ```
 
-Trong ví dụ, điều kiện có `and` dùng cơ chế đánh giá ngắn mạch của Jinja2: nếu biến chưa được khai báo, nhánh sau của cùng biểu thức không cần truy cập giá trị.
+In this example, `and` relies on Jinja2 short-circuit evaluation: if the variable is undefined, later clauses in the same expression do not evaluate its value.
 
-Khi xác thực nhiều trường phụ thuộc vào một dictionary, nên **tách thành task kiểm tra cấu trúc trước**, rồi mới kiểm tra nội dung. Điều này làm thông báo lỗi dễ hiểu hơn và tránh tham chiếu tới khóa chưa tồn tại.
+When validating multiple fields inside a dictionary, **check the parent structure in an earlier task** before inspecting its contents. This produces clearer error messages and avoids referencing keys on missing objects.
 
-### 3.2. Biến có đúng kiểu không?
+### 3.2. Does the Variable Have the Right Type?
 
-Các test Jinja2 thường gặp trong Ansible:
+Common Jinja2 tests in Ansible:
 
-| Test | Điều xác nhận | Ví dụ hợp lệ | Lưu ý |
+| Test | What It Confirms | Valid Example | Notes |
 | --- | --- | --- | --- |
-| `x is string` | Giá trị là chuỗi | `"deploy"` | `"8080"` là chuỗi dù trông như số |
-| `x is integer` | Giá trị là số nguyên, không phải Boolean | `8080` | Phù hợp kiểm tra cổng và số lượng |
-| `x is number` | Giá trị thuộc kiểu số | `3.5` | Rộng hơn `integer`; không đủ chặt cho số cổng |
-| `x is boolean` | Giá trị Boolean | `true` hoặc `false` | Chuỗi `"true"` không phải Boolean |
-| `x is mapping` | Giá trị dạng ánh xạ/dictionary | `{name: api}` | Kiểm tra khóa trước khi dùng `x['name']` |
-| `x is sequence` | Giá trị có tính chất chuỗi phần tử | `[a, b]` | Cũng có thể đúng với chuỗi hoặc mapping; cần loại trừ |
-| `x is none` | Giá trị là null | `null` | Khác với biến không được định nghĩa |
-| `x is defined` | Biến có định nghĩa | `foo: null` | Không kiểm tra kiểu hoặc nội dung |
+| `x is string` | Value is a string | `"deploy"` | `"8080"` is a string even though it looks numeric |
+| `x is integer` | Value is a whole number, not a Boolean | `8080` | Suited for ports and counts |
+| `x is number` | Value is numeric | `3.5` | Broader than `integer`; too loose for port numbers |
+| `x is boolean` | Value is Boolean | `true` or `false` | String `"true"` is not Boolean |
+| `x is mapping` | Value is a dictionary/mapping | `{name: api}` | Verify before accessing `x['name']` |
+| `x is sequence` | Value is sequence-like | `[a, b]` | Also matches strings or mappings; exclude them explicitly |
+| `x is none` | Value is null | `null` | Distinct from an undefined variable |
+| `x is defined` | Variable is defined | `foo: null` | Does not validate type or content |
 
-**Bẫy thường gặp với danh sách:** test `is sequence` một mình chưa bảo đảm đầu vào là danh sách YAML. Chuỗi cũng là một sequence. Khi yêu cầu một danh sách các khu vực, có thể dùng:
+**Common list pitfall:** `is sequence` alone does not guarantee a YAML list. Strings are sequences too. When requiring a list of regions, check:
 
 ```yaml
-- name: Kiem tra bien danh sach
+- name: Validate list variable
   ansible.builtin.assert:
     that:
       - "allowed_regions is sequence"
       - "allowed_regions is not string"
       - "allowed_regions is not mapping"
       - "(allowed_regions | length) > 0"
-    fail_msg: "allowed_regions phai la danh sach khong rong."
+    fail_msg: "allowed_regions must be a non-empty list."
 ```
 
-Đoạn này giả định `allowed_regions` đã được định nghĩa. Với đầu vào bên ngoài, nên thêm bước kiểm tra `is defined` trước khi truy cập.
+This snippet assumes `allowed_regions` is already defined. For external inputs, check `is defined` beforehand.
 
-### 3.3. Giá trị có nằm trong phạm vi cho phép không?
+### 3.3. Is the Value Within Allowed Bounds?
 
-Kiểm tra kiểu chỉ là bước đầu. `app_port: -1` là số nguyên nhưng là cổng không hợp lệ. Một số lượng worker bằng `0` có thể là số nguyên nhưng không đáp ứng yêu cầu triển khai.
+Type checking is only the first step. `app_port: -1` is an integer yet an invalid port. A worker count of `0` may be an integer yet fail deployment requirements.
 
 ```yaml
-- name: Kiem tra gioi han tai nguyen
+- name: Validate resource limits
   ansible.builtin.assert:
     that:
       - "app_port is integer and app_port >= 1 and app_port <= 65535"
       - "replica_count is integer and replica_count >= 1 and replica_count <= 10"
-    fail_msg: "Cong hoac so replica nam ngoai gioi han cho phep."
+    fail_msg: "Port or replica count is outside allowed bounds."
 ```
 
-Có thể viết gọn thành biểu thức so sánh chuỗi:
+You can write chained comparisons concisely:
 
 ```yaml
 - "app_port is integer and 1 <= app_port <= 65535"
 ```
 
-Tuy nhiên, khi giải thích lỗi cho người dùng, việc chia thành các assertion nhỏ giúp xác định điều kiện thất bại rõ hơn.
+However, when reporting errors to users, splitting into smaller assertions makes it clearer which specific constraint failed.
 
-## 4. Mẫu kiểm tra quan trọng trong thực tế
+## 4. Essential Real-World Validation Patterns
 
-### 4.1. Giới hạn giá trị theo tập cho phép
+### 4.1. Constraining Values to an Allowlist
 
-Tránh chấp nhận chuỗi tùy ý cho tên môi trường:
+Avoid accepting arbitrary strings for environment names:
 
 ```yaml
-- name: Xac minh moi truong duoc ho tro
+- name: Verify supported environment
   ansible.builtin.assert:
     that:
       - "deploy_env is string"
       - "deploy_env in ['dev', 'staging', 'production']"
-    fail_msg: "deploy_env chi duoc la dev, staging hoac production."
+    fail_msg: "deploy_env must be dev, staging, or production."
 ```
 
-Nếu người nhập đặt `deploy_env: prodcution`, assertion thất bại ngay. Cách này phù hợp khi biến điều khiển task có mức ảnh hưởng cao như triển khai production.
+If someone enters `deploy_env: prodcution`, the assertion fails immediately. This is especially valuable for variables controlling high-impact actions like production deployments.
 
-### 4.2. Kiểm tra chuỗi: không rỗng, độ dài, định dạng
+### 4.2. Validating Strings: Non-Empty, Length, Format
 
 ```yaml
-- name: Xac minh service_name
+- name: Verify service_name
   ansible.builtin.assert:
     that:
       - "service_name is string"
       - "(service_name | trim | length) >= 3"
       - "(service_name | trim | length) <= 40"
       - "service_name is match('^[a-z][a-z0-9-]*$')"
-    fail_msg: "service_name phai dai 3-40 ky tu va dung chu thuong/so/dau '-'."
+    fail_msg: "service_name must be 3-40 chars using lowercase letters, digits, or '-'."
 ```
 
-Trong ví dụ, `is match(...)` kiểm tra biểu thức chính quy. Ký hiệu `^` và `$` đặt giới hạn tại đầu/cuối chuỗi để tránh khớp một phần. Chính sách đặt tên là giả định của bài tập; dự án thật cần chọn tập ký tự và giới hạn phù hợp với đích sử dụng.
+Here `is match(...)` tests a regular expression. Anchors `^` and `$` enforce full-string matching so partial matches do not slip through. This naming policy is an exercise assumption; real projects should choose character sets and limits matching their target systems.
 
-### 4.3. Kiểm tra kiểu Boolean
+### 4.3. Validating Booleans
 
-Một lỗi thường xuất hiện khi truyền biến qua CLI:
+A frequent error when passing variables via CLI:
 
 ```yaml
-enable_tls: "false"  # Chuoi
+enable_tls: "false"  # String
 ```
 
-Dòng trên **không giống**:
+This line **is not the same as**:
 
 ```yaml
 enable_tls: false    # Boolean
 ```
 
-Dùng:
+Check explicitly:
 
 ```yaml
-- name: Chi chap nhan Boolean
+- name: Accept Booleans only
   ansible.builtin.assert:
     that:
       - enable_tls is boolean
-    fail_msg: "enable_tls phai la Boolean true/false, khong phai chuoi."
+    fail_msg: "enable_tls must be a Boolean true/false, not a string."
 ```
 
-Test `is boolean` buộc người nhập cung cấp kiểu rõ ràng. Đừng chỉ dùng biểu thức `if enable_tls` để xác nhận kiểu; một chuỗi không rỗng có thể được coi là đúng trong logic điều kiện dù nội dung của nó là `"false"`.
+`is boolean` enforces explicit typing from the caller. Never rely on `if enable_tls` alone to validate type; a non-empty string evaluates as truthy in conditional logic even when its text is `"false"`.
 
-### 4.4. Kiểm tra dictionary và khóa bắt buộc
+### 4.4. Validating Dictionaries and Required Keys
 
-Giả sử dịch vụ cần cấu hình:
+Suppose a service requires configuration:
 
 ```yaml
 database:
@@ -275,30 +275,30 @@ database:
   port: 5432
 ```
 
-Kiểm tra thành hai lớp:
+Validate in two layers:
 
 ```yaml
-- name: Xac nhan database la mapping
+- name: Confirm database is a mapping
   ansible.builtin.assert:
     that:
       - "database is defined and database is mapping"
-    fail_msg: "database phai la mot dictionary."
+    fail_msg: "database must be a dictionary."
 
-- name: Xac nhan cac truong database
+- name: Confirm database fields
   ansible.builtin.assert:
     that:
       - "'host' in database"
       - "'port' in database"
       - "database['host'] is string and (database['host'] | length) > 0"
       - "database['port'] is integer and 1 <= database['port'] <= 65535"
-    fail_msg: "database can host khong rong va port hop le."
+    fail_msg: "database requires a non-empty host and valid port."
 ```
 
-Sử dụng `database['host']` thay vì `database.host` khi tên khóa có thể trùng tên phương thức/thuộc tính của dictionary. Task đầu giúp bảo đảm biến là mapping; task sau chỉ chạy nếu task đầu thành công.
+Use `database['host']` rather than `database.host` whenever keys might collide with dictionary methods/attributes. The first task guarantees the variable is a mapping; the second runs only if the first succeeds.
 
-### 4.5. Kiểm tra từng phần tử trong danh sách
+### 4.5. Validating Each Element in a List
 
-Đầu vào:
+Input:
 
 ```yaml
 allowed_regions:
@@ -306,28 +306,28 @@ allowed_regions:
   - ap-southeast-2
 ```
 
-Giả sử đã kiểm tra đây là danh sách không rỗng, có thể dùng một assertion cho mỗi phần tử:
+Assuming you already verified it is a non-empty list, you can assert over each element:
 
 ```yaml
-- name: Kiem tra tung vung duoc su dung
+- name: Validate each configured region
   ansible.builtin.assert:
     that:
       - "item is string"
       - "item in ['ap-southeast-1', 'ap-southeast-2']"
-    fail_msg: "Region duoc khai bao khong nam trong danh sach cho phep."
+    fail_msg: "Configured region is not in the allowed list."
   loop: "{{ allowed_regions }}"
   loop_control:
     label: "{{ item }}"
 ```
 
-Mỗi phần tử được xác nhận riêng. Với một danh sách lớn, log có thể dài; có thể dùng cách tổng hợp các giá trị không hợp lệ khi phù hợp. Đừng đưa bí mật vào `loop_control.label` hoặc `fail_msg`.
+Each item is verified individually. For very large lists, logs can grow long; you may aggregate invalid entries where appropriate. Never put secrets into `loop_control.label` or `fail_msg`.
 
-### 4.6. Kiểm tra điều kiện phụ thuộc giữa hai biến
+### 4.6. Validating Cross-Field Dependencies
 
-Khi bật TLS, playbook phải nhận thêm đường dẫn chứng chỉ:
+When TLS is enabled, the playbook must also receive a certificate path:
 
 ```yaml
-- name: Rang buoc tham so TLS
+- name: Enforce TLS parameter dependency
   ansible.builtin.assert:
     that:
       - enable_tls is boolean
@@ -338,16 +338,16 @@ Khi bật TLS, playbook phải nhận thêm đường dẫn chứng chỉ:
           and tls_cert_path is string
           and (tls_cert_path | length) > 0
         )
-    fail_msg: "Khi enable_tls=true, can cung cap tls_cert_path khong rong."
+    fail_msg: "When enable_tls=true, a non-empty tls_cert_path is required."
 ```
 
-Nếu `enable_tls: false`, không bắt buộc truyền chứng chỉ; nếu `true`, biến chứng chỉ phải tồn tại và là chuỗi không rỗng. Assertion **chưa xác minh file chứng chỉ có thật hoặc hợp lệ**. Muốn kiểm tra tệp trên managed node cần dùng module phù hợp (ví dụ `ansible.builtin.stat`) và kiểm tra kết quả của module đó.
+If `enable_tls: false`, no certificate path is required; if `true`, the certificate variable must be defined and a non-empty string. This assertion **does not verify that the certificate file actually exists or is valid**. To check files on managed nodes, use a suitable module (such as `ansible.builtin.stat`) and inspect its return data.
 
-## 5. Bài thực hành hoàn chỉnh: kiểm tra cấu hình ứng dụng trước khi triển khai
+## 5. Complete Hands-on Lab: Validating App Config Before Deployment
 
-Ví dụ này chạy trên `localhost`, không cần SSH đến máy từ xa và không sửa cấu hình hệ thống. Nó thể hiện cách dùng `pre_tasks` để kiểm tra đầu vào **trước khi chạy task nghiệp vụ**.
+This example runs on `localhost`, needs no remote SSH, and modifies no system state. It demonstrates using `pre_tasks` to validate inputs **before operational tasks run**.
 
-### 5.1. Tạo file `validate-app.yml`
+### 5.1. Create `validate-app.yml`
 
 ```yaml
 ---
@@ -372,7 +372,7 @@ Ví dụ này chạy trên `localhost`, không cần SSH đến máy từ xa và
       ansible.builtin.assert:
         that:
           - "app is defined and app is mapping"
-        fail_msg: "app phai la mapping chua cac truong cau hinh."
+        fail_msg: "app must be a mapping containing configuration fields."
 
     - name: Validate required app fields and types
       ansible.builtin.assert:
@@ -389,8 +389,8 @@ Ví dụ này chạy trên `localhost`, không cần SSH đến máy từ xa và
           - "app['regions'] is not string"
           - "app['regions'] is not mapping"
           - "(app['regions'] | length) > 0"
-        fail_msg: "app khong dat rang buoc ten, port, replicas, TLS hoac regions."
-        success_msg: "Cac truong app co kieu va gia tri hop le."
+        fail_msg: "app failed name, port, replicas, TLS, or regions constraints."
+        success_msg: "All app fields have valid types and values."
         quiet: true
 
     - name: Validate TLS dependency
@@ -403,14 +403,14 @@ Ví dụ này chạy trên `localhost`, không cần SSH đến máy từ xa và
               and app['tls_cert_path'] is string
               and (app['tls_cert_path'] | length) > 0
             )
-        fail_msg: "Bat TLS can tls_cert_path la chuoi khong rong."
+        fail_msg: "Enabling TLS requires a non-empty string tls_cert_path."
 
     - name: Validate allowed regions
       ansible.builtin.assert:
         that:
           - "item is string"
           - "item in ['ap-southeast-1', 'ap-southeast-2']"
-        fail_msg: "app.regions chua mot gia tri khong duoc ho tro."
+        fail_msg: "app.regions contains an unsupported value."
       loop: "{{ app['regions'] }}"
       loop_control:
         label: "{{ item }}"
@@ -425,25 +425,25 @@ Ví dụ này chạy trên `localhost`, không cần SSH đến máy từ xa và
           tls={{ app['enable_tls'] }}
 ```
 
-Các điểm cần nắm:
+Key takeaways:
 
-- `pre_tasks` chạy trước phần `tasks`, nên nếu một assertion thất bại, task thông báo ở cuối sẽ không chạy trên host đó theo cơ chế xử lý lỗi mặc định.
-- Kiểm tra cấu trúc `app` trước, sau đó mới đọc các khóa của mapping.
-- Số nguyên, Boolean, chuỗi và danh sách được kiểm tra theo **kiểu dữ liệu gốc**, rồi mới xét phạm vi.
-- Kiểm tra TLS thể hiện ràng buộc liên trường: `enable_tls=true` kéo theo yêu cầu `tls_cert_path`.
-- Vòng lặp kiểm tra từng region; chỉ sau khi danh sách đạt kiểm tra kiểu/không rỗng mới thực hiện vòng lặp.
-- Task `debug` cuối bài chỉ hiển thị thông tin mẫu, không triển khai ứng dụng.
+- `pre_tasks` runs before `tasks`, so if any assertion fails, the final report task does not run on that host under default error handling.
+- Structural validation of `app` runs first before reading mapping keys.
+- Integers, Booleans, strings, and lists are checked for **native data types** before range checks.
+- The TLS check illustrates a cross-field constraint: `enable_tls=true` requires `tls_cert_path`.
+- The region loop validates each item only after the list passes type and non-empty checks.
+- The final `debug` task only displays sample info and does not deploy an application.
 
-### 5.2. Chạy kiểm tra thành công
+### 5.2. Run a Passing Check
 
 ```bash
 ansible-playbook -i 'localhost,' validate-app.yml --syntax-check
 ansible-playbook -i 'localhost,' validate-app.yml
 ```
 
-Dấu phẩy ở `'localhost,'` biểu thị inventory dạng danh sách host inline. Mẫu playbook đã cấu hình `connection: local` và `gather_facts: false` nên không cần SSH tới máy khác.
+The trailing comma in `'localhost,'` specifies an inline host list inventory. The playbook configures `connection: local` and `gather_facts: false`, so no SSH connection is needed.
 
-Một đầu ra được rút gọn:
+Shortened sample output:
 
 ```text
 TASK [Ensure app is defined as mapping] *****************************
@@ -466,17 +466,17 @@ PLAY RECAP **********************************************************
 localhost : ok=6 changed=0 unreachable=0 failed=0 skipped=0
 ```
 
-Đây là đầu ra minh họa: số lượt `ok` trong recap có thể phản ánh cách callback tổng hợp một task có loop, nên đừng dùng đúng một con số ở đây làm tiêu chí kiểm thử. Điều cần quan sát là **không có assertion thất bại** và task thông báo chỉ chạy sau khi tất cả ràng buộc hợp lệ.
+This output is illustrative: `ok` counts in the recap reflect how callbacks tally looped tasks, so do not use an exact task count as a strict pass criterion. What matters is **zero failed assertions** and that the report task runs only after all constraints pass.
 
-### 5.3. Tạo đầu vào sai kiểu để kiểm tra fail sớm
+### 5.3. Create Wrong-Typed Input to Test Failing Early
 
-Tạo `invalid-app.yml`:
+Create `invalid-app.yml`:
 
 ```yaml
 ---
 app:
   name: demo-api
-  port: "8080"   # Sai kieu: string, khong phai integer
+  port: "8080"   # Wrong type: string, not integer
   replicas: 2
   enable_tls: false
   tls_cert_path: null
@@ -484,46 +484,46 @@ app:
     - ap-southeast-1
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i 'localhost,' validate-app.yml \
   --extra-vars @invalid-app.yml
 ```
 
-Biến `app` từ `--extra-vars` có độ ưu tiên cao hơn `vars` trong play và **ghi đè giá trị `app` của bài thực hành**. Kiểm tra kiểu `app['port'] is integer` sẽ trả false, vì giá trị trong dấu nháy là chuỗi.
+The `app` variable from `--extra-vars` outranks the play's `vars` and **overrides the practice `app` dictionary**. The `app['port'] is integer` check evaluates to false because the quoted value is a string.
 
-Lỗi điển hình:
+Typical failure:
 
 ```text
 fatal: [localhost]: FAILED! => {
     "assertion": "'port' in app and app['port'] is integer",
     "evaluated_to": false,
-    "msg": "app khong dat rang buoc ten, port, replicas, TLS hoac regions."
+    "msg": "app failed name, port, replicas, TLS, or regions constraints."
 }
 ```
 
-Sửa `port: "8080"` thành `port: 8080` rồi chạy lại. Nếu các trường khác hợp lệ, assertion sẽ thành công.
+Fix `port: "8080"` back to `port: 8080` and re-run. If the remaining fields are valid, the assertion succeeds.
 
-### 5.4. Thử thêm ba kiểu lỗi
+### 5.4. Try Three More Failure Modes
 
-Có thể chỉnh lần lượt `invalid-app.yml` (giữ các trường còn lại hợp lệ) để quan sát:
+Modify `invalid-app.yml` one change at a time (keeping other fields valid) to observe:
 
-| Thay đổi đầu vào | Điều kiện bị vi phạm | Kết quả mong đợi |
+| Input Change | Violated Constraint | Expected Result |
 | --- | --- | --- |
-| `port: 70000` | `1 <= port <= 65535` | Assertion về khoảng cổng thất bại |
-| `enable_tls: "false"` | `is boolean` | Assertion về kiểu Boolean thất bại |
-| `regions: []` | Danh sách phải không rỗng | Assertion về số phần tử thất bại |
-| `enable_tls: true` và `tls_cert_path: null` | Bật TLS cần đường dẫn chứng chỉ | Assertion ràng buộc liên trường thất bại |
-| `regions: [ap-southeast-9]` | Region không nằm trong tập cho phép | Assertion trong vòng lặp thất bại |
+| `port: 70000` | `1 <= port <= 65535` | Port range assertion fails |
+| `enable_tls: "false"` | `is boolean` | Boolean type assertion fails |
+| `regions: []` | List must be non-empty | List length assertion fails |
+| `enable_tls: true` and `tls_cert_path: null` | Enabling TLS requires certificate path | Cross-field assertion fails |
+| `regions: [ap-southeast-9]` | Region outside allowlist | Loop assertion fails |
 
-Mỗi lần chỉ nên thay một giả định để hiểu vì sao giá trị bị từ chối. Kết thúc bài tập, xóa hoặc sửa các tệp đầu vào thử nghiệm theo nhu cầu của bạn.
+Change only one assumption at a time so you see clearly why each value is rejected. When finished, clean up or update the test input files as needed.
 
-## 6. Vì sao nguồn biến có thể làm kiểu dữ liệu thay đổi?
+## 6. Why Can Variable Sources Alter Data Types?
 
-Ansible nhận biến từ nhiều nơi. Nội dung trông giống nhau khi in ra màn hình có thể mang kiểu dữ liệu khác nhau.
+Ansible receives variables from many places. Values that print identically on screen can carry different internal types.
 
-### 6.1. YAML giữ được khác biệt giữa chuỗi, số và Boolean
+### 6.1. YAML Preserves Distinctions Among Strings, Numbers, and Booleans
 
 ```yaml
 app_port: 8080            # Integer
@@ -538,75 +538,75 @@ database:                 # Mapping
 empty_value: null         # None/null
 ```
 
-Trong những trường hợp yêu cầu kiểu chặt chẽ, nên tránh biến số được đặt trong dấu nháy chỉ để dễ nhìn.
+When strict typing is required, avoid quoting numeric values just for visual neatness.
 
-### 6.2. `--extra-vars key=value` thường tạo chuỗi
+### 6.2. `--extra-vars key=value` Typically Creates Strings
 
-Ví dụ:
+Example:
 
 ```bash
 ansible-playbook -i 'localhost,' validate-app.yml \
   -e 'app_port=8080'
 ```
 
-Dạng `key=value` của extra-vars thông thường đưa giá trị vào dưới dạng **chuỗi**. Vì vậy, `app_port` có thể là `"8080"`, không thỏa `is integer`.
+`key=value` syntax in extra vars normally passes values as **strings**. Thus `app_port` becomes `"8080"`, failing `is integer`.
 
-Để giữ kiểu dữ liệu, ưu tiên file YAML/JSON:
+To preserve data types, prefer YAML/JSON files:
 
 ```bash
 ansible-playbook -i 'localhost,' validate-app.yml -e @config.yml
 ```
 
-Với `config.yml`:
+With `config.yml`:
 
 ```yaml
 app_port: 8080
 enable_tls: false
 ```
 
-File biến cho phép Ansible nạp giá trị có kiểu theo cú pháp YAML. Ngoài ra, dạng `-e` nhận đối tượng JSON/YAML đúng cấu trúc có thể giữ kiểu, nhưng quoting trên Bash, PowerShell và các môi trường CI khác nhau; file biến thường dễ review và tái sử dụng hơn.
+Variable files let Ansible load typed values using YAML syntax. Passing well-formed JSON/YAML objects directly to `-e` can also preserve types, though shell quoting differs across Bash, PowerShell, and CI environments; variable files are generally easier to review and reuse.
 
-**Thứ tự ưu tiên:** `--extra-vars` có ưu tiên rất cao trong hệ thống biến Ansible. Một biến hợp lệ trong `group_vars` vẫn có thể bị ghi đè bằng đầu vào không hợp lệ từ CLI. Do đó, việc kiểm tra cần dựa trên giá trị **sau khi Ansible áp dụng quy tắc ưu tiên**, tại thời điểm task chạy.
+**Precedence:** `--extra-vars` sits near the top of Ansible's variable precedence. A valid variable in `group_vars` can still be overridden by an invalid CLI input. Validation must therefore check the value **after Ansible applies precedence**, at task runtime.
 
-### 6.3. Dùng `type_debug` để quan sát kiểu thực tế
+### 6.3. Using `type_debug` to Observe Actual Types
 
-Trong một play thử nghiệm:
+In a test play:
 
 ```yaml
-- name: Xem kieu du lieu dau vao
+- name: Inspect input data types
   ansible.builtin.debug:
     msg:
       - "app_port type={{ app_port | ansible.builtin.type_debug }}"
       - "enable_tls type={{ enable_tls | ansible.builtin.type_debug }}"
 ```
 
-`ansible.builtin.type_debug` là filter trả tên kiểu dữ liệu mà Ansible/Jinja2 đang thấy. Tên cụ thể có thể khác giữa các phiên bản hoặc dạng chuỗi đặc biệt (chẳng hạn chuỗi có đánh dấu unsafe), nên **không nên viết assertion bằng cách so sánh cứng tên kiểu trả về**. Để kiểm tra tính đúng đắn, dùng các test `is integer`, `is string`, `is boolean`, v.v.
+`ansible.builtin.type_debug` returns the type name Ansible/Jinja2 currently sees. Exact names can vary across versions or special string wrappers (such as unsafe-marked strings), so **never write assertions comparing hardcoded type-name strings**. For correctness checks, use `is integer`, `is string`, `is boolean`, and similar tests.
 
-Không dùng `debug` để in mật khẩu, khóa riêng hoặc token. Với biến nhạy cảm cần dùng Ansible Vault hoặc hệ thống quản lý secret, đồng thời kiểm soát logging và cân nhắc `no_log: true` ở task phù hợp.
+Never use `debug` to print passwords, private keys, or tokens. Protect sensitive variables with Ansible Vault or a secret manager, govern logging, and apply `no_log: true` on appropriate tasks.
 
-### 6.4. Ép kiểu có thể che đầu vào sai
+### 6.4. Type Casting Can Mask Bad Inputs
 
-Một cách viết dễ gây lỗi:
+An error-prone pattern:
 
 ```yaml
-- name: Kiem tra cong sau khi ep kieu
+- name: Check port after casting
   ansible.builtin.assert:
     that:
       - "(app_port | int) >= 1"
       - "(app_port | int) <= 65535"
 ```
 
-Nếu người dùng vô tình cung cấp chuỗi `"8080"`, việc ép sang số có thể khiến assertion thành công dù đầu vào đã vi phạm hợp đồng kiểu. Với chuỗi không chuyển đổi được, filter có thể sử dụng giá trị fallback theo cách khó nhận ra nếu không kiểm soát.
+If a user accidentally supplies string `"8080"`, casting to an integer lets the assertion pass even though the input broke the type contract. For unconvertible strings, the filter can silently fall back to a default in ways easy to overlook.
 
-Khi **hợp đồng đầu vào yêu cầu số nguyên**, nên kiểm tra bằng `app_port is integer` trước. Chỉ chuyển kiểu khi chính giao diện nhận đầu vào được thiết kế rõ ràng là chuỗi, và phải xác thực định dạng chuỗi đó trước khi chuyển. Ví dụ, một biến môi trường OS luôn được đọc dưới dạng chuỗi có thể cần bước kiểm tra số nguyên biểu diễn bằng chữ số rồi chuyển đổi có chủ đích.
+When an **input contract requires an integer**, check `app_port is integer` first. Cast only when the input interface itself is explicitly defined as string-based, and validate the string's format before converting. For instance, an OS environment variable always read as a string may need a digit-only regex check before deliberate casting.
 
-Tương tự, `default(8080)` có thể hữu ích cho tham số tùy chọn, nhưng nếu `app_port` là **bắt buộc**, cung cấp default sẽ che việc không truyền tham số. Hãy phân biệt rạch ròi giữa giá trị bắt buộc và giá trị có mặc định được tài liệu hóa.
+Similarly, `default(8080)` helps for optional parameters, yet if `app_port` is **required**, supplying a default hides missing input. Keep a sharp line between required inputs and documented optional defaults.
 
-## 7. `assert` với inventory, group_vars, roles và nhiều host
+## 7. `assert` with Inventory, `group_vars`, Roles, and Multiple Hosts
 
-### 7.1. Kiểm tra biến sau khi được gộp theo host
+### 7.1. Validating Variables After Per-Host Merging
 
-Một tổ chức có thể đặt:
+An organization might organize:
 
 ```text
 inventory/
@@ -619,27 +619,27 @@ inventory/
       web01.yml
 ```
 
-Ví dụ, `group_vars/web.yml` quy định `replica_count: 3`, còn `host_vars/web01.yml` đặt `replica_count: 20`. Nếu playbook có `assert` kiểm tra giới hạn tối đa 10, task sẽ phát hiện **giá trị hiệu lực trên `web01`**.
+Suppose `group_vars/web.yml` sets `replica_count: 3`, while `host_vars/web01.yml` sets `replica_count: 20`. If a playbook runs `assert` enforcing a max of 10, the task catches the **effective value on `web01`**.
 
-Dùng các lệnh kiểm tra inventory:
+Use inventory inspection commands:
 
 ```bash
 ansible-inventory -i inventory/production/hosts.yml --graph
 ansible-inventory -i inventory/production/hosts.yml --host web01
 ```
 
-Sau đó chạy playbook trên một host nhỏ trước:
+Then run against a single host first:
 
 ```bash
 ansible-playbook -i inventory/production/hosts.yml site.yml \
   --limit web01 --check
 ```
 
-`--check` giúp xem trước thay đổi đối với các module có hỗ trợ. `assert` vẫn đánh giá các biến đầu vào; tuy nhiên, check mode không có nghĩa mọi module và tài nguyên bên ngoài đều được mô phỏng đầy đủ.
+`--check` previews changes for modules that support it. `assert` still evaluates input variables; however, check mode does not fully simulate all modules or external resources.
 
-### 7.2. Đặt kiểm tra ở `pre_tasks` để fail sớm
+### 7.2. Placing Checks in `pre_tasks` to Fail Fast
 
-Với cấu hình quan trọng, cách đọc đơn giản là:
+For critical configurations, a clean layout is:
 
 ```yaml
 ---
@@ -653,7 +653,7 @@ Với cấu hình quan trọng, cách đọc đơn giản là:
         that:
           - "service_port is defined and service_port is integer"
           - "1 <= service_port <= 65535"
-        fail_msg: "service_port phai la so nguyen tu 1 den 65535."
+        fail_msg: "service_port must be an integer from 1 to 65535."
 
   tasks:
     - name: Gather facts after input validation
@@ -664,74 +664,74 @@ Với cấu hình quan trọng, cách đọc đơn giản là:
         msg: "Inputs passed; deployment tasks can follow here"
 ```
 
-Ví dụ này minh họa vị trí kiểm tra. Khi dùng play thật, cần đảm bảo các biến có nguồn hợp lệ và hạn chế tác vụ có side effect trước bước kiểm tra. Nếu `pre_tasks` cần facts để xác thực, phải thu thập facts có chủ đích, và hiểu rằng bước thu thập đó có thể cần kết nối tới managed node.
+This example illustrates check placement. In real plays, ensure variables come from valid sources and avoid side-effecting tasks before validation. If `pre_tasks` needs facts to validate, gather facts intentionally and recognize that gathering requires connecting to managed nodes.
 
-### 7.3. Đặt kiểm tra trong role để ràng buộc áp dụng nhất quán
+### 7.3. Placing Checks Inside Roles for Consistent Enforcement
 
-Nếu một role được tái sử dụng trong nhiều playbook, các task `assert` có thể nằm ở phần đầu của role hoặc phần validate inputs được import trước các tác vụ còn lại. Như vậy, mỗi nơi sử dụng role đều nhận cùng một hợp đồng cấu hình.
+When a role is reused across multiple playbooks, `assert` tasks can sit at the top of the role or in an input-validation task file imported before main tasks. Every playbook calling the role then enforces the same configuration contract.
 
-Các phiên bản Ansible hiện đại cũng có cơ chế **role argument specification** (ví dụ `meta/argument_specs.yml`) để mô tả và kiểm tra tham số role. Cơ chế đó hữu ích cho hợp đồng kiểu và tham số bắt buộc ở mức role. `assert` vẫn hữu ích để diễn đạt những ràng buộc **liên trường hoặc phụ thuộc nghiệp vụ**, như “nếu bật TLS thì phải có chứng chỉ”, “cổng không được trùng” hay “số replica nằm trong khoảng cho phép”.
+Modern Ansible versions also support **role argument specifications** (such as `meta/argument_specs.yml`) to describe and validate role parameter types and required fields. That mechanism works well for role-level type contracts. `assert` remains valuable for **cross-field or business constraints**, such as "if TLS is enabled, a certificate is required," "ports must not collide," or "replica count is within range."
 
-### 7.4. Lưu ý khi dùng trên nhiều host
+### 7.4. Multi-Host Considerations
 
-`assert` kiểm tra điều kiện trong **ngữ cảnh biến của từng host**. Nếu play nhắm tới 100 host, cùng một biểu thức có thể trả kết quả khác nhau do inventory, group vars hoặc host vars. Một host thất bại có thể bị dừng các task tiếp theo, trong khi host khác tiếp tục, theo chính sách xử lý lỗi của play.
+`assert` evaluates conditions within **each host's variable context**. If a play targets 100 hosts, the same expression can pass on some and fail on others due to inventory, group vars, or host vars. One failing host may halt subsequent tasks for itself while other hosts proceed, depending on the play's error-handling policy.
 
-Nếu điều kiện đầu vào là một quy tắc **chung cho toàn bộ đợt triển khai**, cần thiết kế việc xác thực trước các thay đổi trên toàn đội máy. Chẳng hạn có thể chạy một play kiểm tra cấu hình chung trên `localhost` trước, sau đó mới chạy play triển khai trên nhóm host đích; nếu cần kiểm tra riêng mỗi host, tiếp tục dùng assertion trong play nhắm host đó. Đừng mặc định rằng mọi host đều được xác thực thành công chỉ vì một host đã vượt qua `assert`.
+If an input constraint is a **global rule for the whole deployment**, validate before changing any host across the fleet—for example, run a shared-config validation play on `localhost` first before running the deployment play on target groups, while keeping per-host assertions inside the host-targeting play. Never assume all hosts passed validation simply because one host passed `assert`.
 
-## 8. Thông báo lỗi, bí mật và giới hạn của `assert`
+## 8. Error Messages, Secrets, and Limits of `assert`
 
-Thông báo tốt giúp người vận hành sửa cấu hình, nhưng không tiết lộ giá trị nhạy cảm.
+Good error messages help operators fix configuration without exposing sensitive values.
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Validate production environment
   ansible.builtin.assert:
     that:
       - "deploy_env is defined and deploy_env in ['dev', 'staging', 'production']"
-    fail_msg: "deploy_env phai la dev, staging hoac production."
-    success_msg: "deploy_env hop le."
+    fail_msg: "deploy_env must be dev, staging, or production."
+    success_msg: "deploy_env is valid."
 ```
 
-Không nên viết `fail_msg` in nguyên chuỗi kết nối database, mật khẩu, token API hay khóa riêng. Nếu buộc phải xác thực một secret, có thể kết hợp các tiêu chí không tiết lộ giá trị, quản lý bằng Ansible Vault hoặc credential store và áp dụng `no_log: true` phù hợp. Lưu ý `no_log` có thể làm mất chi tiết chẩn đoán trong log, nên hãy thiết kế thông báo lỗi an toàn ngay từ đầu.
+Never write a `fail_msg` that prints full database connection strings, passwords, API tokens, or private keys. If you must validate a secret, check non-disclosing criteria, manage it via Ansible Vault or a credential store, and apply `no_log: true` appropriately. Note that `no_log` can suppress diagnostic details in logs, so write safe error messages from the start.
 
-**Những điều `assert` không tự làm được:**
+**What `assert` cannot do by itself:**
 
-- Không kết nối dịch vụ bên ngoài chỉ bằng cách kiểm tra kiểu của hostname hay URL.
-- Không xác nhận cổng đang mở hoặc quyền SSH/sudo hợp lệ.
-- Không bảo đảm một file chứng chỉ thực sự tồn tại chỉ vì đường dẫn là chuỗi.
-- Không bảo đảm nội dung JSON, YAML hoặc template sau khi render tuân thủ schema ứng dụng nếu chưa có kiểm tra tương ứng.
-- Không biến một playbook có task nguy hiểm thành an toàn; nếu assert đặt sau task thay đổi, nó có thể thất bại quá muộn.
-- Không thay cho kiểm thử role, kiểm thử tích hợp, `--syntax-check` và kiểm tra thay đổi `--check --diff`.
+- It does not test connectivity to external services merely by checking a hostname or URL type.
+- It does not confirm ports are open or SSH/sudo permissions are valid.
+- It does not guarantee a certificate file exists merely because its path is a string.
+- It does not verify rendered JSON, YAML, or templates conform to an application schema unless checked separately.
+- It does not make a dangerous playbook safe; if placed after mutating tasks, `assert` may fail too late.
+- It does not replace role tests, integration tests, `--syntax-check`, or `--check --diff` previews.
 
-Cần chọn công cụ theo mục tiêu: dùng `assert` cho **hợp đồng biến và logic**, `ansible-inventory` để xem biến inventory và host, module `stat`/`uri`/`wait_for` cho điều kiện tài nguyên phù hợp, và kiểm thử triển khai để xác minh hành vi thực tế.
+Pick the right tool for the job: use `assert` for **variable contracts and logic**, `ansible-inventory` to inspect inventory and host variables, `stat`/`uri`/`wait_for` for runtime resource conditions, and deployment tests to verify live behavior.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `is integer` thất bại dù in ra `8080` | Giá trị thực là chuỗi `"8080"` | Dùng `type_debug`; kiểm tra YAML quotes và cách truyền `-e` |
-| `is boolean` thất bại với `"false"` | Người nhập tạo chuỗi thay vì Boolean | Sửa thành `false` không có dấu nháy trong YAML |
-| Assertion báo biến chưa được định nghĩa | Sai tên biến, thiếu nguồn khai báo hoặc scope chưa phù hợp | Xem inventory, `group_vars`, `vars_files` và quy tắc precedence |
-| `sequence` thành công với chuỗi | Chuỗi cũng là sequence | Kiểm tra thêm `is not string` và `is not mapping` |
-| Truy cập `database['port']` báo lỗi undefined | Mapping không có khóa bắt buộc | Kiểm tra cấu trúc và khóa trước khi truy cập |
-| Assertion thành công nhưng triển khai vẫn sai | Điều kiện thiếu, sai hoặc chỉ kiểm tra kiểu | Bổ sung ràng buộc phạm vi, liên trường và kiểm thử hành vi |
-| Trong CI giá trị biến khác laptop | `--extra-vars`, inventory source, vars_files hoặc phiên bản môi trường khác | Kiểm tra nguồn và mức ưu tiên biến, dùng file YAML có kiểm soát |
-| Log chứa credential khi assertion thất bại | In giá trị bí mật trong `fail_msg`, `debug` hoặc vòng lặp | Loại bỏ log nhạy cảm, dùng Vault/credential store và `no_log` phù hợp |
+| `is integer` fails even though `8080` prints | Actual value is the string `"8080"` | Use `type_debug`; inspect YAML quotes and `-e` syntax |
+| `is boolean` fails on `"false"` | Author wrote a string instead of a Boolean | Change to unquoted `false` in YAML |
+| Assertion reports undefined variable | Misspelled name, missing source, or wrong scope | Check inventory, `group_vars`, `vars_files`, and precedence rules |
+| `sequence` passes on a string | Strings are sequences too | Add `is not string` and `is not mapping` |
+| Accessing `database['port']` raises undefined | Mapping lacks required key | Verify mapping structure and key presence before accessing |
+| Assertion passes yet deployment fails | Incomplete/wrong check or type-only check | Add range, cross-field, and behavioral tests |
+| CI variable differs from laptop | Different `--extra-vars`, inventory source, `vars_files`, or version | Check variable sources and precedence; use controlled YAML files |
+| Logs expose credentials when assertion fails | Secret printed in `fail_msg`, `debug`, or loop label | Remove sensitive logging; use Vault/credential store and `no_log` |
 
-**Quy trình chẩn đoán gợi ý:**
+**Recommended diagnostic workflow:**
 
-1. Xác nhận biến nào và điều kiện nào thất bại.
-2. Kiểm tra nguồn cung cấp biến và thứ tự ưu tiên, đặc biệt `--extra-vars`.
-3. Kiểm tra kiểu bằng `type_debug` nếu biến không nhạy cảm.
-4. Phân biệt lỗi cấu trúc (thiếu khóa, sai kiểu) với lỗi nghiệp vụ (ngoài khoảng, không thuộc tập cho phép).
-5. Sửa dữ liệu đầu vào tại nguồn, chạy lại assertion; chỉ sau đó mới tiếp tục các bước cấu hình.
+1. Identify which variable and condition failed.
+2. Check variable sources and precedence, especially `--extra-vars`.
+3. Inspect type with `type_debug` for non-sensitive variables.
+4. Distinguish structural errors (missing key, wrong type) from business errors (out of range, not in allowlist).
+5. Fix the input data at its source, re-run the assertion, and only then proceed with configuration steps.
 
-## 10. Bài tập và câu hỏi tự kiểm tra
+## 10. Exercises and Self-Check Questions
 
-### Bài tập 1: dự đoán kết quả
+### Exercise 1: Predict Outcomes
 
-Cho dữ liệu:
+Given:
 
 ```yaml
 app_port: "443"
@@ -741,19 +741,19 @@ deploy_env: production
 allowed_regions: ap-southeast-1
 ```
 
-Giả sử hợp đồng yêu cầu `app_port` là số nguyên 1–65535, `replica_count` là số nguyên 1–10, `enable_tls` là Boolean, `deploy_env` thuộc tập cho phép, `allowed_regions` là danh sách không rỗng.
+Suppose the contract requires `app_port` to be integer 1–65535, `replica_count` integer 1–10, `enable_tls` Boolean, `deploy_env` in the allowlist, and `allowed_regions` a non-empty list.
 
-Hãy dự đoán kết quả:
+Predict the result:
 
-| Biến | Hợp lệ? | Lý do |
+| Variable | Valid? | Reason |
 | --- | --- | --- |
-| `app_port` | Không | `"443"` là chuỗi, sai kiểu |
-| `replica_count` | Không | `0` ngoài khoảng 1–10 |
-| `enable_tls` | Không | `"false"` là chuỗi, không phải Boolean |
-| `deploy_env` | Có | `production` thuộc tập cho phép |
-| `allowed_regions` | Không | Giá trị là chuỗi, không phải danh sách |
+| `app_port` | No | `"443"` is a string, wrong type |
+| `replica_count` | No | `0` is outside 1–10 |
+| `enable_tls` | No | `"false"` is a string, not Boolean |
+| `deploy_env` | Yes | `production` is in the allowlist |
+| `allowed_regions` | No | Value is a string, not a list |
 
-Sửa dữ liệu thành:
+Fix the data to:
 
 ```yaml
 app_port: 443
@@ -764,56 +764,56 @@ allowed_regions:
   - ap-southeast-1
 ```
 
-### Bài tập 2: thêm ràng buộc mới
+### Exercise 2: Add a New Constraint
 
-Trong `validate-app.yml`, bổ sung yêu cầu: nếu `replicas >= 5` thì phải đặt `enable_tls: true`. Một biểu thức tham khảo:
+In `validate-app.yml`, add the rule: if `replicas >= 5`, then `enable_tls: true` is required. Reference expression:
 
 ```yaml
 - name: Require TLS when replicas are high
   ansible.builtin.assert:
     that:
       - "app['replicas'] < 5 or app['enable_tls']"
-    fail_msg: "replicas >= 5 yeu cau enable_tls=true."
+    fail_msg: "replicas >= 5 requires enable_tls=true."
 ```
 
-Biểu thức này giả định các task kiểm tra kiểu `replicas` và `enable_tls` đã chạy thành công trước đó. Trong bài thực hành, hãy thử `replicas: 5` với `enable_tls: false` rồi sửa thành `true` kèm đường dẫn chứng chỉ phù hợp để xem sự thay đổi kết quả.
+This expression assumes the type-checking tasks for `replicas` and `enable_tls` passed earlier. In your practice, test `replicas: 5` with `enable_tls: false`, then change it to `true` alongside a valid certificate path to observe the outcome.
 
-### Bài tập 3: xác minh thứ tự ưu tiên biến
+### Exercise 3: Verify Variable Precedence
 
-Trong file mặc định của play đặt `app.port: 8080`, rồi truyền một file qua `-e @invalid-app.yml` với `app.port: "8080"`. Quan sát assertion thất bại. Giải thích vì sao dữ liệu được khai báo trong `vars` của play không cứu được lỗi: **extra-vars có ưu tiên cao hơn**.
+In the play defaults set `app.port: 8080`, then pass `-e @invalid-app.yml` with `app.port: "8080"`. Observe the assertion failing. Explain why the play's `vars` value cannot rescue the error: **extra-vars has higher precedence**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Có thể viết `that: ["{{ app_port > 0 }}"]` được không?**  
-Trong `that` nên dùng trực tiếp biểu thức điều kiện, ví dụ `"app_port > 0"`, không cần cú pháp nội suy `{{ ... }}`.
+**1. Can you write `that: ["{{ app_port > 0 }}"]`?**  
+Inside `that`, write conditional expressions directly—such as `"app_port > 0"`—without `{{ ... }}` interpolation syntax.
 
-**2. `is defined` khác `is not none` thế nào?**  
-Một biến có thể được định nghĩa với giá trị `null`. `is defined` kiểm tra sự tồn tại; `is not none` kiểm tra giá trị khác null.
+**2. How does `is defined` differ from `is not none`?**  
+A variable can be defined with value `null`. `is defined` tests existence; `is not none` tests that the value is not null.
 
-**3. Vì sao cần `is integer` trước khi dùng `1 <= port <= 65535`?**  
-Để từ chối chuỗi, Boolean hoặc kiểu dữ liệu không phù hợp và tránh hành vi so sánh không có ý nghĩa.
+**3. Why check `is integer` before `1 <= port <= 65535`?**  
+To reject strings, Booleans, or inappropriate types and prevent meaningless comparisons.
 
-**4. Biến `allowed_regions: "ap-southeast-1"` có thể thỏa `is sequence` không?**  
-Có. Chuỗi cũng là sequence; phải loại trừ kiểu chuỗi và mapping khi hợp đồng yêu cầu danh sách.
+**4. Can `allowed_regions: "ap-southeast-1"` pass `is sequence`?**  
+Yes. A string is also a sequence; exclude strings and mappings when a list is required.
 
-**5. `ansible.builtin.assert` có làm thay đổi máy đích không?**  
-Bản thân việc đánh giá điều kiện của assert không tạo thay đổi cấu hình. Các task khác trong play vẫn có thể kết nối và thay đổi tài nguyên, nên phải đặt bước kiểm tra trước chúng.
+**5. Does `ansible.builtin.assert` modify target machines?**  
+Evaluating `assert` conditions itself makes no configuration changes. Other tasks in the play can still connect and modify resources, so place validation before them.
 
-**6. Vì sao không nên dùng `| int` trên mọi đầu vào trước assertion?**  
-Nó có thể chuyển một giá trị sai kiểu thành hợp lệ hoặc che lỗi nhập liệu. Nếu hợp đồng yêu cầu số nguyên, cần kiểm tra kiểu gốc.
+**6. Why should you avoid applying `| int` to every input before assertions?**  
+It can coerce a wrong-typed value into passing or mask input errors. When the contract requires an integer, validate the native type.
 
-**7. Có thể xác nhận file chứng chỉ tồn tại chỉ bằng `tls_cert_path is string` không?**  
-Không. Điều kiện đó chỉ kiểm tra kiểu. Cần dùng kiểm tra tài nguyên thực tế như `ansible.builtin.stat` ở nơi tệp phải tồn tại.
+**7. Can you confirm a certificate file exists using only `tls_cert_path is string`?**  
+No. That checks only the data type. Use an actual resource check such as `ansible.builtin.stat` where the file must exist.
 
-**8. Nếu một host thất bại ở `pre_tasks`, các host còn lại có luôn dừng không?**  
-Không nhất thiết. Mặc định kết quả được xử lý theo host; chính sách dừng cả play còn phụ thuộc cấu hình như `any_errors_fatal` và chiến lược thực thi.
+**8. If one host fails in `pre_tasks`, do the remaining hosts always halt?**  
+Not necessarily. By default, failures are tracked per host; halting the whole play depends on settings such as `any_errors_fatal` and execution strategy.
 
-## Tài liệu chính thức tham khảo
+## Official References
 
-- [ansible.builtin.assert module — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): tham số `that`, `fail_msg`, `success_msg`, `quiet` và giá trị trả về.
-- [Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): biểu thức `when`, kiểm tra điều kiện và cú pháp Jinja2.
-- [Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): nguồn biến, phạm vi và cách dùng trong playbook.
-- [Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html): bộ lọc như `type_debug`, `int` và xử lý dữ liệu.
-- [Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): mức ưu tiên `--extra-vars` và các nguồn cấu hình.
-- [Role argument validation](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html#role-argument-validation): định nghĩa hợp đồng tham số cho role.
-- [Protecting sensitive data with Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): bảo vệ biến và dữ liệu nhạy cảm.
+- [ansible.builtin.assert module — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): `that`, `fail_msg`, `success_msg`, `quiet` parameters and return values.
+- [Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when` expressions, conditional checks, and Jinja2 syntax.
+- [Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): variable sources, scope, and playbook usage.
+- [Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html): filters such as `type_debug`, `int`, and data manipulation.
+- [Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): precedence of `--extra-vars` and configuration sources.
+- [Role argument validation](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html#role-argument-validation): defining role parameter contracts.
+- [Protecting sensitive data with Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): protecting sensitive variables and data.

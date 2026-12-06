@@ -1,26 +1,26 @@
-# Phân biệt cascade JPA và ON DELETE CASCADE của cơ sở dữ liệu
+# Distinguishing JPA Cascade from Database `ON DELETE CASCADE`
 
-Khi xây dựng mô hình dữ liệu có quan hệ cha–con trong JPA, ta thường muốn một thao tác trên entity cha tác động tới các bản ghi liên quan. Ví dụ, xóa một `PurchaseOrder` phải giải quyết những `OrderLine` thuộc đơn hàng đó. Có ít nhất hai cơ chế dễ bị nhầm là **cascade của JPA** và **`ON DELETE CASCADE` của cơ sở dữ liệu**. Cả hai có thể góp phần làm các dòng con biến mất, nhưng chúng nằm ở **hai tầng khác nhau**, có **điểm kích hoạt khác nhau**, và không có cùng tác động tới entity lifecycle, persistence context hay các đoạn mã thực thi kèm theo.
+When building a data model with parent–child relationships in JPA, we often want an operation on the parent entity to affect related records. For example, deleting a `PurchaseOrder` must deal with the `OrderLine` instances belonging to that order. At least two mechanisms are easily confused: **JPA cascade** and **database `ON DELETE CASCADE`**. Both can contribute to making child rows disappear, yet they reside at **two different layers**, have **different triggers**, and do not have the same impact on entity lifecycle, persistence context, or accompanying executed code.
 
-Trong JPA, `CascadeType.REMOVE` yêu cầu **lan truyền thao tác xóa entity** qua một association đã được khai báo cascade. Ngược lại, `ON DELETE CASCADE` là một **hành động của foreign key constraint**: khi database thực thi `DELETE` đối với hàng được tham chiếu, nó tự xóa các hàng đang tham chiếu hàng đó theo ràng buộc khóa ngoại. Nếu kết hợp với `orphanRemoval = true`, ta còn có một cơ chế thứ ba: xóa entity con khi **nó bị tách khỏi quan hệ sở hữu**, dù entity cha không hề bị xóa.
+In JPA, `CascadeType.REMOVE` requests **propagating entity removal** across an association declared with cascade. Conversely, `ON DELETE CASCADE` is a **foreign key constraint action**: when the database executes `DELETE` on a referenced row, it automatically deletes rows referencing that row per the foreign key constraint. Combined with `orphanRemoval = true`, there is also a third mechanism: deleting a child entity when **it is detached from the owning relationship**, even when the parent entity is not deleted at all.
 
-Ví dụ, ba thao tác sau không tương đương:
+For example, the following three operations are not equivalent:
 
 ```java
-em.remove(order);               // Xóa entity qua EntityManager.
-order.removeLine(line);         // Gỡ một con khỏi collection/association.
+em.remove(order);               // Delete entity via EntityManager.
+order.removeLine(line);         // Remove one child from collection/association.
 em.createQuery(
     "delete from PurchaseOrder o where o.id = :id"
 ).setParameter("id", orderId).executeUpdate(); // JPQL bulk delete.
 ```
 
-Tùy mapping và schema, kết quả ở database có thể giống nhau ở một số tình huống, nhưng **callback, cascade, dirty checking, kiểm soát optimistic lock và trạng thái managed entities** có thể rất khác.
+Depending on mapping and schema, database results may look similar in certain cases, yet **callbacks, cascades, dirty checking, optimistic lock checks, and managed entity states** can be very different.
 
-**Mục tiêu của bài học:** phân biệt chính xác `CascadeType`, `orphanRemoval` và `ON DELETE CASCADE`; đọc được hướng tác động của foreign key; chọn giải pháp phù hợp với vòng đời nghiệp vụ; tránh lỗi khi dùng JPQL bulk delete, native SQL, cache và entity listeners.
+**Lesson objective:** accurately distinguish `CascadeType`, `orphanRemoval`, and `ON DELETE CASCADE`; read foreign key effect directions; select solutions matching business lifecycles; and avoid bugs when using JPQL bulk delete, native SQL, caches, and entity listeners.
 
-## 1. Nhìn từ hai tầng: object graph của JPA và ràng buộc database
+## 1. Looking from two layers: JPA object graph and database constraints
 
-Một hệ thống đặt hàng có mô hình Java:
+An ordering system has a Java model:
 
 ```text
 PurchaseOrder #101
@@ -30,9 +30,9 @@ PurchaseOrder #101
     +-- OrderLine #1003
 ```
 
-Ở Java, đây là **object graph**. Các association `@OneToMany` và `@ManyToOne` cho phép ứng dụng điều hướng giữa những object. JPA provider xử lý persistence context, cascade và các thao tác `persist`, `merge`, `remove`.
+In Java, this is an **object graph**. `@OneToMany` and `@ManyToOne` associations let the application navigate between objects. The JPA provider handles the persistence context, cascades, and `persist`, `merge`, `remove` operations.
 
-Ở database, mối liên hệ là **foreign key**:
+In the database, the link is a **foreign key**:
 
 ```text
 purchase_orders                   order_lines
@@ -45,57 +45,57 @@ purchase_orders                   order_lines
 +-----------+                     +--------------+-------------+
 ```
 
-Tầng database kiểm tra những ràng buộc như `PRIMARY KEY`, `FOREIGN KEY`, `NOT NULL` và `UNIQUE`. Nếu foreign key được khai báo `ON DELETE CASCADE`, database có thể xóa những hàng `order_lines` đang tham chiếu `purchase_orders.id` khi hàng parent tương ứng bị xóa.
+The database layer enforces constraints such as `PRIMARY KEY`, `FOREIGN KEY`, `NOT NULL`, and `UNIQUE`. If a foreign key is declared with `ON DELETE CASCADE`, the database can delete `order_lines` rows referencing `purchase_orders.id` when the corresponding parent row is deleted.
 
-### Sơ đồ so sánh hai luồng xóa
+### Comparison diagram of the two deletion flows
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng gọi em.remove(order)"]
-    B["JPA provider duyệt cascade REMOVE"]
-    C["Các child entities được đánh dấu xóa"]
-    D["Provider thực thi SQL DELETE"]
+    A["Application calls em.remove(order)"]
+    B["JPA provider traverses REMOVE cascade"]
+    C["Child entities are marked for removal"]
+    D["Provider executes SQL DELETEs"]
     E[("Database")]
-    F["Ứng dụng hoặc JPA phát DELETE parent"]
-    G["Database thấy foreign key ON DELETE CASCADE"]
-    H["Database tự xóa những child rows liên quan"]
+    F["Application or JPA issues parent DELETE"]
+    G["Database sees foreign key ON DELETE CASCADE"]
+    H["Database automatically deletes related child rows"]
 
     A --> B --> C --> D --> E
     F --> E --> G --> H
 ```
 
-Đối với **cascade JPA**, quyết định lan truyền thao tác xuất phát từ metadata mapping entity và provider. Đối với **database cascade**, quyết định xóa hàng liên quan được thực thi bởi **database engine** dựa trên foreign key constraint, bất kể SQL bắt nguồn từ Java, command line, một ứng dụng khác hay công cụ vận hành.
+For **JPA cascade**, the decision to propagate operations originates from entity mapping metadata and the provider. For **database cascade**, the decision to delete related rows is executed by the **database engine** based on the foreign key constraint, regardless of whether SQL came from Java, a command line, another application, or an operations tool.
 
-## 2. Bảng phân biệt trọng tâm
+## 2. Core comparison table
 
-| Tiêu chí | Cascade JPA (`CascadeType.REMOVE`) | Database `ON DELETE CASCADE` |
+| Criterion | JPA Cascade (`CascadeType.REMOVE`) | Database `ON DELETE CASCADE` |
 |---|---|---|
-| Tầng thực thi | JPA provider / entity lifecycle | RDBMS / foreign key action |
-| Được cấu hình ở đâu? | Association của entity, ví dụ `@OneToMany(cascade = REMOVE)` | Ràng buộc `FOREIGN KEY ... ON DELETE CASCADE` |
-| Điều gì kích hoạt? | Thao tác `EntityManager.remove` lan theo association | Một hàng **được tham chiếu** bị xóa bằng SQL |
-| Có áp dụng cho câu `DELETE` chạy trực tiếp ngoài JPA? | Không | Có, nếu FK action được database thực thi |
-| JPQL bulk `DELETE` có kích hoạt không? | Không lan qua entity graph | Có thể, vì SQL parent DELETE kích hoạt FK cascade |
-| Có chạy `@PreRemove` trên entity con? | Có theo lifecycle cho entity con thực sự được JPA remove | Không; DB không gọi JPA callbacks |
-| Có xử lý JPA cascade xuống các entity cháu? | Có thể, nếu mapping tương ứng khai báo | Chỉ nếu các foreign key ở DB được cấu hình hành động liên quan |
-| Có tự đồng bộ mọi managed entity trong context? | Provider theo dõi những entity đi qua lifecycle | Không; child managed có thể trở nên stale |
-| `@Version` trên child có được kiểm tra? | Có thể tham gia thao tác remove entity theo optimistic locking | Không có JPA-level version check cho child bị DB tự xóa |
-| Có yêu cầu Java nạp/traverse association? | Provider có thể phải truy vấn/traverse entity liên quan | Database xử lý hàng con trực tiếp, không cần tạo Java entity |
-| Có phụ thuộc transaction không? | Có, theo transaction của JPA | Có, theo database transaction |
-| Có thể rollback? | Có, khi transaction rollback | Có, tác động cascade thuộc transaction database |
-| Tính portable ở JPA | `CascadeType.REMOVE` là chuẩn JPA | DDL của database; cú pháp/hành vi chi tiết tùy RDBMS |
-| Mục tiêu chính | Lan truyền **thao tác entity** | Giữ **referential integrity khi xóa hàng tham chiếu** |
+| Execution layer | JPA provider / entity lifecycle | RDBMS / foreign key action |
+| Where configured? | Entity association, e.g. `@OneToMany(cascade = REMOVE)` | `FOREIGN KEY ... ON DELETE CASCADE` constraint |
+| What triggers it? | `EntityManager.remove` operation propagating across association | A **referenced** row is deleted via SQL |
+| Applies to direct `DELETE` executed outside JPA? | No | Yes, if FK action is enforced by database |
+| Does JPQL bulk `DELETE` trigger it? | Does not propagate across entity graph | Can trigger, because parent SQL DELETE triggers FK cascade |
+| Runs `@PreRemove` on child entity? | Yes per lifecycle for child entities actually removed by JPA | No; DB does not invoke JPA callbacks |
+| Handles JPA cascade down to grandchild entities? | Possibly, if corresponding mappings declare it | Only if DB foreign keys configure corresponding actions |
+| Auto-syncs all managed entities in context? | Provider tracks entities going through lifecycle | No; managed children can become stale |
+| Is `@Version` on child checked? | Can participate in entity removal per optimistic locking | No JPA-level version check for children auto-deleted by DB |
+| Requires Java to load/traverse association? | Provider may have to query/traverse related entities | Database handles child rows directly without instantiating Java entities |
+| Depends on transaction? | Yes, per JPA transaction | Yes, per database transaction |
+| Can be rolled back? | Yes, when transaction rolls back | Yes, cascade effects belong to the database transaction |
+| JPA portability | `CascadeType.REMOVE` is standard JPA | Database DDL; exact syntax/behavior varies by RDBMS |
+| Primary goal | Propagating **entity operations** | Preserving **referential integrity when deleting referenced rows** |
 
-Một quy tắc giúp không nhầm:
+A rule to avoid confusion:
 
-> **Cascade JPA làm việc với entity và lifecycle; `ON DELETE CASCADE` làm việc với foreign key và hàng trong database.**
+> **JPA cascade works with entities and lifecycles; `ON DELETE CASCADE` works with foreign keys and database rows.**
 
-Đôi khi hai cơ chế đều tạo kết quả “các con bị xóa”, nhưng đường đi khác nhau và không thể thay thế hoàn toàn cho nhau.
+Sometimes both mechanisms produce the result "children are deleted," yet their execution paths differ and they cannot fully substitute for each other.
 
-## 3. Dựng mô hình ví dụ: đơn hàng và dòng đơn hàng
+## 3. Building the example model: orders and order lines
 
-Ta sử dụng entity `PurchaseOrder` và `OrderLine` để giải thích các trường hợp.
+We use `PurchaseOrder` and `OrderLine` entities to explain the cases.
 
-### 3.1. Entity cha
+### 3.1. Parent entity
 
 ```java
 package example.domain;
@@ -164,17 +164,17 @@ public class PurchaseOrder {
 }
 ```
 
-Các lựa chọn:
+Design choices:
 
-- `mappedBy = "order"`: phía `OrderLine.order` quản lý khóa ngoại.
-- `CascadeType.PERSIST`: lưu order có thể lan `persist` đến các dòng mới.
-- `CascadeType.REMOVE`: `em.remove(order)` có thể lan `remove` tới các dòng.
-- `orphanRemoval = true`: một dòng bị tách khỏi collection theo ngữ nghĩa lifecycle có thể bị xóa dù order còn tồn tại.
-- `@Version` trên order hỗ trợ optimistic locking cho entity order; việc quản lý version của child phải xét riêng.
+- `mappedBy = "order"`: the `OrderLine.order` side manages the foreign key.
+- `CascadeType.PERSIST`: saving an order can propagate `persist` to new lines.
+- `CascadeType.REMOVE`: `em.remove(order)` can propagate `remove` to lines.
+- `orphanRemoval = true`: a line removed from the collection under lifecycle semantics can be deleted even while the order still exists.
+- `@Version` on order supports optimistic locking for the order entity; child version management must be considered separately.
 
-Trong ví dụ, `getLines()` trả bản sao không sửa được để tránh code ngoài tự thay collection mà bỏ qua helper đồng bộ hai hướng. Cách trả bản sao này phù hợp với tập nhỏ/vừa; với hàng triệu child không nên tải/sao chép cả collection.
+In the example, `getLines()` returns an unmodifiable copy to prevent external code from mutating the collection directly while bypassing two-way sync helpers. Returning a copy works for small/medium sets; for millions of children, do not load/copy the entire collection.
 
-### 3.2. Entity con
+### 3.2. Child entity
 
 ```java
 package example.domain;
@@ -246,21 +246,21 @@ public class OrderLine {
 
     @PreRemove
     void beforeRemoval() {
-        // Ví dụ điểm móc entity lifecycle.
-        // Không gọi EntityManager hoặc gửi request mạng ở đây.
+        // Example entity lifecycle hook.
+        // Do not call EntityManager or send network requests here.
     }
 }
 ```
 
-`@PreRemove` ở đây dùng để minh họa sự khác nhau giữa việc JPA trực tiếp xử lý lifecycle xóa child và việc database tự xóa row do foreign key. Bài này không giả định callback chạy trên mọi hình thức SQL DELETE.
+`@PreRemove` here illustrates the difference between JPA directly processing child deletion lifecycles and the database auto-deleting rows via foreign keys. This lesson does not assume callbacks run on every form of SQL DELETE.
 
-### 3.3. Mapping relationship và owning side
+### 3.3. Relationship mapping and owning side
 
 ```text
 PurchaseOrder.lines
   @OneToMany(mappedBy="order", cascade=REMOVE, orphanRemoval=true)
                 |
-                | inverse side: điều hướng Java
+                | inverse side: Java navigation
                 v
 OrderLine.order
   @ManyToOne
@@ -271,24 +271,24 @@ OrderLine.order
 order_lines.order_id --> purchase_orders.id
 ```
 
-**Cascade direction không đồng nghĩa foreign-key direction**. Trong Java, ta chọn lan thao tác xóa từ `PurchaseOrder` xuống `OrderLine` bằng annotation ở phía `PurchaseOrder.lines`. Trong SQL, khóa ngoại lại nằm ở `order_lines` và hướng tham chiếu là **từ child tới parent**.
+**Cascade direction does not equal foreign-key direction**. In Java, we choose to propagate deletion from `PurchaseOrder` down to `OrderLine` via the annotation on `PurchaseOrder.lines`. In SQL, the foreign key resides on `order_lines` and the reference points **from child to parent**.
 
-Không cần đưa `CascadeType.REMOVE` vào `OrderLine.order` chỉ vì `order_id` là owning side. Làm vậy có thể gây tác động rất nguy hiểm khi xóa một child.
+Never put `CascadeType.REMOVE` on `OrderLine.order` simply because `order_id` is the owning side. Doing so can cause very dangerous effects when deleting a single child.
 
-## 4. Cascade JPA: lan truyền thao tác entity
+## 4. JPA cascade: propagating entity operations
 
-JPA định nghĩa các kiểu cascade trong `jakarta.persistence.CascadeType`:
+JPA defines cascade types in `jakarta.persistence.CascadeType`:
 
-| CascadeType | Ý nghĩa |
+| CascadeType | Meaning |
 |---|---|
-| `PERSIST` | Lan truyền thao tác persist |
-| `MERGE` | Lan truyền thao tác merge |
-| `REMOVE` | Lan truyền thao tác remove |
-| `REFRESH` | Lan truyền thao tác refresh |
-| `DETACH` | Lan truyền thao tác detach |
-| `ALL` | Tập hợp các thao tác cascade trên |
+| `PERSIST` | Propagates persist operation |
+| `MERGE` | Propagates merge operation |
+| `REMOVE` | Propagates remove operation |
+| `REFRESH` | Propagates refresh operation |
+| `DETACH` | Propagates detach operation |
+| `ALL` | All of the above cascade operations |
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -298,11 +298,11 @@ Ví dụ:
 private List<OrderLine> lines;
 ```
 
-**`CascadeType.ALL` không phải một lệnh “database cascade mọi thao tác”.** Nó chỉ gom những lựa chọn cascade của JPA cho các hoạt động entity lifecycle tương ứng. `ALL` không có nghĩa database tự thêm `ON DELETE CASCADE` vào foreign key; cũng không đồng nghĩa bật `orphanRemoval`.
+**`CascadeType.ALL` is not a directive to "database-cascade every operation."** It simply bundles JPA's cascade options for the corresponding entity lifecycle operations. `ALL` does not mean the database automatically adds `ON DELETE CASCADE` to foreign keys; nor does it mean enabling `orphanRemoval`.
 
-### 4.1. Khi gọi `em.remove(parent)`
+### 4.1. When calling `em.remove(parent)`
 
-Với `cascade = CascadeType.REMOVE`:
+With `cascade = CascadeType.REMOVE`:
 
 ```java
 em.getTransaction().begin();
@@ -316,9 +316,9 @@ em.remove(order);
 em.getTransaction().commit();
 ```
 
-Provider sẽ áp dụng semantics của `remove` cho những child được liên kết qua association có cascade `REMOVE`. Các child phải được xử lý theo entity lifecycle, bao gồm những quy tắc callback và version phù hợp. Provider có thể phải truy vấn các child, đánh dấu chúng removed rồi phát SQL DELETE khi flush/commit.
+The provider applies `remove` semantics to children linked across associations with cascade `REMOVE`. Children must be processed according to entity lifecycle, including applicable callback and version rules. The provider may have to query children, mark them removed, and emit SQL DELETEs on flush/commit.
 
-Một chuỗi SQL **minh họa**:
+An **illustrative** SQL sequence:
 
 ```sql
 SELECT id, order_code, version
@@ -339,48 +339,48 @@ DELETE FROM purchase_orders
 WHERE id = ? AND version = ?;
 ```
 
-**Không bảo đảm** provider nào cũng tạo đúng những câu SQL, thứ tự hay số lần SELECT/DELETE như trên. Mục đích là mô tả một hướng triển khai phù hợp với lifecycle: JPA xử lý child entities trước khi xóa parent để giữ ràng buộc foreign key. Một số provider dùng batching hoặc tối ưu quan hệ khác.
+There is **no guarantee** every provider generates these exact SQL statements, order, or SELECT/DELETE counts. The goal is illustrating an implementation aligned with lifecycle: JPA handles child entities before deleting the parent to satisfy foreign key constraints. Some providers use batching or other relational optimizations.
 
-### 4.2. Callback của child
+### 4.2. Child callbacks
 
-Nếu `OrderLine` có:
+If `OrderLine` has:
 
 ```java
 @PreRemove
 void beforeRemoval() {
-    // Logic phù hợp với lifecycle callback.
+    // Logic appropriate for a lifecycle callback.
 }
 ```
 
-Callback này thuộc lifecycle JPA của `OrderLine` và được gọi khi JPA thực hiện remove entity theo quy tắc đặc tả. Với cascade `REMOVE`, child được đưa qua lifecycle xóa nên callback tương ứng có thể chạy.
+This callback belongs to `OrderLine`'s JPA lifecycle and is invoked when JPA removes the entity per specification rules. With cascade `REMOVE`, the child goes through the removal lifecycle so the corresponding callback can run.
 
-Tuy nhiên, callback có các giới hạn:
+However, callbacks have limits:
 
-- Không xem callback là sự kiện domain bảo đảm đã commit; transaction còn có thể rollback.
-- Không phát thông điệp ra bên ngoài không thể rollback ngay trong `@PreRemove` rồi giả định DB DELETE chắc chắn thành công.
-- Không thực hiện logic phức tạp đụng `EntityManager` hoặc các relationship khác trong callback trái với giới hạn của JPA.
-- Nếu cần outbox/audit giao dịch, thiết kế quy trình ở service hoặc bảng outbox cùng transaction thích hợp.
+- Do not treat callbacks as domain events guaranteed to be committed; the transaction can still roll back.
+- Do not emit non-rollbackable external messages directly inside `@PreRemove` assuming DB DELETE is guaranteed to succeed.
+- Do not execute complex logic touching `EntityManager` or other relationships inside callbacks contrary to JPA restrictions.
+- If transactional outbox/auditing is needed, design the workflow in the service or an outbox table in the same appropriate transaction.
 
-### 4.3. Xóa child không có nghĩa xóa parent
+### 4.3. Deleting a child does not mean deleting the parent
 
-Cascade được khai báo **theo hướng association cụ thể**:
+Cascade is declared **in a specific association direction**:
 
 ```java
 @OneToMany(mappedBy = "order", cascade = CascadeType.REMOVE)
 private List<OrderLine> lines;
 ```
 
-Điều này cho phép thao tác remove order lan xuống lines. Nó **không** nói rằng:
+This lets removing order propagate down to lines. It **does not** say:
 
 ```java
-em.remove(line); // Sẽ xóa luôn order?
+em.remove(line); // Will this also delete order?
 ```
 
-Nếu không khai báo cascade `REMOVE` trên `OrderLine.order`, xóa một dòng riêng không vì mapping phía parent mà tự xóa order. Trong mô hình thường gặp, **không nên** bật `CascadeType.REMOVE` ở phía `@ManyToOne` từ child lên parent, vì một child có thể là một trong nhiều child dùng cùng parent.
+Without cascade `REMOVE` declared on `OrderLine.order`, deleting a single line does not automatically delete the order because of the mapping on the parent side. In common models, **never** enable `CascadeType.REMOVE` on the `@ManyToOne` side from child to parent, because a child may be one of many children sharing the same parent.
 
-## 5. `ON DELETE CASCADE`: hành động của foreign key trong database
+## 5. `ON DELETE CASCADE`: foreign key action in the database
 
-Bây giờ bỏ qua Java annotation và xét trực tiếp schema:
+Now ignore Java annotations and look directly at the schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -400,9 +400,9 @@ CREATE TABLE order_lines (
 );
 ```
 
-DDL này minh họa cú pháp phổ biến; cách khai báo identity và một số ràng buộc cần điều chỉnh theo database cụ thể.
+This DDL illustrates common syntax; identity declarations and certain constraints must be adjusted for your specific database.
 
-Ràng buộc:
+The constraint:
 
 ```sql
 FOREIGN KEY (order_id)
@@ -410,68 +410,68 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-có nghĩa: khi database xóa một hàng `purchase_orders` đã được các hàng `order_lines` tham chiếu, nó sẽ xóa những hàng tham chiếu tương ứng.
+means: when the database deletes a `purchase_orders` row referenced by `order_lines` rows, it deletes those corresponding referencing rows.
 
-Ví dụ:
+Example:
 
 ```sql
 DELETE FROM purchase_orders WHERE id = 101;
 ```
 
-Database sẽ tự giải quyết:
+The database automatically resolves:
 
 ```text
-Xóa purchase_orders.id = 101
+Delete purchase_orders.id = 101
        |
        v
-FK fk_order_lines_order có ON DELETE CASCADE
+FK fk_order_lines_order has ON DELETE CASCADE
        |
        v
-Xóa các order_lines có order_id = 101
+Delete order_lines rows with order_id = 101
 ```
 
-Không có `EntityManager` nào bắt buộc phải tồn tại để `ON DELETE CASCADE` hoạt động. Một câu lệnh từ JDBC, migration script, database console hoặc ứng dụng khác vẫn kích hoạt FK action nếu database thực thi ràng buộc này.
+No `EntityManager` needs to exist for `ON DELETE CASCADE` to work. A statement from JDBC, a migration script, a database console, or another application still triggers the FK action if the database enforces this constraint.
 
-### 5.1. Hướng của `ON DELETE CASCADE`
+### 5.1. Direction of `ON DELETE CASCADE`
 
-Đây là nhầm lẫn rất phổ biến.
+This is a very common confusion.
 
 ```text
 order_lines.order_id  --->  purchase_orders.id
   referencing column         referenced key
-  (bảng con)                 (bảng cha)
+    (child table)            (parent table)
 ```
 
-`ON DELETE CASCADE` nghĩa là: **xóa hàng được tham chiếu ở bảng cha thì database xóa hàng tham chiếu ở bảng con**.
+`ON DELETE CASCADE` means: **deleting the referenced row in the parent table causes the database to delete referencing rows in the child table**.
 
-Nó **không** có nghĩa:
+It **does not** mean:
 
-- Xóa một `order_lines` thì xóa `purchase_orders`.
-- Đặt `order_lines.order_id = NULL` thì xóa `order_lines`.
-- Di chuyển child sang parent khác sẽ xóa child.
-- Xóa một Java object khỏi `List` sẽ tự gây ra SQL DELETE parent.
+- Deleting an `order_lines` row deletes `purchase_orders`.
+- Setting `order_lines.order_id = NULL` deletes `order_lines`.
+- Moving a child to another parent deletes the child.
+- Removing a Java object from a `List` automatically triggers a parent SQL DELETE.
 
-`ON DELETE CASCADE` chỉ được kích hoạt khi **row được tham chiếu thực sự bị xóa** theo FK action tương ứng.
+`ON DELETE CASCADE` only triggers when **the referenced row is actually deleted** per the corresponding FK action.
 
-### 5.2. Những hành động foreign key khác
+### 5.2. Other foreign key actions
 
-Tùy RDBMS, foreign key có thể hỗ trợ:
+Depending on the RDBMS, foreign keys may support:
 
-| FK action | Ý nghĩa khái quát khi xóa parent |
+| FK action | General meaning when deleting parent |
 |---|---|
-| `ON DELETE CASCADE` | Xóa các referencing child rows |
-| `ON DELETE RESTRICT` | Chặn xóa parent khi còn child tham chiếu |
-| `ON DELETE NO ACTION` | Không cho vi phạm referential integrity; thời điểm kiểm tra có thể khác RESTRICT ở DB có deferred constraints |
-| `ON DELETE SET NULL` | Đặt FK của child về `NULL`, nếu schema cho phép |
-| `ON DELETE SET DEFAULT` | Đặt FK về default value, nếu DB hỗ trợ và dữ liệu vẫn hợp lệ |
+| `ON DELETE CASCADE` | Deletes referencing child rows |
+| `ON DELETE RESTRICT` | Blocks deleting parent while referencing children exist |
+| `ON DELETE NO ACTION` | Disallows referential integrity violation; check timing can differ from RESTRICT in DBs with deferred constraints |
+| `ON DELETE SET NULL` | Sets child FK to `NULL`, if schema allows |
+| `ON DELETE SET DEFAULT` | Sets FK to default value, if DB supports it and data remains valid |
 
-Không nên xem `RESTRICT` và `NO ACTION` luôn có cùng thời điểm kiểm tra ở mọi database; một số hệ quản trị có cơ chế deferred constraint.
+Do not assume `RESTRICT` and `NO ACTION` always have identical check timing in every database; some DBMSs support deferred constraints.
 
-Nếu `order_lines.order_id` là `NOT NULL`, một chính sách `ON DELETE SET NULL` có thể mâu thuẫn với ràng buộc nullability. Cần chọn hành động foreign key phù hợp với nghiệp vụ.
+If `order_lines.order_id` is `NOT NULL`, an `ON DELETE SET NULL` policy conflicts with the nullability constraint. Choose a foreign key action aligned with business rules.
 
-### 5.3. Database cascade cũng nằm trong transaction
+### 5.3. Database cascade also operates within a transaction
 
-`ON DELETE CASCADE` không phải thao tác “xóa ngoài transaction”. Nếu:
+`ON DELETE CASCADE` is not an "out-of-transaction deletion." If:
 
 ```sql
 BEGIN;
@@ -479,13 +479,13 @@ DELETE FROM purchase_orders WHERE id = 101;
 ROLLBACK;
 ```
 
-thì các hàng bị xóa do cascading action thường cũng được rollback như một phần của cùng database transaction. Cách database quản lý undo log, MVCC, locking và trigger phụ thuộc engine, nhưng về semantics transaction, việc xóa parent và những hành động FK cascade liên quan thuộc cùng một thao tác có khả năng rollback.
+then rows deleted by the cascading action are also normally rolled back as part of the same database transaction. How the database manages undo logs, MVCC, locking, and triggers depends on the engine, yet under transaction semantics, deleting the parent and related FK cascade actions belong to the same rollbackable operation.
 
-Do đó không nên tin rằng `ON DELETE CASCADE` làm các child biến mất vĩnh viễn ngay cả khi transaction xóa parent bị rollback.
+Therefore, do not believe `ON DELETE CASCADE` makes children disappear permanently even if the parent-deleting transaction rolls back.
 
-## 6. `@JoinColumn` không tự thêm `ON DELETE CASCADE`
+## 6. `@JoinColumn` does not automatically add `ON DELETE CASCADE`
 
-Xét:
+Consider:
 
 ```java
 @ManyToOne(optional = false)
@@ -493,9 +493,9 @@ Xét:
 private PurchaseOrder order;
 ```
 
-Annotation `@JoinColumn` chỉ mô tả **cột join/foreign key** và các metadata liên quan. Nó không có nghĩa database constraint phải dùng `ON DELETE CASCADE`.
+The `@JoinColumn` annotation only describes the **join/foreign key column** and related metadata. It does not mean the database constraint uses `ON DELETE CASCADE`.
 
-Tương tự:
+Similarly:
 
 ```java
 @OneToMany(
@@ -505,23 +505,23 @@ Tương tự:
 private List<OrderLine> lines;
 ```
 
-chỉ khai báo cascade của JPA. Nếu schema hiện tại là:
+only declares JPA cascade. If the actual schema is:
 
 ```sql
 FOREIGN KEY (order_id) REFERENCES purchase_orders(id)
 ```
 
-thì **không được suy ra** database có ON DELETE CASCADE. Khi chạy:
+then **do not infer** the database has ON DELETE CASCADE. When running:
 
 ```sql
 DELETE FROM purchase_orders WHERE id = 101;
 ```
 
-DB có thể từ chối nếu vẫn còn child rows tham chiếu, dù Java mapping có `CascadeType.REMOVE`, bởi câu SQL trực tiếp đó không đi qua JPA lifecycle.
+the DB can reject it if referencing child rows remain, even though the Java mapping has `CascadeType.REMOVE`, because that direct SQL statement does not go through the JPA lifecycle.
 
-### 6.1. `@ForeignKey` của Jakarta Persistence
+### 6.1. Jakarta Persistence `@ForeignKey`
 
-JPA có thể đặt metadata tên constraint bằng:
+JPA can specify constraint name metadata via:
 
 ```java
 @JoinColumn(
@@ -531,13 +531,13 @@ JPA có thể đặt metadata tên constraint bằng:
 private PurchaseOrder order;
 ```
 
-`@ForeignKey` dùng để mô tả foreign-key constraint trong schema generation, chẳng hạn tên và constraint mode. **Nó không phải một annotation portable khai báo hành động `ON DELETE CASCADE`.**
+`@ForeignKey` describes the foreign-key constraint during schema generation, such as name and constraint mode. **It is not a portable annotation for declaring an `ON DELETE CASCADE` action.**
 
-Muốn dùng DB cascade, cần bảo đảm DDL thực tế khai báo hành động thích hợp, thường bằng **schema migration có quản lý**.
+To use DB cascade, ensure the actual DDL declares the appropriate action, usually via **managed schema migrations**.
 
-### 6.2. Annotation riêng của Hibernate: `@OnDelete`
+### 6.2. Hibernate-specific annotation: `@OnDelete`
 
-Hibernate có annotation:
+Hibernate provides an annotation:
 
 ```java
 import org.hibernate.annotations.OnDelete;
@@ -549,18 +549,18 @@ import org.hibernate.annotations.OnDeleteAction;
 private PurchaseOrder order;
 ```
 
-Annotation Hibernate-specific này có thể được dùng để chỉ định hành động foreign key trong schema do Hibernate tạo/quản lý, tùy mapping và phiên bản. Nó **khác** `CascadeType.REMOVE` của JPA:
+This Hibernate-specific annotation can specify the foreign key action in schemas generated/managed by Hibernate, depending on mapping and version. It **differs** from JPA's `CascadeType.REMOVE`:
 
-- `@OnDelete` hướng tới **database-level delete action**.
-- `CascadeType.REMOVE` hướng tới **JPA entity lifecycle**.
-- Khi dùng migration độc lập, vẫn phải kiểm tra DDL trong database thật; annotation không tự sửa mọi constraint hiện có.
-- `@OnDelete` không phải Jakarta Persistence portable, và hành vi tối ưu/cache còn tùy Hibernate version/configuration.
+- `@OnDelete` targets **database-level delete action**.
+- `CascadeType.REMOVE` targets **JPA entity lifecycle**.
+- When using independent migrations, you still must verify DDL in the real database; annotations do not automatically alter every existing constraint.
+- `@OnDelete` is not portable Jakarta Persistence, and optimization/caching behavior depends on Hibernate version/configuration.
 
-Không nên thêm `@OnDelete` chỉ để “chạy nhanh hơn” mà chưa xác nhận chính sách lifecycle, audit và cache.
+Do not add `@OnDelete` merely to "run faster" without confirming lifecycle, audit, and cache policies.
 
-## 7. `orphanRemoval`: cơ chế thứ ba thường bị đánh đồng
+## 7. `orphanRemoval`: a third mechanism often conflated
 
-Hai annotation nhìn có vẻ cùng xóa con:
+Two annotations look like they both delete children:
 
 ```java
 @OneToMany(
@@ -571,32 +571,32 @@ Hai annotation nhìn có vẻ cùng xóa con:
 private List<OrderLine> lines;
 ```
 
-Nhưng chúng có **điểm kích hoạt khác nhau**.
+Yet they have **different triggers**.
 
-### 7.1. `CascadeType.REMOVE`: xóa cha, lan remove đến con
+### 7.1. `CascadeType.REMOVE`: delete parent, propagate remove to children
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 em.remove(order);
 ```
 
-Ở đây, ứng dụng **xóa order**. Cascade REMOVE được áp dụng tới các lines liên quan theo mapping.
+Here, the application **deletes order**. Cascade REMOVE applies to related lines per the mapping.
 
-### 7.2. `orphanRemoval = true`: tách một con, cha vẫn sống
+### 7.2. `orphanRemoval = true`: detach one child while parent stays alive
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 OrderLine line = order.getLines().get(0);
 
 order.removeLine(line);
-// order vẫn tồn tại; một line bị tháo khỏi quan hệ.
+// order still exists; one line is removed from the relationship.
 ```
 
-Nếu `OrderLine` thật sự là đối tượng phụ thuộc và đã bị orphan theo semantics JPA, provider sẽ xử lý remove line vào thời điểm synchronization. Không cần xóa `PurchaseOrder`.
+If `OrderLine` is genuinely a dependent object and has been orphaned under JPA semantics, the provider processes removing the line at synchronization time. `PurchaseOrder` does not need to be deleted.
 
-### 7.3. `ON DELETE CASCADE` không xử lý thao tác tháo con này
+### 7.3. `ON DELETE CASCADE` does not handle this child removal
 
-Giả sử database có:
+Suppose the database has:
 
 ```sql
 FOREIGN KEY (order_id)
@@ -604,45 +604,45 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-Nếu ứng dụng chỉ:
+If the application only calls:
 
 ```java
 order.removeLine(line);
 ```
 
-thì parent row **không bị xóa**. Vì vậy ON DELETE CASCADE **không tự kích hoạt** chỉ do quan hệ trong Java bị tách.
+the parent row **is not deleted**. Therefore ON DELETE CASCADE **does not trigger** merely because a Java relationship was detached.
 
-Nếu `orphanRemoval = false` và foreign key `NOT NULL`, việc đặt `line.order = null` rồi flush có thể vi phạm constraint. Muốn xóa line, cần `em.remove(line)` hoặc orphan removal có chủ đích.
+If `orphanRemoval = false` and the foreign key is `NOT NULL`, setting `line.order = null` and flushing can violate the constraint. To delete the line, call `em.remove(line)` or use intentional orphan removal.
 
-### 7.4. Bảng ba cơ chế
+### 7.4. Three-mechanism table
 
-| Nhu cầu nghiệp vụ | `CascadeType.REMOVE` | `orphanRemoval=true` | `ON DELETE CASCADE` |
+| Business need | `CascadeType.REMOVE` | `orphanRemoval=true` | `ON DELETE CASCADE` |
 |---|---|---|---|
-| Xóa parent qua `em.remove(parent)` | Lan remove tới child entities | Có semantics xóa child trong vòng đời phụ thuộc, nếu mapping phù hợp | DB tự xóa referencing rows nếu FK action có |
-| Gỡ một child khỏi collection, parent còn tồn tại | Không phải trigger của riêng REMOVE | **Có** trong quan hệ phù hợp | **Không** |
-| Xóa parent bằng native SQL | Không | Không | **Có** |
-| Xóa parent bằng JPQL bulk DELETE | Không lan qua entity graph | Không theo dạng tháo collection từng entity | **Có**, nếu DB FK action có |
-| Muốn callback `@PreRemove` trên child | Có theo lifecycle của JPA child | Có theo lifecycle remove child | Không |
-| Muốn DB tự dọn child không cần ORM | Không đảm bảo | Không đảm bảo | **Có** |
+| Delete parent via `em.remove(parent)` | Propagates remove to child entities | Has semantics to delete children in dependent lifecycle, if mapping fits | DB auto-deletes referencing rows if FK action present |
+| Remove one child from collection while parent remains | Not triggered by REMOVE alone | **Yes** in appropriate relationships | **No** |
+| Delete parent via native SQL | No | No | **Yes** |
+| Delete parent via JPQL bulk DELETE | Does not traverse entity graph | Not per-entity collection removal | **Yes**, if DB FK action present |
+| Want `@PreRemove` callback on child | Yes per JPA child lifecycle | Yes per child removal lifecycle | No |
+| Want DB to clean up children without ORM | Not guaranteed | Not guaranteed | **Yes** |
 
-`orphanRemoval` thích hợp khi **child không có vòng đời độc lập khỏi parent**. JPA cho phép nó trên `@OneToOne` và `@OneToMany`; không dùng `orphanRemoval` trên `@ManyToMany` vì bản ghi phía đối diện có thể được nhiều owner chia sẻ.
+`orphanRemoval` fits when **children have no independent lifecycle outside the parent**. JPA permits it on `@OneToOne` and `@OneToMany`; never use `orphanRemoval` on `@ManyToMany` because records on the other side may be shared by multiple owners.
 
-### 7.5. Không áp dụng orphan removal như một API “chuyển chủ”
+### 7.5. Do not use orphan removal as a "transfer owner" API
 
-Giả sử ta gỡ `OrderLine` khỏi order A rồi thêm vào order B:
+Suppose we remove `OrderLine` from order A and add it to order B:
 
 ```java
 orderA.removeLine(line);
-orderB.addExistingLine(line); // Giả định có helper.
+orderB.addExistingLine(line); // Assuming helper exists.
 ```
 
-Với `orphanRemoval=true`, line có thể đã được xem là orphan cần xóa. Đặc tả không yêu cầu portable semantics cho việc chuyển một entity mồ côi sang parent khác như một thao tác tái sử dụng an toàn. Nếu nghiệp vụ thực sự cho phép child chuyển owner, cần cân nhắc không dùng orphan removal hoặc thiết kế thao tác chuyển có ranh giới rõ, kiểm soát owning side và constraints.
+With `orphanRemoval=true`, the line may already be considered an orphan to delete. The specification does not require portable semantics for transferring an orphaned entity to another parent as a safe reuse operation. If business rules truly allow children to switch owners, consider avoiding orphan removal or designing a transfer operation with clear boundaries, controlling the owning side and constraints.
 
-## 8. Ba kịch bản xóa cùng một parent
+## 8. Three scenarios for deleting the same parent
 
-Giả sử một order có 10 lines, tất cả foreign key trỏ tới `purchase_orders.id`.
+Suppose an order has 10 lines, all with foreign keys pointing to `purchase_orders.id`.
 
-### Kịch bản A — Chỉ có cascade JPA, không có DB cascade
+### Scenario A — JPA cascade only, no DB cascade
 
 Mapping:
 
@@ -657,26 +657,26 @@ Database:
 CONSTRAINT fk_order_lines_order
 FOREIGN KEY (order_id)
 REFERENCES purchase_orders(id)
--- Không có ON DELETE CASCADE.
+-- No ON DELETE CASCADE.
 ```
 
-Gọi:
+Calling:
 
 ```java
 em.remove(order);
 ```
 
-JPA xử lý child entities rồi parent theo lifecycle. Nếu mapping đúng và không còn ràng buộc phụ nào chưa được xử lý, transaction có thể commit thành công.
+JPA processes child entities then parent per lifecycle. If the mapping is right and no other unhandled constraints remain, the transaction can commit successfully.
 
-Nhưng nếu một công cụ chạy:
+However, if a tool runs:
 
 ```sql
 DELETE FROM purchase_orders WHERE id = 101;
 ```
 
-database thường từ chối do còn lines tham chiếu, vì công cụ đó **không chạy các JPA cascade mappings**.
+the database usually rejects it because referencing lines remain, since that tool **does not run JPA cascade mappings**.
 
-### Kịch bản B — Chỉ có DB cascade, không có JPA REMOVE cascade
+### Scenario B — DB cascade only, no JPA REMOVE cascade
 
 Mapping:
 
@@ -694,17 +694,17 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-Gọi:
+Calling:
 
 ```java
 em.remove(order);
 ```
 
-Provider có thể thực hiện `DELETE` parent mà không đi qua vòng đời remove từng child. Database thấy parent bị xóa và tự xóa child rows. Kết quả lưu trữ có thể giống kịch bản A, **nhưng child `@PreRemove` không tự chạy** cho những row bị database cascade; managed child instances đang tồn tại trong context có thể trở nên stale.
+The provider may execute `DELETE` on parent without passing through per-child removal lifecycles. The database sees the parent deleted and automatically deletes child rows. The storage result may look like Scenario A, **yet child `@PreRemove` does not automatically run** for rows deleted by database cascade; managed child instances already in the context can become stale.
 
-Nếu xóa parent bằng SQL trực tiếp, DB cascade vẫn hoạt động.
+If deleting parent via direct SQL, DB cascade still works.
 
-### Kịch bản C — Có cả JPA REMOVE cascade và DB cascade
+### Scenario C — Both JPA REMOVE cascade and DB cascade
 
 Mapping:
 
@@ -721,26 +721,26 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-Gọi:
+Calling:
 
 ```java
 em.remove(order);
 ```
 
-Provider có thể vẫn thực hiện lifecycle remove và DELETE child từng entity, sau đó xóa parent. Khi parent bị xóa, DB cascade có thể không còn child rows để xóa.
+The provider may still run lifecycle removal and DELETE each child entity individually, then delete the parent. When the parent is deleted, DB cascade may have no remaining child rows to delete.
 
-**Không giả định rằng thêm `ON DELETE CASCADE` sẽ khiến provider tự bỏ mọi thao tác remove child.** Các tối ưu phụ thuộc provider và mapping. Nếu Hibernate dùng `@OnDelete` hoặc cấu hình riêng, cách phối hợp SQL, cache và lifecycle có thể khác; phải xác định trên môi trường dự án.
+**Do not assume adding `ON DELETE CASCADE` makes the provider automatically skip all child remove operations.** Optimizations depend on provider and mapping. If Hibernate uses `@OnDelete` or specific settings, SQL, caching, and lifecycle coordination can differ; verify in your project environment.
 
-Một hệ thống có thể chủ đích giữ cả hai để:
+A system may intentionally keep both in order to:
 
-- Có lifecycle semantics khi xóa qua JPA.
-- Có DB referential integrity khi xóa qua native SQL/migration.
+- Have lifecycle semantics when deleting via JPA.
+- Have DB referential integrity when deleting via native SQL/migrations.
 
-Nhưng cũng cần cân nhắc chi phí SQL, double-handling, caching và việc event/audit có còn nhất quán giữa các đường xóa không.
+Yet you must also weigh SQL overhead, double handling, caching, and whether events/audits remain consistent across deletion paths.
 
-## 9. Điều gì xảy ra với `@PreRemove` và entity listeners?
+## 9. What happens to `@PreRemove` and entity listeners?
 
-Giả sử child có:
+Suppose the child has:
 
 ```java
 @Entity
@@ -758,72 +758,72 @@ Listener:
 public class OrderLineListener {
     @PreRemove
     public void beforeRemove(OrderLine line) {
-        // Ví dụ chỉ cập nhật/log trạng thái nội bộ thích hợp.
+        // Example: only update/log appropriate internal state.
     }
 }
 ```
 
-Khi JPA xử lý `em.remove(line)` hoặc cascade remove tới line, các callback theo entity lifecycle có thể được thực thi theo quy tắc JPA. Khi database tự xóa row vì:
+When JPA handles `em.remove(line)` or cascades remove to line, entity lifecycle callbacks can execute per JPA rules. When the database deletes rows automatically because of:
 
 ```sql
 DELETE FROM purchase_orders WHERE id = 101;
 ```
 
-thì database **không biết và không gọi** `OrderLineListener` của Java.
+the database **does not know about or invoke** Java's `OrderLineListener`.
 
-### Đừng dùng lifecycle callback làm cơ chế audit duy nhất nếu DB cascade được phép
+### Do not use lifecycle callbacks as the sole audit mechanism if DB cascade is allowed
 
-Nếu ứng dụng kỳ vọng mỗi lần xóa một order line phải ghi audit:
+If the application expects every order line deletion to record an audit entry:
 
 ```text
 @PreRemove(OrderLine)
-  -> Ghi bản ghi audit trong Java
+  -> Write audit record in Java
 ```
 
-nhưng vận hành cho phép xóa parent bằng SQL và để DB cascade xử lý child, các lần xóa đó sẽ **không qua callback JPA**. Audit có thể thiếu.
+yet operations allow deleting the parent via SQL and letting DB cascade remove children, those deletions **bypass JPA callbacks**. Audit trails can miss entries.
 
-Cách thiết kế cần tùy yêu cầu:
+Design choices depend on requirements:
 
-1. **Audit ở tầng service:** mọi thao tác xóa đi qua một use case nhất quán, lưu audit/outbox trong transaction.
-2. **Audit ở tầng database:** trigger/temporal table/CDC phù hợp có thể ghi nhận cả những xóa do FK cascade; hành vi trigger và khả năng capture cần kiểm tra trên RDBMS thực tế.
-3. **Cơ chế kép được định nghĩa rõ:** application events phục vụ domain và database audit phục vụ lịch sử dữ liệu, tránh hiểu chúng hoàn toàn đồng nhất.
+1. **Service-layer auditing:** all deletions pass through one consistent use case, saving audit/outbox records inside the transaction.
+2. **Database-layer auditing:** triggers/temporal tables/CDC can capture FK-cascade deletions as well; trigger behavior and capture capability must be tested on the actual RDBMS.
+3. **Explicit dual mechanism:** application events serve domain workflows and database auditing serves data history, avoiding assuming they are identical.
 
-Không nên gửi email, HTTP request hay thông điệp broker **trực tiếp trong `@PreRemove` rồi cho rằng DB transaction chắc chắn commit**. Nếu transaction rollback, tác dụng bên ngoài có thể không rollback theo. Outbox pattern hoặc transaction event sau commit phù hợp hơn cho yêu cầu đáng tin cậy.
+Do not send emails, HTTP requests, or broker messages **directly inside `@PreRemove` assuming the DB transaction is guaranteed to commit**. If the transaction rolls back, external side effects cannot roll back with it. An outbox pattern or post-commit transaction event is better suited for reliability.
 
-## 10. `@Version` và optimistic locking có bị ảnh hưởng?
+## 10. Are `@Version` and optimistic locking affected?
 
-Giả sử `OrderLine` có:
+Suppose `OrderLine` has:
 
 ```java
 @Version
 private long version;
 ```
 
-Khi JPA remove một entity child đã managed theo lifecycle, provider có thể dùng version để phát hiện các cập nhật cạnh tranh theo optimistic locking. SQL minh họa:
+When JPA removes a managed child entity per lifecycle, the provider can use version to detect concurrent updates under optimistic locking. Illustrative SQL:
 
 ```sql
 DELETE FROM order_lines
 WHERE id = ? AND version = ?;
 ```
 
-Nếu version đã thay, provider có thể báo `OptimisticLockException` theo quy tắc JPA.
+If the version has changed, the provider can throw `OptimisticLockException` per JPA rules.
 
-Ngược lại, khi database thực thi `ON DELETE CASCADE`, nó xóa child rows theo foreign key action và **không gọi JPA để kiểm tra `@Version` của từng child entity**. Database vẫn có locking/concurrency control riêng, nhưng đó không phải cùng cơ chế optimistic locking ở tầng JPA.
+Conversely, when the database executes `ON DELETE CASCADE`, it deletes child rows per the foreign key action and **does not call JPA to check each child entity's `@Version`**. The database still has its own locking/concurrency control, yet it is not the same JPA-layer optimistic locking mechanism.
 
-| Tình huống | Child `@Version` trong JPA |
+| Scenario | Child `@Version` in JPA |
 |---|---|
-| `em.remove(child)` | Có thể được provider kiểm tra trong lifecycle remove |
-| `em.remove(parent)` + JPA cascade REMOVE | Có thể được kiểm tra khi child được remove qua JPA |
-| `DELETE parent` và FK `ON DELETE CASCADE` | Không tự áp dụng JPA version check cho từng child |
-| JPQL bulk `delete from Child ...` | Không áp dụng optimistic locking từng managed entity theo cơ chế thông thường |
+| `em.remove(child)` | Can be checked by provider during lifecycle remove |
+| `em.remove(parent)` + JPA cascade REMOVE | Can be checked when child is removed via JPA |
+| `DELETE parent` with FK `ON DELETE CASCADE` | Does not automatically apply JPA version check per child |
+| JPQL bulk `delete from Child ...` | Does not apply standard per-managed-entity optimistic locking |
 
-Nếu cần bảo vệ invariant kiểu “không được xóa đơn khi có dòng đang được xử lý bởi giao dịch khác”, chỉ dựa vào ON DELETE CASCADE là không đủ. Có thể cần kiểm tra trạng thái, version trên aggregate root, locking ở database hoặc workflow trạng thái `DELETING` trước khi xóa.
+If you must enforce an invariant like "cannot delete an order while a line is being processed by another transaction," relying solely on ON DELETE CASCADE is insufficient. You may need status checks, aggregate root versioning, database locking, or a `DELETING` status workflow before deletion.
 
-## 11. Persistence context và nguy cơ entity con bị stale
+## 11. Persistence context and the risk of stale child entities
 
-Một vấn đề quan trọng của DB cascade: **database đã xóa row, nhưng Java persistence context không nhất thiết biết từng child row đã biến mất**.
+A key issue with DB cascade: **the database has deleted the row, yet the Java persistence context does not necessarily know each child row disappeared**.
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
@@ -831,66 +831,66 @@ em.getTransaction().begin();
 OrderLine line = em.find(OrderLine.class, lineId);
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 
-em.remove(order); // Không có JPA REMOVE cascade trên lines.
-// Database có ON DELETE CASCADE cho order_lines.order_id.
+em.remove(order); // No JPA REMOVE cascade on lines.
+// Database has ON DELETE CASCADE for order_lines.order_id.
 em.flush();
 
-// line Java đang nằm trong context có thể còn state cũ,
-// mặc dù row tương ứng đã bị database cascade xóa.
+// Java line in context may still hold old state,
+// even though its row was deleted by database cascade.
 
 em.getTransaction().commit();
 ```
 
-Từ góc nhìn database, row `order_lines` có thể đã bị xóa. Nhưng từ góc nhìn identity map của JPA, `line` đã được nạp trước và **không được provider tự áp dụng lifecycle remove** qua JPA cascade.
+From the database's perspective, the `order_lines` row may already be deleted. From JPA's identity map perspective, `line` was loaded earlier and **was not subjected to lifecycle removal by the provider** via JPA cascade.
 
-Hậu quả có thể gặp:
+Possible consequences:
 
-- `line.getSku()` vẫn trả dữ liệu cũ từ Java object.
-- `em.find(OrderLine.class, lineId)` trong cùng context có thể trả managed instance đã có, không query lại database.
-- Nếu tiếp tục sửa `line`, lần flush sau có thể dẫn đến stale-state/optimistic-lock error hoặc hành vi khác tùy provider.
-- Nếu bật second-level cache, các cache entries liên quan có thể cần invalidation thích hợp.
+- `line.getSku()` still returns stale data from the Java object.
+- `em.find(OrderLine.class, lineId)` in the same context can return the already cached managed instance without re-querying the database.
+- Continuing to edit `line` can cause stale-state/optimistic-lock errors on the next flush or other provider-specific behavior.
+- If second-level cache is enabled, affected cache entries may need appropriate invalidation.
 
-### 11.1. `clear()` sau database-side bulk/cascade
+### 11.1. `clear()` after database-side bulk/cascade
 
-Một quy trình có chủ đích khi application tự chạy native parent delete:
+An intentional workflow when the application executes native parent deletion:
 
 ```java
 em.getTransaction().begin();
 
-em.flush(); // Giữ các pending changes cần đồng bộ trước bulk SQL.
+em.flush(); // Sync any needed pending changes before bulk SQL.
 
 em.createNativeQuery(
     "DELETE FROM purchase_orders WHERE id = :orderId"
 ).setParameter("orderId", orderId)
  .executeUpdate();
 
-em.clear(); // Detach tất cả managed entities của context hiện tại.
+em.clear(); // Detach all managed entities in current context.
 
 em.getTransaction().commit();
 ```
 
-Đoạn này giả định database FK `ON DELETE CASCADE` đã được triển khai đúng và không còn constraint khác chặn lệnh xóa.
+This snippet assumes database FK `ON DELETE CASCADE` is properly deployed and no other constraint blocks the delete.
 
-**`em.clear()` không xóa second-level cache toàn ứng dụng và không commit.** Nó detach mọi entity trong first-level persistence context. Nếu đang giữ nhiều managed objects khác có pending changes chưa flush, cần hiểu rõ tác động trước khi clear; vì vậy thao tác native/bulk thường dễ quản lý hơn khi đặt trong transaction/context riêng.
+**`em.clear()` does not clear the application-wide second-level cache and does not commit.** It detaches every entity in the first-level persistence context. If you hold other managed objects with unflushed pending changes, understand the impact before clearing; hence native/bulk operations are often easier to manage inside a dedicated transaction/context.
 
-### 11.2. `refresh(child)` không phải phương án chung sau row bị xóa
+### 11.2. `refresh(child)` is not a general solution after row deletion
 
-Không thể mặc định gọi `em.refresh(line)` sẽ biến một managed entity thành trạng thái removed hợp lệ khi row của nó không còn tồn tại. Refresh một row đã bị xóa có thể gặp exception tùy provider và lifecycle. Nếu biết DB đã cascade xóa cả nhánh child, thường nên **không tiếp tục dùng các Java references đó** và đọc lại bằng context mới.
+Do not assume calling `em.refresh(line)` transitions a managed entity cleanly into a valid removed state when its row no longer exists. Refreshing a deleted row can throw exceptions depending on provider and lifecycle. When you know DB cascade deleted an entire child branch, usually **stop using those Java references** and re-read in a fresh context.
 
-### 11.3. Second-level cache và query cache
+### 11.3. Second-level cache and query cache
 
-Database không thể tự gửi một JPA lifecycle event để invalidation mọi entry trong cache của Hibernate/EclipseLink khi SQL được thực thi ngoài ORM. Provider-specific support có thể có những cơ chế evict/track khi thực hiện một số loại delete, nhưng không nên cho rằng **mọi native SQL và mọi trigger/FK cascade** luôn làm second-level cache nhất quán.
+The database cannot automatically emit a JPA lifecycle event to invalidate entries in Hibernate/EclipseLink caches when SQL runs outside the ORM. Provider-specific features may have eviction/tracking mechanisms for certain deletes, yet do not assume **every native SQL statement and every trigger/FK cascade** always keeps the second-level cache consistent.
 
-Nếu hệ thống dùng L2 cache:
+If the system uses L2 cache:
 
-- Xác định entity/collection region nào có thể bị ảnh hưởng.
-- Cân nhắc cache eviction sau native SQL hoặc thiết kế xóa qua ORM khi cần cache coherence.
-- Kiểm tra hành vi cache trên provider/version thực tế.
-- Với nhiều ứng dụng cùng truy cập một database, cần một chiến lược invalidation/chia sẻ cache phù hợp.
+- Identify which entity/collection regions may be affected.
+- Consider cache eviction after native SQL or design deletion through the ORM when cache coherence is required.
+- Verify cache behavior on your actual provider/version.
+- When multiple applications access one database, design an appropriate cache invalidation/sharing strategy.
 
-## 12. JPQL bulk DELETE: ranh giới lớn giữa hai loại cascade
+## 12. JPQL bulk DELETE: a major boundary between the two cascade types
 
-JPQL hỗ trợ bulk delete:
+JPQL supports bulk delete:
 
 ```java
 int affected = em.createQuery(
@@ -901,11 +901,11 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-**Bulk JPQL `DELETE` không có cùng semantics với `em.remove(order)` cho từng entity.** Nó không duyệt entity graph để thực hiện cascading REMOVE, orphan removal hoặc callbacks trên từng child entity theo cách thông thường.
+**Bulk JPQL `DELETE` does not share the same semantics as `em.remove(order)` per entity.** It does not traverse the entity graph to run cascading REMOVE, orphan removal, or callbacks on individual child entities in the normal way.
 
-### 12.1. Khi database KHÔNG có ON DELETE CASCADE
+### 12.1. When the database LACKS ON DELETE CASCADE
 
-Nếu order vẫn có child rows với foreign key chặn xóa parent, bulk delete có thể thất bại:
+If the order still has child rows with a foreign key blocking parent deletion, bulk delete can fail:
 
 ```text
 JPQL bulk DELETE PurchaseOrder
@@ -914,21 +914,21 @@ JPQL bulk DELETE PurchaseOrder
 SQL DELETE purchase_orders
     |
     v
-DB thấy order_lines đang tham chiếu parent
+DB sees order_lines referencing parent
     |
     v
 Foreign key violation
 ```
 
-Việc entity mapping có:
+Having on the entity mapping:
 
 ```java
 @OneToMany(cascade = CascadeType.REMOVE)
 ```
 
-**không cứu được câu bulk delete này**, vì bulk query không đi qua lifecycle cascade từng entity.
+**cannot save this bulk delete**, because bulk queries do not go through per-entity lifecycle cascades.
 
-### 12.2. Khi database CÓ ON DELETE CASCADE
+### 12.2. When the database HAS ON DELETE CASCADE
 
 ```text
 JPQL bulk DELETE PurchaseOrder
@@ -940,21 +940,21 @@ SQL DELETE purchase_orders
 DB FK ON DELETE CASCADE
     |
     v
-DB xóa order_lines liên quan
+DB deletes related order_lines
 ```
 
-Đây là một trường hợp DB cascade hữu ích: nó bảo vệ integrity ngay cả với bulk operations không qua ORM graph.
+This is a case where DB cascade is helpful: it preserves integrity even for bulk operations bypassing the ORM graph.
 
-Nhưng vẫn nhớ:
+Still remember:
 
-- `@PreRemove` của `OrderLine` không chạy cho những row bị database cascade.
-- Persistence context và caches có thể không tự đồng bộ.
-- Optimistic locking JPA của child không tự diễn ra.
-- SQL có thể xóa nhiều row hơn giá trị `affected` mà bulk query trả về. `executeUpdate()` thường phản ánh số entity/parent rows tác động bởi bulk DML, không nhất thiết bao gồm mọi child row xóa ngầm do FK cascade.
+- `OrderLine`'s `@PreRemove` does not run for rows deleted by database cascade.
+- Persistence context and caches may not auto-synchronize.
+- Child JPA optimistic locking does not run automatically.
+- SQL may delete more rows than the `affected` value returned by the bulk query. `executeUpdate()` typically reflects the parent/target entity rows affected by the bulk DML, not necessarily every child row implicitly deleted by FK cascade.
 
-### 12.3. Bulk DELETE child có cần DB cascade không?
+### 12.3. Does bulk DELETE of children need DB cascade?
 
-Nếu gọi:
+If calling:
 
 ```java
 em.createQuery(
@@ -963,34 +963,34 @@ em.createQuery(
  .executeUpdate();
 ```
 
-thì ứng dụng đang xóa **child rows trực tiếp**. FK `order_lines.order_id -> purchase_orders.id ON DELETE CASCADE` không gây xóa parent, vì parent là referenced table. Sau đó có thể xóa order bằng một bulk operation khác nếu không còn bảng phụ thuộc khác.
+the application deletes **child rows directly**. The FK `order_lines.order_id -> purchase_orders.id ON DELETE CASCADE` does not delete the parent, because parent is the referenced table. Afterward, the order can be deleted by another bulk operation if no other dependent tables remain.
 
-## 13. Native SQL, JDBC, ETL và thao tác từ hệ thống khác
+## 13. Native SQL, JDBC, ETL, and operations from other systems
 
-Một hệ thống thực tế không chỉ có JPA. Database có thể được truy cập bởi:
+A real system does not consist solely of JPA. The database may be accessed by:
 
-- Một ứng dụng Java dùng JDBC.
-- Công cụ migration hoặc database administration.
-- Job ETL/import dữ liệu.
-- Một microservice khác dùng ORM khác.
-- Batch job chạy SQL trực tiếp.
+- A Java application using JDBC.
+- Migration or database administration tools.
+- ETL / data import jobs.
+- Another microservice using a different ORM.
+- Batch jobs running direct SQL.
 
-Khi đó, các annotation như `CascadeType.REMOVE` chỉ tồn tại trong **ứng dụng JPA cụ thể** và không bảo vệ những thao tác SQL chạy ngoài đường đi của provider.
+In those cases, annotations like `CascadeType.REMOVE` exist only inside the **specific JPA application** and do not govern SQL statements running outside the provider's path.
 
-Nếu schema sử dụng `ON DELETE CASCADE`, database sẽ áp dụng nó **thống nhất cho mọi nguồn DELETE** đi qua cùng constraint. Đây là lợi thế quan trọng của DB-level cascade trong việc bảo đảm referential integrity.
+If the schema uses `ON DELETE CASCADE`, the database applies it **uniformly across every DELETE source** going through that same constraint. This is a major advantage of DB-level cascade for enforcing referential integrity.
 
-Tuy nhiên, cũng có mặt trái:
+However, there are downsides too:
 
-- Một lệnh DELETE parent “trông đơn giản” có thể xóa cả nhiều tầng dữ liệu.
-- Một công cụ vận hành không biết schema có thể gây xóa dây chuyền ngoài ý muốn.
-- Các side effect ở application không được chạy.
-- Khi có nhiều service, xóa trong database không tự xóa dữ liệu ở hệ thống ngoài database đó.
+- A "simple-looking" parent DELETE can wipe out multiple layers of data.
+- An ops tool unaware of the schema can trigger unintended chain deletions.
+- Application-side side effects do not execute.
+- With multiple services, deleting in one database does not delete data in external systems outside that database.
 
-Vì vậy, `ON DELETE CASCADE` là **quy tắc mạnh ở mức schema** và cần được review như một phần chính sách xóa dữ liệu, không phải một tùy chọn hiệu năng vô hại.
+Therefore, `ON DELETE CASCADE` is a **powerful schema-level rule** and must be reviewed as part of the data deletion policy, not as a harmless performance tweak.
 
-## 14. Quan hệ nhiều-một: vì sao không cascade REMOVE ngược lên parent?
+## 14. Many-to-one relationships: why not cascade REMOVE upward to parent?
 
-Giả sử mỗi `OrderLine` thuộc một `PurchaseOrder`:
+Suppose each `OrderLine` belongs to a `PurchaseOrder`:
 
 ```java
 @ManyToOne
@@ -998,35 +998,35 @@ Giả sử mỗi `OrderLine` thuộc một `PurchaseOrder`:
 private PurchaseOrder order;
 ```
 
-Nếu thêm:
+If you add:
 
 ```java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private PurchaseOrder order;
 ```
 
-thì việc `em.remove(line)` có thể lan `remove` tới `PurchaseOrder`. Order có thể còn nhiều lines khác. Hành động này thường **sai vòng đời nghiệp vụ**, dẫn đến xóa cả đơn từ một thao tác xóa dòng.
+then `em.remove(line)` can propagate `remove` to `PurchaseOrder`. The order may still have many other lines. This action is usually **wrong for the business lifecycle**, causing a single line deletion to delete the whole order.
 
-Đây không phải “đảo chiều” tương đương với `ON DELETE CASCADE`. DB cascade trên FK child → parent nghĩa là **xóa parent thì xóa child**, không phải xóa child thì xóa parent. CascadeType.REMOVE đặt trên `@ManyToOne` lại có thể lan `remove` từ child **sang parent** theo Java association.
+This is not an equivalent "reverse" of `ON DELETE CASCADE`. DB cascade on child → parent FK means **deleting parent deletes child**, not deleting child deletes parent. `CascadeType.REMOVE` placed on `@ManyToOne` instead propagates `remove` from child **to parent** along the Java association.
 
-**Cần phân biệt hai hướng tác động:**
+**Distinguish the two effect directions:**
 
 ```text
-JPA cascade đặt trên thuộc tính của object đang nhận remove:
+JPA cascade placed on property of object receiving remove:
   Order.remove() --cascade REMOVE--> OrderLine.remove()
 
-DB ON DELETE CASCADE đặt trên FK nằm ở bảng child:
+DB ON DELETE CASCADE placed on FK residing on child table:
   DELETE purchase_orders --> DB DELETE order_lines
 
-Sai thông thường:
-  OrderLine.remove() --cascade REMOVE trên ManyToOne--> Order.remove()
+Usually wrong:
+  OrderLine.remove() --cascade REMOVE on ManyToOne--> Order.remove()
 ```
 
-Để mô hình vòng đời đúng, thường khai báo cascade từ **aggregate root** xuống entity phụ thuộc, không từ con lên đối tượng được nhiều con chia sẻ.
+To model lifecycles properly, usually declare cascades from the **aggregate root** down to dependent entities, not from a child up to an object shared by many children.
 
-## 15. `@ManyToMany`: xóa hàng liên kết khác xóa entity đối diện
+## 15. `@ManyToMany`: deleting link rows differs from deleting opposite-side entities
 
-Giả sử `User` và `Group` có quan hệ nhiều-nhiều:
+Suppose `User` and `Group` have a many-to-many relationship:
 
 ```text
 users
@@ -1041,20 +1041,20 @@ user_groups
   PRIMARY KEY(user_id, group_id)
 ```
 
-`Group` có thể được nhiều user chia sẻ. Nếu ta làm:
+`Group` can be shared by many users. If we do:
 
 ```java
 @ManyToMany(cascade = CascadeType.REMOVE)
 private Set<Group> groups;
 ```
 
-thì xóa một user có thể lan thao tác `remove` tới các `Group` được chia sẻ, gây xóa dữ liệu toàn hệ thống hoặc vi phạm foreign key.
+deleting one user can propagate `remove` to shared `Group`s, causing system-wide data deletion or foreign key violations.
 
-**Thường không dùng `CascadeType.REMOVE` hoặc `ALL` trên `@ManyToMany` giữa những entity có vòng đời độc lập.**
+**Generally do not use `CascadeType.REMOVE` or `ALL` on `@ManyToMany` between entities with independent lifecycles.**
 
-### 15.1. Database cascade trên join table
+### 15.1. Database cascade on join tables
 
-Một schema hay gặp:
+A common schema:
 
 ```sql
 CREATE TABLE user_groups (
@@ -1070,23 +1070,23 @@ CREATE TABLE user_groups (
 );
 ```
 
-Khi xóa user, database sẽ xóa **các hàng user_groups** liên quan. **Nó không xóa row `groups`**, vì `groups` không phải bảng con tham chiếu user thông qua foreign key này.
+When deleting a user, the database deletes related **`user_groups` rows**. **It does not delete `groups` rows**, because `groups` is not a child table referencing user through this foreign key.
 
-Khi xóa group, database có thể xóa các hàng join của group mà không xóa users.
+When deleting a group, the database can delete the group's join rows without deleting users.
 
-### 15.2. So sánh xóa member và xóa group
+### 15.2. Comparing removing a member vs. deleting a group
 
 ```java
 user.getGroups().remove(group);
 ```
 
-Nếu thao tác đúng trên owning association, JPA có thể xóa một row `user_groups`. Nhưng nó không đồng nghĩa `em.remove(group)`.
+If operated properly on the owning association, JPA can delete a `user_groups` row. Yet that is not equivalent to `em.remove(group)`.
 
-Nếu nghiệp vụ cần metadata của membership như `joinedAt`, `role`, `status`, hoặc lưu lịch sử, nên dùng một entity `Membership` riêng với các foreign key và lifecycle được thiết kế rõ ràng, thay vì cố cascade REMOVE sang group.
+If business rules need membership metadata such as `joinedAt`, `role`, `status`, or history retention, use a dedicated `Membership` entity with clearly designed foreign keys and lifecycle, rather than attempting to cascade REMOVE to group.
 
-## 16. `@OneToOne` và khóa chính chia sẻ `@MapsId`
+## 16. `@OneToOne` and `@MapsId` shared primary keys
 
-Một quan hệ một-một phụ thuộc hoàn toàn cũng thường đặt ra câu hỏi cascade.
+A fully dependent one-to-one relationship also frequently raises cascade questions.
 
 Schema:
 
@@ -1105,7 +1105,7 @@ CREATE TABLE account_profiles (
 );
 ```
 
-`account_profiles.account_id` vừa là PK của profile vừa là FK tới account.
+`account_profiles.account_id` is both the profile's PK and an FK to account.
 
 Mapping:
 
@@ -1128,86 +1128,86 @@ private Long id;
 private Account account;
 ```
 
-Trong mô hình này:
+In this model:
 
-- `@MapsId` diễn đạt shared primary key, **không phải** cascade xóa.
-- JPA cascade `REMOVE` từ `Account.profile` làm profile đi qua entity lifecycle khi xóa account bằng `em.remove`.
-- `orphanRemoval` cho phép xóa profile khi tách khỏi account mà vẫn giữ account.
-- `ON DELETE CASCADE` giúp database tự xóa profile row khi account row bị xóa qua SQL, kể cả ngoài JPA.
+- `@MapsId` expresses shared primary key, **not** delete cascade.
+- JPA cascade `REMOVE` from `Account.profile` puts profile through entity lifecycle when deleting account via `em.remove`.
+- `orphanRemoval` allows deleting profile when detached from account while keeping account.
+- `ON DELETE CASCADE` lets the database automatically delete the profile row when the account row is deleted via SQL, even outside JPA.
 
-Đây là trường hợp có thể cân nhắc dùng cả JPA lifecycle cascade và DB referential action, nhưng phải xác định rõ callback/cache/performance và mọi đường xóa.
+This is a case where using both JPA lifecycle cascade and DB referential action can be considered, provided callbacks/caching/performance and all deletion paths are clearly defined.
 
-## 17. Hiệu năng: xóa nhiều entity với JPA và xóa theo FK
+## 17. Performance: deleting many entities with JPA vs. deleting via FK
 
-Giả sử một order có **200.000 lines**.
+Suppose an order has **200,000 lines**.
 
 ### 17.1. JPA cascade REMOVE
 
-Khi gọi:
+When calling:
 
 ```java
 em.remove(order);
 ```
 
-provider cần tuân thủ entity lifecycle của các child liên quan. Nó có thể cần truy vấn hoặc quản lý state của nhiều child, thực hiện callback và optimistic locking, rồi tạo nhiều SQL DELETE. JDBC batching có thể giúp giảm round trips, nhưng không biến mọi trường hợp thành một lệnh DELETE duy nhất.
+the provider must honor the entity lifecycle of related children. It may need to query or manage state for many children, run callbacks and optimistic locking, and generate many SQL DELETEs. JDBC batching can reduce round-trips, yet does not turn every case into a single DELETE statement.
 
-Những chi phí có thể phát sinh:
+Potential costs:
 
-- Khởi tạo nhiều entity instances trong persistence context.
-- Truy vấn association để biết những entity cần cascade.
-- Dirty checking/action queue và entity listeners.
-- SQL DELETE từng hàng, có thể được batch.
-- Nhiều hàng/constraint/index bị tác động.
-- Transaction log và database locks.
+- Instantiating many entity instances in the persistence context.
+- Querying associations to discover entities needing cascade.
+- Dirty checking/action queues and entity listeners.
+- Per-row SQL DELETEs, possibly batched.
+- Many rows/constraints/indexes touched.
+- Transaction logs and database locks.
 
-Một tập con có hàng triệu child thường không nên bị xử lý bằng một object graph cực lớn chỉ vì convenience của `CascadeType.ALL`.
+A child set with millions of rows should usually not be handled as one giant object graph merely for the convenience of `CascadeType.ALL`.
 
 ### 17.2. Database ON DELETE CASCADE
 
-Khi parent bị xóa:
+When the parent is deleted:
 
 ```sql
 DELETE FROM purchase_orders WHERE id = 101;
 ```
 
-database tự xử lý các child rows có FK cascade, không cần materialize 200.000 `OrderLine` trong Java. Điều này **có thể giảm đáng kể memory và chi phí round trip của ORM**.
+the database handles child rows with FK cascade directly, without materializing 200,000 `OrderLine` instances in Java. This **can significantly reduce memory and ORM round-trip overhead**.
 
-Tuy nhiên, đừng hiểu DB cascade là “miễn phí”:
+However, do not view DB cascade as "free":
 
-- Database vẫn phải tìm, khóa và xóa các hàng con.
-- Phải cập nhật index và transaction log.
-- Có thể tạo nhiều lock, gây contention hoặc deadlock.
-- Nếu dữ liệu con có nhiều tầng FK/trigger, chi phí xóa lan truyền có thể rất lớn.
-- Một lệnh DELETE parent có thể kéo dài và ảnh hưởng latency của hệ thống.
-- Concurrency, partitioning, timeout và replication lag vẫn cần được xem xét.
+- The database still must locate, lock, and delete child rows.
+- Indexes and transaction logs must be updated.
+- It can acquire many locks, causing contention or deadlocks.
+- If child data has multiple FK/trigger levels, cascading deletion cost can be huge.
+- A single parent DELETE can run long and hurt system latency.
+- Concurrency, partitioning, timeouts, and replication lag still need consideration.
 
-### 17.3. So sánh về chi phí
+### 17.3. Cost comparison
 
-| Hạng mục | JPA cascade REMOVE | DB ON DELETE CASCADE |
+| Aspect | JPA cascade REMOVE | DB ON DELETE CASCADE |
 |---|---|---|
-| Java heap cho child entity | Có thể tăng nếu provider cần quản lý nhiều child | Thường không phải tạo Java child instances |
-| Số round trip ứng dụng–DB | Có thể nhiều; batching giúp giảm | Một SQL parent DELETE từ ứng dụng, DB xử lý cascading nội bộ |
-| Lifecycle callbacks | Có | Không cho child bị DB cascade |
-| JPA version checks trên child | Có thể có | Không tự có |
-| Database log/locks | Vẫn có | Vẫn có |
-| Khả năng xử lý huge graph | Cần đánh giá memory/batching | Thường tốt hơn về ORM overhead, nhưng DB có thể vẫn rất nặng |
-| Khả năng áp dụng khi chạy SQL từ nhiều ứng dụng | Chỉ qua JPA lifecycle | Có |
+| Java heap for child entities | May spike if provider must manage many children | Usually avoids creating Java child instances |
+| Application–DB round trips | Potentially many; batching helps reduce | One parent SQL DELETE from app; DB cascades internally |
+| Lifecycle callbacks | Yes | No for children deleted by DB cascade |
+| Child JPA version checks | Possibly yes | Not automatic |
+| Database logs/locks | Still incurred | Still incurred |
+| Handling huge graphs | Requires evaluating memory/batching | Usually lower ORM overhead, though DB work can still be heavy |
+| Applies when running SQL from multiple apps | Only through JPA lifecycle | Yes |
 
-Nếu yêu cầu chính là **xóa toàn bộ dữ liệu phụ thuộc thuần túy theo FK**, DB cascade có lợi. Nếu mỗi child phải được xử lý bằng **business method, callback, validation hoặc event**, JPA cascade hay một workflow batch chuyên biệt có thể phù hợp hơn.
+If the main requirement is **purely deleting dependent data per FK**, DB cascade has advantages. If each child must go through **business methods, callbacks, validation, or events**, JPA cascade or a dedicated batch workflow may fit better.
 
-## 18. Xóa theo batch khi không muốn một transaction khổng lồ
+## 18. Batch deletion when avoiding a giant transaction
 
-`ON DELETE CASCADE` thường thực hiện xóa toàn bộ referencing rows trong cùng database transaction. Khi parent có vài triệu child, một thao tác DELETE parent duy nhất có thể khóa và ghi log quá nhiều.
+`ON DELETE CASCADE` typically deletes all referencing rows inside the same database transaction. When a parent has several million children, a single parent DELETE can hold too many locks and generate massive logs.
 
-Một workflow có thể:
+An alternative workflow:
 
-1. Đánh dấu parent `DELETING` để chặn thêm child mới.
-2. Chọn một batch child IDs theo index.
-3. Xóa batch trong transaction ngắn.
-4. Lặp lại cho tới khi không còn child.
-5. Xóa parent.
+1. Mark parent `DELETING` to block adding new children.
+2. Select a batch of child IDs using an index.
+3. Delete the batch in a short transaction.
+4. Repeat until no children remain.
+5. Delete the parent.
 
-Ví dụ JPQL chọn IDs:
+Example JPQL selecting IDs:
 
 ```java
 List<Long> ids = em.createQuery(
@@ -1221,7 +1221,7 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ```
 
-Sau đó bulk delete theo IDs:
+Then bulk delete by IDs:
 
 ```java
 int removed = em.createQuery(
@@ -1231,19 +1231,19 @@ int removed = em.createQuery(
     .executeUpdate();
 ```
 
-Mỗi batch nên nằm trong transaction phù hợp; nếu muốn transaction ngắn, **không bao toàn bộ vòng lặp trong một transaction lớn**. Bulk delete bypass entity callbacks/cascade và có thể làm context stale, vì vậy đây là workflow phù hợp khi nghiệp vụ cho phép.
+Each batch should run in an appropriate transaction; if short transactions are wanted, **do not wrap the entire loop in one giant transaction**. Bulk delete bypasses entity callbacks/cascades and can leave the context stale, so this workflow fits when business rules allow.
 
-Trong giai đoạn xóa theo nhiều transaction, parent tạm thời tồn tại với chỉ một phần child: ứng dụng phải chấp nhận và mô hình hóa trạng thái trung gian này. Nếu tính nguyên tử “xóa toàn bộ hoặc không xóa gì” là yêu cầu bắt buộc, cần chiến lược khác và có thể phải chấp nhận transaction lớn.
+During multi-transaction deletion, the parent temporarily exists with only part of its children: the application must accept and model this intermediate state. If "delete all or nothing" atomicity is mandatory, choose another strategy and potentially accept larger transactions.
 
-### Race condition khi có child mới
+### Race condition when new children arrive
 
-Nếu worker khác vẫn có thể chèn `OrderLine` trong lúc cleanup, batch process có thể không bao giờ kết thúc hoặc parent delete cuối gặp FK violation. Cần chặn việc thêm child qua trạng thái nghiệp vụ/locking hoặc thiết kế transaction/constraint phù hợp.
+If another worker can still insert `OrderLine` rows during cleanup, the batch process might never finish or the final parent delete could hit an FK violation. Block child additions via business state/locking or appropriate transaction/constraint design.
 
-`ON DELETE CASCADE` giúp database duy trì integrity khi xóa parent, nhưng không tự thay thế chính sách “có được thêm dòng vào order đang bị xóa không?” của business domain.
+`ON DELETE CASCADE` helps the database maintain integrity when deleting a parent, yet does not replace the business domain's policy on "can lines be added to an order being deleted?".
 
-## 19. DDL migration: thay đổi constraint phải thực hiện ở database
+## 19. DDL migration: changing constraints must happen in the database
 
-Nếu database hiện có:
+If the existing database has:
 
 ```sql
 ALTER TABLE order_lines
@@ -1252,9 +1252,9 @@ FOREIGN KEY (order_id)
 REFERENCES purchase_orders(id);
 ```
 
-thì thêm `cascade = CascadeType.REMOVE` trong Java **không đổi constraint này**. Muốn DB cascade, schema migration thường cần **drop foreign key cũ và tạo lại với `ON DELETE CASCADE`** theo cú pháp database.
+adding `cascade = CascadeType.REMOVE` in Java **does not alter this constraint**. To enable DB cascade, a schema migration usually needs to **drop the old foreign key and recreate it with `ON DELETE CASCADE`** per database syntax.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 ALTER TABLE order_lines
@@ -1267,39 +1267,39 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE;
 ```
 
-Trước khi áp dụng production migration:
+Before applying a production migration:
 
-- Xác nhận chính xác tên constraint hiện tại.
-- Kiểm tra dữ liệu orphan/vi phạm FK.
-- Xác nhận không có workflow nào phụ thuộc việc database **chặn xóa parent** khi còn child.
-- Xem xét locking/migration downtime và ảnh hưởng lên các phiên bản ứng dụng đang chạy.
-- Kiểm tra dữ liệu lịch sử, audit và chính sách retention.
-- Lập kế hoạch rollback schema khi cần, không chỉ rollback transaction thực hiện data delete.
+- Confirm the exact existing constraint name.
+- Check for orphaned/FK-violating data.
+- Verify no workflow depends on the database **blocking parent deletion** when children exist.
+- Evaluate locking/migration downtime and impact on running application versions.
+- Check historical data, auditing, and retention policies.
+- Plan schema rollback if needed, not just data-delete transaction rollback.
 
-Với schema được quản lý bằng Flyway, Liquibase hoặc công cụ migration tương đương, hãy để migration là nguồn sự thật thay vì kỳ vọng chế độ schema auto-update của ORM luôn thay FK action an toàn. Provider schema generation cũng không tự sửa mọi constraint hiện hữu khi annotation thay đổi.
+With schemas managed by Flyway, Liquibase, or an equivalent migration tool, treat migrations as the source of truth instead of expecting the ORM's schema auto-update mode to always alter FK actions safely. Provider schema generation also does not automatically update every existing constraint when annotations change.
 
-## 20. Vì sao `ON DELETE CASCADE` có thể là sai lựa chọn về nghiệp vụ?
+## 20. Why can `ON DELETE CASCADE` be the wrong business choice?
 
-Một số dữ liệu không nên bị xóa dây chuyền dù chúng tham chiếu parent.
+Some data must not be chain-deleted even though it references a parent.
 
-### 20.1. Đơn hàng và hóa đơn đã phát hành
+### 20.1. Orders and issued invoices
 
-`Invoice` có thể liên quan tới `PurchaseOrder` nhưng phải được giữ nhiều năm do yêu cầu kế toán hoặc pháp lý. Nếu FK `invoices.order_id` dùng `ON DELETE CASCADE`, xóa order có thể xóa luôn chứng từ cần lưu trữ.
+An `Invoice` may relate to a `PurchaseOrder` yet have to be retained for years due to accounting or legal rules. If the `invoices.order_id` FK uses `ON DELETE CASCADE`, deleting the order could erase required financial documents.
 
-Lựa chọn hợp lý có thể là:
+Reasonable options may include:
 
-- Không cho xóa order đã phát hành invoice (FK `RESTRICT` hoặc business rule).
-- Dùng soft delete/archival ở tầng nghiệp vụ.
-- Giữ invoice độc lập với snapshot thông tin cần bảo toàn.
-- Xử lý retention theo chính sách được phê duyệt.
+- Disallowing deletion of orders with issued invoices (`RESTRICT` FK or business rule).
+- Using business-layer soft delete/archival.
+- Keeping invoices independent with snapshots of preserved information.
+- Enforcing retention per approved policies.
 
-**Khóa ngoại thể hiện liên kết; không phải mọi liên kết đều có nghĩa “child chết theo parent”.**
+**Foreign keys express links; not every link means "child dies with parent."**
 
-### 20.2. Product và OrderLine lịch sử
+### 20.2. Products and historical OrderLines
 
-Nếu `OrderLine` tham chiếu `Product`, việc xóa một product khỏi catalogue không nhất thiết được phép xóa các dòng lịch sử đơn hàng. Đây thường là relationship **tham chiếu**, không phải ownership lifecycle.
+If `OrderLine` references `Product`, deleting a product from the catalog should not necessarily be allowed to delete historical order lines. This is usually a **reference** relationship, not lifecycle ownership.
 
-Sai nguy hiểm:
+Dangerous error:
 
 ```sql
 FOREIGN KEY (product_id)
@@ -1307,15 +1307,15 @@ REFERENCES products(id)
 ON DELETE CASCADE
 ```
 
-Nếu nghiệp vụ cần giữ lịch sử, có thể dùng `RESTRICT`, soft delete product hoặc snapshot thông tin sản phẩm trong line; không cho phép database cascade xóa lịch sử chỉ vì catalogue item bị xóa.
+If business rules require keeping history, use `RESTRICT`, soft-delete products, or snapshot product details on the line; never allow database cascade to erase history just because a catalog item was deleted.
 
-### 20.3. User và dữ liệu audit
+### 20.3. Users and audit data
 
-Khi user bị xóa theo chính sách tài khoản, audit logs có thể cần được giữ, ẩn danh hóa hoặc tách thông tin nhận diện. `ON DELETE CASCADE` trên mọi bảng tham chiếu user có thể xóa dữ liệu audit trái yêu cầu. Cần thiết kế retention và privacy policy riêng, không chọn DB cascade chỉ để “không phải xử lý FK”.
+When a user is deleted per account policies, audit logs may still need to be kept, anonymized, or stripped of identifying fields. `ON DELETE CASCADE` across every table referencing user can wipe audit data contrary to requirements. Design retention and privacy policies explicitly, instead of picking DB cascade just to "avoid dealing with FKs."
 
-## 21. Soft delete không kích hoạt `ON DELETE CASCADE`
+## 21. Soft delete does not trigger `ON DELETE CASCADE`
 
-Một số hệ thống không xóa physical row mà đánh dấu:
+Some systems mark rows instead of physically deleting them:
 
 ```sql
 UPDATE purchase_orders
@@ -1323,34 +1323,34 @@ SET deleted_at = CURRENT_TIMESTAMP
 WHERE id = 101;
 ```
 
-Hoặc:
+Or:
 
 ```java
 order.markDeleted();
 ```
 
-Đó là **UPDATE**, không phải SQL DELETE. Foreign key `ON DELETE CASCADE` **không tự kích hoạt** để xóa `order_lines` chỉ vì `deleted_at` được gán.
+That is an **UPDATE**, not a SQL DELETE. A foreign key with `ON DELETE CASCADE` **does not trigger** to delete `order_lines` merely because `deleted_at` was set.
 
-Tương tự, nếu dùng một cơ chế soft delete provider-specific khiến `em.remove(order)` được chuyển thành SQL UPDATE thay vì DELETE, cần xem lại semantics thực tế của cascade, filtering, entity listeners và DB FK action. Không thể tự suy luận rằng những child rows được DB cascade xóa khi parent chỉ bị đánh dấu deleted.
+Similarly, if using a provider-specific soft-delete mechanism that turns `em.remove(order)` into a SQL UPDATE instead of DELETE, inspect the actual semantics of cascade, filtering, entity listeners, and DB FK actions. You cannot assume child rows are deleted by DB cascade when the parent is only marked deleted.
 
-Đối với soft delete aggregate, có thể cần:
+For soft-deleting aggregates, you may need to:
 
-- Lưu trạng thái deleted riêng cho parent và/hoặc child.
-- Cấu hình filter để truy vấn không hiển thị dữ liệu đã ẩn.
-- Có workflow cleanup physical rows sau thời hạn lưu trữ.
-- Bảo vệ những query SQL bên ngoài ORM khỏi vô tình lấy dữ liệu đã soft-delete.
+- Store deleted status separately on parent and/or children.
+- Configure filters so queries hide soft-deleted data.
+- Have a cleanup workflow for physical rows after retention expires.
+- Guard SQL queries outside the ORM from accidentally reading soft-deleted data.
 
-## 22. Khi nào có thể kết hợp cascade JPA với DB cascade?
+## 22. When can JPA cascade be combined with DB cascade?
 
-Việc sử dụng cả hai **không tự động sai**. Vấn đề là phải biết mỗi cơ chế phục vụ nhu cầu gì.
+Using both **is not automatically wrong**. The key is knowing which need each mechanism serves.
 
-Một thiết kế có thể yêu cầu:
+A design may require:
 
-1. Khi xóa aggregate qua service JPA, entity lifecycle của child cần được xử lý.
-2. Khi chạy SQL maintenance ngoài JPA, database phải bảo vệ foreign-key integrity.
-3. Dữ liệu child không có vòng đời độc lập và được phép xóa cùng parent.
+1. When deleting an aggregate via JPA services, child entity lifecycles must run.
+2. When running SQL maintenance outside JPA, the database must enforce foreign-key integrity.
+3. Child data has no independent lifecycle and may be deleted with the parent.
 
-Khi đó:
+Then:
 
 ```java
 @OneToMany(
@@ -1361,7 +1361,7 @@ Khi đó:
 private List<OrderLine> lines;
 ```
 
-và:
+and:
 
 ```sql
 FOREIGN KEY (order_id)
@@ -1369,22 +1369,22 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-có thể cùng tồn tại.
+can coexist.
 
-Nhưng cần đánh giá:
+However, evaluate:
 
-- Provider có còn thực hiện per-child DELETE/SELECT không?
-- Các callback có chạy trên đường `em.remove` nhưng không chạy trên đường native/bulk không?
-- Cache eviction có được xử lý đối với native SQL không?
-- Domain event/audit có thống nhất giữa các đường xóa không?
-- Có thể xảy ra constraint conflict do các bảng cháu hoặc thứ tự SQL không?
-- Tất cả child có đúng là dữ liệu được phép xóa khi parent mất hay không?
+- Will the provider still run per-child DELETEs/SELECTs?
+- Will callbacks run on the `em.remove` path yet not on native/bulk paths?
+- Is cache eviction handled for native SQL?
+- Are domain events/audits consistent across deletion paths?
+- Can constraint conflicts arise from grandchild tables or SQL ordering?
+- Are all children truly data allowed to vanish when the parent is gone?
 
-**Không sử dụng đồng thời để “chắc ăn” khi chưa hiểu semantic differences.** Đó là hai cơ chế khác nhau, chứ không phải hai công tắc tương đương.
+**Do not enable both "just to be safe" without understanding semantic differences.** They are two distinct mechanisms, not two equivalent switches.
 
-## 23. Khóa ngoại nhiều tầng và dây chuyền xóa
+## 23. Multi-level foreign keys and deletion chains
 
-Giả sử:
+Suppose:
 
 ```text
 PurchaseOrder
@@ -1394,7 +1394,7 @@ PurchaseOrder
            +-- LineAdjustment
 ```
 
-Ở JPA:
+In JPA:
 
 ```java
 // PurchaseOrder
@@ -1406,9 +1406,9 @@ private List<OrderLine> lines;
 private List<LineAdjustment> adjustments;
 ```
 
-`em.remove(order)` có thể lan remove từ order tới lines, rồi tới adjustments theo **hai quan hệ cascade được khai báo**.
+`em.remove(order)` can propagate remove from order to lines, and then to adjustments across the **two declared cascade relationships**.
 
-Ở database:
+In the database:
 
 ```sql
 FOREIGN KEY (order_id)
@@ -1420,23 +1420,23 @@ REFERENCES order_lines(id)
 ON DELETE CASCADE
 ```
 
-Xóa parent row có thể kéo theo xóa lines và adjustments theo **hai tầng FK cascade**.
+Deleting a parent row can trigger deleting lines and adjustments across **two FK cascade levels**.
 
-Nhưng chỉ một tầng FK có ON DELETE CASCADE chưa bảo đảm toàn bộ cây bị xóa nếu những hàng ở tầng sâu vẫn tham chiếu child và ngăn xóa. Cần xem **toàn bộ dependency graph** và policies từng bảng.
+Yet having ON DELETE CASCADE on just one FK level does not ensure the whole tree is deleted if rows deeper down still reference a child and block deletion. Examine the **entire dependency graph** and per-table policies.
 
-### 23.1. Dữ liệu vòng tham chiếu
+### 23.1. Cyclic references
 
-Nếu hai bảng tham chiếu chéo nhau hoặc có quan hệ self-reference phức tạp, cascade deletion có thể gặp giới hạn của database, constraint cycles hoặc cách thực thi đặc thù. Không nên dùng annotation/DDL tràn lan mà chưa xem quy tắc quan hệ và tình huống xóa.
+If two tables cross-reference each other or have complex self-referencing relationships, cascade deletion can run into database limits, constraint cycles, or specialized execution behavior. Avoid sprinkling annotations/DDL everywhere without reviewing relationship rules and deletion cases.
 
-### 23.2. Không tự áp dụng cascade vượt qua database boundary
+### 23.2. Cascade does not automatically cross database boundaries
 
-`ON DELETE CASCADE` chỉ tác động tới những hàng liên quan trong database theo FK constraints. Nó không xóa file trên object storage, bản ghi trong một database khác, document search index hay dữ liệu ở microservice khác. Nếu nghiệp vụ cần cleanup nhiều hệ thống, phải có workflow/event/outbox/saga phù hợp.
+`ON DELETE CASCADE` only affects related rows inside the database per FK constraints. It does not delete files in object storage, records in another database, search index documents, or data in another microservice. If business logic requires multi-system cleanup, use appropriate workflows/events/outbox/sagas.
 
-## 24. Transaction, locking và tính nguyên tử
+## 24. Transactions, locking, and atomicity
 
 ### 24.1. JPA cascade REMOVE
 
-Một transaction có thể:
+A transaction can do:
 
 ```java
 em.getTransaction().begin();
@@ -1445,11 +1445,11 @@ em.remove(order);
 em.getTransaction().commit();
 ```
 
-Provider lên lịch/phát các SQL thích hợp, rồi transaction manager commit. Nếu lỗi hoặc rollback, những DELETE đã gửi trong transaction cũng bị rollback theo semantics của database.
+The provider schedules/emits appropriate SQL, then the transaction manager commits. On error or rollback, DELETEs already sent in the transaction also roll back per database semantics.
 
 ### 24.2. Database cascade
 
-Một transaction có thể:
+A transaction can do:
 
 ```sql
 BEGIN;
@@ -1457,21 +1457,21 @@ DELETE FROM purchase_orders WHERE id = 101;
 ROLLBACK;
 ```
 
-Database xóa child rows theo FK action trong cùng transaction; rollback hủy tác động. **Không có nghĩa transaction tự commit chỉ vì FK action hoàn tất.**
+The database deletes child rows per FK action in the same transaction; rollback cancels the effect. **The transaction does not auto-commit merely because the FK action completed.**
 
-### 24.3. Vấn đề đồng thời
+### 24.3. Concurrency issues
 
-Nếu một transaction đang xóa order và transaction khác cố chèn order line tham chiếu order đó, database phải giải quyết bằng khóa/kiểm tra foreign key và isolation theo engine. Tác vụ chèn có thể bị chặn, thất bại hoặc chịu hành vi khác tùy lịch transaction.
+If one transaction is deleting an order while another tries inserting an order line referencing that order, the database must resolve it via locks/FK checks and isolation per engine rules. The insert may block, fail, or behave differently depending on transaction scheduling.
 
-Vì vậy DB cascade bảo vệ referential integrity, nhưng không tự bảo vệ toàn bộ **business invariant** như “order đã shipped không được xóa”. Business rule vẫn cần được áp dụng ở service/database.
+Thus DB cascade protects referential integrity, yet does not automatically protect all **business invariants** like "shipped orders cannot be deleted." Business rules still must be enforced in services/database logic.
 
-### 24.4. Khi nào kiểm tra thành công?
+### 24.4. When is success verified?
 
-Một số constraint có thể được kiểm tra tại statement execution hoặc commit (nếu hệ quản trị hỗ trợ deferred constraints). `em.flush()` thành công không nhất thiết bảo đảm `commit()` chắc chắn thành công. Không phát tác dụng phụ bên ngoài hệ thống trước khi xác nhận transaction hoặc dùng transactional outbox.
+Some constraints may be checked at statement execution or at commit (if the DBMS supports deferred constraints). `em.flush()` succeeding does not necessarily guarantee `commit()` will succeed. Do not trigger external side effects before transaction confirmation or without using a transactional outbox.
 
-## 25. Đếm số dòng bị xóa: đừng suy đoán từ `executeUpdate()`
+## 25. Counting deleted rows: do not guess from `executeUpdate()`
 
-Ví dụ:
+Example:
 
 ```java
 int count = em.createQuery(
@@ -1480,32 +1480,32 @@ int count = em.createQuery(
  .executeUpdate();
 ```
 
-Giả sử câu query xóa 20 parent và database cascade làm mất thêm 5.000 child rows. Giá trị `count` của JPQL bulk DML phản ánh số entity/row đối tượng của bulk operation theo API, **không phải một bản tổng kê mọi bảng đã bị FK cascade xóa**.
+Suppose the query deletes 20 parents and database cascade removes 5,000 child rows as well. The `count` value from JPQL bulk DML reflects the bulk operation's target entities/rows per API, **not a total sum across every table deleted by FK cascade**.
 
-Nếu cần audit/report số child bị xóa:
+If auditing/reporting deleted child counts is needed:
 
-- Truy vấn/count theo tiêu chí trước khi thực thi trong transaction với concurrency policy phù hợp.
-- Dùng database auditing/trigger/CDC hoặc tạo record cleanup theo từng batch.
-- Tránh dựa vào `executeUpdate()` như số lượng chính xác của toàn bộ delete graph.
+- Query/count matching criteria beforehand inside a transaction with an appropriate concurrency policy.
+- Use database auditing/triggers/CDC or create batch cleanup records.
+- Avoid relying on `executeUpdate()` as the exact count for the entire delete graph.
 
-Tương tự, số JDBC statements ứng dụng gửi có thể chỉ là một nhưng số hàng database xóa thực tế rất lớn.
+Likewise, the application may send just one JDBC statement while the actual database row count deleted is huge.
 
-## 26. Chẩn đoán hành vi bằng SQL logging và schema
+## 26. Diagnosing behavior with SQL logging and schema inspection
 
-Khi không rõ cơ chế nào đang xóa child, hãy tách nguồn:
+When unsure which mechanism is deleting children, separate the sources:
 
-1. **Đọc mapping JPA:** association nào có `cascade=REMOVE` hoặc `ALL`? Có `orphanRemoval=true` không?
-2. **Đọc schema:** foreign key nào thực sự có `ON DELETE CASCADE`? Cột child là gì?
-3. **Xác định API xóa:** `em.remove`, `orphanRemoval`, JPQL bulk, native SQL hay tool bên ngoài?
-4. **Quan sát SQL từ ứng dụng:** provider phát DELETE child hay chỉ DELETE parent?
-5. **Kiểm tra database:** child rows có bị xóa không, và FK/trigger action nào chịu trách nhiệm?
-6. **Kiểm tra callbacks/cache:** child `@PreRemove` có được kỳ vọng không; state đang managed đã được đồng bộ chưa?
+1. **Read JPA mappings:** which associations have `cascade=REMOVE` or `ALL`? Is `orphanRemoval=true` set?
+2. **Read schema:** which foreign keys actually have `ON DELETE CASCADE`? What is the child column?
+3. **Identify deletion API:** `em.remove`, `orphanRemoval`, JPQL bulk, native SQL, or external tool?
+4. **Observe SQL from application:** does the provider emit child DELETEs or only parent DELETE?
+5. **Inspect database:** were child rows deleted, and which FK/trigger action was responsible?
+6. **Check callbacks/caches:** was child `@PreRemove` expected; is managed state synchronized?
 
-Lưu ý: khi DB cascade, SQL logging ở tầng JPA/JDBC **có thể chỉ ghi nhận DELETE parent**; các DELETE child do database thực thi nội bộ không nhất thiết xuất hiện thành các statement riêng do ứng dụng gửi. Muốn quan sát chi tiết, dùng công cụ database logging/monitoring thích hợp.
+Note: with DB cascade, JPA/JDBC SQL logging **may only show the parent DELETE**; child DELETEs executed internally by the database do not necessarily appear as separate statements sent by the application. To observe details, use appropriate database logging/monitoring tools.
 
-### Hai thí nghiệm giúp phân biệt
+### Two experiments to tell them apart
 
-**Thí nghiệm A — Gọi `em.remove(parent)`**
+**Experiment A — Call `em.remove(parent)`**
 
 ```java
 em.getTransaction().begin();
@@ -1514,9 +1514,9 @@ em.remove(order);
 em.getTransaction().commit();
 ```
 
-Quan sát child callbacks và SQL provider phát. Khi có JPA cascade REMOVE, provider xử lý vòng đời child.
+Observe child callbacks and provider-emitted SQL. With JPA cascade REMOVE, the provider handles child lifecycles.
 
-**Thí nghiệm B — Gọi native parent DELETE**
+**Experiment B — Call native parent DELETE**
 
 ```java
 em.getTransaction().begin();
@@ -1528,39 +1528,39 @@ em.clear();
 em.getTransaction().commit();
 ```
 
-Nếu child rows được xóa, đó là do DB constraint/trigger hoặc cơ chế SQL liên quan, **không phải JPA cascade REMOVE qua object graph**.
+If child rows are deleted, it is due to a DB constraint/trigger or related SQL mechanism, **not JPA cascade REMOVE across the object graph**.
 
-Hai thí nghiệm cần chạy trên dữ liệu kiểm thử riêng và có transaction/rollback phù hợp. Không thử tùy tiện trên dữ liệu thật vì `ON DELETE CASCADE` có thể xóa dây chuyền nhiều bảng.
+Run both experiments on dedicated test data with proper transactions/rollbacks. Never test carelessly on real data because `ON DELETE CASCADE` can chain-delete across multiple tables.
 
-## 27. Những lỗi phổ biến và hướng xử lý
+## 27. Common bugs and remedies
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Remedy |
 |---|---|---|
-| Xóa parent bằng native SQL bị FK violation | DB không có ON DELETE CASCADE và child vẫn tồn tại | Dọn child theo workflow hoặc thiết kế FK action phù hợp |
-| `em.remove(parent)` xóa child, nhưng bulk delete thất bại | Chỉ có JPA cascade REMOVE | Đừng đồng nhất remove entity với bulk DML |
-| Xóa parent bằng SQL thành công nhưng `@PreRemove` child không chạy | DB cascade không gọi JPA callback | Thiết kế audit/service/trigger khác |
-| Xóa một child làm mất luôn parent | Đặt `CascadeType.REMOVE` trên `@ManyToOne` child → parent | Bỏ cascade ngược nguy hiểm; xét vòng đời thật |
-| Xóa user làm mất group dùng chung | `CascadeType.REMOVE` trên `@ManyToMany` | Gỡ join row, không remove Group |
-| Gỡ line khỏi collection mà row không bị xóa | Không có orphanRemoval/remove đúng hoặc chỉ sửa inverse side | Đồng bộ relationship, quyết định orphanRemoval rõ |
-| Gỡ line khỏi collection bị `NOT NULL` violation | Provider cố đặt FK null khi child vẫn tồn tại | Dùng orphanRemoval/remove hoặc đổi business model/schema |
-| Child managed vẫn đọc được sau DB cascade | Persistence context stale | Clear/đọc lại trong context mới; không dùng object cũ |
-| Cache trả child đã bị xóa | Cache không được invalidation từ native/DB action | Xem provider cache eviction/invalidation |
-| Xóa parent rất chậm dù có ON DELETE CASCADE | Nhiều child, index/locks/log/trigger | Đo DB workload, batch cleanup/partition nếu phù hợp |
-| Cascade JPA tạo rất nhiều SQL DELETE | Provider xử lý lifecycle từng entity | Batching hoặc DB cascade/workflow nếu callbacks không cần |
-| `CascadeType.ALL` không tạo DB FK cascade | ALL chỉ là JPA lifecycle cascade | Schema migration thêm ON DELETE CASCADE khi cần |
-| `@OnDelete` chạy ở Hibernate nhưng không chạy ở provider khác | Annotation riêng Hibernate | Dùng migration DDL cho giải pháp portable schema |
-| Soft delete parent nhưng child không biến mất | DB ON DELETE chỉ hoạt động khi SQL DELETE | Thiết kế soft-delete propagation riêng |
-| Lệnh DELETE xóa nhiều dữ liệu ngoài dự đoán | Chuỗi FK ON DELETE CASCADE nhiều tầng | Xem dependency graph và chính sách retention |
-| Audit chỉ đếm parent, thiếu child | Dựa vào affected row count của bulk DELETE | Ghi audit đúng tầng và phép đo |
+| Deleting parent via native SQL hits FK violation | DB lacks ON DELETE CASCADE and children remain | Clean up children via workflow or design appropriate FK actions |
+| `em.remove(parent)` deletes children, yet bulk delete fails | Only JPA cascade REMOVE exists | Do not equate entity remove with bulk DML |
+| Deleting parent via SQL succeeds, yet child `@PreRemove` does not run | DB cascade does not invoke JPA callbacks | Design alternative audit/service/trigger mechanisms |
+| Deleting one child removes parent too | `CascadeType.REMOVE` placed on `@ManyToOne` child → parent | Remove dangerous upward cascade; evaluate real lifecycle |
+| Deleting user deletes shared group | `CascadeType.REMOVE` on `@ManyToMany` | Remove join row, not Group |
+| Removing line from collection leaves row intact | Missing orphanRemoval/proper remove, or only mutated inverse side | Sync relationship, decide orphanRemoval explicitly |
+| Removing line from collection hits `NOT NULL` violation | Provider tries setting FK null while child remains | Use orphanRemoval/remove or change business model/schema |
+| Managed child still readable after DB cascade | Stale persistence context | Clear/re-read in fresh context; stop using stale objects |
+| Cache returns already deleted child | Cache not invalidated by native/DB action | Check provider cache eviction/invalidation |
+| Deleting parent is very slow despite ON DELETE CASCADE | Many children, indexes/locks/logs/triggers | Measure DB workload; use batch cleanup/partitioning if suitable |
+| JPA cascade emits many SQL DELETEs | Provider runs per-entity lifecycle | Use batching or DB cascade/workflow if callbacks are unnecessary |
+| `CascadeType.ALL` does not create DB FK cascade | ALL is only JPA lifecycle cascade | Schema migration adding ON DELETE CASCADE when needed |
+| `@OnDelete` works in Hibernate but not another provider | Hibernate-specific annotation | Use migration DDL for portable schema solutions |
+| Soft-deleting parent leaves children untouched | DB ON DELETE only triggers on SQL DELETE | Design separate soft-delete propagation |
+| DELETE statement wipes more data than expected | Multi-level `ON DELETE CASCADE` FK chain | Review dependency graph and retention policies |
+| Audit only counts parent, misses children | Relied on bulk DELETE affected row count | Record audits at the right layer and measurement point |
 
-### 27.1. Sai: hiểu `CascadeType.ALL` bằng `ON DELETE CASCADE`
+### 27.1. Wrong: equating `CascadeType.ALL` with `ON DELETE CASCADE`
 
 ```java
 @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
 private List<OrderLine> lines;
 ```
 
-Mapping này **không bảo đảm** DDL tạo:
+This mapping **does not guarantee** DDL generates:
 
 ```sql
 FOREIGN KEY (order_id)
@@ -1568,71 +1568,71 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-Kiểm tra schema và migration riêng.
+Verify schema and migrations separately.
 
-### 27.2. Sai: nghĩ database cascade sẽ xóa một orphan
+### 27.2. Wrong: thinking database cascade deletes an orphan
 
 ```java
 order.removeLine(line);
 ```
 
-Parent vẫn còn; FK action không được kích hoạt bởi việc xóa khỏi Java collection. Muốn xóa orphan theo JPA, dùng `orphanRemoval=true` đúng trường hợp hoặc remove child trực tiếp.
+The parent still exists; FK actions are not triggered by removing from a Java collection. To delete orphans in JPA, use `orphanRemoval=true` where appropriate or remove the child directly.
 
-### 27.3. Sai: nhận SQL bulk là JPA lifecycle
+### 27.3. Wrong: mistaking bulk SQL for JPA lifecycle
 
 ```java
 em.createQuery("delete from PurchaseOrder").executeUpdate();
 ```
 
-Đây là bulk DML. Nó không tự gọi `@PreRemove` từng child hoặc JPA `CascadeType.REMOVE` dù mapping entity có các annotation đó. Nếu database không có ON DELETE CASCADE, câu lệnh còn có thể vi phạm FK.
+This is bulk DML. It does not invoke per-child `@PreRemove` or JPA `CascadeType.REMOVE` even if entity mappings have those annotations. If the database lacks ON DELETE CASCADE, the statement can also hit an FK violation.
 
-### 27.4. Sai: bật ON DELETE CASCADE cho mọi foreign key
+### 27.4. Wrong: enabling ON DELETE CASCADE on every foreign key
 
-Nếu child là `Invoice`, `AuditLog` hoặc `OrderLine` tham chiếu `Product`, việc xóa parent có thể phải **bị chặn** hoặc giữ dữ liệu lịch sử. DB cascade là **quyết định nghiệp vụ về dữ liệu được phép mất**, không phải lựa chọn mặc định.
+If the child is `Invoice`, `AuditLog`, or an `OrderLine` referencing `Product`, deleting the parent may need to be **blocked** or preserve history. DB cascade is a **business decision about which data may be lost**, not a default setting.
 
-### 27.5. Sai: tiếp tục dùng child managed sau native DELETE parent
+### 27.5. Wrong: continuing to use managed child after native parent DELETE
 
 ```java
 OrderLine line = em.find(OrderLine.class, lineId);
 em.createNativeQuery("DELETE FROM purchase_orders WHERE id = :id")
   .setParameter("id", orderId).executeUpdate();
 
-line.changeQuantity(10); // Row có thể đã biến mất khỏi DB.
+line.changeQuantity(10); // Row may have already vanished from DB.
 ```
 
-Sau DB cascade, các managed child có thể không phản ánh database. Tách context hoặc clear/đọc lại phù hợp trước khi tiếp tục.
+After DB cascade, managed children may no longer reflect the database. Separate contexts or clear/re-read appropriately before continuing.
 
-## 28. Ma trận quyết định thiết kế
+## 28. Design decision matrix
 
-| Bối cảnh | Cơ chế nên cân nhắc | Lý do |
+| Context | Mechanism to consider | Reason |
 |---|---|---|
-| Aggregate nhỏ, cần callback/invariant khi xóa từng child | JPA `CascadeType.REMOVE` | Đi qua entity lifecycle |
-| Child bị xóa khi gỡ khỏi parent còn tồn tại | `orphanRemoval=true` | Trigger theo quan hệ orphan, không phải xóa parent |
-| Dữ liệu phụ thuộc thuần, phải dọn khi parent bị xóa từ mọi ứng dụng | Database `ON DELETE CASCADE` | DB bảo vệ referential integrity |
-| Parent có hàng triệu child, không cần callback từng child | DB cascade hoặc cleanup bulk/batch | Tránh materialize graph lớn trong Java |
-| Child dùng chung bởi nhiều parent (ví dụ `Group`) | Không cascade REMOVE sang entity dùng chung | Không xóa nhầm dữ liệu chia sẻ |
-| Cần giữ lịch sử khi parent “bị xóa” | FK RESTRICT, soft delete, archive | Không xóa dây chuyền dữ liệu cần lưu |
-| Bulk JPQL/native DELETE parent vẫn phải xóa child | DB cascade hoặc xóa child SQL trước | JPA cascade không chạy theo bulk DML |
-| Cần audit đầy đủ mọi con đường xóa | Service/outbox hoặc database audit phù hợp | JPA callback không chạy trên DB cascade |
-| Muốn tránh context stale sau DB-side delete | Context sạch/clear/refresh có chủ đích | DB không tự cập nhật Java instances |
-| Phụ thuộc provider duy nhất Hibernate và dùng schema generation | Có thể xem xét `@OnDelete` | Provider-specific; kiểm tra DDL/cache/lifecycle |
+| Small aggregate needing callbacks/invariants per deleted child | JPA `CascadeType.REMOVE` | Goes through entity lifecycle |
+| Child deleted when removed from living parent | `orphanRemoval=true` | Triggered by orphan relationship, not parent removal |
+| Purely dependent data that must be cleaned when parent is deleted from any app | Database `ON DELETE CASCADE` | DB enforces referential integrity |
+| Parent with millions of children, no per-child callbacks needed | DB cascade or bulk/batch cleanup | Avoids materializing huge graphs in Java |
+| Child shared across multiple parents (e.g., `Group`) | No cascade REMOVE to shared entity | Avoids deleting shared data by mistake |
+| Need to preserve history when parent is "deleted" | FK RESTRICT, soft delete, archival | Avoids chain-deleting data that must be retained |
+| Bulk JPQL/native DELETE on parent still needs to delete children | DB cascade or delete child SQL first | JPA cascade does not run on bulk DML |
+| Need full auditing across every deletion path | Service/outbox or appropriate DB audit | JPA callbacks do not run on DB cascade |
+| Want to avoid stale context after DB-side delete | Clean context / deliberate clear / refresh | DB does not automatically update Java instances |
+| Committed to Hibernate-only provider and schema generation | May evaluate `@OnDelete` | Provider-specific; check DDL/cache/lifecycle |
 
-**Quy tắc chọn theo vòng đời:**
+**Lifecycle selection rules:**
 
-1. Entity con có sống độc lập được không?
-2. Nếu parent bị xóa, có **được phép** xóa dữ liệu con không?
-3. Khi một con bị tách riêng, cần xóa row hay chỉ thay association?
-4. Có callback/domain event/audit bắt buộc trên từng child không?
-5. Có đường xóa ngoài `EntityManager.remove` không?
-6. Số lượng con có thể lớn đến mức nào?
-7. Cache và concurrency có cần xử lý đặc biệt không?
-8. Có bảng khác tham chiếu child mà không được cascade xóa không?
+1. Can the child entity live independently?
+2. If the parent is deleted, is deleting child data **allowed**?
+3. When a single child is detached, should the row be deleted or only the association updated?
+4. Are callbacks/domain events/auditing mandatory per child?
+5. Are there deletion paths outside `EntityManager.remove`?
+6. How large can the child count grow?
+7. Do caches and concurrency require special handling?
+8. Do other tables reference the child without wanting cascade deletion?
 
-Trả lời được các câu hỏi này rồi mới quyết định cascade ở tầng nào.
+Answer these questions before deciding which layer handles cascading.
 
-## 29. Bài tập thực hành
+## 29. Practice exercises
 
-### Bài A — Order và OrderLine
+### Exercise A — Order and OrderLine
 
 Schema:
 
@@ -1641,163 +1641,163 @@ orders(id PK)
 order_lines(id PK, order_id FK -> orders.id)
 ```
 
-Yêu cầu:
+Requirements:
 
-- Xóa order qua service JPA phải xóa lines.
-- Xóa một line khỏi order còn sống phải xóa đúng line đó.
-- Có endpoint quản trị bulk delete orders đã hủy.
+- Deleting an order via a JPA service must delete its lines.
+- Removing one line from a living order must delete that specific line.
+- There is an admin endpoint to bulk-delete cancelled orders.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Cần `CascadeType.REMOVE` hay `orphanRemoval` cho hai thao tác đầu?
-2. Bulk delete có kích hoạt JPA cascade không?
-3. Nếu muốn bulk delete thành công trong DB khi còn lines, cần DB FK action hoặc cleanup như thế nào?
-4. Nếu line có `@PreRemove` để audit, bulk delete qua DB cascade có bảo đảm callback không?
+1. Is `CascadeType.REMOVE` or `orphanRemoval` needed for the first two operations?
+2. Does bulk delete trigger JPA cascade?
+3. If bulk delete must succeed in the DB while lines exist, what DB FK action or cleanup is needed?
+4. If line has `@PreRemove` for auditing, does bulk delete via DB cascade guarantee the callback runs?
 
-**Hướng giải thích:** `CascadeType.REMOVE` giải quyết đường xóa qua entity parent, `orphanRemoval=true` giải quyết việc tách một con. Bulk JPQL không gọi lifecycle cascade; nếu dựa vào DB cascade, audit Java của line không chạy.
+**Explanation guide:** `CascadeType.REMOVE` handles the parent-entity deletion path; `orphanRemoval=true` handles detaching a single child. Bulk JPQL does not invoke lifecycle cascades; if relying on DB cascade, Java auditing on lines will not run.
 
-### Bài B — User và Group
+### Exercise B — User and Group
 
-Một user thuộc nhiều group, group thuộc nhiều user. Có bảng `user_groups` làm join table.
+A user belongs to many groups, and a group has many users. There is a `user_groups` join table.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có nên dùng `CascadeType.REMOVE` trên `User.groups` không?
-2. Đặt `ON DELETE CASCADE` ở foreign key nào để xóa join rows khi user hoặc group bị xóa?
-3. Những constraint đó có làm database xóa luôn entity `Group` khi xóa một `User` không?
+1. Should `CascadeType.REMOVE` be used on `User.groups`?
+2. On which foreign keys should `ON DELETE CASCADE` be placed to delete join rows when a user or group is deleted?
+3. Do those constraints cause the database to delete the `Group` entity itself when a `User` is deleted?
 
-**Hướng giải thích:** Không nên cascade remove sang Group dùng chung. DB cascade trên FK của join table chỉ dọn liên kết, không xóa bản ghi ở bảng đối diện.
+**Explanation guide:** Never cascade remove to shared Groups. DB cascade on join-table FKs only cleans up links, without deleting records in the opposite entity table.
 
-### Bài C — Account và AccountProfile shared PK
+### Exercise C — Account and AccountProfile shared PK
 
-`AccountProfile.account_id` vừa là PK vừa là FK đến `Account.id`.
+`AccountProfile.account_id` is both the PK and an FK to `Account.id`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. `@MapsId` có tự tạo `ON DELETE CASCADE` không?
-2. Nếu muốn gỡ profile khỏi account nhưng giữ account, cơ chế nào thích hợp?
-3. Nếu xóa account bằng SQL trực tiếp, cơ chế nào bảo đảm profile row bị xóa?
+1. Does `@MapsId` automatically create `ON DELETE CASCADE`?
+2. To remove a profile from an account while keeping the account, which mechanism fits?
+3. If deleting the account via direct SQL, which mechanism ensures the profile row is deleted?
 
-**Hướng giải thích:** `@MapsId` chỉ biểu diễn shared identity. `orphanRemoval` giải quyết gỡ profile trong JPA, còn DB cascade giải quyết xóa account bằng SQL.
+**Explanation guide:** `@MapsId` only expresses shared identity. `orphanRemoval` handles removing the profile in JPA, while DB cascade handles deleting the account via SQL.
 
-### Bài D — So sánh callback và DB deletion
+### Exercise D — Comparing callbacks and DB deletion
 
-Cho `OrderLine` có `@PreRemove`; tạo hai order cùng số dòng:
+Give `OrderLine` a `@PreRemove`; create two orders with equal line counts:
 
-1. Order A xóa bằng `em.remove(orderA)` khi mapping có `cascade=REMOVE`.
-2. Order B xóa bằng native SQL với FK `ON DELETE CASCADE`.
+1. Order A deleted via `em.remove(orderA)` when mapping has `cascade=REMOVE`.
+2. Order B deleted via native SQL with FK `ON DELETE CASCADE`.
 
-**Yêu cầu:** quan sát SQL, số callback, dữ liệu sau commit và state của các child đã nạp vào persistence context.
+**Task:** observe SQL, callback counts, post-commit data, and state of children already loaded in the persistence context.
 
-**Hướng giải thích:** JPA callback thuộc lifecycle remove; DB cascade không gọi callback Java. Nếu child managed trước khi chạy SQL trực tiếp, phải giải quyết stale state.
+**Explanation guide:** JPA callbacks belong to entity lifecycle removal; DB cascade does not call Java callbacks. If children were managed before running direct SQL, stale state must be handled.
 
-### Bài E — Lượng dữ liệu cực lớn
+### Exercise E — Very large data volumes
 
-Một `Customer` có 3 triệu `ActivityLog`, log không có callback JPA cần chạy nhưng bắt buộc lưu trong 90 ngày.
+A `Customer` has 3 million `ActivityLog` rows; logs require no JPA callbacks yet must be retained for 90 days.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có nên cascade REMOVE từng log khi customer bị xóa hay không?
-2. Có thể dùng DB cascade không nếu chính sách retention yêu cầu giữ log đủ 90 ngày?
-3. Nếu cleanup theo batch, cần chặn worker tạo log mới hoặc điều phối trạng thái ra sao?
+1. Should removing a customer cascade REMOVE every log?
+2. Can DB cascade be used if retention policy requires keeping logs for 90 days?
+3. If cleaning up in batches, how should workers creating new logs be blocked or states coordinated?
 
-**Hướng giải thích:** Phải ưu tiên retention/invariant trước hiệu năng. Có thể cần archive/anonymize, đánh dấu trạng thái, cleanup theo batch sau thời hạn. Không tự xóa dây chuyền mọi log chỉ vì có foreign key.
+**Explanation guide:** Prioritize retention/invariants over performance. Archiving/anonymizing, status flags, and post-retention batch cleanup may be needed. Never auto-chain-delete all logs merely because a foreign key exists.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-**1. `CascadeType.REMOVE` có tạo `ON DELETE CASCADE` ở database không?**
+**1. Does `CascadeType.REMOVE` create `ON DELETE CASCADE` in the database?**
 
-Không. Nó là metadata JPA cho việc lan truyền thao tác `remove` theo association. DB action được khai báo riêng trong foreign-key constraint.
+No. It is JPA metadata for propagating `remove` operations across an association. DB actions are declared separately in foreign-key constraints.
 
-**2. `ON DELETE CASCADE` có gọi `@PreRemove` của child entity không?**
+**2. Does `ON DELETE CASCADE` invoke child entity `@PreRemove`?**
 
-Không. Database không thực thi JPA lifecycle callbacks.
+No. The database does not execute JPA lifecycle callbacks.
 
-**3. JPQL bulk `DELETE` có tự áp dụng `CascadeType.REMOVE` không?**
+**3. Does JPQL bulk `DELETE` automatically apply `CascadeType.REMOVE`?**
 
-Không. Bulk DML bypass entity lifecycle cascade theo cách thông thường.
+No. Bulk DML bypasses standard entity lifecycle cascades.
 
-**4. Nếu bulk DELETE parent thành công và child biến mất, đó chắc chắn là JPA cascade không?**
+**4. If a bulk DELETE on parent succeeds and children disappear, is that definitely JPA cascade?**
 
-Không. Có thể do foreign key `ON DELETE CASCADE` hoặc database trigger/SQL khác. Phải xem schema và SQL thực thi.
+No. It may be due to a foreign key `ON DELETE CASCADE` or another database trigger/SQL. Check the schema and executed SQL.
 
-**5. Xóa một child có làm `ON DELETE CASCADE` xóa parent không?**
+**5. Does deleting one child cause `ON DELETE CASCADE` to delete the parent?**
 
-Không. FK action này xử lý khi referenced parent row bị xóa, không phải khi referencing child row bị xóa.
+No. This FK action triggers when the referenced parent row is deleted, not when a referencing child row is deleted.
 
-**6. `CascadeType.REMOVE` trên `@ManyToOne` child → parent có nguy hiểm không?**
+**6. Is `CascadeType.REMOVE` on child → parent `@ManyToOne` dangerous?**
 
-Có. Xóa một child có thể lan remove sang parent đang được các child khác dùng.
+Yes. Deleting one child can propagate remove to a parent used by other children.
 
-**7. `orphanRemoval=true` khác `CascadeType.REMOVE` ở đâu?**
+**7. How does `orphanRemoval=true` differ from `CascadeType.REMOVE`?**
 
-Orphan removal được kích hoạt khi child bị tách khỏi association có ownership lifecycle phù hợp; cascade REMOVE lan khi entity parent được remove.
+Orphan removal triggers when a child is detached from an association with appropriate lifecycle ownership; cascade REMOVE propagates when the parent entity is removed.
 
-**8. `ON DELETE CASCADE` có xóa orphan khi chỉ gỡ một phần tử khỏi collection không?**
+**8. Does `ON DELETE CASCADE` delete an orphan when simply removing an element from a collection?**
 
-Không, vì parent row vẫn còn; nếu cần xóa orphan trong JPA, dùng orphan removal hoặc remove child riêng.
+No, because the parent row remains; to delete orphans in JPA, use orphan removal or remove the child explicitly.
 
-**9. Nếu `User` và `Group` liên kết nhiều-nhiều, DB cascade trên join table sẽ xóa gì?**
+**9. If `User` and `Group` have a many-to-many link, what does DB cascade on the join table delete?**
 
-Nó xóa các hàng trong join table tham chiếu row bị xóa; không tự xóa entity ở bảng đối diện.
+It deletes rows in the join table referencing the deleted row; it does not automatically delete entities in the opposite table.
 
-**10. `@OnDelete` có portable giữa mọi JPA provider không?**
+**10. Is `@OnDelete` portable across all JPA providers?**
 
-Không. `org.hibernate.annotations.OnDelete` là annotation riêng của Hibernate.
+No. `org.hibernate.annotations.OnDelete` is a Hibernate-specific annotation.
 
-**11. Tại sao JPA cascade REMOVE có thể chậm với hàng trăm nghìn child?**
+**11. Why can JPA cascade REMOVE be slow with hundreds of thousands of children?**
 
-Provider có thể phải quản lý lifecycle của nhiều entity, callback, version checks và nhiều SQL DELETE, tạo chi phí memory/round trips.
+The provider may have to manage lifecycles of many entities, callbacks, version checks, and multiple SQL DELETEs, incurring memory/round-trip overhead.
 
-**12. DB cascade có phải luôn nhanh và không có chi phí không?**
+**12. Is DB cascade always fast and zero-cost?**
 
-Không. Database vẫn thực thi delete cho từng hàng liên quan, cập nhật index/log, giữ locks và xử lý các constraint/trigger.
+No. The database still deletes every related row, updates indexes/logs, holds locks, and enforces constraints/triggers.
 
-**13. Vì sao persistence context có thể stale sau database-side cascade?**
+**13. Why can the persistence context become stale after database-side cascade?**
 
-Vì database xóa row ngoài entity lifecycle của provider; Java instance đã managed có thể vẫn giữ giá trị cũ.
+Because the database deletes rows outside the provider's entity lifecycle; managed Java instances may still retain stale values.
 
-**14. `em.clear()` sau native SQL có tự xóa second-level cache không?**
+**14. Does `em.clear()` after native SQL automatically clear the second-level cache?**
 
-Không. `clear()` detach first-level managed entities, không phải cơ chế invalidation mọi cache toàn hệ thống.
+No. `clear()` detaches first-level managed entities; it is not a system-wide cache invalidation mechanism.
 
-**15. `@Version` của child có tự được kiểm tra khi DB cascade xóa child không?**
+**15. Is child `@Version` automatically checked when DB cascade deletes children?**
 
-Không theo JPA optimistic locking. DB có concurrency/locking riêng.
+Not under JPA optimistic locking. The DB has its own concurrency/locking.
 
-**16. Khi xóa parent bằng `em.remove` và FK cũng ON DELETE CASCADE, JPA có tự bỏ xóa child không?**
+**16. When deleting parent via `em.remove` and the FK also has ON DELETE CASCADE, does JPA automatically skip deleting children?**
 
-Không được giả định. SQL và tối ưu phối hợp phụ thuộc mapping/provider.
+Do not assume so. SQL and coordinated optimizations depend on mapping/provider.
 
-**17. Có thể rollback các child rows bị database cascade xóa không?**
+**17. Can child rows deleted by database cascade be rolled back?**
 
-Có, nếu transaction xóa parent rollback theo semantics của database.
+Yes, if the transaction deleting the parent rolls back per database semantics.
 
-**18. Soft delete parent bằng `UPDATE deleted_at` có kích hoạt DB ON DELETE CASCADE không?**
+**18. Does soft-deleting parent via `UPDATE deleted_at` trigger DB ON DELETE CASCADE?**
 
-Không. FK action ON DELETE CASCADE được kích hoạt bởi SQL DELETE hàng được tham chiếu, không phải UPDATE cột đánh dấu xóa.
+No. The ON DELETE CASCADE FK action is triggered by SQL DELETE of the referenced row, not by updating a deletion-marker column.
 
-**19. `@ForeignKey` trong JPA có giống `ON DELETE CASCADE` không?**
+**19. Is JPA's `@ForeignKey` the same as `ON DELETE CASCADE`?**
 
-Không. `@ForeignKey` mô tả metadata/constraint của schema generation, không phải cấu hình portable của hành động ON DELETE CASCADE.
+No. `@ForeignKey` describes schema-generation metadata/constraints, not portable configuration of an ON DELETE CASCADE action.
 
-**20. Nếu dữ liệu con có giá trị lịch sử/pháp lý, nên ưu tiên điều gì trước khi bật cascade?**
+**20. If child data has historical/legal value, what should be prioritized before enabling cascade?**
 
-Chính sách retention, vòng đời và tính toàn vẹn nghiệp vụ. Không được xóa dữ liệu lịch sử chỉ để tránh FK violation.
+Retention policies, lifecycles, and business integrity. Never delete historical data just to avoid FK violations.
 
-## 31. Tổng kết
+## 31. Summary
 
-Trong mô hình quan hệ của JPA, các thao tác xóa có thể xuất phát từ **lifecycle entity** hoặc **foreign-key action của database**. Cùng một kết quả lưu trữ có thể che giấu những khác biệt quan trọng về callback, optimistic locking, cache, concurrency và khả năng xử lý qua nhiều ứng dụng.
+In JPA's relational model, deletions can originate from **entity lifecycles** or **database foreign-key actions**. Identical storage outcomes can hide critical differences in callbacks, optimistic locking, caching, concurrency, and multi-application handling.
 
-Những nguyên tắc cốt lõi:
+Core principles:
 
-1. **`CascadeType.REMOVE` là JPA entity lifecycle cascade.** Nó lan thao tác `remove` qua association được cấu hình; không phải SQL foreign-key action.
-2. **`ON DELETE CASCADE` là quy tắc của database.** Khi referenced parent row bị xóa, database tự xóa referencing child rows, bất kể SQL có đi qua JPA hay không.
-3. **`orphanRemoval=true` giải quyết thao tác gỡ child khỏi quan hệ mà parent vẫn tồn tại.** Nó khác với cả việc remove parent và DB cascade.
-4. **JPQL bulk DELETE và native SQL không đi qua JPA REMOVE cascade.** Muốn xóa child theo FK ở những đường này, cần DB cascade hoặc xử lý SQL/cleanup riêng.
-5. **JPA callbacks và `@Version` trên child không tự chạy khi database cascade xóa row.** Nếu audit và concurrency của từng child là yêu cầu bắt buộc, cần chọn workflow khác hoặc bổ sung cơ chế tương ứng.
-6. **Database cascade có thể để lại managed objects/cache stale.** Hãy quản lý persistence context, transaction và cache invalidation có chủ đích.
-7. **Không cascade REMOVE vào entity dùng chung** như `Group` hoặc một `Product` được các đơn hàng lịch sử tham chiếu.
-8. **Hiệu năng không thay thế quyết định vòng đời.** DB cascade thường giảm ORM overhead đối với tập child lớn, nhưng database vẫn phải xóa dữ liệu thật và chịu locking/logging.
+1. **`CascadeType.REMOVE` is a JPA entity lifecycle cascade.** It propagates `remove` across configured associations; it is not a SQL foreign-key action.
+2. **`ON DELETE CASCADE` is a database rule.** When a referenced parent row is deleted, the database deletes referencing child rows automatically, regardless of whether SQL came through JPA.
+3. **`orphanRemoval=true` handles removing a child from a relationship while the parent stays alive.** It differs from both parent removal and DB cascade.
+4. **JPQL bulk DELETE and native SQL bypass JPA REMOVE cascade.** To delete children via FK on these paths, DB cascade or explicit SQL/cleanup handling is required.
+5. **JPA callbacks and `@Version` on children do not auto-run when database cascade deletes rows.** If per-child auditing and concurrency are mandatory, pick another workflow or add corresponding mechanisms.
+6. **Database cascade can leave stale managed objects/caches.** Manage persistence contexts, transactions, and cache invalidation deliberately.
+7. **Never cascade REMOVE into shared entities** such as `Group` or a `Product` referenced by historical orders.
+8. **Performance does not override lifecycle decisions.** DB cascade often reduces ORM overhead for large child sets, yet the database still must delete real data and pay locking/logging costs.
 
-**Câu hỏi quyết định không phải “cách nào xóa được nhiều dòng hơn?”, mà là “ai chịu trách nhiệm xóa, vào lúc nào, và ứng dụng cần bảo đảm điều gì sau khi xóa?”.** Khi trả lời rõ những câu hỏi đó, bạn có thể chọn cascade JPA, orphan removal, database `ON DELETE CASCADE` hoặc một workflow batch phù hợp mà không đánh đổi tính đúng đắn của dữ liệu.
+**The deciding question is not "which way deletes more rows?", but "who is responsible for deleting, when, and what must the application guarantee afterward?"** Answering those questions clearly lets you choose JPA cascade, orphan removal, database `ON DELETE CASCADE`, or a batch workflow without trading away data correctness.

@@ -1,63 +1,63 @@
-# RUN để tạo nội dung image và CMD để khai báo lệnh mặc định
+# RUN to Create Image Content and CMD to Declare the Default Command
 
-## 1. Hai chỉ thị giống một dòng lệnh nhưng thực thi ở hai thời điểm
+## 1. Two instructions that look like commands but execute at two different times
 
-Trong Dockerfile, `RUN` và `CMD` đều có thể chứa tên chương trình hoặc câu lệnh shell. Tuy nhiên, chúng phục vụ **hai giai đoạn khác nhau** trong vòng đời ứng dụng Docker:
+In a Dockerfile, both `RUN` and `CMD` can contain a program name or shell command. However, they serve **two different stages** in the Docker application lifecycle:
 
-- **`RUN` thực hiện công việc trong quá trình build image.** Nó thường dùng để cài thư viện, biên dịch mã, tạo thư mục hoặc chuẩn bị các tệp cần có trong filesystem của image. Khi bước build hoàn thành, builder lưu những thay đổi filesystem cần thiết vào image.
-- **`CMD` khai báo lệnh hoặc đối số mặc định khi tạo và chạy container từ image.** Nó là cấu hình của image; chương trình được chỉ định chưa chạy khi chỉ thực hiện `docker build`. Docker dùng cấu hình này khi `docker run` khởi động container, trừ khi người dùng thay lệnh hoặc các thiết lập tương ứng.
+- **`RUN` performs work during the image build.** It is typically used to install libraries, compile code, create directories, or prepare files required in the image filesystem. When the build step finishes, the builder persists the resulting filesystem changes into the image.
+- **`CMD` declares the default command or arguments when creating and running a container from the image.** It is image configuration; the specified program does not execute during `docker build`. Docker uses this configuration when `docker run` starts a container, unless overridden by the user or corresponding settings.
 
-Ví dụ ngắn:
+Short example:
 
 ```dockerfile
 FROM alpine:3.20
 WORKDIR /app
 
-# Chạy lúc docker build: tạo file nằm trong image.
-RUN printf 'Noi dung duoc tao khi build\n' > /app/message.txt
+# Runs at docker build: creates a file inside the image.
+RUN printf 'Content created at build time\n' > /app/message.txt
 
-# Khai báo mặc định: chỉ chạy khi container được khởi động.
+# Default declaration: runs only when a container starts.
 CMD ["cat", "/app/message.txt"]
 ```
 
-Sau khi build, image có file `/app/message.txt` nhưng **chưa có container đang chạy lệnh `cat`**. Khi chạy image, Docker tạo container và chạy `cat /app/message.txt`. Lệnh in nội dung rồi kết thúc; container cũng dừng vì tiến trình chính đã thoát.
+After building, the image contains `/app/message.txt`, but **no container is running `cat` yet**. When running the image, Docker creates a container and runs `cat /app/message.txt`. The command prints the contents and exits; the container stops too because its main process exited.
 
 ```mermaid
 flowchart TD
     A["Dockerfile: FROM, WORKDIR, RUN, CMD"] --> B["docker build"]
-    B --> C["RUN thực thi trong môi trường build"]
+    B --> C["RUN executes in build environment"]
     C --> D["Image: filesystem layers + Config.Cmd"]
     D --> E["docker run IMAGE"]
-    E --> F["Docker Engine tạo container"]
-    F --> G["Chạy lệnh mặc định từ CMD, nếu không bị ghi đè"]
-    G --> H["Tiến trình thực thi và kết thúc/duy trì dịch vụ"]
+    E --> F["Docker Engine creates container"]
+    F --> G["Runs default command from CMD, unless overridden"]
+    G --> H["Process runs and exits / serves workload"]
 ```
 
-Mối liên hệ với kiến trúc Docker: Dockerfile mô tả cách **đóng gói ứng dụng**, image là artifact dùng để phân phối, còn container cung cấp môi trường chạy ứng dụng cùng tài nguyên, mạng và dữ liệu runtime. Phân biệt đúng `RUN`/`CMD` giúp xây image có thể tái lập, tối ưu layer và tránh nhầm lẫn khi khắc phục sự cố triển khai.
+Connection to Docker architecture: the Dockerfile describes how to **package the application**, the image is the distributable artifact, and the container provides the runtime environment with resources, networking, and runtime data. Distinguishing `RUN`/`CMD` accurately helps produce reproducible images, optimize layers, and avoid confusion when troubleshooting deployments.
 
-## 2. Bảng so sánh `RUN` và `CMD`
+## 2. Comparison table of `RUN` and `CMD`
 
-| Tiêu chí | `RUN` | `CMD` |
+| Criterion | `RUN` | `CMD` |
 |---|---|---|
-| Giai đoạn có hiệu lực | Khi **build image** | Khi **run container** |
-| Mục đích | Tạo hoặc biến đổi nội dung image | Khai báo lệnh/đối số mặc định để khởi động |
-| Thời điểm thực thi chương trình | Builder thực thi bước RUN nếu không sử dụng cache tương ứng | Runtime thực thi lệnh cuối được xác định từ CMD/ENTRYPOINT hoặc override |
-| Thay đổi filesystem | Có thể tạo filesystem diff, được lưu trong image | Bản thân CMD **không thực thi lệnh** hay tạo filesystem diff trong build |
-| Thông tin lưu vào image | Kết quả filesystem và bản ghi lịch sử build | Metadata cấu hình `Config.Cmd` (và bản ghi history liên quan) |
-| Số lần sử dụng | Có thể có nhiều RUN; mỗi bước góp phần xây filesystem | Có thể khai báo nhiều CMD nhưng chỉ **CMD cuối cùng** có hiệu lực trong Dockerfile |
-| Có thể ghi đè lúc chạy? | Kết quả đã nằm trong image, không bị thay bằng tham số sau IMAGE | Có thể thay CMD bằng `docker run IMAGE COMMAND [ARG...]` |
-| Đầu ra tiêu chuẩn | Thường xuất hiện trong **build log** | Đầu ra của tiến trình lúc chạy đi vào terminal/logging subsystem tùy cấu hình |
-| Cache | Có thể được BuildKit tái sử dụng, nên không nhất thiết chạy lại ở mọi build | Là cấu hình, không phải một bước chạy ứng dụng để cache |
-| Thường dùng cho | Cài dependency, build binary, chuẩn bị assets, tạo user/thư mục | Chạy web server, worker, chương trình CLI hoặc truyền tham số mặc định |
+| Active phase | During **image build** | During **container run** |
+| Purpose | Create or transform image contents | Declare default startup command/arguments |
+| Program execution time | Builder executes RUN step unless matching cache is reused | Runtime executes final command resolved from CMD/ENTRYPOINT or override |
+| Filesystem changes | Can produce filesystem diffs saved in image | CMD itself **neither runs commands** nor creates filesystem diffs at build time |
+| Information stored in image | Filesystem results and build history record | Configuration metadata `Config.Cmd` (and related history record) |
+| Number of occurrences | Multiple RUNs allowed; each step contributes to building the filesystem | Multiple CMDs allowed, but only the **last CMD** takes effect in a Dockerfile |
+| Overridable at run time? | Results are already baked into the image, unaffected by args after IMAGE | CMD can be replaced with `docker run IMAGE COMMAND [ARG...]` |
+| Standard output | Usually appears in **build logs** | Runtime process output goes to terminal/logging subsystem per configuration |
+| Caching | Can be reused by BuildKit, so it does not necessarily re-run on every build | Configuration metadata, not a runnable build step to cache |
+| Typical uses | Install dependencies, compile binaries, prepare assets, create users/dirs | Run web servers, workers, CLI tools, or supply default args |
 
-Hai điều dễ nhầm:
+Two common points of confusion:
 
-1. `RUN` có thể chạy lệnh có thời gian lâu, nhưng **tiến trình đó không tiếp tục tồn tại như một service** sau khi builder kết thúc bước. Muốn ứng dụng phục vụ request, cần chương trình chính được khởi động lúc runtime.
-2. `CMD` trông giống lệnh trong Dockerfile, nhưng là **dữ liệu cấu hình** cho lệnh khởi chạy; `docker build` không chạy chương trình bên trong CMD để kiểm tra ứng dụng có hoạt động.
+1. `RUN` can execute a long-running command, yet **that process does not stay alive as a service** once the builder finishes the step. To serve requests, the main program must be started at runtime.
+2. `CMD` looks like a command in the Dockerfile, but is **configuration data** for the startup command; `docker build` does not run the program inside CMD to verify the app works.
 
-## 3. `RUN` làm thay đổi image như thế nào?
+## 3. How does `RUN` modify an image?
 
-Hãy xem:
+Look at:
 
 ```dockerfile
 FROM alpine:3.20
@@ -67,22 +67,22 @@ RUN printf 'hello\n' > /app/data/greeting.txt
 RUN chmod 644 /app/data/greeting.txt
 ```
 
-Trong quá trình build, builder thực hiện các bước RUN trong một môi trường build có filesystem từ các bước trước. Thay đổi còn lại sau một bước được ghi nhận trong đầu ra image. Kết quả ở ví dụ là image có thư mục `/app/data` và file `greeting.txt` với quyền phù hợp.
+During the build, the builder runs RUN steps in a build environment whose filesystem reflects prior steps. Remaining changes after a step are recorded in the image output. In this example, the image has `/app/data` and `greeting.txt` with appropriate permissions.
 
-Một số đặc điểm cần nhớ:
+Key characteristics to remember:
 
-- `RUN` có thể tạo tệp, đổi quyền, cài package và chạy compiler. **Kết quả filesystem được giữ lại**, còn tiến trình tạo ra kết quả không duy trì sau build.
-- Lệnh `RUN` không được chạy trong container production mỗi lần start. Nếu cần một thao tác phải thực hiện ở mỗi lần khởi động, nó thuộc cơ chế runtime của ứng dụng/entrypoint, không phải bước RUN đã build.
-- Lệnh `RUN` có thể được phục vụ từ cache. Khi kết quả được tái sử dụng, builder không nhất thiết thực thi lại lệnh ngay trong lần build hiện tại.
-- Các mount đặc biệt của BuildKit, chẳng hạn cache mount và secret mount, có vòng đời riêng. Không phải mọi dữ liệu tạm hiện diện trong quá trình RUN đều được đưa vào filesystem layer kết quả.
+- `RUN` can create files, change permissions, install packages, and run compilers. **Filesystem results are retained**, whereas the process producing them does not persist after the build.
+- `RUN` commands do not re-execute in production containers on every start. If an action must happen on every startup, it belongs in the application/entrypoint runtime logic, not a build-time RUN step.
+- `RUN` steps can be served from cache. On a cache hit, the builder does not re-execute the command during the current build.
+- Special BuildKit mounts, such as cache mounts and secret mounts, have separate lifecycles. Not all temporary data present during RUN is written into the resulting filesystem layer.
 
-### 3.1. RUN tạo lớp filesystem, CMD thường là metadata
+### 3.1. RUN creates filesystem changes; CMD is primarily metadata
 
-Docker image hiện đại lưu filesystem dưới dạng các lớp thay đổi và lưu metadata cấu hình như `Cmd`, `Env`, `WorkingDir`, `User`. `RUN` có thể tạo một lớp filesystem có dữ liệu. `CMD` thường chỉ thay metadata nên bản ghi tương ứng trong `docker history` có kích thước bằng 0.
+Modern Docker images store the filesystem as change layers alongside configuration metadata like `Cmd`, `Env`, `WorkingDir`, and `User`. `RUN` can produce a filesystem layer containing data. `CMD` normally modifies only metadata, so its entry in `docker history` shows size 0.
 
-Không nên khẳng định “mỗi chỉ thị Dockerfile luôn tạo một lớp filesystem riêng”: các chỉ thị metadata như `CMD` không tạo filesystem diff, và hành vi xuất layer còn phụ thuộc builder/frontend. Những lệnh `RUN` không để lại thay đổi filesystem cũng có thể tạo kết quả diff rỗng.
+Never assert "every Dockerfile instruction always creates a separate filesystem layer": metadata instructions like `CMD` create no filesystem diff, and layer emission also depends on the builder/frontend. `RUN` commands that leave no net filesystem change may also produce an empty diff.
 
-### 3.2. Xóa file ở RUN sau không thu hồi dữ liệu của RUN trước
+### 3.2. Deleting a file in a later RUN does not reclaim data from an earlier RUN
 
 ```dockerfile
 FROM alpine:3.20
@@ -91,9 +91,9 @@ RUN rm /tmp/build-data.bin
 CMD ["echo", "ready"]
 ```
 
-Ở filesystem hợp nhất của image, file đã bị xóa. Tuy nhiên, dữ liệu 5 MiB đã được ghi vào filesystem layer ở RUN trước có thể vẫn thuộc image. Layer xóa phía sau thường chỉ che file đó. Điều này có thể làm image lớn bất thường, đồng thời cực kỳ nguy hiểm nếu tệp bị xóa chứa bí mật.
+In the final merged image filesystem, the file appears deleted. However, the 5 MiB written to the filesystem layer in the earlier RUN may still belong to the image. The later delete layer only hides the file. This bloats image size and is especially dangerous if the deleted file contained secrets.
 
-Nên xử lý file tạm trong **cùng bước tạo nó** nếu không cần giữ lại:
+Handle temporary files in the **same step that creates them** when they should not be retained:
 
 ```dockerfile
 FROM alpine:3.20
@@ -102,59 +102,59 @@ RUN dd if=/dev/urandom of=/tmp/build-data.bin bs=1M count=5 \
 CMD ["echo", "ready"]
 ```
 
-Kết quả cuối bước RUN không còn file tạm để ghi vào lớp. Trong dự án thực tế, còn cần cân đối chiến lược cache và multi-stage build, thay vì gộp mọi lệnh vào một RUN không kiểm soát.
+At the end of the RUN step, no temporary file remains to commit to the layer. In real projects, balance caching strategy and multi-stage builds rather than blindly cramming everything into one giant RUN.
 
-## 4. `CMD` không tạo file trong image lúc build
+## 4. `CMD` does not create files in the image at build time
 
-Với Dockerfile:
+Given this Dockerfile:
 
 ```dockerfile
 FROM alpine:3.20
 CMD ["sh", "-c", "printf 'runtime\n' > /tmp/result.txt"]
 ```
 
-Thực hiện `docker build` **không tạo** `/tmp/result.txt` trong image. Lệnh shell chỉ được thực thi khi một container được chạy từ image và không bị thay CMD. File `/tmp/result.txt` khi đó nằm trong lớp ghi của container, trừ khi `/tmp` được mount bằng cơ chế khác.
+Running `docker build` **does not create** `/tmp/result.txt` in the image. The shell command runs only when a container starts from the image without overriding CMD. `/tmp/result.txt` then lives inside that container's writable layer, unless `/tmp` is mounted differently.
 
-Một cách kiểm chứng là tạo một container từ image, để CMD tạo file rồi kết thúc, sau đó dùng một container **mới** để kiểm tra:
+One way to verify is to run a container, let CMD create the file and exit, then inspect from a **fresh** container:
 
 ```bash
 docker build -t demo/runtime-file:1 .
 docker run --rm demo/runtime-file:1
 docker run --rm demo/runtime-file:1 sh -c \
-  'test ! -f /tmp/result.txt && echo "Container moi khong co file cu"'
+  'test ! -f /tmp/result.txt && echo "New container does not have old file"'
 ```
 
-Ở lần chạy thứ hai, phần `sh -c ...` sau tên image **thay CMD mặc định**. Do đó, file `result.txt` từ container đầu tiên không xuất hiện trong container mới. Ví dụ giả định `/tmp` không được mount vào volume chia sẻ và image nền không có sẵn file cùng tên.
+In the second run, `sh -c ...` after the image name **replaces the default CMD**. Thus, `result.txt` from the first container does not appear in the new container. This example assumes `/tmp` is not mounted to a shared volume and the base image has no pre-existing file of the same name.
 
-Sự khác biệt này giải thích vì sao:
+This difference explains why:
 
-- Dữ liệu trong `RUN` có thể được nhiều container tạo từ cùng image đọc được.
-- Dữ liệu do CMD/ứng dụng ghi vào writable layer của **mỗi container** không tự đi vào image và thường mất khi container bị xóa.
-- Muốn lưu dữ liệu runtime lâu dài cần volume, bind mount hoặc dịch vụ lưu trữ phù hợp.
-- `docker restart` không chạy lại `RUN`. Nó khởi động lại tiến trình chính của **chính container đó** với cấu hình được lưu khi tạo container.
+- Data created in `RUN` can be read by multiple containers created from the same image.
+- Data written by CMD/the app into **each container's** writable layer does not enter the image and is normally lost when the container is removed.
+- Persistent runtime data requires volumes, bind mounts, or external storage services.
+- `docker restart` does not re-run `RUN`. It restarts the main process of **that same container** using the configuration saved at container creation.
 
-## 5. Dạng shell và dạng exec của `RUN`/`CMD`
+## 5. Shell form and exec form of `RUN`/`CMD`
 
-Hai chỉ thị đều có thể dùng **shell form** hoặc **exec form**, nhưng ý nghĩa thời điểm vẫn khác nhau.
+Both instructions support **shell form** and **exec form**, yet their timing semantics still differ.
 
 ### 5.1. Shell form
 
 ```dockerfile
 FROM alpine:3.20
 
-# RUN: builder thực thi qua shell mặc định.
+# RUN: builder executes via default shell.
 RUN echo "created during build" > /app.txt
 
-# CMD: shell được dùng khi container chạy.
+# CMD: shell is invoked when container runs.
 CMD echo "container started" && cat /app.txt
 ```
 
-Trên Linux, shell form thường được thực thi qua `/bin/sh -c`. Vì vậy các toán tử `&&`, `|`, `>` và biểu thức `$VARIABLE` có thể được shell xử lý trong bối cảnh tương ứng:
+On Linux, shell form normally executes via `/bin/sh -c`. Operators like `&&`, `|`, `>`, and `$VARIABLE` are processed by the shell in the corresponding context:
 
-- Với `RUN`, đó là **môi trường build**, bao gồm `ARG`, `ENV` và filesystem có sẵn tại bước build.
-- Với `CMD`, đó là **môi trường runtime của container**, có các biến môi trường, mount và cấu hình được truyền khi chạy.
+- For `RUN`, that is the **build environment**, including `ARG`, `ENV`, and the filesystem at that build step.
+- For `CMD`, that is the **container runtime environment**, including runtime environment variables, mounts, and startup configuration.
 
-Shell form của CMD có thể tạo thêm shell đứng giữa Docker và tiến trình ứng dụng. Nếu shell giữ PID 1 mà không chuyển tiếp tín hiệu phù hợp, dịch vụ có thể không nhận `SIGTERM` như mong muốn.
+Shell form for CMD can introduce an intermediate shell between Docker and the application process. If that shell stays PID 1 without forwarding signals properly, the service may fail to receive `SIGTERM` as expected.
 
 ### 5.2. Exec form
 
@@ -164,84 +164,84 @@ RUN ["sh", "-c", "echo created-at-build > /message.txt"]
 CMD ["cat", "/message.txt"]
 ```
 
-Exec form là **mảng JSON với dấu nháy kép**. Phần tử đầu xác định executable; các phần tử sau là đối số. Docker không tự gọi shell, nên khi cần `>` trong ví dụ RUN, ta phải chỉ định `sh -c` rõ ràng.
+Exec form is a **JSON array with double quotes**. The first element identifies the executable; subsequent elements are arguments. Docker does not invoke a shell automatically, so needing `>` in the RUN example requires specifying `sh -c` explicitly.
 
-Ví dụ không thực hiện shell expansion:
+Example without shell expansion:
 
 ```dockerfile
 ENV MESSAGE=hello
 CMD ["echo", "$MESSAGE"]
 ```
 
-Chương trình `echo` nhận chuỗi nguyên văn `$MESSAGE`. Nếu ứng dụng cần dữ liệu từ biến môi trường, nên cho ứng dụng trực tiếp đọc biến; nếu cần shell, gọi shell tường minh và kiểm soát quoting/tín hiệu.
+`echo` receives the literal string `$MESSAGE`. If an application needs values from environment variables, have the application read them directly; if a shell is needed, invoke the shell explicitly and manage quoting and signals carefully.
 
-### 5.3. So sánh hai dạng với cùng mục đích
+### 5.3. Comparing both forms for the same goal
 
-| Mục tiêu | Shell form | Exec form |
+| Goal | Shell form | Exec form |
 |---|---|---|
-| Tạo file lúc build | `RUN echo hi > /a.txt` | `RUN ["sh", "-c", "echo hi > /a.txt"]` |
-| Chạy một chương trình lúc runtime | `CMD python app.py` | `CMD ["python", "app.py"]` |
-| Chạy nhiều lệnh lúc runtime | `CMD echo start && ./app` | `CMD ["/bin/sh", "-c", "echo start && exec ./app"]` |
-| Đọc biến thông qua shell | `CMD echo "$MODE"` | `CMD ["/bin/sh", "-c", "echo \"$MODE\""]` |
+| Create a file at build time | `RUN echo hi > /a.txt` | `RUN ["sh", "-c", "echo hi > /a.txt"]` |
+| Run a program at runtime | `CMD python app.py` | `CMD ["python", "app.py"]` |
+| Chain commands at runtime | `CMD echo start && ./app` | `CMD ["/bin/sh", "-c", "echo start && exec ./app"]` |
+| Read variable via shell | `CMD echo "$MODE"` | `CMD ["/bin/sh", "-c", "echo \"$MODE\""]` |
 
-Đối với dịch vụ cần chạy lâu dài, **exec-form CMD** thường rõ ràng hơn vì chương trình có thể trực tiếp nhận tín hiệu từ Docker khi không có init trung gian. Điều này không thay thế việc ứng dụng phải xử lý shutdown đúng cách.
+For long-running services, **exec-form CMD** is usually cleaner because the program can receive signals directly from Docker without an intermediate init/shell wrapper. This still does not replace implementing proper shutdown handling inside the application.
 
-## 6. Thực hành tự chứa: RUN chuẩn bị nội dung, CMD chạy HTTP server
+## 6. Self-contained lab: RUN prepares content, CMD runs HTTP server
 
-Trong ví dụ này, ta build **một Docker image có nội dung HTML được tạo ở build time**. Khi chạy container, CMD khởi động HTTP server để phục vụ nội dung đó.
+In this example, we build **a Docker image whose HTML content is generated at build time**. When running a container, CMD starts an HTTP server to serve that content.
 
-Tạo thư mục `run-cmd-demo` với đúng một file:
+Create a `run-cmd-demo` directory containing a single file:
 
 ```text
 run-cmd-demo/
 └── Dockerfile
 ```
 
-Nội dung Dockerfile:
+Dockerfile contents:
 
 ```dockerfile
 FROM python:3.13-slim
 
 WORKDIR /app
 
-# Build time: tạo nội dung mà server sẽ phục vụ.
+# Build time: create content that the server will serve.
 RUN mkdir -p /app/public \
-    && printf 'Xin chao tu RUN trong image\n' > /app/public/index.html
+    && printf 'Hello from RUN inside image\n' > /app/public/index.html
 
-# Runtime: dùng user không phải root.
+# Runtime: use a non-root user.
 USER 10001:10001
 
-# Metadata thông báo cổng ứng dụng dự kiến lắng nghe.
+# Metadata declaring the port the app expects to listen on.
 EXPOSE 8080
 
-# Chỉ là cấu hình lệnh mặc định, chưa chạy lúc build.
+# Only default command configuration; does not run at build time.
 CMD ["python", "-m", "http.server", "8080", "--bind", "0.0.0.0", "--directory", "/app/public"]
 ```
 
-Phân tích từng phần:
+Breakdown:
 
-1. `FROM` chọn image nền đã có Python. Tag `3.13-slim` chỉ phục vụ ví dụ; trong CI/CD yêu cầu tái lập nên pin phiên bản/digest có kiểm soát.
-2. `WORKDIR /app` thiết lập thư mục làm việc và có thể tạo thư mục đó nếu chưa tồn tại.
-3. `RUN` tạo `/app/public/index.html`. Đây là sản phẩm build sẽ có sẵn trong image dù container chưa chạy.
-4. `USER 10001:10001` cấu hình mặc định chạy ứng dụng dưới UID/GID không phải root; nội dung file tạo ở RUN vẫn đọc được qua quyền mặc định.
-5. `EXPOSE 8080` khai báo cổng dự kiến. Nó **không tự publish** cổng trên Docker host.
-6. `CMD` chọn chương trình Python HTTP server. Chỉ khi runtime tạo container và không ghi đè CMD, chương trình mới bắt đầu lắng nghe.
+1. `FROM` picks a base image with Python installed. Tag `3.13-slim` is for this example; in CI/CD requiring reproducibility, pin versions/digests in a controlled manner.
+2. `WORKDIR /app` sets the working directory and creates it if absent.
+3. `RUN` creates `/app/public/index.html`. This build artifact is present inside the image before any container runs.
+4. `USER 10001:10001` sets the runtime default to a non-root UID/GID; files created in RUN remain readable under default permissions.
+5. `EXPOSE 8080` declares the intended port. It **does not publish** the port on the Docker host.
+6. `CMD` selects Python's HTTP server. Only when a container starts at runtime without overriding CMD does the server begin listening.
 
-Đây là server thư viện chuẩn dùng để minh họa RUN/CMD và không phải web server production đầy đủ: chưa có TLS, xác thực, healthcheck ứng dụng hay cơ chế graceful shutdown chuyên biệt.
+This standard-library server demonstrates RUN/CMD and is not a production web server: it lacks TLS, authentication, application healthchecks, or dedicated graceful-shutdown handling.
 
-### 6.1. Build image và quan sát đầu ra
+### 6.1. Build the image and observe output
 
-Mở terminal tại thư mục `run-cmd-demo`:
+Open a terminal in `run-cmd-demo`:
 
 ```bash
 docker build --progress=plain -t demo/run-cmd:1 .
 ```
 
-Dấu `.` là đường dẫn **build context**. Builder sẽ lấy Dockerfile trong context và chạy các bước cần thiết. Trong build log, bạn có thể thấy bước `RUN mkdir -p ... && printf ...` được thực hiện hoặc dùng cache nếu đã build trước đó.
+`.` is the **build context** path. The builder reads the Dockerfile in the context and executes required steps. In the build log, you will see `RUN mkdir -p ... && printf ...` execute or hit cache if built previously.
 
-**Sẽ không có HTTP server phục vụ tại cổng 8080 chỉ vì build thành công.** CMD mới là metadata để container dùng sau này.
+**No HTTP server is listening on port 8080 merely because the build succeeded.** CMD is metadata for containers created later.
 
-Đọc image:
+Inspect the image:
 
 ```bash
 docker image ls demo/run-cmd
@@ -250,23 +250,23 @@ docker image inspect demo/run-cmd:1 \
   --format 'Cmd={{json .Config.Cmd}} User={{.Config.User}}'
 ```
 
-Lệnh `history` thường cho thấy bản ghi RUN tạo file và bản ghi CMD với kích thước filesystem bằng 0; `inspect` cho biết chính xác mảng CMD đã được lưu. Nội dung dòng CREATED BY có thể khác nhau theo builder.
+`history` typically shows the RUN record that created the file and the CMD record with 0 filesystem size; `inspect` prints the exact saved CMD array. `CREATED BY` formatting may vary by builder.
 
-### 6.2. Chứng minh RUN đã tạo file, dù không chạy server
+### 6.2. Prove RUN created the file even without starting the server
 
 ```bash
 docker run --rm demo/run-cmd:1 cat /app/public/index.html
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Xin chao tu RUN trong image
+Hello from RUN inside image
 ```
 
-Ở lệnh này, `cat /app/public/index.html` sau tên image **thay toàn bộ CMD** vì image không đặt ENTRYPOINT riêng. Docker không khởi động HTTP server. Lệnh `cat` đọc được file chứng minh nội dung `RUN` đã được đóng gói vào image.
+Here, `cat /app/public/index.html` after the image name **replaces the entire CMD** because the image defines no separate ENTRYPOINT. Docker does not start the HTTP server. `cat` reads the file, proving `RUN` packaged that content into the image.
 
-### 6.3. Chạy lệnh mặc định để phục vụ HTTP
+### 6.3. Run the default command to serve HTTP
 
 ```bash
 docker run -d --rm --name run-cmd-web \
@@ -277,41 +277,41 @@ docker logs run-cmd-web
 curl http://127.0.0.1:8080/
 ```
 
-Kết quả HTTP mong đợi:
+Expected HTTP response:
 
 ```text
-Xin chao tu RUN trong image
+Hello from RUN inside image
 ```
 
-Ở đây:
+Here:
 
-- Docker dùng CMD từ image để chạy `python -m http.server ...`.
-- Python lắng nghe `0.0.0.0:8080` trong network namespace của container.
-- `-p 127.0.0.1:8080:8080` publish cổng container ra địa chỉ loopback của host để thử nghiệm cục bộ.
-- Lệnh `RUN` **không được thực thi lại** ở lần chạy container này.
+- Docker uses the image's CMD to start `python -m http.server ...`.
+- Python listens on `0.0.0.0:8080` inside the container's network namespace.
+- `-p 127.0.0.1:8080:8080` publishes the container port to host loopback for local testing.
+- The `RUN` command **is not re-executed** when starting this container.
 
-Nếu dùng Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`; hãy dùng `curl.exe http://127.0.0.1:8080/` hoặc `Invoke-WebRequest`. Các lệnh nhiều dòng sử dụng ký tự `\` để nối dòng theo POSIX shell (Linux/macOS); trong PowerShell có thể viết thành một dòng.
+On Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; use `curl.exe http://127.0.0.1:8080/` or `Invoke-WebRequest`. Multi-line commands use `\` line continuation per POSIX shells (Linux/macOS); in PowerShell, write them on one line.
 
-Khi đã quan sát xong:
+Once done observing:
 
 ```bash
 docker stop run-cmd-web
 ```
 
-Vì có `--rm`, container được xóa sau khi dừng; image `demo/run-cmd:1` vẫn còn. Nếu container không chạy do trùng cổng/tên, kiểm tra `docker ps -a` và cổng host trước khi thử lại. Với container `--rm`, log/metadata của container đã bị xóa sau khi dừng, nên trong tình huống điều tra lỗi hãy tạm bỏ `--rm`.
+Because `--rm` was set, the container is removed once stopped; `demo/run-cmd:1` remains. If the container fails to start due to port/name conflicts, check `docker ps -a` and host ports before retrying. With `--rm`, container logs/metadata vanish on stop, so temporarily omit `--rm` when debugging failures.
 
-### 6.4. Ghi đè CMD mà không rebuild
+### 6.4. Override CMD without rebuilding
 
 ```bash
 docker run --rm demo/run-cmd:1 python --version
 docker run --rm demo/run-cmd:1 sh -c 'pwd && ls -l /app/public'
 ```
 
-Cả hai lệnh tạo container từ **cùng image**, nhưng thay CMD để chạy một chương trình khác. Kết quả file trong image vẫn được giữ nguyên. Lệnh `docker restart` một container đã tạo trước đó không tự thay CMD của nó; muốn đổi lệnh khởi động cần tạo container mới với override phù hợp.
+Both commands start containers from the **same image**, overriding CMD to run a different program. Image files stay untouched. Running `docker restart` on a previously created container does not change its CMD; to change the startup command, create a new container with the desired override.
 
-## 7. Khi image có cả `ENTRYPOINT` và `CMD`
+## 7. When an image has both `ENTRYPOINT` and `CMD`
 
-Một Dockerfile có thể khai báo executable chính bằng `ENTRYPOINT` và dùng `CMD` để cung cấp **đối số mặc định**.
+A Dockerfile can set the main executable with `ENTRYPOINT` and use `CMD` for **default arguments**.
 
 ```dockerfile
 FROM python:3.13-slim
@@ -319,37 +319,37 @@ ENTRYPOINT ["python", "-m", "http.server"]
 CMD ["8000", "--bind", "0.0.0.0"]
 ```
 
-Nếu chạy:
+If you run:
 
 ```bash
 docker run --rm demo/http-entry:1
 ```
 
-Docker sử dụng exec-form ENTRYPOINT và CMD tương đương chương trình:
+Docker combines exec-form ENTRYPOINT and CMD into the effective program invocation:
 
 ```text
 python -m http.server 8000 --bind 0.0.0.0
 ```
 
-Nếu truyền đối số sau image:
+If you pass arguments after the image name:
 
 ```bash
 docker run --rm demo/http-entry:1 9000 --bind 0.0.0.0
 ```
 
-Docker **thay toàn bộ CMD mặc định** bằng danh sách `9000 --bind 0.0.0.0`, rồi nối danh sách đó vào exec-form ENTRYPOINT. Không có cơ chế tự thay riêng giá trị `8000` và giữ các phần tử CMD cũ còn lại.
+Docker **replaces the entire default CMD** with `9000 --bind 0.0.0.0`, then appends that list to the exec-form ENTRYPOINT. There is no mechanism that replaces only `8000` while retaining the rest of the old CMD.
 
-Lưu ý: hai lệnh dùng image `demo/http-entry:1` chỉ minh họa ngữ nghĩa của Dockerfile thứ hai; muốn chạy thực tế phải lưu Dockerfile và build image tương ứng. Các server chạy foreground sẽ tiếp tục cho tới khi được dừng bằng `Ctrl+C`, `docker stop` hoặc cơ chế khác tùy cách chạy.
+Note: these two commands using `demo/http-entry:1` only illustrate the semantics of the second Dockerfile; to run them, save the Dockerfile and build the image first. Foreground servers run until stopped with `Ctrl+C`, `docker stop`, or equivalent.
 
-Nếu image chỉ có `CMD` và không có `ENTRYPOINT`, `docker run IMAGE [COMMAND] [ARG...]` thay toàn bộ command mặc định. Nếu muốn đổi executable ENTRYPOINT của image, dùng `docker run --entrypoint PROGRAM IMAGE ARG...`; đây là tùy chọn Docker, cần đặt trước `IMAGE`.
+If an image has only `CMD` and no `ENTRYPOINT`, `docker run IMAGE [COMMAND] [ARG...]` replaces the whole default command. To replace the image's ENTRYPOINT executable, pass `docker run --entrypoint PROGRAM IMAGE ARG...`; this is a Docker flag placed before `IMAGE`.
 
-**Kết luận thiết kế:** `RUN` chuẩn bị nội dung cần thiết của image; `ENTRYPOINT` có thể giữ executable ổn định; `CMD` cung cấp lệnh hoặc bộ đối số mặc định để người vận hành dễ ghi đè khi chạy.
+**Design takeaway:** `RUN` prepares required image contents; `ENTRYPOINT` keeps the executable fixed; `CMD` provides a default command or argument set so operators can easily override it at runtime.
 
-## 8. Cache và thứ tự RUN ảnh hưởng tốc độ build
+## 8. Caching and RUN ordering affect build speed
 
-BuildKit và các Docker builder hiện đại có thể sử dụng cache để tránh chạy lại những bước đã có kết quả phù hợp. Vì vậy câu “RUN thực thi khi build” cần hiểu là **RUN thuộc giai đoạn build**, nhưng builder có thể tái sử dụng kết quả của bước thay vì thực thi nó trong mỗi lần build.
+BuildKit and modern Docker builders can use caching to skip re-running steps whose inputs haven't changed. Therefore, "RUN executes at build time" means **RUN belongs to the build phase**, while the builder may reuse cached step outputs rather than re-running them on every build.
 
-Ví dụ điển hình của dự án Python có dependency:
+Typical Python project with dependencies:
 
 ```dockerfile
 FROM python:3.13-slim
@@ -362,81 +362,81 @@ COPY app.py .
 CMD ["python", "app.py"]
 ```
 
-Đặt `COPY requirements.txt` và `RUN pip install` trước `COPY app.py` giúp khi sửa riêng mã ứng dụng, builder có cơ hội sử dụng cache cài package nếu dependency và các đầu vào liên quan không đổi.
+Placing `COPY requirements.txt` and `RUN pip install` before `COPY app.py` lets the builder reuse the package-install cache when only application code changes, as long as dependencies and related inputs remain identical.
 
-Nếu đảo ngược thành `COPY . .` rồi mới cài dependency, một thay đổi nhỏ trong source có thể làm cache của bước cài package bị vô hiệu hóa thường xuyên hơn.
+Reversing this to `COPY . .` before installing dependencies causes small source edits to invalidate the package installation cache far more often.
 
-### 8.1. Cache không đồng nghĩa lệnh luôn chạy lại để cập nhật dữ liệu bên ngoài
+### 8.1. Caching does not mean commands re-run to refresh external data
 
-Với:
+With:
 
 ```dockerfile
 RUN apt-get update && apt-get install -y ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-Khi có cache hit, builder có thể không gọi mạng hoặc package manager. Vì vậy cần có chiến lược cập nhật image nền, khóa/kiểm soát dependency và chủ động làm mới cache khi yêu cầu nhận bản vá. Chạy `docker build --no-cache` là một cách buộc các bước build được đánh giá lại, nhưng không thay thế việc quản lý nguồn gói và pin image nền.
+On a cache hit, the builder skips hitting the network or package manager. You therefore need a strategy to update base images, lock/control dependencies, and intentionally refresh caches when patches are needed. `docker build --no-cache` forces build steps to re-evaluate, though it does not replace managing package sources and pinning base images.
 
-Lệnh `RUN` cài package thường nên kết hợp update/install/cleanup trong **cùng một bước**, giúp tránh để lại dữ liệu cache package không cần thiết ở layer trước. Tùy nền tảng, BuildKit còn có `RUN --mount=type=cache` để dùng cache phục vụ build mà không đưa toàn bộ cache đó vào filesystem layer cuối.
+Package-install `RUN` commands should generally combine update/install/cleanup in the **same step** so stale package caches aren't left in an earlier layer. Depending on platform, BuildKit also supports `RUN --mount=type=cache` to reuse build caches without baking the entire cache into the final filesystem layer.
 
-### 8.2. CMD thay đổi thì RUN có cần chạy lại?
+### 8.2. If CMD changes, does RUN need to re-run?
 
-Giả sử image đã có `CMD ["python", "app.py"]` và chỉ sửa thành `CMD ["python", "-u", "app.py"]`. Thay đổi này chủ yếu nằm ở **metadata**; nếu các bước trước vẫn có cache phù hợp, builder thường có thể tái sử dụng filesystem đã tạo bởi RUN/COPY. Image ID có thể thay đổi vì cấu hình thay đổi, nhưng không có nghĩa mọi lớp filesystem đều được tạo lại.
+Suppose an image has `CMD ["python", "app.py"]` and you edit it to `CMD ["python", "-u", "app.py"]`. This change is primarily in **metadata**; if prior steps still match the cache, the builder can usually reuse the filesystem built by RUN/COPY. The image ID may change because configuration changed, without rebuilding every filesystem layer.
 
-Với image đã được triển khai, sửa Dockerfile rồi build lại **không tự thay lệnh của container đang chạy**. Cần tạo container mới hoặc dùng cơ chế rollout/recreate của Compose/orchestrator.
+For already-deployed images, editing a Dockerfile and rebuilding **does not automatically alter commands of running containers**. You must create a new container or use Compose/orchestrator rollout/recreate workflows.
 
-## 9. Những lỗi phổ biến khi chọn sai RUN hoặc CMD
+## 9. Common errors from misusing RUN or CMD
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/khắc phục |
+| Symptom | Common cause | How to verify/fix |
 |---|---|---|
-| Build thành công nhưng không thấy web server chạy | `CMD` chưa thực thi ở build time | Chạy container bằng `docker run`, kiểm tra log và cổng publish |
-| Build bị treo ở `RUN python app.py` | Chạy ứng dụng server vô hạn trong bước build | Đưa lệnh phục vụ sang `CMD`/`ENTRYPOINT`; RUN chỉ dùng để chuẩn bị image |
-| Container thoát ngay | CMD chạy chương trình một lần như `echo`/`cat`, hoặc ứng dụng lỗi | Xem `docker ps -a`, `docker logs` và `State.ExitCode` |
-| Tệp có từ RUN nhưng không thấy tệp tạo khi chạy ở container mới | Tệp runtime chỉ ở writable layer của container cũ | Dùng volume/bind mount cho dữ liệu cần bền vững |
-| Thêm `CMD ["echo", "$PORT"]` mà in literal `$PORT` | Exec form không tự mở rộng biến môi trường | Ứng dụng đọc env hoặc gọi shell tường minh |
-| `CMD ["python app.py"]` báo executable not found | Cả chuỗi bị coi là tên một executable | Viết `CMD ["python", "app.py"]` |
-| Viết nhiều CMD nhưng chỉ CMD cuối hoạt động | Dockerfile chỉ có một CMD cuối cùng có hiệu lực | Gộp cấu hình lệnh cần thiết hoặc dùng ENTRYPOINT/CMD đúng mục đích |
-| `docker run IMAGE --port 9000` không hoạt động | Image có/không có ENTRYPOINT theo cách khác mong đợi | Xem `Config.Entrypoint`/`Config.Cmd`; kiểm tra cách override |
-| Image lớn dù đã `RUN rm` xóa file tải về | Nội dung vẫn nằm trong filesystem layer trước | Xóa ngay trong cùng RUN hoặc dùng multi-stage build |
-| RUN không thực thi lại khi build | Cache hit | Xem log BuildKit và cơ chế cache; chỉ làm mới khi thực sự cần |
-| Image đã thay CMD nhưng container vẫn chạy command cũ | Container có cấu hình được chốt lúc tạo | Recreate container từ image mới |
-| Docker báo permission denied khi CMD ghi file | `USER` runtime khác chủ sở hữu/quyền tệp được tạo bởi RUN | Kiểm tra quyền ở build time và user/mount lúc chạy, tránh chạy root tùy tiện |
+| Build succeeds but no web server runs | `CMD` does not run at build time | Start a container with `docker run`, check logs and published ports |
+| Build hangs at `RUN python app.py` | Running an infinite server inside a build step | Move the serving command to `CMD`/`ENTRYPOINT`; use RUN only to prepare the image |
+| Container exits immediately | CMD runs a one-shot command like `echo`/`cat`, or app crashes | Check `docker ps -a`, `docker logs`, and `State.ExitCode` |
+| File from RUN exists, but files created at runtime vanish in new container | Runtime files lived in the old container's writable layer | Use volumes/bind mounts for persistent data |
+| `CMD ["echo", "$PORT"]` prints literal `$PORT` | Exec form does not perform shell variable expansion | Read env in app or invoke shell explicitly |
+| `CMD ["python app.py"]` fails with executable not found | Entire string treated as one executable name | Write `CMD ["python", "app.py"]` |
+| Multiple CMDs written, only the last one runs | Only the final CMD in a Dockerfile takes effect | Consolidate needed commands or pair ENTRYPOINT/CMD properly |
+| `docker run IMAGE --port 9000` fails | Image does or doesn't define ENTRYPOINT differently than assumed | Inspect `Config.Entrypoint`/`Config.Cmd`; verify override behavior |
+| Image stays large despite `RUN rm` of downloaded archive | Bytes persist in the earlier filesystem layer | Delete in the same RUN step or use multi-stage builds |
+| RUN does not re-execute on rebuild | Cache hit | Check BuildKit logs and cache rules; bust cache only when genuinely needed |
+| Image CMD updated, yet running container uses old command | Container locked configuration at creation time | Recreate container from new image |
+| Permission denied when CMD writes files | Runtime `USER` differs from file owner/permissions created in RUN | Verify build-time permissions and runtime user/mounts; avoid running root casually |
 
-### 9.1. Bộ lệnh quan sát thích hợp
+### 9.1. Useful inspection commands
 
 ```bash
-# Quan sát lịch sử build, phân biệt RUN và các chỉ thị metadata.
+# Inspect build history, distinguishing RUN from metadata instructions.
 docker history --no-trunc demo/run-cmd:1
 
-# Xem cấu hình lệnh được lưu trong image.
+# Inspect command configuration stored in the image.
 docker image inspect demo/run-cmd:1 \
   --format 'Cmd={{json .Config.Cmd}} Entrypoint={{json .Config.Entrypoint}}'
 
-# Xem tiến trình/log của container đang chạy.
+# Inspect processes/logs of a running container.
 docker ps -a
 docker logs run-cmd-web
 docker inspect run-cmd-web \
   --format 'Path={{.Path}} Args={{json .Args}} Status={{.State.Status}}'
 ```
 
-Hai lệnh kiểm tra container chỉ dùng được nếu container `run-cmd-web` còn tồn tại. Vì ví dụ ban đầu bật `--rm`, sau khi dừng thì container bị xóa và các lệnh `logs`/`inspect` dành cho container đó không còn hoạt động. Khi điều tra lỗi, tạo container **không dùng `--rm`** để giữ bằng chứng.
+The last two container commands work only while `run-cmd-web` still exists. Because the earlier example used `--rm`, stopping the container deletes it, so `logs`/`inspect` on that container name will no longer work. When investigating errors, omit `--rm` to preserve evidence.
 
-## 10. Bảo mật và độ tin cậy khi viết RUN/CMD
+## 10. Security and reliability when writing RUN/CMD
 
-RUN và CMD có thể ảnh hưởng đến bảo mật ở **hai giai đoạn khác nhau**:
+RUN and CMD affect security at **two different stages**:
 
-- **Build time:** RUN có thể tải phần mềm từ mạng, chạy script, cài dependency hoặc vô tình ghi credentials vào layer/log. Nên giới hạn nguồn tải, pin dependency, cập nhật base image và kiểm tra artifact sau build.
-- **Runtime:** CMD khởi động tiến trình có quyền, network và filesystem theo cấu hình container. Nên chạy non-root khi khả thi, hạn chế capability/mount, thiết lập resource limit và kiểm tra ứng dụng lắng nghe đúng interface/cổng.
+- **Build time:** RUN can download software from the network, execute scripts, install dependencies, or accidentally leak credentials into layers/logs. Restrict download sources, pin dependencies, update base images, and scan built artifacts.
+- **Runtime:** CMD starts a process with privileges, networking, and filesystem access defined by the container config. Run non-root when feasible, restrict capabilities/mounts, set resource limits, and ensure apps bind the intended interfaces/ports.
 
-Ví dụ **không nên** lưu một secret trong Dockerfile:
+Example of what **not** to do to store secrets in a Dockerfile:
 
 ```dockerfile
-# Ví dụ cần tránh: giá trị nhạy cảm có thể lưu trong metadata/layer.
+# Example to avoid: sensitive values may persist in metadata/layers.
 ENV API_KEY=do-not-put-real-secrets-here
 RUN echo "$API_KEY" > /app/key.txt
 ```
 
-Xóa `/app/key.txt` bằng một RUN sau đó vẫn có thể để dữ liệu ở layer trước. Cần dùng cơ chế truyền secret trong lúc build mà không lưu nội dung vào image, ví dụ secret mount của BuildKit:
+Deleting `/app/key.txt` in a later RUN can still leave data in the earlier layer. Supply build-time secrets without committing them into the image, such as via BuildKit secret mounts:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -446,13 +446,13 @@ RUN --mount=type=secret,id=build_token \
 CMD ["echo", "build completed"]
 ```
 
-Ở đây secret được mount tạm vào môi trường RUN và không được sao chép vào filesystem layer kết quả, trừ khi lệnh chạy chủ động ghi/tiết lộ nội dung. Builder/CI phải cung cấp secret thông qua kênh an toàn; vẫn cần kiểm tra log và chính sách truy cập. Các giá trị `ARG`/`ENV` không phải nơi phù hợp để chứa secret.
+Here the secret is temporarily mounted into the RUN environment and is not committed into the resulting filesystem layer, unless the command explicitly writes or prints it. The builder/CI must provide the secret via a secure channel; still review logs and access policies. `ARG` and `ENV` are not suitable places to store secrets.
 
-Với CMD, tránh đưa token/mật khẩu trực tiếp vào chuỗi command line vì tham số có thể bị lộ qua thông tin tiến trình, Docker metadata hoặc hệ thống quan sát. Truyền cấu hình runtime có phân quyền phù hợp, và để ứng dụng nhận tín hiệu dừng nhằm tránh mất dữ liệu khi deploy/rollback.
+With CMD, avoid passing tokens/passwords directly on the command line because arguments can leak via process listings, Docker metadata, or observability systems. Supply runtime configuration with proper permissions, and ensure the application handles stop signals cleanly to prevent data loss during deploy/rollback.
 
-## 11. RUN và CMD trong multi-stage build, BuildKit và Compose
+## 11. RUN and CMD in multi-stage builds, BuildKit, and Compose
 
-Multi-stage Dockerfile có thể dùng `RUN` để build chương trình ở **stage build**, còn stage cuối dùng `CMD` hoặc `ENTRYPOINT` để chạy artifact:
+A multi-stage Dockerfile can use `RUN` to build the program in the **build stage**, while the final stage uses `CMD` or `ENTRYPOINT` to run the artifact:
 
 ```dockerfile
 FROM golang:1.23 AS builder
@@ -466,9 +466,9 @@ USER 10001:10001
 CMD ["/usr/local/bin/server"]
 ```
 
-Đây là ví dụ cấu trúc; dự án thực tế cần xác minh binary tương thích kiến trúc/runtime và khóa phiên bản dependency. `RUN go build` chỉ thực hiện khi build stage, còn `CMD ["/usr/local/bin/server"]` chỉ có hiệu lực lúc tạo container từ image cuối. Multi-stage giảm nhu cầu đưa compiler/source và công cụ build vào runtime image.
+This is a structural example; real projects must verify binary compatibility with target architecture/runtime and pin dependency versions. `RUN go build` runs only during the build stage, while `CMD ["/usr/local/bin/server"]` takes effect only when creating a container from the final image. Multi-stage builds eliminate shipping compilers/source/build tools inside the runtime image.
 
-Trong Docker Compose, `build:` chỉ định cách build image, còn `command:` có thể **ghi đè CMD** khi tạo container:
+In Docker Compose, `build:` specifies how to build the image, while `command:` can **override CMD** when creating the container:
 
 ```yaml
 services:
@@ -479,29 +479,29 @@ services:
       - "127.0.0.1:8081:9000"
 ```
 
-Ví dụ này giả định Compose file dùng Dockerfile của phần thực hành. Compose `command` thay CMD để web server phục vụ tại cổng 9000; Docker Engine publish cổng này ra host 8081. Thay `command` không chạy lại `RUN`. Nếu Dockerfile, source hoặc dependency thay đổi, phải rebuild image và recreate container theo quy trình phát hành phù hợp.
+This example assumes the Compose file uses the lab's Dockerfile. Compose `command` overrides CMD so the web server serves on port 9000; Docker Engine publishes it to host port 8081. Changing `command` does not re-run `RUN`. Whenever the Dockerfile, source, or dependencies change, rebuild the image and recreate containers per your release workflow.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Tại sao `docker build` chạy thành công một Dockerfile có `CMD ["python", "app.py"]` nhưng vẫn chưa có HTTP server đang lắng nghe?
-2. `RUN mkdir -p /app/data` và `CMD ["mkdir", "-p", "/app/data"]` khác nhau ở thời điểm nào, dữ liệu lưu ở đâu và có được dùng lại giữa các container không?
-3. Vì sao `RUN apk add ...` chỉ cần thuộc build time, còn ứng dụng phục vụ request phải thuộc CMD/ENTRYPOINT lúc runtime?
-4. Nếu Dockerfile có ba chỉ thị `RUN` và hai chỉ thị `CMD`, những chỉ thị nào có hiệu lực trong image cuối cùng?
-5. Với exec-form CMD, tại sao `CMD ["echo", "$MODE"]` không tự in giá trị biến môi trường `MODE`?
-6. Khi chạy `docker run demo/run-cmd:1 cat /app/public/index.html`, Docker dùng CMD mặc định để khởi động HTTP server hay dùng lệnh nào?
-7. Vì sao file được tạo trong `RUN` đầu tiên rồi xóa bằng `RUN` thứ hai có thể vẫn chiếm dung lượng image?
-8. Sửa CMD của Dockerfile rồi `docker build` lại có tự đổi command của container đang chạy không?
-9. Khi image có exec-form ENTRYPOINT, các đối số sau IMAGE trong `docker run` thay thế phần nào? Docker ghép chúng với ENTRYPOINT thế nào?
-10. Làm sao phân biệt output của RUN trong build log với stdout/stderr của ứng dụng do CMD khởi động?
-11. Vì sao không nên chèn mật khẩu vào RUN, ENV hoặc CMD, kể cả khi dự định xóa file tạm ở bước sau?
-12. Trong Compose, `command` tác động đến CMD hay kết quả filesystem của RUN?
+1. Why does `docker build` succeed for a Dockerfile containing `CMD ["python", "app.py"]` without any HTTP server actively listening yet?
+2. How do `RUN mkdir -p /app/data` and `CMD ["mkdir", "-p", "/app/data"]` differ in execution timing, where data is stored, and whether it is shared across containers?
+3. Why does `RUN apk add ...` belong at build time, while the request-serving app belongs in runtime CMD/ENTRYPOINT?
+4. If a Dockerfile has three `RUN` instructions and two `CMD` instructions, which ones take effect in the final image?
+5. With exec-form CMD, why doesn't `CMD ["echo", "$MODE"]` automatically print the value of the `MODE` environment variable?
+6. When running `docker run demo/run-cmd:1 cat /app/public/index.html`, does Docker use the default CMD to start the HTTP server or what command does it run?
+7. Why can a file created in a first `RUN` and deleted in a second `RUN` still occupy space in the image?
+8. Does editing CMD in a Dockerfile and running `docker build` automatically change the command of a running container?
+9. When an image has an exec-form ENTRYPOINT, what do arguments after IMAGE in `docker run` replace? How does Docker combine them with ENTRYPOINT?
+10. How do you distinguish RUN output in build logs from stdout/stderr of the application started by CMD?
+11. Why shouldn't passwords be embedded in RUN, ENV, or CMD, even if you plan to delete temporary files in a later step?
+12. In Compose, does `command` affect CMD or the filesystem output of RUN?
 
-### Gợi ý đối chiếu
+### Reference answers
 
-- **Câu 1–3:** RUN thuộc build time, tạo artifact và tệp cần cho image; CMD chỉ khai báo lệnh mặc định để Docker khởi động khi run container.
-- **Câu 4–5:** Mỗi RUN có thể góp phần tạo filesystem; chỉ CMD cuối có hiệu lực. Exec form không tự gọi shell để mở rộng biến.
-- **Câu 6–7:** `cat` sau IMAGE thay CMD của image không có ENTRYPOINT; file ở layer cũ vẫn tồn tại dù bị đánh dấu xóa ở layer sau.
-- **Câu 8–9:** Container đã tạo không tự đổi command khi image thay đổi. Với exec-form ENTRYPOINT, runtime args thay toàn bộ CMD rồi nối vào ENTRYPOINT.
-- **Câu 10–12:** Log build và log runtime là hai nguồn khác nhau; secret phải được quản lý theo từng giai đoạn. Compose `command` ghi đè cấu hình chạy, không thay nội dung đã build bởi RUN.
+- **Q1–3:** RUN runs at build time to produce artifacts and files needed in the image; CMD merely declares the default command Docker launches when running a container.
+- **Q4–5:** Each RUN contributes to building the filesystem; only the final CMD takes effect. Exec form does not automatically invoke a shell to expand variables.
+- **Q6–7:** `cat` after IMAGE replaces CMD on an image with no ENTRYPOINT; files in an earlier layer still exist even if hidden/deleted in a later layer.
+- **Q8–9:** Existing containers do not automatically change commands when an image changes. With exec-form ENTRYPOINT, runtime args replace the entire CMD and get appended to ENTRYPOINT.
+- **Q10–12:** Build logs and runtime logs come from separate phases; secrets must be managed per phase. Compose `command` overrides runtime config, not contents already built by RUN.
 
-Khi nắm chắc sự khác biệt giữa **RUN tạo filesystem image** và **CMD khai báo cách container bắt đầu chạy**, người học có thể thiết kế Dockerfile dễ bảo trì, tiết kiệm dung lượng, tránh rò rỉ dữ liệu build và chẩn đoán đúng nguyên nhân khi ứng dụng không khởi động như mong đợi.
+Once you firmly distinguish **RUN creating the image filesystem** from **CMD declaring how a container starts**, you can design maintainable, space-efficient Dockerfiles, prevent build-data leaks, and diagnose startup failures accurately.

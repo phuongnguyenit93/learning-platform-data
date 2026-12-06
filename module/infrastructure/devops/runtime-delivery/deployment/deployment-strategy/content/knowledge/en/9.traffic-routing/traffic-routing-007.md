@@ -1,89 +1,89 @@
-# Phối hợp đăng ký backend, kiểm tra sức khỏe và rút khỏi lưu lượng
+# Coordinating Backend Registration, Health Checks, and Deregistration
 
-> **Chương:** Điều phối lưu lượng  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Traffic Routing  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — compare Recreate, Rolling Update, Blue-Green, and Canary deployment strategies by downtime, resources, and risk; practice traffic shifting, health checks, release observability, data compatibility, and rollbacks on Kubernetes or cloud platforms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả vòng đời của một backend từ lúc đăng ký vào service discovery/load balancer đến khi được phép nhận traffic.
-2. Phân biệt đăng ký backend, health check, readiness, liveness và trạng thái endpoint trong Kubernetes.
-3. Giải thích cách phối hợp giữa Kubernetes Service, EndpointSlice, Ingress/gateway và cloud load balancer.
-4. Thiết kế quy trình rút backend khỏi lưu lượng có drain kết nối đang tồn tại và graceful shutdown.
-5. Xác định thời gian cần thiết cho health check, propagation, deregistration và termination grace period.
-6. Phát hiện các lỗi thường gặp như endpoint không được đăng ký, health check sai, backend bị loại quá sớm hoặc request bị cắt khi Pod dừng.
-7. Lập trình tự chuyển traffic an toàn cho Rolling Update, Blue-Green và Canary.
+1. Describe a backend's lifecycle from registration into service discovery/load balancers until it is permitted to receive traffic.
+2. Distinguish backend registration, health checks, readiness, liveness, and Kubernetes endpoint states.
+3. Explain how Kubernetes Services, EndpointSlice, Ingress/gateways, and cloud load balancers coordinate.
+4. Design a backend removal workflow incorporating connection draining and graceful shutdown.
+5. Determine time budgets required for health checks, propagation, deregistration, and termination grace periods.
+6. Detect common issues such as unregistered endpoints, misconfigured health checks, premature backend removal, or severed requests on Pod stop.
+7. Build safe traffic-shifting sequences for Rolling Update, Blue-Green, and Canary.
 
-## 1. Vòng đời backend trong điều phối lưu lượng
+## 1. Backend Lifecycle in Traffic Routing
 
-Một backend chỉ nên nhận traffic khi nó đã được đăng ký đúng, có thể phục vụ yêu cầu và được hệ thống định tuyến nhận diện là khỏe mạnh. Khi cần thay thế hoặc dừng backend, hệ thống phải ngừng gửi yêu cầu mới, cho các kết nối đang hoạt động hoàn tất trong giới hạn cho phép, rồi mới tắt tiến trình.
+A backend should only receive traffic once properly registered, capable of serving requests, and recognized as healthy by the routing layer. When a backend must be replaced or stopped, the system must stop sending new requests, let active connections finish within allowed limits, and only then stop the process.
 
-Vòng đời tổng quát:
+General lifecycle:
 
-1. **Register:** backend được khai báo hoặc phát hiện bởi Service Registry, Kubernetes Service/EndpointSlice, ingress controller hay cloud load balancer.
-2. **Initialize:** tiến trình khởi động, nạp cấu hình, thiết lập kết nối và làm nóng tài nguyên cần thiết.
-3. **Health evaluation:** readiness/health check xác nhận backend đủ điều kiện nhận traffic.
-4. **Route:** dataplane đưa request hoặc connection mới đến backend theo chính sách phân phối.
-5. **Deregister:** backend được đánh dấu không nhận thêm traffic mới hoặc bị loại khỏi tập backend đủ điều kiện.
-6. **Drain:** các request/kết nối đang hoạt động được hoàn tất, chuyển tiếp hoặc đóng theo giao thức.
-7. **Shutdown:** tiến trình nhận tín hiệu dừng, giải phóng tài nguyên và kết thúc trước thời hạn grace period.
+1. **Register:** the backend is declared or discovered by a Service Registry, Kubernetes Service/EndpointSlice, ingress controller, or cloud load balancer.
+2. **Initialize:** the process starts up, loads configuration, opens connections, and warms required resources.
+3. **Health evaluation:** readiness/health checks confirm the backend is eligible to receive traffic.
+4. **Route:** the dataplane sends new requests or connections to the backend according to distribution policies.
+5. **Deregister:** the backend is marked ineligible for new traffic or removed from the eligible backend set.
+6. **Drain:** active requests/connections finish, transfer, or close cleanly per protocol.
+7. **Shutdown:** the process receives the stop signal, frees resources, and exits before the grace period expires.
 
-Sơ đồ trạng thái:
+State diagram:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Unregistered
-    Unregistered --> Registered: đăng ký endpoint
-    Registered --> Initializing: khởi động
-    Initializing --> Healthy: readiness và health đạt
-    Healthy --> Serving: router gửi traffic
+    Unregistered --> Registered: register endpoint
+    Registered --> Initializing: start up
+    Initializing --> Healthy: readiness and health pass
+    Healthy --> Serving: router sends traffic
     Serving --> Draining: deregister / readiness false
-    Draining --> Stopped: hết in-flight connection
-    Draining --> ForcedStop: hết grace period
+    Draining --> Stopped: in-flight connections finish
+    Draining --> ForcedStop: grace period expires
     Stopped --> [*]
     ForcedStop --> [*]
-    Healthy --> Unhealthy: health check thất bại
-    Serving --> Unhealthy: health check thất bại
-    Unhealthy --> Healthy: phục hồi và đạt threshold
+    Healthy --> Unhealthy: health check fails
+    Serving --> Unhealthy: health check fails
+    Unhealthy --> Healthy: recovers and meets threshold
 ```
 
-**Register không đồng nghĩa với Healthy.** Một endpoint có thể đã xuất hiện trong registry nhưng chưa sẵn sàng. Tương tự, backend bị deregister khỏi traffic mới không có nghĩa mọi kết nối cũ đã biến mất.
+**Registered does not mean Healthy.** An endpoint can appear in a registry before it is ready. Likewise, deregistering a backend from new traffic does not mean existing connections have disappeared.
 
-## 2. Đăng ký backend và service discovery
+## 2. Backend Registration and Service Discovery
 
-### 2.1. Backend được tìm thấy như thế nào?
+### 2.1. How Are Backends Discovered?
 
-Tùy nền tảng, cơ chế đăng ký có thể khác nhau:
+Depending on the platform, registration mechanisms differ:
 
-| Cơ chế | Cách backend được đăng ký | Thành phần điều phối |
-|---|---|---|
-| Kubernetes Service | Pod khớp selector được theo dõi qua EndpointSlice | EndpointSlice controller, kube-proxy hoặc dataplane tương đương |
-| Ingress / Gateway | Route trỏ tới Service hoặc upstream backend | Ingress/Gateway controller |
-| Cloud Load Balancer | Target/IP/instance được đăng ký vào target group/backend pool | Cloud controller, load balancer controller hoặc API provider |
-| Service registry riêng | Instance đăng ký địa chỉ, port, metadata và lease/TTL | Registry agent, client hoặc control plane |
-| Service mesh | Workload/endpoint được control plane phát hiện và phân phối cấu hình | Mesh control plane và sidecar/ambient dataplane |
+| Mechanism | How Backends Are Registered | Coordinating Components |
+| --- | --- | --- |
+| Kubernetes Service | Pods matching selector are tracked via EndpointSlice | EndpointSlice controller, kube-proxy, or equivalent dataplane |
+| Ingress / Gateway | Routes point to a Service or upstream backend | Ingress/Gateway controller |
+| Cloud Load Balancer | Targets/IPs/instances register into a target group/backend pool | Cloud controller, load balancer controller, or provider API |
+| Dedicated service registry | Instances register address, port, metadata, and lease/TTL | Registry agent, client, or control plane |
+| Service mesh | Workloads/endpoints discovered by control plane and pushed as config | Mesh control plane and sidecar/ambient dataplane |
 
-Trong Kubernetes, nhóm vận hành thường tạo Service selector trỏ tới label của Pod. EndpointSlice controller cập nhật danh sách endpoint phù hợp. Cloud load balancer có thể được tích hợp thông qua controller để đăng ký node hoặc Pod IP vào backend pool.
+In Kubernetes, teams usually configure a Service selector matching Pod labels. The EndpointSlice controller updates the list of matching endpoints. Cloud load balancers integrate via controllers that register node or Pod IPs into backend pools.
 
-### 2.2. Các thuộc tính phải khớp
+### 2.2. Attributes That Must Match
 
-Khi đăng ký backend, xác minh:
+When registering a backend, verify:
 
-- **Địa chỉ:** IP, DNS, hostname hoặc node/Pod address có thể truy cập từ router.
-- **Port:** service port, targetPort, backend port và health check port đúng.
-- **Protocol:** HTTP, HTTPS, HTTP/2, gRPC hoặc TCP phù hợp.
-- **TLS:** certificate, SNI, trust chain và client certificate nếu cần.
-- **Identity/metadata:** service name, namespace, labels, version, region, zone và target group.
-- **Network path:** route, firewall/security group, NetworkPolicy và egress/ingress cho phép.
-- **Readiness:** backend chỉ được chọn khi thỏa điều kiện phục vụ.
-- **Capacity:** backend mới không được nhận traffic lớn hơn khả năng khởi động và xử lý.
+- **Address:** IP, DNS, hostname, or node/Pod address reachable from the router.
+- **Port:** Service port, targetPort, backend port, and health check port all align.
+- **Protocol:** HTTP, HTTPS, HTTP/2, gRPC, or TCP matches.
+- **TLS:** certificates, SNI, trust chain, and client certificates where required.
+- **Identity/metadata:** service name, namespace, labels, version, region, zone, and target group.
+- **Network path:** routes, firewalls/security groups, NetworkPolicy, and egress/ingress rules permit traffic.
+- **Readiness:** backends are selected only when serving conditions pass.
+- **Capacity:** new backends do not receive more traffic than their startup capacity can handle.
 
-Một backend đăng ký sai port hoặc sai protocol có thể xuất hiện trong registry nhưng mọi health check đều thất bại. Một backend có địa chỉ đúng nhưng thiếu quyền truy cập dependency cũng có thể được đăng ký thành công rồi trả lỗi khi nhận request thật.
+A backend registered with the wrong port or protocol can show up in a registry yet fail every health check. A backend with the right address but missing dependency permissions can register successfully and then fail live requests.
 
-### 2.3. Kubernetes Service và EndpointSlice
+### 2.3. Kubernetes Service and EndpointSlice
 
-Ví dụ Service chọn Pod có label app=catalog-api:
+Example Service selecting Pods labeled `app=catalog-api`:
 
 ```yaml
 apiVersion: v1
@@ -102,17 +102,17 @@ spec:
   type: ClusterIP
 ```
 
-Pod cần có label khớp selector. Service cung cấp địa chỉ ổn định cho client; EndpointSlice chứa các địa chỉ backend được controller phát hiện từ Pod phù hợp.
+Pods must have labels matching the selector. The Service provides a stable address for clients; EndpointSlice holds backend addresses discovered from matching Pods.
 
-Các trường hợp cần kiểm tra:
+Common failure checks:
 
-- Selector không khớp label khiến Service không có endpoint.
-- targetPort không khớp port ứng dụng đang listen.
-- Namespace khác nhau làm client tham chiếu sai Service.
-- Readiness chưa đạt khiến Pod chưa đủ điều kiện nhận traffic bình thường.
-- Pod terminating có trạng thái endpoint riêng trong EndpointSlice; cần quan sát condition thay vì chỉ đếm địa chỉ.
+- Selector does not match Pod labels, leaving the Service with no endpoints.
+- `targetPort` does not match the port the application actually listens on.
+- Wrong namespace causes clients to reference a different Service.
+- Failing readiness keeps the Pod ineligible for normal traffic.
+- Terminating Pods carry distinct endpoint conditions in EndpointSlice; inspect conditions rather than counting raw addresses.
 
-Kiểm tra:
+Inspection commands:
 
 ```bash
 kubectl get service catalog-api -n production
@@ -120,205 +120,205 @@ kubectl get endpointslice -n production -l kubernetes.io/service-name=catalog-ap
 kubectl get pods -n production -l app=catalog-api --show-labels
 ```
 
-Không nên dùng **publishNotReadyAddresses** cho Service phục vụ traffic thông thường nếu mục tiêu là chỉ gửi traffic đến Pod đã sẵn sàng. Một số hệ thống headless/discovery có thể chủ đích cần khám phá cả endpoint chưa Ready; khi đó consumer phải tự xử lý readiness.
+Avoid setting **publishNotReadyAddresses** on Services handling standard user traffic when the goal is routing only to ready Pods. Certain headless/discovery systems intentionally discover unready endpoints; in those cases, consumers must handle readiness themselves.
 
-### 2.4. Đăng ký backend trong cloud load balancer
+### 2.4. Backend Registration in Cloud Load Balancers
 
-Cloud load balancer thường có hai khái niệm cần tách biệt:
+Cloud load balancers separate two concepts:
 
-- **Target registration:** target IP/instance được thêm vào backend pool hoặc target group.
-- **Target health:** load balancer thực hiện probe và quyết định target có được nhận traffic mới hay không.
+- **Target registration:** adding a target IP/instance to a backend pool or target group.
+- **Target health:** the load balancer probes the target and decides whether it receives new traffic.
 
-Một target có thể đã đăng ký nhưng vẫn ở trạng thái initial/unhealthy. Khi controller cập nhật backend pool, cần thời gian để provider áp dụng thay đổi và health check đạt healthy threshold.
+A target may be registered yet remain in an initial or unhealthy state. When a controller updates a backend pool, allow time for the provider to apply changes and for health checks to pass the healthy threshold.
 
-Tùy provider và loại load balancer, target có thể là instance, node, Pod IP hoặc endpoint khác. Cần đọc đúng mô hình tích hợp đang dùng; không suy luận rằng Kubernetes readiness luôn đồng bộ tức thời với health status của cloud load balancer.
+Depending on provider and load balancer type, targets may be instances, nodes, Pod IPs, or other endpoints. Read the integration model in use; never assume Kubernetes readiness syncs instantaneously with cloud load balancer health status.
 
-## 3. Kiểm tra sức khỏe: readiness, liveness và load balancer health
+## 3. Health Checks: Readiness, Liveness, and Load Balancer Health
 
-### 3.1. Ba loại probe trong Kubernetes
+### 3.1. Three Kubernetes Probe Types
 
-| Cơ chế | Câu hỏi | Hành động khi thất bại |
-|---|---|---|
-| startupProbe | Ứng dụng đã khởi động đủ để các probe khác bắt đầu chưa? | Tiếp tục chờ; nếu vượt ngưỡng, container bị restart |
-| readinessProbe | Pod có nên nhận traffic qua Service không? | Pod bị đánh dấu NotReady và không được chọn làm endpoint phục vụ thông thường |
-| livenessProbe | Tiến trình có còn hoạt động theo cách có thể phục hồi không? | Kubelet restart container khi vượt ngưỡng |
+| Mechanism | Question Answered | Action on Failure |
+| --- | --- | --- |
+| `startupProbe` | Has the app finished starting up so other probes can begin? | Keeps waiting; restarts container if threshold exceeded |
+| `readinessProbe` | Should the Pod receive traffic via the Service? | Marks Pod NotReady and excludes it from normal serving endpoints |
+| `livenessProbe` | Is the process alive in a recoverable state? | Kubelet restarts the container when threshold exceeded |
 
-**Readiness điều khiển khả năng nhận traffic; liveness điều khiển restart.** Không dùng liveness để phản ánh mọi sự cố dependency bên ngoài. Nếu database tạm thời lỗi và liveness khiến toàn bộ API restart, hệ thống có thể rơi vào vòng restart hàng loạt.
+**Readiness controls traffic eligibility; liveness controls restarts.** Do not tie liveness to external dependency outages. If a database blips and liveness restarts every API Pod, the system can enter a cascading restart loop.
 
-Startup probe hữu ích với ứng dụng khởi động lâu: trong khi startup chưa thành công, kubelet chưa thực hiện readiness/liveness theo cách thông thường đã cấu hình.
+Startup probes help slow-starting apps: until startup succeeds, kubelet suppresses normal readiness and liveness probes.
 
-### 3.2. Readiness phải phản ánh khả năng phục vụ thật
+### 3.2. Readiness Must Reflect True Serving Capability
 
-Endpoint readiness nên xác nhận các điều kiện cần để phục vụ request:
+Readiness endpoints should verify prerequisites for handling requests:
 
-- Cấu hình đã nạp đầy đủ và hợp lệ.
-- Listener đã mở đúng port.
-- Các dependency bắt buộc đã kết nối hoặc có thể được truy cập.
-- Migration/configuration tương thích với phiên bản đang chạy.
-- Cache hoặc model cần thiết đã warm-up nếu request phụ thuộc chúng.
-- Ứng dụng không ở chế độ draining.
-- Backend còn đủ năng lực phục vụ theo policy.
+- Configuration is fully loaded and valid.
+- Listeners are bound to the expected ports.
+- Mandatory dependencies are reachable or connected.
+- Migrations/configurations are compatible with the running version.
+- Essential caches or models are warmed up if requests rely on them.
+- The application is not in draining mode.
+- The backend still has capacity per policy.
 
-Không nhất thiết readiness phải gọi sâu mọi dependency ở mỗi lần probe. Probe quá sâu và quá thường xuyên có thể làm tăng tải hoặc khiến lỗi dependency lan thành việc loại đồng loạt mọi Pod. Chọn tín hiệu đủ tin cậy, nhẹ và phản ánh đúng khả năng nhận request.
+Readiness does not need to perform deep checks against every dependency on every probe. Overly heavy or frequent probes add load or turn one dependency glitch into mass Pod removal. Pick lightweight, reliable signals reflecting real request readiness.
 
-### 3.3. Health check của load balancer là một lớp riêng
+### 3.3. Load Balancer Health Checks Are a Separate Layer
 
-Load balancer có thể thực hiện health check độc lập với Kubernetes readiness:
+Load balancers can run health checks independently of Kubernetes readiness:
 
-- Probe theo HTTP path, HTTPS, TCP connect hoặc giao thức riêng.
-- Kiểm tra theo interval, timeout và healthy/unhealthy threshold.
-- Đánh dấu target healthy/unhealthy sau một số lần liên tiếp.
-- Ngừng gửi kết nối mới đến target unhealthy.
-- Tự kiểm tra lại và đưa target trở lại pool khi target đạt healthy threshold.
+- Probing HTTP paths, HTTPS, TCP connect, or custom protocols.
+- Running on defined intervals, timeouts, and healthy/unhealthy thresholds.
+- Marking targets healthy/unhealthy after consecutive passes/failures.
+- Stopping new connections to unhealthy targets.
+- Re-probing and restoring targets once healthy thresholds pass.
 
-Do có interval, threshold và propagation, thời điểm load balancer nhận biết target thay đổi có thể trễ so với Pod condition. Cần xác định cả hai lớp health khi Kubernetes Service đứng sau cloud load balancer.
+Because of intervals, thresholds, and propagation, when a load balancer notices a target change can lag behind Pod conditions. Account for both health layers whenever a Kubernetes Service sits behind a cloud load balancer.
 
-### 3.4. Thiết kế endpoint health check
+### 3.4. Designing Health Check Endpoints
 
-Có thể tách:
+You can separate:
 
-- /health/live: tiến trình không bị deadlock hoặc trạng thái không thể phục hồi.
-- /health/ready: ứng dụng đã sẵn sàng nhận traffic.
-- /health/startup: hoàn tất khởi tạo ban đầu.
-- /health/traffic: endpoint riêng cho load balancer nếu cần một hợp đồng kiểm tra khác.
+- `/health/live`: process is not deadlocked or unrecoverable.
+- `/health/ready`: application is ready to accept traffic.
+- `/health/startup`: initial startup completed.
+- `/health/traffic`: dedicated endpoint for load balancers if a different check contract is needed.
 
-Không để endpoint health trả thông tin nhạy cảm hoặc chi tiết cấu hình. Health check nên trả kết quả đơn giản, không tiết lộ secret, connection string hoặc stack trace.
+Never expose sensitive data or configuration details in health endpoints. Responses should be simple and omit secrets, connection strings, and stack traces.
 
-## 4. Đưa backend mới vào phục vụ an toàn
+## 4. Bringing a New Backend Into Service Safely
 
-### 4.1. Trình tự đăng ký và mở traffic
+### 4.1. Registration and Traffic-Opening Sequence
 
-Một trình tự an toàn thường là:
+A safe sequence typically runs:
 
-1. Tạo backend/Pod mới với version và cấu hình đã xác định.
-2. Xác minh backend được đăng ký đúng Service/target group.
-3. Chờ startup hoàn tất và readiness đạt.
-4. Xác minh load balancer/gateway nhìn thấy target healthy nếu có lớp health riêng.
-5. Chạy smoke test qua đúng đường truy cập dự kiến.
-6. Chỉ sau đó mới mở traffic hoặc tăng traffic weight.
-7. Theo dõi metrics theo version và xác nhận capacity.
+1. Create the new backend/Pod with the intended version and configuration.
+2. Verify the backend registers in the proper Service/target group.
+3. Wait for startup completion and passing readiness.
+4. Confirm the load balancer/gateway sees the target as healthy if a separate health layer exists.
+5. Run smoke tests across the expected access path.
+6. Only then open traffic or increase traffic weights.
+7. Monitor per-version metrics and confirm capacity.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
     participant C as Controller
-    participant B as Backend mới
+    participant B as New Backend
     participant R as Registry / EndpointSlice
     participant L as Load Balancer
     participant M as Metrics
-    C->>B: Tạo Pod / instance
-    B->>B: Khởi động và warm-up
-    C->>R: Đăng ký backend
-    R-->>L: Cập nhật endpoint/target
+    C->>B: Create Pod / instance
+    B->>B: Startup and warm-up
+    C->>R: Register backend
+    R-->>L: Update endpoints/targets
     L->>B: Health check
     B-->>L: Healthy response
-    L->>B: Traffic mới
+    L->>B: New traffic
     B-->>M: Request metrics
-    M-->>C: Kết quả quan sát
+    M-->>C: Observed results
 ```
 
-Trong Kubernetes, EndpointSlice có thể được cập nhật tự động theo Pod và readiness. Với cloud load balancer, controller/provider có thể thực hiện target registration và health check theo cơ chế riêng. Không mở traffic chỉ dựa vào việc Pod object đã tồn tại.
+In Kubernetes, EndpointSlice updates automatically from Pod status and readiness. With cloud load balancers, controllers/providers run their own target registration and health checks. Never open traffic merely because the Pod object exists.
 
-### 4.2. Warm-up và capacity
+### 4.2. Warm-Up and Capacity
 
-Một Pod mới có thể trả health check thành công nhưng vẫn chưa sẵn sàng nhận tải cao vì:
+A new Pod may pass a health check yet still not be ready for full load because:
 
-- Cache rỗng.
-- JIT compilation hoặc model loading chưa hoàn tất.
-- Connection pool chưa được tạo đủ.
-- DNS/TLS connection chưa ổn định.
-- Index hoặc dữ liệu cục bộ chưa sẵn sàng.
-- Autoscaler chưa mở rộng node hoặc dependency.
+- Caches are cold.
+- JIT compilation or model loading is still in progress.
+- Connection pools are not yet populated.
+- DNS/TLS connections are not warmed.
+- Local indexes or data are not ready.
+- Autoscalers have not yet scaled nodes or dependencies.
 
-Có thể giữ readiness false trong giai đoạn warm-up hoặc dùng cơ chế traffic ramp để tăng tải từ từ. Nếu đưa toàn bộ traffic vào ngay sau khi health check lần đầu thành công, backend mới có thể bị quá tải trước khi ổn định.
+Hold readiness false during warm-up or use slow-start/traffic ramping to increase load gradually. Dumping full traffic immediately upon the first passing health check can overload new backends before they stabilize.
 
-### 4.3. Health check không phải smoke test
+### 4.3. Health Checks Are Not Smoke Tests
 
-Health check thường chỉ xác nhận một tập điều kiện kỹ thuật nhỏ. Smoke test cần đi qua đường truy cập thực tế và kiểm tra một vài hành trình nghiệp vụ tối thiểu:
+Health checks typically test only a narrow set of technical conditions. Smoke tests traverse the real access path and exercise minimal business flows:
 
-- DNS/route tới đúng service.
-- TLS và authentication hoạt động.
-- Request đọc/ghi thử được kiểm soát.
-- Response schema đúng.
-- Dependency quan trọng truy cập được.
-- Phiên bản mới được nhận diện trong log/trace/metrics.
+- DNS/routing reaches the intended service.
+- TLS and authentication work.
+- Controlled read/write test requests succeed.
+- Response schemas match expectations.
+- Critical dependencies are reachable.
+- The new version appears in logs, traces, and metrics.
 
-Smoke test ghi dữ liệu phải dùng tài khoản/dataset an toàn hoặc có cơ chế dọn/đối soát; không tạo tác dụng phụ thật ngoài kế hoạch.
+Write smoke tests must use safe accounts/datasets or cleanup/reconciliation mechanisms so they do not create unintended production side effects.
 
-## 5. Rút backend khỏi lưu lượng: deregistration và connection draining
+## 5. Removing Backends: Deregistration and Connection Draining
 
-### 5.1. Vì sao không thể chỉ xóa Pod?
+### 5.1. Why Not Just Delete the Pod?
 
-Nếu xóa Pod ngay khi nó còn nhận request, có thể xảy ra:
+Deleting a Pod while it is still serving requests can cause:
 
-- Request đang xử lý bị reset hoặc timeout.
-- WebSocket/gRPC stream bị ngắt đột ngột.
-- Transaction đang thực hiện bị bỏ dở.
-- Client retry làm phát sinh xử lý trùng.
-- Worker mất message đang xử lý hoặc ACK sai thời điểm.
-- Load balancer tiếp tục gửi traffic trong khoảng propagation.
-- Connection pool phía client còn giữ kết nối tới backend đã dừng.
+- In-flight requests to reset or time out.
+- WebSocket/gRPC streams to drop abruptly.
+- Active transactions to abort mid-way.
+- Client retries causing duplicate processing.
+- Workers to lose in-progress messages or ACK at the wrong time.
+- Load balancers to keep sending traffic during propagation windows.
+- Client connection pools to keep targeting a stopped backend.
 
-Do đó cần phân biệt **ngừng nhận request mới** với **hoàn tất request/kết nối hiện tại**.
+Therefore, separate **stopping new requests** from **finishing existing requests and connections**.
 
 ### 5.2. Deregistration
 
-Deregistration là thao tác đánh dấu hoặc loại backend khỏi tập target được chọn cho traffic mới. Có thể diễn ra qua:
+Deregistration marks or removes a backend from the candidate set for new traffic. It happens via:
 
-- Pod chuyển NotReady, khiến endpoint không còn đủ điều kiện phục vụ thông thường.
-- EndpointSlice đánh dấu endpoint terminating/không Ready.
-- Ingress/gateway cập nhật upstream.
-- Cloud load balancer deregister target khỏi backend pool.
-- Service registry nhận lệnh unregister hoặc lease hết hạn.
+- Pod flipping to NotReady, removing eligibility for standard traffic.
+- EndpointSlice marking the endpoint terminating/not-ready.
+- Ingress/gateway updating upstream lists.
+- Cloud load balancer deregistering the target from the pool.
+- Service registry receiving unregister or lease expiration.
 
-Deregistration có thể mất thời gian lan tới mọi proxy, node và load balancer. Vì vậy ứng dụng cần có khả năng xử lý một khoảng thời gian ngắn mà traffic mới vẫn đến trong lúc trạng thái đang được cập nhật.
+Deregistration takes time to propagate to every proxy, node, and load balancer. Applications must tolerate late-arriving traffic for a brief propagation window while state updates.
 
-### 5.3. Connection draining
+### 5.3. Connection Draining
 
-Connection draining là giai đoạn backend không nhận thêm kết nối/request mới nhưng cho kết nối đang hoạt động hoàn tất trong một thời hạn.
+Connection draining is the phase where a backend rejects or avoids new connections/requests while letting active connections finish within a timeout.
 
-Hành vi tùy giao thức:
+Protocol-specific behavior:
 
-- **HTTP/1.1 keep-alive:** ngừng nhận request mới trên connection hoặc đóng connection có kiểm soát sau khi response hoàn tất.
-- **HTTP/2/gRPC:** gửi tín hiệu graceful shutdown/GOAWAY để client ngừng tạo stream mới trên connection cũ và mở connection mới tới backend khác.
-- **WebSocket:** cần thông báo reconnect hoặc đóng có mã/lý do phù hợp; stream có thể kéo dài lâu.
-- **TCP:** load balancer có thể giữ connection hiện tại trong deregistration delay, tùy loại LB và cấu hình.
-- **Worker/queue:** ngừng nhận job mới, hoàn tất hoặc checkpoint job đang chạy, rồi ACK đúng thời điểm.
+- **HTTP/1.1 keep-alive:** stop taking new requests on connections or close cleanly after the active response finishes.
+- **HTTP/2/gRPC:** send graceful shutdown/`GOAWAY` so clients stop opening new streams on old connections and reconnect elsewhere.
+- **WebSockets:** send reconnect notices or close with proper codes/reasons; streams may be long-lived.
+- **TCP:** load balancers may hold existing connections during deregistration delay depending on LB type and config.
+- **Workers/queues:** stop polling new jobs, finish or checkpoint active jobs, and ACK cleanly.
 
-Không phải load balancer nào cũng có cùng semantics. Cần xác minh provider giữ connection hiện tại bao lâu, có reset connection khi hết delay không và có tiếp tục gửi request trên keep-alive connection không.
+Not all load balancers share identical semantics. Check how long your provider keeps active connections, whether it resets them when the delay expires, and whether it continues sending requests over keep-alive connections.
 
-### 5.4. Graceful shutdown
+### 5.4. Graceful Shutdown
 
-Ứng dụng nên xử lý SIGTERM theo trình tự:
+Applications should handle `SIGTERM` in sequence:
 
-1. Chuyển trạng thái nội bộ sang draining.
-2. Readiness trả false để ngừng nhận traffic mới qua Kubernetes Service.
-3. Từ chối hoặc chuyển hướng request mới nếu chúng vẫn tới trong khoảng propagation.
-4. Ngừng nhận connection/stream mới và thông báo cho client theo giao thức.
-5. Chờ request đang chạy hoàn tất hoặc hủy theo timeout nghiệp vụ.
-6. Flush log/metric và giải phóng connection pool.
-7. Thoát trước khi termination grace period hết hạn.
+1. Switch internal state to draining.
+2. Return false from readiness to stop new traffic via Kubernetes Services.
+3. Reject or handle late-arriving requests cleanly during propagation.
+4. Stop accepting new connections/streams and notify clients per protocol.
+5. Wait for in-flight requests to complete or abort by business timeout.
+6. Flush logs/metrics and close connection pools.
+7. Exit before `terminationGracePeriodSeconds` expires.
 
-Nếu tiến trình bỏ qua SIGTERM, kubelet có thể gửi SIGKILL khi hết grace period và request đang chạy bị cắt. Graceful shutdown cần được kiểm thử với request dài nhất và tình huống dependency chậm.
+If a process ignores `SIGTERM`, kubelet sends `SIGKILL` when the grace period expires, cutting off active requests. Test graceful shutdown against the slowest legitimate requests and slow dependencies.
 
-## 6. Phối hợp readiness, deregistration và shutdown trên Kubernetes
+## 6. Coordinating Readiness, Deregistration, and Shutdown on Kubernetes
 
-### 6.1. Trình tự khi Pod bị terminate
+### 6.1. Sequence When a Pod Terminates
 
-Khi Pod bị xóa, Kubernetes bắt đầu quá trình termination. EndpointSlice controller cập nhật trạng thái endpoint; endpoint đang terminate được thể hiện bằng các condition liên quan như ready, serving và terminating. Chi tiết cách dataplane xử lý endpoint terminating có thể phụ thuộc phiên bản Kubernetes và proxy implementation.
+When a Pod is deleted, Kubernetes starts termination. The EndpointSlice controller updates endpoint conditions; terminating endpoints are reflected via conditions such as `ready`, `serving`, and `terminating`. Exact dataplane handling of terminating endpoints depends on Kubernetes version and proxy implementation.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Endpoint terminating không nên được xem như backend bình thường cho traffic mới.
-- ready và serving có ý nghĩa khác nhau khi endpoint đang kết thúc.
-- Việc cập nhật EndpointSlice và lan truyền tới dataplane không tức thời.
-- Kết nối đã thiết lập có thể vẫn tồn tại sau khi endpoint không còn được chọn cho kết nối mới.
-- Ứng dụng phải drain trong khoảng thời gian được cấp.
+- Terminating endpoints should not be treated as normal targets for new traffic.
+- `ready` and `serving` mean different things during endpoint termination.
+- EndpointSlice updates and dataplane propagation are not instantaneous.
+- Established connections may outlive endpoint removal for new connections.
+- Applications must drain within their allotted time budget.
 
-Kiểm tra EndpointSlice trong lúc rollout/termination thay vì chỉ xem Pod list.
+Inspect EndpointSlice during rollouts and terminations rather than watching only Pod lists.
 
-### 6.2. Ví dụ Deployment có readiness và graceful termination
+### 6.2. Deployment Example with Readiness and Graceful Termination
 
 ```yaml
 apiVersion: apps/v1
@@ -370,80 +370,80 @@ spec:
                   - "wget -qO- http://127.0.0.1:8080/internal/drain || true; sleep 5"
 ```
 
-Manifest trên là ví dụ minh họa. Endpoint /internal/drain phải được ứng dụng triển khai để chuyển sang trạng thái không Ready và bắt đầu từ chối công việc mới. Image phải có shell và wget; nếu không, thay bằng handler/công cụ phù hợp với image thực tế.
+This manifest is illustrative. The `/internal/drain` endpoint must be implemented by the application to flip readiness to false and begin draining. The container image must contain a shell and `wget`; otherwise substitute a handler/tool compatible with your image.
 
-preStop chạy trước khi kubelet gửi SIGTERM cho container. Thời gian thực thi preStop được tính trong terminationGracePeriodSeconds. Vì vậy, với grace period 60 giây và preStop chờ 5 giây, ứng dụng còn ít hơn 55 giây để xử lý phần shutdown sau đó; cần dành thêm buffer cho scheduling và các bước kết thúc.
+`preStop` runs before kubelet sends `SIGTERM` to the container. `preStop` execution time counts toward `terminationGracePeriodSeconds`. Thus, with a 60-second grace period and a 5-second `preStop` wait, the app has less than 55 seconds left to finish shutdown; leave extra buffer for scheduling and termination overhead.
 
-### 6.3. Vì sao có thời gian chờ trong preStop?
+### 6.3. Why Wait Inside `preStop`?
 
-Khi Pod bắt đầu termination, thông tin endpoint phải lan truyền qua EndpointSlice controller, kube-proxy hoặc dataplane, ingress/gateway và có thể cả cloud load balancer. Một khoảng chờ ngắn sau khi đánh dấu draining có thể giúp các lớp định tuyến ngừng gửi traffic mới trước khi tiến trình đóng listener.
+When Pod termination begins, endpoint updates must propagate across the EndpointSlice controller, kube-proxy or dataplane, ingress/gateway, and possibly cloud load balancers. A short pause after entering drain state lets routing layers stop sending new traffic before the process closes its listener.
 
-Tuy nhiên:
+However:
 
-- Không dùng một con số sleep cố định như bảo đảm propagation đã hoàn tất.
-- Thời gian propagation khác nhau theo cluster, topology và cloud provider.
-- Ứng dụng phải tiếp tục xử lý request đến muộn trong giai đoạn drain.
-- Đo thời gian thực tế và cấu hình buffer dựa trên quan sát.
-- Nếu hệ thống cần đảm bảo mạnh hơn, dùng tín hiệu/acknowledgement từ traffic manager hoặc orchestrator thay vì chỉ sleep.
+- Do not treat a hardcoded sleep duration as proof that propagation finished.
+- Propagation times vary by cluster, topology, and cloud provider.
+- Applications must still serve late-arriving requests during the drain phase.
+- Measure actual propagation and size buffers from observations.
+- If stronger guarantees are needed, use signals/acknowledgements from a traffic manager or orchestrator rather than relying solely on sleep.
 
-### 6.4. Readiness false chủ động trước khi xóa Pod
+### 6.4. Proactively Flipping Readiness False Before Deleting Pods
 
-Một số ứng dụng có thể chủ động chuyển readiness sang false trước khi nhận lệnh terminate, ví dụ khi rollout controller hoặc operator chuẩn bị rút node. Cách này hữu ích khi cần drain theo runbook riêng, nhưng phải đảm bảo:
+Some applications or rollout operators proactively flip readiness to false before issuing Pod deletion, such as prior to node drains. This works well for custom runbooks, provided you ensure:
 
-- Có cơ chế đưa readiness về true nếu thao tác bị hủy.
-- Không đánh dấu NotReady quá sớm làm giảm capacity trước khi backend thay thế sẵn sàng.
-- Có người theo dõi số endpoint healthy còn lại.
-- Trạng thái draining được quan sát và có timeout.
-- Không để Pod NotReady vô thời hạn nếu không có quy trình phục hồi.
+- A mechanism exists to restore readiness to true if the operation aborts.
+- Marking NotReady too early does not starve capacity before replacements are ready.
+- Someone tracks remaining healthy endpoints.
+- Draining state is observable and bounded by a timeout.
+- Pods are not left NotReady indefinitely without recovery.
 
-## 7. Phối hợp với cloud load balancer và ingress
+## 7. Coordinating with Cloud Load Balancers and Ingress
 
-### 7.1. Hai lớp health có thể cùng tồn tại
+### 7.1. Multiple Health Layers Can Coexist
 
-Một luồng điển hình:
+Typical path:
 
 Client → Cloud Load Balancer → Ingress/Gateway → Kubernetes Service → Pod
 
-Mỗi lớp có thể có health check và cơ chế đăng ký riêng:
+Each layer can run its own health checks and registration:
 
-- Cloud LB kiểm tra ingress node/Pod/target.
-- Ingress controller kiểm tra hoặc theo dõi upstream Service endpoints.
-- Kubernetes Service chọn EndpointSlice endpoint đủ điều kiện.
-- Ứng dụng thực hiện readiness/liveness riêng.
+- Cloud LB checks ingress nodes/Pods/targets.
+- Ingress controller monitors upstream Service endpoints.
+- Kubernetes Service picks eligible EndpointSlice endpoints.
+- Applications run internal readiness/liveness.
 
-Một tầng có thể healthy trong khi tầng sau không phục vụ được. Ví dụ cloud LB thấy ingress Pod healthy, nhưng ingress không có endpoint healthy cho Service. Vì vậy phải quan sát từ ngoài vào trong và kiểm tra từng hop.
+An outer layer can look healthy while an inner layer cannot serve. For instance, the cloud LB sees healthy ingress Pods, yet the ingress finds zero healthy endpoints for the Service. Observe from the outside in and verify every hop.
 
-### 7.2. Deregistration delay và timeout
+### 7.2. Deregistration Delay and Timeouts
 
-Cloud LB thường có cấu hình deregistration delay/connection draining. Cần chọn theo:
+Cloud LBs typically expose deregistration delay / connection draining settings. Size them around:
 
-- Thời gian request bình thường và request dài nhất.
-- Thời gian stream/gRPC/WebSocket có thể tồn tại.
-- Thời gian xử lý transaction và timeout client.
-- Thời gian ứng dụng drain sau khi ngừng nhận request mới.
-- Termination grace period của Pod/instance.
-- Thời gian propagation của target health và route.
+- Typical and maximum request durations.
+- Lifetimes of gRPC/WebSocket streams.
+- Transaction processing times and client timeouts.
+- Application drain duration after rejecting new requests.
+- Pod/instance termination grace period.
+- Target health and route propagation times.
 
-Nếu delay quá ngắn, request dài có thể bị reset. Nếu quá dài, target cũ giữ tài nguyên và rollout chậm. Một số provider có thể kết thúc connection sau khi hết delay; một số có hành vi khác theo loại load balancer. Phải kiểm tra đúng tài liệu và cấu hình thực tế của provider.
+Too short a delay resets long requests. Too long a delay keeps old targets consuming resources and slows rollouts. Some providers forcibly close connections when the delay expires; others behave differently by LB type. Verify exact provider documentation and settings.
 
-### 7.3. Tránh hai lớp drain xung đột
+### 7.3. Avoid Conflicting Drain Windows Across Layers
 
-Ví dụ cloud LB giữ connection 60 giây, nhưng Pod termination grace period chỉ 30 giây. Kubelet có thể buộc dừng tiến trình trước khi LB hết thời gian drain. Ngược lại, Pod có thể còn sống 120 giây nhưng LB chỉ giữ connection 10 giây, làm client bị reset sớm.
+Suppose a cloud LB holds connections for 60 seconds while the Pod's termination grace period is 30 seconds. Kubelet may kill the process before the LB finishes draining. Conversely, a Pod may live 120 seconds while the LB drops connections after 10 seconds, resetting clients early.
 
-Hãy thiết kế các mốc theo thứ tự và cùng một ngân sách thời gian:
+Align milestones sequentially within one shared time budget:
 
-- Bắt đầu deregistration.
-- Ngừng route request/connection mới.
-- Chờ propagation và health state cập nhật.
-- Drain in-flight request.
-- Đóng listener và connection.
-- Kết thúc tiến trình trước grace deadline.
+- Start deregistration.
+- Stop routing new requests/connections.
+- Wait for propagation and health state updates.
+- Drain in-flight requests.
+- Close listeners and connections.
+- Exit process before the grace deadline.
 
-Không giả định chỉ một tham số timeout có thể điều khiển toàn bộ chuỗi.
+Never assume a single timeout setting governs the entire chain.
 
-## 8. Ví dụ quan sát đăng ký và rút backend
+## 8. Observing Backend Registration and Removal
 
-### 8.1. Kiểm tra endpoint trước rollout
+### 8.1. Inspecting Endpoints Before Rollout
 
 ```bash
 kubectl get svc catalog-api -n production
@@ -451,15 +451,15 @@ kubectl get endpointslice -n production -l kubernetes.io/service-name=catalog-ap
 kubectl get pods -n production -l app=catalog-api -o wide
 ```
 
-Xác nhận:
+Confirm:
 
-- Selector của Service khớp label Pod.
-- EndpointSlice có đúng địa chỉ/port.
-- Endpoint mới có condition Ready phù hợp.
-- Số endpoint đủ capacity trước khi giảm backend cũ.
-- Không có Pod Ready nhưng ứng dụng thực tế lỗi khi smoke test.
+- Service selector matches Pod labels.
+- EndpointSlice lists expected addresses and ports.
+- New endpoints show `Ready` condition as true.
+- Endpoint count gives enough capacity before reducing old backends.
+- No Pods are Ready yet failing live smoke tests.
 
-### 8.2. Theo dõi health và sự kiện
+### 8.2. Watching Health and Events
 
 ```bash
 kubectl describe pod <pod-name> -n production
@@ -468,100 +468,100 @@ kubectl get endpointslice -n production -l kubernetes.io/service-name=catalog-ap
 kubectl rollout status deployment/catalog-api -n production --timeout=10m
 ```
 
-Khi Pod bị terminate, quan sát condition endpoint và số endpoint còn phục vụ. Dùng dashboard load balancer/gateway để kiểm tra target health và tỷ lệ request theo backend.
+While Pods terminate, watch endpoint conditions and remaining serving endpoints. Use load balancer/gateway dashboards to monitor target health and per-backend request shares.
 
-### 8.3. Kiểm tra log shutdown
+### 8.3. Checking Shutdown Logs
 
-Ứng dụng nên log các mốc có thể đối chiếu:
+Applications should log correlatable milestones:
 
-- Nhận SIGTERM hoặc bắt đầu preStop/drain.
-- Readiness chuyển false.
-- Ngừng nhận request mới.
-- Số in-flight request tại thời điểm drain.
-- Request/stream cuối cùng hoàn tất.
-- Connection pool đóng.
-- Process exit code và thời điểm thoát.
+- Receipt of `SIGTERM` or start of `preStop`/drain.
+- Readiness switching to false.
+- Stopping acceptance of new requests.
+- Count of in-flight requests at drain start.
+- Completion of the final request/stream.
+- Closing of connection pools.
+- Process exit code and timestamp.
 
-Log cần có Pod name, release version và trace/request ID khi phù hợp; tránh ghi dữ liệu cá nhân hoặc secret.
+Logs should include Pod name, release version, and trace/request IDs where appropriate, while omitting personal data and secrets.
 
-## 9. Phối hợp backend lifecycle với bốn chiến lược deployment
+## 9. Coordinating Backend Lifecycle with the Four Deployment Strategies
 
-| Chiến lược | Đăng ký backend mới | Kiểm tra health | Rút backend cũ |
-|---|---|---|---|
-| **Recreate** | Đăng ký sau khi bản mới khởi động | Chờ readiness và smoke test | Rút/dừng bản cũ trước khi tạo bản mới; downtime có thể xảy ra |
-| **Rolling Update** | Pod mới được thêm dần vào EndpointSlice khi Ready | Kiểm tra từng lô và giữ đủ Available replicas | Pod cũ chuyển terminating, ngừng nhận traffic mới và drain |
-| **Blue-Green** | Green được đăng ký và kiểm tra trước khi mở route | Smoke test green qua đường truy cập tương đương | Chuyển route sang green, drain blue rồi mới dừng blue |
-| **Canary** | Canary backend được đăng ký riêng | Health check và metrics theo version/cohort | Giảm weight canary về 0, drain canary nếu lỗi hoặc sau khi promotion ổn định |
+| Strategy | Registering New Backends | Health Verification | Removing Old Backends |
+| --- | --- | --- | --- |
+| **Recreate** | Registered after new version starts | Wait for readiness and smoke tests | Removed/stopped before creating new version; downtime may occur |
+| **Rolling Update** | New Pods join EndpointSlice incrementally as Ready | Verify per batch while preserving Available replicas | Old Pods enter terminating, stop new traffic, and drain |
+| **Blue-Green** | Green registered and verified before opening routes | Smoke-test green via equivalent access path | Switch route to green, drain blue, then stop blue |
+| **Canary** | Canary backend registered separately | Health checks and per-version/cohort metrics | Reduce canary weight to 0 and drain canary on error or post-promotion |
 
-Các điểm cần chú ý:
+Key points:
 
-- Recreate thường đơn giản về coexistence nhưng có thể tạo khoảng trống backend.
-- Rolling cần capacity và readiness để backend mới khỏe trước khi backend cũ bị rút.
-- Blue-Green cần hai tập backend có thể chạy song song và route switch rõ ràng.
-- Canary cần traffic routing phân biệt candidate và stable; chỉ đăng ký backend chưa có nghĩa candidate nhận đúng tỷ lệ traffic.
+- Recreate simplifies version coexistence at the cost of a backend availability gap.
+- Rolling requires spare capacity and accurate readiness so new backends are healthy before old ones drain.
+- Blue-Green requires running two backend sets in parallel with a clear route switch.
+- Canary requires traffic routing distinguishing candidate from stable; registering a backend alone does not guarantee it receives the intended traffic share.
 
-## 10. Tình huống thực hành: thay backend API mà không cắt request
+## 10. Practice Scenario: Replacing an API Backend Without Dropping Requests
 
-### Bối cảnh
+### Context
 
-Một API có 4 Pod v1 sau Service và ingress. Nhóm phát hành v2 bằng Rolling Update. Một số request kéo dài đến 25 giây; client dùng HTTP keep-alive. Pod có terminationGracePeriodSeconds là 30.
+An API runs 4 `v1` Pods behind a Service and ingress. The team releases `v2` via Rolling Update. Some requests take up to 25 seconds; clients use HTTP keep-alive. Pods currently have `terminationGracePeriodSeconds: 30`.
 
-### Phân tích trước khi rollout
+### Pre-Rollout Analysis
 
-- Readiness probe hiện tại trả success ngay khi HTTP listener mở, dù cache chưa warm.
-- preStop chưa chuyển app sang draining.
-- 30 giây grace period chỉ nhỉnh hơn thời gian request dài nhất, chưa có buffer cho propagation và shutdown.
-- Ingress và cloud LB có timeout/connection draining khác nhau.
-- Nhóm chưa có dashboard in-flight request theo version.
+- The current readiness probe succeeds immediately when the HTTP listener binds, even before caches warm.
+- `preStop` does not transition the app into draining mode.
+- A 30-second grace period barely exceeds the longest 25-second request, leaving no buffer for propagation or shutdown.
+- Ingress and cloud LB have mismatched timeouts and connection draining settings.
+- The team lacks a per-version in-flight request dashboard.
 
-### Kế hoạch khắc phục
+### Remediation Plan
 
-1. Chỉnh readiness để chỉ thành công khi ứng dụng thực sự có thể phục vụ.
-2. Thêm drain handler để readiness trả false và ngừng nhận công việc mới.
-3. Xác minh EndpointSlice và ingress ngừng chọn backend cho request mới.
-4. Cấu hình preStop/termination grace period có đủ ngân sách cho propagation, request dài và shutdown.
-5. Ứng dụng xử lý SIGTERM, hoàn tất request đang chạy và đóng keep-alive/gRPC stream theo giao thức.
-6. Đối chiếu cloud LB deregistration delay với grace period và timeout của client.
-7. Thử nghiệm dưới tải với request ngắn, request dài, stream và tình huống client retry.
-8. Theo dõi reset, timeout, 5xx, in-flight count và số backend healthy khi rollout.
+1. Update readiness to pass only once the app can genuinely serve traffic.
+2. Add a drain handler that flips readiness false and stops accepting new work.
+3. Verify EndpointSlice and ingress stop choosing the backend for new requests.
+4. Size `preStop` and `terminationGracePeriodSeconds` with enough budget for propagation, 25s requests, and shutdown.
+5. Handle `SIGTERM` in the app to finish active requests and close keep-alive/gRPC streams properly per protocol.
+6. Align cloud LB deregistration delay with Pod grace periods and client timeouts.
+7. Test under load with short requests, 25-second requests, streams, and client retry scenarios.
+8. Monitor resets, timeouts, 5xx responses, in-flight counts, and healthy backend counts during rollout.
 
-### Quyết định vận hành
+### Operational Decision
 
-Không giảm Pod v1 nếu số backend v2 chưa đủ Ready/Available theo policy. Nếu drain vượt thời gian dự kiến, giữ rollout hoặc điều chỉnh kế hoạch theo runbook; không rút backend tiếp theo chỉ vì controller đã tạo Pod mới.
+Do not scale down `v1` Pods if `v2` lacks sufficient Ready/Available backends per policy. If draining runs longer than expected, pause the rollout or adjust per runbook; never terminate the next backend simply because the controller created a new Pod.
 
-## 11. Các lỗi thường gặp và cách phòng tránh
+## 11. Common Mistakes and How to Prevent Them
 
-1. **Backend đăng ký nhưng sai port/protocol.** Target có trong registry nhưng health check thất bại; đối chiếu Service port, targetPort, listener và protocol.
-2. **Selector Service không khớp Pod label.** EndpointSlice trống; kiểm tra selector, namespace và labels.
-3. **Readiness thành công quá sớm.** Pod nhận traffic khi cache/config/dependency chưa sẵn sàng; kiểm tra readiness contract và warm-up.
-4. **Dùng liveness thay readiness.** Một lỗi dependency có thể restart hàng loạt; phân biệt traffic eligibility và process recovery.
-5. **Chỉ kiểm tra Kubernetes readiness.** Cloud LB hoặc ingress có health check riêng và propagation riêng; quan sát từng tầng.
-6. **Xóa Pod trước khi deregister.** Request mới vẫn có thể tới backend hoặc connection đang chạy bị cắt; phối hợp route removal và drain.
-7. **Giả định endpoint biến mất tức thời.** EndpointSlice, proxy và LB cần thời gian cập nhật; ứng dụng phải chịu được request đến muộn.
-8. **Drain timeout ngắn hơn request dài.** Request bị reset khi backend dừng; đo thời gian xử lý và đặt grace budget.
-9. **preStop sleep dài hơn grace period.** Ứng dụng không còn đủ thời gian nhận SIGTERM và hoàn tất request; nhớ grace timer bao gồm thời gian preStop.
-10. **Chỉ chờ load balancer báo unhealthy.** Health check có interval/threshold và có thể không chủ động drain connection; cần hiểu semantics của provider.
-11. **Không xử lý HTTP/2, gRPC hoặc WebSocket.** Connection dài có thể sống sau khi route đổi; triển khai GOAWAY/reconnect/drain phù hợp.
-12. **Worker ACK trước khi xử lý bền vững.** Rút worker có thể làm mất job; ngừng nhận việc mới, checkpoint và ACK đúng thời điểm.
-13. **Rút backend cũ khi backend mới chưa đủ capacity.** Số endpoint healthy giảm và phần còn lại quá tải; theo dõi capacity toàn pool.
-14. **Không kiểm thử đường shutdown.** Graceful shutdown chỉ tồn tại trên giấy; diễn tập Pod deletion trong tải thực tế có kiểm soát.
+1. **Backend registered with wrong port/protocol.** Target appears in registry yet fails all health checks; match Service port, `targetPort`, listener, and protocol.
+2. **Service selector mismatches Pod labels.** EndpointSlice stays empty; inspect selectors, namespaces, and labels.
+3. **Readiness passes too early.** Pods take traffic before caches, configs, or dependencies are ready; tighten readiness contracts and warm-up.
+4. **Using liveness instead of readiness.** One dependency blip restarts all Pods; separate traffic eligibility from process recovery.
+5. **Checking only Kubernetes readiness.** Cloud LBs or ingresses maintain independent health checks and propagation delays; monitor every layer.
+6. **Deleting Pods before deregistration.** New requests still reach the backend or active connections reset; coordinate route removal with draining.
+7. **Assuming endpoints vanish instantly.** EndpointSlice, proxies, and LBs take time to update; apps must handle late-arriving requests.
+8. **Drain timeout shorter than long requests.** Requests reset mid-flight on shutdown; measure durations and set adequate grace budgets.
+9. **`preStop` sleep longer than grace period.** App runs out of time for `SIGTERM` and request completion; remember the grace timer includes `preStop`.
+10. **Relying solely on LB unhealthy status.** Health checks have intervals/thresholds and may not drain connections actively; verify provider semantics.
+11. **Ignoring HTTP/2, gRPC, or WebSockets.** Long-lived connections survive route updates; implement `GOAWAY`/reconnect/draining cleanly.
+12. **Workers ACKing before durable completion.** Removing workers drops jobs; stop polling, checkpoint, and ACK at the right moment.
+13. **Draining old backends before new ones have capacity.** Healthy endpoint count drops and survivors overload; track total pool capacity.
+14. **Never testing the shutdown path.** Graceful shutdown works only on paper; drill Pod deletions under controlled load.
 
-## 12. Checklist trước, trong và sau khi rút backend
+## 12. Checklist Before, During, and After Removing Backends
 
-| Giai đoạn | Việc kiểm tra | Bằng chứng đạt |
-|---|---|---|
-| Trước register | Address, port, protocol, TLS, labels, selector, network, identity | Backend được phát hiện đúng |
-| Sau register | EndpointSlice/target group có target | Đúng địa chỉ và port |
-| Trước route | Startup, readiness, health check, warm-up, capacity | Target healthy và smoke test đạt |
-| Khi route | Traffic share, error, latency, saturation, business metrics | Traffic đến đúng version và không vượt guardrail |
-| Khi deregister | Readiness false, endpoint/target chuyển trạng thái | Không còn nhận kết nối mới theo policy |
-| Khi drain | In-flight requests, streams, worker jobs, client retries | Request hoàn tất hoặc được chuyển giao an toàn |
-| Khi shutdown | SIGTERM, preStop, grace period, process exit | Không bị SIGKILL ngoài kế hoạch |
-| Sau shutdown | Endpoint đã rút, không còn traffic, dữ liệu nhất quán | Không có reset/error tăng bất thường |
+| Phase | Items to Verify | Passing Evidence |
+| --- | --- | --- |
+| Pre-register | Address, port, protocol, TLS, labels, selector, network, identity | Backend discovered properly |
+| Post-register | EndpointSlice/target group contains target | Correct IP and port |
+| Pre-route | Startup, readiness, health checks, warm-up, capacity | Target healthy and smoke tests pass |
+| During routing | Traffic share, errors, latency, saturation, business metrics | Traffic hits right version within guardrails |
+| At deregister | Readiness false, endpoint/target transitions state | No new connections accepted per policy |
+| During drain | In-flight requests, streams, worker jobs, client retries | Requests complete or hand off safely |
+| At shutdown | `SIGTERM`, `preStop`, grace period, process exit | No unexpected `SIGKILL` |
+| Post-shutdown | Endpoint removed, zero residual traffic, consistent data | No abnormal spike in resets or errors |
 
-## 13. Mẫu runbook backend lifecycle
+## 13. Backend Lifecycle Runbook Template
 
-Có thể dùng mẫu sau trong release/change record:
+Use this template in release/change records:
 
 ```text
 Service:
@@ -616,39 +616,38 @@ Evidence / dashboard:
 Decision / approver:
 ```
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Backend đã được đăng ký vào target group. Có thể lập tức gửi traffic production không?
+**Question 1.** A backend just registered into a target group. Can we send production traffic immediately?
 
-*Gợi ý trả lời:* Không. Cần chờ initialize, readiness và load balancer health đạt, kiểm tra route/capacity và smoke test theo đường truy cập dự kiến.
+*Suggested answer:* No. Wait for initialization, readiness, and load balancer health to pass, verify routing/capacity, and run smoke tests along the intended path.
 
-**Câu 2.** Readiness probe thất bại thì liveness có cần restart container không?
+**Question 2.** If a readiness probe fails, should liveness restart the container?
 
-*Gợi ý trả lời:* Không mặc định. Readiness loại Pod khỏi traffic thông thường; liveness chỉ restart khi tiến trình không thể phục hồi theo điều kiện đã thiết kế.
+*Suggested answer:* Not by default. Readiness removes the Pod from normal traffic; liveness restarts only when the process is unrecoverable under defined failure conditions.
 
-**Câu 3.** Vì sao Pod đã NotReady nhưng vẫn có thể có request đang chạy?
+**Question 3.** Why can a NotReady Pod still have active requests running?
 
-*Gợi ý trả lời:* Readiness chủ yếu ngăn lựa chọn endpoint cho traffic mới sau khi thay đổi lan truyền. Kết nối đã thiết lập và request in-flight có thể vẫn tồn tại; cần connection draining.
+*Suggested answer:* Readiness primarily stops endpoint selection for new traffic once updates propagate. Already-established connections and in-flight requests persist and require connection draining.
 
-**Câu 4.** terminationGracePeriodSeconds có bao gồm thời gian chạy preStop không?
+**Question 4.** Does `terminationGracePeriodSeconds` include `preStop` execution time?
 
-*Gợi ý trả lời:* Có. Grace countdown bắt đầu trước khi preStop chạy. Phải dành đủ thời gian cho preStop, drain, xử lý SIGTERM và thoát trước deadline.
+*Suggested answer:* Yes. The grace countdown starts before `preStop` executes. Allocate enough total time for `preStop`, draining, `SIGTERM` handling, and exit before the deadline.
 
-**Câu 5.** Cloud load balancer báo target unhealthy. Điều đó có chứng minh mọi connection tới target đã đóng không?
+**Question 5.** A cloud load balancer reports a target unhealthy. Does that prove all connections to that target are closed?
 
-*Gợi ý trả lời:* Không. Health status và connection draining là hai hành vi khác nhau; cần kiểm tra semantics của load balancer, deregistration delay và connection hiện tại.
+*Suggested answer:* No. Health status and connection draining are separate behaviors; verify the load balancer's semantics, deregistration delay, and active connection counts.
 
-**Câu 6.** Vì sao không nên chỉ dùng sleep cố định trong preStop để bảo đảm không còn traffic?
+**Question 6.** Why shouldn't you rely solely on a fixed `sleep` in `preStop` to guarantee zero incoming traffic?
 
-*Gợi ý trả lời:* Thời gian propagation khác nhau và không có acknowledgement rằng mọi proxy đã cập nhật. Sleep chỉ tạo buffer; cần readiness/drain logic, đo thời gian thực tế và xử lý request đến muộn.
+*Suggested answer:* Propagation times vary and there is no acknowledgement that every proxy updated. Sleep provides only a buffer; combine readiness/drain logic, real measurements, and handling for late-arriving requests.
 
-**Câu 7.** Khi Rolling Update, có thể giảm backend cũ trước khi backend mới healthy không?
+**Question 7.** During a Rolling Update, can old backends be scaled down before new backends are healthy?
 
-*Gợi ý trả lời:* Không nên. Phải bảo đảm đủ backend mới Ready/Available và đủ capacity trước khi rút backend cũ theo rollout policy.
+*Suggested answer:* No. Ensure enough new backends are Ready/Available with adequate capacity before removing old backends per rollout policy.
 
-## Kết luận
+## Conclusion
 
-Điều phối backend an toàn cần phối hợp toàn bộ chuỗi **đăng ký → khởi tạo → health check → định tuyến → deregistration → connection draining → shutdown**. Kubernetes readiness, EndpointSlice, ingress và cloud load balancer có thể cập nhật ở các lớp và thời điểm khác nhau; một trạng thái healthy ở lớp ngoài không chứng minh mọi dependency phía sau đều sẵn sàng.
+Safe backend coordination spans the entire chain: **register → initialize → health check → route → deregister → connection drain → shutdown**. Kubernetes readiness, EndpointSlice, ingress, and cloud load balancers update at different layers and times; healthy status at an outer layer does not prove every inner dependency is ready.
 
-Khi thêm backend, chỉ mở traffic sau khi target được nhận diện, healthy và đủ capacity. Khi rút backend, ngừng traffic mới, chờ propagation, drain request/kết nối đang chạy và để ứng dụng hoàn tất graceful shutdown trong grace period. Hãy đo thời gian thực tế, kiểm thử các giao thức/kết nối dài và đối soát tác dụng phụ để Rolling Update, Blue-Green và Canary không làm gián đoạn nghiệp vụ.
-
+When adding backends, open traffic only after targets are discovered, healthy, and sufficiently provisioned. When removing backends, stop new traffic, allow propagation, drain in-flight requests/connections, and let the app complete graceful shutdown within its grace period. Measure real timings, test long-lived protocols/connections, and reconcile side effects so Rolling Update, Blue-Green, and Canary proceed without business disruption.

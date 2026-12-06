@@ -1,38 +1,38 @@
-# Thứ tự ưu tiên cấu hình và cách xác định giá trị ứng dụng thực nhận
+# Configuration Precedence and Determining Effective Application Values
 
-Trong chương **Cấu hình runtime và quản lý thông tin nhạy cảm**, cấu hình thường đi qua nhiều lớp trước khi trở thành giá trị mà ứng dụng sử dụng: giá trị mặc định trong mã nguồn, file cấu hình, biến môi trường trong image, biến được truyền lúc chạy container, cấu hình từ Docker Compose hoặc nền tảng điều phối, và tham số dòng lệnh. Nếu không hiểu thứ tự ưu tiên, một giá trị có vẻ đã được cập nhật trong file vẫn có thể bị một nguồn khác ghi đè.
+In the **Runtime Configuration and Sensitive Information Management** chapter, configuration often passes through multiple layers before becoming the value the application uses: default values in source code, configuration files, environment variables in the image, variables passed when running the container, configuration from Docker Compose or an orchestration platform, and command-line arguments. Without understanding precedence order, a value that appears updated in a file may still be overridden by another source.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, ứng dụng được đóng gói thành image và chạy trong những môi trường khác nhau. Image nên chứa chương trình cùng các mặc định an toàn; cấu hình theo môi trường được đưa vào lúc triển khai. Người vận hành cần truy vết được giá trị cuối cùng, biết nguồn nào đã cung cấp nó và xác minh ứng dụng thực sự nhận giá trị đó. Việc này đặc biệt quan trọng với endpoint, cổng, feature flag, giới hạn tài nguyên, thông tin kết nối và secret.
+In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, applications are packaged into images and run in different environments. The image should contain the program along with safe defaults; environment-specific configuration is injected at deployment time. Operators need to trace the final value, know which source provided it, and verify that the application actually receives that value. This is especially important for endpoints, ports, feature flags, resource limits, connection settings, and secrets.
 
-## 1. Cấu hình đi qua nhiều lớp
+## 1. Configuration Passes Through Multiple Layers
 
-Một ứng dụng container có thể nhận cấu hình từ nhiều nguồn:
+A containerized application can receive configuration from many sources:
 
-- Giá trị mặc định được viết trong mã nguồn.
-- File cấu hình được đóng gói trong image.
-- Biến môi trường được khai báo bằng ENV trong Dockerfile.
-- Tham số lúc tạo container như docker run -e hoặc --env-file.
-- Cấu hình service trong Docker Compose.
-- File được mount từ host hoặc secret/config store.
-- Tham số dòng lệnh truyền vào tiến trình.
-- Cấu hình được lấy động từ dịch vụ bên ngoài khi ứng dụng khởi động hoặc trong lúc chạy.
+- Default values written in source code.
+- Configuration files packaged inside the image.
+- Environment variables declared with `ENV` in the Dockerfile.
+- Container creation arguments such as `docker run -e` or `--env-file`.
+- Service configuration in Docker Compose.
+- Files mounted from the host or a secret/config store.
+- Command-line arguments passed to the process.
+- Configuration fetched dynamically from an external service at application startup or during runtime.
 
-Không có một thứ tự ưu tiên chung cho mọi ứng dụng. Docker và Compose quyết định môi trường của container được tạo như thế nào; framework và chính ứng dụng quyết định cách kết hợp environment, file cấu hình, command-line argument và giá trị mặc định.
+There is no universal precedence order across all applications. Docker and Compose determine how the container's environment is constructed; the framework and the application itself determine how environment variables, configuration files, command-line arguments, and defaults are combined.
 
-Vì vậy, cần tách hai câu hỏi:
+Therefore, separate two questions:
 
-1. **Container nhận những đầu vào nào?** Đây là phần thuộc Docker, Compose hoặc nền tảng điều phối.
-2. **Ứng dụng chọn giá trị nào từ các đầu vào đó?** Đây là phần thuộc cơ chế cấu hình của ứng dụng.
+1. **What inputs does the container receive?** This belongs to Docker, Compose, or the orchestration platform.
+2. **Which value does the application choose from those inputs?** This belongs to the application's configuration mechanism.
 
-Một biến môi trường có thể tồn tại trong container nhưng ứng dụng không đọc biến đó. Ngược lại, ứng dụng có thể đọc file được mount và ưu tiên file đó hơn environment variable. Chỉ xem docker inspect hoặc printenv chưa đủ để kết luận giá trị nghiệp vụ cuối cùng.
+An environment variable may exist inside the container, yet the application might not read it. Conversely, the application might read a mounted file and give that file higher precedence than an environment variable. Checking only `docker inspect` or `printenv` is not enough to conclude the final business value.
 
-## 2. Phân biệt cấu hình build-time và runtime
+## 2. Distinguishing Build-Time and Runtime Configuration
 
-Một lỗi phổ biến là nhầm dữ liệu được dùng khi build image với cấu hình được dùng khi container chạy.
+A common mistake is confusing data used during image builds with configuration used when the container runs.
 
-### 2.1. ARG là đầu vào build
+### 2.1. ARG Is a Build Input
 
-Dockerfile có thể khai báo ARG:
+A Dockerfile can declare `ARG`:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -43,19 +43,19 @@ RUN echo "Building version: $BUILD_VERSION"
 CMD ["sh", "-c", "echo container started"]
 ~~~
 
-ARG được dùng trong quá trình build. Giá trị có thể được truyền bằng:
+`ARG` is used during the build process. Values can be passed with:
 
 ~~~bash
 docker build --build-arg BUILD_VERSION=1.2.0 -t example/app:1.2.0 .
 ~~~
 
-ARG không tự động trở thành biến môi trường của tiến trình trong container. Nếu ứng dụng cần một giá trị lúc runtime, hãy khai báo ENV hoặc truyền biến lúc tạo container.
+`ARG` does not automatically become an environment variable for processes inside the container. If the application needs a value at runtime, declare `ENV` or pass the variable when creating the container.
 
-Không dùng ARG để truyền password, token hoặc private key. Build argument có thể xuất hiện trong metadata, lịch sử build hoặc thông tin cache tùy cách sử dụng và công cụ. Hãy dùng secret mount dành cho build khi một bước build cần credential.
+Do not use `ARG` to pass passwords, tokens, or private keys. Build arguments can appear in metadata, build history, or cache information depending on usage and tools. Use build-time secret mounts when a build step requires credentials.
 
-### 2.2. ENV là mặc định trong image
+### 2.2. ENV Provides Defaults in the Image
 
-Dockerfile có thể khai báo ENV:
+A Dockerfile can declare `ENV`:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -69,37 +69,37 @@ COPY app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Các giá trị ENV được lưu trong cấu hình image và được kế thừa khi tạo container. Chúng là mặc định runtime, có thể được ghi đè bằng biến môi trường khi tạo container.
+`ENV` values are stored in the image configuration and inherited when containers are created. They serve as runtime defaults that can be overridden by environment variables when creating the container.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm example/app:1.0
 docker run --rm -e APP_PORT=9090 example/app:1.0
 ~~~
 
-Container đầu tiên nhận APP_PORT=8080 từ image. Container thứ hai nhận APP_PORT=9090 từ tham số runtime.
+The first container receives `APP_PORT=8080` from the image. The second container receives `APP_PORT=9090` from runtime arguments.
 
-### 2.3. Bảng phân biệt
+### 2.3. Comparison Table
 
-| Nguồn | Thời điểm áp dụng | Có tự thành environment runtime? |
+| Source | When Applied | Automatically Becomes Runtime Environment? |
 |---|---|---|
-| ARG | Build image | Không, trừ khi được dùng để tạo ENV hoặc dữ liệu khác |
-| ENV | Định nghĩa image và runtime | Có |
-| docker run -e | Tạo container | Có |
-| docker run --env-file | Tạo container | Có |
-| Compose environment | Tạo service container | Có |
-| File được mount | Khi container chạy | Không tự động; ứng dụng phải đọc file |
-| Tham số command/entrypoint | Khi tiến trình khởi chạy | Không phải environment; ứng dụng phải phân tích tham số |
-| Secret mount | Khi container chạy | Không tự động thành environment; ứng dụng đọc file hoặc provider tương ứng |
+| `ARG` | Image build | No, unless used to set `ENV` or other data |
+| `ENV` | Image definition and runtime | Yes |
+| `docker run -e` | Container creation | Yes |
+| `docker run --env-file` | Container creation | Yes |
+| Compose `environment` | Service container creation | Yes |
+| Mounted file | When container runs | Not automatically; application must read the file |
+| Command/entrypoint arguments | When process starts | Not environment; application must parse arguments |
+| Secret mount | When container runs | Does not automatically become environment; application reads file or provider |
 
-Thiết kế rõ build-time và runtime giúp cùng một image có thể chạy ở development, staging và production với cấu hình khác nhau mà không phải build lại image cho từng môi trường.
+Clearly separating build-time and runtime allows the same image to run in development, staging, and production with different configurations without rebuilding the image for each environment.
 
-## 3. Thứ tự ưu tiên ở lớp Docker
+## 3. Precedence at the Docker Layer
 
-Khi image có ENV và người tạo container truyền biến cùng tên, giá trị runtime được ưu tiên.
+When an image has `ENV` and the container creator passes a variable with the same name, the runtime value takes precedence.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -107,37 +107,37 @@ ENV APP_MODE=image-default
 CMD ["sh", "-c", "printf 'APP_MODE=%s\\n' \"$APP_MODE\""]
 ~~~
 
-Build image:
+Build the image:
 
 ~~~bash
 docker build -t config-demo:1.0 .
 ~~~
 
-Chạy theo mặc định:
+Run with defaults:
 
 ~~~bash
 docker run --rm config-demo:1.0
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 APP_MODE=image-default
 ~~~
 
-Ghi đè khi tạo container:
+Override when creating container:
 
 ~~~bash
 docker run --rm -e APP_MODE=staging config-demo:1.0
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 APP_MODE=staging
 ~~~
 
-Có thể dùng env file:
+An env file can be used:
 
 ~~~text
 APP_MODE=testing
@@ -148,29 +148,29 @@ LOG_LEVEL=debug
 docker run --rm --env-file ./app.env config-demo:1.0
 ~~~
 
-Trong ví dụ này, APP_MODE từ app.env thay thế giá trị mặc định trong image.
+In this example, `APP_MODE` from `app.env` replaces the default value in the image.
 
-### 3.1. Truyền biến không ghi giá trị
+### 3.1. Passing a Variable Without Specifying a Value
 
-Docker CLI cho phép truyền tên biến mà không chỉ định giá trị:
+The Docker CLI lets you pass a variable name without specifying a value:
 
 ~~~bash
 docker run --rm -e APP_MODE config-demo:1.0
 ~~~
 
-Docker lấy giá trị APP_MODE từ môi trường của tiến trình Docker client nếu biến đó được đặt. Nếu biến không tồn tại trong môi trường client, kết quả có thể là biến không được đặt trong container.
+Docker takes the `APP_MODE` value from the Docker client process's environment if that variable is set. If the variable does not exist in the client environment, the variable may remain unset in the container.
 
-Điều này khác với:
+This differs from:
 
 ~~~bash
 docker run --rm -e APP_MODE= config-demo:1.0
 ~~~
 
-Cách thứ hai đặt biến APP_MODE thành chuỗi rỗng. Ứng dụng có thể phân biệt ba trạng thái: không có biến, biến có giá trị rỗng và biến có giá trị cụ thể. Cần xác định chính sách fallback cho từng trạng thái.
+The second form sets `APP_MODE` to an empty string. Applications can distinguish three states: variable absent, variable with an empty value, and variable with a specific value. Define the fallback policy for each state.
 
-### 3.2. Nhiều env file
+### 3.2. Multiple Env Files
 
-Docker CLI hỗ trợ truyền nhiều file:
+The Docker CLI supports passing multiple files:
 
 ~~~bash
 docker run --rm \
@@ -179,24 +179,24 @@ docker run --rm \
   example/app:1.0
 ~~~
 
-Khi cùng một biến xuất hiện nhiều lần, giá trị được khai báo sau có thể ghi đè giá trị trước theo thứ tự xử lý của CLI. Biến truyền trực tiếp bằng -e cũng có thể ghi đè giá trị từ env file.
+When the same variable appears multiple times, a value declared later can override an earlier value according to CLI processing order. Variables passed directly via `-e` can also override values from env files.
 
-Để tránh phụ thuộc vào trí nhớ của người vận hành, nên quy định rõ file nền, file theo môi trường và biến override có chủ đích. Không để nhiều file cùng định nghĩa một biến quan trọng mà không có quy tắc ưu tiên được ghi lại.
+To avoid relying on operator memory, clearly define base files, environment-specific files, and intentional override variables. Avoid having multiple files define the same critical variable without a documented precedence rule.
 
-## 4. Thứ tự ưu tiên trong Docker Compose
+## 4. Precedence in Docker Compose
 
-Compose có thêm một lớp xử lý: nó nội suy biến trong file Compose trước khi tạo container. Cần phân biệt biến dùng để **nội suy cấu hình Compose** với biến thực sự được đưa vào môi trường container.
+Compose adds another processing layer: it interpolates variables in the Compose file before creating containers. Distinguish variables used for **Compose configuration interpolation** from variables actually injected into the container environment.
 
-### 4.1. File .env chủ yếu phục vụ nội suy
+### 4.1. The .env File Primarily Serves Interpolation
 
-Ví dụ file .env ở thư mục dự án:
+Example `.env` file in the project directory:
 
 ~~~dotenv
 IMAGE_TAG=1.4.0
 APP_PORT=8080
 ~~~
 
-File Compose:
+Compose file:
 
 ~~~yaml
 services:
@@ -206,9 +206,9 @@ services:
       - "$APP_PORT:8080"
 ~~~
 
-Compose dùng IMAGE_TAG và APP_PORT để tạo cấu hình image và port mapping. Điều đó không có nghĩa mọi biến trong .env tự động xuất hiện bên trong container.
+Compose uses `IMAGE_TAG` and `APP_PORT` to construct the image reference and port mapping. That does not mean every variable in `.env` automatically appears inside the container.
 
-Muốn đưa biến vào container, khai báo environment hoặc env_file:
+To pass variables into the container, declare `environment` or `env_file`:
 
 ~~~yaml
 services:
@@ -221,21 +221,21 @@ services:
       LOG_LEVEL: info
 ~~~
 
-Ở đây, app.env và environment mới là các nguồn cấu hình môi trường của container. File .env được dùng để nội suy các biểu thức trong Compose, trừ khi được tham chiếu rõ ràng qua env_file hoặc environment.
+Here, `app.env` and `environment` are the container's environment configuration sources. `.env` is used to interpolate expressions in Compose unless explicitly referenced via `env_file` or `environment`.
 
-### 4.2. Thứ tự ưu tiên phổ biến
+### 4.2. Common Precedence Order
 
-Khi cùng một biến được cung cấp từ nhiều nguồn Compose, quy tắc ưu tiên thường được hiểu theo thứ tự cao xuống thấp như sau:
+When the same variable is supplied from multiple Compose sources, precedence is commonly understood from highest to lowest as follows:
 
-1. Giá trị truyền trực tiếp qua docker compose run -e cho lệnh run một lần.
-2. Giá trị environment hoặc env_file được nội suy từ shell hay nguồn interpolation của Compose.
-3. Giá trị khai báo trong environment của service.
-4. Giá trị trong env_file của service.
-5. Giá trị ENV mặc định trong image.
+1. Values passed directly via `docker compose run -e` for a one-off run command.
+2. `environment` or `env_file` values interpolated from the shell or Compose interpolation sources.
+3. Values declared in the service's `environment`.
+4. Values in the service's `env_file`.
+5. Default `ENV` values in the image.
 
-Chi tiết có thể khác theo cách khai báo, phiên bản Compose và lệnh đang dùng. Hãy xem kết quả cấu hình đã được Compose phân giải và kiểm tra môi trường của container thực tế.
+Details can vary depending on how variables are declared, the Compose version, and the command used. Inspect the resolved Compose configuration and check the actual container environment.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -248,7 +248,7 @@ services:
       LOG_LEVEL: info
 ~~~
 
-Nếu app.env có:
+If `app.env` has:
 
 ~~~dotenv
 APP_MODE=file
@@ -256,59 +256,59 @@ LOG_LEVEL=debug
 CACHE_ENABLED=true
 ~~~
 
-container nhận:
+the container receives:
 
-- APP_MODE=compose vì environment của service ghi đè env_file.
-- LOG_LEVEL=info vì environment ghi đè env_file.
-- CACHE_ENABLED=true vì chỉ có trong env_file, không bị nguồn cao hơn ghi đè.
+- `APP_MODE=compose` because the service's `environment` overrides `env_file`.
+- `LOG_LEVEL=info` because `environment` overrides `env_file`.
+- `CACHE_ENABLED=true` because it is only in `env_file` and not overridden by a higher source.
 
-Nếu image khai báo ENV APP_MODE=image, giá trị Compose vẫn được ưu tiên.
+If the image declares `ENV APP_MODE=image`, the Compose value still takes precedence.
 
-### 4.3. Override cho một lần chạy
+### 4.3. Overriding for a Single Run
 
-Lệnh:
+The command:
 
 ~~~bash
 docker compose run -e APP_MODE=diagnostic api
 ~~~
 
-cung cấp override cho container được tạo bởi lệnh compose run. Nó hữu ích khi chạy một tác vụ kiểm tra hoặc command tạm thời.
+provides an override for the container created by `compose run`. It is useful when running a diagnostic check or temporary command.
 
-Đây không phải thay đổi vĩnh viễn file Compose. Lần docker compose up tiếp theo vẫn dùng cấu hình service được khai báo trong project.
+This does not permanently modify the Compose file. The next `docker compose up` continues using the service configuration declared in the project.
 
-### 4.4. Xem cấu hình Compose đã nội suy
+### 4.4. Viewing Interpolated Compose Configuration
 
-Dùng:
+Use:
 
 ~~~bash
 docker compose config
 ~~~
 
-Lệnh này hiển thị mô hình Compose sau khi nội suy và hợp nhất các file cấu hình. Nó giúp phát hiện biến chưa được thay thế, đường dẫn sai hoặc cấu hình service không như mong đợi.
+This command displays the Compose model after interpolation and merging configuration files. It helps detect unsubstituted variables, incorrect paths, or unexpected service configuration.
 
-Tuy nhiên, output có thể chứa giá trị nhạy cảm nếu chúng được khai báo trực tiếp trong cấu hình. Không đưa output đầy đủ vào ticket công khai, log CI hoặc chat không được kiểm soát. Khi chia sẻ kết quả, hãy che password, token, private endpoint và dữ liệu nhạy cảm.
+However, output may contain sensitive values if they are declared directly in configuration. Do not post full output in public tickets, CI logs, or uncontrolled chats. When sharing results, redact passwords, tokens, private endpoints, and sensitive data.
 
-## 5. Thứ tự ưu tiên bên trong ứng dụng
+## 5. Precedence Inside the Application
 
-Sau khi container được tạo, ứng dụng vẫn có thể nhận nhiều nguồn cấu hình. Ví dụ một ứng dụng có:
+Once the container is created, the application can still receive multiple configuration sources. For example, an application has:
 
-- Mặc định trong mã nguồn.
-- application.yaml được đóng gói trong image.
-- File cấu hình mount tại runtime.
+- Defaults in source code.
+- `application.yaml` packaged inside the image.
+- A configuration file mounted at runtime.
 - Environment variables.
 - Command-line arguments.
-- Cấu hình từ remote config service.
+- Configuration from a remote config service.
 
-Thứ tự ưu tiên giữa các nguồn này phụ thuộc framework và cách ứng dụng được viết. Một mô hình thường gặp là:
+Precedence among these sources depends on the framework and how the application is written. A typical model is:
 
 ~~~text
-Giá trị mặc định trong mã nguồn
+Default values in source code
              |
              v
-File cấu hình mặc định trong image
+Default configuration file in image
              |
              v
-File cấu hình theo môi trường được mount
+Mounted environment-specific configuration file
              |
              v
 Environment variables
@@ -317,54 +317,54 @@ Environment variables
 Command-line arguments
              |
              v
-Giá trị cuối ứng dụng sử dụng
+Final value used by the application
 ~~~
 
-Đây chỉ là mô hình minh họa, không phải quy tắc chung của mọi framework. Một số framework đặt file cấu hình ngoài image cao hơn environment; một số cho command-line arguments ưu tiên cao nhất; một số ứng dụng tự đọc file sau khi đã bind environment và ghi đè giá trị.
+This is an illustrative model only, not a universal rule across all frameworks. Some frameworks rank external configuration files higher than environment variables; some give command-line arguments the highest priority; some applications read a file manually after binding environment variables and overwrite values.
 
-Không được suy ra thứ tự từ tên file hoặc từ cách một framework khác hoạt động. Hãy đọc tài liệu cấu hình của framework và xác minh trong ứng dụng đang triển khai.
+Do not infer precedence from filenames or from how another framework behaves. Read the configuration documentation for your framework and verify in the deployed application.
 
-### 5.1. Ví dụ cấu hình ứng dụng Java
+### 5.1. Java Application Configuration Example
 
-Một ứng dụng Java có thể nhận tham số:
+A Java application can accept arguments:
 
 ~~~bash
 java -jar app.jar --server.port=9090
 ~~~
 
-Hoặc đọc environment:
+Or read environment:
 
 ~~~text
 SERVER_PORT=8080
 ~~~
 
-Nếu framework hỗ trợ ánh xạ SERVER_PORT thành server.port và command-line argument được ưu tiên hơn environment, ứng dụng sẽ lắng nghe cổng 9090. Nhưng kết quả cuối cùng vẫn phụ thuộc framework, thứ tự property source và mã khởi tạo của ứng dụng.
+If the framework supports mapping `SERVER_PORT` to `server.port` and command-line arguments take precedence over environment variables, the application listens on port 9090. Still, the final outcome depends on the framework, property source ordering, and application startup code.
 
-Trong Spring Boot, command-line properties thông thường có độ ưu tiên cao hơn environment variables và application config data. Tuy nhiên, các profile, import, property source tùy chỉnh hoặc code tự ghi đè có thể làm kết quả phức tạp hơn. Khi dùng framework cụ thể, hãy xác minh theo phiên bản và cấu hình thực tế.
+In Spring Boot, command-line properties typically have higher priority than environment variables and application config data. However, profiles, imports, custom property sources, or manual overrides in code can make results more complex. When using a specific framework, verify against the exact version and configuration in use.
 
-### 5.2. Ví dụ ứng dụng tự đọc file
+### 5.2. Example Where the Application Reads a File Manually
 
-Giả sử container có:
+Suppose the container has:
 
 ~~~text
 APP_MODE=production
 ~~~
 
-và file mount:
+and a mounted file:
 
 ~~~yaml
 mode: maintenance
 ~~~
 
-Nếu code ứng dụng đọc file sau khi lấy APP_MODE rồi gán mode từ file vào cùng đối tượng cấu hình, giá trị cuối có thể là maintenance. Docker không quyết định thứ tự này; đó là logic trong ứng dụng.
+If application code reads the file after retrieving `APP_MODE` and assigns `mode` from the file onto the same configuration object, the final value could be `maintenance`. Docker does not decide this order; it is application logic.
 
-Vì vậy, cần biết không chỉ nguồn nào có mặt mà còn thời điểm và thứ tự ứng dụng nạp chúng.
+Therefore, you need to know not only which sources are present, but also when and in what order the application loads them.
 
-## 6. File cấu hình được mount và đường dẫn runtime
+## 6. Mounted Configuration Files and Runtime Paths
 
-Một cách phổ biến để cung cấp cấu hình là mount file từ host hoặc volume vào container.
+A common way to supply configuration is mounting files from the host or a volume into the container.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -373,51 +373,51 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Ứng dụng có thể đọc /app/config/application.yaml. Mount readonly ngăn tiến trình container ghi thay đổi trở lại nguồn mount theo đường dẫn đó.
+The application can read `/app/config/application.yaml`. A `readonly` mount prevents the container process from writing changes back to the mount source via that path.
 
-Cần kiểm tra:
+Verify:
 
-- Đường dẫn source trên host có tồn tại và đúng nội dung không.
-- Target trong container có đúng với đường dẫn ứng dụng đọc không.
-- Quyền đọc file có phù hợp với user chạy container không.
-- Mount có che khuất file cấu hình được đóng gói trong image không.
-- Ứng dụng đọc file lúc startup hay theo dõi thay đổi trong lúc chạy.
+- The source path on the host exists and has the right contents.
+- The target in the container matches the path the application reads.
+- File read permissions match the user running the container.
+- The mount does not obscure configuration files packaged in the image.
+- Whether the application reads the file at startup or watches for changes while running.
 
-### 6.1. Mount có thể che khuất nội dung trong image
+### 6.1. Mounts Can Obscure Content in the Image
 
-Nếu image chứa /app/config/default.yaml và bind mount một thư mục rỗng vào /app/config, file mặc định trong image bị che khuất trong lúc container chạy.
+If the image contains `/app/config/default.yaml` and you bind-mount an empty directory onto `/app/config`, the default file in the image is hidden while the container runs.
 
-Ứng dụng có thể báo thiếu file dù file vẫn tồn tại trong image layer. Hãy kiểm tra mount target khi chẩn đoán cấu hình không được đọc.
+The application may report a missing file even though the file exists in the image layer. Check mount targets when diagnosing unread configuration.
 
-### 6.2. Thay file trên host không bảo đảm ứng dụng tự cập nhật
+### 6.2. Changing a File on the Host Does Not Guarantee Automatic Application Updates
 
-Bind mount cho phép container nhìn thấy dữ liệu tại đường dẫn mount theo cơ chế filesystem. Nhưng ứng dụng có thể chỉ đọc file một lần khi startup. Nếu file thay đổi sau đó, ứng dụng không nhất thiết tự nạp lại.
+Bind mounts let the container see data at the mount path via filesystem behavior. However, the application might read the file only once at startup. If the file changes afterward, the application does not necessarily reload it automatically.
 
-Một số framework hỗ trợ reload, watcher hoặc refresh endpoint; số khác cần restart/recreate container. Phải kiểm tra cơ chế reload của ứng dụng trước khi dựa vào cập nhật file nóng.
+Some frameworks support reload, watchers, or refresh endpoints; others require restarting or recreating the container. Check the application's reload mechanism before relying on hot file updates.
 
-## 7. Giá trị rỗng, không tồn tại và giá trị mặc định
+## 7. Empty Values, Unset Variables, and Default Values
 
-Ba trạng thái cấu hình thường bị nhầm lẫn:
+Three configuration states are frequently confused:
 
-| Trạng thái | Ví dụ | Ý nghĩa có thể có |
+| State | Example | Possible Meaning |
 |---|---|---|
-| Không được đặt | Không có APP_MODE trong environment | Ứng dụng dùng fallback hoặc báo lỗi |
-| Chuỗi rỗng | APP_MODE= | Biến tồn tại nhưng không có nội dung |
-| Giá trị cụ thể | APP_MODE=production | Ứng dụng nhận chuỗi production |
+| Unset | `APP_MODE` not present in environment | Application uses fallback or reports an error |
+| Empty string | `APP_MODE=` | Variable exists but has no content |
+| Specific value | `APP_MODE=production` | Application receives the string `production` |
 
-Ứng dụng cần quy định rõ cách xử lý từng trạng thái. Ví dụ:
+The application must define clearly how each state is handled. For example:
 
-- Nếu không có biến, dùng mặc định.
-- Nếu biến rỗng, từ chối khởi động vì cấu hình thiếu.
-- Nếu biến có giá trị, xác thực và sử dụng.
+- If the variable is absent, use the default.
+- If the variable is empty, refuse to start because configuration is missing.
+- If the variable has a value, validate and use it.
 
-Hoặc một ứng dụng có thể xem chuỗi rỗng tương đương không được đặt. Đây là quyết định ở tầng ứng dụng, không nên để các thành viên tự suy đoán.
+Alternatively, an application may treat an empty string identically to an unset variable. This is an application-layer decision and should not be left for team members to guess.
 
-### 7.1. Boolean và kiểu dữ liệu
+### 7.1. Booleans and Data Types
 
-Environment variables luôn là chuỗi. Ứng dụng cần parse và xác thực kiểu dữ liệu.
+Environment variables are always strings. The application must parse and validate data types.
 
-Ví dụ:
+Example:
 
 ~~~dotenv
 FEATURE_ENABLED=false
@@ -425,87 +425,87 @@ HTTP_TIMEOUT_SECONDS=5
 MAX_CONNECTIONS=40
 ~~~
 
-Các lỗi phổ biến:
+Common mistakes:
 
-- Đọc chuỗi false như một giá trị truthy vì code chỉ kiểm tra biến có tồn tại.
-- Parse số thất bại nhưng âm thầm dùng 0.
-- Nhầm đơn vị milliseconds với seconds.
-- Không giới hạn giá trị âm hoặc giá trị vượt ngưỡng.
-- Chấp nhận giá trị không hợp lệ rồi lỗi ở một thời điểm muộn.
+- Reading the string `false` as truthy because code only checks if the variable exists.
+- Failing to parse a number and silently defaulting to `0`.
+- Confusing milliseconds with seconds.
+- Not bounding negative values or out-of-range values.
+- Accepting an invalid value and failing at a later point.
 
-Hãy parse cấu hình một lần trong giai đoạn khởi động, kiểm tra kiểu, phạm vi và quan hệ giữa các giá trị. Nếu cấu hình bắt buộc sai, ứng dụng nên báo lỗi rõ ràng và dừng với mã thoát phù hợp thay vì tiếp tục ở trạng thái không xác định.
+Parse configuration once during startup, checking types, ranges, and relationships between values. If required configuration is invalid, the application should report a clear error and exit with an appropriate exit code instead of continuing in an undefined state.
 
-## 8. Xác định giá trị ứng dụng thực nhận
+## 8. Determining Effective Values Received by the Application
 
-Để biết ứng dụng đang dùng giá trị nào, cần quan sát theo từng lớp. Không nên chỉ kiểm tra file nguồn rồi kết luận.
+To know which value the application is using, observe layer by layer. Do not inspect only the source files and jump to conclusions.
 
-### 8.1. Kiểm tra cấu hình image
+### 8.1. Inspecting Image Configuration
 
-Xem ENV mặc định trong image:
+View default `ENV` in the image:
 
 ~~~bash
 docker image inspect example/api:1.0
 ~~~
 
-Có thể lọc trường cấu hình:
+You can filter configuration fields:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Env}}' example/api:1.0
 ~~~
 
-Kết quả cho biết các biến được lưu trong cấu hình image. Nó không phản ánh override khi container được tạo hoặc giá trị ứng dụng cuối cùng sau khi xử lý file và command-line arguments.
+The result shows variables stored in the image configuration. It does not reflect overrides when the container is created or the final application value after processing files and command-line arguments.
 
-### 8.2. Kiểm tra cấu hình container
+### 8.2. Inspecting Container Configuration
 
-Xem biến môi trường đã gắn vào container:
+View environment variables attached to the container:
 
 ~~~bash
 docker inspect --format '{{json .Config.Env}}' api
 ~~~
 
-Trường Config.Env phản ánh environment được cấu hình cho container. Đây là nơi hữu ích để kiểm tra giá trị từ image và runtime đã được hợp nhất.
+The `Config.Env` field reflects the environment configured for the container. This is a useful place to inspect merged values from the image and runtime.
 
-Lưu ý: output có thể chứa password hoặc token. Không hiển thị hoặc lưu output nguyên vẹn nếu container có secret trong environment. Chỉ truy vấn biến không nhạy cảm hoặc dùng cách lọc và che giá trị.
+Note: output may contain passwords or tokens. Do not display or save intact output if the container has secrets in its environment. Query only non-sensitive variables or use filtering and redaction.
 
-### 8.3. Kiểm tra environment của tiến trình
+### 8.3. Inspecting Process Environment
 
-Có thể xem environment của tiến trình chính trong container:
+You can check the environment of the main process inside the container:
 
 ~~~bash
 docker exec api printenv APP_MODE
 docker exec api printenv LOG_LEVEL
 ~~~
 
-Lệnh docker exec khởi chạy một tiến trình mới trong container và cho nó kế thừa environment của container, trừ khi có override riêng cho lệnh exec. Kết quả này hữu ích để kiểm tra biến mà một tiến trình mới nhìn thấy.
+`docker exec` starts a new process inside the container and lets it inherit the container's environment, unless overridden for the `exec` command itself. This result is useful for checking what variables a new process sees.
 
-Tuy nhiên, nó không chứng minh tiến trình ứng dụng hiện tại đã đọc lại hoặc đang sử dụng đúng giá trị đó. Nếu ứng dụng đọc cấu hình khi startup, environment của tiến trình hiện tại là snapshot tại thời điểm tiến trình được tạo.
+However, it does not prove the current application process re-read or is using that exact value. If the application reads configuration at startup, the running process's environment is a snapshot from when the process was created.
 
-Không chạy printenv không tham số trên production nếu environment chứa secret. Chỉ truy vấn tên biến cần kiểm tra và che giá trị nhạy cảm.
+Do not run `printenv` without arguments in production if the environment contains secrets. Query only the variable name you need to check and mask sensitive values.
 
-### 8.4. Kiểm tra tham số tiến trình
+### 8.4. Inspecting Process Arguments
 
-Xem command và entrypoint của container:
+View the container's command and entrypoint:
 
 ~~~bash
 docker inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' api
 ~~~
 
-Tham số dòng lệnh có thể ghi đè environment hoặc file cấu hình trong ứng dụng. Cần kiểm tra command thực tế, wrapper script và cách entrypoint xây dựng lệnh chạy.
+Command-line arguments can override environment variables or configuration files inside the application. Inspect the actual command, wrapper scripts, and how the entrypoint constructs the execution command.
 
-Nếu entrypoint shell tự tạo tham số từ environment, giá trị cuối có thể khác giá trị nhìn thấy trong Config.Env.
+If a shell entrypoint dynamically constructs arguments from environment variables, the final values may differ from what appears in `Config.Env`.
 
-### 8.5. Kiểm tra qua ứng dụng
+### 8.5. Inspecting Through the Application
 
-Cách đáng tin cậy nhất là cung cấp cơ chế quan sát cấu hình đã parse ở tầng ứng dụng, ví dụ:
+The most reliable method is providing observability for parsed configuration at the application layer, such as:
 
-- Endpoint nội bộ chỉ hiển thị cấu hình không nhạy cảm.
-- Log startup ghi tên nguồn cấu hình và giá trị đã chuẩn hóa.
-- Diagnostic command in cấu hình hiệu lực đã che secret.
-- Metric hoặc trạng thái cho biết profile, mode và phiên bản cấu hình đang hoạt động.
+- An internal endpoint that displays only non-sensitive configuration.
+- Startup logs recording configuration source names and normalized values.
+- A diagnostic command printing effective configuration with secrets redacted.
+- Metrics or status indicators showing the active profile, mode, and configuration version.
 
-Không tạo endpoint công khai trả toàn bộ configuration object. Không ghi password, token, private key, connection string đầy đủ hoặc dữ liệu cá nhân vào log.
+Do not create a public endpoint that returns the entire configuration object. Do not write passwords, tokens, private keys, full connection strings, or personal data to logs.
 
-Một báo cáo cấu hình tốt có thể hiển thị:
+A good configuration report might show:
 
 ~~~text
 APP_MODE=production        source=environment
@@ -514,60 +514,60 @@ FEATURE_X_ENABLED=false    source=mounted-file
 DATABASE_PASSWORD=[REDACTED] source=secret-file
 ~~~
 
-Nguồn và giá trị phải được lấy từ đối tượng cấu hình sau khi ứng dụng đã giải quyết precedence, không chỉ tổng hợp từ các file đầu vào.
+Sources and values must be taken from the configuration object after the application resolves precedence, not merely aggregated from input files.
 
-## 9. Thay đổi cấu hình có cần tạo lại container không?
+## 9. Does Changing Configuration Require Recreating the Container?
 
-Khi container được tạo, Docker thiết lập environment cho tiến trình. Sửa file .env trên host hoặc thay biến trong shell sau đó không tự thay đổi environment của tiến trình đang chạy.
+When a container is created, Docker sets the environment for its process. Editing `.env` on the host or changing variables in the shell afterward does not automatically alter the environment of a running process.
 
-Các trường hợp thường gặp:
+Common scenarios:
 
-| Thay đổi | Có tự cập nhật tiến trình đang chạy? |
+| Change | Automatically Updates Running Process? |
 |---|---|
-| Sửa file .env dùng để nội suy Compose | Không |
-| Sửa giá trị environment trong Compose | Không, cần tạo lại container |
-| Chạy docker exec -e | Chỉ ảnh hưởng tiến trình exec được tạo bởi lệnh đó |
-| Sửa ENV trong Dockerfile | Cần build image mới và tạo container mới |
-| Sửa file bind mount | Container có thể nhìn thấy file mới, nhưng ứng dụng phải hỗ trợ reload |
-| Thay secret/config mount | Phụ thuộc loại mount và cơ chế cập nhật của nền tảng; ứng dụng vẫn cần đọc lại |
-| Gửi signal reload | Chỉ có tác dụng nếu ứng dụng hỗ trợ signal đó |
+| Editing `.env` used for Compose interpolation | No |
+| Editing `environment` values in Compose | No; container must be recreated |
+| Running `docker exec -e` | Affects only the exec process created by that command |
+| Editing `ENV` in Dockerfile | Requires building a new image and creating a new container |
+| Editing a bind-mounted file | Container may see the new file, but application must support reload |
+| Replacing a secret/config mount | Depends on mount type and platform update mechanism; application still must re-read |
+| Sending a reload signal | Only works if the application supports that signal |
 
-### 9.1. Recreate container sau khi đổi environment
+### 9.1. Recreating Containers After Changing Environment
 
-Với Compose:
+With Compose:
 
 ~~~bash
 docker compose up -d --force-recreate api
 ~~~
 
-Lệnh này tạo lại container theo cấu hình hiện tại. Cần bảo đảm dữ liệu bền vững nằm trong volume hoặc storage độc lập, vì writable layer của container cũ sẽ không được chuyển sang container mới.
+This command recreates the container according to current configuration. Ensure persistent data resides in volumes or independent storage, because the old container's writable layer is not carried over to the new container.
 
-Có thể dùng:
+You can use:
 
 ~~~bash
 docker compose config
 docker compose up -d api
 ~~~
 
-Compose thường nhận ra thay đổi cấu hình và tạo lại service container khi cần. --force-recreate buộc tạo lại ngay cả khi Compose không nhận diện khác biệt. Hãy chọn lệnh theo mục tiêu và kiểm tra tác động tới các service phụ thuộc.
+Compose normally detects configuration changes and recreates service containers when needed. `--force-recreate` forces recreation even when Compose does not detect a difference. Choose the command based on your goal and check impacts on dependent services.
 
-### 9.2. Không dùng docker exec -e để sửa ứng dụng đang chạy
+### 9.2. Do Not Use docker exec -e to Patch a Running Application
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker exec -e LOG_LEVEL=debug api printenv LOG_LEVEL
 ~~~
 
-Lệnh trên tạo một tiến trình printenv mới với LOG_LEVEL=debug. Nó không thay đổi environment của tiến trình API đang chạy và không sửa cấu hình container.
+This command spawns a new `printenv` process with `LOG_LEVEL=debug`. It does not change the environment of the running API process and does not modify container configuration.
 
-Để thay đổi cấu hình của ứng dụng, hãy cập nhật nguồn cấu hình có thẩm quyền rồi reload theo cơ chế ứng dụng hỗ trợ hoặc tạo lại container.
+To change application configuration, update the authoritative configuration source and then reload via an application-supported mechanism or recreate the container.
 
-## 10. Cấu hình và secret trong Docker Compose
+## 10. Configuration and Secrets in Docker Compose
 
-Compose có thể cung cấp cấu hình không nhạy cảm qua environment hoặc file mount, và có thể cấp secret dưới dạng file trong những môi trường hỗ trợ.
+Compose can supply non-sensitive configuration via environment or file mounts, and can provide secrets as files in supported environments.
 
-Ví dụ dùng file cấu hình:
+Example using a configuration file:
 
 ~~~yaml
 services:
@@ -582,7 +582,7 @@ services:
         read_only: true
 ~~~
 
-Ví dụ khai báo secret:
+Example declaring a secret:
 
 ~~~yaml
 services:
@@ -596,17 +596,17 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Ứng dụng đọc secret từ file được mount theo vị trí mà Compose cung cấp. Với Compose local, cần hiểu rõ cách triển khai và bảo vệ file nguồn trên host; không nên giả định mọi tính năng secret local có cùng mô hình bảo vệ như Docker Swarm hoặc secret manager của nền tảng điều phối.
+The application reads the secret from the mounted file at the location provided by Compose. With local Compose, understand how host source files are deployed and protected; do not assume every local secret feature shares the same protection model as Docker Swarm or an orchestrator's secret manager.
 
-Không đặt secret trực tiếp trong file Compose được commit vào repository. File secret nguồn cần có quyền truy cập hạn chế, được quản lý vòng đời và không bị đưa vào build context.
+Do not place secrets directly inside a Compose file committed to a repository. Source secret files must have restricted access permissions, lifecycle management, and must be excluded from the build context.
 
-## 11. Cấu hình trong nền tảng điều phối
+## 11. Configuration in Orchestration Platforms
 
-Khi chạy trên Kubernetes hoặc nền tảng điều phối khác, một lớp cấu hình nữa xuất hiện. Ví dụ Kubernetes có ConfigMap và Secret.
+When running on Kubernetes or another orchestration platform, another configuration layer appears. For example, Kubernetes has ConfigMap and Secret.
 
-### 11.1. Environment từ ConfigMap và Secret
+### 11.1. Environment from ConfigMap and Secret
 
-Pod có thể đưa dữ liệu từ ConfigMap hoặc Secret vào environment:
+A Pod can inject data from a ConfigMap or Secret into environment variables:
 
 ~~~yaml
 env:
@@ -624,76 +624,76 @@ env:
         key: database-password
 ~~~
 
-Các biến được thiết lập cho container khi Pod được tạo. Nếu ConfigMap hoặc Secret thay đổi, environment của container đang chạy không tự cập nhật. Thường cần rollout/restart Pod để tiến trình mới nhận giá trị mới.
+Variables are set for the container when the Pod is created. If the ConfigMap or Secret changes, the running container's environment does not update automatically. A Pod rollout/restart is usually required for a new process to receive the new values.
 
-### 11.2. Mount ConfigMap hoặc Secret thành file
+### 11.2. Mounting ConfigMap or Secret as Files
 
-Kubernetes cũng có thể mount ConfigMap hoặc Secret thành volume. Nội dung file có thể được cập nhật theo cơ chế của kubelet, nhưng ứng dụng cần hỗ trợ đọc lại file. Một số kiểu mount như subPath có hành vi cập nhật khác và thường không nhận cập nhật nội dung theo cách volume directory thông thường.
+Kubernetes can also mount a ConfigMap or Secret as a volume. File contents may be updated via kubelet's mechanism, but the application must support re-reading files. Some mount types such as `subPath` behave differently on updates and generally do not receive content updates like regular directory volume mounts.
 
-Nếu ứng dụng chỉ đọc file một lần khi startup, hãy dùng rollout hoặc cơ chế reload rõ ràng sau khi cấu hình thay đổi.
+If the application reads files only once at startup, use an explicit rollout or reload mechanism after configuration changes.
 
-### 11.3. Nguồn nào có quyền ưu tiên?
+### 11.3. Which Source Takes Precedence?
 
-Kubernetes quyết định giá trị được đưa vào environment hoặc filesystem của container. Ứng dụng tiếp tục quyết định thứ tự ưu tiên giữa environment, file cấu hình và command-line arguments.
+Kubernetes determines what values are placed into the container's environment or filesystem. The application continues to decide precedence among environment variables, configuration files, and command-line arguments.
 
-Không nên giả định ConfigMap luôn cao hơn Secret hoặc file luôn cao hơn environment. Nếu hai nguồn cùng ánh xạ tới một property, quy tắc nằm ở cách khai báo Pod và framework ứng dụng.
+Do not assume ConfigMap always outranks Secret or files always outrank environment variables. If two sources map to the same property, the rule lies in the Pod specification and the application framework.
 
-## 12. Xác thực và chuẩn hóa cấu hình khi startup
+## 12. Validating and Normalizing Configuration at Startup
 
-Ứng dụng nên xử lý cấu hình tập trung thay vì đọc biến môi trường tùy tiện ở nhiều nơi trong code.
+Applications should handle configuration centrally rather than reading environment variables ad hoc throughout the codebase.
 
-Một quy trình startup phù hợp:
+A sound startup sequence:
 
-1. Nạp các nguồn cấu hình được hỗ trợ.
-2. Áp dụng thứ tự ưu tiên đã xác định.
-3. Parse kiểu dữ liệu.
-4. Kiểm tra giá trị bắt buộc.
-5. Kiểm tra miền giá trị và quan hệ giữa các property.
-6. Chuẩn hóa giá trị như URL, path, duration hoặc enum.
-7. Tạo đối tượng cấu hình bất biến hoặc có quy tắc cập nhật rõ ràng.
-8. Log nguồn cấu hình và giá trị không nhạy cảm.
-9. Chỉ bắt đầu nhận traffic khi cấu hình hợp lệ.
+1. Load supported configuration sources.
+2. Apply the defined precedence order.
+3. Parse data types.
+4. Check required values.
+5. Validate value ranges and relationships between properties.
+6. Normalize values such as URLs, paths, durations, or enums.
+7. Build an immutable configuration object or one with explicit update rules.
+8. Log configuration source names and non-sensitive values.
+9. Begin accepting traffic only when configuration is valid.
 
-Ví dụ kiểm tra:
+Validation examples:
 
 ~~~text
-HTTP_PORT phải là số nguyên trong khoảng 1..65535
-HTTP_TIMEOUT phải lớn hơn 0
-APP_MODE thuộc dev, staging hoặc production
-DATABASE_URL phải có scheme và hostname hợp lệ
-DATABASE_PASSWORD phải được cung cấp từ secret source
+HTTP_PORT must be an integer in 1..65535
+HTTP_TIMEOUT must be greater than 0
+APP_MODE must be dev, staging, or production
+DATABASE_URL must have a valid scheme and hostname
+DATABASE_PASSWORD must be supplied from a secret source
 ~~~
 
-Nếu cấu hình không hợp lệ, ứng dụng nên dừng sớm và đưa ra thông báo cụ thể về tên property, nguồn hoặc lỗi parse. Không đưa giá trị secret vào thông báo lỗi.
+If configuration is invalid, the application should fail early and emit a specific message identifying the property name, source, or parse error. Do not include secret values in error messages.
 
-### 12.1. Không âm thầm fallback với cấu hình bắt buộc
+### 12.1. Do Not Silently Fall Back for Required Configuration
 
-Giả sử DATABASE_HOST bị thiếu. Nếu ứng dụng tự động dùng localhost, container có thể khởi động nhưng kết nối database thất bại về sau. Điều này làm lỗi khó tìm hơn.
+Suppose `DATABASE_HOST` is missing. If the application automatically falls back to `localhost`, the container might start but fail to connect to the database later. This makes errors harder to diagnose.
 
-Với cấu hình bắt buộc, nên fail fast. Với cấu hình tùy chọn, có thể dùng mặc định an toàn và ghi nhận rõ việc fallback.
+For required configuration, fail fast. For optional configuration, use safe defaults and clearly record the fallback.
 
-### 12.2. Phân biệt cấu hình và secret
+### 12.2. Distinguishing Configuration and Secrets
 
-Cấu hình thông thường có thể gồm cổng, profile, log level, feature flag và timeout. Secret gồm password, token, private key và credential.
+Regular configuration can include ports, profiles, log levels, feature flags, and timeouts. Secrets include passwords, tokens, private keys, and credentials.
 
-Không nên dùng cùng một cách quản lý cho cả hai. Secret cần quyền truy cập chặt, mã hóa khi lưu/truyền, audit và quy trình rotate. Environment variable có thể tiện nhưng thường dễ xuất hiện trong inspect, dump hoặc diagnostic output. Khi phù hợp, dùng secret file hoặc secret manager.
+Do not manage both the same way. Secrets require tight access control, encryption at rest/in transit, auditing, and rotation workflows. Environment variables may be convenient, but often appear in inspect output, dumps, or diagnostic output. When appropriate, use secret files or a secret manager.
 
-## 13. Quy trình truy vết một giá trị bị sai
+## 13. Workflow for Tracing an Incorrect Value
 
-Giả sử API lắng nghe cổng 8080 dù file Compose đặt APP_PORT=9090. Hãy truy vết theo thứ tự:
+Suppose an API listens on port 8080 even though the Compose file sets `APP_PORT=9090`. Trace in order:
 
-1. **Xác định property ứng dụng đọc:** ứng dụng dùng APP_PORT, SERVER_PORT hay một tên khác?
-2. **Kiểm tra mặc định trong code:** có giá trị fallback 8080 không?
-3. **Kiểm tra file cấu hình:** application.yaml có đặt port 8080 không?
-4. **Kiểm tra image ENV:** image có ENV APP_PORT hoặc SERVER_PORT không?
-5. **Kiểm tra cấu hình Compose đã phân giải:** environment, env_file và interpolation có đúng không?
-6. **Kiểm tra container Config.Env:** container thực tế có nhận 9090 không?
-7. **Kiểm tra command/entrypoint:** có tham số --server.port=8080 hoặc script ghi đè không?
-8. **Kiểm tra property source trong ứng dụng:** framework đang ưu tiên nguồn nào?
-9. **Kiểm tra listener thực tế:** ứng dụng đang bind cổng nào?
-10. **Xác minh sau recreate/reload:** tiến trình mới đã nhận cấu hình mới chưa?
+1. **Identify the property the application reads:** does the app use `APP_PORT`, `SERVER_PORT`, or another name?
+2. **Check code defaults:** is there a fallback value of `8080`?
+3. **Check configuration files:** does `application.yaml` set port `8080`?
+4. **Check image ENV:** does the image have `ENV APP_PORT` or `SERVER_PORT`?
+5. **Check resolved Compose config:** are `environment`, `env_file`, and interpolation correct?
+6. **Check container Config.Env:** did the container actually receive `9090`?
+7. **Check command/entrypoint:** is there a `--server.port=8080` argument or overriding script?
+8. **Check property sources in the app:** which source does the framework prioritize?
+9. **Check the actual listener:** which port is the application bound to?
+10. **Verify after recreate/reload:** has the new process picked up the new configuration?
 
-Các lệnh hỗ trợ:
+Helpful commands:
 
 ~~~bash
 docker compose config
@@ -703,23 +703,23 @@ docker exec api printenv APP_PORT
 docker logs --tail 100 api
 ~~~
 
-Các lệnh inspect có thể làm lộ secret. Hãy chỉ chạy phần truy vấn cần thiết, không chia sẻ output thô và xóa/che giá trị nhạy cảm trước khi đưa vào hệ thống ghi nhận sự cố.
+Inspect commands can expose secrets. Run only the specific queries needed, do not share raw output, and strip/redact sensitive values before putting them into incident tracking systems.
 
-### 13.1. Kiểm tra cổng thực sự đang lắng nghe
+### 13.1. Checking the Port Actually Listening
 
-Environment có thể báo APP_PORT=9090 nhưng ứng dụng vẫn bind 8080 vì đọc property khác hoặc tham số dòng lệnh ghi đè.
+The environment might report `APP_PORT=9090`, yet the application still binds `8080` because it reads a different property or a command-line argument overrides it.
 
-Nếu image có công cụ phù hợp:
+If the image includes suitable tools:
 
 ~~~bash
 docker exec api ss -lnt
 ~~~
 
-Hoặc kiểm tra endpoint từ đúng network namespace. Kết quả listener và request thực tế mới xác nhận cổng đang được sử dụng.
+Or test the endpoint from the proper network namespace. Actual listener output and live requests confirm which port is in use.
 
-### 13.2. Ghi nhận nguồn cấu hình
+### 13.2. Recording the Configuration Source
 
-Một ứng dụng có thể cung cấp diagnostic report:
+An application can provide a diagnostic report:
 
 ~~~text
 Property: http.port
@@ -729,7 +729,7 @@ Validation: passed
 Sensitive: no
 ~~~
 
-Đối với secret:
+For secrets:
 
 ~~~text
 Property: database.password
@@ -739,39 +739,39 @@ Validation: passed
 Sensitive: yes
 ~~~
 
-Báo cáo nên thể hiện nguồn, trạng thái validation và việc che giá trị. Đây là cách hiệu quả để phân biệt cấu hình đã được truyền với cấu hình ứng dụng thực sự chọn.
+Reports should show the source, validation status, and value redaction. This is an effective way to distinguish passed configuration from configuration the application actually selected.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-**Sửa .env nhưng container vẫn dùng giá trị cũ.** File .env được dùng cho nội suy Compose; container đang chạy không tự nhận environment mới. Kiểm tra cách khai báo và recreate container.
+**Editing `.env` while the container still uses old values.** `.env` is used for Compose interpolation; a running container does not automatically pick up a new environment. Check declarations and recreate the container.
 
-**Nhầm .env với env_file.** .env thường cung cấp biến nội suy cho Compose; env_file đưa biến vào environment của service.
+**Confusing `.env` with `env_file`.** `.env` typically supplies interpolation variables for Compose; `env_file` injects variables into the service's environment.
 
-**ENV trong Dockerfile luôn thắng runtime.** Biến truyền lúc tạo container có thể ghi đè ENV mặc định trong image.
+**Assuming `ENV` in Dockerfile always beats runtime.** Variables passed at container creation can override default `ENV` in the image.
 
-**ARG được dùng như runtime variable.** ARG chỉ thuộc build scope trừ khi được chuyển sang ENV hoặc dữ liệu khác.
+**Using `ARG` as a runtime variable.** `ARG` belongs only to build scope unless passed into `ENV` or other artifacts.
 
-**Biến tồn tại nhưng ứng dụng không dùng.** Ứng dụng có thể đọc tên property khác, ưu tiên file hoặc command-line argument, hoặc chỉ đọc environment lúc startup.
+**Variable exists, yet the application does not use it.** The app might read a different property name, prioritize files or command-line arguments, or read the environment only at startup.
 
-**Đổi biến bằng docker exec -e để sửa tiến trình chính.** Override chỉ dành cho tiến trình exec mới, không sửa environment của tiến trình đang chạy.
+**Using `docker exec -e` to change variables on the main process.** The override applies only to the new exec process, not the running process's environment.
 
-**File mount đã đổi nhưng ứng dụng vẫn dùng giá trị cũ.** Ứng dụng có thể chỉ đọc file khi startup và chưa hỗ trợ reload.
+**Mounted file changed, yet the app still uses the old value.** The app might read the file only at startup and not support reload.
 
-**Không phân biệt biến rỗng và biến không tồn tại.** Fallback có thể hoạt động sai hoặc cấu hình bắt buộc bị bỏ qua.
+**Failing to distinguish empty variables from unset variables.** Fallbacks may behave unexpectedly or required configuration checks may be bypassed.
 
-**In toàn bộ environment để debug.** Output có thể chứa credential. Chỉ kiểm tra biến cần thiết và che secret.
+**Printing the entire environment for debugging.** Output may contain credentials. Check only necessary variables and redact secrets.
 
-**Secret được ghi vào Dockerfile ENV hoặc image layer.** Secret có thể bị lưu trong image metadata/layer và lộ qua inspect hoặc registry. Dùng secret management phù hợp.
+**Writing secrets into Dockerfile `ENV` or image layers.** Secrets can be stored in image metadata/layers and exposed via inspect or registries. Use proper secret management.
 
-**Tạo container mới nhưng mất dữ liệu.** Writable layer bị thay mới. Dữ liệu cần giữ phải nằm trong volume hoặc storage độc lập.
+**Recreating a container and losing data.** The writable layer is replaced. Data that must persist needs to live in volumes or independent storage.
 
-**Compose config hiển thị secret trong CI log.** Cấu hình đã nội suy có thể chứa giá trị nhạy cảm. Che output và giới hạn quyền truy cập log.
+**`compose config` showing secrets in CI logs.** Interpolated configuration may contain sensitive values. Redact output and restrict log access.
 
-## 15. Bài thực hành: truy vết cấu hình từ image tới ứng dụng
+## 15. Hands-On Lab: Tracing Configuration from Image to Application
 
-Bài thực hành dùng một container Alpine để quan sát cách Docker hợp nhất ENV trong image với giá trị runtime. Cần có Docker Engine hoặc Docker Desktop.
+This lab uses an Alpine container to observe how Docker merges image `ENV` with runtime values. Docker Engine or Docker Desktop is required.
 
-### 15.1. Tạo Dockerfile
+### 15.1. Create Dockerfile
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -788,20 +788,20 @@ Build:
 docker build -t config-precedence-lab:1.0 .
 ~~~
 
-### 15.2. Chạy với mặc định image
+### 15.2. Run with Image Defaults
 
 ~~~bash
 docker run --rm config-precedence-lab:1.0
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 APP_MODE=image
 LOG_LEVEL=warn
 ~~~
 
-### 15.3. Override bằng -e
+### 15.3. Override with -e
 
 ~~~bash
 docker run --rm \
@@ -810,33 +810,33 @@ docker run --rm \
   config-precedence-lab:1.0
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 APP_MODE=staging
 LOG_LEVEL=info
 ~~~
 
-### 15.4. Override bằng env file
+### 15.4. Override with an Env File
 
-Tạo app.env:
+Create `app.env`:
 
 ~~~dotenv
 APP_MODE=testing
 LOG_LEVEL=debug
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker run --rm --env-file ./app.env config-precedence-lab:1.0
 ~~~
 
-Kết quả phản ánh giá trị trong file env.
+The output reflects the values in the env file.
 
-### 15.5. Kiểm tra cấu hình container
+### 15.5. Inspect Container Configuration
 
-Chạy container nền:
+Run a background container:
 
 ~~~bash
 docker run -d \
@@ -845,63 +845,63 @@ docker run -d \
   config-precedence-lab:1.0
 ~~~
 
-Container có thể thoát ngay sau khi in cấu hình. Với bài thực hành cần giữ container để inspect, có thể dùng image lab khác với tiến trình sleep hoặc thêm command phù hợp.
+The container may exit immediately after printing configuration. For labs where the container needs to stay running for inspection, use another lab image with a sleep process or add an appropriate command.
 
-Xem image default và container config:
+View image defaults and container config:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Env}}' config-precedence-lab:1.0
 docker inspect --format '{{json .Config.Env}}' config-check
 ~~~
 
-So sánh hai kết quả để nhận biết giá trị trong image và giá trị sau khi tạo container. Không dùng cách này để in secret trong môi trường thật.
+Compare both outputs to see values in the image versus values after container creation. Do not use this technique to print secrets in real environments.
 
-Dọn tài nguyên:
+Clean up resources:
 
 ~~~bash
 docker rm -f config-check
 ~~~
 
-## 16. Quy trình thiết kế thứ tự ưu tiên cấu hình
+## 16. Workflow for Designing Configuration Precedence
 
-Khi xây dựng ứng dụng container, nhóm có thể áp dụng quy trình sau:
+When building containerized applications, teams can follow this workflow:
 
-1. Liệt kê property cần cấu hình và phân loại bắt buộc/tùy chọn.
-2. Xác định nguồn có thẩm quyền cho từng property.
-3. Quy định thứ tự ưu tiên giữa mặc định, file, environment, command line và remote config.
-4. Tách ARG build-time khỏi ENV runtime.
-5. Giữ image có mặc định an toàn, không chứa secret theo môi trường.
-6. Đưa cấu hình theo môi trường qua environment hoặc file mount có kiểm soát.
-7. Quản lý secret qua secret manager hoặc secret mount phù hợp.
-8. Parse, validate và chuẩn hóa cấu hình ở startup.
-9. Ghi log tên nguồn và giá trị không nhạy cảm.
-10. Cung cấp diagnostic an toàn để xem giá trị hiệu lực.
-11. Xác định cấu hình nào cần restart/recreate và cấu hình nào hỗ trợ reload.
-12. Thử nghiệm các trường hợp biến thiếu, rỗng, bị override và sai kiểu.
-13. Kiểm tra lại sau triển khai bằng listener, health check và hành vi ứng dụng.
+1. List properties requiring configuration and classify them as required or optional.
+2. Identify the authoritative source for each property.
+3. Define precedence among defaults, files, environment, command line, and remote config.
+4. Separate build-time `ARG` from runtime `ENV`.
+5. Keep safe defaults in the image without environment-specific secrets.
+6. Supply environment-specific configuration via controlled environment variables or file mounts.
+7. Manage secrets via an appropriate secret manager or secret mount.
+8. Parse, validate, and normalize configuration at startup.
+9. Log source names and non-sensitive values.
+10. Provide safe diagnostics to view effective values.
+11. Identify which configuration changes require restart/recreate and which support reload.
+12. Test missing, empty, overridden, and mistyped variable cases.
+13. Verify after deployment via listeners, health checks, and application behavior.
 
-Nên quản lý tên biến thống nhất giữa Dockerfile, Compose, pipeline và ứng dụng. Nếu một property có nhiều alias, hãy xác định alias nào được ưu tiên và có thời hạn loại bỏ alias cũ.
+Keep variable names consistent across Dockerfile, Compose, pipelines, and the application. If a property has multiple aliases, define which alias takes precedence and set a deprecation timeline for old aliases.
 
-## 17. Checklist xác định giá trị ứng dụng thực nhận
+## 17. Checklist for Determining Effective Application Values
 
-- [ ] Đã phân biệt ARG build-time và ENV runtime.
-- [ ] Đã xác định mặc định được lưu trong image.
-- [ ] Đã kiểm tra biến được truyền bằng docker run hoặc Compose.
-- [ ] Đã phân biệt .env nội suy với env_file của service.
-- [ ] Đã xem cấu hình Compose sau khi nội suy.
-- [ ] Đã xác định file cấu hình được mount và thứ tự ứng dụng đọc file.
-- [ ] Đã kiểm tra command, entrypoint và tham số dòng lệnh.
-- [ ] Đã đọc quy tắc precedence của framework thực tế.
-- [ ] Đã phân biệt biến không tồn tại, chuỗi rỗng và giá trị cụ thể.
-- [ ] Đã parse và validate kiểu dữ liệu cùng miền giá trị.
-- [ ] Đã xác định thay đổi nào cần reload hoặc recreate container.
-- [ ] Đã kiểm tra giá trị hiệu lực từ tầng ứng dụng.
-- [ ] Diagnostic và log đã che secret.
-- [ ] Secret không được lưu trong Dockerfile, image layer hoặc output CI.
-- [ ] Đã xác minh hành vi sau triển khai bằng kiểm tra chức năng thực tế.
+- [ ] Distinguished build-time `ARG` from runtime `ENV`.
+- [ ] Identified defaults stored in the image.
+- [ ] Checked variables passed via `docker run` or Compose.
+- [ ] Distinguished interpolation `.env` from service `env_file`.
+- [ ] Reviewed Compose configuration after interpolation.
+- [ ] Identified mounted configuration files and the order the application reads them.
+- [ ] Checked command, entrypoint, and command-line arguments.
+- [ ] Read the precedence rules of the actual framework.
+- [ ] Distinguished unset variables, empty strings, and explicit values.
+- [ ] Parsed and validated data types and value ranges.
+- [ ] Identified which changes require reload or container recreate.
+- [ ] Verified effective values from the application layer.
+- [ ] Redacted secrets in diagnostics and logs.
+- [ ] Kept secrets out of Dockerfiles, image layers, and CI output.
+- [ ] Verified post-deployment behavior through real functional checks.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Thứ tự ưu tiên cấu hình có ít nhất hai lớp: Docker/Compose quyết định environment và file được cung cấp cho container; ứng dụng hoặc framework quyết định nguồn nào thắng khi kết hợp các đầu vào đó. ENV trong image là mặc định runtime, biến được truyền khi tạo container có thể ghi đè nó, còn ARG chủ yếu phục vụ build. File .env của Compose thường dùng cho nội suy; env_file và environment mới đưa biến vào service.
+Configuration precedence has at least two layers: Docker/Compose determines the environment and files supplied to the container; the application or framework determines which source wins when combining those inputs. `ENV` in the image provides runtime defaults, variables passed at container creation can override them, while `ARG` primarily serves the build. Compose's `.env` file typically serves interpolation; `env_file` and `environment` actually inject variables into the service.
 
-Muốn xác định giá trị ứng dụng thực nhận, hãy truy vết từ image, cấu hình Compose, container environment, command/entrypoint, file mount đến property source trong ứng dụng. Xác minh giá trị sau khi parse, kiểm tra listener hoặc hành vi thực tế và ghi nhận nguồn cấu hình mà không làm lộ secret. Quy tắc precedence được tài liệu hóa, validation lúc startup và diagnostic an toàn giúp cùng một image chạy nhất quán qua nhiều môi trường mà vẫn kiểm soát được cấu hình runtime.
+To determine the value the application actually receives, trace from the image, Compose configuration, container environment, command/entrypoint, and mounted files all the way to property sources inside the application. Verify parsed values, check the actual listener or behavior, and record configuration sources without exposing secrets. Documented precedence rules, startup validation, and safe diagnostics allow the same image to run consistently across environments while keeping runtime configuration under control.

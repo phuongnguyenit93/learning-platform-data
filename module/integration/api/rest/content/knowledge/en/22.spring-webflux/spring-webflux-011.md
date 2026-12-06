@@ -1,13 +1,13 @@
-# Phân biệt lựa chọn reactive với lựa chọn phong cách REST
+# Distinguishing Reactive Choices from REST Style Choices
 
-## 1. Hai quyết định kiến trúc khác nhau
+## 1. Two Distinct Architectural Decisions
 
-Một nhóm xây dịch vụ đơn hàng hỏi: “API đã dùng REST thì có nên chuyển sang Spring WebFlux để *reactive* hơn không?” Câu hỏi này trộn lẫn hai vấn đề:
+A team building an order service asks: "Our API already uses REST—should we switch to Spring WebFlux to make it more *reactive*?" This question conflates two separate concerns:
 
-- **Phong cách API/REST**: tài nguyên được định danh và thao tác như thế nào qua HTTP; URI, method, status, representation, cache, conditional requests, liên kết và hợp đồng có nghĩa gì đối với client?
-- **Mô hình thực thi reactive**: server nhận request, phối hợp I/O và phát kết quả như thế nào; có cần thread chờ, luồng dữ liệu bất đồng bộ và cơ chế backpressure không?
+- **API / REST style**: how resources are identified and manipulated over HTTP; what URIs, methods, statuses, representations, caching, conditional requests, links, and contracts mean to clients.
+- **Reactive execution model**: how the server accepts requests, coordinates I/O, and delivers results; whether it avoids waiting threads and uses asynchronous data streams and backpressure.
 
-Ví dụ **cùng một hợp đồng**:
+Example of **the exact same contract**:
 
 ```http
 GET /api/orders/ord-123 HTTP/1.1
@@ -24,45 +24,45 @@ Cache-Control: private, no-store
 {"id":"ord-123","status":"CONFIRMED","totalMinor":125000,"currency":"VND"}
 ```
 
-Hợp đồng này có thể chạy trên **Spring MVC** hoặc **Spring WebFlux**. Đổi stack nhưng giữ URI, method, representation, status và security thì **REST contract không đổi**.
+This contract can run on **Spring MVC** or **Spring WebFlux**. Changing the runtime stack while keeping URIs, methods, representations, statuses, and security leaves the **REST contract unchanged**.
 
-Ngược lại, một controller WebFlux vẫn có thể cung cấp một endpoint hành động kiểu `POST /runEverything` thiếu mô hình tài nguyên rõ ràng. `Mono` và `Flux` không tự biến API đó thành REST.
+Conversely, a WebFlux controller can still expose an RPC-like action endpoint such as `POST /runEverything` with no clear resource model. `Mono` and `Flux` do not turn such an API into REST.
 
-| Trục | Các lựa chọn điển hình | Cần đánh giá |
+| Axis | Typical Options | What to Evaluate |
 | --- | --- | --- |
-| **Hợp đồng bên ngoài** | REST/resource-oriented HTTP; RPC over HTTP; GraphQL; SSE/event API | Tài nguyên, method, status, tính tương thích, quyền truy cập, cache |
-| **Mô hình xử lý bên trong** | Blocking/thread-per-request, Servlet async, reactive non-blocking | I/O, mức đồng thời, latency, memory, backpressure, thư viện và độ phức tạp |
+| **External contract** | REST/resource-oriented HTTP; RPC over HTTP; GraphQL; SSE/event API | Resources, methods, statuses, compatibility, access control, caching |
+| **Internal execution model** | Blocking/thread-per-request, Servlet async, reactive non-blocking | I/O, concurrency, latency, memory, backpressure, library support, complexity |
 
-Trong chương **Spring WebFlux** thuộc module **INTEGRATION_API_REST**, người học đã có mục tiêu thiết kế REST theo resource/URI, HTTP method/status, phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring. Bài này giúp chọn kiến trúc thực thi **mà không nhầm với thay đổi hợp đồng API**.
+In the **Spring WebFlux** chapter of module **INTEGRATION_API_REST**, you have learned to design REST around resources/URIs, HTTP methods/statuses, pagination, caching, idempotency, OpenAPI, authn/authz, error handling, and Java/Spring testing. This lesson helps you choose the execution architecture **without confusing it with changing the API contract**.
 
-**Mục tiêu:** phân biệt REST/reactive; hiểu `Mono`/`Flux`, event loop và backpressure; chọn MVC/WebFlux; bảo toàn HTTP contract, bảo mật và kiểm thử.
+**Objectives:** separate REST from reactive; understand `Mono`/`Flux`, the event loop, and backpressure; choose between MVC and WebFlux; preserve HTTP contracts, security, and testing.
 
-## 2. REST trả lời “API có ý nghĩa gì?”, reactive trả lời “xử lý bằng cách nào?”
+## 2. REST Answers "What Does the API Mean?", Reactive Answers "How Is It Executed?"
 
-### 2.1. REST không yêu cầu Reactive Streams
+### 2.1. REST Does Not Require Reactive Streams
 
-Khi thiết kế API theo resource, xét:
+When designing a resource-oriented API, consider:
 
-1. URI định danh tài nguyên, ví dụ `/api/orders/{id}`; representation cho biết trạng thái tài nguyên.
-2. Method có nghĩa nhất quán: `GET` đọc, `POST` tạo/yêu cầu xử lý, `PUT` thay thế, `PATCH` cập nhật một phần, `DELETE` xóa theo hợp đồng.
-3. Status phản ánh kết quả HTTP: `200`, `201`, `202`, `204`, `400`, `401`, `403`, `404`, `409`, `412`, `429`, v.v.
-4. Header/hợp đồng thống nhất: `Location`, `ETag`, `If-Match`, `Cache-Control`, media type, idempotency policy và Problem Details.
-5. Mô hình REST theo nghĩa kiến trúc còn quan tâm tính stateless, cacheability, uniform interface, layered system và hypermedia khi áp dụng đầy đủ các ràng buộc REST.
+1. URIs identify resources, such as `/api/orders/{id}`; representations convey resource state.
+2. Methods carry consistent semantics: `GET` reads, `POST` creates/requests processing, `PUT` replaces, `PATCH` partially updates, `DELETE` removes per contract.
+3. Status codes reflect HTTP outcomes: `200`, `201`, `202`, `204`, `400`, `401`, `403`, `404`, `409`, `412`, `429`, etc.
+4. Consistent headers/contracts: `Location`, `ETag`, `If-Match`, `Cache-Control`, media types, idempotency policy, and Problem Details.
+5. Architecturally, REST also considers statelessness, cacheability, uniform interface, layered system, and hypermedia when full REST constraints apply.
 
-Không điều nào trong số này bắt buộc backend phải dùng non-blocking I/O, Reactor, `Flux`, virtual thread hay một kiểu database driver cụ thể.
+None of these require the backend to use non-blocking I/O, Reactor, `Flux`, virtual threads, or a specific database driver.
 
-### 2.2. Reactive không tự quyết định HTTP semantics
+### 2.2. Reactive Does Not Decide HTTP Semantics
 
-`Mono<T>` trong Project Reactor phát **tối đa một giá trị** rồi hoàn tất hoặc phát lỗi; `Flux<T>` phát **0 đến nhiều giá trị** với tín hiệu complete/error. Đây là abstraction cho luồng bất đồng bộ, không phải mã HTTP:
+In Project Reactor, `Mono<T>` emits **at most one value** before completing or erroring; `Flux<T>` emits **0 to many values** followed by complete or error. These are asynchronous stream abstractions, not HTTP status codes:
 
 ```java
 Mono<OrderView> oneOrder;
 Flux<OrderEvent> manyEvents;
 ```
 
-`Mono.empty()` không mặc định là `404`, `Flux` không mặc định là `202`; controller quyết định status theo hợp đồng HTTP.
+`Mono.empty()` does not mean `404` by default, and `Flux` does not mean `202` by default; the controller maps outcomes according to the HTTP contract.
 
-Ví dụ `POST /api/report-operations` trả ngay:
+For example, `POST /api/report-operations` returning immediately:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -72,15 +72,15 @@ Content-Type: application/json
 {"id":"op-42","status":"PENDING"}
 ```
 
-Đây là **thiết kế workflow bất đồng bộ ở HTTP**, có thể cài đặt bằng MVC hoặc WebFlux. Nó **khác** với một WebFlux `Mono<ResponseEntity<Report>>` giữ kết nối chờ đến khi có báo cáo rồi trả `200`.
+This is an **asynchronous HTTP workflow design**, implementable in either MVC or WebFlux. It is **different** from a WebFlux `Mono<ResponseEntity<Report>>` that holds the connection open until the report finishes and returns `200`.
 
-**Điểm quyết định:** REST và reactive có thể kết hợp hoặc lựa chọn riêng. Chọn REST theo hợp đồng giao tiếp, reactive theo concurrency/I/O và hệ sinh thái; ghi hai quyết định riêng.
+**Decision point:** REST and reactive can be combined or chosen independently. Choose REST for the communication contract, and reactive for concurrency/I/O and ecosystem fit; record those two decisions separately.
 
-## 3. Điều gì thật sự xảy ra trong một ứng dụng WebFlux?
+## 3. What Actually Happens Inside a WebFlux Application?
 
-### 3.1. Event loop và non-blocking I/O
+### 3.1. Event Loop and Non-Blocking I/O
 
-Khi dùng Reactor Netty (lựa chọn phổ biến của Spring WebFlux), một nhóm nhỏ event-loop threads nhận và xử lý các sự kiện socket. Thay vì giữ một thread ngủ chờ downstream, code gắn callback/chuỗi xử lý để tiếp tục khi dữ liệu sẵn sàng.
+With Reactor Netty (Spring WebFlux's common runtime), a small group of event-loop threads handles socket events. Rather than parking a thread waiting on downstream I/O, code registers callbacks/pipelines that resume once data is ready.
 
 ```mermaid
 flowchart LR
@@ -88,39 +88,39 @@ flowchart LR
     N --> H[WebFlux handler]
     H --> S[Reactive service]
     S --> D[(Reactive DB / non-blocking HTTP)]
-    D -->|Tín hiệu kết quả| S
+    D -->|Result signal| S
     S --> H
     H --> N
     N --> C
 ```
 
-Lợi ích tiềm năng là phục vụ **nhiều kết nối đang chờ I/O** với ít thread hơn; nó không bảo đảm mọi endpoint nhanh hơn. Nếu logic xử lý CPU-bound, database đã quá tải, hoặc code gọi thư viện blocking trên event loop, lợi ích giảm mạnh và tail latency có thể tệ hơn.
+The potential benefit is serving **many connections waiting on I/O** with fewer threads; it does not make every endpoint faster. If work is CPU-bound, the database is already saturated, or code calls blocking libraries on the event loop, the gains vanish and tail latency can worsen.
 
-### 3.2. Bốn nguyên tắc cần nhớ
+### 3.2. Four Core Principles to Remember
 
-- **Laziness:** nhiều publisher Reactor là *cold*; chuỗi thao tác chưa thực thi cho đến khi có subscription, và mỗi subscription mới có thể kích hoạt I/O lần nữa.
-- **Composition:** dùng `map` cho biến đổi đồng bộ, `flatMap` khi callback trả `Mono`/`Flux` bất đồng bộ; không tự gọi `.subscribe()` trong controller thông thường.
-- **Không block event loop:** không dùng `.block()`, `Thread.sleep`, JDBC/JPA blocking hoặc REST client blocking trực tiếp trên đường xử lý non-blocking.
-- **Signals:** có `onNext`, `onError`, `onComplete`, `cancel`; HTTP error/timeout/cancellation cần chính sách riêng, không xem chúng đồng nghĩa thất bại nghiệp vụ.
+- **Laziness:** many Reactor publishers are *cold*; the pipeline does not run until subscribed, and each new subscription can re-trigger I/O.
+- **Composition:** use `map` for synchronous transforms and `flatMap` when callbacks return asynchronous `Mono`/`Flux`; never call `.subscribe()` manually inside normal controllers.
+- **Never block the event loop:** never call `.block()`, `Thread.sleep`, blocking JDBC/JPA, or blocking REST clients directly on non-blocking paths.
+- **Signals:** `onNext`, `onError`, `onComplete`, and `cancel`; HTTP errors, timeouts, and cancellations need explicit policies and should not be conflated with business failure.
 
-Ví dụ `Mono.just(repository.findById(id))` **không phải non-blocking**: `findById` đã chạy chặn trước khi tạo `Mono`. Tương tự, bọc một lời gọi JPA trong `map(...)` có thể vẫn chặn event-loop thread.
+For example, `Mono.just(repository.findById(id))` **is not non-blocking**: `findById` already ran synchronously before the `Mono` was created. Likewise, wrapping a JPA call inside `map(...)` can still block an event-loop thread.
 
-### 3.3. Backpressure có giới hạn ranh giới
+### 3.3. Backpressure Has Clear Boundaries
 
-Reactive Streams cho consumer yêu cầu tốc độ phát bằng *demand*, thay vì producer tràn dữ liệu vô hạn; Reactor hỗ trợ phối hợp nhu cầu đó qua nhiều operators. Tuy vậy:
+Reactive Streams lets consumers regulate emission rate via *demand* instead of letting producers flood them; Reactor coordinates demand across operators. Still:
 
-- Không phải **mọi nguồn** (JDBC blocking, callback ngoài, message broker, API bên thứ ba) đều tự tuân thủ demand.
-- Buffer, `flatMap` concurrency hoặc pipeline chuyển thread có thể tạo bộ nhớ đệm đáng kể.
-- TCP/HTTP connection, browser và gateway vẫn có giới hạn timeout, bandwidth, connection count.
-- Backpressure **không** đảm bảo một operation nghiệp vụ được thực thi đúng một lần.
+- Not **every source** (blocking JDBC, external callbacks, message brokers, third-party APIs) honors demand natively.
+- Buffers, `flatMap` concurrency, or thread-switching pipelines can still accumulate significant memory.
+- TCP/HTTP connections, browsers, and gateways still impose timeouts, bandwidth limits, and connection caps.
+- Backpressure **does not** guarantee an operation executes exactly once.
 
-Đừng hiểu “trả `Flux`” là hệ thống tự có quota, retry, kiểm soát tài nguyên và thứ tự sự kiện. Chúng vẫn phải được thiết kế.
+Never assume "returning `Flux`" gives you quotas, retries, resource limits, or event ordering for free—those must still be engineered.
 
-## 4. Cùng hợp đồng REST, hai cách viết controller
+## 4. Same REST Contract, Two Ways to Write Controllers
 
-Giả sử `GET /api/orders/{id}` trả JSON đơn hàng hoặc `404`, còn `GET /api/orders?limit=20&cursor=...` trả trang `{items, nextCursor}`. Các status, schema, quyền và URI phải ổn định bất kể công nghệ server.
+Suppose `GET /api/orders/{id}` returns order JSON or `404`, and `GET /api/orders?limit=20&cursor=...` returns a `{items, nextCursor}` page. Statuses, schemas, permissions, and URIs must stay identical regardless of server stack.
 
-Ở Spring MVC, controller có thể trả đối tượng trực tiếp:
+In Spring MVC, a controller can return objects directly:
 
 ```java
 @GetMapping("/{id}")
@@ -131,11 +131,11 @@ public ResponseEntity<OrderView> get(@PathVariable String id,
 }
 ```
 
-Nếu `query.findVisibleTo` chặn trên JDBC, servlet request thread chờ đến khi query xong. Chuyển sang WebFlux **không buộc đổi path, status, schema hay quyền truy cập**; khác biệt nằm ở cách `query` tạo kết quả.
+If `query.findVisibleTo` blocks on JDBC, the Servlet request thread waits until the query finishes. Moving to WebFlux **does not require changing paths, statuses, schemas, or permissions**; the difference lies in how `query` produces results.
 
-### 4.1. WebFlux annotation controller sử dụng `Mono`
+### 4.1. Annotated WebFlux Controller Using `Mono`
 
-Ví dụ dùng **Java 17+, Spring Boot 3/Spring WebFlux, Project Reactor**. Service được giả định thực sự non-blocking (R2DBC hoặc reactive client), có quyền truy cập tới dữ liệu:
+Example using **Java 17+, Spring Boot 3/Spring WebFlux, Project Reactor**. The service is assumed genuinely non-blocking (R2DBC or reactive client) and enforces data access control:
 
 ```java
 package example.orders.api;
@@ -152,7 +152,7 @@ record OrderView(String id, String status, long totalMinor, String currency) {}
 record OrderPage(List<OrderView> items, String nextCursor) {}
 
 interface ReactiveOrderQuery {
-    // Empty: không tồn tại hoặc cố ý che resource ngoài quyền.
+    // Empty: absent or intentionally hidden when outside caller permissions.
     Mono<OrderView> visibleTo(String actor, String id);
     Mono<OrderPage> pageVisibleTo(String actor, String cursor, int limit);
 }
@@ -195,13 +195,13 @@ public class OrderReactiveController {
 }
 ```
 
-**Cách đọc:** `Mono<ResponseEntity<OrderView>>` là một pipeline trả **một kết quả HTTP**; `.switchIfEmpty(...)` ánh xạ tài nguyên không có sang `404`. `OrderPage` là một JSON có biên giới trang rõ, không bắt client đoán liệu một `Flux` đang mở có kết thúc hay không. `limit` phải bị giới hạn và `cursor` phải được kiểm tra ở tầng service. `principal` được lấy từ ngữ cảnh request đã xác thực; với API này, Spring Security phải yêu cầu authentication trước khi vào controller.
+**Reading the code:** `Mono<ResponseEntity<OrderView>>` is a pipeline yielding **one HTTP result**; `.switchIfEmpty(...)` maps missing resources to `404`. `OrderPage` is a JSON object with explicit page bounds rather than forcing clients to guess whether an open `Flux` has finished. `limit` must be bounded and `cursor` validated in the service. `principal` comes from the authenticated request context; for this API, Spring Security must require authentication before reaching the controller.
 
-Ví dụ cần bean `ReactiveOrderQuery`, security và error handler; phải kiểm tra quyền tenant/owner ở service.
+This example needs a `ReactiveOrderQuery` bean, security, and error handlers; tenant/owner authorization must be checked in the service.
 
-### 4.2. Một service dùng R2DBC thực sự bất đồng bộ
+### 4.2. A Genuinely Asynchronous R2DBC Service
 
-Sơ đồ service non-blocking với Spring R2DBC `DatabaseClient` (tên bảng/cột chỉ là minh họa):
+Sketch of a non-blocking service using Spring R2DBC `DatabaseClient` (table/column names are illustrative):
 
 ```java
 package example.orders.api;
@@ -234,40 +234,40 @@ public final class R2dbcOrderQuery {
 }
 ```
 
-Ví dụ đặt lớp truy vấn trong cùng package với `OrderView` ở mục 4.1 để có thể truy cập record package-private; khi chia package thực tế, hãy đưa DTO ra file public riêng hoặc ánh xạ qua model nội bộ. **R2DBC driver phải thực sự reactive**, tham số truy vấn được bind, và truy vấn phải thực thi policy quyền/tenant chứ không chỉ lọc theo ID.
+The query class is placed in the same package as `OrderView` from Section 4.1 so it can access the package-private record; in real package layouts, move DTOs to separate public files or map through domain models. **The R2DBC driver must be genuinely reactive**, parameters must be bound, and queries must enforce permission/tenant policies rather than filtering solely by ID.
 
-**Không nên** đổi MVC controller sang `Mono` nhưng service vẫn gọi JPA blocking trên event loop rồi tuyên bố chuyển đổi thành công. Đó chỉ là đổi kiểu trả về, không thay đặc tính I/O.
+**Never** convert an MVC controller to `Mono` while the service still calls blocking JPA on the event loop and declare the migration complete. That only changes the return type without changing I/O characteristics.
 
-### 4.3. Functional endpoint cũng không quyết định REST
+### 4.3. Functional Endpoints Do Not Define REST Either
 
-WebFlux còn hỗ trợ functional routing (`RouterFunction` và `HandlerFunction`) bên cạnh annotation controller. Hai cách khai báo route có thể đưa ra **cùng REST contract**; chọn theo convention dự án, kiểm thử, khả năng tích hợp filter và độ rõ ràng. Không dùng “functional endpoint” như bằng chứng rằng endpoint tuân thủ REST, cũng không coi `@RestController` là bằng chứng code blocking.
+WebFlux also supports functional routing (`RouterFunction` and `HandlerFunction`) alongside annotated controllers. Both route styles can expose **the same REST contract**; choose based on team conventions, testability, filter composition, and clarity. Do not cite "functional endpoints" as proof of REST compliance, nor `@RestController` as proof of blocking code.
 
-## 5. Blocking I/O, Scheduler và WebClient: chỗ dễ gây mất lợi ích nhất
+## 5. Blocking I/O, Schedulers, and `WebClient`: Where Benefits Are Easily Lost
 
-### 5.1. Phân biệt I/O được chờ và I/O không chặn
+### 5.1. Distinguish Waiting I/O from Non-Blocking I/O
 
-Ví dụ **sai** trong ứng dụng WebFlux chạy trên event loop:
+A **broken** example in a WebFlux app running on the event loop:
 
 ```java
 @GetMapping("/bad")
 public Mono<OrderView> bad() {
-    OrderView value = jdbcRepository.findOneBlocking(); // Chặn trước Mono.
+    OrderView value = jdbcRepository.findOneBlocking(); // Blocks before Mono.
     return Mono.just(value);
 }
 ```
 
-Ví dụ sau còn nguy hiểm nếu gọi `.block()` ngay trong pipeline đang chạy trên event-loop thread:
+Equally dangerous is calling `.block()` inside a pipeline running on an event-loop thread:
 
 ```java
 OrderView value = webClient.get().uri("/somewhere")
     .retrieve().bodyToMono(OrderView.class).block();
 ```
 
-`Mono` không thể đảo ngược thực tế lời gọi đã block. Reactor Netty có thể phát hiện một số thao tác blocking và báo lỗi, nhưng **không nên dựa vào phát hiện đó** để bảo đảm mọi thư viện blocking sẽ bị chặn đúng cách.
+`Mono` cannot undo the fact that a call already blocked. Reactor Netty may detect some blocking calls and throw, yet **you should not rely on runtime detection** to ensure every blocking library is properly quarantined.
 
-### 5.2. Bridge tạm thời sang thư viện blocking
+### 5.2. Temporary Bridge to Blocking Libraries
 
-Nếu phải giữ JDBC/JPA trong giai đoạn chuyển đổi, tách code blocking sang **bounded elastic scheduler**:
+When JDBC/JPA must remain during migration, offload blocking code onto a **bounded elastic scheduler**:
 
 ```java
 Mono<OrderView> temporaryBridge(String id) {
@@ -276,11 +276,11 @@ Mono<OrderView> temporaryBridge(String id) {
 }
 ```
 
-`fromCallable` hoãn thực thi đến subscription; `subscribeOn` xếp phần blocking trên pool có giới hạn thay vì event loop. Nhưng cách này **vẫn tốn worker thread và DB connection**, scheduler có queue/limit, và không tự truyền transaction/security context qua mọi thread. Cần đưa toàn bộ transaction blocking vào method của service được gọi trên worker; không giả định transaction của reactive caller bảo vệ được JPA.
+`fromCallable` defers execution until subscription; `subscribeOn` schedules the blocking work on a bounded pool instead of the event loop. Still, this **consumes worker threads and DB connections**, has scheduler queues/limits, and does not automatically propagate transactions or security context across every thread. Keep the entire blocking transaction inside the service method invoked on the worker; never expect a reactive caller's transaction to wrap JPA.
 
-Đây chỉ là **giải pháp chuyển tiếp**. Nếu phần lớn dependency còn blocking, MVC có thể hiệu quả và đơn giản hơn.
+This is strictly a **transitional workaround**. If most dependencies remain blocking, MVC may be both simpler and faster.
 
-### 5.3. WebClient là reactive client, nhưng hệ thống đối tác vẫn có giới hạn
+### 5.3. `WebClient` Is Reactive, Yet Partner Systems Still Have Limits
 
 ```java
 package example.inventory;
@@ -309,26 +309,26 @@ public final class InventoryClient {
 }
 ```
 
-`.timeout(...)` giới hạn thời gian quan sát publisher, **không bảo đảm downstream đã dừng mọi xử lý**. Phân biệt connect/read/response timeout của HTTP client, số kết nối trong pool và timeout của API Gateway. Nếu có retry, giới hạn số lần, backoff/jitter và chỉ thử lại khi hợp đồng cho phép; không tự retry một `POST` thu tiền chỉ vì có `Mono`.
+`.timeout(...)` caps how long the publisher is observed; it **does not guarantee downstream stops processing**. Separate HTTP client connect/read/response timeouts, connection pool sizes, and API Gateway timeouts. When retrying, cap attempts, use backoff/jitter, and retry only when the contract permits; never blindly retry a payment `POST` just because it returns a `Mono`.
 
-**Lưu ý:** MVC cũng dùng được WebClient, không cần chuyển cả server sang WebFlux.
+**Note:** MVC can use `WebClient` too—you do not have to switch the entire server to WebFlux.
 
-## 6. Trả `Flux` ra HTTP: trang JSON, NDJSON hay SSE?
+## 6. Returning `Flux` Over HTTP: JSON Page, NDJSON, or SSE?
 
-Một API danh sách không nên mặc định trả `Flux<OrderView>` chỉ vì service có nhiều bản ghi. Chọn representation trước:
+A list endpoint should not default to returning `Flux<OrderView>` just because the service handles many records. Pick the HTTP representation first:
 
-| Nhu cầu từ client | Hợp đồng HTTP gợi ý | Kiểu reactive phù hợp |
+| Client Need | Suggested HTTP Contract | Suitable Reactive Type |
 | --- | --- | --- |
-| Lấy **một trang** kết quả hữu hạn có `nextCursor` | `GET /orders?limit=20` → `200 application/json` | `Mono<OrderPage>` |
-| Xuất hàng nghìn dòng, xử lý tuần tự khi đến | `GET /exports/{id}/rows` → `200 application/x-ndjson` | `Flux<Row>` |
-| Theo dõi sự kiện theo thời gian thực qua HTTP | `GET /orders/{id}/events` → `200 text/event-stream` | `Flux<ServerSentEvent<Event>>` |
-| Job mất vài phút, client không cần giữ socket | `POST /report-operations` → `202 Location`, GET operation sau | `Mono` chỉ là implementation; kết quả job lưu bền vững |
+| Fetch **one bounded page** with `nextCursor` | `GET /orders?limit=20` -> `200 application/json` | `Mono<OrderPage>` |
+| Export thousands of rows, processed sequentially on arrival | `GET /exports/{id}/rows` -> `200 application/x-ndjson` | `Flux<Row>` |
+| Follow real-time events over HTTP | `GET /orders/{id}/events` -> `200 text/event-stream` | `Flux<ServerSentEvent<Event>>` |
+| Multi-minute job, client need not hold a socket | `POST /report-operations` -> `202 Location`, poll operation | `Mono` is just implementation; job state persisted durably |
 
-### 6.1. Streaming không tương đương phân trang
+### 6.1. Streaming Is Not Pagination
 
-Với `application/json` thông thường, một danh sách được xem là **một representation JSON hoàn chỉnh**. Cách framework buffer/flush phụ thuộc decoder, media type, adapter và proxy; client thường chỉ dùng được body khi có một JSON hoàn chỉnh. Nếu cần xử lý từng phần độc lập, định nghĩa **framing** cho mỗi bản ghi như NDJSON hoặc SSE.
+With standard `application/json`, a list is treated as **one complete JSON representation**. Framework buffering/flushing varies by decoder, media type, adapter, and proxy; clients typically cannot consume the payload until a complete JSON document arrives. To process items independently as they arrive, define per-record **framing** such as NDJSON or SSE.
 
-Ví dụ NDJSON (mỗi dòng là một đối tượng JSON độc lập):
+NDJSON example (each line is an independent JSON object):
 
 ```http
 HTTP/1.1 200 OK
@@ -340,11 +340,11 @@ Cache-Control: private, no-store
 {"id":"ord-3","status":"CONFIRMED"}
 ```
 
-Truyền tải có thể bị cắt ở giữa dòng nếu connection lỗi. Client phải kiểm tra record framing và trạng thái hoàn tất, không tự coi status `200` đã được gửi là chứng minh toàn bộ export thành công. Với file lớn cần tải lại, đôi khi tạo export bất đồng bộ trả `202` rồi download immutable file/range là lựa chọn tốt hơn.
+Streams can be severed mid-line if the connection drops. Clients must validate record framing and completion rather than treating an initial `200` status as proof that the entire export succeeded. For large re-downloadable files, generating an async export returning `202` and downloading an immutable file with range support is often better.
 
-### 6.2. SSE là hợp đồng sự kiện, không phải thay thế resource trạng thái
+### 6.2. SSE Is an Event Contract, Not a Replacement for State Resources
 
-Đoạn method minh họa trong WebFlux controller có `OrderEventService events`, trả `Flux<OrderEvent>` từ `visibleEvents(actor,id)`:
+Illustrative method inside a WebFlux controller with `OrderEventService events`, returning `Flux<OrderEvent>` from `visibleEvents(actor, id)`:
 
 ```java
 @GetMapping(value = "/{id}/events",
@@ -357,9 +357,9 @@ public Flux<ServerSentEvent<OrderEvent>> stream(
 }
 ```
 
-Đặt method trong `@RestController @RequestMapping("/api/orders")`, với import tương ứng từ Spring WebFlux, Reactor và `java.security.Principal`.
+Place this method in `@RestController @RequestMapping("/api/orders")` with imports from Spring WebFlux, Reactor, and `java.security.Principal`.
 
-Response có thể là:
+Response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -372,35 +372,35 @@ data: {"id":"evt-51","type":"order-updated","orderId":"ord-123"}
 
 ```
 
-Ví dụ trên chưa giải quyết **event history/replay**: nếu client rớt mạng sau `evt-51`, cần chính sách xử lý `Last-Event-ID`, event ID ổn định, retention, trùng lặp và thứ tự. Phải kiểm tra quyền **trước khi bắt đầu stream** và trước khi phát dữ liệu nhạy cảm. Nếu lỗi phát sinh sau khi response đã commit, server thường không thể đổi sang một body JSON Problem Details hoàn chỉnh.
+This example does not yet solve **event history/replay**: if a client drops after `evt-51`, you need a `Last-Event-ID` policy, stable event IDs, retention, deduplication, and ordering. Check permissions **before starting the stream** and before emitting sensitive data. If an error occurs after the response commits, the server generally cannot switch to a complete Problem Details JSON body.
 
-SSE, NDJSON và endpoint JSON đều có thể là thành phần của hệ thống dùng HTTP theo hướng resource. **Việc có stream không tự làm API “REST hơn”**; lựa chọn nằm ở nhu cầu client, khả năng reconnect, tương thích proxy và resource semantics.
+SSE, NDJSON, and JSON endpoints can all fit into resource-oriented HTTP systems. **Having streams does not make an API "more REST"**; the choice depends on client needs, reconnect semantics, proxy compatibility, and resource semantics.
 
-### 6.3. Backpressure không thay quota và bounded memory
+### 6.3. Backpressure Does Not Replace Quotas and Bounded Memory
 
-Luồng dữ liệu nhanh hơn tốc độ nhận của client có thể làm queue tăng. Cần giới hạn số stream trên user/tenant, thời gian tồn tại, connection pool, số bản ghi, buffering và upstream demand; đo event-loop delay, memory, số connection mở và tỷ lệ hủy.
+Streams producing faster than clients read can grow queues. Cap streams per user/tenant, lifetimes, connection pools, record counts, buffers, and upstream demand; monitor event-loop lag, memory, open connections, and cancellation rates.
 
-Ví dụ `onBackpressureBuffer()` **không tham số** có thể tạo hàng đợi quá lớn; nếu phải buffer, dùng giới hạn và chính sách overflow có thể kiểm thử. Không áp dụng `onBackpressureDrop` cho giao dịch tài chính hoặc event bắt buộc giao đầy đủ mà không có khả năng replay.
+For example, parameterless `onBackpressureBuffer()` can grow an unbounded queue; if buffering is required, use explicit bounds and testable overflow policies. Never use `onBackpressureDrop` on financial transactions or mandatory events without a replay mechanism.
 
-## 7. Hợp đồng REST và bảo mật không mất đi khi chuyển sang WebFlux
+## 7. REST Contracts and Security Do Not Disappear in WebFlux
 
-### 7.1. Giữ đúng method, mã HTTP, header và idempotency
+### 7.1. Preserve Methods, HTTP Statuses, Headers, and Idempotency
 
-WebFlux vẫn phải trả `201 + Location` khi POST tạo tài nguyên, `401/403` cho lỗi quyền, `404` khi không thấy, `412` khi `If-Match` sai, `application/problem+json` cho lỗi và cache headers phù hợp dữ liệu. GET không được cố ý tạo side effect; POST retry cùng `Idempotency-Key` phải được dedup **bền vững**. `Mono.empty()` không phải một chính sách HTTP mặc định.
+WebFlux must still return `201 + Location` on resource-creating POSTs, `401/403` for auth failures, `404` when absent, `412` on `If-Match` mismatches, `application/problem+json` for errors, and data-appropriate cache headers. `GET` must remain free of intentional side effects; `POST` retries with the same `Idempotency-Key` must be **durably deduplicated**. `Mono.empty()` is not a default HTTP policy.
 
-Một publisher **cold** có thể phát lại side effect khi có subscription mới. Không được viết:
+A **cold** publisher can repeat side effects on re-subscription. Never write:
 
 ```java
 Mono<ChargeResult> result = paymentClient.charge(paymentRequest);
-result.subscribe(); // Fire-and-forget, bỏ qua lifecycle HTTP và lỗi.
-return result;      // Một subscription khác có thể gọi lại lệnh.
+result.subscribe(); // Fire-and-forget, bypasses HTTP lifecycle and errors.
+return result;      // A second subscription can invoke the charge again.
 ```
 
-Nếu side effect không được lặp, cần operation ID, unique constraint và idempotency record bền vững. Reactor `cache()` **không thay được dedup trong database**.
+If side effects must not repeat, enforce operation IDs, unique constraints, and durable idempotency records. Reactor's `cache()` **cannot replace database deduplication**.
 
 ### 7.2. Reactive Spring Security
 
-WebFlux sử dụng `SecurityWebFilterChain` với `ServerHttpSecurity` (khác `SecurityFilterChain`/`HttpSecurity` của servlet):
+WebFlux uses `SecurityWebFilterChain` with `ServerHttpSecurity` (distinct from Servlet `SecurityFilterChain`/`HttpSecurity`):
 
 ```java
 package example.orders.security;
@@ -432,40 +432,40 @@ public class ReactiveSecurityConfiguration {
 }
 ```
 
-**Chỉ tắt CSRF như ví dụ khi ứng dụng là resource server stateless dùng Bearer token, không dựa vào cookie/session để xác thực.** Nếu browser sử dụng cookie, phải đánh giá lại CSRF. Cấu hình JWT cần xác minh **issuer, signature, expiry và audience** phù hợp API; một scope như `orders:read` không cho phép đọc đơn của tenant khác.
+**Only disable CSRF as shown when the app is a stateless Bearer-token resource server not relying on cookies/sessions for authentication.** Browser apps using cookies must evaluate CSRF carefully. JWT configuration must verify **issuer, signature, expiry, and audience** per API; a scope like `orders:read` never authorizes reading another tenant's orders.
 
-Service phải kiểm tra object-level authorization theo dữ liệu có thẩm quyền. Ví dụ query có `WHERE order_id = :id AND tenant_id = :tenant` sau khi lấy tenant từ danh tính đã được xác minh; không dùng tenant do client tự gán trong query/body mà không đối chiếu. Với SSE, quyền có thể bị thu hồi trong lúc stream còn mở, nên cần policy kiểm tra lại/đóng stream thích hợp.
+Services must enforce object-level authorization using authoritative data—for example, `WHERE order_id = :id AND tenant_id = :tenant` using a tenant derived from verified identity, never trusting client-supplied tenants in query/body. For SSE, permissions may be revoked while a stream stays open, so define revalidation or stream-closing policies.
 
-### 7.3. Reactive Context không phải ThreadLocal servlet
+### 7.3. Reactive Context Is Not Servlet `ThreadLocal`
 
-Pipeline reactive có thể chuyển execution giữa các threads; không giả định MDC, `ThreadLocal`, JPA session hay servlet `SecurityContextHolder` luôn giữ nguyên. Trong reactive stack, Spring Security dùng **Reactor Context** để mang thông tin security. Truyền subject/tenant đã được xác thực một cách tường minh ở các biên service khi phù hợp và cleanup mọi context bridge.
+Reactive pipelines can hop across threads; never assume MDC, `ThreadLocal`, JPA sessions, or Servlet `SecurityContextHolder` stay intact. In the reactive stack, Spring Security carries security info in **Reactor Context**. Pass verified subjects/tenants explicitly at service boundaries where appropriate and clean up any context bridges.
 
-`subscribeOn`/`publishOn` thay đổi scheduling; nếu custom logic lấy tenant từ ThreadLocal trên event loop, có thể đọc nhầm hoặc mất danh tính. Test chạy cả trên scheduler khác và dưới đồng thời để phát hiện lỗi này. `WebClient` ra ngoài cần cơ chế gắn token được phê duyệt; đừng forward access token của user tới dịch vụ không đáng tin theo mặc định.
+`subscribeOn`/`publishOn` change scheduling; custom logic reading a tenant from `ThreadLocal` on the event loop can read stale data or lose identity. Test across scheduler switches and concurrency to catch these bugs. Outbound `WebClient` calls need approved token propagation; never forward user access tokens blindly to untrusted services.
 
-### 7.4. Reactive transaction và cancellation
+### 7.4. Reactive Transactions and Cancellation
 
-Với R2DBC, các thao tác ghi liên quan cùng nghiệp vụ có thể dùng **reactive transaction manager/`TransactionalOperator`**. Transaction gắn với subscription/Reactive Context, không thể giả định `@Transactional` của JPA blocking tự bao trùm toàn chuỗi reactive. Unique constraint và compare-and-swap vẫn cần để bảo vệ idempotency và optimistic concurrency.
+With R2DBC, related business writes can use a **reactive transaction manager/`TransactionalOperator`**. Transactions attach to the subscription/Reactor Context—do not assume blocking JPA `@Transactional` wraps an entire reactive chain. Unique constraints and compare-and-swap remain necessary for idempotency and optimistic concurrency.
 
-**Cancellation của subscription không phải rollback toàn bộ hệ thống.** Client disconnect có thể ngắt publisher nhưng external service đã thu tiền hoặc database đã commit. Các side effect cần operation state, đối soát/outbox nếu phù hợp. Một request reactive đang chờ cũng phải có timeout và số retry hữu hạn.
+**Subscription cancellation is not a system-wide rollback.** Client disconnects can cancel the publisher after an external service charged a card or the database committed. Side effects require operation states and reconciliation/outbox patterns as appropriate. Pending reactive requests also need bounded timeouts and finite retries.
 
-## 8. Khi nào chọn MVC, khi nào chọn WebFlux?
+## 8. When to Choose MVC vs. WebFlux?
 
-| Bối cảnh thực tế | Lựa chọn đáng cân nhắc | Lý do |
+| Real-World Context | Worth Considering | Rationale |
 | --- | --- | --- |
-| CRUD thông thường, phần lớn dùng JPA/JDBC và thư viện blocking | **Spring MVC** | Stack, transaction và debug đơn giản; WebFlux không làm JDBC non-blocking |
-| Nhiều kết nối chờ HTTP/DB non-blocking, downstream có reactive drivers | **Spring WebFlux** | Có thể giảm thread bị giữ trong lúc I/O |
-| Stream sự kiện dài hạn hoặc NDJSON, số kết nối đồng thời lớn | **WebFlux hoặc giải pháp streaming phù hợp** | Flux/backpressure có ích, nhưng cần đo proxy/connection/buffer |
-| Tác vụ nghiệp vụ chạy nhiều phút | **202 + operation resource**, dùng MVC hay WebFlux đều được | Không giữ HTTP socket đến khi job hoàn thành |
-| Chỉ một endpoint cần WebClient non-blocking | **Không cần đổi toàn ứng dụng** | MVC có thể dùng WebClient và cơ chế async riêng |
-| Team chưa có khả năng quan sát/sửa reactive chain, hạ tầng vẫn blocking | **Giữ MVC, đo bottleneck trước** | Tránh đổi mô hình concurrency mà không có lợi ích |
+| Standard CRUD, mostly JPA/JDBC and blocking libraries | **Spring MVC** | Simpler stack, transactions, and debugging; WebFlux does not make JDBC non-blocking |
+| Many connections waiting on non-blocking HTTP/DB with reactive drivers | **Spring WebFlux** | Can reduce threads parked waiting on I/O |
+| Long-lived event streams or NDJSON with high concurrent connections | **WebFlux or fitting streaming solution** | `Flux`/backpressure help, though proxies/connections/buffers must be measured |
+| Multi-minute business jobs | **202 + operation resource** (works in MVC or WebFlux) | Avoids holding HTTP sockets until completion |
+| Only one endpoint needs non-blocking `WebClient` | **No need to switch the whole app** | MVC can use `WebClient` and dedicated async mechanisms |
+| Team lacks reactive observability/debugging and stack is still blocking | **Keep MVC, measure bottlenecks first** | Avoids concurrency complexity without real benefit |
 
-Trước quyết định, đo **throughput, p95/p99 latency, event-loop lag, thread/connection pool, CPU, heap, timeout rate và DB saturation** dưới tải điển hình và tải đột biến. So sánh trên cùng hạ tầng và contract; không chọn chỉ theo microbenchmark “requests/second” nếu độ phức tạp vận hành tăng hoặc downstream vẫn nghẽn.
+Before deciding, measure **throughput, p95/p99 latency, event-loop lag, thread/connection pools, CPU, heap, timeout rate, and DB saturation** under normal and burst load. Compare on identical infrastructure and contracts; never pick based solely on microbenchmark "requests/second" if operational complexity grows or downstream remains the bottleneck.
 
-**Lộ trình chuyển đổi có kiểm soát:** giữ OpenAPI/consumer contracts; tách service I/O; thay từng dependency bằng reactive driver khi có lợi; chuyển endpoint và bảo đảm 401/403/404, pagination, cache và idempotency không đổi; rollout canary cùng metric/rollback. Có thể chấp nhận kiến trúc hỗn hợp qua các service khác nhau; không cố dùng hai web stacks trong cùng một ứng dụng chỉ để “đẹp công nghệ”.
+**Controlled migration path:** preserve OpenAPI/consumer contracts; isolate I/O services; swap dependencies to reactive drivers selectively where beneficial; migrate endpoints while keeping 401/403/404, pagination, caching, and idempotency intact; canary-rollout with metrics and rollback criteria. Mixed architectures across separate services are fine; avoid mixing two web stacks in a single application just for "tech elegance".
 
-## 9. Kiểm thử reactive và hợp đồng REST
+## 9. Testing Reactive Pipelines and REST Contracts
 
-`StepVerifier` kiểm tra các **tín hiệu Reactor**, còn `WebTestClient` kiểm tra **request/response HTTP của WebFlux**. Hai loại test bổ sung nhau; không test được authorization chỉ bằng một `Mono.just` trong unit test.
+`StepVerifier` verifies **Reactor signals**, while `WebTestClient` verifies **WebFlux HTTP requests/responses**. They complement each other; you cannot test authorization merely with `Mono.just` in a unit test.
 
 ```java
 package example.orders.api;
@@ -516,28 +516,24 @@ class OrderReactiveContractTest {
 }
 ```
 
-Đây là kiểm thử **đơn vị/HTTP mỏng với stub**; `bindToController` không tự kiểm tra `SecurityWebFilterChain`, chữ ký JWT, chính sách tenant hoặc R2DBC. Ở integration tests, dùng ứng dụng WebFlux với Spring Security test support, token có/thiếu scope, user khác tenant và database/test server phù hợp. Đặc biệt kiểm tra:
+These are **thin unit/HTTP tests with stubs**; `bindToController` does not automatically test `SecurityWebFilterChain`, JWT signatures, tenant policies, or R2DBC. For integration tests, boot the WebFlux app with Spring Security test support, tokens with/without scopes, cross-tenant users, and an appropriate database/test server. Specifically verify:
 
-| Kiểm thử | Kết quả cần có |
-| --- | --- |
-| GET với dữ liệu tồn tại/không tồn tại | `200` JSON đúng schema hoặc `404`, không trả `200` rỗng |
-| Token hết hạn/sai audience hoặc thiếu scope | `401`/`403`; object ngoài quyền không bị lộ |
-| Danh sách giới hạn/cursor | Không trả trang vô hạn hoặc mất tính ổn định theo contract |
-| Blocking call vô tình chạy trên event loop | Phát hiện bằng instrument/BlockHound khi phù hợp và kiểm tra event-loop lag |
-| Client nhận SSE chậm, ngắt kết nối | Giới hạn buffer, cleanup subscription và không rò context |
-| Timeout/WebClient retry | Không retry side effect ngoài hợp đồng, không tạo thêm thanh toán |
-| PATCH cùng version cạnh tranh | CAS/transaction chỉ cho một mutation thắng; status `412` đúng |
+| Test | Required Outcome |
+|---|---|
+| GET existing vs. missing data | `200` schema-accurate JSON or `404`, never an empty `200` |
+| Expired/wrong-audience token or missing scope | `401`/`403`; unauthorized objects never leaked |
+| Bounded/cursor lists | Never unbounded pages or unstable ordering per contract |
+| Accidental blocking call on event loop | Caught with instrumentation/`BlockHound` where compatible and event-loop lag checks |
+| Slow SSE consumer disconnects | Bounded buffers, subscription cleanup, no context leaks |
+| Timeouts/`WebClient` retries | No out-of-contract side-effect retries or duplicate charges |
+| Concurrent PATCH on same version | CAS/transaction lets only one mutation win; proper `412` status |
 
-## 10. Bài tập và kết luận
+## 10. Exercise and Conclusion
 
-**Tình huống:** Dịch vụ đơn hàng hiện chạy Spring MVC/JPA, có 3 endpoint: `GET /orders/{id}` dùng JDBC mất 15 ms; `GET /inventory/{sku}` gọi ba HTTP service, thường chờ 600 ms; `GET /orders/{id}/events` cần theo dõi sự kiện dài hạn. Nhóm muốn chuyển tất cả sang WebFlux vì “REST nên reactive”.
+**Scenario:** An order service currently runs Spring MVC/JPA with 3 endpoints: `GET /orders/{id}` uses JDBC taking 15 ms; `GET /inventory/{sku}` calls three HTTP services typically waiting 600 ms; `GET /orders/{id}/events` needs long-lived event streaming. The team wants to rewrite everything in WebFlux because "REST should be reactive".
 
-Hãy trả lời: (1) endpoint nào có thể hưởng lợi từ non-blocking, và điều kiện tiên quyết? (2) Vì sao bọc JDBC trong `Mono.just(...)` không giúp? (3) Khi GET đơn không tìm thấy, HTTP trả gì? (4) Nếu SSE bị ngắt, có được hủy đơn không? (5) Ba nhóm kiểm thử nào phải chạy trước release?
+Answer: (1) Which endpoints could benefit from non-blocking I/O, and what are the prerequisites? (2) Why does wrapping JDBC in `Mono.just(...)` not help? (3) When an order GET is not found, what should HTTP return? (4) If SSE disconnects, should the order be cancelled? (5) Which three test groups must run before release?
 
-**Gợi ý:** giữ MVC/JPA cho CRUD nhanh nếu không có bottleneck; cân nhắc WebClient/async cho HTTP fan-out và WebFlux/SSE cho stream lớn **sau khi đo tải**. Nếu phải bridge JDBC, dùng `Mono.fromCallable(...).subscribeOn(boundedElastic())` có giới hạn, không gọi blocking trên event loop. Trả `404` theo policy cho đơn không tồn tại; client hủy SSE chỉ hủy subscription, không phải lệnh hủy nghiệp vụ. Kiểm thử **HTTP contract**, **security/tenant**, **load/backpressure/reconnect** (và cả idempotency/transaction nếu có ghi).
+**Hint:** Keep MVC/JPA for fast CRUD if there is no bottleneck; consider `WebClient`/async for HTTP fan-out and WebFlux/SSE for large streams **after load measurement**. If bridging JDBC, use bounded `Mono.fromCallable(...).subscribeOn(boundedElastic())` and never block the event loop. Return `404` per policy for missing orders; client SSE disconnect only cancels the subscription, never a business order. Test **HTTP contracts**, **security/tenant isolation**, and **load/backpressure/reconnect** (plus idempotency/transactions for writes).
 
-**Ghi nhớ:** **REST là lựa chọn về giao diện và ngữ nghĩa HTTP; reactive là lựa chọn về xử lý bất đồng bộ/non-blocking.** Dùng Spring WebFlux khi workload và dependency thực sự phù hợp, không chỉ vì `Mono`/`Flux` hiện đại. Dù chọn MVC hay WebFlux, API vẫn cần đúng resource, status, validation, cache, quyền truy cập, khả năng phục hồi và kiểm thử.
-
-
-
-
+**Key Takeaway:** **REST is a choice about interfaces and HTTP semantics; reactive is a choice about asynchronous/non-blocking execution.** Use Spring WebFlux when workloads and dependencies genuinely fit—not simply because `Mono`/`Flux` look modern. Whether choosing MVC or WebFlux, your API still needs proper resources, status codes, validation, caching, access control, resilience, and testing.

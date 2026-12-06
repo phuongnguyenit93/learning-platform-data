@@ -1,20 +1,20 @@
-# Lấy khóa qua find, lock và truy vấn có lock mode trong JPA
+# Acquiring Locks via find, lock, and Queries with Lock Modes in JPA
 
-Trong ứng dụng Java Persistence API (JPA), nhiều transaction có thể đồng thời truy cập một bản ghi: hai khách hàng đặt chỗ cuối cùng, hai nhân viên cùng duyệt phiếu chi, nhiều worker cùng lấy một job, hoặc nhiều request cùng trừ số lượng tồn kho. Khi **đọc, kiểm tra và cập nhật** không được phối hợp, cả hai transaction có thể đưa ra quyết định dựa trên trạng thái cũ, dẫn đến đặt vượt khả năng phục vụ, thực thi trùng hay mất cập nhật.
+In Java Persistence API (JPA) applications, multiple transactions may access the same record concurrently: two customers booking the last remaining seat, two staff members approving the same expense voucher, multiple workers claiming a job, or multiple requests decrementing inventory. When **reading, checking, and updating** are not coordinated, both transactions may make decisions based on stale state, leading to overbooking, duplicate execution, or lost updates.
 
-**Khóa bi quan (pessimistic locking)** cho phép JPA yêu cầu database giữ khóa đối với entity được chọn trong một transaction. Bài này tập trung vào ba cách lấy khóa:
+**Pessimistic locking** allows JPA to request that the database hold a lock on selected entities within a transaction. This lesson focuses on three ways to acquire locks:
 
 ~~~java
-// 1. Lấy khóa ngay khi tìm entity theo primary key.
+// 1. Acquire a lock immediately when finding an entity by primary key.
 SeatInventory s1 = em.find(
     SeatInventory.class, id,
     LockModeType.PESSIMISTIC_WRITE
 );
 
-// 2. Yêu cầu khóa trên một entity đã managed.
+// 2. Request a lock on an already-managed entity.
 em.lock(s1, LockModeType.PESSIMISTIC_WRITE);
 
-// 3. Lấy khóa qua một JPQL entity query.
+// 3. Acquire a lock via a JPQL entity query.
 SeatInventory s2 = em.createQuery(
         "SELECT s FROM SeatInventory s " +
         "WHERE s.id = :id AND s.tenantId = :tenantId",
@@ -26,13 +26,13 @@ SeatInventory s2 = em.createQuery(
     .getSingleResult();
 ~~~
 
-Ba cách này đều dùng `LockModeType`, nhưng không hoàn toàn tương đương về **thời điểm đọc state**, **phạm vi tìm kiếm**, **điều kiện managed entity**, **cách truyền lock hints** và **rủi ro tranh chấp**. Cả ba phải nằm trong transaction phù hợp; database quyết định chi tiết locking theo isolation level, driver, dialect và JPA provider.
+All three approaches use `LockModeType`, but they are not completely equivalent in terms of **when state is read**, **search scope**, **managed entity requirements**, **how lock hints are passed**, and **contention risk**. All three must execute inside an appropriate transaction; the database determines locking details based on isolation level, driver, dialect, and JPA provider.
 
-Mục tiêu của bài là sử dụng khóa **đúng nơi, đúng thời điểm, đúng phạm vi**, chứ không phải thêm `PESSIMISTIC_WRITE` vào mọi câu SELECT. Nội dung gồm ba pessimistic lock modes, ví dụ đầy đủ, so sánh API, lock timeout/scope, SQL `FOR UPDATE`, transaction boundary, Spring Data `@Lock`, deadlock, retry, testing hai transaction và các anti-pattern.
+The goal of this lesson is to use locks **in the right place, at the right time, and with the right scope**, rather than adding `PESSIMISTIC_WRITE` to every SELECT query. Topics include the three pessimistic lock modes, complete examples, API comparisons, lock timeout/scope, SQL `FOR UPDATE`, transaction boundaries, Spring Data `@Lock`, deadlocks, retries, two-transaction testing, and anti-patterns.
 
-## 1. Bài toán: Hai request cùng thấy một chỗ trống
+## 1. Problem: Two requests see the same available spot
 
-Giả sử hệ thống có:
+Suppose the system has:
 
 ~~~text
 seat_inventory
@@ -40,46 +40,46 @@ id  event_id  available  version
 21  9001      1          5
 ~~~
 
-Hai transaction xử lý:
+Two transactions process concurrently:
 
 ~~~text
 Transaction A                     Transaction B
 --------------------------------  --------------------------------
-Đọc available = 1
-                                  Đọc available = 1
-Kiểm tra còn chỗ: đúng            Kiểm tra còn chỗ: đúng
-Tạo Reservation A                 Tạo Reservation B
-Đặt available = 0                 Đặt available = 0
+Read available = 1
+                                  Read available = 1
+Check availability: true          Check availability: true
+Create Reservation A              Create Reservation B
+Set available = 0                 Set available = 0
 COMMIT                            COMMIT
 ~~~
 
-Nếu code không có concurrency control phù hợp, có thể tạo **hai reservations cho một chỗ**, ngay cả khi giá trị `available` cuối cùng bằng 0. Đây không chỉ là lỗi một field; nó là lỗi **invariant giữa tồn kho và số booking đã được chấp nhận**.
+If the code lacks proper concurrency control, **two reservations can be created for one spot**, even though the final `available` value is 0. This is not just a single-field bug; it is a violation of **the invariant between inventory and accepted bookings**.
 
-Một cách xử lý dùng pessimistic lock:
+One approach using a pessimistic lock:
 
 ~~~text
 Transaction A                     Transaction B
 --------------------------------  --------------------------------
 BEGIN                             BEGIN
 find(id, PESSIMISTIC_WRITE)
--> lấy row lock
+-> acquire row lock
                                   find(id, PESSIMISTIC_WRITE)
-                                  -> chờ A nhả khóa
-Kiểm tra available = 1
-Tạo Reservation A
+                                  -> wait for A to release lock
+Check available = 1
+Create Reservation A
 available = 0
-COMMIT -> nhả lock
-                                  Khi được tiếp tục:
-                                  kiểm tra available mới
-                                  0 -> từ chối tạo Reservation B
-                                  ROLLBACK/COMMIT theo workflow
+COMMIT -> release lock
+                                  Once resumed:
+                                  check new available
+                                  0 -> reject Reservation B
+                                  ROLLBACK/COMMIT per workflow
 ~~~
 
-Trên nhiều database quan hệ, locking read tương ứng `SELECT ... FOR UPDATE` hoặc một cơ chế khác. JPA mô tả **semantics**, không buộc provider sinh đúng một SQL statement duy nhất.
+On many relational databases, a locking read corresponds to `SELECT ... FOR UPDATE` or another mechanism. JPA describes **semantics**; it does not force the provider to emit one specific SQL statement.
 
-**Điểm mấu chốt:** kiểm tra trạng thái sau khi đã có cơ chế locking thích hợp, rồi thực hiện tất cả thay đổi liên quan trong cùng transaction.
+**Key point:** check state after appropriate locking is in place, then perform all related changes within the same transaction.
 
-### 1.1. Vì sao chỉ dùng Java synchronized chưa đủ?
+### 1.1. Why Java synchronized alone is not enough
 
 ~~~java
 synchronized (this) {
@@ -87,17 +87,17 @@ synchronized (this) {
 }
 ~~~
 
-`synchronized` chỉ phối hợp các thread dùng **cùng monitor trong một JVM**. Trong hệ thống nhiều instances/pods hoặc có batch job/database client khác, Java monitor không thể bảo vệ chung database rows. Pessimistic lock do DB thực hiện có thể điều phối những transactions của nhiều connections.
+`synchronized` only coordinates threads sharing **the same monitor within one JVM**. In multi-instance/multi-pod systems or when batch jobs/other database clients exist, a Java monitor cannot protect shared database rows. Database-enforced pessimistic locks can coordinate transactions across multiple connections.
 
-### 1.2. Lock không thay business validation
+### 1.2. Locks do not replace business validation
 
-Dù có lock, service vẫn phải kiểm tra `available > 0`, quyền truy cập, trạng thái Event và điều kiện booking. Khóa bảo vệ ranh giới tranh chấp; nó không tự biết nghiệp vụ nào hợp lệ.
+Even with a lock, the service must still check `available > 0`, access permissions, Event status, and booking conditions. A lock protects the contention boundary; it does not inherently know what is valid in the business domain.
 
-## 2. Pessimistic locking là gì?
+## 2. What is pessimistic locking?
 
-Một pessimistic lock yêu cầu database hạn chế những thao tác đồng thời không tương thích trên dữ liệu được khóa cho tới khi transaction nhả khóa theo quy tắc DB.
+A pessimistic lock asks the database to restrict incompatible concurrent operations on the locked data until the transaction releases the lock according to database rules.
 
-Trên DB hỗ trợ SQL tương ứng:
+On a DB supporting the corresponding SQL:
 
 ~~~sql
 BEGIN;
@@ -114,27 +114,27 @@ WHERE id = 21;
 COMMIT;
 ~~~
 
-Câu trên là **SQL minh họa**. Một provider có thể dùng các lock hints, câu SQL khác hoặc nhiều queries tùy DB.
+The above is **illustrative SQL**. A provider may use locking hints, different SQL, or multiple queries depending on the DB.
 
-### 2.1. Thời gian giữ khóa
+### 2.1. Lock hold duration
 
-Thông thường DB giữ transaction-scoped row lock tới khi `COMMIT` hoặc `ROLLBACK`. Việc EntityManager vẫn mở hay đã đóng không thay thế cách DB transaction giữ/nhả khóa; không giữ transaction mở dài chỉ vì phải serialize JSON hoặc chờ HTTP response từ dịch vụ khác.
+Typically, the DB holds transaction-scoped row locks until `COMMIT` or `ROLLBACK`. Whether the EntityManager remains open or closed does not replace how the DB transaction holds/releases locks; do not keep a transaction open for long periods just to serialize JSON or wait for an HTTP response from another service.
 
-### 2.2. Khóa không bảo đảm mọi SELECT đều bị chặn
+### 2.2. Locking does not guarantee all SELECTs are blocked
 
-Trên DB có MVCC, reader thực hiện SELECT không khóa có thể đọc committed snapshot trong khi transaction khác giữ `PESSIMISTIC_WRITE`. Vì vậy không nên nói “đã khóa row thì mọi request khác đều không đọc được”. Cơ chế bảo vệ cần tập trung vào **các đường ghi và locking reads tuân thủ cùng concurrency policy**.
+On databases with MVCC, a reader running an unlocked SELECT may read a committed snapshot while another transaction holds `PESSIMISTIC_WRITE`. Thus, you should not say "once a row is locked, no other request can read it." Protection should focus on **write paths and locking reads that follow the same concurrency policy**.
 
-### 2.3. Khóa một entity không khóa toàn hệ thống
+### 2.3. Locking one entity does not lock the entire system
 
-Khóa `SeatInventory#21` không tự khóa mọi `Reservation`, `Payment`, `Event` hoặc các row có thể được insert sau này. Cần chọn tài nguyên đại diện cho invariant và buộc mọi writer liên quan tuân theo quy ước khóa; thêm constraint/transaction isolation khi cần.
+Locking `SeatInventory#21` does not automatically lock every `Reservation`, `Payment`, `Event`, or rows that may be inserted later. You must choose the resource that represents the invariant and enforce the locking convention across all related writers, adding constraints and transaction isolation where needed.
 
-## 3. Ba lock modes bi quan của JPA
+## 3. Three pessimistic lock modes in JPA
 
-| Lock mode | Mục đích | Tăng version chỉ vì lấy khóa? |
+| Lock mode | Purpose | Increments version solely by acquiring the lock? |
 |---|---|---|
-| `PESSIMISTIC_READ` | Bảo vệ việc đọc theo pessimistic semantics | Không |
-| `PESSIMISTIC_WRITE` | Yêu cầu khóa phù hợp với các thay đổi/ghi tranh chấp | Không tự force increment |
-| `PESSIMISTIC_FORCE_INCREMENT` | Khóa bi quan đồng thời ép tăng phiên bản entity | Có, trên versioned entity |
+| `PESSIMISTIC_READ` | Protects reads under pessimistic semantics | No |
+| `PESSIMISTIC_WRITE` | Requests a lock suitable for contended updates/writes | Does not force increment by itself |
+| `PESSIMISTIC_FORCE_INCREMENT` | Pessimistic lock while forcing an entity version increment | Yes, on a versioned entity |
 
 ### 3.1. PESSIMISTIC_READ
 
@@ -145,7 +145,7 @@ em.find(
 );
 ~~~
 
-Hữu ích khi transaction muốn giữ trạng thái đọc ổn định trong lúc ra quyết định. Một số database có shared/read locks cho phép nhiều readers đồng thời, nhưng **JPA không cam kết PESSIMISTIC_READ luôn được hiện thực bằng một shared lock vật lý**. Nếu dialect không hỗ trợ read lock tương ứng, provider có thể sử dụng khóa mạnh hơn.
+Useful when a transaction wants to keep read state stable while making decisions. Some databases have shared/read locks that allow multiple concurrent readers, but **JPA does not guarantee `PESSIMISTIC_READ` is always implemented as a physical shared lock**. If the dialect does not support an appropriate read lock, the provider may use a stronger lock.
 
 ### 3.2. PESSIMISTIC_WRITE
 
@@ -156,7 +156,7 @@ em.find(
 );
 ~~~
 
-Thường phù hợp với resource cần trừ số lượng, duyệt trạng thái hoặc ngăn writers khác tranh cùng row. SQL có thể tương ứng `SELECT ... FOR UPDATE`. Lock có thể khiến một transaction khác **chờ**, **timeout** hoặc **bị rollback do deadlock**.
+Typically suited for resources where you decrement quantities, transition states, or prevent other writers from competing on the same row. The SQL may correspond to `SELECT ... FOR UPDATE`. The lock may cause another transaction to **wait**, **time out**, or **be rolled back due to deadlock**.
 
 ### 3.3. PESSIMISTIC_FORCE_INCREMENT
 
@@ -167,22 +167,22 @@ em.lock(
 );
 ~~~
 
-Kết hợp pessimistic locking với yêu cầu **tăng version** trên versioned entity ngay cả khi root không có scalar field dirty. Ví dụ khi sửa `OrderLine` nhưng muốn `PurchaseOrder.version` đại diện cho revision của aggregate.
+Combines pessimistic locking with a requirement to **increment the version** on a versioned entity even when no scalar fields on the root are dirty. For example, when modifying an `OrderLine` and wanting `PurchaseOrder.version` to represent the aggregate's revision.
 
-`PESSIMISTIC_FORCE_INCREMENT` khác `OPTIMISTIC_FORCE_INCREMENT`: mode đầu dùng pessimistic DB locking, mode sau là optimistic version check + increment.
+`PESSIMISTIC_FORCE_INCREMENT` differs from `OPTIMISTIC_FORCE_INCREMENT`: the former uses pessimistic DB locking, while the latter performs an optimistic version check + increment.
 
-### 3.4. Không đồng nhất WRITE với FORCE_INCREMENT
+### 3.4. Do not equate WRITE with FORCE_INCREMENT
 
-`PESSIMISTIC_WRITE` không tự tăng `@Version` chỉ vì đã lock. Nếu entity được cập nhật qua dirty checking, provider có thể tăng version do **cập nhật entity**, nhưng đó là semantics khác với yêu cầu force increment.
+`PESSIMISTIC_WRITE` does not automatically increment `@Version` just because a lock was acquired. If the entity is modified via dirty checking, the provider may increment the version due to the **entity update**, but that is different semantics from forcing an increment.
 
-### 3.5. Chọn mode theo mục đích
+### 3.5. Choosing a mode by purpose
 
-- Chỉ đọc và cần giữ state ổn định: cân nhắc `PESSIMISTIC_READ`.
-- Đọc để cập nhật một row có contention: thường chọn `PESSIMISTIC_WRITE`.
-- Cần khóa bi quan và buộc version của root tăng dù root không dirty: `PESSIMISTIC_FORCE_INCREMENT`.
-- Chỉ hiển thị dữ liệu cho UI: thường **không cần explicit pessimistic lock**.
+- Read-only and need stable state: consider `PESSIMISTIC_READ`.
+- Read to update a contended row: usually choose `PESSIMISTIC_WRITE`.
+- Need a pessimistic lock and must bump the root's version even if the root is not dirty: `PESSIMISTIC_FORCE_INCREMENT`.
+- Only displaying data to the UI: usually **no explicit pessimistic lock is needed**.
 
-## 4. Entity ví dụ: SeatInventory
+## 4. Example entity: SeatInventory
 
 ~~~java
 package com.example.booking.domain;
@@ -239,7 +239,7 @@ public class SeatInventory {
 }
 ~~~
 
-Schema SQL minh họa:
+Illustrative SQL schema:
 
 ~~~sql
 CREATE TABLE seat_inventory (
@@ -258,11 +258,11 @@ CREATE INDEX idx_inventory_tenant_event
     ON seat_inventory(tenant_id, event_id);
 ~~~
 
-Chọn ID strategy, SQL identity syntax, constraint và index theo DB production. `@Version` vẫn hữu ích khi entity có những đường ghi theo optimistic locking; pessimistic `READ`/`WRITE` không đồng nghĩa entity bắt buộc phải versioned, nhưng `FORCE_INCREMENT` liên quan versioned entity.
+Choose the ID strategy, SQL identity syntax, constraints, and indexes according to your production DB. `@Version` remains useful when the entity also has optimistic locking write paths; pessimistic `READ`/`WRITE` do not require the entity to be versioned, whereas `FORCE_INCREMENT` pertains to versioned entities.
 
-## 5. Cách 1 — EntityManager.find với lock mode
+## 5. Approach 1 — EntityManager.find with a lock mode
 
-Một overload của EntityManager:
+An `EntityManager` overload:
 
 ~~~java
 SeatInventory inventory = em.find(
@@ -272,9 +272,9 @@ SeatInventory inventory = em.find(
 );
 ~~~
 
-Đây là lựa chọn đơn giản nhất khi đã biết **primary key**. Provider tìm hoặc lấy managed entity tương ứng và yêu cầu lock mode cho entity trong transaction.
+This is the simplest option when the **primary key** is already known. The provider looks up or retrieves the corresponding managed entity and requests the lock mode for it within the transaction.
 
-### 5.1. Resource-local transaction hoàn chỉnh
+### 5.1. Complete resource-local transaction
 
 ~~~java
 public void reserveById(
@@ -301,7 +301,7 @@ public void reserveById(
 
         inventory.reserveOne();
 
-        // Ghi Reservation cùng transaction khi nghiệp vụ yêu cầu.
+        // Persist Reservation in the same transaction when required by business logic.
         // em.persist(reservation);
 
         tx.commit();
@@ -321,19 +321,19 @@ public void reserveById(
 }
 ~~~
 
-Ở đây `inventory` là managed entity. Nếu nó dirty, JPA flush thay đổi theo transaction; **không cần `em.merge(inventory)` để lưu một entity đang managed**.
+Here `inventory` is a managed entity. If it becomes dirty, JPA flushes changes with the transaction; **there is no need to call `em.merge(inventory)` to save an already-managed entity**.
 
-### 5.2. Phải mở transaction trước find có lock
+### 5.2. Transaction must be open before find with lock
 
-Pessimistic lock yêu cầu transaction phù hợp. Nếu gọi `find(..., PESSIMISTIC_WRITE)` ngoài transaction, JPA có thể ném `TransactionRequiredException`. Việc `find` không có lock đôi khi chạy ngoài transaction không đồng nghĩa overload với lock cũng như vậy.
+Pessimistic locks require an appropriate transaction. Calling `find(..., PESSIMISTIC_WRITE)` outside a transaction can cause JPA to throw `TransactionRequiredException`. The fact that an unlocked `find` sometimes works outside a transaction does not mean the locking overload behaves the same way.
 
-### 5.3. Khi find trả null
+### 5.3. When find returns null
 
-`find` trả `null` nếu không tồn tại row/entity theo ID. Đừng coi giá trị null là lock timeout; các trường hợp “không tồn tại”, “không đủ quyền”, “không còn chỗ” và “database đang khóa” phải được xử lý riêng.
+`find` returns `null` if no row/entity exists for that ID. Do not treat a `null` result as a lock timeout; "not found", "unauthorized", "sold out", and "database locked" must be handled separately.
 
-### 5.4. Rủi ro khi biết ID nhưng cần tenant check
+### 5.4. Risk when ID is known but tenant check is needed
 
-Một pattern:
+A pattern like:
 
 ~~~java
 SeatInventory inventory = em.find(
@@ -347,9 +347,9 @@ if (!inventory.getTenantId().equals(tenantId)) {
 }
 ~~~
 
-có thể đã **giành khóa trên row của tenant khác** trước khi từ chối. Khi cần kiểm soát quyền truy cập ngay từ thao tác chọn row, một query có `WHERE tenantId = :tenantId` + `setLockMode` thường phù hợp hơn.
+may have already **acquired a lock on another tenant's row** before rejecting the request. When access control must be enforced as part of selecting the row, a query with `WHERE tenantId = :tenantId` + `setLockMode` is usually more appropriate.
 
-### 5.5. Overload find với properties
+### 5.5. find overload with properties
 
 ~~~java
 SeatInventory inventory = em.find(
@@ -362,9 +362,9 @@ SeatInventory inventory = em.find(
 );
 ~~~
 
-Giá trị 2000 yêu cầu timeout 2.000 ms cho lock acquisition theo hint chuẩn Jakarta Persistence. Độ chính xác và việc hint có được áp dụng phụ thuộc provider/DB, cần integration test.
+The value `2000` requests a 2,000 ms lock acquisition timeout per the standard Jakarta Persistence hint. Exact precision and whether the hint is honored depend on the provider/DB and require integration testing.
 
-### 5.6. Có thể kết hợp lock scope
+### 5.6. Combining with lock scope
 
 ~~~java
 Map<String, Object> properties = new HashMap<>();
@@ -386,11 +386,11 @@ SeatInventory inventory = em.find(
 );
 ~~~
 
-`EXTENDED` không làm phép màu khóa toàn object graph; phần lock scope sẽ được giải thích riêng.
+`EXTENDED` does not magically lock the entire object graph; lock scope will be explained separately.
 
-## 6. Cách 2 — EntityManager.lock với entity managed
+## 6. Approach 2 — EntityManager.lock on a managed entity
 
-Nếu entity đã được tải:
+If the entity is already loaded:
 
 ~~~java
 SeatInventory inventory =
@@ -402,9 +402,9 @@ em.lock(
 );
 ~~~
 
-`em.lock` không phải thao tác tìm entity theo ID. Nó yêu cầu lock trên một **managed instance hiện tại**, ví dụ khi service chỉ đến một bước nhất định mới cần exclusive access.
+`em.lock` is not a lookup-by-ID operation. It requests a lock on an **existing managed instance**, for instance when a service only needs exclusive access at a certain step.
 
-### 6.1. Managed là điều kiện cần
+### 6.1. Managed state is a prerequisite
 
 ~~~java
 SeatInventory detached =
@@ -416,32 +416,32 @@ em.lock(
 );
 ~~~
 
-không phải cách attach lại entity detached. JPA có thể ném `IllegalArgumentException` nếu object không managed bởi `em` hiện tại. Với transaction mới, tải lại managed entity bằng `find` hoặc JPQL entity query.
+is not a way to reattach a detached entity. JPA may throw `IllegalArgumentException` if the object is not managed by the current `em`. For a new transaction, reload a managed entity using `find` or a JPQL entity query.
 
-### 6.2. Lấy lock sau khi đọc có thể quá muộn
+### 6.2. Acquiring a lock after reading may be too late
 
 ~~~text
-A: em.find() -> available=1, chưa lock
-B: cập nhật available=0, COMMIT
+A: em.find() -> available=1, unlocked
+B: update available=0, COMMIT
 A: em.lock(entity, PESSIMISTIC_WRITE)
-A: quyết định dựa vào available=1 đã đọc trước đó
+A: decides based on available=1 read earlier
 ~~~
 
-Yêu cầu lock tại A **không mặc định có nghĩa mọi field Java đã được làm mới**. Với entity versioned, provider có thể phát hiện conflict do stale version; nhưng không dựa vào điều đó như một lời hứa refresh dữ liệu.
+Requesting a lock in A **does not automatically mean all Java fields have been refreshed**. For a versioned entity, the provider may detect a conflict due to a stale version; however, do not rely on that as a promise to refresh data.
 
-Vì vậy:
+Therefore:
 
-- Nếu biết ngay sẽ cần write lock, **lấy khóa khi find/query**.
-- Nếu đã load trước lock, **đánh giá lại business condition sau khi có state mới hợp lệ**.
-- Khi cần refresh managed entity, cân nhắc `EntityManager.refresh(entity, lockMode)`, với cảnh báo mất pending changes.
+- If you already know you need a write lock, **acquire the lock during find/query**.
+- If you loaded before locking, **re-evaluate the business condition against valid fresh state**.
+- When you need to refresh a managed entity, consider `EntityManager.refresh(entity, lockMode)`, keeping in mind it discards pending changes.
 
-### 6.3. Refresh và lock khác nhau
+### 6.3. Refresh and lock are different
 
 ~~~java
 em.lock(inventory, LockModeType.PESSIMISTIC_WRITE);
 ~~~
 
-áp lock mode.
+applies a lock mode.
 
 ~~~java
 em.refresh(
@@ -450,9 +450,9 @@ em.refresh(
 );
 ~~~
 
-yêu cầu tải lại state và áp lock mode. `refresh` có thể ghi đè state chưa flush, nên không dùng sau khi đã sửa entity mà chưa quyết định giữ/hủy pending changes.
+requests reloading state and applying a lock mode. `refresh` can overwrite unflushed state, so do not use it after modifying an entity without deciding whether to keep or discard pending changes.
 
-### 6.4. Overload lock có properties
+### 6.4. lock overload with properties
 
 ~~~java
 em.lock(
@@ -462,7 +462,7 @@ em.lock(
 );
 ~~~
 
-Với Spring/JTA, transaction manager phải đang giữ transaction hợp lệ; `em.lock` ngoài transaction không nên được coi là cách bảo vệ một command.
+With Spring/JTA, the transaction manager must hold a valid transaction; `em.lock` outside a transaction must not be treated as protecting a command.
 
 ### 6.5. getLockMode
 
@@ -471,11 +471,11 @@ LockModeType mode =
     em.getLockMode(inventory);
 ~~~
 
-cho biết lock mode gắn với managed entity theo JPA trong context phù hợp. Nó **không phải công cụ quan sát database row locks** hay số transaction đang chờ. Khi cần chẩn đoán DB, dùng các views/metrics tương ứng DB.
+reports the lock mode associated with the managed entity in JPA within the appropriate context. It is **not a tool for observing database row locks** or the number of waiting transactions. For DB diagnostics, use the database's own views/metrics.
 
-## 7. Cách 3 — JPQL Query.setLockMode
+## 7. Approach 3 — JPQL Query.setLockMode
 
-Khi cần tìm theo **business key** hoặc kết hợp tenant/status, dùng query:
+When looking up by a **business key** or combining tenant/status filters, use a query:
 
 ~~~java
 TypedQuery<SeatInventory> query = em.createQuery(
@@ -495,19 +495,19 @@ SeatInventory inventory = query
     .getSingleResult();
 ~~~
 
-### 7.1. Lợi ích của query có khóa
+### 7.1. Benefits of a locking query
 
-- Lọc tenant **trước khi yêu cầu khóa** theo query semantics.
-- Có thể filter theo status, eventId, owner hoặc các thuộc tính domain.
-- Không cần biết physical primary key.
-- Query có thể trả một hoặc nhiều entity.
-- Lock mode nằm tại repository method diễn đạt rõ operation.
+- Filters by tenant **before requesting the lock** per query semantics.
+- Can filter by status, eventId, owner, or other domain attributes.
+- Does not require knowing the physical primary key.
+- Query can return one or multiple entities.
+- The lock mode lives on a repository method that clearly expresses the operation.
 
 ### 7.2. getSingleResult vs getResultList
 
-Nếu có unique constraint trên `(tenant_id, event_id)`, `getSingleResult()` có thể phù hợp. Nếu không tìm thấy, JPA có thể ném `NoResultException`; nếu có nhiều rows, `NonUniqueResultException`.
+If there is a unique constraint on `(tenant_id, event_id)`, `getSingleResult()` may be appropriate. If not found, JPA may throw `NoResultException`; if multiple rows match, `NonUniqueResultException`.
 
-Khi query chọn nhiều entities, dùng `getResultList()` và giới hạn phạm vi lock. Không thực hiện `SELECT s FROM SeatInventory s` + `PESSIMISTIC_WRITE` trên hàng triệu rows chỉ để xử lý một Event.
+When a query selects multiple entities, use `getResultList()` and bound the lock scope. Do not run `SELECT s FROM SeatInventory s` + `PESSIMISTIC_WRITE` across millions of rows just to handle one Event.
 
 ### 7.3. Query.setHint
 
@@ -530,9 +530,9 @@ SeatInventory inventory = em.createQuery(
     .getSingleResult();
 ~~~
 
-Tên hint như trên thuộc Jakarta Persistence; ở JPA 2.x dùng namespace cũ `javax.persistence.lock.timeout`. Dùng tên tương ứng stack, và không giả định provider hỗ trợ mọi hint value.
+The hint name above belongs to Jakarta Persistence; in JPA 2.x, use the legacy namespace `javax.persistence.lock.timeout`. Use the name matching your stack, and do not assume the provider supports every hint value.
 
-### 7.4. Không đặt lock trên scalar/DTO query một cách tùy tiện
+### 7.4. Do not arbitrarily set locks on scalar/DTO queries
 
 ~~~jpql
 SELECT COUNT(s)
@@ -540,11 +540,11 @@ FROM SeatInventory s
 WHERE s.available > 0
 ~~~
 
-trả Long, không phải entity result để JPA khóa giống một SELECT entity. Tương tự, constructor DTO projection không tự đại diện cho những managed entities cần khóa.
+returns a `Long`, not an entity result that JPA locks like an entity SELECT. Likewise, a constructor DTO projection does not represent managed entities to lock.
 
-Nếu cần lock entity để bảo vệ quyết định, query entity với lock mode riêng, rồi mới tạo DTO khi cần. Không dùng `setLockMode` với bulk UPDATE/DELETE query như một locking SELECT.
+If you need to lock entities to protect a decision, query the entities with the lock mode separately, then construct DTOs as needed. Do not use `setLockMode` with bulk UPDATE/DELETE queries as if they were a locking SELECT.
 
-### 7.5. Query có JOIN
+### 7.5. Queries with JOINs
 
 ~~~java
 PurchaseOrder order = em.createQuery(
@@ -560,9 +560,9 @@ PurchaseOrder order = em.createQuery(
     .getSingleResult();
 ~~~
 
-`JOIN FETCH` yêu cầu tải association; **không đồng nghĩa** JPA tự khóa mọi association target với cùng strength. Phạm vi lock và khả năng sinh SQL có thể phụ thuộc provider/dialect.
+`JOIN FETCH` requests loading the association; it **does not mean** JPA automatically locks every association target with the same strength. Lock scope and SQL generation depend on the provider/dialect.
 
-## 8. Query.setLockMode với Criteria API
+## 8. Query.setLockMode with Criteria API
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -588,9 +588,9 @@ SeatInventory inventory =
     query.getSingleResult();
 ~~~
 
-Criteria phù hợp khi filter được xây động hoặc muốn dùng static metamodel. Lock semantics vẫn là JPA pessimistic entity query, không phải một loại khóa mới.
+Criteria is suitable when filters are built dynamically or when using the static metamodel. Lock semantics remain those of a JPA pessimistic entity query, not a new type of lock.
 
-## 9. Một service Spring hoàn chỉnh: Reserve chỗ
+## 9. A complete Spring service: Reserving a seat
 
 ~~~java
 @Service
@@ -624,53 +624,53 @@ public class BookingService {
 
         inventory.reserveOne();
 
-        // Tạo reservation record trong transaction.
-        // Gắn userId, eventId, tenantId, idempotency key.
+        // Create reservation record in the transaction.
+        // Set userId, eventId, tenantId, idempotency key.
         // em.persist(reservation);
     }
 }
 ~~~
 
-### 9.1. Thứ tự đúng
+### 9.1. Correct ordering
 
 ~~~text
 @Transactional
     |
     v
-Query có PESSIMISTIC_WRITE
+Query with PESSIMISTIC_WRITE
     |
-    +-- DB cấp khóa / chờ / lỗi
-    |
-    v
-Kiểm tra available sau khi được phục vụ
+    +-- DB grants lock / waits / fails
     |
     v
-Giảm available + ghi Reservation
+Check available after being served
+    |
+    v
+Decrement available + insert Reservation
     |
     v
 Flush / COMMIT
     |
     v
-Nhả DB lock
+Release DB lock
 ~~~
 
-### 9.2. Lock không tự tạo reservation
+### 9.2. A lock does not create the reservation by itself
 
-`reserveOne()` giảm counter nhưng phải còn thao tác ghi reservation và constraint liên quan. Nếu tạo reservation ở transaction khác, có thể làm dữ liệu không nhất quán. Invariant phải được bảo vệ trọn vẹn trong transaction hoặc workflow phù hợp với tài nguyên phân tán.
+`reserveOne()` decrements the counter, but you still need to persist the reservation and enforce related constraints. Creating the reservation in a separate transaction can cause inconsistent data. The invariant must be protected as a whole within the transaction or an appropriate workflow for distributed resources.
 
-### 9.3. Lock không tự chống request trùng
+### 9.3. A lock does not prevent duplicate requests on its own
 
-Client có thể retry cùng request hai lần. Pessimistic lock chỉ serialize chúng, không tự biết cả hai là cùng một lệnh. Cần idempotency key và unique constraint hoặc chính sách tương đương.
+A client can retry the same request twice. Pessimistic locking only serializes them; it does not know both are the same command. You need an idempotency key and a unique constraint or equivalent policy.
 
-### 9.4. Authenticated tenantId phải đáng tin cậy
+### 9.4. Authenticated tenantId must be trustworthy
 
-Không lấy tenantId tùy ý do client gửi và coi như có quyền. Security context/service authorization phải cấp phạm vi truy cập; query `WHERE tenantId` là một phần kiểm soát, không thay thế authentication/authorization đầy đủ.
+Do not take an arbitrary client-supplied `tenantId` and assume authorization. Security context or service authorization must establish the access scope; a `WHERE tenantId` query predicate is part of access control, not a replacement for full authentication/authorization.
 
-## 10. Transaction là điều kiện bắt buộc
+## 10. A transaction is a mandatory prerequisite
 
-Pessimistic lock phụ thuộc transaction để database có phạm vi giữ khóa rõ.
+Pessimistic locks depend on a transaction so the database has a clear scope for holding the lock.
 
-Với RESOURCE_LOCAL:
+With `RESOURCE_LOCAL`:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -693,47 +693,47 @@ try {
 }
 ~~~
 
-Với Spring/JTA, không tự gọi `em.getTransaction()` trên JTA EntityManager; để framework/container quản lý.
+With Spring/JTA, do not manually call `em.getTransaction()` on a JTA EntityManager; let the framework/container manage it.
 
-### 10.1. @Transactional bao trùm cả use case
+### 10.1. @Transactional covers the entire use case
 
-Một repository `@Lock` có thể lấy khóa trong một transaction ngắn, nhưng nếu service thực hiện business validation/update **sau khi transaction repository kết thúc**, lock có thể đã được nhả.
+A repository `@Lock` method may acquire a lock in a short transaction, but if the service performs business validation/updates **after the repository transaction ends**, the lock may already have been released.
 
-Transaction service cần bao trùm **query có khóa → kiểm tra → thay đổi → commit**.
+The service transaction must cover **locking query → validation → changes → commit**.
 
-### 10.2. @Transactional(readOnly=true) không phù hợp với write flow
+### 10.2. @Transactional(readOnly=true) is unsuitable for write flows
 
-Một service định giảm inventory phải chạy trong transaction cho phép ghi. Tùy DB/transaction manager/provider, read-only có thể từ chối DML hoặc làm flush behavior khác kỳ vọng.
+A service intending to decrement inventory must run in a writable transaction. Depending on the DB/transaction manager/provider, read-only may reject DML or alter flush behavior unexpectedly.
 
-### 10.3. Self-invocation trong Spring
+### 10.3. Self-invocation in Spring
 
-Với proxy-based `@Transactional`, một method gọi method khác trong cùng bean có thể bỏ qua transaction interceptor. Nếu transaction không thực sự được mở, việc lấy lock có thể thất bại.
+With proxy-based `@Transactional`, one method calling another method on the same bean can bypass the transaction interceptor. If a transaction is not actually opened, lock acquisition may fail.
 
-Tổ chức transaction boundary tại service method được gọi qua Spring proxy hoặc dùng TransactionTemplate/cơ chế thích hợp.
+Place the transaction boundary on a service method invoked through the Spring proxy, or use `TransactionTemplate`/an appropriate mechanism.
 
-### 10.4. Không giữ khóa khi gọi HTTP external service
+### 10.4. Do not hold locks during external HTTP service calls
 
-Nguy hiểm:
+Dangerous:
 
 ~~~text
 BEGIN
 SELECT FOR UPDATE inventory
-HTTP request tới payment provider trong 10 giây
+HTTP request to payment provider taking 10 seconds
 UPDATE inventory
 COMMIT
 ~~~
 
-Khóa bị giữ trong thời gian chờ network. Tốt hơn dùng quy trình reservation tạm, idempotency/outbox, payment state machine và transaction ngắn theo nghiệp vụ.
+The lock is held while waiting on the network. It is better to use a temporary reservation process, idempotency/outbox, a payment state machine, and short business transactions.
 
-## 11. Lock timeout, query timeout và transaction timeout
+## 11. Lock timeout, query timeout, and transaction timeout
 
-Ba khái niệm khác nhau:
+Three different concepts:
 
-| Cấu hình | Giới hạn dự kiến |
+| Configuration | Intended limit |
 |---|---|
-| Lock timeout | Thời gian chờ giành khóa |
-| Query timeout | Thời gian thực thi/trả kết quả query |
-| Transaction timeout | Thời gian tồn tại của transaction |
+| Lock timeout | Time spent waiting to acquire a lock |
+| Query timeout | Time spent executing/returning a query |
+| Transaction timeout | Lifetime of the transaction |
 
 JPA hint:
 
@@ -743,21 +743,21 @@ query.setHint(
 );
 ~~~
 
-là yêu cầu chờ lock tối đa khoảng 1.000 ms nếu provider/DB hỗ trợ theo semantics tương ứng.
+is a request to wait up to about 1,000 ms for a lock if supported by the provider/DB under its semantics.
 
-### 11.1. Timeout hint không phải bảo đảm chính xác
+### 11.1. A timeout hint is not an exact guarantee
 
-Một số provider/DB có thể bỏ qua hoặc triển khai timeout khác granularity. Không viết contract “chắc chắn trả sau đúng 1.000 ms” mà không kiểm chứng trên stack thực tế.
+Some providers/DBs may ignore or implement timeouts with coarser granularity. Do not write a contract stating "guaranteed to return in exactly 1,000 ms" without verifying on your actual stack.
 
-### 11.2. Fail fast hay chờ?
+### 11.2. Fail fast or wait?
 
-- Với một API tương tác, bounded wait hoặc fail fast có thể giữ latency dự đoán được.
-- Với background job, có thể retry có backoff.
-- Với booking/payment, phải phân biệt “đang bận” với “hết chỗ”.
+- For an interactive API, a bounded wait or fail-fast keeps latency predictable.
+- For a background job, you can retry with backoff.
+- For booking/payment, distinguish "currently busy" from "sold out".
 
-### 11.3. NOWAIT và SKIP LOCKED
+### 11.3. NOWAIT and SKIP LOCKED
 
-Một số database có:
+Some databases offer:
 
 ~~~sql
 SELECT ...
@@ -766,7 +766,7 @@ WHERE status = 'PENDING'
 FOR UPDATE NOWAIT;
 ~~~
 
-hoặc:
+or:
 
 ~~~sql
 SELECT ...
@@ -775,25 +775,25 @@ WHERE status = 'PENDING'
 FOR UPDATE SKIP LOCKED;
 ~~~
 
-Các biến thể này hữu ích nhưng **không có LockModeType.SKIP_LOCKED portable trong JPA**. Provider extension hoặc native SQL cần tài liệu hóa, kiểm thử DB và thiết kế retry/fairness. Không mặc định `lock.timeout = 0` luôn tạo `NOWAIT` chính xác trên mọi provider.
+These variants are useful, but **there is no portable `LockModeType.SKIP_LOCKED` in JPA**. Provider extensions or native SQL require documentation, DB testing, and retry/fairness design. Do not assume `lock.timeout = 0` always generates exact `NOWAIT` across every provider.
 
-## 12. Exceptions khi lấy khóa
+## 12. Exceptions when acquiring locks
 
-JPA có một số loại exception quan trọng:
+JPA has several important exception types:
 
-- `TransactionRequiredException`: thao tác yêu cầu transaction nhưng thiếu transaction hợp lệ.
-- `IllegalArgumentException`: `em.lock` với entity không managed hoặc tham số không phù hợp.
-- `LockTimeoutException`: failure do chờ khóa ở mức statement theo semantics đặc tả.
-- `PessimisticLockException`: pessimistic lock failure làm transaction bị rollback theo semantics đặc tả.
-- Các exception do DB/provider/Spring translation có thể bao bọc những lỗi này.
+- `TransactionRequiredException`: operation requires a transaction, but no valid transaction is active.
+- `IllegalArgumentException`: `em.lock` called with a non-managed entity or invalid arguments.
+- `LockTimeoutException`: statement-level failure waiting for a lock per specification semantics.
+- `PessimisticLockException`: pessimistic lock failure causing the transaction to roll back per specification semantics.
+- DB/provider/Spring exception translation may wrap these errors.
 
-### 12.1. LockTimeoutException và PessimisticLockException
+### 12.1. LockTimeoutException and PessimisticLockException
 
-Khác biệt quan trọng là **trạng thái transaction sau lỗi**. Một statement-level lock timeout có thể không yêu cầu rollback toàn transaction theo JPA semantics; một pessimistic failure transaction-level thì phải rollback.
+The key difference is **transaction state after the error**. A statement-level lock timeout may not require rolling back the entire transaction under JPA semantics; a transaction-level pessimistic failure requires rollback.
 
-Nhưng behavior thực tế còn phụ thuộc DB/provider/transaction manager; không bắt exception rồi mặc định có thể tiếp tục commit mà không xác minh transaction state.
+However, actual behavior also depends on the DB/provider/transaction manager; do not catch an exception and assume you can continue and commit without checking transaction state.
 
-### 12.2. Ví dụ translate thành lỗi nghiệp vụ
+### 12.2. Example of translating to a business error
 
 ~~~java
 try {
@@ -809,19 +809,19 @@ try {
 }
 ~~~
 
-`ResourceBusyException` là class minh họa. Không coi lock timeout là inventory hết hàng: hệ thống **chưa đọc được state current theo flow đã chọn**, không chứng minh available bằng 0.
+`ResourceBusyException` is an illustrative class. Do not treat a lock timeout as inventory being sold out: the system **failed to read the current state under the chosen flow**; it did not prove `available` is 0.
 
-### 12.3. Exception có thể lộ muộn
+### 12.3. Exceptions may surface late
 
-Một số lỗi trong transaction có thể xuất hiện khi flush hoặc commit, tùy SQL provider thực thi. Code phải xử lý lỗi tại transaction owner, không tuyên bố thành công chỉ vì `find` hoặc `lock` return.
+Some errors in a transaction may appear at flush or commit time, depending on the SQL provider's execution. Code must handle errors at the transaction owner and not declare success just because `find` or `lock` returned.
 
 ### 12.4. Spring exception translation
 
-Spring có thể chuyển exception JPA/provider thành loại của `DataAccessException` như pessimistic locking failure hoặc cannot acquire lock. Xây error policy theo tầng, kiểm tra root cause thay vì chỉ catch một tên class trên mọi môi trường.
+Spring may translate JPA/provider exceptions into subclasses of `DataAccessException` such as pessimistic locking failure or cannot acquire lock. Build a layered error policy and inspect root causes instead of catching only one class name across all environments.
 
-## 13. Lock được nhả khi nào?
+## 13. When are locks released?
 
-Trong transaction:
+Inside a transaction:
 
 ~~~text
 BEGIN
@@ -831,34 +831,34 @@ BEGIN
 COMMIT / ROLLBACK
     |
     v
-DB giải phóng transaction locks
+DB releases transaction locks
 ~~~
 
-Không có API JPA `unlock(entity)` chung để nhả row lock giữa transaction theo cách portable.
+There is no portable JPA `unlock(entity)` API to release a row lock mid-transaction.
 
-### 13.1. em.clear() không phải unlock
+### 13.1. em.clear() is not unlock
 
 ~~~java
 em.clear();
 ~~~
 
-detach managed entities khỏi persistence context, nhưng không commit/rollback transaction và không phải lệnh nhả database locks.
+detaches managed entities from the persistence context, but it does not commit/roll back the transaction and does not release database locks.
 
-### 13.2. em.detach() cũng không phải unlock
+### 13.2. em.detach() is also not unlock
 
-Detach một object không bảo đảm transaction lock được nhả. Lock lifecycle thuộc DB/transaction.
+Detaching an object does not ensure the transaction lock is released. Lock lifecycle belongs to the DB/transaction.
 
-### 13.3. em.flush() không nhả khóa
+### 13.3. em.flush() does not release locks
 
-Flush đồng bộ pending changes xuống DB trong transaction; lock thường còn tới transaction end. Không gọi flush với kỳ vọng giải phóng contention.
+Flush synchronizes pending changes to the DB within the transaction; locks typically remain until transaction end. Do not call flush expecting to relieve contention.
 
-### 13.4. Query result đóng lại cũng không tự commit
+### 13.4. Closing a query result does not auto-commit
 
-Hoàn thành `getResultList()`/`getSingleResult()` không kết thúc transaction. Lập kế hoạch transaction ngắn đủ bảo vệ invariant.
+Completing `getResultList()`/`getSingleResult()` does not end the transaction. Keep transactions short enough to protect the invariant.
 
-## 14. SQL SELECT FOR UPDATE và MVCC
+## 14. SQL SELECT FOR UPDATE and MVCC
 
-SQL minh họa trên DB hỗ trợ:
+Illustrative SQL on a supporting DB:
 
 ~~~sql
 SELECT id, available
@@ -867,32 +867,32 @@ WHERE id = 21
 FOR UPDATE;
 ~~~
 
-### 14.1. Provider có thể dùng SQL khác
+### 14.1. Providers may use different SQL
 
-Các database có cú pháp row lock hints khác nhau, và provider có thể dùng additional query hoặc lock hints. Đừng phụ thuộc vào một log SQL của Hibernate để suy ra mọi JPA provider sẽ sinh như vậy.
+Databases have different row lock hint syntaxes, and providers may use additional queries or lock hints. Do not rely on one Hibernate SQL log to assume every JPA provider emits the same SQL.
 
-### 14.2. SELECT bình thường có thể không chờ write lock
+### 14.2. Plain SELECTs may not wait for a write lock
 
-Với MVCC, reader không khóa có thể nhìn thấy committed snapshot; writer khác muốn update/lock cùng row có thể phải chờ. Không thiết kế business dựa trên giả định mọi reader đều bị khóa.
+With MVCC, an unlocked reader can see a committed snapshot; another writer wanting to update/lock the same row may have to wait. Do not design business logic assuming every reader is blocked.
 
-### 14.3. UPDATE bản thân cũng có DB locking
+### 14.3. UPDATE itself also performs DB locking
 
-Một JPQL/SQL UPDATE có thể đụng row locks dù không gọi `setLockMode`. Pessimistic SELECT lock được dùng khi **cần giành quyền kiểm soát trước khi kiểm tra nghiệp vụ**, không phải vì SQL UPDATE vốn không có locking.
+A JPQL/SQL UPDATE can acquire row locks even without calling `setLockMode`. A pessimistic SELECT lock is used when you **need to take control before checking business rules**, not because SQL UPDATE lacks locking.
 
-### 14.4. SELECT FOR SHARE có thể không tồn tại trên mọi DB
+### 14.4. SELECT FOR SHARE may not exist on all DBs
 
-Với `PESSIMISTIC_READ`, một số dialect dùng shared lock, một số dùng mạnh hơn. Hãy đo tác động lên đồng thời đọc/ghi.
+For `PESSIMISTIC_READ`, some dialects use a shared lock and some use a stronger lock. Measure the impact on read/write concurrency.
 
-## 15. Lock scope: NORMAL và EXTENDED
+## 15. Lock scope: NORMAL and EXTENDED
 
-JPA có:
+JPA provides:
 
 ~~~java
 PessimisticLockScope.NORMAL
 PessimisticLockScope.EXTENDED
 ~~~
 
-Có thể truyền qua hint:
+Which can be passed via hint:
 
 ~~~java
 query.setHint(
@@ -903,44 +903,44 @@ query.setHint(
 
 ### 15.1. NORMAL
 
-Phạm vi thường tập trung vào database rows biểu diễn entity được khóa, bao gồm những rows liên quan mapping inheritance/secondary tables theo yêu cầu JPA. Với entity đơn giản trên một bảng, dễ hình dung row lock.
+Scope typically focuses on the database rows representing the locked entity, including rows from inheritance/secondary table mappings as required by JPA. For a simple single-table entity, it is easy to picture as a row lock.
 
 ### 15.2. EXTENDED
 
-Mở rộng locking tới một số **join-table / collection-table rows** theo JPA semantics. Nó không có nghĩa:
+Extends locking to certain **join-table / collection-table rows** per JPA semantics. It does not mean:
 
-- Mọi related entity row được khóa.
-- Tất cả children trong object graph bị exclusive lock.
-- Mọi phantom insert vào tập liên quan đều bị chặn.
-- Transaction khác không thể tạo association mới trong mọi DB/isolation.
+- Every related entity row is locked.
+- All children in the object graph receive an exclusive lock.
+- All phantom inserts into the related set are blocked.
+- Another transaction cannot create a new association in all DBs/isolation levels.
 
 ### 15.3. Phantom anomaly
 
-Giả sử A khóa tập Reservation đã có, B tạo một Reservation mới cùng Event. Việc giữ khóa các entries hiện có không tự bảo đảm chặn mọi row mới thỏa điều kiện query. Nếu invariant là maximum capacity, một root inventory row và quy ước mọi reservation writers lock root, cộng constraint/conditional DML, thường rõ hơn.
+Suppose A locks existing `Reservation` rows, and B inserts a new `Reservation` for the same `Event`. Holding locks on existing entries does not automatically prevent every new row matching the query condition. If the invariant is maximum capacity, a root inventory row and a convention that all reservation writers lock the root—along with constraints/conditional DML—is usually clearer.
 
-### 15.4. Không nhầm FETCH với LOCK
+### 15.4. Do not confuse FETCH with LOCK
 
-`JOIN FETCH o.lines` tải collection, **không tự đặt cùng write lock lên mọi row con**. Nếu cần child locking, thiết kế query/lock convention cụ thể và kiểm thử SQL/DB.
+`JOIN FETCH o.lines` loads the collection; it **does not automatically place the same write lock on every child row**. If child locking is needed, design a specific query/lock convention and test the SQL/DB.
 
-## 16. Lock cùng JOIN, pagination và query phức tạp
+## 16. Locking with JOINs, pagination, and complex queries
 
-Một số DB hạn chế `FOR UPDATE` với `DISTINCT`, `GROUP BY`, aggregate, outer joins hoặc pagination. Provider có thể dùng **follow-on locking** (lấy rows trước, thực thi lệnh khóa sau) hoặc báo lỗi nếu SQL không hỗ trợ.
+Some DBs restrict `FOR UPDATE` with `DISTINCT`, `GROUP BY`, aggregates, outer joins, or pagination. Providers may use **follow-on locking** (fetching rows first, executing lock statements afterward) or throw an error if the SQL is unsupported.
 
-### 16.1. Đừng khóa bảng lớn chỉ vì cần một row
+### 16.1. Do not lock a large table just because you need one row
 
 ~~~jpql
 SELECT o FROM PurchaseOrder o
 ~~~
 
-kèm `PESSIMISTIC_WRITE` có thể yêu cầu khóa rất nhiều orders. Thêm tenant/status/ID predicate và giới hạn phạm vi.
+with `PESSIMISTIC_WRITE` can attempt to lock a huge number of orders. Add tenant/status/ID predicates and limit the scope.
 
-### 16.2. Fetch join to-many + pagination có vấn đề riêng
+### 16.2. To-many fetch join + pagination has its own issues
 
-Một Order có nhiều Lines gây nhân SQL rows. Collection fetch join với `setMaxResults` có thể dẫn đến pagination trong memory hoặc SQL phức tạp, đặc biệt khi kết hợp locking. Nên phân trang root IDs và fetch dữ liệu theo scope phù hợp.
+An Order with many Lines multiplies SQL rows. A collection fetch join with `setMaxResults` can lead to in-memory pagination or complex SQL, especially when combined with locking. Prefer paginating root IDs and fetching data within an appropriate scope.
 
 ### 16.3. Job queue
 
-Một worker query 10 Jobs trạng thái PENDING:
+A worker queries 10 `PENDING` jobs:
 
 ~~~java
 TypedQuery<Job> query = em.createQuery(
@@ -957,28 +957,28 @@ query.setMaxResults(10);
 query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
 ~~~
 
-Nhiều workers có thể tranh cùng các rows đầu tiên. Với DB hỗ trợ `SKIP LOCKED`, native SQL/provider-specific feature có thể là lựa chọn, nhưng phải hiểu fairness, starvation, retry và tính portable.
+Multiple workers may contend on the same first rows. On DBs supporting `SKIP LOCKED`, native SQL or a provider-specific feature can be an option, provided you account for fairness, starvation, retries, and portability.
 
-### 16.4. COUNT/DTO không phải locking query
+### 16.4. COUNT/DTO is not a locking query
 
-Không đặt `setLockMode` lên `COUNT` rồi cho rằng mọi entity được đếm đã bị khóa. Muốn khóa, cần entity query/operation lock được hỗ trợ.
+Do not put `setLockMode` on a `COUNT` query and assume all counted entities are locked. To lock, use a supported entity query or lock operation.
 
-## 17. Deadlock: Khóa nhiều rows theo thứ tự ngược
+## 17. Deadlock: Locking multiple rows in reverse order
 
-Ví dụ chuyển tiền:
+Example money transfer:
 
 ~~~text
 Transaction A                      Transaction B
 ---------------------------------  --------------------------------
-Lock Account #1                   Lock Account #2
-Lock Account #2 -> chờ B          Lock Account #1 -> chờ A
+Lock Account #1                    Lock Account #2
+Lock Account #2 -> waits for B     Lock Account #1 -> waits for A
            \                         /
             \---- deadlock cycle ---/
 ~~~
 
-Database có thể phát hiện deadlock và rollback một transaction.
+The database can detect the deadlock and roll back one transaction.
 
-### 17.1. Chuẩn hóa thứ tự lấy khóa
+### 17.1. Standardize lock acquisition order
 
 ~~~java
 long firstId = Math.min(fromId, toId);
@@ -997,50 +997,50 @@ Account second = em.find(
 );
 ~~~
 
-Giữ cùng thứ tự cho tất cả code paths giúp giảm nguy cơ deadlock.
+Keeping the same order across all code paths reduces deadlock risk.
 
-### 17.2. Không bảo đảm tuyệt đối
+### 17.2. Not an absolute guarantee
 
-Index locks, FK checks, triggers và các resources khác vẫn có thể tạo deadlock. Thứ tự nhất quán chỉ là biện pháp giảm rủi ro, không xóa mọi deadlock.
+Index locks, FK checks, triggers, and other resources can still create deadlocks. Consistent ordering is a risk-reduction measure, not a guarantee of zero deadlocks.
 
-### 17.3. Xử lý sau deadlock
+### 17.3. Handling after a deadlock
 
-Rollback transaction thất bại; nếu retry phù hợp, mở **transaction và persistence context mới**, tải state mới và đánh giá lại business invariant. Không retry bằng cùng một EntityManager/transaction đã rollback-only.
+Roll back the failed transaction; if retrying is appropriate, open a **new transaction and persistence context**, load fresh state, and re-evaluate business invariants. Do not retry using the same EntityManager/transaction that is already rollback-only.
 
-### 17.4. Lock timeout khác deadlock
+### 17.4. Lock timeout vs deadlock
 
-Lock timeout là chờ quá lâu theo chính sách; deadlock là chu trình phụ thuộc locks giữa nhiều transactions. Cả hai có thể làm request thất bại nhưng có nguyên nhân và cách giảm khác nhau.
+A lock timeout is waiting too long per policy; a deadlock is a dependency cycle of locks across multiple transactions. Both can fail a request, but they have different causes and mitigations.
 
 ## 18. Pessimistic vs optimistic locking
 
 ### 18.1. Optimistic
 
-Entity `@Version` có thể phát hiện conflict khi flush/commit, thường không cần giữ DB read lock dài. Phù hợp khi contention thấp và retry/refresh là chấp nhận được.
+A `@Version` entity can detect conflicts at flush/commit without typically holding long DB read locks. Suitable when contention is low and retry/refresh is acceptable.
 
 ### 18.2. Pessimistic
 
-Chủ động giữ khóa để điều phối updates trên resource. Phù hợp khi transaction có quyết định đọc–ghi quan trọng, contention cao hoặc chi phí retry của bước logic lớn.
+Proactively holds locks to coordinate updates on a resource. Suitable when a transaction makes critical read-write decisions, contention is high, or the logic retry cost is high.
 
-### 18.3. Bảng so sánh
+### 18.3. Comparison table
 
-| Tiêu chí | Optimistic | Pessimistic |
+| Criterion | Optimistic | Pessimistic |
 |---|---|---|
-| Công cụ JPA | `@Version`, `OPTIMISTIC` | `PESSIMISTIC_READ/WRITE/FORCE_INCREMENT` |
-| Chiến lược chính | Phát hiện xung đột | Điều phối truy cập bằng DB lock |
-| Khi conflict | Version conflict/rollback | Wait/timeout/deadlock/rollback |
-| Chi phí khi chỉ đọc | Thường thấp | Có thể gây lock contention |
-| Form chỉnh sửa lâu | Thường phù hợp hơn | Không nên giữ DB lock xuyên user think time |
-| Inventory tranh chấp mạnh | Có thể retry nhiều | Có thể phù hợp nếu transaction ngắn |
-| Multi-row invariant | Cần thiết kế thêm | Cũng cần thiết kế thêm |
-| Bảo đảm SERIALIZABLE toàn transaction | Không | Không tự động |
+| JPA tool | `@Version`, `OPTIMISTIC` | `PESSIMISTIC_READ/WRITE/FORCE_INCREMENT` |
+| Primary strategy | Conflict detection | Access coordination via DB locks |
+| On conflict | Version conflict/rollback | Wait/timeout/deadlock/rollback |
+| Overhead for read-only | Usually low | Can cause lock contention |
+| Long edit forms | Usually better suited | Should not hold DB locks across user think time |
+| Heavily contended inventory | May retry frequently | May fit if transactions are short |
+| Multi-row invariant | Requires additional design | Also requires additional design |
+| Full-transaction SERIALIZABLE guarantee | No | Not automatically |
 
-### 18.4. @Version vẫn hữu ích cùng PESSIMISTIC_WRITE
+### 18.4. @Version remains useful alongside PESSIMISTIC_WRITE
 
-Version là concurrency token cho các đường cập nhật managed. Một entity có `@Version` có thể đồng thời hỗ trợ optimistic workflows và pessimistic workflows; không bắt buộc chọn một mode cho toàn ứng dụng.
+Version is a concurrency token for managed update paths. An entity with `@Version` can simultaneously support optimistic and pessimistic workflows; you do not have to pick one mode for the entire application.
 
-## 19. PESSIMISTIC_FORCE_INCREMENT và aggregate root
+## 19. PESSIMISTIC_FORCE_INCREMENT and aggregate roots
 
-Giả sử:
+Suppose:
 
 ~~~text
 PurchaseOrder #41 (version 12)
@@ -1049,9 +1049,9 @@ PurchaseOrder #41 (version 12)
    +-- OrderLine #7002
 ~~~
 
-Sửa `OrderLine.quantity` có thể không tự làm PurchaseOrder root dirty hoặc version root tăng, tùy ownership/mapping/provider.
+Modifying `OrderLine.quantity` may not automatically make the `PurchaseOrder` root dirty or increment the root version, depending on ownership, mapping, and provider.
 
-Nếu business contract yêu cầu **bất kỳ thay đổi child nào cũng làm revision root tăng**, service có thể:
+If the business contract requires **any child change to increment the root revision**, the service can do:
 
 ~~~java
 PurchaseOrder order = em.find(
@@ -1060,20 +1060,20 @@ PurchaseOrder order = em.find(
     LockModeType.PESSIMISTIC_FORCE_INCREMENT
 );
 
-// Sửa OrderLine trong cùng transaction.
+// Modify OrderLine in the same transaction.
 ~~~
 
-### 19.1. Không nhầm với PESSIMISTIC_WRITE
+### 19.1. Do not confuse with PESSIMISTIC_WRITE
 
-`WRITE` không buộc version tăng chỉ vì đã lock. `FORCE_INCREMENT` biểu đạt rõ yêu cầu revision.
+`WRITE` does not force a version increment merely for locking. `FORCE_INCREMENT` explicitly expresses the revision requirement.
 
-### 19.2. Mọi writers phải tuân theo quy ước
+### 19.2. All writers must follow the convention
 
-Nếu một native SQL job sửa child mà không tăng root.version hoặc không tuân thủ root lock, optimistic readers dựa vào version root có thể bỏ sót thay đổi. Cần phối hợp mọi đường ghi và database constraints.
+If a native SQL job updates a child without incrementing `root.version` or respecting the root lock, optimistic readers relying on the root version may miss the change. All write paths and database constraints must be coordinated.
 
-### 19.3. Không dùng force increment cho read-only GET
+### 19.3. Do not use force increment for read-only GETs
 
-Nếu chỉ xem Order mà vẫn tăng version, GET biến thành write workload, gây conflicts và làm cache churn. Sử dụng mode này chỉ khi domain cần revision change.
+If merely viewing an Order still increments the version, GET turns into a write workload, causing conflicts and cache churn. Use this mode only when the domain requires a revision change.
 
 ## 20. Spring Data JPA @Lock
 
@@ -1125,11 +1125,11 @@ public class BookingService {
 }
 ~~~
 
-### 20.1. @Lock không thay @Transactional
+### 20.1. @Lock does not replace @Transactional
 
-`@Lock` là annotation Spring Data dùng để gắn JPA lock mode vào repository query. Transaction ở service vẫn phải bao trùm query và business update để khóa không bị nhả giữa chừng.
+`@Lock` is a Spring Data annotation used to attach a JPA lock mode to a repository query. A service-level transaction must still wrap both the query and the business update so the lock is not released prematurely.
 
-### 20.2. Query hints trên repository
+### 20.2. Query hints on repositories
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -1148,22 +1148,22 @@ Optional<SeatInventory> findForUpdate(
 );
 ~~~
 
-Các imports liên quan:
+Related imports:
 
 ~~~java
 import jakarta.persistence.QueryHint;
 import org.springframework.data.jpa.repository.QueryHints;
 ~~~
 
-Đây là Spring Data/Jakarta Persistence APIs. Provider/DB có thể không áp dụng timeout chính xác; kiểm thử lock contention trên DB target.
+These are Spring Data/Jakarta Persistence APIs. The provider/DB may not enforce exact timeouts; test lock contention on the target DB.
 
-### 20.3. Đừng gắn @Lock lên findAll không kiểm soát
+### 20.3. Do not put @Lock on an uncontrolled findAll
 
-Một method trả rất nhiều entities với PESSIMISTIC_WRITE có thể khóa một tập row rộng. Đặt tên method theo use case, giới hạn filter rõ ràng, và tránh lock trên generic read endpoints.
+A method returning many entities with `PESSIMISTIC_WRITE` can lock a wide set of rows. Name methods after use cases, apply clear filter bounds, and avoid locking on generic read endpoints.
 
-## 21. Conditional UPDATE — Một phương án khác cho counter đơn giản
+## 21. Conditional UPDATE — An alternative for simple counters
 
-Nếu chỉ cần giảm available một đơn vị nếu lớn hơn 0:
+If you only need to decrement `available` by one when greater than 0:
 
 ~~~java
 int changed = em.createQuery(
@@ -1180,79 +1180,79 @@ int changed = em.createQuery(
     .executeUpdate();
 ~~~
 
-Nếu `changed = 1`, thao tác bulk update ảnh hưởng một entity theo query semantics. Nếu bằng 0, không có row khớp (có thể sai ID/tenant hoặc hết chỗ).
+If `changed = 1`, the bulk update affected one entity per query semantics. If 0, no row matched (wrong ID/tenant or sold out).
 
-### 21.1. Nó không tương đương entity lifecycle
+### 21.1. Not equivalent to the entity lifecycle
 
 JPQL bulk UPDATE:
 
-- Không tự gọi callbacks của mỗi managed entity.
-- Không tự đồng bộ persistence context có entity đó.
-- Không tự quản lý `@Version` theo dirty checking thông thường.
-- Vẫn cần transaction và constraint.
-- Vẫn phải phối hợp Reservation creation trong cùng use case.
+- Does not invoke lifecycle callbacks on managed entities.
+- Does not synchronize a persistence context already holding that entity.
+- Does not automatically manage `@Version` like normal dirty checking.
+- Still requires transactions and constraints.
+- Must still coordinate Reservation creation within the same use case.
 
-### 21.2. Conditional update vẫn chịu DB locking
+### 21.2. Conditional update is still subject to DB locking
 
-Một SQL UPDATE sẽ dùng DB concurrency control. Không cho rằng “không gọi JPA lock mode” nghĩa là câu SQL có thể ghi mà không bao giờ chờ row lock.
+A SQL UPDATE uses DB concurrency control. Do not think "not calling a JPA lock mode" means the SQL statement can write without ever waiting for a row lock.
 
-### 21.3. Khi nào chọn phương án nào?
+### 21.3. When to choose which approach?
 
-Với một biến đổi đơn giản, atomic conditional update có thể hiệu quả và ít round trip hơn. Khi cần đọc nhiều fields, áp domain method và ghi nhiều rows có quan hệ, pessimistic lock trên aggregate có thể dễ lý giải hơn. Đo thực tế và chọn theo invariant.
+For a simple state change, an atomic conditional update can be more efficient with fewer round trips. When multiple fields must be read, domain methods applied, and multiple related rows written, a pessimistic lock on the aggregate may be easier to reason about. Measure in practice and choose according to the invariant.
 
-## 22. Ranh giới của khóa: Invariant liên bảng
+## 22. Lock boundaries: Cross-table invariants
 
-Giả sử reservation cần:
+Suppose a reservation requires:
 
-- Event đang mở.
-- Inventory.available dương.
-- User chưa giữ vé trùng.
-- Không vượt giới hạn theo Customer.
-- Payment state hợp lệ.
+- Event is open.
+- `Inventory.available` is positive.
+- User does not already hold a duplicate ticket.
+- Customer limit is not exceeded.
+- Payment state is valid.
 
-Khóa `SeatInventory` bảo vệ counter, nhưng không tự bảo vệ Event/User/Payment state nếu những writers khác có thể thay chúng mà không tuân theo cùng strategy.
+Locking `SeatInventory` protects the counter, but it does not automatically protect Event/User/Payment state if other writers can modify them without following the same strategy.
 
-### 22.1. Chọn khóa đại diện cho invariant
+### 22.1. Choose a lock representing the invariant
 
-Một aggregate root có thể là tài nguyên điều phối: mọi code path tạo Reservation phải khóa một row Inventory/Event tương ứng. Nhưng phải có policy được thực hiện đồng nhất.
+An aggregate root can act as a coordination resource: every code path creating a Reservation must lock the corresponding Inventory/Event row. However, the policy must be enforced uniformly.
 
-### 22.2. Database constraints là lớp bảo vệ bổ sung
+### 22.2. Database constraints as an additional defense layer
 
-- `UNIQUE(user_id, event_id)` nếu mỗi user chỉ được giữ một chỗ.
+- `UNIQUE(user_id, event_id)` if each user may hold only one seat.
 - `CHECK(available >= 0)`.
-- Foreign keys hợp lệ.
+- Valid foreign keys.
 - Conditional state transitions.
-- Idempotency key UNIQUE.
+- UNIQUE idempotency key.
 
-Constraint không thay service validation, nhưng giúp không có dữ liệu sai khi một writer bỏ quên lock convention.
+Constraints do not replace service validation, but they prevent corrupt data if a writer forgets the lock convention.
 
 ### 22.3. Phantom inserts
 
-Khóa những rows đang tồn tại không tự chặn mọi insert của rows mới thỏa điều kiện tương lai. Nếu phải bảo vệ một tập record, cân nhắc root counter lock, SERIALIZABLE/DB constraints hoặc cơ chế chuyên biệt.
+Locking existing rows does not automatically block all inserts of new rows matching future conditions. If you must protect a set of records, consider a root counter lock, `SERIALIZABLE`/DB constraints, or a specialized mechanism.
 
-## 23. Lock nhiều rows: Thứ tự và phạm vi
+## 23. Locking multiple rows: Order and scope
 
-Nếu một service cần đồng thời khóa Event rồi Inventory, và service khác khóa Inventory rồi Event, có thể tạo deadlock. Thống nhất thứ tự tài nguyên trong mọi command.
+If one service locks Event then Inventory, and another locks Inventory then Event, a deadlock can occur. Standardize resource ordering across all commands.
 
-### 23.1. Một transaction ngắn
+### 23.1. Keep transactions short
 
-Không làm các việc như render PDF, gửi email, truy vấn báo cáo lớn, HTTP payment request hoặc đợi người dùng trong khi giữ khóa.
+Do not render PDFs, send emails, run large reporting queries, make HTTP payment requests, or wait for user input while holding locks.
 
-### 23.2. Không khóa những rows không cần thiết
+### 23.2. Do not lock unnecessary rows
 
-Một query có filter thiếu/chưa tối ưu có thể giữ nhiều locks; phân tích generated SQL, index và execution plan.
+A query with missing or unoptimized filters can hold many locks; inspect generated SQL, indexes, and execution plans.
 
-### 23.3. Nhiều transaction lồng nhau
+### 23.3. Nested transactions
 
-Với Spring `REQUIRES_NEW`, outer transaction có thể vẫn giữ locks trong khi inner transaction chạy trên connection khác. Inner có thể chờ chính tài nguyên outer đang giữ. Không dùng propagation mới một cách vô thức để “giải phóng” khóa.
+With Spring `REQUIRES_NEW`, an outer transaction may still hold locks while the inner transaction runs on a separate connection. The inner transaction may wait on the very resource held by the outer transaction. Do not blindly use a new propagation to "release" locks.
 
-### 23.4. Khóa theo ID tăng dần
+### 23.4. Lock in ascending ID order
 
-Với nhiều rows cùng type, sort IDs trước khi yêu cầu lock; nếu cần thứ tự xác định hơn, có thể khóa tuần tự trong service. Không giả định một JPQL `IN :ids ORDER BY id` luôn khóa row theo đúng thứ tự vật lý trên mọi DB.
+For multiple rows of the same type, sort IDs before requesting locks; if a stricter order is needed, lock sequentially in the service. Do not assume a JPQL `IN :ids ORDER BY id` always locks rows in exact physical order across every DB.
 
-## 24. Kiểm thử pessimistic locking với hai EntityManagers
+## 24. Testing pessimistic locking with two EntityManagers
 
-Để kiểm tra thực sự có contention, dùng **hai transactions và hai EntityManagers/connections độc lập**. EntityManager không thread-safe.
+To verify real contention, use **two independent transactions and two EntityManagers/connections**. `EntityManager` is not thread-safe.
 
 ### 24.1. Test scenario
 
@@ -1262,30 +1262,30 @@ Fixture:
 SeatInventory #21: available = 1
 ~~~
 
-Hai transactions:
+Two transactions:
 
 ~~~text
 A                                     B
 ------------------------------------  ---------------------------------
 BEGIN
 find(21, PESSIMISTIC_WRITE)
--> giữ lock
+-> holds lock
                                       BEGIN
                                       find(21, PESSIMISTIC_WRITE)
-                                      -> chờ hoặc timeout
+                                      -> waits or times out
 reserveOne()
 COMMIT
-                                      Khi được cấp lock:
-                                      đọc/kiểm tra state phù hợp
-                                      reserveOne() -> từ chối vì 0
-                                      ROLLBACK/COMMIT thích hợp
+                                      Once lock is granted:
+                                      read/check appropriate state
+                                      reserveOne() -> rejects because 0
+                                      appropriate ROLLBACK/COMMIT
 ~~~
 
-Kết quả cần xác minh là không có hai reservations được commit khi chỉ còn một chỗ, và available không âm.
+The outcome to verify is that two reservations are not committed when only one spot remains, and `available` is never negative.
 
-### 24.2. Dùng latches thay sleep cố định
+### 24.2. Use latches instead of fixed sleeps
 
-Với JUnit/test harness, có thể dùng `CountDownLatch` để bảo đảm A đã lấy lock rồi mới cho B thử. Dùng `Future.get(timeout, ...)` hoặc framework test timeout để tránh CI treo khi lỗi DB.
+With JUnit/test harnesses, `CountDownLatch` can ensure A has acquired the lock before B attempts it. Use `Future.get(timeout, ...)` or a test framework timeout to avoid hanging CI on DB errors.
 
 ~~~java
 CountDownLatch aLocked = new CountDownLatch(1);
@@ -1308,224 +1308,224 @@ Future<?> first = executor.submit(() -> {
         seat.reserveOne();
         a.getTransaction().commit();
     } finally {
-        // Rollback active transaction khi cần.
+        // Roll back active transaction if needed.
         // Close EntityManager.
     }
 });
 
-// Trong thread điều phối:
+// On the coordinating thread:
 aLocked.await();
 
-// Khởi động transaction B độc lập:
+// Start independent transaction B:
 // find(seatId, PESSIMISTIC_WRITE)
-// Quan sát wait/timeout theo DB.
+// Observe wait/timeout per DB.
 // releaseA.countDown();
-// Verify state sau các transaction.
+// Verify state after transactions.
 ~~~
 
-Đây là pseudocode minh họa đồng bộ; code chạy thật cần xử lý checked exceptions, `finally` giải phóng latch, rollback và đóng EntityManager, pool ít nhất hai connections, timeout hợp lý và assertions theo provider/DB.
+This is illustrative synchronization pseudocode; runnable code must handle checked exceptions, release latches in `finally`, roll back and close EntityManagers, configure a pool with at least two connections, apply reasonable timeouts, and assert according to the provider/DB.
 
-### 24.3. Không dùng chung EntityManager cho hai thread
+### 24.3. Do not share an EntityManager across two threads
 
-Dùng chung EM có thể tạo lỗi thread-safety hoặc identity map gây sai kết luận. Mỗi transaction phải có persistence context/connection phù hợp.
+Sharing an EM can cause thread-safety errors or identity-map interference that invalidates conclusions. Each transaction must have its own persistence context/connection.
 
-### 24.4. Dùng DB mục tiêu
+### 24.4. Use the target DB
 
-H2 có thể khác PostgreSQL, MySQL, Oracle, SQL Server ở row locks, isolation, timeout, deadlocks và syntax. Các kiểm thử quan trọng nên dùng DB/dialect production hoặc môi trường tương đương.
+H2 can differ from PostgreSQL, MySQL, Oracle, and SQL Server in row locks, isolation, timeouts, deadlocks, and syntax. Important tests should run against the production DB/dialect or an equivalent environment.
 
 ### 24.5. Test rollback
 
-A cập nhật inventory dưới lock rồi rollback. B tiếp tục và phải thấy trạng thái phù hợp với committed data; không chỉ nhìn object của A vì nó là state bị rollback trong transaction thất bại.
+A updates inventory under a lock and then rolls back. B proceeds and must see state consistent with committed data; do not inspect A's Java object since it holds state rolled back in a failed transaction.
 
-## 25. Những lỗi thường gặp
+## 25. Common errors
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `TransactionRequiredException` | Gọi lock ngoài transaction | Mở transaction bao trùm use case |
-| `IllegalArgumentException` tại em.lock | Entity detached hoặc sai loại | Tải managed entity trong EM hiện tại |
-| Lock có rồi vẫn dùng state cũ | Read trước lock, không refresh/revalidate | Lock sớm hoặc refresh + check lại |
-| Hai booking cho một chỗ | Writer bỏ qua lock/idempotency | Thống nhất write policy + unique constraints |
-| PESSIMISTIC_READ vẫn gây chờ lớn | Dialect/provider dùng lock mạnh | Đo DB behavior, giảm lock duration |
-| GET list làm update chậm | Đặt PESSIMISTIC_WRITE trên read list | Bỏ lock không cần thiết |
-| Request chờ quá lâu | Lock wait/transaction dài | Timeout bounded, transaction ngắn |
-| Timeout bị coi thành hết hàng | Nhầm lỗi lock với trạng thái nghiệp vụ | Trả busy/retry riêng |
-| Deadlock | Khóa nhiều rows theo thứ tự ngược | Thứ tự nhất quán, rollback/retry |
-| @Lock repository không bảo vệ setter | Service xử lý ngoài transaction | Transaction boundary ở service |
-| Read-only transaction không update | Transaction cấu hình không cho phép ghi | Dùng write transaction |
-| COUNT query + lock bị lỗi | Không trả entity result | Query entity riêng khi cần lock |
-| JOIN FETCH và lock sinh SQL lỗi | DB hạn chế FOR UPDATE trên JOIN | Điều chỉnh query và fetch/lock strategy |
-| EXTENDED không chặn insert mới | Không bảo vệ phantom | Root lock/constraint/isolation |
-| Lock timeout hint bị bỏ qua | DB/provider không hỗ trợ | Test và cấu hình provider-specific |
-| FORCE_INCREMENT không tăng version tức thì | Provider trì hoãn SQL | Kiểm tra committed version |
-| Native/bulk update phá version policy | Không đi JPA lifecycle | Đồng bộ concurrency strategy |
-| Retry gây double payment | External side effect không idempotent | Outbox/idempotency key |
-| Pool cạn connection | Nhiều transactions chờ khóa | Giảm critical section, đo waits |
-| Test không thấy chờ | Một EM/transaction, không có contention thật | Hai connections/transactions |
+| `TransactionRequiredException` | Calling lock outside a transaction | Open a transaction spanning the use case |
+| `IllegalArgumentException` at `em.lock` | Entity is detached or wrong type | Load a managed entity in the current EM |
+| Still using stale state after lock | Read before lock, no refresh/revalidation | Lock early or refresh + recheck |
+| Two bookings for one seat | Writer bypassed lock/idempotency | Standardize write policy + unique constraints |
+| `PESSIMISTIC_READ` still causes heavy waiting | Dialect/provider uses strong lock | Measure DB behavior, shorten lock duration |
+| GET list slows down updates | Placed `PESSIMISTIC_WRITE` on read list | Remove unnecessary locks |
+| Requests wait too long | Lock wait/long transaction | Bounded timeout, short transactions |
+| Timeout treated as sold out | Confused lock error with business state | Return distinct busy/retry response |
+| Deadlock | Locking multiple rows in reverse order | Consistent ordering, rollback/retry |
+| `@Lock` repository doesn't protect setter | Service processes outside transaction | Place transaction boundary at service |
+| Read-only transaction fails to update | Transaction configured disallowing writes | Use a write transaction |
+| `COUNT` query + lock fails | Does not return entity result | Query entities separately when locking |
+| `JOIN FETCH` and lock produce SQL error | DB restricts `FOR UPDATE` on JOIN | Adjust query and fetch/lock strategy |
+| `EXTENDED` does not block new inserts | Does not prevent phantoms | Root lock/constraints/isolation |
+| Lock timeout hint ignored | DB/provider does not support it | Test and configure provider-specific mechanism |
+| `FORCE_INCREMENT` doesn't bump version immediately | Provider defers SQL | Check committed version |
+| Native/bulk update breaks version policy | Bypasses JPA lifecycle | Align concurrency strategy |
+| Retry causes double payment | Non-idempotent external side effect | Outbox/idempotency key |
+| Connection pool exhausted | Many transactions waiting for locks | Shrink critical section, measure waits |
+| Test shows no waiting | Single EM/transaction, no real contention | Two connections/transactions |
 
-## 26. Bài tập thực hành
+## 26. Practice exercises
 
-### Bài 1. Lock theo ID
+### Exercise 1. Lock by ID
 
-Đã có inventoryId, muốn trừ một chỗ sau khi kiểm tra.
+You have `inventoryId` and want to decrement one spot after checking.
 
-**Đáp án:** `em.find(SeatInventory.class, inventoryId, PESSIMISTIC_WRITE)` trong transaction, sau đó check `available > 0` rồi cập nhật và commit.
+**Answer:** `em.find(SeatInventory.class, inventoryId, PESSIMISTIC_WRITE)` inside a transaction, then check `available > 0`, update, and commit.
 
-### Bài 2. Entity đã managed
+### Exercise 2. Already-managed entity
 
-Entity được load trong cùng EntityManager và code muốn yêu cầu write lock.
+The entity is loaded in the same EntityManager and the code wants to request a write lock.
 
-**Đáp án:** `em.lock(entity, PESSIMISTIC_WRITE)`, nhưng phải xét state đã đọc trước khi lock có thể stale.
+**Answer:** `em.lock(entity, PESSIMISTIC_WRITE)`, but remember that state read before locking may be stale.
 
-### Bài 3. Tìm theo tenant + business key
+### Exercise 3. Lookup by tenant + business key
 
-Chỉ biết tenantId và eventId.
+Only `tenantId` and `eventId` are known.
 
-**Đáp án:** JPQL entity SELECT có hai WHERE predicates, kết hợp `query.setLockMode(PESSIMISTIC_WRITE)`.
+**Answer:** A JPQL entity SELECT with both WHERE predicates, combined with `query.setLockMode(PESSIMISTIC_WRITE)`.
 
-### Bài 4. Detached instance
+### Exercise 4. Detached instance
 
-Truyền entity từ EntityManager cũ đã close vào `em.lock` mới.
+Passing an entity from a previously closed EntityManager into a new `em.lock`.
 
-**Đáp án:** Không hợp lệ như một cách attach; tải managed entity lại trong current EM.
+**Answer:** Invalid as a way to attach; reload a managed entity in the current EM.
 
-### Bài 5. No transaction
+### Exercise 5. No transaction
 
-Gọi `find(... PESSIMISTIC_WRITE)` ngoài transaction.
+Calling `find(... PESSIMISTIC_WRITE)` outside a transaction.
 
-**Đáp án:** Có thể nhận `TransactionRequiredException`; phải mở transaction phù hợp.
+**Answer:** May throw `TransactionRequiredException`; open an appropriate transaction.
 
-### Bài 6. Read trước lock
+### Exercise 6. Read before lock
 
-Đọc available=1, transaction khác giảm còn 0, sau đó mới gọi `em.lock`.
+Read `available=1`, another transaction decrements it to `0`, then call `em.lock`.
 
-**Đáp án:** Có stale-state risk; cần giành lock trước khi kiểm tra, hoặc refresh có khóa rồi kiểm tra lại.
+**Answer:** Stale-state risk; acquire the lock before checking, or refresh with a lock and recheck.
 
-### Bài 7. READ có luôn là shared lock?
+### Exercise 7. Is READ always a shared lock?
 
-**Đáp án:** Không. Provider/DB có thể dùng exclusive lock để thực hiện semantics.
+**Answer:** No. The provider/DB may use an exclusive lock to fulfill the semantics.
 
-### Bài 8. WRITE có luôn tăng version?
+### Exercise 8. Does WRITE always increment version?
 
-**Đáp án:** Không chỉ vì lock. `PESSIMISTIC_FORCE_INCREMENT` mới yêu cầu tăng version cho versioned entity.
+**Answer:** Not solely from locking. `PESSIMISTIC_FORCE_INCREMENT` requests a version increment on a versioned entity.
 
-### Bài 9. @Lock và @Transactional
+### Exercise 9. @Lock and @Transactional
 
-Spring repository có `@Lock` nhưng service không có transaction bao quanh xử lý.
+A Spring repository has `@Lock`, but the service has no transaction wrapping the processing.
 
-**Đáp án:** Khóa có thể không được lấy đúng hoặc được nhả trước bước sửa; đặt transaction ở service.
+**Answer:** The lock may fail to be acquired properly or be released before the modification step; put the transaction on the service.
 
-### Bài 10. Timeout hint
+### Exercise 10. Timeout hint
 
 `jakarta.persistence.lock.timeout = 1000`.
 
-**Đáp án:** Là hint yêu cầu chờ khoảng 1 giây nếu được hỗ trợ, không bảo đảm chính xác trên mọi DB.
+**Answer:** A hint requesting about a 1-second wait if supported, not an exact guarantee across all DBs.
 
-### Bài 11. SKIP LOCKED
+### Exercise 11. SKIP LOCKED
 
-Ứng dụng muốn worker khác bỏ qua jobs đang khóa.
+The application wants other workers to skip locked jobs.
 
-**Đáp án:** Native SQL/provider-specific, không phải một `LockModeType.SKIP_LOCKED` portable.
+**Answer:** Native SQL/provider-specific, not a portable `LockModeType.SKIP_LOCKED`.
 
-### Bài 12. Deadlock
+### Exercise 12. Deadlock
 
-A khóa Account1 rồi Account2, B khóa Account2 rồi Account1.
+A locks Account1 then Account2; B locks Account2 then Account1.
 
-**Đáp án:** Nguy cơ deadlock; thống nhất thứ tự khóa, retry có transaction mới và giới hạn.
+**Answer:** Deadlock risk; standardize lock order, retry in a new transaction with limits.
 
-### Bài 13. EXTENDED
+### Exercise 13. EXTENDED
 
-**Đáp án:** Mở rộng scope tới một số join/collection rows; không tự khóa toàn graph hoặc chặn tất cả phantom inserts.
+**Answer:** Extends scope to certain join/collection rows; does not automatically lock the whole graph or block all phantom inserts.
 
-### Bài 14. SELECT không khóa trong MVCC
+### Exercise 14. Unlocked SELECT under MVCC
 
-**Câu hỏi:** Có chắc reader bình thường bị chặn bởi PESSIMISTIC_WRITE không?
+**Question:** Is a normal reader guaranteed to be blocked by `PESSIMISTIC_WRITE`?
 
-**Đáp án:** Không. DB có thể cho đọc committed snapshot cũ.
+**Answer:** No. The DB may allow reading an older committed snapshot.
 
-### Bài 15. Conditional UPDATE
+### Exercise 15. Conditional UPDATE
 
-Chỉ cần trừ counter nếu >0.
+Only need to decrement a counter if > 0.
 
-**Đáp án:** Cân nhắc atomic conditional UPDATE + affected row count; vẫn phải quản lý transaction, version, stale persistence context và Reservation.
+**Answer:** Consider an atomic conditional UPDATE + affected row count; you must still manage transactions, versions, stale persistence contexts, and Reservations.
 
-### Bài 16. FORCE_INCREMENT cho GET
+### Exercise 16. FORCE_INCREMENT for GET
 
-**Đáp án:** Thường không phù hợp: biến read thành write và gây version churn/lock contention.
+**Answer:** Usually inappropriate: turns a read into a write and causes version churn/lock contention.
 
-### Bài 17. Query COUNT
+### Exercise 17. COUNT query
 
-Đặt PESSIMISTIC_WRITE trên `SELECT COUNT(s)`.
+Putting `PESSIMISTIC_WRITE` on `SELECT COUNT(s)`.
 
-**Đáp án:** Không phải cơ chế khóa tập entity được đếm; cần entity query/lock operation phù hợp.
+**Answer:** Not a mechanism for locking the counted entities; use an appropriate entity query or lock operation.
 
-### Bài 18. Hai EntityManagers
+### Exercise 18. Two EntityManagers
 
-**Câu hỏi:** Có thể dùng một EM trong hai threads để test row locks không?
+**Question:** Can one EM be used across two threads to test row locks?
 
-**Đáp án:** Không. EntityManager không thread-safe; dùng hai transactions/contexts/connections độc lập.
+**Answer:** No. `EntityManager` is not thread-safe; use two independent transactions/contexts/connections.
 
-### Bài 19. Rollback
+### Exercise 19. Rollback
 
-A đã dùng PESSIMISTIC_WRITE, sửa available nhưng rollback.
+A used `PESSIMISTIC_WRITE`, modified `available`, and then rolled back.
 
-**Đáp án:** Các thay đổi DB trong transaction có thể bị hoàn tác; locks được nhả khi transaction kết thúc theo DB semantics.
+**Answer:** DB changes in the transaction can be undone; locks are released when the transaction ends per DB semantics.
 
-### Bài 20. Tenant scope
+### Exercise 20. Tenant scope
 
-Service biết ID của row tenant khác và lock trước khi kiểm tra quyền.
+The service knows the ID of another tenant's row and locks it before checking authorization.
 
-**Đáp án:** Có thể chiếm lock ngoài quyền truy cập. Khi phù hợp, dùng query có tenant predicate trước khi yêu cầu lock.
+**Answer:** May acquire a lock outside authorized access. When appropriate, use a query with a tenant predicate before requesting the lock.
 
-## 27. Checklist trước khi triển khai
+## 27. Pre-deployment checklist
 
-1. Tài nguyên tranh chấp có được xác định rõ không?
-2. Có thật sự cần pessimistic locking thay vì optimistic/conditional update không?
-3. Chọn `READ`, `WRITE` hay `FORCE_INCREMENT` đúng mục đích chưa?
-4. Entity có version nếu dùng `FORCE_INCREMENT` không?
-5. Transaction có được mở trước khi yêu cầu khóa không?
-6. Transaction có bao trùm đọc, kiểm tra, sửa và commit không?
-7. Nếu gọi `em.lock` sau khi đọc, đã xử lý state stale chưa?
-8. Entity truyền vào `em.lock` có managed không?
-9. Nếu cần refresh, có pending changes có thể bị mất không?
-10. Query khóa đã lọc tenant và business key đúng chưa?
-11. Có giới hạn số rows bị khóa không?
-12. Có đặt lock mode lên entity SELECT thay vì scalar/DTO/bulk DML không?
-13. Có phân biệt lock timeout, query timeout và transaction timeout không?
-14. Timeout hint có được DB/provider áp dụng thực sự không?
-15. Có hiểu rằng PESSIMISTIC_READ không chắc là shared lock vật lý không?
-16. Có hiểu PESSIMISTIC_WRITE không chặn tất cả SELECT thường không?
-17. Lock root có đủ bảo vệ invariant liên bảng không?
-18. Nếu dùng EXTENDED, có hiểu join-table scope và phantom limitation không?
-19. Có JOIN/pagination làm SQL locking phức tạp không?
-20. Có external API khiến transaction giữ lock lâu không?
-21. Nhiều resources được khóa theo thứ tự thống nhất không?
-22. Có xử lý timeout, rollback, deadlock đúng không?
-23. Retry có transaction mới, giới hạn và idempotency không?
-24. Có CHECK/UNIQUE/FK để bảo vệ tính đúng cuối cùng không?
-25. Spring Data `@Lock` có được gọi từ service transactional không?
-26. Tất cả writers, kể cả native/bulk jobs, có tuân theo concurrency contract không?
-27. Có test hai contexts/transactions độc lập không?
-28. Có quan sát lock wait, P95 latency và pool pressure không?
-29. Có test với DB target thay vì chỉ mock JPA không?
-30. Có ghi rõ các tính năng DB-specific như NOWAIT/SKIP LOCKED không?
+1. Is the contended resource clearly identified?
+2. Do you really need pessimistic locking instead of optimistic/conditional update?
+3. Did you choose `READ`, `WRITE`, or `FORCE_INCREMENT` for the right purpose?
+4. Does the entity have a version if using `FORCE_INCREMENT`?
+5. Is the transaction opened before requesting the lock?
+6. Does the transaction span read, validation, modification, and commit?
+7. If calling `em.lock` after reading, is stale state handled?
+8. Is the entity passed to `em.lock` managed?
+9. If refreshing, could pending changes be lost?
+10. Does the locking query filter by tenant and business key properly?
+11. Is the number of locked rows bounded?
+12. Is the lock mode placed on an entity SELECT rather than a scalar/DTO/bulk DML?
+13. Have you distinguished lock timeout, query timeout, and transaction timeout?
+14. Is the timeout hint actually applied by the DB/provider?
+15. Do you understand `PESSIMISTIC_READ` is not guaranteed to be a physical shared lock?
+16. Do you understand `PESSIMISTIC_WRITE` does not block all plain SELECTs?
+17. Is locking the root sufficient to protect cross-table invariants?
+18. If using `EXTENDED`, do you understand join-table scope and phantom limitations?
+19. Do JOINs/pagination complicate the locking SQL?
+20. Are external APIs causing transactions to hold locks for too long?
+21. Are multiple resources locked in a consistent order?
+22. Are timeout, rollback, and deadlock handled properly?
+23. Do retries use a new transaction, bounds, and idempotency?
+24. Are `CHECK`/`UNIQUE`/`FK` constraints in place for ultimate correctness?
+25. Is Spring Data `@Lock` invoked from a transactional service?
+26. Do all writers, including native/bulk jobs, follow the concurrency contract?
+27. Are there tests with two independent contexts/transactions?
+28. Are lock waits, P95 latency, and pool pressure monitored?
+29. Are tests run against the target DB rather than just mocking JPA?
+30. Are DB-specific features like `NOWAIT`/`SKIP LOCKED` clearly documented?
 
-## 28. Tổng kết
+## 28. Summary
 
 ~~~text
-                  CẦN ĐIỀU PHỐI CẬP NHẬT ĐỒNG THỜI
+                  NEED TO COORDINATE CONCURRENT UPDATES
                                  |
                                  v
-                      Transaction đã mở?
+                      Is a transaction open?
                          /           \
-                       Chưa          Rồi
+                       No            Yes
                         |             |
                         v             v
-                    Mở transaction   Chọn resource/row
+                 Open transaction   Select resource/row
                                       |
                           +-----------+-----------+
                           |           |           |
                           v           v           v
-                     Biết PK      Đã managed    Cần filter
+                      PK known   Already managed  Need filter
                           |           |           |
                           v           v           v
                         find       lock      query.setLockMode
@@ -1533,42 +1533,42 @@ Service biết ID của row tenant khác và lock trước khi kiểm tra quyề
                           +-----------+-----------+
                                       |
                                       v
-                        DB cấp khóa/chờ/timeout
+                        DB grants lock/waits/times out
                                       |
                            +----------+----------+
                            |                     |
-                         Có khóa              Thất bại
+                     Lock acquired            Failed
                            |                     |
                            v                     v
-                   Đọc và kiểm tra         Rollback/retry policy
-                   state phù hợp                 |
+                   Read and validate        Rollback/retry policy
+                   appropriate state             |
                            |                     |
                            v                     |
-                   Sửa data trong transaction   |
+                   Modify data in transaction    |
                            |                     |
                            v                     |
-                        COMMIT / ROLLBACK <-------+
+                        COMMIT / ROLLBACK <------+
                            |
                            v
-                   Nhả locks theo DB
+                   Release locks per DB
 ~~~
 
-Các nguyên tắc cần ghi nhớ:
+Key principles to remember:
 
-1. **Khóa bi quan là yêu cầu đồng bộ ở database trong transaction**, không phải Java `synchronized` và không thay thế kiểm tra nghiệp vụ.
-2. **`EntityManager.find(..., lockMode)`** phù hợp khi biết primary key và muốn khóa ngay lúc tải entity.
-3. **`EntityManager.lock(managed, lockMode)`** phù hợp khi entity đã managed, nhưng phải chú ý stale state nếu đã đọc trước khi lấy khóa.
-4. **`Query.setLockMode(...)`** phù hợp khi cần lọc tenant, status hoặc business key và trả entity result.
-5. **`PESSIMISTIC_READ` dùng cho trạng thái đọc; `PESSIMISTIC_WRITE` cho tranh chấp ghi; `PESSIMISTIC_FORCE_INCREMENT` thêm version increment trên versioned entity.**
-6. **Transaction phải bao trùm lấy khóa → kiểm tra → thay đổi → commit**, không chỉ riêng repository query.
-7. **Lock không phải refresh**; nếu state được tải trước lock, có thể cần refresh có khóa hoặc query lại theo cách phù hợp.
-8. **SQL locking phụ thuộc DB/provider**; `FOR UPDATE`, NOWAIT, SKIP LOCKED và shared-read locks không portable tuyệt đối qua mọi dialect.
-9. **Lock timeout hint cần được kiểm thử**, vì không phải mọi DB/provider đều tuân thủ chính xác.
-10. **Khóa entity không tự bảo vệ mọi association hoặc phantom insert**, nên cần aggregate writer policy, constraints và isolation thích hợp.
-11. **Deadlock, lock wait, rollback và retry là phần bình thường của thiết kế concurrency**; không để transaction giữ khóa quá lâu.
-12. **Spring Data `@Lock` không thay `@Transactional`**, và controller không nên là nơi giữ transaction trong lúc render hoặc chờ network.
-13. **Kiểm thử bằng hai EntityManagers/transactions độc lập trên DB mục tiêu** để chứng minh business invariant thực sự được bảo vệ.
-14. **Không mặc định mọi use case cần PESSIMISTIC_WRITE**; optimistic version và conditional UPDATE có thể tốt hơn tùy mức độ tranh chấp.
-15. **Theo dõi lock waits, throughput, timeout và lỗi contention** để đánh giá hiệu quả thực tế.
+1. **Pessimistic locking is a database synchronization request inside a transaction**, not Java `synchronized` and not a substitute for business validation.
+2. **`EntityManager.find(..., lockMode)`** fits when the primary key is known and you want to lock immediately on load.
+3. **`EntityManager.lock(managed, lockMode)`** fits when the entity is already managed, but watch for stale state if read prior to locking.
+4. **`Query.setLockMode(...)`** fits when filtering by tenant, status, or business key and returning entity results.
+5. **`PESSIMISTIC_READ` is for read state; `PESSIMISTIC_WRITE` is for write contention; `PESSIMISTIC_FORCE_INCREMENT` adds a version increment on a versioned entity.**
+6. **The transaction must encompass lock acquisition → check → change → commit**, not just the repository query alone.
+7. **Locking is not refreshing**; if state was loaded before locking, you may need an appropriate locking refresh or re-query.
+8. **SQL locking depends on the DB/provider**; `FOR UPDATE`, `NOWAIT`, `SKIP LOCKED`, and shared-read locks are not strictly portable across all dialects.
+9. **Lock timeout hints must be tested**, since not every DB/provider honors them accurately.
+10. **Locking an entity does not automatically protect all associations or phantom inserts**, so aggregate writer policies, constraints, and appropriate isolation are required.
+11. **Deadlocks, lock waits, rollbacks, and retries are a normal part of concurrency design**; do not let transactions hold locks too long.
+12. **Spring Data `@Lock` does not replace `@Transactional`**, and controllers should not hold transactions open during rendering or network waits.
+13. **Test with two independent EntityManagers/transactions on the target DB** to prove business invariants are truly protected.
+14. **Do not assume every use case needs `PESSIMISTIC_WRITE`**; optimistic versioning and conditional UPDATEs may be better depending on contention.
+15. **Monitor lock waits, throughput, timeouts, and contention errors** to evaluate real-world effectiveness.
 
-Sử dụng đúng ba API `find`, `lock` và `Query.setLockMode` không chỉ là thêm một hằng số `PESSIMISTIC_WRITE` vào code. Quan trọng hơn là xác định **entity/row đại diện cho tài nguyên tranh chấp, thời điểm cần khóa, trạng thái phải được kiểm tra sau khi có khóa và transaction sở hữu trọn vẹn thay đổi**. Khi các ranh giới đó rõ ràng, JPA pessimistic locking trở thành công cụ hữu ích để bảo vệ dữ liệu quan hệ khỏi những interleavings không phù hợp giữa nhiều request đồng thời.
+Using the three APIs—`find`, `lock`, and `Query.setLockMode`—properly is more than dropping a `PESSIMISTIC_WRITE` constant into code. More importantly, it requires identifying **which entity/row represents the contended resource, when it must be locked, what state must be checked under the lock, and which transaction owns the full set of changes**. When those boundaries are clear, JPA pessimistic locking becomes an effective tool for protecting relational data from invalid interleavings across concurrent requests.

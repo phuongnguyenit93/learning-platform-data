@@ -1,35 +1,35 @@
-# Khác biệt API giữa dòng 3.x, 4.0 và 4.1 trở lên
+# API Differences Across 3.x, 4.0, and 4.1+
 
-Spring Vault là thư viện tích hợp HashiCorp Vault cho ứng dụng Java. Nó cung cấp `VaultTemplate`/`VaultOperations` để làm việc với KV secrets, xác thực theo workload, vòng đời token và lease, Transit encryption, PKI, xử lý lỗi và kiểm thử với Vault thật. Khi nâng cấp, không thể chỉ đổi số phiên bản Maven rồi giả định các lớp giao tiếp HTTP, JSON và quản lý vòng đời vẫn hành xử giống hệt nhau.
+Spring Vault is the HashiCorp Vault integration library for Java applications. It provides `VaultTemplate`/`VaultOperations` for working with KV secrets, workload authentication, token and lease lifecycles, Transit encryption, PKI, error handling, and testing against a real Vault instance. When upgrading, you cannot simply bump the Maven version number and assume HTTP communication, JSON mapping, and lifecycle management behave identically.
 
-**Chương:** Phiên bản và phụ thuộc. Bài này tập trung vào **khác biệt API và tác động đến mã nguồn** giữa Spring Vault 3.x, 4.0 và 4.1+, đặc biệt với các ứng dụng đang dùng `VaultTemplate`, tuỳ biến HTTP client hoặc xử lý secret động.
+**Chapter:** Versions and Dependencies. This lesson focuses on **API differences and source-code impact** across Spring Vault 3.x, 4.0, and 4.1+, especially for applications using `VaultTemplate`, custom HTTP clients, or dynamic secrets.
 
-> **Mốc tham chiếu: 25/11/2026.** Các dòng ổn định được tài liệu Spring công bố tại thời điểm này là 3.1.x, 3.2.x, 4.0.x và 4.1.x; bản vá mới được công bố gồm **4.0.5 và 4.1.2**. Các ví dụ API 4.1 được đối chiếu với Javadoc/reference 4.1.2. “4.1 trở lên” diễn đạt **hướng tiến hóa API bắt đầu từ 4.1**, không cam kết API của một bản 4.2+ chưa phát hành sẽ giữ nguyên.
+> **Reference baseline: 2026-11-25.** The stable lines listed in Spring documentation at this time are 3.1.x, 3.2.x, 4.0.x, and 4.1.x; newly announced patches include **4.0.5 and 4.1.2**. The 4.1 API examples are verified against the 4.1.2 Javadoc/reference. "4.1+" describes the **API evolution direction starting from 4.1**, not a promise that an unreleased 4.2+ version will keep every API unchanged.
 
-## 1. Bản đồ thay đổi
+## 1. Map of Changes
 
-| Khía cạnh | Spring Vault 3.x | Spring Vault 4.0 | Spring Vault 4.1+ |
+| Aspect | Spring Vault 3.x | Spring Vault 4.0 | Spring Vault 4.1+ |
 | --- | --- | --- | --- |
-| Nền tảng | Spring Framework **6.x**, Java **17+** | Spring Framework **7.0**, Java **17+** | Spring Framework **7.0+** theo bản vá đang dùng, Java **17+** |
-| API nghiệp vụ chính | `VaultOperations`, `VaultTemplate`, `ReactiveVaultTemplate` | Các Template vẫn là API chính | Các Template **vẫn dùng được**; thêm lớp fluent client mới |
-| HTTP đồng bộ bên dưới | Chủ yếu **`RestTemplate`** | Bổ sung `RestClient` / `RestClientBuilder` | **`VaultClient`** (bên dưới là `RestClient`) làm nền mới cho Template |
-| HTTP reactive | `WebClient` bên dưới `ReactiveVaultTemplate` | Tiếp tục hỗ trợ reactive | Thêm **`ReactiveVaultClient`** dùng fluent API trên `WebClient` |
-| Định tuyến & header Vault | Các API Template và callback `RestOperations` | Thêm chọn lựa HTTP mới | `VaultClient.path(...)`, `token(...)`, `namespace(...)` tách ý định Vault khỏi HTTP thuần |
-| JSON mapping | Chủ yếu Jackson 2 | Thêm Jackson 3, vẫn tương thích Jackson 2 | Tiếp tục Jackson 3/2; cần kiểm tra mapper được chọn trên classpath |
-| HTTP transport | JDK `HttpURLConnection`, Apache HttpComponents, OkHttp 3 và các client reactive | Bỏ OkHttp; mở rộng JDK `HttpClient`, Reactor, Jetty cho imperative | Hệ thống client mới dùng JDK `HttpClient` mặc định nếu không có client phù hợp khác |
-| Tuỳ biến HTTP | `RestTemplateCustomizer`, `RestTemplateBuilder` | Thêm `RestClientCustomizer` và `RestClientBuilder` | Ưu tiên `VaultClientCustomizer`; một số tuỳ biến `RestTemplate` bị **deprecated** |
-| KV v1/v2 | Thường dùng `opsForKeyValue(mount, KeyValueBackend)` | Tiếp tục | Thêm `opsForKeyValue(mount)` **tự xác định phiên bản mount** |
-| Quản lý secret động | `SecretLeaseContainer`, `RequestedSecret`, lease events | Tiếp tục | Thêm `ManagedSecret`, cải tiến rotation kể cả secret không có lease |
-| PKI/chứng chỉ | `opsForPki(...)`, tự xây dựng cơ chế cập nhật certificate | Tiếp tục | Thêm `CertificateContainer` và `ManagedCertificate` quản lý phát hành/rotation |
-| Tương thích mã nguồn | Cơ sở trước khi nâng | **Breaking changes** do nâng Framework và gỡ API deprecated cũ | Bổ sung API mới; **nhiều đường cũ vẫn còn nhưng bị deprecated từ 4.1** |
+| Platform baseline | Spring Framework **6.x**, Java **17+** | Spring Framework **7.0**, Java **17+** | Spring Framework **7.0+** per active patch, Java **17+** |
+| Primary business API | `VaultOperations`, `VaultTemplate`, `ReactiveVaultTemplate` | Templates remain the primary API | Templates **remain usable**; adds a new fluent client layer |
+| Underlying synchronous HTTP | Primarily **`RestTemplate`** | Adds `RestClient` / `RestClientBuilder` | **`VaultClient`** (backed by `RestClient`) as the new foundation for Template |
+| Reactive HTTP | `WebClient` backing `ReactiveVaultTemplate` | Continues reactive support | Adds **`ReactiveVaultClient`** with a fluent API over `WebClient` |
+| Vault routing & headers | Template APIs and `RestOperations` callbacks | Adds new HTTP options | `VaultClient.path(...)`, `token(...)`, `namespace(...)` separate Vault intent from raw HTTP |
+| JSON mapping | Primarily Jackson 2 | Adds Jackson 3, remains compatible with Jackson 2 | Continues Jackson 3/2; verify which mapper is selected on the classpath |
+| HTTP transport | JDK `HttpURLConnection`, Apache HttpComponents, OkHttp 3, and reactive clients | Drops OkHttp; expands JDK `HttpClient`, Reactor, and Jetty for imperative mode | New client stack defaults to JDK `HttpClient` if no other suitable client is present |
+| HTTP customization | `RestTemplateCustomizer`, `RestTemplateBuilder` | Adds `RestClientCustomizer` and `RestClientBuilder` | Prefer `VaultClientCustomizer`; several `RestTemplate` customizers are **deprecated** |
+| KV v1/v2 | Usually `opsForKeyValue(mount, KeyValueBackend)` | Continued | Adds `opsForKeyValue(mount)` **auto-detecting the mount version** |
+| Dynamic secret management | `SecretLeaseContainer`, `RequestedSecret`, lease events | Continued | Adds `ManagedSecret`, improves rotation including non-leased secrets |
+| PKI/certificates | `opsForPki(...)`, custom certificate renewal logic | Continued | Adds `CertificateContainer` and `ManagedCertificate` for issuance/rotation management |
+| Source compatibility | Pre-upgrade baseline | **Breaking changes** from Framework upgrade and removal of old deprecated APIs | Adds new APIs; **many older paths remain but are deprecated starting in 4.1** |
 
-**Hai mốc cần nhớ:** **4.0** là lần nâng *nền thư viện và HTTP/JSON ecosystem*; **4.1** là lần mở rộng *mô hình API Vault-specific*, cho phép chuyển dần các đường code phụ thuộc `RestTemplate` sang `VaultClient`.
+**Two milestones to remember:** **4.0** is the upgrade of the *library foundation and HTTP/JSON ecosystem*; **4.1** is the expansion of the *Vault-specific API model*, allowing gradual migration away from code paths tied to `RestTemplate` toward `VaultClient`.
 
-Nguồn: [Spring Vault 4.0 GA](https://spring.io/blog/2025/11/18/spring-vault-4-0-goes-ga/), [Spring Vault 4.1 GA](https://spring.io/blog/2026/06/10/spring-vault-4-1-available/), [4.0 release notes](https://github.com/spring-projects/spring-vault/releases/tag/4.0.0), [4.1 release notes](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0).
+Sources: [Spring Vault 4.0 GA](https://spring.io/blog/2025/11/18/spring-vault-4-0-goes-ga/), [Spring Vault 4.1 GA](https://spring.io/blog/2026/06/10/spring-vault-4-1-available/), [4.0 release notes](https://github.com/spring-projects/spring-vault/releases/tag/4.0.0), [4.1 release notes](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0).
 
-## 2. Spring Vault 3.x: `VaultTemplate` và `RestTemplate`
+## 2. Spring Vault 3.x: `VaultTemplate` and `RestTemplate`
 
-Ở dòng 3.x, `VaultTemplate` triển khai giao diện `VaultOperations` và thường dựa vào **`RestTemplate`** để gửi HTTP. Ứng dụng nên phụ thuộc vào `VaultOperations` trong business code, còn thông tin Vault endpoint, TLS, authentication và session manager được cấu hình tại tầng hạ tầng.
+In the 3.x line, `VaultTemplate` implements `VaultOperations` and typically relies on **`RestTemplate`** to send HTTP requests. Business code should depend on `VaultOperations`, while Vault endpoint, TLS, authentication, and session manager details are configured at the infrastructure layer.
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -46,46 +46,46 @@ class OrdersSecrets {
 
     VaultResponse readConfig() {
         VaultKeyValueOperations kv = vault.opsForKeyValue("secret", KeyValueBackend.KV_2);
-        return kv.get("orders/api"); // đường dẫn tương đối với KV mount
+        return kv.get("orders/api"); // path relative to the KV mount
     }
 }
 ```
 
-**Đây là đoạn mã đọc secret**, giả định bean `VaultOperations` đã được tạo bằng workload authentication thích hợp. Với KV v2, `opsForKeyValue("secret", KV_2)` thực hiện việc ghép path API đặc thù của KV v2. Không cần truyền chuỗi `secret/data/orders/api` vào `kv.get()`; `data/` là chi tiết của Vault HTTP API.
+**This is a secret-reading snippet**, assuming the `VaultOperations` bean has already been constructed with appropriate workload authentication. For KV v2, `opsForKeyValue("secret", KV_2)` handles assembling the KV v2-specific API path. You do not pass `secret/data/orders/api` to `kv.get()`; `data/` is a Vault HTTP API detail.
 
-Các API đã có và vẫn quan trọng sau khi nâng cấp:
+Existing APIs that remain important after upgrading:
 
-- `vault.read(path)`, `vault.write(path, data)`, `vault.delete(path)`: thao tác ở cấp path, phù hợp khi đã hiểu loại mount và API server.
-- `vault.opsForKeyValue(mount, KeyValueBackend.KV_1/KV_2)`: chọn KV theo loại mount, giúp tránh nhầm KV v1 và v2.
-- `vault.opsForVersionedKeyValue(mount)`: đọc/ghi version cụ thể, metadata, soft-delete hoặc destroy khi dùng KV v2.
-- `vault.opsForTransit(mount)`, `vault.opsForPki(mount)`, `vault.opsForToken()`: tác vụ Transit, PKI và token ở mức domain.
-- `LifecycleAwareSessionManager` cùng `SecretLeaseContainer`: quản lý token/lease đã tồn tại **trước** 4.1; không coi chúng là API mới của 4.1.
-- `doWithVault(...)` và `doWithSession(...)`: lối thoát về `RestOperations` để gọi endpoint chưa có trong Template API. Đây là nơi cần xem xét kỹ khi đổi lớp HTTP.
+- `vault.read(path)`, `vault.write(path, data)`, `vault.delete(path)`: path-level operations, suitable when you already know the mount type and server API.
+- `vault.opsForKeyValue(mount, KeyValueBackend.KV_1/KV_2)`: selects KV by mount type, helping avoid KV v1 vs. v2 mistakes.
+- `vault.opsForVersionedKeyValue(mount)`: reads/writes specific versions, metadata, soft-delete, or destroy when using KV v2.
+- `vault.opsForTransit(mount)`, `vault.opsForPki(mount)`, `vault.opsForToken()`: domain-level Transit, PKI, and token operations.
+- `LifecycleAwareSessionManager` and `SecretLeaseContainer`: token/lease management that already existed **before** 4.1; do not mistake them for brand-new 4.1 APIs.
+- `doWithVault(...)` and `doWithSession(...)`: escape hatches to `RestOperations` for calling endpoints not yet covered by the Template API. These are key areas to inspect carefully when changing the HTTP layer.
 
-Trong 3.x, người viết thư viện hay tự dựng `RestTemplate` hoặc gắn interceptor để thêm Vault namespace, token, timeout, TLS. Cách làm này hoạt động nhưng khiến logic Vault lẫn với logic HTTP, đặc biệt nguy hiểm nếu path do nguồn không tin cậy cung cấp. Nên giới hạn path ở cấu hình đáng tin cậy, validate segment và không cho input người dùng biến thành URL tuyệt đối.
+In 3.x, developers often built `RestTemplate` manually or attached interceptors to inject Vault namespace, token, timeouts, and TLS. That works, but it mixes Vault logic with HTTP logic—especially risky if paths come from untrusted sources. Restrict paths to trusted configuration, validate segments, and never allow user input to become an absolute URL.
 
-Tham khảo: [Spring Vault 3.2 – VaultTemplate](https://docs.spring.io/spring-vault/reference/3.2/vault/imperative-template.html) và [3.2 – Client Support](https://docs.spring.io/spring-vault/reference/3.2/vault/client-support.html).
+Reference: [Spring Vault 3.2 – VaultTemplate](https://docs.spring.io/spring-vault/reference/3.2/vault/imperative-template.html) and [3.2 – Client Support](https://docs.spring.io/spring-vault/reference/3.2/vault/client-support.html).
 
-## 3. Từ 3.x sang 4.0: thay đổi nền tảng, HTTP client và JSON
+## 3. From 3.x to 4.0: Platform, HTTP Client, and JSON Changes
 
-### 3.1. Spring Framework 7 và API deprecated bị loại bỏ
+### 3.1. Spring Framework 7 and Removed Deprecated APIs
 
-Spring Vault **4.0 yêu cầu Spring Framework 7**, không chạy trên Framework 6.x của ứng dụng Spring Boot 3.x theo cách pha trộn dependency. Bản 4.0.0 còn loại bỏ các API đã **deprecated** trước đó, sử dụng chú giải nullability kiểu **JSpecify**, và nâng hệ phụ thuộc tương ứng (ví dụ Spring Data, Spring Security, Kotlin). Với Java, mức runtime tối thiểu vẫn là **17**; không suy rằng Framework 7 bắt buộc Java 21.
+Spring Vault **4.0 requires Spring Framework 7** and will not run on Framework 6.x in a Spring Boot 3.x app by mixing dependencies. Release 4.0.0 also removes previously **deprecated** APIs, adopts **JSpecify** nullability annotations, and upgrades aligned dependencies (such as Spring Data, Spring Security, and Kotlin). For Java, the minimum runtime remains **17**; do not assume Framework 7 mandates Java 21.
 
-Tác động điển hình:
+Typical impact:
 
-1. Lỗi biên dịch từ những phương thức/lớp đã bị xoá ở 4.0: thay bằng API được công bố trong Javadoc 4.0 trước khi tiếp tục.
-2. Lỗi nhị phân như `NoSuchMethodError`/ `NoClassDefFoundError` khi có `spring-core`, `spring-web` hoặc module Spring Data ở **hai thế hệ** trên classpath.
-3. Với Kotlin hoặc tooling kiểm tra nullability nghiêm ngặt, annotation JSpecify có thể làm lộ chỗ code đang giả định giá trị không null.
+1. Compilation errors from methods/classes removed in 4.0: replace them with the APIs documented in the 4.0 Javadoc before proceeding.
+2. Binary errors like `NoSuchMethodError` / `NoClassDefFoundError` when `spring-core`, `spring-web`, or Spring Data modules from **two generations** appear on the classpath.
+3. With Kotlin or strict nullability tooling, JSpecify annotations may expose places where code assumed non-null values.
 
-Đừng tự động sửa hàng loạt mọi chỗ gọi `VaultTemplate`: nhiều phương thức domain như `read`, `write`, `opsForTransit`, `opsForPki` vẫn được giữ. Hãy dựa trên lỗi compile, API chính thức và kiểm thử.
+Do not blindly rewrite every `VaultTemplate` call: domain methods such as `read`, `write`, `opsForTransit`, and `opsForPki` are preserved. Let compiler errors, official APIs, and tests guide your changes.
 
-### 3.2. `RestClient` trong 4.0 không phải `VaultClient` của 4.1
+### 3.2. `RestClient` in 4.0 Is Not `VaultClient` from 4.1
 
-Spring Vault 4.0 bổ sung hỗ trợ **Spring Framework `RestClient`** và **`RestClientBuilder`** để tạo/kết nối `VaultTemplate`; mô hình chính vẫn là `VaultTemplate`. Chỉ từ **4.1** mới có kiểu **`org.springframework.vault.client.VaultClient`** với builder, `path()`, `token()` và `namespace()` riêng.
+Spring Vault 4.0 adds support for **Spring Framework `RestClient`** and **`RestClientBuilder`** to create/wire `VaultTemplate`; the primary model remains `VaultTemplate`. Only starting in **4.1** does **`org.springframework.vault.client.VaultClient`** appear with its own builder, `path()`, `token()`, and `namespace()`.
 
 ```java
-// Spring Vault 4.0: API RestClientBuilder (minh hoạ tầng khởi tạo)
+// Spring Vault 4.0: RestClientBuilder API (infrastructure setup illustration)
 import org.springframework.vault.client.RestClientBuilder;
 import org.springframework.vault.core.VaultTemplate;
 
@@ -95,32 +95,32 @@ RestClientBuilder restClientBuilder = RestClientBuilder.builder()
 VaultTemplate vault = new VaultTemplate(restClientBuilder, sessionManager);
 ```
 
-Ở đây `endpointProvider` và `sessionManager` là các bean hạ tầng được khởi tạo phù hợp với môi trường; đoạn code mô tả **constructor 4.0**, không phải một ứng dụng hoàn chỉnh. Trong dự án dùng Spring Cloud Vault starter, thường để auto-configuration tạo bean thay vì viết lại bộ khởi tạo thủ công.
+Here `endpointProvider` and `sessionManager` are infrastructure beans configured for the environment; the snippet illustrates the **4.0 constructor**, not a complete application. In projects using the Spring Cloud Vault starter, you normally let auto-configuration create these beans rather than rewriting manual initialization.
 
-### 3.3. Jackson 3 và HTTP transport
+### 3.3. Jackson 3 and HTTP Transport
 
-Spring Vault 4.0 chuyển sang hỗ trợ **Jackson 3** (nhóm Maven `tools.jackson.*`) và còn khả năng tương thích với **Jackson 2** (`com.fasterxml.jackson.*`). **Spring Vault không tự kéo thư viện Jackson vào chỉ để chọn giúp ứng dụng**: phải có mapper đúng trên classpath, ưu tiên phiên bản do BOM Spring Boot quản lý.
+Spring Vault 4.0 moves to support **Jackson 3** (Maven group `tools.jackson.*`) while maintaining compatibility with **Jackson 2** (`com.fasterxml.jackson.*`). **Spring Vault does not pull in a Jackson library transitively just to pick one for the application**: you must have the right mapper on the classpath, preferably managed by the Spring Boot BOM.
 
 ```xml
-<!-- Trên stack Spring Framework 7/Boot 4, sử dụng Jackson 3 -->
+<!-- On a Spring Framework 7 / Boot 4 stack, use Jackson 3 -->
 <dependency>
     <groupId>tools.jackson.core</groupId>
     <artifactId>jackson-databind</artifactId>
-    <!-- version do BOM Spring Boot 4 quản lý -->
+    <!-- version managed by the Spring Boot 4 BOM -->
 </dependency>
 ```
 
-Nếu **cả Jackson 2 và Jackson 3** xuất hiện, Spring Vault ưu tiên Jackson 3. Do đó ứng dụng có custom `ObjectMapper`, module Kotlin, serializer/deserializer hoặc các lớp chuyển JSON riêng phải test lại việc map Vault response ↔ POJO. Lỗi Jackson Kotlin từng xảy ra ở 4.0.0 và đã được sửa trong các bản vá sau; không đánh đồng “hỗ trợ cả hai phiên bản” với “mọi cấu hình JSON cũ hoạt động nguyên vẹn”.
+If **both Jackson 2 and Jackson 3** are present, Spring Vault prefers Jackson 3. Therefore, applications with custom `ObjectMapper` setups, Kotlin modules, serializers/deserializers, or custom JSON converters must re-test Vault response ↔ POJO mapping. A Jackson Kotlin issue occurred in 4.0.0 and was fixed in subsequent patches; do not equate "supports both versions" with "every legacy JSON configuration works unchanged."
 
-Về HTTP, **OkHttp support bị bỏ ở 4.0**. Các lựa chọn client hiện tại bao gồm JDK `HttpClient`, Apache Http Components, Reactor Netty và Jetty tùy mode; JDK `HttpClient` là phương án mặc định khi không có client phù hợp khác. Nếu trước đây cấu hình `OkHttp3ClientHttpRequestFactory` hoặc đặt timeout/TLS qua OkHttp, phải chuyển cấu hình sang client được hỗ trợ và chạy kiểm thử kết nối TLS.
+On the HTTP side, **OkHttp support was removed in 4.0**. Supported client options now include JDK `HttpClient`, Apache HttpComponents, Reactor Netty, and Jetty depending on mode; JDK `HttpClient` is the default when no other suitable client is available. If you previously configured `OkHttp3ClientHttpRequestFactory` or set timeouts/TLS through OkHttp, migrate that configuration to a supported client and run TLS connectivity tests.
 
-Tham khảo: [Spring Vault 4.0 release notes](https://github.com/spring-projects/spring-vault/releases/tag/4.0.0), [4.1 – HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html) và [Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html).
+References: [Spring Vault 4.0 release notes](https://github.com/spring-projects/spring-vault/releases/tag/4.0.0), [4.1 – HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html), and [Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html).
 
-## 4. Spring Vault 4.1+: `VaultClient` và `ReactiveVaultClient`
+## 4. Spring Vault 4.1+: `VaultClient` and `ReactiveVaultClient`
 
-`VaultClient` là **API fluent đồng bộ** nằm giữa `VaultTemplate` và `RestClient`. Nó hiểu các khái niệm của Vault thay vì buộc người dùng tự tạo header `X-Vault-Token`, `X-Vault-Namespace` hoặc ghép URI bằng tay. `ReactiveVaultClient` tương tự cho luồng `WebClient`, và là **kiểu mới** mặc dù `ReactiveVaultTemplate` đã tồn tại từ trước.
+`VaultClient` is a **synchronous fluent API** sitting between `VaultTemplate` and `RestClient`. It understands Vault concepts instead of forcing users to build `X-Vault-Token` or `X-Vault-Namespace` headers or assemble URIs manually. `ReactiveVaultClient` provides the equivalent for `WebClient` flows and is a **new type**, even though `ReactiveVaultTemplate` already existed.
 
-### 4.1. Đọc bằng `VaultClient`
+### 4.1. Reading with `VaultClient`
 
 ```java
 import org.springframework.vault.client.VaultClient;
@@ -128,22 +128,22 @@ import org.springframework.vault.client.VaultEndpoint;
 import org.springframework.vault.authentication.SessionManager;
 import org.springframework.vault.support.VaultResponse;
 
-// Ví dụ sử dụng trong dịch vụ đã được inject SessionManager
+// Example usage inside a service with an injected SessionManager
 VaultClient client = VaultClient.create(
         VaultEndpoint.create("vault.internal.example", 8200));
 
 VaultResponse response = client.get()
-        .path("secret/data/orders/api")       // path API KV v2
+        .path("secret/data/orders/api")       // KV v2 API path
         .token(sessionManager.getSessionToken())
         .retrieve()
         .requiredBody();
 ```
 
-**Điều kiện:** `sessionManager` đã được cấu hình login và gia hạn token theo workload (Kubernetes/JWT/AppRole hoặc phương thức phù hợp), host chỉ là tên minh hoạ. `VaultClient` tự cung cấp cú pháp header token, nhưng gọi `VaultClient` thuần **không tự mang theo mọi cơ chế `SessionManager`** nếu bạn không truyền token/thiết lập xác thực. Không hard-code Vault token vào mã nguồn và không in `response` ra log.
+**Preconditions:** `sessionManager` is already configured for workload login and token renewal (Kubernetes/JWT/AppRole or another appropriate method), and the host is illustrative. `VaultClient` provides token header syntax, but calling raw `VaultClient` **does not automatically invoke all `SessionManager` mechanics** unless you pass the token or configure authentication. Never hard-code Vault tokens into source code or print `response` to logs.
 
-Ở mức HTTP, `VaultClient` cần **path thật của endpoint Vault**: KV v2 có `data/` trong đường dẫn. Nếu muốn viết `kv.get("orders/api")` mà không phải biết path `data/`, dùng `VaultTemplate.opsForKeyValue(...)` như phần dưới.
+At the HTTP level, `VaultClient` requires the **real Vault endpoint path**: KV v2 includes `data/` in the path. If you want to write `kv.get("orders/api")` without dealing with `data/`, use `VaultTemplate.opsForKeyValue(...)` as shown below.
 
-### 4.2. Ghép `VaultClient` với `VaultTemplate`
+### 4.2. Pairing `VaultClient` with `VaultTemplate`
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -156,52 +156,52 @@ VaultKeyValueOperations kv = vault.opsForKeyValue("secret");
 VaultResponse result = kv.get("orders/api");
 ```
 
-Constructor `VaultTemplate(VaultClient, SessionManager)` được thêm ở **4.1**. Việc gọi `opsForKeyValue("secret")` **không truyền `KeyValueBackend`** cũng mới ở 4.1: nó hỏi Vault để nhận diện mount KV v1 hay KV v2. Phương thức này cần kết nối và có thể thất bại nếu không đọc được thông tin mount. Đảm bảo Vault policy phù hợp với yêu cầu xác định mount của API; nếu đã biết trước mount, `opsForKeyValue("secret", KeyValueBackend.KV_2)` vẫn là lựa chọn chủ động và có thể tránh truy vấn phát hiện phiên bản.
+The `VaultTemplate(VaultClient, SessionManager)` constructor was added in **4.1**. Calling `opsForKeyValue("secret")` **without passing `KeyValueBackend`** is also new in 4.1: it queries Vault to detect whether the mount is KV v1 or KV v2. This method requires network connectivity and can fail if mount metadata cannot be read. Make sure your Vault policy permits the mount-detection request; if you already know the mount type, `opsForKeyValue("secret", KeyValueBackend.KV_2)` remains explicit and avoids a version-discovery call.
 
-Lưu ý khác biệt quan trọng:
+Key differences to keep in mind:
 
-| Tình huống | API gợi ý |
+| Scenario | Recommended API |
 | --- | --- |
-| 3.x/4.0, biết mount là KV v2 | `opsForKeyValue("secret", KeyValueBackend.KV_2).get("orders/api")` |
-| 4.1+, cần tự xác định KV version | `opsForKeyValue("secret").get("orders/api")` |
-| 4.1+, cần đọc version số 3 hoặc metadata | `opsForVersionedKeyValue("secret")` |
-| 4.1+, endpoint Vault chưa được Template bao phủ | `VaultClient.get()/post()/delete().path(...)` |
+| 3.x/4.0, mount is known to be KV v2 | `opsForKeyValue("secret", KeyValueBackend.KV_2).get("orders/api")` |
+| 4.1+, need automatic KV version detection | `opsForKeyValue("secret").get("orders/api")` |
+| 4.1+, need to read version 3 or metadata | `opsForVersionedKeyValue("secret")` |
+| 4.1+, Vault endpoint not covered by Template | `VaultClient.get()/post()/delete().path(...)` |
 
-**Không có API mới nào tự cấp quyền Vault.** Đọc KV, phát hiện mount và thao tác PKI/Transit vẫn phụ thuộc policy của token, namespace và secrets engine đã mount thực tế.
+**No new API grants Vault permissions automatically.** Reading KV, detecting mounts, and performing PKI/Transit operations still depend on the token's policy, namespace, and actually mounted secrets engines.
 
-### 4.3. Giới hạn path theo endpoint và rủi ro URL tuyệt đối
+### 4.3. Scoping Paths to the Endpoint and Absolute URL Risks
 
-Khi `VaultClient` được tạo với `VaultEndpoint`, việc dùng `.path(...)` kiểm soát cách xây đường dẫn tương đối tới Vault được cấu hình, tránh việc chuỗi absolute URL bất ngờ trỏ sang một máy chủ khác. Tuy nhiên API còn cho phép một số cách chỉ định `URI` hoàn chỉnh, và `VaultTemplate` vẫn có các đường gọi dựa trên chuỗi path. Do đó:
+When `VaultClient` is created with a `VaultEndpoint`, using `.path(...)` controls how paths are resolved relative to the configured Vault instance, preventing an unexpected absolute URL string from pointing to another server. However, the API still offers ways to supply full `URI` values, and `VaultTemplate` still has string-based path methods. Therefore:
 
-- Ưu tiên `.path("transit/encrypt/orders-key")` và giá trị cố định/đã validate từ code hoặc cấu hình tin cậy.
-- Tránh nối input người dùng trực tiếp vào path, nhất là đoạn có `../`, URL-encoded traversal, dấu `/` hay chuỗi URL tuyệt đối.
-- Xác định rõ **mount path** và **secret path**, không dùng dữ liệu không tin cậy để chọn namespace, token hoặc Vault endpoint.
-- Dùng TLS và timeout hợp lý; trên log chỉ ghi thông tin lỗi đã che token/secret.
+- Prefer `.path("transit/encrypt/orders-key")` and constant or validated values from code or trusted configuration.
+- Avoid concatenating user input directly into paths, especially segments containing `../`, URL-encoded traversal, leading `/` characters, or absolute URL strings.
+- Clearly separate **mount path** and **secret path**, and never use untrusted data to choose namespace, token, or Vault endpoint.
+- Enforce TLS and sensible timeouts; log only sanitized error details with tokens and secrets masked.
 
-Điểm này có giá trị bảo mật thực tế: các bản **Spring Vault 4.0.5 và 4.1.2** phát hành ngày **19/11/2026** vá **CVE-2026-41698** liên quan đến path traversal qua tham số secret path chưa được làm sạch. Khi dùng 4.0/4.1, hãy chọn patch đã vá và vẫn validate đầu vào.
+This has concrete security relevance: **Spring Vault 4.0.5 and 4.1.2**, released on **2026-11-19**, fix **CVE-2026-41698** involving path traversal via unsanitized secret path parameters. When using 4.0/4.1, select a patched release and continue validating inputs.
 
-### 4.4. Phân biệt exception ở các tầng
+### 4.4. Distinguishing Exceptions Across Layers
 
-`VaultClient`/`ReactiveVaultClient` chuẩn hoá lỗi giao tiếp thông qua **`VaultClientResponseException`** (thuộc họ `VaultException`), cho phép lấy HTTP status, headers và response body ở tầng client. Các API `VaultTemplate`/domain có thể chuyển lỗi sang `VaultException` thích hợp; không nên giả định một exception cụ thể xuất hiện giống nhau ở cả hai tầng.
+`VaultClient`/`ReactiveVaultClient` standardize transport/response failures through **`VaultClientResponseException`** (in the `VaultException` hierarchy), exposing the HTTP status, headers, and response body at the client layer. `VaultTemplate`/domain APIs may translate errors into an appropriate `VaultException`; do not assume the exact same exception class surfaces identically across both layers.
 
-Về nghiệp vụ: **401/403** thường yêu cầu kiểm tra token, namespace, policy; **404** có thể là không có secret, sai KV version/path hoặc mount; lỗi kết nối/timeout cần retry có giới hạn và giám sát. Lỗi `404` không phải lý do tự động ghi secret mới. Với `vault.read(...)`, kiểm tra tình huống trả `null`; với `readRequired(...)` hoặc `requiredBody()`, kỳ vọng cách xử lý “không có dữ liệu” khác với phương thức có thể trả về `null`.
+Operationally: **401/403** typically means checking token, namespace, and policy; **404** can mean a missing secret, wrong KV version/path, or wrong mount; connection/timeout errors call for bounded retries and monitoring. A `404` is not a reason to automatically write a new secret. With `vault.read(...)`, handle the `null` return case; with `readRequired(...)` or `requiredBody()`, expect missing-data handling to differ from nullable methods.
 
-Nguồn: [Spring Vault – Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html), [VaultClient Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html), [bài viết thiết kế VaultClient](https://spring.io/blog/2025/12/26/evolving-spring-vault/) và [advisory bản vá 4.0.5/4.1.2](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/).
+Sources: [Spring Vault – Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html), [VaultClient Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html), [Evolving Spring Vault blog post](https://spring.io/blog/2025/12/26/evolving-spring-vault/), and [4.0.5/4.1.2 patch advisory](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/).
 
-## 5. Di chuyển phần tuỳ biến HTTP khi nâng lên 4.1
+## 5. Migrating HTTP Customization When Upgrading to 4.1
 
-Lý do phổ biến khiến dự án bị kẹt ở API cũ là có **code tự tạo bean HTTP client**, interceptor namespace, request factory hoặc TLS/timeout. Từ 4.1, các constructor `VaultTemplate` dùng `RestTemplateBuilder`, `ClientHttpRequestFactory` theo một số chữ ký, cùng `RestTemplateCustomizer`/`RestTemplateBuilder` được đánh dấu **deprecated** để khuyến khích `VaultClient` và client customizer mới. **Deprecated không có nghĩa là bị xoá ngay ở 4.1.**
+A common reason projects get stuck on older APIs is **custom code creating HTTP client beans**, namespace interceptors, request factories, or TLS/timeout settings. Starting in 4.1, `VaultTemplate` constructors accepting `RestTemplateBuilder` or `ClientHttpRequestFactory` in certain signatures, along with `RestTemplateCustomizer`/`RestTemplateBuilder`, are marked **deprecated** to encourage `VaultClient` and the new client customizers. **Deprecated does not mean immediately removed in 4.1.**
 
-| Trước đây | Hướng đi từ 4.1 | Vì sao |
+| Previously | Direction in 4.1+ | Why |
 | --- | --- | --- |
-| `RestTemplateCustomizer` để thêm namespace Vault | `VaultClientCustomizer`; dùng `builder.defaultNamespace(...)` | Diễn đạt rõ đây là thuộc tính của request tới Vault |
-| Interceptor để tự đặt `X-Vault-Token` | `VaultClient.token(VaultToken)` hoặc `VaultTemplate` với session manager | Giảm xử lý token thủ công; dễ kiểm soát vòng đời token |
-| Tự tạo `RestTemplate` để gọi endpoint Vault | `VaultClient` hoặc `VaultTemplate` trên `VaultClient` | Giữ path/namespace và lỗi trong lớp Vault-specific |
-| Tuỳ chỉnh chung `RestClient` (timeout, HTTP factory, converter) | `RestClientCustomizer`, `VaultClient.Builder.configureRestClient(...)` hoặc factory phù hợp | Các thông số thấp tầng vẫn thuộc HTTP client |
-| Override `VaultTemplate.doCreateRestTemplate(...)` | Constructor nhận `VaultClient` và customizer tương ứng | Không phụ thuộc vào hook đã deprecated |
-| Reactive custom `WebClient` | `ReactiveVaultClientCustomizer` hoặc client reactive phù hợp | Không biến reactive call thành blocking operation |
+| `RestTemplateCustomizer` to add a Vault namespace | `VaultClientCustomizer`; use `builder.defaultNamespace(...)` | Expresses clearly that this is a Vault request property |
+| Interceptor manually setting `X-Vault-Token` | `VaultClient.token(VaultToken)` or `VaultTemplate` with session manager | Reduces manual token handling; simplifies token lifecycle control |
+| Manually creating `RestTemplate` to call Vault endpoints | `VaultClient` or `VaultTemplate` backed by `VaultClient` | Keeps paths/namespaces and error handling inside the Vault-specific layer |
+| General `RestClient` tuning (timeouts, HTTP factory, converters) | `RestClientCustomizer`, `VaultClient.Builder.configureRestClient(...)`, or appropriate factory | Low-level transport settings still belong to the HTTP client |
+| Overriding `VaultTemplate.doCreateRestTemplate(...)` | Constructor accepting `VaultClient` and matching customizers | Avoids relying on deprecated hooks |
+| Reactive custom `WebClient` | `ReactiveVaultClientCustomizer` or matching reactive client | Prevents turning reactive calls into blocking operations |
 
-Ví dụ bean sử dụng hạ tầng cấu hình Spring Vault **4.1+**:
+Example bean using Spring Vault **4.1+** configuration infrastructure:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -218,17 +218,17 @@ class VaultCustomization {
 }
 ```
 
-`VaultClientCustomizer` được các cơ chế cấu hình Spring Vault có hỗ trợ nhận diện để áp dụng lên `VaultClient.Builder`. Nếu dự án tự `new VaultClient` bằng tay, **bean customizer không tự ảnh hưởng** đến instance đó: phải chủ động áp dụng cấu hình. Với Spring Cloud Vault, cần kiểm tra phiên bản Cloud Vault đi kèm 4.1 và cơ chế auto-configuration tương ứng; không ghép ngẫu nhiên starter và Core khác thế hệ.
+`VaultClientCustomizer` beans are picked up by supported Spring Vault configuration infrastructure and applied to `VaultClient.Builder`. If a project constructs `new VaultClient` manually, **customizer beans do not automatically affect** that instance: you must apply the configuration explicitly. With Spring Cloud Vault, check the Cloud Vault version paired with 4.1 and its auto-configuration behavior; do not mix starters and Core from different generations.
 
-Đặc biệt với request factory: ở 3.x client mặc định có thể là `HttpURLConnection`, còn 4.x dùng JDK `HttpClient` mặc định. Đừng chỉ test “đọc được một secret”: cần kiểm tra proxy, mTLS, CA truststore, timeout, connection pooling, streaming/request body và khả năng retry an toàn.
+Pay special attention to request factories: in 3.x the default client could be `HttpURLConnection`, whereas 4.x defaults to JDK `HttpClient`. Do not test only "reading one secret": test proxies, mTLS, CA truststores, timeouts, connection pooling, request body streaming, and safe retry behavior.
 
-Tham khảo: [VaultClientCustomizer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClientCustomizer.html), [bài viết chuyển đổi API HTTP](https://spring.io/blog/2025/12/26/evolving-spring-vault/).
+Reference: [VaultClientCustomizer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClientCustomizer.html), [HTTP API migration post](https://spring.io/blog/2025/12/26/evolving-spring-vault/).
 
-## 6. API 4.1 quản lý vòng đời secret: `ManagedSecret`
+## 6. Secret Lifecycle API in 4.1: `ManagedSecret`
 
-`SecretLeaseContainer` có từ các phiên bản trước, quản lý `RequestedSecret`, gia hạn lease và phát `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseExpiredEvent`, `SecretLeaseErrorEvent`. Trong 4.1, **`ManagedSecret`** giúp gắn hành động cập nhật ứng dụng trực tiếp vào secret được quản lý, thay vì mỗi consumer tự viết listener và lọc event.
+`SecretLeaseContainer` has existed in earlier versions to manage `RequestedSecret`, renew leases, and publish `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseExpiredEvent`, and `SecretLeaseErrorEvent`. In 4.1, **`ManagedSecret`** lets you attach application update actions directly to a managed secret instead of writing custom event listeners and filters in every consumer.
 
-Mô hình:
+Model:
 
 ```text
 Vault dynamic credentials (database/creds/orders)
@@ -242,25 +242,25 @@ Vault dynamic credentials (database/creds/orders)
        mapping + callback
              │
              ▼
-    Cập nhật người dùng mật khẩu
-    cho pool / client đang sử dụng
+    Update user/password
+    for the active pool / client
 ```
 
-Trong một ứng dụng có bean `HikariDataSource`, tài liệu Spring đưa ví dụ dùng `ManagedSecret.rotating("mysql/creds/my-role", secrets -> secrets.as(UsernamePassword::from).applyTo(...))` để đưa username/password mới vào datasource. **Ý nghĩa là thay đổi ứng dụng khi secret xoay vòng**; thực tế việc thay credentials có tác dụng với connection mới hay connection đang mở còn phụ thuộc cấu hình pool và cách đóng/mở kết nối. Không áp dụng callback như một bảo đảm toàn bộ session JDBC cũ đều được thay ngay.
+In an application with a `HikariDataSource` bean, Spring documentation shows an example using `ManagedSecret.rotating("mysql/creds/my-role", secrets -> secrets.as(UsernamePassword::from).applyTo(...))` to feed new username/password credentials into the datasource. **The goal is updating the application when secrets rotate**; whether credential updates apply only to new connections or also affect open connections depends on pool configuration and how connections are closed/opened. Do not treat the callback as a guarantee that all existing JDBC sessions are replaced immediately.
 
-`ManagedSecret` hỗ trợ mô hình xoay vòng secret **có lease** và những trường hợp secret không có lease mà vẫn cần rotation, theo khả năng và chính sách Vault. Cần chọn TTL, vòng đời token, retries và xử lý secret hết hạn phù hợp. Dù abstraction mới giảm code lặp, vẫn phải bảo vệ giá trị bí mật khỏi log, metric tags và exception messages.
+`ManagedSecret` supports rotation models for **leased secrets** as well as non-leased secrets that still require rotation, subject to Vault capabilities and policies. Choose appropriate TTLs, token lifetimes, retry limits, and expired-secret handling. Even though the new abstraction reduces boilerplate, still keep secret values out of logs, metric tags, and exception messages.
 
-**Một trường hợp cần test:** token dùng để lấy credential hết hạn; `LifecycleAwareSessionManager` hoặc cơ chế session tương đương đăng nhập lại nhưng các lease cũ bị revoke. Hãy xác minh `SecretLeaseContainer` có thể yêu cầu credential mới và ứng dụng thực sự dùng giá trị mới.
+**A key test case:** the token used to obtain credentials expires; `LifecycleAwareSessionManager` or equivalent session logic logs in again, yet old leases are revoked. Verify that `SecretLeaseContainer` requests fresh credentials and the application actually adopts the new values.
 
-## 7. API 4.1 quản lý chứng chỉ: `CertificateContainer`, `ManagedCertificate`
+## 7. Certificate Management API in 4.1: `CertificateContainer`, `ManagedCertificate`
 
-Ở 3.x/4.0, API PKI `opsForPki()` cung cấp tác vụ issue/revoke certificate, nhưng lập lịch rotation và cập nhật TLS/SSL trong ứng dụng thường do người viết tích hợp tự lo. Từ 4.1:
+In 3.x/4.0, the PKI API `opsForPki()` provided issue/revoke operations, while scheduling rotation and updating TLS/SSL inside the application usually fell on the integrator. Starting in 4.1:
 
-- **`CertificateContainer`**: quản lý việc xin và phát hành lại certificate dựa trên hạn dùng, cùng lifecycle/events.
-- **`ManagedCertificate`**: đăng ký certificate cần quản lý và callback khi certificate bundle thay đổi; có thể nối vào thành phần sử dụng chứng chỉ, ví dụ SSL bundle.
-- **`RequestedCertificate`** và các event liên quan: mô tả yêu cầu certificate và chu kỳ cấp lại.
+- **`CertificateContainer`**: manages requesting and re-issuing certificates based on expiration, along with lifecycle and events.
+- **`ManagedCertificate`**: registers a certificate to manage plus a callback when the certificate bundle changes; can be wired into certificate consumers such as SSL bundles.
+- **`RequestedCertificate`** and related events: describe certificate requests and re-issuance cycles.
 
-Ví dụ rút gọn theo API 4.1:
+Condensed example using the 4.1 API:
 
 ```java
 @Bean
@@ -277,34 +277,34 @@ ManagedCertificate tlsCertificate(SslBundles sslBundles) {
 }
 ```
 
-Ví dụ minh hoạ cách gắn PKI role và callback vào SSL bundle; cần import đúng kiểu trong dự án và bảo đảm `SslBundles` hoặc registry cụ thể cho phép đăng ký/cập nhật như mong đợi. **PKI certificate có thể không có Vault lease**; thời điểm rotation dựa vào thời hạn certificate và chính sách container, không đồng nhất với gia hạn token. Cần kiểm tra bên sử dụng certificate có thực sự tải lại key/trust material khi rotate.
+This example illustrates wiring a PKI role and callback into an SSL bundle; import the exact types in your project and verify that `SslBundles` or your registry supports registration/updating as expected. **PKI certificates may not carry a Vault lease**; rotation timing is driven by certificate validity and container policy rather than token renewal. Verify that the certificate consumer actually reloads key/trust material on rotation.
 
-`CertificateContainer` là thành phần lifecycle: bean cần được đăng ký và start đúng thời điểm. Tài liệu cảnh báo callback có thể đến sau các hook khởi tạo như `@PostConstruct`, nên hãy kiểm tra thứ tự khởi tạo và việc sẵn sàng của certificate trước khi khởi động HTTP server hoặc database client cần mTLS.
+`CertificateContainer` is a lifecycle component: the bean must be registered and started at the right time. The documentation warns that callbacks may arrive after initialization hooks such as `@PostConstruct`, so verify initialization ordering and certificate readiness before starting HTTP servers or database clients that require mTLS.
 
-Nguồn: [Credential Rotation – SecretLeaseContainer, ManagedSecret, CertificateContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html).
+Source: [Credential Rotation – SecretLeaseContainer, ManagedSecret, CertificateContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html).
 
-## 8. Những API cũ vẫn nên giữ khi chúng giải quyết đúng nhu cầu
+## 8. Existing APIs Worth Keeping When They Already Fit
 
-Không phải tất cả code sau nâng cấp đều cần chuyển sang `VaultClient`. Quy tắc:
+Not all code needs to be rewritten to `VaultClient` after upgrading. Guidelines:
 
-| Nhu cầu | API nên ưu tiên | Lý do |
+| Need | Preferred API | Why |
 | --- | --- | --- |
-| KV v1/v2 CRUD theo mount | `VaultOperations.opsForKeyValue(...)` | API domain che chi tiết HTTP path, tiện xử lý response |
-| KV v2 version/metadata/soft-delete/destroy | `opsForVersionedKeyValue(...)` | Có API rõ ràng cho phiên bản và metadata |
-| Transit encrypt/decrypt | `opsForTransit(...)` | Thể hiện rõ cryptographic operation; plaintext không cần lưu vào KV |
-| PKI issue/revoke theo yêu cầu | `opsForPki(...)` | Domain API vẫn phù hợp |
-| PKI certificate cần tự động rotate | `ManagedCertificate` + `CertificateContainer` (4.1+) | Quản lý vòng đời thay vì chỉ issue một lần |
-| Database credential có lease và cần cập nhật runtime | `ManagedSecret` (4.1+) hoặc `SecretLeaseContainer` | Bám theo sự kiện renewal/rotation |
-| Vault endpoint đặc biệt chưa có Template API | `VaultClient` (4.1+) | Fluent HTTP Vault-specific; không cần callback `RestOperations` cho code mới |
-| Mô hình reactive hoàn toàn | `ReactiveVaultTemplate` và khi cần `ReactiveVaultClient` (4.1+) | Không chặn event loop bằng API đồng bộ |
+| KV v1/v2 CRUD by mount | `VaultOperations.opsForKeyValue(...)` | Domain API hides HTTP path details and simplifies response handling |
+| KV v2 version/metadata/soft-delete/destroy | `opsForVersionedKeyValue(...)` | Clear API for versions and metadata |
+| Transit encrypt/decrypt | `opsForTransit(...)` | Expresses cryptographic intent clearly; plaintext need not be stored in KV |
+| On-demand PKI issue/revoke | `opsForPki(...)` | Domain API remains well suited |
+| PKI certificates needing automatic rotation | `ManagedCertificate` + `CertificateContainer` (4.1+) | Manages lifecycle instead of one-off issuance |
+| Leased database credentials needing runtime updates | `ManagedSecret` (4.1+) or `SecretLeaseContainer` | Integrates with renewal/rotation events |
+| Specialized Vault endpoint without a Template API | `VaultClient` (4.1+) | Fluent Vault-specific HTTP; avoids `RestOperations` callbacks in new code |
+| Fully reactive architecture | `ReactiveVaultTemplate` and `ReactiveVaultClient` (4.1+) when needed | Avoids blocking the event loop with synchronous calls |
 
-**Về bảo mật:** một bản nâng cấp Spring Vault không tự thay đổi quyền hạn của token. Cần dùng authentication gắn với workload, Vault policy theo nguyên tắc quyền tối thiểu, namespace đúng, TLS và cơ chế renewal/rotation phù hợp ứng dụng.
+**On security:** upgrading Spring Vault does not automatically change a token's permissions. Use workload-bound authentication, least-privilege Vault policies, proper namespaces, TLS, and renewal/rotation aligned with the application.
 
-## 9. Quy trình migration thực tế từ 3.x qua 4.0 sang 4.1
+## 9. Practical Migration Workflow from 3.x via 4.0 to 4.1
 
-### Bước 1 — Kiểm kê API và phụ thuộc hiện có
+### Step 1 — Inventory Existing APIs and Dependencies
 
-Tìm những vị trí sau trong mã ứng dụng:
+Locate the following usages in your application code:
 
 ```text
 VaultTemplate / VaultOperations / ReactiveVaultTemplate
@@ -318,7 +318,7 @@ opsForKeyValue / opsForVersionedKeyValue
 opsForTransit / opsForPki
 ```
 
-Kèm theo phiên bản thực được giải quyết từ classpath, thay vì chỉ nhìn vào dependency khai báo:
+Along with the actual resolved versions from the classpath, rather than just looking at declared dependencies:
 
 ```bash
 # Maven
@@ -330,54 +330,54 @@ mvn help:effective-pom
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-core
 ```
 
-### Bước 2 — Nâng nền tương thích
+### Step 2 — Upgrade to a Compatible Baseline
 
-- **3.1.x** thường ứng với Spring Framework **6.1.x**, **3.2.x** ứng với **6.2.x**. Không nhảy từ Boot 3/Framework 6 sang Spring Vault 4.x riêng lẻ.
-- Chọn Spring Boot 4/Framework 7 cùng BOM và Spring Cloud release train tương thích nếu sử dụng `spring-cloud-starter-vault-config`.
-- Nâng lên **bản vá đã sửa lỗi** của Spring Vault trong nhánh tương thích; đến 25/11/2026, các bản 4.x được công bố là **4.0.5 / 4.1.2**.
-- Kiểm tra Jackson, HTTP transport, các API từng deprecated, nullability và các lớp nội bộ mà ứng dụng đang mở rộng.
+- **3.1.x** generally pairs with Spring Framework **6.1.x**, and **3.2.x** with **6.2.x**. Do not jump from Boot 3 / Framework 6 to Spring Vault 4.x in isolation.
+- Select Spring Boot 4 / Framework 7 along with the matching BOM and Spring Cloud release train if using `spring-cloud-starter-vault-config`.
+- Upgrade to a **patched release** of Spring Vault in the matching branch; as of 2026-11-25, the published 4.x patches are **4.0.5 / 4.1.2**.
+- Check Jackson, HTTP transport, previously deprecated APIs, nullability, and any internal classes the application extends.
 
-### Bước 3 — Ổn định hành vi ở 4.0 trước khi đổi kiến trúc ở 4.1
+### Step 3 — Stabilize Behavior on 4.0 Before Refactoring Architecture for 4.1
 
-Đầu tiên giữ business code trên `VaultOperations` và kiểm tra KV, Transit, PKI, token/lease chạy đúng với Framework 7. Sau đó thay các cấu hình OkHttp/Jackson/HTTP client không tương thích. Việc chia hai bước giúp xác định lỗi thuộc **nâng nền 4.0** hay **chuyển mô hình client 4.1**.
+First keep business code on `VaultOperations` and verify KV, Transit, PKI, and tokens/leases work properly on Framework 7. Then replace incompatible OkHttp/Jackson/HTTP client configurations. Splitting into two steps helps distinguish whether an error comes from the **4.0 platform upgrade** or the **4.1 client model transition**.
 
-### Bước 4 — Chuyển dần phần code cần `VaultClient`
+### Step 4 — Gradually Adopt `VaultClient` Where Needed
 
-Đổi các callback HTTP thuần và custom interceptor khi hợp lý. Migrate `RestTemplateCustomizer` sang `VaultClientCustomizer`; dùng `RestClientCustomizer` cho timeout, connector và conversion. Không thay các API domain đang hoạt động tốt chỉ để dùng syntax mới.
+Replace raw HTTP callbacks and custom interceptors where appropriate. Migrate `RestTemplateCustomizer` to `VaultClientCustomizer`; use `RestClientCustomizer` for timeouts, connectors, and converters. Do not replace domain APIs that already work well just to adopt newer syntax.
 
-### Bước 5 — Kiểm thử bảo mật và vận hành
+### Step 5 — Security and Operational Testing
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Workload login bằng Kubernetes/JWT/AppRole | Không cần hard-code root token; token có policy đúng; login lại sau expiration theo thiết kế |
-| KV v1 và KV v2 trên hai mount | Trả đúng giá trị; path không bị ghép `data/` hai lần; thiếu secret được xử lý rõ |
-| Phát hiện KV version 4.1 | Có quyền lấy thông tin mount và nhận đúng phiên bản; thiếu quyền báo lỗi dễ hiểu |
-| Transit encrypt/decrypt | Payload tương ứng; không log plaintext/ciphertext nhạy cảm |
-| PKI issue/rotation | Certificate đúng role/CN/TTL, client sử dụng chứng chỉ mới sau rotation |
-| Token/lease hết hạn, Vault trả 401/403 | Session/lease recovery phù hợp; không retry vô hạn hoặc bỏ qua policy |
-| Vault 404/429/5xx hoặc timeout | Lỗi phân loại đúng, có timeout/backoff phù hợp và metric; không in token/secret |
-| Path từ nguồn bên ngoài | Reject path sai format, traversal và URI tuyệt đối; không điều hướng sang host khác |
-| Nâng JSON mapper | Jackson 3/2 không gây lỗi conversion, POJO/Kotlin custom serializer hoạt động |
+| Workload login via Kubernetes/JWT/AppRole | No hard-coded root token; token carries the right policy; re-login after expiration works as designed |
+| KV v1 and KV v2 on separate mounts | Returns expected values; `data/` is not prepended twice; missing secrets are handled cleanly |
+| 4.1 KV version detection | Has permission to inspect mount info and detects the right version; missing permissions fail clearly |
+| Transit encrypt/decrypt | Payloads round-trip properly; sensitive plaintext/ciphertext is never logged |
+| PKI issue/rotation | Certificate has expected role/CN/TTL, and clients adopt the new certificate after rotation |
+| Expired token/lease, Vault returns 401/403 | Proper session/lease recovery; no infinite retries or policy bypass |
+| Vault 404/429/5xx or timeout | Errors classified accurately with bounded timeout/backoff and metrics; tokens/secrets never logged |
+| Paths from external sources | Rejects malformed paths, traversal, and absolute URIs; never redirects to another host |
+| JSON mapper upgrade | Jackson 3/2 causes no conversion errors; POJO/Kotlin custom serializers work |
 
-Lập các integration test với Vault test instance (có thể dùng Testcontainers khi đã có hạ tầng Docker), policies và secrets engines gần giống môi trường chạy thật. Mock `VaultOperations` chỉ kiểm tra business logic; không thay thế được kiểm thử auth, lease, mount/path, TLS hoặc lỗi API Vault.
+Write integration tests against a test Vault instance (Testcontainers is an option if Docker infrastructure is available) with policies and secrets engines close to production. Mocking `VaultOperations` only verifies business logic; it cannot replace testing authentication, leases, mounts/paths, TLS, or Vault API error responses.
 
-## 10. Tóm tắt quyết định kỹ thuật
+## 10. Technical Decision Summary
 
-**3.x:** `VaultTemplate` + `RestTemplate` là kiến trúc nền, các API KV/Transit/PKI và lease containers đã có. **4.0:** nâng lên Framework 7, thêm `RestClient`/Jackson 3, đổi HTTP transport và gỡ API deprecated cũ. **4.1+:** thêm `VaultClient`/`ReactiveVaultClient`, KV version detection, `ManagedSecret` và `ManagedCertificate`/`CertificateContainer`; một số API cấu hình `RestTemplate` được đánh dấu deprecated để chuyển dần.
+**3.x:** `VaultTemplate` + `RestTemplate` form the core architecture; KV/Transit/PKI APIs and lease containers are already present. **4.0:** upgrades to Framework 7, adds `RestClient`/Jackson 3, changes HTTP transports, and removes old deprecated APIs. **4.1+:** adds `VaultClient`/`ReactiveVaultClient`, KV version detection, `ManagedSecret`, and `ManagedCertificate`/`CertificateContainer`; several `RestTemplate` configuration APIs become deprecated for gradual migration.
 
-Với code nghiệp vụ đang dùng `VaultOperations`, thường **giữ API domain và nâng nền trước**. Với code tự dựng HTTP, namespace, token hoặc rotation, **đọc Javadoc 4.1 để chọn đường thay thế**. Kết thúc bằng dependency tree, kiểm thử workload/policy thực và bản vá bảo mật đã được công bố.
+For business code already using `VaultOperations`, usually **keep the domain APIs and upgrade the platform first**. For code manually building HTTP clients, namespaces, tokens, or rotation loops, **read the 4.1 Javadoc to pick the replacement path**. Finish with a dependency tree check, tests against real workload identity/policies, and verification against published security patches.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 1. [Spring Vault 3.2 – VaultTemplate](https://docs.spring.io/spring-vault/reference/3.2/vault/imperative-template.html)
 2. [Spring Vault 3.2 – HTTP Client Support](https://docs.spring.io/spring-vault/reference/3.2/vault/client-support.html)
-3. [Spring Vault 4.0 GA (18/11/2025)](https://spring.io/blog/2025/11/18/spring-vault-4-0-goes-ga/)
-4. [Spring Vault 4.0 – Release notes](https://github.com/spring-projects/spring-vault/releases/tag/4.0.0)
-5. [Spring Vault 4.1 GA (10/06/2026)](https://spring.io/blog/2026/06/10/spring-vault-4-1-available/)
-6. [Spring Vault 4.1 – Release notes](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0)
+3. [Spring Vault 4.0 GA (2025-11-18)](https://spring.io/blog/2025/11/18/spring-vault-4-0-goes-ga/)
+4. [Spring Vault 4.0 – Release Notes](https://github.com/spring-projects/spring-vault/releases/tag/4.0.0)
+5. [Spring Vault 4.1 GA (2026-06-10)](https://spring.io/blog/2026/06/10/spring-vault-4-1-available/)
+6. [Spring Vault 4.1 – Release Notes](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0)
 7. [Spring Vault 4.1 – VaultClient Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html)
 8. [Spring Vault 4.1 – VaultTemplate Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html)
 9. [Spring Vault 4.1 – Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
 10. [Spring Vault 4.1 – Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
 11. [Evolving Spring Vault: Introducing VaultClient](https://spring.io/blog/2025/12/26/evolving-spring-vault/)
-12. [Spring Vault 4.0.5 và 4.1.2 – bản vá CVE-2026-41698 (19/11/2026)](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
+12. [Spring Vault 4.0.5 and 4.1.2 – CVE-2026-41698 Patch (2026-11-19)](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)

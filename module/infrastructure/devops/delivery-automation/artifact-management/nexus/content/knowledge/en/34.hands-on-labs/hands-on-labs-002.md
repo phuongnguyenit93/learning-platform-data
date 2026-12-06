@@ -1,21 +1,21 @@
-# Tạo bộ Maven release, snapshot, proxy và group
+# Creating a Complete Maven Release, Snapshot, Proxy, and Group Set
 
-Trong bài thực hành này, bạn sẽ dựng một bộ repository Maven hoàn chỉnh trên Sonatype Nexus Repository: hai hosted repository tách release và snapshot, một proxy repository lấy dependency từ Maven Central, và một group repository cung cấp một URL chung cho các máy build. Sau đó bạn cấu hình Apache Maven để resolve dependency qua group, deploy bản snapshot và release vào đúng hosted repository, rồi kiểm tra artifact có thể được tải lại qua group.
+In this hands-on lab, you will build a complete Maven repository set on Sonatype Nexus Repository: two hosted repositories separating releases and snapshots, a proxy repository fetching dependencies from Maven Central, and a group repository providing a single unified URL for build machines. You will then configure Apache Maven to resolve dependencies through the group, deploy snapshot and release builds to the appropriate hosted repositories, and verify that artifacts can be downloaded back through the group.
 
-Bộ repository dùng tên riêng có hậu tố `lab` để dễ nhận diện và tránh ghi nhầm vào repository dùng chung. Thay `https://nexus.example.com` bằng URL Nexus của môi trường thực hành. Nếu instance đã có repository tương đương, hãy kiểm tra kỹ tên và cấu hình trước khi tạo repository mới.
+The repository set uses dedicated names with a `lab` suffix for easy identification and to avoid accidentally writing to shared repositories. Replace `https://nexus.example.com` with the Nexus URL of your lab environment. If the instance already has equivalent repositories, check names and settings carefully before creating new repositories.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể chứng minh các điều sau:
+After completing this lab, you will be able to demonstrate the following:
 
-- Maven version kết thúc bằng `-SNAPSHOT` được deploy vào `maven-lab-snapshots`.
-- Maven release version như `1.0.0` được deploy vào `maven-lab-releases`.
-- Dependency công khai được lấy từ Maven Central qua `maven-lab-central` và được cache trong Nexus.
-- `maven-lab-public` tổng hợp cả hai hosted repository và proxy repository, để Maven consumer chỉ cần một URL khi resolve dependency.
-- Repository group trả về artifact nội bộ và artifact bên ngoài; thứ tự member ảnh hưởng đến nơi Nexus tìm kiếm trước.
-- Quyền đọc, quyền deploy và chính sách redeploy có thể được kiểm tra riêng.
+- Maven versions ending in `-SNAPSHOT` are deployed to `maven-lab-snapshots`.
+- Maven release versions such as `1.0.0` are deployed to `maven-lab-releases`.
+- Public dependencies are fetched from Maven Central via `maven-lab-central` and cached in Nexus.
+- `maven-lab-public` aggregates both hosted repositories and the proxy repository so Maven consumers only need a single URL to resolve dependencies.
+- The group repository serves both internal and external artifacts; member ordering determines where Nexus searches first.
+- Read permissions, deploy permissions, and redeploy policies can be verified independently.
 
-Kiến trúc đích:
+Target architecture:
 
 ```mermaid
 flowchart TD
@@ -28,29 +28,29 @@ flowchart TD
     DEV -->|deploy version 1.0.0| RELEASE
 ```
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Bạn cần:
+You need:
 
-1. Một instance Nexus Repository có thể truy cập qua HTTPS và một tài khoản quản trị repository để tạo cấu hình.
-2. Apache Maven 3.8 trở lên và JDK tương thích với phiên bản Maven/project đang dùng. Ví dụ bên dưới dùng Java 17.
-3. Một tài khoản đọc repository group và tài khoản deploy vào hosted repository. Trong môi trường dùng chung, nên tách quyền snapshot và release để dễ kiểm soát.
-4. Kết nối từ Nexus tới `https://repo1.maven.org/maven2/` để proxy lấy dependency.
+1. A Nexus Repository instance accessible over HTTPS and a repository administrator account to create configurations.
+2. Apache Maven 3.8 or higher and a JDK compatible with the Maven/project version in use. The examples below use Java 17.
+3. An account with read access to the group repository and an account with deploy access to the hosted repositories. In shared environments, separate snapshot and release permissions for better control.
+4. Network connectivity from Nexus to `https://repo1.maven.org/maven2/` so the proxy can fetch dependencies.
 
-Kiểm tra Maven và Java:
+Verify Maven and Java:
 
 ```bash
 mvn -version
 java -version
 ```
 
-Ghi lại URL Nexus, ví dụ:
+Note down the Nexus URL, for example:
 
 ```text
 https://nexus.example.com
 ```
 
-Các URL repository sẽ có dạng:
+The repository URLs will have the following format:
 
 | Repository | URL |
 |---|---|
@@ -59,118 +59,118 @@ Các URL repository sẽ có dạng:
 | `maven-lab-central` | `https://nexus.example.com/repository/maven-lab-central/` |
 | `maven-lab-public` | `https://nexus.example.com/repository/maven-lab-public/` |
 
-Các ví dụ sử dụng HTTPS. Nếu môi trường dùng certificate CA nội bộ, hãy cài CA vào trust store của máy chạy Maven và cấu hình trust của Nexus cho kết nối outbound tới upstream khi cần. Không tắt xác minh TLS để khắc phục lỗi certificate.
+The examples use HTTPS. If your environment uses an internal CA certificate, install the CA into the trust store of the machine running Maven and configure Nexus trust for outbound connections to upstream when needed. Do not disable TLS verification to bypass certificate errors.
 
-## 3. Tạo hosted repository cho release
+## 3. Create the Hosted Repository for Releases
 
-Trong giao diện Nexus, mở **Settings → Repositories → Create Repository**. Chọn recipe **maven2 (hosted)** và cấu hình:
+In the Nexus UI, open **Settings → Repositories → Create Repository**. Choose the **maven2 (hosted)** recipe and configure:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Name | `maven-lab-releases` |
 | Version Policy | `Release` |
 | Layout Policy | `Strict` |
-| Blob Store | Blob store mặc định hoặc blob store được cấp cho lab |
+| Blob Store | Default blob store or a blob store allocated for the lab |
 | Deployment Policy | `Disable redeploy` |
-| Online | Bật |
+| Online | Enabled |
 
-`Release` chỉ nhận version không có hậu tố `-SNAPSHOT`. `Strict` yêu cầu Maven tuân theo cấu trúc repository Maven chuẩn. `Disable redeploy` là lựa chọn phù hợp cho release đã phát hành: cùng một tọa độ GAV không được upload lại để thay đổi nội dung sau khi đã công bố.
+`Release` only accepts versions without the `-SNAPSHOT` suffix. `Strict` requires Maven to follow the standard Maven repository layout. `Disable redeploy` is the appropriate choice for published releases: the same GAV coordinates cannot be re-uploaded to alter content once published.
 
-Nhấn **Create repository** và kiểm tra repository xuất hiện trong danh sách với trạng thái Online.
+Click **Create repository** and verify that the repository appears in the list with an Online status.
 
-## 4. Tạo hosted repository cho snapshot
+## 4. Create the Hosted Repository for Snapshots
 
-Tạo repository thứ hai bằng recipe **maven2 (hosted)**:
+Create a second repository using the **maven2 (hosted)** recipe:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Name | `maven-lab-snapshots` |
 | Version Policy | `Snapshot` |
 | Layout Policy | `Strict` |
-| Blob Store | Cùng blob store mặc định hoặc blob store dành cho lab |
-| Deployment Policy | `Allow redeploy` cho luồng snapshot có thể cập nhật |
-| Online | Bật |
+| Blob Store | Same default blob store or lab-dedicated blob store |
+| Deployment Policy | `Allow redeploy` for updatable snapshot workflows |
+| Online | Enabled |
 
-Snapshot là phiên bản đang phát triển và thường được publish nhiều lần. Version trong `pom.xml` phải kết thúc bằng `-SNAPSHOT`, ví dụ `1.0-SNAPSHOT`. Maven và Nexus quản lý metadata để ánh xạ version này tới các file snapshot có timestamp và số thứ tự build. `Allow redeploy` trong lab cho phép cập nhật snapshot nếu một client gửi lại cùng asset; chỉ bật chính sách này cho repository snapshot được quản lý theo quy trình phù hợp.
+Snapshots are in-development versions and are typically published repeatedly. The version in `pom.xml` must end with `-SNAPSHOT`, such as `1.0-SNAPSHOT`. Maven and Nexus manage metadata to map this version to snapshot files with timestamps and build numbers. `Allow redeploy` in the lab permits updating a snapshot if a client resubmits the same asset; enable this policy only for snapshot repositories governed by an appropriate workflow.
 
-Nhấn **Create repository**. Không cấu hình hosted repository này thành `Release` hoặc `Mixed`: mục tiêu của bài là tách rõ luồng phát triển và luồng phát hành.
+Click **Create repository**. Do not configure this hosted repository as `Release` or `Mixed`: the goal of this exercise is to cleanly separate development and release streams.
 
-## 5. Tạo proxy repository cho Maven Central
+## 5. Create the Proxy Repository for Maven Central
 
-Tạo repository bằng recipe **maven2 (proxy)**:
+Create a repository using the **maven2 (proxy)** recipe:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Name | `maven-lab-central` |
 | Remote Storage | `https://repo1.maven.org/maven2/` |
 | Version Policy | `Release` |
 | Layout Policy | `Strict` |
-| Blob Store | Blob store mặc định hoặc blob store dành cho lab |
-| Online | Bật |
+| Blob Store | Default blob store or a blob store allocated for the lab |
+| Online | Enabled |
 
-Maven Central phân phối release components, vì vậy proxy này dùng `Release`. Nếu proxy một upstream có cả release và snapshot, chọn `Mixed` theo nội dung thực tế của upstream. Không trỏ proxy vào một group repository khác nếu có thể proxy trực tiếp các upstream member cần thiết; proxy group có thể làm giảm hiệu quả cache và tăng chi phí xử lý.
+Maven Central distributes release components, so this proxy uses `Release`. If proxying an upstream containing both releases and snapshots, select `Mixed` to match the actual upstream content. Do not point a proxy at another group repository if you can proxy the required upstream members directly; proxying a group can reduce caching efficiency and add processing overhead.
 
-Giữ các giá trị cache mặc định cho lần thực hành đầu tiên. Sau khi tạo, mở URL proxy trong trình duyệt hoặc dùng Maven ở bước sau để xác nhận Nexus có thể truy cập upstream. Lần request đầu tiên thường làm Nexus tải component về cache; các request tiếp theo có thể được phục vụ từ cache.
+Keep the default cache settings for this initial lab. After creation, open the proxy URL in a browser or use Maven in a later step to confirm Nexus can reach upstream. The first request normally causes Nexus to download the component into the cache; subsequent requests can be served from cache.
 
-## 6. Tạo group repository để gom cả ba nguồn
+## 6. Create the Group Repository to Aggregate All Three Sources
 
-Tạo repository bằng recipe **maven2 (group)**:
+Create a repository using the **maven2 (group)** recipe:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Name | `maven-lab-public` |
-| Blob Store | Blob store mặc định hoặc blob store dành cho lab |
+| Blob Store | Default blob store or a blob store allocated for the lab |
 | Member Repositories | `maven-lab-releases`, `maven-lab-snapshots`, `maven-lab-central` |
-| Online | Bật |
+| Online | Enabled |
 
-Đặt member theo thứ tự:
+Order the members as follows:
 
 1. `maven-lab-releases`
 2. `maven-lab-snapshots`
 3. `maven-lab-central`
 
-Nexus tìm member theo thứ tự trong danh sách và trả về kết quả khớp đầu tiên. Đặt hosted repository trước proxy giúp artifact nội bộ được tìm thấy trước và tránh phải kiểm tra upstream khi artifact đã có trong hosted repository. Khi có nhiều repository chứa cùng GAV, thứ tự member cũng quyết định nội dung nào được trả về.
+Nexus searches members in list order and returns the first match. Placing hosted repositories before the proxy ensures internal artifacts are found first and avoids checking upstream when the artifact already exists in a hosted repository. When multiple repositories contain the same GAV, member order also determines which content is returned.
 
-Nhấn **Create repository**. URL group để client resolve dependency là:
+Click **Create repository**. The group URL for clients to resolve dependencies is:
 
 ```text
 https://nexus.example.com/repository/maven-lab-public/
 ```
 
-Group là điểm truy cập tổng hợp cho consumer trong bài lab. Phần deploy vẫn dùng trực tiếp URL hosted release hoặc snapshot để giữ rõ ràng đích ghi và quyền tương ứng.
+The group is the aggregated access point for consumers in this lab. Deployment still targets the hosted release or snapshot URL directly to keep the write destination and corresponding permissions explicit.
 
-## 7. Cấu hình quyền cho Maven client
+## 7. Configure Permissions for the Maven Client
 
-Không dùng tài khoản admin trong Maven hoặc CI/CD. Tạo hoặc nhờ quản trị viên cấp các quyền tối thiểu sau:
+Do not use an admin account in Maven or CI/CD. Create or ask an administrator to grant the following minimum permissions:
 
-| Tài khoản/nhóm | Repository | Quyền cần có |
+| Account/group | Repository | Required permissions |
 |---|---|---|
-| Maven consumer | `maven-lab-public` | `read`; thêm `browse` nếu cần duyệt nội dung qua UI |
+| Maven consumer | `maven-lab-public` | `read`; add `browse` if inspecting content via the UI is needed |
 | Snapshot publisher | `maven-lab-snapshots` | `add`, `edit` |
 | Release publisher | `maven-lab-releases` | `add`, `edit` |
-| Repository administrator | Cấu hình repository | Quyền quản trị repository phù hợp |
+| Repository administrator | Repository configuration | Appropriate repository administration permissions |
 
-Nếu dùng chung một service account cho lab, tài khoản đó cần quyền đọc group và quyền deploy vào hai hosted repository. Trong môi trường production, tách service account snapshot và release sẽ giúp giảm quyền và truy vết tốt hơn. Quyền trên group áp dụng cho request đi qua group; nó không tự động cấp quyền gọi trực tiếp từng member repository.
+If sharing a single service account for the lab, that account needs read access on the group and deploy access on both hosted repositories. In production, separating snapshot and release service accounts reduces privilege scope and improves traceability. Permissions on a group apply to requests routed through the group; they do not automatically grant permission to call individual member repositories directly.
 
-## 8. Cấu hình Maven `settings.xml`
+## 8. Configure Maven `settings.xml`
 
-Maven dùng `settings.xml` để khai báo mirror, profile và credential. Tạo hoặc cập nhật file `~/.m2/settings.xml` trên máy thực hành. Giữ nguyên các cấu hình hiện có khác của bạn.
+Maven uses `settings.xml` to declare mirrors, profiles, and credentials. Create or update `~/.m2/settings.xml` on the lab machine. Keep your other existing configurations intact.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
   <servers>
-    <!-- Credential đọc group; nếu group cho phép anonymous read thì có thể bỏ server này. -->
+    <!-- Credentials to read the group; can be omitted if the group allows anonymous read. -->
     <server>
       <id>nexus-mirror</id>
       <username>LAB_READ_USERNAME</username>
       <password>LAB_READ_PASSWORD</password>
     </server>
 
-    <!-- ID phải khớp với distributionManagement trong pom.xml. -->
+    <!-- IDs must match distributionManagement in pom.xml. -->
     <server>
       <id>nexus-releases</id>
       <username>LAB_RELEASE_USERNAME</username>
@@ -219,13 +219,13 @@ Ví dụ cấu hình:
 </settings>
 ```
 
-Thay hostname và các giá trị `LAB_*` bằng thông tin của môi trường. Không commit `settings.xml` có password/token vào Git. Trong môi trường thật, dùng Maven password encryption hoặc secret management của CI để bảo vệ credential. ID `nexus-mirror` phải khớp với mirror ID nếu group yêu cầu xác thực; `nexus-releases` và `nexus-snapshots` phải khớp với các ID deploy trong POM.
+Replace the hostname and `LAB_*` values with your environment's details. Do not commit `settings.xml` containing passwords/tokens to Git. In real environments, use Maven password encryption or CI secret management to protect credentials. The `nexus-mirror` ID must match the mirror ID if the group requires authentication; `nexus-releases` and `nexus-snapshots` must match the deploy IDs in the POM.
 
-`mirrorOf` bằng `*` chuyển các request repository của Maven, bao gồm dependency và plugin repository, qua group Nexus. Profile bật snapshot resolution cho repository Maven được mirror; nếu bỏ cấu hình snapshot này, Maven có thể không tìm snapshot dù `maven-lab-snapshots` đã nằm trong group.
+Setting `mirrorOf` to `*` routes Maven repository requests, including dependency and plugin repositories, through the Nexus group. The profile enables snapshot resolution for the mirrored Maven repository; if this snapshot configuration is omitted, Maven may fail to resolve snapshots even though `maven-lab-snapshots` is in the group.
 
-## 9. Tạo Maven project dùng thử
+## 9. Create a Sample Maven Project
 
-Tạo thư mục project và file `pom.xml`:
+Create the project directory and `pom.xml`:
 
 ```text
 nexus-maven-lab/
@@ -236,7 +236,7 @@ nexus-maven-lab/
         vn/acme/lab/Message.java
 ```
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -289,7 +289,7 @@ Nội dung `pom.xml`:
 </project>
 ```
 
-Tạo `src/main/java/vn/acme/lab/Message.java`:
+Create `src/main/java/vn/acme/lab/Message.java`:
 
 ```java
 package vn.acme.lab;
@@ -305,11 +305,11 @@ public final class Message {
 }
 ```
 
-POM khai báo hai đích deploy. Maven tự chọn `snapshotRepository` khi version kết thúc bằng `-SNAPSHOT`; các version release sẽ dùng `repository`. Tên ID trong `distributionManagement` phải khớp chính xác với ID trong phần `servers` của `settings.xml`.
+The POM declares two deploy targets. Maven automatically selects `snapshotRepository` when the version ends with `-SNAPSHOT`; release versions use `repository`. The `<id>` values in `distributionManagement` must match the IDs in the `servers` section of `settings.xml` exactly.
 
-## 10. Kiểm tra proxy và group trước khi deploy
+## 10. Test Proxy and Group Before Deploying
 
-Từ thư mục project, yêu cầu Maven tải dependency từ Maven Central qua Nexus:
+From the project directory, instruct Maven to download a dependency from Maven Central through Nexus:
 
 ```bash
 mvn -s ~/.m2/settings.xml -U dependency:get \
@@ -317,81 +317,81 @@ mvn -s ~/.m2/settings.xml -U dependency:get \
   -Dtransitive=false
 ```
 
-Trên PowerShell, có thể viết cùng lệnh trên một dòng:
+In PowerShell, you can write the same command on a single line:
 
 ```powershell
 mvn -s "$HOME/.m2/settings.xml" -U dependency:get -Dartifact=org.apache.commons:commons-lang3:3.17.0 -Dtransitive=false
 ```
 
-Kiểm tra trong Nexus:
+Verify in Nexus:
 
-1. `maven-lab-central` đã cache component `org.apache.commons:commons-lang3:3.17.0`.
-2. `maven-lab-public` trả được component đó qua URL group.
-3. Maven build không gọi trực tiếp Maven Central ngoài Nexus khi mirror `*` đang hoạt động.
+1. `maven-lab-central` has cached the component `org.apache.commons:commons-lang3:3.17.0`.
+2. `maven-lab-public` serves that component via the group URL.
+3. The Maven build does not call Maven Central directly outside Nexus while the `*` mirror is active.
 
-Nếu lần đầu tải thất bại, kiểm tra repository proxy đang Online, URL Remote Storage đúng, DNS/TLS outbound và log Nexus. Đừng đổi version policy của proxy sang `Mixed` trừ khi upstream thực sự có snapshot.
+If the first download fails, check that the proxy repository is Online, the Remote Storage URL is correct, outbound DNS/TLS works, and inspect the Nexus logs. Do not switch the proxy version policy to `Mixed` unless the upstream actually contains snapshots.
 
-## 11. Deploy snapshot lần đầu
+## 11. Deploy a Snapshot for the First Time
 
-Trong project, chạy:
+In the project, run:
 
 ```bash
 mvn -s ~/.m2/settings.xml clean verify
 mvn -s ~/.m2/settings.xml deploy
 ```
 
-Vì POM đang dùng `1.0-SNAPSHOT`, Maven sẽ deploy vào:
+Because the POM uses `1.0-SNAPSHOT`, Maven will deploy to:
 
 ```text
 https://nexus.example.com/repository/maven-lab-snapshots/
 ```
 
-Mở **Browse → maven-lab-snapshots** và tìm component theo GAV:
+Open **Browse → maven-lab-snapshots** and find the component by its GAV:
 
 ```text
 vn.acme.lab:nexus-maven-lab:1.0-SNAPSHOT
 ```
 
-Bạn sẽ thấy POM, JAR và metadata snapshot. File vật lý thường mang version timestamp, ví dụ `1.0-20261130.041500-1`, trong khi consumer vẫn yêu cầu version logic `1.0-SNAPSHOT`. Nexus và Maven dùng metadata để ánh xạ version logic tới bản snapshot cụ thể.
+You will see the POM, JAR, and snapshot metadata. Physical files typically carry a timestamped version, such as `1.0-20261130.041500-1`, while consumers still request the logical version `1.0-SNAPSHOT`. Nexus and Maven use metadata to map the logical version to the specific snapshot build.
 
-### Publish snapshot lần thứ hai
+### Publish a second snapshot
 
-Sửa một dòng trong `Message.java`, sau đó chạy lại:
+Modify one line in `Message.java`, then run again:
 
 ```bash
 mvn -s ~/.m2/settings.xml clean deploy
 ```
 
-Kiểm tra `maven-metadata.xml` trong snapshot repository được cập nhật và một timestamp/build number mới được tạo. Đây là hành vi mong đợi của snapshot: version logic vẫn là `1.0-SNAPSHOT`, nhưng mỗi lần publish tạo một bản build cụ thể.
+Verify that `maven-metadata.xml` in the snapshot repository is updated and a new timestamp/build number is created. This is the expected behavior for snapshots: the logical version remains `1.0-SNAPSHOT`, while each publish creates a specific build artifact.
 
-## 12. Deploy release
+## 12. Deploy a Release
 
-Đổi version trong `pom.xml`:
+Change the version in `pom.xml`:
 
 ```xml
 <version>1.0.0</version>
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn -s ~/.m2/settings.xml clean verify
 mvn -s ~/.m2/settings.xml deploy
 ```
 
-Vì version không kết thúc bằng `-SNAPSHOT`, Maven sẽ deploy vào:
+Because the version does not end with `-SNAPSHOT`, Maven will deploy to:
 
 ```text
 https://nexus.example.com/repository/maven-lab-releases/
 ```
 
-Trong Browse, xác nhận component `vn.acme.lab:nexus-maven-lab:1.0.0` nằm trong `maven-lab-releases`. Kiểm tra repository không nhận version snapshot. Với `Disable redeploy`, cùng một release version không được upload lại để thay đổi nội dung. Nếu muốn phát hành sửa lỗi, tăng version mới, ví dụ `1.0.1`, thay vì ghi đè `1.0.0`.
+In Browse, confirm that the component `vn.acme.lab:nexus-maven-lab:1.0.0` is in `maven-lab-releases`. Verify that the repository does not accept snapshot versions. With `Disable redeploy`, the same release version cannot be re-uploaded to alter its content. If you want to publish a bug fix, increment to a new version, such as `1.0.1`, rather than overwriting `1.0.0`.
 
-Có thể kiểm tra chính sách trên môi trường lab bằng cách thay đổi nội dung rồi deploy lại cùng `1.0.0`; Nexus phải từ chối thao tác redeploy. Chỉ chạy phép thử này trên repository lab cô lập.
+You can test the policy in the lab environment by changing content and deploying the same `1.0.0` again; Nexus must reject the redeploy operation. Run this test only on an isolated lab repository.
 
-## 13. Resolve cả release, snapshot và dependency bên ngoài qua group
+## 13. Resolve Release, Snapshot, and External Dependencies via the Group
 
-Tạo một consumer project riêng hoặc dùng Maven Dependency Plugin để tải từng tọa độ qua cấu hình mirror:
+Create a separate consumer project or use the Maven Dependency Plugin to download each coordinate through the mirror configuration:
 
 ```bash
 mvn -s ~/.m2/settings.xml -U dependency:get \
@@ -403,73 +403,73 @@ mvn -s ~/.m2/settings.xml -U dependency:get \
   -Dtransitive=false
 ```
 
-Hai request đều được gửi qua `maven-lab-public`. Kiểm tra log Maven và thư mục local repository (`~/.m2/repository`) để xác nhận release và snapshot được tải thành công. Snapshot resolution cần được bật trong profile Maven ở `settings.xml`.
+Both requests are sent through `maven-lab-public`. Inspect the Maven logs and the local repository directory (`~/.m2/repository`) to confirm both the release and snapshot were downloaded successfully. Snapshot resolution must be enabled in the Maven profile in `settings.xml`.
 
-Kiểm tra lại ba trường hợp:
+Recheck all three cases:
 
-| Tọa độ cần resolve | Nguồn dự kiến trong group | Kết quả mong đợi |
+| Coordinate to resolve | Expected source in group | Expected result |
 |---|---|---|
-| `vn.acme.lab:nexus-maven-lab:1.0.0` | `maven-lab-releases` | Tải release nội bộ |
-| `vn.acme.lab:nexus-maven-lab:1.0-SNAPSHOT` | `maven-lab-snapshots` | Tải timestamped snapshot mới nhất |
-| `org.apache.commons:commons-lang3:3.17.0` | `maven-lab-central` | Tải dependency public đã proxy/cache |
+| `vn.acme.lab:nexus-maven-lab:1.0.0` | `maven-lab-releases` | Downloads internal release |
+| `vn.acme.lab:nexus-maven-lab:1.0-SNAPSHOT` | `maven-lab-snapshots` | Downloads latest timestamped snapshot |
+| `org.apache.commons:commons-lang3:3.17.0` | `maven-lab-central` | Downloads proxied/cached public dependency |
 
-Group URL giúp client chỉ cấu hình một repository để đọc cả nội dung nội bộ và dependency public. Khi thêm member repository mới vào group, các client đang dùng group URL có thể truy cập nội dung đó mà không cần thay đổi URL.
+The group URL allows clients to configure a single repository to read both internal content and public dependencies. When a new member repository is added to the group, clients using the group URL can access that content without changing their URL configuration.
 
-## 14. Kiểm tra quyền và ranh giới deploy
+## 14. Test Permissions and Deploy Boundaries
 
-Thực hiện các phép thử bằng tài khoản được cấp đúng role:
+Run the following tests using accounts assigned the appropriate roles:
 
-1. Consumer chỉ có quyền đọc group có thể resolve release, snapshot và dependency public.
-2. Snapshot publisher có thể deploy vào `maven-lab-snapshots`.
-3. Release publisher có thể deploy vào `maven-lab-releases`.
-4. Snapshot publisher không có quyền deploy release nếu không được cấp role release.
-5. Consumer chỉ có quyền đọc không thể deploy artifact.
-6. Cùng một release GAV không thể redeploy khi policy là `Disable redeploy`.
+1. A consumer with only read access to the group can resolve releases, snapshots, and public dependencies.
+2. The snapshot publisher can deploy to `maven-lab-snapshots`.
+3. The release publisher can deploy to `maven-lab-releases`.
+4. The snapshot publisher cannot deploy releases unless granted the release role.
+5. A read-only consumer cannot deploy artifacts.
+6. The same release GAV cannot be redeployed when the policy is `Disable redeploy`.
 
-Nếu dùng một account cho toàn bộ bài lab, hãy ghi rõ đây chỉ là cấu hình thử nghiệm. Khi triển khai cho nhóm hoặc CI/CD, tách role theo repository và loại version để tránh pipeline snapshot có quyền thay đổi release đã phát hành.
+If you use a single account for the entire lab, explicitly note that this is only a test setup. When deploying for teams or CI/CD, separate roles by repository and version type to prevent snapshot pipelines from having permission to alter published releases.
 
-## 15. Ma trận lỗi thường gặp
+## 15. Common Error Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Maven không resolve được dependency | Mirror không khớp, group thiếu proxy member, proxy Offline hoặc sai Remote Storage | Kiểm tra `mirrorOf`, URL group, trạng thái proxy và log outbound |
-| Maven tải trực tiếp từ Central | Thiếu mirror hoặc profile/settings chưa được kích hoạt | Chạy Maven với đúng `-s`; kiểm tra mirror ID và `mirrorOf` |
-| Snapshot bị từ chối ở release repository | POM version kết thúc bằng `-SNAPSHOT` nhưng URL đích là release | Kiểm tra `distributionManagement` và version policy |
-| Release bị từ chối ở snapshot repository | Version không có hậu tố `-SNAPSHOT` nhưng đích là snapshot | Kiểm tra URL deploy và POM version |
-| `401` hoặc `403` khi deploy | Credential sai, thiếu privilege hoặc ID trong `servers` không khớp ID trong POM | So khớp `nexus-releases`/`nexus-snapshots`, user và quyền `add/edit` |
-| `400`/lỗi redeploy khi publish release lần nữa | `Disable redeploy` đang chặn ghi đè GAV | Tăng version release; không bật redeploy chỉ để vượt lỗi |
-| Snapshot không thấy bản mới nhất | Snapshot metadata chưa được cập nhật, Maven dùng cache hoặc snapshot resolution bị tắt | Kiểm tra `maven-metadata.xml`, bật snapshots trong profile và thử `-U` |
-| Proxy không tải được artifact | Upstream URL sai, Nexus không có outbound network hoặc TLS trust lỗi | Kiểm tra Remote Storage, DNS, proxy outbound và certificate |
-| Group trả về component từ member không mong muốn | Member order không phù hợp hoặc cùng GAV tồn tại ở nhiều member | Đặt hosted trước proxy và rà soát tọa độ trùng |
-| Deploy báo thành công nhưng consumer không tải được | Deploy nhầm hosted repository không nằm trong group hoặc group chưa Online | Kiểm tra member list và request qua group URL |
+| Maven cannot resolve dependencies | Mirror mismatch, group missing proxy member, proxy Offline, or wrong Remote Storage | Check `mirrorOf`, group URL, proxy status, and outbound logs |
+| Maven downloads directly from Central | Missing mirror or profile/settings not active | Run Maven with the right `-s`; check mirror ID and `mirrorOf` |
+| Snapshot rejected at release repository | POM version ends with `-SNAPSHOT` but target URL is release | Check `distributionManagement` and version policy |
+| Release rejected at snapshot repository | Version lacks `-SNAPSHOT` suffix but target is snapshot | Check deploy URL and POM version |
+| `401` or `403` on deploy | Invalid credentials, missing privilege, or `servers` ID does not match POM ID | Match `nexus-releases`/`nexus-snapshots`, user, and `add/edit` privileges |
+| `400`/redeploy error when republishing release | `Disable redeploy` is blocking GAV overwrite | Increment release version; do not enable redeploy just to bypass the error |
+| Snapshot does not pick up latest build | Snapshot metadata not updated, Maven using cache, or snapshot resolution disabled | Check `maven-metadata.xml`, enable snapshots in profile, and try `-U` |
+| Proxy cannot download artifacts | Wrong upstream URL, Nexus lacks outbound network, or TLS trust failure | Check Remote Storage, DNS, outbound proxy, and certificates |
+| Group returns component from unexpected member | Improper member order or same GAV exists in multiple members | Place hosted before proxy and audit duplicate coordinates |
+| Deploy succeeds but consumer cannot download | Deployed to wrong hosted repository not in group or group is not Online | Check group member list and request via group URL |
 
-Khi cần log chi tiết, có thể dùng `mvn -X` trên môi trường lab. Trước khi chia sẻ log, loại bỏ username, password, token, URL có thông tin nhạy cảm và các biến môi trường bí mật.
+When verbose logs are needed, you can use `mvn -X` in the lab environment. Before sharing logs, remove usernames, passwords, tokens, URLs containing sensitive information, and secret environment variables.
 
-## 16. Checklist hoàn thành lab
+## 16. Lab Completion Checklist
 
-- [ ] Tạo `maven-lab-releases` với Version Policy `Release` và Disable redeploy.
-- [ ] Tạo `maven-lab-snapshots` với Version Policy `Snapshot`.
-- [ ] Tạo `maven-lab-central` proxy tới Maven Central với Version Policy `Release`.
-- [ ] Tạo `maven-lab-public` group và thêm đủ ba member theo thứ tự hosted trước proxy.
-- [ ] Cấp quyền đọc group và quyền deploy phù hợp cho hosted repository.
-- [ ] Cấu hình mirror, active profile và credentials trong `settings.xml`.
-- [ ] Resolve dependency `commons-lang3` qua group và xác nhận proxy cache.
-- [ ] Deploy `1.0-SNAPSHOT` hai lần và quan sát timestamp/metadata snapshot.
-- [ ] Deploy release `1.0.0` và xác nhận artifact nằm trong release repository.
-- [ ] Resolve cả release, snapshot và dependency public qua group URL.
-- [ ] Xác nhận release redeploy bị chặn và không dùng quyền admin trong CI.
-- [ ] Lưu ảnh chụp cấu hình repository, kết quả Maven và các GAV đã kiểm chứng; không lưu credential.
+- [ ] Created `maven-lab-releases` with Version Policy `Release` and Disable redeploy.
+- [ ] Created `maven-lab-snapshots` with Version Policy `Snapshot`.
+- [ ] Created `maven-lab-central` proxy to Maven Central with Version Policy `Release`.
+- [ ] Created `maven-lab-public` group and added all three members ordered hosted before proxy.
+- [ ] Granted group read permissions and appropriate deploy permissions for hosted repositories.
+- [ ] Configured mirror, active profile, and credentials in `settings.xml`.
+- [ ] Resolved dependency `commons-lang3` through the group and confirmed proxy caching.
+- [ ] Deployed `1.0-SNAPSHOT` twice and observed snapshot timestamps/metadata.
+- [ ] Deployed release `1.0.0` and confirmed the artifact resides in the release repository.
+- [ ] Resolved release, snapshot, and public dependencies through the group URL.
+- [ ] Confirmed release redeploy is blocked and admin credentials are not used in CI.
+- [ ] Saved screenshots of repository configs, Maven output, and verified GAVs; did not save credentials.
 
-## 17. Bàn giao và dọn dữ liệu lab
+## 17. Handover and Lab Data Cleanup
 
-Lưu lại bốn repository name, URL, version policy, deployment policy, member order, tài khoản/role đã dùng và kết quả ba phép resolve. Nếu môi trường sẽ tiếp tục được dùng, giữ các repository và artifact làm bộ mẫu cho bài thực hành sau.
+Record the four repository names, URLs, version policies, deployment policies, member order, accounts/roles used, and the results of the three resolution tests. If the environment will continue to be used, keep the repositories and artifacts as a sample set for subsequent labs.
 
-Nếu cần dọn lab, chỉ xóa các component/repository có hậu tố `lab` sau khi xác nhận không có project hoặc pipeline nào đang phụ thuộc. Không xóa repository mặc định như `maven-central`, `maven-releases`, `maven-snapshots` hoặc `maven-public` để dọn bài thực hành.
+If cleanup is needed, delete only components/repositories with the `lab` suffix after confirming no projects or pipelines depend on them. Do not delete default repositories such as `maven-central`, `maven-releases`, `maven-snapshots`, or `maven-public` when cleaning up the lab.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype: Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — version policy, hosted/proxy/group Maven, mirror, `distributionManagement` và cấu hình Maven client.
-- [Sonatype: Repository Types](https://help.sonatype.com/en/repository-types.html) — khác biệt hosted, proxy, group và thứ tự member repository.
-- [Sonatype: Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — deployment policy, remote storage, version policy, layout policy và cấu hình group.
-- [Sonatype: Repository Management](https://help.sonatype.com/en/repository-management.html) — tạo và quản lý repository.
-- [Sonatype: Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html) — vai trò proxy repository trong quản lý cache dependency.
+- [Sonatype: Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — version policy, Maven hosted/proxy/group repositories, mirrors, `distributionManagement`, and Maven client configuration.
+- [Sonatype: Repository Types](https://help.sonatype.com/en/repository-types.html) — differences between hosted, proxy, and group repositories and member repository ordering.
+- [Sonatype: Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — deployment policy, remote storage, version policy, layout policy, and group configuration.
+- [Sonatype: Repository Management](https://help.sonatype.com/en/repository-management.html) — creating and managing repositories.
+- [Sonatype: Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html) — role of proxy repositories in dependency cache management.

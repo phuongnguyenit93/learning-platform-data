@@ -1,19 +1,19 @@
-# Tạo entity graph và subgraph theo trường hợp sử dụng
+# Creating Entity Graphs and Subgraphs by Use Case
 
-Trong ứng dụng Java sử dụng JPA, cùng một entity có thể được đọc cho nhiều mục đích khác nhau. Màn hình **danh sách đơn hàng** chỉ cần mã đơn, trạng thái và tên khách hàng; màn hình **chi tiết đơn hàng** cần thêm các dòng hàng và sản phẩm; còn một tác vụ **đối soát** có thể chỉ cần số liệu, không cần tải object graph.
+In Java applications using JPA, the same entity can be read for many different purposes. An **order list** screen only needs the order code, status, and customer name; an **order detail** screen also needs the order lines and products; and a **reconciliation** job may only need aggregate numbers without loading an object graph.
 
-Nếu luôn tải mọi association, truy vấn có thể nặng, tạo nhiều hàng SQL và tiêu tốn bộ nhớ. Nếu để tất cả association tải lười mà không lên kế hoạch, ứng dụng dễ gặp **N+1 queries** hoặc lỗi truy cập dữ liệu sau khi persistence context đóng.
+Always loading every association can make queries heavy, produce many SQL rows, and consume memory. Leaving every association lazy without planning can easily lead to **N+1 queries** or errors when accessing data after the persistence context closes.
 
-JPA cung cấp **Entity Graph** để mô tả **kế hoạch tải dữ liệu (*fetch plan*) theo từng trường hợp sử dụng** mà không cần thay đổi vĩnh viễn mapping entity:
+JPA provides **Entity Graphs** to describe **per-use-case fetch plans** without permanently modifying entity mappings:
 
-- **`EntityGraph<T>`**: mô tả những thuộc tính của entity gốc cần được fetch.
-- **`Subgraph<X>`**: mô tả tiếp những thuộc tính của entity liên quan, có thể lồng nhiều tầng.
-- **`@NamedEntityGraph`** và **`@NamedSubgraph`**: khai báo fetch plan có tên, tái sử dụng được.
-- **Dynamic entity graph**: tạo graph bằng Java tại runtime.
-- **`jakarta.persistence.fetchgraph`** và **`jakarta.persistence.loadgraph`**: hai hint áp dụng fetch plan với ngữ nghĩa khác nhau.
-- **`EntityManager.find(...)`**, JPQL, Criteria API và Spring Data JPA có thể dùng graph để tải entity theo nhu cầu.
+- **`EntityGraph<T>`**: describes which attributes of the root entity need to be fetched.
+- **`Subgraph<X>`**: further describes attributes of related entities, and can be nested across multiple levels.
+- **`@NamedEntityGraph`** and **`@NamedSubgraph`**: declare named, reusable fetch plans.
+- **Dynamic entity graph**: builds a graph in Java at runtime.
+- **`jakarta.persistence.fetchgraph`** and **`jakarta.persistence.loadgraph`**: two hints that apply a fetch plan with different semantics.
+- **`EntityManager.find(...)`**, JPQL, Criteria API, and Spring Data JPA can use graphs to load entities on demand.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -31,7 +31,7 @@ PurchaseOrder order = entityManager.find(
 );
 ```
 
-Ở ví dụ này, fetch plan yêu cầu tải:
+In this example, the fetch plan requests loading:
 
 ```text
 PurchaseOrder
@@ -40,53 +40,53 @@ PurchaseOrder
     └── product
 ```
 
-**Đây là yêu cầu về trạng thái dữ liệu cần được tải, không phải cam kết provider sẽ luôn thực thi bằng đúng một câu SQL JOIN.** Cách Hibernate, EclipseLink hoặc JPA provider khác thực hiện có thể khác nhau theo mapping, dialect và cấu hình.
+**This is a requirement on the data state to be loaded, not a guarantee that the provider will always execute it with a single SQL JOIN.** How Hibernate, EclipseLink, or another JPA provider executes it can vary depending on mapping, dialect, and configuration.
 
-> **Tư duy quan trọng nhất:** Entity Graph trả lời câu hỏi **“Use case này cần những association nào được tải?”**. Nó **không thay thế `WHERE`**, không phân quyền, không tự tạo DTO, không bảo đảm một SQL duy nhất, và không khiến việc fetch nhiều collection trở nên miễn phí.
+> **Most important mindset:** An Entity Graph answers the question **“Which associations does this use case need loaded?”**. It **does not replace `WHERE`**, does not handle authorization, does not automatically create DTOs, does not guarantee a single SQL statement, and does not make fetching multiple collections free.
 
-Bài học thuộc chương **Kế hoạch tải** của module **Data Persistence Relational Access ORM JPA**. Chúng ta sẽ xây dựng model minh họa, thiết kế graph theo list/detail/report, khai báo named graph và subgraph, dùng dynamic graph, so sánh `fetchgraph`/`loadgraph`, tránh N+1 và các bẫy phân trang, đồng thời thực hành trong JPQL, Criteria API và Spring Data JPA.
+This lesson belongs to the **Fetch Plans** chapter of the **Data Persistence Relational Access ORM JPA** module. We will build an illustrative model, design graphs for list/detail/report screens, declare named graphs and subgraphs, use dynamic graphs, compare `fetchgraph`/`loadgraph`, avoid N+1 and pagination pitfalls, and practice across JPQL, Criteria API, and Spring Data JPA.
 
 ---
 
-## 1. Tại sao kế hoạch tải phải theo use case?
+## 1. Why must fetch plans be per use case?
 
-Giả sử hệ thống có ba màn hình:
+Suppose a system has three screens:
 
-**Màn hình danh sách đơn hàng**
+**Order list screen**
 
-- ID, mã đơn, trạng thái, ngày tạo.
-- Tên khách hàng.
-- Không cần danh sách OrderLine.
+- ID, order code, status, creation date.
+- Customer name.
+- Does not need the OrderLine list.
 
-**Màn hình chi tiết đơn hàng**
+**Order detail screen**
 
-- Các thông tin như danh sách.
-- Toàn bộ OrderLine và Product tương ứng.
-- Có thể cần lịch sử giao hàng tùy tính năng.
+- The same information as the list screen.
+- All OrderLine items and their corresponding Product.
+- May need shipment history depending on the feature.
 
-**Báo cáo tổng doanh thu**
+**Total revenue report**
 
-- Tổng tiền theo ngày hoặc theo khách hàng.
-- Không cần tạo hàng nghìn entity PurchaseOrder và load các associations.
+- Total amount by day or by customer.
+- Does not need to instantiate thousands of PurchaseOrder entities and load their associations.
 
-Nếu mapping mọi quan hệ là EAGER để phục vụ màn hình chi tiết, truy vấn danh sách và báo cáo cũng có nguy cơ tải quá nhiều. Nếu chỉ dùng LAZY mà không có fetch plan cho màn hình chi tiết, các vòng lặp truy cập association có thể tạo N+1.
+If all relationships are mapped as EAGER to serve the detail screen, list queries and reports also risk loading too much. If only LAZY is used without a fetch plan for the detail screen, loops accessing associations can cause N+1.
 
-Một giải pháp linh hoạt:
+A flexible approach:
 
-| Use case | Loại kết quả | Fetch plan |
+| Use case | Result type | Fetch plan |
 |---|---|---|
-| Danh sách đơn | Entity + mapper hoặc DTO projection | Chỉ customer nếu thật sự cần object |
-| Chi tiết một đơn | Entity và graph lồng | Customer, lines, lines.product |
-| Danh sách 100 đơn có phân trang | Trang IDs/DTO rồi load có chọn lọc | Tránh fetch collection trực tiếp trong query phân trang |
-| Báo cáo doanh thu | DTO/scalar aggregate | Không cần entity graph |
-| Xử lý trạng thái một đơn | Managed entity và association cần thiết | Graph nhỏ theo domain operation |
-| Xuất dữ liệu nhiều đơn | Streaming/batch/DTO | Không fetch graph rộng không giới hạn |
+| Order list | Entity + mapper or DTO projection | Only customer if the object is truly needed |
+| Single order detail | Entity and nested graph | Customer, lines, lines.product |
+| Paginated list of 100 orders | Page of IDs/DTO then selective loading | Avoid fetching collections directly in the paginated query |
+| Revenue report | DTO/scalar aggregate | No entity graph needed |
+| Processing a single order's status | Managed entity and required associations | Small graph per domain operation |
+| Exporting many orders | Streaming/batch/DTO | Do not fetch an unbounded wide graph |
 
-Entity Graph hỗ trợ **thay đổi chiến lược tải theo từng query** mà không bắt buộc thay annotation mapping để phục vụ mọi use case.
+Entity Graphs support **changing the fetch strategy per query** without forcing mapping annotation changes to serve every use case.
 
-## 2. Mô hình entity sử dụng xuyên suốt
+## 2. Entity model used throughout
 
-Giả sử mô hình quan hệ:
+Suppose the relationship model is:
 
 ```text
 Customer (1) ───────── (N) PurchaseOrder (1) ──────── (N) OrderLine
@@ -100,7 +100,7 @@ Customer (1) ───────── (N) PurchaseOrder (1) ─────�
                                                                   └── name
 ```
 
-Hai collection `PurchaseOrder.lines` và `PurchaseOrder.shipments` được tách để thấy rủi ro **fetch nhiều to-many associations**.
+Two collections `PurchaseOrder.lines` and `PurchaseOrder.shipments` are separated to highlight the risk of **fetching multiple to-many associations**.
 
 Entity `Customer`:
 
@@ -215,7 +215,7 @@ public class Shipment {
 }
 ```
 
-Entity chính:
+Main entity:
 
 ```java
 import jakarta.persistence.*;
@@ -275,11 +275,11 @@ public enum OrderStatus {
 }
 ```
 
-Các class đã được lược constructor nghiệp vụ, setter và annotation khác không liên quan. Các đoạn Java dùng `jakarta.persistence` và `java.util` tương ứng, giả định `EntityManager em` được cấp trong transaction/persistence context thích hợp.
+The classes omit business constructors, setters, and other unrelated annotations. The Java snippets use `jakarta.persistence` and `java.util` accordingly, assuming `EntityManager em` is provided within an appropriate transaction/persistence context.
 
-## 3. Tầng database và object graph khác nhau
+## 3. Database layer and object graph are different
 
-SQL thường được thực thi trên bảng:
+SQL is typically executed on tables:
 
 ```sql
 SELECT o.*, c.*
@@ -288,7 +288,7 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.id = ?;
 ```
 
-JPA thì trả về object:
+JPA, on the other hand, returns objects:
 
 ```text
 PurchaseOrder#100
@@ -297,20 +297,20 @@ PurchaseOrder#100
     shipments → collection<Shipment>
 ```
 
-Một SQL JOIN chỉ chứng minh database kết hợp bảng cho câu truy vấn. Nó **không tự chứng minh** rằng thuộc tính Java `order.customer` hoặc `order.lines` đã được provider khởi tạo đầy đủ, trừ khi truy vấn/fetch plan có semantics cần thiết.
+A SQL JOIN only proves that the database combined tables for the query. It **does not by itself prove** that the Java attributes `order.customer` or `order.lines` have been fully initialized by the provider, unless the query/fetch plan has the required semantics.
 
-Ngược lại, Entity Graph mô tả các thuộc tính cần được fetch nhưng không bắt buộc provider phải dùng một JOIN duy nhất: provider có thể dùng secondary SELECT hoặc batching tùy triển khai.
+Conversely, an Entity Graph describes the attributes to be fetched without forcing the provider to use a single JOIN: the provider may use secondary SELECTs or batching depending on its implementation.
 
-Đây là hai lớp cần phân biệt:
+These are two distinct layers to differentiate:
 
-- **Hình dạng query SQL**: các bảng/điều kiện và số hàng được đọc.
-- **Hình dạng object graph**: các entity và association đã được load cho use case.
+- **SQL query shape**: the tables/conditions and the number of rows read.
+- **Object graph shape**: the entities and associations loaded for the use case.
 
-## 4. Nhắc lại LAZY và EAGER
+## 4. Recap of LAZY and EAGER
 
-Mapping JPA có các mặc định quan trọng:
+JPA mappings have important defaults:
 
-| Association | Fetch mặc định theo JPA |
+| Association | JPA default fetch |
 |---|---|
 | `@ManyToOne` | `EAGER` |
 | `@OneToOne` | `EAGER` |
@@ -318,32 +318,32 @@ Mapping JPA có các mặc định quan trọng:
 | `@ManyToMany` | `LAZY` |
 | `@ElementCollection` | `LAZY` |
 
-`EAGER` chỉ định dữ liệu cần được tải eagerly; nó **không hứa provider phải dùng JOIN**. `LAZY` là chiến lược trì hoãn, và một số trường hợp cần bytecode enhancement/proxy hoặc hỗ trợ riêng từ provider để đạt đúng hiệu quả mong muốn.
+`EAGER` specifies that the data must be loaded eagerly; it **does not promise the provider will use a JOIN**. `LAZY` is a deferral strategy, and some cases require bytecode enhancement/proxies or provider-specific support to achieve the intended effect.
 
-Trong model của bài, quan hệ to-one được khai rõ:
+In this lesson's model, the to-one relationship is explicitly declared:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-để có thể thiết kế fetch plan theo từng query.
+so that fetch plans can be designed per query.
 
-### Vì sao không đổi mọi quan hệ thành EAGER?
+### Why not switch every relationship to EAGER?
 
-Nếu mặc định EAGER ở tầng mapping:
+If EAGER is the default at the mapping layer:
 
-- Truy vấn danh sách có thể load quá nhiều.
-- Entity graphs lớn xuất hiện cả khi chỉ cần một field.
-- Khi không có fetch join phù hợp, provider có thể thực hiện secondary SELECT.
-- Truy vấn báo cáo và entity hydration có thể chậm.
-- Hình dạng dữ liệu trả về bị ràng buộc mạnh vào mapping.
+- List queries may load too much.
+- Large entity graphs appear even when only a single field is needed.
+- Without a suitable fetch join, the provider may execute secondary SELECTs.
+- Report queries and entity hydration can become slow.
+- The shape of returned data is tightly coupled to the mapping.
 
-Cách thường dùng là **mapping tiết kiệm + fetch plan phù hợp từng use case**. Nhưng không áp dụng LAZY máy móc mà bỏ qua nhu cầu đọc thông tin ngay trong transaction.
+The common approach is **minimal mapping + per-use-case fetch plans**. However, do not apply LAZY mechanically while ignoring the need to read data immediately within the transaction.
 
-## 5. N+1 queries phát sinh thế nào?
+## 5. How do N+1 queries arise?
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -360,7 +360,7 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Nếu `customer` chưa được load, provider có thể tạo:
+If `customer` has not been loaded yet, the provider may issue:
 
 ```sql
 SELECT * FROM purchase_orders WHERE status = 'PAID';
@@ -371,15 +371,15 @@ SELECT * FROM customers WHERE id = 12;
 -- ...
 ```
 
-Truy vấn đầu lấy các orders; những truy vấn sau tải Customer khi code truy cập association. Đây là dạng **N+1**.
+The first query retrieves the orders; the subsequent queries load Customer as the code accesses the association. This is the **N+1** pattern.
 
-Không nhất thiết có chính xác N truy vấn bổ sung vì first-level/second-level cache và việc nhiều orders cùng tham chiếu một Customer có thể giảm số SELECT, nhưng nguy cơ tăng số round trips theo số association được truy cập vẫn tồn tại.
+There are not necessarily exact N extra queries because first-level/second-level caches and multiple orders referencing the same Customer can reduce the number of SELECTs, yet the risk of round trips scaling with the number of accessed associations remains.
 
-Một Entity Graph chỉ fetch `customer` có thể giúp người đọc nhận được dữ liệu cần dùng mà không kích hoạt các lazy loads riêng lẻ ngoài dự kiến.
+An Entity Graph fetching just `customer` can help the reader obtain the needed data without triggering unexpected individual lazy loads.
 
-## 6. Entity Graph: khai những thuộc tính cần tải
+## 6. Entity Graph: declaring which attributes to load
 
-Cách đơn giản nhất:
+The simplest form:
 
 ```java
 import jakarta.persistence.EntityGraph;
@@ -397,19 +397,19 @@ PurchaseOrder
 └── customer
 ```
 
-Nó mô tả việc tải Customer cho mỗi PurchaseOrder được trả về khi graph được áp dụng.
+It describes loading Customer for each PurchaseOrder returned when the graph is applied.
 
-Chú ý:
+Notes:
 
-- `addAttributeNodes("customer")` sử dụng **tên thuộc tính Java**, không dùng `customer_id` của database.
-- Attribute phải được ánh xạ trong entity type của graph.
-- Graph chưa tự chạy SQL. Nó là metadata runtime dùng khi `find()` hoặc query được thực thi.
-- Không cần thay `fetch = FetchType.LAZY` trên mapping.
-- Graph không thêm điều kiện `customer.region = ...`; filter phải nằm trong JPQL/Criteria riêng.
+- `addAttributeNodes("customer")` uses the **Java attribute name**, not the database `customer_id` column.
+- The attribute must be mapped on the entity type of the graph.
+- Creating the graph does not run SQL by itself. It is runtime metadata used when `find()` or a query executes.
+- There is no need to change `fetch = FetchType.LAZY` on the mapping.
+- The graph does not add conditions like `customer.region = ...`; filters belong in JPQL/Criteria separately.
 
-## 7. Tạo graph động bằng `createEntityGraph()`
+## 7. Creating dynamic graphs with `createEntityGraph()`
 
-Một ví dụ hoàn chỉnh:
+A complete example:
 
 ```java
 import jakarta.persistence.EntityGraph;
@@ -442,23 +442,23 @@ public List<PurchaseOrder> findPaidWithCustomer(
 }
 ```
 
-Khi code gọi `getCustomer().getDisplayName()` cho các orders sau query, Customer là một association đã được yêu cầu fetch theo graph.
+When the code calls `getCustomer().getDisplayName()` on the orders after the query, Customer is an association already requested for fetching by the graph.
 
-Đây là **fetch plan động (*dynamic graph*)** vì Java tạo graph tại thời điểm gọi method; không phải một graph có tên cố định trong annotation.
+This is a **dynamic fetch plan (*dynamic graph*)** because Java builds the graph when the method is called; it is not a fixed named graph in annotations.
 
-### Khi nào dynamic graph phù hợp?
+### When is a dynamic graph appropriate?
 
-- Có nhiều biến thể điều kiện hiển thị.
-- Fetch plan phụ thuộc một tập tính năng được phép, ví dụ danh sách có/không có tên customer.
-- Muốn tách việc tạo graph vào factory/helper.
-- Muốn thử nghiệm một graph mới mà không khai thêm annotation tên riêng.
-- Cần lắp subgraph theo cấu hình do server kiểm soát.
+- There are many display condition variants.
+- The fetch plan depends on an allowed feature set, such as a list with or without customer names.
+- You want to isolate graph creation into a factory/helper.
+- You want to experiment with a new graph without adding another named annotation.
+- Subgraphs need to be assembled according to server-controlled configuration.
 
-Nhưng không nên nhận trực tiếp chuỗi attribute paths tùy ý từ HTTP request rồi đưa vào `addAttributeNodes`; phần sau giải thích vì sao.
+However, do not accept arbitrary attribute path strings directly from HTTP requests and pass them to `addAttributeNodes`; a later section explains why.
 
-## 8. Một graph chỉ fetch to-one
+## 8. A graph fetching only a to-one association
 
-Use case **danh sách đơn hàng** cần Customer nhưng không cần OrderLine:
+The **order list** use case needs Customer but not OrderLine:
 
 ```java
 EntityGraph<PurchaseOrder> listGraph =
@@ -467,7 +467,7 @@ EntityGraph<PurchaseOrder> listGraph =
 listGraph.addAttributeNodes("customer");
 ```
 
-Áp dụng:
+Application:
 
 ```java
 List<PurchaseOrder> list = em.createQuery(
@@ -485,13 +485,13 @@ List<PurchaseOrder> list = em.createQuery(
 .getResultList();
 ```
 
-Vì Customer là **to-one** của PurchaseOrder, fetch này thường không nhân số hàng root theo kích thước collection.
+Because Customer is a **to-one** association of PurchaseOrder, fetching it usually does not multiply root rows by collection size.
 
-Tuy vậy, không có bảo đảm SQL luôn chỉ có một JOIN; provider có thể chọn cơ chế tải khác. Ngoài ra, fetch Customer không tự fetch `lines` hoặc `shipments`.
+Even so, there is no guarantee SQL will always have only one JOIN; the provider may choose another loading mechanism. Also, fetching Customer does not automatically fetch `lines` or `shipments`.
 
-## 9. Subgraph là gì?
+## 9. What is a Subgraph?
 
-Một Entity Graph cho root PurchaseOrder có thể muốn đi sâu qua association:
+An Entity Graph for root PurchaseOrder may want to traverse deeper through an association:
 
 ```text
 PurchaseOrder
@@ -499,15 +499,15 @@ PurchaseOrder
     └── product
 ```
 
-Ở đây `lines` là một collection chứa `OrderLine`. Nếu chỉ thêm:
+Here `lines` is a collection containing `OrderLine`. If you only add:
 
 ```java
 graph.addAttributeNodes("lines");
 ```
 
-JPA được yêu cầu fetch các phần tử OrderLine, nhưng **không nhất thiết** fetch `OrderLine.product` nếu Product là LAZY và không được khai trong graph.
+JPA is asked to fetch the OrderLine elements, but **not necessarily** `OrderLine.product` if Product is LAZY and not declared in the graph.
 
-Để tải Product của từng OrderLine, ta tạo **Subgraph<OrderLine>**:
+To load the Product of each OrderLine, create a **Subgraph<OrderLine>**:
 
 ```java
 Subgraph<OrderLine> lineGraph =
@@ -516,11 +516,11 @@ Subgraph<OrderLine> lineGraph =
 lineGraph.addAttributeNodes("product");
 ```
 
-Subgraph là **mô tả fetch plan của entity ở một association cấp dưới**, không phải một query SELECT độc lập.
+A Subgraph is a **fetch plan description for the entity at a lower-level association**, not an independent SELECT query.
 
-## 10. Tạo EntityGraph với Subgraph hai tầng
+## 10. Creating an EntityGraph with a two-level Subgraph
 
-Use case **chi tiết một đơn hàng** cần Customer, Lines, và Product mỗi line.
+The **single order detail** use case needs Customer, Lines, and the Product of each line.
 
 ```java
 import jakarta.persistence.EntityGraph;
@@ -537,19 +537,19 @@ Subgraph<OrderLine> lineGraph =
 lineGraph.addAttributeNodes("product");
 ```
 
-Cây:
+Tree:
 
 ```mermaid
 flowchart TD
-    A[PurchaseOrder: entity gốc] --> B[Customer: attribute node]
-    A --> C[OrderLine collection: subgraph]
-    C --> D[Product: attribute node]
-    A -. không nằm trong graph .-> E[Shipment collection]
+    A["PurchaseOrder: root entity"] --> B["Customer: attribute node"]
+    A --> C["OrderLine collection: subgraph"]
+    C --> D["Product: attribute node"]
+    A -. "not in graph" .-> E["Shipment collection"]
 ```
 
-Khi dùng fetchgraph hint, `shipments` không được chỉ định eager theo graph, còn `customer`, `lines` và `lines.product` được yêu cầu fetch.
+When using the `fetchgraph` hint, `shipments` is not specified as eager by the graph, while `customer`, `lines`, and `lines.product` are requested to be fetched.
 
-### Áp dụng cho một Order bằng find
+### Applying to an Order with find
 
 ```java
 PurchaseOrder order = em.find(
@@ -559,7 +559,7 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Ví dụ sử dụng trong service:
+Usage example in a service:
 
 ```java
 String customerName =
@@ -571,11 +571,11 @@ for (OrderLine line : order.getLines()) {
 }
 ```
 
-Đây là cách fetch toàn bộ graph **mà use case thật sự dùng**. Nếu UI không cần Product, bỏ `lineGraph.addAttributeNodes("product")` để giảm dữ liệu cần tải.
+This fetches the entire graph **that the use case actually uses**. If the UI does not need Product, remove `lineGraph.addAttributeNodes("product")` to reduce the data loaded.
 
-## 11. Subgraph nhiều tầng và ranh giới tải dữ liệu
+## 11. Multi-level subgraphs and data loading boundaries
 
-Giả sử `Product` có association `category`, và màn hình chi tiết cần cả tên category. Mở rộng model:
+Suppose `Product` has a `category` association, and the detail screen also needs the category name. Extending the model:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -583,7 +583,7 @@ Giả sử `Product` có association `category`, và màn hình chi tiết cần
 private Category category;
 ```
 
-Khi đó:
+Then:
 
 ```java
 Subgraph<OrderLine> lines =
@@ -595,7 +595,7 @@ Subgraph<Product> products =
 products.addAttributeNodes("category");
 ```
 
-Cây:
+Tree:
 
 ```text
 PurchaseOrder
@@ -604,37 +604,37 @@ PurchaseOrder
         └── category
 ```
 
-`Category` trong ví dụ là entity giả định phải được khai báo thực tế trước khi code biên dịch.
+`Category` in the example is a hypothetical entity that must actually be declared before the code compiles.
 
-Điểm cần phân biệt:
+Key distinction:
 
-- `lines.addAttributeNodes("product")`: yêu cầu fetch Product nhưng không liệt kê các association sâu hơn.
-- `lines.addSubgraph("product")`: yêu cầu fetch Product và cho phép mô tả sâu những thuộc tính của Product.
-- Một subgraph có thể lồng tiếp subgraph khác theo model.
-- Mỗi tầng tăng độ sâu dữ liệu tải, có thể ảnh hưởng SQL và bộ nhớ.
+- `lines.addAttributeNodes("product")`: requests fetching Product without listing deeper associations.
+- `lines.addSubgraph("product")`: requests fetching Product and allows describing deeper attributes of Product.
+- One subgraph can nest another subgraph according to the model.
+- Each level increases the depth of loaded data, which can impact SQL and memory.
 
-Không tạo một graph “fetch hết mọi thứ” vì graph rất sâu có thể mở rộng qua nhiều association gây truy vấn khó kiểm soát.
+Do not create a "fetch everything" graph because a very deep graph can expand across many associations and produce hard-to-control queries.
 
-## 12. `addAttributeNodes` và `addSubgraph` khác nhau như thế nào?
+## 12. How do `addAttributeNodes` and `addSubgraph` differ?
 
-| API | Mục đích | Ví dụ |
+| API | Purpose | Example |
 |---|---|---|
-| `graph.addAttributeNodes("customer")` | Fetch attribute của root | Customer của Order |
-| `graph.addSubgraph("lines")` | Fetch association và định nghĩa tiếp graph cho phần tử | Lines → ... |
-| `subgraph.addAttributeNodes("product")` | Fetch attribute của phần tử thuộc subgraph | Product của Line |
-| `subgraph.addSubgraph("product")` | Định nghĩa sâu hơn trên Product | Product → Category |
-| `graph.addAttributeNodes("status")` | Chỉ định basic attribute | Thường không cần nếu basic vốn eager |
-| `graph.addAttributeNodes("shipments")` | Fetch collection | Cẩn trọng khi query nhiều root |
+| `graph.addAttributeNodes("customer")` | Fetch an attribute of the root | Customer of Order |
+| `graph.addSubgraph("lines")` | Fetch an association and further define a graph for its elements | Lines → ... |
+| `subgraph.addAttributeNodes("product")` | Fetch an attribute of an element in the subgraph | Product of Line |
+| `subgraph.addSubgraph("product")` | Define deeper attributes on Product | Product → Category |
+| `graph.addAttributeNodes("status")` | Specify a basic attribute | Usually unnecessary if basic fields are already eager |
+| `graph.addAttributeNodes("shipments")` | Fetch a collection | Be careful when querying multiple roots |
 
-Khi thêm subgraph cho association, association đó được đưa vào kế hoạch fetch. Bạn không cần tạo một subgraph chỉ để fetch một thuộc tính to-one nếu không muốn định nghĩa sâu hơn.
+When you add a subgraph for an association, that association is included in the fetch plan. You do not need to create a subgraph just to fetch a to-one attribute unless you want to define deeper attributes on it.
 
-### Tại sao cần Subgraph?
+### Why are Subgraphs needed?
 
-Nếu EntityGraph chỉ có danh sách attribute names phẳng, không thể diễn tả chính xác “tải Customer nhưng không tải Customer.orders” hoặc “tải OrderLine và Product nhưng không tải Product.reviews”. Subgraph cho phép xác định **hình dạng fetch theo từng nhánh**, tránh bật EAGER toàn cục.
+If EntityGraph only had a flat list of attribute names, you could not accurately express "load Customer but do not load Customer.orders" or "load OrderLine and Product but do not load Product.reviews". Subgraphs let you specify the **fetch shape per branch**, avoiding turning on EAGER globally.
 
-## 13. Không nhất thiết mọi attribute cần xuất hiện trong graph
+## 13. Not every attribute needs to appear in the graph
 
-Các trường scalar cơ bản như:
+Basic scalar fields such as:
 
 ```java
 private Long id;
@@ -643,19 +643,19 @@ private BigDecimal totalAmount;
 private LocalDateTime createdAt;
 ```
 
-thường được fetch theo mapping cơ bản và provider behavior, không cần liệt kê từng field mỗi lần tạo graph.
+are usually fetched according to basic mapping and provider behavior, without needing to list every field each time a graph is built.
 
-Entity Graph tập trung nhiều nhất vào **association paths**, đặc biệt:
+Entity Graphs focus primarily on **association paths**, especially:
 
-- to-one association được cấu hình LAZY;
-- collection LAZY mà một use case cụ thể cần tải;
-- nested association của các phần tử trong collection.
+- to-one associations configured as LAZY;
+- LAZY collections that a specific use case needs to load;
+- nested associations of elements inside collections.
 
-Tuy nhiên, Entity Graph cũng có semantics với basic attributes và embeddables. Nếu dự án dùng `@Basic(fetch = LAZY)` cho một field lớn như `@Lob`, cần hiểu đặc tả và khả năng bytecode enhancement của provider. **Entity Graph không phải công cụ SELECT đúng vài cột theo kiểu DTO projection**.
+However, Entity Graphs also have semantics for basic attributes and embeddables. If a project uses `@Basic(fetch = LAZY)` for a large field like `@Lob`, you need to understand the specification and the provider's bytecode enhancement capabilities. **An Entity Graph is not a tool to SELECT exact columns like a DTO projection**.
 
-## 14. Khai báo named graph bằng annotation
+## 14. Declaring named graphs with annotations
 
-Dynamic graph phù hợp cho sự linh hoạt. Khi một fetch plan được sử dụng lặp lại, có thể khai báo **`@NamedEntityGraph`** ngay trên entity:
+Dynamic graphs suit flexibility. When a fetch plan is reused repeatedly, you can declare **`@NamedEntityGraph`** directly on the entity:
 
 ```java
 import jakarta.persistence.*;
@@ -675,20 +675,20 @@ public class PurchaseOrder {
     @ManyToOne(fetch = FetchType.LAZY)
     private Customer customer;
 
-    // Các thuộc tính khác được lược.
+    // Other attributes omitted.
 }
 ```
 
-Tên `PurchaseOrder.list` là **tên metadata JPA**, không phải tên bảng hay câu truy vấn.
+The name `PurchaseOrder.list` is a **JPA metadata name**, not a table name or query name.
 
-Lấy graph:
+Retrieving the graph:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
     em.getEntityGraph("PurchaseOrder.list");
 ```
 
-Áp dụng cho query:
+Applying to a query:
 
 ```java
 TypedQuery<PurchaseOrder> query =
@@ -701,16 +701,16 @@ query.setParameter("status", OrderStatus.PAID);
 query.setHint("jakarta.persistence.fetchgraph", graph);
 ```
 
-Lưu ý: ví dụ class annotation đã rút gọn, trong project thật chỉ có **một định nghĩa PurchaseOrder** chứa đầy đủ các field cần thiết.
+Note: the class annotation example is abbreviated; in a real project there is only **one PurchaseOrder definition** containing all necessary fields.
 
-## 15. Khai báo nhiều named graphs trên cùng entity
+## 15. Declaring multiple named graphs on the same entity
 
-Cùng PurchaseOrder có thể có hai fetch plans:
+The same PurchaseOrder can have two fetch plans:
 
 - `PurchaseOrder.list`: Customer.
-- `PurchaseOrder.detail`: Customer, Lines và Product.
+- `PurchaseOrder.detail`: Customer, Lines, and Product.
 
-Dùng `@NamedEntityGraphs`:
+Using `@NamedEntityGraphs`:
 
 ```java
 @Entity
@@ -747,37 +747,37 @@ public class PurchaseOrder {
     @Id
     private Long id;
 
-    // Các thuộc tính và mapping như model phía trên.
+    // Attributes and mappings as in the model above.
 }
 ```
 
-Trong graph detail:
+In the detail graph:
 
-- `@NamedAttributeNode("customer")` fetch Customer.
-- `@NamedAttributeNode(value="lines", subgraph="lineWithProduct")` chọn collection Lines và liên kết tới named subgraph.
-- `@NamedSubgraph(name="lineWithProduct", ...)` mô tả các attribute cần fetch của `OrderLine`.
-- `@NamedAttributeNode("product")` trong subgraph yêu cầu fetch Product.
+- `@NamedAttributeNode("customer")` fetches Customer.
+- `@NamedAttributeNode(value="lines", subgraph="lineWithProduct")` selects the Lines collection and links it to the named subgraph.
+- `@NamedSubgraph(name="lineWithProduct", ...)` describes the attributes to fetch on `OrderLine`.
+- `@NamedAttributeNode("product")` inside the subgraph requests fetching Product.
 
-**`lineWithProduct` chỉ là tên tham chiếu subgraph bên trong khai báo graph**, không phải một `@NamedEntityGraph` độc lập để tự gọi trực tiếp bằng `em.getEntityGraph("lineWithProduct")`.
+**`lineWithProduct` is only a subgraph reference name inside the graph declaration**, not an independent `@NamedEntityGraph` that can be retrieved directly via `em.getEntityGraph("lineWithProduct")`.
 
-## 16. So sánh named graph và dynamic graph
+## 16. Comparing named graphs and dynamic graphs
 
-| Tiêu chí | `@NamedEntityGraph` | Dynamic `createEntityGraph` |
+| Criterion | `@NamedEntityGraph` | Dynamic `createEntityGraph` |
 |---|---|---|
-| Khai báo ở đâu? | Annotation/metadata managed entity | Java runtime |
-| Được đặt tên tái sử dụng? | Có | Có thể tự giữ object hoặc factory method |
-| Phù hợp | Use case ổn định: list, detail, export | Use case có các lựa chọn được phép |
+| Where is it declared? | Annotation/metadata on managed entity | Java runtime |
+| Reusable by name? | Yes | Can hold object or use a factory method |
+| Suitable for | Stable use cases: list, detail, export | Use cases with allowed variants |
 | Subgraph | `@NamedSubgraph` | `addSubgraph(...)` |
-| Dễ phát hiện bằng IDE | Tên graph là string, metadata ở entity | Logic ngay cạnh code sử dụng |
-| Thay đổi theo request | Không tiện nếu quá nhiều biến thể | Linh hoạt hơn |
-| Rủi ro | Nhiều annotation dài, khó đọc | Build graph quá rộng hoặc động không kiểm soát |
-| Mối quan hệ với query | Được gắn qua query hint/find | Tương tự |
+| IDE discoverability | Graph name is a string, metadata on entity | Logic sits next to calling code |
+| Varies per request | Inconvenient if there are too many variants | More flexible |
+| Risks | Long, hard-to-read annotations | Uncontrolled overly wide or dynamic graphs |
+| Relationship with query | Attached via query hint/find | Same |
 
-Named graph thường phù hợp khi toàn ứng dụng có một số **hình dạng dữ liệu đọc rõ ràng**. Dynamic graph phù hợp khi ứng dụng chọn một biến thể fetch plan dựa trên chức năng, nhưng nên quản lý qua service/factory để tránh lặp logic.
+Named graphs are usually suitable when the application has a handful of **clearly defined read shapes**. Dynamic graphs are suitable when the application selects a fetch plan variant based on functionality, though they should be managed via a service/factory to avoid duplicated logic.
 
-## 17. Áp dụng named graph trong EntityManager.find()
+## 17. Applying a named graph in EntityManager.find()
 
-Ví dụ màn hình detail:
+Detail screen example:
 
 ```java
 import java.util.Map;
@@ -792,9 +792,9 @@ PurchaseOrder order = em.find(
 );
 ```
 
-`find(Class, id, properties)` nhận một map các hints/properties của JPA. Với graph hint, provider biết fetch plan khi tìm entity.
+`find(Class, id, properties)` accepts a map of JPA hints/properties. With the graph hint, the provider knows the fetch plan when looking up the entity.
 
-Nếu `orderId` không tồn tại, `find()` trả `null`. Khi viết API, phải xử lý not found:
+If `orderId` does not exist, `find()` returns `null`. When writing an API, you must handle not found:
 
 ```java
 if (order == null) {
@@ -804,9 +804,9 @@ if (order == null) {
 }
 ```
 
-Ví dụ này chưa bao gồm điều kiện tenant/authorization: `find()` theo ID **không tự lọc theo tenant** chỉ vì fetch graph được sử dụng. Với hệ thống multi-tenant, cần một query có predicate tenant hoặc cơ chế isolation tin cậy.
+This example does not include tenant/authorization checks: `find()` by ID **does not automatically filter by tenant** just because a fetch graph is used. In multi-tenant systems, a query with a tenant predicate or reliable isolation mechanism is required.
 
-## 18. Áp dụng graph vào JPQL query
+## 18. Applying a graph to a JPQL query
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -829,19 +829,19 @@ query.setMaxResults(50);
 List<PurchaseOrder> page = query.getResultList();
 ```
 
-Trong ví dụ:
+In this example:
 
-- `WHERE` lọc các order PAID.
-- `ORDER BY` sắp thứ tự kết quả.
-- `setMaxResults(50)` giới hạn kết quả query.
-- `fetchgraph` chỉ định Customer cần được fetch cùng order.
-- Vì graph chỉ có to-one Customer, nó tránh rủi ro điển hình của fetch collection trong pagination.
+- `WHERE` filters PAID orders.
+- `ORDER BY` orders the results.
+- `setMaxResults(50)` limits query results.
+- `fetchgraph` specifies that Customer should be fetched with the order.
+- Because the graph only has the to-one Customer, it avoids the typical risk of collection fetching in pagination.
 
-**Entity Graph không tự bổ sung WHERE, ORDER BY hoặc LIMIT.** Nếu query gốc chọn sai tập order, graph không sửa được logic đó.
+**An Entity Graph does not add WHERE, ORDER BY, or LIMIT on its own.** If the base query selects the wrong set of orders, the graph cannot fix that logic.
 
-## 19. Áp dụng graph vào Criteria API
+## 19. Applying a graph to the Criteria API
 
-Một CriteriaQuery SELECT:
+A SELECT CriteriaQuery:
 
 ```java
 import jakarta.persistence.*;
@@ -878,16 +878,16 @@ query.setMaxResults(50);
 List<PurchaseOrder> orders = query.getResultList();
 ```
 
-Graph và CriteriaQuery có vai trò khác nhau:
+Graph and CriteriaQuery have different roles:
 
-- **Criteria** xác định các rows/entity nào cần lấy và thứ tự.
-- **EntityGraph** xác định các association cần fetch cho những entities được lấy.
+- **Criteria** determines which rows/entities to retrieve and in what order.
+- **EntityGraph** determines which associations to fetch for those retrieved entities.
 
-Dùng cả hai không có nghĩa mọi điều kiện Criteria đều được đưa vào fetch graph hoặc ngược lại.
+Using both does not mean every Criteria condition goes into the fetch graph or vice versa.
 
-## 20. `fetchgraph` có ý nghĩa gì?
+## 20. What does `fetchgraph` mean?
 
-Hint chuẩn Jakarta Persistence:
+Standard Jakarta Persistence hint:
 
 ```java
 query.setHint(
@@ -896,14 +896,14 @@ query.setHint(
 );
 ```
 
-Ngữ nghĩa **fetch graph** ở mức JPA:
+JPA-level **fetch graph** semantics:
 
-- Những attribute được liệt kê trong graph được xử lý theo fetch graph, yêu cầu eagerly fetched.
-- Những attribute không nằm trong graph được xem như lazy theo ngữ nghĩa fetchgraph, trừ các yêu cầu đặc biệt của đặc tả và khả năng provider có thể fetch thêm dữ liệu.
-- Khi một association có subgraph, fetch plan của entity liên quan được mô tả bởi subgraph đó.
-- Các entity IDs/version thuộc những dữ liệu cần thiết để quản lý entity vẫn có quy tắc tải riêng.
+- Attributes listed in the graph are treated according to fetch graph semantics and requested to be eagerly fetched.
+- Attributes not in the graph are treated as lazy under fetchgraph semantics, subject to special specification requirements and the provider's ability to fetch additional data.
+- When an association has a subgraph, the fetch plan of the related entity is described by that subgraph.
+- Entity IDs/versions needed to manage entities still follow their own loading rules.
 
-Ví dụ:
+Example:
 
 ```text
 Entity mapping:
@@ -915,25 +915,25 @@ Fetch graph:
   customer
   lines → product
 
-Yêu cầu:
+Requirement:
   customer: fetch
   lines: fetch
-  product của mỗi line: fetch
-  shipments: không được yêu cầu eager bởi graph
+  product of each line: fetch
+  shipments: not requested eager by the graph
 ```
 
-### Không hiểu `fetchgraph` là “SELECT đúng các cột graph”
+### Do not interpret `fetchgraph` as "SELECT only the graph columns"
 
-Đặc tả cho phép provider fetch thêm trạng thái so với tối thiểu được yêu cầu. Ngoài ra, basic fields, identifier, version, proxy/enhancement và cache có semantics riêng.
+The specification allows the provider to fetch more state than the minimum requested. Furthermore, basic fields, identifiers, versions, proxies/enhancement, and caches have their own semantics.
 
-Do đó:
+Therefore:
 
-- Không dựa vào fetchgraph để che trường bí mật khỏi SQL.
-- Không dùng fetchgraph làm hợp đồng JSON response.
-- Không giả định một attribute không liệt kê **chắc chắn** không có mặt trong memory.
-- Không dùng `fetchgraph` thay cho DTO projection nếu chỉ cần 3 cột.
+- Do not rely on `fetchgraph` to hide secret fields from SQL.
+- Do not use `fetchgraph` as a JSON response contract.
+- Do not assume an unlisted attribute is **guaranteed** absent from memory.
+- Do not use `fetchgraph` instead of a DTO projection if you only need 3 columns.
 
-## 21. `loadgraph` có ý nghĩa gì?
+## 21. What does `loadgraph` mean?
 
 Hint:
 
@@ -944,58 +944,58 @@ query.setHint(
 );
 ```
 
-Ngữ nghĩa **load graph**:
+**Load graph** semantics:
 
-- Những attributes được khai trong graph được yêu cầu eagerly fetched.
-- Những attributes **không nằm trong graph** giữ fetch behavior theo mapping/default fetch plan của entity.
+- Attributes declared in the graph are requested to be eagerly fetched.
+- Attributes **not in the graph** keep the fetch behavior from the entity's mapping/default fetch plan.
 
-Điều này khác fetchgraph trong trường hợp entity có những association `EAGER` không được liệt kê.
+This differs from `fetchgraph` when an entity has `EAGER` associations that are not listed.
 
-Ví dụ model mở rộng:
+Extended model example:
 
 ```java
 @ManyToOne(fetch = FetchType.EAGER)
 private SalesChannel salesChannel;
 ```
 
-Giả sử graph chỉ khai Customer.
+Suppose the graph only declares Customer.
 
-| Attribute | Mapping | Fetchgraph liệt kê Customer | Loadgraph liệt kê Customer |
+| Attribute | Mapping | Fetchgraph listing Customer | Loadgraph listing Customer |
 |---|---|---|---|
-| `customer` | LAZY | Được yêu cầu eager | Được yêu cầu eager |
-| `lines` | LAZY | Không yêu cầu eager | Theo mapping LAZY |
-| `salesChannel` | EAGER | Không nằm trong tập eager tối thiểu của graph | Vẫn theo mapping EAGER |
-| `orderCode` | Basic mặc định eager | Subject to fetch-graph/basic semantics | Theo mapping/basic semantics |
+| `customer` | LAZY | Requested eager | Requested eager |
+| `lines` | LAZY | Not requested eager | Follows LAZY mapping |
+| `salesChannel` | EAGER | Not in the graph's minimal eager set | Remains EAGER per mapping |
+| `orderCode` | Basic default eager | Subject to fetch-graph/basic semantics | Follows mapping/basic semantics |
 
-`SalesChannel` ở đây là association giả định dùng để phân biệt hai hints; class và mapping chưa được thêm vào model gốc.
+`SalesChannel` here is a hypothetical association used to distinguish the two hints; the class and mapping have not been added to the base model.
 
-### Lựa chọn nào tốt hơn?
+### Which option is better?
 
-- Dùng `fetchgraph` khi muốn mô tả một graph eager **có chủ đích**, ít phụ thuộc vào những EAGER mappings ngoài ý muốn.
-- Dùng `loadgraph` khi muốn **bổ sung** những associations cần tải mà vẫn giữ mapping defaults của entity.
-- Với các providers/versions, khả năng thực tế xử lý EAGER associations khi dùng fetchgraph có thể khác; quan sát SQL và initialization state trong integration tests.
+- Use `fetchgraph` when you want to describe an **intentional** eager graph that depends less on unintended EAGER mappings.
+- Use `loadgraph` when you want to **supplement** the associations to load while keeping the entity's mapping defaults.
+- Across providers/versions, actual handling of EAGER associations under `fetchgraph` can differ; observe SQL and initialization state in integration tests.
 
-Đặc tả yêu cầu cách fetch theo graph nhưng không bảo đảm provider chỉ dùng đúng những JOIN/SELECT mà người viết suy ra từ bảng.
+The specification dictates fetch behavior according to the graph, but does not guarantee the provider will use only the exact JOINs/SELECTs you infer from a table.
 
-## 22. Bảng so sánh fetchgraph và loadgraph
+## 22. Comparison table of fetchgraph and loadgraph
 
-| Câu hỏi | `fetchgraph` | `loadgraph` |
+| Question | `fetchgraph` | `loadgraph` |
 |---|---|---|
-| Attribute trong graph được tải eagerly? | Có | Có |
-| Attribute không trong graph nhưng mapping LAZY? | Không được graph yêu cầu eager | Theo LAZY |
-| Attribute không trong graph nhưng mapping EAGER? | Fetchgraph định nghĩa phạm vi eager tối thiểu; provider có thể fetch thêm | Theo EAGER mapping |
-| Dùng cho read model được xác định rõ? | Thường phù hợp | Có thể |
-| Dùng để bổ sung một vài associations vào mapping hiện tại? | Có, nhưng semantics khác | Rất tự nhiên |
-| Có bảo đảm ít câu SQL nhất? | Không | Không |
-| Có thay đổi annotation entity lâu dài? | Không | Không |
-| Có lọc children trong collection? | Không | Không |
-| Có thay thế transaction/DTO/authorization? | Không | Không |
+| Are attributes in the graph loaded eagerly? | Yes | Yes |
+| Attribute not in graph with LAZY mapping? | Not requested eager by graph | Follows LAZY |
+| Attribute not in graph with EAGER mapping? | Fetchgraph defines minimal eager scope; provider may fetch more | Follows EAGER mapping |
+| Good for a well-defined read model? | Often suitable | Possible |
+| Good for adding a few associations to current mapping? | Possible, but semantics differ | Very natural |
+| Guarantees fewest SQL statements? | No | No |
+| Permanently changes entity annotations? | No | No |
+| Filters children inside a collection? | No | No |
+| Replaces transactions/DTOs/authorization? | No | No |
 
-Hai hint này tác động tới **cách fetch object state**, không tác động trực tiếp tới tính đúng đắn của một predicate WHERE.
+These two hints affect **how object state is fetched**, not directly the correctness of a WHERE predicate.
 
-## 23. Ưu tiên graph nhỏ theo use case
+## 23. Prefer small, per-use-case graphs
 
-Một cách đặt tên:
+One naming convention:
 
 ```text
 PurchaseOrder.list
@@ -1004,7 +1004,7 @@ PurchaseOrder.detailWithShipments
 PurchaseOrder.customerSupport
 ```
 
-Ví dụ:
+Examples:
 
 **PurchaseOrder.list**
 
@@ -1032,13 +1032,13 @@ PurchaseOrder
 └── shipments
 ```
 
-Kế hoạch cuối cùng có hai collections (lines và shipments), do đó cần thận trọng về tích số hàng SQL và provider limitations.
+The last plan has two collections (`lines` and `shipments`), so you must be cautious about SQL row multiplication and provider limitations.
 
-Graph nên phản ánh **đúng dữ liệu của một use case cụ thể**. Không tạo một graph “allAssociations” rồi tái sử dụng cho mọi endpoint chỉ để tránh nghĩ đến lazy loading.
+A graph should reflect **the exact data of a specific use case**. Do not create an "allAssociations" graph and reuse it for every endpoint just to avoid thinking about lazy loading.
 
-## 24. Đóng gói graph trong một factory
+## 24. Encapsulating graphs in a factory
 
-Khi có dynamic graphs, có thể tạo helper:
+When using dynamic graphs, you can create a helper:
 
 ```java
 public final class OrderGraphs {
@@ -1072,7 +1072,7 @@ public final class OrderGraphs {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -1088,38 +1088,38 @@ query.setParameter("id", orderId);
 query.setHint("jakarta.persistence.fetchgraph", graph);
 ```
 
-Lợi ích:
+Benefits:
 
-- Mỗi graph có một tên/use case rõ ràng trong code.
-- Dễ sửa fetch plan một chỗ.
-- Không phải copy cùng attribute paths giữa service methods.
-- Có thể tạo graph mới cho từng lời gọi để tránh mutation state ngoài ý muốn.
-- Giúp code review dễ nhìn thấy khi một endpoint bắt đầu fetch thêm collection.
+- Each graph has a clear name/use case in code.
+- Easy to update the fetch plan in one place.
+- Avoids copying the same attribute paths across service methods.
+- Can create a fresh graph per call to avoid accidental state mutation.
+- Makes it easy in code reviews to spot when an endpoint starts fetching another collection.
 
-Nếu dùng named graph metadata, việc tạo factory như trên có thể không cần. Chọn một cách tổ chức nhất quán.
+If you use named graph metadata, a factory like this may be unnecessary. Pick one consistent organization style.
 
-## 25. Dynamic graph không nên nhận attribute paths tùy ý từ client
+## 25. Dynamic graphs must not accept arbitrary attribute paths from clients
 
-Nguy hiểm:
+Dangerous:
 
 ```java
-// Không nên nhận trực tiếp giá trị người dùng
-// như một danh sách association paths để fetch.
+// Do not accept user input directly
+// as a list of association paths to fetch.
 for (String attribute : request.getFetchFields()) {
     graph.addAttributeNodes(attribute);
 }
 ```
 
-Rủi ro:
+Risks:
 
-- Người dùng yêu cầu fetch các association không được phép hiển thị.
-- Graph quá sâu khiến SQL/DB load rất nhiều.
-- Có thể kích hoạt nhiều collections và Cartesian explosion.
-- Tên thuộc tính sai gây exception.
-- Fetch fields của persistence model bị lộ như một API công khai.
-- Dữ liệu được tải dù DTO/authorization không cần.
+- Users request fetching associations they are not authorized to see.
+- Overly deep graphs cause heavy SQL/DB load.
+- Can trigger multiple collections and Cartesian explosion.
+- Wrong attribute names throw exceptions.
+- Persistence model fetch fields leak as a public API.
+- Data is loaded even when the DTO/authorization does not permit it.
 
-Một hướng tốt hơn:
+A better approach:
 
 ```java
 public enum OrderView {
@@ -1136,11 +1136,11 @@ EntityGraph<PurchaseOrder> graph =
     };
 ```
 
-Client chỉ chọn **một trong các use cases được server cho phép**, còn code server quyết định graph. Việc client chọn DETAIL vẫn cần kiểm tra quyền xem order và dữ liệu liên quan.
+The client only selects **one of the server-approved use cases**, while server code decides the graph. Allowing a client to choose DETAIL still requires checking permissions to view the order and related data.
 
-## 26. Entity Graph không lọc hàng trong collection
+## 26. Entity Graphs do not filter rows inside a collection
 
-Giả sử PurchaseOrder có ba OrderLine:
+Suppose PurchaseOrder has three OrderLine items:
 
 ```text
 Order#100
@@ -1149,9 +1149,9 @@ Order#100
 └── Line#3 → Product SKU-A
 ```
 
-Màn hình yêu cầu:
+Screen requirement:
 
-> “Tìm các orders có ít nhất một SKU-A, nhưng khi xem chi tiết phải hiển thị **toàn bộ lines**.”
+> “Find orders that have at least one SKU-A, but when viewing details, display **all lines**.”
 
 Entity Graph:
 
@@ -1162,9 +1162,9 @@ Subgraph<OrderLine> lines =
 lines.addAttributeNodes("product");
 ```
 
-**Không có điều kiện `SKU = A` bên trong graph.** Graph chỉ khai những associations cần tải.
+**There is no `SKU = A` condition inside the graph.** The graph only declares which associations to load.
 
-Nếu cần **lọc các orders** có SKU-A, dùng JPQL/Criteria predicate thích hợp, chẳng hạn `EXISTS`:
+If you need to **filter orders** having SKU-A, use an appropriate JPQL/Criteria predicate, such as `EXISTS`:
 
 ```jpql
 SELECT o
@@ -1177,30 +1177,30 @@ WHERE EXISTS (
 )
 ```
 
-Sau đó áp graph detail lên query để tải lines của những orders thỏa điều kiện.
+Then apply the detail graph to the query to load the lines of those matching orders.
 
-Không nhầm:
+Do not confuse them:
 
-- **Filter** xác định **orders nào** nằm trong result.
-- **Entity graph** xác định **những associations nào** của các orders đó được tải.
+- **Filter** determines **which orders** appear in the result.
+- **Entity graph** determines **which associations** of those orders are loaded.
 
-## 27. Tránh tạo “filtered collection” bằng fetch join có điều kiện
+## 27. Avoid creating a "filtered collection" using conditional fetch joins
 
-Một ý tưởng dễ sai là kết hợp `JOIN FETCH o.lines` với `WHERE line.product.sku = :sku` rồi coi `o.lines` là collection đầy đủ.
+An error-prone idea is combining `JOIN FETCH o.lines` with `WHERE line.product.sku = :sku` and treating `o.lines` as the complete collection.
 
-Nếu một provider chấp nhận cách query này và khởi tạo collection chỉ với các lines đã lọc, ứng dụng có thể hiểu nhầm tập kết quả đó là toàn bộ relationship. Khi entity còn managed, những chỉnh sửa collection sau đó có thể trở nên nguy hiểm.
+If a provider accepts that query and initializes the collection with only the filtered lines, the application may mistake that subset for the entire relationship. When the entity remains managed, subsequent modifications to the collection can become dangerous.
 
-Một thiết kế rõ nghĩa hơn:
+A clearer design:
 
-- Dùng `EXISTS` để lọc root entities theo child condition.
-- Dùng Entity Graph để fetch **toàn bộ collection** khi use case chi tiết thực sự cần.
-- Nếu UI chỉ muốn **các lines phù hợp SKU**, query OrderLine trực tiếp thành DTO đã lọc, **không hứa** rằng `PurchaseOrder.lines` đã được khởi tạo đầy đủ.
+- Use `EXISTS` to filter root entities by child conditions.
+- Use an Entity Graph to fetch the **entire collection** when the detail use case truly needs it.
+- If the UI only wants **lines matching the SKU**, query OrderLine directly into a filtered DTO without **promising** that `PurchaseOrder.lines` is fully initialized.
 
-Entity Graph không cung cấp API chuẩn để thêm WHERE vào từng `Subgraph` nhằm lọc những phần tử collection.
+Entity Graph provides no standard API to attach a WHERE clause to individual `Subgraph` instances to filter collection elements.
 
-## 28. So sánh Entity Graph với JPQL JOIN FETCH
+## 28. Comparing Entity Graphs with JPQL JOIN FETCH
 
-Một fetch join tường minh:
+An explicit fetch join:
 
 ```jpql
 SELECT o
@@ -1209,7 +1209,7 @@ JOIN FETCH o.customer
 WHERE o.status = :status
 ```
 
-Một query dùng graph:
+A query using a graph:
 
 ```jpql
 SELECT o
@@ -1217,36 +1217,36 @@ FROM PurchaseOrder o
 WHERE o.status = :status
 ```
 
-và:
+and:
 
 ```java
 query.setHint("jakarta.persistence.fetchgraph", graph);
 ```
 
-Trong trường hợp graph chỉ có Customer, cả hai có thể đáp ứng nhu cầu tải Customer.
+When the graph only has Customer, both can satisfy the requirement to load Customer.
 
-| Khía cạnh | `JOIN FETCH` | Entity Graph |
+| Aspect | `JOIN FETCH` | Entity Graph |
 |---|---|---|
-| Fetch plan đặt ở đâu? | Trong JPQL query | Tách thành annotation/runtime metadata |
-| Có thể đổi graph mà không sửa WHERE? | Cần đổi câu JPQL | Dễ dàng hơn |
-| Có thể khai nested associations? | Viết nhiều fetch joins | Subgraph |
-| SQL phải chính xác một JOIN? | Không cam kết kế hoạch cuối của provider | Không cam kết |
-| Phụ thuộc vào loại query? | SELECT entity phù hợp | SELECT/find entity phù hợp |
-| Có nguy cơ fetch collection quá lớn? | Có | Có |
-| Phù hợp named reusable fetch plan? | Có qua named query | Có qua @NamedEntityGraph |
+| Where is the fetch plan placed? | Inside the JPQL query | Separated into annotation/runtime metadata |
+| Can change graph without editing WHERE? | Must edit the JPQL string | Easier |
+| Can declare nested associations? | Write multiple fetch joins | Subgraph |
+| Must SQL be a single JOIN? | Provider's final plan is not guaranteed | Not guaranteed |
+| Depends on query type? | Suitable entity SELECT | Suitable entity SELECT/find |
+| Risk of fetching overly large collections? | Yes | Yes |
+| Good for named reusable fetch plans? | Via named queries | Via @NamedEntityGraph |
 
-**Entity Graph không phải “JOIN FETCH nhanh hơn”**. Nó là cách khai báo fetch plan khác, thường giúp tách chính sách lấy dữ liệu khỏi điều kiện truy vấn.
+**Entity Graph is not a "faster JOIN FETCH"**. It is a different way to declare fetch plans, often helping separate data-fetching policy from query conditions.
 
-## 29. JOIN thường và FETCH khác nhau
+## 29. Regular JOIN and FETCH are different
 
-Criteria API cho phép:
+The Criteria API allows:
 
 ```java
 Join<PurchaseOrder, Customer> customerJoin =
     root.join("customer", JoinType.INNER);
 ```
 
-để lọc:
+to filter:
 
 ```java
 cq.where(cb.equal(
@@ -1254,9 +1254,9 @@ cq.where(cb.equal(
 ));
 ```
 
-Nhưng ordinary `join()` không bắt buộc khởi tạo `root.customer` cho kết quả entity.
+However, an ordinary `join()` does not require initializing `root.customer` on the resulting entities.
 
-Cách kết hợp đúng có thể là:
+A proper combination can be:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -1273,24 +1273,24 @@ query.setHint(
 );
 ```
 
-Lúc này:
+Here:
 
-- Criteria JOIN phục vụ **predicate region**.
-- Entity Graph yêu cầu **Customer được tải**.
+- The Criteria JOIN serves the **region predicate**.
+- The Entity Graph requests that **Customer be loaded**.
 
-Provider có thể sử dụng cùng SQL JOIN hoặc sinh thêm SQL/joins; phải quan sát câu SQL thực tế thay vì suy từ số method Java được gọi.
+The provider might reuse the same SQL JOIN or generate extra SQL/joins; you must observe the actual SQL instead of inferring from the number of Java methods called.
 
-## 30. Subgraph trên to-many có nguy cơ nhân số hàng SQL
+## 30. Subgraphs on to-many risk multiplying SQL rows
 
-Giả sử:
+Suppose:
 
 ```text
-Order#100 có 3 lines.
-Order#101 có 5 lines.
-Order#102 có 1 line.
+Order#100 has 3 lines.
+Order#101 has 5 lines.
+Order#102 has 1 line.
 ```
 
-Nếu provider triển khai fetch graph của `lines` bằng JOIN, SQL result set có thể có:
+If the provider implements the `lines` fetch graph with a JOIN, the SQL result set may contain:
 
 ```text
 Order#100 + Line#1
@@ -1302,28 +1302,28 @@ Order#101 + Line#8
 Order#102 + Line#9
 ```
 
-Ba orders nhưng chín hàng SQL.
+Three orders but nine SQL rows.
 
-Khi fetch `lines.product`, Product là to-one của Line, thường không làm nhân hàng thêm theo số Product trên mỗi Line, nhưng làm tăng số cột và dữ liệu cần tải.
+When fetching `lines.product`, Product is to-one from Line, so it usually does not multiply rows further per Product on each Line, though it increases the columns and data to transfer.
 
-**Tải collection không đồng nghĩa chỉ trả một hàng SQL cho một entity root.** Provider phải ghép các hàng về object graph, và việc đó có chi phí JDBC, CPU, RAM.
+**Loading a collection does not mean returning just one SQL row per root entity.** The provider must assemble rows back into the object graph, which has JDBC, CPU, and RAM costs.
 
-### Trường hợp phù hợp
+### Appropriate cases
 
-- Trang detail có một order và một số lines vừa phải.
-- Một batch nhỏ các orders đã được xác định.
-- Cần thao tác trên toàn bộ collection trong transaction.
+- A detail page with one order and a moderate number of lines.
+- A small, already identified batch of orders.
+- Needing to operate on the entire collection within a transaction.
 
-### Trường hợp cần tránh
+### Cases to avoid
 
-- Danh sách hàng nghìn orders.
-- API phân trang trực tiếp kèm collection graph.
-- Xuất dữ liệu hàng triệu dòng mà chỉ dùng vài trường.
-- Fetch nhiều collections có kích thước lớn cùng lúc.
+- Lists of thousands of orders.
+- Direct paginated APIs combined with collection graphs.
+- Exporting millions of rows when only a few fields are used.
+- Fetching multiple large collections simultaneously.
 
-## 31. Vấn đề phân trang với graph chứa collection
+## 31. Pagination issues with graphs containing collections
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -1343,34 +1343,34 @@ List<PurchaseOrder> page = em.createQuery(
 .getResultList();
 ```
 
-Graph detail chứa `lines` to-many. Nếu provider thực hiện bằng SQL JOIN, một PurchaseOrder có nhiều lines tạo nhiều hàng SQL.
+The detail graph includes the to-many `lines`. If the provider executes it via SQL JOIN, a PurchaseOrder with multiple lines produces multiple SQL rows.
 
-SQL `LIMIT 20` tác động tới hàng SQL có thể cắt giữa collection hoặc tạo ít hơn 20 distinct orders. Để giữ kết quả graph đầy đủ, provider có thể:
+SQL `LIMIT 20` applied to SQL rows could cut a collection in half or produce fewer than 20 distinct orders. To keep graph results complete, the provider may:
 
-- Phân trang ở bộ nhớ sau khi tải nhiều rows, làm chậm và tốn RAM.
-- Áp dụng một chiến lược load phụ khác.
-- Báo warning hoặc lỗi với cấu hình provider.
-- Dùng execution strategy riêng tùy phiên bản.
+- Paginate in memory after loading many rows, causing slowness and high RAM usage.
+- Apply another secondary loading strategy.
+- Emit a warning or error depending on provider settings.
+- Use a version-specific execution strategy.
 
-Với Hibernate, có cấu hình phát hiện pagination kèm collection fetch:
+In Hibernate, there is a configuration to detect pagination combined with collection fetching:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Cấu hình này đặc thù Hibernate; cách khai trong Spring Boot/version cần đối chiếu môi trường đang dùng.
+This setting is Hibernate-specific; how it is configured in your Spring Boot/version should be verified against your environment.
 
-**Không kết luận pagination an toàn chỉ vì không viết `JOIN FETCH` tường minh.** Graph có to-many association có thể dẫn đến cùng loại vấn đề khi provider chọn JOIN loading.
+**Do not conclude pagination is safe simply because no explicit `JOIN FETCH` was written.** A graph containing a to-many association can lead to the exact same issue when the provider chooses JOIN loading.
 
-## 32. Chiến lược hai bước: phân trang root IDs rồi fetch graph
+## 32. Two-step strategy: paginate root IDs then fetch the graph
 
-Khi cần **20 orders mới nhất kèm đầy đủ lines**, một pattern là:
+When you need the **20 latest orders with full lines**, one pattern is:
 
-1. Query chỉ lấy IDs của root với thứ tự ổn định và pagination.
-2. Query lần hai fetch entity graph cho đúng các IDs đó, **không phân trang** trên kết quả fetch collection.
-3. Sắp lại theo thứ tự ID của trang vì `IN (:ids)` không đảm bảo giữ thứ tự.
+1. Query only the root IDs with stable ordering and pagination.
+2. Run a second query fetching the entity graph for those exact IDs, **without paginating** over the collection fetch result.
+3. Re-sort according to the page's ID order because `IN (:ids)` does not guarantee preserving order.
 
-### Bước A: lấy IDs của trang
+### Step A: fetch page IDs
 
 ```java
 List<Long> ids = em.createQuery(
@@ -1388,7 +1388,7 @@ List<Long> ids = em.createQuery(
 .getResultList();
 ```
 
-### Bước B: fetch graph cho tập IDs
+### Step B: fetch the graph for the ID set
 
 ```java
 if (ids.isEmpty()) {
@@ -1411,9 +1411,9 @@ List<PurchaseOrder> fetched = em.createQuery(
 .getResultList();
 ```
 
-Phần `return List.of()` giả định đoạn code nằm trong một phương thức trả list, không phải đoạn standalone ở cấp class.
+The `return List.of()` snippet assumes this code is inside a method returning a list, not a standalone class-level fragment.
 
-### Bước C: giữ thứ tự trang
+### Step C: preserve page ordering
 
 ```java
 Map<Long, PurchaseOrder> byId = fetched.stream()
@@ -1428,29 +1428,29 @@ List<PurchaseOrder> orderedPage = ids.stream()
     .toList();
 ```
 
-Đoạn này dùng `java.util.Map`, `Objects`, `java.util.function.Function` và `java.util.stream.Collectors`.
+This snippet uses `java.util.Map`, `Objects`, `java.util.function.Function`, and `java.util.stream.Collectors`.
 
-Vì trang IDs đã được xác định trước, truy vấn thứ hai tải graph cho đúng tập root đó.
+Because the page IDs were determined upfront, the second query loads the graph for that exact set of roots.
 
-### Giới hạn
+### Limitations
 
-- Có **hai SQL/query phases**, không phải một transaction snapshot tự động.
-- Dữ liệu có thể thay đổi giữa hai statements dưới isolation level thường gặp.
-- Danh sách IDs lớn có thể vượt giới hạn bind parameters của database.
-- Sort phải ổn định, ví dụ `createdAt DESC, id DESC`.
-- Với một số hệ thống, keyset pagination có thể tốt hơn offset cao.
-- Fetch hai collections cùng lúc vẫn có thể gây nổ hàng SQL dù IDs đã được giới hạn.
+- There are **two SQL/query phases**, not an automatic single-snapshot transaction.
+- Data can change between the two statements under common isolation levels.
+- Large ID lists may exceed database bind parameter limits.
+- Sorting must be stable, such as `createdAt DESC, id DESC`.
+- For some systems, keyset pagination may perform better than high offsets.
+- Fetching two collections at once can still cause SQL row explosion even when IDs are bounded.
 
-Mục tiêu của pattern là **không phân trang trực tiếp trên kết quả JOIN của collection**, chứ không bảo đảm mọi bài toán query đều trở nên rẻ.
+The goal of this pattern is **not paginating directly over a collection JOIN result**, rather than guaranteeing every query problem becomes cheap.
 
-## 33. Count query không nên dùng fetch graph chứa collections
+## 33. Count queries must not use fetch graphs containing collections
 
-Khi xây API phân trang, cần:
+When building a paginated API, you need:
 
-- Content: các đơn của trang hiện tại.
-- Total: tổng số đơn thỏa filter.
+- Content: the orders on the current page.
+- Total: the total number of orders matching the filter.
 
-Query đếm:
+Count query:
 
 ```java
 Long total = em.createQuery(
@@ -1465,23 +1465,23 @@ Long total = em.createQuery(
 .getSingleResult();
 ```
 
-Không áp graph detail cho query `count(o)`:
+Do not apply the detail graph to the `count(o)` query:
 
 ```java
-// Không cần thiết và có thể bị provider từ chối.
+// Unnecessary and may be rejected by the provider.
 countQuery.setHint(
     "jakarta.persistence.fetchgraph",
     detailGraph
 );
 ```
 
-Một count query không trả PurchaseOrder entities để liên kết dữ liệu fetched; việc tải Customer/Lines/Product không có ý nghĩa khi kết quả chỉ là Long.
+A count query does not return PurchaseOrder entities to attach fetched data to; loading Customer/Lines/Product makes no sense when the result is just a Long.
 
-Nếu count phải lọc theo collection, dùng `EXISTS` hoặc `COUNT(DISTINCT o)` với JOIN theo semantics, **không phải fetch collection**.
+If the count must filter by a collection, use `EXISTS` or `COUNT(DISTINCT o)` with a semantic JOIN, **not a collection fetch**.
 
-## 34. `DISTINCT` có giải quyết mọi vấn đề fetch collection không?
+## 34. Does `DISTINCT` solve every collection-fetching problem?
 
-Một JPQL query:
+A JPQL query:
 
 ```jpql
 SELECT DISTINCT o
@@ -1489,22 +1489,22 @@ FROM PurchaseOrder o
 WHERE o.status = :status
 ```
 
-kèm graph có collection có thể giúp biểu diễn mong muốn mỗi PurchaseOrder xuất hiện một lần trong danh sách kết quả.
+combined with a graph containing a collection can express the intent that each PurchaseOrder appears once in the result list.
 
-Nhưng:
+However:
 
-- `DISTINCT` không loại bỏ nhu cầu đọc dữ liệu của tất cả OrderLine để fetch toàn collection.
-- SQL vẫn có thể có nhiều hàng cho một order.
-- Provider có thể khử trùng lặp entity results trong ORM thay vì chỉ ở SQL.
-- Nó không làm SQL LIMIT/OFFSET trên kết quả fetch collection trở nên an toàn mặc định.
-- Nó không chữa Cartesian product khi fetch nhiều collections.
-- Nếu query dùng scalar/DTO projection hoặc ordering phức tạp, semantics DISTINCT cần được xét riêng.
+- `DISTINCT` does not eliminate the need to read data for all OrderLines to fetch the full collection.
+- SQL can still return multiple rows for one order.
+- The provider may deduplicate entity results in the ORM rather than solely in SQL.
+- It does not make SQL LIMIT/OFFSET over collection-fetching results safe by default.
+- It does not cure Cartesian products when fetching multiple collections.
+- If the query uses scalar/DTO projections or complex ordering, `DISTINCT` semantics must be examined separately.
 
-**DISTINCT quản lý tính duy nhất của kết quả, không tự quản lý kích thước graph hay chi phí hydrate.**
+**DISTINCT manages result uniqueness, not graph size or hydration cost.**
 
-## 35. Fetch hai collections có thể tạo Cartesian explosion
+## 35. Fetching two collections can cause a Cartesian explosion
 
-Giả sử một PurchaseOrder có:
+Suppose a PurchaseOrder has:
 
 - 5 lines.
 - 4 shipments.
@@ -1518,35 +1518,35 @@ EntityGraph<PurchaseOrder> graph =
 graph.addAttributeNodes("shipments");
 ```
 
-Nếu provider join fetch cả `lines` và `shipments`, SQL có thể tạo đến:
+If the provider join-fetches both `lines` and `shipments`, SQL can generate up to:
 
 ```text
-5 lines × 4 shipments = 20 rows cho một PurchaseOrder
+5 lines × 4 shipments = 20 rows for one PurchaseOrder
 ```
 
-Với 100 orders, số hàng có thể rất lớn. Từ đó tăng:
+With 100 orders, the row count can become very large. This increases:
 
-- dữ liệu truyền qua JDBC;
-- CPU để xử lý trùng ID;
-- bộ nhớ persistence context;
-- khả năng duplicate collection elements;
-- thời gian sort/deduplication;
-- độ phức tạp SQL execution plan.
+- data transferred over JDBC;
+- CPU spent handling duplicate IDs;
+- persistence context memory;
+- risk of duplicate collection elements;
+- sorting/deduplication time;
+- SQL execution plan complexity.
 
-Trong Hibernate, fetch đồng thời nhiều bags có thể gây `MultipleBagFetchException`. Đây là lỗi/giới hạn đặc thù Hibernate, không phải một exception mà mọi JPA provider phải ném.
+In Hibernate, simultaneously fetching multiple bags can throw `MultipleBagFetchException`. This is a Hibernate-specific error/limitation, not an exception that every JPA provider must throw.
 
-**Đừng đổi tất cả `List` thành `Set` chỉ để tránh lỗi multiple bags.** Việc đổi collection type phải theo ngữ nghĩa domain; tích số hàng SQL vẫn có thể xảy ra.
+**Do not convert all `List` fields into `Set` just to avoid the multiple bags error.** Changing collection types must follow domain semantics; SQL row multiplication can still occur.
 
-## 36. Khi cần nhiều collections, tải chúng có kiểm soát
+## 36. When multiple collections are needed, load them under control
 
-Màn hình chi tiết có cả lines và shipments. Một hướng:
+The detail screen has both lines and shipments. One approach:
 
-1. Lấy PurchaseOrder với graph gồm Customer và Lines → Product.
-2. Tải Shipments bằng query khác hoặc batch fetching theo tập order IDs.
-3. Map tất cả sang DTO trong transaction.
-4. Tránh một câu SQL fetch hai collections lớn cùng lúc.
+1. Load PurchaseOrder with a graph containing Customer and Lines → Product.
+2. Load Shipments with a separate query or batch fetching by order IDs.
+3. Map everything to DTOs within the transaction.
+4. Avoid a single SQL query fetching two large collections at once.
 
-Ví dụ query shipments:
+Example shipments query:
 
 ```java
 List<Shipment> shipments = em.createQuery(
@@ -1562,21 +1562,21 @@ List<Shipment> shipments = em.createQuery(
 .getResultList();
 ```
 
-Hoặc nếu chỉ cần tracking codes, trả DTO/scalars thay vì toàn Shipment entities.
+Or if only tracking codes are needed, return DTOs/scalars instead of full Shipment entities.
 
-Ưu điểm không phải “một query luôn chậm hơn hai query”, mà là **kiểm soát cardinality**: hai query riêng có thể truyền 5 + 4 hàng thay vì 5 × 4 khi join hai collections.
+The advantage is not that "one query is always slower than two queries", but **controlling cardinality**: two separate queries may transfer 5 + 4 rows instead of 5 × 4 when joining two collections.
 
-Tất nhiên, số round trips tăng; đo trên workload thật để cân bằng. Với nhiều orders, batch loading có thể hiệu quả hơn mỗi order một query.
+Of course, round trips increase; measure on realistic workloads to balance them. For many orders, batch loading can be more efficient than one query per order.
 
-## 37. Entity Graph không thay thế DTO projection
+## 37. Entity Graphs do not replace DTO projections
 
-Danh sách đơn chỉ cần:
+An order list only needs:
 
 ```text
 orderId, orderCode, customerName, totalAmount
 ```
 
-Một DTO:
+A DTO:
 
 ```java
 public record OrderSummaryDto(
@@ -1601,22 +1601,22 @@ JOIN o.customer c
 WHERE o.status = :status
 ```
 
-Truy vấn này trả DTO, không cần tạo managed PurchaseOrder và eager-fetch Customer để rồi map lại.
+This query returns DTOs, avoiding instantiating managed PurchaseOrders and eager-fetching Customer only to map them afterward.
 
-### Khi nào DTO là lựa chọn tốt hơn?
+### When is a DTO the better choice?
 
-- API chỉ cần một vài cột.
-- Trả rất nhiều rows.
-- Không cần cập nhật entity sau khi đọc.
-- Muốn tránh serialize object graph.
-- Query có aggregate, GROUP BY, projection phức tạp.
-- Cần phản hồi ổn định độc lập với mapping entity.
+- The API only needs a few columns.
+- Many rows are returned.
+- Entities do not need updates after reading.
+- You want to avoid serializing an object graph.
+- The query has aggregates, GROUP BY, or complex projections.
+- You need a stable response decoupled from entity mappings.
 
-Entity Graph phù hợp khi use case **cần entity và những associations của nó**, không phải khi chỉ cần vài scalar values.
+Entity Graphs fit when the use case **needs entities and their associations**, not when only a few scalar values are required.
 
-## 38. Entity Graph không thay đổi cách SELECT lọc dữ liệu
+## 38. Entity Graphs do not alter how SELECT filters data
 
-Một query:
+A query:
 
 ```jpql
 SELECT o
@@ -1624,9 +1624,9 @@ FROM PurchaseOrder o
 WHERE o.status = :status
 ```
 
-kết hợp graph detail vẫn **chỉ** lấy những orders thỏa `status`. Nó không tự lọc thêm theo Customer.region, Product.sku hoặc authorization.
+combined with the detail graph still **only** fetches orders matching `status`. It does not automatically add filters by Customer.region, Product.sku, or authorization.
 
-Nếu cần lọc theo Customer:
+If filtering by Customer is needed:
 
 ```jpql
 SELECT o
@@ -1636,17 +1636,17 @@ WHERE c.region = :region
   AND o.status = :status
 ```
 
-Graph có thể fetch Customer sau khi query chọn đúng orders.
+The graph can fetch Customer after the query selects the right orders.
 
-**Graph không tạo WHERE predicates**, cũng không biến collection association thành một danh sách đã lọc theo request.
+**A graph does not generate WHERE predicates**, nor does it turn a collection association into a request-filtered list.
 
-Điều này quan trọng vì một số developer nhầm “chỉ khai customer trong graph” với “chỉ lấy orders có customer”. Fetch plan không thay thế join/filter semantics.
+This matters because some developers confuse "only declaring customer in the graph" with "only selecting orders that have a customer". Fetch plans do not replace join/filter semantics.
 
-## 39. Spring Data JPA: dùng `@EntityGraph` có tên
+## 39. Spring Data JPA: using a named `@EntityGraph`
 
-Spring Data JPA cung cấp annotation `org.springframework.data.jpa.repository.EntityGraph`, giúp áp graph ngay trên repository method.
+Spring Data JPA provides the `org.springframework.data.jpa.repository.EntityGraph` annotation to apply graphs directly on repository methods.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -1674,18 +1674,18 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Trong đoạn này:
+In this snippet:
 
-- `@EntityGraph` của **Spring Data** tham chiếu tên graph JPA đã khai.
-- `EntityGraph.EntityGraphType.FETCH` ở đây là enum lồng trong annotation Spring Data, không phải class `jakarta.persistence.EntityGraph`.
-- `@Query` quy định điều kiện/trình tự.
-- Kết quả là danh sách managed entities với fetch plan áp dụng theo graph.
+- Spring Data's `@EntityGraph` references the declared JPA graph name.
+- `EntityGraph.EntityGraphType.FETCH` here is the nested enum inside the Spring Data annotation, not the `jakarta.persistence.EntityGraph` class.
+- `@Query` defines conditions and ordering.
+- The result is a list of managed entities with the fetch plan applied according to the graph.
 
-Không nhầm hai loại EntityGraph: **JPA EntityGraph là đối tượng metadata runtime**, còn **Spring Data @EntityGraph là annotation trên repository method**.
+Do not confuse the two `EntityGraph` types: **JPA EntityGraph is a runtime metadata object**, whereas **Spring Data @EntityGraph is an annotation on a repository method**.
 
 ## 40. Spring Data JPA: ad hoc `attributePaths`
 
-Spring Data cũng hỗ trợ khai paths ngay trên method, không cần named JPA graph:
+Spring Data also supports declaring paths directly on the method without a named JPA graph:
 
 ```java
 public interface PurchaseOrderRepository
@@ -1706,26 +1706,26 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Trong Spring Data JPA, dotted path như `"lines.product"` có thể được dùng để dựng ad hoc graph theo association path.
+In Spring Data JPA, dotted paths like `"lines.product"` can be used to build an ad hoc graph along the association path.
 
-Nếu chỉ cần một order theo ID, method có thể thiết kế trả `Optional<PurchaseOrder>` hoặc `List<PurchaseOrder>` tùy hợp đồng; trong ví dụ trên dùng List để không trộn logic xử lý optional vào minh họa fetch.
+If only one order by ID is needed, the method can return `Optional<PurchaseOrder>` or `List<PurchaseOrder>` depending on the contract; the example above uses `List` to avoid mixing optional handling into the fetch illustration.
 
-Ưu điểm:
+Advantages:
 
-- Ngắn gọn.
-- Fetch plan nằm gần repository query.
-- Không cần `@NamedEntityGraph` riêng cho một method nhỏ.
+- Concise.
+- Fetch plan sits right next to the repository query.
+- No separate `@NamedEntityGraph` needed for a small method.
 
-Hạn chế:
+Limitations:
 
-- Strings có thể sai khi refactor.
-- Nhiều methods dễ copy path không nhất quán.
-- Không phù hợp khi graph quá sâu/phức tạp.
-- Nếu dùng trên phương thức trả `Page<PurchaseOrder>` với `lines` to-many, nguy cơ phân trang vẫn tồn tại.
+- Strings can break during refactoring.
+- Multiple methods easily copy paths inconsistently.
+- Unsuitable when the graph is very deep/complex.
+- If used on a method returning `Page<PurchaseOrder>` with to-many `lines`, the pagination risk remains.
 
-## 41. Spring Data Page với graph to-many: cần thận trọng
+## 41. Spring Data Page with to-many graphs: proceed with caution
 
-Một repository method kiểu:
+A repository method like:
 
 ```java
 @EntityGraph(attributePaths = {
@@ -1738,54 +1738,54 @@ Page<PurchaseOrder> findByStatus(
 );
 ```
 
-có thể dẫn tới pagination với fetched collection. Một số provider sẽ cảnh báo hoặc phân trang sau khi tải dữ liệu rộng.
+can lead to pagination with a fetched collection. Some providers will warn or paginate after loading wide data.
 
-Không nghĩ rằng Spring Data Page tự giải quyết vấn đề chỉ nhờ tách count query. **Content query** vẫn có thể fetch collection và tạo nhiều SQL rows.
+Do not assume Spring Data `Page` solves the problem solely by separating the count query. The **content query** can still fetch the collection and generate many SQL rows.
 
-Các lựa chọn:
+Options:
 
-- Dùng graph chỉ fetch Customer trên Page query.
-- Lấy trang root IDs rồi fetch details theo IDs.
-- Sử dụng DTO projection cho trang list.
-- Tải lines riêng theo các Order IDs trong trang.
-- Dùng batch fetching khi phù hợp.
+- Use a graph fetching only Customer on the Page query.
+- Fetch a page of root IDs and then fetch details by IDs.
+- Use a DTO projection for the list page.
+- Load lines separately by the Order IDs on the page.
+- Use batch fetching when appropriate.
 
-Query count cũng cần được xem xét; không áp graph detail vào count một cách máy móc.
+The count query also needs attention; do not mechanically apply a detail graph to count queries.
 
-## 42. Khi nào dùng named graph trong Spring Data?
+## 42. When to use named graphs in Spring Data?
 
-Một guideline:
+A guideline:
 
-- **Use case ổn định và lặp lại ở nhiều repository/service** → `@NamedEntityGraph`.
-- **Một method đơn giản cần một vài paths** → `@EntityGraph(attributePaths=...)`.
-- **Fetch plan phụ thuộc điều kiện runtime được server kiểm soát** → EntityManager dynamic graph/custom repository.
-- **Chỉ trả vài trường** → projection DTO/interface projection.
-- **Cần graph chứa nhiều collections trên Page** → xem lại thiết kế, thường nên tách query.
+- **Stable use case repeated across multiple repositories/services** → `@NamedEntityGraph`.
+- **Simple method needing a few paths** → `@EntityGraph(attributePaths=...)`.
+- **Fetch plan depending on server-controlled runtime conditions** → EntityManager dynamic graph/custom repository.
+- **Returning only a few fields** → DTO projection/interface projection.
+- **Need a graph containing multiple collections on Page** → revisit the design, usually split queries.
 
-Việc dùng annotation Spring Data không thay đổi semantics JPA graph; nó chỉ giúp cấu hình fetch hint thông qua repository abstraction.
+Using the Spring Data annotation does not alter JPA graph semantics; it only configures the fetch hint through the repository abstraction.
 
-## 43. Entity Graph và native SQL
+## 43. Entity Graphs and native SQL
 
-`createNativeQuery(...)` trả kết quả từ SQL do developer viết. Một native query có thể map entity hoặc DTO bằng result set mapping, nhưng không nên mặc định Entity Graph hint có cùng khả năng hoặc hiệu quả trên mọi kiểu native SQL result.
+`createNativeQuery(...)` returns results from SQL written by the developer. A native query can map entities or DTOs via result set mapping, but you should not assume Entity Graph hints have the same capability or effect across all native SQL result styles.
 
-Entity Graph chuẩn được thiết kế cho **fetch plan của entity load/query**. Với native SQL:
+Standard Entity Graphs are designed for **entity load/query fetch plans**. With native SQL:
 
-- SQL đã quyết định bảng/cột và cách JOIN.
-- Nếu trả DTO/scalar, graph không có owner entity để fetch associations.
-- Nếu trả entity, khả năng áp graph/hint và hydrate nested associations cần được kiểm chứng theo provider/version.
-- Với yêu cầu SQL đặc thù, có thể chọn native query trả DTO hoặc query riêng để tải associations.
+- The SQL already dictates tables, columns, and JOINs.
+- If returning DTOs/scalars, the graph has no owner entity for fetching associations.
+- If returning entities, whether a graph/hint applies and hydrates nested associations must be verified per provider/version.
+- For specialized SQL needs, you can choose a native query returning DTOs or separate queries to load associations.
 
-Khi mục tiêu là tính portable giữa JPA providers, **ưu tiên dùng Entity Graph trên `find()`, JPQL hoặc Criteria entity queries**, là những use cases được chuẩn JPA mô tả rõ ràng hơn.
+When portability across JPA providers is a goal, **prefer using Entity Graphs on `find()`, JPQL, or Criteria entity queries**, which are the use cases more clearly specified by JPA.
 
-## 44. Graph và persistence context đã chứa entity
+## 44. Graphs when the persistence context already contains the entity
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order =
     em.find(PurchaseOrder.class, orderId);
 
-// Một lúc sau muốn graph detail với lines/product.
+// Later, want the detail graph with lines/product.
 PurchaseOrder again = em.find(
     PurchaseOrder.class,
     orderId,
@@ -1793,16 +1793,16 @@ PurchaseOrder again = em.find(
 );
 ```
 
-Trong cùng persistence context, `order` và `again` có thể là **cùng managed instance** theo identity map. Không nên mặc định lần `find()` thứ hai bắt buộc reload tất cả association đúng như lúc entity chưa từng được load.
+Within the same persistence context, `order` and `again` may be the **same managed instance** via the identity map. You should not assume the second `find()` must reload every association as if the entity had never been loaded.
 
-Điều này quan trọng khi:
+This matters when:
 
-- Unit of work kéo dài.
-- Có nhiều service gọi `find()` cùng ID.
-- Query được thực thi sau khi object đã có trong first-level cache.
-- Một association đã được load hoặc đang mang state cũ.
+- Units of work are long-lived.
+- Multiple services call `find()` with the same ID.
+- A query runs after the object is already in the first-level cache.
+- An association is already loaded or holds stale state.
 
-Nếu cần reload entity với graph và bảo đảm tính nhất quán, có thể cân nhắc `refresh()` với properties khi phù hợp provider/spec:
+If reloading the entity with a graph and ensuring consistency is required, you can consider `refresh()` with properties where supported by the provider/spec:
 
 ```java
 em.refresh(
@@ -1811,40 +1811,40 @@ em.refresh(
 );
 ```
 
-Nhưng `refresh()` có thể **ghi đè thay đổi chưa flush**. Không dùng nó như một thủ thuật ép fetch graph tùy tiện. Tốt hơn là thiết kế unit of work và fetch plan **đúng từ điểm đọc dữ liệu**, thay vì yêu cầu reload giữa lúc đang chỉnh sửa entity.
+However, `refresh()` can **overwrite unflushed changes**. Do not use it as an arbitrary trick to force a fetch graph. It is better to design the unit of work and fetch plan **properly from the point data is read**, rather than forcing a reload while modifying entities.
 
-## 45. Graph không giải quyết mọi trường hợp LazyInitializationException
+## 45. Graphs do not solve every LazyInitializationException
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = orderService.findForList(orderId);
 
-// Persistence context đã đóng.
+// Persistence context is closed.
 order.getLines().size();
 ```
 
-Nếu list graph chỉ fetch Customer, `lines` vẫn có thể LAZY và chưa load. Với Hibernate, truy cập collection sau khi session đóng có thể ném `LazyInitializationException`.
+If the list graph only fetches Customer, `lines` may still be LAZY and unloaded. In Hibernate, accessing the collection after the session closes can throw `LazyInitializationException`.
 
-Không nên phản ứng bằng cách:
+You should not react by:
 
-- Bật EAGER cho tất cả relationships.
-- Tự động dùng graph detail cho mọi query.
-- Giữ database transaction mở suốt serialization nếu không có nhu cầu/kiểm soát rõ.
-- Dựa vào Open Session in View để che query design kém.
+- Turning on EAGER for all relationships.
+- Automatically using the detail graph for every query.
+- Keeping database transactions open throughout serialization without clear need and control.
+- Relying on Open Session in View to mask poor query design.
 
-Cách hợp lý:
+A sensible approach:
 
-1. Xác định response cần những field nào.
-2. Chọn graph/DTO phù hợp **trong service transaction**.
-3. Map sang DTO trước khi rời service boundary.
-4. Chỉ fetch association mà DTO/use case thực sự dùng.
+1. Determine which fields the response needs.
+2. Choose an appropriate graph/DTO **inside the service transaction**.
+3. Map to a DTO before leaving the service boundary.
+4. Only fetch associations that the DTO/use case actually uses.
 
-Entity Graph là một phần của **kế hoạch tải có chủ đích**, không phải phép bảo đảm mọi lazy getter ở mọi nơi đều an toàn.
+An Entity Graph is part of an **intentional fetch plan**, not a guarantee that every lazy getter everywhere is safe.
 
-## 46. Map sang DTO ngay trong service
+## 46. Mapping to DTOs directly inside the service
 
-Một DTO detail:
+A detail DTO:
 
 ```java
 public record OrderLineView(
@@ -1900,17 +1900,17 @@ public OrderDetailView getDetail(Long orderId) {
 }
 ```
 
-Ví dụ này giả định package/import Java và Spring transaction đã được cấu hình. Với multi-tenant, phải kiểm tra quyền xem order trước khi trả detail; `find()` chỉ theo ID không thay thế authorization.
+This example assumes Java packages/imports and Spring transactions are configured. In multi-tenant setups, you must verify permission to view the order before returning details; `find()` by ID alone does not replace authorization.
 
-Lợi ích:
+Benefits:
 
-- Entity graph được sử dụng trong persistence context hợp lệ.
-- DTO có cấu trúc rõ, không vô tình serialize toàn bộ entity graph.
-- Tránh vòng tham chiếu hai chiều `Order ↔ Line`.
-- Không trả proxy/hibernate-specific types trực tiếp ra API.
-- Fetch plan và hợp đồng response được thiết kế cùng nhau.
+- The entity graph is used within a valid persistence context.
+- The DTO has a clear structure, avoiding accidental serialization of the full entity graph.
+- Avoids bidirectional reference cycles `Order ↔ Line`.
+- Does not expose proxy/Hibernate-specific types directly to the API.
+- Fetch plan and response contract are designed together.
 
-## 47. Không mặc định Entity Graph bảo đảm thứ tự collection
+## 47. Do not assume Entity Graphs guarantee collection ordering
 
 Graph:
 
@@ -1919,76 +1919,76 @@ graph.addSubgraph("lines")
      .addAttributeNodes("product");
 ```
 
-yêu cầu fetch Lines/Product, nhưng **không sắp xếp Lines theo ID**.
+requests fetching Lines/Product, but **does not sort Lines by ID**.
 
-Nếu thứ tự trong UI là bắt buộc, cần thiết kế:
+If ordering in the UI is required, design it explicitly:
 
-- `@OrderBy("id ASC")` hoặc mapping `@OrderColumn` phù hợp;
-- sort trong DTO mapper nếu collection đã được load và dữ liệu không quá lớn;
-- truy vấn riêng có `ORDER BY` rõ ràng;
-- hoặc trường `displayOrder` trong domain.
+- `@OrderBy("id ASC")` or appropriate `@OrderColumn` mapping;
+- sort in the DTO mapper if the collection is already loaded and not too large;
+- a separate query with an explicit `ORDER BY`;
+- or a `displayOrder` field in the domain.
 
-Không suy từ thứ tự SQL JOIN bất kỳ rằng `order.getLines()` luôn sắp xếp giống nhau giữa các lần chạy.
+Do not infer from any arbitrary SQL JOIN order that `order.getLines()` will always sort the same way across runs.
 
-Tương tự, EntityGraph không tạo `ORDER BY o.createdAt` cho danh sách root. Query vẫn phải xác định thứ tự riêng.
+Likewise, EntityGraph does not generate `ORDER BY o.createdAt` for the root list. The query must still specify ordering separately.
 
-## 48. Entity Graph không quyết định transaction hoặc locking
+## 48. Entity Graphs do not govern transactions or locking
 
-Một graph detail không có nghĩa:
+A detail graph does not mean:
 
-- Các rows được khóa.
-- Kết quả là một snapshot bất biến.
-- Một transaction khác không thể thêm OrderLine.
-- Không xảy ra phantom reads.
-- Entity được tự động version-check tại thời điểm đọc.
-- Dữ liệu được phép xem theo tenant.
+- Rows are locked.
+- The result is an immutable snapshot.
+- Another transaction cannot add an OrderLine.
+- Phantom reads cannot occur.
+- Entities are automatically version-checked at read time.
+- Data is authorized for the tenant.
 
-Các công cụ khác giải quyết những câu hỏi đó:
+Other tools address those concerns:
 
-- `@Transactional`, isolation level.
-- `LockModeType.OPTIMISTIC` hoặc `PESSIMISTIC_WRITE` khi phù hợp.
+- `@Transactional`, isolation levels.
+- `LockModeType.OPTIMISTIC` or `PESSIMISTIC_WRITE` when appropriate.
 - Database FK/UNIQUE/CHECK constraints.
 - Authorization/tenant predicates.
-- `@Version` và domain invariants.
+- `@Version` and domain invariants.
 - Query result freshness, cache policy.
 
-Fetch plan không phải concurrency control.
+A fetch plan is not concurrency control.
 
-## 49. Entity Graph và security/PII
+## 49. Entity Graphs and security/PII
 
-Giả sử Product có thông tin nội bộ, hoặc Customer có địa chỉ, email và dữ liệu nhạy cảm. Thêm Customer vào graph có thể làm provider tải trạng thái Customer, bao gồm các basic fields theo fetch semantics.
+Suppose Product has internal information, or Customer has addresses, email, and sensitive data. Adding Customer to a graph can cause the provider to load Customer state, including basic fields per fetch semantics.
 
-Vì vậy:
+Therefore:
 
-- **Không dùng graph làm cơ chế giới hạn cột được phép xem.**
-- Không trả entity trực tiếp ra API khi chỉ muốn công khai một phần field.
-- Không để client tự chọn graph/attributes tùy ý.
-- Kiểm tra tenant/authorization trước khi trả dữ liệu.
-- Dùng DTO projection hoặc mapper để kiểm soát chính xác output fields.
-- Cẩn thận với SQL/bind logging nếu chứa dữ liệu nhạy cảm.
-- Graph detail cho admin và graph cho user không thay thế phân quyền.
+- **Do not use graphs as a mechanism to restrict visible columns.**
+- Do not return entities directly from an API when you only want to expose a subset of fields.
+- Do not let clients arbitrarily choose graphs/attributes.
+- Verify tenant/authorization before returning data.
+- Use DTO projections or mappers to control exact output fields.
+- Be careful with SQL/bind logging if it contains sensitive data.
+- Having an admin detail graph and a user graph does not replace authorization.
 
-Một graph có vẻ nhỏ nhưng vẫn có thể tải dữ liệu nhạy cảm qua một to-one association; việc có được trả dữ liệu đó hay không là quyết định của API/service, không phải JPA graph.
+A seemingly small graph can still load sensitive data through a to-one association; whether that data is returned is an API/service decision, not a JPA graph decision.
 
-## 50. Graph và second-level cache
+## 50. Graphs and the second-level cache
 
-JPA có first-level cache trong persistence context; Hibernate hoặc provider có thể hỗ trợ second-level cache ở phạm vi ứng dụng.
+JPA has a first-level cache inside the persistence context; Hibernate or another provider may support an application-wide second-level cache.
 
-Khi áp Entity Graph:
+When applying an Entity Graph:
 
-- Một số attributes/entities có thể đã nằm trong cache.
-- Một số cần database SELECT thêm.
-- Kế hoạch SQL thực tế tùy vào cache hit/miss và provider.
-- Entity Graph không bảo đảm mọi dữ liệu luôn được đọc trực tiếp từ database.
-- Graph không tự vô hiệu hóa stale second-level cache nếu dữ liệu bị thay bên ngoài ORM.
+- Some attributes/entities may already be in cache.
+- Some require extra database SELECTs.
+- Actual SQL plans depend on cache hits/misses and the provider.
+- Entity Graphs do not guarantee all data is always read directly from the database.
+- Graphs do not invalidate stale second-level cache entries if data is modified outside the ORM.
 
-Khi đánh giá hiệu năng, so sánh cả cold cache và warm cache. Nếu hệ thống có native bulk DML/stored procedure thay dữ liệu, cân nhắc cache invalidation và refresh theo chiến lược provider.
+When evaluating performance, compare both cold cache and warm cache. If the system uses native bulk DML or stored procedures that modify data, consider cache invalidation and refresh according to provider strategy.
 
-**Không kết luận graph A nhanh hơn graph B chỉ từ một lần chạy khi cache tình cờ đã nóng.**
+**Do not conclude graph A is faster than graph B from a single run when the cache happened to be warm.**
 
-## 51. Lỗi fetch quá sâu và vòng quan hệ hai chiều
+## 51. Overly deep fetches and bidirectional relationship cycles
 
-Model có:
+The model has:
 
 ```text
 PurchaseOrder.lines
@@ -1997,29 +1997,29 @@ PurchaseOrder.lines
             → ...
 ```
 
-Nếu dynamic graph được tạo bằng cách tự động duyệt mọi relation, code có thể tạo cấu trúc graph quá sâu hoặc vòng lặp trong logic xây graph.
+If a dynamic graph is built by automatically traversing every relation, code can create an overly deep graph structure or loops in graph construction logic.
 
-EntityGraph là metadata có các attribute nodes được khai tường minh; bản thân JPA không yêu cầu bạn duyệt ngược cả object graph.
+EntityGraph is metadata with explicitly declared attribute nodes; JPA itself does not force you to traverse back across the entire object graph.
 
-Một quy tắc thực hành:
+Practical guidelines:
 
-- Xác định **độ sâu tối đa** fetch cho use case.
-- Không đưa quan hệ ngược lại `OrderLine.order` nếu đang load Lines từ chính Order.
-- Dùng DTO để cắt vòng quan hệ khi trả API.
-- Giới hạn số collection.
-- Không làm graph builder đệ quy không kiểm soát dựa trên reflection mọi field.
+- Define a **maximum depth** for use-case fetches.
+- Do not include the back-reference `OrderLine.order` when already loading Lines from that Order.
+- Use DTOs to break cycles when returning API responses.
+- Limit the number of collections.
+- Do not build an uncontrolled recursive graph builder based on reflection over all fields.
 
-Graph vừa đủ dùng thường tốt hơn graph cố bao trùm toàn bộ domain model.
+A just-enough graph is usually better than a graph trying to cover the whole domain model.
 
-## 52. Kế hoạch tải cho màn hình danh sách
+## 52. Fetch plan for list screens
 
-Giả sử UI hiển thị 20 orders:
+Suppose the UI displays 20 orders:
 
 ```text
 | Order Code | Created | Status | Customer |
 ```
 
-Lựa chọn A — Entity Graph nhỏ:
+Option A — Small Entity Graph:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -2040,9 +2040,9 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Sau đó map sang DTO trong service.
+Then map to DTOs inside the service.
 
-Lựa chọn B — DTO projection:
+Option B — DTO projection:
 
 ```jpql
 SELECT NEW com.example.dto.OrderSummaryDto(
@@ -2057,13 +2057,13 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Nếu UI chỉ cần vài cột, DTO projection có thể ít overhead hơn. Nếu service cần tiếp tục thao tác trên managed PurchaseOrder/Customer, graph nhỏ có thể hợp lý.
+If the UI only needs a few columns, a DTO projection can have less overhead. If the service needs to continue operating on managed PurchaseOrder/Customer instances, a small graph can make sense.
 
-**Không có một lựa chọn đúng cho mọi use case.** Chọn theo dữ liệu cần dùng và chi phí thực tế.
+**There is no single right choice for every use case.** Choose based on the data needed and actual cost.
 
-## 53. Kế hoạch tải cho màn hình chi tiết
+## 53. Fetch plan for detail screens
 
-Một màn hình detail trả:
+A detail screen returns:
 
 ```text
 OrderDetailView
@@ -2081,7 +2081,7 @@ EntityGraph<PurchaseOrder> graph =
     OrderGraphs.detail(em);
 ```
 
-Truy vấn một ID:
+Querying a single ID:
 
 ```java
 PurchaseOrder order = em.find(
@@ -2091,21 +2091,21 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Vì chỉ một root order, collection fetch có thể phù hợp nếu số lượng lines vừa phải. Nếu một order có hàng chục nghìn lines, ngay cả màn hình detail cũng không nên load toàn bộ; lúc đó nên **phân trang chính OrderLine** và trả các phần dữ liệu có chọn lọc.
+Since there is only one root order, collection fetching can work well if the number of lines is moderate. If a single order has tens of thousands of lines, even the detail screen should not load them all; instead, **paginate OrderLine itself** and return selective slices of data.
 
-Graph to-many không cung cấp pagination **bên trong collection**, nên phải thay đổi thiết kế query/API khi collection rất lớn.
+A to-many graph does not provide pagination **inside the collection**, so query/API design must change when collections are very large.
 
-## 54. Kế hoạch tải cho màn hình hỗ trợ khách hàng
+## 54. Fetch plan for customer support screens
 
-Một nhân viên hỗ trợ có thể cần:
+A support agent may need:
 
-- Order và Customer;
-- trạng thái Shipment gần nhất;
-- không cần Product details.
+- Order and Customer;
+- the latest Shipment status;
+- without Product details.
 
-Không nhất thiết dùng graph detail đã có nếu nó tải toàn bộ Lines/Product.
+You do not necessarily reuse the existing detail graph if it loads all Lines/Product.
 
-Một phương án:
+One approach:
 
 ```java
 EntityGraph<PurchaseOrder> supportGraph =
@@ -2114,7 +2114,7 @@ EntityGraph<PurchaseOrder> supportGraph =
 supportGraph.addAttributeNodes("customer");
 ```
 
-Sau đó lấy Shipment gần nhất bằng query riêng:
+Then fetch the latest Shipment with a separate query:
 
 ```java
 List<Shipment> latest = em.createQuery(
@@ -2131,21 +2131,21 @@ List<Shipment> latest = em.createQuery(
 .getResultList();
 ```
 
-Mục tiêu: không fetch toàn bộ `shipments` nếu UI chỉ hiển thị một sự kiện gần nhất. EntityGraph chỉ nói **fetch association**; nó không nói “lấy đúng một phần tử mới nhất trong collection”.
+Goal: avoid fetching all `shipments` when the UI only shows the most recent event. EntityGraph only says **fetch the association**; it does not say "fetch only the single latest element in the collection".
 
-Tách truy vấn giúp use case được diễn đạt chính xác hơn.
+Splitting the query lets the use case be expressed more accurately.
 
-## 55. Kế hoạch tải cho export/báo cáo lớn
+## 55. Fetch plan for large exports and reports
 
-Một export hàng triệu đơn có thể chỉ cần:
+An export of millions of orders may only need:
 
 ```text
 orderCode, totalAmount, customerName, status
 ```
 
-Nếu dùng graph detail, Hibernate có thể hydrate PurchaseOrder, Customer, Lines, Product cho **mọi row**, gây quá tải bộ nhớ.
+If using the detail graph, Hibernate may hydrate PurchaseOrder, Customer, Lines, and Product for **every row**, exhausting memory.
 
-Thay bằng DTO/scalar projection, streaming theo khả năng provider hoặc batch/keyset pagination:
+Instead, use DTO/scalar projection, provider-supported streaming, or batch/keyset pagination:
 
 ```jpql
 SELECT NEW com.example.dto.ExportOrderDto(
@@ -2161,24 +2161,24 @@ WHERE o.createdAt >= :start
 ORDER BY o.id
 ```
 
-DTO `ExportOrderDto` là class giả định có constructor phù hợp, cần khai thật để thực thi.
+The DTO `ExportOrderDto` is a hypothetical class with a matching constructor, which must actually be declared to run.
 
-Đối với export lớn, còn phải quan tâm:
+For large exports, also watch out for:
 
-- Giới hạn bộ nhớ ứng dụng.
+- Application memory limits.
 - JDBC fetch size/streaming.
-- Transaction snapshot và isolation.
+- Transaction snapshots and isolation.
 - Batching/chunk boundaries.
-- Tốc độ đọc/ghi file.
-- Authorization và che dữ liệu nhạy cảm.
+- File read/write throughput.
+- Authorization and masking sensitive data.
 
-Entity Graph không phải công cụ tối ưu cho mọi dạng báo cáo.
+Entity Graphs are not the optimal tool for every kind of report.
 
-## 56. Tạo named graph với subtype/subgraph: khái niệm nâng cao
+## 56. Named graphs with subtypes/subgraphs: advanced concept
 
-Trong mô hình có inheritance, cùng một association có thể tham chiếu tới base entity nhưng runtime chứa nhiều subtype.
+In models with inheritance, the same association may reference a base entity while holding multiple subtypes at runtime.
 
-Ví dụ:
+Example:
 
 ```text
 PaymentMethod
@@ -2186,91 +2186,91 @@ PaymentMethod
 └── BankTransferMethod
 ```
 
-Một số khả năng của JPA Entity Graph cho phép khai subgraph theo **managed subtype** hoặc bổ sung những attributes đặc thù theo polymorphic mapping; chi tiết API/annotation và khả năng áp dụng tùy phiên bản Jakarta Persistence.
+Some JPA Entity Graph capabilities allow declaring subgraphs by **managed subtype** or adding polymorphic-specific attributes; exact API/annotation details and support depend on the Jakarta Persistence version.
 
-Nguyên tắc thiết kế:
+Design principles:
 
-- Root graph phải tương thích với managed entity type.
-- Subgraph chỉ có thể mô tả attributes phù hợp entity/embeddable type ở nhánh đó.
-- Không khai `addSubgraph("nonExistingProperty")` rồi mong provider bỏ qua.
-- Với inheritance sâu, kiểm thử việc fetch subtype associations trên provider/dialect thật.
-- Nếu response khác nhau hoàn toàn theo subtype, DTO/mapping theo use case có thể dễ bảo trì hơn một graph đa hình quá lớn.
+- Root graph must be compatible with the managed entity type.
+- A subgraph can only describe attributes valid on that branch's entity/embeddable type.
+- Do not write `addSubgraph("nonExistingProperty")` expecting the provider to ignore it.
+- With deep inheritance, test fetching subtype associations on the real provider and dialect.
+- If responses differ completely by subtype, use-case-specific DTOs/mappings may be easier to maintain than an oversized polymorphic graph.
 
-Bài toán thường gặp hơn trong ứng dụng là to-one/to-many subgraph; chỉ dùng polymorphic graph khi model thực sự có nhu cầu.
+The more common problem in applications is to-one/to-many subgraphs; only use polymorphic graphs when the model genuinely calls for them.
 
-## 57. Map-valued association và key subgraph
+## 57. Map-valued associations and key subgraphs
 
-JPA Entity Graph cũng có khả năng mô tả sâu đối với **map-valued attributes**; trong những mapping mà map key là managed entity, có thể cần graph dành cho **map key**, khác với graph dành cho map value.
+JPA Entity Graphs can also describe deeper paths on **map-valued attributes**; in mappings where the map key is a managed entity, you may need a graph for the **map key**, distinct from the graph for the map value.
 
-Các API có dạng:
+The APIs look like:
 
 ```java
 graph.addSubgraph("someMapAssociation");
 
-// Với map key phù hợp để tạo subgraph:
+// When the map key is suitable for creating a subgraph:
 graph.addKeySubgraph("someMapAssociation");
 ```
 
-Điều kiện quan trọng:
+Important conditions:
 
-- Mapping thật phải có `Map<K,V>` được JPA quản lý.
-- Subgraph dành cho value hay key phải phù hợp type của phần tử.
-- Không thể kỳ vọng `addKeySubgraph` làm việc với một key scalar `String` như thể String là entity có associations.
-- Số phần tử map vẫn có thể làm tăng lượng dữ liệu cần tải.
+- The actual mapping must have a JPA-managed `Map<K,V>`.
+- Value vs. key subgraphs must match the element types.
+- You cannot expect `addKeySubgraph` to work with a scalar `String` key as if String were an entity with associations.
+- Map entry counts can still increase the amount of data loaded.
 
-Ví dụ chỉ minh họa API; model PurchaseOrder cơ bản trong bài không khai Map association. Không thêm key subgraph nếu domain không có use case cần đọc nested associations của entity key.
+The example only illustrates the API; the base PurchaseOrder model here does not declare a Map association. Do not add a key subgraph unless the domain actually needs to read nested associations of an entity key.
 
-## 58. Khi graph không được áp dụng như mong đợi
+## 58. When a graph is not applied as expected
 
-Một số triệu chứng:
+Some symptoms:
 
-**A. Sau query vẫn có SELECT khi đọc Product**
+**A. SELECTs still occur after the query when reading Product**
 
-Có thể graph chỉ có `lines` mà chưa có `lines.product`:
+The graph may only include `lines` without `lines.product`:
 
 ```java
 graph.addAttributeNodes("lines");
-// Chưa khai subgraph product.
+// Missing product subgraph.
 ```
 
-Giải pháp:
+Solution:
 
 ```java
 Subgraph<OrderLine> lines = graph.addSubgraph("lines");
 lines.addAttributeNodes("product");
 ```
 
-**B. Graph đúng nhưng vẫn thấy nhiều câu SQL**
+**B. Graph is right, yet many SQL statements are still seen**
 
-Không nhất thiết là lỗi. JPA graph mô tả fetch requirements; provider có thể dùng nhiều SELECT, batching hoặc cache. Đo số round trips và so sánh với baseline.
+Not necessarily a bug. JPA graphs describe fetch requirements; the provider may use multiple SELECTs, batching, or caching. Measure round trips and compare against a baseline.
 
-**C. Query rất chậm sau khi thêm graph**
+**C. Query becomes very slow after adding a graph**
 
-Graph mới fetch một collection lớn hoặc nhiều collections gây nhân số hàng/bộ nhớ. Giảm graph hoặc tách queries.
+The new graph fetches a large collection or multiple collections, multiplying rows/memory. Shrink the graph or split queries.
 
-**D. Phân trang query list đột nhiên chậm**
+**D. List query pagination suddenly becomes slow**
 
-Graph to-many làm provider cần xử lý pagination trong RAM. Đổi sang graph to-one/DTO/two-phase IDs.
+A to-many graph forces the provider to handle pagination in RAM. Switch to a to-one graph, DTO, or two-phase IDs.
 
-**E. `IllegalArgumentException` khi tạo graph**
+**E. `IllegalArgumentException` when building the graph**
 
-Có thể tên attribute sai hoặc không phải relationship/managed type phù hợp cho subgraph. Kiểm tra mapping, static metamodel và path.
+Attribute name may be wrong or not a relationship/managed type valid for a subgraph. Check mappings, static metamodel, and paths.
 
-**F. `getEntityGraph(name)` không tìm thấy**
+**F. `getEntityGraph(name)` cannot find the graph**
 
-Named graph annotation chưa nằm trên managed entity của persistence unit, tên sai hoặc chưa deploy lại metadata.
+The named graph annotation is not on a managed entity in the persistence unit, the name is wrong, or metadata wasn't redeployed.
 
-**G. JSON response lộ nhiều field hơn cần thiết**
+**G. JSON response leaks more fields than intended**
 
-Entity được serialize trực tiếp; fetch graph không phải security filter. Dùng DTO rõ hợp đồng.
+The entity was serialized directly; fetch graphs are not security filters. Use explicit contract DTOs.
 
-**H. Fetchgraph không làm EAGER association biến mất khỏi SQL**
+**H. Fetchgraph does not make an EAGER association disappear from SQL**
 
-Provider được phép tải thêm state/strategy phụ thuộc mapping/version. Không dựa vào graph để loại bỏ hoàn toàn mọi fetch; đo và xem behavior của provider.
+Providers are permitted to load additional state/strategies depending on mapping and version. Do not rely on graphs to eliminate every fetch; measure and verify provider behavior.
 
-## 59. Quan sát SQL và kiểm tra N+1
+## 59. Observing SQL and checking for N+1
 
-Với Hibernate/Spring Boot trong môi trường phát triển, có thể cấu hình logging:
+With Hibernate/Spring Boot in development, you can configure logging:
 
 ```yaml
 logging:
@@ -2279,32 +2279,32 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Cảnh báo: SQL bind logging có thể ghi email, ID khách hàng hoặc dữ liệu nhạy cảm. Không bật ở production không kiểm soát.
+Warning: SQL bind logging can record emails, customer IDs, or sensitive data. Do not enable it uncontrolled in production.
 
-Khi thử graph list/detail, quan sát:
+When testing list/detail graphs, observe:
 
-1. Có bao nhiêu SQL statements từ lúc query tới lúc map DTO?
-2. Sau khi duyệt `getCustomer()` có phát sinh SELECT bổ sung không?
-3. Sau khi duyệt `getLines()` có phát sinh SELECT bổ sung không?
-4. Mỗi `line.getProduct()` có tạo N+1 không?
-5. Result set JOIN có bao nhiêu rows so với số root entities?
-6. Có fetch thêm `shipments` dù use case không cần?
-7. Pagination được thực hiện ở database hay bộ nhớ?
-8. Có cảnh báo `MultipleBagFetchException` hoặc pagination over collection fetch?
-9. SQL có bị lặp các columns lớn nhiều lần không?
-10. Hiệu quả khác thế nào giữa cold/warm cache?
+1. How many SQL statements execute from query to DTO mapping?
+2. After iterating `getCustomer()`, are extra SELECTs triggered?
+3. After iterating `getLines()`, are extra SELECTs triggered?
+4. Does each `line.getProduct()` cause N+1?
+5. How many rows does the JOIN result set have compared to root entities?
+6. Is `shipments` fetched even though the use case doesn't need it?
+7. Does pagination happen in the database or in memory?
+8. Are there `MultipleBagFetchException` or pagination-over-collection-fetch warnings?
+9. Are large columns repeated many times in SQL?
+10. How does performance differ between cold and warm caches?
 
-Một graph hợp lý thường làm giảm N+1 nhưng không nhất thiết giảm số lượng bytes trong mọi trường hợp. Cần đánh giá đồng thời **số statement, số hàng, kích thước dữ liệu và thời gian thực thi**.
+A reasonable graph usually reduces N+1, though it does not necessarily reduce total bytes in every case. Evaluate **statement count, row count, data size, and execution time** together.
 
-## 60. N+1 không chỉ xảy ra ở Customer
+## 60. N+1 does not happen only on Customer
 
-Một query đã fetch Customer:
+A query that already fetches Customer:
 
 ```java
 graph.addAttributeNodes("customer");
 ```
 
-có thể loại bỏ N+1 khi đọc Customer nhưng vẫn còn:
+may eliminate N+1 when reading Customer, yet still leave:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -2314,97 +2314,97 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Có thể phát sinh N+1 ở tầng Lines và Product nếu chúng không có trong graph, hoặc trả về nhiều collection loads.
+N+1 can still occur at the Lines and Product levels if they are absent from the graph, or trigger many collection loads.
 
-Không chữa N+1 bằng cách mỗi lần thấy SQL thêm thì fetch mọi association. Hỏi:
+Do not fix N+1 by fetching every association every time extra SQL shows up. Ask:
 
-- Use case có thật sự cần Lines/Product cho danh sách này không?
-- Có thể trả DTO projection thay vì hydrate collection?
-- Có thể batch load Lines theo order IDs?
-- Có cần phân trang Lines riêng?
-- Có thể chỉ fetch Lines/Product trong detail của một order?
+- Does this list use case really need Lines/Product?
+- Can we return a DTO projection instead of hydrating collections?
+- Can we batch-load Lines by order IDs?
+- Should Lines be paginated separately?
+- Can Lines/Product be fetched only in single-order detail?
 
-Cách giải quyết đúng là **chọn hình dạng dữ liệu cho use case**, không mở rộng graph vô hạn.
+The right solution is **choosing the data shape for the use case**, not expanding the graph endlessly.
 
-## 61. Graph và batch fetching
+## 61. Graphs and batch fetching
 
-Các provider như Hibernate có thể hỗ trợ batch loading của LAZY associations, ví dụ thông qua `@BatchSize` hoặc cấu hình default batch fetch size.
+Providers like Hibernate support batch loading of LAZY associations, for example via `@BatchSize` or default batch fetch size configuration.
 
-Ý tưởng:
+Idea:
 
 ```text
-Thay vì:
+Instead of:
   SELECT lines WHERE order_id = 1
   SELECT lines WHERE order_id = 2
   SELECT lines WHERE order_id = 3
   ...
 
-Có thể batch:
+Batching can run:
   SELECT lines WHERE order_id IN (1, 2, 3, ...)
 ```
 
-**Batch fetching không phải Entity Graph.**
+**Batch fetching is not Entity Graph.**
 
-- Graph nói association nào cần eager cho query.
-- Batch fetching nói cách gom những association loads thành batches khi truy cập.
-- Hai cơ chế có thể bổ sung cho nhau.
+- Graph says which associations should be eager for a query.
+- Batch fetching says how to group association loads into batches when accessed.
+- The two mechanisms can complement each other.
 
-Với danh sách nhiều orders và cần Lines nhưng không muốn JOIN fetch collection ngay trong paginated query, batch fetching/secondary query có thể là chiến lược thích hợp.
+For lists of many orders needing Lines without immediately JOIN-fetching the collection inside a paginated query, batch fetching or secondary queries can be an appropriate strategy.
 
-Cần đo database thực tế vì batch size quá lớn cũng tăng SQL parameter count và memory.
+Measure against the real database because an overly large batch size increases SQL parameter counts and memory.
 
-## 62. Graph và quản lý cache của nhiều request
+## 62. Graphs and multi-request cache/state management
 
-Không nên cache một `EntityManager` hoặc `Stored graph builder` mutable toàn cục để nhiều threads đồng thời sửa:
+Do not cache an `EntityManager` or a global mutable `Stored graph builder` for multiple threads to modify concurrently:
 
 ```java
-// Thiết kế không nên dùng nếu các request cùng mutate graph:
+// Design to avoid if requests mutate the graph together:
 static EntityGraph<PurchaseOrder> SHARED_MUTABLE_GRAPH;
 ```
 
-EntityManager không thread-safe, còn cấu trúc dynamic graph có thể được sửa qua `addAttributeNodes()/addSubgraph()`.
+EntityManager is not thread-safe, and dynamic graph structures can be mutated via `addAttributeNodes()/addSubgraph()`.
 
-Thay vào đó:
+Instead:
 
-- Dùng named graph metadata có tên rõ ràng.
-- Hoặc tạo một dynamic graph mới theo request/use case.
-- Nếu muốn reuse cấu trúc, reuse **factory method** thay vì mutate cùng graph từ nhiều luồng.
-- Không cache managed entity từ request này rồi dùng ở EntityManager khác như thể vẫn managed.
-- Nếu có second-level cache, xử lý nó theo hợp đồng provider, không bằng cách giữ Java object references vô thời hạn.
+- Use clearly named graph metadata.
+- Or build a fresh dynamic graph per request/use case.
+- If you want to reuse construction logic, reuse a **factory method** rather than mutating the same graph from multiple threads.
+- Do not cache a managed entity from one request and use it in another EntityManager as if it were still managed.
+- If using a second-level cache, handle it per the provider contract rather than holding Java object references indefinitely.
 
-Entity Graph là metadata về **fetch plan**, không phải cơ chế session sharing.
+Entity Graph is **fetch plan** metadata, not a session-sharing mechanism.
 
-## 63. So sánh EntityGraph, DTO, Fetch Join và Batch Loading
+## 63. Comparing EntityGraph, DTO, Fetch Join, and Batch Loading
 
-| Phương án | Tốt khi | Rủi ro/giới hạn |
+| Approach | Good when | Risks/limitations |
 |---|---|---|
-| Dynamic EntityGraph | Fetch plan thay đổi theo vài use cases | Path strings, có thể vô tình fetch quá rộng |
-| `@NamedEntityGraph` | Graph ổn định, dùng lặp lại | Metadata dài, tên dễ sai |
-| JPQL `JOIN FETCH` | Query cố định cần một vài associations | Fetch logic gắn chặt với JPQL; to-many pagination |
-| Criteria `fetch()` | Criteria query cần fetch plan cố định | Fetch không phải Join Path portable; khó count query |
-| EntityGraph + Criteria | Query động và fetch plan tách rời | Cần quản lý cả query tree và graph |
-| DTO projection | Chỉ cần vài fields/aggregate | Không có managed entity graph để sửa |
-| Batch fetching | Nhiều lazy associations cần load theo nhóm | Provider-specific configuration, vẫn có thêm round trips |
-| Query IDs rồi fetch graph | Trang root kèm collection | Hai query phases, cần sắp lại IDs |
-| Query riêng cho child | Child list lớn hoặc chỉ cần subset | Nhiều truy vấn, cần phối hợp transaction |
+| Dynamic EntityGraph | Fetch plan varies across several use cases | Path strings, risk of accidentally fetching too wide |
+| `@NamedEntityGraph` | Stable, frequently reused graph | Verbose metadata, error-prone string names |
+| JPQL `JOIN FETCH` | Fixed query needing a few associations | Fetch logic coupled to JPQL; to-many pagination |
+| Criteria `fetch()` | Criteria query needing a fixed fetch plan | Fetch is not a portable Join Path; hard for count queries |
+| EntityGraph + Criteria | Dynamic query separated from fetch plan | Must manage both query tree and graph |
+| DTO projection | Only a few fields/aggregates needed | No managed entity graph for updates |
+| Batch fetching | Many lazy associations loaded in groups | Provider-specific config, still extra round trips |
+| Query IDs then fetch graph | Root page with collection | Two query phases, must restore ID order |
+| Separate child query | Large child list or only a subset needed | Multiple queries, needs transaction coordination |
 
-Không có một “best practice” duy nhất cho mọi màn hình. **Kết quả đúng, chi phí SQL và khả năng bảo trì** mới là tiêu chí.
+There is no single "best practice" for every screen. **Correct results, SQL cost, and maintainability** are the real criteria.
 
-## 64. Quy trình thiết kế graph theo trường hợp sử dụng
+## 64. Process for designing a graph by use case
 
-Trước khi viết `addAttributeNodes`, trả lời những câu hỏi:
+Before writing `addAttributeNodes`, answer these questions:
 
-**Bước 1 — Xác định loại output**
+**Step 1 — Identify the output type**
 
-Trả managed entity để xử lý nghiệp vụ, DTO cho API, hay scalar aggregate?
+Returning managed entities for business processing, DTOs for an API, or scalar aggregates?
 
-**Bước 2 — Xác định root entity**
+**Step 2 — Identify the root entity**
 
-Ví dụ màn hình đơn hàng chọn `PurchaseOrder`, không chọn `Customer` rồi fetch toàn bộ orders chỉ để tìm một order.
+For example, an order screen picks `PurchaseOrder`, rather than picking `Customer` and fetching all orders just to find one order.
 
-**Bước 3 — Vẽ association paths thật sự được đọc**
+**Step 3 — Sketch the association paths actually read**
 
-Mẫu:
+Template:
 
 ```text
 PurchaseOrder
@@ -2414,89 +2414,89 @@ PurchaseOrder
     └── product.sku
 ```
 
-**Bước 4 — Chia to-one và to-many**
+**Step 4 — Separate to-one and to-many**
 
-To-one fetch thường dễ kiểm soát cardinality hơn; to-many fetch có thể tăng số SQL rows.
+To-one fetches usually have easily controlled cardinality; to-many fetches can multiply SQL rows.
 
-**Bước 5 — Chọn named hoặc dynamic graph**
+**Step 5 — Choose named or dynamic graph**
 
-Graph dùng nhiều lần → named. Graph linh hoạt theo feature → dynamic factory với các biến thể được kiểm soát.
+Reused frequently → named. Flexible by feature → dynamic factory with controlled variants.
 
-**Bước 6 — Chọn fetchgraph hay loadgraph**
+**Step 6 — Choose fetchgraph or loadgraph**
 
-Muốn graph eager tối thiểu có chủ đích → fetchgraph. Muốn bổ sung vào defaults → loadgraph.
+Want an intentional minimal eager graph → fetchgraph. Want to supplement defaults → loadgraph.
 
-**Bước 7 — Gắn graph vào find/JPQL/Criteria/Spring Data**
+**Step 7 — Attach graph to find/JPQL/Criteria/Spring Data**
 
-Đừng quên giữ WHERE, ORDER BY và authorization trong query/service.
+Do not forget to keep WHERE, ORDER BY, and authorization in the query/service.
 
-**Bước 8 — Kiểm tra pagination**
+**Step 8 — Check pagination**
 
-Graph có to-many? Cân nhắc hai query phases hoặc batch loading.
+Does the graph contain to-many? Consider two query phases or batch loading.
 
-**Bước 9 — Map sang DTO nếu trả API**
+**Step 9 — Map to DTO if returning from an API**
 
-Không serialize nguyên entity graph không kiểm soát.
+Do not serialize the raw entity graph uncontrolled.
 
-**Bước 10 — Đo SQL thực tế**
+**Step 10 — Measure actual SQL**
 
-Xem statements, rows, duplicates, cache và latency với dữ liệu đại diện.
+Inspect statements, rows, duplicates, cache behavior, and latency with representative data.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A[Use case cần dữ liệu gì?] --> B{Cần managed entity?}
-    B -->|Không| C[Ưu tiên DTO / scalar projection]
-    B -->|Có| D[Vẽ association paths]
-    D --> E{Có to-many collection?}
-    E -->|Không| F[Graph to-one nhỏ]
-    E -->|Có| G{Query nhiều root hoặc phân trang?}
-    G -->|Có| H[Trang IDs + fetch / batch load]
-    G -->|Không| I[Graph subgraph theo detail]
-    F --> J[Chọn named / dynamic]
+    A["What data does the use case need?"] --> B{"Need managed entity?"}
+    B -->|"No"| C["Prefer DTO / scalar projection"]
+    B -->|"Yes"| D["Sketch association paths"]
+    D --> E{"Any to-many collection?"}
+    E -->|"No"| F["Small to-one graph"]
+    E -->|"Yes"| G{"Multiple roots or pagination?"}
+    G -->|"Yes"| H["Page IDs + fetch / batch load"]
+    G -->|"No"| I["Detail graph with subgraph"]
+    F --> J["Choose named / dynamic"]
     H --> J
     I --> J
-    J --> K[fetchgraph hoặc loadgraph]
-    K --> L[Áp vào query, giữ WHERE/security]
-    L --> M[Map DTO và quan sát SQL]
+    J --> K["fetchgraph or loadgraph"]
+    K --> L["Apply to query, keep WHERE/security"]
+    L --> M["Map DTO and observe SQL"]
 ```
 
-## 65. Những lỗi thường gặp và cách khắc phục
+## 65. Common errors and how to fix them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Graph không tìm thấy theo tên | Annotation chưa được scan hoặc sai tên | Kiểm tra managed entity, tên graph và persistence unit |
-| `addSubgraph("product")` báo lỗi | Product không phải attribute của root hiện tại | Tạo subgraph từ `lines` trước |
-| `addAttributeNodes("customer_id")` lỗi | Dùng tên cột SQL thay vì field Java | Dùng `"customer"` |
-| Customer vẫn tạo N+1 | Query không gắn hint hoặc graph thiếu Customer | Kiểm tra hint và SQL |
-| Product vẫn tạo N+1 | Chỉ fetch Lines, chưa fetch Product | Thêm `lines.product` subgraph |
-| Fetchgraph không giảm số SELECT như kỳ vọng | Provider dùng secondary selects/cache | Quan sát execution strategy, không giả định một JOIN |
-| Graph detail làm query list chậm | Fetch Lines to-many cho quá nhiều orders | Dùng graph list/DTO |
-| Page chứa thiếu root hoặc paginate trong RAM | Fetch collection cùng pagination | Hai giai đoạn IDs + fetch/batch |
-| COUNT query báo lỗi | Áp fetch graph cho query chỉ trả Long | Không áp graph cho count |
-| `MultipleBagFetchException` | Hibernate cố fetch nhiều bag collections | Tách collections, không đổi List thành Set bừa |
-| Duplicate result entities | Collection JOIN làm nhân rows | DISTINCT khi cần, thiết kế query đúng cardinality |
-| Graph chỉ fetch Lines khớp SKU theo kỳ vọng sai | Entity graph không lọc collection | Dùng EXISTS filter root; query child riêng nếu cần subset |
-| LazyInitializationException sau service | Graph thiếu association dùng sau transaction | Fetch đúng lúc và map DTO trong service |
-| JSON trả thừa fields/vòng lặp | Serialize entity graph trực tiếp | DTO response rõ hợp đồng |
-| fetchgraph vs loadgraph cho kết quả khác | EAGER mapping không được khai trong graph | Hiểu semantics và kiểm tra provider |
-| Không đổi được default LAZY/EAGER trong mapping | Graph là per-query plan, không thay annotation | Chọn graph/hint đúng nơi |
-| `getEntityGraph(...)` trên tên subgraph lỗi | NamedSubgraph không phải top-level graph | Lấy tên NamedEntityGraph chứa nó |
-| Graph lồng sâu gây memory spike | Fetch nhiều tầng không giới hạn | Giảm chiều sâu, chia query |
-| Graph không cập nhật dữ liệu đã load như mong đợi | Entity đã managed trong first-level cache | Thiết kế load từ đầu, refresh khi an toàn |
-| Test local nhanh nhưng production chậm | Cache ấm, dataset nhỏ, cardinality khác | Integration/performance tests đại diện |
-| Graph dùng với DTO native SQL không có tác dụng | Không có owner entity fetch | Dùng DTO mapping/projection phù hợp |
-| Không giữ đúng thứ tự Lines | Graph không sắp xếp collection | `@OrderBy`/query riêng/sort DTO |
-| Lộ dữ liệu tenant khác | Graph không lọc theo tenant | Query/security predicate và DB isolation |
-| AttributePaths Spring Data lỗi khi refactor | String path không được đổi theo field | Kiểm tra mapping/integration tests |
-| Graph chứa hai collections lớn | Cartesian explosion | Batch/separate queries |
+| Graph not found by name | Annotation not scanned or wrong name | Check managed entity, graph name, and persistence unit |
+| `addSubgraph("product")` throws error | Product is not an attribute of current root | Create subgraph from `lines` first |
+| `addAttributeNodes("customer_id")` fails | Used SQL column name instead of Java field | Use `"customer"` |
+| Customer still causes N+1 | Query lacks hint or graph lacks Customer | Check hint and SQL |
+| Product still causes N+1 | Only fetched Lines, missing Product | Add `lines.product` subgraph |
+| Fetchgraph doesn't reduce SELECTs as expected | Provider uses secondary selects/cache | Observe execution strategy, don't assume single JOIN |
+| Detail graph makes list query slow | Fetching to-many Lines for too many orders | Use list graph/DTO |
+| Page misses roots or paginates in RAM | Collection fetch combined with pagination | Two-phase IDs + fetch/batch |
+| COUNT query fails | Applied fetch graph to query returning Long | Never apply graph to count queries |
+| `MultipleBagFetchException` | Hibernate tries to fetch multiple bag collections | Split collections; don't blindly switch List to Set |
+| Duplicate result entities | Collection JOIN multiplies rows | Use DISTINCT when needed, design query for proper cardinality |
+| Expected graph to fetch only SKU-matching Lines | Entity graph does not filter collections | Use EXISTS to filter root; query child separately for subsets |
+| LazyInitializationException after service | Graph lacked association used post-transaction | Fetch appropriately and map DTO inside service |
+| JSON returns extra fields/cycles | Serialized entity graph directly | Use explicit contract response DTOs |
+| fetchgraph vs loadgraph yields different output | EAGER mappings not listed in graph | Understand semantics and verify provider behavior |
+| Cannot permanently change LAZY/EAGER defaults | Graph is a per-query plan, does not alter annotations | Place graphs/hints appropriately |
+| `getEntityGraph(...)` on subgraph name fails | NamedSubgraph is not a top-level graph | Look up the containing NamedEntityGraph name |
+| Deeply nested graph causes memory spike | Unbounded multi-level fetching | Reduce depth, split queries |
+| Graph doesn't refresh already loaded data | Entity already managed in first-level cache | Load properly upfront; use refresh only when safe |
+| Local tests fast but production slow | Warm cache, small dataset, different cardinality | Representative integration/performance tests |
+| Graph with native SQL DTO has no effect | No owner entity being fetched | Use appropriate DTO mapping/projection |
+| Lines ordering not preserved | Graph does not sort collections | `@OrderBy`/separate query/DTO sorting |
+| Cross-tenant data leak | Graph does not filter by tenant | Query/security predicates and DB isolation |
+| Spring Data attributePaths breaks on refactor | String paths not updated with fields | Check mappings/integration tests |
+| Graph includes two large collections | Cartesian explosion | Batch/separate queries |
 
-## 66. Bài tập 1: graph cho danh sách
+## 66. Exercise 1: graph for a list
 
-Yêu cầu: tìm 20 orders PAID mới nhất, hiển thị tên Customer, không cần Lines.
+Requirement: find the 20 latest PAID orders, showing Customer name, without needing Lines.
 
-Đáp án:
+Answer:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -2519,13 +2519,13 @@ List<PurchaseOrder> result = em.createQuery(
 .getResultList();
 ```
 
-Vì chỉ fetch to-one Customer, không tự đưa Lines to-many vào paginated query.
+Because only to-one Customer is fetched, to-many Lines are not unnecessarily pulled into the paginated query.
 
-## 67. Bài tập 2: graph cho chi tiết
+## 67. Exercise 2: graph for details
 
-Yêu cầu: lấy một PurchaseOrder, Customer, Lines và Product của mỗi Line.
+Requirement: fetch one PurchaseOrder, Customer, Lines, and the Product of each Line.
 
-Đáp án:
+Answer:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -2545,13 +2545,13 @@ PurchaseOrder detail = em.find(
 );
 ```
 
-Một graph hai tầng là đủ: root PurchaseOrder và subgraph OrderLine có node Product.
+A two-level graph suffices: root PurchaseOrder and OrderLine subgraph containing the Product node.
 
-## 68. Bài tập 3: khai báo named graph tương đương
+## 68. Exercise 3: declare an equivalent named graph
 
-Yêu cầu: đổi dynamic detail graph sang metadata.
+Requirement: convert the dynamic detail graph to metadata.
 
-Đáp án rút gọn:
+Abbreviated answer:
 
 ```java
 @NamedEntityGraph(
@@ -2574,11 +2574,11 @@ Yêu cầu: đổi dynamic detail graph sang metadata.
 )
 ```
 
-Khai annotation trên một managed entity thích hợp, sau đó `em.getEntityGraph("PurchaseOrder.detail")`.
+Declare the annotation on an appropriate managed entity, then call `em.getEntityGraph("PurchaseOrder.detail")`.
 
-## 69. Bài tập 4: fetchgraph so với loadgraph
+## 69. Exercise 4: fetchgraph vs loadgraph
 
-Giả sử:
+Suppose:
 
 ```text
 customer: LAZY
@@ -2586,17 +2586,17 @@ shipments: LAZY
 salesChannel: EAGER
 ```
 
-Graph chỉ khai Customer.
+The graph only declares Customer.
 
-**Câu hỏi:** điểm khác khi dùng `fetchgraph` và `loadgraph`?
+**Question:** What is the difference between `fetchgraph` and `loadgraph`?
 
-**Trả lời:** cả hai yêu cầu fetch Customer. Loadgraph vẫn tôn trọng EAGER của salesChannel theo mapping; fetchgraph mô tả tập eager tối thiểu từ graph, dù provider có thể fetch thêm state. Shipments không được yêu cầu eager trong cả hai nếu mapping là LAZY.
+**Answer:** Both request fetching Customer. Loadgraph still respects `salesChannel`'s mapping EAGER; fetchgraph defines the minimal eager set from the graph, though the provider may still fetch extra state. Shipments are not requested eager in either mode when mapped LAZY.
 
-## 70. Bài tập 5: tìm order có SKU-A và tải toàn bộ lines
+## 70. Exercise 5: find orders with SKU-A and load all lines
 
-Yêu cầu: chọn những orders có ít nhất một SKU-A nhưng trả đủ Lines (không chỉ SKU-A).
+Requirement: select orders with at least one SKU-A, returning full Lines (not just SKU-A).
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```jpql
 SELECT o
@@ -2609,51 +2609,51 @@ WHERE EXISTS (
 )
 ```
 
-Gắn graph detail có `lines.product` vào query. Điều kiện `EXISTS` lọc root; graph mô tả tải collection.
+Attach the detail graph containing `lines.product` to the query. The `EXISTS` condition filters the root; the graph describes loading the collection.
 
-## 71. Bài tập 6: 20 orders kèm Lines
+## 71. Exercise 6: 20 orders with Lines
 
-Một method `Page<PurchaseOrder>` dùng `@EntityGraph(attributePaths={"lines.product"})` quá chậm.
+A `Page<PurchaseOrder>` method using `@EntityGraph(attributePaths={"lines.product"})` is too slow.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
-- Query trang 20 IDs với thứ tự ổn định.
-- Query thứ hai `WHERE id IN :ids` với graph detail, không limit trên join to-many.
-- Sắp lại list theo thứ tự IDs.
-- Count query không chứa fetch.
-- Nếu Lines rất lớn, chuyển sang batch/child pagination thay vì load toàn bộ.
+- Query a page of 20 IDs with stable ordering.
+- Run a second query `WHERE id IN :ids` with the detail graph, without limits on the to-many join.
+- Reorder the list according to the ID sequence.
+- Count query has no fetch.
+- If Lines are huge, switch to batch/child pagination rather than loading all of them.
 
-## 72. Bài tập 7: hỗ trợ khách hàng chỉ cần Shipment mới nhất
+## 72. Exercise 7: customer support needs only the latest Shipment
 
-**Câu hỏi:** Có nên graph toàn bộ `shipments` rồi lấy phần tử cuối?
+**Question:** Should we graph all `shipments` and take the last element?
 
-**Trả lời:** Không nên nếu collection lớn. Graph không biểu diễn “chỉ Shipment mới nhất”. Lấy một Shipment bằng query riêng có `ORDER BY shippedAt DESC, id DESC` và `setMaxResults(1)`, hoặc DTO projection, phù hợp hơn.
+**Answer:** No if the collection is large. Graphs cannot express "only the latest Shipment". Fetching one Shipment with a separate query having `ORDER BY shippedAt DESC, id DESC` and `setMaxResults(1)`, or a DTO projection, is more appropriate.
 
-## 73. Bài tập 8: API chỉ cần ba scalar fields
+## 73. Exercise 8: API only needs three scalar fields
 
-Use case chỉ cần Order ID, code và Customer name.
+The use case only needs Order ID, code, and Customer name.
 
-**Câu hỏi:** Dùng graph detail có tốt không?
+**Question:** Is using the detail graph good here?
 
-**Trả lời:** Không. Dùng JPQL `SELECT NEW ...` hoặc Criteria `cb.construct(...)` để trả DTO trực tiếp, tránh hydrate cả Lines/Product.
+**Answer:** No. Use JPQL `SELECT NEW ...` or Criteria `cb.construct(...)` to return a DTO directly, avoiding hydrating all Lines/Product.
 
-## 74. Bài tập 9: gặp MultipleBagFetchException
+## 74. Exercise 9: encountering MultipleBagFetchException
 
-Graph chứa `lines` và `shipments`, cả hai ánh xạ bằng List dạng bag trong Hibernate.
+A graph contains `lines` and `shipments`, both mapped as bag-style Lists in Hibernate.
 
-**Cách xử lý:** Chọn graph fetch một collection; tải collection còn lại bằng query/batch riêng; cân nhắc DTO. Không thay List bằng Set chỉ nhằm né exception nếu domain cần List.
+**Resolution:** Have the graph fetch one collection; load the other via a separate query/batch; consider a DTO. Do not replace List with Set merely to dodge the exception if the domain requires List semantics.
 
-## 75. Bài tập 10: graph không tự phân quyền
+## 75. Exercise 10: graphs do not enforce authorization
 
-Một user truy cập `/orders/{id}` của tenant khác, service gọi `em.find(..., detailGraph)` theo ID và trả DTO.
+A user accesses `/orders/{id}` belonging to another tenant; the service calls `em.find(..., detailGraph)` by ID and returns a DTO.
 
-**Vấn đề:** fetch graph không giới hạn tenant. Service phải xác minh quyền xem và dùng query có tenant predicate hoặc cơ chế tenant isolation đáng tin cậy. Khi chưa có quyền, không trả bất kỳ dữ liệu graph nào ra response.
+**Issue:** Fetch graphs do not restrict tenants. The service must verify viewing rights and use a query with a tenant predicate or reliable tenant isolation. Without authorization, return no graph data in the response.
 
-## 76. Tổng kết
+## 76. Summary
 
-**Entity Graph** là công cụ quan trọng của kế hoạch tải JPA vì nó cho phép cùng một entity có những **fetch plans khác nhau theo từng trường hợp sử dụng**, thay vì cố định toàn bộ bằng `LAZY/EAGER` ở mapping.
+**Entity Graph** is an essential tool in JPA fetch planning because it lets the same entity have **different fetch plans per use case**, instead of fixing everything via `LAZY/EAGER` in mappings.
 
-Mẫu dynamic:
+Dynamic pattern:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -2673,7 +2673,7 @@ PurchaseOrder detail = em.find(
 );
 ```
 
-Mẫu named graph:
+Named graph pattern:
 
 ```java
 @NamedEntityGraph(
@@ -2696,17 +2696,17 @@ Mẫu named graph:
 )
 ```
 
-Và các nguyên tắc không thể bỏ qua:
+And the non-negotiable principles:
 
-1. **EntityGraph mô tả những attributes cần được fetch**, không tự quyết định WHERE, ORDER BY, authorization hay SQL JOIN cụ thể.
-2. **Subgraph mô tả association lồng nhiều tầng**, ví dụ `Order → Lines → Product`.
-3. **Named graph** thích hợp cho fetch plans ổn định; **dynamic graph** thích hợp cho các biến thể được server kiểm soát.
-4. **fetchgraph** và **loadgraph** có semantics khác nhau với attributes không được liệt kê, đặc biệt EAGER mappings.
-5. **Graph to-one thường thuận tiện cho danh sách; graph to-many cần cân nhắc cardinality**, nhất là pagination và nhiều collections.
-6. **Entity Graph không lọc phần tử collection**. Dùng predicate/subquery để chọn root, và query child riêng nếu cần danh sách con đã lọc.
-7. **Đừng dùng graph cho count/DTO scalar projection** chỉ vì repository query khác có graph.
-8. **N+1 cần được giải quyết theo use case**, không bằng cách fetch toàn bộ domain model.
-9. **Dùng DTO tại service boundary** khi trả API để tránh lazy access, vòng quan hệ và rò rỉ dữ liệu.
-10. **Đo SQL, bộ nhớ và số hàng thực tế** vì provider có quyền chọn chiến lược fetch khác nhau.
+1. **EntityGraph describes which attributes need fetching**, not WHERE, ORDER BY, authorization, or specific SQL JOINs.
+2. **Subgraphs describe multi-level nested associations**, such as `Order → Lines → Product`.
+3. **Named graphs** suit stable fetch plans; **dynamic graphs** suit server-controlled variations.
+4. **fetchgraph** and **loadgraph** have different semantics for unlisted attributes, especially EAGER mappings.
+5. **To-one graphs are usually safe for lists; to-many graphs require cardinality care**, especially with pagination and multiple collections.
+6. **Entity Graphs do not filter collection elements**. Use predicates/subqueries to select roots, and separate child queries when a filtered child list is needed.
+7. **Do not apply graphs to count or DTO scalar projections** just because another repository query has one.
+8. **Solve N+1 per use case**, not by fetching the entire domain model.
+9. **Use DTOs at the service boundary** for API responses to prevent lazy access, cycles, and data leaks.
+10. **Measure actual SQL, memory, and row counts** because providers may choose different fetch strategies.
 
-Nắm vững cách **tạo entity graph và subgraph theo trường hợp sử dụng** giúp developer thiết kế lớp persistence vừa tránh truy vấn thừa, vừa không tải graph quá rộng, giữ được ranh giới rõ giữa **dữ liệu cần tìm**, **dữ liệu cần tải** và **dữ liệu được phép trả cho người dùng**.
+Mastering how to **create entity graphs and subgraphs by use case** helps developers design persistence layers that avoid redundant queries without loading overly wide graphs, keeping clear boundaries between **what data to find**, **what data to load**, and **what data is allowed to be returned to users**.

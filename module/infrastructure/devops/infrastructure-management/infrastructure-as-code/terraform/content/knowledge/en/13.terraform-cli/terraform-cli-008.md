@@ -1,38 +1,38 @@
-# Hiểu chế độ không tương tác, -input=false và xử lý mã thoát
+# Understanding Non-Interactive Mode, -input=false, and Exit Code Handling
 
-## Mục tiêu
+## Objectives
 
-Terraform thường chạy trong terminal tương tác: CLI có thể yêu cầu nhập giá trị cho input variable, xác nhận thao tác apply hoặc quyết định cách xử lý thay đổi backend. Trong CI/CD, container hoặc tác vụ tự động, không có người ngồi chờ trả lời các câu hỏi đó. Một pipeline cần biết trước dữ liệu đầu vào, tắt các prompt tương tác, phân biệt kế hoạch không có thay đổi với kế hoạch có thay đổi, và xử lý chính xác mã thoát của tiến trình Terraform.
+Terraform often runs in an interactive terminal: the CLI can prompt for input variable values, confirmation to apply, or how to handle backend changes. In CI/CD, containers, or automated tasks, no human is waiting to answer those prompts. A pipeline must know its input data ahead of time, disable interactive prompts, distinguish a no-change plan from a plan with changes, and handle Terraform process exit codes accurately.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Bài này tập trung vào chế độ chạy không tương tác, cách dùng `-input=false`, sự khác nhau giữa đầu vào và phê duyệt, cùng cách đọc exit code để pipeline không nhầm thay đổi dự kiến với lỗi thực thi.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to the `plan`/`apply` workflow and the dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployment. This lesson focuses on non-interactive execution mode, using `-input=false`, the difference between input prompts and approval, and reading exit codes so pipelines do not mistake planned changes for execution errors.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt lệnh Terraform chạy tương tác và không tương tác.
-- Giải thích `-input=false` làm gì và những việc nó không làm.
-- Cấp input variable và thông tin xác thực backend/provider cho tiến trình tự động.
-- Phân biệt `-input=false` với `-auto-approve`.
-- Giải thích các exit code `0`, `1`, `2` khi dùng `terraform plan -detailed-exitcode`.
-- Viết nhánh xử lý exit code an toàn trong Bash và PowerShell.
-- Thiết kế pipeline chỉ apply sau khi plan có thay đổi đã được review và phê duyệt.
-- Bảo vệ saved plan, state và log trong quy trình CI/CD.
+- Distinguish interactive and non-interactive Terraform command execution.
+- Explain what `-input=false` does and what it does not do.
+- Supply input variables and backend/provider authentication to automated runs.
+- Distinguish `-input=false` from `-auto-approve`.
+- Explain exit codes `0`, `1`, and `2` when using `terraform plan -detailed-exitcode`.
+- Write safe exit code handling branches in Bash and PowerShell.
+- Design pipelines that apply only after a plan with changes has been reviewed and approved.
+- Protect saved plans, state, and logs in CI/CD workflows.
 
-## Vì sao pipeline cần chế độ không tương tác?
+## Why Do Pipelines Need Non-Interactive Mode?
 
-Trong terminal cá nhân, Terraform có thể hỏi người dùng khi thiếu input variable hoặc cần xác nhận một thao tác. Điều này hữu ích khi học và thử nghiệm, nhưng không phù hợp với pipeline tự động vì tiến trình có thể bị treo chờ input hoặc thất bại khi không có terminal.
+In a personal terminal, Terraform can prompt the user when an input variable is missing or confirmation is required. This is convenient when learning and experimenting, but unsuitable for automated pipelines because processes can hang waiting for input or fail when no interactive terminal is attached.
 
-Các tình huống có thể phát sinh prompt gồm:
+Situations that can trigger prompts include:
 
-- Input variable không có `default` và chưa được cấp giá trị.
-- Lệnh `terraform apply` cần người vận hành xác nhận kế hoạch.
-- `terraform init` phát hiện thay đổi backend và cần xác nhận cách xử lý state.
-- Một tùy chọn CLI hoặc backend yêu cầu giá trị mà pipeline chưa cung cấp.
+- An input variable lacks a `default` and has not been supplied a value.
+- `terraform apply` needs an operator to confirm the plan.
+- `terraform init` detects a backend change and needs confirmation on how to handle state.
+- A CLI option or backend requires a value the pipeline has not supplied.
 
-Một job CI/CD nên nhận mọi đầu vào từ cấu hình đã review, file biến phù hợp với môi trường, biến môi trường hoặc secret store. Khi thiếu dữ liệu bắt buộc, job cần thất bại sớm với thông báo rõ ràng thay vì chờ người dùng.
+A CI/CD job should receive all inputs from reviewed configuration, environment-appropriate variable files, environment variables, or a secret store. When required data is missing, the job must fail fast with a clear error rather than waiting for user input.
 
-## `-input=false` có tác dụng gì?
+## What Does `-input=false` Do?
 
-`-input=false` yêu cầu Terraform không hỏi người dùng nhập dữ liệu tương tác trong lệnh đang chạy. Có thể dùng với các lệnh như `init`, `plan` và `apply`:
+`-input=false` instructs Terraform not to prompt the user for interactive input during the running command. It can be used with commands such as `init`, `plan`, and `apply`:
 
 ```shell
 terraform init -input=false
@@ -40,30 +40,30 @@ terraform plan -input=false
 terraform apply -input=false
 ```
 
-Khi tắt input, Terraform cần nhận giá trị từ nguồn đã được cung cấp. Nếu một input variable bắt buộc chưa có giá trị, Terraform báo lỗi thay vì hiển thị prompt. Tùy tình huống, thao tác cần xác nhận tương tác như migration backend cũng không thể chờ người dùng trả lời và sẽ thất bại nếu chưa được giải quyết bằng cấu hình hoặc tùy chọn phù hợp.
+When input is disabled, Terraform relies on values already supplied by configuration or flags. If a required input variable has no value, Terraform errors out instead of displaying a prompt. Depending on the situation, operations requiring interactive confirmation such as backend migration also cannot wait for a response and will fail unless resolved via configuration or appropriate flags.
 
-`-input=false` không tự tạo giá trị mặc định, không cấp credential, không bỏ qua lỗi cấu hình và không tự phê duyệt thay đổi. Nó chỉ tắt khả năng hỏi đáp trong lệnh đó.
+`-input=false` does not generate default values, supply credentials, ignore configuration errors, or auto-approve changes. It solely disables interactive prompting in that command.
 
-Có thể đặt biến môi trường `TF_INPUT=0` để tắt input cho các lệnh Terraform trong môi trường hiện tại. Khi cần kiểm soát rõ từng bước của pipeline, truyền `-input=false` ngay trên command line giúp người đọc thấy hành vi không tương tác tại vị trí sử dụng.
+You can set the `TF_INPUT=0` environment variable to disable input prompts for Terraform commands in the current environment. When explicit clarity is needed per pipeline step, passing `-input=false` directly on the command line makes the non-interactive behavior visible at the point of invocation.
 
-## Cấp input variable trước khi chạy
+## Supplying Input Variables Before Running
 
-Giả sử cấu hình có các biến:
+Suppose a configuration declares variables:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai."
+  description = "Deployment environment."
   type        = string
 }
 
 variable "instance_count" {
-  description = "Số instance cần tạo."
+  description = "Number of instances to create."
   type        = number
   default     = 2
 }
 ```
 
-`environment` không có default nên Terraform cần được cấp giá trị. Với lệnh không tương tác, có thể dùng file biến:
+`environment` has no default, so Terraform must be supplied a value. For non-interactive runs, you can use a variable file:
 
 ```hcl
 # prod.tfvars
@@ -71,29 +71,29 @@ environment    = "prod"
 instance_count = 3
 ```
 
-Sau đó chạy:
+Then run:
 
 ```shell
 terraform plan -input=false -var-file="prod.tfvars"
 ```
 
-Terraform đọc giá trị từ file và không cần hỏi người dùng. Những nguồn cấp biến phổ biến gồm:
+Terraform reads values from the file without prompting the user. Common variable sources include:
 
-| Nguồn | Ví dụ | Lưu ý |
+| Source | Example | Notes |
 |---|---|---|
-| Giá trị `default` trong variable | `default = 2` | Dùng khi biến không được ghi đè từ nguồn khác |
-| File biến tự động | `terraform.tfvars`, `*.auto.tfvars` | Terraform tự nạp theo quy tắc tên file |
-| File được chỉ định | `-var-file="prod.tfvars"` | Thể hiện rõ môi trường đang chạy |
-| Tham số CLI | `-var="environment=prod"` | Phù hợp với giá trị nhỏ, không nhạy cảm; tránh secret trên command line |
-| Biến môi trường | `TF_VAR_environment=prod` | Hữu ích khi nền tảng CI/CD inject giá trị lúc chạy |
+| `default` value in variable | `default = 2` | Used when not overridden by another source |
+| Auto-loaded variable files | `terraform.tfvars`, `*.auto.tfvars` | Terraform loads these automatically by filename rules |
+| Explicitly specified file | `-var-file="prod.tfvars"` | Makes the target environment explicit |
+| CLI flag | `-var="environment=prod"` | Good for small, non-sensitive values; avoid secrets on command line |
+| Environment variable | `TF_VAR_environment=prod` | Useful when CI/CD injects values at runtime |
 
-Khi cùng một biến được đặt ở nhiều nguồn, Terraform áp dụng quy tắc ưu tiên của input variable. Tránh đặt cùng biến ở nhiều nơi nếu không cần thiết; pipeline nên có một nguồn giá trị rõ ràng để việc review dễ dàng.
+When the same variable is set in multiple sources, Terraform follows input variable precedence rules. Avoid setting the same variable in multiple places unnecessarily; pipelines should have one clear source of truth for easy review.
 
-## Cấp credential cho provider và backend
+## Supplying Credentials for Providers and Backends
 
-`-input=false` không đăng nhập vào cloud hoặc backend thay cho bạn. Provider và backend cần được xác thực bằng cơ chế phù hợp của nền tảng chạy, chẳng hạn workload identity, IAM role, service principal hoặc secret được inject từ secret manager.
+`-input=false` does not log into the cloud or backend for you. Providers and backends must authenticate using an execution-platform-appropriate mechanism such as workload identity, IAM roles, service principals, or secrets injected from a secret manager.
 
-Ví dụ, khi chạy trên môi trường AWS đã được gán IAM role phù hợp, provider có thể sử dụng credential chain mặc định:
+For example, when running in an AWS environment with an assigned IAM role, the provider can use the default credential chain:
 
 ```hcl
 provider "aws" {
@@ -101,34 +101,34 @@ provider "aws" {
 }
 ```
 
-Pipeline không cần ghi access key vào HCL. Với nền tảng khác, dùng cơ chế xác thực tương ứng của provider và backend. Đảm bảo job có quyền tối thiểu cần thiết để đọc dependency, truy cập state và thực hiện những thay đổi đã được phê duyệt.
+The pipeline does not need access keys written in HCL. For other platforms, use the corresponding provider and backend authentication mechanism. Ensure the job has the least-privilege permissions required to read dependencies, access state, and apply approved changes.
 
-Không truyền mật khẩu hoặc token trong tham số `-var` nếu có thể tránh, vì command line có thể xuất hiện trong shell history, log hoặc thông tin tiến trình. Nếu cần input variable nhạy cảm, hãy inject qua secret store và bảo vệ state, plan artifact cùng log; `sensitive = true` chỉ che một số cách hiển thị, không tự loại secret khỏi state.
+Avoid passing passwords or tokens via `-var` flags whenever possible, because command lines can show up in shell history, logs, or process listings. If sensitive input variables are needed, inject them via a secret store and protect state, plan artifacts, and logs; `sensitive = true` only redacts certain displays and does not exclude secrets from state.
 
-## Phân biệt `-input=false` và `-auto-approve`
+## Distinguishing `-input=false` and `-auto-approve`
 
-Hai tùy chọn giải quyết hai loại tương tác khác nhau:
+These two options govern two distinct forms of interaction:
 
-| Tùy chọn | Điều khiển điều gì? | Tác động |
+| Option | Controls What? | Effect |
 |---|---|---|
-| `-input=false` | Prompt nhập dữ liệu | Terraform không yêu cầu người dùng nhập giá trị; thiếu dữ liệu bắt buộc sẽ thành lỗi |
-| `-auto-approve` | Prompt xác nhận apply | Bỏ qua câu hỏi xác nhận kế hoạch và cho phép apply trực tiếp |
+| `-input=false` | Input data prompts | Terraform does not prompt for values; missing required inputs fail |
+| `-auto-approve` | Apply confirmation prompt | Skips the plan approval prompt and allows direct apply |
 
-Ví dụ:
+Example:
 
 ```shell
 terraform apply -input=false
 ```
 
-Lệnh này tắt prompt nhập dữ liệu. Nếu apply trực tiếp cần xác nhận mà không có saved plan, Terraform không hỏi người dùng và mặc định xem xác nhận là bị từ chối, nên thay đổi không được áp dụng.
+This command disables input data prompts. If a direct apply requires confirmation without a saved plan, Terraform does not prompt the user and treats confirmation as declined, so changes are not applied.
 
 ```shell
 terraform apply -input=false -auto-approve
 ```
 
-Lệnh này vừa tắt prompt nhập dữ liệu, vừa bỏ qua bước xác nhận apply. Chỉ dùng khi pipeline đã có cơ chế phê duyệt và quyền triển khai rõ ràng. Không thêm `-auto-approve` chỉ để job chạy qua được; nếu không có gate review, một thay đổi sai có thể được áp dụng tự động.
+This command both disables input prompts and skips the apply confirmation step. Use it only when the pipeline already enforces clear approval gates and deployment permissions. Never add `-auto-approve` just to get a job to pass; without a review gate, erroneous changes could be applied automatically.
 
-Một quy trình khác là tạo saved plan, review artifact, rồi apply đúng plan đã lưu:
+An alternative workflow creates a saved plan, reviews the artifact, and applies the exact saved plan:
 
 ```shell
 terraform plan -input=false -out=tfplan
@@ -136,43 +136,43 @@ terraform show tfplan
 terraform apply -input=false tfplan
 ```
 
-Khi truyền saved plan file vào `terraform apply`, Terraform thực hiện chính kế hoạch đã lưu mà không hỏi xác nhận lần nữa. Saved plan vì thế có thể được đưa qua một bước review hoặc approval riêng trước khi apply. Plan file cần được bảo vệ vì có thể chứa dữ liệu nhạy cảm.
+When passing a saved plan file to `terraform apply`, Terraform executes that exact stored plan without asking for confirmation again. A saved plan can therefore pass through a dedicated review or approval step before apply. Plan files must be protected because they can contain sensitive data.
 
-## Exit code cơ bản của Terraform
+## Basic Terraform Exit Codes
 
-Exit code là mã số mà tiến trình trả về cho shell hoặc hệ thống CI/CD khi lệnh kết thúc. Thông thường, mã `0` biểu thị lệnh hoàn tất thành công và mã khác `0` biểu thị lỗi hoặc một trạng thái đặc biệt được lệnh quy định.
+An exit code is the numeric status returned by a process to the shell or CI/CD system when a command finishes. Typically, code `0` indicates successful completion and non-zero indicates an error or a command-defined special status.
 
-Đối với nhiều lệnh Terraform như `init`, `validate` và `apply`, pipeline thường xử lý `0` là thành công và `1` là lỗi. Tuy nhiên, cần đọc quy ước riêng của lệnh đang chạy; không nên áp một quy tắc duy nhất cho tất cả lệnh và mọi tùy chọn.
+For many Terraform commands like `init`, `validate`, and `apply`, pipelines commonly treat `0` as success and `1` as failure. However, always check the conventions of the specific command and flags being run; never apply a single blanket rule across all commands and options.
 
-Điểm đặc biệt quan trọng là `terraform plan -detailed-exitcode`:
+Of special importance is `terraform plan -detailed-exitcode`:
 
-| Exit code | Ý nghĩa khi dùng `-detailed-exitcode` | Cách pipeline nên hiểu |
+| Exit Code | Meaning with `-detailed-exitcode` | How Pipelines Should Interpret It |
 |---:|---|---|
-| `0` | Plan thành công, không có thay đổi | Không cần apply |
-| `1` | Có lỗi khi tạo plan | Dừng job và báo lỗi |
-| `2` | Plan thành công, có thay đổi | Lưu plan, chuyển sang review/approval |
+| `0` | Plan succeeded, no changes | No apply needed |
+| `1` | Error creating plan | Stop job and report error |
+| `2` | Plan succeeded, changes present | Save plan, proceed to review/approval |
 
-Nếu không dùng `-detailed-exitcode`, một plan thành công thường trả về `0` dù có hay không có thay đổi. Vì vậy, pipeline muốn phân biệt “không có thay đổi” với “có thay đổi” cần bật tùy chọn này và xử lý mã `2` như một trạng thái hợp lệ cần review, không phải lỗi kỹ thuật.
+Without `-detailed-exitcode`, a successful plan normally returns `0` whether changes exist or not. Therefore, pipelines needing to distinguish "no changes" from "changes present" must enable this option and treat code `2` as a valid status requiring review rather than a technical error.
 
-## Kết hợp `-detailed-exitcode` với saved plan
+## Combining `-detailed-exitcode` with a Saved Plan
 
-Có thể tạo plan file và nhận exit code trong cùng một lệnh:
+You can create a plan file and receive detailed exit codes in the same command:
 
 ```shell
 terraform plan -input=false -detailed-exitcode -var-file="prod.tfvars" -out="prod.tfplan"
 ```
 
-Nếu mã trả về là `0`, cấu hình không có thay đổi cần áp dụng. Nếu mã là `2`, Terraform đã tạo một kế hoạch có thay đổi; file `prod.tfplan` có thể được chuyển tới bước review. Nếu mã là `1`, quá trình tạo plan thất bại và pipeline cần dừng.
+If the return code is `0`, the configuration has no changes to apply. If the code is `2`, Terraform produced a plan with changes; `prod.tfplan` can be passed to the review step. If the code is `1`, planning failed and the pipeline must stop.
 
-Không tự động apply chỉ vì mã trả về là `2`. Mã này chỉ nói rằng có thay đổi; nó không xác nhận thay đổi đó an toàn hoặc đã được phê duyệt. Hãy review nội dung bằng `terraform show`, áp dụng policy check nếu có, rồi mới cho phép bước apply.
+Do not apply automatically just because the return code is `2`. This code only means changes exist; it does not confirm that those changes are safe or approved. Inspect contents with `terraform show`, run policy checks if available, and only then permit the apply step.
 
-Khi apply saved plan, state có thể đã thay đổi sau thời điểm tạo plan. Terraform có thể từ chối một saved plan đã lỗi thời; khi đó cần tạo plan mới và review lại thay vì cố áp dụng artifact cũ.
+When applying a saved plan, state may have changed since the plan was created. Terraform may reject a stale saved plan; in that case, generate a new plan and re-review instead of forcing an old artifact.
 
-## Xử lý exit code trong Bash
+## Handling Exit Codes in Bash
 
-Trong Bash, `$?` chứa exit code của lệnh gần nhất. Cần lưu mã ngay sau lệnh Terraform, trước khi chạy `echo`, `cat` hoặc lệnh khác vì những lệnh tiếp theo sẽ thay đổi `$?`.
+In Bash, `$?` holds the exit code of the most recently executed command. Capture this code immediately after the Terraform command, before running `echo`, `cat`, or any other command that would overwrite `$?`.
 
-Ví dụ xử lý `terraform plan -detailed-exitcode`:
+Example handling `terraform plan -detailed-exitcode`:
 
 ```bash
 if terraform plan -input=false -detailed-exitcode -out=tfplan; then
@@ -195,19 +195,19 @@ case "$plan_rc" in
 esac
 ```
 
-Cách viết `if ... else` giúp bắt cả mã `2` như một nhánh có thể xử lý. Nếu script dùng `set -e`, cần thiết kế nhánh kiểm tra có chủ đích như ví dụ để mã `2` không khiến shell dừng trước khi pipeline phân loại nó.
+The `if ... else` construct captures code `2` as a handleable branch. If a script uses `set -e`, write an intentional check branch like the example so code `2` does not abort the shell before the pipeline classifies it.
 
-Nếu plan có thay đổi, bước tiếp theo nên lưu artifact, yêu cầu review/approval và chỉ apply sau khi được cho phép:
+If the plan has changes, the next steps should store the artifact, require review/approval, and apply only after authorization:
 
 ```bash
 terraform apply -input=false tfplan
 ```
 
-Khi apply saved plan, không cần thêm `-auto-approve` để vượt prompt xác nhận của plan đã lưu. Quyền chạy bước apply và approval gate vẫn phải được kiểm soát ở nền tảng CI/CD.
+When applying a saved plan, you do not need to add `-auto-approve` to bypass a confirmation prompt for the stored plan. Permission to run the apply step and the approval gate must still be enforced by the CI/CD platform.
 
-## Xử lý exit code trong PowerShell
+## Handling Exit Codes in PowerShell
 
-Trong PowerShell, `$LASTEXITCODE` lưu mã thoát của chương trình native gần nhất, chẳng hạn `terraform.exe`. Hãy đọc giá trị này ngay sau lệnh Terraform:
+In PowerShell, `$LASTEXITCODE` holds the exit code of the most recent native program, such as `terraform.exe`. Read this variable immediately after the Terraform command:
 
 ```powershell
 terraform plan -input=false -detailed-exitcode -out=tfplan
@@ -227,30 +227,30 @@ switch ($planExitCode) {
 }
 ```
 
-`$?` và `$LASTEXITCODE` không giống nhau. `$?` cho biết trạng thái thành công của câu lệnh PowerShell gần nhất; `$LASTEXITCODE` chứa mã số tiến trình native. Khi cần phân biệt chính xác `0`, `1` và `2` từ Terraform, hãy dùng `$LASTEXITCODE`.
+`$?` and `$LASTEXITCODE` are not the same. `$?` reports the boolean success status of the last PowerShell command; `$LASTEXITCODE` holds the numeric exit code of the native process. When you need to distinguish `0`, `1`, and `2` accurately from Terraform, always use `$LASTEXITCODE`.
 
-Trong PowerShell 7, cấu hình `$PSNativeCommandUseErrorActionPreference` có thể ảnh hưởng cách native command trả mã khác 0 tương tác với error preference. Dù dùng phiên bản PowerShell nào, hãy kiểm tra và lưu `$LASTEXITCODE` ngay sau lệnh Terraform để nhánh xử lý không phụ thuộc vào output văn bản.
+In PowerShell 7, `$PSNativeCommandUseErrorActionPreference` can affect how non-zero native exit codes interact with error preferences. Regardless of PowerShell version, check and capture `$LASTEXITCODE` immediately after the Terraform command so branching never relies on parsing text output.
 
-## Mẫu luồng CI/CD có kiểm soát
+## Controlled CI/CD Flow Pattern
 
-Một pipeline có thể chia thành các bước sau:
+A pipeline can be structured into these steps:
 
 ~~~mermaid
 flowchart TD
-    A[Checkout cấu hình] --> B[Inject identity và input variables]
+    A[Checkout configuration] --> B[Inject identity and input variables]
     B --> C[terraform init -input=false]
     C --> D[terraform validate]
     D --> E[terraform plan -detailed-exitcode -out=tfplan]
     E --> F{Exit code?}
-    F -->|0: no changes| G[Đánh dấu plan thành công, không apply]
-    F -->|1: error| H[Dừng pipeline và báo lỗi]
-    F -->|2: changes| I[Publish plan artifact bảo mật]
-    I --> J[Review và approval]
+    F -->|0: no changes| G[Mark plan succeeded, skip apply]
+    F -->|1: error| H[Stop pipeline and report error]
+    F -->|2: changes| I[Publish plan artifact securely]
+    I --> J[Review and approval]
     J --> K[terraform apply tfplan]
-    K --> L[Hậu kiểm và ghi nhận kết quả]
+    K --> L[Post-check and record outcome]
 ~~~
 
-Mẫu Bash rút gọn cho phần plan:
+Condensed Bash pattern for the plan portion:
 
 ```bash
 set -e
@@ -268,48 +268,48 @@ if [ "$plan_rc" -eq 0 ]; then
   echo "No infrastructure changes."
 elif [ "$plan_rc" -eq 2 ]; then
   echo "Plan artifact is ready for review."
-  # Pipeline lưu tfplan và chờ approval ở job riêng.
+  # Pipeline stores tfplan and awaits approval in a separate job.
 else
   echo "Plan failed with exit code $plan_rc."
   exit "$plan_rc"
 fi
 ```
 
-Đoạn trên chỉ minh họa phần tạo và phân loại plan. Pipeline thực tế cần truyền artifact `tfplan` qua kênh bảo mật, gắn approval với đúng commit và môi trường, rồi chạy apply ở job có quyền triển khai. Không dùng lại plan artifact sau khi cấu hình hoặc state đã thay đổi.
+The snippet above only illustrates planning and classification. Real pipelines must transfer the `tfplan` artifact over a secure channel, bind approval to the exact commit and environment, and run apply in a job with deployment permissions. Never reuse a plan artifact after configuration or state has changed.
 
-## Các lỗi thường gặp khi chạy không tương tác
+## Common Errors in Non-Interactive Mode
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Job dừng vì thiếu input variable | Biến không có default và chưa được cấp | Dùng file biến, `TF_VAR_` hoặc nguồn đầu vào được kiểm soát |
-| Job lỗi khi init backend | Thiếu credential, backend config hoặc prompt migration không thể trả lời | Cấp identity/config trước init; xác định rõ `-reconfigure` hay `-migrate-state` |
-| Apply thất bại do không có xác nhận | `-input=false` tắt prompt nhưng không tự phê duyệt apply trực tiếp | Dùng saved plan qua approval gate hoặc `-auto-approve` chỉ khi policy cho phép |
-| Pipeline coi plan có thay đổi là lỗi | Xử lý mọi mã khác 0 như lỗi | Khi dùng `-detailed-exitcode`, phân biệt mã `2` với mã `1` |
-| Pipeline báo thành công dù plan lỗi | Chỉ đọc text output hoặc ghi đè `$?`/`$LASTEXITCODE` trước khi lưu | Kiểm tra exit code ngay sau tiến trình Terraform |
-| Pipeline apply plan cũ | Artifact được dùng sau khi state hoặc cấu hình thay đổi | Tạo plan mới và review lại khi saved plan không còn hợp lệ |
-| Secret xuất hiện trong log | In biến môi trường, bật debug log hoặc truyền secret qua command line | Dùng secret store, masking, hạn chế log và bảo vệ state/plan |
+| Job fails due to missing input variable | Variable lacks a default and was not provided | Use variable files, `TF_VAR_`, or a controlled input source |
+| Job fails during backend init | Missing credentials, backend config, or unanswerable migration prompt | Supply identity/config before init; specify `-reconfigure` or `-migrate-state` explicitly |
+| Apply fails due to missing confirmation | `-input=false` disables prompts but does not auto-approve direct apply | Use a saved plan behind an approval gate, or `-auto-approve` only where policy permits |
+| Pipeline treats a plan with changes as an error | Treating every non-zero code as failure | When using `-detailed-exitcode`, distinguish code `2` from code `1` |
+| Pipeline reports success despite plan failure | Parsing text output only, or overwriting `$?`/`$LASTEXITCODE` before saving | Capture the exit code immediately after the Terraform process |
+| Pipeline applies an old plan | Artifact used after state or configuration changed | Generate a new plan and re-review when a saved plan becomes invalid |
+| Secrets appear in logs | Printing environment variables, enabling debug logs, or passing secrets on CLI | Use a secret store, masking, restrict logging, and protect state/plans |
 
-## Checklist review trước khi bật non-interactive mode
+## Review Checklist Before Enabling Non-Interactive Mode
 
-- Mọi input variable bắt buộc đã có nguồn cấp rõ ràng.
-- Backend và provider xác thực được bằng identity hoặc secret được inject an toàn.
-- Lệnh Terraform dùng `-input=false` ở các bước tự động phù hợp.
-- Quy trình apply có approval gate; `-auto-approve` chỉ được dùng khi đã có chính sách cho phép.
-- Nếu dùng `-detailed-exitcode`, pipeline xử lý riêng mã `0`, `1` và `2`.
-- Exit code được lưu ngay sau lệnh native, không suy ra từ thông báo trên màn hình.
-- Saved plan và state được bảo vệ như dữ liệu có thể chứa secret.
-- Artifact plan gắn với đúng commit, workspace, backend và môi trường.
-- Job thất bại rõ ràng khi thiếu input, credential hoặc khi plan có lỗi.
+- Every required input variable has a clear source.
+- Backend and provider authenticate using an identity or securely injected secret.
+- Terraform commands use `-input=false` in appropriate automated steps.
+- Apply workflow enforces an approval gate; `-auto-approve` is used only where authorized by policy.
+- If `-detailed-exitcode` is used, the pipeline handles codes `0`, `1`, and `2` separately.
+- Exit codes are saved immediately after the native command, never inferred from screen messages.
+- Saved plans and state are protected as data that may contain secrets.
+- Plan artifacts are tied to the exact commit, workspace, backend, and environment.
+- Jobs fail clearly when inputs or credentials are missing or when planning errors occur.
 
-## Bài tự kiểm tra
+## Self-Check Questions
 
-1. `-input=false` làm gì khi Terraform thiếu một input variable bắt buộc?
-2. Vì sao `-input=false` không tương đương với `-auto-approve`?
-3. Khi dùng `terraform plan -detailed-exitcode`, mã `2` biểu thị điều gì?
-4. Vì sao pipeline cần lưu `$?` trong Bash hoặc `$LASTEXITCODE` trong PowerShell ngay sau lệnh Terraform?
-5. Khi plan trả mã `2`, những bước nào cần diễn ra trước khi apply?
-6. Vì sao saved plan cần được bảo vệ và không nên áp dụng lại sau khi state đã thay đổi?
+1. What does `-input=false` do when Terraform is missing a required input variable?
+2. Why is `-input=false` not equivalent to `-auto-approve`?
+3. When using `terraform plan -detailed-exitcode`, what does code `2` indicate?
+4. Why must a pipeline capture `$?` in Bash or `$LASTEXITCODE` in PowerShell immediately after the Terraform command?
+5. When plan returns code `2`, what steps must happen before apply?
+6. Why must saved plans be protected and not reused after state has changed?
 
-Bạn hoàn thành bài khi có thể cấu hình một lệnh Terraform chạy không tương tác, cấp đủ biến và credential, phân biệt được prompt nhập dữ liệu với prompt phê duyệt, và viết được nhánh xử lý exit code đúng cho `terraform plan -detailed-exitcode`.
+You have completed this lesson when you can configure a Terraform command to run non-interactively, supply all required variables and credentials, distinguish input prompts from approval prompts, and write accurate exit code handling for `terraform plan -detailed-exitcode`.
 
-Trong module Terraform, non-interactive mode giúp CI/CD chạy ổn định và không bị treo chờ input. Chất lượng của pipeline phụ thuộc vào việc cấp dữ liệu có kiểm soát, review saved plan và xử lý exit code theo đúng ngữ nghĩa của lệnh; một tiến trình kết thúc với mã `2` vì có thay đổi cần được review, không nên bị hiểu nhầm thành lỗi hoặc tự động apply.
+In the Terraform module, non-interactive mode keeps CI/CD runs reliable without hanging for input. Pipeline quality relies on controlled inputs, reviewing saved plans, and handling exit codes according to command semantics; a process exiting with code `2` means changes need review, and must never be mistaken for an error or auto-applied blindly.

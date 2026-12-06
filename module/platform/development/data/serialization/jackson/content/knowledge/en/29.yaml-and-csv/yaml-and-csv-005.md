@@ -1,21 +1,21 @@
-# Vai trò của CsvMapper và CsvSchema
+# Role of CsvMapper and CsvSchema
 
-Jackson không chỉ dùng JSON để trao đổi dữ liệu. Với module jackson-dataformat-csv, ứng dụng có thể dùng cùng hệ sinh thái data binding để đọc và ghi dữ liệu CSV thành POJO, Map hoặc các kiểu Java khác. Hai thành phần quan trọng nhất là **CsvMapper** và **CsvSchema**.
+Jackson does not only use JSON to exchange data. With the jackson-dataformat-csv module, applications can use the same data-binding ecosystem to read and write CSV data as POJOs, Maps, or other Java types. The two most important components are **CsvMapper** and **CsvSchema**.
 
-CsvMapper là mapper chuyên xử lý định dạng CSV. Nó cung cấp cơ chế chọn serializer/deserializer, chuyển đổi giữa dòng CSV và kiểu Java, đồng thời tạo reader/writer cho việc đọc ghi tuần tự. CsvSchema mô tả cấu trúc của bảng CSV: tên và thứ tự cột, kiểu cột, header, dấu phân cách, dấu quote, cách biểu diễn null và một số quy tắc định dạng khác.
+CsvMapper is the specialized mapper for the CSV format. It provides the mechanism for selecting serializers/deserializers, converting between CSV rows and Java types, and creating readers/writers for sequential reading and writing. CsvSchema describes the structure of the CSV table: column names and order, column types, headers, delimiters, quote characters, null representation, and other formatting rules.
 
-Có thể nhớ vai trò của chúng như sau:
+You can remember their roles as follows:
 
-- **CsvMapper** trả lời: dùng Jackson để đọc hoặc ghi dữ liệu CSV như thế nào, ánh xạ vào kiểu Java nào?
-- **CsvSchema** trả lời: CSV có những cột nào, theo thứ tự nào và được phân tách/định dạng ra sao?
+- **CsvMapper** answers: how does Jackson read or write CSV data, and which Java type does it map to?
+- **CsvSchema** answers: which columns exist in the CSV, in what order, and how are they separated/formatted?
 
-Hai thành phần phối hợp với nhau. Mapper xử lý chuyển đổi dữ liệu; schema cung cấp hợp đồng cấu trúc của file CSV.
+The two components work together. The mapper handles data conversion; the schema provides the structural contract of the CSV file.
 
-## 1. CSV khác JSON và YAML ở điểm nào?
+## 1. How does CSV differ from JSON and YAML?
 
-JSON và YAML biểu diễn dữ liệu lồng nhau. Một object có thể chứa object khác, array có thể chứa nhiều object và các nhánh có thể có độ sâu khác nhau.
+JSON and YAML represent nested data. An object can contain another object, an array can contain multiple objects, and branches can have varying depths.
 
-CSV thường biểu diễn dữ liệu dạng bảng: mỗi dòng là một record, mỗi cột là một thuộc tính. Ví dụ:
+CSV typically represents tabular data: each row is a record, and each column is an attribute. Example:
 
 ~~~csv
 id,name,age
@@ -23,37 +23,37 @@ id,name,age
 2,Binh,31
 ~~~
 
-Có thể xem CSV như một bảng:
+You can view CSV as a table:
 
 | id | name | age |
 |---:|---|---:|
 | 1 | An | 28 |
 | 2 | Binh | 31 |
 
-Cấu trúc này có một số đặc điểm:
+This structure has several characteristics:
 
-- Các dòng dữ liệu thường có cùng số cột.
-- Header có thể có hoặc không.
-- Giá trị trong CSV về bản chất được truyền dưới dạng text; schema và kiểu Java đích hỗ trợ diễn giải chúng.
-- CSV không có cấu trúc object/array lồng nhau tổng quát như JSON.
-- Dấu phẩy, dấu quote, xuống dòng và null cần quy ước rõ.
+- Data rows generally have the same number of columns.
+- Headers may or may not be present.
+- Values in CSV are inherently transmitted as text; the schema and target Java type help interpret them.
+- CSV lacks general nested object/array structures like JSON.
+- Commas, quotes, newlines, and nulls require explicit conventions.
 
-Vì vậy, khi chuyển một object Java phức tạp thành CSV, ứng dụng thường cần một mô hình phẳng (flat row DTO). Không nên kỳ vọng CsvMapper tự biến mọi object graph lồng nhau thành nhiều bảng quan hệ.
+Therefore, when converting a complex Java object to CSV, applications typically need a flat model (flat row DTO). Do not expect CsvMapper to automatically turn arbitrary nested object graphs into multiple relational tables.
 
-## 2. CsvMapper là gì?
+## 2. What is CsvMapper?
 
-CsvMapper thuộc module jackson-dataformat-csv. Nó kế thừa mô hình data binding của Jackson và được cấu hình với CSV factory để đọc/ghi CSV.
+CsvMapper belongs to the jackson-dataformat-csv module. It inherits Jackson's data-binding model and is configured with a CSV factory to read/write CSV.
 
-Nó cung cấp các khả năng chính:
+It provides the main capabilities:
 
-1. Tạo schema từ một class Java.
-2. Tạo ObjectReader và ObjectWriter gắn với schema.
-3. Deserialize các dòng CSV thành POJO hoặc Map.
-4. Serialize POJO/Map thành các dòng CSV.
-5. Đọc nhiều record theo kiểu streaming bằng MappingIterator.
-6. Tích hợp serializer, deserializer và module của Jackson khi cần chuyển đổi riêng.
+1. Generating a schema from a Java class.
+2. Creating ObjectReader and ObjectWriter bound to a schema.
+3. Deserializing CSV rows into POJOs or Maps.
+4. Serializing POJOs/Maps into CSV rows.
+5. Reading multiple records in a streaming fashion using MappingIterator.
+6. Integrating Jackson serializers, deserializers, and modules when custom conversions are needed.
 
-Ví dụ tạo mapper:
+Example of creating a mapper:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -61,13 +61,13 @@ import com.fasterxml.jackson.dataformat.csv.CsvMapper;
 CsvMapper csvMapper = new CsvMapper();
 ~~~
 
-CsvMapper là điểm vào chính khi làm việc với CSV. Nếu chỉ có CsvSchema mà không có mapper, ứng dụng mới mô tả được cấu trúc bảng nhưng chưa có cơ chế data binding để chuyển từng record thành object Java.
+CsvMapper is the primary entry point when working with CSV. Having only CsvSchema without a mapper means the application can describe the table structure, but lacks the data-binding mechanism to convert individual records into Java objects.
 
-### 2.1. CsvMapper vẫn dùng các khái niệm Jackson quen thuộc
+### 2.1. CsvMapper still uses familiar Jackson concepts
 
-Các khái niệm như ObjectReader, ObjectWriter, MappingIterator, module và custom serializer/deserializer vẫn có vai trò tương tự khi xử lý JSON. Điểm khác biệt là reader/writer được cấu hình với CsvSchema và parser/generator làm việc theo quy tắc CSV.
+Concepts like ObjectReader, ObjectWriter, MappingIterator, modules, and custom serializers/deserializers play similar roles as when processing JSON. The difference is that readers/writers are configured with a CsvSchema and the parser/generator operates according to CSV rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectReader reader = csvMapper
@@ -77,36 +77,36 @@ ObjectReader reader = csvMapper
 ObjectWriter writer = csvMapper.writer(schema);
 ~~~
 
-Reader biết kiểu Java đích là Person và biết cấu trúc CSV qua schema. Writer biết cách serialize object theo các cột được mô tả trong schema.
+The reader knows the target Java type is Person and knows the CSV structure through the schema. The writer knows how to serialize objects according to the columns described in the schema.
 
-### 2.2. CsvMapper không tự quyết định hợp đồng bảng
+### 2.2. CsvMapper does not decide the table contract by itself
 
-Một class Java có thể có nhiều property, nhưng không phải mọi property đều nên xuất hiện trong CSV. Ứng dụng cần quyết định:
-- Cột nào được xuất.
-- Thứ tự cột.
-- Tên header.
-- Kiểu và format của từng cột.
-- Field nào được phép đọc từ file bên ngoài.
-- Field nào phải tính lại hoặc lấy từ hệ thống.
+A Java class may have many properties, yet not every property should appear in CSV. The application must decide:
+- Which columns are exported.
+- Column order.
+- Header names.
+- Type and format of each column.
+- Which fields are allowed to be read from external files.
+- Which fields must be recomputed or sourced from the system.
 
-CsvMapper thực hiện mapping theo cấu hình và schema đã chọn. Nó không thay thế việc thiết kế contract dữ liệu.
+CsvMapper performs mapping according to the chosen configuration and schema. It does not replace designing the data contract.
 
-## 3. CsvSchema là gì?
+## 3. What is CsvSchema?
 
-CsvSchema là mô tả cấu trúc của một CSV document hoặc một tập record. Schema có thể bao gồm:
+CsvSchema is the structural description of a CSV document or a set of records. A schema can include:
 
-- Danh sách tên cột.
-- Thứ tự các cột.
-- ColumnType của từng cột.
-- Có header hay không.
-- Ký tự phân tách cột.
-- Ký tự quote và escape.
+- List of column names.
+- Column order.
+- ColumnType of each column.
+- Whether a header is present.
+- Column separator character.
+- Quote and escape characters.
 - Line separator.
 - Null value representation.
-- Array element separator trong những trường hợp dùng array column.
-- Một số chính sách về header và comment tùy phiên bản/module.
+- Array element separator in cases where array columns are used.
+- Certain header and comment policies depending on the version/module.
 
-Ví dụ schema đơn giản:
+Simple schema example:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.csv.CsvSchema;
@@ -119,9 +119,9 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-Schema trên mô tả ba cột theo thứ tự id, name, age và yêu cầu dòng đầu là header.
+The schema above describes three columns in the order id, name, age and specifies that the first line is a header.
 
-Dữ liệu:
+Data:
 
 ~~~csv
 id,name,age
@@ -129,11 +129,11 @@ id,name,age
 2,Binh,31
 ~~~
 
-Schema không chứa các object Person. Nó mô tả cách record được trình bày trên CSV; CsvMapper dùng schema cùng kiểu Java đích để thực hiện chuyển đổi.
+The schema does not hold Person objects. It describes how records are laid out in CSV; CsvMapper uses the schema alongside the target Java type to perform the conversion.
 
-## 4. Tạo CsvSchema từ class Java
+## 4. Generating CsvSchema from a Java class
 
-Khi CSV có cấu trúc gần với một POJO, CsvMapper có thể suy ra schema từ class:
+When CSV closely matches a POJO, CsvMapper can infer a schema from the class:
 
 ~~~java
 public class Person {
@@ -176,7 +176,7 @@ public class Person {
 }
 ~~~
 
-Tạo schema:
+Generating the schema:
 
 ~~~java
 CsvMapper mapper = new CsvMapper();
@@ -186,28 +186,28 @@ CsvSchema schema = mapper
         .withHeader();
 ~~~
 
-schemaFor(Person.class) introspect các property mà Jackson nhận diện cho class. Kết quả thường là một schema có các cột tương ứng với property có thể serialize.
+schemaFor(Person.class) introspects the properties Jackson recognizes on the class. The result is typically a schema with columns corresponding to serializable properties.
 
-Cách này tiện khi:
-- POJO và CSV có cùng tên field.
-- CSV là export nội bộ có cấu trúc đơn giản.
-- Muốn tránh khai báo lặp lại danh sách cột.
+This approach is convenient when:
+- The POJO and CSV share the same field names.
+- The CSV is a simple internal export.
+- You want to avoid repeatedly declaring the column list.
 
-Tuy nhiên, không nên phụ thuộc vào thứ tự property suy ra nếu thứ tự cột là một phần quan trọng của hợp đồng bên ngoài. Với CSV được trao đổi giữa nhiều hệ thống, schema tường minh thường dễ kiểm soát và review hơn.
+However, do not depend on inferred property order if column order is an important part of an external contract. For CSV exchanged across multiple systems, an explicit schema is easier to control and review.
 
-### 4.1. Schema tự sinh không phải hợp đồng API bất biến
+### 4.1. Auto-generated schemas are not immutable API contracts
 
-Nếu class Java thay đổi, schema suy ra từ class cũng có thể thay đổi:
-- Thêm property có thể thêm cột.
-- Đổi tên property có thể đổi tên cột.
-- Thay annotation hoặc visibility có thể làm thay đổi tập property.
-- Thay đổi cấu hình mapper có thể làm thay đổi cách introspection.
+If the Java class changes, the schema inferred from the class can also change:
+- Adding a property can add a column.
+- Renaming a property can rename a column.
+- Changing annotations or visibility can alter the property set.
+- Changing mapper configuration can alter introspection.
 
-Nếu file CSV được dùng bởi hệ thống bên ngoài hoặc được lưu trữ lâu dài, hãy coi schema là contract versioned. Cân nhắc khai báo schema riêng hoặc dùng DTO export riêng để thay đổi class nội bộ không làm thay đổi format file ngoài ý muốn.
+If a CSV file is consumed by external systems or archived long-term, treat the schema as a versioned contract. Consider declaring a separate schema or using a dedicated export DTO so internal class changes do not unintentionally alter the file format.
 
-## 5. Tạo CsvSchema tường minh bằng builder
+## 5. Creating an explicit CsvSchema with the builder
 
-Builder phù hợp khi cần kiểm soát chính xác cột và định dạng.
+The builder is appropriate when exact control over columns and formatting is needed.
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -219,20 +219,20 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-Tên cột trong schema là tên wire format. Nó không bắt buộc phải giống tên property Java nếu có annotation hoặc mapping phù hợp.
+Column names in the schema are wire-format names. They do not have to match Java property names if appropriate annotations or mappings exist.
 
-Schema tường minh hữu ích khi:
-- Chỉ xuất một phần property của model.
-- Cần thứ tự cột cố định.
-- Tên header phải tuân theo quy ước của đối tác.
-- Muốn phân biệt export schema và import schema.
-- Muốn tránh việc thêm field Java vô tình làm thay đổi CSV.
+An explicit schema is useful when:
+- Exporting only a subset of a model's properties.
+- Requiring a fixed column order.
+- Header names must follow partner conventions.
+- Separating export schemas from import schemas.
+- Preventing added Java fields from accidentally changing the CSV.
 
-### 5.1. Thứ tự cột có ý nghĩa
+### 5.1. Column order matters
 
-Trong CSV không có tên field gắn trực tiếp với từng value nếu file không có header. Vì vậy, thứ tự cột là một phần quan trọng của contract.
+In CSV, values have no inline field names if the file has no header. Therefore, column order is a critical part of the contract.
 
-Ví dụ schema:
+Example schema:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -242,22 +242,22 @@ CsvSchema schema = CsvSchema.builder()
         .build();
 ~~~
 
-Dòng dữ liệu không header phải tuân theo đúng thứ tự:
+Headerless data rows must follow that exact order:
 
 ~~~csv
 An,1,28
 Binh,2,31
 ~~~
 
-Nếu producer ghi id trước name trong khi consumer hiểu name trước id, dữ liệu có thể bị ánh xạ sai mà file vẫn là CSV hợp lệ về cú pháp.
+If the producer writes id before name while the consumer expects name before id, data can map incorrectly while the file remains syntactically valid CSV.
 
-Với file không header, nên dùng schema tường minh và quản lý version cẩn thận.
+For headerless files, use an explicit schema and manage versions carefully.
 
-## 6. Header và headerless CSV
+## 6. Headers and headerless CSV
 
-### 6.1. CSV có header
+### 6.1. CSV with a header
 
-CSV thường dùng dòng đầu tiên làm tên cột:
+CSV commonly uses the first line for column names:
 
 ~~~csv
 id,name,age
@@ -265,7 +265,7 @@ id,name,age
 2,Binh,31
 ~~~
 
-Có thể tạo schema có header:
+You can create a schema with a header:
 
 ~~~java
 CsvSchema schema = mapper
@@ -273,7 +273,7 @@ CsvSchema schema = mapper
         .withHeader();
 ~~~
 
-Khi đọc, header giúp parser nhận diện tên cột. Khi ghi, mapper có thể ghi dòng tên cột trước dữ liệu.
+When reading, the header helps the parser identify column names. When writing, the mapper writes the column-name line before the data.
 
 ~~~java
 String csv = mapper
@@ -281,7 +281,7 @@ String csv = mapper
         .writeValueAsString(people);
 ~~~
 
-Kết quả có dạng:
+The output looks like:
 
 ~~~csv
 id,name,age
@@ -289,18 +289,18 @@ id,name,age
 2,Binh,31
 ~~~
 
-Header làm file dễ đọc và giảm phụ thuộc vào thứ tự cột ở phía consumer, nhưng header cũng phải được kiểm soát. Tên cột sai, thiếu hoặc trùng vẫn có thể gây lỗi hoặc mapping không như mong đợi.
+Headers make files easier to read and reduce consumer dependence on column order, but headers must still be validated. Misspelled, missing, or duplicate column names can still cause errors or unexpected mapping.
 
-### 6.2. CSV không có header
+### 6.2. Headerless CSV
 
-Một số hệ thống yêu cầu file chỉ có record:
+Some systems require files containing only data records:
 
 ~~~csv
 1,An,28
 2,Binh,31
 ~~~
 
-Dùng schema không header:
+Use a headerless schema:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -311,11 +311,11 @@ CsvSchema schema = CsvSchema.builder()
         .withoutHeader();
 ~~~
 
-Trong trường hợp này, consumer cần biết chính xác thứ tự cột. Không nên đọc file headerless bằng schema có thứ tự khác.
+In this case, the consumer must know the exact column order. Do not read a headerless file with a schema in a different order.
 
-### 6.3. Đọc header động thành Map
+### 6.3. Reading dynamic headers into a Map
 
-Nếu file có header và cột có thể thay đổi, có thể đọc từng record thành Map:
+If a file has a header and columns can vary, each record can be read into a Map:
 
 ~~~java
 CsvSchema schema = CsvSchema.emptySchema().withHeader();
@@ -328,19 +328,19 @@ MappingIterator<Map<String, String>> iterator = mapper
 List<Map<String, String>> rows = iterator.readAll();
 ~~~
 
-Mỗi Map dùng tên header làm key. Cách này linh hoạt cho dữ liệu tabular không có POJO cố định.
+Each Map uses header names as keys. This is flexible for tabular data without a fixed POJO.
 
-Tuy nhiên, Map không tự xác thực schema nghiệp vụ. Ứng dụng vẫn phải kiểm tra key bắt buộc, kiểu value, cột lạ và giới hạn dữ liệu trước khi sử dụng.
+However, a Map does not automatically enforce business schema validation. The application must still check required keys, value types, unknown columns, and data limits before use.
 
-## 7. ColumnType mô tả điều gì?
+## 7. What does ColumnType describe?
 
-CsvSchema có thể gán kiểu cho cột. Các kiểu thường dùng gồm:
+CsvSchema can assign types to columns. Common types include:
 
-- STRING: dữ liệu dạng chuỗi.
-- NUMBER: dữ liệu số.
-- ARRAY: cột biểu diễn một tập giá trị theo quy ước array separator của CSV module.
+- STRING: text data.
+- NUMBER: numeric data.
+- ARRAY: a column representing a set of values using the CSV module's array separator convention.
 
-Ví dụ:
+Example:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -351,21 +351,21 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-ColumnType giúp CSV generator/parser áp dụng cách xử lý phù hợp cho cột, chẳng hạn quy tắc quote và representation. Tuy nhiên, CSV không có hệ kiểu dữ liệu phong phú như Java. ColumnType không thay thế việc kiểm tra kiểu Java đích hoặc validation nghiệp vụ.
+ColumnType helps the CSV generator/parser apply appropriate handling for a column, such as quoting rules and representation. However, CSV does not have a rich type system like Java. ColumnType does not replace target Java type checking or business validation.
 
-Ví dụ, cột quantity được đánh dấu NUMBER không có nghĩa mọi giá trị trong cột tự động thỏa điều kiện quantity phải lớn hơn 0. Ứng dụng vẫn cần kiểm tra:
-- Giá trị có parse được thành số nguyên không.
-- Có nằm trong phạm vi kiểu Java không.
-- Có lớn hơn 0 không.
-- Có đáp ứng giới hạn nghiệp vụ không.
+For example, marking a quantity column as NUMBER does not guarantee every value in that column automatically satisfies quantity > 0. The application must still verify:
+- Whether the value parses as an integer.
+- Whether it fits within the Java type range.
+- Whether it is greater than 0.
+- Whether it meets business limits.
 
-Không nên dùng ColumnType như một lớp xác thực duy nhất.
+Do not use ColumnType as a sole validation layer.
 
-## 8. Dấu phân cách cột
+## 8. Column separators
 
-CSV thường dùng dấu phẩy, nhưng nhiều hệ thống dùng dấu chấm phẩy hoặc ký tự khác do quy ước địa phương.
+CSV commonly uses commas, but many systems use semicolons or other characters due to regional conventions.
 
-Ví dụ dùng semicolon:
+Example using a semicolon:
 
 ~~~csv
 id;name;age
@@ -373,7 +373,7 @@ id;name;age
 2;Binh;31
 ~~~
 
-Tạo schema:
+Creating the schema:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -385,15 +385,15 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-Dấu phân cách phải giống nhau giữa producer và consumer. Nếu producer dùng dấu chấm phẩy còn consumer hiểu dấu phẩy, mỗi dòng có thể bị đọc thành một cột duy nhất hoặc sai số cột.
+The separator must match between producer and consumer. If the producer uses semicolons while the consumer expects commas, each row may be read as a single column or have the wrong column count.
 
-Không nên chọn delimiter dựa trên locale một cách ngầm định. Hãy quy định rõ trong contract hoặc metadata của file.
+Do not select a delimiter implicitly based on locale. Specify it explicitly in the contract or file metadata.
 
-## 9. Quote và escape
+## 9. Quoting and escaping
 
-CSV cần xử lý những giá trị chứa delimiter, dấu quote hoặc xuống dòng.
+CSV must handle values containing delimiters, quotes, or newlines.
 
-Ví dụ:
+Example:
 
 ~~~csv
 id,name,note
@@ -402,9 +402,9 @@ id,name,note
 Second line"
 ~~~
 
-Một field có dấu phẩy thường được bao bởi dấu quote. Dấu quote bên trong field được escape theo quy tắc CSV, thường bằng cách lặp lại dấu quote.
+A field containing a comma is enclosed in quotes. Quotes inside a field are escaped according to CSV rules, typically by doubling the quote.
 
-Schema có thể cấu hình quote char và escape char:
+The schema can configure quote char and escape char:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -418,21 +418,21 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-Không tự nối chuỗi CSV bằng dấu phẩy. Hãy để CsvGenerator xử lý quote/escape vì việc này dễ sai với dấu phẩy, dấu quote, newline và Unicode.
+Do not concatenate CSV manually with commas. Let CsvGenerator handle quoting/escaping because manual logic easily breaks on commas, quotes, newlines, and Unicode.
 
-Nếu producer và consumer dùng quy tắc quote khác nhau, cùng một file có thể được hiểu khác nhau. Hãy kiểm thử các trường hợp chứa delimiter, quote, CR/LF và chuỗi rỗng.
+If producer and consumer use different quoting rules, the same file can be interpreted differently. Test cases containing delimiters, quotes, CR/LF, and empty strings.
 
-## 10. Null, chuỗi rỗng và giá trị thiếu
+## 10. Null, empty string, and missing values
 
-CSV không có một token null chuẩn giống JSON. Các file khác nhau có thể dùng:
-- Ô trống.
-- Chuỗi rỗng.
-- Một sentinel như \N hoặc NULL.
-- Không có cột hoặc thiếu cell ở cuối dòng.
+CSV does not have a standard null token like JSON. Different files may use:
+- Blank cells.
+- Empty strings.
+- A sentinel such as \N or NULL.
+- Omitted columns or missing trailing cells on a line.
 
-Những biểu diễn này không nhất thiết có cùng ý nghĩa.
+These representations do not necessarily share the same meaning.
 
-CsvSchema có thể cấu hình null representation, ví dụ:
+CsvSchema can configure a null representation, for example:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -443,22 +443,22 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-Nếu dùng sentinel \N, producer và consumer phải thống nhất chuỗi này có nghĩa null. Cần xem xét trường hợp người dùng thật sự nhập đúng chuỗi \N; nếu không có quy tắc escape riêng, dữ liệu hợp lệ có thể bị diễn giải thành null.
+If using a sentinel like \N, producer and consumer must agree that this string means null. Consider the case where a user genuinely enters the literal string \N; without a dedicated escape rule, valid data could be interpreted as null.
 
-Không nên tự coi mọi ô trống là null hoặc mọi chuỗi "NULL" là null. Hãy quy định riêng cho từng cột nếu cần phân biệt:
+Do not assume every blank cell is null or every "NULL" string is null. Define column-specific rules if you need to distinguish:
 - Missing cell.
 - Empty field.
 - Null sentinel.
-- Chuỗi có độ dài bằng 0.
-- Giá trị mặc định.
+- Zero-length string.
+- Default value.
 
-Sau khi deserialize, validation cần xác nhận các cột bắt buộc đã có dữ liệu.
+After deserialization, validation should confirm required columns have data.
 
-## 11. Array column trong CSV
+## 11. Array columns in CSV
 
-CSV là bảng phẳng, nhưng đôi khi một cột cần biểu diễn một danh sách đơn giản. Jackson CSV hỗ trợ array column với một dấu phân cách phần tử riêng trong cell.
+CSV is a flat table, yet sometimes one column needs to represent a simple list. Jackson CSV supports array columns with a separate in-cell element separator.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~csv
 id,tags
@@ -466,7 +466,7 @@ id,tags
 2,security|validation
 ~~~
 
-Schema có thể khai báo array column và separator:
+The schema can declare an array column and separator:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -477,13 +477,13 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-Cách này chỉ phù hợp với danh sách giá trị đơn giản và có quy tắc separator rõ. Nếu một phần tử có thể chứa chính separator, cần kiểm tra khả năng escape/encoding của module và thiết kế contract tương ứng.
+This works only for simple value lists with a clear separator rule. If an element might contain the separator itself, check the module's escaping/encoding capabilities and design the contract accordingly.
 
-Đối với cấu trúc lồng nhau phức tạp, nên dùng JSON/YAML hoặc tách thành nhiều bảng có khóa liên kết. Không nên nhồi object graph vào một cell CSV bằng cách tự nối chuỗi.
+For complex nested structures, use JSON/YAML or split into multiple tables with linking keys. Do not stuff object graphs into a CSV cell via manual string concatenation.
 
-## 12. Đọc CSV thành POJO với CsvMapper
+## 12. Reading CSV into a POJO with CsvMapper
 
-Ví dụ đầy đủ:
+Full example:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -526,19 +526,19 @@ public class CsvReadExample {
 }
 ~~~
 
-Luồng xử lý:
-1. Tạo CsvMapper.
-2. Tạo schema phù hợp với Person và header.
-3. Tạo ObjectReader cho kiểu Person.
-4. Gắn schema vào reader.
-5. Gọi readValues() để nhận MappingIterator.
-6. Duyệt hoặc đọc toàn bộ record.
+Processing flow:
+1. Create a CsvMapper.
+2. Create a schema matching Person and the header.
+3. Create an ObjectReader for type Person.
+4. Attach the schema to the reader.
+5. Call readValues() to obtain a MappingIterator.
+6. Iterate over or read all records.
 
-MappingIterator có thể được dùng theo kiểu streaming, nên không bắt buộc phải nạp toàn bộ file vào List. Với file lớn, nên xử lý từng record rồi giải phóng dữ liệu đã dùng.
+MappingIterator can be used in streaming mode, so loading the entire file into a List is not required. For large files, process one record at a time and release used references.
 
-### 12.1. Đọc với schema tường minh
+### 12.1. Reading with an explicit schema
 
-Nếu thứ tự và tên cột phải cố định:
+If column order and names must be fixed:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -555,11 +555,11 @@ List<Person> people = mapper
         .readAll();
 ~~~
 
-Schema tường minh làm rõ contract và tránh phụ thuộc vào introspection của class.
+An explicit schema clarifies the contract and avoids depending on class introspection.
 
-## 13. Ghi POJO thành CSV
+## 13. Writing POJOs to CSV
 
-Dùng ObjectWriter gắn schema:
+Use an ObjectWriter bound to a schema:
 
 ~~~java
 List<Person> people = List.of(
@@ -580,7 +580,7 @@ String csv = mapper
 System.out.println(csv);
 ~~~
 
-Hoặc dùng schema builder:
+Or use the schema builder:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -593,11 +593,11 @@ CsvSchema schema = CsvSchema.builder()
 String csv = mapper.writer(schema).writeValueAsString(people);
 ~~~
 
-CsvMapper sẽ ghi header và các row theo schema. Không cần tự ghép tên cột hoặc value bằng StringBuilder.
+CsvMapper writes the header and rows according to the schema. There is no need to join column names or values manually with StringBuilder.
 
-### 13.1. Export một phần property
+### 13.1. Exporting a subset of properties
 
-Nếu không muốn export toàn bộ class, tạo DTO dành riêng cho file:
+If you do not want to export the entire class, create a dedicated DTO for the file:
 
 ~~~java
 public record PersonExportRow(
@@ -608,7 +608,7 @@ public record PersonExportRow(
 }
 ~~~
 
-Tạo schema theo đúng thứ tự:
+Create the schema in the exact order:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -619,11 +619,11 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-DTO export giúp kiểm soát field nào được gửi ra ngoài và tránh vô tình xuất property nội bộ khi class domain được bổ sung.
+An export DTO controls which fields leave the system and prevents internal properties from accidentally being exported when domain classes gain new fields.
 
-## 14. Đọc file lớn bằng MappingIterator
+## 14. Reading large files with MappingIterator
 
-Đối với file CSV lớn, readAll() có thể nạp toàn bộ record vào bộ nhớ. Nếu chỉ cần xử lý từng dòng, hãy duyệt MappingIterator:
+For large CSV files, readAll() can load all records into memory. If you only need to process row by row, iterate over MappingIterator:
 
 ~~~java
 try (MappingIterator<Person> iterator = mapper
@@ -640,19 +640,19 @@ try (MappingIterator<Person> iterator = mapper
 }
 ~~~
 
-Ưu điểm:
-- Không cần giữ toàn bộ file trong một List.
-- Có thể validate và ghi database từng batch.
-- Giảm áp lực heap với file lớn.
-- Có thể dừng sớm khi gặp lỗi theo chính sách import.
+Advantages:
+- No need to hold the entire file in a List.
+- Can validate and write to the database in batches.
+- Reduces heap pressure for large files.
+- Can stop early on error according to the import policy.
 
-Nếu ghi database, nên gom nhiều record thành batch thay vì commit từng dòng. Cần quyết định rõ import có tính atomic toàn file hay cho phép một phần thành công.
+When writing to a database, batch multiple records together instead of committing line by line. Clearly decide whether the import is file-atomic or allows partial success.
 
-MappingIterator quản lý việc đọc tuần tự. Ứng dụng vẫn cần giới hạn kích thước file, số dòng, độ dài cell và thời gian xử lý.
+MappingIterator manages sequential reading. The application still needs limits on file size, row count, cell length, and processing time.
 
-## 15. Ghi nhiều record theo kiểu streaming
+## 15. Writing multiple records in streaming mode
 
-Với output lớn, có thể ghi tuần tự thay vì tạo một String chứa toàn bộ CSV:
+For large outputs, write sequentially rather than building a single String holding the entire CSV:
 
 ~~~java
 try (SequenceWriter writer = mapper
@@ -665,53 +665,53 @@ try (SequenceWriter writer = mapper
 }
 ~~~
 
-SequenceWriter ghi từng object theo schema. Cách này hữu ích khi export dữ liệu lớn hoặc stream response.
+SequenceWriter writes each object according to the schema. This is useful when exporting large datasets or streaming responses.
 
-Cần đóng writer/stream đúng cách để flush dữ liệu và giải phóng tài nguyên. Nếu stream thuộc về framework HTTP và framework quản lý vòng đời, hãy tuân theo quy ước của framework để tránh đóng nhầm stream do container sở hữu.
+Close the writer/stream properly to flush data and release resources. If the stream belongs to an HTTP framework that manages its lifecycle, follow the framework's conventions to avoid prematurely closing a container-owned stream.
 
-## 16. Kiểm soát header và schema drift
+## 16. Controlling headers and schema drift
 
-Header giúp xác định cột bằng tên, nhưng không tự bảo đảm file tuân theo contract.
+Headers identify columns by name, but do not automatically guarantee a file complies with the contract.
 
-Các tình huống cần kiểm tra:
-- Thiếu cột bắt buộc.
-- Thừa cột ngoài hợp đồng.
-- Tên cột sai chính tả.
-- Hai cột có cùng tên.
-- Thứ tự cột thay đổi.
-- Header rỗng.
-- File không có header dù consumer mong đợi header.
+Cases to check:
+- Missing required columns.
+- Extra columns outside the contract.
+- Misspelled column names.
+- Two columns with the same name.
+- Changed column order.
+- Empty header.
+- Headerless file when the consumer expects a header.
 
-CsvSchema có các tùy chọn liên quan đến strict header và thứ tự cột trong các phiên bản Jackson CSV. Khi dùng những tùy chọn này, hãy kiểm tra API của đúng phiên bản jackson-dataformat-csv trong dự án và test với file có header thiếu, thừa hoặc đổi thứ tự.
+CsvSchema has options related to strict headers and column ordering across Jackson CSV versions. When using these options, check the API of your exact jackson-dataformat-csv version and test with files having missing, extra, or reordered headers.
 
-Không nên dựa vào một hành vi mặc định chưa được kiểm thử. Hãy quyết định contract:
-- Header có bắt buộc không?
-- Cột có thể được đổi thứ tự không?
-- Có cho phép cột mở rộng không?
-- Cột nào là bắt buộc?
-- Tên cột có phân biệt hoa thường không?
+Do not rely on untested default behavior. Define the contract:
+- Is a header required?
+- Can columns be reordered?
+- Are extension columns permitted?
+- Which columns are required?
+- Are column names case-sensitive?
 
-Nếu cần schema version, có thể thêm metadata bên ngoài file, tên file versioned hoặc một cột schemaVersion theo quy ước của hệ thống. Không nên tự suy đoán phiên bản chỉ từ số cột.
+If schema versioning is needed, include external file metadata, versioned filenames, or a schemaVersion column per system convention. Do not infer versions solely from column counts.
 
-## 17. CsvMapper và YAMLMapper không thay thế nhau
+## 17. CsvMapper and YAMLMapper do not replace each other
 
-Chương YAML và CSV nằm trong cùng hệ sinh thái Jackson, nhưng hai định dạng có cấu trúc khác nhau.
+The YAML and CSV chapters sit in the same Jackson ecosystem, yet the two formats have different structures.
 
-- CSV: dùng CsvMapper và CsvSchema; phù hợp với dữ liệu dạng bảng.
-- YAML: dùng YAMLFactory hoặc YAMLMapper từ module jackson-dataformat-yaml; phù hợp với cấu trúc mapping/sequence lồng nhau.
-- JSON: dùng ObjectMapper với JsonFactory mặc định; phù hợp với object/array tree và streaming token.
+- CSV: uses CsvMapper and CsvSchema; suitable for tabular data.
+- YAML: uses YAMLFactory or YAMLMapper from the jackson-dataformat-yaml module; suitable for nested mapping/sequence structures.
+- JSON: uses ObjectMapper with the default JsonFactory; suitable for object/array trees and streaming tokens.
 
-Ví dụ YAML mapper:
+YAML mapper example:
 
 ~~~java
 ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory());
 ~~~
 
-YAML không dùng CsvSchema. Ngược lại, CsvMapper không biến CSV thành cấu trúc YAML hoặc JSON lồng nhau. Chọn mapper theo định dạng nguồn/đích và thiết kế DTO theo cấu trúc phù hợp.
+YAML does not use CsvSchema. Conversely, CsvMapper does not turn CSV into nested YAML or JSON structures. Choose the mapper by source/target format and design DTOs to fit the structure.
 
-## 18. Giới hạn của CSV và cách mô hình hóa object lồng nhau
+## 18. CSV limitations and modeling nested objects
 
-Giả sử class:
+Suppose we have a class:
 
 ~~~java
 public class Order {
@@ -721,7 +721,7 @@ public class Order {
 }
 ~~~
 
-Đây là object có nested object và collection. CSV không có cách biểu diễn lồng nhau tổng quát tương đương JSON:
+This object has a nested object and a collection. CSV has no general nested representation equivalent to JSON:
 
 ~~~json
 {
@@ -737,18 +737,18 @@ public class Order {
 }
 ~~~
 
-Có một số cách mô hình hóa:
+There are several modeling approaches:
 
-**Cách 1: Flatten thành một dòng**
+**Approach 1: Flatten into a single row**
 
 ~~~csv
 orderId,customerId,customerName,itemCount
 100,5,An,2
 ~~~
 
-Phù hợp khi chỉ cần summary.
+Suitable when only a summary is needed.
 
-**Cách 2: Một dòng cho mỗi order item**
+**Approach 2: One row per order item**
 
 ~~~csv
 orderId,customerId,customerName,sku,quantity
@@ -756,9 +756,9 @@ orderId,customerId,customerName,sku,quantity
 100,5,An,B,1
 ~~~
 
-Phù hợp khi cần phân tích từng item, nhưng thông tin order/customer bị lặp lại.
+Suitable when analyzing per item, though order/customer info is repeated.
 
-**Cách 3: Tách thành nhiều file/bảng liên kết bằng ID**
+**Approach 3: Split into multiple files/tables linked by ID**
 
 orders.csv:
 
@@ -775,23 +775,23 @@ orderId,sku,quantity
 100,B,1
 ~~~
 
-Phù hợp với dữ liệu quan hệ hoặc import/export nhiều bảng. Ứng dụng cần join lại bằng khóa.
+Suitable for relational data or multi-table imports/exports. The application must join by keys.
 
-Chọn mô hình theo mục đích tiêu thụ dữ liệu. Nếu cấu trúc lồng nhau là quan trọng, JSON hoặc YAML thường tự nhiên hơn CSV.
+Choose the model based on data consumption needs. If nested structure is essential, JSON or YAML is usually more natural than CSV.
 
-## 19. Xử lý encoding và line ending
+## 19. Handling encoding and line endings
 
-CSV thường được trao đổi dưới dạng file text. Ngoài schema, ứng dụng cần thống nhất:
-- Charset, thường là UTF-8.
-- Có BOM hay không.
-- Line ending LF hay CRLF.
+CSV is typically exchanged as text files. Beyond the schema, applications must agree on:
+- Charset, usually UTF-8.
+- Whether a BOM is present.
+- LF or CRLF line endings.
 - Delimiter.
-- Quote/escape.
+- Quote/escape rules.
 - Null representation.
 
-Không nên đọc file bằng charset mặc định của máy vì môi trường Windows/Linux có thể khác nhau. Dùng Reader/Writer hoặc InputStream/OutputStream với charset được quy định rõ.
+Do not read files using the machine's default charset because Windows/Linux environments can differ. Use Readers/Writers or InputStreams/OutputStreams with an explicitly specified charset.
 
-Ví dụ đọc UTF-8:
+UTF-8 reading example:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(
@@ -803,63 +803,63 @@ try (Reader reader = Files.newBufferedReader(
             .with(schema)
             .readValues(reader);
 
-    // Xử lý iterator theo contract tài nguyên của ứng dụng.
+    // Process iterator per the application's resource contract.
 }
 ~~~
 
-Khi dùng stream, cần đảm bảo parser/iterator được đóng đúng cách và ownership của Reader không bị đóng hai lần theo cách gây lỗi.
+When using streams, ensure the parser/iterator is closed properly and Reader ownership is not closed twice in an error-prone way.
 
-## 20. Kiểm tra dữ liệu CSV trước khi đưa vào nghiệp vụ
+## 20. Validating CSV data before business processing
 
-CsvMapper có thể deserialize thành công một dòng nhưng điều đó không chứng minh dữ liệu an toàn hoặc hợp lệ.
+CsvMapper may successfully deserialize a row, but that does not prove the data is safe or valid.
 
-Ví dụ:
-- age parse thành Integer nhưng âm.
-- quantity rất lớn gây vượt giới hạn nghiệp vụ.
-- email có format sai.
-- mã khách hàng không tồn tại.
-- một cột quyền hạn được đưa vào DTO ngoài ý muốn.
-- file chứa số dòng hoặc cell dài bất thường.
+Examples:
+- age parses as an Integer yet is negative.
+- quantity is huge and exceeds business limits.
+- email has an invalid format.
+- customer ID does not exist.
+- a permission column was unexpectedly bound into the DTO.
+- the file contains an abnormally high row count or cell length.
 
-Một pipeline import nên có các bước:
+An import pipeline should follow these steps:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận file CSV] --> B[Kiểm tra kích thước và encoding]
-    B --> C[CsvMapper + CsvSchema đọc record]
-    C --> D[Kiểm tra cột và kiểu dữ liệu]
+    A[Receive CSV file] --> B[Validate size and encoding]
+    B --> C[CsvMapper + CsvSchema read records]
+    C --> D[Validate columns and data types]
     D --> E[Bean Validation]
-    E --> F[Kiểm tra nghiệp vụ và quyền]
-    F --> G[Import theo batch]
-    D -->|Lỗi| H[Ghi nhận row/column và mã lỗi]
-    E -->|Lỗi| H
-    F -->|Lỗi| H
+    E --> F[Check business rules and authorization]
+    F --> G[Import in batches]
+    D -->|Error| H[Record row/column and error code]
+    E -->|Error| H
+    F -->|Error| H
 ~~~
 
-Với file do người dùng tải lên, không nên tin header, tên file, content type hoặc dữ liệu cell. Giới hạn dung lượng, số dòng, độ dài cột và xử lý lỗi theo chính sách rõ ràng.
+For user-uploaded files, do not trust headers, filenames, content types, or cell data. Limit size, row counts, and column lengths, and handle errors according to a clear policy.
 
-## 21. Lưu ý bảo mật khi export CSV cho spreadsheet
+## 21. Security notes when exporting CSV for spreadsheets
 
-CSV thường được mở bằng Excel hoặc các ứng dụng bảng tính. Một số cell bắt đầu bằng ký tự như =, +, - hoặc @ có thể được diễn giải thành công thức thay vì text.
+CSV is often opened in Excel or spreadsheet applications. Cells starting with characters like `=`, `+`, `-`, or `@` may be interpreted as formulas instead of text.
 
-Đây là rủi ro CSV formula injection. Quote/escape do CsvMapper thực hiện nhằm tạo CSV hợp lệ, nhưng không nhất thiết ngăn spreadsheet thực thi công thức.
+This is the CSV formula injection risk. Quoting/escaping performed by CsvMapper creates valid CSV, but does not necessarily prevent spreadsheets from executing formulas.
 
-Nếu export dữ liệu do người dùng kiểm soát sang spreadsheet:
-- Xác định các cột có thể chứa text không tin cậy.
-- Áp dụng chính sách trung hòa formula prefix phù hợp với spreadsheet mục tiêu.
-- Không thay đổi dữ liệu gốc trong database chỉ để phục vụ export.
-- Kiểm thử với các giá trị bắt đầu bằng =, +, - và @.
-- Cân nhắc tạo XLSX với cell type text nếu cần kiểm soát kiểu cell chặt hơn.
+If exporting user-controlled data for spreadsheets:
+- Identify columns that may contain untrusted text.
+- Apply a formula-prefix neutralization policy suited to the target spreadsheet.
+- Do not alter original database data solely for export.
+- Test with values starting with `=`, `+`, `-`, and `@`.
+- Consider generating XLSX with text cell types if tighter cell-type control is required.
 
-Việc thêm dấu nháy đơn hoặc prefix an toàn có thể ảnh hưởng dữ liệu khi một hệ thống khác import lại. Hãy coi đây là chính sách export dành cho người dùng spreadsheet, không phải quy tắc chung cho mọi CSV machine-to-machine.
+Adding a leading single quote or safe prefix can affect data if another system re-imports the file. Treat this as an export policy for spreadsheet users, not a universal rule for machine-to-machine CSV.
 
-## 22. Tái sử dụng mapper và schema
+## 22. Reusing mappers and schemas
 
-CsvMapper và schema thường được cấu hình một lần rồi tái sử dụng. Sau khi hoàn tất cấu hình mapper, không nên thay đổi module hoặc feature tùy tiện trong lúc nhiều thread đang dùng.
+CsvMapper and schemas are typically configured once and reused. Once mapper configuration is complete, do not arbitrarily alter modules or features while multiple threads are using it.
 
-CsvSchema được thiết kế như một mô tả cấu trúc có thể tái sử dụng. Khi cần biến thể có header, delimiter hoặc null representation khác, tạo schema mới từ builder hoặc dùng các phương thức with... tương ứng thay vì chia sẻ một schema rồi sửa trạng thái giữa các request.
+CsvSchema is designed as a reusable structural description. When variants with different headers, delimiters, or null representations are needed, create a new schema from the builder or use the corresponding `with...` methods instead of mutating shared state across requests.
 
-Ví dụ tách schema import/export:
+Example separating import/export schemas:
 
 ~~~java
 CsvSchema importSchema = CsvSchema.builder()
@@ -876,13 +876,13 @@ CsvSchema exportSchema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-Schema import và export có thể khác nhau vì input và output có mục đích, field allowlist và version contract khác nhau.
+Import and export schemas can differ because input and output have different purposes, field allowlists, and version contracts.
 
-## 23. Dependency cần có
+## 23. Required dependencies
 
-Để dùng CsvMapper, dự án cần module jackson-dataformat-csv bên cạnh các dependency Jackson tương ứng.
+To use CsvMapper, the project needs the jackson-dataformat-csv module alongside the corresponding Jackson dependencies.
 
-Với Maven, nếu Jackson BOM đã quản lý phiên bản, dependency có thể khai báo:
+In Maven, if the Jackson BOM already manages versions, the dependency can be declared as:
 
 ~~~xml
 <dependency>
@@ -891,9 +891,9 @@ Với Maven, nếu Jackson BOM đã quản lý phiên bản, dependency có th�
 </dependency>
 ~~~
 
-Nếu không dùng BOM, khai báo version của jackson-dataformat-csv đồng bộ với jackson-core và jackson-databind đang dùng. Tránh trộn các phiên bản khác dòng vì có thể gây lỗi linkage hoặc API không tương thích.
+If not using a BOM, declare the version of jackson-dataformat-csv aligned with jackson-core and jackson-databind. Avoid mixing versions from different lines as it can cause linkage errors or incompatible APIs.
 
-Các import thường gặp:
+Common imports:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -903,11 +903,11 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
 ~~~
 
-## 24. Kiểm thử CsvMapper và CsvSchema
+## 24. Testing CsvMapper and CsvSchema
 
-Test nên xác nhận cả cấu trúc output và cách đọc input. Một số test cơ bản:
+Tests should verify both output structure and input reading. Some basic tests:
 
-### 24.1. Ghi CSV có header
+### 24.1. Writing CSV with a header
 
 ~~~java
 @Test
@@ -933,7 +933,7 @@ void writesPeopleWithHeader() throws Exception {
 }
 ~~~
 
-### 24.2. Đọc CSV thành POJO
+### 24.2. Reading CSV into a POJO
 
 ~~~java
 @Test
@@ -967,7 +967,7 @@ void readsPeopleFromCsv() throws Exception {
 }
 ~~~
 
-### 24.3. Đọc header động thành Map
+### 24.3. Reading dynamic headers into a Map
 
 ~~~java
 @Test
@@ -994,40 +994,39 @@ void readsHeaderDrivenRowsAsMaps() throws Exception {
 }
 ~~~
 
-### 24.4. Test các giá trị đặc biệt
+### 24.4. Testing special values
 
-Ngoài happy path, hãy kiểm thử:
-- Tên hoặc ghi chú có delimiter.
-- Cell chứa quote.
-- Cell chứa newline.
-- Unicode có dấu.
-- Null sentinel và chuỗi rỗng.
-- Header thiếu hoặc sai tên.
-- Dòng có số cột không đúng.
-- Number sai format hoặc vượt range.
-- File rỗng.
-- File có BOM hoặc line ending khác.
-- Cột không được phép import.
+Beyond the happy path, test:
+- Names or notes containing delimiters.
+- Cells containing quotes.
+- Cells containing newlines.
+- Accented Unicode characters.
+- Null sentinels and empty strings.
+- Missing or misspelled headers.
+- Rows with incorrect column counts.
+- Malformed or out-of-range numbers.
+- Empty files.
+- Files with BOM or differing line endings.
+- Columns not allowed for import.
 
-Không nên chỉ so sánh chuỗi CSV bằng một snapshot nếu format có thể thay đổi theo line separator. Có thể parse output lại bằng cùng schema và kiểm tra giá trị Java, đồng thời vẫn có test riêng cho header/delimiter quan trọng.
+Do not rely solely on snapshot comparison of CSV strings if formatting can vary by line separator. You can re-parse output using the same schema and assert Java values, while keeping dedicated tests for critical headers/delimiters.
 
-## 25. Những điểm cần nhớ
+## 25. Key points to remember
 
-- CsvMapper là mapper chuyên xử lý CSV trong hệ sinh thái Jackson.
-- CsvSchema mô tả tên, thứ tự và kiểu cột cùng các quy tắc format của bảng.
-- Mapper chịu trách nhiệm data binding; schema chịu trách nhiệm cấu trúc CSV.
-- Có thể tạo schema từ POJO bằng schemaFor() hoặc khai báo tường minh bằng builder.
-- Header và thứ tự cột là một phần của contract.
-- ColumnType hỗ trợ cách xử lý cột nhưng không thay thế validation nghiệp vụ.
-- Delimiter, quote, escape, null representation và line ending phải thống nhất giữa producer và consumer.
-- CSV phù hợp với record phẳng; object graph lồng nhau thường cần DTO flatten hoặc nhiều bảng liên kết.
-- MappingIterator hỗ trợ đọc nhiều dòng theo kiểu streaming; readAll() sẽ giữ toàn bộ kết quả trong bộ nhớ.
-- SequenceWriter hỗ trợ ghi nhiều record tuần tự.
-- Unknown column, sai kiểu, thiếu cột và giá trị ngoài miền hợp lệ cần chính sách riêng.
-- Bỏ qua field lạ không thay thế kiểm tra schema, Bean Validation hoặc authorization.
-- Với file lớn, giới hạn kích thước, số dòng, độ dài cell và xử lý theo batch.
-- Khi export cho spreadsheet, xem xét CSV formula injection; quote CSV không tự trung hòa công thức.
-- CsvMapper/CsvSchema dành cho CSV; YAML dùng YAMLFactory/YAMLMapper và không dùng CsvSchema.
+- CsvMapper is the specialized mapper for CSV in the Jackson ecosystem.
+- CsvSchema describes column names, order, and types along with table formatting rules.
+- The mapper is responsible for data binding; the schema is responsible for CSV structure.
+- Schemas can be generated from POJOs via schemaFor() or declared explicitly via the builder.
+- Headers and column order are part of the contract.
+- ColumnType assists column handling but does not replace business validation.
+- Delimiters, quotes, escaping, null representation, and line endings must match between producer and consumer.
+- CSV fits flat records; nested object graphs typically require flattened DTOs or multiple linked tables.
+- MappingIterator supports streaming reads of multiple rows; readAll() holds all results in memory.
+- SequenceWriter supports writing multiple records sequentially.
+- Unknown columns, wrong types, missing columns, and out-of-domain values need explicit policies.
+- Ignoring unknown fields does not replace schema checks, Bean Validation, or authorization.
+- For large files, limit size, row count, cell length, and process in batches.
+- When exporting for spreadsheets, consider CSV formula injection; CSV quoting does not neutralize formulas by itself.
+- CsvMapper/CsvSchema are for CSV; YAML uses YAMLFactory/YAMLMapper and does not use CsvSchema.
 
-CsvMapper và CsvSchema bổ sung cho nhau: mapper cung cấp cơ chế chuyển đổi giữa CSV và Java, còn schema định nghĩa cách dữ liệu được tổ chức thành cột và dòng. Khi schema được thiết kế rõ ràng, ứng dụng có thể đọc/ghi CSV nhất quán, kiểm soát header và định dạng, xử lý file lớn theo streaming và giữ ranh giới giữa mapping, validation và nghiệp vụ.
-
+CsvMapper and CsvSchema complement each other: the mapper provides the conversion mechanism between CSV and Java, while the schema defines how data is organized into columns and rows. When the schema is clearly designed, applications can read and write CSV consistently, control headers and formatting, stream large files, and maintain boundaries between mapping, validation, and business logic.

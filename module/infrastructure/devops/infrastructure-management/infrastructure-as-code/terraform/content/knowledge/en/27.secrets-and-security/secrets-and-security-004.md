@@ -1,50 +1,50 @@
-# Ưu tiên thông tin xác thực ngắn hạn và giới hạn phạm vi thực thi
+# Preferring Short-Lived Credentials and Limiting Execution Scope
 
-## 1. Vì sao Terraform cần danh tính có thời hạn và quyền tối thiểu?
+## 1. Why Does Terraform Need Time-Limited Identities and Least Privilege?
 
-Terraform thường chạy với quyền đọc và thay đổi hạ tầng: tạo network, cập nhật IAM, triển khai máy chủ, quản lý database hoặc xóa tài nguyên. Nếu một access key hoặc token có quyền rộng bị lộ trong repository, log CI hay máy của developer, người khác có thể sử dụng nó để tác động đến môi trường trong thời gian dài.
+Terraform routinely runs with permissions to read and modify infrastructure: creating networks, updating IAM, deploying servers, managing databases, or deleting resources. If a broadly privileged access key or token leaks in a repository, CI log, or developer machine, someone else can use it to impact environments over a long period.
 
-Hai nguyên tắc giúp giảm rủi ro:
+Two principles mitigate this risk:
 
-- **Thông tin xác thực ngắn hạn (short-lived credentials):** cấp quyền trong một khoảng thời gian giới hạn, sau đó credential tự hết hạn hoặc phải được cấp lại.
-- **Quyền tối thiểu (least privilege):** chỉ cấp đúng các hành động và phạm vi tài nguyên mà một danh tính cần cho nhiệm vụ cụ thể.
+- **Short-lived credentials:** grant permissions for a bounded duration, after which the credential automatically expires or must be reissued.
+- **Least privilege:** grant only the exact actions and resource scopes an identity needs for a specific task.
 
-Kết hợp hai nguyên tắc giúp giảm cả thời gian lẫn phạm vi mà credential bị lạm dụng nếu runner, máy phát triển hoặc pipeline bị xâm nhập.
+Combining both principles limits both the duration and blast radius of credential misuse if a runner, developer workstation, or pipeline is compromised.
 
-Trong Terraform, cần phân biệt danh tính dùng để truy cập cloud provider với danh tính dùng để truy cập state backend. Chúng có thể là hai vai trò khác nhau, có quyền và vòng đời khác nhau. Việc cấu hình provider không tự động cấp quyền cho backend.
+In Terraform, distinguish the identity used to access cloud providers from the identity used to access the state backend. These can be two separate roles with different permissions and lifecycles. Configuring a provider does not automatically grant permissions for the backend.
 
-## 2. Thông tin xác thực dài hạn và ngắn hạn
+## 2. Long-Lived vs. Short-Lived Credentials
 
-Thông tin xác thực dài hạn thường là access key, secret key hoặc token tồn tại cho đến khi bị thu hồi hoặc xoay vòng. Chúng có thể được lưu trong máy developer, secret store hoặc biến CI.
+Long-lived credentials are typically access keys, secret keys, or tokens that remain valid until revoked or rotated. They are often stored on developer machines, in secret stores, or in CI variables.
 
-Thông tin xác thực ngắn hạn thường được cấp từ một hệ thống danh tính sau khi xác minh người dùng, workload hoặc pipeline. Credential có expiration rõ ràng và thường gắn với một session hoặc role cụ thể.
+Short-lived credentials are typically issued by an identity system after verifying a user, workload, or pipeline. The credential has an explicit expiration and is usually bound to a specific session or role.
 
-| Tiêu chí | Credential dài hạn | Credential ngắn hạn |
+| Criterion | Long-Lived Credentials | Short-Lived Credentials |
 |---|---|---|
-| Thời hạn | Có thể tồn tại lâu cho đến khi rotate/revoke | Hết hạn sau thời lượng session |
-| Cấp phát | Thường tạo thủ công hoặc qua key management | Cấp động sau khi xác minh danh tính |
-| Rủi ro khi lộ | Có thể bị sử dụng trong thời gian dài | Cửa sổ sử dụng thường ngắn hơn |
-| Vận hành | Cần rotate và thu hồi chủ động | Cần cơ chế cấp mới hoặc refresh |
-| Ví dụ | Static cloud access key | STS session, OIDC federation, workload identity |
-| Phù hợp | Chỉ khi hệ thống cũ chưa hỗ trợ federation và có kiểm soát bổ sung | CI/CD, workload, developer session và automation |
+| Lifetime | May persist indefinitely until rotated/revoked | Expires after session duration |
+| Issuance | Usually created manually or via key management | Issued dynamically after identity verification |
+| Exposure risk | Can be abused for an extended period | Typically has a shorter exposure window |
+| Operations | Requires proactive rotation and revocation | Requires re-issuance or refresh mechanisms |
+| Example | Static cloud access key | STS session, OIDC federation, workload identity |
+| Best suited for | Only when legacy systems lack federation and have compensating controls | CI/CD, workloads, developer sessions, and automation |
 
-Credential ngắn hạn không tự động an toàn. Nếu trust policy cho phép bất kỳ repository hoặc workload nào nhận role quyền quản trị, thời hạn ngắn không khắc phục được quyền cấp quá rộng.
+Short-lived credentials are not automatically secure. If a trust policy lets any repository or workload assume an administrative role, a short lifetime does not fix overly broad permissions.
 
-Mục tiêu là xác minh đúng danh tính, cấp đúng role, giới hạn thời lượng và thu hồi quyền khi không còn cần.
+The goal is to verify the right identity, issue the right role, bound the lifetime, and revoke access when no longer needed.
 
-## 3. Phân biệt identity, credential, role và permission
+## 3. Distinguishing Identity, Credential, Role, and Permission
 
-Các thuật ngữ thường đi cùng nhau nhưng có ý nghĩa khác nhau:
+These terms often appear together but carry distinct meanings:
 
-- **Identity:** danh tính được hệ thống nhận diện, ví dụ developer, CI job, service account hoặc workload.
-- **Credential:** bằng chứng dùng để chứng minh danh tính, ví dụ OIDC token, certificate hoặc session credential.
-- **Role:** tập quyền có thể được một identity đảm nhận trong một phạm vi và thời hạn nhất định.
-- **Permission/policy:** quy định các hành động được phép trên những resource cụ thể.
-- **Session:** phiên làm việc được cấp sau khi identity được xác minh và nhận role.
+- **Identity:** an entity recognized by the system, such as a developer, CI job, service account, or workload.
+- **Credential:** proof used to verify identity, such as an OIDC token, certificate, or session credential.
+- **Role:** a set of permissions an identity can assume within a defined scope and duration.
+- **Permission/policy:** rules specifying allowed actions on specific resources.
+- **Session:** a working session granted after an identity is verified and assumes a role.
 
-Một pipeline có thể nhận OIDC token từ CI platform, đổi token lấy session của cloud role, rồi dùng session đó để chạy Terraform.
+A pipeline can receive an OIDC token from the CI platform, exchange it for a cloud role session, and then use that session to run Terraform.
 
-Luồng khái quát:
+General flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -53,49 +53,49 @@ sequenceDiagram
     participant STS as Cloud STS / Federation
     participant TF as Terraform
     participant API as Cloud API
-    CI->>IDP: Yêu cầu OIDC token
-    IDP-->>CI: Token có issuer, audience và claims
-    CI->>STS: Đổi token để nhận session
-    STS->>STS: Kiểm tra trust policy và điều kiện
-    STS-->>CI: Credential ngắn hạn
-    CI->>TF: Chạy Terraform với credential
-    TF->>API: Gọi API theo role permissions
-    API-->>TF: Kết quả được cho phép
+    CI->>IDP: Request OIDC token
+    IDP-->>CI: Token with issuer, audience, and claims
+    CI->>STS: Exchange token for session
+    STS->>STS: Verify trust policy and conditions
+    STS-->>CI: Short-lived credentials
+    CI->>TF: Run Terraform with credentials
+    TF->>API: Call API per role permissions
+    API-->>TF: Permitted result
 ~~~
 
-Terraform không tự quyết định pipeline nào đáng tin. Việc xác minh issuer, audience, subject và các claims nằm ở hệ thống identity/federation và trust policy của cloud.
+Terraform does not decide which pipelines are trusted. Verification of issuer, audience, subject, and claims takes place in the identity/federation system and the cloud trust policy.
 
-## 4. OIDC và workload identity federation
+## 4. OIDC and Workload Identity Federation
 
-OpenID Connect (OIDC) cho phép một workload nhận token có thông tin về issuer và danh tính. Cloud provider có thể tin cậy issuer đó và đổi token lấy credential của một role hoặc service account.
+OpenID Connect (OIDC) allows a workload to receive a token containing issuer and identity claims. A cloud provider can trust that issuer and exchange the token for credentials of a role or service account.
 
-Workload identity federation là cách kết nối danh tính từ một nền tảng bên ngoài với danh tính được cloud tin cậy mà không cần lưu access key dài hạn trong CI.
+Workload identity federation connects an identity from an external platform to a cloud-trusted identity without storing long-lived access keys in CI.
 
-Ví dụ luồng CI:
+Example CI flow:
 
-1. Job chạy trong repository đã được phép.
-2. CI platform cấp OIDC token cho job.
-3. Token chứa claims mô tả repository, branch, environment hoặc workflow.
-4. Cloud identity provider kiểm tra issuer và audience.
-5. Trust policy kiểm tra subject/claims có được phép không.
-6. Cloud cấp session credential với thời hạn giới hạn.
-7. Terraform dùng credential đó để gọi provider API.
-8. Session hết hạn sau thời lượng được cấp.
+1. A job runs inside an authorized repository.
+2. The CI platform issues an OIDC token to the job.
+3. The token contains claims describing the repository, branch, environment, or workflow.
+4. The cloud identity provider verifies the issuer and audience.
+5. The trust policy checks whether the subject/claims are permitted.
+6. The cloud issues session credentials with a bounded lifetime.
+7. Terraform uses those credentials to call provider APIs.
+8. The session expires after its granted duration.
 
-Điều kiện trust nên xác định chính xác repository và nguồn chạy. Chỉ kiểm tra issuer chung là chưa đủ nếu nhiều repository hoặc nhiều branch cùng có thể xin token từ issuer đó.
+Trust conditions should specify the exact repository and execution source. Checking only a general issuer is insufficient if multiple repositories or branches can request tokens from that same issuer.
 
-## 5. Ràng buộc trust policy theo repository và môi trường
+## 5. Constraining Trust Policies by Repository and Environment
 
-Trust policy xác định workload nào được phép đảm nhận role. Nên giới hạn theo nhiều thuộc tính khi nền tảng hỗ trợ:
+Trust policies determine which workloads may assume a role. Restrict multiple attributes when supported by the platform:
 
-- Issuer phải đúng identity provider đã đăng ký.
-- Audience phải đúng dịch vụ nhận token.
-- Subject phải đúng repository, branch hoặc environment.
-- Workflow hoặc ref phải thuộc phạm vi đã được phê duyệt.
-- Production role chỉ được cấp cho môi trường triển khai được bảo vệ.
-- Pull request từ fork hoặc mã chưa tin cậy không được nhận production credential.
+- Issuer must match the registered identity provider.
+- Audience must match the service receiving the token.
+- Subject must match the repository, branch, or environment.
+- Workflow or ref must fall within approved scope.
+- Production roles must only be issued to protected deployment environments.
+- Pull requests from forks or untrusted code must never receive production credentials.
 
-Ví dụ với GitHub Actions và AWS, trust relationship có thể giới hạn audience và subject cho một repository cùng branch:
+For example, with GitHub Actions and AWS, the trust relationship can constrain audience and subject to one repository and branch:
 
 ~~~json
 {
@@ -118,39 +118,39 @@ Ví dụ với GitHub Actions và AWS, trust relationship có thể giới hạn
 }
 ~~~
 
-Đây là ví dụ minh họa. Thay account, repository và điều kiện theo môi trường thật. Nếu dùng GitHub Environment, subject claim có dạng khác; trust policy phải khớp chính xác claims thực tế do CI cấp.
+This is an illustrative example. Replace account, repository, and conditions according to your real environment. When using GitHub Environments, the subject claim takes a different form; the trust policy must match the exact claims issued by CI.
 
-Không dùng wildcard rộng như mọi repository trong tổ chức cho role production nếu không có nhu cầu và kiểm soát tương ứng.
+Do not use broad wildcards such as every repository in an organization for production roles unless strictly necessary and accompanied by corresponding controls.
 
-## 6. Phân biệt trust policy và permission policy
+## 6. Distinguishing Trust Policy and Permission Policy
 
-Trust policy trả lời câu hỏi: **Ai được phép đảm nhận role?**
+The trust policy answers: **Who is allowed to assume the role?**
 
-Permission policy trả lời câu hỏi: **Sau khi đảm nhận role, danh tính được phép làm gì?**
+The permission policy answers: **Once the role is assumed, what is that identity allowed to do?**
 
-Hai lớp này phải được kiểm soát độc lập.
+Both layers must be controlled independently.
 
-Ví dụ:
+Example:
 
-- Trust policy chỉ cho phép workflow triển khai từ nhánh release được bảo vệ nhận role.
-- Permission policy chỉ cho phép role tạo hoặc cập nhật các resource thuộc account và phạm vi ứng dụng đã định.
-- Permission boundary hoặc organization policy có thể giới hạn thêm các quyền tối đa.
-- Resource policy có thể giới hạn principal được truy cập một dịch vụ cụ thể.
+- Trust policy permits only deployment workflows from a protected release branch to receive the role.
+- Permission policy allows the role only to create or update resources within the designated account and application scope.
+- Permission boundaries or organization policies can further cap maximum allowed permissions.
+- Resource policies can restrict which principals can access a specific service.
 
-Nếu trust policy quá rộng, người không mong muốn có thể nhận role. Nếu permission policy quá rộng, một workflow hợp lệ vẫn có thể gây ảnh hưởng quá lớn khi bị khai thác.
+If the trust policy is too broad, unintended actors can obtain the role. If the permission policy is too broad, even a legitimate workflow can cause excessive impact if exploited.
 
-## 7. Dùng session credential của AWS STS
+## 7. Using AWS STS Session Credentials
 
-AWS Security Token Service (STS) có thể cấp session credential tạm thời khi một identity đảm nhận IAM role hoặc trao đổi OIDC token.
+AWS Security Token Service (STS) issues temporary session credentials when an identity assumes an IAM role or exchanges an OIDC token.
 
-Session credential thường gồm:
+Session credentials typically include:
 
-- Access key ID tạm thời.
-- Secret access key tạm thời.
+- Temporary access key ID.
+- Temporary secret access key.
 - Session token.
-- Thời điểm hết hạn.
+- Expiration timestamp.
 
-Terraform AWS provider có thể dùng credential chain của AWS SDK. Trong CI, sau khi job thực hiện OIDC federation và nhận role session, provider có thể sử dụng credential từ môi trường runner:
+The Terraform AWS provider can use the AWS SDK credential chain. In CI, after the job performs OIDC federation and receives a role session, the provider uses credentials from the runner environment:
 
 ~~~hcl
 provider "aws" {
@@ -158,159 +158,159 @@ provider "aws" {
 }
 ~~~
 
-Không cần viết access key hoặc secret key vào block provider. Runner và AWS credential chain chịu trách nhiệm cung cấp session credential.
+There is no need to write access keys or secret keys in the provider block. The runner and AWS credential chain supply the session credentials.
 
-Nếu dùng provider `assume_role` để chuyển từ một role nguồn sang role đích, role nguồn phải có quyền assume role và trust policy của role đích phải cho phép principal đó. Đây là một bước delegation khác với việc trực tiếp dùng OIDC web identity.
+If using provider `assume_role` to pivot from a source role to a target role, the source role needs permission to assume the role and the target role's trust policy must allow that principal. This is an extra delegation step distinct from directly using OIDC web identity.
 
-### Thời lượng session
+### Session Duration
 
-Chọn thời lượng ngắn nhất nhưng vẫn đủ cho công việc. Một plan/apply kéo dài có thể vượt thời hạn session nếu cấu hình quá ngắn và cơ chế refresh không hoạt động.
+Choose the shortest duration that still accommodates the job. A long-running plan/apply can exceed the session limit if configured too tightly and refresh does not occur.
 
-Cần cân nhắc:
+Consider:
 
-- Thời gian chạy thực tế của pipeline.
-- Thời lượng session tối thiểu/tối đa của dịch vụ.
-- Khả năng refresh credential của SDK/provider.
-- Việc Terraform có thực hiện nhiều lần gọi API trong cùng một phiên hay không.
-- Quy trình cấp lại credential nếu job cần chạy lâu.
+- Actual pipeline runtime.
+- Minimum/maximum session durations supported by the service.
+- SDK/provider credential refresh capabilities.
+- Whether Terraform performs multiple API calls across a long session.
+- Re-issuance workflows if a job must run longer.
 
-Không đặt session dài tối đa chỉ để tránh xử lý refresh. Hãy đo thời gian job, kiểm tra khả năng refresh và giới hạn session theo rủi ro.
+Do not set the maximum session duration merely to avoid handling refreshes. Measure job durations, verify refresh behavior, and bound sessions by risk.
 
-## 8. Azure và Google Cloud cũng hỗ trợ federation
+## 8. Azure and Google Cloud Also Support Federation
 
-Mô hình tương tự có thể áp dụng trên các cloud khác:
+Similar models apply across other clouds:
 
-| Nền tảng | Cơ chế thường dùng | Kết quả |
+| Platform | Common Mechanism | Result |
 |---|---|---|
-| AWS | IAM OIDC provider và STS AssumeRoleWithWebIdentity | Temporary role session |
-| Microsoft Azure | Entra ID federated identity credential và workload identity | Access token cho service principal/managed identity |
-| Google Cloud | Workload Identity Federation | Short-lived access token hoặc service account impersonation |
-| HCP Terraform | Dynamic provider credentials/OIDC integration tùy provider và cấu hình | Credential được cấp động cho run |
+| AWS | IAM OIDC provider and STS `AssumeRoleWithWebIdentity` | Temporary role session |
+| Microsoft Azure | Entra ID federated identity credential and workload identity | Access token for service principal/managed identity |
+| Google Cloud | Workload Identity Federation | Short-lived access token or service account impersonation |
+| HCP Terraform | Dynamic provider credentials/OIDC integration depending on provider and config | Credentials issued dynamically for the run |
 
-Tên gọi và cấu hình cụ thể phụ thuộc nền tảng, phiên bản provider và execution environment. Cần xác minh issuer, audience, subject, thời hạn token và quyền của service identity.
+Exact names and configurations depend on the platform, provider version, and execution environment. Verify issuer, audience, subject, token lifetime, and service identity permissions.
 
-Với Azure, federated identity credential cần ràng buộc đúng issuer, subject và audience. Với Google Cloud, workload identity pool/provider cần điều kiện attribute mapping/condition phù hợp, và service account chỉ được impersonate bởi principal đã xác định.
+On Azure, federated identity credentials must bind the exact issuer, subject, and audience. On Google Cloud, the workload identity pool/provider needs accurate attribute mappings/conditions, and the service account should only be impersonated by designated principals.
 
-Không nên copy trust configuration từ một repository hoặc environment sang production mà chưa đối chiếu claims thực tế.
+Do not copy trust configurations from another repository or environment into production without verifying the actual claims.
 
-## 9. Terraform provider credentials và backend credentials là hai luồng riêng
+## 9. Terraform Provider Credentials and Backend Credentials Are Two Separate Flows
 
-Đây là điểm dễ gây lỗi khi triển khai Terraform trong CI.
+This is a frequent source of errors when deploying Terraform in CI.
 
-- **Provider credentials** cho phép Terraform gọi API để đọc, tạo, cập nhật hoặc xóa resource.
-- **Backend credentials** cho phép Terraform đọc/ghi state, lấy lock và mở khóa state theo cơ chế backend.
+- **Provider credentials** allow Terraform to call APIs to read, create, update, or delete resources.
+- **Backend credentials** allow Terraform to read/write state, acquire locks, and release locks per backend mechanics.
 
-Backend được khởi tạo trong `terraform init`. Terraform không thể lấy credential backend từ một resource do provider tạo trong cùng lần chạy. Provider configuration cũng không tự cấp quyền cho backend.
+The backend is initialized during `terraform init`. Terraform cannot obtain backend credentials from a resource created by a provider in the same run. Provider configuration also does not automatically grant permissions for the backend.
 
-Ví dụ, một root module có thể dùng AWS provider để quản lý resource trên AWS, nhưng state được lưu trong S3. Khi đó cần phân biệt:
+For instance, a root module might use the AWS provider to manage AWS resources while storing state in S3. Distinguish:
 
-- Quyền đọc/ghi object state và quyền locking trên bucket/table.
-- Quyền quản lý VPC, EC2, IAM hoặc các resource khác.
-- Role/session nào được dùng cho từng luồng.
-- Các quyền này có cùng account hay khác account.
+- Permissions to read/write state objects and locking on the bucket/table.
+- Permissions to manage VPC, EC2, IAM, or other resources.
+- Which role/session is used for each flow.
+- Whether these permissions belong to the same account or different accounts.
 
-Nếu dùng cùng một role cho cả hai luồng, vẫn nên hiểu rõ permission nào phục vụ state và permission nào phục vụ hạ tầng. Nếu dùng role riêng, cần bảo đảm cả hai được cấp credential đúng thời điểm.
+If the same role is used for both flows, still identify which permissions serve state versus infrastructure. If separate roles are used, ensure both receive credentials at the right time.
 
-## 10. Quyền tối thiểu cho state backend
+## 10. Least Privilege for the State Backend
 
-State backend thường chứa mapping resource, thuộc tính cấu hình và có thể cả dữ liệu nhạy cảm. Quyền đọc state vì vậy cần được bảo vệ như quyền truy cập dữ liệu nhạy cảm.
+State backends typically store resource mappings, configuration attributes, and potentially sensitive data. State read permissions must therefore be protected like sensitive data access.
 
-Một backend role có thể cần:
+A backend role may need to:
 
-- Đọc state object.
-- Ghi state object khi apply hoặc cập nhật state.
-- Liệt kê hoặc truy cập đúng key/prefix theo backend.
-- Tạo, đọc và xóa lock record nếu backend dùng cơ chế locking riêng.
-- Truy cập encryption key nếu backend mã hóa bằng customer-managed key.
+- Read the state object.
+- Write the state object during apply or state updates.
+- List or access the exact key/prefix per backend requirements.
+- Create, read, and delete lock records if the backend uses a dedicated locking mechanism.
+- Access the encryption key if the backend encrypts with a customer-managed key.
 
-Không cấp quyền quản trị toàn bộ bucket hoặc storage account nếu chỉ cần một prefix hoặc workspace. Tách quyền theo state key, project hoặc môi trường khi backend hỗ trợ.
+Do not grant admin rights over an entire bucket or storage account when only a single prefix or workspace is needed. Scope permissions by state key, project, or environment where supported by the backend.
 
-Ví dụ phân chia:
+Example separation:
 
-| Identity | Phạm vi state |
+| Identity | State Scope |
 |---|---|
-| Plan role của dev | Đọc và lock state dev theo yêu cầu backend |
-| Apply role của dev | Đọc/ghi state dev và thao tác lock |
-| Apply role của prod | Đọc/ghi đúng state production được giao và thao tác lock |
-| Auditor | Đọc metadata hoặc audit record cần thiết; hạn chế đọc raw state |
+| Dev plan role | Read and lock dev state per backend requirements |
+| Dev apply role | Read/write dev state and lock operations |
+| Prod apply role | Read/write assigned production state and lock operations |
+| Auditor | Read required metadata or audit records; restrict raw state reads |
 
-Một số backend cần quyền ghi lock hoặc state ngay cả khi đang chạy plan. Vì vậy, không nên giả định plan role có thể chỉ được cấp quyền read-only trên backend. Hãy kiểm tra yêu cầu quyền của backend và phiên bản Terraform đang sử dụng.
+Some backends require lock or state write permissions even during a plan. Therefore, never assume a plan role can always have strict read-only backend permissions. Verify the actual permission requirements of the backend and Terraform version in use.
 
-## 11. Tách quyền plan và apply
+## 11. Separating Plan and Apply Permissions
 
-Plan và apply có nhu cầu quyền khác nhau:
+Plan and apply have different permission needs:
 
-- Plan thường cần đọc state, refresh resource và truy vấn data source.
-- Apply cần thêm quyền tạo/cập nhật/xóa resource theo plan.
-- Cả hai có thể cần thao tác locking và ghi metadata backend tùy backend.
-- Một plan có thể chứa thao tác thay đổi lớn; plan thành công không có nghĩa identity apply đã được phê duyệt.
+- Plan usually needs to read state, refresh resources, and query data sources.
+- Apply additionally needs create/update/delete permissions for resources in the plan.
+- Both may require locking operations and writing backend metadata depending on the backend.
+- A plan may contain major changes; a successful plan does not mean the apply identity is approved yet.
 
-Có thể thiết kế hai role riêng:
+Two separate roles can be designed:
 
-| Role | Mục đích | Quyền cloud |
+| Role | Purpose | Cloud Permissions |
 |---|---|---|
-| Terraform plan | Tạo plan và đọc trạng thái cần thiết | Chủ yếu read/list/describe, cùng quyền bổ sung thực sự cần |
-| Terraform apply | Thực hiện thay đổi đã được duyệt | Chỉ create/update/delete trên phạm vi được giao |
-| Terraform break-glass | Xử lý sự cố được phê duyệt riêng | Quyền khẩn cấp, thời hạn ngắn, có audit |
+| Terraform plan | Generate plans and read required state | Primarily read/list/describe, plus any genuinely required extra rights |
+| Terraform apply | Execute approved changes | Only create/update/delete within assigned scope |
+| Terraform break-glass | Separately approved incident handling | Emergency rights, short-lived, audited |
 
-Không phải provider nào cũng có thể chạy plan với quyền chỉ đọc tuyệt đối. Một số API kiểm tra hoặc data source có thể cần quyền bổ sung. Hãy quan sát API calls và điều chỉnh theo thực tế thay vì cấp quyền quản trị rộng.
+Not every provider can run a plan with strictly read-only rights. Some validation APIs or data sources may need additional permissions. Observe API calls and adjust based on actual behavior rather than granting broad admin rights.
 
-Với pipeline dùng saved plan, apply job cần nhận đúng artifact plan đã được review và có quyền backend/provider tương ứng. Saved plan cũng cần được bảo vệ vì có thể chứa dữ liệu nhạy cảm và chi tiết hạ tầng.
+In pipelines using saved plans, the apply job must receive the exact reviewed plan artifact and hold corresponding backend/provider permissions. Saved plans must also be protected because they can contain sensitive data and infrastructure details.
 
-## 12. Thiết kế permission theo resource và action
+## 12. Designing Permissions by Resource and Action
 
-Least privilege không chỉ là chọn một role tên `TerraformReadOnly` hoặc `TerraformAdmin`. Cần xác định hành động thực sự mà module và pipeline cần.
+Least privilege is not merely picking a role named `TerraformReadOnly` or `TerraformAdmin`. Identify the actual actions required by the module and pipeline.
 
-Một quy trình thiết kế:
+A design process:
 
-1. Liệt kê resource type mà root module quản lý.
-2. Liệt kê API action provider cần để plan/refresh.
-3. Liệt kê action create/update/delete mà apply có thể thực hiện.
-4. Xác định ARN, resource ID, project, subscription, region hoặc tag có thể giới hạn.
-5. Tách quyền state backend khỏi quyền cloud resource.
-6. Xác định quyền bổ sung cho KMS, secrets manager, registry hoặc artifact store.
-7. Kiểm thử pipeline với policy hẹp.
-8. Theo dõi lỗi AccessDenied và chỉ bổ sung quyền có căn cứ.
+1. List the resource types managed by the root module.
+2. List the provider API actions needed for plan/refresh.
+3. List the create/update/delete actions apply may execute.
+4. Identify ARNs, resource IDs, projects, subscriptions, regions, or tags that can be scoped.
+5. Separate state backend permissions from cloud resource permissions.
+6. Identify auxiliary permissions for KMS, secrets manager, registries, or artifact stores.
+7. Test the pipeline with a narrow policy.
+8. Monitor `AccessDenied` errors and add only justified permissions.
 
-Không phải mọi API action đều hỗ trợ resource-level permission. Với action chỉ hỗ trợ `*`, cần giới hạn bằng condition, account boundary, permission boundary hoặc policy cấp tổ chức nếu có thể.
+Not every API action supports resource-level permissions. For actions that only support `*`, constrain them using conditions, account boundaries, permission boundaries, or organization-level policies whenever possible.
 
-Tránh tạo policy quá rộng chỉ để khắc phục lỗi permission đầu tiên. Hãy xác định action bị từ chối và lý do provider cần action đó.
+Avoid creating overly broad policies just to bypass the first permission error. Identify the denied action and why the provider needed it.
 
-## 13. Phân tách quyền theo môi trường
+## 13. Separating Permissions by Environment
 
-Dev, staging và production thường có mức rủi ro khác nhau. Không nên dùng một credential có thể sửa mọi môi trường cho tất cả pipeline.
+Dev, staging, and production usually carry different risk levels. Never use one credential capable of modifying every environment across all pipelines.
 
-Ví dụ:
+Example:
 
 ~~~text
-CI job cho dev
-  -> OIDC subject của nhánh development
+CI job for dev
+  -> OIDC subject of development branch
   -> role terraform-dev
   -> dev account/project
   -> dev state
 
-CI job cho staging
-  -> OIDC subject của nhánh release candidate
+CI job for staging
+  -> OIDC subject of release candidate branch
   -> role terraform-staging
   -> staging account/project
   -> staging state
 
-CI job cho production
-  -> OIDC subject của protected environment
+CI job for production
+  -> OIDC subject of protected environment
   -> role terraform-prod
   -> production account/project
   -> production state
 ~~~
 
-Production role nên yêu cầu điều kiện mạnh hơn như protected branch, protected environment, approval và runner đáng tin cậy.
+Production roles should enforce stronger controls such as protected branches, protected environments, approvals, and trusted runners.
 
-Không để job pull request từ fork nhận credential có thể đọc hoặc ghi state production. Cần kiểm tra event type, branch/ref, environment protection và quyền cấp OIDC token của workflow.
+Never allow pull request jobs from forks to receive credentials capable of reading or writing production state. Check event type, branch/ref, environment protection, and workflow OIDC token permissions.
 
-## 14. Hạn chế quyền trong CI/CD workflow
+## 14. Restricting Permissions in CI/CD Workflows
 
-Một workflow có thể có quyền xin OIDC token. Hãy cấp quyền đó ở phạm vi job cần thiết thay vì bật rộng cho toàn bộ workflow.
+A workflow may have permission to request an OIDC token. Grant that permission only at the job level where needed rather than enabling it workflow-wide.
 
-Ví dụ minh họa với GitHub Actions:
+Illustrative GitHub Actions example:
 
 ~~~yaml
 jobs:
@@ -322,37 +322,37 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-      # Các bước cấu hình OIDC và chạy Terraform
+      # Steps to configure OIDC and run Terraform
 ~~~
 
-Ví dụ này cho thấy job cần quyền đọc repository và xin OIDC token. Nó không phải workflow hoàn chỉnh; cần pin action theo chính sách tổ chức, cấu hình role trust phù hợp và kiểm soát environment.
+This example shows the job needs repository read access and permission to request an OIDC token. It is not a complete workflow; actions must be pinned per organizational policy, role trust configured appropriately, and environments controlled.
 
-Một số thực hành:
+Practices:
 
-- Chỉ cấp `id-token: write` cho job thực sự cần federation.
-- Không dùng `pull_request_target` để chạy mã không tin cậy với secret hoặc production credential.
-- Bảo vệ branch và environment.
-- Tách plan job khỏi apply job.
-- Yêu cầu approval trước production apply.
-- Giới hạn quyền runner và artifact access.
-- Không chạy Terraform từ mã PR chưa review với quyền production.
+- Grant `id-token: write` only to jobs that genuinely require federation.
+- Do not use `pull_request_target` to run untrusted code with secrets or production credentials.
+- Protect branches and environments.
+- Separate the plan job from the apply job.
+- Require approval before production apply.
+- Limit runner permissions and artifact access.
+- Do not run Terraform on unreviewed PR code using production credentials.
 
-Nếu cần plan cho pull request từ fork, hãy dùng mock provider hoặc một pipeline không có cloud credential; hoặc thiết kế quyền đọc riêng sau khi đánh giá rủi ro. Không cho mã không tin cậy đọc state nhạy cảm chỉ để tạo plan.
+If a plan is needed for a pull request from a fork, use a mock provider or a pipeline without cloud credentials, or design isolated read access after evaluating risk. Never let untrusted code read sensitive state just to produce a plan.
 
-## 15. Không đặt credential trong HCL hoặc tfvars
+## 15. Never Put Credentials in HCL or tfvars
 
-Không hard-code access key, secret key, password hoặc bearer token trong:
+Do not hardcode access keys, secret keys, passwords, or bearer tokens in:
 
-- Provider block.
-- Backend block.
-- Variable default.
-- `.tfvars` hoặc `.auto.tfvars`.
-- Module source URL có chứa token.
-- Provisioner hoặc `user_data`.
-- Script được gọi từ `local-exec`.
-- Test fixture hoặc ví dụ tài liệu.
+- Provider blocks.
+- Backend blocks.
+- Variable defaults.
+- `.tfvars` or `.auto.tfvars` files.
+- Module source URLs containing tokens.
+- Provisioners or `user_data`.
+- Scripts called via `local-exec`.
+- Test fixtures or documentation examples.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~hcl
 provider "aws" {
@@ -362,7 +362,7 @@ provider "aws" {
 }
 ~~~
 
-Nên để SDK credential chain hoặc federation cung cấp credential từ môi trường runner:
+Instead, let the SDK credential chain or federation supply credentials from the runner environment:
 
 ~~~hcl
 provider "aws" {
@@ -370,15 +370,15 @@ provider "aws" {
 }
 ~~~
 
-Không truyền credential qua input variable chỉ để module chuyển tiếp cho provider. Module nên nhận cấu hình cần thiết, còn xác thực nên được quản lý ở execution environment hoặc credential chain phù hợp.
+Do not pass credentials through input variables solely for a module to forward to a provider. Modules should receive necessary configuration, while authentication should be managed by the execution environment or appropriate credential chain.
 
-Nếu cần cung cấp một secret ứng dụng cho resource, hãy dùng secret manager hoặc cơ chế secret injection được bảo vệ. Không nhầm secret ứng dụng với credential mà Terraform dùng để xác thực cloud API.
+If an application secret must be supplied to a resource, use a secret manager or protected secret injection mechanism. Do not confuse application secrets with the credentials Terraform uses to authenticate to cloud APIs.
 
-## 16. Credential trong backend configuration
+## 16. Credentials in Backend Configuration
 
-Backend configuration có thể được khởi tạo trước khi provider được cấu hình. Vì vậy, không thể dùng `var`, `local` hoặc output của provider trong backend block để lấy credential.
+Backend configuration can be initialized before providers are configured. Therefore, `var`, `local`, or provider outputs cannot be used inside a backend block to obtain credentials.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 terraform {
@@ -390,119 +390,119 @@ terraform {
 }
 ~~~
 
-Backend nên nhận credential từ cơ chế xác thực của AWS SDK, environment hoặc execution platform. Không đặt secret trực tiếp vào backend block hoặc file backend config được commit.
+The backend should receive credentials from AWS SDK authentication mechanisms, the environment, or the execution platform. Do not place secrets directly inside the backend block or committed backend config files.
 
-Không truyền token qua command-line argument nếu nó có thể xuất hiện trong shell history, process list hoặc log CI. Ưu tiên identity federation, environment injection được bảo vệ hoặc cơ chế xác thực native của backend.
+Do not pass tokens via command-line arguments if they could appear in shell history, process lists, or CI logs. Prefer identity federation, protected environment injection, or the backend's native authentication mechanism.
 
-Cũng cần nhớ rằng provider `assume_role` không tự áp dụng cho S3 backend. Backend cần được xác thực riêng và có thể cần role riêng.
+Also remember that provider `assume_role` does not automatically apply to the S3 backend. The backend must be authenticated separately and may require its own role.
 
-## 17. Local development: dùng SSO hoặc credential chain
+## 17. Local Development: Use SSO or the Credential Chain
 
-Trên máy developer, ưu tiên cơ chế đăng nhập có MFA và session hết hạn thay vì tạo access key dài hạn.
+On developer machines, prefer MFA-backed logins and expiring sessions instead of creating long-lived access keys.
 
-Một số lựa chọn:
+Options include:
 
-- Cloud CLI SSO hoặc login theo tổ chức.
-- Credential process do công cụ identity quản lý.
-- Workload identity khi phát triển trong môi trường được hỗ trợ.
-- Session role được cấp qua identity center.
-- Credential chain mặc định của SDK/provider.
+- Cloud CLI SSO or organization-managed login.
+- Credential processes managed by an identity tool.
+- Workload identity when developing in supported environments.
+- Session roles issued via an identity center.
+- Default SDK/provider credential chains.
 
-Ví dụ AWS CLI profile dùng SSO có thể được cấu hình ngoài repository. Terraform AWS provider có thể sử dụng profile hoặc credential chain của SDK theo cấu hình máy.
+For example, an AWS CLI profile using SSO can be configured outside the repository. The Terraform AWS provider can use that profile or the SDK credential chain per local machine configuration.
 
-Không commit tệp credential cá nhân vào Git. Không chia sẻ profile hoặc token giữa các developer. Khi đổi nhóm hoặc rời dự án, thu hồi session và quyền liên quan theo quy trình tổ chức.
+Do not commit personal credential files to Git. Do not share profiles or tokens between developers. When changing teams or leaving a project, revoke associated sessions and permissions per organizational procedure.
 
-## 18. Không để credential tồn tại trong artifact và log
+## 18. Prevent Credentials from Persisting in Artifacts and Logs
 
-Ngay cả khi credential ban đầu ngắn hạn, pipeline vẫn có thể vô tình lưu nó vào artifact hoặc log.
+Even when credentials are initially short-lived, pipelines can accidentally persist them into artifacts or logs.
 
-Các vị trí cần rà soát:
+Locations to inspect:
 
-- Terraform debug log với `TF_LOG`.
-- Shell tracing như `set -x`.
-- Output của CLI login hoặc federation action.
-- Environment dump.
-- Saved plan và JSON plan.
-- State file và backup.
-- Cache của runner.
-- Artifact lưu từ job.
-- Crash log hoặc diagnostic bundle.
+- Terraform debug logs via `TF_LOG`.
+- Shell tracing such as `set -x`.
+- Output of CLI login or federation actions.
+- Environment dumps.
+- Saved plans and JSON plans.
+- State files and backups.
+- Runner caches.
+- Job artifacts.
+- Crash logs or diagnostic bundles.
 
-Không upload state, plan hoặc debug log lên nơi công khai. Hạn chế retention, encryption và quyền đọc artifact. Khi cần chia sẻ để debug, phải loại bỏ token, secret, account metadata nhạy cảm và thông tin cá nhân theo quy trình.
+Do not upload state, plans, or debug logs to public locations. Restrict retention, encryption, and artifact read access. When sharing for debugging, strip tokens, secrets, sensitive account metadata, and personal information per procedure.
 
-`sensitive = true` giúp Terraform che giá trị trong một số output hiển thị, nhưng không phải cơ chế mã hóa state. Dữ liệu nhạy cảm có thể vẫn được lưu trong state hoặc plan.
+`sensitive = true` instructs Terraform to mask values in some display outputs, but is not a state encryption mechanism. Sensitive data can still be stored in state or plans.
 
-## 19. Quyền truy cập secret manager
+## 19. Secret Manager Access Permissions
 
-Terraform có thể đọc secret từ dịch vụ quản lý bí mật thông qua data source hoặc provider integration. Cần phân biệt:
+Terraform can read secrets from a secrets management service via data sources or provider integrations. Distinguish:
 
-- Credential để Terraform gọi secret manager.
-- Secret ứng dụng mà workload sẽ sử dụng.
-- Secret được truyền qua resource configuration.
-- Secret có thể xuất hiện trong state hoặc plan.
+- Credentials for Terraform to call the secret manager.
+- Application secrets the workload will use.
+- Secrets passed through resource configurations.
+- Secrets that may appear in state or plans.
 
-Nếu Terraform đọc một secret rồi gán vào thuộc tính resource, giá trị đó có thể được ghi vào state tùy resource/provider. Dùng data source không tự động khiến secret biến mất khỏi state.
+If Terraform reads a secret and assigns it to a resource attribute, that value may be written to state depending on the resource/provider. Using a data source does not automatically exclude the secret from state.
 
-Nên ưu tiên workload tự lấy secret khi chạy bằng identity riêng, nếu kiến trúc cho phép. Khi Terraform cần thao tác với secret, giới hạn quyền đọc theo đúng secret path/ARN/version và bảo vệ state tương ứng.
+Prefer letting workloads fetch secrets themselves at runtime using their own identities when architecture allows. When Terraform must interact with secrets, scope read permissions to exact secret paths/ARNs/versions and protect the corresponding state.
 
-Không cấp quyền đọc toàn bộ secret store cho mọi plan/apply role chỉ vì một module cần một secret.
+Do not grant read access to the entire secret store to every plan/apply role just because one module needs a single secret.
 
-## 20. Session duration, refresh và job chạy dài
+## 20. Session Duration, Refresh, and Long-Running Jobs
 
-Credential ngắn hạn cần thời gian sống đủ cho tác vụ nhưng không dài hơn mức cần thiết.
+Short-lived credentials need enough lifetime to complete the task without being longer than necessary.
 
-Nếu session hết hạn giữa lúc Terraform đang apply, một số API call tiếp theo có thể thất bại. Điều này không nhất thiết có nghĩa toàn bộ apply được rollback; một phần resource có thể đã được tạo hoặc cập nhật trước đó.
+If a session expires mid-apply, subsequent API calls can fail. This does not necessarily mean the entire apply rolls back; some resources may have already been created or updated beforehand.
 
-Cần thiết kế:
+Design for:
 
-- Session duration phù hợp với thời gian job.
-- SDK/provider có khả năng refresh khi cần.
-- CI có thể cấp lại credential đúng cách.
-- Retry có kiểm soát cho lỗi tạm thời.
-- State và lock được xử lý an toàn nếu job bị gián đoạn.
-- Quy trình resume dựa trên state và plan mới, không chạy lại mù.
+- Session durations matching job duration.
+- SDK/provider refresh capabilities where needed.
+- CI capability to re-issue credentials properly.
+- Controlled retries for transient errors.
+- Safe handling of state and locks if a job is interrupted.
+- Resume procedures based on state and a fresh plan, rather than blind re-runs.
 
-Không giả định mọi provider hoặc execution environment đều tự refresh mọi loại token. Hãy xác minh behavior của credential source đang dùng và thử nghiệm với job có thời lượng thực tế.
+Do not assume every provider or execution environment automatically refreshes every token type. Verify the behavior of your credential source and test with realistic job durations.
 
-## 21. Thu hồi và xử lý credential bị lộ
+## 21. Revoking and Responding to Exposed Credentials
 
-Khi phát hiện credential bị lộ:
+When a credential leak is detected:
 
-1. Xác định loại credential và identity/role liên quan.
-2. Thu hồi hoặc vô hiệu hóa credential/session theo khả năng của nền tảng.
-3. Tắt trust relationship hoặc quyền federation nếu nguồn cấp phát bị xâm nhập.
-4. Kiểm tra audit log để tìm hoạt động bất thường.
-5. Xác định resource/state/backend có thể bị truy cập.
-6. Khôi phục cấu hình trust và permission an toàn.
-7. Cấp credential mới nếu vẫn cần.
-8. Kiểm tra pipeline, runner, log và artifact để loại bỏ nguồn rò rỉ.
-9. Ghi nhận sự cố và cập nhật quy trình.
+1. Identify the credential type and associated identity/role.
+2. Revoke or disable the credential/session using platform capabilities.
+3. Disable the trust relationship or federation permissions if the issuing source was compromised.
+4. Inspect audit logs for anomalous activity.
+5. Identify resources, state, or backends that may have been accessed.
+6. Restore safe trust and permission configurations.
+7. Issue new credentials if still needed.
+8. Inspect pipelines, runners, logs, and artifacts to eliminate the leak source.
+9. Document the incident and update procedures.
 
-Với session credential đã được cấp, xóa key nguồn không phải lúc nào cũng chấm dứt mọi session đang hoạt động ngay lập tức. Dùng cơ chế revoke session, deny policy hoặc thu hồi trust theo khả năng của cloud. Kiểm tra audit log và thời điểm hết hạn thực tế.
+For already-issued session credentials, deleting the source key does not always immediately terminate active sessions. Use session revocation mechanisms, deny policies, or trust revocation as supported by the cloud. Verify audit logs and actual expiration timestamps.
 
-Credential ngắn hạn giảm thời gian phơi nhiễm, nhưng vẫn cần quy trình incident response.
+Short-lived credentials reduce exposure windows, yet an incident response process is still required.
 
-## 22. Audit và quan sát hoạt động của Terraform identity
+## 22. Auditing and Observing Terraform Identity Activity
 
-Mỗi lần pipeline nhận role và gọi API nên có thể truy vết:
+Every pipeline role assumption and API call should be traceable:
 
-- Repository, workflow và commit.
-- Branch hoặc protected environment.
-- Identity/role được đảm nhận.
-- Session name hoặc source identity.
-- Account/project/subscription đích.
-- Thời điểm bắt đầu/kết thúc.
-- Các API action quan trọng.
-- Terraform run hoặc deployment record.
-- Người phê duyệt apply nếu có.
+- Repository, workflow, and commit.
+- Branch or protected environment.
+- Assumed identity/role.
+- Session name or source identity.
+- Target account/project/subscription.
+- Start/end timestamps.
+- Critical API actions.
+- Terraform run or deployment record.
+- Apply approver, if applicable.
 
-Dùng session name hoặc session tags để liên kết hoạt động cloud với CI job. Không đưa secret hoặc token vào session name, tag hay log.
+Use session names or session tags to correlate cloud activity with CI jobs. Do not embed secrets or tokens in session names, tags, or logs.
 
-Audit giúp trả lời ai hoặc workload nào đã thực hiện thay đổi, từ đâu và trong thời điểm nào. Hãy bật logging phù hợp trên cloud và CI platform, giới hạn quyền đọc log và giữ retention theo chính sách.
+Auditing answers who or which workload made a change, from where, and when. Enable appropriate logging on cloud and CI platforms, restrict log read permissions, and enforce policy-based retention.
 
-## 23. Mô hình quyền đề xuất cho pipeline Terraform
+## 23. Recommended Permission Model for a Terraform Pipeline
 
-Một mô hình tham khảo:
+Reference model:
 
 ~~~mermaid
 flowchart TD
@@ -510,80 +510,80 @@ flowchart TD
     B --> C["Federation trust checks"]
     C --> D["Short-lived plan identity"]
     D --> E["Read cloud + state access"]
-    E --> F["Plan artifact được bảo vệ"]
+    E --> F["Protected plan artifact"]
     F --> G{"Approval"}
     G -->|Approved| H["Short-lived apply identity"]
     H --> I["Narrow write permissions"]
-    I --> J["Apply vào đúng environment"]
+    I --> J["Apply to target environment"]
     J --> K["Audit + state update"]
-    G -->|Rejected| L["Không apply"]
+    G -->|Rejected| L["Do not apply"]
 ~~~
 
-Các điểm kiểm soát:
+Control points:
 
-- OIDC trust giới hạn repository/ref/environment.
-- Plan identity có quyền đọc cloud và truy cập backend cần thiết.
-- Saved plan được mã hóa và giới hạn người tải.
-- Approval được gắn với environment.
-- Apply identity chỉ có quyền thay đổi phạm vi được giao.
-- Audit record liên kết commit, plan, approval và session.
+- OIDC trust limits repository/ref/environment.
+- Plan identity holds cloud read permissions and required backend access.
+- Saved plan is encrypted and download-restricted.
+- Approval is bound to the environment.
+- Apply identity holds permissions only to modify the assigned scope.
+- Audit records link commit, plan, approval, and session.
 
-Tùy pipeline, plan và apply có thể dùng cùng role nhưng với điều kiện trust và approval được thiết kế phù hợp. Tách role giúp ranh giới quyền rõ hơn, nhưng cũng làm tăng số identity và policy cần vận hành. Chọn mô hình theo mức rủi ro và khả năng kiểm soát thực tế.
+Depending on the pipeline, plan and apply may use the same role provided trust conditions and approvals are designed appropriately. Separating roles clarifies permission boundaries, though it increases the number of identities and policies to operate. Choose the model suited to your risk level and operational control capacity.
 
-## 24. Các anti-pattern thường gặp
+## 24. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách cải thiện |
+| Anti-Pattern | Risk | Improvement |
 |---|---|---|
-| Dùng static access key trong CI | Key có thể bị lộ và tồn tại lâu | Dùng OIDC/workload identity |
-| Một role quản trị cho mọi môi trường | Blast radius lớn | Tách role theo environment và nhiệm vụ |
-| Trust policy cho mọi repository | Mã không tin cậy có thể nhận role | Ràng buộc issuer, audience, subject và protected ref |
-| Chỉ giới hạn session nhưng giữ quyền admin | Credential ngắn hạn vẫn gây thiệt hại lớn | Giảm permission theo resource/action |
-| Dùng provider role cho backend mà không kiểm tra | `terraform init` có thể không xác thực được | Thiết kế backend credential riêng |
-| Plan role chỉ có read-only backend nhưng cần lock | Plan thất bại khi backend cần ghi lock | Cấp đúng quyền state/locking theo backend |
-| Cho pull request từ fork dùng production OIDC | Mã chưa tin cậy có thể lấy credential | Chặn OIDC/secret và dùng workflow bảo vệ |
-| In toàn bộ environment vào log | Token có thể bị lộ | Không dump environment; mask và lọc log |
-| Cho mọi module đọc toàn bộ secret store | Rò rỉ vượt phạm vi | Giới hạn secret path và identity |
-| Nghĩ sensitive đồng nghĩa encrypted | State/plan vẫn có thể chứa giá trị | Mã hóa backend và giới hạn quyền |
-| Session quá ngắn không có refresh | Apply có thể dừng giữa chừng | Kiểm tra duration và refresh behavior |
-| Không có audit role assumption | Khó truy vết thay đổi | Bật cloud audit và gắn session metadata |
+| Using static access keys in CI | Keys can leak and stay valid long-term | Use OIDC/workload identity |
+| One admin role across all environments | Huge blast radius | Separate roles by environment and duty |
+| Trust policy allowing all repositories | Untrusted code can obtain the role | Constrain issuer, audience, subject, and protected refs |
+| Limiting session length while keeping admin rights | Short-lived credentials can still cause severe damage | Narrow permissions by resource and action |
+| Using provider role for backend without checking | `terraform init` may fail to authenticate | Design backend credentials separately |
+| Plan role has read-only backend rights when locking is needed | Plan fails when backend needs to write lock | Grant accurate state/locking rights per backend |
+| Allowing fork pull requests to use production OIDC | Untrusted code could obtain credentials | Block OIDC/secrets and use protected workflows |
+| Printing the entire environment to logs | Tokens can leak | Never dump environment; mask and filter logs |
+| Letting every module read the entire secret store | Out-of-scope secret leaks | Scope secret paths and identities |
+| Thinking `sensitive` means encrypted | State/plans may still store values | Encrypt backend and restrict permissions |
+| Session too short without refresh | Apply may fail partway through | Verify duration and refresh behavior |
+| No auditing of role assumption | Hard to trace changes | Enable cloud auditing and attach session metadata |
 
-## 25. Checklist triển khai short-lived credentials và least privilege
+## 25. Short-Lived Credentials and Least Privilege Implementation Checklist
 
-**Identity và federation**
+**Identity and federation**
 
-- CI/workload có issuer đáng tin cậy chưa?
-- Audience có đúng dịch vụ nhận token không?
-- Subject có giới hạn repository, branch hoặc environment không?
-- Pull request từ fork có bị chặn khỏi production credential không?
-- Role trust có điều kiện rõ ràng và được review không?
+- Does the CI/workload have a trusted issuer?
+- Does the audience match the token-receiving service?
+- Does the subject restrict repository, branch, or environment?
+- Are pull requests from forks blocked from production credentials?
+- Are role trusts clearly conditioned and reviewed?
 
-**Thời hạn**
+**Lifetime**
 
-- Credential có expiration rõ ràng không?
-- Session duration có đủ cho job nhưng vẫn giới hạn không?
-- SDK/provider có refresh được credential không?
-- Có quy trình xử lý session hết hạn giữa apply không?
+- Do credentials have an explicit expiration?
+- Is session duration sufficient for the job yet still bounded?
+- Can the SDK/provider refresh credentials?
+- Is there a procedure for handling session expiration mid-apply?
 
-**Permission**
+**Permissions**
 
-- Provider role có quyền đúng resource/action không?
-- Plan và apply có cần tách role không?
-- Backend identity có quyền state/lock đúng phạm vi không?
-- Quyền đọc secret manager có bị giới hạn theo secret cần dùng không?
-- Có tránh wildcard và quyền quản trị rộng không?
+- Does the provider role have accurate resource/action scopes?
+- Should plan and apply roles be separated?
+- Does the backend identity have state/lock rights scoped properly?
+- Are secret manager read permissions scoped to required secrets?
+- Are wildcards and broad admin rights avoided?
 
-**CI/CD và bảo mật dữ liệu**
+**CI/CD and data security**
 
-- Credential có được lấy từ federation/credential chain không?
-- Có tránh hard-code trong HCL, tfvars, URL và script không?
-- Saved plan, state, log và artifact có được bảo vệ không?
-- Workflow có protected branch/environment và approval không?
-- Audit log có liên kết được CI run với cloud session không?
+- Are credentials obtained from federation/credential chains?
+- Are hardcoding in HCL, tfvars, URLs, and scripts avoided?
+- Are saved plans, state, logs, and artifacts protected?
+- Do workflows enforce protected branches/environments and approvals?
+- Do audit logs link CI runs to cloud sessions?
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-Terraform cần hai lớp bảo vệ: danh tính chỉ được cấp credential trong thời gian cần thiết và permission chỉ cho phép hành động trong phạm vi được giao. OIDC/workload identity federation giúp CI hoặc workload nhận session credential mà không lưu static access key. Trust policy phải giới hạn issuer, audience, repository/ref hoặc environment; permission policy phải giới hạn resource và action.
+Terraform requires two layers of defense: identities receive credentials only for the required duration, and permissions allow actions only within the assigned scope. OIDC/workload identity federation lets CI or workloads receive session credentials without storing static access keys. Trust policies must restrict issuer, audience, repository/ref, or environment; permission policies must restrict resources and actions.
 
-Provider credentials và backend credentials là hai luồng riêng. Plan thường cần quyền đọc cloud cùng quyền truy cập/locking state theo backend; apply cần thêm quyền thay đổi resource. Hãy tách role theo môi trường và nhiệm vụ khi rủi ro yêu cầu, bảo vệ saved plan/state/log, dùng secret manager có scope hẹp và ghi audit cho mỗi lần assume role.
+Provider credentials and backend credentials are two separate flows. Plan typically needs cloud read rights alongside backend state access/locking; apply additionally needs resource modification rights. Separate roles by environment and duty when warranted by risk, protect saved plans/state/logs, scope secret manager access narrowly, and audit every role assumption.
 
-Credential ngắn hạn làm giảm cửa sổ sử dụng khi bị lộ, nhưng không thay thế trust policy chặt, least privilege, bảo vệ runner và quy trình thu hồi. Một pipeline an toàn cần kiểm soát cả ai được nhận role, role được làm gì, credential tồn tại bao lâu và hoạt động được truy vết ra sao.
+Short-lived credentials narrow the exploitation window on exposure, but do not replace tight trust policies, least privilege, runner protection, and revocation procedures. A secure pipeline controls who can obtain a role, what that role can do, how long the credential lives, and how activity is traced.

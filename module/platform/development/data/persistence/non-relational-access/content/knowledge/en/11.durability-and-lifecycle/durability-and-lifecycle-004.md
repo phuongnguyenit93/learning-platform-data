@@ -1,74 +1,74 @@
-# Thời hạn sống (TTL), thời điểm hết hạn và chính sách gia hạn
+# Time-to-Live (TTL), Expiration Deadlines, and Renewal Policies
 
-Một session đăng nhập được phép hoạt động trong 30 phút sau lần sử dụng cuối cùng. Một mã xác thực chỉ có hiệu lực 5 phút kể từ khi phát hành. Một bản ghi cache có thể được bỏ sau 10 phút, còn một tài liệu nghiệp vụ phải được giữ tối thiểu 90 ngày theo quy định. Cả bốn trường hợp đều liên quan đến **thời gian tồn tại của dữ liệu**, nhưng không thể giải quyết bằng một lệnh đặt TTL giống nhau.
+A login session is permitted to remain active for 30 minutes after its last use. A verification code is valid for only 5 minutes from issuance. A cache entry can be discarded after 10 minutes, whereas a business document must be retained for at least 90 days by regulation. All four cases involve **data lifetime**, yet none can be solved by calling the same TTL command.
 
-Điểm khó nằm ở việc phân biệt: **khi nào dữ liệu hết hiệu lực theo nghiệp vụ**, **khi nào database ngừng trả dữ liệu**, **khi nào dữ liệu được dọn khỏi lưu trữ**, và **một lần truy cập có được gia hạn thời gian sống hay không**. Các mốc này có thể khác nhau, đặc biệt khi dùng Redis, MongoDB, Cassandra và Neo4j.
+The challenge lies in distinguishing: **when data expires logically under business rules**, **when the database stops returning the data**, **when the data is purged from storage**, and **whether an access extends its lifetime**. These milestones can differ, especially across Redis, MongoDB, Cassandra, and Neo4j.
 
-Bài thuộc chương **Độ bền và vòng đời** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Mục tiêu là thiết kế TTL và cơ chế gia hạn trong ứng dụng Java truy cập document, key-value, wide-column và graph, đồng thời xét đến chỉ mục, nhất quán, giao dịch, phân vùng, tải dọn dữ liệu và xử lý lỗi.
+This lesson belongs to the **Durability and Lifecycle** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The goal is to design TTL and renewal mechanisms in Java applications accessing document, key-value, wide-column, and graph stores, while accounting for indexes, consistency, transactions, partitioning, cleanup load, and error handling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt TTL tương đối, thời điểm hết hạn tuyệt đối, fixed expiration, sliding expiration và hard deadline.
-- Hiểu sự khác nhau giữa **hết hiệu lực logic** và **xóa vật lý** trong bốn mô hình NoSQL.
-- Cài đặt TTL, đọc thời gian còn lại hoặc gia hạn bằng Redis, MongoDB, Cassandra và Neo4j theo semantics thực tế.
-- Tránh các lỗi gia hạn sai khi có cạnh tranh, clock skew, cache eviction hoặc request đến muộn.
-- Thiết kế cơ chế kiểm thử, theo dõi và dọn dẹp phù hợp với session, cache, token và dữ liệu có chính sách lưu giữ.
+- Distinguish relative TTL, absolute expiration timestamps, fixed expiration, sliding expiration, and hard deadlines.
+- Understand the difference between **logical expiration** and **physical deletion** across the four NoSQL models.
+- Implement TTL, read remaining lifetime, or renew entries in Redis, MongoDB, Cassandra, and Neo4j according to actual engine semantics.
+- Avoid erroneous renewal bugs caused by concurrency races, clock skew, cache eviction, or late-arriving requests.
+- Design testing, monitoring, and cleanup mechanisms suitable for sessions, caches, tokens, and retention-governed data.
 
-## 1. Những thuật ngữ phải định nghĩa trước
+## 1. Terms to Define First
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **TTL (time to live)** | Khoảng thời gian tương đối mà một giá trị được cho phép tồn tại hoặc còn hiệu lực, tùy engine | TTL 600 giây kể từ lúc ghi |
-| **expiresAt** | Mốc thời gian tuyệt đối để xác định hết hiệu lực | 2026-11-29T10:30:00Z |
-| **issuedAt/createdAt** | Mốc phát hành/tạo, thường dùng để tính thời gian sống tối đa | Token phát hành lúc 10:00 |
-| **lastAccessAt** | Lần truy cập hợp lệ gần nhất, nếu chính sách cần thời gian nhàn rỗi | Session được dùng lúc 10:15 |
-| **Idle timeout** | Khoảng thời gian tối đa không có hoạt động hợp lệ | Hết hạn sau 30 phút không hoạt động |
-| **Absolute lifetime / hard expiry** | Thời điểm hết hạn tối đa không được gia hạn qua | Token không sống quá 12 giờ từ lúc phát hành |
-| **Refresh/renewal/touch** | Cập nhật mốc hết hạn khi thỏa điều kiện | Đọc session hợp lệ và gia hạn TTL |
-| **Eviction** | Database/cache loại bỏ dữ liệu vì sức ép tài nguyên hoặc chính sách thay thế | Redis có thể đuổi key trước TTL khi cấu hình maxmemory phù hợp |
-| **Retention** | Quy định dữ liệu được giữ bao lâu cho nghiệp vụ/kiểm toán/pháp lý | Nhật ký phải được lưu theo chính sách |
+| **TTL (time to live)** | Relative duration during which a value is allowed to exist or remain valid, depending on the engine | 600-second TTL from write time |
+| **expiresAt** | Absolute timestamp determining when validity ends | 2026-11-29T10:30:00Z |
+| **issuedAt/createdAt** | Issuance/creation timestamp, often used to compute maximum lifetime | Token issued at 10:00 |
+| **lastAccessAt** | Most recent valid access, if policy requires an idle window | Session used at 10:15 |
+| **Idle timeout** | Maximum allowed interval without valid activity | Expires after 30 minutes of inactivity |
+| **Absolute lifetime / hard expiry** | Maximum expiration deadline that cannot be extended past | Token cannot live beyond 12 hours from issuance |
+| **Refresh/renewal/touch** | Updating the expiration deadline when conditions hold | Read valid session and extend TTL |
+| **Eviction** | Database/cache discarding data due to resource pressure or replacement policies | Redis may evict keys before TTL when configured with `maxmemory` |
+| **Retention** | Policy governing how long data must be kept for business, audit, or legal reasons | Logs must be stored per policy |
 
-TTL thường là một **khoảng thời gian**, còn expiresAt là **một thời điểm**. Nếu hiện tại là 10:00 và TTL là 30 phút thì expiresAt dự kiến là 10:30. Tuy nhiên việc quy đổi phụ thuộc mốc tính thời gian, độ chính xác, độ lệch đồng hồ và semantics của từng engine. Không tự suy rằng tất cả cơ sở dữ liệu sẽ xóa bản ghi chính xác lúc 10:30.
+TTL is typically a **duration**, whereas `expiresAt` is a **point in time**. If current time is 10:00 and TTL is 30 minutes, the expected `expiresAt` is 10:30. However, the conversion depends on the reference point, precision, clock skew, and each engine's semantics. Never assume every database deletes records at precisely 10:30.
 
-## 2. Hết hiệu lực logic khác với xóa vật lý
+## 2. Logical Expiration Differs from Physical Deletion
 
-Ba sự kiện nên được xem là khác nhau:
+Three events should be treated as separate:
 
-1. **Logical expiry:** theo quy tắc nghiệp vụ, dữ liệu không còn được phép sử dụng.
-2. **Read visibility:** engine hoặc tầng ứng dụng có còn trả lại dữ liệu cho query thông thường không.
-3. **Physical reclamation:** dữ liệu và tài nguyên lưu trữ được xóa/thu hồi thực sự, bao gồm quá trình compaction và bản sao/backup khi áp dụng.
+1. **Logical expiry:** under business rules, the data is no longer permitted for use.
+2. **Read visibility:** whether the engine or application layer still returns the data to normal queries.
+3. **Physical reclamation:** actual deletion/reclamation of data and storage resources, including compaction and replicas/backups where applicable.
 
 ~~~mermaid
 flowchart LR
-    A["Tạo record lúc 10:00"] --> B["Hết hiệu lực logic lúc 10:30"]
-    B --> C["Đường đọc không còn cho sử dụng"]
-    C -.->|"Dọn bất đồng bộ / compaction"| D["Thu hồi dữ liệu vật lý"]
-    D -.-> E["Backup / replica / archive có vòng đời riêng"]
+    A["Create record at 10:00"] --> B["Logical expiry at 10:30"]
+    B --> C["Read path stops permitting use"]
+    C -.->|"Async cleanup / compaction"| D["Physical storage reclamation"]
+    D -.-> E["Backups / replicas / archives have separate lifecycles"]
 ~~~
 
-**Không được dùng thời điểm xóa vật lý làm điều kiện duy nhất để quyết định session hoặc token còn hợp lệ.** Đường đọc phải thực thi thời điểm hết hiệu lực tại thời điểm sử dụng, kể cả khi một document đã quá hạn vẫn còn nằm trong collection hoặc node graph chưa được job dọn.
+**Never use physical deletion timing as the sole condition for deciding whether a session or token is still valid.** The read path must enforce the expiration timestamp at the time of use, even if an expired document still resides in a collection or a graph node has not yet been swept by a cleanup job.
 
-| Engine | Cách nhìn thời điểm hết hạn | Cách dọn dữ liệu |
+| Engine | How it views expiration | How it cleans up data |
 | --- | --- | --- |
-| **Redis** | Key có expire không còn được coi là key sống sau deadline theo cơ chế truy cập; có expiration lazy và active | Engine chủ động hoặc khi truy cập loại bỏ key đã hết hạn |
-| **MongoDB** | TTL index làm tác vụ xóa document đã quá hạn; document có thể còn đọc được trước khi TTL monitor xóa | Xóa nền theo TTL monitor, không phải lịch xóa chính xác từng giây |
-| **Cassandra** | Cell hết TTL không còn là giá trị sống theo semantics đọc; cơ chế tombstone liên quan đến xóa | Dữ liệu/tombstone được thu hồi trong quá trình compaction khi đủ điều kiện |
-| **Neo4j** | Không có cơ chế TTL node/relationship tự động phổ quát trong lõi tương đương EXPIRE của Redis | Ứng dụng/job hoặc tiện ích tùy chọn phải dọn dữ liệu; query cần tự lọc expiresAt |
+| **Redis** | Keys with expiry are no longer treated as live after the deadline on access; uses lazy and active expiration | Engine removes expired keys proactively or upon access |
+| **MongoDB** | TTL indexes schedule background deletion of expired documents; documents may remain readable before the TTL monitor deletes them | Background deletion via TTL monitor, not a per-second exact deletion scheduler |
+| **Cassandra** | Cells past TTL are no longer live values per read semantics; tombstone mechanics apply to deletion | Data/tombstones are reclaimed during compaction when eligible |
+| **Neo4j** | No universal built-in automatic node/relationship TTL in core equivalent to Redis EXPIRE | Application/jobs or optional utilities must clean up data; queries must filter `expiresAt` themselves |
 
-Khả năng khôi phục và giữ dữ liệu trong backup/replication không biến mất chỉ vì TTL đã hết. Với yêu cầu **xóa dữ liệu cá nhân**, **retention pháp lý** hoặc **chứng minh xóa**, cần chính sách riêng cho dữ liệu sống, bản sao, snapshot, backup và audit. TTL đơn thuần không phải bằng chứng xóa hoàn toàn.
+Recoverability and retention in backups/replication do not vanish simply because TTL elapsed. For **personal data erasure**, **legal retention**, or **proof of deletion**, you need explicit policies for live data, replicas, snapshots, backups, and audits. TTL alone is not proof of complete erasure.
 
-## 3. Các chính sách gia hạn phổ biến
+## 3. Common Renewal Policies
 
-| Chính sách | Quy tắc | Ứng dụng điển hình | Rủi ro |
+| Policy | Rule | Typical use cases | Risks |
 | --- | --- | --- | --- |
-| **Fixed TTL** | Hết hạn sau thời lượng cố định tính từ khi tạo/ghi, truy cập không đổi deadline | Mã OTP, token dùng một lần | Gia hạn vô tình làm tăng thời gian có thể bị lợi dụng |
-| **Absolute expiry** | Gán expiresAt cụ thể, không tự dời theo truy cập | Hợp đồng tạm, link mời, hạn pháp lý | Dùng đồng hồ/timezone sai |
-| **Sliding TTL / idle timeout** | Một hoạt động đủ điều kiện dời deadline đến now + idleDuration | Session tương tác, cache cần làm mới | Hoạt động liên tục có thể giữ session mãi |
-| **Sliding + hard maximum** | Deadline mới = min(now + idleDuration, issuedAt + maxLifetime) | Session với thời gian nhàn rỗi và tuổi thọ tối đa | Gia hạn sai có thể vượt hard deadline |
-| **Explicit refresh** | Chỉ một lệnh hoặc hành động riêng được phép gia hạn | Refresh token, lease công việc | Cạnh tranh refresh/revoke |
-| **No renewal** | Dữ liệu tự hết hiệu lực; chỉ cấp mới bằng ID mới | OTP, khóa chống replay có TTL | Retry không được hồi sinh mã đã dùng |
+| **Fixed TTL** | Expires after a fixed duration from creation/write; reads do not change the deadline | OTP codes, one-time tokens | Accidental renewal extends lifetime and creates abuse risk |
+| **Absolute expiry** | Assigns a concrete `expiresAt`, not automatically shifted on access | Temporary contracts, invite links, legal deadlines | Wrong clock or timezone handling |
+| **Sliding TTL / idle timeout** | Qualifying activity moves the deadline to `now + idleDuration` | Interactive sessions, refreshed caches | Continuous activity can keep a session alive forever |
+| **Sliding + hard maximum** | New deadline = `min(now + idleDuration, issuedAt + maxLifetime)` | Sessions needing both idle timeout and max lifetime | Faulty renewal can exceed the hard deadline |
+| **Explicit refresh** | Only a dedicated command or action is allowed to renew | Refresh tokens, work leases | Races between refresh and revoke |
+| **No renewal** | Data expires naturally; re-issuance requires a new ID | OTPs, replay-prevention keys with TTL | Retries must not resurrect a consumed code |
 
-Ví dụ một session có **idleDuration = 30 phút** và **maxLifetime = 8 giờ**:
+Example of a session with **idleDuration = 30 minutes** and **maxLifetime = 8 hours**:
 
 ~~~text
 issuedAt         = 09:00
@@ -77,42 +77,42 @@ lastValidAccess  = 09:20
 idleExpiresAt    = 09:50
 effectiveExpiry  = min(09:50, 17:00) = 09:50
 
-Nếu truy cập hợp lệ lúc 09:45:
-  newIdleExpiry  = 10:15
+If valid access occurs at 09:45:
+  newIdleExpiry   = 10:15
   effectiveExpiry = min(10:15, 17:00) = 10:15
 
-Nếu truy cập hợp lệ lúc 16:50:
-  newIdleExpiry  = 17:20
-  effectiveExpiry = 17:00, không được vượt hard limit
+If valid access occurs at 16:50:
+  newIdleExpiry   = 17:20
+  effectiveExpiry = 17:00, must not exceed hard limit
 ~~~
 
-Một phiên không hợp lệ khi **now >= effectiveExpiry**. Điều kiện biên này cần thống nhất giữa API, database query và test; không nơi dùng dấu lớn hơn, nơi khác dùng lớn hơn hoặc bằng một cách tùy ý.
+A session is invalid when **now >= effectiveExpiry**. This boundary condition must be consistent across APIs, database queries, and tests—never mix `>` in one place and `>=` in another arbitrarily.
 
-### Truy cập nào được tính là gia hạn?
+### Which Accesses Count as Renewal?
 
-Không phải mọi request HTTP đều là hoạt động có ý nghĩa. Tùy sản phẩm, việc tự động gọi endpoint health, preload ảnh, background polling hoặc retry lỗi có thể **không được** kéo dài session. Hãy ghi rõ:
+Not every HTTP request represents meaningful activity. Depending on the product, automatic health-check calls, image preloads, background polling, or error retries should **not** extend a session. Specify clearly:
 
-- Chỉ request đã **xác thực thành công** mới được gia hạn hay cả request không đăng nhập?
-- Một yêu cầu chỉ đọc có gia hạn không? Có cần hành động trực tiếp của người dùng?
-- Có giới hạn tần suất cập nhật TTL để tránh ghi database trên mọi request không?
-- Một phiên đã hết hạn có được gia hạn lại hay phải tạo phiên mới?
-- Gia hạn có thể vượt hard expiry, bị rút ngắn bởi revoke hay bị ảnh hưởng bởi logout không?
+- Do only **successfully authenticated** requests renew, or unauthenticated requests as well?
+- Do read-only requests renew, or is direct user interaction required?
+- Is TTL update frequency throttled to avoid database writes on every single request?
+- Can an expired session be renewed, or must a new session be created?
+- Can renewal exceed hard expiry, be shortened by revocation, or be affected by logout?
 
-Đối với session bảo mật, quy tắc thận trọng là **không hồi sinh một phiên đã hết hạn hoặc đã bị thu hồi**, trừ khi có một quy trình xác thực mới được thiết kế riêng.
+For security-sensitive sessions, the cautious rule is **never resurrect an expired or revoked session** unless an explicit re-authentication flow is designed.
 
-## 4. Chuẩn hóa thời gian trong Java
+## 4. Standardizing Time in Java
 
-Trong domain Java, ưu tiên các kiểu của **java.time**:
+In the Java domain, prefer **java.time** types:
 
-| Kiểu | Phù hợp cho | Lưu ý |
+| Type | Suitable for | Notes |
 | --- | --- | --- |
-| **Duration** | TTL/idle timeout tương đối | Không phải timestamp |
-| **Instant** | issuedAt, expiresAt và so sánh deadline tuyệt đối | Biểu diễn một mốc thời gian trên timeline UTC |
-| **Clock** | Nguồn thời gian của logic nghiệp vụ và test | Có thể dùng Clock.fixed(...) để kiểm thử biên |
-| **ZonedDateTime** | Hiển thị lịch theo timezone của người dùng | Không nên dùng giờ địa phương thiếu offset làm key hết hạn |
-| **System.nanoTime()** | Đo thời gian đã trôi qua trong cùng tiến trình | Không lưu làm expiresAt xuyên tiến trình/máy |
+| **Duration** | Relative TTL / idle timeout | Not a timestamp |
+| **Instant** | `issuedAt`, `expiresAt`, and absolute deadline comparisons | Represents a point on the UTC timeline |
+| **Clock** | Time source for business logic and tests | Can use `Clock.fixed(...)` for boundary testing |
+| **ZonedDateTime** | Displaying calendar times in a user's timezone | Avoid local times lacking offsets as expiration keys |
+| **System.nanoTime()** | Measuring elapsed time within the same process | Never persist as `expiresAt` across processes/machines |
 
-Mô hình tính hạn có thể là một record thuần Java:
+Deadline calculation can be modeled as a pure Java record:
 
 ~~~java
 import java.time.Clock;
@@ -134,11 +134,11 @@ public record SessionDeadline(
     public SessionDeadline renew(Clock clock, Duration idleTimeout) {
         Objects.requireNonNull(idleTimeout, "idleTimeout");
         if (idleTimeout.isZero() || idleTimeout.isNegative()) {
-            throw new IllegalArgumentException("TTL phải dương");
+            throw new IllegalArgumentException("TTL must be positive");
         }
         Instant now = Instant.now(clock);
         if (!now.isBefore(expiresAt) || !now.isBefore(hardExpiresAt)) {
-            throw new IllegalStateException("Session đã hết hạn");
+            throw new IllegalStateException("Session has expired");
         }
         Instant candidate = now.plus(idleTimeout);
         Instant next = candidate.isBefore(hardExpiresAt)
@@ -148,33 +148,33 @@ public record SessionDeadline(
 }
 ~~~
 
-Đây là **logic thời gian trong bộ nhớ**: nó không đủ để gia hạn an toàn khi nhiều instance cùng dùng một session. Trong thực tế, phải thực hiện **kiểm tra còn sống và cập nhật deadline dưới cơ chế đồng thời phù hợp ở datastore**, hoặc dùng thao tác nguyên tử/conditional update. Ngoài ra, code thực tế cần xác thực tính hợp lệ ban đầu: issuedAt không ở tương lai bất thường, expiresAt không vượt hardExpiresAt và TTL không gây tràn thời gian.
+This is **in-memory timing logic**: it alone is insufficient for safe renewal when multiple instances share a session. In practice, perform **liveness checks and deadline updates under appropriate datastore concurrency control**, or use atomic/conditional updates. Production code should also validate initial invariants: `issuedAt` is not abnormally in the future, `expiresAt` does not exceed `hardExpiresAt`, and TTL does not cause time overflow.
 
-### Clock skew và độ chính xác
+### Clock Skew and Precision
 
-- Chốt **UTC Instant** cho deadline. Nếu API nhận timestamp ISO-8601, bắt buộc offset/time zone hoặc chuẩn hóa thành UTC.
-- Đồng hồ của app và server DB có thể lệch; với session quan trọng, quyết định **nguồn thời gian tin cậy** và đo clock skew.
-- Một số engine nhận TTL theo **giây nguyên**, một số nhận mốc thời gian theo millisecond. Phải quy định **làm tròn**; không vô tình biến TTL nhỏ hơn một giây thành 0 hoặc thành “không có TTL”.
-- Giờ mùa hè và múi giờ hiển thị không được thay đổi một deadline được lưu bằng Instant.
-- Đặt giới hạn lớn nhất cho TTL input; không cho người dùng truyền khoảng thời gian âm, quá lớn hoặc gây tràn số.
+- Standardize on **UTC Instant** for deadlines. If an API accepts ISO-8601 timestamps, require an offset/timezone or normalize to UTC.
+- App and DB server clocks can drift; for critical sessions, pick a **trusted time source** and monitor clock skew.
+- Some engines take TTL in **whole seconds**, others take millisecond timestamps. Specify **rounding** rules; never accidentally turn a sub-second TTL into 0 or "no TTL."
+- Daylight saving time and display timezones must never alter a deadline stored as an `Instant`.
+- Enforce an upper bound on TTL inputs; reject negative, excessively large, or overflowing durations from callers.
 
-## 5. Redis: TTL gắn với key và cơ chế gia hạn nguyên tử
+## 5. Redis: Key-Level TTL and Atomic Renewal Mechanisms
 
-Redis hỗ trợ TTL ở mức **key**, có thể đặt thời lượng tương đối hoặc thời điểm tuyệt đối. Những lệnh thường gặp:
+Redis supports **key-level** TTL, assignable as either a relative duration or an absolute timestamp. Common commands:
 
-| Lệnh / API | Tác dụng | Lưu ý |
+| Command / API | Effect | Notes |
 | --- | --- | --- |
-| **EXPIRE key seconds** | Đặt TTL theo giây kể từ lúc gọi | Mặc định thay deadline hiện có |
-| **PEXPIRE key milliseconds** | Đặt TTL theo mili-giây | Kiểm tra độ chính xác và giới hạn kiểu số |
-| **EXPIREAT / PEXPIREAT** | Đặt deadline dạng Unix timestamp | Cần truyền đơn vị giây hoặc mili-giây đúng lệnh |
-| **TTL / PTTL** | Đọc thời gian còn lại | Giá trị âm có nghĩa đặc biệt, không phải số giây còn lại |
-| **PERSIST key** | Xóa thời gian hết hạn đã đặt, biến thành key không expire | Rủi ro với session đáng lẽ phải hết hạn |
-| **SET ... EX/PX** | Ghi giá trị và đặt TTL trong một lệnh | Tránh khoảng hở giữa SET và EXPIRE |
-| **SET ... KEEPTTL** | Thay giá trị nhưng giữ TTL cũ | Hữu ích khi không muốn ghi mới vô tình gia hạn |
-| **GETEX key ...** | Đọc giá trị đồng thời cập nhật deadline nếu key tồn tại, theo lựa chọn lệnh | Thích hợp cho sliding expiration đơn giản |
-| **EXPIRE ... NX/XX/GT/LT** | Có điều kiện khi đặt TTL, trên phiên bản Redis hỗ trợ | Điều kiện cần hiểu theo TTL hiện tại, không thay hard lifetime |
+| **EXPIRE key seconds** | Sets TTL in seconds from invocation | Replaces existing deadline by default |
+| **PEXPIRE key milliseconds** | Sets TTL in milliseconds | Check precision and integer limits |
+| **EXPIREAT / PEXPIREAT** | Sets deadline as Unix timestamp | Pass seconds or milliseconds matching the command |
+| **TTL / PTTL** | Reads remaining time | Negative values carry special meanings, not remaining seconds |
+| **PERSIST key** | Removes expiration, making the key persistent | Risky for sessions that must expire |
+| **SET ... EX/PX** | Writes value and sets TTL in one command | Prevents gaps between SET and EXPIRE |
+| **SET ... KEEPTTL** | Replaces value while retaining old TTL | Useful when updates must not accidentally renew |
+| **GETEX key ...** | Reads value and updates deadline if key exists, per options | Suitable for simple sliding expiration |
+| **EXPIRE ... NX/XX/GT/LT** | Conditional TTL assignment on supported Redis versions | Conditions compare against current TTL, not hard lifetime |
 
-Ví dụ trong redis-cli:
+Example in `redis-cli`:
 
 ~~~text
 SET session:s42 "user-42" EX 1800
@@ -183,21 +183,21 @@ GETEX session:s42 EX 1800
 TTL session:s42
 ~~~
 
-Trong đó **GETEX** thực hiện đọc và đặt lại deadline trong **một lệnh**. Nếu dùng hai lệnh **GET** rồi **EXPIRE**, session có thể bị xóa/revoke giữa hai lần gọi và logic gia hạn có thể không đúng với cạnh tranh. Khi sử dụng cấu trúc dữ liệu phức tạp hoặc chính sách hard limit, cần logic nguyên tử nhiều bước phù hợp hơn.
+Here **GETEX** reads and resets the deadline in **a single command**. Using two commands (**GET** then **EXPIRE**) risks the session being deleted or revoked in between and breaks renewal logic under concurrency. For complex data structures or hard-limit policies, use appropriate multi-step atomic logic.
 
-### 5.1. Phân biệt -2 và -1 từ TTL
+### 5.1. Distinguishing -2 and -1 from TTL
 
-Redis trả giá trị TTL theo quy ước:
+Redis returns TTL values by convention:
 
-- **-2:** key không tồn tại tại thời điểm kiểm tra, bao gồm trường hợp đã hết hạn.
-- **-1:** key có tồn tại nhưng **không có deadline hết hạn**.
-- **Số không âm:** thời gian còn lại theo đơn vị của lệnh **TTL** hoặc **PTTL**.
+- **-2:** the key does not exist at the time of inspection, including expired keys.
+- **-1:** the key exists yet **has no expiration deadline**.
+- **Non-negative integer:** remaining time in the unit of **TTL** or **PTTL**.
 
-Nếu hệ thống yêu cầu session luôn có hạn mà TTL trả **-1**, đây có thể là lỗi logic ghi key không gắn TTL, hoặc một thành phần nào đó đã gọi PERSIST. Không xem **-1** là “còn hạn vô hạn hợp lệ” nếu chính sách nghiệp vụ không cho phép.
+If the system requires sessions always to expire yet `TTL` returns **-1**, it may indicate a bug writing the key without TTL or some component calling `PERSIST`. Never treat **-1** as "valid indefinitely" when business policy forbids it.
 
-**Lưu ý về SET:** ghi đè key bằng SET thông thường thường loại bỏ TTL hiện có nếu không truyền tùy chọn TTL/KEEPTTL theo semantics lệnh. Ví dụ một thao tác “sửa displayName” có thể vô tình biến session có hạn thành key sống mãi nếu thay toàn bộ value không kèm chính sách hết hạn.
+**Note on SET:** overwriting a key with a plain `SET` typically strips its existing TTL unless a TTL option or `KEEPTTL` is passed per command semantics. For example, an operation updating `displayName` can accidentally turn an expiring session into a permanent key if it replaces the value without preserving expiration.
 
-### 5.2. Java Spring Data Redis: fixed TTL
+### 5.2. Java Spring Data Redis: Fixed TTL
 
 ~~~java
 import java.time.Duration;
@@ -220,9 +220,9 @@ public final class OtpStore {
 }
 ~~~
 
-Mã minh họa quy tắc fixed TTL trên key, nhưng OTP thật còn cần xác thực, chống brute force, không lưu secret dạng dễ lộ, chỉ cho dùng một lần và xử lý cạnh tranh tiêu thụ. **TTL không tự làm OTP one-time**: hai request đồng thời đọc OTP có thể cùng cho là hợp lệ nếu không có thao tác consume nguyên tử thích hợp.
+This code illustrates a fixed TTL on a key, though a real OTP also needs verification, brute-force protection, non-plaintext secret handling, single-use enforcement, and consumption-race handling. **TTL does not automatically make an OTP one-time**: two concurrent requests reading the OTP can both observe it as valid without an appropriate atomic consume operation.
 
-### 5.3. Java Spring Data Redis: sliding TTL
+### 5.3. Java Spring Data Redis: Sliding TTL
 
 ~~~java
 import java.time.Duration;
@@ -247,23 +247,23 @@ public final class RedisSessionStore {
 }
 ~~~
 
-Với phiên bản Spring Data Redis/driver có hỗ trợ lệnh thích hợp, **getAndExpire** tương ứng ý tưởng đọc và gia hạn atomically như GETEX. Trong một số môi trường, API và chế độ Redis cụ thể phải được kiểm tra trước khi triển khai. Đoạn mã là **sliding TTL thuần**: nếu còn request hợp lệ liên tục, key có thể được gia hạn mãi.
+On Spring Data Redis/driver versions supporting the command, **getAndExpire** maps to atomic read-and-renew like `GETEX`. Verify the exact API and Redis mode in your target environment before deployment. This snippet implements **pure sliding TTL**: as long as valid requests arrive continuously, the key can be renewed indefinitely.
 
-Muốn giới hạn session không quá **8 giờ** kể từ lúc phát hành, phải lưu và kiểm tra **hardExpiresAt** bên trong dữ liệu/session metadata. **GETEX với 30 phút đơn thuần là không đủ**. Có thể dùng một Lua script/Redis Function để đọc, kiểm tra hard deadline, xác minh trạng thái không revoke và cập nhật TTL trong một đơn vị nguyên tử; hoặc thiết kế token mới khi đạt hard expiry. Tránh đọc hard deadline ở Java rồi gọi EXPIRE độc lập nếu hai worker có thể cạnh tranh revoke/renew.
+To cap sessions at **8 hours** from issuance, you must store and check **hardExpiresAt** inside session data/metadata. **GETEX with 30 minutes alone is not enough.** You can use a Lua script or Redis Function to read, verify the hard deadline, verify non-revoked status, and update TTL atomically—or issue a new token at hard expiry. Avoid reading the hard deadline in Java and calling `EXPIRE` separately when concurrent workers may race on revoke vs. renew.
 
-### 5.4. Hết hạn, eviction và persistence
+### 5.4. Expiration, Eviction, and Persistence
 
-- Redis có **lazy expiration** khi truy cập và **active expiration** nền. Key hết hạn có thể chưa được thu hồi vật lý ngay tức khắc nhưng đường truy cập thông thường xem key đã expire theo cơ chế engine.
-- Khi cấu hình giới hạn bộ nhớ và chính sách eviction, key có thể bị loại **trước** TTL dù chưa hết hạn.
-- TTL không khẳng định ghi đã bền vững trên đĩa/replica. RDB, AOF, replication, WAIT/WAITAOF và cấu hình failover trả lời những câu hỏi khác về mất dữ liệu.
-- Expiration trên replica và cơ chế nhân bản có semantics riêng; kiểm tra hành vi failover theo version/cấu hình. Không suy từ một lần GET trên primary rằng mọi replica luôn cùng nhìn thấy giá trị ngay lập tức.
-- Với Redis Cluster, hash slot ảnh hưởng thao tác nhiều key và Lua/transaction; đừng dựng script session nhiều key mà bỏ qua yêu cầu key cùng slot khi áp dụng.
+- Redis uses **lazy expiration** on access and background **active expiration**. An expired key may not be physically reclaimed immediately, though normal access treats it as expired per engine mechanics.
+- When memory limits and eviction policies are configured, keys can be evicted **before** their TTL even if not yet expired.
+- TTL does not assert a write is durable on disk or replicas. RDB, AOF, replication, `WAIT`/`WAITAOF`, and failover settings answer separate questions about data loss.
+- Expiration on replicas and replication have specific semantics; verify failover behavior for your version and config. Do not infer from a `GET` on the primary that every replica immediately sees the exact same state.
+- In Redis Cluster, hash slots affect multi-key operations and Lua/transactions; avoid building multi-key session scripts while ignoring same-slot requirements where applicable.
 
-## 6. MongoDB: TTL index xóa document bất đồng bộ
+## 6. MongoDB: TTL Index Deletes Documents Asynchronously
 
-MongoDB cho phép tạo **TTL index** trên trường kiểu thời gian phù hợp. Một cách thiết kế linh hoạt là lưu **expiresAt** là một BSON Date và dùng chỉ mục TTL với **expireAfterSeconds = 0** để nói “xóa khi mốc expiresAt đã qua”.
+MongoDB lets you create a **TTL index** on an appropriate date field. A flexible design stores **expiresAt** as a BSON Date and creates a TTL index with **expireAfterSeconds = 0** to mean "delete once `expiresAt` has passed."
 
-Ví dụ document:
+Example document:
 
 ~~~json
 {
@@ -274,9 +274,9 @@ Ví dụ document:
 }
 ~~~
 
-Đây là biểu diễn **Extended JSON** để minh họa BSON Date. Khi Java lưu, dùng **java.util.Date** (hoặc codec tương thích) thay vì chuỗi ISO thuần nếu muốn TTL index nhận diện mốc thời gian.
+This uses **Extended JSON** to depict a BSON Date. From Java, write a **java.util.Date** (or compatible codec) rather than a plain ISO string if you want the TTL index to recognize the timestamp.
 
-### 6.1. Tạo TTL index bằng MongoDB Java Driver
+### 6.1. Creating a TTL Index with the MongoDB Java Driver
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -285,7 +285,7 @@ import com.mongodb.client.model.Indexes;
 import org.bson.Document;
 import java.util.concurrent.TimeUnit;
 
-// sessions thuộc MongoClient dùng chung theo vòng đời ứng dụng.
+// sessions comes from a MongoClient shared across the application lifecycle.
 MongoCollection<Document> sessions = mongoClient
     .getDatabase("auth")
     .getCollection("sessions");
@@ -296,11 +296,11 @@ sessions.createIndex(
 );
 ~~~
 
-Trong bài học, **mongoClient** là dependency đã được bootstrap tạo; không tạo/đóng client riêng cho từng thao tác. Việc tạo index thuộc migration/triển khai schema, không nên chạy vô điều kiện cho mọi HTTP request.
+In this lesson, **mongoClient** is an already bootstrapped dependency; do not create and close a client per operation. Index creation belongs to schema migration/deployment, not unconditionally on every HTTP request.
 
-MongoDB có TTL monitor xử lý xóa nền. Tốc độ xóa phụ thuộc chu kỳ monitor, tải, phiên bản và lượng dữ liệu hết hạn. **Không dùng thời điểm TTL monitor chạy để quyết định đăng nhập còn hợp lệ hay không**: một document quá hạn có thể vẫn tồn tại cho tới khi được xóa. TTL index không phải một scheduler chính xác từng giây.
+MongoDB runs a background TTL monitor for deletions. Deletion speed depends on monitor cycles, load, version, and expired volume. **Never rely on when the TTL monitor runs to decide whether a login is still valid**: an expired document can remain queryable until deleted. A TTL index is not a per-second precision scheduler.
 
-### 6.2. Viết document và kiểm tra expiresAt khi đọc
+### 6.2. Writing Documents and Filtering expiresAt on Reads
 
 ~~~java
 import java.time.Clock;
@@ -323,7 +323,7 @@ sessions.insertOne(
         .append("revoked", false)
 );
 
-// Lúc đọc cần lấy thời gian hiện tại mới, không dùng now cũ.
+// On read, obtain a fresh current timestamp rather than reusing old now.
 Date readNow = Date.from(Instant.now(clock));
 Document active = sessions.find(
     and(
@@ -334,20 +334,20 @@ Document active = sessions.find(
 ).first();
 ~~~
 
-Ngay cả khi MongoDB chưa xóa vật lý document, filter **expiresAt > now** đảm bảo đường đọc ví dụ không chấp nhận document đã quá hạn theo đồng hồ mà ứng dụng sử dụng. Với hệ nhiều instance, cần xác định sai lệch đồng hồ và yêu cầu nhất quán; nếu có tác vụ cấp quyền quan trọng dựa vào một session, đừng bỏ qua thời điểm hết hạn và trạng thái revoke chỉ vì tìm thấy document theo _id.
+Even when MongoDB has not yet physically deleted the document, the **expiresAt > now** filter ensures this read path rejects expired documents under the application's clock. In multi-instance systems, account for clock skew and consistency needs; for sensitive authorization decisions based on a session, never ignore expiration and revocation state merely because a document was found by `_id`.
 
-### 6.3. Gia hạn document: không để request muộn hồi sinh session
+### 6.3. Renewing Documents: Do Not Let Late Requests Resurrect a Session
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~text
-Request A đọc session còn hạn.
-Request B revoke session.
-Request A cập nhật expiresAt mà không kiểm tra revoked/expiresAt.
-Session bị gia hạn dù đã bị thu hồi.
+Request A reads an active session.
+Request B revokes the session.
+Request A updates expiresAt without checking revoked or expiresAt.
+The session is renewed despite having been revoked.
 ~~~
 
-Giải pháp là đưa điều kiện vào **cùng phép update một document**:
+The fix is placing the conditions inside **the same single-document update**:
 
 ~~~java
 import com.mongodb.client.result.UpdateResult;
@@ -368,25 +368,25 @@ UpdateResult renewed = sessions.updateOne(
 );
 
 if (renewed.getMatchedCount() == 0) {
-    // Không có session hợp lệ vào thời điểm update.
+    // No valid session existed at the moment of update.
 }
 ~~~
 
-**$max** không cho một candidate nhỏ hơn rút ngắn deadline đã có, hữu ích khi hai request gia hạn cạnh tranh. Tuy nhiên, mã trên **chưa áp hard maximum**: một request hợp lệ có thể đẩy expiresAt qua giới hạn tuổi thọ tối đa nếu không tính thêm. Muốn bảo đảm chặt **min(now + idleTimeout, hardExpiresAt)** phải thiết kế giá trị hardExpiresAt bất biến và cách cập nhật nguyên tử phù hợp (ví dụ update pipeline/transaction theo trường lưu, phiên bản hoặc server-side logic), kèm kiểm thử concurrency.
+**$max** prevents a smaller candidate from shortening an existing deadline, helpful when two renewal requests race. However, the snippet above **does not yet enforce a hard maximum**: a valid request could push `expiresAt` past the max lifetime without extra capping. To strictly enforce **min(now + idleTimeout, hardExpiresAt)**, store an immutable `hardExpiresAt` and use an appropriate atomic update mechanism (such as an update pipeline or transaction over stored fields, versions, or server-side logic), accompanied by concurrency tests.
 
-### 6.4. Những giới hạn TTL index
+### 6.4. Limitations of TTL Indexes
 
-- TTL index thông thường là chỉ mục trên **một field** thích hợp cho cơ chế TTL; không giả định mọi compound index đều hoạt động như TTL index.
-- Trường thời gian thiếu, sai kiểu hoặc không được index hỗ trợ có thể khiến document không bị xóa như mong muốn. Cần kiểm tra thực tế với dữ liệu lỗi.
-- Xóa do TTL vẫn gây tải ghi, replication và index maintenance; một số lượng lớn document hết hạn cùng lúc có thể tạo đột biến xóa.
-- Không coi TTL index là bảo đảm dữ liệu đã biến mất khỏi snapshot, backup hay bản sao lưu trữ khác.
-- Đừng dùng một collection TTL cho cả dữ liệu nghiệp vụ cần giữ lâu và cache cần xóa sớm khi quy tắc retention không tương thích.
+- A standard TTL index is a **single-field** index supporting TTL semantics; do not assume arbitrary compound indexes work as TTL indexes.
+- Missing fields, wrong types, or unsupported field types prevent documents from being deleted as expected. Test explicitly with malformed data.
+- TTL deletions still generate write, replication, and index maintenance load; large batches expiring simultaneously can trigger deletion spikes.
+- Never treat TTL indexes as proof that data vanished from snapshots, backups, or other storage copies.
+- Avoid mixing long-retention business records and short-lived cache entries in one TTL collection when retention rules conflict.
 
-## 7. Cassandra: TTL theo giá trị/cell và chi phí tombstone
+## 7. Cassandra: Cell/Value-Level TTL and Tombstone Costs
 
-Cassandra hỗ trợ TTL cho dữ liệu được ghi bằng CQL, ví dụ **INSERT ... USING TTL** hoặc **UPDATE ... USING TTL**. TTL thường được quản lý ở mức cell/giá trị được ghi (cùng semantics của row liveness), không giống Redis đặt thời hạn cho cả một key hay MongoDB TTL index xóa cả document.
+Cassandra supports TTL on data written with CQL, such as **INSERT ... USING TTL** or **UPDATE ... USING TTL**. TTL is typically managed at the written cell/value level (alongside row liveness semantics), unlike Redis expiring an entire key or MongoDB TTL indexes deleting whole documents.
 
-Giả sử bảng:
+Consider a table:
 
 ~~~sql
 CREATE TABLE session_by_id (
@@ -396,7 +396,7 @@ CREATE TABLE session_by_id (
 );
 ~~~
 
-Một câu ghi với TTL 1.800 giây:
+Writing with a 1,800-second TTL:
 
 ~~~sql
 INSERT INTO session_by_id (session_id, user_id, payload)
@@ -404,9 +404,9 @@ VALUES (?, ?, ?)
 USING TTL 1800;
 ~~~
 
-TTL được tính theo thời điểm ghi, và các cột được ghi với TTL phù hợp sẽ hết hiệu lực theo cơ chế của Cassandra. Khi dữ liệu hết TTL, nó có thể sinh **tombstone**, được xét khi đọc và thu hồi trong quá trình compaction theo điều kiện; không có nghĩa byte dữ liệu biến mất vật lý đúng giây thứ 1.800.
+TTL is calculated from write time, and columns written with that TTL expire under Cassandra's rules. When data expires, it can generate **tombstones**, which are evaluated on reads and reclaimed during compaction when eligible; bytes do not physically vanish at second 1,800.
 
-### 7.1. Java Cassandra Driver: bind TTL có kiểm soát
+### 7.1. Java Cassandra Driver: Binding TTL Safely
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -435,11 +435,11 @@ public final class CassandraSessionWriter {
 }
 ~~~
 
-**CqlSession** là đối tượng được dùng chung trong ứng dụng; **PreparedStatement** được chuẩn bị và tái sử dụng. Với dữ liệu có TTL tùy người dùng, hãy kiểm soát giới hạn, loại bỏ TTL 0/âm nếu không thuộc chính sách cho phép, và kiểm tra khả năng biểu diễn TTL trong Cassandra/version được sử dụng.
+**CqlSession** is shared across the application; **PreparedStatement** is prepared once and reused. When TTL comes from callers, bound its range, reject zero/negative TTLs unless explicitly allowed by policy, and check TTL representation limits in your Cassandra version.
 
-### 7.2. Đọc thời gian còn lại và gia hạn
+### 7.2. Reading Remaining TTL and Renewing
 
-CQL có thể quan sát TTL còn lại của một cột:
+CQL can inspect the remaining TTL of a column:
 
 ~~~sql
 SELECT TTL(payload) AS remaining_seconds
@@ -447,9 +447,9 @@ FROM session_by_id
 WHERE session_id = ?;
 ~~~
 
-Kết quả phản ánh TTL của **payload**, không tự nói tất cả cell khác có cùng thời hạn. Với cột không có TTL, kết quả có thể null; với dữ liệu đã hết hạn, row/giá trị có thể không còn được trả theo semantics đọc.
+The result reflects the TTL of **payload**, not necessarily all other cells in the row. For columns without TTL, the result may be null; for expired data, the row or value may no longer be returned per read semantics.
 
-Gia hạn thường là **ghi lại dữ liệu/cell với TTL mới**:
+Renewal usually means **rewriting the data/cells with a new TTL**:
 
 ~~~sql
 UPDATE session_by_id USING TTL 1800
@@ -457,24 +457,24 @@ SET payload = ?
 WHERE session_id = ?;
 ~~~
 
-Nhưng CQL UPDATE thường có **upsert semantics**. Nếu row đã hết hạn, lệnh ghi lại có thể tạo dữ liệu sống mới và vô tình **hồi sinh session**. Nếu nghiệp vụ yêu cầu chỉ gia hạn record còn sống, cần thiết kế ranh giới điều kiện phù hợp, có thể dùng **LWT/IF** trong phạm vi hỗ trợ hoặc mô hình session khác. LWT có chi phí và không thay thế kiểm tra hard expiry.
+However, CQL `UPDATE` has **upsert semantics**. If the row already expired, rewriting can create a live row again and accidentally **resurrect the session**. If business rules require renewing only live records, design appropriate conditional boundaries, potentially using **LWT/IF** where supported or a different session model. LWT adds cost and does not replace hard-expiry checks.
 
-Ngoài ra, cập nhật chỉ **payload** với TTL mới không tự gia hạn **user_id** nếu cell đó vẫn có thời hạn cũ. Việc một hàng có những cell hết hạn khác nhau có thể gây trạng thái khó hiểu nếu ứng dụng coi toàn bộ hàng là một session nguyên khối. Nếu cần vòng đời thống nhất, hãy thiết kế rõ nhóm field được ghi/gia hạn cùng nhau.
+Furthermore, updating only **payload** with a new TTL does not extend **user_id** if that cell retains its old expiration. Having cells in the same row expire at different times leads to confusing partial rows if the application treats the row as an atomic session. If a unified lifecycle is needed, write/renew the full group of fields together explicitly.
 
-### 7.3. Tombstone, compaction và partition
+### 7.3. Tombstones, Compaction, and Partitions
 
-- TTL hết hạn góp phần tạo tombstone; nhiều bản ghi TTL ngắn có thể tạo áp lực đọc, compaction và dung lượng lưu trữ.
-- **gc_grace_seconds**, lịch repair và chiến lược compaction có liên hệ đến quá trình dọn dữ liệu/tombstone; không rút ngắn tùy tiện chỉ để lấy lại dung lượng nhanh.
-- Ghi TTL khác nhau trong cùng partition lớn có thể làm dữ liệu phân mảnh về thời điểm hết hạn. Cân nhắc bucketing, TTL đồng nhất cho loại dữ liệu và cách truy vấn phù hợp.
-- **default_time_to_live** có thể được khai báo ở mức bảng trong các phiên bản Cassandra hỗ trợ; cần hiểu tương tác với TTL theo câu ghi và giới hạn engine.
-- Không áp suy luận “UPDATE nghĩa là gia hạn TTL toàn hàng” khi chỉ một số cột được cập nhật.
-- TTL không thay thế replication factor, consistency level, commit log, backup và yêu cầu khôi phục. Nó quyết định thời hạn sống của dữ liệu theo semantics engine.
+- Expired TTLs contribute to tombstones; heavy short-TTL writes can strain reads, compaction, and disk space.
+- **gc_grace_seconds**, repair schedules, and compaction strategies interact with data/tombstone cleanup; never shorten grace arbitrarily merely to reclaim space faster.
+- Writing varying TTLs into a large partition can fragment expiration timestamps across SSTables. Consider time bucketing, uniform TTLs per data type, and appropriate query patterns.
+- **default_time_to_live** can be declared at table level in supporting Cassandra versions; understand how it interacts with statement-level TTLs and engine limits.
+- Never assume "UPDATE means renewing the whole row's TTL" when only a subset of columns is updated.
+- TTL does not replace replication factor, consistency level, commit logs, backups, or recovery requirements. It governs data lifetime per engine semantics.
 
-## 8. Neo4j: biểu diễn expiresAt như thuộc tính và chủ động dọn node
+## 8. Neo4j: Modeling expiresAt as a Property and Proactively Cleaning Nodes
 
-Với graph database, lifecycle thường gắn với **node/relationship và ngữ nghĩa liên kết**. Neo4j không có một lệnh TTL node/relationship phổ quát ở lõi giống Redis EXPIRE. Một thiết kế thông dụng là lưu thuộc tính **expiresAt** và bắt buộc các đường đọc nghiệp vụ kiểm tra thời gian.
+In a graph database, lifecycle often ties to **nodes, relationships, and link semantics**. Neo4j has no universal core node/relationship TTL command equivalent to Redis `EXPIRE`. A common pattern stores an **expiresAt** property and enforces time checks in all business read paths.
 
-Ví dụ tạo session node với giá trị deadline kiểu Neo4j DateTime:
+Example creating a session node with a Neo4j DateTime deadline:
 
 ~~~cypher
 MERGE (s:Session {id: $sessionId})
@@ -483,7 +483,7 @@ SET s.userId = $userId,
     s.revoked = false;
 ~~~
 
-Trong đó **$expiresAtIso** là timestamp ISO-8601 có offset, được Java tạo từ **Instant** như **2026-11-29T10:30:00Z**. Để tìm session còn sống:
+Here **$expiresAtIso** is an offset ISO-8601 timestamp produced in Java from an **Instant**, such as **2026-11-29T10:30:00Z**. To find active sessions:
 
 ~~~cypher
 MATCH (s:Session {id: $sessionId})
@@ -492,9 +492,9 @@ WHERE s.revoked = false
 RETURN s.userId AS userId;
 ~~~
 
-**datetime()** dựa vào thời gian do engine cung cấp theo semantics của Cypher; nếu toàn hệ thống cần một đồng hồ tin cậy hoặc cutoff chung giữa các database, phải định nghĩa và kiểm chứng nguồn thời gian. Cần index/constraint cho **Session.id** để tìm node theo ID, tránh phải duyệt graph lớn khi xác thực session.
+**datetime()** uses engine-provided time per Cypher semantics; if the whole system needs a trusted clock or common cutoff across databases, define and verify the time source. Add an index or constraint on **Session.id** to look up nodes by ID instead of scanning a large graph on every session check.
 
-### 8.1. Java Neo4j Driver: truy vấn có kiểm tra hạn
+### 8.1. Java Neo4j Driver: Querying with Expiration Checks
 
 ~~~java
 import java.util.Optional;
@@ -531,11 +531,11 @@ public final class Neo4jSessionReader {
 }
 ~~~
 
-Đoạn mã chỉ **đọc và kiểm tra hiệu lực**; nó không gia hạn hoặc xóa node. **Driver** là tài nguyên dùng chung; **Session** ngắn hạn được đóng. Nếu muốn gia hạn bằng Cypher, hãy đưa điều kiện **chưa revoked, expiresAt > now** và lệnh cập nhật vào cùng transaction phù hợp. Cần thêm hard maximum nếu chính sách có tuổi thọ tối đa.
+This code only **reads and checks validity**; it does not renew or delete the node. **Driver** is a shared resource; short-lived **Session** instances are closed. To renew in Cypher, combine the checks (**not revoked, expiresAt > now**) and the update inside the same appropriate transaction. Add a hard maximum if policy caps total lifetime.
 
-### 8.2. Dọn node hết hạn theo batch
+### 8.2. Cleaning Expired Nodes in Batches
 
-Một worker định kỳ có thể thực thi:
+A scheduled worker can execute:
 
 ~~~cypher
 MATCH (s:Session)
@@ -544,103 +544,103 @@ WITH s LIMIT 100
 DETACH DELETE s;
 ~~~
 
-Chạy lại theo lịch và theo dõi số lượng cần dọn. **DETACH DELETE** sẽ xóa luôn các relationship nối với node; đây là quyết định có tác động đến graph, chỉ phù hợp với loại node session có quan hệ được phép xóa. Với các node nghiệp vụ như Account, Customer, Contract hoặc AuditEvent, không được áp một job DETACH DELETE tổng quát mà không phân tích referential semantics và retention.
+Run on a schedule and monitor backlog counts. **DETACH DELETE** deletes connected relationships too; that is an impactful graph decision appropriate only for node types like sessions whose relationships may be dropped. For business nodes like Account, Customer, Contract, or AuditEvent, never apply a generic `DETACH DELETE` job without analyzing referential semantics and retention.
 
-Việc xóa nên được **giới hạn batch**, có chỉ mục thích hợp trên trường expiresAt nếu workload cần, có quan sát về độ trễ dọn và retry idempotent. Nếu dùng một tiện ích như APOC với tính năng TTL trong một triển khai cụ thể, vẫn cần kiểm tra tương thích, cách cài đặt, quyền hạn và behavior; không giả định đó là tính năng lõi luôn sẵn có.
+Deletions should be **batch-bounded**, supported by an index on `expiresAt` if workload warrants, monitored for cleanup lag, and idempotently retried. If using an optional utility like APOC's TTL features in a specific deployment, verify compatibility, installation, permissions, and exact behavior; never assume it is an always-present core feature.
 
-## 9. So sánh nhanh TTL và renewal của bốn datastore
+## 9. Quick Comparison of TTL and Renewal Across the Four Datastores
 
-| Tiêu chí | Redis | MongoDB | Cassandra | Neo4j |
+| Criterion | Redis | MongoDB | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Đơn vị TTL điển hình | Key | Document được TTL index chọn theo trường Date | Cell/giá trị ghi theo TTL | Thuộc tính hạn + query/job tự quản |
-| Đặt hạn | EXPIRE/PEXPIRE, SET EX/PX, EXPIREAT | Ghi expiresAt Date; TTL index expireAfterSeconds | INSERT/UPDATE USING TTL, table default TTL khi hỗ trợ | expiresAt dạng DateTime, logic ứng dụng |
-| Gia hạn | EXPIRE/GETEX; thao tác có điều kiện/script khi phức tạp | Atomic conditional update/transaction theo document | Ghi lại cell cùng TTL mới; cần đề phòng upsert | Conditional Cypher update trong transaction |
-| Đọc TTL còn lại | TTL/PTTL, mã -1/-2 | Tự tính từ expiresAt (nếu có) | TTL(column) theo giá trị | Tự tính từ expiresAt |
-| Hết hạn logic | Redis tự áp expire cho key khi truy cập | Ứng dụng **phải lọc expiresAt** nếu cần hiệu lực đúng deadline | Cell hết TTL không còn sống theo cơ chế engine | Ứng dụng **phải lọc expiresAt** |
-| Thu hồi vật lý | Lazy/active expiry; còn chịu eviction | TTL monitor xóa nền | Tombstone, compaction | Job/batch delete do ứng dụng hoặc tiện ích quản lý |
-| Rủi ro đặc thù | SET mất TTL, key bị đuổi sớm, hard expiry bị gia hạn vượt | TTL index xóa trễ, field sai kiểu, cập nhật hồi sinh document | Tombstone/compaction, TTL theo cell, UPDATE upsert | Không dọn tự động, delete ảnh hưởng relationship |
+| Typical TTL unit | Key | Document selected by TTL index on Date field | Cell/value written with TTL | Deadline property + application-managed queries/jobs |
+| Setting deadline | `EXPIRE`/`PEXPIRE`, `SET EX/PX`, `EXPIREAT` | Write `expiresAt` Date; TTL index `expireAfterSeconds` | `INSERT`/`UPDATE USING TTL`, table default TTL if supported | `expiresAt` DateTime, application logic |
+| Renewal | `EXPIRE`/`GETEX`; conditional commands/scripts when complex | Atomic conditional update/transaction per document | Rewrite cells with new TTL; guard against upsert | Conditional Cypher update in a transaction |
+| Reading remaining TTL | `TTL`/`PTTL`, codes `-1`/`-2` | Compute from `expiresAt` (if stored) | `TTL(column)` per value | Compute from `expiresAt` |
+| Logical expiration | Redis automatically expires keys on access | Application **must filter `expiresAt`** for deadline-exact validity | Expired cells cease to be live per engine mechanics | Application **must filter `expiresAt`** |
+| Physical reclamation | Lazy/active expiry; also subject to eviction | Background TTL monitor deletion | Tombstones, compaction | Application- or utility-managed batch delete jobs |
+| Specific risks | `SET` dropping TTL, early eviction, hard expiry exceeded on renewal | TTL monitor lag, wrong field type, updates resurrecting documents | Heavy tombstones/compaction, per-cell TTL mismatch, UPDATE upsert | No auto-cleanup, deletes impacting relationships |
 
-**Không nên tạo interface TTL chung chỉ có save(key, value, ttl) rồi giả định mọi backend thực thi như Redis.** Nếu muốn thay adapter, hợp đồng cần nói rõ dữ liệu bị xem là hết hạn ở thời điểm nào, có gia hạn không, có hard expiry không và đường đọc phải xử lý ra sao.
+**Never build a generic `save(key, value, ttl)` TTL interface assuming every backend behaves like Redis.** If adapters must be swappable, the contract must explicitly state when data becomes expired, whether renewal occurs, whether hard expiry applies, and how read paths behave.
 
-## 10. Cạnh tranh gia hạn, thu hồi và hết hạn
+## 10. Concurrency Races: Renewal, Revocation, and Expiration
 
-### 10.1. Race giữa renew và revoke
+### 10.1. Race Between Renew and Revoke
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A (renew)
     participant B as Request B (logout)
     participant D as Database
-    A->>D: Đọc session còn hạn
+    A->>D: Read active session
     D-->>A: active
-    B->>D: Thu hồi session
+    B->>D: Revoke session
     D-->>B: revoked
-    A->>D: Ghi expiresAt mới không kiểm tra revoked
-    Note over A,D: Có nguy cơ hồi sinh session nếu update sai điều kiện
+    A->>D: Write new expiresAt without checking revoked
+    Note over A,D: Risk of resurrecting session if update lacks conditions
 ~~~
 
-Giải pháp:
+Solutions:
 
-- Ưu tiên **revoke là trạng thái không thể đảo ngược** trong vòng đời của cùng session ID.
-- Đặt điều kiện hiệu lực và cập nhật TTL trong một thao tác atomic/transaction khi engine cho phép.
-- Dùng **version/CAS** để tránh write stale hoặc giữ token phiên bản nếu cần.
-- Nếu xóa key Redis là revoke, tránh flow **GET cũ → SET key mới** tạo lại cùng ID sau khi logout; dùng lệnh renew phù hợp chỉ tác động key còn tồn tại.
-- Khi retry một request renew, không được tăng tuổi thọ vượt hard maximum.
+- Treat **revocation as irreversible** within the lifecycle of the same session ID.
+- Place validity checks and TTL updates inside one atomic operation/transaction when the engine permits.
+- Use **version/CAS** to prevent stale writes, or maintain versioned tokens if needed.
+- If deleting a Redis key represents revocation, avoid **old GET -> SET new key** flows that recreate the same ID after logout; use renewal commands that affect only existing keys.
+- When retrying a renewal request, never push lifetime past the hard maximum.
 
-### 10.2. Gia hạn không nên làm hạn ngắn lại
+### 10.2. Renewal Must Never Shorten a Deadline
 
-Giả sử request A đọc lúc 10:10 và muốn đặt hạn 10:40; request B đọc lúc 10:11 và đặt 10:41. Nếu B ghi trước, A ghi sau theo cách SET expiresAt thông thường, deadline bị rút ngắn từ 10:41 về 10:40. Có thể dùng phép **max** có điều kiện theo engine, nhưng vẫn phải **cap hard maximum** và không hồi sinh session bị revoke.
+Suppose request A reads at 10:10 and wants to set expiry to 10:40; request B reads at 10:11 and sets 10:41. If B writes first and A writes second using a plain `SET expiresAt`, the deadline shrinks from 10:41 back to 10:40. You can use a conditional **max** per engine, yet still **cap at hard maximum** and never resurrect revoked sessions.
 
-Với hệ phân tán, việc chọn đơn vị thời gian và nguồn đồng hồ ảnh hưởng thứ tự của candidate. Cần định nghĩa quy tắc hòa giải khi update đến trễ, đặc biệt nếu đọc từ replica có độ trễ.
+In distributed systems, choice of time units and clock sources affects candidate ordering. Define reconciliation rules for late updates, particularly when reading from lagging replicas.
 
-### 10.3. Gia hạn trong thời gian grace
+### 10.3. Grace Periods on Renewal
 
-Một số sản phẩm chọn cho phép grace period để tránh mất phiên do độ trễ mạng. Đây là một **chính sách nghiệp vụ riêng**, không phải thuộc tính mặc định của TTL. Nếu cho phép gia hạn sau expiresAt:
+Some products allow a grace period to avoid dropping sessions due to network jitter. That is a **separate business policy**, not a default property of TTL. When allowing renewal past `expiresAt`:
 
-- Ghi rõ có cần xác thực lại hoặc yêu cầu chứng cứ mới hay không.
-- Không cho grace vượt hard expiry hoặc thời điểm revoke.
-- Kiểm tra quyền, hoạt động bất thường và replay.
-- Đảm bảo logic nhất quán giữa các instance và không dựa vào việc record chưa được dọn vật lý.
+- Specify whether re-authentication or fresh credentials are required.
+- Never allow grace periods to exceed hard expiry or revocation time.
+- Check permissions, anomalous activity, and replay protection.
+- Keep logic consistent across instances without relying on whether records remain physically uncollected.
 
-Với token dùng một lần hoặc OTP bảo mật, thông thường **không nên có grace bằng cách hồi sinh token cũ**; cần phát hành token mới có xác minh thích hợp.
+For single-use tokens or security OTPs, you should normally **not grant grace by resurrecting an old token**; issue a fresh token with proper verification.
 
-## 11. TTL và độ bền vững: hai chiều độc lập
+## 11. TTL and Durability: Two Orthogonal Dimensions
 
-Tên chương **Độ bền và vòng đời** nhắc rằng “dữ liệu có TTL” và “dữ liệu bền vững” không đối nghịch nhau:
+The chapter title **Durability and Lifecycle** reminds us that "data with TTL" and "durable data" are not opposites:
 
-- Một key Redis đặt TTL 24 giờ có thể bị mất trước 24 giờ nếu cache eviction, server mất dữ liệu theo cấu hình persistence hoặc lỗi vận hành.
-- Một document MongoDB hết hạn lúc 10:30 có thể vẫn nằm trên disk sau 10:30 vì TTL monitor chưa xóa; nó có thể tiếp tục xuất hiện trong backup cũ.
-- Một giá trị Cassandra hết TTL có thể không còn visible như dữ liệu sống nhưng vẫn có footprint dưới dạng tombstone/compaction.
-- Một node Neo4j có expiresAt trong quá khứ sẽ tồn tại cho tới khi quy trình dọn xóa, và các query không lọc thời gian vẫn có thể nhìn thấy nó.
+- A Redis key with a 24-hour TTL can be lost before 24 hours due to cache eviction, server data loss per persistence settings, or operational mistakes.
+- A MongoDB document expiring at 10:30 can stay on disk past 10:30 before the TTL monitor deletes it, and continue appearing in older backups.
+- An expired Cassandra value is no longer visible as live data yet still leaves a footprint in tombstones/compaction.
+- A Neo4j node with a past `expiresAt` persists until cleanup runs, and queries omitting time filters will still see it.
 
-Do đó, hãy định nghĩa tách biệt:
+Therefore, evaluate each separately:
 
-| Yêu cầu | Câu hỏi đánh giá |
+| Requirement | Evaluation question |
 | --- | --- |
-| **Tính hợp lệ** | Có được sử dụng giá trị sau deadline không? |
-| **Tính hiện diện** | Query còn trả giá trị hay không, kể cả khi chưa xóa vật lý? |
-| **Mất dữ liệu sớm** | Trước TTL, engine có thể mất/evict dữ liệu ở tình huống nào? |
-| **Khôi phục** | Backup/failover có thể mang lại dữ liệu đã hết hạn không? Đường đọc có kiểm tra lại? |
-| **Xóa triệt để** | Dữ liệu có còn ở replica, snapshot, log hoặc backup và retention của chúng ra sao? |
-| **Kiểm toán** | Có cần chứng minh token hết quyền, dữ liệu bị hủy hoặc record đã lưu đủ hạn theo luật? |
+| **Validity** | Is the value permitted to be used after its deadline? |
+| **Visibility** | Do queries still return the value even before physical deletion? |
+| **Premature loss** | Under what failures can the engine drop/evict data before TTL? |
+| **Recovery** | Can backups/failover bring back expired data? Does the read path re-check? |
+| **Complete erasure** | Does data linger in replicas, snapshots, logs, or backups, and what are their retentions? |
+| **Auditability** | Must you prove a token lost access, data was destroyed, or records were retained per law? |
 
-Đối với dữ liệu phải được lưu ít nhất N ngày, **TTL tự động xóa không phải cơ chế phù hợp nếu không được kiểm soát theo lịch retention, legal hold và backup**. Với cache được phép tái tạo, TTL ngắn và eviction có thể chấp nhận được. Với phiên đăng nhập, điều tối quan trọng là **không còn quyền dùng sau deadline/revoke**, không chỉ “đã xóa khỏi database”.
+For data that must be retained for at least N days, **automatic TTL deletion is unsuitable unless governed alongside retention schedules, legal holds, and backups**. For rebuildable caches, short TTLs and eviction are acceptable. For login sessions, what matters most is **revoking access once expired or revoked**, not merely "was it deleted from the database."
 
-## 12. Tổ chức kiến trúc Java cho chính sách expiry
+## 12. Structuring Java Architecture for Expiry Policies
 
-Một thiết kế đơn giản phân tách:
+A clean design separates:
 
-1. **Domain policy:** định nghĩa issuedAt, idle timeout, hard lifetime, hoạt động được tính là touch, điều kiện hết hiệu lực.
-2. **Store adapter:** chuyển policy thành EXPIRE/GETEX, BSON Date + TTL index, CQL USING TTL hoặc Neo4j DateTime và query lọc.
-3. **Application service:** xác thực quyền, quyết định tạo mới, gia hạn, thu hồi và xử lý kết quả khi store lỗi.
-4. **Background cleanup:** nếu engine cần, thực thi việc xóa sau deadline bằng batch và theo dõi lag.
-5. **Observability/operations:** đo lỗi TTL, dữ liệu quá hạn chưa dọn, số session đang sống, tombstone, eviction và độ trễ xử lý.
+1. **Domain policy:** defines `issuedAt`, idle timeout, hard lifetime, qualifying touch activity, and expiration rules.
+2. **Store adapter:** translates policy into `EXPIRE`/`GETEX`, BSON Date + TTL index, CQL `USING TTL`, or Neo4j DateTime and filter queries.
+3. **Application service:** validates permissions, decides creation, renewal, revocation, and handles store error outcomes.
+4. **Background cleanup:** if required by the engine, runs bounded batch deletes past deadlines and monitors lag.
+5. **Observability/operations:** measures TTL errors, uncollected expired records, active session counts, tombstones, evictions, and processing latency.
 
 ~~~mermaid
 flowchart TB
     API["API / Consumer / Scheduled Job"] --> S["SessionService"]
     S --> P["ExpiryPolicy: idle + hard deadline + revoke"]
-    S --> PORT["SessionStore (hợp đồng nghiệp vụ)"]
+    S --> PORT["SessionStore (business contract)"]
     PORT --> R["Redis adapter: GETEX / script"]
     PORT --> M["Mongo adapter: Date + TTL index + filter"]
     PORT --> C["Cassandra adapter: USING TTL + conditional write"]
@@ -650,9 +650,9 @@ flowchart TB
     OBS -.-> CLEAN
 ~~~
 
-Sơ đồ trình bày **các lựa chọn adapter**, không khuyên lưu session đồng thời trong bốn hệ. Một hệ thống bình thường nên chọn một nguồn dữ liệu phù hợp, chỉ bổ sung cache/projection khi có lý do. Nếu chuyển backend, cần bộ **contract test** chứng minh cùng một chính sách thời gian được bảo đảm; TTL native không tương đương hoàn toàn giữa các engine.
+This diagram shows **adapter choices**, not a recommendation to store sessions simultaneously across all four systems. A normal system picks one fitting datastore, adding caches or projections only with justification. If switching backends, write **contract tests** proving identical time policies hold; native TTL behavior is not fully equivalent across engines.
 
-### Hợp đồng gợi ý
+### Suggested Contract
 
 ~~~java
 import java.time.Instant;
@@ -671,61 +671,61 @@ public interface SessionStore {
 }
 ~~~
 
-Hợp đồng này chỉ là skeleton; **renewIfActive** phải được adapter hiện thực với một bảo đảm đồng thời rõ, giới hạn bởi hardExpiresAt, không thể gia hạn session đã hết hạn/revoke và có semantics phù hợp khi trả về false. Nếu lưu mỗi key Redis mà không giữ metadata hardExpiresAt, adapter không thể thực thi đầy đủ hợp đồng này chỉ bằng EXPIRE.
+This contract is only a skeleton; **renewIfActive** must be implemented by the adapter with explicit concurrency guarantees, capped by `hardExpiresAt`, unable to renew expired/revoked sessions, and with clear `false` semantics. Storing only plain Redis keys without `hardExpiresAt` metadata cannot fulfill this contract with `EXPIRE` alone.
 
-## 13. Quan sát TTL và lịch dọn dẹp trong production
+## 13. Monitoring TTL and Cleanup Schedules in Production
 
-Để biết chính sách đang hoạt động, theo dõi ít nhất:
+To confirm policies work as intended, track at least:
 
-| Metric / tín hiệu | Ý nghĩa |
+| Metric / signal | Meaning |
 | --- | --- |
-| **Expired access rejected** | Số lần từ chối sử dụng session/token đã quá hạn |
-| **Renew success / conflict / refused** | Gia hạn hợp lệ, bị cạnh tranh hoặc bị chặn vì hết hạn/revoke |
-| **Expiry lag** | Chênh lệch từ expiresAt đến lúc bản ghi được dọn vật lý, nếu có thể đo |
-| **Redis evicted keys / expired keys** | Phân biệt loại bỏ sớm vì bộ nhớ và hết TTL theo thời gian |
-| **MongoDB TTL delete activity** | Khả năng TTL monitor xử lý backlog; tác động lên tải ghi |
-| **Cassandra tombstone / compaction pressure** | Chi phí của dữ liệu hết TTL và cấu trúc partition |
-| **Neo4j cleanup batch count / duration** | Khả năng job dọn theo kịp tốc độ tạo node và độ lớn graph |
-| **Clock skew / invalid expiry values** | Sai deadline do đồng hồ lệch hoặc timestamp không hợp lệ |
-| **Unexpected no-expiry records** | Dữ liệu đáng lẽ phải có TTL nhưng lại không expire |
+| **Expired access rejected** | Count of rejected attempts using expired sessions/tokens |
+| **Renew success / conflict / refused** | Valid renewals, concurrency races, or rejections due to expiry/revocation |
+| **Expiry lag** | Delay between `expiresAt` and physical reclamation, where measurable |
+| **Redis evicted keys / expired keys** | Separate premature memory eviction from time-based TTL expiry |
+| **MongoDB TTL delete activity** | Whether the TTL monitor keeps up with backlog; write load impact |
+| **Cassandra tombstone / compaction pressure** | Cost of TTL-expired data and partition structure |
+| **Neo4j cleanup batch count / duration** | Whether cleanup jobs keep pace with node creation and graph growth |
+| **Clock skew / invalid expiry values** | Wrong deadlines caused by clock drift or invalid timestamps |
+| **Unexpected no-expiry records** | Data expected to carry TTL that lacks expiration |
 
-Không log token bí mật, mã OTP hay payload nhạy cảm chỉ để debug TTL. Nên log **operationId/sessionId đã che hoặc băm**, loại thao tác, expiresAt, kết quả renew, lỗi thời gian và correlation id phù hợp chính sách bảo mật.
+Never log secret tokens, OTP codes, or sensitive payloads just to debug TTL. Log **masked or hashed operationId/sessionId**, operation type, `expiresAt`, renewal result, timing errors, and correlation IDs per security policy.
 
-### Khối lượng lớn cùng hết hạn
+### Bulk Simultaneous Expiration
 
-Nếu một triệu record cùng expiresAt ở phút 00, cleanup có thể tạo write spike hoặc backlog. Giải pháp tùy engine:
+If one million records share the exact same `expiresAt` at minute `:00`, cleanup can trigger write spikes or backlogs. Engine-specific mitigations:
 
-- Redis: phân bố thời hạn cache bằng **jitter có giới hạn** khi dữ liệu cho phép, tránh stampede; không thêm jitter tùy ý vào deadline bảo mật.
-- MongoDB: theo dõi TTL deletes/backlog, batch dữ liệu theo mô hình hợp lý và cân nhắc tách collection theo vòng đời.
-- Cassandra: chọn TTL phù hợp, partition/bucket và compaction strategy, kiểm tra tombstone/read latency.
-- Neo4j: xóa theo batch có giới hạn, chọn index hỗ trợ lọc expiresAt, tránh transaction xóa graph khổng lồ.
+- Redis: spread cache lifetimes using **bounded jitter** when appropriate to prevent stampedes; do not add arbitrary jitter to security deadlines.
+- MongoDB: monitor TTL deletes/backlog, batch data in suitable models, and consider separating collections by lifecycle.
+- Cassandra: choose aligned TTLs, partitions/buckets, and compaction strategies; monitor tombstones and read latency.
+- Neo4j: delete in bounded batches, index `expiresAt` for cleanup filters, and avoid massive graph delete transactions.
 
-Nếu cache hết hạn đồng loạt và mọi request cùng gọi nguồn dữ liệu chính, cần thêm cơ chế chống stampede như giới hạn concurrency, single-flight hoặc stale-while-revalidate **chỉ với dữ liệu được phép phục vụ stale**. Không áp stale-while-revalidate cho quyết định quyền truy cập đã hết hạn.
+If caches expire simultaneously and every request hits the primary datastore, add stampede protection such as concurrency limits, single-flight coalescing, or stale-while-revalidate **only for data permitted to be served stale**. Never apply stale-while-revalidate to expired access-control decisions.
 
-## 14. Kế hoạch kiểm thử TTL, gia hạn và lỗi
+## 14. Testing Plan for TTL, Renewal, and Failures
 
-| Ca kiểm thử | Kết quả cần xác minh |
+| Test case | Expected verification |
 | --- | --- |
-| TTL dương hợp lệ | Dữ liệu còn sống trước deadline, không sử dụng được từ deadline |
-| TTL 0, âm hoặc quá lớn | Bị từ chối hoặc xử lý theo hợp đồng rõ, không vô tình thành “không có TTL” |
-| Kiểm tra mốc thời gian sát biên | now == expiresAt được coi là hết hạn; lệch mili-giây/giây không sai |
-| Fixed TTL | Đọc nhiều lần không gia hạn |
-| Sliding TTL | Hoạt động hợp lệ gia hạn nhưng không hồi sinh session đã expired |
-| Sliding + hard expiry | Lần gia hạn muộn không vượt issuedAt + maxLifetime |
-| Hai renew đồng thời | Deadline không bị rút ngắn ngoài chính sách |
-| Renew và revoke cạnh tranh | Revoke không bị request cũ làm sống lại session |
-| Redis SET ghi đè | TTL không bị mất ngoài ý muốn; key -1 được cảnh báo khi cần |
-| Redis eviction | Cache miss và mất dữ liệu sớm được xử lý theo hợp đồng |
-| MongoDB TTL monitor đến trễ | Query lọc expiresAt vẫn từ chối record quá hạn |
-| MongoDB field sai kiểu | Record không được xóa như mong đợi được phát hiện và sửa |
-| Cassandra update một số cột | TTL các cell còn lại không bị giả định gia hạn theo |
-| Cassandra đọc/xóa dữ liệu TTL lớn | Tombstone và compaction không làm vượt SLO |
-| Neo4j job cleanup bị tắt | Đường đọc vẫn loại record hết hạn; backlog được phát hiện |
-| Failover/restore backup | Dữ liệu được khôi phục không tái cấp quyền cho session/token đã quá hạn |
+| Valid positive TTL | Data stays live before deadline and unusable from deadline onward |
+| Zero, negative, or oversized TTL | Rejected or handled per explicit contract, never silently becoming "no TTL" |
+| Boundary timestamp checks | `now == expiresAt` counts as expired; second/millisecond rounding is accurate |
+| Fixed TTL | Repeated reads do not extend lifetime |
+| Sliding TTL | Valid activity extends lifetime without resurrecting expired sessions |
+| Sliding + hard expiry | Late renewals never exceed `issuedAt + maxLifetime` |
+| Two concurrent renewals | Deadline never shrinks contrary to policy |
+| Renew vs. revoke race | Revoke cannot be undone by an in-flight stale renewal |
+| Redis `SET` overwrite | TTL is not accidentally dropped; `-1` keys trigger alerts where needed |
+| Redis eviction | Cache misses and premature loss are handled per contract |
+| Delayed MongoDB TTL monitor | Queries filtering `expiresAt` still reject expired records |
+| Wrong MongoDB field type | Records failing TTL deletion are detected and fixed |
+| Cassandra partial-column update | Remaining cells are not assumed to have extended TTLs |
+| Large Cassandra TTL reads/deletes | Tombstones and compaction remain within SLO |
+| Neo4j cleanup job disabled | Read path still filters expired records; backlog is alerted |
+| Failover / backup restore | Restored data does not re-authorize expired sessions or tokens |
 
-### 14.1. Unit test không phụ thuộc thời gian thực
+### 14.1. Unit Testing Without Waiting on Real Time
 
-Dùng **Clock.fixed(...)** để kiểm tra biên mà không gọi Thread.sleep:
+Use **Clock.fixed(...)** to test boundaries without `Thread.sleep`:
 
 ~~~java
 import java.time.Clock;
@@ -745,10 +745,10 @@ Clock before = Clock.fixed(
 Clock atExpiry = Clock.fixed(expires, ZoneOffset.UTC);
 
 if (deadline.expired(before)) {
-    throw new AssertionError("Chưa tới deadline");
+    throw new AssertionError("Should not be expired before deadline");
 }
 if (!deadline.expired(atExpiry)) {
-    throw new AssertionError("Đúng deadline phải hết hạn");
+    throw new AssertionError("Must expire exactly at deadline");
 }
 
 Clock renewalTime = Clock.fixed(
@@ -757,66 +757,66 @@ SessionDeadline renewed = deadline.renew(
     renewalTime, Duration.ofMinutes(30));
 if (!renewed.expiresAt().equals(
         Instant.parse("2026-11-29T09:50:00Z"))) {
-    throw new AssertionError("Sliding expiry sai");
+    throw new AssertionError("Sliding expiry mismatch");
 }
 ~~~
 
-Test này xác minh **logic domain**, không chứng minh dữ liệu đã expire đúng trong engine. Cần integration test thực tế với Redis, MongoDB, Cassandra hoặc Neo4j cho behavior đọc, ghi, gia hạn, race và cleanup. Khi test độ trễ dọn vật lý, đặt khoảng chờ/tolerance phù hợp với thiết kế bất đồng bộ; không yêu cầu MongoDB TTL monitor xóa ngay đúng mili-giây deadline.
+This test verifies **domain logic**, not that engines expire records accurately. Write real integration tests against Redis, MongoDB, Cassandra, or Neo4j covering reads, writes, renewals, races, and cleanup. When testing physical cleanup lag, allow tolerances aligned with asynchronous cleanup; never assert that MongoDB's TTL monitor deletes at the exact millisecond of the deadline.
 
-### 14.2. Những lỗi không nên che bằng sleep
+### 14.2. Bugs That Must Not Be Masked by Sleep
 
-Viết test “sleep 30 giây rồi GET thấy null” chỉ kiểm tra một đường chạy đơn giản. Nó không bắt được:
+Writing "sleep 30 seconds then GET returns null" only checks a trivial happy path. It misses:
 
-- Gia hạn lúc session đã bị revoke.
-- Đổi String/BSON Date gây TTL index không hoạt động.
-- Một câu UPDATE Cassandra gia hạn mỗi payload mà bỏ quên các cell khác.
-- Node Neo4j quá hạn vẫn được query không lọc trả lại.
-- Clock skew giữa hai service khiến session hết hạn sớm hoặc muộn.
-- Restore backup chứa dữ liệu đã quá deadline nhưng adapter quên kiểm tra thời gian.
+- Renewing a session right as it is revoked.
+- Switching BSON Date to String and breaking a TTL index.
+- A Cassandra `UPDATE` extending only `payload` while other cells expire.
+- Expired Neo4j nodes still returned by unfiltered queries.
+- Clock skew between two services expiring sessions too early or too late.
+- Restoring a backup containing expired data when adapters forget time checks.
 
-Hãy chủ động tiêm lỗi, cố định đồng hồ trong unit test, chạy concurrent requests, khôi phục snapshot và đo việc dọn dữ liệu theo workload.
+Actively inject faults, fix clocks in unit tests, run concurrent requests, restore snapshots, and measure cleanup under realistic load.
 
-## 15. Bài tập tình huống
+## 15. Case Studies
 
-**Tình huống 1 — Redis.** Lệnh **SET session:42 user-42 EX 1800** tạo key có hạn. Một service khác gọi **SET session:42 user-42** để sửa giá trị. TTL trả **-1**. Điều gì đã xảy ra và cách sửa?
+**Scenario 1 — Redis.** `SET session:42 user-42 EX 1800` creates an expiring key. Another service calls `SET session:42 user-42` to update the value. `TTL` returns `-1`. What happened and how do you fix it?
 
-**Tình huống 2 — Sliding TTL.** Session có idle timeout 30 phút và hard lifetime 8 giờ. Sau 7 giờ 50 phút, request mới gọi GETEX EX 1800. Chính sách nào đã bị vi phạm?
+**Scenario 2 — Sliding TTL.** A session has a 30-minute idle timeout and an 8-hour hard lifetime. After 7 hours and 50 minutes, a new request calls `GETEX EX 1800`. Which policy was violated?
 
-**Tình huống 3 — MongoDB.** Document **expiresAt = 10:00** vẫn còn được tìm thấy lúc 10:00:20. Có thể kết luận TTL index bị hỏng không? API xác thực cần làm gì?
+**Scenario 3 — MongoDB.** A document with `expiresAt = 10:00` is still found at 10:00:20. Can we conclude the TTL index is broken? What must the auth API do?
 
-**Tình huống 4 — MongoDB.** Adapter lưu **expiresAt** thành chuỗi ISO thay vì BSON Date. TTL index được tạo trên field đó. Rủi ro là gì?
+**Scenario 4 — MongoDB.** An adapter saves `expiresAt` as an ISO string instead of a BSON Date. A TTL index exists on that field. What is the risk?
 
-**Tình huống 5 — Cassandra.** Một row có **user_id** và **payload**, cả hai được ghi với TTL 30 phút. Lúc còn 5 phút, Java chỉ UPDATE payload USING TTL 1800. Sau 10 phút, chuyện gì có thể xảy ra?
+**Scenario 5 — Cassandra.** A row has `user_id` and `payload`, both written with a 30-minute TTL. With 5 minutes left, Java runs `UPDATE ... payload USING TTL 1800` only. Ten minutes later, what can happen?
 
-**Tình huống 6 — Cassandra.** Ứng dụng tạo hàng triệu event với TTL rất ngắn. CPU đọc và thời gian compaction tăng. Có thể liên quan đến cơ chế nào?
+**Scenario 6 — Cassandra.** An application creates millions of events with very short TTLs. Read CPU and compaction duration rise. What mechanism might be involved?
 
-**Tình huống 7 — Neo4j.** Session node có expiresAt trong quá khứ, nhưng query **MATCH (s:Session {id:$id}) RETURN s.userId** vẫn trả user. Lỗi nằm ở đâu?
+**Scenario 7 — Neo4j.** A Session node has `expiresAt` in the past, yet `MATCH (s:Session {id:$id}) RETURN s.userId` still returns the user. Where is the bug?
 
-**Tình huống 8 — Neo4j.** Job dọn session sử dụng **DETACH DELETE** trên node Customer vì Customer có field expiresAt cũ. Rủi ro gì xảy ra đối với graph?
+**Scenario 8 — Neo4j.** A session cleanup job uses `DETACH DELETE` on Customer nodes because Customer has an old `expiresAt` field. What graph risk arises?
 
-**Tình huống 9 — Concurrency.** Request A đọc session còn hạn, request B logout, request A cập nhật expiresAt. Cần làm gì để không hồi sinh session?
+**Scenario 9 — Concurrency.** Request A reads an active session, request B logs out, and request A updates `expiresAt`. How do you prevent resurrecting the session?
 
-**Tình huống 10 — Thời gian.** Một service dùng LocalDateTime theo giờ địa phương để tạo deadline, service khác dùng Instant UTC. Hậu quả và nguyên tắc sửa là gì?
+**Scenario 10 — Time.** One service uses `LocalDateTime` in local time to compute deadlines, while another uses UTC `Instant`. What is the consequence and fix?
 
-**Tình huống 11 — Durability.** Redis key có TTL 24 giờ nhưng bị eviction sau 2 giờ. TTL đã “sai” hay ứng dụng đang giả định nhầm một bảo đảm khác?
+**Scenario 11 — Durability.** A Redis key has a 24-hour TTL yet is evicted after 2 hours. Was TTL "wrong," or did the application assume a different guarantee?
 
-**Tình huống 12 — Retention.** Đơn vị yêu cầu dữ liệu kiểm toán phải được giữ ít nhất 90 ngày và xóa khỏi mọi bản sao theo chính sách sau thời hạn. Chỉ đặt TTL 90 ngày trong database đã đủ chưa?
+**Scenario 12 — Retention.** Compliance requires audit data to be kept for at least 90 days and erased across all copies thereafter per policy. Is setting a 90-day database TTL sufficient?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. SET không kèm TTL/KEEPTTL đã xóa deadline hiện có theo semantics Redis. Dùng SET với TTL phù hợp hoặc KEEPTTL khi thực sự muốn giữ hạn cũ; giám sát key thiếu expire.
-2. GETEX gia hạn thêm 30 phút sẽ vượt hard deadline 8 giờ. Phải tính **min(now + idleTimeout, hardExpiresAt)** và áp atomically, hoặc yêu cầu xác thực mới khi tới hard expiry.
-3. Không nhất thiết. MongoDB TTL monitor dọn nền, không đúng mốc từng giây. API phải lọc **expiresAt > now** và kiểm tra revoke khi đọc.
-4. TTL index cần field thời gian có kiểu BSON phù hợp; chuỗi có thể không được cơ chế TTL xử lý và record tồn quá hạn. Cần lưu Date/codec đúng kiểu, migration và test.
-5. Payload có thể còn sống theo TTL mới trong khi user_id hết hạn, tạo một hàng có các cell sống/hết hạn không đồng nhất. Cần chính sách gia hạn toàn bộ trường liên quan hoặc mô hình lại dữ liệu.
-6. TTL tạo dữ liệu hết hạn/tombstone, làm tăng chi phí đọc và compaction; xem partition, chiến lược compaction, repair và TTL trước khi chỉnh gc_grace tùy tiện.
-7. Query bỏ qua logic expiresAt; nếu job chưa xóa vật lý, node vẫn hiện diện. Thêm điều kiện **expiresAt > datetime()** và revoked phù hợp trong đường đọc.
-8. DETACH DELETE xóa node cùng toàn bộ relationship nối với nó. Không dùng job session để xóa node nghiệp vụ quan trọng mà chưa đánh giá phụ thuộc/retention.
-9. Đưa kiểm tra expiresAt/revoked và phép gia hạn vào cùng conditional update/transaction; dùng version/CAS nếu cần, không tạo lại session ID cũ khi đã revoke.
-10. Có thể tính sai mốc do timezone/DST. Quy định lưu **Instant/UTC**, chuẩn ISO-8601 có offset, xác minh clock skew và dùng Clock trong test.
-11. TTL chỉ là thời gian hết hạn dự kiến, không bảo đảm key luôn tồn tại đến deadline; eviction và persistence là các cơ chế khác. Ứng dụng phải chịu được cache miss.
-12. Chưa đủ. Cần tính retention pháp lý, legal hold, backup/snapshot/replica, xác minh quá trình xóa và audit; TTL không chứng minh đã xóa hết mọi bản sao hoặc đã giữ đủ thời gian.
+1. `SET` without TTL or `KEEPTTL` cleared the existing deadline per Redis semantics. Use `SET` with the proper TTL or `KEEPTTL` when intending to preserve the old deadline; alert on keys missing expiration.
+2. `GETEX` extending by 30 minutes exceeds the 8-hour hard deadline. Compute `min(now + idleTimeout, hardExpiresAt)` atomically, or require re-authentication upon reaching hard expiry.
+3. Not necessarily. MongoDB's TTL monitor runs asynchronously in the background, not on exact second boundaries. The API must filter `expiresAt > now` and check revocation on read.
+4. TTL indexes require a field of a matching BSON date type; strings may be ignored by the TTL mechanism, leaving expired records uncollected. Store proper Dates/codecs, migrate existing data, and add tests.
+5. `payload` stays alive under the new TTL while `user_id` expires, creating a row with inconsistent live/expired cells. Apply a policy renewing all coupled fields together or remodel the table.
+6. Short TTLs generate expired data and tombstones, increasing read scan overhead and compaction cost; review partitioning, compaction strategy, repair, and TTL before altering `gc_grace_seconds`.
+7. The query ignores `expiresAt` logic; until cleanup runs, the node still exists. Add `expiresAt > datetime()` and revocation checks in the read path.
+8. `DETACH DELETE` removes the node along with all attached relationships. Never point session cleanup jobs at core business nodes without evaluating dependencies and retention.
+9. Combine `expiresAt`/revoked checks and renewal in a single conditional update or transaction; use version/CAS if needed, and never recreate an old session ID once revoked.
+10. Timezone/DST offsets can skew deadlines. Standardize on storing UTC `Instant`, offset ISO-8601 formats, verify clock skew, and inject `Clock` in tests.
+11. TTL only specifies intended expiration, not guaranteed survival until the deadline; eviction and persistence are separate mechanisms. Applications must tolerate cache misses.
+12. Not sufficient. You must account for legal retention, legal holds, backups/snapshots/replicas, erasure verification, and audits; TTL alone proves neither full erasure across copies nor guaranteed minimum retention.
 
-## Ghi nhớ
+## Key Takeaways
 
-**TTL là chính sách thời gian sống; expiresAt là deadline; gia hạn là một thay đổi nghiệp vụ có điều kiện.** Redis quản lý hạn ở mức key và hỗ trợ EXPIRE/GETEX; MongoDB TTL index xóa document bất đồng bộ nên đường đọc phải lọc expiresAt; Cassandra TTL theo dữ liệu ghi/cell và có chi phí tombstone; Neo4j thường cần thuộc tính expiresAt cùng job dọn. Fixed, sliding và hard expiration phải được định nghĩa riêng, kiểm tra cạnh tranh với revoke và dùng nguồn thời gian nhất quán. TTL cũng không thay thế durability, backup, retention hay chứng minh xóa triệt để. Một ứng dụng Java đúng cần vừa từ chối dữ liệu quá hạn theo nghiệp vụ, vừa quản lý việc dọn vật lý và khôi phục theo giới hạn thực tế của từng engine.
+**TTL is a lifetime policy; `expiresAt` is a deadline; renewal is a conditional business state change.** Redis manages expiry per key via `EXPIRE`/`GETEX`; MongoDB TTL indexes delete documents asynchronously so read paths must filter `expiresAt`; Cassandra TTL applies per written value/cell and carries tombstone costs; Neo4j typically requires an `expiresAt` property plus cleanup jobs. Fixed, sliding, and hard expirations must be explicitly defined, tested against revocation races, and anchored to a consistent time source. TTL also never replaces durability, backups, retention, or proof of thorough deletion. A sound Java application both rejects logically expired data under business rules and manages physical cleanup and recovery within each engine's real constraints.

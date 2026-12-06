@@ -1,90 +1,90 @@
-# Ghim phiên bản công cụ và phụ thuộc để tái lập môi trường Ansible
+# Pinning Tool Versions and Dependencies for a Reproducible Ansible Environment
 
-## 1. Tại sao môi trường Ansible cần được tái lập?
+## 1. Why Must an Ansible Environment Be Reproducible?
 
-Trong quản lý hạ tầng, một playbook thường được chạy ở nhiều nơi: máy của người phát triển, máy CI, control node của nhóm vận hành và môi trường khôi phục sự cố. Nếu những nơi này dùng các phiên bản Ansible, Python, collection hoặc thư viện khác nhau, cùng một commit playbook có thể chạy khác nhau. Chẳng hạn, một module có thể thay đổi tham số giữa hai phiên bản collection, một filter phụ thuộc thư viện Python chưa được cài trên CI, hoặc phiên bản Ansible mới không còn hỗ trợ phiên bản Python đang có trên máy đích.
+In infrastructure management, a playbook often runs in multiple places: developer laptops, CI runners, operations control nodes, and disaster-recovery environments. If these places run different versions of Ansible, Python, collections, or libraries, the exact same playbook commit can behave differently. For instance, a module might change parameters between two collection versions, a filter might rely on a Python library missing in CI, or a newer Ansible version might drop support for the Python installed on target hosts.
 
-**Ghim phiên bản (version pinning)** là ghi lại chính xác bản phát hành hoặc định danh bất biến của một thành phần để những lần cài đặt sau dùng cùng đầu vào. **Tái lập môi trường (reproducibility)** là khả năng dựng lại môi trường có cùng thành phần, cấu hình và các điều kiện cần thiết, từ đó đạt hành vi có thể dự đoán và kiểm chứng.
+**Version pinning** means recording the exact release or immutable identifier of a component so subsequent installations use identical inputs. **Reproducibility** is the ability to rebuild an environment with the same components, configurations, and prerequisites, achieving predictable and verifiable behavior.
 
-Hai khái niệm liên quan nhưng không đồng nhất: chỉ ghim `ansible-core` không đủ để tái lập cách chạy playbook nếu collection, thư viện Python, cấu hình kết nối và hệ điều hành vẫn thay đổi.
+The two concepts are related but distinct: pinning `ansible-core` alone is not enough to reproduce playbook execution if collections, Python libraries, connection configs, and operating systems still drift.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định các lớp phụ thuộc tác động đến một lần chạy `ansible-playbook`.
-- Phân biệt bản phát hành `ansible-core` với gói `ansible`, collections, roles và Python packages.
-- Tổ chức tệp khai báo cùng tệp khóa phụ thuộc, cài đặt vào môi trường tách biệt và xác minh phiên bản thực chạy.
-- Hiểu giới hạn của pin trực tiếp: phụ thuộc gián tiếp, Git tag, image tag, hệ điều hành và registry vẫn có thể tạo sai khác.
-- Áp dụng quy trình nâng cấp có kiểm soát, kiểm tra trước khi thay đổi hạ tầng và lưu vết kết quả.
+- Identify the dependency layers affecting an `ansible-playbook` run.
+- Distinguish `ansible-core` releases from the `ansible` package, collections, roles, and Python packages.
+- Organize manifest and lock files, install into isolated environments, and verify actually running versions.
+- Understand limits of direct pinning: transitive dependencies, Git tags, image tags, operating systems, and registries can still introduce drift.
+- Apply a controlled upgrade workflow, check before altering infrastructure, and keep audit trails.
 
-## 2. Các lớp phiên bản cần quản lý
+## 2. Version Layers to Manage
 
-Một lần chạy Ansible đi qua nhiều lớp. Cần xác định lớp nào thuộc control node và lớp nào thuộc máy đích trước khi quyết định cách ghim:
+An Ansible run traverses multiple layers. Identify which layers belong to the control node and which belong to target machines before deciding how to pin:
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn: playbook, inventory, biến, template, ansible.cfg"]
-    B["Môi trường control node: OS/container + Python + ansible-core"]
-    C["Phụ thuộc nội dung: collections + roles + plugins"]
-    D["Thư viện Python: Jinja2, PyYAML, SDK/API, dependency gián tiếp"]
-    E["Kết nối: SSH/WinRM, become, khóa truy cập và cấu hình"]
-    F["Máy đích: OS, Python/interpreter, package manager, dịch vụ"]
-    G["Kết quả: task, changed, failed, cấu hình thực tế"]
+    A["Source code: playbook, inventory, vars, templates, ansible.cfg"]
+    B["Control node environment: OS/container + Python + ansible-core"]
+    C["Content dependencies: collections + roles + plugins"]
+    D["Python libraries: Jinja2, PyYAML, SDK/API, transitive dependencies"]
+    E["Connectivity: SSH/WinRM, become, access keys and config"]
+    F["Target machine: OS, Python/interpreter, package manager, services"]
+    G["Outcome: tasks, changed, failed, actual state"]
     A --> B --> C --> D --> E --> F --> G
 ```
 
-| Lớp | Ví dụ | Cách kiểm soát |
+| Layer | Examples | How to Control |
 | --- | --- | --- |
-| **Phiên bản mã nguồn** | Playbook, inventory, `ansible.cfg`, templates | Git commit/tag và quy trình review. |
-| **Python trên control node** | Python 3.11, môi trường `venv` | Chọn phiên bản Python cụ thể; dùng image đã ghim digest nếu cần độ tái lập cao. |
-| **Ansible engine** | `ansible-core` | Ghim phiên bản Python package và thư viện phụ thuộc bằng lockfile. |
-| **Collections** | `ansible.posix`, `community.general` | Khai báo phiên bản rõ ràng trong Galaxy requirements; kiểm tra cả dependency gián tiếp. |
-| **Roles** | Role từ Galaxy hoặc Git | Ghim bản phát hành hoặc commit Git cụ thể; quản lý nguồn tải. |
-| **Python SDK và plugin** | `boto3`, `requests`, thư viện cần cho module/filter | Ghim ở đúng môi trường Python mà code chạy; khóa dependency gián tiếp nếu có. |
-| **Máy đích** | Python interpreter, gói hệ điều hành, phiên bản dịch vụ | Quy định baseline OS, repository/snapshot và phiên bản gói khi nghiệp vụ cần. |
-| **Nguồn artifact** | PyPI, Galaxy, Git repository, container registry | Kiểm soát tính sẵn có, checksum/digest, mirror và khả năng dùng offline. |
+| **Source code version** | Playbooks, inventories, `ansible.cfg`, templates | Git commits/tags and review workflows. |
+| **Control node Python** | Python 3.11, `venv` environment | Select an exact Python version; use digest-pinned images when high reproducibility is needed. |
+| **Ansible engine** | `ansible-core` | Pin Python package and dependency versions with a lockfile. |
+| **Collections** | `ansible.posix`, `community.general` | Declare explicit versions in Galaxy requirements; check transitive dependencies too. |
+| **Roles** | Roles from Galaxy or Git | Pin exact release versions or Git commits; control download sources. |
+| **Python SDKs and plugins** | `boto3`, `requests`, libraries required by modules/filters | Pin inside the exact Python environment where code runs; lock transitive dependencies if present. |
+| **Target machines** | Python interpreter, OS packages, service versions | Define OS baselines, repo/snapshots, and package versions when required by operations. |
+| **Artifact sources** | PyPI, Galaxy, Git repositories, container registries | Control availability, checksums/digests, mirrors, and offline capability. |
 
-### Phân biệt `ansible` và `ansible-core`
+### Distinguishing `ansible` and `ansible-core`
 
-- **`ansible-core`** cung cấp chương trình điều khiển (`ansible-playbook`, `ansible-galaxy`...), các plugin và module thuộc `ansible.builtin`.
-- **`ansible`** là gói cộng đồng phân phối `ansible-core` cùng tập hợp collections được tuyển chọn theo bản phát hành của nó. Phiên bản gói `ansible` và phiên bản `ansible-core` không dùng chung hệ số phiên bản.
-- **Collection** là đơn vị phân phối module, plugin, role và tài liệu trong namespace, chẳng hạn `ansible.posix`. Một collection có vòng đời phát hành riêng.
-- **Role** là cách đóng gói tasks, handlers, defaults, templates và files để tái sử dụng; có thể đến từ Galaxy, Git hoặc mã nguồn nội bộ.
+- **`ansible-core`** provides the control CLI (`ansible-playbook`, `ansible-galaxy`, etc.) and plugins/modules under `ansible.builtin`.
+- **`ansible`** is the community package bundling `ansible-core` with a curated set of collections per release. The `ansible` package version and `ansible-core` version do not share the same version numbering.
+- **Collection** is a distribution unit for modules, plugins, roles, and documentation under a namespace, such as `ansible.posix`. A collection has its own release lifecycle.
+- **Role** is a reusable package of tasks, handlers, defaults, templates, and files; it can come from Galaxy, Git, or internal source code.
 
-Hai chiến lược thông dụng là dùng `ansible` ở một phiên bản cụ thể, hoặc dùng **`ansible-core` cộng với danh sách collections tường minh**. Bài này minh họa chiến lược thứ hai để nhìn rõ phụ thuộc nào đang được sử dụng. Không nên lắp lẫn hai cách mà thiếu lý do và kiểm tra phiên bản tương thích.
+Two common strategies are pinning a specific version of `ansible`, or using **`ansible-core` plus an explicit list of collections**. This lesson illustrates the second strategy so active dependencies stay transparent. Do not mix the two approaches casually without justification and compatibility checks.
 
-## 3. Xây dựng bộ tệp tái lập của một dự án
+## 3. Building a Reproducible File Set for a Project
 
-Ví dụ giả định một dự án quản lý máy Linux với module trong `ansible.builtin` và collection `ansible.posix`. Dự án lưu các khai báo dưới quyền quản lý Git:
+Assume a project managing Linux hosts using `ansible.builtin` modules and the `ansible.posix` collection. The project stores declarations under Git:
 
 ```text
 ansible-project/
 ├── requirements.in
-├── requirements.lock.txt       # Sinh từ requirements.in; commit vào Git
+├── requirements.lock.txt       # Generated from requirements.in; commit to Git
 ├── galaxy-requirements.yml
 ├── ansible.cfg
 ├── inventory.ini
 ├── site.yml
-├── collections/                # Phụ thuộc tải về, có thể tạo lại
-└── roles/                      # Phụ thuộc tải về, có thể tạo lại
+├── collections/                # Downloaded dependencies, reproducible
+└── roles/                      # Downloaded dependencies, reproducible
 ```
 
-Các phiên bản trong ví dụ dưới đây chỉ minh họa **cú pháp ghim**. Khi dùng cho dự án thật, hãy chọn bản phát hành còn được hỗ trợ và kiểm tra ma trận tương thích của Ansible, Python, collections, máy đích tại thời điểm triển khai.
+Versions in the examples below illustrate **pinning syntax** only. For real projects, pick supported releases and check the compatibility matrix for Ansible, Python, collections, and target hosts at deployment time.
 
-### 3.1. Ghim `ansible-core` và khóa Python dependencies
+### 3.1. Pinning `ansible-core` and Locking Python Dependencies
 
-**`requirements.in`** khai báo phụ thuộc Python cấp trực tiếp:
+**`requirements.in`** declares direct Python dependencies:
 
 ```text
-# Ví dụ minh họa: thay bằng phiên bản đã được nhóm kiểm chứng
+# Illustrative example: replace with a team-verified version
 ansible-core==2.18.6
 ```
 
-Ký hiệu `==` yêu cầu đúng phiên bản đã chọn. Tuy nhiên, `ansible-core` còn kéo theo những gói khác như Jinja2 hoặc PyYAML. Nếu chỉ khóa phụ thuộc trực tiếp mà để dependency gián tiếp tự cập nhật, lần cài sau có thể tạo ra một bộ phiên bản khác. Có thể sinh một **requirements lockfile** ghi cả phụ thuộc gián tiếp và hash của các gói phát hành.
+`==` requires the exact chosen version. However, `ansible-core` pulls in other packages such as Jinja2 or PyYAML. If you only pin direct dependencies while letting transitive dependencies float, future installs may yield a different package set. You can generate a **requirements lockfile** recording transitive dependencies and release hashes.
 
-Trên Linux/macOS với Python 3.11 đã được cung cấp sẵn, ví dụ dùng `pip-tools` để tạo lockfile:
+On Linux/macOS with Python 3.11 already available, here is an example using `pip-tools` to generate the lockfile:
 
 ```bash
-# Môi trường riêng cho công cụ tạo lockfile
+# Separate environment for the lockfile generator tool
 python3.11 -m venv .venv-lock
 . .venv-lock/bin/activate
 python -m pip install "pip-tools==7.4.1"
@@ -92,9 +92,9 @@ pip-compile --generate-hashes --output-file requirements.lock.txt requirements.i
 deactivate
 ```
 
-`requirements.lock.txt` là **tệp do công cụ sinh**, có danh sách phiên bản đã giải quyết và hash tương ứng; không tự viết một lockfile giả chỉ có vài dòng phụ thuộc trực tiếp. Đưa tệp này vào Git để mỗi người dựng cùng bộ Python packages. Trên Windows, dùng `py -3.11 -m venv` và cách kích hoạt `venv` thích hợp với PowerShell/CMD.
+`requirements.lock.txt` is a **tool-generated file** listing resolved versions and their hashes; do not hand-write a fake lockfile containing only a few direct lines. Commit this file to Git so everyone builds the exact same Python package set. On Windows, use `py -3.11 -m venv` and the appropriate activation script for PowerShell/CMD.
 
-Khi dựng môi trường thực chạy, tạo `venv` mới và cài từ lockfile:
+When building the runtime environment, create a fresh `venv` and install from the lockfile:
 
 ```bash
 python3.11 -m venv .venv
@@ -104,13 +104,13 @@ python -m pip check
 ansible-playbook --version
 ```
 
-`--require-hashes` buộc pip đối chiếu hash được khai báo, giúp phát hiện artifact không đúng với bản đã khóa. Tệp khóa có hash phải bao phủ **mọi** dependency cần cài; nếu bộ package/wheel không có sẵn trên nền tảng mới, thao tác có thể thất bại và cần giải quyết lại có kiểm soát. Lockfile Python không tự cố định hệ điều hành, `pip` hoặc bản build Python, vì vậy môi trường CI cần thống nhất cả những yếu tố đó.
+`--require-hashes` forces `pip` to verify declared hashes, catching artifacts that do not match the locked build. A hashed lockfile must cover **every** dependency to install; if a package/wheel is unavailable on a new platform, installation may fail and require controlled re-resolution. A Python lockfile does not pin the OS, `pip`, or Python build itself, so CI environments must standardize those too.
 
-> **Lưu ý thực hành:** `pip freeze` có thể ghi lại phiên bản các gói trong một `venv` sạch, nhưng bản ghi đó không mặc nhiên có checksum và không giải quyết vấn đề artifact đã thay đổi hoặc nền tảng khác. Dùng lockfile được tạo từ tập khai báo nhỏ sẽ dễ review hơn.
+> **Practical note:** `pip freeze` can record package versions in a clean `venv`, but its output lacks checksums by default and does not address modified artifacts or cross-platform differences. Lockfiles compiled from small input manifests are easier to review.
 
-### 3.2. Ghim collections và roles
+### 3.2. Pinning Collections and Roles
 
-**`galaxy-requirements.yml`** khai báo các phụ thuộc được cài qua Ansible Galaxy:
+**`galaxy-requirements.yml`** declares dependencies installed via Ansible Galaxy:
 
 ```yaml
 ---
@@ -124,18 +124,18 @@ roles:
     version: "3.2.0"
 ```
 
-Tách biệt rõ `collections` và `roles`: chúng là hai kiểu nội dung Ansible, có cách cài và cách được tham chiếu khác nhau. Đặt phiên bản trong dấu nháy giúp YAML đọc nhất quán, đặc biệt với chuỗi phiên bản hoặc dải phiên bản. Ở ví dụ này, chọn phiên bản **cụ thể** thay vì một khoảng như `>=1.0.0` để giảm khả năng cài các bản khác nhau qua thời gian.
+Keep `collections` and `roles` clearly separated: they are two distinct Ansible content types with different installation and reference mechanisms. Quoting version strings helps YAML parse consistently, especially for version numbers or ranges. This example picks an **exact** version rather than a range like `>=1.0.0` to avoid installing different releases over time.
 
-Cài bộ dependency vào thư mục thuộc dự án:
+Install dependencies into project-local directories:
 
 ```bash
 ansible-galaxy collection install -r galaxy-requirements.yml -p ./collections
 ansible-galaxy role install -r galaxy-requirements.yml -p ./roles
 ```
 
-Đường dẫn `./collections` chứa cấu trúc `ansible_collections/<namespace>/<name>` do Galaxy tạo ra. Thư mục `./roles` chứa role đã cài. Các đường dẫn này giúp tách phụ thuộc giữa các dự án khi cấu hình chạy và playbook cùng trỏ tới đúng thư mục.
+`./collections` holds the `ansible_collections/<namespace>/<name>` structure created by Galaxy. `./roles` holds installed roles. These directories isolate dependencies across projects when runtime configs and playbooks point to them.
 
-**`ansible.cfg`** minh họa cấu hình thuộc dự án:
+**`ansible.cfg`** illustrates project-scoped configuration:
 
 ```ini
 [defaults]
@@ -144,137 +144,137 @@ roles_path = ./roles
 collections_path = ./collections
 ```
 
-Chạy lệnh từ thư mục gốc dự án và xác nhận **file cấu hình thực sự đang có hiệu lực**, vì Ansible còn có cơ chế tìm `ansible.cfg` và nguồn cấu hình ưu tiên khác. Nếu dùng image/Execution Environment riêng, cần sao chép đúng nội dung, mount đúng đường dẫn và xác thực search path trong môi trường đó.
+Run commands from the project root and confirm **which config file is actually active**, as Ansible has its own `ansible.cfg` search order and precedence rules. When using a custom image/Execution Environment, copy the right files, mount the right paths, and verify search paths inside that environment.
 
-**Giới hạn cần hiểu:** việc ghim một collection trực tiếp trong `galaxy-requirements.yml` chưa nhất thiết đóng băng tất cả collection mà nó phụ thuộc. Một dependency được khai báo theo khoảng phiên bản có thể được giải quyết khác khi cài lại. Nếu yêu cầu tái lập chặt, cần xác định, kiểm chứng và ghim cả các dependency gián tiếp, hoặc dựng bộ artifact đã kiểm duyệt trong kho nội bộ cùng checksum. Đối với role lấy từ Git, ghim **commit hash bất biến** thường đáng tin hơn tên nhánh; một tag có thể bị thay đổi ở nguồn nếu quy trình của nhà phát hành cho phép.
+**Limitations to understand:** pinning a direct collection in `galaxy-requirements.yml` does not automatically freeze every collection it depends on. A transitive dependency declared as a version range can resolve differently on re-install. Where strict reproducibility is required, identify, verify, and pin transitive dependencies as well, or host vetted artifacts with checksums in an internal repository. For roles fetched from Git, pinning an **immutable commit hash** is generally more reliable than a branch name; tags can also be moved upstream if a publisher's workflow permits it.
 
-## 4. Kiểm soát đúng môi trường thực thi
+## 4. Controlling the Right Execution Environment
 
-Ghim phiên bản chỉ có ý nghĩa khi mỗi lần chạy sử dụng **đúng nơi đã cài** các phụ thuộc.
+Pinning versions only matters if every run uses **the exact location where dependencies were installed**.
 
-### 4.1. Không trộn Python của control node và managed node
+### 4.1. Do Not Mix Control Node Python with Managed Node Python
 
-`ansible-playbook` chạy từ Python trên control node. Nhưng một module Python được chuyển đến managed node thường chạy với interpreter trên **máy đích**. Chẳng hạn:
+`ansible-playbook` runs under Python on the control node. However, a Python module transferred to a managed node normally runs under the interpreter on the **target machine**. For example:
 
 ```ini
 [web]
 web01 ansible_host=192.0.2.10 ansible_user=deployer ansible_python_interpreter=/usr/bin/python3
 ```
 
-`ansible_python_interpreter` chỉ **đường dẫn** interpreter được chọn; nó không khẳng định Python ở đường dẫn đó luôn cùng phiên bản trên mọi máy. Muốn có baseline thật sự, còn phải kiểm soát bản Python mà hệ điều hành cài đặt, chính sách cập nhật và khả năng tương thích với `ansible-core`/module đang dùng.
+`ansible_python_interpreter` only specifies the interpreter **path**; it does not guarantee that Python at that path is the exact same version across every machine. For a true baseline, you must also control the OS-installed Python version, patching policy, and compatibility with your `ansible-core` and modules.
 
-Ngoài ra, một module tích hợp dịch vụ đám mây có thể cần SDK Python trên control node, managed node hoặc máy thực thi theo `delegate_to`. Ví dụ, gói `boto3` phải được cài **đúng interpreter mà module yêu cầu**, không phải cứ cài vào `venv` trên control node là xong. Luôn xem tài liệu yêu cầu riêng của từng module/collection.
+Additionally, a cloud-integration module may need a Python SDK on the control node, the managed node, or a `delegate_to` host. For example, `boto3` must be installed in **the exact interpreter the module requires**, not blindly assumed to work simply because it is in the control node's `venv`. Always check each module/collection's own requirements documentation.
 
-### 4.2. Ghim nền tảng và nguồn gói
+### 4.2. Pinning Platforms and Package Sources
 
-Một hệ thống được tái lập ở mức cao còn cần xác định:
+High-reproducibility setups also define:
 
-- **Hệ điều hành và kiến trúc**: bản phân phối Linux, kiến trúc CPU, các thư viện hệ thống như OpenSSL.
-- **Nguồn gói hệ điều hành**: kho APT/YUM và thời điểm snapshot; cài `state: present` chỉ bảo đảm có gói, không luôn bảo đảm đúng phiên bản.
-- **Runtime và image**: với Execution Environment hoặc container, ghim image theo **digest `sha256`** của artifact đã kiểm duyệt; một tag có thể trỏ đến image mới.
-- **Nguồn phụ thuộc**: registry, mirror, artifact repository và checksum; giữ artifact nội bộ khi cần chạy offline hoặc khôi phục sau sự cố.
-- **Cấu hình thực thi**: SSH/WinRM, `become`, proxy, biến môi trường, `ansible.cfg`, inventory và plugin được chọn.
+- **Operating system and architecture**: Linux distribution, CPU architecture, and system libraries such as OpenSSL.
+- **OS package sources**: APT/YUM repositories and snapshot timestamps; `state: present` only ensures a package exists, not always its exact version.
+- **Runtimes and images**: for Execution Environments or containers, pin images by **`sha256` digest** of a vetted artifact; tags can be reassigned to newer images.
+- **Artifact sources**: registries, mirrors, artifact repositories, and checksums; mirror artifacts internally for offline runs or incident recovery.
+- **Execution configuration**: SSH/WinRM, `become`, proxies, environment variables, `ansible.cfg`, inventories, and active plugins.
 
-Ansible Automation Execution Environment là một lựa chọn để đóng gói `ansible-core`, collections và các dependency hệ thống/Python vào một image chạy nhất quán. Có thể dùng `ansible-builder` để mô tả và dựng image từ definition đã version-control, nhưng vẫn phải kiểm soát phiên bản base image và nguồn artifact thì mới đạt độ tái lập mong muốn.
+An Ansible Automation Execution Environment is one option for packaging `ansible-core`, collections, and system/Python dependencies into a consistent runtime image. You can use `ansible-builder` to describe and build images from version-controlled definitions, though you must still control base image versions and artifact sources to achieve desired reproducibility.
 
-## 5. Quy trình dựng lại và xác minh từng lớp
+## 5. Step-by-Step Rebuild and Verification Workflow
 
-Giả sử đã clone đúng Git commit và sẵn Python 3.11, luồng triển khai trên một control node mới có thể là:
+Assuming the right Git commit is checked out and Python 3.11 is present, a provisioning workflow on a fresh control node might look like:
 
 ```bash
-# 1. Dựng môi trường Python sạch
+# 1. Build a clean Python environment
 python3.11 -m venv .venv
 . .venv/bin/activate
 python -m pip install --require-hashes -r requirements.lock.txt
 python -m pip check
 
-# 2. Cài nội dung Ansible theo manifest đã review
+# 2. Install Ansible content from reviewed manifests
 ansible-galaxy collection install -r galaxy-requirements.yml -p ./collections
 ansible-galaxy role install -r galaxy-requirements.yml -p ./roles
 
-# 3. Ghi nhận phiên bản và cấu hình Ansible đang thực dùng
+# 3. Record actually active Ansible versions and configuration
 ansible-playbook --version
 ansible-config dump --only-changed
 ansible-galaxy collection list
 ansible-galaxy role list -p ./roles
 
-# 4. Xác nhận inventory và kiểm tra playbook trước khi chạy
+# 4. Verify inventory and check playbook before execution
 ansible-inventory -i inventory.ini --graph
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --list-hosts
 ```
 
-Trong thực tế, nếu `collections/` và `roles/` đã chứa bản cài từ lần trước, kết quả có thể phụ thuộc vào trạng thái sẵn có. Để **xác minh khả năng tái lập**, hãy thực hiện quy trình trong một workspace hoặc image sạch, dựng mới từ commit và manifest/lockfile đang xét. Không cần xóa hoặc ghi đè thư mục dependency của một dự án đang hoạt động để làm phép thử.
+In practice, if `collections/` and `roles/` already hold prior installs, outcomes may depend on leftover state. To **verify reproducibility**, run the workflow in a clean workspace or image built from scratch using the commit and manifest/lockfile under test. You do not need to wipe or overwrite dependencies in an active working project just to run a test.
 
-Sau khi các kiểm tra tĩnh đạt yêu cầu, chọn một máy thử nghiệm hoặc giới hạn một host:
+After static checks pass, pick a test host or limit to one host:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --limit web01 --check --diff
 ```
 
-`--check` cố gắng dự đoán thay đổi mà không thực thi thay đổi đối với những module hỗ trợ; `--diff` hiển thị khác biệt với module có hỗ trợ diff. **Đây không phải bằng chứng playbook sẽ chạy thật thành công**: một module có thể không hỗ trợ check mode, và thao tác giả lập cài gói không tạo điều kiện tiên quyết cho task tiếp theo. Cần chạy thử có kiểm soát trên môi trường đại diện và xác minh trạng thái dịch vụ sau khi chạy.
+`--check` attempts to predict changes without applying them for supported modules; `--diff` shows diffs for diff-capable modules. **This is not proof that a real run will succeed**: a module might lack check-mode support, and a simulated package install will not satisfy prerequisites for subsequent tasks. Run controlled real tests in a representative environment and verify service state afterward.
 
-### Cách xác định môi trường có thực sự đúng bản đã ghim
+### Confirming the Environment Truly Matches Pinned Versions
 
-| Cần xác minh | Lệnh hoặc dấu hiệu | Vấn đề phát hiện |
+| What to Verify | Command or Signal | Issues Caught |
 | --- | --- | --- |
-| Interpreter và `ansible-core` | `ansible-playbook --version` | Ansible đang chạy từ `venv` hay bản cài toàn hệ thống, và bản Python nào. |
-| Bộ Python packages | `python -m pip check`, so lockfile | Dependency Python thiếu hoặc xung đột. |
-| Collection đã cài | `ansible-galaxy collection list` | Thiếu collection, sai phiên bản hoặc cài ở đường dẫn ngoài dự kiến. |
-| Role đã cài | `ansible-galaxy role list -p ./roles` | Thiếu role, sai vị trí hoặc sai version. |
-| Cấu hình hiệu lực | `ansible-config dump --only-changed` | Đường dẫn inventory, collections, roles và cấu hình bị override. |
-| Phạm vi máy đích | `ansible-inventory --graph`, `--list-hosts` | Sai group/host, trỏ nhầm môi trường. |
-| Cú pháp playbook | `--syntax-check` | Lỗi cấu trúc cơ bản trước khi kết nối và thay đổi máy. |
+| Interpreter and `ansible-core` | `ansible-playbook --version` | Whether Ansible runs from `venv` or global install, and which Python version |
+| Python package set | `python -m pip check`, compare lockfile | Missing or conflicting Python dependencies |
+| Installed collections | `ansible-galaxy collection list` | Missing collections, wrong versions, or unexpected install paths |
+| Installed roles | `ansible-galaxy role list -p ./roles` | Missing roles, wrong paths, or wrong versions |
+| Effective configuration | `ansible-config dump --only-changed` | Overridden inventory, collection, role paths, and config settings |
+| Target host scope | `ansible-inventory --graph`, `--list-hosts` | Wrong groups/hosts or targeting the wrong environment |
+| Playbook syntax | `--syntax-check` | Basic structural errors before connecting or modifying machines |
 
-**Đo độ tái lập bằng bằng chứng:** lưu lại Git commit, phiên bản Python, checksum hoặc digest image, lockfile, bộ collections/roles đã giải quyết và log kiểm tra quan trọng. Không cần đưa mật khẩu, private key, Vault password hoặc token vào log.
+**Measure reproducibility with evidence:** record the Git commit, Python version, image checksum or digest, lockfile, resolved collections/roles, and key verification logs. Never put passwords, private keys, Vault passwords, or tokens in logs.
 
-## 6. Những điểm thường làm mất khả năng tái lập
+## 6. Common Causes of Lost Reproducibility
 
-| Tình huống | Vì sao phát sinh sai khác | Cách xử lý |
+| Scenario | Why Drift Occurs | Resolution |
 | --- | --- | --- |
-| `pip install ansible-core` không ghim phiên bản | Thời điểm cài quyết định bản được chọn. | Ghi chính xác phiên bản và dùng lockfile cho dependency Python. |
-| Chỉ ghim dependency cấp cao | Thư viện/collection gián tiếp vẫn có thể được nâng cấp. | Khóa toàn bộ dependency cần thiết hoặc phân phối artifact đã kiểm duyệt. |
-| Dùng `latest` cho image hoặc branch Git | Định danh có thể trỏ đến nội dung mới. | Ghim digest/commit; ghi rõ chính sách cập nhật. |
-| Chạy `ansible-playbook` bản global | Bỏ qua phiên bản đã cài trong `venv`. | Kích hoạt đúng `venv`, xác minh đường dẫn và output `--version`. |
-| Có nhiều bản collection cùng tồn tại | Ansible có thể nạp bản theo search path khác dự kiến. | Kiểm soát `collections_path`, dựng trong môi trường sạch và đối chiếu phiên bản. |
-| Bản Python control node đúng nhưng máy đích khác | Module yêu cầu Python/SDK khác không có trên host. | Tách baseline controller/managed node, kiểm tra từng interpreter cần thiết. |
-| Ghim Ansible nhưng không ghim OS packages | Update kho hệ điều hành có thể đổi phiên bản Nginx, Python, OpenSSL. | Ghim package/snapshot khi yêu cầu, kiểm thử trên baseline OS cụ thể. |
-| Chỉ kiểm tra `--syntax-check` | Cú pháp đúng vẫn có thể sai biến, quyền truy cập hoặc hành vi runtime. | Kết hợp kiểm tra tĩnh, môi trường thử, `--check` nếu được hỗ trợ và nghiệm thu thực tế. |
+| Unpinned `pip install ansible-core` | Install timing determines which version is picked. | Pin exact versions and use lockfiles for Python dependencies. |
+| Pinning only top-level dependencies | Transitive libraries/collections can still upgrade. | Lock all required dependencies or distribute vetted artifacts. |
+| Using `latest` for images or Git branches | Identifier can move to newer content. | Pin digests/commits; document update policies. |
+| Running global `ansible-playbook` | Bypasses versions installed in `venv`. | Activate the right `venv`, check paths and `--version` output. |
+| Multiple collection versions coexist | Ansible may load a version from an unexpected search path. | Control `collections_path`, build in clean environments, and verify versions. |
+| Control node Python matches, target hosts differ | Modules require different Python/SDKs missing on hosts. | Separate controller/managed node baselines and verify each required interpreter. |
+| Pinning Ansible without pinning OS packages | OS repo updates can change Nginx, Python, or OpenSSL versions. | Pin packages/snapshots where required and test on specific OS baselines. |
+| Running only `--syntax-check` | Valid syntax can still fail on variables, permissions, or runtime behavior. | Combine static checks, test environments, `--check` where supported, and real acceptance checks. |
 
-Một lỗi dễ gặp là **nâng phiên bản collection mà không nâng phiên bản `ansible-core` tương thích**, hoặc ngược lại. Phiên bản mới có thể yêu cầu Python/controller cao hơn, đổi hành vi module, deprecate option hoặc thay đổi plugin. Trước khi đổi pin, cần đọc release notes, tài liệu hỗ trợ và chạy thử những playbook thực sự dùng thành phần đó.
+A frequent mistake is **upgrading a collection without upgrading `ansible-core` to a compatible version**, or vice versa. Newer releases may require newer Python/controllers, change module behavior, deprecate options, or alter plugins. Before updating pins, read release notes, check support docs, and test playbooks that actually invoke those components.
 
-## 7. Nâng cấp có kiểm soát thay vì để phụ thuộc tự trôi
+## 7. Controlled Upgrades Instead of Dependency Drift
 
-Một quy trình nâng cấp thích hợp cho nhóm DevOps:
+A sound upgrade workflow for a DevOps team:
 
-1. **Đề xuất thay đổi cụ thể:** ví dụ đổi đúng một phiên bản `ansible-core` hoặc collection được sử dụng; mô tả lý do, bản vá bảo mật, tính năng và phạm vi tác động.
-2. **Kiểm tra tính tương thích:** đối chiếu phiên bản Python control node, Python managed node, yêu cầu collections/roles, hệ điều hành và những plugin đang gọi.
-3. **Cập nhật khai báo và lockfile:** sửa tệp nguồn, sinh lại `requirements.lock.txt` bằng quy trình đã chuẩn hóa; cập nhật Galaxy manifest và bộ artifact đã khóa nếu cần.
-4. **Dựng lại trên môi trường sạch:** kiểm tra `pip check`, danh sách collections/roles, cấu hình Ansible, cú pháp playbook và các kiểm thử phù hợp với dự án.
-5. **Kiểm tra thay đổi trên môi trường đại diện:** thử `--check --diff` khi module hỗ trợ, sau đó chạy thật trên host thử nghiệm; quan sát trạng thái dịch vụ và các task `changed` bất thường.
-6. **Review và triển khai từng đợt:** lưu Git commit, lockfile, kết quả test, digest image; áp dụng giới hạn host hoặc `serial` khi phù hợp, theo dõi và có phương án quay về artifact/commit đã được kiểm chứng.
+1. **Propose a targeted change:** for example, bump a single `ansible-core` or collection version; document rationale, security patches, features, and impact scope.
+2. **Verify compatibility:** check control node Python, target node Python, collection/role requirements, OS versions, and invoked plugins.
+3. **Update manifests and lockfiles:** edit source declarations, regenerate `requirements.lock.txt` using the standard process; update Galaxy manifests and locked artifacts if needed.
+4. **Rebuild in a clean environment:** verify `pip check`, collection/role lists, Ansible configuration, playbook syntax, and project tests.
+5. **Test changes in a representative environment:** try `--check --diff` where modules support it, then run for real on test hosts; monitor service status and unexpected `changed` tasks.
+6. **Review and roll out in batches:** record Git commits, lockfiles, test results, and image digests; apply host limits or `serial` where appropriate, monitor, and keep a fallback path to the previously verified artifact/commit.
 
-Nếu một bản mới tạo lỗi, quay về **bộ công cụ, manifest và image đã lưu của lần triển khai tốt trước đó** giúp tái lập môi trường điều khiển cũ. Điều đó không có nghĩa các thay đổi đã thực hiện trên managed node được tự động rollback; phục hồi cấu hình, dữ liệu hoặc dịch vụ phải có kế hoạch riêng.
+If a new release introduces bugs, rolling back to **the saved tools, manifests, and images from the prior good deployment** restores the old controller environment. That does not automatically roll back changes already applied on managed nodes; recovering host configs, data, or services requires its own rollback plan.
 
-### Bí mật và quản lý dependency
+### Secrets and Dependency Management
 
-Khả năng tái lập không yêu cầu ghi bí mật vào Git hoặc file lock. Có thể lưu các giá trị cần được quản lý dưới dạng **Ansible Vault** đã mã hóa, còn mật khẩu Vault và token tải artifact phải được cấp qua kênh bảo mật phù hợp của môi trường chạy. Khi dùng `--diff` hoặc lưu log CI, xem xét `no_log: true` / `diff: false` cho task xử lý bí mật. Phiên bản đã được ghim giúp kiểm soát thay đổi nhưng **không tự chứng minh thành phần an toàn**; vẫn cần theo dõi lỗ hổng và nâng cấp có kiểm chứng.
+Reproducibility does not require putting secrets into Git or lockfiles. Store managed secrets encrypted with **Ansible Vault**, and supply Vault passwords and artifact-download tokens via secure runtime channels. When using `--diff` or saving CI logs, consider `no_log: true` / `diff: false` on tasks handling secrets. Pinning versions controls change, but **does not prove components are vulnerability-free**; continue monitoring advisories and performing verified upgrades.
 
-## 8. Bài thực hành tự kiểm tra
+## 8. Self-Check Practice Exercise
 
-**Tình huống:** Nhóm A chạy playbook thành công trên máy cá nhân nhưng CI báo `couldn't resolve module/action 'ansible.posix.mount'`. Máy cá nhân có `ansible.posix` đã cài từ trước; CI chỉ chạy `pip install ansible-core`.
+**Scenario:** Team A runs a playbook successfully on a laptop, but CI fails with `couldn't resolve module/action 'ansible.posix.mount'`. The laptop already had `ansible.posix` installed previously; CI only ran `pip install ansible-core`.
 
-Hãy trả lời:
+Answer:
 
-1. Nhóm đã ghim được lớp nào và còn thiếu lớp nào?
-2. Nên thêm khai báo vào tệp nào, và CI cần gọi lệnh gì để cài dependency đó?
-3. Tại sao kết quả vẫn có thể khác nếu hai lần cài trỏ đến các `collections_path` khác nhau?
-4. Vì sao chỉ ghi `ansible.posix: >=1.0.0` chưa đủ để bảo đảm mọi lần cài chọn cùng phiên bản?
-5. Khi yêu cầu độ tái lập rất cao, ngoài `requirements.lock.txt` và `galaxy-requirements.yml`, cần kiểm soát thêm những đầu vào nào?
+1. Which layers did the team pin or install, and which layer is missing?
+2. Which file should the declaration be added to, and which command should CI run to install that dependency?
+3. Why could results still differ if two installs point to different `collections_path` directories?
+4. Why is writing `ansible.posix: >=1.0.0` insufficient to guarantee every install picks the same version?
+5. When very strict reproducibility is required, beyond `requirements.lock.txt` and `galaxy-requirements.yml`, what other inputs must be controlled?
 
-**Đáp án gợi ý:** (1) CI chỉ cài engine Ansible, còn thiếu collection cung cấp module. (2) Khai báo `ansible.posix` với phiên bản cụ thể trong `galaxy-requirements.yml` và chạy `ansible-galaxy collection install -r galaxy-requirements.yml -p ./collections`. (3) Ansible có thể tìm module ở một bản collection khác hoặc không thấy collection. (4) Dải phiên bản cho phép bộ giải dependency chọn bản khác ở các thời điểm khác nhau. (5) Kiểm soát Python/OS, bản image theo digest, dependency gián tiếp, nguồn và checksum artifact, cấu hình runtime, interpreter và baseline máy đích.
+**Suggested answers:** (1) CI only installed the Ansible engine and missed the collection providing the module. (2) Declare `ansible.posix` with an exact version in `galaxy-requirements.yml` and run `ansible-galaxy collection install -r galaxy-requirements.yml -p ./collections`. (3) Ansible could resolve the module from a different collection version or fail to find the collection. (4) Version ranges let the dependency resolver pick different versions at different times. (5) Control Python/OS versions, digest-pinned images, transitive dependencies, artifact sources and checksums, runtime configuration, interpreters, and target host baselines.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Installation guide](https://docs.ansible.com/projects/ansible/latest/installation_guide/index.html)
 - [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html)

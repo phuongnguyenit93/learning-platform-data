@@ -1,36 +1,36 @@
-# Tạo, mô tả, liệt kê và xóa topic
+# Creating, Describing, Listing, and Deleting Topics
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này hướng dẫn quản trị topic bằng **Kafka Admin API**: tạo topic, xem metadata và cấu hình, liệt kê topic trong cluster, rồi xóa topic khi không còn cần thiết.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka; understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows handling retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, optimize, and recover clusters. This lesson guides topic administration using the **Kafka Admin API**: creating topics, inspecting metadata and configurations, listing topics in a cluster, and deleting topics when they are no longer needed.
 
-Kafka Admin API cho phép ứng dụng quản trị thực hiện các thao tác mà không cần gọi shell script. Java AdminClient gửi yêu cầu đến broker và trả kết quả bất đồng bộ thông qua KafkaFuture. Vì vậy, ứng dụng cần quản lý timeout, lỗi từng topic, quyền ACL và vòng đời client rõ ràng. Các thao tác xóa topic có thể làm mất dữ liệu, nên cần kiểm tra tên, môi trường và quyền trước khi thực hiện.
+The Kafka Admin API lets administrative applications perform operations without invoking shell scripts. Java `AdminClient` sends requests to brokers and returns results asynchronously via `KafkaFuture`. Consequently, applications must manage timeouts, per-topic errors, ACL permissions, and client lifecycles explicitly. Deleting topics can cause data loss, so the topic name, environment, and permissions must be verified before execution.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Kafka Admin API và AdminClient.
-- Khởi tạo, cấu hình và đóng AdminClient đúng cách.
-- Tạo một hoặc nhiều topic bằng NewTopic và createTopics().
-- Chọn số partition, replication factor và topic configuration khi tạo topic.
-- Liệt kê topic bằng listTopics() và lọc internal topic.
-- Mô tả topic, partition, leader, replica và ISR bằng describeTopics().
-- Đọc cấu hình topic bằng describeConfigs().
-- Xóa một hoặc nhiều topic bằng deleteTopics().
-- Xử lý kết quả bất đồng bộ, timeout và các lỗi quản trị thường gặp.
-- Phân biệt thao tác quản trị topic với việc tạo topic tự động từ producer.
-- Tích hợp quản trị topic vào ứng dụng Java hoặc Spring Kafka.
+- Explain the role of the Kafka Admin API and `AdminClient`.
+- Initialize, configure, and close `AdminClient` properly.
+- Create one or more topics using `NewTopic` and `createTopics()`.
+- Choose partition counts, replication factors, and topic configurations when creating topics.
+- List topics with `listTopics()` and filter internal topics.
+- Describe topics, partitions, leaders, replicas, and ISRs with `describeTopics()`.
+- Read topic configurations using `describeConfigs()`.
+- Delete one or more topics with `deleteTopics()`.
+- Handle asynchronous results, timeouts, and common administrative errors.
+- Distinguish administrative topic operations from automatic topic creation by producers.
+- Integrate topic administration into Java or Spring Kafka applications.
 
-## 2. Kafka Admin API và AdminClient
+## 2. Kafka Admin API and AdminClient
 
-Kafka cung cấp Admin API để thực hiện các thao tác quản trị cluster như:
+Kafka provides the Admin API to perform cluster administration operations such as:
 
-- Tạo, liệt kê, mô tả và xóa topic.
-- Tạo thêm partition cho topic.
-- Xem và thay đổi cấu hình broker hoặc topic.
-- Mô tả broker, cluster, consumer group và ACL.
-- Quản lý một số thao tác quản trị khác tùy phiên bản Kafka.
+- Creating, listing, describing, and deleting topics.
+- Adding partitions to a topic.
+- Viewing and modifying broker or topic configurations.
+- Describing brokers, clusters, consumer groups, and ACLs.
+- Managing other administrative operations depending on the Kafka version.
 
-Trong Java, API quản trị được cung cấp qua interface Admin và lớp triển khai AdminClient. AdminClient là client quản trị dùng để gửi request đến Kafka cluster.
+In Java, the administrative API is exposed through the `Admin` interface and the `AdminClient` implementation class. `AdminClient` is the administrative client used to send requests to a Kafka cluster.
 
 ~~~mermaid
 flowchart LR
@@ -43,38 +43,38 @@ flowchart LR
     G --> A
 ~~~
 
-AdminClient không lưu dữ liệu topic và không thay thế broker controller. Nó gửi yêu cầu quản trị; controller và broker xử lý yêu cầu, cập nhật metadata rồi trả kết quả.
+`AdminClient` does not store topic data and does not replace the broker controller. It sends administrative requests; the controller and brokers process the requests, update metadata, and return results.
 
-### 2.1. Khi nào dùng AdminClient?
+### 2.1. When to use AdminClient?
 
-Dùng AdminClient khi ứng dụng cần:
+Use `AdminClient` when an application needs to:
 
-- Tạo topic lúc triển khai tenant hoặc workload mới.
-- Kiểm tra topic đã tồn tại và xác minh số partition.
-- Hiển thị metadata topic trong trang quản trị.
-- Kiểm tra leader, replica và ISR để hỗ trợ vận hành.
-- Kiểm tra topic config như retention hoặc cleanup policy.
-- Xóa topic test hoặc topic đã được đánh dấu ngừng sử dụng.
-- Xây dựng công cụ provisioning cho môi trường dev, test hoặc production.
+- Create topics when onboarding a new tenant or workload.
+- Check whether a topic exists and verify its partition count.
+- Display topic metadata in an administration dashboard.
+- Inspect leaders, replicas, and ISRs to support operations.
+- Inspect topic configs such as retention or cleanup policy.
+- Delete test topics or topics marked for decommissioning.
+- Build provisioning tools for dev, test, or production environments.
 
-Với hạ tầng production, topic thường được provision qua pipeline hoặc công cụ quản trị có kiểm soát. Ứng dụng nghiệp vụ không nên tự ý tạo và xóa topic theo từng request người dùng nếu chưa có chính sách rõ ràng.
+In production infrastructure, topics are usually provisioned via pipelines or controlled administrative tools. Business applications should not arbitrarily create and delete topics per user request without clear policies.
 
-### 2.2. AdminClient là client bất đồng bộ
+### 2.2. AdminClient is an asynchronous client
 
-Các phương thức quản trị thường trả về một result object chứa KafkaFuture. Ví dụ:
+Administrative methods typically return a result object containing `KafkaFuture` instances. For example:
 
 ~~~java
 CreateTopicsResult result = admin.createTopics(topics);
 result.all().get();
 ~~~
 
-createTopics() gửi request và trả về ngay một result object. all().get() chờ tất cả thao tác trong request hoàn tất hoặc ném exception.
+`createTopics()` sends the request and immediately returns a result object. `all().get()` waits for all operations in the request to complete or throws an exception.
 
-Không nên giả định gọi createTopics() đồng nghĩa topic đã được tạo xong. Nếu cần dùng topic ngay sau đó, hãy chờ kết quả hoặc xử lý future tương ứng.
+Do not assume calling `createTopics()` means the topic creation has already finished. If you need to use the topic immediately afterward, wait for the result or handle the corresponding future.
 
-## 3. Khởi tạo AdminClient
+## 3. Initializing AdminClient
 
-AdminClient dùng cấu hình tương tự các Kafka client khác. Tối thiểu cần bootstrap.servers.
+`AdminClient` uses configurations similar to other Kafka clients. At a minimum, `bootstrap.servers` is required.
 
 ~~~java
 import org.apache.kafka.clients.admin.AdminClient;
@@ -84,23 +84,23 @@ Properties properties = new Properties();
 properties.put("bootstrap.servers", "localhost:9092");
 
 try (AdminClient admin = AdminClient.create(properties)) {
-    // Thực hiện các thao tác quản trị tại đây.
+    // Perform administrative operations here.
 }
 ~~~
 
-Cấu hình thực tế thường bao gồm:
+Practical configurations typically include:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| bootstrap.servers | Danh sách broker để client bootstrap và khám phá cluster. |
-| client.id | Định danh client trong log và metric. |
-| request.timeout.ms | Thời gian chờ một request phản hồi. |
-| default.api.timeout.ms | Timeout mặc định cho các thao tác Admin API có timeout. |
-| security.protocol | Giao thức bảo mật, ví dụ PLAINTEXT, SSL, SASL_SSL. |
-| sasl.mechanism | Cơ chế SASL nếu cluster dùng SASL. |
-| ssl.truststore.location | Truststore khi cấu hình TLS theo cách dùng truststore. |
+| `bootstrap.servers` | List of brokers for the client to bootstrap and discover the cluster. |
+| `client.id` | Client identifier in logs and metrics. |
+| `request.timeout.ms` | Wait time for a response to a single request. |
+| `default.api.timeout.ms` | Default timeout for Admin API operations that support timeouts. |
+| `security.protocol` | Security protocol, e.g. `PLAINTEXT`, `SSL`, `SASL_SSL`. |
+| `sasl.mechanism` | SASL mechanism if the cluster uses SASL. |
+| `ssl.truststore.location` | Truststore when configuring TLS with a truststore. |
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 Properties properties = new Properties();
@@ -110,28 +110,28 @@ properties.put("request.timeout.ms", 15000);
 properties.put("default.api.timeout.ms", 30000);
 ~~~
 
-Nếu cluster dùng SASL hoặc TLS, AdminClient phải được cấu hình bảo mật đúng như các client khác. Không hardcode mật khẩu hoặc private key trong source code; lấy secret từ secret manager hoặc môi trường triển khai phù hợp.
+If the cluster uses SASL or TLS, `AdminClient` must be configured with the appropriate security settings just like other clients. Do not hardcode passwords or private keys in source code; retrieve secrets from a secret manager or deployment environment.
 
-### 3.1. Quản lý vòng đời
+### 3.1. Lifecycle management
 
-AdminClient là tài nguyên có thread và network connection nội bộ. Hãy đóng client khi không còn sử dụng.
+`AdminClient` holds internal threads and network connections. Always close the client when it is no longer needed.
 
-- Dùng try-with-resources cho tác vụ ngắn.
-- Với service chạy lâu dài, tạo một AdminClient dùng chung theo lifecycle của ứng dụng.
-- Không tạo AdminClient mới cho mỗi record hoặc mỗi HTTP request.
-- Khi shutdown, gọi close(Duration) hoặc close() để giải phóng tài nguyên.
+- Use `try-with-resources` for short-lived tasks.
+- For long-running services, create a shared `AdminClient` tied to the application lifecycle.
+- Do not create a new `AdminClient` for every record or every HTTP request.
+- On shutdown, call `close(Duration)` or `close()` to release resources.
 
-Một AdminClient có thể phục vụ nhiều thao tác quản trị đồng thời. Tuy nhiên, cần giới hạn số request và timeout để không tạo tải quản trị quá lớn.
+A single `AdminClient` can serve multiple concurrent administrative operations. However, bound request counts and timeouts so you do not generate excessive administrative load.
 
-## 4. Tạo topic bằng NewTopic và createTopics()
+## 4. Creating topics with NewTopic and createTopics()
 
-Để tạo topic, dùng lớp NewTopic. Constructor phổ biến nhận:
+To create a topic, use the `NewTopic` class. The common constructor accepts:
 
-- Tên topic.
-- Số partition.
+- Topic name.
+- Partition count.
 - Replication factor.
 
-Ví dụ tạo topic orders có 6 partition và replication factor 3:
+Example creating topic `orders` with 6 partitions and replication factor 3:
 
 ~~~java
 import org.apache.kafka.clients.admin.AdminClient;
@@ -161,7 +161,7 @@ public class CreateOrdersTopic {
 }
 ~~~
 
-createTopics() nhận collection NewTopic, nên có thể tạo nhiều topic trong một lần gọi.
+`createTopics()` accepts a collection of `NewTopic` objects, so multiple topics can be created in a single call.
 
 ~~~java
 List<NewTopic> topics = List.of(
@@ -173,11 +173,11 @@ List<NewTopic> topics = List.of(
 admin.createTopics(topics).all().get();
 ~~~
 
-Số replica phải phù hợp với số broker khả dụng và chính sách failure domain. Ví dụ replication factor 3 thường cần ít nhất ba broker đủ điều kiện lưu replica.
+The number of replicas must fit the available brokers and failure-domain policies. For example, a replication factor of 3 typically requires at least three eligible brokers to host replicas.
 
-### 4.1. Cấu hình topic ngay khi tạo
+### 4.1. Configuring topics at creation time
 
-NewTopic.configs() cho phép đặt topic-level configuration ngay khi tạo.
+`NewTopic.configs()` lets you set topic-level configurations at creation time.
 
 ~~~java
 import java.util.Map;
@@ -193,47 +193,47 @@ NewTopic orders = new NewTopic(
 ));
 ~~~
 
-Ví dụ trên:
+In the example above:
 
-- retention.ms=604800000: giữ dữ liệu tối đa khoảng 7 ngày theo chính sách thời gian.
-- cleanup.policy=delete: xóa segment cũ theo retention policy.
-- min.insync.replicas=2: yêu cầu tối thiểu hai replica trong ISR cho ghi acks=all.
+- `retention.ms=604800000`: retains data for up to about 7 days under time-based retention.
+- `cleanup.policy=delete`: deletes old segments according to the retention policy.
+- `min.insync.replicas=2`: requires at least two replicas in ISR for writes with `acks=all`.
 
-Các cấu hình cần được chọn theo yêu cầu nghiệp vụ và cluster. Broker có thể áp dụng default nếu topic không override. Không nên sao chép nguyên giá trị ví dụ sang production mà chưa đánh giá dung lượng, replication và SLA.
+Configurations must be chosen according to business and cluster requirements. Brokers may apply defaults if a topic does not override them. Do not copy example values directly into production without evaluating storage capacity, replication, and SLAs.
 
-### 4.2. Số partition và replication factor
+### 4.2. Partition count and replication factor
 
-| Tham số | Ý nghĩa | Cần cân nhắc |
+| Parameter | Meaning | Considerations |
 |---|---|---|
-| Partitions | Số partition của topic | Mức song song consumer, throughput, ordering và chi phí metadata. |
-| Replication factor | Số replica được gán cho mỗi partition | Khả năng chịu lỗi, số broker và dung lượng lưu trữ. |
-| min.insync.replicas | Số replica tối thiểu trong ISR cho ghi acks=all | Trade-off giữa durability và availability. |
+| Partitions | Number of partitions in the topic | Consumer parallelism, throughput, ordering, and metadata overhead. |
+| Replication factor | Number of replicas assigned to each partition | Fault tolerance, broker count, and storage capacity. |
+| `min.insync.replicas` | Minimum replicas in ISR for `acks=all` writes | Trade-off between durability and availability. |
 
-Partition count không chỉ là tham số hiệu năng. Nó ảnh hưởng đến:
+Partition count is not just a performance parameter. It affects:
 
-- Số consumer có thể xử lý song song trong một group.
-- Ordering: Kafka chỉ bảo đảm thứ tự trong một partition.
-- Phân bố tải và replica.
-- Số file log, metadata và chi phí vận hành.
+- How many consumers can process in parallel within a group.
+- Ordering: Kafka only guarantees ordering within a single partition.
+- Load and replica distribution.
+- Number of log files, metadata, and operational overhead.
 
-Replication factor không phải số consumer và cũng không phải số partition. Mỗi partition có một leader và các replica follower.
+Replication factor is neither the consumer count nor the partition count. Each partition has one leader and follower replicas.
 
-### 4.3. Kiểm tra trước khi tạo
+### 4.3. Pre-creation checks
 
-Một số điều cần xác nhận:
+Several items should be verified:
 
-1. Topic name đúng quy ước và chưa được dùng.
-2. Partition count phù hợp với throughput và consumer concurrency.
-3. Replication factor không vượt số broker đủ điều kiện.
-4. Topic config hợp lệ và được broker hỗ trợ.
-5. Người gọi có ACL Create trên topic hoặc quyền quản trị tương ứng.
-6. Tên topic không trùng với internal topic hoặc topic dành cho dịch vụ khác.
+1. The topic name follows naming conventions and is not already in use.
+2. The partition count matches throughput and consumer concurrency needs.
+3. The replication factor does not exceed the number of eligible brokers.
+4. Topic configs are valid and supported by the brokers.
+5. The caller has the `Create` ACL on the topic or equivalent administrative permission.
+6. The topic name does not collide with internal topics or topics reserved for other services.
 
-Kafka không tự động biến thao tác create thành upsert. Nếu topic đã tồn tại, request có thể trả TopicExistsException. Ứng dụng nên mô tả topic hiện tại và so sánh với desired configuration, không xóa rồi tạo lại một cách tùy tiện.
+Kafka does not automatically turn a create operation into an upsert. If the topic already exists, the request may return `TopicExistsException`. Applications should describe the existing topic and compare it with the desired configuration rather than arbitrarily deleting and recreating it.
 
 ### 4.4. Validate-only
 
-Một số phiên bản Kafka hỗ trợ CreateTopicsOptions.validateOnly(true) để yêu cầu broker xác thực request mà không thực sự tạo topic.
+Some Kafka versions support `CreateTopicsOptions.validateOnly(true)` to ask the broker to validate the request without actually creating the topic.
 
 ~~~java
 import org.apache.kafka.clients.admin.CreateTopicsOptions;
@@ -245,11 +245,11 @@ CreateTopicsOptions options = new CreateTopicsOptions()
 admin.createTopics(List.of(orders), options).all().get();
 ~~~
 
-Hãy kiểm tra phiên bản broker và Java client đang dùng. Validate-only hữu ích trong công cụ kiểm tra cấu hình, nhưng không thay thế việc kiểm tra quyền, capacity và chính sách triển khai.
+Check the broker and Java client versions in use. Validate-only is useful in configuration verification tools, but it does not replace checking permissions, capacity, and deployment policies.
 
-## 5. Liệt kê topic bằng listTopics()
+## 5. Listing topics with listTopics()
 
-Dùng listTopics() để lấy danh sách topic trong cluster.
+Use `listTopics()` to retrieve the list of topics in a cluster.
 
 ~~~java
 Set<String> topicNames = admin.listTopics().names().get();
@@ -259,7 +259,7 @@ for (String topicName : topicNames) {
 }
 ~~~
 
-Kết quả names() là tập tên topic. Nếu cần metadata như topic internal hay partition count, dùng listings():
+`names()` returns the set of topic names. If you need metadata such as whether a topic is internal, use `listings()`:
 
 ~~~java
 admin.listTopics().listings().get().forEach(topic -> {
@@ -271,9 +271,9 @@ admin.listTopics().listings().get().forEach(topic -> {
 });
 ~~~
 
-### 5.1. Ẩn internal topic
+### 5.1. Hiding internal topics
 
-Kafka có các internal topic như __consumer_offsets và __transaction_state. Để chỉ liệt kê topic người dùng, dùng ListTopicsOptions:
+Kafka maintains internal topics such as `__consumer_offsets` and `__transaction_state`. To list only user topics, use `ListTopicsOptions`:
 
 ~~~java
 import java.util.Set;
@@ -285,17 +285,17 @@ ListTopicsOptions options = new ListTopicsOptions()
 Set<String> names = admin.listTopics(options).names().get();
 ~~~
 
-Nếu đang điều tra cluster, có thể bật listInternal(true) để quan sát cả internal topic. Không xóa internal topic chỉ vì nó xuất hiện trong danh sách.
+When investigating the cluster, you can enable `listInternal(true)` to observe internal topics as well. Do not delete an internal topic simply because it appears in the listing.
 
-### 5.2. Liệt kê không đồng nghĩa mô tả chi tiết
+### 5.2. Listing is not detailed description
 
-listTopics() chủ yếu trả về danh sách. Nếu cần leader, replica, ISR hoặc partition metadata, hãy gọi describeTopics() cho các topic cần xem.
+`listTopics()` primarily returns the topic list. If you need leader, replica, ISR, or partition metadata, call `describeTopics()` for the topics you want to inspect.
 
-Không nên mô tả toàn bộ hàng nghìn topic trên mỗi request UI nếu không cần. Hãy phân trang hoặc giới hạn phạm vi ở tầng ứng dụng nếu hệ thống quản trị có nhiều topic.
+Avoid describing thousands of topics on every UI request unnecessarily. Paginate or scope requests at the application layer if the management system has many topics.
 
-## 6. Mô tả topic bằng describeTopics()
+## 6. Describing topics with describeTopics()
 
-Dùng describeTopics() để lấy metadata topic.
+Use `describeTopics()` to fetch topic metadata.
 
 ~~~java
 import java.util.Map;
@@ -314,17 +314,17 @@ System.out.println("internal=" + description.isInternal());
 System.out.println("partitions=" + description.partitions().size());
 ~~~
 
-TopicDescription chứa tên topic, trạng thái internal và danh sách TopicPartitionInfo.
+`TopicDescription` contains the topic name, internal flag, and a list of `TopicPartitionInfo` entries.
 
-Mỗi partition cung cấp:
+Each partition provides:
 
 - Partition ID.
-- Leader hiện tại.
-- Danh sách replica.
-- Danh sách ISR.
-- Một số metadata khác tùy phiên bản API.
+- Current leader.
+- List of replicas.
+- List of ISRs.
+- Additional metadata depending on the API version.
 
-### 6.1. In leader, replicas và ISR
+### 6.1. Printing leader, replicas, and ISR
 
 ~~~java
 import java.util.stream.Collectors;
@@ -348,7 +348,7 @@ for (TopicPartitionInfo partition : description.partitions()) {
 }
 ~~~
 
-Ví dụ output:
+Example output:
 
 ~~~text
 topic=orders
@@ -357,18 +357,18 @@ partition=1 leader=2 replicas=[2, 3, 1] isr=[2, 3]
 partition=2 leader=3 replicas=[3, 1, 2] isr=[1, 3]
 ~~~
 
-Cách đọc:
+How to read it:
 
-- Partition 0 có ba replica và cả ba đều trong ISR.
-- Partition 1 có replica broker 1 không nằm trong ISR tại thời điểm quan sát.
-- Partition 2 có replica broker 2 không nằm trong ISR.
-- Leader là broker đang giữ vai trò leader của partition.
+- Partition 0 has three replicas and all three are in the ISR.
+- Partition 1 has replica broker 1 outside the ISR at the time of observation.
+- Partition 2 has replica broker 2 outside the ISR.
+- The leader is the broker currently serving as the partition leader.
 
-Nếu leader là null hoặc ISR thiếu replica, cần kiểm tra trạng thái broker, replica lag và controller. Metadata chỉ phản ánh thời điểm request được xử lý; trạng thái có thể thay đổi ngay sau khi trả kết quả.
+If the leader is `null` or the ISR is missing replicas, check broker status, replica lag, and the controller. Metadata only reflects the state when the request was processed; the state can change immediately after results are returned.
 
-### 6.2. Describe nhiều topic
+### 6.2. Describing multiple topics
 
-Có thể truyền nhiều tên topic trong một lần gọi:
+You can pass multiple topic names in a single call:
 
 ~~~java
 Map<String, TopicDescription> descriptions =
@@ -377,11 +377,11 @@ Map<String, TopicDescription> descriptions =
     ).allTopicNames().get();
 ~~~
 
-Nếu cần kết quả độc lập cho từng topic, có thể xem future trong result map và xử lý lỗi từng topic thay vì chỉ gọi allTopicNames().get() cho toàn bộ request.
+If you need independent results per topic, inspect the futures in the result map and handle per-topic errors instead of calling only `allTopicNames().get()` for the entire request.
 
-## 7. Đọc cấu hình topic bằng describeConfigs()
+## 7. Reading topic configurations with describeConfigs()
 
-Metadata partition không chứa toàn bộ topic config. Dùng describeConfigs() với ConfigResource.Type.TOPIC.
+Partition metadata does not include all topic configs. Use `describeConfigs()` with `ConfigResource.Type.TOPIC`.
 
 ~~~java
 import java.util.List;
@@ -410,30 +410,30 @@ for (ConfigEntry entry : config.entries()) {
 }
 ~~~
 
-Một số config có thể là default được kế thừa từ broker. isDefault() giúp phân biệt config đang dùng có phải giá trị mặc định hay đã được override ở topic. Với giá trị nhạy cảm, API có thể không trả nội dung thực.
+Some configs may be defaults inherited from the broker. `isDefault()` distinguishes whether an active config is a default value or overridden at the topic level. For sensitive values, the API may omit the actual content.
 
-Các config thường cần quan sát:
+Configs commonly worth inspecting:
 
-| Config | Ý nghĩa |
+| Config | Meaning |
 |---|---|
-| retention.ms | Thời gian giữ log trước khi đủ điều kiện xóa theo policy. |
-| retention.bytes | Giới hạn dung lượng log theo partition. |
-| cleanup.policy | Chính sách delete, compact hoặc kết hợp. |
-| min.insync.replicas | Ngưỡng ISR tối thiểu cho ghi acks=all. |
-| max.message.bytes | Giới hạn kích thước record batch theo cấu hình topic. |
-| segment.bytes | Kích thước segment log mục tiêu. |
+| `retention.ms` | Time to retain logs before they become eligible for deletion by policy. |
+| `retention.bytes` | Log size limit per partition. |
+| `cleanup.policy` | `delete`, `compact`, or combined policy. |
+| `min.insync.replicas` | Minimum ISR threshold for `acks=all` writes. |
+| `max.message.bytes` | Record batch size limit configured on the topic. |
+| `segment.bytes` | Target log segment size. |
 
-Nếu cần thay đổi config, Kafka client hiện đại cung cấp incrementalAlterConfigs(). Hãy xác định config nào có thể thay đổi động, giá trị broker default và tác động của việc thay đổi trước khi cập nhật.
+If you need to modify configs, modern Kafka clients provide `incrementalAlterConfigs()`. Identify which configs can be updated dynamically, the broker default values, and the impact of changes before updating.
 
-## 8. Xóa topic bằng deleteTopics()
+## 8. Deleting topics with deleteTopics()
 
-Dùng deleteTopics() để yêu cầu Kafka xóa topic.
+Use `deleteTopics()` to request Kafka to delete a topic.
 
 ~~~java
 admin.deleteTopics(List.of("orders-test")).all().get();
 ~~~
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ~~~java
 import org.apache.kafka.clients.admin.AdminClient;
@@ -458,28 +458,28 @@ public class DeleteTestTopic {
 }
 ~~~
 
-Xóa topic là thao tác có thể làm mất toàn bộ dữ liệu và metadata của topic. Trước khi thực hiện, cần:
+Deleting a topic is an operation that can destroy all topic data and metadata. Before executing it, you must:
 
-1. Xác minh cluster và môi trường.
-2. Xác minh chính xác topic name.
-3. Kiểm tra topic có phải topic production hay được service khác sử dụng không.
-4. Xác nhận dữ liệu có cần lưu trữ hoặc backup không.
-5. Kiểm tra quyền ACL Delete.
-6. Kiểm tra broker có cho phép xóa topic không.
+1. Verify the cluster and environment.
+2. Verify the exact topic name.
+3. Check whether the topic is a production topic or used by other services.
+4. Confirm whether data needs to be archived or backed up.
+5. Check the `Delete` ACL permission.
+6. Check whether the brokers allow topic deletion.
 
-### 8.1. Broker phải cho phép xóa topic
+### 8.1. Brokers must allow topic deletion
 
-Cấu hình broker delete.topic.enable điều khiển việc xóa topic trong các cấu hình Kafka hỗ trợ thuộc tính này. Nếu việc xóa bị vô hiệu hóa, request có thể không hoàn tất như mong đợi.
+The broker config `delete.topic.enable` controls topic deletion in Kafka configurations that support this property. If deletion is disabled, the request may not complete as expected.
 
-Hãy kiểm tra cấu hình cluster theo phiên bản và môi trường. Không nên giả định topic sẽ bị xóa chỉ vì AdminClient đã gửi request.
+Check the cluster configuration for your Kafka version and environment. Do not assume a topic will be deleted simply because `AdminClient` sent the request.
 
-### 8.2. Xóa bất đồng bộ và trạng thái đang xóa
+### 8.2. Asynchronous deletion and deleting state
 
-deleteTopics() trả về result object chứa future. Khi all().get() hoàn tất, thao tác đã hoàn tất theo kết quả broker trả về. Tuy nhiên, quá trình dọn dữ liệu vật lý và metadata trên các broker có thể diễn ra bất đồng bộ.
+`deleteTopics()` returns a result object containing futures. When `all().get()` finishes, the operation has completed according to the broker's response. However, physical data and metadata cleanup across brokers can occur asynchronously.
 
-Trong thời gian chuyển tiếp, topic có thể còn xuất hiện trong một số quan sát metadata hoặc log. Không nên lập tức tạo lại cùng tên topic và giả định mọi trạng thái cũ đã biến mất hoàn toàn.
+During the transition period, the topic may still appear in some metadata observations or logs. Do not immediately recreate the same topic name and assume all old state has completely disappeared.
 
-### 8.3. Xóa nhiều topic
+### 8.3. Deleting multiple topics
 
 ~~~java
 admin.deleteTopics(
@@ -487,13 +487,13 @@ admin.deleteTopics(
 ).all().get();
 ~~~
 
-Nếu một topic không tồn tại hoặc không đủ quyền, thao tác tổng hợp có thể thất bại. Với công cụ quản trị cần báo cáo chính xác từng topic, hãy xử lý future riêng cho từng tên.
+If one topic does not exist or lacks permissions, the aggregate operation may fail. For administrative tools that must report accurately per topic, handle the individual future for each name.
 
-Không dùng thao tác xóa rồi tạo lại để thay đổi số partition hoặc sửa config. Xóa topic sẽ làm mất dữ liệu và thay đổi identity của luồng dữ liệu. Với thay đổi partition, dùng API tạo thêm partition; Kafka không hỗ trợ giảm partition count của topic hiện có.
+Do not delete and recreate a topic to change its partition count or fix configs. Deleting a topic destroys data and changes the identity of the data stream. To change partitions, use the API to add partitions; Kafka does not support reducing the partition count of an existing topic.
 
-## 9. Xử lý KafkaFuture và lỗi quản trị
+## 9. Handling KafkaFuture and administrative errors
 
-Các Admin API thường trả về KafkaFuture. Có thể chờ bằng get() hoặc gắn callback.
+Admin APIs typically return `KafkaFuture`. You can wait with `get()` or attach callbacks.
 
 ~~~java
 import org.apache.kafka.clients.admin.CreateTopicsResult;
@@ -510,44 +510,44 @@ result.all().whenComplete((ignored, error) -> {
 });
 ~~~
 
-Không chặn thread xử lý HTTP hoặc event loop bằng get() lâu nếu kiến trúc yêu cầu non-blocking. Có thể chuyển future sang CompletableFuture hoặc xử lý callback ở executor phù hợp.
+Do not block HTTP handler threads or event loops with long `get()` calls if the architecture requires non-blocking behavior. You can adapt futures to `CompletableFuture` or process callbacks on an appropriate executor.
 
-### 9.1. Các lỗi thường gặp
+### 9.1. Common errors
 
-| Exception / lỗi | Nguyên nhân có thể | Hướng xử lý |
+| Exception / error | Possible cause | Handling approach |
 |---|---|---|
-| TopicExistsException | Topic đã tồn tại. | Describe topic hiện tại và so sánh cấu hình mong muốn. |
-| UnknownTopicOrPartitionException | Topic hoặc partition không tồn tại tại thời điểm request. | Kiểm tra tên và metadata; tránh giả định thao tác trước đã hoàn tất. |
-| InvalidReplicationFactorException | Replication factor không phù hợp số broker khả dụng. | Kiểm tra broker count và rack/zone placement. |
-| InvalidPartitionsException | Partition count không hợp lệ. | Dùng số partition dương và kiểm tra giới hạn cluster. |
-| TopicAuthorizationException | Principal không có quyền trên topic. | Cấp ACL tối thiểu cần thiết. |
-| ClusterAuthorizationException | Principal thiếu quyền quản trị cluster. | Kiểm tra quyền cluster-level phù hợp với API. |
-| TimeoutException | Broker hoặc controller không phản hồi trong timeout. | Kiểm tra cluster health, network, controller và timeout. |
-| UnsupportedVersionException | Broker không hỗ trợ API/version được client yêu cầu. | Đồng bộ phiên bản client/broker và API options. |
-| InvalidConfigurationException | Topic config không hợp lệ hoặc không được hỗ trợ. | Kiểm tra tên config, giá trị và broker policy. |
+| `TopicExistsException` | Topic already exists. | Describe the existing topic and compare with desired config. |
+| `UnknownTopicOrPartitionException` | Topic or partition does not exist at request time. | Check the name and metadata; avoid assuming a prior operation completed. |
+| `InvalidReplicationFactorException` | Replication factor does not fit available brokers. | Check broker count and rack/zone placement. |
+| `InvalidPartitionsException` | Partition count is invalid. | Use a positive partition count and check cluster limits. |
+| `TopicAuthorizationException` | Principal lacks permission on the topic. | Grant the minimum required ACL. |
+| `ClusterAuthorizationException` | Principal lacks cluster administrative permission. | Check cluster-level permissions appropriate for the API. |
+| `TimeoutException` | Broker or controller did not respond within the timeout. | Check cluster health, network, controller, and timeout settings. |
+| `UnsupportedVersionException` | Broker does not support the API/version requested by the client. | Align client/broker versions and API options. |
+| `InvalidConfigurationException` | Topic config is invalid or unsupported. | Check config name, value, and broker policy. |
 
-Exception có thể được bọc trong ExecutionException khi gọi KafkaFuture.get(). Hãy kiểm tra getCause() để phân loại lỗi gốc.
+Exceptions may be wrapped in `ExecutionException` when calling `KafkaFuture.get()`. Inspect `getCause()` to classify the underlying error.
 
-### 9.2. Timeout không đồng nghĩa thao tác chắc chắn thất bại
+### 9.2. A timeout does not mean the operation definitely failed
 
-Nếu client timeout, broker có thể đã xử lý request nhưng response không đến được client. Đây là kết quả không rõ ràng.
+If the client times out, the broker may already have processed the request while the response failed to reach the client. This is an ambiguous outcome.
 
-Ví dụ:
+For example:
 
-- Client gửi create topic.
-- Controller tạo topic thành công.
-- Response bị mất.
-- Client nhận timeout.
+- Client sends create topic.
+- Controller creates the topic successfully.
+- Response is lost.
+- Client receives a timeout.
 
-Nếu ứng dụng retry, có thể nhận TopicExistsException. Đây không nhất thiết là lỗi nghiêm trọng; hãy describe topic và xác minh desired state.
+If the application retries, it may receive `TopicExistsException`. This is not necessarily a fatal error; describe the topic and verify the desired state.
 
-Tương tự, sau timeout khi delete, hãy kiểm tra topic còn tồn tại hay đang trong trạng thái xóa trước khi quyết định hành động tiếp theo.
+Similarly, after a timeout on delete, check whether the topic still exists or is in deleting state before deciding the next action.
 
-## 10. Desired state và thao tác quản trị an toàn
+## 10. Desired state and safe administrative operations
 
-Công cụ provisioning nên mô tả trạng thái mong muốn rồi so sánh với trạng thái thực tế.
+Provisioning tools should describe the desired state and compare it against the actual state.
 
-Ví dụ desired state:
+Desired state example:
 
 ~~~text
 Topic: orders
@@ -558,20 +558,20 @@ cleanup.policy: delete
 min.insync.replicas: 2
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Gọi listTopics() hoặc describeTopics() để kiểm tra topic.
-2. Nếu chưa tồn tại, tạo bằng NewTopic.
-3. Nếu đã tồn tại, mô tả partition, replica và config.
-4. So sánh với desired state.
-5. Nếu partition count thấp hơn mục tiêu, có thể tăng bằng createPartitions().
-6. Nếu partition count cao hơn mục tiêu, không thể giảm trực tiếp.
-7. Nếu config khác, đánh giá và cập nhật bằng incrementalAlterConfigs() khi phù hợp.
-8. Không xóa/recreate topic chỉ để ép trạng thái về desired state.
+1. Call `listTopics()` or `describeTopics()` to check the topic.
+2. If it does not exist, create it with `NewTopic`.
+3. If it already exists, describe its partitions, replicas, and configs.
+4. Compare against the desired state.
+5. If the partition count is lower than the target, you can increase it using `createPartitions()`.
+6. If the partition count is higher than the target, it cannot be reduced directly.
+7. If configs differ, evaluate and update them using `incrementalAlterConfigs()` when appropriate.
+8. Do not delete/recreate a topic just to force it into the desired state.
 
-Mô hình này giúp thao tác quản trị có thể retry an toàn hơn sau timeout và tránh xóa nhầm dữ liệu.
+This model makes administrative operations safer to retry after timeouts and prevents accidental data deletion.
 
-### 10.1. Ví dụ kiểm tra topic trước khi tạo
+### 10.1. Example checking a topic before creating
 
 ~~~java
 import java.util.Set;
@@ -598,13 +598,13 @@ if (names.contains("orders")) {
 }
 ~~~
 
-Đây là kiểm tra ở cấp ứng dụng, không phải thao tác compare-and-set nguyên tử. Một process khác vẫn có thể tạo topic giữa lúc list và create. Vì vậy vẫn phải xử lý TopicExistsException và xác minh lại trạng thái sau lỗi.
+This is an application-level check, not an atomic compare-and-set operation. Another process can still create the topic between listing and creating. Therefore, you must still handle `TopicExistsException` and re-verify state after errors.
 
-## 11. Tạo thêm partition cho topic hiện có
+## 11. Adding partitions to an existing topic
 
-Kafka cho phép tăng partition count nhưng không hỗ trợ giảm partition count trực tiếp.
+Kafka allows increasing the partition count, but does not support decreasing it directly.
 
-Dùng createPartitions():
+Use `createPartitions()`:
 
 ~~~java
 import java.util.Map;
@@ -615,32 +615,32 @@ admin.createPartitions(
 ).all().get();
 ~~~
 
-Tăng partition có thể thay đổi mapping key sang partition nếu producer dùng default partitioner và số partition tăng. Điều này có thể ảnh hưởng ordering theo key trong tương lai. Hãy đánh giá trước khi tăng partition cho topic có yêu cầu ordering nghiệp vụ.
+Increasing partitions can change the key-to-partition mapping if producers use the default partitioner and the partition count increases. This can affect key-based ordering for future records. Evaluate this before increasing partitions on topics with business ordering requirements.
 
-Tăng partition cũng không tự di chuyển dữ liệu cũ sang partition mới. Record đã tồn tại vẫn ở partition cũ.
+Increasing partitions also does not move existing data to the new partitions. Existing records remain in their original partitions.
 
-## 12. Quyền ACL cho Admin API
+## 12. ACL permissions for the Admin API
 
-AdminClient sử dụng principal được cấu hình trong security protocol. Các thao tác quản trị cần quyền phù hợp.
+`AdminClient` uses the principal configured in the security protocol. Administrative operations require appropriate permissions.
 
-Ví dụ theo nguyên tắc least privilege:
+Examples following the principle of least privilege:
 
-| Thao tác | Quyền cần kiểm tra |
+| Operation | Permissions to check |
 |---|---|
-| List topics | Quyền Describe phù hợp trên cluster/topic theo cấu hình ACL. |
-| Describe topic | Describe trên topic. |
-| Describe topic configs | DescribeConfigs trên topic. |
-| Create topic | Create trên topic hoặc quyền cluster-level tương ứng. |
-| Delete topic | Delete trên topic hoặc quyền cluster-level tương ứng. |
-| Tạo partition | Quyền quản trị phù hợp với topic. |
+| List topics | Appropriate `Describe` permission on cluster/topics per ACL configuration. |
+| Describe topic | `Describe` on the topic. |
+| Describe topic configs | `DescribeConfigs` on the topic. |
+| Create topic | `Create` on the topic or corresponding cluster-level permission. |
+| Delete topic | `Delete` on the topic or corresponding cluster-level permission. |
+| Create partitions | Appropriate administrative permission on the topic. |
 
-Tên resource và phạm vi ACL chính xác phụ thuộc authorizer và cấu hình cluster. Không cấp quyền Cluster-level rộng chỉ để một service tạo một topic cụ thể nếu có thể giới hạn bằng topic prefix hoặc resource pattern.
+Exact resource names and ACL scopes depend on the authorizer and cluster configuration. Do not grant broad cluster-level permissions just so a service can create one specific topic if you can scope it by topic prefix or resource pattern.
 
-Nên tách principal cho ứng dụng nghiệp vụ và principal cho provisioning. Ứng dụng chỉ gửi/đọc record không nên mặc nhiên có quyền xóa topic.
+Separate principals for business applications and for provisioning. Applications that only produce/read records should not by default have permission to delete topics.
 
-## 13. Tích hợp AdminClient với Spring
+## 13. Integrating AdminClient with Spring
 
-Có thể quản lý AdminClient như một Spring bean để tái sử dụng trong service.
+You can manage `AdminClient` as a Spring bean to reuse it across services.
 
 ~~~java
 import org.apache.kafka.clients.admin.AdminClient;
@@ -658,7 +658,7 @@ public class KafkaAdminConfiguration {
 }
 ~~~
 
-Service sử dụng bean:
+Service using the bean:
 
 ~~~java
 import org.apache.kafka.clients.admin.AdminClient;
@@ -688,7 +688,7 @@ public class TopicManagementService {
 }
 ~~~
 
-Trong ứng dụng Spring Boot, KafkaAdmin có thể tự tạo topic từ các bean NewTopic khai báo trong context. Cách đó phù hợp khi topic là một phần của cấu hình ứng dụng.
+In Spring Boot applications, `KafkaAdmin` can automatically create topics from `NewTopic` beans declared in the context. That works well when topics are part of application configuration.
 
 ~~~java
 @Bean
@@ -697,166 +697,165 @@ NewTopic ordersTopic() {
 }
 ~~~
 
-Nếu cần tạo topic động theo yêu cầu quản trị, dùng AdminClient trong service và áp dụng xác thực, authorization, validation và audit log.
+If you need to create topics dynamically upon administrative requests, use `AdminClient` in a service and enforce authentication, authorization, validation, and audit logging.
 
-Đảm bảo AdminClient được đóng khi Spring context shutdown. Nếu tạo bean thủ công, khai báo destroy method hoặc lifecycle callback phù hợp với cách quản lý bean của ứng dụng.
+Ensure `AdminClient` is closed when the Spring context shuts down. If you create the bean manually, declare a destroy method or lifecycle callback matching your application's bean management approach.
 
-## 14. Khi nào nên dùng script CLI và khi nào dùng AdminClient?
+## 14. When to use CLI scripts vs. AdminClient?
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable tool |
 |---|---|
-| Thao tác nhanh trong lab hoặc terminal | Kafka CLI như kafka-topics.sh |
-| Script triển khai đơn giản | CLI hoặc AdminClient tùy hệ thống |
-| Ứng dụng quản trị topic theo API | AdminClient |
-| Trang quản trị hiển thị metadata | AdminClient |
-| Provision topic tự động theo tenant/service | AdminClient hoặc Spring Kafka KafkaAdmin |
-| Điều tra cluster thủ công | CLI kết hợp AdminClient |
-| Tạo topic cố định khi ứng dụng khởi động | Spring NewTopic bean hoặc pipeline provisioning |
+| Quick operations in a lab or terminal | Kafka CLI such as `kafka-topics.sh` |
+| Simple deployment scripts | CLI or `AdminClient` depending on the system |
+| Application managing topics via API | `AdminClient` |
+| Admin dashboard displaying metadata | `AdminClient` |
+| Automated topic provisioning per tenant/service | `AdminClient` or Spring Kafka `KafkaAdmin` |
+| Manual cluster investigation | CLI combined with `AdminClient` |
+| Creating fixed topics at application startup | Spring `NewTopic` bean or provisioning pipeline |
 
-Dù dùng CLI hay API, cần cùng một chính sách phân quyền, naming, replication, retention và audit.
+Whether using CLI or API, enforce the same policies for permissions, naming, replication, retention, and auditing.
 
 ## 15. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Tạo topic nhận TopicExistsException | Topic đã được tạo bởi process khác hoặc request trước thành công nhưng response bị mất. | Describe topic và xác minh desired state. |
-| Tạo topic bị InvalidReplicationFactorException | RF cao hơn số broker khả dụng hoặc placement không thể thỏa mãn. | Kiểm tra broker, rack awareness và replication factor. |
-| Tạo topic timeout | Controller đang failover, cluster bận hoặc network lỗi. | Kiểm tra controller/broker health; describe lại trước khi retry. |
-| Topic xuất hiện nhưng chưa dùng được | Metadata propagation hoặc broker đang hoàn tất thao tác. | Chờ metadata ổn định và kiểm tra partition leader. |
-| listTopics không thấy topic nội bộ | listInternal(false) đang lọc internal topic. | Dùng listInternal(true) khi điều tra. |
-| describeTopics báo topic không tồn tại | Sai tên, topic vừa bị xóa hoặc metadata chưa cập nhật. | Kiểm tra lại danh sách topic và trạng thái controller. |
-| deleteTopics không xóa được | delete.topic.enable tắt, ACL thiếu hoặc topic không tồn tại. | Kiểm tra broker config, ACL và exception gốc. |
-| Xóa xong nhưng topic còn trong metadata tạm thời | Quá trình xóa phân tán chưa hoàn tất. | Chờ và xác minh lại, không tạo lại ngay. |
-| Không đọc được topic config | Thiếu DescribeConfigs hoặc config nhạy cảm/không trả giá trị. | Kiểm tra ACL và cờ sensitive/default. |
-| AdminClient giữ connection sau shutdown | Không đóng client hoặc quản lý lifecycle sai. | Dùng try-with-resources hoặc Spring destroy callback. |
+| Creating topic throws `TopicExistsException` | Topic was created by another process or the previous request succeeded but the response was lost. | Describe the topic and verify the desired state. |
+| Creating topic fails with `InvalidReplicationFactorException` | RF is higher than available brokers or placement cannot be satisfied. | Check brokers, rack awareness, and replication factor. |
+| Creating topic times out | Controller is failing over, cluster is busy, or network errors occurred. | Check controller/broker health; re-describe before retrying. |
+| Topic appears but is not yet usable | Metadata propagation or brokers are finishing the operation. | Wait for metadata to stabilize and check partition leaders. |
+| `listTopics` does not show internal topics | `listInternal(false)` is filtering out internal topics. | Use `listInternal(true)` when investigating. |
+| `describeTopics` reports topic does not exist | Wrong name, topic was just deleted, or metadata is not updated yet. | Re-check the topic list and controller status. |
+| `deleteTopics` cannot delete | `delete.topic.enable` is disabled, ACL is missing, or topic does not exist. | Check broker config, ACLs, and the root exception. |
+| Deleted topic still appears in metadata temporarily | Distributed deletion has not completed yet. | Wait and re-verify; do not recreate immediately. |
+| Cannot read topic configs | Missing `DescribeConfigs` or sensitive/unreturned config values. | Check ACLs and `sensitive`/`default` flags. |
+| `AdminClient` keeps connections after shutdown | Client was not closed or lifecycle was mismanaged. | Use `try-with-resources` or a Spring destroy callback. |
 
-## 16. Checklist trước khi quản trị topic production
+## 16. Pre-flight checklist for production topic administration
 
-Trước khi tạo hoặc xóa topic, hãy xác nhận:
+Before creating or deleting a topic, confirm:
 
-1. Đang kết nối đúng cluster và environment chưa?
-2. Topic name đã được validate theo naming convention chưa?
-3. Topic có tồn tại hay không?
-4. Partition count có phù hợp throughput và ordering không?
-5. Replication factor có phù hợp số broker và failure domain không?
-6. min.insync.replicas có phù hợp với producer acks không?
-7. Retention và cleanup policy có phù hợp yêu cầu lưu trữ không?
-8. Có ACL tối thiểu cần thiết cho thao tác không?
-9. Có audit log cho người yêu cầu và kết quả không?
-10. Nếu delete, đã xác nhận dữ liệu có thể bị loại bỏ chưa?
-11. Nếu timeout, ứng dụng có kiểm tra trạng thái thực tế trước khi retry không?
-12. AdminClient có timeout và lifecycle rõ ràng không?
-13. Có giám sát lỗi API, latency và số thao tác quản trị không?
+1. Are you connected to the right cluster and environment?
+2. Has the topic name been validated against naming conventions?
+3. Does the topic already exist?
+4. Does the partition count suit throughput and ordering?
+5. Does the replication factor fit the broker count and failure domains?
+6. Does `min.insync.replicas` align with producer `acks`?
+7. Do retention and cleanup policies match storage requirements?
+8. Are the minimum required ACLs in place for the operation?
+9. Is there an audit log recording the requester and outcome?
+10. If deleting, has it been confirmed that the data can be discarded?
+11. On timeout, does the application check actual state before retrying?
+12. Does `AdminClient` have clear timeouts and lifecycle management?
+13. Are API errors, latency, and administrative operation counts monitored?
 
-## 17. Bài tập thực hành
+## 17. Hands-on exercises
 
-### Bài 1: Tạo topic bằng AdminClient
+### Exercise 1: Creating a topic with AdminClient
 
-1. Khởi động Kafka cluster lab có ít nhất ba broker.
-2. Tạo topic orders-lab với 6 partition và RF=3.
-3. Đặt retention.ms và min.insync.replicas.
-4. Chờ future hoàn tất.
-5. In thông báo tạo thành công.
-6. Chạy lại chương trình và xử lý TopicExistsException.
+1. Start a lab Kafka cluster with at least three brokers.
+2. Create topic `orders-lab` with 6 partitions and RF=3.
+3. Set `retention.ms` and `min.insync.replicas`.
+4. Wait for the future to complete.
+5. Print a creation success message.
+6. Re-run the program and handle `TopicExistsException`.
 
-### Bài 2: Liệt kê topic
+### Exercise 2: Listing topics
 
-1. Gọi listTopics().names().
-2. In tất cả topic người dùng.
-3. Gọi listTopics() với listInternal(false).
-4. Gọi lại với listInternal(true).
-5. So sánh kết quả và xác định các internal topic.
+1. Call `listTopics().names()`.
+2. Print all user topics.
+3. Call `listTopics()` with `listInternal(false)`.
+4. Call it again with `listInternal(true)`.
+5. Compare the outputs and identify the internal topics.
 
-### Bài 3: Mô tả metadata
+### Exercise 3: Describing metadata
 
-1. Gọi describeTopics() cho orders-lab.
-2. In partition count.
-3. In leader, replicas và ISR của từng partition.
-4. Dừng một broker trong môi trường lab.
-5. Mô tả lại topic và quan sát ISR/leader thay đổi.
-6. Khởi động broker và theo dõi ISR phục hồi.
+1. Call `describeTopics()` for `orders-lab`.
+2. Print the partition count.
+3. Print the leader, replicas, and ISR of each partition.
+4. Stop one broker in the lab environment.
+5. Re-describe the topic and observe ISR/leader changes.
+6. Start the broker and watch ISR recovery.
 
-### Bài 4: Đọc topic config
+### Exercise 4: Reading topic configs
 
-1. Dùng ConfigResource.Type.TOPIC.
-2. Gọi describeConfigs().
-3. In retention.ms, cleanup.policy và min.insync.replicas.
-4. Phân biệt config default với config được override.
-5. Kiểm tra quyền DescribeConfigs.
+1. Use `ConfigResource.Type.TOPIC`.
+2. Call `describeConfigs()`.
+3. Print `retention.ms`, `cleanup.policy`, and `min.insync.replicas`.
+4. Distinguish default configs from overridden configs.
+5. Verify the `DescribeConfigs` permission.
 
-### Bài 5: Xóa topic test
+### Exercise 5: Deleting a test topic
 
-1. Tạo topic orders-delete-lab.
-2. Liệt kê để xác nhận topic tồn tại.
-3. Mô tả topic và xác nhận đúng partition.
-4. Xóa topic bằng deleteTopics().
-5. Chờ kết quả future.
-6. Liệt kê và xác minh topic đã biến mất.
-7. Thử xóa một tên không tồn tại và xử lý exception.
+1. Create topic `orders-delete-lab`.
+2. List topics to confirm it exists.
+3. Describe the topic and confirm the expected partitions.
+4. Delete the topic using `deleteTopics()`.
+5. Wait for the future result.
+6. List topics and verify the topic is gone.
+7. Try deleting a non-existent name and handle the exception.
 
-Chỉ thực hiện thao tác xóa trên topic lab. Không chạy bài tập này trên topic production hoặc topic dùng chung.
+Only perform deletion operations on lab topics. Do not run this exercise on production or shared topics.
 
-### Bài 6: Xây dựng TopicManagementService
+### Exercise 6: Building TopicManagementService
 
-Tạo service Java hoặc Spring có các phương thức:
+Create a Java or Spring service with the following methods:
 
-- createTopic(name, partitions, replicationFactor).
-- listTopics(includeInternal).
-- describeTopic(name).
-- describeTopicConfigs(name).
-- deleteTopic(name).
+- `createTopic(name, partitions, replicationFactor)`.
+- `listTopics(includeInternal)`.
+- `describeTopic(name)`.
+- `describeTopicConfigs(name)`.
+- `deleteTopic(name)`.
 
-Bổ sung validation tên topic, timeout, xử lý lỗi theo từng topic và audit log. Với deleteTopic(), yêu cầu xác nhận rõ ràng từ tầng gọi và chặn các tên topic được bảo vệ.
+Add topic name validation, timeouts, per-topic error handling, and audit logging. For `deleteTopic()`, require explicit confirmation from the caller layer and block protected topic names.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Kafka Admin API dùng để làm gì?
-2. AdminClient khác KafkaProducer và KafkaConsumer ở điểm nào?
-3. Vì sao các phương thức Admin API thường trả về KafkaFuture?
-4. NewTopic nhận các tham số cơ bản nào?
-5. Replication factor có thể lớn hơn số broker khả dụng không?
-6. Vì sao partition count ảnh hưởng ordering theo key?
-7. listTopics() khác describeTopics() như thế nào?
-8. Làm sao lọc internal topic?
-9. TopicPartitionInfo cung cấp metadata nào?
-10. ISR khác replica assignment như thế nào?
-11. describeConfigs() dùng ConfigResource ra sao?
-12. TopicExistsException nên được xử lý thế nào?
-13. Timeout khi create topic có chứng minh topic chưa được tạo không?
-14. Vì sao deleteTopics() là thao tác rủi ro?
-15. delete.topic.enable có vai trò gì?
-16. Có thể giảm partition count của topic hiện có bằng Admin API không?
-17. Vì sao không nên xóa rồi tạo lại topic để thay đổi config?
-18. AdminClient cần ACL nào để tạo, mô tả và xóa topic?
-19. Khi dùng Spring Kafka, có những cách nào để khai báo topic?
-20. Sau timeout, vì sao nên mô tả trạng thái thực tế trước khi retry?
+1. What is the Kafka Admin API used for?
+2. How does `AdminClient` differ from `KafkaProducer` and `KafkaConsumer`?
+3. Why do Admin API methods typically return `KafkaFuture`?
+4. What basic parameters does `NewTopic` accept?
+5. Can the replication factor be greater than the number of available brokers?
+6. Why does partition count affect key-based ordering?
+7. How does `listTopics()` differ from `describeTopics()`?
+8. How do you filter out internal topics?
+9. What metadata does `TopicPartitionInfo` provide?
+10. How does ISR differ from replica assignment?
+11. How does `describeConfigs()` use `ConfigResource`?
+12. How should `TopicExistsException` be handled?
+13. Does a timeout during topic creation prove the topic was not created?
+14. Why is `deleteTopics()` a risky operation?
+15. What role does `delete.topic.enable` play?
+16. Can you reduce the partition count of an existing topic using the Admin API?
+17. Why shouldn't you delete and recreate a topic just to change its config?
+18. Which ACLs does `AdminClient` need to create, describe, and delete topics?
+19. When using Spring Kafka, what ways are there to declare topics?
+20. After a timeout, why should you describe the actual state before retrying?
 
-## Kết luận
+## Conclusion
 
-Kafka Admin API cung cấp cách quản trị topic trực tiếp từ ứng dụng Java. NewTopic và createTopics() tạo topic với partition count, replication factor và config mong muốn. listTopics() liệt kê topic; describeTopics() trả về metadata partition, leader, replica và ISR; describeConfigs() đọc cấu hình; deleteTopics() yêu cầu xóa topic.
+The Kafka Admin API provides a way to administer topics directly from Java applications. `NewTopic` and `createTopics()` create topics with the desired partition count, replication factor, and configs. `listTopics()` lists topics; `describeTopics()` returns partition, leader, replica, and ISR metadata; `describeConfigs()` reads configurations; and `deleteTopics()` requests topic deletion.
 
-Các API quản trị trả kết quả bất đồng bộ, vì vậy cần xử lý KafkaFuture, timeout và exception. Timeout không luôn có nghĩa thao tác chưa xảy ra; hãy kiểm tra trạng thái thực tế trước khi retry. Tạo topic cần cân nhắc partition, replication và retention. Xóa topic có thể làm mất dữ liệu nên phải kiểm tra môi trường, tên topic và ACL trước khi thực hiện.
+Administrative APIs return results asynchronously, so you must handle `KafkaFuture`, timeouts, and exceptions. A timeout does not always mean the operation did not happen; inspect the actual state before retrying. Creating topics requires considering partitions, replication, and retention. Deleting topics can cause data loss, so verify the environment, topic name, and ACLs before execution.
 
-Trong production, nên quản trị topic theo desired state, tách quyền provisioning khỏi ứng dụng nghiệp vụ và ghi audit cho các thao tác thay đổi. AdminClient là nền tảng để xây dựng công cụ quản trị Kafka có kiểm soát trong Java và Spring Kafka.
+In production, manage topics by desired state, separate provisioning permissions from business applications, and maintain audit logs for modification operations. `AdminClient` is the foundation for building controlled Kafka administration tools in Java and Spring Kafka.
 
-## Thuật ngữ cần nhớ
+## Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Admin API | API quản trị cluster và metadata Kafka. |
-| AdminClient | Java client thực hiện các thao tác quản trị Kafka. |
-| NewTopic | Đối tượng mô tả topic cần tạo. |
-| createTopics() | Gửi yêu cầu tạo một hoặc nhiều topic. |
-| listTopics() | Liệt kê topic trong cluster. |
-| describeTopics() | Lấy metadata chi tiết của topic và partition. |
-| TopicDescription | Kết quả mô tả topic. |
-| TopicPartitionInfo | Metadata một partition gồm leader, replicas và ISR. |
-| describeConfigs() | Đọc cấu hình broker hoặc topic. |
-| deleteTopics() | Gửi yêu cầu xóa topic. |
-| KafkaFuture | Future đại diện cho kết quả bất đồng bộ của Kafka client. |
-| Replication factor | Số replica được gán cho mỗi partition. |
-| ISR | Tập replica đang đồng bộ với leader theo điều kiện Kafka. |
-| Internal topic | Topic nội bộ Kafka dùng để lưu metadata hoặc trạng thái dịch vụ. |
-| ACL | Quy tắc phân quyền principal trên resource Kafka. |
-| Desired state | Trạng thái topic mong muốn để so sánh với trạng thái thực tế. |
-
+| Admin API | API for administering Kafka clusters and metadata. |
+| `AdminClient` | Java client that executes Kafka administrative operations. |
+| `NewTopic` | Object describing a topic to be created. |
+| `createTopics()` | Sends a request to create one or more topics. |
+| `listTopics()` | Lists topics in a cluster. |
+| `describeTopics()` | Retrieves detailed topic and partition metadata. |
+| `TopicDescription` | Result of describing a topic. |
+| `TopicPartitionInfo` | Metadata for a partition including leader, replicas, and ISR. |
+| `describeConfigs()` | Reads broker or topic configurations. |
+| `deleteTopics()` | Sends a request to delete topics. |
+| `KafkaFuture` | Future representing an asynchronous Kafka client result. |
+| Replication factor | Number of replicas assigned to each partition. |
+| ISR | Set of replicas currently in sync with the leader under Kafka's criteria. |
+| Internal topic | Kafka internal topic used to store metadata or service state. |
+| ACL | Access control rule for principals on Kafka resources. |
+| Desired state | Target topic state to compare against actual state. |

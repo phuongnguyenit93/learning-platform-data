@@ -1,35 +1,35 @@
-# Thiết lập kho Git cho cấu hình Terraform và quy tắc đóng góp
+# Setting Up a Git Repository for Terraform Configurations and Contribution Rules
 
-Một kho Git dành cho Terraform cần giúp cả nhóm hiểu cấu hình nào quản lý hạ tầng nào, ai chịu trách nhiệm review và cách một thay đổi đi từ máy phát triển đến môi trường triển khai. Cấu trúc repository, quy ước nhánh, cách lưu dependency và quy trình pull request đều ảnh hưởng trực tiếp đến độ an toàn của state và hạ tầng.
+A Git repository for Terraform needs to help the entire team understand which configuration manages which infrastructure, who is responsible for reviews, and how a change moves from a developer's workstation to the deployment environment. Repository structure, branch conventions, dependency storage, and pull request workflows all directly affect the safety of state and infrastructure.
 
-Khác với mã ứng dụng thông thường, một thay đổi Terraform có thể tạo, thay thế hoặc xóa tài nguyên thật. Vì vậy, đóng góp vào repository phải gắn với việc review plan, kiểm soát quyền apply, bảo vệ state và bí mật, cũng như phối hợp giữa các nhóm cùng sử dụng tài nguyên.
+Unlike typical application code, a Terraform change can create, replace, or destroy real resources. Therefore, repository contributions must be tied to plan reviews, apply permission controls, state and secret protection, and coordination among teams sharing resources.
 
-Bài học này hướng dẫn thiết lập repository Terraform, tổ chức root module và reusable module, xây dựng quy tắc Git và pull request, phân công review, bảo vệ dữ liệu nhạy cảm và tích hợp kiểm tra tự động.
+This lesson guides you through setting up a Terraform repository, organizing root modules and reusable modules, establishing Git and pull request rules, assigning reviews, protecting sensitive data, and integrating automated checks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Thiết kế cấu trúc repository để phân biệt root module, reusable module và ví dụ.
-- Chọn cách tổ chức cấu hình theo môi trường và state boundary.
-- Thiết lập `.gitignore` phù hợp mà vẫn quản lý provider lock file.
-- Áp dụng quy tắc branch, commit và pull request cho thay đổi Terraform.
-- Xác định nội dung cần review trong plan trước khi chấp thuận.
-- Phân công ownership bằng CODEOWNERS hoặc quy tắc bảo vệ nhánh.
-- Bảo vệ state, plan, tfvars và credentials khỏi bị commit hoặc lộ trong log.
-- Tích hợp fmt, init, validate, plan và approval vào CI/CD.
-- Phối hợp khi thay đổi module, state ownership hoặc tài nguyên dùng chung.
-- Xử lý rollback, drift và hotfix theo quy trình có kiểm soát.
+- Design a repository structure that distinguishes root modules, reusable modules, and examples.
+- Choose how to organize configurations by environment and state boundary.
+- Configure an appropriate `.gitignore` while still managing the provider lock file.
+- Apply branch, commit, and pull request rules for Terraform changes.
+- Identify what needs to be reviewed in a plan before approval.
+- Assign ownership using CODEOWNERS or branch protection rules.
+- Protect state, plans, tfvars, and credentials from being committed or exposed in logs.
+- Integrate fmt, init, validate, plan, and approval into CI/CD.
+- Coordinate when changing modules, state ownership, or shared resources.
+- Handle rollbacks, drift, and hotfixes through a controlled process.
 
-## 2. Nguyên tắc thiết kế repository Terraform
+## 2. Principles for Designing a Terraform Repository
 
-### 2.1. Phân biệt root module và reusable module
+### 2.1. Distinguish Between Root Modules and Reusable Modules
 
-Root module là cấu hình tại thư mục mà nhóm chạy Terraform. Nó thường xác định backend, provider, input values, module calls và state của một phạm vi triển khai cụ thể.
+A root module is the configuration in the directory where the team runs Terraform. It typically defines the backend, providers, input values, module calls, and state for a specific deployment scope.
 
-Reusable module là cấu hình được gọi từ một root module hoặc module khác thông qua `module` block. Module dùng chung thường cung cấp interface ổn định qua variables và outputs; nó không nên tự quyết định backend của root module gọi nó.
+A reusable module is a configuration called from a root module or another module via a `module` block. Shared modules typically expose a stable interface through variables and outputs; they should not decide the backend of the root module calling them.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 infrastructure/
@@ -63,47 +63,47 @@ infrastructure/
   README.md
 ```
 
-Trong ví dụ, `environments/dev` và `environments/prod` là hai root module độc lập, có thể dùng backend key hoặc workspace riêng. `modules/network` và `modules/application` là module dùng lại. `examples/network-basic` là root module minh họa để người dùng thử module.
+In this example, `environments/dev` and `environments/prod` are two independent root modules that can use separate backend keys or workspaces. `modules/network` and `modules/application` are reusable modules. `examples/network-basic` is a sample root module for users to try out the module.
 
-Không bắt buộc repository nào cũng phải có cấu trúc này. Chọn cách tổ chức phù hợp quy mô, quyền truy cập và vòng đời của hạ tầng; điều quan trọng là người đọc nhận biết được thư mục nào là root module và state nào sẽ bị tác động.
+Not every repository is required to have this exact structure. Choose an organization suited to the scale, access permissions, and lifecycle of your infrastructure; what matters is that readers can identify which directory is a root module and which state will be affected.
 
-### 2.2. Xác định ranh giới state
+### 2.2. Define State Boundaries
 
-Mỗi root module cần có ranh giới state và quyền sở hữu rõ ràng. Có thể tách theo môi trường, hệ thống, đội phụ trách hoặc vòng đời triển khai.
+Each root module needs a clear state boundary and ownership. You can split them by environment, system, owning team, or deployment lifecycle.
 
-Ví dụ:
+Examples:
 
-| Root module | Phạm vi quản lý | State boundary |
+| Root module | Management scope | State boundary |
 |---|---|---|
-| `environments/dev` | Tài nguyên ứng dụng dev | State dev riêng |
-| `environments/prod` | Tài nguyên ứng dụng production | State prod riêng, quyền truy cập chặt hơn |
-| `platform/network` | VPC và mạng dùng chung | State platform-network |
-| `platform/identity` | Role và policy nền tảng | State platform-identity |
+| `environments/dev` | Dev application resources | Dedicated dev state |
+| `environments/prod` | Production application resources | Dedicated prod state, stricter access control |
+| `platform/network` | Shared VPC and networking | State platform-network |
+| `platform/identity` | Platform roles and policies | State platform-identity |
 
-Không chia state chỉ theo số lượng file. Chọn ranh giới sao cho các tài nguyên thường thay đổi cùng nhau, có cùng nhóm sở hữu và có thể được triển khai với cùng mức quyền.
+Do not split state solely based on the number of files. Choose boundaries so that resources that typically change together share the same owning team and can be deployed with the same permission level.
 
-Không để hai root module cùng khai báo resource để quản lý một đối tượng từ xa. Các stack khác nên tham chiếu qua output, data source hoặc giao diện chia sẻ được tài liệu hóa.
+Do not let two root modules declare resources to manage the same remote object. Other stacks should reference it via outputs, data sources, or a documented shared interface.
 
-### 2.3. Tổ chức theo môi trường
+### 2.3. Organize by Environment
 
-Có hai kiểu phổ biến:
+There are two common patterns:
 
-- **Thư mục root module riêng cho từng môi trường:** mỗi môi trường có backend, provider configuration, variables và state riêng. Cách này làm ranh giới triển khai rõ ràng.
-- **Một root module dùng nhiều workspace:** có chung cấu trúc cấu hình và chọn state qua workspace. Cần kiểm soát chặt giá trị biến, backend và quyền truy cập giữa workspace.
+- **Separate root module directory per environment:** each environment has its own backend, provider configuration, variables, and state. This keeps deployment boundaries explicit.
+- **One root module with multiple workspaces:** shares the configuration structure and selects state via workspace. Variable values, backends, and access permissions between workspaces must be strictly controlled.
 
-Không dùng workspace để thay thế ranh giới bảo mật nếu các môi trường cần quyền truy cập, policy hoặc vòng đời khác nhau. Production thường cần kiểm soát quyền và phê duyệt độc lập với dev.
+Do not use workspaces as a substitute for security boundaries if environments require different access permissions, policies, or lifecycles. Production typically requires access control and approvals independent from dev.
 
-### 2.4. Không commit dữ liệu runtime
+### 2.4. Do Not Commit Runtime Data
 
-Repository nên chứa cấu hình có thể review và tái tạo. Các dữ liệu runtime như state, plan artifact, thư mục cache provider hoặc credential không phải source code.
+The repository should contain reviewable and reproducible configuration. Runtime data such as state, plan artifacts, provider cache directories, or credentials are not source code.
 
-File `.terraform.lock.hcl` là ngoại lệ quan trọng: đây là lock file provider dependency của root module, thường nên được commit để nhóm và CI dùng cùng lựa chọn provider đã kiểm tra. Không nhầm nó với thư mục `.terraform/` được tạo bởi `terraform init`.
+The `.terraform.lock.hcl` file is an important exception: it is the root module's provider dependency lock file, which should normally be committed so the team and CI use the same verified provider selection. Do not confuse it with the `.terraform/` directory created by `terraform init`.
 
-## 3. Thiết lập `.gitignore`
+## 3. Configuring `.gitignore`
 
-### 3.1. Những file và thư mục cần loại khỏi Git
+### 3.1. Files and Directories to Exclude from Git
 
-Một `.gitignore` cơ bản cho Terraform có thể gồm:
+A basic `.gitignore` for Terraform may include:
 
 ```gitignore
 # Terraform working directory
@@ -137,19 +137,19 @@ secrets.tfvars
 terraform.rc
 ```
 
-Danh sách trên là điểm khởi đầu. Điều chỉnh theo quy ước repository và kiểm tra các pattern để không vô tình loại bỏ file cấu hình cần review.
+The list above is a starting point. Adjust it according to your repository conventions and check the patterns so you do not accidentally exclude configuration files that need review.
 
-### 3.2. Không bỏ qua provider lock file
+### 3.2. Do Not Ignore the Provider Lock File
 
-Không thêm `.terraform.lock.hcl` vào `.gitignore` một cách mặc định. Root module nên commit lock file để ghi nhận phiên bản provider đã chọn và checksum. Khi nâng provider, review diff lock file cùng plan.
+Do not add `.terraform.lock.hcl` to `.gitignore` by default. Root modules should commit the lock file to record selected provider versions and checksums. When upgrading providers, review the lock file diff alongside the plan.
 
-Lock file được quản lý theo root module. Các root module độc lập có thể có lock file riêng vì chúng có dependency graph và yêu cầu provider khác nhau. Với module dùng chung được gọi như child module, người tiêu dùng thường khóa provider trong root module của họ.
+Lock files are managed per root module. Independent root modules can have separate lock files because they have different dependency graphs and provider requirements. For shared modules called as child modules, consumers typically lock providers in their own root modules.
 
-### 3.3. Xử lý tfvars
+### 3.3. Handling tfvars
 
-Không phải mọi file `.tfvars` đều chứa bí mật. File chỉ có giá trị cấu hình không nhạy cảm có thể được version control nếu nhóm muốn review input theo môi trường. File chứa password, token, private key hoặc dữ liệu nhạy cảm phải được giữ ngoài Git và lấy từ secret manager hoặc cơ chế CI an toàn.
+Not every `.tfvars` file contains secrets. Files with only non-sensitive configuration values can be version-controlled if the team wants to review inputs per environment. Files containing passwords, tokens, private keys, or sensitive data must be kept out of Git and retrieved from a secret manager or secure CI mechanism.
 
-Có thể dùng file mẫu không có secret:
+You can provide a sample file without secrets:
 
 ```hcl
 # terraform.tfvars.example
@@ -158,19 +158,19 @@ environment  = "dev"
 aws_region   = "ap-southeast-1"
 ```
 
-README cần hướng dẫn sao chép file mẫu và cung cấp secret qua nguồn phù hợp. Không đặt giá trị giả trông giống secret thật trong repository.
+The README should instruct users to copy the example file and supply secrets through an appropriate source. Do not place fake values that look like real secrets in the repository.
 
-### 3.4. Nếu file nhạy cảm đã bị commit
+### 3.4. If a Sensitive File Has Already Been Committed
 
-Xóa file khỏi commit mới không làm bí mật biến mất khỏi lịch sử Git. Cần thu hồi hoặc rotate credential, đánh giá phạm vi truy cập, xử lý lịch sử repository theo quy trình bảo mật và kiểm tra bản sao hoặc artifact đã được tạo.
+Deleting the file in a new commit does not remove the secret from Git history. You must revoke or rotate the credential, assess the access scope, clean repository history according to security procedures, and check any copies or artifacts that were created.
 
-Không chỉ dựa vào `.gitignore`: file đã được Git theo dõi vẫn tiếp tục được theo dõi sau khi thêm pattern. Kiểm tra trạng thái bằng `git status` và xử lý file đã track theo quy trình của nhóm.
+Do not rely solely on `.gitignore`: files already tracked by Git continue to be tracked after adding a pattern. Check status with `git status` and handle already-tracked files according to the team's procedure.
 
-## 4. Quản lý phiên bản Terraform và provider
+## 4. Managing Terraform and Provider Versions
 
-### 4.1. Ràng buộc phiên bản Terraform
+### 4.1. Constraining the Terraform Version
 
-Root module nên khai báo phiên bản Terraform tối thiểu và phạm vi tương thích đã được kiểm thử:
+A root module should declare the minimum Terraform version and tested compatibility range:
 
 ```hcl
 terraform {
@@ -185,26 +185,26 @@ terraform {
 }
 ```
 
-Đây là ví dụ minh họa; chọn constraint phù hợp với các tính năng HCL, import block, test hoặc provider mà module đang dùng. CI và máy phát triển cần chạy phiên bản Terraform tương thích.
+This is an illustrative example; choose constraints suitable for the HCL features, import blocks, tests, or providers used by the module. CI and developer workstations must run a compatible Terraform version.
 
-### 4.2. Commit và review `.terraform.lock.hcl`
+### 4.2. Committing and Reviewing `.terraform.lock.hcl`
 
-Lock file ghi lại lựa chọn phiên bản provider cùng checksum đã xác minh. Commit file này giúp những lần init sau không tự chọn provider mới ngoài dự kiến trong phạm vi constraint.
+The lock file records the selected provider versions along with verified checksums. Committing this file prevents subsequent `init` runs from unexpectedly selecting newer providers within the constraint range.
 
-Khi chủ động nâng provider:
+When proactively upgrading a provider:
 
-1. Tạo branch riêng cho nâng cấp.
-2. Cập nhật constraint nếu cần.
-3. Chạy `terraform init -upgrade` trong root module liên quan.
-4. Review thay đổi `.terraform.lock.hcl`.
-5. Chạy fmt, validate và plan.
-6. Đọc release notes và xác nhận các thay đổi hành vi.
+1. Create a separate branch for the upgrade.
+2. Update constraints if needed.
+3. Run `terraform init -upgrade` in the relevant root module.
+4. Review changes to `.terraform.lock.hcl`.
+5. Run fmt, validate, and plan.
+6. Read the release notes and confirm behavioral changes.
 
-Không chạy `init -upgrade` trong mọi pipeline một cách tự động nếu mục tiêu của pipeline là tái lập đúng dependency đã được review.
+Do not run `init -upgrade` automatically in every pipeline if the pipeline's goal is to reproduce the exact reviewed dependencies.
 
-### 4.3. Pin module source
+### 4.3. Pinning Module Sources
 
-Module lấy từ registry hoặc Git cần có version hoặc revision ổn định theo chính sách nhóm. Ví dụ:
+Modules fetched from a registry or Git should have a stable version or revision according to team policy. For example:
 
 ```hcl
 module "network" {
@@ -216,13 +216,13 @@ module "network" {
 }
 ```
 
-Với module Git, có thể tham chiếu tag hoặc commit cụ thể. Tránh để production phụ thuộc vào nhánh thay đổi liên tục nếu không có quy trình kiểm soát tương ứng.
+For Git modules, you can reference a specific tag or commit. Avoid having production depend on a continuously changing branch without an appropriate control process.
 
-## 5. Quy tắc branch và commit
+## 5. Branch and Commit Rules
 
-### 5.1. Dùng branch ngắn hạn
+### 5.1. Use Short-Lived Branches
 
-Mỗi thay đổi nên được thực hiện trên branch ngắn hạn, có mục tiêu rõ ràng. Ví dụ:
+Each change should be made on a short-lived branch with a clear purpose. Examples:
 
 ```text
 feature/add-private-subnets
@@ -232,11 +232,11 @@ refactor/network-module-addresses
 hotfix/prod-security-rule
 ```
 
-Branch ngắn hạn giúp giảm xung đột và giảm thời gian cấu hình lệch khỏi nhánh chính. Trước khi mở pull request, đồng bộ branch với nhánh đích và chạy lại các bước kiểm tra.
+Short-lived branches reduce conflicts and minimize the time a configuration drifts from the main branch. Before opening a pull request, sync the branch with the target branch and re-run checks.
 
-### 5.2. Commit nhỏ và mô tả mục đích
+### 5.2. Keep Commits Small and Purpose-Driven
 
-Mỗi commit nên thể hiện một nhóm thay đổi liên quan. Ví dụ:
+Each commit should represent one cohesive group of related changes. Examples:
 
 ```text
 feat(network): add private application subnets
@@ -245,88 +245,88 @@ chore(terraform): pin aws provider version
 refactor(state): move network resource addresses
 ```
 
-Commit message cần nêu phạm vi và mục đích. Với thay đổi state hoặc replacement, mô tả lý do và cách migration trong pull request thay vì chỉ ghi “update terraform”.
+Commit messages should state the scope and intent. For state changes or replacements, describe the reason and migration approach in the pull request rather than simply writing “update terraform”.
 
-### 5.3. Không gộp thay đổi không liên quan
+### 5.3. Do Not Mix Unrelated Changes
 
-Tách nâng provider, thay đổi kiến trúc mạng, sửa policy và format toàn repository thành các pull request riêng khi có thể. Review tập trung hơn và dễ xác định nguyên nhân nếu plan xuất hiện thay đổi ngoài dự kiến.
+Separate provider upgrades, network architecture changes, policy fixes, and repository-wide formatting into separate pull requests whenever possible. Reviews become more focused, and it is easier to pinpoint the cause if unexpected changes appear in a plan.
 
-Nếu formatter tạo ra diff lớn do thay phiên bản CLI, cân nhắc một commit format riêng để người review phân biệt thay đổi trình bày với thay đổi hạ tầng.
+If a formatter produces a large diff due to a CLI version change, consider a separate formatting commit so reviewers can distinguish formatting changes from infrastructure changes.
 
-## 6. Quy trình pull request cho Terraform
+## 6. Pull Request Workflow for Terraform
 
-### 6.1. Nội dung pull request
+### 6.1. Pull Request Contents
 
-Một pull request nên cung cấp đủ thông tin để reviewer hiểu tác động trước khi đọc plan:
+A pull request should provide enough information for reviewers to understand the impact before reading the plan:
 
-- Mục tiêu và bối cảnh của thay đổi.
-- Root module, môi trường và state có thể bị ảnh hưởng.
-- Tài nguyên mới, thay đổi, replacement hoặc destroy dự kiến.
-- Thay đổi provider/module version hoặc backend nếu có.
-- Migration state, import, moved block hoặc thay đổi resource address.
-- Tác động đến bảo mật, dữ liệu, downtime, chi phí và quota.
-- Cách kiểm tra và cách khôi phục nếu triển khai thất bại.
+- Goal and context of the change.
+- Root modules, environments, and states that may be affected.
+- Expected newly created, updated, replaced, or destroyed resources.
+- Provider/module version or backend changes, if any.
+- State migrations, imports, moved blocks, or resource address changes.
+- Impact on security, data, downtime, cost, and quotas.
+- Verification steps and recovery steps if deployment fails.
 
-### 6.2. Ví dụ mẫu mô tả pull request
+### 6.2. Example Pull Request Description Template
 
 ```markdown
-## Mục tiêu
-Mô tả vấn đề và kết quả mong muốn.
+## Goal
+Describe the problem and expected outcome.
 
-## Phạm vi
-- Root module / môi trường:
+## Scope
+- Root module / environment:
 - Backend / workspace:
-- Resource hoặc module liên quan:
+- Related resources or modules:
 
-## Thay đổi dự kiến
+## Expected Changes
 - Create:
 - Update:
 - Replace:
 - Destroy:
 
-## Kiểm tra
+## Checks
 - [ ] terraform fmt -check
 - [ ] terraform validate
-- [ ] terraform plan đã được review
-- [ ] Đã kiểm tra bảo mật và chi phí
+- [ ] terraform plan reviewed
+- [ ] Security and cost checked
 
-## Vận hành
-- Rủi ro và downtime:
-- Migration hoặc state operation:
+## Operations
+- Risks and downtime:
+- Migration or state operation:
 - Backup / rollback:
 
-## Reviewer
-- Nhóm hoặc CODEOWNER:
+## Reviewers
+- Team or CODEOWNER:
 ```
 
-Điền các mục liên quan; không để reviewer phải suy đoán root module hoặc state sẽ bị tác động.
+Fill in the relevant sections; do not leave reviewers guessing which root module or state will be affected.
 
-### 6.3. Đính kèm plan an toàn
+### 6.3. Attaching Plans Safely
 
-Plan là bằng chứng quan trọng để review hành động Terraform. CI có thể lưu plan như artifact có kiểm soát hoặc hiển thị phần tóm tắt đã loại bỏ dữ liệu nhạy cảm.
+The plan is critical evidence for reviewing Terraform actions. CI can store the plan as a controlled artifact or display a summary with sensitive data stripped.
 
-Plan file và kết quả `terraform show -json` có thể chứa secret hoặc dữ liệu nhạy cảm. Không commit chúng vào Git, không đăng công khai vào pull request và không lưu artifact vô thời hạn. Giới hạn quyền tải, thời gian lưu và quyền truy cập log.
+Plan files and `terraform show -json` output can contain secrets or sensitive data. Do not commit them to Git, post them publicly in pull requests, or store artifacts indefinitely. Restrict download permissions, retention periods, and log access.
 
-Nếu quy trình dùng saved plan, cần apply đúng plan đã review và bảo đảm plan còn hợp lệ. Khi state hoặc cấu hình thay đổi làm plan cũ lỗi thời, tạo plan mới và review lại thay vì cố áp dụng artifact cũ.
+If the workflow uses a saved plan, apply the exact reviewed plan and ensure the plan is still valid. When state or configuration changes make an old plan stale, generate a new plan and review it again instead of trying to apply the outdated artifact.
 
-### 6.4. Không xem số lượng thay đổi là đủ
+### 6.4. Do Not Treat Summary Counts as Sufficient
 
-Reviewer cần đọc từng resource có hành động. Một plan có “1 to destroy” vẫn có thể xóa database quan trọng; một plan có nhiều update có thể thay đổi policy trên diện rộng.
+Reviewers must read every resource that has an action. A plan showing “1 to destroy” can still delete a critical database; a plan with many updates can alter policies across a wide scope.
 
-Ưu tiên kiểm tra:
+Prioritize checking:
 
-- `-/+` hoặc `+/-` replacement và lý do `forces replacement`.
-- Resource bị destroy và dữ liệu phụ thuộc.
-- IAM, security group, route, firewall và network exposure.
-- Encryption, backup, retention và logging.
-- Tags, cost, quota và region.
-- Provider defaults, data source và giá trị `known after apply`.
+- `-/+` or `+/-` replacements and the `forces replacement` reason.
+- Destroyed resources and dependent data.
+- IAM, security groups, routes, firewalls, and network exposure.
+- Encryption, backups, retention, and logging.
+- Tags, cost, quotas, and regions.
+- Provider defaults, data sources, and `known after apply` values.
 
-## 7. Quy tắc review và phân quyền
+## 7. Review Rules and Access Control
 
 ### 7.1. CODEOWNERS
 
-Có thể dùng CODEOWNERS để yêu cầu nhóm phụ trách review các khu vực nhạy cảm:
+You can use CODEOWNERS to require owning teams to review sensitive areas:
 
 ```text
 # .github/CODEOWNERS
@@ -336,47 +336,47 @@ Có thể dùng CODEOWNERS để yêu cầu nhóm phụ trách review các khu v
 /.github/workflows/       @devops-platform
 ```
 
-Đường dẫn và tên nhóm trong ví dụ cần thay bằng nhóm thật của repository. Kết hợp CODEOWNERS với branch protection để yêu cầu approval trước khi merge; chỉ có file CODEOWNERS mà không bật quy tắc bảo vệ nhánh thì chưa đảm bảo review bắt buộc.
+Replace the paths and team names in the example with your repository's actual teams. Combine CODEOWNERS with branch protection to require approval before merging; having only a CODEOWNERS file without branch protection rules does not enforce mandatory reviews.
 
-### 7.2. Phân tách quyền plan và apply
+### 7.2. Separate Plan and Apply Permissions
 
-Có thể cấp quyền đọc state và tạo plan cho CI hoặc reviewer, còn quyền apply được giới hạn cho pipeline triển khai đã được phê duyệt. Production nên có approval hoặc environment protection theo chính sách tổ chức.
+You can grant state read and plan generation permissions to CI or reviewers, while restricting apply permissions to an approved deployment pipeline. Production should have approvals or environment protections according to organizational policy.
 
-Không dùng chung credential toàn quyền cho mọi contributor. Dùng identity riêng cho CI, quyền tối thiểu theo root module và môi trường, đồng thời kiểm tra audit log của backend và nền tảng cloud.
+Do not share full-privilege credentials among all contributors. Use dedicated CI identities with least privilege per root module and environment, and audit backend and cloud platform logs.
 
-### 7.3. Bảo vệ nhánh chính
+### 7.3. Protect the Main Branch
 
-Quy tắc thường áp dụng:
+Commonly applied rules:
 
-- Chặn push trực tiếp vào `main` hoặc nhánh triển khai được bảo vệ.
-- Yêu cầu pull request và số lượng approval phù hợp.
-- Yêu cầu CODEOWNER review cho vùng nhạy cảm.
-- Yêu cầu CI checks bắt buộc thành công.
-- Yêu cầu cập nhật branch trước merge khi có xung đột hoặc thay đổi nền.
-- Giới hạn người có quyền bypass branch protection.
+- Block direct pushes to `main` or protected deployment branches.
+- Require pull requests and an appropriate number of approvals.
+- Require CODEOWNER review for sensitive areas.
+- Require mandatory CI checks to pass.
+- Require branches to be up to date before merging when conflicts or base changes occur.
+- Restrict who can bypass branch protection.
 
-Với production, có thể yêu cầu approval độc lập trước apply ngay cả sau khi pull request đã merge.
+For production, you can require an independent approval before apply even after the pull request has been merged.
 
-## 8. CI checks cho repository Terraform
+## 8. CI Checks for a Terraform Repository
 
-### 8.1. Các lớp kiểm tra
+### 8.1. Verification Layers
 
-| Bước | Mục đích | Yêu cầu thường gặp |
+| Step | Purpose | Common requirements |
 |---|---|---|
-| `terraform fmt -check` | Kiểm tra định dạng | Không cần cloud credentials |
-| `terraform init -backend=false` | Cài provider và module | Cần truy cập registry hoặc nguồn module |
-| `terraform validate` | Kiểm tra cú pháp và cấu trúc | Cần working directory đã init |
-| Static/security scan | Tìm cấu hình rủi ro theo policy | Chọn công cụ và quy tắc của tổ chức |
-| `terraform plan` | Tính thay đổi dự kiến với state và provider | Cần backend, credentials và quyền đọc phù hợp |
-| Approval/apply | Triển khai thay đổi | Quyền ghi, approval và state lock |
+| `terraform fmt -check` | Check formatting | No cloud credentials required |
+| `terraform init -backend=false` | Install providers and modules | Requires access to registry or module sources |
+| `terraform validate` | Check syntax and structure | Requires an initialized working directory |
+| Static/security scan | Find risky configurations against policy | Choose organizational tools and rules |
+| `terraform plan` | Compute expected changes against state and providers | Requires backend, credentials, and appropriate read permissions |
+| Approval/apply | Deploy changes | Write permissions, approval, and state lock |
 
-Fmt và validate không chứng minh plan an toàn. Plan cũng không thay thế review của con người cho thay đổi có rủi ro cao.
+Fmt and validate do not prove a plan is safe. Nor does a plan replace human review for high-risk changes.
 
-### 8.2. Chạy checks theo từng root module
+### 8.2. Run Checks per Root Module
 
-`terraform fmt -recursive` có thể định dạng file trong cây thư mục. Nhưng `terraform validate` cần được chạy trong từng root module độc lập sau khi init. CI cần biết thư mục nào là root module và kiểm tra từng thư mục đó.
+`terraform fmt -recursive` can format files across a directory tree. However, `terraform validate` must be run inside each independent root module after initialization. CI needs to know which directories are root modules and check each of them.
 
-Ví dụ cho một root module:
+Example for one root module:
 
 ```bash
 terraform fmt -check -diff -recursive
@@ -384,170 +384,170 @@ terraform -chdir=environments/dev init -backend=false
 terraform -chdir=environments/dev validate
 ```
 
-Lặp lại init/validate cho các root module khác như `environments/prod` hoặc `examples/minimal`. Với root module production, bước plan cần dùng backend thật và quyền phù hợp; không dùng `-backend=false` nếu mục tiêu là kiểm tra trạng thái production.
+Repeat init/validate for other root modules such as `environments/prod` or `examples/minimal`. For production root modules, the plan step needs the real backend and appropriate permissions; do not use `-backend=false` if the goal is to inspect production state.
 
-### 8.3. Ma trận CI
+### 8.3. CI Matrix
 
-Với nhiều root module, có thể cấu hình ma trận CI để chạy validate song song cho từng thư mục. Mỗi job nên:
+With multiple root modules, you can configure a CI matrix to run validate in parallel for each directory. Each job should:
 
-1. Checkout cùng commit.
-2. Cài cùng phiên bản Terraform đã ghim.
-3. Chạy fmt check trên phạm vi repository hoặc thư mục được chọn.
-4. Init riêng root module với backend phù hợp cho loại kiểm tra.
-5. Validate và lưu log không chứa secret.
+1. Check out the same commit.
+2. Install the same pinned Terraform version.
+3. Run the fmt check across the repository or selected directories.
+4. Initialize each root module separately with the backend appropriate for the check type.
+5. Validate and store logs without secrets.
 
-Không chạy plan/apply đồng thời trên cùng backend/workspace nếu chưa có cơ chế locking và điều phối. State lock bảo vệ thao tác ghi state, còn CI concurrency group giúp giảm các job cạnh tranh cùng môi trường.
+Do not run plan/apply concurrently on the same backend/workspace without locking and coordination mechanisms. State locks protect state write operations, while CI concurrency groups help prevent jobs from competing on the same environment.
 
-### 8.4. Apply sau khi merge
+### 8.4. Apply After Merge
 
-Một quy trình triển khai có kiểm soát thường tạo plan cho commit đã merge, lưu artifact có quyền truy cập giới hạn, hiển thị tóm tắt và yêu cầu approval cho môi trường nhạy cảm. Sau approval, pipeline apply đúng plan còn hợp lệ.
+A controlled deployment workflow typically generates a plan for the merged commit, stores the artifact with restricted access, displays a summary, and requires approval for sensitive environments. After approval, the pipeline applies the exact valid plan.
 
-Nếu có thay đổi state hoặc một pipeline khác đã apply kể từ lúc tạo plan, Terraform có thể từ chối plan cũ. Tạo plan mới và lặp lại review/approval theo chính sách thay vì bỏ qua lỗi.
+If state changes or another pipeline applies after the plan was created, Terraform may reject the stale plan. Generate a new plan and repeat review/approval per policy rather than bypassing the error.
 
-## 9. Phối hợp khi nhiều người cùng làm Terraform
+## 9. Coordinating When Multiple People Work on Terraform
 
-### 9.1. Tránh nhiều người apply cùng state
+### 9.1. Avoid Concurrent Applies on the Same State
 
-Backend locking giúp ngăn nhiều tiến trình ghi cùng một state đồng thời, nhưng không thay thế việc phối hợp. Một người có thể đang sửa cấu hình, trong khi pipeline khác đã apply commit mới. Cần thông báo thay đổi đang triển khai và đảm bảo plan được tạo từ đúng commit.
+Backend locking prevents multiple processes from writing to the same state simultaneously, but it does not replace coordination. One person may be editing a configuration while another pipeline has already applied a newer commit. Communicate ongoing deployments and ensure plans are generated from the right commit.
 
-Không dùng `-lock=false` để tránh phải chờ state lock trong quy trình bình thường. Nếu lock tồn tại lâu bất thường, xác minh tiến trình và làm theo hướng dẫn backend trước khi can thiệp.
+Do not use `-lock=false` to skip waiting for a state lock in normal workflows. If a lock persists unusually long, verify running processes and follow backend guidance before intervening.
 
-### 9.2. Chia sẻ tài nguyên dùng chung
+### 9.2. Sharing Shared Resources
 
-Khi nhiều nhóm dùng chung VPC, cluster, DNS zone hoặc IAM role, chỉ định một nhóm và một state chịu trách nhiệm quản lý resource nền tảng. Nhóm tiêu thụ dùng output, data source hoặc contract được tài liệu hóa.
+When multiple teams share a VPC, cluster, DNS zone, or IAM role, designate one team and one state responsible for managing the foundational resource. Consuming teams use outputs, data sources, or a documented contract.
 
-Quy trình đóng góp vào tài nguyên dùng chung cần chỉ rõ reviewer của nhóm sở hữu, tác động đến consumer và thời điểm triển khai. Không import cùng một đối tượng vào state của từng nhóm.
+Contribution workflows for shared resources should specify reviewers from the owning team, impact on consumers, and deployment timing. Never import the same object into each team's state.
 
-### 9.3. Thay đổi module dùng chung
+### 9.3. Modifying Shared Modules
 
-Khi sửa reusable module, kiểm tra các ví dụ và root module tiêu thụ trong phạm vi repository. Nếu module được dùng qua registry hoặc Git ở nhiều repository, cần phát hành version mới và cập nhật consumer theo kế hoạch.
+When modifying a reusable module, check examples and consuming root modules within the repository. If the module is consumed via a registry or Git across multiple repositories, release a new version and update consumers according to plan.
 
-Thay đổi input/output có thể phá vỡ tương thích. Ghi rõ variable mới, default, output thay đổi, moved block và phiên bản module yêu cầu. Không thay đổi ý nghĩa output chỉ vì implementation nội bộ được refactor.
+Input/output changes can break compatibility. Clearly document new variables, defaults, changed outputs, moved blocks, and required module versions. Do not change the meaning of an output simply because the internal implementation was refactored.
 
-### 9.4. State migration và import
+### 9.4. State Migration and Import
 
-Các thay đổi như `moved` block, import, `state mv`, `state rm` hoặc chuyển ownership giữa hai state cần được mô tả riêng trong pull request. Xác định state nguồn/đích, remote ID, backup, cửa sổ đóng băng apply và kế hoạch xác minh.
+Changes such as `moved` blocks, imports, `state mv`, `state rm`, or transferring ownership between two states must be described specifically in the pull request. Identify the source/target states, remote IDs, backups, apply freeze windows, and verification plan.
 
-Khi chuyển giữa hai state độc lập, locking của một state không khóa state còn lại. Phối hợp để không có pipeline hoặc người dùng ghi vào hai state trong lúc bàn giao.
+When transferring between two independent states, locking one state does not lock the other. Coordinate so that no pipeline or user writes to either state during the handoff.
 
-## 10. Rollback, hotfix và drift
+## 10. Rollback, Hotfix, and Drift
 
-### 10.1. Revert Git không tự hoàn tác hạ tầng
+### 10.1. Reverting Git Does Not Automatically Revert Infrastructure
 
-Revert commit chỉ thay đổi source code trong Git. Nó không tự gọi provider để khôi phục hạ tầng đã được apply. Sau revert, cần tạo plan mới và review hành động Terraform muốn thực hiện.
+Reverting a commit only changes source code in Git. It does not automatically call providers to restore previously applied infrastructure. After a revert, generate a new plan and review the actions Terraform proposes to take.
 
-Ví dụ, nếu một commit đổi instance type đã được apply, revert commit có thể làm plan đề xuất đổi lại instance type cũ. Hành động thực tế còn phụ thuộc provider và trạng thái hiện tại.
+For example, if a commit changing an instance type was applied, reverting the commit may cause the plan to propose changing back to the old instance type. Actual behavior still depends on the provider and current state.
 
-Không dùng force push để “rollback” cấu hình đã triển khai trên nhánh chính. Tạo revert commit hoặc hotfix có review để lịch sử và quyết định vận hành được ghi lại.
+Do not use force push to “rollback” deployed configurations on the main branch. Create a reviewed revert commit or hotfix so history and operational decisions are recorded.
 
-### 10.2. Hotfix production
+### 10.2. Production Hotfixes
 
-Hotfix có thể cần quy trình rút gọn khi có sự cố, nhưng vẫn phải giữ thông tin về người phê duyệt, plan, phạm vi state và cách đồng bộ lại Git. Nếu thay đổi trực tiếp ngoài Terraform, ghi nhận drift và tạo thay đổi cấu hình tương ứng sau khi dịch vụ ổn định.
+Hotfixes may require an expedited workflow during an incident, but they must still preserve records of the approver, plan, state scope, and how Git will be resynchronized. If changes are made directly outside Terraform, record the drift and create a corresponding configuration change once the service is stable.
 
-Không để một hotfix thủ công trở thành trạng thái không được ghi lại. Lần plan tiếp theo có thể đề xuất ghi đè thay đổi đó.
+Do not leave a manual hotfix as an unrecorded state. The next plan run may propose overwriting that change.
 
-### 10.3. Phát hiện drift
+### 10.3. Detecting Drift
 
-Định kỳ tạo plan hoặc refresh-only plan theo chính sách vận hành để phát hiện thay đổi ngoài Terraform. Phân loại drift thành:
+Periodically generate plans or refresh-only plans according to operational policy to detect changes made outside Terraform. Classify drift into:
 
-- Thay đổi hợp lệ được phê duyệt và cần cập nhật vào HCL.
-- Thay đổi tạm thời cần khôi phục về cấu hình mong muốn.
-- Thay đổi do hệ thống khác được giao quản lý thuộc tính cụ thể.
-- Thay đổi ngoài ý muốn cần điều tra bảo mật hoặc sự cố.
+- Valid approved changes that need to be updated in HCL.
+- Temporary changes that need to be restored to the desired configuration.
+- Changes managed by another system assigned to own specific attributes.
+- Unintended changes requiring a security or incident investigation.
 
-Không tự động apply mọi drift mà chưa hiểu nguyên nhân, đặc biệt với database, network policy, IAM và resource có dữ liệu.
+Do not automatically apply all drift without understanding the cause, especially for databases, network policies, IAM, and stateful data resources.
 
-## 11. Tài liệu cần có trong repository
+## 11. Documentation Needed in the Repository
 
-README của repository nên giúp contributor bắt đầu mà không cần suy đoán:
+The repository README should help contributors get started without guessing:
 
-- Mục đích repository và phạm vi hạ tầng.
-- Danh sách root module và môi trường.
-- State boundary, backend và workspace naming convention; không ghi credential.
-- Phiên bản Terraform CLI và cách cài đặt.
-- Cách init, fmt, validate và tạo plan.
-- Cách cung cấp input và secret an toàn.
-- Quy trình branch, commit, pull request và approval.
-- Nhóm CODEOWNER và người liên hệ khi thay đổi tài nguyên dùng chung.
-- Quy trình import, state migration, hotfix và rollback.
-- Chính sách artifact, log và dữ liệu nhạy cảm.
+- Repository purpose and infrastructure scope.
+- List of root modules and environments.
+- State boundaries, backends, and workspace naming conventions; do not include credentials.
+- Terraform CLI version and installation instructions.
+- How to init, fmt, validate, and generate a plan.
+- How to supply inputs and secrets safely.
+- Branch, commit, pull request, and approval workflows.
+- CODEOWNER teams and contacts when modifying shared resources.
+- Procedures for imports, state migrations, hotfixes, and rollbacks.
+- Policies for artifacts, logs, and sensitive data.
 
-Ví dụ phần hướng dẫn lệnh trong README:
+Example command section in a README:
 
 ```bash
-# Chạy từ repository root
+# Run from the repository root
 terraform fmt -check -diff -recursive
 
-# Kiểm tra một root module
+# Check a root module
 terraform -chdir=environments/dev init -backend=false
 terraform -chdir=environments/dev validate
 
-# Tạo plan trong môi trường đã cấu hình backend và credentials
+# Generate a plan in an environment with backend and credentials configured
 terraform -chdir=environments/dev plan -out=dev.tfplan
 ```
 
-README nên nêu rõ lệnh nào chỉ kiểm tra tĩnh và lệnh nào truy cập backend hoặc cloud API. Không để người mới chạy nhầm apply trên production.
+The README should clearly distinguish which commands perform static checks only and which access the backend or cloud APIs. Prevent newcomers from accidentally running apply on production.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| Không phân biệt root module và reusable module | Init/validate/plan sai thư mục hoặc state | Ghi rõ từng root module trong README |
-| Commit `.terraform/` hoặc state | Repository chứa cache hoặc dữ liệu nhạy cảm | Dùng `.gitignore` và kiểm tra staged files |
-| Ignore `.terraform.lock.hcl` | Máy và CI có thể chọn provider khác nhau | Commit lock file của từng root module |
-| Commit secret trong tfvars | Bí mật có thể tồn tại trong lịch sử Git | Dùng secret manager và rotate nếu đã lộ |
-| Chỉ review HCL, bỏ qua plan | Không thấy replacement, destroy hoặc diff lan rộng | Bắt buộc review plan phù hợp |
-| Merge trực tiếp vào nhánh chính | Bỏ qua approval và CI | Bật branch protection |
-| Dùng credential toàn quyền cho mọi contributor | Tăng phạm vi tác động khi credential bị lộ | Dùng identity riêng và quyền tối thiểu |
-| Nhiều root module quản lý cùng đối tượng | State xung đột và thao tác xóa ngoài dự kiến | Chỉ định một state sở hữu |
-| Chạy init -upgrade trong mọi CI job | Dependency có thể đổi ngoài kế hoạch | Chỉ nâng cấp trong pull request riêng |
-| Nghĩ revert Git sẽ hoàn tác apply | Hạ tầng vẫn ở trạng thái đã triển khai | Tạo plan mới để đánh giá hành động khôi phục |
-| Apply đồng thời cùng state | Job cạnh tranh hoặc kế hoạch lỗi thời | Locking và CI concurrency theo state/workspace |
+| Not distinguishing root modules and reusable modules | Init/validate/plan run in the wrong directory or against the wrong state | Explicitly list each root module in the README |
+| Committing `.terraform/` or state | Repository contains caches or sensitive data | Use `.gitignore` and check staged files |
+| Ignoring `.terraform.lock.hcl` | Workstations and CI may select different providers | Commit the lock file for each root module |
+| Committing secrets in tfvars | Secrets can remain in Git history | Use a secret manager and rotate if exposed |
+| Reviewing HCL only, skipping the plan | Misses replacements, destroys, or wide diffs | Enforce appropriate plan reviews |
+| Merging directly into the main branch | Bypasses approvals and CI | Enable branch protection |
+| Using full-privilege credentials for every contributor | Increases blast radius if credentials leak | Use dedicated identities and least privilege |
+| Multiple root modules managing the same object | State conflicts and unexpected deletions | Designate one owning state |
+| Running `init -upgrade` in every CI job | Dependencies can change unexpectedly | Only upgrade in a dedicated pull request |
+| Assuming Git revert undoes apply | Infrastructure remains in the deployed state | Generate a new plan to evaluate recovery actions |
+| Concurrent applies on the same state | Competing jobs or stale plans | Locking and CI concurrency per state/workspace |
 
-## 13. Quy trình đóng góp chuẩn
+## 13. Standard Contribution Workflow
 
-1. Đọc README, xác định root module, môi trường và state bị ảnh hưởng.
-2. Tạo branch ngắn hạn với tên thể hiện mục tiêu.
-3. Sửa cấu hình và cập nhật tài liệu hoặc ví dụ liên quan.
-4. Chạy `terraform fmt` và review diff.
-5. Chạy init/validate cho từng root module cần kiểm tra.
-6. Tạo plan trong môi trường phù hợp; lưu artifact theo chính sách bảo mật.
-7. Viết pull request nêu phạm vi, hành động, rủi ro và cách khôi phục.
-8. Nhận review từ CODEOWNER và nhóm chịu trách nhiệm tài nguyên liên quan.
-9. Chờ CI và approval bắt buộc thành công trước khi merge.
-10. Pipeline triển khai tạo hoặc xác minh plan, yêu cầu approval và apply theo quyền được cấp.
-11. Xác minh hạ tầng sau apply, theo dõi drift và cập nhật tài liệu nếu cần.
+1. Read the README, identify the affected root module, environment, and state.
+2. Create a short-lived branch with a name reflecting the goal.
+3. Edit the configuration and update related documentation or examples.
+4. Run `terraform fmt` and review the diff.
+5. Run init/validate for each root module that needs checking.
+6. Generate a plan in the appropriate environment; store the artifact per security policy.
+7. Write a pull request stating scope, actions, risks, and recovery steps.
+8. Obtain reviews from CODEOWNERS and teams responsible for related resources.
+9. Wait for CI and required approvals to pass before merging.
+10. The deployment pipeline generates or verifies the plan, requests approval, and applies according to granted permissions.
+11. Verify infrastructure after apply, monitor for drift, and update documentation if needed.
 
-## 14. Checklist review repository và pull request
+## 14. Repository and Pull Request Review Checklist
 
-- [ ] Cấu trúc repository phân biệt rõ root module, reusable module và examples.
-- [ ] Mỗi root module có backend/workspace và state boundary rõ ràng.
-- [ ] Không có hai state cùng sở hữu một đối tượng từ xa.
-- [ ] `.gitignore` loại cache, state, plan và file local có thể chứa secret.
-- [ ] `.terraform.lock.hcl` của root module được commit và review.
-- [ ] Không có credential hoặc secret trong file, commit, log hay artifact.
-- [ ] Terraform/provider/module versions được ràng buộc và nâng cấp có kiểm soát.
-- [ ] Branch và commit message nêu rõ mục đích thay đổi.
-- [ ] Pull request mô tả root module, môi trường, state và hành động dự kiến.
-- [ ] Plan được review, đặc biệt replacement, destroy và thay đổi bảo mật.
-- [ ] CODEOWNERS và branch protection yêu cầu đúng người review.
-- [ ] CI chạy fmt, init và validate cho từng root module liên quan.
-- [ ] Plan/apply dùng đúng backend, identity, locking và concurrency controls.
-- [ ] Production apply có approval và audit trail.
-- [ ] State migration, import và hotfix có kế hoạch riêng.
-- [ ] README mô tả cách đóng góp và vận hành an toàn.
+- [ ] Repository structure clearly distinguishes root modules, reusable modules, and examples.
+- [ ] Each root module has a clear backend/workspace and state boundary.
+- [ ] No two states share ownership of the same remote object.
+- [ ] `.gitignore` excludes caches, state, plans, and local files that may contain secrets.
+- [ ] Root module `.terraform.lock.hcl` files are committed and reviewed.
+- [ ] No credentials or secrets exist in files, commits, logs, or artifacts.
+- [ ] Terraform/provider/module versions are constrained and upgraded in a controlled manner.
+- [ ] Branches and commit messages clearly state the purpose of changes.
+- [ ] Pull requests describe root modules, environments, state, and expected actions.
+- [ ] Plans are reviewed, especially replacements, destroys, and security changes.
+- [ ] CODEOWNERS and branch protection require the right reviewers.
+- [ ] CI runs fmt, init, and validate for each relevant root module.
+- [ ] Plan/apply use the right backend, identity, locking, and concurrency controls.
+- [ ] Production applies have approvals and an audit trail.
+- [ ] State migrations, imports, and hotfixes have dedicated plans.
+- [ ] README describes how to contribute and operate safely.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-1. Root module khác reusable module ở vai trò nào trong repository?
-2. Vì sao mỗi root module cần state boundary rõ ràng?
-3. Những file Terraform nào nên ignore và vì sao `.terraform.lock.hcl` cần được commit?
-4. Có phải mọi file tfvars đều cần bỏ khỏi Git không? Hãy giải thích cách phân biệt.
-5. Một pull request Terraform cần mô tả những thông tin gì để reviewer đánh giá được rủi ro?
-6. CODEOWNERS và branch protection phối hợp như thế nào?
-7. Vì sao plan artifact cần được bảo vệ như dữ liệu nhạy cảm?
-8. Vì sao CI cần init/validate riêng từng root module?
-9. Revert commit có tự động khôi phục hạ tầng đã apply không?
-10. Làm thế nào để phối hợp chuyển ownership giữa hai Terraform state?
+1. How does a root module differ from a reusable module in terms of its role in the repository?
+2. Why does each root module need a clear state boundary?
+3. Which Terraform files should be ignored, and why should `.terraform.lock.hcl` be committed?
+4. Should every tfvars file be excluded from Git? Explain how to tell them apart.
+5. What information should a Terraform pull request describe so reviewers can assess risk?
+6. How do CODEOWNERS and branch protection work together?
+7. Why should plan artifacts be protected like sensitive data?
+8. Why does CI need to init/validate each root module separately?
+9. Does reverting a commit automatically restore already-applied infrastructure?
+10. How do you coordinate transferring ownership between two Terraform states?
 
-Người học sẵn sàng cộng tác trên repository Terraform khi có thể tổ chức root module và state rõ ràng, đóng góp qua pull request có plan được review, bảo vệ state và secret, đồng thời phối hợp được với nhóm sở hữu tài nguyên trong suốt vòng đời thay đổi.
+You are ready to collaborate on a Terraform repository when you can organize root modules and state clearly, contribute via pull requests with reviewed plans, protect state and secrets, and coordinate with resource-owning teams throughout the change lifecycle.

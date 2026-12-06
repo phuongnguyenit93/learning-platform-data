@@ -1,115 +1,115 @@
-# Dữ liệu không xuất hiện do gắn nhầm volume hoặc bind mount
+# Missing Data Caused by Wrong Volume or Bind Mount Attachment
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **dữ liệu thật sự bị xóa**, **dữ liệu bị che bởi mount mới**, **ứng dụng đọc sai đường dẫn**, **container trỏ tới volume khác** và **lỗi quyền truy cập**.
-- Đọc chính xác các trường `Type`, `Name`, `Source`, `Destination`, `RW` và `Propagation` của `docker inspect .Mounts`, không chẩn đoán chỉ bằng tên volume trong YAML.
-- Dùng `docker context show`, `docker compose config`, `docker volume ls/inspect`, `docker exec` và lệnh đọc file **read-only** để lần theo nguồn dữ liệu.
-- Hiểu named volume, anonymous volume, bind mount, writable container layer, tmpfs và sự khác nhau giữa Docker host/VM/remote daemon.
-- Giải thích việc mount **che** dữ liệu có sẵn của image; **copy-up** khi mount một empty named volume, cùng hành vi `volume-nocopy`.
-- Phát hiện Compose project name thay đổi, `external: true`/`name:`, thư mục làm việc/Compose base path, bind path tự được tạo và tác động của multiple `-f` files.
-- Chẩn đoán ứng dụng đọc sai mount destination, sai database URL, sai UID/GID, `read_only`/`:ro`, SELinux label và quyền truy cập của service user.
-- Tạo hai lab Alpine/Compose an toàn, cố ý gắn **nhầm named volume** và **nhầm bind source**, rồi xác minh trước/sau khi sửa mà không xóa dữ liệu.
-- Lập runbook xử lý production theo **nguyên tắc không ghi/xóa dữ liệu trước khi xác định bản gốc và có backup nhất quán**, tránh `down -v`, `rm -v` và `volume prune` thiếu kiểm soát.
-- Thiết kế kiểm thử/giám sát nhằm ngăn hồi quy “deploy thành công nhưng app nhìn thấy database trống”.
+- Distinguish **truly deleted data**, **data obscured by a new mount**, **application reading the wrong path**, **container attached to a different volume**, and **permission errors**.
+- Accurately read `Type`, `Name`, `Source`, `Destination`, `RW`, and `Propagation` in `docker inspect .Mounts` rather than guessing from YAML volume names.
+- Use `docker context show`, `docker compose config`, `docker volume ls/inspect`, `docker exec`, and **read-only** file checks to trace data origins.
+- Understand named volumes, anonymous volumes, bind mounts, container writable layers, `tmpfs`, and differences across Docker host/VM/remote daemons.
+- Explain how mounts **obscure** existing image contents, **copy-up** behavior on empty named volumes, and `volume-nocopy`.
+- Detect Compose project name changes, `external: true`/`name:`, working directory/Compose base paths, auto-created bind paths, and multiple `-f` file merges.
+- Diagnose apps reading the wrong mount destination, wrong database URL, wrong UID/GID, `read_only`/`:ro`, SELinux labels, and service user permissions.
+- Build two safe Alpine/Compose labs intentionally attaching the **wrong named volume** and **wrong bind source**, then verify before/after fixes without deleting data.
+- Write a production runbook following the **never write or delete data before confirming the original dataset and consistent backups** rule, avoiding reckless `down -v`, `rm -v`, and `volume prune`.
+- Design tests/monitoring to prevent the regression "deploy succeeded yet the app sees an empty database."
 
-## 1. Kịch bản mở đầu: ứng dụng mới chạy nhưng “mất hết dữ liệu”
+## 1. Opening Scenario: New Container Runs Yet "All Data Vanished"
 
-Một container database hoặc ứng dụng vừa được recreate. HTTP server trả 200, UI vẫn mở, nhưng danh sách người dùng rỗng. Người vận hành có thể kết luận:
+A database or application container was just recreated. The HTTP server returns 200 and the UI loads, yet the user list is empty. An operator concludes:
 
-> “Docker xóa hết database khi tạo container mới.”
+> "Docker deleted the entire database when it created the new container."
 
-Kết luận đó **chưa có đủ bằng chứng**. Có nhiều khả năng:
+That conclusion **lacks sufficient evidence**. Many explanations exist:
 
-1. Container mới dùng **named volume khác tên**.
-2. Compose chạy với **project name khác**, tạo volume được prefix khác.
-3. Bind mount trỏ tới **thư mục host khác hoặc thư mục vừa được tạo rỗng**.
-4. Mount được gắn ở `/data`, nhưng ứng dụng lại đọc `/app/data`.
-5. Một mount rỗng **che** các file được đóng sẵn trong image.
-6. App dùng database endpoint/environment khác với trước.
-7. File tồn tại nhưng service user **không được phép đọc**.
-8. Storage/DB thực sự gặp lỗi hoặc đã bị tác vụ xóa dữ liệu.
+1. The new container mounted a **differently named volume**.
+2. Compose ran under a **different project name**, creating a differently prefixed volume.
+3. A bind mount points to a **different host directory or a freshly auto-created empty folder**.
+4. The mount sits at `/data`, yet the application reads `/app/data`.
+5. An empty mount **obscures** files packaged inside the image.
+6. The app connects to a different database endpoint/environment than before.
+7. Files exist yet the service user **lacks permission to read them**.
+8. Storage/DB actually suffered an error or an explicit data deletion.
 
-**Mục tiêu của troubleshooting là phân biệt các giả thuyết bằng bằng chứng, không phải thử xóa/chạy lại liên tục.**
+**The goal of troubleshooting is separating these hypotheses with evidence, not repeatedly deleting and recreating.**
 
-## 2. Bức tranh lưu trữ: dữ liệu có thể nằm ở đâu?
+## 2. Storage Landscape: Where Can Data Live?
 
 ~~~mermaid
 flowchart TD
-    APP["Process ứng dụng"] --> PATH["Đường dẫn trong container<br/>ví dụ /var/lib/app"]
-    PATH --> DEC{"Có mount tại đường dẫn<br/>hoặc thư mục cha?"}
-    DEC -->|"Không"| LAYER["Image + container writable layer"]
+    APP["Application process"] --> PATH["Path inside container<br/>e.g., /var/lib/app"]
+    PATH --> DEC{"Mount present at path<br/>or parent directory?"}
+    DEC -->|"No"| LAYER["Image + container writable layer"]
     DEC -->|"Named/anonymous volume"| VOL["Docker volume<br/>daemon-managed storage"]
-    DEC -->|"Bind mount"| HOST["Host source path<br/>trên Docker daemon host/VM"]
-    DEC -->|"tmpfs"| TMP["Bộ nhớ tạm<br/>không bền qua stop/remove"]
+    DEC -->|"Bind mount"| HOST["Host source path<br/>on Docker daemon host/VM"]
+    DEC -->|"tmpfs"| TMP["Temporary memory<br/>lost on stop/remove"]
     VOL --> ENGINE["Storage driver / plugin / host scope"]
     HOST --> ENGINE
     LAYER --> ENGINE
 ~~~
 
-| Cách lưu | Dữ liệu tồn tại sau `docker rm`? | Dấu hiệu trong inspect | Rủi ro |
+| Storage type | Survives `docker rm`? | Inspect signature | Risk |
 | --- | --- | --- | --- |
-| Image filesystem | Nội dung image còn trong image. | Không có mount đè lên path đang đọc. | Bị **che** nếu mount khác vào cùng destination. |
-| Container writable layer | **Không** khi xóa container; còn khi chỉ stop/start container đó. | File phát sinh không thuộc volume/bind/tmpfs. | Recreate làm mất thay đổi không lưu bên ngoài. |
-| Named volume | Thường còn sau khi xóa container, trừ khi chủ động xóa volume. | `Type=volume`, `Name` cụ thể. | Gắn **khác tên** → thấy dataset khác hoặc trống. |
-| Anonymous volume | Tồn tại theo lifecycle tùy thao tác, nhưng không có tên ổn định do người dùng đặt. | `Type=volume`, `Name` do Docker sinh. | Recreate/Compose down không nhất thiết gắn lại volume cũ. |
-| Bind mount | Dữ liệu nằm ở **host source path**. | `Type=bind`, `Source` là đường dẫn host. | Trỏ nhầm thư mục, nhầm daemon host hoặc quyền. |
-| tmpfs | Không bền theo vòng đời container. | `Type=tmpfs`. | Không dùng làm storage lâu dài. |
+| Image filesystem | Image contents remain in the image. | No mount overlaid on the read path. | **Obscured** if anything mounts over that destination. |
+| Container writable layer | **No** when container is removed; survives stop/start of that same container. | Files written outside any volume/bind/tmpfs. | Recreating destroys unpersisted changes. |
+| Named volume | Usually survives container removal unless explicitly deleted. | `Type=volume`, specific `Name`. | Attaching **different name** → sees different or empty dataset. |
+| Anonymous volume | Lifecycle depends on actions, yet lacks a user-chosen stable name. | `Type=volume`, Docker-generated `Name`. | Recreate/Compose down may not reattach the old one. |
+| Bind mount | Data lives at the **host source path**. | `Type=bind`, `Source` is host path. | Wrong folder, wrong daemon host, or permissions. |
+| `tmpfs` | Does not survive container lifecycle. | `Type=tmpfs`. | Unsuitable for persistent storage. |
 
-**Cần nhớ:** Named volume không đồng nghĩa backup; một database có thể bị xóa logic, hỏng, ghi đè hoặc có lỗi bên trong volume dù volume vẫn còn.
+**Remember:** A named volume is not a backup; a database inside an intact volume can still be logically wiped, corrupted, overwritten, or errored.
 
-## 3. Nguyên tắc đầu tiên: không tạo thêm mất mát khi đang điều tra
+## 3. First Rule: Never Cause Additional Loss While Investigating
 
-Khi dữ liệu production đột nhiên “trống”, **đừng** bắt đầu bằng:
+When production data suddenly looks "empty," **never** start with:
 
 ~~~text
-# Các lệnh nguy hiểm — KHÔNG chạy như bước troubleshooting đầu tiên
+# DANGEROUS COMMANDS — NEVER run as initial troubleshooting steps
 docker compose down -v
 docker volume prune
 docker system prune --volumes
-docker rm -v TEN_CONTAINER
-rm -rf /duong-dan/volume
-chown -R ... /duong-dan/production-data
+docker rm -v CONTAINER_NAME
+rm -rf /path/to/volume
+chown -R ... /path/to/production-data
 ~~~
 
-Những lệnh này có thể xóa volume, dữ liệu, lịch sử hoặc thay quyền trên dữ liệu thật; không giúp phân biệt “mất” với “đang nhìn nhầm nơi”.
+These can wipe volumes, data, history, or alter permissions on real datasets; none distinguishes "lost" from "looking in the wrong place."
 
-### Thứ tự hành động ưu tiên
+### Priority Action Sequence
 
-1. **Đóng băng thao tác có khả năng ghi** nếu app đang khởi tạo dữ liệu mới vào đường dẫn sai và có nguy cơ overwrite/migration.
-2. Giữ nguyên container cũ, volume cũ và host paths nếu có thể; tránh tự recreate lần nữa.
-3. Xác định daemon, project, container ID, image digest, mounts, application data path.
-4. Kiểm tra **đọc-only** dữ liệu ở nguồn được nghi vấn.
-5. Nếu cần chép/khôi phục, chọn bản sao/backup có kiểm chứng, lên kế hoạch dừng writer hoặc snapshot nhất quán.
-6. Chỉ sau khi xác định nguyên nhân mới sửa mount và recreate có kiểm soát.
+1. **Freeze write-capable actions** if the app is initializing fresh state into a wrong path and risking overwrites/migrations.
+2. Preserve old containers, old volumes, and host paths if possible; avoid recreating again blindly.
+3. Confirm daemon, project, container ID, image digest, mounts, and app data path.
+4. Perform **read-only** inspection on suspected sources.
+5. If copying/restoring is needed, use verified backups/copies and plan writer quiesce or consistent snapshots.
+6. Only after confirming root cause should you update mounts and recreate under control.
 
-**Không thực hiện `docker cp` theo hướng ghi vào container hoặc copy/rsync vào volume khi vẫn chưa chắc dataset nào là bản gốc.** Thao tác ghi có thể làm phức tạp phục hồi.
+**Never run `docker cp` writing into containers or `cp`/`rsync` into volumes while still unsure which dataset is authoritative.** Writes complicate recovery.
 
-## 4. Sơ đồ quyết định để khoanh vùng nhanh
+## 4. Decision Flowchart for Rapid Isolation
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng không thấy dữ liệu"] --> B["Xác nhận context + container ID + service"]
-    B --> C["Inspect .Mounts và app data path"]
-    C --> D{"Mount đúng destination?"}
-    D -->|"Không"| E["Sai container path / env / subdirectory"]
-    D -->|"Có"| F{"Type là gì?"}
-    F -->|"volume"| G["Kiểm Name, project, volume inspect"]
-    F -->|"bind"| H["Kiểm Source path trên daemon host"]
-    F -->|"tmpfs / không mount"| I["Không phải persistent storage đúng kỳ vọng"]
-    G --> J{"Dữ liệu có ở đúng source?"}
+    A["App sees missing data"] --> B["Confirm context + container ID + service"]
+    B --> C["Inspect .Mounts and app data path"]
+    C --> D{"Mounted at right destination?"}
+    D -->|"No"| E["Wrong container path / env / subdirectory"]
+    D -->|"Yes"| F{"What Type?"}
+    F -->|"volume"| G["Check Name, project, volume inspect"]
+    F -->|"bind"| H["Check Source path on daemon host"]
+    F -->|"tmpfs / no mount"| I["Not expected persistent storage"]
+    G --> J{"Is data in that source?"}
     H --> J
-    J -->|"Có"| K["Kiểm quyền, RW, user, SELinux, app config"]
-    J -->|"Không"| L["Tìm đúng volume/host path cũ, backup"]
-    K --> M["Sửa cấu hình, kiểm chứng read-only rồi rollout"]
+    J -->|"Yes"| K["Check permissions, RW, user, SELinux, app config"]
+    J -->|"No"| L["Locate old volume/host path, backups"]
+    K --> M["Fix config, verify read-only, then roll out"]
     L --> M
 ~~~
 
-Đây là **thứ tự thu thập chứng cứ**, không phải một script tự động chuyển dữ liệu. Mọi nhánh có khả năng thay đổi state cần được người vận hành phê duyệt theo môi trường.
+This is an **evidence-gathering sequence**, not an automated data-migration script. Any branch mutating state needs operator approval for that environment.
 
-## 5. Preflight: đang làm việc với Docker daemon nào?
+## 5. Preflight: Which Docker Daemon Are You Talking To?
 
 ~~~bash
 docker context show
@@ -118,32 +118,32 @@ docker info --format 'Engine={{.Name}} OS={{.OSType}} DockerRootDir={{.DockerRoo
 docker version
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `docker context show` cho context CLI đang nhắm tới.
-- Docker CLI trên laptop có thể điều khiển **daemon trên host từ xa**; named volumes và bind paths được quản lý tại daemon đó.
-- Docker Desktop trên macOS/Windows chạy Linux containers trong VM/backend Linux có cơ chế host file sharing. `/var/lib/docker` trong VM **không phải** đường dẫn để tùy tiện mở/xóa từ host.
-- Rootless Docker có data-root và UID mapping khác rootful; không giả định mọi volume nằm tại một path cố định.
+- `docker context show` reveals which context the CLI targets.
+- Docker CLI on a laptop may control a **remote daemon**; named volumes and bind paths live on that daemon.
+- Docker Desktop on macOS/Windows runs Linux containers in a Linux VM/backend with host file sharing. `/var/lib/docker` inside the VM **is not** a host folder to open or delete arbitrarily.
+- Rootless Docker has a different data-root and UID mapping from rootful; never assume a fixed path holds every volume.
 
-### Một sai lầm phổ biến
+### Common Mistake
 
 ~~~text
-Trước deploy: docker context = lab-server
-Sau deploy:   docker context = production-server
-docker volume ls hiển thị tập volume khác
+Before deploy: docker context = lab-server
+After deploy:  docker context = production-server
+docker volume ls shows a different set of volumes
 ~~~
 
-Không có căn cứ để nói volume “đã biến mất” cho tới khi xác nhận đang hỏi **cùng daemon/host/storage plugin**. Đừng dùng tên volume trùng nhau trên hai hosts làm bằng chứng chúng dùng cùng dữ liệu.
+There is no basis to say a volume "disappeared" until you confirm you are querying the **same daemon/host/storage plugin**. Never treat matching volume names on two hosts as proof they share data.
 
-## 6. Nhận diện đúng container đang chạy ứng dụng
+## 6. Identify the Exact Running Container
 
 ~~~bash
 docker ps -a
-docker inspect --format 'ID={{.Id}} Name={{.Name}} Image={{.Image}}' TEN_CONTAINER
-docker inspect --format 'Created={{.Created}} Status={{.State.Status}}' TEN_CONTAINER
+docker inspect --format 'ID={{.Id}} Name={{.Name}} Image={{.Image}}' CONTAINER_NAME
+docker inspect --format 'Created={{.Created}} Status={{.State.Status}}' CONTAINER_NAME
 ~~~
 
-Nếu dùng Compose, chạy trong **đúng project directory và đúng tập `-f` files**:
+With Compose, run from the **right project directory with the exact `-f` files**:
 
 ~~~bash
 docker compose ls
@@ -152,27 +152,27 @@ docker compose ps -q api
 docker compose config
 ~~~
 
-Thay `api` bằng tên service thực. `docker compose ps -q api` có thể chỉ trả ID theo trạng thái/phiên bản Compose; dùng `ps -a -q api` khi cần kể cả container exited.
+Replace `api` with the actual service name. `docker compose ps -q api` may filter by running state depending on Compose version; pass `ps -a -q api` when exited containers matter.
 
-**Không dựa vào tên container đoán từ project:** Compose sinh tên có thể thay đổi theo version, `container_name` hoặc project name. Container **ID và labels** đáng tin hơn để đối chiếu.
+**Never rely on guessed container names from project folders:** Compose generated naming varies by version, `container_name`, and project name. Container **IDs and labels** are far more reliable.
 
-### Xem labels của container
+### Inspect Container Labels
 
 ~~~bash
 docker inspect \
   --format 'Project={{index .Config.Labels "com.docker.compose.project"}} Service={{index .Config.Labels "com.docker.compose.service"}}' \
-  TEN_CONTAINER
+  CONTAINER_NAME
 ~~~
 
-Nếu label không có, template có thể in giá trị rỗng; không tự suy container thuộc project bạn đang đứng. Chọn đúng container dựa vào danh sách thực.
+If labels are absent, the format outputs empty values; never assume a container belongs to your current working directory's project without checking. Pick the container from verified listings.
 
-## 7. Bằng chứng then chốt: `docker inspect .Mounts`
+## 7. Key Evidence: `docker inspect .Mounts`
 
 ~~~bash
-docker inspect --format '{{json .Mounts}}' TEN_CONTAINER
+docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
 ~~~
 
-Một mount volume có thể trông như:
+A named volume mount looks like:
 
 ~~~json
 [
@@ -189,7 +189,7 @@ Một mount volume có thể trông như:
 ]
 ~~~
 
-Một bind mount:
+A bind mount:
 
 ~~~json
 [
@@ -204,46 +204,46 @@ Một bind mount:
 ]
 ~~~
 
-Đây là **output minh họa**; các trường/path/Mode/Propagation có thể khác theo Engine và container. Một số driver volumes có source không giống `/var/lib/docker/volumes`.
+These are **illustrative outputs**; fields/paths/Mode/Propagation vary by Engine and container. Volume drivers/plugins may show sources unlike `/var/lib/docker/volumes`.
 
-| Trường | Cần đọc thế nào? |
+| Field | How to read it |
 | --- | --- |
-| `Type` | `volume`, `bind`, `tmpfs`...; chọn nhánh troubleshooting. |
-| `Name` | Định danh volume thực với `Type=volume`; không luôn có ở bind mount. |
-| `Source` | Đường dẫn source mà daemon/runtime cung cấp hoặc mountpoint; với bind là host path. |
-| `Destination` | **Đường dẫn mà process thấy bên trong container**. |
-| `RW` | Nếu false, mount read-only theo metadata. |
-| `Mode` | Tùy cơ chế và mount options, có thể chứa ro, z, Z... |
-| `Driver` | Volume driver, nếu là Docker volume. |
-| `Propagation` | Thuộc tính mount propagation khi có ý nghĩa; ít khi là nguyên nhân lỗi thông thường. |
+| `Type` | `volume`, `bind`, `tmpfs`, etc.; selects the troubleshooting branch. |
+| `Name` | Actual volume identifier for `Type=volume`; absent on bind mounts. |
+| `Source` | Source path supplied by daemon/driver; host path for bind mounts. |
+| `Destination` | **Path visible to the process inside the container**. |
+| `RW` | If `false`, mount is read-only per mount metadata. |
+| `Mode` | Mount options such as `ro`, `z`, `Z`, depending on mechanism. |
+| `Driver` | Volume driver for Docker volumes. |
+| `Propagation` | Mount propagation setting when relevant; rarely the cause of basic missing-data issues. |
 
-**Ba đối chiếu bắt buộc:** đúng container ID? đúng `Destination` mà app đang dùng? đúng `Name/Source` so với dataset kỳ vọng?
+**Three mandatory checks:** right container ID? right `Destination` that the app reads? right `Name`/`Source` matching the expected dataset?
 
-## 8. `HostConfig.Binds` và `Config.Volumes` không thay thế `.Mounts`
+## 8. `HostConfig.Binds` and `Config.Volumes` Do Not Replace `.Mounts`
 
-Bạn cũng có thể xem:
+You can also inspect:
 
 ~~~bash
 docker inspect \
   --format 'Binds={{json .HostConfig.Binds}} Mounts={{json .HostConfig.Mounts}}' \
-  TEN_CONTAINER
+  CONTAINER_NAME
 
 docker inspect \
   --format 'Image-declared-volumes={{json .Config.Volumes}}' \
-  TEN_CONTAINER
+  CONTAINER_NAME
 ~~~
 
-Điểm khác biệt:
+Differences:
 
-- `HostConfig.Binds`/`HostConfig.Mounts` là cấu hình khi tạo container theo các API/options tương ứng.
-- `Config.Volumes` có thể phản ánh **volumes được khai báo ở image/container config** (ví dụ Dockerfile `VOLUME`); **không phải danh sách mọi mount thực tế**.
-- `.Mounts` là dữ liệu dễ dùng nhất để xác nhận **mount types/sources/destinations hiện được Docker báo**.
+- `HostConfig.Binds`/`HostConfig.Mounts` record creation options passed via respective APIs.
+- `Config.Volumes` reflects **volumes declared in image/container config** (e.g., Dockerfile `VOLUME`); **not a complete list of active mounts**.
+- `.Mounts` is the clearest runtime source showing **actual mount types/sources/destinations reported by Docker**.
 
-Một image có thể khai báo `VOLUME /data`; nếu không chỉ định volume có tên, Docker có thể tạo **anonymous volume** khi container được tạo. Nếu bỏ qua điểm này, rất dễ nhầm dữ liệu đã ghi vào writable layer trong khi thực ra nằm trong volume ẩn danh.
+An image declaring `VOLUME /data` prompts Docker to create an **anonymous volume** if no named volume is supplied at creation. Overlooking this tricks operators into thinking data sat in the writable layer when it actually went into an anonymous volume.
 
-## 9. Named volume: tên là định danh, không phải đường dẫn chứa file trong app
+## 9. Named Volumes: The Name Is an Identifier, Not an App Folder Path
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker volume create tr010-example
@@ -252,39 +252,39 @@ docker run --rm \
   alpine:3.21 sh -c 'printf "hello\n" > /data/message.txt'
 ~~~
 
-Ở đây:
+Here:
 
-- `tr010-example` là tên volume **trên daemon hiện tại**.
-- `/data` là mount destination **trong container**.
-- File cần đọc là `/data/message.txt`, không phải `/tr010-example/message.txt`.
-- Khi container `--rm` kết thúc, **named volume `tr010-example` vẫn tồn tại**, trừ khi được xóa riêng.
+- `tr010-example` is the volume name **on the current daemon**.
+- `/data` is the mount destination **inside the container**.
+- The file to read is `/data/message.txt`, not `/tr010-example/message.txt`.
+- When the `--rm` container exits, **named volume `tr010-example` remains**, unless explicitly removed.
 
-**Ví dụ có ghi** chỉ dành cho local/lab, với tên volume phải chưa thuộc dữ liệu của người khác. Trong môi trường thật, không ghi thử vào volume chứa DB production.
+**Write examples** apply strictly to local/lab volumes you verified belong to no one else. Never run test writes against a volume holding a production DB.
 
-## 10. Anonymous volume: dữ liệu có thể còn nhưng khó gắn lại
+## 10. Anonymous Volumes: Data May Persist Yet Be Hard to Reattach
 
-Anonymous volume được Docker đặt tên tự sinh. Ví dụ:
+Docker generates random names for anonymous volumes. Example:
 
 ~~~bash
-docker run -d --name TEN_CONTAINER \
+docker run -d --name CONTAINER_NAME \
   --mount type=volume,target=/data \
   alpine:3.21 sleep 600
 ~~~
 
-Lệnh này là **minh họa cú pháp**, không chạy nguyên xi trên máy đang có container tên trùng. Do `source` bị bỏ, Docker tạo anonymous volume.
+This is **syntax illustration only**; never run verbatim if that container name collides. Omitting `source` creates an anonymous volume.
 
-Truy vết:
+Trace:
 
 ~~~bash
-docker inspect --format '{{json .Mounts}}' TEN_CONTAINER
+docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
 docker volume ls
 ~~~
 
-Nếu container bị recreate, volume ẩn danh có thể không được gắn lại như mong đợi. Docker Compose có thể bảo tồn anonymous volume trong một số thao tác recreate, nhưng `docker compose up -V`/`--renew-anon-volumes` cố ý dùng volume mới; `docker compose down` không tự xóa anonymous volumes nhưng `up` tiếp theo thường không gắn lại vì không có tên ổn định.
+Across recreations, anonymous volumes may not reattach as hoped. Compose may preserve anonymous volumes across certain recreates, whereas `docker compose up -V`/`--renew-anon-volumes` intentionally allocates fresh ones; `docker compose down` does not delete anonymous volumes automatically, yet the next `up` typically will not reattach them since they lack stable names.
 
-**Không nghĩ “docker volume ls có nhiều tên băm” = tất cả đều rác.** Một tên vô nghĩa có thể đang chứa dữ liệu cần khôi phục. Phải xác định bằng container inspect, metadata, thời điểm và kiểm tra nội dung an toàn trước khi xóa.
+**Never assume "hashed names in `docker volume ls` = all junk."** An ugly hash can hold critical data needing recovery. Verify via container inspect, metadata, timestamps, and safe content checks before deleting anything.
 
-## 11. Bind mount: tên thư mục host quyết định dữ liệu nhìn thấy
+## 11. Bind Mounts: Host Folder Path Dictates Visible Data
 
 ~~~bash
 docker run --rm \
@@ -292,28 +292,28 @@ docker run --rm \
   alpine:3.21 ls -la /data
 ~~~
 
-Ví dụ này chỉ chạy được nếu **`/srv/myapp/data` tồn tại trên Docker daemon host** và người dùng có quyền đọc qua Docker. Với remote daemon, source đó **không phải thư mục laptop**. Với Docker Desktop, đường dẫn host được chia sẻ qua cơ chế của Desktop.
+This runs only if **`/srv/myapp/data` exists on the Docker daemon host** and is readable through Docker. On a remote daemon, that source **is not a laptop folder**. On Docker Desktop, host paths go through Desktop's file-sharing layer.
 
-Một cấu hình khác:
+Another case:
 
 ~~~text
 Source=/srv/myapp/data-old
 Destination=/data
 ~~~
 
-có thể hoàn toàn hợp lệ về cú pháp nhưng đọc một dataset **khác**. Docker không biết “data-old” là sai nghiệp vụ.
+is completely valid syntax yet mounts a **different** dataset. Docker has no idea `data-old` is wrong for business logic.
 
-**Không dùng `/var/lib/docker/volumes/NAME/_data` làm bind source để “chữa nhanh” named volume.** Cần tham chiếu volume bằng Docker volume name và API, không kết hợp đường dẫn nội bộ dễ thay đổi với cấu hình mount.
+**Never mount `/var/lib/docker/volumes/NAME/_data` as a bind source to "patch around" named volumes.** Reference volumes via Docker volume names and APIs rather than coupling internal storage layout paths into mount configs.
 
-## 12. Mount đúng loại nhưng sai `Destination`
+## 12. Right Mount Type, Wrong `Destination`
 
-Ví dụ ứng dụng được cấu hình:
+Suppose the app config specifies:
 
 ~~~text
 APP_DATA_DIR=/app/state
 ~~~
 
-Trong khi Compose gắn:
+While Compose mounts:
 
 ~~~yaml
 services:
@@ -326,21 +326,21 @@ volumes:
   mydata:
 ~~~
 
-App ghi vào `/app/state`, còn volume nằm tại `/data`. Hai đường dẫn không liên quan. Dữ liệu có thể nằm trong **container writable layer** và biến mất khi recreate dù volume `mydata` vẫn tồn tại.
+The app writes `/app/state`, while the volume sits at `/data`. The two paths never intersect. Writes land in the **container writable layer** and vanish upon recreate even though `mydata` sits untouched.
 
-### Cách tìm bằng chứng
+### How to Gather Evidence
 
-1. Tìm **data directory hiệu lực** của app từ args/env/config, không đoán từ tên đường dẫn trong tutorial.
-2. Xem `Destination` trong `docker inspect .Mounts`.
-3. Kiểm tra file thực với lệnh chỉ đọc: `ls -la`, `stat`, `find` có giới hạn.
-4. Nếu app dùng symlink, resolve path và xác định mount sau khi canonicalize.
-5. Nếu đang chạy DB, xem DB có dùng data directory khác do phiên bản/image thay đổi không.
+1. Confirm the app's **effective data directory** from args/env/config—never guess from tutorial paths.
+2. Inspect `Destination` in `docker inspect .Mounts`.
+3. Inspect actual files read-only: bounded `ls -la`, `stat`, `find`.
+4. If the app follows symlinks, resolve canonical paths against mounts.
+5. For databases, verify whether an image/version bump changed the default data directory.
 
-**Không di chuyển dữ liệu ngay.** Đầu tiên xác minh đúng location; đổi mount destination có thể làm app khởi động như cài mới hoặc gây data migration ngoài dự kiến.
+**Do not move files immediately.** Confirm the exact locations first; changing mount destinations abruptly can make an app initialize fresh state or trigger unintended migrations.
 
-## 13. Mount che dữ liệu có sẵn của image
+## 13. Mounts Obscure Existing Image Data
 
-Giả sử image có:
+Suppose an image contains:
 
 ~~~text
 Image:
@@ -348,83 +348,83 @@ Image:
   /app/data/defaults.json
 ~~~
 
-Khi một bind mount được gắn vào đúng `/app/data`:
+When a bind mount overlays `/app/data`:
 
 ~~~text
 Container runtime:
   bind source /host/empty-dir -> /app/data
 
-App nhìn thấy /app/data = nội dung /host/empty-dir
-Các file seed.json/defaults.json trong image bị CHE.
+App sees /app/data = contents of /host/empty-dir
+Image's seed.json/defaults.json are OBSCURED.
 ~~~
 
-Docker Docs gọi hiện tượng này là **obscuring data by a mount**. Nó giống việc mount một ổ đĩa khác lên một thư mục Linux đã có file: dữ liệu nền không nhất thiết bị xóa, nhưng không thấy tại vị trí đó khi mount còn hiệu lực.
+Docker Docs calls this **obscuring data by a mount**. Just like mounting a disk over a non-empty Linux directory, underlying files are not necessarily deleted, yet remain hidden while the mount stays active.
 
-### Cách xác nhận an toàn
+### Safe Confirmation
 
-- Inspect mount để biết `Type`, `Destination`, `Source`.
-- Tạo **một container mới từ cùng image nhưng không gắn mount** trong môi trường kiểm tra, chỉ đọc nội dung image tại path tương ứng.
-- Không cố umount một mount ngay bên trong container đang chạy production để “lộ dữ liệu” trở lại. Cách đơn giản hơn là **tạo container mới không có mount**, đúng theo Docker Docs.
+- Inspect the mount for `Type`, `Destination`, and `Source`.
+- Start **a fresh container from the same image with no mount** in a test environment and inspect that path read-only.
+- Never try unmounting inside a running production container to "reveal" files. Launching a **new unmounted container** is simpler and matches Docker Docs guidance.
 
-**Nếu file có sẵn từ image bị che:** Không nên “khôi phục” bằng cách xóa volume hiện tại. Đó là hai nơi lưu khác nhau; trước tiên phải xác định data source nào ứng dụng thật cần.
+**When image seed files are masked:** never "recover" them by deleting the existing volume. They are separate storage locations; decide first which data source the app actually needs.
 
-## 14. Named volume rỗng: vì sao có lúc dữ liệu image được chép vào?
+## 14. Empty Named Volumes: Why Image Data Sometimes Copies In
 
-Một đặc điểm khác biệt với bind mount: khi **một empty named/anonymous volume** được gắn vào thư mục image đã có file, Docker **thường sao chép** nội dung hiện có của destination vào volume mới (copy-up).
+Unlike bind mounts, when an **empty named/anonymous volume** mounts onto a non-empty image directory, Docker **normally copies** existing destination contents into the new volume (copy-up).
 
 ~~~text
 Image /data/seed.txt
           |
-          | gắn empty named volume (copy-up mặc định)
+          | attach empty named volume (default copy-up)
           v
-Volume có /seed.txt
+Volume gets /seed.txt
 
 Image /data/seed.txt
           |
-          | gắn bind mount /host/empty-dir
+          | attach bind mount /host/empty-dir
           v
-Container thấy thư mục rỗng (image file bị che)
+Container sees empty directory (image file obscured)
 ~~~
 
-### Trường hợp không copy-up
+### When Copy-Up Does Not Happen
 
-- Volume đã **có dữ liệu**, Docker không ghi đè toàn bộ bằng dữ liệu image mới.
-- Có option `volume-nocopy` hoặc Compose `volume.nocopy: true`.
-- Source path của image không có file mong muốn.
-- Một mount khác chồng lên đường dẫn con hoặc root khiến tầm nhìn khác.
+- The volume **already contains data**; Docker will not overwrite existing volume data with new image contents.
+- `volume-nocopy` or Compose `volume.nocopy: true` is set.
+- The image path lacks the expected files.
+- Another overlapping mount covers the target path.
 
 ~~~bash
-# Minh họa cú pháp, cần image và volume phù hợp:
+# Syntax illustration requiring valid image and volume:
 docker run --rm \
   --mount type=volume,source=tr010-example,target=/data,volume-nocopy \
   IMAGE:TAG
 ~~~
 
-**Rất quan trọng khi nâng cấp:** Nếu image version mới có seed/default files khác, **named volume cũ không tự được cập nhật** chỉ nhờ recreate. App cần cơ chế migration/versioning rõ ràng nếu muốn cập nhật nội dung trong volume.
+**Crucial during upgrades:** If a newer image changes seed/default files, **an existing named volume does not update automatically** on recreate. Apps need explicit migration/versioning logic to update existing volumes.
 
-## 15. `-v` tự tạo source bind path có thể che lỗi gõ sai
+## 15. `-v` Auto-Creating Bind Paths Masks Typos
 
-Docker CLI có hai kiểu cú pháp:
+Docker CLI has two mount syntaxes:
 
 ~~~bash
-# Bind mount dạng -v, source host path thiếu có thể được tạo thành directory.
+# -v bind mount: missing host source path may be auto-created as a directory.
 docker run -v /host/dataa:/data IMAGE:TAG
 
-# Bind mount dạng --mount mặc định báo lỗi khi source host path không tồn tại.
+# --mount bind mount: errors by default when host source path does not exist.
 docker run --mount type=bind,source=/host/dataa,target=/data IMAGE:TAG
 ~~~
 
-Đây là **minh họa**, không chạy nguyên xi vì image/path là placeholder. Nếu source mong đợi là `/host/data` nhưng bạn gõ `/host/dataa`:
+These are **illustrative only**; image/paths are placeholders. If the intended source is `/host/data` yet you mistype `/host/dataa`:
 
-- `-v` có thể **tạo thư mục rỗng** ở source không tồn tại (trên daemon host), rồi app thấy dữ liệu “biến mất”.
-- `--mount type=bind` mặc định **báo lỗi** `bind source path does not exist`; đây là hành vi fail-fast hữu ích.
-- Phiên bản Docker mới có tùy chọn `bind-create-src` để cho phép tạo source với `--mount`; **không bật** nếu mục tiêu là phát hiện typo.
+- `-v` can **auto-create an empty directory** on the daemon host at the typo path, making the app look like data "vanished."
+- `--mount type=bind` fails cleanly with `bind source path does not exist`—helpful fail-fast behavior.
+- Newer Docker versions offer `bind-create-src` on `--mount`; **keep it off** when you want typos caught.
 
-**Đây là đặc tính của bind source**, không phải named volume. Named volume chưa tồn tại có thể được Docker tạo mới bình thường; điều đó cũng dễ làm bạn dùng một volume rỗng khác tên.
+**This applies to bind sources**, not named volumes. Docker normally auto-creates missing named volumes—which can also mask a mistyped volume name behind an empty new volume.
 
-## 16. Docker Compose bind mount: short syntax và đường dẫn tương đối
+## 16. Docker Compose Bind Mounts: Short Syntax and Relative Paths
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -434,37 +434,37 @@ services:
       - ./data:/var/lib/app
 ~~~
 
-Compose coi `./data` là relative **host source path**, còn `/var/lib/app` là **container destination**. Đường dẫn tương đối cần bắt đầu bằng `.` hoặc `..` để không bị nhầm thành named volume.
+Compose treats `./data` as a relative **host source path** and `/var/lib/app` as the **container destination**. Relative host paths must begin with `.` or `..` so they aren't parsed as named volumes.
 
-### Vì sao `./data` có thể trỏ sai?
+### Why `./data` Can Point Somewhere Unexpected
 
-- Bạn chạy Compose từ một cấu hình/đường dẫn gốc khác dự kiến.
-- Bạn đưa file sang thư mục khác trong CI/CD.
-- Bạn merge nhiều Compose files bằng `-f`, các path được resolve theo **base/first Compose file**, không mặc định theo file override.
-- Bạn thay đổi `--project-directory`.
-- Compose chạy với backend/daemon không phải môi trường local có host folder như bạn nghĩ.
+- Compose ran from a different base path/directory than assumed.
+- Files moved to a new directory in CI/CD.
+- Multiple Compose files merged via `-f` resolve relative paths against the **base/first Compose file**, not override files.
+- `--project-directory` was changed.
+- Compose runs against a backend/daemon that doesn't share the local directory you expect.
 
-**Kiểm tra model trước deploy:**
+**Inspect resolved model before deploying:**
 
-~~~bash
+```bash
 docker compose config
-~~~
+```
 
-Sau deploy, **kiểm tra đường dẫn thật**:
+After deploying, **verify actual runtime paths**:
 
-~~~bash
-docker inspect --format '{{json .Mounts}}' TEN_CONTAINER
-~~~
+```bash
+docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
+```
 
-Không tin chỉ vào `volumes: - ./data:/var/lib/app` trong source file; model sau merge/interpolation có thể khác.
+Never trust `volumes: - ./data:/var/lib/app` in one source YAML alone; merged/interpolated output can differ.
 
-## 17. Compose long syntax để tránh tạo thư mục host rỗng ngoài ý muốn
+## 17. Compose Long Syntax Prevents Accidental Empty Host Folders
 
-Compose short syntax của bind mount có hành vi tương thích cũ: nếu source host path không tồn tại, Compose có thể tạo một **directory rỗng**.
+Compose short-syntax bind mounts keep legacy compatibility: if the host source path is absent, Compose may auto-create an **empty directory**.
 
-Một cấu hình fail-fast rõ ràng:
+Fail-fast long syntax:
 
-~~~yaml
+```yaml
 services:
   api:
     image: example/api:1.0
@@ -475,17 +475,17 @@ services:
         read_only: false
         bind:
           create_host_path: false
-~~~
+```
 
-Với Compose implementation hỗ trợ `bind.create_host_path: false`, source thiếu sẽ **không tự được tạo**, khiến lỗi lộ rõ ngay khi tạo container.
+On Compose versions supporting `bind.create_host_path: false`, missing sources **are not auto-created**, surfacing typos immediately at container creation.
 
-**Không áp dụng mù quáng** vào đường dẫn host mà pipeline chủ ý tạo động. Nếu cần tạo source, nên tạo explicit ở bước provisioning, xác minh owner/perms/contents, rồi mới chạy Compose.
+**Do not apply blindly** to host paths your pipeline intentionally creates dynamically. Better yet, pre-create sources explicitly in provisioning, verify owner/perms/contents, and then run Compose.
 
-### File hay directory?
+### File vs. Directory?
 
-Nếu app cần một file config:
+When an app expects a config file:
 
-~~~yaml
+```yaml
 services:
   app:
     image: example/app:1.0
@@ -496,19 +496,19 @@ services:
         read_only: true
         bind:
           create_host_path: false
-~~~
+```
 
-Đừng để một typo khiến `./app-config.yaml` bị tự tạo thành **directory**, sau đó mount vào đường dẫn ứng dụng dự kiến là file và báo lỗi kỳ lạ.
+Never let a typo make `./app-config.yaml` auto-create as an **empty directory**, mounting a directory onto a path the app expects to open as a file.
 
-## 18. Compose project name: sai project có thể tạo volume khác
+## 18. Compose Project Name: Wrong Project Creates a Different Volume
 
-Compose thường đặt tên volume project-managed theo mẫu:
+Compose defaults project-managed volume names to:
 
 ~~~text
 <project-name>_<volume-key>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -521,37 +521,37 @@ volumes:
   db-data:
 ~~~
 
-Nếu project là `orders`, volume thực thường mang tên `orders_db-data`. Nếu job CI chạy cùng Compose file nhưng project là `orders-staging`, nó có thể tạo volume `orders-staging_db-data` **rỗng**. Container vẫn chạy, song kết quả query có thể khác.
+If the project is `orders`, the actual volume is `orders_db-data`. If a CI job runs the same Compose file under project `orders-staging`, it creates a fresh empty `orders-staging_db-data`. The container runs cleanly yet queries return empty results.
 
-### Thứ tự chọn project name
+### Project Name Precedence
 
-Theo Docker Compose hiện hành, ưu tiên:
+Per current Docker Compose rules, precedence is:
 
-1. Cờ `-p` trên command line.
-2. Biến môi trường `COMPOSE_PROJECT_NAME`.
-3. Top-level `name:` trong Compose model (với nhiều `-f`, giá trị hiệu lực theo merge).
-4. Tên project directory/base file directory theo quy tắc Compose.
-5. Tên current directory trong trường hợp không chỉ định file.
+1. `-p` flag on the command line.
+2. `COMPOSE_PROJECT_NAME` environment variable.
+3. Top-level `name:` in the Compose model (merged result across `-f` files).
+4. Project directory/base file directory per Compose rules.
+5. Current directory name if no file is specified.
 
-**Đừng giả định chỉ thư mục hiện tại quyết định project name.** Hãy kiểm tra nguyên văn lệnh deploy/CI, các biến môi trường và `docker compose config` cùng danh sách volume thật:
+**Never assume folder name alone sets the project name.** Inspect verbatim deploy/CI commands, env vars, `docker compose config`, and actual volume listings:
 
 ~~~bash
 docker compose config
 docker volume ls
-docker volume inspect TEN_VOLUME
+docker volume inspect VOLUME_NAME
 ~~~
 
-Khi điều tra, tìm **cả volume cũ và volume mới** theo các tên project đã từng dùng. Đừng xóa volume mới chỉ vì nó rỗng; cần xác nhận app không ghi dữ liệu mới vào đó trong thời gian sự cố.
+During triage, look for **both old and new volumes** across previously used project names. Never delete the new volume solely because it looks empty; verify the app did not write new data into it during the incident.
 
-## 19. `external: true` và `name:` để dùng volume ổn định
+## 19. `external: true` and `name:` for Stable Volumes
 
-Nếu đã có một volume được quản lý ngoài lifecycle Compose:
+When a volume is managed outside Compose's lifecycle:
 
 ~~~bash
 docker volume create orders-prod-db
 ~~~
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -566,16 +566,16 @@ volumes:
     name: orders-prod-db
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `dbstore` là **logical key** dùng trong Compose file.
-- `orders-prod-db` là **tên volume thực** trên Docker Engine hiện tại.
-- `external: true` yêu cầu volume đã tồn tại; Compose **không tự tạo** nếu thiếu, giúp tránh vô tình lấy một volume project mới rỗng.
-- External volume không bị Compose quản lý/xóa trong lifecycle `down -v` theo semantics của Compose.
+- `dbstore` is the **logical key** inside Compose.
+- `orders-prod-db` is the **actual volume name** on the active Docker Engine.
+- `external: true` requires the volume to exist beforehand; Compose **refuses to auto-create it** if missing, preventing silent fallback to an empty project-prefixed volume.
+- External volumes are not removed by `docker compose down -v` per Compose semantics.
 
-**Đây không phải mẫu triển khai production hoàn chỉnh:** `example/database:1.0` chỉ là placeholder; PostgreSQL/MySQL có data path và requirements riêng. Trước khi đổi sang volume external, xác minh DB format, schema, ownership, backup, image compatibility và liệu dịch vụ cũ đã ngừng ghi an toàn.
+**Not a complete production pattern:** `example/database:1.0` is a placeholder; PostgreSQL/MySQL have specific data paths and requirements. Before switching to an external volume, verify DB format, schema, ownership, backups, image compatibility, and confirm old writers stopped safely.
 
-### `name:` không có `external: true`
+### `name:` Without `external: true`
 
 ~~~yaml
 volumes:
@@ -583,11 +583,11 @@ volumes:
     name: orders-prod-db
 ~~~
 
-Với khai báo này, Compose dùng đúng tên `orders-prod-db` không kèm project prefix, nhưng **đây vẫn là Compose-managed resource**, không tự có ý nghĩa “không xóa được”. Nếu muốn xác nhận và bảo vệ lifecycle một volume đã có sẵn, dùng `external: true` khi phù hợp và review mọi thao tác xoá ngoài Compose.
+Here Compose skips the project prefix and uses `orders-prod-db`, yet it **remains a Compose-managed resource**, not protected from removal. To verify existence and decouple lifecycle from Compose cleanup, add `external: true` where appropriate and govern external deletions separately.
 
-## 20. Cùng tên volume nhưng khác Docker host vẫn là hai nguồn dữ liệu
+## 20. Same Volume Name on Two Docker Hosts Are Still Two Different Datasets
 
-Tên `orders-prod-db` có thể tồn tại trên hai Docker daemons khác nhau:
+`orders-prod-db` can exist on two separate Docker daemons:
 
 ~~~text
 Docker Engine host A:
@@ -597,29 +597,29 @@ Docker Engine host B:
   volume orders-prod-db -> dataset B
 ~~~
 
-Với default `local` volume driver, dữ liệu gắn với host/Engine cụ thể. Một volume plugin/network filesystem có thể cung cấp shared storage khác, nhưng cần kiểm tra `Driver` và `Options` thật, không đoán từ tên.
+With the default `local` volume driver, data stays bound to its host/Engine. Networked volume plugins can provide shared storage, yet you must inspect actual `Driver` and `Options` rather than guessing from the name.
 
-### Dấu hiệu điển hình
+### Typical Clues
 
-- Job deploy được chuyển sang máy/VM mới.
-- Docker context thay đổi.
-- Docker Desktop switch giữa Linux backend/VM.
-- CI runner ephemeral thay host giữa các lần deploy.
-- Swarm service chạy trên node khác nhưng sử dụng driver local, dẫn tới dữ liệu khác host.
+- Deploy job moved to a new VM/host.
+- Docker context changed.
+- Docker Desktop switched Linux backends/VMs.
+- Ephemeral CI runners changed hosts between runs.
+- Swarm task rescheduled onto another node while using `local` driver.
 
-### Chẩn đoán
+### Diagnosis
 
 ~~~bash
 docker context show
 docker info --format 'Engine={{.Name}} Root={{.DockerRootDir}}'
-docker volume inspect TEN_VOLUME
+docker volume inspect VOLUME_NAME
 ~~~
 
-**Không giải thích việc mountpoint có đường dẫn giống nhau là “cùng dữ liệu”** nếu đó là hai hosts khác nhau. Cần đối chiếu host identity, driver/plugin và storage backend.
+**Never cite matching mountpoint paths as proof of "same data"** across two hosts. Verify host identity, driver/plugin, and storage backend.
 
-## 21. Nhiều Compose files và biến môi trường có thể âm thầm đổi mount
+## 21. Multiple Compose Files and Env Vars Can Silently Switch Mounts
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 # compose.yaml
@@ -630,7 +630,7 @@ services:
       - ./data:/app/data
 ~~~
 
-Một override:
+An override:
 
 ~~~yaml
 # compose.prod.yaml
@@ -640,15 +640,15 @@ services:
       - ./prod-data:/app/data
 ~~~
 
-Lệnh:
+Running:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.prod.yaml config
 ~~~
 
-có thể cho mount source khác file base tùy **merge theo target** và đường dẫn được resolve theo **base Compose file đầu tiên** (khi dùng nhiều `-f`). Không nhìn một mình `compose.yaml` hoặc `compose.prod.yaml` rồi suy kết quả.
+can change the mount source per **target-path merge** while resolving relative paths against the **first/base Compose file**. Never read `compose.yaml` or `compose.prod.yaml` in isolation to guess the mount.
 
-### Environment interpolation
+### Environment Interpolation
 
 ~~~yaml
 services:
@@ -662,77 +662,77 @@ services:
           create_host_path: false
 ~~~
 
-Nếu `APP_DATA_HOST_PATH` từ CI hoặc shell khác môi trường cũ, Compose có thể mount một directory khác hoặc báo lỗi. Kiểm tra model bằng:
+If CI or a shell sets a different `APP_DATA_HOST_PATH`, Compose mounts a different directory or errors. Verify the resolved model via:
 
 ~~~bash
 docker compose config
 docker compose config --environment
 ~~~
 
-Lệnh `--environment` phụ thuộc Compose CLI version; nếu không được hỗ trợ, dùng `docker compose config` và kiểm tra biến runtime trong shell/CI theo quyền được phép. **Không in secrets vào log/terminal** khi xem env; biến đường dẫn thông thường và credential phải được xử lý khác nhau.
+`--environment` depends on Compose CLI version; if unsupported, inspect `docker compose config` and authorized shell/CI env vars. **Never print secrets to logs/terminals**; treat path variables and credentials separately.
 
-### Diễn giải an toàn
+### Safe Interpretation
 
-Chỉ thay mount trong Compose sau khi xác minh **cấu hình đã merge**, container ID thực và vị trí dữ liệu. Việc chỉnh một file override nhưng quên `-f` tương ứng có thể khiến deploy không thay đổi như kỳ vọng.
+Only edit Compose mounts after confirming the **merged configuration**, real container ID, and data location. Editing an override file while forgetting its `-f` flag at deploy time leaves deployments unchanged.
 
-## 22. Xung đột mounts, nested mounts và path normalization
+## 22. Conflicting Mounts, Nested Mounts, and Path Normalization
 
-Không chỉ có một mount tại `/data`. Một container có thể có:
+A container can hold more than one mount under `/data`:
 
 ~~~text
 Volume A -> /data
 Bind B   -> /data/config
 ~~~
 
-Khi app đọc `/data/config/app.yaml`, **mount ở đường dẫn con** có thể che nội dung tương ứng trong volume A. Nếu bạn chỉ inspect mount ở `/data`, sẽ hiểu sai data source thật.
+When the app reads `/data/config/app.yaml`, the **nested mount** masks that subpath inside Volume A. Inspecting only `/data` misleads you about the real source.
 
-### Các bước cần làm
+### Steps to Follow
 
-1. Liệt kê **tất cả** entries trong `.Mounts`.
-2. Xác định mountpoint khớp với target path **cụ thể nhất**.
-3. Đối chiếu symlink và canonical path nếu ứng dụng có dùng.
-4. Kiểm tra application current working directory nếu data path được viết tương đối.
-5. Kiểm tra app/version có thay default path giữa hai image releases hay không.
+1. List **all** entries in `.Mounts`.
+2. Identify the **most specific** matching mountpoint for the target path.
+3. Follow symlinks and canonicalize paths if the app uses them.
+4. Check the app's current working directory if the data path is relative.
+5. Check whether an image upgrade changed the app's default data directory.
 
-Ví dụ:
+Example:
 
 ~~~text
 App writes: ./state/db.sqlite
 WorkingDir: /app
 Expected:   /app/state/db.sqlite
 Mount:      /state
-Actual:     file có thể ở container writable layer, không phải volume /state
+Actual:     file lands in container writable layer, not the /state volume
 ~~~
 
-Không dùng tên folder trùng nhau để đoán chúng là cùng mount. **Đường dẫn tuyệt đối bên trong container** mới là căn cứ.
+Never assume matching folder names mean the same mount. **Absolute paths inside the container** govern everything.
 
-## 23. “Không thấy” do permission, không phải do dữ liệu trống
+## 23. "Missing Data" Due to Permissions, Not an Empty Volume
 
-Một process chạy UID/GID không đủ quyền có thể báo `Permission denied` hoặc app xử lý lỗi rồi trả kết quả “chưa có dữ liệu”. Dữ liệu vẫn tồn tại trên mount.
+A process lacking UID/GID rights can get `Permission denied`, or the app may catch the error and show "no data found"—even though the data sits safely on the mount.
 
-Kiểm tra **trong container app đang chạy**:
+Check **inside the running app container**:
 
 ~~~bash
-docker exec TEN_CONTAINER sh -c 'id; ls -ld /data; ls -la /data'
+docker exec CONTAINER_NAME sh -c 'id; ls -ld /data; ls -la /data'
 ~~~
 
-Nếu image không chứa `sh`/`ls` (ví dụ distroless), đừng ép cài tool vào production image. Có thể dùng công cụ observability/`docker cp` theo cơ chế đọc, hoặc một **helper container chỉ-read** được phê duyệt để xem volume (không chạy `chmod/chown` khi chưa hiểu mapping).
+If the image lacks `sh`/`ls` (e.g., distroless), never install tools into production containers. Use observability tooling, authorized read-only `docker cp`, or an approved **read-only helper container** to inspect the volume (never run `chmod`/`chown` without understanding ID mapping).
 
-### Nguồn lỗi thường gặp
+### Common Permission Causes
 
-- App đổi từ root sang UID 10001 sau nâng cấp image.
-- Named volume cũ có file owner UID 0 hoặc UID từ image khác.
-- Bind source host do `-v` tạo được root ownership; app non-root không đọc/ghi được.
-- Docker rootless hoặc `userns-remap` ánh xạ UID/GID khác ở host.
-- ACL, POSIX permissions hoặc các cơ chế filesystem riêng.
-- SELinux/AppArmor từ chối dù `ls -l` trông có vẻ cho phép.
-- Mount `ro` không cho ghi; lỗi không phải dữ liệu biến mất.
+- App upgraded from root to UID 10001.
+- Existing named volume holds UID 0 files or files from another UID.
+- Host bind source auto-created by `-v` is root-owned; non-root app cannot read/write.
+- Rootless Docker or `userns-remap` maps UIDs/GIDs differently on host.
+- ACLs, POSIX modes, or filesystem restrictions.
+- SELinux/AppArmor denying despite permissive `ls -l` bits.
+- `:ro` mount forbids writes; not missing data.
 
-**Không làm `chmod -R 777` hoặc `chown -R` trên production volume để sửa một lỗi chưa xác định.** Cách này có thể làm hỏng permission model hoặc DB, tạo rủi ro bảo mật và gây thời gian dừng lớn.
+**Never run `chmod -R 777` or `chown -R` blindly on production volumes.** That breaks permission models or databases, introduces security risks, and extends downtime.
 
-## 24. Read-only mount: có thể đọc được nhưng không ghi dữ liệu mới
+## 24. Read-Only Mounts: Readable Yet Unwritable for New Data
 
-Với volume:
+On a volume:
 
 ~~~bash
 docker run --rm \
@@ -740,7 +740,7 @@ docker run --rm \
   alpine:3.21 ls -la /data
 ~~~
 
-Với bind:
+On a bind mount:
 
 ~~~yaml
 services:
@@ -755,153 +755,153 @@ services:
           create_host_path: false
 ~~~
 
-**Read-only là trạng thái hợp lệ** nếu app chỉ cần đọc config/seed. Nhưng nếu app cần ghi DB, logs hoặc uploads vào mount `ro`, lỗi write có thể làm các request sau không thấy dữ liệu mới.
+**Read-only is valid** for config/seed paths. Yet if the app tries writing DBs, logs, or uploads to a `:ro` mount, failed writes leave subsequent requests seeing no new data.
 
-Kiểm tra:
+Check:
 
 ~~~bash
-docker inspect --format '{{json .Mounts}}' TEN_CONTAINER
-docker logs --tail 80 TEN_CONTAINER
+docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
+docker logs --tail 80 CONTAINER_NAME
 ~~~
 
-`RW=false` trong inspect là bằng chứng quan trọng. Tuy vậy, lỗi ghi có thể đến từ permissions, quota, disk full hoặc filesystem khác, không chỉ mount `ro`.
+`RW=false` in `inspect` is key evidence. Still, write failures can also stem from permissions, quotas, full disk, or filesystem errors—not solely `ro` mounts.
 
-## 25. SELinux và Docker Desktop: cùng path nhưng quyền khác
+## 25. SELinux and Docker Desktop: Same Path, Different Access
 
-Trên Linux host bật SELinux, labeling có thể hạn chế container truy cập bind source dù Unix permissions thông thường cho phép.
+On SELinux-enabled Linux hosts, security labels can block container access to bind sources despite open Unix modes.
 
-Docker hỗ trợ `:z` và `:Z` cho một số bind-mount forms:
+Docker supports `:z` and `:Z` on some bind-mount forms:
 
-- `:z`: shared label theo mục đích dùng chung.
-- `:Z`: private/unshared label cho container.
+- `:z`: shared label across containers.
+- `:Z`: private/unshared label for one container.
 
-**Cảnh báo lớn:** Relabel host directories có thể ảnh hưởng cả host và container khác. **Không áp `:Z` tùy tiện lên `/home`, `/usr` hay host directory nhạy cảm**; tham khảo host policy, audit logs và hướng dẫn Docker. Một số backend/Swarm service có ngoại lệ về xử lý mount options.
+**Major warning:** Relabeling host directories affects the host and other containers. **Never apply `:Z` carelessly to `/home`, `/usr`, or sensitive host folders**; follow host policies, audit logs, and Docker Docs. Some backends/Swarm services handle mount options differently.
 
-Trên Docker Desktop:
+On Docker Desktop:
 
-- Host file sharing đi qua backend Linux VM với cơ chế riêng.
-- Symlink, permissions, case-sensitivity, file watching/consistency có thể khác Linux native.
-- Một path tồn tại trên shell host nhưng chưa được chia sẻ/được phép qua Desktop có thể tạo lỗi mount.
+- Host file sharing runs through the Linux VM backend.
+- Symlinks, permissions, case sensitivity, and file watching/consistency can differ from native Linux.
+- A path existing on the host shell yet unshared/unauthorized in Desktop settings fails mounting.
 
-**Không phân loại mọi `Permission denied` là SELinux.** Kết hợp logs, app UID/GID, inspect, host filesystem/ACL và audit records theo quyền của người vận hành.
+**Never blame SELinux for every `Permission denied`.** Combine logs, app UID/GID, inspect, host filesystem/ACLs, and authorized audit logs.
 
-## 26. Dữ liệu DB cần đồng nhất phiên bản và cách dừng
+## 26. Database Volumes Require Version Compatibility and Clean Stops
 
-Khi container DB trỏ tới volume cũ, không đủ chỉ thấy file `PG_VERSION` hoặc file database tồn tại. Cần thêm:
+When pointing a DB container at an old volume, seeing `PG_VERSION` or database files is not enough. Also check:
 
-- Database engine **version/data format** có hỗ trợ mở volume cũ không?
-- Service cũ còn ghi vào volume đồng thời không?
-- Filesystem/user permissions có tương thích không?
-- Volume chứa DB data directory đúng hay chỉ folder cha có subdirectory?
-- Migration/schema đã được chạy đúng một lần/đã rollback hợp lệ chưa?
-- Recovery mode/replication/wal/logs có cho phép đọc dữ liệu nhất quán không?
+- Does the DB engine **version/data format** support opening the old volume?
+- Is an old service still writing to the volume concurrently?
+- Are filesystem/user permissions compatible?
+- Does the volume contain the exact DB data directory or a parent directory holding a subdirectory?
+- Did migrations/schemas apply once cleanly or roll back safely?
+- Do recovery mode/replication/WAL/logs allow consistent reads?
 
-**Không mount cùng database directory vào hai server processes độc lập rồi cùng start để “xem có dữ liệu không”**. Nhiều database yêu cầu một writer độc quyền và có cơ chế recovery/lock rất cụ thể.
+**Never attach one database directory to two independent DB servers and start both just to "check the data."** Databases demand exclusive writer locking and strict recovery semantics.
 
-Để kiểm tra DB production, ưu tiên **read-only filesystem inventory, database-native backup/check tools, snapshot nhất quán** và DBA/runbook đúng engine/version. Xác nhận ownership trước khi dừng server hoặc thay data directory.
+For production DB checks, use **read-only filesystem inventories, database-native backup/check tools, consistent snapshots**, and an engine/version-specific DBA runbook. Confirm ownership before stopping servers or swapping data directories.
 
-## 27. Quy trình tìm dataset cũ mà không động vào nội dung
+## 27. Finding Old Datasets Without Touching Their Contents
 
-### 27.1. Liệt kê volumes hiện có
+### 27.1. List Existing Volumes
 
 ~~~bash
 docker volume ls
 docker volume ls --filter driver=local
 ~~~
 
-Đây chỉ là **metadata lookup**. Không nên kết luận volume nào “rỗng” dựa trên tên hoặc ngày tạo.
+This is **metadata lookup** only. Never judge a volume "empty" by its name or creation date.
 
-### 27.2. Inspect những volume nghi vấn
-
-~~~bash
-docker volume inspect TEN_VOLUME
-docker volume inspect --format 'Name={{.Name}} Driver={{.Driver}} Mountpoint={{.Mountpoint}}' TEN_VOLUME
-~~~
-
-`Mountpoint` có thể là path do Engine/plugin quản lý; **đừng trực tiếp chỉnh sửa directory này**. Trên remote daemon, path thuộc host đó, không thuộc client.
-
-### 27.3. Đối chiếu container reference
+### 27.2. Inspect Suspected Volumes
 
 ~~~bash
-docker ps -a --filter volume=TEN_VOLUME
-docker inspect --format '{{json .Mounts}}' TEN_CONTAINER
+docker volume inspect VOLUME_NAME
+docker volume inspect --format 'Name={{.Name}} Driver={{.Driver}} Mountpoint={{.Mountpoint}}' VOLUME_NAME
 ~~~
 
-Lọc container theo volume hữu ích để tìm liên hệ, nhưng container cũ đã bị xóa có thể không còn reference. Một volume không có container dùng **không đồng nghĩa là được phép xóa**.
+`Mountpoint` is an Engine/plugin-managed path; **never edit this directory directly**. On remote daemons, that path sits on the remote host, not the client.
 
-### 27.4. Nếu cần xác minh nội dung
+### 27.3. Cross-Check Container References
 
-Sử dụng **một helper container chỉ-read, image tin cậy** trên Engine tương ứng, đọc một vài file metadata/marker vô hại; không khởi động database hoặc chạy script “khởi tạo”:
+~~~bash
+docker ps -a --filter volume=VOLUME_NAME
+docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
+~~~
+
+Filtering containers by volume helps locate links, though removed old containers no longer show. An unreferenced volume **never means safe to delete**.
+
+### 27.4. Verify Contents Read-Only if Needed
+
+Use a **trusted read-only helper container** on the target Engine to inspect harmless markers/metadata—never start a database or "init" script:
 
 ~~~bash
 docker run --rm \
-  --mount type=volume,source=TEN_VOLUME,target=/inspect,readonly \
+  --mount type=volume,source=VOLUME_NAME,target=/inspect,readonly \
   alpine:3.21 sh -c 'id; ls -la /inspect'
 ~~~
 
-Ví dụ này chỉ phù hợp khi volume có thể mount read-only, permission/driver cho phép và người vận hành được quyền truy cập. Nó **không đảm bảo snapshot nhất quán khi app đang ghi**. Với dữ liệu nhạy cảm, hạn chế output và audit truy cập.
+Only use when the volume supports read-only mounting, permissions/driver allow it, and you are authorized. It **does not guarantee a consistent snapshot if an app is actively writing**. Limit output and audit access for sensitive data.
 
-## 28. Khôi phục an toàn: “chỉ đổi mount” hay cần sao chép?
+## 28. Safe Recovery: Simply Swap Mounts or Copy Data?
 
-Các tình huống:
+Scenarios:
 
-| Bằng chứng | Hướng xử lý ưu tiên |
+| Evidence | Preferred approach |
 | --- | --- |
-| Đúng dataset còn trong named volume cũ; container mới dùng volume khác | Đổi source mount **trở lại volume cũ**, sau khi đánh giá compatibility/writer. |
-| Dữ liệu ở bind path cũ; Compose trỏ path mới | Khôi phục path config đúng, xác minh path tồn tại và ownership. |
-| Image seed files bị bind rỗng che | Quyết định rõ app cần seed từ image hay host override; tạo container đúng design. |
-| Dữ liệu nằm trong writable layer container cũ còn giữ | Cân nhắc trích xuất **read-only qua công cụ phù hợp**, backup; không xóa container cũ. |
-| Anonymous volume cũ còn tồn tại | Xác định bằng inspect/backup/metadata trước khi gắn bằng tên thực. |
-| Dữ liệu source đã bị xóa hoặc hỏng thật | Chuyển sang backup/snapshot/DB recovery runbook, không coi mount fix là đủ. |
-| Dữ liệu đã được app mới ghi ở source mới | Cần **reconcile/merge** với dữ liệu cũ theo nghiệp vụ, không ghi đè mù quáng. |
+| Right dataset sits in old named volume; new container uses another volume | Switch mount source **back to old volume**, after checking compatibility/writers. |
+| Data sits in old bind path; Compose points to new path | Restore right path config; verify path existence and ownership. |
+| Image seed files obscured by empty bind | Decide whether app wants image seeds or host overrides; configure cleanly. |
+| Data sits inside preserved old container's writable layer | Extract **read-only via safe tooling**, back up; keep old container intact. |
+| Old anonymous volume still exists | Identify via inspect/backup/metadata before migrating to a named volume. |
+| Source data truly deleted or corrupted | Follow backup/snapshot/DB recovery runbook; mount swap alone won't help. |
+| App wrote new records into the wrong new source | **Reconcile/merge** with old data per business logic; never overwrite blindly. |
 
-### Một nguyên tắc phục hồi
+### Recovery Principle
 
-**Đừng chép dữ liệu DB sống bằng `cp -r`/`tar` rồi xem đó là backup nhất quán**. Nếu có active writer, filesystem copy có thể lấy các file ở những thời điểm khác nhau. Cần dừng writer/quiesce hoặc dùng database-native backup và snapshot được engine hỗ trợ, thử restore riêng rồi mới switch.
+**Never copy live DB files with `cp -r`/`tar` and call it a consistent backup.** Active writers produce torn reads across files. Quiesce/stop writers or use DB-native backups/engine snapshots, test restores separately, and then switch.
 
-### Tránh clone mà không kiểm tra
+### Avoid Unverified Cloning
 
-Một helper container có thể copy giữa hai volumes, nhưng hành động này dễ ghi đè và thay ownership. Trong bài troubleshooting, chỉ trình bày **kiểm tra read-only**. Việc copy/restore thực tế phải thuộc runbook có backup, staging validation và người có quyền phê duyệt.
+Helper containers can copy between volumes, yet copying risks overwriting data and altering ownership. This troubleshooting guide limits live examples to **read-only checks**. Production copy/restore belongs in approved runbooks with backups and staging verification.
 
-## 29. Một checklist điều tra 10 phút đầu
+## 29. First 10-Minute Investigation Checklist
 
-| Thời điểm | Thu thập | Câu hỏi |
+| Time | Collect | Question |
 | --- | --- | --- |
-| 0–2 phút | Context/Engine, incident timeline, deploy ID | Có đổi host hoặc môi trường không? |
-| 2–4 phút | Compose effective config, container IDs, image version | Container mới khác cũ ở những gì? |
-| 4–6 phút | `.Mounts` Type/Source/Name/Destination/RW | App đang thực sự mount dataset nào? |
-| 6–8 phút | Volumes list/inspect, host bind path, app data path | Dữ liệu cũ đang ở volume/path nào? |
-| 8–10 phút | Read-only metadata, logs/errors/permissions | Là sai nguồn, bị che, sai quyền hay có mất/hỏng thật? |
+| 0–2 min | Context/Engine, incident timeline, deploy ID | Did host or environment change? |
+| 2–4 min | Effective Compose config, container IDs, image version | What changed between old and new containers? |
+| 4–6 min | `.Mounts` Type/Source/Name/Destination/RW | Which dataset is the app actually mounting? |
+| 6–8 min | Volumes list/inspect, host bind path, app data path | Where does the old data reside? |
+| 8–10 min | Read-only metadata, logs/errors/permissions | Wrong source, masked, bad perms, or true data loss/corruption? |
 
-Con số phút chỉ gợi ý **thứ tự ưu tiên**, không phải SLA hoặc cam kết thời gian. Một production DB lớn/remote storage có thể cần điều tra lâu hơn và phải ưu tiên bảo toàn tính nhất quán.
+Minute markers suggest **priority order**, not SLAs. Large production DBs or remote storage take longer and demand protecting consistency first.
 
-### Các lệnh tóm tắt (đọc-only)
+### Summary Commands (Read-Only)
 
 ~~~bash
 docker context show
 docker info --format 'Engine={{.Name}} Root={{.DockerRootDir}}'
 docker ps -a
-docker inspect --format '{{json .Mounts}}' TEN_CONTAINER
-docker inspect --format '{{json .Config.Labels}}' TEN_CONTAINER
+docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
+docker inspect --format '{{json .Config.Labels}}' CONTAINER_NAME
 docker volume ls
-docker volume inspect TEN_VOLUME
-docker logs --tail 80 TEN_CONTAINER
+docker volume inspect VOLUME_NAME
+docker logs --tail 80 CONTAINER_NAME
 docker compose config
 ~~~
 
-`docker compose config` chỉ chạy khi bạn đang dùng đúng Compose inputs; không “bắt buộc” trên một container tạo bằng `docker run`.
+Run `docker compose config` only with the matching Compose inputs; it is irrelevant for standalone `docker run` containers.
 
-## 30. Lab A — tạo dataset thật ở named volume và cố tình đọc volume sai
+## 30. Lab A — Create a Real Dataset in a Named Volume and Intentionally Mount the Wrong One
 
-Lab này dùng **Alpine 3.21** với một file marker nhỏ, không sử dụng database thật, không mount host secrets hoặc Docker socket.
+Uses **Alpine 3.21** with a tiny marker file—no real database, no host secrets, and no Docker socket.
 
-### Điều kiện và an toàn
+### Prerequisites and Safety
 
-- Docker Engine local/lab có quyền tạo Docker volumes và containers.
-- Docker context **không trỏ tới production**.
-- Hai tên `tr010-original`, `tr010-other` và container `tr010-reader` **chưa được dùng**.
-- Có thể pull image `alpine:3.21` hoặc image đã có ở cache.
-- Lệnh `docker volume rm` cuối bài **chỉ được chạy nếu đúng hai volume bạn vừa tạo cho lab, đã kiểm tra và không chứa dữ liệu cần giữ**.
+- Local/lab Docker Engine permitting volume and container creation.
+- Docker context **does not point to production**.
+- Names `tr010-original`, `tr010-other`, and container `tr010-reader` **are unused**.
+- `alpine:3.21` pullable or cached.
+- Run `docker volume rm` at the end **only on the two lab volumes you created after verifying no needed data remains**.
 
 ### Preflight
 
@@ -912,9 +912,9 @@ docker volume ls
 docker ps -a --filter name=tr010-
 ~~~
 
-Nếu tên lab đã tồn tại, **đổi prefix thống nhất** trước khi chạy; không dùng `docker volume rm` để giải phóng tên.
+If lab names already exist, **pick a unique prefix consistently** before running; never run `docker volume rm` to free a taken name.
 
-### Bước 1 — Tạo hai named volumes
+### Step 1 — Create Two Named Volumes
 
 ~~~bash
 docker volume create tr010-original
@@ -922,9 +922,9 @@ docker volume create tr010-other
 docker volume inspect tr010-original tr010-other
 ~~~
 
-Hai volume cùng loại `local` trên một Engine có thể có mountpoint gần nhau, nhưng là **hai nguồn dữ liệu khác nhau**.
+Two `local` volumes on one Engine sit under neighboring mountpoints, yet remain **two completely separate datasets**.
 
-### Bước 2 — Ghi một marker vô hại vào volume gốc
+### Step 2 — Write a Harmless Marker to the Original Volume
 
 ~~~bash
 docker run --rm \
@@ -933,7 +933,7 @@ docker run --rm \
   sh -c 'printf "source=original\nrecord=order-42\n" > /data/marker.txt'
 ~~~
 
-Kiểm tra chỉ-read:
+Verify read-only:
 
 ~~~bash
 docker run --rm \
@@ -941,18 +941,18 @@ docker run --rm \
   alpine:3.21 cat /data/marker.txt
 ~~~
 
-Output mong đợi:
+Expected output:
 
 ~~~text
 source=original
 record=order-42
 ~~~
 
-**Điểm cốt lõi:** `--rm` xóa container tạm đã chạy; named volume và marker vẫn tồn tại.
+**Key point:** `--rm` removes the temporary container; the named volume and marker survive.
 
-## 31. Lab A — cố tình gắn nhầm volume và điều tra
+## 31. Lab A — Intentionally Attach the Wrong Volume and Diagnose
 
-### Bước 3 — Tạo reader mount vào volume khác
+### Step 3 — Start Reader Mounted to the Other Volume
 
 ~~~bash
 docker run -d --name tr010-reader \
@@ -960,14 +960,14 @@ docker run -d --name tr010-reader \
   alpine:3.21 sleep 600
 ~~~
 
-Vì `tr010-other` là volume riêng và chưa được ghi marker, container reader **không thấy** file từ `tr010-original`.
+Because `tr010-other` is separate and empty, `tr010-reader` **does not see** `tr010-original`'s file.
 
 ~~~bash
 docker exec tr010-reader sh -c \
   'ls -la /data; if test -e /data/marker.txt; then echo "UNEXPECTED marker found"; else echo "EXPECTED missing marker"; fi'
 ~~~
 
-### Bước 4 — Đọc metadata trước khi sửa
+### Step 4 — Read Metadata Before Fixing
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' tr010-reader
@@ -975,7 +975,7 @@ docker inspect --format 'Image={{.Image}} Status={{.State.Status}}' tr010-reader
 docker volume inspect tr010-original tr010-other
 ~~~
 
-Bạn phải thấy mount reader có:
+Expect reader's mount to show:
 
 ~~~text
 Type=volume
@@ -984,9 +984,9 @@ Destination=/data
 RW=false
 ~~~
 
-**Chẩn đoán:** Application path đúng `/data`, quyền đọc phù hợp, nhưng **volume name sai**. Đây không phải bằng chứng `tr010-original` đã bị xóa.
+**Diagnosis:** app path `/data` is right and read permission is fine, yet the **volume name is wrong**. There is zero evidence `tr010-original` was deleted.
 
-### Bước 5 — Sửa source bằng container mới, không copy dữ liệu
+### Step 5 — Fix Source via a New Container Without Copying Data
 
 ~~~bash
 docker stop tr010-reader
@@ -1000,13 +1000,13 @@ docker inspect --format '{{json .Mounts}}' tr010-reader
 docker exec tr010-reader cat /data/marker.txt
 ~~~
 
-Output nay có marker đã được ghi từ bước 2. Bạn chỉ **đổi mount source** bằng cách tạo lại reader; **không có lệnh copy/chuyển dữ liệu** giữa hai volumes.
+Output now shows Step 2's marker. We merely **switched the mount source** by recreating the reader—**zero data copying** between volumes.
 
-**Lưu ý production:** Recreate container gắn database volume thật có yêu cầu dừng writer, version/schema compatibility, backup và kế hoạch rollout. Lab Alpine chỉ đọc marker nên không thay thế DB recovery runbook.
+**Production note:** Recreating a container attached to a real database volume requires quiescing writers, verifying version/schema compatibility, backups, and a rollout plan. This Alpine read-only lab does not replace a DB recovery runbook.
 
-## 32. Lab A — kiểm tra độc lập và dọn tài nguyên
+## 32. Lab A — Independent Verification and Cleanup
 
-### Xác nhận hai volumes khác nhau
+### Confirm the Two Volumes Remain Distinct
 
 ~~~bash
 docker run --rm \
@@ -1018,16 +1018,16 @@ docker run --rm \
   alpine:3.21 cat /data/marker.txt
 ~~~
 
-Nếu kết quả khác dự kiến, xem lại thực tế tool outputs; không ép xóa/ghi đè volume.
+If results differ from expectations, inspect actual outputs rather than forcing deletions/overwrites.
 
-### Dọn container trước
+### Remove Container First
 
 ~~~bash
 docker stop tr010-reader
 docker rm tr010-reader
 ~~~
 
-### Chỉ xóa volumes lab khi đã xác minh đúng ownership
+### Remove Lab Volumes Only After Confirming Ownership
 
 ~~~bash
 docker volume inspect tr010-original tr010-other
@@ -1035,19 +1035,19 @@ docker ps -a --filter volume=tr010-original
 docker ps -a --filter volume=tr010-other
 ~~~
 
-Nếu chắc chắn hai volumes chỉ chứa marker lab và **không được container nào dùng**, có thể dọn:
+Once sure both hold only lab markers and **no containers reference them**, remove:
 
 ~~~bash
 docker volume rm tr010-original tr010-other
 ~~~
 
-**Không dùng** `docker volume prune` hoặc `docker system prune --volumes` để dọn lab. Nếu có bất kỳ nghi ngờ volume thuộc một công việc khác, **giữ nguyên** và báo owner.
+**Never run** `docker volume prune` or `docker system prune --volumes` to clean labs. If in any doubt about ownership, **leave it intact** and check with the owner.
 
-## 33. Lab B — tái hiện bind mount trỏ sai thư mục
+## 33. Lab B — Reproduce a Bind Mount Pointing to the Wrong Directory
 
-Lab tiếp theo tạo một Compose project riêng, không có named volume/database/port. Dữ liệu là một marker trong thư mục bạn chủ động tạo trên host.
+This lab uses an isolated Compose project without named volumes, databases, or ports—just markers in host folders you create.
 
-### Cấu trúc
+### Layout
 
 ~~~text
 tr010-bind-lab/
@@ -1058,9 +1058,9 @@ tr010-bind-lab/
     └── marker.txt
 ~~~
 
-Các file này là **đầu vào học viên tự tạo trong thư mục thực hành**. Việc soạn Markdown bài học không tạo thêm file nào ngoài hai file được giao.
+These files are **created by the learner inside a dedicated practice directory**. Authoring this lesson creates no extra files outside the assigned doc pair.
 
-### Tạo thư mục và markers trên Bash/Zsh
+### Create Directories and Markers in Bash/Zsh
 
 ~~~bash
 mkdir -p tr010-bind-lab/expected-data tr010-bind-lab/other-data
@@ -1069,7 +1069,7 @@ printf 'source=expected\n' > expected-data/marker.txt
 printf 'source=other\n' > other-data/marker.txt
 ~~~
 
-Nếu dùng PowerShell:
+In PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force .\tr010-bind-lab\expected-data
@@ -1079,11 +1079,11 @@ Set-Content -LiteralPath .\expected-data\marker.txt -Value 'source=expected'
 Set-Content -LiteralPath .\other-data\marker.txt -Value 'source=other'
 ~~~
 
-**Không dùng thư mục đang chứa dữ liệu cá nhân hoặc production.** `tr010-bind-lab` phải là một lab directory mới mà bạn sở hữu.
+**Never use a directory holding personal or production data.** `tr010-bind-lab` must be a new directory you own.
 
-## 34. Lab B — Compose fail-fast với bind source đã biết
+## 34. Lab B — Fail-Fast Compose with Verified Bind Source
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ~~~yaml
 name: tr010binddemo
@@ -1101,15 +1101,15 @@ services:
           create_host_path: false
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `source: ./expected-data` được Compose resolve theo base project/file.
-- `target: /data` là path trong container.
-- `read_only: true` giảm rủi ro reader làm thay đổi marker trên host.
-- `create_host_path: false` làm Compose báo lỗi nếu source host path không tồn tại thay vì tự tạo thư mục rỗng.
-- `command: sleep 600` chỉ giữ container sống trong khoảng thời gian hữu hạn để quan sát.
+- `source: ./expected-data` resolves relative to project/base Compose file.
+- `target: /data` is the container path.
+- `read_only: true` prevents the reader from mutating host markers.
+- `create_host_path: false` forces Compose to error if the host source is missing rather than silently creating an empty folder.
+- `command: sleep 600` keeps the container alive briefly for inspection.
 
-### Chạy và kiểm chứng source đúng
+### Run and Verify the Right Source
 
 ~~~bash
 docker context show
@@ -1119,43 +1119,43 @@ docker compose ps -a
 docker compose exec -T reader cat /data/marker.txt
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 source=expected
 ~~~
 
-Đọc mount thực từ container ID. Trên Bash/Zsh:
+Inspect actual mount from container ID (Bash/Zsh):
 
 ~~~bash
 cid=$(docker compose ps -q reader)
 docker inspect --format '{{json .Mounts}}' "$cid"
 ~~~
 
-Trên PowerShell:
+PowerShell:
 
 ~~~powershell
 $cid = docker compose ps -q reader
 docker inspect --format '{{json .Mounts}}' $cid
 ~~~
 
-Kiểm tra `Source` trỏ tới **thư mục expected-data thực** và `Destination=/data`, `RW=false`.
+Confirm `Source` points to the **actual `expected-data` folder** with `Destination=/data` and `RW=false`.
 
-## 35. Lab B — đổi nhầm source để tái hiện lỗi
+## 35. Lab B — Point to Wrong Source to Reproduce the Error
 
-Trong `compose.yaml` vừa tạo, **chỉ thay**:
+In `compose.yaml`, **change only**:
 
 ~~~yaml
-# Trước:
+# Before:
 source: ./expected-data
 
-# Sau:
+# After:
 source: ./other-data
 ~~~
 
-Đây là **đoạn thay đổi minh họa**, không phải toàn bộ Compose file. Vì `other-data` đã tồn tại, cấu hình vẫn hợp lệ và container có thể chạy; đó là điểm quan trọng của tình huống.
+This is an **illustrative diff**, not a full Compose file. Because `other-data` exists, the config stays valid and the container runs—precisely why this mistake passes unnoticed.
 
-### Triển khai lại trong lab
+### Redeploy in the Lab
 
 ~~~bash
 docker compose config
@@ -1169,28 +1169,28 @@ Output:
 source=other
 ~~~
 
-Trong khi file dữ liệu đúng **vẫn còn**:
+Meanwhile the true data file **remains intact**:
 
 ~~~bash
 cat expected-data/marker.txt
 ~~~
 
-PowerShell tương đương:
+PowerShell equivalent:
 
 ~~~powershell
 Get-Content -LiteralPath .\expected-data\marker.txt
 ~~~
 
-**Kết luận dựa trên bằng chứng:**
+**Evidence-based conclusion:**
 
-- File source ở host vẫn có `source=expected`.
-- Container mới nhìn thấy `source=other`.
-- `docker inspect .Mounts` cho thấy bind source thực đã thay đổi.
-- Không có cơ sở kết luận Docker xóa dữ liệu gốc; container chỉ đang đọc **thư mục khác**.
+- Host source still contains `source=expected`.
+- New container sees `source=other`.
+- `docker inspect .Mounts` confirms the bind source path changed.
+- Zero grounds to claim Docker deleted the original data; the container simply reads a **different directory**.
 
-### Sửa lại
+### Restore
 
-Đổi `source: ./other-data` về `source: ./expected-data` rồi:
+Change `source: ./other-data` back to `source: ./expected-data`, then:
 
 ~~~bash
 docker compose config
@@ -1198,11 +1198,11 @@ docker compose up -d --force-recreate
 docker compose exec -T reader cat /data/marker.txt
 ~~~
 
-Output trở lại `source=expected`. Khi production có writer hoặc service stateful, **không tự `--force-recreate`** mà phải có kế hoạch dừng/quiesce, backup và rollback.
+Output returns `source=expected`. In production with active writers or stateful services, **never run `--force-recreate` casually**—plan writer stop/quiesce, backups, and rollbacks.
 
-## 36. Lab B — path không tồn tại và cách fail-fast bảo vệ dữ liệu
+## 36. Lab B — Nonexistent Path and How Fail-Fast Protects Data
 
-Giả sử ai đó gõ nhầm:
+Suppose someone mistypes:
 
 ~~~yaml
 volumes:
@@ -1214,32 +1214,32 @@ volumes:
       create_host_path: false
 ~~~
 
-Vì `expectedd-data` không tồn tại và `create_host_path: false`, Compose/Engine sẽ **báo lỗi tạo container** thay vì âm thầm dùng một host folder mới rỗng.
+Because `expectedd-data` does not exist and `create_host_path: false` is set, Compose/Engine **errors at container creation** instead of silently mounting a fresh empty host folder.
 
-**Tại sao lỗi ngay lúc start lại tốt?** Với một ứng dụng stateful, chạy trên một folder rỗng có thể dẫn tới tự tạo DB mới, migration sai và tạo thêm state cần reconcile. Fail-fast giúp người vận hành phát hiện typo trước khi app khởi tạo dữ liệu.
+**Why failing at startup is good:** on a stateful app, launching against an empty directory can initialize a blank DB, run improper migrations, and split state needing painful reconciliation. Fail-fast catches typos before initialization happens.
 
-**Không tạo thư mục `expectedd-data` chỉ để bắt lỗi biến mất.** Phải sửa lại đúng `expected-data`.
+**Never create `expectedd-data` just to clear the error.** Fix the typo back to `expected-data`.
 
-### Dọn đúng Compose project
+### Clean Up Only the Compose Project
 
-Trong `tr010-bind-lab`:
+Inside `tr010-bind-lab`:
 
 ~~~bash
 docker compose ps -a
 docker compose down
 ~~~
 
-Các file `expected-data/marker.txt` và `other-data/marker.txt` vẫn tồn tại **trên host**. `docker compose down` xóa container/network của project theo cấu hình; không tự xóa host bind directories.
+`expected-data/marker.txt` and `other-data/marker.txt` remain **on the host**. `docker compose down` removes project containers and networks, not host bind directories.
 
-Khi không cần nữa, người học có thể tự xóa **đúng thư mục lab do mình tạo** theo hệ điều hành, sau khi kiểm tra không chứa dữ liệu khác. Không xóa host directory bằng cách nhầm lẫn với Docker volume cleanup.
+When finished, you may delete **only the lab directory you created** via your OS after confirming it holds nothing else. Never confuse host folders with Docker volume cleanup.
 
-## 37. Lab C tùy chọn — image content bị che, volume copy-up khác bind
+## 37. Optional Lab C — Image Contents Obscured; Volume Copy-Up vs. Bind Mounts
 
-Lab này giải thích hiện tượng mà nhiều người nhầm là “Docker tự xóa seed files”.
+This lab explains the behavior many misread as "Docker deleted my seed files."
 
-### Tạo một image có file mặc định
+### Create an Image with Default Files
 
-Trong **thư mục thực hành riêng** với một `Dockerfile`:
+In a **dedicated practice directory** with a `Dockerfile`:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -1254,11 +1254,11 @@ docker build -t tr010-seed:1.0 .
 docker run --rm tr010-seed:1.0
 ~~~
 
-Kỳ vọng `source=image`.
+Expected: `source=image`.
 
-### Kiểm tra empty named volume copy-up
+### Test Empty Named Volume Copy-Up
 
-Chỉ dùng tên chưa tồn tại:
+Use only unused names:
 
 ~~~bash
 docker volume create tr010-seed-data
@@ -1267,9 +1267,9 @@ docker run --rm \
   tr010-seed:1.0
 ~~~
 
-Trong điều kiện volume thật sự **rỗng** và Docker copy-up mặc định, bạn vẫn đọc được `source=image` vì file `seed.txt` được sao chép từ image vào volume lúc gắn.
+When the volume is truly **empty** under default Docker copy-up, you still read `source=image` because `seed.txt` copied from the image into the volume on mount.
 
-### Kiểm tra không copy-up
+### Test `volume-nocopy`
 
 ~~~bash
 docker volume create tr010-nocopy
@@ -1278,11 +1278,11 @@ docker run --rm \
   tr010-seed:1.0
 ~~~
 
-Command mặc định `cat /demo/seed.txt` có thể **thất bại** vì volume rỗng che `seed.txt` và `volume-nocopy` ngăn copy-up. Container exit nonzero ở bước này là **kết quả mong đợi cho minh họa**, không phải image đã bị hỏng.
+Default `cat /demo/seed.txt` **fails** because the empty volume obscures `seed.txt` and `volume-nocopy` prevents copy-up. Non-zero exit here is the **expected demonstration outcome**, not a broken image.
 
-### Đối chiếu với bind rỗng
+### Compare Against an Empty Bind Mount
 
-Tạo một host folder rỗng `./empty-bind` trong thư mục lab, rồi:
+Create an empty host directory `./empty-bind` inside the lab folder, then:
 
 ~~~bash
 docker run --rm \
@@ -1290,9 +1290,9 @@ docker run --rm \
   tr010-seed:1.0
 ~~~
 
-File trong image cũng bị **che**, vì bind mount không copy-up. Lệnh này dành cho Bash/Zsh với Docker Engine local/host path thích hợp; PowerShell cần chuẩn hóa absolute path theo môi trường và Docker Desktop host sharing.
+The image file is also **obscured** because bind mounts never copy-up. This uses Bash/Zsh with local/host path compatibility; PowerShell requires adapting the absolute path and Desktop sharing rules.
 
-### Dọn đúng artifact lab
+### Clean Up Exact Lab Artifacts
 
 ~~~bash
 docker volume inspect tr010-seed-data tr010-nocopy
@@ -1300,59 +1300,59 @@ docker ps -a --filter volume=tr010-seed-data
 docker ps -a --filter volume=tr010-nocopy
 ~~~
 
-Khi chắc chắn đúng volumes lab và không có container đang dùng:
+Once sure both belong solely to the lab and no containers use them:
 
 ~~~bash
 docker volume rm tr010-seed-data tr010-nocopy
 docker image rm tr010-seed:1.0
 ~~~
 
-**Không chạy** nếu các tên trùng artifact của người khác; chỉ dọn resource bạn tạo. Nếu còn container dùng image, `docker image rm` có thể thất bại — không ép xóa toàn cục.
+**Do not run** if names match someone else's artifacts; remove only resources you created. If a container still references the image, `docker image rm` fails—do not force-delete globally.
 
-## 38. Case study: project name đổi làm database giống như “reset”
+## 38. Case Study: Project Name Change Makes the Database Look "Reset"
 
-### Bối cảnh
+### Context
 
-Trước deploy:
+Before deploy:
 
 ~~~text
 docker compose -p orders up -d
 Actual volume: orders_db-data
-Dataset: có 120.000 đơn hàng
+Dataset: 120,000 orders
 ~~~
 
-Sau khi chuyển CI script:
+After changing a CI script:
 
 ~~~text
 COMPOSE_PROJECT_NAME=orders-canary
 Actual volume: orders-canary_db-data
-Dataset: trống, app khởi tạo cấu trúc mới
+Dataset: empty; app initialized fresh schema
 ~~~
 
-Ứng dụng kết nối được DB và không báo lỗi, nhưng API hiển thị không có đơn hàng.
+The app connects to the DB cleanly with zero errors, yet the API shows zero orders.
 
-### Phân tích nguyên nhân
+### Root Cause Analysis
 
-1. Cùng logical volume key `db-data` trong Compose.
-2. **Khác Compose project name** nên tên volume thực khác.
-3. Named volume cũ không tự bị xóa.
-4. DB image có thể khởi tạo một database mới trên volume rỗng.
-5. Cần xác minh có writes mới trên canary volume hay không trước khi chuyển trở lại.
+1. Same logical volume key `db-data` in Compose.
+2. **Different Compose project name** produced a different actual volume name.
+3. The old named volume was not deleted.
+4. The DB image initialized an empty database inside the new volume.
+5. Check whether new writes hit the canary volume before switching back.
 
-### Hướng khắc phục
+### Remediation
 
-- Inspect container mới: `.Mounts[].Name`.
-- So sánh cả hai volumes bằng `docker volume inspect` và kiểm tra **read-only** metadata khi được phép.
-- Xác nhận tính tương thích DB engine, schema version, backup và writer lifecycle.
-- Sửa project name hoặc khai báo **external volume** có tên cố định theo thiết kế.
-- Recreate/rollout container dùng đúng volume sau khi dừng/quiesce writer.
-- Nếu volume canary có dữ liệu mới, **không xóa/ghi đè**, cần reconcile theo nghiệp vụ.
+- Inspect the new container: `.Mounts[].Name`.
+- Inspect both volumes with `docker volume inspect` and authorized **read-only** checks.
+- Verify DB engine compatibility, schema version, backups, and writer lifecycle.
+- Fix the project name or declare a stable **`external` volume** by design.
+- Recreate/roll out the container onto the right volume after stopping/quiescing writers.
+- If the canary volume accepted new writes, **never delete/overwrite it**—reconcile per business logic.
 
-**Bằng chứng khắc phục:** Container mới inspect cho đúng volume name, DB-native checks xác minh records nhất quán, app query đúng và không còn write vào dataset sai.
+**Verification evidence:** new container inspect shows the right volume name, DB-native checks confirm consistent records, queries return expected data, and nothing writes to the wrong dataset anymore.
 
-## 39. Case study: đường dẫn bind có typo, Docker tự tạo folder rỗng
+## 39. Case Study: Typo in Bind Path Makes Docker Auto-Create an Empty Folder
 
-Một nhóm chạy:
+A team runs:
 
 ~~~text
 Expected source: /srv/orders/data
@@ -1360,93 +1360,93 @@ Actual source:   /srv/orders/dtaa
 Mount target:    /var/lib/orders
 ~~~
 
-Vì dùng `docker run -v` hoặc Compose bind short syntax, source không tồn tại có thể được tạo thành **directory rỗng**. Ứng dụng vẫn start, dữ liệu cũ không xuất hiện và thậm chí ứng dụng ghi dữ liệu mới vào folder sai.
+Using `docker run -v` or Compose short syntax, the missing path auto-created as an **empty directory**. The app started, old data disappeared, and new writes landed in the wrong folder.
 
-### Bằng chứng
+### Evidence
 
 ~~~bash
-docker inspect --format '{{json .Mounts}}' TEN_CONTAINER
+docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
 ~~~
 
-Source path hiện `/srv/orders/dtaa` thay vì `/srv/orders/data`. Đối chiếu host source theo daemon context, không chỉ so trên laptop khác máy.
+Source shows `/srv/orders/dtaa` instead of `/srv/orders/data`. Always verify on the daemon host, not a separate laptop.
 
-### Hướng khắc phục
+### Remediation
 
-1. Tạm ngừng writer nếu cần ngăn phát sinh state mới ở folder sai.
-2. Bảo toàn snapshot/backup dữ liệu từ cả path đúng lẫn path sai khi có writes.
-3. Cấu hình lại source đúng.
-4. Dùng `--mount type=bind` mặc định fail khi source thiếu hoặc Compose long syntax `bind.create_host_path: false`.
-5. Thêm preflight kiểm tra source existence, owner, marker file và expected path.
+1. Pause writers if needed to halt split-brain writes in the wrong directory.
+2. Snapshot/back up data from both the right and wrong paths if writes occurred.
+3. Fix the source path configuration.
+4. Use `--mount type=bind` (fails fast when missing) or Compose long syntax `bind.create_host_path: false`.
+5. Add preflight checks for source existence, ownership, marker files, and expected path.
 
-**Không tự xóa folder `dtaa` vì tưởng đó là đồ rác**. Nó có thể đã chứa dữ liệu hợp lệ được viết trong khoảng incident.
+**Never delete `dtaa` assuming it's junk.** It may contain valid records written during the incident.
 
-## 40. Case study: image mới đổi data directory nhưng Compose chưa đổi
+## 40. Case Study: New Image Changed Data Directory While Compose Stayed Unchanged
 
-Phiên bản A của ứng dụng ghi:
+App version A writes to:
 
 ~~~text
 /app/data/db.sqlite
 ~~~
 
-Phiên bản B chuyển sang:
+Version B moves to:
 
 ~~~text
 /var/lib/app/data/db.sqlite
 ~~~
 
-Compose vẫn mount:
+Compose still mounts:
 
 ~~~yaml
 volumes:
   - data:/app/data
 ~~~
 
-Nếu app B ghi vào path mới ngoài volume, container writable layer có thể giữ database mới; khi container bị recreate, dữ liệu này sẽ biến mất. Volume `data` cũ vẫn còn chứa dataset từ phiên bản A.
+Version B writes its new database into the unmounted container writable layer; the next recreate wipes it, while volume `data` still holds version A's old dataset.
 
-### Phân tích
+### Analysis
 
-- **Mount Source đúng**, nhưng **Destination không còn khớp application data directory**.
-- Logs có thể ghi “created new database” mà không báo lỗi mount.
-- Mount không tự đi theo app data directory khi image nâng cấp.
+- **Mount Source is right**, yet **Destination no longer matches the app's data directory**.
+- Logs may say "created new database" without any mount error.
+- Mounts do not follow app directory refactors automatically.
 
-### Hướng khắc phục
+### Remediation
 
-- Trước rollout, đọc release notes để biết path/migration thay đổi.
-- So sánh effective application configuration với `docker inspect .Mounts`.
-- Giữ container cũ còn nguyên để trích xuất dữ liệu mới từ writable layer **nếu đã có writes**, tránh xóa vội.
-- Khôi phục/migrate dữ liệu theo runbook của ứng dụng, backup và test.
-- Sửa target mount cho version B rồi kiểm tra persistence bằng recreate trong staging.
+- Read release notes before upgrades for path/migration changes.
+- Compare effective app config against `docker inspect .Mounts`.
+- Keep the old container intact to extract new writes from its writable layer **if writes happened**—do not delete hastily.
+- Migrate/restore data per app runbook, back up, and test.
+- Update the mount target for version B and test persistence across recreate in staging.
 
-**Một bài kiểm thử cần có:** Tạo một record hợp lệ, recreate container với cùng persistent store, xác nhận record vẫn tồn tại.
+**Essential test:** create a test record, recreate the container with the same persistent store, and verify the record remains.
 
-## 41. Case study: volume có file nhưng app non-root không đọc được
+## 41. Case Study: Volume Holds Files Yet Non-Root App Cannot Read Them
 
-Image A chạy UID 0, tạo files với owner root trong volume. Image B harden bằng `USER 10001:10001`.
+Image A ran as UID 0, creating root-owned files in the volume. Image B hardened to `USER 10001:10001`.
 
-Sau upgrade:
+After upgrade:
 
 ~~~text
-docker inspect: đúng named volume
-docker exec ... ls -la: file vẫn tồn tại
+docker inspect: right named volume
+docker exec ... ls -la: files exist
 application log: permission denied
-UI: không tải được dữ liệu
+UI: fails to load data
 ~~~
 
-### Phân tích
+### Analysis
 
-Đây **không phải mount sai nguồn**, dù triệu chứng ban đầu rất giống. Cần xem UID/GID/ACL/SELinux/userns mapping và quyền trên **toàn đường dẫn cha**, không chỉ file cuối.
+This is **not a wrong mount source**, despite resembling missing data at first glance. Check UID/GID/ACL/SELinux/userns mappings and **all parent directory permissions**, not just the leaf file.
 
-### Hướng xử lý
+### Remediation
 
-- Xác định user thực của process và filesystem owner/mode/ACL.
-- Kiểm tra rootless/userns remapping có biến đổi host UID không.
-- Đánh giá giải pháp ownership/ACL tối thiểu, dùng migration job được phê duyệt nếu cần.
-- Không `chmod -R 777`/`chown -R` hoặc tự tắt SELinux như phản xạ.
-- Tạo thử trong staging bằng bản sao dữ liệu, test đọc/ghi rồi mới rollout.
+- Check effective process user and filesystem owner/mode/ACLs.
+- Check whether rootless/userns remapping shifts host UIDs.
+- Apply minimal ownership/ACL adjustments via an approved migration job if needed.
+- Never reflexively run `chmod -R 777`/`chown -R` or disable SELinux.
+- Test on a data copy in staging for both read and write before rolling out.
 
-**Bài học:** `File exists` và `Application can read` là hai mệnh đề khác nhau.
+**Lesson:** `File exists` and `Application can read` are two distinct statements.
 
-## 42. Case study: mount rỗng che dữ liệu mặc định trong image
+## 42. Case Study: Empty Mount Obscures Default Image Files
 
 Dockerfile:
 
@@ -1465,234 +1465,214 @@ services:
       - ./local-defaults:/app/defaults
 ~~~
 
-Nếu `./local-defaults` rỗng, app có thể không tìm thấy template/config đã nằm sẵn trong image.
+When `./local-defaults` is empty, the app cannot find templates/configs packaged inside the image.
 
-### Đừng hiểu nhầm
+### Avoid Misreading
 
-- Dockerfile `COPY` vẫn có thể đúng; image không nhất thiết bị build hỏng.
-- Bind mount **che** nội dung image ở destination.
-- Xóa bind mount trong Compose có thể làm file của image “xuất hiện lại” khi **tạo container mới**.
-- Với empty Docker volume, copy-up mặc định có thể cho kết quả khác.
+- Dockerfile `COPY` worked fine; the image isn't broken.
+- The bind mount **obscures** image contents at the destination.
+- Removing the bind mount in Compose makes image files "reappear" when **recreating the container**.
+- Empty Docker volumes behave differently due to default copy-up.
 
-### Quyết định thiết kế
+### Design Choice
 
-Nếu mục tiêu chỉ override **một file** config, nên mount đúng file tại một path cụ thể hoặc dùng cơ chế app config layers, không mount cả thư mục trống lên thư mục mặc định của image.
+If you only need to override **one config file**, mount that specific file path or use layered app configs instead of mounting an empty folder over the image's defaults directory.
 
-## 43. Case study: cùng tên volume trên host CI và production
+## 43. Case Study: Same Volume Name on CI Host vs. Production
 
-Một pipeline dùng:
+A pipeline runs:
 
 ~~~bash
 docker context show
 docker volume ls
 ~~~
 
-Trên CI runner, volume `app-data` tồn tại và có metadata gần giống production. Tuy nhiên production container lại dùng daemon trên host khác. Hai host có local driver volumes **độc lập**.
+On the CI runner, an `app-data` volume exists with similar metadata. Yet production runs on a different daemon host. The two hosts maintain **independent** `local`-driver volumes.
 
-**Vấn đề:** Công cụ CI kiểm tra volume trên **daemon không phải nơi app đang chạy**, rồi kết luận volume production an toàn.
+**Problem:** CI checked volumes on **a daemon where the production app doesn't even run** and declared production data safe.
 
-**Cách sửa:**
+**Fix:**
 
-1. Mọi inventory record phải ghi daemon/host/context identity.
-2. Khi dùng Docker Desktop/remote context phải xác minh source thuộc host/VM nào.
-3. Với multi-node orchestration, dùng shared/persistent storage driver đúng yêu cầu và chính sách rescheduling.
-4. Đừng chỉ dựa vào volume name; dùng driver/options/mount source/labels và application-level data checks.
+1. Record daemon/host/context identity in every inventory entry.
+2. With Docker Desktop or remote contexts, confirm which host/VM owns the source.
+3. For multi-node orchestration, use appropriate shared/persistent storage drivers and rescheduling policies.
+4. Never trust volume name alone; verify driver, options, mount source, labels, and app-level data checks.
 
-**Không mang ý nghĩa một volume local được tự động nhân bản sang node khác khi tên giống nhau.**
+**A local volume never replicates automatically to another node just because the names match.**
 
-## 44. Bảng xử lý sự cố theo triệu chứng
+## 44. Symptom-Based Troubleshooting Table
 
-| Triệu chứng | Giả thuyết ưu tiên | Cách xác minh không phá dữ liệu |
+| Symptom | Primary hypothesis | Non-destructive verification |
 | --- | --- | --- |
-| Sau `up` thấy database trống | Compose project prefix khác. | Inspect `.Mounts[].Name`, project labels, `volume ls`. |
-| Tên volume đúng nhưng dữ liệu khác | Daemon host/context khác hoặc driver khác. | `docker context show`, `docker info`, `volume inspect`. |
-| Bind path cũ có file, app thấy folder rỗng | Source sai/typo hoặc path resolve khác. | `docker inspect .Mounts`, `docker compose config`. |
-| `-v` cho source không tồn tại nhưng container vẫn start | Docker tự tạo host directory. | Kiểm tra Source host path, dùng `--mount` fail-fast. |
-| Compose relative path đổi khi thêm override file | Multiple `-f` base path/`--project-directory`. | Xem lệnh CLI thực và `docker compose config`. |
-| File image có khi chạy không mount, mất khi mount | Mount che nội dung image. | So sánh container từ cùng image có/không mount. |
-| Empty named volume ban đầu có seed file | Docker copy-up image data. | Đọc volume contents, xem copy-up semantics. |
-| Empty named volume thiếu seed file | `volume-nocopy` hoặc image path không có file. | Xem mount opts/image filesystem. |
-| Data còn nhưng app báo `Permission denied` | UID/GID/ACL/SELinux/userns. | `id`, `ls -la`, audit/LSM, kiểm RW. |
-| App đọc dữ liệu cũ nhưng ghi không được | Mount `ro`, filesystem full hoặc quyền. | `.Mounts[].RW`, logs, host disk/quota. |
-| Container recreate mất file mới | File đã ghi ở writable layer. | So sánh app data path với mount destination, giữ container cũ. |
-| Volume tồn tại nhưng không có container nào dùng | Có thể là orphaned volume cần phục hồi. | `volume inspect`, backup/metadata, read-only sample. |
-| Anonymous volume cũ không tự gắn lại sau `down/up` | Không có tên ổn định. | Inspect/history, tìm volume IDs, không prune. |
-| `docker compose down -v` xong dữ liệu biến mất thật | Named/anonymous volume thuộc project bị xóa theo lệnh. | Kiểm tra backups, storage snapshots; không tạo giả dữ liệu. |
-| `docker volume inspect` có Mountpoint nhưng shell local không thấy | Remote Docker daemon/Desktop VM. | Xác định đúng daemon host, không hardcode host path. |
-| Container chạy nhưng đọc dữ liệu của environment khác | DB URL/env override, không phải mount. | App config hiệu lực, credentials theo quyền được phép. |
-| Có hai mounts `/data` và `/data/config` | Nested mount che phần path. | Inspect tất cả Mounts, chọn prefix cụ thể nhất. |
-| File config mount vào path nhưng app báo directory | Short-syntax bind tự tạo source directory. | Kiểm tra kiểu source path, dùng fail-fast. |
-| Storage driver/plugin trả lỗi I/O | Backend/NFS/network storage gặp sự cố. | Driver logs, backend health, không coi là volume trống. |
-| SQLite file có nhưng schema mới trống | App đang mở file khác hoặc tự tạo DB mới. | Log resolved DB path, file metadata, open handles nếu được phép. |
-| DB báo incompatible data directory | Data format/engine version không phù hợp. | Release notes, DB-native diagnostics và backup; không ép start. |
+| Empty DB after `up` | Different Compose project prefix. | Inspect `.Mounts[].Name`, project labels, `volume ls`. |
+| Volume name matches yet data differs | Different daemon host/context or driver. | `docker context show`, `docker info`, `volume inspect`. |
+| Host bind path has files, app sees empty dir | Wrong/mistyped source or path resolution shift. | `docker inspect .Mounts`, `docker compose config`. |
+| `-v` used nonexistent source yet container started | Docker auto-created host directory. | Check host `Source` path; switch to fail-fast `--mount`. |
+| Compose relative path changed after override file | Multiple `-f` base path/`--project-directory`. | Check exact CLI command and `docker compose config`. |
+| Image file present unmounted, gone when mounted | Mount obscures image contents. | Compare unmounted vs. mounted containers from same image. |
+| Empty named volume starts with seed files | Docker copied-up image data. | Read volume contents; note copy-up semantics. |
+| Empty named volume lacks seed files | `volume-nocopy` or image path lacked files. | Inspect mount options and image filesystem. |
+| Data present yet app gets `Permission denied` | UID/GID/ACL/SELinux/userns mismatch. | `id`, `ls -la`, audit/LSM, check `RW`. |
+| App reads old data yet cannot write new | `:ro` mount, full filesystem, or permissions. | `.Mounts[].RW`, logs, host disk/quotas. |
+| Recreating container loses new files | Writes went to container writable layer. | Compare app data path vs. mount `Destination`; keep old container. |
+| Volume exists with zero attached containers | Possible orphaned volume needing recovery. | `volume inspect`, backup/metadata, read-only sample. |
+| Old anonymous volume didn't reattach after `down`/`up` | No stable user-given name. | Inspect/history, locate volume IDs; never prune. |
+| Data truly vanished right after `docker compose down -v` | `-v` removed project named/anonymous volumes per command. | Check backups and storage snapshots; never fake data. |
+| `docker volume inspect` shows Mountpoint absent from local shell | Remote Docker daemon or Desktop VM. | Verify target daemon host; never hard-code internal path. |
+| Container runs yet reads another environment's data | DB URL/env override, not mount. | Effective app config, credentials per authorization. |
+| Two mounts `/data` and `/data/config` | Nested mount masks subpath. | Inspect all `.Mounts`, pick longest matching prefix. |
+| Mounted config file yet app reports directory | Short-syntax bind auto-created directory. | Inspect host source type; use fail-fast checks. |
+| Storage driver/plugin returns I/O errors | Backend/NFS/network storage outage. | Driver logs, backend health; don't assume empty volume. |
+| SQLite file present yet schema empty | App opened a different file or auto-created new DB. | Log resolved DB path, file metadata, open handles if allowed. |
+| DB reports incompatible data directory | Data format/engine version mismatch. | Release notes, DB diagnostics, backups; don't force start. |
 
-### Lỗi tưởng giống nhau nhưng cách sửa khác nhau
+### Similar Symptoms Requiring Different Fixes
 
-| Tình huống | Cần đổi cái gì? |
+| Situation | What to change |
 | --- | --- |
-| `Name` sai | Sửa named volume source/external reference. |
-| `Source` bind sai | Sửa host path/Compose base path sau khi kiểm chứng. |
-| `Destination` sai | Sửa container target hoặc application data directory. |
-| `RW=false` nhưng cần ghi | Xác định policy và cấp write có kiểm soát. |
-| UID/GID sai | Thiết kế permissions/ownership migration. |
-| Data đã hỏng | DB recovery/backup, không chỉ đổi mount. |
+| Wrong `Name` | Fix named volume source/external reference. |
+| Wrong bind `Source` | Fix verified host path/Compose base path. |
+| Wrong `Destination` | Fix container target or app data directory. |
+| `RW=false` yet needs writes | Review policy and grant controlled write access. |
+| Wrong UID/GID | Design permission/ownership migration. |
+| Corrupted data | DB recovery/backup—not merely swapping mounts. |
 
-## 45. Những anti-pattern nên tránh
+## 45. Anti-Patterns to Avoid
 
-- **Kết luận mất dữ liệu khi chỉ nhìn UI rỗng** mà không kiểm tra mount và dữ liệu gốc.
-- **Chạy `docker compose down -v` để “reset lại”** khi đang điều tra DB không thấy dữ liệu.
-- **Chạy `docker volume prune` vì thấy nhiều volume không tên**.
-- **Gắn source mới với `-v` để Docker tự tạo folder** mà không kiểm tra directory trước.
-- **Chỉ nhìn Compose source file**, không xem effective config sau merge/interpolation.
-- **Chỉ nhìn logical volume key**, bỏ qua Compose project name/actual volume name.
-- **Sửa host path trong laptop** trong khi Docker CLI nhắm tới remote daemon.
-- **Coi `mountpoint` ở `/var/lib/docker/...` là đường dẫn an toàn để copy/xóa trực tiếp**.
-- **Xem `Config.Volumes` là danh sách mounts thực**, thay vì dùng `.Mounts`.
-- **Vội `chmod -R 777`/`chown -R`** để biến mất lỗi permission.
-- **Dùng một lúc hai DB writers trên cùng data directory** để xác minh tính toàn vẹn.
-- **Copy raw DB files từ volume đang ghi liên tục** rồi coi là backup nhất quán.
-- **Cho rằng một volume đã được named thì không thể bị xóa hoặc hỏng**.
-- **Cho rằng named volume cũ tự cập nhật seed contents từ image version mới**.
-- **Cho rằng `read_only: true` là nguyên nhân duy nhất của mọi lỗi ghi** mà bỏ qua quota, ownership và SELinux.
-- **Đổi mount rồi không kiểm thử recreate**; lỗi chỉ lộ ra ở lần deploy tiếp theo.
+- **Assuming data was deleted solely from an empty UI** without inspecting mounts and original storage.
+- **Running `docker compose down -v` to "reset"** while investigating a missing DB.
+- **Running `docker volume prune` because many unnamed volumes exist.**
+- **Using `-v` on unverified paths letting Docker auto-create folders.**
+- **Reading only one Compose file** instead of merged/interpolated effective config.
+- **Reading only the logical volume key**, ignoring Compose project name / actual volume name.
+- **Editing laptop paths** while Docker CLI targets a remote daemon.
+- **Treating `/var/lib/docker/...` mountpoints as safe paths to copy/delete manually.**
+- **Treating `Config.Volumes` as the full list of active mounts** instead of `.Mounts`.
+- **Running `chmod -R 777`/`chown -R` hastily** to clear permission errors.
+- **Running two DB writers concurrently on one data directory** to check integrity.
+- **Copying raw DB files from an active writer** and calling it a consistent backup.
+- **Assuming a named volume cannot be deleted or corrupted.**
+- **Assuming existing named volumes auto-update seed files from newer images.**
+- **Assuming `read_only: true` is the sole cause of write errors**, ignoring quotas, ownership, and SELinux.
+- **Fixing a mount without testing container recreate**, leaving bugs hidden until the next deploy.
 
-## 46. Bài tập tự kiểm tra
+## 46. Self-Check Exercises
 
-**Câu 1.** Một container mới không thấy dữ liệu cũ. Lệnh Docker đầu tiên nên xác nhận điều gì?
+**Q1.** A new container cannot find old data. What should Docker commands verify first?
+*Hint:* Docker context/daemon, container identity, and mount metadata; avoid deleting or restarting.
 
-*Gợi ý:* Docker context/daemon, container identity và mount metadata; tránh xóa/chạy lại.
+**Q2.** How do bind mount `Source` and `Destination` differ?
+*Hint:* `Source` is the daemon-used host path; `Destination` is the path inside the container.
 
-**Câu 2.** `Source` của bind mount và `Destination` khác nhau ở đâu?
+**Q3.** In `.Mounts`, which fields identify the actual mounted named volume?
+*Hint:* `Type=volume` and the volume's `Name`.
 
-*Gợi ý:* Source là host path được daemon dùng; Destination là path trong container.
+**Q4.** Does `Config.Volumes` list all actual mounts?
+*Hint:* No. Use `.Mounts` for actual mounts reported by Docker.
 
-**Câu 3.** Trong `.Mounts`, trường nào cho biết named volume thực được gắn?
+**Q5.** Why might `docker volume ls` on a laptop miss production volumes?
+*Hint:* Context targets a different daemon or Desktop/remote backend.
 
-*Gợi ý:* `Type=volume` và `Name` của volume.
+**Q6.** Does Docker Engine copy files into an **empty named volume** mounted over a non-empty image folder?
+*Hint:* Yes by default, barring options like `volume-nocopy`.
 
-**Câu 4.** `Config.Volumes` có phải danh sách toàn bộ mounts thực tế?
+**Q7.** What happens when bind-mounting an empty host folder over a non-empty image folder?
+*Hint:* Image files at that path are obscured, not copied into the host folder.
 
-*Gợi ý:* Không. Dùng `.Mounts` để xem mount thực do Docker báo.
+**Q8.** How do `docker run -v /missing:/data` and `--mount type=bind,source=/missing,target=/data` differ when source is missing?
+*Hint:* `-v` may auto-create the directory; `--mount` errors by default.
 
-**Câu 5.** Tại sao `docker volume ls` ở laptop có thể không thấy volume production?
+**Q9.** Can Compose short syntax `./data:/data` auto-create a missing host source?
+*Hint:* Yes; long syntax `bind.create_host_path: false` fails fast.
 
-*Gợi ý:* Context đang nhắm daemon khác hoặc Docker Desktop/remote backend.
+**Q10.** Changing project name from `orders` to `orders-v2` does what to volume `db-data`?
+*Hint:* Creates/mounts a differently named volume per project prefix.
 
-**Câu 6.** Docker Engine có tự copy dữ liệu vào **empty named volume** khi mount trên image directory đã có file không?
+**Q11.** How does `external: true` differ from setting only `name: fixed-name`?
+*Hint:* `external` requires pre-existence and prevents Compose from managing lifecycle normally.
 
-*Gợi ý:* Có theo mặc định, trừ trường hợp đặc biệt như `volume-nocopy`.
+**Q12.** Should an unattached volume automatically be treated as junk?
+*Hint:* No. It can hold datasets needed for recovery.
 
-**Câu 7.** Bind mount một host folder rỗng vào image directory đã có file thì sao?
+**Q13.** App writes `/app/state/db.sqlite` while the volume mounts at `/data`. What is the risk on recreate?
+*Hint:* Files land in the writable layer and do not survive removal/recreate.
 
-*Gợi ý:* Dữ liệu image tại path bị che, không tự copy vào host folder.
+**Q14.** Files exist yet the app reports permission denied. Does that mean the volume is empty?
+*Hint:* No; inspect UID/GID, ACLs, LSM, and read-only flags.
 
-**Câu 8.** `docker run -v /missing:/data` và `--mount type=bind,source=/missing,target=/data` khác gì khi source không tồn tại?
+**Q15.** Can `docker compose config` replace `docker inspect .Mounts`?
+*Hint:* No. One shows intended model, the other shows actual runtime mount metadata.
 
-*Gợi ý:* `-v` có thể tự tạo directory; `--mount` mặc định báo lỗi.
+**Q16.** When another mount attaches at `/data/config`, which source serves `/data/config/x`?
+*Hint:* The most specific prefix mount obscures that subpath under `/data`.
 
-**Câu 9.** Compose short syntax `./data:/data` có thể tự tạo host source thiếu không?
+**Q17.** To inspect an old DB volume, should you run old and new DB instances rw on the same data directory simultaneously?
+*Hint:* No; follow DB runbooks with a single writer per engine semantics.
 
-*Gợi ý:* Có; long syntax `bind.create_host_path: false` giúp fail-fast.
+**Q18.** New data was written to the wrong volume during an incident; can you delete the wrong volume right after switching back?
+*Hint:* No. Preserve and reconcile those new writes.
 
-**Câu 10.** Project name đổi từ `orders` sang `orders-v2` có thể làm gì với volume `db-data`?
+**Q19.** Does `docker compose down` delete named volumes by default? What about `down -v`?
+*Hint:* `down` does not; `-v` deletes scoped volumes per Docker Compose semantics.
 
-*Gợi ý:* Tạo/mount volume khác tên theo project prefix.
+**Q20.** How do you prevent data directory shifts across image versions?
+*Hint:* Release note reviews, config-to-mount validation, persistence tests across recreates, and backups.
 
-**Câu 11.** `external: true` khác gì so với chỉ có `name: fixed-name`?
+## 47. Mount Troubleshooting and Prevention Checklist
 
-*Gợi ý:* External yêu cầu resource có sẵn và không để Compose quản lý lifecycle theo cách thông thường.
+- [ ] Confirmed exact Docker context/Engine/host before acting.
+- [ ] Avoided `prune`, `down -v`, `rm -v`, or host deletions before locating original data.
+- [ ] Recorded container ID, image version/digest, and Compose project/service labels.
+- [ ] Inspected all `.Mounts` with `Type`/`Name`/`Source`/`Destination`/`RW`.
+- [ ] Matched `Destination` against the app's actual data directory.
+- [ ] Checked working directory, env, configs, symlinks, and nested mounts.
+- [ ] Distinguished writable layer, named/anonymous volume, bind mount, and `tmpfs`.
+- [ ] For named volumes, verified **actual name**, not just Compose logical key.
+- [ ] Checked project name precedence across `-p`, `COMPOSE_PROJECT_NAME`, `name:`, and directory.
+- [ ] Confirmed whether the volume is Compose-managed or `external: true`.
+- [ ] For bind mounts, verified source path **on the daemon host/backend**.
+- [ ] Ran `docker compose config` to inspect resolved paths after merge/interpolation.
+- [ ] Preferred `--mount type=bind` or `bind.create_host_path: false` to catch missing sources.
+- [ ] Accounted for mount obscuring; copy-up on empty volumes vs. none on binds.
+- [ ] Checked `volume-nocopy`/`volume.nocopy` if seed files are absent.
+- [ ] Verified UID/GID/ACLs/read-only/SELinux beyond mere file existence.
+- [ ] Checked whether new writes landed in the wrong source before switching back.
+- [ ] Ensured consistent backups/snapshots and app/DB recovery runbooks.
+- [ ] Never launched two DB writers on the same data directory to "test."
+- [ ] Verified image/DB version/schema compatibility before reattaching volumes.
+- [ ] Never manually edited Docker-managed volume mountpoints without infra procedures.
+- [ ] Validated via read-only helper containers on labs or copies.
+- [ ] Inspected the **new container** post-fix and ran app-level data checks.
+- [ ] Tested persistence across recreate/redeploy in staging/CI.
+- [ ] Enforced ownership, labeling, backups, and retention for persistent volumes.
+- [ ] Added alerts/gates when Compose project name, bind source, or mount destination changes unexpectedly.
+- [ ] Never deleted anonymous volumes solely for having long hashes or zero current attachments.
+- [ ] Cleaned lab resources by exact name only; never pruned daemon-wide.
 
-**Câu 12.** Một volume không còn container nào dùng có được tự động coi là rác không?
+## 48. Conclusion: Wrong Mounts Hide Data, Not Necessarily Delete It
 
-*Gợi ý:* Không. Nó có thể chứa dataset cần khôi phục.
+When an updated app shows missing data after deploy/recreate, **the safest reaction is tracing from app path → container mount → Docker host/storage**. Identical images and app paths read completely different datasets if Compose project, volume name, bind source, or Docker context shifted.
 
-**Câu 13.** App ghi `/app/state/db.sqlite` nhưng volume mount ở `/data`. Sau recreate có rủi ro gì?
+`docker inspect --format '{{json .Mounts}}' CONTAINER_NAME` is the anchor of triage, backed by `docker compose config`, `docker volume inspect`, and read-only data checks. Understanding **mount obscuring**, **empty-volume copy-up**, **bind source auto-creation**, and **project-scoped volume naming** prevents destructive recovery mistakes.
 
-*Gợi ý:* File ở writable layer không được persist qua xóa/recreate.
+**Never equate "empty UI" with "Docker deleted my volume."** Equally, never assume existence means health: files may be corrupt, permissions wrong, DB formats incompatible, or new writes split into another volume. With stateful systems—especially databases—quiesce writers, back up, and reconcile via dedicated runbooks.
 
-**Câu 14.** File có tồn tại nhưng app báo permission denied. Có đủ bằng chứng volume rỗng không?
+Workflow to remember: **verify daemon → pinpoint container → inspect all mounts → match actual app data path → locate old volume/bind source → check read-only/permissions → preserve both old and new data → fix config → recreate cleanly → verify persistence functionally**.
 
-*Gợi ý:* Không; kiểm UID/GID, ACL, LSM, read-only.
+## Official References
 
-**Câu 15.** Có thể dùng `docker compose config` thay cho `docker inspect .Mounts` không?
-
-*Gợi ý:* Không. Một cái là model kỳ vọng, một cái là runtime mount metadata.
-
-**Câu 16.** Khi mount khác được gắn vào `/data/config`, app đọc `/data/config/x` dùng source nào?
-
-*Gợi ý:* Mount ở path khớp cụ thể nhất có thể che nội dung dưới mount `/data`.
-
-**Câu 17.** Muốn khôi phục một DB volume cũ, có nên start song song DB mới và cũ cùng mount rw data directory?
-
-*Gợi ý:* Không; dùng runbook DB và chỉ một writer theo semantics của engine.
-
-**Câu 18.** Dữ liệu mới đã được ghi vào volume sai trong thời gian incident; có thể xóa volume sai ngay khi chuyển về source cũ không?
-
-*Gợi ý:* Không. Cần bảo toàn và reconcile các thay đổi.
-
-**Câu 19.** `docker compose down` có mặc định xóa named volumes không? Còn `down -v`?
-
-*Gợi ý:* `down` không; `-v` yêu cầu xóa các volume thuộc phạm vi theo Docker Compose semantics.
-
-**Câu 20.** Lỗi do đổi phiên bản image làm data directory thay đổi nên được phòng ngừa bằng gì?
-
-*Gợi ý:* Release note review, config-to-mount validation, test persistence qua recreate và backup.
-
-## 47. Checklist troubleshooting và phòng ngừa lỗi mount
-
-- [ ] Xác nhận Docker context/Engine/host chính xác trước thao tác.
-- [ ] Không chạy `prune`, `down -v`, `rm -v` hoặc xóa host path khi chưa biết dữ liệu gốc.
-- [ ] Thu thập container ID, image version/digest, Compose project/service labels.
-- [ ] Đọc mọi `.Mounts` với `Type/Name/Source/Destination/RW`.
-- [ ] Đối chiếu `Destination` với data directory thực ứng dụng đang dùng.
-- [ ] Kiểm tra working directory, env, config, symlinks và nested mounts.
-- [ ] Phân biệt container writable layer, named/anonymous volume, bind và tmpfs.
-- [ ] Với named volume, kiểm tra **tên thực**, không chỉ logical key ở Compose.
-- [ ] Kiểm tra project name từ `-p`, `COMPOSE_PROJECT_NAME`, top-level `name:` và directory.
-- [ ] Xác định volume là Compose-managed hay `external: true`.
-- [ ] Với bind, kiểm tra source path **trên daemon host/backend**.
-- [ ] Dùng `docker compose config` để xác nhận paths sau merge/interpolation.
-- [ ] Ưu tiên `--mount type=bind` hoặc `bind.create_host_path: false` để phát hiện missing source.
-- [ ] Hiểu mount có thể che file của image; empty volume có copy-up, bind không copy-up.
-- [ ] Kiểm tra `volume-nocopy`/`volume.nocopy` nếu thiếu seed.
-- [ ] Không chỉ dựa vào file existence; kiểm tra UID/GID/ACL/read-only/SELinux.
-- [ ] Khi data source sai, kiểm tra có dữ liệu mới phát sinh ở source sai không.
-- [ ] Có backup/snapshot nhất quán và ứng dụng/DB engine recovery runbook.
-- [ ] Không chạy hai DB writers vào cùng data directory để “test”.
-- [ ] Trước khi chuyển volume, kiểm tra compatibility image/DB version/schema.
-- [ ] Không chỉnh trực tiếp Docker-managed volume mountpoint nếu không có thủ tục hạ tầng.
-- [ ] Có bước kiểm tra bằng container/helper read-only trên lab hoặc bản sao.
-- [ ] Sau sửa, inspect đúng **container mới** và xác minh dữ liệu bằng application-level tests.
-- [ ] Test recreate/redeploy giữ nguyên dữ liệu trong staging/CI.
-- [ ] Có ownership, labeling, backup và retention cho persistent volumes.
-- [ ] Có cảnh báo khi Compose project name, bind source hay mount destination đổi bất thường.
-- [ ] Không xóa anonymous volume chỉ vì tên dài/không có container gắn.
-- [ ] Dọn tài nguyên lab theo tên cụ thể; không dọn Docker daemon toàn cục.
-
-## 48. Kết luận: mount sai khiến dữ liệu “ẩn”, không nhất thiết mất
-
-Khi ứng dụng mới không thấy dữ liệu sau deploy/recreate, **cách phản ứng an toàn nhất là truy vết dữ liệu từ ứng dụng tới container mount rồi tới Docker host/storage**. Cùng một image, cùng một path trong app có thể trỏ tới những nguồn khác nhau nếu Compose project, volume name, bind source hoặc Docker context đã đổi.
-
-Lệnh `docker inspect --format '{{json .Mounts}}' TEN_CONTAINER` là điểm tựa của chẩn đoán, kết hợp `docker compose config`, `docker volume inspect` và kiểm tra read-only dữ liệu thật. Hiểu hiện tượng **mount che nội dung image**, **copy-up trên empty volume**, **bind source auto-create** và **project-scoped volume names** giúp tránh nhiều lần khôi phục sai hướng.
-
-**Đừng đồng nhất “UI trống” với “dữ liệu đã bị Docker xóa”.** Nhưng cũng đừng kết luận an toàn chỉ vì volume còn tồn tại: file có thể hỏng, quyền có thể sai, DB format có thể không tương thích hoặc dữ liệu mới đã bị ghi vào nguồn khác. Khi gặp dữ liệu stateful, đặc biệt database, việc dừng writer/backup/reconcile cần được thực hiện theo runbook chuyên dụng.
-
-Quy trình cần nhớ: **xác định đúng daemon → chọn đúng container → inspect toàn bộ mounts → đối chiếu actual data path → định vị volume/bind source cũ → kiểm tra read-only/permissions → bảo toàn dữ liệu mới/cũ → sửa config → recreate có kiểm soát → xác minh persistence bằng nghiệp vụ**.
-
-## Tài liệu tham khảo chính thức
-
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, reuse, obscuring image contents, empty volume copy-up và `volume-nocopy`.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): bind source trên daemon host, `-v` so với `--mount`, host path auto-create, obscuring và SELinux.
-- [Docker Docs — Compose volume mounts in service spec](https://docs.docker.com/reference/compose-file/services/#volumes): mount types, short/long syntax và options.
-- [Docker Docs — Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/): `bind.create_host_path`, relative host paths và `volume.nocopy`.
-- [Docker Docs — Define and manage volumes in Compose](https://docs.docker.com/reference/compose-file/volumes/): project scopes, `name:`, `external: true` và labels.
-- [Docker Docs — Specify a Compose project name](https://docs.docker.com/compose/how-tos/project-name/): `-p`, `COMPOSE_PROJECT_NAME`, top-level `name:` và precedence.
-- [Docker Docs — Merge multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/): đường dẫn tương đối theo base/first Compose file và override semantics.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): xem model sau merge, interpolation và path resolution.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): inspect container config/mount metadata.
-- [Docker Docs — docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/): volume driver, Name, Mountpoint, Options, Scope.
-- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): named/anonymous volumes, `-v` và lifecycle sau `down`.
-- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): recreation, `--force-recreate` và `--renew-anon-volumes`.
-- [Docker Docs — Keep data with volumes and bind mounts](https://docs.docker.com/learn/content/keep-data-with-volumes-and-bind-mounts/): ví dụ dữ liệu còn trong volume nhưng container mới không dùng đúng nguồn.
-- [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): phạm vi các lệnh prune và rủi ro xóa dữ liệu cần giữ.
-- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): xác định Docker daemon/endpoint mà CLI đang dùng.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, reuse, obscuring image contents, empty-volume copy-up, and `volume-nocopy`.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host source on daemon, `-v` vs. `--mount`, auto-creating host paths, obscuring, and SELinux.
+- [Docker Docs — Compose volume mounts in service spec](https://docs.docker.com/reference/compose-file/services/#volumes): mount types, short/long syntax, and options.
+- [Docker Docs — Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/): `bind.create_host_path`, relative host paths, and `volume.nocopy`.
+- [Docker Docs — Define and manage volumes in Compose](https://docs.docker.com/reference/compose-file/volumes/): project scoping, `name:`, `external: true`, and labels.
+- [Docker Docs — Specify a Compose project name](https://docs.docker.com/compose/how-tos/project-name/): `-p`, `COMPOSE_PROJECT_NAME`, top-level `name:`, and precedence.
+- [Docker Docs — Merge multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/): relative paths resolving to base/first Compose file and override semantics.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): merged model, interpolation, and path resolution.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): inspecting container config and mount metadata.
+- [Docker Docs — docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/): volume driver, `Name`, `Mountpoint`, `Options`, `Scope`.
+- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): named/anonymous volumes, `-v`, and post-`down` lifecycle.
+- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): recreation, `--force-recreate`, and `--renew-anon-volumes`.
+- [Docker Docs — Keep data with volumes and bind mounts](https://docs.docker.com/learn/content/keep-data-with-volumes-and-bind-mounts/): example where data survives in a volume while a new container points elsewhere.
+- [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): prune scope and risk of deleting needed data.
+- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): identifying which Docker daemon/endpoint CLI uses.

@@ -1,45 +1,45 @@
-# Từ mã nguồn đến image và tiến trình phục vụ trong container
+# From Source Code to Image and Serving Process Inside a Container
 
-## 1. Một ứng dụng đi qua Docker như thế nào?
+## 1. How Does an Application Flow Through Docker?
 
-Khi triển khai một dịch vụ, mã nguồn chỉ là điểm xuất phát. Dịch vụ còn cần phiên bản runtime, thư viện, cấu hình khởi động, hệ thống tệp và một tiến trình thực sự nhận yêu cầu. Docker giúp **đóng gói môi trường chạy thành image** và **khởi động image dưới dạng container** với các thiết lập về mạng, tài nguyên và quyền truy cập.
+When deploying a service, source code is only the starting point. The service also needs a runtime version, libraries, startup configuration, a filesystem, and a process that actually handles incoming requests. Docker helps **package the runtime environment into an image** and **launch the image as a container** with configured networking, resources, and access permissions.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart LR
-    A["Mã nguồn + tệp cấu hình"] --> B["Dockerfile + build context"]
+    A["Source code + config files"] --> B["Dockerfile + build context"]
     B --> C["Docker build / BuildKit"]
     C --> D["Image: layers + config"]
-    D --> E["Docker Engine tạo container"]
-    E --> F["Tiến trình chính (PID 1)"]
-    F --> G["Dịch vụ lắng nghe cổng trong container"]
-    G --> H["Khách truy cập qua cổng được publish"]
+    D --> E["Docker Engine creates container"]
+    E --> F["Main process (PID 1)"]
+    F --> G["Service listens on port inside container"]
+    G --> H["Client accesses via published port"]
 ```
 
-Cần phân biệt hai thời điểm:
+Distinguish two points in time:
 
-- **Build time:** Docker đọc Dockerfile và build context, thực hiện các chỉ thị cần thiết rồi tạo image. Kết quả là một tạo tác có thể lưu, gắn thẻ, chuyển qua registry và sử dụng lại.
-- **Run time:** Docker Engine tạo container từ image, thiết lập filesystem và cách ly, áp dụng cấu hình chạy rồi khởi động tiến trình ứng dụng. Chỉ lúc này dịch vụ mới có thể nhận request.
+- **Build time:** Docker reads the Dockerfile and build context, executes the required instructions, and produces an image. The result is an artifact that can be stored, tagged, transferred via a registry, and reused.
+- **Run time:** Docker Engine creates a container from the image, sets up the filesystem and isolation, applies the runtime configuration, and launches the application process. Only then can the service receive requests.
 
-Một image có thể dùng để tạo nhiều container độc lập. Ngược lại, một container có thể dừng hoặc bị xóa mà image vẫn tồn tại. Việc build thành công **không chứng minh** dịch vụ đã khởi động thành công; việc container đang `running` cũng **không chứng minh** ứng dụng đáp ứng request đúng cách.
+One image can be used to create multiple independent containers. Conversely, a container can be stopped or removed while the image remains intact. A successful build **does not prove** the service starts successfully; a container in the `running` state **does not prove** the application responds to requests properly.
 
-## 2. Bốn đối tượng cần nhận diện
+## 2. Four Objects to Identify
 
-| Đối tượng | Chứa hoặc đại diện cho | Điều cần nhớ |
+| Object | Contains or represents | Key takeaway |
 |---|---|---|
-| **Mã nguồn / build context** | Tệp ứng dụng, Dockerfile, tài nguyên cần đưa vào bản dựng | `.dockerignore` giới hạn những tệp được gửi vào ngữ cảnh build. |
-| **Image** | Các lớp filesystem chỉ đọc và metadata: lệnh mặc định, biến môi trường, người dùng, cổng khai báo... | Tag như `demo/web:1.0` là tên tham chiếu, có thể được trỏ lại sang image khác; muốn định danh nội dung chính xác, dùng digest. |
-| **Container** | Một thực thể được tạo từ image, có cấu hình riêng, filesystem ghi tạm, mạng và vòng đời riêng | Xóa container thường làm mất dữ liệu chỉ nằm trong lớp ghi của container. |
-| **Tiến trình phục vụ** | Chương trình thực thi bên trong container, ví dụ Python web server | Tiến trình chính kết thúc thì container dừng; muốn phục vụ HTTP, ứng dụng phải thực sự lắng nghe cổng. |
+| **Source code / build context** | Application files, Dockerfile, resources needed for the build | `.dockerignore` restricts which files are sent in the build context. |
+| **Image** | Read-only filesystem layers and metadata: default command, environment variables, user, declared ports, etc. | A tag like `demo/web:1.0` is a reference name that can be repointed to another image; to identify exact content, use a digest. |
+| **Container** | Instance created from an image, with its own config, ephemeral writable filesystem, networking, and lifecycle | Removing a container typically destroys data stored only in the container's writable layer. |
+| **Serving process** | Executable running inside the container, such as a Python web server | When the main process exits, the container stops; to serve HTTP, the application must actively listen on a port. |
 
-Trên Linux, container dùng các cơ chế của hệ điều hành như **namespaces** để tách phạm vi nhìn thấy của tiến trình/mạng và **cgroups** để theo dõi hoặc giới hạn tài nguyên. Container vẫn chia sẻ kernel của máy Linux đang chạy Docker Engine; nó không mặc nhiên là một máy ảo riêng. Khi dùng Linux container trên Docker Desktop cho Windows hoặc macOS, kernel Linux nằm trong môi trường ảo hóa do Docker Desktop quản lý.
+On Linux, containers use OS mechanisms such as **namespaces** to isolate process/network visibility and **cgroups** to track or limit resources. Containers still share the kernel of the Linux machine running Docker Engine; a container is not inherently a separate virtual machine. When running Linux containers on Docker Desktop for Windows or macOS, the Linux kernel runs inside a virtualized environment managed by Docker Desktop.
 
-## 3. Ví dụ xuyên suốt: một dịch vụ HTTP tối giản
+## 3. End-to-End Example: A Minimal HTTP Service
 
-Ta sẽ chạy một dịch vụ trả về JSON. Ví dụ chỉ dùng thư viện chuẩn Python, để tập trung vào đường đi từ mã nguồn đến tiến trình đang chạy mà không cần cài thêm package.
+We will run a service that returns JSON. The example uses only the Python standard library to focus on the path from source code to a running process without installing extra packages.
 
-Tạo một thư mục `python-web-demo` gồm:
+Create a `python-web-demo` directory containing:
 
 ```text
 python-web-demo/
@@ -48,7 +48,7 @@ python-web-demo/
 └── .dockerignore
 ```
 
-### 3.1. Viết mã nguồn `app.py`
+### 3.1. Writing the Source Code `app.py`
 
 ```python
 import json
@@ -98,13 +98,13 @@ if __name__ == "__main__":
         print("Server stopped", flush=True)
 ```
 
-Mã nguồn có ba hành vi quan trọng:
+The source code exhibits three important behaviors:
 
-1. `GET /` trả lời JSON, còn `GET /health` tạo điểm kiểm tra tình trạng cơ bản; đường dẫn khác trả `404`.
-2. Server lắng nghe **`0.0.0.0:8080` bên trong container**. `0.0.0.0` biểu thị tất cả giao diện mạng trong không gian mạng của container. Nếu chỉ lắng nghe `127.0.0.1` của container, yêu cầu đi qua cổng publish từ host thông thường sẽ không tới được dịch vụ.
-3. Tiến trình nhận `SIGTERM`/`SIGINT`, ngừng vòng lặp nhận request và đóng server. Điều này minh họa cách hợp tác với thao tác `docker stop`. Trong dịch vụ thật, còn cần quản lý các kết nối đang xử lý và thời hạn shutdown.
+1. `GET /` returns JSON, while `GET /health` provides a basic health check endpoint; other paths return `404`.
+2. The server listens on **`0.0.0.0:8080` inside the container**. `0.0.0.0` represents all network interfaces within the container's network namespace. If it listens only on the container's `127.0.0.1`, requests arriving via a host-published port will normally fail to reach the service.
+3. The process catches `SIGTERM`/`SIGINT`, exits the request loop, and closes the server. This demonstrates cooperating with `docker stop`. In a production service, you also need to manage in-flight connections and shutdown timeouts.
 
-### 3.2. Khai báo cách đóng gói bằng `Dockerfile`
+### 3.2. Declaring Packaging with `Dockerfile`
 
 ```dockerfile
 FROM python:3.13-slim
@@ -124,20 +124,20 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
 CMD ["python", "app.py"]
 ```
 
-| Chỉ thị | Vai trò trong ví dụ |
+| Instruction | Role in this example |
 |---|---|
-| `FROM` | Dùng image nền đã có Python và thư viện chuẩn; Docker tải image nền nếu chưa có ở máy. |
-| `ENV` | Tắt tạo tệp `.pyc` và cho log Python xuất ra nhanh, thuận tiện quan sát qua `docker logs`. |
-| `WORKDIR` | Chọn thư mục làm việc mặc định `/app` cho các bước tiếp theo và lúc chạy. |
-| `COPY` | Chép `app.py` từ build context vào filesystem image, đặt chủ sở hữu UID/GID cụ thể. |
-| `USER` | Chạy ứng dụng bằng UID/GID không phải `root`; cần bảo đảm ứng dụng có quyền với tệp và thư mục cần dùng. |
-| `EXPOSE` | Ghi metadata rằng ứng dụng dự kiến dùng cổng `8080/tcp`; **không tự mở cổng ra host**. |
-| `HEALTHCHECK` | Chạy một lệnh kiểm tra định kỳ từ trong container; thất bại lặp lại có thể đưa trạng thái health sang `unhealthy`. |
-| `CMD` | Chỉ định lệnh mặc định để khởi động ứng dụng, ở dạng mảng **exec form** để Python trực tiếp nhận tín hiệu. |
+| `FROM` | Uses a base image that already includes Python and the standard library; Docker pulls the base image if not present locally. |
+| `ENV` | Disables `.pyc` file creation and flushes Python logs immediately for easier observation via `docker logs`. |
+| `WORKDIR` | Sets `/app` as the default working directory for subsequent steps and at runtime. |
+| `COPY` | Copies `app.py` from the build context into the image filesystem and sets a specific owner UID/GID. |
+| `USER` | Runs the application under a non-`root` UID/GID; ensure the app has permissions for any files and directories it uses. |
+| `EXPOSE` | Records metadata that the application expects to use port `8080/tcp`; **does not open the port on the host**. |
+| `HEALTHCHECK` | Periodically runs a check command inside the container; repeated failures can transition health status to `unhealthy`. |
+| `CMD` | Specifies the default command to start the application, using **exec form** (JSON array) so Python receives signals directly. |
 
-Ở đây không có `RUN pip install` vì ứng dụng chỉ dùng thư viện chuẩn. Với dự án có dependency, bước cài đặt thường xuất hiện trong Dockerfile và cần khóa phiên bản thư viện để giảm khác biệt giữa các lần build. Tag `python:3.13-slim` minh họa cách chọn phiên bản nhưng nội dung tag vẫn có thể được cập nhật; với quy trình yêu cầu tái lập chính xác, cần pin image nền bằng **digest**, đồng thời cập nhật digest định kỳ để nhận bản vá.
+There is no `RUN pip install` here because the application uses only the standard library. For projects with external dependencies, installation steps appear in the Dockerfile and library versions should be pinned to minimize variation across builds. The `python:3.13-slim` tag illustrates version selection, yet tag contents can still change over time; for workflows requiring strict reproducibility, pin base images by **digest** while updating digests periodically for security patches.
 
-### 3.3. Thu hẹp build context bằng `.dockerignore`
+### 3.3. Narrowing the Build Context with `.dockerignore`
 
 ```dockerignore
 .git
@@ -148,9 +148,9 @@ __pycache__/
 *.log
 ```
 
-Chạy lệnh build tại thư mục `python-web-demo`: dấu `.` trong lệnh là **đường dẫn build context**, không phải tên image. Dockerfile chỉ `COPY` tệp mà builder nhìn thấy trong context. Bỏ qua các file không cần thiết giúp giảm dữ liệu truyền vào builder và hạn chế nguy cơ vô tình đưa tệp bí mật vào image. Không ghi mật khẩu/token trực tiếp vào Dockerfile hoặc dùng `ARG`/`ENV` để chứa bí mật của quá trình build; khi cần secret ở build time, dùng cơ chế secret mount của BuildKit.
+Run the build command inside the `python-web-demo` directory: the `.` in the command is the **build context path**, not the image name. The Dockerfile can only `COPY` files visible to the builder in that context. Excluding unnecessary files reduces data transferred to the builder and lowers the risk of accidentally baking sensitive files into the image. Never write passwords/tokens directly in the Dockerfile or use `ARG`/`ENV` to pass build-time secrets; when build-time secrets are required, use BuildKit's secret mount mechanism.
 
-## 4. Build: Dockerfile biến thành image
+## 4. Build: Turning a Dockerfile into an Image
 
 ```bash
 docker version
@@ -159,15 +159,15 @@ docker image ls demo/python-web
 docker image inspect demo/python-web:1.0
 ```
 
-Khi thực hiện `docker build`, Docker CLI trao đổi với Docker Engine/builder; BuildKit (trên Docker hiện đại) xử lý đồ thị các bước build, giải quyết image nền, thực hiện chỉ thị, dùng cache khi phù hợp và xuất image. Kết quả bao gồm nội dung filesystem theo lớp và cấu hình image. Tùy chỉ thị và builder, không phải mỗi dòng Dockerfile đều tạo ra một lớp filesystem mới; chẳng hạn `CMD`, `USER` và `EXPOSE` chủ yếu thiết lập metadata.
+When running `docker build`, the Docker CLI communicates with Docker Engine/the builder; BuildKit (in modern Docker) evaluates the build graph, resolves the base image, executes instructions, reuses cache where valid, and outputs an image. The output consists of layered filesystem contents and image configuration. Depending on the instruction and builder, not every Dockerfile line creates a new filesystem layer; for instance, `CMD`, `USER`, and `EXPOSE` primarily set metadata.
 
-Hãy đọc log build để xác định bước nào dùng cache (`CACHED`) và bước nào chạy lại. Khi sửa `app.py`, lần build tiếp theo sẽ thay đổi kết quả của `COPY` và các bước phụ thuộc; một số lớp nền có thể dùng lại. Với ứng dụng có dependency lớn, nên sắp xếp `COPY` và bước cài thư viện sao cho sửa mã ứng dụng không bắt buộc cài lại toàn bộ dependency.
+Read the build logs to identify which steps hit the cache (`CACHED`) and which re-ran. When you modify `app.py`, the next build invalidates the `COPY` step and subsequent dependent steps, while earlier base layers can be reused. For applications with large dependencies, order `COPY` and dependency installation steps so editing application code does not force reinstalling all dependencies.
 
-`demo/python-web:1.0` là một **tag cục bộ** trỏ tới image vừa build; tự đặt tên và tag không đưa image lên registry. Nếu cần phân phối cho máy khác, có thể tag/push lên registry đã cấu hình và để máy đích pull image. Trong CI/CD, image digest thường là định danh đáng tin cậy hơn tag cho triển khai cố định.
+`demo/python-web:1.0` is a **local tag** pointing to the newly built image; assigning a name and tag does not upload the image to a registry. To distribute it to another machine, tag and push it to a configured registry and have the target host pull the image. In CI/CD, an image digest is generally a more reliable identifier than a tag for immutable deployments.
 
-Để nhận diện image cụ thể, xem `docker image inspect` (trường `Id`, `Config`, `RootFS`...) và `docker image history demo/python-web:1.0`. Các lệnh này quan sát artifact đã build, chưa tạo hoặc khởi chạy container.
+To inspect a specific image artifact, check `docker image inspect` (`Id`, `Config`, `RootFS`, etc.) and `docker image history demo/python-web:1.0`. These commands examine the built artifact without creating or running a container.
 
-## 5. Run: từ image sang một tiến trình đang phục vụ
+## 5. Run: From Image to a Serving Process
 
 ```bash
 docker run -d --rm --name python-web -p 127.0.0.1:8080:8080 --memory 256m --cpus 1 demo/python-web:1.0
@@ -175,52 +175,52 @@ docker ps
 docker logs python-web
 ```
 
-Giải thích các tham số:
+Parameter breakdown:
 
-- `-d`: chạy ở chế độ tách khỏi terminal; tiến trình ứng dụng **vẫn chạy ở foreground bên trong container**.
-- `--name python-web`: đặt tên dễ tham chiếu cho container.
-- `--rm`: tự xóa container sau khi nó dừng (image không bị xóa).
-- `-p 127.0.0.1:8080:8080`: ánh xạ `host IP : host port : container port`. Ở đây dịch vụ chỉ được publish trên địa chỉ loopback của máy host, phù hợp khi thử nghiệm cục bộ. Nếu dùng `-p 8080:8080`, Docker thường publish trên nhiều/all interface của host tùy cấu hình, nên phải cân nhắc quyền truy cập mạng.
-- `--memory 256m --cpus 1`: áp dụng giới hạn tài nguyên để minh họa khả năng kiểm soát lúc chạy; giới hạn này không trở thành nội dung image.
+- `-d`: runs detached from the terminal; the application process **still runs in the foreground inside the container**.
+- `--name python-web`: assigns an easily referenced container name.
+- `--rm`: automatically deletes the container after it stops (the image is not deleted).
+- `-p 127.0.0.1:8080:8080`: maps `host IP : host port : container port`. Here the service is published only on the host's loopback address, which is appropriate for local testing. Using `-p 8080:8080` typically publishes on multiple/all host interfaces depending on configuration, so network access must be considered.
+- `--memory 256m --cpus 1`: applies resource limits to illustrate runtime control; these limits do not become part of the image.
 
-Docker Engine thực hiện nhiều việc khi chạy lệnh trên: lấy image đã chọn, tạo lớp filesystem ghi cho container, áp dụng các thiết lập cách ly và mạng, cấu hình cổng publish, rồi khởi động lệnh mặc định `python app.py`. Về mặt vòng đời, `docker run` có thể hiểu như thao tác tạo rồi khởi động container (`docker create` và `docker start`) được gộp trong một lệnh.
+Docker Engine performs several tasks when executing that command: locates the selected image, creates a writable filesystem layer for the container, applies isolation and network settings, sets up port publishing, and launches the default command `python app.py`. In lifecycle terms, `docker run` can be understood as creating and then starting a container (`docker create` followed by `docker start`) in one command.
 
-Mở trình duyệt tại `http://127.0.0.1:8080/` và `http://127.0.0.1:8080/health`, hoặc thử:
+Open a browser at `http://127.0.0.1:8080/` and `http://127.0.0.1:8080/health`, or run:
 
 ```bash
 curl http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/health
 ```
 
-Với Windows PowerShell 5.1, có thể thay `curl` bằng `Invoke-WebRequest http://127.0.0.1:8080/health` (hoặc dùng `curl.exe`). Kết quả mong đợi từ `/health` là `{"status": "ok"}`. Nếu nhận được phản hồi đó, ta đã kiểm chứng cả quá trình khởi động tiến trình, lắng nghe HTTP và đi qua cổng publish.
+In Windows PowerShell 5.1, you can replace `curl` with `Invoke-WebRequest http://127.0.0.1:8080/health` (or use `curl.exe`). The expected response from `/health` is `{"status": "ok"}`. Receiving that response verifies process startup, HTTP listening, and traffic traversing the published port.
 
-### 5.1. Đường đi của một HTTP request
+### 5.1. Path of an HTTP Request
 
 ```mermaid
 sequenceDiagram
-    participant C as Trình duyệt / curl
+    participant C as Browser / curl
     participant H as Host:127.0.0.1:8080
-    participant N as Mạng container
+    participant N as Container network
     participant P as Python PID 1
     C->>H: GET /health
-    H->>N: Chuyển đến container:8080 theo -p
+    H->>N: Forward to container:8080 via -p
     N->>P: TCP + HTTP request
     P-->>N: HTTP 200, JSON
-    N-->>H: Phản hồi
+    N-->>H: Response
     H-->>C: {"status":"ok"}
 ```
 
-`localhost` ở **host** và `localhost` ở **container** không phải cùng một địa chỉ mạng. Docker thiết lập cách đi từ cổng host đến cổng container khi dùng `-p`; ứng dụng vẫn cần lắng nghe đúng địa chỉ và cổng **bên trong container**. `EXPOSE 8080` trong Dockerfile chỉ diễn đạt ý định, không thay thế được `-p`.
+`localhost` on the **host** and `localhost` inside the **container** are not the same network namespace. Docker establishes the path from the host port to the container port when `-p` is specified; the application must still listen on the right address and port **inside the container**. `EXPOSE 8080` in a Dockerfile only expresses intent and does not replace `-p`.
 
-### 5.2. Vì sao tiến trình chính (PID 1) quan trọng?
+### 5.2. Why Does the Main Process (PID 1) Matter?
 
-Container sống cùng vòng đời của **tiến trình chính** được Docker khởi động. Trong không gian PID của container, tiến trình đó thường mang số PID 1; bên ngoài host nó có PID khác. Với Dockerfile ví dụ, lệnh exec form `CMD ["python", "app.py"]` khiến Python là tiến trình chính thay vì được bọc thêm trong một shell.
+A container lives as long as the **main process** launched by Docker. Inside the container's PID namespace, that process typically holds PID 1; outside on the host, it has a different PID. In the example Dockerfile, the exec-form `CMD ["python", "app.py"]` makes Python the main process directly rather than wrapping it inside a shell.
 
-Khi chạy `docker stop python-web`, Docker gửi tín hiệu kết thúc (thông thường `SIGTERM`) tới tiến trình chính, chờ một khoảng thời gian rồi có thể cưỡng bức kết thúc nếu tiến trình chưa thoát. Vì thế ứng dụng nên nhận tín hiệu, ngừng nhận việc mới, đóng tài nguyên và thoát trong thời gian cho phép. Nếu dùng shell form không phù hợp hoặc chạy ứng dụng kiểu `command &` rồi để shell thoát, việc nhận tín hiệu và vòng đời container có thể sai lệch.
+When running `docker stop python-web`, Docker sends a termination signal (usually `SIGTERM`) to the main process, waits for a grace period, and may force-kill it if it has not exited. Therefore, the application should handle signals, stop accepting new work, close resources, and exit within the allowed timeout. Using an inappropriate shell form or launching a background process via `command &` and letting the shell exit can break signal handling and container lifecycle behavior.
 
-Một container có thể chứa nhiều tiến trình, nhưng cần quản lý rõ tiến trình chính và các tiến trình con. `docker ps` cho biết trạng thái container; `docker top python-web` cho biết các tiến trình liên quan từ phía Docker host. `docker logs` hiển thị dữ liệu ứng dụng viết ra stdout/stderr qua cơ chế logging được cấu hình.
+A container can hold multiple processes, but you must cleanly manage the main process and any child processes. `docker ps` reports container state; `docker top python-web` shows the associated processes from the Docker host perspective. `docker logs` displays output written by the application to stdout/stderr through the configured logging driver.
 
-### 5.3. Kiểm tra tình trạng thực tế
+### 5.3. Checking Live Status
 
 ```bash
 docker ps
@@ -229,11 +229,11 @@ docker logs --tail 30 python-web
 docker inspect python-web
 ```
 
-Trong `docker inspect`, xem các trường `State.Status`, `State.ExitCode`, `State.Health`, `Config.Cmd`, `HostConfig.PortBindings` và `NetworkSettings` theo mục đích chẩn đoán. Dockerfile đã khai báo `HEALTHCHECK`, vì vậy trạng thái health có thể lần lượt là `starting`, `healthy` hoặc `unhealthy`. Trạng thái `running` chỉ chứng tỏ tiến trình chính chưa kết thúc; `healthy` cho biết phép kiểm tra đã thành công theo định nghĩa hiện tại. Endpoint `/health` ở ví dụ chỉ chứng minh HTTP server còn đáp ứng, chưa chứng minh mọi dependency của ứng dụng thật đều sẵn sàng.
+In `docker inspect`, inspect `State.Status`, `State.ExitCode`, `State.Health`, `Config.Cmd`, `HostConfig.PortBindings`, and `NetworkSettings` according to your diagnostic needs. Because the Dockerfile declared `HEALTHCHECK`, the health state can transition through `starting`, `healthy`, or `unhealthy`. The `running` state only proves the main process has not exited; `healthy` indicates the check succeeded as currently defined. The `/health` endpoint in this example only proves the HTTP server responds, not that all dependencies of a real application are ready.
 
-## 6. Thay đổi mã nguồn có tự cập nhật container không?
+## 6. Does Changing Source Code Automatically Update a Container?
 
-Giả sử đổi thông điệp trong `app.py` thành `"Ban phat hanh moi"`. Container đang chạy vẫn dùng nội dung đã được đóng gói từ image ở lần khởi chạy trước. Muốn cập nhật theo quy trình image-based:
+Suppose you change the message in `app.py` to `"Ban phat hanh moi"`. The running container still runs the content packaged into the image from the earlier launch. To update using an image-based workflow:
 
 ```bash
 docker build -t demo/python-web:1.1 .
@@ -241,64 +241,64 @@ docker stop python-web
 docker run -d --rm --name python-web -p 127.0.0.1:8080:8080 --memory 256m --cpus 1 demo/python-web:1.1
 ```
 
-Sau đó gọi lại `/`. Đây là ba thao tác khác nhau: **build phiên bản mới → dừng/xóa container cũ → tạo container mới từ image mới**. `docker restart python-web` chỉ khởi động lại cùng container và filesystem hiện có; nó không tự chuyển sang image đã rebuild. Nếu hệ thống cần thay nhiều bản sao mà không gián đoạn dịch vụ, cần cơ chế triển khai/điều phối phù hợp; lệnh minh họa trên chỉ dành cho một container thực hành.
+Then query `/` again. These are three distinct operations: **build new version → stop/remove old container → create new container from new image**. `docker restart python-web` merely restarts the existing container and its current filesystem; it does not switch to a newly rebuilt image. When a system needs to replace multiple replicas without service interruption, an appropriate deployment/orchestration mechanism is required; the commands above illustrate a single practice container.
 
-Tệp phát sinh lúc runtime nằm trong lớp ghi của container và sẽ mất khi container bị xóa nếu không được lưu ngoài. Vì vậy dữ liệu bền vững như dữ liệu database, file upload cần volume hoặc dịch vụ lưu trữ thích hợp. Image nên mô tả thứ cần thiết để chạy ứng dụng; không nên phụ thuộc vào các chỉnh sửa thủ công bên trong một container đang sống.
+Files created at runtime reside in the container's writable layer and are lost when the container is removed unless stored externally. Therefore, durable data such as databases and uploaded files require volumes or appropriate storage services. An image should describe what is needed to run the application; you should not rely on manual edits inside a live container.
 
-## 7. Các lỗi thường gặp trong chuỗi build → run → serve
+## 7. Common Errors in the Build → Run → Serve Chain
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | Verification and resolution |
 |---|---|---|
-| Build lỗi `COPY ... not found` | Đứng sai thư mục khi build, tệp nằm ngoài context hoặc bị `.dockerignore` loại trừ | Kiểm tra vị trí dấu `.` và nội dung `.dockerignore`; đảm bảo `app.py` thuộc build context. |
-| Image build được nhưng container thoát ngay | Lệnh `CMD` lỗi, thiếu tệp/permission, ứng dụng kết thúc, cổng bị lỗi khi bind | Xem `docker ps -a`, `docker logs <container>` và `State.ExitCode`; thử khởi chạy foreground để thấy lỗi. Với `--rm`, container có thể đã tự bị xóa nên log/inspect không còn. |
-| Container `running` nhưng không truy cập được HTTP | Quên `-p`, ánh xạ sai cổng, app chỉ bind `127.0.0.1` trong container, hoặc cổng host bị chặn/đã dùng | Đối chiếu lệnh `docker run`, `docker ps`, địa chỉ ứng dụng lắng nghe và log. |
-| HTTP trả lời nhưng health `unhealthy` | Endpoint sai, phép kiểm tra lỗi, startup chậm, thời gian chờ quá ngắn | Gọi `/health`, kiểm tra `State.Health.Log`; phân biệt lỗi ứng dụng với lỗi câu lệnh healthcheck. |
-| Đã sửa mã nhưng vẫn thấy nội dung cũ | Chưa build image mới, hoặc vẫn chạy container tạo từ image cũ | Build lại, xem image đang dùng rồi tạo container mới; kiểm tra đúng tag/digest. |
-| `Permission denied` khi ghi tệp | Ứng dụng chạy non-root nhưng thư mục hoặc volume không cho UID tương ứng ghi | Chọn vị trí ghi phù hợp, cấp quyền tại build/deploy; đừng mặc định chuyển về root để tránh lỗi. |
-| Container bị dừng khi tăng tải | Vượt giới hạn RAM/CPU, tiến trình lỗi, hoặc phép kiểm tra ngoài gây restart | Xem `docker inspect` (`State.OOMKilled`, exit code), log, CPU/RAM và hành vi ứng dụng. HEALTHCHECK của Docker Engine đơn lẻ không tự động restart container. |
+| Build fails with `COPY ... not found` | Running build from the wrong directory, file outside context, or excluded by `.dockerignore` | Check the `.` location and `.dockerignore` rules; ensure `app.py` is inside the build context. |
+| Image builds, but container exits immediately | Broken `CMD`, missing file/permissions, application exits, or port bind error | Check `docker ps -a`, `docker logs <container>`, and `State.ExitCode`; try running in the foreground to see errors. With `--rm`, the container may already be deleted, removing its logs/inspect state. |
+| Container is `running` but HTTP is unreachable | Forgot `-p`, wrong port mapping, app binds only `127.0.0.1` inside container, or host port blocked/in use | Compare `docker run` arguments, `docker ps`, the address the app binds to, and logs. |
+| HTTP responds, but health shows `unhealthy` | Wrong endpoint, failing check command, slow startup, or timeout too short | Query `/health`, inspect `State.Health.Log`; separate app bugs from healthcheck command issues. |
+| Edited code, but old content still appears | Forgot to rebuild the image, or still running a container created from the old image | Rebuild, verify which image is running, and recreate the container; check tag/digest. |
+| `Permission denied` writing files | App runs as non-root, but directory or volume does not grant write permission to that UID | Choose a writable path and set ownership at build/deploy time; do not default back to root just to bypass errors. |
+| Container stops under load | Exceeded RAM/CPU limit, process crash, or external probe triggered restart | Check `docker inspect` (`State.OOMKilled`, exit code), logs, CPU/RAM usage, and app behavior. Standalone Docker Engine `HEALTHCHECK` does not automatically restart containers. |
 
-Khi cần giữ lại container lỗi để chẩn đoán, hãy chạy thử **không có `--rm`**, rồi dùng `docker ps -a`, `docker logs` và `docker inspect`. Tránh đưa API key hoặc dữ liệu nhạy cảm vào log khi thu thập bằng chứng.
+When you need to preserve a failing container for diagnosis, run it **without `--rm`**, then inspect with `docker ps -a`, `docker logs`, and `docker inspect`. Avoid leaking API keys or sensitive data into logs while gathering evidence.
 
-## 8. Đặt kiến thức này vào quy trình triển khai thực tế
+## 8. Placing This Knowledge in a Real-World Deployment Workflow
 
-Trong dự án sản xuất, luồng thao tác thường thêm các bước trước và sau bài thực hành:
+In production projects, the workflow typically adds steps before and after this hands-on exercise:
 
 ```mermaid
 flowchart TD
-    A["Commit mã nguồn"] --> B["Kiểm thử ứng dụng"]
+    A["Commit source code"] --> B["Test application"]
     B --> C["Build image"]
-    C --> D["Kiểm tra image và dependency"]
-    D --> E["Push registry"]
-    E --> F["Deploy theo tag/digest đã chọn"]
-    F --> G["Container chạy + healthcheck"]
-    G --> H["Quan sát log, metrics, lỗi"]
-    H --> I["Cập nhật phiên bản / rollback khi cần"]
+    C --> D["Inspect image and dependencies"]
+    D --> E["Push to registry"]
+    E --> F["Deploy by selected tag/digest"]
+    F --> G["Container running + healthcheck"]
+    G --> H["Observe logs, metrics, errors"]
+    H --> I["Update version / rollback if needed"]
 ```
 
-Một số nguyên tắc có thể áp dụng ngay:
+Principles you can apply immediately:
 
-- **Build có thể lặp lại:** dùng phiên bản dependency xác định, kiểm soát image nền, tách secret khỏi image, thiết kế Dockerfile để cache hiệu quả; cân nhắc multi-stage build khi ứng dụng cần bước biên dịch.
-- **Image nhỏ và đủ dùng:** chỉ sao chép sản phẩm chạy thực tế; không đưa `.git`, cache phát triển hay credentials vào image. Thường xuyên rà soát và cập nhật image nền.
-- **Quyền tối thiểu:** chạy non-root nếu ứng dụng cho phép; tại runtime có thể bổ sung giới hạn CPU/RAM, filesystem chỉ đọc, capability và chính sách mạng phù hợp.
-- **Cấu hình tách khỏi mã:** truyền địa chỉ dịch vụ, chế độ vận hành và cấu hình qua cơ chế runtime phù hợp; secrets dùng kênh quản lý bí mật, tránh đưa vào lớp image hoặc log.
-- **Quan sát được:** ghi log qua stdout/stderr, định nghĩa healthcheck phản ánh yêu cầu thực tế, kiểm tra readiness trước khi chuyển lưu lượng và xử lý tín hiệu dừng để giảm request lỗi.
-- **Dữ liệu có chủ đích:** phân biệt filesystem image, lớp ghi container và volume; thiết kế backup/restore cho dữ liệu cần giữ lại.
+- **Repeatable builds:** pin dependency versions, control base images, keep secrets out of images, structure Dockerfiles for effective caching, and consider multi-stage builds when compilation is required.
+- **Small, sufficient images:** copy only runtime artifacts; exclude `.git`, dev caches, and credentials. Regularly review and update base images.
+- **Least privilege:** run as non-root when supported; at runtime add CPU/RAM limits, read-only filesystems, dropped capabilities, and appropriate network policies.
+- **Externalized configuration:** pass service addresses, runtime modes, and settings via proper runtime mechanisms; deliver secrets through a secret manager rather than baking them into image layers or logs.
+- **Observability:** log to stdout/stderr, define healthchecks reflecting actual requirements, verify readiness before routing traffic, and handle shutdown signals to reduce failed requests.
+- **Intentional data handling:** distinguish image filesystem, container writable layer, and volumes; plan backup/restore for data that must persist.
 
-Khi đã chạy xong ví dụ, dừng và dọn container bằng:
+Once finished with the example, stop and clean up the container with:
 
 ```bash
 docker stop python-web
 ```
 
-Do có `--rm`, Docker xóa container khi dừng; các image `demo/python-web:1.0` và `demo/python-web:1.1` vẫn còn cho đến khi bạn chủ động xóa chúng.
+Because `--rm` was set, Docker removes the container upon stopping; the `demo/python-web:1.0` and `demo/python-web:1.1` images remain until you explicitly remove them.
 
-## 9. Tự kiểm tra hiểu biết
+## 9. Knowledge Self-Check
 
-1. Vì sao `docker build` hoàn tất nhưng URL dịch vụ vẫn chưa truy cập được? Phân biệt phần việc của builder và Docker Engine lúc chạy.
-2. Nếu Dockerfile có `EXPOSE 8080` nhưng `docker run` không có `-p`, điều gì xảy ra với việc truy cập từ host?
-3. Khi đã sửa `app.py`, vì sao `docker restart` container cũ không cập nhật phản hồi HTTP?
-4. Trong lệnh `-p 127.0.0.1:8080:8080`, hai số `8080` thuộc phạm vi mạng nào? Vì sao ứng dụng phải lắng nghe `0.0.0.0` bên trong container?
-5. Tiến trình chính nhận tín hiệu gì khi `docker stop`? Vì sao dạng exec form của `CMD` hữu ích?
-6. Nếu API trả `200` cho `/health` nhưng kết nối database bị hỏng, trạng thái `healthy` có đủ chứng minh hệ thống sẵn sàng phục vụ không? Nên điều chỉnh phép kiểm tra nào?
+1. Why is the service URL still unreachable right after `docker build` finishes? Distinguish the builder's job from Docker Engine's job at runtime.
+2. If a Dockerfile specifies `EXPOSE 8080` but `docker run` omits `-p`, what happens when accessing it from the host?
+3. After editing `app.py`, why does `docker restart` on the old container not update the HTTP response?
+4. In `-p 127.0.0.1:8080:8080`, which network scopes do the two `8080` ports belong to? Why must the app listen on `0.0.0.0` inside the container?
+5. What signal does the main process receive on `docker stop`? Why is exec form helpful for `CMD`?
+6. If an API returns `200` on `/health` while its database connection is broken, is `healthy` sufficient proof that the system is ready to serve? How should the check be adjusted?
 
-Sau bài này, người học có thể lần theo chính xác ranh giới giữa **mã nguồn**, **bản dựng**, **image**, **container** và **tiến trình phục vụ**, đồng thời biết kiểm tra từng chặng khi triển khai Docker không chạy như mong đợi.
+After this lesson, you can accurately trace the boundaries among **source code**, **build**, **image**, **container**, and **serving process**, and know how to inspect each stage when a Docker deployment does not behave as expected.

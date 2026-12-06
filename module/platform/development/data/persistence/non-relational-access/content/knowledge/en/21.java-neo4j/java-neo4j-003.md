@@ -1,48 +1,48 @@
-# Giao dịch được quản lý và khả năng hàm xử lý được gọi lại
+# Managed Transactions and Callback Re-execution
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **managed transaction** của Neo4j Java Driver và lý do `Session.executeRead(...)` hoặc `Session.executeWrite(...)` có thể **gọi lại transaction callback nhiều lần** khi gặp lỗi có thể retry.
-- Phân biệt transaction được quản lý, **explicit transaction** và **auto-commit query**, gồm phạm vi ACID, routing, điều kiện commit/rollback và cách tiêu thụ `Result`.
-- Viết Java sử dụng `Driver`, `Session`, `TransactionContext`, prepared-style Cypher parameters và kết quả trả về là **DTO đã materialize**, không mang `Result` sống ra khỏi callback.
-- Phân loại **một lần callback được chạy** với **một lần nghiệp vụ đã commit**; tránh các side effect ngoài Neo4j, random ID mới, biến đếm hoặc cache mutation không an toàn khi callback được gọi lại.
-- Thiết kế **idempotency key, unique constraint, operation receipt**, kiểm tra fingerprint và quy trình đối soát khi kết quả commit chưa rõ.
-- Xử lý timeout, lỗi transient, conflict, mất kết nối, deadlock, retry budget và lỗi nghiệp vụ theo đúng ý nghĩa.
-- Nêu giới hạn của transaction Neo4j đối với Redis, Cassandra, MongoDB, message broker, email và các read model đồng bộ bất đồng bộ.
-- Kiểm thử concurrent writers, callback retry, dữ liệu không bị ghi trùng, causal bookmark, cluster routing và lỗi trả lời sau commit.
+- Explain **managed transactions** in the Neo4j Java Driver and why `Session.executeRead(...)` or `Session.executeWrite(...)` may **invoke the transaction callback multiple times** upon retryable errors.
+- Distinguish managed transactions, **explicit transactions**, and **auto-commit queries**, including ACID scope, routing, commit/rollback conditions, and how `Result` is consumed.
+- Write Java using `Driver`, `Session`, `TransactionContext`, parameterized Cypher, and **materialized DTO** return values without carrying live `Result` instances outside the callback.
+- Distinguish **a single callback invocation** from **a committed business transaction**; avoid external side effects outside Neo4j, fresh random IDs, counters, or shared cache mutations that are unsafe on callback replay.
+- Design **idempotency keys, unique constraints, operation receipts**, payload fingerprint checks, and reconciliation workflows when commit outcome is unknown.
+- Handle timeouts, transient errors, conflicts, connection drops, deadlocks, retry budgets, and domain errors accurately.
+- State the limits of Neo4j transactions with respect to Redis, Cassandra, MongoDB, message brokers, emails, and asynchronously synchronized read models.
+- Test concurrent writers, callback retries, duplicate write prevention, causal bookmarks, cluster routing, and post-commit response loss.
 
-## 1. Một transaction callback không nhất thiết chỉ chạy một lần
+## 1. A Transaction Callback Does Not Necessarily Run Only Once
 
-Module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** tìm hiểu Java truy cập MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph), đồng thời đánh giá index, giao dịch, nhất quán, khả năng mở rộng và xử lý lỗi.
+The **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module explores Java access to MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph), along with evaluating indexing, transactions, consistency, scalability, and error handling.
 
-Trong chương **Java và Neo4j**, Neo4j Driver có một API rất tiện:
+In the **Java and Neo4j** chapter, the Neo4j Driver provides a very convenient API:
 
 ~~~java
 try (var session = driver.session()) {
     String result = session.executeWrite(tx -> {
-        // Chạy Cypher trong transaction do driver quản lý.
+        // Run Cypher inside a driver-managed transaction.
         return "done";
     });
 }
 ~~~
 
-Từ khóa quan trọng không phải chỉ là `executeWrite`, mà là **managed transaction**: driver quản lý việc bắt đầu transaction, thực hiện callback, commit hoặc rollback và **retry toàn bộ callback trong những trường hợp lỗi phù hợp** theo chính sách và giới hạn thời gian retry.
+The critical keyword is not merely `executeWrite`, but **managed transaction**: the driver manages starting the transaction, executing the callback, committing or rolling back, and **retrying the entire callback on eligible failures** according to its retry policy and retry time budget.
 
-Vì thế, callback này:
+Therefore, this callback:
 
 ~~~java
 session.executeWrite(tx -> {
     graphUpdate(tx);
-    sendWelcomeEmail();  // NGUY HIỂM!
+    sendWelcomeEmail();  // DANGEROUS!
     return true;
 });
 ~~~
 
-không an toàn. Nếu Neo4j báo lỗi có thể retry sau khi email đã gửi, driver có thể **chạy lại callback**, khiến email được gửi nhiều lần. Nếu Neo4j commit rồi mất phản hồi, ứng dụng cũng phải xử lý một kết quả chưa rõ, không mặc định DB chưa ghi.
+is unsafe. If Neo4j reports a retryable error after the email has been sent, the driver may **re-run the callback**, sending the email multiple times. If Neo4j commits and then the response is lost, the application must also handle an unknown outcome rather than assuming the DB did not write.
 
-### 1.1. Mô hình tinh thần đúng
+### 1.1. The Right Mental Model
 
 ~~~mermaid
 sequenceDiagram
@@ -51,43 +51,43 @@ sequenceDiagram
     participant N as Neo4j
     J->>D: executeWrite(callback)
     D->>N: BEGIN transaction attempt 1
-    D->>N: Cypher từ callback
+    D->>N: Cypher from callback
     N-->>D: Transient/retryable failure
     D->>N: Rollback/cleanup attempt 1
-    Note over D: Driver quyết định retry còn hợp lệ
+    Note over D: Driver decides retry is still eligible
     D->>N: BEGIN transaction attempt 2
-    D->>N: Cypher từ callback được gọi lại
+    D->>N: Callback re-invoked Cypher
     N-->>D: Query OK
     D->>N: COMMIT
     N-->>D: Commit OK
-    D-->>J: Kết quả callback attempt thành công
+    D-->>J: Result from successful attempt
 ~~~
 
-Sơ đồ diễn tả **một trường hợp có thể xảy ra**, không bảo đảm mọi lỗi đều được retry và không có nghĩa mọi lần thử trước đó đã rollback chắc chắn khi server mất kết nối.
+This diagram illustrates **one possible scenario**; it does not guarantee every error is retried nor that every prior attempt rolled back cleanly when the server disconnects.
 
-### 1.2. Ba ý nghĩa không được đánh đồng
+### 1.2. Three Meanings That Must Never Be Equated
 
-| Khái niệm | Câu hỏi trả lời | Không suy ra được |
+| Concept | Question Answered | What Cannot Be Inferred |
 | --- | --- | --- |
-| **Callback invocation** | Java đã chạy đoạn lambda bao nhiêu lần? | Neo4j đã commit tương ứng bao nhiêu lần |
-| **Transaction commit** | Một transaction Neo4j đã commit chưa? | Side effect HTTP/email đã chạy đúng một lần |
-| **Business operation** | Lệnh nghiệp vụ `op-117` cần có hiệu ứng bao nhiêu lần? | Driver tự deduplicate theo operation ID |
+| **Callback invocation** | How many times did Java run the lambda? | How many times Neo4j committed |
+| **Transaction commit** | Did one Neo4j transaction commit? | That HTTP/email side effects ran exactly once |
+| **Business operation** | How many times should business command `op-117` take effect? | That the driver automatically deduplicates by operation ID |
 
-**Một callback có thể chạy lại; dữ liệu Neo4j có thể được rollback ở một attempt; side effect ngoài database không tự rollback.** Do đó, transaction callback phải được thiết kế có thể gọi lại an toàn.
+**A callback may be re-invoked; Neo4j data may roll back on an attempt; side effects outside the database do not roll back automatically.** Consequently, transaction callbacks must be designed to be replay-safe.
 
-## 2. Ba cách thực thi Cypher từ Java Driver
+## 2. Three Ways to Execute Cypher from the Java Driver
 
-### 2.1. So sánh tổng quan
+### 2.1. High-Level Comparison
 
-| Cách | API minh họa | Phù hợp | Lưu ý |
+| Approach | Illustrative API | Best Suited For | Notes |
 | --- | --- | --- | --- |
-| **Auto-commit query** | `session.run(cypher, params)` | Một query đơn giản | Commit gắn với lifecycle/result consumption; không tự bao nhiều câu query |
-| **Explicit transaction** | `session.beginTransaction()` | Muốn tự quản lý commit/rollback và từng bước | App chịu trách nhiệm commit, rollback, timeout, retry |
-| **Managed transaction** | `session.executeRead(tx -> ...)`, `executeWrite(tx -> ...)` | Logic nhiều Cypher cần transaction và retry được quản lý | Callback có thể được gọi lại; phải replay-safe |
+| **Auto-commit query** | `session.run(cypher, params)` | One simple query | Commit tied to lifecycle/result consumption; does not wrap multiple queries |
+| **Explicit transaction** | `session.beginTransaction()` | Manual control over commit/rollback and steps | App owns commit, rollback, timeout, and retry |
+| **Managed transaction** | `session.executeRead(tx -> ...)`, `executeWrite(tx -> ...)` | Multi-Cypher logic needing managed transaction & retry | Callback may re-execute; must be replay-safe |
 
-Neo4j cũng có API cấp cao như `Driver.executableQuery(...)` trong những phiên bản Driver hiện đại. Nó có các tiện ích riêng về execution, routing, parameter, transaction management. Bài này tập trung vào **callback của managed transaction**, không xem mọi API execution có cùng contract.
+Neo4j also offers high-level APIs like `Driver.executableQuery(...)` in modern Driver releases, with its own execution, routing, parameter, and transaction management features. This lesson focuses on **managed transaction callbacks**; do not assume every execution API shares the exact same contract.
 
-### 2.2. Auto-commit: một query, lifecycle riêng
+### 2.2. Auto-commit: One Query, Own Lifecycle
 
 ~~~java
 try (var session = driver.session()) {
@@ -102,18 +102,18 @@ try (var session = driver.session()) {
 }
 ~~~
 
-`session.run(...)` thực hiện một query trong **auto-commit transaction**. Đối với kết quả lazy, phải chú ý **tiêu thụ `Result` và lifecycle session**, không đóng session rồi mới cố iterate kết quả.
+`session.run(...)` runs a query in an **auto-commit transaction**. For lazy results, pay attention to **consuming `Result` and session lifecycle**—never close the session and then try to iterate results.
 
-Không nên ghép:
+Do not chain:
 
 ~~~java
 session.run("MATCH ... RETURN ...");
 session.run("MATCH ... SET ...");
 ~~~
 
-rồi mặc định hai query chạy trong **cùng một transaction ACID**. Nếu nghiệp vụ cần cùng commit/rollback, hãy dùng managed hoặc explicit transaction.
+and assume the two queries run in the **same ACID transaction**. If business logic requires atomic commit/rollback together, use a managed or explicit transaction.
 
-### 2.3. Explicit transaction: tự điều khiển kết thúc
+### 2.3. Explicit Transaction: Caller Controls Termination
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -148,11 +148,11 @@ final class ExplicitNeo4jExample {
 }
 ~~~
 
-Với explicit transaction, **ứng dụng quyết định** gọi `commit()`. Khi không commit và transaction bị đóng, phần việc chưa commit được rollback theo lifecycle/semantics tương ứng. App phải tự cài **retry khi phù hợp**, không giả định `beginTransaction` sẽ tự gọi lại lambda vì nó không có lambda managed.
+With an explicit transaction, **the application decides** when to call `commit()`. If uncommitted when closed, uncommitted work rolls back according to lifecycle semantics. The app must implement **retries where appropriate**, never assuming `beginTransaction` will automatically retry a lambda because it has no managed lambda.
 
-Một `commit()` trả lỗi sau khi request đã gửi **không luôn chứng minh** commit thất bại. Phần xử lý kết quả chưa rõ vẫn cần idempotency/đối soát.
+A `commit()` returning an error after sending the request **does not always prove** the commit failed. Handling unknown outcomes still requires idempotency/reconciliation.
 
-### 2.4. Managed transaction: driver quản lý attempts
+### 2.4. Managed Transaction: Driver Manages Attempts
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -175,17 +175,17 @@ final class ManagedNeo4jExample {
 }
 ~~~
 
-Driver có thể bắt đầu transaction mới và gọi lại callback khi gặp lỗi retryable. **Không có bảo đảm callback chỉ chạy đúng một lần**.
+The driver may start a new transaction and re-invoke the callback on retryable errors. **There is no guarantee that the callback runs exactly once.**
 
-### 2.5. Các tên API theo thế hệ Driver
+### 2.5. API Naming Across Driver Generations
 
-Các ứng dụng cũ có thể dùng `readTransaction`/`writeTransaction`. Ở Neo4j Java Driver đời mới, ưu tiên `executeRead`/`executeWrite` theo API tương ứng và kiểm tra version migration. Không chỉ đổi tên method theo tìm-kiếm/thay-thế nếu mã cũ dựa vào hành vi/transaction config khác.
+Older applications may use `readTransaction`/`writeTransaction`. In modern Neo4j Java Driver versions, prefer `executeRead`/`executeWrite` per the corresponding API and check version migration notes. Do not blindly rename methods via search-and-replace if legacy code depended on different transaction config or behaviors.
 
-Các ví dụ Java trong bài lấy phong cách **Neo4j Java Driver 5/6 hiện đại**, dùng `org.neo4j.driver.*`; cần chọn dependency đồng bộ với phiên bản Neo4j server/Spring Data Neo4j đang triển khai.
+Java examples in this lesson follow **modern Neo4j Java Driver 5/6** style using `org.neo4j.driver.*`; match your dependency version to your deployed Neo4j server and Spring Data Neo4j versions.
 
-## 3. Khởi tạo Driver, Session và transaction đúng phạm vi
+## 3. Properly Scoping Driver, Session, and Transactions
 
-### 3.1. Một Driver lâu sống, nhiều Session ngắn sống
+### 3.1. One Long-Lived Driver, Many Short-Lived Sessions
 
 ~~~java
 import java.time.Duration;
@@ -231,22 +231,22 @@ public final class Neo4jApplication implements AutoCloseable {
 }
 ~~~
 
-`Driver` quản lý connection pool, metadata/routing và phù hợp chia sẻ giữa các yêu cầu. **`Session` không phải đối tượng nên dùng đồng thời từ nhiều thread**; tạo session cho một đơn vị công việc/transaction. Không tạo `Driver` mới cho mỗi HTTP request.
+`Driver` manages connection pools and routing metadata, making it suitable for sharing across requests. **`Session` is not an object to be used concurrently from multiple threads**; create a session per unit of work/transaction. Never create a new `Driver` for each HTTP request.
 
-### 3.2. URI và định tuyến
+### 3.2. URIs and Routing
 
-| URI minh họa | Mục đích |
+| Illustrative URI | Purpose |
 | --- | --- |
-| `neo4j://host:7687` | Routing mode, driver có thể khám phá cluster và chọn server theo read/write |
-| `neo4j+s://host:7687` | Routing kèm kết nối TLS đã xác thực theo chế độ hỗ trợ |
-| `bolt://host:7687` | Kết nối trực tiếp đến địa chỉ Bolt |
-| `bolt+s://host:7687` | Direct Bolt + TLS theo chế độ hỗ trợ |
+| `neo4j://host:7687` | Routing mode; the driver can discover the cluster and pick servers by read/write |
+| `neo4j+s://host:7687` | Routing with verified TLS connections as supported |
+| `bolt://host:7687` | Direct connection to a Bolt address |
+| `bolt+s://host:7687` | Direct Bolt + TLS as supported |
 
-Trong cluster, `executeRead` thường giúp driver chọn read routing phù hợp; `executeWrite` dùng đường ghi. Tuy nhiên **routing không chứng minh read có dữ liệu mới nhất theo mọi trường hợp**. Replica lag, bookmark, topology, sự cố kết nối và cấu hình đều quan trọng.
+In a cluster, `executeRead` helps the driver pick suitable read routing; `executeWrite` uses the write route. However, **routing does not guarantee reads see the latest data in all cases**. Replica lag, bookmarks, topology, network failures, and configuration all matter.
 
-Không đưa username/password trực tiếp vào source. Dùng environment/secret manager, TLS và phân quyền database tối thiểu.
+Never hardcode usernames/passwords into source code. Use environment/secret managers, TLS, and least-privilege database roles.
 
-### 3.3. Chọn database tường minh
+### 3.3. Selecting Database Explicitly
 
 ~~~java
 SessionConfig config = SessionConfig.forDatabase("neo4j");
@@ -255,11 +255,11 @@ try (Session session = driver.session(config)) {
 }
 ~~~
 
-Chọn database tường minh thường tốt hơn phụ thuộc user-home database khi ứng dụng multi-database. Nhưng **database name không thay tenant authorization**: nếu nhiều tenant cùng nằm trong một database, mỗi Cypher vẫn phải lọc tenant hoặc khóa định danh được đảm bảo thuộc đúng tenant.
+Explicit database selection is generally preferable to relying on a user's home database in multi-database applications. Still, **database name does not replace tenant authorization**: if multiple tenants share one database, every Cypher query must still filter by tenant or enforce tenant-bound identifiers.
 
-### 3.4. Callback không được giữ Session/Transaction ra ngoài
+### 3.4. Callbacks Must Never Leak Session/Transaction Outward
 
-Sai:
+Wrong:
 
 ~~~java
 var session = driver.session();
@@ -271,14 +271,14 @@ session.executeRead(tx -> {
     return null;
 });
 
-// Sai: Result đã bị tách khỏi transaction callback.
+// Wrong: Result has escaped the transaction callback.
 var records = holder.get().list();
 session.close();
 ~~~
 
-`Result` là luồng/lazy cursor gắn với transaction/session. Khi callback kết thúc, driver cần commit/rollback/cleanup; dữ liệu chưa được materialize không còn một lifecycle an toàn để trả cho caller.
+`Result` is a streaming/lazy cursor tied to the transaction/session. Once the callback finishes, the driver must commit/rollback/clean up; unmaterialized data has no safe lifecycle to return to callers.
 
-Đúng:
+Right:
 
 ~~~java
 record DeviceSummary(String key, String status) {}
@@ -300,24 +300,24 @@ java.util.List<DeviceSummary> listDevices(
 }
 ~~~
 
-Kết quả trả ra là `List<DeviceSummary>` đã materialize bằng giá trị Java thông thường. Dù vậy, **`.list()` trên query không có LIMIT** vẫn có thể gây bùng bộ nhớ; cần giới hạn query và kích thước response.
+The returned value is `List<DeviceSummary>` materialized into ordinary Java values. Even so, **`.list()` on a query without LIMIT** can still blow up memory; always bound queries and response sizes.
 
-## 4. Cơ chế retry của managed transaction
+## 4. Managed Transaction Retry Mechanics
 
-### 4.1. Driver retry những gì?
+### 4.1. What Does the Driver Retry?
 
-Với `Session.executeRead`/`executeWrite`, driver quản lý attempts và có thể **thực hiện lại cả callback** khi xuất hiện một số lỗi được xác định là transient/retryable, trong ngân sách retry được cấu hình.
+With `Session.executeRead`/`executeWrite`, the driver manages attempts and can **re-run the entire callback** when errors classified as transient/retryable occur within the configured retry time budget.
 
-Ví dụ các tình huống có thể liên quan:
+Examples of situations that may be involved:
 
-- Deadlock/lock contention theo mã lỗi transient phù hợp.
-- Server không còn phục vụ yêu cầu theo routing/lifecycle.
-- Kết nối bị đứt trong quá trình cần xác định lại server/transaction.
-- Một số lỗi tạm thời theo phân loại của Driver/Server.
+- Deadlocks/lock contention with eligible transient error codes.
+- Server no longer serving requests per routing/lifecycle changes.
+- Connection dropped while needing to re-resolve server/transaction.
+- Certain temporary errors as classified by Driver/Server.
 
-**Không có quy tắc “mọi exception đều retry”.** Lỗi Cypher sai cú pháp, constraint violation không phù hợp retry, lỗi authorization, lỗi mapping hoặc exception nghiệp vụ do callback ném thường không được chữa bằng cách chạy lại y nguyên.
+**There is no rule that "every exception retries."** Cypher syntax errors, non-retryable constraint violations, authorization errors, mapping bugs, or domain exceptions thrown by the callback will generally not be fixed by re-running identically.
 
-### 4.2. `withMaxTransactionRetryTime` là budget, không phải cam kết số lần
+### 4.2. `withMaxTransactionRetryTime` Is a Budget, Not an Attempt Count Guarantee
 
 ~~~java
 Config config = Config.builder()
@@ -325,22 +325,22 @@ Config config = Config.builder()
     .build();
 ~~~
 
-Nó thiết lập một ngân sách thời gian cho cơ chế retry của managed transaction. Nó **không** nói callback sẽ được gọi đúng ba lần, cũng **không** đồng nghĩa mỗi query trong Neo4j có timeout 15 giây.
+It sets a time budget for the managed transaction retry mechanism. It **does not** mean the callback runs exactly three times, nor **does it** mean each Neo4j query has a 15-second timeout.
 
-Phải phân biệt:
+Distinguish clearly:
 
-| Tham số/giới hạn | Phạm vi |
+| Parameter / Limit | Scope |
 | --- | --- |
-| API deadline (HTTP/gRPC) | Thời gian caller còn cần kết quả |
-| Driver managed transaction retry budget | Khoảng thời gian driver có thể thử lại khi phù hợp |
-| Server transaction timeout | Giới hạn sống của transaction phía Neo4j |
-| Query execution cost | Thời gian Cypher traverse/expand/aggregate thực tế |
-| Connection acquisition/connect timeout | Thời gian lấy/mở connection |
-| Retry của application | Một cơ chế độc lập, có thể nhân số attempts |
+| API deadline (HTTP/gRPC) | How long the caller still wants a result |
+| Driver managed transaction retry budget | Window during which the driver may retry when eligible |
+| Server transaction timeout | Lifetime limit of a transaction on the Neo4j side |
+| Query execution cost | Actual time Cypher takes to traverse/expand/aggregate |
+| Connection acquisition / connect timeout | Time to borrow/open a connection |
+| Application-level retries | An independent mechanism that can multiply attempts |
 
-Nếu API có deadline 2 giây nhưng driver có retry budget 30 giây, code có thể tiếp tục làm việc sau khi caller đã hết thời gian. Cần thiết kế deadline tổng và hủy/cleanup khả thi theo API đang dùng.
+If an API has a 2-second deadline but the driver has a 30-second retry budget, code may keep working after the caller has timed out. Design an overall deadline and feasible cancellation/cleanup for the API in use.
 
-### 4.3. Replay toàn callback, không chỉ query gây lỗi
+### 4.3. Replays the Whole Callback, Not Just the Failing Query
 
 ~~~java
 session.executeWrite(tx -> {
@@ -359,9 +359,9 @@ session.executeWrite(tx -> {
 });
 ~~~
 
-Nếu attempt đầu bị rollback ở bước hai rồi driver retry, **cả bước một và hai** được chạy trong một attempt mới. Vì hai thao tác đều thuộc cùng một transaction, rollback của attempt trước bảo vệ dữ liệu Neo4j chưa commit. Nhưng nếu giữa hai query có HTTP call hoặc ghi Redis, **Neo4j không thể rollback side effect đó**.
+If the first attempt rolls back at step two and the driver retries, **both step one and step two** run in a new attempt. Because both belong to one transaction, rolling back the earlier attempt protects uncommitted Neo4j data. But if an HTTP call or Redis write sat between the two queries, **Neo4j cannot roll back that external side effect**.
 
-### 4.4. Retry không phải “exactly once execution”
+### 4.4. Retry Is Not "Exactly-Once Execution"
 
 ~~~text
 Attempt 1 callback starts
@@ -379,9 +379,9 @@ Attempt 2 callback starts
   Neo4j commit
 ~~~
 
-Kết quả: có thể chỉ **một commit trong Neo4j**, nhưng **hai lần gọi billing**. Không suy từ ACID transaction trong graph database rằng hành vi của toàn bộ hệ thống đã đạt exactly-once.
+Result: possibly only **one commit in Neo4j**, yet **two billing calls**. Never infer from ACID transactions in a graph database that overall system behavior achieves exactly-once.
 
-### 4.5. Timeout khi COMMIT có thể để lại kết quả chưa rõ
+### 4.5. Timeout During COMMIT Can Leave the Outcome Unknown
 
 ~~~mermaid
 sequenceDiagram
@@ -389,35 +389,35 @@ sequenceDiagram
     participant N as Neo4j
     J->>N: BEGIN + CREATE receipt + SET count
     J->>N: COMMIT
-    N->>N: Transaction đã commit
-    N--xJ: ACK commit bị mất
-    Note over J: Kết quả chưa rõ
-    J->>N: Retry operation với cùng ID
-    Note over J,N: Phải dùng uniqueness/receipt để tránh tác động kép
+    N->>N: Transaction committed
+    N--xJ: Commit ACK lost
+    Note over J: Outcome unknown
+    J->>N: Retry operation with same ID
+    Note over J,N: Must use uniqueness/receipt to avoid double effect
 ~~~
 
-Không phải cứ driver nhận `ServiceUnavailableException` hoặc timeout thì có thể khẳng định transaction đã được rollback hoặc chưa từng commit. **Nếu kết quả commit không chắc chắn, idempotency ở cấp nghiệp vụ là tuyến phòng thủ quan trọng.**
+Receiving `ServiceUnavailableException` or a timeout does not prove the transaction rolled back or never committed. **When commit outcome is uncertain, business-level idempotency is an essential line of defense.**
 
-## 5. Những side effect tuyệt đối không đặt tùy tiện trong callback
+## 5. Side Effects That Must Never Be Placed Arbitrarily Inside Callbacks
 
-### 5.1. Danh sách rủi ro
+### 5.1. Risk Table
 
-| Hành động trong callback | Rủi ro khi callback gọi lại | Cách thay thế |
+| Action Inside Callback | Risk on Callback Re-execution | Alternative |
 | --- | --- | --- |
-| Gửi email/SMS | Gửi trùng | Outbox + worker có dedup |
-| HTTP POST thanh toán | Thanh toán lặp | API idempotency key + workflow/saga |
-| Publish Kafka/RabbitMQ | Event phát lặp/không khớp commit | Transactional outbox trong Neo4j hoặc nguồn phù hợp |
-| `Redis INCRBY` | Counter tăng hai lần | Outbox/event-id dedup; không cập nhật trực tiếp trong callback |
-| Ghi Cassandra counter | Cộng kép khi retry | Event ledger/dedup |
-| `UUID.randomUUID()` làm operation ID | Mỗi attempt có ID khác | Tạo operation ID ổn định **trước** callback |
-| `Instant.now()` làm business timestamp mỗi attempt | Hai attempts cùng command có timestamp khác | Quyết định thời gian nghiệp vụ ngoài callback khi cần ổn định |
-| Ghi file/object storage | File thừa hoặc lệch DB | Staging + outbox/cleanup |
-| Mutate `List`/`Map` ngoài callback | Bị append nhiều lần | Tạo accumulator **bên trong** callback hoặc chỉ dùng return value |
-| Tăng metric “operation success” | Đếm attempts như successes | Ghi success sau khi executeWrite trả thành công |
+| Sending email/SMS | Duplicate messages | Outbox + deduplicating worker |
+| HTTP POST payment | Duplicate charges | API idempotency key + workflow/saga |
+| Publishing to Kafka/RabbitMQ | Duplicate events / mismatch with commit | Transactional outbox in Neo4j or authoritative source |
+| `Redis INCRBY` | Counter incremented twice | Outbox/event-ID dedup; do not update directly inside callback |
+| Writing Cassandra counter | Double addition on retry | Event ledger/dedup |
+| `UUID.randomUUID()` as operation ID | Every attempt gets a different ID | Generate stable operation ID **before** the callback |
+| `Instant.now()` as business timestamp per attempt | Two attempts of one command get different timestamps | Fix business timestamp outside the callback when stability is needed |
+| Writing files/object storage | Orphan files or DB mismatch | Staging + outbox/cleanup |
+| Mutating external `List`/`Map` | Appended multiple times | Create accumulators **inside** callback or rely only on return value |
+| Incrementing "operation success" metric | Counts attempts as successes | Record success only after `executeWrite` returns cleanly |
 
-Một callback có thể log **attempt diagnostic** ở mức debug nếu biết nó là attempt, nhưng không được ghi “order đã thanh toán thành công” trước khi transaction hoàn tất theo kết quả cuối.
+A callback may emit **attempt diagnostics** at debug level knowing it is per-attempt, but must never record "order paid successfully" before the transaction finishes with a confirmed final outcome.
 
-### 5.2. Ví dụ sai với biến ngoài
+### 5.2. Wrong Example Using an External Variable
 
 ~~~java
 var visited = new java.util.ArrayList<String>();
@@ -437,9 +437,9 @@ var result = session.executeRead(tx -> {
 });
 ~~~
 
-Nếu callback được gọi lần thứ hai, `visited` có thể chứa **trùng** key của attempt trước. Dù `executeRead` chỉ đọc graph, callback vẫn có side effect trên bộ nhớ Java.
+If the callback runs a second time, `visited` can hold **duplicate** keys from the previous attempt. Even though `executeRead` only reads the graph, the callback still has a side effect in Java memory.
 
-Sửa:
+Fix:
 
 ~~~java
 var result = session.executeRead(tx ->
@@ -453,9 +453,9 @@ var result = session.executeRead(tx ->
 );
 ~~~
 
-Mỗi attempt tạo một list **cục bộ**, driver trả lại chỉ kết quả của attempt thành công. Nếu là query lớn, vẫn cần phân trang hoặc streaming có lifecycle rõ, không trả list hàng triệu phần tử.
+Each attempt constructs a **local** list, and the driver returns only the result of the successful attempt. For large queries, still use pagination or scoped streaming rather than returning a list of millions of elements.
 
-### 5.3. Chuẩn bị command bất biến trước khi vào callback
+### 5.3. Prepare an Immutable Command Before Entering the Callback
 
 ~~~java
 record RegisterDeviceCommand(
@@ -473,15 +473,15 @@ RegisterDeviceCommand command = new RegisterDeviceCommand(
         trustedRequestTimestamp);
 
 session.executeWrite(tx -> {
-    // Chỉ dùng command bất biến để thực hiện Cypher.
-    // Không tạo operationId mới trong callback.
+    // Use only the immutable command to run Cypher.
+    // Never generate a new operationId inside the callback.
     return applyCommandInsideNeo4j(tx, command);
 });
 ~~~
 
-`applyCommandInsideNeo4j` là **hàm minh họa cần tự hiện thực**, không phải một API có sẵn của Driver. Mẫu thể hiện: validate và cố định `operationId`, fingerprint, thời gian nghiệp vụ, tenant scoping trước callback; trong callback chỉ đọc/ghi Neo4j và trả kết quả thuần.
+`applyCommandInsideNeo4j` is an **illustrative method to implement yourself**, not a built-in Driver API. The pattern shows: validate and freeze `operationId`, fingerprint, business timestamp, and tenant scoping before the callback; inside the callback, only read/write Neo4j and return pure results.
 
-### 5.4. Không “sửa” bằng catch-all rồi retry cả use case
+### 5.4. Do Not "Fix" with a Catch-All Loop Retrying the Entire Use Case
 
 ~~~java
 for (int attempt = 0; attempt < 3; attempt++) {
@@ -489,16 +489,16 @@ for (int attempt = 0; attempt < 3; attempt++) {
         return session.executeWrite(tx ->
                 writeGraphAndReturn(tx));
     } catch (Exception ex) {
-        // Sai: có thể lặp cả callback trên mọi lỗi.
+        // Wrong: can repeat the whole callback for any error.
     }
 }
 ~~~
 
-Vòng lặp ngoài có thể **nhân** số lần thử với managed retry của driver và chạy lại khi outcome đã commit nhưng response mất. Không retry lỗi syntax, constraint, schema hay authorization. Nếu application cần retry ngoài, phải có **operation-level idempotency** và ngân sách tổng.
+An outer loop can **multiply** attempt counts with the driver's managed retries and replay after a commit whose response was lost. Never retry syntax, constraint, schema, or authorization errors. If an application needs an outer retry loop, it must have **operation-level idempotency** and a total budget.
 
-## 6. Viết một graph model có constraint bảo vệ khóa định danh
+## 6. Designing a Graph Model with Constraints Protecting Identity Keys
 
-### 6.1. Mô hình thiết bị/nhà máy
+### 6.1. Device / Factory Model
 
 ~~~cypher
 (:Tenant {id: "factory-a"})
@@ -515,11 +515,11 @@ Vòng lặp ngoài có thể **nhân** số lần thử với managed retry củ
 (Device)-[:LOCATED_AT]->(Site)
 ~~~
 
-Đây là **mô tả graph**, không phải cú pháp `CREATE` có thể copy nguyên văn thành một statement thực thi.
+This is a **graph illustration**, not executable `CREATE` syntax to copy verbatim.
 
-Chọn khóa định danh **ổn định và không bị va chạm**. Nếu dùng nối `tenantId + "|" + deviceId`, ứng dụng phải validate/escape dấu `|` hoặc chọn khóa tổng hợp với quy tắc encoding không mơ hồ.
+Choose an **immutable, collision-free** identifier key. If concatenating `tenantId + "|" + deviceId`, the application must validate/escape `|` or choose a composite key with unambiguous encoding rules.
 
-### 6.2. Unique constraint bảo vệ MERGE/CREATE
+### 6.2. Unique Constraints Protecting MERGE/CREATE
 
 ~~~cypher
 CREATE CONSTRAINT device_key_unique IF NOT EXISTS
@@ -533,11 +533,11 @@ FOR (o:AppliedCommand)
 REQUIRE o.id IS UNIQUE;
 ~~~
 
-Đây là cấu hình schema nên triển khai qua migration có quản lý, sau khi kiểm tra dữ liệu hiện hữu. Với unique constraint trên `Device.key`, hai request cùng đăng ký một device không thể âm thầm tạo hai node cùng key nếu mọi writer tuân thủ schema.
+Schema configuration should be deployed via managed migrations after inspecting existing data. With a unique constraint on `Device.key`, two concurrent requests registering the same device cannot silently create two nodes with the same key if all writers adhere to the schema.
 
-**`MERGE` không thay thế unique constraint.** Với nhiều writer cạnh tranh, kết quả đúng và chi phí lock phụ thuộc index/constraint, concurrency và pattern của `MERGE`. Hãy bảo vệ business key bằng database constraint.
+**`MERGE` does not replace a unique constraint.** Under competing writers, correctness and lock cost depend on indexes/constraints, concurrency, and the `MERGE` pattern. Protect business keys with database constraints.
 
-### 6.3. Cypher parameters không phải string concatenation
+### 6.3. Cypher Parameters, Never String Concatenation
 
 ~~~java
 tx.run("""
@@ -549,19 +549,19 @@ tx.run("""
         "tenantId", tenantId));
 ~~~
 
-Không dùng:
+Never use:
 
 ~~~java
-// Phản ví dụ: ghép trực tiếp input vào query.
+// Anti-example: concatenating input directly into query.
 String cypher = "MATCH (d:Device {key: '" + inputKey
         + "'}) RETURN d";
 ~~~
 
-Parameters tránh nhúng giá trị người dùng vào query, cải thiện an toàn và khả năng tái sử dụng plan. Đối với **label/property key động**, không nhận chuỗi Cypher tùy ý từ caller; dùng whitelist hoặc API/cú pháp động được hỗ trợ theo phiên bản, kèm authorization và đo query plan.
+Parameters keep user values out of query syntax, improving safety and plan reuse. For **dynamic labels/property keys**, never accept raw Cypher strings from callers; use whitelists or version-supported dynamic syntax with authorization and plan verification.
 
-## 7. Managed write transaction cơ bản với kết quả đã materialize
+## 7. Basic Managed Write Transaction with Materialized Results
 
-### 7.1. Chuyển trạng thái đơn giản
+### 7.1. Simple Status Transition
 
 ~~~java
 import java.util.OptionalLong;
@@ -615,17 +615,17 @@ final class DeviceStatusNeo4jAdapter {
 }
 ~~~
 
-Trong callback chỉ có Neo4j write và Java local mapping. Nhưng ví dụ này **chưa** kiểm tra `expectedVersion` và transition; hai admin vẫn có thể thay status theo thứ tự transaction mà nghiệp vụ không mong muốn.
+Inside the callback there is only Neo4j write work and local Java mapping. However, this example **does not yet** check `expectedVersion` and allowed transitions; two admins can still overwrite status in an unintended transaction order.
 
-Đồng thời `datetime()` được thực thi tại Neo4j, mỗi attempt có thể khác nhau. Nếu business yêu cầu `requestedAt` là timestamp cố định của lệnh, đưa tham số bất biến từ Java thay vì mỗi attempt lấy thời gian mới.
+Also, `datetime()` executes in Neo4j and may differ across attempts. If business rules require `requestedAt` to be a fixed command timestamp, pass an immutable parameter from Java instead of sampling a fresh timestamp per attempt.
 
-### 7.2. Trả `OptionalLong.empty()` không có nghĩa connection lỗi
+### 7.2. Returning `OptionalLong.empty()` Does Not Mean a Connection Error
 
-Khi query không `MATCH` được node, kết quả rỗng là một **kết quả hợp lệ**, có thể map thành not found hoặc forbidden theo scope/authorization contract. Nó **không** giống `ServiceUnavailableException` hay transaction timeout.
+When a query `MATCH`es no node, an empty result is a **valid outcome**, mappable to not found or forbidden per scope/authorization contract. It is **not** the same as `ServiceUnavailableException` or a transaction timeout.
 
-Trong API multi-tenant, không tiết lộ device của tenant khác có tồn tại; chọn lỗi trả ra dựa trên nguyên tắc bảo mật, không chỉ dựa vào số row Neo4j trả.
+In multi-tenant APIs, do not reveal whether a device exists in another tenant; choose the returned error based on security principles rather than raw Neo4j row counts alone.
 
-### 7.3. Khi cần cập nhật một quan hệ
+### 7.3. Updating a Relationship
 
 ~~~cypher
 MATCH (d:Device {key: $deviceKey, tenantId: $tenantId})
@@ -635,21 +635,21 @@ ON CREATE SET r.since = $assignedAt
 RETURN d.key AS deviceKey, s.key AS siteKey
 ~~~
 
-`MERGE` với pattern quan hệ có ý nghĩa theo schema và node đã bind. Khi trạng thái nghiệp vụ yêu cầu một device chỉ thuộc **một site hiện hành**, chỉ `MERGE` một cạnh mới **không xóa cạnh cũ** hoặc tự bảo vệ cardinality. Cần transaction chứa điều kiện/migration relation phù hợp và kiểm thử concurrent assignment.
+`MERGE` on a relationship pattern operates on the schema and bound nodes. When business rules state a device belongs to **only one active site**, merely `MERGE`ing a new edge **does not delete old edges** or enforce cardinality automatically. You need a transaction with appropriate cleanup/migration logic and concurrent assignment tests.
 
-Một transaction Neo4j bảo vệ những mutation **trong cùng graph database và transaction**, nhưng không tự đồng bộ Cassandra telemetry hoặc Redis cache về site.
+One Neo4j transaction protects mutations **within that graph database and transaction**, and does not automatically synchronize Cassandra telemetry or Redis site caches.
 
-## 8. Idempotency khi callback và cả request có thể bị phát lại
+## 8. Idempotency When Both Callbacks and Requests Can Replay
 
-### 8.1. Hai vấn đề khác nhau
+### 8.1. Two Distinct Problems
 
-**Problem A — rollback then replay:** attempt đầu chưa commit, driver retry callback. Nếu mọi side effect đều là Cypher trong transaction, rollback giúp không tích lũy mutation từ attempt lỗi.
+**Problem A — rollback then replay:** the first attempt did not commit and the driver retries the callback. If all side effects are Cypher inside the transaction, rollback prevents accumulating mutations from failed attempts.
 
-**Problem B — commit succeeded, acknowledgement lost:** client không biết operation đã commit. Nếu gửi lại một lệnh `SET d.heartbeatCount = d.heartbeatCount + 1`, có nguy cơ **tăng thêm lần nữa**.
+**Problem B — commit succeeded, acknowledgement lost:** the client does not know whether the operation committed. Re-sending `SET d.heartbeatCount = d.heartbeatCount + 1` risks **incrementing a second time**.
 
-Vì thế, callback “không có HTTP/email” là **cần nhưng chưa đủ** cho những command không idempotent nếu request có thể được gửi lại sau outcome chưa rõ.
+Thus, a callback "without HTTP/email" is **necessary but not sufficient** for non-idempotent commands when requests can be resent after an unknown outcome.
 
-### 8.2. Operation ID phải ổn định
+### 8.2. Operation ID Must Be Stable
 
 ~~~text
 operationId = heartbeat-factory-a-pump-07-event-550e8400...
@@ -659,13 +659,13 @@ action      = COUNT_HEARTBEAT
 payloadHash = SHA-256 canonical payload
 ~~~
 
-Một operation ID phải phân biệt **hai heartbeat hợp lệ khác nhau**, nhưng phải giống nhau khi cùng heartbeat bị retry. Nó không nên sinh bằng `UUID.randomUUID()` **bên trong callback**.
+An operation ID must distinguish **two different valid heartbeats**, while staying identical when the same heartbeat retries. It must not be generated via `UUID.randomUUID()` **inside the callback**.
 
-**Payload fingerprint** chặn việc tái sử dụng cùng operation ID cho payload khác. Không tin fingerprint caller tự khai; tính từ representation canonical và fields nghiệp vụ đáng tin cậy.
+A **payload fingerprint** blocks reusing the same operation ID for a different payload. Never trust a caller-supplied fingerprint; compute it from canonical representation and trusted business fields.
 
-### 8.3. Ghi receipt và mutation trong một transaction
+### 8.3. Recording Receipt and Mutation in One Transaction
 
-Tạo constraint `AppliedCommand.id IS UNIQUE` như mục 6 rồi thực hiện:
+Create constraint `AppliedCommand.id IS UNIQUE` as in Section 6, then execute:
 
 ~~~cypher
 MATCH (d:Device {key: $deviceKey, tenantId: $tenantId})
@@ -680,11 +680,11 @@ CREATE (op)-[:APPLIED_TO]->(d)
 RETURN d.heartbeatCount AS heartbeatCount
 ~~~
 
-Tất cả các thay đổi trên là mutation **trong một Neo4j transaction**. Nếu operation chưa từng tồn tại, nó có thể tạo receipt và tăng count; nếu hai writer cùng `operationId` tranh chấp, **unique constraint** ngăn cả hai transaction commit với hai receipt cùng ID.
+All changes above are mutations **within a single Neo4j transaction**. If the operation has never been recorded, it creates the receipt and increments the count; if two writers contend on the same `operationId`, the **unique constraint** prevents both transactions from committing duplicate receipts with the same ID.
 
-Nếu device không `MATCH`, query không tạo receipt và không tăng count. Application cần phát hiện no-result và quyết định not found, không coi đó là “đã áp dụng”.
+If the device does not `MATCH`, the query creates no receipt and does not increment the count. The application must detect zero results and handle not-found rather than treating it as "already applied."
 
-### 8.4. Java callback cho một operation cố định
+### 8.4. Java Callback for a Fixed Operation
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -744,13 +744,13 @@ final class HeartbeatGraphWriter {
 }
 ~~~
 
-Ví dụ này giả định khóa operation đã được validate, constraint tồn tại và `d.heartbeatCount` được quản lý bằng query đồng bộ trong Neo4j. Nếu client gọi lại cùng `operationId` sau một lần commit, `CREATE op` sẽ gặp uniqueness conflict; transaction mới **không được cộng count lần hai**.
+This example assumes the operation key is validated, the constraint exists, and `d.heartbeatCount` is managed by synchronous queries in Neo4j. If the client resends the same `operationId` after a commit, `CREATE op` hits a uniqueness conflict; the new transaction **must not increment the count twice**.
 
-**Đây không phải trải nghiệm API hoàn chỉnh:** lớp trên chưa phân biệt duplicate cùng payload, duplicate khác payload và device missing. Sau uniqueness error hoặc outcome chưa rõ, application phải **đọc receipt theo `operationId`**, so khớp fingerprint/tenant và trả outcome phù hợp.
+**This is not a complete API experience yet:** the layer above does not yet distinguish duplicate with matching payload, duplicate with differing payload, and missing device. Upon a uniqueness error or unknown outcome, the application must **look up the receipt by `operationId`**, verify fingerprint/tenant, and return the appropriate outcome.
 
-### 8.5. Đối soát receipt không được đoán
+### 8.5. Receipt Reconciliation Must Never Guess
 
-Một lookup:
+A lookup:
 
 ~~~cypher
 MATCH (op:AppliedCommand {id: $operationId})
@@ -759,19 +759,19 @@ RETURN op.payloadHash AS payloadHash,
        op.createdAt AS createdAt
 ~~~
 
-Trong một phiên làm việc khác với causal consistency thích hợp, nếu receipt tồn tại và hash khớp, ứng dụng có thể nhận biết lệnh đã được ghi nhận. Nếu ID trùng nhưng fingerprint khác, trả **idempotency conflict**, không chấp nhận một payload mới dưới operation ID cũ.
+In another session with appropriate causal consistency, if the receipt exists and the hash matches, the application recognizes the command was already recorded. If the ID matches but the fingerprint differs, return **idempotency conflict**—never accept a new payload under an old operation ID.
 
-**Không thấy receipt trong một lần đọc ở replica trễ** chưa chắc chứng minh transaction đầu không commit. Với outcome chưa rõ, cần lựa chọn read consistency/bookmark/routing và chiến lược retry/đối soát có cận phù hợp; khi không thể phân xử, trả trạng thái `UNKNOWN/PENDING`, không tự tăng count lần nữa.
+**Not seeing a receipt on a lagging replica read** does not prove the first transaction did not commit. For unknown outcomes, select appropriate read consistency/bookmarks/routing and bounded retry/reconciliation; when indeterminable, return `UNKNOWN/PENDING` rather than incrementing again.
 
-### 8.6. Unique constraint bảo vệ hiệu ứng, không tự bảo vệ retention
+### 8.6. Unique Constraints Protect Effects, Not Automatically Retention
 
-Nếu dọn `AppliedCommand` quá sớm, operation ID cũ có thể được dùng lại và tăng counter lần nữa. Cần retention cho receipt theo thời hạn client/job có thể replay. Với tài chính hoặc audit lâu dài, không coi TTL cache ngắn là bằng chứng idempotency vĩnh viễn.
+If `AppliedCommand` nodes are purged too early, an old operation ID can be reused and increment the counter again. Keep receipts for a retention window covering client/job replay horizons. For financial or long-term audit trails, never treat a short TTL cache as permanent idempotency proof.
 
-Một request có thể mang **cùng `operationId` nhưng cố đổi `deviceKey`**; khi reconciliation, phải so sánh tenant, device, payloadHash và outcome, không chỉ `op.id`.
+A request might carry the **same `operationId` while trying to switch `deviceKey`**; during reconciliation, compare tenant, device, `payloadHash`, and outcome, not only `op.id`.
 
-## 9. Managed read transaction cũng có thể được gọi lại
+## 9. Managed Read Transactions Can Also Be Re-invoked
 
-### 9.1. Callback chỉ đọc vẫn phải replay-safe
+### 9.1. Read-Only Callbacks Still Must Be Replay-Safe
 
 ~~~java
 var raw = session.executeRead(tx -> {
@@ -786,7 +786,7 @@ var raw = session.executeRead(tx -> {
 });
 ~~~
 
-Driver có thể retry read transaction khi gặp lỗi phù hợp. Nếu callback chứa:
+The driver may retry a read transaction upon eligible errors. If the callback contains:
 
 ~~~java
 session.executeRead(tx -> {
@@ -797,34 +797,34 @@ session.executeRead(tx -> {
 });
 ~~~
 
-thì hai hành động đầu có thể chạy nhiều lần. Chỉ đọc graph **không có nghĩa lambda không có side effect ngoài graph**.
+then the first two actions can execute multiple times. Reading only the graph **does not mean the lambda has no side effects outside the graph**.
 
-### 9.2. Pure function và local deterministic mapping
+### 9.2. Pure Functions and Local Deterministic Mapping
 
-Thiết kế an toàn nhất:
+Safest design:
 
 ~~~text
 transaction callback:
-  input: command/query bất biến, từ bên ngoài
-  bên trong: tx.run(...) + ánh xạ DTO cục bộ
-  output: DTO/primitive immutable
-  external effects: không có
+  input: immutable command/query from outside
+  inside: tx.run(...) + local DTO mapping
+  output: immutable DTO/primitive
+  external effects: none
 ~~~
 
-Không capture và mutate `Map<String, Device>` dùng chung, không chỉnh cache bên ngoài trong callback, không ghi log “completed” trước khi `executeRead/Write` trả xong.
+Do not capture and mutate a shared `Map<String, Device>`, do not mutate external caches inside the callback, and do not log "completed" before `executeRead/Write` returns.
 
-### 9.3. Read callback không được trả lazy graph cursor
+### 9.3. Read Callbacks Must Never Return a Lazy Graph Cursor
 
-Sai:
+Wrong:
 
 ~~~java
 var result = session.executeRead(tx ->
         tx.run("MATCH (d:Device) RETURN d"));
 ~~~
 
-Điều này có nguy cơ giữ `Result` gắn với transaction đã kết thúc. Hãy gọi `.list(mapper)`, `.single()` hoặc `.consume()` bên trong callback và chỉ trả DTO đã được materialize.
+This risks leaving a `Result` bound to a finished transaction. Call `.list(mapper)`, `.single()`, or `.consume()` inside the callback and return only materialized DTOs.
 
-### 9.4. Tùy chọn pagination và chi phí graph expansion
+### 9.4. Pagination Options and Graph Expansion Cost
 
 ~~~cypher
 MATCH (d:Device {tenantId: $tenantId})
@@ -834,9 +834,9 @@ SKIP $offset
 LIMIT $limit
 ~~~
 
-`SKIP/LIMIT` dễ dùng nhưng **offset sâu** có thể tốn chi phí duyệt/sort; nó không đồng nghĩa graph traversal được giới hạn chỉ vào đúng 20 node. Với dữ liệu lớn và sort key ổn định, cân nhắc **seek/keyset pagination** có index phù hợp và cursor gắn với tenant/query signature.
+`SKIP/LIMIT` is easy to write, yet **deep offsets** can incur heavy scan/sort costs; it does not mean graph traversal touches only 20 nodes. For large datasets with a stable sort key, consider **seek/keyset pagination** backed by an appropriate index and a cursor bound to tenant and query signature.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (d:Device {tenantId: $tenantId})
@@ -846,24 +846,24 @@ ORDER BY d.key ASC
 LIMIT $limit
 ~~~
 
-Để hiệu quả, cần index và query plan phù hợp; không chỉ thêm `WHERE d.key > ...` rồi khẳng định tối ưu. Nếu nhiều node có cùng giá trị sort, thêm khóa tie-breaker duy nhất.
+Effectiveness requires matching indexes and query plans; do not just add `WHERE d.key > ...` and assume optimal performance. If multiple nodes can share the sort key, add a unique tie-breaker key.
 
-## 10. Ranh giới graph transaction: Cypher, locks và tính đồng thời
+## 10. Graph Transaction Boundaries: Cypher, Locks, and Concurrency
 
-### 10.1. ACID ở Neo4j không thay domain state machine
+### 10.1. ACID in Neo4j Does Not Replace Domain State Machines
 
-Một transaction có thể thay nhiều node/relationship và commit/rollback như một đơn vị trong Neo4j. Nhưng transaction thành công không có nghĩa:
+A transaction can update multiple nodes/relationships and commit/rollback atomically in Neo4j. Yet a successful transaction does not mean:
 
-- Người gọi có quyền chuyển thiết bị `DISABLED -> ACTIVE`.
-- Một user được phép tạo quan hệ thuộc tenant khác.
-- Một device chỉ có tối đa một quan hệ `LOCATED_AT` hiện hành.
-- Một operation ID được chặn trùng nếu không có constraint tương ứng.
+- The caller is authorized to transition a device `DISABLED -> ACTIVE`.
+- A user is allowed to create relationships across tenants.
+- A device has at most one active `LOCATED_AT` relationship.
+- Duplicate operation IDs are blocked if no corresponding constraint exists.
 
-Database bảo đảm transaction semantics; application cần **invariants và constraints** để nói cái gì là hợp lệ.
+The database enforces transaction semantics; the application needs **invariants and constraints** to define what is valid.
 
-### 10.2. Tăng bộ đếm và read–modify–write
+### 10.2. Counter Increments and Read–Modify–Write
 
-Phản ví dụ:
+Anti-example:
 
 ~~~java
 long current = session.executeRead(tx ->
@@ -884,9 +884,9 @@ session.executeWrite(tx -> {
 });
 ~~~
 
-Hai client có thể cùng đọc `current=10`, tính `11`, rồi thay thành `11` hai lần, trong khi cần `12`. Không dùng hai managed transactions tách rời để bảo vệ một phép read–modify–write.
+Two clients can both read `current=10`, compute `11`, and overwrite with `11` twice when `12` was expected. Never use two separate managed transactions to guard a read–modify–write operation.
 
-Một query có phép tăng ở phía database:
+A database-side increment query:
 
 ~~~cypher
 MATCH (d:Device {key: $key})
@@ -894,11 +894,11 @@ SET d.heartbeatCount = coalesce(d.heartbeatCount, 0) + 1
 RETURN d.heartbeatCount AS value
 ~~~
 
-giúp database xử lý cập nhật trên node trong transaction cùng các cơ chế khóa. Tuy nhiên, **retry lại cùng một operation** sau kết quả commit chưa rõ vẫn có thể làm tăng hai lần nếu không dùng receipt/idempotency như mục 8.
+lets the database handle the node update under transaction locking mechanisms. However, **retrying the same operation** after an unknown commit outcome can still increment twice without a receipt/idempotency check as in Section 8.
 
-### 10.3. Version guard cần kiểm thử cạnh tranh, không chỉ viết WHERE
+### 10.3. Version Guards Need Concurrency Testing, Not Just a WHERE Clause
 
-Một mẫu đọc dễ hiểu:
+A readable pattern:
 
 ~~~cypher
 MATCH (d:Device {key: $key, tenantId: $tenantId})
@@ -909,23 +909,23 @@ SET d.status = $nextStatus,
 RETURN d.version AS newVersion
 ~~~
 
-Đây thể hiện ý định optimistic update, nhưng việc nhiều transaction cùng đọc/ghi một node, thứ tự lấy lock, biểu thức cập nhật phụ thuộc property và re-evaluation cần được **kiểm chứng với Cypher planner/phiên bản Neo4j thực**. Đừng xem một `WHERE version = ?` riêng lẻ là bằng chứng đủ cho toàn bộ isolation model nếu invariant có rủi ro cao.
+This expresses optimistic update intent, yet concurrent read/write transactions on one node, lock acquisition ordering, property-dependent expressions, and re-evaluation must be **verified against the actual Cypher planner and Neo4j version**. Do not treat a standalone `WHERE version = ?` as sufficient proof for the entire isolation model on high-risk invariants.
 
-Với contention cao hoặc state machine nghiêm ngặt, cân nhắc:
+Under high contention or strict state machines, consider:
 
-1. Kết hợp node-level locking/conditional mutation theo cơ chế được Neo4j hỗ trợ và đã test.
-2. Chỉ cho một service/partition owner quyết định trạng thái.
-3. Dùng operation ID/unique constraints, đồng thời kiểm thử parallel writers thực.
-4. Khi cần, chuyển invariant sang nguồn có transaction/constraint được thiết kế cho trường hợp đó.
+1. Combining node-level locking/conditional mutations using mechanisms supported and tested in Neo4j.
+2. Letting only one service/partition owner decide state transitions.
+3. Using operation IDs / unique constraints alongside real parallel-writer tests.
+4. Where needed, anchoring the invariant in a store whose transactions/constraints fit that case.
 
-### 10.4. Constraint và index ảnh hưởng cả đúng đắn lẫn hiệu năng
+### 10.4. Constraints and Indexes Affect Both Correctness and Performance
 
 ~~~cypher
 CREATE CONSTRAINT device_key_unique IF NOT EXISTS
 FOR (d:Device) REQUIRE d.key IS UNIQUE;
 ~~~
 
-Unique constraint giúp lookup nhanh theo key và bảo vệ uniqueness. Nhưng một query:
+Unique constraints speed up key lookups and enforce uniqueness. Even so, a query like:
 
 ~~~cypher
 MATCH (d:Device {tenantId: $tenantId})
@@ -933,11 +933,11 @@ MATCH (d)-[:LOCATED_AT]->(s:Site)
 RETURN s
 ~~~
 
-vẫn có thể traverse rất nhiều node/quan hệ nếu tenant lớn. Dùng `EXPLAIN`/`PROFILE`, giới hạn hops, label, predicates, cardinality và paginate để tránh **graph expansion không có cận**.
+can still traverse massive numbers of nodes/relationships for large tenants. Use `EXPLAIN`/`PROFILE`, bound hops, labels, predicates, cardinality, and paginate to avoid **unbounded graph expansion**.
 
-## 11. `MERGE` không tự đồng nghĩa idempotent business workflow
+## 11. `MERGE` Does Not Automatically Equal an Idempotent Business Workflow
 
-### 11.1. `MERGE` là match hoặc create một pattern
+### 11.1. `MERGE` Matches or Creates a Pattern
 
 ~~~cypher
 MERGE (d:Device {key: $key})
@@ -949,14 +949,14 @@ ON CREATE SET
 RETURN d.key AS key
 ~~~
 
-Lệnh này có thể giúp không tạo node trùng nếu khóa có unique constraint và input đúng. Nhưng:
+This statement helps prevent duplicate nodes if the key has a unique constraint and valid input. However:
 
-- `MERGE` không đảm bảo đã kiểm tra authorization của `tenantId`.
-- `ON MATCH SET d.counter = d.counter + 1` vẫn tăng mỗi lần retry.
-- `MERGE (a)-[:REL]->(b)` không tự bảo vệ cardinality toàn graph nếu pattern không ràng buộc đầy đủ.
-- `MERGE` trên nhiều thuộc tính mutable có thể tạo node mới ngoài ý muốn.
+- `MERGE` does not prove `tenantId` authorization was verified.
+- `ON MATCH SET d.counter = d.counter + 1` still increments on every retry.
+- `MERGE (a)-[:REL]->(b)` does not enforce graph-wide cardinality if the pattern is under-constrained.
+- `MERGE` on multiple mutable properties can unexpectedly create new nodes.
 
-### 11.2. Phản ví dụ: `MERGE` rồi cộng
+### 11.2. Anti-example: `MERGE` Followed by Increment
 
 ~~~cypher
 MERGE (d:Device {key: $key})
@@ -965,11 +965,11 @@ SET d.heartbeatCount = d.heartbeatCount + 1
 RETURN d.heartbeatCount AS count
 ~~~
 
-Cùng một HTTP command gửi hai lần sẽ cộng hai lần. **Uniqueness của node không đồng nghĩa uniqueness của event**.
+Sending the same HTTP command twice increments twice. **Node uniqueness does not equal event uniqueness.**
 
-Muốn mỗi heartbeat/event chỉ tính một lần, cần khóa riêng cho operation/event và unique constraint như `AppliedCommand.id`, hoặc một mô hình event ledger với dedup tương đương.
+To count each heartbeat/event at most once, you need a dedicated operation/event key with a unique constraint such as `AppliedCommand.id`, or an event ledger model with equivalent deduplication.
 
-### 11.3. Operation fingerprint và chính sách mismatch
+### 11.3. Operation Fingerprints and Mismatch Policy
 
 ~~~text
 Operation ID: req-117
@@ -977,34 +977,34 @@ Payload A: tenant=factory-a, device=pump-07, delta=1
 Payload B: tenant=factory-a, device=pump-11, delta=100
 ~~~
 
-Nếu hai payload dùng cùng `req-117`, không được chỉ nhìn receipt tồn tại rồi trả “đã thành công” cho B. Phải so sánh canonical fingerprint và trả **conflict** khi khác nhau.
+If two payloads share `req-117`, never look only at receipt existence and return "success" to B. Compare canonical fingerprints and return **conflict** when they differ.
 
-Một operation cũng nên có retention phù hợp với cửa sổ replay, chủ sở hữu/tenant và kết quả đã commit. `AppliedCommand` là một **receipt node của graph**, không phải một idempotency system toàn cầu cho mọi downstream service nếu chúng không cùng dùng ID.
+An operation should also have retention aligned with the replay window, owner/tenant, and committed outcome. `AppliedCommand` is a **graph receipt node**, not a global idempotency system for downstream services unless they share the same IDs.
 
-## 12. Kết quả giao dịch và xử lý exception
+## 12. Transaction Outcomes and Exception Handling
 
-### 12.1. Phân biệt outcome nghiệp vụ với lỗi hạ tầng
+### 12.1. Distinguishing Business Outcomes from Infrastructure Failures
 
-| Trường hợp | Ví dụ | Cách xử lý |
+| Situation | Example | Handling |
 | --- | --- | --- |
-| Match đúng và commit thành công | `executeWrite` trả DTO | Thành công |
-| Không có Device theo tenant | Query trả 0 row | Not found/forbidden theo contract |
-| Version không khớp | Conditional query không update | Conflict, không phải timeout |
-| Unique constraint conflict | Operation ID hoặc business key trùng | Đọc receipt/đối soát hoặc báo conflict |
-| Retryable transient error | Deadlock/server đang đổi role | Driver có thể retry trong budget |
-| Cypher syntax/schema error | Query không hợp lệ | Fail, không retry nguyên request mãi |
-| Authentication/authorization error | Credentials/role không đủ | Fail closed, cấu hình/quyền |
-| Connectivity/timeout | Neo4j không phản hồi đúng hạn | Kết quả có thể chưa rõ nếu đã gửi write |
-| Graph read `Result` bị dùng sau transaction | Lifecycle misuse | Sửa code trả DTO/primitive |
-| Callback tự ném business exception | Trạng thái nghiệp vụ không hợp lệ | Transaction rollback, map domain error |
+| Matched and committed cleanly | `executeWrite` returns DTO | Success |
+| No Device for tenant | Query returns 0 rows | Not found / forbidden per contract |
+| Version mismatch | Conditional query updates nothing | Conflict, not a timeout |
+| Unique constraint conflict | Duplicate operation ID or business key | Read receipt/reconcile or report conflict |
+| Retryable transient error | Deadlock / server role change | Driver can retry within budget |
+| Cypher syntax/schema error | Invalid query | Fail; never retry the same request forever |
+| Authentication/authorization error | Insufficient credentials/roles | Fail closed; fix config/permissions |
+| Connectivity/timeout | Neo4j did not respond in time | Outcome may be unknown if write was sent |
+| Graph `Result` read after transaction | Lifecycle misuse | Fix code to return DTO/primitive |
+| Callback throws business exception | Invalid domain state | Transaction rolls back, map domain error |
 
-Không bắt mọi `Neo4jException` hoặc `Exception` rồi chuyển thành `Optional.empty()`. Một empty graph result và một database unavailable là hai trạng thái rất khác nhau.
+Never catch all `Neo4jException` or `Exception` instances and turn them into `Optional.empty()`. An empty graph result and an unavailable database are fundamentally different states.
 
-### 12.2. Không chỉ dựa vào tên exception
+### 12.2. Do Not Rely Only on Exception Class Names
 
-Neo4j Driver có các exception groups như `Neo4jException`, `TransientException`, `ClientException`, `ServiceUnavailableException` và error code cụ thể theo Server/Driver. Khả năng retry là một **contract của driver và loại lỗi**, không chỉ một `instanceof` tự chế.
+The Neo4j Driver provides exception groups such as `Neo4jException`, `TransientException`, `ClientException`, `ServiceUnavailableException`, and server/driver-specific error codes. Retryability is a **contract of the driver and error classification**, not a homemade `instanceof` check alone.
 
-Ví dụ exception:
+Exception example:
 
 ~~~java
 try (var session = driver.session(
@@ -1012,19 +1012,19 @@ try (var session = driver.session(
     return session.executeWrite(tx ->
             performGraphMutation(tx));
 } catch (org.neo4j.driver.exceptions.ClientException ex) {
-    // Một số lỗi constraint/schema/permission thuộc loại này.
-    // Phân biệt bằng code và ngữ cảnh; không retry vô điều kiện.
+    // Some constraint/schema/permission errors fall here.
+    // Distinguish by code and context; never retry unconditionally.
     throw ex;
 } catch (org.neo4j.driver.exceptions.ServiceUnavailableException ex) {
-    // Không mặc định ghi chưa xảy ra.
-    // Đối soát operationId với read path phù hợp.
+    // Do not assume the write did not occur.
+    // Reconcile operationId via an appropriate read path.
     throw ex;
 }
 ~~~
 
-`performGraphMutation` là **helper minh họa**. Không copy snippet như một chương trình compile-ready nếu chưa định nghĩa helper/kiểu trả. Khi dùng Driver 5/6, các method/type và danh mục error code có thể khác theo bản phát hành; nên kiểm chứng với dependency được khóa phiên bản.
+`performGraphMutation` is an **illustrative helper**. Do not copy this snippet as compile-ready without defining the helper and return type. Across Driver 5/6 releases, methods/types and error codes can vary; verify against your pinned dependency version.
 
-### 12.3. Sai lầm: catch transient trong callback rồi coi là không có lỗi
+### 12.3. Mistake: Catching Transient Errors Inside the Callback and Pretending Everything Is Fine
 
 ~~~java
 session.executeWrite(tx -> {
@@ -1032,77 +1032,77 @@ session.executeWrite(tx -> {
         tx.run("MATCH ... SET ...").consume();
         return true;
     } catch (RuntimeException ex) {
-        return false; // Sai khi nuốt lỗi transaction/driver.
+        return false; // Wrong when swallowing driver/transaction errors.
     }
 });
 ~~~
 
-Khi transaction đã rơi vào trạng thái lỗi, nuốt exception có thể khiến driver **không thấy lỗi cần retry**, hoặc callback trả một kết quả như thể hoàn tất. Thường hãy để lỗi hạ tầng được truyền tới managed transaction machinery; business conflict nên được mô tả bằng query/result rõ thay vì catch mọi exception.
+Once a transaction enters a failed state, swallowing exceptions prevents the driver from **seeing retryable errors**, or makes the callback return as if completed cleanly. Normally, let infrastructure errors propagate to the managed transaction machinery; express business conflicts via explicit query/result states rather than catching every exception.
 
-### 12.4. Khi commit chưa rõ, ứng dụng không được nói chắc “FAILED”
+### 12.4. When Commit Outcome Is Unknown, Never Claim "FAILED" with Certainty
 
 ~~~text
 Graph command op-117:
-  client gửi CREATE receipt + update node
-  server commit
-  network mất ACK
+  client sends CREATE receipt + update node
+  server commits
+  network drops ACK
 
-Java thấy timeout
+Java sees timeout
 ~~~
 
-API có thể trả `PENDING`/`UNKNOWN`, hoặc quyết định 5xx kèm operation ID để caller **tra cứu outcome**. Cách đặt mã HTTP phụ thuộc product contract, nhưng không nên tự tạo operation ID mới mỗi lần client retry.
+The API can return `PENDING`/`UNKNOWN`, or return 5xx along with an operation ID so the caller can **look up the outcome**. HTTP status conventions depend on the product contract, yet you must never mint a fresh operation ID when the client retries.
 
-Nếu hệ dùng asynchronous workflow, có thể lưu trạng thái command và cung cấp endpoint `/operations/{id}` để client nhận kết quả cuối. Điều này đòi **nguồn trạng thái đáng tin**, không chỉ bộ nhớ của Java instance.
+If the system uses an asynchronous workflow, store command state and expose an `/operations/{id}` endpoint for final results. This requires a **reliable state store**, not just one Java instance's memory.
 
-## 13. Bookmarks và causal consistency giữa các Session
+## 13. Bookmarks and Causal Consistency Across Sessions
 
-### 13.1. Vì sao đọc sau ghi có thể thấy dữ liệu cũ?
+### 13.1. Why Can Read-After-Write See Stale Data?
 
-Trong Neo4j cluster, một transaction ghi có thể commit tại writer; một session đọc khác có thể được định tuyến tới read replica/server ở trạng thái khác. Nếu không có thông tin causal thích hợp, việc đọc ngay có thể chưa thấy write theo kỳ vọng của request.
+In a Neo4j cluster, a write transaction commits on a writer, while a separate read session may route to a different read replica/server. Without causal metadata, an immediate read may miss the expected write.
 
 ~~~text
 Session A executeWrite:
-    cập nhật d.status=DISABLED
+    update d.status=DISABLED
     commit
 
 Session B executeRead:
-    định tuyến đến read server
-    có thể cần causal bookmark để chờ lịch sử ghi phù hợp
+    routed to read server
+    may need a causal bookmark to wait for relevant write history
 ~~~
 
-### 13.2. Bookmarks là dấu mốc nhân quả
+### 13.2. Bookmarks Are Causal Checkpoints
 
-Neo4j Driver hỗ trợ **bookmarks** nhằm duy trì quan hệ nhân quả giữa các session/transaction. Ý tưởng:
+The Neo4j Driver supports **bookmarks** to preserve causal ordering across sessions/transactions. The flow:
 
-1. Transaction A commit.
-2. Driver lấy bookmark mô tả tiến độ tương ứng.
-3. Session B được tạo với bookmark A (theo API/version phù hợp).
-4. Database đảm bảo các điều kiện causal visibility áp dụng cho phiên tiếp theo, hoặc phải chờ/báo lỗi theo timeout.
+1. Transaction A commits.
+2. Driver captures bookmarks representing that progress.
+3. Session B is opened with A's bookmarks (per the matching API/version).
+4. The database ensures causal visibility conditions apply for the next session, or waits/fails upon timeout.
 
-Bookmarks **không phải timestamp đồng hồ**, không phải ID node và không phải chứng cứ rằng mọi read replica đã đồng bộ tức thì.
+Bookmarks are **not wall-clock timestamps**, not node IDs, and not a guarantee that every read replica synchronizes instantaneously.
 
-### 13.3. Phạm vi cùng session khác nhiều request độc lập
+### 13.3. Same-Session Scope Differs from Multiple Independent Requests
 
-Trong cùng Session, driver quản lý bookmark/transaction sequencing theo cơ chế tương ứng. Nhưng hai HTTP requests có thể đến **hai Java instances**, mỗi bên mở session mới. Nếu cần read-your-writes xuyên requests, hãy truyền/duy trì causal context theo API bookmark manager, session config hoặc cơ chế tương đương được hỗ trợ.
+Within one Session, the driver manages bookmark/transaction sequencing automatically. Yet two HTTP requests can hit **two Java instances**, each opening a new session. When read-your-writes is required across requests, pass/maintain causal context via bookmark managers, session config, or equivalent supported mechanisms.
 
-Không serialize raw bookmark thành một token công khai không có cơ chế bảo vệ nếu có nguy cơ lộ topology/metadata hoặc bị sửa. Xác định expiry, mapping user/tenant và cách validate; bookmark không phải quyền truy cập.
+Never serialize raw bookmarks into unprotected public tokens if that risks topology/metadata exposure or tampering. Define expiry, user/tenant binding, and validation; a bookmark is not an access permission.
 
-### 13.4. Không nhầm bookmark với transaction xuyên hệ
+### 13.4. Do Not Confuse Bookmarks with Cross-Store Transactions
 
-Một bookmark Neo4j chỉ giúp Neo4j causal chain. Nó không nói rằng:
+A Neo4j bookmark only helps Neo4j causal chains. It does not guarantee that:
 
-- Redis cache đã invalidated.
-- Cassandra telemetry table đã nhận event.
-- MongoDB source đã commit cùng operation.
-- Kafka consumer đã hoàn tất.
+- Redis caches have been invalidated.
+- Cassandra telemetry tables have received the event.
+- MongoDB source has committed the same operation.
+- Kafka consumers have finished.
 
-Nếu graph được cập nhật theo event từ hệ khác, application cần **source version/event watermark và reconciliation** để biết độ mới của graph projection.
+If the graph updates asynchronously from external events, the application needs **source versions/event watermarks and reconciliation** to gauge graph projection freshness.
 
-## 14. Cypher nhiều bước trong một callback
+## 14. Multi-Step Cypher Inside One Callback
 
-### 14.1. Ví dụ tạo quan hệ kèm kiểm tra tồn tại
+### 14.1. Example Creating a Relationship After Existence Checks
 
-Một use case đưa thiết bị vào site:
+A use case assigning a device to a site:
 
 ~~~java
 import java.util.Optional;
@@ -1154,9 +1154,9 @@ final class DeviceAssignmentService {
 }
 ~~~
 
-Ví dụ **chỉ tạo cạnh nếu chưa có đúng pattern này**. Nó không bảo đảm device chỉ có một `LOCATED_AT` đến đúng một site, vì cạnh cũ đến site khác vẫn có thể tồn tại. Business invariant này cần transaction/query cụ thể hơn và concurrent test.
+This example **only creates the edge if that exact pattern is absent**. It does not enforce that a device has only one `LOCATED_AT` to one site, because an old edge to another site can still exist. Enforcing that business invariant requires tighter transaction/query design and concurrency tests.
 
-### 14.2. Xóa cạnh cũ rồi tạo cạnh mới: transaction cùng database
+### 14.2. Deleting Old Edges Then Creating New One: Same-Database Transaction
 
 ~~~cypher
 MATCH (d:Device {key: $deviceKey, tenantId: $tenantId})
@@ -1167,16 +1167,16 @@ CREATE (d)-[r:LOCATED_AT {since: $assignedAt}]->(s)
 RETURN d.key AS deviceKey, s.key AS siteKey
 ~~~
 
-Query cho thấy có thể sửa nhiều relationships trong một transaction. Nhưng:
+This query shows multiple relationship edits in one transaction. Still:
 
-- Nếu concurrent assignments cùng device, cần xác minh lock/serialization hoặc ownership để không tạo hai cạnh hiện hành.
-- Điều kiện `OPTIONAL MATCH` có thể match nhiều old relationships; phải hiểu cardinality và query plan.
-- Khóa `Device.key` và `Site.key` phải unique, tenant scope cần nhất quán.
-- `assignedAt` nên là giá trị đã chuẩn hóa, kiểu Neo4j temporal phù hợp; ví dụ trên truyền param minh họa, trong code thực dùng `datetime($assignedAt)` nếu input là ISO string.
+- Under concurrent assignments for the same device, verify locking/serialization or ownership so two active edges are never left behind.
+- `OPTIONAL MATCH` may match multiple old relationships; understand cardinality and query plans.
+- `Device.key` and `Site.key` must be unique, with consistent tenant scoping.
+- `assignedAt` should be a normalized value in a Neo4j temporal type; the snippet passes an illustrative parameter, whereas real code uses `datetime($assignedAt)` for ISO string input.
 
-Một transaction bao nhiều bước có thể làm tăng thời gian giữ lock. Không đặt network I/O hoặc xử lý CPU dài trong callback.
+Multi-step transactions can lengthen lock hold times. Never place network I/O or long CPU work inside the callback.
 
-### 14.3. Transaction callback trả DTO, không trả graph handle
+### 14.3. Transaction Callbacks Return DTOs, Not Graph Handles
 
 ~~~java
 record AssignmentResult(
@@ -1184,11 +1184,11 @@ record AssignmentResult(
         java.time.OffsetDateTime effectiveAt) {}
 ~~~
 
-Khi lấy `Node`, `Relationship`, `Path` từ `Record`, có thể map thành DTO domain trong callback. Không mang một object giả định có thể lazy-load quan hệ sau transaction rồi bất ngờ gọi session đã đóng.
+When reading `Node`, `Relationship`, or `Path` from `Record`, map them to domain DTOs inside the callback. Never carry out an object assuming it can lazy-load relationships after the transaction closes.
 
-## 15. Hiệu năng của transaction: giảm thời gian giữ lock
+## 15. Transaction Performance: Minimizing Lock Hold Times
 
-### 15.1. Anti-pattern xử lý dữ liệu lớn trong callback
+### 15.1. Anti-pattern: Heavy Processing Inside Callbacks
 
 ~~~java
 session.executeWrite(tx -> {
@@ -1201,35 +1201,35 @@ session.executeWrite(tx -> {
 });
 ~~~
 
-Vấn đề:
+Problems:
 
-- Query đọc toàn graph không giới hạn.
-- Callback giữ transaction trong lúc xử lý CPU/HTTP.
-- Driver có thể retry và làm lại tác vụ nặng.
-- External calls có thể xảy ra nhiều lần và không rollback được.
-- Memory lớn do `.list()` unbounded.
+- Query reads the entire graph without bounds.
+- Callback holds the transaction open during CPU/HTTP work.
+- Driver may retry and repeat the heavy work.
+- External calls can execute multiple times and cannot roll back.
+- Unbounded `.list()` consumes excessive memory.
 
-### 15.2. Chuẩn bị ngoài, ghi bên trong
+### 15.2. Prepare Outside, Write Inside
 
-Một luồng an toàn hơn:
+A safer flow:
 
 ~~~text
-1. Java validate tenant/command, parse input và tính immutable payload.
-2. Java đọc dữ liệu cần thiết theo query có giới hạn nếu phù hợp.
-3. Java chuẩn bị operationId/payloadHash ổn định.
+1. Java validates tenant/command, parses input, computes immutable payload.
+2. Java reads needed data via bounded queries if appropriate.
+3. Java prepares stable operationId/payloadHash.
 4. executeWrite:
-     - MATCH theo khóa có index/constraint
-     - kiểm tra/áp mutation Neo4j ngắn
-     - tạo receipt/outbox trong cùng graph transaction
-     - trả primitive/DTO
-5. Sau executeWrite success:
-     - phát metrics success theo business operation
-     - worker độc lập thực hiện external side effect có dedup
+     - MATCH by indexed/constrained keys
+     - check/apply short Neo4j mutations
+     - create receipt/outbox inside the same graph transaction
+     - return primitive/DTO
+5. After executeWrite returns cleanly:
+     - emit business operation success metrics
+     - separate worker performs deduplicated external side effects
 ~~~
 
-Nếu bước 2 đọc dữ liệu để ra quyết định invariant có thể thay đổi bởi writer khác, phải **kiểm tra lại trong transaction** hoặc dùng lock/version phù hợp. Việc chuẩn bị ngoài callback không cho phép đọc một snapshot rồi ghi vô điều kiện.
+If step 2 reads data for an invariant decision that another writer can alter, **re-verify inside the write transaction** or use appropriate locking/versioning. Preparing outside the callback never licenses reading a stale snapshot and writing unconditionally.
 
-### 15.3. `EXPLAIN` và `PROFILE`
+### 15.3. `EXPLAIN` and `PROFILE`
 
 ~~~cypher
 EXPLAIN
@@ -1238,73 +1238,73 @@ MATCH (d)-[:LOCATED_AT]->(s:Site)
 RETURN s.key AS siteKey
 ~~~
 
-`EXPLAIN` phân tích plan mà không thực thi mutation/query theo nghĩa thông thường. `PROFILE` thực thi query và cung cấp runtime statistics; **đừng chạy `PROFILE` với lệnh ghi trên production chỉ để xem plan**, vì query vẫn có side effect.
+`EXPLAIN` analyzes the plan without executing mutations/queries in the usual sense. `PROFILE` executes the query and collects runtime statistics; **never run `PROFILE` on write queries in production just to inspect a plan**, because the query still applies side effects.
 
-Các tín hiệu cần quan sát:
+Signals to inspect:
 
-- Có index seek từ `Device.key`/`Site.key` không?
-- `NodeByLabelScan`, `AllNodesScan` hoặc expansion quá rộng?
-- `dbHits`, số rows trung gian, sort/aggregation cost?
-- Thời gian giữ lock và transaction time?
-- Retry attempts, deadlocks và memory?
+- Is there an index seek on `Device.key`/`Site.key`?
+- Are there `NodeByLabelScan`, `AllNodesScan`, or overly broad expansions?
+- `dbHits`, intermediate row counts, sort/aggregation costs?
+- Lock hold duration and transaction time?
+- Retry attempts, deadlocks, and memory usage?
 
-### 15.4. Transaction quá dài không tự nhanh hơn
+### 15.4. Longer Transactions Are Not Automatically Faster
 
-Gom 100.000 mutation vào một managed callback khiến:
+Packing 100,000 mutations into one managed callback causes:
 
-- Lock kéo dài.
-- Memory transaction state tăng.
-- Khi transient error cuối transaction, driver có thể phải chạy lại khối công việc lớn.
-- Deadline của API khó kiểm soát.
+- Prolonged lock holding.
+- Growing transaction state memory.
+- Re-running huge batches if a transient error hits near the end.
+- Harder-to-control API deadlines.
 
-Hãy chia batch có cận, dùng operation ID/checkpoint khi tiến trình cần tiếp tục sau lỗi. Khi dữ liệu cần transaction toàn khối, cần xác định khả năng thực hiện và SLO; không hi sinh business invariant chỉ vì muốn tách batch.
+Break work into bounded batches using operation IDs and checkpoints when progress must resume after failures. When data truly requires an all-or-nothing transaction, verify feasibility and SLOs; never sacrifice business invariants just to split batches.
 
-## 16. Khi ứng dụng còn dùng Spring Data Neo4j
+## 16. When the Application Also Uses Spring Data Neo4j
 
-### 16.1. Hai tầng transaction khác nhau
+### 16.1. Two Distinct Transaction Layers
 
-Ứng dụng Spring có thể dùng:
+A Spring application may use:
 
-- **Neo4j Java Driver trực tiếp:** `Driver`, `Session`, `executeRead`/`executeWrite`.
-- **Spring Data Neo4j:** repository/templates và `@Transactional` qua transaction manager tương ứng.
+- **Direct Neo4j Java Driver:** `Driver`, `Session`, `executeRead`/`executeWrite`.
+- **Spring Data Neo4j:** repositories/templates and `@Transactional` via the corresponding transaction manager.
 
-Nếu Spring đã mở một transaction theo `Neo4jTransactionManager`, không tự tạo session/managed transaction riêng ở giữa rồi mặc định nó **tham gia cùng Spring transaction**. Điều đó có thể tạo hai transaction không thống nhất, vượt khỏi transaction boundary mà Spring đang quản lý.
+If Spring already opened a transaction via `Neo4jTransactionManager`, do not open a separate raw driver session/managed transaction in the middle and assume it **joins the same Spring transaction**. Doing so can create two uncoordinated transactions outside Spring's transaction boundary.
 
-### 16.2. Retry ở Spring khác retry của Driver
+### 16.2. Spring Retries Differ from Driver Retries
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @org.springframework.transaction.annotation.Transactional
 public void assignDevice(String deviceKey, String siteKey) {
-    // Các thao tác Spring Data Neo4j repository/template.
+    // Spring Data Neo4j repository/template operations.
 }
 ~~~
 
-Đoạn này định nghĩa transaction boundary theo Spring, **không tự có nghĩa** Spring sẽ gọi lại method theo cùng cơ chế `Session.executeWrite` của driver. Nếu thêm `@Retryable` hoặc một vòng retry bên ngoài, nó có lifecycle, exception mapping và transaction boundary riêng cần kiểm chứng.
+This defines a Spring transaction boundary; it **does not automatically mean** Spring retries the method using the driver's `Session.executeWrite` mechanics. Adding `@Retryable` or an outer retry loop introduces its own lifecycle, exception mapping, and transaction boundaries that must be verified.
 
-Không xếp `@Transactional`, `@Retryable`, `executeWrite` và external side effect chồng lên nhau mà không vẽ sơ đồ attempts và xác định **ai thực sự retry cái gì**.
+Never stack `@Transactional`, `@Retryable`, `executeWrite`, and external side effects without diagramming attempts and clarifying **who actually retries what**.
 
-### 16.3. Reactive và asynchronous APIs có contract riêng
+### 16.3. Reactive and Asynchronous APIs Have Separate Contracts
 
-Neo4j Driver có các API async/reactive tùy version; Spring Data Neo4j cũng có các abstraction tương ứng. Nguyên tắc callback có thể retry và side effect không rollback vẫn áp dụng khi dùng managed retry, nhưng **signature API, session lifecycle, cancellation và publisher subscription** khác bản synchronous.
+The Neo4j Driver offers async/reactive APIs depending on version; Spring Data Neo4j provides corresponding abstractions. The principles that callbacks may retry and side effects do not roll back still apply under managed retries, yet **API signatures, session lifecycles, cancellation, and publisher subscriptions** differ from the synchronous API.
 
-Đừng copy một callback blocking vào event-loop reactive rồi coi nó an toàn; callback thực hiện blocking HTTP, blocking filesystem hoặc synchronous DB call có thể làm nghẽn luồng. Cần xây pipeline với backpressure và resource lifecycle tương ứng.
+Never copy a blocking callback onto a reactive event loop and assume it is safe; blocking HTTP, filesystem, or synchronous DB calls inside callbacks can stall event loops. Build pipelines with appropriate backpressure and resource lifecycles.
 
-## 17. Đồng bộ Neo4j với MongoDB, Redis, Cassandra: không có ACID xuyên kho
+## 17. Synchronizing Neo4j with MongoDB, Redis, and Cassandra: No Cross-Store ACID
 
-### 17.1. Một transaction Neo4j không điều phối database khác
+### 17.1. One Neo4j Transaction Does Not Coordinate Other Databases
 
-Ví dụ hệ thống:
+Example architecture:
 
 ~~~text
-MongoDB      -> hồ sơ thiết bị authoritative
-Neo4j        -> quan hệ thiết bị/site/nhân viên
-Redis        -> cache trạng thái và membership
-Cassandra    -> telemetry theo thời gian
+MongoDB      -> authoritative device records
+Neo4j        -> device/site/staff relationships
+Redis        -> status and membership cache
+Cassandra    -> time-series telemetry
 ~~~
 
-Khi callback Neo4j thành công, **không đồng nghĩa** Redis đã invalidated hoặc Cassandra đã ghi event. Nếu callback chứa:
+When a Neo4j callback succeeds, **it does not mean** Redis has been invalidated or Cassandra has written the event. If a callback contains:
 
 ~~~java
 session.executeWrite(tx -> {
@@ -1315,73 +1315,73 @@ session.executeWrite(tx -> {
 });
 ~~~
 
-thì khi Neo4j retry, Redis/MongoDB có thể đã thay đổi, còn graph transaction trước bị rollback. Đây là một anti-pattern xuyên kho.
+then on a Neo4j retry, Redis/MongoDB may already have changed while the earlier graph transaction rolled back. This is a cross-store anti-pattern.
 
-### 17.2. Outbox và idempotent consumer
+### 17.2. Outbox and Idempotent Consumers
 
-Một hướng kiến trúc:
+An architectural pattern:
 
 ~~~mermaid
 flowchart LR
     A[Java Command Handler] --> N[(Neo4j transaction)]
     N --> G[Graph mutation + Operation receipt]
-    N --> O[Outbox node trong cùng database]
+    N --> O[Outbox node in same database]
     O --> P[Outbox publisher/CDC]
     P --> M[(MongoDB projection)]
     P --> R[(Redis cache)]
     P --> C[(Cassandra telemetry)]
 ~~~
 
-**Nếu Neo4j là nguồn có thẩm quyền** của một use case, tạo outbox record trong cùng graph transaction và để publisher riêng gửi event. Publisher có thể gửi event lặp sau crash, nên consumer cần operation ID/version/dedup.
+**If Neo4j is the authoritative source** for a use case, write an outbox record inside the same graph transaction and let a separate publisher emit events. Since the publisher may redeliver after crashes, consumers need operation IDs/versions/deduplication.
 
-**Nếu MongoDB là nguồn có thẩm quyền**, nên ghi MongoDB và outbox tại nguồn trước, rồi để Neo4j là read projection. Không tạo hai “source of truth” cạnh tranh chỉ vì hai database đều có transaction riêng.
+**If MongoDB is the authoritative source**, write to MongoDB and its outbox first, keeping Neo4j as a read projection. Never create two competing "sources of truth" just because both databases support transactions.
 
-### 17.3. Transactional outbox không tự có exactly-once delivery
+### 17.3. Transactional Outbox Does Not Guarantee Exactly-Once Delivery
 
-Một publisher có thể:
-
-~~~text
-Gửi event E-117 sang Redis consumer -> OK
-Publisher crash trước khi mark outbox delivered
-Restart -> gửi E-117 lần nữa
-~~~
-
-Consumer phải idempotent theo `eventId` và `version`, hoặc kiểm tra trạng thái đã áp dụng. Với graph projection, giữ tombstone/generation khi xóa node để event cũ không tạo lại quan hệ đã bị thu hồi.
-
-### 17.4. Saga và compensation
-
-Một workflow có thể cần:
-
-1. Ghi thiết bị vào MongoDB.
-2. Gắn quan hệ site ở Neo4j.
-3. Cập nhật cache Redis.
-4. Phát audit event.
-
-Không có một managed transaction Neo4j bao cả bốn bước. Khi cần workflow nhiều dịch vụ, xây **saga/state machine** với idempotency, retry có cận và compensation được định nghĩa rõ. Compensation không phải rollback tuyệt đối: email đã gửi hoặc một thiết bị vật lý đã mở khóa có thể không “undo” được.
-
-## 18. Kiểm thử khả năng callback bị gọi lại
-
-### 18.1. Unit test phải mô phỏng replay chứ không chỉ success
-
-Một test chỉ mock:
+A publisher can:
 
 ~~~text
-session.executeWrite(callback) -> gọi callback đúng một lần
+Send event E-117 to Redis consumer -> OK
+Publisher crashes before marking outbox delivered
+Restart -> sends E-117 again
 ~~~
 
-không kiểm tra tình huống nguy hiểm nhất. Hãy tạo một **test harness** có thể:
+Consumers must be idempotent on `eventId` and `version`, or verify already-applied state. For graph projections, maintain tombstones/generations when deleting nodes so delayed old events do not resurrect revoked relationships.
 
-1. Chạy callback lần đầu trong transaction giả định bị rollback.
-2. Chạy lại callback với cùng command ID/inputs.
-3. Khẳng định không gửi email/HTTP bên trong callback.
-4. Khẳng định không append vào list/metric success bên ngoài.
-5. Kiểm tra kết quả Java từ attempt được chọn.
+### 17.4. Sagas and Compensation
 
-Không cần gây lỗi thực tế để kiểm tra tính thuần của **business callback logic**, nhưng mock không thay test database.
+A workflow may require:
 
-### 18.2. Unit test về local mutable state
+1. Writing the device in MongoDB.
+2. Linking the site relationship in Neo4j.
+3. Updating the Redis cache.
+4. Emitting an audit event.
 
-Ví dụ một hàm thuần mapping list:
+No single Neo4j managed transaction spans all four steps. When workflows span services, build a **saga/state machine** with idempotency, bounded retries, and well-defined compensations. Compensation is not absolute rollback: sent emails or unlocked physical devices cannot simply be "undone."
+
+## 18. Testing Callback Re-execution
+
+### 18.1. Unit Tests Must Simulate Replay, Not Only Success
+
+A test that only mocks:
+
+~~~text
+session.executeWrite(callback) -> invoke callback exactly once
+~~~
+
+misses the most dangerous scenario. Build a **test harness** that:
+
+1. Runs the callback once in a simulated rolled-back transaction.
+2. Re-runs the callback with the same command ID and inputs.
+3. Asserts no email/HTTP calls happen inside the callback.
+4. Asserts no external lists or success metrics accumulate across invocations.
+5. Checks the Java return value from the winning attempt.
+
+You do not need real database failures to verify pure **business callback logic**, though mocks never replace a real test database.
+
+### 18.2. Unit Testing Local Mutable State
+
+Example of a pure list-mapping function:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1410,33 +1410,33 @@ class CallbackReplaySafetyTest {
 }
 ~~~
 
-Đây chỉ là **unit test cho việc không dùng shared mutable accumulator**, chưa chứng minh Neo4j Driver tự retry trong một tình huống cụ thể hoặc commit/rollback đúng.
+This is only a **unit test verifying no shared mutable accumulator is used**; it does not prove how the Neo4j Driver retries in a given scenario or that commit/rollback behaved properly.
 
-### 18.3. Integration test trên Neo4j thực
+### 18.3. Integration Tests Against Real Neo4j
 
-Một bộ integration test nên có:
+An integration test suite should cover:
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| `executeRead` trả DTO | Kết quả không phụ thuộc session sau khi đóng |
-| `executeWrite` đổi property và tạo relation | Cùng commit, không partial trong DB |
-| Callback ném business exception | Neo4j rollback transaction |
-| Invalid query/constraint | Lỗi rõ, không map thành empty |
-| Hai writers tạo cùng Device key | Unique constraint bảo vệ không trùng |
-| Hai writers tạo cùng AppliedCommand ID | Chỉ một receipt và hiệu ứng count tối đa một |
-| Retry sau commit-ACK-lost được mô phỏng | App đối soát receipt, không tăng lại |
-| Same operation ID, different payloadHash | Conflict, không trả success giả |
-| Driver transient/deadlock retry | Callback có thể được gọi lại, không có side effect ngoài |
-| Session dùng khác thread | Không chia sẻ session đồng thời |
-| Read trên cluster với bookmark | Causal read phù hợp khi chuyển session |
-| Multiple relationships đến Site | Test invariant một site hiện hành |
-| Query 1 triệu devices | LIMIT/index/plan, không trả list vô hạn |
-| Graph export/batch | Bound work, checkpoint và retry |
-| Outbox publisher replay | Downstream idempotent |
+| `executeRead` returns DTO | Result has no dependency on closed session |
+| `executeWrite` updates property and creates relation | Committed together, no partial state in DB |
+| Callback throws business exception | Neo4j rolls back transaction |
+| Invalid query/constraint | Clear failure, never mapped to empty |
+| Two writers create same Device key | Unique constraint prevents duplicates |
+| Two writers create same AppliedCommand ID | At most one receipt and one count increment |
+| Retry after simulated commit-ACK-lost | App reconciles receipt, does not double-increment |
+| Same operation ID, different payloadHash | Conflict, does not fake success |
+| Driver transient/deadlock retry | Callback may re-run without duplicate external side effects |
+| Sessions across threads | No concurrent sharing of one Session |
+| Cluster read with bookmark | Causal read works across sessions |
+| Multiple relationships to Site | Test active single-site invariant |
+| Query over 1 million devices | LIMIT/index/plan, no unbounded list |
+| Graph export/batch | Bounded work, checkpoints, and retries |
+| Outbox publisher replay | Downstream idempotency |
 
-### 18.4. Ví dụ kiểm thử uniqueness/idempotency
+### 18.4. Example Uniqueness/Idempotency Test
 
-Ghi một `operationId` cố định hai lần:
+Write a fixed `operationId` twice:
 
 ~~~text
 Seed:
@@ -1444,43 +1444,43 @@ Seed:
 
 Apply command op-117, payloadHash=H:
   Device.heartbeatCount = 1
-  AppliedCommand{id=op-117, payloadHash=H} tồn tại
+  AppliedCommand{id=op-117, payloadHash=H} exists
 
-Apply lại command op-117, payloadHash=H:
-  Bị chặn bởi unique constraint hoặc phục hồi qua receipt
-  Device.heartbeatCount vẫn = 1
+Re-apply command op-117, payloadHash=H:
+  Blocked by unique constraint or recovered via receipt
+  Device.heartbeatCount remains = 1
 
-Apply op-117 với payloadHash=OTHER:
+Apply op-117 with payloadHash=OTHER:
   Idempotency mismatch/conflict
-  Device.heartbeatCount vẫn = 1
+  Device.heartbeatCount remains = 1
 ~~~
 
-Để test đúng, tạo schema constraint trước test, dùng database riêng/Testcontainers Neo4j và kiểm tra **count thực trong graph** sau mỗi attempt. Không xóa sạch database chung của người khác để reset fixture.
+To test properly, apply schema constraints beforehand, use a dedicated database / Testcontainers Neo4j, and inspect the **actual count in the graph** after each attempt. Never wipe a shared database to reset fixtures.
 
-### 18.5. Fault injection có kiểm soát
+### 18.5. Controlled Fault Injection
 
-Ở môi trường test được cấp phép, có thể mô phỏng:
+In authorized test environments, simulate:
 
-- Driver mất kết nối sau khi request được gửi.
-- Server bị chuyển role/failover trong managed transaction.
-- Deadlock giữa hai transaction cập nhật cùng tập node theo thứ tự khác nhau.
-- Transaction timeout do query dài.
-- Publisher crash sau khi gửi outbox nhưng trước khi xác nhận.
+- Driver dropping the connection after sending the request.
+- Server role switch/failover during a managed transaction.
+- Deadlock between two transactions updating the same node set in opposite orders.
+- Transaction timeout from a slow query.
+- Publisher crashing after sending outbox events but before marking them acknowledged.
 
-Test phải kiểm tra **outcome và invariants**, không chỉ “driver ném exception đúng tên”. Một lần fault injection không thể tái tạo chính xác mọi phân nhánh commit-ack-lost; vẫn cần idempotency-by-design.
+Tests must assert **outcomes and invariants**, not only that "the driver threw the expected exception class." A single fault-injection run cannot reproduce every commit-ack-lost interleaving; idempotency-by-design remains essential.
 
-## 19. Tình huống tổng hợp: chuyển vị trí thiết bị an toàn
+## 19. Comprehensive Scenario: Safe Device Site Transfer
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Một hệ thống nhiều nhà máy có:
+A multi-factory system has:
 
-- `(:Device)` với `key`, `tenantId`, `status`, `version`.
-- `(:Site)` với `key`, `tenantId`.
-- Quan hệ `(Device)-[:LOCATED_AT]->(Site)`.
-- MongoDB là nguồn thông tin thiết bị được phê duyệt.
-- Redis giữ cache `device -> site`.
-- Cassandra giữ telemetry.
+- `(:Device)` with `key`, `tenantId`, `status`, `version`.
+- `(:Site)` with `key`, `tenantId`.
+- Relationship `(Device)-[:LOCATED_AT]->(Site)`.
+- MongoDB holds approved device metadata.
+- Redis holds `device -> site` cache.
+- Cassandra holds telemetry.
 
 API:
 
@@ -1493,16 +1493,16 @@ POST /tenants/me/devices/pump-07/assign-site
 }
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Không được gán device của tenant A sang site của tenant B.
-2. Mỗi device chỉ được có một site hiện hành.
-3. Retry HTTP cùng `operationId` không gây gán lặp hoặc phát event lặp không kiểm soát.
-4. Nếu Neo4j tạm lỗi, driver có thể retry managed callback.
-5. Redis và MongoDB không mặc nhiên nằm trong transaction Neo4j.
-6. Phải phân biệt conflict, not found, timeout và outcome chưa rõ.
+1. Do not assign a device from tenant A to a site in tenant B.
+2. Each device may have at most one active site.
+3. Retrying HTTP with the same `operationId` must not duplicate assignments or emit uncontrolled duplicate events.
+4. On transient Neo4j errors, the driver may retry the managed callback.
+5. Redis and MongoDB are not implicitly inside the Neo4j transaction.
+6. Distinguish conflict, not found, timeout, and unknown outcomes.
 
-### 19.2. Thiết kế đề xuất
+### 19.2. Proposed Design
 
 ~~~text
 Application boundary:
@@ -1531,76 +1531,76 @@ If timeout/commit unknown:
   - Still unknown -> expose PENDING/UNKNOWN, do not fake failure.
 ~~~
 
-### 19.3. Các câu hỏi
+### 19.3. Questions
 
-1. Tại sao `session.executeWrite(tx -> sendEmail(); graphUpdate(tx))` không an toàn?
-2. Driver retry một callback có nghĩa commit từ attempt đầu đã thành công hay thất bại?
-3. `executeRead` có thể gọi lại callback không?
-4. Nếu Java tăng `AtomicInteger attempts` trong callback, có nên dùng giá trị đó làm business counter không?
-5. `MERGE (d:Device {key:...})` có đảm bảo một HTTP operation cộng counter chỉ một lần không?
-6. Unique constraint cho `AppliedCommand.id` giúp gì khi client retry sau timeout?
-7. Unique ID trùng nhưng payload khác cần xử lý thế nào?
-8. `executeWrite` có tự commit Redis và Cassandra cùng Neo4j không?
-9. Tại sao không nên trả `Result` trực tiếp từ callback?
-10. `neo4j://` và `bolt://` có cùng ý nghĩa routing trong cluster không?
-11. Bookmarks bảo vệ điều gì, và không bảo vệ điều gì?
-12. Tại sao tăng `withMaxTransactionRetryTime` không chữa được một query `MATCH` mở rộng toàn graph?
-13. Một query `SKIP 100000 LIMIT 20` có chắc chắn rẻ không?
-14. Một request neo4j timeout có nên map thành `Optional.empty()` không?
-15. Làm sao đảm bảo một device chỉ có một `LOCATED_AT` khi hai người quản trị sửa đồng thời?
+1. Why is `session.executeWrite(tx -> sendEmail(); graphUpdate(tx))` unsafe?
+2. Does the driver retrying a callback mean the first attempt's commit succeeded or failed?
+3. Can `executeRead` re-invoke its callback?
+4. If Java increments `AtomicInteger attempts` inside the callback, should that value be used as a business counter?
+5. Does `MERGE (d:Device {key:...})` guarantee an HTTP operation increments a counter only once?
+6. How does a unique constraint on `AppliedCommand.id` help when a client retries after a timeout?
+7. How should a matching operation ID with a different payload be handled?
+8. Does `executeWrite` automatically commit Redis and Cassandra alongside Neo4j?
+9. Why should a callback never return `Result` directly?
+10. Do `neo4j://` and `bolt://` have the same routing semantics in a cluster?
+11. What do bookmarks protect, and what do they not protect?
+12. Why does increasing `withMaxTransactionRetryTime` fail to fix a `MATCH` query expanding the entire graph?
+13. Is `SKIP 100000 LIMIT 20` guaranteed to be cheap?
+14. Should a Neo4j request timeout be mapped to `Optional.empty()`?
+15. How do you ensure a device keeps only one `LOCATED_AT` edge when two admins edit concurrently?
 
-### 19.4. Gợi ý lời giải
+### 19.4. Solution Hints
 
-- **Câu 1:** callback có thể được gọi lại, email không rollback; nên dùng outbox/worker idempotent.
-- **Câu 2:** không thể kết luận chỉ từ việc retry; phải xét loại lỗi và khả năng commit outcome chưa rõ, bảo vệ bằng idempotency.
-- **Câu 3:** có, managed read transaction cũng có thể retry lỗi phù hợp.
-- **Câu 4:** không; nó có thể đếm số attempts thay vì operations thành công.
-- **Câu 5:** không; `MERGE` bảo vệ existence pattern, còn phép cộng vẫn chạy lại khi operation replay.
-- **Câu 6:** chặn duplicate receipt/commit với cùng ID và giúp đối soát; cần kiểm tra fingerprint.
-- **Câu 7:** trả idempotency conflict, không cho payload B nhận kết quả của A.
-- **Câu 8:** không; Neo4j transaction chỉ bảo vệ dữ liệu Neo4j trong phạm vi transaction, external stores cần workflow.
-- **Câu 9:** `Result` gắn với transaction/session, phải materialize DTO/primitive trước khi callback kết thúc.
-- **Câu 10:** `neo4j://` dùng routing; `bolt://` là direct connection theo driver semantics.
-- **Câu 11:** causal progress giữa Neo4j sessions; không bảo đảm Redis/MongoDB/Cassandra đã cập nhật.
-- **Câu 12:** retry budget chỉ điều khiển lỗi có thể retry, không làm Cypher scan/traverse bớt dữ liệu.
-- **Câu 13:** không; offset sâu có thể vẫn duyệt/sort nhiều rows.
-- **Câu 14:** không; timeout là dependency failure hoặc unknown write outcome, không phải not found.
-- **Câu 15:** cần lock/version/conditional graph mutation đã kiểm thử concurrency, constraint định danh và/hoặc một owner serialize decisions; chỉ `MERGE` cạnh chưa đủ.
+- **Q1:** The callback may run multiple times, and emails do not roll back; use an outbox and idempotent worker.
+- **Q2:** Neither can be concluded from the retry alone; inspect the error type, account for unknown commit outcomes, and enforce idempotency.
+- **Q3:** Yes, managed read transactions also retry eligible errors.
+- **Q4:** No; it counts execution attempts rather than successful business operations.
+- **Q5:** No; `MERGE` protects pattern existence, whereas increments still re-run on operation replay.
+- **Q6:** It blocks duplicate receipts/commits with the same ID and enables reconciliation; verify fingerprints too.
+- **Q7:** Return an idempotency conflict; never give payload B the outcome of payload A.
+- **Q8:** No; a Neo4j transaction only protects Neo4j data in its transaction scope; external stores require separate coordination.
+- **Q9:** `Result` is tied to the transaction/session; materialize DTOs/primitives before the callback returns.
+- **Q10:** `neo4j://` uses routing; `bolt://` is a direct connection per driver semantics.
+- **Q11:** Causal progress across Neo4j sessions; they do not guarantee Redis/MongoDB/Cassandra updates.
+- **Q12:** The retry budget governs retryable errors, not the volume of data Cypher scans/traverses.
+- **Q13:** No; deep offsets can still scan and sort many rows.
+- **Q14:** No; timeout indicates a dependency failure or unknown write outcome, not not-found.
+- **Q15:** Enforce concurrency-tested locks/versions/conditional graph mutations, identity constraints, and/or serialized ownership; `MERGE` on the edge alone is insufficient.
 
-### 19.5. Mở rộng tình huống
+### 19.5. Scenario Extension
 
-Giả sử `op-117` đã commit vào Neo4j nhưng response mất. Lần retry mới `operationId=op-118` vì controller tự sinh UUID mới. Hãy mô tả vì sao **mọi unique constraint dựa trên `op-118` không phát hiện được** đây là cùng request của user.
+Suppose `op-117` committed in Neo4j, but the response was lost. The retry arrives with `operationId=op-118` because the controller generated a fresh UUID. Explain why **no unique constraint on `op-118` can detect** that this is the same user request.
 
-Tiếp đó, giả sử receipt `op-117` còn nhưng event `DeviceAssigned(version=8)` được publisher gửi hai lần, trong khi event `DeviceRemoved(version=9)` đã được consumer Redis xử lý trước đó. Làm sao dùng **version/generation/tombstone** để không tái tạo quan hệ cache đã bị xóa? Vì sao một callback Neo4j retry-safe vẫn chưa đủ làm toàn bộ pipeline exactly-once?
+Next, suppose receipt `op-117` remains, yet event `DeviceAssigned(version=8)` is delivered twice by the publisher while `DeviceRemoved(version=9)` was already processed by the Redis consumer. How do you use **version/generation/tombstone** so the cache does not resurrect the removed relationship? Why is a retry-safe Neo4j callback alone not enough to make the whole pipeline exactly-once?
 
-## 20. Checklist khi dùng managed transaction trong Java/Neo4j
+## 20. Checklist for Using Managed Transactions in Java/Neo4j
 
-1. **Biết rõ dùng `executeRead` hay `executeWrite`** và ảnh hưởng đến routing.
-2. **Không giả định callback được chạy đúng một lần.**
-3. **Không đặt HTTP/email/Redis/Cassandra/MongoDB side effect trong callback** rồi trông chờ rollback.
-4. **Cố định `operationId`, payloadHash, tenant và thời gian nghiệp vụ trước callback** nếu các giá trị phải ổn định khi replay.
-5. **Giữ callback ngắn**, không xử lý CPU nặng hoặc blocking external I/O.
-6. **Chỉ chạy Neo4j transaction work và mapping cục bộ** trong callback.
-7. **Materialize `Result` thành DTO/primitive** trước khi callback kết thúc.
-8. **Dùng một Driver lâu sống, Session ngắn sống**, không share Session concurrent giữa threads.
-9. **Chọn database tường minh** khi cần, không nhầm database scope với tenant authorization.
-10. **Dùng Cypher parameters**, tránh ghép chuỗi user input.
-11. **Có unique constraints cho business keys và operation IDs** khi tính đúng đắn yêu cầu.
-12. **Không coi `MERGE` là business idempotency cho các phép tăng/side effects**.
-13. **Phân biệt commit success, conflict, not found và outcome unknown**.
-14. **Không retry all exceptions mù quáng** ngoài managed transaction.
-15. **Đặt retry budget, query timeout và API deadline tương thích**.
-16. **Hiểu driver/bookmark routing** khi cần read-your-writes qua nhiều sessions.
-17. **Kiểm thử contention, deadlock và điều kiện version/cardinality trên graph thật**.
-18. **Không giả định Neo4j transaction kéo theo Redis/Cassandra/MongoDB**; dùng outbox/saga.
-19. **Consumer downstream có dedup/version** vì publisher thường có thể gửi lại event.
-20. **Đo latency, retries, locks, transaction duration, plan và memory**.
-21. **Giới hạn graph expansion, SKIP/LIMIT và response size** theo query pattern.
-22. **Không dùng kết quả lỗi thành `Optional.empty()`** hoặc “đã áp dụng = false” nếu chưa biết.
-23. **Tách Spring `@Transactional` với managed driver retries** khi cùng ứng dụng dùng hai abstraction.
-24. **Có chính sách operation receipt retention và reconciliation** khi ACK commit mất.
-25. **Chạy integration test với Neo4j phù hợp phiên bản và topology**, không coi mock là bằng chứng về retry/ACID.
+1. **Know whether to use `executeRead` or `executeWrite`** and its routing impact.
+2. **Never assume a callback runs only once.**
+3. **Never place HTTP/email/Redis/Cassandra/MongoDB side effects inside a callback** expecting rollback.
+4. **Freeze `operationId`, payloadHash, tenant, and business timestamp before the callback** if those values must stay stable across replays.
+5. **Keep callbacks short**, avoiding heavy CPU work or blocking external I/O.
+6. **Run only Neo4j transaction work and local mapping** inside the callback.
+7. **Materialize `Result` into DTOs/primitives** before the callback ends.
+8. **Use one long-lived Driver and short-lived Sessions**; never share a Session concurrently across threads.
+9. **Specify the database explicitly** when needed; do not confuse database scope with tenant authorization.
+10. **Use Cypher parameters**, avoiding concatenating user input.
+11. **Enforce unique constraints on business keys and operation IDs** when correctness demands it.
+12. **Do not treat `MERGE` as business idempotency for increments or external effects.**
+13. **Distinguish commit success, conflict, not found, and unknown outcome.**
+14. **Never blindly retry all exceptions** outside managed transactions.
+15. **Align retry budgets, query timeouts, and API deadlines.**
+16. **Understand driver/bookmark routing** when read-your-writes is required across sessions.
+17. **Test contention, deadlocks, and version/cardinality guards on a real graph.**
+18. **Do not assume Neo4j transactions cover Redis/Cassandra/MongoDB**; use outbox/sagas.
+19. **Give downstream consumers deduplication/versioning** since publishers can redeliver events.
+20. **Measure latency, retries, locks, transaction duration, plans, and memory.**
+21. **Bound graph expansion, SKIP/LIMIT, and response sizes** per query pattern.
+22. **Do not turn errors into `Optional.empty()`** or `applied = false` when state is unknown.
+23. **Separate Spring `@Transactional` from managed driver retries** when using both abstractions in one app.
+24. **Define operation receipt retention and reconciliation policies** for lost commit ACKs.
+25. **Run integration tests against matching Neo4j versions and topologies**; never treat mocks as proof of retry/ACID behavior.
 
-## Kết luận
+## Conclusion
 
-**Managed transaction** trong Neo4j Java Driver giúp Java code gọn hơn vì Driver quản lý transaction lifecycle và **có thể chạy lại toàn bộ transaction callback** trước những lỗi được xem là retryable. Đổi lại, callback phải được thiết kế **replay-safe**: không gây side effect ngoài Neo4j, không dựa vào mutable state dùng chung, không tạo operation ID mới mỗi lần thử và phải materialize kết quả trước khi transaction đóng. Transaction Neo4j có thể commit/rollback các mutation graph cùng nhau, nhưng **không tự đảm bảo một HTTP command chỉ có tác động đúng một lần**, đặc biệt khi ACK commit thất lạc. Với phép ghi không idempotent, hãy dùng **operation ID ổn định, unique constraint, receipt/fingerprint và đường đối soát kết quả chưa rõ**. Khi cần cập nhật Redis, Cassandra, MongoDB hoặc gửi message, chọn **outbox, idempotent consumer hoặc saga** thay vì nhét ngoại tác vào callback. Một giải pháp Java/Neo4j đáng tin cậy cần kết hợp managed retries, transaction boundary, causal bookmarks, concurrency testing, query plan và giới hạn tài nguyên theo đúng hợp đồng nghiệp vụ.
+**Managed transactions** in the Neo4j Java Driver keep Java code cleaner because the Driver manages transaction lifecycles and **can re-run the entire transaction callback** on errors classified as retryable. In exchange, callbacks must be **replay-safe**: no side effects outside Neo4j, no shared mutable state, no fresh operation IDs per attempt, and materialized results before the transaction closes. A Neo4j transaction commits/rolls back graph mutations atomically, yet **does not automatically make an HTTP command execute exactly once**, especially when commit ACKs are lost. For non-idempotent writes, use **stable operation IDs, unique constraints, receipts/fingerprints, and reconciliation paths for unknown outcomes**. When updating Redis, Cassandra, MongoDB, or emitting messages, choose **outbox, idempotent consumers, or sagas** rather than placing external effects inside callbacks. A reliable Java/Neo4j solution combines managed retries, transaction boundaries, causal bookmarks, concurrency testing, query plans, and resource limits aligned with the business contract.

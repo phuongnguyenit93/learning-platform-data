@@ -1,86 +1,86 @@
-# Phân biệt độ trễ, thông lượng, băng thông và chi phí mỗi lời gọi
+# Distinguishing Latency, Throughput, Bandwidth, and Cost per Call
 
-> **Chương:** Hiệu năng, bộ nhớ đệm và sử dụng tài nguyên  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Performance, Caching, and Resource Utilization  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một nền tảng học tập cung cấp API để xem kết quả bài thi, tạo yêu cầu cấp chứng chỉ và xuất bảng điểm. Đội sản phẩm muốn API “nhanh hơn”, trong khi nhóm vận hành thấy hệ thống “quá tải” và bộ phận tài chính nhận thấy “mỗi lần gọi API đang đắt”. Ba phát biểu này **không nhất thiết mô tả cùng một vấn đề**.
+A learning platform provides APIs to view exam results, request certificate issuance, and export transcripts. The product team wants the API to be "faster," while the operations team sees the system as "overloaded," and finance notices that "each API call is getting expensive." These three statements **do not necessarily describe the same problem**.
 
-Hãy xét bốn câu hỏi:
+Consider four questions:
 
-- Người dùng phải **đợi bao lâu** để nhận phản hồi? Đó là **độ trễ — latency**.
-- Hệ thống xử lý được **bao nhiêu yêu cầu trong một đơn vị thời gian**? Đó là **thông lượng — throughput**.
-- Đường truyền phải vận chuyển **bao nhiêu dữ liệu và có khả năng truyền bao nhiêu dữ liệu mỗi giây**? Đó là **băng thông — bandwidth** và lưu lượng dữ liệu thực tế.
-- Để phục vụ một lần gọi, hệ thống phải tiêu tốn **bao nhiêu tài nguyên hoặc tiền**, trực tiếp và gián tiếp? Đó là **chi phí mỗi lời gọi — cost per call**.
+- How long must a user **wait** to receive a response? That is **latency**.
+- How many requests can the system process **per unit of time**? That is **throughput**.
+- How much data must the link carry, and how much data can it transmit **per second**? That is **bandwidth** and the actual data transfer rate.
+- To serve a single call, how many **resources or how much money**, direct and indirect, must the system consume? That is **cost per call**.
 
-Một API có thể có độ trễ thấp nhưng thông lượng nhỏ; thông lượng lớn nhưng phản hồi của một số người dùng rất chậm; đường truyền rộng nhưng database nghẽn; hoặc chi phí mỗi lần gọi thấp nhưng tổng chi phí cao do client retry vô hạn.
+An API can have low latency but small throughput; high throughput while some users experience very slow responses; a wide network link while the database bottlenecks; or low cost per call while total cost is high due to unbounded client retries.
 
-Bài học thuộc `INTEGRATION_API_FUNDAMENTALS`, nơi API được xem là **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, dữ liệu và HTTP đến lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Hiểu bốn đại lượng này giúp chọn cách thiết kế endpoint, cache, giới hạn tải và cam kết chất lượng dịch vụ mà không đánh đổi tính đúng đắn.
+This lesson belongs to `INTEGRATION_API_FUNDAMENTALS`, where an API is treated as a **communication contract between systems**, spanning request–response, data, and HTTP through errors, security, reliability, performance, and compatibility. Understanding these four quantities helps you choose how to design endpoints, caching, load limits, and service quality commitments without sacrificing correctness.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa và **dùng đúng đơn vị** cho latency, throughput, bandwidth và cost per call.
-2. Phân biệt **request rate**, **successful throughput**, **business-operation throughput** và **network data rate**.
-3. Đọc p50, p95, p99 latency; biết vì sao chỉ dựa vào trung bình có thể bỏ qua trải nghiệm tệ nhất.
-4. Dùng công thức liên hệ giữa lưu lượng, thời gian và số request đang xử lý trong điều kiện ổn định.
-5. Ước lượng mức ảnh hưởng của payload size, nén, pagination, caching, fan-out, retry và queueing.
-6. Tính một ví dụ chi phí mỗi lần gọi từ compute, database, mạng và dịch vụ ngoài, phân biệt **một attempt** với **một nghiệp vụ thành công**.
-7. Thiết kế bộ chỉ số, phép đo tải và hợp đồng HTTP phù hợp cho API tích hợp, kể cả khi quá tải và khi dữ liệu được cache.
-8. Chọn tối ưu hóa dựa trên **bottleneck thực sự**, quyền riêng tư, độ mới dữ liệu và nhu cầu của consumer.
+1. Define and **use the right units** for latency, throughput, bandwidth, and cost per call.
+2. Distinguish **request rate**, **successful throughput**, **business-operation throughput**, and **network data rate**.
+3. Read p50, p95, and p99 latency; understand why relying solely on the average can hide the worst experiences.
+4. Apply the formula relating traffic rate, time, and the number of in-flight requests under steady-state conditions.
+5. Estimate the impact of payload size, compression, pagination, caching, fan-out, retries, and queueing.
+6. Calculate an example cost per call across compute, database, network, and external services, distinguishing **one attempt** from **one successful business operation**.
+7. Design appropriate metrics, load tests, and HTTP contracts for integration APIs, including under overload and when data is cached.
+8. Choose optimizations based on the **actual bottleneck**, privacy, data freshness, and consumer needs.
 
-## 1. Bốn đại lượng trả lời bốn câu hỏi khác nhau
+## 1. Four Quantities Answer Four Different Questions
 
-| Đại lượng | Câu hỏi | Đơn vị thường gặp | Ví dụ |
+| Quantity | Question | Common Units | Example |
 | --- | --- | --- | --- |
-| **Latency** | Một request mất bao lâu tới khi client quan sát được phản hồi theo mốc đo? | ms, s; p50/p95/p99 | p95 = 420 ms cho GET chi tiết. |
-| **Throughput** | Hệ thống thực hiện được bao nhiêu đơn vị công việc trong một khoảng thời gian? | requests/s, operations/s, jobs/min | 800 GET/s hoàn tất thành công. |
-| **Bandwidth** | Kênh mạng có thể mang dữ liệu nhanh đến mức nào? | bit/s: Mbps, Gbps | Đường truyền danh nghĩa 100 Mbps. |
-| **Cost per call** | Mỗi request/operation tiêu tốn bao nhiêu chi phí theo mô hình đo? | tiền/request, CPU-ms/request, DB reads/request, bytes/request | 0,000045 USD mỗi GET thành công trong ví dụ giả định. |
+| **Latency** | How long does a request take until the client observes the response at a measurement point? | ms, s; p50/p95/p99 | p95 = 420 ms for detail GET. |
+| **Throughput** | How many units of work does the system complete within a time interval? | requests/s, operations/s, jobs/min | 800 GET/s completed successfully. |
+| **Bandwidth** | How fast can the network channel carry data? | bit/s: Mbps, Gbps | Nominal 100 Mbps link. |
+| **Cost per call** | How much cost does each request/operation consume under the measurement model? | money/request, CPU-ms/request, DB reads/request, bytes/request | 0.000045 USD per successful GET in a hypothetical example. |
 
-**Không có thứ hạng tốt/xấu tuyệt đối** giữa bốn chỉ số. Một endpoint trả tệp 5 GB có thể có TTFB thấp nhưng mất hàng phút để tải; một endpoint tạo báo cáo có thể tiếp nhận request trong 50 ms nhưng thực thi tác vụ nền trong 10 phút; một API được cache có thể rất nhanh cho 95% request nhưng gặp độ trễ cao ở cache miss.
+**There is no absolute good/bad ranking** among the four metrics. An endpoint returning a 5 GB file can have low TTFB yet take minutes to download; a report-generation endpoint can accept a request in 50 ms yet execute a background job for 10 minutes; a cached API can be very fast for 95% of requests yet suffer high latency on a cache miss.
 
-### 1.1. Cùng một request có thể được mô tả bằng nhiều chỉ số
+### 1.1. The Same Request Can Be Described by Multiple Metrics
 
-Ví dụ `GET /v1/certificates/cert_123`:
-- Response time từ phía client: **180 ms**.
-- Server xử lý: **55 ms**.
+For example, `GET /v1/certificates/cert_123`:
+- Client-side response time: **180 ms**.
+- Server processing: **55 ms**.
 - Response payload: **12 KiB**.
-- Hệ thống đang hoàn tất **300 request/s**.
-- Chi phí trực tiếp ước lượng: **0,00002 USD/request**.
+- The system is completing **300 requests/s**.
+- Estimated direct cost: **0.00002 USD/request**.
 
-Không được so sánh 180 ms với 300 requests/s như hai cách đo “tốc độ” của cùng một thứ. Một đại lượng là **thời gian của một request**, một đại lượng là **số request trên đơn vị thời gian**.
+Do not compare 180 ms with 300 requests/s as two ways of measuring the "speed" of the same thing. One quantity is **the duration of a single request**, and the other is **the number of requests per unit of time**.
 
-## 2. Xác định đơn vị đo trước khi so sánh
+## 2. Clarify Units of Measurement Before Comparing
 
-Một số nhầm lẫn về đơn vị đủ để làm sai thiết kế năng lực:
+A few unit confusions are enough to break capacity design:
 
-| Cách ghi | Ý nghĩa | Nhầm lẫn phổ biến |
+| Notation | Meaning | Common Confusion |
 | --- | --- | --- |
-| `ms` | Millisecond, một phần nghìn giây | 1.000 ms = 1 s. |
-| `req/s` hoặc `RPS` | Số HTTP requests mỗi giây | Không đồng nghĩa số nghiệp vụ thành công. |
-| `QPS` | Queries per second; nghĩa cụ thể tùy hệ thống | QPS DB không luôn bằng RPS API. |
-| `Mbps` | Megabit trên giây, thường tính triệu bit/s | Không phải MB/s. |
-| `MB/s` | Megabyte trên giây, 1 MB = 10^6 byte theo hệ thập phân | 100 Mbps chỉ khoảng 12,5 MB/s lý tưởng. |
-| `MiB` | Mebibyte, 1 MiB = 2^20 byte | Khác MB; phải ghi rõ khi tính giá. |
-| `USD/request` | Chi phí trung bình một HTTP attempt | Không nhất thiết là chi phí một giao dịch nghiệp vụ thành công. |
-| `USD/GB` | Giá mỗi GB truyền/lưu theo nhà cung cấp | Cần kiểm cách provider tính GB, hướng truyền và bậc giá. |
+| `ms` | Millisecond, one-thousandth of a second | 1,000 ms = 1 s. |
+| `req/s` or `RPS` | Number of HTTP requests per second | Not synonymous with successful business operations. |
+| `QPS` | Queries per second; exact meaning depends on the system | DB QPS does not always equal API RPS. |
+| `Mbps` | Megabits per second, usually million bits/s | Not MB/s. |
+| `MB/s` | Megabytes per second, 1 MB = 10^6 bytes in decimal | 100 Mbps is only about 12.5 MB/s ideally. |
+| `MiB` | Mebibyte, 1 MiB = 2^20 bytes | Different from MB; must state clearly when calculating cost. |
+| `USD/request` | Average cost of one HTTP attempt | Not necessarily the cost of one successful business transaction. |
+| `USD/GB` | Price per GB transferred/stored per provider | Need to check how the provider defines GB, direction, and tiers. |
 
-Khi dùng số trong ví dụ, bài này ghi rõ **giả định**; các mức giá và thời gian không phải báo giá hay SLO thực tế của một nhà cung cấp.
+When numbers are used in examples, this lesson explicitly marks them as **hypothetical**; rates and timings are not actual quotes or SLOs from any provider.
 
-### 2.1. Byte và bit
+### 2.1. Bytes and Bits
 
-Một byte có 8 bit. Theo đơn vị thập phân:
+One byte has 8 bits. Using decimal units:
 
 \[
-100\ \mathrm{Mbps} \div 8 = 12{,}5\ \mathrm{MB/s}
+100\ \mathrm{Mbps} \div 8 = 12.5\ \mathrm{MB/s}
 \]
 
-Đó là **trần truyền lý tưởng trước overhead**. Tốc độ ứng dụng thực còn bị ảnh hưởng bởi giao thức, TLS, congestion, retransmission, shared links, giới hạn gửi/nhận và tốc độ backend tạo dữ liệu.
+That is the **ideal transmission ceiling before overhead**. Actual application speed is also affected by protocol, TLS, congestion, retransmission, shared links, send/receive limits, and how fast the backend produces data.
 
-## 3. Độ trễ: bắt đầu và kết thúc ở mốc nào?
+## 3. Latency: Where Does Measurement Start and End?
 
-Độ trễ của một request là thời gian từ **mốc bắt đầu** đến **mốc kết thúc** đã định nghĩa. Nếu không ghi hai mốc, các nhóm có thể báo những “latency” không thể so sánh.
+The latency of a request is the time from a defined **start milestone** to a defined **end milestone**. Without specifying both milestones, teams may report "latencies" that cannot be compared.
 
 ```mermaid
 sequenceDiagram
@@ -90,124 +90,124 @@ sequenceDiagram
     participant G as Gateway
     participant A as API Service
     participant D as Database
-    C->>N: Resolve/connect (nếu chưa có kết nối)
-    N-->>C: Kết nối sẵn sàng
-    C->>G: Gửi HTTP request
+    C->>N: Resolve/connect (if no connection yet)
+    N-->>C: Connection ready
+    C->>G: Send HTTP request
     G->>A: Route + auth checks
     A->>D: Query
     D-->>A: Query result
     A-->>G: Serialize response
     G-->>C: First response byte
-    Note over C: TTFB được quan sát
+    Note over C: TTFB observed
     G-->>C: Remaining response body
-    Note over C: Total response transfer hoàn tất
+    Note over C: Total response transfer complete
 ```
 
-### 3.1. Bốn mốc thường gặp
+### 3.1. Four Common Milestones
 
-- **Connection setup latency:** DNS, TCP hoặc handshake TLS theo trạng thái kết nối; có thể gần như không xuất hiện với kết nối được tái sử dụng.
-- **Time to first byte (TTFB):** từ mốc client bắt đầu request/đo đến khi byte phản hồi đầu tiên đến theo định nghĩa công cụ; có thể bao gồm network và server wait.
-- **Server-side request duration:** từ lúc gateway/service nhận request đến lúc xử lý/ghi response theo mốc telemetry; không bao gồm toàn bộ thời gian mạng ở phía client.
-- **End-to-end response time:** từ lúc client bắt đầu tới khi **đọc xong body**; đặc biệt khác TTFB khi response lớn hoặc streaming.
+- **Connection setup latency:** DNS, TCP, or TLS handshake depending on connection state; may be nearly absent on reused connections.
+- **Time to first byte (TTFB):** from when the client starts the request/measurement until the first response byte arrives per tool definition; can include network and server wait.
+- **Server-side request duration:** from when the gateway/service receives the request until it finishes processing/writing the response per telemetry milestones; excludes total client-side network time.
+- **End-to-end response time:** from when the client starts until it **finishes reading the body**; differs markedly from TTFB when responses are large or streamed.
 
-Tất cả đều có ích nhưng dùng cho những câu hỏi khác nhau. Tối ưu server 10 ms có thể gần như không cải thiện tổng thời gian khi client cần tải hàng trăm MB trên kết nối chậm.
+All are useful, but they answer different questions. Optimizing the server by 10 ms may barely improve total time when a client needs to download hundreds of MB over a slow connection.
 
-### 3.2. Một phép phân rã gần đúng
+### 3.2. An Approximate Decomposition
 
-Có thể nghĩ theo mô hình đơn giản:
+You can think in terms of a simplified model:
 
 \[
 T_{\mathrm{end-to-end}}
 \approx T_{\mathrm{setup}} + T_{\mathrm{network}} + T_{\mathrm{gateway}} + T_{\mathrm{queue}} + T_{\mathrm{service}} + T_{\mathrm{transfer}}
 \]
 
-Công thức này **chỉ là sơ đồ tư duy**, không phải phép cộng chính xác cho mọi request: các giai đoạn có thể chồng lên nhau; HTTP/2, HTTP/3, streaming, connection reuse, pipelining và truyền song song làm chúng tương tác. Đặc biệt, một vài span tracing có thể chồng lấn, nên **không được cộng bừa tổng thời gian của các span** rồi coi là response time.
+This formula is **only a mental model**, not an exact sum for every request: stages can overlap; HTTP/2, HTTP/3, streaming, connection reuse, pipelining, and parallel transfers make them interact. In particular, some tracing spans can overlap, so **never blindly sum the durations of all spans** and treat the result as response time.
 
-### 3.3. Độ trễ thấp không có nghĩa kết quả nghiệp vụ cuối đã xong
+### 3.3. Low Latency Does Not Mean the Final Business Outcome Is Done
 
-Nếu `POST /v1/exports` trả `202 Accepted` sau 70 ms, **admission latency** là 70 ms. Nếu báo cáo hoàn thành sau 8 phút, **business completion latency** vẫn là 8 phút.
+If `POST /v1/exports` returns `202 Accepted` after 70 ms, the **admission latency** is 70 ms. If the report finishes after 8 minutes, the **business completion latency** is still 8 minutes.
 
-API phải công bố hai thời gian khác nhau, thay vì quảng bá “export hoàn thành trong 70 ms” chỉ vì response 202 nhanh.
+An API must publish both durations separately, rather than advertising "exports complete in 70 ms" just because the 202 response is fast.
 
-## 4. Độ trễ trung bình, p50, p95 và p99
+## 4. Average Latency, p50, p95, and p99
 
-Các percentile mô tả phân phối thời gian phản hồi:
-- **p50:** khoảng 50% số request được đo có latency không lớn hơn giá trị này.
-- **p95:** khoảng 95% số request được đo không lớn hơn giá trị này.
-- **p99:** khoảng 99% số request được đo không lớn hơn giá trị này.
+Percentiles describe the distribution of response times:
+- **p50:** roughly 50% of measured requests have latency no greater than this value.
+- **p95:** roughly 95% of measured requests have latency no greater than this value.
+- **p99:** roughly 99% of measured requests have latency no greater than this value.
 
-Cách tính chính xác phụ thuộc thuật toán histogram/quantile và bộ mẫu. Khi so sánh các dashboard, phải biết cùng **cửa sổ thời gian, tập request, tags và thuật toán** hay không.
+The exact calculation depends on the histogram/quantile algorithm and the sample set. When comparing dashboards, you must know whether they share the same **time window, request set, tags, and algorithm**.
 
-### 4.1. Vì sao trung bình dễ che tail latency?
+### 4.1. Why Averages Easily Hide Tail Latency
 
-Giả sử 100 request:
-- 95 request mất **100 ms**;
-- 5 request mất **5.000 ms**.
+Suppose 100 requests:
+- 95 requests take **100 ms**;
+- 5 requests take **5,000 ms**.
 
-Trung bình:
+Average:
 
 \[
-\bar{T}=\frac{95\times 100+5\times 5.000}{100}=345\ \mathrm{ms}
+\bar{T}=\frac{95\times 100+5\times 5,000}{100}=345\ \mathrm{ms}
 \]
 
-Dù trung bình là 345 ms, **5% request phải chờ 5 giây**. Một ứng dụng có 20 API call liên tiếp có thể gây trải nghiệm rất tệ khi bất kỳ call nào rơi vào đuôi chậm.
+Even though the average is 345 ms, **5% of requests wait 5 seconds**. An application making 20 sequential API calls can deliver a very poor experience if any call lands in the slow tail.
 
-Đừng dùng một số trung bình để kết luận “API nhanh” khi consumer có deadline 2 giây và tail thường xuyên vượt quá.
+Do not use a single average number to conclude "the API is fast" when consumers have a 2-second deadline and the tail frequently exceeds it.
 
-### 4.2. p99 không phải thời gian tối đa
+### 4.2. p99 Is Not the Maximum Time
 
-Nếu p99 = 1.500 ms, vẫn có một số request lâu hơn rất nhiều. Một số request timeout bị loại khỏi bộ đo “thành công” có thể làm percentile trông đẹp hơn thực tế. Cần theo dõi **timeout, error rate và canceled requests** riêng.
+If p99 = 1,500 ms, there can still be requests that take much longer. Timed-out requests excluded from a "successful" dataset can make percentiles look better than reality. Track **timeouts, error rate, and canceled requests** separately.
 
-### 4.3. Nên phân nhóm latency như thế nào?
+### 4.3. How Should Latency Be Grouped?
 
-Cân nhắc phân nhóm theo:
-- Route template, ví dụ `GET /v1/certificates/{id}`, không dùng từng ID cụ thể;
-- Method và loại thao tác;
+Consider grouping by:
+- Route template, e.g., `GET /v1/certificates/{id}`, rather than specific IDs;
+- Method and operation type;
 - Status class (2xx, 4xx, 5xx);
 - Cache hit/miss;
 - Payload size bucket;
-- Vùng mạng hoặc khu vực triển khai;
-- Client type/plan hoặc tenant tier khi được phép và có cơ sở;
-- Async admission và terminal completion riêng.
+- Network region or deployment zone;
+- Client type/plan or tenant tier when permitted and justified;
+- Async admission and terminal completion separately.
 
-Không đưa access token, user ID, request ID hay certificate ID vào nhãn metric gây cardinality lớn và rủi ro quyền riêng tư.
+Do not put access tokens, user IDs, request IDs, or certificate IDs into metric labels, as this causes high cardinality and privacy risks.
 
-## 5. Thông lượng: số lượng công việc hoàn tất mỗi đơn vị thời gian
+## 5. Throughput: Amount of Work Completed per Unit of Time
 
-**Throughput** mô tả tốc độ hệ thống **hoàn tất** một loại công việc theo cửa sổ đo. Ví dụ:
+**Throughput** describes the rate at which a system **completes** a type of work over a measurement window. For example:
 
 \[
 \mathrm{Throughput}=
-\frac{\text{số request hoàn tất trong khoảng đo}}
-{\text{thời gian đo}}
+\frac{\text{completed requests in window}}
+{\text{measurement duration}}
 \]
 
-Nếu 12.000 GET hoàn tất trong 60 giây, throughput là **200 GET/s**.
+If 12,000 GETs complete in 60 seconds, throughput is **200 GET/s**.
 
-Nhưng cần phân biệt bốn loại số:
+However, you must distinguish four different numbers:
 
-| Số đo | Câu hỏi | Vì sao quan trọng? |
+| Metric | Question | Why It Matters |
 | --- | --- | --- |
-| **Offered request rate** | Client đang gửi bao nhiêu request/s? | Tải đến có thể lớn hơn sức phục vụ. |
-| **Completed request rate** | Server trả kết quả cho bao nhiêu request/s? | Có thể gồm 401, 429, 500. |
-| **Successful throughput / goodput** | Có bao nhiêu request hữu ích thành công/s? | Gần với giá trị thực cho consumer. |
-| **Business-operation throughput** | Có bao nhiêu giao dịch nghiệp vụ hoàn tất/s? | Một nghiệp vụ có thể cần nhiều HTTP attempt. |
+| **Offered request rate** | How many requests/s are clients sending? | Incoming load may exceed serving capacity. |
+| **Completed request rate** | How many requests/s does the server respond to? | May include 401, 429, 500. |
+| **Successful throughput / goodput** | How many useful requests succeed/s? | Closer to actual value delivered to consumers. |
+| **Business-operation throughput** | How many business transactions complete/s? | One business operation may require multiple HTTP attempts. |
 
-### 5.1. HTTP throughput không bằng nghiệp vụ hoàn thành
+### 5.1. HTTP Throughput Does Not Equal Completed Business Operations
 
-Một API `POST /v1/certificate-requests` có thể nhận **400 requests/s** và trả 202, nhưng worker chỉ cấp xong **50 chứng chỉ/s**. Hai chỉ số này phản ánh **admission throughput** và **completion throughput**. Nếu admission luôn lớn hơn completion trong thời gian dài, backlog tăng và thời gian chờ kéo dài.
+An API `POST /v1/certificate-requests` might accept **400 requests/s** and return 202, while workers only issue **50 certificates/s**. These two numbers reflect **admission throughput** and **completion throughput**. If admission consistently exceeds completion over a sustained period, the backlog grows and wait times lengthen.
 
-### 5.2. Không cộng lẫn route nhẹ và nặng
+### 5.2. Do Not Mix Light and Heavy Routes Together
 
-1.000 GET cached/s có thể tốn ít CPU/DB hơn 50 POST export/s. Tổng RPS là chỉ số hữu ích nhưng có thể che bottleneck. Cần workload mix, weighted resource usage hoặc metric riêng theo route.
+1,000 cached GET/s may consume far less CPU/DB than 50 export POST/s. Total RPS is a useful metric but can hide bottlenecks. You need workload mix, weighted resource usage, or per-route metrics.
 
-### 5.3. Số request kết thúc bằng 429 không phải công suất nghiệp vụ
+### 5.3. Requests Ending in 429 Are Not Business Capacity
 
-Khi 1.000 request/s tới server và 800 nhận `429 Too Many Requests`, dashboard “server phản hồi 1.000 RPS” không đồng nghĩa server xử lý thành công 1.000 tác vụ/s. Theo dõi **goodput** và rejection rate.
+When 1,000 requests/s hit a server and 800 receive `429 Too Many Requests`, a dashboard saying "server responds to 1,000 RPS" does not mean the server successfully processed 1,000 tasks/s. Track **goodput** and rejection rate.
 
-## 6. Thông lượng có một ngưỡng năng lực, không tăng vô hạn
+## 6. Throughput Has a Capacity Ceiling, Not Infinite Growth
 
-Một server có thể tăng throughput khi thêm worker hoặc concurrency, nhưng tới bottleneck thì throughput chậm tăng, trong khi hàng đợi và latency tăng mạnh.
+A server can increase throughput by adding workers or concurrency, but upon hitting a bottleneck, throughput stops scaling while queues and latency rise sharply.
 
 ```mermaid
 flowchart LR
@@ -219,135 +219,135 @@ flowchart LR
     E --> O
 ```
 
-Bottleneck có thể là:
-- CPU hoặc bộ nhớ;
-- Pool kết nối database;
+The bottleneck may be:
+- CPU or memory;
+- Database connection pool;
 - Lock/transaction contention;
 - Disk I/O;
-- QPS limit của provider ngoài;
+- External provider QPS limit;
 - Network egress;
 - Runtime garbage collection;
 - Queue/worker capacity;
-- Chính sách rate limit hoặc quota theo tenant.
+- Rate-limit or per-tenant quota policy.
 
-Một benchmark thấy throughput plateau cần xác định **tài nguyên nào bão hòa**, thay vì tự động tăng timeout hoặc cache.
+When a benchmark shows throughput plateauing, identify **which resource is saturated**, instead of automatically increasing timeouts or adding caching.
 
-### 6.1. Dấu hiệu bão hòa
+### 6.1. Signs of Saturation
 
-Các dấu hiệu thường gặp:
-- Queue length/queue wait tăng;
-- p95/p99 tăng nhanh hơn p50;
-- CPU, DB connections hoặc I/O gần giới hạn;
-- 429, 503, timeout hoặc retry tăng;
-- Throughput thành công không còn tăng dù client gửi thêm;
-- GC pauses/lock waits kéo dài.
+Common signs include:
+- Increasing queue length / queue wait;
+- p95/p99 rising faster than p50;
+- CPU, DB connections, or I/O near their limit;
+- Increasing 429, 503, timeouts, or retries;
+- Successful throughput no longer increasing even as clients send more;
+- Prolonged GC pauses / lock waits.
 
-Tốc độ cao khi tải nhẹ không đảm bảo hệ thống chịu được **burst** vào giờ cao điểm.
+Fast speed under light load does not guarantee the system can withstand peak-hour **bursts**.
 
-## 7. Latency và throughput liên hệ nhưng không thay thế nhau
+## 7. Latency and Throughput Are Related, Not Interchangeable
 
-**Latency** đo thời gian một request; **throughput** đo số request hoàn tất mỗi giây. Chúng tương tác qua concurrency và tài nguyên.
+**Latency** measures the time for a single request; **throughput** measures completed requests per second. They interact through concurrency and resources.
 
-Một hệ thống có thể:
-- Phục vụ **nhiều request đồng thời** nhờ I/O bất đồng bộ, tăng throughput mà latency mỗi request ít thay đổi.
-- Xử lý rất nhanh từng request nhưng chỉ cho một request chạy tại một thời điểm, nên throughput thấp.
-- Tăng request rate vượt năng lực, khiến latency tăng do **queue** mà không làm completed throughput tăng.
-- Tăng worker quá mức, gây contention/overload và **làm cả throughput lẫn latency xấu hơn**.
+A system can:
+- Serve **many concurrent requests** via asynchronous I/O, increasing throughput while single-request latency barely changes.
+- Process each request very fast yet allow only one request at a time, yielding low throughput.
+- Receive a request rate exceeding capacity, causing latency to grow due to **queueing** without increasing completed throughput.
+- Add too many workers, causing contention/overload and **worsening both throughput and latency**.
 
-### 7.1. Little's Law: một liên hệ quan trọng
+### 7.1. Little's Law: An Important Relationship
 
-Với hệ thống **ổn định** trong khoảng đo phù hợp, Little's Law nói:
+For a **stable** system over an appropriate measurement interval, Little's Law states:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
-- \(L\): số đơn vị công việc trung bình **đang ở trong hệ thống**;
-- \(\lambda\): thông lượng ổn định của cùng loại công việc, tính theo request/s;
-- \(W\): thời gian trung bình một request ở trong hệ thống, tính bằng giây.
+Where:
+- \(L\): average number of work units **in the system**;
+- \(\lambda\): steady-state throughput of that same work type, in requests/s;
+- \(W\): average time a request spends in the system, in seconds.
 
-Ví dụ API hoàn tất trung bình **400 requests/s**, mỗi request ở trong hệ thống **0,25 giây**:
+For example, if an API completes an average of **400 requests/s**, and each request spends **0.25 seconds** in the system:
 
 \[
-L = 400 \times 0{,}25 = 100\ \text{request}
+L = 400 \times 0.25 = 100\ \text{requests}
 \]
 
-Tức là trung bình có khoảng **100 request đang chờ/được xử lý** trong phạm vi hệ thống đã chọn.
+That means on average there are roughly **100 requests waiting or being processed** within the chosen system boundary.
 
-**Điều kiện cực kỳ quan trọng:** đây là quan hệ trung bình trong hệ thống ổn định, với cùng ranh giới đo và cùng tập công việc, không phải công thức cam kết latency khi queue đang tăng không giới hạn. \(\lambda\) ở đây không nên thay bằng offered rate nếu offered rate đã vượt throughput được xử lý.
+**Crucial condition:** this is an average relationship in a stable system, with the same measurement boundary and the same set of work—not a formula guaranteeing latency when a queue grows unboundedly. Here, \(\lambda\) should not be replaced by the offered rate if the offered rate already exceeds processed throughput.
 
-### 7.2. Latency tăng vì queue không có nghĩa service code chậm hơn
+### 7.2. Latency Rising Due to Queueing Does Not Mean Service Code Got Slower
 
-Một request có:
-- Thời gian chạy handler: 60 ms;
-- Thời gian đợi connection pool: 800 ms;
-- Thời gian gửi response: 20 ms.
+A request has:
+- Handler execution time: 60 ms;
+- Connection pool wait time: 800 ms;
+- Response write time: 20 ms.
 
-Tổng gần 880 ms, nhưng chỉ tối ưu dòng code handler từ 60 xuống 50 ms sẽ cải thiện không đáng kể. Cần đo **queue wait và pool saturation**.
+The total is nearly 880 ms, so optimizing handler code from 60 down to 50 ms produces negligible improvement. You need to measure **queue wait and pool saturation**.
 
-## 8. Băng thông: năng lực kênh mạng, không phải RPS
+## 8. Bandwidth: Network Channel Capacity, Not RPS
 
-**Bandwidth** thường chỉ khả năng truyền dữ liệu của một kênh (ví dụ 100 Mbps). **Data transfer rate** hoặc **network throughput** chỉ lượng dữ liệu thực đã truyền mỗi giây.
+**Bandwidth** usually refers to a channel's data-carrying capacity (for example, 100 Mbps). **Data transfer rate** or **network throughput** refers to the actual amount of data transferred per second.
 
-Nếu API trả 1 MB body mỗi request và hoàn tất 100 GET/s, riêng response body tạo tải:
+If an API returns a 1 MB body per request and completes 100 GET/s, response bodies alone generate:
 
 \[
 100\ \mathrm{req/s}\times 1\ \mathrm{MB/req}
 =100\ \mathrm{MB/s}\approx800\ \mathrm{Mbps}
 \]
 
-Chưa tính HTTP headers, TLS, retransmissions, dữ liệu request, các đường nội bộ và phí overhead. Một đường 100 Mbps **không thể chở toàn bộ lưu lượng đó** trong điều kiện bình thường. Ngược lại, nếu mỗi response chỉ 1 KiB, 100 GET/s gần như không tiêu tốn nhiều băng thông.
+This excludes HTTP headers, TLS, retransmissions, request data, internal hops, and overhead. A 100 Mbps link **cannot carry all of that traffic** under normal conditions. Conversely, if each response is only 1 KiB, 100 GET/s consumes very little bandwidth.
 
-### 8.1. Băng thông danh nghĩa không phải tốc độ ứng dụng
+### 8.1. Nominal Bandwidth Is Not Application Speed
 
-Tốc độ thực tế bị giới hạn bởi:
-- Phần yếu nhất của đường truyền end-to-end;
-- Shared bandwidth và congestion;
-- RTT, loss và cơ chế congestion control;
+Actual speed is bounded by:
+- The weakest segment of the end-to-end path;
+- Shared bandwidth and congestion;
+- RTT, loss, and congestion control mechanisms;
 - TCP/TLS/HTTP overhead;
-- Giới hạn send/receive buffers;
-- Tốc độ server tạo dữ liệu;
-- Vị trí địa lý, gateway/CDN và số kết nối song song.
+- Send/receive buffer limits;
+- How fast the server generates data;
+- Geographic location, gateway/CDN, and number of parallel connections.
 
-Không lấy tốc độ mạng của datacenter làm cam kết tải xuống của thiết bị di động.
+Do not use datacenter network speed as a download commitment for mobile devices.
 
-### 8.2. Trần thời gian truyền lý tưởng
+### 8.2. Ideal Transfer Time Ceiling
 
-Với dữ liệu \(B\) byte và băng thông hữu dụng \(R\) bit/s, thời gian truyền lý tưởng tối thiểu gần đúng:
+For \(B\) bytes of data and usable bandwidth \(R\) bits/s, the approximate minimum ideal transfer time is:
 
 \[
 T_{\mathrm{transfer}} \gtrsim \frac{8B}{R}
 \]
 
-Nếu response body là **1 MB thập phân** và kênh khả dụng là **100 Mbps**:
+If the response body is **1 decimal MB** and the available channel is **100 Mbps**:
 
 \[
 T_{\mathrm{transfer}}\gtrsim
-\frac{8\times 1.000.000}{100.000.000}
-=0{,}08\ \mathrm{s}=80\ \mathrm{ms}
+\frac{8\times 1,000,000}{100,000,000}
+=0.08\ \mathrm{s}=80\ \mathrm{ms}
 \]
 
-**80 ms chỉ là phần truyền lý tưởng**, chưa tính RTT, server processing, TLS/headers và chia sẻ kênh. Nếu kết nối hữu dụng chỉ 10 Mbps, cùng payload cần tối thiểu **800 ms** để chuyển.
+**80 ms is only the ideal transfer portion**, excluding RTT, server processing, TLS/headers, and channel sharing. If the usable connection is only 10 Mbps, the same payload needs at least **800 ms** to transfer.
 
-### 8.3. Bandwidth cao không chữa database chậm
+### 8.3. High Bandwidth Does Not Cure a Slow Database
 
-Một query mất 2 giây trước khi có dữ liệu sẽ vẫn mất phần lớn thời gian đó dù nâng đường truyền từ 100 Mbps lên 1 Gbps, nhất là response nhỏ. Đo TTFB và payload transfer sẽ giúp phân biệt bottleneck.
+A query that takes 2 seconds before any data is ready will still take most of that time even if you upgrade the link from 100 Mbps to 1 Gbps, especially for small responses. Measuring TTFB and payload transfer separately helps distinguish the bottleneck.
 
-## 9. Payload size là cầu nối giữa latency, bandwidth và chi phí
+## 9. Payload Size Bridges Latency, Bandwidth, and Cost
 
-Kích thước request/response ảnh hưởng tới:
-- Thời gian truyền;
-- Dung lượng mạng/egress tính phí;
-- CPU serialize/deserialize;
-- Memory cấp phát và garbage collection;
-- Cache capacity và hit ratio;
-- Băng thông của client di động;
-- Khả năng chống abuse (large payload amplification).
+Request/response size affects:
+- Transfer time;
+- Billable network/egress volume;
+- Serialization/deserialization CPU;
+- Memory allocation and garbage collection;
+- Cache capacity and hit ratio;
+- Mobile client bandwidth;
+- Abuse resistance (large payload amplification).
 
-### 9.1. Không trả dữ liệu thừa
+### 9.1. Do Not Return Unnecessary Data
 
-Ví dụ client chỉ cần tên và trạng thái vận đơn nhưng API gửi cả audit trail:
+For example, a client only needs the shipment name and status, yet the API sends the entire audit trail:
 
 ```json
 {
@@ -360,30 +360,30 @@ Ví dụ client chỉ cần tên và trạng thái vận đơn nhưng API gửi 
 }
 ```
 
-Nếu audit events lớn và có thông tin nhạy cảm, response vừa tốn bandwidth vừa tăng rủi ro quyền riêng tư. Thiết kế **projection/field selection** có ràng buộc phân quyền, hoặc endpoint chuyên biệt cho chi tiết sâu, có thể giúp giảm chi phí.
+If audit events are large and contain sensitive information, the response wastes bandwidth and increases privacy risk. Designing **projection/field selection** enforced by authorization, or a dedicated endpoint for deep details, can reduce cost.
 
-### 9.2. Nén có lợi nhưng không miễn phí
+### 9.2. Compression Helps, but Is Not Free
 
-`Content-Encoding: gzip` hoặc các định dạng nén được đàm phán theo HTTP có thể giảm body bytes cho JSON/text, nhưng:
-- Nén/giải nén tốn CPU;
-- Tệp đã nén như JPEG/MP4 có thể không giảm đáng kể;
-- Nén nội dung bí mật và dữ liệu do kẻ tấn công điều khiển trong cùng ngữ cảnh có thể cần đánh giá side-channel;
-- Không dùng mức nén cao nhất cho mọi response mà không benchmark;
-- Client phải xử lý content coding được server trả đúng.
+`Content-Encoding: gzip` or other HTTP-negotiated compression formats can reduce body bytes for JSON/text, but:
+- Compression/decompression consumes CPU;
+- Already compressed files like JPEG/MP4 may not shrink significantly;
+- Compressing secrets alongside attacker-controlled data in the same context may require side-channel evaluation;
+- Do not enable the highest compression level for every response without benchmarking;
+- Clients must handle the content coding returned by the server properly.
 
-Kết quả cần đo cả **CPU-ms**, **bytes transferred**, **p95 latency** và **cost** chứ không chỉ tỷ lệ nén.
+Evaluation should measure **CPU-ms**, **bytes transferred**, **p95 latency**, and **cost**—not just compression ratio.
 
-### 9.3. Pagination giảm kích thước một response, không tự giảm tổng công việc
+### 9.3. Pagination Shrinks One Response, Not Automatically Total Work
 
-Trả 100 bản ghi mỗi trang thay vì 10.000 bản ghi trong một response giúp giảm peak memory và TTFB/tổng truyền của **một lần gọi**, nhưng nếu consumer cần tải đủ 10.000 bản ghi, họ có thể cần 100 request. Chi phí tổng có thể tăng do thêm round trip/DB query.
+Returning 100 records per page instead of 10,000 records in one response reduces peak memory and TTFB/total transfer of **a single call**, but if the consumer needs all 10,000 records, it may need 100 requests. Total cost may rise due to extra round trips and DB queries.
 
-Cần lựa chọn page size theo workload, query cost, giới hạn bảo mật, retry behavior và trải nghiệm. Không đặt `limit=unbounded` để tiết kiệm 100 request mà gây out-of-memory.
+Choose page size based on workload, query cost, security bounds, retry behavior, and user experience. Do not set `limit=unbounded` to save 100 requests at the cost of an out-of-memory failure.
 
-## 10. Chi phí mỗi lời gọi: tính cái gì và cho ai?
+## 10. Cost per Call: What Is Counted and for Whom?
 
-**Cost per call** là chi phí được phân bổ cho một lần tương tác theo mô hình đo. Nó không nhất thiết là **giá bán API** và không nhất thiết tương đương **chi phí biên** của hệ thống khi thêm một request.
+**Cost per call** is the cost allocated to a single interaction under a measurement model. It is not necessarily the **API selling price**, nor is it necessarily equal to the **marginal cost** of adding one request to the system.
 
-Một mô hình tổng quát:
+A general model:
 
 \[
 C_{\mathrm{call}}
@@ -401,84 +401,84 @@ C_{\mathrm{external}}
 C_{\mathrm{other}}
 \]
 
-Các thành phần có thể là:
-- CPU time, memory-reserved time, serverless invocation, runtime;
-- DB read/write, query compute, connection/IOPS, transaction/lock;
+Components can include:
+- CPU time, reserved memory time, serverless invocations, runtime;
+- DB reads/writes, query compute, connections/IOPS, transactions/locks;
 - Egress bytes, cross-region data transfer, CDN/bandwidth;
-- Object storage, log/traces, retention;
-- Phí gọi nhà cung cấp ký số, SMS, thanh toán, nhận diện;
-- Queue, cache, monitoring và chi phí vận hành/hạ tầng chia sẻ.
+- Object storage, logs/traces, retention;
+- Fees for external signing, SMS, payment, or identity providers;
+- Queues, caches, monitoring, and shared operational/infrastructure overhead.
 
-**Không phải mọi provider tính phí theo từng request.** Một VM trả tiền theo giờ có chi phí capacity dù số request thấp; database managed có phí cố định/bậc giá. Khi báo `USD/request` phải nói rõ **phân bổ chi phí cố định như thế nào**.
+**Not every provider bills per request.** An hourly VM has capacity cost even when request volume is low; managed databases have fixed/tiered pricing. When reporting `USD/request`, state clearly **how fixed costs are allocated**.
 
-### 10.1. Ba cách nhìn chi phí cần tách
+### 10.1. Three Cost Perspectives to Separate
 
-| Chỉ số | Cách hiểu | Khi dùng |
+| Metric | Meaning | When Used |
 | --- | --- | --- |
-| **Average cost per request** | Tổng chi phí quy cho một nhóm request / số request cùng nhóm. | Ước tính budget hoặc giá thành theo workload. |
-| **Marginal cost** | Chi phí tăng thêm khi thêm một request trong điều kiện hiện tại. | Quyết định tối ưu cục bộ, nhưng có thể nhảy bậc khi cần thêm capacity. |
-| **Cost per successful business operation** | Tổng chi phí của mọi attempt và công việc để hoàn thành một nghiệp vụ / số nghiệp vụ thành công. | Đánh giá hiệu quả kinh tế thực, nhất là khi retry/async. |
+| **Average cost per request** | Total cost attributed to a group of requests / number of requests in that group. | Estimating budget or unit cost by workload. |
+| **Marginal cost** | Additional cost of serving one more request under current conditions. | Local optimization decisions, though it can step-jump when more capacity is needed. |
+| **Cost per successful business operation** | Total cost of all attempts and work to complete one business operation / number of successful business operations. | Evaluating true economic efficiency, especially with retries/async flows. |
 
-Khi người dùng hỏi “gọi API bao nhiêu tiền?”, còn phải phân biệt **chi phí nội bộ của provider** và **đơn giá được nhà cung cấp bán cho consumer**; hai số này không nhất thiết bằng nhau.
+When someone asks "how much does calling the API cost?", you must also distinguish **the provider's internal cost** from **the unit price charged to the consumer**; these two numbers need not be equal.
 
-## 11. Ví dụ tính chi phí một API GET
+## 11. Cost Calculation Example for a GET API
 
-Giả sử một endpoint trả dữ liệu nhỏ có chi phí **giả định**:
+Suppose an endpoint returning small data has **hypothetical** costs:
 
-| Khoản mục | Giả định | Chi phí cho một GET |
+| Line Item | Assumption | Cost for One GET |
 | --- | --- | ---: |
-| Compute | 0,2 compute-second × 0,00002 USD/compute-second | 0,000004 USD |
-| Database | 2 read units × 0,0000005 USD/read unit | 0,000001 USD |
-| Egress | 0,5 MB × 0,08 USD/GB, dùng 1 GB = 1.000 MB | 0,000040 USD |
-| **Tổng biến phí mô hình** | Chưa tính chi phí cố định, log, storage và thuế | **0,000045 USD** |
+| Compute | 0.2 compute-seconds × 0.00002 USD/compute-second | 0.000004 USD |
+| Database | 2 read units × 0.0000005 USD/read unit | 0.000001 USD |
+| Egress | 0.5 MB × 0.08 USD/GB, using 1 GB = 1,000 MB | 0.000040 USD |
+| **Total modeled variable cost** | Excludes fixed cost, logs, storage, and tax | **0.000045 USD** |
 
-Với **1.000.000 GET** có cùng đặc tính:
-
-\[
-1.000.000 \times 0{,}000045 = 45\ \mathrm{USD}
-\]
-
-Đây là **bài toán số học minh họa**, không phải báo giá cho bất kỳ cloud provider hay dịch vụ cụ thể nào. Đơn giá compute-second/read unit là biến giả định; hệ thống thực cần thay bằng dữ liệu billing đo được.
-
-### 11.1. Nếu giảm body từ 0,5 MB xuống 0,1 MB
-
-Chi phí egress mới:
+For **1,000,000 GETs** with the same profile:
 
 \[
-0{,}1/1.000\times 0{,}08=0{,}000008\ \mathrm{USD/call}
+1,000,000 \times 0.000045 = 45\ \mathrm{USD}
 \]
 
-Nếu compute và DB giữ nguyên, tổng biến phí mới:
+This is an **illustrative arithmetic exercise**, not a price quote for any specific cloud provider or service. Unit rates for compute-seconds and read units are hypothetical variables; a real system must substitute measured billing data.
+
+### 11.1. If Body Size Drops from 0.5 MB to 0.1 MB
+
+New egress cost:
 
 \[
-0{,}000004+0{,}000001+0{,}000008
-=0{,}000013\ \mathrm{USD/call}
+0.1/1,000\times 0.08=0.000008\ \mathrm{USD/call}
 \]
 
-Tức khoảng **13 USD/1.000.000 GET**, giảm 32 USD trong mô hình đơn giản này.
+If compute and DB stay unchanged, the new total variable cost is:
 
-Nhưng cần kiểm:
-- Việc cắt field có gây thêm **request đọc chi tiết** không?
-- CPU/DB dùng để lọc/projection có tăng không?
-- Client có cần tải cả 0,5 MB bằng năm lần gọi khác không?
-- Pricing/volume discount/cross-region có khác giả định không?
+\[
+0.000004+0.000001+0.000008
+=0.000013\ \mathrm{USD/call}
+\]
 
-**Giảm bytes mỗi call không luôn giảm tổng chi phí của cả workflow** nếu thay đổi khiến consumer gọi nhiều API hơn.
+That is about **13 USD per 1,000,000 GETs**, saving 32 USD in this simplified model.
 
-### 11.2. Phân bổ fixed cost
+However, check:
+- Does trimming fields cause **extra detail-read requests**?
+- Does CPU/DB work for filtering/projection increase?
+- Does the client still need all 0.5 MB across five separate calls?
+- Do pricing tiers, volume discounts, or cross-region transfers differ from assumptions?
 
-Nếu API luôn cần một cụm máy chủ trị giá 1.000 USD/tháng ngay cả khi ít truy cập, việc lấy **1.000 USD chia 1.000 request** cho ra 1 USD/request là **average allocated cost**, không có nghĩa request thứ 1.001 khiến chi phí tăng thêm đúng 1 USD. Khi traffic vượt ngưỡng capacity và buộc thêm node, marginal cost có thể nhảy bậc.
+**Reducing bytes per call does not always reduce total workflow cost** if the change forces consumers to make more API calls.
 
-## 12. Một HTTP call có thể kéo theo nhiều cuộc gọi khác
+### 11.2. Allocating Fixed Cost
 
-Ví dụ một endpoint `GET /v1/dashboard` cần:
-1. Gọi User Service;
-2. Gọi Course Service;
-3. Gọi Certificate Service;
-4. Gọi Payment Service;
-5. Tổng hợp dữ liệu.
+If an API always requires a server cluster costing 1,000 USD/month even under low traffic, dividing **1,000 USD by 1,000 requests** yields 1 USD/request as the **average allocated cost**—it does not mean the 1,001st request adds exactly 1 USD of cost. When traffic crosses capacity thresholds and forces adding nodes, marginal cost can jump in steps.
 
-Một request ngoài có thể tạo **5 internal requests** và nhiều query DB. Nếu mỗi service lại fan-out, tổng resource consumption có thể lớn hơn số RPS từ gateway rất nhiều.
+## 12. One HTTP Call Can Trigger Many Other Calls
+
+For example, a `GET /v1/dashboard` endpoint needs to:
+1. Call User Service;
+2. Call Course Service;
+3. Call Certificate Service;
+4. Call Payment Service;
+5. Aggregate the data.
+
+One external request can generate **5 internal requests** and multiple DB queries. If each service fans out further, total resource consumption can far exceed gateway RPS.
 
 ```mermaid
 flowchart TD
@@ -493,62 +493,62 @@ flowchart TD
     P --> DB4[(DB reads)]
 ```
 
-### 12.1. Latency của fan-out
+### 12.1. Fan-out Latency
 
-Nếu bốn request backend chạy **tuần tự**, tổng thời gian có thể gần tổng bốn latency cộng overhead. Nếu chạy **song song**, latency hoàn tất thường bị chi phối bởi nhánh chậm nhất cộng phối hợp/serialization; nhưng chi phí tài nguyên và quota **không biến mất**.
+If the four backend requests run **sequentially**, total time can approach the sum of all four latencies plus overhead. If they run **in parallel**, completion latency is typically dominated by the slowest branch plus coordination/serialization; however, resource and quota costs **do not disappear**.
 
-### 12.2. Cache fan-out ở đâu?
+### 12.2. Where to Cache Fan-out?
 
-Caching dashboard aggregate có thể giảm nhiều downstream calls, nhưng phải giải quyết:
-- Cache key theo user/tenant/role và query params;
-- Độ mới theo từng nguồn;
-- Invalidation khi quyền bị thu hồi;
-- Vấn đề dữ liệu cá nhân;
-- Cache stampede khi nhiều request miss cùng key.
+Caching the dashboard aggregate can eliminate many downstream calls, but must address:
+- Cache keys partitioned by user/tenant/role and query params;
+- Freshness per data source;
+- Invalidation when permissions are revoked;
+- Personal data concerns;
+- Cache stampede when many requests miss the same key.
 
-Không cache aggregate dùng dữ liệu tenant A rồi trả cho tenant B vì cache key chỉ gồm path `/v1/dashboard`.
+Do not cache an aggregate containing tenant A's data and serve it to tenant B because the cache key only included the `/v1/dashboard` path.
 
-## 13. Đánh đổi: tối ưu một đại lượng có thể làm xấu đại lượng khác
+## 13. Trade-offs: Optimizing One Quantity Can Degrade Another
 
-| Thay đổi | Lợi ích tiềm năng | Chi phí/rủi ro cần đo |
+| Change | Potential Benefit | Cost/Risk to Measure |
 | --- | --- | --- |
-| Tăng worker/concurrency | Tăng throughput khi còn tài nguyên rảnh. | DB contention, queue, memory, p99 latency. |
-| Bật response compression | Giảm bytes, network transfer, egress cost. | CPU nén, latency ở tải cao, side-channel nếu có dữ liệu nhạy cảm. |
-| Thêm cache | Giảm latency và DB cost cho cache hit. | Staleness, invalidation, memory cost, cache stampede và cô lập tenant. |
-| Tăng page size | Ít HTTP round trip hơn để tải đủ tập. | Payload/memory/network tail lớn, query đắt. |
-| Giảm page size | Response từng trang nhỏ hơn, tránh timeouts. | Tăng số call và tổng chi phí/round trip. |
-| Retry nhanh nhiều lần | Có thể che một số lỗi tạm. | Retry storm, cost tăng, throughput hữu ích giảm. |
-| Batch request | Giảm overhead mỗi item. | Partial failure, latency của batch, giới hạn kích thước và idempotency. |
-| Dùng async job | Admission latency thấp và giảm giữ kết nối. | Queue wait, completion latency, operation/status storage, polling cost. |
-| Chuyển traffic sang CDN | Giảm origin load và latency ở cache hit. | Egress/CDN charge, cache key, quyền và invalidation. |
-| Thêm một DB index | Cải thiện query latency. | Storage và write amplification, maintenance cost. |
+| Increase workers/concurrency | Higher throughput when spare resources exist. | DB contention, queueing, memory, p99 latency. |
+| Enable response compression | Fewer bytes, less network transfer and egress cost. | Compression CPU, latency at high load, side-channels if sensitive data is present. |
+| Add caching | Lower latency and DB cost on cache hits. | Staleness, invalidation, memory cost, cache stampede, and tenant isolation. |
+| Increase page size | Fewer HTTP round trips to fetch full set. | Larger payload/memory/network tail, expensive queries. |
+| Decrease page size | Smaller per-page responses, avoids timeouts. | More calls and higher total round-trip cost. |
+| Aggressive fast retries | Can mask some transient errors. | Retry storms, higher cost, lower useful throughput. |
+| Batch requests | Lower per-item overhead. | Partial failures, batch latency, size limits, and idempotency. |
+| Use async jobs | Low admission latency and avoids holding connections. | Queue wait, completion latency, operation/status storage, polling cost. |
+| Offload traffic to CDN | Lower origin load and latency on cache hits. | Egress/CDN charges, cache keys, permissions, and invalidation. |
+| Add a DB index | Better query latency. | Storage and write amplification, maintenance cost. |
 
-**Không có tối ưu hóa miễn phí.** Trước khi triển khai, hãy nêu đại lượng mục tiêu, giới hạn correctness/bảo mật và chi phí mới có thể phát sinh.
+**There is no free optimization.** Before implementing, state the target quantity, correctness/security constraints, and any new costs that may arise.
 
-## 14. Queueing: vì sao p99 tăng mạnh khi gần bão hòa?
+## 14. Queueing: Why Does p99 Spike Near Saturation?
 
-Khi request đến gần hoặc vượt năng lực phục vụ, thời gian **xếp hàng** thường tăng mạnh. Trực giác:
-- Hệ thống có một lượng worker/connection hữu hạn.
-- Khi worker đều bận, request mới phải đợi.
-- Các request dài bất thường giữ tài nguyên lâu hơn.
-- Retry từ client làm tải đến tăng thêm.
-- Queue càng dài, latency end-to-end càng lớn.
+When incoming requests approach or exceed serving capacity, **queue wait time** typically rises steeply. Intuition:
+- The system has a finite number of workers/connections.
+- When all workers are busy, new requests must wait.
+- Unusually long requests hold resources longer.
+- Client retries add further incoming load.
+- The longer the queue, the higher the end-to-end latency.
 
-Không nên dựa vào một công thức M/M/1 đơn giản để dự đoán mọi hệ thống; phân phối request, nhiều server, priority, batching, timeout, backpressure và retry đều ảnh hưởng. Tuy vậy, sự khác biệt giữa **service time** và **queue wait** là nền tảng.
+Do not rely on a simple M/M/1 formula to predict every system; request distributions, multiple servers, priorities, batching, timeouts, backpressure, and retries all have an effect. Still, distinguishing **service time** from **queue wait** is fundamental.
 
-### 14.1. Một ví dụ hai hệ thống
+### 14.1. A Two-System Example
 
-Giả sử A và B đều tốn 80 ms CPU/query cho một request không có queue.
+Suppose A and B both spend 80 ms of CPU/query per unqueued request.
 
-- A nhận 50 req/s, capacity thực 300 req/s: queue thường nhỏ.
-- B nhận 290 req/s với cùng capacity: rất gần saturation, một burst có thể kéo dài hàng đợi.
-- Cả hai có **service time** tương tự, nhưng p95/p99 end-to-end của B có thể cao hơn nhiều.
+- A receives 50 req/s with real capacity 300 req/s: queues are typically tiny.
+- B receives 290 req/s with the same capacity: very close to saturation; a burst can lengthen the queue dramatically.
+- Both have similar **service time**, yet B's end-to-end p95/p99 can be much higher.
 
-Tăng client timeout có thể khiến người dùng đợi lâu hơn và chiếm slot lâu hơn, nhưng không tự tăng service capacity.
+Increasing client timeouts can make users wait longer and hold slots longer, without increasing service capacity.
 
-### 14.2. Đo queue wait tách khỏi business processing
+### 14.2. Measure Queue Wait Separately from Business Processing
 
-Có thể đặt spans/metrics:
+You can instrument spans/metrics such as:
 
 ```text
 gateway_wait
@@ -561,20 +561,20 @@ serialization
 response_write
 ```
 
-Lưu ý span có thể chồng lấn; dùng tracing để xác định **critical path** thay vì cộng mọi duration. Nếu 70% request time nằm trong `db_connection_wait`, ưu tiên điều tra pool/DB workload thay vì tối ưu JSON serializer.
+Note that spans can overlap; use tracing to identify the **critical path** rather than summing all durations. If 70% of request time sits in `db_connection_wait`, prioritize investigating the pool/DB workload rather than tuning the JSON serializer.
 
-## 15. Caching ảnh hưởng đồng thời latency, throughput, bandwidth và cost
+## 15. Caching Affects Latency, Throughput, Bandwidth, and Cost Simultaneously
 
-Một cache hit có thể:
-- Trả response nhanh hơn vì tránh DB/compute;
-- Cho origin phục vụ nhiều GET/s hơn;
-- Giảm database query/cost;
-- Nhưng không nhất thiết giảm **bandwidth từ cache tới client** nếu payload giữ nguyên;
-- Có thể tăng tổng số request nếu client poll thường xuyên vì nhận response nhanh.
+A cache hit can:
+- Return responses faster by avoiding DB/compute;
+- Let the origin serve more GET/s;
+- Reduce database queries/costs;
+- Yet not necessarily reduce **bandwidth from cache to client** if the payload remains unchanged;
+- Even increase total requests if clients poll frequently because responses arrive quickly.
 
-### 15.1. Cache hit ratio
+### 15.1. Cache Hit Ratio
 
-Một metric cơ bản:
+A basic metric:
 
 \[
 \text{Hit ratio}=
@@ -582,44 +582,44 @@ Một metric cơ bản:
 {\text{cache lookups}}
 \]
 
-Nếu 8.000/10.000 lookup là hit, hit ratio = **80%**. Nhưng hit ratio theo **request** có thể che dữ liệu:
-- 80% hit là object rất nhỏ;
-- 20% miss là truy vấn rất đắt;
-- Key hot giúp hit cao nhưng vài query phức tạp vẫn chiếm DB cost.
+If 8,000 out of 10,000 lookups are hits, hit ratio = **80%**. However, request-based hit ratio can hide realities:
+- 80% hits are tiny objects;
+- 20% misses are very expensive queries;
+- Hot keys inflate hits while a few complex queries still dominate DB cost.
 
-Bên cạnh hit ratio nên đo **origin offload, saved DB queries, cache bytes, miss latency và staleness incidents**.
+Alongside hit ratio, measure **origin offload, saved DB queries, cache bytes, miss latency, and staleness incidents**.
 
-### 15.2. Chi phí kỳ vọng theo hit/miss
+### 15.2. Expected Cost by Hit/Miss
 
-Một mô hình đơn giản:
+A simplified model:
 
 \[
 E[C]=hC_{\mathrm{hit}}+(1-h)C_{\mathrm{miss}}+C_{\mathrm{overhead}}
 \]
 
-Trong đó \(h\) là hit ratio. Nếu \(h=0{,}8\), hit cost = 1 đơn vị, miss cost = 10 đơn vị và overhead = 0,2 đơn vị/call:
+Where \(h\) is the hit ratio. If \(h=0.8\), hit cost = 1 unit, miss cost = 10 units, and overhead = 0.2 units/call:
 
 \[
-E[C]=0{,}8\times1+0{,}2\times10+0{,}2=3
+E[C]=0.8\times1+0.2\times10+0.2=3
 \]
 
-so với 10 đơn vị khi luôn đọc nguồn theo mô hình đơn giản. Nhưng công thức phụ thuộc **phạm vi tính cost và workload**; invalidation, cache storage, network và write amplification có thể làm chi phí thật khác.
+compared to 10 units when always reading the source under this simplified model. However, the formula depends on **cost scope and workload**; invalidation, cache storage, network, and write amplification can make real costs differ.
 
-### 15.3. Cache hit nhanh nhưng sai dữ liệu là thất bại
+### 15.3. A Fast Cache Hit with Wrong Data Is a Failure
 
-Không được tăng hit ratio bằng cách bỏ:
+Never raise hit ratio by dropping:
 - Tenant/authorization scope;
-- Kiểm tra trạng thái token/phiên có hiệu lực;
-- Độ mới cần thiết cho read-your-writes;
+- Valid token/session status checks;
+- Freshness required for read-your-writes;
 - Version/ETag, invalidation, TTL;
-- Phân biệt `Vary`, locale và representation;
-- Cache-control cho dữ liệu riêng tư.
+- `Vary`, locale, and representation distinctions;
+- Cache-control for private data.
 
-**Correctness và cô lập dữ liệu là ràng buộc cứng**, không phải mục tiêu phụ có thể hy sinh để đạt p99 tốt hơn.
+**Correctness and data isolation are hard constraints**, not secondary goals to sacrifice for a better p99.
 
-## 16. HTTP caching: những cơ chế cần hiểu ở mức hợp đồng
+## 16. HTTP Caching: Mechanisms to Understand at Contract Level
 
-Ví dụ một GET dữ liệu công khai chấp nhận cache:
+Example of a cacheable public data GET:
 
 ```http
 GET /v1/public/courses/course_123 HTTP/1.1
@@ -627,7 +627,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Response giả định:
+Hypothetical response:
 
 ```http
 HTTP/1.1 200 OK
@@ -641,7 +641,7 @@ ETag: "course_123-v8"
 }
 ```
 
-Nếu resource chưa thay đổi, client/cache có thể revalidate bằng:
+If the resource has not changed, the client/cache can revalidate with:
 
 ```http
 GET /v1/public/courses/course_123 HTTP/1.1
@@ -655,18 +655,18 @@ ETag: "course_123-v8"
 Cache-Control: public, max-age=60
 ```
 
-### 16.1. Cache hit và revalidation khác nhau
+### 16.1. Cache Hits and Revalidation Differ
 
-- **Fresh cache hit:** có thể trả từ cache mà không gọi origin.
-- **Revalidation:** gửi conditional GET và nhận `304` nếu không thay đổi; tiết kiệm response body nhưng **vẫn có một HTTP exchange**.
-- **Cache miss:** cần truy nguồn dữ liệu và có thể trả response body đầy đủ.
-- **Stale response:** cache có representation quá tuổi freshness; việc sử dụng có hợp lệ hay không phụ thuộc directive và hợp đồng.
+- **Fresh cache hit:** can be served from cache without calling the origin.
+- **Revalidation:** sends a conditional GET and receives `304` if unchanged; saves the response body but **still incurs an HTTP exchange**.
+- **Cache miss:** must fetch from the data source and typically returns the full response body.
+- **Stale response:** cache holds a representation past its freshness lifetime; whether using it is valid depends on directives and the contract.
 
-Một `304` không đồng nghĩa latency bằng 0 hay origin throughput bằng 0; server vẫn có thể xử lý request và metadata.
+A `304` does not mean zero latency or zero origin throughput; the server may still process the request and metadata.
 
-### 16.2. Dữ liệu cá nhân cần chính sách khác
+### 16.2. Personal Data Needs a Different Policy
 
-Ví dụ GET chứng chỉ cá nhân:
+Example of GET for a personal certificate:
 
 ```http
 HTTP/1.1 200 OK
@@ -679,15 +679,15 @@ Cache-Control: private, no-store
 }
 ```
 
-`private` hạn chế lưu bởi shared cache, `no-store` yêu cầu cache không lưu representation theo ngữ nghĩa HTTP. Chọn directive dựa vào dữ liệu, mức nhạy cảm và trải nghiệm, không sao chép máy móc mọi endpoint. **Không dùng ETag như bằng chứng caller có quyền xem resource.**
+`private` restricts storage by shared caches, and `no-store` instructs caches not to store the representation per HTTP semantics. Choose directives based on the data, sensitivity, and user experience rather than copying them mechanically across all endpoints. **Never treat an ETag as proof that the caller is authorized to view a resource.**
 
-### 16.3. Cache stampede
+### 16.3. Cache Stampede
 
-Khi một key nóng hết hạn, hàng nghìn request cùng cache miss và đánh vào DB, làm latency và chi phí tăng đột ngột. Các kỹ thuật như **request coalescing/single-flight**, soft TTL và refresh nền có thể giảm stampede, nhưng phải bảo vệ độ mới, quyền riêng tư và đảm bảo không dùng stale dữ liệu quyền nhạy cảm ngoài policy.
+When a hot key expires, thousands of requests simultaneously miss the cache and hit the DB, spiking latency and cost. Techniques like **request coalescing/single-flight**, soft TTLs, and background refresh can reduce stampedes, while still protecting freshness, privacy, and ensuring sensitive permissioned data is never served stale beyond policy.
 
-## 17. Giảm dữ liệu với filtering, projection, pagination và streaming
+## 17. Reducing Data via Filtering, Projection, Pagination, and Streaming
 
-Một API collection:
+A collection API:
 
 ```http
 GET /v1/certificates?status=ISSUED&limit=50&fields=certificateId,status,issuedAt HTTP/1.1
@@ -696,20 +696,20 @@ Authorization: Bearer ACCESS_TOKEN_REDACTED
 Accept: application/json
 ```
 
-Có thể hỗ trợ:
-- **Filter:** bỏ bản ghi không cần;
-- **Projection:** chỉ trả field consumer được phép dùng;
-- **Pagination:** chia tập lớn thành nhiều response có giới hạn;
-- **Compression:** giảm bytes trên mạng;
-- **Streaming:** gửi dữ liệu dần nếu kết quả có thể xử lý theo dòng;
-- **Async export:** tạo artifact ngoài request nếu cần snapshot hoặc xử lý lâu.
+It can support:
+- **Filter:** exclude unneeded records;
+- **Projection:** return only fields the consumer is permitted to use;
+- **Pagination:** split large sets into bounded responses;
+- **Compression:** reduce bytes on the wire;
+- **Streaming:** emit data incrementally when results can be processed row-by-row;
+- **Async export:** generate an artifact out-of-band when a snapshot or long processing is needed.
 
-### 17.1. Tối ưu query phải diễn ra đủ sớm
+### 17.1. Query Optimization Must Happen Early Enough
 
-Không nên lấy 100.000 bản ghi toàn tenant vào RAM rồi mới lọc ra 50 bản ghi để trả. Khi có thể, đẩy predicate/filter/projection xuống nguồn dữ liệu, với **tenant scope và authorization** đã xác minh.
+Do not load 100,000 tenant records into RAM only to filter down to 50 records for the response. When possible, push predicates/filters/projections down to the data source, with verified **tenant scope and authorization**.
 
 ```sql
--- SQL giả định: tenantId được xác minh ở backend.
+-- Hypothetical SQL: tenantId verified at backend.
 SELECT certificate_id, status, issued_at
 FROM certificates
 WHERE tenant_id = :authorized_tenant
@@ -718,240 +718,240 @@ ORDER BY issued_at DESC, certificate_id DESC
 LIMIT :page_limit_plus_one;
 ```
 
-Không coi câu SQL này tự giải quyết mọi quyền object-level: với role/quan hệ phức tạp phải có kiểm soát tương ứng. Nếu truy vấn full-scan hoặc offset sâu, throughput và DB cost có thể vẫn kém.
+Do not assume this SQL alone solves all object-level authorization: complex roles or relationships require corresponding controls. If the query causes full scans or deep offsets, throughput and DB cost can still suffer.
 
-### 17.2. Page size và cost per useful item
+### 17.2. Page Size and Cost per Useful Item
 
-Ví dụ:
-- 100 request, mỗi request trả 10 item;
-- 10 request, mỗi request trả 100 item.
+For example:
+- 100 requests, each returning 10 items;
+- 10 requests, each returning 100 items.
 
-Cả hai trả tổng 1.000 item nếu dữ liệu ổn định, nhưng có chi phí fixed HTTP/auth/database round trip khác nhau. Ngược lại, trang 100 item tăng response size và bộ nhớ. Một metric hữu ích là **cost per useful item delivered**, không chỉ cost per HTTP call.
+Both return 1,000 items if data is stable, yet have different fixed HTTP/auth/database round-trip costs. Conversely, 100-item pages increase response size and memory. A useful metric is **cost per useful item delivered**, not just cost per HTTP call.
 
-## 18. Batching và fan-out: throughput có thể tăng nhưng latency tăng
+## 18. Batching and Fan-out: Throughput May Rise While Latency Increases
 
-Khi consumer cần tra nhiều đối tượng, có thể gọi:
-- 100 lần `GET /items/{id}`;
-- Một `POST /items:batchGet` với 100 ID, nếu contract hỗ trợ.
+When a consumer needs to look up many objects, it can call:
+- 100 separate `GET /items/{id}` calls;
+- One `POST /items:batchGet` with 100 IDs, if the contract supports it.
 
-Batch có thể giảm TLS/HTTP overhead, gateway auth và round trip, nhưng:
-- Backend vẫn cần đọc 100 đối tượng;
-- Có thể tăng latency của **một batch** khi chờ item chậm nhất;
-- Cần giới hạn batch size và payload;
-- Phải định nghĩa partial success và quyền **từng item**;
-- Nếu batch chứa nhiều tenant, phải bảo đảm không leak dữ liệu;
-- Retry toàn batch sau lỗi từng phần có thể lặp công việc.
+Batching can reduce TLS/HTTP overhead, gateway auth, and round trips, but:
+- The backend still has to read 100 objects;
+- It can increase **single-batch latency** by waiting for the slowest item;
+- Batch size and payload must be bounded;
+- Partial success and **per-item authorization** must be defined;
+- If a batch spans multiple tenants, data leaks must be prevented;
+- Retrying an entire batch after a partial failure can duplicate work.
 
-**Tối ưu đúng mục tiêu:** cost per item, total completion latency và error semantics. Đừng chỉ so một batch request với một GET rồi kết luận batch “rẻ hơn”.
+**Optimize for the right targets:** cost per item, total completion latency, and error semantics. Do not compare one batch request against one GET and declare batching "cheaper."
 
-### 18.1. Parallelism có giới hạn
+### 18.1. Bounded Parallelism
 
-Consumer có thể tăng concurrency để giảm wall-clock khi tải nhiều item, nhưng nếu gửi 1.000 request song song mà server chỉ phục vụ tốt 100 request đồng thời, kết quả có thể là queue, 429 và retry storm. SDK nên giới hạn concurrency phù hợp và tôn trọng backpressure.
+A consumer can increase concurrency to reduce wall-clock time when fetching many items, but firing 1,000 parallel requests at a server that handles 100 well can trigger queues, 429s, and retry storms. SDKs should bound concurrency appropriately and respect backpressure.
 
-## 19. Retry làm tăng tải, chi phí và có thể làm quá tải thêm
+## 19. Retries Increase Load, Cost, and Can Worsen Overload
 
-Một request thất bại vì timeout có thể bị retry ở:
+A request failing with a timeout might be retried at:
 - Client SDK;
 - API gateway;
 - Service;
-- HTTP client gọi downstream;
+- Downstream HTTP client;
 - Queue worker.
 
-Nếu mỗi tầng retry 3 lần cho cùng một lỗi, số attempt downstream có thể tăng rất lớn. Ví dụ với ba tầng retry tối đa 3 attempt/tầng, một nhánh có thể gây tới **27 attempt ở tầng sâu nhất** trong tình huống xấu nếu các lần thử lồng nhau và không có budget chung.
+If each layer retries 3 times for the same error, downstream attempts can multiply dramatically. For instance, with three layers each attempting up to 3 tries, one branch can trigger up to **27 attempts at the deepest layer** in the worst case if retries nest without a shared budget.
 
-### 19.1. Cost per attempt khác cost per successful outcome
+### 19.1. Cost per Attempt Differs from Cost per Successful Outcome
 
-Giả sử một nghiệp vụ thành công cần trung bình **1,4 HTTP attempt** vì retry. Nếu mỗi attempt tốn 0,00005 USD và chưa tính các cost khác:
+Suppose a successful business operation requires an average of **1.4 HTTP attempts** due to retries. If each attempt costs 0.00005 USD excluding other costs:
 
 \[
 C_{\mathrm{attempts\ per\ success}}
-=1{,}4\times0{,}00005
-=0{,}00007\ \mathrm{USD}
+=1.4\times0.00005
+=0.00007\ \mathrm{USD}
 \]
 
-Cost per business success cao hơn cost của một attempt. Nếu retry còn lặp thao tác ghi, chi phí và hậu quả có thể nghiêm trọng hơn số USD.
+Cost per business success exceeds the cost of a single attempt. If retries also duplicate write operations, the cost and consequences can be far worse than a few USD.
 
-### 19.2. Retry an toàn cần những điều kiện nào?
+### 19.2. What Conditions Make Retries Safe?
 
-- Chỉ retry lỗi tạm thời theo contract;
-- Phân biệt `401`, `403`, validation errors với `429`/`503` và mất kết nối;
-- Có **retry budget**, exponential backoff và jitter;
-- Tôn trọng `Retry-After` khi hợp lệ;
-- Với thao tác ghi, dùng idempotency key hoặc cách đối soát kết quả;
-- Hủy/thời hạn tổng phải được truyền qua các tầng;
-- Không retry hàng loạt khi dependency đang quá tải.
+- Retry only transient errors per the contract;
+- Distinguish `401`, `403`, and validation errors from `429`/`503` and connection drops;
+- Enforce a **retry budget**, exponential backoff, and jitter;
+- Respect `Retry-After` when valid;
+- For writes, use an idempotency key or outcome reconciliation;
+- Propagate cancellation/overall deadlines across layers;
+- Do not retry aggressively when a dependency is overloaded.
 
-**Không tăng throughput hữu ích bằng cách gửi nhiều lệnh giống nhau khi kết quả chưa rõ.** Có thể chỉ tăng offered load và hóa đơn.
+**You do not increase useful throughput by resending identical commands when the outcome is uncertain.** You may only raise offered load and the bill.
 
-## 20. Rate limiting và overload protection
+## 20. Rate Limiting and Overload Protection
 
-Khi API chạm capacity, **bảo vệ hệ thống** đôi khi tốt hơn cố xử lý mọi request.
+When an API hits capacity, **protecting the system** is sometimes better than trying to process every request.
 
-Các khái niệm:
-- **Rate limit:** số request/operation được phép theo cửa sổ/quy tắc token bucket hoặc cơ chế khác.
-- **Concurrency limit:** số request đang chạy đồng thời; khác req/s.
-- **Quota:** tổng số request/tác vụ trong một thời hạn, có thể gắn plan/tenant.
-- **Load shedding:** từ chối một phần tải để giữ phần còn lại ổn định.
-- **Backpressure:** tín hiệu/giới hạn khiến upstream giảm tốc độ gửi hoặc khối lượng công việc.
+Key concepts:
+- **Rate limit:** number of allowed requests/operations per window, token-bucket rule, or similar mechanism.
+- **Concurrency limit:** number of simultaneously executing requests; distinct from req/s.
+- **Quota:** total requests/tasks over a period, often tied to a plan/tenant.
+- **Load shedding:** rejecting a portion of load to keep the rest stable.
+- **Backpressure:** signals/limits causing upstream to slow its sending rate or workload.
 
-### 20.1. Khi nào 429, khi nào 503?
+### 20.1. When 429, When 503?
 
-Ví dụ:
-- `429 Too Many Requests`: caller/tenant vượt hạn mức đã công bố.
-- `503 Service Unavailable`: dịch vụ tạm không có khả năng phục vụ, ví dụ bị quá tải tổng thể hoặc mất dependency.
+For example:
+- `429 Too Many Requests`: caller/tenant exceeded its published limit.
+- `503 Service Unavailable`: the service is temporarily unable to serve, e.g., overall overload or lost dependency.
 
-Lựa chọn tùy ngữ nghĩa thực tế và hợp đồng; không phải mọi trường hợp cao tải đều là lỗi của client. Có thể dùng `Retry-After` khi có chỉ dẫn chờ hợp lý. Không gửi `202 Accepted` nếu backend không thể nhận công việc bền vững.
+The choice depends on real semantics and the contract; not every high-load scenario is a client error. `Retry-After` may be returned when a reasonable wait hint exists. Do not send `202 Accepted` if the backend cannot durably accept the work.
 
-### 20.2. Giới hạn throughput không được phá công bằng tenant
+### 20.2. Throughput Limits Must Not Break Tenant Fairness
 
-Một tenant có batch lớn không nên chiếm hết DB connection khiến tenant khác không đọc được dữ liệu cơ bản. Cân nhắc rate/concurrency limit theo nhóm workload, ưu tiên hợp lý và giới hạn tác vụ nặng. Không dựa vào client tự điều tiết hoàn toàn.
+One tenant running a large batch should not exhaust DB connections and block other tenants from basic reads. Consider per-workload rate/concurrency limits, sensible prioritization, and bounds on heavy tasks. Do not rely solely on clients self-throttling.
 
-### 20.3. Xây queue không làm biến mất chi phí
+### 20.3. Queues Do Not Eliminate Cost
 
-Queue chuyển thời điểm xử lý và làm response admission nhanh, nhưng **worker vẫn phải làm công việc**. Nếu admission throughput vượt completion throughput liên tục, backlog và end-to-end latency sẽ tăng. Cần đo queue wait và time-to-terminal-status riêng.
+Queues shift when work executes and make admission responses fast, yet **workers still have to do the work**. If admission throughput continuously exceeds completion throughput, backlog and end-to-end latency grow. Measure queue wait and time-to-terminal-status separately.
 
-## 21. Cách đo hiệu năng mà không tự đánh lừa mình
+## 21. Measuring Performance Without Fooling Yourself
 
-Một kết quả benchmark có ý nghĩa phải mô tả **workload, môi trường và cách đo**.
+A meaningful benchmark result must describe **the workload, environment, and measurement method**.
 
-### 21.1. Xác định trước biến kiểm soát
+### 21.1. Fix Control Variables Beforehand
 
-Ghi rõ:
-- Route, method, payload và phân phối kích thước;
-- Số tenant/client/user và tính ngẫu nhiên của ID;
-- Có login/auth/token validation hay mock không;
+Document clearly:
+- Route, method, payload, and size distribution;
+- Number of tenants/clients/users and ID randomness;
+- Whether login/auth/token validation is real or mocked;
 - Cache state: cold, warm, hit ratio;
-- DB size và index state;
-- Số worker, container/VM size và resource limits;
-- Connection reuse, TLS và vị trí client tạo tải;
+- DB size and index state;
+- Worker count, container/VM size, and resource limits;
+- Connection reuse, TLS, and load-generator placement;
 - Target offered rate, concurrency, ramp-up, duration;
-- Thời gian warm-up và giai đoạn ổn định;
-- Timeout, error-rate, retries và cách phân loại status;
-- Chi phí hoặc resource consumption trong cùng kỳ.
+- Warm-up time and steady-state window;
+- Timeouts, error rates, retries, and status classification;
+- Cost or resource consumption over the same period.
 
-Nếu đổi 5 biến một lúc, khó biết tối ưu nào thật sự cải thiện kết quả.
+If you change 5 variables at once, it is hard to know which optimization actually improved the result.
 
-### 21.2. Closed-loop và open-loop load generation
+### 21.2. Closed-Loop vs. Open-Loop Load Generation
 
-- **Closed-loop:** một client gửi request kế tiếp sau khi nhận response của request trước hoặc sau một delay. Khi server chậm, tốc độ gửi tự giảm, có thể làm bớt áp lực và che saturation.
-- **Open-loop:** công cụ tạo request theo một lịch/arrival rate độc lập hơn với thời gian hoàn tất. Dễ thể hiện tác động của offered load, nhưng phải xử lý công việc tồn đọng và không làm công cụ tạo tải quá sức.
+- **Closed-loop:** a client sends the next request after receiving the previous response or after a delay. When the server slows down, the sending rate drops automatically, which can ease pressure and hide saturation.
+- **Open-loop:** the tool schedules requests at an arrival rate largely independent of completion time. This exposes the effect of offered load more clearly, though it must handle in-flight work and avoid saturating the load generator itself.
 
-Không có một kiểu đúng cho mọi kịch bản; cần chọn theo hành vi traffic thật. Nếu test bị **coordinated omission** (bỏ qua khoảng chờ vì công cụ ngừng tạo request lúc hệ thống chậm), histogram có thể đánh giá thấp tail latency.
+Neither mode fits every scenario; pick based on real traffic behavior. If a test suffers from **coordinated omission** (skipping wait intervals because the generator pauses sending when the system slows down), the histogram can underestimate tail latency.
 
-### 21.3. Tách client-side và server-side telemetry
+### 21.3. Separate Client-Side and Server-Side Telemetry
 
-Một phép đo client thấy 400 ms, server report 100 ms. Chênh lệch có thể đến từ network, connection setup, queue tại gateway, response transfer hoặc cách đặt mốc. Không chỉ nhìn một dashboard server-side rồi phủ nhận trải nghiệm client.
+A client measurement shows 400 ms while the server reports 100 ms. The gap can come from network, connection setup, gateway queueing, response transfer, or where timestamps are taken. Never inspect only a server-side dashboard and dismiss the client's experience.
 
-### 21.4. Dừng benchmark khi lỗi đã làm kết quả không còn ý nghĩa
+### 21.4. Stop Benchmarking When Errors Make Results Meaningless
 
-Nếu 70% request nhận 429/503, việc quảng cáo “hệ thống đáp ứng 2.000 RPS” là vô nghĩa nếu mục tiêu là 2.000 thao tác thành công mỗi giây. Luôn ghép throughput với **success rate**, **latency percentile**, **resource saturation** và **error breakdown**.
+If 70% of requests receive 429/503, advertising "the system serves 2,000 RPS" is meaningless when the goal is 2,000 successful operations per second. Always pair throughput with **success rate**, **latency percentiles**, **resource saturation**, and **error breakdown**.
 
-## 22. Ví dụ phân tích một buổi kiểm thử tải
+## 22. Example Load Test Analysis
 
-Giả sử kiểm thử 60 giây, hệ thống nhận:
+Suppose during a 60-second test, the system receives:
 
-- **18.000 request** được gửi vào;
-- **15.000 response 2xx**;
-- **2.000 response 429**;
-- **1.000 response 5xx**;
-- Client nhận đủ các response này trong cửa sổ quan sát đã chốt;
-- p50 latency của nhóm 2xx = **120 ms**;
-- p95 latency của nhóm 2xx = **600 ms**;
-- p99 latency của nhóm 2xx = **1.800 ms**;
-- Response body trung bình nhóm 2xx = **50 KB**.
+- **18,000 requests** sent;
+- **15,000 2xx responses**;
+- **2,000 429 responses**;
+- **1,000 5xx responses**;
+- The client receives all of these responses within the fixed observation window;
+- p50 latency of the 2xx group = **120 ms**;
+- p95 latency of the 2xx group = **600 ms**;
+- p99 latency of the 2xx group = **1,800 ms**;
+- Average 2xx response body = **50 KB**.
 
-Các phép tính:
+Calculations:
 
 \[
-\text{Offered rate}=18.000/60=300\ \mathrm{req/s}
+\text{Offered rate}=18,000/60=300\ \mathrm{req/s}
 \]
 
 \[
-\text{Successful throughput}=15.000/60=250\ \mathrm{success/s}
+\text{Successful throughput}=15,000/60=250\ \mathrm{success/s}
 \]
 
 \[
-\text{Success rate}=15.000/18.000\approx83{,}33\%
+\text{Success rate}=15,000/18,000\approx83.33\%
 \]
 
 \[
 \text{Average response-body data rate}
 =250\times50\ \mathrm{KB/s}
-=12{,}5\ \mathrm{MB/s}
+=12.5\ \mathrm{MB/s}
 \approx100\ \mathrm{Mbps}
 \]
 
-Đây là **response body 2xx** theo số liệu giả định, chưa tính error bodies, HTTP/TLS overhead, requests upstream hoặc traffic nội bộ. Nếu NIC là 100 Mbps, hệ thống đã tiệm cận trần lý tưởng chỉ riêng phần body 2xx, nhưng cần đo thực tế để biết bottleneck nằm ở network, DB, CPU hay rate limiting.
+This is only **2xx response bodies** using hypothetical figures, excluding error bodies, HTTP/TLS overhead, upstream requests, or internal traffic. With a 100 Mbps NIC, the system is already near the ideal ceiling for 2xx bodies alone, though actual measurements are needed to confirm whether the bottleneck is network, DB, CPU, or rate limiting.
 
-### 22.1. Kết luận nào là hợp lý?
+### 22.1. What Conclusions Are Reasonable?
 
-- Hệ thống đang **không** đạt 300 successful requests/s, vì chỉ có 250 success/s.
-- Một phần request bị từ chối do rate limiting, một phần gặp lỗi server; cần điều tra riêng.
-- Tail latency 1.800 ms có thể vượt deadline của một số consumer dù p50 chỉ 120 ms.
-- Chỉ số network gợi ý nên xem payload/compression/egress, nhưng **chưa chứng minh network là bottleneck**.
-- Nếu 2xx gồm nhiều endpoint khác nhau, cần chia nhóm để tránh aggregate che route nặng.
+- The system is **not** achieving 300 successful requests/s, since only 250 succeed/s.
+- Some requests are rejected by rate limiting and some hit server errors; investigate separately.
+- Tail latency of 1,800 ms may breach some consumers' deadlines even though p50 is only 120 ms.
+- Network figures suggest inspecting payload/compression/egress, but **do not yet prove the network is the bottleneck**.
+- If 2xx spans multiple endpoints, break them down so aggregate metrics do not hide heavy routes.
 
-### 22.2. Đừng suy số request in-flight chỉ từ p95
+### 22.2. Do Not Infer In-Flight Requests from p95 Alone
 
-Little's Law dùng **latency trung bình cùng phạm vi**, không dùng trực tiếp p95. Không nhân 300 RPS với p95 600 ms rồi kết luận luôn có 180 request in-flight. Cần số đo trung bình và điều kiện ổn định, hoặc đo concurrency trực tiếp.
+Little's Law uses **mean latency over the same scope**, not p95 directly. Do not multiply 300 RPS by p95 600 ms and conclude there are always 180 in-flight requests. You need mean latency under steady state, or direct concurrency measurement.
 
-## 23. Đặt SLI và SLO theo từng mục tiêu
+## 23. Setting SLIs and SLOs per Objective
 
-**SLI** (*Service Level Indicator*) là chỉ số đo chất lượng. **SLO** (*Service Level Objective*) là mục tiêu định lượng dựa trên SLI.
+An **SLI** (*Service Level Indicator*) is a quantitative quality metric. An **SLO** (*Service Level Objective*) is a target threshold based on an SLI.
 
-Ví dụ một hợp đồng nội bộ **giả định** cho `GET /v1/certificates/{id}`:
-- Trong cửa sổ 28 ngày, **99% request hợp lệ** hoàn tất thành công trong **500 ms end-to-end** theo phạm vi đo xác định.
-- **Availability** của operation theo nhóm status đã quy định đạt mục tiêu riêng.
-- Không trả dữ liệu ngoài tenant và không bỏ authorization vì tối ưu cache.
-- Với export job, admission `202` trong **500 ms** có SLO riêng, terminal completion trong **15 phút** có SLO khác.
+Example **hypothetical** internal contract for `GET /v1/certificates/{id}`:
+- Over a 28-day window, **99% of eligible requests** complete successfully within **500 ms end-to-end** under the defined measurement scope.
+- **Availability** of the operation per specified status groups meets a separate target.
+- Never return cross-tenant data or skip authorization for cache optimization.
+- For export jobs, `202` admission within **500 ms** has its own SLO, while terminal completion within **15 minutes** has a separate SLO.
 
-### 23.1. SLO không phải cam kết “mọi request”
+### 23.1. An SLO Is Not a Promise for "Every Request"
 
-Mục tiêu p99 hoặc 99% trong threshold không có nghĩa 100% request đáp ứng. Khi trình bày với consumer cần làm rõ:
+A p99 target or 99% within threshold does not mean 100% of requests comply. When presenting to consumers, clarify:
 - Time window;
 - Request eligibility/exclusions;
-- Phân loại user/client errors;
-- Vị trí/mốc đo;
-- Sự cố upstream tính như thế nào;
-- Cách báo cáo/điều tra vi phạm.
+- Classification of user/client errors;
+- Measurement location/milestones;
+- How upstream incidents are counted;
+- How breaches are reported/investigated.
 
-### 23.2. Performance budget là công cụ thiết kế
+### 23.2. Performance Budgets Are Design Tools
 
-Có thể chia ngân sách latency mục tiêu 500 ms thành các phần giả định:
+You can divide a 500 ms latency target into hypothetical allocations:
 
-| Thành phần | Ngân sách mục tiêu |
+| Component | Target Budget |
 | --- | ---: |
 | Client/gateway/network | 120 ms |
 | Authentication/authorization | 40 ms |
 | Application/business code | 80 ms |
 | Database/cache/dependency | 180 ms |
 | Serialize/transfer/safety margin | 80 ms |
-| **Tổng** | **500 ms** |
+| **Total** | **500 ms** |
 
-Đây là **ngân sách hoạch định**, không có nghĩa các giai đoạn luôn tuần tự hoặc một phép cộng bảo đảm p99. Mục đích là buộc các nhóm thống nhất đường đi và chủ động đo bottleneck.
+This is a **planning budget**, not a claim that stages are always sequential or that summing guarantees p99. Its purpose is to force teams to agree on the request path and proactively measure bottlenecks.
 
-## 24. API contract nên công bố thông tin gì về hiệu năng?
+## 24. What Performance Information Should an API Contract Publish?
 
-Một hợp đồng tích hợp rõ ràng thường cần:
-- Kích thước request và response tối đa;
-- `limit` mặc định, tối đa và cursor/pagination behavior;
-- Timeout/retry guidance và idempotency cho thao tác ghi;
-- Giới hạn rate, concurrency/quota nếu có;
-- Response 429/503 và `Retry-After` khi phù hợp;
-- Cacheability, `Cache-Control`, `ETag` và độ mới dữ liệu;
-- Request/operation ID để hỗ trợ điều tra;
-- Mô hình async 202 nếu công việc không thể hoàn tất ổn định trong request;
-- Ý nghĩa “success” của thao tác và consistency sau khi ghi;
-- SLO/độ trễ kỳ vọng **có cơ sở** khi được công bố;
-- Những trường dữ liệu có thể chọn/projection và cơ chế compression được hỗ trợ.
+A clear integration contract typically includes:
+- Maximum request and response sizes;
+- Default/maximum `limit` and cursor/pagination behavior;
+- Timeout/retry guidance and idempotency for writes;
+- Rate, concurrency, and quota limits where applicable;
+- `429`/`503` responses and `Retry-After` where appropriate;
+- Cacheability, `Cache-Control`, `ETag`, and data freshness;
+- Request/operation IDs to aid investigation;
+- Async `202` model when work cannot complete reliably within a request;
+- Meaning of operation "success" and post-write consistency;
+- Evidence-based expected latency/SLOs when published;
+- Selectable/projected fields and supported compression mechanisms.
 
-### 24.1. Không biến chỉ số quan sát thành lời hứa không kiểm soát
+### 24.1. Do Not Turn Observed Metrics into Uncontrolled Promises
 
-“GET thường mất 100 ms” là thông tin quan sát; “GET luôn trả trong 100 ms” là cam kết mạnh hơn rất nhiều. Nếu hạ tầng có dependency, network, contention và burst traffic, cần mô tả percentile/cửa sổ/điều kiện thay vì một con số tuyệt đối thiếu cơ sở.
+"GET usually takes 100 ms" is an observation; "GET always returns within 100 ms" is a much stronger commitment. When infrastructure involves dependencies, networks, contention, and burst traffic, specify percentiles/windows/conditions instead of an unsubstantiated absolute figure.
 
-### 24.2. OpenAPI có thể mô tả giới hạn và lỗi
+### 24.2. OpenAPI Can Document Limits and Errors
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Abbreviated OpenAPI 3.1 example:
 
 ```yaml
 openapi: 3.1.0
@@ -961,7 +961,7 @@ info:
 paths:
   /v1/certificates:
     get:
-      summary: Liệt kê chứng chỉ được phép đọc
+      summary: List authorized certificates
       parameters:
         - name: limit
           in: query
@@ -978,28 +978,28 @@ paths:
             type: string
       responses:
         "200":
-          description: Danh sách chứng chỉ theo trang
+          description: Paginated list of certificates
           headers:
             ETag:
               schema:
                 type: string
         "401":
-          description: Không có credential hợp lệ
+          description: Missing valid credentials
         "403":
-          description: Không đủ quyền
+          description: Insufficient permissions
         "429":
-          description: Vượt giới hạn lưu lượng
+          description: Rate limit exceeded
           headers:
             Retry-After:
               schema:
                 type: string
         "503":
-          description: Tạm thời không phục vụ được
+          description: Temporarily unavailable
 ```
 
-Đây là đặc tả **rút gọn để minh họa**; chưa chứa schema đầy đủ, authorization scheme và phần tài liệu SLO bên ngoài. OpenAPI không tự bảo đảm p95 hoặc chi phí mỗi call; phải đo và thực thi giới hạn ở implementation.
+This is an **abbreviated illustrative** specification; it omits full schemas, authorization schemes, and external SLO documentation. OpenAPI does not enforce p95 or cost per call on its own; limits must be measured and enforced in the implementation.
 
-### 24.3. Response lỗi rate limit
+### 24.3. Rate-Limit Error Response
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -1017,402 +1017,402 @@ X-Request-Id: req_rate_8245
 }
 ```
 
-`code` và `requestId` là extension của hợp đồng ứng dụng. Client nên áp retry budget/backoff; không mặc định `Retry-After: 5` có nghĩa sau 5 giây chắc chắn được chấp nhận nếu tải/quota tiếp tục cao.
+`code` and `requestId` are application contract extensions. Clients should apply a retry budget and backoff; do not assume `Retry-After: 5` guarantees acceptance after 5 seconds if load or quota remains exhausted.
 
-## 25. Bảo mật và quyền riêng tư khi tối ưu hiệu năng
+## 25. Security and Privacy When Optimizing Performance
 
-Các tối ưu có thể vô tình tạo lỗ hổng nghiêm trọng:
-- Cache response của user A được trả cho user B.
-- Tăng page size làm lộ dữ liệu không có quyền, vì query chỉ kiểm scope ở đầu rồi bỏ tenant filter.
-- Projection bỏ trường audit/authorization cần thiết.
-- Query cache không gồm tenant/role/locale trong key.
-- Bypass validation/authorization cho “fast path”.
-- Retry thao tác thanh toán không có idempotency.
-- Compression dùng trên dữ liệu nhạy cảm trong bối cảnh có thể gây side-channel.
-- Benchmark hoặc log ghi raw access token/PII.
-- Không giới hạn payload/query complexity tạo khả năng denial-of-service.
+Optimizations can accidentally introduce severe vulnerabilities:
+- User A's cached response served to user B.
+- Increasing page size leaks unauthorized data because the query only checks scope upfront or drops the tenant filter.
+- Projection removes necessary audit/authorization fields.
+- Query cache omits tenant/role/locale from the key.
+- Bypassing validation/authorization on a "fast path."
+- Retrying payment operations without idempotency.
+- Using compression on sensitive data in a context vulnerable to side-channels.
+- Benchmarks or logs recording raw access tokens/PII.
+- Failing to bound payload/query complexity, enabling denial-of-service.
 
-### 25.1. Một cache key sai có thể làm “rất nhanh và rất nguy hiểm”
+### 25.1. A Wrong Cache Key Can Be "Very Fast and Very Dangerous"
 
-Không an toàn:
+Unsafe:
 
 ```text
 cacheKey = "GET:/v1/certificates?limit=20"
 ```
 
-Nếu endpoint trả chứng chỉ theo người gọi, cache key này không phân biệt principal/tenant/quyền. Khi user B dùng cùng URL, B có thể thấy dữ liệu đã cache của user A.
+If the endpoint returns certificates per caller, this cache key fails to distinguish principal, tenant, or permissions. When user B hits the same URL, B can see user A's cached data.
 
-Một thiết kế đúng cần chọn giữa:
-- Không dùng shared cache cho dữ liệu riêng tư;
-- Caching phía server với key/partition theo quyền được xác minh và invalidation;
-- Response `Cache-Control: private`/`no-store` theo tính chất dữ liệu;
-- Kiểm tra authorization khi lấy cache hit.
+A sound design chooses among:
+- Never using shared caches for private data;
+- Server-side caching keyed/partitioned by verified permissions with invalidation;
+- Responding with `Cache-Control: private`/`no-store` per data sensitivity;
+- Enforcing authorization checks on cache hits.
 
-**Không bao giờ đánh đổi isolation lấy cache hit ratio.**
+**Never trade isolation for cache hit ratio.**
 
-### 25.2. Độ mới của dữ liệu là một phần correctness
+### 25.2. Data Freshness Is Part of Correctness
 
-Một dashboard công khai có thể chấp nhận dữ liệu chậm vài giây, nhưng tình trạng thu hồi quyền hoặc số dư thanh toán có thể cần đọc nguồn đủ mới. Hiệu năng tốt mà hiển thị quyết định cũ trái hợp đồng **không phải tối ưu thành công**.
+A public dashboard can tolerate a few seconds of lag, whereas permission revocation or payment balances may require sufficiently fresh authoritative reads. High performance that displays stale decisions contrary to the contract **is not a successful optimization**.
 
-## 26. Mô hình ra quyết định: tối ưu theo mục tiêu chứ không theo cảm giác
+## 26. Decision Model: Optimize by Objective, Not Gut Feeling
 
-Khi gặp lời phàn nàn “API chậm”, một quy trình thực dụng:
+When facing a "slow API" complaint, a pragmatic process is:
 
-1. **Xác định user journey.** Ví dụ “mở trang danh sách chứng chỉ” khác “tạo 20.000 chứng chỉ”.
-2. **Đặt mốc đo.** Client end-to-end, server latency, queue wait, time-to-first-byte hay completion time?
-3. **Đo workload thực.** Route mix, payload size, cache hit, traffic burst, retries.
-4. **Đọc phân phối.** p50/p95/p99, 4xx/5xx, timeouts và goodput.
-5. **Xác định bottleneck.** Network transfer, DB, CPU, downstream quota hay concurrency.
-6. **Ước lượng chi phí.** Cost per attempt, per useful item và per successful operation.
-7. **Thử một giả thuyết có thể đo.** Ví dụ giảm body từ 500 KB xuống 100 KB.
-8. **Kiểm correctness.** Tenant isolation, cache freshness, idempotency, pagination và compatibility.
-9. **So sánh sau thay đổi** dưới cùng workload/môi trường.
-10. **Ghi nhận trade-off** và theo dõi regression qua SLI/SLO.
+1. **Identify the user journey.** For example, "open certificate list page" differs from "issue 20,000 certificates."
+2. **Define measurement milestones.** Client end-to-end, server latency, queue wait, time-to-first-byte, or completion time?
+3. **Measure real workload.** Route mix, payload size, cache hits, traffic bursts, retries.
+4. **Read the distribution.** p50/p95/p99, 4xx/5xx, timeouts, and goodput.
+5. **Identify the bottleneck.** Network transfer, DB, CPU, downstream quota, or concurrency.
+6. **Estimate costs.** Cost per attempt, per useful item, and per successful operation.
+7. **Test one measurable hypothesis.** E.g., shrink body from 500 KB to 100 KB.
+8. **Verify correctness.** Tenant isolation, cache freshness, idempotency, pagination, and compatibility.
+9. **Compare after the change** under the same workload/environment.
+10. **Document trade-offs** and monitor regressions via SLIs/SLOs.
 
-Không triển khai một cache phức tạp chỉ vì nghe rằng “cache luôn làm nhanh”; có thể bottleneck nằm ở đường client mạng, hoặc dữ liệu không cache được vì quyền và độ mới.
+Do not deploy a complex cache just because "caching always makes things faster"; the bottleneck may be the client's network path, or the data may not be safely cacheable due to permissions and freshness.
 
-## 27. Bảng chọn chiến thuật theo bottleneck
+## 27. Choosing Tactics by Bottleneck
 
-| Triệu chứng đo được | Giả thuyết cần kiểm | Hướng xử lý | Điều phải giữ |
+| Measured Symptom | Hypothesis to Test | Mitigation Direction | Must Preserve |
 | --- | --- | --- | --- |
-| TTFB cao, DB query latency cao | Query/index/lock tốn thời gian | Query plan, index, filter/projection, pooling | Consistency, tenant scope. |
-| TTFB thấp, download body chậm | Payload/connection bandwidth | Giảm field, nén, pagination, CDN phù hợp | Schema contract, bảo mật. |
-| p99 tăng khi RPS tăng | Queue/saturation/lock | Load shedding, concurrency control, scale bottleneck | Không trả success giả. |
-| RPS hoàn tất cao nhưng success rate thấp | 429/5xx/retry storm | Điều chỉnh quota, backoff, sửa dependency | Goodput và idempotency. |
-| CPU cao khi bật nén | Compression cost | Chọn thuật toán/level, điều kiện nén | Giảm bytes mà không tăng tail quá mức. |
-| DB reads cao cho cùng resource ít đổi | Cache misses | Cache với TTL/invalidation và key đúng | Authorization, freshness. |
-| Phí egress tăng nhanh | Large responses / cross-region | Projection, cache gần client, nén, giảm round trip | Độ đầy đủ dữ liệu cần thiết. |
-| Nhiều request cho một thao tác | N+1 calls / polling | Batch, aggregate, conditional GET, webhook | Partial failures, permissions. |
-| Async 202 nhanh nhưng job chậm | Worker backlog/provider quota | Nâng năng lực xử lý, admission limit, queue prioritization | Outcome rõ và durable state. |
-| Cost/request thấp nhưng tổng tiền lớn | Quá nhiều call hoặc retry | Ước lượng cost per useful business outcome | Không phá chức năng cần thiết. |
+| High TTFB, high DB query latency | Expensive query/index/locks | Query plan, indexes, filter/projection, pooling | Consistency, tenant scope. |
+| Low TTFB, slow body download | Payload/connection bandwidth | Trim fields, compression, pagination, suitable CDN | Schema contract, security. |
+| p99 spikes as RPS rises | Queueing/saturation/locks | Load shedding, concurrency control, scale bottleneck | Never return fake success. |
+| High completed RPS, low success rate | 429/5xx/retry storm | Adjust quota, backoff, fix dependency | Goodput and idempotency. |
+| High CPU with compression enabled | Compression cost | Tune algorithm/level, conditional compression | Reduce bytes without hurting tail excessively. |
+| High DB reads for rarely changing resource | Cache misses | Cache with TTL/invalidation and proper keys | Authorization, freshness. |
+| Rapidly rising egress bills | Large responses / cross-region | Projection, edge caching, compression, fewer round trips | Required data completeness. |
+| Many requests per operation | N+1 calls / polling | Batching, aggregation, conditional GET, webhooks | Partial failures, permissions. |
+| Fast async 202, slow job | Worker backlog/provider quota | Scale workers, admission limits, queue prioritization | Clear outcome and durable state. |
+| Low cost/request, high total bill | Too many calls or retries | Estimate cost per useful business outcome | Do not break needed features. |
 
-### 27.1. Tối ưu từ đường đi tới người dùng
+### 27.1. Optimize from the Path to the User
 
-Đôi khi một GET chỉ mất 40 ms, nhưng màn hình cần 30 GET chạy nối tiếp. Tổng độ trễ người dùng có thể vượt 1 giây. Tối ưu thành phần đã nhanh thêm 5 ms không bằng giảm số lượt mạng hoặc tổ chức gọi song song có giới hạn. Cần đo **end-to-end user journey**, không tối ưu route riêng trong chân không.
+Sometimes a single GET takes only 40 ms, yet a screen makes 30 sequential GETs. Total user-perceived latency can exceed 1 second. Shaving 5 ms off an already fast endpoint helps less than reducing round trips or bounding parallel calls. Measure the **end-to-end user journey**, not an isolated route in a vacuum.
 
-## 28. Bài thực hành: thiết kế hiệu năng cho API chứng chỉ
+## 28. Practice Exercise: Performance Design for the Certificate API
 
-**Bối cảnh:** Nền tảng học tập có:
-- `GET /v1/certificates/{id}`: dữ liệu chi tiết cá nhân, cần xác thực;
-- `GET /v1/certificates?limit=...`: danh sách chứng chỉ trong tenant;
-- `GET /v1/public/courses/{id}`: thông tin khóa học công khai, thay đổi ít;
-- `POST /v1/certificate-requests`: nhận yêu cầu cấp chứng chỉ, xử lý nền;
-- `GET /v1/certificate-requests/{id}`: trạng thái công việc;
-- `GET /v1/reports/{id}/download`: tải báo cáo lớn trong phạm vi quyền.
+**Context:** A learning platform has:
+- `GET /v1/certificates/{id}`: personal detail data, authentication required;
+- `GET /v1/certificates?limit=...`: list of certificates within a tenant;
+- `GET /v1/public/courses/{id}`: public course info, changes rarely;
+- `POST /v1/certificate-requests`: accepts certificate issuance request, processed in background;
+- `GET /v1/certificate-requests/{id}`: job status;
+- `GET /v1/reports/{id}/download`: downloads a large authorized report.
 
-Số liệu đo **giả định**:
+**Hypothetical** measurements:
 
-| Endpoint | p50 | p95 | p99 | Response trung bình | Ghi chú |
+| Endpoint | p50 | p95 | p99 | Avg Response | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
-| GET chi tiết chứng chỉ | 75 ms | 210 ms | 700 ms | 15 KB | Có truy vấn DB. |
-| GET danh sách | 180 ms | 900 ms | 2.400 ms | 250 KB | Nhiều filter và sort. |
-| GET khóa học công khai | 45 ms | 90 ms | 150 ms | 35 KB | 90% cache hit. |
-| POST certificate request | 90 ms | 180 ms | 300 ms | 1 KB | Trả 202 sau durable acceptance. |
-| GET operation status | 60 ms | 140 ms | 350 ms | 2 KB | Poll nhiều lần. |
-| GET report download | TTFB 150 ms | Tổng phụ thuộc file/network | Không áp số chung | 50 MB | Streaming/download. |
+| GET certificate detail | 75 ms | 210 ms | 700 ms | 15 KB | Hits DB query. |
+| GET certificate list | 180 ms | 900 ms | 2,400 ms | 250 KB | Multiple filters and sorts. |
+| GET public course | 45 ms | 90 ms | 150 ms | 35 KB | 90% cache hit. |
+| POST certificate request | 90 ms | 180 ms | 300 ms | 1 KB | Returns 202 after durable acceptance. |
+| GET operation status | 60 ms | 140 ms | 350 ms | 2 KB | Polled multiple times. |
+| GET report download | TTFB 150 ms | Total depends on file/network | No single number | 50 MB | Streaming/download. |
 
-### 28.1. Yêu cầu phân tích
+### 28.1. Analysis Tasks
 
-1. Chỉ ra trường hợp **latency** cao và trường hợp **bandwidth** đáng quan tâm; giải thích vì sao không thể so trực tiếp p99 GET với thời gian tải file.
-2. Nếu 1.000 request/s vào GET danh sách với body trung bình 250 KB, ước tính lưu lượng **body response** trước nén và overhead theo Mbps.
-3. Nếu GET khóa học công khai có 90% hit và miss gấp 20 lần chi phí hit, tính chi phí kỳ vọng theo mô hình hit/miss.
-4. Cho 500 GET/s có thời gian trung bình ở trong hệ thống 0,2 s trong trạng thái ổn định, tính concurrency trung bình theo Little's Law.
-5. Nếu response danh sách từ 250 KB giảm còn 80 KB bằng projection/nén, dự đoán điều gì có thể cải thiện và điều gì **chưa chắc cải thiện**.
-6. Phác họa test để xác định DB, network, cache hoặc gateway queue đang là bottleneck của GET danh sách.
-7. Phân biệt **RPS 202 Accepted** với số chứng chỉ worker **cấp thành công/s**.
-8. Viết bảng cost per call có compute, DB, egress, cache và external-signing cost giả định; chỉ rõ chi phí nào gắn với HTTP admission, chi phí nào gắn với terminal business outcome.
-9. Với 5% request bị client retry, làm rõ cost per successful operation và idempotency.
-10. Thiết kế tenant-aware caching hoặc chọn `no-store` cho chứng chỉ cá nhân; nêu chính sách khi quyền bị thu hồi.
-11. Đề xuất SLO riêng cho GET danh sách và completion của certificate job; chỉ rõ cách tính request thành công.
-12. Viết ba tiêu chí kiểm thử về giảm payload, 429/backpressure và cache không rò dữ liệu tenant.
+1. Identify where **latency** is high and where **bandwidth** matters; explain why you cannot directly compare GET p99 with file download time.
+2. If 1,000 requests/s hit the list GET with an average 250 KB body, estimate **response-body** traffic before compression and overhead in Mbps.
+3. If the public course GET has a 90% hit rate and a miss costs 20× a hit, calculate expected cost under the hit/miss model.
+4. Given 500 GET/s spending an average of 0.2 s in the system at steady state, calculate average concurrency via Little's Law.
+5. If the list response shrinks from 250 KB to 80 KB via projection/compression, predict what improves and what **may not improve**.
+6. Outline a test to pinpoint whether DB, network, cache, or gateway queue is the bottleneck for the list GET.
+7. Distinguish **202 Accepted RPS** from certificates **successfully issued/s** by workers.
+8. Build a hypothetical cost-per-call table covering compute, DB, egress, cache, and external signing; clarify which costs attach to HTTP admission versus terminal business outcome.
+9. With 5% of requests retried by clients, clarify cost per successful operation and idempotency.
+10. Design tenant-aware caching or choose `no-store` for personal certificates; specify policy on permission revocation.
+11. Propose separate SLOs for the list GET and certificate job completion; define how successful requests are counted.
+12. Write three test criteria covering payload reduction, 429/backpressure, and zero cross-tenant cache leaks.
 
-### 28.2. Một vài kết quả mẫu để tự đối chiếu
+### 28.2. Sample Solutions for Self-Check
 
-**Bài 2:** nếu 1.000 requests/s mỗi response 250 KB thập phân:
-
-\[
-1.000\times250.000\times8=2.000.000.000\ \mathrm{bit/s}
-=2.000\ \mathrm{Mbps}
-\]
-
-Đó là **2 Gbps body response** lý tưởng trước overhead. Nếu thực tế có compression/response mix/caching khác, phải đo lại dữ liệu trên mạng.
-
-**Bài 3:** chi phí hit = 1 đơn vị, miss = 20 đơn vị, hit ratio = 0,9:
+**Task 2:** If 1,000 requests/s each return 250 decimal KB:
 
 \[
-0{,}9\times1+0{,}1\times20=2{,}9\ \text{đơn vị/lookup}
+1,000\times250,000\times8=2,000,000,000\ \mathrm{bit/s}
+=2,000\ \mathrm{Mbps}
 \]
 
-Đây chưa tính overhead cố định của cache và invalidation.
+That is **2 Gbps of response body** ideally before overhead. With compression, response mix, or caching in practice, re-measure actual network traffic.
 
-**Bài 4:**
+**Task 3:** Hit cost = 1 unit, miss = 20 units, hit ratio = 0.9:
 
 \[
-L=\lambda W=500\times0{,}2=100
+0.9\times1+0.1\times20=2.9\ \text{units/lookup}
 \]
 
-Có khoảng **100 request trung bình in-flight** trong ranh giới hệ thống đã đo ở trạng thái ổn định.
+This excludes fixed cache and invalidation overhead.
 
-**Bài 5:** giảm body từ 250 KB xuống 80 KB có thể giúp **network transfer time, egress bytes và serialization**, nhưng không tự chữa DB scan, query lock hoặc upstream quota. Nếu projection phát sinh query khác, CPU/DB cost thậm chí có thể tăng.
+**Task 4:**
 
-### 28.3. Lời giải định hướng
+\[
+L=\lambda W=500\times0.2=100
+\]
 
-Một phương án có cơ sở là:
-- Đặt page size tối đa, keyset pagination và query index đúng tenant cho danh sách;
-- Dùng cache cho khóa học công khai nếu cho phép freshness; `ETag`/`Cache-Control` rõ;
-- Dữ liệu chứng chỉ cá nhân có authn/authz, cache policy thận trọng và không dùng shared cache sai key;
-- Nén các representation phù hợp sau khi đánh giá CPU và side-channel;
-- Giữ `202` admission nhanh nhưng theo dõi completion latency và job backlog riêng;
-- Hạn chế polling, dùng backoff/conditional GET hoặc webhook nếu phù hợp;
-- Đo network bytes, goodput và error rate trước khi tăng capacity;
-- Có bảng chi phí theo **operation** ngoài bảng chi phí theo HTTP call.
+There are roughly **100 in-flight requests on average** within the measured system boundary at steady state.
 
-## 29. Tiêu chí chấp nhận Given–When–Then
+**Task 5:** Shrinking the body from 250 KB to 80 KB can help **network transfer time, egress bytes, and serialization**, but does not automatically fix DB scans, query locks, or upstream quotas. If projection triggers extra queries, CPU/DB cost can even increase.
 
-### AC-01 — Latency đo đúng mốc
+### 28.3. Guided Solution
 
-```gherkin
-Given API ghi nhận server-side duration và client end-to-end duration
-When GET trả response có payload lớn
-Then hệ thống phân biệt server processing, TTFB và total response time
-And không công bố server duration như thời gian tải xong body của client
-```
+A well-grounded plan includes:
+- Setting a max page size, keyset pagination, and tenant-aligned query indexes for lists;
+- Caching public courses where freshness allows, with explicit `ETag`/`Cache-Control`;
+- Enforcing authn/authz, conservative cache policies, and avoiding miskeyed shared caches for personal certificate data;
+- Compressing suitable representations after evaluating CPU and side-channels;
+- Keeping `202` admission fast while monitoring completion latency and job backlog separately;
+- Bounding polling with backoff, conditional GETs, or webhooks where appropriate;
+- Measuring network bytes, goodput, and error rate before scaling capacity;
+- Maintaining a per-**operation** cost table in addition to per-HTTP-call costs.
 
-### AC-02 — p99 không bị thay bằng trung bình
+## 29. Given–When–Then Acceptance Criteria
 
-```gherkin
-Given tập request có một tỷ lệ nhỏ phản hồi rất chậm
-When dashboard đánh giá chất lượng GET
-Then dashboard có p50/p95/p99 hoặc SLI phân phối phù hợp
-And không kết luận API đạt deadline chỉ vì latency trung bình thấp
-```
-
-### AC-03 — Completed throughput tách offered load
+### AC-01 — Latency Measured at Defined Milestones
 
 ```gherkin
-Given client gửi 500 requests/s và server chỉ hoàn tất 350 requests/s
-When hệ thống báo cáo thông lượng
-Then offered rate và completed rate được hiển thị riêng
-And không xem request còn tồn đọng là công việc đã hoàn tất
+Given the API records server-side duration and client end-to-end duration
+When a GET returns a response with a large payload
+Then the system separates server processing, TTFB, and total response time
+And does not publish server duration as the client's full-body download time
 ```
 
-### AC-04 — Goodput không tính lỗi như thành công
+### AC-02 — p99 Not Replaced by Average
 
 ```gherkin
-Given API trả 2xx, 429 và 503 trong bài kiểm thử tải
-When tính successful throughput
-Then chỉ các kết quả thành công đúng định nghĩa contract được tính
-And 429/503 được báo trong rejection/error breakdown
+Given a request set containing a small fraction of very slow responses
+When a dashboard evaluates GET quality
+Then the dashboard includes p50/p95/p99 or an appropriate distribution SLI
+And does not conclude the API meets deadlines solely from a low mean latency
 ```
 
-### AC-05 — Băng thông được đo theo byte và bit nhất quán
+### AC-03 — Completed Throughput Separated from Offered Load
 
 ```gherkin
-Given API trả response body 1 MB qua kênh 100 Mbps
-When báo cáo ước lượng thời gian truyền lý tưởng
-Then dùng đổi 8 bit trên mỗi byte đúng đơn vị
-And không khẳng định 100 Mbps tương đương 100 MB/s
+Given clients send 500 requests/s and the server completes only 350 requests/s
+When the system reports throughput
+Then offered rate and completed rate are displayed separately
+And queued/backlogged requests are not counted as completed work
 ```
 
-### AC-06 — Payload được giảm mà không mất field bắt buộc
+### AC-04 — Goodput Excludes Errors from Successes
 
 ```gherkin
-Given consumer yêu cầu projection chỉ gồm certificateId và status
-When API trả representation rút gọn
-Then response không chứa field ngoài phạm vi quyền hoặc không cần thiết
-And giữ nguyên các field hợp đồng bắt buộc đối với projection đã chọn
-And đo bytes transferred trước/sau thay đổi
+Given the API returns 2xx, 429, and 503 during a load test
+When calculating successful throughput
+Then only outcomes meeting the contract's success definition are counted
+And 429/503 responses are reported in the rejection/error breakdown
 ```
 
-### AC-07 — Cache được phân quyền theo tenant
+### AC-05 — Bandwidth Measured Consistently in Bytes and Bits
 
 ```gherkin
-Given cache có response chứng chỉ của tenant A
-And caller thuộc tenant B gửi cùng path/query
-When API xử lý cache lookup
-Then API không trả dữ liệu tenant A cho caller B
-And authorization và cache key/partition được thực thi đúng phạm vi
+Given the API returns a 1 MB response body over a 100 Mbps link
+When reporting ideal transfer time estimates
+Then the 8-bits-per-byte conversion is applied consistently
+And 100 Mbps is never equated to 100 MB/s
 ```
 
-### AC-08 — Cache hit không phá cam kết đọc mới
+### AC-06 — Payload Reduced Without Dropping Required Fields
 
 ```gherkin
-Given một certificate vừa được cập nhật và endpoint hứa read-your-writes
-And cache đang chứa representation cũ
-When client GET ngay sau update đã được xác nhận
-Then API áp version/invalidation hoặc đường đọc đủ mới theo contract
-And không trả dữ liệu cũ trái bảo đảm chỉ để tăng hit ratio
+Given a consumer requests a projection containing only certificateId and status
+When the API returns the reduced representation
+Then the response contains no unauthorized or unnecessary fields
+And preserves required contract fields for the selected projection
+And measures bytes transferred before and after the change
 ```
 
-### AC-09 — Cache stampede được kiểm soát
+### AC-07 — Cache Scoped by Tenant Authorization
 
 ```gherkin
-Given một key nóng trong cache hết hạn trong giờ cao điểm
-When hàng trăm request cùng lookup key đó
-Then hệ thống có cơ chế giới hạn/consolidate origin load theo thiết kế
-And không bỏ authorization hoặc phục vụ stale trái policy
+Given the cache holds a certificate response for tenant A
+And a caller in tenant B requests the same path and query
+When the API performs a cache lookup
+Then the API never returns tenant A's data to caller B
+And authorization and cache keys/partitions enforce proper scope
 ```
 
-### AC-10 — Queueing được đo riêng
+### AC-08 — Cache Hit Does Not Break Read-Your-Writes
 
 ```gherkin
-Given p99 tăng khi số request đồng thời tăng
-When phân tích trace và metric
-Then queue wait, DB connection wait và service execution được phân biệt
-And nhóm vận hành không giả định toàn bộ latency do business code
+Given a certificate was just updated and the endpoint promises read-your-writes
+And the cache holds an older representation
+When the client performs a GET right after the confirmed update
+Then the API applies versioning, invalidation, or an appropriately fresh read path per contract
+And does not serve stale data violating the guarantee just to boost hit ratio
 ```
 
-### AC-11 — Little's Law áp dụng cùng phạm vi đo
+### AC-09 — Cache Stampede Controlled
 
 ```gherkin
-Given hệ thống ổn định với throughput 400 request/s
-And thời gian trung bình trong cùng ranh giới là 0.25 giây
-When ước lượng request trung bình trong hệ thống
-Then kết quả xấp xỉ 100 request
-And không thay latency trung bình bằng p95 hoặc offered rate vượt capacity
+Given a hot cache key expires during peak traffic
+When hundreds of requests look up that key concurrently
+Then the system limits or coalesces origin load as designed
+And does not bypass authorization or serve stale data outside policy
 ```
 
-### AC-12 — Retry không nhân tải không giới hạn
+### AC-10 — Queueing Measured Separately
 
 ```gherkin
-Given dependency trả 503 trong một khoảng ngắn
-When client muốn retry
-Then client áp retry budget, backoff và jitter theo contract
-And không phát retry vô hạn gây vượt quota hoặc queue overload
+Given p99 rises as concurrent requests increase
+When analyzing traces and metrics
+Then queue wait, DB connection wait, and service execution are separated
+And operators do not assume all latency comes from business code
 ```
 
-### AC-13 — Cost per attempt và per operation khác nhau
+### AC-11 — Little's Law Applied Within Matching Scope
 
 ```gherkin
-Given một certificate issuance cần 2 HTTP attempts và 1 provider signing call
-When tính cost của nghiệp vụ đã hoàn tất
-Then tính đầy đủ attempts và provider call theo cùng phạm vi đo
-And không dùng chi phí của một HTTP attempt làm toàn bộ cost per certificate
+Given a steady-state system with 400 requests/s throughput
+And mean time within the same boundary is 0.25 seconds
+When estimating average in-system requests
+Then the result is approximately 100 requests
+And mean latency is not replaced by p95 or by an offered rate exceeding capacity
 ```
 
-### AC-14 — Admission latency không thay completion latency
+### AC-12 — Retries Do Not Amplify Load Unboundedly
 
 ```gherkin
-Given POST certificate request trả 202 sau 100 ms
-And worker hoàn thành cấp chứng chỉ sau 45 giây
-When hệ thống báo cáo performance
-Then admission response latency và business completion latency tách riêng
-And không công bố 100 ms là thời gian cấp xong chứng chỉ
+Given a dependency returns 503 for a brief period
+When a client attempts to retry
+Then the client enforces retry budgets, backoff, and jitter per contract
+And does not send unbounded retries that breach quotas or overload queues
 ```
 
-### AC-15 — Quá quota trả 429 phù hợp
+### AC-13 — Cost per Attempt Differs from Cost per Operation
 
 ```gherkin
-Given tenant đã vượt rate limit theo hợp đồng
-When tenant gửi request mới
-Then API có thể trả 429 với hướng retry phù hợp
-And không giả vờ xử lý thành công hoặc tự enqueue công việc vượt quota
+Given a certificate issuance requires 2 HTTP attempts and 1 provider signing call
+When calculating the cost of the completed business operation
+Then all attempts and provider calls within the same scope are included
+And the cost of a single HTTP attempt is not reported as the full cost per certificate
 ```
 
-### AC-16 — SLO dựa vào success và latency cùng điều kiện
+### AC-14 — Admission Latency Does Not Substitute for Completion Latency
 
 ```gherkin
-Given GET có SLO response time cho các request hợp lệ
-When kiểm thử tải tăng dần
-Then kết quả báo cùng latency percentile, success rate và offered throughput
-And không chỉ báo throughput cao khi phần lớn request thất bại
+Given a POST certificate request returns 202 after 100 ms
+And workers finish issuing the certificate after 45 seconds
+When the system reports performance
+Then admission response latency and business completion latency are reported separately
+And 100 ms is not published as the time to issue a certificate
 ```
 
-### AC-17 — Data rate và số call được tính riêng
+### AC-15 — Quota Exceeded Returns Appropriate 429
 
 ```gherkin
-Given hai workload có cùng 200 requests/s nhưng body size khác nhau
-When tính network load và egress cost
-Then hệ thống sử dụng bytes transferred thực của từng workload
-And không suy ra chúng tiêu thụ cùng bandwidth chỉ vì RPS bằng nhau
+Given a tenant has exceeded its contractual rate limit
+When the tenant sends a new request
+Then the API can return 429 with appropriate retry guidance
+And does not pretend to succeed or enqueue work past quota
 ```
 
-### AC-18 — Batch không bỏ quyền của phần tử
+### AC-16 — SLO Evaluates Success and Latency Under Stated Load
 
 ```gherkin
-Given batch request chứa certificates của nhiều tenant
-And caller chỉ có quyền tenant A
-When API tối ưu truy vấn bằng batch
-Then mỗi resource vẫn được lọc/kiểm quyền thích hợp
-And không trả thông tin tenant B chỉ để giảm số HTTP round trip
+Given a GET endpoint has a response-time SLO for eligible requests
+When running step-up load tests
+Then results report latency percentiles, success rate, and offered throughput together
+And high throughput is not claimed when most requests fail
 ```
 
-### AC-19 — Load test có điều kiện tái lập
+### AC-17 — Data Rate and Call Count Calculated Separately
 
 ```gherkin
-Given team chạy benchmark so sánh hai phiên bản API
-When công bố kết quả cải thiện latency hoặc throughput
-Then công bố workload mix, tải đến, cache state, resource limits và môi trường
-And không so những phép đo có điều kiện khác nhau như thể tương đương
+Given two workloads share 200 requests/s but have different body sizes
+When calculating network load and egress cost
+Then the system uses actual bytes transferred for each workload
+And does not assume equal bandwidth consumption solely from equal RPS
 ```
 
-### AC-20 — Cải thiện chi phí không phá chức năng nghiệp vụ
+### AC-18 — Batching Preserves Per-Item Authorization
 
 ```gherkin
-Given một tối ưu giảm cost per GET bằng cách giảm dữ liệu trả về
-When triển khai tối ưu cho consumer hiện có
-Then hợp đồng field/default và compatibility được kiểm thử
-And các nghiệp vụ cần dữ liệu bổ sung có đường lấy hợp lệ và được đo tổng chi phí
+Given a batch request contains certificates from multiple tenants
+And the caller only has access to tenant A
+When the API optimizes retrieval with a batch query
+Then each resource is filtered/authorized appropriately
+And tenant B's data is never returned merely to save HTTP round trips
 ```
 
-## 30. Những hiểu lầm thường gặp
+### AC-19 — Load Tests Have Reproducible Conditions
 
-| Hiểu lầm | Hậu quả | Cách hiểu đúng |
+```gherkin
+Given a team runs a benchmark comparing two API versions
+When publishing latency or throughput improvements
+Then workload mix, offered load, cache state, resource limits, and environment are disclosed
+And measurements taken under differing conditions are not compared as equivalent
+```
+
+### AC-20 — Cost Improvements Do Not Break Business Functionality
+
+```gherkin
+Given an optimization reduces cost per GET by trimming returned fields
+When rolling out the optimization to existing consumers
+Then field/default contracts and compatibility are tested
+And workflows needing additional data have a valid retrieval path with total cost measured
+```
+
+## 30. Common Misconceptions
+
+| Misconception | Consequence | Correct Understanding |
 | --- | --- | --- |
-| “Latency và throughput đều là tốc độ, có thể thay nhau.” | SLO/benchmark sai mục tiêu. | Một bên là thời gian/request, một bên là công việc/giây. |
-| “Bandwidth 100 Mbps nghĩa tải được 100 MB/s.” | Ước lượng capacity sai 8 lần. | Mbps là megabit/s; trần 12,5 MB/s lý tưởng. |
-| “Server trả byte đầu nhanh nghĩa response tải xong nhanh.” | Body lớn khiến UX chậm. | TTFB và total response time khác nhau. |
-| “p50 thấp nghĩa người dùng đều thấy nhanh.” | Bỏ qua đuôi p99 và timeout. | Theo dõi percentile và lỗi cùng lúc. |
-| “p99 = thời gian tối đa.” | Bỏ sót request tệ nhất. | Percentile không phải maximum. |
-| “RPS cao nghĩa xử lý nhiều nghiệp vụ thành công.” | 429/500 bị tính vào “throughput”. | Tách offered rate, completed throughput và goodput. |
-| “Cache hit ratio cao chắc chắn cost thấp.” | Miss nặng, invalidation tốn. | Đo saved backend work và cost theo workload. |
-| “Cache hit thì không dùng bandwidth.” | Cache vẫn gửi response tới client. | Cache thường giảm origin load, không tự xóa client egress. |
-| “Giảm payload 5 lần thì latency giảm 5 lần.” | TTFB/DB time vẫn chiếm phần lớn. | Chỉ phần transfer/serialization liên quan bytes thay đổi. |
-| “Tăng worker vô hạn sẽ tăng throughput vô hạn.” | Contention và queue bùng nổ. | Tìm bottleneck và saturation thực. |
-| “Nếu request trung bình nhanh thì API chịu mọi burst.” | Tail latency và queue vượt deadline. | Đo tải đỉnh, p99 và backpressure. |
-| “Little's Law dùng p95 nhân RPS.” | Ước lượng concurrency sai. | Dùng throughput ổn định và thời gian trung bình cùng ranh giới. |
-| “Đổi mọi POST sang async sẽ làm nghiệp vụ hoàn tất nhanh hơn.” | Chỉ admission nhanh, queue dài. | Đo completion latency và worker capacity. |
-| “Retry luôn làm tăng reliability.” | Retry storm và duplicate side effects. | Có budget, idempotency và phân loại lỗi. |
-| “Cost/request bằng đơn giá bán API.” | Nhầm accounting, billing và unit economics. | Tách cost provider, price và business outcome cost. |
-| “Một request gateway = một DB query.” | Bỏ qua fan-out và N+1. | Trace downstream calls và tài nguyên mỗi operation. |
-| “CDN cache dữ liệu riêng tư theo URL là đủ.” | Rò dữ liệu giữa tenant/user. | Authorization-aware cache hoặc không shared cache. |
-| “Pagination luôn giảm tổng chi phí.” | Thêm request/round trip. | Đánh giá cost per useful item và toàn bộ workflow. |
-| “HTTP 304 là server không làm gì.” | Quên revalidation/metadata cost. | Có request/validation, chỉ giảm response body. |
-| “Một benchmark 30 giây đủ chứng minh production SLO.” | Che warm-up, cache, burst và tail. | Test đại diện, cửa sổ đủ, có điều kiện tái lập. |
-| “SLO p99 nghĩa 100% request dưới threshold.” | Hứa quá khả năng. | Percentile/SLO gắn cửa sổ và tập eligible. |
-| “Fast path có thể bỏ phân quyền để giảm latency.” | Lộ dữ liệu hoặc vượt quyền. | Correctness và security là constraint không được bỏ. |
+| "Latency and throughput are both speed, so they are interchangeable." | Misaligned SLOs/benchmarks. | One is time per request; the other is work per second. |
+| "100 Mbps bandwidth means 100 MB/s transfer." | 8× capacity estimation error. | Mbps is megabits/s; ideal ceiling is 12.5 MB/s. |
+| "Fast first byte means the response finishes downloading quickly." | Large bodies hurt UX. | TTFB and total response time are distinct. |
+| "Low p50 means all users see fast responses." | Ignores p99 tail and timeouts. | Track percentiles and errors together. |
+| "p99 = maximum time." | Misses worst-case outliers. | A percentile is not a maximum. |
+| "High RPS means many business operations succeeded." | 429/500 counted as "throughput." | Separate offered rate, completed throughput, and goodput. |
+| "High cache hit ratio guarantees low cost." | Expensive misses, costly invalidation. | Measure saved backend work and workload cost. |
+| "Cache hits use no bandwidth." | Caches still send responses to clients. | Caches typically reduce origin load, not client egress. |
+| "Shrinking payload 5× shrinks latency 5×." | TTFB/DB time still dominates. | Only byte-dependent transfer/serialization changes. |
+| "Adding workers infinitely scales throughput infinitely." | Contention and queue explosion. | Find the actual bottleneck and saturation point. |
+| "If average requests are fast, the API handles any burst." | Tail latency and queues blow past deadlines. | Measure peak load, p99, and backpressure. |
+| "Little's Law multiplies p95 by RPS." | Incorrect concurrency estimate. | Use steady-state throughput and mean time within the same boundary. |
+| "Making every POST async completes business work faster." | Only admission is faster; queues grow. | Measure completion latency and worker capacity. |
+| "Retries always improve reliability." | Retry storms and duplicate side effects. | Use budgets, idempotency, and error classification. |
+| "Cost/request equals API selling price." | Confuses accounting, billing, and unit economics. | Separate provider cost, price, and business outcome cost. |
+| "One gateway request = one DB query." | Misses fan-out and N+1. | Trace downstream calls and resources per operation. |
+| "Caching private data on CDN by URL is enough." | Cross-tenant/user data leaks. | Use authorization-aware caching or avoid shared caches. |
+| "Pagination always lowers total cost." | Extra requests/round trips. | Evaluate cost per useful item and full workflow. |
+| "HTTP 304 means the server does zero work." | Ignores revalidation/metadata cost. | Request and validation still occur; only the body is omitted. |
+| "A 30-second benchmark proves production SLOs." | Hides warm-up, cache effects, bursts, and tail. | Run representative tests over sufficient windows under reproducible conditions. |
+| "A p99 SLO means 100% of requests stay under threshold." | Over-promising. | Percentile SLOs bind to a window and eligible request set. |
+| "Fast paths can skip authorization to cut latency." | Data leaks or privilege escalation. | Correctness and security are non-negotiable constraints. |
 
-## 31. Checklist trước khi công bố hoặc tối ưu API
+## 31. Checklist Before Publishing or Optimizing an API
 
-- [ ] Đã xác định mục tiêu cụ thể: latency, successful throughput, bandwidth, cost per call hay business completion.
-- [ ] Đã thống nhất mốc đo client end-to-end, TTFB, server duration và async completion.
-- [ ] Đã phân biệt offered rate, completed throughput, goodput và business operations/s.
-- [ ] Đơn vị ms/s, req/s, Mbps, MB/s, MiB và USD/request được ghi rõ.
-- [ ] Đã đo p50/p95/p99 và timeout/error rate cùng workload.
-- [ ] Không dùng percentile thay latency trung bình trong Little's Law.
-- [ ] Đã đánh giá queue wait, connection pool, DB, CPU, I/O, network và external quota.
-- [ ] Có baseline traffic thực, payload size, route mix, cache hit và tenant distribution.
-- [ ] Đã xác định network bytes thực, compression overhead và egress billing scope.
-- [ ] Payload/schema/projection không trả dữ liệu thừa hoặc ngoài quyền.
-- [ ] Pagination có giới hạn hợp lý; tính tổng request/cost để tải tập dữ liệu.
-- [ ] Cache policy phân biệt dữ liệu công khai, riêng tư và cần đọc mới.
-- [ ] Cache key có scope identity/tenant/authorization phù hợp; không leak cross-tenant.
-- [ ] Có chính sách TTL/invalidation, ETag/conditional GET và chống stampede khi cần.
-- [ ] Đã tính cả compute, DB, network, storage, external calls và chi phí chia sẻ trong mô hình cost.
-- [ ] Phân biệt average cost, marginal cost và cost per successful business outcome.
-- [ ] Đã tính tác động của retry, fan-out, batching và các request con.
-- [ ] Có retry budget, backoff, jitter, idempotency cho thao tác ghi.
-- [ ] Rate limit/concurrency limit/admission giúp bảo vệ hệ thống khi quá tải.
-- [ ] `429`/`503` và `Retry-After` được dùng theo ngữ nghĩa, không báo thành công giả.
-- [ ] Async admission 202 và terminal completion có metric/SLO riêng nếu có job nền.
-- [ ] Benchmark đo cả success rate, tail latency, resource saturation và cost proxy.
-- [ ] Test load ghi rõ môi trường, concurrency, arrival model, warm-up và cache state.
-- [ ] Đã kiểm tra coordinated omission và sự khác biệt client/server telemetry khi cần.
-- [ ] Metric labels không chứa user ID, request ID hoặc token gây cardinality/PII rủi ro.
-- [ ] Security và tenant isolation vẫn được thực thi trong cache/batch/fast path.
-- [ ] Thay đổi giới hạn, cache headers, fields, retry semantics hoặc response shape được xem xét về compatibility.
-- [ ] Có acceptance tests về p99, throughput, bytes, caching, rate limiting, retry và quyền.
-- [ ] Có runbook điều tra regression: route mix → tail latency → queue → dependency → network → cost.
-- [ ] Kết quả tối ưu được kiểm lại bằng **user journey** và tổng chi phí nghiệp vụ, không chỉ metric của một route.
+- [ ] Specific goal identified: latency, successful throughput, bandwidth, cost per call, or business completion.
+- [ ] Measurement milestones agreed: client end-to-end, TTFB, server duration, and async completion.
+- [ ] Offered rate, completed throughput, goodput, and business operations/s separated.
+- [ ] Units ms/s, req/s, Mbps, MB/s, MiB, and USD/request stated explicitly.
+- [ ] p50/p95/p99 and timeout/error rates measured on the same workload.
+- [ ] Percentiles not substituted for mean latency in Little's Law.
+- [ ] Queue wait, connection pools, DB, CPU, I/O, network, and external quotas evaluated.
+- [ ] Baseline captured for real traffic, payload sizes, route mix, cache hits, and tenant distribution.
+- [ ] Actual network bytes, compression overhead, and egress billing scope identified.
+- [ ] Payloads/schemas/projections omit unneeded or unauthorized data.
+- [ ] Pagination bounded reasonably; total requests/cost to read full sets accounted for.
+- [ ] Cache policies distinguish public, private, and fresh-read-required data.
+- [ ] Cache keys properly scoped by identity/tenant/authorization; zero cross-tenant leaks.
+- [ ] TTL/invalidation policies, ETag/conditional GET, and stampede protection in place where needed.
+- [ ] Cost model covers compute, DB, network, storage, external calls, and shared costs.
+- [ ] Average cost, marginal cost, and cost per successful business outcome distinguished.
+- [ ] Impact of retries, fan-out, batching, and subrequests accounted for.
+- [ ] Retry budgets, backoff, jitter, and idempotency implemented for writes.
+- [ ] Rate limits, concurrency limits, and admission controls protect against overload.
+- [ ] `429`/`503` and `Retry-After` used semantically without faking success.
+- [ ] Async `202` admission and terminal completion tracked with separate metrics/SLOs for background jobs.
+- [ ] Benchmarks measure success rate, tail latency, resource saturation, and cost proxies together.
+- [ ] Load tests record environment, concurrency, arrival model, warm-up, and cache state.
+- [ ] Coordinated omission and client/server telemetry differences checked when relevant.
+- [ ] Metric labels exclude user IDs, request IDs, or tokens to avoid cardinality and PII risks.
+- [ ] Security and tenant isolation enforced across caches, batches, and fast paths.
+- [ ] Changes to limits, cache headers, fields, retry semantics, or response shapes reviewed for compatibility.
+- [ ] Acceptance tests cover p99, throughput, bytes, caching, rate limiting, retries, and authorization.
+- [ ] Runbook exists for regression investigation: route mix → tail latency → queue → dependency → network → cost.
+- [ ] Optimization results verified by **user journey** and total business cost, not just one route's metric.
 
-**Ghi nhớ:** **độ trễ** là thời gian một request cần để tạo phản hồi theo mốc đo; **thông lượng** là số công việc hoàn tất mỗi giây; **băng thông** là năng lực truyền dữ liệu của kênh mạng; **chi phí mỗi lời gọi** là lượng tài nguyên/tiền quy cho một lần gọi theo mô hình xác định. Chúng liên hệ nhưng **không thay thế nhau**. Cải thiện API cần đo phân phối latency, goodput, payload, queue, caching, retry và chi phí trong cùng workload; sau đó tối ưu đúng bottleneck mà vẫn giữ hợp đồng HTTP, tính đúng đắn, quyền riêng tư, độ tin cậy và khả năng tương thích.
+**Key takeaway:** **latency** is how long a single request takes to produce a response at a measurement point; **throughput** is how much work completes per second; **bandwidth** is a network channel's data-carrying capacity; **cost per call** is the resources/money attributed to one call under a defined model. They are related but **not interchangeable**. Improving an API requires measuring latency distributions, goodput, payloads, queues, caching, retries, and costs on the same workload—then optimizing the true bottleneck while preserving the HTTP contract, correctness, privacy, reliability, and compatibility.

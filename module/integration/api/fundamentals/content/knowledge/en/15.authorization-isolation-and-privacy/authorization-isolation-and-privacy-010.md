@@ -1,8 +1,8 @@
-# Hợp đồng về lưu giữ, xóa và xuất dữ liệu cá nhân
+# Contracts for Retention, Deletion, and Export of Personal Data
 
-Trong hệ thống tích hợp, dữ liệu cá nhân hiếm khi chỉ nằm trong một database. Hồ sơ khách hàng có thể xuất hiện trong dịch vụ danh tính, đơn hàng, thanh toán, hệ thống tìm kiếm, báo cáo, log, bản sao lưu và ứng dụng của đối tác. Vì vậy, yêu cầu **“xóa dữ liệu của tôi”** hoặc **“xuất dữ liệu của tôi”** không thể được đáp ứng đáng tin cậy chỉ bằng một câu lệnh SQL hay một endpoint trả `200 OK`.
+In integrated systems, personal data rarely lives in a single database. Customer profiles can appear across identity services, orders, payments, search engines, reporting, logs, backups, and partner applications. Consequently, requests like **“delete my data”** or **“export my data”** cannot be satisfied reliably with a single SQL statement or an endpoint returning `200 OK`.
 
-Một API có thể tuyên bố:
+An API might declare:
 
 ~~~http
 DELETE /v1/customers/cus_104 HTTP/1.1
@@ -13,59 +13,59 @@ Authorization: Bearer <access-token>
 HTTP/1.1 204 No Content
 ~~~
 
-Nhưng điều đó **chưa tự chứng minh** rằng dữ liệu cá nhân của `cus_104` đã được xóa khỏi mọi hệ thống liên quan. Có thể ứng dụng chỉ đánh dấu bản ghi chính là `deleted`, trong khi bản xuất báo cáo đã tồn tại, các event còn nằm trong hàng đợi, bản sao phục vụ tìm kiếm chưa được cập nhật và backup vẫn giữ dữ liệu theo chu kỳ riêng.
+Yet that **does not automatically prove** `cus_104`'s personal data was erased across every connected system. The application may merely flag the primary record as `deleted`, while prior export files still exist, events sit in queues, search replicas remain stale, and backups hold data on their own schedules.
 
-Ngược lại, một số thông tin có thể cần được **giữ lại có kiểm soát** vì nghĩa vụ chứng từ, điều tra gian lận, giải quyết tranh chấp hoặc một căn cứ lưu giữ hợp lệ khác. Khi đó, API không được khẳng định “xóa sạch tất cả” nếu thực tế đã áp dụng ngoại lệ.
+Conversely, certain data may need **controlled retention** for accounting records, fraud investigations, dispute resolution, or another valid retention basis. In that case, an API must never claim “everything was wiped” if exceptions were actually applied.
 
-Bài học **“Hợp đồng về lưu giữ, xóa và xuất dữ liệu cá nhân”**, thuộc chương **Phân quyền, cô lập dữ liệu và quyền riêng tư** của module `INTEGRATION_API_FUNDAMENTALS`, giúp thiết kế những khả năng này như **một phần của hợp đồng giao tiếp giữa các hệ thống**: có định nghĩa dữ liệu, phạm vi, quyền, trạng thái, lỗi, thời hạn, bằng chứng và hành vi khi hệ thống phụ thuộc tạm thời không sẵn sàng.
+The lesson **“Contracts for Retention, Deletion, and Export of Personal Data”**, in the **Authorization, Data Isolation, and Privacy** chapter of `INTEGRATION_API_FUNDAMENTALS`, frames these capabilities as **part of the inter-system communication contract**: defining data, scope, permissions, statuses, errors, deadlines, evidence, and behavior when dependent systems are temporarily unavailable.
 
-Bài sử dụng một nền tảng bán hàng nhiều tổ chức làm ví dụ. Các thời hạn và chính sách trong ví dụ là **lựa chọn thiết kế minh họa**, không phải yêu cầu pháp luật chung. Quyền, ngoại lệ và thời hạn thực tế phụ thuộc pháp luật áp dụng, loại dữ liệu, vai trò của tổ chức, hợp đồng với đối tác và chính sách đã được phê duyệt.
+This lesson uses a multi-organization commerce platform as its running example. Retention durations and policies in examples are **illustrative design choices**, not universal legal requirements. Real rights, exceptions, and timelines depend on applicable law, data categories, organizational roles, partner agreements, and approved policies.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **dữ liệu nào được lưu, vì mục đích gì, trong bao lâu và ở những hệ thống nào**.
-2. Phân biệt khóa tài khoản, soft delete, hard delete, pseudonymization và anonymization.
-3. Thiết kế hợp đồng xử lý yêu cầu xuất/xóa dữ liệu **bất đồng bộ**, không thông báo hoàn tất quá sớm.
-4. Kiểm soát dữ liệu trong cache, log, event, backup, bản xuất và dịch vụ thứ ba.
-5. Thiết kế quyền truy cập, định dạng tệp xuất, bảo mật kênh tải, idempotency và audit.
-6. Viết contract tests cho trạng thái hoàn tất, ngoại lệ lưu giữ, tenant isolation và lỗi tích hợp.
+1. Identify **which data is stored, for what purpose, for how long, and in which systems**.
+2. Distinguish account closure, soft delete, hard delete, pseudonymization, and anonymization.
+3. Design **asynchronous** export/deletion contracts without reporting completion prematurely.
+4. Govern data across caches, logs, events, backups, export files, and third-party services.
+5. Design access permissions, export formats, download-channel security, idempotency, and auditing.
+6. Write contract tests for completion states, retention exceptions, tenant isolation, and integration failures.
 
-## 1. Phạm vi của hợp đồng quyền riêng tư
+## 1. Scope of a Privacy Contract
 
-Một **hợp đồng API về dữ liệu cá nhân** không chỉ mô tả JSON schema. Nó cần trả lời ít nhất bảy câu hỏi:
+A **personal data API contract** does more than describe JSON schemas. It must answer at least seven questions:
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 | --- | --- |
-| **Dữ liệu nào?** | Email, số điện thoại, địa chỉ, lịch sử đơn, định danh thiết bị |
-| **Thuộc ai/liên quan đến ai?** | `cus_104`, người nhận hàng, người thanh toán, nhân viên |
-| **Ai có quyền yêu cầu?** | Chính chủ, người đại diện đã xác minh, quản trị có thẩm quyền |
-| **Được giữ vì mục đích gì?** | Thực hiện đơn hàng, bảo hành, báo cáo, phòng chống gian lận |
-| **Trong bao lâu?** | Theo retention rule và thời điểm bắt đầu tính thời hạn đã công bố |
-| **Khi xóa hoặc xuất thì tác động đến đâu?** | Service chính, index, cache, data warehouse, backup, đối tác |
-| **Làm sao biết kết quả?** | Trạng thái job, exception, evidence, lỗi, mốc hoàn tất |
+| **Which data?** | Email, phone, address, order history, device identifiers |
+| **Whose / related to whom?** | `cus_104`, shipping recipients, payers, employees |
+| **Who may request it?** | The subject, a verified representative, an authorized administrator |
+| **Kept for what purpose?** | Order fulfillment, warranty, reporting, fraud prevention |
+| **For how long?** | Per published retention rule and start trigger |
+| **How far do deletions/exports reach?** | Core services, indexes, caches, data warehouses, backups, partners |
+| **How are outcomes known?** | Job statuses, exceptions, evidence, errors, completion milestones |
 
-Một hợp đồng tốt **không hứa quá phạm vi mà hệ thống kiểm soát**. Ví dụ “đã gửi yêu cầu xóa đến đối tác” khác với “đối tác xác nhận đã xóa”; “tệp xuất đã sẵn sàng” khác với “người yêu cầu đã tải tệp”.
+A strong contract **never promises beyond what the system controls**. For instance, “deletion request sent to partner” differs from “partner confirmed deletion”; “export file ready” differs from “requester downloaded the file.”
 
-### Quyền của chủ thể dữ liệu không đồng nhất
+### Data Subject Rights Are Not Uniform
 
-Có thể cần phân biệt:
+It may be necessary to distinguish:
 
-- **Truy cập/cung cấp bản sao dữ liệu**: người có quyền nhận thông tin nào đang được xử lý.
-- **Xuất/di chuyển dữ liệu**: nhận một tập dữ liệu ở dạng máy đọc được theo phạm vi áp dụng.
-- **Xóa dữ liệu**: chấm dứt xử lý hoặc loại bỏ dữ liệu theo phạm vi và ngoại lệ.
-- **Hạn chế xử lý**: giữ một phần dữ liệu nhưng không tiếp tục sử dụng cho một số mục đích.
-- **Sửa dữ liệu**: cập nhật thông tin không chính xác.
-- **Đóng tài khoản**: vô hiệu hóa quyền sử dụng dịch vụ; không tự đồng nghĩa xóa toàn bộ dữ liệu cá nhân.
+- **Access / copy of data:** learning what data is being processed.
+- **Export / portability:** receiving a machine-readable dataset within applicable scope.
+- **Erasure / deletion:** ending processing or removing data per scope and exceptions.
+- **Restriction of processing:** retaining certain records while halting specific uses.
+- **Rectification:** updating inaccurate information.
+- **Account closure:** disabling service access; does not automatically erase all personal data.
 
-Những quyền này có thể có **điều kiện và ngoại lệ khác nhau**. Không dùng một nút “Delete All” với mô tả mơ hồ rồi coi như đã giải quyết mọi nghĩa vụ.
+Each right can carry **different conditions and exceptions**. Do not hide all obligations behind one vague “Delete All” button.
 
-## 2. Bắt đầu từ bản đồ luồng dữ liệu
+## 2. Start from a Data Flow Map
 
-Giả sử khách hàng `cus_104` đặt hàng bằng Sales Portal. Dữ liệu đi qua:
+Suppose customer `cus_104` places orders via Sales Portal. Data flows through:
 
 ~~~mermaid
 flowchart LR
-    C["Khách hàng cus_104"] --> I["Identity / Customer"]
+    C["Customer cus_104"] --> I["Identity / Customer"]
     I --> O["Orders"]
     O --> P["Payments"]
     O --> F["Fulfillment / Shipping"]
@@ -74,45 +74,45 @@ flowchart LR
     E --> W["Analytics warehouse"]
     I --> L["Logs / tracing"]
     O --> B["Backups"]
-    F --> V["Đối tác vận chuyển"]
+    F --> V["Shipping partner"]
 ~~~
 
-Để đáp ứng yêu cầu quyền riêng tư, cần **data inventory** đủ chính xác thay vì chỉ biết tên service.
+To fulfill privacy requests, you need an accurate **data inventory**, not merely a list of service names.
 
-| Nơi lưu/xử lý | Dữ liệu liên quan | Mục đích | Trách nhiệm cần xác định |
+| Storage / Processor | Related Data | Purpose | Ownership to Define |
 | --- | --- | --- | --- |
-| Identity Service | Email, tên, ID người dùng | Tài khoản và xác thực | Chủ dữ liệu hồ sơ |
-| Orders Service | Đơn, địa chỉ giao, người đặt | Thực hiện giao dịch | Chủ dữ liệu đơn |
-| Payment Service | Tham chiếu giao dịch, thông tin cần đối soát | Thanh toán/chứng từ | Phạm vi giữ lại và ngoại lệ |
-| Shipping Service | Tên người nhận, địa chỉ, điện thoại | Giao hàng | Hạn sử dụng sau giao |
-| Search Index | Bản sao tên và thuộc tính phục vụ tìm kiếm | Truy vấn | Xóa/cập nhật theo nguồn |
-| Analytics | Dữ liệu sự kiện và báo cáo | Phân tích | Ẩn danh/giảm thiểu/chính sách riêng |
-| Logs | Request ID, principal, đôi khi PII không mong muốn | Quan sát vận hành | Redaction, TTL, hạn truy cập |
-| Backup | Ảnh chụp dữ liệu | Khôi phục | Chu kỳ lưu, cách ngăn tái xuất hiện |
-| Đối tác | Dữ liệu đã chuyển giao | Thực hiện dịch vụ ngoài | Nghĩa vụ thông báo và xác nhận theo hợp đồng |
+| Identity Service | Email, name, user ID | Account & authentication | Primary profile owner |
+| Orders Service | Orders, delivery address, buyer | Transaction fulfillment | Order data owner |
+| Payment Service | Transaction refs, reconciliation data | Payment & accounting records | Retention scope & exceptions |
+| Shipping Service | Recipient name, address, phone | Delivery | Post-delivery retention window |
+| Search Index | Copied names and searchable attributes | Querying | Delete/update from source |
+| Analytics | Event data and reports | Analytics | Anonymization/minimization/dedicated policy |
+| Logs | Request IDs, principals, sometimes unwanted PII | Ops observability | Redaction, TTL, access limits |
+| Backups | Data snapshots | Recovery | Retention cycle, anti-resurrection on restore |
+| Partners | Transferred data | External service execution | Contractual notice & confirmation duties |
 
-**Bản đồ này phải được cập nhật theo luồng thực tế.** Nếu một event mới bắt đầu chảy sang data warehouse mà inventory không được sửa, endpoint xóa dữ liệu có thể bỏ sót nơi đó dù handler hiện tại vẫn chạy “thành công”.
+**This map must stay aligned with actual flows.** If a new event starts feeding a data warehouse without updating the inventory, the deletion workflow skips that store while still reporting “success.”
 
-### Phân biệt owner, processor và consumer kỹ thuật
+### Distinguish Source Owner, Processor, and Technical Consumer
 
-Một service **sở hữu bản ghi nguồn** thường có thẩm quyền quyết định cập nhật/xóa dữ liệu nghiệp vụ; service nhận event có thể chỉ duy trì bản sao. Nhưng trách nhiệm pháp lý về dữ liệu không tự suy ra từ kiến trúc microservice. Cần ánh xạ cả **trách nhiệm tổ chức và hợp đồng** phù hợp.
+A service **owning the source record** usually decides business updates/deletions; event consumers may only hold replicas. Yet legal data responsibilities cannot be inferred purely from microservice topology. Map **organizational and contractual duties** accordingly.
 
-Khi quyết định ai gửi yêu cầu xóa đến đối tác, đừng chỉ chọn service đang có bảng `customer`. Hãy định nghĩa rõ chủ quy trình, các bên phải phản hồi và điều kiện chấp nhận kết quả.
+When deciding who notifies external partners to delete data, do not pick a service just because it holds a `customer` table. Define workflow ownership, required responders, and acceptance criteria explicitly.
 
-## 3. Dữ liệu cá nhân không chỉ nằm trong field tên và email
+## 3. Personal Data Lives Beyond Name and Email Fields
 
-Một số thông tin rõ là dữ liệu cá nhân: họ tên, số điện thoại, email, địa chỉ. Những giá trị khác có thể cũng liên quan đến một cá nhân khi được liên kết hoặc đối chiếu:
+Some data is obviously personal: full name, phone number, email, street address. Other values also relate to individuals when linked or cross-referenced:
 
-- User ID, customer ID, định danh thiết bị hoặc session.
-- Địa chỉ IP, lịch sử truy cập và dữ liệu vị trí trong bối cảnh cụ thể.
-- Lịch sử đơn, giao dịch, yêu cầu hỗ trợ và hành vi sử dụng.
-- Mã đơn hàng nếu có thể dùng để truy ngược người mua.
-- Hash, token giả danh hoặc identifier đã được pseudonymize nhưng vẫn có thể liên kết với người.
-- Văn bản tự do chứa PII không nằm trong field cố định.
+- User IDs, customer IDs, device identifiers, or session IDs.
+- IP addresses, access histories, and location data in specific contexts.
+- Order histories, transactions, support tickets, and usage behavior.
+- Order codes if traceable back to the buyer.
+- Hashes, pseudonymous tokens, or pseudonymized IDs still linkable to a person.
+- Free-text fields holding PII outside fixed schema columns.
 
-### Pseudonymization không tự thành anonymization
+### Pseudonymization Does Not Automatically Become Anonymization
 
-**Pseudonymization** thay một định danh trực tiếp bằng mã khác, ví dụ:
+**Pseudonymization** swaps a direct identifier for another code, e.g.:
 
 ~~~json
 {
@@ -121,19 +121,19 @@ Một số thông tin rõ là dữ liệu cá nhân: họ tên, số điện tho
 }
 ~~~
 
-Nếu có bảng ánh xạ hoặc dữ liệu bổ sung giúp tìm lại `cus_104`, dữ liệu vẫn có thể liên quan đến cá nhân và cần bảo vệ.
+If a mapping table or auxiliary data can trace it back to `cus_104`, the data remains relatable to an individual and needs protection.
 
-**Anonymization** có mục tiêu làm dữ liệu không còn nhận diện được cá nhân theo tiêu chí và bối cảnh áp dụng. Chỉ xóa `email` hoặc thay tên bằng một hash **không đủ** để tuyên bố dữ liệu đã ẩn danh; có thể còn tổ hợp đặc trưng giúp tái nhận diện.
+**Anonymization** aims to prevent identifying individuals under applicable criteria and context. Simply dropping `email` or hashing names **is insufficient** to claim anonymity if quasi-identifier combinations still re-identify people.
 
-### Đừng đưa toàn bộ body vào log
+### Keep Full Bodies Out of Logs
 
-Sai:
+Wrong:
 
 ~~~text
 INFO POST /orders body={"name":"...", "phone":"...", "address":"..."}
 ~~~
 
-Tốt hơn là ghi dữ liệu quan sát tối thiểu:
+Better to record minimal observability data:
 
 ~~~json
 {
@@ -145,64 +145,64 @@ Tốt hơn là ghi dữ liệu quan sát tối thiểu:
 }
 ~~~
 
-Ngay cả ID cũng có thể là thông tin nhạy cảm trong ngữ cảnh nhất định; audit/log cần quyền truy cập và retention riêng.
+Even IDs can be sensitive in certain contexts; logs and audits need dedicated access controls and retention.
 
-## 4. Retention policy là hợp đồng thời gian và mục đích
+## 4. Retention Policy Is a Contract of Time and Purpose
 
-**Retention** là chính sách về việc dữ liệu được giữ bao lâu và sau đó có hành động gì. Một quy tắc cần có:
+**Retention** governs how long data is kept and what happens afterward. A rule must specify:
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question to Answer |
 | --- | --- |
-| Data category | Áp dụng cho bảng, field hoặc loại bản ghi nào? |
-| Purpose | Mục đích xử lý/lưu giữ nào? |
-| Start trigger | Bắt đầu tính từ lúc tạo, kết thúc hợp đồng, giao hàng hay đóng tài khoản? |
-| Period | Thời hạn được xác định theo chính sách hợp lệ nào? |
-| Exception | Tranh chấp, legal hold, nghĩa vụ khác có thể trì hoãn xử lý không? |
-| Action at expiry | Xóa, ẩn danh, đưa vào kho hạn chế hay bước xử lý khác? |
-| Storage tiers | Bản chính, replica, cache, backup và đối tác được xử lý ra sao? |
-| Evidence | Có bằng chứng đã áp rule và kết quả không? |
+| Data category | Which tables, fields, or record types does it cover? |
+| Purpose | Which processing/storage purpose justifies it? |
+| Start trigger | Does the clock start at creation, contract end, delivery, or account closure? |
+| Period | What duration is set under valid policy? |
+| Exceptions | Can disputes, legal holds, or other obligations pause deletion? |
+| Action at expiry | Delete, anonymize, move to restricted archive, or another step? |
+| Storage tiers | How are primaries, replicas, caches, backups, and partners handled? |
+| Evidence | Is there proof the rule ran and what it did? |
 
-Một ví dụ **giả định để học cách mô hình hóa**, không phải thời hạn pháp luật:
+A **hypothetical example for learning how to model** (not legal timelines):
 
-| Loại dữ liệu | Trigger minh họa | Hành động minh họa |
+| Data Category | Illustrative Trigger | Illustrative Action |
 | --- | --- | --- |
-| Giỏ hàng chưa mua | Sau lần hoạt động cuối | Xóa khi hết hạn chính sách |
-| Phiên đăng nhập | Khi session hết hạn | Thu hồi/loại bỏ theo security policy |
-| Địa chỉ giao tạm | Khi quy trình giao và xử lý liên quan kết thúc | Xóa/giảm thiểu nếu không còn căn cứ giữ |
-| Hồ sơ tài khoản | Khi kết thúc dịch vụ và hết thời hạn áp dụng | Xóa hoặc giới hạn dữ liệu giữ lại |
-| Chứng từ giao dịch | Khi hết nghĩa vụ lưu phù hợp | Xử lý theo lịch và ngoại lệ |
-| Export file | Sau thời gian tải xuống ngắn đã công bố | Xóa tệp và vô hiệu hóa link |
-| Access log | Theo lịch vận hành/bảo mật riêng | Hết hạn và xóa theo cấu hình |
+| Abandoned cart | After last activity | Delete when policy window expires |
+| Login session | When session expires | Revoke/remove per security policy |
+| Temporary delivery address | When delivery & related handling finish | Delete/minimize if no retention basis remains |
+| Account profile | When service ends and applicable window closes | Delete or restrict retained subset |
+| Transaction records | When applicable record-keeping duties end | Process on schedule subject to exceptions |
+| Export file | After short published download window | Delete file and invalidate link |
+| Access logs | Per dedicated ops/security schedule | Expire and purge per config |
 
-Không dùng một retention period cho **mọi** dữ liệu chỉ vì tất cả thuộc một khách hàng. Mục đích, loại dữ liệu và nghĩa vụ có thể khác nhau.
+Never apply one uniform retention period to **all** data merely because it belongs to one customer. Purposes, categories, and obligations differ.
 
-## 5. Xác định thời điểm bắt đầu và kết thúc giữ dữ liệu
+## 5. Defining Retention Start and End Timestamps
 
-Một chính sách “giữ 12 tháng” vẫn mơ hồ nếu không trả lời **12 tháng từ khi nào**.
+A rule saying “keep for 12 months” is ambiguous unless it answers **12 months from when**.
 
-Các mốc có thể là:
+Possible anchors:
 
 ~~~text
-createdAt            — tạo tài khoản/bản ghi
-lastActivityAt       — hoạt động cuối
-orderCompletedAt     — giao dịch kết thúc
-contractTerminatedAt — hợp đồng chấm dứt
-consentWithdrawnAt   — ghi nhận sự kiện rút đồng ý
-holdReleasedAt       — ngoại lệ giữ dữ liệu được gỡ
+createdAt            — account/record creation
+lastActivityAt       — last activity
+orderCompletedAt     — transaction completion
+contractTerminatedAt — contract termination
+consentWithdrawnAt   — recorded consent withdrawal
+holdReleasedAt       — retention exception lifted
 ~~~
 
-Ví dụ hai đơn cùng tạo ngày 01 nhưng hoàn thành ở hai tháng khác nhau có thể hết thời hạn theo **orderCompletedAt** ở những ngày khác nhau.
+Two orders created on day 1 yet completed in different months will expire under **`orderCompletedAt`** on different dates.
 
-### Tính thời gian nhất quán
+### Consistent Time Calculation
 
-- Lưu thời điểm sự kiện dưới dạng có timezone rõ (thường UTC) khi phù hợp.
-- Quy định quy tắc tính **tháng lịch** khác với số ngày cố định.
-- Định nghĩa timezone nghiệp vụ nếu mốc là “cuối ngày” theo địa phương.
-- Không tự ý làm mới retention bằng một request đọc dữ liệu nếu policy không cho phép.
-- Cần xử lý sự kiện đến muộn, backfill và sửa dữ liệu lịch sử.
-- Không dựa vào đồng hồ của browser để quyết định hết hạn.
+- Store event timestamps with explicit timezone (usually UTC) where suitable.
+- Define **calendar-month** arithmetic vs. fixed day counts.
+- Specify the business timezone if deadlines mean “end of local day.”
+- Never reset retention clocks merely because someone read the record unless policy permits.
+- Handle late-arriving events, backfills, and historical corrections.
+- Never rely on browser clocks to decide expiration.
 
-Một hợp đồng nội bộ có thể nêu:
+An internal contract might state:
 
 ~~~yaml
 dataCategory: customer-shipping-contact
@@ -213,50 +213,50 @@ actionAtExpiry: delete-or-apply-approved-exception
 timeBasis: UTC
 ~~~
 
-Đây chỉ là YAML minh họa cách mô tả quy tắc; `P6M` thể hiện khoảng sáu tháng theo cách viết dạng duration, **không phải thời hạn pháp luật được khuyến nghị**. Cần xác định rõ cách thực thi tháng lịch trong hệ thống thực tế.
+This YAML illustrates rule modeling; `P6M` expresses a six-month duration format, **not a recommended legal timeframe**. Specify exact calendar-month execution rules in real systems.
 
-## 6. Mô hình vòng đời của một bản ghi
+## 6. Record Lifecycle Model
 
-Không phải mọi bản ghi chỉ có trạng thái `active` hoặc `deleted`. Một mô hình khái niệm:
+Records do not live solely in `active` or `deleted` states. A conceptual state model:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Active
-    Active --> Restricted: Hạn chế xử lý theo chính sách
-    Restricted --> Active: Điều kiện thay đổi hợp lệ
-    Active --> Eligible: Đủ điều kiện kết thúc lưu
-    Restricted --> Eligible: Không còn căn cứ giữ
-    Eligible --> Deleting: Bắt đầu xóa
-    Deleting --> Deleted: Xác nhận phạm vi xử lý
-    Active --> RetainedException: Ngoại lệ giữ dữ liệu được phê duyệt
-    Eligible --> RetainedException: Legal hold / căn cứ khác
-    RetainedException --> Eligible: Ngoại lệ hết hiệu lực
+    Active --> Restricted: Restrict processing per policy
+    Restricted --> Active: Valid condition change
+    Active --> Eligible: Eligible to end retention
+    Restricted --> Eligible: Retention basis expired
+    Eligible --> Deleting: Begin deletion
+    Deleting --> Deleted: Processing scope confirmed
+    Active --> RetainedException: Approved retention exception
+    Eligible --> RetainedException: Legal hold / other basis
+    RetainedException --> Eligible: Exception lifted
     Deleted --> [*]
 ~~~
 
-Trạng thái trên không phải sơ đồ bắt buộc cho mọi ứng dụng. Nó nhắc rằng có thể cần **hạn chế sử dụng**, **xử lý ngoại lệ** và **tiến trình xóa nhiều bước**.
+This diagram is not mandatory for every app; it highlights that **processing restrictions**, **exception handling**, and **multi-step deletion** may all be required.
 
-### Không nhập nhằng dữ liệu và job
+### Do Not Conflate Data State and Job State
 
-Một request xóa có thể được hoàn tất trong khi một phần dữ liệu được giữ theo ngoại lệ đã công bố. Khi đó cần lưu rõ:
+A deletion request can finish while part of the data stays under a published exception. Track clearly:
 
-- Yêu cầu đã được giải quyết hay chưa?
-- Phạm vi nào đã xóa?
-- Phạm vi nào vẫn được giữ có căn cứ?
-- Có bản sao nào đang chờ bước xử lý kỹ thuật không?
-- Kết quả có cho phép tuyên bố “completed” không theo định nghĩa hợp đồng?
+- Has the request been resolved?
+- Which scope was deleted?
+- Which scope remains under a valid basis?
+- Are any copies awaiting technical cleanup?
+- Does the outcome meet the contract's definition of “completed”?
 
-Đừng dùng một boolean `deleted: true` để che toàn bộ sự phức tạp này.
+Never hide all of this complexity behind a single boolean `deleted: true`.
 
-## 7. Đóng tài khoản, soft delete và hard delete
+## 7. Account Closure, Soft Delete, and Hard Delete
 
-### Đóng hoặc vô hiệu hóa tài khoản
+### Account Closure or Disabling
 
-Ví dụ `status = disabled` ngăn người dùng đăng nhập hay tiếp tục sử dụng dịch vụ. Dữ liệu có thể vẫn tồn tại và cần chính sách lưu riêng. Đây **không tự là xóa dữ liệu cá nhân**.
+Setting `status = disabled` blocks login and service use. Data may remain intact under separate retention rules. This **is not automatically personal data erasure**.
 
-### Soft delete
+### Soft Delete
 
-Một cách triển khai:
+Typical implementation:
 
 ~~~sql
 UPDATE customers
@@ -265,61 +265,61 @@ SET deleted_at = :now,
 WHERE id = :customer_id;
 ~~~
 
-Bản ghi vẫn còn trong database. Soft delete có thể giúp khôi phục có kiểm soát và giữ tính toàn vẹn tham chiếu, nhưng **không đáp ứng yêu cầu xóa vật lý** nếu hợp đồng đã cam kết xóa hẳn tại thời điểm đó.
+The row stays in the database. Soft deletes aid controlled recovery and referential integrity, yet **do not satisfy physical deletion** when the contract promises hard removal at that point.
 
-Nếu dùng soft delete:
+If using soft deletes:
 
-- Query đọc thông thường phải loại dữ liệu đã soft-delete.
-- Không để search index vẫn trả thông tin khách hàng.
-- Có retention/TTL hoặc bước xử lý tiếp theo rõ ràng.
-- Các trường nhạy cảm không còn được sử dụng ngoài căn cứ còn hiệu lực.
-- Quyền khôi phục và điều kiện phục hồi được kiểm soát.
+- Normal read queries must exclude soft-deleted rows.
+- Keep search indexes from returning soft-deleted customers.
+- Enforce explicit retention/TTL or follow-up cleanup steps.
+- Stop using sensitive fields beyond any remaining valid basis.
+- Control restore permissions and conditions tightly.
 
-### Hard delete
+### Hard Delete
 
-Một lệnh:
+A statement like:
 
 ~~~sql
 DELETE FROM customers WHERE id = :customer_id;
 ~~~
 
-có thể xóa hàng trong database chính, nhưng không xóa tự động event, file, cache, backup và dữ liệu ở các service khác. Hard delete là **một thao tác kỹ thuật có phạm vi**, không phải bằng chứng hoàn tất toàn hệ thống.
+removes the row in the primary database, yet does not automatically purge events, files, caches, backups, or data in other services. Hard delete is **a scoped technical step**, not system-wide completion proof.
 
-### Crypto-erasure/crypto-shredding
+### Crypto-Erasure / Crypto-Shredding
 
-Trong một số kiến trúc, dữ liệu được mã hóa với khóa riêng và việc hủy khóa có thể khiến ciphertext không thể giải mã theo mô hình bảo mật đặt ra. Nhưng điều này chỉ có hiệu lực nếu:
+In some architectures, data is encrypted with dedicated keys so destroying the key renders ciphertext unreadable under the security model. This holds only if:
 
-- Không còn bản plaintext hoặc khóa khác có thể giải mã.
-- Bản sao khóa, backup khóa, key escrow và cache đã được xét.
-- Thuật toán/quản trị khóa đáp ứng yêu cầu bảo mật.
-- Quy trình hủy khóa có bằng chứng và quyền kiểm soát.
+- No plaintext copies or secondary decryption keys remain.
+- Key replicas, key backups, key escrow, and caches are accounted for.
+- Algorithms and key governance meet security standards.
+- Key destruction has verifiable evidence and access controls.
 
-Không được tuyên bố “đã xóa mọi dữ liệu” chỉ vì đã yêu cầu xóa một khóa trong một hệ thống quản lý khóa mà chưa kiểm tra các điều kiện trên.
+Never claim “all data erased” merely for calling delete on a key in a KMS without verifying every condition above.
 
-## 8. Xóa, ẩn danh và hạn chế xử lý là những kết quả khác nhau
+## 8. Deletion, Anonymization, and Restricted Processing Are Distinct Outcomes
 
-| Kết quả | Dữ liệu còn tồn tại? | Có thể dùng cho mục đích cũ? | Rủi ro |
+| Outcome | Data Still Exists? | Usable for Prior Purpose? | Risk |
 | --- | --- | --- | --- |
-| Disable account | Có thể vẫn còn đầy đủ | Theo chính sách | Nhầm với deletion |
-| Soft delete | Có trong nguồn lưu | Phải giới hạn truy cập/xử lý | Bản sao vẫn hoạt động |
-| Hard delete tại nguồn | Hàng/bản ghi nguồn đã mất | Không tại nguồn đã xóa | Replica/backup/đối tác còn |
-| Pseudonymization | Dữ liệu liên kết gián tiếp còn | Phụ thuộc mục đích và quyền | Có thể tái nhận diện |
-| Anonymization đạt tiêu chí | Không còn gắn được với cá nhân theo tiêu chí áp dụng | Dùng dữ liệu ẩn danh theo chính sách | Tuyên bố ẩn danh sai |
-| Restricted retention | Có, bị khóa cho mục đích thường | Chỉ các mục đích ngoại lệ đã duyệt | Mở rộng sử dụng sai |
+| Disable account | May remain intact | Per policy | Mistaken for deletion |
+| Soft delete | Remains in source store | Must restrict access/processing | Replicas keep operating |
+| Hard delete at source | Source row/record gone | Not at deleted source | Replicas/backups/partners remain |
+| Pseudonymization | Indirectly linkable data remains | Depends on purpose and permissions | Re-identifiable |
+| Valid anonymization | No longer linkable to individuals under applied criteria | Usable as anonymous data per policy | False anonymity claims |
+| Restricted retention | Exists, locked against normal use | Approved exception purposes only | Scope creep in usage |
 
-Một hợp đồng nên sử dụng từ ngữ **chính xác theo hành động đã thực hiện**. Ví dụ:
+Contracts must use wording **faithful to the action actually taken**:
 
-- “Đã vô hiệu hóa tài khoản” là một kết quả.
-- “Đã loại thông tin liên hệ khỏi hệ thống gửi hàng” là một kết quả khác.
-- “Đã hoàn thành xử lý yêu cầu xóa, trừ những bản ghi phải giữ theo ngoại lệ được thông báo” là một kết quả có điều kiện.
+- “Account disabled” is one outcome.
+- “Removed contact details from shipping systems” is another.
+- “Completed deletion request, except records retained under notified exceptions” is a conditional outcome.
 
-Những phát biểu đó có ý nghĩa khác nhau với người dùng, đối tác và bộ phận vận hành.
+Each statement carries a distinct meaning for users, partners, and operations.
 
-## 9. Legal hold và ngoại lệ retention phải có thẩm quyền
+## 9. Legal Holds and Retention Exceptions Require Authority
 
-Một yêu cầu xóa không phải lúc nào cũng dẫn tới xóa ngay mọi dữ liệu. Có thể tồn tại **nghĩa vụ lưu chứng từ**, tranh chấp, điều tra theo quy trình hợp pháp hoặc một ngoại lệ cụ thể.
+A deletion request does not always cause immediate total removal. **Record-keeping duties**, disputes, formal investigations, or specific exceptions may apply.
 
-Một record minh họa:
+Illustrative record:
 
 ~~~json
 {
@@ -332,92 +332,92 @@ Một record minh họa:
 }
 ~~~
 
-`reasonCode` phải dựa trên một **chính sách đã được phê duyệt và thẩm quyền thực tế**, không phải lý do tự tạo mỗi khi việc xóa khó triển khai.
+`reasonCode` must reflect an **approved policy and genuine authority**, never an ad-hoc excuse whenever deletion is inconvenient to build.
 
-Quy trình nên quy định:
+Procedures should specify:
 
-1. Ai có thẩm quyền đặt/gỡ hold?
-2. Hold áp dụng đúng dữ liệu nào, mục đích nào và trong phạm vi nào?
-3. Có ngày rà soát, mốc kết thúc hoặc điều kiện gỡ không?
-4. Dữ liệu giữ lại có bị hạn chế sử dụng không?
-5. Ai được truy cập và log truy cập thế nào?
-6. Khi hold được gỡ, retention/deletion tiếp tục ra sao?
-7. Người yêu cầu được thông báo gì mà không tiết lộ thông tin bị hạn chế công bố?
+1. Who is authorized to place or lift a hold?
+2. Which exact data, purposes, and scopes does the hold cover?
+3. Are review dates, end dates, or release conditions defined?
+4. Is retained data restricted from normal usage?
+5. Who may access it, and how are accesses logged?
+6. When the hold lifts, how do retention/deletion resume?
+7. What is communicated to the requester without disclosing restricted facts?
 
-**Không dùng “legal hold” làm nhãn mặc định để giữ vô hạn dữ liệu**. Và không xóa dữ liệu đang có một nghĩa vụ bảo toàn hợp lệ chỉ vì API nhận request DELETE.
+**Never use “legal hold” as a catch-all label to retain data indefinitely.** Equally, never delete records under a valid preservation duty solely because an API received a DELETE request.
 
-## 10. Xóa trong hệ thống phân tán: một saga có thể cần nhiều bước
+## 10. Deletion in Distributed Systems: Sagas May Span Many Steps
 
-Một yêu cầu liên quan đến `cus_104` có thể cần xử lý:
+A request for `cus_104` may span:
 
 ~~~mermaid
 flowchart TD
-    A["Privacy Service<br/>xác minh và chấp nhận yêu cầu"] --> O["Orders Service"]
+    A["Privacy Service<br/>verifies and accepts request"] --> O["Orders Service"]
     A --> I["Identity Service"]
     A --> P["Payments Service"]
     A --> S["Search Index"]
     A --> W["Analytics"]
-    A --> V["Đối tác theo hợp đồng"]
-    O --> R["Báo kết quả"]
+    A --> V["Contracted Partners"]
+    O --> R["Report outcome"]
     I --> R
     P --> R
     S --> R
     W --> R
     V --> R
-    R --> C["Tổng hợp hoàn tất / ngoại lệ / lỗi"]
+    R --> C["Aggregate completion / exceptions / failures"]
 ~~~
 
-Một workflow có thể áp dụng **orchestration** (Privacy Service điều phối) hoặc **choreography** (sự kiện và các service tự phản ứng). Dù kiến trúc nào, cần có:
+Workflows can use **orchestration** (Privacy Service coordinates) or **choreography** (events and reactive services). Either way, you need:
 
-- ID yêu cầu ổn định.
-- Danh sách hệ thống có nghĩa vụ xử lý.
-- Trạng thái/acknowledgment từ từng hệ thống.
-- Timeout, retry, backoff và dead-letter handling.
-- Cơ chế đối soát những bước thiếu hoặc thất bại.
-- Xử lý ngoại lệ lưu giữ.
-- Bằng chứng và định nghĩa thế nào là hoàn tất.
+- A stable request ID.
+- An inventory of obligated systems.
+- Status/acknowledgments from each system.
+- Timeouts, retries, backoff, and dead-letter handling.
+- Reconciliation for missing or failed steps.
+- Retention-exception handling.
+- Evidence and clear completion criteria.
 
-### Không coi “đã publish event” là “đã xóa”
+### Never Equate “Event Published” with “Deleted”
 
 ~~~text
 Privacy Service publishes PersonalDataDeletionRequested
 → message broker acknowledged publish
-→ Search subscriber chưa nhận
-→ Analytics subscriber đang lỗi
+→ Search subscriber hasn't received it yet
+→ Analytics subscriber is failing
 ~~~
 
-Việc broker xác nhận đã nhận event **không chứng minh tất cả consumer đã xử lý**. Nếu hợp đồng yêu cầu xác nhận toàn hệ thống, cần biết service nào đã xử lý, xử lý dữ liệu nào và kết quả gì.
+Broker publish confirmation **does not prove all consumers executed**. If the contract claims system-wide confirmation, track which services ran, on which data, with what outcome.
 
-### Một service không thể quyết định thay đối tác nếu thiếu bằng chứng
+### A Service Cannot Speak for a Partner Without Confirmation
 
-Nếu dữ liệu đã được gửi cho đơn vị vận chuyển, phải xác định nghĩa vụ thông báo/xác nhận theo thỏa thuận và khả năng thực thi. Không mặc định việc xóa ở hệ thống chính khiến dữ liệu ở bên ngoài biến mất.
+If data went to a shipping carrier, define contractual notification/confirmation duties and feasibility. Never assume deleting locally erases external copies.
 
-Nếu đối tác không xác nhận kịp, trạng thái nội bộ có thể là `waiting_for_external_party` hoặc `action_required`, không giả mạo `completed`.
+If a partner has not confirmed in time, set internal state to `waiting_for_external_party` or `action_required` rather than faking `completed`.
 
-## 11. Ngăn dữ liệu bị tái xuất hiện từ event và bản sao
+## 11. Preventing Data Resurrection from Events and Replicas
 
-Hãy xem tình huống:
+Consider this sequence:
 
 ~~~text
-T0: Search lưu customer cus_104
-T1: Privacy workflow xóa cus_104 khỏi Search
-T2: Event cũ CustomerUpdated(cus_104) được replay
-T3: Search tái tạo customer cus_104
+T0: Search stores customer cus_104
+T1: Privacy workflow deletes cus_104 from Search
+T2: Old event CustomerUpdated(cus_104) is replayed
+T3: Search recreates customer cus_104
 ~~~
 
-Hệ thống đã “xóa” nhưng dữ liệu bị **resurrection** do xử lý event đến muộn.
+The system “deleted” the data, yet **resurrection** brought it back from a stale event.
 
-Một thiết kế tốt có thể dùng:
+Good defenses include:
 
-- Tombstone hoặc trạng thái xóa bền vững cho subject.
-- Phiên bản monotonic của entity/event.
-- Quy tắc “deletion wins” với những event cũ hơn.
-- Event retention/replay policy có xét quyền riêng tư.
-- Idempotent handlers để yêu cầu xóa được xử lý lặp an toàn.
-- Cơ chế rebuild index không nhập lại dữ liệu đã phải loại bỏ.
-- Thử nghiệm replay/backfill sau khi xóa.
+- Durable tombstones or deleted markers per subject.
+- Monotonic entity/event versions.
+- “Deletion wins” precedence over older events.
+- Privacy-aware event retention and replay policies.
+- Idempotent handlers so duplicate deletion requests apply safely.
+- Index rebuilds that skip previously erased subjects.
+- Testing replays and backfills after deletion.
 
-Ví dụ cấu trúc event minh họa:
+Illustrative event payload:
 
 ~~~json
 {
@@ -430,78 +430,78 @@ Ví dụ cấu trúc event minh họa:
 }
 ~~~
 
-Event này cũng có thể chứa **định danh cá nhân**, nên cần giới hạn nội dung và retention. Không phát toàn bộ hồ sơ khách hàng trong event xóa “để consumer biết phải xóa gì”.
+Because this event can still carry **personal identifiers**, minimize its fields and retention. Never put the entire customer profile inside a deletion event “so consumers know what to delete.”
 
-### Outbox và nhất quán tại nguồn
+### Outbox and Source Consistency
 
-Nếu cập nhật database thành đã xóa rồi phát event riêng rẽ, crash có thể xảy ra ở giữa khiến downstream không biết. **Transactional outbox** hoặc cơ chế tương đương có thể giúp gắn thay đổi nguồn với việc phát thông điệp một cách đáng tin hơn. Dù vậy downstream vẫn cần idempotency và acknowledgment vì việc phân phối lại có thể xảy ra.
+Updating a database to deleted and publishing an event in separate steps risks crashing in between, leaving downstream unaware. A **transactional outbox** or equivalent couples source changes with message emission more reliably. Downstream consumers still require idempotency and acknowledgments because redeliveries still happen.
 
-## 12. Backup và restore: xóa khỏi hệ thống trực tuyến chưa là xóa khỏi mọi nơi
+## 12. Backups and Restores: Erased Online Does Not Mean Erased Everywhere
 
-Backup là trường hợp khó vì được thiết kế để giữ dữ liệu phục hồi trong một khoảng thời gian nhất định.
+Backups are tricky because they exist specifically to preserve recoverable snapshots over a window.
 
-Một hợp đồng trung thực phải phân biệt:
+An honest contract distinguishes:
 
-1. **Online deletion:** dữ liệu không còn hoạt động tại hệ thống chính/replica dùng cho nghiệp vụ.
-2. **Backup retention:** bản sao lưu còn tồn tại cho đến khi hết chu kỳ được phép.
-3. **Access restriction:** backup không được dùng cho mục đích thường và được bảo vệ riêng.
-4. **Restore procedure:** nếu khôi phục một bản cũ, có bước tái áp dụng deletion/tombstone trước khi mở lại dữ liệu cho ứng dụng.
-5. **Final expiry:** backup được loại bỏ theo retention schedule và ngoại lệ được áp dụng.
+1. **Online deletion:** data is no longer active in live business primaries/replicas.
+2. **Backup retention:** backup snapshots persist until their allowed cycle expires.
+3. **Access restriction:** backups are barred from normal business use and secured separately.
+4. **Restore procedure:** if an older snapshot is restored, a re-deletion/tombstone step reapplies before reopening the app.
+5. **Final expiry:** backups expire per retention schedule and applicable exceptions.
 
-### Kịch bản nguy hiểm
+### Dangerous Scenario
 
 ~~~text
-Ngày 1: Khách yêu cầu xóa → database chính xóa
-Ngày 2: Backup từ ngày trước được khôi phục vì sự cố
-Ngày 3: Dữ liệu khách xuất hiện trở lại trong ứng dụng
+Day 1: Customer requests deletion → primary DB deletes record
+Day 2: Yesterday's backup is restored due to an outage
+Day 3: Customer data reappears in the live app
 ~~~
 
-Để tránh:
+To prevent this:
 
-- Duy trì nhật ký/cơ chế tối thiểu về các yêu cầu xóa đã được áp dụng.
-- Khi restore, tái áp dụng quyết định xóa/hạn chế xử lý trước khi đưa dữ liệu ra phục vụ.
-- Kiểm tra consistency giữa bản khôi phục và các hệ thống downstream.
-- Thực hiện drill khôi phục có test dữ liệu đã xóa.
-- Quy định thời hạn backup còn giữ và cách xử lý khi hết hạn.
+- Maintain a minimal log/mechanism of applied deletion requests.
+- On restore, reapply deletion/restriction decisions before serving traffic.
+- Reconcile consistency between restored state and downstream systems.
+- Run restore drills testing deleted-data suppression.
+- Define backup retention windows and expiration cleanup.
 
-**Không hứa “mọi byte biến mất ngay” nếu backup có chu kỳ hợp lệ khác**. Hợp đồng phải minh bạch về những ngoại lệ có căn cứ và cơ chế bảo vệ trong thời gian còn lưu.
+**Never promise “every byte vanishes instantly” if backups follow a valid separate schedule.** Be transparent about justified exceptions and protections during backup lifetime.
 
-## 13. Cache, index, log, analytics và tệp xuất cũng phải có quy tắc
+## 13. Caches, Indexes, Logs, Analytics, and Exports Need Rules Too
 
-Một checklist hệ thống phụ trợ:
+Supporting-system checklist:
 
-| Khu vực | Rủi ro | Hành động cần thiết |
+| Area | Risk | Required Action |
 | --- | --- | --- |
-| Cache ứng dụng | Hồ sơ cũ vẫn được trả sau khi xóa | Invalidation/TTL và access check |
-| CDN/shared cache | Dữ liệu trả sang caller khác | Cache policy và key theo quyền; no-store khi phù hợp |
-| Search index | Kết quả tìm kiếm còn thông tin cá nhân | Xóa/update index và chống replay |
-| Data warehouse | Dữ liệu đã sao chép không theo nguồn | Xóa/ẩn danh/hạn chế theo scope và luật áp dụng |
-| Monitoring logs | Request body chứa PII | Redaction, hạn truy cập, retention, deletion plan |
-| Error tracking | Stack trace kèm email/token | Data minimization, cấu hình thu thập |
-| Webhook/event | Dữ liệu đã gửi cho subscriber | Contract retention và thông báo downstream |
-| Export file | Bản sao chứa nhiều thông tin nhạy cảm | TTL, bảo vệ tải, xóa file sau thời hạn |
-| Backup | Dữ liệu lịch sử còn trong snapshot | Chu kỳ lưu và restore re-deletion |
-| Thiết bị client | Bản tải xuống đã rời server | Không thể tự bảo đảm xóa mọi bản sao tại phía nhận |
+| Application cache | Stale profile still served post-deletion | Invalidation/TTL and access checks |
+| CDN / shared cache | Data served to another caller | Scoped cache policies/keys; `no-store` where fitting |
+| Search index | Search hits retain personal info | Delete/update index and guard against replays |
+| Data warehouse | Replicated data diverges from source | Delete/anonymize/restrict per scope and applicable rules |
+| Monitoring logs | Request bodies contain PII | Redaction, access limits, retention, deletion plan |
+| Error tracking | Stack traces include emails/tokens | Data minimization, capture configuration |
+| Webhooks / events | Data already delivered to subscribers | Contract retention and downstream notices |
+| Export files | Copies holding broad sensitive info | TTL, download protection, delete files on expiry |
+| Backups | Historical data inside snapshots | Retention cycle and restore re-deletion |
+| Client devices | Downloaded copies left the server | Cannot unilaterally guarantee deletion on recipient side |
 
-Điểm cuối đặc biệt quan trọng: khi một người dùng hoặc đối tác đã tải file, server **không thể đơn phương bảo đảm** mọi bản sao bên ngoài sẽ bị xóa. Hợp đồng phải nói rõ ranh giới kiểm soát, nghĩa vụ của bên nhận và các giới hạn thực tế.
+The final row matters deeply: once a user or partner downloads a file, the server **cannot unilaterally guarantee** external copies are deleted. Contracts must state control boundaries, recipient duties, and practical limits clearly.
 
-## 14. Tiếp nhận yêu cầu riêng tư: xác minh đúng người trước khi xuất hoặc xóa
+## 14. Intake of Privacy Requests: Verify Identity Before Exporting or Deleting
 
-Hành động xuất toàn bộ hồ sơ có thể nhạy cảm hơn một lần đọc đơn lẻ. Kẻ tấn công có quyền truy cập tạm thời hoặc một user ở tenant khác không được phép yêu cầu file chứa mọi dữ liệu cá nhân.
+Exporting a full profile can be far more sensitive than a single read. Temporary account compromise or cross-tenant users must never be allowed to export someone else's personal data file.
 
-Cần xác định:
+Verify:
 
-- Người yêu cầu là **chính chủ**, đại diện có thẩm quyền hay tổ chức được phép?
-- Credential có đủ mạnh và còn hiệu lực cho thao tác nhạy cảm không?
-- Nếu cần xác minh bổ sung, có **step-up authentication** hay quy trình kiểm tra danh tính phù hợp không?
-- Có cần kiểm tra quyền/quan hệ với nhiều subject trong cùng tài khoản gia đình hoặc doanh nghiệp không?
-- Có nguy cơ **account enumeration** khi tìm subject ID không?
-- Trường nào thuộc subject và trường nào thuộc người khác trong cùng một bản ghi?
-- Yêu cầu có thể bị lặp hoặc dùng để gây tải/DoS không?
+- Is the requester the **subject**, an authorized representative, or a permitted organization?
+- Are credentials strong and fresh enough for a sensitive operation?
+- If extra assurance is needed, is **step-up authentication** or an identity-verification workflow enforced?
+- Must permissions/relationships across multiple subjects in a family or business account be checked?
+- Is there an **account enumeration** risk when looking up subject IDs?
+- Which fields belong to the subject vs. third parties inside the same record?
+- Could requests be spammed to trigger load or DoS?
 
-### Không tin subject ID trong body
+### Never Trust `subjectId` in the Body
 
-Sai về ranh giới tin cậy:
+Trust-boundary bug:
 
 ~~~http
 POST /v1/privacy-requests HTTP/1.1
@@ -511,29 +511,29 @@ Content-Type: application/json
 {"subjectId":"cus_999","type":"export"}
 ~~~
 
-Nếu server tin `subjectId` mà không xác minh quan hệ, user có thể xuất dữ liệu người khác.
+If the server trusts `subjectId` without verifying the relationship, a user can export someone else's data.
 
-Một thiết kế tự phục vụ rõ hơn:
+A clearer self-service design:
 
 ~~~text
 POST /v1/me/privacy-requests
 ~~~
 
-`me` được server xác định từ principal đã xác thực và ánh xạ đáng tin. Với đại diện/quản trị viên, nên có **operation riêng** cùng quyền, lý do và bằng chứng đại diện thay vì tái dùng tự do một field `subjectId`.
+`me` resolves server-side from the authenticated principal and trusted mappings. For representatives/admins, provide a **separate operation** with dedicated permissions, justification, and delegation proof rather than freely accepting `subjectId`.
 
-### Chống khai thác quyền riêng tư như kênh rò dữ liệu
+### Prevent Privacy Endpoints from Acting as Leak Channels
 
-Đừng để endpoint kiểm tra trạng thái yêu cầu tiết lộ:
+Never let a status endpoint reveal:
 
 ~~~text
-"Không thể xuất vì email victim@example.com không thuộc bạn"
+"Cannot export because email victim@example.com does not belong to you"
 ~~~
 
-khi caller không được biết email đó có tồn tại. Tương tự, thông báo một yêu cầu xóa đã được gửi có thể tạo kênh quan sát tài khoản của người khác nếu không bảo vệ.
+when the caller has no right to know that email exists. Likewise, announcing that a deletion request was sent can probe whether someone else holds an account unless protected.
 
-## 15. Mô hình tài nguyên API cho yêu cầu xóa hoặc xuất
+## 15. API Resource Model for Deletion and Export Requests
 
-Một cách thiết kế là coi **privacy request** như một tài nguyên có vòng đời:
+One clean model treats a **privacy request** as a stateful resource:
 
 ~~~text
 POST /v1/me/privacy-requests
@@ -541,9 +541,9 @@ GET  /v1/me/privacy-requests/{requestId}
 GET  /v1/me/privacy-requests/{requestId}/result
 ~~~
 
-Điều này thuận lợi vì nhiều yêu cầu phải xử lý ở nhiều hệ thống, không hoàn tất ngay trong một request HTTP.
+This works well because multi-system workflows rarely finish inside one HTTP request.
 
-Các thuộc tính cơ bản:
+Core attributes:
 
 ~~~json
 {
@@ -560,20 +560,20 @@ Các thuộc tính cơ bản:
 }
 ~~~
 
-Schema trên là **minh họa**, không phải chuẩn bắt buộc. Ngữ nghĩa `type` là loại yêu cầu (export/deletion), không phải Problem Details type; cần đặt trong bối cảnh tài nguyên rõ ràng.
+This schema is **illustrative**, not a mandatory standard. `type` here means request kind (export/deletion), not Problem Details `type`; keep resource context unambiguous.
 
-### `201 Created` hay `202 Accepted`?
+### `201 Created` or `202 Accepted`?
 
-Cả hai có thể hợp lý trong thiết kế khác nhau:
+Both can fit depending on design intent:
 
-- **`201 Created`** khi API muốn nhấn mạnh đã tạo xong **tài nguyên privacy request**, cùng `Location`.
-- **`202 Accepted`** khi API muốn nhấn mạnh **yêu cầu được chấp nhận để xử lý sau**, nhưng kết quả nghiệp vụ chưa hoàn tất.
+- **`201 Created`** when emphasizing that the **privacy request resource** itself was created, alongside `Location`.
+- **`202 Accepted`** when emphasizing that **the request was accepted for deferred processing** whose business outcome is not yet complete.
 
-Nếu chọn `202`, body cần trạng thái như `queued`, không tuyên bố đã xóa hoặc đã xuất. Nếu chọn `201`, cũng không tự có nghĩa quá trình xóa đã hoàn tất; tài nguyên được tạo có thể vẫn `queued`. **Hợp đồng phải phân biệt tạo resource request với hoàn thành công việc riêng tư.**
+If using `202`, return a state like `queued`—never claim deletion or export already finished. Even with `201`, the created resource may still be `queued`. **Contracts must separate creating the request resource from completing the privacy job.**
 
-## 16. Ví dụ HTTP: gửi yêu cầu xuất dữ liệu
+## 16. HTTP Example: Submitting a Data Export Request
 
-Client tự phục vụ gửi:
+Self-service client sends:
 
 ~~~http
 POST /v1/me/privacy-requests HTTP/1.1
@@ -592,7 +592,7 @@ Idempotency-Key: privacy-export-req-20261127-1
 }
 ~~~
 
-Server xác thực người dùng, kiểm tra điều kiện quyền và tạo yêu cầu:
+The server authenticates the user, checks permissions, and creates the request:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -611,55 +611,55 @@ Cache-Control: no-store
 }
 ~~~
 
-Điều cần nêu rõ:
+Points to make explicit:
 
-- `202` chỉ có nghĩa **đã nhận để xử lý**, không bảo đảm tệp đã sẵn sàng.
-- `Location` chỉ tài nguyên theo dõi trong **quy ước của API**; không phải tất cả phản hồi `202` bắt buộc có header này.
-- Server tự suy ra subject từ principal hợp lệ; không tin một subject ID tùy ý.
-- `Idempotency-Key` nếu được hỗ trợ có hợp đồng về phạm vi, TTL, payload và kết quả lặp.
-- `Cache-Control: no-store` giúp hạn chế cache response nhạy cảm; các tầng vẫn cần bảo vệ logging.
+- `202` means **accepted for processing**, not that the file is ready.
+- `Location` points to the tracking resource under **this API's convention**; not every `202` response requires it.
+- The server derives the subject from the verified principal, never trusting arbitrary subject IDs.
+- If `Idempotency-Key` is supported, contract its scope, TTL, payload matching, and replay behavior.
+- `Cache-Control: no-store` curbs caching sensitive responses; all layers must still protect logs.
 
-Không ghi file xuất vào body của response tạo request chỉ vì muốn giảm một round trip nếu quá trình có thể dài, tốn tài nguyên hoặc đòi kiểm tra quyền bổ sung.
+Never inline export files directly in the creation response merely to save one round trip if generation can be slow, resource-heavy, or need extra verification.
 
-## 17. Trạng thái của yêu cầu là một hợp đồng riêng
+## 17. Request Status Is Its Own Contract
 
-Một mô hình trạng thái có thể gồm:
+A state machine might include:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Submitted
-    Submitted --> VerificationRequired: Cần kiểm tra danh tính thêm
-    VerificationRequired --> Queued: Xác minh đạt
-    Submitted --> Queued: Đủ điều kiện
+    Submitted --> VerificationRequired: Extra identity check needed
+    VerificationRequired --> Queued: Verification passed
+    Submitted --> Queued: Eligible
     Queued --> Processing
-    Processing --> WaitingExternal: Chờ service/đối tác
-    WaitingExternal --> Processing: Nhận xác nhận
-    Processing --> Completed: Đủ điều kiện hoàn tất
-    Processing --> PartiallyCompleted: Có ngoại lệ/giới hạn được công bố
-    Submitted --> Denied: Không đủ điều kiện
-    VerificationRequired --> Denied: Không xác minh hợp lệ
-    Processing --> Failed: Lỗi cần can thiệp
-    Completed --> Expired: Hết hạn kết quả export
+    Processing --> WaitingExternal: Awaiting service/partner
+    WaitingExternal --> Processing: Confirmation received
+    Processing --> Completed: Completion criteria met
+    Processing --> PartiallyCompleted: Published exceptions/limits apply
+    Submitted --> Denied: Ineligible
+    VerificationRequired --> Denied: Verification failed
+    Processing --> Failed: Error requiring intervention
+    Completed --> Expired: Export artifact expired
 ~~~
 
-Tùy nghiệp vụ, có thể thêm `cancelled`, `retrying` hoặc `action_required`. Không nên đưa tất cả trạng thái lên client nếu chúng chỉ là chi tiết nội bộ, nhưng cần **định nghĩa những trạng thái công khai mà client phải xử lý**.
+Depending on domain needs, add `cancelled`, `retrying`, or `action_required`. Keep internal-only steps off the public API while **defining every public state clients must handle**.
 
-| Trạng thái minh họa | Ý nghĩa với client |
+| Illustrative Status | Meaning to Client |
 | --- | --- |
-| `submitted` | Hệ thống đã ghi nhận request |
-| `verification_required` | Cần bước xác minh được hướng dẫn |
-| `queued` | Chờ xử lý |
-| `processing` | Đang thực hiện |
-| `waiting_external` | Chưa có xác nhận từ một thành phần liên quan |
-| `completed` | Đã hoàn tất **theo định nghĩa scope/ngoại lệ của hợp đồng** |
-| `partially_completed` | Chỉ một phần kết quả đã được xử lý; phải nêu phần còn lại |
-| `denied` | Không đủ điều kiện sau đánh giá |
-| `failed` | Xử lý lỗi không được giải quyết tự động |
-| `expired` | Kết quả/tệp không còn khả dụng sau hạn đã công bố |
+| `submitted` | System recorded the request |
+| `verification_required` | Guided verification step needed |
+| `queued` | Awaiting processing |
+| `processing` | Currently executing |
+| `waiting_external` | Missing confirmation from an external party |
+| `completed` | Finished **per the contract's scope/exception definition** |
+| `partially_completed` | Only part of the scope succeeded; remaining parts reported |
+| `denied` | Ineligible upon evaluation |
+| `failed` | Error unresolved automatically |
+| `expired` | Export artifact/result no longer available after published window |
 
-**GET trạng thái trả `200 OK`** nếu lần đọc resource request thành công, kể cả khi `status = failed` hoặc `status = denied`. HTTP status mô tả **lần đọc**, còn body mô tả **kết quả của workflow**.
+**Status GETs return `200 OK`** when reading the request resource succeeds—even when `status = failed` or `status = denied`. The HTTP status describes the **read**, while the body describes the **workflow outcome**.
 
-## 18. Đọc trạng thái và phản hồi kết quả
+## 18. Reading Status and Returning Results
 
 ~~~http
 GET /v1/me/privacy-requests/prq_801 HTTP/1.1
@@ -686,17 +686,17 @@ Cache-Control: no-store
 }
 ~~~
 
-Các mốc thời gian trong ví dụ là **thời gian giả định để minh họa**, không phải SLA pháp lý.
+Timestamps above are **hypothetical illustration times**, not legal SLAs.
 
-Các bất biến:
+Invariants:
 
-- Chỉ caller được phép mới xem được request/status.
-- `completedAt` không có trước khi workflow thực sự đạt tiêu chí.
-- Với export, `downloadPath` chỉ xuất hiện khi có kết quả được phép tải.
-- `availableUntil` có định nghĩa thời gian UTC rõ và được server thực thi.
-- Các trường gắn với subject khác không được lộ qua status.
+- Only authorized callers may view the request/status.
+- `completedAt` is absent until workflow criteria truly finish.
+- For exports, `downloadPath` appears only when an authorized downloadable artifact exists.
+- `availableUntil` uses explicit UTC time and is enforced server-side.
+- Fields belonging to other subjects never leak via status.
 
-### Kết quả bị từ chối
+### Denied Outcome
 
 ~~~http
 HTTP/1.1 200 OK
@@ -711,13 +711,13 @@ Cache-Control: no-store
 }
 ~~~
 
-Phản hồi này vẫn có thể là `200` vì client **đọc thành công** tài nguyên request đã tồn tại. Nếu ngay từ lúc POST một yêu cầu mới, server biết caller không có quyền tạo, nó nên trả lỗi HTTP phù hợp, không tạo job chỉ để đánh dấu `denied` mà không có lý do thiết kế.
+This response can still be `200` because the client **successfully read** an existing request resource. If the server knows right at `POST` time that a caller lacks permission to create a request, return the appropriate HTTP error immediately rather than creating a job just to mark it `denied` without reason.
 
-## 19. Hợp đồng xóa: định nghĩa rõ “hoàn tất”
+## 19. Deletion Contracts: Defining “Completed” Precisely
 
-Một privacy request xóa có thể đi qua nhiều hệ thống. Không nên trả một trạng thái cuối đơn giản nếu chưa xác định **phạm vi xóa**.
+A deletion workflow may span many systems. Avoid returning a simplistic final status without defining **deletion scope**.
 
-Ví dụ kết quả có cấu trúc:
+Structured outcome example:
 
 ~~~json
 {
@@ -737,31 +737,31 @@ Ví dụ kết quả có cấu trúc:
 }
 ~~~
 
-Các tên category là **quy ước của API**, không phải một danh mục chuẩn bắt buộc. Không đưa ID bản ghi, thông tin đối tác hay lý do nhạy cảm chưa được phép công bố chỉ vì muốn có nhiều chi tiết.
+Category names are **API conventions**, not a mandatory catalog. Never include record IDs, partner identities, or undisclosed sensitive reasons merely to add detail.
 
-### Lựa chọn trạng thái phải trung thực
+### Status Choices Must Be Honest
 
-- `completed`: mọi nghĩa vụ thuộc scope **được định nghĩa là đã giải quyết** (bao gồm ngoại lệ đã xử lý đúng, nếu hợp đồng cho phép).
-- `partially_completed`: còn phần chưa xử lý hoặc scope bị giới hạn; không ngụ ý đã xóa toàn bộ.
-- `waiting_external`: đang chờ xác nhận ngoài hệ thống.
-- `failed`: quy trình không thể tiếp tục tự động; có hành động vận hành cần thiết.
-- `denied`: không thể thực hiện theo điều kiện/thẩm quyền.
+- `completed`: all obligations in scope **are defined as resolved** (including properly handled exceptions if the contract allows).
+- `partially_completed`: parts remain pending or scope was bounded; never implies total erasure.
+- `waiting_external`: awaiting outside confirmation.
+- `failed`: workflow cannot continue automatically; operational action needed.
+- `denied`: ineligible under policy/authority.
 
-Nếu retained category được phép giữ theo ngoại lệ, trạng thái cuối có thể vẫn là `completed_with_exceptions` theo một contract khác. Điều thiết yếu là **định nghĩa cụ thể của trạng thái, phần giữ lại và cách truyền thông tin**; không bắt mọi hệ thống phải dùng đúng tên như ví dụ.
+If retained categories are permitted under exceptions, another contract might name the terminal state `completed_with_exceptions`. What matters is **exact definitions of states, retained subsets, and communication**, not forcing every API to copy these exact strings.
 
-### DELETE response không đủ làm chứng cứ xóa toàn cục
+### A `DELETE` Response Is Not Proof of Global Deletion
 
 ~~~http
 HTTP/1.1 204 No Content
 ~~~
 
-chỉ nói một request HTTP đã xử lý thành công mà không có response body. Nó **không tự diễn đạt tiến trình xóa phân tán**, không có danh sách ngoại lệ, và không phải chứng chỉ dữ liệu đã biến mất ở mọi nơi.
+merely says an HTTP request succeeded with no response body. It **does not express distributed deletion progress**, lists no exceptions, and certifies nothing about copies elsewhere.
 
-Nếu API thực hiện xóa đồng bộ một tài nguyên đơn lẻ và bảo đảm đúng phạm vi, `204` có thể phù hợp. Nếu cần workflow dài, mô hình privacy request/job giúp kết quả trung thực hơn.
+If an API deletes a single resource synchronously within guaranteed scope, `204` fits. For long workflows, a privacy-request/job resource gives far more truthful semantics.
 
-## 20. Quy tắc idempotency và xóa lặp an toàn
+## 20. Idempotency Rules and Safe Repeated Deletion
 
-Lời gọi tạo/xử lý yêu cầu xóa có thể gặp timeout hoặc reset kết nối sau khi server đã ghi yêu cầu.
+Request creation or deletion processing can hit timeouts or connection resets after the server persists the request.
 
 ~~~mermaid
 sequenceDiagram
@@ -770,73 +770,73 @@ sequenceDiagram
     participant P as Privacy Service
     participant D as Database
     C->>G: POST privacy request + Idempotency-Key
-    G->>P: Chuyển request
-    P->>D: Tạo prq_802 thành công
+    G->>P: Forward request
+    P->>D: Create prq_802 successfully
     D-->>P: COMMIT
-    Note over G: Hết thời gian chờ
+    Note over G: Timeout waiting
     G-->>C: 504 Gateway Timeout
-    C->>G: Retry cùng key và payload
-    G-->>C: Trả lại cùng kết quả/request theo contract
+    C->>G: Retry same key and payload
+    G-->>C: Return same result/request per contract
 ~~~
 
-**`504` không chứng minh request chưa được tạo**, nên retry với key mới có thể sinh hai workflow xử lý đồng thời.
+**`504` does not prove the request was not created**, so retrying with a fresh key can spawn two concurrent workflows.
 
-Một hợp đồng idempotency cần xác định:
+An idempotency contract must define:
 
-- Phạm vi key (theo user, tenant, operation hoặc resource).
-- Key giống nhau + payload giống nhau trả kết quả nào?
-- Key giống nhau + payload khác nhau bị từ chối thế nào?
-- TTL của key và trạng thái lưu kết quả.
-- Nhiều request xóa trùng subject có được hợp nhất không?
-- Replay event xóa có gây tác dụng phụ ngoài mong muốn không?
+- Key scope (by user, tenant, operation, or resource).
+- What same key + same payload returns.
+- How same key + different payload is rejected.
+- Key TTL and stored outcome state.
+- Whether duplicate deletion requests for the same subject coalesce.
+- Whether replaying deletion events causes unintended side effects.
 
-Xử lý xóa thường cần idempotent ở cả **bước nghiệp vụ và consumer**: một bản ghi đã bị xóa không nên được tái tạo hoặc làm workflow thất bại chỉ vì nhận lại cùng event.
+Deletion logic usually needs idempotency in both **business steps and consumers**: an already-deleted record must not be recreated or fail the workflow simply because the same event arrived twice.
 
-## 21. Xuất dữ liệu cá nhân: định nghĩa phạm vi và tính đầy đủ
+## 21. Exporting Personal Data: Defining Scope and Completeness
 
-“Export my data” là yêu cầu quá mơ hồ nếu không nêu rõ dữ liệu nào được cung cấp.
+“Export my data” is too vague without specifying exactly what is included.
 
-Một hợp đồng xuất cần xác định:
+An export contract must define:
 
-| Phần | Câu hỏi |
+| Section | Question |
 | --- | --- |
-| Subject | Dữ liệu thuộc về người được xác minh nào? |
-| Categories | Hồ sơ, đơn hàng, giao dịch, lịch sử sự kiện, nội dung người dùng cung cấp? |
-| Time range | Tất cả thời gian được phép hay một khoảng? |
-| Source systems | Nguồn nào được lấy dữ liệu? |
-| Inclusion | Có bản ghi đang xử lý, đã soft-delete hoặc đang tranh chấp không? |
-| Exclusion | Dữ liệu người khác, bí mật doanh nghiệp hoặc bản ghi ngoài phạm vi quyền? |
-| Format | JSON, CSV, ZIP hay một định dạng khác? |
-| Encoding | UTF-8, cách biểu diễn ngày giờ, số tiền, ký tự Unicode |
-| Completeness | Ảnh chụp tại thời điểm nào? Có dữ liệu đến muộn không? |
-| Delivery | Cách nhận tệp, xác thực, thời hạn link, kiểm tra toàn vẹn |
+| Subject | Which verified person does the data belong to? |
+| Categories | Profile, orders, transactions, event history, user-provided content? |
+| Time range | All permitted history or a bounded window? |
+| Source systems | Which sources feed the export? |
+| Inclusion | Include in-progress, soft-deleted, or disputed records? |
+| Exclusion | Other people's data, trade secrets, out-of-scope records? |
+| Format | JSON, CSV, ZIP, or another format? |
+| Encoding | UTF-8, timestamp formatting, currency/amounts, Unicode handling |
+| Completeness | Snapshot as of when? Can late-arriving data be missing? |
+| Delivery | Retrieval method, authentication, link expiration, integrity checks |
 
-### Quyền truy cập khác quyền nhận bản dữ liệu để chuyển hệ thống
+### Access Rights Differ from Data Portability Exports
 
-Một số chính sách hoặc pháp luật có thể phân biệt **bản sao thông tin đang xử lý** với **dữ liệu đủ điều kiện chuyển giao/portability**. Không tự giả định “export” phải chứa mọi dữ liệu nội bộ, suy luận, thông tin của bên thứ ba hoặc dữ liệu được giữ theo ngoại lệ.
+Some policies or laws distinguish **a copy of data under processing** from **data eligible for portability**. Never assume an “export” must dump internal scores, inferences, third-party info, or exception-retained records.
 
-API cần mô tả tập dữ liệu mình cung cấp, lý do phạm vi phù hợp và cách xử lý trường hợp cần xác minh hoặc được phép loại trừ.
+Document which dataset the API supplies, why that scope fits, and how verification or lawful exclusions work.
 
-### Dữ liệu nhiều người trong một đơn
+### Multiple People in One Order
 
-Một đơn có thể chứa:
+An order may contain:
 
 ~~~json
 {
   "orderId": "ord_517",
   "buyerId": "cus_104",
-  "recipientName": "Một người nhận khác",
+  "recipientName": "A different recipient",
   "items": [
     {"sku": "SKU-RED-01", "quantity": 2}
   ]
 }
 ~~~
 
-Khách hàng yêu cầu export không mặc nhiên có quyền nhận **mọi dữ liệu cá nhân của người nhận khác**, dù cùng đơn. Hợp đồng cần xử lý redaction, tách field và quyền liên quan đến người thứ ba.
+A customer requesting an export does not automatically gain the right to receive **all personal data of another recipient**, even on the same order. Contracts must handle redaction, field separation, and third-party rights.
 
-## 22. Schema export phải có phiên bản và kiểu dữ liệu rõ
+## 22. Export Schemas Must Have Clear Versions and Data Types
 
-Một tệp JSON xuất dữ liệu có thể dùng cấu trúc:
+A JSON export file might use:
 
 ~~~json
 {
@@ -849,7 +849,7 @@ Một tệp JSON xuất dữ liệu có thể dùng cấu trúc:
   },
   "profile": {
     "customerId": "cus_104",
-    "displayName": "Nguyễn An"
+    "displayName": "Nguyen An"
   },
   "orders": [
     {
@@ -862,20 +862,20 @@ Một tệp JSON xuất dữ liệu có thể dùng cấu trúc:
 }
 ~~~
 
-Giải thích:
+Notes:
 
-- `schemaVersion` để client hiểu cấu trúc tệp, không mặc định bằng phiên bản API.
-- `generatedAt` là thời điểm tạo file; `dataAsOf` là mốc logic của dữ liệu nếu có bảo đảm tương ứng.
-- Ngày giờ cần timezone rõ.
-- Số tiền có đơn vị và tiền tệ rõ, không chỉ một chuỗi định dạng theo locale.
-- Các loại dữ liệu được cung cấp được liệt kê trong manifest.
-- Nếu một category không có dữ liệu, cần phân biệt “mảng rỗng” và “category không được đưa vào”.
+- `schemaVersion` tells clients the file structure; do not tie it implicitly to API version.
+- `generatedAt` is file-build time; `dataAsOf` is the logical cut-off if consistency guarantees exist.
+- Timestamps require explicit timezones.
+- Monetary values include explicit units and currencies, not locale-formatted strings.
+- Included data categories are listed in the manifest.
+- Distinguish “empty array” from “category excluded” when a category has no rows.
 
-**Không tuyên bố snapshot tại `dataAsOf` nếu thực tế đọc mỗi service ở một thời điểm khác nhau mà không có cơ chế nhất quán.** Có thể cần ghi độ lệch hoặc phạm vi thời gian của từng nguồn.
+**Never claim a snapshot at `dataAsOf` if services were read at different times with no consistency mechanism.** Document skew or per-source time windows if needed.
 
-### Nếu export gồm nhiều tệp
+### Multi-File Exports
 
-Một manifest có thể liệt kê:
+A manifest can list:
 
 ~~~json
 {
@@ -887,48 +887,48 @@ Một manifest có thể liệt kê:
 }
 ~~~
 
-Nếu cho tải ZIP, phải bảo đảm đường dẫn trong archive được tạo an toàn, tránh tên file có path traversal và kiểm tra quyền trên **toàn bộ nội dung**. Không nhét access token hoặc secret vào tệp manifest.
+When serving ZIP archives, generate archive paths safely to block path traversal and enforce permissions across **all contents**. Never embed access tokens or secrets inside manifest files.
 
-## 23. CSV và JSON: định dạng máy đọc được không đồng nghĩa an toàn
+## 23. CSV and JSON: Machine-Readable Does Not Mean Safe
 
-**CSV** thuận tiện cho bảng tính, nhưng cần định nghĩa:
+**CSV** works nicely with spreadsheets, yet requires defining:
 
-- Encoding, thường UTF-8.
-- Header và thứ tự cột.
-- Quoting/escaping của dấu phẩy, dấu nháy và newline.
-- Biểu diễn null, số thập phân và thời điểm.
-- Trường lặp/nested được tách ra bảng nào.
-- Khả năng mở trong spreadsheet và nguy cơ công thức.
+- Encoding (usually UTF-8).
+- Headers and column order.
+- Quoting/escaping of commas, quotes, and newlines.
+- Representation of nulls, decimals, and timestamps.
+- How repeated/nested fields split into tables.
+- Spreadsheet opening behavior and formula risks.
 
-### CSV formula injection
+### CSV Formula Injection
 
-Giá trị do người dùng cung cấp bắt đầu bằng `=`, `+`, `-` hoặc `@` có thể được một số ứng dụng bảng tính diễn giải thành công thức. Ví dụ **dữ liệu độc hại minh họa**:
+User-supplied strings starting with `=`, `+`, `-`, or `@` may be interpreted as formulas by spreadsheet apps. Example **illustrative risky input**:
 
 ~~~csv
 customerId,displayName
 cus_104,=1+1
 ~~~
 
-Dù nội dung trên chỉ tính phép cộng, nó minh họa việc một giá trị đầu vào **không còn được xem như text thuần** trong công cụ nhận tệp. Với export CSV dành cho con người mở bằng spreadsheet, cần chính sách chống formula injection theo ứng dụng đích; không vì lý do tiện hiển thị mà âm thầm thay giá trị gốc trong export chuẩn dùng cho trao đổi máy.
+Even though that example merely adds numbers, it shows input **no longer treated as plain text** by the opening tool. For CSV exports meant to be opened by humans in spreadsheets, apply formula-injection defenses suited to target tools—without silently corrupting raw values in canonical machine-interchange exports.
 
-Một lựa chọn là cung cấp **JSON bảo toàn dữ liệu** và bản CSV đã được xử lý an toàn cho spreadsheet với cách xử lý được mô tả rõ. Không dùng một kỹ thuật escape đơn giản rồi tuyên bố giải quyết mọi biến thể công cụ.
+One approach offers **data-preserving JSON** alongside spreadsheet-safe CSV with documented escaping. Never claim a single naive escape covers every spreadsheet variant.
 
-### JSON có lợi thế biểu diễn cấu trúc
+### JSON Strengths for Structure
 
-JSON cho phép tách kiểu boolean, number, array, object và null, nhưng vẫn cần schema và đơn vị rõ. Một số số lớn hoặc decimal có thể không được các runtime JavaScript giữ chính xác nếu biểu diễn thiếu quy ước; dữ liệu tiền nên có cách biểu diễn phù hợp.
+JSON separates booleans, numbers, arrays, objects, and nulls, yet still needs clear schemas and units. Large integers or decimals can lose precision in JavaScript runtimes without conventions; represent money appropriately (e.g., minor units or decimal strings).
 
-## 24. Kênh phân phối export phải bảo vệ dữ liệu sau khi tạo
+## 24. Export Delivery Channels Must Protect Files After Creation
 
-Tệp export thường chứa lượng PII lớn hơn nhiều response API đơn lẻ. Vì vậy **bảo mật tải xuống** cần được thiết kế riêng.
+Export files hold far more PII than a single API response. Design **download security** deliberately.
 
-Các lựa chọn:
+Options:
 
-1. API yêu cầu auth mỗi lần tải tệp.
-2. URL tải có chữ ký và thời hạn rất giới hạn, chỉ khi phù hợp mô hình rủi ro.
-3. Truy cập qua một dịch vụ trung gian kiểm tra quyền và stream tệp.
-4. Yêu cầu xác thực bổ sung hoặc bước xác nhận trước khi tạo/tải đối với dữ liệu nhạy cảm.
+1. API requiring authentication on every file download.
+2. Signed download URLs with very tight TTLs, only when aligned with risk.
+3. Access via an intermediary service checking permissions and streaming bytes.
+4. Extra authentication or confirmation steps before generating/downloading sensitive data.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/me/privacy-requests/prq_801/result HTTP/1.1
@@ -941,32 +941,32 @@ Content-Type: application/json
 Content-Disposition: attachment; filename="personal-data-export.json"
 Cache-Control: no-store
 
-[bytes JSON export]
+[JSON export bytes]
 ~~~
 
-Trong thực tế body phải là JSON hợp lệ; dòng ngoặc vuông là **chú thích minh họa byte tệp**, không phải nội dung JSON.
+In practice the body must be valid JSON; the bracketed line is an **illustrative placeholder for file bytes**, not literal JSON content.
 
-### Signed URL không phải phép miễn kiểm soát quyền
+### Signed URLs Do Not Grant Exemption from Access Controls
 
-Một URL có chữ ký thường hoạt động như **capability**: ai sở hữu URL có thể tải trong thời hạn cho phép. Nó có thể bị lộ qua log, chat, browser history hoặc referrer theo cách triển khai.
+A signed URL normally acts as a **capability**: whoever holds it can download within the validity window. Depending on deployment, it can leak via logs, chat, browser history, or referrers.
 
-Cần cân nhắc:
+Considerations:
 
-- Thời hạn ngắn và giới hạn quyền truy cập.
-- Không log nguyên URL chứa bí mật.
-- Dùng HTTPS.
-- Quy tắc một lần tải hoặc giới hạn số lần tải nếu cần.
-- Chính sách thu hồi và xóa file nguồn.
-- Đúng object, đúng subject/tenant, không URL của request khác.
-- Khi dùng redirect, tránh gửi token Authorization đến host không tin cậy.
+- Short lifetimes and narrow permissions.
+- Never log raw secret-carrying URLs.
+- Require HTTPS.
+- One-time or download-count limits where fitting.
+- Revocation and source-file deletion policies.
+- Exact object, subject/tenant binding—never another request's URL.
+- When redirecting, avoid leaking `Authorization` headers to untrusted hosts.
 
-**Việc trả link không đồng nghĩa người yêu cầu đã tải hoặc đã xem tệp.** Audit hai sự kiện này riêng nếu nghiệp vụ cần.
+**Returning a link does not mean the requester downloaded or viewed the file.** Audit creation and download separately if the domain requires it.
 
-## 25. Vòng đời riêng của tệp export
+## 25. Dedicated Lifecycle for Export Files
 
-Tệp export cũng là một bản sao dữ liệu cá nhân, nên phải có **retention policy riêng**, thường ngắn hơn dữ liệu nguồn theo yêu cầu rủi ro và sử dụng.
+An export file is itself a copy of personal data and requires its **own retention policy**, usually much shorter than source data based on risk and usage.
 
-Một luồng:
+Flow:
 
 ~~~mermaid
 flowchart LR
@@ -976,14 +976,14 @@ flowchart LR
     D --> E["Delete artifact + invalidate link"]
 ~~~
 
-Tệp không nên tồn tại mãi chỉ vì người dùng chưa tải. Nếu hết hạn:
+Files must not sit around forever merely because the user never downloaded them. Once expired:
 
 ~~~http
 GET /v1/me/privacy-requests/prq_801/result HTTP/1.1
 Authorization: Bearer <redacted-access-token>
 ~~~
 
-Server có thể trả `410 Gone` **nếu contract xem tài nguyên kết quả từng tồn tại nhưng không còn khả dụng và muốn công bố điều đó**, hoặc một mã khác phù hợp với chính sách che giấu/bảo mật. `410` không bắt buộc cho mọi tệp hết hạn.
+The server may return `410 Gone` **if the contract treats the result resource as previously existing, now permanently unavailable, and safe to disclose**, or another status matching concealment/security policy. `410` is not mandatory for all expired files.
 
 ~~~http
 HTTP/1.1 410 Gone
@@ -992,38 +992,38 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/export-expired",
-  "title": "Kết quả xuất dữ liệu đã hết hạn",
+  "title": "Data export result has expired",
   "status": 410,
   "code": "EXPORT_EXPIRED"
 }
 ~~~
 
-Nếu người gọi không có quyền với request, server **không nên trả `410` kèm ID/chi tiết để xác nhận file của người khác từng tồn tại**. Kiểm tra quyền trước khi tiết lộ vòng đời.
+If the caller lacks permission on the request, the server **must not return `410` with IDs/details confirming someone else's file once existed**. Check permissions before disclosing lifecycle states.
 
-### Không phụ thuộc vào việc xóa URL
+### Do Not Rely Only on Expiring the URL
 
-Khi URL hết hạn, file nguồn vẫn có thể tồn tại trong object storage hoặc backup. Cần có bước **xóa artifact thực tế**, kiểm chứng lifecycle policy và ngăn link cũ tiếp cận dữ liệu theo thiết kế.
+When a URL expires, the underlying file may still sit in object storage or backups. Implement **actual artifact deletion**, verify storage lifecycle rules, and block stale links from reaching data.
 
-## 26. Lỗi HTTP cho hợp đồng lưu, xóa và xuất
+## 26. HTTP Errors for Retention, Deletion, and Export Contracts
 
-| Tình huống | Status cân nhắc | Ghi chú |
+| Scenario | Status to Consider | Notes |
 | --- | --- | --- |
-| Thiếu hoặc token không hợp lệ | `401 Unauthorized` | Cần `WWW-Authenticate` challenge phù hợp |
-| Caller không có quyền tạo/đọc request | `403 Forbidden` | Không tiết lộ subject khác |
-| Resource yêu cầu không tồn tại hoặc bị che giấu | `404 Not Found` | Bảo vệ chống suy đoán |
-| Request hợp lệ, được chấp nhận xử lý sau | `202 Accepted` | Không chứng minh đã xóa/xuất xong |
-| Tạo resource request hoàn tất | `201 Created` | Phân biệt job resource với nghiệp vụ cuối |
-| Đọc trạng thái job thành công | `200 OK` | Body có thể `status=failed` |
-| Xung đột trạng thái request | `409 Conflict` | Ví dụ không thể tạo workflow mâu thuẫn |
-| Sai điều kiện `If-Match` | `412 Precondition Failed` | Dùng khi điều kiện HTTP không thỏa |
-| Scope/category không hợp lệ | `400` hoặc `422` | Chính sách validation nhất quán |
-| Kết quả export hết hạn và công bố tồn tại | `410 Gone` | Tùy ngữ nghĩa và quyền truy cập |
-| Vượt hạn mức request | `429 Too Many Requests` | `Retry-After` nếu có |
-| Service liên quan không sẵn sàng | `503 Service Unavailable` | Retry/backoff có giới hạn |
-| Gateway chờ service quá hạn | `504 Gateway Timeout` | Không kết luận request chưa được ghi |
-| Không nhận HTTP response | **Không có HTTP status** | Lỗi transport/timeout phía client |
+| Missing or invalid token | `401 Unauthorized` | Needs appropriate `WWW-Authenticate` challenge |
+| Caller lacks permission to create/read request | `403 Forbidden` | Disclose nothing about other subjects |
+| Requested resource missing or concealed | `404 Not Found` | Protects against enumeration |
+| Valid request accepted for deferred work | `202 Accepted` | Does not prove deletion/export completed |
+| Request resource creation completed | `201 Created` | Distinguish job resource from final business outcome |
+| Reading job status succeeds | `200 OK` | Body may report `status=failed` |
+| Request state conflict | `409 Conflict` | E.g., cannot create conflicting workflow |
+| `If-Match` precondition failed | `412 Precondition Failed` | Used when HTTP precondition fails |
+| Invalid scope/category | `400` or `422` | Consistent validation policy |
+| Export expired and disclosure allowed | `410 Gone` | Depends on semantics and authorization |
+| Request rate limit exceeded | `429 Too Many Requests` | Include `Retry-After` if applicable |
+| Dependent service unavailable | `503 Service Unavailable` | Bounded retry/backoff |
+| Gateway timed out waiting for service | `504 Gateway Timeout` | Do not conclude request was not persisted |
+| No HTTP response received | **No HTTP status** | Client-side transport/timeout failure |
 
-### Lỗi có cấu trúc
+### Structured Error
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -1032,17 +1032,17 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/privacy-request-forbidden",
-  "title": "Không đủ quyền với yêu cầu này",
+  "title": "Not authorized for this request",
   "status": 403,
   "code": "PRIVACY_REQUEST_FORBIDDEN"
 }
 ~~~
 
-`code` là extension của API, không phải thành viên chuẩn bắt buộc của Problem Details. Không gửi `subjectEmail` hoặc ID tenant thật của người khác trong lỗi để giải thích vì sao caller bị từ chối.
+`code` is an API extension, not a mandatory member of Problem Details. Never include `subjectEmail` or someone else's tenant ID in errors explaining why the caller was denied.
 
-### Lỗi một downstream không hoàn tất không đồng nghĩa mọi lần GET phải 500
+### Downstream Failures Do Not Mean Every GET Must Return 500
 
-Nếu job xóa thất bại một bước, đọc trạng thái job vẫn có thể trả:
+If a deletion job hits a snag on one step, reading its status can still return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1056,68 +1056,68 @@ Content-Type: application/json
 }
 ~~~
 
-`200` mô tả thành công của **GET**, còn body mô tả công việc đang bị vướng. Chỉ dùng `5xx` khi request HTTP hiện tại thực sự gặp lỗi server.
+`200` reflects a successful **GET**, while the body describes the stalled workflow. Reserve `5xx` for when the current HTTP request itself encounters a server error.
 
-## 27. Tránh rò dữ liệu qua pagination, filtering và metadata export
+## 27. Preventing Leaks via Pagination, Filtering, and Export Metadata
 
-Một endpoint liệt kê yêu cầu riêng tư:
+Endpoint listing privacy requests:
 
 ~~~http
 GET /v1/me/privacy-requests?limit=20&sort=-requestedAt HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Server phải:
+The server must:
 
-1. Lấy principal đã xác thực.
-2. Xác định phạm vi subject/tenant được phép.
-3. **Lọc theo quyền trước** khi sort, count và pagination.
-4. Tạo cursor gắn với phạm vi quyền.
-5. Trả chỉ metadata được phép.
+1. Extract the authenticated principal.
+2. Determine the permitted subject/tenant scope.
+3. **Filter by permission before** sorting, counting, and paginating.
+4. Bind cursors to the permission scope.
+5. Return only permitted metadata.
 
-Không được tính `totalCount` của toàn bộ tổ chức rồi chỉ trả các yêu cầu thuộc người dùng. Metadata count có thể làm lộ số lượng yêu cầu xóa/xuất của người khác.
+Never compute `totalCount` across the whole organization while returning only the user's requests. Count metadata leaks how many deletion/export requests others filed.
 
-Tương tự, không cho phép `?subjectId=cus_999` để quan sát trạng thái xử lý privacy request nếu caller không được phép đại diện cho `cus_999`.
+Similarly, forbid `?subjectId=cus_999` to probe privacy request status when the caller is not authorized to act for `cus_999`.
 
-### Sort và filter trên field nhạy cảm
+### Sorting and Filtering on Sensitive Fields
 
-Không mặc định cho phép sort/filter theo email, mã nhận dạng cá nhân hoặc trạng thái điều tra chỉ vì database có các cột đó. **Khả năng lọc và sắp xếp cũng có thể rò thông tin** thông qua thứ tự hoặc kết quả rỗng/khác rỗng.
+Do not expose sorting/filtering by email, personal identifiers, or investigation status merely because database columns exist. **Filtering and sorting also leak information** through ordering or empty vs. non-empty results.
 
-## 28. Quy trình xóa phải xử lý cập nhật đồng thời và khôi phục dữ liệu
+## 28. Deletion Workflows Must Handle Concurrent Updates and Data Restoration
 
-Một vấn đề điển hình:
+A classic problem:
 
 ~~~text
-T0: Subject cus_104 gửi yêu cầu xóa
-T1: Orders bắt đầu xóa các liên kết thông tin giao hàng
-T2: Một webhook cũ cập nhật địa chỉ cus_104
-T3: Đồng bộ CRM ghi lại số điện thoại đã bị xóa
+T0: Subject cus_104 submits deletion request
+T1: Orders begins clearing delivery contact links
+T2: An old webhook updates cus_104's address
+T3: CRM sync writes back the deleted phone number
 ~~~
 
-Đây không chỉ là vấn đề phân tán sự kiện; còn là vấn đề **chấp nhận ghi mới sau quyết định xóa**.
+This is not just event ordering; it is **whether new writes are accepted after a deletion decision**.
 
-Biện pháp có thể là:
+Mitigations:
 
-- Đánh dấu subject đang bị hạn chế/xử lý xóa trong service sở hữu danh tính.
-- Chặn các thao tác ghi không còn căn cứ, hoặc buộc đi qua quy trình cấp quyền mới.
-- Dùng version/entity state trong conditional update.
-- Định nghĩa sự kiện sửa/đổi quyền/đăng ký lại có thể mở dữ liệu mới thế nào.
-- Giám sát và xử lý các bản ghi bị tái tạo từ đồng bộ cũ.
-- Kiểm tra liên tục đến khi các hệ thống liên quan hội tụ theo kết quả đã cam kết.
+- Mark the subject as restricted / undergoing deletion in the identity-owning service.
+- Block writes lacking a valid basis, or require explicit re-authorization flows.
+- Use entity versions/states in conditional updates.
+- Define whether edits, permission changes, or re-registration may create new data.
+- Monitor and clean up records resurrected by legacy syncs.
+- Reconcile continuously until all linked systems converge on the committed outcome.
 
-Không được mặc định “cứ xóa lần nữa” là đủ nếu luồng dữ liệu cũ tiếp tục tạo lại bản sao vô hạn.
+Never assume “just run deletion again” works if legacy pipelines keep recreating copies indefinitely.
 
-### Cạnh tranh với export
+### Races with Exports
 
-Nếu user yêu cầu export rồi yêu cầu xóa, dữ liệu trong file export có thể được chốt **trước** hoặc **sau** khi bắt đầu xóa. Hợp đồng cần định nghĩa thời điểm cắt dữ liệu, quyền tải còn hiệu lực hay bị hủy và retention của file tạm.
+If a user requests an export and then requests deletion, the export dataset may reflect state **before** or **after** deletion starts. Contracts must specify data cutoffs, whether download rights survive deletion, and temporary file retention.
 
-Một file được tạo trước xóa nhưng vẫn tồn tại sau xóa là **một bản sao cá nhân cần được quản lý**; không coi nó nằm ngoài phạm vi chỉ vì là artifact của một yêu cầu hợp lệ trước đó.
+An export built prior to deletion that lingers afterward is **a personal data copy needing governance**—never treat it as out of scope merely because it came from an earlier valid request.
 
-## 29. Audit: đủ chứng minh quy trình, không giữ lại quá nhiều PII
+## 29. Auditing: Prove Workflow Execution Without Hoarding PII
 
-Hệ thống cần chứng minh rằng một yêu cầu đã được nhận, xác minh và xử lý. Nhưng audit cũng không nên trở thành **kho lưu lại nguyên bộ dữ liệu mà người dùng muốn xóa**.
+Systems must prove requests were received, verified, and processed. Still, audit logs must not become **a permanent archive of all data the user asked to delete**.
 
-Một audit record tối thiểu minh họa:
+Illustrative minimal audit record:
 
 ~~~json
 {
@@ -1133,28 +1133,28 @@ Một audit record tối thiểu minh họa:
 }
 ~~~
 
-Dữ liệu audit phải được bảo vệ và có retention riêng. Những reference như `tenantRef` hoặc `requestId` vẫn có thể liên quan đến cá nhân, nên không mặc định chúng “không phải PII”.
+Audit data must be protected and have its own retention. References like `tenantRef` or `requestId` can still link to individuals, so never treat them as “non-PII” by default.
 
-### Cần phân biệt những thời điểm
+### Distinguish Key Timestamps
 
-- `requestedAt`: yêu cầu được ghi nhận.
-- `verifiedAt`: đã hoàn tất xác minh người yêu cầu, nếu cần.
-- `startedAt`: workflow bắt đầu xử lý.
-- `sourceDeletedAt`: dữ liệu nguồn đã xóa.
-- `downstreamConfirmedAt`: các consumer/đối tác đã xác nhận.
-- `completedAt`: kết quả đáp ứng định nghĩa hợp đồng.
-- `exportDownloadedAt`: người có quyền đã tải tệp, nếu hệ thống theo dõi.
-- `artifactExpiredAt`: file export hết thời hạn.
+- `requestedAt`: request recorded.
+- `verifiedAt`: requester verification completed, if required.
+- `startedAt`: workflow began processing.
+- `sourceDeletedAt`: source data deleted.
+- `downstreamConfirmedAt`: consumers/partners confirmed.
+- `completedAt`: outcome met contract definition.
+- `exportDownloadedAt`: authorized party downloaded file, if tracked.
+- `artifactExpiredAt`: export file expired.
 
-Đừng dùng một timestamp `deletedAt` cho tất cả sự kiện trên rồi nói rằng nó chứng minh mọi nơi đã xử lý xong.
+Never collapse all of those into one `deletedAt` timestamp and claim it proves global completion.
 
-### Bằng chứng có giới hạn
+### Bounded Evidence
 
-Một service xác nhận “xóa thành công” có thể cung cấp receipt/acknowledgment, nhưng điều đó không chứng minh độc lập mọi bản sao bên ngoài hoặc thiết bị client đều đã loại dữ liệu. Hợp đồng và báo cáo vận hành nên diễn đạt mức độ chắc chắn một cách phù hợp.
+A service returning “deletion succeeded” provides a receipt/acknowledgment, yet cannot independently prove every external copy or client device purged the data. Contracts and operational reports should express certainty accurately.
 
-## 30. OpenAPI cần công bố không chỉ schema mà cả lifecycle
+## 30. OpenAPI Must Publish Lifecycles, Not Just Schemas
 
-Trích đoạn OpenAPI 3.0.3 minh họa:
+Illustrative OpenAPI 3.0.3 excerpt:
 
 ~~~yaml
 openapi: 3.0.3
@@ -1165,11 +1165,11 @@ info:
 paths:
   /v1/me/privacy-requests:
     post:
-      summary: Tạo yêu cầu xuất hoặc xóa dữ liệu
+      summary: Submit a data export or deletion request
       description: >
-        Subject được xác định từ principal đã xác thực;
-        API có thể yêu cầu bước xác minh bổ sung.
-        Response 202 chỉ xác nhận tiếp nhận để xử lý.
+        Subject is derived from the authenticated principal;
+        the API may require additional verification.
+        A 202 response only confirms acceptance for processing.
       security:
         - bearerAuth: []
       requestBody:
@@ -1186,13 +1186,13 @@ paths:
                 format:
                   type: string
                   enum: [json, csv]
-                  description: Dùng khi type=export
+                  description: Used when type=export
       responses:
         '202':
-          description: Đã chấp nhận xử lý bất đồng bộ
+          description: Accepted for asynchronous processing
           headers:
             Location:
-              description: URI theo dõi yêu cầu
+              description: URI for tracking request status
               schema:
                 type: string
           content:
@@ -1200,17 +1200,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/PrivacyRequest'
         '400':
-          description: Yêu cầu không hợp lệ
+          description: Invalid request
         '401':
-          description: Chưa xác thực hợp lệ
+          description: Missing or invalid authentication
         '403':
-          description: Không được phép
+          description: Forbidden
         '429':
-          description: Vượt giới hạn yêu cầu
+          description: Rate limit exceeded
 
   /v1/me/privacy-requests/{requestId}:
     get:
-      summary: Xem trạng thái yêu cầu riêng tư
+      summary: View privacy request status
       security:
         - bearerAuth: []
       parameters:
@@ -1221,13 +1221,13 @@ paths:
             type: string
       responses:
         '200':
-          description: Đọc trạng thái thành công
+          description: Status retrieved successfully
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PrivacyRequest'
         '404':
-          description: Không tìm thấy hoặc bị che giấu
+          description: Not found or concealed
 
 components:
   securitySchemes:
@@ -1252,60 +1252,60 @@ components:
           format: date-time
 ~~~
 
-Đây là **trích đoạn học tập**, không phải hợp đồng production đầy đủ: còn thiếu các trạng thái công khai khác, schema lỗi Problem Details, điều kiện xác minh, phạm vi, quyền truy cập, endpoint tải kết quả, bảo mật file, retention SLA và idempotency. Những quy định đó phải có trong tài liệu/hợp đồng thực tế.
+This is a **learning excerpt**, not a full production contract: it omits additional public statuses, Problem Details error schemas, verification rules, scope, permissions, download endpoints, file security, retention SLAs, and idempotency. Real docs/contracts must cover those.
 
-### Cần thêm tài liệu ngoài OpenAPI
+### Additional Documentation Needed Outside OpenAPI
 
-- Thuộc loại dữ liệu nào, quyền/ngoại lệ áp dụng ra sao.
-- Ai có quyền tạo và đọc request, có hỗ trợ đại diện không.
-- Cách xác minh danh tính và giới hạn chống lạm dụng.
-- Thời hạn xử lý và cách thông báo kết quả theo chính sách áp dụng.
-- Định nghĩa `completed` và `partially_completed`.
-- Data sources/third parties được xử lý và mức cam kết.
-- Định dạng export, schema version và completeness.
-- Thời hạn tồn tại và điều kiện tải file.
-- Cách xử lý backup, restore, log và event.
-- Hành vi khi retry, timeout, duplicate request và thay đổi quyền.
+- Data categories covered and applicable rights/exceptions.
+- Who may create and read requests, and whether delegation/representation is supported.
+- Identity verification procedures and anti-abuse limits.
+- Processing timelines and notification rules per policy.
+- Definitions of `completed` and `partially_completed`.
+- Covered data sources/third parties and commitment levels.
+- Export formats, schema versions, and completeness bounds.
+- File expiration and download rules.
+- Handling of backups, restores, logs, and events.
+- Behavior for retries, timeouts, duplicate requests, and permission changes.
 
-## 31. Hiệu năng và độ tin cậy của workflow quyền riêng tư
+## 31. Performance and Reliability of Privacy Workflows
 
-Quét tất cả hệ thống ngay trong một HTTP request có thể làm client chờ lâu và dễ timeout. Với số lượng bản ghi lớn, nên cân nhắc **job bất đồng bộ**, giới hạn công suất và trạng thái có thể quan sát.
+Scanning every system synchronously inside one HTTP request stalls clients and causes timeouts. For large datasets, use **asynchronous jobs**, capacity limits, and observable states.
 
-### Những nguyên tắc vận hành
+### Operational Principles
 
-- Đưa công việc lớn vào queue hoặc workflow engine đáng tin.
-- Tách **acceptance** khỏi **completion**.
-- Giới hạn tốc độ xuất dữ liệu để không gây DoS.
-- Có retry/backoff, nhưng phải idempotent và không làm lộ dữ liệu qua lỗi.
-- Có timeout ở từng bước và cơ chế xử lý sau timeout.
-- Theo dõi backlog, thời gian chờ, lỗi downstream và deadline cần đáp ứng.
-- Không tự động đánh dấu hoàn tất khi thiếu acknowledgment.
-- Cân nhắc mối quan hệ giữa yêu cầu xóa và các job export vẫn đang chạy.
-- Cho phép đội vận hành can thiệp có kiểm toán khi workflow vướng ngoại lệ.
-- Không phát tệp lớn trong memory của một process nếu có thể stream an toàn.
+- Offload heavy work to a reliable queue or workflow engine.
+- Separate **acceptance** from **completion**.
+- Rate-limit exports to prevent DoS.
+- Implement retries/backoff that are idempotent and never leak data in errors.
+- Set per-step timeouts and post-timeout handling.
+- Track backlogs, queue waits, downstream failures, and deadlines.
+- Never auto-mark completion when acknowledgments are missing.
+- Define how deletion requests interact with in-flight export jobs.
+- Allow audited operator intervention when workflows hit exceptions.
+- Stream large files safely rather than buffering everything in one process's memory.
 
-### Timeout không chứng minh công việc chưa diễn ra
+### Timeouts Do Not Prove Work Did Not Happen
 
-Nếu client nhận `504 Gateway Timeout` sau POST tạo yêu cầu xóa, Privacy Service có thể đã ghi request thành công. Client nên tra cứu trạng thái hoặc retry **cùng idempotency key và payload** theo hợp đồng, thay vì gửi hàng loạt request khác nhau.
+If a client gets `504 Gateway Timeout` after POSTing a deletion request, Privacy Service may still have persisted the request. Clients should poll status or retry with the **same idempotency key and payload** per contract, rather than firing unrelated new requests.
 
-### Độ tin cậy gắn với tiêu chí hoàn tất
+### Reliability Ties to Completion Coverage
 
-Một workflow “99% thành công” nhưng luôn bỏ qua data warehouse có thể không đáp ứng yêu cầu quyền riêng tư. Cần đo **coverage theo data inventory**, không chỉ tỷ lệ HTTP 2xx. Mỗi hệ thống phải có trách nhiệm xử lý/acknowledge hoặc ngoại lệ có căn cứ.
+A workflow that “succeeds 99% of the time” yet routinely skips the data warehouse fails privacy obligations. Measure **coverage against the data inventory**, not just HTTP 2xx rates. Every system must either process/acknowledge or record a justified exception.
 
-## 32. Case study: khách hàng yêu cầu xuất rồi xóa dữ liệu
+## 32. Case Study: Customer Requests Export Then Deletion
 
-**Bối cảnh:** `cus_104` từng mua nhiều đơn tại `org_a`. Nền tảng gồm Customer, Orders, Payments, Shipping, Search, Analytics và backup. Khách hàng yêu cầu bản sao dữ liệu rồi yêu cầu xóa trong phạm vi hợp lệ.
+**Scenario:** `cus_104` placed multiple orders with `org_a`. The platform includes Customer, Orders, Payments, Shipping, Search, Analytics, and backups. The customer requests a data export and subsequently requests deletion within permitted scope.
 
-### Giai đoạn 1 — Xác minh và xuất dữ liệu
+### Phase 1 — Verification and Data Export
 
-1. Khách đăng nhập và thực hiện bước xác minh bổ sung theo chính sách.
-2. Client gửi `POST /v1/me/privacy-requests` với `type=export`.
-3. Server trả `202 Accepted` với request `prq_801`.
-4. Privacy Service thu thập dữ liệu phù hợp từ các service theo scope.
-5. Job xử lý redaction dữ liệu của người thứ ba, xác định mốc chốt và ghi schema version.
-6. Tệp được bảo vệ bằng quyền truy cập và có thời hạn tải.
-7. Client kiểm tra trạng thái và tải tệp theo cơ chế được cấp quyền.
-8. File hết hạn được xóa theo retention dành cho export.
+1. Customer signs in and completes step-up verification per policy.
+2. Client sends `POST /v1/me/privacy-requests` with `type=export`.
+3. Server returns `202 Accepted` with request `prq_801`.
+4. Privacy Service gathers authorized data across services within scope.
+5. Job redacts third-party data, records the cutoff timestamp, and sets `schemaVersion`.
+6. File is protected by access controls and given a download expiration.
+7. Client polls status and downloads the file via the authorized mechanism.
+8. Expired file is purged per export retention policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -1315,186 +1315,186 @@ sequenceDiagram
     participant F as Secure export store
     U->>P: POST export request
     P-->>U: 202 + prq_801
-    P->>S: Thu thập dữ liệu theo quyền/scope
-    S-->>P: Dữ liệu được phép cung cấp
-    P->>F: Tạo artifact có TTL
-    F-->>P: Tệp đã sẵn sàng
+    P->>S: Gather data within permission/scope
+    S-->>P: Authorized data
+    P->>F: Build artifact with TTL
+    F-->>P: File ready
     U->>P: GET prq_801
     P-->>U: 200 + status=completed
     U->>P: GET prq_801/result + auth
-    P-->>U: Tệp xuất được phép tải
+    P-->>U: Authorized export file
 ~~~
 
-### Giai đoạn 2 — Tiếp nhận và xử lý xóa
+### Phase 2 — Deletion Intake and Processing
 
-1. Khách yêu cầu deletion sau khi export hoàn thành.
-2. Privacy Service xác minh lại quyền và xác định phạm vi/các ngoại lệ.
-3. Khóa hoặc hạn chế những đường ghi có nguy cơ tái tạo PII theo policy.
-4. Gửi yêu cầu xử lý đến Customer, Orders, Search, Analytics và đối tác liên quan.
-5. Payments xác định những bản ghi phải giữ theo căn cứ hợp lệ, chuyển sang restricted retention nếu áp dụng.
-6. Search xác nhận đã cập nhật index và xử lý replay/tombstone.
-7. Privacy Service tổng hợp acknowledgment; những bước chưa xong giữ trạng thái chưa hoàn tất.
-8. Backup tiếp tục tuân theo lịch và cơ chế re-delete khi restore.
-9. Client nhận kết quả có trạng thái và ngoại lệ được phép công bố.
+1. Customer submits deletion request after export finishes.
+2. Privacy Service re-verifies permissions and resolves scope/exceptions.
+3. Locks or restricts write paths prone to recreating PII per policy.
+4. Dispatches processing requests to Customer, Orders, Search, Analytics, and relevant partners.
+5. Payments identifies records required under valid bases and moves them to restricted retention if applicable.
+6. Search confirms index cleanup and applies replay/tombstone guards.
+7. Privacy Service aggregates acknowledgments; unfinished steps keep status incomplete.
+8. Backups follow schedule and restore re-deletion mechanisms.
+9. Client receives outcome with status and disclosable exceptions.
 
-### Giai đoạn 3 — Đối soát
+### Phase 3 — Reconciliation
 
-Một kiểm tra vận hành có thể kiểm chứng:
+Verifiable operational check:
 
 ~~~text
-Customer source:        dữ liệu trong scope đã xử lý
-Orders contact fields:  đã loại/giảm thiểu theo policy
-Search index:           không còn bản ghi active tương ứng
-Analytics:              đã xử lý hoặc giữ theo ngoại lệ hợp lệ
-Shipping partner:       đã nhận/xác nhận theo contract
-Export artifacts:       TTL được áp dụng
-Backup restore drill:   không tái đưa PII đã xóa vào dữ liệu active
-Audit:                  có bằng chứng tối thiểu và quyền bảo vệ
+Customer source:        in-scope data processed
+Orders contact fields:  removed/minimized per policy
+Search index:           no active matching records remain
+Analytics:              processed or retained under valid exception
+Shipping partner:       notified/confirmed per contract
+Export artifacts:       TTL enforced
+Backup restore drill:   deleted PII does not re-enter active data
+Audit:                  minimal evidence preserved and protected
 ~~~
 
-Không nên đánh đồng “đã xử lý ở những hệ thống mình kiểm soát” với “không còn bất kỳ bản sao nào trên thế giới”, đặc biệt với các tệp đã được tải hoặc dữ liệu được xử lý hợp lệ bởi bên thứ ba.
+Never equate “processed across systems we control” with “zero copies exist anywhere on earth,” especially for already-downloaded files or data legitimately processed by third parties.
 
-## 33. Những nhầm lẫn thường gặp
+## 33. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách thiết kế tốt hơn |
+| Misconception | Why It Is Wrong | Better Design |
 | --- | --- | --- |
-| “DELETE trả 204 nghĩa là mọi nơi đã xóa” | 204 chỉ nói kết quả HTTP trong phạm vi xử lý | Mô tả scope, job và acknowledgment |
-| “Disable account chính là xóa dữ liệu” | Dữ liệu có thể còn nguyên | Tách account lifecycle khỏi erasure |
-| “Soft delete đủ cho mọi yêu cầu” | Bản ghi vẫn tồn tại | Retention/expiry và xử lý downstream |
-| “Hash ID là ẩn danh” | Có thể liên kết/tái nhận diện | Phân biệt pseudonymization/anonymization |
-| “Tất cả PII giữ cùng một khoảng thời gian” | Mục đích/nghĩa vụ khác nhau | Retention theo category/purpose |
-| “Giữ mãi vì legal hold cho chắc” | Hold phải có căn cứ/thẩm quyền/phạm vi | Quy trình phê duyệt, review, gỡ hold |
-| “Publish event xóa là hoàn tất” | Consumer có thể chưa xử lý | Ack, retry, reconciliation |
-| “Xóa nguồn thì index tự mất” | Replica/search/cache có vòng đời riêng | Chủ động xử lý bản sao |
-| “Backup không liên quan đến yêu cầu xóa” | Restore có thể tái tạo dữ liệu | Backup policy + re-delete khi restore |
-| “CSV chỉ là text nên vô hại” | Spreadsheet có thể diễn giải công thức | Chính sách export an toàn theo định dạng |
-| “URL có chữ ký thì an toàn mãi” | URL là capability có thể lộ | TTL, bảo vệ và không log bí mật |
-| “Export xong không cần xóa tệp” | Tạo thêm kho PII lâu dài | TTL và xóa artifact |
-| “User có token thì được export mọi subject ID” | Có thể lộ dữ liệu người khác | Resolve `me` từ principal, đại diện có quyền |
-| “GET job failed phải trả 500” | GET có thể đọc trạng thái thành công | 200 + workflow status |
-| “504 nghĩa request xóa chưa được tạo” | Backend có thể đã commit | Idempotency và đối soát |
-| “Completed là đã xóa tuyệt đối” | Có thể tồn tại ngoại lệ có căn cứ | Định nghĩa hoàn tất, phần giữ lại |
-| “Xóa rồi thì event cũ không ảnh hưởng” | Replay có thể hồi sinh dữ liệu | Tombstone/version và kiểm tra rebuild |
-| “Tệp đã tải sẽ bị server thu hồi” | Bản sao ngoài hệ thống không còn kiểm soát | Công bố ranh giới và nghĩa vụ bên nhận |
-| “Đổi retention không ảnh hưởng API” | Dữ liệu/khả năng xuất/đọc có thể đổi | Đánh giá breaking change và thông báo |
+| “DELETE returning 204 means erased everywhere” | 204 only reflects HTTP handling within local scope | Document scope, jobs, and acknowledgments |
+| “Disabling an account deletes data” | Records may stay intact | Separate account lifecycle from erasure |
+| “Soft delete satisfies every request” | Records still exist | Apply retention/expiry and downstream cleanup |
+| “Hashing IDs makes them anonymous” | Still linkable/re-identifiable | Distinguish pseudonymization from anonymization |
+| “Keep all PII for the same period” | Purposes and obligations differ | Retention by category and purpose |
+| “Keep forever under legal hold to be safe” | Holds require basis, authority, and scope | Approval, review, and release workflows |
+| “Publishing deletion event means done” | Consumers may not have processed it | Acknowledgments, retries, reconciliation |
+| “Deleting source auto-clears indexes” | Replicas, search, caches have own lifecycles | Actively process copies |
+| “Backups are unrelated to deletion” | Restores can resurrect erased data | Backup policy + re-delete on restore |
+| “CSV is harmless plain text” | Spreadsheets may execute formulas | Format-safe export policies |
+| “Signed URLs stay safe forever” | URLs are leakable capabilities | Short TTL, protection, no secret logging |
+| “Exports need no cleanup after download” | Creates long-lived PII stores | TTL and artifact deletion |
+| “Valid token can export any subjectId” | Exposes others' data | Resolve `me` from principal; authorized delegation |
+| “GET failed job must return 500” | GET reading job status succeeded | `200` + workflow status |
+| “504 means deletion request wasn't created” | Backend may have committed | Idempotency and status reconciliation |
+| “Completed means absolute zero retention” | Valid exceptions may exist | Define completion and retained subsets |
+| “Once deleted, old events are harmless” | Replays can resurrect data | Tombstones/versions and rebuild tests |
+| “Server can recall downloaded files” | Copies outside server leave control | Publish boundaries and recipient duties |
+| “Retention changes don't impact APIs” | Available/exportable data shifts | Assess breaking changes and notify |
 
-## 34. Ma trận kiểm thử hợp đồng lưu, xóa và xuất
+## 34. Test Matrix for Retention, Deletion, and Export Contracts
 
-Một bộ test có thể gồm:
+A test suite can cover:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| User tự yêu cầu export | Xác minh hợp lệ và chỉ nhận dữ liệu được phép |
-| Client không có token | `401` với challenge phù hợp |
-| User đọc privacy request của người khác | `403`/`404`, không lộ metadata |
-| Admin đại diện nhưng thiếu quyền | Bị từ chối theo policy |
-| Chưa xác minh danh tính đủ | Có trạng thái/yêu cầu bổ sung hoặc lỗi đúng |
-| POST export được chấp nhận | `202`, resource theo dõi, không tuyên bố file sẵn sàng |
-| GET trạng thái job lỗi | `200` với workflow `failed` nếu GET thành công |
-| Export thiếu một source | Không báo `completed` nếu thiếu dữ liệu thuộc scope mà contract yêu cầu |
-| Export có dữ liệu người thứ ba | Redaction/loại trừ theo chính sách |
-| Tệp JSON Unicode | UTF-8, schema/version, timestamp và numeric semantics đúng |
-| CSV bắt đầu bằng ký tự công thức | Cách xử lý phù hợp với loại export và công cụ nhận |
-| Tệp export quá hạn | Không tải được, artifact được dọn theo TTL |
-| Signed URL bị đổi object | Không truy cập được dữ liệu khác |
-| Tạo yêu cầu xóa lặp cùng key | Không tạo workflow trùng ngoài contract |
-| Idempotency key cũ dùng payload khác | Bị từ chối theo chính sách |
-| Downstream timeout | Trạng thái chờ/lỗi, không giả mạo hoàn tất |
-| Backfill event cũ sau xóa | Không tái tạo dữ liệu đã loại |
-| Restore backup cũ | Re-delete/restriction áp dụng trước khi phục vụ |
-| Legal hold đang hiệu lực | Không xóa trái chính sách, hạn chế xử lý và ghi ngoại lệ |
-| Legal hold được gỡ | Workflow tiếp tục theo retention rule |
-| Xóa source nhưng search chưa cập nhật | Không bỏ sót trong đối soát |
-| User bị thu hồi quyền trong lúc export | Quyết định theo policy tại các mốc đã định |
-| Hai tenant có ID gần giống | Không đọc/xóa/xuất dữ liệu chéo tenant |
-| Cache chứa export/status cũ | Không phục vụ chéo principal, TTL đúng |
-| Log có email/token trong request | Redaction và retention đúng |
-| Tải lại sau khi kết quả hết hạn | Đúng HTTP status và không rò subject |
-| Gateway trả HTML khi lỗi | Client fallback thay vì parse JSON vô điều kiện |
+| User self-service export | Properly verified; receives only permitted data |
+| Client omits token | `401` with proper challenge |
+| User reads someone else's privacy request | `403`/`404`, zero metadata leaked |
+| Admin acts on behalf without permission | Denied per policy |
+| Incomplete identity verification | Required step-up state or proper error |
+| POST export accepted | `202`, tracking resource, never claims file ready |
+| GET failed job status | `200` with workflow `failed` if GET succeeded |
+| Export missing a source | Never reports `completed` if required scope data is missing |
+| Export includes third-party data | Redacted/excluded per policy |
+| Unicode JSON export | UTF-8, schema/version, timestamps, numeric semantics accurate |
+| CSV starting with formula character | Handled per export type and target tool |
+| Expired export artifact | Download blocked; artifact purged per TTL |
+| Signed URL tampered to another object | Access blocked |
+| Duplicate deletion POST with same key | No duplicate workflows outside contract |
+| Reused idempotency key with different payload | Rejected per policy |
+| Downstream timeout | Pending/error status, never faked completion |
+| Old event backfilled post-deletion | Erased data never recreated |
+| Old backup restored | Re-deletion/restriction applied before serving |
+| Active legal hold | Not improperly deleted; restricted and logged as exception |
+| Legal hold lifted | Workflow resumes per retention rule |
+| Source deleted, search stale | Caught by reconciliation |
+| User permissions revoked mid-export | Enforced per policy at defined checkpoints |
+| Two tenants with similar IDs | No cross-tenant reads, deletes, or exports |
+| Caches holding old export/status | Never served across principals; TTL accurate |
+| Logs for requests with emails/tokens | Properly redacted and governed by retention |
+| Download after result expiration | Right HTTP status, no subject leaked |
+| Gateway returns HTML error | Client falls back gracefully rather than blindly parsing JSON |
 
-### Test không chỉ bằng HTTP status
+### Testing Goes Beyond HTTP Status
 
-Một test `202 Accepted` cho request xóa chỉ khẳng định endpoint nhận request; **chưa chứng minh workflow hoàn tất**. Cần test trạng thái cuối, danh sách hệ thống liên quan, dữ liệu còn tồn tại, ngoại lệ và hành vi sau restore/replay.
+A `202 Accepted` test on deletion only proves the endpoint accepted the request; **it does not prove the workflow completed**. Test final states, impacted systems, remaining data, exceptions, and behavior after restores/replays.
 
-Với môi trường production, tránh dùng dữ liệu cá nhân thật khi không cần; ưu tiên fixture giả và quyền truy cập hạn chế cho bài kiểm thử nhạy cảm.
+Avoid real personal data in non-production environments; use synthetic fixtures and restrict access to sensitive test suites.
 
-## 35. Checklist trước khi công bố API về quyền riêng tư
+## 35. Checklist Before Publishing Privacy APIs
 
-- [ ] Đã xác định category PII và **data inventory** qua service, cache, log, search, backup và đối tác.
-- [ ] Mỗi loại dữ liệu có retention rule về mục đích, mốc bắt đầu, thời hạn, ngoại lệ và hành động cuối.
-- [ ] Thời hạn trong hợp đồng được phân biệt với yêu cầu pháp luật/chính sách áp dụng.
-- [ ] Phân biệt disable account, soft delete, hard delete, restricted retention và anonymization.
-- [ ] Legal hold được xét theo thẩm quyền, phạm vi, review và thời điểm gỡ.
-- [ ] Mô hình yêu cầu bất đồng bộ có trạng thái và tiêu chí hoàn tất xác định.
-- [ ] `201`/`202`/`200`/`204` được dùng đúng ngữ nghĩa, không hứa đã xóa chỉ vì request được tiếp nhận.
-- [ ] User/đại diện được xác minh đủ trước khi đọc hoặc xuất dữ liệu nhạy cảm.
-- [ ] Client không thể tự chọn subject/tenant bất kỳ để export hoặc delete.
-- [ ] Danh sách/cursor/count và lỗi không làm rò yêu cầu của người khác.
-- [ ] Phạm vi export được tài liệu hóa, gồm dữ liệu được loại trừ và dữ liệu của bên thứ ba.
-- [ ] Export có format/schemaVersion, encoding, timestamp, đơn vị dữ liệu và mốc nhất quán rõ.
-- [ ] CSV/spreadsheet được đánh giá formula injection và JSON không làm mất độ chính xác.
-- [ ] Tệp tải được bảo vệ bằng auth hoặc capability phù hợp, có TTL, xóa artifact và không log secret.
-- [ ] Workflow xóa có retry/idempotency, ack và đối soát downstream.
-- [ ] Có biện pháp chống data resurrection từ event replay, restore, backfill và update đồng thời.
-- [ ] Backup có lịch giữ và quy trình re-delete/restrict sau restore.
-- [ ] Log/audit giữ bằng chứng tối thiểu, không giữ nguyên PII cần xóa nếu không có căn cứ.
-- [ ] Chính sách access/role và field-level privacy được áp ở mọi service và file export.
-- [ ] Có contract tests cho timeout, cache, legal hold, partial processing và tenant isolation.
-- [ ] API công bố rõ các giới hạn thực tế đối với bản sao đã chuyển cho bên nhận.
-- [ ] Thay đổi retention, phạm vi xóa và schema export được đánh giá tương thích trước rollout.
+- [ ] PII categories and **data inventory** mapped across services, caches, logs, search, backups, and partners.
+- [ ] Each category has a retention rule covering purpose, start trigger, duration, exceptions, and expiry action.
+- [ ] Contract timelines distinguished from applicable legal/policy mandates.
+- [ ] Account disable, soft delete, hard delete, restricted retention, and anonymization clearly separated.
+- [ ] Legal holds governed by authority, scope, reviews, and release rules.
+- [ ] Async request model defines statuses and explicit completion criteria.
+- [ ] `201`/`202`/`200`/`204` used with accurate semantics; never claim erased on intake.
+- [ ] Users/representatives adequately verified before reading or exporting sensitive data.
+- [ ] Clients cannot supply arbitrary subjects/tenants to export or delete.
+- [ ] Lists, cursors, counts, and errors never leak others' requests.
+- [ ] Export scope documented, including exclusions and third-party data rules.
+- [ ] Exports specify format/`schemaVersion`, encoding, timestamps, units, and consistency anchors.
+- [ ] CSV/spreadsheets assessed for formula injection; JSON preserves numeric precision.
+- [ ] Downloads protected by auth or scoped capabilities, TTL, artifact cleanup, and zero secret logging.
+- [ ] Deletion workflows support retries/idempotency, acknowledgments, and downstream reconciliation.
+- [ ] Safeguards block data resurrection from event replays, restores, backfills, and concurrent writes.
+- [ ] Backups define retention schedules and post-restore re-delete/restrict procedures.
+- [ ] Logs/audits retain minimal evidence without keeping erasable PII absent valid basis.
+- [ ] Access/role policies and field-level privacy enforced across every service and export file.
+- [ ] Contract tests cover timeouts, caches, legal holds, partial completion, and tenant isolation.
+- [ ] API documents practical limits on copies already transferred to external recipients.
+- [ ] Changes to retention, deletion scope, and export schemas evaluated for compatibility before rollout.
 
-## 36. Tự luyện theo tình huống
+## 36. Scenario Practice
 
-**Tình huống A — đóng tài khoản.** User bấm “Xóa tài khoản”. Backend đặt `status=disabled` và trả `204`, còn hồ sơ, địa chỉ và search index giữ nguyên. Có thể tuyên bố “đã xóa toàn bộ dữ liệu” không?
+**Scenario A — account closure.** A user clicks “Delete account.” The backend sets `status=disabled` and returns `204`, leaving profile, address, and search index intact. Can it claim “all data deleted”?
 
-**Gợi ý:** Không. Disable là một trạng thái tài khoản; cần phân biệt với các hành động xử lý dữ liệu và phạm vi đã cam kết.
+**Hint:** No. Disabling is an account state; distinguish it from data processing actions and committed scopes.
 
-**Tình huống B — backup.** Database chính đã xóa dữ liệu, nhưng backup cũ có thể được khôi phục tháng sau. Cần bổ sung gì?
+**Scenario B — backups.** The primary database deleted the data, yet last week's backup might be restored next month. What is missing?
 
-**Gợi ý:** Lịch backup và quy trình áp lại deletion/restriction sau restore trước khi dữ liệu quay lại phục vụ người dùng.
+**Hint:** Backup retention schedules and a restore-time procedure reapplying deletions/restrictions before serving users again.
 
-**Tình huống C — legal hold.** Một bản ghi giao dịch phải tiếp tục giữ theo nghĩa vụ hợp lệ, nhưng yêu cầu xóa đã được xác minh. Có nên đánh dấu `completed`?
+**Scenario C — legal hold.** A transaction record must be kept under a valid obligation, though a verified deletion request arrived. Should it be marked `completed`?
 
-**Gợi ý:** Chỉ nếu contract định nghĩa “hoàn tất với ngoại lệ được xử lý” và thông tin ngoại lệ được truyền đúng mức; không được nói đã xóa bản ghi đang giữ.
+**Hint:** Only if the contract defines “completed with handled exceptions” and communicates exceptions properly; never claim retained records were erased.
 
-**Tình huống D — xuất dữ liệu chéo người.** Token của `usr_17` gửi `subjectId=cus_999` để xuất hồ sơ. Backend chỉ kiểm tra token còn hạn. Vấn đề?
+**Scenario D — cross-user export.** `usr_17`'s token sends `subjectId=cus_999` to export a profile. The backend checks only token expiration. What is wrong?
 
-**Gợi ý:** Authentication không thay object authorization. Cần chứng minh quyền đại diện hoặc suy ra subject từ principal đã xác thực.
+**Hint:** Authentication does not replace object authorization. Verify delegation authority or derive subject strictly from the authenticated principal.
 
-**Tình huống E — `202` và hoàn tất.** POST yêu cầu xóa nhận `202 Accepted`. Giao diện lập tức hiện “Dữ liệu của bạn đã được xóa”. Có đúng không?
+**Scenario E — `202` and completion.** A deletion POST returns `202 Accepted`. The UI immediately displays “Your data has been deleted.” Is that accurate?
 
-**Gợi ý:** Không. `202` chỉ chấp nhận xử lý; cần đợi trạng thái cuối đã được xác minh.
+**Hint:** No. `202` means accepted for processing; wait for the verified terminal status.
 
-**Tình huống F — event replay.** Search xóa thông tin khách nhưng consumer lại nhận event cập nhật cũ và tái tạo bản ghi. Cách ngăn?
+**Scenario F — event replay.** Search deletes a customer, then a consumer receives an old update event and recreates the record. How do you stop this?
 
-**Gợi ý:** Tombstone/version, quy tắc áp dụng sự kiện, rebuild có xét deletion và test replay.
+**Hint:** Tombstones/versions, event precedence rules, deletion-aware rebuilds, and replay testing.
 
-**Tình huống G — tệp xuất.** Hệ thống xóa link sau 48 giờ nhưng giữ file trong storage vô thời hạn. Đã đáp ứng retention của export artifact chưa?
+**Scenario G — export files.** The system expires download links after 48 hours yet keeps files in storage forever. Does that satisfy export artifact retention?
 
-**Gợi ý:** Chưa. Hết hạn URL khác xóa artifact; cần lifecycle dọn tệp thật.
+**Hint:** No. Expiring URLs differs from deleting artifacts; implement real file-cleanup lifecycles.
 
-**Tình huống H — dữ liệu của người thứ ba.** Một đơn của khách bao gồm số điện thoại người nhận hàng khác. Bản export của khách có được chứa số điện thoại đó không?
+**Scenario H — third-party data.** A customer's order includes another recipient's phone number. May the customer's export include that phone number?
 
-**Gợi ý:** Phụ thuộc quyền và căn cứ xử lý áp dụng; không tự coi dữ liệu của người khác là có thể xuất toàn bộ chỉ vì nằm cùng đơn.
+**Hint:** Depends on applicable rights and processing bases; never assume third-party data is freely exportable just because it sits on the same order.
 
-**Tình huống I — lỗi gateway.** Client POST deletion request, nhận `504` rồi gửi thêm 10 POST với key mới. Hệ quả?
+**Scenario I — gateway error.** A client POSTs a deletion request, gets `504`, and fires 10 more POSTs with fresh keys. What happens?
 
-**Gợi ý:** Có thể tạo nhiều workflow vì backend đã ghi request dù gateway timeout. Dùng idempotency key ổn định và tra cứu/đối soát.
+**Hint:** Multiple workflows may start because the backend may have committed despite the gateway timeout. Use a stable idempotency key and status lookups/reconciliation.
 
-**Tình huống J — định dạng.** Một file CSV chứa giá trị `=1+1` lấy từ tên do user nhập. Có thể gây gì khi mở bằng spreadsheet?
+**Scenario J — formats.** A CSV file contains `=1+1` from a user-entered name. What can happen when opened in a spreadsheet?
 
-**Gợi ý:** Công cụ bảng tính có thể diễn giải đó là công thức. Cần xử lý CSV theo mục đích sử dụng, tránh formula injection.
+**Hint:** Spreadsheet tools can evaluate it as a formula. Sanitize CSV exports per target use to prevent formula injection.
 
-**Tình huống K — tổng số không đúng quyền.** Endpoint `GET /privacy-requests` chỉ trả một request của user, nhưng `totalCount` là số lượng yêu cầu toàn tenant. Có vấn đề không?
+**Scenario K — out-of-scope total count.** `GET /privacy-requests` returns only the user's single request, yet `totalCount` counts requests across the entire tenant. Is this a problem?
 
-**Gợi ý:** Có thể rò dữ liệu về hoạt động của người khác. Count và pagination phải áp cùng phạm vi quyền.
+**Hint:** It can leak others' activity. Counts and pagination must enforce the same permission scope.
 
-**Tình huống L — tuyên bố “ẩn danh”.** Analytics thay `customerId` bằng hash có thể ánh xạ về customer thông qua bảng khác. Có thể gọi dữ liệu đã ẩn danh hoàn toàn không?
+**Scenario L — “anonymized” claim.** Analytics replaces `customerId` with a hash traceable back to customers via another table. Is the data fully anonymous?
 
-**Gợi ý:** Không chỉ từ thao tác đó; có thể vẫn là pseudonymization và chịu chính sách dữ liệu cá nhân.
+**Hint:** Not from that step alone; it remains pseudonymization and stays subject to personal data policies.
 
-## Ghi nhớ
+## Summary
 
-**Hợp đồng về lưu giữ, xóa và xuất dữ liệu cá nhân là hợp đồng về toàn bộ vòng đời dữ liệu**, không phải ba endpoint độc lập. Retention cần nêu loại dữ liệu, mục đích, thời điểm tính hạn và ngoại lệ; deletion cần phân biệt trạng thái tài khoản, xóa tại nguồn, bản sao, backup và những dữ liệu vẫn được giữ có căn cứ; export cần xác định subject, phạm vi, định dạng, tính đầy đủ và cách tải an toàn.
+**Contracts for retention, deletion, and export of personal data cover the full data lifecycle**, not three isolated endpoints. Retention specifies data categories, purposes, start triggers, and exceptions; deletion distinguishes account status, source erasure, replicas, backups, and justified retained records; exports specify subject, scope, formats, completeness, and secure delivery.
 
-Với API tích hợp, hãy **xác thực đúng người yêu cầu, phân quyền theo subject/tenant, tách chấp nhận yêu cầu khỏi hoàn tất, không tuyên bố quá mức, bảo vệ tệp export bằng TTL và cơ chế truy cập phù hợp, chống dữ liệu tái xuất hiện từ event/restore và giữ bằng chứng tối thiểu có thể đối soát**. Một hợp đồng minh bạch về giới hạn và ngoại lệ sẽ đáng tin cậy hơn một response “đã xóa tất cả” mà các hệ thống liên quan không thể chứng minh.
+For integration APIs, **verify the requester accurately, authorize by subject/tenant, separate acceptance from completion, never over-promise, guard export files with TTLs and proper access controls, stop data resurrection from events/restores, and retain minimal auditable evidence**. A contract transparent about boundaries and exceptions is far more trustworthy than a “deleted everything” response that connected systems cannot back up.

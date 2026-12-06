@@ -1,31 +1,31 @@
-# Vai trò của `view-state` trong việc chờ tương tác
+# The Role of `view-state` in Waiting for Interaction
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `view-state` là điểm **tạm dừng có chủ đích** của một Spring Web Flow.
-- Phân biệt việc flow chờ người dùng với việc một luồng Java bị chặn hoặc một HTTP request đang chạy mãi.
-- Mô tả đường đi từ hiển thị view, nhận event, binding/validation đến transition tiếp theo.
-- Chọn phạm vi lưu dữ liệu phù hợp khi người dùng đi qua nhiều màn hình và xử lý tình huống nhập sai, quay lại hoặc hủy.
+- Explain why `view-state` is an **intentional pause point** in a Spring Web Flow.
+- Distinguish between a flow waiting for the user and a blocked Java thread or a long-running HTTP request.
+- Describe the path from rendering a view, receiving an event, and binding/validation to the next transition.
+- Choose the appropriate scope for storing data as users move across multiple screens and handle invalid input, going back, or cancellation.
 
-## 1. Vì sao ứng dụng nhiều bước cần một trạng thái chờ?
+## 1. Why Does a Multi-Step Application Need a Waiting State?
 
-Giả sử một website cho phép người dùng đăng ký dịch vụ theo ba bước:
+Suppose a website lets users register for a service in three steps:
 
-1. Nhập họ tên và email.
-2. Kiểm tra lại thông tin.
-3. Xác nhận gửi đăng ký.
+1. Enter full name and email.
+2. Review the information.
+3. Confirm and submit the registration.
 
-Ở bước nhập, ứng dụng đã có đủ thông tin để **hiển thị form**, nhưng chưa có đủ thông tin để quyết định người dùng sẽ làm gì tiếp theo. Họ có thể nhấn **Tiếp tục**, **Hủy**, hoặc để trang mở một lúc rồi mới thao tác. Nếu mỗi controller tự quyết định trang kế tiếp bằng các nhánh `if/else`, logic điều hướng sẽ phân tán giữa nhiều request handler; việc kiểm soát quay lại, dữ liệu đang nhập và validation trở nên khó theo dõi.
+At the input step, the application already has enough information to **display the form**, but not enough information to decide what the user will do next. They might click **Next**, **Cancel**, or leave the page open for a while before acting. If each controller decides the next page using `if/else` branches, navigation logic becomes scattered across multiple request handlers; controlling back navigation, in-progress input data, and validation becomes difficult to follow.
 
-**Spring Web Flow** mô hình hóa hành trình này thành các *state* và *transition*. Trong đó, `view-state` đại diện cho một bước cần tương tác với người dùng:
+**Spring Web Flow** models this journey as *states* and *transitions*. In it, `view-state` represents a step that requires user interaction:
 
-> Khi flow đi vào `view-state`, framework chuẩn bị và hiển thị một view, kết thúc request hiện tại, lưu ngữ cảnh thực thi cần thiết và chờ một **event** ở request sau để tiếp tục.
+> When a flow enters a `view-state`, the framework prepares and renders a view, completes the current request, saves the necessary execution context, and waits for an **event** in a subsequent request to continue.
 
-Từ “chờ” ở đây là **chờ về mặt logic nghiệp vụ**. Không có chuyện một Java thread bị giữ lại để đợi người dùng nhấn nút. Máy chủ có thể xử lý các request khác trong khi flow tạm dừng ở state này.
+"Waiting" here means **waiting in terms of business logic**. No Java thread is held open waiting for the user to click a button. The server can handle other requests while the flow is paused in this state.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```xml
 <view-state id="enterDetails">
@@ -34,25 +34,25 @@ Ví dụ tối giản:
 </view-state>
 ```
 
-`enterDetails` là tên state; theo quy ước, framework có thể dùng tên này để tìm view tương ứng. Hai `transition` mô tả điều gì xảy ra **sau khi** người dùng phát ra event `next` hoặc `cancel`. Bản thân `view-state` không tự chạy sang `review` chỉ vì đã hiển thị trang xong.
+`enterDetails` is the state name; by convention, the framework can use this name to resolve the corresponding view. The two `transition` elements describe what happens **after** the user emits the `next` or `cancel` event. `view-state` itself does not automatically proceed to `review` simply because the page has finished rendering.
 
-## 2. Điều gì thực sự diễn ra trong lúc `view-state` chờ?
+## 2. What Actually Happens While `view-state` Waits?
 
-Một vòng đời điển hình gồm các giai đoạn sau:
+A typical lifecycle consists of the following phases:
 
-| Giai đoạn | Spring Web Flow làm gì? | Người dùng nhìn thấy gì? |
+| Phase | What does Spring Web Flow do? | What does the user see? |
 | --- | --- | --- |
-| **Vào state** | Xác định state, tạo `viewScope` mới, thực hiện hành động lúc vào nếu có | Chưa nhất thiết thấy trang |
-| **Render** | Chuẩn bị dữ liệu hiển thị, giải quyết view và trả HTTP response | Form hoặc màn hình hiện ra |
-| **Chờ tương tác** | Lưu trạng thái flow theo cơ chế quản lý flow execution | Có thể đọc, nhập, suy nghĩ hoặc đóng tab |
-| **Nhận event** | Request mới mang thông tin flow execution và event như `next` | Người dùng nhấn nút hoặc liên kết |
-| **Xử lý event** | Binding, validation, chạy transition phù hợp | Sang bước khác hoặc thấy lỗi cần sửa |
+| **Enter state** | Determines the state, creates a new `viewScope`, runs entry actions if any | Does not necessarily see the page yet |
+| **Render** | Prepares display data, resolves the view, and returns the HTTP response | The form or screen appears |
+| **Wait for interaction** | Stores the flow state according to the flow execution management mechanism | Can read, type, think, or close the tab |
+| **Receive event** | A new request carries flow execution information and an event such as `next` | The user clicks a button or link |
+| **Process event** | Binding, validation, and executing the matching transition | Moves to another step or sees errors to fix |
 
 ```mermaid
 stateDiagram-v2
-    [*] --> enterDetails: Bắt đầu flow
-    enterDetails --> enterDetails: next + dữ liệu không hợp lệ
-    enterDetails --> review: next + dữ liệu hợp lệ
+    [*] --> enterDetails: Start flow
+    enterDetails --> enterDetails: next + invalid data
+    enterDetails --> review: next + valid data
     enterDetails --> cancelled: cancel
     review --> enterDetails: back
     review --> persist: confirm
@@ -61,23 +61,23 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Điểm cần nhớ: **HTTP request kết thúc khi view được trả về**, nhưng **flow execution chưa kết thúc**. Khi người dùng tương tác, framework khôi phục ngữ cảnh của flow và tiếp tục xử lý từ state hiện tại. Việc duy trì ngữ cảnh phụ thuộc cấu hình *flow execution repository*, session và chính sách lưu các snapshot; vì thế không nên coi flow là tồn tại vĩnh viễn.
+Key point to remember: **the HTTP request ends when the view is returned**, but **the flow execution has not ended**. When the user interacts, the framework restores the flow's context and continues processing from the current state. Retaining that context depends on the *flow execution repository* configuration, the session, and snapshot storage policies; therefore, you should not assume a flow lives forever.
 
-### `view-state` khác gì các state khác?
+### How Does `view-state` Differ from Other States?
 
-| Thành phần | Vai trò chính | Có chờ thao tác người dùng? |
+| Component | Primary role | Waits for user action? |
 | --- | --- | --- |
-| `view-state` | Hiển thị giao diện, nhận event, điều hướng sau tương tác | **Có** |
-| `action-state` | Gọi nghiệp vụ tự động, chuyển tiếp dựa trên kết quả action | Thông thường **không** |
-| `decision-state` | Rẽ nhánh theo điều kiện | **Không** |
-| `subflow-state` | Gọi một flow con và đợi outcome của flow con | Bản thân state không phải màn hình; flow con có thể có `view-state` |
-| `end-state` | Kết thúc flow và trả outcome | **Không** |
+| `view-state` | Displays UI, receives events, routes after interaction | **Yes** |
+| `action-state` | Calls business logic automatically, transitions based on action outcome | Usually **no** |
+| `decision-state` | Branches based on conditions | **No** |
+| `subflow-state` | Calls a subflow and waits for the subflow's outcome | The state itself is not a screen; the subflow may contain a `view-state` |
+| `end-state` | Ends the flow and returns an outcome | **No** |
 
-Vì vậy, màn hình “Nhập thông tin” hay “Xem lại đơn” thường phù hợp với `view-state`; thao tác “Lưu đơn” có thể thuộc `action-state`; “Thành công” có thể là `end-state` tùy thiết kế.
+Therefore, screens like "Enter details" or "Review order" usually fit `view-state`; an operation like "Save order" may belong to `action-state`; and "Success" may be an `end-state` depending on the design.
 
-## 3. Ví dụ hoàn chỉnh: flow đăng ký ba bước
+## 3. Complete Example: Three-Step Registration Flow
 
-Giả sử ứng dụng đã tích hợp Spring Web Flow với Spring MVC, có bean `registrationService`, model `RegistrationDraft` và các view được cấu hình trong `ViewResolver`. Ta định nghĩa flow như sau:
+Suppose the application has integrated Spring Web Flow with Spring MVC, has a `registrationService` bean, a `RegistrationDraft` model, and views configured in a `ViewResolver`. We define the flow as follows:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -113,30 +113,30 @@ Giả sử ứng dụng đã tích hợp Spring Web Flow với Spring MVC, có b
 </flow>
 ```
 
-Đọc flow theo trình tự:
+Reading the flow in order:
 
-1. Khi flow bắt đầu, `registrationService.newDraft()` tạo đối tượng nháp, đặt vào `flowScope.registration`.
-2. Framework đi vào `enterDetails`, render view logic `registration/form` và **dừng tại đây để chờ event**.
-3. Khi nhận event `next`, framework bind/validate `registration` (nếu validation được cấu hình). Thành công thì chuyển sang `review`; thất bại thì hiển thị form lại.
-4. Ở `review`, người dùng có thể gửi `back` để quay về form hoặc `confirm` để gọi `persist`.
-5. `persist` thực hiện tác vụ lưu qua service. Với ví dụ service trả `void`, action hoàn thành bình thường tạo outcome `success` và flow chuyển tới `completed`. Xử lý ngoại lệ hoặc lỗi lưu thực tế cần được thiết kế thêm.
-6. `cancel` đi tới `cancelled` và kết thúc flow mà không yêu cầu bind dữ liệu form.
+1. When the flow starts, `registrationService.newDraft()` creates a draft object and places it in `flowScope.registration`.
+2. The framework enters `enterDetails`, renders the logical view `registration/form`, and **pauses here to wait for an event**.
+3. Upon receiving the `next` event, the framework binds/validates `registration` (if validation is configured). If valid, it transitions to `review`; if invalid, it renders the form again.
+4. In `review`, the user can send `back` to return to the form or `confirm` to invoke `persist`.
+5. `persist` performs the save operation via the service. In this example, where the service returns `void`, normal completion produces the `success` outcome and the flow moves to `completed`. Actual exception or save failure handling should be designed separately.
+6. `cancel` transitions to `cancelled` and ends the flow without requiring form data binding.
 
-Một số chi tiết cần hiểu đúng:
+A few details to understand accurately:
 
-- `view="registration/form"` là **tên view logic**; đường dẫn file `.jsp`, `.xhtml` hoặc template cụ thể tùy ViewResolver và công nghệ giao diện. Nếu bỏ `view`, Web Flow dùng `id` theo quy ước tìm view.
-- `model="registration"` trỏ tới model có thể truy cập trong scope hiện tại; trong ví dụ là đối tượng được tạo lúc bắt đầu flow.
-- `registrationService`, `RegistrationDraft` và template chỉ là thành phần minh họa phải được ứng dụng cung cấp. XML không tự sinh service hoặc cấu hình Spring MVC.
-- Không bắt buộc mọi `view-state` đều có `model`. Màn hình chỉ đọc như `review` vẫn có thể dùng view-state để chờ lệnh xác nhận.
+- `view="registration/form"` is a **logical view name**; the exact `.jsp`, `.xhtml`, or template file path depends on the `ViewResolver` and UI technology. If `view` is omitted, Web Flow uses `id` by convention to resolve the view.
+- `model="registration"` points to a model accessible in the current scope; in the example, it is the object created when the flow starts.
+- `registrationService`, `RegistrationDraft`, and the templates are illustrative components that the application must provide. XML does not generate services or Spring MVC configuration on its own.
+- Not every `view-state` must have a `model`. A read-only screen like `review` can still use a view-state to wait for confirmation.
 
-### Form gửi event trở lại flow
+### Form Submitting Events Back to the Flow
 
-Với view kiểu Spring MVC/JSP, có thể biểu diễn ý tưởng phát event bằng HTML sau (đoạn rút gọn, chưa gồm hiển thị dữ liệu đã nhập, lỗi validation và CSRF token):
+With a Spring MVC/JSP-style view, the idea of emitting an event can be represented with the following HTML (a condensed snippet, omitting pre-populated values, validation errors, and the CSRF token):
 
 ```html
 <form action="${flowExecutionUrl}" method="post">
     <label>
-        Họ tên:
+        Full name:
         <input type="text" name="fullName" />
     </label>
 
@@ -145,22 +145,22 @@ Với view kiểu Spring MVC/JSP, có thể biểu diễn ý tưởng phát even
         <input type="email" name="email" />
     </label>
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Next</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
-Ở đây:
+Here:
 
-- `${flowExecutionUrl}` là URL dành cho **flow execution hiện tại**, do Spring Web Flow cung cấp cho view trong ngữ cảnh tích hợp phù hợp. Hãy dùng URL do framework tạo, không tự chế execution key.
-- Tên nút `_eventId_next` được giải mã thành event `next`; `_eventId_cancel` thành event `cancel`. Nếu form chỉ có một lựa chọn, có thể dùng tham số ẩn `_eventId` với giá trị event tương ứng.
-- Các ô `name="fullName"` và `name="email"` là đầu vào để binder ánh xạ tới thuộc tính của `RegistrationDraft` khi xử lý postback.
+- `${flowExecutionUrl}` is the URL for the **current flow execution**, provided to the view by Spring Web Flow in a properly integrated context. Use the framework-generated URL instead of crafting an execution key manually.
+- The button name `_eventId_next` is resolved into the event `next`; `_eventId_cancel` into `cancel`. If a form has only one choice, a hidden `_eventId` parameter with the corresponding event value can be used.
+- The fields `name="fullName"` and `name="email"` are inputs for the binder to map onto properties of `RegistrationDraft` during postback handling.
 
-**Quan trọng:** người dùng gửi **HTTP request mới** tới URL flow. Máy chủ không “thức dậy” từ một thread đang ngủ; Spring Web Flow xác định flow execution, đọc event và tiếp tục state machine. Nếu thiếu execution key hợp lệ, request hết hạn hoặc state không còn hiệu lực, framework có thể không thể tiếp tục flow cũ và ứng dụng cần có cách phục hồi hoặc bắt đầu lại phù hợp.
+**Important:** the user sends a **new HTTP request** to the flow URL. The server does not "wake up" a sleeping thread; Spring Web Flow identifies the flow execution, reads the event, and resumes the state machine. If a valid execution key is missing, the request has expired, or the state is no longer valid, the framework may not be able to resume the old flow, and the application needs appropriate recovery or restart handling.
 
-## 4. Event và transition: ai quyết định bước tiếp theo?
+## 4. Events and Transitions: Who Decides the Next Step?
 
-`view-state` giữ quyền điều hướng tại một điểm tập trung. Mỗi `<transition on="..." to="..." />` khai báo event nào dẫn đến state nào. Đây là điểm khác biệt quan trọng so với việc tự chuyển hướng bằng các chuỗi `redirect:` rải trong nhiều controller.
+`view-state` keeps routing authority in one centralized place. Each `<transition on="..." to="..." />` declares which event leads to which state. This is a key difference from scattering `redirect:` strings across multiple controllers.
 
 ```xml
 <view-state id="review" view="registration/review">
@@ -169,51 +169,51 @@ Với view kiểu Spring MVC/JSP, có thể biểu diễn ý tưởng phát even
 </view-state>
 ```
 
-Nút `back` và `confirm` là hai **ý định nghiệp vụ**. `back` có nghĩa “quay về chỉnh sửa”, còn `confirm` có nghĩa “xác nhận tiếp tục”. Trên cùng một view, từng event có thể có transition khác nhau. Event không có transition phù hợp sẽ không tự động nhảy tới một state tùy ý; cần thiết kế xử lý tương ứng.
+The `back` and `confirm` buttons represent two **business intents**. `back` means "go back to edit", while `confirm` means "confirm and continue". On the same view, different events can have different transitions. An event without a matching transition will not arbitrarily jump to another state; appropriate handling must be designed.
 
-Transition cũng có thể chạy action rồi render lại cùng view khi cần, ví dụ thao tác phân trang danh sách tìm kiếm. Không phải event nào cũng bắt buộc làm flow rời `view-state`.
+A transition can also run actions and re-render the same view when needed, such as paginating a search results list. Not every event has to make the flow leave the `view-state`.
 
-### Khi submit có lỗi thì sao?
+### What Happens When Submission Has Errors?
 
-Khi `view-state` khai báo `model`, Spring Web Flow hỗ trợ bước **binding** dữ liệu request vào model và **validation** theo cơ chế đã cấu hình. Với event `next`:
+When a `view-state` declares a `model`, Spring Web Flow supports **binding** request data to the model and **validation** according to the configured mechanism. For the `next` event:
 
-1. Framework nhận dữ liệu từ form.
-2. Binder chuyển kiểu và gán dữ liệu cho model; ví dụ trường số phải đổi từ chuỗi sang kiểu số.
-3. Validator kiểm tra các ràng buộc áp dụng cho bước hiện tại.
-4. Nếu binding/validation không thành công, Web Flow **render lại view hiện tại** để người dùng sửa, thay vì thực hiện transition sang `review`.
-5. Nếu hợp lệ, event `next` mới dẫn tới transition tương ứng.
+1. The framework receives the form data.
+2. The binder converts types and assigns values to the model; for example, a numeric field must be converted from a string to a numeric type.
+3. The validator checks constraints applicable to the current step.
+4. If binding/validation fails, Web Flow **re-renders the current view** so the user can fix the input, instead of executing the transition to `review`.
+5. If valid, the `next` event proceeds to the corresponding transition.
 
-Trong `RegistrationDraft`, bạn có thể dùng ràng buộc như `@NotBlank` cho họ tên hoặc `@Email` cho email khi Bean Validation được tích hợp phù hợp. Cần hiển thị message lỗi trên template; chỉ có kiểm tra HTML `required` ở phía trình duyệt là chưa đủ.
+In `RegistrationDraft`, you can use constraints such as `@NotBlank` for the full name or `@Email` for the email when Bean Validation is properly integrated. Error messages must be rendered in the template; client-side HTML `required` checks alone are not enough.
 
-Một số hành động không nên bị buộc phải sửa dữ liệu trước, chẳng hạn nhấn **Hủy**. XML trong ví dụ dùng `bind="false"` để bỏ cả binding lẫn validation trên transition `cancel`:
+Some actions should not force the user to fix invalid data first, such as clicking **Cancel**. The XML in the example uses `bind="false"` to skip both binding and validation on the `cancel` transition:
 
 ```xml
 <transition on="cancel" to="cancelled" bind="false" />
 ```
 
-Nếu muốn **vẫn bind dữ liệu** nhưng **bỏ qua validation** cho event quay lại, có thể dùng `validate="false"`:
+If you want to **still bind data** but **skip validation** for a back event, you can use `validate="false"`:
 
 ```xml
 <transition on="back" to="previousStep" validate="false" />
 ```
 
-Chỉ nên áp dụng lựa chọn này cho event phù hợp với nghiệp vụ, không tắt validation vô điều kiện trên hành động lưu/xác nhận. Ngoài ra, cần giới hạn các thuộc tính được phép binding khi model chứa trường nhạy cảm hoặc trường không do người dùng quản lý.
+This option should only be applied to events where it makes business sense—never disable validation unconditionally on a save or confirm action. In addition, restrict which properties are allowed to be bound when the model contains sensitive fields or fields not managed by the user.
 
-## 5. Dữ liệu được giữ ở đâu trong lúc chờ?
+## 5. Where Is Data Kept While Waiting?
 
-Để người dùng chuyển qua lại giữa các bước, dữ liệu không thể chỉ nằm trong biến cục bộ của một method xử lý HTTP request. Spring Web Flow có các scope phục vụ mục đích khác nhau:
+For users to move back and forth between steps, data cannot live only in local variables of a single HTTP request handler method. Spring Web Flow provides scopes for different purposes:
 
-| Scope | Thời gian sống điển hình | Dùng cho |
+| Scope | Typical lifetime | Used for |
 | --- | --- | --- |
-| `requestScope` | Một request | Dữ liệu tạm phục vụ request hiện tại |
-| `flashScope` | Thông điệp/dữ liệu ngắn hạn quanh việc hiển thị hoặc redirect của flow | Thông báo hoặc dữ liệu chỉ cần ngắn hạn |
-| `viewScope` | Từ lúc **vào** `view-state` đến khi **rời** state | Bộ lọc, kết quả phân trang, dữ liệu phục vụ riêng màn hình |
-| `flowScope` | Suốt một lần thực thi flow | Bản nháp đăng ký cần dùng ở nhiều bước |
-| `conversationScope` | Suốt flow cấp cao nhất và các subflow | Dữ liệu cần chia sẻ giữa flow cha và flow con |
+| `requestScope` | One request | Temporary data serving the current request |
+| `flashScope` | Short-lived messages/data around flow rendering or redirects | Notifications or data needed only briefly |
+| `viewScope` | From **entering** a `view-state` until **leaving** the state | Filters, pagination results, screen-specific data |
+| `flowScope` | Throughout one flow execution | A registration draft used across multiple steps |
+| `conversationScope` | Throughout the top-level flow and subflows | Data shared between parent flow and subflows |
 
-`viewScope` là điểm rất dễ nhầm. Khi vào một `view-state`, Web Flow cấp `viewScope` mới. Dữ liệu trong đó vẫn có thể được dùng qua **nhiều request khi vẫn ở cùng state**, chẳng hạn lọc hoặc phân trang bằng Ajax. Tuy nhiên, khi chuyển sang state khác, `viewScope` cũ bị hủy. Khi quay lại màn hình đó, bạn đang vào một lần mới và không nên kỳ vọng `viewScope` cũ còn nguyên.
+`viewScope` is very easy to misunderstand. Upon entering a `view-state`, Web Flow allocates a new `viewScope`. Data in it can still be used across **multiple requests while remaining in the same state**, such as Ajax filtering or pagination. However, when transitioning to another state, the old `viewScope` is destroyed. When returning to that screen, you are entering anew and should not expect the previous `viewScope` to still exist.
 
-Chẳng hạn một trang tìm kiếm có thể tải dữ liệu ngay trước lúc render:
+For example, a search page can load data right before rendering:
 
 ```xml
 <view-state id="searchResults" view="search/results">
@@ -225,60 +225,60 @@ Chẳng hạn một trang tìm kiếm có thể tải dữ liệu ngay trước 
 </view-state>
 ```
 
-`on-render` được chạy ở lần render đầu tiên **và ở những lần render lại**, nên phù hợp với logic truy vấn dữ liệu hiển thị; không phù hợp để trừ tiền, ghi đơn hàng hoặc thực hiện tác vụ gây tác dụng phụ không thể lặp. Trong khi đó, bản nháp `registration` ở ví dụ trước thuộc `flowScope` vì cả `enterDetails` và `review` đều cần đến nó.
+`on-render` runs on the first render **and on every re-render**, making it suitable for querying display data; it is not suitable for charging payments, creating orders, or performing operations with non-repeatable side effects. Meanwhile, the `registration` draft in the earlier example belongs in `flowScope` because both `enterDetails` and `review` depend on it.
 
-Đừng đồng nhất `flowScope` với HTTP session chung: flow execution có vòng đời riêng và có thể kết thúc hoặc hết hạn. Khi cần dữ liệu bền vững sau khi người dùng rời flow, hãy lưu có chủ đích vào tầng nghiệp vụ/cơ sở dữ liệu.
+Do not equate `flowScope` with the general HTTP session: a flow execution has its own lifecycle and can end or expire. When data must persist after the user leaves the flow, explicitly save it in the business/database layer.
 
-## 6. Tình huống thực tế và cách xử lý
+## 6. Real-World Scenarios and How to Handle Them
 
-### Người dùng nhấn **Quay lại**
+### User Clicks **Back**
 
-Định nghĩa event `back` trong flow khi đó là hành vi nghiệp vụ chủ động và dễ kiểm thử. Browser Back có thể liên quan đến lịch sử các snapshot của flow execution; không nên suy luận rằng nút Back của trình duyệt luôn tương đương event `back`. Với quy trình nhạy cảm như thanh toán, cần thiết kế chính sách lịch sử và kiểm tra trạng thái giao dịch để tránh gửi lại thao tác cũ.
+Define a `back` event in the flow when returning is an explicit, testable business behavior. Browser Back may interact with the flow execution's snapshot history; you should not assume the browser's Back button is always equivalent to a `back` event. For sensitive workflows like payments, design snapshot history policies and transaction state checks to prevent re-submitting old actions.
 
-### Người dùng nhấn Refresh hoặc submit nhiều lần
+### User Refreshes or Submits Multiple Times
 
-Việc vào `view-state` thường gắn với cơ chế redirect trước khi render để hỗ trợ mô hình **Post/Redirect/Get**. Tuy nhiên, refresh hoặc gửi trùng vẫn có thể xảy ra. Đối với action tạo đơn hoặc thanh toán, cần bảo đảm cơ chế chống xử lý trùng (ví dụ khóa nghiệp vụ hoặc idempotency key) tại tầng service, không dựa vào giả định rằng giao diện chỉ phát event một lần.
+Entering a `view-state` is typically paired with a redirect before rendering to support the **Post/Redirect/Get** pattern. However, refreshes or duplicate submissions can still happen. For actions that create orders or process payments, ensure duplicate-prevention mechanisms (such as a business lock or idempotency key) at the service layer rather than assuming the UI only fires an event once.
 
-### Người dùng để trang quá lâu mới nhấn Tiếp tục
+### User Leaves the Page Open Too Long Before Clicking Next
 
-Flow execution có thể hết hạn, session có thể mất hoặc phiên bản execution cũ có thể không còn hợp lệ. Ứng dụng cần quy định thời gian chờ, xử lý trang hết hạn và hướng dẫn bắt đầu lại hoặc khôi phục bản nháp đã lưu. `view-state` không bảo đảm lưu mãi dữ liệu chưa submit.
+The flow execution may expire, the session may be lost, or an old execution version may no longer be valid. The application should define timeouts, handle expired pages, and guide the user to restart or recover a saved draft. `view-state` does not guarantee storing unsubmitted data indefinitely.
 
-### Event bị gửi thủ công từ client
+### Event Manually Crafted by the Client
 
-Tên event nằm trong request nên client có thể tự tạo request với `_eventId_confirm` hay giá trị khác. Kiểm tra quyền, điều kiện chuyển state và tính hợp lệ của nghiệp vụ vẫn phải thực hiện phía server. Bảo vệ CSRF và dữ liệu nhạy cảm theo cấu hình bảo mật của ứng dụng.
+Event names travel in the request, so a client can craft a request with `_eventId_confirm` or another value. Authorization checks, transition conditions, and business validity must still be enforced on the server. Protect against CSRF and guard sensitive data according to the application's security configuration.
 
-## 7. Cách kiểm tra một `view-state` hoạt động đúng
+## 7. How to Verify a `view-state` Works Correctly
 
-Với flow đăng ký ở trên, có thể thiết kế các trường hợp kiểm thử ở mức flow và tích hợp MVC:
+For the registration flow above, you can design test cases at both the flow level and MVC integration level:
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected result |
 | --- | --- |
-| Bắt đầu flow | State hiện tại là `enterDetails`, form hiển thị |
-| Phát `next` với dữ liệu hợp lệ | Chuyển sang `review`, dữ liệu vẫn nằm trong `flowScope.registration` |
-| Phát `next` với dữ liệu sai | Không đi tới `review`; form hiện lại cùng thông báo lỗi (khi đã cấu hình validation) |
-| Phát `cancel` khi form có dữ liệu sai | Chuyển tới `cancelled` vì transition có `bind="false"` |
-| Phát `back` từ `review` | Về `enterDetails`, dữ liệu trong `flowScope` còn để chỉnh sửa |
-| Phát `confirm` | Đi qua `persist`; service lưu được gọi theo thiết kế; kết thúc ở `completed` |
-| Gửi event với execution key hết hạn | Ứng dụng xử lý lỗi hết hạn và điều hướng phục hồi phù hợp |
+| Start flow | Current state is `enterDetails`, form is displayed |
+| Emit `next` with valid data | Transitions to `review`, data remains in `flowScope.registration` |
+| Emit `next` with invalid data | Does not transition to `review`; form re-renders with error messages (when validation is configured) |
+| Emit `cancel` while form has invalid data | Transitions to `cancelled` because the transition has `bind="false"` |
+| Emit `back` from `review` | Returns to `enterDetails`, data in `flowScope` remains available for editing |
+| Emit `confirm` | Goes through `persist`; save service is invoked as designed; ends at `completed` |
+| Send event with an expired execution key | Application handles expiration error and routes to appropriate recovery |
 
-Khi debug, theo dõi **state hiện tại, event được giải mã, kết quả binding/validation, transition được chọn và vòng đời scope**. Đây là các điểm giải thích phần lớn lỗi “nhấn nút nhưng vẫn ở trang cũ” hoặc “quay lại bị mất dữ liệu”.
+When debugging, trace **the current state, resolved event, binding/validation result, selected transition, and scope lifecycle**. These points explain most "clicked the button but stayed on the same page" or "lost data when going back" issues.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-- **“`view-state` gọi view xong là tự động chạy tiếp.”** Sai: nó chờ event; muốn tự chạy nghiệp vụ và chuyển tiếp, hãy cân nhắc `action-state`.
-- **“Chờ nghĩa là server đang giữ request/thread.”** Sai: request render có thể kết thúc và flow được tiếp tục ở request sau.
-- **“Dữ liệu trong `viewScope` sẽ theo người dùng qua mọi màn hình.”** Sai: scope này kết thúc khi rời state. Chọn `flowScope` cho bản nháp dùng chung qua các bước.
-- **“Mọi event đều phải chuyển sang trang mới.”** Sai: có thể cập nhật và render lại cùng view.
-- **“Chỉ cần nút submit là flow hiểu phải đi đâu.”** Chưa đủ: event phải được truyền và có transition phù hợp.
-- **“Có `model` thì mọi lần submit đều thành công.”** Sai: binding hoặc validation có thể thất bại khiến view được render lại.
+- **"`view-state` automatically continues after rendering the view."** False: it waits for an event; if you want to automatically run business logic and transition, consider `action-state`.
+- **"Waiting means the server is holding the request/thread open."** False: the render request can complete and the flow resumes on a later request.
+- **"Data in `viewScope` follows the user across all screens."** False: this scope ends when leaving the state. Choose `flowScope` for a draft shared across steps.
+- **"Every event must move to a new page."** False: it can update state and re-render the same view.
+- **"Just having a submit button tells the flow where to go."** Not enough: the event must be transmitted and have a matching transition.
+- **"Having a `model` means every submit succeeds."** False: binding or validation can fail, causing the view to re-render.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-`view-state` là **ranh giới giữa xử lý tự động của ứng dụng và quyết định tương tác của người dùng** trong Spring Web Flow. Nó xác định màn hình cần hiển thị, cung cấp nơi nhận event và mô tả những hướng đi hợp lệ tiếp theo. Khi kết hợp với `flowScope`, binding, validation và transition, bạn có thể quản lý hành trình nhiều bước bằng một mô hình trạng thái rõ ràng, thay vì phân tán logic điều hướng vào nhiều controller.
+`view-state` is the **boundary between automated application processing and interactive user decisions** in Spring Web Flow. It specifies which screen to display, provides a point to receive events, and defines the valid next paths. Combined with `flowScope`, binding, validation, and transitions, it lets you manage multi-step journeys with a clear state model instead of scattering navigation logic across controllers.
 
-**Tự kiểm tra:** Trong một flow đăng ký, bạn muốn cho phép nút **Hủy** hoạt động ngay cả khi email đang sai định dạng. Bạn sẽ đặt event và transition ở state nào, dùng `bind="false"` hay `validate="false"`, và vì sao bản nháp đăng ký nên ở `flowScope` thay vì `viewScope`?
+**Self-check:** In a registration flow, you want to allow the **Cancel** button to work even when the email currently has an invalid format. In which state would you place the event and transition, would you use `bind="false"` or `validate="false"`, and why should the registration draft live in `flowScope` instead of `viewScope`?
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow Reference Guide 3.0.2 — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#rendering-views)
 - [Spring Web Flow Reference Guide 3.0.2 — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#spring-mvc-integration)

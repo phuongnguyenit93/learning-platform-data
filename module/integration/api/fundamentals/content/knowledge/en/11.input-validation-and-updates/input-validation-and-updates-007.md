@@ -1,8 +1,8 @@
-# Chuẩn hóa dữ liệu đầu vào và nguy cơ làm thay đổi ý định của người gọi
+# Input Normalization and the Risk of Altering Caller Intent
 
-## 1. “Dữ liệu sạch hơn” chưa chắc là “dữ liệu đúng hơn”
+## 1. “Cleaner Data” Is Not Always “More Accurate Data”
 
-Một hệ thống bán hàng nhận request tạo đơn từ đối tác:
+An order system receives a creation request from a partner:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -17,190 +17,190 @@ Content-Type: application/json
 }
 ```
 
-Một lập trình viên viết hàm “chuẩn hóa mọi dữ liệu” trước khi kiểm tra nghiệp vụ:
+A developer writes a function to “normalize everything” before running business checks:
 
-- Chuyển `"000123"` thành số `123` vì trông như số.
-- Chuyển mọi chuỗi thành chữ thường: `"SAVE10"` → `"save10"`.
-- Cắt khoảng trắng ở đầu và cuối mọi chuỗi.
-- Biến chuỗi rỗng và `null` thành giá trị mặc định.
+- Convert `"000123"` into number `123` because it looks numeric.
+- Lowercase every string: `"SAVE10"` → `"save10"`.
+- Trim leading and trailing whitespace from every string.
+- Turn empty strings and `null` into default values.
 
-Mỗi thao tác có thể được thực hiện với ý định cải thiện chất lượng dữ liệu, nhưng chúng **không tự động bảo toàn ý định của phía gọi**. `"000123"` có thể là mã đơn khác `"123"`; mã ưu đãi có thể phân biệt chữ hoa/chữ thường; khoảng trắng trong ghi chú có thể do người dùng cố ý nhập; còn `null` có thể yêu cầu xóa một trường trong thao tác cập nhật.
+Each step may be done hoping to improve data quality, yet they **do not automatically preserve caller intent**. `"000123"` may be a distinct order ID from `"123"`; coupon codes may be case-sensitive; whitespace in a note may be intentionally entered; and `null` may request deleting a field in an update operation.
 
-**Chuẩn hóa dữ liệu đầu vào (*input normalization*) là một quyết định của hợp đồng API, không chỉ là thủ thuật xử lý chuỗi.** Nếu việc chuyển đổi làm thay đổi tài nguyên, số tiền, điều kiện lọc, định danh, quyền truy cập hoặc ý nghĩa cập nhật, nó có thể gây lỗi tích hợp dù request vẫn trả HTTP `200` hay `201`.
+**Input normalization is an API contract decision, not merely a string-manipulation trick.** If a transformation changes the target resource, monetary amount, filter condition, identifier, access permissions, or update semantics, it can cause integration bugs even while requests still return HTTP `200` or `201`.
 
-Trong chương **Tiếp nhận đầu vào, kiểm tra hợp lệ và cập nhật** của module `INTEGRATION_API_FUNDAMENTALS`, chúng ta sẽ học cách phân biệt **kiểm tra hợp lệ**, **chuẩn hóa**, **chuyển kiểu**, **làm sạch**, **mã hóa** và **quy tắc nghiệp vụ**; sau đó xây dựng quy trình tiếp nhận API vừa an toàn, vừa không tự ý sửa yêu cầu của consumer.
+In the **Input Handling, Validation, and Updates** chapter of `INTEGRATION_API_FUNDAMENTALS`, we learn how to distinguish **validation**, **normalization**, **type conversion**, **sanitization**, **encoding**, and **business rules**, and then build an API ingestion pipeline that is both safe and does not arbitrarily rewrite consumer requests.
 
-## 2. Phân biệt các thao tác dễ bị gọi chung là “sanitize”
+## 2. Distinguishing Operations Often Lumped Together as “Sanitize”
 
-| Thao tác | Mục tiêu | Ví dụ | Rủi ro khi áp dụng thiếu hợp đồng |
+| Operation | Goal | Example | Risk when applied without contract |
 | --- | --- | --- | --- |
-| **Parsing (phân tích cú pháp)** | Giải mã thông điệp theo media type thành dữ liệu có cấu trúc. | Byte JSON → object có `quantity: 1`. | Parser khác nhau khi key trùng, number lớn hoặc encoding sai. |
-| **Validation (kiểm tra hợp lệ)** | Xác định đầu vào có đúng kiểu, phạm vi, ràng buộc và quyền không. | `quantity` phải là integer từ 1 đến 100. | Chỉ kiểm tra định dạng mà quên logic nghiệp vụ hoặc tenant. |
-| **Normalization (chuẩn hóa)** | Đưa các cách biểu diễn **được hợp đồng coi là tương đương** về cùng dạng. | Tên người dùng *được quy định không phân biệt hoa/thường* → canonical key. | Hai giá trị vốn khác nhau bị gộp thành một. |
-| **Canonicalization (chuẩn tắc hóa)** | Tạo biểu diễn chuẩn để so sánh, định danh hoặc ký số theo quy tắc cụ thể. | Canonical key cho email/domain hoặc JSON theo đặc tả ký. | Sai lệch chữ ký, nhầm cache key hoặc va chạm định danh. |
-| **Type coercion (ép kiểu)** | Đổi từ kiểu này sang kiểu khác. | `"1"` → `1`. | Đổi mã định danh thành số, mất số 0 đầu, sai độ chính xác. |
-| **Sanitization (làm sạch)** | Loại hoặc thay dữ liệu được xem là không mong muốn theo chính sách. | Loại ký tự điều khiển bị cấm khỏi field hiển thị. | Làm mất nội dung có chủ đích hoặc che lỗi đầu vào. |
-| **Encoding/escaping (mã hóa theo ngữ cảnh)** | Biểu diễn dữ liệu an toàn cho đích sử dụng. | Encode một path segment; escape text khi đưa vào HTML. | Nhầm encoding với chuẩn hóa; double-encode/double-decode. |
-| **Business transformation** | Áp dụng quy tắc miền nghiệp vụ đã được định nghĩa. | Chuyển giá từ đơn vị nhỏ nhất sang định dạng lưu trữ. | Tính sai tiền hoặc tự quyết định thay consumer. |
+| **Parsing** | Decode message per media type into structured data. | JSON bytes → object with `quantity: 1`. | Parsers differ on duplicate keys, large numbers, or bad encoding. |
+| **Validation** | Determine if input meets types, ranges, constraints, and permissions. | `quantity` must be an integer from 1 to 100. | Checking format only while forgetting business logic or tenant scope. |
+| **Normalization** | Bring representations **deemed equivalent by the contract** into a single form. | Username *specified case-insensitive* → canonical key. | Two genuinely distinct values get merged into one. |
+| **Canonicalization** | Produce a standard representation for comparison, identification, or signing per specific rules. | Canonical key for email/domain or JSON per signing spec. | Signature mismatches, wrong cache keys, or identifier collisions. |
+| **Type coercion** | Convert from one type to another. | `"1"` → `1`. | Turns identifiers into numbers, loses leading zeros, loses precision. |
+| **Sanitization** | Remove or replace data deemed unwanted by policy. | Strip disallowed control characters from display fields. | Strips intentional content or hides input errors. |
+| **Encoding/escaping** | Represent data safely for a target sink. | Encode a path segment; escape text for HTML output. | Confusing encoding with normalization; double-encode/double-decode. |
+| **Business transformation** | Apply defined business domain rules. | Convert price from minor units to storage format. | Miscalculates money or decides on consumer's behalf. |
 
-Một quy tắc hữu ích:
+A useful rule:
 
-> Chỉ được chuẩn hóa tự động khi hợp đồng đã xác định rõ các giá trị đầu vào **tương đương về ngữ nghĩa**. Nếu không chắc, hãy giữ nguyên, kiểm tra và từ chối khi cần — đừng âm thầm “sửa hộ” consumer.
+> Normalize automatically only when the contract has explicitly defined the input values as **semantically equivalent**. When in doubt, preserve verbatim, validate, and reject as needed—do not silently “fix” inputs for the consumer.
 
-### 2.1. Chuẩn hóa khác với xác thực và phân quyền
+### 2.1. Normalization Differs from Authentication and Authorization
 
-Giả sử API nhận `customerId: "C-001"`. Dù client đưa mã về đúng chữ hoa hay server chuẩn hóa thành một lookup key, server vẫn phải kiểm tra **caller có quyền truy cập khách C-001 hay không**. Không có phép chuẩn hóa nào thay thế authentication, authorization hoặc object-level access control.
+Suppose an API receives `customerId: "C-001"`. Even if the client fixes casing or the server normalizes it into a lookup key, the server must still verify **whether the caller is authorized to access customer C-001**. No normalization replaces authentication, authorization, or object-level access control.
 
-Tương tự, việc xóa dấu nháy đơn khỏi tên khách hàng không phải cách chống SQL injection; hãy sử dụng **parameterized queries**. Việc xóa ký tự `<` và `>` khỏi văn bản không phải chiến lược XSS đầy đủ; hãy **encode ở nơi xuất dữ liệu theo ngữ cảnh HTML/attribute/URL/script tương ứng**, kết hợp chính sách render phù hợp.
+Likewise, stripping single quotes from customer names is not SQL injection protection; use **parameterized queries**. Stripping `<` and `>` from text is not a complete XSS strategy; **contextually encode at output time for HTML/attribute/URL/script contexts**, paired with appropriate rendering policies.
 
-## 3. Hợp đồng phải quyết định từng field có được biến đổi hay không
+## 3. The Contract Must Decide Per Field Whether Transformation Is Allowed
 
-Không nên viết một bộ lọc “trim/lowercase/replace null” dùng chung cho mọi field. Quy tắc phải theo **ý nghĩa của field**.
+Do not write a global “trim/lowercase/replace null” filter for every field. Rules must follow **the meaning of each field**.
 
-| Field | Đầu vào minh họa | Quyết định hợp đồng có thể hợp lý | Vì sao |
+| Field | Illustrative input | Potentially reasonable contract decision | Why |
 | --- | --- | --- | --- |
-| `externalOrderId` | `"000123"` | Giữ nguyên chuỗi; validate độ dài và ký tự được phép. | Số 0 đầu có thể là phần của định danh. |
-| `displayName` | `"  Nguyễn An  "` | Có thể trim nếu UI/API nói rõ; hoặc giữ nguyên trong tên pháp lý. | Khoảng trắng có thể là lỗi nhập nhưng cũng có thể là dữ liệu gốc. |
-| `username` | `"Alice_09"` | Chỉ lowercase nếu định danh được thiết kế case-insensitive. | Quy tắc uniqueness và đăng nhập phải nhất quán. |
-| `couponCode` | `"SAVE10"` | Không đổi case trừ khi mã coupon được công bố case-insensitive. | Có thể dẫn đến áp dụng sai ưu đãi. |
-| `postalCode` | `"00123"` | Giữ dạng string. | Không phải phép đo số học; số 0 đầu có ý nghĩa. |
-| `amountMinor` | `125000` | Integer, đơn vị tiền tệ được quy định. | Không tự làm tròn số thập phân thành tiền khác. |
-| `quantity` | `1` | Integer, không tự nhận `"1"` trừ khi có compatibility rule. | Ép kiểu có thể che lỗi consumer. |
-| `occurredAt` | `"2026-11-27T15:20:00+07:00"` | Parse thành instant nhưng lưu nguồn/offset nếu cần. | Chuyển UTC có thể đúng về thời điểm nhưng làm mất thông tin gốc. |
-| `shippingNote` | `"Không gọi điện"` | Giữ nội dung, giới hạn kích thước và xử lý an toàn lúc hiển thị. | Text tự do không phải định danh để fold case/loại dấu. |
-| `tags` | `["vip","new","vip"]` | Giữ thứ tự/trùng hoặc deduplicate **theo mô hình tài nguyên được công bố**. | Array có thể là list, không nhất thiết là set. |
+| `externalOrderId` | `"000123"` | Keep as string; validate length and allowed characters. | Leading zeros may be part of the identifier. |
+| `displayName` | `"  Nguyễn An  "` | May trim if UI/API states so; or keep verbatim in legal names. | Whitespace may be a typo or original data. |
+| `username` | `"Alice_09"` | Lowercase only if the identifier is designed case-insensitive. | Uniqueness and login rules must align. |
+| `couponCode` | `"SAVE10"` | Do not change case unless coupon codes are published case-insensitive. | May apply the wrong promotion. |
+| `postalCode` | `"00123"` | Keep as string. | Not an arithmetic measure; leading zeros are meaningful. |
+| `amountMinor` | `125000` | Integer in defined currency units. | Never round decimals into different money amounts silently. |
+| `quantity` | `1` | Integer; do not auto-accept `"1"` unless a compatibility rule exists. | Coercion can mask consumer bugs. |
+| `occurredAt` | `"2026-11-27T15:20:00+07:00"` | Parse to instant yet retain source/offset if needed. | Converting to UTC preserves instant yet drops original offset info. |
+| `shippingNote` | `"Không gọi điện"` | Preserve content, cap size, handle safely on display. | Free text is not an identifier for case folding or stripping diacritics. |
+| `tags` | `["vip","new","vip"]` | Keep order/duplicates or deduplicate **per published resource model**. | An array may be a list, not necessarily a set. |
 
-Định nghĩa schema có thể nêu loại dữ liệu, nhưng **không đủ nói hết quy tắc chuẩn hóa**. API nên ghi tường minh: “Trường này phân biệt hoa/thường”, “Trường này được trim đầu/cuối”, “Số điện thoại được trả về dạng E.164”, “Client không được gửi giá trị null”, hoặc “null xóa thuộc tính trong JSON Merge Patch”.
+Schema definitions specify data types, yet **cannot express all normalization rules**. APIs should state explicitly: “This field is case-sensitive”, “This field is trimmed at both ends”, “Phone numbers are returned in E.164”, “Clients must not send null”, or “null deletes a property in JSON Merge Patch”.
 
-## 4. Quy trình tiếp nhận: giữ ranh giới biến đổi rõ ràng
+## 4. Ingestion Pipeline: Keeping Transformation Boundaries Clear
 
-Một mô hình xử lý gợi ý:
+A suggested processing model:
 
 ```mermaid
 flowchart TD
-    A["Byte request + HTTP metadata"] --> B["Giới hạn kích thước, media type, encoding"]
-    B --> C["Xác minh chữ ký trên biểu diễn được quy ước"]
-    C --> D["Parse và kiểm tra cấu trúc ban đầu"]
-    D --> E["Kiểm tra từng field và chọn normalization rule theo contract"]
-    E --> F["Kiểm tra trên biểu diễn đã chuẩn hóa: range, collision, ownership"]
-    F --> G["Authentication / authorization và quy tắc nghiệp vụ"]
+    A["Request bytes + HTTP metadata"] --> B["Size limits, media type, encoding"]
+    B --> C["Verify signature over agreed representation"]
+    C --> D["Parse and validate initial structure"]
+    D --> E["Check each field and apply contract normalization rule"]
+    E --> F["Validate normalized form: range, collision, ownership"]
+    F --> G["Authentication / authorization and business rules"]
     G --> H["Transaction + persistence + side effects"]
-    H --> I["Response thể hiện giá trị canonical và kết quả rõ ràng"]
+    H --> I["Response reflecting canonical values and clear outcome"]
 ```
 
-Sơ đồ thể hiện **các kiểm soát logic**, không bắt buộc thứ tự duy nhất cho mọi kiến trúc. Chẳng hạn authentication có thể thực hiện ở gateway **trước** parsing body, nhưng object-level authorization cần identity đã xác thực **và** resource ID đã được giải nghĩa đúng. Với chữ ký, phải xác minh trên **đúng biểu diễn được giao thức ký quy định** trước khi một phép biến đổi làm mất dữ liệu cần để kiểm tra chữ ký.
+The diagram shows **logical controls**, not a single mandatory order for all architectures. For instance, authentication may run at the gateway **before** body parsing, whereas object-level authorization needs both an authenticated identity **and** a properly resolved resource ID. For signatures, verify over the **exact representation defined by the signing protocol** before any transform drops data needed for verification.
 
-Những nguyên tắc cần giữ:
+Principles to maintain:
 
-1. **Giới hạn sớm:** kích thước body, nesting depth, số phần tử, số chữ số và thời gian parse trước khi xử lý dữ liệu tùy ý.
-2. **Decode một cách nhất quán:** tránh mỗi tầng gateway/app lại percent-decode hoặc Unicode-convert theo cách khác.
-3. **Không sửa mù quáng:** mọi normalization rule phải theo field và được công bố.
-4. **Validate giá trị cuối:** nếu có canonicalization, kiểm tra format, độ dài, uniqueness và quyền **trên biểu diễn được dùng thực sự để truy vấn/lưu trữ**.
-5. **Bảo tồn nguồn cần thiết:** giữ original value/provenance khi yêu cầu audit, đối soát hoặc giải quyết tranh chấp; kiểm soát việc lưu dữ liệu nhạy cảm.
-6. **Phản hồi minh bạch:** trả giá trị đã được chấp nhận hoặc canonical value để consumer biết server đã làm gì.
-7. **Không che lỗi:** phép sửa tự động không được biến request sai thành tác động nghiệp vụ bất ngờ.
+1. **Bound early:** body size, nesting depth, item count, digit count, and parse timeout before processing arbitrary data.
+2. **Decode consistently:** avoid gateways and apps percent-decoding or Unicode-converting differently at each layer.
+3. **Never alter blindly:** every normalization rule must be per-field and published.
+4. **Validate final values:** when canonicalization is applied, validate format, length, uniqueness, and permissions **on the representation actually used for lookup/storage**.
+5. **Preserve source when needed:** retain original value/provenance when required for audit, reconciliation, or disputes; control storage of sensitive data.
+6. **Respond transparently:** return the accepted or canonical value so consumers know what the server did.
+7. **Do not mask errors:** auto-corrections must never turn an invalid request into an unexpected business side effect.
 
-### 4.1. “Validate rồi normalize” hay “normalize rồi validate”?
+### 4.1. “Validate Then Normalize” or “Normalize Then Validate”?
 
-Đây không phải lựa chọn nhị phân. Một pipeline an toàn thường có **hai lớp kiểm tra**:
+This is not a binary choice. A safe pipeline typically has **two validation layers**:
 
-- **Trước chuẩn hóa:** xác minh media type, cấu trúc JSON, kiểu dữ liệu, giới hạn kích thước và các điều kiện không được phép biến đổi.
-- **Sau chuẩn hóa được cho phép:** xác minh constraints trên giá trị canonical, tính duy nhất, quyền, số tiền, định dạng thực sự sẽ lưu và sự phù hợp nghiệp vụ.
+- **Before normalization:** verify media type, JSON structure, data types, size bounds, and conditions where transformation is forbidden.
+- **After permitted normalization:** verify constraints on the canonical value, uniqueness, permissions, monetary amounts, stored format, and business fitness.
 
-Ví dụ username giới hạn 32 ký tự: nếu áp dụng Unicode normalization hoặc case folding, độ dài có thể thay đổi; cần định nghĩa độ dài đếm theo đơn vị nào và kiểm tra **sau bước transform được phép**. Với mã định danh không cho phép biến đổi, kiểm tra nguyên văn và từ chối nếu không khớp.
+For example, a username capped at 32 characters: if Unicode normalization or case folding applies, length may change; define which unit measures length and check **after the permitted transform**. For identifiers disallowing transformation, validate verbatim and reject mismatches.
 
-## 5. Unicode, dấu tiếng Việt và chuẩn hóa văn bản
+## 5. Unicode, Vietnamese Diacritics, and Text Normalization
 
-Hai chuỗi **nhìn giống nhau** không nhất thiết có cùng chuỗi code point. Ký tự có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc chuỗi ký tự cơ sở cộng dấu kết hợp. Unicode cung cấp nhiều dạng chuẩn hóa như **NFC**, **NFD**, **NFKC** và **NFKD**.
+Two **visually identical** strings do not necessarily share the same code point sequence. Accented characters can be represented by a precomposed code point or a base character plus combining marks. Unicode defines normalization forms such as **NFC**, **NFD**, **NFKC**, and **NFKD**.
 
 ```javascript
-const a = "é";                 // Ký tự dựng sẵn
-const b = "e" + "\u0301";      // e + dấu sắc kết hợp
-console.log(a === b);          // false trước khi normalize
+const a = "é";                 // Precomposed character
+const b = "e" + "\u0301";      // e + combining acute accent
+console.log(a === b);          // false before normalize
 console.log(a.normalize("NFC") === b.normalize("NFC")); // true
 ```
 
-Đoạn code cho thấy sự khác biệt **biểu diễn Unicode**, không chứng minh mọi field cần tự động NFC. Với field dùng để tìm kiếm hoặc so khớp tên, NFC có thể hợp lý khi các bên đã thống nhất. Với dữ liệu gốc cần kiểm toán hoặc chữ ký byte, chuyển đổi có thể làm mất biểu diễn ban đầu và khiến việc đối chiếu không còn nguyên vẹn.
+This snippet illustrates **Unicode representation differences**, not that every field needs automatic NFC. For fields used in search or name matching, NFC may make sense when both parties agree. For raw data requiring auditing or byte signatures, conversion can destroy the original representation and break verification.
 
-### 5.1. NFC khác NFKC
+### 5.1. NFC Differs from NFKC
 
-- **NFC** chuẩn hóa theo tương đương canonical; thường phù hợp hơn khi mục tiêu là nhất quán biểu diễn văn bản mà không chủ đích gộp các ký tự tương thích.
-- **NFKC** còn gộp một số ký tự *compatibility* có thể khác ý nghĩa trong bối cảnh nhất định, chẳng hạn ký tự toàn chiều rộng hoặc một số kiểu số/ký hiệu.
-- **NFD/NFKD** phân rã các thành phần Unicode; không đồng nghĩa với “loại bỏ dấu tiếng Việt”.
+- **NFC** normalizes via canonical equivalence; usually preferred when the goal is consistent text representation without merging compatibility characters.
+- **NFKC** also folds *compatibility* characters that may differ in meaning in certain contexts, such as full-width characters or certain numeric/symbol variants.
+- **NFD/NFKD** decompose Unicode components; they are not synonymous with “stripping Vietnamese diacritics”.
 
-Không dùng NFKC toàn hệ thống một cách mặc định cho mã sản phẩm, mật khẩu, tên pháp lý hoặc nội dung được ký số. Nếu muốn gộp các ký tự tương đương để so sánh identifier, contract phải chỉ rõ **quy tắc chính xác, phạm vi áp dụng và xử lý collision**.
+Do not apply NFKC system-wide by default to product codes, passwords, legal names, or digitally signed content. If folding equivalent characters to compare identifiers, the contract must specify the **exact rule, scope, and collision handling**.
 
-### 5.2. Không được tự xóa dấu và đổi nghĩa tên người
+### 5.2. Never Strip Diacritics and Alter People's Names
 
-`"Đặng"`, `"Dang"` và `"Dáng"` không phải những giá trị có thể coi là đồng nhất chỉ vì một ứng dụng muốn tìm kiếm dễ hơn. Một hệ thống có thể tạo **search index không dấu** để hỗ trợ tìm gần đúng, nhưng vẫn phải lưu và hiển thị tên gốc chính xác.
+`"Đặng"`, `"Dang"`, and `"Dáng"` cannot be treated as identical merely because an app wants easier search. A system can build an **accent-stripped search index** to assist fuzzy lookup while still storing and displaying the exact original name.
 
-Một kiến trúc hữu ích là tách:
+A helpful architecture separates:
 
 ```text
-displayName:       "Đặng Ngọc Ánh"      (giá trị gốc/được xác nhận)
-searchNameKey:     "dang ngoc anh"      (chỉ là khóa tìm kiếm theo policy)
-customerId:        "cus_81a"           (định danh chính, không dựa vào tên)
+displayName:       "Đặng Ngọc Ánh"      (original/verified value)
+searchNameKey:     "dang ngoc anh"      (search key only per policy)
+customerId:        "cus_81a"           (primary identifier, not name-based)
 ```
 
-Khóa tìm kiếm có thể tạo **nhiều kết quả trùng**, vì vậy không được dùng nó làm căn cứ duy nhất cho xác thực danh tính hoặc gán quyền.
+Search keys can produce **multiple matching results**, so never use them as the sole basis for identity verification or authorization.
 
-### 5.3. Trim và khoảng trắng
+### 5.3. Trimming and Whitespace
 
-Các loại khoảng trắng không chỉ có ASCII space. Dữ liệu có thể chứa tab, newline, non-breaking space và các ký tự Unicode có tính chất gần giống khoảng trắng. Hàm `trim()` của mỗi nền tảng có quy tắc cụ thể; “trim ở mọi phía” có thể:
+Whitespace is not limited to ASCII space. Data can include tabs, newlines, non-breaking spaces, and Unicode whitespace-like characters. Each platform's `trim()` follows specific rules; “trim everything” can:
 
-- Làm mất dấu thụt đầu dòng trong note nhiều dòng.
-- Làm thay đổi một chuỗi khóa, chữ ký hoặc mã kết nối.
-- Biến `"   "` thành chuỗi rỗng, khác với trường không được gửi.
-- Gây khác biệt giữa client, gateway và database nếu dùng các tập ký tự khác nhau.
+- Strip indentation from multi-line notes.
+- Alter a key string, signature, or connection token.
+- Turn `"   "` into an empty string, unlike an omitted field.
+- Cause discrepancies across client, gateway, and database if character sets differ.
 
-Đối với field như `firstName`, hệ thống có thể công bố trim khoảng trắng đầu/cuối; đối với văn bản tự do, bảo tồn nội dung thường phù hợp hơn. Nếu có chuẩn hóa whitespace bên trong, cần đặc tả có gộp nhiều khoảng trắng, newline hoặc tab không.
+For a field like `firstName`, the system may publish leading/trailing whitespace trimming; for free-form text, preserving content is usually more appropriate. If internal whitespace normalization occurs, specify whether multiple spaces, newlines, or tabs are collapsed.
 
-### 5.4. Độ dài ký tự không chỉ là số byte
+### 5.4. Character Length Is Not Just Byte Count
 
-`maxLength: 50` cần được hiểu phù hợp với schema/tooling và nhu cầu sản phẩm. UTF-8 byte count, số Unicode code points, UTF-16 code units và **grapheme clusters** có thể khác nhau. Không dùng byte count như “số chữ cái người dùng nhìn thấy” mà không nêu lý do.
+`maxLength: 50` must be interpreted consistently with schema/tooling and product needs. UTF-8 byte count, Unicode code points, UTF-16 code units, and **grapheme clusters** can all differ. Do not treat byte count as “user-visible character count” without stating why.
 
-Giới hạn byte cho hạ tầng và giới hạn ký tự hiển thị cho trải nghiệm người dùng là **hai ràng buộc khác nhau**; có thể cần kiểm tra cả hai.
+Byte limits for infrastructure and display character limits for UX are **two separate constraints**; both may need checking.
 
-## 6. Case folding: username, email, mã giảm giá và identifier
+## 6. Case Folding: Usernames, Emails, Coupon Codes, and Identifiers
 
-Một thay đổi tưởng vô hại:
+A seemingly harmless change:
 
 ```text
 Input:       "Alice_09"
 Normalized:  "alice_09"
 ```
 
-Nó chỉ hợp lệ khi API **cam kết username không phân biệt chữ hoa/chữ thường**. Nếu hai tài khoản `Alice_09` và `alice_09` đã tồn tại trong hệ thống cũ, áp dụng lowercase mới có thể làm chúng **va chạm định danh**, khiến login trỏ sai người.
+This is valid only when the API **commits to case-insensitive usernames**. If two accounts `Alice_09` and `alice_09` already exist in a legacy system, introducing lowercasing causes an **identifier collision**, routing logins to the wrong user.
 
-### 6.1. Case-insensitive không đồng nghĩa luôn gọi toLowerCase()
+### 6.1. Case-Insensitive Does Not Mean Always Calling toLowerCase()
 
-Case folding Unicode và quy tắc theo locale có thể phức tạp. Một số ngôn ngữ có cách biến đổi chữ hoa/thường đặc biệt, ví dụ chữ I trong tiếng Thổ Nhĩ Kỳ. Một API identifier cần:
+Unicode case folding and locale-specific rules can be subtle. Some languages have special casing rules, such as the Turkish letter I. An API identifier needs to:
 
-1. Định nghĩa tập ký tự được chấp nhận.
-2. Định nghĩa locale hoặc thuật toán so khớp **ổn định và thống nhất** giữa các hệ thống.
-3. Xác định canonical form nào dùng cho uniqueness, routing và authorization.
-4. Kiểm tra collision trước migration và dưới concurrency.
+1. Define the accepted character set.
+2. Define a **stable, uniform** locale or matching algorithm across systems.
+3. Specify which canonical form governs uniqueness, routing, and authorization.
+4. Check for collisions prior to migration and under concurrency.
 
-Với identifier kỹ thuật đơn giản, có thể chọn alphabet ASCII rõ ràng và quy tắc case cụ thể để giảm nhập nhằng. Nhưng không vì thế mà áp dụng quy tắc ASCII cho **tên người** hoặc nội dung tự do.
+For simple technical identifiers, choosing a clear ASCII alphabet and explicit casing rules reduces ambiguity. Yet never apply ASCII-only rules to **human names** or free text.
 
-### 6.2. Email cần chính sách riêng
+### 6.2. Emails Need Their Own Policy
 
-Tên miền email vận hành theo quy tắc DNS vốn không phân biệt hoa/thường, nhưng phần **local-part** của địa chỉ email có thể có ngữ nghĩa khác theo provider; không có một quy tắc xóa dấu chấm, xóa hậu tố `+tag` hoặc lowercase toàn bộ local-part áp dụng an toàn cho mọi nhà cung cấp.
+Email domains follow DNS rules, which are case-insensitive, yet the **local-part** of an email address can carry provider-specific semantics; no single rule stripping dots, stripping `+tag` suffixes, or lowercasing the entire local-part applies safely across every provider.
 
-Ví dụ:
+Example:
 
 ```text
 User.Name+news@example.org
 username@example.org
 ```
 
-Không tự coi hai địa chỉ trên là cùng một hòm thư. Nếu API dùng email làm định danh tài khoản, cần chính sách uniqueness, xác minh sở hữu email và cơ chế account recovery, không dựa chỉ vào một hàm canonicalization đoán theo nhà cung cấp.
+Do not assume those two addresses belong to the same mailbox. If an API uses email as an account identifier, establish uniqueness policies, email ownership verification, and account recovery mechanisms rather than relying solely on provider-guessing canonicalization.
 
-### 6.3. Mã ưu đãi có thể phân biệt case
+### 6.3. Promo Codes Can Be Case-Sensitive
 
-`SAVE10` và `save10` có thể là hai mã riêng hoặc một mã theo hợp đồng. Nếu một hệ thống dự định mã phân biệt case nhưng service khác tự uppercase trước khi tra, API có thể áp dụng **sai chương trình khuyến mãi**.
+`SAVE10` and `save10` may be two distinct codes or one code depending on the contract. If one system intends case-sensitive codes while another uppercases before lookup, the API may apply the **wrong promotion**.
 
-Để tránh, ghi rõ:
+To prevent this, state explicitly:
 
 ```text
 couponCode:
@@ -210,48 +210,48 @@ couponCode:
   normalization: none
 ```
 
-Đây là **mô tả quy tắc minh họa, không phải keyword chuẩn của JSON Schema/OpenAPI**. Khi đưa vào OpenAPI, đặt trong `description` hoặc một extension tự định nghĩa, đồng thời thực thi trong logic thực tế.
+This is an **illustrative rule description, not standard JSON Schema/OpenAPI keywords**. In OpenAPI, place it in `description` or an agreed extension, and enforce it in actual logic.
 
-## 7. Mã định danh và dữ liệu “trông như số”
+## 7. Identifiers and “Numeric-Looking” Data
 
-`"000123"` và `123` thuộc hai kiểu khác nhau. Nếu field là **identifier**, thêm số 0 ở đầu, dấu gạch nối, chữ hoa/thường hoặc độ dài cố định có thể mang nghĩa.
+`"000123"` and `123` belong to two different types. If a field is an **identifier**, leading zeros, hyphens, letter case, or fixed length can carry meaning.
 
-| Field | Ví dụ | Xử lý phù hợp |
+| Field | Example | Appropriate handling |
 | --- | --- | --- |
-| Mã đơn đối tác | `"000123"` | String; giữ nguyên khi scope/format cho phép. |
-| Mã bưu điện | `"00123"` | String; không chuyển sang số. |
-| Số thẻ thành viên | `"00004567"` | String; không tính toán số học. |
-| Số lượng hàng | `3` | Integer; kiểm tra miền giá trị và đơn vị. |
-| Giá tiền theo đơn vị nhỏ nhất | `125000` | Integer hoặc decimal type được công bố, không xem là ID. |
-| Giá trị boolean | `true` | Boolean; không tự chuyển từ `"yes"`, `"false"`, `1` nếu không được hỗ trợ. |
+| Partner order ID | `"000123"` | String; preserve verbatim within allowed scope/format. |
+| Postal code | `"00123"` | String; never convert to number. |
+| Membership card number | `"00004567"` | String; no arithmetic operations. |
+| Item quantity | `3` | Integer; validate range and unit. |
+| Price in minor units | `125000` | Integer or published decimal type; never treat as an ID. |
+| Boolean value | `true` | Boolean; never coerce from `"yes"`, `"false"`, or `1` unless supported. |
 
-### 7.1. JSON number có giới hạn đối với một số runtime
+### 7.1. JSON Numbers Have Precision Limits in Some Runtimes
 
-JSON phân biệt string và number, nhưng một số môi trường (như JavaScript `Number`) không biểu diễn chính xác mọi số nguyên lớn. Với ID 18 chữ số, chuyển `"9007199254740993"` sang Number trong JavaScript có thể mất độ chính xác.
+JSON distinguishes strings and numbers, yet some environments (like JavaScript `Number`) cannot accurately represent all large integers. For an 18-digit ID, converting `"9007199254740993"` to a JavaScript Number loses precision.
 
-Nếu ID có thể lớn vượt giới hạn safe integer của client, nên công bố **ID là string** và kiểm tra dài/ký tự phù hợp. Nếu API chọn truyền số nguyên rất lớn, phải bảo đảm consumer có cách parse chính xác đã được thống nhất.
+If IDs can exceed clients' safe integer bounds, publish **IDs as strings** and validate appropriate lengths/characters. If an API transmits very large integers, ensure consumers agree on exact parsing.
 
-### 7.2. Tiền, đơn vị và làm tròn
+### 7.2. Money, Units, and Rounding
 
-Yêu cầu thanh toán:
+Payment request:
 
 ```json
 {"amountMinor":125001,"currency":"VND"}
 ```
 
-Nếu hợp đồng nói `amountMinor` là integer theo một đơn vị được xác định, server **không** được âm thầm chuyển `125001` thành `125000` “cho tròn”. Tương tự, nếu API cho phép decimal:
+If the contract says `amountMinor` is an integer in a defined unit, the server **must not** silently turn `125001` into `125000` “to round it”. Likewise, if an API accepts decimals:
 
 ```json
 {"unitPrice":"1.005","currency":"USD"}
 ```
 
-Server phải công bố scale, đơn vị, rounding mode, phạm vi và thời điểm làm tròn. Việc tự làm tròn `1.005` thành `1.01` hoặc `1.00` không có policy có thể thay đổi tổng tiền, thuế hoặc kết quả đối soát.
+the server must publish scale, unit, rounding mode, range, and rounding point. Silently rounding `1.005` to `1.01` or `1.00` without a policy can change totals, taxes, or reconciliation outcomes.
 
-**Nguyên tắc:** số tiền là **dữ liệu nghiệp vụ có ngữ nghĩa**, không phải chuỗi cần “làm sạch”. Ưu tiên kiểu decimal chính xác hoặc đơn vị nguyên theo contract, tránh dựa vào floating-point nhị phân khi cần tính tiền chính xác.
+**Principle:** monetary amounts are **semantic business data**, not strings to “clean up”. Prefer exact decimal types or integer minor units per contract, avoiding binary floating point for exact monetary math.
 
-## 8. Ngày giờ: UTC là biểu diễn, không phải toàn bộ ý nghĩa
+## 8. Dates and Times: UTC Is a Representation, Not the Entire Meaning
 
-Với một mốc thời gian (*instant*):
+For a timestamp (*instant*):
 
 ```json
 {
@@ -260,24 +260,24 @@ Với một mốc thời gian (*instant*):
 }
 ```
 
-Chuỗi `2026-11-27T15:20:00+07:00` tương ứng instant `2026-11-27T08:20:00Z`. Chuyển đổi sang UTC có thể đúng về mặt mốc thời gian, nhưng **không nên tự xóa thông tin offset/zone gốc** nếu nghiệp vụ hoặc audit cần biết client đã cung cấp gì.
+The string `2026-11-27T15:20:00+07:00` corresponds to instant `2026-11-27T08:20:00Z`. Converting to UTC may preserve the point in time, yet **do not discard the original offset/zone** if business logic or audits need to know what the client provided.
 
-Đặc biệt phải phân biệt:
+Distinguish carefully:
 
-- **Instant**: một thời điểm trên dòng thời gian; có thể biểu diễn bằng RFC 3339 có offset hoặc UTC.
-- **Local date**: ngày sinh, ngày giao dự kiến, ngày bắt đầu hợp đồng theo lịch địa phương; không nhất thiết biểu diễn bằng một UTC timestamp.
-- **Local time + time zone**: lịch “09:00 mỗi ngày tại địa phương” cần vùng thời gian IANA và quy tắc đổi giờ theo mùa ở nơi áp dụng.
-- **Event time từ client** so với **server received/processed time**: có thể khác nhau vì offline và lệch đồng hồ, không được gộp một cách mặc định.
+- **Instant**: a point on the timeline; expressible in RFC 3339 with offset or UTC.
+- **Local date**: birth date, expected delivery date, contract start date on a local calendar; not necessarily represented as a UTC timestamp.
+- **Local time + time zone**: a schedule like “09:00 daily local time” requires an IANA timezone and DST rules where applicable.
+- **Client event time** vs. **server received/processed time**: can diverge due to offline mode and clock skew; never conflate by default.
 
-Một lỗi thường gặp là lấy `"2026-11-27"` (ngày địa phương) ép thành `"2026-11-27T00:00:00Z"` khi contract không nói timezone. Với người dùng ở vùng âm UTC, hiển thị lại có thể thành ngày **26/11**, thay đổi ý định chọn ngày.
+A common bug is coercing `"2026-11-27"` (a local date) into `"2026-11-27T00:00:00Z"` when the contract specifies no timezone. For users in negative UTC offsets, displaying it back can become **Nov 26**, altering the chosen date.
 
-### 8.1. Timestamp vô nghĩa nếu thiếu nguồn và policy
+### 8.1. Timestamps Are Meaningless Without Source and Policy
 
-Không tự thay timestamp client sai hoặc quá cũ bằng `now()`. Hãy validate sai lệch đồng hồ, độ trễ offline và giới hạn thời gian theo nghiệp vụ; khi phù hợp lưu cả `clientOccurredAt` và `serverReceivedAt`. Một ngày do người dùng nhập có thể cần kiểm tra quyền sửa/hồi tố, không thể chỉ xác minh chuỗi parse được.
+Never silently replace a bad or stale client timestamp with `now()`. Validate clock skew, offline delay, and business time windows; when appropriate store both `clientOccurredAt` and `serverReceivedAt`. User-entered dates may also require edit/backdating authorization, not merely syntactic date parsing.
 
-## 9. Vắng mặt, null, chuỗi rỗng và giá trị mặc định
+## 9. Absent, Null, Empty String, and Default Values
 
-Một hợp đồng JSON có thể gặp:
+A JSON contract may encounter:
 
 ```json
 {}
@@ -295,45 +295,45 @@ Một hợp đồng JSON có thể gặp:
 {"phone":" "}
 ```
 
-Đây là **bốn tình huống khác nhau**. Không nên biến chúng thành một “giá trị trống” rồi tự áp default.
+These are **four distinct situations**. Never collapse them into a generic “blank value” and apply defaults automatically.
 
-| Giá trị | Ý nghĩa có thể có | Rủi ro nếu tự chuẩn hóa |
+| Value | Possible meaning | Risk of auto-normalization |
 | --- | --- | --- |
-| Field vắng mặt | Client không cung cấp/không muốn cập nhật. | Gán default có thể ghi đè giá trị hiện có. |
-| `null` | “Không có giá trị”, “muốn xóa”, hoặc giá trị nullable theo contract. | Xóa trường ngoài ý muốn hoặc lẫn với “không cập nhật”. |
-| `""` | String hợp lệ có độ dài 0, nếu schema cho phép. | Chuyển sang null làm mất phân biệt. |
-| `" "` | Một chuỗi chứa whitespace. | Trim thành rỗng dù người dùng có thể muốn giữ. |
-| `0` | Một số bằng 0. | Logic kiểu “falsy thì lấy default” thay bằng số khác. |
-| `false` | Boolean false. | Logic kiểu “falsy thì true” làm đảo ý định. |
-| `[]` | Collection rỗng có chủ đích. | Bỏ qua thay đổi hoặc suy thành “không có input”. |
+| Field absent | Client did not provide / does not want to update. | Applying a default can overwrite an existing value. |
+| `null` | “No value”, “delete”, or nullable value per contract. | Unintentional deletion or confusion with “no update”. |
+| `""` | Valid zero-length string, if schema allows. | Converting to null loses the distinction. |
+| `" "` | A string containing whitespace. | Trimming to empty when user meant to keep it. |
+| `0` | Numeric zero. | “Falsy → default” logic swaps it for another number. |
+| `false` | Boolean false. | “Falsy → true” logic inverts intent. |
+| `[]` | Intentionally empty collection. | Ignoring update or treating as “no input”. |
 
-### 9.1. Sai lầm với phép lấy default dựa trên truthy/falsy
+### 9.1. Mistake with Truthy/Falsy Defaulting
 
 ```javascript
 const input = { quantity: 0, notify: false, nickname: "" };
 
-const wrongQuantity = input.quantity || 1;       // 1: đã đổi giá trị 0
-const wrongNotify = input.notify || true;        // true: đã đổi false
-const wrongNickname = input.nickname || "guest"; // "guest": đã đổi chuỗi rỗng
+const wrongQuantity = input.quantity || 1;       // 1: altered 0
+const wrongNotify = input.notify || true;        // true: altered false
+const wrongNickname = input.nickname || "guest"; // "guest": altered empty string
 
-// Dùng kiểm tra presence, nullability và validation theo contract.
+// Check presence, nullability, and validation per contract.
 const quantity = Object.hasOwn(input, "quantity")
   ? input.quantity : undefined;
 ```
 
-`??` giải quyết một số trường hợp do `||` coi `0` hoặc `false` là falsy, nhưng `??` **vẫn gộp null và undefined**. Nếu `null` và “field vắng mặt” có ý nghĩa khác nhau, phải kiểm tra sự hiện diện bằng một cơ chế tương ứng với parser/language.
+`??` fixes some cases where `||` treats `0` or `false` as falsy, yet `??` **still conflates null and undefined**. When `null` and “field absent” differ in meaning, check presence using a mechanism suited to the parser/language.
 
-### 9.2. Giá trị mặc định phải có nghĩa nghiệp vụ rõ
+### 9.2. Default Values Must Have Clear Business Meaning
 
-Với thao tác tạo tài nguyên, server có thể đặt mặc định `status="draft"` nếu client không gửi. Nhưng nếu request chủ động gửi `status:null`, việc mặc nhiên biến nó thành `"draft"` có thể che lỗi hoặc làm sai ý định. Contract cần quy định default chỉ áp dụng **khi field vắng mặt**, hay cả khi null, và liệu client có được gửi field đó hay không.
+On resource creation, the server may default `status="draft"` if omitted by the client. Yet if the request explicitly sends `status:null`, silently turning it into `"draft"` can hide bugs or distort intent. The contract must specify whether defaults apply **only when absent** or also on null, and whether the client may send that field at all.
 
-## 10. Đặc biệt nguy hiểm trong cập nhật một phần: PATCH
+## 10. Especially Dangerous in Partial Updates: PATCH
 
-Ở thao tác cập nhật, “chuẩn hóa” có thể vô tình đổi **hành động**.
+In update operations, “normalization” can accidentally alter **the action**.
 
-### 10.1. JSON Merge Patch: null có ngữ nghĩa xóa thành viên
+### 10.1. JSON Merge Patch: Null Has Member-Deletion Semantics
 
-Với `Content-Type: application/merge-patch+json` theo RFC 7396, một patch:
+With `Content-Type: application/merge-patch+json` per RFC 7396, a patch:
 
 ```http
 PATCH /v1/customers/C-19 HTTP/1.1
@@ -344,9 +344,9 @@ If-Match: "customer-v7"
 {"phone":null}
 ```
 
-Theo ngữ nghĩa merge patch trên object, `phone: null` yêu cầu **loại bỏ thành viên** `phone` trong target object. Nếu middleware “chuẩn hóa” xóa tất cả field có null trước khi xử lý, request trở thành `{}` và **không còn yêu cầu xóa số điện thoại**. Nếu middleware đổi null thành chuỗi rỗng, nó lại trở thành hành động **đặt phone = ""** (khi schema cho phép).
+Per object merge patch semantics, `phone: null` requests **removing the `phone` member** from the target object. If “normalizing” middleware strips all null fields before processing, the request becomes `{}` and **no longer deletes the phone number**. If middleware converts null to an empty string, it becomes **set phone = ""** (when schema permits).
 
-Ngược lại:
+Conversely:
 
 ```http
 PATCH /v1/customers/C-19 HTTP/1.1
@@ -355,13 +355,13 @@ Content-Type: application/merge-patch+json
 {}
 ```
 
-Đối với target object, patch rỗng thường không yêu cầu thay đổi member nào. Vì vậy, **vắng mặt khác null** là một phần của semantics, không chỉ khác biệt về dữ liệu.
+For the target object, an empty patch typically requests no member changes. Thus **absent vs. null** is part of the semantics, not just a data difference.
 
-**Lưu ý:** JSON Merge Patch không phù hợp để biểu đạt “đặt một thuộc tính của object thành giá trị null” theo cách đơn giản, vì null là tín hiệu xóa member. Nếu domain cần phân biệt cập nhật thành null với xóa member, phải thiết kế media type/operation khác, ví dụ JSON Patch.
+**Note:** JSON Merge Patch is ill-suited for expressing “set an object property to literal null” simply, because null signals member deletion. If the domain must distinguish setting null from deleting a member, design a different media type/operation such as JSON Patch.
 
-### 10.2. JSON Patch: operation và giá trị phải được giữ nguyên
+### 10.2. JSON Patch: Operations and Values Must Be Preserved
 
-Với `Content-Type: application/json-patch+json` theo RFC 6902:
+With `Content-Type: application/json-patch+json` per RFC 6902:
 
 ```http
 PATCH /v1/customers/C-19 HTTP/1.1
@@ -372,7 +372,7 @@ Content-Type: application/json-patch+json
 ]
 ```
 
-Ở đây `replace` đặt **giá trị thành JSON null** nếu path hợp lệ, khác với:
+Here `replace` sets **the value to JSON null** if the path is valid, distinct from:
 
 ```json
 [
@@ -380,39 +380,39 @@ Content-Type: application/json-patch+json
 ]
 ```
 
-Hai operation không được “chuẩn hóa” thành một. Với JSON Patch, thứ tự operations có ý nghĩa; không tự sắp xếp mảng patch theo đường dẫn hoặc loại bỏ operation trùng chỉ vì muốn “gọn dữ liệu”.
+The two operations must not be “normalized” into one. In JSON Patch, operation order matters; never reorder patch arrays by path or strip duplicate operations just to “tidy data”.
 
-### 10.3. PUT cũng có rủi ro từ việc thêm default
+### 10.3. PUT Also Carries Risks from Adding Defaults
 
-PUT hướng đến tạo/thay thế trạng thái của target resource theo representation. Nếu client gửi một object với các trường đã chọn mà server âm thầm thêm hoặc đổi default theo phiên bản mới, việc PUT lặp có thể làm mất thuộc tính hiện có hoặc tạo side effect không dự kiến.
+PUT seeks to create/replace the target resource's state with the submitted representation. If a client sends an object with chosen fields while the server silently adds or changes defaults in a new version, repeating PUT can drop existing attributes or cause unintended side effects.
 
-Provider phải công bố phần representation nào được PUT thay thế, field server-owned nào không được client ghi, required fields và quy tắc default. Với cập nhật đồng thời, cân nhắc `ETag`/`If-Match` để tránh lost update; đây là vấn đề khác với phép chuẩn hóa text.
+The provider must publish which representation fields PUT replaces, which server-owned fields clients cannot write, required fields, and default rules. For concurrent updates, consider `ETag`/`If-Match` to prevent lost updates; that is separate from text normalization.
 
-## 11. URL, path, query và nguy cơ chuẩn hóa ở nhiều tầng
+## 11. URLs, Paths, Queries, and Multi-Tier Normalization Risks
 
-HTTP request đi qua browser, proxy, CDN, gateway, router và ứng dụng. Mỗi tầng có thể xử lý percent-encoding, dấu `/`, dấu `.`, dấu `?` hoặc Unicode khác nhau.
+HTTP requests traverse browsers, proxies, CDNs, gateways, routers, and applications. Each layer can handle percent-encoding, `/`, `.`, `?`, or Unicode differently.
 
-Giả sử một API có:
+Suppose an API exposes:
 
 ```text
 GET /v1/files/{fileId}
 ```
 
-Client gửi:
+Client sends:
 
 ```text
 /v1/files/A%2FB
 ```
 
-`%2F` biểu diễn ký tự slash được percent-encode. Nếu một tầng decode thành `/v1/files/A/B` trước khi định tuyến, router có thể hiểu thành **hai path segments** thay vì một file ID. Khi gateway và backend có quy tắc khác nhau, client có thể truy cập nhầm tài nguyên hoặc vượt qua kiểm tra bảo mật.
+`%2F` represents a percent-encoded slash. If one layer decodes it to `/v1/files/A/B` before routing, the router may see **two path segments** instead of one file ID. When gateway and backend disagree, clients can access the wrong resource or bypass security checks.
 
-### 11.1. Decode đúng một lần ở đúng lớp đã định nghĩa
+### 11.1. Decode Exactly Once at the Defined Layer
 
-- Không tự gọi URL decode nhiều lần lên một giá trị đã được framework/router decode.
-- Không nối chuỗi input thô vào URI; dùng API encode **một path segment** hoặc query parameter đúng ngữ cảnh.
-- Không dựa vào việc “đã sanitize ở gateway” nếu backend còn có thể decode/normalize khác đi.
-- Với dấu `..`, encoded slash, encoded percent và Unicode, kiểm tra sự nhất quán của đường đi công khai đến downstream.
-- Nếu cần cấm ký tự đặc biệt trong ID, chọn alphabet ID rõ ràng và **từ chối** đầu vào ngoài phạm vi thay vì cố sửa thành một ID khác.
+- Never call URL decode repeatedly on a value already decoded by the framework/router.
+- Never concatenate raw input into URIs; use APIs that encode **a single path segment** or query parameter properly.
+- Do not rely on “the gateway already sanitized it” if the backend might decode/normalize differently.
+- Test `..`, encoded slashes, encoded percents, and Unicode consistently from the public entry point to downstream services.
+- To forbid special characters in IDs, choose an explicit ID alphabet and **reject** out-of-scope input rather than trying to fix it into another ID.
 
 ```javascript
 const fileId = "A/B";
@@ -420,9 +420,9 @@ const url = "/v1/files/" + encodeURIComponent(fileId);
 console.log(url); // /v1/files/A%2FB
 ```
 
-Kết quả trên chỉ nói client đã encode đúng một path segment theo JavaScript; **không bảo đảm** gateway/server chấp nhận encoded slash. Đây phải là yêu cầu được kiểm thử trên đường đi thực tế.
+That output only shows the client encoded one path segment per JavaScript; it **does not guarantee** the gateway/server accepts encoded slashes. That must be tested along the real request path.
 
-### 11.2. Query parameter trùng và khác thứ tự
+### 11.2. Duplicate and Reordered Query Parameters
 
 ```text
 GET /v1/products?tag=red&tag=blue
@@ -430,19 +430,19 @@ GET /v1/products?tag=blue&tag=red
 GET /v1/products?tag=red,blue
 ```
 
-Ba request có thể mang nghĩa khác nhau. Một số framework lấy giá trị đầu, giá trị cuối hoặc danh sách khi tên query bị lặp. Nếu signature/cache/routing đọc tham số theo một cách còn ứng dụng xử lý theo cách khác, nguy cơ **bypass hoặc cache poisoning** có thể xuất hiện.
+These three requests can carry different meanings. Frameworks may take the first value, last value, or a list when a query key repeats. If signing/caching/routing reads parameters one way while the application reads another, **bypasses or cache poisoning** can occur.
 
-Hợp đồng cần xác định rõ tên nào được lặp, thứ tự có ý nghĩa không, định dạng array ra sao và cách từ chối input nhập nhằng. Không tự sort query hay gộp giá trị mà chưa biết semantics; nhất là với các request được ký.
+The contract must specify which names may repeat, whether order matters, the array format, and how ambiguous input is rejected. Never auto-sort queries or merge values without knowing semantics, especially for signed requests.
 
-### 11.3. Chuẩn hóa URL không tự giải quyết SSRF/path traversal
+### 11.3. URL Normalization Does Not Solve SSRF or Path Traversal
 
-Chuẩn hóa path hoặc hostname không thay thế việc kiểm tra endpoint được phép truy cập, DNS/redirect và IP thực tế khi server gọi URL do client cung cấp. Với SSRF, cần chính sách egress, allowlist phù hợp, kiểm tra URL sau canonicalization theo đúng hợp đồng và xử lý redirects/dải IP bị cấm; không chỉ so sánh chuỗi đầu vào.
+Normalizing a path or hostname does not replace checking allowed target endpoints, DNS/redirects, and resolved IPs when the server fetches client-supplied URLs. For SSRF, enforce egress policies, allowlists, post-canonicalization URL checks per contract, and redirect/blocked-IP-range handling—not mere input string matching.
 
-Với file path, dùng cơ chế xác định đường dẫn an toàn trong thư mục được phép, không nối trực tiếp giá trị từ URL vào filesystem rồi hy vọng bước `replace("../","")` sẽ ngăn mọi đường thoát thư mục.
+For file paths, resolve paths safely inside an allowed base directory rather than concatenating URL values onto filesystem paths hoping `replace("../","")` blocks directory escapes.
 
-## 12. Chữ ký, webhook, HMAC và idempotency: không được sửa input trước khi đối chiếu
+## 12. Signatures, Webhooks, HMAC, and Idempotency: Never Alter Input Before Verification
 
-Một webhook có thể kèm chữ ký tính trên **raw request body bytes**:
+A webhook may carry a signature computed over **raw request body bytes**:
 
 ```http
 POST /v1/webhooks/provider HTTP/1.1
@@ -453,72 +453,72 @@ X-Signature: <signature-of-raw-body>
 {"eventId":"E-19","displayName":"Đặng An"}
 ```
 
-Nếu middleware parse JSON, trim tên, đổi Unicode form, sắp xếp keys hoặc serialize lại JSON **trước khi xác minh**, byte sequence có thể khác và chữ ký không khớp. Ngược lại, nếu logic ký được thiết kế dựa trên một **canonical representation được đặc tả**, phải dùng **đúng thuật toán canonicalization đó** ở cả hai bên.
+If middleware parses JSON, trims names, changes Unicode forms, sorts keys, or re-serializes JSON **before verification**, the byte sequence can change and verification will fail. Conversely, if signing relies on a **specified canonical representation**, both sides must use **that exact canonicalization algorithm**.
 
-Đặc biệt:
+Specifically:
 
-1. **Signature verification:** xác minh trên dữ liệu được quy tắc ký định nghĩa — có thể là raw bytes, canonical request hoặc canonical JSON. Không tự đoán.
-2. **Sau khi xác minh:** vẫn phải parse, validate, xác thực nguồn, kiểm tra quyền và business rules; chữ ký hợp lệ không biến payload thành dữ liệu đúng nghiệp vụ.
-3. **Replay protection:** message hợp lệ có thể được gửi lại; dùng event ID, timestamp tolerance, nonce hoặc dedup theo contract.
-4. **Audit:** nếu cần bằng chứng nguyên vẹn, giữ hash của raw bytes hoặc bản gốc với kiểm soát lưu trữ/thời hạn thích hợp, không tự lưu toàn bộ secrets vào logs.
+1. **Signature verification:** verify over the data defined by the signing rules—raw bytes, canonical request, or canonical JSON. Never guess.
+2. **After verification:** still parse, validate, authenticate source, check permissions, and apply business rules; a valid signature does not make payload data business-valid.
+3. **Replay protection:** valid messages can be replayed; use event IDs, timestamp tolerances, nonces, or deduplication per contract.
+4. **Audit:** if integrity proof is needed, retain a hash of raw bytes or original copy with proper storage/retention controls without dumping secrets into logs.
 
-### 12.1. Không tự xem hai payload khác nhau là cùng một yêu cầu
+### 12.1. Do Not Treat Different Payloads as the Same Request Automatically
 
 ```json
 {"externalOrderId":"000123","quantity":1}
 ```
 
-và
+and
 
 ```json
 {"externalOrderId":"123","quantity":1}
 ```
 
-Nếu API xem `externalOrderId` là chuỗi phân biệt số 0 đầu, đây là **hai yêu cầu khác nhau**. Một lớp “chuẩn hóa toàn bộ JSON” trước khi tính hash dedup có thể gộp sai hai business operations.
+If the API treats `externalOrderId` as a string sensitive to leading zeros, these are **two distinct requests**. A layer that “normalizes all JSON” before computing a dedup hash can wrongly merge two business operations.
 
-Với `Idempotency-Key`, provider phải định nghĩa namespace, TTL, xử lý **cùng key + payload khác nhau** và concurrency. Không tự quyết định hai payload tương đương chỉ vì sau một phép ép kiểu thiếu hợp đồng chúng giống nhau.
+For `Idempotency-Key`, the provider must define namespace, TTL, handling of **same key + different payload**, and concurrency. Never assume two payloads are equivalent merely because uncontracted type coercion makes them match.
 
-**RFC 8785 (JSON Canonicalization Scheme)** là một ví dụ đặc tả canonical JSON cho các mục đích phù hợp; nó không cho phép tự tiện Unicode-normalize các string values như một bước mặc định. Trước khi thiết kế hash/signature, phải quyết định cần đồng nhất **biểu diễn byte**, **cấu trúc JSON** hay **ý nghĩa nghiệp vụ** — đây là ba mức khác nhau.
+**RFC 8785 (JSON Canonicalization Scheme)** is one example of canonical JSON for suitable use cases; it does not authorize arbitrarily Unicode-normalizing string values by default. Before designing hashes/signatures, decide whether you need equivalence at the **byte representation**, **JSON structure**, or **business meaning** level—those are three distinct levels.
 
-## 13. Bảo mật: chuẩn hóa sai có thể tạo lỗi phân quyền
+## 13. Security: Wrong Normalization Can Create Authorization Bugs
 
-Một gateway nhận `/tenants/A/orders/000123`, còn ứng dụng sau gateway tự lowercase tenant và chuyển mã đơn thành số. Nếu quy tắc quyền và định danh không thống nhất, API có thể truy vấn sai bản ghi.
+A gateway receives `/tenants/A/orders/000123`, while the backend app lowercases the tenant and casts the order ID to a number. If permission and identifier rules diverge, the API may query the wrong record.
 
 ```mermaid
 flowchart LR
-    C["Caller request"] --> G["Gateway xác thực / route"]
-    G --> A["API parse và normalize"]
+    C["Caller request"] --> G["Gateway auth / routing"]
+    G --> A["API parse and normalize"]
     A --> L["Lookup / Authorization"]
     L --> DB[("Database")]
     L --> R["Response"]
 ```
 
-Nguy cơ xuất hiện khi:
+Risks emerge when:
 
-- Gateway kiểm tra quyền trên **giá trị thô**, backend truy vấn bằng **giá trị đã canonicalize**.
-- Service A tạo uniqueness key khác Service B, khiến cùng identifier được hiểu thành hai hoặc nhiều tài nguyên.
-- Cache dùng raw URL làm key còn backend trả cùng resource cho nhiều URL, hoặc ngược lại; dữ liệu nhạy cảm có thể bị cache sai theo tenant.
-- Request bị decode nhiều lần, dẫn tới khác biệt đường dẫn và quyền truy cập.
-- Parser chấp nhận **duplicate JSON object keys**, còn validator và business handler chọn giá trị đầu/cuối khác nhau.
+- The gateway checks permissions on the **raw value**, while the backend queries using the **canonicalized value**.
+- Service A computes uniqueness keys differently from Service B, causing the same identifier to map to two or more resources.
+- A cache keys on raw URLs while the backend serves the same resource for multiple URLs, or vice versa; sensitive data can be mis-cached across tenants.
+- Requests are decoded multiple times, producing different paths and access outcomes.
+- Parsers accept **duplicate JSON object keys**, while validator and business handler pick different first/last values.
 
-### 13.1. Kiểm tra trên cùng identity được dùng để truy cập dữ liệu
+### 13.1. Check Permissions Against the Exact Identity Used for Data Access
 
-Nếu hợp đồng cho phép username không phân biệt case, hãy tính một canonical key theo **cùng quy tắc** cho:
+If a contract allows case-insensitive usernames, compute a canonical key using the **exact same rule** for:
 
 1. Uniqueness index.
-2. Lookup tài khoản.
-3. Xác định ownership/authorization.
-4. Audit/reconciliation khi cần.
+2. Account lookup.
+3. Ownership/authorization checks.
+4. Audit/reconciliation when needed.
 
-Tuy nhiên, quyền truy cập phải được quyết định bằng **identity đã xác thực** và resource có thẩm quyền, không chỉ bằng một giá trị username do client nhập. Nếu có collision hoặc không thể xác định danh tính, **từ chối và giải quyết dữ liệu**, không tùy tiện chọn một kết quả đầu tiên.
+Even so, access control must rest on the **authenticated identity** and authoritative resource, not merely a client-entered username. If a collision occurs or identity is ambiguous, **reject and resolve the data** rather than picking the first match arbitrarily.
 
-### 13.2. Dùng parameterized queries và output encoding
+### 13.2. Use Parameterized Queries and Output Encoding
 
-Ví dụ một tên khách hàng có dấu nháy `O'Connor` là giá trị hợp lệ. Đừng loại bỏ dấu nháy để “an toàn SQL” rồi lưu thành `OConnor`. Dùng prepared statements/bind parameters; tại tầng hiển thị dùng output encoding phù hợp để phòng XSS. **Bảo mật không cần đánh đổi tính toàn vẹn tên người dùng bằng việc xóa ký tự bừa bãi.**
+For example, a customer name with an apostrophe like `O'Connor` is valid data. Do not strip apostrophes for “SQL safety” and store `OConnor`. Use prepared statements/bind parameters; at the rendering tier, apply appropriate output encoding to prevent XSS. **Security does not require sacrificing user-name integrity by recklessly deleting characters.**
 
-## 14. Phát hiện collision, kiểm soát đồng thời và migration
+## 14. Collision Detection, Concurrency Control, and Migration
 
-Một API công bố username case-insensitive:
+An API publishes case-insensitive usernames:
 
 ```text
 displayUsername  canonicalUsername
@@ -526,7 +526,7 @@ Alice_09         alice_09
 alice_09         alice_09
 ```
 
-Hai giá trị đầu vào khác nhau nhưng canonical key giống nhau. Nếu cả hai cùng được tạo đồng thời, việc chỉ dùng `SELECT` để kiểm tra “chưa tồn tại” rồi `INSERT` không đủ. Cần ràng buộc **UNIQUE trên canonical key trong scope thích hợp**, transaction hoặc cơ chế tương đương.
+Two distinct inputs share the same canonical key. If both are created concurrently, checking “does not exist” with `SELECT` followed by `INSERT` is not enough. Enforce a **UNIQUE constraint on the canonical key within the appropriate scope**, transactions, or an equivalent mechanism.
 
 ```sql
 CREATE TABLE accounts (
@@ -538,23 +538,23 @@ CREATE TABLE accounts (
 );
 ```
 
-Đây là model minh họa: canonical key phải được tính đúng quy tắc đã công bố. Nếu dùng database collation để so sánh, hãy xác minh collation **thật sự tương đương** với quy tắc của ứng dụng, đặc biệt với Unicode và locale. Không giả định mọi DB/library sử dụng cùng thuật toán.
+This is an illustrative model: the canonical key must be computed strictly per the published rule. If relying on database collation for comparison, verify the collation is **truly equivalent** to the application rule, especially for Unicode and locales. Never assume all DBs and libraries share the same algorithm.
 
-### 14.1. Thay đổi quy tắc chuẩn hóa có thể là breaking change
+### 14.1. Changing Normalization Rules Can Be a Breaking Change
 
-Provider ban đầu cho phép `A-001` và `a-001` là hai ID khác nhau, sau đó muốn đổi thành case-insensitive. Các thay đổi cần giải quyết:
+Suppose a provider initially treats `A-001` and `a-001` as two distinct IDs, and later wants to switch to case-insensitive. Changes to address:
 
-- Dữ liệu cũ có những collision nào?
-- URI và link đã phát hành có trở nên nhập nhằng không?
-- Token/quyền/cache key có trỏ đến sai resource không?
-- Client cũ có đang dựa vào việc chữ hoa/chữ thường được bảo toàn không?
-- Nếu cần chuyển đổi, có mapping/alias/redirect và công bố deprecation không?
+- Which existing records collide?
+- Do issued URIs and links become ambiguous?
+- Could tokens, permissions, or cache keys point to the wrong resource?
+- Do existing clients rely on case preservation?
+- If transitioning, are mappings/aliases/redirects and deprecation notices planned?
 
-Đổi thuật toán Unicode normalization, bỏ dấu, trim hay collapse whitespace đều có thể **thay đổi ngữ nghĩa** dù JSON schema vẫn ghi `type: string`. Cần có migration, compatibility tests và kiểm toán tác động.
+Changing Unicode normalization algorithms, accent stripping, trimming, or whitespace collapsing can all **alter semantics** even when the JSON schema still reads `type: string`. Migrations, compatibility tests, and impact audits are required.
 
-## 15. Thiết kế một API cụ thể: chuẩn hóa username có kiểm soát
+## 15. Designing a Concrete API: Controlled Username Normalization
 
-Giả sử sản phẩm **chủ động cam kết** username là định danh ASCII không phân biệt chữ hoa/thường, cho phép ký tự `a-z`, `0-9` và underscore, dài 3–32, không chấp nhận khoảng trắng đầu/cuối. Khác với tên hiển thị, identifier này có thể có canonical form:
+Suppose a product **explicitly commits** that usernames are case-insensitive ASCII identifiers allowing `a-z`, `0-9`, and underscores, length 3–32, rejecting leading/trailing whitespace. Unlike display names, this identifier can have a canonical form:
 
 ```http
 POST /v1/accounts HTTP/1.1
@@ -567,7 +567,7 @@ Content-Type: application/json
 }
 ```
 
-Server lưu `canonicalUsername = "alice_09"` và giữ `username = "Alice_09"` cho hiển thị nếu hợp đồng cho phép.
+The server stores `canonicalUsername = "alice_09"` and keeps `username = "Alice_09"` for display if permitted by the contract.
 
 ```http
 HTTP/1.1 201 Created
@@ -582,7 +582,7 @@ Content-Type: application/json
 }
 ```
 
-### 15.1. Pseudo-code minh họa
+### 15.1. Illustrative Pseudocode
 
 ```typescript
 function canonicalizeUsername(value: unknown): string {
@@ -590,12 +590,12 @@ function canonicalizeUsername(value: unknown): string {
     throw validationError("USERNAME_MUST_BE_STRING");
   }
 
-  // Không trim âm thầm: contract cấm whitespace.
+  // Do not trim silently: contract forbids whitespace.
   if (!/^[A-Za-z0-9_]{3,32}$/.test(value)) {
     throw validationError("USERNAME_INVALID_FORMAT");
   }
 
-  // ASCII-only đã được kiểm tra, nên lowercasing được định nghĩa rõ.
+  // ASCII-only already verified, so lowercasing is well-defined.
   return value.toLowerCase();
 }
 
@@ -604,7 +604,7 @@ async function createAccount(input: AccountInput, caller: AuthContext) {
   validateDisplayName(input.displayName);
   const key = canonicalizeUsername(input.username);
 
-  // Storage phải enforce UNIQUE(tenantId, canonicalUsername).
+  // Storage must enforce UNIQUE(tenantId, canonicalUsername).
   return transaction(async (tx) => {
     const account = await tx.insertAccount({
       tenantId: caller.tenantId,
@@ -617,39 +617,39 @@ async function createAccount(input: AccountInput, caller: AuthContext) {
 }
 ```
 
-Đây là **pseudo-code học tập**. Một triển khai thực cần bắt lỗi unique constraint, quy định response `409 Conflict` cho collision và kiểm soát số lượng request, authentication, authorization, audit. Không được lấy `tenantId` tự khai trong body làm nguồn quyền.
+This is **learning pseudocode**. A real implementation must catch unique-constraint errors, define `409 Conflict` responses on collisions, and enforce rate limits, authentication, authorization, and auditing. Never take a self-declared `tenantId` from the body as the source of permissions.
 
-### 15.2. Khi nào nên từ chối thay vì tự sửa?
+### 15.2. When to Reject Instead of Auto-Fix?
 
-Theo contract ví dụ:
+Under the example contract:
 
-| Input | Kết quả đúng ý nghĩa |
+| Input | Semantically right outcome |
 | --- | --- |
-| `"Alice_09"` | Hợp lệ; canonical key `alice_09`. |
-| `"alice_09"` | Hợp lệ; cùng canonical key, phải kiểm tra collision. |
-| `" Alice_09 "` | **Từ chối** vì whitespace ngoài alphabet; không tự trim. |
-| `"Ánh"` | **Từ chối** vì identifier được giới hạn ASCII (dù display name được Unicode). |
-| `"A"` | **Từ chối** vì quá ngắn. |
-| `null` | **Từ chối** vì required string. |
-| `123` | **Từ chối** vì sai kiểu; không đổi thành `"123"`. |
+| `"Alice_09"` | Valid; canonical key `alice_09`. |
+| `"alice_09"` | Valid; same canonical key, must check collision. |
+| `" Alice_09 "` | **Reject** because whitespace is outside the alphabet; do not auto-trim. |
+| `"Ánh"` | **Reject** because the identifier is ASCII-restricted (even though display names allow Unicode). |
+| `"A"` | **Reject** because too short. |
+| `null` | **Reject** because required string. |
+| `123` | **Reject** because wrong type; do not turn into `"123"`. |
 
-Ví dụ này không tuyên bố mọi username nên giới hạn ASCII. Nó chứng minh rằng **một quy tắc rõ, có chủ đích và được thực thi đồng bộ** tốt hơn kiểu “tự động cố làm sạch mọi chuỗi”.
+This example does not claim every username should be ASCII-only. It demonstrates that **an explicit, intentional, uniformly enforced rule** beats “automatically trying to clean up every string”.
 
-## 16. Phản hồi rõ ràng khi input bị thay đổi hoặc từ chối
+## 16. Clear Feedback When Inputs Are Transformed or Rejected
 
-Không phải mọi vấn đề nên trả cùng mã:
+Not every problem should return the same status code:
 
-| Tình huống | HTTP status thường phù hợp | Ý nghĩa |
+| Situation | Typically appropriate HTTP status | Meaning |
 | --- | --- | --- |
-| JSON sai cú pháp, format không thể parse | `400 Bad Request` | Không xử lý được request như một thông điệp hợp lệ. |
-| Kiểu/schema hoặc semantic validation không thỏa | `400` hoặc `422 Unprocessable Content` theo quy ước API | Client cần sửa input; dùng nhất quán. |
-| Canonical key đụng với tài nguyên khác | `409 Conflict` | Xung đột với trạng thái resource hiện tại. |
-| Điều kiện version `If-Match` không thỏa | `412 Precondition Failed` | Không được ghi đè tài nguyên đã thay đổi. |
-| Thiếu xác thực hoặc không có quyền | `401` / `403` / `404` tùy ngữ nghĩa và chính sách | Không được tự normalize thành tài nguyên khác để qua kiểm tra. |
-| Payload quá lớn | `413 Content Too Large` | Không tiếp nhận dữ liệu vượt giới hạn. |
-| Không hỗ trợ media type | `415 Unsupported Media Type` | Client phải gửi đúng kiểu nội dung. |
+| Malformed JSON syntax, unparseable format | `400 Bad Request` | Request cannot be processed as a valid message. |
+| Type/schema or semantic validation failed | `400` or `422 Unprocessable Content` per API convention | Client must fix input; apply consistently. |
+| Canonical key collides with another resource | `409 Conflict` | Conflict with current resource state. |
+| Version precondition `If-Match` failed | `412 Precondition Failed` | Must not overwrite modified resource. |
+| Missing authentication or unauthorized | `401` / `403` / `404` per semantics and policy | Must not auto-normalize into another resource to pass checks. |
+| Payload too large | `413 Content Too Large` | Reject oversized data. |
+| Unsupported media type | `415 Unsupported Media Type` | Client must send the right content type. |
 
-Lỗi có thể dùng **Problem Details** theo RFC 9457:
+Errors can use **Problem Details** per RFC 9457:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -667,15 +667,15 @@ Content-Type: application/problem+json
 }
 ```
 
-`code` và `invalidParams` là **extension do API tự định nghĩa**, không phải member bắt buộc của RFC 9457. API nên công bố error codes ổn định, không để client parse `detail` văn bản làm logic nghiệp vụ.
+`code` and `invalidParams` are **API-defined extensions**, not mandatory members of RFC 9457. APIs should publish stable error codes rather than letting clients parse prose `detail` for business logic.
 
-### 16.1. Khi server chủ động chuẩn hóa, hãy công bố kết quả
+### 16.1. When the Server Intentionally Normalizes, Publish the Result
 
-Nếu API cho phép chuẩn hóa phone hoặc username, response nên thể hiện **giá trị được chấp nhận** khi cần. Với thay đổi có thể gây bất ngờ, API có thể cho phép client kiểm tra trước bằng một operation validation/preview hoặc trả thông tin warnings rõ ràng. Tuy nhiên, không nên đòi mọi endpoint phải có warning schema; quan trọng là người gọi có cách **dự đoán và xác nhận** kết quả.
+If an API allows normalizing phone numbers or usernames, responses should reflect the **accepted value** when relevant. For potentially surprising changes, the API may let clients preview via a validation/preview operation or return clear warning details. However, not every endpoint needs a warning schema; what matters is that callers have a way to **predict and verify** outcomes.
 
-## 17. Mô tả quy tắc trong OpenAPI 3.1
+## 17. Documenting Rules in OpenAPI 3.1
 
-OpenAPI có thể mô tả schema, media type, status và phần giải thích normalization. Ví dụ rút gọn:
+OpenAPI can describe schemas, media types, status codes, and normalization explanations. Abbreviated example:
 
 ```yaml
 openapi: 3.1.0
@@ -687,12 +687,12 @@ servers:
 paths:
   /accounts:
     post:
-      summary: Tạo tài khoản
+      summary: Create account
       description: >
-        username không phân biệt hoa/thường theo quy tắc ASCII.
-        Server tạo canonicalUsername bằng ASCII lowercase.
-        Không trim, tự đổi kiểu hoặc bỏ dấu. Collision theo tenant
-        được từ chối bằng 409.
+        username is case-insensitive per ASCII rules.
+        Server derives canonicalUsername via ASCII lowercase.
+        No trimming, auto type conversion, or accent stripping. Collisions
+        within a tenant are rejected with 409.
       requestBody:
         required: true
         content:
@@ -706,105 +706,105 @@ paths:
                   type: string
                   pattern: "^[A-Za-z0-9_]{3,32}$"
                   description: >
-                    Identifier ASCII, 3–32 ký tự; server so khớp
-                    không phân biệt case và giữ original display form.
+                    ASCII identifier, 3–32 characters; server matches
+                    case-insensitively and preserves original display form.
                 displayName:
                   type: string
                   minLength: 1
                   maxLength: 120
                   description: >
-                    Tên hiển thị bằng Unicode; không xóa dấu hoặc
-                    lowercase; field này không phải khóa đăng nhập.
+                    Unicode display name; not accent-stripped or
+                    lowercased; this field is not a login key.
       responses:
         "201":
-          description: Tài khoản đã được tạo
+          description: Account created
           headers:
             Location:
               schema:
                 type: string
         "409":
-          description: Username canonical đã tồn tại trong tenant
+          description: Canonical username already exists in tenant
         "422":
-          description: Input không đáp ứng quy tắc xác thực
+          description: Input failed validation rules
 ```
 
-`pattern` và `type` giúp kiểm tra cú pháp, nhưng **không tự đảm bảo** quy tắc uniqueness, case folding, trùng dưới concurrency, object-level authorization hoặc migration. Các quy tắc này cần logic, ràng buộc dữ liệu và integration tests. Với nullable/default semantics, phải mô tả riêng cho POST/PUT/PATCH và media type — nhất là JSON Merge Patch so với JSON Patch.
+`pattern` and `type` check syntax, yet **do not automatically enforce** uniqueness, case folding, concurrent collisions, object-level authorization, or migrations. Those require application logic, data constraints, and integration tests. For nullable/default semantics, document POST/PUT/PATCH and each media type separately—especially JSON Merge Patch vs. JSON Patch.
 
-## 18. Kiểm thử normalization phải kiểm cả dữ liệu và side effects
+## 18. Testing Normalization Must Check Both Data and Side Effects
 
-Một số test không thể bỏ qua:
+Essential tests include:
 
-| Nhóm kiểm thử | Input/giả lập | Kỳ vọng |
+| Test group | Input/simulation | Expectation |
 | --- | --- | --- |
-| Giữ số 0 đầu | `externalOrderId="000123"` và `"123"` | Không gộp nếu field là case-sensitive string ID. |
-| Phân biệt ký tự Unicode | Chuỗi dựng sẵn và combining marks | Theo đúng Unicode policy của field; không áp quy tắc tìm kiếm cho tên pháp lý. |
-| Case collision | `"Alice_09"`, `"alice_09"` cùng tenant | Một canonical identity, ràng buộc uniqueness và lỗi rõ. |
-| Case scope | Cùng username ở **tenant khác nhau** | Theo scope uniqueness được công bố; không rò dữ liệu tenant. |
-| Khoảng trắng | `" Alice "`, `"Alice"` và `"Alice  Bob"` | Reject/normalize đúng field policy, không xóa nội dung tự do ngoài ý muốn. |
-| Kiểu dữ liệu | `quantity:"1"`, `quantity:1`, `quantity:null` | Xử lý đúng schema, không silent coercion. |
-| Giá trị falsy | `0`, `false`, `""`, `[]` | Không bị gán default nhầm. |
-| Missing vs null | PATCH `{}` và `{"phone":null}` | Không cập nhật và xóa member có kết quả khác nhau với Merge Patch. |
-| Patch order | JSON Patch operations theo thứ tự khác | Không tự sort/dedup; kiểm tra hiệu ứng thực. |
-| Số tiền | `1.005`, số nguyên lớn, đơn vị tiền | Không sai precision hoặc làm tròn ngầm. |
-| Thời gian | Offset khác nhau cho cùng instant; date-only | Không tự đổi ý nghĩa ngày địa phương thành UTC instant. |
-| URL encoding | `%2F`, `%252F`, dot segments, query lặp | Gateway/backend giải nghĩa thống nhất hoặc từ chối input nhập nhằng. |
-| Chữ ký | Raw body có whitespace/Unicode khác nhưng JSON parse tương đương | Verify theo đúng bytes/canonical scheme, không bỏ qua integrity. |
-| Xử lý đồng thời | Hai POST cùng canonical key | Không tạo hai tài khoản tương đương do race. |
-| Backward compatibility | Client cũ gửi ID dùng case khác | Thay đổi normalization không làm trỏ sai account hoặc xóa nhầm dữ liệu. |
+| Preserve leading zeros | `externalOrderId="000123"` and `"123"` | Not merged if field is a case-sensitive string ID. |
+| Distinguish Unicode forms | Precomposed strings and combining marks | Follows field's exact Unicode policy; do not apply search rules to legal names. |
+| Case collision | `"Alice_09"`, `"alice_09"` in same tenant | Single canonical identity, uniqueness constraint, clear error. |
+| Case scope | Same username in **different tenants** | Matches published uniqueness scope; no tenant data leak. |
+| Whitespace | `" Alice "`, `"Alice"`, and `"Alice  Bob"` | Reject/normalize per field policy without altering free text unintentionally. |
+| Data types | `quantity:"1"`, `quantity:1`, `quantity:null` | Handled per schema, no silent coercion. |
+| Falsy values | `0`, `false`, `""`, `[]` | Not accidentally defaulted. |
+| Missing vs. null | PATCH `{}` and `{"phone":null}` | No-update vs. member deletion yield different outcomes under Merge Patch. |
+| Patch order | JSON Patch operations in different orders | Not auto-sorted/deduped; verify actual effect. |
+| Money | `1.005`, large integers, currency units | No precision loss or silent rounding. |
+| Dates/times | Different offsets for same instant; date-only | Does not alter local calendar dates into UTC instants. |
+| URL encoding | `%2F`, `%252F`, dot segments, repeated queries | Gateway/backend interpret consistently or reject ambiguous input. |
+| Signatures | Raw bodies with differing whitespace/Unicode yet equivalent parsed JSON | Verified per exact bytes/canonical scheme; integrity preserved. |
+| Concurrency | Two POSTs with same canonical key | Does not create two equivalent accounts due to races. |
+| Backward compatibility | Legacy clients sending differently cased IDs | Normalization changes do not misroute accounts or accidentally delete data. |
 
-### 18.1. Property-based và fuzz testing
+### 18.1. Property-Based and Fuzz Testing
 
-Ngoài các case cố định, có thể sinh nhiều chuỗi Unicode, độ dài biên, ký tự điều khiển, số cực lớn, JSON keys trùng và chuỗi encode sâu để kiểm tra:
+Beyond fixed cases, generate varied Unicode strings, boundary lengths, control characters, huge numbers, duplicate JSON keys, and deeply encoded strings to verify:
 
-- **Idempotence của chính hàm normalize** theo contract: normalize(normalize(x)) = normalize(x), nếu được thiết kế như vậy.
-- **Không tạo collision ngoài phạm vi đã chấp nhận:** hai ID khác nhau không bị gộp khi contract nói chúng khác.
-- **Round-trip có kiểm soát:** serializing/parsing không thay dữ liệu quan trọng.
-- **Tính nhất quán đa tầng:** gateway, API, database và cache sử dụng cùng quy tắc identity.
-- **Không thay đổi quyền:** normalization không làm một caller truy cập resource của tenant khác.
+- **Idempotence of normalize itself** per contract: normalize(normalize(x)) = normalize(x), when designed that way.
+- **No unintended collisions:** two distinct IDs do not merge when the contract treats them as different.
+- **Controlled round-tripping:** serializing/parsing does not alter critical data.
+- **Cross-layer consistency:** gateway, API, database, and cache follow the same identity rules.
+- **No permission shift:** normalization never lets a caller access another tenant's resources.
 
-Kiểm thử normalization **không chỉ so JSON response**; còn phải kiểm xem tài nguyên nào được tạo/cập nhật, số lượng giao dịch, idempotency key, event và audit trail có thay đổi ngoài ý định hay không.
+Normalization testing **must not only compare JSON responses**; also verify which resources were created/updated, transaction counts, idempotency keys, events, and audit trails for unintended changes.
 
-## 19. Case study: nhập nhằng mã đơn và cập nhật số điện thoại
+## 19. Case Study: Order ID Ambiguity and Phone Number Updates
 
-### 19.1. Bối cảnh
+### 19.1. Background
 
-Hai hệ thống tích hợp:
+Two integrated systems:
 
-- Đối tác A có `externalOrderId="000123"`.
-- Đối tác B có `externalOrderId="123"`.
-- Nền tảng xử lý đơn dùng `externalOrderId` làm string, với uniqueness theo `(partnerId, externalOrderId)`.
+- Partner A has `externalOrderId="000123"`.
+- Partner B has `externalOrderId="123"`.
+- The order platform stores `externalOrderId` as a string, unique per `(partnerId, externalOrderId)`.
 
-Một middleware mới tự ép `externalOrderId` thành number rồi chuyển trở lại string. Đồng thời middleware xóa mọi trường null trước khi chuyển PATCH đến ứng dụng.
+New middleware coerces `externalOrderId` to a number and back to a string. At the same time, the middleware strips all null fields before forwarding PATCHes to the application.
 
-### 19.2. Hậu quả
+### 19.2. Consequences
 
-**Vấn đề 1 — Đổi định danh:** `"000123"` thành `"123"` khiến người gọi không còn nhận diện đơn theo khóa gốc. Nếu middleware còn làm mất partner scope, hệ thống có nguy cơ gắn nhầm đơn vào người khác hoặc từ chối giả vì collision.
+**Problem 1 — Altered identifier:** `"000123"` becomes `"123"`, preventing the caller from identifying the order by its original key. If middleware also loses partner scope, the system risks attaching orders to the wrong partner or raising false collisions.
 
-**Vấn đề 2 — Thay đổi ý định cập nhật:** client gửi Merge Patch `{"phone":null}` để xóa số điện thoại; middleware xóa field null khiến backend nhận `{}` và không xóa gì.
+**Problem 2 — Altered update intent:** a client sends Merge Patch `{"phone":null}` to delete a phone number; middleware strips null fields so the backend receives `{}` and deletes nothing.
 
-**Vấn đề 3 — Che lỗi tích hợp:** API vẫn có thể trả `200` hoặc `204` vì handler xử lý request đã bị sửa, nên monitoring HTTP success trông bình thường trong khi business outcome sai.
+**Problem 3 — Masked integration bugs:** the API may still return `200` or `204` because the handler processed the altered request, leaving HTTP success metrics looking healthy while business outcomes are wrong.
 
-### 19.3. Phương án khắc phục
+### 19.3. Remediation
 
-1. Giữ `externalOrderId` theo string; validation độ dài/format, không ép số.
-2. Ràng buộc partner/tenant từ danh tính đáng tin cậy và uniqueness theo scope đã cam kết.
-3. Tách normalization policy theo endpoint, field và media type.
-4. Xử lý JSON Merge Patch **đúng semantics**, giữ phân biệt missing và null.
-5. Tăng contract tests từ client qua gateway đến database, bao gồm timeout và retry.
-6. Ghi audit đủ để đối chiếu request gốc và giá trị đã chấp nhận, theo chính sách bảo vệ dữ liệu.
-7. Khi khôi phục dữ liệu đã bị canonicalize sai, xác định mapping bằng business evidence; **không tự đoán** `"123"` trước đây là `"000123"` hay giá trị nào khác.
+1. Keep `externalOrderId` as a string; validate length/format without numeric coercion.
+2. Enforce partner/tenant from trusted identity and uniqueness within the committed scope.
+3. Separate normalization policies by endpoint, field, and media type.
+4. Process JSON Merge Patch **per its semantics**, preserving missing vs. null.
+5. Expand contract tests from client through gateway to database, including timeouts and retries.
+6. Log enough audit trail to reconcile original requests and accepted values, per data protection policies.
+7. When recovering wrongly canonicalized data, reconstruct mappings using business evidence; **never guess** whether `"123"` was previously `"000123"` or something else.
 
-**Kết luận của tình huống:** API “sạch” về kiểu và casing chưa chắc đúng. Chất lượng tích hợp đến từ việc **giữ nghĩa**, phát hiện input sai và trả kết quả rõ ràng chứ không tự biến đổi dữ liệu nghiệp vụ.
+**Case takeaway:** an API that looks “clean” in types and casing is not automatically right. Integration quality comes from **preserving meaning**, catching bad inputs, and returning clear outcomes rather than silently mutating business data.
 
-## 20. Bài tập vận dụng
+## 20. Practice Exercises
 
-**Bài 1.** API nhận `{"externalOrderId":"000007"}`. Một middleware chuyển thành số `7`. Vì sao có thể sai dù cả hai đều “chỉ một con số”?
+**Exercise 1.** An API receives `{"externalOrderId":"000007"}`. Middleware converts it to number `7`. Why can this be wrong even though both are “just one number”?
 
-**Bài 2.** Hai user có `displayName` là `"Đặng An"` và `"Dang An"`. Có nên bỏ dấu tiếng Việt để gộp chúng thành một customer record không? Có thể vẫn hỗ trợ tìm kiếm không dấu như thế nào?
+**Exercise 2.** Two users have `displayName` `"Đặng An"` and `"Dang An"`. Should Vietnamese diacritics be stripped to merge them into one customer record? How can accent-insensitive search still be supported?
 
-**Bài 3.** Một API username cho phép ASCII và không phân biệt hoa/thường. Hai request đồng thời tạo `Alice_09` và `alice_09`. Vì sao việc chỉ kiểm tra trước bằng `SELECT` là chưa đủ?
+**Exercise 3.** A username API allows ASCII and is case-insensitive. Two concurrent requests create `Alice_09` and `alice_09`. Why is checking upfront with `SELECT` insufficient?
 
-**Bài 4.** Cùng là `PATCH /customers/C-1`, hãy phân biệt:
+**Exercise 4.** On `PATCH /customers/C-1`, distinguish:
 
 ```json
 {}
@@ -818,62 +818,62 @@ Một middleware mới tự ép `externalOrderId` thành number rồi chuyển t
 {"phone":""}
 ```
 
-Giả sử Content-Type là `application/merge-patch+json`.
+Assume Content-Type is `application/merge-patch+json`.
 
-**Bài 5.** Một ứng dụng dùng `quantity || 1` làm giá trị mặc định. Điều gì xảy ra khi request gửi `quantity:0`? Cách xử lý đúng?
+**Exercise 5.** An application uses `quantity || 1` as a default. What happens when a request sends `quantity:0`? What is the right fix?
 
-**Bài 6.** Hai hệ thống biểu diễn cùng instant bằng `2026-11-27T15:20:00+07:00` và `2026-11-27T08:20:00Z`. Có thể chuẩn hóa về UTC không? Khi nào vẫn cần lưu offset/timezone gốc?
+**Exercise 6.** Two systems represent the same instant as `2026-11-27T15:20:00+07:00` and `2026-11-27T08:20:00Z`. Can they be normalized to UTC? When must the original offset/timezone still be stored?
 
-**Bài 7.** Một webhook có chữ ký trên raw body. Gateway parse JSON rồi sắp xếp keys trước khi verify. Rủi ro gì xảy ra?
+**Exercise 7.** A webhook carries a signature over the raw body. The gateway parses JSON and sorts keys before verifying. What risk arises?
 
-**Bài 8.** Vì sao chuẩn hóa `/files/A%2FB` thành `/files/A/B` ở gateway có thể gây sự cố bảo mật/tương thích? Cần thống nhất điều gì giữa router và backend?
+**Exercise 8.** Why can normalizing `/files/A%2FB` into `/files/A/B` at the gateway cause security/compatibility issues? What must router and backend agree on?
 
-**Bài 9.** API trả `409 Conflict` khi canonical username đụng key đã tồn tại. Consumer có nên cứ retry lại cùng username không? Nếu muốn đổi quy tắc chuẩn hóa để cho phép tên mới, phải kiểm tra gì?
+**Exercise 9.** The API returns `409 Conflict` when a canonical username collides with an existing key. Should the consumer retry the same username? To change normalization rules to allow a new name, what must be checked?
 
-**Bài 10.** Một dịch vụ tự động chuyển tất cả input có giá trị `null` thành field không xuất hiện. Điều này có thể làm thay đổi update semantics của JSON Patch, Merge Patch và POST như thế nào?
+**Exercise 10.** A service automatically turns every `null` input into an omitted field. How does this alter update semantics for JSON Patch, Merge Patch, and POST?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answers</summary>
 
-1. `"000007"` là string ID; số 0 đầu có thể mang nghĩa. Ép kiểu làm mất thông tin và có thể ánh xạ sai tài nguyên, ảnh hưởng đối soát.
-2. Không gộp các customer chỉ dựa vào tên không dấu. Có thể tạo search index không dấu riêng, giữ displayName gốc và dùng customerId cùng bằng chứng khác cho identity.
-3. Hai request có thể cùng thấy “chưa tồn tại” rồi insert. Phải enforce UNIQUE trên canonical key trong scope tenant và xử lý conflict atomically.
-4. `{}` không yêu cầu sửa member nào; `{"phone":null}` yêu cầu xóa member `phone` theo RFC 7396; `{"phone":""}` đặt phone thành chuỗi rỗng nếu contract/schema cho phép.
-5. `0` là falsy nên bị đổi thành `1`; phải phân biệt field vắng mặt với giá trị 0, sau đó validate 0 có hợp lệ theo nghiệp vụ hay không.
-6. Có thể chuyển hai biểu diễn về cùng UTC instant. Nhưng nếu cần giải thích giờ địa phương người dùng đã nhập, offset gốc, vùng IANA hoặc audit, phải bảo tồn metadata nguồn thích hợp.
-7. Byte được xác minh có thể khác byte đã được ký, làm chữ ký sai hoặc tạo điểm yếu nếu các thành phần bất nhất. Verify theo biểu diễn được scheme ký định nghĩa và sau đó validate nội dung.
-8. Encoded slash có thể là dữ liệu của một path segment; decode sớm thành slash thay đổi routing. Thống nhất xử lý URL, allowed alphabet, số lần decode và object-level authorization trên resource cuối.
-9. Không retry vô hạn cùng input; collision là điều kiện dữ liệu cần thay đổi/giải quyết. Trước khi thay rule, kiểm tra collision của dữ liệu cũ, URI, uniqueness, auth, cache, client compatibility và migration.
-10. Merge Patch mất tín hiệu xóa member; JSON Patch có thể làm mất giá trị null của operation `replace`; với POST, việc gộp null/vắng mặt thay đổi default và validation. Cần xử lý theo media type và field contract.
+1. `"000007"` is a string ID; leading zeros may carry meaning. Coercion destroys information and can mis-map resources, breaking reconciliation.
+2. Do not merge customers solely by unaccented names. Build a separate unaccented search index, keep the original displayName, and rely on customerId plus other evidence for identity.
+3. Both requests can observe “not found” and then insert. Enforce UNIQUE on the canonical key within tenant scope and handle conflicts atomically.
+4. `{}` requests no member change; `{"phone":null}` requests deleting the `phone` member per RFC 7396; `{"phone":""}` sets phone to an empty string if contract/schema permits.
+5. `0` is falsy so it turns into `1`; distinguish an omitted field from value `0`, then validate whether `0` is business-valid.
+6. Both representations convert to the same UTC instant. However, if you need to interpret the user's entered local time, original offset, IANA zone, or audit history, preserve the source metadata.
+7. Verified bytes may differ from signed bytes, breaking valid signatures or opening discrepancies if components disagree. Verify against the representation defined by the signing scheme and then validate content.
+8. An encoded slash can be data inside a single path segment; decoding early turns it into a slash that alters routing. Agree on URL handling, allowed alphabet, decode count, and object-level authorization on the final resource.
+9. Do not infinitely retry the same input; collision is a data condition needing modification/resolution. Before changing rules, check legacy collisions, URIs, uniqueness, auth, caches, client compatibility, and migration.
+10. Merge Patch loses the member-deletion signal; JSON Patch can lose the null value in `replace`; in POST, conflating null/absent alters defaults and validation. Handle per media type and field contract.
 
 </details>
 
-## 21. Checklist trước khi đưa normalization vào production
+## 21. Pre-Production Checklist for Normalization
 
-1. **Xác định ý nghĩa từng field:** identifier, display text, monetary amount, timestamp, boolean, collection hay business operation?
-2. **Công bố equivalence rule:** giá trị nào được xem là giống nhau; Unicode form, case, whitespace, locale, timezone hoặc precision như thế nào?
-3. **Phân biệt mục đích:** validation, normalization, sanitization, type conversion, search key, signature canonicalization và output encoding có bị lẫn không?
-4. **Giữ ý định update:** missing, null, empty, false, 0, array order và semantics của POST/PUT/PATCH có được bảo toàn không?
-5. **Không sửa identifier bất ngờ:** số 0 đầu, Unicode, chữ hoa/thường, encoded slash và external reference có còn đúng định danh không?
-6. **Đồng nhất ranh giới bảo mật:** gateway, API, database, cache và auth có hiểu cùng canonical identity không; có kiểm tra quyền trên resource thực sự không?
-7. **Giữ integrity:** request signature, hash, idempotency key và audit dựa trên biểu diễn nào; có bị biến đổi trước khi xác minh không?
-8. **Kiểm soát lỗi và concurrency:** uniqueness/collision được enforce atomically; validation error, conflict và precondition có status đúng không?
-9. **Giữ dữ liệu gốc khi cần:** có bảo vệ privacy, retention và truy vết được sự biến đổi không?
-10. **Đảm bảo tính tương thích:** thay quy tắc normalization có làm ID, link, query, cache key hoặc kết quả business khác trước không?
-11. **Test cả đường đi thực:** kiểm thử parser, Unicode, query/path decoding, media type, PATCH, proxy, storage và retry.
-12. **Minh bạch với consumer:** response phản ánh giá trị được chấp nhận; những chuyển đổi hợp lệ nhưng không hiển nhiên đã được tài liệu hóa.
+1. **Identify each field's meaning:** identifier, display text, monetary amount, timestamp, boolean, collection, or business operation?
+2. **Publish equivalence rules:** which values count as equal; what Unicode form, case, whitespace, locale, timezone, or precision applies?
+3. **Separate purposes:** are validation, normalization, sanitization, type conversion, search keys, signature canonicalization, and output encoding kept distinct?
+4. **Preserve update intent:** are missing, null, empty, false, 0, array order, and POST/PUT/PATCH semantics preserved?
+5. **Never alter identifiers unexpectedly:** do leading zeros, Unicode, casing, encoded slashes, and external references keep exact identity?
+6. **Align security boundaries:** do gateway, API, database, cache, and auth agree on canonical identity; are permissions checked on the real resource?
+7. **Preserve integrity:** what representation do request signatures, hashes, idempotency keys, and audits rely on; is anything mutated before verification?
+8. **Control errors and concurrency:** is uniqueness/collision enforced atomically; do validation errors, conflicts, and preconditions return accurate statuses?
+9. **Retain source data when needed:** are privacy, retention, and transformation traceability protected?
+10. **Ensure compatibility:** could changing normalization rules alter IDs, links, queries, cache keys, or business outcomes?
+11. **Test the full real path:** test parsers, Unicode, query/path decoding, media types, PATCH, proxies, storage, and retries.
+12. **Be transparent with consumers:** responses reflect accepted values; valid non-obvious transformations are documented.
 
-## 22. Tài liệu tham khảo và điểm ghi nhớ
+## 22. References and Key Takeaways
 
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON strings, numbers, object members và các rủi ro tương tác giữa parser.
-- [RFC 8785 — JSON Canonicalization Scheme (JCS)](https://www.rfc-editor.org/rfc/rfc8785): canonical JSON cho các trường hợp cần biểu diễn ổn định.
-- [Unicode Standard Annex #15 — Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): NFC, NFD, NFKC và NFKD.
-- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI, percent-encoding và ranh giới path/query.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method, request/response, status codes, preconditions và ngữ nghĩa tài nguyên.
-- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): ý nghĩa null, trường vắng mặt và cập nhật kiểu merge patch.
-- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): các thao tác `add`, `remove`, `replace`, `test` và thứ tự operations.
-- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): biểu diễn instant với offset/UTC.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): lỗi validation và conflict có cấu trúc.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): schema, request/response, description và quy tắc hợp đồng công bố cho consumer.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON strings, numbers, object members, and parser interoperability risks.
+- [RFC 8785 — JSON Canonicalization Scheme (JCS)](https://www.rfc-editor.org/rfc/rfc8785): canonical JSON for scenarios needing stable representation.
+- [Unicode Standard Annex #15 — Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): NFC, NFD, NFKC, and NFKD.
+- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URIs, percent-encoding, and path/query boundaries.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, request/response, status codes, preconditions, and resource semantics.
+- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): meaning of null, omitted fields, and merge-patch updates.
+- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): `add`, `remove`, `replace`, `test` operations and operation ordering.
+- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): instant representation with offset/UTC.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured validation and conflict errors.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): schemas, request/response, descriptions, and published contract rules for consumers.
 
-**Điểm ghi nhớ:** Chuẩn hóa chỉ đúng khi **các giá trị được hợp đồng coi là tương đương**. Đối với dữ liệu tích hợp, một dấu cách, chữ hoa, số 0 đầu, giá trị `null`, offset thời gian hoặc ký tự Unicode có thể mang ý nghĩa. Hãy **giữ nguyên ý định người gọi, validate trên biểu diễn được sử dụng thực sự, kiểm tra quyền và công bố mọi biến đổi**. Khi không thể chứng minh biến đổi bảo toàn nghĩa, từ chối rõ ràng thường an toàn hơn là âm thầm sửa.
+**Key takeaway:** Normalization is valid only when **the contract treats those values as equivalent**. In integration data, a space, uppercase letter, leading zero, `null`, timezone offset, or Unicode character can carry meaning. **Preserve caller intent, validate against the representation actually used, enforce permissions, and publish every transformation.** When you cannot prove a transformation preserves meaning, rejecting explicitly is usually safer than silently altering data.

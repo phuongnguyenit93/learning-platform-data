@@ -1,51 +1,51 @@
-# Quy trình khoanh vùng từ controller tới Pod, container và ứng dụng
+# Isolation Workflow from Controller to Pod, Container, and Application
 
-## Mục tiêu
+## Objectives
 
-Khi workload Kubernetes lỗi, một thông báo như `Deployment unavailable`, `Pod Pending` hoặc `CrashLoopBackOff` chỉ mô tả **triệu chứng ở một tầng**. Cách điều tra đáng tin cậy là đi theo chuỗi quản lý trạng thái mong muốn, xác định tầng đầu tiên có sai lệch, rồi kiểm tra bằng chứng ở tầng kế tiếp.
+When a Kubernetes workload fails, a message such as `Deployment unavailable`, `Pod Pending`, or `CrashLoopBackOff` only describes a **symptom at one layer**. A reliable investigation follows the desired-state management chain, identifies the first layer where a discrepancy appears, and checks evidence at the next layer.
 
-Trong chương **Chẩn đoán workload**, bài học này hướng dẫn:
+In the **Workload Troubleshooting** chapter, this lesson guides you through:
 
-- Từ triệu chứng ban đầu, xác định cluster, namespace, workload, thời điểm và phạm vi ảnh hưởng.
-- Lần theo quan hệ **controller → Pod → container → tiến trình ứng dụng**; biết khi nào cần kiểm tra Service, mạng, lưu trữ, scheduling và RBAC.
-- Đối chiếu `spec` (mong muốn), `status` (quan sát được), condition, Event, container state, exit code và log.
-- Phân biệt lỗi scheduling, tạo Pod, khởi động container, ứng dụng và đường đi của lưu lượng.
-- Thực hành chẩn đoán một Deployment có container liên tục thoát và sửa tại **Deployment** để controller tự hội tụ về trạng thái mong muốn.
-- Xác minh sau khắc phục, giữ bằng chứng và tránh thay đổi không cần thiết trên cluster đang vận hành.
+- Starting from the initial symptom, identifying the cluster, namespace, workload, timestamp, and scope of impact.
+- Tracing the **controller → Pod → container → application process** relationship; knowing when to check Services, networking, storage, scheduling, and RBAC.
+- Cross-referencing `spec` (desired), `status` (observed), conditions, Events, container state, exit codes, and logs.
+- Distinguishing scheduling errors, Pod creation failures, container startup issues, application errors, and traffic path problems.
+- Practicing diagnosing a Deployment whose container repeatedly exits and fixing it at the **Deployment** level so the controller converges back to the desired state.
+- Verifying after remediation, preserving evidence, and avoiding unnecessary changes on a running cluster.
 
-## 1. Bản đồ các tầng cần khoanh vùng
+## 1. Map of Layers to Isolate
 
-Với Deployment, vòng điều phối điển hình là:
+For a Deployment, the typical orchestration loop is:
 
 ```mermaid
 flowchart TD
-    D["Deployment<br/>replicas, template, strategy"] --> R["ReplicaSet<br/>quản lý số Pod"]
+    D["Deployment<br/>replicas, template, strategy"] --> R["ReplicaSet<br/>manages Pod count"]
     R --> P["Pod<br/>scheduling, volume, readiness"]
     P --> C["Container<br/>image, runtime, restart"]
-    C --> A["Ứng dụng<br/>config, dependency, HTTP, logic"]
-    S["Service / EndpointSlice / Ingress<br/>đường đi lưu lượng"] -.-> P
-    X["Node, Storage, DNS, RBAC<br/>hạ tầng và phụ thuộc"] -.-> P
+    C --> A["Application<br/>config, dependency, HTTP, logic"]
+    S["Service / EndpointSlice / Ingress<br/>traffic path"] -.-> P
+    X["Node, Storage, DNS, RBAC<br/>infrastructure and dependencies"] -.-> P
     X -.-> C
     X -.-> A
 ```
 
-Không phải workload nào cũng có Deployment/ReplicaSet:
+Not every workload has a Deployment/ReplicaSet:
 
-| Loại workload | Quan hệ điều khiển phổ biến | Điểm cần kiểm tra |
+| Workload Type | Common Control Relationship | Key Points to Check |
 | --- | --- | --- |
-| Deployment | Deployment → ReplicaSet → Pod | Rollout, số replica, strategy, condition, revision |
-| StatefulSet | StatefulSet → Pod có tên/identity ổn định | Thứ tự rollout, PVC, ordinal, readiness |
-| DaemonSet | DaemonSet → Pod trên các node phù hợp | Node selector/taint, số node mong muốn và khả dụng |
-| Job | Job → Pod | Số lần thành công/thất bại, `backoffLimit`, thời hạn chạy |
-| CronJob | CronJob → Job → Pod | Lịch chạy, Job tạo ra, `concurrencyPolicy`, lần chạy gần nhất |
+| Deployment | Deployment → ReplicaSet → Pod | Rollout, replica count, strategy, conditions, revision |
+| StatefulSet | StatefulSet → Pods with stable name/identity | Rollout order, PVC, ordinal, readiness |
+| DaemonSet | DaemonSet → Pods on eligible nodes | Node selector/taints, desired vs. available node count |
+| Job | Job → Pod | Succeeded/failed counts, `backoffLimit`, execution deadline |
+| CronJob | CronJob → Job → Pod | Schedule, created Jobs, `concurrencyPolicy`, last run |
 
-**Nguyên tắc:** bắt đầu ở tầng mà người dùng báo lỗi, nhưng lần theo **owner thực sự** của tài nguyên. Với Deployment, chỉnh trực tiếp Pod thường chỉ có tác dụng tạm thời vì controller có thể thay thế Pod theo template. Sửa nguyên nhân ở Deployment, ConfigMap, Secret, PVC hoặc thành phần phụ thuộc phù hợp.
+**Principle:** start at the layer where the user reports the error, but trace back to the **actual owner** of the resource. For a Deployment, editing a Pod directly is usually only temporary because the controller can replace the Pod according to its template. Fix the root cause in the Deployment, ConfigMap, Secret, PVC, or appropriate dependency.
 
-## 2. Thu thập bối cảnh trước khi chẩn đoán
+## 2. Gathering Context Before Diagnosing
 
-Ghi lại bốn dữ kiện: **triệu chứng, phạm vi, thời điểm bắt đầu, thay đổi gần nhất**. Ví dụ: “Từ 10:15, API checkout trả 503 ở namespace `shop`; Deployment mong muốn 3 replica nhưng chỉ 1 replica sẵn sàng; trước đó vừa có rollout”.
+Record four facts: **symptom, scope, start time, and most recent change**. For example: "Since 10:15, the checkout API has been returning 503 in the `shop` namespace; the Deployment desires 3 replicas but only 1 replica is ready; a rollout occurred just beforehand."
 
-Xác nhận đang nhìn đúng cluster:
+Confirm you are looking at the right cluster:
 
 ```bash
 kubectl config current-context
@@ -54,7 +54,7 @@ kubectl get namespaces
 kubectl get deployments -n shop
 ```
 
-Trong bài, `shop`, `checkout-api` và các tên Pod là ví dụ; thay chúng bằng tên thực tế. Nếu thiếu quyền truy cập, dùng `kubectl auth can-i` để kiểm tra quyền đang có:
+In this lesson, `shop`, `checkout-api`, and the Pod names are examples; replace them with actual names. If you lack access permissions, use `kubectl auth can-i` to check your current permissions:
 
 ```bash
 kubectl auth can-i get deployments -n shop
@@ -62,51 +62,51 @@ kubectl auth can-i list pods -n shop
 kubectl auth can-i list events -n shop
 ```
 
-Ưu tiên thao tác **chỉ đọc** khi điều tra: `get`, `describe`, `logs`, `rollout status`. Các lệnh `apply`, `set env`, `scale`, `rollout undo` hay `delete` có thể thay đổi trạng thái cluster và cần được thực hiện theo quyền hạn, quy trình của môi trường.
+Prioritize **read-only** operations during investigation: `get`, `describe`, `logs`, `rollout status`. Commands like `apply`, `set env`, `scale`, `rollout undo`, or `delete` can alter cluster state and must follow your environment's authorization and procedures.
 
-### Bộ lệnh rà soát ban đầu
+### Initial Triage Commands
 
 ```bash
-# Kiểm tra controller
+# Check the controller
 kubectl get deployment checkout-api -n shop
 kubectl describe deployment checkout-api -n shop
 
-# Liệt kê ReplicaSet và Pod theo nhãn của workload
+# List ReplicaSets and Pods matching the workload's labels
 kubectl get replicasets -n shop -l app=checkout-api
 kubectl get pods -n shop -l app=checkout-api -o wide
 
-# Event mới được tạo trong namespace
+# Recent Events created in the namespace
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-**Không giả định label `app=checkout-api` luôn đúng.** Hãy đọc `.spec.selector` của Deployment hoặc `kubectl describe deployment`, rồi chọn nhãn khớp thực tế. Cùng tên ứng dụng trong dashboard chưa chắc đồng nghĩa với selector của controller.
+**Do not assume the label `app=checkout-api` is always right.** Read `.spec.selector` on the Deployment or `kubectl describe deployment`, then choose the label that actually matches. Having the same application name in a dashboard does not necessarily match the controller's selector.
 
-## 3. Tầng controller: đối chiếu trạng thái mong muốn và thực tế
+## 3. Controller Layer: Comparing Desired vs. Observed State
 
-### 3.1. Deployment đang yêu cầu gì?
+### 3.1. What Is the Deployment Requesting?
 
 ```bash
 kubectl get deployment checkout-api -n shop -o wide
 kubectl describe deployment checkout-api -n shop
 
-# Kiểm tra generation mà controller đã quan sát
+# Check the generation observed by the controller
 kubectl get deployment checkout-api -n shop \
   -o jsonpath='{.metadata.generation}{" desired generation / "}{.status.observedGeneration}{" observed generation\n"}'
 
-# Kiểm tra số replica
+# Check replica counts
 kubectl get deployment checkout-api -n shop \
   -o jsonpath='{.spec.replicas}{" desired; "}{.status.replicas}{" actual; "}{.status.updatedReplicas}{" updated; "}{.status.readyReplicas}{" ready; "}{.status.availableReplicas}{" available\n"}'
 ```
 
-| Dấu hiệu | Cách hiểu |
+| Indicator | Interpretation |
 | --- | --- |
-| `spec.replicas=3`, `readyReplicas=1` | Chưa đủ Pod sẵn sàng; cần xem controller đã tạo bao nhiêu Pod và chúng bị lỗi ở đâu. |
-| `observedGeneration` nhỏ hơn `metadata.generation` | Controller có thể chưa xử lý spec mới; trạng thái hiển thị chưa phản ánh đầy đủ lần thay đổi gần nhất. |
-| `Progressing=False` kèm `ProgressDeadlineExceeded` | Rollout không tiến triển trong khoảng `progressDeadlineSeconds`; cần điều tra Pod/ReplicaSet liên quan. |
-| `ReplicaFailure=True` | Controller không thể tạo/xóa replica như mong muốn; kiểm tra reason, Event, quota và quyền liên quan. |
-| `Available=False` | Deployment chưa đạt mức khả dụng tối thiểu theo chiến lược rollout. |
+| `spec.replicas=3`, `readyReplicas=1` | Not enough Pods are ready; check how many Pods the controller created and where they are failing. |
+| `observedGeneration` is less than `metadata.generation` | The controller may not have processed the new spec yet; displayed status does not fully reflect the latest change. |
+| `Progressing=False` with `ProgressDeadlineExceeded` | The rollout did not progress within `progressDeadlineSeconds`; investigate the associated Pods/ReplicaSets. |
+| `ReplicaFailure=True` | The controller cannot create/delete replicas as desired; check the reason, Events, quotas, and related permissions. |
+| `Available=False` | The Deployment has not met the minimum availability required by its rollout strategy. |
 
-Các condition như `Available`, `Progressing` và `ReplicaFailure` nằm trong `.status.conditions[]`. `Progressing=True` **chưa đủ** để kết luận rollout đã hoàn tất. Đối chiếu thêm `reason`, số replica và lệnh rollout:
+Conditions such as `Available`, `Progressing`, and `ReplicaFailure` live in `.status.conditions[]`. `Progressing=True` is **not sufficient** to conclude a rollout has finished. Also cross-check `reason`, replica counts, and rollout commands:
 
 ```bash
 kubectl get deployment checkout-api -n shop \
@@ -116,11 +116,11 @@ kubectl rollout status deployment/checkout-api -n shop --timeout=90s
 kubectl rollout history deployment/checkout-api -n shop
 ```
 
-`kubectl rollout history` giúp phát hiện các revision Deployment còn trong lịch sử, nhưng không phải kho lưu mọi thay đổi cấu hình hoặc nhật ký kiểm toán đầy đủ.
+`kubectl rollout history` helps discover Deployment revisions still retained in history, but it is not a store of every configuration change or a complete audit log.
 
-### 3.2. Controller đã tạo ReplicaSet/Pod nào?
+### 3.2. Which ReplicaSet/Pods Did the Controller Create?
 
-Với Deployment, ReplicaSet quản lý các Pod theo template:
+With a Deployment, a ReplicaSet manages the Pods according to the template:
 
 ```bash
 kubectl get replicasets -n shop -l app=checkout-api
@@ -128,23 +128,23 @@ kubectl describe deployment checkout-api -n shop
 kubectl get pods -n shop -l app=checkout-api -o wide
 ```
 
-Trong `describe deployment`, xem phần **NewReplicaSet**, **OldReplicaSets**, Events và số Pod ở mỗi trạng thái. Nếu không thấy Pod, phân biệt hai trường hợp:
+In `describe deployment`, inspect **NewReplicaSet**, **OldReplicaSets**, Events, and the number of Pods in each state. If no Pods appear, distinguish two cases:
 
-- **Controller chưa tạo được Pod**: kiểm tra condition `ReplicaFailure`, Event `FailedCreate`, ResourceQuota, LimitRange và cấu hình controller.
-- **Pod được tạo nhưng chưa Ready**: chuyển sang kiểm tra Pod/Node/container; đừng dừng ở thông báo “Deployment unavailable”.
+- **The controller could not create Pods**: check the `ReplicaFailure` condition, `FailedCreate` Events, ResourceQuota, LimitRange, and controller configuration.
+- **Pods were created but are not Ready**: move on to checking Pods/Nodes/containers; do not stop at the "Deployment unavailable" message.
 
-Có thể xác định controller sở hữu Pod qua `ownerReferences`:
+You can identify the controller owning a Pod via `ownerReferences`:
 
 ```bash
 kubectl get pod <pod-name> -n shop \
   -o jsonpath='{range .metadata.ownerReferences[*]}{.kind}{"/"}{.name}{"\n"}{end}'
 ```
 
-Với Pod do Deployment tạo, owner trực tiếp thường là **ReplicaSet**. ReplicaSet lại có owner Deployment. Điều này giúp tránh sửa nhầm Pod hoặc một ReplicaSet cũ.
+For a Pod created by a Deployment, the direct owner is typically a **ReplicaSet**. The ReplicaSet, in turn, is owned by the Deployment. This helps avoid modifying the wrong Pod or an old ReplicaSet.
 
-### 3.3. Khi controller là Job, StatefulSet hoặc DaemonSet
+### 3.3. When the Controller Is a Job, StatefulSet, or DaemonSet
 
-Không áp dụng máy móc lệnh rollout của Deployment cho mọi workload:
+Do not mechanically apply Deployment rollout commands to every workload:
 
 ```bash
 kubectl get statefulsets -n shop
@@ -153,20 +153,20 @@ kubectl get jobs -n shop
 kubectl get cronjobs -n shop
 ```
 
-Với Job, tập trung vào `succeeded`, `failed`, `active`, `backoffLimit` và log Pod của từng lần chạy. Với StatefulSet, kiểm tra Pod ordinal và PVC của replica lỗi. Với DaemonSet, so sánh `DESIRED`, `CURRENT`, `READY` với Node selector/taint. Với CronJob, đi theo CronJob → Job → Pod trước khi đọc container log.
+For a Job, focus on `succeeded`, `failed`, `active`, `backoffLimit`, and Pod logs for each attempt. For a StatefulSet, inspect the Pod ordinal and PVC of the failing replica. For a DaemonSet, compare `DESIRED`, `CURRENT`, and `READY` against Node selectors/taints. For a CronJob, trace CronJob → Job → Pod before reading container logs.
 
-HPA có thể thay đổi `spec.replicas` của workload theo metrics. Nếu số replica biến động ngoài dự kiến:
+An HPA can change a workload's `spec.replicas` based on metrics. If replica counts fluctuate unexpectedly:
 
 ```bash
 kubectl get hpa -n shop
 kubectl describe hpa <hpa-name> -n shop
 ```
 
-Khi có HPA, xem target, metrics, giới hạn min/max và sự kiện HPA trước khi kết luận ai đó “scale sai”.
+When an HPA exists, inspect its targets, metrics, min/max bounds, and HPA events before concluding someone "scaled wrongly".
 
-## 4. Tầng Pod: scheduling, conditions, events và tài nguyên phụ thuộc
+## 4. Pod Layer: Scheduling, Conditions, Events, and Dependent Resources
 
-Sau khi xác nhận controller đã tạo Pod, hãy chọn **một Pod không đạt trạng thái mong muốn** để phân tích sâu:
+After confirming the controller created Pods, pick **one Pod that has not reached the desired state** for deep analysis:
 
 ```bash
 kubectl get pods -n shop -l app=checkout-api -o wide
@@ -176,59 +176,59 @@ kubectl get pod <pod-name> -n shop \
   -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
-Cần phân biệt **Pod phase** (`Pending`, `Running`, `Succeeded`, `Failed`, `Unknown`) với cột **STATUS** do `kubectl get pods` tổng hợp. `CrashLoopBackOff` và `ImagePullBackOff` thường là lý do ở **container state**, không phải giá trị `.status.phase` của Pod.
+Distinguish the **Pod phase** (`Pending`, `Running`, `Succeeded`, `Failed`, `Unknown`) from the **STATUS** column synthesized by `kubectl get pods`. `CrashLoopBackOff` and `ImagePullBackOff` are usually reasons in **container state**, not the Pod's `.status.phase` value.
 
-### 4.1. Pod `Pending` hoặc không được gán Node
+### 4.1. Pod Is `Pending` or Not Assigned to a Node
 
-Quan sát `PodScheduled`, sự kiện `FailedScheduling` và phần **Events** của `describe pod`.
+Inspect `PodScheduled`, `FailedScheduling` events, and the **Events** section of `describe pod`.
 
-| Dấu hiệu | Hướng kiểm tra tiếp |
+| Indicator | Next Area to Inspect |
 | --- | --- |
 | `PodScheduled=False`, `Unschedulable` | CPU/RAM requests, taints/tolerations, affinity, nodeSelector, topology spread, quota |
-| `FailedMount` hoặc `FailedAttachVolume` | PVC/PV, CSI, volume attachment, Secret/ConfigMap, node |
-| `FailedCreatePodSandBox` | Container runtime, CNI, cấu hình mạng node |
-| `CreateContainerConfigError` | Cấu hình container như Secret/ConfigMap/key bị thiếu, biến môi trường hoặc volume |
-| `ImagePullBackOff` | Image name/tag, registry, imagePullSecret, mạng registry, rate limit |
+| `FailedMount` or `FailedAttachVolume` | PVC/PV, CSI, volume attachment, Secret/ConfigMap, node |
+| `FailedCreatePodSandBox` | Container runtime, CNI, node network configuration |
+| `CreateContainerConfigError` | Container configuration such as missing Secret/ConfigMap/key, environment variables, or volumes |
+| `ImagePullBackOff` | Image name/tag, registry, imagePullSecret, registry network, rate limit |
 
-Lệnh bổ sung theo giả thuyết:
+Follow-up commands based on your hypothesis:
 
 ```bash
-# Trạng thái Node và điều kiện áp lực tài nguyên
+# Node status and resource pressure conditions
 kubectl get nodes
 kubectl describe node <node-name>
 
-# PVC của namespace và chi tiết claim liên quan
+# Namespace PVCs and details of the relevant claim
 kubectl get pvc -n shop
 kubectl describe pvc <pvc-name> -n shop
 
-# Event ở namespace theo thời điểm tạo
+# Namespace Events sorted by creation timestamp
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-`kubectl top nodes` hoặc `kubectl top pods -n shop` có thể hỗ trợ xem mức sử dụng CPU/RAM, **nếu Metrics Server và Metrics API khả dụng**; metrics tiêu thụ tức thời không thay thế requests/limits khi giải thích scheduling.
+`kubectl top nodes` or `kubectl top pods -n shop` can help view CPU/RAM usage **if Metrics Server and the Metrics API are available**; instantaneous consumption metrics do not replace requests/limits when explaining scheduling.
 
-### 4.2. Pod `Running` nhưng `Ready=False`
+### 4.2. Pod Is `Running` but `Ready=False`
 
-Một Pod `Running` có thể chưa sẵn sàng phục vụ traffic. Hãy xem:
+A `Running` Pod may not yet be ready to serve traffic. Check:
 
-- `ContainersReady` và `Ready` trong `.status.conditions[]`.
-- Trạng thái readiness/startup probe, số lần probe thất bại và Event `Unhealthy`.
-- Ứng dụng có lắng nghe đúng port/interface, đủ thời gian khởi tạo và kết nối dependency cần thiết không.
-- `readinessGates` nếu Pod sử dụng custom readiness conditions.
+- `ContainersReady` and `Ready` in `.status.conditions[]`.
+- Readiness/startup probe status, probe failure counts, and `Unhealthy` Events.
+- Whether the application is listening on the right port/interface, has enough initialization time, and can reach required dependencies.
+- `readinessGates` if the Pod uses custom readiness conditions.
 
-Probe ảnh hưởng khác nhau:
+Probes have different effects:
 
-| Probe | Tác động khi thất bại |
+| Probe | Impact When Failing |
 | --- | --- |
-| `startupProbe` | Khi được cấu hình, trì hoãn áp dụng liveness/readiness cho đến lúc startup thành công; thất bại quá ngưỡng có thể dẫn đến restart. |
-| `readinessProbe` | Container/Pod bị đánh dấu không sẵn sàng; không nhất thiết restart container. |
-| `livenessProbe` | Nếu thất bại đủ ngưỡng, kubelet có thể restart container. |
+| `startupProbe` | When configured, delays liveness/readiness checks until startup succeeds; exceeding its failure threshold can trigger a restart. |
+| `readinessProbe` | The container/Pod is marked not ready; does not necessarily restart the container. |
+| `livenessProbe` | If it fails enough times to reach the threshold, kubelet can restart the container. |
 
-Nếu readiness lỗi nhưng liveness vẫn đạt, Pod có thể `Running` và container không restart. Phân biệt điều đó với crash tiến trình để chọn hướng điều tra đúng.
+If readiness fails while liveness passes, the Pod can be `Running` without container restarts. Distinguish that from a process crash to choose the right investigation path.
 
-## 5. Tầng container: lifecycle, restart, image và log
+## 5. Container Layer: Lifecycle, Restarts, Image, and Logs
 
-Với Pod có nhiều container ứng dụng/sidecar, **chọn đúng container**:
+For a Pod with multiple application/sidecar containers, **select the right container**:
 
 ```bash
 kubectl get pod <pod-name> -n shop \
@@ -237,159 +237,159 @@ kubectl get pod <pod-name> -n shop \
 kubectl describe pod <pod-name> -n shop
 ```
 
-Trong `describe pod`, xem `State`, `Last State`, `Reason`, `Exit Code` và `Restart Count` của từng container.
+In `describe pod`, inspect `State`, `Last State`, `Reason`, `Exit Code`, and `Restart Count` for each container.
 
-| Trạng thái hoặc lý do | Ý nghĩa thực hành |
+| State or Reason | Practical Meaning |
 | --- | --- |
-| `Waiting: ImagePullBackOff` | Chưa lấy được image; kiểm tra registry và xác thực kéo image. |
-| `Waiting: CrashLoopBackOff` | Container đã thoát liên tiếp và kubelet đang backoff trước lần restart tiếp theo. |
-| `Terminated: Error` | Tiến trình đã kết thúc với lỗi; cần xem exit code và log. |
-| `Terminated: OOMKilled` | Container bị kết thúc vì out-of-memory; kiểm tra giới hạn memory, xu hướng sử dụng và ứng dụng. |
-| `Restart Count` tăng | Có restart; đối chiếu thời điểm với `Last State`, probe, Event và log. |
+| `Waiting: ImagePullBackOff` | Unable to fetch the image; check the registry and image pull authentication. |
+| `Waiting: CrashLoopBackOff` | The container exited repeatedly and kubelet is backing off before the next restart. |
+| `Terminated: Error` | The process exited with an error; inspect the exit code and logs. |
+| `Terminated: OOMKilled` | The container was terminated due to out-of-memory; check memory limits, usage trends, and the application. |
+| Increasing `Restart Count` | Restarts occurred; cross-reference timing with `Last State`, probes, Events, and logs. |
 
-Exit code `137` thường liên quan `SIGKILL`, có thể gặp khi OOM nhưng **không đủ một mình** để khẳng định nguyên nhân; cần kết hợp `reason=OOMKilled`, Event và thông tin node/runtime.
+Exit code `137` is commonly associated with `SIGKILL`, which can occur during OOM but **is not sufficient on its own** to confirm the cause; combine it with `reason=OOMKilled`, Events, and node/runtime information.
 
-### 5.1. Log phiên hiện tại và phiên trước
+### 5.1. Current and Previous Session Logs
 
 ```bash
-# Log container app hiện tại
+# Logs from the current app container session
 kubectl logs <pod-name> -n shop -c app \
   --timestamps=true --tail=100
 
-# Log phiên container vừa kết thúc trước lần restart gần nhất
+# Logs from the container session that terminated right before the latest restart
 kubectl logs <pod-name> -n shop -c app \
   --previous --timestamps=true --tail=200
 
-# Theo dõi log mới, giới hạn lượng trả về ban đầu
+# Stream new logs, limiting initial lines returned
 kubectl logs <pod-name> -n shop -c app \
   --follow --since=10m --tail=50
 ```
 
-`--previous` chỉ dùng cho phiên container trước **trong cùng Pod**, nếu log còn tồn tại. Nó không truy xuất log của Pod đã bị Deployment thay thế khi rollout. Nếu container chưa từng restart hoặc log đã bị dọn, lệnh có thể không có dữ liệu.
+`--previous` only applies to the previous container session **within the same Pod**, if those logs still exist. It does not retrieve logs of a Pod already replaced by the Deployment during a rollout. If the container has never restarted or logs were rotated/cleaned up, the command may return no data.
 
-Xem nhiều container trong Pod:
+Viewing multiple containers in a Pod:
 
 ```bash
 kubectl logs <pod-name> -n shop \
   --all-containers=true --prefix=true --timestamps=true --tail=100
 ```
 
-Khi nghi ngờ init container, lấy riêng theo tên init container bằng `-c`. Nếu Pod có nhiều replica, xem thêm Pod cùng ReplicaSet để phân biệt lỗi cá biệt với lỗi chung của image/template.
+When suspecting an init container, fetch it specifically by init container name using `-c`. If the Pod has multiple replicas, check other Pods in the same ReplicaSet to distinguish an isolated issue from a common image/template defect.
 
-### 5.2. Đọc log để tạo giả thuyết có thể kiểm chứng
+### 5.2. Reading Logs to Form Testable Hypotheses
 
-Ví dụ log:
+Example log:
 
 ```text
 2026-11-29T02:11:41Z startup: loading configuration
 2026-11-29T02:11:41Z fatal: missing environment variable DATABASE_URL
 ```
 
-Giả thuyết ban đầu: ứng dụng thoát vì thiếu biến môi trường. Bước tiếp theo là kiểm tra cấu hình nguồn cấp biến đó ở **Deployment template** (`env`/`envFrom`) và tham chiếu Secret/ConfigMap; không cần in toàn bộ giá trị Secret ra màn hình.
+Initial hypothesis: the application exits because an environment variable is missing. The next step is to inspect the source configuration providing that variable in the **Deployment template** (`env`/`envFrom`) and the Secret/ConfigMap reference; there is no need to print the entire Secret value to the screen.
 
-Không mặc định kết luận “Secret không tồn tại”: có thể tên key sai, namespace không khớp, bản rollout chưa cập nhật hoặc ứng dụng đọc tên biến khác với template. Kết luận chỉ sau khi xác nhận bằng chứng bổ sung.
+Do not assume "the Secret does not exist" by default: the key name could be wrong, the namespace might not match, the rollout may not have updated yet, or the application might read a different variable name than the template provides. Conclude only after confirming with additional evidence.
 
-## 6. Tầng ứng dụng và đường đi lưu lượng
+## 6. Application Layer and Traffic Path
 
-Khi container đang chạy và Pod `Ready=True` mà người dùng vẫn gặp lỗi HTTP, timeout hoặc 5xx, mở rộng điều tra từ tiến trình đến Service và dependency.
+When the container is running and the Pod is `Ready=True` yet users still experience HTTP errors, timeouts, or 5xx responses, expand the investigation from the process to the Service and dependencies.
 
-### 6.1. Xác định ứng dụng có thực sự phục vụ hay không
+### 6.1. Determining Whether the Application Is Actually Serving
 
-Kiểm tra log ứng dụng, health endpoint, port lắng nghe, cấu hình và các kết nối phụ thuộc. Nếu được phép `pods/portforward`, có thể cô lập thử ứng dụng qua port-forward:
+Check application logs, the health endpoint, listening ports, configuration, and dependency connections. If `pods/portforward` is permitted, you can isolate and test the application via port-forward:
 
 ```bash
-# Cần thay <pod-name> và port bằng giá trị thực tế
+# Replace <pod-name> and ports with actual values
 kubectl port-forward -n shop pod/<pod-name> 18080:8080
 ```
 
-Trong terminal khác, gửi request tới `http://127.0.0.1:18080/health` **nếu ứng dụng có endpoint đó**. Port-forward mở đường đi từ máy đang chạy lệnh tới Pod; nó không chứng minh Service, Ingress hoặc DNS đều đúng.
+In another terminal, send a request to `http://127.0.0.1:18080/health` **if the application exposes that endpoint**. Port-forwarding opens a path from the machine running the command to the Pod; it does not prove that the Service, Ingress, or DNS is configured properly.
 
-Với image tối giản không có shell/curl, đừng mặc định `kubectl exec` sẽ hoạt động. Có thể dựa vào log, port-forward hoặc quy trình debug container được tổ chức cho phép. `kubectl debug` có thể tạo ephemeral container/Pod và là thao tác thay đổi, cần quyền phù hợp.
+With minimal images lacking a shell or curl, do not assume `kubectl exec` will work. You can rely on logs, port-forwarding, or debug container workflows permitted by your organization. `kubectl debug` can create an ephemeral container/Pod and is a mutating operation requiring appropriate permissions.
 
-### 6.2. Dò Service → EndpointSlice → Pod
+### 6.2. Tracing Service → EndpointSlice → Pod
 
 ```bash
 kubectl get services -n shop
 kubectl describe service checkout-api -n shop
 
-# EndpointSlice do Service checkout-api quản lý
+# EndpointSlices managed by the checkout-api Service
 kubectl get endpointslices -n shop \
   -l kubernetes.io/service-name=checkout-api
 
 kubectl get ingress -n shop
 ```
 
-Nếu Service không có endpoint có thể định tuyến, kiểm tra:
+If the Service has no routable endpoints, check:
 
-- `spec.selector` của Service có khớp label của Pod hay không.
-- Pod có `Ready=True` không; thông thường EndpointSlice phản ánh readiness của endpoint, nhưng có ngoại lệ như `publishNotReadyAddresses`.
-- `port` và `targetPort` của Service có trỏ đúng cổng container/ứng dụng.
-- EndpointSlice có đúng địa chỉ, tình trạng `ready`/`serving`/`terminating` theo API và tình huống hay không.
-- Nếu đi qua Ingress/Gateway, kiểm tra rule host/path, TLS, backend và controller tương ứng.
+- Whether the Service's `spec.selector` matches the Pod's labels.
+- Whether the Pod has `Ready=True`; normally EndpointSlice reflects endpoint readiness, though exceptions exist such as `publishNotReadyAddresses`.
+- Whether the Service's `port` and `targetPort` point to the right container/application port.
+- Whether the EndpointSlice has the right addresses and `ready`/`serving`/`terminating` flags as expected by the API and situation.
+- If traffic goes through an Ingress/Gateway, check host/path rules, TLS, backends, and the corresponding controller.
 
-Nếu port-forward vào Pod hoạt động nhưng truy cập qua Service lỗi, ưu tiên xem selector, endpoint, port và network policy/kube-proxy/CNI (tùy cụm). Nếu cả port-forward lẫn Service đều lỗi, trước tiên xem tiến trình ứng dụng và dependency.
+If port-forwarding to the Pod works but accessing via the Service fails, prioritize checking the selector, endpoints, ports, and network policies/kube-proxy/CNI (depending on the cluster). If both port-forwarding and the Service fail, inspect the application process and its dependencies first.
 
-### 6.3. Lưu trữ, mạng và quyền ứng dụng
+### 6.3. Storage, Networking, and Application Permissions
 
-Không phải mọi lỗi ứng dụng đều do code:
+Not all application failures are caused by code:
 
-| Triệu chứng | Lớp phụ thuộc cần kiểm tra |
+| Symptom | Dependency Layer to Check |
 | --- | --- |
-| Kết nối database timeout | DNS, NetworkPolicy, Service đích, endpoint, firewall, database |
-| Ghi file thất bại | PVC/PV, mount path, quyền filesystem, disk pressure |
-| Ứng dụng nhận `Forbidden` từ Kubernetes API | ServiceAccount, Role/RoleBinding, ClusterRole/ClusterRoleBinding, API verb/resource |
-| Ứng dụng đọc sai cấu hình | ConfigMap, Secret, key, `envFrom`/`env`, thời điểm cập nhật biến môi trường |
-| Giật cục vì CPU hoặc bị OOM | Requests/limits, usage metrics, HPA/VPA (nếu có), Node pressure |
+| Database connection timeouts | DNS, NetworkPolicy, target Service, endpoints, firewall, database |
+| File write failures | PVC/PV, mount path, filesystem permissions, disk pressure |
+| Application receives `Forbidden` from the Kubernetes API | ServiceAccount, Role/RoleBinding, ClusterRole/ClusterRoleBinding, API verb/resource |
+| Application reads wrong configuration | ConfigMap, Secret, keys, `envFrom`/`env`, timing of environment variable updates |
+| CPU jitter or OOM kills | Requests/limits, usage metrics, HPA/VPA (if present), Node pressure |
 
-Lệnh `kubectl auth can-i` kiểm tra quyền của **danh tính đang sử dụng kubectl**. Kiểm tra thay danh tính ServiceAccount với `--as` cần quyền impersonation thích hợp; không suy ra quyền của ứng dụng chỉ từ kết quả `can-i` của người vận hành.
+`kubectl auth can-i` checks permissions of the **identity currently using kubectl**. Impersonating a ServiceAccount with `--as` requires appropriate impersonation permissions; do not infer the application's permissions solely from the operator's `can-i` results.
 
-Biến môi trường được nạp vào container khi khởi động không tự cập nhật chỉ vì giá trị Secret/ConfigMap nguồn đã thay đổi. File được mount có cơ chế cập nhật khác và tùy cách mount; vẫn cần kiểm tra ứng dụng có đọc lại nội dung hay không.
+Environment variables loaded into a container at startup do not automatically update just because the source Secret/ConfigMap values changed. Mounted files have a different update mechanism depending on how they are mounted; you still need to check whether the application reloads their contents.
 
-## 7. Quy trình điều tra có quyết định rõ ràng
+## 7. Investigation Workflow with Clear Decision Points
 
 ```mermaid
 flowchart TD
-    A["Xác nhận context, namespace,<br/>thời điểm, phạm vi ảnh hưởng"] --> B{"Controller đạt<br/>replica/condition mong muốn?"}
-    B -- "Chưa" --> C["Kiểm tra controller, ReplicaSet,<br/>Events, rollout, HPA"]
-    B -- "Đã" --> N{"Người dùng vẫn gặp lỗi?"}
-    C --> P{"Pod đã được tạo<br/>và scheduling?"}
-    P -- "Chưa" --> S["FailedCreate/FailedScheduling,<br/>Node, PVC, quota"]
-    P -- "Rồi" --> Q{"Container chạy ổn<br/>và Pod Ready?"}
-    Q -- "Chưa" --> R["describe Pod, state/restart,<br/>logs hiện tại và previous,<br/>probe/config"]
-    Q -- "Rồi" --> N
-    N -- "Có" --> V["Ứng dụng, Service,<br/>EndpointSlice, Ingress,<br/>dependency"]
-    N -- "Không" --> Z["Xác minh phục hồi,<br/>ghi bằng chứng và nguyên nhân"]
+    A["Confirm context, namespace,<br/>timestamp, scope of impact"] --> B{"Did controller reach<br/>desired replicas/conditions?"}
+    B -- "No" --> C["Inspect controller, ReplicaSet,<br/>Events, rollout, HPA"]
+    B -- "Yes" --> N{"Are users still seeing errors?"}
+    C --> P{"Were Pods created<br/>and scheduled?"}
+    P -- "No" --> S["FailedCreate/FailedScheduling,<br/>Node, PVC, quota"]
+    P -- "Yes" --> Q{"Are containers healthy<br/>and Pods Ready?"}
+    Q -- "No" --> R["describe Pod, state/restarts,<br/>current and previous logs,<br/>probes/config"]
+    Q -- "Yes" --> N
+    N -- "Yes" --> V["Application, Service,<br/>EndpointSlice, Ingress,<br/>dependencies"]
+    N -- "No" --> Z["Verify recovery,<br/>record evidence and root cause"]
     S --> Z
     R --> Z
     V --> Z
 ```
 
-Sơ đồ thể hiện điểm **chọn tầng kiểm tra**, không có nghĩa mọi nhánh đều đã sửa xong sau một bước. Sau khi có giả thuyết, cần xác nhận, khắc phục đúng tầng, rồi quay lại quan sát trạng thái thực tế.
+The diagram shows where to **choose the layer to inspect**; it does not mean every branch is resolved in a single step. After forming a hypothesis, confirm it, remediate at the right layer, and then re-observe the actual state.
 
-### Bảng khoanh vùng nhanh
+### Quick Triage Table
 
-| Triệu chứng ban đầu | Xem trước | Nếu chưa có kết luận |
+| Initial Symptom | Check First | If Still Inconclusive |
 | --- | --- | --- |
-| Deployment có `0/3 READY` | `describe deployment`, ReplicaSet, số replica, condition | Pod/Events; nếu thiếu Pod thì quota/`FailedCreate` |
-| Pod `Pending` | `describe pod`, `PodScheduled`, Event | Node, scheduling policy, PVC |
-| Pod `ImagePullBackOff` | Container Waiting reason, Event | Image/registry, imagePullSecret, DNS/network registry |
-| Pod `CrashLoopBackOff` | `Last State`, `Restart Count`, `logs -p` | App config, probe, OOM, dependency |
-| Pod `Running` nhưng `Ready=False` | Readiness condition và probe Event | App health endpoint, startup, port, dependency |
-| Pod `Ready=True` nhưng Service không trả lời | Service selector, EndpointSlice, targetPort | Ingress/Gateway, DNS, NetworkPolicy, node dataplane |
-| Một replica lỗi, các replica khác khỏe | So sánh Pod, node, PVC, image, config | Node-local problem, data, phân bố workload |
-| Tất cả replica đồng loạt lỗi sau rollout | Revision, Deployment template, log hiện tại/previous | ConfigMap/Secret, image mới, hệ thống phụ thuộc chung |
+| Deployment shows `0/3 READY` | `describe deployment`, ReplicaSet, replica counts, conditions | Pods/Events; if Pods are missing, check quota/`FailedCreate` |
+| Pod `Pending` | `describe pod`, `PodScheduled`, Events | Nodes, scheduling policies, PVCs |
+| Pod `ImagePullBackOff` | Container Waiting reason, Events | Image/registry, imagePullSecret, DNS/registry network |
+| Pod `CrashLoopBackOff` | `Last State`, `Restart Count`, `logs -p` | App config, probes, OOM, dependencies |
+| Pod `Running` but `Ready=False` | Readiness condition and probe Events | App health endpoint, startup, port, dependencies |
+| Pod `Ready=True` but Service does not respond | Service selector, EndpointSlice, targetPort | Ingress/Gateway, DNS, NetworkPolicy, node dataplane |
+| One replica fails while others are healthy | Compare Pods, nodes, PVCs, images, configs | Node-local problem, data, workload distribution |
+| All replicas fail simultaneously after rollout | Revision, Deployment template, current/previous logs | ConfigMap/Secret, new image, shared downstream system |
 
-## 8. Thực hành: Deployment có container crash, chẩn đoán rồi sửa tại controller
+## 8. Hands-on Practice: Deployment with Crashing Container, Diagnose and Fix at Controller
 
-Bài lab sử dụng namespace riêng `troubleshoot-lab` và image BusyBox để tái hiện lỗi ứng dụng do biến môi trường chưa được cung cấp. Chỉ chạy khi có quyền tạo tài nguyên trong cluster học tập.
+This lab uses a dedicated `troubleshoot-lab` namespace and the BusyBox image to reproduce an application error caused by a missing environment variable. Only run this when you have permission to create resources in a learning cluster.
 
-### 8.1. Tạo Deployment lỗi có kiểm soát
+### 8.1. Create a Controlled Failing Deployment
 
 ```bash
 kubectl create namespace troubleshoot-lab
 ```
 
-Lưu YAML sau thành `triage-demo.yaml`:
+Save the following YAML as `triage-demo.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -422,7 +422,7 @@ spec:
               while true; do sleep 60; done
 ```
 
-Triển khai và xem controller:
+Deploy and inspect the controller:
 
 ```bash
 kubectl apply -f triage-demo.yaml
@@ -433,37 +433,37 @@ kubectl get replicasets -n troubleshoot-lab -l app=triage-demo
 kubectl get pods -n troubleshoot-lab -l app=triage-demo -o wide
 ```
 
-Mong đợi: controller muốn hai replica, đã tạo Pod nhưng tiến trình ứng dụng kết thúc với mã `23` vì `STARTUP_MODE` không được đặt. Kubelet thử khởi động lại container; sau một số lần, cột STATUS có thể hiện `CrashLoopBackOff`.
+Expected behavior: the controller desires two replicas and created Pods, but the application process exits with code `23` because `STARTUP_MODE` is unset. Kubelet attempts to restart the container; after several attempts, the STATUS column may display `CrashLoopBackOff`.
 
-### 8.2. Khoanh vùng đúng tầng
+### 8.2. Isolate the Right Layer
 
-Chọn một Pod từ danh sách vừa lấy và thay `<pod-name>` ở các lệnh sau:
+Pick a Pod from the list just retrieved and replace `<pod-name>` in the commands below:
 
 ```bash
-# Xem trạng thái Container, Last State, Restart Count và Event
+# View container state, Last State, Restart Count, and Events
 kubectl describe pod <pod-name> -n troubleshoot-lab
 
-# Xem log phiên container trước nếu đã restart
+# View logs from the previous container session if it has restarted
 kubectl logs <pod-name> -n troubleshoot-lab \
   -c app --previous --tail=50 --timestamps=true
 
-# Xem log hiện tại
+# View current logs
 kubectl logs <pod-name> -n troubleshoot-lab \
   -c app --tail=50 --timestamps=true
 ```
 
-Tập hợp bằng chứng:
+Gather evidence:
 
-1. **Controller:** `spec.replicas=2` nhưng không đủ Pod Ready.
-2. **Pod:** Pod đã được tạo; scheduling và image pull có thể vẫn thành công.
-3. **Container:** container `app` kết thúc với exit code `23`, restart count tăng.
-4. **Ứng dụng:** log ghi `STARTUP_MODE is missing or invalid`. Cần sửa cấu hình ở Pod template của Deployment.
+1. **Controller:** `spec.replicas=2`, but not enough Pods are Ready.
+2. **Pod:** Pods were created; scheduling and image pull may still have succeeded.
+3. **Container:** container `app` exits with exit code `23`, and restart count increases.
+4. **Application:** logs record `STARTUP_MODE is missing or invalid`. Configuration needs to be fixed in the Deployment's Pod template.
 
-Nếu lệnh `--previous` chạy trước lần restart đầu tiên, hãy kiểm tra `Restart Count` và thử sau khi kubelet đã restart; tránh kết luận thiếu log là lỗi khác.
+If `--previous` runs before the first restart, check `Restart Count` and retry after kubelet has restarted the container; avoid mistaking missing logs for another error.
 
-### 8.3. Khắc phục tại Deployment và xác minh hội tụ
+### 8.3. Remediate at the Deployment and Verify Convergence
 
-Thêm biến môi trường vào **Deployment template** qua lệnh chỉ sử dụng cho lab:
+Add the environment variable to the **Deployment template** using a command intended only for the lab:
 
 ```bash
 kubectl set env deployment/triage-demo \
@@ -477,62 +477,62 @@ kubectl get replicasets -n troubleshoot-lab -l app=triage-demo
 kubectl get pods -n troubleshoot-lab -l app=triage-demo -o wide
 ```
 
-Sau thay đổi, Deployment tạo ReplicaSet/Pod mới theo template cập nhật. Mong đợi: hai Pod mới chạy và Ready, Deployment đạt `2/2 READY`. Xem log một Pod mới để xác nhận dòng `app: healthy`.
+After the change, the Deployment creates a new ReplicaSet/Pods from the updated template. Expected behavior: two new Pods run and become Ready, and the Deployment reaches `2/2 READY`. Check logs of a new Pod to confirm the `app: healthy` line.
 
 ```bash
 kubectl logs <new-pod-name> -n troubleshoot-lab \
   -c app --tail=30 --timestamps=true
 ```
 
-Lab minh họa nguyên tắc **đưa spec đúng vào controller rồi kiểm tra trạng thái thực tế hội tụ**. Không cần sửa trực tiếp container hoặc Pod lỗi vì controller chịu trách nhiệm tái tạo chúng.
+The lab illustrates the principle of **feeding the right spec to the controller and verifying that observed state converges**. There is no need to directly edit the failing container or Pod because the controller is responsible for recreating them.
 
-### 8.4. Dọn dẹp
+### 8.4. Cleanup
 
 ```bash
 kubectl delete deployment triage-demo -n troubleshoot-lab
 kubectl delete namespace troubleshoot-lab
 ```
 
-Chỉ xóa namespace nếu đó là namespace thực hành bạn vừa tạo và không chứa tài nguyên cần giữ của người khác.
+Only delete the namespace if it is the practice namespace you just created and does not contain resources others need to keep.
 
-## 9. Ghi lại bằng chứng và xác minh sau khắc phục
+## 9. Recording Evidence and Post-Remediation Verification
 
-Mẫu ghi nhận điều tra ngắn gọn:
+Concise investigation record template:
 
-| Mục | Ví dụ |
+| Item | Example |
 | --- | --- |
-| Phạm vi | `shop` / Deployment `checkout-api` / revision 12 |
-| Thời điểm | 10:15–10:32, ghi rõ múi giờ |
-| Triệu chứng | 3 replicas mong muốn, 1 available; HTTP 503 tăng |
-| Bằng chứng controller | `Available=False`, ReplicaSet mới có hai Pod chưa Ready |
-| Bằng chứng Pod/container | Pod đã schedule, container restart, `Last State: Error` |
-| Bằng chứng ứng dụng | `logs --previous`: thiếu `DATABASE_URL` |
-| Giả thuyết & kiểm tra | Biến env không được map từ Secret key; xác minh template và key |
-| Thay đổi & kết quả | Sửa template qua quy trình triển khai; rollout hoàn tất, 3/3 Ready |
-| Hành động tiếp theo | Kiểm tra alert cấu hình, tránh lỗi cấu hình lặp lại |
+| Scope | `shop` / Deployment `checkout-api` / revision 12 |
+| Time | 10:15–10:32, specify timezone |
+| Symptom | 3 replicas desired, 1 available; HTTP 503 spike |
+| Controller evidence | `Available=False`, new ReplicaSet has two Pods not Ready |
+| Pod/container evidence | Pods scheduled, containers restarting, `Last State: Error` |
+| Application evidence | `logs --previous`: missing `DATABASE_URL` |
+| Hypothesis & verification | Env var not mapped from Secret key; verified template and key |
+| Change & outcome | Fixed template through deployment workflow; rollout completed, 3/3 Ready |
+| Follow-up actions | Review config alerts, prevent recurring configuration errors |
 
-Sau khi khắc phục:
+After remediation:
 
-- So sánh lại số replica, rollout status và conditions của controller.
-- Kiểm tra Pod mới có Ready, restart count ổn định và container log không còn lỗi gây sự cố.
-- Xác minh qua **đường đi người dùng thật** (Service/Ingress/Gateway) nếu triệu chứng ban đầu là lỗi truy cập.
-- Theo dõi Event, error rate, latency và metrics trong khoảng thời gian phù hợp để phát hiện tái diễn.
-- Bảo vệ thông tin nhạy cảm khi lưu log, manifest và nội dung sự cố; hạn chế sao chép Secret hoặc token vào báo cáo.
+- Re-compare replica counts, rollout status, and controller conditions.
+- Verify new Pods are Ready, restart counts stay stable, and container logs no longer show the incident error.
+- Verify through the **real user path** (Service/Ingress/Gateway) if the initial symptom was an access failure.
+- Monitor Events, error rates, latency, and metrics over an appropriate window to detect recurrence.
+- Protect sensitive information when saving logs, manifests, and incident notes; avoid copying Secrets or tokens into reports.
 
-## 10. Các ngộ nhận cần tránh
+## 10. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Pod `Running` nghĩa là ứng dụng khỏe” | Phải kiểm tra `Ready`, probe, app logs và đường đi lưu lượng. |
-| “`CrashLoopBackOff` là Pod phase” | Đây thường là lý do trạng thái chờ của container; xem `containerStatuses`. |
-| “Deployment `Progressing=True` nghĩa là rollout thành công” | Cần xem `reason`, `readyReplicas`, `observedGeneration` và rollout status. |
-| “Một Pod có log tốt nghĩa là mọi replica đều tốt” | Chọn Pod đúng revision và so sánh các Pod cùng controller. |
-| “`kubectl logs --previous` xem được log Pod cũ” | Nó chỉ xem phiên container trước trong cùng Pod, nếu log còn lưu. |
-| “Sửa trực tiếp Pod là sửa triệt để” | Với controller, cần sửa spec/config/dependency ở đúng cấp quản lý. |
-| “Không có Warning Event nghĩa là không có lỗi” | Event có thể hết hạn, bị gộp, chưa được phát hoặc không bao phủ triệu chứng. |
-| “Chỉ cần health check trong container để chứng minh Service hoạt động” | Phải xác minh selector, EndpointSlice, network và điểm truy cập của người dùng. |
+| "Pod `Running` means the application is healthy" | Must verify `Ready`, probes, app logs, and the traffic path. |
+| "`CrashLoopBackOff` is a Pod phase" | It is typically a container waiting state reason; inspect `containerStatuses`. |
+| "Deployment `Progressing=True` means the rollout succeeded" | Must check `reason`, `readyReplicas`, `observedGeneration`, and rollout status. |
+| "One Pod with clean logs means every replica is healthy" | Select a Pod from the right revision and compare Pods owned by the same controller. |
+| "`kubectl logs --previous` shows logs from old deleted Pods" | It only shows the previous container session in the same Pod, if still retained. |
+| "Editing a Pod directly is a permanent fix" | With controllers, fix the spec/config/dependency at the proper management level. |
+| "No Warning Events means no errors occurred" | Events may have expired, been aggregated, not yet emitted, or not cover the symptom. |
+| "An in-container health check alone proves the Service works" | Must verify selector, EndpointSlice, networking, and the user-facing endpoint. |
 
-### Tài liệu tham khảo Kubernetes
+### Kubernetes References
 
 - [Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/)
 - [Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/)

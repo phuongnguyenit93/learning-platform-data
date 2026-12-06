@@ -1,115 +1,115 @@
-# Cài đặt JDK và chuẩn bị tài khoản chạy ứng dụng Java
+# Installing the JDK and Preparing a Service Account for a Java Application
 
-> **Chương:** Triển khai ứng dụng  
-> **Phạm vi module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — tự động hóa cấu hình hạ tầng bằng Ansible từ inventory, kết nối, playbook, module, biến Jinja2 đến roles, collections, Vault, kiểm tra thay đổi và vận hành nhất quán trên nhiều máy.
+> **Chapter:** Application Deployment  
+> **Module scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — automating infrastructure configuration with Ansible from inventories, connections, playbooks, modules, and Jinja2 variables to roles, collections, Vault, change validation, and consistent multi-host operations.
 
-## 1. Bài toán: máy chủ cần sẵn sàng những gì trước khi triển khai Java?
+## 1. The Problem: What Must a Server Have Ready Before Deploying Java?
 
-Giả sử nhóm vận hành một ứng dụng Java dạng JAR trên hai máy Linux. Việc sao chép `app.jar` và khởi động `java -jar app.jar` chỉ thành công và an toàn khi máy đích đã đáp ứng các điều kiện cơ bản:
+Suppose a team operates a JAR-based Java application on two Linux hosts. Copying `app.jar` and running `java -jar app.jar` is only successful and safe when the target machine already meets fundamental prerequisites:
 
-1. Có phiên bản Java tương thích với ứng dụng, được cài từ nguồn gói tin cậy.
-2. Các lệnh `java` và (khi cần phát triển/biên dịch trên máy) `javac` hoạt động ở phiên bản dự kiến.
-3. Có **tài khoản dịch vụ riêng**, chẳng hạn `javaapp`, để tiến trình ứng dụng chạy với quyền tối thiểu.
-4. Có nhóm và các thư mục triển khai, cấu hình, dữ liệu với quyền sở hữu rõ ràng.
-5. Playbook có thể chạy lặp lại trên nhiều host mà không tạo user hoặc sửa quyền vô cớ.
-6. Người vận hành có thể kiểm tra trước, xác nhận kết quả và biết điều kiện nào chưa đạt.
+1. A Java version compatible with the application is installed from a trusted package source.
+2. The `java` and (when local development/compilation is needed) `javac` commands work at the expected version.
+3. A **dedicated service account**, such as `javaapp`, exists so the application process runs with least privilege.
+4. A group and deployment, configuration, and data directories exist with clear ownership.
+5. The playbook can run repeatedly across multiple hosts without needlessly recreating users or altering permissions.
+6. Operators can preview changes, verify results, and know which prerequisite has not been met.
 
-Mục tiêu bài này là **chuẩn bị nền tảng chạy Java bằng Ansible**, không phải hoàn thiện pipeline build, phân phối JAR hay khởi động ứng dụng. Các bước sau sẽ có một “hợp đồng bàn giao” rõ ràng để tác vụ triển khai JAR và tạo dịch vụ systemd tiếp tục dựa vào.
+The goal of this lesson is **preparing the Java runtime baseline with Ansible**, not completing a build pipeline, distributing JARs, or starting the application. Subsequent steps will rely on a clear "handoff contract" so JAR deployment and systemd service creation tasks can build on it cleanly.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt JDK với JRE, chọn gói Java theo hệ điều hành và xác nhận phiên bản thực tế.
-- Tổ chức inventory/biến Ansible để áp dụng một playbook cho nhiều máy chủ.
-- Dùng module `package`, `group`, `user`, `file` và `command` theo cách có thể chạy lại.
-- Tách quyền của tài khoản SSH thực hiện automation khỏi quyền của tiến trình Java.
-- Thiết kế vị trí và quyền truy cập của artifact, tệp cấu hình, dữ liệu có thể ghi.
-- Phát hiện rủi ro khi có nhiều JDK, thiếu repository, dùng user cũ hoặc cấu hình sai quyền.
-- Kiểm chứng kết quả bằng `--check`, `--diff`, lệnh kiểm tra thực tế và triển khai theo đợt.
+- Distinguish a JDK from a JRE, choose Java packages by OS, and verify the actual active version.
+- Organize an Ansible inventory and variables to apply one playbook across multiple hosts.
+- Use the `package`, `group`, `user`, `file`, and `command` modules in a repeatable way.
+- Separate the privileges of the SSH automation account from the privileges of the Java process.
+- Design the locations and permissions for artifacts, configuration files, and writable data.
+- Spot risks such as multiple JDKs, missing repositories, pre-existing users, or misconfigured permissions.
+- Verify results using `--check`, `--diff`, runtime verification commands, and phased rollouts.
 
-## 2. Chọn JDK và phiên bản phù hợp
+## 2. Choosing a JDK and the Right Version
 
-### 2.1. JDK khác JRE như thế nào?
+### 2.1. How Does a JDK Differ from a JRE?
 
-- **JRE (Java Runtime Environment):** thành phần để thực thi ứng dụng Java. Trong các bản phát hành Java hiện đại, runtime có thể được cung cấp trực tiếp cùng JDK hoặc qua gói runtime riêng.
-- **JDK (Java Development Kit):** gồm runtime và các công cụ như `javac`, `jar`, `jcmd`, `jstack` tùy nhà cung cấp. JDK hữu ích cho kiểm tra/chẩn đoán và bắt buộc nếu máy thực sự cần biên dịch.
-- **Bản phân phối JDK:** OpenJDK từ repository hệ điều hành, các bản build của nhà cung cấp khác, hoặc artifact nội bộ. Mỗi lựa chọn có cách cài đặt, cập nhật và hỗ trợ riêng.
+- **JRE (Java Runtime Environment):** the component used to execute Java applications. In modern Java releases, the runtime may be shipped directly with the JDK or via a separate runtime package.
+- **JDK (Java Development Kit):** includes the runtime plus tools such as `javac`, `jar`, `jcmd`, and `jstack` depending on the vendor. A JDK is useful for inspection/diagnostics and required if the host actually needs to compile code.
+- **JDK distributions:** OpenJDK from OS repositories, vendor builds from other providers, or internal artifacts. Each option has its own installation, update, and support model.
 
-Trong bài, ta dùng **OpenJDK 17** làm ví dụ học tập. Không suy luận rằng mọi ứng dụng đều phải chạy 17: nhóm cần dựa vào yêu cầu build, dependency, kiểm thử tương thích và chính sách hỗ trợ của ứng dụng để chọn phiên bản phù hợp.
+In this lesson, we use **OpenJDK 17** as a learning example. Do not assume every application must run on 17: teams must choose the version based on build requirements, dependencies, compatibility testing, and the application's support policy.
 
-| Hệ điều hành ví dụ | Gói cài JDK 17 | Kiểu trình quản lý gói | Lưu ý |
+| Example Operating System | JDK 17 Package | Package Manager | Notes |
 |---|---|---|---|
-| Ubuntu 22.04/24.04 | `openjdk-17-jdk` | APT | Repo cần truy cập được, có thể cần refresh cache |
-| Red Hat Enterprise Linux 9 | `java-17-openjdk-devel` | DNF | Repo gói tương ứng phải được bật và có quyền truy cập |
-| Distro khác | **Chưa xác định** | Phụ thuộc distro | Phải kiểm thử và khai báo ánh xạ riêng |
+| Ubuntu 22.04/24.04 | `openjdk-17-jdk` | APT | Repo must be reachable; cache refresh may be required |
+| Red Hat Enterprise Linux 9 | `java-17-openjdk-devel` | DNF | Corresponding package repo must be enabled and accessible |
+| Other distros | **Unspecified** | Distro-dependent | Must be tested and mapped explicitly |
 
-Tên gói khác nhau không có nghĩa cách gọi trình chạy Java từ playbook phải khác. Trên hai nền tảng minh họa, cài đặt qua package manager thường tạo các đường dẫn thực thi được quản lý như `/usr/bin/java` và `/usr/bin/javac`. Dù vậy, **có nhiều phiên bản Java cùng cài đặt** thì các đường dẫn này có thể trỏ đến phiên bản khác thông qua cơ chế alternatives.
+Different package names do not mean the way the playbook invokes the Java executable must differ. On the two illustrated platforms, package manager installation typically sets up managed executable paths such as `/usr/bin/java` and `/usr/bin/javac`. However, **when multiple Java versions are installed side by side**, those paths may point to another version via the alternatives mechanism.
 
-### 2.2. Điều cần quyết định trước khi cài
+### 2.2. Decisions to Make Before Installing
 
-| Câu hỏi | Quyết định trong ví dụ |
+| Question | Decision in This Example |
 |---|---|
-| Cần runtime hay JDK đầy đủ? | Cài JDK 17 để có cả `java` và `javac` |
-| Cài từ đâu? | Repository hệ điều hành đã được quản trị |
-| Khóa chính xác bản cập nhật nhỏ? | **Chưa khóa**: `state: present` cài bản có sẵn từ repo |
-| Có hỗ trợ mọi Linux không? | Chỉ mô tả Ubuntu và RHEL đã khai báo |
-| Có chủ động thay `alternatives` trên host không? | Không; kiểm tra phiên bản đang được chọn rồi xử lý riêng nếu lệch |
-| Có đặt `JAVA_HOME` toàn hệ thống không? | Chưa; chỉ cấu hình cho ứng dụng/công cụ thật sự yêu cầu |
+| Runtime only or full JDK? | Install JDK 17 to have both `java` and `javac` |
+| Install from where? | Managed OS package repositories |
+| Pin exact minor patch update? | **Unpinned**: `state: present` installs the version available in the repo |
+| Support every Linux distro? | Covers only the declared Ubuntu and RHEL releases |
+| Actively alter `alternatives` on the host? | No; check the active version and handle separately if it differs |
+| Set system-wide `JAVA_HOME`? | Not yet; configure only for applications/tools that genuinely require it |
 
-Điều này tách hai mục tiêu: **cài gói Java 17** và **xác minh lệnh `java` thực sự chạy Java 17**. Chúng không đồng nghĩa trên máy có nhiều JDK.
+This separates two goals: **installing the Java 17 package** and **verifying that `java` actually runs Java 17**. On a host with multiple JDKs, those two are not synonymous.
 
-## 3. Tài khoản chạy ứng dụng phải khác tài khoản triển khai
+## 3. The Application Account Must Be Separate from the Deployment Account
 
-Ansible kết nối vào máy qua SSH với tài khoản do inventory/connection quyết định, ví dụ `ansible_user=automation`. Tài khoản ấy có thể được ủy quyền `sudo`; playbook sử dụng `become: true` khi cài gói, tạo user và thiết lập thư mục hệ thống.
+Ansible connects to the host over SSH using the account specified by the inventory/connection, such as `ansible_user=automation`. That account may have `sudo` privileges; the playbook uses `become: true` when installing packages, creating users, and configuring system directories.
 
-Tuy nhiên, tiến trình Java nên chạy bằng **tài khoản dịch vụ không đặc quyền** như `javaapp`:
+However, the Java process should run as an **unprivileged service account** such as `javaapp`:
 
 ~~~mermaid
 flowchart TD
-    A["Ansible controller"] -->|"SSH: automation"| B["Máy Linux được quản lý"]
-    B -->|"become: true cho tác vụ quản trị"| C["root: cài JDK, tạo user, cấp quyền"]
-    C --> D["root sở hữu JAR và cấu hình"]
-    C --> E["javaapp sở hữu thư mục dữ liệu"]
-    F["systemd khi triển khai ứng dụng"] -->|"User=javaapp"| G["Tiến trình Java"]
-    G -->|"Đọc"| D
-    G -->|"Đọc/ghi"| E
+    A["Ansible controller"] -->|"SSH: automation"| B["Managed Linux host"]
+    B -->|"become: true for admin tasks"| C["root: install JDK, create user, set permissions"]
+    C --> D["root owns JAR and config"]
+    C --> E["javaapp owns data directory"]
+    F["systemd at app deployment"] -->|"User=javaapp"| G["Java process"]
+    G -->|"Reads"| D
+    G -->|"Reads/writes"| E
 ~~~
 
-Phân tách này giảm thiểu tác động nếu ứng dụng có lỗi bảo mật: tiến trình Java không cần quyền cài package, thay unit systemd hay sửa chính file JAR của mình.
+This separation limits the blast radius if the application has a security vulnerability: the Java process does not need permissions to install packages, alter systemd units, or modify its own JAR file.
 
-### 3.1. Thiết kế tài khoản `javaapp`
+### 3.1. Designing the `javaapp` Account
 
-| Thuộc tính | Thiết lập trong bài | Lý do |
+| Attribute | Setting in This Lesson | Rationale |
 |---|---|---|
-| User | `javaapp` | Dành riêng cho tiến trình ứng dụng |
-| Group chính | `javaapp` | Gom quyền truy cập tệp/directory |
-| System account | `system: true` | Nhận danh tính hệ thống theo chính sách distro |
-| Home | `/var/lib/javaapp` | Trùng nơi lưu state của ứng dụng |
-| Tạo home tự động | `create_home: false` | Ta tự quản lý chính xác quyền thư mục |
-| Login shell | `nologin` của từng distro | Không dành cho phiên đăng nhập tương tác |
-| Password | `password_lock: true` | Khóa xác thực bằng mật khẩu local trên Linux |
+| User | `javaapp` | Dedicated to the application process |
+| Primary group | `javaapp` | Groups file/directory access permissions |
+| System account | `system: true` | Assigned system identity per distro policy |
+| Home | `/var/lib/javaapp` | Aligns with where application state lives |
+| Auto-create home | `create_home: false` | Directory permissions are managed explicitly |
+| Login shell | Distro-specific `nologin` | Not meant for interactive login sessions |
+| Password | `password_lock: true` | Locks local password authentication on Linux |
 
-**Giới hạn cần hiểu:** dùng shell `nologin` và khóa password **không phải là cơ chế sandbox tuyệt đối**. Đường truy cập bằng key, cấu hình SSH/PAM/sudo, quyền kernel, namespace và chính sách dịch vụ vẫn cần được quản lý. Ansible cũng không biến một user đã tồn tại thành “system UID” mới chỉ bằng cách đặt `system: true`; nếu máy có user `javaapp` từ trước, phải kiểm tra trạng thái và nguồn sở hữu trước khi thay đổi.
+**Limitations to understand:** using a `nologin` shell and locking the password **is not an absolute sandbox**. Key-based access paths, SSH/PAM/sudo configuration, kernel permissions, namespaces, and service policies must still be managed. Ansible also will not convert an existing user into a new "system UID" merely by setting `system: true`; if `javaapp` already exists on the host, inspect its state and origin before modifying it.
 
-Không nên dùng `become_user: javaapp` cho mọi task cài đặt. Việc cài gói, tạo user và ghi vào `/etc` đòi hỏi quyền quản trị; khi cần xác nhận quyền chạy của ứng dụng mới chuyển ngữ cảnh sang `javaapp`.
+Do not use `become_user: javaapp` for all setup tasks. Installing packages, creating users, and writing to `/etc` require administrative privileges; switch context to `javaapp` only when verifying the application's runtime permissions.
 
-### 3.2. Quy ước thư mục
+### 3.2. Directory Conventions
 
-| Đường dẫn | Owner:group | Mode | Ứng dụng cần làm gì? |
+| Path | Owner:group | Mode | What Should the Application Do? |
 |---|---|---|---|
-| `/opt/javaapp` | `root:javaapp` | `0750` | Đọc/chạy artifact, không tự sửa |
-| `/etc/javaapp` | `root:javaapp` | `0750` | Đọc cấu hình được cấp quyền, không sửa |
-| `/var/lib/javaapp` | `javaapp:javaapp` | `0750` | Ghi dữ liệu, cache, state có kiểm soát |
-| `/var/log/javaapp` (nếu ghi log tệp) | `javaapp:javaapp` | `0750` | Ghi log khi có thiết kế log file |
+| `/opt/javaapp` | `root:javaapp` | `0750` | Read/execute artifacts, never modify them |
+| `/etc/javaapp` | `root:javaapp` | `0750` | Read granted config files, never modify them |
+| `/var/lib/javaapp` | `javaapp:javaapp` | `0750` | Write data, cache, and state in a controlled location |
+| `/var/log/javaapp` (if using log files) | `javaapp:javaapp` | `0750` | Write logs when file-based logging is designed |
 
-`root:javaapp` với `0750` nghĩa là root có quyền đọc/ghi/thực thi trên thư mục; thành viên nhóm `javaapp` có thể đọc và đi vào thư mục nhưng không ghi. Bản thân file JAR nên có quyền đọc cho nhóm, ví dụ `root:javaapp`, `0640`. Phải đảm bảo toàn bộ thư mục cha cho phép traverse phù hợp; chỉ sửa quyền file cuối không khắc phục được thư mục cha bị chặn.
+`root:javaapp` with `0750` means root has read/write/execute permissions on the directory; members of the `javaapp` group can read and traverse into the directory but cannot write. The JAR file itself should grant read access to the group, e.g., `root:javaapp`, `0640`. Ensure every parent directory allows appropriate traversal; fixing permissions on the final file alone will not overcome a blocked parent directory.
 
-Trong ví dụ thực hành, ta tạo ba thư mục đầu. Thư mục log chỉ cần khi quyết định dùng log file; ứng dụng ghi vào stdout/stderr và để systemd/journald thu thập thì có thể không cần `/var/log/javaapp`.
+In the hands-on example, we create the first three directories. A log directory is only needed when file-based logging is chosen; an application writing to stdout/stderr collected by systemd/journald may not need `/var/log/javaapp`.
 
-## 4. Cấu trúc dự án và inventory dùng trong bài
+## 4. Project Structure and Inventory Used in This Lesson
 
-Tạo một project mẫu:
+Create a sample project:
 
 ~~~text
 java-infra/
@@ -121,7 +121,7 @@ java-infra/
     └── prepare-java.yml
 ~~~
 
-Inventory định nghĩa nhóm máy được phép quản lý:
+The inventory defines the group of hosts permitted to be managed:
 
 ~~~yaml
 # inventory/hosts.yml
@@ -135,9 +135,9 @@ all:
         java-prod-02.example.net:
 ~~~
 
-**Các hostname chỉ để minh họa.** Trong môi trường thật, inventory phải dùng đúng hostname/IP, nguồn SSH và chính sách xác thực đã được tổ chức thiết lập.
+**These hostnames are for illustration only.** In a real environment, the inventory must use real hostnames/IPs, SSH sources, and authentication policies established by your organization.
 
-Đặt biến dự án trong `inventory/group_vars/java_nodes.yml`:
+Place project variables in `inventory/group_vars/java_nodes.yml`:
 
 ~~~yaml
 # inventory/group_vars/java_nodes.yml
@@ -150,18 +150,18 @@ java_app_config_dir: "/etc/javaapp"
 java_app_state_dir: "/var/lib/javaapp"
 ~~~
 
-Biến `java_app_*` là giao diện triển khai dành cho playbook. Tên có tiền tố rõ ràng để không xung đột với biến chung như `user`, `home` hoặc `group`. Chưa có mật khẩu DB, token hay khóa API nào trong nhóm biến này; nếu các biến bí mật xuất hiện về sau, chúng nên được cấp bằng Ansible Vault hoặc một hệ thống quản lý bí mật tương đương.
+The `java_app_*` variables form the deployment interface for the playbook. Clear prefixes prevent collisions with generic variables such as `user`, `home`, or `group`. There are no DB passwords, tokens, or API keys in this variable group; if secret variables are introduced later, they should be supplied via Ansible Vault or an equivalent secret management system.
 
-**Tại sao không lưu tên package JDK trực tiếp trong `group_vars`?** Trong ví dụ, chúng phụ thuộc nền tảng hệ điều hành, nên ánh xạ package được đặt ở playbook. Dự án lớn có thể chuyển phần đó sang defaults/vars của role và công bố contract phù hợp, tránh phải sửa hàng loạt inventory khi đổi phiên bản JDK.
+**Why not store JDK package names directly in `group_vars`?** In this example, they depend on the OS platform, so the package mapping lives in the playbook. Larger projects can move that part into role `defaults`/`vars` and publish an appropriate contract to avoid updating many inventories when changing JDK versions.
 
-## 5. Playbook hoàn chỉnh: cài JDK, tạo user và thư mục
+## 5. Complete Playbook: Installing the JDK, Creating the User, and Creating Directories
 
-Đây là playbook tự chứa dành cho **Ubuntu 22.04/24.04 và RHEL 9**. Ta chủ động kiểm tra distro thay vì âm thầm chọn gói gần đúng trên những nền tảng khác.
+This is a self-contained playbook targeting **Ubuntu 22.04/24.04 and RHEL 9**. We explicitly check the distro instead of silently picking an approximate package on unsupported platforms.
 
 ~~~yaml
 # playbooks/prepare-java.yml
 ---
-- name: Chuẩn bị nền tảng cho ứng dụng Java
+- name: Prepare baseline platform for Java application
   hosts: java_nodes
   gather_facts: true
   become: true
@@ -176,7 +176,7 @@ Biến `java_app_*` là giao diện triển khai dành cho playbook. Tên có ti
       RedHat: /sbin/nologin
 
   pre_tasks:
-    - name: Chỉ nhận các distro đã thử nghiệm trong ví dụ
+    - name: Accept only distros tested in this example
       ansible.builtin.assert:
         that:
           - >-
@@ -186,35 +186,35 @@ Biến `java_app_*` là giao diện triển khai dành cho playbook. Tên có ti
             (ansible_facts['distribution'] == 'RedHat'
              and ansible_facts['distribution_major_version'] == '9')
         fail_msg: >-
-          Ví dụ chỉ khai báo gói JDK và shell cho Ubuntu
-          22.04/24.04 và RHEL 9; hãy bổ sung mapping và kiểm thử
-          nếu cần hỗ trợ hệ điều hành khác.
+          This example only defines JDK packages and nologin shells for Ubuntu
+          22.04/24.04 and RHEL 9; add mappings and test before supporting
+          other operating systems.
 
-    - name: Kiểm tra shell dành cho service account tồn tại
+    - name: Check that the service account nologin shell exists
       ansible.builtin.stat:
         path: "{{ nologin_shell_by_distribution[ansible_facts['distribution']] }}"
       register: java_nologin_shell
 
-    - name: Chặn lỗi khi đường dẫn nologin sai
+    - name: Fail if the nologin shell path is invalid
       ansible.builtin.assert:
         that:
           - java_nologin_shell.stat.exists
           - java_nologin_shell.stat.isreg
-        fail_msg: "Không tìm thấy nologin shell phù hợp trên máy đích."
+        fail_msg: "No valid nologin shell found on target host."
 
   tasks:
-    - name: Cài OpenJDK 17 theo distro
+    - name: Install OpenJDK 17 by distro
       ansible.builtin.package:
         name: "{{ jdk_package_by_distribution[ansible_facts['distribution']] }}"
         state: present
 
-    - name: Tạo nhóm riêng của ứng dụng
+    - name: Create dedicated application group
       ansible.builtin.group:
         name: "{{ java_app_group }}"
         system: true
         state: present
 
-    - name: Tạo tài khoản dịch vụ Java không đăng nhập
+    - name: Create non-login Java service account
       ansible.builtin.user:
         name: "{{ java_app_user }}"
         group: "{{ java_app_group }}"
@@ -225,7 +225,7 @@ Biến `java_app_*` là giao diện triển khai dành cho playbook. Tên có ti
         password_lock: true
         state: present
 
-    - name: Chuẩn bị thư mục cài đặt, cấu hình và dữ liệu
+    - name: Prepare install, config, and state directories
       ansible.builtin.file:
         path: "{{ item.path }}"
         state: directory
@@ -246,19 +246,19 @@ Biến `java_app_*` là giao diện triển khai dành cho playbook. Tên có ti
           group: "{{ java_app_group }}"
           mode: "0750"
 
-    - name: Xác nhận đường dẫn Java đang được chọn
+    - name: Verify the active java executable path
       ansible.builtin.command: /usr/bin/java -version
       register: java_version_result
       changed_when: false
       when: not ansible_check_mode
 
-    - name: Xác nhận có trình biên dịch javac
+    - name: Verify the javac compiler is present
       ansible.builtin.command: /usr/bin/javac -version
       register: javac_version_result
       changed_when: false
       when: not ansible_check_mode
 
-    - name: Bảo đảm cả java và javac đang dùng Java 17
+    - name: Ensure both java and javac are Java 17
       ansible.builtin.assert:
         that:
           - >-
@@ -268,11 +268,11 @@ Biến `java_app_*` là giao diện triển khai dành cho playbook. Tên có ti
             (javac_version_result.stdout ~ javac_version_result.stderr)
             is search('javac 17[.]')
         fail_msg: >-
-          JDK 17 đã được yêu cầu cài, nhưng java/javac hiện hành
-          không cho thấy phiên bản 17. Kiểm tra cấu hình alternatives.
+          JDK 17 was requested, but active java/javac do not report version 17.
+          Check alternatives configuration.
       when: not ansible_check_mode
 
-    - name: Xác nhận javaapp ghi được vào thư mục dữ liệu
+    - name: Verify javaapp can write to the state directory
       ansible.builtin.command:
         argv:
           - /usr/bin/test
@@ -283,46 +283,46 @@ Biến `java_app_*` là giao diện triển khai dành cho playbook. Tên có ti
       when: not ansible_check_mode
 ~~~
 
-### 5.1. Giải thích luồng chạy
+### 5.1. Explaining the Execution Flow
 
 ~~~mermaid
 flowchart TD
-    A["SSH tới nhóm java_nodes"] --> B["Thu thập facts của host"]
-    B --> C{"Distro/version được hỗ trợ?"}
-    C -->|Không| X["Báo lỗi trước khi sửa máy"]
-    C -->|Có| D["Kiểm tra nologin shell"]
-    D --> E["Cài JDK 17"]
-    E --> F["Tạo group và user javaapp"]
-    F --> G["Tạo thư mục với ownership/mode"]
-    G --> H{"Chạy check mode?"}
-    H -->|Có| I["Bỏ qua lệnh kiểm chứng không mô phỏng được"]
-    H -->|Không| J["Kiểm tra java, javac và quyền ghi"]
-    J --> K["Máy sẵn sàng cho bước triển khai JAR"]
+    A["SSH to java_nodes group"] --> B["Gather host facts"]
+    B --> C{"Supported distro/version?"}
+    C -->|No| X["Fail before modifying host"]
+    C -->|Yes| D["Check nologin shell"]
+    D --> E["Install JDK 17"]
+    E --> F["Create javaapp group and user"]
+    F --> G["Create directories with ownership/mode"]
+    G --> H{"Running in check mode?"}
+    H -->|Yes| I["Skip verification commands that cannot be simulated"]
+    H -->|No| J["Verify java, javac, and write permission"]
+    J --> K["Host ready for JAR deployment step"]
 ~~~
 
-Cơ chế cần nắm:
+Key mechanics to understand:
 
-- `gather_facts: true` cung cấp `ansible_facts['distribution']` và phiên bản distro để quyết định gói và shell. Nếu đã tắt gather facts từ play bên ngoài, mapping này sẽ không hoạt động.
-- `become: true` cho phép quản lý gói hệ thống và user. Nó yêu cầu quyền nâng đặc quyền hợp lệ trên host, thường là sudo.
-- `ansible.builtin.assert` chạy trước thay đổi, nên máy không nằm trong phạm vi hỗ trợ không bị cài nhầm package.
-- `ansible.builtin.package` dùng backend package manager mà Ansible nhận diện; module này có tính khai báo, và `state: present` tránh cài lại một gói đang có.
-- `group` được tạo **trước** `user` để user nhận đúng group chính.
-- `user` với `system: true` tạo service account; `password_lock: true` áp dụng cho Linux. Phải xem xét riêng nếu `javaapp` đã được tạo từ trước với thuộc tính khác.
-- `file` bảo đảm thư mục tồn tại và quản lý owner/group/mode theo cấu hình yêu cầu.
-- Các `command` dùng để **kiểm tra**, nên `changed_when: false`. Chúng được bỏ qua ở check mode vì môi trường chưa chắc đã có package sau khi mô phỏng cài.
-- Test quyền chạy dưới `become_user: javaapp` chỉ cần tài khoản này có thể truy cập thư mục state; nó không làm thay đổi người dùng SSH ban đầu của play.
+- `gather_facts: true` populates `ansible_facts['distribution']` and the distro version used to choose the package and shell. If fact gathering is disabled from an outer play, this mapping will not work.
+- `become: true` enables managing system packages and users. It requires valid privilege escalation on the host, typically sudo.
+- `ansible.builtin.assert` runs before any modifications, so unsupported hosts will not have the wrong packages installed.
+- `ansible.builtin.package` uses the package manager backend Ansible detects; it is declarative, and `state: present` avoids reinstalling an existing package.
+- `group` is created **before** `user` so the user receives the right primary group.
+- `user` with `system: true` creates a service account; `password_lock: true` applies to Linux. Handle separately if `javaapp` already exists with different attributes.
+- `file` ensures directories exist and manages owner/group/mode as declared.
+- The `command` tasks are used for **verification**, so they set `changed_when: false`. They are skipped in check mode because the environment may not yet have the packages after a simulated install.
+- The permission check under `become_user: javaapp` only needs this account to access the state directory; it does not alter the play's initial SSH user.
 
-### 5.2. Vì sao không gọi `shell: "apt install …"` hoặc `useradd` trực tiếp?
+### 5.2. Why Not Call `shell: "apt install …"` or `useradd` Directly?
 
-Các lệnh shell thường làm Ansible khó biết trạng thái hiện tại. Ví dụ, chạy lại `useradd javaapp` trên user đã tồn tại sẽ báo lỗi, trong khi module `user` với `state: present` sẽ kiểm tra và duy trì trạng thái mong muốn. Module `package`, `group`, `user` và `file` giúp nhiệm vụ **idempotent** hơn và cho kết quả `changed` để vận hành dễ quan sát.
+Raw shell commands make it hard for Ansible to know the current state. For instance, running `useradd javaapp` again when the user already exists fails with an error, whereas the `user` module with `state: present` inspects and maintains the desired state. Using `package`, `group`, `user`, and `file` makes tasks more **idempotent** and reports accurate `changed` statuses for operational visibility.
 
-Idempotence không có nghĩa một task vĩnh viễn không đổi hệ thống. Nếu owner hoặc mode bị sửa ngoài Ansible, lần chạy kế tiếp sẽ đưa chúng về trạng thái khai báo; đó là thay đổi có chủ đích và cần được review.
+Idempotency does not mean a task can never alter the system again. If an owner or mode is altered outside Ansible, the next run restores the declared state; that is an intentional change and should be reviewed.
 
-## 6. Kiểm chứng JDK sau khi cài
+## 6. Verifying the JDK After Installation
 
-### 6.1. `java -version` khác `javac -version`
+### 6.1. `java -version` Differs from `javac -version`
 
-Trên host đã chuẩn bị:
+On the prepared host:
 
 ~~~bash
 java -version
@@ -331,7 +331,7 @@ readlink -f /usr/bin/java
 readlink -f /usr/bin/javac
 ~~~
 
-Đầu ra minh họa:
+Illustrative output:
 
 ~~~text
 openjdk version "17.0.x" ...
@@ -341,34 +341,34 @@ OpenJDK 64-Bit Server VM ...
 javac 17.0.x
 ~~~
 
-Dòng `17.0.x` chỉ là ký hiệu minh họa, không phải một bản phát hành Java thật. Trên nhiều JDK, `java -version` ghi thông tin vào **stderr**, còn `javac -version` ghi vào stdout; ví dụ Ansible ghép hai luồng để kiểm tra.
+The `17.0.x` string is illustrative notation, not an actual Java release. On many JDKs, `java -version` writes to **stderr**, while `javac -version` writes to stdout; the Ansible example concatenates both streams to check them.
 
-**Lưu ý về nhiều phiên bản Java:** cài `openjdk-17-jdk` không nhất thiết chuyển `/usr/bin/java` từ Java 11 hoặc 21 sang 17. Cơ chế `update-alternatives` trên Ubuntu hoặc `alternatives` trên RHEL có thể đang chọn phiên bản khác. Hãy quyết định rõ có nên đổi mặc định **toàn máy** hay để dịch vụ dùng đường dẫn tuyệt đối của một JDK cụ thể; không tự đổi mặc định chung nếu host còn các ứng dụng Java khác.
+**Note on multiple Java versions:** installing `openjdk-17-jdk` does not necessarily switch `/usr/bin/java` from Java 11 or 21 to 17. `update-alternatives` on Ubuntu or `alternatives` on RHEL may be pointing to another version. Decide explicitly whether to change the **system-wide** default or configure the service to use the absolute path of a specific JDK; never change the global default automatically if the host runs other Java applications.
 
-### 6.2. Có cần `JAVA_HOME`?
+### 6.2. Is `JAVA_HOME` Needed?
 
-Nhiều công cụ build như Maven/Gradle, script hoặc ứng dụng cần `JAVA_HOME`. Trong khi đó, lệnh systemd dạng:
+Many build tools like Maven/Gradle, scripts, or applications require `JAVA_HOME`. Meanwhile, a systemd command such as:
 
 ~~~ini
 ExecStart=/usr/bin/java -jar /opt/javaapp/app.jar
 ~~~
 
-không đòi hỏi `JAVA_HOME` nếu `/usr/bin/java` trỏ đúng phiên bản. Khi một công cụ cần biến này, hãy xác định đường dẫn JDK **tại hệ điều hành/kiến trúc đang dùng**. Trên Linux có thể tham khảo:
+does not require `JAVA_HOME` if `/usr/bin/java` points to the right version. When a tool does need this variable, determine the JDK path **for the operating system and architecture in use**. On Linux, you can inspect:
 
 ~~~bash
 readlink -f /usr/bin/javac
 
-# Với JDK chuẩn có cấu trúc <JDK_HOME>/bin/javac:
+# For standard JDKs structured as <JDK_HOME>/bin/javac:
 dirname "$(dirname "$(readlink -f /usr/bin/javac)")"
 ~~~
 
-Lệnh thứ hai minh họa cách lấy thư mục cha của `bin`. Cần kiểm tra đường dẫn thực tế, không viết cứng `/usr/lib/jvm/java-17-openjdk-amd64` trên mọi host vì tên thư mục có thể thay đổi theo distro và kiến trúc CPU.
+The second command illustrates extracting the parent directory of `bin`. Verify the actual path rather than hardcoding `/usr/lib/jvm/java-17-openjdk-amd64` on all hosts, as directory names vary across distros and CPU architectures.
 
-Nếu ứng dụng cần `JAVA_HOME`, đặt nó trong cấu hình của **dịch vụ ứng dụng** hoặc môi trường thực thi tương ứng. Tránh sửa `/etc/environment` hoặc profile toàn máy chỉ để hỗ trợ một tiến trình, nhất là khi host có nhiều ứng dụng sử dụng các JDK khác nhau.
+If the application needs `JAVA_HOME`, set it in the **application service configuration** or its runtime environment. Avoid editing `/etc/environment` or system-wide profiles just to support one process, especially when a host runs multiple applications using different JDKs.
 
-## 7. Xác minh quyền và chốt hợp đồng cho bước triển khai JAR
+## 7. Verifying Permissions and Finalizing the Handoff Contract for JAR Deployment
 
-Sau playbook, dự kiến:
+After running the playbook, the expected layout is:
 
 ~~~text
 /opt/javaapp/        root:javaapp    0750
@@ -376,7 +376,7 @@ Sau playbook, dự kiến:
 /var/lib/javaapp/    javaapp:javaapp 0750
 ~~~
 
-Dùng các lệnh kiểm tra sau trên host thử nghiệm:
+Run these checks on a test host:
 
 ~~~bash
 id javaapp
@@ -385,21 +385,21 @@ getent group javaapp
 
 ls -ld /opt/javaapp /etc/javaapp /var/lib/javaapp
 
-# Thử quyền theo chính danh tính runtime
+# Test permissions under the runtime identity itself
 sudo -u javaapp test -r /opt/javaapp
 sudo -u javaapp test -w /var/lib/javaapp
 
-# Thao tác sau được kỳ vọng thất bại: runtime không được ghi thư mục artifact
+# The following is expected to fail: runtime must not write to the artifact dir
 sudo -u javaapp test -w /opt/javaapp
 ~~~
 
-Lệnh cuối trả mã khác 0 là **kết quả mong đợi** trong mô hình owner/mode đã chọn, trừ khi có ACL bổ sung hoặc quyền khác được cấp cho tài khoản. Không dùng nó như một task mặc định “phải thành công” trong playbook.
+The last command returning a non-zero exit code is the **expected result** under the chosen owner/mode model, unless extra ACLs or permissions were granted. Do not put it in the playbook as a default "must succeed" task.
 
-Khi triển khai JAR ở bước tiếp theo, có thể sử dụng module `copy` hoặc `get_url` với nguồn artifact đã được xác minh, chẳng hạn:
+When deploying the JAR in the next step, you can use `copy` or `get_url` from a verified artifact source, for example:
 
 ~~~yaml
-# Đoạn minh họa bước tiếp theo, không nằm trong playbook chuẩn bị JDK
-- name: Đặt artifact ứng dụng để javaapp chỉ có quyền đọc
+# Illustrative snippet for the next stage, not part of the JDK preparation playbook
+- name: Place application artifact so javaapp has read-only access
   ansible.builtin.copy:
     src: files/app.jar
     dest: /opt/javaapp/app.jar
@@ -409,13 +409,13 @@ Khi triển khai JAR ở bước tiếp theo, có thể sử dụng module `copy
   notify: Restart Java app
 ~~~
 
-Nguồn `files/app.jar` trong ví dụ phải được đặt ở đường dẫn controller mà loader của Ansible tìm đúng, như thư mục `files/` tương ứng với playbook/role. Artifact cần đến từ pipeline build có quản lý phiên bản, checksum và nguồn phát hành tin cậy. Đoạn task chỉ minh họa quyền file, chưa cung cấp handler `Restart Java app` hoặc triển khai thực tế.
+The `files/app.jar` source in this snippet must be placed on the controller where Ansible's loader searches, such as the playbook or role `files/` directory. The artifact must come from a build pipeline with version management, checksums, and a trusted release source. This snippet only illustrates file permissions; it does not provide the `Restart Java app` handler or a full deployment.
 
-Tài khoản `javaapp` không được quyền thay `app.jar`, nhưng có thể đọc file qua nhóm `javaapp`. Khi dùng một service unit systemd, có thể chỉ rõ:
+The `javaapp` account cannot replace `app.jar`, but can read it through the `javaapp` group. In a systemd service unit, you can specify:
 
 ~~~ini
 # /etc/systemd/system/javaapp.service
-# Ví dụ cho giai đoạn triển khai ứng dụng, chưa tạo/chạy ở bước này
+# Example for the application deployment stage, not created/started at this step
 [Unit]
 Description=Demo Java application
 After=network.target
@@ -432,80 +432,80 @@ Restart=on-failure
 WantedBy=multi-user.target
 ~~~
 
-Unit trên chỉ có ý nghĩa sau khi file JAR tồn tại và đã có cấu hình ứng dụng cần thiết. Không khởi động unit chỉ vì bước cài JDK hoàn tất. Khi áp dụng thật, cần bổ sung giới hạn tài nguyên, cách cấp bí mật, log, điều kiện readiness, chính sách restart và hardening theo yêu cầu vận hành.
+That unit is meaningful only after the JAR file exists and application configuration is in place. Do not start the unit just because JDK installation finished. In real deployments, add resource limits, secret delivery, logging, readiness checks, restart policies, and hardening per operational requirements.
 
-### Tại sao không đặt ownership của `/opt/javaapp` thành `javaapp:javaapp`?
+### Why Not Set Ownership of `/opt/javaapp` to `javaapp:javaapp`?
 
-Nếu tiến trình Java có thể sửa trực tiếp tệp thực thi của chính nó, lỗi trong ứng dụng có thể dẫn đến thay đổi artifact ngoài kiểm soát của pipeline. Để root/pipeline giữ quyền ghi artifact, còn user runtime chỉ được đọc, giúp duy trì ranh giới trách nhiệm. Ngược lại, dữ liệu state cần ghi thường xuyên nên phải thuộc về user runtime.
+If the Java process can directly modify its own executable file, an application vulnerability could lead to unapproved modifications to the artifact outside pipeline control. Keeping write ownership of the artifact with root/the pipeline while giving the runtime user read-only access preserves clear boundaries. Conversely, runtime state that must be written frequently should belong to the runtime user.
 
-## 8. Vận hành trên nhiều máy với inventory, giới hạn và check mode
+## 8. Multi-Host Operations with Inventory, Limits, and Check Mode
 
-### 8.1. Trình tự kiểm tra thực tế
+### 8.1. Practical Verification Sequence
 
-Tại thư mục `java-infra/`, với Ansible controller có kết nối và quyền phù hợp:
+From the `java-infra/` directory, on an Ansible controller with connectivity and required privileges:
 
 ~~~bash
-# 1. Xem host thực sự thuộc nhóm nào
+# 1. Inspect which hosts actually belong to which groups
 ansible-inventory -i inventory/hosts.yml --graph
 
-# 2. Xem phạm vi máy mà playbook sẽ chọn
+# 2. Preview the host scope selected by the playbook
 ansible-playbook -i inventory/hosts.yml \
   playbooks/prepare-java.yml --list-hosts
 
-# 3. Kiểm tra cấu trúc và cú pháp
+# 3. Validate playbook structure and syntax
 ansible-playbook -i inventory/hosts.yml \
   playbooks/prepare-java.yml --syntax-check
 
-# 4. Mô phỏng trên một máy canary
+# 4. Dry-run on a single canary host
 ansible-playbook -i inventory/hosts.yml \
   playbooks/prepare-java.yml \
   --check --diff --limit java-canary.example.net
 
-# 5. Chạy thật trên canary sau khi review
+# 5. Execute for real on canary after review
 ansible-playbook -i inventory/hosts.yml \
   playbooks/prepare-java.yml \
   --limit java-canary.example.net
 
-# 6. Chạy lại trên canary để kiểm tra idempotence
+# 6. Re-run on canary to verify idempotency
 ansible-playbook -i inventory/hosts.yml \
   playbooks/prepare-java.yml \
   --limit java-canary.example.net
 ~~~
 
-`--syntax-check` không chứng minh SSH, sudo hoặc repository đã hoạt động. `--check` cũng không cài package hay tạo user thật, nên playbook mẫu **bỏ qua những kiểm tra lệnh cần runtime đã chuẩn bị** trong chế độ này. Khi muốn xác nhận `java`/`javac` và quyền ghi, vẫn cần một lần chạy thật trên máy thử hoặc môi trường dùng riêng cho bài học.
+`--syntax-check` does not prove SSH, sudo, or repositories work. `--check` also does not actually install packages or create users, so the sample playbook **skips command checks that require the prepared runtime** in check mode. To verify `java`/`javac` and write permissions, you still need an actual run on a test host or dedicated lab environment.
 
-Nếu cùng nhóm host chạy playbook song song với thay đổi package từ công cụ khác, có thể gặp lock của package manager hoặc trạng thái đua. Nên điều phối rollout và pipeline để các công cụ không cập nhật cùng một nền tảng ngoài dự kiến.
+If another tool modifies packages on the same host group concurrently with the playbook, package manager lock errors or race conditions can occur. Coordinate rollouts and pipelines so multiple tools do not mutate the same baseline unexpectedly.
 
-### 8.2. Mở rộng triển khai sau canary
+### 8.2. Expanding Deployment After Canary
 
-Khi đã kiểm chứng trên host đầu tiên, có thể mở rộng theo nhóm có kiểm soát. Ansible hỗ trợ keyword `serial` ở cấp play, ví dụ:
+Once verified on the first host, you can expand across the group in a controlled manner. Ansible supports the `serial` keyword at the play level, for example:
 
 ~~~yaml
-- name: Chuẩn bị từng máy một
+- name: Prepare one host at a time
   hosts: java_nodes
   serial: 1
   become: true
   gather_facts: true
   tasks:
-    # Các task chuẩn bị JDK và service account được tái sử dụng tại đây.
+    # JDK and service account preparation tasks are reused here.
 ~~~
 
-Đây là **minh họa cách giới hạn số host chạy đồng thời**, không phải bản thay thế đầy đủ của playbook mục 5. Trong dự án có nhiều nhiệm vụ, nên trích logic thành một role để tránh copy task và giữ cùng hợp đồng biến giữa staging/production.
+This **illustrates limiting concurrent hosts**, not a complete replacement for the playbook in section 5. In multi-task projects, extract the logic into a role to avoid duplicating tasks and keep the same variable contract across staging and production.
 
-### 8.3. Đọc kết quả `changed` và `ok`
+### 8.3. Interpreting `changed` and `ok` Results
 
-Một lần chạy đầu có thể báo `changed` với việc cài package, tạo group/user hoặc tạo directory. Lần chạy tiếp theo với điều kiện không đổi thường báo `ok` cho các task ấy. Nếu lần chạy sau liên tục báo `changed`, hãy kiểm tra:
+The first run may report `changed` for package installation, group/user creation, or directory creation. Subsequent runs under unchanged conditions typically report `ok` for those tasks. If later runs keep reporting `changed`, check:
 
-- Có automation khác đang sửa ownership/mode hoặc thông tin account?
-- Biến từ `group_vars` hoặc `host_vars` có bị ghi đè theo thứ tự ưu tiên của Ansible?
-- Hệ điều hành/package manager có cập nhật package hoặc thay metadata không?
-- Có task dùng `command`/`shell` không gắn điều kiện trạng thái, khiến mỗi lần chạy đều báo changed?
+- Is another automation tool modifying ownership/mode or account attributes?
+- Are variables in `group_vars` or `host_vars` being overridden by Ansible's variable precedence?
+- Did the OS/package manager update a package or alter metadata?
+- Is a `command`/`shell` task missing state conditions so it reports changed on every run?
 
-Không đánh giá idempotence chỉ bằng số `changed=0`: cần đảm bảo **trạng thái thật đúng yêu cầu**, đặc biệt với Java version và quyền runtime.
+Do not judge idempotency solely by `changed=0`: ensure **the actual state matches requirements**, especially regarding the active Java version and runtime permissions.
 
-## 9. Mở rộng thành role để tái sử dụng
+## 9. Scaling into a Reusable Role
 
-Khi cùng quy trình chuẩn bị JDK và tài khoản Java được dùng cho nhiều ứng dụng, có thể đóng gói thành role `java_runtime` với cấu trúc:
+When the same JDK and Java account setup is shared across multiple applications, package it into a `java_runtime` role with this structure:
 
 ~~~text
 roles/
@@ -519,112 +519,111 @@ roles/
     └── README.md
 ~~~
 
-Role có thể công bố các biến như `java_runtime_jdk_major`, `java_runtime_user`, `java_runtime_install_dir` và hệ điều hành được hỗ trợ. **Không mở tùy ý mọi đường dẫn và tùy chọn module** nếu không có nhu cầu thực tế. Một contract rõ ràng nên quy định:
+The role can expose variables such as `java_runtime_jdk_major`, `java_runtime_user`, `java_runtime_install_dir`, and supported operating systems. **Do not expose every path or module option arbitrarily** without a real need. A clean contract should distinguish:
 
-| Nhóm đầu vào | Nên là public? | Gợi ý |
+| Input Group | Should It Be Public? | Recommendation |
 |---|---|---|
-| Phiên bản JDK được hỗ trợ | Có | Giới hạn tập phiên bản đã thử nghiệm và ánh xạ package |
-| User/group dịch vụ | Có | Giá trị mặc định ổn định, có kiểm tra tên và xung đột |
-| Thư mục cài, cấu hình, state | Có nếu các dự án cần khác nhau | Kiểm tra path tuyệt đối, owner/mode nhất quán |
-| Tên package nội bộ theo distro | Thường là internal | Xác định từ mapping đã được kiểm thử |
-| Danh sách task, tên handler | Internal | Không bắt người gọi biết cách cài đặt bên trong |
-| Hostname, cổng SSH, mật khẩu sudo | Bên ngoài role | Do inventory, connection và secret management điều phối |
+| Supported JDK versions | Yes | Restrict to tested versions and package mappings |
+| Service user/group | Yes | Stable defaults with name and conflict checks |
+| Install, config, state dirs | Yes if projects differ | Validate absolute paths and consistent owner/mode |
+| Internal distro package names | Usually internal | Resolved from tested mappings |
+| Task list, handler names | Internal | Do not force callers to know internal implementation |
+| Hostname, SSH port, sudo password | Outside role | Managed by inventory, connection, and secret management |
 
-Role nên mô tả kiểu dữ liệu và ràng buộc qua `meta/argument_specs.yml`, kiểm tra các điều kiện nghiệp vụ bằng `assert` trước khi thay đổi host. Với các môi trường có nhiều team, có thể phát hành role trong Ansible collection và gọi bằng FQCN, chẳng hạn `acme.platform.java_runtime` (nếu collection thực sự được tạo/cài đặt tương ứng).
+The role should declare types and constraints via `meta/argument_specs.yml` and validate business preconditions with `assert` before altering hosts. In multi-team environments, publish the role in an Ansible collection and invoke it via FQCN, such as `acme.platform.java_runtime` (provided that collection is actually created and installed).
 
-### Liên hệ với Ansible Vault
+### Connection to Ansible Vault
 
-**Tài khoản dịch vụ Linux không mặc nhiên cần mật khẩu đăng nhập.** Không tự tạo `javaapp_password` hoặc lưu mật khẩu ngẫu nhiên trong inventory chỉ vì role tạo user. Với tài khoản chỉ chạy service systemd, `password_lock: true` cùng chính sách OS phù hợp thường đơn giản và ít rủi ro hơn việc phát tán một password không cần thiết.
+**Linux service accounts do not need a login password by default.** Do not generate a `javaapp_password` or store a random password in inventory just because a role creates a user. For an account running only a systemd service, `password_lock: true` paired with OS policies is simpler and lower-risk than distributing an unnecessary password.
 
-Nếu ứng dụng sau đó cần kết nối database hay gọi API, hãy quản lý credential ứng dụng bằng Vault hoặc nguồn bí mật tổ chức cho phép. Phân biệt:
+If the application later needs to connect to a database or call APIs, manage application credentials using Vault or an organization-approved secret store. Distinguish between:
 
-- Bí mật cần cung cấp cho **ứng dụng Java** (DB password, token).
-- Mật khẩu dùng để **mở tệp Ansible Vault** trên controller.
-- Thông tin xác thực **SSH/sudo** để Ansible quản lý host.
+- Secrets supplied to the **Java application** (DB passwords, tokens).
+- Passwords used to **decrypt Ansible Vault files** on the controller.
+- **SSH/sudo** credentials used by Ansible to manage hosts.
 
-Ba loại này có vòng đời, người sở hữu và quyền truy cập riêng. Tránh để giá trị thật trong `group_vars` bản rõ, debug output, environment công khai hoặc command line; áp dụng `no_log` khi task xử lý dữ liệu nhạy cảm, đồng thời kiểm soát log và artifact của pipeline.
+These three have separate lifecycles, owners, and access controls. Avoid plaintext secrets in `group_vars`, debug output, public environment variables, or command lines; apply `no_log` on tasks handling sensitive data and control pipeline logs and artifacts.
 
-## 10. Những lỗi phổ biến và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `No package matching ...` | Repo chưa bật, distro không có package đã khai báo | Kiểm tra distro/version, repository và tên gói trước khi thay mapping |
-| `Failed to lock apt/dnf database` | Một quá trình cập nhật package đang chạy | Kiểm tra tác vụ song song, điều phối lịch cập nhật; không xóa lock tùy tiện |
-| `/usr/bin/java` chạy Java 21 sau khi cài JDK 17 | Alternatives đang chọn bản khác | Xem `readlink -f` và chính sách nhiều JDK; cấu hình rõ cho dịch vụ cần 17 |
-| `javac: command not found` | Chỉ có JRE hoặc gói compiler chưa cài | Kiểm tra gói JDK (không phải runtime-only), PATH và symlink |
-| `nologin shell` không tồn tại | Sai đường dẫn giữa distro hoặc biến thể OS | Dùng `stat` và mapping đúng cho nền tảng |
-| `useradd: user already exists` khi dùng shell thô | Script không idempotent | Dùng `ansible.builtin.user` và kiểm tra account hiện có |
-| Tạo user thất bại vì group không tồn tại | Thứ tự task sai | Tạo `group` trước `user` |
-| `Permission denied` khi ứng dụng ghi state | Owner/group/mode của `/var/lib/javaapp` sai | Đối chiếu quyền directory và các thư mục cha; chạy test với `become_user` |
-| `Permission denied` khi đọc JAR | Group của artifact khác group runtime, mode quá chặt | Cấp `root:javaapp` và quyền đọc/traverse phù hợp |
-| User runtime có thể sửa `app.jar` | Artifact được gán owner `javaapp` hoặc mode cho phép group ghi | Giữ artifact thuộc root/pipeline, chỉ cấp runtime quyền đọc |
-| `become: true` lỗi | Tài khoản SSH không được sudo hoặc thiếu phương thức cấp quyền | Điều chỉnh quyền và cấu hình privilege escalation đúng quy trình |
-| Check mode báo nhiều task bị skip | Task `command` không mô phỏng được hoặc hậu điều kiện chưa tồn tại | Kiểm tra trên máy thử thật; không coi check mode là bằng chứng vận hành |
-| Thêm máy mới làm playbook fail | Distro/version mới chưa có mapping | Bổ sung hỗ trợ có kiểm thử, không cho qua assert vô điều kiện |
-| Hai playbook liên tục sửa owner/mode qua lại | Nhiều nguồn cùng quản lý thư mục | Thống nhất trách nhiệm quản lý và contract quyền của từng path |
+| `No package matching ...` | Repo disabled, distro lacks declared package | Verify distro/version, repositories, and package name before editing mapping |
+| `Failed to lock apt/dnf database` | Another package update is running | Check concurrent jobs, coordinate update schedules; do not blindly delete lock files |
+| `/usr/bin/java` runs Java 21 after installing JDK 17 | Alternatives selects another version | Inspect `readlink -f` and multi-JDK policy; configure the service explicitly for 17 |
+| `javac: command not found` | Only JRE or non-compiler package installed | Check JDK package (not runtime-only), PATH, and symlinks |
+| `nologin shell` does not exist | Path differs across distros or OS variants | Use `stat` and accurate per-platform mapping |
+| `useradd: user already exists` with raw shell | Non-idempotent script | Use `ansible.builtin.user` and inspect pre-existing accounts |
+| Creating user fails because group does not exist | Wrong task ordering | Create `group` before `user` |
+| `Permission denied` when app writes state | Incorrect owner/group/mode on `/var/lib/javaapp` | Check directory permissions and parent directories; test with `become_user` |
+| `Permission denied` when reading JAR | Artifact group differs from runtime group or mode too strict | Grant `root:javaapp` and appropriate read/traverse permissions |
+| Runtime user can modify `app.jar` | Artifact owned by `javaapp` or group-writable mode | Keep artifact owned by root/pipeline, grant read-only access to runtime |
+| `become: true` fails | SSH user lacks sudo or escalation method missing | Fix permissions and privilege escalation config per policy |
+| Check mode reports many skipped tasks | `command` tasks cannot be simulated or postconditions do not exist yet | Test on a real staging host; do not treat check mode as operational proof |
+| Adding a new host makes playbook fail | New distro/version lacks mapping | Add tested support; do not bypass assertions unconditionally |
+| Two playbooks flip owner/mode back and forth | Multiple sources managing the same directory | Unify ownership and permission contracts for each path |
 
-### Một số phản ví dụ đáng tránh
+### Anti-Patterns to Avoid
 
-**Cài JDK bằng script tải tùy ý:**
+**Installing a JDK via an arbitrary downloaded script:**
 
 ~~~yaml
-# Không nên dùng thay cho package manager khi chưa có kiểm soát nguồn
-- name: Cài Java bằng shell script không kiểm soát
+# Do not use instead of a package manager without source controls
+- name: Install Java via uncontrolled shell script
   ansible.builtin.shell: "curl https://example.invalid/install-jdk.sh | sh"
 ~~~
 
-Cách này khó kiểm soát tính toàn vẹn, trạng thái `changed`, phiên bản và quyền của nội dung được thực thi. Nếu phải cài bản phân phối JDK từ artifact bên ngoài repository, cần quản lý chữ ký/checksum, nguồn nội bộ và version rõ ràng.
+This approach makes it hard to verify integrity, `changed` status, version, and permissions of executed content. If you must install a JDK distribution from an artifact outside OS repositories, manage signatures/checksums, internal mirrors, and explicit versions.
 
-**Chạy ứng dụng bằng root:**
+**Running the application as root:**
 
 ~~~ini
-# Cách làm cần tránh cho một ứng dụng thông thường
+# Practice to avoid for a normal application
 [Service]
 User=root
 ExecStart=/usr/bin/java -jar /opt/javaapp/app.jar
 ~~~
 
-Ứng dụng không cần quyền root để xử lý yêu cầu web thông thường. Hãy tách user runtime và chỉ cấp capability/quyền đặc biệt khi có lý do kỹ thuật được review.
+Applications do not need root privileges to serve typical web traffic. Isolate a runtime user and grant special capabilities/privileges only with reviewed technical justification.
 
-**Mở toàn bộ thư mục ở mode 0777:**
+**Opening entire directories with mode 0777:**
 
 ~~~yaml
-# Tránh trong môi trường dùng chung
+# Avoid in shared environments
 mode: "0777"
 ~~~
 
-`0777` khiến bất kỳ user cục bộ nào cũng có thể ghi, làm mất ranh giới quyền. Giải pháp đúng là xác định owner, group, mode và ACL cụ thể.
+`0777` lets any local user write files, breaking permission boundaries. The right fix is setting explicit owner, group, mode, and ACLs.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercise
 
-**Bối cảnh:** Doanh nghiệp có ba máy Linux trong nhóm `java_nodes`: một canary Ubuntu 22.04, một máy production Ubuntu 24.04 và một máy RHEL 9. Ứng dụng sẽ chạy với tên `payment-api`, lưu artifact dưới `/opt/payment-api` và ghi dữ liệu vào `/var/lib/payment-api`. Bản build đã được xác minh là tương thích OpenJDK 17.
+**Scenario:** A company has three Linux machines in group `java_nodes`: one Ubuntu 22.04 canary, one Ubuntu 24.04 production machine, and one RHEL 9 machine. The application will run as `payment-api`, store artifacts under `/opt/payment-api`, and write data to `/var/lib/payment-api`. The build has been verified compatible with OpenJDK 17.
 
-### Yêu cầu thực hiện
+### Requirements
 
-1. Tạo inventory và nhóm biến riêng, dùng tài khoản runtime `payment-api` thay cho `javaapp`, giữ các đường dẫn đã nêu.
-2. Điều chỉnh mapping package theo distro đúng như phạm vi bài tập. Giải thích tại sao không hardcode `openjdk-17-jdk` cho RHEL.
-3. Tạo group, system user không dùng login shell và thư mục install/config/state với ownership và mode tương ứng. Không đặt mật khẩu Linux không cần thiết cho account.
-4. Bổ sung kiểm tra `java -version`, `javac -version` và dùng `readlink -f` nếu phiên bản đang hoạt động không phải 17.
-5. Chạy `--syntax-check`, `--check --diff --limit` trên canary, sau đó chạy thật trên canary khi môi trường cho phép.
-6. Chạy lại playbook và giải thích mọi task còn báo `changed`. Thử thay đổi sai quyền của thư mục state trong môi trường lab rồi chạy lại, quan sát Ansible sửa đúng về `0750`.
-7. Mô tả quyền cần thiết của một JAR do root sở hữu để account `payment-api` đọc được mà không thể ghi đè.
-8. Giả sử ứng dụng cần token dịch vụ, đề xuất nguồn bí mật phù hợp và phân biệt token đó với mật khẩu Ansible Vault và SSH.
-9. Lên kế hoạch triển khai hai host production theo đợt, dùng `--limit` hoặc `serial` và xác nhận ứng dụng ở mỗi đợt trước khi mở rộng.
+1. Create an inventory and group variables using the runtime account `payment-api` instead of `javaapp`, keeping the specified paths.
+2. Adjust the per-distro package mapping to match the exercise scope. Explain why `openjdk-17-jdk` cannot be hardcoded for RHEL.
+3. Create the group, a non-login system user, and the install/config/state directories with appropriate ownership and modes. Do not set an unnecessary Linux password on the account.
+4. Add checks for `java -version` and `javac -version`, and use `readlink -f` if the active version is not 17.
+5. Run `--syntax-check` and `--check --diff --limit` on canary, then run for real on canary when the environment allows.
+6. Re-run the playbook and explain any task that still reports `changed`. In a lab environment, intentionally break the state directory's permissions, re-run, and observe Ansible restore `0750`.
+7. Describe the permissions needed on a root-owned JAR so the `payment-api` account can read it without overwriting it.
+8. Assuming the application requires a service token, propose an appropriate secret source and distinguish that token from the Ansible Vault password and SSH credentials.
+9. Plan a phased rollout for the two production hosts using `--limit` or `serial`, verifying the application at each phase before expanding.
 
-### Câu hỏi kiểm tra hiểu bài
+### Comprehension Check Questions
 
-- Vì sao `system: true` không thay thế việc kiểm tra user đã tồn tại?
-- `state: present` có bảo đảm Java đúng chính xác bản patch không?
-- Khi có Java 11, 17 và 21 cùng cài, làm sao biết Java nào sẽ chạy bằng `/usr/bin/java`?
-- Tại sao root nên sở hữu JAR, nhưng tài khoản dịch vụ nên sở hữu thư mục dữ liệu?
-- Vì sao không thể dùng một lượt `--check` để khẳng định package mới đã được cài và `java -version` đã đúng?
-- Nếu ứng dụng không cần `javac`, việc chọn chỉ cài runtime thay vì JDK phải được điều chỉnh ở những điểm nào của contract/kiểm chứng?
+- Why does `system: true` not replace checking for an existing user?
+- Does `state: present` guarantee an exact Java patch version?
+- When Java 11, 17, and 21 are all installed, how do you tell which Java runs via `/usr/bin/java`?
+- Why should root own the JAR while the service account owns the data directory?
+- Why can't a single `--check` run confirm that the new package is installed and `java -version` is right?
+- If the application does not need `javac`, which parts of the contract and verification should change when choosing a runtime-only package instead of a JDK?
 
-**Tiêu chí hoàn thành:** Bạn cài đúng gói JDK trên từng distro đã hỗ trợ, xác nhận phiên bản được chọn, tạo account dịch vụ không đặc quyền, thiết lập quyền file và directory, chạy lại playbook nhất quán, và biết cách bàn giao môi trường cho bước triển khai JAR/systemd.
+**Completion criteria:** You install the right JDK package on each supported distro, verify the active version, create an unprivileged service account, configure file and directory permissions, re-run the playbook consistently, and know how to hand off the environment to the JAR/systemd deployment step.
 
-## 12. Tổng kết kiến thức
+## 12. Knowledge Summary
 
-Chuẩn bị máy chủ cho Java bằng Ansible là một chuỗi điều kiện cần kiểm soát: **chọn phiên bản JDK → xác định package theo distro → cài đặt khai báo → tạo group/user dịch vụ → gán quyền thư mục → xác minh Java và runtime account → triển khai có kiểm soát trên nhiều host**.
+Preparing a server for Java with Ansible is a controlled sequence of prerequisites: **select JDK version → determine per-distro package → install declaratively → create service group/user → set directory permissions → verify Java and runtime account → roll out across multiple hosts in a controlled way**.
 
-Các module `ansible.builtin.package`, `group`, `user`, `file`, `assert` và `command` thể hiện trạng thái mong muốn và điều kiện kiểm chứng rõ ràng. Tách tài khoản automation khỏi tài khoản `javaapp`, giữ artifact/config thuộc root và dữ liệu runtime thuộc service user giúp giảm đặc quyền không cần thiết. Khi kết hợp inventory, biến Jinja2, roles, collections, Vault và `--check --diff` đúng phạm vi, nhóm DevOps có thể chuẩn bị nhiều máy Java nhất quán trước khi đưa ứng dụng vào hoạt động.
-
+The `ansible.builtin.package`, `group`, `user`, `file`, `assert`, and `command` modules express desired state and clear verification conditions. Separating the automation account from `javaapp`, keeping artifacts/configs owned by root, and keeping runtime data owned by the service user eliminates unnecessary privileges. Combining inventory, Jinja2 variables, roles, collections, Vault, and properly scoped `--check --diff` enables DevOps teams to prepare Java hosts consistently before putting applications into production.

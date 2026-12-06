@@ -1,71 +1,71 @@
-# Khóa bi quan và phạm vi tài nguyên bị khóa
+# Pessimistic Locking and Scope of Locked Resources
 
-**Khóa bi quan** (*pessimistic locking*) là cách kiểm soát đồng thời trong đó giao dịch yêu cầu cơ sở dữ liệu giữ một hoặc nhiều khóa để các thao tác xung đột phải **chờ, thất bại hoặc bỏ qua tài nguyên đang bận**, tùy loại khóa và cách truy vấn. Mục đích là bảo vệ quá trình đọc–kiểm tra–ghi khi nhiều tác nhân có thể thay đổi cùng dữ liệu.
+**Pessimistic locking** is a concurrency control approach in which a transaction asks the database to hold one or more locks so that conflicting operations must **wait, fail, or skip busy resources**, depending on the lock type and query. Its purpose is to protect a read–check–write workflow when multiple actors can modify the same data.
 
-Điểm quan trọng nhất không chỉ là "có khóa hay không", mà là **khóa tài nguyên nào, với chế độ khóa nào, được giữ trong bao lâu và ngăn được những thao tác nào**. Khóa một hàng đang tồn tại không đồng nghĩa với khóa mọi hàng sẽ thỏa cùng điều kiện trong tương lai. Khóa hàng cũng không đồng nghĩa với việc chặn mọi câu `SELECT` của người khác.
+The most important question is not merely "to lock or not to lock," but **which resources are locked, under what lock mode, for how long, and which operations are blocked**. Locking an existing row is not equivalent to locking every future row that might match the same predicate. Locking a row also does not mean blocking every `SELECT` from other sessions.
 
-Bài học thuộc chương **Kiểm soát đồng thời** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Mô-đun hướng đến hiểu nền tảng lưu trữ bền vững trong ứng dụng, từ mô hình dữ liệu, schema, truy vấn, chỉ mục đến transaction, mức cô lập và kiểm soát đồng thời; đồng thời thiết kế ranh giới persistence trong Java, ứng phó lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Bài này tập trung vào việc **chọn đúng phạm vi khóa cho bất biến nghiệp vụ**, triển khai an toàn trong Java và đánh giá ảnh hưởng của khóa đến khả năng xử lý đồng thời.
+This lesson belongs to the **Concurrency Control** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module aims to build a solid foundation in application persistence—from data modeling, schemas, queries, and indexes to transactions, isolation levels, and concurrency control—while designing safe persistence boundaries in Java, handling connection failures, schema evolution, security, backups, and performance. This lesson focuses on **choosing the right lock scope for a business invariant**, implementing it safely in Java, and evaluating how locking affects concurrency.
 
-Các ví dụ SQL chính dùng **PostgreSQL**. Các DBMS khác như MySQL/InnoDB và SQL Server có ngữ nghĩa khóa, phạm vi khóa và cú pháp không hoàn toàn giống nhau; các khác biệt quan trọng được nêu riêng.
+The primary SQL examples use **PostgreSQL**. Other DBMSs such as MySQL/InnoDB and SQL Server have locking semantics, lock scopes, and syntax that are not identical; key differences are noted separately.
 
-## 1. Khi nào cần khóa bi quan?
+## 1. When Is Pessimistic Locking Needed?
 
-Giả sử hai khách hàng đồng thời đặt mua một sản phẩm chỉ còn **5 đơn vị**. Mỗi khách hàng muốn mua **4 đơn vị**:
+Suppose two customers concurrently place orders for a product with only **5 units** remaining. Each customer wants to buy **4 units**:
 
 ```text
 T1: SELECT available = 5
 T2: SELECT available = 5
-T1: thấy đủ hàng, chuẩn bị trừ 4
-T2: cũng thấy đủ hàng, chuẩn bị trừ 4
+T1: sees sufficient stock, prepares to deduct 4
+T2: also sees sufficient stock, prepares to deduct 4
 ```
 
-Nếu ứng dụng kiểm tra số tồn từ một lần đọc rồi cập nhật thiếu điều kiện đồng thời, một hoặc cả hai quyết định có thể dựa trên **thông tin đã cũ**. Vấn đề là quy trình nghiệp vụ cần nhìn thấy một trạng thái có ý nghĩa tại lúc quyết định ghi và cần bảo đảm bất biến `available >= 0`.
+If the application checks stock from a read and then updates without concurrency conditions, one or both decisions may rely on **stale information**. The issue is that the business flow must observe a meaningful state when deciding to write and must preserve the invariant `available >= 0`.
 
-Khóa bi quan có thể tuần tự hóa phần công việc tranh chấp:
+Pessimistic locking can serialize the contested portion of work:
 
 ```text
 T1: BEGIN
-T1: SELECT sản phẩm 10 FOR UPDATE  -> giữ khóa hàng
-T1: kiểm tra available = 5
+T1: SELECT product 10 FOR UPDATE  -> holds row lock
+T1: checks available = 5
 T2: BEGIN
-T2: SELECT sản phẩm 10 FOR UPDATE  -> phải chờ T1
-T1: trừ 4; COMMIT
-T2: được tiếp tục, thấy available = 1; từ chối mua 4
+T2: SELECT product 10 FOR UPDATE  -> must wait for T1
+T1: deducts 4; COMMIT
+T2: resumes, sees available = 1; rejects buying 4
 ```
 
-Ở PostgreSQL `READ COMMITTED`, câu đọc khóa của T2 sau khi chờ cập nhật đồng thời thường được đánh giá theo phiên bản hàng đã commit phù hợp. Trong hệ hoặc mức cô lập khác, giao dịch có thể nhận lỗi xung đột và phải thử lại. **Khóa là một phương tiện bảo vệ bất biến, không phải thay thế cho kiểm tra điều kiện tại bước ghi**.
+In PostgreSQL `READ COMMITTED`, T2's locking read after waiting for a concurrent update is typically evaluated against the appropriate committed row version. In other engines or isolation levels, the transaction may receive a conflict error and need to retry. **Locks are a means to protect invariants, not a replacement for condition checks at write time.**
 
-Khóa bi quan đặc biệt hữu ích khi:
+Pessimistic locking is especially useful when:
 
-- Nhiều request thường tranh chấp cùng đối tượng, chẳng hạn số dư, tồn kho hoặc một bản ghi trạng thái.
-- Giao dịch cần **đọc trạng thái hiện tại, kiểm tra nhiều điều kiện rồi cập nhật** các hàng liên quan.
-- Chi phí để một quyết định ghi thất bại muộn cao hơn chi phí đợi khóa có kiểm soát.
-- Có thể giữ transaction ngắn, số tài nguyên phải khóa ít và thứ tự lấy khóa rõ ràng.
+- Many requests frequently contend on the same object, such as a balance, inventory item, or status record.
+- A transaction must **read the current state, evaluate multiple conditions, and then update** related rows.
+- The cost of a write decision failing late is higher than the cost of controlled lock waits.
+- Transactions can be kept short, the number of locked resources is small, and lock acquisition order is clear.
 
-Trong trường hợp chỉ cần một phép cập nhật có điều kiện trên một hàng, **`UPDATE` nguyên tử** đôi khi đủ bảo vệ nghiệp vụ mà không cần một câu `SELECT ... FOR UPDATE` riêng. Sẽ xét kỹ ở phần 9.
+When you only need a single conditional update on one row, an **atomic `UPDATE`** can sometimes protect the business rule without a separate `SELECT ... FOR UPDATE`. This is examined closely in section 9.
 
-## 2. Khái niệm cốt lõi: tài nguyên, chế độ khóa và vòng đời khóa
+## 2. Core Concepts: Resource, Lock Mode, and Lock Lifetime
 
-Một khóa có ít nhất bốn thuộc tính cần xác định:
+A lock has at least four properties to define:
 
-| Thành phần | Câu hỏi thiết kế | Ví dụ |
+| Component | Design Question | Example |
 |---|---|---|
-| **Tài nguyên** (*resource*) | Phần dữ liệu hay cấu trúc nào được bảo vệ? | Một hàng `inventory`, nhiều hàng `accounts`, một bảng, một khoảng khóa trong chỉ mục |
-| **Chế độ khóa** (*mode*) | Thao tác nào có thể đồng thời, thao tác nào xung đột? | Khóa đọc chia sẻ, khóa cập nhật/độc quyền, `FOR UPDATE`, `FOR SHARE` |
-| **Phạm vi khóa** (*scope/granularity*) | Một hàng, tập hàng, vùng khóa chỉ mục hay toàn bảng? | Hàng có `product_id = 10` so với mọi sản phẩm trong kho |
-| **Thời gian giữ** (*duration*) | Khi nào khóa được giải phóng? | Thông thường sau `COMMIT`/`ROLLBACK` của transaction chứa lệnh khóa |
+| **Resource** | Which piece of data or structure is protected? | One `inventory` row, multiple `accounts` rows, a table, an index key range |
+| **Lock mode** | Which operations can run concurrently and which conflict? | Shared read lock, update/exclusive lock, `FOR UPDATE`, `FOR SHARE` |
+| **Lock scope / granularity** | A single row, set of rows, index range, or entire table? | Row with `product_id = 10` vs. all products in the warehouse |
+| **Duration** | When is the lock released? | Typically upon `COMMIT`/`ROLLBACK` of the transaction holding the lock |
 
-**Granularity** là mức chi tiết của tài nguyên bị khóa. Khóa quá rộng làm các giao dịch không liên quan phải chờ nhau; khóa quá hẹp có thể bỏ sót dữ liệu cần bảo vệ. Cả hai đều là lỗi thiết kế nếu không phù hợp với bất biến nghiệp vụ.
+**Granularity** is the level of detail of the locked resource. Locking too broadly forces unrelated transactions to wait on each other; locking too narrowly can leave required data unprotected. Both are design flaws if they mismatch the business invariant.
 
-Trong PostgreSQL, cần phân biệt **khóa cấp hàng** và **khóa cấp bảng đi kèm**: `SELECT ... FOR UPDATE` lấy row-level locks trên các hàng liên quan, đồng thời lấy một table-level lock mode `ROW SHARE` trên bảng được đọc để khóa. Tên `ROW SHARE` ở đây là **tên chế độ khóa cấp bảng**, không có nghĩa là khóa chia sẻ trên từng hàng. Một câu `UPDATE` còn lấy khóa cấp bảng `ROW EXCLUSIVE` và khóa cấp hàng theo loại cập nhật.
+In PostgreSQL, distinguish **row-level locks** from the accompanying **table-level lock**: `SELECT ... FOR UPDATE` acquires row-level locks on the target rows while also acquiring a `ROW SHARE` table-level lock mode on the table being read for locking. Here, `ROW SHARE` is the **name of a table-level lock mode**, not a shared lock on individual rows. An `UPDATE` statement also acquires a `ROW EXCLUSIVE` table-level lock alongside row-level locks based on the update type.
 
-Các khóa thường được giữ đến khi transaction kết thúc; cơ chế timeout, `NOWAIT`, `SKIP LOCKED`, savepoint và sự cố kết nối có thể thay đổi cách câu lệnh kết thúc hoặc giải phóng một số khóa. Không dựa vào việc Java trả về khỏi một method trong khi transaction vẫn còn mở để cho rằng khóa đã được thả.
+Locks are normally held until the transaction ends; timeouts, `NOWAIT`, `SKIP LOCKED`, savepoints, and connection failures can alter how statements conclude or release certain locks. Never assume a lock has been released simply because Java returned from a method while the transaction remains open.
 
-## 3. Các cấp tài nguyên bị khóa
+## 3. Levels of Locked Resources
 
-### 3.1. Khóa cấp hàng (*row-level lock*)
+### 3.1. Row-Level Locks
 
-Đây là cấp thường dùng cho thao tác đọc–sửa–ghi một thực thể cụ thể. Trong PostgreSQL, một câu:
+This is the standard level for read–modify–write on a specific entity. In PostgreSQL:
 
 ```sql
 BEGIN;
@@ -75,33 +75,33 @@ FROM inventory
 WHERE product_id = 10
 FOR UPDATE;
 
--- Kiểm tra nghiệp vụ, sau đó UPDATE và COMMIT/ROLLBACK.
+-- Evaluate business logic, then UPDATE and COMMIT/ROLLBACK.
 ```
 
-sẽ giữ khóa cập nhật trên **hàng tìm thấy** cho đến khi transaction kết thúc. Một transaction khác định `UPDATE`, `DELETE` hoặc `SELECT ... FOR UPDATE` lên cùng hàng phải phối hợp với khóa đó: chờ, thất bại hoặc bỏ qua tùy truy vấn. Nhưng `SELECT` thông thường của PostgreSQL dưới MVCC **thường vẫn đọc được phiên bản đã commit đang nhìn thấy** của hàng, không nhất thiết đợi khóa cập nhật được thả.
+holds an update lock on the **found row** until the transaction ends. Another transaction attempting to `UPDATE`, `DELETE`, or `SELECT ... FOR UPDATE` the same row must coordinate with that lock: wait, fail, or skip depending on the query. However, a normal `SELECT` in PostgreSQL under MVCC **usually still reads the visible committed version** of the row without necessarily waiting for the update lock to be released.
 
-Nếu `WHERE product_id = 10` **không tìm thấy hàng nào**, truy vấn trên không tạo ra khóa cấp hàng cho sản phẩm `10`. Nó không ngăn một transaction khác `INSERT` hàng `product_id = 10` sau đó. Đây là giới hạn rất quan trọng khi muốn bảo đảm "không có hàng nào thỏa điều kiện".
+If `WHERE product_id = 10` **finds no rows**, the query creates no row-level lock for product `10`. It does not stop another transaction from inserting `product_id = 10` afterward. This is a critical limitation when trying to guarantee "no row satisfies the condition."
 
-Nếu truy vấn trả về 500 hàng và tất cả đều được khóa, phạm vi thực tế là một **tập 500 hàng**, không phải chỉ một hàng vì câu lệnh có `FOR UPDATE`. Điều kiện `WHERE`, phép join, kế hoạch thực thi và hành vi của DBMS đều ảnh hưởng đến số hàng và tài nguyên được khóa. Trong PostgreSQL, thông thường `FOR UPDATE` khóa các hàng được chọn; khi có `LIMIT`, thứ tự và vị trí khóa có thể ảnh hưởng số hàng bị khóa, nên cần kiểm chứng kế hoạch và hành vi thực tế.
+If the query returns 500 rows and locks all of them, the effective scope is a **500-row set**, not just one row simply because the statement says `FOR UPDATE`. `WHERE` predicates, joins, execution plans, and DBMS behavior all affect how many rows and resources are locked. In PostgreSQL, `FOR UPDATE` normally locks the selected rows; when `LIMIT` is present, ordering and lock placement can affect the number of locked rows, so verify the actual plan and behavior.
 
-### 3.2. Khóa cấp bảng (*table-level lock*)
+### 3.2. Table-Level Locks
 
-Khóa cấp bảng giúp phối hợp DML, DDL và các thao tác khác trên cấu trúc bảng. Trong PostgreSQL, *mode* của khóa bảng nhiều hơn hai nhãn "đọc"/"ghi"; ví dụ:
+Table-level locks coordinate DML, DDL, and other operations on table structures. In PostgreSQL, table lock *modes* go beyond just two "read"/"write" labels; for example:
 
-| Câu lệnh PostgreSQL | Khóa cấp bảng thường liên quan | Ý nghĩa |
+| PostgreSQL Statement | Commonly Associated Table Lock | Meaning |
 |---|---|---|
-| `SELECT` thông thường | `ACCESS SHARE` | Tương thích với nhiều hoạt động khác; xung đột với `ACCESS EXCLUSIVE` |
-| `SELECT ... FOR UPDATE` | `ROW SHARE` | Đi kèm khóa trên các hàng được chọn |
-| `INSERT` / `UPDATE` / `DELETE` | `ROW EXCLUSIVE` | Phối hợp ghi, vẫn có thể cho phép DML trên hàng khác chạy song song |
-| `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` | `ACCESS EXCLUSIVE` | Chặn nhiều thao tác đọc/ghi khác cho đến khi kết thúc transaction |
+| Normal `SELECT` | `ACCESS SHARE` | Compatible with many other activities; conflicts with `ACCESS EXCLUSIVE` |
+| `SELECT ... FOR UPDATE` | `ROW SHARE` | Accompanies locks on selected rows |
+| `INSERT` / `UPDATE` / `DELETE` | `ROW EXCLUSIVE` | Coordinates writes, still generally allowing DML on other rows in parallel |
+| `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` | `ACCESS EXCLUSIVE` | Blocks many other read/write operations until the transaction ends |
 
-Một câu `UPDATE` có **table-level `ROW EXCLUSIVE`** không có nghĩa nó chiếm toàn bộ bảng để cấm mọi `UPDATE` khác; các mode bảng này thường vẫn tương thích với những `ROW EXCLUSIVE` khác. Xung đột cụ thể trên các hàng bị sửa được kiểm soát bằng khóa cấp hàng. Trái lại, một số thao tác DDL có thể cần khóa cấp bảng mạnh và phải chờ các transaction đang đọc/ghi. Đó là lý do migration schema cần đánh giá thời gian giữ khóa và hoạt động đang chạy.
+An `UPDATE` holding **table-level `ROW EXCLUSIVE`** does not seize the entire table to ban every other `UPDATE`; such table modes generally remain compatible with other `ROW EXCLUSIVE` locks. Specific conflicts on modified rows are controlled via row-level locks. By contrast, some DDL operations require strong table-level locks and must wait for active reading/writing transactions. That is why schema migrations must evaluate lock hold times and concurrent workload.
 
-Chỉ dùng khóa cấp bảng mạnh khi nghiệp vụ/thao tác quản trị thực sự cần. Tránh biến một kiểm tra trên một bản ghi thành khóa toàn bảng vì dễ làm giảm thông lượng và tăng độ trễ hệ thống.
+Use strong table-level locks only when business or administrative tasks truly demand them. Avoid turning a single-record check into a full-table lock, as it easily degrades throughput and increases system latency.
 
-### 3.3. Khóa khoảng, khóa khe và khóa dự đoán (*range/gap/predicate*)
+### 3.3. Range, Gap, and Predicate Locks
 
-Các truy vấn theo điều kiện nhiều khi cần bảo vệ **tập hàng có thể xuất hiện**, không chỉ các hàng đã tồn tại. Ví dụ:
+Conditional queries often need to protect **the set of rows that could appear**, not just existing rows. For example:
 
 ```sql
 SELECT id FROM reservations
@@ -110,42 +110,42 @@ WHERE room_id = 7
   AND end_at > :requested_start;
 ```
 
-Nếu kết quả hiện tại rỗng, một giao dịch khác vẫn có thể thêm đặt phòng trùng thời gian. Khóa cấp hàng trên "không hàng nào" không bảo vệ được tính không chồng lấn.
+If the current result is empty, another transaction can still insert an overlapping reservation. A row lock on "zero rows" cannot protect non-overlap.
 
-DBMS dùng các cơ chế khác nhau:
+DBMSs use different mechanisms:
 
-- **MySQL/InnoDB:** các *locking read* và thao tác ghi có thể dùng **record locks**, **gap locks** hoặc **next-key locks** trên chỉ mục, phụ thuộc điều kiện truy vấn, chỉ mục, mức cô lập và loại thao tác. Ở `REPEATABLE READ`, truy vấn phạm vi thường có phạm vi khóa lớn hơn một hàng đơn lẻ; tìm chính xác trên chỉ mục unique với đủ cột có thể chỉ khóa record tương ứng. Chỉ mục và kế hoạch truy vấn có ảnh hưởng đáng kể.
-- **SQL Server:** có thể sử dụng khóa **key-range** trong những điều kiện/mức cô lập phù hợp, chẳng hạn `SERIALIZABLE` với chỉ mục phù hợp; hệ thống còn có thể khóa trang, bảng hoặc thực hiện *lock escalation*. Các gợi ý `ROWLOCK`, `UPDLOCK`, `HOLDLOCK` cần được hiểu theo ngữ nghĩa SQL Server, không chuyển trực tiếp thành cú pháp PostgreSQL.
-- **PostgreSQL:** `SELECT ... FOR UPDATE` không tự động tạo gap lock để chặn mọi insert có thể thỏa điều kiện trong tương lai. `SERIALIZABLE` dùng **Serializable Snapshot Isolation (SSI)** với *predicate locks/SIREAD* để theo dõi phụ thuộc đọc–ghi và phát hiện lịch thực thi không tuần tự hóa được; các khóa này **không hoạt động như khóa chặn insert tức thì**, mà có thể khiến transaction bị hủy với lỗi serialization.
+- **MySQL/InnoDB:** *locking reads* and writes may use **record locks**, **gap locks**, or **next-key locks** on indexes depending on predicates, indexes, isolation level, and operation type. Under `REPEATABLE READ`, range queries often lock a scope wider than a single row; exact lookups on a unique index with all columns covered may lock only the corresponding record. Indexes and query plans have significant impact.
+- **SQL Server:** may use **key-range** locks under suitable conditions/isolation levels such as `SERIALIZABLE` with an appropriate index; the engine can also lock pages, tables, or perform *lock escalation*. Hints like `ROWLOCK`, `UPDLOCK`, and `HOLDLOCK` must be understood in SQL Server terms rather than translated directly to PostgreSQL syntax.
+- **PostgreSQL:** `SELECT ... FOR UPDATE` does not automatically create gap locks to block future inserts matching the condition. `SERIALIZABLE` uses **Serializable Snapshot Isolation (SSI)** with *predicate locks / SIREAD* to track read–write dependencies and detect non-serializable schedules; these locks **do not behave like instant insert-blocking locks**, instead aborting a transaction with a serialization error when needed.
 
-Vì thế, **"khóa một truy vấn" không phải khái niệm đồng nhất giữa các DBMS**. Phải chỉ rõ khóa hàng hiện có, vùng chỉ mục, hay bất biến của cả tập dữ liệu; không suy luận từ việc SQL trông giống nhau.
+Thus, **"locking a query" is not a uniform concept across DBMSs**. You must specify whether you mean locking existing rows, an index range, or a dataset-wide invariant—never deduce behavior merely from similar-looking SQL.
 
-### 3.4. Khóa ở tầng ứng dụng và advisory locks
+### 3.4. Application-Level Locks and Advisory Locks
 
-PostgreSQL hỗ trợ **advisory locks** theo khóa do ứng dụng định nghĩa (ví dụ một số nguyên đại diện cho một tài nguyên logic). Đây là cách phối hợp công việc không khớp trực tiếp với một hàng, nhưng DB **không tự buộc mọi câu `INSERT/UPDATE` tôn trọng advisory lock**. Mọi code path liên quan phải cùng tuân thủ quy ước.
+PostgreSQL supports **advisory locks** keyed by application-defined identifiers (for instance, an integer representing a logical resource). This coordinates work that does not map neatly to a single row, yet the DB **does not automatically force `INSERT`/`UPDATE` statements to respect advisory locks**. Every involved code path must adhere to the same convention.
 
-Phân biệt advisory lock theo **session** và theo **transaction**: khóa theo session có thể tồn tại sau commit, đặc biệt nguy hiểm nếu trả connection vào pool mà không giải phóng. Nếu dùng transaction-scoped advisory lock, hãy xác định khóa được cấp và giải phóng trong ranh giới giao dịch thích hợp. Khi cần bảo vệ tính duy nhất hoặc ràng buộc dữ liệu, ưu tiên **constraint tại DB** thay vì chỉ dựa vào một khóa quy ước ở ứng dụng.
+Distinguish **session-scoped** from **transaction-scoped** advisory locks: session locks can outlive a commit, which is especially hazardous if a connection returns to a pool without releasing them. When using transaction-scoped advisory locks, verify that locks are acquired and released within appropriate transaction boundaries. Whenever uniqueness or data rules can be protected directly, prefer **DB constraints** over relying purely on an application-level lock convention.
 
-## 4. Các chế độ khóa hàng thường gặp trong PostgreSQL
+## 4. Common Row Lock Modes in PostgreSQL
 
-PostgreSQL có nhiều mức khóa hàng phục vụ các tình huống khác nhau:
+PostgreSQL provides several row-lock levels for different scenarios:
 
-| Cú pháp | Ý nghĩa thực dụng | Tình huống thường gặp |
+| Syntax | Practical Meaning | Typical Use Case |
 |---|---|---|
-| `FOR UPDATE` | Khóa mạnh để bảo vệ hàng trước cập nhật/xóa; xung đột với các khóa hàng khác | Đọc–kiểm tra–ghi trên hàng sắp sửa |
-| `FOR NO KEY UPDATE` | Khóa phục vụ cập nhật mà không thay đổi các cột khóa quan trọng; yếu hơn `FOR UPDATE` | Cập nhật thuộc tính thường, vẫn phối hợp với writer |
-| `FOR SHARE` | Khóa đọc chia sẻ, ngăn những thay đổi hàng xung đột trong transaction | Cần dữ liệu tham chiếu ổn định trước thao tác khác |
-| `FOR KEY SHARE` | Khóa chia sẻ nhẹ hơn, chủ yếu bảo vệ giá trị khóa khỏi bị xóa/thay đổi theo cách ảnh hưởng tham chiếu | Cơ chế liên quan tham chiếu khóa ngoại và khóa định danh |
+| `FOR UPDATE` | Strong lock protecting rows before update/delete; conflicts with other row lock modes | Read–check–write on a row about to be modified |
+| `FOR NO KEY UPDATE` | Lock for updates that do not alter key columns referenced by FKs; weaker than `FOR UPDATE` | Updating ordinary attributes while cooperating with writers |
+| `FOR SHARE` | Shared read lock preventing conflicting row changes within the transaction | Requiring stable reference data before another step |
+| `FOR KEY SHARE` | Lighter shared lock, mainly protecting key values from deletion or changes affecting references | Foreign-key reference checks and identifier integrity |
 
-Các mode có **ma trận tương thích riêng**. Ví dụ, một `FOR KEY SHARE` trên hàng có thể cùng tồn tại với một cập nhật không thay đổi khóa ở mode `FOR NO KEY UPDATE`, trong khi `FOR UPDATE` mạnh hơn và xung đột với `FOR KEY SHARE`. Không khái quát tất cả `FOR ...` thành "độc quyền".
+These modes have their **own compatibility matrix**. For example, `FOR KEY SHARE` on a row can coexist with an update not touching key columns (`FOR NO KEY UPDATE`), whereas `FOR UPDATE` is stronger and conflicts with `FOR KEY SHARE`. Do not generalize every `FOR ...` clause as "exclusive."
 
-Chẳng hạn, khi cập nhật hàng trong PostgreSQL, DB thường dùng mức khóa hàng tương ứng với việc có thay đổi cột khóa được dùng bởi chỉ mục unique đủ điều kiện hay không; `DELETE` có mức mạnh hơn. Các ràng buộc khóa ngoại có thể kéo theo khóa ở **bảng hoặc hàng được tham chiếu** mà truy vấn SQL của ứng dụng không thể hiện rõ. Khi phân tích tranh chấp, phải xem cả những khóa DB tự lấy để duy trì tính toàn vẹn.
+For instance, when updating a row in PostgreSQL, the DB chooses a row lock strength depending on whether columns used by eligible unique indexes are modified; `DELETE` takes a stronger mode. Foreign-key constraints can also induce locks on **referenced tables or rows** that are not obvious from the application's SQL query. When analyzing contention, account for locks the DB acquires automatically to maintain integrity.
 
-## 5. Phạm vi bị khóa không tự động bằng phạm vi nghiệp vụ
+## 5. Locked Scope Does Not Automatically Equal Business Scope
 
-### 5.1. Chọn đúng hàng trong truy vấn có `JOIN`
+### 5.1. Selecting the Right Rows in a `JOIN` Query
 
-Giả sử cần khóa hàng tồn kho, đồng thời đọc tên sản phẩm:
+Suppose you need to lock an inventory row while also reading the product name:
 
 ```sql
 SELECT i.product_id, i.available, p.name
@@ -155,13 +155,13 @@ WHERE i.product_id = 10
 FOR UPDATE OF i;
 ```
 
-`FOR UPDATE OF i` trong PostgreSQL giới hạn **các hàng được yêu cầu khóa cập nhật** vào bảng có alias `i`; không tự thêm row-level `FOR UPDATE` trên hàng `products p`. Nếu dùng `FOR UPDATE` không chỉ rõ bảng đích, PostgreSQL có thể lấy khóa hàng trên các bảng được phép khóa trong truy vấn. Đây là một cách tránh khóa rộng không cần thiết khi `JOIN` chỉ để lấy thông tin tham khảo.
+In PostgreSQL, `FOR UPDATE OF i` restricts **which tables' rows are requested for update locking** to the alias `i`; it does not add row-level `FOR UPDATE` locks on `products p`. Using bare `FOR UPDATE` without naming the target table allows PostgreSQL to acquire row locks on all lockable tables in the query. Specifying `OF` avoids unnecessary locking when a `JOIN` only fetches reference details.
 
-Đừng hiểu `OF i` có nghĩa toàn hệ thống chỉ có đúng một khóa: vẫn có **khóa cấp bảng**, khóa do ràng buộc và những khóa khác mà kế hoạch thực thi cần. Nếu nghiệp vụ cũng yêu cầu khóa hàng `products`, phải mô hình hóa và khóa rõ phần đó.
+Do not assume `OF i` means only a single lock exists system-wide: **table-level locks**, constraint locks, and other plan-related locks still apply. If the business rule also requires locking `products`, model and lock it explicitly.
 
-### 5.2. Không có hàng để khóa
+### 5.2. No Rows Found to Lock
 
-Mẫu kiểm tra rồi tạo có thể xảy ra race condition:
+A check-then-create pattern can suffer race conditions:
 
 ```sql
 BEGIN;
@@ -170,7 +170,7 @@ SELECT id
 FROM customer_profiles
 WHERE customer_id = 42
 FOR UPDATE;
--- Không có hàng -> không khóa được một hàng profile chưa tồn tại.
+-- No row found -> cannot lock a non-existent profile row.
 
 INSERT INTO customer_profiles(customer_id, display_name)
 VALUES (42, 'Lan');
@@ -178,24 +178,24 @@ VALUES (42, 'Lan');
 COMMIT;
 ```
 
-Hai giao dịch có thể cùng thấy không có profile rồi cùng insert. Giải pháp cốt lõi là đặt `UNIQUE (customer_id)` và dùng `INSERT ... ON CONFLICT ...` theo hợp đồng nghiệp vụ. Nếu cần phối hợp nhiều bước trước khi tạo, có thể khóa **một hàng cha đã tồn tại** (ví dụ hàng `customers.id = 42`) theo quy ước chung, hoặc dùng `SERIALIZABLE` kèm retry. Không coi `SELECT ... FOR UPDATE` trên kết quả rỗng là bằng chứng đã bảo vệ tính duy nhất.
+Two transactions can both observe no profile and then both insert. The core fix is adding `UNIQUE (customer_id)` and using `INSERT ... ON CONFLICT ...` per the business contract. If multi-step coordination is needed prior to creation, you can lock **an existing parent row** (such as `customers.id = 42`) by shared convention, or use `SERIALIZABLE` with retries. Never treat `SELECT ... FOR UPDATE` on an empty result as proof of uniqueness protection.
 
-### 5.3. Bất biến trải nhiều hàng
+### 5.3. Multi-Row Invariants
 
-Ví dụ hai bác sĩ phải có ít nhất một người trực. Mỗi giao dịch khóa **chỉ hàng của bác sĩ mình** rồi đọc cả danh sách:
+Recall the rule that at least one of two doctors must remain on call. Each transaction locks **only its own doctor row** after reading the whole list:
 
 ```text
-T1: thấy A và B đều trực -> khóa A -> chuyển A nghỉ
-T2: thấy A và B đều trực -> khóa B -> chuyển B nghỉ
+T1: sees A and B both on call -> locks A -> sets A off call
+T2: sees A and B both on call -> locks B -> sets B off call
 ```
 
-Nếu các lần đọc và ghi diễn ra dưới snapshot cho phép tình huống *write skew*, hai transaction có thể cùng commit và để lại **không ai trực**, dù từng hàng riêng lẻ đã được khóa đúng. Đối tượng cần bảo vệ ở đây là **bất biến của cả nhóm**, không chỉ một hàng. Các hướng giải quyết gồm khóa hàng đại diện cho nhóm, áp đặt ràng buộc dữ liệu phù hợp nếu mô hình cho phép, hoặc transaction `SERIALIZABLE` với xử lý retry đúng cách. Khi khóa nhiều hàng, bảo đảm mọi đường ghi tuân thủ cùng quy ước.
+If reads and writes occur under a snapshot permitting *write skew*, both transactions can commit and leave **nobody on call**, even though each individual row was locked properly. What must be protected here is the **group invariant**, not a single row. Remedies include locking a representative row for the group, enforcing suitable DB constraints if the model allows, or using `SERIALIZABLE` transactions with proper retry handling. When locking multiple rows, ensure all write paths follow the same convention.
 
-Một câu hỏi thiết kế có ích là: **"Nếu một transaction khác sửa hoặc thêm tài nguyên nào, quyết định của transaction hiện tại sẽ sai?"** Câu trả lời giúp xác định tập tài nguyên hoặc ràng buộc thật sự phải bảo vệ.
+A helpful design question is: **"If another transaction modifies or inserts which resource would my current transaction's decision become wrong?"** The answer identifies the set of resources or constraints that must actually be protected.
 
-## 6. Ví dụ đầy đủ: đặt hàng với khóa bi quan
+## 6. Complete Example: Placing an Order with Pessimistic Locking
 
-Tạo bảng tồn kho:
+Create the inventory table:
 
 ```sql
 CREATE TABLE inventory (
@@ -208,7 +208,7 @@ INSERT INTO inventory(product_id, available) VALUES (10, 5);
 INSERT INTO inventory(product_id, available) VALUES (11, 7);
 ```
 
-**Giao dịch T1, kết nối A:**
+**Transaction T1, Connection A:**
 
 ```sql
 BEGIN;
@@ -217,18 +217,18 @@ SELECT available
 FROM inventory
 WHERE product_id = 10
 FOR UPDATE;
--- Trả về 5, giữ row lock tới khi kết thúc transaction.
+-- Returns 5, holds row lock until transaction ends.
 
 UPDATE inventory
 SET available = available - 4,
     updated_at = now()
 WHERE product_id = 10 AND available >= 4;
--- Kiểm tra số hàng UPDATE là 1.
+-- Verify updated row count is 1.
 
--- Giữ transaction mở trong khi chạy bước T2.
+-- Keep transaction open while running T2's step.
 ```
 
-**Giao dịch T2, kết nối B:**
+**Transaction T2, Connection B:**
 
 ```sql
 BEGIN;
@@ -237,22 +237,22 @@ SELECT available
 FROM inventory
 WHERE product_id = 10
 FOR UPDATE;
--- Chờ T1 vì hàng này đang bị khóa xung đột.
+-- Waits for T1 because this row holds a conflicting lock.
 ```
 
-**Quay lại kết nối A:**
+**Back on Connection A:**
 
 ```sql
 COMMIT;
 ```
 
-Khi T1 commit, kết nối B tiếp tục, nhận `available = 1` trong điều kiện minh họa PostgreSQL `READ COMMITTED`. T2 không thể đặt mua 4 đơn vị và phải kết thúc transaction, ví dụ:
+Once T1 commits, Connection B resumes and receives `available = 1` under the PostgreSQL `READ COMMITTED` illustration. T2 cannot buy 4 units and must end its transaction, for example:
 
 ```sql
 ROLLBACK;
 ```
 
-Sơ đồ thời gian:
+Timeline diagram:
 
 ```mermaid
 sequenceDiagram
@@ -260,30 +260,30 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant B as T2 / Connection B
     A->>DB: BEGIN; SELECT inventory(10) FOR UPDATE
-    DB-->>A: available=5; giữ khóa
+    DB-->>A: available=5; holds lock
     A->>DB: UPDATE available = 1
     B->>DB: BEGIN; SELECT inventory(10) FOR UPDATE
-    Note over B,DB: T2 chờ row lock
+    Note over B,DB: T2 waits for row lock
     A->>DB: COMMIT
-    Note over DB: Nhả khóa T1
+    Note over DB: Releases T1's lock
     DB-->>B: available=1
     B->>DB: ROLLBACK
 ```
 
-**Điều gì được bảo vệ?** Hàng `inventory.product_id = 10` trong transaction của A, và sau đó hàng đó trong transaction của B. Không có lý do mặc định để khóa các sản phẩm khác. Một giao dịch cập nhật `product_id = 11` có thể chạy song song nếu không có khóa hoặc ràng buộc khác gây xung đột.
+**What is protected?** Row `inventory.product_id = 10` during A's transaction, and subsequently during B's transaction. There is no default reason to lock other products. A transaction updating `product_id = 11` can run in parallel unless other locks or constraints conflict.
 
-**Điều gì không được bảo vệ?** Tác dụng ngoài DB như gọi cổng thanh toán, gửi email, phát thông điệp, hoặc các bất biến liên quan một nhóm sản phẩm không được bao phủ bởi tập hàng đã khóa. Thiết kế API cần phối hợp transaction với idempotency/outbox nếu có thao tác bên ngoài DB.
+**What is not protected?** Side effects outside the DB such as payment gateway calls, sending emails, publishing messages, or invariants spanning a group of products not covered by the locked rows. API design must coordinate transactions with idempotency/outbox when external operations are involved.
 
-## 7. Khi có nhiều tài nguyên: khóa theo thứ tự cố định
+## 7. Multiple Resources: Lock in a Fixed Order
 
-Ví dụ chuyển tiền giữa tài khoản 101 và 202 yêu cầu kiểm tra số dư nguồn và cập nhật cả hai tài khoản. Để giảm deadlock, mọi nơi thực hiện chuyển tiền nên khóa các hàng **theo thứ tự định danh tăng dần** bất kể hướng chuyển:
+For example, transferring money between accounts 101 and 202 requires checking the source balance and updating both accounts. To reduce deadlocks, every transfer path should lock rows **in ascending identifier order** regardless of transfer direction:
 
 ```text
-Trước khi chuyển 101 -> 202: khóa 101, rồi 202
-Trước khi chuyển 202 -> 101: vẫn khóa 101, rồi 202
+Before transferring 101 -> 202: lock 101, then 202
+Before transferring 202 -> 101: still lock 101, then 202
 ```
 
-Một cách thực thi đơn giản, dễ xác minh là lấy từng khóa theo ID đã sắp xếp ngay trong cùng transaction:
+A simple, easy-to-verify approach is acquiring each lock in sorted ID order within the same transaction:
 
 ```sql
 BEGIN;
@@ -291,19 +291,19 @@ BEGIN;
 SELECT balance FROM accounts WHERE id = 101 FOR UPDATE;
 SELECT balance FROM accounts WHERE id = 202 FOR UPDATE;
 
--- Kiểm tra cả hai hàng đều có, số dư đủ và mọi bất biến khác.
--- Thực hiện UPDATE tài khoản nguồn/đích rồi COMMIT.
+-- Verify both rows exist, balance is sufficient, and all other invariants hold.
+-- Execute source/target UPDATEs then COMMIT.
 ```
 
-Nếu hai bên chuyển theo hai hướng ngược nhau nhưng cùng tuân thủ thứ tự, một bên sẽ chờ trên tài khoản 101 trước khi lấy khóa 202; tránh kiểu mỗi giao dịch giữ một tài khoản rồi chờ tài khoản của bên kia. **Thứ tự nhất quán giảm nguy cơ deadlock, không loại bỏ mọi deadlock**: khóa do foreign key, trigger, DDL hoặc đường ghi khác vẫn có thể tạo chu trình chờ.
+If two parties transfer in opposite directions while following the same order, one waits on account 101 before attempting to lock 202—avoiding each holding one account while waiting for the other. **Consistent ordering reduces deadlock risk, though it does not eliminate all deadlocks**: locks from foreign keys, triggers, DDL, or other write paths can still form wait cycles.
 
-Đừng kéo dài transaction để gọi dịch vụ ngoài mạng trong lúc đang giữ khóa trên số dư. Nên tách giai đoạn quyết định DB khỏi tác dụng bên ngoài và dùng cơ chế phối hợp giao dịch phù hợp; nếu nghiệp vụ bắt buộc phải làm nhiều bước, hãy đặt timeout và thiết kế phục hồi rõ ràng.
+Do not extend a transaction to make network calls while holding balance locks. Separate the DB decision phase from external side effects using suitable transaction coordination; if multi-step work is unavoidable, set timeouts and design explicit recovery.
 
-## 8. Chờ khóa, `NOWAIT`, `SKIP LOCKED` và timeout
+## 8. Lock Waits, `NOWAIT`, `SKIP LOCKED`, and Timeouts
 
-Khi gặp khóa xung đột, mặc định nhiều câu lệnh có thể **đợi** cho đến khi khóa được thả hoặc xảy ra lỗi. Sự chờ này gây *lock contention* và tăng thời gian phản hồi. Có ba cách kiểm soát thường gặp trong PostgreSQL.
+When encountering a conflicting lock, many statements **wait** by default until the lock is released or an error occurs. This wait causes *lock contention* and increases response latency. PostgreSQL provides three common controls.
 
-### 8.1. `NOWAIT`: phản hồi nhanh khi tài nguyên đang bận
+### 8.1. `NOWAIT`: Failing Fast When a Resource Is Busy
 
 ```sql
 BEGIN;
@@ -313,14 +313,14 @@ FROM inventory
 WHERE product_id = 10
 FOR UPDATE NOWAIT;
 
--- Nếu không lấy được row lock ngay, PostgreSQL trả lỗi thay vì đợi.
+-- If row lock cannot be acquired immediately, PostgreSQL errors instead of waiting.
 ```
 
-Phù hợp khi API cần trả trạng thái "đang bận, thử lại sau" hoặc chuyển yêu cầu sang hàng đợi. Trong PostgreSQL, `NOWAIT` của locking clause áp dụng cho khóa **cấp hàng**; khóa cấp bảng cần thiết vẫn được lấy theo cơ chế thông thường và có thể đợi. Vì vậy `NOWAIT` không đồng nghĩa mọi bước của câu SQL đều bảo đảm không chờ.
+Useful when an API needs to return "busy, try again later" or route the request to a queue. In PostgreSQL, `NOWAIT` on a locking clause applies to **row-level** locks; required table-level locks are still acquired normally and may wait. Thus `NOWAIT` does not guarantee every phase of the SQL statement is wait-free.
 
-### 8.2. `SKIP LOCKED`: bỏ qua hàng đang bận khi xử lý hàng đợi
+### 8.2. `SKIP LOCKED`: Skipping Busy Rows When Processing Queues
 
-Ví dụ worker nhận một nhóm công việc đang chờ:
+Example of a worker claiming a batch of pending jobs:
 
 ```sql
 BEGIN;
@@ -332,17 +332,17 @@ ORDER BY created_at, id
 LIMIT 10
 FOR UPDATE SKIP LOCKED;
 
--- Đánh dấu chính các job đã chọn là PROCESSING trong cùng transaction.
--- Sau đó COMMIT nhanh để worker khác nhận job khác.
+-- Mark these exact selected jobs as PROCESSING in the same transaction.
+-- Then COMMIT quickly so other workers can claim different jobs.
 ```
 
-`SKIP LOCKED` cho phép nhiều worker chọn các hàng khác nhau mà không cùng đợi một hàng đang bị khóa. Nhưng nó cố ý cung cấp **góc nhìn thiếu các hàng đang bận**, nên không thích hợp cho báo cáo tổng hợp, đếm chính xác hoặc xử lý cần thứ tự toàn cục tuyệt đối. Việc phân phối công việc vẫn cần trạng thái, lease/timeout phục hồi job bị bỏ dở và idempotency của handler; khóa hàng sẽ được nhả sau commit và không thay thế cơ chế khôi phục job.
+`SKIP LOCKED` lets multiple workers pick different rows without waiting on an already-locked row. However, it deliberately provides an **incomplete view omitting busy rows**, making it unsuitable for aggregate reports, exact counts, or workflows requiring strict global ordering. Job dispatching still needs explicit states, leases/timeouts to recover abandoned jobs, and idempotent handlers; row locks release upon commit and do not replace job recovery mechanisms.
 
-Nếu có nhiều worker, `ORDER BY` làm rõ thứ tự ưu tiên ở mức có thể, nhưng một job cũ đang bị khóa có thể bị bỏ qua nhiều lần. Hãy kiểm soát starvation và thử lại job lỗi; đừng suy ra `SKIP LOCKED` đảm bảo fairness.
+With multiple workers, `ORDER BY` clarifies priority as best effort, yet an older locked job can be skipped repeatedly. Monitor for starvation and retry failed jobs; never assume `SKIP LOCKED` guarantees fairness.
 
-### 8.3. Giới hạn thời gian chờ
+### 8.3. Bounding Wait Time
 
-PostgreSQL hỗ trợ `lock_timeout` để dừng câu lệnh khi chờ khóa quá lâu và `statement_timeout` để giới hạn tổng thời gian câu lệnh. Trong transaction, có thể cấu hình tạm thời:
+PostgreSQL supports `lock_timeout` to cancel a statement waiting too long for a lock and `statement_timeout` to limit total statement execution time. Inside a transaction, these can be set temporarily:
 
 ```sql
 BEGIN;
@@ -355,14 +355,14 @@ FROM inventory
 WHERE product_id = 10
 FOR UPDATE;
 
--- Kiểm tra kết quả, tiếp tục và COMMIT hoặc ROLLBACK.
+-- Check result, proceed, and COMMIT or ROLLBACK.
 ```
 
-Nếu một statement bị lỗi timeout trong transaction PostgreSQL, transaction thường vào trạng thái failed cho đến khi rollback hoặc xử lý savepoint thích hợp. Không coi timeout là chứng cứ rằng thao tác nghiệp vụ không bao giờ có hiệu lực nếu timeout xảy ra gần ranh giới commit hoặc nếu có tác dụng ngoài DB; cần phân loại theo giai đoạn và kiểm chứng trạng thái.
+If a statement times out inside a PostgreSQL transaction, the transaction typically enters an aborted state until rolled back or handled via an appropriate savepoint. Do not treat a timeout as proof that a business action never took effect if the timeout happened near the commit boundary or involved external side effects; classify by phase and verify actual state.
 
-## 9. Chọn khóa bi quan hay `UPDATE` nguyên tử?
+## 9. Pessimistic Locking or Atomic `UPDATE`?
 
-Không phải cứ có tranh chấp là nên thêm một câu `SELECT ... FOR UPDATE`. Với một hàng và điều kiện đơn giản, có thể đưa bất biến thẳng vào SQL:
+Not every contention case warrants adding `SELECT ... FOR UPDATE`. For a single row and simple condition, the invariant can go straight into SQL:
 
 ```sql
 UPDATE inventory
@@ -373,16 +373,16 @@ WHERE product_id = :product_id
 RETURNING available;
 ```
 
-Với PostgreSQL, trong transaction ở `READ COMMITTED`, câu `UPDATE` phối hợp khóa trên hàng và đánh giá điều kiện trên phiên bản phù hợp khi gặp cập nhật đồng thời. Nếu `quantity > 0` đã được kiểm tra và câu lệnh trả về `0` hàng, nghiệp vụ không được coi là trừ kho thành công. Mô hình này giảm một vòng đọc riêng và tránh khoảng thời gian giữa đọc và ghi.
+In PostgreSQL inside a `READ COMMITTED` transaction, the `UPDATE` coordinates row locks and evaluates the predicate against the appropriate version under concurrent writes. Once `quantity > 0` has been validated and the statement returns `0` rows, the business operation must not be considered a successful stock deduction. This pattern eliminates a separate read round trip and closes the gap between reading and writing.
 
-| Cách tiếp cận | Khi phù hợp | Giới hạn cần nhớ |
+| Approach | When Suitable | Limitations to Remember |
 |---|---|---|
-| `UPDATE ... WHERE` nguyên tử | Bất biến diễn đạt được trong một câu ghi trên hàng hoặc tập tài nguyên thích hợp | Phải kiểm tra affected rows; nhiều hàng/bảng có thể cần transaction và ràng buộc bổ sung |
-| `SELECT ... FOR UPDATE` rồi ghi | Cần đọc hiện trạng để thực hiện nhiều bước nghiệp vụ có quan hệ trước khi ghi | Tăng thời gian giữ khóa, có thể gây chờ và deadlock |
-| Optimistic locking (`version`) | Ít tranh chấp, cần phát hiện dữ liệu đổi giữa đọc và ghi | Khi version lệch phải đọc lại và tính toán lại quyết định, không ghi đè mù quáng |
-| `SERIALIZABLE` + retry | Bất biến nhiều hàng/range khó biểu diễn bằng khóa cục bộ | Có thể phát sinh lỗi serialization; phải retry toàn bộ transaction |
+| Atomic `UPDATE ... WHERE` | Invariant expressible in a single write on a row or suitable resource set | Must inspect affected rows; multi-row/multi-table flows may need transactions and extra constraints |
+| `SELECT ... FOR UPDATE` then write | Must read current state to execute multiple related business steps before writing | Increases lock hold time; can cause waits and deadlocks |
+| Optimistic locking (`version`) | Low contention, need to detect edits between read and write | On version mismatch, must re-read and recompute decision—never overwrite blindly |
+| `SERIALIZABLE` + retry | Multi-row/range invariants hard to express with local locks | Can raise serialization errors; must retry the entire transaction |
 
-Ví dụ optimistic locking:
+Optimistic locking example:
 
 ```sql
 UPDATE documents
@@ -392,25 +392,25 @@ WHERE id = :document_id
   AND version = :version_read_before;
 ```
 
-Nếu không có hàng được cập nhật, caller phải xử lý xung đột phiên bản. Khóa bi quan và optimistic locking không đối lập tuyệt đối: có hệ thống dùng điều kiện ghi nguyên tử, transaction lock và version cùng nhau ở những ranh giới khác nhau. Chọn công cụ theo **bất biến, tần suất tranh chấp, độ dài transaction và chi phí retry**.
+If no row is updated, the caller must handle the version conflict. Pessimistic locking and optimistic locking are not strictly mutually exclusive: systems can combine atomic conditional writes, transaction locks, and version columns at different boundaries. Choose based on **the invariant, contention rate, transaction length, and retry cost**.
 
-## 10. Chỉ mục và điều kiện truy vấn ảnh hưởng diện khóa thực tế
+## 10. How Indexes and Query Predicates Affect Actual Lock Scope
 
-Chỉ mục thường giúp tìm nhanh tài nguyên phải khóa, nhưng tác động của nó còn phụ thuộc DBMS:
+Indexes typically speed up locating resources to lock, yet their impact also depends on the DBMS:
 
-1. **PostgreSQL:** một truy vấn `SELECT ... FOR UPDATE` có thể dùng chỉ mục để tìm hàng nhanh hơn và giảm thời gian xử lý. Tuy nhiên, phạm vi **row locks** chủ yếu liên quan đến hàng được khóa bởi truy vấn, không thể suy ra chỉ vì dùng `Seq Scan` là PostgreSQL đã khóa cập nhật **mọi hàng đã quét**. Các khóa cấp bảng và ràng buộc vẫn có thể ảnh hưởng khác.
-2. **InnoDB:** vì khóa thường gắn với **index records**, việc thiếu chỉ mục phù hợp cho locking read hoặc `UPDATE` phạm vi có thể khiến hệ thống khóa nhiều bản ghi/vùng khóa hơn dự kiến. Một truy vấn tìm một đối tượng nghiệp vụ nhưng phải quét nhiều vùng chỉ mục có thể làm giảm mạnh tính đồng thời. Đây là lý do nên kiểm tra index và execution plan trên MySQL khi phân tích lock contention.
-3. **SQL Server:** kế hoạch truy cập, hints, key-range locks và lock escalation có thể làm phạm vi khóa trở nên rộng hơn, tới mức trang hoặc bảng. Điều này khác mô hình thông thường của PostgreSQL, nơi không tự thực hiện lock escalation từ row locks sang table locks theo cùng cách.
+1. **PostgreSQL:** a `SELECT ... FOR UPDATE` query can use an index to locate rows faster and shorten processing time. However, **row locks** primarily pertain to rows locked by the query—one cannot conclude merely from a `Seq Scan` that PostgreSQL holds update locks on **every scanned row**. Table-level locks and constraints can still have separate effects.
+2. **InnoDB:** because locks are typically attached to **index records**, lacking a suitable index for a locking read or range `UPDATE` can cause the engine to lock many more records/gaps than expected. A query looking up one business object while scanning wide index ranges can severely reduce concurrency. That is why checking indexes and execution plans on MySQL is essential when diagnosing lock contention.
+3. **SQL Server:** access plans, hints, key-range locks, and lock escalation can broaden lock scope to page or table granularity. This differs from PostgreSQL's typical model, which does not automatically escalate row locks to table locks in the same manner.
 
-Ngay cả với chỉ mục tốt, một transaction `FOR UPDATE` hàng tồn kho nhưng giữ khóa trong lúc gọi API bên ngoài 10 giây vẫn tạo nút thắt. **Giảm thời gian giữ khóa** thường hiệu quả hơn chỉ tinh chỉnh cú pháp truy vấn.
+Even with good indexes, a transaction holding `FOR UPDATE` on an inventory row during a 10-second external API call still creates a bottleneck. **Shortening lock duration** is often far more effective than tweaking query syntax alone.
 
-Đối với truy vấn theo khoảng và nghiệp vụ chống xuất hiện hàng mới (chẳng hạn đặt chỗ không chồng lấn), không lấy việc "đã có index và `FOR UPDATE`" làm bằng chứng đủ. Xác định **phantom/insert race** và thêm constraint hoặc chọn mức cô lập phù hợp. PostgreSQL có thể áp dụng `EXCLUDE` constraint cho một số ràng buộc khoảng thời gian nếu mô hình dữ liệu và toán tử thích hợp.
+For range queries and preventing new rows (such as non-overlapping bookings), never treat "has an index and `FOR UPDATE`" as sufficient proof. Identify **phantom/insert races** and add constraints or select an appropriate isolation level. PostgreSQL supports `EXCLUDE` constraints for certain interval-overlap rules when the data model and operators fit.
 
-## 11. Dùng khóa bi quan trong Java/JDBC
+## 11. Using Pessimistic Locking in Java/JDBC
 
-Ở JDBC, ranh giới transaction phải rõ ràng. Nếu `autoCommit=true`, câu `SELECT ... FOR UPDATE` có thể kết thúc transaction và nhả khóa ngay sau chính statement đó, **trước khi ứng dụng chạy câu `UPDATE` kế tiếp**. Vì vậy muốn bảo vệ cả quá trình đọc–kiểm tra–ghi, cần dùng cùng connection với `autoCommit=false`.
+In JDBC, transaction boundaries must be explicit. With `autoCommit=true`, `SELECT ... FOR UPDATE` can end the transaction and release the lock immediately after that statement, **before the application runs the next `UPDATE`**. Therefore, to protect the full read–check–write sequence, use the same connection with `autoCommit=false`.
 
-Ví dụ giao dịch đặt mua sản phẩm, với số lượng được xác thực dương trước khi ghi:
+Example transaction placing a purchase order, validating positive quantity before writing:
 
 ```java
 import java.sql.Connection;
@@ -479,13 +479,13 @@ public final class InventoryService {
 }
 ```
 
-Ví dụ này minh họa khóa trên **một hàng** và câu cập nhật có điều kiện bảo vệ thêm bất biến. Mã production cần có chính sách rõ ràng cho **lỗi phát sinh tại `commit()`**: nếu kết nối đứt lúc commit, `rollback()` hoặc exception không chứng minh DB chưa commit. Với nghiệp vụ có tác dụng không được lặp, hãy gắn operation ID/idempotency vào dữ liệu và đối soát kết quả trước khi retry. Đồng thời đặt timeout, xử lý deadlock và trả connection về pool đúng hợp đồng; đừng giữ transaction trong khi gọi dịch vụ ngoài DB.
+This example illustrates locking **a single row** alongside a conditional update guarding the invariant. Production code needs a clear policy for **errors thrown during `commit()`**: if the connection drops at commit, `rollback()` or an exception does not prove the DB failed to commit. For operations whose effects must not repeat, attach an operation/idempotency ID to the data and reconcile the outcome before retrying. Also configure timeouts, handle deadlocks, and return connections to the pool per contract; never hold a transaction across external calls.
 
-Ví dụ code dùng Java và PostgreSQL JDBC phổ biến; cú pháp `FOR UPDATE` và phương thức xác định khóa phải được điều chỉnh nếu DBMS khác. Đặt `lock_timeout`/statement timeout phù hợp nếu yêu cầu độ trễ chặt chẽ.
+The code sample uses standard Java and PostgreSQL JDBC; `FOR UPDATE` syntax and locking mechanisms must be adapted for other DBMSs. Set `lock_timeout`/statement timeouts appropriately when latency budgets are tight.
 
-## 12. Spring/JPA: `PESSIMISTIC_WRITE` và phạm vi transaction
+## 12. Spring/JPA: `PESSIMISTIC_WRITE` and Transaction Scope
 
-JPA cung cấp `LockModeType.PESSIMISTIC_WRITE` để yêu cầu khóa bi quan khi tải entity:
+JPA provides `LockModeType.PESSIMISTIC_WRITE` to request a pessimistic lock when loading an entity:
 
 ```java
 public interface InventoryRepository extends JpaRepository<Inventory, Long> {
@@ -514,55 +514,55 @@ public class InventoryApplicationService {
 }
 ```
 
-Đoạn code giả định các kiểu `Inventory`, `JpaRepository`, `Lock`, `Query`, `Param`, `Service` và `Transactional` đã được khai báo/import phù hợp trong dự án. Với Hibernate trên PostgreSQL, khóa bi quan ghi thường được triển khai bằng `SELECT ... FOR UPDATE` hoặc biến thể tương ứng, nhưng **SQL thực tế và phạm vi khóa** phụ thuộc provider, dialect, truy vấn join/fetch và cấu hình. Hãy kiểm tra SQL sinh ra khi hành vi khóa ảnh hưởng tính đúng đắn.
+This snippet assumes types `Inventory`, `JpaRepository`, `Lock`, `Query`, `Param`, `Service`, and `Transactional` are imported/declared properly in the project. With Hibernate on PostgreSQL, pessimistic write locks typically translate to `SELECT ... FOR UPDATE` or a corresponding variant, yet **the actual SQL and lock scope** depend on the provider, dialect, join/fetch queries, and configuration. Inspect the generated SQL whenever locking behavior affects correctness.
 
-Các lưu ý cần kiểm chứng:
+Points to verify:
 
-- **Transaction phải đang mở** khi lấy lock và còn mở tới lúc xử lý xong quyết định ghi. Nếu gọi repository mà không có transaction thích hợp, JPA có thể báo lỗi hoặc khóa không bảo vệ được phần việc tiếp theo.
-- **Không mặc định mọi lời gọi `@Transactional` đều tạo transaction mới**: propagation có thể khiến method tham gia transaction bên ngoài; thời gian giữ khóa khi đó dài hơn thời gian chạy method con.
-- **Self-invocation và proxy:** lời gọi một phương thức `@Transactional` qua `this.method()` trong cùng bean có thể bỏ qua interceptor ở cấu hình proxy mặc định của Spring; cần thiết kế ranh giới service rõ ràng.
-- **Tránh khóa rộng do join/fetch:** câu truy vấn ORM có thể khóa các hàng từ nhiều bảng hoặc phát nhiều câu SQL. Nếu chỉ cần khóa `inventory`, truy vấn riêng theo khóa chính thường dễ kiểm soát hơn.
-- **Timeout và retry:** `PESSIMISTIC_WRITE` không loại bỏ deadlock, mất kết nối hoặc serialization failure. Xử lý lỗi bằng transaction mới; không retry lặp vô hạn ở bên trong transaction đã lỗi.
+- **A transaction must be active** when acquiring the lock and stay open until write decisions finish. Calling the repository without an active transaction can cause JPA errors or leave subsequent work unprotected.
+- **Do not assume every `@Transactional` call starts a new transaction**: propagation can cause a method to join an outer transaction, making lock duration longer than the inner method alone.
+- **Self-invocation and proxies:** calling a `@Transactional` method via `this.method()` within the same bean can bypass the interceptor under Spring's default proxy configuration; design service boundaries clearly.
+- **Avoid overly broad locks from joins/fetches:** ORM queries can lock rows across multiple tables or emit multiple SQL statements. If only `inventory` needs locking, a dedicated lookup by primary key is easier to control.
+- **Timeouts and retries:** `PESSIMISTIC_WRITE` does not eliminate deadlocks, dropped connections, or serialization failures. Handle failures in a fresh transaction; never retry endlessly inside a broken transaction.
 
-Chú ý `PESSIMISTIC_WRITE` **khác** `@Version` của optimistic locking. `@Version` thường bảo vệ cập nhật bằng điều kiện phiên bản; nó không nhất thiết giữ khóa trên hàng ngay từ lúc đọc. Hai cơ chế có thể dùng bổ sung nhau nhưng không nên nhầm bảo đảm.
+Note that `PESSIMISTIC_WRITE` is **different** from optimistic locking's `@Version`. `@Version` typically guards updates via a version check; it does not hold a row lock from read time. Both mechanisms can complement each other, though their guarantees should not be confused.
 
-## 13. Deadlock: khi mỗi transaction giữ khóa mà bên kia cần
+## 13. Deadlocks: When Each Transaction Holds a Lock the Other Needs
 
-Deadlock xuất hiện nếu tồn tại một chu trình chờ khóa. Ví dụ:
+A deadlock occurs when a wait cycle exists among locks. For example:
 
 ```text
-T1: khóa account 101
-T2: khóa account 202
-T1: đợi khóa account 202  (T2 đang giữ)
-T2: đợi khóa account 101  (T1 đang giữ)
+T1: locks account 101
+T2: locks account 202
+T1: waits for lock on account 202  (held by T2)
+T2: waits for lock on account 101  (held by T1)
 
-T1 đợi T2, T2 đợi T1 -> deadlock
+T1 waits for T2, T2 waits for T1 -> deadlock
 ```
 
-PostgreSQL thường phát hiện deadlock sau một khoảng thời gian kiểm tra và hủy một trong các giao dịch, báo SQLSTATE `40P01`. Điều này không tự động có nghĩa toàn bộ yêu cầu nghiệp vụ đã hoàn thành. Ứng dụng cần rollback transaction bị lỗi và nếu thao tác cho phép, thử lại **toàn bộ công việc đọc–quyết định–ghi** bằng transaction mới, có giới hạn số lần thử và backoff.
+PostgreSQL typically detects deadlocks after a check interval and aborts one transaction, reporting SQLSTATE `40P01`. That does not mean the business request completed automatically. The application must roll back the aborted transaction and, if the operation allows, retry **the entire read–decide–write unit of work** in a new transaction with bounded attempts and backoff.
 
-Các cách giảm deadlock và lock contention:
+Ways to reduce deadlocks and lock contention:
 
-1. **Khóa theo thứ tự cố định** giữa mọi đường ghi có liên quan.
-2. **Giữ transaction ngắn**; tính toán hoặc gọi dịch vụ ngoài DB ngoài thời gian giữ khóa khi có thể.
-3. **Khóa đúng tài nguyên**; tránh khóa dư vì join, truy vấn phạm vi quá rộng hoặc thiếu chỉ mục phù hợp với DBMS.
-4. **Có timeout và retry có kiểm soát**; phân biệt lỗi tranh chấp với lỗi đầu vào hoặc dữ liệu không hợp lệ.
-5. **Dùng ràng buộc tại DB** cho tính duy nhất, khóa ngoại và các bất biến có thể mô tả trực tiếp, thay vì tin hoàn toàn vào quy ước khóa trong code.
+1. **Lock in a fixed order** across all related write paths.
+2. **Keep transactions short**; perform heavy computation or external service calls outside lock hold times whenever possible.
+3. **Lock only the right resources**; avoid extra locks from joins, overly broad range queries, or missing DBMS-appropriate indexes.
+4. **Use timeouts and controlled retries**; distinguish transient contention errors from bad input or invalid data.
+5. **Enforce DB constraints** for uniqueness, foreign keys, and directly expressible invariants rather than relying solely on lock conventions in code.
 
-Không sửa deadlock bằng cách đặt timeout cực dài. Timeout quá dài khiến các request và connection bị giữ lại, tăng áp lực lên pool, gây lỗi dây chuyền cho những request khác.
+Never fix deadlocks by setting massive timeouts. Huge timeouts keep requests and connections tied up, increase pool pressure, and trigger cascading failures across other requests.
 
-## 14. Quan sát và kiểm chứng phạm vi khóa
+## 14. Observing and Verifying Lock Scope
 
-Với PostgreSQL, bắt đầu bằng **hai kết nối độc lập** trong môi trường thử nghiệm, dùng lịch thực thi có kiểm soát để tái hiện chờ khóa. Các công cụ chính:
+With PostgreSQL, start with **two independent connections** in a test environment using a controlled schedule to reproduce lock waits. Key tools:
 
 ```sql
--- Quan sát các khóa của phiên và giao dịch (quyền truy cập tùy vai trò).
+-- Inspect session and transaction locks (visibility depends on role permissions).
 SELECT pid, locktype, mode, granted, relation::regclass AS relation_name
 FROM pg_locks
 WHERE relation IS NOT NULL
 ORDER BY pid, relation_name, mode;
 
--- Quan sát ai đang bị chặn và bởi phiên nào.
+-- Inspect who is blocked and by which session.
 SELECT pid, state, wait_event_type, wait_event,
        pg_blocking_pids(pid) AS blocking_pids,
        query
@@ -570,44 +570,44 @@ FROM pg_stat_activity
 WHERE wait_event_type = 'Lock';
 ```
 
-**Giới hạn khi đọc `pg_locks`:** row-level locks của PostgreSQL thường được ghi trong tuple và không phải mọi hàng đang bị khóa đều hiện thành một dòng `tuple` trong `pg_locks`. Một giao dịch đang chờ khóa hàng có thể biểu hiện là chờ `transactionid`. Vì thế đừng suy luận "không thấy tuple lock nghĩa là không có row lock". Phối hợp `pg_stat_activity`, `pg_blocking_pids`, log chờ khóa và tái hiện hành vi để xác định nguyên nhân.
+**Caveat when reading `pg_locks`:** PostgreSQL row-level locks are typically stored inside tuples, so not every locked row appears as a `tuple` row in `pg_locks`. A transaction waiting for a row lock may appear as waiting on `transactionid`. Therefore, never conclude "no tuple lock shown means no row lock exists." Combine `pg_stat_activity`, `pg_blocking_pids`, lock wait logs, and reproduction tests to pinpoint root causes.
 
-Trong hệ thống thật, theo dõi **lock wait time**, số request timeout, deadlock, transaction dài, số connection đang chờ, thông lượng và tác động đến p95/p99 latency. PostgreSQL có thể ghi log chờ khóa khi bật `log_lock_waits` với ngưỡng `deadlock_timeout` thích hợp; nên cấu hình theo môi trường và lưu ý dữ liệu nhạy cảm có thể có trong nội dung câu SQL.
+In production systems, monitor **lock wait time**, timed-out requests, deadlocks, long transactions, waiting connections, throughput, and impact on p95/p99 latency. PostgreSQL can log lock waits when `log_lock_waits` is enabled alongside a suitable `deadlock_timeout`; configure per environment and beware of sensitive values appearing in SQL text.
 
-Khi dùng `EXPLAIN (ANALYZE, BUFFERS)` để xem truy vấn, nhớ rằng `ANALYZE` **thực thi truy vấn**. Execution plan giúp phân tích cách truy cập dữ liệu, nhưng **không phải bản đồ đầy đủ của mọi khóa**. Muốn xác minh phạm vi tranh chấp, cần một giao dịch giữ khóa, giao dịch khác thử thao tác lên hàng cùng/hàng khác và quan sát wait/timeout; chỉ nhìn `Index Scan` không đủ.
+When using `EXPLAIN (ANALYZE, BUFFERS)` to inspect queries, remember `ANALYZE` **actually executes the query**. Execution plans help analyze data access paths, yet **are not a complete map of every lock**. To verify contention scope, hold a lock in one transaction while another attempts operations on the same/other rows and observe waits/timeouts; looking at `Index Scan` alone is not enough.
 
-### Thử nghiệm tối thiểu nên thực hiện
+### Minimum Experiments Worth Running
 
-| Lượt thử | Connection A | Connection B | Kỳ vọng (PostgreSQL `READ COMMITTED`) |
+| Run | Connection A | Connection B | Expected (PostgreSQL `READ COMMITTED`) |
 |---|---|---|---|
-| 1 | `BEGIN; SELECT ... WHERE product_id=10 FOR UPDATE` | `BEGIN; UPDATE` hàng 10 | B đợi A hoặc gặp timeout; sau `COMMIT` của A, B được tiếp tục theo trạng thái thực tế |
-| 2 | Mở transaction mới và khóa lại hàng 10 | `SELECT` thông thường hàng 10 trên connection mới | B thường đọc được phiên bản đã commit phù hợp, không phải đợi row lock của A |
-| 3 | Mở transaction mới và khóa lại hàng 10 | `UPDATE` hàng 11 đã tồn tại trên connection mới | B thường cập nhật được hàng 11 nếu không có xung đột khác |
+| 1 | `BEGIN; SELECT ... WHERE product_id=10 FOR UPDATE` | `BEGIN; UPDATE` row 10 | B waits for A or times out; after A's `COMMIT`, B proceeds against updated state |
+| 2 | Open a new transaction and re-lock row 10 | Regular `SELECT` of row 10 on a new connection | B normally reads the appropriate committed version without waiting on A's row lock |
+| 3 | Open a new transaction and re-lock row 10 | `UPDATE` existing row 11 on a new connection | B normally updates row 11 unless other conflicts exist |
 
-**Mỗi dòng là một lượt thử độc lập**: kết thúc transaction ở cả hai connection, reset fixture nếu cần, rồi bắt đầu lượt tiếp theo. Đặc biệt không cố gửi lệnh mới trên một connection còn đang bị chặn trong lúc chờ khóa. Lượt thử số 3 yêu cầu fixture có hàng `product_id = 11` như ở phần 6.
+**Each row is an independent test run**: close transactions on both connections, reset fixtures if needed, then start the next run. In particular, do not attempt to send new commands on a connection currently blocked waiting on a lock. Run 3 requires row `product_id = 11` in the fixture as shown in section 6.
 
-Muốn kiểm thử `SKIP LOCKED`, dùng một bảng `jobs` và hai worker cùng transaction riêng. Muốn kiểm thử race khi **không có hàng**, cho hai giao dịch cùng kiểm tra thiếu profile rồi thử insert, kiểm tra `UNIQUE` và cách xử lý `ON CONFLICT`. Các thí nghiệm phải chủ động đồng bộ thứ tự câu lệnh; không dựa vào `sleep` để suy luận tính đúng đắn.
+To test `SKIP LOCKED`, use a `jobs` table and two workers in separate transactions. To test a **missing-row** race, have two transactions concurrently check for a missing profile and attempt insertion, verifying `UNIQUE` and `ON CONFLICT` handling. Experiments must explicitly synchronize statement order; never rely on `sleep` to infer correctness.
 
-## 15. Các nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-- **"`SELECT ... FOR UPDATE` khóa toàn bảng."** Không mặc nhiên. Nó lấy row locks trên các hàng được chọn và table-level lock ở mode tương ứng; nhiều hàng có thể bị khóa nếu truy vấn trả nhiều hàng, còn DDL có thể bị ảnh hưởng bởi table lock.
-- **"Khóa hàng nghĩa là mọi người khác không đọc được hàng."** Không đúng với `SELECT` thông thường của PostgreSQL dùng MVCC; người đọc có thể quan sát phiên bản đã commit phù hợp.
-- **"Không tìm thấy hàng thì `FOR UPDATE` đã khóa khả năng tạo hàng mới."** Không đúng đối với row lock thông thường của PostgreSQL; cần constraint, khóa một tài nguyên đại diện hoặc cơ chế bảo vệ tập điều kiện.
-- **"Chỉ cần khóa từng hàng là mọi bất biến nhiều hàng đều an toàn."** Không đúng nếu bỏ sót hàng/tập dữ liệu trong bất biến; write skew và insert race đòi hỏi giải pháp rộng hơn.
-- **"`NOWAIT` hoặc `SKIP LOCKED` đảm bảo thao tác luôn tức thì hoặc công bằng."** Không đúng; còn khóa cấp bảng, I/O, tính sẵn có của job và nguy cơ starvation.
-- **"Có chỉ mục tức là DB chỉ khóa đúng một record."** Không thể kết luận giữa các hệ quản trị; đặc biệt InnoDB có thể khóa khoảng hoặc nhiều index records.
-- **"Đã dùng `@Transactional` thì có thể giữ khóa trong lúc gọi service ngoài."** Có thể làm, nhưng thường gây chờ dài và vẫn không tạo tính nguyên tử cho dịch vụ bên ngoài.
-- **"Rollback sau exception luôn chứng minh chưa có tác dụng."** Phải phân biệt lỗi trước commit với lỗi mất phản hồi khi commit; idempotency và đối soát vẫn quan trọng.
+- **"`SELECT ... FOR UPDATE` locks the whole table."** Not by default. It acquires row locks on selected rows and an accompanying table-level lock mode; many rows can be locked if the query returns many rows, and DDL may be affected by the table lock.
+- **"Locking a row means nobody else can read it."** False for standard MVCC `SELECT` in PostgreSQL; readers can observe an appropriate committed snapshot.
+- **"When no row is found, `FOR UPDATE` locks the ability to insert a new row."** False for standard PostgreSQL row locks; you need constraints, locking a representative resource, or predicate-level protection.
+- **"Locking individual rows keeps all multi-row invariants safe."** False if relevant rows or datasets are left out of the invariant; write skew and insert races demand broader solutions.
+- **"`NOWAIT` or `SKIP LOCKED` guarantees operations are instant or fair."** False; table locks, I/O, job availability, and starvation risks still apply.
+- **"Having an index means the DB locks only one record."** Cannot be assumed across DBMSs; InnoDB in particular can lock ranges or multiple index records.
+- **"With `@Transactional`, it is fine to hold locks during external service calls."** You technically can, but it typically creates long waits and still provides no atomicity for the external service.
+- **"Rolling back after an exception always proves no effect happened."** Distinguish pre-commit errors from lost responses during commit; idempotency and reconciliation remain vital.
 
-## 16. Cách chọn phạm vi khóa theo nghiệp vụ
+## 16. Choosing Lock Scope from Business Rules
 
-Khi thiết kế thao tác persistence có tranh chấp, hãy trả lời lần lượt:
+When designing contended persistence operations, answer these questions in order:
 
-1. **Bất biến cần giữ là gì?** Ví dụ `available >= 0`, "không có hai profile cùng customer" hay "ít nhất một bác sĩ trực".
-2. **Những tác nhân nào có thể làm bất biến sai?** Một `UPDATE` trên hàng hiện tại, `INSERT` hàng mới, `DELETE`, thay đổi nhiều hàng hay dịch vụ ngoài DB?
-3. **Tập tài nguyên nào cần được bảo vệ?** Một hàng hiện có, nhiều hàng đã biết ID, hàng đại diện của nhóm, hoặc tập kết quả theo phạm vi/điều kiện.
-4. **DBMS và mức cô lập thực tế hỗ trợ gì?** Khóa hàng, key-range locks, predicate/SSI, constraint, `SERIALIZABLE`, `NOWAIT`, `SKIP LOCKED`?
-5. **Cần giữ khóa trong bao lâu và khi không lấy được khóa thì sao?** Chọn transaction ngắn, thứ tự khóa, timeout, backoff, retry và phương án báo lỗi nghiệp vụ.
-6. **Làm sao chứng minh hoạt động đúng?** Kiểm tra bằng ít nhất hai connection độc lập, lịch cạnh tranh có kiểm soát, bất biến sau commit và công cụ quan sát khóa.
+1. **What invariant must hold?** E.g., `available >= 0`, "no two profiles per customer," or "at least one doctor on call."
+2. **Which actors could violate the invariant?** An `UPDATE` on an existing row, an `INSERT` of a new row, a `DELETE`, multi-row changes, or external services?
+3. **Which resource set must be protected?** A single existing row, multiple rows with known IDs, a group representative row, or a range/predicate result set.
+4. **What do your actual DBMS and isolation level provide?** Row locks, key-range locks, predicate/SSI tracking, constraints, `SERIALIZABLE`, `NOWAIT`, `SKIP LOCKED`?
+5. **How long must locks be held, and what if acquisition fails?** Choose short transactions, lock ordering, timeouts, backoff, retries, and business error responses.
+6. **How do you prove it works?** Test with at least two independent connections, controlled concurrent schedules, post-commit invariant checks, and lock observation tools.
 
-Khóa bi quan hiệu quả khi **mỗi transaction khóa đủ tài nguyên cần thiết, ở mức phù hợp và trong thời gian ngắn nhất hợp lý**. Trong Java, điều đó cần được thể hiện nhất quán qua transaction boundary, SQL hoặc ORM, ràng buộc tại DB và chính sách xử lý lỗi. Chọn sai phạm vi khóa có thể vừa làm nghẽn hệ thống vừa **không bảo vệ được bất biến**; chọn đúng giúp các giao dịch có liên quan được phối hợp an toàn mà vẫn giữ khả năng xử lý song song cho dữ liệu không tranh chấp.
+Pessimistic locking is effective when **each transaction locks only the resources it needs, at the right level, for the shortest reasonable duration**. In Java, that must be reflected consistently across transaction boundaries, SQL or ORM usage, DB constraints, and error handling. Picking the wrong lock scope can both bottleneck the system and **fail to protect the invariant**; picking the right one safely coordinates related transactions while preserving parallel execution for uncontended data.

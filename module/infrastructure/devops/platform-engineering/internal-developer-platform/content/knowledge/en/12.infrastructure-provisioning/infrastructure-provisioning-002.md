@@ -1,77 +1,77 @@
-# Ánh xạ yêu cầu sản phẩm với module IaC hoặc dịch vụ cung cấp tài nguyên
+# Mapping Product Requests to IaC Modules or Resource Provisioning Services
 
-> **Chương:** Cấp phát hạ tầng  
-> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform (IDP) như một sản phẩm nội bộ để lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai theo lộ trình chuẩn.  
-> **Trọng tâm:** Chuyển yêu cầu tự phục vụ ở mức sản phẩm thành thao tác hạ tầng có kiểm soát, có thể kiểm toán, lặp lại và thay đổi an toàn.
+> **Chapter:** Infrastructure Provisioning  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — designing an Internal Developer Platform (IDP) as an internal product so developers can self-create services, provision resources, and deploy along standardized golden paths.  
+> **Focus:** Translating product-level self-service requests into controlled, auditable, repeatable, and safely changeable infrastructure operations.
 
-## 1. Vì sao cần lớp ánh xạ?
+## 1. Why Do We Need a Mapping Layer?
 
-Giả sử nhóm phát triển ứng dụng **order-api** cần một môi trường staging:
+Suppose the **order-api** application team needs a staging environment:
 
-- Chạy dịch vụ web với cấu hình **small**, tối thiểu hai bản sao.
-- Có endpoint chỉ truy cập trong nội bộ.
-- Sử dụng kho đối tượng riêng tư để lưu hóa đơn trong 90 ngày.
-- Gắn tài nguyên với nhóm **commerce**, theo dõi trạng thái và chi phí.
+- Run a web service with the **small** configuration, minimum two replicas.
+- Expose an internal-only endpoint.
+- Use a private object store to retain invoices for 90 days.
+- Associate resources with the **commerce** team and track status and cost.
 
-Developer có thể mô tả nhu cầu đó trong developer portal hoặc qua self-service API. Nhưng bên dưới, nền tảng có thể cần tạo Kubernetes Deployment, Service và network policy; yêu cầu cloud provider cấp bucket; rồi cấu hình workload identity, quyền truy cập và dashboard.
+Developers can describe those needs in a developer portal or via a self-service API. Underneath, however, the platform may need to create a Kubernetes Deployment, Service, and network policy; request a cloud provider to provision a bucket; and configure workload identity, access permissions, and dashboards.
 
-Nếu giao diện bắt người dùng chọn từng Terraform module, subnet ID, định dạng IAM policy, resource group hay câu lệnh cloud CLI thì nền tảng chưa che được độ phức tạp của hạ tầng. Ngược lại, nếu portal chỉ có nút “Tạo” mà không có cách xác định *yêu cầu nào đi tới công cụ nào*, nền tảng sẽ khó duy trì tính nhất quán khi số nhóm và số môi trường tăng lên.
+If the interface forces users to pick individual Terraform modules, subnet IDs, IAM policy formats, resource groups, or cloud CLI commands, the platform has failed to hide infrastructure complexity. Conversely, if the portal merely has a "Create" button with no structured way to determine *which request goes to which tool*, the platform will struggle to maintain consistency as the number of teams and environments grows.
 
-**Lớp ánh xạ** (*capability mapping / provisioning resolution*) kết nối hai thế giới:
+The **mapping layer** (*capability mapping / provisioning resolution*) bridges two worlds:
 
-1. **Yêu cầu sản phẩm:** mục tiêu của developer — loại tài nguyên, kích cỡ, phạm vi truy cập, dữ liệu, môi trường, chủ sở hữu.
-2. **Hợp đồng năng lực:** những lựa chọn mà platform team cam kết hỗ trợ — profile, guardrails, giới hạn, trạng thái và hành vi vòng đời.
-3. **Cơ chế thực thi:** module Infrastructure as Code (IaC), Kubernetes operator, cloud API hoặc dịch vụ tài nguyên được quản lý phù hợp.
+1. **Product request:** the developer's goal — resource type, size, access scope, data, environment, owner.
+2. **Capability contract:** the choices the platform team commits to supporting — profiles, guardrails, limits, status, and lifecycle behavior.
+3. **Execution mechanism:** the appropriate Infrastructure as Code (IaC) module, Kubernetes operator, cloud API, or managed resource service.
 
-Việc ánh xạ phải **minh bạch ở cấp vận hành**, **ổn định ở cấp trải nghiệm người dùng** và **có thể kiểm thử**. Developer cần biết mình nhận được năng lực gì; đội platform cần biết chính xác backend nào đã được chọn, theo phiên bản nào và dựa trên quy tắc nào.
+Mapping must be **operationally transparent**, **stable at the user-experience level**, and **testable**. Developers need to know what capability they receive; the platform team needs to know exactly which backend was selected, at which version, and under which rules.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Thiết kế bản đồ từ **product capability** đến **provisioner** và tài nguyên thực tế.
-- Phân biệt khi nào dùng module IaC, API dịch vụ quản lý, controller hay cách kết hợp.
-- Mô hình hóa input, output, chính sách, điều kiện tương thích và phiên bản ánh xạ.
-- Tổ chức vòng đời cấp phát từ lập kế hoạch, tạo, quan sát, cập nhật đến thu hồi.
-- Kiểm soát quyền hạn, trạng thái, lỗi, chi phí và drift trên nhiều backend.
-- Đặt tiêu chí nghiệm thu, kiểm thử hợp đồng và chỉ số chất lượng cho tính năng ánh xạ.
+- Design a map from **product capability** to **provisioner** and actual resources.
+- Distinguish when to use IaC modules, managed service APIs, controllers, or a combination.
+- Model inputs, outputs, policies, compatibility conditions, and mapping versions.
+- Organize the provisioning lifecycle from planning, creation, observation, and updates to retirement.
+- Control permissions, status, errors, costs, and drift across multiple backends.
+- Establish acceptance criteria, contract tests, and quality metrics for the mapping capability.
 
-## 2. Từ “ý định” đến tài nguyên: ba loại hợp đồng
+## 2. From "Intent" to Resource: Three Types of Contracts
 
-Nên phân biệt ba lớp thay vì gom tất cả vào một tệp cấu hình:
+Three layers should be distinguished rather than cramming everything into a single configuration file:
 
-| Lớp | Ai sử dụng | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Who Uses It | Question to Answer | Example |
 |---|---|---|---|
-| **Product request** | Developer hoặc automation | Tôi cần loại năng lực nào và ở mức nào? | object-storage, class: standard-private |
-| **Capability contract** | Developer, platform product, policy engine | Lựa chọn này có nghĩa gì; điều kiện và đầu ra nào được bảo đảm? | Private bucket, có versioning, được cấp quyền bằng workload identity |
-| **Provisioner contract** | Platform API, resolver, controller | Backend nào thực hiện được; tham số, trạng thái và thao tác vòng đời là gì? | Terraform module object-store@3.2.1 hoặc managed object-storage service v2 |
+| **Product request** | Developer or automation | What kind of capability do I need and at what tier? | object-storage, class: standard-private |
+| **Capability contract** | Developer, platform product, policy engine | What does this choice mean; which conditions and outputs are guaranteed? | Private bucket, with versioning, authorized via workload identity |
+| **Provisioner contract** | Platform API, resolver, controller | Which backend implements it; what are the parameters, status, and lifecycle operations? | Terraform module object-store@3.2.1 or managed object-storage service v2 |
 
-Product request cần ít phụ thuộc vào công nghệ nhất có thể. Capability contract xác định **ngữ nghĩa của sản phẩm**; provisioner contract xác định **cách thực thi đã được kiểm soát**. Điều này cho phép platform team thay provider hoặc nâng module mà vẫn giữ lời hứa với developer, nếu có bằng chứng tương thích.
+The product request should depend on technology as little as possible. The capability contract defines **product semantics**; the provisioner contract defines **governed execution**. This allows the platform team to swap providers or upgrade modules while keeping its promise to developers, provided there is compatibility evidence.
 
-Ví dụ, lựa chọn **small** không phải một con số mơ hồ: catalog có thể công bố small trong một runtime cụ thể tương ứng với CPU/bộ nhớ, hạn mức và autoscaling xác định. Khi backend A không hỗ trợ đủ năng lực, resolver phải chọn backend tương thích khác hoặc trả lỗi rõ ràng; không được âm thầm giảm cấu hình mà vẫn báo thành công.
+For example, choosing **small** is not a vague number: the catalog can publish that `small` in a specific runtime corresponds to defined CPU/memory, limits, and autoscaling. When backend A does not support sufficient capability, the resolver must select another compatible backend or return a clear error; it must never silently downgrade the configuration while reporting success.
 
-### Phân biệt ánh xạ với cấp phát
+### Distinguishing Mapping from Provisioning
 
-- **Mapping/resolution:** xác định capability được yêu cầu, backend đích, phiên bản implementation, tham số đã chuẩn hóa và ràng buộc liên quan.
-- **Planning:** tính toán các thay đổi dự kiến, phụ thuộc, tác động chi phí/quyền hạn, trường hợp cần phê duyệt.
-- **Provisioning:** thực hiện các thay đổi với API/IaC/controller.
-- **Reconciliation:** so sánh trạng thái mong muốn và trạng thái thực, sửa sai lệch theo chính sách, phản hồi tiến độ.
-- **Publication:** xuất reference tài nguyên, điều kiện sẵn sàng, hướng dẫn kết nối và quan hệ sở hữu cho service catalog.
+- **Mapping/resolution:** identifies the requested capability, target backend, implementation version, normalized parameters, and related constraints.
+- **Planning:** computes expected changes, dependencies, cost/permission impacts, and cases requiring approval.
+- **Provisioning:** executes changes via API/IaC/controller.
+- **Reconciliation:** compares desired state with actual state, fixes deviations per policy, and reports progress.
+- **Publication:** exports resource references, readiness conditions, connection guides, and ownership relationships to the service catalog.
 
-Một phép ánh xạ có thể được tính **trước** khi cấp phát và phải đủ thông tin để kiểm tra, lý giải và audit. Nó chưa được coi là thành công chỉ vì đã tìm được tên module.
+A mapping can be computed **before** provisioning and must carry enough information to inspect, explain, and audit. It is not considered successful merely because a module name was found.
 
-## 3. Kiến trúc đề xuất cho một IDP
+## 3. Recommended Architecture for an IDP
 
 ~~~mermaid
 flowchart TD
     Developer["Developer: Portal / API / GitOps"] --> Intake["Platform API"]
     Catalog["Service Catalog: capability + profile + contract version"] --> Intake
-    Intake --> Identity["AuthN / AuthZ + chuẩn hóa request"]
-    Identity --> Policy["Policy, quota, ngân sách, data residency"]
-    Policy -->|Từ chối| Reject["Rejected: lý do + hướng xử lý"]
-    Policy -->|Được phép| Resolver["Capability Resolver + Mapping Registry"]
+    Intake --> Identity["AuthN / AuthZ + request normalization"]
+    Identity --> Policy["Policy, quota, budget, data residency"]
+    Policy -->|Denied| Reject["Rejected: reason + remediation"]
+    Policy -->|Allowed| Resolver["Capability Resolver + Mapping Registry"]
     Registry["Implementation Registry: backend + version + constraints"] --> Resolver
-    Resolver -->|Không có lựa chọn phù hợp| Unsupported["Unsupported / mapping conflict"]
+    Resolver -->|No suitable option| Unsupported["Unsupported / mapping conflict"]
     Resolver --> Plan["Plan + dependency graph + operation ID"]
     Plan --> Workflow["Workflow / Reconciler"]
     Workflow --> IaC["IaC Adapter: Terraform / OpenTofu"]
@@ -81,45 +81,45 @@ flowchart TD
     Service --> Observe
     Controller --> Observe
     Observe --> Status["Status + output references + audit"]
-    Observe -->|Cần reconcile| Workflow
+    Observe -->|Needs reconcile| Workflow
     Status --> Developer
 ~~~
 
-Ở kiến trúc này:
+In this architecture:
 
-- **Service catalog** công bố khả năng được hỗ trợ như compute, mạng, lưu trữ và template tạo dịch vụ.
-- **Mapping registry** lưu quan hệ từ capability tới các implementation có phiên bản và điều kiện áp dụng.
-- **Resolver** chọn một implementation hợp lệ theo quy tắc có thể kiểm chứng.
-- **Policy engine** chịu trách nhiệm cho quyền, quota, dữ liệu và các quy tắc an toàn chung, không được bị bỏ qua khi gọi trực tiếp API.
-- **Provisioner adapter** cô lập giao diện backend; cùng một workflow có thể làm việc với IaC runner, cloud API hoặc controller.
-- **Operation store** giữ request, lựa chọn ánh xạ, trạng thái, sự kiện và dữ liệu cần thiết để xử lý lại an toàn.
+- **Service catalog** publishes supported capabilities such as compute, networking, storage, and service-creation templates.
+- **Mapping registry** stores relationships from capabilities to versioned implementations and applicability rules.
+- **Resolver** selects a valid implementation using verifiable rules.
+- **Policy engine** owns permissions, quotas, data rules, and shared safety guardrails, and cannot be bypassed via direct API calls.
+- **Provisioner adapter** isolates backend interfaces; the same workflow can interact with an IaC runner, a cloud API, or a controller.
+- **Operation store** retains requests, mapping selections, states, events, and data needed for safe reprocessing.
 
-Không nhất thiết mọi IDP đều phải triển khai thành sáu dịch vụ mạng riêng. Với quy mô nhỏ, các chức năng trên có thể là module trong một control plane. Ranh giới **hợp đồng và trách nhiệm** quan trọng hơn số microservice.
+Not every IDP needs to be deployed as six separate networked services. At smaller scale, these functions can be modules within a single control plane. **Contract and responsibility boundaries** matter more than microservice count.
 
-## 4. Thiết kế catalog của các năng lực cấp phát
+## 4. Designing the Catalog of Provisionable Capabilities
 
-Trước khi viết thuật toán chọn module, platform team phải công bố **tập năng lực hợp lệ**.
+Before writing module-selection algorithms, the platform team must publish the **set of valid capabilities**.
 
-Một entry catalog nên có các nhóm thuộc tính sau:
+A catalog entry should contain the following attribute groups:
 
-| Nhóm thuộc tính | Ví dụ | Lý do |
+| Attribute Group | Example | Why |
 |---|---|---|
-| Tên và phiên bản | object-storage / v1 | Xác định hợp đồng công khai |
-| Kiểu tài nguyên | object, block, network, compute, database | Ngăn ánh xạ nhầm lớp tài nguyên |
-| Profile | standard-private, archive-private | Giới hạn tập lựa chọn được hỗ trợ |
-| Môi trường | dev, staging, prod | Áp dụng SLO và policy tương ứng |
-| Vị trí/tuân thủ | region cho phép, mức lưu trú dữ liệu | Tránh chuyển dữ liệu sang nơi không được phép |
-| Tính năng bắt buộc | encryption, private access, versioning | Đánh giá tương thích thực sự |
-| Input & default | retentionDays, size, capacity | Tạo biểu mẫu và validation |
-| Output | resourceRef, accessBindingRef, endpoint | Cho phép tích hợp mà không lộ bí mật |
-| Vòng đời | create, update, resize, delete, retain | Tránh hứa thao tác backend không hỗ trợ |
-| Chủ sở hữu và hỗ trợ | team, tài liệu, đường escalation | Vận hành như một sản phẩm nội bộ |
+| Name and version | object-storage / v1 | Identifies the public contract |
+| Resource kind | object, block, network, compute, database | Prevents mapping to the wrong resource class |
+| Profile | standard-private, archive-private | Bounds the set of supported choices |
+| Environment | dev, staging, prod | Applies matching SLOs and policies |
+| Location/compliance | allowed regions, data residency level | Avoids moving data to disallowed places |
+| Required features | encryption, private access, versioning | Evaluates true compatibility |
+| Inputs & defaults | retentionDays, size, capacity | Drives form generation and validation |
+| Outputs | resourceRef, accessBindingRef, endpoint | Enables integration without exposing secrets |
+| Lifecycle | create, update, resize, delete, retain | Avoids promising unsupported backend operations |
+| Owner and support | team, docs, escalation path | Operates as an internal product |
 
-**Version hợp đồng** không nhất thiết trùng **version module IaC**. Một capability v1 có thể được cung cấp bởi module v3 hoặc adapter dịch vụ v2, miễn còn đạt yêu cầu contract. Ngược lại, nâng module major version có thể thay đổi ngữ nghĩa và cần migration cho các tài nguyên đã tồn tại.
+The **contract version** does not have to match the **IaC module version**. Capability v1 can be served by module v3 or service adapter v2, as long as it still meets the contract. Conversely, bumping a module major version may alter semantics and require migration for existing resources.
 
-### Ví dụ request từ developer
+### Example Developer Request
 
-Định dạng sau là **schema minh họa dành cho bài học**, không phải chuẩn của Kubernetes, Backstage, Terraform hay nhà cung cấp nào:
+The following format is an **illustrative schema for learning**, not a standard of Kubernetes, Backstage, Terraform, or any provider:
 
 ~~~yaml
 apiVersion: platform.example.org/v1
@@ -151,19 +151,19 @@ spec:
         retentionDays: 90
 ~~~
 
-Người dùng không chọn Terraform workspace, module source, cloud account hay subnet cụ thể. Những thông tin đó được quy định qua catalog, cấu hình vùng, chính sách và implementation registry của đội platform.
+Users do not select a specific Terraform workspace, module source, cloud account, or subnet. Those details are governed by the platform team's catalog, regional configurations, policies, and implementation registry.
 
-### Đầu vào chuẩn hóa
+### Normalized Inputs
 
-Resolver nên nhận một cấu trúc **đã validate và chuẩn hóa**: owner ID hợp lệ, region được phép, profile từ catalog, giá trị mặc định đã áp dụng, danh tính người yêu cầu và phiên bản capability được pin. Ví dụ, một request không khai báo exposure có thể được chuẩn hóa thành **internal** nếu hợp đồng nói rõ đó là default.
+The resolver should receive a **validated and normalized** structure: valid owner ID, allowed region, catalog profile, applied defaults, requester identity, and pinned capability version. For example, a request omitting exposure can be normalized to **internal** if the contract states that as the default.
 
-Tuy nhiên, default không được tự tạo giả định có rủi ro cao. Hệ thống không nên tự suy đoán region cho dữ liệu chịu quy định lưu trú, hoặc tự suy đoán chính sách xóa dữ liệu production khi người dùng không khai báo.
+However, defaults must not make high-risk assumptions. The system must not guess a region for data subject to residency regulations, or guess a production data deletion policy when the user omits it.
 
-## 5. Mapping registry: dữ liệu để lựa chọn backend
+## 5. Mapping Registry: Data for Backend Selection
 
-Registry nên lưu **implementation** như một đối tượng có danh tính và phiên bản, thay vì tạo chuỗi if/else rải rác trong portal, API và workflow.
+The registry should store each **implementation** as an identifiable, versioned object rather than scattering if/else chains across portal, API, and workflows.
 
-Ví dụ cấu hình nội bộ minh họa:
+Illustrative internal configuration example:
 
 ~~~yaml
 apiVersion: platform.example.org/v1
@@ -204,25 +204,25 @@ spec:
   ownerTeam: platform-storage
 ~~~
 
-Ví dụ trên cho thấy mapping đủ thông tin để lựa chọn và gọi module; các đường dẫn như **request.spec.resources.storage.versioning** là cú pháp quy ước trong ví dụ, không phải ngôn ngữ expression có sẵn. Trong hệ thống thật cần định nghĩa, kiểm thử kiểu dữ liệu và giới hạn rõ **ngôn ngữ binding**; tuyệt đối không chạy expression tùy ý do người dùng tự cung cấp.
+The example shows a mapping with enough information to select and invoke a module; paths like **request.spec.resources.storage.versioning** are illustrative convention syntax, not a built-in expression language. In a real system, the **binding language** must be defined, type-checked, and strictly bounded; never evaluate arbitrary user-supplied expressions.
 
-**Registry không thay thế catalog.** Catalog công bố những gì developer được dùng. Registry ghi nhận các cách triển khai cụ thể để hiện thực lời hứa đó. Một profile có thể có nhiều implementation cho các region hoặc thế hệ hạ tầng khác nhau.
+**The registry does not replace the catalog.** The catalog publishes what developers may use. The registry records concrete implementations that fulfill that promise. A single profile can have multiple implementations for different regions or infrastructure generations.
 
-### Thuật toán lựa chọn
+### Selection Algorithm
 
-Một resolver có thể đi qua các bước xác định:
+A resolver can walk through deterministic steps:
 
-1. Tìm các implementation có cùng **capability** và **contractVersion** được chấp nhận.
-2. Lọc theo môi trường, region, loại runtime và những tính năng bắt buộc.
-3. Loại những implementation đang bị ngừng hỗ trợ hoặc không có quyền áp dụng trong tenant/account.
-4. Kiểm tra ràng buộc quota, policy và dữ liệu nhạy cảm trước khi tạo plan.
-5. Chọn theo quy tắc ưu tiên **công khai, có phiên bản**: ví dụ region affinity, khả năng sẵn sàng, lớp dịch vụ và chính sách chi phí.
-6. Nếu không có lựa chọn phù hợp, trả **CAPABILITY_UNAVAILABLE** cùng điều kiện thiếu. Nếu còn nhiều lựa chọn đồng hạng mà không có quy tắc phân giải, trả **MAPPING_AMBIGUOUS** và chặn cấp phát.
-7. Ghi lại **mappingRevision, implementation ID/version** và lý do lựa chọn vào operation để dễ tái hiện.
+1. Find implementations matching the **capability** and accepted **contractVersion**.
+2. Filter by environment, region, runtime type, and required features.
+3. Exclude deprecated implementations or those lacking permission in the target tenant/account.
+4. Check quota, policy, and sensitive-data constraints before building a plan.
+5. Select using **published, versioned priority rules**: e.g., region affinity, availability, service tier, and cost policy.
+6. If no suitable option exists, return **CAPABILITY_UNAVAILABLE** with the missing conditions. If multiple tied options remain with no tie-breaker rule, return **MAPPING_AMBIGUOUS** and block provisioning.
+7. Record **mappingRevision, implementation ID/version**, and selection rationale in the operation for reproducibility.
 
-Với workload production, **không tự động chuyển sang region khác** chỉ để tạo thành công khi thay đổi này ảnh hưởng cư trú dữ liệu, độ trễ hoặc hợp đồng vận hành. Fallback chỉ hợp lệ nếu được mô tả và người dùng đã đồng ý từ trước.
+For production workloads, **do not automatically fail over to another region** just to make creation succeed when that change affects data residency, latency, or operational contracts. Fallback is only valid if documented and agreed to by the user in advance.
 
-### Pseudocode cho resolver
+### Resolver Pseudocode
 
 ~~~text
 resolve(request, catalog, registry, policy):
@@ -255,88 +255,88 @@ resolve(request, catalog, registry, policy):
     )
 ~~~
 
-Resolver phải quyết định dựa trên dữ liệu đầu vào được lưu lại và quy tắc phiên bản xác định. Trường hợp thông tin capacity thay đổi giữa lúc lập plan và lúc apply có thể gây thất bại; đó là điều phải xử lý ở bước cấp phát, không phải lý do để giấu việc đổi backend.
+The resolver must decide based on persisted input data and deterministic versioned rules. Capacity information changing between planning and apply can cause failures; that must be handled during provisioning, not used as a reason to hide a backend swap.
 
-## 6. Chọn module IaC, dịch vụ quản lý hay controller?
+## 6. Choosing an IaC Module, Managed Service, or Controller?
 
-Không có một backend tối ưu cho mọi capability. **IaC** quản lý cấu hình và thay đổi cơ sở hạ tầng thông qua desired state và state/plan. **Managed service API** phù hợp khi sản phẩm tài nguyên đã được nhà cung cấp quản lý và có giao diện chuyên dụng. **Controller/operator** phù hợp khi tài nguyên cần liên tục đối soát trong cluster hoặc một control plane chạy lâu dài.
+No single backend is optimal for every capability. **IaC** manages infrastructure configuration and changes through desired state and state/plan. **Managed service APIs** fit when a resource product is already provider-managed with a dedicated interface. **Controllers/operators** fit when resources require continuous reconciliation inside a cluster or long-running control plane.
 
-| Tiêu chí | Module IaC | Managed service API | Controller/operator |
+| Criterion | IaC Module | Managed Service API | Controller/Operator |
 |---|---|---|---|
-| Công việc tiêu biểu | Bucket, VPC, IAM, DNS, cluster nền tảng | Tạo database instance, tenant, stream, namespace qua API sản phẩm | Deployment, service, secret reference, CRD |
-| Mô hình trạng thái | State + plan/apply của runner | Resource ID và trạng thái do API trả về | Desired/observed state và reconcile loop |
-| Nhịp thay đổi | Thường theo operation/batch | Bất đồng bộ theo API/provider | Thường xuyên, event-driven hoặc periodic |
-| Điểm cần kiểm soát | Lock, state, plan, provider version | API quota, idempotency, eventual consistency | CRD/schema, reconciliation, quyền controller |
-| Tình huống rủi ro | Trôi state, đổi module, tài nguyên bị thay thế | Rate limit, timeout, tài nguyên tạo một phần | Reconcile loop lỗi, resource finalizer kẹt |
-| Cách xuất kết quả | Module outputs không nhạy cảm | Provider resource reference/endpoint | Conditions, references, observed generation |
+| Typical tasks | Buckets, VPCs, IAM, DNS, foundational clusters | Creating database instances, tenants, streams, namespaces via product API | Deployments, services, secret references, CRDs |
+| State model | Runner state + plan/apply | Resource ID and status returned by API | Desired/observed state and reconcile loop |
+| Change cadence | Typically per operation/batch | Asynchronous per API/provider | Frequent, event-driven or periodic |
+| Control points | Locking, state, plan, provider version | API quotas, idempotency, eventual consistency | CRD/schema, reconciliation, controller permissions |
+| Risk scenarios | State drift, module swaps, resource replacement | Rate limits, timeouts, partially created resources | Broken reconcile loops, stuck resource finalizers |
+| Output style | Non-sensitive module outputs | Provider resource reference/endpoint | Conditions, references, observed generation |
 
-Các công nghệ **không loại trừ nhau**. Một workflow có thể dùng IaC tạo bucket, API dịch vụ để đăng ký quyền truy cập, rồi controller tạo cấu hình kết nối ứng dụng. Trong thiết kế này, mỗi resource phải có **một chủ sở hữu desired state rõ ràng**; nếu hai cơ chế cùng chỉnh thuộc tính của một tài nguyên, chúng có thể liên tục ghi đè lẫn nhau.
+These technologies are **not mutually exclusive**. A workflow can use IaC to create a bucket, a service API to register access permissions, and a controller to generate application connection configs. In such designs, each resource must have **one clear desired-state owner**; if two mechanisms edit properties of the same resource, they can continuously overwrite each other.
 
-### Khi ưu tiên module IaC
+### When to Prefer IaC Modules
 
-Dùng module IaC khi cần quản lý tài nguyên cơ sở hạ tầng có cấu hình có thể khai báo, thay đổi thông qua plan, tài nguyên phụ thuộc theo đồ thị, và có quy trình review/kiểm soát thay đổi chuẩn. Ví dụ: bucket hoặc mạng riêng có cấu hình tương đối ổn định.
+Use IaC modules when managing foundational infrastructure with declarative configuration, plan-based changes, dependency-graph resources, and standard change review/control processes—for example, buckets or private networks with relatively stable configurations.
 
-Module IaC **không tự động giải quyết** quota, quyền, lưu state, khóa đồng thời, drift, policy, quá trình nâng phiên bản hay xóa dữ liệu. Những phần này thuộc nền tảng điều phối và vận hành.
+IaC modules **do not automatically solve** quotas, permissions, state storage, concurrency locking, drift, policies, version upgrades, or data deletion. Those belong to the orchestration and operations platform.
 
-### Khi ưu tiên dịch vụ cấp phát tài nguyên
+### When to Prefer a Resource Provisioning Service
 
-Dùng adapter tới API của dịch vụ quản lý khi dịch vụ đó có hợp đồng vòng đời, khả năng quan sát, SLA riêng và logic nghiệp vụ vượt quá phạm vi cấu hình IaC; ví dụ hệ thống cấp database tenant nội bộ, Kafka topic dùng chung hoặc một dịch vụ dữ liệu có policy đặc thù.
+Use an adapter to a managed service API when that service has its own lifecycle contract, observability, SLA, and business logic beyond IaC configuration scope—for example, an internal database tenant provisioning system, shared Kafka topics, or a specialized data service with specific policies.
 
-Platform team cần kiểm tra API có tạo bất đồng bộ không, idempotency thực sự ra sao, có hỗ trợ update/delete không và cách trả trạng thái. **API trả 202 Accepted chỉ xác nhận tiếp nhận yêu cầu**, không chứng minh tài nguyên đã sẵn sàng.
+The platform team must verify whether the API creates asynchronously, how idempotency actually behaves, whether update/delete are supported, and how status is returned. **An API returning 202 Accepted only confirms request acceptance**, not that the resource is ready.
 
-### Khi ưu tiên controller/operator
+### When to Prefer a Controller/Operator
 
-Dùng controller khi tài nguyên cần được liên tục duy trì trong một hệ thống có control loop, ví dụ Deployment hoặc một Custom Resource trong Kubernetes. Controller phải có RBAC tối thiểu, quy tắc trạng thái rõ ràng, cơ chế finalizer/deletion và giới hạn phạm vi reconcile.
+Use a controller when resources must be continuously maintained inside a system with a control loop, such as a Kubernetes Deployment or Custom Resource. Controllers must have least-privilege RBAC, clear status rules, finalizer/deletion handling, and bounded reconciliation scope.
 
-Đối với controller, **reconcile** không chỉ là “chạy IaC lại mỗi lần có sự kiện”. Nó cần so sánh trạng thái đã quan sát với mong muốn, hành động an toàn và công bố conditions mà người dùng hiểu được.
+For a controller, **reconcile** does not mean simply "re-run IaC on every event." It must compare observed state against desired state, act safely, and publish conditions users can understand.
 
-## 7. Ánh xạ ba năng lực: compute, mạng và lưu trữ
+## 7. Mapping Three Capabilities: Compute, Network, and Storage
 
-Để tránh thiết kế registry chung chung, hãy xem ba tình huống cần nhiều loại backend.
+To avoid generic registry designs, let's examine three scenarios requiring multiple backend types.
 
-### 7.1. Compute: profile nhỏ thành workload được chạy
+### 7.1. Compute: Small Profile to Running Workload
 
-**Yêu cầu:** container-service, profile small, hai replica, môi trường staging.
+**Request:** `container-service`, profile `small`, two replicas, staging environment.
 
-**Quy tắc mapping:**
+**Mapping rules:**
 
-- Nếu environment chạy trên cụm container được platform hỗ trợ và profile small tồn tại, ánh xạ sang template workload đã được platform quản lý.
-- Profile small được catalog gắn với request/limit CPU và RAM, chính sách autoscaling, lịch cập nhật; không yêu cầu developer chọn node group.
-- Adapter dùng controller hoặc chart/module của platform để tạo/điều chỉnh Deployment, ServiceAccount, service discovery và telemetry.
-- Chỉ báo Ready khi controller đã quan sát spec mới và đạt điều kiện tài nguyên đã cam kết; phân biệt **workload Ready** với **lệnh apply được chấp nhận**.
+- If the environment runs on a platform-supported container cluster and the `small` profile exists, map to the platform-managed workload template.
+- The `small` profile is bound in the catalog to CPU and RAM requests/limits, autoscaling policy, and update schedule; developers are not asked to pick a node group.
+- The adapter uses a platform controller or chart/module to create/adjust the Deployment, ServiceAccount, service discovery, and telemetry.
+- Report Ready only when the controller has observed the new spec and met committed resource conditions; distinguish **workload Ready** from **apply command accepted**.
 
-**Không được suy ra:** Kubernetes luôn là giải pháp; trong sản phẩm có cả serverless, resolver phải căn cứ runtime/capability được công bố và ràng buộc về timeout, concurrency, scale-to-zero.
+**Do not assume:** Kubernetes is always the answer; if the product also includes serverless, the resolver must inspect published runtime/capability rules and constraints on timeouts, concurrency, and scale-to-zero.
 
-### 7.2. Mạng: ý định truy cập thành chính sách kết nối
+### 7.2. Network: Access Intent to Connectivity Policy
 
-**Yêu cầu:** order-api có endpoint internal, checkout-api được phép gọi; không cho truy cập công khai.
+**Request:** `order-api` has an internal endpoint; `checkout-api` is allowed to call it; no public access.
 
-**Quy tắc mapping:**
+**Mapping rules:**
 
-- Định danh nguồn là **service identity**, không chỉ IP tĩnh hoặc tên hiển thị.
-- Resolver chọn implementation mạng hợp lệ cho vùng và runtime đang dùng.
-- Adapter cấu hình internal Service/DNS, network policy, firewall rule hoặc service mesh authorization tùy backend.
-- Nếu tạo policy cần endpoint hoặc danh tính có trước, workflow phải thể hiện quan hệ phụ thuộc.
-- Kiểm thử lưu lượng từ caller được phép và caller không được phép để xác nhận chính sách thực tế.
+- The source identifier is a **service identity**, not just a static IP or display name.
+- The resolver chooses a valid networking implementation for the active region and runtime.
+- The adapter configures an internal Service/DNS, network policy, firewall rules, or service mesh authorization depending on the backend.
+- If creating a policy requires an endpoint or identity to exist first, the workflow must represent that dependency.
+- Test traffic from an allowed caller and a disallowed caller to verify effective policy.
 
-**Không được suy ra:** kết nối mạng được cho phép đồng nghĩa với quyền đọc dữ liệu. Nhiều hệ thống còn cần mTLS, token hoặc ứng dụng tự kiểm tra authorization.
+**Do not assume:** permitted network connectivity equals permission to read data. Many systems also require mTLS, tokens, or application-level authorization checks.
 
-### 7.3. Lưu trữ: profile “private” thành kho dữ liệu an toàn
+### 7.3. Storage: "Private" Profile to Secure Data Store
 
-**Yêu cầu:** object-storage standard-private, versioning, retention 90 ngày.
+**Request:** `object-storage` `standard-private`, versioning, 90-day retention.
 
-**Quy tắc mapping:**
+**Mapping rules:**
 
-- Resolver chọn implementation đáp ứng region và tính năng bắt buộc: private access, mã hóa và policy vòng đời tương thích.
-- Adapter IaC có thể tạo bucket và policy; adapter managed service có thể tạo namespace lưu trữ và cấp access binding riêng.
-- Đầu ra trả **storageRef** và **accessBindingRef**, không trả access key tĩnh trực tiếp.
-- Phải diễn giải chính xác retention: **lifecycle expiration, object lock/immutable retention và backup là những chức năng khác nhau**. Nếu sản phẩm hứa dữ liệu không thể bị xóa trong 90 ngày, mapping phải chọn backend và cấu hình thực sự hỗ trợ cam kết đó; đặt expirationDays=90 chưa đủ.
+- The resolver picks an implementation satisfying the region and required features: private access, encryption, and compatible lifecycle policies.
+- An IaC adapter can create the bucket and policy; a managed service adapter can create a storage namespace and issue a private access binding.
+- Outputs return **storageRef** and **accessBindingRef**, never static access keys directly.
+- Retention must be interpreted accurately: **lifecycle expiration, object lock/immutable retention, and backups are distinct capabilities**. If the product promises data cannot be deleted for 90 days, the mapping must select a backend and configuration that truly enforce that commitment; setting `expirationDays=90` is not enough.
 
-**Rủi ro cần chặn:** tự chuyển từ private sang public khi backend không hỗ trợ quyền riêng tư, tắt mã hóa để tiết kiệm chi phí, hoặc xóa bucket đang có dữ liệu vì thay đổi tên tài nguyên.
+**Risks to block:** silently switching from private to public when a backend lacks private permissions, disabling encryption to save cost, or deleting a populated bucket due to a resource name change.
 
-## 8. Ví dụ triển khai: adapter IaC
+## 8. Implementation Example: IaC Adapter
 
-Giả sử implementation cho object-storage dùng Terraform. Một **root module do platform quản lý** có thể gọi module đã được duyệt:
+Suppose the object-storage implementation uses Terraform. A **platform-managed root module** can invoke an approved module:
 
 ~~~hcl
 terraform {
@@ -362,22 +362,22 @@ output "access_binding_ref" {
 }
 ~~~
 
-Đây là **đoạn minh họa cấu trúc root module**. Nó giả định module nội bộ có những biến và outputs nêu trên; không thể chạy độc lập nếu chưa định nghĩa variables, providers, backend state và module thực. Nguồn Git ví dụ không phải một kho module công khai có thật.
+This is an **illustrative root-module structure snippet**. It assumes the internal module exposes those variables and outputs; it cannot run standalone without defining variables, providers, backend state, and an actual module. The example Git source is not a real public module repository.
 
-Luồng platform chuẩn nên bao gồm:
+A standard platform flow should include:
 
-1. **Tạo plan dựa trên resolved mapping:** gắn request ID, resource ID, owner, implementation version và các biến đã chuẩn hóa.
-2. **Kiểm tra plan:** nhận diện tạo/sửa/thay thế/xóa; chặn hành động nguy hiểm như replace bucket production nếu chưa có chính sách phê duyệt phù hợp.
-3. **Chạy apply qua runner có quyền giới hạn:** môi trường thực thi được phân quyền theo account/tenant, lưu thông tin kiểm toán và kiểm soát concurrency.
-4. **Lưu state an toàn:** backend state mã hóa, phân quyền, versioning/backup theo yêu cầu vận hành và khóa đồng thời hoặc biện pháp bảo vệ tương đương.
-5. **Quan sát kết quả:** xác nhận resource thực tồn tại, compliance và liên kết được thiết lập; xử lý eventual consistency ở provider.
-6. **Xuất output reference:** ánh xạ output của module sang output contract của capability; tránh đưa credentials ra API, portal hoặc log.
+1. **Generate a plan from the resolved mapping:** attach request ID, resource ID, owner, implementation version, and normalized variables.
+2. **Inspect the plan:** detect create/modify/replace/delete; block dangerous actions such as replacing a production bucket without appropriate approval policies.
+3. **Run apply via a least-privilege runner:** the execution environment is scoped per account/tenant, records audit information, and controls concurrency.
+4. **Store state safely:** encrypted state backend, access control, versioning/backups per operational requirements, and concurrency locking or equivalent protection.
+5. **Observe outcomes:** verify the actual resource exists, compliance passes, and links are established; handle provider eventual consistency.
+6. **Publish output references:** map module outputs to the capability's output contract; keep credentials out of APIs, portals, or logs.
 
-**Chú ý về state:** khóa state ngăn hai lần apply đồng thời sửa một state nhưng không tự ngăn hai state khác nhau cùng quản lý một resource. Cần ID tài nguyên và quy tắc ownership thống nhất trên registry/service catalog.
+**Note on state:** state locking prevents two concurrent applies from modifying the same state, but does not by itself prevent two different states from managing the same resource. Unified resource IDs and ownership rules in the registry/service catalog are required.
 
-**Chú ý về secrets:** đánh dấu Terraform output là sensitive chỉ giới hạn cách hiển thị trong một số giao diện; giá trị vẫn có thể tồn tại trong state. Vì vậy nên ưu tiên **identity-based access** và tham chiếu tới secret manager thay vì chuyển raw secret qua output.
+**Note on secrets:** marking a Terraform output as sensitive only restricts display in certain interfaces; the value can still exist in state. Prefer **identity-based access** and references to a secret manager instead of passing raw secrets through outputs.
 
-### Mapping đầu ra ở cấp sản phẩm
+### Output Mapping at the Product Level
 
 ~~~yaml
 status:
@@ -398,13 +398,13 @@ status:
       status: "True"
 ~~~
 
-Các URI và status field chỉ là ví dụ. Chúng cần là **tham chiếu bền vững ở cấp platform**, có khả năng phân quyền khi tra cứu; không bắt consumer phụ thuộc vào tên bucket cloud hoặc địa chỉ cụm nếu product contract không yêu cầu.
+URIs and status fields are illustrative only. They must be **durable platform-level references**, capable of authorization checks upon lookup; do not force consumers to depend on cloud bucket names or cluster addresses unless the product contract requires it.
 
-## 9. Ví dụ triển khai: adapter dịch vụ quản lý
+## 9. Implementation Example: Managed Service Adapter
 
-Giả sử IDP dùng một dịch vụ database nội bộ có API để tạo database tenant. Developer yêu cầu **managed-postgres / small / private**. Resolver chọn adapter **db-service-v2** nếu vùng, backup và SLA của dịch vụ phù hợp capability contract.
+Suppose the IDP uses an internal database service with an API to provision database tenants. A developer requests **managed-postgres / small / private**. The resolver picks adapter **db-service-v2** if the service's region, backups, and SLA satisfy the capability contract.
 
-Một adapter có thể tuân theo giao diện nghiệp vụ như sau:
+An adapter can follow a business interface like this:
 
 ~~~text
 interface Provisioner {
@@ -417,9 +417,9 @@ interface Provisioner {
 }
 ~~~
 
-Đây là pseudocode cho **hợp đồng adapter**, không phải API chuẩn của một sản phẩm. Một implementation có thể gộp apply/update vào reconcile, hoặc không hỗ trợ plan chính xác. Nếu backend không trả plan chi tiết, giao diện phải nêu giới hạn ước lượng thay đổi; không giả lập độ chắc chắn.
+This is pseudocode for an **adapter contract**, not a standard product API. An implementation may fold apply/update into reconcile, or may not support exact plans. If a backend cannot return a detailed plan, the interface must state the limits of change estimation rather than fabricating certainty.
 
-Giả sử dịch vụ database nhận:
+Suppose the database service receives:
 
 ~~~http
 POST /internal/v2/database-tenants
@@ -440,15 +440,15 @@ Location: /internal/v2/operations/db-381
 { "operationId": "db-381", "state": "Provisioning" }
 ~~~
 
-Platform workflow phải poll hoặc nhận event cho đến khi tài nguyên **Ready**, rồi kiểm chứng endpoint, quyền truy cập và policy đã được áp dụng. **Location** chứa đường dẫn operation để theo dõi; trạng thái 202 chưa có nghĩa database phục vụ được ứng dụng.
+The platform workflow must poll or listen for events until the resource is **Ready**, then verify the endpoint, access permissions, and applied policies. **Location** holds the operation path for tracking; a 202 status does not mean the database can serve the application yet.
 
-Khi timeout, adapter không được tự gửi nhiều yêu cầu POST thiếu idempotency và có nguy cơ tạo nhiều tenant. Cần truy vấn lại theo **resourceId** hoặc idempotency key nếu dịch vụ hỗ trợ, rồi đối soát kết quả.
+On timeout, the adapter must not blindly fire multiple POST requests without idempotency and risk creating duplicate tenants. It must query by **resourceId** or idempotency key if supported by the service, then reconcile the outcome.
 
-Một resource đã có dữ liệu yêu cầu cách xử lý **update/delete** khác với resource compute tạm thời. Adapter phải tôn trọng quy tắc backup, thời gian giữ, xác nhận xóa và quy trình chuyển giao dữ liệu; không thực hiện “rollback = delete” mù quáng.
+A stateful resource with data requires different **update/delete** handling than ephemeral compute. The adapter must honor backup rules, retention windows, deletion confirmations, and data handover workflows; never perform a blind "rollback = delete."
 
-## 10. Lập kế hoạch phụ thuộc và vòng đời của nhiều tài nguyên
+## 10. Dependency Planning and Multi-Resource Lifecycles
 
-Một request ServiceEnvironment thường ánh xạ thành **nhiều operation phụ thuộc nhau**, không phải một lệnh gọi độc lập:
+A `ServiceEnvironment` request typically maps to **multiple interdependent operations**, not a single standalone call:
 
 ~~~mermaid
 flowchart LR
@@ -463,197 +463,197 @@ flowchart LR
     H --> I["Observe conditions + publish Ready"]
 ~~~
 
-Thứ tự trên chỉ minh họa. Tùy backend, có thể tạo workload trước rồi hoàn thiện policy, hoặc chạy nhiều nhánh song song sau khi đã có identity. Resolver/workflow phải xây **đồ thị phụ thuộc** từ ràng buộc thật, không ghép nối tài nguyên theo thứ tự tên trong YAML.
+The order above is illustrative only. Depending on the backend, the workload may be created first and policies finalized later, or multiple branches may run in parallel once identity exists. The resolver/workflow must build a **dependency graph** from real constraints rather than ordering resources alphabetically or by YAML key order.
 
-### Trạng thái của operation và của resource
+### Operation State vs. Resource State
 
-Cần ghi riêng:
+Record separately:
 
 - **Operation state:** Pending, Validating, Planned, Applying, Verifying, Succeeded, Failed, Cancelled.
-- **Resource state:** Pending, Reconciling, Ready, Degraded, Deleting, Deleted, hoặc trạng thái tương ứng do hợp đồng định nghĩa.
-- **Conditions:** ví dụ PolicyAccepted, NetworkReady, StorageAccessReady; mỗi condition có thời điểm quan sát, reason và thông tin hữu ích.
+- **Resource state:** Pending, Reconciling, Ready, Degraded, Deleting, Deleted, or corresponding contract-defined states.
+- **Conditions:** e.g., PolicyAccepted, NetworkReady, StorageAccessReady; each condition carries an observation timestamp, reason, and helpful details.
 
-Một yêu cầu cập nhật có thể **Failed** trong khi workload phiên bản cũ vẫn **Ready**. Nếu trả chung một nhãn “Failed” mà không phân biệt, developer có thể tưởng ứng dụng đang ngừng hoạt động.
+An update operation can be **Failed** while the previous version of the workload remains **Ready**. Returning a single generic "Failed" label without distinction can mislead developers into thinking their application is down.
 
-### Các bất biến vận hành
+### Operational Invariants
 
-| Bất biến | Cách đạt được |
+| Invariant | How to Achieve It |
 |---|---|
-| Một resource có một owner rõ ràng | Stable resource ID, metadata team và resource inventory |
-| Request lặp không tạo tài nguyên trùng | Idempotency key, state lookup, reconcile |
-| Cấp phát lại sau lỗi không phá hủy dữ liệu | Tách create/update/delete; compensation theo loại dữ liệu |
-| Thay đổi không vượt quyền | RBAC/ABAC tại platform API và quyền tối thiểu tại runner |
-| Không đánh dấu Ready quá sớm | Kiểm tra conditions và observedGeneration |
-| Không âm thầm đổi backend | Pin mapping revision, ghi lại selection, migration có chủ đích |
-| Có thể truy dấu người ra quyết định | Audit request, policy decision, plan, adapter, operation |
+| Every resource has one clear owner | Stable resource ID, team metadata, and resource inventory |
+| Repeated requests do not create duplicate resources | Idempotency keys, state lookup, reconciliation |
+| Re-provisioning after failure does not destroy data | Separate create/update/delete; data-aware compensation |
+| Changes cannot escalate privileges | RBAC/ABAC at the platform API and least privilege at the runner |
+| Never mark Ready prematurely | Verify conditions and `observedGeneration` |
+| Never silently swap backends | Pin mapping revisions, record selection, intentional migrations |
+| Decision-makers are traceable | Audit request, policy decision, plan, adapter, operation |
 
-**Rollback** với nhiều hệ thống không phải một giao dịch nguyên tử. Nếu networking thành công nhưng storage lỗi, workflow nên trả thông tin rõ về trạng thái một phần, thử lại bước lỗi theo quy tắc, hoặc chạy compensation đã được định nghĩa. Không được tự động xóa dữ liệu người dùng để “trông sạch”.
+**Rollback** across multiple systems is not an atomic transaction. If networking succeeds but storage fails, the workflow should report clear partial state, retry the failed step according to rules, or execute defined compensation. Never automatically delete user data just to make things "look clean."
 
-## 11. Chính sách bảo vệ đặt ở đâu trong quy trình mapping?
+## 11. Where Do Policy Guardrails Sit in the Mapping Pipeline?
 
-Việc chọn implementation là một quyết định cần thực thi chính sách, nhưng không phải nơi duy nhất có kiểm soát.
+Selecting an implementation is a policy-enforced decision, but not the only control point.
 
-| Lớp | Chính sách tiêu biểu | Kết quả mong muốn |
+| Layer | Typical Policies | Desired Outcome |
 |---|---|---|
-| Product contract | Loại capability, giá trị mặc định, tính năng cho phép | Developer chỉ thấy lựa chọn nền tảng hỗ trợ |
-| Admission | Xác thực schema, quyền team/môi trường, quota | Từ chối sớm request sai |
-| Resolver | Vùng hợp lệ, bắt buộc mã hóa, private/public, phiên bản còn hỗ trợ | Không chọn backend làm sai hợp đồng |
-| Plan review | Cảnh báo destroy/replace, chi phí cao, thay đổi quyền | Có phê duyệt thích hợp trước apply |
-| Provisioner runtime | Quyền cloud nhỏ nhất, network boundary, secret management | Giảm tác động nếu adapter bị lỗi |
-| Continuous compliance | Drift, bucket công khai, policy bị sửa ngoài luồng | Phát hiện và sửa/leo thang sai lệch |
+| Product contract | Capability types, defaults, allowed features | Developers only see platform-supported choices |
+| Admission | Schema validation, team/environment permissions, quotas | Early rejection of invalid requests |
+| Resolver | Valid regions, mandatory encryption, private/public, supported versions | Never choose a backend that violates the contract |
+| Plan review | Destroy/replace warnings, high cost, permission changes | Appropriate approval before apply |
+| Provisioner runtime | Least-privilege cloud permissions, network boundaries, secret management | Blast-radius containment if an adapter fails |
+| Continuous compliance | Drift, public buckets, out-of-band policy edits | Detect and remediate/escalate deviations |
 
-**Nên kiểm tra hai tầng:** policy ở admission/resolution để có lỗi dễ hiểu và nhanh; ràng buộc thực tế tại backend/runtime để phòng trường hợp bug hoặc bypass lớp trên. Không tin rằng một biểu mẫu chỉ hiện option hợp lệ sẽ đủ chặn mọi đường gọi API.
+**Check at two layers:** policy at admission/resolution for fast, understandable errors; and real constraints at the backend/runtime to guard against bugs or upper-layer bypasses. Never trust a UI form that only renders valid options to block all API calls.
 
-Ví dụ, hợp đồng **standard-private** yêu cầu bucket không công khai. Registry chỉ được chọn module có khả năng private; runner cũng phải có policy chặn public access; hệ thống compliance xác nhận tài nguyên sau cấp phát vẫn giữ private.
+For instance, the **standard-private** contract requires a non-public bucket. The registry may only select modules capable of private access; the runner must also enforce policies blocking public access; and compliance checks verify the provisioned resource stays private.
 
-Cần đặc biệt cẩn thận khi mapping sử dụng **tài khoản cloud hoặc cluster dùng chung**. Bộ phận platform có quyền rất rộng nhưng developer chỉ được xin những tài nguyên trong team scope. Adapter nên nhận một *resolved operation* đã ủy quyền, kèm owner, môi trường và resource ID, chứ không nhận raw provider configuration tùy ý từ client.
+Be especially careful when mappings use **shared cloud accounts or clusters**. The platform team holds broad privileges, whereas developers may only request resources within their team scope. Adapters should receive an authorized *resolved operation* with owner, environment, and resource ID—never arbitrary raw provider configurations from the client.
 
-## 12. Phiên bản hóa, thay backend và migration
+## 12. Versioning, Backend Swaps, and Migrations
 
-Sơ đồ ánh xạ không bất biến. Backend có thể đổi do giá thành, sự cố vận hành, nhu cầu compliance hoặc việc module cũ hết hỗ trợ. Phải quản lý ít nhất ba loại version:
+Mapping schemas are not immutable. Backends can change due to cost, operational incidents, compliance needs, or module end-of-life. At least three version types must be managed:
 
-1. **Capability contract version:** giao diện và lời hứa cho developer.
-2. **Mapping revision:** các điều kiện và quy tắc chọn implementation.
-3. **Implementation version:** mã module IaC, adapter hoặc controller thực thi.
+1. **Capability contract version:** the developer-facing interface and promise.
+2. **Mapping revision:** conditions and rules for selecting implementations.
+3. **Implementation version:** IaC module code, adapter, or executing controller.
 
-Ví dụ, developer tiếp tục dùng **object-storage/v1** trong khi mapping revision mới chọn module v3.3.0 cho tài nguyên **mới**. Các tài nguyên hiện tại vẫn có thể được pin ở v3.2.1 cho đến khi có quy trình nâng cấp phù hợp.
+For example, developers continue using **object-storage/v1** while a new mapping revision selects module v3.3.0 for **new** resources. Existing resources can remain pinned to v3.2.1 until an appropriate upgrade workflow runs.
 
-### Hướng triển khai an toàn
+### Safe Rollout Practices
 
-- **Thử nghiệm với contract tests:** cùng một request chuẩn phải có kết quả và policy tương đương trên implementation cũ và mới.
-- **Canary theo team/region:** giới hạn số operation dùng mapping revision mới; theo dõi lỗi, độ trễ và các hành động replace bất ngờ.
-- **Phân biệt tạo mới với migration:** đổi mapping cho yêu cầu mới không có nghĩa tự chuyển tài nguyên cũ sang provider khác.
-- **Phê duyệt thay đổi phá hủy:** di chuyển database, thay vùng lưu dữ liệu hoặc đổi loại volume cần quy trình sao lưu, chuyển dữ liệu, kiểm thử khôi phục và cutover.
-- **Đường lùi hợp lệ:** rollback mapping revision cho yêu cầu chưa cấp phát; tài nguyên đã tạo trên backend mới có thể cần kế hoạch riêng, không thể chỉ đổi số phiên bản.
-- **Quan sát phiên bản:** catalog và operation lưu được implementation ID/revision; có thể thống kê còn bao nhiêu tài nguyên đang ở phiên bản sắp bị loại bỏ.
+- **Validate with contract tests:** identical standard requests must produce equivalent outcomes and policies across old and new implementations.
+- **Canary by team/region:** limit the number of operations using a new mapping revision; monitor errors, latency, and unexpected replace actions.
+- **Separate new creation from migration:** changing the mapping for new requests does not mean automatically migrating existing resources to another provider.
+- **Approve destructive changes:** moving databases, changing data storage regions, or altering volume types requires backup, data transfer, recovery testing, and cutover workflows.
+- **Valid rollback path:** rolling back a mapping revision works for unprovisioned requests; resources already created on a new backend may require a dedicated plan rather than simply changing a version number.
+- **Version observability:** the catalog and operations record implementation ID/revision; teams can count how many resources remain on deprecated versions.
 
-Không nên hứa **zero downtime** hoặc **portable** giữa các provider chỉ vì hai adapter trả cùng output schema. Đặc tính dữ liệu, hiệu năng, HA, consistency, backup và networking có thể khác nhau. Contract tests phải bao gồm những phần là cam kết sản phẩm.
+Never promise **zero downtime** or **portability** across providers solely because two adapters return the same output schema. Data characteristics, performance, HA, consistency, backups, and networking can differ. Contract tests must cover everything promised by the product.
 
-## 13. Kiểm thử hợp đồng từ request đến backend
+## 13. Contract Testing from Request to Backend
 
-Thử nghiệm cần chứng minh **kết quả đúng với ý định sản phẩm** chứ không chỉ module chạy mà không báo lỗi.
+Testing must prove **outcomes match product intent**, not merely that a module ran without errors.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Kịch bản | Kiểm tra mong muốn |
+| Scenario | Expected Verification |
 |---|---|
-| Request hợp lệ theo catalog | Resolver chọn đúng capability và implementation version |
-| Region không hỗ trợ | Không có fallback trái chính sách; lỗi nêu region được phép |
-| Profile cần tính năng chưa hỗ trợ | Không chọn implementation thiếu encryption/backup/HA tương ứng |
-| Hai mapping cùng ưu tiên | Phát hiện ambiguity; không chọn ngẫu nhiên |
-| Request lặp sau network timeout | Không sinh resource trùng; operation có thể tiếp tục |
-| Quota/cost policy từ chối | Không thực hiện apply trước khi policy được thông qua |
-| Tạo storage thành công, bind access thất bại | Có trạng thái một phần và retry/compensation an toàn |
-| Provider trả 202 Accepted | Chỉ Ready sau bước observe/verify |
-| Phiên bản mapping mới | Request cũ có thể truy vết; migration không tự chạy ngoài chính sách |
-| Xóa môi trường có retention | Quy tắc giữ dữ liệu và quyền truy cập được tôn trọng |
-| Resource bị sửa ngoài luồng | Drift được phát hiện và có hành động theo policy |
-| Output chứa secret | Bị chặn khỏi API/log/catelog hoặc chuyển thành secret reference |
+| Catalog-compliant request | Resolver picks the right capability and implementation version |
+| Unsupported region | No policy-violating fallback; error lists allowed regions |
+| Profile needs unsupported feature | Implementation lacking corresponding encryption/backup/HA is excluded |
+| Two equal-priority mappings | Ambiguity detected; no random choice |
+| Repeated request after network timeout | No duplicate resource created; operation can resume |
+| Quota/cost policy rejection | Apply never runs before policy passes |
+| Storage created, access binding failed | Partial state recorded and safe retry/compensation runs |
+| Provider returns 202 Accepted | Ready only after observe/verify steps |
+| New mapping revision | Old requests remain traceable; migration does not run outside policy |
+| Deleting environment with retention | Data retention and access rules are honored |
+| Resource modified out-of-band | Drift detected and acted upon per policy |
+| Output contains secret | Blocked from API/logs/catalog or converted to secret reference |
 
-### Phân tầng bài kiểm thử
+### Test Layering
 
-- **Schema/unit tests:** validate request, default, binding, chính sách version và thuật toán chọn.
-- **Contract tests của adapter:** kiểm tra input, output, idempotency, trạng thái lỗi và vòng đời trên môi trường thử nghiệm.
-- **Integration tests:** chạy luồng từ API tới backend, xác minh resource và quyền truy cập thật.
-- **Failure-injection tests:** giả lập rate limit, timeout, provider unavailable, partial failure và mất worker giữa chừng.
-- **Migration tests:** thử upgrade/downgrade cho các trường hợp có thay đổi quyền, thay thế resource và dữ liệu cần giữ.
+- **Schema/unit tests:** validate requests, defaults, bindings, version policies, and selection algorithms.
+- **Adapter contract tests:** verify inputs, outputs, idempotency, error states, and lifecycle in a test environment.
+- **Integration tests:** run the flow from API to backend, verifying actual resources and access permissions.
+- **Failure-injection tests:** simulate rate limits, timeouts, provider unavailability, partial failures, and mid-run worker loss.
+- **Migration tests:** test upgrades/downgrades involving permission changes, resource replacement, and retained data.
 
-Test chỉ so sánh YAML đã render với expected YAML có thể bỏ sót lỗi nghiêm trọng: một bucket “private” trong YAML cuối cùng vẫn có thể bị mở public bởi policy khác. Cần xác thực trạng thái hiệu lực ở backend trong kiểm thử tích hợp thích hợp.
+Tests that only compare rendered YAML against expected YAML can miss serious bugs: a "private" bucket in the final YAML might still be exposed publicly by another policy. Effective backend state must be verified in appropriate integration tests.
 
-## 14. Vận hành mapping và xử lý sự cố
+## 14. Operating Mappings and Incident Handling
 
-Hãy xem quy tắc ánh xạ như **một thành phần sản phẩm đang vận hành**. Mỗi mapping entry cần owner, người review, mức độ hỗ trợ, dashboard và runbook.
+Treat mapping rules as **a running product component**. Every mapping entry needs an owner, reviewers, support tier, dashboards, and runbooks.
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng xử lý |
+| Symptom | Likely Cause | Handling Approach |
 |---|---|---|
-| CAPABILITY_UNAVAILABLE | Region/profile/feature chưa có implementation | Gợi ý lựa chọn hợp lệ hoặc mở yêu cầu bổ sung capability |
-| MAPPING_AMBIGUOUS | Hai quy tắc cùng match và không có tie-break | Sửa registry/priorities, kiểm thử trước phát hành |
-| PLAN_REQUIRES_REPLACEMENT | IaC dự kiến thay resource có dữ liệu | Chặn apply, đánh giá tác động và kế hoạch migration |
-| PROVIDER_RATE_LIMIT | API backend bị giới hạn | Retry có backoff và jitter, giới hạn concurrency |
-| OPERATION_TIMEOUT | Backend chưa hoàn thành hoặc mất event | Query theo operation/resource ID, tránh tạo lại thiếu idempotency |
-| DRIFT_DETECTED | Thay đổi ngoài control plane | So sánh desired/actual, phân biệt emergency change, reconcile có kiểm soát |
-| OUTPUT_BINDING_FAILED | Backend trả thiếu output bắt buộc | Giữ trạng thái chưa Ready, sửa adapter hoặc contract |
-| DELETE_BLOCKED_BY_RETENTION | Dữ liệu chưa hết kỳ lưu giữ | Thu hồi compute/quyền nếu có thể, công bố dữ liệu còn giữ và ngày đủ điều kiện |
+| CAPABILITY_UNAVAILABLE | Region/profile/feature lacks an implementation | Suggest valid choices or open a capability request |
+| MAPPING_AMBIGUOUS | Two rules match with no tie-breaker | Fix registry/priorities and test before release |
+| PLAN_REQUIRES_REPLACEMENT | IaC plans to replace a data-bearing resource | Block apply, assess impact, and plan migration |
+| PROVIDER_RATE_LIMIT | Backend API throttled | Retry with backoff and jitter; limit concurrency |
+| OPERATION_TIMEOUT | Backend unfinished or event lost | Query by operation/resource ID; avoid non-idempotent re-creation |
+| DRIFT_DETECTED | Out-of-control-plane change | Compare desired/actual, distinguish emergency changes, reconcile safely |
+| OUTPUT_BINDING_FAILED | Backend omitted required output | Keep non-Ready status; fix adapter or contract |
+| DELETE_BLOCKED_BY_RETENTION | Data retention period has not expired | Retire compute/permissions if possible; publish retained data and eligibility date |
 
-Một lỗi tốt cần nêu **mã có thể tra cứu**, resource/operation ID, điều kiện gây lỗi, trạng thái tài nguyên còn lại và hướng khắc phục. Không đẩy raw stack trace, token, secret hoặc quyền cloud nội bộ lên portal.
+A good error states a **searchable code**, resource/operation ID, failing condition, remaining resource state, and remediation guidance. Never surface raw stack traces, tokens, secrets, or internal cloud permissions in the portal.
 
-**Khả năng truy vết** cần nối được:
+**Traceability** must connect:
 
-- Request ID và người/tài khoản gọi.
-- Team, environment, capability/profile và version hợp đồng.
-- Mapping revision, selected implementation, reason và operation ID.
-- IaC run hoặc provider operation, resource IDs, trạng thái và thời gian từng bước.
-- Quyết định policy, phê duyệt, chi phí dự kiến và liên kết hỗ trợ.
+- Request ID and calling user/account.
+- Team, environment, capability/profile, and contract version.
+- Mapping revision, selected implementation, rationale, and operation ID.
+- IaC run or provider operation, resource IDs, status, and per-step timestamps.
+- Policy decisions, approvals, estimated cost, and support links.
 
-Khi có sự cố, platform engineer phải trả lời được “Vì sao staging tạo bằng module A nhưng production dùng dịch vụ B?”, “Thay đổi rule hôm qua ảnh hưởng yêu cầu nào?” và “Tài nguyên này có được phép xóa chưa?”.
+During an incident, a platform engineer must be able to answer: "Why was staging created with module A while production uses service B?", "Which requests were affected by yesterday's rule change?", and "Is this resource allowed to be deleted yet?"
 
-## 15. Đánh giá chất lượng lớp ánh xạ
+## 15. Evaluating Mapping Layer Quality
 
-Chỉ số không nên dừng ở số lần chạy Terraform thành công. Hãy đo cả năng lực sản phẩm mà developer thực sự nhận được.
+Metrics should not stop at the number of successful Terraform runs. Also measure the product capabilities developers actually receive.
 
-| Chỉ số | Cách tính/góc nhìn | Điều chỉ ra |
+| Metric | Calculation / Perspective | What It Reveals |
 |---|---|---|
-| **Mapping coverage** | Tỷ lệ capability/profile/region đã công bố có ít nhất một implementation được hỗ trợ | Khoảng trống giữa catalog và hạ tầng |
-| **Resolution success rate** | Yêu cầu hợp lệ tìm được mapping duy nhất, đáp ứng feature | Chất lượng registry và khả năng đáp ứng nhu cầu |
-| **Time to resolved plan** | Thời gian từ request hợp lệ đến plan có thể chạy | Độ trễ khâu catalog, policy, resolver |
-| **Time to Ready p50/p95** | Từ request hợp lệ đến resource đạt điều kiện Ready | Hiệu quả tổng thể từng backend |
-| **Provisioning failure rate** | Operation thất bại ở apply/verify, tách khỏi rejection do policy | Độ tin cậy implementation và provider |
-| **Manual intervention rate** | Tỷ lệ operation chuẩn phải cần người hỗ trợ | Mức hoàn thiện của self-service |
-| **Drift rate và MTTR** | Sai lệch được phát hiện và thời gian xử lý | Khả năng duy trì cam kết sau tạo |
-| **Developer satisfaction** | Mức dễ chọn profile, hiểu lỗi, theo dõi trạng thái | Chất lượng trải nghiệm nội bộ |
+| **Mapping coverage** | Share of published capability/profile/region combos with at least one supported implementation | Gaps between catalog and infrastructure |
+| **Resolution success rate** | Valid requests finding a unique, feature-compliant mapping | Registry quality and ability to meet demand |
+| **Time to resolved plan** | Time from valid request to runnable plan | Latency across catalog, policy, and resolver |
+| **Time to Ready p50/p95** | From valid request to resource meeting Ready conditions | End-to-end efficiency per backend |
+| **Provisioning failure rate** | Operations failing at apply/verify, separated from policy rejections | Implementation and provider reliability |
+| **Manual intervention rate** | Share of standard operations requiring human help | Self-service maturity |
+| **Drift rate and MTTR** | Deviations detected and time to resolve | Ability to uphold post-creation commitments |
+| **Developer satisfaction** | Ease of picking profiles, understanding errors, tracking status | Internal experience quality |
 
-Ví dụ, catalog công bố 12 tổ hợp capability × profile × region nhưng registry chỉ có implementation hoạt động cho 9 tổ hợp, thì **coverage = 9/12 = 75%** nếu cả 12 tổ hợp đều thực sự được công bố là hỗ trợ. Những tổ hợp có policy giới hạn theo môi trường phải được tính theo định nghĩa catalog để tránh số liệu gây hiểu nhầm.
+For example, if the catalog advertises 12 capability × profile × region combinations but the registry only has working implementations for 9, then **coverage = 9/12 = 75%** if all 12 are genuinely published as supported. Combinations restricted by per-environment policies must be counted according to catalog definitions to avoid misleading numbers.
 
-Không gộp **Rejected do policy**, **Unsupported do mapping** và **Failed do provider** thành một lỗi chung. Mỗi nhóm dẫn tới hành động cải thiện khác nhau: thiết kế form/policy, bổ sung backend capability, hay nâng độ tin cậy của provisioning.
+Do not lump **Rejected by policy**, **Unsupported by mapping**, and **Failed by provider** into a single generic failure. Each points to different improvements: form/policy design, adding backend capabilities, or improving provisioning reliability.
 
-Mục tiêu SLO như “95% yêu cầu staging chuẩn đạt Ready trong 15 phút” chỉ là một **ví dụ cách đặt mục tiêu**. Ngưỡng thực tế phải được chọn dựa trên loại tài nguyên, dữ liệu đo được, mức độ phụ thuộc backend và cam kết nội bộ.
+An SLO target such as "95% of standard staging requests reach Ready within 15 minutes" is only an **example of target setting**. Actual thresholds must be chosen based on resource type, measured data, backend dependencies, and internal commitments.
 
-## 16. Tình huống thực hành: một yêu cầu, hai cách cấp phát storage
+## 16. Practical Scenario: One Request, Two Ways to Provision Storage
 
-Nhóm **analytics** cần kho object storage riêng tư ở staging, hỗ trợ versioning, giữ dữ liệu trong 30 ngày. IDP có hai implementation:
+The **analytics** team needs a private object store in staging with versioning and 30-day data retention. The IDP has two implementations:
 
-- **Implementation A — Terraform module v3.2:** hỗ trợ private access, encryption, versioning và lifecycle expiration tại region vn-zone-a.
-- **Implementation B — Managed storage service v2:** hỗ trợ private access, encryption và versioning tại vn-zone-a, nhưng chưa hỗ trợ cấu hình lifecycle expiration tự động.
+- **Implementation A — Terraform module v3.2:** supports private access, encryption, versioning, and lifecycle expiration in region `vn-zone-a`.
+- **Implementation B — Managed storage service v2:** supports private access, encryption, and versioning in `vn-zone-a`, but does not yet support automated lifecycle expiration configuration.
 
-Capability contract yêu cầu người dùng có thể khai báo **retentionDays** và nền tảng áp dụng đúng quy tắc công bố. Request điền retentionDays: 30.
+The capability contract allows users to declare **retentionDays** and commits the platform to enforcing the published rule. The request specifies `retentionDays: 30`.
 
-### Kết quả ánh xạ
+### Mapping Outcome
 
-A thỏa các tính năng bắt buộc; B **chưa đáp ứng** nếu không có một thành phần bổ sung chịu trách nhiệm áp dụng lifecycle expiration. Resolver chọn A nếu A hợp lệ theo policy, quota và vùng. Không chọn B chỉ vì API của B trả về nhanh hơn hoặc phí thấp hơn.
+A satisfies the mandatory features; B **does not satisfy** them without an additional component responsible for enforcing lifecycle expiration. The resolver selects A provided A passes policy, quota, and region checks. Do not choose B simply because B's API responds faster or costs less.
 
-Nếu thêm lifecycle manager được nền tảng vận hành, B có thể trở thành một **implementation tổ hợp** mới. Khi đó phải ghi rõ phụ thuộc và owner: storage API tạo namespace, lifecycle manager cấu hình quy tắc giữ dữ liệu, reconciler xác minh các điều kiện trước khi trả Ready.
+If a platform-operated lifecycle manager is added, B could become a new **composite implementation**. In that case, dependencies and owners must be documented: the storage API creates the namespace, the lifecycle manager configures retention rules, and the reconciler verifies all conditions before returning Ready.
 
-Tình huống thay đổi nếu “retentionDays: 30” mang nghĩa dữ liệu **không được xóa trước 30 ngày** (immutable retention), thay vì **tự hết hạn sau 30 ngày**. Cả A và B đều phải được đánh giá lại theo ngữ nghĩa mới. Mapping không thể đúng nếu hợp đồng sản phẩm dùng một field mơ hồ.
+The scenario changes if `retentionDays: 30` means data **cannot be deleted before 30 days** (immutable retention) rather than **automatically expiring after 30 days**. Both A and B must be re-evaluated under that new semantics. Mapping cannot be correct if the product contract uses an ambiguous field.
 
-### Câu hỏi thảo luận
+### Discussion Questions
 
-1. Nếu A còn support region nhưng quota đã cạn, resolver nên trả lỗi gì và có được chuyển sang region khác không?
-2. Nếu B trả 202 rồi mất phản hồi trong 10 phút, adapter xác minh tài nguyên đã tồn tại thế nào trước khi thử tạo lại?
-3. Khi đổi mapping revision cho storage mới, các bucket trước đó do A quản lý được xử lý thế nào?
-4. Nếu Terraform plan chuẩn bị replace bucket chứa dữ liệu, những điều kiện nào phải chặn apply?
-5. Portal nên cho developer xem thông tin nào về backend mà không làm họ phụ thuộc vào chi tiết provider?
+1. If A supports the region but quota is exhausted, what error should the resolver return, and is failover to another region allowed?
+2. If B returns 202 and then stops responding for 10 minutes, how does the adapter verify whether the resource already exists before retrying creation?
+3. When switching the mapping revision for new storage, how are earlier buckets managed by A handled?
+4. If a Terraform plan prepares to replace a bucket containing data, what conditions must block apply?
+5. What backend information should the portal show developers without coupling them to provider details?
 
-Một lời giải tốt có **quy tắc chọn có thể giải thích**, kiểm tra tính năng trên trạng thái thực, version được pin, phản hồi lỗi cụ thể và quy trình xử lý dữ liệu có chủ sở hữu.
+A solid solution features **explainable selection rules**, feature verification against actual state, pinned versions, specific error feedback, and data-handling workflows with clear owners.
 
-## 17. Checklist review trước khi phát hành mapping mới
+## 17. Pre-Release Review Checklist for New Mappings
 
-- [ ] Mỗi capability có schema, version, profile, default, hành vi vòng đời và output contract rõ ràng.
-- [ ] Mapping registry có implementation ID/version, owner, region/môi trường, tập tính năng và quy tắc chọn xác định.
-- [ ] Resolver không chọn ngẫu nhiên khi có nhiều implementation cùng match; lỗi unsupported/ambiguous có mã riêng.
-- [ ] Policy về team, quota, network, mã hóa, dữ liệu, chi phí và quyền được kiểm tra trước khi chạy.
-- [ ] Parameter bindings kiểm tra kiểu, giá trị hợp lệ và không cho chạy expression từ dữ liệu người dùng tùy ý.
-- [ ] IaC runner quản lý state, lock, version, plan review và quyền thực thi tối thiểu.
-- [ ] Managed service adapter xử lý idempotency, asynchronous status, timeout, rate limit và eventual consistency.
-- [ ] Mỗi tài nguyên có owner, stable ID, mapping revision và cơ chế truy dấu operation.
-- [ ] Workflow có đồ thị phụ thuộc và công bố trạng thái từng bước khi có partial failure.
-- [ ] Output schema ổn định, không tiết lộ credential; chỉ công bố Ready khi đạt điều kiện kiểm chứng được.
-- [ ] Update, replace, data retention, drift, delete và migration có chính sách riêng.
-- [ ] Contract/integration tests chạy với cả yêu cầu hợp lệ, yêu cầu vi phạm và sự cố backend.
-- [ ] Service catalog trỏ đến tài liệu, owner, runbook, dashboard và kênh hỗ trợ.
-- [ ] Có chỉ số coverage, resolution, provisioning, time-to-ready và trải nghiệm developer để cải tiến định kỳ.
+- [ ] Every capability has a clear schema, version, profiles, defaults, lifecycle behavior, and output contract.
+- [ ] The mapping registry records implementation ID/version, owner, region/environment, feature set, and deterministic selection rules.
+- [ ] The resolver does not pick randomly when multiple implementations match; unsupported/ambiguous errors have distinct codes.
+- [ ] Policies for teams, quotas, networking, encryption, data, costs, and permissions are checked before execution.
+- [ ] Parameter bindings validate types and values, and never execute arbitrary user-supplied expressions.
+- [ ] IaC runners manage state, locking, versions, plan reviews, and least-privilege execution permissions.
+- [ ] Managed service adapters handle idempotency, asynchronous status, timeouts, rate limits, and eventual consistency.
+- [ ] Every resource has an owner, stable ID, mapping revision, and operation traceability.
+- [ ] Workflows use a dependency graph and publish per-step status during partial failures.
+- [ ] Output schemas are stable and do not leak credentials; Ready is published only when verifiable conditions are met.
+- [ ] Updates, replacements, data retention, drift, deletion, and migration have dedicated policies.
+- [ ] Contract/integration tests cover valid requests, policy violations, and backend failures.
+- [ ] The service catalog points to documentation, owners, runbooks, dashboards, and support channels.
+- [ ] Metrics for coverage, resolution, provisioning, time-to-ready, and developer experience drive periodic improvements.
 
-### Kết luận
+### Conclusion
 
-Ánh xạ yêu cầu sản phẩm sang IaC hoặc dịch vụ cung cấp tài nguyên là năng lực then chốt để **Internal Developer Platform vận hành như một sản phẩm nội bộ**. Developer chọn một năng lực đã được catalog mô tả, đi theo template hoặc self-service API nhất quán; nền tảng quyết định backend dựa trên điều kiện hỗ trợ, chính sách, phiên bản và trạng thái thực.
+Mapping product requests to IaC or resource provisioning services is a core capability for operating an **Internal Developer Platform as an internal product**. Developers choose a capability described in the catalog and follow a consistent template or self-service API; the platform selects the backend based on support conditions, policies, versions, and actual state.
 
-Một lớp ánh xạ tốt tạo ra sự tự phục vụ có thể dự đoán: **yêu cầu giống nhau dưới cùng điều kiện dẫn đến quyết định có thể giải thích; thay đổi backend có kiểm soát; thất bại có thể quan sát và xử lý; dữ liệu và quyền được bảo vệ trong suốt vòng đời**.
+A well-designed mapping layer produces predictable self-service: **identical requests under the same conditions yield explainable decisions; backend changes stay controlled; failures are observable and actionable; and data and permissions remain protected throughout the lifecycle**.

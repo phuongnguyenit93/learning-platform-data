@@ -1,30 +1,30 @@
-# MongoRepository và phạm vi phù hợp của truy vấn suy ra từ tên phương thức
+# MongoRepository and the Appropriate Scope of Derived Query Methods
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **Spring Data MongoDB**, `MongoRepository<T, ID>` và cách Spring phân tích tên phương thức để sinh truy vấn MongoDB (*derived query methods*).
-- Viết những method đơn giản, tường minh theo thuộc tính Java: tìm theo khóa nghiệp vụ, lọc bằng/range, kiểm tra tồn tại, đếm, lấy một số kết quả đầu, sắp xếp và phân trang.
-- Phân biệt **tính đúng đắn của tên method** với **khả năng tối ưu của truy vấn trên database**; dùng compound index và `explain` để kiểm chứng.
-- Nhận diện giới hạn biểu đạt: nhóm điều kiện `AND/OR`, pipeline aggregation, cập nhật nguyên tử, keyset pagination, dynamic query, transaction và logic nghiệp vụ phức tạp.
-- Chọn thời điểm dùng `@Query`, `MongoTemplate`, custom repository hoặc adapter chuyên biệt thay vì kéo dài tên method.
-- Thiết kế repository an toàn cho **multi-tenant**, tránh đọc/ghi dữ liệu ngoài phạm vi được phép; xử lý null, Optional, projection, `Page`/`Slice` và optimistic locking.
-- Kiểm thử cả **parser của Spring Data** lẫn hành vi thực tế của MongoDB bằng integration test, không chỉ mock.
+- Explain the role of **Spring Data MongoDB**, `MongoRepository<T, ID>`, and how Spring parses method names to generate MongoDB queries (*derived query methods*).
+- Write simple, explicit methods using Java properties: lookup by business key, equality/range filters, existence checks, counts, limiting initial results, sorting, and pagination.
+- Distinguish **syntactic correctness of method names** from **database query optimization**; use compound indexes and `explain` to verify.
+- Identify expressiveness limits: grouped `AND/OR` conditions, aggregation pipelines, atomic updates, keyset pagination, dynamic queries, transactions, and complex business logic.
+- Choose when to use `@Query`, `MongoTemplate`, custom repositories, or specialized adapters instead of stretching method names.
+- Design repositories safely for **multi-tenant** systems, avoiding unauthorized cross-tenant reads/writes; handle nulls, Optionals, projections, `Page`/`Slice`, and optimistic locking.
+- Test both **Spring Data's parser** and actual MongoDB behavior via integration tests, not mocks alone.
 
-## 1. Vị trí của MongoRepository trong kiến trúc truy cập NoSQL
+## 1. The Place of MongoRepository in NoSQL Access Architecture
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java có thể dùng MongoDB cho document, Redis cho key-value/cache, Cassandra cho wide-column và Neo4j cho graph. Bài học thuộc chương **Spring Data MongoDB**, tập trung vào cách viết lớp truy cập **MongoDB** bằng Spring Data.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications may use MongoDB for documents, Redis for key-value/cache, Cassandra for wide-column, and Neo4j for graphs. This lesson belongs to the **Spring Data MongoDB** chapter and focuses on writing the **MongoDB** access layer using Spring Data.
 
-Một ứng dụng đặt hàng có collection `orders`. Ta thường hỏi:
+An ordering application has an `orders` collection. We often ask:
 
-1. Đơn với `tenantId + orderId` có tồn tại không?
-2. Đơn `SO-2026-0117` của tenant `shop-a` là đơn nào?
-3. Những đơn `PAID` của tenant này, mới nhất trước, gồm những đơn nào?
-4. Một khách hàng có bao nhiêu đơn trong khoảng thời gian?
-5. Khi hai request cùng chuyển trạng thái đơn, làm sao không ghi đè thay đổi của nhau?
+1. Does an order with `tenantId + orderId` exist?
+2. Which order is `SO-2026-0117` for tenant `shop-a`?
+3. What are the `PAID` orders for this tenant, newest first?
+4. How many orders does a customer have within a time range?
+5. When two requests transition an order's status simultaneously, how do we prevent them from overwriting each other?
 
-Các câu hỏi (1)–(4) có phần lớn là **truy vấn đọc tương đối ổn định**. Spring Data có thể tạo câu truy vấn từ **tên method**. Nhưng câu (5) liên quan **conditional update** và đồng thời: không nên cố “giải quyết” chỉ bằng một tên `findBy...`.
+Questions (1)–(4) are mostly **relatively stable read queries**. Spring Data can generate queries from **method names**. However, question (5) involves **conditional updates** and concurrency: you should not try to "solve" it with a `findBy...` method name alone.
 
 ~~~mermaid
 flowchart TD
@@ -37,13 +37,13 @@ flowchart TD
     Driver --> DB[(MongoDB)]
 ~~~
 
-`MongoRepository` giúp giảm boilerplate với các thao tác truy vấn phổ biến. Nó **không** thay thế thiết kế query pattern, schema, index, isolation, authorization hay chiến lược cache/đồng bộ với những kho khác.
+`MongoRepository` reduces boilerplate for common query operations. It does **not** replace query pattern design, schema design, indexing, isolation, authorization, or cache/sync strategies with other stores.
 
-## 2. Thiết lập mô hình Java và repository tối thiểu
+## 2. Setting Up a Minimal Java Model and Repository
 
-### 2.1. Phụ thuộc
+### 2.1. Dependencies
 
-Với ứng dụng Spring Boot dùng đường truy cập **blocking/synchronous**, starter thông dụng:
+For a Spring Boot application using the **blocking/synchronous** access path, the standard starter is:
 
 ~~~xml
 <dependency>
@@ -52,9 +52,9 @@ Với ứng dụng Spring Boot dùng đường truy cập **blocking/synchronous
 </dependency>
 ~~~
 
-Phiên bản thư viện do **Spring Boot dependency management** quản lý. Không trộn tùy tiện Spring Data MongoDB, MongoDB Java Driver và Spring Boot các phiên bản không tương thích. Nếu ứng dụng dùng truy cập reactive, hãy dùng starter và abstraction reactive phù hợp (`ReactiveMongoRepository`), không giả định `MongoRepository` blocking sẽ trở thành non-blocking.
+Library versions are managed by **Spring Boot dependency management**. Do not arbitrarily mix incompatible versions of Spring Data MongoDB, MongoDB Java Driver, and Spring Boot. If the application uses reactive access, use the appropriate reactive starter and abstraction (`ReactiveMongoRepository`); do not assume blocking `MongoRepository` will become non-blocking.
 
-Ví dụ cấu hình kết nối phát triển:
+Example development connection configuration:
 
 ~~~yaml
 spring:
@@ -63,11 +63,11 @@ spring:
       uri: ${MONGODB_URI}
 ~~~
 
-Không hard-code mật khẩu/URI production trong source, log hoặc tài liệu triển khai. Quản lý credentials bằng secret manager, phân quyền tài khoản MongoDB tối thiểu và cấu hình timeout phù hợp.
+Do not hard-code production passwords/URIs in source code, logs, or deployment docs. Manage credentials with a secret manager, enforce least-privilege MongoDB roles, and configure appropriate timeouts.
 
-### 2.2. Document entity
+### 2.2. Document Entity
 
-Một mô hình minh họa Java 17:
+An illustrative Java 17 model:
 
 ~~~java
 import java.time.Instant;
@@ -96,7 +96,7 @@ public class OrderDocument {
     private Long version;
 
     protected OrderDocument() {
-        // Dành cho cơ chế mapping.
+        // For mapping mechanism.
     }
 
     public OrderDocument(
@@ -134,11 +134,11 @@ public class OrderDocument {
 }
 ~~~
 
-Ví dụ dùng `_id` lưu dạng string như `"o-117"`, `createdAt` kiểu `Instant`, tiền lưu bằng **đơn vị nhỏ nhất** thay vì `double`. Với ID string trông giống ObjectId 24 ký tự hex, Spring Data có các quy tắc chuyển kiểu ID; cần kiểm tra mapping hoặc dùng `@MongoId(FieldType.STRING)` khi yêu cầu giữ BSON string chính xác.
+The example stores `_id` as a string like `"o-117"`, `createdAt` as `Instant`, and money in **minor units** rather than `double`. For string IDs that look like 24-character hex ObjectIds, Spring Data has ID type-conversion rules; verify the mapping or use `@MongoId(FieldType.STRING)` when exact BSON string preservation is required.
 
-`@Version` được dùng để hỗ trợ **optimistic locking** trong các thao tác mapping thích hợp của Spring Data. Nó **không** có nghĩa mọi lệnh cập nhật thủ công hoặc mọi hệ lưu trữ bên ngoài MongoDB tự động được kiểm tra version.
+`@Version` is used to support **optimistic locking** in appropriate Spring Data mapping operations. It does **not** mean every manual update command or external datastore outside MongoDB automatically checks the version.
 
-### 2.3. Kế thừa MongoRepository
+### 2.3. Extending MongoRepository
 
 ~~~java
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -148,24 +148,24 @@ public interface OrderRepository
 }
 ~~~
 
-Từ `MongoRepository<OrderDocument, String>`, ta có các thao tác quen thuộc như:
+From `MongoRepository<OrderDocument, String>`, we get familiar operations such as:
 
-| API | Mục đích | Cảnh báo |
+| API | Purpose | Warning |
 | --- | --- | --- |
-| `findById(id)` | Tra theo ID | Không tự ràng buộc `tenantId` |
-| `findAll()` | Đọc tất cả document | Nguy hiểm với collection lớn hoặc đa tenant |
-| `save(entity)` | Lưu thực thể mới hoặc đã có ID | Có semantics thay nội dung entity, cần xét version và dữ liệu bị bỏ sót |
-| `deleteById(id)` | Xóa theo ID | Không tự kiểm tra tenant/quyền nghiệp vụ |
-| `existsById(id)` | Kiểm tra tồn tại theo ID | Không chứng minh caller được quyền xem/sửa |
-| `count()` | Đếm toàn collection | Không phải số lượng theo tenant |
+| `findById(id)` | Look up by ID | Does not automatically enforce `tenantId` |
+| `findAll()` | Read all documents | Dangerous for large or multi-tenant collections |
+| `save(entity)` | Save new or existing entity with ID | Has entity replacement semantics; consider version and omitted fields |
+| `deleteById(id)` | Delete by ID | Does not automatically verify tenant/business permissions |
+| `existsById(id)` | Check existence by ID | Does not prove caller is authorized to view/edit |
+| `count()` | Count entire collection | Not a per-tenant count |
 
-**Quyền sử dụng một method trong code không đồng nghĩa method đó an toàn cho một API multi-tenant.** Nếu controller gọi `repository.findById(userSuppliedId)` mà không kiểm tra tenant, ứng dụng có thể làm lộ tài nguyên tenant khác.
+**Having access to a method in code does not mean that method is safe for a multi-tenant API.** If a controller calls `repository.findById(userSuppliedId)` without checking the tenant, the application may expose another tenant's resources.
 
-## 3. Spring Data suy ra query từ tên method như thế nào?
+## 3. How Does Spring Data Derive Queries from Method Names?
 
-### 3.1. Ý tưởng: subject và predicate
+### 3.1. Concept: Subject and Predicate
 
-Một method:
+A method:
 
 ~~~java
 List<OrderDocument>
@@ -173,7 +173,7 @@ findByTenantIdAndStatus(
         String tenantId, OrderStatus status);
 ~~~
 
-được Spring Data phân tích thành:
+is parsed by Spring Data as:
 
 ~~~text
 findBy   TenantId   And   Status
@@ -181,7 +181,7 @@ findBy   TenantId   And   Status
 subject  property         property
 ~~~
 
-Trong mô hình trên, query MongoDB mang ý nghĩa:
+In this model, the MongoDB query means:
 
 ~~~javascript
 db.orders.find({
@@ -190,22 +190,22 @@ db.orders.find({
 });
 ~~~
 
-Các trường trong tên method là **thuộc tính của Java entity**, không nhất thiết trùng 100% với tên lưu trong BSON. Nếu có:
+The fields in the method name are **Java entity properties**, not necessarily identical to the BSON field names stored in the database. If you have:
 
 ~~~java
 @org.springframework.data.mongodb.core.mapping.Field("order_no")
 private String orderNoCanonical;
 ~~~
 
-thì tên method vẫn là `findByOrderNoCanonical(...)`. Spring Data mapping chuyển **property Java** sang field MongoDB `order_no`; không viết `findByOrder_no(...)` chỉ vì tên BSON có dấu gạch dưới.
+then the method name remains `findByOrderNoCanonical(...)`. Spring Data mapping translates the **Java property** to the MongoDB field `order_no`; do not write `findByOrder_no(...)` just because the BSON name has an underscore.
 
-### 3.2. Derived query được tạo và kiểm tra khi nào?
+### 3.2. When Are Derived Queries Built and Validated?
 
-Spring Data tạo repository proxy và phân tích query method khi khởi tạo repository theo chế độ bootstrap/cấu hình. Khi tên property không tồn tại hoặc cấu trúc không hợp lệ, ứng dụng thường gặp lỗi tạo bean/query thay vì có một truy vấn đúng “ngẫu nhiên”.
+Spring Data creates repository proxies and parses query methods during repository initialization according to bootstrap/configuration mode. When a property name does not exist or the structure is invalid, the application typically fails during bean/query creation rather than producing a "lucky guess" query.
 
-Một cái tên **hợp cú pháp** vẫn có thể tạo query chậm hoặc sai logic nghiệp vụ. Spring chỉ giúp ánh xạ cú pháp; nó không biết rằng `status` phải chuyển theo state machine hay `tenantId` phải lấy từ principal đã xác thực.
+A **syntactically valid** name can still generate a slow query or incorrect business logic. Spring only assists with syntax mapping; it does not know that `status` must follow a state machine or that `tenantId` must come from an authenticated principal.
 
-### 3.3. Các method ví dụ
+### 3.3. Example Methods
 
 ~~~java
 import java.time.Instant;
@@ -242,38 +242,38 @@ public interface OrderRepository
 }
 ~~~
 
-Hợp đồng mong muốn:
+Intended contracts:
 
-- `findByTenantIdAndId`: tra theo cả ID và tenant, tránh dùng `findById` trực tiếp từ request.
-- `findByTenantIdAndOrderNoCanonical`: đơn theo mã nghiệp vụ. **`Optional` không bảo đảm uniqueness**; nên tạo unique compound index tại database.
-- `findTop10By...OrderBy...`: giới hạn tối đa 10, sort mới nhất rồi ID tăng dần để có thứ tự xác định khi timestamps trùng.
-- `findBy...GreaterThanEqual...LessThan`: diễn đạt rõ khoảng thời gian **`[fromInclusive, untilExclusive)`**, hữu ích với phân vùng ngày/tháng.
-- `existsBy...`: chỉ là một lần kiểm tra tồn tại, **không tự bảo vệ** khỏi request cạnh tranh giữa kiểm tra và tạo mới.
-- `countBy...`: đếm theo filter tương ứng, có chi phí truy vấn/đếm; không thay thế index hoặc bảng tổng hợp khi lượng dữ liệu lớn.
+- `findByTenantIdAndId`: looks up by both ID and tenant, avoiding direct use of `findById` from requests.
+- `findByTenantIdAndOrderNoCanonical`: order by business code. **`Optional` does not guarantee uniqueness**; a unique compound index should be created in the database.
+- `findTop10By...OrderBy...`: limits to at most 10, sorting newest first then by ID ascending for deterministic ordering when timestamps tie.
+- `findBy...GreaterThanEqual...LessThan`: clearly expresses the time interval **`[fromInclusive, untilExclusive)`**, useful for daily/monthly boundaries.
+- `existsBy...`: only a point-in-time existence check; it **does not protect** against concurrent requests racing between check and creation.
+- `countBy...`: counts matching the filter, incurring query/counting cost; does not replace indexes or summary tables at large scale.
 
-Đối với danh sách nhiều phần tử, luôn cân nhắc giới hạn kích thước. `List<OrderDocument> findByTenantIdAndStatus(...)` ở trên dùng để **giải thích cú pháp**, không nên dùng không giới hạn cho endpoint production có hàng triệu đơn.
+For multi-item lists, always consider bounding the size. `List<OrderDocument> findByTenantIdAndStatus(...)` above is used to **explain syntax**, and should not be used unbounded in a production endpoint with millions of orders.
 
-## 4. Bộ từ khóa thường dùng và cách đọc tên
+## 4. Common Keywords and How to Read Method Names
 
-### 4.1. Equality, so sánh và tập giá trị
+### 4.1. Equality, Comparisons, and Value Sets
 
-| Mẫu method | Điều kiện biểu đạt | Ghi chú |
+| Method Pattern | Expressed Condition | Notes |
 | --- | --- | --- |
 | `findByTenantId` | `tenantId = ?` | Equality |
-| `findByTenantIdAndStatus` | Hai equality cùng đúng | Tránh thiếu tenant |
-| `findByStatusIn` | Status thuộc tập truyền vào | Tập lớn gây query lớn; giới hạn input |
-| `findByCreatedAtGreaterThan` | `createdAt > ?` | Dùng range có điều kiện |
-| `findByCreatedAtGreaterThanEqual` | `createdAt >= ?` | Ranh giới bao gồm |
-| `findByCreatedAtLessThan` | `createdAt < ?` | Ranh giới loại trừ |
-| `findByTotalAmountMinorBetween` | Giá trị nằm giữa hai mốc theo parser hỗ trợ | Muốn kiểm soát biên cụ thể, ưu tiên toán tử rõ |
-| `findByCustomerIdIsNull` | So khớp null theo mapping/query | MongoDB có semantics null/missing cần xem riêng |
-| `findByCustomerIdIsNotNull` | Truy vấn giá trị không null theo semantics được sinh | Không tự suy rằng có field hợp lệ theo schema |
+| `findByTenantIdAndStatus` | Both equalities hold | Avoid omitting tenant |
+| `findByStatusIn` | Status belongs to passed collection | Large sets cause large queries; bound input |
+| `findByCreatedAtGreaterThan` | `createdAt > ?` | Conditional range |
+| `findByCreatedAtGreaterThanEqual` | `createdAt >= ?` | Inclusive bound |
+| `findByCreatedAtLessThan` | `createdAt < ?` | Exclusive bound |
+| `findByTotalAmountMinorBetween` | Value lies between two bounds per parser support | For explicit boundary control, prefer explicit operators |
+| `findByCustomerIdIsNull` | Matches null per mapping/query | MongoDB has null/missing semantics to consider separately |
+| `findByCustomerIdIsNotNull` | Queries non-null per generated semantics | Do not assume field exists validly per schema |
 
-Không thể suy ra một query “đúng nghiệp vụ” chỉ từ tên keyword. Ví dụ `Between` hoặc `IsNull` có semantics cụ thể theo Spring Data và MongoDB; cần kiểm tra BSON query/fixture, nhất là khi sản phẩm yêu cầu biên thời gian hoặc phân biệt **field thiếu** với **field lưu null**.
+You cannot deduce that a query is "business-correct" purely from keyword names. For example, `Between` or `IsNull` have specific semantics in Spring Data and MongoDB; verify the generated BSON query/fixtures, especially when the product requires strict time boundaries or distinguishing **missing fields** from **fields storing null**.
 
-### 4.2. Boolean và trạng thái xóa
+### 4.2. Booleans and Deletion State
 
-Với `boolean deleted`:
+With `boolean deleted`:
 
 ~~~java
 List<OrderDocument> findByTenantIdAndDeletedFalse(
@@ -284,11 +284,11 @@ findByTenantIdAndDeletedFalseAndStatus(
         String tenantId, OrderStatus status);
 ~~~
 
-Ở đây `DeletedFalse` thường sinh điều kiện field `deleted` bằng `false`. Nếu dữ liệu legacy **thiếu field `deleted`**, nó không nhất thiết được chọn như trường false; phải có quy tắc migration hoặc query rõ ràng cho dữ liệu cũ.
+Here `DeletedFalse` typically generates a condition where field `deleted` equals `false`. If legacy data **lacks the `deleted` field**, it will not necessarily be selected as false; you must have migration rules or an explicit query for legacy records.
 
-Đừng dùng method `findByTenantIdAndStatus(...)` trong API “chỉ xem đơn đang hoạt động” nếu code đó không lọc xóa logic. Có thể đặt một **query port riêng** hoặc view repo/adapter để giảm rủi ro quên predicate.
+Do not use `findByTenantIdAndStatus(...)` in an API meant for "active orders only" if that code omits the soft-delete filter. You can define a **dedicated query port** or view repo/adapter to reduce the risk of forgetting the predicate.
 
-### 4.3. Sắp xếp trong tên method
+### 4.3. Sorting in Method Names
 
 ~~~java
 List<OrderDocument>
@@ -296,17 +296,17 @@ findByTenantIdAndStatusOrderByCreatedAtDescIdAsc(
         String tenantId, OrderStatus status);
 ~~~
 
-Phần `OrderByCreatedAtDescIdAsc` diễn đạt thứ tự tĩnh:
+The `OrderByCreatedAtDescIdAsc` portion expresses a static order:
 
 ~~~javascript
 { createdAt: -1, _id: 1 }
 ~~~
 
-`IdAsc` trong ví dụ trỏ tới Java property `id`, ánh xạ sang `_id`. Tie-breaker ID duy nhất giúp thứ tự ổn định đối với dữ liệu không đổi.
+`IdAsc` in the example points to Java property `id`, which maps to `_id`. A unique ID tie-breaker ensures stable ordering for unchanged data.
 
-Nhược điểm: nếu API có nhiều chế độ sort khác nhau, thêm một method với tên dài cho **mỗi tổ hợp sort** sẽ khó bảo trì. Khi đó `Pageable`/`Sort` với whitelist hoặc `MongoTemplate` có thể phù hợp hơn.
+Drawback: if an API supports many different sort modes, adding a long method name for **each sort combination** becomes hard to maintain. In such cases, `Pageable`/`Sort` with an allowlist or `MongoTemplate` may be a better fit.
 
-### 4.4. `Top`/`First` và uniqueness
+### 4.4. `Top`/`First` and Uniqueness
 
 ~~~java
 Optional<OrderDocument>
@@ -314,38 +314,38 @@ findFirstByTenantIdAndOrderNoCanonical(
         String tenantId, String orderNoCanonical);
 ~~~
 
-`First` chỉ nói kết quả tối đa một; nó **không bảo vệ uniqueness**. Nếu có hai document trùng mã, ứng dụng có thể âm thầm chọn một thay vì phát hiện dữ liệu sai. Khi bất biến yêu cầu mã đơn duy nhất trong tenant, **database unique compound index** phải là lớp bảo vệ thực tế.
+`First` only means at most one result; it **does not enforce uniqueness**. If two documents share the same order number, the application may silently pick one instead of detecting corrupt data. When an invariant requires order numbers to be unique per tenant, a **database unique compound index** must be the actual enforcement layer.
 
-Tương tự, `findTop10...` giới hạn kết quả nhưng không bảo đảm query rẻ nếu MongoDB phải scan và sort số lượng document rất lớn do thiếu index.
+Similarly, `findTop10...` limits the returned results but does not guarantee a cheap query if MongoDB has to scan and sort huge numbers of documents due to a missing index.
 
-### 4.5. Text, contains và ignore case
+### 4.5. Text, Contains, and Ignore Case
 
-Có thể gặp những method như:
+You may encounter methods such as:
 
 ~~~java
 List<OrderDocument> findByTenantIdAndCustomerIdContaining(
         String tenantId, String fragment);
 ~~~
 
-Nhưng **truy vấn substring/regex và case-insensitive search** trên chuỗi có thể không tận dụng B-tree index hiệu quả, nhất là khi pattern không có tiền tố cố định. Đây là ví dụ cho thấy **method hợp lệ không đồng nghĩa query tối ưu**.
+However, **substring/regex queries and case-insensitive searches** on strings may not utilize B-tree indexes efficiently, especially when the pattern lacks a fixed prefix. This illustrates why **a valid method does not equal an optimal query**.
 
-Nếu yêu cầu là tìm kiếm tự do, relevance ranking, từ đồng nghĩa hoặc tiếng Việt có tách từ, cân nhắc **text/search index chuyên biệt** thay vì nối thêm nhiều `ContainingIgnoreCase` vào một method name. Cần kiểm tra collation, escape input và query plan của giải pháp được chọn.
+If the requirement is free-text search, relevance ranking, synonyms, or tokenized Vietnamese search, consider a **specialized text/search index** rather than chaining multiple `ContainingIgnoreCase` clauses into one method name. Check collation, input escaping, and the query plan of the chosen solution.
 
-## 5. Khi tên method bắt đầu gây hiểu nhầm
+## 5. When Method Names Become Misleading
 
-### 5.1. AND/OR và phạm vi tenant
+### 5.1. AND/OR and Tenant Scope
 
-Giả sử yêu cầu nghiệp vụ:
+Suppose the business requirement is:
 
-> Trong một tenant, tìm đơn có trạng thái `PAID` **hoặc** thuộc khách hàng `c-21`.
+> Within a tenant, find orders with status `PAID` **or** belonging to customer `c-21`.
 
-Logic đúng:
+Correct logic:
 
 \[
 tenantId = T \;\land\; (status = PAID \;\lor\; customerId = C)
 \]
 
-Một method nhìn có vẻ hợp lý nhưng **nguy hiểm**:
+A seemingly reasonable but **dangerous** method:
 
 ~~~java
 List<OrderDocument>
@@ -355,7 +355,7 @@ findByTenantIdAndStatusOrCustomerId(
         String customerId);
 ~~~
 
-Cách tên method mô tả điều kiện có thể được hiểu như:
+How the method name describes the condition can be interpreted as:
 
 ~~~text
 (tenantId = T AND status = PAID)
@@ -363,11 +363,11 @@ OR
 (customerId = C)
 ~~~
 
-Nhánh `customerId = C` **không còn bị ràng buộc tenant**. Đây không chỉ là vấn đề dễ đọc: ở hệ đa tenant, nó có thể làm lộ dữ liệu.
+The `customerId = C` branch **is no longer constrained by tenant**. This is not merely a readability issue: in a multi-tenant system, it can leak data.
 
-Đừng kéo dài tên để cố tự biểu diễn dấu ngoặc tùy ý. Dùng `@Query`, `Criteria` hoặc tách trường hợp nghiệp vụ thành các truy vấn có scope rõ ràng.
+Do not stretch method names to express arbitrary parenthesization. Use `@Query`, `Criteria`, or split business cases into clearly scoped queries.
 
-### 5.2. `@Query` cho biểu thức nhóm điều kiện
+### 5.2. `@Query` for Grouped Conditional Expressions
 
 ~~~java
 import java.util.List;
@@ -393,36 +393,36 @@ interface ScopedOrderSearchRepository
 }
 ~~~
 
-`?0`, `?1`, `?2` là binding tham số theo vị trí qua Spring Data, không phải ghép chuỗi dữ liệu người dùng trực tiếp vào query. Với query phức tạp, hãy test cả điều kiện **nhánh OR** và tenant không được vượt scope.
+`?0`, `?1`, `?2` are positional parameter bindings handled by Spring Data, not direct string concatenation of user input into the query. For complex queries, test both **OR branches** and verify that tenant scope cannot be escaped.
 
-Tuy vậy, `@Query` là **query tĩnh**. Nếu có hàng chục filter tùy chọn, mỗi trường có quy tắc riêng và sort động, một chuỗi JSON lớn có thể cũng khó bảo trì như tên method.
+Still, `@Query` is a **static query**. If there are dozens of optional filters, each field having its own rules plus dynamic sorting, a huge JSON string can become just as hard to maintain as a long method name.
 
-### 5.3. Vì sao derived method không biểu diễn mọi thứ?
+### 5.3. Why Derived Methods Cannot Express Everything
 
-| Bài toán | Derived method có phù hợp không? | Phương án nên cân nhắc |
+| Problem | Is a Derived Method Appropriate? | Option to Consider |
 | --- | --- | --- |
-| `tenantId + orderNo` equality | Rất phù hợp | `findByTenantIdAndOrderNoCanonical` |
-| Một vài điều kiện AND cố định | Phù hợp | Derived method + test |
-| Range đơn giản và sort phổ biến | Thường phù hợp | Derived + Pageable/Sort/index |
-| Nhóm OR lồng AND, tenant phức tạp | Dễ sai và dài | `@Query`, `Criteria` |
-| Rất nhiều filter tùy chọn | Tên method nổ tổ hợp | `MongoTemplate`/query builder |
-| Aggregation: group, sum, lookup, facet | Không phải thế mạnh derived | `@Aggregation`/MongoTemplate |
-| Keyset với nhiều chiều sort hỗn hợp | Khó hoặc không gọn | `Criteria` với `$or` |
-| Atomic `$inc`, `$set`, `$unset` có điều kiện | Tìm dữ liệu trước không thay ghi nguyên tử | `MongoTemplate.updateFirst`/driver |
-| Bulk write và update pipeline | Không phù hợp | `MongoTemplate`/driver |
-| Transaction nhiều document | Không được tạo chỉ bằng method find | Transaction API/manager có cấu hình |
-| Search relevance, text score, vector | Query chuyên biệt | Search API/index, pipeline phù hợp |
-| Custom collation/hint/explain | Nhiều giới hạn | Template/driver và đo plan |
+| `tenantId + orderNo` equality | Very suitable | `findByTenantIdAndOrderNoCanonical` |
+| A few fixed AND conditions | Suitable | Derived method + tests |
+| Simple range and common sort | Usually suitable | Derived + Pageable/Sort/index |
+| Nested OR inside AND, complex tenant scope | Error-prone and verbose | `@Query`, `Criteria` |
+| Many optional filters | Combinatorial explosion of method names | `MongoTemplate`/query builder |
+| Aggregation: group, sum, lookup, facet | Not a strength of derived queries | `@Aggregation`/MongoTemplate |
+| Keyset pagination with mixed sort directions | Difficult or awkward | `Criteria` with `$or` |
+| Conditional atomic `$inc`, `$set`, `$unset` | Finding data first does not replace atomic writes | `MongoTemplate.updateFirst`/driver |
+| Bulk writes and update pipelines | Not suitable | `MongoTemplate`/driver |
+| Multi-document transactions | Not created merely by find methods | Configured Transaction API/manager |
+| Search relevance, text score, vector | Specialized queries | Dedicated search API/index, pipeline |
+| Custom collation/hint/explain | Limited | Template/driver and plan measurement |
 
-**Nguyên tắc chọn abstraction:** dùng thứ **đơn giản nhất vẫn thể hiện rõ toàn bộ ý định, an toàn và có thể kiểm thử**. Không vì “repository tiện” mà kéo một use case qua nhiều vòng find rồi save khi database có thể xử lý atomically bằng một lệnh.
+**Abstraction selection principle:** use the **simplest tool that clearly expresses the full intent, is safe, and is testable**. Do not force a use case through multiple find-then-save round trips out of "repository convenience" when the database can handle it atomically in a single command.
 
-## 6. Projection, Pageable, Page và Slice
+## 6. Projections, Pageable, Page, and Slice
 
-### 6.1. Đừng trả cả document khi màn hình chỉ cần vài field
+### 6.1. Do Not Return the Entire Document When the Screen Needs Only a Few Fields
 
-Document có thể chứa địa chỉ giao hàng, ghi chú nội bộ hoặc thông tin nhạy cảm. Một API danh sách chỉ cần `id`, `orderNoCanonical`, `createdAt`, `totalAmountMinor`.
+A document may contain shipping addresses, internal notes, or sensitive information. A list API might only need `id`, `orderNoCanonical`, `createdAt`, `totalAmountMinor`.
 
-Spring Data hỗ trợ **interface-based projection**:
+Spring Data supports **interface-based projections**:
 
 ~~~java
 import java.time.Instant;
@@ -435,7 +435,7 @@ interface OrderSummaryView {
 }
 ~~~
 
-Repository có thể khai báo:
+The repository can declare:
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -449,11 +449,11 @@ interface OrderListRepository
 }
 ~~~
 
-Projection hạn chế dữ liệu mà repository **đưa ra interface** và trong nhiều tình huống có thể giảm các field MongoDB cần truy xuất. Nhưng việc database fetch bao nhiêu field phụ thuộc loại projection (closed/open, nested, expression), mapping và phiên bản framework; cần xem query thực và `explain` trước khi tuyên bố “đã thành covered query”.
+Projections restrict the data that the repository **exposes through the interface** and in many situations can reduce the fields MongoDB needs to retrieve. However, how many fields the database actually fetches depends on the projection type (closed/open, nested, expressions), mapping, and framework version; inspect the actual query and `explain` before claiming a "covered query".
 
-Đối với API public, việc định nghĩa `OrderSummaryView` **không thay thế** việc map sang response DTO và kiểm soát tenant/authorization. Một open projection dùng biểu thức hoặc nested mapping có thể yêu cầu đọc nhiều dữ liệu hơn dự kiến.
+For public APIs, defining `OrderSummaryView` **does not replace** mapping to a response DTO and enforcing tenant/authorization checks. An open projection using expressions or nested mapping may require reading more data than anticipated.
 
-### 6.2. Pageable cho sort và limit động
+### 6.2. Pageable for Dynamic Sort and Limit
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -473,38 +473,38 @@ Slice<OrderSummaryView> page =
                     tenantId, OrderStatus.PAID, requestPage);
 ~~~
 
-`PageRequest.of(0, 20, ...)` có **số trang bắt đầu từ 0**. `Sort` sử dụng tên thuộc tính Java (`id`, `createdAt`), và Spring Data ánh xạ sang BSON `_id`/field tương ứng.
+`PageRequest.of(0, 20, ...)` uses **0-based page numbering**. `Sort` uses Java property names (`id`, `createdAt`), and Spring Data maps them to BSON `_id`/corresponding fields.
 
-Không cho caller tự gửi tùy ý chuỗi field sort mà backend dùng trực tiếp. Nên whitelist `createdAt`, `id`, hoặc các sort mode đã được thiết kế index; tránh để một request gây sort trên field không có index hoặc không được phép công bố.
+Do not let callers pass arbitrary sort field strings used directly by the backend. Whitelist `createdAt`, `id`, or sort modes backed by designed indexes; avoid letting a request trigger a sort on an unindexed or restricted field.
 
-### 6.3. `Page` hay `Slice`?
+### 6.3. `Page` or `Slice`?
 
-| Kiểu | Có gì hữu ích | Đánh đổi |
+| Type | Useful Features | Trade-offs |
 | --- | --- | --- |
-| `List<T>` | Dễ dùng, không có metadata phân trang | Không biết còn trang; dễ đọc không giới hạn nếu không áp limit |
-| `Page<T>` | Nội dung, tổng phần tử/trang theo semantics paging | Thường cần count query/chi phí tính tổng; kết quả có thể thay đổi giữa query count và query content |
-| `Slice<T>` | Nội dung và chỉ dấu có trang tiếp theo | Không có tổng số trang; thích hợp “Load more” |
-| Truy vấn cursor/keyset tùy chỉnh | Đi tiếp theo sort key, tránh offset sâu | Phải tự thiết kế cursor và consistency contract |
+| `List<T>` | Easy to use, no pagination metadata | Doesn't know if more pages exist; risks unbounded reads if no limit is applied |
+| `Page<T>` | Content, total elements/pages per paging semantics | Often requires a count query/total cost; results can change between count and content queries |
+| `Slice<T>` | Content and indicator of whether a next page exists | No total page count; suited for "Load more" |
+| Custom cursor/keyset query | Continues from sort key, avoids deep offsets | Must design cursor and consistency contract explicitly |
 
-Một API “xem thêm” thường chỉ cần `Slice`. Nếu UI yêu cầu số trang và tổng số kết quả, cân nhắc `Page` và chi phí count. `Pageable` truyền thống chủ yếu biểu diễn **offset/page number**; đừng nhầm nó với keyset pagination chỉ vì có sort ổn định.
+A "load more" API typically only needs `Slice`. If the UI requires page numbers and total result counts, consider `Page` and the cost of counting. Traditional `Pageable` primarily represents **offset/page number**; do not confuse it with keyset pagination just because it has a stable sort.
 
-### 6.4. `Pageable` không bảo đảm dữ liệu bất biến
+### 6.4. `Pageable` Does Not Guarantee Immutable Data
 
-Giữa hai request:
+Between two requests:
 
 ~~~text
 Page 0: A, B, C
-Một đơn mới X được chèn lên đầu
-Page 1 bằng offset: C, D, E
+A new order X is inserted at the top
+Page 1 via offset: C, D, E
 ~~~
 
-Item `C` có thể xuất hiện trùng do **dịch vị trí**. Dù `Page` và `Slice` có metadata tốt, chúng không tự cung cấp một snapshot MongoDB chung xuyên các HTTP request.
+Item `C` may appear twice due to **position shifting**. Even though `Page` and `Slice` have helpful metadata, they do not automatically provide a shared MongoDB snapshot across HTTP requests.
 
-Khi danh sách dài, thay đổi liên tục và cần đi tuần tự, hãy xét **keyset pagination**. Phần này thường vượt khỏi phạm vi một derived method ngắn.
+When lists are long, change continuously, and require sequential traversal, consider **keyset pagination**. This typically goes beyond the scope of a short derived method.
 
-## 7. Thiết kế index: parser không làm thay query planner
+## 7. Index Design: The Parser Does Not Replace the Query Planner
 
-### 7.1. Index ghép cho một mẫu truy vấn
+### 7.1. Compound Index for a Query Pattern
 
 Query:
 
@@ -514,7 +514,7 @@ findByTenantIdAndDeletedFalseAndStatus(
         String tenantId, OrderStatus status, Pageable pageable);
 ~~~
 
-với sort `createdAt DESC, id ASC`, sẽ phù hợp với một index ứng viên:
+with sort `createdAt DESC, id ASC`, aligns with a candidate index:
 
 ~~~javascript
 db.orders.createIndex(
@@ -529,13 +529,13 @@ db.orders.createIndex(
 );
 ~~~
 
-`tenantId`, `deleted`, `status` là các equality filter; `createdAt` và `_id` phục vụ thứ tự. Quy tắc equality–sort–range hữu ích nhưng không thay phân tích độ chọn lọc và thống kê dữ liệu.
+`tenantId`, `deleted`, `status` are equality filters; `createdAt` and `_id` serve ordering. The equality–sort–range heuristic is useful, but does not replace selectivity analysis and data statistics.
 
-Một tên method gọn không có nghĩa backend tự tạo index tương ứng. Thiếu index, truy vấn có thể phải **collection scan** hoặc sort nhiều document trước khi lấy page nhỏ.
+A clean method name does not mean the backend automatically creates the corresponding index. Without an index, the query may perform a **collection scan** or sort many documents before returning a small page.
 
-### 7.2. Unique index cho khóa nghiệp vụ
+### 7.2. Unique Index for Business Keys
 
-Nếu mỗi tenant không được có hai đơn cùng `orderNoCanonical`:
+If each tenant must not have two orders with the same `orderNoCanonical`:
 
 ~~~javascript
 db.orders.createIndex(
@@ -544,13 +544,13 @@ db.orders.createIndex(
 );
 ~~~
 
-`existsByTenantIdAndOrderNoCanonical(...)` **không thay thế** unique index. Hai request có thể đồng thời `exists=false` rồi cùng `save`; database phải bảo vệ invariant tại bước insert/update.
+`existsByTenantIdAndOrderNoCanonical(...)` **does not replace** a unique index. Two requests can concurrently observe `exists=false` and both call `save`; the database must enforce the invariant at insert/update time.
 
-Cũng có thể khai báo `@CompoundIndex` ở entity, nhưng việc tự tạo index từ annotation còn phụ thuộc cấu hình (auto-index creation không nên được coi là luôn bật) và lifecycle triển khai. Với production nên quản lý migration/index rollout có kế hoạch, kiểm tra dữ liệu trùng và kiểm thử index tồn tại trước khi mở traffic.
+You can also declare `@CompoundIndex` on the entity, but automatic index creation from annotations depends on configuration (auto-index creation should not be assumed to be always enabled) and deployment lifecycle. For production, manage planned index migrations/rollouts, check for duplicate data, and verify index existence before opening traffic.
 
-### 7.3. Đo bằng `explain`, không suy đoán
+### 7.3. Measure with `explain`, Do Not Guess
 
-Một truy vấn tương đương trong mongosh:
+An equivalent query in mongosh:
 
 ~~~javascript
 db.orders.find(
@@ -570,27 +570,27 @@ db.orders.find(
 }).limit(20).explain("executionStats");
 ~~~
 
-Hãy xem:
+Examine:
 
-- `winningPlan` và index được chọn.
+- `winningPlan` and the chosen index.
 - `totalKeysExamined`, `totalDocsExamined`, `nReturned`.
-- Có stage sort hoặc fetch ngoài dự kiến không.
-- Kết quả với tenant có nhiều dữ liệu, status phổ biến và trang sâu.
-- Latency p50/p95/p99 **của cả API**, không chỉ `executionTimeMillis` của một lần explain.
+- Whether there are unexpected sort or fetch stages.
+- Results for large tenants, common statuses, and deep pages.
+- **API-wide** p50/p95/p99 latency, not just `executionTimeMillis` of a single explain run.
 
-`IXSCAN` không tự có nghĩa nhanh; một index scan quét hàng trăm nghìn keys để trả 20 document vẫn là tín hiệu phải điều tra. Nếu query có nhiều điều kiện OR hay dùng regex, phải đo plan riêng.
+`IXSCAN` does not automatically mean fast; an index scan examining hundreds of thousands of keys to return 20 documents is still a signal to investigate. If a query has multiple OR conditions or uses regex, measure its plan separately.
 
-### 7.4. Index không tự xử lý sharding
+### 7.4. Indexes Do Not Handle Sharding on Their Own
 
-Trong cluster sharded, query có thể phải gửi đến nhiều shard nếu filter không giúp target đúng shard key. Một compound secondary index vẫn có thể tăng tốc xử lý **tại từng shard**, nhưng không tự bảo đảm chỉ có một shard tham gia.
+In a sharded cluster, a query may still be routed to multiple shards if the filter does not target the shard key. A compound secondary index can still speed up processing **on each shard**, but does not guarantee single-shard targeting.
 
-Chọn shard key, index và query pattern là các quyết định liên quan nhưng khác nhau. Phải đo **routing, scan và merge** khi triển khai phân tán.
+Choosing shard keys, indexes, and query patterns are related but distinct decisions. You must measure **routing, scanning, and merging** in distributed deployments.
 
-## 8. Khi nào dùng @Query?
+## 8. When to Use `@Query`?
 
-`@Query` phù hợp khi cấu trúc query **tĩnh và có biểu thức** mà tên method không thể diễn đạt gọn.
+`@Query` fits when the query structure is **static and has expressions** that method names cannot express concisely.
 
-### 8.1. Gom AND/OR có chủ đích
+### 8.1. Intentional AND/OR Grouping
 
 ~~~java
 @Query("""
@@ -607,9 +607,9 @@ List<OrderDocument> findActiveInTenantMatchingStatusOrCustomer(
         String tenantId, OrderStatus status, String customerId);
 ~~~
 
-Lưu ý `@Query` vẫn có thể tạo một method **trả danh sách không giới hạn**. Khi đưa vào production, bổ sung `Pageable`, query limit hoặc chính sách giới hạn kết quả phù hợp.
+Note that `@Query` can still produce a method returning an **unbounded list**. For production, add `Pageable`, a query limit, or an appropriate result-capping policy.
 
-### 8.2. Chỉ chọn một số trường bằng `fields`
+### 8.2. Selecting Only Specific Fields with `fields`
 
 ~~~java
 @Query(
@@ -620,45 +620,45 @@ List<OrderDocument> findLightweightOrders(
         String tenantId, OrderStatus status);
 ~~~
 
-Điều **nguy hiểm** ở ví dụ này là kết quả được map thành `OrderDocument` dù chỉ có vài field. Các field không được load có thể nhận giá trị `null`/mặc định. Nếu đem những object **chỉ chứa một phần dữ liệu** đó đi `save`, ứng dụng có nguy cơ **ghi đè hoặc làm mất dữ liệu**.
+The **danger** in this example is that results are mapped to `OrderDocument` despite only a few fields being fetched. Unloaded fields may receive `null`/default values. If those **partially populated** objects are passed to `save`, the application risks **overwriting or losing data**.
 
-Trong code production, ưu tiên một projection DTO/interface thích hợp hoặc đọc bằng `MongoTemplate` vào kiểu chuyên dùng, không tái sử dụng partial entity như aggregate đầy đủ.
+In production code, prefer an appropriate projection DTO/interface or read via `MongoTemplate` into a dedicated type; do not reuse a partial entity as a full aggregate.
 
-### 8.3. Đừng biến @Query thành SQL string concatenation
+### 8.3. Do Not Turn `@Query` into SQL-Style String Concatenation
 
-Không nên:
+Avoid:
 
 ~~~java
-// Phản ví dụ: tự ghép query từ input không được kiểm soát.
+// Anti-pattern: building a query by concatenating untrusted input.
 String query = "{ 'tenantId': '" + userInput + "' }";
 ~~~
 
-Dùng binding tham số và whitelist field/operator. Với dynamic query có nhiều điều kiện tùy chọn, `MongoTemplate` và `Criteria` giúp dựng BSON có cấu trúc; nhưng vẫn phải hạn chế trường được phép lọc và giới hạn chi phí truy vấn.
+Use parameter binding and field/operator allowlists. For dynamic queries with many optional conditions, `MongoTemplate` and `Criteria` help construct structured BSON; still, restrict filterable fields and bound query cost.
 
-### 8.4. Aggregation không phải chỉ là find nhiều điều kiện
+### 8.4. Aggregation Is Not Just a Multi-Condition Find
 
-Yêu cầu “tổng số tiền theo khách hàng trong từng tháng, chỉ lấy top 10” cần `$match`, `$group`, `$sort`, `$limit` và đôi khi `$lookup`. Đây không còn là một derived `findBy...` thông thường.
+A requirement like "total amount per customer each month, top 10 only" requires `$match`, `$group`, `$sort`, `$limit`, and sometimes `$lookup`. This is no longer an ordinary derived `findBy...`.
 
-Spring Data cung cấp các lựa chọn như `@Aggregation`, `Aggregation` qua `MongoTemplate`, hoặc dùng driver khi cần khả năng đặc thù. Quyết định dựa trên khả năng đọc hiểu, kiểm thử và điều kiện hiệu năng, không dựa vào số ký tự của một annotation.
+Spring Data offers options such as `@Aggregation`, `Aggregation` via `MongoTemplate`, or direct driver usage when specialized capabilities are needed. Decide based on readability, testability, and performance requirements, not on the character count of an annotation.
 
-## 9. Khi nào dùng MongoTemplate và custom repository?
+## 9. When to Use MongoTemplate and Custom Repositories?
 
-### 9.1. Dynamic filter có cấu trúc
+### 9.1. Structured Dynamic Filters
 
-Giả sử API có các filter tùy chọn:
+Suppose an API has optional filters:
 
 ~~~text
-tenantId: bắt buộc, lấy từ security context
-status: tùy chọn
-customerId: tùy chọn
-createdAtFrom: tùy chọn
-createdAtUntil: tùy chọn
-maxTotalAmountMinor: tùy chọn
-sort: một trong các mode được hỗ trợ
-pageSize: có hard cap
+tenantId: required, from security context
+status: optional
+customerId: optional
+createdAtFrom: optional
+createdAtUntil: optional
+maxTotalAmountMinor: optional
+sort: one of the supported modes
+pageSize: hard-capped
 ~~~
 
-Không nên tạo một derived method riêng cho từng tập con của sáu filter. Dùng `MongoTemplate`:
+Do not create a separate derived method for every subset of the six filters. Use `MongoTemplate`:
 
 ~~~java
 import java.time.Instant;
@@ -723,17 +723,17 @@ final class MongoOrderSearchAdapter {
 }
 ~~~
 
-Ở code này, `tenantId` và `deleted=false` **luôn** nằm trong query; các filter tùy chọn chỉ làm hẹp thêm kết quả. Không được lấy `tenantId` từ raw request khi chưa xác thực, hoặc cho client truyền tên property tùy ý để tránh query ngoài hợp đồng.
+In this code, `tenantId` and `deleted=false` are **always** included in the query; optional filters only narrow the results further. Never take `tenantId` from an unverified raw request, or let clients pass arbitrary property names to avoid out-of-contract queries.
 
-### 9.2. Keyset/seek pagination không gọn với derived method
+### 9.2. Keyset/Seek Pagination Is Awkward with Derived Methods
 
-Với sort:
+With sort:
 
 ~~~javascript
 { createdAt: -1, _id: 1 }
 ~~~
 
-Đứng sau cursor `(createdAt=T, _id=I)` nghĩa là:
+Coming after cursor `(createdAt=T, _id=I)` means:
 
 \[
 (createdAt < T)
@@ -741,7 +741,7 @@ Với sort:
 (createdAt = T \land \_id > I)
 \]
 
-Kết hợp **tenant AND status AND OR nhóm** là một ví dụ điển hình mà `Criteria` dễ đọc hơn tên method.
+Combining **tenant AND status AND grouped OR** is a classic case where `Criteria` is much easier to read than a method name.
 
 ~~~java
 import java.time.Instant;
@@ -782,15 +782,15 @@ static Query buildSeekQuery(
 }
 ~~~
 
-Trong `Query` mapping theo `OrderDocument`, Java property `id` được ánh xạ sang BSON `_id`. Nếu dùng `MongoTemplate` với `Document.class` thuần, hãy kiểm tra field thực tế và dùng `_id` khi thích hợp. Ở đây giả định ID được lưu nhất quán là string và `createdAt` là BSON Date.
+In a `Query` mapped to `OrderDocument`, Java property `id` maps to BSON `_id`. When using `MongoTemplate` with raw `Document.class`, verify actual field names and use `_id` as appropriate. Here we assume IDs are consistently stored as strings and `createdAt` as BSON Date.
 
-Query đọc **`limit+1`** để biết có thêm trang; trả tối đa `limit` và tạo cursor từ **item cuối đã trả**, không phải phần tử sentinel. Cursor nên gắn với tenant, status, sort mode, thời gian và được ký hoặc lưu server-side để ngăn sửa đổi.
+The query reads **`limit+1`** items to determine if more pages exist; return at most `limit` items and build the cursor from the **last returned item**, not the sentinel element. Cursors should be bound to tenant, status, sort mode, and expiration, and signed or stored server-side to prevent tampering.
 
-**Lưu ý quan trọng:** keyset tốt hơn offset sâu cho các danh sách dài có thứ tự, nhưng **không tạo snapshot** giữa các request. Document thay đổi sort key hoặc status có thể di chuyển vị trí; ứng dụng cần định nghĩa rõ mức nhất quán mong muốn.
+**Important note:** keyset pagination is better than deep offsets for long ordered lists, yet it **does not create a snapshot** across requests. Documents whose sort key or status changes can shift positions; the application must clearly define the expected consistency level.
 
-### 9.3. Update nguyên tử phải đưa điều kiện vào câu lệnh ghi
+### 9.3. Atomic Updates Must Put Conditions Inside the Write Command
 
-Để chuyển `NEW -> PAID` chỉ khi version đang là 7:
+To transition `NEW -> PAID` only when version is 7:
 
 ~~~java
 import com.mongodb.client.result.UpdateResult;
@@ -827,17 +827,17 @@ final class MongoOrderUpdateAdapter {
 }
 ~~~
 
-Đây là **một update nguyên tử trên một document**. Tình huống hai request cùng expectedVersion: chỉ request có filter còn khớp mới cập nhật.
+This is an **atomic update on a single document**. When two requests arrive with the same expectedVersion, only the request whose filter still matches performs the update.
 
-`false` không đủ để nói “đơn không tồn tại”: có thể sai tenant, đã chuyển trạng thái hoặc version cũ. Application service phải phân loại theo security và hợp đồng HTTP. Với lệnh tự xây `Update`, khi đã **tăng version tường minh**, không được vô tình tăng lần thứ hai; phải hiểu mapping/version behavior của phiên bản Spring Data đang dùng. Cũng cần phân loại timeout sau write là kết quả có thể chưa rõ, không tự retry mù quáng.
+Returning `false` is not enough to say "order does not exist": it might be wrong tenant, already transitioned, or stale version. The application service must classify it according to security and HTTP contracts. When manually constructing an `Update` and **incrementing version explicitly**, avoid accidentally incrementing it a second time; understand the mapping/version behavior of the Spring Data version in use. Also classify post-write timeouts as potentially unknown outcomes rather than blindly retrying.
 
-### 9.4. Custom repository fragment
+### 9.4. Custom Repository Fragments
 
-Khi application muốn một interface nghiệp vụ rõ ràng nhưng implementation dùng Template, có thể tách một **repository fragment**:
+When the application wants a clean business interface while the implementation uses Template, you can split out a **repository fragment**:
 
 ~~~java
 interface OrderAdvancedQueries {
-    // Được ứng dụng chọn gọi khi query vượt khỏi derived methods.
+    // Invoked by the application when queries exceed derived methods.
     OrderPageSlice seekPaidOrders(
             String tenantId, SeekCursor after, int pageSize);
 }
@@ -845,39 +845,39 @@ interface OrderAdvancedQueries {
 interface OrderRepository extends
         MongoRepository<OrderDocument, String>,
         OrderAdvancedQueries {
-    // Các derived method đơn giản ở đây.
+    // Simple derived methods here.
 }
 ~~~
 
-Trong implementation, dùng convention `OrderAdvancedQueriesImpl` hoặc cấu hình repository fragment tương ứng theo phiên bản Spring Data. Không ném một chuỗi raw `Query`/`Criteria` qua application service nếu muốn giữ ranh giới domain; port nên mô tả **ý định truy vấn**, adapter chịu trách nhiệm cách thực hiện.
+In the implementation, follow the `OrderAdvancedQueriesImpl` convention or configure the repository fragment per the Spring Data version. Do not leak raw `Query`/`Criteria` across application services if you want to preserve domain boundaries; the port should describe the **query intent**, while the adapter handles execution details.
 
-`OrderPageSlice` trong ví dụ là **kiểu kết quả của ứng dụng** cần được định nghĩa (items, nextCursor, hasMore); đây là interface thiết kế, không phải một class có sẵn trong Spring Data.
+`OrderPageSlice` in the example is an **application-defined result type** (items, nextCursor, hasMore); it is a design interface, not a built-in Spring Data class.
 
-## 10. `save`, `@Version` và giới hạn của repository khi ghi
+## 10. `save`, `@Version`, and Repository Write Limits
 
-### 10.1. `save` không đồng nghĩa PATCH từng field
+### 10.1. `save` Is Not a Field-by-Field PATCH
 
-Ví dụ hai request đọc cùng một `OrderDocument`:
+Suppose two requests read the same `OrderDocument`:
 
 ~~~text
-A đọc version=7, muốn sửa note.
-B đọc version=7, muốn đổi status.
+A reads version=7, wants to edit note.
+B reads version=7, wants to change status.
 A save(entity snapshot)
 B save(entity snapshot)
 ~~~
 
-Nếu save thay thế document theo snapshot cũ và không có concurrency control, một thay đổi có thể bị ghi đè. `save` trên mapped entity **không có nghĩa** chỉ cập nhật field mà UI vừa sửa.
+If save replaces the document from a stale snapshot without concurrency control, one change can overwrite the other. `save` on a mapped entity **does not mean** updating only the field the UI just touched.
 
-Spring Data MongoDB có thể dùng **optimistic locking** với `@Version`:
+Spring Data MongoDB can enforce **optimistic locking** via `@Version`:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-Khi Spring Data save một entity có version không còn khớp, nó có thể ném `OptimisticLockingFailureException` thay vì âm thầm ghi đè. Yêu cầu thao tác ghi có **acknowledged write concern** để nhận biết kết quả. Cơ chế và đường code cụ thể phải được kiểm tra bằng integration test ở phiên bản Spring Data/MongoDB triển khai.
+When Spring Data saves an entity whose version no longer matches, it can throw `OptimisticLockingFailureException` instead of silently overwriting. Requires writes with **acknowledged write concern** to observe the outcome. Exact behavior and code paths must be verified with integration tests on the deployed Spring Data/MongoDB versions.
 
-### 10.2. Code ứng dụng khi optimistic conflict
+### 10.2. Application Code for Optimistic Conflict
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -901,80 +901,80 @@ UpdateStatusOutcome changeStatusWithLoadedEntity(
 }
 ~~~
 
-Đây là ví dụ **đơn giản hóa** cách xử lý một optimistic conflict khi save entity đã có. Application còn cần kiểm tra trạng thái chuyển đổi, quyền sửa, ID và tenant, missing entity, timeout hoặc error khác. Không dùng catch tất cả `DataAccessException` rồi báo `CONFLICT`: lỗi kết nối và lỗi mapping không phải xung đột version.
+This is a **simplified** example of handling an optimistic conflict when saving an existing entity. The application must still verify state transitions, edit permissions, ID and tenant, missing entities, timeouts, or other errors. Do not catch all `DataAccessException` instances and report `CONFLICT`: connection failures and mapping errors are not version conflicts.
 
-**Khi nào không dùng save?** Khi yêu cầu là `$inc` bộ đếm, `$unset` field, cập nhật chỉ vài field, CAS trên trạng thái cũ hoặc update nhiều document, `MongoTemplate`/driver thường diễn đạt đúng và giảm rủi ro hơn read–modify–write qua entity snapshot.
+**When not to use save?** When the requirement is `$inc` on a counter, `$unset` on a field, updating only a few fields, CAS on prior state, or multi-document updates, `MongoTemplate`/driver usually expresses the intent more accurately and with lower risk than read–modify–write via an entity snapshot.
 
-### 10.3. Transaction không tự xuất hiện khi gọi nhiều repository method
+### 10.3. Transactions Do Not Automatically Span Multiple Repository Calls
 
 ~~~java
 repository.save(order);
 otherRepository.save(payment);
 ~~~
 
-Hai lời gọi độc lập **không tự động** trở thành một transaction ACID đa document. Nếu use case cần cùng thành công hoặc cùng rollback, phải cấu hình MongoDB transactions, `MongoTransactionManager`/session phù hợp với topology được hỗ trợ và đặt transaction boundary đúng.
+Two independent calls **do not automatically** form a multi-document ACID transaction. If a use case requires both to succeed or roll back together, configure MongoDB transactions, `MongoTransactionManager`/sessions suitable for a supported topology, and define the transaction boundary properly.
 
-Ngay cả khi có transaction nội bộ MongoDB, cập nhật Redis cache hay bảng Cassandra/Neo4j sau đó **không nằm trong transaction MongoDB**. Cần dùng outbox/CDC hoặc workflow đối soát khi đồng bộ nhiều kho.
+Even with an internal MongoDB transaction, subsequent updates to Redis caches or Cassandra/Neo4j tables **are not inside the MongoDB transaction**. Use outbox/CDC or reconciliation workflows when synchronizing multiple stores.
 
-### 10.4. `@Version` không thay thế idempotency
+### 10.4. `@Version` Does Not Replace Idempotency
 
-Giả sử một request cộng điểm đã commit nhưng response bị mất; client retry bằng entity mới được tải lại và tiếp tục cộng điểm. `@Version` có thể không phát hiện đây là **cùng một nghiệp vụ đã chạy hai lần**. Muốn tránh tác động kép cần **operation ID/idempotency key** và logic dedup ở nguồn có thẩm quyền.
+Suppose a points-crediting request commits, but the response is lost; the client retries by loading the fresh entity and crediting points again. `@Version` may not detect that this is the **same business operation running twice**. Avoiding duplicate effects requires an **operation ID/idempotency key** and deduplication logic at the authoritative source.
 
-Đừng đánh đồng:
+Do not conflate guarantees:
 
-| Bảo đảm | Cơ chế tiêu biểu |
+| Guarantee | Typical Mechanism |
 | --- | --- |
-| Không ghi đè snapshot cũ | Version/CAS |
-| Không tạo duplicate business key | Unique index |
-| Không thực hiện hai lần cùng command | Idempotency key/sổ operation |
-| Không thấy dữ liệu cache quá cũ khi quyết định | Đường đọc/consistency phù hợp |
-| Nhiều document cùng commit/rollback | Transaction được cấu hình và hỗ trợ |
+| Do not overwrite a stale snapshot | Version/CAS |
+| Do not create duplicate business keys | Unique index |
+| Do not execute the same command twice | Idempotency key/operation ledger |
+| Do not read overly stale cache when deciding | Appropriate read path/consistency |
+| Commit/roll back multiple documents together | Configured and supported transaction |
 
-## 11. Null, Optional, thuộc tính nested và mapping
+## 11. Nulls, Optional, Nested Properties, and Mapping
 
-### 11.1. Optional biểu thị vắng kết quả, không phải lỗi truy vấn
+### 11.1. Optional Represents Absence of Results, Not a Query Error
 
 ~~~java
 Optional<OrderDocument> result =
         repository.findByTenantIdAndId("shop-a", "o-117");
 ~~~
 
-`Optional.empty()` khi query thành công nói rằng **không có document khớp filter ở lần đọc đó**. Nó không có nghĩa:
+`Optional.empty()` upon a successful query means **no document matched the filter during that read**. It does not mean:
 
-- MongoDB bị timeout.
-- Người gọi được quyền đọc tất cả tenant.
-- Document không tồn tại ở mọi replica và mọi thời điểm.
-- Redis cache chắc chắn có/không có cùng dữ liệu.
+- MongoDB timed out.
+- The caller is authorized to read all tenants.
+- The document does not exist on any replica at any point in time.
+- Redis cache necessarily holds or lacks the same data.
 
-Lỗi truy vấn hoặc hạ tầng cần được truyền dưới dạng exception/outcome riêng. Đừng catch một exception rồi trả `Optional.empty()`.
+Query or infrastructure errors must be propagated as distinct exceptions/outcomes. Do not catch an exception and return `Optional.empty()`.
 
-### 11.2. Null trong MongoDB có semantics riêng
+### 11.2. Null Has Specific Semantics in MongoDB
 
-Trong MongoDB, điều kiện equality với `null` thường có thể khớp **field BSON null và field không tồn tại**. Nếu use case cần phân biệt:
+In MongoDB, an equality check against `null` typically matches both **BSON null fields and missing fields**. If the use case must distinguish between:
 
-- `field` vắng mặt.
-- `field` tồn tại nhưng là BSON `null`.
-- `field` tồn tại với giá trị cụ thể.
+- `field` is absent.
+- `field` exists and is BSON `null`.
+- `field` exists with a concrete value.
 
-thì các method kiểu `findBySomeFieldIsNull` không nhất thiết biểu đạt đủ. Dùng query rõ ràng với `$exists`, `$type`, kiểm tra schema và test dữ liệu có cả hai trường hợp.
+then methods like `findBySomeFieldIsNull` may not express enough. Use explicit queries with `$exists`, `$type`, inspect schemas, and test data covering both cases.
 
-Ví dụ:
+Example:
 
 ~~~javascript
-// Field không tồn tại.
+// Field does not exist.
 db.orders.find({ note: { $exists: false } });
 
-// Field tồn tại và có BSON null.
+// Field exists and holds BSON null.
 db.orders.find({
   note: { $exists: true, $type: "null" }
 });
 ~~~
 
-Chú ý: nếu dùng DTO chỉ chứa một phần field, Java `null` của field **không tự tiết lộ** BSON field bị thiếu hay bị lưu null; mapping có thể mất thông tin presence.
+Note: if using a partial DTO, a Java `null` field **does not reveal** whether the BSON field was missing or stored as null; mapping can lose presence information.
 
-### 11.3. Nested property path và tên method
+### 11.3. Nested Property Paths and Method Names
 
-Giả sử:
+Suppose:
 
 ~~~java
 class DeliveryAddress {
@@ -986,39 +986,39 @@ class OrderDocument {
 }
 ~~~
 
-Một tên method có thể diễn đạt truy vấn property lồng nhau, ví dụ:
+A method name can express nested property queries, e.g.:
 
 ~~~java
 List<OrderDocument> findByDeliveryAddressCity(String city);
 ~~~
 
-Khi tên nhiều tầng trở nên mơ hồ với property khác trùng prefix, Spring Data hỗ trợ cú pháp **dấu gạch dưới để tách traversal point** trong query method, ví dụ `findByDeliveryAddress_City(...)`. Tuy nhiên, ưu tiên tên thuộc tính Java rõ ràng và test bootstrap/query thay vì dựa vào parser giải quyết mọi trường hợp mơ hồ.
+When multi-level names become ambiguous due to overlapping property prefixes, Spring Data supports **underscore syntax to separate traversal points** in query methods, e.g., `findByDeliveryAddress_City(...)`. However, prefer unambiguous Java property names and test bootstrap/queries instead of relying on the parser to resolve ambiguities.
 
-Không truy vấn sâu qua nhiều object lồng nhau chỉ vì tên method có thể biểu diễn: hãy cân nhắc schema document, multikey index, cardinality và mức chi phí của truy vấn thực tế.
+Do not query deeply across many nested objects simply because a method name can express it: evaluate document schema, multikey indexes, cardinality, and actual query cost.
 
-### 11.4. Enum, Instant và kiểu BSON
+### 11.4. Enum, Instant, and BSON Types
 
-Spring Data mapping có thể chuyển enum `OrderStatus.PAID` sang giá trị BSON theo converter cấu hình. `Instant` thường ánh xạ sang BSON Date với độ chính xác tương ứng. Không nên tự xây raw BSON query so chuỗi `"PAID"` nếu hệ đang dùng converter khác hoặc dữ liệu legacy không thống nhất.
+Spring Data mapping can convert enum `OrderStatus.PAID` to a BSON value according to configured converters. `Instant` usually maps to BSON Date with corresponding precision. Avoid manually constructing raw BSON queries comparing `"PAID"` strings if the system uses a different converter or inconsistent legacy data.
 
-Với `_id`, kiểm tra mapping của `String`, `ObjectId`, UUID/Binary. Một query được suy ra đúng theo tên property **vẫn trả 0 document** nếu kiểu BSON của giá trị filter không khớp dữ liệu lưu.
+For `_id`, verify the mapping of `String`, `ObjectId`, and UUID/Binary. A properly derived query name **still returns 0 documents** if the filter value's BSON type does not match the stored data.
 
-## 12. Xử lý lỗi, hiệu năng và quan sát
+## 12. Error Handling, Performance, and Observability
 
-### 12.1. Ánh xạ lỗi kỹ thuật đúng loại
+### 12.1. Classifying Technical Errors Properly
 
-| Tình huống | Dấu hiệu | Cách ứng dụng xử lý |
+| Situation | Signal | How Application Should Handle |
 | --- | --- | --- |
-| Document không có trong filter | `Optional.empty()` | Not found theo scope/consistency contract |
-| Duplicate business key | `DuplicateKeyException` hoặc mã lỗi phù hợp | Conflict, hoặc đối soát idempotency |
-| Stale entity save có `@Version` | `OptimisticLockingFailureException` | Conflict, đọc lại và tái đánh giá |
-| Query timeout | Spring `DataAccessException`/driver cause phù hợp | Dependency timeout, không giả thành empty |
-| Dữ liệu lưu sai schema | Mapping/conversion error | Internal data error, không phải 404 |
-| MongoDB write đã gửi nhưng ACK bị mất | Timeout/write concern error | Outcome chưa rõ, đối soát trước retry |
-| Kết quả unbounded quá lớn | Áp lực bộ nhớ/latency cao | Giới hạn kết quả, stream/page và index |
+| No document matches filter | `Optional.empty()` | Not found per scope/consistency contract |
+| Duplicate business key | `DuplicateKeyException` or relevant error code | Conflict, or idempotency reconciliation |
+| Stale entity save with `@Version` | `OptimisticLockingFailureException` | Conflict, re-read and re-evaluate |
+| Query timeout | Relevant Spring `DataAccessException`/driver cause | Dependency timeout, do not fake empty |
+| Data stored with invalid schema | Mapping/conversion error | Internal data error, not 404 |
+| MongoDB write sent but ACK lost | Timeout/write concern error | Outcome unknown, reconcile before retry |
+| Unbounded large result set | Memory pressure/high latency | Bound results, stream/page, and index |
 
-Spring Data thường có **exception translation** sang các kiểu thuộc họ `DataAccessException`. Đừng quyết định hoàn toàn theo tên exception chung; cần biết thao tác nào đã được gửi, driver đã tự retry chưa, và nghiệp vụ có idempotent không.
+Spring Data typically provides **exception translation** into the `DataAccessException` hierarchy. Do not decide purely on a broad exception name; know which operation was sent, whether the driver already retried internally, and whether the business action is idempotent.
 
-### 12.2. `existsBy...` trước `save` vẫn có race
+### 12.2. `existsBy...` Before `save` Still Has a Race
 
 ~~~java
 if (!repository.existsByTenantIdAndOrderNoCanonical(tenant, no)) {
@@ -1026,50 +1026,50 @@ if (!repository.existsByTenantIdAndOrderNoCanonical(tenant, no)) {
 }
 ~~~
 
-Hai request đồng thời có thể cùng thấy `false`, rồi cả hai cùng tạo. **Unique index** là bảo vệ cuối; application bắt duplicate và diễn giải theo operation/payload. Cách này cũng là ví dụ vì sao tên method tốt không thay thế **transaction/constraint semantics**.
+Two concurrent requests can both see `false` and then both create records. A **unique index** is the final safeguard; the application catches duplicates and interprets them per operation/payload. This also shows why a clean method name does not replace **transaction/constraint semantics**.
 
-### 12.3. Các metric nên quan sát
+### 12.3. Metrics Worth Observing
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `repository_query_duration` p50/p95/p99 | Nhìn latency theo query pattern |
-| `mongo_keys_examined_per_result` | Có scan nhiều index key không |
-| `mongo_docs_examined_per_result` | Có fetch nhiều document không |
-| `repository_page_size` | Người dùng đang gọi các page lớn đến đâu |
-| `mongo_duplicate_key_total` | Tần suất xung đột unique |
-| `mongo_optimistic_conflict_total` | Contention của update |
-| `mongo_read_timeout_total` | Đọc thất bại vì timeout |
-| `mongo_write_unknown_total` | Lần ghi cần đối soát |
+| `repository_query_duration` p50/p95/p99 | Observe latency per query pattern |
+| `mongo_keys_examined_per_result` | Detect excessive index key scanning |
+| `mongo_docs_examined_per_result` | Detect excessive document fetching |
+| `repository_page_size` | Track how large requested pages are |
+| `mongo_duplicate_key_total` | Rate of unique constraint collisions |
+| `mongo_optimistic_conflict_total` | Update contention |
+| `mongo_read_timeout_total` | Reads failing due to timeout |
+| `mongo_write_unknown_total` | Writes requiring reconciliation |
 
-Không gắn raw tenant ID, user ID, order ID hoặc query chứa dữ liệu nhạy cảm vào metric label cardinality cao. Dùng operation name ổn định, backend, outcome và query shape.
+Do not attach raw tenant IDs, user IDs, order IDs, or queries containing sensitive data to high-cardinality metric labels. Use stable operation names, backend, outcome, and query shape.
 
-### 12.4. Chọn method theo chi phí thực tế
+### 12.4. Choosing Methods Based on Real Cost
 
-Một repository có 5 method ngắn có thể tạo 5 loại query với nhu cầu index khác nhau. Mỗi index làm tăng chi phí ghi và disk/RAM. Vì vậy khi thêm method mới:
+A repository with 5 short methods can generate 5 query shapes with different index needs. Every index increases write overhead and disk/RAM usage. So whenever adding a new method:
 
-1. Ghi mẫu filter/sort/projection/limit và tần suất gọi.
-2. Xác định có index nào phục vụ query chưa.
-3. Chạy `explain` với dữ liệu có phân bố tương đương production.
-4. Đo latency end-to-end và tải đồng thời.
-5. Cân nhắc một đường đọc riêng nếu truy vấn khác biệt lớn.
-6. Đặt giới hạn dữ liệu trả về và quy định timeout.
+1. Record the filter/sort/projection/limit shape and call frequency.
+2. Determine if an existing index already serves the query.
+3. Run `explain` on data with production-like distribution.
+4. Measure end-to-end latency and concurrent load.
+5. Consider a separate read path if query characteristics differ significantly.
+6. Set result size limits and timeout policies.
 
-**Thêm một method trong interface không có nghĩa đã hoàn thành thiết kế truy vấn.**
+**Adding a method to an interface does not mean query design is complete.**
 
-## 13. Kiểm thử repository suy ra truy vấn
+## 13. Testing Derived Query Repositories
 
-### 13.1. Unit test cho service, integration test cho repository
+### 13.1. Unit Tests for Services, Integration Tests for Repositories
 
-Unit test với mock repository có thể kiểm tra:
+Unit tests with a mocked repository can verify:
 
-- Tenant lấy đúng từ security context.
-- Service truyền status, time bounds và Pageable đúng.
-- Mapping `Optional.empty()` sang not found được thực hiện theo hợp đồng.
-- Xung đột optimistic locking được chuyển thành mã lỗi ổn định.
+- Tenant is correctly taken from the security context.
+- Service passes the right status, time bounds, and Pageable.
+- Mapping `Optional.empty()` to not found follows the contract.
+- Optimistic locking conflicts map to stable error codes.
 
-Nhưng mock **không** chứng minh rằng `findByTenantIdAndStatusOrderByCreatedAtDescIdAsc` được Spring parse đúng hoặc MongoDB trả kết quả đúng. Muốn kiểm tra query thực, cần chạy integration test với MongoDB và Spring Data repository thật.
+However, mocks **do not** prove that `findByTenantIdAndStatusOrderByCreatedAtDescIdAsc` is parsed properly by Spring or that MongoDB returns the right results. To test real queries, run integration tests against real MongoDB and Spring Data repositories.
 
-### 13.2. Ví dụ integration test với @DataMongoTest
+### 13.2. Integration Test Example with `@DataMongoTest`
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1086,7 +1086,7 @@ class OrderRepositoryIntegrationTest {
 
     @BeforeEach
     void clean() {
-        // Chỉ dùng database/collection test cô lập.
+        // Only use an isolated test database/collection.
         repository.deleteAll();
     }
 
@@ -1115,45 +1115,45 @@ class OrderRepositoryIntegrationTest {
 }
 ~~~
 
-`@DataMongoTest` cấu hình slice test cho Spring Data MongoDB, nhưng bản thân nó **không bảo đảm MongoDB server tồn tại**. Test cần môi trường MongoDB độc lập được provision rõ ràng (ví dụ Testcontainers hoặc test database có vòng đời xác định). Không chạy `deleteAll` trên database thật hoặc dùng chung với dữ liệu của worker khác.
+`@DataMongoTest` configures a Spring Data MongoDB test slice, but by itself **does not guarantee a MongoDB server exists**. Tests need an explicitly provisioned independent MongoDB environment (e.g., Testcontainers or a dedicated test database with a clear lifecycle). Never run `deleteAll` on a real database or share one with other workers' data.
 
-Với các test cần transaction, failover hoặc replica lag, topology test phải tương ứng điều kiện MongoDB yêu cầu; chỉ có mock hoặc MongoDB standalone không đủ chứng minh các khả năng cluster.
+For tests requiring transactions, failover, or replica lag, the test topology must match MongoDB's requirements; mocks or standalone MongoDB are insufficient to validate cluster capabilities.
 
-### 13.3. Bộ test bắt buộc
+### 13.3. Mandatory Test Suite
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Hai đơn cùng thời điểm, ID khác | Sort có tie-breaker xác định |
-| Hai tenant có cùng `orderNoCanonical` | Tra theo tenant trả đúng, không rò dữ liệu |
-| Unique index theo `(tenantId, orderNoCanonical)` | Hai insert trùng trong cùng tenant bị chặn |
-| `DeletedFalse` với field legacy bị thiếu | Behavior được xác nhận, có migration nếu cần |
-| Một trường null và một trường thiếu | Truy vấn `IsNull` được test theo contract |
-| Status `PAID` và `SHIPPED` | Method lọc đúng enum |
-| Khoảng `[from, until)` | Biên đầu có, biên cuối không |
-| Pageable page size nhỏ | Trang được giới hạn, thứ tự đúng |
-| Projection DTO | Không lộ field nội bộ |
-| Nhiều filter OR | Không thoát phạm vi tenant |
-| `save` entity stale có `@Version` | Optimistic conflict phù hợp |
-| `MongoTemplate.updateFirst` version stale | MatchedCount=0, không ghi đè |
-| MongoDB timeout | Không chuyển thành not found |
-| Query keyset nhiều timestamp trùng | Không bỏ/lặp trong dữ liệu cố định |
-| Tải lớn, status phổ biến | Query dùng index phù hợp, latency có kiểm soát |
+| Two orders with same timestamp, different IDs | Sort uses deterministic tie-breaker |
+| Two tenants with same `orderNoCanonical` | Tenant-scoped lookup returns correct record, no data leak |
+| Unique index on `(tenantId, orderNoCanonical)` | Duplicate inserts in the same tenant are rejected |
+| `DeletedFalse` with missing legacy field | Behavior verified, migration planned if needed |
+| One null field and one missing field | `IsNull` query tested against contract |
+| `PAID` and `SHIPPED` statuses | Method filters enum accurately |
+| Range `[from, until)` | Start bound included, end bound excluded |
+| Small Pageable page size | Page bounded, order accurate |
+| Projection DTO | Internal fields not leaked |
+| Multiple OR filters | Does not escape tenant scope |
+| Stale entity `save` with `@Version` | Appropriate optimistic conflict |
+| Stale version `MongoTemplate.updateFirst` | MatchedCount=0, no overwrite |
+| MongoDB timeout | Not converted into not found |
+| Keyset query with many identical timestamps | No skipped/duplicated items on static data |
+| Heavy load, common status | Query uses suitable index, latency controlled |
 
-### 13.4. Test query plan và schema không phải unit test
+### 13.4. Query Plan and Schema Tests Are Not Unit Tests
 
-Một repository method có thể trả đúng dữ liệu trong test 20 document nhưng **rất chậm** với một tenant có triệu bản ghi. Đó là lý do cần:
+A repository method might pass in a test with 20 documents yet become **very slow** for a tenant with a million records. Therefore you need to:
 
-- Test index đã được tạo ở môi trường triển khai.
-- Theo dõi query shape và `explain`.
-- Seed dữ liệu đại diện, kể cả tenant lớn và phân bố status lệch.
-- Test cùng phiên bản MongoDB, driver, Spring Data thích hợp.
-- Kiểm tra mapping ID/Instant/enum và schema legacy, không chỉ dữ liệu tạo bằng code mới.
+- Verify indexes exist in the deployment environment.
+- Inspect query shapes and `explain`.
+- Seed representative data, including large tenants and skewed status distributions.
+- Test with matching MongoDB, driver, and Spring Data versions.
+- Verify ID/Instant/enum mappings and legacy schemas, not just data created by new code.
 
-Đừng suy ra hiệu năng từ việc `@DataMongoTest` chạy xanh với một collection nhỏ.
+Do not infer performance from `@DataMongoTest` passing on a tiny collection.
 
-## 14. Tình huống tổng hợp: dịch vụ quản lý thiết bị
+## 14. Synthesis Scenario: Equipment Management Service
 
-Một ứng dụng Java quản lý thiết bị của nhiều nhà máy. MongoDB lưu:
+A Java application manages equipment across multiple factories. MongoDB stores:
 
 ~~~json
 {
@@ -1168,29 +1168,29 @@ Một ứng dụng Java quản lý thiết bị của nhiều nhà máy. MongoDB
 }
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Tra một thiết bị theo `tenantId + id`.
-2. Liệt kê 30 thiết bị `ACTIVE` của tenant, theo `installedAt DESC, id ASC`.
-3. Kiểm tra có thiết bị `ACTIVE` ở một site không.
-4. Tìm thiết bị theo `(status=ACTIVE OR critical=true)` nhưng **bắt buộc** thuộc tenant hiện tại và chưa xóa.
-5. Người quản trị đổi trạng thái từ `ACTIVE` sang `MAINTENANCE` chỉ nếu version không thay đổi.
-6. Cho phép một bộ filter động gồm site, status, installedAt range, critical và nhiều mode sort.
-7. Phân trang qua hơn một triệu thiết bị, hạn chế scan/offset sâu.
+1. Look up a device by `tenantId + id`.
+2. List 30 `ACTIVE` devices for a tenant, ordered by `installedAt DESC, id ASC`.
+3. Check if any `ACTIVE` device exists at a site.
+4. Find devices matching `(status=ACTIVE OR critical=true)` while **strictly** belonging to the current tenant and not deleted.
+5. An administrator transitions status from `ACTIVE` to `MAINTENANCE` only if version is unchanged.
+6. Support dynamic filters including site, status, installedAt range, critical flag, and multiple sort modes.
+7. Paginate across more than a million devices, avoiding deep scans/offsets.
 
-### 14.1. Phân loại công cụ phù hợp
+### 14.1. Categorizing the Right Tools
 
-| Yêu cầu | Công cụ nên dùng | Tại sao |
+| Requirement | Recommended Tool | Why |
 | --- | --- | --- |
-| (1) Tra theo tenant + ID | Derived `findByTenantIdAndId` | Equality đơn giản, scope rõ |
-| (2) Liệt kê một status/sort tĩnh | Derived + `Pageable`/`Slice` hoặc `Top` | Dễ đọc, cần compound index |
-| (3) Kiểm tra tồn tại | Derived `existsByTenantIdAndSiteIdAndStatus` | Query existence đơn giản |
-| (4) Nhóm OR trong AND tenant/deleted | `@Query` hoặc `Criteria` | Tránh hở scope do precedence |
-| (5) Cập nhật có version | `MongoTemplate.updateFirst` hoặc entity `@Version` tùy nghiệp vụ | Bảo vệ điều kiện nguyên tử |
-| (6) Dynamic filter và sort mode | `MongoTemplate`/custom adapter | Tránh nổ tổ hợp method names |
-| (7) Deep pagination | Keyset qua Criteria + cursor ổn định | Tránh offset sâu; xác định limit và index |
+| (1) Lookup by tenant + ID | Derived `findByTenantIdAndId` | Simple equality, clear scope |
+| (2) List single status/static sort | Derived + `Pageable`/`Slice` or `Top` | Readable, needs compound index |
+| (3) Existence check | Derived `existsByTenantIdAndSiteIdAndStatus` | Simple existence query |
+| (4) OR group inside tenant/deleted AND | `@Query` or `Criteria` | Prevents scope escape from precedence |
+| (5) Versioned update | `MongoTemplate.updateFirst` or entity `@Version` per business need | Protects condition atomically |
+| (6) Dynamic filters and sort modes | `MongoTemplate`/custom adapter | Avoids method name explosion |
+| (7) Deep pagination | Keyset via Criteria + stable cursor | Avoids deep offsets; bounds limit and uses index |
 
-### 14.2. Các derived method minh họa
+### 14.2. Illustrative Derived Methods
 
 ~~~java
 interface DeviceRepository
@@ -1207,11 +1207,11 @@ interface DeviceRepository
 }
 ~~~
 
-`DeviceDocument`, `DeviceStatus`, `DeviceSummary` trong snippet là **các kiểu miền giả định của bài tập**, cần định nghĩa theo schema thiết bị nếu hiện thực. Đừng copy trực tiếp đoạn này thành một chương trình hoàn chỉnh khi chưa khai báo các kiểu đó.
+`DeviceDocument`, `DeviceStatus`, and `DeviceSummary` in this snippet are **hypothetical domain types for the exercise** that need to be defined according to the device schema if implemented. Do not copy this snippet directly as a complete program without declaring those types.
 
-### 14.3. Gợi ý thiết kế index
+### 14.3. Suggested Index Design
 
-Đối với (2):
+For (2):
 
 ~~~javascript
 db.devices.createIndex(
@@ -1221,50 +1221,50 @@ db.devices.createIndex(
 );
 ~~~
 
-Đối với lookup theo ID, `_id` đã có unique index mặc định; filter tenant vẫn cần để bảo mật. Nếu `deviceId` là khóa nghiệp vụ riêng khác `_id`, hãy cân nhắc compound index theo `(tenantId, deviceId)`. Đối với filter `siteId + status`, đánh giá có cần index riêng theo mức thường xuyên của query (3) hay không.
+For ID lookup, `_id` already has a default unique index; the tenant filter is still required for security. If `deviceId` is a separate business key from `_id`, consider a compound index on `(tenantId, deviceId)`. For `siteId + status` filtering, evaluate whether a separate index is needed based on the call frequency of query (3).
 
-### 14.4. Câu hỏi tự đánh giá
+### 14.4. Self-Assessment Questions
 
-1. Vì sao `findById(id)` từ controller không phải lựa chọn an toàn mặc định trong multi-tenant?
-2. `findTop30By...` có bảo đảm query nhanh trên một triệu document không?
-3. Vì sao `findByTenantIdAndStatusOrCriticalTrue` có thể nguy hiểm?
-4. Khi nào `Page` kém phù hợp hơn `Slice`?
-5. Một `@Query` chỉ chọn vài trường nhưng trả về entity đầy đủ có thể gây vấn đề gì nếu `save` lại?
-6. Vì sao `@Version` và unique index xử lý **hai** vấn đề khác nhau?
-7. Một endpoint sửa thiết bị với filter động có nên tạo 32 derived methods cho mọi tổ hợp hay không?
-8. Keyset pagination có đảm bảo danh sách là snapshot khi người dùng sửa `status` giữa các trang không?
+1. Why is `findById(id)` from a controller not a safe default in a multi-tenant system?
+2. Does `findTop30By...` guarantee a fast query on one million documents?
+3. Why can `findByTenantIdAndStatusOrCriticalTrue` be dangerous?
+4. When is `Page` less suitable than `Slice`?
+5. What problem can occur if a `@Query` selects only a few fields, returns a full entity, and then calls `save`?
+6. Why do `@Version` and a unique index solve **two** different problems?
+7. Should an endpoint updating devices with dynamic filters create 32 derived methods for every combination?
+8. Does keyset pagination guarantee a snapshot list if a user modifies `status` between pages?
 
-### 14.5. Đáp án gợi ý
+### 14.5. Suggested Answers
 
-- **Câu 1:** `findById` không tự bảo đảm tenant scoping và có thể lộ dữ liệu tenant khác nếu service bỏ kiểm tra quyền.
-- **Câu 2:** không; MongoDB vẫn cần index phù hợp với filter/sort và limit, cùng đo kế hoạch thực thi.
-- **Câu 3:** nhánh `critical=true` có thể không bị ràng buộc tenant nếu tên method biểu đạt `(tenant AND status) OR critical`. Dùng nhóm OR tường minh trong query.
-- **Câu 4:** khi UI chỉ cần “xem thêm” mà không cần tổng số trang; `Slice` có thể tránh công việc count đầy đủ.
-- **Câu 5:** các field không được load có thể là null/mặc định; lưu lại partial entity có nguy cơ ghi đè/mất dữ liệu.
-- **Câu 6:** `@Version` phát hiện snapshot cũ trong update phù hợp; unique index ngăn tạo nhiều document có cùng khóa nghiệp vụ.
-- **Câu 7:** không; dùng builder có cấu trúc với whitelist filter/sort.
-- **Câu 8:** không; keyset chỉ xác định vị trí tương đối theo sort key, không tự khóa snapshot xuyên request.
+- **Q1:** `findById` does not enforce tenant scoping and can leak another tenant's data if the service omits authorization checks.
+- **Q2:** No; MongoDB still needs an index matching the filter/sort and limit, along with execution plan measurement.
+- **Q3:** The `critical=true` branch may escape tenant constraints if the method name evaluates as `(tenant AND status) OR critical`. Use explicit OR grouping in a query.
+- **Q4:** When the UI only needs "load more" without total page counts; `Slice` can avoid full count work.
+- **Q5:** Unloaded fields may be null/default; saving the partial entity risks overwriting/losing data.
+- **Q6:** `@Version` detects stale snapshots during compatible updates; unique indexes prevent creating multiple documents with the same business key.
+- **Q7:** No; use a structured builder with allowlisted filters/sorts.
+- **Q8:** No; keyset only identifies a relative position by sort keys and does not lock a snapshot across requests.
 
-## 15. Checklist trước khi thêm một derived query method
+## 15. Checklist Before Adding a Derived Query Method
 
-1. **Query có thật sự đơn giản?** Một vài điều kiện AND, equality/range và sort tĩnh là ứng viên tốt.
-2. **Tên method có đọc nhanh được không?** Nếu phải đếm nhiều nhóm AND/OR, dừng lại và viết query rõ.
-3. **Có tenant scoping bắt buộc không?** Đừng để nhánh OR thoát điều kiện tenant.
-4. **Thuộc tính trong tên là thuộc tính Java?** Kiểm tra mapping qua `@Field` và `_id`.
-5. **Có xử lý null/missing, soft delete và schema cũ đúng không?**
-6. **Kết quả có giới hạn không?** Với danh sách lớn, dùng `Top`, `Pageable`, `Slice` hoặc cursor.
-7. **Sort có tie-breaker duy nhất không?** Đặc biệt khi phân trang.
-8. **Có index phục vụ filter và sort không?** Đo plan, không đoán qua tên method.
-9. **`Optional` và exception có được tách đúng nghĩa không?** Không biến timeout thành empty.
-10. **Có dùng projection/DTO phù hợp không?** Không trả raw entity chứa thông tin nhạy cảm.
-11. **Có tránh `save` partial entity không?** Query projection dùng cho đọc, không làm aggregate nguồn.
-12. **Ghi có điều kiện đã được bảo vệ atomically chưa?** Không thay bằng find rồi save vô điều kiện.
-13. **Unique constraint đã có trong MongoDB chưa?** `existsBy` không phải bảo vệ race.
-14. **Phân biệt `Page`, `Slice`, keyset và tổng count?** Chọn theo hợp đồng API.
-15. **Unit và integration test có đủ không?** Mock chỉ kiểm tra service, không kiểm tra query parser/index/driver.
-16. **Version của Spring Data/MongoDB đã được kiểm tra?** Một số tính năng nâng cao và mapping có thể thay đổi theo phiên bản.
-17. **Có quan sát latency, scan, conflict và retry không?** Method mới là đường tải mới lên cluster.
+1. **Is the query truly simple?** A few AND conditions, equality/range, and static sort are good candidates.
+2. **Is the method name quick to read?** If you have to count multiple AND/OR groups, stop and write an explicit query.
+3. **Is tenant scoping enforced?** Never let an OR branch escape the tenant condition.
+4. **Are names Java properties?** Verify mapping via `@Field` and `_id`.
+5. **Are null/missing, soft delete, and legacy schemas handled correctly?**
+6. **Are results bounded?** For large lists, use `Top`, `Pageable`, `Slice`, or a cursor.
+7. **Does sorting have a unique tie-breaker?** Especially when paginating.
+8. **Is there an index serving the filter and sort?** Measure the plan; do not guess from method names.
+9. **Are `Optional` and exceptions kept distinct?** Never turn timeouts into empty.
+10. **Is an appropriate projection/DTO used?** Do not expose raw entities containing sensitive info.
+11. **Is saving partial entities avoided?** Use query projections for reading, not as aggregate sources.
+12. **Are conditional writes protected atomically?** Do not replace with unconditional find-then-save.
+13. **Is a unique constraint present in MongoDB?** `existsBy` does not prevent races.
+14. **Are `Page`, `Slice`, keyset, and total count distinguished?** Choose based on the API contract.
+15. **Are both unit and integration tests sufficient?** Mocks only test the service, not the query parser/index/driver.
+16. **Are Spring Data/MongoDB versions checked?** Some advanced features and mappings vary by version.
+17. **Are latency, scans, conflicts, and retries observed?** A new method introduces a new load path on the cluster.
 
-## Kết luận
+## Conclusion
 
-`MongoRepository` và **truy vấn suy ra từ tên phương thức** phù hợp nhất với các đường đọc MongoDB **đơn giản, ổn định, có filter rõ và có thể kiểm thử**, chẳng hạn tra theo tenant/ID, khóa nghiệp vụ, một vài điều kiện AND, range, sort và giới hạn kết quả. Tên method ngắn giúp giảm boilerplate nhưng **không tự tạo index, không bảo đảm uniqueness, không xử lý phân quyền tenant và không thay thế atomic update**. Khi yêu cầu có nhóm `AND/OR`, nhiều filter tùy chọn, keyset pagination, aggregation hay ghi có điều kiện, hãy chủ động chuyển sang `@Query`, `MongoTemplate` hoặc custom repository. Dù dùng abstraction nào, ứng dụng Java vẫn cần hiểu mapping BSON, consistency, version/idempotency, chi phí query và hành vi lỗi; chỉ như vậy repository mới là một ranh giới truy cập dữ liệu rõ ràng và an toàn trong hệ thống NoSQL vận hành thực tế.
+`MongoRepository` and **derived query methods** are best suited for **simple, stable, clearly filtered, and testable** MongoDB read paths—such as lookups by tenant/ID, business keys, a few AND conditions, ranges, sorting, and bounded results. Short method names reduce boilerplate, yet they **do not create indexes automatically, do not guarantee uniqueness, do not enforce tenant authorization, and do not replace atomic updates**. When requirements involve `AND/OR` groupings, multiple optional filters, keyset pagination, aggregations, or conditional writes, proactively switch to `@Query`, `MongoTemplate`, or custom repositories. Regardless of the abstraction, Java applications still need to understand BSON mapping, consistency, versioning/idempotency, query cost, and error behavior; only then does a repository serve as a clean, safe data-access boundary in real-world NoSQL systems.

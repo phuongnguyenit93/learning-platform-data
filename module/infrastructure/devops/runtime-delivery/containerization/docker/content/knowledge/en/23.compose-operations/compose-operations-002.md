@@ -1,80 +1,80 @@
-# Xây dựng lại image và điều kiện tạo lại container
+# Rebuilding Images and Conditions for Container Recreation
 
-Bạn sửa mã nguồn Java hoặc nội dung trang web, chạy `docker compose restart`, nhưng ứng dụng vẫn dùng phiên bản cũ. Bạn thử `docker compose build`, thấy dòng “build thành công”, rồi mở ứng dụng và vẫn thấy nội dung trước đó. Nguyên nhân thường không phải do Docker “không nhận code” mà là vì **xây dựng image** và **tạo lại container** là hai bước có mục đích khác nhau.
+You edit Java source code or web page content, run `docker compose restart`, yet the application still serves the old version. You try `docker compose build`, see "build succeeded," open the app, and still see the previous content. The reason is usually not that Docker "didn't pick up the code," but that **building an image** and **recreating a container** are two steps with distinct purposes.
 
-Trong Docker Compose, một image là bản đóng gói để **tạo container**; container đang chạy không tự biến thành một container từ image mới khi bạn build hoặc pull. `docker compose up` mới là thao tác có thể tạo container mới hoặc **đối chiếu container hiện có với cấu hình/image hiện tại** để quyết định giữ nguyên hay tạo lại. `docker compose restart` chỉ dừng rồi khởi động lại container đã có: nó **không nhận lại Dockerfile, image mới hoặc environment/config mới** theo cách recreate.
+In Docker Compose, an image is a packaged blueprint for **creating containers**; a running container does not automatically transform into a container from a new image when you build or pull. `docker compose up` is the operation that creates new containers or **reconciles existing containers against the current configuration/image** to decide whether to keep or recreate them. `docker compose restart` only stops and starts an existing container: it **does not pick up a new Dockerfile, new image, or new environment/config** the way recreation does.
 
-Bài thuộc chương **Vận hành Compose** của module Docker về Docker Engine, image, container, Dockerfile, BuildKit, Compose, network, volume, giới hạn tài nguyên và vận hành/bảo mật chuỗi cung ứng. Bài tập trung vào câu hỏi cụ thể: **Khi nào cần build image? Khi nào Compose tạo lại container? Làm sao kiểm chứng phiên bản thật đang chạy mà không làm mất dữ liệu?**
+This lesson belongs to the **Compose Operations** chapter of the Docker module covering Docker Engine, images, containers, Dockerfiles, BuildKit, Compose, networks, volumes, resource limits, and supply-chain operations/security. It focuses on a concrete question: **When do you need to build an image? When does Compose recreate a container? How do you verify the actual running version without losing data?**
 
-Sau bài học, bạn có thể phân biệt `build`, `pull`, `up`, `start`, `restart` và `force-recreate`; xác định ảnh hưởng của build cache, thay đổi Compose config và mount; thực hành v1 → v2; xử lý tình huống môi trường thay đổi nhưng container chưa đổi; và chọn quy trình triển khai có healthcheck, dừng mềm và rollback phù hợp.
+After this lesson, you will be able to distinguish `build`, `pull`, `up`, `start`, `restart`, and `force-recreate`; determine the impact of build cache, Compose config changes, and mounts; practice v1 → v2 updates; troubleshoot cases where the environment changed yet the container did not; and choose a deployment workflow with appropriate healthchecks, graceful shutdown, and rollback.
 
-## 1. Bốn đối tượng có vòng đời khác nhau
+## 1. Four Objects with Distinct Lifecycles
 
-Trước khi dùng lệnh, phải phân biệt:
+Before running commands, distinguish these four objects:
 
-| Đối tượng | Nó là gì? | Thay đổi nào ảnh hưởng? |
+| Object | What Is It? | Which Changes Affect It? |
 |---|---|---|
-| **Mã nguồn / build context** | Dockerfile, file được `COPY`, dependency, build args | Build có thể tạo image mới nếu dữ liệu/lệnh build thay đổi |
-| **Image** | Các layer và metadata làm khuôn tạo container; có image ID | Build/pull/tag cập nhật image trong image store; **không thay container hiện có** |
-| **Container** | Instance được tạo từ image ID và cấu hình tại thời điểm tạo; có container ID riêng | Recreate tạo **container ID mới** theo image/config mới |
-| **Volume / bind mount** | Đường lưu trữ bên ngoài writable layer của container | Có vòng đời riêng; dữ liệu có thể tiếp tục tồn tại khi recreate |
+| **Source code / build context** | Dockerfile, `COPY`ed files, dependencies, build args | A build can produce a new image if inputs/build steps change |
+| **Image** | Layers and metadata serving as a template for creating containers; has an image ID | Build/pull/tag updates the image in the image store; **does not alter existing containers** |
+| **Container** | An instance created from an image ID and configuration at creation time; has its own container ID | Recreation creates a **new container ID** with the new image/config |
+| **Volume / bind mount** | Storage path outside the container's writable layer | Has its own lifecycle; data can persist across recreation |
 
 ~~~mermaid
 flowchart TD
-    SRC["Source + Dockerfile<br/>build context"] --> BUILD["docker compose build<br/>hoặc up --build"]
-    BUILD --> IMG["Image ID mới hoặc giữ nguyên<br/>tùy kết quả build"]
+    SRC["Source + Dockerfile<br/>build context"] --> BUILD["docker compose build<br/>or up --build"]
+    BUILD --> IMG["New Image ID or unchanged<br/>depending on build result"]
     REG["Registry: pull image"] --> IMG
-    IMG --> UP["docker compose up<br/>đối chiếu image + Compose config"]
-    CFG["Compose model đã resolve<br/>ports, environment, volumes, command..."] --> UP
-    UP --> CHOICE{"Image hoặc config cần cập nhật?"}
-    CHOICE -->|"Không"| KEEP["Giữ container hiện có<br/>có thể start nếu đang dừng"]
-    CHOICE -->|"Có"| RECREATE["Dừng/xóa container cũ<br/>tạo instance mới"]
-    RECREATE --> NEW["Container ID mới<br/>writable layer mới"]
+    IMG --> UP["docker compose up<br/>compares image + Compose config"]
+    CFG["Resolved Compose model<br/>ports, environment, volumes, command..."] --> UP
+    UP --> CHOICE{"Image or config needs updating?"}
+    CHOICE -->|"No"| KEEP["Keep existing container<br/>start it if stopped"]
+    CHOICE -->|"Yes"| RECREATE["Stop/remove old container<br/>create new instance"]
+    RECREATE --> NEW["New Container ID<br/>new writable layer"]
     VOL["Named volume / bind mount"] <--> NEW
     VOL <--> KEEP
 ~~~
 
-**Image tag không phải container ID.** Một tag `my-app:dev` có thể được gán cho image ID mới sau build, nhưng container cũ vẫn tham chiếu image ID mà nó được tạo từ trước. Vì vậy, xem mỗi `docker image ls` không đủ để kết luận tiến trình đang chạy đã dùng image mới.
+**An image tag is not a container ID.** A tag like `my-app:dev` can be reassigned to a new image ID after a build, while the old container still references the image ID from which it was originally created. Therefore, looking at `docker image ls` alone is insufficient to conclude that the running process is already using the new image.
 
-### 1.1. Hai “lần chạy lại” rất khác nhau
+### 1.1. Two Very Different "Restarts"
 
-- **Restart cùng container**: container ID giữ nguyên; writable layer cũng là của container cũ; process khởi chạy lại từ cấu hình image/container đã được lưu khi tạo.
-- **Recreate container**: container ID thay đổi; có writable layer mới; Docker tạo process mới theo image và Compose config hiện tại. Dữ liệu **chỉ nằm trong writable layer cũ** không được tự đưa sang container mới; dữ liệu ở volume/bind mount có thể được giữ nếu vẫn sử dụng đúng nguồn.
+- **Restarting the same container**: the container ID stays the same; the writable layer is also the old container's; the process restarts from the image/container configuration saved at creation time.
+- **Recreating a container**: the container ID changes; a fresh writable layer is created; Docker starts a new process based on the current image and Compose config. Data **only inside the old writable layer** is not automatically transferred to the new container; data in volumes/bind mounts can be preserved if the same source continues to be used.
 
-**Điểm nhận biết tốt nhất khi học:** ghi lại **container ID, image ID và dữ liệu volume**, sau đó so sánh trước/sau mỗi thao tác. Đừng chỉ dựa vào màn hình Docker Desktop báo `Running`.
+**Best way to verify while learning:** record the **container ID, image ID, and volume data**, then compare before and after each operation. Do not rely solely on Docker Desktop showing `Running`.
 
-## 2. Bảng so sánh các lệnh Compose quan trọng
+## 2. Comparison Table of Key Compose Commands
 
-| Lệnh | Có xây image? | Có thể tạo lại container? | Dùng khi nào? |
+| Command | Builds Image? | Can Recreate Container? | When to Use? |
 |---|---|---|---|
-| `docker compose build web` | **Có** cho service buildable | **Không** | Sau khi sửa Dockerfile/build context, tạo image mới |
-| `docker compose build --no-cache web` | Có, bỏ cache build thông thường | **Không** | Điều tra cache/ép chạy lại các bước build |
-| `docker compose pull web` | Không; kéo image từ registry | **Không** | Đồng bộ image của service dùng registry |
-| `docker compose up -d web` | Có thể build/pull theo cấu hình/chính sách khi cần | **Có**, nếu image hoặc cấu hình service thay đổi | Đưa service về trạng thái theo Compose model |
-| `docker compose up -d --build web` | **Yêu cầu build trước** khi start | **Có**, theo kết quả image/config | Build và áp dụng service trong một lần thao tác |
-| `docker compose up -d --no-build web` | Không build image | Có, theo image/config sẵn có | Đảm bảo không thực hiện local build |
-| `docker compose up -d --force-recreate web` | Không tự buộc build mới chỉ vì force | **Có**, kể cả image/config không đổi | Chủ động thay container để chạy lại quá trình tạo |
-| `docker compose up -d --no-recreate web` | Phụ thuộc chính sách build, có thể dùng thêm `--no-build` | **Không** đối với container đã có | Giữ container cũ dù config/image lệch |
-| `docker compose restart web` | Không | **Không** | Restart process/container với cấu hình đã có |
-| `docker compose stop web` | Không | Không | Dừng nhưng giữ container |
-| `docker compose start web` | Không | Không | Khởi động container đã được tạo |
-| `docker compose down` | Không | **Xóa container của project** | Hạ stack; có thể tạo lại khi `up` sau đó |
+| `docker compose build web` | **Yes** for buildable services | **No** | After editing Dockerfile/build context to create a new image |
+| `docker compose build --no-cache web` | Yes, skips normal build cache | **No** | Investigating cache / forcing build steps to re-run |
+| `docker compose pull web` | No; pulls image from registry | **No** | Syncing images for registry-based services |
+| `docker compose up -d web` | May build/pull per config/policy when needed | **Yes**, if image or service config changed | Bringing the service in line with the Compose model |
+| `docker compose up -d --build web` | **Requests build before** starting | **Yes**, based on resulting image/config | Building and applying the service in one step |
+| `docker compose up -d --no-build web` | Does not build image | Yes, using available image/config | Ensuring no local build is performed |
+| `docker compose up -d --force-recreate web` | Does not automatically trigger a new build just because of force | **Yes**, even if image/config unchanged | Intentionally replacing the container to re-run creation |
+| `docker compose up -d --no-recreate web` | Depends on build policy; can combine with `--no-build` | **No** for existing containers | Keeping old containers even if config/image drifted |
+| `docker compose restart web` | No | **No** | Restarting process/container with existing configuration |
+| `docker compose stop web` | No | No | Stopping while preserving containers |
+| `docker compose start web` | No | No | Starting already-created containers |
+| `docker compose down` | No | **Removes project containers** | Tearing down the stack; recreated on subsequent `up` |
 
-Một lệnh có thể ảnh hưởng service phụ thuộc theo đồ thị Compose. Nếu bạn muốn làm trên **một service cụ thể**, hãy kiểm tra phạm vi `SERVICE` và cân nhắc `--no-deps` khi phù hợp, thay vì giả định mọi lệnh chỉ chạm vào container đang quan sát.
+A single command can affect dependent services in the Compose graph. When you want to act on **one specific service**, check the `SERVICE` scope and consider `--no-deps` where appropriate, rather than assuming every command touches only the container you are watching.
 
-### 2.1. Ba kết luận quan trọng
+### 2.1. Three Crucial Takeaways
 
-**Kết luận A:** `docker compose build` **không làm thay container đang chạy**. Đây là bước tạo image; việc áp dụng vào runtime là bước khác.
+**Takeaway A:** `docker compose build` **does not modify a running container**. It is the image-building step; applying it to runtime is a separate step.
 
-**Kết luận B:** `docker compose up -d --build` **không đồng nghĩa “luôn tạo container ID mới”**. Nếu build nhận toàn bộ cache hoặc cho kết quả image giống hệt và cấu hình service không thay đổi, Compose có thể giữ container cũ. Muốn chủ động recreate bất kể có thay đổi hay không, dùng `--force-recreate` sau khi hiểu hậu quả.
+**Takeaway B:** `docker compose up -d --build` **does not mean "always creates a new container ID."** If the build hits cache throughout or yields an identical image and service configuration hasn't changed, Compose may keep the old container. To force recreation regardless of changes, use `--force-recreate` after understanding the consequences.
 
-**Kết luận C:** `docker compose restart` **không cập nhật image hoặc environment đã thay đổi trong compose.yaml**. Cần áp dụng lại cấu hình qua `up`/recreate, không chỉ restart.
+**Takeaway C:** `docker compose restart` **does not pick up modified images or environment variables in `compose.yaml`**. You must reapply configuration via `up`/recreation, not merely restart.
 
-## 3. Compose biết build service nào bằng cách nào?
+## 3. How Does Compose Know Which Service to Build?
 
-### 3.1. `build`, `image` và context
+### 3.1. `build`, `image`, and Context
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -87,20 +87,20 @@ services:
       - "127.0.0.1:18086:8080"
 ~~~
 
-- `build.context: .` xác định **thư mục đưa vào BuildKit/Docker builder** theo quy tắc đường dẫn Compose.
-- `dockerfile: Dockerfile` chọn file chỉ dẫn build trong context.
-- `image: example-web:local` đặt tên/tag cho **image kết quả** để có thể kiểm tra và tham chiếu rõ ràng.
-- `ports` là cấu hình của **container**, không phải một lệnh build image.
-- `docker compose build web` xây image của service `web`.
-- `docker compose up -d --build web` yêu cầu build và áp dụng service `web`.
+- `build.context: .` defines the **directory sent to BuildKit/Docker builder** according to Compose path rules.
+- `dockerfile: Dockerfile` selects the build instruction file within the context.
+- `image: example-web:local` names/tags the **resulting image** so it can be clearly inspected and referenced.
+- `ports` is a **container** setting, not an image build instruction.
+- `docker compose build web` builds the `web` service's image.
+- `docker compose up -d --build web` requests building and applying the `web` service.
 
-Nếu chỉ khai báo `image: registry.example/app:1.0` mà không có `build`, Compose có thể **pull** image từ registry theo policy. Nó không tự biết Dockerfile trong thư mục của bạn nếu service không khai báo build context.
+If only `image: registry.example/app:1.0` is declared without `build`, Compose can **pull** the image from the registry per policy. It does not automatically guess a Dockerfile in your directory if the service declares no build context.
 
-Nếu service khai báo **cả `build` và `image`**, việc **pull trước hay build**, dùng local image hay image registry có thể phụ thuộc `pull_policy` và lựa chọn CLI. Đừng cho rằng có trường `build` luôn có nghĩa Docker sẽ build từ source bất kể policy. Trong quy trình thật, xác định rõ **service được build local hay chỉ được pull artifact đã phát hành**.
+If a service declares **both `build` and `image`**, whether it **pulls first or builds**, and uses a local image or registry image, can depend on `pull_policy` and CLI options. Do not assume that having a `build` field always guarantees Docker will build from source regardless of policy. In real workflows, clearly define whether a **service is built locally or only pulls released artifacts**.
 
-### 3.2. Build context quyết định file nào có thể đi vào image
+### 3.2. Build Context Determines Which Files Can Enter the Image
 
-Giả sử project:
+Suppose the project is:
 
 ~~~text
 example-project/
@@ -113,7 +113,7 @@ example-project/
 └── .dockerignore
 ~~~
 
-Một Dockerfile:
+A Dockerfile:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -123,18 +123,18 @@ COPY public/ ./public/
 CMD ["node", "app/server.js"]
 ~~~
 
-Khi sửa `public/index.html`, BuildKit sẽ đánh giá các bước có input liên quan. Nhưng nếu Dockerfile **không COPY** file đó, hoặc `.dockerignore` **loại trừ** nó khỏi build context, việc sửa file host **không khiến nội dung file tự có trong image mới**.
+When you edit `public/index.html`, BuildKit evaluates steps whose inputs changed. However, if the Dockerfile **does not COPY** that file, or `.dockerignore` **excludes** it from the build context, editing the host file **will not put the file content into the new image**.
 
-Cần kiểm tra:
+Check:
 
-1. Đúng `build.context` chưa?
-2. Đúng `dockerfile`/multi-stage `target` chưa?
-3. File đã được `COPY`/`ADD` hoặc được sử dụng bởi build chưa?
-4. `.dockerignore` có loại file/thư mục không?
-5. Có bind mount ở runtime **che nội dung đã COPY** vào image không?
-6. Compose đang chạy đúng Docker context/Engine/Compose project chưa?
+1. Is `build.context` right?
+2. Is `dockerfile`/multi-stage `target` right?
+3. Was the file `COPY`/`ADD`ed or otherwise used by the build?
+4. Does `.dockerignore` exclude the file/directory?
+5. Is a runtime bind mount **hiding the content that was `COPY`ed** into the image?
+6. Is Compose targeting the right Docker context/Engine/Compose project?
 
-### 3.3. Một Dockerfile có thể tạo nhiều stage
+### 3.3. A Single Dockerfile Can Have Multiple Stages
 
 ~~~dockerfile
 FROM node:22-alpine AS build
@@ -148,7 +148,7 @@ COPY --from=build /src/app.js ./app.js
 CMD ["node", "app.js"]
 ~~~
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -158,13 +158,13 @@ services:
       target: runtime
 ~~~
 
-Thay đổi file chỉ dùng trong stage không được chọn, hoặc stage đó không làm thay kết quả cuối, có thể **không dẫn đến image runtime khác**. Đừng suy rằng cứ sửa file trong repository là image ID chắc chắn đổi.
+Editing a file used only in an unselected stage, or one that does not alter the final output, may **not yield a different runtime image**. Do not assume editing any file in the repository automatically changes the image ID.
 
-## 4. BuildKit cache: “build thành công” không có nghĩa mọi bước chạy lại
+## 4. BuildKit Cache: "Build Succeeded" Does Not Mean Every Step Re-Ran
 
-### 4.1. Cache đúng là một tính năng tối ưu
+### 4.1. Caching Properly Is an Optimization Feature
 
-BuildKit lưu kết quả từng bước build theo input, metadata và các quy tắc cache. Ví dụ:
+BuildKit caches each build step's result by inputs, metadata, and cache rules. Example:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -175,43 +175,43 @@ COPY src/ ./src/
 CMD ["node", "src/index.js"]
 ~~~
 
-Khi sửa một file trong `src/` nhưng **không đổi dependency manifest**, builder thường có thể dùng cache cho `npm ci` và chỉ thực hiện lại những bước bị ảnh hưởng bởi phần source đổi. Điều này là đúng và giúp build nhanh.
+When you edit a file under `src/` **without changing dependency manifests**, the builder can usually reuse the cache for `npm ci` and only re-execute steps affected by the changed source. This is expected and keeps builds fast.
 
-Nếu file bạn sửa thuộc thư mục không được copy, hoặc mount runtime thay thế `src`, bản build có thể không tạo khác biệt nhìn thấy ở ứng dụng. Không vội kết luận cache “hỏng”.
+If the file you edited is in an uncopied directory, or a runtime mount shadows `src`, a build might produce no visible difference in the app. Do not jump to concluding the cache is "broken."
 
-### 4.2. `--no-cache` và `--pull` giải quyết hai vấn đề khác nhau
+### 4.2. `--no-cache` and `--pull` Solve Two Different Problems
 
 ~~~bash
 docker compose build --no-cache web
 ~~~
 
-`--no-cache` yêu cầu builder không dùng lại build cache thông thường cho các bước build. Nó **không bảo đảm** kéo base image mới nhất và **không tự recreate container**.
+`--no-cache` instructs the builder not to reuse normal build cache for build steps. It **does not guarantee** pulling the latest base image and **does not automatically recreate containers**.
 
 ~~~bash
 docker compose build --pull web
 ~~~
 
-`--pull` yêu cầu cố gắng lấy phiên bản mới của image được tham chiếu trong build, ví dụ base image. Nó **không đồng nghĩa** bỏ cache tất cả bước build.
+`--pull` asks to attempt fetching newer versions of images referenced in the build, such as base images. It **does not mean** bypassing cache for all build steps.
 
-Khi thực sự cần build sạch có cập nhật base:
+When you truly need a clean build with an updated base:
 
 ~~~bash
 docker compose build --pull --no-cache web
 docker compose up -d web
 ~~~
 
-Chỉ làm điều này trong quy trình đã kiểm chứng compatibility, bảo mật và thời gian build. Với production, base image cần **pin version/digest** phù hợp để build tái lập; “luôn lấy base mới” có thể tạo thay đổi ngoài kế hoạch.
+Do this only in workflows where compatibility, security, and build time are verified. For production, base images should **pin versions/digests** appropriately for reproducible builds; "always pulling the newest base" can introduce unplanned changes.
 
-### 4.3. Không cache vẫn có thể cho output tương đương
+### 4.3. No-Cache Can Still Produce Equivalent Output
 
-Nếu source, Dockerfile, tham số và dependency không thay đổi, một lần build không dùng cache vẫn có thể cho image **có nội dung tương đương**. Image ID có thể đổi hoặc giữ nguyên tùy tính tái lập và metadata. Do vậy:
+If source, Dockerfile, arguments, and dependencies have not changed, a `--no-cache` build can still yield an image **with equivalent content**. The image ID may change or stay the same depending on reproducibility and metadata. Therefore:
 
-- `--no-cache` không phải một cờ “bảo đảm recreate container”.
-- Dùng `--force-recreate` nếu **mục tiêu** là thay instance dù image/config không đổi.
-- Dùng phép đo image ID/content và kiểm tra hành vi thực thay vì nhìn số bước “CACHED”.
-- Nếu artifact không đổi, recreate có thể gây downtime vô ích.
+- `--no-cache` is not a "guaranteed container recreation" flag.
+- Use `--force-recreate` if the **goal** is replacing the instance even when image/config haven't changed.
+- Measure image ID/content and verify actual behavior rather than counting "CACHED" lines.
+- If the artifact didn't change, recreating can cause pointless downtime.
 
-### 4.4. Build args thay đổi có thể ảnh hưởng image
+### 4.4. Changing Build Args Can Affect the Image
 
 ~~~yaml
 services:
@@ -222,39 +222,39 @@ services:
         APP_VERSION: "${APP_VERSION:-dev}"
 ~~~
 
-Nếu Dockerfile **sử dụng** `ARG APP_VERSION` vào output image, thay đổi biến có thể làm kết quả build khác:
+If the Dockerfile **uses** `ARG APP_VERSION` in the output image, changing the variable can change the build result:
 
 ~~~dockerfile
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
 ~~~
 
-Nhưng `ARG` chỉ là input build; thay đổi biến không được sử dụng ở stage runtime có thể không đổi hành vi của container. Không truyền password/token bằng `ARG` hay `ENV` vì chúng có thể xuất hiện trong metadata, logs hoặc provenance; dùng BuildKit secret mounts khi cần bí mật lúc build.
+However, `ARG` is only a build input; changing a variable unused in the runtime stage may not alter container behavior. Never pass passwords/tokens via `ARG` or `ENV` as they can appear in metadata, logs, or provenance; use BuildKit secret mounts when secrets are needed at build time.
 
-## 5. Khi nào `docker compose up` tạo lại container?
+## 5. When Does `docker compose up` Recreate a Container?
 
-Tài liệu Docker mô tả: nếu container của một service đã tồn tại và **cấu hình service hoặc image đã thay đổi** từ khi container được tạo, `docker compose up` thường **dừng và tạo lại** container để áp dụng thay đổi; các volume được gắn có thể được giữ.
+Docker documentation states: if a service container already exists and the **service configuration or image has changed** since the container was created, `docker compose up` normally **stops and recreates** the container to apply the changes; mounted volumes can be preserved.
 
-### 5.1. Trường hợp thường khiến Compose recreate
+### 5.1. Changes That Typically Trigger Compose Recreation
 
-| Thay đổi | Build cần không? | `up` có thể recreate không? | Ghi chú |
+| Change | Build Needed? | Can `up` Recreate? | Notes |
 |---|---|---|---|
-| Image ID khác sau `docker compose build` | Đã build | **Có** | Container cũ vẫn dùng image ID cũ cho đến recreate |
-| Tag image service được chuyển tới image ID mới sau `pull` | Không local build | **Có** | Phải `up` để áp dụng image mới |
-| `command` hoặc `entrypoint` trong Compose đổi | Không nhất thiết | **Có** | Config runtime được chốt khi tạo container |
-| `environment`/`env_file` đã resolve thành giá trị mới | Không nhất thiết | **Có** khi model runtime thay đổi | Có thể phụ thuộc shell, project và source thực |
-| `ports`/`volumes`/`networks`/resource limits thay đổi | Không nhất thiết | **Có** | Có thể kéo theo cập nhật network/mount và gián đoạn |
-| Chỉ sửa file host qua **bind mount** | Không | **Không nhất thiết** | File có thể hiện ngay bên trong container; app phải reload nếu cần |
-| Chỉ sửa source, chưa build và image hiện có không đổi | **Cần build nếu source được đóng gói** | **Không nhất thiết** | Compose không liên tục so sánh mọi file source với image |
-| Chỉ thay file `.env` nhưng biến đó **không được dùng** trong resolved model | Không | Không nhất thiết | Tên file thay đổi không đủ; **giá trị cấu hình có hiệu lực** mới quan trọng |
-| Chỉ chạy `docker compose restart` | Không | **Không** | Vẫn là container ID/config cũ |
-| Cờ `--force-recreate` | Không nhất thiết | **Có**, dù không đổi image/config | Chủ động thay instance |
+| Different Image ID after `docker compose build` | Already built | **Yes** | Old container keeps using old image ID until recreated |
+| Service image tag updated to new image ID after `pull` | No local build | **Yes** | Must run `up` to apply new image |
+| `command` or `entrypoint` changed in Compose | Not necessarily | **Yes** | Runtime config is fixed at container creation |
+| Resolved `environment`/`env_file` yields new values | Not necessarily | **Yes** when runtime model changes | Can depend on shell, project, and actual source |
+| `ports`/`volumes`/`networks`/resource limits changed | Not necessarily | **Yes** | Can entail network/mount updates and disruption |
+| Edited only a host file via **bind mount** | No | **Not necessarily** | File may appear immediately inside container; app must reload if needed |
+| Edited only source, didn't build, existing image unchanged | **Build needed if source is baked in** | **Not necessarily** | Compose does not continuously diff all source files against images |
+| Changed only `.env` for a variable **unused** in resolved model | No | Not necessarily | File change alone isn't enough; **effective config values** matter |
+| Ran only `docker compose restart` | No | **No** | Still the old container ID/config |
+| Flag `--force-recreate` | Not necessarily | **Yes**, even without image/config changes | Intentionally replaces the instance |
 
-Cách quyết định không phải một phép so sánh timestamp đơn giản của Dockerfile. Compose xây dựng **model đã merge/interpolate**, kiểm tra metadata của container thuộc đúng Compose project và image hiện có để quyết định hành động. Chi tiết nội bộ có thể khác theo phiên bản, nhưng nguyên tắc vận hành trên là điểm cần nắm.
+The decision is not a simple Dockerfile timestamp comparison. Compose constructs the **merged/interpolated model**, inspects container metadata within the right Compose project, and checks existing images to determine its action. Internal details can vary across versions, but these operational principles are what matter.
 
-### 5.2. Dấu vết để kiểm chứng
+### 5.2. Traces to Verify
 
-Chạy trong đúng Compose project:
+Run inside the right Compose project:
 
 ~~~bash
 docker compose ps
@@ -264,9 +264,9 @@ docker compose config
 docker compose config --hash
 ~~~
 
-`docker compose config --hash` (ở các phiên bản Compose hỗ trợ) hiển thị hash của cấu hình service đã được resolve. Nó giúp **so sánh cấu hình**, nhưng **không thay thế kiểm tra image ID, container ID hoặc dữ liệu đang chạy**.
+`docker compose config --hash` (on supporting Compose versions) prints the hash of the resolved service configuration. It helps **compare configurations**, though it **does not replace checking image IDs, container IDs, or running data**.
 
-Ở container thực, Compose thường gắn các label quản lý như:
+On actual containers, Compose commonly attaches management labels such as:
 
 ~~~text
 com.docker.compose.project
@@ -275,100 +275,100 @@ com.docker.compose.config-hash
 com.docker.compose.image
 ~~~
 
-Những label có thể hữu ích khi điều tra, nhưng không nên viết logic triển khai phụ thuộc vào định dạng metadata nội bộ mà không kiểm soát phiên bản. Lệnh `docker inspect` với container ID và `docker image inspect` với image tag là cách trực tiếp để đối chiếu ảnh đang chạy.
+These labels are useful during investigation, though deployment logic should not depend on internal metadata formats without version checks. `docker inspect` on the container ID and `docker image inspect` on the image tag directly reconcile what image is running.
 
-### 5.3. Container cũ không được “nâng cấp tại chỗ”
+### 5.3. Old Containers Are Not "Upgraded in Place"
 
-Khi image thay đổi, Docker **không thay các layer dưới writable layer của container cũ rồi tiếp tục process như chưa có gì xảy ra**. Với recreate:
+When an image changes, Docker **does not swap layers underneath an existing container's writable layer and keep the process running as if nothing happened**. On recreation:
 
-1. Process cũ được dừng theo stop signal/timeout.
-2. Container cũ bị loại bỏ theo quy trình Compose.
-3. Container mới được tạo từ image hiện tại với config hiện tại.
-4. Mạng/mount/volume được gắn theo định nghĩa mới.
-5. Process mới khởi động; health/readiness cần thời gian để đạt trạng thái phục vụ.
+1. The old process is stopped according to stop signal/timeout.
+2. The old container is removed per Compose workflow.
+3. A new container is created from the current image with current config.
+4. Networks/mounts/volumes are attached per the new definition.
+5. The new process starts; health/readiness takes time to reach serving state.
 
-Đối với API, database hoặc queue worker, cần tính **graceful shutdown và startup readiness**, không coi recreate là thao tác không có tác dụng phụ.
+For APIs, databases, or queue workers, account for **graceful shutdown and startup readiness**—do not treat recreation as side-effect free.
 
-## 6. Các cờ điều khiển recreate: dùng đúng mục đích
+## 6. Flags Controlling Recreation: Use for the Right Purpose
 
-### 6.1. `--force-recreate`: thay container dù không đổi
+### 6.1. `--force-recreate`: Replace Containers Even Without Changes
 
 ~~~bash
 docker compose up -d --force-recreate web
 ~~~
 
-Dùng khi bạn **chủ động muốn chạy lại lifecycle tạo container**, ví dụ để kiểm thử startup, sửa một trạng thái runtime không còn phù hợp, hoặc cần instance mới có quy trình reset được kiểm soát.
+Use when you **intentionally want to re-run container creation lifecycle**, such as testing startup, resetting an unhealthy runtime state, or needing a fresh instance with a controlled reset process.
 
-Cờ này **không tự build image**. Nếu code mới chưa được đóng gói, hãy build trước hoặc thêm `--build`:
+This flag **does not build images automatically**. If new code hasn't been packaged yet, build beforehand or add `--build`:
 
 ~~~bash
 docker compose up -d --build --force-recreate web
 ~~~
 
-**Cẩn trọng:** writable layer của container cũ có thể bị mất, session trong RAM bị ngắt, request in-flight có thể bị ảnh hưởng. `--force-recreate` không phải là “làm mới nhưng giữ nguyên mọi thứ” và cũng không phải giải pháp thay thế zero-downtime rollout.
+**Caution:** The old container's writable layer can be lost, in-memory sessions terminated, and in-flight requests impacted. `--force-recreate` is not "refresh while keeping everything" and is not a substitute for zero-downtime rollouts.
 
-### 6.2. `--no-recreate`: giữ container đã có
+### 6.2. `--no-recreate`: Keep Existing Containers
 
 ~~~bash
 docker compose up -d --no-recreate web
 ~~~
 
-Nếu container đã tồn tại, Compose không tạo lại nó dù image/config có thay đổi. Cờ này hữu ích khi muốn **tránh gián đoạn có chủ đích**, nhưng cũng có thể khiến bạn tưởng đã triển khai phiên bản mới trong khi container thực tế vẫn dùng image cũ.
+If containers already exist, Compose does not recreate them even if image/config changed. This flag is useful when you want to **avoid intentional disruption**, though it can also trick you into thinking a new version is deployed while the container still runs the old image.
 
-Để không build ngoài dự kiến:
+To prevent unexpected builds as well:
 
 ~~~bash
 docker compose up -d --no-build --no-recreate web
 ~~~
 
-Không kết hợp `--force-recreate` với `--no-recreate`: hai tùy chọn mâu thuẫn và Compose không cho dùng đồng thời.
+Do not combine `--force-recreate` with `--no-recreate`: the two options conflict and Compose rejects using both simultaneously.
 
-### 6.3. `--no-build` khác `--no-recreate`
+### 6.3. `--no-build` Differs from `--no-recreate`
 
-- **`--no-build`:** không xây image. Container **vẫn có thể** bị recreate khi Compose phát hiện image/config đã có thay đổi.
-- **`--no-recreate`:** giữ container hiện có. Việc build image **không tự bị chặn** bởi flag này, nên nếu muốn dứt khoát không build và không recreate, dùng cả hai.
+- **`--no-build`:** do not build images. Containers **can still** be recreated if Compose detects image/config changes.
+- **`--no-recreate`:** keep existing containers. Image building is **not automatically blocked** by this flag, so if you strictly want neither build nor recreation, pass both.
 
-Đây là hai trục khác nhau: **có tạo image không?** và **có tạo container mới không?**
+These are two orthogonal axes: **whether to build an image** and **whether to create a new container**.
 
-### 6.4. `--no-deps` và dependency scope
+### 6.4. `--no-deps` and Dependency Scope
 
 ~~~bash
 docker compose up -d --no-deps --build web
 ~~~
 
-`--no-deps` hạn chế khởi động các service phụ thuộc được liên kết theo đồ thị Compose khi chạy lệnh. Nó phù hợp khi bạn **đã biết các dependency vẫn khỏe** và chỉ muốn xử lý `web`.
+`--no-deps` avoids starting linked dependency services in the Compose graph during the command. It fits when you **already know dependencies are healthy** and only want to handle `web`.
 
-Không suy rằng `--no-deps` vô hiệu mọi tác động đến network/volume chung hoặc tất cả hành vi của Compose. Nếu web cần database chưa chạy, dùng `--no-deps` có thể làm web lỗi khởi động.
+Do not assume `--no-deps` disables all effects on shared networks/volumes or all Compose behavior. If `web` needs a database that is not running, `--no-deps` can cause `web` to fail on startup.
 
-Một số phiên bản Compose có `--always-recreate-deps` để recreate các dependency phù hợp với hành động `up`; cần đánh giá phạm vi trước khi dùng, vì database/queue có thể bị gián đoạn không cần thiết.
+Some Compose versions provide `--always-recreate-deps` to recreate eligible dependencies during `up`; assess the scope beforehand, as databases/queues could suffer unnecessary interruption.
 
-### 6.5. `--renew-anon-volumes` là thao tác dữ liệu, không phải cờ build
+### 6.5. `--renew-anon-volumes` Is a Data Operation, Not a Build Flag
 
 ~~~bash
 docker compose up -d --renew-anon-volumes web
 ~~~
 
-Cờ `-V`/`--renew-anon-volumes` làm Compose **tạo anonymous volume mới** thay vì sử dụng lại anonymous volume cũ khi recreate. Điều này có thể khiến dữ liệu trong anonymous volume trước đó **không còn xuất hiện** ở container mới.
+`-V`/`--renew-anon-volumes` tells Compose to **create new anonymous volumes** instead of reusing old anonymous volumes on recreation. This can cause data in previous anonymous volumes to **no longer appear** in the new container.
 
-Không sử dụng nó để giải quyết lỗi “image chưa cập nhật”. Named volume có vòng đời riêng; phải kiểm tra chính xác nguồn nào đang gắn trước khi chạm vào các tùy chọn volume.
+Never use it to solve "image didn't update." Named volumes have their own lifecycle; inspect exactly what source is mounted before touching volume flags.
 
-## 7. Lab A — Tạo một project có image, container và named volume riêng
+## 7. Lab A — Creating a Project with Its Own Image, Container, and Named Volume
 
-Bài lab từ đây dùng Python HTTP server trong image để quan sát nội dung v1 → v2 qua trình duyệt/curl. Bạn chỉ cần Docker Engine chạy Linux containers, Compose plugin, Internet để pull `python:3.12-alpine` lần đầu (nếu image chưa có), và một thư mục lab **mới**.
+The labs from here use a Python HTTP server inside an image to observe v1 → v2 content via browser/curl. You only need Docker Engine running Linux containers, the Compose plugin, internet access to pull `python:3.12-alpine` the first time (if not present), and a **new** lab directory.
 
-**Điều kiện an toàn:** dùng project directory riêng tên `compose-recreate-lab`, không trùng container/volume của dự án khác; không chạy lệnh dọn trên máy production hoặc Docker context remote mà bạn không kiểm soát.
+**Safety conditions:** use a dedicated project directory named `compose-recreate-lab` so it doesn't collide with containers/volumes of other projects; do not run cleanup commands on production machines or uncontrolled remote Docker contexts.
 
-### 7.1. Cấu trúc file
+### 7.1. Directory Structure
 
 ~~~text
 compose-recreate-lab/
 ├── compose.yaml
 ├── Dockerfile
 ├── index.html
-└── .env              # Tạo sau trong Lab C
+└── .env              # Created later in Lab C
 ~~~
 
-### 7.2. `Dockerfile` — đóng gói index vào image
+### 7.2. `Dockerfile` — Baking `index.html` into the Image
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -381,20 +381,20 @@ EXPOSE 8080
 CMD ["python", "-m", "http.server", "8080", "--bind", "0.0.0.0", "--directory", "/srv/site"]
 ~~~
 
-File `index.html` ban đầu:
+Initial `index.html`:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <meta charset="utf-8">
   <title>Compose recreate lab</title>
   <body><h1>Release v1</h1></body>
 </html>
 ~~~
 
-Trang web không có dependency hoặc secrets. Sửa `index.html` sẽ làm thay **input của lệnh COPY** trong build.
+The page has no dependencies or secrets. Editing `index.html` changes the **input to the `COPY` instruction** during build.
 
-### 7.3. `compose.yaml` — một service và named volume
+### 7.3. `compose.yaml` — One Service and a Named Volume
 
 ~~~yaml
 services:
@@ -414,17 +414,17 @@ volumes:
   lab_data:
 ~~~
 
-Giải thích:
+Explanation:
 
-- `build` chỉ nơi tạo image.
-- `image` định danh image kết quả của lab.
-- `ports` cho truy cập thử ở `http://127.0.0.1:18086/` **trên host**, không phơi ra mọi interface.
-- `environment.DEMO_MODE` là biến runtime được nội suy từ shell/`.env` khi Compose dựng model.
-- `lab_data` là **named volume** do project Compose quản lý; thư mục đích trong container là `/data`. Server không tự dùng file này; ta ghi thử để chứng minh dữ liệu tồn tại qua recreate.
+- `build` specifies where to build the image.
+- `image` names the lab's resulting image.
+- `ports` enables test access at `http://127.0.0.1:18086/` **on the host**, without exposing to all interfaces.
+- `environment.DEMO_MODE` is a runtime variable interpolated from shell/`.env` when Compose builds the model.
+- `lab_data` is a **named volume** managed by the Compose project; target path inside the container is `/data`. The server doesn't use this file directly; we write to it to prove data survives recreation.
 
-### 7.4. Build v1 và tạo container lần đầu
+### 7.4. Build v1 and Create the Initial Container
 
-Trong thư mục chứa ba file trên:
+Inside the directory containing those three files:
 
 ~~~bash
 docker compose config --quiet
@@ -434,17 +434,17 @@ docker compose ps
 docker compose images
 ~~~
 
-Kiểm tra nội dung ở host:
+Check the content from the host:
 
 ~~~bash
 curl -fsS http://127.0.0.1:18086/
 ~~~
 
-Lệnh dự kiến hiển thị HTML có `Release v1`. Server có thể cần một khoảng ngắn để sẵn sàng sau lệnh `up -d`; nếu curl báo kết nối bị từ chối ngay lập tức, xem `docker compose logs web` và thử lại sau khi tiến trình listen. `up -d` chỉ đưa container chạy nền, không bảo đảm HTTP đã sẵn sàng.
+The command should display HTML containing `Release v1`. The server may need a brief moment to become ready after `up -d`; if `curl` reports connection refused immediately, inspect `docker compose logs web` and retry once the process is listening. `up -d` only starts the container in the background; it does not guarantee HTTP readiness.
 
-### 7.5. Ghi lại container ID và image ID
+### 7.5. Record Container ID and Image ID
 
-Trên Bash/WSL/macOS:
+On Bash/WSL/macOS:
 
 ~~~bash
 CID_V1="$(docker compose ps -q web)"
@@ -454,41 +454,41 @@ docker inspect "$CID_V1" --format 'image-id={{.Image}}'
 docker image inspect compose-recreate-lab:local --format 'tag-image-id={{.Id}}'
 ~~~
 
-`docker compose ps -q web` trả container ID; `.Image` trong inspect của container là image ID gắn với instance đó; `docker image inspect <tag>` cho image ID hiện tại của tag.
+`docker compose ps -q web` returns the container ID; `.Image` in container inspect is the image ID bound to that instance; `docker image inspect <tag>` shows the tag's current image ID.
 
-**Kết quả dự kiến lúc vừa tạo:** hai image ID tương ứng, container ID được ghi nhớ. Nếu image ID không trùng ngay lúc này, cần xác minh đúng Docker context/project, tag hoặc build đã chạy thế nào trước khi tiếp tục.
+**Expected result right after creation:** the two image IDs match, and the container ID is recorded. If the image IDs don't match at this point, verify the right Docker context/project, tag, or how the build ran before continuing.
 
-### 7.6. Tạo dữ liệu persistent để kiểm tra sau recreate
+### 7.6. Create Persistent Data to Verify After Recreation
 
 ~~~bash
 docker compose exec -T web sh -c 'echo "keep-across-recreate" > /data/keep.txt'
 docker compose exec -T web cat /data/keep.txt
 ~~~
 
-File ở `/data` nằm trong named volume, không nằm trong writable layer của image server. Ta sẽ dùng nó làm bằng chứng rằng recreate **không đồng nghĩa xóa mọi dữ liệu**.
+The file under `/data` resides on the named volume, not in the web server's writable layer. We will use it as proof that recreation **does not mean deleting all data**.
 
-Lệnh `docker compose exec -T` tắt pseudo-TTY, phù hợp cả terminal và nhiều môi trường script. Trên Windows PowerShell, lệnh Docker tương tự hoạt động, nhưng cú pháp gán biến `CID_V1=...` bằng Bash không được dùng nguyên xi; xem phần dành cho PowerShell ở mục 9.
+`docker compose exec -T` disables pseudo-TTY, suitable for both terminals and many scripting environments. On Windows PowerShell, equivalent `docker compose` commands work, though Bash `CID_V1=...` assignment syntax cannot be used verbatim; see PowerShell notes or adapt variable assignment accordingly.
 
-## 8. Lab B — Đã build v2 nhưng container vẫn chạy v1
+## 8. Lab B — Built v2, Yet the Container Still Runs v1
 
-Đây là bài kiểm tra trung tâm của chủ đề.
+This is the central experiment of this topic.
 
-### 8.1. Sửa file đã được COPY vào image
+### 8.1. Edit the File `COPY`ed into the Image
 
-Trong `index.html`, thay nội dung:
+In `index.html`, change the content:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <meta charset="utf-8">
   <title>Compose recreate lab</title>
   <body><h1>Release v2</h1></body>
 </html>
 ~~~
 
-**Không thay file trong container bằng `docker exec`.** Ta muốn sửa **input của builder**, sau đó xem nó ảnh hưởng thế nào tới image và runtime.
+**Do not modify the file inside the container via `docker exec`.** We want to edit the **builder's input** and observe how it affects the image and runtime.
 
-### 8.2. Chỉ chạy build
+### 8.2. Run Only `build`
 
 ~~~bash
 docker compose build web
@@ -497,23 +497,23 @@ docker compose ps -q web
 curl -fsS http://127.0.0.1:18086/
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Build tạo/cập nhật image local chứa trang `Release v2`.
-- `docker image inspect compose-recreate-lab:local` cho image ID mới so với image trước nếu input đã thật sự đổi.
-- Container ID của service `web` **vẫn là CID_V1**; lệnh `build` không tạo lại container.
-- HTTP vẫn trả `Release v1`, vì container đang chạy từ **image ID cũ**.
+- The build creates/updates the local image containing `Release v2`.
+- `docker image inspect compose-recreate-lab:local` shows a new image ID compared to before if the input actually changed.
+- The `web` service container ID **is still `CID_V1`**; `build` does not recreate containers.
+- HTTP still returns `Release v1`, because the container is running from the **old image ID**.
 
-So sánh tường minh:
+Explicit comparison:
 
 ~~~bash
 docker inspect "$CID_V1" --format 'running-image-id={{.Image}}'
 docker image inspect compose-recreate-lab:local --format 'current-tag-image-id={{.Id}}'
 ~~~
 
-Image ID đang chạy và image ID dưới tag hiện tại có thể **khác nhau**. Đó không phải lỗi BuildKit; đó là hai vòng đời độc lập.
+The running image ID and the image ID under the current tag can **differ**. That is not a BuildKit bug; they are two independent lifecycles.
 
-### 8.3. Chỉ restart container cũ — vẫn là v1
+### 8.3. Run Only `restart` on the Old Container — Still v1
 
 ~~~bash
 docker compose restart web
@@ -521,9 +521,9 @@ docker compose ps -q web
 curl -fsS http://127.0.0.1:18086/
 ~~~
 
-Container ID vẫn giữ nguyên. Nếu server lên lại đúng, kết quả vẫn là `Release v1`. `restart` không thay image ID đã gắn với container khi tạo.
+The container ID stays the same. Once the server comes back up, the output is still `Release v1`. `restart` does not change the image ID attached to the container at creation.
 
-### 8.4. Dùng `up` để áp dụng image mới
+### 8.4. Use `up` to Apply the New Image
 
 ~~~bash
 docker compose up -d web
@@ -532,14 +532,14 @@ docker compose images
 curl -fsS http://127.0.0.1:18086/
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Compose phát hiện image dành cho service `web` đã khác so với image/container cũ.
-- Container `web` được recreate, nên **container ID mới**.
-- Trang web trả **Release v2**.
-- File `/data/keep.txt` trong named volume vẫn còn.
+- Compose detects that the image for the `web` service differs from the old container/image.
+- The `web` container is recreated, giving a **new container ID**.
+- The web page returns **Release v2**.
+- `/data/keep.txt` in the named volume still exists.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 CID_V2="$(docker compose ps -q web)"
@@ -550,40 +550,40 @@ docker inspect "$CID_V2" --format 'running-image-id={{.Image}}'
 docker compose exec -T web cat /data/keep.txt
 ~~~
 
-Nếu `CID_V1` và `CID_V2` giống nhau, kiểm tra lại: file index có thật sự đổi không, build có thành công không, lệnh đang dùng đúng Compose project/context không, có `--no-recreate` hoặc cấu hình khác ảnh hưởng không.
+If `CID_V1` and `CID_V2` are identical, check whether `index.html` actually changed, whether the build succeeded, whether the command used the right Compose project/context, or whether `--no-recreate` or another setting interfered.
 
-### 8.5. Cách làm gộp: `up --build`
+### 8.5. Combined Approach: `up --build`
 
-Trong lần phát hành tiếp theo, có thể kết hợp:
+For subsequent releases, you can combine:
 
 ~~~bash
 docker compose up -d --build web
 ~~~
 
-Lệnh này yêu cầu build service trước rồi đưa Compose project về trạng thái mục tiêu. Nếu image/config sau build **không thay đổi**, Compose có thể không recreate container. Nếu muốn buộc recreate dù không đổi, dùng `--force-recreate` với nhận thức rõ tác động.
+This requests building the service first and then bringing the Compose project to the target state. If the image/config after building **did not change**, Compose may keep the existing container. If you want to force recreation regardless of changes, use `--force-recreate` with full awareness of the impact.
 
-**Lưu ý:** `up --build` không tự xử lý zero-downtime, readiness, database migrations hay rollback. Nó là lệnh triển khai tiện dùng cho một Compose project, không phải một hệ thống release orchestration hoàn chỉnh.
+**Note:** `up --build` does not automatically handle zero-downtime, readiness, database migrations, or rollbacks. It is a convenient deployment command for a Compose project, not a complete release orchestration system.
 
-## 9. Lab C — Thay biến môi trường: restart khác recreate
+## 9. Lab C — Changing Environment Variables: Restart vs. Recreate
 
-Lab trước thay **image**. Lab này giữ nguyên image, chỉ thay **mô hình Compose**.
+The previous lab changed the **image**. This lab keeps the image unchanged and modifies only the **Compose model**.
 
-### 9.1. Tạo file `.env` cho interpolation
+### 9.1. Create a `.env` File for Interpolation
 
-Trong thư mục lab, tạo:
+In the lab directory, create:
 
 ~~~dotenv
 DEMO_MODE=blue
 ~~~
 
-Compose file đã có:
+The Compose file already has:
 
 ~~~yaml
 environment:
   DEMO_MODE: "${DEMO_MODE:-lab}"
 ~~~
 
-Vì Compose có tham chiếu nội suy, `DEMO_MODE` trong `.env` ảnh hưởng **cấu hình môi trường container**. Trước khi thử trên Bash, nếu shell đang có biến cùng tên, hãy làm sạch biến của **phiên lab**:
+Because Compose uses interpolation, `DEMO_MODE` in `.env` affects the **container environment configuration**. Before testing in Bash, if your shell already exports a variable with the same name, clear it in the **lab session**:
 
 ~~~bash
 unset DEMO_MODE
@@ -593,24 +593,24 @@ docker compose up -d web
 docker compose exec -T web printenv DEMO_MODE
 ~~~
 
-Kết quả dự kiến là `blue`. Container có thể bị recreate để áp dụng giá trị mới, nhưng image không cần build lại.
+Expected output is `blue`. The container may be recreated to apply the new value, without needing to rebuild the image.
 
-### 9.2. Sửa `.env` từ blue thành green
+### 9.2. Edit `.env` from `blue` to `green`
 
 ~~~dotenv
 DEMO_MODE=green
 ~~~
 
-Chạy **chỉ restart**:
+Run **only `restart`**:
 
 ~~~bash
 docker compose restart web
 docker compose exec -T web printenv DEMO_MODE
 ~~~
 
-Dự kiến container vẫn có `DEMO_MODE=blue` vì `restart` dùng environment đã được chốt lúc tạo container. Việc sửa `.env` không tự biến môi trường của process đang tồn tại thành giá trị mới.
+Expected result is that the container still has `DEMO_MODE=blue`, because `restart` uses the environment fixed at container creation. Editing `.env` does not automatically mutate the environment of an existing running process.
 
-Sau đó chạy:
+Next run:
 
 ~~~bash
 docker compose config --hash
@@ -618,36 +618,36 @@ docker compose up -d web
 docker compose exec -T web printenv DEMO_MODE
 ~~~
 
-Dự kiến thấy `green`. Vì **giá trị environment đã resolve** của service thay đổi, Compose có lý do recreate để áp dụng model mới.
+Expected output is `green`. Because the service's **resolved environment value** changed, Compose has reason to recreate and apply the new model.
 
-### 9.3. Khi nào sửa `.env` không gây recreate?
+### 9.3. When Does Editing `.env` Not Cause Recreation?
 
-Nếu `.env` chứa `UNUSED_FLAG=xyz` nhưng **không có vị trí trong Compose model sử dụng biến này**, thay đổi nó có thể không làm model của service khác đi; Compose không có lý do tự recreate chỉ vì file đổi timestamp.
+If `.env` contains `UNUSED_FLAG=xyz` yet **nowhere in the Compose model uses that variable**, changing it may not change the service model; Compose has no reason to recreate merely because the file timestamp changed.
 
-Ngược lại, một biến môi trường từ shell có thể **ghi đè biến trong `.env` khi nội suy**. Nếu sau sửa .env vẫn nhận giá trị cũ, chạy:
+Conversely, a shell environment variable can **override a `.env` variable during interpolation**. If you still see the old value after editing `.env`, run:
 
 ~~~bash
 docker compose config --environment
 docker compose config
 ~~~
 
-Hai lệnh có thể hiển thị cấu hình nhạy cảm. Trong lab dùng giá trị minh họa; không in chúng nguyên vẹn ra CI logs production.
+Both commands can display sensitive configuration. In the lab we use illustrative values; do not print them verbatim into production CI logs.
 
-## 10. Lab D — Bind mount khác nội dung được đóng gói trong image
+## 10. Lab D — Bind Mounts vs. Content Baked into the Image
 
-Một nguồn gây hiểu nhầm là **chỉnh file host qua bind mount nhưng cứ rebuild image**, hoặc ngược lại **chỉnh source đã COPY nhưng chỉ restart container**.
+A frequent source of confusion is **editing a host file via a bind mount yet repeatedly rebuilding the image**, or conversely **editing `COPY`ed source yet only restarting the container**.
 
-### 10.1. Cùng đường dẫn file nhưng cơ chế khác
+### 10.1. Same File Path, Different Mechanism
 
-Nếu Dockerfile có:
+If the Dockerfile has:
 
 ~~~dockerfile
 COPY index.html /srv/site/index.html
 ~~~
 
-thì file được **đóng gói vào image**. Sửa `index.html` trên host sau build **không tự cập nhật file đã COPY** trong container cũ; cần build image mới và áp dụng container mới.
+the file is **baked into the image**. Editing `index.html` on the host after building **does not update the `COPY`ed file** in the old container; a new image must be built and a new container applied.
 
-Nhưng nếu Compose dùng:
+However, if Compose uses:
 
 ~~~yaml
 services:
@@ -664,13 +664,13 @@ volumes:
   lab_data:
 ~~~
 
-thì `/srv/site/index.html` trong container là **bind mount từ host**. Nó **che file index.html được COPY trong image** tại cùng target. Khi người học sửa file trên host, web server có thể đọc nội dung mới **ngay trong container hiện có**, không cần build hay recreate.
+then `/srv/site/index.html` inside the container is a **bind mount from the host**. It **shadows the `index.html` `COPY`ed into the image** at that same target path. When you edit the file on the host, the web server can read the new content **immediately inside the existing container**, without building or recreating.
 
-### 10.2. Cách thử có kiểm soát
+### 10.2. Controlled Experiment
 
-Để thử, dùng một **biến thể Compose file trong project lab** (hoặc sửa `compose.yaml` có kiểm soát như ví dụ trên), chạy `docker compose config` rồi `docker compose up -d web` để áp dụng **thay đổi cấu hình mount** lần đầu.
+To test this, use a **Compose file variant inside the lab project** (or edit `compose.yaml` in a controlled way as shown above), run `docker compose config`, then `docker compose up -d web` to apply the **mount config change** initially.
 
-Sau khi bind mount đã được thiết lập, sửa lại nội dung **`index.html` trên host**, không sửa Compose file. Tiếp đó:
+Once the bind mount is active, edit **`index.html` on the host** without changing the Compose file. Then run:
 
 ~~~bash
 docker compose ps -q web
@@ -678,31 +678,31 @@ curl -fsS http://127.0.0.1:18086/
 docker compose ps -q web
 ~~~
 
-Nếu server đọc file từ filesystem mỗi request (như Python http.server trong lab), bạn thường thấy nội dung host mới và **container ID không đổi**. Một framework có cache có thể phải reload; điều đó là hành vi ứng dụng, không phải Compose tự recreate.
+If the server reads the file from the filesystem on each request (like Python `http.server` in the lab), you will normally see the new host content and an **unchanged container ID**. Frameworks with in-memory caching may require a reload; that is application behavior, not Compose recreating containers.
 
-Bây giờ chạy `docker compose build web` sẽ không khiến nội dung image mới xuất hiện qua mount, vì bind file vẫn **che** file trong image. Để kiểm tra image thật, hãy thử ở container không có bind mount tương ứng hoặc bỏ cấu hình bind theo quy trình và recreate để áp dụng.
+Now running `docker compose build web` will not make the newly built image content appear through the mount, because the bind-mounted file still **shadows** the file inside the image. To test the actual image, run a container without that bind mount or remove the bind config properly and recreate to apply.
 
-### 10.3. `docker compose watch` là một workflow khác
+### 10.3. `docker compose watch` Is a Different Workflow
 
-Một số phiên bản Compose hỗ trợ `docker compose watch` hoặc `docker compose up --watch` để **theo dõi thay đổi source**, rồi sync file hoặc rebuild/recreate theo rule đã khai báo.
+Some Compose versions support `docker compose watch` or `docker compose up --watch` to **watch source changes**, then sync files or rebuild/recreate according to declared rules.
 
-Đây là một workflow phát triển **có cấu hình theo dõi riêng**, không phải hành vi mặc định của mọi `docker compose up -d`. Đừng viết rằng Docker tự watch mọi thay đổi trong thư mục source chỉ vì project có `build: .`.
+This is a development workflow **with explicit watch configuration**, not the default behavior of every `docker compose up -d`. Never assume Docker automatically watches every file change in a source directory simply because a project has `build: .`.
 
-### 10.4. Phân biệt ba loại file
+### 10.4. Distinguishing Three Types of Files
 
-| File thay đổi | Cơ chế chính | Cần làm gì? |
+| Changed File | Primary Mechanism | What Should You Do? |
 |---|---|---|
-| File được `COPY`/`ADD` vào image | Build context | Build image mới; `up` để áp dụng khi kết quả thay đổi |
-| File được **bind mount** vào container | Host filesystem → mount | Có thể được đọc ngay; app có thể cần reload/restart |
-| File nằm trong **named volume** | Data do Docker volume quản lý | Không bị build image tự ghi đè; cần quy trình migration/backup riêng |
+| File `COPY`/`ADD`ed into image | Build context | Build a new image; run `up` to apply when output changes |
+| File **bind-mounted** into container | Host filesystem → mount | May be read immediately; app may need reload/restart |
+| File inside a **named volume** | Data managed by Docker volume | Not overwritten automatically by image builds; requires separate migration/backup workflow |
 
-**Không cố “sửa lỗi code cũ” bằng cách xóa volume** nếu source thực đang bị mount che. Hãy inspect `.Mounts` của container để xác định file đang đến từ đâu.
+**Do not try to "fix stale code" by deleting volumes** if source is actually shadowed by a mount. Inspect the container's `.Mounts` to determine where the file is coming from.
 
-## 11. Pull image từ registry: đổi tag/digest và tạo lại runtime
+## 11. Pulling Images from a Registry: Tag/Digest Changes and Runtime Recreation
 
-Không phải service nào cũng có `build`. Trong CI/CD, nhiều hệ thống xây image một lần, push registry và production **chỉ pull artifact đã phát hành**.
+Not every service has a `build` section. In CI/CD, many systems build an image once, push to a registry, and production **only pulls released artifacts**.
 
-### 11.1. Compose dùng image có phiên bản
+### 11.1. Compose Using Versioned Images
 
 ~~~yaml
 services:
@@ -712,9 +712,9 @@ services:
       - "127.0.0.1:18090:8080"
 ~~~
 
-Ở đây chỉ có `image` và không có `build`, nên **không chạy `docker compose build api` để build source**: Compose không có build context của service này.
+Here there is only `image` and no `build`, so **do not run `docker compose build api` to build source**: Compose has no build context for this service.
 
-Một quy trình thường gặp:
+A common workflow:
 
 ~~~bash
 docker compose config --quiet
@@ -722,27 +722,27 @@ docker compose pull api
 docker compose up -d --no-build api
 ~~~
 
-`pull` lấy image theo tag/cấu hình từ registry; **không thay container đang chạy**. `up` mới là bước áp dụng runtime nếu image mới khác so với image của container hiện có.
+`pull` fetches the image by tag/configuration from the registry; **it does not replace running containers**. `up` is the step that updates runtime if the new image differs from the existing container's image.
 
-### 11.2. Tag mutable gây sự cố gì?
+### 11.2. What Problems Do Mutable Tags Cause?
 
-Nếu production dùng tag `api:latest` và registry được push một image mới dưới cùng tag, chỉ nhìn Compose YAML **không thấy gì thay đổi**. Nhưng khi image được pull và Compose phát hiện image ID khác, container có thể được recreate.
+If production uses the `api:latest` tag and a new image is pushed to the registry under the same tag, inspecting Compose YAML alone **shows no change**. Yet when the image is pulled and Compose detects a different image ID, the container can be recreated.
 
-Ngược lại, nếu không thực hiện pull khi policy/Engine chỉ dùng image local cũ, container có thể **tiếp tục chạy phiên bản cũ** dù tag trong registry đã thay đổi.
+Conversely, if pulling is skipped when policy/Engine reuses an old local image, the container can **keep running an old version** even though the registry tag changed.
 
-Vì thế:
+Therefore:
 
-- Dùng tag version có chính sách bất biến, ví dụ `api:2.4.0`, thay vì lệ thuộc `latest`.
-- Khi cần xác định artifact chính xác, tham chiếu image **bằng digest** (ví dụ `repository@sha256:...`) phù hợp quy trình.
-- Ghi lại image digest/commit/CI build và xác minh artifact đã chạy.
-- Không ghi đè tag production cùng lúc nhiều pipeline mà không có cơ chế kiểm soát release.
-- Phân biệt `docker compose pull` với `docker compose up --pull always`: một lệnh lấy image riêng, lệnh kia yêu cầu chính sách pull khi thực hiện up.
+- Use immutable version tags, such as `api:2.4.0`, rather than relying on `latest`.
+- When exact artifact identification is required, reference images **by digest** (e.g., `repository@sha256:...`) as appropriate for your workflow.
+- Record image digests, commits, and CI builds, and verify the running artifact.
+- Avoid having multiple pipelines overwrite production tags concurrently without release controls.
+- Distinguish `docker compose pull` from `docker compose up --pull always`: one pulls images separately, the other sets a pull policy during `up`.
 
-### 11.3. `pull_policy` ảnh hưởng lựa chọn nguồn image
+### 11.3. `pull_policy` Affects Image Source Selection
 
-Khi Compose service có `image`, hoặc vừa có `build` vừa có `image`, Compose có thể áp dụng **`pull_policy`** để quyết định pull, build hoặc dùng image đã có theo khả năng/policy của phiên bản đang chạy.
+When a Compose service specifies `image`, or both `build` and `image`, Compose can apply **`pull_policy`** to decide whether to pull, build, or reuse an existing image according to the capabilities/semantics of the running version.
 
-Ví dụ định hướng cho môi trường **chỉ chạy artifact registry**:
+An illustrative example for environments **running only registry artifacts**:
 
 ~~~yaml
 services:
@@ -751,26 +751,26 @@ services:
     pull_policy: always
 ~~~
 
-`pull_policy: always` có thể làm Compose cố pull mỗi lần theo semantics hiện hành. Không áp đặt lựa chọn này cho service chỉ build local mà chưa có image ở registry: khi có `build` và `image`, cần chọn policy phù hợp và kiểm tra hành vi bằng `docker compose config`/log thực tế.
+`pull_policy: always` causes Compose to attempt pulling each time per current semantics. Do not force this option on a local-build-only service whose image doesn't exist in a registry: when both `build` and `image` exist, choose an appropriate policy and verify behavior via `docker compose config` and actual logs.
 
-Trong production, pin digest thường rõ ràng hơn việc để một tag mutable quyết định phiên bản tại lúc up.
+In production, pinning digests is generally clearer than letting a mutable tag determine the version at `up` time.
 
-## 12. Project, service, dependency và container identity
+## 12. Project, Service, Dependencies, and Container Identity
 
-### 12.1. Một Compose project là một phạm vi quản lý
+### 12.1. A Compose Project Is a Management Scope
 
-Compose thường xác định project name từ thư mục hoặc từ tham số/config. Project name ảnh hưởng đến tên network, volume và label quản lý container.
+Compose normally determines the project name from the directory or parameters/config. The project name affects network names, volume names, and container management labels.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose -p lab-one ps
 docker compose -p lab-two ps
 ~~~
 
-Hai lệnh có thể xem **hai project khác nhau**, ngay cả khi dùng cùng `compose.yaml`. Nếu build ở project/context này nhưng xem container của project khác, bạn có thể tưởng build không có tác dụng.
+These two commands inspect **two different projects**, even when using the same `compose.yaml`. If you build in one project/context yet inspect containers in another project, it can look like the build had no effect.
 
-### 12.2. Docker context có thể trỏ sang Engine khác
+### 12.2. Docker Context Can Point to a Different Engine
 
 ~~~bash
 docker context show
@@ -778,104 +778,104 @@ docker context ls
 docker compose ps
 ~~~
 
-Nếu CLI trỏ tới remote Docker Engine, image local của một Engine khác **không tự có ở remote Engine**. Build/pull/up cần diễn ra trong đúng môi trường Engine/builder và project của mục tiêu.
+If the CLI points to a remote Docker Engine, local images on a different Engine **do not automatically exist on the remote Engine**. Build/pull/up must happen targeting the right Engine/builder environment and project.
 
-Với Buildx, builder có thể ở nơi khác; kết quả `docker buildx build` có thể cần `--load` hoặc `--push` tùy driver/output để image sẵn sàng cho `docker compose up`. Đừng kết luận đã có image local chỉ từ việc BuildKit báo “build succeeded” khi output chưa được đưa vào image store mà Engine sẽ dùng.
+With Buildx, the builder may live elsewhere; `docker buildx build` output may require `--load` or `--push` depending on driver/output so the image becomes available for `docker compose up`. Do not assume a local image exists solely because BuildKit printed "build succeeded" if the output wasn't loaded into the Engine's image store.
 
-### 12.3. Dùng nhiều Compose file
+### 12.3. Using Multiple Compose Files
 
 ~~~bash
 docker compose -f compose.yaml -f compose.prod.yaml config
 docker compose -f compose.yaml -f compose.prod.yaml up -d
 ~~~
 
-File được khai báo sau có thể override nhiều trường theo quy tắc merge Compose. Nếu bạn chỉ dùng `-f compose.yaml` ở lệnh build nhưng production `up` lại dùng thêm file production, **build context, image tag, build args hoặc service config thực tế có thể khác**.
+Later files can override fields according to Compose merge rules. If you only pass `-f compose.yaml` during build yet production `up` adds a production override file, **the actual build context, image tag, build args, or service config may differ**.
 
-Hãy luôn dùng **cùng bộ `-f`, project name, profile, env nguồn và Docker context** ở các bước build/validate/deploy. `docker compose config` là nơi xem model cuối cùng trước khi áp dụng.
+Always use **the exact same `-f` list, project name, profiles, env sources, and Docker context** across build/validate/deploy steps. `docker compose config` is where you inspect the final merged model before applying.
 
-### 12.4. `run` tạo one-off container, không chứng minh service `up` đã đổi
+### 12.4. `run` Creates a One-Off Container, Not Proof That the `up` Service Changed
 
 ~~~bash
 docker compose run --rm web sh -c 'cat /srv/site/index.html'
 ~~~
 
-Lệnh `run` tạo một container cho tác vụ một lần, có thể dùng image hiện có của service. Nó **không thay thế container web đang được quản lý bởi `up`**. Một one-off container hiển thị v2 không chứng minh service đang publish port 18086 cũng đã chạy v2.
+`run` creates a container for a one-off task, potentially using the service's current image. It **does not replace the `web` container managed by `up`**. A one-off container showing v2 does not prove the service publishing port 18086 is already running v2.
 
-Để kiểm tra instance thật đang phục vụ, dùng `docker compose ps -q web`, `docker inspect`, `docker compose exec web ...` và một HTTP request tới published port.
+To verify the actual serving instance, use `docker compose ps -q web`, `docker inspect`, `docker compose exec web ...`, and an HTTP request to the published port.
 
-### 12.5. Scaling có thể làm số lượng ID nhiều hơn một
+### 12.5. Scaling Can Produce More Than One ID
 
-Trong dịch vụ có nhiều replica, `docker compose ps -q web` có thể trả **nhiều container IDs**. Các ví dụ lưu `CID_V1` trong lab giả định **một replica**, một host port cố định.
+In a multi-replica service, `docker compose ps -q web` can return **multiple container IDs**. The `CID_V1` examples in the lab assume **one replica** and a single fixed host port.
 
-Để vận hành có nhiều replica và rolling deployment, cần proxy/ingress/service discovery cùng quản lý sức chứa và health. Không dùng giả định “một service = đúng một container” cho mọi Compose project.
+To operate with multiple replicas and rolling deployments, you need a proxy/ingress/service discovery plus capacity and health management. Do not assume "one service = exactly one container" for every Compose project.
 
-## 13. Dữ liệu và mạng sau recreate: giữ gì, mất gì?
+## 13. Data and Networks After Recreation: What Stays, What Goes?
 
-### 13.1. Writable layer, named volume và anonymous volume
+### 13.1. Writable Layer, Named Volumes, and Anonymous Volumes
 
-| Loại dữ liệu | Khi restart cùng container | Khi Compose recreate |
+| Data Type | When Restarting the Same Container | When Compose Recreates |
 |---|---|---|
-| File chỉ có trong writable layer, không mount | Vẫn tồn tại ở container cũ | **Không tự chuyển** sang writable layer mới |
-| File trong named volume gắn lại đúng tên | Được giữ | Thường được giữ nếu volume không bị xóa và mount tương ứng không đổi |
-| File qua bind mount | Nằm ở nguồn host | Được truy cập từ host source tương ứng, nếu path/permission không đổi |
-| Anonymous volume | Theo vòng đời container và chính sách tạo/xóa | Compose có thể tái sử dụng khi recreate; `--renew-anon-volumes` yêu cầu dùng volume mới |
-| Dữ liệu trong tmpfs | Có thể tồn tại trong thời gian container chạy tùy vòng đời | **Không bền vững** khi container bị thay |
-| Memory của process | Process restart nên biến mất | Biến mất và không được tự khôi phục |
+| Files only in writable layer, unmounted | Still present in old container | **Not transferred automatically** to new writable layer |
+| Files in a named volume reattached by same name | Preserved | Normally preserved if volume isn't removed and mount remains the same |
+| Files via bind mount | Reside at host source | Accessed from corresponding host source if path/permissions remain unchanged |
+| Anonymous volume | Follows container lifecycle and create/remove policy | Compose may reuse on recreate; `--renew-anon-volumes` requests a new volume |
+| Data in tmpfs | May persist while container runs per lifecycle | **Not persistent** when container is replaced |
+| Process memory | Lost on process restart | Lost and not automatically restored |
 
-Một named volume không tự là backup. Nếu image v2 chứa schema khác hoặc ứng dụng mới làm migration phá tương thích, dữ liệu trên volume có thể thay đổi theo chương trình; quay lại image v1 chưa chắc đọc được dữ liệu đã được v2 sửa.
+A named volume is not automatically a backup. If the v2 image uses a different schema or the new application runs an incompatible migration, data on the volume can be mutated by the program; reverting to v1 might no longer be able to read v2-modified data.
 
-### 13.2. Compose up giữ mounted volumes, nhưng phải hiểu “giữ” trong phạm vi nào
+### 13.2. Compose `up` Preserves Mounted Volumes, Within Defined Limits
 
-Tài liệu Docker mô tả việc `up` recreate sẽ bảo toàn những mounted volumes theo hành vi thông thường. Tuy nhiên:
+Docker docs state that `up` recreation preserves mounted volumes under normal behavior. However:
 
-- **Đổi tên nguồn volume** sang volume mới thì container mới có thể thấy dữ liệu khác.
-- **Đổi project name** làm named volume do Compose đặt tên theo project có thể khác.
-- **`docker compose down --volumes`** có thể xóa named/anonymous volumes thuộc phạm vi dự án theo policy; không dùng tùy tiện.
-- **External volume** thường được quản lý ngoài Compose lifecycle, nhưng vẫn cần backup/bảo vệ ở tầng storage.
-- **Anonymous volumes** không có tên người dùng ổn định; dùng `--renew-anon-volumes` có thể khiến dữ liệu cũ không được đưa vào instance mới.
-- Bind mount có thể **che file trong image** sau rebuild, khiến bạn nhầm build thất bại.
+- **Changing the volume source name** to a new volume causes the new container to see different data.
+- **Changing the project name** causes Compose-prefixed named volumes to have a different name.
+- **`docker compose down --volumes`** can delete project-scoped named/anonymous volumes per policy; never run carelessly.
+- **External volumes** are managed outside the Compose lifecycle, yet still need backups/protection at the storage tier.
+- **Anonymous volumes** lack stable user-defined names; using `--renew-anon-volumes` can prevent old data from being attached to the new instance.
+- Bind mounts can **shadow files inside the image** after a rebuild, tricking you into thinking the build failed.
 
-### 13.3. `down` khác `stop`
+### 13.3. `down` Differs from `stop`
 
 ~~~bash
 docker compose stop
 docker compose start
 ~~~
 
-Hai lệnh này thao tác container đã có, không xóa toàn bộ project.
+These two commands act on existing containers without removing the project stack.
 
 ~~~bash
 docker compose down
 docker compose up -d
 ~~~
 
-`down` xóa container và network do project quản lý theo phạm vi lệnh; `up` sau đó phải tạo container mới. Named volumes thường **không bị xóa** bởi `down` mặc định, nhưng các tùy chọn `--volumes` có phạm vi xóa khác.
+`down` removes project-managed containers and networks within command scope; subsequent `up` must create new containers. Named volumes are normally **not deleted** by default `down`, whereas `--volumes` options have a different deletion scope.
 
-**Không dùng `down && up` như cách thay image mặc định ở production** nếu `up` đã đủ để nhận diện thay đổi; bạn có thể mở rộng thời gian gián đoạn và ảnh hưởng service không cần thiết.
+**Do not use `down && up` as the default way to swap images in production** when `up` alone detects the change; you can widen the outage window and disrupt unaffected services unnecessarily.
 
-## 14. Recreate và thời gian gián đoạn: không tự có rolling update
+## 14. Recreation and Downtime: Rolling Updates Are Not Automatic
 
-Với một API chỉ có **một container** publish port host, việc Compose stop/recreate thường có thể tạo một khoảng **không có instance healthy phục vụ**. `docker compose up -d --build` hoặc `--force-recreate` không tự tránh điều đó.
+For an API with **a single container** publishing a host port, Compose stopping/recreating normally creates a window with **no healthy serving instance**. `docker compose up -d --build` or `--force-recreate` does not automatically avoid that.
 
-### 14.1. Một rollout an toàn cần nhiều bước
+### 14.1. A Safe Rollout Takes Multiple Steps
 
 ~~~mermaid
 flowchart LR
-    CI["Build/test/scan image v2"] --> PUBLISH["Lưu tag/digest v2"]
-    PUBLISH --> START["Tạo instance v2<br/>không ngắt v1"]
-    START --> READY{"v2 ready và smoke test đạt?"}
-    READY -->|"Không"| KEEP["Giữ v1 phục vụ<br/>điều tra, rollback"]
-    READY -->|"Có"| ROUTE["Router/proxy chuyển traffic"]
-    ROUTE --> DRAIN["v1 ngừng nhận request mới"]
-    DRAIN --> STOP["SIGTERM + stop grace<br/>hoàn thành in-flight"]
-    STOP --> DONE["v2 phục vụ"]
+    CI["Build/test/scan v2 image"] --> PUBLISH["Record v2 tag/digest"]
+    PUBLISH --> START["Start v2 instance<br/>without stopping v1"]
+    START --> READY{"v2 ready and smoke test passed?"}
+    READY -->|"No"| KEEP["Keep v1 serving<br/>investigate, rollback"]
+    READY -->|"Yes"| ROUTE["Router/proxy shifts traffic"]
+    ROUTE --> DRAIN["v1 stops receiving new requests"]
+    DRAIN --> STOP["SIGTERM + stop grace<br/>complete in-flight"]
+    STOP --> DONE["v2 serving"]
 ~~~
 
-Để triển khai thật cần **capacity chạy chồng v1/v2**, load balancer/reverse proxy biết readiness, session/queue strategy, healthcheck, version pin, dừng mềm và kế hoạch rollback.
+Real deployments require **capacity to run v1/v2 side by side**, a readiness-aware load balancer/reverse proxy, session/queue strategy, healthchecks, version pinning, graceful stop, and a rollback plan.
 
-Docker Compose **không tự cung cấp toàn bộ start-first rolling update/cutover** cho một service local một replica. Cấu hình `depends_on: condition: service_healthy` hỗ trợ chờ dependency khi startup, nhưng không tự biến `up` thành deployment không gián đoạn.
+Docker Compose **does not automatically provide full start-first rolling updates/cutover** for a single-replica local service. `depends_on: condition: service_healthy` helps wait for dependencies at startup, but does not turn `up` into a zero-downtime deployment.
 
-### 14.2. Healthcheck có ích nhưng không đủ
+### 14.2. Healthchecks Help, Yet Are Not Enough
 
 ~~~yaml
 services:
@@ -890,22 +890,22 @@ services:
     stop_grace_period: 30s
 ~~~
 
-Đây là **mẫu cấu hình**, không phải runnable image thật: binary `/app/healthcheck` phải tồn tại trong image và kiểm tra readiness phù hợp.
+This is a **configuration template**, not a runnable image: the `/app/healthcheck` binary must exist in the image and verify meaningful readiness.
 
-`docker compose up --wait` trên phiên bản hỗ trợ có thể đợi service `running/healthy` trước khi trả về, nhưng **không bảo đảm zero downtime** trong lúc thay container. `stop_grace_period` cho process thời gian xử lý SIGTERM, nhưng không tự chuyển traffic sang instance mới.
+`docker compose up --wait` on supporting versions waits for services to become `running/healthy` before returning, yet **does not guarantee zero downtime** during container replacement. `stop_grace_period` gives the process time to handle `SIGTERM`, yet does not shift traffic to a new instance on its own.
 
-### 14.3. Dữ liệu phải tương thích khi rollback
+### 14.3. Data Must Remain Compatible on Rollback
 
-Một bản image mới có thể chạy migration và thay nội dung named volume/database. Khi rollback:
+A new image may run migrations and alter named volume/database contents. When rolling back:
 
-- Kiểm tra schema/data có còn dùng được với binary cũ.
-- Ưu tiên migration **tương thích hai chiều trong giai đoạn rollout** (expand/contract) khi phù hợp.
-- Backup/restore và transaction semantics phải được thiết kế trước, không phải sau khi app lỗi.
-- Ghi tag/digest, cấu hình Compose và nguồn env của bản trước để có thể triển khai lại đúng artifact.
+- Check whether the schema/data remain usable by the old binary.
+- Prefer **bidirectional compatibility during rollout** (expand/contract migrations) where appropriate.
+- Backup/restore and transaction semantics must be designed beforehand, not after the app fails.
+- Record the previous version's tag/digest, Compose config, and env sources so you can redeploy the exact previous artifact.
 
-## 15. Quy trình vận hành chuẩn trước khi thay image
+## 15. Standard Operational Workflow Before Changing an Image
 
-### 15.1. Bước 1 — Xác nhận scope và trạng thái hiện tại
+### 15.1. Step 1 — Confirm Scope and Current State
 
 ~~~bash
 docker context show
@@ -915,18 +915,18 @@ docker compose images
 docker compose logs --tail 30 web
 ~~~
 
-Nếu container production đang nhận traffic, cần lịch bảo trì hoặc cơ chế rolling phù hợp. Đừng làm trực tiếp ở Engine dùng chung trước khi biết service/volume sẽ bị ảnh hưởng.
+If production containers serve live traffic, schedule a maintenance window or use an appropriate rolling mechanism. Do not act directly on a shared Engine before knowing which services/volumes will be affected.
 
-### 15.2. Bước 2 — Biết mình đang build hay pull
+### 15.2. Step 2 — Know Whether You Are Building or Pulling
 
-| Cấu hình | Nguồn artifact dự kiến | Bước tương ứng |
+| Configuration | Expected Artifact Source | Corresponding Step |
 |---|---|---|
-| Có `build`, dùng local development | Source trong build context | `docker compose build service` |
-| Chỉ có `image: registry/...:version` | Registry | `docker compose pull service` |
-| Vừa có `build` vừa có `image` | Phụ thuộc `pull_policy` và CLI | Quyết định rõ build hoặc pull, rồi kiểm tra image |
-| Buildx builder remote | Registry hoặc output/load được cấu hình | Xác minh image đã có ở Engine sẽ chạy service |
+| Has `build`, used for local development | Source in build context | `docker compose build service` |
+| Only `image: registry/...:version` | Registry | `docker compose pull service` |
+| Both `build` and `image` | Depends on `pull_policy` and CLI | Decide explicitly to build or pull, then inspect image |
+| Remote Buildx builder | Registry or configured output/load | Verify image is present on the Engine running the service |
 
-### 15.3. Bước 3 — Xác minh artifact
+### 15.3. Step 3 — Verify the Artifact
 
 ~~~bash
 docker compose config --images
@@ -935,26 +935,26 @@ docker image inspect compose-recreate-lab:local \
   --format '{{.Id}}'
 ~~~
 
-Tham số `compose-recreate-lab:local` là tên image của **lab**. Với production, thay bằng image/tag/digest thật. `docker compose config --images` (ở Compose hỗ trợ) in tên image từ model, không chứng minh container đang chạy image đó.
+`compose-recreate-lab:local` is the **lab** image name. In production, replace with the real image/tag/digest. `docker compose config --images` (on supporting Compose versions) prints image names from the model; it does not prove containers are currently running that image.
 
-### 15.4. Bước 4 — Áp dụng có kiểm soát
+### 15.4. Step 4 — Apply in a Controlled Way
 
-Với service buildable lab:
+For a buildable lab service:
 
 ~~~bash
 docker compose up -d --build web
 ~~~
 
-Với artifact từ registry:
+For a registry artifact:
 
 ~~~bash
 docker compose pull api
 docker compose up -d --no-build api
 ~~~
 
-Ở production, thêm bước readiness/health, rà soát dependency, version tracking và kiểm tra dữ liệu. Không dùng `--force-recreate`, `-V`, `--remove-orphans` hoặc `down --volumes` trừ khi đã xác nhận mục đích và phạm vi.
+In production, add readiness/health checks, dependency review, version tracking, and data verification. Do not pass `--force-recreate`, `-V`, `--remove-orphans`, or `down --volumes` unless their purpose and scope are explicitly confirmed.
 
-### 15.5. Bước 5 — Xác minh container thật
+### 15.5. Step 5 — Verify the Actual Container
 
 ~~~bash
 docker compose ps -q web
@@ -962,173 +962,173 @@ docker compose logs --tail 50 web
 docker compose ps
 ~~~
 
-Sau đó kiểm tra **container ID**, image ID đang chạy, health, endpoint version, ứng dụng nghiệp vụ và dữ liệu trong volume. Một câu “Started” ở terminal không đủ chứng minh phiên bản mới đang phục vụ.
+Then verify the **container ID**, running image ID, health, version endpoint, application business behavior, and volume data. Seeing "Started" in the terminal does not prove the new version is serving traffic.
 
-### 15.6. Bước 6 — Có kế hoạch dừng/rollback
+### 15.6. Step 6 — Have a Stop/Rollback Plan Ready
 
-Nếu version mới thất bại:
+If the new version fails:
 
-1. Không xóa artifact cũ, logs hoặc dữ liệu cần điều tra.
-2. Ghi lại image ID/digest của phiên bản mới và cũ.
-3. Khôi phục Compose config, env, image version theo kế hoạch.
-4. Recreate/đổi route có kiểm soát; tránh làm gián đoạn service khác.
-5. Kiểm tra database schema, named volume và health sau rollback.
+1. Do not delete old artifacts, logs, or data needed for investigation.
+2. Record the image IDs/digests of both the new and old versions.
+3. Restore the planned Compose config, env, and image version.
+4. Recreate/switch routes in a controlled manner; avoid disrupting unrelated services.
+5. Verify database schema, named volumes, and health after rollback.
 
-## 16. Khắc phục sự cố: build xong nhưng “vẫn code cũ”
+## 16. Troubleshooting: Built Successfully, Yet "Still Running Old Code"
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| `docker compose build` thành công, HTTP vẫn v1 | Chưa recreate container đang chạy | So image ID của tag với `docker inspect CONTAINER .Image`, chạy `up` |
-| `restart` xong vẫn v1 | Restart không thay image/config | `docker compose ps -q` giữ ID, dùng `up` để áp dụng |
-| `up --build` xong ID không đổi | Build cho kết quả image/config không khác, hoặc source sửa không vào image | Build logs, Dockerfile COPY, build context/.dockerignore |
-| Build logs toàn `CACHED` | Input bước build không đổi hoặc cache dùng đúng | Kiểm tra file thực được dùng, `--no-cache` chỉ khi cần |
-| Đổi `.env` nhưng app vẫn giá trị cũ | Shell ghi đè interpolation, biến chưa được tham chiếu hoặc restart thay vì recreate | `docker compose config --environment`, `config`, `inspect` |
-| `docker compose run` hiển thị v2, web vẫn v1 | One-off container khác service container | `docker compose ps -q web`, kiểm tra port/instance |
-| Image ID sau build đổi nhưng `up` không dùng nó | Nhầm Compose context/project/image tag, `--no-recreate` hoặc policy pull/build khác | `docker context show`, `config`, `images`, `inspect` |
-| Source code sửa nhưng image không đổi | File ngoài build context, bị `.dockerignore` loại, không COPY | Xem Dockerfile/build context đúng |
-| Đổi image rồi file config vẫn cũ | Bind mount hoặc named volume che file trong image | `docker inspect ... .Mounts`, xem source thực |
-| `--force-recreate` rồi vẫn code cũ | Image sử dụng vẫn cũ hoặc bind mount che nội dung | Build/pull đúng artifact, inspect image ID |
-| `up` gây lỗi `port is already allocated` | Một container khác giữ host port, scale/blue-green xung đột | `docker compose ps`, `docker ps`, bind address |
-| File trong container “biến mất” sau up | File chỉ ở writable layer cũ, không mount | Xác minh volume/bind source, backup trước recreate |
-| Named volume không có dữ liệu cũ | Đổi Compose project name/volume source, dùng `down -v` hoặc -V | `docker volume ls`, `docker inspect .Mounts` |
-| Image registry mới nhưng container không cập nhật | Không pull hoặc tag mutable/cache policy | `docker compose pull`, image ID/digest, `up` |
-| Buildx build thành công nhưng `up` không thấy image | Output builder không load/push vào Engine đúng | Kiểm tra Buildx driver, `--load`/`--push` và Engine |
-| `docker compose up` thay cả dependency không mong muốn | Chạy không chọn service/thiếu đánh giá đồ thị dependency | Dùng service selection, `--no-deps` khi phù hợp |
-| API bị gián đoạn sau recreate | Một replica, stop/recreate trước khi instance mới ready | Health/readiness, graceful shutdown, nhiều replica/router |
-| Container mới unhealthy | App startup, env, dependency, network hoặc image lỗi | `docker compose logs`, `docker inspect .State.Health` |
+| `docker compose build` succeeds, HTTP still v1 | Running container wasn't recreated | Compare tag's image ID against `docker inspect CONTAINER .Image`; run `up` |
+| Still v1 after `restart` | Restart does not change image/config | `docker compose ps -q` kept same ID; use `up` to apply |
+| `up --build` finishes, ID unchanged | Build yielded identical image/config, or edited source didn't enter image | Build logs, Dockerfile `COPY`, build context/\.dockerignore |
+| Build logs all `CACHED` | Build step inputs didn't change or cache worked properly | Inspect files actually used; `--no-cache` only when needed |
+| Edited `.env` yet app has old value | Shell overrides interpolation, unused variable, or used `restart` instead of recreate | `docker compose config --environment`, `config`, `inspect` |
+| `docker compose run` shows v2, `web` still v1 | One-off container differs from service container | `docker compose ps -q web`, inspect port/instance |
+| Image ID changed after build yet `up` didn't use it | Wrong Compose context/project/image tag, `--no-recreate`, or different pull/build policy | `docker context show`, `config`, `images`, `inspect` |
+| Source edited yet image unchanged | File outside build context, excluded by `.dockerignore`, not `COPY`ed | Check proper Dockerfile/build context |
+| Image updated yet config file still old | Bind mount or named volume shadows file in image | `docker inspect ... .Mounts`, inspect actual source |
+| Still old code after `--force-recreate` | Image used is still old or bind mount shadows content | Build/pull correct artifact, inspect image ID |
+| `up` fails with `port is already allocated` | Another container holds host port, scale/blue-green conflict | `docker compose ps`, `docker ps`, bind address |
+| File inside container "vanished" after `up` | File lived only in old writable layer, unmounted | Verify volume/bind source, back up before recreate |
+| Named volume missing old data | Changed Compose project name/volume source, ran `down -v` or `-V` | `docker volume ls`, `docker inspect .Mounts` |
+| New registry image pushed yet container didn't update | Didn't pull or mutable tag/cache policy | `docker compose pull`, image ID/digest, `up` |
+| Buildx build succeeded yet `up` doesn't see image | Builder output wasn't loaded/pushed to target Engine | Check Buildx driver, `--load`/`--push`, and Engine |
+| `docker compose up` updated unwanted dependencies | Didn't target specific service / didn't check dependency graph | Use service selection, `--no-deps` when appropriate |
+| API disrupted after recreation | Single replica, stopped/recreated before new instance was ready | Health/readiness, graceful shutdown, multiple replicas/router |
+| New container is unhealthy | App startup, env, dependency, network, or image error | `docker compose logs`, `docker inspect .State.Health` |
 
-### 16.1. Một trình tự điều tra hiệu quả
+### 16.1. An Effective Investigation Order
 
-1. **Xác định Docker context và project đúng chưa?**
-2. **Container cũ có ID gì, đang tham chiếu image ID nào?**
-3. **Compose model đã resolve có những gì?** Kiểm tra `config` và nguồn env.
-4. **Build/pull thực sự tạo image nào?** So tag, ID, digest và build logs.
-5. **Compose đã chạy `up` hay chỉ `build`/`restart`?**
-6. **Có cờ hạn chế `--no-recreate` hay policy pull/build khác không?**
-7. **Có bind mount/named volume che file mới trong image không?**
-8. **Nếu đã recreate, container ID có đổi và app đã ready chưa?**
-9. **Nếu gặp lỗi dữ liệu, source có nằm ngoài writable layer không?**
-10. **Nếu production có lỗi, khả năng rollback về artifact và config cũ thế nào?**
+1. **Are you targeting the right Docker context and project?**
+2. **What is the old container's ID, and which image ID does it reference?**
+3. **What is in the resolved Compose model?** Check `config` and env sources.
+4. **Which image did build/pull actually produce?** Compare tags, IDs, digests, and build logs.
+5. **Did Compose run `up`, or only `build`/`restart`?**
+6. **Is there a restrictive flag like `--no-recreate` or another pull/build policy?**
+7. **Is a bind mount/named volume shadowing new files in the image?**
+8. **If recreated, did the container ID change and is the app ready?**
+9. **If data was lost, was the source outside the writable layer?**
+10. **If production fails, how will you roll back to the old artifact and config?**
 
-Không dùng `docker system prune -a --volumes` để “chữa mọi lỗi stale image”. Nó có thể xóa image/volume/cache mà service khác cần và không thay thế việc tìm hiểu cấu hình sai.
+Do not run `docker system prune -a --volumes` to "cure every stale image issue." It can delete images, volumes, and caches needed by other services without fixing the underlying misconfiguration.
 
-## 17. CI/CD và an toàn chuỗi cung ứng khi build/recreate
+## 17. CI/CD and Supply-Chain Safety During Build/Recreate
 
-### 17.1. Build một lần, triển khai artifact có danh tính rõ
+### 17.1. Build Once, Deploy Artifacts with Clear Identity
 
-Một pipeline production đáng tin thường tách:
+A reliable production pipeline separates stages:
 
 ~~~mermaid
 flowchart TD
-    SRC["Commit source"] --> TEST["Test + lint + scan"]
+    SRC["Source commit"] --> TEST["Test + lint + scan"]
     TEST --> BUILD["BuildKit build image"]
-    BUILD --> META["Ghi image tag/digest<br/>SBOM/provenance nếu có"]
-    META --> PUSH["Push registry"]
-    PUSH --> DEPLOY["Compose dùng image digest/version"]
-    CFG["Compose config + env có kiểm soát"] --> DEPLOY
-    DEPLOY --> VERIFY["Up + health/readiness<br/>kiểm tra đúng instance"]
-    VERIFY --> RB["Giữ artifact/plan rollback"]
+    BUILD --> META["Record image tag/digest<br/>SBOM/provenance if available"]
+    META --> PUSH["Push to registry"]
+    PUSH --> DEPLOY["Compose uses image digest/version"]
+    CFG["Controlled Compose config + env"] --> DEPLOY
+    DEPLOY --> VERIFY["Up + health/readiness<br/>verify exact instance"]
+    VERIFY --> RB["Retain rollback artifact/plan"]
 ~~~
 
-Điều này giúp tránh tình huống production build từ source **khác** commit đã test, hoặc tag mutable bị cập nhật trong khi deploy.
+This prevents production from building off a **different** commit than what was tested, or mutable tags shifting mid-deployment.
 
-### 17.2. Vì sao không nên phụ thuộc `latest` và build lại ngẫu nhiên?
+### 17.2. Why Avoid Relying on `latest` and Ad-Hoc Rebuilds?
 
-- Tag mutable có thể trỏ tới image mới dù Compose YAML không đổi.
-- Rebuild với base image/dependency không pin có thể tạo artifact khác lần trước.
-- Một container cũ có thể tiếp tục chạy image ID trước đó trong khi tag đã trỏ sang image mới.
-- Không có digest/commit mapping sẽ khó xác minh rollback dùng đúng binary.
-- `--no-cache` không thay các kiểm soát provenance/scanning/secrets.
+- Mutable tags can point to a new image even when Compose YAML hasn't changed.
+- Rebuilding with unpinned base images/dependencies can produce a different artifact than before.
+- An old container can keep running a previous image ID while the tag now points to a newer image.
+- Without digest/commit mapping, it is hard to verify a rollback uses the right binary.
+- `--no-cache` does not replace provenance, scanning, or secret controls.
 
-Sử dụng **tag version và digest** phù hợp; ghi lại builder, source commit, dependency lockfile, thời điểm build và kết quả kiểm thử bảo mật.
+Use appropriate **version tags and digests**; record the builder, source commit, dependency lockfile, build timestamp, and security scan results.
 
-### 17.3. Bí mật build và runtime
+### 17.3. Build and Runtime Secrets
 
-- Không đưa token/password trong Dockerfile `ARG` hoặc `ENV`; dùng BuildKit secret mount khi cần trong build.
-- Không in toàn bộ `docker compose config` hoặc `docker inspect .Config.Env` vào CI log công khai nếu có thể chứa secrets.
-- Dùng Compose secrets hoặc secret manager khi app hỗ trợ, hạn chế quyền truy cập Docker Engine.
-- Không dùng `--force-recreate` làm “biện pháp bảo mật” thay cho cập nhật dependency, scan image và rotate secret.
+- Do not put tokens/passwords into Dockerfile `ARG` or `ENV`; use BuildKit secret mounts when needed at build time.
+- Do not print full `docker compose config` or `docker inspect .Config.Env` to public CI logs if they may contain secrets.
+- Use Compose secrets or a secret manager when supported by the app, and restrict access to the Docker Engine.
+- Do not treat `--force-recreate` as a "security control" in place of updating dependencies, scanning images, and rotating secrets.
 
-### 17.4. Kiểm tra sau deploy, không chỉ sau build
+### 17.4. Verify After Deployment, Not Only After Build
 
-Build có thể hoàn tất nhưng ứng dụng mới không khởi động được do config/runtime, permission, volume/schema hoặc dependency không tương thích. Pipeline nên xác minh:
+A build can succeed while the new application fails to start due to runtime config, permissions, volume/schema mismatch, or incompatible dependencies. Pipelines should verify:
 
-- Tag và image ID/digest của container sau recreate.
-- Health/readiness và endpoint version thực tế.
+- Tag and image ID/digest of the container after recreation.
+- Health/readiness and actual version endpoints.
 - Error rate, request latency, queue/transaction health.
-- Dữ liệu volume/database không bị mất/migration không tương thích.
-- Khả năng đưa traffic trở lại bản trước nếu rollout thất bại.
+- Volume/database data intact without incompatible migrations.
+- Ability to route traffic back to the prior version if rollout fails.
 
-## 18. Checklist áp dụng trước khi nhấn Enter
+## 18. Pre-Execution Checklist Before Pressing Enter
 
-Trước một lệnh thao tác Compose trong môi trường có dữ liệu quan trọng:
+Before running a Compose command in an environment holding important data:
 
-- [ ] Đang dùng đúng Docker Engine/context và Compose project.
-- [ ] Đã kiểm tra chính xác `compose.yaml`, các file `-f`, project name, profile và env.
-- [ ] Biết service dùng **build context** hay **image registry**, policy nào áp dụng.
-- [ ] Đã xác nhận source/Dockerfile/.dockerignore có chứa file vừa sửa.
-- [ ] Đã xác định build cache có hợp lý hay thật sự cần `--no-cache`/`--pull`.
-- [ ] Hiểu `build` không tự recreate; `restart` không áp dụng image/config mới.
-- [ ] Biết `up` sẽ so sánh image/config hiện tại và có thể recreate.
-- [ ] Chỉ dùng `--force-recreate` khi đã chấp nhận làm mất writable layer.
-- [ ] Không dùng `--renew-anon-volumes`, `down --volumes` hay `prune --volumes` khi chưa xác minh dữ liệu.
-- [ ] Có backup hoặc kế hoạch giữ named volumes cho database và file upload.
-- [ ] Healthcheck, graceful stop, network/port mapping, dependency đã được đánh giá.
-- [ ] Có đủ capacity và routing phù hợp nếu yêu cầu tránh downtime.
-- [ ] Đã ghi image ID/digest, container ID và cấu hình phiên bản trước.
-- [ ] Có kiểm tra health/version/log/dữ liệu sau thay đổi và quy trình rollback.
+- [ ] Targeting the right Docker Engine/context and Compose project.
+- [ ] Verified exact `compose.yaml`, `-f` files, project name, profiles, and env.
+- [ ] Know whether the service uses a **build context** or **registry image**, and which policy applies.
+- [ ] Confirmed source/Dockerfile/`.dockerignore` includes the edited files.
+- [ ] Determined whether build cache is appropriate or `--no-cache`/`--pull` is genuinely needed.
+- [ ] Understand that `build` does not recreate; `restart` does not apply new image/config.
+- [ ] Know that `up` compares current image/config and may recreate.
+- [ ] Use `--force-recreate` only when accepting writable-layer loss.
+- [ ] Do not run `--renew-anon-volumes`, `down --volumes`, or `prune --volumes` without verifying data.
+- [ ] Have backups or a named-volume preservation plan for databases and uploads.
+- [ ] Healthchecks, graceful stops, network/port mappings, and dependencies have been evaluated.
+- [ ] Have adequate capacity and routing if avoiding downtime is required.
+- [ ] Recorded previous version's image ID/digest, container ID, and configuration.
+- [ ] Have post-change health/version/log/data checks and a rollback procedure.
 
-## 19. Bài tập tổng hợp và tự đánh giá
+## 19. Comprehensive Exercise and Self-Assessment
 
-**Tình huống:** một nhóm Java chạy API và PostgreSQL qua Docker Compose. Họ sửa code Java, chạy `docker compose build api`, rồi `docker compose restart api`. Endpoint vẫn trả version cũ. Một thành viên định chạy `docker compose down --volumes` để “xóa cache”; trong khi PostgreSQL đang lưu dữ liệu người dùng ở named volume. Cùng lúc, người khác sửa `DB_URL` trong `.env` nhưng chỉ restart container API. Hãy xác định sai lầm và xây lại quy trình triển khai an toàn.
+**Scenario:** A Java team runs an API and PostgreSQL via Docker Compose. They edit Java code, run `docker compose build api`, then `docker compose restart api`. The endpoint still returns the old version. A team member plans to run `docker compose down --volumes` to "clear cache," while PostgreSQL stores user data in a named volume. Meanwhile, someone else edits `DB_URL` in `.env` yet only restarts the API container. Identify the mistakes and design a safe deployment workflow.
 
-### 19.1. Bài tập theo trình tự
+### 19.1. Step-by-Step Exercises
 
-| Bước | Minh chứng/việc phải làm | Câu hỏi cần giải thích |
+| Step | Evidence / Task to Perform | Question to Explain |
 |---|---|---|
-| 1 | Vẽ source → build → image → container → volume | Vì sao image mới không thay được process container cũ ngay lập tức? |
-| 2 | Xem `docker compose config` và build context | Code vừa sửa có thực sự được đưa vào image không? |
-| 3 | Chạy Lab A và ghi container ID, image ID | Phân biệt identity của image và container |
-| 4 | Chạy `build` sau khi sửa index v1 → v2 | Tại sao HTTP vẫn trả v1? |
-| 5 | Chạy `restart` rồi kiểm tra lại | Vì sao ID và code vẫn cũ? |
-| 6 | Chạy `up -d` để áp dụng image mới | Khi nào ID đổi? Named volume có còn file không? |
-| 7 | Đổi `.env` rồi chỉ `restart` | Tại sao container có thể vẫn giữ giá trị cũ? |
-| 8 | Xem `config --hash` và chạy lại `up` | Khi nào config có hiệu lực làm Compose recreate? |
-| 9 | Bật bind mount cùng đường dẫn file đã COPY | Vì sao rebuild có thể không thay file đang thấy trong container? |
-| 10 | So sánh `--build`, `--force-recreate`, `--no-build`, `--no-recreate` | Mỗi cờ điều khiển build/recreate ở tầng nào? |
-| 11 | Thiết kế pull image version/digest từ registry | Vì sao pull không đồng nghĩa container đã cập nhật? |
-| 12 | Lập phương án bảo vệ PostgreSQL volume và rollout | Vì sao `down --volumes` không phải giải pháp sửa cache? |
+| 1 | Diagram source → build → image → container → volume | Why doesn't a new image replace an existing container's process immediately? |
+| 2 | Check `docker compose config` and build context | Was the edited code actually included in the image? |
+| 3 | Run Lab A and record container ID, image ID | Distinguish image identity from container identity |
+| 4 | Run `build` after editing index v1 → v2 | Why does HTTP still return v1? |
+| 5 | Run `restart` and check again | Why are both the ID and code still old? |
+| 6 | Run `up -d` to apply the new image | When does the ID change? Does the named volume keep the file? |
+| 7 | Change `.env` then only `restart` | Why can the container keep the old value? |
+| 8 | View `config --hash` and re-run `up` | When does effective config cause Compose to recreate? |
+| 9 | Enable a bind mount at the same path as a `COPY`ed file | Why might rebuilding not change the file seen inside the container? |
+| 10 | Compare `--build`, `--force-recreate`, `--no-build`, `--no-recreate` | At which layer does each flag control building or recreation? |
+| 11 | Design pulling a versioned/digest image from a registry | Why doesn't `pull` mean the container is updated? |
+| 12 | Design PostgreSQL volume protection and rollout | Why is `down --volumes` not a fix for stale cache? |
 
-### 19.2. Câu hỏi tự kiểm tra nhanh
+### 19.2. Quick Self-Check Questions
 
-- **`docker compose build` có thay ngay image đang dùng bởi container đang chạy không?** Không. Nó xây image; container cũ vẫn tham chiếu image ID cũ.
-- **`docker compose restart` có tự dùng image được build sau khi container đã tạo không?** Không; restart là cùng container.
-- **`docker compose up -d` có thể làm gì nếu image hoặc service config thay đổi?** Dừng và recreate container để áp dụng trạng thái mới.
-- **`up -d --build` có luôn tạo container ID mới không?** Không; build có thể cho kết quả image/config không khác.
-- **Muốn recreate dù image/config không đổi dùng gì?** `docker compose up -d --force-recreate SERVICE`.
-- **`--force-recreate` có đồng nghĩa rebuild image không?** Không; muốn build thì dùng `--build` hoặc `build` riêng.
-- **`--no-build` có giống `--no-recreate` không?** Không; một cờ chặn build, cờ kia chặn thay container đã có.
-- **Thay `.env` rồi restart có tự nạp lại environment container không?** Không; cần model thay đổi có hiệu lực và áp dụng qua recreate.
-- **Thay file host được bind mount có cần build lại image không?** Không nhất thiết; container đọc từ host mount. Ứng dụng có thể cần reload.
-- **Thay file được `COPY` vào image có cần build không?** Có, nếu muốn nội dung mới nằm trong image.
-- **`--no-cache` có làm container tự recreate không?** Không; nó là tùy chọn của builder.
-- **`docker compose pull` có thay container cũ ngay không?** Không; vẫn cần `up` để áp dụng.
-- **Dùng cùng tag nhưng image ID đã đổi có thể làm Compose recreate không?** Có; tag trỏ image ID mới, Compose có thể phát hiện thay đổi.
-- **Một named volume có chắc mất sau `up` recreate không?** Không; thông thường nó được giữ nếu không bị xóa và vẫn gắn cùng nguồn.
-- **Vì sao `docker compose down --volumes` nguy hiểm?** Nó có thể xóa dữ liệu volume thuộc project.
-- **Thế nào là bằng chứng tốt rằng service đang chạy v2?** Container ID/image ID/digest tương ứng, endpoint version, health và log/runtime đã kiểm tra.
-- **Nếu cần zero-downtime deployment thì chỉ dùng `up --build` đã đủ chưa?** Chưa; cần instance song song, routing, readiness, graceful stop và rollback.
+- **Does `docker compose build` immediately swap the image used by a running container?** No. It builds an image; the old container still references the old image ID.
+- **Does `docker compose restart` automatically pick up an image built after container creation?** No; restart reuses the same container.
+- **What can `docker compose up -d` do if the image or service config changed?** Stop and recreate the container to apply the new state.
+- **Does `up -d --build` always create a new container ID?** No; the build might produce an unchanged image/config.
+- **What do you use to recreate even if image/config haven't changed?** `docker compose up -d --force-recreate SERVICE`.
+- **Does `--force-recreate` rebuild the image?** No; to build, pass `--build` or run `build` separately.
+- **Is `--no-build` the same as `--no-recreate`?** No; one prevents building, the other prevents replacing existing containers.
+- **Does editing `.env` and restarting reload container environment variables?** No; the effective model must change and be applied via recreation.
+- **Does editing a bind-mounted host file require rebuilding the image?** Not necessarily; the container reads from the host mount. The app may need a reload.
+- **Does editing a file `COPY`ed into the image require a build?** Yes, if you want the new content inside the image.
+- **Does `--no-cache` force the container to recreate?** No; it is a builder option.
+- **Does `docker compose pull` immediately replace the old container?** No; `up` is still needed to apply it.
+- **Can using the same tag with a new image ID trigger Compose recreation?** Yes; the tag points to a new image ID, which Compose can detect.
+- **Is a named volume guaranteed to be lost on `up` recreate?** No; normally it is preserved if not deleted and still mounted from the same source.
+- **Why is `docker compose down --volumes` dangerous?** It can delete project-scoped volume data.
+- **What constitutes solid evidence that a service is running v2?** Matching container ID/image ID/digest, version endpoint, health, and verified runtime logs.
+- **If zero-downtime deployment is required, is `up --build` alone sufficient?** Not yet; you need parallel instances, routing, readiness, graceful stop, and rollback.
 
-**Kết luận:** **Build hoặc pull tạo/cập nhật image; restart chỉ khởi động lại container cũ; còn `docker compose up` mới đối chiếu image và cấu hình để quyết định giữ hay recreate container.** Việc recreate đổi container ID và writable layer, nhưng named volume/bind mount có vòng đời riêng. Để vận hành an toàn, hãy kiểm tra đúng context/project, đo bằng image ID và container ID, phân biệt cache với mount, bảo vệ dữ liệu, và triển khai phiên bản mới theo quy trình có healthcheck, dừng mềm và khả năng rollback.
+**Conclusion:** **Build or pull creates/updates images; restart only restarts old containers; `docker compose up` compares the image and configuration to decide whether to keep or recreate containers.** Recreation changes the container ID and writable layer, while named volumes and bind mounts have independent lifecycles. To operate safely, verify the right context/project, measure using image IDs and container IDs, distinguish cache from mounts, protect data, and deploy new versions using a workflow with healthchecks, graceful shutdown, and rollback capability.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): điều kiện recreate khi cấu hình/image thay đổi và các cờ `--build`, `--force-recreate`, `--no-recreate`, `--no-build`, `-V`.
-- [Docker Docs — docker compose build](https://docs.docker.com/reference/cli/docker/compose/build/): build/rebuild service, `--no-cache`, `--pull` và build args.
-- [Docker Docs — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/): restart không áp dụng các thay đổi cấu hình Compose mới.
-- [Docker Docs — docker compose pull](https://docs.docker.com/reference/cli/docker/compose/pull/): pull image nhưng chưa thay container đang chạy.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): render cấu hình cuối, hash, image list và nội suy biến môi trường.
-- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): dùng cache, Dockerfile, `.dockerignore` và phân biệt `--pull`/`--no-cache`.
-- [Docker Docs — Compose Build Specification](https://docs.docker.com/reference/compose-file/build/): build context, Dockerfile, build args, target, build cache và policy liên quan.
+- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): recreation conditions when config/image changes and `--build`, `--force-recreate`, `--no-recreate`, `--no-build`, `-V` flags.
+- [Docker Docs — docker compose build](https://docs.docker.com/reference/cli/docker/compose/build/): building/rebuilding services, `--no-cache`, `--pull`, and build args.
+- [Docker Docs — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/): restarting without applying new Compose config changes.
+- [Docker Docs — docker compose pull](https://docs.docker.com/reference/cli/docker/compose/pull/): pulling images without replacing running containers.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): rendering final configuration, hashes, image lists, and environment interpolation.
+- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): using cache, Dockerfile, `.dockerignore`, and distinguishing `--pull`/`--no-cache`.
+- [Docker Docs — Compose Build Specification](https://docs.docker.com/reference/compose-file/build/): build context, Dockerfile, build args, target, build cache, and related policies.
 
-Các khả năng như `config --hash`, `up --wait`, `watch` và semantics `pull_policy` có thể phụ thuộc phiên bản Docker Compose/Engine. Khi triển khai hệ thống thật, luôn đối chiếu `docker compose version` và kết quả của chính câu lệnh dùng trong môi trường đích.
+Capabilities like `config --hash`, `up --wait`, `watch`, and `pull_policy` semantics can depend on your Docker Compose/Engine version. When deploying real systems, always verify against `docker compose version` and the output of the exact commands in the target environment.

@@ -1,31 +1,31 @@
-# Tính xác định của phép xử lý khi chạy trên nhiều nút
+# Determinism of Processing When Running Across Multiple Nodes
 
-> **Chương:** Xử lý phân tán  
+> **Chapter:** Distributed Processing  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Hiểu khi nào cùng một dữ liệu và quy tắc tạo cùng kết quả dù chạy trên nhiều worker, partition và thứ tự hoàn tất khác nhau; thiết kế chuẩn hóa, lọc, dedup, join, grouping, aggregate và publish có thể tái lập; phân biệt tính xác định với tính đúng một lần, hội tụ, tính kết hợp và kiểm soát thứ tự.
+> **Objective:** Understand when identical data and rules yield identical results across varying workers, partitions, and completion orders; design reproducible normalization, filtering, dedup, joins, grouping, aggregation, and publishing; distinguish determinism from exactly-once, convergence, associativity, and order control.
 
-Một pipeline xử lý đơn hàng chạy trên một JVM có thể đọc dữ liệu tuần tự rồi cộng doanh thu theo sản phẩm. Khi mở rộng lên 10 worker, hệ thống phải chia nguồn thành partition, xử lý đồng thời, gửi các kết quả trung gian qua mạng rồi hợp nhất. Worker nhanh hay chậm, thứ tự sự kiện đến, vị trí partition, retry và rebalance đều có thể khác giữa hai lần chạy.
+An order-processing pipeline on one JVM reads sequentially and sums revenue by product. Scaling out to 10 workers splits the source into partitions, processes concurrently, ships intermediate results over the network, and merges them. Fast vs. slow workers, event arrival order, partition placement, retries, and rebalances can all vary between runs.
 
-Một yêu cầu quan trọng: **Nếu input snapshot và hợp đồng xử lý không đổi, kết quả nghiệp vụ cuối phải tương đương dù cách phân chia công việc thay đổi.**
+A critical requirement: **Given an unchanged input snapshot and processing contract, final business results must be equivalent even when work distribution changes.**
 
-Điều này gọi là **tính xác định** (*determinism*) của phép xử lý, theo một ngữ nghĩa tương đương đã được xác định. Không nên đồng nhất nó với thứ tự byte của các file được tạo hoặc với giả định các tác vụ luôn hoàn thành theo cùng một lịch thread.
+This is **determinism** of processing under a defined equivalence semantics. Never equate it with identical output file bytes or assume tasks always finish in the same thread schedule.
 
-## 1. Phạm vi của tính xác định
+## 1. Scope of Determinism
 
-Với input logic \(I\), phiên bản quy tắc \(V\) và tập phụ thuộc \(D\) đã chốt, một pipeline lý tưởng có thể mô tả:
+Given locked logical input \(I\), rule version \(V\), and dependencies \(D\), an ideal pipeline can be written:
 
 \[
 O = F(I,V,D).
 \]
 
-Trong đó:
+Where:
 
-- **I:** Snapshot hoặc tập sự kiện logic, gồm khóa định danh và phiên bản dữ liệu nguồn.
-- **V:** Code build, cấu hình nghiệp vụ, normalization, schema, timezone, rounding và quy tắc xử lý.
-- **D:** Dimension/reference snapshots, tỷ giá, catalog và các phụ thuộc có ảnh hưởng đến đầu ra.
-- **O:** Kết quả được chuẩn hóa theo hợp đồng, ví dụ Map (ngày, sản phẩm) → tổng tiền và số giao dịch.
+- **I:** Snapshot or logical event set, including identifying keys and source data versions.
+- **V:** Code build, business config, normalization, schema, timezone, rounding, and processing rules.
+- **D:** Dimension/reference snapshots, FX rates, catalogs, and any dependencies affecting output.
+- **O:** Contract-normalized result, e.g., a Map `(day, product) → total amount and transaction count`.
 
-Khi cùng \(I,V,D\), yêu cầu determinism nghiệp vụ là:
+With identical \(I,V,D\), business determinism requires:
 
 \[
 \operatorname{canonical}(F_{P_1}(I,V,D))
@@ -33,37 +33,37 @@ Khi cùng \(I,V,D\), yêu cầu determinism nghiệp vụ là:
 \operatorname{canonical}(F_{P_2}(I,V,D))
 \]
 
-với \(P_1,P_2\) là hai cách chia partition, số worker hoặc thứ tự xử lý **được phép** theo hợp đồng.
+where \(P_1,P_2\) are any two partitionings, worker counts, or execution orders **permitted** by the contract.
 
-**Không phải mọi pipeline đều phải tạo các byte hoàn toàn giống nhau.** Tệp nén có timestamp header hoặc JSON object có thứ tự field khác có thể chứa kết quả nghiệp vụ tương đương. Nếu hệ thống yêu cầu chữ ký/hash byte-for-byte, cần thêm một hợp đồng serialize chuẩn và các phụ thuộc được cố định.
+**Not every pipeline must emit identical raw bytes.** Compressed files with timestamp headers or JSON objects with reordered keys can hold equivalent business results. If byte-for-byte hashes/signatures are required, add a canonical serialization contract and pin all formatting dependencies.
 
-### Ba mức tương đương cần tách riêng
+### Three Equivalence Levels to Separate
 
-| Mức | Điều so sánh | Ví dụ |
+| Level | What Is Compared | Example |
 | --- | --- | --- |
-| **Business/semantic determinism** | Giá trị theo business key, rule và scope | Tổng ngày 395.00 USD, số event unique 9 |
-| **Canonical representation determinism** | Dạng biểu diễn đã chuẩn hóa, có thứ tự rõ | Dòng output sort theo (ngày, productId), scale tiền cố định |
-| **Bit-for-bit reproducibility** | Byte đầu ra giống hoàn toàn | UTF-8, newline, thứ tự field, compressor metadata cố định |
+| **Business/semantic determinism** | Values by business key, rules, and scope | Daily total 395.00 USD, unique events 9 |
+| **Canonical representation determinism** | Normalized form with explicit ordering | Output rows sorted by `(day, productId)`, fixed money scale |
+| **Bit-for-bit reproducibility** | Exact identical output bytes | Fixed UTF-8, newlines, field order, compressor metadata |
 
-Chọn tiêu chí phù hợp và ghi rõ trong acceptance tests. Khi báo cáo tiền, không được xem lệch 0.01 là “tương đương gần đúng” nếu hợp đồng yêu cầu chính xác hai chữ số thập phân.
+Pick the appropriate criterion and codify it in acceptance tests. In financial reporting, a 0.01 discrepancy is never "roughly equivalent" if the contract specifies exact two-decimal precision.
 
-## 2. Stateless không tự bảo đảm deterministic; deterministic không tự bảo đảm exactly-once
+## 2. Stateless Does Not Guarantee Deterministic; Deterministic Does Not Guarantee Exactly-Once
 
-| Thuộc tính | Trả lời câu hỏi nào? | Ví dụ |
+| Property | Question Answered | Example |
 | --- | --- | --- |
-| **Stateless** | Có cần giữ lịch sử các event trước không? | Trim và parse từng event |
-| **Deterministic** | Cùng input, config và dependencies có ra cùng kết quả không? | Tính fee theo rate đã chốt |
-| **Idempotent effect** | Thử lại cùng logical operation có làm tăng tác động không? | Upsert payment theo eventId |
-| **Associative** | Có thể đổi cách đặt ngoặc khi gộp không? | Sum số nguyên trong giới hạn |
-| **Commutative** | Đổi thứ tự các thành phần gộp có làm đổi kết quả không? | Sum các khoản tiền chính xác |
-| **Convergent** | Các bản sao áp dụng update cuối cùng có hội tụ không? | Một loại merge state có quy tắc giải xung đột đúng |
-| **Exactly-once effect** | Logical event tạo bao nhiêu tác động đã commit trong phạm vi đã nêu? | Một payment được tính một lần sau redelivery |
+| **Stateless** | Must prior event history be retained? | Trim and parse each event |
+| **Deterministic** | Do identical input, config, and dependencies yield identical output? | Compute fee using pinned rate |
+| **Idempotent effect** | Does retrying the same logical operation multiply effects? | Upsert payment by `eventId` |
+| **Associative** | Can merge grouping/parenthesization change? | Integer sum within bounds |
+| **Commutative** | Does reordering merge inputs change the result? | Sum of exact monetary amounts |
+| **Convergent** | Do replicas applying updates eventually match? | State merge with sound conflict resolution |
+| **Exactly-once effect** | How many committed effects does a logical event cause within scope? | One payment counted once across redeliveries |
 
-Một hàm không giữ state có thể gọi Instant.now() và trả kết quả khác ở lần replay. Ngược lại, một phép tổng hợp stateful vẫn có thể deterministic nếu state khôi phục đúng, input identity cố định và phép gộp đủ tính chất.
+A stateless function can call `Instant.now()` and emit different results on replay. Conversely, a stateful aggregation stays deterministic if state recovers cleanly, input identities are fixed, and merge laws hold.
 
-Một hàm map deterministic áp lên E01 hai lần sẽ tạo hai bản output giống nhau. Nếu sink append cả hai, **kết quả nghiệp vụ bị tính lặp**. Vì vậy cần tách **determinism của tính toán** khỏi **idempotency và transaction của tác động**.
+A deterministic map applied twice to E01 emits two identical outputs. If the sink appends both, **business results double**. Thus separate **computation determinism** from **effect idempotency and transactions**.
 
-## 3. Vì sao chạy nhiều nút dễ làm lộ tính không xác định?
+## 3. Why Multi-Node Execution Exposes Non-Determinism
 
 ~~~mermaid
 flowchart TD
@@ -80,98 +80,98 @@ flowchart TD
     V --> O["Versioned sink / publish"]
 ~~~
 
-Các nguồn không xác định có thể xuất hiện ở:
+Sources of non-determinism arise from:
 
-1. **Thứ tự nhận:** Broker có thể đảm bảo thứ tự trong một partition nhưng không phải thứ tự toàn topic.
-2. **Thứ tự hoàn thành:** Thread/worker chậm nhanh khác nhau, network và GC biến động.
-3. **Repartition:** Tăng số worker thay đổi cách gán event vào shard.
-4. **Retry/replay:** Một logical event có nhiều delivery attempts.
-5. **Racing writes:** Hai task cùng ghi một key mà không có ownership/version check.
-6. **Side effects ngoài:** Tra tỷ giá hiện tại, gọi API, dùng đồng hồ máy hoặc random không có seed.
-7. **Số học:** Floating-point và cách làm tròn có thể phụ thuộc thứ tự gộp.
-8. **Schema/serialization:** Null, locale, timezone, collation, Unicode normalization khác nhau.
-9. **State/window:** Watermark, TTL và thời điểm final có thể làm tập event được chấp nhận thay đổi.
-10. **Publish:** Một reader có thể thấy output từ hai revision nếu thay con trỏ không nguyên tử.
+1. **Arrival order:** Brokers preserve order within a partition, not across an entire topic.
+2. **Completion order:** Workers/threads vary in speed, network jitter, and GC pauses.
+3. **Repartitioning:** Changing worker counts alters shard assignments.
+4. **Retries/replays:** One logical event undergoes multiple delivery attempts.
+5. **Racing writes:** Two tasks write to the same key without ownership/version checks.
+6. **External side effects:** Live FX lookups, external APIs, wall clocks, or unseeded randomness.
+7. **Arithmetic:** Floating-point and rounding placement sensitive to merge order.
+8. **Schema/serialization:** Nulls, locales, timezones, collations, and Unicode normalization differences.
+9. **State/windows:** Watermarks, TTLs, and finality timing can alter which late events are accepted.
+10. **Publication:** Readers may observe mixed revisions during non-atomic pointer swaps.
 
-**Một scheduler deterministic không phải giải pháp chính.** Thực tế khó giữ một lịch thread hoặc network giống hệt qua mọi lần chạy. Thiết kế tốt làm cho kết quả **không phụ thuộc lịch chạy** trong phạm vi được hứa.
+**A deterministic scheduler is not the primary answer.** Keeping thread schedules or network timing identical across runs is impractical. Good design makes outputs **schedule-independent** within contracted bounds.
 
-## 4. Xác định trước đơn vị đầu vào và khóa logic
+## 4. Lock Down Input Units and Logical Keys Upfront
 
-Một dòng dữ liệu có ít nhất ba dạng danh tính cần phân biệt:
+Each data record carries at least three distinct identity dimensions:
 
-| Danh tính | Mục đích | Ví dụ |
+| Identity | Purpose | Example |
 | --- | --- | --- |
-| Source position | Dò vị trí nhận và khôi phục | (topic, partition, offset) |
-| Logical event key | Nhận diện cùng một event dù redelivery | (tenantId, eventId) |
-| Business entity/version | Phân biệt trạng thái hoặc thay đổi của thực thể | (orderId, orderVersion) |
+| Source position | Track read progress and recovery | `(topic, partition, offset)` |
+| Logical event key | Identify the same event across redeliveries | `(tenantId, eventId)` |
+| Business entity/version | Distinguish entity states or mutations | `(orderId, orderVersion)` |
 
-Hai message ở hai offset có thể là **cùng event** nếu nguồn phát lại một eventId. Ngược lại, hai giao dịch khác nhau có cùng amount hoặc cùng productId **không phải duplicate**.
+Two messages at two offsets can represent **the same event** on replay. Conversely, two separate transactions sharing an amount or `productId` **are not duplicates**.
 
-### Hợp đồng canonicalization
+### Canonicalization Contract
 
-Một ví dụ contract thanh toán:
+Example payment contract:
 
-- eventId được trim rìa nếu nguồn định nghĩa khoảng trắng rìa là không có ý nghĩa.
-- Product ID uppercase bằng Locale.ROOT **nếu** nguồn quy định không phân biệt hoa/thường.
-- eventTime parse theo UTC hoặc timestamp có offset rõ ràng.
-- amount parse bằng BigDecimal và chuẩn hóa scale = 2, không làm tròn ngầm ngoài hợp đồng.
-- eventId rỗng, amount không hợp lệ hoặc schema sai được xử lý theo policy và có reason.
-- Cùng eventId nhưng canonical payload khác phải **báo conflict**, không chọn bản “đến trước” tùy worker.
+- Trim leading/trailing whitespace on `eventId` if the source treats outer spaces as insignificant.
+- Uppercase `productId` using `Locale.ROOT` **if** the source defines it case-insensitively.
+- Parse `eventTime` in UTC or explicit-offset timestamps.
+- Parse `amount` as `BigDecimal` normalized to scale 2 with no silent uncontracted rounding.
+- Handle blank `eventId`, invalid amounts, or bad schemas per policy with explicit reasons.
+- Same `eventId` with differing canonical payloads must **flag a conflict**, never pick whichever reached a worker first.
 
-Các phép normalize độc lập trên từng event thường stateless và deterministic khi cùng rule/config. Nhưng **đổi chuẩn hóa ID** có thể làm thay đổi cách partition và dedup; cần ghi version.
+Independent per-event normalization is usually stateless and deterministic under fixed rules/configs. However, **changing ID normalization** changes partitioning and dedup—version it explicitly.
 
-### Snapshot là tập có ranh giới
+### Snapshots Have Bounded Scope
 
-Với batch, pin file checksum/inputSnapshotId và reference snapshot. Với streaming, cần xác định dải source offsets, event-time cutoff và state/checkpoint nếu đối soát snapshot. Một stream vô hạn không có tập đóng tự nhiên, vì vậy “cùng input” phải được định nghĩa bằng một **phạm vi đã chốt**.
+In batch, pin file checksums/`inputSnapshotId` and reference snapshots. In streaming, specify source offset ranges, event-time cutoffs, and state/checkpoints for snapshot reconciliation. Unbounded streams have no natural end, so "identical input" requires a **pinned scope**.
 
-## 5. Tính kết hợp và giao hoán của phép gộp
+## 5. Associativity and Commutativity of Merges
 
-Khi xử lý nhiều nút, thường tính partial aggregates rồi merge:
+Across multiple nodes, partials merge:
 
 \[
 S_{\mathrm{final}} = S_1 \oplus S_2 \oplus \cdots \oplus S_n.
 \]
 
-Nếu muốn gộp theo bất cứ cây nào mà vẫn như nhau, phép \(\oplus\) nên có:
+For any merge tree to yield identical answers, operator \(\oplus\) needs:
 
 - **Associativity:** \((a\oplus b)\oplus c=a\oplus(b\oplus c)\).
-- **Commutativity:** \(a\oplus b=b\oplus a\) nếu thứ tự các partials có thể đảo.
-- **Identity:** Có phần tử đơn vị \(e\), sao cho \(e\oplus a=a\).
-- **Quy tắc duplicate:** Nếu cùng logical event xuất hiện ở hai partials, không được tính hai lần.
+- **Commutativity:** \(a\oplus b=b\oplus a\) when partial order can vary.
+- **Identity:** an identity element \(e\) such that \(e\oplus a=a\).
+- **Duplicate rule:** if the same logical event appears in two partials, never count it twice.
 
-Một phép **sum trên số nguyên không tràn** hoặc **BigDecimal chính xác với precision không bị giới hạn bởi MathContext** có thể phù hợp để hợp nhất, khi các giá trị đầu vào đã có cùng đơn vị.
+**Non-overflowing integer sums** or **exact `BigDecimal` without precision truncation via `MathContext`** satisfy these laws when inputs share the same unit.
 
-| Phép toán | Có thể gộp partial tùy cây? | Lưu ý |
+| Operation | Safe to Merge Partials in Any Tree? | Notes |
 | --- | --- | --- |
-| Count | Có, với cộng số nguyên trong giới hạn | Duplicate làm tăng count sai |
-| Sum tiền BigDecimal | Có, nếu scale/rounding policy nhất quán | Không cộng lẫn USD/EUR |
-| Min/Max theo value | Có | Cần tiebreak nếu trả **bản ghi** |
-| Average | Có nếu giữ (sum,count) | Không lấy average của averages không trọng số |
-| Top-K | Có nếu dùng merge operator đúng và tiebreak ổn định | Không chỉ chọn K tùy thứ tự |
-| Set union | Có với identity/canonicalization chuẩn | Nguy cơ memory lớn |
-| String concatenation | Associative nhưng thường không commutative | Thứ tự là một phần kết quả |
-| Subtraction | Không associative/commutative | Phụ thuộc cây gộp |
-| Floating-point sum | Không associative chính xác ở máy tính | Thứ tự gộp có thể đổi bit kết quả |
-| Percentile/median | Không thể gộp bằng trung bình median | Cần raw data hoặc mergeable sketch cụ thể |
-| Distinct count | Có thể dùng set chính xác hoặc sketch | Sketch có version/accuracy và merge contract |
+| Count | Yes, via bounded integer addition | Duplicates inflate counts |
+| `BigDecimal` money sum | Yes, with consistent scale/rounding policy | Never mix USD and EUR |
+| Value Min/Max | Yes | Needs tie-breaker if returning **the winning record** |
+| Average | Yes if keeping `(sum,count)` | Never take unweighted average of averages |
+| Top-K | Yes with valid merge operator and stable tie-breaker | Never pick K by arbitrary order |
+| Set union | Yes with canonical identity | Memory growth risk |
+| String concatenation | Associative yet usually non-commutative | Order affects result |
+| Subtraction | Neither associative nor commutative | Depends on merge tree |
+| Floating-point sum | Not bit-exact associative in hardware | Merge order alters output bits |
+| Percentile/median | Cannot merge medians by averaging | Needs raw data or compatible mergeable sketches |
+| Distinct count | Exact sets or sketches | Sketches require version/accuracy and merge contracts |
 
-### Vì sao average-of-averages sai?
+### Why Average-of-Averages Fails
 
-Có ba số \(10,20,90\). Một node nhận 10 và 20, trung bình = 15. Node khác nhận 90, trung bình = 90.
+Given three values \(10,20,90\). One node sees 10 and 20, averaging 15. Another sees 90, averaging 90.
 
-Nếu trung bình hai kết quả node:
+Averaging both node averages:
 
 \[
-\frac{15+90}{2}=52{,}5,
+\frac{15+90}{2}=52.5,
 \]
 
-nhưng trung bình của ba sự kiện là:
+whereas the true mean of all three events is:
 
 \[
 \frac{10+20+90}{3}=40.
 \]
 
-Phải giữ trạng thái **(sum,count)** rồi merge:
+Retain **(sum,count)** and merge:
 
 \[
 (\mathrm{sum}_1,\mathrm{count}_1)
@@ -181,61 +181,61 @@ Phải giữ trạng thái **(sum,count)** rồi merge:
 (\mathrm{sum}_1+\mathrm{sum}_2,\mathrm{count}_1+\mathrm{count}_2).
 \]
 
-Chỉ sau khi merge xong mới tính average = totalSum / totalCount với quy tắc rounding. Làm tròn ở từng node có thể làm kết quả cuối khác.
+Divide `totalSum / totalCount` with the rounding policy only after merging. Per-node rounding can alter the final result.
 
-### Số học dấu phẩy động là một trường hợp đặc biệt
+### Floating-Point Arithmetic Is a Special Case
 
-Với IEEE 754 double, phép cộng không associative bit-for-bit. Chẳng hạn ở một độ lớn nhất định:
+Under IEEE 754 `double`, addition is not bit-for-bit associative. At large magnitudes:
 
 \[
 (10^{16}+(-10^{16}))+1=1,
 \]
 
-nhưng:
+yet:
 
 \[
 10^{16}+((-10^{16})+1)\approx0
 \]
 
-do số 1 bị mất khi cộng với giá trị rất lớn. Hai cây reduce khác nhau có thể ra bit khác nhau.
+because `1` vanishes against \(10^{16}\). Two reduction trees yield different bits.
 
-Với tiền, ưu tiên **minor units dạng số nguyên có kiểm tra tràn** hoặc BigDecimal theo contract chính xác. Với dữ liệu khoa học dùng double, hãy xác định tolerance hoặc dùng chiến lược reduction cố định/compensated summation thích hợp; không tự tuyên bố byte-for-byte khi reduce song song không ổn định.
+For money, use **integer minor units with overflow checks** or exact `BigDecimal` contracts. For scientific `double` data, specify tolerances, fixed reduction trees, or compensated summation; never claim byte-for-byte identity on unstable parallel float reductions.
 
-## 6. Thứ tự là dữ liệu nếu thao tác cần thứ tự
+## 6. Order Is Data When Operations Are Order-Sensitive
 
-Có những phép gộp không thể đổi thứ tự vô điều kiện:
+Some merges cannot reorder unconditionally:
 
 ~~~text
 Event O01 v1: status=CREATED, eventTime=09:00
 Event O01 v2: status=PAID,    eventTime=09:03
 ~~~
 
-Nếu “giữ bản đến cuối cùng theo thứ tự xử lý”, worker nào hoàn thành muộn sẽ thắng, và một bản replay có thể làm trạng thái quay lại CREATED.
+"Keep whichever finishes processing last" lets slow workers overwrite newer states and replays regress status back to `CREATED`.
 
-Cần xác định một **thứ tự toàn phần có nghĩa**, ví dụ:
+Define a **meaningful total order**, such as:
 
 ~~~text
 (orderVersion, sourceSequence, eventId)
 ~~~
 
-và dùng quy tắc chọn **max theo thứ tự đó**, sau khi kiểm tra cùng key/version có payload xung đột hay không. Nếu nguồn chỉ cung cấp eventTime với độ phân giải giây, hai thay đổi có thể cùng timestamp; phải có tiebreak hoặc conflict policy, không tự dựa vào thứ tự Map iteration.
+and take **max under that order**, after checking same-key/version payloads for conflicts. If sources provide `eventTime` at coarse 1-second resolution, two updates can tie in timestamp; use explicit tie-breakers or conflict policies instead of `Map` iteration order.
 
-**Không tùy ý dùng eventId làm tiebreak nghiệp vụ** nếu eventId không phản ánh thứ tự sửa đổi. Nó chỉ có thể giúp tạo thứ tự trình bày ổn định hoặc giải quyết *tiebreak đã được hợp đồng cho phép*. Thứ tự trạng thái cần do nguồn authoritative xác định.
+**Never use `eventId` arbitrarily as a business tie-breaker** if `eventId` does not reflect mutation order. Use it only for stable display ordering or *contract-approved tie-breaks*. State order must come from an authoritative source field.
 
-### Top-K cũng cần tiebreak
+### Top-K Also Needs Tie-Breakers
 
-Nếu hai sản phẩm có doanh thu bằng nhau, top-1 trả A hoặc B tùy cách reduce nếu comparator chỉ so doanh thu. Một comparator đầy đủ có thể là:
+If two products tie in revenue, top-1 picks A or B depending on reduction order when comparing revenue alone. A complete comparator might be:
 
-1. Doanh thu giảm dần.
-2. ProductId tăng dần (nếu quy định về tie đã được đồng ý).
+1. Revenue descending.
+2. `productId` ascending (when contract permits this tie-break).
 
-Như vậy thứ tự dữ liệu thay đổi không làm kết quả top-K thay đổi.
+Then reordering input data leaves top-K invariant.
 
-## 7. Fixture phân tán: Cùng dữ liệu, nhiều topologies
+## 7. Distributed Fixture: Same Data, Multiple Topologies
 
-Giả sử snapshot S42 có **11 raw messages**, trong đó 9 event logic và 2 replay cùng payload. Đơn vị là USD, eventId ổn định xuyên retry, ngày nghiệp vụ đã xác định.
+Suppose snapshot `S42` holds **11 raw messages**: 9 logical events and 2 payload-identical replays. Currency is USD, `eventId` is stable across retries, and business dates are resolved.
 
-| Message | eventId | Ngày UTC | Product | Amount | Diễn giải |
+| Message | `eventId` | UTC Date | Product | Amount | Interpretation |
 | ---: | --- | --- | --- | ---: | --- |
 | 1 | E01 | 2026-11-26 | A | 100.00 | Unique |
 | 2 | E02 | 2026-11-26 | A | 40.00 | Unique |
@@ -246,48 +246,48 @@ Giả sử snapshot S42 có **11 raw messages**, trong đó 9 event logic và 2 
 | 7 | E07 | 2026-11-28 | C | 70.00 | Unique |
 | 8 | E08 | 2026-11-28 | B | 60.00 | Unique |
 | 9 | E09 | 2026-11-28 | A | 15.00 | Unique |
-| 10 | E03 | 2026-11-26 | B | 30.00 | Replay của E03 |
-| 11 | E09 | 2026-11-28 | A | 15.00 | Replay của E09 |
+| 10 | E03 | 2026-11-26 | B | 30.00 | Replay of E03 |
+| 11 | E09 | 2026-11-28 | A | 15.00 | Replay of E09 |
 
-Kết quả chuẩn theo (ngày, product):
+Canonical totals by `(day, product)`:
 
-| Ngày | A (USD) | B (USD) | C (USD) | Total |
+| Day | A (USD) | B (USD) | C (USD) | Total |
 | --- | ---: | ---: | ---: | ---: |
 | 26/11 | 140.00 | 30.00 | 0.00 | 170.00 |
 | 27/11 | 20.00 | 50.00 | 10.00 | 80.00 |
 | 28/11 | 15.00 | 60.00 | 70.00 | 145.00 |
-| **Tổng** | **175.00** | **140.00** | **80.00** | **395.00** |
+| **Total** | **175.00** | **140.00** | **80.00** | **395.00** |
 
 \[
 11\ \mathrm{raw}=9\ \mathrm{unique}+2\ \mathrm{replay}.
 \]
 
-Nếu dedup bị reset trên từng partition/chunk và hai replay nằm ở nhánh khác, tổng có thể sai. Một hệ đúng phải dựa trên **logical event identity** và merge có kiểm chứng.
+If dedup resets per partition/chunk and replays hit different branches, totals inflate. Correct systems rely on **logical event identity** and verified merging.
 
-### Thử nhiều cách chia công việc
+### Varying Work Splits
 
 - Topology A: 2 worker partitions.
 - Topology B: 3 worker partitions.
 - Topology C: 4 worker partitions.
 - Topology D: 5 worker partitions.
-- Với mỗi topology, có thể đảo/shuffle thứ tự nhận của cùng 11 messages.
+- Within each topology, shuffle the arrival order of the same 11 messages.
 
-Kết quả canonical cần luôn là **9 event unique, 2 replay và tổng 395.00 USD**, với từng ngày/product giữ nguyên. Thứ tự worker kết thúc không được xuất hiện trong quy tắc tính tiền.
+Canonical output must always be **9 unique events, 2 replays, totaling 395.00 USD**, with each day/product cell preserved. Worker completion order must never enter monetary calculations.
 
-## 8. Java 17: Dedup và aggregate ổn định qua nhiều partition
+## 8. Java 17: Deterministic Dedup and Aggregation Across Partitions
 
-Ví dụ sau dùng **Java Collections và Stream API** để mô phỏng xử lý trên 2–5 nút. Mỗi partition được tính độc lập bằng parallelStream, trả về Map cục bộ rồi hợp nhất trên một ranh giới đã kiểm chứng.
+The example below uses **Java Collections and the Stream API** to simulate 2–5 nodes. Each partition processes independently via `parallelStream`, returns a local `Map`, and merges at a verified boundary.
 
-Các giả định được **cố định trước**:
+**Pinned assumptions:**
 
-- Cùng một danh sách raw messages, không sinh thêm/sửa nguồn.
-- eventId là logical identity trong snapshot; mọi replay cùng ID phải có cùng **canonical payload**.
-- Amount USD chính xác 2 chữ số thập phân; không làm tròn không được khai báo.
-- Ngày nghiệp vụ được parse từ LocalDate ISO 8601.
-- ProductId được chuẩn hóa A/B/C theo hợp đồng.
-- Map kết quả được sort theo (day,productId); comparator là toàn phần.
-- Mỗi worker tạo state cục bộ, không ghi vào một HashMap toàn cục dùng chung.
-- Chỉ dùng hàm hợp nhất sum/count có tính kết hợp/giao hoán trên miền dữ liệu hợp lệ.
+- Same raw message list with no external additions/mutations.
+- `eventId` is logical identity in the snapshot; replays sharing an ID must share **identical canonical payloads**.
+- USD amounts have exact scale 2 with no undeclared rounding.
+- Business dates parse from ISO 8601 `LocalDate`.
+- `productId` normalizes to A/B/C per contract.
+- Result map sorts by `(day,productId)` with a total comparator.
+- Each worker creates local state; none writes to a shared global `HashMap`.
+- Merge uses associative/commutative `(exact sum, count)` over valid inputs.
 
 ~~~java
 import java.math.BigDecimal;
@@ -410,8 +410,8 @@ public class DistributedDeterminismDemo {
         return new Payment(id, day, product, amount);
     }
 
-    // Duplicate hợp lệ phải giống hệt canonical payload.
-    // Merge này không tùy tiện chọn phần tử đến trước.
+    // Valid duplicates must match canonical payload identically.
+    // This merge never picks an arbitrary first-arriving record.
     static Payment sameOrFail(Payment a, Payment b) {
         if (!a.equals(b)) {
             throw new IllegalStateException(
@@ -441,7 +441,7 @@ public class DistributedDeterminismDemo {
             );
         }
 
-        // Normalize trước khi chọn shard: identity canonical.
+        // Normalize before choosing shards: canonical identity.
         List<Payment> canonical = input.stream()
             .map(DistributedDeterminismDemo::normalize)
             .toList();
@@ -452,7 +452,7 @@ public class DistributedDeterminismDemo {
             partitions.add(new ArrayList<>());
         }
 
-        // Demo routing nội bộ Java, không phải network shuffle.
+        // In-Java demo routing, not a network shuffle.
         for (Payment payment : canonical) {
             int shardId = Math.floorMod(
                 payment.eventId().hashCode(), nodeCount
@@ -460,13 +460,13 @@ public class DistributedDeterminismDemo {
             partitions.get(shardId).add(payment);
         }
 
-        // Mỗi worker chỉ xử lý state cục bộ.
+        // Each worker processes local state only.
         List<Map<String, Payment>> partials =
             partitions.parallelStream()
                 .map(DistributedDeterminismDemo::localDedup)
                 .toList();
 
-        // Global reconcile: validate duplicate cả xuyên shard.
+        // Global reconcile: validates duplicates even across shards.
         TreeMap<String, Payment> unique =
             new TreeMap<>();
         for (Map<String, Payment> partial : partials) {
@@ -520,8 +520,8 @@ public class DistributedDeterminismDemo {
 
         Summary baseline = execute(source, 2);
 
-        // Thay số partitions và đảo thứ tự input:
-        // Canonical business result phải giữ nguyên.
+        // Vary partition counts and permute input order:
+        // Canonical business result must remain unchanged.
         List<Raw> shuffled = new ArrayList<>(source);
         Collections.shuffle(shuffled, new Random(37));
 
@@ -537,8 +537,8 @@ public class DistributedDeterminismDemo {
             }
         }
 
-        // Cùng ID nhưng canonical payload khác phải báo lỗi,
-        // không dùng first-wins theo thứ tự đến.
+        // Same ID with differing canonical payload must fail,
+        // never using arrival-order first-wins.
         List<Raw> conflict = new ArrayList<>(source);
         conflict.add(
             r("E03","2026-11-26","B","31.00")
@@ -555,7 +555,7 @@ public class DistributedDeterminismDemo {
             );
         }
 
-        // Thống kê theo product để đối chiếu tổng các ngày.
+        // Product totals to cross-check daily sums.
         SortedMap<String, BigDecimal> byProduct =
             baseline.groups().entrySet().stream()
                 .collect(Collectors.toMap(
@@ -601,7 +601,7 @@ public class DistributedDeterminismDemo {
 }
 ~~~
 
-Đầu ra chính dự kiến:
+Expected main output:
 
 ~~~text
 raw=11 unique=9 replays=2
@@ -619,20 +619,20 @@ testedNodes=2,3,4,5
 conflictingDuplicateRejected=true
 ~~~
 
-### Cần hiểu đúng giới hạn ví dụ
+### Understanding the Example's Boundaries
 
-- Đây là một mô phỏng phân vùng trong JVM. **parallelStream không tự thực hiện distributed shuffle, broker offsets, checkpoint hoặc exactly-once sink**.
-- Hàm String.hashCode của Java có đặc tả ổn định trên chuỗi Java; modulo theo nodeCount chỉ là cách routing demo. Hệ thật cần pin thuật toán hash/serialization/partition version và có kế hoạch di chuyển state khi đổi số partitions.
-- Vì normalize được thực hiện **trước routing**, các ID tương đương theo contract sẽ đến cùng phân vùng logic. Nếu hệ thật route theo raw ID nhưng dedup theo normalized ID, có thể đưa hai bản tương đương tới hai worker khác nhau.
-- Mỗi shard chỉ giữ Map cục bộ. Không dùng shared HashMap không đồng bộ bên trong parallelStream.
-- Tổng hợp chạy trên **9 event duy nhất** sau dedup; không dùng tổng theo deliveries làm số liệu nghiệp vụ.
-- Kết quả map theo khóa được sắp bằng TreeMap, tránh coi thứ tự HashMap iteration là tiêu chuẩn serialize.
-- Việc thử shuffle và 2–5 topologies là **kiểm thử tính chất** trên fixture, không chứng minh mọi workload production đã deterministic.
-- Code chưa có durable state, watermark, failure injection hoặc transaction publish; các phần này thuộc thiết kế hệ phân tán thực.
+- This is an in-JVM partitioning simulation. **`parallelStream` does not provide distributed shuffles, broker offsets, checkpoints, or exactly-once sinks**.
+- Java's `String.hashCode` is spec-defined for Java strings; modulo by `nodeCount` is only demo routing. Production must pin hash/serialization/partition versions and plan state migration when changing partition counts.
+- Because normalization happens **before routing**, contract-equivalent IDs hit the same logical partition. Routing on raw IDs while deduping on normalized IDs can send equivalent records to separate workers.
+- Each shard keeps only a local `Map`. Never write to an unsynchronized shared `HashMap` inside `parallelStream`.
+- Aggregation runs on the **9 unique events** post-dedup; never use raw delivery totals as business metrics.
+- Results sort via `TreeMap` instead of treating `HashMap` iteration order as a serialization standard.
+- Testing shuffles across 2–5 topologies is **property testing** on a fixture, not proof every production workload is deterministic.
+- Code omits durable state, watermarks, fault injection, and transactional publishing; those belong to real distributed engineering.
 
-## 9. Vì sao bước dedup và phép reduce phải đặt đúng chỗ?
+## 9. Why Dedup and Reduce Placement Must Be Right
 
-Một lỗi thường gặp là mỗi worker cộng tiền trước, rồi coordinator chỉ cộng partial sums:
+A common bug is summing money on each worker first, then having the coordinator add partial sums:
 
 ~~~text
 Worker 1: E03=30 → sum(B)=30
@@ -640,43 +640,43 @@ Worker 2: E03 replay=30 → sum(B)=30
 Coordinator: sum(B)=60
 ~~~
 
-Sau khi chỉ còn **hai con số 30**, coordinator không biết đó là hai thanh toán khác nhau hay cùng một event bị lặp. Nếu nguồn cho phép redelivery, cần:
+Once reduced to **two plain numbers `30`**, the coordinator cannot tell whether they came from two distinct payments or one replayed event. When sources allow redeliveries:
 
-1. **Dedup trước aggregate** ở nơi có đủ phạm vi identity; hoặc
-2. Ghi đóng góp theo eventId và merge với unique key, sau đó mới tính tổng; hoặc
-3. Có một giao thức state/sink bảo đảm event đã được áp tối đa một lần ở phạm vi nghiệp vụ.
+1. **Dedup before aggregating** where full identity scope exists; or
+2. Record contributions keyed by `eventId` and merge on unique keys before summing; or
+3. Use a state/sink protocol ensuring each event applies at most once in business scope.
 
-Không thể chữa một tổng đã mất identity chỉ bằng commutative addition. **Sum associative và commutative trên tiền, nhưng không idempotent đối với cùng một payment được cộng hai lần.**
+Commutative addition cannot repair a sum that already lost event identity. **Sum is associative and commutative over money, yet not idempotent when the same payment adds twice.**
 
-### Merge duplicate đúng là một phép kiểm tra
+### Valid Duplicate Merging Is an Assertion Check
 
-Nếu hai bản có cùng eventId và cùng canonical payload, merge ra chính bản ấy, bất kể thứ tự:
+Given two copies with identical `eventId` and canonical payload, merging produces that same record regardless of order:
 
 \[
 \mathrm{merge}(e,e)=e.
 \]
 
-Nếu hai bản cùng key nhưng payload khác, **không được âm thầm chọn first/last** trừ khi hợp đồng có version và comparator authoritative. Với dữ liệu immutable events, đó là conflict cần phát hiện.
+If two records share a key yet differ in payload, **never silently pick first or last** unless the contract defines an authoritative version and comparator. For immutable events, that is a conflict to flag.
 
-Một quy tắc first-wins phụ thuộc lịch worker, rất dễ làm kết quả thay đổi giữa hai lần chạy. Một quy tắc chọn bản có eventTime lớn nhất vẫn không đủ nếu nguồn có hai bản khác nhau nhưng cùng timestamp.
+A first-wins rule depends on worker timing, easily flipping outputs across runs. Picking the largest `eventTime` still breaks if two differing records share the same timestamp.
 
-### Tránh nhầm việc giữ đúng một event với xử lý update hợp lệ
+### Do Not Confuse Retaining One Event With Handling Valid Updates
 
-Trong CDC, cùng entityId nhưng sourceVersion tăng là **một update hợp lệ**, không phải replay. Khóa dedup có thể là (entityId, changeSequence), còn view hiện tại chọn phiên bản lớn nhất có quy tắc xung đột. Một system chỉ giữ một eventId cũ cho mọi update sẽ làm mất sửa đổi nghiệp vụ.
+In CDC, the same `entityId` with increasing `sourceVersion` is a **valid update**, not a replay. Dedup keys may be `(entityId, changeSequence)`, while the current view picks the highest version with conflict rules. Dropping all subsequent records after seeing `entityId` once erases business updates.
 
-## 10. Stream API: Ordering, side effects và parallel reduction
+## 10. Stream API: Ordering, Side Effects, and Parallel Reduction
 
-Java Stream API có hai khái niệm khác nhau:
+The Java Stream API separates two concepts:
 
-- **Encounter order:** Thứ tự logic mà nguồn cung cấp, ví dụ List có thứ tự.
-- **Execution order:** Thứ tự các lambda thực sự chạy trên threads.
+- **Encounter order:** logical source order, e.g., in an ordered `List`.
+- **Execution order:** actual order lambdas execute across threads.
 
-Với parallel stream, execution order có thể thay đổi. Các terminal operations như forEach có thể gọi callback không theo encounter order. Nếu cần biểu diễn kết quả có thứ tự, dùng comparator hoặc cơ chế đảm bảo order có chủ đích.
+In parallel streams, execution order varies freely. Terminal ops like `forEach` can fire callbacks out of encounter order. When deterministic presentation order is needed, use comparators or explicit ordering ops.
 
-### Phản ví dụ: Ghi vào shared mutable Map
+### Anti-Pattern: Writing Into a Shared Mutable Map
 
 ~~~java
-// Không dùng: HashMap không thread-safe
+// Do NOT do this: HashMap is not thread-safe
 Map<String, BigDecimal> totals = new HashMap<>();
 payments.parallelStream().forEach(payment -> {
     BigDecimal old = totals.getOrDefault(
@@ -689,9 +689,9 @@ payments.parallelStream().forEach(payment -> {
 });
 ~~~
 
-Hành vi có thể mất update, race hoặc lỗi bộ nhớ; không phải deterministic. Chuyển sang ConcurrentHashMap riêng lẻ cũng chưa đủ nếu vẫn dùng chuỗi get + put không nguyên tử, chưa xét duplicate identity.
+This loses updates, races, or corrupts memory—non-deterministic. Swapping to `ConcurrentHashMap` alone still fails if using non-atomic `get` + `put`, aside from missing duplicate-identity checks.
 
-### Cách phù hợp: Collector có merge law rõ
+### Proper Approach: Collectors With Explicit Merge Laws
 
 ~~~java
 Map<String, BigDecimal> totals =
@@ -705,22 +705,22 @@ Map<String, BigDecimal> totals =
     );
 ~~~
 
-Chỉ áp trên uniquePayments (đã dedup), có cùng currency, BigDecimal được chuẩn hóa; phép merge sum dùng chính xác và collector tự quản lý partial maps. Không có side effects vào một Map chung ở ngoài Stream.
+Applied only on `uniquePayments` (post-dedup), sharing one currency, with normalized `BigDecimal`s; the sum merge is exact and the collector manages thread-local partial maps with zero shared-Map side effects.
 
-### findAny, findFirst và chọn bản ghi
+### `findAny`, `findFirst`, and Record Selection
 
-- **findAny:** Được phép trả bất cứ phần tử thích hợp; không dùng để chọn bản authoritative khi có nhiều ứng viên.
-- **findFirst:** Phụ thuộc encounter order nếu nguồn có thứ tự; thứ tự đó có thể không ổn định giữa các topology thực.
-- **min/max:** Có thể deterministic khi comparator là toàn phần và xử lý tie/conflict theo contract.
-- **limit/skip:** Nếu nguồn unordered hoặc thay partitioning, chọn “100 bản đầu tiên” có thể không giữ cùng tập. Muốn sampling ổn định, dùng stable hash/rank theo eventId và ruleVersion.
+- **`findAny`:** free to return any matching element; never use to pick an authoritative candidate among multiples.
+- **`findFirst`:** relies on encounter order if ordered; real distributed topologies often lack stable encounter order.
+- **`min/max`:** deterministic only when the comparator is total and ties/conflicts follow contract rules.
+- **`limit/skip`:** on unordered or repartitioned streams, "first 100 rows" can shift sets. For stable sampling, use deterministic hashing/ranking by `(eventId, seed, algorithmVersion)`.
 
-Không dùng System.currentTimeMillis, random không seed hoặc gọi service live trong lambda rồi gọi kết quả là tái lập được. Nếu sampling là quyết định nghiệp vụ, nên dùng một deterministic hash trên (eventId, seed, algorithmVersion) và pin thuật toán.
+Never call `System.currentTimeMillis`, unseeded random, or live external services inside lambdas and claim reproducibility. If sampling is part of business logic, pin a deterministic hash on `(eventId, seed, algorithmVersion)`.
 
-## 11. Join có thể làm kết quả đổi dù sum và dedup đúng
+## 11. Joins Can Alter Results Even When Sums and Dedup Are Right
 
-Một phép JOIN với bảng tham chiếu thay đổi theo thời gian có thể phá determinism khi các worker tra **giá trị hiện tại** vào lúc riêng của chúng.
+Joining a time-varying reference table breaks determinism when workers query **current live values** at different moments.
 
-Ví dụ:
+Example:
 
 ~~~text
 Payment P01:
@@ -733,11 +733,11 @@ Category history:
   SKU-7 = B, valid [2026-11-28, ... )
 ~~~
 
-Nếu worker 1 tra catalog ngày 26/11 và worker 2 tra ngày 29/11, cùng P01 có thể được gắn category khác nhau dù payment không đổi.
+If worker 1 looks up the catalog on Nov 26 and worker 2 on Nov 29, P01 gets different categories even though the payment never changed.
 
-### Temporal/as-of JOIN theo hợp đồng
+### Contracted Temporal / As-Of Joins
 
-Với event time \(t\) và dimension có các khoảng hiệu lực không giao nhau:
+For event time \(t\) and non-overlapping dimension validity intervals:
 
 \[
 \mathrm{dimension}(key,t)
@@ -745,7 +745,7 @@ Với event time \(t\) và dimension có các khoảng hiệu lực không giao 
 \mathrm{row}\ \text{where } validFrom\leq t<validTo.
 \]
 
-Cần pin **reference snapshot/version** và quy tắc chọn đúng bản theo valid-time. Nếu data warehouse có dimension được sửa hồi tố, reprocess phải nhận diện các fact bị ảnh hưởng và cập nhật aggregates downstream.
+Pin **reference snapshots/versions** and valid-time selection rules. If a dimension updates retroactively in a warehouse, reprocessing must identify affected facts and update downstream aggregates.
 
 ~~~sql
 SELECT p.event_id, p.amount, d.category
@@ -758,21 +758,21 @@ WHERE p.input_snapshot_id = :snapshot_id
   AND d.reference_snapshot_id = :ref_snapshot_id;
 ~~~
 
-Đây là SQL minh họa. Với valid_to null cho khoảng mở, engine cần điều kiện rõ; với dimension overlapping intervals, có thể JOIN ra nhiều rows và nhân tiền.
+Illustrative SQL only. Handle open-ended null `valid_to` explicitly; overlapping intervals in the dimension multiply rows and inflate sums.
 
-### Join cardinality là một bất biến
+### Join Cardinality Is an Invariant
 
-Nếu mỗi payment phải khớp **đúng một** dimension record theo productId + eventTime, hãy kiểm tra count per event trước khi sum.
+If each payment must match **exactly one** dimension row by `productId + eventTime`, assert match count per event before summing.
 
-Hai dimension rows cùng khớp P01 có thể tạo hai dòng 100.00. Một SUM sau JOIN sẽ thành 200.00, dù cộng BigDecimal hoàn toàn deterministic. **Determinism không đồng nghĩa kết quả nghiệp vụ đúng** nếu mô hình quan hệ hoặc dữ liệu tham chiếu bị sai.
+Two dimension rows matching P01 emit two `100.00` rows, turning `SUM` into `200.00` even though `BigDecimal` addition is completely deterministic. **Determinism does not mean business correctness** if data models or references are broken.
 
-### Lookup theo network có thể không pure
+### Network Lookups Can Be Impure
 
-Nếu remote lookup nhận request rồi trả snapshot mới hơn sau một retry, cùng event có thể ra category khác dù code không đổi. Cần API hỗ trợ as-of/version hoặc lưu enrichment decision theo key/version để replay dùng cùng dữ liệu.
+If a remote lookup returns a newer snapshot on retry, the same event yields a different category without code changes. Require as-of/versioned APIs or persist enrichment decisions by key/version so replays reuse identical values.
 
-## 12. Windowing: Determinism phải nêu rõ cutoff, watermark và finality
+## 12. Windowing: Determinism Requires Explicit Cutoffs, Watermarks, and Finality
 
-Một event có:
+An event with:
 
 ~~~text
 eventId=E50
@@ -781,83 +781,83 @@ processingArrival=09:07:30
 amount=20.00
 ~~~
 
-về nghiệp vụ thuộc window **[09:00,09:05)**. Nhưng nếu window đã final trước khi event tới, chính sách streaming có thể gửi nó vào late side output thay vì cộng vào window.
+belongs semantically to window **[09:00,09:05)**. Yet if that window finalized before arrival, streaming policies may route it to a late side output instead of adding it to the window.
 
-Có hai mục tiêu khác nhau:
+Separate two distinct goals:
 
-1. **Deterministic window assignment:** Tính windowStart từ eventTime, timezone và window spec cố định.
-2. **Deterministic accepted set/output:** Các event nào đã được chấp nhận trước final phụ thuộc watermark progression, grace/allowed lateness, nguồn và replay/cutoff.
+1. **Deterministic window assignment:** compute `windowStart` from `eventTime`, timezone, and fixed window spec.
+2. **Deterministic accepted set/output:** which events land before finality depends on watermark progression, grace/allowed lateness, source order, and replay cutoffs.
 
-Nếu chỉ cố định *tập event ids* mà không cố định arrival/order và watermark trace, hai run streaming với chính sách “loại event sau khi final” có thể tạo accepted set khác nhau. Điều đó không nhất thiết là lỗi cài đặt; nó là kết quả của **ngữ nghĩa thời gian vận hành** đã chọn.
+Pinning only the *set of event IDs* without pinning arrival order and watermark traces lets two streaming runs under "drop after final" produce different accepted sets. That is not necessarily a bug—it reflects the chosen **operational time semantics**.
 
-### Để kiểm thử replay đúng phạm vi
+### Scoping Replay Tests Properly
 
-Một test streaming cần pin:
+A streaming replay test must pin:
 
-- Input records và source positions.
-- Event time trong mỗi record.
-- Processing/arrival order hoặc lịch trigger nếu policy phụ thuộc nó.
-- Watermark trace, idle partition policy và allowed lateness.
-- Window specification, timezone và state TTL.
-- RuleVersion, reference snapshot, output revision semantics.
+- Input records and source positions.
+- Event time inside each record.
+- Processing/arrival order or trigger schedule if policy depends on it.
+- Watermark trace, idle partition policy, and allowed lateness.
+- Window spec, timezone, and state TTL.
+- `ruleVersion`, reference snapshot, and output revision semantics.
 
-Sau khi pin đủ các điều này, phải so state/output theo cùng ranh giới; không lấy batch full recompute trên tất cả events so trực tiếp với stream final đã cố ý đẩy quá muộn sang side output rồi tuyên bố code sai.
+Once pinned, compare state/output at identical boundaries; never compare a full batch recompute over all events directly against a finalized stream that intentionally routed overly late rows to a side output and declare the code broken.
 
-### Output sửa lại vẫn phải deterministic theo revision
+### Revised Outputs Must Still Be Revision-Deterministic
 
-Một cửa sổ có thể phát provisional=100, correction=120, final=120. Đây là ba **snapshot/revisions**, không phải ba giao dịch để cộng thành 340.
+A window might emit `provisional=100`, `correction=120`, `final=120`. These are three **snapshots/revisions**, not three transactions summing to 340.
 
-Sink cần keyed upsert hoặc changelog/retraction có operationId và semantics rõ. Khi mạng giao revision 2 trước revision 1, reader không được lấy revision cũ ghi đè giá trị mới; dùng revision/epoch với comparator đúng contract.
+Sinks need keyed upserts or changelogs/retractions with clear `operationId`s and semantics. If the network delivers revision 2 before revision 1, readers must never let revision 1 overwrite newer state; compare revisions/epochs under contract comparators.
 
-## 13. Phân vùng, shuffle và scale-out: Vị trí state thay đổi, giá trị không được đổi
+## 13. Partitioning, Shuffles, and Scale-Out: State Moves, Values Must Not Change
 
-Trong xử lý phân tán, chọn partition từ một event là phép ánh xạ:
+In distributed processing, mapping events to partitions is:
 
 \[
 p(e)=\mathrm{partition}(\mathrm{canonicalKey}(e)).
 \]
 
-Số worker quyết định một event được xử lý ở đâu, nhưng **không nên quyết định số tiền của event đó**.
+Worker count decides where an event executes, yet **must never change that event's monetary value**.
 
-### Stable partitioning không nhất thiết stable placement
+### Stable Partitioning Does Not Mean Static Placement
 
-Khi tăng số partitions từ 2 lên 5, phép modulo có thể chuyển phần lớn keys sang shard khác. Kết quả theo business key vẫn phải giống sau khi state/chunk được di chuyển hoặc tái dựng hợp lệ.
+Scaling partitions from 2 to 5 remaps most keys under modulo. Per-business-key outputs must remain identical after state/chunks migrate or rebuild cleanly.
 
-Với production, cần định nghĩa:
+Production requires defining:
 
-- Thuật toán hash và phiên bản, canonical serialized bytes và seed đã chốt.
-- Logical partitions/key groups, phân biệt với số physical workers.
-- Mapping logical partition → worker theo epoch.
-- State migration và source offsets tương ứng.
-- Ownership, lease và fencing ngăn hai worker ghi cùng key.
-- Điều kiện worker mới nhận traffic sau restore.
+- Hash algorithm and version, canonical serialized bytes, and pinned seed.
+- Logical partitions / key groups distinct from physical worker counts.
+- Epoch-tagged mappings from logical partition → worker.
+- State migration and aligned source offsets.
+- Ownership, leases, and fencing blocking dual writers per key.
+- Readiness conditions before new workers serve live traffic post-restore.
 
-**Hash ổn định không có nghĩa owner không thay đổi.** Consistent hashing/key-group mapping giúp giảm lượng state cần chuyển, nhưng không tự giải quyết dedup hoặc late commit.
+**A stable hash does not mean owners never change.** Consistent hashing / key-group mapping cuts state movement without automatically solving dedup or late commits.
 
-### Chọn partition key phải phục vụ đúng state
+### Pick Partition Keys to Serve State
 
-| Key | Lợi ích | Rủi ro |
+| Key | Benefit | Risk |
 | --- | --- | --- |
-| eventId | Replay cùng ID dễ về cùng shard | Aggregate product cần shuffle |
-| productId | Group theo sản phẩm dễ | Hot product gây skew |
-| (day,productId) | Phù hợp daily aggregate | Hot group vẫn quá tải |
-| Random | Phân tải tương đối đều | Dedup phải hợp nhất xuyên shards |
-| Source partition | Dễ theo dõi offset | Business key phân tán |
-| Canonical business key | Routing theo contract | Đổi normalization/hash cần migrate |
+| `eventId` | Replays of same ID hit same shard | Product aggregation needs another shuffle |
+| `productId` | Easy product grouping | Hot products cause skew |
+| `(day,productId)` | Fits daily aggregates | Hot groups still overload |
+| Random | Roughly balanced row counts | Dedup must reconcile across shards |
+| Source partition | Easy offset tracking | Business keys split across partitions |
+| Canonical business key | Contract-aligned routing | Changing normalization/hash forces migration |
 
-Nếu hai worker có cùng key nghiệp vụ nhưng state độc lập, local sum vẫn có thể đúng nhưng global sum sai nếu coordinator bỏ sót một partial hoặc ghi đè không hợp lệ.
+If two workers share a business key with separate state, local sums stay fine while global sums break if the coordinator misses a partial or overwrites improperly.
 
-### Hot key và local combine
+### Hot Keys and Local Combine
 
-Nếu một product chiếm 80% giao dịch, một worker giữ tất cả contributions có thể nghẽn. Có thể chia partial aggregate theo (productId, shardId) rồi combine. Điều kiện: phép combine associative trên miền dữ liệu và những phần input không bị tính lặp. **Tách shard không được tạo thêm doanh thu từ một replay.**
+If one product holds 80% of transactions, one owner handling every contribution bottlenecks. You can split partial aggregates by `(productId, shardId)` and combine, provided merging is associative over the domain and inputs are deduplicated. **Shard splitting must never inflate revenue from replays.**
 
-### Global ordering có chi phí
+### Global Ordering Has a Cost
 
-Nhiều partition không có thứ tự toàn cục mặc định. Nếu nghiệp vụ đòi một sequence duy nhất, cần nguồn thứ tự authoritative, sequencer hoặc merge theo khóa có đủ thông tin, có thể cần buffer và cutoff. Nếu chỉ cần sum/count commutative, không nên ép thứ tự toàn cục làm giảm throughput.
+Multiple partitions have no natural global order. If business requires a single sequence, use an authoritative sequencer or full-information keyed merge, often needing buffers and cutoffs. For commutative sums/counts, avoid forcing global ordering that crushes throughput.
 
-## 14. Stateful processing, checkpoint và replay xác định
+## 14. Stateful Processing, Checkpoints, and Deterministic Replay
 
-State của một operator window có thể chứa:
+A windowed operator's state may retain:
 
 ~~~text
 key=(productId, windowStart)
@@ -869,11 +869,11 @@ windowFinality=...
 outputRevision=...
 ~~~
 
-Nếu worker lỗi, checkpoint phải cho phép khôi phục **cả state và tiến độ nguồn tương ứng**. Chỉ lưu Map tổng tiền nhưng không lưu dedup/offset có thể tính lặp; chỉ lưu offset mà thiếu sum đã tính sẽ mất tiền.
+On worker failure, checkpoints must restore **both state and matching source progress**. Saving only the total Map without dedup/offsets risks double-counting; saving only offsets without computed sums loses money.
 
-### Consistent cut
+### Consistent Cut
 
-Checkpoint cần phản ánh một ranh giới hợp lệ xuyên operators, inflight messages và source positions. Tùy framework, cơ chế có thể là aligned barriers, unaligned checkpoints với inflight buffers, hoặc transactional snapshots. Không lấy “offset lớn nhất đã fetch” làm điểm khôi phục.
+Checkpoints must capture a valid cut across operators, in-flight messages, and source positions—whether via aligned barriers, unaligned checkpoints with in-flight buffers, or transactional snapshots. Never use "highest fetched offset" as the recovery point.
 
 ~~~mermaid
 sequenceDiagram
@@ -890,29 +890,29 @@ sequenceDiagram
     Note over S,O: Commit ordering depends on engine and sink
 ~~~
 
-Sơ đồ minh họa các thành phần phải phối hợp, **không áp đặt cùng một thứ tự commit cho mọi engine**. Một số sink cần giao thức transaction theo checkpoint mới tránh hở giữa state và output.
+This diagram shows the coordinating components **without mandating one fixed commit order for all engines**. Some sinks require checkpoint-coupled transactions to avoid gaps between state and output.
 
-| Điểm crash | Rủi ro | Điều kiện khôi phục |
+| Crash Point | Risk | Recovery Requirement |
 | --- | --- | --- |
-| Sau fetch, trước tính | Event được giao lại | Chưa advance progress |
-| Sau cập nhật RAM, trước checkpoint | State mới mất | Replay từ checkpoint |
-| Sau checkpoint, trước sink commit | State có mà output thiếu | Sink/checkpoint commit protocol phù hợp |
-| Sau sink commit, trước ACK | Source replay | Idempotent/transactional effect |
-| Sau revision 2, trước notify | Consumer nhận lại revision | Version check và ordering |
-| Rebalance khi old worker còn chạy | Hai owners ghi | Lease/epoch/fencing |
-| State schema không tương thích | Restore sai | Migration hoặc rebuild đã kiểm chứng |
+| Post-fetch, pre-compute | Event redelivered | Progress not yet advanced |
+| Post-RAM update, pre-checkpoint | New state lost | Replay from checkpoint |
+| Post-checkpoint, pre-sink commit | State exists while output is missing | Coordinated sink/checkpoint protocol |
+| Post-sink commit, pre-ACK | Source replays | Idempotent/transactional sink effect |
+| Post-revision 2, pre-notify | Consumer receives old revision | Version checks and ordering |
+| Rebalance while old worker runs | Dual writers | Leases/epochs/fencing |
+| Incompatible state schema | Corrupt restore | Verified migration or rebuild |
 
-**Deterministic transform không tự bảo đảm exactly-once sink.** Nếu sink append mỗi lần thử, replay cùng input vẫn có thể làm tổng tăng.
+**Deterministic transforms do not guarantee exactly-once sinks.** Appending on every attempt still inflates totals on replay.
 
-### State migration có phiên bản
+### Versioned State Migration
 
-Khi đổi state từ (sum) sang (sum,count), checkpoint cũ có thể không đủ tính average chính xác. Cần migration có invariant hoặc rebuild từ raw/changelog, không tự đưa state cũ vào code mới và gọi là deterministic.
+Changing state from `(sum)` to `(sum,count)` leaves old checkpoints missing counts needed for averages. Write invariant-checked migrations or rebuild from raw/changelog data instead of feeding old state into new code and calling it deterministic.
 
-Ghi stateSchemaVersion, sourceSnapshotId, ruleVersion, referenceVersion, checkpointId và kiểm tra compatibility.
+Record `stateSchemaVersion`, `sourceSnapshotId`, `ruleVersion`, `referenceVersion`, and `checkpointId`, checking compatibility on restore.
 
-## 15. Side effects, consistency và kết quả đến sai thứ tự
+## 15. Side Effects, Consistency, and Out-of-Order Results
 
-Một worker cũ có thể gửi output sau worker mới:
+An old worker can emit outputs after a new worker:
 
 ~~~text
 Worker A, epoch=10: total(A)=140.00, revision=3
@@ -920,9 +920,9 @@ Worker B, epoch=11: total(A)=175.00, revision=4
 Network delivers B first, then A
 ~~~
 
-Nếu sink dùng “lần đến cuối thắng”, kết quả cuối lại 140.00. Sink phải kiểm tra ownership epoch, revision và lineage, không dựa vào processing timestamp giữa các máy có thể lệch đồng hồ.
+If the sink uses "last arrival wins," final output regresses to `140.00`. Sinks must enforce ownership epochs, revisions, and lineage rather than wall-clock timestamps across skewed machines.
 
-### Output version có ranh giới rõ
+### Explicit Output Version Boundaries
 
 ~~~text
 datasetId
@@ -936,27 +936,27 @@ value
 validationStatus
 ~~~
 
-Sink có thể conditional upsert: chỉ chấp nhận revision mới và lineage hợp lệ. Nếu cùng (logicalKey,revision) nhưng payload khác, cần báo conflict, không tự chọn worker gửi trước.
+Sinks can perform conditional upserts accepting only newer revisions with valid lineage. Same `(logicalKey,revision)` with differing payload must raise a conflict instead of picking first arrival.
 
-### Ba khái niệm không thể thay thế nhau
+### Three Non-Interchangeable Concepts
 
-1. **At-least-once delivery:** Một event có thể được xử lý nhiều attempts.
-2. **Exactly-once effect trong phạm vi sink:** Một logical operation chỉ có một tác động đã commit nhờ transaction/idempotency/coordination.
-3. **Deterministic calculation:** Cùng input, rule và dependencies tạo cùng kết quả.
+1. **At-least-once delivery:** one event may process across multiple attempts.
+2. **Exactly-once effect within sink scope:** one logical operation causes one committed effect via transactions/idempotency/coordination.
+3. **Deterministic calculation:** identical inputs, rules, and dependencies yield identical outputs.
 
-Một hàm Stream map tính tiền rồi gửi email có thể deterministic về tiền nhưng gửi hai email khi replay. Tách **pure transformation** khỏi side-effect executor có operationId.
+A Stream `map` computing fees and sending emails can be deterministic in fee math yet send duplicate emails on replay. Separate **pure transformations** from side-effect executors carrying `operationId`s.
 
-### Staging và publish toàn batch
+### Staging and Full-Batch Publication
 
-Các shard ghi staging theo (runId,taskKey,outputRevision). Coordinator đợi đủ required shards và validation trước khi atomic publish một revision. Nếu shard C lỗi nhưng A/B thành công, không công bố báo cáo thiếu C như final. Khi retry, staging đã hợp lệ chỉ được reuse nếu cùng input snapshot, schema, rule và dependencies.
+Shards write staging by `(runId,taskKey,outputRevision)`. The coordinator waits for all required shards and validation before atomically publishing one revision. If shard C fails while A/B succeed, never publish a C-less report as final. On retry, reuse existing staging only if input snapshot, schema, rules, and dependencies match.
 
-### Transactional outbox
+### Transactional Outbox
 
-Nếu cập nhật DB rồi phát event downstream, ghi business change và outbox trong một DB transaction. Publisher giao message có retry/idempotency key; consumer vẫn phải dedup vì ACK mất có thể gây redelivery. Không giữ transaction DB mở trong chuỗi HTTP retry kéo dài.
+When updating a DB and emitting downstream events, write the business change and outbox row inside one DB transaction. Publishers deliver with retries/idempotency keys; consumers still deduplicate against lost ACKs. Never hold DB transactions open across long HTTP retries.
 
-## 16. Reproducibility manifest: Không để dependency ẩn quyết định kết quả
+## 16. Reproducibility Manifest: Never Let Hidden Dependencies Decide Results
 
-Một lần chạy muốn kiểm toán và tái lập cần lưu các chiều metadata:
+Auditable, reproducible runs should persist these metadata dimensions:
 
 ~~~yaml
 runId: sample-run-S42-v3
@@ -978,98 +978,98 @@ outputRevision: R7
 publishPolicy: validate-then-swap
 ~~~
 
-Đây là manifest **minh họa**, không phải cấu hình cho một framework cụ thể. Các phiên bản phải trỏ tới artifact/snapshot bất biến có thể tìm lại được.
+This is an **illustrative manifest**, not a framework-specific schema. Versions must point to immutable, retrievable artifacts/snapshots.
 
-| Phụ thuộc | Nếu không pin | Cách kiểm soát |
+| Dependency | If Unpinned | Control |
 | --- | --- | --- |
-| Input | File/CDC đổi trong lúc chạy | Snapshot ID, checksum, source ranges |
-| Algorithm | Code đổi rounding/dedup | Build và semantic rule version |
-| Config | Feature flags/threshold đổi | Config snapshot |
-| Reference | JOIN lấy bản hiện tại khác nhau | As-of/reference snapshot |
-| Timezone/locale | Parse ngày/tiền khác | ZoneId, Locale, canonical form |
-| Precision | Reduction order làm lệch bit | Exact math hoặc tolerance contract |
-| Sampling | Random thay đổi | Stable hash + seed/version |
-| Partition scheme | State placement đổi | Hash/serializer version và migration |
-| Window policy | Accepted late set thay đổi | Watermark trace/cutoff/lateness |
-| State schema | Checkpoint không restore | Migration version |
-| Sink | Revision cũ ghi đè mới | Conditional write + fencing |
+| Input | Files/CDC shift mid-run | Snapshot ID, checksums, source ranges |
+| Algorithm | Rounding/dedup code changes | Build and semantic rule versions |
+| Config | Feature flags/thresholds shift | Config snapshots |
+| Reference | Joins read varying current rows | As-of / reference snapshots |
+| Timezone/locale | Dates/money parse differently | `ZoneId`, `Locale`, canonical form |
+| Precision | Reduction order shifts bits | Exact math or tolerance contracts |
+| Sampling | Random draws vary | Stable hash + seed/version |
+| Partition scheme | State placement moves | Hash/serializer versions and migrations |
+| Window policy | Accepted late set shifts | Watermark traces/cutoffs/lateness |
+| State schema | Checkpoints fail to restore | Migration versions |
+| Sink | Stale revision overwrites newer | Conditional writes + fencing |
 
-**Chỉ dùng một nhãn algorithmVersion là chưa đủ** nếu dimension hoặc input snapshot bị cập nhật hồi tố. Cùng tên version nhưng \(I\) hoặc \(D\) khác thì không còn cùng phép tính.
+**An `algorithmVersion` label alone is insufficient** if dimensions or input snapshots update retroactively. Identical version names with differing \(I\) or \(D\) are no longer the same computation.
 
-### Canonical fingerprint
+### Canonical Fingerprinting
 
-Để so hash giữa các run:
+To compare hashes across runs:
 
-1. Chọn chính xác những trường thuộc output logic.
-2. Chuẩn hóa decimal, timestamp, null và Unicode theo contract.
-3. Sắp xếp record bằng khóa đầy đủ.
-4. Định nghĩa thứ tự field và UTF-8 encoding.
-5. Định nghĩa newline, escape và cách serialize BigDecimal.
-6. Hash chính **canonical bytes** đã xuất bản.
-7. Giữ cả count/sum, manifest và digest để điều tra khi khác.
+1. Select the exact logical output fields.
+2. Normalize decimals, timestamps, nulls, and Unicode per contract.
+3. Sort records by full composite key.
+4. Fix field order and UTF-8 encoding.
+5. Fix newlines, escaping, and `BigDecimal` formatting.
+6. Hash the published **canonical bytes**.
+7. Retain counts/sums, manifests, and digests to investigate mismatches.
 
-Không hash trực tiếp serialization ngẫu nhiên của HashMap hay file có metadata timestamp rồi coi đó là bằng chứng semantic determinism. Khi byte khác, trước hết cần phân biệt **sai dữ liệu** với **khác cách định dạng**.
+Never hash arbitrary `HashMap` serializations or timestamped file headers as proof of semantic determinism. When bytes differ, first separate **wrong data** from **formatting differences**.
 
-## 17. Khi tối ưu hiệu năng làm lộ tính không xác định
+## 17. When Performance Optimizations Expose Non-Determinism
 
-Một pipeline nhiều nút phải cân bằng throughput, độ trễ và tính tái lập. Một tối ưu tốt khi chạy tuần tự có thể gây kết quả khác khi xử lý theo partials.
+Multi-node pipelines balance throughput, latency, and reproducibility. Optimizations safe sequentially can diverge under partial execution.
 
-| Tối ưu | Lợi ích | Rủi ro | Biện pháp |
+| Optimization | Benefit | Risk | Safeguard |
 | --- | --- | --- | --- |
-| Parallel map/filter | Tăng CPU throughput | Lambda dùng shared mutable state | Dùng pure functions và state riêng |
-| Parallel reduce | Tính aggregate nhanh | Merge không associative hoặc dùng double | Merge law, exact arithmetic/tolerance |
-| Repartition | Tăng workers | Keyed state chuyển sai, duplicate | Snapshot/migration/fencing |
-| Local pre-aggregation | Giảm shuffle | Dedup chưa xong, count bị nhân | Aggregate trên unique contributions |
-| Speculative execution | Giảm latency của worker chậm | Hai attempts cùng xuất output | Stable task key, one logical commit |
-| Caching reference | Giảm lookup | Cache nodes khác version | Pinned reference snapshot |
-| Async enrichment | Tăng concurrency | Response đến khác thứ tự; lookup mutable | Version/as-of query, output ordering policy |
-| Micro-batching | Giảm sink overhead | Source progress không nhất quán | Commit range và idempotency |
-| Early window trigger | Có kết quả sớm | Revision cũ ghi đè mới | Window key/revision + sink conditional update |
-| Approximate sketch | Giảm state | Merge không tương thích, seed không cố định | Algorithm/seed/version/tolerance |
-| Random sampling | Giảm số dữ liệu xử lý | Mỗi worker chọn mẫu khác | Stable key-based sampling |
+| Parallel map/filter | Higher CPU throughput | Lambdas touch shared mutable state | Pure functions and isolated state |
+| Parallel reduce | Faster aggregation | Non-associative merges or `double` | Valid merge laws; exact math/tolerances |
+| Repartition | More workers | Keyed state moves wrongly; duplicates | Snapshots/migrations/fencing |
+| Local pre-aggregation | Smaller shuffles | Premature dedup inflates counts | Aggregate only unique contributions |
+| Speculative execution | Cuts straggler latency | Two attempts both emit output | Stable task keys, one logical commit |
+| Reference caching | Cuts lookups | Worker caches hold mixed versions | Pinned reference snapshots |
+| Async enrichment | Higher concurrency | Responses reorder; mutable lookups | Version/as-of queries, ordering policies |
+| Micro-batching | Cuts sink overhead | Misaligned source progress | Committed ranges and idempotency |
+| Early window triggers | Lower result latency | Stale revisions overwrite newer | Window keys/revisions + conditional sink updates |
+| Approximate sketches | Smaller state | Incompatible merges; unpinned seeds | Pinned algorithm/seed/version/tolerances |
+| Random sampling | Fewer rows processed | Different workers sample differently | Stable key-based sampling |
 
-### Speculative execution và task identity
+### Speculative Execution and Task Identity
 
-Một task chậm có thể được chạy hai lần trên hai worker, lấy kết quả của attempt đến sớm. Dù hai attempt tính cùng kết quả, **không được append cả hai** như những phần độc lập. Coordinator hoặc sink cần chấp nhận **một logical effect** theo taskKey/outputRevision và fencing token thích hợp.
+A slow task runs twice on two workers, taking the faster attempt's output. Even when both compute identical values, **never append both** independently. Coordinator or sink must accept **one logical effect** by `taskKey/outputRevision` and proper fencing tokens.
 
-### Cache version và non-deterministic enrichment
+### Cache Versioning and Non-Deterministic Enrichment
 
-Nếu worker 1 dùng catalog C17 còn worker 2 dùng C18 thì không còn cùng dependency set. Giảm latency bằng cache chỉ hợp lệ khi mọi worker biết và dùng **reference version đã pin**, hoặc kết quả enrichment được lưu cùng provenance và có quy trình sửa khi reference đổi.
+If worker 1 caches catalog C17 while worker 2 uses C18, dependencies diverge. Caching for lower latency is valid only when all workers pin **the same reference version**, or enrichment outputs store provenance with correction paths on version updates.
 
-### Approximation cần hợp đồng riêng
+### Approximations Require Explicit Contracts
 
-Với sketch ước lượng cardinality hoặc percentile, hai cấu hình có thể cho kết quả hơi khác. Không gọi mọi chênh lệch “nondeterministic lỗi” nếu thuật toán đã được thiết kế xấp xỉ, nhưng phải nêu:
+For cardinality or quantile sketches, differing topologies can yield slightly different estimates. Do not call expected variance a "non-determinism bug" when approximations are intentional, yet explicitly state:
 
-- Accuracy/error bound, mức tin cậy hoặc tolerance phù hợp.
-- Seed và hash algorithm ổn định nếu cần tái lập.
-- Merge compatibility giữa sketch instances.
-- Cách xử lý cùng event xuất hiện nhiều lần.
-- Phiên bản serialize/checkpoint và thay đổi reference.
-- Acceptance test đúng với tính chất của thuật toán, không lấy kết quả chính xác giả làm oracle nếu chỉ có ước lượng.
+- Error bounds, confidence levels, or tolerances.
+- Stable seeds and hash algorithms if reproducibility is required.
+- Merge compatibility across sketch instances.
+- Duplicate-event handling.
+- Serialization/checkpoint versions and reference changes.
+- Acceptance tests matched to sketch semantics rather than faking exact-value oracles.
 
-**Xấp xỉ không phải giấy phép để mất dữ liệu không báo.** Hệ thống vẫn phải xác định input scope và trạng thái completeness độc lập với sai số của sketch.
+**Approximation is no license for silent data loss.** Input scope and completeness still require verification independent of sketch error bounds.
 
-### Determinism và backpressure
+### Determinism and Backpressure
 
-Nếu nguồn gửi 10.000 event/s nhưng sink chỉ commit 8.000 event/s, backlog có thể tăng 2.000 event/s. Sau 60 giây là khoảng **120.000 events chưa theo kịp**, trong mô hình đơn giản chưa tính buffering/retention.
+If sources emit 10,000 events/s while the sink commits 8,000 events/s, backlog grows by 2,000 events/s—roughly **120,000 lagging events** after 60 seconds in a simple model before buffering/retention limits.
 
-Để không thay đổi accepted set tùy ý:
+To avoid arbitrarily altering the accepted set:
 
-- Dùng bounded queue và backpressure tới nguồn.
-- Dùng retry budget, timeout và giới hạn inflight requests.
-- Đảm bảo queued/pending events còn đường replay bền vững.
-- Không tự đẩy watermark giả để giảm state khi downstream chậm.
-- Nếu load shedding/sampling được phép, ghi policy và coverage vào manifest.
+- Enforce bounded queues and upstream backpressure.
+- Use retry budgets, timeouts, and in-flight request limits.
+- Ensure queued/pending events remain durably replayable.
+- Never push artificial watermarks just to purge state when downstream lags.
+- If load shedding/sampling is permitted, record the policy and coverage in the manifest.
 
-**Tính xác định không loại bỏ bài toán capacity.** Một pipeline ra kết quả đúng khi thử trên 100 events vẫn có thể bỏ dữ liệu hoặc timeout ở tải sản xuất nếu queue và checkpoint không được thiết kế.
+**Determinism does not erase capacity constraints.** A pipeline accurate on 100 test events will still drop data or time out under production load without proper queueing and checkpoints.
 
-## 18. Kiểm chứng tính xác định bằng bất biến và fault injection
+## 18. Verifying Determinism With Invariants and Fault Injection
 
-Không chỉ chạy hai lần rồi so tổng. Một kế hoạch QA cần kiểm tra giá trị **từng khóa**, số input, duplicate, phiên bản và ranh giới trạng thái.
+Never just run twice and compare grand totals. QA must verify **per-key** values, input counts, duplicates, versions, and state boundaries.
 
-### 18.1. Bất biến cho fixture
+### 18.1. Fixture Invariants
 
-Tập raw chứa 11 messages:
+Raw input contains 11 messages:
 
 \[
 N_{\mathrm{raw}}=
@@ -1077,79 +1077,79 @@ N_{\mathrm{unique}}+N_{\mathrm{replays}}
 =9+2=11.
 \]
 
-Số event unique theo ngày:
+Unique events per day:
 
 \[
 N_{26/11}=3,\quad N_{27/11}=3,\quad N_{28/11}=3.
 \]
 
-Tổng mỗi ngày:
+Daily totals:
 
 \[
 T_{26/11}=170,\quad T_{27/11}=80,\quad T_{28/11}=145.
 \]
 
-Tổng toàn snapshot:
+Snapshot grand total:
 
 \[
 T=170+80+145=395\ \mathrm{USD}.
 \]
 
-Theo sản phẩm:
+By product:
 
 \[
 T_A=175,\quad T_B=140,\quad T_C=80,\quad
 T_A+T_B+T_C=395.
 \]
 
-Tất cả phép đối soát phải dùng cùng snapshot, cùng currency, cùng canonicalization và cùng ruleVersion. Số **raw deliveries** không được thay thành số **unique business events** khi tính tiền.
+Every reconciliation must share identical snapshots, currencies, canonicalization, and `ruleVersion`. Never confuse **raw delivery** counts with **unique business event** counts in revenue reporting.
 
-### 18.2. Ma trận kiểm thử chức năng
+### 18.2. Functional Test Matrix
 
-| Test | Thay đổi có chủ đích | Kết quả kỳ vọng |
+| Test | Intentional Variation | Expected Outcome |
 | --- | --- | --- |
-| Topology 2 nút | Chia theo hash eventId | 9 unique, tổng 395.00 |
-| Topology 3, 4, 5 nút | Thay cách phân vùng | Cùng từng (day,product) |
-| Đảo thứ tự input | Shuffle cùng multiset | Cùng Summary canonical |
-| Thay thứ tự shard merge | Merge partials ngược | Kết quả tương đương |
-| Chạy nhiều threads | parallelStream với local state | Không race hoặc lost update |
-| Replay E03/E09 | Cùng ID/payload | Không nhân tổng/count |
-| Replay tới partition khác | Thay routing/version ở test | Global dedup vẫn không nhân effect |
-| Cùng eventId khác amount | E03=31.00 thay vì 30.00 | Conflict, không first-wins |
-| Amount 10.0 vs 10.00 | Contract normalize về scale 2 | Canonical equality như nhau |
-| Amount 10.005 | Không làm tròn ngầm | Invalid/quarantine theo contract |
-| eventId có khoảng trắng | Contract trim | Route và dedup dựa trên ID canonical |
-| Product case khác | A và a theo policy | Kết quả theo một canonical product |
-| Unknown product | Product D | Invalid, không tự merge vào A/B/C |
-| Currency khác | USD và EUR | Không cộng chung tổng tiền |
-| Null field | ID hoặc timestamp thiếu | Decision rõ, không mất dòng không dấu vết |
-| Group A/B ngang tổng | Top-K tiebreak | Thứ tự/giá trị ổn định |
-| Latest record trùng timestamp | Hai versions cùng time | Dùng authoritative sequence hoặc conflict |
-| Average theo chunks khác nhau | 10,20,90 | Merge sum/count ra 40, không ra 52.5 |
-| Double sum non-associative | Giá trị lệch scale lớn | Contract tolerance hoặc exact strategy |
-| JOIN dimension đổi version | C17 vs C18 | Run khác dependency, không so như cùng input |
-| Temporal JOIN overlapping | Một fact khớp hai rows | Data quality failure, không nhân tiền |
-| EventTime đảo thứ tự | Cùng timestamp data | Window key ổn định |
-| Watermark trace khác | Chốt window khác | Không tuyên bố accepted set giống nếu policy phụ thuộc trace |
-| State schema nâng phiên bản | sum → (sum,count) | Migration/rebuild; không restore giả |
-| Sink nhận rev2 trước rev1 | Mạng reorder | Latest revision vẫn rev2 |
-| Stale worker sau rebalance | Epoch cũ | Reject late commit |
-| Replay sau mất ACK | Same logical event | One effect tại sink |
-| Speculative duplicate task | Hai attempts cùng taskKey | Một logical publish |
-| Empty shard/partition | Không có event | Identity aggregate, không phát payment giả |
-| Backpressure kéo dài | Sink chậm hơn nguồn | Dữ liệu pending còn nơi replay, lag được đo |
+| 2-node topology | Hash partition by `eventId` | 9 unique, total 395.00 |
+| 3, 4, 5-node topologies | Change partitioning | Identical per `(day,product)` |
+| Permuted input order | Shuffle same multiset | Identical canonical `Summary` |
+| Reordered shard merges | Reverse partial merge order | Equivalent results |
+| Multi-threaded run | `parallelStream` with local state | Zero races or lost updates |
+| Replay E03/E09 | Same ID/payload | No inflated sums/counts |
+| Cross-partition replay | Change routing/version in test | Global dedup prevents duplicate effects |
+| Same `eventId`, differing amount | `E03=31.00` instead of `30.00` | Conflict raised, never first-wins |
+| Amounts `10.0` vs `10.00` | Contract normalizes scale 2 | Canonical equality holds |
+| Amount `10.005` | No silent rounding | Invalid/quarantined per contract |
+| Whitespace in `eventId` | Contract trims | Routing and dedup use canonical ID |
+| Product case difference | `A` vs `a` per policy | Maps to single canonical product |
+| Unknown product | Product `D` | Invalid; never silently merged into A/B/C |
+| Multiple currencies | USD and EUR | Never summed together |
+| Null fields | Missing ID or timestamp | Explicit policy decision; never silently lost |
+| Tied A/B top-K totals | Top-K tie-breaker | Deterministic order/selection |
+| Latest record timestamp tie | Two versions share timestamp | Uses authoritative sequence or conflict |
+| Averages across uneven chunks | 10, 20, 90 | Merges sum/count to 40, never 52.5 |
+| Non-associative `double` sum | Large magnitude gaps | Contract tolerance or exact strategy |
+| Dimension version change on JOIN | C17 vs C18 | Distinct dependency runs; never compared as identical input |
+| Overlapping temporal JOIN | Fact matches two rows | Data quality failure; money not doubled |
+| Reordered `eventTime` | Same data timestamps | Stable window keys |
+| Differing watermark trace | Different window closure | Never claim identical accepted set if trace-dependent |
+| State schema upgrade | `sum → (sum,count)` | Clean migration/rebuild; no bogus restore |
+| Sink gets rev2 before rev1 | Network reordering | Latest revision remains rev2 |
+| Stale worker post-rebalance | Expired epoch | Late commit rejected |
+| Replay after lost ACK | Identical logical event | Single sink effect |
+| Speculative duplicate task | Two attempts for same `taskKey` | Single logical publication |
+| Empty shard/partition | Zero events | Identity aggregate; no dummy payments |
+| Sustained backpressure | Sink slower than source | Pending data replayable; lag monitored |
 
-### 18.3. Property-based/metamorphic tests
+### 18.3. Property-Based / Metamorphic Tests
 
-Thay vì chỉ fixture cố định, sinh nhiều tập thanh toán hợp lệ với **seed được ghi lại**, cùng source identity contract và decimal rules. Với mỗi tập:
+Instead of fixed fixtures alone, generate diverse valid payment sets using **recorded seeds**, unified identity contracts, and decimal rules. For each set:
 
-1. Tạo một kết quả tham chiếu tuần tự từ tập event unique.
-2. Chia event vào 1, 2, 3, 5, 8 partitions.
-3. Shuffle thứ tự input và thứ tự merge partials.
-4. Thêm replay giống hệt ở những source positions khác.
-5. So Map theo từng key (day,productId,currency), count và sum.
-6. Thêm một conflict cùng eventId nhưng payload khác; assert fail đúng reason.
-7. Nếu phép merge là kết hợp/giao hoán, thử luật trên nhiều bộ partial states:
+1. Compute a sequential reference over unique events.
+2. Split events into 1, 2, 3, 5, 8 partitions.
+3. Shuffle input order and partial merge order.
+4. Inject identical replays at varied source positions.
+5. Compare per-key Maps `(day,productId,currency)`, counts, and sums.
+6. Inject a conflicting same-`eventId` payload; assert failure with right reason.
+7. When merges are associative/commutative, assert across random partial states:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c)
@@ -1159,135 +1159,130 @@ Thay vì chỉ fixture cố định, sinh nhiều tập thanh toán hợp lệ v
 a\oplus b=b\oplus a.
 \]
 
-8. Chạy lại cùng seed, ruleVersion và fixture để mọi lỗi có thể tái hiện.
+8. Replay with identical seed, `ruleVersion`, and fixture so any failure reproduces cleanly.
 
-**Không so Set nếu cần kiểm tra multiplicity**: Set tự xóa replay có thể che một lỗi ở bước ingest. Nên so multiset của deliveries và Map unique business events riêng.
+**Never compare plain `Set`s when multiplicity matters**: `Set` collapses replays and hides ingest duplication bugs. Compare multisets of deliveries separately from unique business event Maps.
 
-### 18.4. Fault injection cho state và sink
+### 18.4. Fault Injection on State and Sinks
 
-Một test recovery nên gây lỗi tại:
+Recovery tests should inject crashes:
 
-1. Sau fetch nhưng trước normalize.
-2. Sau normalize nhưng trước cập nhật state.
-3. Sau cập nhật RAM nhưng trước checkpoint.
-4. Sau checkpoint nhưng trước sink commit.
-5. Sau sink commit nhưng trước source ACK.
-6. Trong lúc chuyển key-group sang worker khác.
-7. Khi worker cũ tiếp tục ghi với epoch hết hạn.
-8. Trong lúc một output revision đang được publish.
-9. Khi reference snapshot hoặc serializer không tìm thấy.
-10. Khi queue quá tải/backpressure và late events cùng xảy ra.
+1. Post-fetch, pre-normalize.
+2. Post-normalize, pre-state update.
+3. Post-RAM update, pre-checkpoint.
+4. Post-checkpoint, pre-sink commit.
+5. Post-sink commit, pre-source ACK.
+6. Mid-key-group migration to another worker.
+7. While an expired-epoch worker attempts writes.
+8. Mid-publication of an output revision.
+9. When reference snapshots or serializers are missing.
+10. Under simultaneous queue backpressure and late events.
 
-Với mỗi điểm lỗi, ghi **source range**, **checkpoint**, **output revision**, **attempts** và **business result**. Kết quả sau phục hồi phải khớp oracle theo input/policy tương ứng, không chỉ chứng minh job đã restart thành công.
+At each fault point, log **source range**, **checkpoints**, **output revisions**, **attempts**, and **business results**. Post-recovery results must match the oracle for the input/policy—never merely check that the job restarted.
 
-### 18.5. So sánh batch và streaming đúng phạm vi
+### 18.5. Comparing Batch and Streaming at the Right Scope
 
-Nếu batch oracle đọc toàn bộ 11 raw rồi dedup thành 9 unique, trong khi streaming window policy đưa một số event đến quá hạn sang side output, hai đường có **accepted set khác nhau**. Muốn kết luận determinism, phải:
+If a batch oracle reads all 11 raw rows and dedups to 9 unique, while a streaming window policy routes overly late events to a side output, the two paths have **different accepted sets**. To judge determinism fairly:
 
-- So trên **cùng event IDs và cutoff**; hoặc
-- So cả kết quả streaming và các late side decisions/corrections; hoặc
-- Dùng batch oracle áp lại chính sách thời gian giống streaming.
+- Compare over **identical event IDs and cutoffs**; or
+- Reconcile streaming main outputs plus late side decisions/corrections; or
+- Apply matching time policies inside the batch oracle.
 
-**Không quy mọi chênh lệch với batch thành lỗi của phép reduce** khi sự khác nhau thực sự đến từ input scope hoặc finality policy.
+**Never blame reduce logic for batch-vs-stream differences** caused by input scope or finality policies.
 
-## 19. Bài thực hành tăng dần
+## 19. Progressive Hands-On Exercises
 
-### Bài 1 — Định nghĩa mức tính xác định
+### Exercise 1 — Defining Determinism Levels
 
-Cho hai output có cùng Map doanh thu nhưng thứ tự dòng CSV đảo khác nhau. Hãy phân biệt business equivalence, canonical representation và bit-for-bit reproducibility.
+Two outputs share the exact revenue Map yet differ in CSV row ordering. Distinguish business equivalence, canonical representation, and bit-for-bit reproducibility.
 
-**Đạt khi:** Nêu được khi nào phải sort field/record và pin serialize version.
+**Pass when:** You explain when sorting fields/records and pinning serialization versions are mandatory.
 
-### Bài 2 — Phép gộp có luật nào?
+### Exercise 2 — Which Algebraic Laws Apply to Merges?
 
-Xem sum, count, average, subtract, string concatenate, max theo amount và first-wins. Với mỗi phép, xác định associativity/commutativity, phần tử đơn vị và điều kiện tie.
+Examine sum, count, average, subtraction, string concatenation, max amount, and first-wins. Determine associativity, commutativity, identity elements, and tie rules for each.
 
-**Đạt khi:** Chỉ ra average-of-averages sai; thiết kế state (sum,count).
+**Pass when:** You demonstrate why average-of-averages fails and design `(sum,count)` state.
 
-### Bài 3 — Chạy Java 17 với nhiều topologies
+### Exercise 3 — Running Java 17 Across Topologies
 
-Sử dụng DistributedDeterminismDemo. Chạy lần lượt nodeCount=2,3,4,5 và xáo trộn input nhiều lần với các seed khác nhau.
+Use `DistributedDeterminismDemo`. Run `nodeCount=2,3,4,5` and shuffle inputs repeatedly with varied seeds.
 
-**Đạt khi:** Mọi Summary giữ đúng 9 unique, 2 replay, 8 group keys và 395.00 USD; kiểm tra từng ngày/product.
+**Pass when:** Every `Summary` retains 9 unique, 2 replays, 8 group keys, and 395.00 USD, verified per day/product.
 
-### Bài 4 — Phá tính xác định có chủ đích
+### Exercise 4 — Breaking Determinism Intentionally
 
-Thay sameOrFail bằng “return a” (first-wins), sau đó tạo hai bản E03 khác amount và đảo thứ tự input. Quan sát tại sao output có thể thay đổi.
+Replace `sameOrFail` with `return a` (first-wins), create two differing `E03` amounts, and reverse input order. Observe how outputs shift.
 
-**Đạt khi:** Giải thích được first-wins dùng lịch xử lý làm tiebreak ngầm và vì sao conflict phải chặn lại.
+**Pass when:** You explain how first-wins turns execution scheduling into a hidden tie-breaker and why conflicts must block.
 
-### Bài 5 — Thử floating-point reduction
+### Exercise 5 — Floating-Point Reduction Test
 
-Tạo ba giá trị double \(10^{16},-10^{16},1\), gộp theo hai cây khác nhau. Viết lại bằng BigDecimal hoặc nêu tolerance policy hợp lệ cho loại dữ liệu.
+Sum three `double` values \(10^{16},-10^{16},1\) across two grouping trees. Rewrite with `BigDecimal` or specify valid tolerances for that domain.
 
-**Đạt khi:** Phân biệt không associative bit-for-bit với tính đúng theo business contract.
+**Pass when:** You distinguish bit-level non-associativity from business-contract accuracy.
 
-### Bài 6 — Temporal JOIN và reference snapshot
+### Exercise 6 — Temporal JOIN and Reference Snapshots
 
-Cho product SKU-7 đổi category từ A sang B có hiệu lực 28/11, và payment ngày 26/11. So kết quả live lookup với as-of JOIN.
+Product SKU-7 changes category from A to B effective Nov 28, with a payment on Nov 26. Compare live lookup vs. as-of JOIN.
 
-**Đạt khi:** Pin snapshot/as-of valid-time, kiểm tra cardinality một fact → một dimension row.
+**Pass when:** You pin snapshots/as-of valid times and assert one-fact-to-one-dimension-row cardinality.
 
-### Bài 7 — Window event-time và late policy
+### Exercise 7 — Event-Time Windows and Late Policies
 
-Cho sự kiện E50 thuộc window 09:00–09:05 đến sau provisional. So window assignment với accepted set khi grace=0 và grace=2 phút, cùng watermark trace.
+Event `E50` in window `09:00–09:05` arrives after provisional emission. Compare window assignment vs. accepted sets at `grace=0` and `grace=2 min` under watermark traces.
 
-**Đạt khi:** Biết vì sao window key vẫn deterministic nhưng accepted set có thể khác theo policy.
+**Pass when:** You explain why window keys stay deterministic while accepted sets vary with lateness policy.
 
-### Bài 8 — Speculative execution và stale worker
+### Exercise 8 — Speculative Execution and Stale Workers
 
-Hai worker chạy cùng taskKey; epoch=10 tạo rev3, epoch=11 tạo rev4 nhưng sink nhận rev4 trước rev3. Thiết kế conditional upsert và task ownership.
+Two workers run the same `taskKey`; epoch=10 writes rev3 and epoch=11 writes rev4, yet the sink receives rev4 before rev3. Design conditional upserts and task ownership.
 
-**Đạt khi:** Rev4 không bị ghi đè bởi rev3, một logical effect và provenance còn nguyên.
+**Pass when:** Rev4 is never overwritten by rev3, preserving one logical effect and full provenance.
 
-### Bài 9 — State/checkpoint recovery
+### Exercise 9 — State/Checkpoint Recovery
 
-Mô phỏng worker đã cập nhật aggregate rồi crash trước checkpoint và sink write. Khôi phục từ checkpoint cũ, replay event rồi xuất revision idempotent.
+Simulate a worker updating aggregates and crashing before checkpoint and sink write. Restore from the prior checkpoint, replay events, and emit idempotent revisions.
 
-**Đạt khi:** Output sau restore khớp batch oracle trên cùng snapshot, không double count hay bỏ sót.
+**Pass when:** Post-restore outputs match the batch oracle on the same snapshot with zero double-counts or drops.
 
-### Bài 10 — Kiểm thử tính chất và scale-out
+### Exercise 10 — Property-Based Testing and Scale-Out
 
-Viết test generator cho 10.000 events gồm replay và skewed product keys. So theo 1, 2, 4, 8 partitions, kiểm tra resource/backpressure và canonical hash của output.
+Write a generator for 10,000 events with replays and skewed product keys. Compare 1, 2, 4, 8 partitions checking resources/backpressure and canonical output hashes.
 
-**Đạt khi:** So business result theo từng key, không chỉ hash/total; dùng seed và manifest để tái lập khi phát hiện lỗi.
+**Pass when:** You compare per-key business results (not hashes/totals alone) and use seeds/manifests to reproduce bugs.
 
-## 20. Checklist trước khi triển khai xử lý xác định trên nhiều nút
+## 20. Pre-Deployment Checklist for Multi-Node Determinism
 
-- [ ] Xác định rõ semantic determinism, canonical representation hay bit-for-bit reproducibility.
-- [ ] Pin input snapshot/source ranges và logical event identity contract.
-- [ ] Pin algorithm/config/schema/normalization/reference versions ảnh hưởng output.
-- [ ] Chuẩn hóa amount, currency, timezone và ID trước khi routing/dedup.
-- [ ] Không dùng random/time/external live lookup không phiên bản cho business output cần replay.
-- [ ] Không để mutable shared Map trong parallelStream hoặc callbacks không đồng bộ.
-- [ ] Chọn merge operator có associativity/commutativity phù hợp cách chia việc.
-- [ ] Kiểm tra overflow, decimal precision và rounding policy khi merge partials.
-- [ ] Không tính average-of-averages thiếu trọng số.
-- [ ] Không tổng hợp trước khi giải quyết duplicate identity nếu có khả năng replay.
-- [ ] Cùng ID khác payload phải có conflict/version resolution contract, không first-wins tùy lịch.
-- [ ] Các phép latest/top-K có comparator và tiebreak được nguồn hoặc nghiệp vụ chấp thuận.
-- [ ] Không mặc định encounter/execution order của parallel stream bằng thứ tự mạng.
-- [ ] Partition hash/serializer version được ghi và có migration khi scale.
-- [ ] Hot keys được xử lý bằng partial combine không chồng lấn logical events.
-- [ ] JOIN dùng pinned reference/as-of semantics và kiểm tra cardinality.
-- [ ] Window sử dụng event time, watermark, lateness và cutoff theo policy đã nêu.
-- [ ] State/checkpoint/source positions được khôi phục ở cùng một ranh giới nhất quán.
-- [ ] Rebalance/speculative execution có ownership, lease và fencing chống stale writers.
-- [ ] Sink có idempotent key, revision ordering hoặc transaction phù hợp.
-- [ ] Staging và published revision tách biệt; publish sau validation đầy đủ.
-- [ ] Nếu có external side effects, dùng outbox/inbox hoặc protocol retry không nhân tác động.
-- [ ] Output canonical có sorting, field order, decimal/time format và hash version rõ.
-- [ ] Metrics tách attempts, raw deliveries, unique events và committed effects.
-- [ ] Backpressure/queue/TTL không được làm mất event chưa được xử lý bền vững.
-- [ ] Test nhiều partitions, input permutations, partial merge orders và replay.
-- [ ] Test conflicting duplicates, floating-point reduction, reference/timezone drift.
-- [ ] Inject crash ở checkpoint/sink/ACK, rebalance và publish để kiểm chứng phục hồi.
-- [ ] Batch oracle và streaming result được so trên cùng scope hoặc có đối soát side outputs.
-- [ ] Ghi manifest và validation summary để giải thích mọi chênh lệch giữa hai runs.
+- [ ] Clarified semantic determinism, canonical representation, or bit-for-bit reproducibility.
+- [ ] Pinned input snapshots/source ranges and logical event identity contracts.
+- [ ] Pinned algorithm/config/schema/normalization/reference versions affecting output.
+- [ ] Normalized amounts, currencies, timezones, and IDs before routing/dedup.
+- [ ] Avoided unversioned randomness, wall clocks, or live lookups in replayable business output.
+- [ ] Eliminated mutable shared Maps in `parallelStream` or unsynchronized callbacks.
+- [ ] Selected merge operators whose associativity/commutativity fits work splitting.
+- [ ] Verified overflow checks, decimal precision, and rounding policy across partial merges.
+- [ ] Never computed unweighted average-of-averages.
+- [ ] Never aggregated before resolving duplicate identities when replays are possible.
+- [ ] Defined conflict/version resolution for same ID with differing payloads—never schedule-dependent first-wins.
+- [ ] Equipped latest/top-K ops with source/business-approved comparators and tie-breakers.
+- [ ] Never assumed parallel-stream encounter/execution order equals network order.
+- [ ] Recorded partition hash/serializer versions and planned migrations for scaling.
+- [ ] Handled hot keys via partial combines without overlapping logical events.
+- [ ] Used pinned reference/as-of JOIN semantics with cardinality checks.
+- [ ] Enforced event time, watermarks, lateness, and cutoffs on windows per stated policy.
+- [ ] Restored state, checkpoints, and source positions at a consistent boundary.
+- [ ] Protected rebalances/speculation with ownership, leases, and stale-writer fencing.
+- [ ] Sinks enforce idempotent keys, revision ordering, or transactions.
+- [ ] Separated staging from published revisions; published only post-validation.
+- [ ] Used outbox/inbox or idempotent retry protocols for external side effects.
+- [ ] Specified canonical output sorting, field order, decimal/time formats, and hash versions.
+- [ ] Metrics separate attempts, raw deliveries, unique events, and committed effects.
+- [ ] Backpressure/queues/TTLs never discard durably unprocessed events.
+- [ ] Tested varied partitions, input permutations, partial merge orders, and replays.
+- [ ] Tested conflicting duplicates, floating-point reductions, and reference/timezone drift.
+- [ ] Fault-injected crashes across checkpoints/sinks/ACKs, rebalances, and publication.
+- [ ] Reconciled batch oracles and streaming outputs on matching scopes or side outputs.
+- [ ] Recorded manifests and validation summaries explaining any differences across runs.
 
-**Điểm cốt lõi:** Tính xác định khi chạy trên nhiều nút không đòi mọi worker luôn có **cùng lịch chạy**. Nó đòi kết quả nghiệp vụ không phụ thuộc thứ tự hợp nhất hoặc vị trí xử lý khi input, code, cấu hình và tham chiếu đã chốt. Trong DATA_PROCESSING, cần phối hợp **canonical identity, phép gộp đúng luật, dedup, as-of JOIN, số học nhất quán, checkpoint, fencing, idempotent sink và kiểm chứng đa topology**. Khi các yếu tố đó được thiết kế rõ, batch, streaming và hệ phân tán có thể tăng quy mô hoặc phục hồi lỗi mà vẫn giữ **cùng kết quả cho cùng dữ liệu và cùng hợp đồng xử lý**.
-
-
-
-
-
+**Core Point:** Multi-node determinism does not require workers to follow **the exact same execution schedule**. It requires business results to be independent of merge ordering or processing location once inputs, code, config, and references are pinned. In DATA_PROCESSING, combine **canonical identities, lawful merges, dedup, as-of JOINs, consistent arithmetic, checkpoints, fencing, idempotent sinks, and multi-topology verification**. When explicitly engineered, batch, streaming, and distributed pipelines can scale or recover from failures while keeping **identical results for identical data and processing contracts**.

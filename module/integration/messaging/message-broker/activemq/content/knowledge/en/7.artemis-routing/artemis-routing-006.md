@@ -1,46 +1,46 @@
-# Address settings, wildcard và phạm vi chính sách trong ActiveMQ Artemis
+# Address settings, wildcards, and policy scope in ActiveMQ Artemis
 
-> **Chương:** Định tuyến Artemis  
-> **Phạm vi:** Cơ chế `<address-settings>` trong `broker.xml` của **Apache ActiveMQ Artemis**: wildcard khớp tên address, thứ tự độ cụ thể, cách các giá trị được bổ sung từ cấu hình rộng hơn, và phạm vi tác động thực tế. Các ví dụ phục vụ hệ thống giao tiếp bất đồng bộ bằng JMS/queue/topic; trọng tâm là Artemis, không dùng cú pháp policy của ActiveMQ Classic thay thế.
+> **Chapter:** Artemis Routing  
+> **Scope:** The `<address-settings>` mechanism in `broker.xml` of **Apache ActiveMQ Artemis**: wildcard matching on address names, specificity ordering, how values are inherited from broader configurations, and actual scope of impact. Examples target asynchronous messaging systems with JMS/queues/topics; focus is on Artemis, without substituting ActiveMQ Classic policy syntax.
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to solve
 
-Một broker Artemis phục vụ nhiều luồng cùng lúc:
+One Artemis broker serves multiple streams simultaneously:
 
-- `orders.work`: hàng đợi công việc, consumer có thể rollback và nhận lại.
-- `orders.events`: address multicast phân phát sự kiện cho các queue của Billing và Email.
-- `payments.work`: hàng đợi thanh toán, có mức chịu tải và cách retry riêng.
-- `DLQ` và `ExpiryQueue`: nơi nhận message lỗi hoặc hết hạn.
+- `orders.work`: work queue where consumers can roll back and redeliver.
+- `orders.events`: multicast address broadcasting events to Billing and Email queues.
+- `payments.work`: payment queue with its own load capacity and retry behavior.
+- `DLQ` and `ExpiryQueue`: destinations receiving failed or expired messages.
 
-Chúng ta muốn đặt mặc định cho phần lớn address, nhưng điều chỉnh một nhóm như `orders.*` và một address đặc biệt như `orders.work`. Artemis cho phép làm điều này bằng các phần tử `<address-setting match="...">`.
+We want defaults for most addresses, while tuning a group like `orders.*` and one specific address like `orders.work`. Artemis supports this via `<address-setting match="...">` elements.
 
-Ví dụ: tất cả address của hệ thống nhận mặc định 10 lần delivery; nhóm `orders` giới hạn còn 5 lần, sử dụng paging và gửi message quá số lần thử vào DLQ; riêng `orders.work` chỉ cho tối đa 3 lần, chờ 2 giây trước lần giao lại. Ta cần biết **quy tắc nào khớp**, **giá trị nào có hiệu lực** và **giá trị đó thuộc address hay queue**.
+For example: all system addresses default to 10 delivery attempts; the `orders` group is capped at 5 attempts, uses paging, and moves exhausted messages to DLQ; specifically `orders.work` allows at most 3 attempts and waits 2 seconds before redelivery. We need to know **which rules match**, **which values take effect**, and **whether a setting applies to the address or the queue**.
 
-Kết thúc bài học, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Đọc đúng cấu trúc `address-settings` và vai trò của `match`.
-2. Dùng `*` (một segment) và `#` (nhiều segment) theo quy ước wildcard mặc định của Artemis.
-3. Dự đoán cấu hình có hiệu lực khi `#`, một tiền tố và một tên chính xác cùng khớp.
-4. Nhận ra các trường hợp không thể suy đoán an toàn khi wildcard giao nhau.
-5. Phân biệt cấu hình **theo address** với định tuyến anycast/multicast, queue filter và security settings.
-6. Kiểm thử redelivery, DLQ, expiry, paging và việc auto-create trong đúng phạm vi address.
+1. Read `address-settings` structure and the role of `match` accurately.
+2. Use `*` (one segment) and `#` (zero or more segments) under Artemis's default wildcard rules.
+3. Predict effective configuration when `#`, a prefix, and an exact name all match.
+4. Recognize cases where you cannot safely guess when wildcards cross over.
+5. Distinguish **address-level** settings from anycast/multicast routing, queue filters, and security settings.
+6. Test redelivery, DLQ, expiry, paging, and auto-create within the proper address scope.
 
-## 2. Đặt address settings vào đúng mô hình Artemis
+## 2. Placing address settings in the Artemis model
 
-Artemis tách ba lớp:
+Artemis separates three layers:
 
-- **Address** là đích logic nhận message từ producer.
-- **Routing type** quyết định chuyển message từ address đến queue theo **anycast** hoặc **multicast**.
-- **Queue** là nơi consumer đọc message và theo dõi trạng thái chưa ACK.
+- **Address** is the logical destination receiving messages from producers.
+- **Routing type** determines how messages move from address to queues via **anycast** or **multicast**.
+- **Queue** is where consumers read messages and unACKed state is tracked.
 
-Ví dụ một address `orders.events` có hai queue multicast: `billing.events` và `email.events`. Một message được publish đến `orders.events` sẽ được định tuyến tới cả hai queue khi chúng phù hợp; mỗi queue có backlog của riêng mình.
+For example, address `orders.events` has two multicast queues: `billing.events` and `email.events`. A message published to `orders.events` is routed to both queues when eligible; each queue maintains its own backlog.
 
-**Address settings** là chính sách broker **được tra cứu theo tên address**. Nó không tự tạo mô hình multicast, không tạo subscription cho từng dịch vụ và không chọn consumer nhận message. Nó điều chỉnh những khía cạnh như retry, DLQ, expiration, auto-create hoặc cách broker quản lý tài nguyên khi address chịu tải.
+**Address settings** are broker policies **looked up by address name**. They do not create a multicast topology, create per-service subscriptions, or choose which consumer gets a message. Instead, they govern aspects such as retries, DLQ, expiration, auto-create, or how the broker manages resources when an address is under load.
 
 ~~~mermaid
 flowchart TD
-    P["Producer gửi vào orders.events"] --> A["Address: orders.events"]
-    AS["address-settings match orders.#"] -. "Cấu hình liên quan address" .-> A
+    P["Producer sends to orders.events"] --> A["Address: orders.events"]
+    AS["address-settings match orders.#"] -. "Address-level configuration" .-> A
     A --> R{"Routing type"}
     R -->|multicast| B["Queue: billing.events"]
     R -->|multicast| E["Queue: email.events"]
@@ -48,15 +48,15 @@ flowchart TD
     E --> CE["Email consumer"]
 ~~~
 
-**Hệ quả:** `<address-setting match="orders.#">` áp dụng cho **address** `orders.events`. Queue `billing.events` nằm dưới address này chịu những hành vi tương ứng của address, mặc dù **tên queue không bắt đầu bằng `orders.`**.
+**Consequence:** `<address-setting match="orders.#">` applies to **address** `orders.events`. Queue `billing.events` under this address is subject to the corresponding address behaviors, even though **the queue name does not start with `orders.`**.
 
-Ngược lại, `<address-setting match="billing.#">` sẽ **không** chỉ áp dụng cho queue tên `billing.events` nếu queue này thuộc address `orders.events`. Muốn chính sách độc lập theo từng queue, phải xem những tính năng cấu hình queue cụ thể hoặc thiết kế tách address phù hợp, thay vì nghĩ `match` lọc theo tên queue.
+Conversely, `<address-setting match="billing.#">` will **not** target queue `billing.events` if that queue belongs to address `orders.events`. To give each queue independent policies, examine queue-specific configuration features or design separate addresses, rather than thinking `match` filters by queue name.
 
-## 3. Vị trí cấu hình và các thuộc tính quan trọng
+## 3. Configuration location and key attributes
 
-Một broker instance Artemis thường có `etc/broker.xml`. Bên trong phần tử `<core>`, ta khai báo tập `<address-settings>` gồm một hay nhiều `<address-setting match="...">`.
+An Artemis broker instance typically has `etc/broker.xml`. Inside `<core>`, declare `<address-settings>` containing one or more `<address-setting match="...">` entries.
 
-Đoạn tối giản:
+Minimal snippet:
 
 ~~~xml
 <address-settings>
@@ -72,83 +72,83 @@ Một broker instance Artemis thường có `etc/broker.xml`. Bên trong phần 
 </address-settings>
 ~~~
 
-Cách đọc:
+How to read this:
 
-- `match="#"` là mẫu rất rộng, dùng làm cấu hình nền.
-- `match="orders.#"` dành cho nhóm tên address phân cấp bắt đầu bằng `orders`.
-- `max-delivery-attempts` quy định giới hạn số lần delivery trước khi áp dụng chính sách dead-letter tương ứng.
-- `redelivery-delay` là thời gian trễ bằng **mili giây** trước khi giao lại theo cơ chế broker.
-- Hai mục trên **không tự quyết định** rằng mọi message đều có thể được giao đúng từng ấy lần: ACK, rollback, retry từ phía client, transaction và từng giao thức vẫn quyết định diễn biến thực tế.
+- `match="#"` is a very broad pattern used as baseline config.
+- `match="orders.#"` targets the hierarchical address group starting with `orders`.
+- `max-delivery-attempts` sets the limit on delivery attempts before applying dead-letter policy.
+- `redelivery-delay` is the delay in **milliseconds** before broker-driven redelivery.
+- These two settings **do not by themselves guarantee** every message will be delivered exactly that many times: ACKs, rollbacks, client-side retries, transactions, and individual protocols still determine runtime behavior.
 
-Những nhóm tùy chọn thường thuộc address settings:
+Common option groups under address settings:
 
-| Nhóm | Thuộc tính minh họa | Câu hỏi nghiệp vụ |
+| Group | Illustrative attributes | Business question |
 |---|---|---|
-| Giao lại | `max-delivery-attempts`, `redelivery-delay`, `redelivery-multiplier`, `max-redelivery-delay` | Một message lỗi được thử lại bao nhiêu lần và khoảng cách giữa các lần? |
-| Thư lỗi | `dead-letter-address` | Message không thể xử lý được đưa tới đâu? |
-| Hết hạn | `expiry-address`, `expiry-delay` và giới hạn expiry tùy phiên bản | Message hết thời hạn được xử lý thế nào? |
-| Backpressure | `max-size-bytes`, `address-full-policy` | Khi tồn đọng lớn, broker paging, chặn, từ chối hay làm gì? |
-| Vòng đời tự động | `auto-create-addresses`, `auto-create-queues`, `auto-delete-addresses`, `auto-delete-queues` | Broker có được tự tạo/xóa tài nguyên không? |
-| Định tuyến mặc định | `default-address-routing-type`, `default-queue-routing-type` | Kiểu routing được chọn thế nào khi tự tạo đích? |
+| Redelivery | `max-delivery-attempts`, `redelivery-delay`, `redelivery-multiplier`, `max-redelivery-delay` | How many times is a failed message retried and with what interval? |
+| Dead-letter | `dead-letter-address` | Where are unprocessable messages sent? |
+| Expiry | `expiry-address`, `expiry-delay`, and version-specific expiry limits | How are expired messages handled? |
+| Backpressure | `max-size-bytes`, `address-full-policy` | Under heavy backlog, does the broker page, block, fail, or drop? |
+| Auto lifecycle | `auto-create-addresses`, `auto-create-queues`, `auto-delete-addresses`, `auto-delete-queues` | May the broker auto-create or auto-delete resources? |
+| Default routing | `default-address-routing-type`, `default-queue-routing-type` | Which routing type is chosen when destinations are auto-created? |
 
-Tên thuộc tính và khả năng tương thích thay đổi qua các phiên bản Artemis. Luôn đối chiếu với schema `broker.xml` và tài liệu của **phiên bản sẽ triển khai** trước khi đưa cấu hình mới vào production.
+Attribute names and compatibility evolve across Artemis releases. Always verify against the `broker.xml` schema and docs for **the exact version you are deploying** before pushing new config to production.
 
-## 4. Cú pháp wildcard theo tên address
+## 4. Wildcard syntax for address names
 
-### 4.1. Dấu chấm phân tách segment
+### 4.1. Dot-separated segments
 
-Theo cấu hình wildcard mặc định, Artemis dùng dấu chấm `.` làm dấu phân cách các thành phần tên:
+Under default wildcard configuration, Artemis uses `.` as the delimiter between name segments:
 
 ~~~text
 orders.eu.payment.created
   │    │      │      │
-  └────┴──────┴──────┴── 4 segment
+  └────┴──────┴──────┴── 4 segments
 ~~~
 
-Ba loại thành phần cần nhớ:
+Three token types to remember:
 
-1. **Literal** như `orders` hoặc `work`: phải khớp tên segment tương ứng.
-2. **`*`**: khớp **đúng một** segment.
-3. **`#`**: khớp **không hoặc nhiều** segment. Trong thực hành, thường dùng làm phần hậu tố mở rộng, chẳng hạn `orders.#`.
+1. **Literal** such as `orders` or `work`: must match the corresponding segment name.
+2. **`*`**: matches **exactly one** segment.
+3. **`#`**: matches **zero or more** segments. In practice, commonly used as an open suffix such as `orders.#`.
 
-Các ký tự và dấu phân tách có thể được cấu hình lại tại phần `wildcard-addresses` của Artemis. Phần lớn ví dụ sử dụng mặc định `.`, `*`, `#`; nếu hệ thống thay đổi quy ước, phải sửa bảng khớp cho phù hợp. Không mang cú pháp `>` của ActiveMQ Classic sang Artemis.
+Wildcard characters and delimiters can be reconfigured in Artemis's `wildcard-addresses` section. Most examples assume the defaults `.`, `*`, `#`; if a system alters those conventions, adjust the matching table accordingly. Do not carry ActiveMQ Classic's `>` syntax over to Artemis.
 
-### 4.2. Bảng kiểm tra khớp
+### 4.2. Match verification table
 
-| Mẫu trong `match` | Address | Kết quả | Giải thích |
+| Pattern in `match` | Address | Result | Explanation |
 |---|---|---|---|
-| `#` | `orders.work` | Khớp | Mẫu bao phủ mọi đường tên |
-| `orders.work` | `orders.work` | Khớp | Tên chính xác |
-| `orders.work` | `orders.WORK` | Không | Chữ hoa/thường khác nhau |
-| `orders.*` | `orders.work` | Khớp | `*` đại diện một segment |
-| `orders.*` | `orders.eu.work` | Không | Có hai segment phía sau `orders` |
-| `orders.#` | `orders.work` | Khớp | `#` bao phủ hậu tố |
-| `orders.#` | `orders.eu.payment.work` | Khớp | Hậu tố có nhiều cấp |
-| `orders.#` | `payments.work` | Không | Segment đầu khác |
-| `orders.*.created` | `orders.eu.created` | Khớp | Một segment ở giữa |
-| `orders.*.created` | `orders.eu.payment.created` | Không | Nhiều hơn một segment ở giữa |
-| `orders.eu.#` | `orders.eu.payment.created` | Khớp | Tiền tố cụ thể rồi tới hậu tố mở |
-| `orders.eu.#` | `orders.us.payment.created` | Không | Segment `eu` khác `us` |
+| `#` | `orders.work` | Match | Catch-all pattern covering all names |
+| `orders.work` | `orders.work` | Match | Exact name |
+| `orders.work` | `orders.WORK` | No | Case differs |
+| `orders.*` | `orders.work` | Match | `*` represents one segment |
+| `orders.*` | `orders.eu.work` | No | Two segments follow `orders` |
+| `orders.#` | `orders.work` | Match | `#` covers suffix |
+| `orders.#` | `orders.eu.payment.work` | Match | Multi-level suffix |
+| `orders.#` | `payments.work` | No | First segment differs |
+| `orders.*.created` | `orders.eu.created` | Match | One middle segment |
+| `orders.*.created` | `orders.eu.payment.created` | No | More than one middle segment |
+| `orders.eu.#` | `orders.eu.payment.created` | Match | Specific prefix then open suffix |
+| `orders.eu.#` | `orders.us.payment.created` | No | Segment `eu` differs from `us` |
 
-Vì `#` có thể khớp **0 segment**, một số trường hợp biên như tên bằng đúng tiền tố cần được kiểm tra trên phiên bản/cấu hình sử dụng. Với yêu cầu quan trọng, khai báo entry exact cho `orders` thay vì dựa vào suy luận về `orders.#`.
+Because `#` can match **0 segments**, edge cases such as a name equal to just the prefix should be tested on your specific version/config. For critical requirements, declare an exact entry for `orders` instead of relying on assumptions about `orders.#`.
 
-Ví dụ, `orders.*` không phải là toán tử “chuỗi bắt đầu bằng `orders.`” theo nghĩa regex: nó chỉ khớp **một cấp** sau dấu chấm. Để khớp mọi hậu tố có nhiều cấp, dùng `orders.#`.
+For example, `orders.*` is not a regex-style "string starting with `orders.`": it matches **only one level** after the dot. To match multi-level suffixes, use `orders.#`.
 
-### 4.3. Wildcard ở address settings khác wildcard routing
+### 4.3. Wildcards in address settings differ from wildcard routing
 
-Artemis còn hỗ trợ wildcard trong **định tuyến địa chỉ**: một queue hoặc subscription có thể dùng address pattern phù hợp tùy cấu hình wildcard routing. Đây là cơ chế khác với việc chọn address-setting theo `match`:
+Artemis also supports wildcards in **address routing**: a queue or subscription can use a matching address pattern depending on wildcard routing configuration. That is different from selecting an address-setting via `match`:
 
-- `<address-setting match="orders.#">` là **phạm vi của cấu hình quản lý address**.
-- Một địa chỉ hoặc subscription dùng wildcard là **quy tắc nhận/định tuyến message**.
-- `<security-setting match="orders.#">` là **phạm vi áp dụng quyền**, nằm trong kho cấu hình bảo mật riêng.
+- `<address-setting match="orders.#">` is the **scope of address management settings**.
+- An address or subscription using a wildcard is a **message routing/receiving rule**.
+- `<security-setting match="orders.#">` is the **permission scope**, living in a separate security configuration store.
 
-Cả ba có thể dùng cú pháp wildcard tương tự, nhưng không có cùng tác dụng. Một `address-setting` khớp tên **không tự subscribe vào mọi message** của nhóm `orders`.
+All three can use similar wildcard syntax, yet they do not have the same effect. A matching `address-setting` **does not automatically subscribe to all messages** in the `orders` group.
 
-## 5. Độ cụ thể, giá trị được chọn và cơ chế bổ sung thuộc tính
+## 5. Specificity, selected values, and hierarchical merging
 
-### 5.1. Khớp từ rộng đến hẹp
+### 5.1. Broad-to-narrow matching
 
-Giả sử khai báo:
+Suppose we declare:
 
 ~~~xml
 <address-settings>
@@ -169,22 +169,22 @@ Giả sử khai báo:
 </address-settings>
 ~~~
 
-Đối với tên `orders.work`, có ba mẫu cùng khớp: `#`, `orders.#` và `orders.work`. Tên exact cụ thể nhất, nên giá trị `max-delivery-attempts=3` và `redelivery-delay=2000` được ưu tiên.
+For `orders.work`, three patterns match: `#`, `orders.#`, and `orders.work`. The exact name is most specific, so `max-delivery-attempts=3` and `redelivery-delay=2000` take precedence.
 
-| Address thực | Các mẫu khớp | Giá trị tối đa delivery | Redelivery delay |
+| Actual address | Matching patterns | Max delivery attempts | Redelivery delay |
 |---|---|---:|---:|
-| `orders.work` | `#`, `orders.#`, `orders.work` | 3 | 2.000 ms |
-| `orders.events` | `#`, `orders.#` | 5 | 1.000 ms |
-| `orders.eu.payment` | `#`, `orders.#` | 5 | 1.000 ms |
+| `orders.work` | `#`, `orders.#`, `orders.work` | 3 | 2,000 ms |
+| `orders.events` | `#`, `orders.#` | 5 | 1,000 ms |
+| `orders.eu.payment` | `#`, `orders.#` | 5 | 1,000 ms |
 | `payments.work` | `#` | 10 | 0 ms |
 
-Trong các trường hợp trên, mẫu lồng nhau có quan hệ cụ thể rõ ràng. Khi có hai mẫu **chéo nhau**, ví dụ `orders.*.retry` và `orders.eu.#` cùng khớp `orders.eu.retry`, không nên dựa vào vị trí các thẻ XML để suy đoán. Hãy kiểm tra effective settings trên broker theo phiên bản thật, hoặc thêm một quy tắc exact nhằm ghi rõ ý định.
+In these cases, nested patterns have clear specificity relationships. When two patterns **cross over**, such as `orders.*.retry` and `orders.eu.#` both matching `orders.eu.retry`, do not rely on XML tag order to guess. Inspect effective settings on the actual broker version, or add an exact rule to state intent explicitly.
 
-### 5.2. Điểm khác với kiểu “chọn một policy”: Artemis có phân cấp giá trị
+### 5.2. Unlike "pick one policy": Artemis merges settings hierarchically
 
-Artemis quản lý address settings bằng **kho cấu hình phân cấp**. Với các property hỗ trợ cơ chế bổ sung, một setting cụ thể có thể nhận **giá trị còn thiếu** từ các entry rộng hơn; giá trị được chỉ rõ ở mức cụ thể hơn sẽ được ưu tiên.
+Artemis manages address settings via a **hierarchical settings repository**. For properties supporting fallback, a more specific setting can inherit **omitted values** from broader matching entries; values specified at a more specific level take precedence.
 
-Xét:
+Consider:
 
 ~~~xml
 <address-settings>
@@ -204,18 +204,18 @@ Xét:
 </address-settings>
 ~~~
 
-Cấu hình hiệu lực cần kỳ vọng và kiểm tra đối với `orders.work`:
+Effective settings to expect and verify for `orders.work`:
 
-- `max-delivery-attempts=3`: được khai báo tại exact match.
-- `redelivery-delay=1000`: entry exact không khai báo, nên giá trị cụ thể phù hợp của `orders.#` có thể được bổ sung.
-- `dead-letter-address=DLQ`: từ `orders.#`.
-- Những thuộc tính chưa khai báo ở đâu vẫn theo giá trị mặc định/thiết lập được hỗ trợ của broker.
+- `max-delivery-attempts=3`: declared at the exact match.
+- `redelivery-delay=1000`: omitted at exact match, so the more specific matching value from `orders.#` is inherited.
+- `dead-letter-address=DLQ`: from `orders.#`.
+- Properties declared nowhere fall back to broker defaults/supported settings.
 
-**Không coi một `address-setting` là văn bản kế thừa XML thuần túy.** Việc bổ sung xảy ra theo cơ chế repository và cách từng thuộc tính được biểu diễn trong phiên bản Artemis. Muốn bảo đảm một giá trị vận hành quan trọng, nên khai báo tường minh ở entry quan trọng và kiểm tra **effective settings** khi triển khai.
+**Do not treat an `address-setting` as pure XML text inheritance.** Merging happens through the settings repository and how each property is represented in your Artemis version. To guarantee critical operational values, declare them explicitly on critical entries and inspect **effective settings** at deployment.
 
-### 5.3. Tránh cấu hình chồng chéo khó kiểm chứng
+### 5.3. Avoiding overlapping configurations that are hard to verify
 
-Ví dụ:
+Example:
 
 ~~~xml
 <address-setting match="orders.eu.#">
@@ -226,7 +226,7 @@ Ví dụ:
 </address-setting>
 ~~~
 
-Address `orders.eu.retry` phù hợp với cả hai. Thay vì ngầm cho rằng entry “viết sau thắng”, hãy khai báo chủ ý:
+Address `orders.eu.retry` matches both. Instead of implicitly assuming "last entry wins", declare intent explicitly:
 
 ~~~xml
 <address-setting match="orders.eu.retry">
@@ -234,22 +234,22 @@ Address `orders.eu.retry` phù hợp với cả hai. Thay vì ngầm cho rằng 
 </address-setting>
 ~~~
 
-hoặc chuẩn hóa tên để các nhóm ít giao nhau. Nếu muốn dùng phân cấp để đặt defaults, ưu tiên cấu trúc dễ đọc `# → orders.# → orders.work`. Khi review thay đổi, lập một ma trận address thật và giá trị hiệu lực mong đợi như bảng ở trên.
+or standardize naming so groups rarely overlap. When using hierarchy for defaults, prefer clean trees like `# → orders.# → orders.work`. When reviewing changes, build a matrix of real addresses and expected effective values like the table above.
 
-## 6. Ví dụ cấu hình Artemis theo phạm vi nghiệp vụ
+## 6. Example Artemis configuration by business scope
 
-Đây là **đoạn trong phần tử `<core>`** của `broker.xml`, dùng cho lab và cần ghép vào bộ khung cấu hình hợp lệ đúng phiên bản. Đoạn này cố ý khai báo address/queue từ trước để có thể tắt auto-create cho nhóm `orders`.
+This is a **snippet inside `<core>`** of `broker.xml` for a lab, to be integrated into a valid version-appropriate configuration frame. It intentionally pre-declares addresses/queues so auto-create can be disabled for the `orders` group.
 
 ~~~xml
 <addresses>
-  <!-- Queue công việc xử lý theo anycast -->
+  <!-- Work queue processed via anycast -->
   <address name="orders.work">
     <anycast>
       <queue name="orders.work" durable="true"/>
     </anycast>
   </address>
 
-  <!-- Một sự kiện được gửi đến hai queue subscription -->
+  <!-- One event sent to two subscription queues -->
   <address name="orders.events">
     <multicast>
       <queue name="billing.events" durable="true"/>
@@ -257,7 +257,7 @@ hoặc chuẩn hóa tên để các nhóm ít giao nhau. Nếu muốn dùng phâ
     </multicast>
   </address>
 
-  <!-- Các đích dành cho điều tra message lỗi và quá hạn -->
+  <!-- Destinations for investigating failed and expired messages -->
   <address name="DLQ">
     <anycast>
       <queue name="DLQ" durable="true"/>
@@ -271,13 +271,13 @@ hoặc chuẩn hóa tên để các nhóm ít giao nhau. Nếu muốn dùng phâ
 </addresses>
 
 <address-settings>
-  <!-- Mặc định chung cho các address chưa được đặc tả -->
+  <!-- General default for unspecified addresses -->
   <address-setting match="#">
     <max-delivery-attempts>10</max-delivery-attempts>
     <redelivery-delay>0</redelivery-delay>
   </address-setting>
 
-  <!-- Phạm vi các address nghiệp vụ orders -->
+  <!-- Scope for orders business addresses -->
   <address-setting match="orders.#">
     <dead-letter-address>DLQ</dead-letter-address>
     <expiry-address>ExpiryQueue</expiry-address>
@@ -289,7 +289,7 @@ hoặc chuẩn hóa tên để các nhóm ít giao nhau. Nếu muốn dùng phâ
     <auto-create-queues>false</auto-create-queues>
   </address-setting>
 
-  <!-- Riêng orders.work cần giãn cách retry lâu hơn và ít lần -->
+  <!-- Specifically orders.work needs longer retry backoff and fewer attempts -->
   <address-setting match="orders.work">
     <max-delivery-attempts>3</max-delivery-attempts>
     <redelivery-delay>2000</redelivery-delay>
@@ -297,60 +297,60 @@ hoặc chuẩn hóa tên để các nhóm ít giao nhau. Nếu muốn dùng phâ
 </address-settings>
 ~~~
 
-### 6.1. Phân tích hiệu lực theo tên
+### 6.1. Effective settings analysis by name
 
-| Address | Các setting cần chú ý | Nguồn khai báo |
+| Address | Notable settings | Declaration source |
 |---|---|---|
-| `orders.work` | Tối đa 3 lần, delay 2 giây | Exact `orders.work` |
-| `orders.work` | DLQ/expiry, 100 MiB và paging, không auto-create | Nhóm `orders.#` bổ sung thuộc tính không được exact khai báo |
-| `orders.events` | Tối đa 5 lần, delay 1 giây; DLQ/expiry; paging | Nhóm `orders.#` |
-| `DLQ` | Default retry 10 lần, delay 0 | `#`; không nhận DLQ của nhóm `orders` |
-| `ExpiryQueue` | Default retry 10 lần, delay 0 | `#` |
-| `payments.work` (nếu có) | Default retry 10 lần, delay 0 | `#` |
+| `orders.work` | Max 3 attempts, 2s delay | Exact `orders.work` |
+| `orders.work` | DLQ/expiry, 100 MiB and paging, no auto-create | `orders.#` fills in properties omitted by exact match |
+| `orders.events` | Max 5 attempts, 1s delay; DLQ/expiry; paging | `orders.#` |
+| `DLQ` | Default 10 retries, 0 delay | `#`; does not inherit `orders` group DLQ |
+| `ExpiryQueue` | Default 10 retries, 0 delay | `#` |
+| `payments.work` (if any) | Default 10 retries, 0 delay | `#` |
 
-Điểm dễ bỏ sót: queue `billing.events` **thuộc address `orders.events`**, nên các giá trị address settings được tra cứu theo `orders.events`. Đổi tên queue từ `billing.events` sang `billing-v2.events` không khiến broker tự chọn một `address-setting match="billing.#"`.
+Easily missed detail: queue `billing.events` **belongs to address `orders.events`**, so address settings are looked up by `orders.events`. Renaming the queue from `billing.events` to `billing-v2.events` does not make the broker match `<address-setting match="billing.#">`.
 
-### 6.2. DLQ và expiry cần tồn tại theo routing phù hợp
+### 6.2. DLQ and expiry must exist with proper routing
 
-Ở ví dụ này:
+In this example:
 
-- `DLQ` và `ExpiryQueue` là **address riêng** có queue anycast để lưu message được broker chuyển tới.
-- `dead-letter-address` dùng khi message vượt giới hạn delivery/redelivery theo chính sách.
-- `expiry-address` dùng khi message hết hạn theo TTL/expiration.
-- Khi một message đi vào DLQ, nó nằm ở **đích khác** so với `orders.work`; trong ví dụ đích DLQ không bắt đầu bằng `orders.` nên không nhận cùng policy nhóm `orders.#`.
+- `DLQ` and `ExpiryQueue` are **separate addresses** with anycast queues holding messages moved by the broker.
+- `dead-letter-address` is used when messages exceed delivery/redelivery limits per policy.
+- `expiry-address` is used when messages expire per TTL/expiration.
+- Once a message enters `DLQ`, it resides at a **different destination** than `orders.work`; in this example `DLQ` does not start with `orders.` so it does not receive `orders.#` policies.
 
-Cần thiết kế riêng quyền truy cập và cách xử lý message trong DLQ/expiry. Không để consumer vận hành tự động replay tất cả message DLQ mà không phân biệt nguyên nhân lỗi và kiểm tra idempotency.
+Design access permissions and handling for DLQ/expiry separately. Do not let operational consumers blindly replay all DLQ messages without distinguishing failure causes and verifying idempotency.
 
-### 6.3. Auto-create false có hệ quả với JMS subscriber
+### 6.3. Setting auto-create false affects JMS subscribers
 
-Cấu hình:
+Configuring:
 
 ~~~xml
 <auto-create-addresses>false</auto-create-addresses>
 <auto-create-queues>false</auto-create-queues>
 ~~~
 
-hạn chế việc broker tự tạo address/queue cho các tên khớp. Đây là cách phát hiện lỗi chính tả destination và kiểm soát vòng đời tài nguyên trong lab có queue khai báo sẵn.
+restricts the broker from auto-creating addresses/queues for matching names. This catches destination typos and controls resource lifecycles in labs with pre-declared queues.
 
-Tuy nhiên, **JMS durable topic subscriptions có thể cần tạo queue nội bộ**. Nếu ứng dụng dùng API tự tạo durable subscription trên `orders.events` mà `auto-create-queues=false`, hành vi sẽ phụ thuộc phiên bản, quyền và mô hình tạo subscription. Bạn phải **tạo queue phù hợp trước hoặc điều chỉnh policy** theo phương án đã chọn; đừng bật cấm tự tạo và đồng thời giả định mọi subscription tạo động vẫn hoạt động.
+However, **JMS durable topic subscriptions may need to create internal queues**. If an application uses the API to dynamically create a durable subscription on `orders.events` while `auto-create-queues=false`, behavior depends on version, permissions, and subscription creation model. You must **pre-create appropriate queues or adjust policies** for your chosen approach; do not block auto-creation while assuming dynamic subscriptions still work.
 
-Trong ví dụ đã chủ động khai báo `billing.events` và `email.events`. Consumer đọc queue tương ứng bằng FQQN, nên không cần tạo một durable subscription mới bằng cách gọi JMS `createDurableConsumer`.
+In the example, `billing.events` and `email.events` are proactively declared. Consumers read those queues via FQQN, so there is no need to create a new durable subscription by calling JMS `createDurableConsumer`.
 
-## 7. Phạm vi của address settings: những gì được điều chỉnh và những gì không
+## 7. Scope of address settings: what they govern and what they do not
 
-### 7.1. Tác động theo address, không phải mỗi consumer
+### 7.1. Impact is per address, not per consumer
 
-Một address multicast có ba queue cho ba nhóm. `max-size-bytes` và `address-full-policy` là chính sách quản lý **dung lượng/tắc nghẽn ở phạm vi address**, không phải ba hạn mức riêng biệt tự động bằng nhau cho ba queue.
+Suppose a multicast address has three queues for three teams. `max-size-bytes` and `address-full-policy` govern **capacity/congestion at the address level**, not three separate equal quotas per queue.
 
-Nếu queue Billing chậm và tồn đọng kéo dài, nó vẫn có thể gây paging hoặc áp lực tài nguyên cho address `orders.events` và cả broker. Việc Email xử lý nhanh không có nghĩa limit memory của address sẽ không bị chạm.
+If Billing's queue is slow and builds a sustained backlog, it can still trigger paging or resource pressure for address `orders.events` and the whole broker. Email processing quickly does not mean the address memory limit cannot be hit.
 
-Đối với cấu hình cần cách ly dung lượng hoặc retry giữa hai nghiệp vụ, cân nhắc thiết kế **address tách biệt**, hoặc những thuộc tính có thể đặt trực tiếp ở queue và cơ chế phân phối phù hợp. Đừng kỳ vọng đặt hai `address-setting match="billing.#"` và `match="email.#"` sẽ chia tách chính sách của hai queue cùng nằm dưới `orders.events`.
+When configurations require isolating capacity or retries between two business domains, consider **separate addresses**, or properties configurable directly at the queue level and appropriate distribution patterns. Do not expect `<address-setting match="billing.#">` and `match="email.#">` to split policies between two queues sharing `orders.events`.
 
-### 7.2. Không thay đổi routing type chỉ bằng `match`
+### 7.2. `match` alone does not change routing type
 
-Anycast hay multicast là lựa chọn routing của address và queue; address settings chỉ có thể ảnh hưởng **mặc định khi tạo đích**, ví dụ `default-address-routing-type` hoặc `default-queue-routing-type`, nếu thiếu khai báo rõ và version hỗ trợ.
+Anycast vs. multicast is a routing choice of addresses and queues; address settings only influence **defaults when creating destinations**, such as `default-address-routing-type` or `default-queue-routing-type`, when explicit declarations are absent and the version supports them.
 
-Khi đã khai báo:
+Once declared:
 
 ~~~xml
 <address name="orders.events">
@@ -361,93 +361,93 @@ Khi đã khai báo:
 </address>
 ~~~
 
-việc `orders.events` khớp `orders.#` không biến hai queue thành anycast, không tự tạo thêm nhóm fan-out và không thay selector/filter của consumer.
+matching `orders.events` against `orders.#` does not convert those two queues to anycast, does not auto-create extra fan-out groups, and does not alter consumer selectors/filters.
 
-### 7.3. Security, routing và queue filter thuộc phạm vi khác
+### 7.3. Security, routing, and queue filters belong to different scopes
 
-| Nhu cầu | Nơi thường cấu hình | Vì sao không nhầm với `address-settings` |
+| Need | Where typically configured | Why not to confuse with `address-settings` |
 |---|---|---|
-| Cho phép user gửi/đọc/tạo queue | `security-settings`, roles, security manager | Kiểm soát **quyền** |
-| Đặt anycast/multicast và queue | `addresses` hoặc thao tác quản trị | Kiểm soát **đường phân phối** |
-| Chỉ nhận message có thuộc tính nhất định | Queue filter / JMS selector | Kiểm soát **message nào đủ điều kiện nhận** |
-| Chuyển hoặc nhân luồng qua một địa chỉ khác | Divert và cấu hình routing liên quan | Kiểm soát **đường chuyển message** |
-| Retry, expiry, DLQ, paging, auto-create theo address | `address-settings` | Kiểm soát **hành vi broker đối với address** |
+| Allow users to send/read/create queues | `security-settings`, roles, security manager | Controls **permissions** |
+| Set anycast/multicast and queues | `addresses` or admin operations | Controls **distribution paths** |
+| Receive only messages with specific properties | Queue filter / JMS selector | Controls **which messages are eligible** |
+| Redirect or copy streams to another address | Divert and related routing config | Controls **message forwarding paths** |
+| Retries, expiry, DLQ, paging, auto-create per address | `address-settings` | Controls **broker behavior for the address** |
 
-Cùng một mẫu wildcard có thể xuất hiện trong `address-settings` và `security-settings`, nhưng hai cấu hình nằm trong **hai hệ tra cứu khác nhau**. Một setting khớp không tự cấp quyền gửi hay tiêu thụ.
+The same wildcard pattern may appear in both `address-settings` and `security-settings`, yet they reside in **two separate lookup systems**. A matching setting does not grant permission to send or consume.
 
-### 7.4. Queue Name và FQQN
+### 7.4. Queue names and FQQN
 
-Artemis có cú pháp **Fully Qualified Queue Name** thường ở dạng `address::queue`, ví dụ:
+Artemis has **Fully Qualified Queue Name** syntax typically formatted as `address::queue`, for example:
 
 ~~~text
 orders.events::billing.events
 ~~~
 
-Cú pháp này giúp client chỉ định queue cụ thể khi protocol hỗ trợ. Trong `<address-setting match="...">`, **hãy khớp tên address `orders.events`**, không ghi `match="orders.events::billing.events"` để kỳ vọng chỉ áp dụng cho Billing.
+This syntax lets clients specify an exact queue when supported by the protocol. In `<address-setting match="...">`, **match the address name `orders.events`**; do not write `match="orders.events::billing.events"` expecting it to apply only to Billing.
 
-## 8. Bốn nhóm setting cần hiểu bằng hành vi
+## 8. Four setting groups to understand by behavior
 
-### 8.1. Redelivery: vì sao một message quay lại?
+### 8.1. Redelivery: why does a message come back?
 
-Giả sử consumer dùng **transacted JMS session** và xử lý lỗi nên gọi rollback:
+Suppose a consumer uses a **transacted JMS session** and hits an error so it rolls back:
 
 ~~~text
 orders.work
-  delivery #1  -> xử lý lỗi -> rollback
-  chờ 2.000 ms
-  delivery #2  -> xử lý lỗi -> rollback
-  chờ 2.000 ms
-  delivery #3  -> xử lý lỗi -> rollback
-  ... chính sách chuyển sang DLQ khi tới ngưỡng
+  delivery #1  -> processing error -> rollback
+  wait 2,000 ms
+  delivery #2  -> processing error -> rollback
+  wait 2,000 ms
+  delivery #3  -> processing error -> rollback
+  ... policy moves to DLQ upon reaching threshold
 ~~~
 
-Với `match="orders.work"` và `max-delivery-attempts=3` trong ví dụ, số lần giao được kiểm soát theo chính sách broker và trạng thái message. Sau ngưỡng, message có thể được đưa tới `DLQ` đã cấu hình ở nhóm `orders.#`.
+With `match="orders.work"` and `max-delivery-attempts=3` in the example, delivery count is governed by broker policy and message state. After hitting the threshold, the message can be moved to `DLQ` configured under `orders.#`.
 
-Phân biệt:
+Distinguish:
 
-- **ACK / commit**: message đã hoàn thành với queue.
-- **Rollback / session recovery**: message có thể được giao lại, tùy policy.
-- **Redelivery delay**: khoảng trễ trước lần giao tiếp theo.
-- **DLQ**: địa chỉ xử lý lỗi khi không tiếp tục giao bình thường.
-- **JMSXDeliveryCount**: thuộc tính hỗ trợ quan sát số lần delivery; không phải khóa chống xử lý trùng của nghiệp vụ.
+- **ACK / commit**: message is finished on the queue.
+- **Rollback / session recovery**: message can be redelivered, depending on policy.
+- **Redelivery delay**: wait interval before the next delivery attempt.
+- **DLQ**: error destination when normal delivery stops.
+- **JMSXDeliveryCount**: property for observing delivery attempts; not a business deduplication key.
 
-Nếu consumer ghi dữ liệu vào database thành công rồi crash **trước ACK**, broker có thể giao lại. Hệ thống vẫn cần idempotency key như `eventId` hoặc `orderId`; thay `max-delivery-attempts` không giải quyết được duplicate ở tầng nghiệp vụ.
+If a consumer commits data to a database and crashes **before ACK**, the broker can redeliver. The system still needs an idempotency key like `eventId` or `orderId`; changing `max-delivery-attempts` does not prevent business-level duplicates.
 
-### 8.2. Expiry: thời gian sống không đồng nghĩa với số lần retry
+### 8.2. Expiry: time-to-live is not retry count
 
-TTL (time-to-live) do producer đặt hoặc chính sách broker quyết định thời điểm message hết hạn. Một message chưa kịp xử lý nhưng **hết TTL** có thể được chuyển tới `expiry-address` hoặc bị loại theo cấu hình.
+TTL (time-to-live) set by the producer or broker policy determines when a message expires. A message not yet processed that **exceeds TTL** can be routed to `expiry-address` or dropped per configuration.
 
-Ví dụ producer gửi thông điệp giữ tối đa 60 giây; consumer ngắt 3 phút. Dù queue durable, thông điệp quá hạn không được xem như message bình thường còn hiệu lực khi consumer trở lại.
+For example, a producer sends a message valid for at most 60 seconds; the consumer disconnects for 3 minutes. Even on a durable queue, the expired message is not treated as a normal valid message when the consumer returns.
 
-**Phân biệt DLQ và expiry:** DLQ thường do thất bại nhiều lần; expiry do thời hạn đã hết. Nếu cần điều tra cả hai, khai báo đích riêng và theo dõi metric riêng.
+**Distinguish DLQ and expiry:** DLQ typically results from repeated delivery failures; expiry results from elapsed lifetime. To investigate both clearly, configure separate destinations and monitor separate metrics.
 
-### 8.3. Paging: áp lực bộ nhớ của address
+### 8.3. Paging: address memory pressure
 
-Giả sử `orders.events` sử dụng:
+Suppose `orders.events` uses:
 
 ~~~xml
 <max-size-bytes>104857600</max-size-bytes>
 <address-full-policy>PAGE</address-full-policy>
 ~~~
 
-Khi lượng dữ liệu do address quản lý vượt ngưỡng áp dụng, broker có thể chuyển sang **paging** để quản lý backlog thông qua đĩa. Điều này **không có nghĩa** rằng 100 MiB là dung lượng tổng tối đa trên disk hoặc message sẽ bị xóa khi vượt mức.
+When data managed by the address exceeds the threshold, the broker can switch to **paging** to offload backlog to disk. This **does not mean** 100 MiB is the total disk limit or that messages are deleted past that mark.
 
-Những kiểu chính sách khi address đầy như PAGE/BLOCK/FAIL/DROP (tùy phiên bản và cấu hình) thể hiện các quyết định khác nhau: ghi backlog ra paging store, chặn sender, báo lỗi hoặc bỏ message theo chính sách. Không chọn chỉ dựa vào throughput danh nghĩa. Đo thêm độ trễ producer, queue lag, tốc độ ACK, kích thước paging store và disk free.
+Address-full policies like PAGE/BLOCK/FAIL/DROP (depending on version and config) express different trade-offs: spilling backlog to a paging store, blocking senders, failing sends, or dropping messages per policy. Do not choose based on nominal throughput alone; measure producer latency, queue lag, ACK rate, paging store size, and free disk space.
 
-### 8.4. Auto-create/auto-delete: kiểm soát vòng đời tài nguyên
+### 8.4. Auto-create/auto-delete: controlling resource lifecycles
 
-Cấu hình theo address có thể quyết định broker được tự tạo address/queue hay tự xóa tài nguyên không còn được dùng. Hai rủi ro trái ngược:
+Address-level settings can determine whether the broker auto-creates addresses/queues or auto-deletes unused resources. Two opposing risks:
 
-- **Auto-create quá rộng**: lỗi chính tả `orders.wrok` có thể tạo đích khác, producer vẫn gửi được nhưng consumer không bao giờ đọc.
-- **Auto-create quá chặt**: ứng dụng trông chờ tạo queue/subscription động có thể không khởi tạo được.
+- **Overly broad auto-create**: a typo `orders.wrok` can create a separate destination; producers send successfully while consumers never read it.
+- **Overly strict auto-create**: applications expecting dynamic queue/subscription creation may fail to initialize.
 
-Các policy auto-delete cần được dùng cẩn thận cho durable subscriptions và queue có backlog. Consumer tắt không có nghĩa backlog không còn giá trị. Đánh giá quy trình tạo tài nguyên bằng cấu hình tĩnh, lệnh quản trị hoặc cơ chế provisioning của ứng dụng thay vì tùy tiện cho phép/khóa tự tạo ở mọi môi trường.
+Auto-delete policies must be applied carefully to durable subscriptions and queues holding backlogs. A consumer shutting down does not mean its backlog is worthless. Review resource provisioning via static config, admin commands, or application provisioning mechanisms rather than arbitrarily enabling or locking auto-create across every environment.
 
-## 9. Ví dụ Java JMS thử redelivery trên `orders.work`
+## 9. Java JMS example testing redelivery on `orders.work`
 
-Ví dụ này dùng **Jakarta JMS** (package `jakarta.jms`) và Artemis Jakarta client; dependency điển hình là `org.apache.activemq:artemis-jakarta-client`. Chọn phiên bản tương thích broker, JDK và BOM của dự án. Không trộn `javax.jms` và `jakarta.jms` trong cùng mã.
+This example uses **Jakarta JMS** (`jakarta.jms` package) and the Artemis Jakarta client; the typical dependency is `org.apache.activemq:artemis-jakarta-client`. Choose a version compatible with your broker, JDK, and project BOM. Do not mix `javax.jms` and `jakarta.jms` in the same code.
 
-Giả định Artemis lab đã chạy cấu hình ở mục 6 trên port `61616`, user `app` có quyền gửi/nhận `orders.work`, và queue đang rỗng để dễ quan sát. Mã gửi một message PERSISTENT, sau đó rollback lần đầu và commit ở lần giao tiếp theo.
+Assume the lab Artemis broker is running the Section 6 configuration on port `61616`, user `app` has send/receive permissions on `orders.work`, and the queue starts empty for clear observation. The code sends one PERSISTENT message, rolls back the first delivery, and commits on the second delivery.
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -475,9 +475,9 @@ public final class ArtemisAddressSettingsProbe {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(
                         "tcp://localhost:61616",
-                        "app", "lab-secret"); // Chỉ dùng giá trị giả trong lab
+                        "app", "lab-secret"); // Dummy lab credentials only
 
-        // Producer: một message persistent với TTL đủ lâu cho lab.
+        // Producer: one persistent message with long enough TTL for the lab.
         try (JMSContext producer =
                      factory.createContext(JMSContext.AUTO_ACKNOWLEDGE)) {
             Queue target = producer.createQueue("orders.work");
@@ -487,7 +487,7 @@ public final class ArtemisAddressSettingsProbe {
                     .send(target, "orderId=O-1001");
         }
 
-        // Consumer: transacted session, lần đầu rollback, lần sau commit.
+        // Consumer: transacted session, roll back first, commit next.
         try (JMSContext consumerContext =
                      factory.createContext(Session.SESSION_TRANSACTED)) {
             Queue target = consumerContext.createQueue("orders.work");
@@ -498,9 +498,9 @@ public final class ArtemisAddressSettingsProbe {
                 throw new IllegalStateException("No initial delivery");
             }
             logDelivery("first", first);
-            consumerContext.rollback(); // Chưa xác nhận xử lý thành công
+            consumerContext.rollback(); // Processing not confirmed yet
 
-            // Chính sách orders.work có redelivery-delay 2000 ms.
+            // orders.work policy has redelivery-delay 2000 ms.
             Message second = consumer.receive(10_000L);
             if (second == null) {
                 throw new IllegalStateException("No redelivery");
@@ -513,32 +513,32 @@ public final class ArtemisAddressSettingsProbe {
             }
             String payload = ((TextMessage) second).getText();
             processIdempotently(payload);
-            consumerContext.commit(); // Hoàn tất receive của JMS transaction
+            consumerContext.commit(); // Complete receive in JMS transaction
         }
     }
 
     private static void processIdempotently(String payload) {
-        // Trong production, dùng unique eventId/orderId ở DB.
+        // In production, use unique eventId/orderId in DB.
         System.out.println("Processed " + payload);
     }
 }
 ~~~
 
-Cách diễn giải kết quả:
+How to interpret the results:
 
-1. Message đến `orders.work`, nên broker tra cứu `address-settings` theo address đó, không theo lớp Java hay tên consumer.
-2. Rollback lần đầu khiến message có thể được giao lại sau khoảng delay đã cấu hình.
-3. `commit()` của consumer transaction xác nhận receive trong broker. **Nó không tự gom transaction SQL** nếu `processIdempotently` ghi database.
-4. Nếu consumer rollback cả các lần giao tiếp theo và chạm ngưỡng, message có thể được chuyển tới `DLQ` theo chính sách đã khai báo.
-5. `JMSXDeliveryCount` và thời điểm delivery giúp quan sát thực tế; đừng khẳng định mỗi lần thử luôn cách nhau chính xác 2.000 ms vì scheduling và tải hệ thống gây sai lệch.
+1. The message goes to `orders.work`, so the broker looks up `address-settings` by that address, not by Java class or consumer name.
+2. Rolling back the first attempt allows the message to be redelivered after the configured delay.
+3. The consumer transaction's `commit()` acknowledges the receive in the broker. **It does not automatically wrap SQL transactions** if `processIdempotently` writes to a database.
+4. If the consumer also rolls back subsequent attempts and hits the limit, the message can be moved to `DLQ` per declared policy.
+5. `JMSXDeliveryCount` and delivery timestamps aid live observation; do not assert every attempt is spaced by an exact 2,000 ms because scheduling and system load introduce jitter.
 
-Mã chỉ là một phép thử của **redelivery**, chưa chứng minh mọi thuộc tính trong address-setting đều có hiệu lực. Việc gửi một message nhỏ không kích hoạt paging hay kiểm tra được giới hạn auto-create.
+The code only tests **redelivery**; it does not prove every property in address-setting is active. Sending one small message does not trigger paging or verify auto-create restrictions.
 
-## 10. Bài thực hành: xác định policy hiệu lực trước khi chạy broker
+## 10. Hands-on practice: determining effective policy before running the broker
 
-### Bài A — Ba mức chính sách
+### Exercise A — Three policy tiers
 
-Cho:
+Given:
 
 ~~~xml
 <address-settings>
@@ -563,20 +563,20 @@ Cho:
 </address-settings>
 ~~~
 
-Hãy dự đoán giá trị `max-delivery-attempts`, `redelivery-delay` và `dead-letter-address` cho bốn address:
+Predict `max-delivery-attempts`, `redelivery-delay`, and `dead-letter-address` for four addresses:
 
 | Address | Attempts | Delay | Dead-letter address |
 |---|---:|---:|---|
-| `orders.eu.priority` | 2 | 3.000 ms | `DLQ` |
-| `orders.eu.normal` | 6 | 3.000 ms | `DLQ` |
-| `orders.us.priority` | 6 | 1.500 ms | `DLQ` |
-| `payments.work` | 12 | 0 ms | Không được khai báo trong các entry này |
+| `orders.eu.priority` | 2 | 3,000 ms | `DLQ` |
+| `orders.eu.normal` | 6 | 3,000 ms | `DLQ` |
+| `orders.us.priority` | 6 | 1,500 ms | `DLQ` |
+| `payments.work` | 12 | 0 ms | Not declared in these entries |
 
-**Giải thích:** giá trị được chỉ rõ ở mức cụ thể hơn ưu tiên; thuộc tính không có ở mức exact hoặc nhóm hẹp được bổ sung từ nhóm phù hợp rộng hơn. Tính đúng của bảng cần được xác nhận bằng effective settings trên phiên bản Artemis dùng để vận hành.
+**Explanation:** values explicitly defined at a more specific tier take precedence; properties omitted at exact or narrower tiers are inherited from broader matching tiers. Confirm table accuracy via effective settings on the Artemis version you operate.
 
-### Bài B — Dễ nhầm `*` và `#`
+### Exercise B — Easily confused `*` and `#`
 
-Cho hai mẫu:
+Given two patterns:
 
 ~~~xml
 <address-setting match="orders.*">
@@ -587,16 +587,16 @@ Cho hai mẫu:
 </address-setting>
 ~~~
 
-1. `orders.work` khớp `orders.*`.
-2. `orders.eu.payment` **không** khớp `orders.*` vì có hai segment sau `orders`.
-3. `orders.eu.payment` khớp `orders.eu.#`.
-4. `orders.us.payment` không khớp `orders.eu.#`.
+1. `orders.work` matches `orders.*`.
+2. `orders.eu.payment` does **not** match `orders.*` because two segments follow `orders`.
+3. `orders.eu.payment` matches `orders.eu.#`.
+4. `orders.us.payment` does not match `orders.eu.#`.
 
-Nếu cần một policy bao phủ mọi cấp dưới `orders`, dùng `orders.#`. Với wildcard chéo nhau, bổ sung kiểm thử thay vì dựa vào thứ tự các thẻ XML.
+If a policy needs to cover all levels beneath `orders`, use `orders.#`. With crossing wildcards, add verification tests rather than relying on XML tag order.
 
-### Bài C — Sai phạm vi queue
+### Exercise C — Wrong queue scope
 
-Giả sử:
+Suppose:
 
 ~~~xml
 <address name="orders.events">
@@ -607,7 +607,7 @@ Giả sử:
 </address>
 ~~~
 
-Người viết cấu hình muốn Billing nhận tối đa 2 lần rồi DLQ, Email nhận tối đa 7 lần, nên thêm:
+The config author wants Billing to retry at most 2 times before DLQ and Email at most 7 times, so they add:
 
 ~~~xml
 <address-setting match="billing.#">
@@ -618,68 +618,68 @@ Người viết cấu hình muốn Billing nhận tối đa 2 lần rồi DLQ, E
 </address-setting>
 ~~~
 
-**Phân tích:** hai entry này không tạo chính sách riêng cho queue `billing.events` và `email.events`, vì **address thực của cả hai là `orders.events`**. Bài toán phải được thiết kế lại bằng cách tách address, chuyển message qua cơ chế phân phối phù hợp hoặc dùng cấu hình queue/phương án xử lý tương ứng được hỗ trợ. Không được giả định sửa `match` theo queue name là đủ.
+**Analysis:** these two entries do not create separate policies for `billing.events` and `email.events`, because **the actual address of both is `orders.events`**. The design must be reworked by separating addresses, forwarding messages via an appropriate distribution mechanism, or using supported queue-level configurations/handling. Do not assume matching `match` on queue names suffices.
 
-### Bài D — Kiểm tra paging và auto-create
+### Exercise D — Testing paging and auto-create
 
-1. Dùng cấu hình mục 6, bảo đảm `orders.work` đã được khai báo sẵn.
-2. Thử gửi tới tên sai `orders.wrok`; ghi nhận lỗi/khả năng tự tạo theo Artemis phiên bản đang chạy.
-3. Kiểm tra console/management xem có address/queue sai tên xuất hiện không.
-4. Dùng producer tạo backlog đủ lớn ở một address test được tách khỏi production; theo dõi memory usage và paging, không làm đầy disk.
-5. So sánh với `payments.work` nếu address này đã được khai báo, vì nó chỉ nhận policy mặc định `#` trong ví dụ.
-6. Khởi động lại broker và xác minh các thay đổi cấu hình thực sự được nạp. Đừng suy đoán mọi thuộc tính đã hot reload.
+1. Using the Section 6 config, ensure `orders.work` is pre-declared.
+2. Attempt sending to typoed name `orders.wrok`; record errors/auto-creation behavior on your running Artemis version.
+3. Check the console/management to see if a typoed address/queue appeared.
+4. Use a producer to generate a sizable backlog on a test address isolated from production; monitor memory usage and paging without filling disk.
+5. Compare with `payments.work` if declared, since it only inherits the default `#` policy in the example.
+6. Restart the broker and verify config changes actually loaded. Do not assume all properties hot-reload.
 
-**Kết quả cần giải thích:** việc gửi vào tên sai phải được kiểm soát bằng provisioning/auto-create; một queue tồn đọng nhiều không nhất thiết chịu `max-size-bytes` của address khác; paging là cơ chế backlog, không phải DLQ.
+**Results to explain:** sending to wrong names must be controlled via provisioning/auto-create; a large backlog on one queue does not necessarily hit another address's `max-size-bytes`; paging is a backlog mechanism, not a DLQ.
 
-## 11. Quy trình xác minh address settings trong vận hành
+## 11. Operational workflow for verifying address settings
 
-Khi sửa `broker.xml`, hãy làm theo thứ tự:
+When editing `broker.xml`, follow this order:
 
-**Bước 1 — Xác định chính xác address.** Lấy tên address thực từ cấu hình broker hoặc management. Nếu consumer dùng FQQN `orders.events::billing.events`, địa chỉ dùng để match là `orders.events`.
+**Step 1 — Identify the exact address.** Obtain the real address name from broker configuration or management. If a consumer uses FQQN `orders.events::billing.events`, the address used for matching is `orders.events`.
 
-**Bước 2 — Liệt kê mọi mẫu có thể khớp.** Với `orders.work`, ví dụ `#`, `orders.#` và `orders.work`. Kiểm tra delimiter và ký tự wildcard đã cấu hình, đồng thời so sánh chữ hoa/chữ thường.
+**Step 2 — List all potentially matching patterns.** For `orders.work`, e.g. `#`, `orders.#`, and `orders.work`. Verify configured delimiters and wildcard characters as well as case sensitivity.
 
-**Bước 3 — Lập bảng giá trị hiệu lực.** Ghi rõ thuộc tính khai báo ở exact match và thuộc tính bổ sung từ mức rộng hơn. Tránh hai wildcard chéo nhau mà không có lý do rõ ràng.
+**Step 3 — Build an effective-values table.** Note properties declared at exact match and properties inherited from broader tiers. Avoid two crossing wildcards without a clear reason.
 
-**Bước 4 — Xác nhận cấu hình được nạp.** Tìm đúng broker instance, tệp `etc/broker.xml`, log khởi động và cơ chế áp dụng thay đổi của phiên bản. Thay đổi file không luôn lập tức đổi cấu hình của những address/queue đang hoạt động; cần kiểm tra reload/restart và cách áp dụng runtime.
+**Step 4 — Confirm configuration is loaded.** Locate the exact broker instance, `etc/broker.xml`, startup logs, and the version's change-application mechanism. Editing the file does not always immediately change settings on active addresses/queues; check reload/restart behavior and runtime application.
 
-**Bước 5 — Đọc metric và cấu hình runtime.** Dùng Artemis management API, CLI, JMX hoặc Web Console theo phiên bản để xem addresses, queues, số message ready/delivering, count, retry/DLQ, paging, disk và các tham số đã cấu hình. Khi công cụ có hỗ trợ truy vấn effective address settings, ưu tiên dữ liệu đó thay vì chỉ suy từ XML.
+**Step 5 — Read runtime metrics and config.** Use the Artemis management API, CLI, JMX, or Web Console for your version to inspect addresses, queues, ready/delivering counts, retry/DLQ, paging, disk, and active parameters. When tools support querying effective address settings, prefer that data over inferring from XML alone.
 
-**Bước 6 — Gây lỗi có kiểm soát.** Thử rollback đến ngưỡng, gửi message có TTL ngắn, gửi tới destination typo và tạo backlog với consumer tạm dừng. Quan sát cả producer lẫn consumer. Những thử nghiệm này phải chạy trong lab hoặc môi trường cô lập.
+**Step 6 — Induce controlled failures.** Test rolling back up to the threshold, sending short-TTL messages, sending to typoed destinations, and building backlog with paused consumers. Observe both producers and consumers. Run these tests in a lab or isolated environment.
 
-**Bước 7 — Đảm bảo message không bị xử lý trùng.** Retry và failover có thể làm consumer nhận lại message đã ghi thành công vào database trước lúc ACK. Idempotency key ở ứng dụng vẫn là yêu cầu của giao tiếp bất đồng bộ đáng tin cậy, bất kể chính sách address settings.
+**Step 7 — Prevent duplicate business processing.** Retries and failover can cause consumers to redeliver a message already committed to the database before ACK. Application-level idempotency keys remain mandatory for reliable asynchronous messaging regardless of address settings.
 
-### Những lỗi cấu hình thường gặp
+### Common configuration errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 |---|---|---|
-| `orders.eu.payment` không nhận policy `orders.*` | `*` chỉ khớp một segment | Dùng `orders.#` nếu muốn nhiều cấp |
-| Consumer queue `billing.events` không có retry policy mong muốn | `match` áp dụng theo **address**, không theo queue name | Kiểm tra address gốc hoặc tách address |
-| DLQ trống dù consumer lỗi | Chưa vượt ngưỡng, transaction/ACK sai, không có dead-letter address/queue hợp lệ | Kiểm tra rollback, attempts, DLQ routing và quyền |
-| Message không còn dù queue durable | TTL/expiry hoặc chính sách xóa khác | Kiểm tra expiration, expiry queue và journal |
-| Queue test không được tạo tự động | `auto-create-queues=false` ở policy khớp | Provision queue hoặc đổi policy theo yêu cầu |
-| Producer chậm khi backlog tăng | Paging, store I/O, giới hạn tài nguyên hoặc BLOCK policy | Xem max-size, full policy, disk và consumer lag |
-| Một entry hẹp “thiếu” thuộc tính nhưng vẫn có giá trị | Hierarchical merge / broker default | Đọc effective settings và quy tắc bổ sung |
-| Sửa XML nhưng thử nghiệm không đổi | Chưa nạp cấu hình vào broker/đích đang chạy | Xác minh instance, reload hoặc restart |
-| Artemis không hiểu mẫu `orders.>` | Dùng nhầm wildcard của ActiveMQ Classic | Thay bằng `orders.#` theo cú pháp Artemis |
+| `orders.eu.payment` does not receive `orders.*` policy | `*` matches only one segment | Use `orders.#` if multiple levels are intended |
+| Consumer on `billing.events` lacks expected retry policy | `match` applies to **address**, not queue name | Check parent address or separate addresses |
+| DLQ stays empty despite consumer failures | Threshold not reached, wrong transaction/ACK, invalid DLQ address/queue | Check rollback, attempts, DLQ routing, and permissions |
+| Messages vanish despite durable queue | TTL/expiry or other deletion policy | Check expiration, expiry queue, and journal |
+| Test queue is not auto-created | `auto-create-queues=false` in matching policy | Provision queue or update policy as needed |
+| Producer slows down as backlog grows | Paging, store I/O, resource limits, or BLOCK policy | Check max-size, full policy, disk, and consumer lag |
+| Narrow entry "omits" an attribute yet still has a value | Hierarchical merge / broker default | Inspect effective settings and inheritance rules |
+| Edited XML yet test behavior unchanged | Config not loaded into running broker/destination | Verify instance, reload, or restart |
+| Artemis does not recognize `orders.>` | Mistakenly used ActiveMQ Classic wildcard | Replace with `orders.#` per Artemis syntax |
 
-## 12. Checklist khi thiết kế chính sách theo address
+## 12. Checklist when designing address-level policies
 
-Trước khi phát hành cấu hình Artemis, phải trả lời được:
+Before releasing Artemis configuration, be able to answer:
 
-- **Address nào thực sự tồn tại?** Tách rõ address, queue và tên FQQN phía client.
-- **Naming convention là gì?** Segment, dấu phân tách, chữ hoa/thường có nhất quán không?
-- **Mẫu nào khớp?** `*` đúng một segment, `#` nhiều segment; có tình huống chéo nhau cần entry exact không?
-- **Thuộc tính nào lấy từ đâu?** Exact match, nhóm tiền tố, mặc định `#` hay mặc định của broker?
-- **Phạm vi đúng chưa?** Retry/DLQ theo address, hay thực sự muốn chính sách riêng từng queue?
-- **Routing nào đã định nghĩa?** Anycast/multicast và queue subscription có được provision không?
-- **TTL, DLQ, expiry đã có đường đi hợp lệ chưa?** Các đích và quyền truy cập đã đủ chưa?
-- **Address đầy sẽ làm gì?** PAGE, BLOCK, FAIL hoặc DROP đã được kiểm chứng với workload thật chưa?
-- **Auto-create/delete có ảnh hưởng subscription động không?** Có nguy cơ tạo queue sai tên hoặc xóa backlog không?
-- **Kiểm chứng runtime ra sao?** Có bảng expected settings, log, metric và thí nghiệm rollback/paging không?
+- **Which addresses actually exist?** Clearly distinguish address, queue, and client-side FQQN.
+- **What is the naming convention?** Are segments, delimiters, and casing consistent?
+- **Which patterns match?** `*` for one segment, `#` for multiple segments; are there crossing patterns needing an exact entry?
+- **Where does each attribute come from?** Exact match, prefix group, `#` baseline, or broker default?
+- **Is the scope right?** Should retry/DLQ be per address, or are per-queue policies actually needed?
+- **Which routing is defined?** Are anycast/multicast and subscription queues provisioned?
+- **Do TTL, DLQ, and expiry have valid routes?** Do target destinations and permissions exist?
+- **What happens when an address is full?** Have PAGE, BLOCK, FAIL, or DROP been tested under real workload?
+- **Do auto-create/delete settings affect dynamic subscriptions?** Is there risk of typoed queues or deleted backlogs?
+- **How is runtime verified?** Do you have an expected-settings table, logs, metrics, and rollback/paging tests?
 
-## 13. Tổng kết
+## 13. Summary
 
-`address-settings` là **lớp chính sách quản lý theo tên address** của ActiveMQ Artemis. Với cú pháp mặc định, `*` khớp một segment và `#` khớp số segment mở rộng; các entry cụ thể hơn có thể ghi đè thuộc tính của entry rộng hơn, trong khi giá trị chưa khai báo có thể được bổ sung từ các mức phù hợp khác theo cơ chế phân cấp.
+`address-settings` is ActiveMQ Artemis's **policy layer keyed by address name**. With default syntax, `*` matches one segment and `#` matches an open number of segments; more specific entries can override broader entries, while omitted values can be filled in from matching broader tiers hierarchically.
 
-Thiết kế đúng đòi hỏi ba việc: **xác định address thực**, **vẽ được tập mẫu khớp theo độ cụ thể**, và **xác minh chính sách hiệu lực trên broker**. Khi phân biệt rõ address settings với routing, queue và security, bạn có thể đặt retry, DLQ, expiry, paging và auto-create đúng phạm vi mà vẫn tránh được việc một thay đổi cấu hình làm ảnh hưởng ngoài dự kiến tới các nhóm consumer.
+Sound design requires three practices: **identifying the real address**, **mapping matching patterns by specificity**, and **verifying effective policies on the broker**. By clearly separating address settings from routing, queues, and security, you can configure retries, DLQ, expiry, paging, and auto-create in the right scope without unexpectedly impacting other consumer groups.

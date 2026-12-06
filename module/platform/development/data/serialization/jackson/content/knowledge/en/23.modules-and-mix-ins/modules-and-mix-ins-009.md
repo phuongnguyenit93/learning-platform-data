@@ -1,92 +1,92 @@
-# Đánh giá phần mở rộng mức thấp như bộ sửa serializer và deserializer
+# Evaluating Low-Level Extensions Like Serializer and Deserializer Modifiers
 
-Jackson cung cấp nhiều mức tùy biến khi chuyển đổi giữa Java object và JSON. Ở mức đơn giản, có thể dùng annotation trên class/property, converter hoặc một custom serializer/deserializer cho kiểu cụ thể. Ở mức rộng hơn, **serializer modifier** và **deserializer modifier** cho phép can thiệp vào quá trình Jackson xây dựng bộ chuyển đổi mặc định: thay đổi danh sách property, điều chỉnh builder hoặc bọc serializer/deserializer đã được tạo.
+Jackson provides multiple levels of customization when converting between Java objects and JSON. At a simple level, you can use annotations on classes/properties, converters, or a custom serializer/deserializer for a specific type. At a broader level, **serializer modifiers** and **deserializer modifiers** allow intervening in how Jackson constructs default converters: altering property lists, adjusting builders, or wrapping already-created serializers/deserializers.
 
-Các extension point mức thấp này hữu ích khi một quy tắc cần áp dụng có hệ thống cho nhiều model, hoặc khi cần thay đổi cách databinding mặc định được lắp ráp mà annotation đơn lẻ không diễn đạt đủ. Tuy nhiên, chúng cũng làm cấu hình phụ thuộc sâu hơn vào pipeline nội bộ của databind, tăng phạm vi ảnh hưởng và khó dự đoán khi nhiều module cùng can thiệp.
+These low-level extension points are useful when a rule must be applied systematically across many models, or when you need to change how default databinding is assembled in ways single annotations cannot express. However, they also couple configuration more deeply to databind's internal pipeline, widen the blast radius, and make behavior harder to predict when multiple modules intervene together.
 
-Bài này đánh giá vai trò của `BeanSerializerModifier` và `BeanDeserializerModifier`, cách đăng ký qua module, so sánh với mix-in và custom serializer/deserializer, cùng các tiêu chí để chọn mức mở rộng vừa đủ.
+This lesson evaluates the roles of `BeanSerializerModifier` and `BeanDeserializerModifier`, how to register them via modules, how they compare with mix-ins and custom serializers/deserializers, and criteria for choosing an appropriately minimal extension level.
 
-## 1. Các tầng mở rộng của Jackson
+## 1. Jackson's Extension Layers
 
-Có thể hình dung Jackson có nhiều tầng từ khai báo đơn giản đến can thiệp thấp:
+Jackson can be pictured as having several layers ranging from simple declarations to low-level intervention:
 
 ```text
 JSON <-> Java object
        |
-       +-- Annotation trên class/property
+       +-- Annotations on class/property
        |     @JsonProperty, @JsonIgnore, @JsonFormat, @JsonCreator
        |
        +-- Mix-in
-       |     Gắn annotation cho class không thể sửa
+       |     Attach annotations to unmodifiable classes
        |
        +-- Converter / custom serializer / deserializer
-       |     Chuyển đổi một kiểu hoặc một property cụ thể
+       |     Convert a specific type or property
        |
-       +-- Module và provider
-       |     Đăng ký serializer, deserializer, key handler, subtype...
+       +-- Modules and providers
+       |     Register serializers, deserializers, key handlers, subtypes...
        |
        +-- BeanSerializerModifier / BeanDeserializerModifier
-             Can thiệp vào quá trình dựng bộ chuyển đổi mặc định
+             Intervene in building default converters
 ```
 
-Các tầng không loại trừ nhau. Một module có thể đăng ký serializer cho kiểu đặc biệt và đồng thời cung cấp modifier để điều chỉnh bean serializer mặc định cho một nhóm model.
+These layers are not mutually exclusive. A module can register serializers for special types while simultaneously providing modifiers to adjust default bean serializers for a group of models.
 
-Điểm khác biệt quan trọng là **custom serializer/deserializer** thường thay thế cách xử lý một kiểu hoặc property bằng logic do ứng dụng viết. Trong khi đó, **modifier** nhận bộ chuyển đổi mặc định mà Jackson đã xây dựng rồi có thể điều chỉnh hoặc bọc nó.
+The key difference is that **custom serializers/deserializers** typically replace how a type or property is handled with application-written logic. In contrast, **modifiers** receive the default converter Jackson has constructed and can adjust or wrap it.
 
-## 2. Serializer modifier và deserializer modifier là gì?
+## 2. What Are Serializer Modifiers and Deserializer Modifiers?
 
-Jackson 2.x cung cấp hai extension point chính trong package databind:
+Jackson 2.x provides two primary extension points in the databind package:
 
 - `com.fasterxml.jackson.databind.ser.BeanSerializerModifier`
 - `com.fasterxml.jackson.databind.deser.BeanDeserializerModifier`
 
-Chúng được thiết kế để thay đổi quá trình tạo serializer/deserializer cho bean.
+They are designed to alter how serializers/deserializers are created for beans.
 
 ### 2.1. BeanSerializerModifier
 
-`BeanSerializerModifier` cho phép can thiệp vào các giai đoạn Jackson xây dựng serializer cho bean. Những hook thường gặp:
+`BeanSerializerModifier` allows intervening in stages where Jackson builds a serializer for a bean. Common hooks:
 
-| Hook | Vai trò |
+| Hook | Role |
 |---|---|
-| `changeProperties(...)` | Thêm, bỏ hoặc thay đổi danh sách property writer trước khi tạo serializer |
-| `orderProperties(...)` | Thay đổi thứ tự property |
-| `updateBuilder(...)` | Điều chỉnh `BeanSerializerBuilder` sau khi các property writer đã được chuẩn bị |
-| `modifySerializer(...)` | Thay thế hoặc bọc bean serializer cuối cùng |
-| `modifyArraySerializer(...)` | Điều chỉnh serializer cho array |
-| `modifyCollectionSerializer(...)` | Điều chỉnh serializer cho collection |
-| `modifyCollectionLikeSerializer(...)` | Điều chỉnh serializer cho collection-like type |
-| `modifyMapSerializer(...)` | Điều chỉnh serializer cho map |
-| `modifyMapLikeSerializer(...)` | Điều chỉnh serializer cho map-like type |
-| `modifyEnumSerializer(...)` | Điều chỉnh serializer cho enum |
-| `modifyKeySerializer(...)` | Điều chỉnh serializer cho map key |
+| `changeProperties(...)` | Add, remove, or modify the list of property writers before creating the serializer |
+| `orderProperties(...)` | Change property ordering |
+| `updateBuilder(...)` | Adjust `BeanSerializerBuilder` after property writers have been prepared |
+| `modifySerializer(...)` | Replace or wrap the final bean serializer |
+| `modifyArraySerializer(...)` | Adjust array serializer |
+| `modifyCollectionSerializer(...)` | Adjust collection serializer |
+| `modifyCollectionLikeSerializer(...)` | Adjust collection-like type serializer |
+| `modifyMapSerializer(...)` | Adjust map serializer |
+| `modifyMapLikeSerializer(...)` | Adjust map-like type serializer |
+| `modifyEnumSerializer(...)` | Adjust enum serializer |
+| `modifyKeySerializer(...)` | Adjust map key serializer |
 
-Không phải mọi hook đều áp dụng cho mọi kiểu Java. Ví dụ, `changeProperties` và `modifySerializer` tập trung vào bean serializer; collection, map, enum và key serializer có hook riêng.
+Not every hook applies to every Java type. For example, `changeProperties` and `modifySerializer` focus on bean serializers; collection, map, enum, and key serializers have dedicated hooks.
 
 ### 2.2. BeanDeserializerModifier
 
-`BeanDeserializerModifier` cung cấp các hook tương ứng ở chiều đọc:
+`BeanDeserializerModifier` provides corresponding hooks on the read side:
 
-| Hook | Vai trò |
+| Hook | Role |
 |---|---|
-| `updateProperties(...)` | Điều chỉnh danh sách property definition trước khi dựng bean deserializer |
-| `updateBuilder(...)` | Thay đổi `BeanDeserializerBuilder`, ví dụ property, ignorable property hoặc cấu hình builder |
-| `modifyDeserializer(...)` | Thay thế hoặc bọc bean deserializer mặc định |
-| `modifyEnumDeserializer(...)` | Điều chỉnh enum deserializer |
-| `modifyReferenceDeserializer(...)` | Điều chỉnh deserializer cho reference type |
-| `modifyArrayDeserializer(...)` | Điều chỉnh array deserializer |
-| `modifyCollectionDeserializer(...)` | Điều chỉnh collection deserializer |
-| `modifyCollectionLikeDeserializer(...)` | Điều chỉnh collection-like deserializer |
-| `modifyMapDeserializer(...)` | Điều chỉnh map deserializer |
-| `modifyMapLikeDeserializer(...)` | Điều chỉnh map-like deserializer |
-| `modifyKeyDeserializer(...)` | Điều chỉnh key deserializer của map |
+| `updateProperties(...)` | Adjust property definition list before building the bean deserializer |
+| `updateBuilder(...)` | Modify `BeanDeserializerBuilder`, such as properties, ignorable properties, or builder settings |
+| `modifyDeserializer(...)` | Replace or wrap the default bean deserializer |
+| `modifyEnumDeserializer(...)` | Adjust enum deserializer |
+| `modifyReferenceDeserializer(...)` | Adjust deserializer for reference types |
+| `modifyArrayDeserializer(...)` | Adjust array deserializer |
+| `modifyCollectionDeserializer(...)` | Adjust collection deserializer |
+| `modifyCollectionLikeDeserializer(...)` | Adjust collection-like deserializer |
+| `modifyMapDeserializer(...)` | Adjust map deserializer |
+| `modifyMapLikeDeserializer(...)` | Adjust map-like deserializer |
+| `modifyKeyDeserializer(...)` | Adjust map key deserializer |
 
-Các hook cụ thể và chữ ký có thể khác theo major version. Khi triển khai, hãy đối chiếu Javadoc đúng phiên bản Jackson của dự án.
+Specific hooks and signatures may differ across major versions. When implementing, consult the Javadoc for your project's exact Jackson version.
 
-## 3. Modifier tham gia vào pipeline như thế nào?
+## 3. How Modifiers Participate in the Pipeline
 
-Ở chiều serialize, Jackson phân tích kiểu bean, phát hiện property, tạo `BeanPropertyWriter`, dựng `BeanSerializerBuilder`, rồi tạo serializer. Modifier có thể can thiệp vào các bước này.
+On the serialization side, Jackson analyzes the bean type, discovers properties, creates `BeanPropertyWriter` instances, constructs `BeanSerializerBuilder`, and builds the serializer. Modifiers can intervene in these steps.
 
-Ở chiều deserialize, Jackson phân tích property definition, tạo builder và settable property, dựng bean deserializer rồi dùng nó để đọc object. Modifier có thể thay đổi property model hoặc serializer cuối cùng.
+On the deserialization side, Jackson analyzes property definitions, builds the builder and settable properties, creates the bean deserializer, and uses it to read objects. Modifiers can change the property model or the final deserializer.
 
 ```text
 Serialization
@@ -139,11 +139,11 @@ Deserialization
   Deserialize Java object
 ```
 
-Sơ đồ là mô hình khái quát cho bean pipeline. Collection, map, enum, key và reference type có các đường tạo serializer/deserializer riêng. Vì vậy, nếu cần can thiệp vào một loại container, hãy chọn đúng hook chuyên biệt thay vì giả định `modifySerializer()` hoặc `modifyDeserializer()` sẽ bắt mọi kiểu.
+The diagram shows a conceptual model of the bean pipeline. Collection, map, enum, key, and reference types have separate serializer/deserializer creation paths. Therefore, if you need to intervene in a container kind, pick the dedicated hook rather than assuming `modifySerializer()` or `modifyDeserializer()` will intercept all types.
 
-## 4. Đăng ký modifier thông qua SimpleModule
+## 4. Registering Modifiers via SimpleModule
 
-Trong Jackson 2.x, `SimpleModule` là cách thuận tiện để đăng ký serializer, deserializer và modifier:
+In Jackson 2.x, `SimpleModule` is a convenient way to register serializers, deserializers, and modifiers:
 
 ```java
 SimpleModule module = new SimpleModule("api-model-policy");
@@ -156,9 +156,9 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Sau khi module được thêm, mapper sử dụng modifier khi tạo serializer/deserializer phù hợp với phạm vi hook của chúng.
+Once the module is added, the mapper uses the modifiers when creating serializers/deserializers within their hook scope.
 
-Một module có thể đăng ký nhiều loại extension:
+One module can register multiple kinds of extensions:
 
 ```java
 SimpleModule module = new SimpleModule("custom-json");
@@ -170,11 +170,11 @@ module.setSerializerModifier(new PublicApiSerializerModifier());
 module.setDeserializerModifier(new ImportModelDeserializerModifier());
 ```
 
-Điều này giúp gom các quy tắc JSON của một integration boundary vào một đơn vị cấu hình. Tuy nhiên, không nên tạo một module khổng lồ chứa mọi chính sách không liên quan. Tách module theo domain hoặc theo hợp đồng tích hợp giúp dễ hiểu phạm vi ảnh hưởng hơn.
+This groups the JSON rules of an integration boundary into one configuration unit. However, do not create one giant module containing unrelated policies. Splitting modules by domain or integration contract makes blast radius easier to reason about.
 
-### 4.1. Cấu hình mapper trước khi dùng
+### 4.1. Configuring the Mapper Before Use
 
-Hãy đăng ký module và hoàn tất cấu hình trước khi chia sẻ mapper cho nhiều thread:
+Register the module and finalize configuration before sharing the mapper across multiple threads:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -182,13 +182,13 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Sau khi cấu hình xong, có thể tái sử dụng mapper. Không nên bật/tắt modifier hoặc đăng ký module theo từng request trên mapper đang được nhiều luồng dùng chung. Nếu cần các contract khác nhau, tạo mapper/reader/writer đã cấu hình riêng cho từng boundary.
+Once configuration is complete, the mapper can be reused. Do not toggle modifiers or register modules per request on a mapper shared across threads. If different contracts are needed, create separately configured mappers/readers/writers for each boundary.
 
-## 5. Ví dụ BeanSerializerModifier: bỏ property nội bộ khỏi JSON public
+## 5. BeanSerializerModifier Example: Removing Internal Properties from Public JSON
 
-Một ứng dụng có nhiều DTO public nhưng muốn loại bỏ các property nội bộ theo một quy ước chung. Nếu từng class đều phải lặp `@JsonIgnore`, việc quản lý có thể khó khi model đến từ thư viện hoặc được chia sẻ với nhiều boundary.
+An application has multiple public DTOs and wants to exclude internal properties according to a shared convention. If every class had to repeat `@JsonIgnore`, maintenance could become difficult when models come from libraries or are shared across boundaries.
 
-Có thể tạo marker annotation:
+You can create a marker annotation:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -243,13 +243,13 @@ public class UserResponse {
     private String internalRiskScore;
     private String internalNote;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Khi serialize, modifier loại bỏ các property có tên bắt đầu bằng `internal` khỏi danh sách writer. JSON chỉ còn các field public.
+During serialization, the modifier removes properties whose names start with `internal` from the writer list. JSON retains only the public fields.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -258,17 +258,17 @@ Ví dụ:
 }
 ```
 
-Ví dụ minh họa chính sách serialization theo marker type. Trong ứng dụng thực tế, nên dùng allowlist property hoặc annotation chuyên biệt nếu quy tắc bảo mật quan trọng. Quy tắc dựa trên prefix tên field dễ bị phá vỡ khi đổi tên property và không thay thế kiểm soát dữ liệu nhạy cảm ở API boundary.
+This example illustrates a serialization policy based on a marker type. In real applications, use an explicit property allowlist or dedicated annotations when security rules matter. Rules based on field name prefixes break easily when properties are renamed and do not substitute for sensitive data controls at API boundaries.
 
-### 5.1. Modifier serialization không thay đổi deserialization
+### 5.1. Serialization Modifiers Do Not Change Deserialization
 
-Bỏ property trong `BeanSerializerModifier` chỉ ảnh hưởng chiều ghi. Nó không tự động ngăn consumer gửi property đó khi deserialize.
+Removing a property in `BeanSerializerModifier` only affects the write direction. It does not automatically prevent consumers from sending that property during deserialization.
 
-Nếu cần kiểm soát cả hai chiều, phải định nghĩa chính sách riêng cho deserializer, hoặc dùng annotation/DTO phù hợp. Không giả định một modifier tự động đồng bộ serialize và deserialize.
+If both directions must be controlled, define a separate policy for the deserializer, or use appropriate annotations/DTOs. Never assume a single modifier automatically synchronizes serialization and deserialization.
 
-## 6. Ví dụ BeanDeserializerModifier: điều chỉnh property model
+## 6. BeanDeserializerModifier Example: Adjusting the Property Model
 
-Ở chiều đọc, modifier có thể điều chỉnh danh sách property trước khi builder tạo bean deserializer. Ví dụ, một DTO import cần bỏ qua một property legacy đã bị ngừng hỗ trợ.
+On the read side, a modifier can adjust the property list before the builder creates the bean deserializer. For example, an import DTO needs to ignore a deprecated legacy property.
 
 ```java
 public final class ImportModelDeserializerModifier
@@ -291,33 +291,33 @@ public final class ImportModelDeserializerModifier
 }
 ```
 
-Với cấu hình này, property `obsoleteFlag` được đánh dấu ignorable trong bean deserializer cho loại model mục tiêu. Đây là cách can thiệp sâu vào builder, vì vậy cần kiểm tra chữ ký API và hành vi trên đúng Jackson version.
+With this configuration, `obsoleteFlag` is marked ignorable in the bean deserializer for the target model kind. This intervenes deeply in the builder, so verify API signatures and behavior on your exact Jackson version.
 
-Một cách khác là dùng `updateProperties(...)` để lọc hoặc thay đổi `BeanPropertyDefinition` trước khi property writer/reader được tạo. Hook này tác động vào metadata property, không phải giá trị runtime của từng object.
+Another approach is using `updateProperties(...)` to filter or modify `BeanPropertyDefinition` entries before property writers/readers are created. This hook acts on property metadata, not runtime values of individual objects.
 
-### 6.1. Khi nào không nên dùng modifier cho một property đơn lẻ?
+### 6.1. When Should You Avoid Modifiers for a Single Property?
 
-Nếu chỉ một field cần bỏ qua hoặc đổi tên, annotation thường rõ hơn:
+If only one field needs to be ignored or renamed, annotations are usually clearer:
 
 ```java
 @JsonIgnore
 private String obsoleteFlag;
 ```
 
-Hoặc:
+Or:
 
 ```java
 @JsonProperty("legacy_name")
 private String currentName;
 ```
 
-Dùng modifier khi chính sách cần áp dụng cho nhiều model, khi class không thể sửa, hoặc khi cần thao tác với metadata/builder mà annotation không biểu diễn được.
+Use a modifier when a policy must apply across many models, when classes cannot be edited, or when you need to manipulate metadata/builders in ways annotations cannot express.
 
-## 7. Bọc default serializer bằng modifySerializer
+## 7. Wrapping the Default Serializer with modifySerializer
 
-Hook `modifySerializer()` nhận serializer bean mà Jackson đã xây dựng. Có thể trả lại serializer gốc, một serializer thay thế hoặc một wrapper delegate.
+The `modifySerializer()` hook receives the bean serializer Jackson built. You can return the original serializer, a replacement serializer, or a delegating wrapper.
 
-Ví dụ ý tưởng: bọc serializer để ghi metric khi một loại model được serialize:
+Conceptual example: wrapping a serializer to record metrics when a model type is serialized:
 
 ```java
 @Override
@@ -334,7 +334,7 @@ public JsonSerializer<?> modifySerializer(
 }
 ```
 
-Wrapper cần delegate thao tác ghi cho serializer gốc:
+The wrapper must delegate writing to the original serializer:
 
 ```java
 public final class AuditingSerializer extends JsonSerializer<Object> {
@@ -357,15 +357,15 @@ public final class AuditingSerializer extends JsonSerializer<Object> {
 }
 ```
 
-Đây là skeleton minh họa. Wrapper production cần cân nhắc và delegate các capability khác của serializer gốc như `serializeWithType()`, `isEmpty()`, `isUnwrappingSerializer()`, `getDelegatee()`, `replaceDelegatee()` và contextualization nếu serializer gốc có triển khai `ContextualSerializer`. Nếu bỏ qua các hành vi này, wrapper có thể làm hỏng polymorphic type handling, property-level configuration hoặc serializer được contextualize theo property.
+This is an illustrative skeleton. A production wrapper must consider and delegate other capabilities of the original serializer such as `serializeWithType()`, `isEmpty()`, `isUnwrappingSerializer()`, `getDelegatee()`, `replaceDelegatee()`, and contextualization if the original serializer implements `ContextualSerializer`. Omitting these behaviors can break polymorphic type handling, property-level configuration, or property-contextualized serializers.
 
-Nếu mục tiêu chỉ là metric ở tầng HTTP, filter/interceptor của framework có thể phù hợp hơn vì nó quan sát request/response ở đúng boundary. Không nên dùng serializer modifier cho logging chung nếu có thể đo ở tầng cao hơn mà không ảnh hưởng pipeline JSON.
+If the goal is merely HTTP-layer metrics, a framework filter/interceptor may be more appropriate because it observes requests/responses at the boundary. Do not use a serializer modifier for general logging when it can be measured at a higher layer without touching the JSON pipeline.
 
-## 8. Bọc default deserializer bằng modifyDeserializer
+## 8. Wrapping the Default Deserializer with modifyDeserializer
 
-Tương tự, `modifyDeserializer()` nhận bean deserializer đã được tạo. Có thể dùng nó để thêm hành vi trước hoặc sau khi delegate deserialize.
+Similarly, `modifyDeserializer()` receives the constructed bean deserializer. You can use it to add behavior before or after delegating deserialization.
 
-Ví dụ về mặt thiết kế:
+Design example:
 
 ```java
 @Override
@@ -382,34 +382,34 @@ public JsonDeserializer<?> modifyDeserializer(
 }
 ```
 
-Một wrapper như `AuditingDeserializer` cần gọi delegate để thực hiện binding mặc định, sau đó có thể ghi metric hoặc kiểm tra hậu điều kiện nhẹ.
+A wrapper like `AuditingDeserializer` should call the delegate to perform default binding, then record metrics or check lightweight postconditions.
 
-Không nên triển khai wrapper chỉ bằng cách override mỗi `deserialize()` rồi bỏ qua các phương thức khác. Deserializer có thể hỗ trợ contextualization, resolution, update-in-place, null value, empty value và polymorphic type. Nếu wrapper không chuyển tiếp đúng những hành vi đó, nó có thể làm thay đổi ngữ nghĩa databinding.
+Do not implement a wrapper by overriding only `deserialize()` while ignoring other methods. Deserializers can support contextualization, resolution, update-in-place, null values, empty values, and polymorphic types. If the wrapper does not forward those behaviors properly, it can alter databinding semantics.
 
-Khi cần một deserializer hoàn toàn mới cho kiểu cụ thể, đăng ký `JsonDeserializer<T>` trực tiếp thường đơn giản và dễ kiểm soát hơn. Modifier phù hợp khi cần can thiệp có chọn lọc vào deserializer mặc định đã được tạo.
+When an entirely new deserializer is needed for a specific type, registering `JsonDeserializer<T>` directly is usually simpler and easier to control. Modifiers fit when selectively intervening in an already-constructed default deserializer.
 
-## 9. Modifier khác gì custom serializer/deserializer?
+## 9. How Do Modifiers Differ from Custom Serializers/Deserializers?
 
-| Tiêu chí | Custom serializer/deserializer | Bean modifier |
+| Criterion | Custom Serializer/Deserializer | Bean Modifier |
 |---|---|---|
-| Mục tiêu | Tự định nghĩa cách đọc/ghi một kiểu hoặc property | Điều chỉnh hoặc bọc bộ chuyển đổi mặc định |
-| Phạm vi | Kiểu/property đã đăng ký | Có thể chọn nhiều bean theo metadata/type |
-| Độ phức tạp | Tự xử lý token hoặc output cho kiểu đích | Phải hiểu lifecycle và hook của serializer/deserializer factory |
-| Tái sử dụng default behavior | Thường không, trừ khi delegate rõ ràng | Đây là một mục tiêu phổ biến |
-| Use case | Value object có wire format riêng | Chính sách cross-cutting trên nhiều bean |
-| Rủi ro | Logic parse/format sai | Thay đổi pipeline rộng, tương tác với module khác |
-| Khả năng đọc code | Dễ hiểu khi logic tập trung một kiểu | Khó truy vết nếu nhiều modifier cùng can thiệp |
+| Goal | Define from scratch how a type or property is read/written | Adjust or wrap the default converter |
+| Scope | Registered type/property | Can target multiple beans by metadata/type |
+| Complexity | Handles tokens or output directly for target type | Must understand factory lifecycle and hooks |
+| Reusing default behavior | Usually no, unless delegating explicitly | A common goal |
+| Use case | Value objects with custom wire formats | Cross-cutting policies across many beans |
+| Risk | Bugs in parsing/formatting logic | Broad pipeline changes, interaction with other modules |
+| Readability | Easy to understand when logic centers on one type | Harder to trace if multiple modifiers intervene |
 
-Ví dụ:
+Examples:
 
-- `MoneyDeserializer` đọc string hoặc object thành `Money`: custom deserializer.
-- Một modifier bọc mọi bean serializer của nhóm response để áp dụng chính sách chung: modifier.
-- Một serializer ghi `Money` thành chuỗi ISO riêng: custom serializer.
-- Một modifier loại bỏ property nội bộ trên mọi DTO có marker annotation: modifier.
+- `MoneyDeserializer` parsing a string or object into `Money`: custom deserializer.
+- A modifier wrapping all bean serializers of a response group to apply a common policy: modifier.
+- A serializer writing `Money` as a custom ISO string: custom serializer.
+- A modifier removing internal properties on every DTO bearing a marker annotation: modifier.
 
-## 10. Modifier khác gì mix-in?
+## 10. How Do Modifiers Differ from Mix-ins?
 
-Mix-in là cơ chế gắn annotation vào class mà ứng dụng không thể hoặc không muốn sửa source. Ví dụ, một class bên thứ ba có field cần bỏ qua:
+A mix-in is a mechanism for attaching annotations to classes whose source the application cannot or prefers not to edit. For example, a third-party class has a field to exclude:
 
 ```java
 public abstract class ExternalUserMixIn {
@@ -418,7 +418,7 @@ public abstract class ExternalUserMixIn {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder().build();
@@ -429,25 +429,25 @@ mapper.addMixIn(
 );
 ```
 
-Jackson đọc annotation trên mix-in như metadata bổ sung cho target class khi introspect.
+Jackson reads annotations on the mix-in as additional metadata for the target class during introspection.
 
-| Tiêu chí | Mix-in | Serializer/deserializer modifier |
+| Criterion | Mix-in | Serializer/Deserializer Modifier |
 |---|---|---|
-| Cơ chế | Bổ sung annotation metadata | Can thiệp vào quá trình tạo serializer/deserializer |
-| Phù hợp | Đổi tên, ignore, creator, format, type info | Sửa property writer/definition, builder hoặc bọc delegate |
-| Cần code xử lý token? | Không | Có thể cần |
-| Phạm vi | Target class được đăng ký trên mapper | Có thể áp dụng theo nhiều bean/type |
-| Tác động đến class gốc | Không sửa source | Không sửa source, nhưng thay pipeline runtime |
-| Độ phức tạp | Thường thấp | Thường cao hơn |
-| Tùy biến logic động | Hạn chế theo annotation | Linh hoạt hơn |
+| Mechanism | Adds annotation metadata | Intervenes in serializer/deserializer construction |
+| Fits | Renaming, ignoring, creators, formatting, type info | Editing property writers/definitions, builders, or wrapping delegates |
+| Needs token-handling code? | No | May be needed |
+| Scope | Target class registered on mapper | Can apply across multiple beans/types |
+| Impact on original class | Source untouched | Source untouched, alters runtime pipeline |
+| Complexity | Usually low | Usually higher |
+| Dynamic logic customization | Limited to annotations | More flexible |
 
-Nếu chỉ cần thêm `@JsonIgnore`, `@JsonProperty`, `@JsonCreator` hoặc `@JsonFormat` cho class bên thứ ba, mix-in thường là lựa chọn phù hợp. Modifier dành cho trường hợp cần thay đổi cấu trúc hoặc hành vi của serializer/deserializer ở mức thấp.
+If you only need to add `@JsonIgnore`, `@JsonProperty`, `@JsonCreator`, or `@JsonFormat` to a third-party class, a mix-in is usually the right choice. Modifiers are for cases needing low-level structural or behavioral changes to serializers/deserializers.
 
-## 11. Modifier và Module: hai khái niệm liên quan nhưng không giống nhau
+## 11. Modifiers and Modules: Related but Distinct Concepts
 
-`Module` là đơn vị đăng ký các extension với Jackson. Modifier là một trong những extension có thể được module đăng ký.
+`Module` is the unit that registers extensions with Jackson. A modifier is one of the extensions a module can register.
 
-Với `SimpleModule`:
+With `SimpleModule`:
 
 ```java
 SimpleModule module = new SimpleModule("integration-json");
@@ -458,7 +458,7 @@ module.setDeserializerModifier(new IntegrationDeserializerModifier());
 mapper.registerModule(module);
 ```
 
-Với module tùy chỉnh, có thể override `setupModule()` và đăng ký modifier qua `SetupContext`:
+With a custom module, you can override `setupModule()` and register modifiers via `SetupContext`:
 
 ```java
 public final class IntegrationModule extends Module {
@@ -485,110 +485,110 @@ public final class IntegrationModule extends Module {
 }
 ```
 
-Module tùy chỉnh phù hợp khi cần gom nhiều extension, có cấu hình riêng hoặc cần đăng ký theo composition root. Nếu chỉ có một modifier nhỏ, `SimpleModule` thường ít code hơn.
+Custom modules fit when grouping many extensions, having dedicated configuration, or registering at a composition root. For a single small modifier, `SimpleModule` usually requires less boilerplate.
 
-### 11.1. Module order và nhiều modifier
+### 11.1. Module Order and Multiple Modifiers
 
-Một mapper có thể nhận nhiều module. Nếu nhiều module cùng thêm modifier, thứ tự đăng ký và thứ tự áp dụng trong factory pipeline có thể ảnh hưởng kết quả. Ví dụ modifier đầu tiên đổi property name, modifier sau lọc theo tên; thứ tự có thể làm thay đổi property nào bị loại.
+A mapper can receive multiple modules. If several modules add modifiers, registration order and application order in the factory pipeline can affect the outcome. For example, the first modifier renames a property while the second filters by name; ordering can change which property gets dropped.
 
-Không nên dựa vào thứ tự tình cờ. Hãy:
+Do not rely on accidental ordering. Instead:
 
-- Gom các quy tắc liên quan vào cùng một module khi có thể.
-- Tránh hai modifier cùng sửa một property theo cách xung đột.
-- Đăng ký module theo thứ tự rõ ràng tại nơi tạo mapper.
-- Viết test integration kiểm tra output/input cuối cùng của mapper đã cấu hình đầy đủ.
-- Ghi rõ modifier nào sở hữu một chính sách để tránh trùng trách nhiệm.
+- Group related rules into the same module when possible.
+- Avoid two modifiers editing the same property in conflicting ways.
+- Register modules in an explicit order where the mapper is built.
+- Write integration tests checking final output/input on the fully configured mapper.
+- Document which modifier owns a policy to avoid overlapping responsibilities.
 
-## 12. Khi nào low-level modifier thực sự đáng dùng?
+## 12. When Are Low-Level Modifiers Worth Using?
 
-Modifier thường đáng cân nhắc khi có một trong các tình huống:
+Modifiers are usually worth considering in one of these situations:
 
-### 12.1. Chính sách xuyên suốt nhiều bean
+### 12.1. Cross-Cutting Policy Across Many Beans
 
-Ví dụ một nhóm response model có marker annotation và mọi property nội bộ phải được loại bỏ khi serialize. Modifier có thể áp dụng một quy tắc ở một nơi thay vì lặp logic trong từng DTO.
+For example, a group of response models carries a marker annotation and all internal properties must be removed during serialization. A modifier applies one rule in one place rather than duplicating logic across DTOs.
 
-### 12.2. Class không thể sửa và mix-in không đủ
+### 12.2. Unmodifiable Classes Where Mix-ins Are Insufficient
 
-Nếu cần thay đổi danh sách property writer, sắp xếp property theo metadata động hoặc bọc serializer mặc định, annotation mix-in có thể không đủ. Modifier cung cấp điểm can thiệp sâu hơn.
+If you must modify property writer lists, sort properties by dynamic metadata, or wrap default serializers, mix-in annotations may fall short. Modifiers provide a deeper intervention point.
 
-### 12.3. Cần giữ phần lớn databinding mặc định
+### 12.3. Keeping Most Default Databinding
 
-Một modifier có thể delegate về serializer/deserializer gốc và chỉ thêm một hành vi hẹp. Điều này có thể tốt hơn viết lại toàn bộ token handling của một bean phức tạp.
+A modifier can delegate to the original serializer/deserializer and add only a narrow behavior. This can be better than rewriting all token handling for a complex bean.
 
-### 12.4. Framework hoặc thư viện đang xây dựng chính sách JSON
+### 12.4. Frameworks or Libraries Building JSON Policies
 
-Một thư viện dùng Jackson có thể cung cấp module để người dùng đăng ký một lần và áp dụng chính sách lên các kiểu được đánh dấu. Đây là trường hợp modifier phát huy giá trị vì cần tích hợp sâu với factory pipeline.
+A Jackson-based library can supply a module for users to register once and apply policies to marked types. Here modifiers shine because deep integration with the factory pipeline is required.
 
-### 12.5. Cần điều chỉnh bean metadata trước khi tạo handler
+### 12.5. Adjusting Bean Metadata Before Handler Creation
 
-Một số quy tắc cần thay đổi property model trước khi serializer/deserializer được tạo. Đây là lý do dùng `changeProperties`, `updateProperties` hoặc builder hook thay vì post-process object sau khi đọc.
+Some rules must modify the property model before serializers/deserializers are built. This is why `changeProperties`, `updateProperties`, or builder hooks exist instead of post-processing objects after reading.
 
-## 13. Khi nào modifier là lựa chọn không phù hợp?
+## 13. When Are Modifiers the Wrong Choice?
 
-Không nên dùng modifier chỉ vì nó có nhiều hook hoặc có vẻ mạnh hơn annotation.
+Do not use a modifier simply because it offers many hooks or seems more powerful than annotations.
 
-| Nhu cầu | Lựa chọn thường đơn giản hơn |
+| Need | Usually Simpler Choice |
 |---|---|
-| Bỏ một field | `@JsonIgnore` hoặc mix-in |
-| Đổi tên property | `@JsonProperty`, naming strategy hoặc mix-in |
-| Đọc format scalar riêng | Converter hoặc custom deserializer |
-| Ghi một value object thành scalar | Custom serializer |
+| Omitting one field | `@JsonIgnore` or mix-in |
+| Renaming a property | `@JsonProperty`, naming strategy, or mix-in |
+| Reading a custom scalar format | Converter or custom deserializer |
+| Writing a value object as a scalar | Custom serializer |
 | Null policy | `@JsonSetter`, `Nulls` |
-| Chọn subtype | `@JsonTypeInfo`, subtype registry |
-| Thay đổi response theo user/request | DTO mapping ở service/controller |
-| Kiểm tra nghiệp vụ | Bean Validation/domain service |
-| Ghi log request/response | Framework filter/interceptor hoặc observability layer |
+| Selecting subtypes | `@JsonTypeInfo`, subtype registry |
+| Varying responses per user/request | DTO mapping in service/controller |
+| Business validation | Bean Validation / domain service |
+| Request/response logging | Framework filter/interceptor or observability layer |
 
-Một dấu hiệu modifier đang bị dùng quá mức là nó cần kiểm tra nhiều tên class cụ thể, nhiều property name đặc biệt và nhiều cờ runtime để quyết định hành vi. Khi đó, có thể nên tách DTO hoặc module theo contract thay vì xây một bộ quy tắc toàn cục khó theo dõi.
+One sign a modifier is overused is needing to check many specific class names, special property names, and runtime flags to decide behavior. In that case, splitting DTOs or modules by contract is often better than maintaining a hard-to-trace global rule engine.
 
-## 14. Phạm vi ảnh hưởng và khả năng bảo trì
+## 14. Blast Radius and Maintainability
 
-Modifier được đăng ký ở mapper/module và có thể tác động tới mọi type thỏa điều kiện hook. Điều này làm thay đổi hành vi của những class mà người viết modifier không trực tiếp sở hữu.
+Modifiers are registered on the mapper/module and can impact any type satisfying hook conditions. This alters the behavior of classes the modifier author does not directly own.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Một DTO mới vô tình khớp điều kiện và bị thay đổi output.
-- Một property rename khiến chính sách lọc không còn áp dụng.
-- Module khác thêm serializer/deserializer riêng, khiến modifier không được gọi theo cách dự kiến.
-- Wrapper không delegate đủ capability của serializer/deserializer gốc.
-- Nâng Jackson version làm thay đổi API SPI hoặc thứ tự pipeline.
-- Cấu hình toàn cục ảnh hưởng API khác dùng cùng mapper.
+- A new DTO accidentally matches the condition and gets altered output.
+- A property rename prevents the filtering rule from matching.
+- Another module adds a custom serializer/deserializer, causing the modifier not to be called as expected.
+- A wrapper fails to delegate all capabilities of the original serializer/deserializer.
+- Upgrading the Jackson version changes SPI APIs or pipeline ordering.
+- Global configuration impacts other APIs sharing the mapper.
 
-Để giảm rủi ro:
+To reduce risk:
 
-1. Giới hạn theo marker annotation, base class hoặc package có chủ đích.
-2. Tránh điều kiện dựa vào substring tên class nếu có thể dùng metadata rõ ràng.
-3. Không thay đổi global mapper theo request.
-4. Viết test cho mapper hoàn chỉnh sau khi tất cả module đã đăng ký.
-5. Tài liệu hóa chính sách và các type chịu ảnh hưởng.
-6. Kiểm tra release note/Javadoc khi nâng major version.
-7. Ưu tiên extension API công khai thay vì truy cập field hoặc class nội bộ của databind.
+1. Restrict scope using explicit marker annotations, base classes, or packages.
+2. Avoid conditions based on class name substrings when explicit metadata can be used.
+3. Do not mutate the global mapper per request.
+4. Write tests for the complete mapper after all modules are registered.
+5. Document the policy and affected types.
+6. Check release notes/Javadoc when upgrading major versions.
+7. Prefer public extension APIs over accessing databind internal fields or classes.
 
-## 15. Thread safety và vòng đời modifier
+## 15. Thread Safety and Modifier Lifecycle
 
-Jackson thường cache serializer/deserializer đã tạo để tái sử dụng. Vì vậy, modifier và các handler mà nó tạo nên được thiết kế theo hướng stateless hoặc chỉ chứa cấu hình bất biến.
+Jackson normally caches constructed serializers/deserializers for reuse. Therefore, modifiers and the handlers they produce should be stateless or hold only immutable configuration.
 
-Không nên:
+Avoid:
 
-- Lưu user hiện tại hoặc request context vào field của modifier.
-- Thay đổi danh sách property dùng chung sau khi serializer đã được cache.
-- Giữ parser/generator của một request để dùng ở request khác.
-- Tạo mapper mới bên trong mỗi hook.
-- Đăng ký lại module liên tục trên mapper đang được chia sẻ.
+- Storing current user or request context in modifier fields.
+- Mutating shared property lists after serializers have been cached.
+- Holding one request's parser/generator for use in another request.
+- Creating a new mapper inside every hook.
+- Re-registering modules repeatedly on a shared mapper.
 
-Nếu chính sách cần dữ liệu theo request, hãy dùng API contextual/provider phù hợp hoặc chuyển quyết định đó lên tầng application. Serializer/deserializer là thành phần hạ tầng có thể được dùng đồng thời từ nhiều thread.
+If a policy requires per-request data, use appropriate contextual/provider APIs or move that decision to the application layer. Serializers/deserializers are infrastructure components that can be used concurrently by many threads.
 
-## 16. Modifier và các kiểu không phải bean
+## 16. Modifiers and Non-Bean Types
 
-Tên `BeanSerializerModifier`/ `BeanDeserializerModifier` có chữ “Bean” vì chúng chủ yếu can thiệp vào pipeline bean. Jackson có hook riêng cho array, collection, map, enum, reference type và map key.
+The names `BeanSerializerModifier`/`BeanDeserializerModifier` contain "Bean" because they primarily intervene in the bean pipeline. Jackson has dedicated hooks for arrays, collections, maps, enums, reference types, and map keys.
 
-Ví dụ, nếu cần thay cách serialize mọi `Map`, hãy xem `modifyMapSerializer()`; nếu cần thay cách đọc map key, xem `modifyKeyDeserializer()`. Không nên cố xử lý map như một POJO bằng `changeProperties()`.
+For example, if you need to alter how all `Map` instances are serialized, look at `modifyMapSerializer()`; if you need to alter how map keys are read, look at `modifyKeyDeserializer()`. Do not try to treat a map as a POJO using `changeProperties()`.
 
-Một số kiểu có serializer/deserializer được đăng ký trực tiếp bởi module hoặc xử lý đặc biệt. Modifier bean không phải bộ lọc universal bắt mọi token và mọi kiểu. Trước khi viết, xác định kiểu đích thực tế, serializer/deserializer factory đang chọn và hook tương ứng.
+Some types have serializers/deserializers registered directly by modules or handled specially. Bean modifiers are not universal filters intercepting every token and every type. Before writing one, identify the actual target type, what the serializer/deserializer factory selects, and the corresponding hook.
 
-## 17. Ví dụ tổ chức module cho một API boundary
+## 17. Example Module Organization for an API Boundary
 
-Có thể gom chính sách public API vào một module:
+You can group public API policies into one module:
 
 ```java
 public final class PublicApiJacksonModule extends SimpleModule {
@@ -604,7 +604,7 @@ public final class PublicApiJacksonModule extends SimpleModule {
 }
 ```
 
-Tạo mapper:
+Build the mapper:
 
 ```java
 ObjectMapper publicApiMapper = JsonMapper.builder()
@@ -614,15 +614,15 @@ ObjectMapper publicApiMapper = JsonMapper.builder()
         .build();
 ```
 
-Mapper này đại diện cho một boundary cụ thể. Nếu persistence layer hoặc message consumer có contract khác, có thể dùng mapper khác với module tương ứng.
+This mapper represents a specific boundary. If the persistence layer or message consumers have different contracts, use another mapper with corresponding modules.
 
-Không nhất thiết phải tạo một mapper cho mọi endpoint. Chỉ tách khi chính sách JSON thực sự khác nhau và dùng chung mapper sẽ gây xung đột.
+You do not need a separate mapper for every endpoint. Only split when JSON policies genuinely differ and sharing a mapper would cause conflicts.
 
-## 18. Kiểm thử modifier
+## 18. Testing Modifiers
 
-Vì modifier tác động vào quá trình tạo handler, test nên dùng mapper đã đăng ký module như ứng dụng thật.
+Because modifiers act during handler creation, tests should use a mapper with the module registered as in the real application.
 
-### 18.1. Test serializer modifier
+### 18.1. Testing Serializer Modifiers
 
 ```java
 @Test
@@ -648,11 +648,11 @@ void shouldRemoveInternalPropertiesFromPublicModel() throws Exception {
 }
 ```
 
-Test này xác nhận output wire format. Nên thêm test cho class không có marker annotation để bảo đảm modifier không tác động ngoài phạm vi.
+This test verifies wire format output. Add tests for classes lacking the marker annotation to ensure the modifier does not act outside its scope.
 
-### 18.2. Test deserializer modifier
+### 18.2. Testing Deserializer Modifiers
 
-Nếu modifier đánh dấu property là ignorable hoặc thay đổi builder, test cả trường hợp property xuất hiện và không xuất hiện:
+If a modifier marks properties ignorable or alters the builder, test both when the property is present and when it is absent:
 
 ```java
 @Test
@@ -680,80 +680,80 @@ void shouldIgnoreLegacyPropertyForImportRequest() throws Exception {
 }
 ```
 
-Test này giả định builder modifier đã đánh dấu `obsoleteFlag` là ignorable và class có property `name`. Nếu chính sách unknown-property của mapper khác nhau, hãy xác nhận hành vi theo cấu hình thực tế.
+This test assumes the builder modifier marked `obsoleteFlag` as ignorable and the class has a `name` property. If mapper unknown-property policies vary, verify behavior under the actual configuration.
 
-### 18.3. Test tương tác module
+### 18.3. Testing Module Interactions
 
-Khi nhiều module cùng được đăng ký, test mapper cuối cùng với:
+When multiple modules are registered together, test the final mapper with:
 
-- Thứ tự module như production.
-- Serializer/deserializer custom đã đăng ký trực tiếp.
-- Mix-in được thêm vào mapper.
-- Property-level annotation.
-- Root/generic type nếu có.
-- Các class nằm ngoài phạm vi modifier.
+- Production module ordering.
+- Directly registered custom serializers/deserializers.
+- Mix-ins added to the mapper.
+- Property-level annotations.
+- Root/generic types where applicable.
+- Classes outside the modifier's scope.
 
-Đây là test contract, không chỉ test từng modifier độc lập.
+These are contract tests, not merely isolated modifier tests.
 
-## 19. Tiêu chí lựa chọn mức mở rộng
+## 19. Criteria for Choosing the Extension Level
 
-Có thể dùng bảng sau khi quyết định giải pháp:
+Use the table below when deciding on a solution:
 
-| Câu hỏi | Nếu câu trả lời là “có” |
+| Question | If the Answer Is "Yes" |
 |---|---|
-| Chỉ cần đổi metadata annotation? | Dùng annotation hoặc mix-in |
-| Chỉ một kiểu cần wire format riêng? | Dùng custom serializer/deserializer |
-| Chỉ chuyển đổi một kiểu nguồn sang một kiểu đích? | Cân nhắc converter |
-| Cần áp dụng quy tắc cho nhiều bean mặc định? | Cân nhắc modifier |
-| Cần thay property writer/definition hoặc builder? | Modifier là extension point phù hợp |
-| Cần xử lý mọi collection/map/enum? | Chọn hook chuyên biệt cho loại đó |
-| Cần thay đổi theo request/user? | Đưa logic lên application layer hoặc contextual API có kiểm soát |
-| Logic phụ thuộc nhiều chi tiết private của databind? | Cân nhắc thiết kế lại vì chi phí nâng cấp cao |
+| Only need to change annotation metadata? | Use annotations or mix-ins |
+| Only one type needs a custom wire format? | Use a custom serializer/deserializer |
+| Only converting one source type to one target type? | Consider a converter |
+| Need to apply a rule across many default beans? | Consider a modifier |
+| Need to modify property writers/definitions or builders? | Modifiers are the right extension point |
+| Need to handle all collections/maps/enums? | Choose the specialized hook for that kind |
+| Need to vary by request/user? | Move logic to the application layer or controlled contextual API |
+| Logic depends heavily on private databind details? | Reconsider design due to high upgrade cost |
 
-Một modifier tốt thường có phạm vi hẹp, điều kiện áp dụng rõ, giữ nguyên hành vi mặc định ngoài phần thay đổi và có test cho cả trường hợp được áp dụng lẫn không được áp dụng.
+A good modifier has narrow scope, clear applicability conditions, preserves default behavior outside its changes, and has tests for both matching and non-matching cases.
 
-## 20. Các lỗi thường gặp
+## 20. Common Mistakes
 
-**Dùng modifier để đổi tên một property đơn lẻ.** Annotation hoặc mix-in dễ đọc hơn.
+**Using a modifier to rename a single property.** Annotations or mix-ins are easier to read.
 
-**Giả định BeanSerializerModifier áp dụng cho mọi kiểu.** Array, collection, map, enum và key có hook riêng; custom serializer đã đăng ký có thể đi theo đường khác.
+**Assuming BeanSerializerModifier applies to every type.** Arrays, collections, maps, enums, and keys have separate hooks; directly registered custom serializers can follow different paths.
 
-**Bọc serializer nhưng không delegate serializeWithType.** Polymorphic type metadata có thể bị mất hoặc ghi sai.
+**Wrapping a serializer without delegating serializeWithType.** Polymorphic type metadata can be lost or written incorrectly.
 
-**Bọc deserializer nhưng bỏ qua contextualization/null/update methods.** Property annotation, null handling hoặc update-in-place có thể thay đổi.
+**Wrapping a deserializer while skipping contextualization/null/update methods.** Property annotations, null handling, or update-in-place may break.
 
-**Sửa trực tiếp danh sách metadata dùng chung.** Hãy hiểu lifecycle và tránh giữ mutable state sau khi handler được cache.
+**Mutating shared metadata lists directly.** Understand the lifecycle and avoid holding mutable state once handlers are cached.
 
-**Dùng modifier global cho một API duy nhất.** Mapper dùng chung có thể làm thay đổi output của boundary khác. Dùng mapper/module có phạm vi rõ.
+**Using a global modifier for a single API.** A shared mapper can alter output at other boundaries. Use properly scoped mappers/modules.
 
-**Đăng ký nhiều modifier cùng sửa một property.** Kết quả phụ thuộc thứ tự và khó dự đoán. Gom chính sách hoặc định nghĩa thứ tự rõ ràng.
+**Registering multiple modifiers that edit the same property.** Results depend on order and become hard to predict. Consolidate policies or define explicit order.
 
-**Lưu request-specific state trong modifier.** Modifier có thể được dùng đồng thời. Chỉ giữ cấu hình bất biến.
+**Storing request-specific state in a modifier.** Modifiers can be used concurrently. Hold only immutable configuration.
 
-**Dùng low-level hook thay cho validation.** Modifier không phải nơi phù hợp để chứa toàn bộ quy tắc nghiệp vụ.
+**Using low-level hooks instead of validation.** Modifiers are not the right place for full business rules.
 
-**Không test mapper sau khi đăng ký đủ module.** Test một modifier riêng không phát hiện xung đột khi chạy cùng mix-in hoặc custom serializer khác.
+**Not testing the mapper after registering all modules.** Testing a modifier in isolation misses conflicts when running alongside mix-ins or other custom serializers.
 
-## 21. Quy trình triển khai modifier có kiểm soát
+## 21. Controlled Modifier Implementation Workflow
 
-1. **Mô tả hành vi cần thay đổi:** property nào, chiều đọc hay ghi, nhóm type nào?
-2. **Kiểm tra giải pháp cấp cao:** annotation, mix-in, converter hoặc serializer/deserializer riêng đã đủ chưa?
-3. **Xác định hook phù hợp:** property list, builder, bean serializer/deserializer hay collection/map/enum hook?
-4. **Giới hạn phạm vi:** marker annotation, base type hoặc điều kiện metadata rõ ràng.
-5. **Giữ default behavior:** delegate handler gốc nếu chỉ cần bổ sung một hành vi.
-6. **Thiết kế stateless:** không lưu trạng thái request; cấu hình handler bất biến.
-7. **Đăng ký qua module:** tạo mapper hoàn chỉnh tại composition root.
-8. **Kiểm tra module order:** tránh hai extension cùng sửa một phần metadata.
-9. **Viết contract test:** xác nhận output/input, type ngoài phạm vi và tương tác module.
-10. **Đánh giá nâng cấp:** kiểm tra Javadoc/release note của Jackson version khi thay đổi major.
+1. **Describe the behavior to change:** which properties, read or write direction, which group of types?
+2. **Check higher-level solutions:** are annotations, mix-ins, converters, or dedicated serializers/deserializers sufficient?
+3. **Identify the right hook:** property list, builder, bean serializer/deserializer, or collection/map/enum hook?
+4. **Restrict scope:** marker annotations, base types, or explicit metadata conditions.
+5. **Preserve default behavior:** delegate to the original handler if only adding one behavior.
+6. **Design statelessly:** store no request state; keep handler configuration immutable.
+7. **Register via a module:** build the complete mapper at the composition root.
+8. **Check module order:** avoid two extensions modifying the same metadata piece.
+9. **Write contract tests:** verify output/input, out-of-scope types, and module interactions.
+10. **Evaluate upgrades:** review Javadoc/release notes when changing Jackson major versions.
 
-## 22. Kết luận
+## 22. Conclusion
 
-`BeanSerializerModifier` và `BeanDeserializerModifier` là các extension point mức thấp cho phép Jackson điều chỉnh quá trình tạo serializer/deserializer mặc định. Chúng có thể thay đổi property metadata, thứ tự property, builder hoặc bọc handler cuối cùng; các loại array, collection, map, enum và key có hook riêng. Đăng ký modifier qua `SimpleModule` hoặc module tùy chỉnh giúp gom chính sách vào một boundary cấu hình.
+`BeanSerializerModifier` and `BeanDeserializerModifier` are low-level extension points allowing Jackson to customize how default serializers/deserializers are created. They can modify property metadata, property ordering, builders, or wrap final handlers; arrays, collections, maps, enums, and keys have separate hooks. Registering modifiers via `SimpleModule` or custom modules groups policies into a configuration boundary.
 
-Modifier đáng dùng khi cần một quy tắc xuyên suốt nhiều bean hoặc cần can thiệp vào lifecycle mà annotation không đủ diễn đạt. Nếu chỉ cần bổ sung annotation cho class ngoài quyền sở hữu, mix-in thường đơn giản hơn; nếu một kiểu có format riêng, custom serializer/deserializer thường rõ hơn. Giới hạn phạm vi modifier, giữ handler stateless, delegate đầy đủ capability và kiểm thử mapper sau khi mọi module được đăng ký sẽ giảm rủi ro khi ứng dụng phát triển hoặc nâng Jackson version.
+Modifiers are worthwhile when a cross-cutting rule applies to many beans or when intervening in the lifecycle in ways annotations cannot express. If you only need to add annotations to classes you do not own, mix-ins are usually simpler; if a type has a custom format, custom serializers/deserializers are usually clearer. Narrowing modifier scope, keeping handlers stateless, delegating full capabilities, and testing the mapper after all modules are registered will reduce risk as the application evolves or Jackson versions are upgraded.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Databind — BeanSerializerModifier API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ser/BeanSerializerModifier.html)
 - [Jackson Databind — BeanDeserializerModifier API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/deser/BeanDeserializerModifier.html)
@@ -762,4 +762,3 @@ Modifier đáng dùng khi cần một quy tắc xuyên suốt nhiều bean hoặ
 - [Jackson Databind — SimpleModule API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/module/SimpleModule.html)
 - [Jackson Databind — Module API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/Module.html)
 - [Jackson Annotations — JsonIgnore API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/JsonIgnore.html)
-

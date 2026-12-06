@@ -1,74 +1,74 @@
-# Giảm cột và hàng được tải thay vì tối ưu chỉ phần Java
+# Reducing Columns and Rows Loaded Instead of Optimizing Only Java Code
 
-Một endpoint chỉ hiển thị 50 đơn hàng nhưng mapper tải 10.000 đơn, mỗi đơn kèm JSON, địa chỉ và ghi chú dài. Sau đó Java mới lọc, sắp xếp và lấy 50 phần tử. Trong tình huống này, thay vòng lặp bằng stream hoặc chỉnh cách tạo DTO chỉ tác động đến phần cuối của một công việc vốn đã quá lớn.
+An endpoint displays only 50 orders, yet the mapper loads 10,000 orders, each carrying JSON, addresses, and long notes. Java then filters, sorts, and takes 50 elements. In this situation, replacing loops with streams or tweaking DTO instantiation only affects the tail end of work that was already far too large.
 
-Database đã tạo tập kết quả, driver đã tiếp nhận dữ liệu và MyBatis có thể đã ánh xạ hàng nghìn đối tượng trước khi Java loại phần lớn chúng. Hướng tối ưu có tác động lớn hơn là làm cho câu SQL chỉ trả những **cột** và **hàng** mà trường hợp sử dụng thực sự cần.
+The database has already built the result set, the driver has received the data, and MyBatis may have mapped thousands of objects before Java discards most of them. A much higher-impact optimization is making the SQL query return only the **columns** and **rows** that the use case actually needs.
 
-Bài học thuộc chương **Hiệu năng** của **MYBATIS**, tập trung vào projection, lọc và phân trang tại SQL, truy vấn tổng hợp, giới hạn của `RowBounds`, `fetchSize` và cursor. Các ví dụ minh họa cách giữ mapper và kết quả Java nhất quán với mục tiêu giảm dữ liệu tải từ database.
+This lesson belongs to the **Performance** chapter of **MYBATIS**, focusing on projections, SQL-level filtering and pagination, aggregate queries, limitations of `RowBounds`, `fetchSize`, and cursors. The examples illustrate how to keep mappers and Java results consistent with the goal of reducing data loaded from the database.
 
-## 1. Dữ liệu thừa tạo chi phí ở nhiều tầng
+## 1. Unnecessary Data Creates Cost Across Multiple Layers
 
 ```mermaid
 flowchart LR
-    A[Database đọc và xử lý dữ liệu] --> B[Tạo các cột của tập kết quả]
-    B --> C[Truyền qua JDBC]
-    C --> D[Driver đọc và chuyển đổi]
-    D --> E[MyBatis ánh xạ đối tượng]
-    E --> F[Java lọc và tạo response]
+    A[Database reads and processes data] --> B[Produces result set columns]
+    B --> C[Transfers over JDBC]
+    C --> D[Driver reads and converts]
+    D --> E[MyBatis maps objects]
+    E --> F[Java filters and builds response]
 ```
 
-Một cột hoặc một dòng bị loại ở cuối pipeline có thể đã gây chi phí ở nhiều bước phía trước:
+A column or row discarded at the end of the pipeline may have already incurred cost at many upstream steps:
 
-- Database đọc dữ liệu và thực hiện join hoặc sort.
-- Server và driver truyền, nhận các giá trị.
-- Driver chuyển dữ liệu sang kiểu mà JDBC cung cấp.
-- `TypeHandler` đọc giá trị và MyBatis tạo đối tượng.
-- JVM cấp phát bộ nhớ, giữ tham chiếu và thu gom rác.
-- Tầng ứng dụng lọc hoặc sao chép dữ liệu sang DTO.
+- The database reads data and performs joins or sorts.
+- The server and driver transmit and receive values.
+- The driver converts values to types exposed via JDBC.
+- `TypeHandler` reads values and MyBatis instantiates objects.
+- The JVM allocates memory, holds references, and runs garbage collection.
+- The application layer filters or copies data into DTOs.
 
-Các bước có thể chồng lấp tùy driver và cách thực thi, nên không nên coi đây là một công thức thời gian cộng đơn giản. Tuy nhiên, giảm lượng dữ liệu cần đi qua pipeline thường có lợi cho nhiều tầng cùng lúc.
+Steps may overlap depending on the driver and execution mode, so this should not be treated as a simple additive timing formula. However, reducing the volume of data flowing through the pipeline generally benefits multiple layers at once.
 
-### Ước lượng để thấy quy mô
+### Estimating to See the Scale
 
-Giả sử tập kết quả ban đầu có 10.000 dòng, trung bình 8 KB dữ liệu mỗi dòng. Phần giá trị dữ liệu vào khoảng:
+Suppose the initial result set has 10,000 rows, averaging 8 KB of data per row. The data values alone come to about:
 
 ```text
-10.000 × 8 KB = 80.000 KB, xấp xỉ 80 MB
+10,000 × 8 KB = 80,000 KB, approximately 80 MB
 ```
 
-Nếu màn hình chỉ cần 50 dòng tóm tắt, trung bình 240 byte mỗi dòng:
+If the screen needs only 50 summary rows, averaging 240 bytes per row:
 
 ```text
-50 × 240 byte = 12.000 byte, xấp xỉ 12 KB
+50 × 240 bytes = 12,000 bytes, approximately 12 KB
 ```
 
-Đây là ước lượng minh họa, chưa tính overhead giao thức, encoding, buffering hoặc biểu diễn đối tượng Java. Nó không dự đoán chính xác latency, nhưng cho thấy vì sao tối ưu vài phép gán DTO khó bù được việc tải hàng chục MB không cần thiết.
+This is an illustrative estimate that excludes protocol overhead, encoding, buffering, or Java object representation. It does not predict exact latency, yet it shows why optimizing a few DTO field assignments can scarcely offset loading tens of unnecessary megabytes.
 
-## 2. Bắt đầu từ hợp đồng dữ liệu của trường hợp sử dụng
+## 2. Start From the Data Contract of the Use Case
 
-Trước khi sửa SQL, xác định câu trả lời mà endpoint cần cung cấp.
+Before editing SQL, define the answer the endpoint must provide.
 
-Ví dụ màn hình danh sách đơn hàng cần:
+For example, an order list screen needs:
 
-| Nhu cầu | Dữ liệu cần tải |
+| Requirement | Data Needed |
 |---|---|
-| Hiển thị mã đơn | `id` hoặc mã hiển thị phù hợp |
-| Hiển thị thời điểm tạo | `created_at` |
-| Hiển thị trạng thái | `status` |
-| Hiển thị số tiền | `total_amount`, `currency` |
-| Tối đa 50 dòng trên một trang | Tập hàng đã lọc và phân trang |
+| Display order code | `id` or appropriate display code |
+| Display creation timestamp | `created_at` |
+| Display status | `status` |
+| Display amount | `total_amount`, `currency` |
+| At most 50 rows per page | Filtered and paginated row set |
 
-Màn hình này không tự động cần toàn bộ địa chỉ giao hàng, ghi chú nội bộ, dữ liệu tích hợp, lịch sử thay đổi hoặc mọi dòng hàng của đơn.
+This screen does not automatically need full shipping addresses, internal notes, integration payloads, change history, or every line item of an order.
 
-Một truy vấn chi tiết và một truy vấn danh sách có thể dùng hai DTO khác nhau. Không bắt buộc mọi mapper đều phải trả một đối tượng domain chứa tất cả thuộc tính.
+A detail query and a list query can use two different DTOs. Not every mapper is required to return a domain object containing every attribute.
 
-Projection còn giúp hợp đồng API rõ ràng: kiểu kết quả thể hiện những trường mà truy vấn thực sự cung cấp, thay vì một entity lớn có nhiều thuộc tính null do không được chọn.
+Projection also clarifies the API contract: the result type expresses which fields the query actually provides, rather than a large entity with many null properties simply because they were unselected.
 
-## 3. Giảm cột bằng projection tường minh
+## 3. Reduce Columns Using Explicit Projections
 
-### 3.1 Tránh SELECT * khi không cần toàn bộ hàng
+### 3.1 Avoid SELECT * When the Entire Row Is Not Needed
 
-Truy vấn ban đầu:
+Initial query:
 
 ```xml
 <select id="findAllByTenant" resultType="example.domain.Order">
@@ -78,9 +78,9 @@ Truy vấn ban đầu:
 </select>
 ```
 
-Ngay cả khi Java chỉ gọi `getId()` và `getTotalAmount()`, tập kết quả SQL vẫn yêu cầu mọi cột. Nếu bảng có cột văn bản lớn, JSON hoặc dữ liệu nhị phân, các cột đó có thể tạo chi phí đáng kể.
+Even if Java only calls `getId()` and `getTotalAmount()`, the SQL result set still requests every column. If the table has large text, JSON, or binary columns, those columns can add substantial cost.
 
-Truy vấn cho danh sách nên nêu các cột cần thiết:
+A query for a list should specify only the required columns:
 
 ```xml
 SELECT id,
@@ -92,18 +92,18 @@ FROM sales_order
 WHERE tenant_id = #{tenantId,jdbcType=BIGINT}
 ```
 
-Database có thể tận dụng projection để giảm dữ liệu trả về và trong một số kế hoạch còn giảm công việc đọc hoặc truy cập bảng. Mức giảm I/O thực tế phụ thuộc cách lưu trữ, index và execution plan; bỏ cột không đồng nghĩa mọi engine đều đọc ít page theo cùng một tỷ lệ.
+The database can leverage projections to reduce returned data and, in some plans, reduce table reads or accesses. Actual I/O reduction depends on storage layout, indexes, and execution plan; dropping columns does not mean every engine reads fewer pages proportionally.
 
-### 3.2 resultMap không thay thế projection SQL
+### 3.2 resultMap Does Not Replace SQL Projection
 
-Nếu câu SQL vẫn là `SELECT *`, việc chỉ khai báo vài thuộc tính trong `resultMap` không khiến database ngừng trả các cột khác. Mapping và projection là hai hợp đồng khác nhau:
+If the SQL remains `SELECT *`, declaring only a few properties in `resultMap` does not stop the database from returning the other columns. Mapping and projection are two separate contracts:
 
 ```text
-SELECT quyết định database trả những cột nào.
-resultMap quyết định MyBatis ánh xạ các cột vào Java như thế nào.
+SELECT decides which columns the database returns.
+resultMap decides how MyBatis maps those columns into Java.
 ```
 
-Một `resultMap` cho kiểu tóm tắt:
+A `resultMap` for the summary type:
 
 ```xml
 <resultMap id="orderSummaryMap"
@@ -117,13 +117,13 @@ Một `resultMap` cho kiểu tóm tắt:
 </resultMap>
 ```
 
-Ví dụ giả định `OrderSummary` có các thuộc tính tương ứng với kiểu và cơ chế khởi tạo phù hợp, chẳng hạn `Long`, kiểu thời gian thích hợp, `String`, `BigDecimal`, `String`.
+The example assumes `OrderSummary` has properties with matching types and an appropriate instantiation mechanism, such as `Long`, a suitable temporal type, `String`, `BigDecimal`, and `String`.
 
-`autoMapping="false"` làm mapping ở ví dụ hoàn toàn tường minh. Nó không phải công tắc giảm số cột được truyền qua JDBC; danh sách cột trong SQL mới thực hiện việc đó.
+`autoMapping="false"` makes the mapping in the example completely explicit. It is not a switch that reduces the number of columns transferred over JDBC; the column list in SQL does that.
 
-### 3.3 Đặt tên rõ khi có join
+### 3.3 Name Columns Clearly When Joining
 
-Khi chọn cột từ nhiều bảng, dùng alias để tránh các nhãn cột trùng nhau:
+When selecting columns from multiple tables, use aliases to avoid duplicate column labels:
 
 ```sql
 SELECT o.id AS order_id,
@@ -134,11 +134,11 @@ JOIN customer c ON c.id = o.customer_id
 WHERE o.tenant_id = ?;
 ```
 
-Mapping tường minh theo alias giúp vừa giảm cột vừa giữ tính đúng đắn, thay vì thay `SELECT *` bằng một danh sách vẫn có hai cột cùng tên `id` và khó dự đoán kết quả ánh xạ.
+Explicit mapping via aliases both narrows columns and preserves correctness, rather than replacing `SELECT *` with a list that still contains two columns named `id` and produces unpredictable mapping results.
 
-## 4. Giảm hàng bằng cách lọc tại database
+## 4. Reduce Rows by Filtering in the Database
 
-Mã Java sau chỉ giảm số phần tử trả về sau khi mapper đã tải dữ liệu:
+The following Java code only reduces returned elements after the mapper has loaded the data:
 
 ```java
 List<Order> allOrders = mapper.findAllByTenant(tenantId);
@@ -153,9 +153,9 @@ List<OrderSummary> summaries = allOrders.stream()
         .collect(Collectors.toList());
 ```
 
-`stream()` ở đây xử lý một collection Java đã có. Nó không đẩy `filter`, `sorted` hoặc `limit` ngược vào SQL.
+`stream()` here processes an already materialized Java collection. It does not push `filter`, `sorted`, or `limit` back down into SQL.
 
-Mapper cho trường hợp sử dụng cụ thể:
+Mapper for the specific use case:
 
 ```java
 List<OrderSummary> findRecentByStatus(
@@ -164,7 +164,7 @@ List<OrderSummary> findRecentByStatus(
         @Param("pageSize") int pageSize);
 ```
 
-SQL minh họa dành cho PostgreSQL hoặc MySQL:
+Illustrative SQL for PostgreSQL or MySQL:
 
 ```xml
 <select id="findRecentByStatus" resultMap="orderSummaryMap">
@@ -181,43 +181,43 @@ SQL minh họa dành cho PostgreSQL hoặc MySQL:
 </select>
 ```
 
-Ở tầng ứng dụng, kiểm tra `status` theo hợp đồng và giới hạn `pageSize`, ví dụ từ 1 đến 100. Điều kiện tenant cần đến từ ngữ cảnh được ứng dụng xác định đúng, không bị bỏ đi chỉ vì đang tối ưu số dòng.
+At the application layer, validate `status` against the contract and bound `pageSize`, for example from 1 to 100. The tenant condition must come from the context properly resolved by the application and must not be dropped simply because row count is being optimized.
 
-Cú pháp giới hạn dòng khác nhau giữa database. Cần dùng dialect của hệ quản trị thực tế, không coi `LIMIT` là cú pháp chung cho mọi JDBC driver.
+Row-limiting syntax varies across databases. Use the dialect of your actual engine rather than treating `LIMIT` as universal syntax for every JDBC driver.
 
-## 5. Phân trang cần thứ tự ổn định
+## 5. Pagination Needs Stable Ordering
 
-`LIMIT 50` không có `ORDER BY` không định nghĩa rõ 50 dòng nào được chọn. `ORDER BY created_at DESC` cũng chưa phân biệt được hai đơn có cùng thời điểm tạo.
+`LIMIT 50` without `ORDER BY` does not define which 50 rows are chosen. `ORDER BY created_at DESC` alone also fails to distinguish two orders created at the exact same timestamp.
 
-Một thứ tự thường dùng:
+A common ordering:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Ví dụ giả định `created_at` và `id` không null, `id` là khóa duy nhất. Khóa phụ `id` giúp xác định thứ tự khi thời điểm tạo trùng nhau.
+The example assumes `created_at` and `id` are non-null and `id` is a unique key. The secondary key `id` makes ordering deterministic when creation timestamps collide.
 
-Cần thống nhất thứ tự giữa SQL, cursor và kiểm thử. Nếu SQL sắp theo hai cột nhưng cursor chỉ lưu một cột, các trang có thể lặp hoặc bỏ sót dữ liệu tại ranh giới thời gian trùng nhau.
+Keep ordering consistent across SQL, cursors, and tests. If SQL sorts by two columns while the cursor only stores one, pages can duplicate or skip rows across tied timestamp boundaries.
 
-### 5.1 OFFSET giảm kết quả trả về nhưng có thể vẫn tốn xử lý
+### 5.1 OFFSET Reduces Returned Results Yet Can Still Be Expensive
 
-Ví dụ:
+For example:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 LIMIT 50 OFFSET 100000;
 ```
 
-Database chỉ trả 50 dòng cho ứng dụng, nhưng có thể phải tìm và đi qua một tập lớn trước đó. Do đó cần phân biệt:
+The database returns only 50 rows to the application, yet it may have to locate and walk past a large preceding set. Therefore, distinguish:
 
-- Số dòng trả qua JDBC.
-- Số dòng hoặc page database phải đọc và xử lý.
+- Rows returned over JDBC.
+- Rows or pages the database must read and process.
 
-Giảm dữ liệu trả về là một bước quan trọng, nhưng chưa chứng minh execution plan đã rẻ.
+Reducing returned data is an important step, though it does not by itself prove the execution plan is cheap.
 
-### 5.2 Keyset pagination cho đường đọc tuần tự
+### 5.2 Keyset Pagination for Sequential Reads
 
-Nếu giao diện đi tiếp theo thứ tự, có thể dùng khóa của dòng cuối trang trước làm cursor:
+If the UI steps forward sequentially, you can use the keys of the last row of the previous page as a cursor:
 
 ```java
 List<OrderSummary> findPage(
@@ -228,7 +228,7 @@ List<OrderSummary> findPage(
         @Param("fetchLimit") int fetchLimit);
 ```
 
-Ví dụ giả định schema và handler sử dụng `LocalDateTime` phù hợp với cột `created_at`. Nếu hệ thống có chính sách thời gian khác, chọn kiểu Java và kiểu SQL theo chính sách đó.
+The example assumes the schema and handler use `LocalDateTime` matching the `created_at` column. If your system has a different time policy, choose Java and SQL types accordingly.
 
 ```xml
 <select id="findPage" resultMap="orderSummaryMap">
@@ -254,43 +254,43 @@ Ví dụ giả định schema và handler sử dụng `LocalDateTime` phù hợp
 </select>
 ```
 
-Tầng ứng dụng phải kiểm tra cặp cursor: hoặc cả hai giá trị cùng có mặt, hoặc cả hai đều vắng ở trang đầu. Không để cursor thiếu một nửa vô tình biến thành truy vấn trang đầu.
+The application layer must validate the cursor pair: either both values are present, or both are absent on the first page. Do not let a half-missing cursor silently turn into a first-page query.
 
-Keyset phù hợp với việc đi tiếp từ một vị trí. Nó không tự cung cấp khả năng nhảy tới trang số bất kỳ và không tạo một snapshot bất biến khi dữ liệu đang bị sửa. Nếu yêu cầu nhất quán giữa nhiều trang nghiêm ngặt hơn, cần xác định thêm chính sách dữ liệu và giao dịch.
+Keyset pagination fits advancing forward from a position. It does not natively support jumping to an arbitrary page number, nor does it provide an immutable snapshot while data is being modified. If stricter multi-page consistency is required, define an appropriate data and transaction policy.
 
-### 5.3 Chỉ cần hasNext thì có thể tải thêm một dòng
+### 5.3 Fetch One Extra Row If You Only Need hasNext
 
-Để trả 50 dòng và biết còn trang tiếp hay không, có thể yêu cầu tối đa 51 dòng, trả 50 dòng đầu và dùng dòng dư để xác định `hasNext`.
+To return 50 rows and know whether a next page exists, you can request up to 51 rows, return the first 50, and use the extra row to determine `hasNext`.
 
-Trong cách này, `fetchLimit = pageSize + 1` do tầng ứng dụng tính sau khi kiểm tra `pageSize`. Không cho client truyền một giá trị không giới hạn trực tiếp xuống mapper.
+In this approach, `fetchLimit = pageSize + 1` is computed by the application layer after validating `pageSize`. Do not let clients pass an unbounded value directly to the mapper.
 
-Nếu giao diện không cần tổng số chính xác, không nhất thiết chạy thêm `COUNT(*)` cho mọi trang. Truy vấn đếm trên tập dữ liệu lớn cũng có chi phí riêng.
+If the UI does not need an exact total count, you do not necessarily have to run an additional `COUNT(*)` on every page. Count queries on large datasets carry their own cost.
 
-## 6. Index hỗ trợ việc giảm hàng, không thay thế điều kiện đúng
+## 6. Indexes Support Row Reduction; They Do Not Replace Proper Conditions
 
-Với truy vấn luôn lọc theo `tenant_id`, `status` rồi sắp theo thời điểm và ID, một index cần xem xét trong PostgreSQL là:
+For a query that always filters by `tenant_id` and `status`, then sorts by timestamp and ID, an index to consider in PostgreSQL is:
 
 ```sql
 CREATE INDEX ix_order_tenant_status_created_id
     ON sales_order (tenant_id, status, created_at DESC, id DESC);
 ```
 
-Đây là ứng viên theo hình dạng truy vấn, không phải bảo đảm planner sẽ luôn sử dụng. Hiệu quả còn phụ thuộc độ chọn lọc, phân bố dữ liệu, thống kê và số dòng cần lấy.
+This is a candidate based on the query shape, not a guarantee that the planner will always use it. Effectiveness also depends on selectivity, data distribution, statistics, and how many rows are requested.
 
-Nếu một truy vấn khác không lọc `status`, cùng index có thể không hỗ trợ thứ tự theo cách tương đương. Thiết kế index theo workload thực tế, không sao chép một index cho mọi biến thể bộ lọc.
+If another query does not filter on `status`, the same index may not support ordering in the same way. Design indexes around the actual workload rather than copying one index for every filter variant.
 
-Việc chỉ chọn vài cột cũng có thể mở ra khả năng dùng một kế hoạch đọc từ index thuận lợi hơn. Tuy nhiên, thêm mọi cột vào index để cố đạt một kế hoạch nhất định có thể làm index lớn và tăng chi phí ghi. Cần đo cả tác động lên dung lượng và các thao tác cập nhật.
+Selecting only a few columns can also open opportunities for a more favorable index-based read plan. However, adding every column to an index to chase a particular plan can bloat the index and increase write costs. Measure both storage impact and update operations.
 
-## 7. Dùng tổng hợp tại SQL nếu chỉ cần tổng hợp
+## 7. Use SQL Aggregation When You Only Need Aggregates
 
-Một endpoint thống kê không cần tải toàn bộ đơn để Java đếm và cộng tiền:
+A statistics endpoint does not need to load all orders so Java can count and sum amounts:
 
 ```java
 List<Order> orders = mapper.findAllByTenant(tenantId);
-// Sau đó group, count và sum trong bộ nhớ.
+// Then group, count, and sum in memory.
 ```
 
-Có thể yêu cầu database trả dữ liệu tổng hợp:
+You can ask the database to return aggregated data:
 
 ```xml
 <select id="summarizeByStatusAndCurrency"
@@ -306,11 +306,11 @@ Có thể yêu cầu database trả dữ liệu tổng hợp:
 </select>
 ```
 
-`currency` được đưa vào nhóm để không cộng các số tiền thuộc nhiều loại tiền thành một giá trị không có ý nghĩa. Kiểu Java của tổng tiền nên phù hợp với hợp đồng số của schema, thường là `BigDecimal` cho dữ liệu thập phân chính xác.
+`currency` is included in the grouping so amounts across different currencies are not summed into a meaningless number. The Java type for the sum should match the schema's numeric contract, typically `BigDecimal` for exact decimal values.
 
-Truy vấn này có thể vẫn phải quét hoặc xử lý nhiều hàng ở database, nhưng lượng dữ liệu truyền và ánh xạ có thể giảm từ hàng chục nghìn đơn xuống một số nhóm. Tối ưu tiếp phần xử lý database phải dựa trên execution plan.
+This query may still scan or process many rows in the database, but the amount of data transferred and mapped can drop from tens of thousands of orders down to a handful of groups. Further optimization of the database processing must rely on the execution plan.
 
-Nếu chỉ cần biết có ít nhất một đơn phù hợp, dùng một truy vấn tồn tại theo dialect. Ví dụ PostgreSQL:
+If you only need to know whether at least one matching order exists, use an existence query in your dialect. PostgreSQL example:
 
 ```sql
 SELECT EXISTS (
@@ -321,31 +321,31 @@ SELECT EXISTS (
 ) AS has_order;
 ```
 
-Không cần tải danh sách đơn đầy đủ chỉ để gọi `isEmpty()`. Cũng không bắt buộc đếm chính xác mọi dòng nếu câu hỏi chỉ là có hay không.
+You do not need to load a full list of orders just to call `isEmpty()`. Nor do you have to count every row precisely when the question is simply presence or absence.
 
-## 8. Join có thể làm số dòng tăng mạnh
+## 8. Joins Can Multiply Row Counts Sharply
 
-Một trang có 50 đơn, mỗi đơn có 10 dòng hàng, có thể tạo 500 dòng SQL khi join. Nếu join thêm một quan hệ độc lập khác, số dòng còn có thể tăng theo các tổ hợp kết hợp.
+A page of 50 orders, each with 10 line items, can produce 500 SQL rows when joined. Joining another independent relation can multiply rows further across combinations.
 
-Dù `resultMap` gom các dòng đó thành 50 đối tượng gốc, JDBC vẫn phải tiếp nhận tập dòng dùng để ánh xạ. Kích thước collection Java cấp ngoài không phản ánh đầy đủ lượng dữ liệu SQL đã trả.
+Although `resultMap` collapses those rows into 50 root objects, JDBC still has to receive all rows needed for mapping. The outer Java collection's size does not reflect the full volume of SQL rows returned.
 
-### 8.1 Đừng tải collection chỉ vì entity có thuộc tính đó
+### 8.1 Do Not Load a Collection Simply Because the Entity Has That Property
 
-Màn hình danh sách có thể chỉ cần số dòng hàng, không cần từng dòng hàng. Khi đó cân nhắc một giá trị tổng hợp phù hợp hoặc một truy vấn tóm tắt, thay vì tải cả collection rồi gọi `size()`.
+A list screen might only need the item count, not every individual item. In that case, consider an appropriate aggregate value or summary query instead of loading the entire collection and calling `size()`.
 
-Nếu thật sự cần chi tiết của các đơn trong trang, các lựa chọn có thể gồm:
+If details for the orders on the page are genuinely needed, options may include:
 
-- Một truy vấn lấy trang đơn, rồi một truy vấn lấy các dòng hàng cho tập ID của trang.
-- Một truy vấn join nhưng giới hạn tập đơn gốc trước, sau đó mới join collection.
-- Một endpoint chi tiết riêng khi người dùng mở một đơn.
+- One query to fetch the order page, then one query to fetch line items for the page's ID set.
+- A join query that limits the parent order set first before joining the collection.
+- A separate detail endpoint when the user opens an order.
 
-Chọn theo yêu cầu và dữ liệu thực tế. Tránh biến việc bỏ join thành một truy vấn riêng cho từng đơn, vì khi đó có thể tạo vấn đề N+1.
+Choose according to requirements and actual data. Avoid turning join removal into a separate query per order, as that can create an N+1 problem.
 
-### 8.2 LIMIT trên kết quả join có thể cắt collection
+### 8.2 LIMIT on a Join Result Can Truncate Collections
 
-Nếu đặt giới hạn trực tiếp lên 50 dòng join, kết quả không có nghĩa là 50 đơn. Một đơn có nhiều dòng hàng có thể chiếm nhiều dòng, thậm chí collection cuối bị cắt giữa chừng.
+If you apply a limit directly to 50 joined rows, the result does not mean 50 orders. An order with many line items can occupy multiple rows, and the last collection can even be cut off mid-way.
 
-Ví dụ ý tưởng giới hạn tập gốc trước trong PostgreSQL:
+Illustrative idea for limiting the parent set first in PostgreSQL:
 
 ```sql
 WITH order_page AS (
@@ -367,63 +367,63 @@ LEFT JOIN order_item i ON i.order_id = p.id
 ORDER BY p.created_at DESC, p.id DESC, i.id;
 ```
 
-Cách này giới hạn số đơn gốc, nhưng số dòng sau join vẫn phụ thuộc số item. Nếu một đơn có collection rất lớn, cần xem lại việc endpoint danh sách có thực sự cần toàn bộ collection đó hay không.
+This limits the number of parent orders, though post-join row count still depends on item count. If an order has a very large collection, reconsider whether the list endpoint truly needs that entire collection.
 
-## 9. RowBounds, fetchSize và Cursor giải quyết các vấn đề khác nhau
+## 9. RowBounds, fetchSize, and Cursor Solve Different Problems
 
-| Cơ chế | Tác dụng chính | Không tự bảo đảm |
+| Mechanism | Primary Effect | Does Not Automatically Guarantee |
 |---|---|---|
-| Projection và điều kiện SQL | Giới hạn dữ liệu mà truy vấn yêu cầu trả | Kế hoạch luôn đọc ít page hoặc dùng index |
-| `LIMIT`, `FETCH` hoặc cú pháp tương ứng | Giới hạn tập kết quả tại SQL theo dialect | Chi phí bỏ qua offset sâu luôn nhỏ |
-| `RowBounds` mặc định | Điều khiển bỏ qua và lấy kết quả ở cơ chế xử lý của MyBatis | SQL tự được viết lại thành phân trang vật lý |
-| `fetchSize` | Gợi ý cách driver lấy các nhóm dòng | Tổng số dòng được trả bị giới hạn |
-| `Cursor<T>` | Cho phép tiêu thụ kết quả theo cách không tạo ngay một `List<T>` đầy đủ | Database chỉ xử lý vài dòng hoặc tổng dữ liệu truyền tự giảm |
+| Projection and SQL predicates | Restricts data requested from the query | That the plan always reads few pages or uses an index |
+| `LIMIT`, `FETCH`, or equivalent syntax | Limits the result set in SQL per dialect | That skipping deep offsets is cheap |
+| Default `RowBounds` | Controls skipping and taking rows in MyBatis's result handling | That SQL is rewritten into physical pagination |
+| `fetchSize` | Hints how the driver fetches batches of rows | That total returned rows are capped |
+| `Cursor<T>` | Allows consuming results without materializing a full `List<T>` upfront | That the database processes few rows or total transferred data drops automatically |
 
-### 9.1 RowBounds không mặc định là LIMIT
+### 9.1 RowBounds Does Not Mean LIMIT by Default
 
-Nếu không có plugin hoặc cơ chế viết lại SQL tương ứng, không nên coi:
+Without a plugin or corresponding SQL-rewriting mechanism, do not treat:
 
 ```java
 new RowBounds(offset, limit)
 ```
 
-là bằng chứng rằng database đã nhận một câu SQL có giới hạn vật lý. Database vẫn có thể thực hiện một truy vấn lớn; driver còn có hành vi buffering riêng.
+as proof that the database received physically paginated SQL. The database may still execute a large query; the driver also has its own buffering behavior.
 
-Muốn xác nhận phân trang vật lý, xem SQL thực tế được gửi xuống JDBC và execution plan. Một plugin phân trang có thể hỗ trợ việc này, nhưng phải kiểm tra cấu hình và tác động của plugin đang dùng.
+To confirm physical pagination, inspect the actual SQL sent to JDBC and the execution plan. A pagination plugin can help here, provided you verify the plugin's configuration and behavior.
 
-### 9.2 fetchSize không phải số hàng tối đa
+### 9.2 fetchSize Is Not a Maximum Row Limit
 
-Đặt `fetchSize=100` không có nghĩa chỉ lấy 100 hàng. Nó liên quan cách driver vận chuyển hoặc đệm các nhóm kết quả, với yêu cầu và mức hỗ trợ phụ thuộc driver.
+Setting `fetchSize=100` does not mean fetching only 100 rows total. It relates to how the driver transports or buffers chunks of results, with driver-specific requirements and support.
 
-Thay `fetchSize` có thể hữu ích cho một tác vụ đọc lớn, nhưng không thay thế một điều kiện `WHERE` hoặc một giới hạn kết quả đang thiếu.
+Tuning `fetchSize` can help a large read job, but it does not replace a missing `WHERE` predicate or result limit.
 
-### 9.3 Cursor phù hợp khi mọi dòng thực sự đều cần được xử lý
+### 9.3 Cursor Fits When Every Row Truly Must Be Processed
 
-Một tác vụ xuất dữ liệu có thể cần tất cả các hàng. Khi đó cursor hoặc cơ chế xử lý tuần tự có thể giảm lượng đối tượng giữ đồng thời trong heap, nếu vòng đời session, connection và transaction được quản lý đúng.
+An export task may need all rows. In that case, a cursor or sequential processing mechanism can reduce objects held concurrently in the heap, provided session, connection, and transaction lifecycles are managed properly.
 
-Dù vậy, vẫn nên chọn các cột cần xuất và áp dụng phạm vi dữ liệu đúng. Streaming 10 GB dữ liệu thừa vẫn là tải 10 GB dữ liệu thừa.
+Even so, still select only the columns needed for export and apply proper data scoping. Streaming 10 GB of unnecessary data is still loading 10 GB of unnecessary data.
 
-Nếu mã tiêu thụ cursor rồi đưa mọi phần tử vào một danh sách lớn, lợi ích về bộ nhớ cũng có thể mất đi.
+If the code consumes the cursor and inserts every element into a large list, the memory benefit can also be lost.
 
-## 10. Đo trước và sau ở đúng tầng
+## 10. Measure Before and After at the Right Layer
 
-Để đánh giá việc giảm dữ liệu, cần nhiều hơn một con số thời gian ở service.
+Evaluating data reduction requires more than a single service-level timing number.
 
-| Chỉ số | Câu hỏi được trả lời |
+| Metric | Question Answered |
 |---|---|
-| Số statement và số round trip | Có tạo thêm N+1 hoặc nhiều truy vấn đếm không? |
-| Số hàng SQL trả về | Database đang trả bao nhiêu dữ liệu theo chiều dọc? |
-| Tập cột và độ lớn giá trị | Có mang theo cột rộng không cần thiết không? |
-| Execution plan và số hàng xử lý | Database có phải scan, sort hoặc bỏ qua quá nhiều không? |
-| Latency của mapper và endpoint | Tác động tới đường gọi thực tế là gì? |
-| Allocation, heap và GC khi tải phù hợp | Số đối tượng giảm có làm giảm áp lực JVM không? |
-| Kích thước response | Endpoint có trả đúng hợp đồng mong muốn không? |
+| Statement and round-trip count | Did this introduce N+1 or extra count queries? |
+| SQL rows returned | How much data is the database returning vertically? |
+| Column set and value sizes | Are unnecessarily wide columns being carried? |
+| Execution plan and rows processed | Is the database scanning, sorting, or discarding too much? |
+| Mapper and endpoint latency | What is the impact on the actual call path? |
+| Allocation, heap, and GC under suitable load | Did fewer objects reduce JVM pressure? |
+| Response size | Is the endpoint returning the intended contract? |
 
-Không dùng `resultList.size()` như phép đo duy nhất của số dòng SQL, nhất là khi `resultMap` có collection và nhiều dòng được gom thành một đối tượng gốc.
+Do not use `resultList.size()` as the sole measure of SQL row count, especially when a `resultMap` has collections and multiple rows collapse into one root object.
 
-### 10.1 Xem execution plan
+### 10.1 Inspecting the Execution Plan
 
-Trong PostgreSQL, có thể dùng một truy vấn đọc đại diện với:
+In PostgreSQL, you can analyze a representative read query with:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -435,71 +435,71 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-`ANALYZE` thực thi truy vấn để lấy số liệu thực tế. Chọn dữ liệu và môi trường kiểm tra phù hợp, rồi xem cả các node bên dưới `Limit`, không chỉ thấy đầu ra cuối cùng có 50 dòng.
+`ANALYZE` executes the query to gather actual metrics. Choose appropriate data and a suitable test environment, then inspect nodes beneath `Limit`, rather than looking only at the final 50-row output.
 
-Cần chú ý scan, sort, số dòng bị lọc, số vòng lặp và lượng buffer được truy cập. `width` trong kế hoạch là một ước lượng của planner, không phải phép đo chính xác số byte đi qua mạng.
+Pay attention to scans, sorts, rows filtered out, loop counts, and buffers accessed. `width` in a plan is a planner estimate, not an exact count of bytes sent over the network.
 
-### 10.2 So sánh với điều kiện tương đương
+### 10.2 Compare Under Equivalent Conditions
 
-Giữ tương đương tenant, bộ lọc, thứ tự và lượng dữ liệu khi so sánh. Phân biệt các lần chạy có cache nóng, cache lạnh và mức tải khác nhau.
+Keep tenant, filters, ordering, and data volume equivalent when comparing. Separate warm-cache runs, cold-cache runs, and different load levels.
 
-Nếu một phương án trả 50 dòng còn phương án khác trả 20 dòng do sai điều kiện, latency tốt hơn không chứng minh đây là tối ưu hợp lệ.
+If one approach returns 50 rows while another returns 20 due to a wrong predicate, better latency does not prove a valid optimization.
 
-Không chỉ so thời gian trung bình của một lần gọi. Với workload phù hợp, quan sát phân bố latency và ảnh hưởng khi có nhiều request đồng thời, vì dữ liệu thừa có thể làm tăng áp lực pool, network và heap khi tải cao.
+Do not compare only the average duration of a single call. Under a representative workload, observe latency distributions and behavior under concurrent requests, because excess data can amplify pool, network, and heap pressure at higher load.
 
-## 11. Kiểm thử tính đúng đắn khi thu hẹp dữ liệu
+## 11. Test Correctness When Narrowing Data
 
-Một truy vấn nhẹ hơn vẫn phải đáp ứng hợp đồng ban đầu. Những kiểm tra có ý nghĩa gồm:
+A leaner query must still satisfy the original contract. Meaningful checks include:
 
-1. Chỉ có dữ liệu của đúng tenant và đúng trạng thái.
-2. Các cột cần hiển thị đều được ánh xạ đúng, kể cả số tiền và loại tiền.
-3. Số dòng trả về không vượt giới hạn được thiết kế.
-4. Các dòng có cùng `created_at` vẫn có thứ tự xác định nhờ `id`.
-5. Với dữ liệu tĩnh, đi qua các trang bằng cursor không lặp và không bỏ sót các dòng thuộc phạm vi.
-6. Không tải collection hoặc kích hoạt truy vấn phụ ngoài nhu cầu của danh sách.
-7. Nếu có join collection, các đối tượng gốc và con không bị cắt sai do giới hạn dòng.
+1. Only data for the right tenant and right status is returned.
+2. All displayed fields map properly, including amounts and currencies.
+3. Returned row count does not exceed the designed limit.
+4. Rows sharing the same `created_at` have deterministic ordering via `id`.
+5. On static data, stepping through pages with a cursor neither duplicates nor skips in-range rows.
+6. Collections are not loaded and extra queries are not triggered beyond what the list needs.
+7. If joining a collection, parent and child objects are not wrongly truncated by row limits.
 
-Fixture nên có nhiều dữ liệu hơn một trang, có thời điểm trùng nhau và có dữ liệu ngoài phạm vi bộ lọc. Một fixture chỉ gồm ba đơn trong khi page size là 50 khó phát hiện lỗi phân trang.
+Fixtures should have more rows than one page, include tied timestamps, and include out-of-filter rows. A fixture with only three orders when the page size is 50 is unlikely to catch pagination bugs.
 
-Để xác nhận giảm khối lượng, kiểm tra SQL thực tế, số statement và tập cột cùng với kiểm thử kết quả. Một test chỉ xác nhận response có 50 phần tử vẫn có thể vượt qua dù mapper đã tải 10.000 phần tử rồi Java mới cắt.
+To confirm volume reduction, check actual SQL, statement counts, and column sets alongside result assertions. A test that only checks `response` has 50 items can still pass even if the mapper loaded 10,000 items and Java sliced them afterwards.
 
-## 12. Quy trình cải thiện một mapper đang tải quá nhiều
+## 12. Workflow for Improving an Over-Fetching Mapper
 
-### Bước 1: Mô tả dữ liệu tối thiểu
+### Step 1: Describe the Minimal Data
 
-Viết rõ các cột, phạm vi tenant, điều kiện lọc, thứ tự, số dòng và thông tin tổng hợp cần cho trường hợp sử dụng.
+Write down the exact columns, tenant scope, filter conditions, ordering, row limits, and aggregate info required by the use case.
 
-### Bước 2: Đo hình dạng truy vấn hiện tại
+### Step 2: Measure the Current Query Shape
 
-Xác định `SELECT *`, cột lớn, số hàng, join nhân dòng, truy vấn phụ và công việc lọc hoặc phân trang đang làm trong Java.
+Identify `SELECT *`, wide columns, row counts, row-multiplying joins, secondary queries, and filtering or pagination currently done in Java.
 
-### Bước 3: Tạo projection và API mapper phù hợp
+### Step 3: Build Appropriate Projections and Mapper APIs
 
-Dùng DTO tóm tắt, danh sách cột tường minh và mapping rõ ràng. Giữ truy vấn chi tiết riêng khi nhu cầu dữ liệu khác nhau.
+Use summary DTOs, explicit column lists, and clear mappings. Keep detail queries separate when data requirements differ.
 
-### Bước 4: Chuyển giới hạn tập kết quả xuống SQL
+### Step 4: Move Result-Set Bounds Down to SQL
 
-Áp dụng bộ lọc, thứ tự xác định và phân trang theo dialect. Dùng tổng hợp hoặc kiểm tra tồn tại khi đó là câu hỏi thật sự của API.
+Apply filters, deterministic ordering, and dialect-appropriate pagination. Use aggregates or existence checks when that is the API's real question.
 
-### Bước 5: Kiểm tra execution plan và truy vấn liên quan
+### Step 5: Inspect Execution Plans and Related Queries
 
-Đảm bảo không đổi một truy vấn rộng thành nhiều truy vấn nhỏ theo từng dòng. Xem index và chi phí xử lý trước giới hạn, đặc biệt với offset sâu và join.
+Ensure you did not turn one wide query into many small per-row queries. Check indexes and pre-limit processing costs, especially for deep offsets and joins.
 
-### Bước 6: Xác minh kết quả và đo lại
+### Step 6: Verify Results and Re-Measure
 
-So sánh dữ liệu, thứ tự, số lượng, latency và tài nguyên trong điều kiện tương đương. Chỉ sau khi dữ liệu tải đã phù hợp mới tiếp tục tối ưu những điểm Java còn được số liệu cho thấy là đáng kể.
+Compare data, ordering, counts, latency, and resource usage under equivalent conditions. Only after loaded data is right-sized should you continue optimizing any Java parts that measurements show are still significant.
 
-## 13. Các ngộ nhận cần tránh
+## 13. Misconceptions to Avoid
 
-| Ngộ nhận | Thực tế cần kiểm tra |
+| Misconception | Reality to Check |
 |---|---|
-| Chuyển sang Java stream là truy vấn sẽ đọc ít dòng | Stream trên danh sách đã tải không thay đổi SQL |
-| DTO ít trường tự làm `SELECT *` nhẹ đi | Danh sách cột SQL mới quyết định dữ liệu được yêu cầu trả |
-| Trang chỉ có 50 phần tử nên database chỉ xử lý 50 dòng | Scan, sort, offset hoặc join có thể xử lý nhiều hơn |
-| Có resultMap collection thì số dòng join không còn quan trọng | Các dòng vẫn phải được đọc để tạo cấu trúc kết quả |
-| `fetchSize=50` nghĩa là tổng cộng lấy 50 dòng | Fetch size không phải giới hạn tổng kết quả |
-| Cursor luôn nhanh hơn danh sách | Cursor chủ yếu thay cách tiêu thụ và giữ dữ liệu; workload quyết định hiệu quả |
-| Thêm cache sẽ giải quyết truy vấn tải quá nhiều | Cache miss và chi phí lưu dữ liệu thừa vẫn cần được xem xét |
-| Thêm index là đủ | Projection, số dòng, join và hợp đồng API vẫn phải phù hợp |
+| Switching to Java streams makes the query read fewer rows | Streaming an already-loaded list does not change the SQL |
+| A DTO with fewer fields automatically makes `SELECT *` lighter | The SQL column list determines what data is requested |
+| A page only has 50 items, so the database only processes 50 rows | Scans, sorts, offsets, or joins may process far more |
+| A resultMap collection makes join row counts irrelevant | All rows must still be read to construct the result structure |
+| `fetchSize=50` means fetching 50 rows total | Fetch size is not a total result cap |
+| Cursors are always faster than lists | Cursors mainly change consumption and retention; the workload decides effectiveness |
+| Adding cache will fix an over-fetching query | Cache misses and the cost of storing excess data still matter |
+| Adding an index is enough | Projection, row counts, joins, and the API contract must still fit |
 
-Điểm bắt đầu hữu ích nhất là hỏi: **để trả lời yêu cầu này, database thực sự cần gửi những cột nào và bao nhiêu hàng?** Khi SQL trả đúng lượng dữ liệu, driver, MyBatis và Java cùng có ít công việc hơn, còn việc tối ưu phần Java sau đó sẽ dựa trên một workload hợp lý.
+The most useful starting question is: **to answer this request, which columns and how many rows does the database actually need to send?** Once SQL returns the right amount of data, the driver, MyBatis, and Java all have less work to do, and any subsequent Java optimization operates on a sensible workload.

@@ -1,86 +1,86 @@
-# Kiểm tra schema cấu hình cùng tập plugin trước khi đóng gói
+# Validating Config Schemas Alongside the Plugin Set Before Packaging
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một Backstage app không chỉ là tập hợp source code. Ứng dụng còn phụ thuộc vào tập package plugin đã cài, plugin thực sự được bật ở frontend/backend, các cấu hình mà từng package công bố và bộ file cấu hình theo môi trường triển khai. Một thay đổi nhỏ như thêm plugin CI/CD, nâng phiên bản plugin Catalog hoặc xóa một integration có thể khiến cấu hình cũ không còn hợp lệ, frontend nhận nhầm secret, backend thiếu endpoint hoặc Docker image không đóng gói đủ package.
+A Backstage app is not just a collection of source code. The application also depends on the installed plugin packages, which plugins are actually enabled in the frontend/backend, the configurations published by each package, and the configuration files per deployment environment. A small change—such as adding a CI/CD plugin, upgrading the Catalog plugin, or removing an integration—can render old configuration invalid, expose secrets to the frontend, leave the backend missing endpoints, or cause the Docker image to omit required packages.
 
-Trước khi đóng gói, CI cần kiểm tra **schema cấu hình được hợp nhất từ đúng tập package** và **tập plugin thực tế được cài, đăng ký và build**. Hai việc này liên quan nhưng không thay thế nhau: `config:check` xác thực cấu hình tĩnh theo schema, còn việc plugin có thật sự được cài và nạp vào app hay không phải được kiểm tra qua package graph, registration/discovery, type check, test và build.
+Before packaging, CI must validate **the merged configuration schema from the exact package set** and **the actual set of plugins installed, registered, and built**. These two checks are related but do not replace each other: `config:check` validates static configuration against the schema, whereas whether plugins are actually installed and loaded into the app must be verified through the package graph, registration/discovery, type checking, tests, and builds.
 
-Bài học thuộc chương **Tích hợp CI/CD** của module **DEVOPS_BACKSTAGE**. Module xây dựng cổng thông tin lập trình viên với Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; các plugin CI/CD, SCM, deployment và monitoring cần được cấu hình đồng bộ để portal phản ánh đúng quy trình phát triển phần mềm. Sau bài này, bạn có thể:
+This lesson belongs to the **CI/CD Integration** chapter of the **DEVOPS_BACKSTAGE** module. The module builds an internal developer portal combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience; CI/CD, SCM, deployment, and monitoring plugins must be configured consistently so the portal accurately reflects software delivery workflows. After this lesson, you will be able to:
 
-- Giải thích cách Backstage thu thập và hợp nhất config schema từ plugin/package.
-- Khai báo schema bằng TypeScript .d.ts hoặc JSON Schema trong package.json.
-- Xác minh schema file được đóng gói cùng package.
-- Lập inventory frontend plugin, backend plugin và backend module.
-- Phân biệt package đã cài, plugin đã đăng ký và plugin thực sự được discover.
-- Kiểm tra cấu hình mặc định cùng các file cấu hình production/staging.
-- Dùng config:check với --strict, --lax, --frontend, --package và nhiều --config.
-- Dùng config:schema, config:print và config:docs để điều tra lỗi.
-- Kiểm tra lockfile và tập dependency trước khi tạo artifact.
-- Xây dựng CI gate cho lint, type checking, tests, config validation và build.
-- Phát hiện cấu hình thừa, plugin thiếu, schema sai phiên bản và secret bị lộ.
-- Thiết lập tiêu chí chặn release khi tập plugin và cấu hình không nhất quán.
+- Explain how Backstage collects and merges config schemas from plugins/packages.
+- Declare schemas using TypeScript `.d.ts` or JSON Schema in `package.json`.
+- Verify schema files are packaged inside published packages.
+- Inventory frontend plugins, backend plugins, and backend modules.
+- Distinguish installed packages, registered plugins, and actually discovered plugins.
+- Validate default configuration alongside production/staging configuration files.
+- Use `config:check` with `--strict`, `--lax`, `--frontend`, `--package`, and multiple `--config` flags.
+- Use `config:schema`, `config:print`, and `config:docs` to investigate errors.
+- Verify the lockfile and dependency set before building artifacts.
+- Build CI gates for lint, type checking, tests, config validation, and builds.
+- Detect stray configurations, missing plugins, schema version mismatches, and exposed secrets.
+- Establish release-blocking criteria when the plugin set and configuration are inconsistent.
 
-## 2. Vì sao phải kiểm tra schema cùng tập plugin?
+## 2. Why Validate Schemas Alongside the Plugin Set?
 
-### 2.1. Plugin đóng góp cấu hình vào schema tổng
+### 2.1. Plugins Contribute Configurations to the Combined Schema
 
-Mỗi plugin hoặc package Backstage có thể công bố một phần config schema. Trong lúc validation, Backstage CLI thu thập schema từ các package trong repository và dependency thuộc Backstage ecosystem, sau đó ghép thành schema tổng để kiểm tra cấu hình.
+Each Backstage plugin or package can publish a portion of the config schema. During validation, Backstage CLI collects schemas from packages in the repository and dependencies within the Backstage ecosystem, then merges them into a unified schema to validate configuration.
 
-Ví dụ:
+For example:
 
-- Catalog đóng góp các key trong namespace catalog.
-- Scaffolder đóng góp các key trong namespace scaffolder.
-- TechDocs đóng góp cấu hình builder, publisher hoặc generator.
-- SCM integration đóng góp cấu hình host, URL và credential.
-- Plugin CI/CD có thể đóng góp cấu hình endpoint, project, organization hoặc webhook.
-- Package nội bộ có thể đóng góp namespace riêng như platformHealth hoặc deploymentInsights.
+- Catalog contributes keys under the `catalog` namespace.
+- Scaffolder contributes keys under the `scaffolder` namespace.
+- TechDocs contributes builder, publisher, or generator configurations.
+- SCM integrations contribute host, URL, and credential configurations.
+- CI/CD plugins may contribute endpoint, project, organization, or webhook configurations.
+- Internal packages may contribute custom namespaces like `platformHealth` or `deploymentInsights`.
 
-Khi plugin được thêm hoặc xóa, tập schema có thể thay đổi. Cấu hình hợp lệ với bộ plugin trước đó chưa chắc hợp lệ sau khi dependency graph thay đổi.
+When plugins are added or removed, the schema set can change. Configuration that was valid for a previous plugin set is not guaranteed to remain valid after the dependency graph changes.
 
-### 2.2. Ba tập hợp cần đồng bộ
+### 2.2. Three Sets That Must Stay Synchronized
 
-| Tập hợp | Chứa gì? | Cách kiểm tra |
+| Set | Contents | How to Verify |
 | --- | --- | --- |
-| Package set | Package frontend/backend, plugin, module và dependency | package.json, workspace manifest và lockfile |
-| Runtime plugin set | Plugin được app discover/import hoặc backend đăng ký | app.packages, frontend imports, backend.add(...) |
-| Configuration set | Các key và giá trị cấu hình theo môi trường | app-config*.yaml và config schema đã hợp nhất |
+| Package set | Frontend/backend packages, plugins, modules, and dependencies | package.json, workspace manifests, and lockfile |
+| Runtime plugin set | Plugins discovered/imported by the app or registered by the backend | app.packages, frontend imports, backend.add(...) |
+| Configuration set | Config keys and values per environment | app-config*.yaml and merged config schema |
 
-Một package có thể nằm trong package.json nhưng chưa được đăng ký vào backend. Một frontend plugin có thể được cài nhưng chưa được đặt vào page hoặc entity layout. Một config key có thể còn sót sau khi package đã bị xóa. Vì vậy, cần kiểm tra cả ba tập hợp.
+A package can exist in `package.json` without being registered in the backend. A frontend plugin can be installed without being placed into a page or entity layout. A config key can linger after its package has been removed. Therefore, all three sets must be verified.
 
-### 2.3. Luồng kiểm tra trước khi đóng gói
+### 2.3. Pre-Packaging Validation Flow
 
 ```mermaid
 flowchart TD
-    A[Pull request thay đổi plugin hoặc config] --> B[Đọc workspace manifest và lockfile]
-    B --> C[Lập inventory frontend/backend plugins]
-    C --> D[Thu thập schema từ package graph]
-    D --> E[config:check strict với mọi config môi trường]
-    E --> F[Kiểm tra frontend config visibility]
-    F --> G[Lint, type check và tests]
-    G --> H[Build toàn bộ package]
-    H --> I[Đóng gói backend bundle / container image]
+    A[Pull request modifies plugin or config] --> B[Read workspace manifests and lockfile]
+    B --> C[Inventory frontend/backend plugins]
+    C --> D[Collect schemas from package graph]
+    D --> E[Strict config:check across all env configs]
+    E --> F[Check frontend config visibility]
+    F --> G[Lint, type check, and tests]
+    G --> H[Build all packages]
+    H --> I[Package backend bundle / container image]
     I --> J[Smoke test artifact]
 ```
 
-Nếu bước validation schema thất bại, CI dừng trước khi đóng gói. Nếu config hợp lệ nhưng plugin registration hoặc build thất bại, CI cũng không phát hành artifact.
+If schema validation fails, CI stops before packaging. If configuration is valid but plugin registration or the build fails, CI also withholds the artifact.
 
-## 3. Cách Backstage thu thập config schema
+## 3. How Backstage Collects Config Schemas
 
-### 3.1. Package nào đóng góp schema?
+### 3.1. Which Packages Contribute Schemas?
 
-Backstage CLI thu thập schema từ package và dependency trong repository thuộc Backstage ecosystem, bao gồm root package và dependency bắc cầu. Theo tài liệu hiện hành, package thường được nhận diện nếu có ít nhất một dependency trong namespace @backstage hoặc khai báo trường configSchema ở cấp cao nhất của package.json; quy tắc nhận diện này có thể thay đổi theo phiên bản.
+Backstage CLI collects schemas from packages and dependencies in the repository belonging to the Backstage ecosystem, including the root package and transitive dependencies. According to current documentation, a package is typically recognized if it has at least one dependency in the `@backstage` namespace or declares a top-level `configSchema` field in `package.json`; this discovery rule may evolve across versions.
 
-Schema của package được khai báo tại một điểm vào duy nhất là configSchema trong package.json. Giá trị có thể là schema JSON inline hoặc đường dẫn tương đối tới file .json hay .d.ts.
+A package's schema is declared at a single entry point, `configSchema`, in `package.json`. Its value can be an inline JSON schema or a relative path to a `.json` or `.d.ts` file.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Thêm plugin package có thể bổ sung schema mới vào lần validation kế tiếp.
-2. Nếu package cần schema nhưng schema không được khai báo hoặc file không có trong package artifact, cấu hình plugin có thể không được kiểm tra như mong muốn.
+1. Adding a plugin package can introduce new schemas in the next validation run.
+2. If a package needs a schema but does not declare it, or the file is missing from the package artifact, plugin configuration may go unchecked.
 
-### 3.2. Schema TypeScript trong config.d.ts
+### 3.2. TypeScript Schemas in config.d.ts
 
-Ví dụ package CI/CD có cấu hình riêng cho GitHub Actions provider:
+Example of a CI/CD package with custom configuration for a GitHub Actions provider:
 
 ```ts
 export interface Config {
@@ -90,7 +90,7 @@ export interface Config {
       organization: string;
 
       /**
-       * Token dùng ở backend.
+       * Token used on the backend.
        * @visibility secret
        */
       token: string;
@@ -101,20 +101,20 @@ export interface Config {
 }
 ```
 
-TypeScript schema cần export một Config interface. Field bắt buộc và optional phải phản ánh đúng hợp đồng mà plugin sử dụng. Không khai báo một field là optional trong schema nếu plugin luôn gọi getString() và yêu cầu field đó ở runtime.
+A TypeScript schema must export a `Config` interface. Required and optional fields must reflect the exact contract consumed by the plugin. Do not mark a field optional in the schema if the plugin unconditionally calls `getString()` and requires it at runtime.
 
-Các annotation visibility có ý nghĩa với việc phân phối config sang frontend:
+Visibility annotations govern config distribution to the frontend:
 
-- frontend: giá trị có thể được gửi tới frontend.
-- backend: chỉ backend; đây là mặc định.
-- secret: chỉ backend và được xử lý thận trọng hơn trong một số ngữ cảnh.
-- @deepVisibility secret: áp dụng visibility xuống toàn bộ object con.
+- `frontend`: values may be sent to the frontend.
+- `backend`: backend only; this is the default.
+- `secret`: backend only and handled more strictly in certain contexts.
+- `@deepVisibility secret`: applies visibility recursively down the entire nested object.
 
-Không đánh dấu credential là frontend. Visibility không phải secret manager; secret production vẫn cần được inject từ secret store hoặc environment của runtime.
+Never mark credentials as `frontend`. Visibility is not a secret manager; production secrets must still be injected from a secret store or runtime environment.
 
-### 3.3. Đăng ký schema trong package.json
+### 3.3. Registering the Schema in package.json
 
-Ví dụ metadata package:
+Example package metadata:
 
 ```json
 {
@@ -127,9 +127,9 @@ Ví dụ metadata package:
 }
 ```
 
-Nếu package được publish, phải đưa config.d.ts vào files để file được đưa vào package artifact. Nếu file không được publish, consumer có thể cài plugin nhưng không nhận được schema đóng góp từ package đó.
+If the package is published, `config.d.ts` must be listed in `files` so it is included in the package artifact. If the file is not published, consumers can install the plugin without receiving its contributed schema.
 
-configSchema có thể trỏ tới file JSON Schema. Ví dụ:
+`configSchema` can also point to a JSON Schema file. Example:
 
 ```json
 {
@@ -166,58 +166,58 @@ configSchema có thể trỏ tới file JSON Schema. Ví dụ:
 }
 ```
 
-JSON Schema dùng dialect mở rộng của Backstage dựa trên JSON Schema Draft-07 và khai báo meta-schema https://backstage.io/schema/config-v1 để hỗ trợ validation và autocomplete. Không tự tạo một schema độc lập không theo dialect này nếu muốn dùng annotation visibility của Backstage.
+JSON Schema uses Backstage's extended dialect based on JSON Schema Draft-07 and declares the meta-schema `https://backstage.io/schema/config-v1` to enable validation and autocomplete. Do not author a standalone schema outside this dialect if you intend to use Backstage visibility annotations.
 
-### 3.4. Schema được hợp nhất như thế nào?
+### 3.4. How Are Schemas Merged?
 
-Mỗi package đóng góp một phần schema; Backstage CLI ghép các phần thành schema tổng. Khi có nhiều package khai báo cùng một key, các định nghĩa phải tương thích. Ví dụ, một package đánh dấu field là frontend trong khi package khác đánh dấu cùng field là secret có thể gây lỗi khi hợp nhất.
+Each package contributes a schema fragment; Backstage CLI merges these fragments into a unified schema. When multiple packages declare the same key, their definitions must be compatible. For instance, one package marking a field `frontend` while another marks the same field `secret` can cause merge failures.
 
-Nên phân chia namespace theo trách nhiệm và tránh nhiều plugin cùng sở hữu một key. Nếu một cấu hình dùng chung cho nhiều package, xác định package sở hữu schema và để package khác tiêu thụ theo hợp đồng đó.
+Partition namespaces by responsibility and avoid having multiple plugins co-own a single key. If a configuration is shared across packages, designate one package as the schema owner and let other packages consume that contract.
 
-### 3.5. Schema không chứng minh plugin đã được nạp
+### 3.5. Schema Validation Does Not Prove Plugins Are Loaded
 
-config:check có thể thành công dù một plugin đã cài nhưng chưa được đăng ký vào runtime. Ngược lại, plugin đã đăng ký nhưng thiếu schema có thể khiến cấu hình của nó không được kiểm tra đầy đủ.
+`config:check` can succeed even when a plugin is installed but not yet registered in runtime. Conversely, a registered plugin lacking a schema can leave its configuration insufficiently checked.
 
-Do đó:
+Therefore:
 
-- Schema validation xác nhận cấu trúc và kiểu dữ liệu.
-- Package graph xác nhận dependency có trong workspace.
-- Plugin registration/discovery xác nhận runtime có nạp feature.
-- Type check, tests và build xác nhận code có thể compile, hoạt động và đóng gói.
+- Schema validation confirms structure and data types.
+- The package graph confirms dependencies exist in the workspace.
+- Plugin registration/discovery confirms runtime loads the feature.
+- Type checking, tests, and builds confirm code compiles, works, and packages cleanly.
 
-Không dùng một lệnh config:check làm bằng chứng duy nhất rằng plugin set hoàn chỉnh.
+Never treat a single `config:check` command as sole proof that the plugin set is complete.
 
-## 4. Lập inventory tập plugin trước khi build
+## 4. Inventorying the Plugin Set Before Building
 
-### 4.1. Phân biệt frontend và backend package
+### 4.1. Distinguishing Frontend and Backend Packages
 
-Backstage app thường tổ chức theo Yarn workspaces:
+Backstage apps are typically structured as Yarn workspaces:
 
-| Vị trí thường gặp | Nội dung |
+| Common Location | Contents |
 | --- | --- |
-| packages/app | Frontend app và frontend plugin dependencies |
-| packages/backend | Backend app và backend plugin dependencies |
-| plugins/* | Plugin nội bộ hoặc module được phát triển trong repository |
-| Root package.json | Workspace scripts, tooling và dependency chung |
+| packages/app | Frontend app and frontend plugin dependencies |
+| packages/backend | Backend app and backend plugin dependencies |
+| plugins/* | Internal plugins or modules developed in the repository |
+| Root package.json | Workspace scripts, tooling, and shared dependencies |
 
-Frontend UI plugin thường được thêm vào packages/app; backend plugin được thêm vào packages/backend. Không thêm plugin frontend vào backend package chỉ vì tên package có chữ plugin, và ngược lại.
+Frontend UI plugins are added to `packages/app`; backend plugins are added to `packages/backend`. Do not add a frontend plugin to the backend package just because its name contains "plugin", and vice versa.
 
-### 4.2. Frontend plugin với feature discovery
+### 4.2. Frontend Plugins with Feature Discovery
 
-New Frontend System có thể tự động discover plugin từ dependency của app package. Cấu hình thường dùng:
+The New Frontend System can automatically discover plugins from the app package's dependencies. Common configuration:
 
 ```yaml
 app:
   packages: all
 ```
 
-Khi feature discovery được bật, thêm package vào dependency của packages/app là bước chính để app nhận diện plugin. Tuy nhiên, plugin vẫn cần được cấu hình hoặc đặt vào page, route, entity tab hay extension phù hợp nếu plugin không tự xuất hiện độc lập.
+When feature discovery is enabled, adding the package to `packages/app` dependencies is the primary step for the app to recognize the plugin. However, the plugin may still need configuration or placement on appropriate pages, routes, entity tabs, or extensions if it does not surface standalone.
 
-Với app sử dụng frontend system cũ hoặc không bật feature discovery, plugin có thể được import thủ công trong packages/app/src/App.tsx và gắn vào route/page. CI cần kiểm tra đúng cơ chế mà repository đang sử dụng.
+For apps using the legacy frontend system or without feature discovery enabled, plugins may be manually imported in `packages/app/src/App.tsx` and wired to routes/pages. CI must verify the exact mechanism used by the repository.
 
-### 4.3. Backend plugin với New Backend System
+### 4.3. Backend Plugins with the New Backend System
 
-Backend plugin cần được cài trong backend workspace và đăng ký vào backend instance. Ví dụ:
+Backend plugins must be installed in the backend workspace and registered with the backend instance. Example:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -231,49 +231,49 @@ backend.add(import('@backstage/plugin-techdocs-backend'));
 backend.start();
 ```
 
-Backend module mở rộng một plugin cũng cần được cài và thêm vào backend instance. Nếu package nằm trong dependency nhưng không được add, extension point của plugin đích có thể không nhận module.
+Backend modules extending a plugin must also be installed and added to the backend instance. If a package is in dependencies without being added, the target plugin's extension point will not receive the module.
 
-Với legacy backend system, plugin có thể được tích hợp qua router hoặc backend factory cũ. Không trộn ví dụ New Backend System vào repository legacy mà chưa kiểm tra hướng migration.
+With the legacy backend system, plugins may be integrated via legacy routers or backend factories. Do not mix New Backend System examples into a legacy repository without checking the migration path.
 
-### 4.4. Bảng inventory cho CI/CD portal
+### 4.4. Inventory Table for a CI/CD Portal
 
-Một inventory đơn giản giúp reviewer đối chiếu package, runtime registration và config namespace:
+A simple inventory helps reviewers cross-check packages, runtime registration, and config namespaces:
 
-| Chức năng | Frontend package | Backend package | Config namespace / nguồn |
+| Capability | Frontend Package | Backend Package | Config Namespace / Source |
 | --- | --- | --- | --- |
 | Software Catalog | @backstage/plugin-catalog | @backstage/plugin-catalog-backend | catalog |
 | Software Templates | @backstage/plugin-scaffolder | @backstage/plugin-scaffolder-backend | scaffolder |
 | TechDocs | @backstage/plugin-techdocs | @backstage/plugin-techdocs-backend | techdocs |
-| CI/CD integration | Plugin CI/CD đang dùng | Backend provider tương ứng | Namespace do plugin công bố |
-| SCM integration | Component UI dùng SCM | SCM integration/provider | integrations và plugin-specific config |
-| Kubernetes | Plugin Kubernetes UI | Kubernetes backend provider | kubernetes |
+| CI/CD integration | Active CI/CD plugin | Corresponding backend provider | Plugin-published namespace |
+| SCM integration | UI components using SCM | SCM integration/provider | integrations and plugin-specific config |
+| Kubernetes | Kubernetes UI plugin | Kubernetes backend provider | kubernetes |
 
-Đây là inventory minh họa, không phải danh sách bắt buộc cho mọi Backstage app. Tên package và config namespace cần lấy từ phiên bản plugin thực tế đang cài.
+This inventory is illustrative, not a mandatory list for every Backstage app. Package names and config namespaces should be pulled from the actual installed plugin versions.
 
-### 4.5. Kiểm tra dependency và lockfile
+### 4.5. Verifying Dependencies and the Lockfile
 
-Plugin set được xác định từ dependency graph, workspace manifests và registration code. Trước khi build:
+The plugin set is determined by the dependency graph, workspace manifests, and registration code. Before building:
 
-- Xác nhận package được thêm vào đúng workspace.
-- Xác nhận phiên bản plugin tương thích với Backstage version đang dùng.
-- Kiểm tra peerDependencies và dependency trùng phiên bản.
-- Kiểm tra package nội bộ có đúng backstage.pluginId/role nếu dự án sử dụng metadata này.
-- Kiểm tra lockfile đã được cập nhật theo package manifests.
-- Dùng chế độ immutable của package manager để CI không tự sửa lockfile.
+- Confirm packages are added to the right workspace.
+- Confirm plugin versions are compatible with the Backstage version in use.
+- Check `peerDependencies` and duplicate dependency versions.
+- Confirm internal packages have accurate `backstage.pluginId`/`role` if the project uses this metadata.
+- Confirm the lockfile is updated to match package manifests.
+- Use immutable package manager mode so CI does not silently alter the lockfile.
 
-Ví dụ với Yarn:
+Example with Yarn:
 
 ```bash
 yarn install --immutable
 ```
 
-Lệnh này làm CI thất bại nếu lockfile không phản ánh manifest hiện tại. Với repository dùng Yarn Classic, dùng chế độ frozen lockfile tương ứng theo cấu hình repo. Không thay package manager hoặc version chỉ trong một pipeline job.
+This command fails CI if the lockfile does not reflect current manifests. For repositories using Yarn Classic, use the corresponding frozen lockfile flag per repo configuration. Do not switch package managers or versions inside a single pipeline job.
 
-## 5. Kiểm tra cấu hình theo schema
+## 5. Validating Configuration Against Schemas
 
-### 5.1. Lệnh config:check cơ bản
+### 5.1. Basic config:check Command
 
-Giả sử plugin CI/CD khai báo schema ở namespace `ciIntegration`, cấu hình tương ứng có thể là:
+Suppose the CI/CD plugin declares a schema under the `ciIntegration` namespace, with corresponding configuration:
 
 ```yaml
 ciIntegration:
@@ -284,29 +284,29 @@ ciIntegration:
     pollIntervalSeconds: 30
 ```
 
-Giá trị token được lấy từ environment của runtime. Không commit token thật vào file YAML.
+The token value is sourced from the runtime environment. Never commit real tokens into YAML files.
 
-Từ root của Backstage repository:
+From the Backstage repository root:
 
 ```bash
 yarn backstage-cli config:check --strict \
   --config app-config.yaml
 ```
 
-config:check xác nhận static configuration có thể được load và khớp với schema được thu thập từ package trong repository. Với --strict, CLI kiểm tra lỗi cấu hình và từ chối các key không có trong schema.
+`config:check` confirms static configuration can be loaded and matches schemas collected from packages in the repository. With `--strict`, the CLI checks for config errors and rejects keys absent from the schema.
 
-Điều này giúp phát hiện:
+This helps catch:
 
-- Gõ sai tên key.
-- Key của plugin đã bị gỡ.
-- Cấu hình không đúng kiểu dữ liệu.
-- Thiếu field bắt buộc.
-- Package không còn đóng góp schema cho key đang cấu hình.
-- Schema conflict giữa các package.
+- Misspelled key names.
+- Keys belonging to removed plugins.
+- Configuration values with wrong data types.
+- Missing required fields.
+- Packages no longer contributing schemas for configured keys.
+- Schema conflicts across packages.
 
-### 5.2. Kết hợp --lax và --strict trong CI
+### 5.2. Combining --lax and --strict in CI
 
-CI thường không có secret production. Có thể dùng:
+CI normally lacks production secrets. Use:
 
 ```bash
 yarn backstage-cli config:check --lax --strict \
@@ -314,17 +314,17 @@ yarn backstage-cli config:check --lax --strict \
   --config app-config.production.yaml
 ```
 
-Ý nghĩa:
+Meaning:
 
-- --lax: không yêu cầu environment variable phải được resolve trong lúc kiểm tra.
-- --strict: yêu cầu cấu trúc config khớp schema và không chứa key ngoài schema.
-- Nhiều --config: kiểm tra cấu hình sau khi ghép các file theo thứ tự truyền vào CLI.
+- `--lax`: does not require environment variables to resolve during validation.
+- `--strict`: requires config structure to match the schema and contain no extra keys outside the schema.
+- Multiple `--config`: validates configuration after merging files in the order passed to the CLI.
 
---lax không làm mất kiểm tra schema. Tuy nhiên, nó cũng có nghĩa CI không chứng minh được secret thật đã tồn tại hoặc có giá trị hợp lệ. Kiểm tra sự hiện diện của secret và quyền truy cập external service cần một bước riêng ở môi trường deploy/smoke test.
+`--lax` does not disable schema validation. However, it also means CI does not prove real secrets exist or hold valid values. Verifying secret presence and external service access requires a separate step in deploy/smoke-test environments.
 
-### 5.3. Kiểm tra mọi environment overlay
+### 5.3. Checking All Environment Overlays
 
-Nếu production runtime load app-config.yaml, app-config.production.yaml và một file riêng cho cluster, CI cần truyền đúng tập file đó:
+If production runtime loads `app-config.yaml`, `app-config.production.yaml`, and a cluster-specific file, CI must pass that exact file set:
 
 ```bash
 yarn backstage-cli config:check --lax --strict \
@@ -333,13 +333,13 @@ yarn backstage-cli config:check --lax --strict \
   --config app-config.cluster.yaml
 ```
 
-Không chỉ kiểm tra file base. Một overlay có thể ghi đè giá trị đúng bằng kiểu dữ liệu sai, hoặc còn giữ một key đã bị plugin gỡ bỏ.
+Do not check only the base file. An overlay can override a valid value with the wrong data type or retain a key removed by a plugin.
 
-Thứ tự file phải giống thứ tự mà command khởi động app/backend sử dụng. Đường dẫn --config được phân giải theo working directory của process chạy CLI; vì vậy nên chạy command từ root repository hoặc chỉ rõ đường dẫn tương ứng.
+File order must match the order used by the app/backend startup command. `--config` paths resolve relative to the CLI process's working directory; therefore run the command from the repository root or specify corresponding paths.
 
-### 5.4. Kiểm tra frontend visibility
+### 5.4. Checking Frontend Visibility
 
-Chạy validation riêng cho phần cấu hình frontend:
+Run dedicated validation for the frontend portion of configuration:
 
 ```bash
 yarn backstage-cli config:check --lax --strict --frontend \
@@ -347,9 +347,9 @@ yarn backstage-cli config:check --lax --strict --frontend \
   --config app-config.production.yaml
 ```
 
-Lệnh này chỉ kiểm tra frontend configuration. Vẫn cần chạy validation đầy đủ cho cấu hình backend.
+This command validates only frontend configuration. Full validation for backend configuration must still be run.
 
-Có thể in phần cấu hình frontend để xem giá trị nào được đưa ra client:
+You can print the frontend configuration to inspect what values are exposed to the client:
 
 ```bash
 yarn backstage-cli config:print --frontend \
@@ -357,11 +357,11 @@ yarn backstage-cli config:print --frontend \
   --config app-config.production.yaml
 ```
 
-Không dùng --with-secrets trong CI log hoặc artifact công khai. Kết quả config:print có thể chứa URL, hostname hoặc thông tin môi trường; hãy kiểm soát quyền truy cập artifact nếu lưu lại.
+Do not use `--with-secrets` in CI logs or public artifacts. `config:print` output may contain URLs, hostnames, or environment details; control access to artifacts if saved.
 
-### 5.5. Kiểm tra package cụ thể
+### 5.5. Checking a Specific Package
 
-Khi một package đóng góp schema lớn, có thể kiểm tra riêng schema của package bằng --package:
+When a package contributes a large schema, you can validate its schema individually using `--package`:
 
 ```bash
 yarn backstage-cli config:check --lax --strict \
@@ -370,19 +370,19 @@ yarn backstage-cli config:check --lax --strict \
   --config app-config.production.yaml
 ```
 
-Tên package phải trùng tên trong package.json. Kiểm tra package riêng hữu ích để chẩn đoán, nhưng không thay thế lần validation toàn app vì cấu hình production cuối cùng là hợp nhất từ nhiều package.
+The package name must match `package.json`. Per-package validation is useful for diagnostics, but does not replace full-app validation since final production configuration is merged across many packages.
 
-## 6. Dùng các lệnh CLI để điều tra schema
+## 6. Using CLI Commands to Investigate Schemas
 
-### 6.1. In schema tổng
+### 6.1. Printing the Combined Schema
 
-Dùng config:schema để xem schema mà CLI đã thu thập:
+Use `config:schema` to view the schema collected by the CLI:
 
 ```bash
 yarn backstage-cli config:schema --format yaml
 ```
 
-Có thể giới hạn một package:
+You can scope to one package:
 
 ```bash
 yarn backstage-cli config:schema \
@@ -390,11 +390,11 @@ yarn backstage-cli config:schema \
   --format json
 ```
 
-Khi dùng output trong pipeline, thêm --silent cho Yarn nếu output của Yarn làm nhiễu JSON/YAML. Schema tổng giúp xác nhận plugin package đã đóng góp config key hay chưa.
+When using output in pipelines, add `--silent` to Yarn if Yarn's output pollutes JSON/YAML. The combined schema confirms whether a plugin package has contributed its config keys.
 
-### 6.2. In cấu hình đã resolve
+### 6.2. Printing Resolved Configuration
 
-config:print hiển thị static configuration sau khi ghép file và dùng schema từ các package local:
+`config:print` displays static configuration after merging files and applying schemas from local packages:
 
 ```bash
 yarn backstage-cli config:print \
@@ -402,28 +402,28 @@ yarn backstage-cli config:print \
   --config app-config.production.yaml
 ```
 
-Dùng lệnh này để tìm hiểu giá trị nào đang thắng sau merge, đặc biệt khi cùng một key xuất hiện ở nhiều file. Mặc định không yêu cầu in secret; không thêm --with-secrets vào log.
+Use this command to see which value wins after merging, especially when the same key appears in multiple files. By default it avoids printing secrets; never add `--with-secrets` into logs.
 
-### 6.3. Sinh tài liệu cấu hình
+### 6.3. Generating Config Documentation
 
-config:docs mở trang tài liệu tham chiếu của schema cấu hình local:
+`config:docs` opens a reference documentation page for the local config schema:
 
 ```bash
 yarn backstage-cli config:docs
 ```
 
-Có thể giới hạn theo package:
+You can scope by package:
 
 ```bash
 yarn backstage-cli config:docs \
   --package @internal/plugin-ci-integration-backend
 ```
 
-Đây là công cụ hữu ích cho developer/reviewer khi cần biết plugin công bố key nào, mô tả field và visibility. Không phải bước validation chính trong CI vì nó mở tài liệu để người dùng xem.
+This is a helpful tool for developers/reviewers wanting to see which keys a plugin exposes, field descriptions, and visibility. It is not a primary CI validation step because it opens documentation for human inspection.
 
-### 6.4. Tìm cấu hình deprecated
+### 6.4. Finding Deprecated Configuration
 
-Có thể dùng tùy chọn --deprecated khi kiểm tra cấu hình:
+You can use the `--deprecated` option when checking configuration:
 
 ```bash
 yarn backstage-cli config:check --deprecated \
@@ -431,13 +431,13 @@ yarn backstage-cli config:check --deprecated \
   --config app-config.production.yaml
 ```
 
-Rà soát các key deprecated trước khi nâng cấp plugin hoặc Backstage version. Nếu một key đã bị loại bỏ, cập nhật config và plugin version đồng bộ; không tắt strict validation để bỏ qua cảnh báo.
+Review deprecated keys before upgrading plugins or Backstage versions. If a key has been removed, update configuration and plugin versions together; do not disable strict validation to suppress warnings.
 
-## 7. Kiểm tra package config schema trước khi publish
+## 7. Verifying Package Config Schemas Before Publishing
 
-### 7.1. Schema file có trong package artifact
+### 7.1. Schema File Included in the Package Artifact
 
-Một lỗi thường gặp là package chạy trong monorepo vì file schema có mặt ở source tree, nhưng khi publish lại bị loại khỏi tarball. Kiểm tra files trong package.json:
+A common failure occurs when a package works inside the monorepo because the schema file is present in the source tree, but when published it is omitted from the tarball. Check `files` in `package.json`:
 
 ```json
 {
@@ -450,11 +450,11 @@ Một lỗi thường gặp là package chạy trong monorepo vì file schema c�
 }
 ```
 
-Sau khi package build/prepack, xác nhận tarball có file schema. Có thể dùng package manager pack/dry-run hoặc kiểm tra danh sách file trong artifact theo script của repository. Đừng giả định file nằm trong source tree đồng nghĩa nó có trong package được publish.
+After package build/prepack, confirm the tarball contains the schema file. You can use package manager pack/dry-run or inspect the artifact file list per repository scripts. Never assume a file sitting in the source tree is automatically included in the published package.
 
-### 7.2. Schema phải khớp runtime access
+### 7.2. Schema Must Match Runtime Access
 
-Ví dụ schema yêu cầu baseUrl và token:
+Suppose the schema requires `baseUrl` and `token`:
 
 ```ts
 export interface Config {
@@ -467,7 +467,7 @@ export interface Config {
 }
 ```
 
-Runtime code phải đọc đúng path:
+Runtime code must read the matching paths:
 
 ```ts
 const providerConfig = config.getConfig('ciIntegration.provider');
@@ -475,17 +475,17 @@ const baseUrl = providerConfig.getString('baseUrl');
 const token = providerConfig.getString('token');
 ```
 
-Nếu schema khai báo ciIntegration.githubActions.token nhưng runtime đọc ciIntegration.provider.token, validation có thể thành công với một cấu hình mà plugin không đọc được. Kiểm tra schema và code path trong cùng pull request.
+If the schema declares `ciIntegration.githubActions.token` while runtime reads `ciIntegration.provider.token`, validation may pass on a configuration the plugin cannot read. Inspect schema and code paths in the same pull request.
 
-### 7.3. Optional, default và required
+### 7.3. Optional, Default, and Required
 
-Chỉ khai báo field bắt buộc nếu plugin thực sự cần field đó để khởi động hoặc thực hiện chức năng. Nếu field optional có default trong code, mô tả default trong schema và tài liệu cấu hình để operator biết hành vi.
+Only declare a field required if the plugin genuinely needs it to start or perform its function. If an optional field has a default in code, document that default in the schema and config docs so operators understand the behavior.
 
-Không dùng default giả để làm cho CI xanh khi endpoint/credential thực tế là bắt buộc. Với credential, schema chỉ xác nhận field được khai báo; nó không xác minh token còn hiệu lực hoặc có scope đúng.
+Do not invent fake defaults just to make CI pass when an endpoint/credential is actually required. For credentials, the schema only confirms the field is declared; it does not verify that the token is valid or has proper scopes.
 
-### 7.4. Visibility phải nhất quán
+### 7.4. Visibility Must Be Consistent
 
-Nếu một plugin cần hiển thị baseUrl cho frontend nhưng token chỉ dành cho backend:
+If a plugin needs to expose `baseUrl` to the frontend while keeping `token` backend-only:
 
 ```ts
 export interface Config {
@@ -501,30 +501,30 @@ export interface Config {
 }
 ```
 
-Không đặt @deepVisibility frontend ở parent chứa cả token. Kiểm tra bằng config:check --frontend và config:print --frontend để phát hiện config schema conflict hoặc visibility ngoài ý muốn.
+Do not put `@deepVisibility frontend` on a parent object containing `token`. Check with `config:check --frontend` and `config:print --frontend` to catch schema conflicts or unintended visibility exposure.
 
-## 8. Xây dựng CI pipeline trước khi đóng gói
+## 8. Building a Pre-Packaging CI Pipeline
 
-### 8.1. Các gate nên có
+### 8.1. Recommended Gates
 
-Tài liệu CI của Backstage đề xuất kiểm tra lint, type checking, tests, deprecated API usage, build và config validation. Docker image build có thể là bước bổ sung tùy thời gian CI.
+Backstage CI documentation recommends running lint, type checking, tests, deprecated API checks, build, and config validation. Docker image building can be an additional step depending on CI runtime budget.
 
-| Gate | Lệnh | Mục đích |
+| Gate | Command | Purpose |
 | --- | --- | --- |
-| Dependency integrity | yarn install --immutable | Lockfile khớp manifests |
-| Lint | yarn backstage-cli repo lint | Chất lượng code toàn monorepo |
-| Type check | yarn tsc:full | Kiểm tra TypeScript đầy đủ |
-| Tests | yarn backstage-cli repo test | Kiểm thử các package |
-| Deprecations | yarn backstage-cli repo list-deprecations | Phát hiện API Backstage deprecated |
-| Config | yarn backstage-cli config:check --lax --strict ... | Kiểm tra config theo schema tổng |
-| Build | yarn build:all | Build các package và backend bundle |
-| Image | yarn build-image | Kiểm tra Docker image nếu repo có script |
+| Dependency integrity | yarn install --immutable | Lockfile matches manifests |
+| Lint | yarn backstage-cli repo lint | Code quality across monorepo |
+| Type check | yarn tsc:full | Full TypeScript verification |
+| Tests | yarn backstage-cli repo test | Package testing |
+| Deprecations | yarn backstage-cli repo list-deprecations | Detect deprecated Backstage APIs |
+| Config | yarn backstage-cli config:check --lax --strict ... | Validate config against combined schema |
+| Build | yarn build:all | Build packages and backend bundle |
+| Image | yarn build-image | Verify Docker image if repo provides script |
 
-Tên script có thể khác giữa các Backstage release hoặc repository đã tùy biến. Dùng script được khai báo trong root package.json và hướng dẫn của version đang cài.
+Script names may vary across Backstage releases or customized repositories. Use the scripts declared in the root `package.json` and the documentation for your installed version.
 
-### 8.2. Ví dụ các bước CI
+### 8.2. Example CI Steps
 
-Ví dụ job dạng shell steps cho một pipeline CI:
+Example shell steps for a CI pipeline job:
 
 ```yaml
 steps:
@@ -562,179 +562,179 @@ steps:
     run: yarn build-image
 ```
 
-Đây là phần steps minh họa; pipeline thực tế cần có checkout, Node/Yarn setup, cache và cấu hình artifact theo nền tảng CI đang dùng. Nếu Docker build chậm, có thể chạy ở merge vào nhánh chính hoặc release pipeline.
+These are illustrative steps; an actual pipeline needs checkout, Node/Yarn setup, caching, and artifact configuration per your CI platform. If Docker builds are slow, run them on merges to the main branch or release pipelines.
 
-### 8.3. Không đưa secret vào validation log
+### 8.3. Do Not Expose Secrets in Validation Logs
 
---lax cho phép CI kiểm tra schema khi secret environment chưa được inject. Nếu muốn xác minh secret có tồn tại ở deployment, thực hiện preflight trong môi trường có secret manager:
+`--lax` allows CI to validate schemas when secret environment variables are not injected. To verify secret existence at deployment time, run preflight checks in an environment with secret manager access:
 
-- Kiểm tra biến môi trường có tồn tại mà không in giá trị.
-- Kiểm tra secret version và trạng thái rotation.
-- Kiểm tra identity của workload có quyền đọc secret.
-- Smoke test kết nối external provider bằng credential đã inject.
-- Không upload config đã resolve chứa secret thành artifact.
+- Check environment variables exist without printing their values.
+- Check secret versions and rotation status.
+- Verify the workload identity has permission to read secrets.
+- Smoke test external provider connectivity using injected credentials.
+- Do not upload resolved configs containing secrets as artifacts.
 
-Build artifact có thể được tái sử dụng giữa staging và production nếu secret được inject lúc runtime. Không bake token vào Docker image hoặc static frontend bundle.
+Build artifacts can be reused between staging and production if secrets are injected at runtime. Never bake tokens into Docker images or static frontend bundles.
 
-### 8.4. Kiểm tra plugin runtime sau build
+### 8.4. Post-Build Runtime Plugin Verification
 
-Sau khi build:all thành công, vẫn cần smoke test artifact:
+After `build:all` succeeds, smoke test the artifact:
 
-- Backend khởi động với config của môi trường test.
-- Plugin backend mong đợi có route/health endpoint.
-- Frontend render page hoặc extension của plugin.
-- Catalog API hoạt động và trả dữ liệu.
-- Scaffolder load template/action cần thiết.
-- TechDocs backend/frontend kết nối publisher phù hợp.
-- CI/CD plugin có thể gọi provider trong sandbox.
-- Log khởi động không có lỗi plugin registration hoặc config parsing.
+- Backend boots with test environment configuration.
+- Expected backend plugins expose their routes/health endpoints.
+- Frontend renders plugin pages or extensions.
+- Catalog API operates and returns data.
+- Scaffolder loads required templates/actions.
+- TechDocs backend/frontend connects to the configured publisher.
+- CI/CD plugin can call its provider in a sandbox.
+- Startup logs contain no plugin registration or config parsing errors.
 
-Không kiểm tra chỉ bằng HTTP 200 ở root page. Một plugin có thể không được đăng ký mà frontend app vẫn render được.
+Do not validate solely with an HTTP 200 on the root page. A plugin can fail to register while the frontend app still renders.
 
-## 9. Xử lý lỗi validation và plugin mismatch
+## 9. Handling Validation Errors and Plugin Mismatches
 
-### 9.1. Key không được nhận diện
+### 9.1. Unrecognized Keys
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Unknown config key | Key sai chính tả hoặc package schema không được thu thập | Kiểm tra namespace, configSchema, package dependency |
-| Key thuộc plugin đã gỡ | Config còn sót sau khi xóa package | Xóa key hoặc cài lại plugin có chủ đích |
-| Plugin cài nhưng schema không xuất hiện | Package thiếu configSchema hoặc file schema không được đóng gói | Kiểm tra package.json, files và package tarball |
-| Config key không có trong runtime | Package có trong dependency nhưng plugin chưa được đăng ký/discover | Kiểm tra backend.add, app.packages hoặc frontend import |
-| Missing required value | Field bắt buộc không có trong merged config | Kiểm tra base config và environment overlays |
-| Sai kiểu dữ liệu | YAML string/number/boolean không khớp schema | Sửa type trong YAML |
-| Schema merge conflict | Hai package khai báo cùng field với visibility/type không tương thích | Xác định package sở hữu key và thống nhất schema |
-| Frontend config thiếu field | Field mặc định backend-only hoặc bị đánh dấu secret | Kiểm tra visibility và --frontend |
-| CI pass nhưng runtime lỗi credential | --lax bỏ qua việc resolve env var | Kiểm tra secret ở deploy preflight |
-| Plugin build lỗi sau install | Peer dependency hoặc phiên bản Backstage không tương thích | Kiểm tra package graph và lockfile |
+| Unknown config key | Misspelled key or package schema not collected | Check namespace, configSchema, and package dependencies |
+| Key belongs to removed plugin | Leftover config after removing package | Remove key or intentionally reinstall plugin |
+| Plugin installed but schema missing | Package lacks configSchema or schema file not packaged | Inspect package.json, files, and package tarball |
+| Config key absent at runtime | Package in dependencies but plugin not registered/discovered | Check backend.add, app.packages, or frontend imports |
+| Missing required value | Required field absent from merged config | Check base config and environment overlays |
+| Wrong data type | YAML string/number/boolean does not match schema | Fix type in YAML |
+| Schema merge conflict | Two packages declare same field with incompatible visibility/types | Identify owning package and unify schema |
+| Frontend config missing field | Field defaults to backend-only or marked secret | Check visibility and --frontend |
+| CI passes but runtime credential error | --lax skips env var resolution | Check secrets during deploy preflight |
+| Plugin build fails after install | Peer dependency or Backstage version incompatibility | Inspect package graph and lockfile |
 
-### 9.2. Plugin có trong app nhưng không hiện UI
+### 9.2. Plugin Is in App but UI Does Not Appear
 
-Kiểm tra:
+Check:
 
-1. Package đã nằm trong dependency của packages/app.
-2. New Frontend System có app.packages: all nếu dùng feature discovery.
-3. Nếu manual install, plugin được import và gắn vào route/page.
-4. Plugin extension được cấu hình trong app.extensions nếu yêu cầu.
-5. Browser console và backend log không có lỗi load module.
-6. Config cần thiết có trong environment hiện tại.
+1. Package is listed in `packages/app` dependencies.
+2. New Frontend System has `app.packages: all` if using feature discovery.
+3. For manual installation, the plugin is imported and attached to a route/page.
+4. Plugin extensions are configured in `app.extensions` if required.
+5. Browser console and backend logs have no module loading errors.
+6. Required config exists in the current environment.
 
-Không thêm package dependency nhiều lần để chữa lỗi route hoặc extension registration.
+Do not add duplicate package dependencies to fix route or extension registration issues.
 
-### 9.3. Backend plugin không khởi động
+### 9.3. Backend Plugin Fails to Start
 
-Kiểm tra:
+Check:
 
-- Package có trong packages/backend.
-- Backend feature được backend.add(import(...)) trong New Backend System.
-- Backend module có đúng pluginId và được add cùng plugin đích.
-- Plugin config schema được thu thập.
-- Config required fields đã có.
-- Service dependency được cung cấp.
-- Integration credential có định dạng và quyền đúng.
-- Không có duplicate plugin/module ID hoặc package version lệch.
+- Package is in `packages/backend`.
+- Backend feature is added via `backend.add(import(...))` in the New Backend System.
+- Backend module has the right `pluginId` and is added alongside the target plugin.
+- Plugin config schema is collected.
+- Required config fields are present.
+- Service dependencies are provided.
+- Integration credentials have the correct format and permissions.
+- There are no duplicate plugin/module IDs or mismatched package versions.
 
-### 9.4. Cấu hình hợp lệ nhưng chức năng CI/CD không chạy
+### 9.4. Configuration Is Valid but CI/CD Functionality Does Not Run
 
-Schema validation không kiểm tra endpoint có reachable hay token có quyền hay không. Kiểm tra tiếp:
+Schema validation does not check whether endpoints are reachable or tokens have permissions. Next, verify:
 
-- DNS, TLS và network egress.
-- Token expiry, scopes và organization restrictions.
-- Webhook secret và callback URL.
-- Project/repository ID đúng.
-- Provider API rate limit.
-- Permission ở GitHub/GitLab/Jenkins/cloud.
-- Plugin backend có route và scheduled task đã khởi tạo.
-- Audit log của provider có ghi request hay không.
+- DNS, TLS, and network egress.
+- Token expiry, scopes, and organization restrictions.
+- Webhook secrets and callback URLs.
+- Correct project/repository IDs.
+- Provider API rate limits.
+- Permissions in GitHub/GitLab/Jenkins/cloud.
+- Backend plugin routes and scheduled tasks are initialized.
+- Provider audit logs record incoming requests.
 
-## 10. Bài thực hành: thêm plugin CI/CD và kiểm tra trước khi đóng gói
+## 10. Hands-On Exercise: Adding a CI/CD Plugin and Validating Before Packaging
 
-### Bối cảnh
+### Context
 
-Nhóm Platform Engineering thêm plugin CI/CD vào Developer Portal để hiển thị pipeline và build status. Plugin mới cần endpoint GitHub Actions, organization và token backend. Đồng thời, team thay đổi phiên bản Catalog và loại bỏ một integration cũ. Mục tiêu là ngăn pull request đóng gói app nếu schema, plugin set và cấu hình môi trường không còn khớp.
+The Platform Engineering team adds a CI/CD plugin to the Developer Portal to display pipelines and build status. The new plugin requires a GitHub Actions endpoint, organization, and backend token. Simultaneously, the team upgrades the Catalog version and removes a legacy integration. The goal is to block pull requests from packaging the app if schemas, the plugin set, and environment configurations no longer match.
 
-### Các bước thực hiện
+### Execution Steps
 
-1. Xác định Backstage version và package manager/version đang dùng.
-2. Thêm frontend plugin CI/CD vào đúng app workspace.
-3. Thêm backend plugin/provider vào đúng backend workspace.
-4. Nếu dùng New Frontend System, xác minh feature discovery hoặc đăng ký plugin thủ công theo kiến trúc hiện tại.
-5. Nếu dùng New Backend System, add backend plugin và module vào backend instance.
-6. Xác nhận lockfile được cập nhật và yarn install --immutable chạy thành công.
-7. Xác định package nào đóng góp config schema cho plugin CI/CD.
-8. Thêm configSchema vào package metadata và đưa file schema vào files nếu package được publish.
-9. Khai báo endpoint, organization và token trong schema; đánh dấu token là secret.
-10. Thêm cấu hình plugin vào app-config.yaml và file production overlay.
-11. Chạy config:schema để xác minh schema plugin đã được thu thập.
-12. Chạy config:check --lax --strict với đầy đủ config file.
-13. Chạy config:check --frontend để kiểm tra cấu hình gửi ra browser.
-14. Chạy config:print --frontend và xác nhận token không xuất hiện.
-15. Chạy config:docs để reviewer xem tài liệu schema.
-16. Thử thêm một key sai chính tả và xác minh strict validation thất bại.
-17. Thử xóa plugin package nhưng giữ config key và xác minh CI phát hiện key không được schema nhận diện.
-18. Thử cài plugin nhưng bỏ bước đăng ký runtime; xác minh smoke test phát hiện plugin không hoạt động.
-19. Chạy lint, type check và tests.
-20. Chạy build:all và tạo Docker image.
-21. Khởi động artifact trong môi trường test và kiểm tra Catalog, Scaffolder, TechDocs và CI/CD page.
-22. Kiểm tra log, secret và audit event; không để credential trong frontend bundle hoặc image.
-23. Ghi lại plugin inventory, schema owner, config files và release evidence.
+1. Identify the active Backstage version and package manager/version.
+2. Add the CI/CD frontend plugin to the right app workspace.
+3. Add the backend plugin/provider to the right backend workspace.
+4. If using the New Frontend System, verify feature discovery or register the plugin manually per current architecture.
+5. If using the New Backend System, add the backend plugin and modules to the backend instance.
+6. Confirm the lockfile is updated and `yarn install --immutable` succeeds.
+7. Identify which packages contribute config schemas for the CI/CD plugin.
+8. Add `configSchema` to package metadata and include the schema file in `files` if published.
+9. Declare endpoint, organization, and token in the schema; mark token as `secret`.
+10. Add plugin configuration to `app-config.yaml` and the production overlay file.
+11. Run `config:schema` to confirm the plugin schema is collected.
+12. Run `config:check --lax --strict` across all config files.
+13. Run `config:check --frontend` to verify configuration sent to the browser.
+14. Run `config:print --frontend` and confirm the token does not appear.
+15. Run `config:docs` for reviewers to inspect schema documentation.
+16. Test adding a misspelled key and confirm strict validation fails.
+17. Test removing a plugin package while leaving its config key and confirm CI flags the unrecognized key.
+18. Test installing a plugin while skipping runtime registration; confirm smoke tests catch the inactive plugin.
+19. Run lint, type check, and tests.
+20. Run `build:all` and build the Docker image.
+21. Boot the artifact in a test environment and verify Catalog, Scaffolder, TechDocs, and the CI/CD page.
+22. Inspect logs, secrets, and audit events; ensure no credentials exist in frontend bundles or images.
+23. Document the plugin inventory, schema owners, config files, and release evidence.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Package plugin được thêm vào đúng frontend/backend workspace.
-- Plugin được discover hoặc đăng ký đúng với frontend/backend system của repository.
-- Lockfile nhất quán với package manifests.
-- Config schema được thu thập từ package graph.
-- Schema file được đưa vào package artifact nếu cần publish.
-- config:check --strict chạy thành công với tất cả config overlays.
-- --lax chỉ được dùng cho validation khi CI chưa có secret runtime.
-- Frontend config không chứa credential backend.
-- Key không có schema và schema conflict đều bị phát hiện.
-- Lint, type check, tests và build đều thành công.
-- Smoke test xác nhận plugin có mặt trong artifact.
-- Có inventory plugin và evidence cho release.
+- Plugin packages are added to the correct frontend/backend workspaces.
+- Plugins are discovered or registered properly with the repository's frontend/backend system.
+- The lockfile is consistent with package manifests.
+- Config schemas are collected from the package graph.
+- Schema files are included in package artifacts if published.
+- `config:check --strict` passes with all config overlays.
+- `--lax` is used only for validation when CI lacks runtime secrets.
+- Frontend config contains no backend credentials.
+- Unrecognized keys and schema conflicts are caught.
+- Lint, type check, tests, and build all succeed.
+- Smoke tests confirm plugins are active in the artifact.
+- Inventory and release evidence exist.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao Backstage hợp nhất schema từ nhiều package?
-2. configSchema trong package.json có vai trò gì?
-3. Vì sao cần đưa config.d.ts vào trường files khi publish package?
-4. config:check --strict phát hiện những loại lỗi nào?
-5. --lax thay đổi hành vi validation ra sao?
-6. Vì sao phải truyền tất cả file config production vào CLI?
-7. config:check --frontend có thay thế validation toàn app không?
-8. config:schema giúp xác định plugin đã đóng góp schema như thế nào?
-9. Vì sao package đã cài không đồng nghĩa plugin đã được đăng ký runtime?
-10. New Frontend System dùng feature discovery ra sao?
-11. Backend plugin cần được thêm vào backend instance bằng cách nào?
-12. Vì sao lockfile phải được kiểm tra ở CI?
-13. Vì sao config validation không chứng minh token external còn hiệu lực?
-14. Smoke test sau build cần kiểm tra những chức năng nào?
+1. Why does Backstage merge schemas from multiple packages?
+2. What role does `configSchema` in `package.json` play?
+3. Why must `config.d.ts` be included in `files` when publishing a package?
+4. What kinds of errors does `config:check --strict` detect?
+5. How does `--lax` change validation behavior?
+6. Why must all production config files be passed to the CLI?
+7. Does `config:check --frontend` replace full-app validation?
+8. How does `config:schema` help confirm a plugin contributed its schema?
+9. Why does an installed package not guarantee the plugin is registered at runtime?
+10. How does the New Frontend System use feature discovery?
+11. How must backend plugins be added to the backend instance?
+12. Why must the lockfile be verified in CI?
+13. Why does config validation not prove external tokens are still valid?
+14. Which capabilities should post-build smoke tests verify?
 
-## 11. Nguyên tắc kiểm tra schema và plugin set trước khi đóng gói
+## 11. Principles for Validating Schemas and Plugin Sets Before Packaging
 
-- Giữ package set, runtime plugin set và configuration set đồng bộ.
-- Thêm frontend plugin vào đúng app workspace và backend plugin vào đúng backend workspace.
-- Xác minh plugin được discover/import hoặc đăng ký vào backend instance.
-- Định nghĩa config schema trong package sở hữu cấu hình.
-- Đóng gói file schema cùng package khi publish.
-- Dùng config:schema, config:docs và config:print để điều tra.
-- Chạy config:check --strict với tất cả file cấu hình được deploy.
-- Dùng --lax trong CI khi chưa inject environment secrets; kiểm tra secret riêng ở deployment.
-- Chạy frontend-only config validation để rà visibility.
-- Không ghi secret vào frontend bundle, log hoặc Docker image.
-- Dùng immutable install để xác minh lockfile.
-- Chạy lint, type check, tests, deprecation scan và build trước packaging.
-- Smoke test artifact để xác nhận plugin thực sự hoạt động.
-- Chặn release khi schema, package graph, plugin registration hoặc config environment không khớp.
+- Keep the package set, runtime plugin set, and configuration set synchronized.
+- Add frontend plugins to the right app workspace and backend plugins to the right backend workspace.
+- Verify plugins are discovered/imported or registered in the backend instance.
+- Define config schemas in the package owning the configuration.
+- Package schema files with the package when publishing.
+- Use `config:schema`, `config:docs`, and `config:print` for investigation.
+- Run `config:check --strict` across all deployed config files.
+- Use `--lax` in CI when environment secrets are not injected; verify secrets separately at deployment.
+- Run frontend-only config validation to audit visibility.
+- Never write secrets into frontend bundles, logs, or Docker images.
+- Use immutable installs to verify the lockfile.
+- Run lint, type check, tests, deprecation scan, and build before packaging.
+- Smoke test artifacts to confirm plugins actually function.
+- Block releases whenever schemas, package graph, plugin registration, or environment configs disagree.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Setting up CI](https://backstage.io/docs/getting-started/ci/): các gate lint, type check, tests, config validation và build.
-- [Backstage — Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/): thu thập schema từ package, configSchema, .d.ts, JSON Schema và visibility.
-- [Backstage — Config Module](https://backstage.io/docs/tooling/cli/module-config/): config:check, config:schema, config:print, config:docs và các CLI options.
-- [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/): thêm frontend plugin vào workspace và feature discovery.
-- [Backstage — Package Metadata](https://backstage.io/docs/tooling/package-metadata/): metadata package trong Backstage ecosystem.
-- [Backstage — Writing Backstage Configuration Files](https://backstage.io/docs/next/conf/writing/): nhiều file cấu hình và cách chọn config bằng --config.
-- [Backstage — Static Configuration](https://backstage.io/docs/conf/): schema validation, config reading và visibility.
-- [Backstage — Commands](https://backstage.io/docs/tooling/cli/commands/): danh sách lệnh Backstage CLI.
+- [Backstage — Setting up CI](https://backstage.io/docs/getting-started/ci/): lint, type check, tests, config validation, and build gates.
+- [Backstage — Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/): schema collection from packages, configSchema, .d.ts, JSON Schema, and visibility.
+- [Backstage — Config Module](https://backstage.io/docs/tooling/cli/module-config/): config:check, config:schema, config:print, config:docs, and CLI options.
+- [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/): adding frontend plugins to workspaces and feature discovery.
+- [Backstage — Package Metadata](https://backstage.io/docs/tooling/package-metadata/): package metadata in the Backstage ecosystem.
+- [Backstage — Writing Backstage Configuration Files](https://backstage.io/docs/next/conf/writing/): multiple config files and selecting configs with --config.
+- [Backstage — Static Configuration](https://backstage.io/docs/conf/): schema validation, config reading, and visibility.
+- [Backstage — Commands](https://backstage.io/docs/tooling/cli/commands/): Backstage CLI command reference.

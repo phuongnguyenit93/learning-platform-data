@@ -1,54 +1,54 @@
-# Tổ chức adapter lưu trữ và ranh giới với dịch vụ ứng dụng
+# Organizing Storage Adapters and Boundaries with Application Services
 
-## 1. Vấn đề kiến trúc cần giải quyết
+## 1. The Architectural Problem to Solve
 
-Một ứng dụng Java sử dụng MongoDB, Redis, Cassandra hoặc Neo4j cần gọi driver để đọc/ghi dữ liệu. Nếu lớp xử lý nghiệp vụ tạo truy vấn BSON, CQL, Cypher và lệnh Redis trực tiếp, các quyết định về lưu trữ sẽ lan đến mọi phần của ứng dụng. Một thay đổi nhỏ như đổi cache key, thêm chỉ mục hoặc thay đổi chính sách retry có thể khiến nhiều use case phải sửa, khó kiểm thử và khó xác định nơi chịu trách nhiệm khi xảy ra lỗi.
+A Java application using MongoDB, Redis, Cassandra, or Neo4j needs to call drivers to read and write data. If the business logic layer constructs BSON, CQL, Cypher queries, and Redis commands directly, storage decisions leak into every part of the application. A small change such as renaming a cache key, adding an index, or changing a retry policy can force edits across multiple use cases, making testing difficult and obscuring where responsibility lies when failures occur.
 
-**Adapter lưu trữ** là thành phần kết nối mô hình và nhu cầu của ứng dụng với API cụ thể của một hệ thống lưu trữ. **Ranh giới với dịch vụ ứng dụng** quy định điều gì use case cần yêu cầu và điều gì adapter phải tự xử lý: truy vấn, ánh xạ dữ liệu, quản lý driver, timeout, lỗi kỹ thuật, transaction trong một kho và các ràng buộc về khả năng truy cập.
+A **storage adapter** is the component that connects the application's model and requirements to the specific API of a storage system. The **boundary with application services** specifies what the use case asks for and what the adapter must handle on its own: queries, data mapping, driver management, timeouts, technical errors, single-store transactions, and access constraints.
 
-Bài này thuộc chủ đề **Kiến trúc tích hợp** trong module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Mục tiêu là giúp ứng dụng Java sử dụng các mô hình document, key–value, wide-column và graph mà vẫn giữ rõ các quy tắc nghiệp vụ, giới hạn giao dịch, tính nhất quán và cách ứng phó với lỗi.
+This lesson belongs to the **Integration Architecture** topic in the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. Its goal is to help Java applications use document, key–value, wide-column, and graph models while keeping business rules, transaction limits, consistency, and failure handling clear.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Xác định trách nhiệm của **domain**, **application service**, **port** và **storage adapter**.
-- Thiết kế port theo hành vi của use case, có mô tả về khóa, giới hạn truy vấn, kết quả và lỗi.
-- Tổ chức adapter cho MongoDB, Redis, Cassandra, Neo4j mà không làm lộ kiểu của driver vào nghiệp vụ.
-- Chọn ranh giới transaction phù hợp, đặc biệt khi một use case phải cập nhật nhiều kho.
-- Kiểm thử contract, tính nhất quán, retry, timeout và khả năng thay thế adapter.
+- Define the responsibilities of the **domain**, **application service**, **port**, and **storage adapter**.
+- Design ports around use case behaviors, specifying keys, query bounds, outcomes, and errors.
+- Organize adapters for MongoDB, Redis, Cassandra, and Neo4j without leaking driver types into business logic.
+- Choose appropriate transaction boundaries, especially when a use case must update multiple stores.
+- Test contracts, consistency, retries, timeouts, and adapter substitutability.
 
-## 2. Phân chia trách nhiệm: ai quyết định điều gì?
+## 2. Dividing Responsibilities: Who Decides What?
 
-Xét hệ thống thương mại điện tử có chức năng đổi tên sản phẩm, lấy thông tin sản phẩm, ghi nhận lượt xem và gợi ý sản phẩm liên quan.
+Consider an e-commerce system with features to rename products, fetch product details, record view counts, and recommend related products.
 
-| Thành phần | Chịu trách nhiệm | Không nên chịu trách nhiệm |
+| Component | Responsible for | Should not be responsible for |
 | --- | --- | --- |
-| **API/controller** | Xác thực đầu vào, ánh xạ HTTP request/response, mã trạng thái HTTP | Viết truy vấn kho, xử lý transaction của driver |
-| **Application service** | Thực hiện use case, điều phối các port, áp dụng chính sách ứng dụng như phân quyền, idempotency và hành vi khi dependency lỗi | Tự tạo `MongoClient`/`CqlSession`, ghép BSON/Cypher/CQL |
-| **Domain model/service** | Bất biến nghiệp vụ, quy tắc thay đổi trạng thái, quyết định hợp lệ của thực thể | Hiểu TTL Redis hay partition key Cassandra |
-| **Outbound port** | Hợp đồng ứng dụng cần khi đọc/ghi: tham số, kết quả, ngữ nghĩa lỗi, tính nguyên tử mong đợi | Buộc mọi kho dùng chung CRUD và cách truy vấn |
-| **Storage adapter** | Chuyển hợp đồng port thành lệnh driver, ánh xạ dữ liệu, chọn khóa/index thích hợp, xử lý lỗi kỹ thuật | Quyết định tùy ý quy tắc nghiệp vụ mới |
-| **Infrastructure configuration** | Tạo, cấu hình, chia sẻ, giám sát và đóng client/connection/driver | Tạo client mới cho mỗi thao tác nghiệp vụ |
+| **API/controller** | Input validation, HTTP request/response mapping, HTTP status codes | Writing store queries, handling driver transactions |
+| **Application service** | Executing use cases, orchestrating ports, applying application policies such as authorization, idempotency, and dependency-failure behavior | Creating `MongoClient`/`CqlSession`, assembling BSON/Cypher/CQL |
+| **Domain model/service** | Business invariants, state transition rules, entity validity decisions | Understanding Redis TTLs or Cassandra partition keys |
+| **Outbound port** | Contract the application needs for reads/writes: parameters, outcomes, error semantics, expected atomicity | Forcing all stores to share generic CRUD and query styles |
+| **Storage adapter** | Translating port contracts into driver commands, mapping data, choosing appropriate keys/indexes, handling technical errors | Arbitrarily deciding new business rules |
+| **Infrastructure configuration** | Creating, configuring, sharing, monitoring, and closing clients/connections/drivers | Creating a new client for each business operation |
 
-Có thể nhìn quan hệ phụ thuộc theo mô hình *Ports and Adapters* (hexagonal architecture):
+You can view dependency relationships through the *Ports and Adapters* (hexagonal architecture) model:
 
 ```mermaid
 flowchart LR
     HTTP["REST Controller\n(inbound adapter)"] --> UseCase["Application Service\n(use case)"]
     UseCase --> Domain["Domain model\n(business rules)"]
     UseCase --> Ports["Outbound Ports\n(application interfaces)"]
-    Ports -. "được hiện thực bởi" .-> Mongo["MongoDB Adapter"]
-    Ports -. "được hiện thực bởi" .-> Redis["Redis Adapter"]
-    Ports -. "được hiện thực bởi" .-> Cassandra["Cassandra Adapter"]
-    Ports -. "được hiện thực bởi" .-> Neo4j["Neo4j Adapter"]
+    Ports -. "implemented by" .-> Mongo["MongoDB Adapter"]
+    Ports -. "implemented by" .-> Redis["Redis Adapter"]
+    Ports -. "implemented by" .-> Cassandra["Cassandra Adapter"]
+    Ports -. "implemented by" .-> Neo4j["Neo4j Adapter"]
     Mongo --> M[("MongoDB")]
     Redis --> R[("Redis")]
     Cassandra --> C[("Cassandra")]
     Neo4j --> N[("Neo4j")]
 ```
 
-Mũi tên từ application service đến port biểu diễn **phụ thuộc của mã nguồn**: ứng dụng biết giao diện mà nó cần. Adapter hiện thực giao diện đó và được kết nối tại bước khởi tạo ứng dụng, chẳng hạn qua dependency injection. Vị trí chính xác của port trong package `application.port.out` hoặc `domain.repository` có thể thay đổi theo phong cách dự án; nguyên tắc quan trọng là **mã nghiệp vụ không import kiểu của driver**.
+Arrows from the application service to ports represent **source-code dependencies**: the application knows the interfaces it needs. Adapters implement those interfaces and are wired at application startup, for example via dependency injection. The exact placement of ports in `application.port.out` or `domain.repository` packages can vary by project style; the key principle is that **business code does not import driver types**.
 
-### 2.1. Một cấu trúc package Java có thể sử dụng
+### 2.1. A Usable Java Package Structure
 
 ```text
 com.example.catalog
@@ -77,22 +77,22 @@ com.example.catalog
     └── StorageConfiguration.java
 ```
 
-Cấu trúc này là một lựa chọn, không phải chuẩn bắt buộc. Với ứng dụng nhỏ, có thể nhóm theo tính năng thay vì tạo hàng chục package. Tránh để cấu trúc thư mục làm lu mờ quy tắc nghiệp vụ và những dependency thực sự.
+This structure is one option, not a mandatory standard. For small applications, grouping by feature may be preferable to creating dozens of packages. Avoid letting folder structure obscure business rules and actual dependencies.
 
-## 3. Thiết kế port xuất phát từ use case, không từ driver
+## 3. Designing Ports from Use Cases, Not from Drivers
 
-### 3.1. Port nên thể hiện câu hỏi nghiệp vụ
+### 3.1. Ports Should Express Business Questions
 
-Một interface `GenericRepository<T>` với `save`, `findAll`, `deleteAll` và `join` nghe có vẻ tái sử dụng được, nhưng những khả năng đó rất khác nhau giữa MongoDB, Redis, Cassandra và Neo4j. Cố ép tất cả vào cùng một giao diện thường khiến caller tin rằng thao tác hoặc transaction có ngữ nghĩa giống nhau ở mọi kho.
+A `GenericRepository<T>` interface with `save`, `findAll`, `deleteAll`, and `join` sounds reusable, but those capabilities differ dramatically across MongoDB, Redis, Cassandra, and Neo4j. Forcing everything into the same interface often leads callers to assume operations or transactions carry identical semantics across every store.
 
-Hãy bắt đầu từ các use case cụ thể:
+Start from concrete use cases:
 
-- Khách cần xem thông tin sản phẩm theo mã.
-- Người quản trị cần đổi tên sản phẩm nếu phiên bản hiện tại còn khớp.
-- Dịch vụ ghi lượt xem theo thiết bị và thời gian.
-- Dịch vụ gợi ý lấy các sản phẩm liên quan đến một sản phẩm.
+- Customers need to view product details by ID.
+- Administrators need to rename a product if the current version still matches.
+- The service records view events by device and time.
+- The recommendation service fetches products related to a given product.
 
-Một số port có thể viết bằng Java 17 như sau:
+Some ports can be written in Java 17 as follows:
 
 ```java
 public record Product(
@@ -114,8 +114,8 @@ public interface ProductReader {
 }
 
 public interface ProductWriter {
-    // Phải ghi sản phẩm và ý định phát sự kiện atomically,
-    // trong một transaction của cùng kho lưu trữ nguồn.
+    // Must write the product and event emission intent atomically,
+    // within a single transaction of the same source store.
     RenameResult renameAndRecordEvent(
         String productId,
         String newName,
@@ -139,40 +139,40 @@ public interface RecommendationReader {
 }
 ```
 
-Các kiểu `Product`, `ViewEvent`, `RenameResult` là kiểu **của ứng dụng**. Chúng không chứa `org.bson.Document`, `RedisCommands`, `com.datastax.oss.driver.api.core.cql.Row` hay `org.neo4j.driver.Record`. Khi thay adapter, service vẫn làm việc với cùng hợp đồng.
+`Product`, `ViewEvent`, and `RenameResult` are **application types**. They do not contain `org.bson.Document`, `RedisCommands`, `com.datastax.oss.driver.api.core.cql.Row`, or `org.neo4j.driver.Record`. When swapping adapters, the service still works against the same contract.
 
-Giới hạn `limit` trong `RecommendationReader` biểu diễn yêu cầu use case: không trả một đồ thị không giới hạn. `ViewEventWriter.append` cần định nghĩa điều gì có nghĩa là “đã ghi thành công” (đã được một kho xác nhận hay mới vào hàng đợi). Với các thao tác bất đồng bộ, có thể dùng port riêng để diễn đạt trạng thái **accepted** thay vì ngầm coi là đã lưu bền.
+The `limit` bound in `RecommendationReader` expresses a use case requirement: never return an unbounded graph. `ViewEventWriter.append` needs to define what “written successfully” means (confirmed by a store or merely enqueued). For asynchronous operations, a dedicated port can express an **accepted** status instead of implicitly treating it as durably persisted.
 
-### 3.2. Hợp đồng port cần nói rõ hơn tên phương thức
+### 3.2. Port Contracts Must Specify More Than Method Signatures
 
-Ví dụ `ProductWriter.renameAndRecordEvent` phải quy định:
+For example, `ProductWriter.renameAndRecordEvent` must specify:
 
-| Vấn đề hợp đồng | Quy tắc minh họa |
+| Contract concern | Illustrative rule |
 | --- | --- |
-| Định danh | `productId` xác định duy nhất sản phẩm trong phạm vi sở hữu |
-| Điều kiện cập nhật | Chỉ đổi tên nếu `version == expectedVersion` |
-| Tính nguyên tử | Bản ghi sản phẩm và bản ghi outbox cùng commit hoặc cùng rollback |
-| Kết quả | `UPDATED`, `NOT_FOUND`, `VERSION_CONFLICT`; nếu thất bại kỹ thuật, ném lỗi đã được phân loại |
-| Yêu cầu lặp | `requestId` giúp nhận diện yêu cầu trùng; cần chính sách rõ về kết quả trả lại |
-| Thời gian thực thi | Có timeout/budget được cấu hình và truyền qua luồng gọi theo nền tảng sử dụng |
-| Tác động bên ngoài | Không ghi trực tiếp Neo4j/Redis như một phần giao dịch nguồn |
+| Identity | `productId` uniquely identifies a product within its owning scope |
+| Update condition | Only rename if `version == expectedVersion` |
+| Atomicity | The product record and outbox record commit together or roll back together |
+| Outcome | `UPDATED`, `NOT_FOUND`, `VERSION_CONFLICT`; on technical failure, throw a classified error |
+| Duplicate requests | `requestId` helps detect duplicate requests; requires a clear policy on the returned outcome |
+| Execution time | Configured timeout/budget propagated along the call chain per the platform used |
+| External side effects | Do not write directly to Neo4j/Redis as part of the source transaction |
 
-**Hợp đồng tốt mô tả tính chất có thể kiểm chứng**, không chỉ khai báo kiểu tham số. Nhờ đó adapter hoặc thư viện driver có thể thay mà service không phải học lại mọi tình huống lỗi.
+**A good contract describes verifiable properties**, not just parameter types. That allows adapters or driver libraries to change without forcing the service to relearn every failure scenario.
 
-### 3.3. Tách command và query khi nhu cầu khác nhau
+### 3.3. Separating Commands and Queries When Needs Differ
 
-Không nhất thiết dùng cùng một port cho ghi nguồn và đọc bản chiếu. Ví dụ:
+You do not have to use the same port for source writes and projection reads. For example:
 
-- `ProductWriter` ghi dữ liệu có thẩm quyền trong MongoDB.
-- `ProductReader` truy vấn thông tin chuẩn từ MongoDB.
-- `ProductCache` đọc/ghi Redis như một thành phần tăng tốc.
-- `RecommendationReader` đọc quan hệ đã dựng trong Neo4j.
+- `ProductWriter` writes authoritative data in MongoDB.
+- `ProductReader` queries canonical information from MongoDB.
+- `ProductCache` reads/writes Redis as an acceleration layer.
+- `RecommendationReader` reads built relationships in Neo4j.
 
-Việc tách các cổng giúp service thể hiện rõ truy vấn nào chịu được dữ liệu trễ. Tuy nhiên, **tách port không bắt buộc tách microservice**: cả bốn adapter có thể ở trong cùng một ứng dụng Java nếu phù hợp quy mô vận hành.
+Separating ports lets services make explicit which queries can tolerate stale data. However, **separating ports does not require splitting microservices**: all four adapters can live in the same Java application if that fits operational scale.
 
-## 4. Application service giữ luồng use case và quy tắc nghiệp vụ
+## 4. Application Services Hold Use Case Flows and Business Rules
 
-Ví dụ người quản trị đổi tên sản phẩm. Một application service nên xử lý việc xác thực quyền gọi use case (hoặc phối hợp với thành phần phân quyền), validate yêu cầu, thực thi quy tắc nghiệp vụ và gọi port đúng hợp đồng.
+Consider an administrator renaming a product. An application service should handle use case authorization checks (or coordinate with an authorization component), validate requests, enforce business rules, and invoke ports according to their contracts.
 
 ```java
 public final class RenameProductService {
@@ -198,7 +198,7 @@ public final class RenameProductService {
             throw new IllegalArgumentException("Missing request id");
         }
 
-        // Quy tắc domain phức tạp hơn nên đặt trong Product/ProductName.
+        // More complex domain rules belong in Product/ProductName.
         return productWriter.renameAndRecordEvent(
             productId,
             newName.trim(),
@@ -209,7 +209,7 @@ public final class RenameProductService {
 }
 ```
 
-Để mã ví dụ tập trung vào ranh giới, `RenameResult` có thể được khai báo như:
+To keep the sample code focused on boundaries, `RenameResult` can be declared as:
 
 ```java
 public enum RenameResult {
@@ -220,17 +220,17 @@ public enum RenameResult {
 }
 ```
 
-**Chú ý:** `ALREADY_APPLIED` chỉ có ý nghĩa nếu adapter thực sự lưu và tra được kết quả của `requestId` đã hoàn tất. Chỉ truyền một chuỗi request ID qua interface không làm thao tác tự động idempotent.
+**Note:** `ALREADY_APPLIED` is only meaningful if the adapter actually stores and looks up the outcome of a completed `requestId`. Passing a request ID string across an interface does not make an operation automatically idempotent.
 
-Với quy tắc domain như “không cho phép đổi tên khi sản phẩm đã bị khóa pháp lý”, application service cần tải hoặc kiểm tra trạng thái domain và bảo đảm quy tắc vẫn đúng tại lúc cập nhật. Kiểm tra từ một bản đọc cũ rồi ghi không điều kiện có thể gây lỗi *time-of-check/time-of-use*. Có thể dùng optimistic locking, điều kiện cập nhật nguyên tử hoặc thực hiện kiểm tra trong cùng transaction.
+For a domain rule such as “do not allow renaming when the product is legally locked,” the application service needs to load or inspect domain state and ensure the rule still holds at update time. Checking against a stale read and then writing unconditionally can cause *time-of-check/time-of-use* bugs. You can use optimistic locking, atomic conditional updates, or perform the check within the same transaction.
 
-## 5. MongoDB adapter: chuyển port thành truy vấn tài liệu
+## 5. MongoDB Adapter: Translating Ports into Document Queries
 
-MongoDB phù hợp khi sản phẩm là một tài liệu có cấu trúc và cần truy vấn theo thuộc tính, nhưng adapter phải chịu trách nhiệm chuyển mô hình Java sang BSON và ngược lại.
+MongoDB fits well when a product is a structured document and needs attribute-based queries, but the adapter must take responsibility for converting Java models to BSON and back.
 
-### 5.1. Adapter đọc
+### 5.1. Read Adapter
 
-Ví dụ dưới đây dùng MongoDB Java Sync Driver. `MongoCollection<Document>` được cấu hình và truyền vào adapter; ứng dụng không tạo kết nối mới ở mỗi request.
+The example below uses the MongoDB Java Sync Driver. `MongoCollection<Document>` is configured and injected into the adapter; the application does not create new connections per request.
 
 ```java
 public final class MongoProductReader implements ProductReader {
@@ -260,20 +260,20 @@ public final class MongoProductReader implements ProductReader {
 }
 ```
 
-Giả định schema sử dụng `_id` dạng `String` và hai trường `priceVnd`, `version` lưu dạng BSON Int64. Nếu dữ liệu cũ dùng `ObjectId` hoặc Int32, adapter cần mapper tương thích hoặc migration; không nên âm thầm ép kiểu rồi che lỗi dữ liệu.
+This assumes the schema uses a `String` `_id` and stores `priceVnd` and `version` as BSON Int64. If legacy data uses `ObjectId` or Int32, the adapter needs a compatible mapper or migration; do not silently cast types and mask data corruption.
 
-Mọi quy tắc BSON, tên field, index, schema và chuyển kiểu nằm bên trong adapter. Vì truy vấn theo `_id`, MongoDB có chỉ mục mặc định trên trường này. Nếu bổ sung tìm kiếm theo danh mục hoặc giá, cần một query port riêng với filter/sort/pagination rõ ràng và chỉ mục phù hợp.
+All BSON conventions, field names, indexes, schemas, and type conversions stay inside the adapter. Because it queries by `_id`, MongoDB provides a default index on this field. If you add searches by category or price, introduce a dedicated query port with explicit filters/sorting/pagination and appropriate indexes.
 
-### 5.2. Ghi nguyên tử trong phạm vi một kho
+### 5.2. Atomic Writes Within One Store
 
-Giả sử một lần đổi tên phải cập nhật tài liệu sản phẩm và tạo bản ghi outbox để sau đó đồng bộ cache hoặc bản chiếu Neo4j. Giao diện `ProductWriter` có thể thể hiện **một thao tác nghiệp vụ nguyên tử**; MongoDB adapter hiện thực bằng transaction trong MongoDB, không đẩy `ClientSession` lên application service.
+Suppose renaming a product must update the product document and create an outbox record to later sync caches or Neo4j projections. The `ProductWriter` interface can represent **one atomic business operation**; the MongoDB adapter implements it using a MongoDB transaction rather than pushing `ClientSession` up to the application service.
 
-Một đoạn mã rút gọn minh họa lõi thao tác của adapter:
+An abbreviated snippet illustrates the core of the adapter operation:
 
 ```java
-// Thực hiện trong MongoDB adapter.
-// MongoClient, products, outbox đã được inject.
-// Hệ MongoDB phải được triển khai với hỗ trợ transaction.
+// Executed inside the MongoDB adapter.
+// MongoClient, products, and outbox are already injected.
+// The MongoDB deployment must support transactions.
 try (ClientSession session = mongoClient.startSession()) {
     Boolean updated = session.withTransaction(() -> {
         UpdateResult result = products.updateOne(
@@ -306,27 +306,27 @@ try (ClientSession session = mongoClient.startSession()) {
 }
 ```
 
-Đoạn mã chỉ minh họa **ranh giới transaction**, chưa phải hiện thực đầy đủ của `ProductWriter`: cần phân biệt `NOT_FOUND` với `VERSION_CONFLICT`, áp dụng idempotency có ràng buộc duy nhất trên `requestId`, xử lý kết quả transaction không chắc chắn do lỗi mạng và chuyển ngoại lệ driver thành lỗi ở ranh giới ứng dụng. Nếu driver tự thử lại toàn bộ callback khi gặp lỗi transaction có thể retry, callback không nên tạo tác dụng phụ ngoài MongoDB.
+This snippet illustrates only the **transaction boundary**, not a complete implementation of `ProductWriter`: it still needs to distinguish `NOT_FOUND` from `VERSION_CONFLICT`, enforce idempotency with a unique constraint on `requestId`, handle uncertain transaction outcomes due to network errors, and translate driver exceptions into application-boundary errors. Because the driver may automatically retry the entire callback on transient transaction errors, the callback must not produce side effects outside MongoDB.
 
-Điểm quan trọng là service yêu cầu “đổi tên và ghi ý định phát sự kiện”, adapter bảo đảm hai thay đổi cùng nằm trong **một ranh giới transaction được MongoDB hỗ trợ**. Redis và Neo4j không nằm trong transaction này.
+The key point is that the service asks to “rename and record event emission intent,” and the adapter ensures both changes fall within **a transaction boundary supported by MongoDB**. Redis and Neo4j are not part of this transaction.
 
-### 5.3. Nơi đặt chính sách giao dịch
+### 5.3. Where to Place Transaction Policies
 
-Không có quy tắc rằng mọi transaction phải mở trong application service hay luôn phải mở trong adapter. Hãy xét nhu cầu:
+There is no rule that every transaction must be opened in the application service or always inside the adapter. Evaluate the need:
 
-- Nếu một use case chỉ cập nhật một tài liệu, một thao tác cập nhật nguyên tử theo điều kiện có thể đã đủ.
-- Nếu use case cần ghi nhiều collection trong cùng MongoDB, có thể cung cấp một port nghiệp vụ nguyên tử hoặc một abstraction `UnitOfWork` đủ cụ thể, trong đó adapter quản lý `ClientSession`.
-- Nếu use case phải ghi cả MongoDB và Neo4j, không được giả định một transaction MongoDB sẽ rollback được Neo4j. Cần mô hình outbox, consumer, saga hoặc thay đổi ranh giới sở hữu tùy nghiệp vụ.
+- If a use case updates only one document, a single atomic conditional update may suffice.
+- If a use case needs to write to multiple collections in the same MongoDB database, you can provide an atomic business port or a sufficiently concrete `UnitOfWork` abstraction where the adapter manages `ClientSession`.
+- If a use case must write to both MongoDB and Neo4j, never assume a MongoDB transaction will roll back Neo4j. You need an outbox, consumer, saga, or revised ownership boundaries depending on the business requirements.
 
-Một `UnitOfWork` tổng quát không nên biến application layer thành nơi giữ đối tượng transaction của MongoDB, Neo4j hoặc Cassandra.
+A generic `UnitOfWork` must not turn the application layer into a holder of MongoDB, Neo4j, or Cassandra transaction objects.
 
-## 6. Redis adapter: cache là cơ chế hỗ trợ đọc
+## 6. Redis Adapter: Cache as a Read Accelerator
 
-Redis thường dùng cho key–value, TTL, counter và cấu trúc dữ liệu truy cập nhanh. Một `ProductCache` adapter nên thống nhất quy tắc đặt khóa, serializer, TTL và cách xử lý cache miss.
+Redis is commonly used for key–value data, TTLs, counters, and fast-access data structures. A `ProductCache` adapter should standardize key naming rules, serializers, TTLs, and cache miss handling.
 
-### 6.1. Ví dụ adapter dùng Lettuce
+### 6.1. Adapter Example Using Lettuce
 
-Ví dụ dùng `RedisCommands<String, String>` của Lettuce; kết nối được cấu hình, tái sử dụng và quản lý ở infrastructure.
+This example uses Lettuce's `RedisCommands<String, String>`; the connection is configured, reused, and managed in infrastructure.
 
 ```java
 public final class RedisProductCache implements ProductCache {
@@ -371,11 +371,11 @@ public final class RedisProductCache implements ProductCache {
 }
 ```
 
-`ProductJsonCodec` là abstraction do ứng dụng định nghĩa để encode/decode `Product`, không phải API sẵn có của Lettuce. Phải xử lý lỗi deserialize, version định dạng, kích thước value và khả năng nội dung cache cũ không phù hợp schema hiện tại.
+`ProductJsonCodec` is an application-defined abstraction for encoding/decoding `Product`, not a built-in Lettuce API. You must handle deserialization errors, format versioning, value sizes, and the possibility that older cached entries do not match the current schema.
 
-### 6.2. Cache-aside trong application service
+### 6.2. Cache-Aside in the Application Service
 
-Use case đọc sản phẩm có thể chấp nhận cache thất bại và quay lại nguồn, nhưng đây là **chính sách của use case**, không phải đặc tính tự nhiên của Redis:
+A product-read use case may accept cache failures and fall back to the source, but this is a **use case policy**, not an inherent property of Redis:
 
 ```java
 public final class GetProductService {
@@ -394,8 +394,8 @@ public final class GetProductService {
                 return cached;
             }
         } catch (CacheUnavailableException ignored) {
-            // Cache là tùy chọn đối với use case đọc này.
-            // Adapter/observability ghi nhận nguyên nhân kỹ thuật.
+            // Cache is optional for this read use case.
+            // Adapter/observability records the technical cause.
         }
 
         Optional<Product> product = source.findById(productId);
@@ -403,7 +403,7 @@ public final class GetProductService {
             try {
                 cache.put(value, Duration.ofSeconds(60));
             } catch (CacheUnavailableException ignored) {
-                // Không làm hỏng kết quả đọc đã lấy từ nguồn.
+                // Do not fail the read result already fetched from source.
             }
         });
         return product;
@@ -411,15 +411,15 @@ public final class GetProductService {
 }
 ```
 
-`CacheUnavailableException` là ngoại lệ ứng dụng/port được adapter ánh xạ từ lỗi kết nối hoặc timeout Redis. **Không bắt mọi `RuntimeException` rồi lặng lẽ bỏ qua**, vì lỗi mapper hay dữ liệu sai schema có thể chỉ ra một vấn đề cần xử lý khác.
+`CacheUnavailableException` is an application/port exception mapped by the adapter from Redis connection or timeout errors. **Do not catch every `RuntimeException` and silently ignore it**, because mapper errors or schema mismatches may indicate a bug requiring different handling.
 
-Mẫu trên vẫn có nguy cơ **stale cache**: nếu sản phẩm vừa thay đổi ở MongoDB, giá trị Redis có thể chưa bị xóa hoặc có thể bị ghi lại bởi một đọc đồng thời cũ. TTL, xóa cache theo sự kiện, version check và đọc nguồn ở bước quan trọng phải được lựa chọn theo mức nhất quán yêu cầu. Cache sản phẩm không nên được dùng để quyết định giá thanh toán nếu nghiệp vụ cần xác nhận giá mới nhất.
+The pattern above still carries a risk of **stale cache**: if a product was just modified in MongoDB, the Redis entry might not be deleted yet or might be repopulated by a concurrent stale read. TTLs, event-driven cache eviction, version checks, and reading from the source at critical steps must be chosen based on the required consistency level. A product cache should not be used to decide checkout prices if the business requires confirming the latest price.
 
-## 7. Cassandra adapter: hợp đồng phải ăn khớp với partition key
+## 7. Cassandra Adapter: Contracts Must Match Partition Keys
 
-Cassandra là mô hình wide-column hướng truy cập theo partition key và clustering columns. Vì vậy, port đọc không nên hứa hẹn một `findAllByAnyField` tổng quát nếu mô hình bảng không hỗ trợ.
+Cassandra is a wide-column model oriented around access by partition key and clustering columns. Therefore, a read port should not promise a generic `findAllByAnyField` if the table model does not support it.
 
-Giả sử use case ghi sự kiện xem sản phẩm và đọc 50 sự kiện gần nhất của một thiết bị trong một ngày.
+Suppose a use case records product view events and reads the 50 most recent events for a device on a given day.
 
 ```sql
 CREATE TABLE product_views_by_device_day (
@@ -439,9 +439,9 @@ CREATE TABLE product_views_by_device_day (
 );
 ```
 
-Ở đây `(device_id, event_day)` là partition key; các hàng trong phân vùng được sắp xếp theo thời điểm và event ID. Thêm `event_day` để giới hạn kích thước phân vùng trong trường hợp tải phù hợp; vẫn phải đo số sự kiện trên mỗi thiết bị/ngày.
+Here `(device_id, event_day)` is the partition key; rows within a partition are ordered by timestamp and event ID. Adding `event_day` bounds partition size under suitable workloads; you still must measure event counts per device/day.
 
-### 7.1. Port theo đường truy cập
+### 7.1. Access-Path-Oriented Port
 
 ```java
 public interface ViewEventQueries {
@@ -453,11 +453,11 @@ public interface ViewEventQueries {
 }
 ```
 
-Port làm rõ rằng ứng dụng **phải biết device ID và ngày**. Nếu cần truy vấn theo `product_id`, hãy đánh giá bảng khác phục vụ truy vấn hoặc một hệ thống phân tích khác, thay vì tự ý dùng lọc phía server kém hiệu quả trên khối dữ liệu lớn.
+The port makes explicit that the application **must know the device ID and day**. If querying by `product_id` is needed, evaluate a dedicated table serving that query or another analytics system, rather than resorting to inefficient server-side filtering on large datasets.
 
-### 7.2. Adapter với Java Driver
+### 7.2. Adapter with Java Driver
 
-Ví dụ sử dụng Apache Cassandra Java Driver 4.x với session đã được tạo ở infrastructure:
+Example using the Apache Cassandra Java Driver 4.x with a session created in infrastructure:
 
 ```java
 public final class CassandraViewEventReader
@@ -500,13 +500,13 @@ public final class CassandraViewEventReader
 }
 ```
 
-Đoạn mã không thể hiện cấu hình contact points, local datacenter, xác thực, timeout hay consistency level; các thiết lập đó thuộc cấu hình infrastructure và quyết định theo SLO. Nếu kết quả có thể vượt giới hạn trang, adapter cần một cơ chế paging token được thiết kế rõ, có thể dùng token mờ cho application layer; tránh làm lộ toàn bộ `PagingState` của driver vào domain.
+This snippet omits configuration for contact points, local datacenter, authentication, timeouts, or consistency levels; those settings belong in infrastructure configuration and are chosen according to SLOs. If results may exceed page limits, the adapter needs a well-designed paging token mechanism, possibly exposing an opaque token to the application layer; avoid leaking the driver's `PagingState` directly into the domain.
 
-Cassandra không bảo đảm transaction giống một RDBMS đa bảng. Khi adapter nhận lệnh ghi, cần nêu rõ consistency level, khả năng retry an toàn, tính idempotent của khóa sự kiện và xử lý timestamp. Gắn ID sự kiện cố định giúp ghi lại cùng một bản ghi xác định dễ kiểm soát hơn việc tạo ID mới mỗi lần retry.
+Cassandra does not guarantee multi-table RDBMS-style transactions. When an adapter accepts writes, specify consistency levels, safe retryability, event-key idempotency, and timestamp handling. Attaching a deterministic event ID makes writing the same record repeatedly much easier to control than generating a new ID on every retry.
 
-## 8. Neo4j adapter: che Cypher, lộ câu hỏi về quan hệ
+## 8. Neo4j Adapter: Hide Cypher, Expose Relationship Questions
 
-Neo4j biểu diễn thực thể bằng node và relationship. Ứng dụng nên hỏi một port về **kết quả nghiệp vụ** như “sản phẩm liên quan”, thay vì bắt mọi service biết ngôn ngữ Cypher.
+Neo4j represents entities as nodes and relationships. The application should ask a port for **business results** such as “related products,” rather than forcing every service to know Cypher.
 
 ```java
 public final class Neo4jRecommendationReader
@@ -542,15 +542,15 @@ public final class Neo4jRecommendationReader
 }
 ```
 
-Ví dụ dùng Neo4j Java Driver với truy vấn tham số. Tên label, quan hệ và thuộc tính là chi tiết của adapter. Cần index hoặc uniqueness constraint cho `Product.id` nếu truy vấn thường bắt đầu bằng mã sản phẩm. Ngoài ra, phải kiểm tra số cạnh đi qua, chiều sâu quan hệ và giới hạn kết quả để tránh truy vấn quá tải.
+This example uses the Neo4j Java Driver with parameterized queries. Label names, relationship types, and properties are adapter details. An index or uniqueness constraint on `Product.id` is needed if queries routinely start from a product ID. Additionally, check edge counts traversed, relationship depth, and result limits to prevent overloaded queries.
 
-Nếu projection Neo4j được cập nhật chậm hơn MongoDB, `RecommendationReader` nên được xem là đường đọc **có thể trễ**. Không nên dùng một query từ graph để xác nhận trạng thái đơn hàng hoặc giá phải trả ở thời điểm giao dịch.
+If Neo4j projections lag behind MongoDB updates, `RecommendationReader` should be treated as an **eventually consistent read path**. Do not use a graph query to confirm order status or checkout price at transaction time.
 
-## 9. Đặt ranh giới giao dịch và nhất quán ở đúng chỗ
+## 9. Placing Transaction and Consistency Boundaries in the Right Spot
 
-### 9.1. Không có transaction tự động xuyên bốn adapter
+### 9.1. No Automatic Transaction Across Four Adapters
 
-Giả sử một use case gọi tuần tự:
+Suppose a use case calls sequentially:
 
 ```java
 productWriter.renameAndRecordEvent(...);
@@ -558,21 +558,21 @@ productCache.evict(productId);
 graphProjection.updateProductName(...);
 ```
 
-Nếu MongoDB đã commit nhưng Redis hoặc Neo4j báo lỗi, việc ném exception trong Java **không rollback được bản ghi MongoDB**. Tương tự, một annotation transaction của framework chỉ có tác dụng trong phạm vi transaction manager và tài nguyên được quản lý đúng cách; không mặc nhiên tạo transaction phân tán giữa MongoDB, Redis, Cassandra và Neo4j.
+If MongoDB has committed and Redis or Neo4j throws an error, throwing an exception in Java **does not roll back the MongoDB record**. Likewise, a framework transaction annotation only applies within the scope of a properly managed transaction manager and resource; it does not implicitly create distributed transactions across MongoDB, Redis, Cassandra, and Neo4j.
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-| Nhu cầu | Ranh giới phù hợp | Điểm phải thiết kế |
+| Requirement | Appropriate boundary | Design points |
 | --- | --- | --- |
-| Sửa nhiều trường trong một tài liệu MongoDB | Một thao tác cập nhật tài liệu nguyên tử | Điều kiện phiên bản và bất biến nghiệp vụ |
-| Sửa tài liệu nguồn và ghi outbox trong MongoDB | Transaction trong MongoDB | Quyền sở hữu dữ liệu, outbox, retry transaction |
-| Cập nhật dữ liệu nguồn rồi đồng bộ Redis/Neo4j/Cassandra | Commit nguồn, phát sự kiện, consumer/projection | Eventual consistency, idempotency, replay, reconciliation |
+| Modify multiple fields in one MongoDB document | One atomic document update | Version condition and business invariants |
+| Modify source document and write outbox in MongoDB | MongoDB transaction | Data ownership, outbox, transaction retries |
+| Update source data then sync Redis/Neo4j/Cassandra | Source commit, event emission, consumer/projection | Eventual consistency, idempotency, replay, reconciliation |
 
-Nếu nghiệp vụ thực sự cần nhiều hệ độc lập cùng xác nhận, phải xét kiến trúc workflow/saga, bước bù, hoặc giới hạn lại một nguồn ghi; **đừng gọi ba adapter rồi gọi đó là “một transaction”**.
+If the business truly requires multiple independent systems to confirm together, consider workflow/saga architectures, compensating actions, or narrowing down to one write source; **do not call three adapters and call it “a transaction.”**
 
-### 9.2. Đặt outbox vào ranh giới adapter nguồn
+### 9.2. Placing the Outbox at the Source Adapter Boundary
 
-Một flow cụ thể:
+A concrete flow:
 
 ```mermaid
 sequenceDiagram
@@ -595,108 +595,108 @@ sequenceDiagram
     C->>C: Idempotent apply to Redis / Neo4j
 ```
 
-Ứng dụng cần biết kết quả của nguồn; adapter MongoDB quản lý transaction chi tiết. Publisher và consumer thuộc ranh giới tích hợp riêng, có thể chạy trong cùng tiến trình hoặc dịch vụ khác. Trường hợp event trùng, muộn hoặc sai thứ tự phải được xử lý bằng event ID ổn định, phiên bản theo thực thể, checkpoint và khả năng replay.
+The application needs to know the source outcome; the MongoDB adapter manages transaction details. The publisher and consumers belong to a separate integration boundary, which can run in the same process or separate services. Duplicate, delayed, or out-of-order events must be handled using stable event IDs, per-entity versions, checkpoints, and replay capabilities.
 
-### 9.3. Lấy dữ liệu từ nguồn nào?
+### 9.3. Which Source Should Data Be Read From?
 
-- **Giao dịch quan trọng:** đọc hoặc xác nhận từ nguồn sở hữu trạng thái và ranh giới giao dịch phù hợp.
-- **Truy vấn tốc độ cao:** dùng cache nếu nghiệp vụ chịu được một khoảng dữ liệu cũ nhất định.
-- **Gợi ý và phân tích:** dùng projection bất đồng bộ khi đã mô tả được thời gian trễ cho phép và cách fallback.
+- **Critical transactions:** read or confirm from the source owning the state and appropriate transaction boundary.
+- **High-speed queries:** use cache if the business tolerates a bounded staleness window.
+- **Recommendations and analytics:** use asynchronous projections once acceptable lag and fallback strategies are defined.
 
-Một giao diện chỉ nói `findById` chưa đủ nếu cùng một dữ liệu tồn tại ở cả nguồn và cache. Tên port hoặc contract cần cho thấy kết quả là **canonical** hay **best-effort/cached**.
+An interface stating only `findById` is insufficient when the same data exists in both source and cache. Port names or contracts should indicate whether results are **canonical** or **best-effort/cached**.
 
-## 10. Xử lý lỗi, timeout và retry: dịch lỗi tại ranh giới
+## 10. Error Handling, Timeouts, and Retries: Translating Errors at the Boundary
 
-Bốn driver có cách báo lỗi khác nhau. Nếu service phải bắt `MongoException`, `RedisCommandTimeoutException`, lỗi CQL và `Neo4jException`, việc đóng gói adapter hầu như mất ý nghĩa.
+The four drivers report errors differently. If the service must catch `MongoException`, `RedisCommandTimeoutException`, CQL errors, and `Neo4jException`, adapter encapsulation loses nearly all its value.
 
-Hãy định nghĩa các nhóm lỗi ở port/application và bảo đảm adapter ánh xạ nhất quán:
+Define error categories at the port/application level and ensure adapters map them consistently:
 
-| Loại tình huống | Biểu diễn cho application service | Hành vi |
+| Scenario type | Representation for application service | Behavior |
 | --- | --- | --- |
-| Không tồn tại | `Optional.empty()` hoặc `NOT_FOUND` | Quyết định response theo use case |
-| Xung đột phiên bản | `VERSION_CONFLICT` | Client làm mới dữ liệu trước khi ghi |
-| Đầu vào không hợp lệ | Lỗi validate/domain | Không retry |
-| Timeout hoặc dependency tạm thời không khả dụng | `StorageUnavailableException` (có metadata phù hợp) | Retry có điều kiện hoặc fallback |
-| Lỗi schema/deserialize | `StorageMappingException` | Theo dõi, sửa dữ liệu/mapper; không bỏ qua tùy tiện |
-| Vi phạm unique constraint | Kết quả nghiệp vụ hoặc lỗi conflict tương ứng | Phân biệt yêu cầu lặp với xung đột thật |
-| Không biết thao tác đã commit chưa | Lỗi “kết quả không xác định” hoặc trạng thái cần đối soát | Dùng idempotency key; kiểm tra trước khi thử lại |
+| Does not exist | `Optional.empty()` or `NOT_FOUND` | Decide response per use case |
+| Version conflict | `VERSION_CONFLICT` | Client refreshes data before writing |
+| Invalid input | Validation/domain error | Do not retry |
+| Timeout or temporary dependency unavailability | `StorageUnavailableException` (with appropriate metadata) | Conditional retry or fallback |
+| Schema/deserialization error | `StorageMappingException` | Monitor, fix data/mapper; do not ignore arbitrarily |
+| Unique constraint violation | Business outcome or corresponding conflict error | Distinguish duplicate requests from true conflicts |
+| Uncertain whether operation committed | “Unknown outcome” error or state requiring reconciliation | Use idempotency key; inspect state before retrying |
 
-Lỗi có thể được định nghĩa cụ thể hơn nếu use case cần. Không nên biến mọi lỗi thành `null` hoặc `Optional.empty()`: “không tồn tại” khác “không thể liên lạc kho”.
+Errors can be defined more specifically if the use case demands it. Do not turn every failure into `null` or `Optional.empty()`: “does not exist” is different from “cannot reach the store.”
 
-### 10.1. Timeout là ngân sách chung của yêu cầu
+### 10.1. Timeouts Are a Shared Request Budget
 
-Một request có ngân sách 800 ms không nên tuần tự cho phép MongoDB 700 ms, Redis 700 ms và Neo4j 700 ms. Cần cấu hình timeout hợp lý theo **ngân sách end-to-end**, deadline (nếu nền tảng có hỗ trợ) và giới hạn tài nguyên. Dùng circuit breaker hay bulkhead khi thực sự cần bảo vệ đường đọc chính khỏi dependency chậm, nhưng phải xác định trường hợp nào được fallback.
+A request with an 800 ms budget must not sequentially allow 700 ms for MongoDB, 700 ms for Redis, and 700 ms for Neo4j. Configure reasonable timeouts based on the **end-to-end budget**, deadlines (if supported by the platform), and resource limits. Use circuit breakers or bulkheads when genuinely needed to protect critical read paths from slow dependencies, while defining which cases may fall back.
 
-### 10.2. Retry cần nhận biết tính an toàn của lệnh
+### 10.2. Retries Must Be Aware of Command Safety
 
-- Lệnh đọc thường dễ retry hơn nhưng vẫn cần giới hạn số lần, backoff và deadline.
-- Lệnh ghi có thể đã commit trước khi client timeout. Retry phải có idempotency hoặc điều kiện phiên bản.
-- Driver có thể tự retry một số lỗi. Nếu cả adapter và application service đều retry, số lần gọi thực tế tăng theo tích các tầng. Vì vậy, **chọn một nơi chịu trách nhiệm chính sách retry**, nêu rõ driver còn tự retry những gì.
-- Đừng retry vô hạn một lỗi mapping/schema hay điều kiện nghiệp vụ không thỏa mãn.
+- Read commands are usually easier to retry, though they still require attempt limits, backoff, and deadlines.
+- Write commands may have committed before the client timed out. Retries must rely on idempotency or version conditions.
+- Drivers may automatically retry certain errors. If both the adapter and application service retry, actual call counts multiply across layers. Therefore, **choose a single layer responsible for retry policy** and document what the driver already retries automatically.
+- Never infinitely retry mapping/schema errors or unsatisfied business preconditions.
 
-Một số thao tác như tăng counter không có event ID hay khóa chống trùng có thể tạo tác dụng phụ thêm nếu lặp lại sau timeout.
+Operations such as incrementing a counter without an event ID or deduplication key can produce extra side effects if repeated after a timeout.
 
-## 11. Giữ tài nguyên và tính đồng thời ở tầng infrastructure
+## 11. Keeping Resources and Concurrency in the Infrastructure Layer
 
-### 11.1. Vòng đời client
+### 11.1. Client Lifecycle
 
-Các driver thường có client hoặc session đủ tốn kém để không tạo/đóng cho từng request:
+Drivers typically maintain clients or sessions expensive enough not to be opened/closed per request:
 
-| Hệ | Cách quản lý phổ biến | Ranh giới cần chú ý |
+| System | Common management approach | Boundaries to watch |
 | --- | --- | --- |
-| MongoDB | Tạo `MongoClient` dùng lại, lấy database/collection | Connection pool, timeout, read/write concern |
-| Redis (Lettuce) | Quản lý `RedisClient`/connection; cân nhắc thread safety theo API được dùng | Sync/async API, reconnect, backlog, TTL |
-| Cassandra | Tạo `CqlSession` dùng lại; prepare statement tái sử dụng | Local datacenter, consistency level, paging, hot partition |
-| Neo4j | Tạo `Driver` dùng lại, session/transaction ngắn hạn mỗi tác vụ | Session không chia sẻ tùy tiện giữa luồng, retry transaction, routing |
+| MongoDB | Create reusable `MongoClient`, obtain database/collection | Connection pool, timeouts, read/write concern |
+| Redis (Lettuce) | Manage `RedisClient`/connections; check thread safety per API used | Sync/async APIs, reconnects, backlogs, TTL |
+| Cassandra | Create reusable `CqlSession`; reuse prepared statements | Local datacenter, consistency levels, paging, hot partitions |
+| Neo4j | Create reusable `Driver`, short-lived sessions/transactions per task | Do not arbitrarily share sessions across threads, transaction retries, routing |
 
-Các nhận xét trên là khuôn mẫu tổng quát: kiểm tra API/version cụ thể và chính sách thread safety của driver. Ví dụ `Session` của Neo4j không được sử dụng đồng thời tùy tiện như một đối tượng dùng chung, trong khi `Driver` thường được dùng lại.
+These remarks are general patterns: check specific APIs/versions and thread-safety guarantees of the driver. For example, Neo4j `Session` must not be used concurrently as a shared object, whereas `Driver` is typically reused.
 
-### 11.2. Chọn sync/async có chủ đích
+### 11.2. Choosing Sync/Async Deliberately
 
-Không nên khai báo port bất đồng bộ chỉ vì driver hỗ trợ. Quyết định phụ thuộc vào ứng dụng:
+Do not declare ports asynchronous just because the driver supports it. The decision depends on the application:
 
-- Với ứng dụng Java đồng bộ theo request/thread, một port đồng bộ có thể dễ hiểu và dễ quản lý.
-- Với ứng dụng reactive, dùng adapter bất đồng bộ hoặc non-blocking đúng toàn chuỗi; gọi API blocking trong event-loop có thể làm nghẽn luồng.
-- Với ghi sự kiện số lượng lớn, xem xét batch, queue, giới hạn in-flight và cơ chế backpressure. `CompletableFuture` tự nó không bảo đảm không-blocking nếu bên trong vẫn gọi driver sync trên thread chung.
+- For synchronous request/thread-per-request Java applications, synchronous ports can be simpler to understand and manage.
+- For reactive applications, use asynchronous or non-blocking adapters consistently throughout the chain; calling blocking APIs on an event loop can stall threads.
+- For high-volume event writes, consider batching, queues, in-flight limits, and backpressure mechanisms. `CompletableFuture` alone does not guarantee non-blocking execution if it internally calls a sync driver on a shared thread.
 
-Port nên mô tả các đặc tính caller cần, chẳng hạn “trả kết quả khi broker đã xác nhận nhận message” hoặc “trả khi kho đã xác nhận ghi theo cấu hình”, thay vì ngầm đồng nhất `void` với lưu bền.
+Ports should describe the guarantees callers need, such as “returns once the broker acknowledges receipt” or “returns once the store confirms the write per configuration,” rather than implicitly equating `void` with durable storage.
 
-## 12. Mapping và schema là một phần của adapter contract
+## 12. Mapping and Schema Are Part of the Adapter Contract
 
-Kho NoSQL có thể cho phép schema linh hoạt, nhưng Java vẫn cần hợp đồng dữ liệu rõ ràng.
+NoSQL stores may allow flexible schemas, but Java still requires explicit data contracts.
 
-- **Document:** định nghĩa cách biểu diễn ID, tiền tệ, thời gian, null/missing field, schema version và tài liệu lồng nhau.
-- **Key–value:** quy tắc key namespace, TTL, serializer version, giới hạn dung lượng, cách vô hiệu hóa cache.
-- **Wide-column:** partition key, clustering order, TTL/tombstone, loại thời gian, consistency và giới hạn phân vùng.
-- **Graph:** tên label/relationship, chiều quan hệ, ràng buộc duy nhất, cách cập nhật node/edge và giới hạn đường duyệt.
+- **Document:** define representations for IDs, currency, timestamps, null/missing fields, schema versions, and nested documents.
+- **Key–value:** key namespace rules, TTLs, serializer versions, value size limits, and cache invalidation methods.
+- **Wide-column:** partition keys, clustering order, TTL/tombstones, timestamp types, consistency, and partition bounds.
+- **Graph:** label/relationship names, relationship directions, uniqueness constraints, node/edge update rules, and traversal bounds.
 
-Ví dụ không nên lưu giá tiền bằng `double` nếu nghiệp vụ yêu cầu chính xác theo đơn vị tiền nhỏ nhất; `long priceVnd` hoặc kiểu tiền tệ phù hợp giúp tránh sai số làm tròn. Nếu MongoDB dùng `ObjectId` còn API dùng `String`, adapter phải định nghĩa phép chuyển đổi và cách xử lý ID sai định dạng.
+For example, do not store monetary prices as `double` when the business requires exact precision to the smallest currency unit; `long priceVnd` or an appropriate money type prevents rounding errors. If MongoDB uses `ObjectId` while the API uses `String`, the adapter must define the conversion and how malformed IDs are handled.
 
-Khi thay đổi schema, nên hỗ trợ **đọc dữ liệu cũ trong giai đoạn chuyển tiếp**, bổ sung trường mới theo hướng tương thích, backfill có theo dõi, sau đó mới bỏ trường cũ. Không được coi schema linh hoạt là không cần migration.
+When evolving schemas, support **reading legacy data during transition**, add new fields compatibly, perform monitored backfills, and only then drop old fields. Never equate schema flexibility with needing no migrations.
 
-### 12.1. Index phản ánh các port đọc
+### 12.1. Indexes Reflect Read Ports
 
-| Port | Đường truy cập chính | Quyết định thiết kế/index |
+| Port | Primary access path | Index/design decision |
 | --- | --- | --- |
-| `ProductReader.findById` | MongoDB theo `_id` | Chỉ mục `_id`; mapper đúng loại ID |
-| `ProductCache.findById` | Redis theo `product:v1:{id}` | Key namespace, TTL; không có truy vấn lọc tổng quát |
-| `ViewEventQueries.newestByDeviceAndDay` | Cassandra theo `(device_id,event_day)` | Partition key, clustering order, giới hạn kích thước |
-| `RecommendationReader.findRelatedProductIds` | Neo4j từ `Product.id` rồi duyệt cạnh | Uniqueness/index trên mã, giới hạn số cạnh và kết quả |
+| `ProductReader.findById` | MongoDB by `_id` | `_id` index; mapper matching ID type |
+| `ProductCache.findById` | Redis by `product:v1:{id}` | Key namespace, TTL; no generic filtering queries |
+| `ViewEventQueries.newestByDeviceAndDay` | Cassandra by `(device_id,event_day)` | Partition key, clustering order, size bounds |
+| `RecommendationReader.findRelatedProductIds` | Neo4j from `Product.id` then edge traversal | Uniqueness/index on code, edge and result limits |
 
-Nếu một feature yêu cầu truy vấn mới mà kho hiện tại không hỗ trợ hiệu quả, đó là tín hiệu thay đổi thiết kế storage/projection và có thể thêm **port mới**. Không nên lén triển khai một truy vấn không có index rồi trả danh sách toàn bộ cho application service tự lọc.
+If a feature requires a new query that the current store cannot support efficiently, that is a signal to adjust storage/projection design and possibly add a **new port**. Never secretly implement an unindexed query and return the full list for the application service to filter in memory.
 
-## 13. Kiểm thử ranh giới: test điều người gọi được bảo đảm
+## 13. Testing Boundaries: Test What Callers Are Guaranteed
 
-### 13.1. Unit test cho application service
+### 13.1. Unit Tests for Application Services
 
-Dùng fake port để xác minh:
+Use fake ports to verify:
 
-- Tên sản phẩm rỗng bị từ chối trước khi gọi kho.
-- `VERSION_CONFLICT` được chuyển thành kết quả use case đúng.
-- Cache timeout được fallback theo quy tắc; lỗi nguồn ghi không bị che.
-- Dữ liệu từ `RecommendationReader` được giới hạn, không vô tình dùng làm giá thanh toán.
+- Blank product names are rejected before calling the store.
+- `VERSION_CONFLICT` maps to the proper use case outcome.
+- Cache timeouts fall back according to policy; source write errors are not masked.
+- Results from `RecommendationReader` are bounded and never accidentally used as checkout prices.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -713,70 +713,70 @@ void renameRejectsBlankNameWithoutWriting() {
 }
 ```
 
-Đoạn test giả định JUnit 5 và interface `ProductWriter` là functional interface như ở phần 3.
+This test assumes JUnit 5 and `ProductWriter` being a functional interface as in section 3.
 
-### 13.2. Contract test cho từng adapter
+### 13.2. Contract Tests for Each Adapter
 
-Fake port không xác nhận được CQL đúng partition key hay MongoDB update có bảo đảm phiên bản. Vì vậy, với adapter quan trọng, cần integration/contract tests trên hệ kho thật trong môi trường test (có thể dùng container test tùy hạ tầng). Các hợp đồng đáng kiểm chứng:
+Fake ports cannot confirm whether CQL uses the right partition key or whether a MongoDB update enforces versions. Therefore, critical adapters require integration/contract tests against real engines in a test environment (using test containers depending on infrastructure). Worthwhile contracts to verify:
 
-| Adapter | Test có giá trị |
+| Adapter | Valuable tests |
 | --- | --- |
-| MongoDB | Mapper round-trip; điều kiện version; unique/idempotency; sản phẩm và outbox commit/rollback cùng nhau |
-| Redis | Key format, TTL, cache miss, dữ liệu hỏng, outage; hành vi fallback của caller |
-| Cassandra | Ghi/đọc theo partition key và clustering order; giới hạn kết quả; retry một event ID |
-| Neo4j | Cypher trả ID đúng, giới hạn đường duyệt, transaction và cập nhật projection theo version |
-| Luồng sự kiện | Duplicate, out-of-order, replay sau ngắt consumer, backfill và đo propagation lag |
+| MongoDB | Mapper round-trip; version conditions; uniqueness/idempotency; product and outbox committing/rolling back together |
+| Redis | Key format, TTL, cache miss, corrupted data, outages; caller fallback behavior |
+| Cassandra | Reads/writes by partition key and clustering order; result limits; retrying the same event ID |
+| Neo4j | Cypher returns correct IDs, traversal limits, transactions, and versioned projection updates |
+| Event flow | Duplicates, out-of-order delivery, replay after consumer outage, backfill, and propagation lag measurement |
 
-Không cần viết integration test cho mọi dòng mapper không có rủi ro, nhưng cần thử những **cam kết mà unit test không thể chứng minh**.
+You do not need integration tests for every trivial mapper line, but you must test **commitments that unit tests cannot prove**.
 
-### 13.3. Thử tình huống lỗi thay vì chỉ happy path
+### 13.3. Testing Failure Scenarios Instead of Only Happy Paths
 
-Một bài kiểm thử thiết thực: cho MongoDB commit sản phẩm + outbox, sau đó tắt consumer Neo4j. Xác minh application service trả kết quả ghi nguồn thành công, sự kiện còn có thể phát lại, projection có độ trễ được ghi nhận; khi consumer chạy lại, không cập nhật lùi nếu nhận trùng hoặc sai thứ tự.
+A practical test: let MongoDB commit the product + outbox, then shut down the Neo4j consumer. Verify that the application service returns a successful source write, events remain replayable, and projection lag is observable; when the consumer restarts, ensure it does not regress state when receiving duplicate or out-of-order events.
 
-Nếu một use case phải trả lỗi khi projection cũ, hợp đồng đó cần được ghi rõ và kiểm thử theo đúng quy tắc nghiệp vụ, không bắt buộc mọi use case phải chấp nhận eventual consistency.
+If a use case must return an error when a projection is stale, that contract must be documented and tested accordingly—not every use case has to accept eventual consistency.
 
-## 14. Quan sát, bảo mật và vận hành
+## 14. Observability, Security, and Operations
 
-Ranh giới adapter là nơi phù hợp để thu thập **tín hiệu kỹ thuật có kiểm soát**, còn application service ghi nhận kết quả use case:
+The adapter boundary is the right place to collect **controlled technical signals**, while the application service records use case outcomes:
 
-- Đo latency, timeout, retry, lỗi driver, connection pool và tỉ lệ truy vấn thất bại **theo loại thao tác**; tránh gắn ID sản phẩm/người dùng làm nhãn metric có cardinality quá lớn.
-- Gắn correlation ID và trace span qua service, adapter, publisher và consumer để tìm điểm trễ. Không ghi mật khẩu, token Redis, URI chứa secret hoặc payload người dùng vào log.
-- Theo dõi số bản ghi outbox chưa phát, tuổi sự kiện cũ nhất, độ trễ projection, cache hit/miss và tỷ lệ lệch phiên bản.
-- Cấu hình TLS, tài khoản quyền tối thiểu và secret management riêng cho từng kho; adapter nào cần quyền đọc chỉ nên có quyền đọc.
-- Có quy trình backup/restore và schema migration cho dữ liệu gốc; projection phải có kế hoạch rebuild với nguồn đủ lâu, tránh giả định log sự kiện tồn tại vô hạn.
-- Khi người dùng yêu cầu xóa dữ liệu, phải có kế hoạch lan truyền thao tác xóa sang cache, graph projection, event store và bản sao theo chính sách lưu giữ.
+- Measure latency, timeouts, retries, driver errors, connection pools, and query failure rates **by operation type**; avoid attaching product/user IDs as high-cardinality metric labels.
+- Propagate correlation IDs and trace spans across services, adapters, publishers, and consumers to locate bottlenecks. Never log passwords, Redis tokens, URIs containing secrets, or user payloads.
+- Track unpublished outbox record counts, age of the oldest event, projection lag, cache hit/miss ratios, and version mismatch rates.
+- Configure TLS, least-privilege accounts, and separate secret management per store; an adapter needing only read access should only have read permissions.
+- Establish backup/restore and schema migration procedures for authoritative data; projections need rebuild plans with sufficient source retention rather than assuming event logs live forever.
+- When users request data deletion, have a plan to propagate deletions to caches, graph projections, event stores, and replicas according to retention policies.
 
-Không biến mọi câu lệnh trong adapter thành log debug có payload vì điều đó vừa gây tốn tài nguyên vừa tăng rủi ro lộ dữ liệu.
+Do not turn every command inside an adapter into a debug log containing payloads, as doing so wastes resources and increases data-leak risks.
 
-## 15. Khi nào abstraction trở nên quá mức?
+## 15. When Does Abstraction Become Excessive?
 
-Kiến trúc port/adapter hữu ích khi nó làm **ranh giới nghiệp vụ rõ hơn**. Một số dấu hiệu thiết kế quá mức gồm:
+The port/adapter architecture is helpful when it makes **business boundaries clearer**. Signs of over-engineering include:
 
-- Tạo interface chỉ chuyển tiếp một phương thức mà không có hợp đồng, lý do thay thế hoặc chỗ kiểm thử hữu ích.
-- Ép MongoDB, Redis, Cassandra, Neo4j vào một `NoSqlRepository` chung với ngữ nghĩa `save` mơ hồ.
-- Bắt service chuyển `Bson`, `BoundStatement` hoặc `Cypher` qua các tầng vì port không phản ánh nhu cầu.
-- Che tất cả tính chất quan trọng của kho, khiến caller tưởng giao dịch, pagination và consistency giống nhau.
-- Trả `null` với mọi lỗi để giữ interface “đơn giản”, làm mất phân biệt lỗi nghiệp vụ và lỗi hạ tầng.
+- Creating interfaces that merely forward a single method with no meaningful contract, substitution rationale, or testing value.
+- Forcing MongoDB, Redis, Cassandra, and Neo4j into one generic `NoSqlRepository` with ambiguous `save` semantics.
+- Making services pass `Bson`, `BoundStatement`, or `Cypher` across layers because the port fails to reflect actual needs.
+- Hiding every important store property, misleading callers into thinking transactions, pagination, and consistency are identical.
+- Returning `null` for all errors to keep interfaces “simple,” losing the distinction between business errors and infrastructure failures.
 
-Có thể chọn một adapter mỏng, thậm chí một repository trực tiếp, nếu hệ nhỏ và ít yêu cầu. Nhưng khi một use case có nhiều nguồn đọc, nhiều chiến lược nhất quán hoặc cần thay đổi driver/schema, **port theo hành vi nghiệp vụ** giúp kiểm soát phạm vi thay đổi.
+A thin adapter—or even a direct repository—can be chosen if the system is small with modest requirements. But when a use case spans multiple read sources, multiple consistency strategies, or needs driver/schema evolution, **behavior-oriented ports** help control the scope of change.
 
-## 16. Bài tập: thiết kế ranh giới tích hợp cho một use case
+## 16. Exercise: Designing Integration Boundaries for a Use Case
 
-Một hệ Java có ba use case:
+A Java system has three use cases:
 
-1. `GET /products/{id}` trả sản phẩm; ưu tiên Redis nhưng có thể đọc MongoDB khi cache lỗi.
-2. `PATCH /products/{id}/name` đổi tên với `expectedVersion`; sau commit cần xóa cache và cập nhật tên trên graph.
-3. `GET /devices/{id}/views?day=...` trả tối đa 50 lượt xem mới nhất theo ngày từ Cassandra.
+1. `GET /products/{id}` returns a product; prefers Redis but can fall back to MongoDB if the cache fails.
+2. `PATCH /products/{id}/name` renames with `expectedVersion`; after commit, invalidates cache and updates the name in the graph.
+3. `GET /devices/{id}/views?day=...` returns up to 50 newest views for a day from Cassandra.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Vẽ sơ đồ application services, ports và adapters phù hợp, chỉ ra ai phụ thuộc vào ai.
-2. Viết hợp đồng Java cho ba use case, bao gồm kết quả, điều kiện nhập và giới hạn truy vấn.
-3. Chỉ ra nơi đặt transaction của use case đổi tên và giải thích vì sao không thể rollback Redis/Neo4j bằng transaction MongoDB.
-4. Thiết kế message `ProductRenamed` gồm `eventId`, `productId`, `aggregateVersion`, `name`; nêu cách consumer tránh apply phiên bản cũ.
-5. Nêu 3 bài test quan trọng khi Redis mất kết nối, khi MongoDB update version conflict và khi consumer nhận sự kiện trùng.
+1. Draw a diagram of appropriate application services, ports, and adapters, showing who depends on whom.
+2. Write Java contracts for the three use cases, including outcomes, input preconditions, and query limits.
+3. Indicate where the rename transaction lives and explain why Redis/Neo4j cannot be rolled back by a MongoDB transaction.
+4. Design a `ProductRenamed` message containing `eventId`, `productId`, `aggregateVersion`, `name`; state how the consumer avoids applying older versions.
+5. List 3 critical tests covering Redis disconnection, MongoDB version conflict on update, and duplicate events at the consumer.
 
-**Một hướng giải tham khảo:**
+**Reference solution outline:**
 
 ```mermaid
 flowchart LR
@@ -800,16 +800,16 @@ flowchart LR
     Consumer --> Redis
 ```
 
-- `GetProductService` dùng cache-aside, coi cache không khả dụng là cơ hội đọc nguồn; phải ghi nhận lỗi cache, giữ timeout phù hợp và không che lỗi nguồn.
-- `RenameProductService` kiểm tra đầu vào/permission; port ghi nguồn bảo đảm MongoDB document và outbox cùng commit. Sau đó một consumer bất đồng bộ xử lý invalidate Redis và update Neo4j theo event ID/version.
-- `GetDeviceViewsService` giới hạn `limit <= 50`, ép người gọi cung cấp ngày và thiết bị; Cassandra adapter sử dụng partition key phù hợp.
-- Test trọng yếu: fallback Redis có kết quả từ MongoDB; update có version không khớp không ghi event; event `version=12` đến sau `version=13` không làm graph trở lại trạng thái cũ.
+- `GetProductService` uses cache-aside, treating cache unavailability as a trigger to read the source; it must record cache errors, maintain proper timeouts, and not mask source errors.
+- `RenameProductService` validates inputs/permissions; the source write port ensures the MongoDB document and outbox commit together. An asynchronous consumer then handles Redis invalidation and Neo4j updates by event ID/version.
+- `GetDeviceViewsService` enforces `limit <= 50` and requires callers to supply both day and device; the Cassandra adapter uses the proper partition key.
+- Key tests: Redis fallback returns data from MongoDB; a version-mismatched update writes no event; an event with `version=12` arriving after `version=13` does not revert the graph to an older state.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Application service điều phối use case và quy tắc nghiệp vụ; adapter phụ trách driver, truy vấn, mapping, connection và lỗi kỹ thuật.**
-- **Port là hợp đồng theo hành vi sử dụng**, nên biểu diễn định danh, kết quả, giới hạn, xung đột phiên bản, tính nhất quán và khả năng retry, thay vì mô phỏng CRUD tổng quát cho mọi kho.
-- **MongoDB, Redis, Cassandra và Neo4j khác nhau về mô hình truy cập.** Adapter phải tận dụng đặc tính của từng kho mà không làm rò rỉ chi tiết driver vào domain/application.
-- **Transaction có ranh giới rõ.** Ghi MongoDB và outbox có thể cùng transaction khi môi trường hỗ trợ; cập nhật Redis, Neo4j hoặc Cassandra sau đó cần cơ chế phối hợp riêng.
-- **Lỗi và dữ liệu cũ là một phần contract.** Phân biệt không tìm thấy, xung đột, dependency tạm lỗi, kết quả ghi không xác định; retry có giới hạn và idempotency.
-- **Kiểm thử từ hợp đồng ra ngoài:** unit test use case với fake port, contract/integration test cho driver/schema và thử lỗi đồng bộ trên luồng thực tế.
+- **Application services orchestrate use cases and business rules; adapters handle drivers, queries, mapping, connections, and technical errors.**
+- **Ports are behavioral contracts** and should express identifiers, outcomes, bounds, version conflicts, consistency, and retryability rather than mimicking generic CRUD across all stores.
+- **MongoDB, Redis, Cassandra, and Neo4j differ in access models.** Adapters must leverage each store's strengths without leaking driver details into domain/application code.
+- **Transactions have clear boundaries.** MongoDB writes and outbox records can share a transaction where supported by the environment; updating Redis, Neo4j, or Cassandra afterward requires separate coordination mechanisms.
+- **Errors and stale data are part of the contract.** Distinguish not-found, conflict, transient dependency failure, and unknown write outcomes; use bounded retries and idempotency.
+- **Test from the contract outward:** unit test use cases with fake ports, run contract/integration tests for drivers/schemas, and test synchronization failures on realistic flows.

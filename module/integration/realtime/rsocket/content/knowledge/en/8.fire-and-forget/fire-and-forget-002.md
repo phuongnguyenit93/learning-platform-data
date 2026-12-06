@@ -1,52 +1,52 @@
-# Ý nghĩa hoàn tất gửi ở phía gọi và giới hạn xác nhận nghiệp vụ
+# Meaning of Caller-Side Send Completion and Business Confirmation Limits
 
-RSocket **Fire-and-Forget (FNF)** dùng để gửi một thông điệp một chiều khi bên gửi không cần nhận kết quả từ bên nhận. Trong Spring, bên gọi dùng `send()` và nhận về `Mono<Void>`. Khi `Mono` hoàn tất, điều đó chỉ cho biết thao tác gửi thông điệp đã hoàn tất thành công ở phía gọi; nó **không xác nhận** rằng responder đã nhận, xử lý, lưu dữ liệu hay hoàn thành nghiệp vụ.
+RSocket **Fire-and-Forget (FNF)** is used to send a one-way message when the sender does not need to receive a result from the receiver. In Spring, the caller uses `send()` and receives a `Mono<Void>`. When the `Mono` completes, it only indicates that the message send operation finished successfully on the caller side; it **does not confirm** that the responder received, processed, persisted the data, or completed the business logic.
 
-Đây là ranh giới quan trọng khi thiết kế hệ thống realtime. FNF phù hợp với thông tin có thể chấp nhận mất hoặc không cần xác nhận từng lần gửi. Với thao tác như tạo đơn hàng, ghi nhận thanh toán hoặc lưu audit bắt buộc, ứng dụng cần một cơ chế xác nhận rõ ràng hơn.
+This is a critical boundary when designing realtime systems. FNF suits information that can tolerate loss or does not need per-send confirmation. For operations such as creating an order, recording a payment, or writing mandatory audit logs, the application needs a more explicit confirmation mechanism.
 
-## 1. Fire-and-Forget hoạt động như thế nào?
+## 1. How Does Fire-and-Forget Work?
 
-FNF là một trong bốn kiểu tương tác chính của RSocket. Requester gửi một yêu cầu kèm payload ban đầu bằng frame `REQUEST_FNF`. Responder nhận yêu cầu và kết thúc stream phía mình sau khi nhận frame. Requester cũng kết thúc stream ngay sau khi gửi. Không có luồng payload phản hồi cho tương tác này.
+FNF is one of RSocket's four primary interaction models. The requester sends a request with an initial payload using a `REQUEST_FNF` frame. The responder receives the request and terminates the stream on its side after receiving the frame. The requester also terminates the stream immediately after sending. There is no response payload stream for this interaction.
 
 ```mermaid
 sequenceDiagram
     participant C as Requester
     participant S as Responder
-    C->>C: Tạo request publisher
-    C->>S: REQUEST_FNF (một payload)
-    par Vòng đời ở phía requester
-        C-->>C: send() Mono hoàn tất
-    and Vòng đời ở phía responder
-        S->>S: Nhận request và gọi handler
-        S->>S: Xử lý nghiệp vụ
-        Note over S: Handler Mono<Void> hoàn tất ở phía responder
+    C->>C: Create request publisher
+    C->>S: REQUEST_FNF (single payload)
+    par Lifecycle on requester side
+        C-->>C: send() Mono completes
+    and Lifecycle on responder side
+        S->>S: Receive request and invoke handler
+        S->>S: Process business logic
+        Note over S: Handler Mono<Void> completes on responder side
     end
-    Note over C,S: Không có response payload / business acknowledgment
+    Note over C,S: No response payload / business acknowledgment
 ```
 
-Hai mốc hoàn tất trong sơ đồ thuộc hai phía độc lập:
+The two completion milestones in the diagram belong to two independent sides:
 
-- `send()` hoàn tất ở requester sau khi thao tác gửi thông điệp thành công theo API client.
-- Publisher của handler hoàn tất ở responder sau khi công việc mà handler đã compose hoàn tất ở phía server.
+- `send()` completes on the requester after the message send operation succeeds according to the client API.
+- The handler's publisher completes on the responder after the work composed by the handler finishes on the server side.
 
-RSocket không truyền sự kiện hoàn tất của handler ngược về requester trong tương tác FNF. Vì thế, bên gọi không thể suy ra kết quả nghiệp vụ từ việc `send()` đã hoàn tất.
+RSocket does not propagate the handler's completion event back to the requester in an FNF interaction. Therefore, the caller cannot infer the business outcome from `send()` having completed.
 
-## 2. `Mono<Void>` từ `send()` xác nhận điều gì?
+## 2. What Does `Mono<Void>` from `send()` Confirm?
 
-Spring cung cấp phương thức `send()` cho Fire-and-Forget. Phương thức này trả về `Mono<Void>` để biểu diễn kết quả của thao tác gửi. Tài liệu Spring nêu rõ Mono này chỉ cho biết thông điệp đã được gửi thành công, không cho biết thông điệp đã được xử lý.
+Spring provides the `send()` method for Fire-and-Forget. This method returns `Mono<Void>` to represent the result of the send operation. The Spring documentation explicitly states that this Mono only indicates the message was sent successfully, not that the message was processed.
 
-Có thể phân biệt các trạng thái sau:
+The following states can be distinguished:
 
-| Quan sát ở phía gọi | Có thể kết luận | Không thể kết luận |
+| Observation on caller side | Can conclude | Cannot conclude |
 |---|---|---|
-| Đã tạo `Mono<Void>` | Đã mô tả một thao tác gửi trong pipeline reactive | Thông điệp đã được gửi; publisher có thể chưa được subscribe |
-| `send()` hoàn tất | API client báo thao tác gửi thành công | Server đã nhận hoặc handler đã chạy |
-| `send()` phát lỗi | Client quan sát được lỗi trong quá trình tạo/gửi request hoặc kết nối | Chắc chắn server chưa nhận hoặc chưa tạo side effect |
-| Không nhận được lỗi từ `send()` | Thao tác gửi phía client không báo lỗi | Nghiệp vụ ở server đã thành công hoặc đã commit |
+| Created `Mono<Void>` | Described a send operation in a reactive pipeline | The message was sent; the publisher might not be subscribed yet |
+| `send()` completed | The client API reports the send operation succeeded | The server received it or the handler ran |
+| `send()` emitted an error | The client observed an error while creating/sending the request or with the connection | Certainty that the server did not receive it or did not produce a side effect |
+| No error received from `send()` | The client-side send operation reported no error | Business logic on the server succeeded or committed |
 
-Với Reactor, publisher là lazy. Nếu tạo `Mono<Void>` nhưng không subscribe hoặc không compose nó vào một pipeline được subscribe, thao tác gửi sẽ không được thực thi. Trong ứng dụng Spring WebFlux, nên trả `Mono` cho lớp gọi hoặc kết hợp nó với pipeline hiện có thay vì subscribe tùy tiện bên trong service.
+With Reactor, publishers are lazy. If you create a `Mono<Void>` without subscribing to it or composing it into a subscribed pipeline, the send operation will not execute. In a Spring WebFlux application, you should return the `Mono` to the calling layer or compose it with an existing pipeline rather than subscribing arbitrarily inside a service.
 
-Ví dụ:
+Example:
 
 ```java
 public Mono<Void> publishTyping(TypingEvent event) {
@@ -58,11 +58,11 @@ public Mono<Void> publishTyping(TypingEvent event) {
 }
 ```
 
-`doOnSuccess` ở đây chỉ nên được hiểu là dấu mốc gửi phía client hoàn tất. Không đặt log như `Order saved` hoặc `Payment completed` tại vị trí này, vì nó khẳng định một kết quả mà FNF không cung cấp.
+`doOnSuccess` here should only be interpreted as the client-side send milestone completing. Do not place logs such as `Order saved` or `Payment completed` here, because that asserts a result that FNF does not provide.
 
-## 3. Hoàn tất ở responder cũng không phải xác nhận gửi về requester
+## 3. Responder Completion Is Not a Confirmation Sent Back to the Requester
 
-Ở phía server, handler thường nhận FNF bằng `@MessageMapping` và trả `Mono<Void>`:
+On the server side, a handler typically receives FNF via `@MessageMapping` and returns `Mono<Void>`:
 
 ```java
 @Controller
@@ -82,33 +82,33 @@ public class PresenceController {
 }
 ```
 
-Trong ví dụ, publisher trả về từ `updateTypingState` được compose vào handler. Khi publisher hoàn tất, server biết phần công việc mà service biểu diễn đã hoàn tất ở phía server. Nếu service chỉ xếp một tác vụ vào hàng đợi nội bộ rồi trả `Mono.empty()`, mốc hoàn tất chỉ phản ánh việc xếp hàng đó; nó không có nghĩa tác vụ nền đã được xử lý xong.
+In this example, the publisher returned from `updateTypingState` is composed into the handler. When the publisher completes, the server knows that the work represented by the service has finished on the server side. If the service merely enqueues a task onto an internal queue and returns `Mono.empty()`, the completion milestone only reflects that enqueueing; it does not mean the background task has finished processing.
 
-Ngay cả khi handler hoàn tất sau khi ghi cơ sở dữ liệu, requester FNF cũng không nhận được thông báo đó. Muốn bên gọi quan sát kết quả, ứng dụng cần thiết kế một tương tác có phản hồi hoặc một cơ chế xác nhận riêng.
+Even when the handler completes after writing to a database, the FNF requester does not receive that notification. If the caller needs to observe the outcome, the application must design an interaction with a response or a separate confirmation mechanism.
 
-Lỗi trong handler cũng không phải là business response mà requester có thể dựa vào. Server cần tự ghi log, đo metric, gửi cảnh báo hoặc chuyển thông điệp lỗi vào luồng xử lý nội bộ phù hợp. Không nên giả định lỗi bất đồng bộ ở handler sẽ làm `send()` phía client phát lỗi.
+An error in the handler is also not a business response that the requester can rely on. The server must record its own logs, emit metrics, trigger alerts, or route failed messages to an appropriate internal handling flow. Never assume that an asynchronous error in the handler will cause the client-side `send()` to emit an error.
 
-## 4. Vì sao gửi thành công vẫn có thể không được xử lý?
+## 4. Why Can a Successful Send Still Go Unprocessed?
 
-FNF được định nghĩa theo hướng **best effort**. Tài liệu giao thức RSocket mô tả rằng yêu cầu FNF có thể không được xử lý, ví dụ khi `SETUP` bị từ chối hoặc thông điệp không đúng định dạng. Vì không có phản hồi ứng dụng, requester không có bằng chứng đầu-cuối để xác định responder đã thực hiện nghiệp vụ hay chưa.
+FNF is defined as **best effort**. The RSocket protocol documentation states that an FNF request may not be processed, for example when `SETUP` is rejected or the message is malformed. Because there is no application response, the requester has no end-to-end proof to determine whether the responder executed the business logic.
 
-Một số tình huống thường gặp:
+Common scenarios include:
 
-1. **Kết nối chưa được thiết lập hợp lệ:** server từ chối `SETUP`, nên yêu cầu không được xử lý như một tương tác RSocket hợp lệ.
-2. **Kết nối bị ngắt quanh thời điểm gửi:** client có thể đã chuyển dữ liệu cho transport nhưng kết nối mất trước khi responder xử lý xong.
-3. **Thông điệp không hợp lệ:** route, metadata hoặc payload không thể giải mã hay không đáp ứng quy tắc của ứng dụng.
-4. **Handler hoặc dịch vụ phía server gặp lỗi:** request đã tới server nhưng xử lý thất bại.
-5. **Tác vụ chỉ mới được xếp hàng:** handler hoàn tất sau khi enqueue, còn worker phía sau có thể thất bại hoặc bị dừng.
+1. **Connection not validly established:** the server rejects `SETUP`, so the request is not processed as a valid RSocket interaction.
+2. **Connection drops around send time:** the client may have handed data over to the transport, but the connection drops before the responder finishes processing.
+3. **Invalid message:** the route, metadata, or payload cannot be decoded or fails application rules.
+4. **Server-side handler or service fails:** the request reached the server, but processing failed.
+5. **Task was only queued:** the handler completed after enqueueing, while the downstream worker may fail or be stopped.
 
-TCP cung cấp truyền byte có thứ tự trong một kết nối còn hoạt động, nhưng điều đó không biến FNF thành cơ chế xác nhận nghiệp vụ hay lưu trữ bền vững. Khi kết nối bị đứt, bên gửi không có response để phân biệt trường hợp server chưa nhận với trường hợp server đã xử lý nhưng phản hồi không tồn tại.
+TCP provides ordered byte delivery within an active connection, but that does not turn FNF into a business confirmation or durable storage mechanism. When the connection breaks, the sender has no response to distinguish between the server never receiving the message and the server processing it without sending a reply.
 
-## 5. Retry có thể tạo ra thông điệp trùng lặp
+## 5. Retries Can Produce Duplicate Messages
 
-Khi `send()` phát lỗi, không phải lúc nào requester cũng biết thông điệp đã tới responder hay chưa. Nếu tự động gửi lại, ứng dụng có thể tạo ra hai lần xử lý cho cùng một sự kiện. Ngược lại, nếu không gửi lại, một thông điệp có thể bị mất trong tình huống lỗi trước khi responder nhận được nó.
+When `send()` emits an error, the requester cannot always know whether the message reached the responder. Automatically resending can cause the same event to be processed twice. Conversely, not resending can cause a message to be lost if an error occurred before the responder received it.
 
-Vì vậy, không thể suy ra bảo đảm *at-most-once*, *at-least-once* hoặc *exactly-once* chỉ từ việc dùng FNF. Chính sách retry phải dựa trên yêu cầu nghiệp vụ và cơ chế chống trùng lặp ở phía nhận.
+Therefore, *at-most-once*, *at-least-once*, or *exactly-once* guarantees cannot be inferred merely from using FNF. The retry policy must be based on business requirements and a deduplication mechanism on the receiving side.
 
-Nếu chọn retry, hãy thiết kế handler có tính idempotent. Một cách phổ biến là gắn `eventId` duy nhất cho mỗi sự kiện và lưu dấu xử lý ở phía server:
+If you choose to retry, design an idempotent handler. A common approach is to attach a unique `eventId` to each event and record a processed marker on the server side:
 
 ```java
 public Mono<Void> handle(AuditEvent event) {
@@ -124,30 +124,30 @@ public Mono<Void> handle(AuditEvent event) {
 }
 ```
 
-Đây là ví dụ minh họa ý tưởng chống xử lý lặp; triển khai thật cần bảo đảm kiểm tra và ghi dấu được thực hiện nguyên tử, thường bằng unique constraint hoặc transaction. Chỉ kiểm tra tồn tại rồi ghi riêng rẽ có thể vẫn gặp race condition khi hai bản sao tới đồng thời.
+This is an illustrative example of preventing duplicate processing; a real implementation must ensure checking and marking are performed atomically, usually with a unique constraint or a transaction. Checking existence first and writing separately can still suffer from a race condition when two copies arrive concurrently.
 
-Với sự kiện quan trọng, có thể dùng transactional outbox để ghi sự kiện cùng transaction với dữ liệu nghiệp vụ rồi chuyển tiếp bằng một tiến trình publisher. Nếu cần lưu trữ bền vững, retry, dead-letter và theo dõi consumer, một message broker được cấu hình phù hợp thường là lựa chọn tốt hơn FNF trực tiếp.
+For critical events, you can use a transactional outbox to write the event in the same transaction as the business data and forward it via a publisher process. If durable storage, retries, dead-lettering, and consumer tracking are needed, a properly configured message broker is usually a better choice than direct FNF.
 
-## 6. Khi nào nên dùng Fire-and-Forget?
+## 6. When Should Fire-and-Forget Be Used?
 
-FNF phù hợp khi mất một thông điệp riêng lẻ không làm sai trạng thái nghiệp vụ cốt lõi và requester không cần kết quả ngay.
+FNF is appropriate when losing an individual message does not corrupt core business state and the requester does not need an immediate result.
 
-| Tình huống | Mức độ phù hợp | Lý do |
+| Scenario | Suitability | Reason |
 |---|---|---|
-| Sự kiện người dùng đang gõ (`typing`) | Cao | Trạng thái ngắn hạn, thông điệp mới sẽ nhanh chóng thay thế thông điệp cũ |
-| Tín hiệu presence tạm thời | Cao nếu có cơ chế hết hạn | Có thể cập nhật lại ở lần heartbeat tiếp theo |
-| Metric hoặc telemetry không trọng yếu | Cao | Có thể chấp nhận mất một số mẫu |
-| Cache invalidation có thể tái tạo | Tùy thiết kế | Cần cơ chế làm mới hoặc kiểm tra lại khi mất tín hiệu |
-| Tạo đơn hàng hoặc thanh toán | Thấp | Cần xác nhận kết quả và xử lý lỗi rõ ràng |
-| Audit bắt buộc hoặc thông báo pháp lý | Thấp | Cần lưu trữ, truy vết và chứng minh đã tiếp nhận/xử lý |
+| User typing events (`typing`) | High | Short-lived state; newer messages quickly supersede older ones |
+| Ephemeral presence signals | High if an expiration mechanism exists | Can be refreshed on the next heartbeat |
+| Non-critical metrics or telemetry | High | Tolerates losing some samples |
+| Regenerable cache invalidation | Depends on design | Needs a refresh or re-check mechanism if a signal is lost |
+| Order creation or payment | Low | Requires explicit result confirmation and error handling |
+| Mandatory audit or legal notifications | Low | Requires persistence, traceability, and proof of receipt/processing |
 
-Không quyết định chỉ dựa trên việc dữ liệu có “quan trọng” hay không. Hãy xác định hậu quả nếu thông điệp bị mất, bị trùng hoặc xử lý chậm. Nếu hậu quả cần được quan sát và khắc phục, FNF trực tiếp thường không đủ.
+Do not decide based solely on whether the data feels "important." Identify the consequences if a message is lost, duplicated, or processed late. If those consequences must be observed and remediated, direct FNF is usually insufficient.
 
-## 7. Khi nào cần request-response hoặc cơ chế xác nhận khác?
+## 7. When Are Request-Response or Other Confirmation Mechanisms Needed?
 
-Nếu caller cần biết server đã chấp nhận hoặc hoàn tất một nghiệp vụ, dùng `request-response` và định nghĩa rõ ý nghĩa của response. Ví dụ response có thể phân biệt `ACCEPTED` (đã tiếp nhận), `COMMITTED` (đã commit) hoặc `REJECTED` (bị từ chối). Đừng dùng một giá trị `OK` mơ hồ nếu các trạng thái này có ý nghĩa khác nhau.
+If the caller needs to know whether the server accepted or completed a business operation, use `request-response` and clearly define the meaning of the response. For example, a response can distinguish `ACCEPTED`, `COMMITTED`, or `REJECTED`. Do not use an ambiguous `OK` value when these states mean different things.
 
-Client gửi lệnh và chờ receipt:
+The client sends a command and waits for a receipt:
 
 ```java
 Mono<CommandReceipt> submit(OrderCommand command) {
@@ -157,7 +157,7 @@ Mono<CommandReceipt> submit(OrderCommand command) {
 }
 ```
 
-Server chỉ phát receipt sau khi đạt mốc mà hợp đồng API đã cam kết:
+The server emits the receipt only after reaching the milestone committed to by the API contract:
 
 ```java
 @MessageMapping("orders.submit")
@@ -167,40 +167,40 @@ public Mono<CommandReceipt> submit(OrderCommand command) {
 }
 ```
 
-Trong ví dụ, `COMMITTED` chỉ đúng nếu `submitAndCommit` thực sự hoàn tất transaction trước khi phát kết quả. Nếu server chỉ mới xếp lệnh vào queue, response nên nói rõ là `ACCEPTED` và trả về mã theo dõi để client truy vấn trạng thái sau.
+In this example, `COMMITTED` is only accurate if `submitAndCommit` actually completes the transaction before emitting the result. If the server only enqueues the command, the response should explicitly state `ACCEPTED` and return a tracking ID so the client can query the status later.
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 |---|---|
-| Chỉ gửi tín hiệu, không cần xác nhận | Fire-and-Forget |
-| Cần biết server đã xử lý tới một mốc nghiệp vụ | Request-Response với receipt được định nghĩa rõ |
-| Cần cập nhật liên tục trạng thái xử lý | Request-Stream hoặc một kênh sự kiện có correlation ID |
-| Cần lưu trữ bền vững và retry khi consumer lỗi | Message broker, outbox và cơ chế xác nhận của broker |
+| Only send a signal, no confirmation needed | Fire-and-Forget |
+| Need to know the server processed up to a business milestone | Request-Response with a clearly defined receipt |
+| Need continuous updates on processing status | Request-Stream or an event channel with a correlation ID |
+| Need durable storage and retries on consumer failure | Message broker, outbox, and broker acknowledgment mechanisms |
 
-## 8. Quan sát và vận hành FNF
+## 8. Observing and Operating FNF
 
-Vì requester không nhận business acknowledgment, hệ thống cần quan sát cả hai phía:
+Because the requester does not receive a business acknowledgment, the system must observe both sides:
 
-- **Phía requester:** đếm số lần tạo request, số lần `send()` hoàn tất, số lỗi gửi và số lần retry.
-- **Phía responder:** đếm số request nhận được, số handler thành công/thất bại, thời gian xử lý và số thông điệp bị loại do validation.
-- **Đối chiếu:** gắn `eventId` hoặc correlation ID để so sánh số sự kiện phát ra với số sự kiện đã xử lý. ID giúp truy vết và chống trùng lặp; nó không tự tạo ra xác nhận.
-- **Cảnh báo:** theo dõi chênh lệch giữa lượng gửi và lượng xử lý, queue backlog, tỷ lệ lỗi handler và thời gian xử lý.
+- **Requester side:** count requests created, `send()` completions, send errors, and retries.
+- **Responder side:** count requests received, handler successes/failures, processing duration, and messages rejected due to validation.
+- **Reconciliation:** attach an `eventId` or correlation ID to compare emitted events against processed events. IDs help with tracing and deduplication; they do not create confirmation by themselves.
+- **Alerting:** monitor discrepancies between sent and processed volume, queue backlog, handler error rate, and processing time.
 
-Tránh ghi log “đã xử lý” ở phía requester ngay sau `send()`. Dùng các trạng thái tách biệt như `send_completed`, `received`, `processing_succeeded` và `processing_failed` ở đúng thành phần quan sát được trạng thái đó.
+Avoid logging "processed" on the requester side immediately after `send()`. Use distinct states such as `send_completed`, `received`, `processing_succeeded`, and `processing_failed` in the exact component that observes each state.
 
-## 9. Checklist trước khi chọn Fire-and-Forget
+## 9. Checklist Before Choosing Fire-and-Forget
 
-- [ ] Mất một thông điệp riêng lẻ có được nghiệp vụ chấp nhận không?
-- [ ] Caller có thực sự không cần response hoặc business acknowledgment không?
-- [ ] Pipeline `Mono<Void>` có được subscribe hoặc compose đúng cách không?
-- [ ] Handler phía server có thực hiện công việc bên trong publisher được trả về không?
-- [ ] Có log, metric và cảnh báo ở phía responder không?
-- [ ] Nếu retry, handler có idempotent và có cơ chế chống xử lý trùng không?
-- [ ] Nếu sự kiện cần lưu bền vững, đã cân nhắc outbox hoặc message broker chưa?
-- [ ] Tên log và metric có phân biệt hoàn tất gửi với hoàn tất nghiệp vụ không?
+- [ ] Is losing an individual message acceptable to the business?
+- [ ] Does the caller truly not need a response or business acknowledgment?
+- [ ] Is the `Mono<Void>` pipeline properly subscribed to or composed?
+- [ ] Does the server-side handler perform its work inside the returned publisher?
+- [ ] Are logs, metrics, and alerts configured on the responder side?
+- [ ] If retrying, is the handler idempotent with duplicate-processing protection?
+- [ ] If events require durable storage, have an outbox or message broker been considered?
+- [ ] Do log and metric names distinguish send completion from business completion?
 
-FNF giúp gửi thông điệp một chiều với chi phí giao thức thấp và không cần chờ response. Tuy nhiên, hoàn tất `send()` chỉ là tín hiệu ở phía gọi. Khi thiết kế, hãy đặt mốc xác nhận ở đúng nơi thực sự biết kết quả và chọn request-response hoặc hệ thống messaging bền vững nếu nghiệp vụ cần bảo đảm tiếp nhận, xử lý và truy vết.
+FNF enables one-way messaging with low protocol overhead and no waiting for a response. However, `send()` completion is only a caller-side signal. When designing, place confirmation milestones where the outcome is actually known, and choose request-response or durable messaging if the business requires guaranteed receipt, processing, and traceability.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Request Fire-and-Forget](https://rsocket.io/about/protocol/)
-- [Spring Framework — RSocket, Fire-and-Forget và `send()`](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework — RSocket, Fire-and-Forget and `send()`](https://docs.spring.io/spring-framework/reference/rsocket.html)

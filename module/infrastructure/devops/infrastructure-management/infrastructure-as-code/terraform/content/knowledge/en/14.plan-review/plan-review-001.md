@@ -1,71 +1,71 @@
-# Đọc ký hiệu thêm mới, sửa, hủy và thay thế trong plan
+# Reading Create, Update, Destroy, and Replace Symbols in a Plan
 
-`terraform plan` cho biết Terraform dự kiến thay đổi hạ tầng như thế nào khi so sánh cấu hình HCL với state và trạng thái thực tế mà provider đọc được. Kết quả plan dùng các ký hiệu ngắn để thể hiện thao tác tạo mới, cập nhật, xóa, thay thế hoặc đọc dữ liệu. Đọc đúng những ký hiệu này là bước quan trọng để phát hiện thay đổi ngoài dự kiến trước khi apply.
+`terraform plan` shows how Terraform expects to change infrastructure when comparing the HCL configuration against the state and the actual state read by the provider. The plan output uses short symbols to represent create, update, destroy, replace, or read operations. Reading these symbols accurately is an important step in catching unintended changes before applying.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, quy trình plan và review giúp triển khai hạ tầng có kiểm soát, bảo vệ state và giảm rủi ro downtime hoặc mất dữ liệu. Bài học này tập trung vào cách đọc từng loại hành động trong plan, hiểu số liệu tổng kết, nhận diện replacement và đánh giá tác động tới các resource phụ thuộc.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, the plan and review workflow enables controlled infrastructure deployment, protects state, and reduces the risk of downtime or data loss. This lesson focuses on how to read each action type in a plan, interpret the summary counts, identify replacements, and assess the impact on dependent resources.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện các ký hiệu `+`, `~`, `-`, `-/+`, `+/-` và `<=` trong kết quả plan.
-- Phân biệt update in-place với replacement.
-- Hiểu vì sao replacement có thể xuất hiện và thứ tự tạo/xóa ảnh hưởng thế nào.
-- Đọc dòng tổng kết add/change/destroy và thay đổi của output.
-- Nhận diện giá trị chưa biết, data source read và drift trong plan.
-- Thực hiện review plan theo quy trình có thể kiểm tra và phê duyệt.
-- Dùng mã thoát `-detailed-exitcode` đúng cách trong CI/CD.
+- Identify the `+`, `~`, `-`, `-/+`, `+/-`, and `<=` symbols in plan output.
+- Distinguish between in-place updates and replacements.
+- Understand why replacements can occur and how the create/destroy order affects availability.
+- Read the add/change/destroy summary line and output changes.
+- Identify unknown values, data source reads, and drift in a plan.
+- Perform a plan review following an auditable and approvable workflow.
+- Use the `-detailed-exitcode` exit codes properly in CI/CD.
 
-## 1. Plan là dự báo thay đổi trước khi apply
+## 1. A Plan Is a Forecast of Changes Before Apply
 
-Terraform không thực hiện thay đổi hạ tầng ngay khi chạy `terraform plan`. Lệnh này đọc cấu hình, state, làm mới thông tin qua provider theo quy trình refresh và tính toán những hành động cần thiết để đưa hạ tầng tới trạng thái mong muốn.
+Terraform does not modify infrastructure immediately when running `terraform plan`. This command reads the configuration and state, refreshes information through the provider according to the refresh workflow, and computes the actions required to bring the infrastructure to the desired state.
 
-Quy trình khái quát:
+High-level workflow:
 
 ```mermaid
 flowchart TD
-    A[HCL và input variables] --> D[Terraform plan]
-    B[State hiện tại] --> D
-    C[Trạng thái thực tế qua provider] --> D
-    D --> E[Danh sách hành động dự kiến]
-    E --> F[Review và đánh giá tác động]
-    F --> G{Được phê duyệt?}
-    G -->|Có| H[Apply đúng plan đã duyệt]
-    G -->|Không| I[Điều chỉnh cấu hình hoặc dừng]
+    A[HCL and input variables] --> D[Terraform plan]
+    B[Current state] --> D
+    C[Actual state via provider] --> D
+    D --> E[List of planned actions]
+    E --> F[Review and impact assessment]
+    F --> G{Approved?}
+    G -->|Yes| H[Apply the exact approved plan]
+    G -->|No| I[Adjust configuration or stop]
 ```
 
-Plan giúp trả lời:
+A plan helps answer:
 
-- Resource nào sẽ được tạo mới?
-- Thuộc tính nào sẽ được cập nhật trên resource hiện tại?
-- Resource nào sẽ bị xóa?
-- Resource nào cần thay thế bằng một instance mới?
-- Data source nào sẽ được đọc?
-- Giá trị nào chỉ biết sau khi apply?
-- Output nào sẽ thay đổi?
+- Which resources will be created?
+- Which attributes will be updated on existing resources?
+- Which resources will be destroyed?
+- Which resources need to be replaced with a new instance?
+- Which data sources will be read?
+- Which values are only known after apply?
+- Which outputs will change?
 
-Plan là dự báo dựa trên dữ liệu tại thời điểm lập kế hoạch. Nó không bảo đảm thao tác apply chắc chắn thành công: quyền API có thể thay đổi, dịch vụ đích có thể gặp lỗi hoặc trạng thái bên ngoài có thể thay đổi sau khi plan được tạo.
+A plan is a forecast based on data at planning time. It does not guarantee that the apply operation will succeed: API permissions may change, the target service may fail, or external state may change after the plan is generated.
 
-## 2. Các ký hiệu hành động cơ bản
+## 2. Basic Action Symbols
 
-Terraform hiển thị một ký hiệu ở đầu block resource để cho biết hành động dự kiến. Các ký hiệu thường gặp:
+Terraform displays a symbol at the beginning of a resource block to indicate the planned action. Common symbols:
 
-| Ký hiệu | Hành động | Ý nghĩa |
+| Symbol | Action | Meaning |
 | --- | --- | --- |
-| `+` | Create | Tạo một resource mới. |
-| `~` | Update in-place | Cập nhật thuộc tính của resource hiện tại. |
-| `-` | Destroy | Xóa resource hiện tại. |
-| `-/+` | Destroy then create | Xóa resource cũ trước, sau đó tạo resource mới. |
-| `+/-` | Create then destroy | Tạo resource mới trước, sau đó xóa resource cũ. |
-| `<=` | Read | Đọc data source từ hệ thống đích. |
+| `+` | Create | Create a new resource. |
+| `~` | Update in-place | Update attributes of an existing resource. |
+| `-` | Destroy | Delete an existing resource. |
+| `-/+` | Destroy then create | Delete the old resource first, then create the new resource. |
+| `+/-` | Create then destroy | Create the new resource first, then delete the old resource. |
+| `<=` | Read | Read a data source from the target system. |
 
-Ký hiệu ở đầu resource block là dấu hiệu quan trọng nhất để phân loại hành động của instance. Bên trong block, ký hiệu ở đầu thuộc tính mô tả trường nào thay đổi. Cần đọc cả hai cấp để hiểu toàn bộ thay đổi.
+The symbol at the start of the resource block is the most important indicator for classifying the instance's action. Inside the block, symbols at the start of attributes describe which fields change. You need to read both levels to understand the full change.
 
-## 3. Dấu cộng (+): tạo resource mới
+## 3. Plus Sign (+): Creating a New Resource
 
-Dấu `+` cho biết Terraform dự kiến tạo một resource chưa có trong state hoặc một instance mới của resource có `for_each`/`count`.
+The `+` sign indicates that Terraform plans to create a resource not yet in state, or a new instance of a resource using `for_each`/`count`.
 
-Ví dụ:
+Example:
 
 ```text
   # terraform_data.service will be created
@@ -78,23 +78,23 @@ Ví dụ:
     }
 ```
 
-Trong ví dụ, Terraform sẽ tạo instance `terraform_data.service`. ID được provider/Terraform xác định khi tạo nên chưa có giá trị tại thời điểm plan.
+In this example, Terraform will create the `terraform_data.service` instance. The ID is determined by the provider/Terraform upon creation, so its value is not yet available at plan time.
 
-Khi review resource mới, hãy kiểm tra:
+When reviewing a new resource, check:
 
-- Địa chỉ resource và tên instance có đúng không?
-- Resource có thuộc đúng module, workspace, account, subscription và region không?
-- Cấu hình mạng, quyền truy cập, encryption và tags có đáp ứng yêu cầu không?
-- Resource có tạo chi phí định kỳ, quota hoặc nghĩa vụ vận hành mới không?
-- Resource có phụ thuộc vào đầu ra nào chưa biết tại thời điểm plan không?
+- Are the resource address and instance name correct?
+- Does the resource belong to the right module, workspace, account, subscription, and region?
+- Do network configuration, access permissions, encryption, and tags meet requirements?
+- Does the resource introduce recurring costs, quota usage, or new operational obligations?
+- Does the resource depend on any outputs that are unknown at plan time?
 
-Resource mới không phải lúc nào cũng vô hại. Một bucket công khai, rule mở cổng mạng hoặc role có quyền rộng vẫn là rủi ro dù chỉ có dấu `+`.
+A new resource is not always harmless. A public bucket, an open network port rule, or an overly permissive role is still a risk even if it only shows a `+` sign.
 
-## 4. Dấu ngã (~): cập nhật tại chỗ
+## 4. Tilde (~): Updating In-Place
 
-Dấu `~` ở đầu resource cho biết Terraform dự kiến cập nhật resource đang tồn tại mà không thay thế identity của nó.
+The `~` sign at the start of a resource indicates that Terraform plans to update an existing resource without replacing its identity.
 
-Ví dụ:
+Example:
 
 ```text
   # terraform_data.service will be updated in-place
@@ -106,22 +106,22 @@ Ví dụ:
     }
 ```
 
-Trong ví dụ, thuộc tính `port` thay đổi từ `8080` sang `8081`; resource vẫn giữ ID `service-123`.
+In this example, the `port` attribute changes from `8080` to `8081`; the resource keeps its ID `service-123`.
 
-Các thuộc tính có thể cập nhật tại chỗ phụ thuộc vào schema và API của provider. Tags, mô tả hoặc một số cấu hình vận hành thường có thể cập nhật, nhưng không có quy tắc chung áp dụng cho mọi resource. Ngay cả khi plan báo update in-place, thao tác API vẫn có thể restart dịch vụ hoặc gây gián đoạn ngắn.
+Which attributes can be updated in-place depends on the provider's schema and API. Tags, descriptions, or certain operational settings can often be updated, though there is no universal rule for every resource. Even when a plan reports an in-place update, the API operation may still restart a service or cause a brief disruption.
 
-Khi review dấu `~`, hãy kiểm tra:
+When reviewing a `~` symbol, check:
 
-- Giá trị cũ và giá trị mới có đúng không?
-- Thay đổi có ảnh hưởng kết nối, bảo mật, hiệu năng hoặc dữ liệu không?
-- Provider có yêu cầu restart hoặc có thời gian áp dụng cấu hình không?
-- Có thay đổi ngoài dự kiến ở các thuộc tính khác trong cùng resource block không?
+- Are the old and new values correct?
+- Does the change affect connectivity, security, performance, or data?
+- Does the provider require a restart or take time to apply the configuration?
+- Are there unexpected changes to other attributes within the same resource block?
 
-## 5. Dấu trừ (-): xóa resource
+## 5. Minus Sign (-): Destroying a Resource
 
-Dấu `-` cho biết Terraform dự kiến xóa resource hiện tại mà không tạo một resource thay thế ở cùng địa chỉ trong kế hoạch đó.
+The `-` sign indicates that Terraform plans to delete an existing resource without creating a replacement resource at the same address in that plan.
 
-Ví dụ:
+Example:
 
 ```text
   # terraform_data.legacy_service will be destroyed
@@ -133,23 +133,23 @@ Ví dụ:
     }
 ```
 
-Resource có thể bị xóa khi block bị loại khỏi cấu hình, một khóa `for_each` không còn tồn tại, số lượng `count` giảm hoặc người vận hành chủ động yêu cầu destroy.
+A resource can be destroyed when its block is removed from the configuration, a `for_each` key no longer exists, `count` decreases, or an operator explicitly requests a destroy.
 
-Trước khi chấp thuận xóa, hãy xem xét:
+Before approving a deletion, consider:
 
-- Resource có lưu dữ liệu hay chứa trạng thái không thể tái tạo không?
-- Dịch vụ hoặc người dùng nào đang phụ thuộc vào nó?
-- Có backup, snapshot, retention policy hoặc phương án di chuyển dữ liệu không?
-- Xóa resource có giải phóng địa chỉ, tên hoặc ID đang được hệ thống khác sử dụng không?
-- Việc xóa có đúng với mục tiêu thay đổi và môi trường hiện tại không?
+- Does the resource store data or hold state that cannot be recreated?
+- Which services or users depend on it?
+- Is there a backup, snapshot, retention policy, or data migration plan?
+- Does deleting the resource release an address, name, or ID that another system is using?
+- Does the deletion match the change goal and the current environment?
 
-Một plan chỉ có thao tác destroy có thể là kết quả đúng khi dọn tài nguyên thử nghiệm, nhưng cũng có thể là dấu hiệu đang chọn sai workspace hoặc vô tình xóa block cấu hình.
+A plan containing only destroy operations may be expected when cleaning up lab resources, but it can also be a sign of selecting the wrong workspace or accidentally deleting a configuration block.
 
-## 6. Dấu -/+ và +/-: thay thế resource
+## 6. Symbols -/+ and +/-: Replacing a Resource
 
-Replacement xảy ra khi provider xác định rằng một thay đổi không thể thực hiện bằng update in-place. Terraform cần tạo một resource mới và loại bỏ resource cũ.
+Replacement occurs when the provider determines that a change cannot be performed via an in-place update. Terraform must create a new resource and remove the old one.
 
-### `-/+`: xóa trước rồi tạo sau
+### `-/+`: Destroy Then Create
 
 ```text
   # example_service.api must be replaced
@@ -159,11 +159,11 @@ Replacement xảy ra khi provider xác định rằng một thay đổi không t
     }
 ```
 
-`-/+` có nghĩa Terraform xóa đối tượng cũ trước, sau đó tạo đối tượng mới. Trong khoảng thời gian giữa hai thao tác, dịch vụ có thể không tồn tại. Với resource phục vụ production, điều này có thể gây downtime hoặc làm mất kết nối.
+`-/+` means Terraform deletes the old object first, then creates the new object. During the interval between the two operations, the service may not exist. For production resources, this can cause downtime or drop connections.
 
-### `+/-`: tạo trước rồi xóa sau
+### `+/-`: Create Then Destroy
 
-Khi lifecycle `create_before_destroy = true` được áp dụng và hệ thống đích cho phép, Terraform có thể tạo resource mới trước khi xóa resource cũ:
+When the lifecycle rule `create_before_destroy = true` is applied and the target system allows it, Terraform can create the new resource before deleting the old one:
 
 ```text
   # example_service.api must be replaced
@@ -173,24 +173,24 @@ Khi lifecycle `create_before_destroy = true` được áp dụng và hệ thốn
     }
 ```
 
-`+/-` có thể giảm khoảng trống dịch vụ, nhưng cần hệ thống đích cho phép hai resource cùng tồn tại. Nếu tên phải duy nhất, quota không đủ hoặc resource phụ thuộc không thể chuyển sang instance mới, chiến lược này có thể không khả thi.
+`+/-` can reduce service gaps, but it requires the target system to allow both resources to coexist. If names must be unique, quotas are insufficient, or dependent resources cannot switch to the new instance, this strategy may not be feasible.
 
-### Điều gì kích hoạt replacement?
+### What Triggers a Replacement?
 
-Một thuộc tính có thể buộc replacement khi:
+An attribute can force a replacement when:
 
-- API không hỗ trợ sửa thuộc tính sau khi tạo.
-- Thuộc tính xác định identity hoặc cấu trúc nền tảng của resource.
-- Provider đánh dấu thuộc tính đó là immutable/ForceNew theo mô hình của nó.
-- Một thay đổi phụ thuộc khiến resource cần được tạo lại để nhất quán.
+- The API does not support modifying the attribute after creation.
+- The attribute defines the resource's identity or foundational structure.
+- The provider marks that attribute as immutable/ForceNew in its model.
+- A dependent change requires the resource to be recreated for consistency.
 
-Trong plan, chú thích `# forces replacement` thường chỉ ra thuộc tính gây ra replacement. Hãy đọc cả block resource và kiểm tra liệu có nhiều hơn một thuộc tính buộc thay thế.
+In a plan, the `# forces replacement` comment usually identifies the attribute causing the replacement. Read the entire resource block and check whether more than one attribute forces replacement.
 
-## 7. Dấu <=: đọc data source
+## 7. Symbol <=: Reading a Data Source
 
-Dấu `<=` biểu thị Terraform cần đọc một data source. Data source truy vấn thông tin từ hệ thống đích để cấu hình có thể sử dụng, thay vì tạo một resource do Terraform sở hữu vòng đời.
+The `<=` symbol indicates that Terraform needs to read a data source. A data source queries information from the target system for the configuration to use, rather than creating a resource whose lifecycle Terraform owns.
 
-Ví dụ:
+Example:
 
 ```text
   # data.aws_caller_identity.current will be read during apply
@@ -201,18 +201,18 @@ Ví dụ:
     }
 ```
 
-Data source có thể được đọc ngay trong plan nếu các đối số truy vấn đã biết và không phụ thuộc vào thay đổi đang chờ. Nếu một đối số phụ thuộc vào resource sẽ được tạo hoặc thay đổi, việc đọc có thể được hoãn tới apply. Khi đó, kết quả hiển thị là `known after apply`.
+A data source can be read immediately during plan if the query arguments are known and do not depend on pending changes. If an argument depends on a resource being created or modified, reading may be deferred until apply. In that case, the result displays as `known after apply`.
 
-Khi review data source read, hãy xác định:
+When reviewing a data source read, determine:
 
-- Nguồn dữ liệu có đúng account, region hoặc endpoint không?
-- Điều kiện truy vấn có đủ cụ thể để chọn đúng đối tượng không?
-- Giá trị trả về có được dùng để đặt tên, cấp quyền hoặc tạo resource khác không?
-- Việc đọc bị hoãn tới apply có ảnh hưởng tới khả năng dự đoán kế hoạch không?
+- Does the data source target the right account, region, or endpoint?
+- Are the query filters specific enough to select the right object?
+- Are the returned values used to name resources, grant permissions, or create other resources?
+- Does deferring the read until apply affect the predictability of the plan?
 
-## 8. Hiểu ký hiệu ở cấp thuộc tính
+## 8. Understanding Symbols at the Attribute Level
 
-Một resource block có thể chứa nhiều thuộc tính với các ký hiệu khác nhau. Ví dụ:
+A resource block can contain multiple attributes with different symbols. Example:
 
 ```text
   # example_service.api will be updated in-place
@@ -227,9 +227,9 @@ Một resource block có thể chứa nhiều thuộc tính với các ký hiệ
     }
 ```
 
-Ở đây resource được cập nhật tại chỗ (`~` ở đầu block). Bên trong, description thay đổi; một tag được thêm (`+`) và một tag bị xóa (`-`). Các dấu ở cấp thuộc tính không có nghĩa Terraform đang tạo hoặc xóa cả resource.
+Here, the resource is updated in-place (`~` at the start of the block). Inside, `description` changes; one tag is added (`+`) and one tag is removed (`-`). Symbols at the attribute level do not mean Terraform is creating or deleting the entire resource.
 
-Một ví dụ khác có thuộc tính buộc replacement:
+Another example with an attribute forcing replacement:
 
 ```text
   # example_service.api must be replaced
@@ -239,54 +239,54 @@ Một ví dụ khác có thuộc tính buộc replacement:
     }
 ```
 
-Ký hiệu ở đầu block `-/+` cho biết resource bị thay thế. Dấu `~` ở dòng `subnet_id` chỉ ra giá trị thuộc tính thay đổi và chú thích cho biết thay đổi đó gây replacement. Đừng phân loại hành động chỉ dựa vào dấu của một thuộc tính.
+The `-/+` symbol at the start of the block indicates the resource is being replaced. The `~` on the `subnet_id` line indicates the attribute value changes, and the comment notes that this change causes replacement. Do not classify the overall action based solely on a single attribute's symbol.
 
-## 9. Đọc dòng tổng kết Plan
+## 9. Reading the Plan Summary Line
 
-Cuối plan thường có dòng tổng kết như:
+At the end of a plan, there is usually a summary line such as:
 
 ```text
 Plan: 2 to add, 1 to change, 1 to destroy.
 ```
 
-Ba số liệu lần lượt cho biết số thao tác tạo, cập nhật và xóa. Một resource replacement thường được tính là một thao tác add và một thao tác destroy. Vì vậy, tổng số thao tác không nhất thiết bằng số resource khác nhau.
+The three numbers indicate the counts of create, update, and destroy operations, respectively. A single resource replacement is typically counted as one add operation and one destroy operation. Therefore, the total operation count does not necessarily equal the number of distinct resources.
 
-Ví dụ:
+Examples:
 
-| Kết quả | Diễn giải |
+| Result | Interpretation |
 | --- | --- |
-| `Plan: 3 to add, 0 to change, 0 to destroy.` | Ba resource/instance mới được tạo. |
-| `Plan: 0 to add, 2 to change, 0 to destroy.` | Hai resource được cập nhật tại chỗ. |
-| `Plan: 0 to add, 0 to change, 2 to destroy.` | Hai resource bị xóa. |
-| `Plan: 1 to add, 0 to change, 1 to destroy.` | Có thể là một resource replacement. Cần đọc từng block để xác nhận. |
-| `Plan: 2 to add, 1 to change, 2 to destroy.` | Có thể gồm replacement và các resource độc lập; phải đối chiếu từng block. |
+| `Plan: 3 to add, 0 to change, 0 to destroy.` | Three new resources/instances are created. |
+| `Plan: 0 to add, 2 to change, 0 to destroy.` | Two resources are updated in-place. |
+| `Plan: 0 to add, 0 to change, 2 to destroy.` | Two resources are destroyed. |
+| `Plan: 1 to add, 0 to change, 1 to destroy.` | Could be a single resource replacement. Read each block to confirm. |
+| `Plan: 2 to add, 1 to change, 2 to destroy.` | Could include replacements and independent resources; must cross-check each block. |
 
-Nếu không có thay đổi, Terraform có thể thông báo:
+If there are no changes, Terraform may report:
 
 ```text
 No changes. Your infrastructure matches the configuration.
 ```
 
-Thông báo này có nghĩa plan không đề xuất hành động thay đổi resource theo cấu hình và trạng thái được đánh giá. Nó không chứng minh mọi khía cạnh vận hành, bảo mật hoặc dữ liệu đều đúng; các kiểm tra ngoài Terraform vẫn có thể cần thiết.
+This message means the plan proposes no resource change actions based on the evaluated configuration and state. It does not prove that all operational, security, or data aspects are correct; checks outside Terraform may still be necessary.
 
-## 10. Đọc thay đổi của output
+## 10. Reading Output Changes
 
-Output cũng có thể thay đổi khi resource được tạo, cập nhật hoặc thay thế. Plan có thể hiển thị phần `Changes to Outputs`:
+Outputs can also change when resources are created, updated, or replaced. A plan may display a `Changes to Outputs` section:
 
 ```text
 Changes to Outputs:
   ~ service_endpoint = "https://old.example.internal" -> (known after apply)
 ```
 
-Output mới chưa biết cho tới khi provider hoàn thành thao tác. Khi review, hãy xác định hệ thống nào tiêu thụ output đó, chẳng hạn pipeline, DNS, module cha hoặc người vận hành. Nếu endpoint hoặc ID thay đổi, các cấu hình bên ngoài có thể cần cập nhật theo.
+The new output is not known until the provider completes the operation. When reviewing, identify which systems consume that output, such as pipelines, DNS, parent modules, or operators. If an endpoint or ID changes, external configurations may need to be updated accordingly.
 
-Output được đánh dấu `sensitive` có thể được che trong một số đầu ra human-readable, nhưng dữ liệu nhạy cảm vẫn có thể nằm trong state hoặc saved plan. Không đưa plan hoặc state lên nơi công khai.
+Outputs marked `sensitive` may be redacted in some human-readable outputs, but sensitive data can still reside in state or a saved plan. Do not expose plans or state publicly.
 
-## 11. Nhận diện drift trong plan
+## 11. Identifying Drift in a Plan
 
-Drift là khác biệt giữa trạng thái thực tế và cấu hình/state mà Terraform đang quản lý. Plan thông thường refresh thông tin từ provider trước khi tính hành động. Nếu tài nguyên bị sửa trực tiếp ngoài Terraform, plan có thể hiển thị ghi chú về các object đã thay đổi bên ngoài và đề xuất hành động để khôi phục cấu hình.
+Drift is the difference between actual infrastructure state and the configuration/state that Terraform manages. A normal plan refreshes information from the provider before calculating actions. If a resource was modified directly outside Terraform, the plan may show a note about objects changed outside Terraform and propose actions to restore the configuration.
 
-Ví dụ thông báo rút gọn:
+Abbreviated example message:
 
 ```text
 Note: Objects have changed outside of Terraform
@@ -298,123 +298,123 @@ Terraform detected the following changes made outside of Terraform since the las
     }
 ```
 
-Sau khi phát hiện drift, không nên lập tức apply mà chưa xác định nguyên nhân. Hãy kiểm tra:
+After detecting drift, do not apply immediately without identifying the cause. Check:
 
-- Thay đổi có do autoscaler hoặc controller được phép quản lý không?
-- Có thao tác thủ công hoặc pipeline khác chạy đồng thời không?
-- Thuộc tính có nằm trong `ignore_changes` không?
-- Cấu hình HCL có cần cập nhật để phản ánh trạng thái mới đã được phê duyệt không?
-- Việc khôi phục giá trị theo HCL có ảnh hưởng dịch vụ hoặc dữ liệu không?
+- Was the change made by an authorized autoscaler or controller?
+- Was there a manual action or another pipeline running concurrently?
+- Is the attribute included in `ignore_changes`?
+- Does the HCL configuration need to be updated to reflect an approved new state?
+- Will restoring the value per HCL disrupt the service or affect data?
 
-Nếu chỉ muốn xem tác động của refresh lên state mà không thay đổi hạ tầng, có thể dùng `terraform plan -refresh-only`. Đây vẫn là một plan cần review; chỉ dùng `terraform apply -refresh-only` khi đã quyết định cập nhật state theo trạng thái thực tế.
+If you only want to see the impact of a refresh on state without changing infrastructure, use `terraform plan -refresh-only`. This is still a plan that requires review; only run `terraform apply -refresh-only` once you have decided to update state to match actual infrastructure.
 
-## 12. Đọc các thay đổi bị hoãn tới apply
+## 12. Reading Changes Deferred Until Apply
 
-Một số data source hoặc thuộc tính không thể tính toán tại plan time vì phụ thuộc vào kết quả của thao tác khác. Terraform có thể hiển thị `will be read during apply` hoặc `known after apply`.
+Some data sources or attributes cannot be computed at plan time because they depend on the outcome of another operation. Terraform may display `will be read during apply` or `known after apply`.
 
-Điều này không nhất thiết là lỗi. Tuy nhiên, khi có nhiều giá trị unknown, reviewer cần hiểu:
+This is not necessarily an error. However, when there are many unknown values, the reviewer needs to understand:
 
-- Giá trị nào sẽ được provider trả về sau khi resource nguồn thay đổi?
-- Những resource nào phụ thuộc vào giá trị đó?
-- Có thể đánh giá rủi ro bảo mật, tên, network và quyền truy cập trước apply không?
-- Có cần chia thay đổi thành các giai đoạn để plan dễ dự đoán hơn không?
+- Which value will the provider return after the source resource changes?
+- Which resources depend on that value?
+- Can security, naming, networking, and access risks be assessed before apply?
+- Should changes be split into stages to make the plan more predictable?
 
-Không coi giá trị unknown là một giá trị rỗng hoặc mặc định. Nó biểu thị Terraform chưa biết giá trị cuối cùng tại thời điểm lập kế hoạch.
+Do not treat an unknown value as an empty or default value. It indicates that Terraform does not yet know the final value at planning time.
 
-## 13. Tạo và đọc saved plan
+## 13. Creating and Reading a Saved Plan
 
-Để lưu một plan có thể review và apply sau đó, dùng `-out`:
+To save a plan that can be reviewed and applied later, use `-out`:
 
 ```bash
 terraform plan -out=review.tfplan
 ```
 
-Đọc plan file bằng:
+Inspect the plan file with:
 
 ```bash
 terraform show review.tfplan
 ```
 
-Khi cần xem không có màu:
+When viewing without color output:
 
 ```bash
 terraform show -no-color review.tfplan
 ```
 
-Sau khi plan được review và phê duyệt, có thể apply đúng file đã lưu:
+After the plan is reviewed and approved, you can apply the exact saved file:
 
 ```bash
 terraform apply review.tfplan
 ```
 
-Saved plan gắn với state và cấu hình tại thời điểm tạo. Nếu state đã thay đổi hoặc plan không còn hợp lệ, Terraform có thể từ chối apply. Khi đó phải tạo plan mới và review lại; không tìm cách ép apply một plan đã cũ.
+A saved plan is tied to the state and configuration at the time it was created. If state has changed or the plan is no longer valid, Terraform may reject the apply. In that case, you must generate a new plan and review it again; do not attempt to force-apply an outdated plan.
 
-Plan file có thể chứa thông tin nhạy cảm. Không commit file `.tfplan` vào Git hoặc chia sẻ qua kênh không được bảo vệ. Cần kiểm soát quyền truy cập và thời gian lưu giữ của file này trong CI/CD.
+Plan files can contain sensitive information. Do not commit `.tfplan` files to Git or share them over unprotected channels. Access permissions and retention periods for this file in CI/CD must be controlled.
 
-## 14. Các tùy chọn plan ảnh hưởng tới phạm vi review
+## 14. Plan Options That Affect Review Scope
 
-Một số tùy chọn thường gặp:
+Some common options:
 
-| Tùy chọn | Mục đích | Lưu ý khi review |
+| Option | Purpose | Review Notes |
 | --- | --- | --- |
-| `-out=FILE` | Lưu saved plan | Dùng đúng plan đã được phê duyệt khi apply. |
-| `-refresh-only` | Lập kế hoạch cập nhật state theo trạng thái thực tế | Không lập kế hoạch sửa hạ tầng; vẫn cần review state changes. |
-| `-destroy` | Lập kế hoạch hủy các resource đang quản lý | Kiểm tra dữ liệu, downtime và môi trường trước khi apply. |
-| `-replace=ADDRESS` | Chủ động yêu cầu thay thế một resource | Đọc replacement và các dependency liên quan. |
-| `-target=ADDRESS` | Giới hạn plan vào một phần graph | Chỉ dùng cho tình huống đặc biệt; có thể bỏ sót thay đổi ngoài target. |
-| `-var-file=FILE` | Chọn file biến đầu vào | Xác nhận đúng file biến của môi trường. |
-| `-detailed-exitcode` | Phân biệt không thay đổi, có thay đổi và lỗi bằng mã thoát | CI cần xử lý mã `0`, `1`, `2` riêng. |
+| `-out=FILE` | Save a plan file | Apply the exact approved plan. |
+| `-refresh-only` | Plan state updates to match actual state | Does not plan infrastructure edits; still review state changes. |
+| `-destroy` | Plan destruction of managed resources | Check data, downtime, and environment before apply. |
+| `-replace=ADDRESS` | Explicitly request replacement of a resource | Review the replacement and related dependencies. |
+| `-target=ADDRESS` | Limit plan to a subset of the graph | Use only for special situations; may miss changes outside the target. |
+| `-var-file=FILE` | Select an input variable file | Confirm the correct variable file for the environment. |
+| `-detailed-exitcode` | Distinguish no changes, changes present, and errors via exit code | CI must handle exit codes `0`, `1`, and `2` separately. |
 
-Không dùng `-target` như cách mặc định để làm plan nhỏ hoặc che các thay đổi khó review. Plan toàn bộ root module thường phản ánh dependency graph và tác động đầy đủ hơn.
+Do not use `-target` as a default way to shrink a plan or hide changes that are hard to review. Planning the entire root module usually reflects the full dependency graph and impact more accurately.
 
-## 15. Mã thoát của terraform plan trong CI/CD
+## 15. Exit Codes of terraform plan in CI/CD
 
-Với `-detailed-exitcode`, Terraform dùng mã thoát để phân biệt trạng thái:
+With `-detailed-exitcode`, Terraform uses exit codes to distinguish states:
 
-| Exit code | Ý nghĩa |
+| Exit code | Meaning |
 | --- | --- |
-| `0` | Plan thành công và không có thay đổi cần thực hiện. |
-| `1` | Có lỗi khi lập plan. |
-| `2` | Plan thành công và có thay đổi được đề xuất. |
+| `0` | Plan succeeded and there are no changes to apply. |
+| `1` | An error occurred while generating the plan. |
+| `2` | Plan succeeded and changes are proposed. |
 
-Ví dụ lệnh:
+Command example:
 
 ```bash
 terraform plan -detailed-exitcode -out=review.tfplan
 ```
 
-Trong pipeline, exit code `2` không phải lỗi Terraform; nó có nghĩa là có thay đổi cần review. Pipeline nên lưu plan an toàn và yêu cầu bước phê duyệt phù hợp trước apply. Exit code `1` cần dừng và điều tra lỗi. Exit code `0` cho biết không có thay đổi theo plan đó.
+In a pipeline, exit code `2` is not a Terraform error; it means there are changes to review. The pipeline should store the plan securely and require an appropriate approval step before apply. Exit code `1` should stop execution and trigger error investigation. Exit code `0` indicates no changes under that plan.
 
-Khi chạy qua shell hoặc CI runner, cần cấu hình bước thực thi để không coi mọi mã khác `0` là lỗi không phân biệt. Đồng thời, log không nên in secret hoặc toàn bộ state/plan JSON ra nơi không được bảo vệ.
+When running via a shell or CI runner, configure the execution step so it does not treat every non-`0` code indiscriminately as a failure. Also, logs should not print secrets or raw state/plan JSON to unprotected destinations.
 
-## 16. Quy trình review plan có kiểm soát
+## 16. Controlled Plan Review Workflow
 
-Một quy trình review tốt nên xem xét cả tính đúng của cấu hình và tác động vận hành:
+A good review process should examine both configuration correctness and operational impact:
 
-1. **Xác nhận đích:** kiểm tra root module, workspace, backend, account, subscription và region.
-2. **Xác nhận đầu vào:** kiểm tra `-var-file`, biến môi trường và các giá trị nhạy cảm được cấp đúng nguồn.
-3. **Tạo plan:** chạy `terraform validate` rồi `terraform plan -out=review.tfplan`.
-4. **Đọc summary:** ghi nhận số thao tác add, change, destroy và trạng thái no changes.
-5. **Phân loại từng block:** nhận diện `+`, `~`, `-`, `-/+`, `+/-` và `<=`.
-6. **Kiểm tra thuộc tính:** đọc giá trị cũ/mới, dòng `forces replacement`, giá trị unknown và output changes.
-7. **Đánh giá tác động:** xem downtime, dữ liệu, quota, chi phí, bảo mật, dependency và rollback.
-8. **Điều tra drift:** xác định nguồn thay đổi bên ngoài và quyết định có chấp nhận hay khôi phục.
-9. **Phê duyệt:** ghi nhận người review và lý do chấp thuận các thay đổi quan trọng.
-10. **Apply đúng plan:** triển khai saved plan đã duyệt; nếu plan lỗi thời thì tạo và review lại.
-11. **Xác minh:** kiểm tra state, output, health check và trạng thái dịch vụ sau apply.
+1. **Confirm target:** verify root module, workspace, backend, account, subscription, and region.
+2. **Confirm inputs:** verify `-var-file`, environment variables, and sensitive values are supplied from the right sources.
+3. **Generate plan:** run `terraform validate` then `terraform plan -out=review.tfplan`.
+4. **Read summary:** note the add, change, and destroy counts or the no-changes status.
+5. **Classify each block:** identify `+`, `~`, `-`, `-/+`, `+/-`, and `<=`.
+6. **Inspect attributes:** read old/new values, `forces replacement` lines, unknown values, and output changes.
+7. **Assess impact:** review downtime, data, quotas, cost, security, dependencies, and rollback.
+8. **Investigate drift:** identify the source of external changes and decide whether to accept or revert them.
+9. **Approve:** record the reviewer and rationale for accepting significant changes.
+10. **Apply exact plan:** deploy the approved saved plan; if the plan is stale, regenerate and re-review.
+11. **Verify:** check state, outputs, health checks, and service status after apply.
 
-Các câu hỏi reviewer nên đặt ra:
+Questions reviewers should ask:
 
-- Vì sao resource này cần được tạo, xóa hoặc thay thế?
-- Có resource nào bị thay đổi ngoài phạm vi ticket hoặc mục tiêu triển khai không?
-- Một thay đổi nhỏ có gây replacement cho resource quan trọng không?
-- Resource mới có quyền truy cập hoặc exposure rộng hơn không?
-- Giá trị output hoặc ID mới có cần cập nhật ở hệ thống khác không?
-- Plan có chứa thông tin nhạy cảm cần giới hạn người xem không?
+- Why does this resource need to be created, destroyed, or replaced?
+- Are any resources being changed outside the scope of the ticket or deployment goal?
+- Does a minor change trigger replacement of a critical resource?
+- Does a new resource have broader permissions or exposure than intended?
+- Do new output values or IDs need to be updated in other systems?
+- Does the plan contain sensitive information requiring restricted visibility?
 
-## 17. Ví dụ đọc một plan tổng hợp
+## 17. Example of Reading a Combined Plan
 
-Giả sử plan hiển thị:
+Suppose a plan displays:
 
 ```text
   # terraform_data.api will be created
@@ -446,34 +446,34 @@ Giả sử plan hiển thị:
 Plan: 2 to add, 1 to change, 1 to destroy.
 ```
 
-Cách đọc:
+How to read it:
 
-- `terraform_data.api` được tạo mới.
-- `terraform_data.worker` được cập nhật tại chỗ.
-- `example_service.legacy` bị thay thế; số liệu add/destroy trong summary phản ánh hai thao tác của replacement này.
-- Data source `example_image.current` sẽ được đọc trong apply vì giá trị chưa sẵn sàng khi plan.
-- Summary cần được đối chiếu với các block; không nên kết luận có bốn resource độc lập chỉ từ các con số.
+- `terraform_data.api` is newly created.
+- `terraform_data.worker` is updated in-place.
+- `example_service.legacy` is replaced; the add/destroy counts in the summary reflect the two operations of this replacement.
+- Data source `example_image.current` will be read during apply because a value is not yet ready at plan time.
+- The summary must be cross-checked against individual blocks; do not conclude there are four independent resources solely from the numbers.
 
-Reviewer cần điều tra vì sao `legacy` phải thay thế, kiểm tra tác động khi `network_id` đổi, xác định service nào phụ thuộc và xem data source image có thể ảnh hưởng resource mới nào.
+The reviewer needs to investigate why `legacy` must be replaced, check the impact of changing `network_id`, identify dependent services, and see which new resources the image data source may affect.
 
-## 18. Lỗi thường gặp khi đọc plan
+## 18. Common Mistakes When Reading Plans
 
-| Nhầm lẫn | Cách hiểu đúng | Cách xử lý |
+| Misconception | Correct Understanding | How to Handle |
 | --- | --- | --- |
-| Nghĩ `~` luôn không downtime | Update in-place vẫn có thể restart hoặc gián đoạn | Kiểm tra hành vi API và tài liệu provider. |
-| Nghĩ `-/+` và `+/-` giống nhau | Thứ tự xóa/tạo khác nhau và ảnh hưởng availability | Kiểm tra lifecycle và khả năng tồn tại đồng thời. |
-| Nghĩ `+` chỉ là thêm một cấu hình vô hại | Resource mới có thể tạo chi phí hoặc mở quyền truy cập | Review security, quota, network và ownership. |
-| Nghĩ `-` chỉ xóa block HCL | Terraform dự kiến xóa đối tượng thực tế đang quản lý | Kiểm tra dữ liệu, backup và dependency. |
-| Đọc dấu thuộc tính như dấu resource | Dấu bên trong block mô tả thay đổi field, không nhất thiết thay đổi toàn resource | Xem ký hiệu ở đầu block resource. |
-| Bỏ qua `known after apply` | Giá trị sẽ chỉ biết sau khi thao tác hoặc data source được thực hiện | Xác định dependency và cách sử dụng giá trị. |
-| Chỉ đọc summary cuối plan | Summary không giải thích resource nào bị tác động | Review từng block và output changes. |
-| Xem exit code `2` là lỗi | Với detailed exit code, `2` nghĩa là có thay đổi | Phân loại `0`, `1`, `2` trong CI/CD. |
-| Apply plan cũ sau khi state đổi | Saved plan có thể không còn hợp lệ | Tạo plan mới và review lại. |
-| Chia sẻ plan file công khai | Plan có thể chứa dữ liệu nhạy cảm | Bảo vệ file và giới hạn quyền truy cập. |
+| Thinking `~` always means zero downtime | In-place updates can still trigger restarts or disruptions | Check API behavior and provider documentation. |
+| Thinking `-/+` and `+/-` are the same | The destroy/create order differs and affects availability | Check lifecycle rules and whether coexistence is supported. |
+| Thinking `+` is just a harmless config addition | New resources can incur cost or open access | Review security, quotas, networking, and ownership. |
+| Thinking `-` only deletes an HCL block | Terraform plans to delete the actual managed object | Check data, backups, and dependencies. |
+| Reading attribute symbols as resource symbols | Symbols inside a block describe field changes, not necessarily whole-resource actions | Look at the symbol at the start of the resource block. |
+| Ignoring `known after apply` | Values will only be known after the operation or data source runs | Identify dependencies and how the values are used. |
+| Reading only the final plan summary | The summary does not explain which resources are affected | Review every block and output change. |
+| Treating exit code `2` as an error | With detailed exit code, `2` means changes are present | Handle `0`, `1`, and `2` separately in CI/CD. |
+| Applying an old plan after state changed | A saved plan may no longer be valid | Generate a new plan and review it again. |
+| Sharing plan files publicly | Plans may contain sensitive data | Protect the file and restrict access permissions. |
 
-## 19. Bài thực hành
+## 19. Lab Exercise
 
-Tạo một root module lab dùng `terraform_data` để quan sát create, update và destroy mà không cần tài khoản cloud:
+Create a lab root module using `terraform_data` to observe create, update, and destroy actions without needing a cloud account:
 
 ```hcl
 terraform {
@@ -502,29 +502,29 @@ output "service_summary" {
 }
 ```
 
-Thực hiện:
+Steps:
 
-1. Chạy `terraform init`, `terraform validate` và `terraform plan`; xác định dấu `+` ở resource mới.
-2. Apply trong thư mục lab để tạo state ban đầu.
-3. Đổi `service_port` từ `8080` sang `8081`, chạy plan và xác định dấu `~`.
-4. Đổi `service_name` hoặc một trường trong `input`, đọc plan và ghi nhận hành động provider dự kiến.
-5. Tạo saved plan bằng `terraform plan -out=review.tfplan`, sau đó đọc bằng `terraform show review.tfplan`.
-6. Chạy `terraform plan -detailed-exitcode` và quan sát mã thoát khi không có thay đổi và khi có thay đổi.
-7. Dùng `terraform plan -replace="terraform_data.service"` để quan sát replacement được yêu cầu chủ động.
-8. Giải thích sự khác nhau giữa `-/+` và `+/-`, cùng điều kiện để `create_before_destroy` có thể áp dụng.
-9. Dùng `terraform destroy` trong thư mục lab để dọn resource thử nghiệm.
+1. Run `terraform init`, `terraform validate`, and `terraform plan`; identify the `+` sign on the new resource.
+2. Apply inside the lab directory to create the initial state.
+3. Change `service_port` from `8080` to `8081`, run plan, and identify the `~` sign.
+4. Change `service_name` or a field in `input`, read the plan, and note the action proposed by the provider.
+5. Create a saved plan using `terraform plan -out=review.tfplan`, then inspect it with `terraform show review.tfplan`.
+6. Run `terraform plan -detailed-exitcode` and observe the exit codes when there are no changes and when there are changes.
+7. Use `terraform plan -replace="terraform_data.service"` to observe an explicitly requested replacement.
+8. Explain the difference between `-/+` and `+/-`, along with the conditions under which `create_before_destroy` can be applied.
+9. Use `terraform destroy` in the lab directory to clean up the test resource.
 
-Sau bài tập, viết một bản review ngắn gồm summary, các địa chỉ resource bị tác động, hành động, lý do, rủi ro và quyết định chấp thuận hoặc từ chối.
+After the exercise, write a short review note including the summary, affected resource addresses, actions, reasons, risks, and your approval or rejection decision.
 
-## Tự kiểm tra
+## Self-Check
 
-- Dấu `+`, `~` và `-` biểu thị hành động nào?
-- `-/+` khác `+/-` ở thứ tự thao tác ra sao?
-- Khi nào provider yêu cầu replacement thay vì update in-place?
-- Dấu `<=` xuất hiện trong trường hợp nào?
-- Vì sao một resource replacement thường được tính vào cả add và destroy trong summary?
-- `known after apply` có phải là lỗi không?
-- Cần xem xét điều gì khi plan có resource bị destroy?
-- Vì sao không nên chỉ đọc dòng tổng kết ở cuối plan?
-- Exit code `2` của `-detailed-exitcode` biểu thị điều gì?
-- Vì sao cần apply đúng saved plan đã được review?
+- Which actions do the `+`, `~`, and `-` symbols represent?
+- How does `-/+` differ from `+/-` in operation order?
+- When does a provider require replacement instead of an in-place update?
+- Under what circumstances does the `<=` symbol appear?
+- Why is a single resource replacement typically counted in both add and destroy in the summary?
+- Is `known after apply` an error?
+- What should be considered when a plan contains a resource marked for destruction?
+- Why should you not rely solely on the summary line at the end of a plan?
+- What does exit code `2` from `-detailed-exitcode` indicate?
+- Why is it necessary to apply the exact saved plan that was reviewed?

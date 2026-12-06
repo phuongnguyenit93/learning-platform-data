@@ -1,8 +1,8 @@
-# Nguyên tắc stateless của HTTP và trạng thái ở tầng ứng dụng
+# HTTP Statelessness and Application-Layer State
 
-## 1. Tại sao một API “không lưu trạng thái” vẫn quản lý đơn hàng?
+## 1. Why Can a "Stateless" API Still Manage Orders?
 
-Giả sử một hệ thống bán hàng gọi API để tạo đơn hàng:
+Suppose a sales system calls an API to create an order:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -18,7 +18,7 @@ Content-Type: application/json
 }
 ~~~
 
-Server tiếp nhận yêu cầu, kiểm tra quyền, tạo đơn hàng, rồi trả về mã đơn:
+The server accepts the request, checks permissions, creates the order, and returns the order ID:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -31,65 +31,65 @@ Content-Type: application/json
 }
 ~~~
 
-Vài phút sau, hệ thống bán hàng gọi `GET /v1/orders/ord-781` để kiểm tra trạng thái. Server vẫn biết đơn hàng `ord-781` tồn tại và đang `PENDING`. Vậy tại sao ta nói **HTTP là stateless**?
+A few minutes later, the sales system calls `GET /v1/orders/ord-781` to check the status. The server still knows that order `ord-781` exists and is `PENDING`. So why do we say **HTTP is stateless**?
 
-Vì **stateless không có nghĩa server không được lưu dữ liệu**. HTTP không tự bắt server duy trì một cuộc hội thoại ẩn giữa các request để hiểu thao tác tiếp theo. Trạng thái đơn hàng là **trạng thái tài nguyên/nghiệp vụ** có thể được lưu bền vững. Request mới cung cấp **định danh tài nguyên, thông tin xác thực và các dữ liệu cần thiết** để xử lý trong ngữ cảnh phù hợp.
+Because **stateless does not mean the server cannot store data**. HTTP does not inherently require the server to maintain a hidden conversation across requests to understand the next operation. The order status is **resource/business state** that can be persisted durably. The new request provides **the resource identifier, authentication credentials, and any required data** to be processed in the right context.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, việc phân biệt các loại trạng thái này giúp thiết kế hợp đồng request–response giữa các hệ thống: cùng một URL có thể được nhiều client và nhiều máy chủ sử dụng, trong khi dữ liệu, xác thực, lỗi, retry, hiệu năng và tính tương thích vẫn phải rõ ràng.
+In the **INTEGRATION_API_FUNDAMENTALS** module, distinguishing these kinds of state helps design request–response contracts between systems: the same URL can be used by many clients and many servers, while data, authentication, errors, retries, performance, and compatibility remain explicit.
 
-**Sau bài học**, bạn có thể giải thích HTTP stateless là gì, phân biệt trạng thái request/phiên/tài nguyên/kết nối, thiết kế luồng nhiều bước có thể phục hồi, và đánh giá các lựa chọn session, token, cache, retry và lưu trữ.
+**After this lesson**, you will be able to explain what HTTP statelessness means, distinguish request/session/resource/connection state, design resilient multi-step workflows, and evaluate options for sessions, tokens, caching, retries, and storage.
 
-## 2. “Stateless” trong HTTP thực sự có nghĩa gì?
+## 2. What Does "Stateless" in HTTP Actually Mean?
 
-Ở tầng ứng dụng, HTTP vận hành theo **các thông điệp request và response**. Mỗi request truyền phương thức, đích yêu cầu, metadata qua header và có thể có body. HTTP **không định nghĩa mặc định một phiên nghiệp vụ liên tục** mà server phải nhớ để diễn giải request tiếp theo.
+At the application layer, HTTP operates via **request and response messages**. Each request carries a method, target, metadata via headers, and optionally a body. HTTP **does not define by default an ongoing business session** that the server must remember in order to interpret the next request.
 
-Điều này có ba hệ quả quan trọng:
+This has three important consequences:
 
-1. **Một request phải được diễn giải dựa trên thông tin có trong request và các tài nguyên/quy tắc đã công bố**, thay vì mặc định rằng nó là “bước thứ hai” sau một thông điệp nào đó.
-2. **Các request riêng biệt không tự được nối thành một giao dịch nghiệp vụ**. Nếu muốn tạo đơn, xác nhận rồi thanh toán, API phải định nghĩa cách nhận diện đúng đơn và điều kiện chuyển trạng thái.
-3. **Một ứng dụng vẫn có thể xây cơ chế phiên có trạng thái trên HTTP**, chẳng hạn dùng cookie phiên và bảng session trên server. Khi đó HTTP vẫn là giao thức truyền tải, còn ứng dụng đã bổ sung cơ chế quản lý trạng thái hội thoại.
+1. **A request must be interpreted based on information inside the request and published resources/rules**, rather than assuming it is "step two" following some previous message.
+2. **Separate requests are not automatically joined into one business transaction.** To create an order, confirm it, and pay for it, the API must define how to identify the order and enforce state transition conditions.
+3. **An application can still build a stateful session mechanism on top of HTTP**, such as using a session cookie and a server-side session table. In that case, HTTP remains the transport protocol, while the application adds conversational state management.
 
-Không nên đồng nhất ba câu sau:
+Do not equate these three statements:
 
-| Phát biểu | Đánh giá |
+| Statement | Assessment |
 | --- | --- |
-| “HTTP không tự quản lý phiên nghiệp vụ giữa các request.” | **Đúng** theo cách hiểu stateless ở tầng giao thức ứng dụng |
-| “Một HTTP server không thể nhớ bất kỳ điều gì.” | **Sai**: server có thể lưu tài nguyên, tài khoản, đơn hàng, cache, rate limit và session |
-| “Một API chạy trên HTTP chắc chắn tuân thủ ràng buộc stateless của REST.” | **Sai**: ứng dụng có thể dựa vào session ẩn giữa các lời gọi |
+| "HTTP does not inherently manage business sessions across requests." | **True** under protocol-level statelessness at the application layer |
+| "An HTTP server cannot remember anything." | **False**: servers can store resources, accounts, orders, caches, rate limits, and sessions |
+| "Any API running over HTTP automatically satisfies REST's stateless constraint." | **False**: an application may rely on hidden session state across calls |
 
-### 2.1. Phân biệt HTTP stateless và ràng buộc REST stateless
+### 2.1. Distinguishing HTTP Statelessness from REST's Stateless Constraint
 
-**HTTP** mô tả cú pháp và ngữ nghĩa giao tiếp. **REST** là phong cách kiến trúc có ràng buộc riêng: trong một tương tác theo REST, **mỗi request từ client tới server phải chứa thông tin cần thiết để server hiểu và xử lý; server không lưu ngữ cảnh phiên tương tác của client để phụ thuộc vào request trước**. Server vẫn duy trì **trạng thái tài nguyên**.
+**HTTP** specifies communication syntax and semantics. **REST** is an architectural style with its own constraints: in a RESTful interaction, **each request from client to server must contain all information necessary for the server to understand and process it; the server does not store client interaction session context to depend on a prior request**. The server still maintains **resource state**.
 
-Vì vậy, HTTP có thể **chuyển** một ứng dụng phụ thuộc session lưu ở server, nhưng thiết kế đó không thực hiện trọn vẹn ràng buộc stateless của REST. Ngược lại, một API dùng bearer token trong mỗi request và định danh tài nguyên rõ ràng có thể dễ đáp ứng ràng buộc này hơn, dù vẫn cần kiểm tra toàn bộ các ràng buộc khác nếu muốn đánh giá REST.
+Thus, HTTP can **carry** an application that relies on server-stored sessions, yet that design does not fully satisfy REST's stateless constraint. Conversely, an API passing a bearer token on every request with explicit resource identifiers satisfies that constraint more readily, though all other REST constraints still need checking to evaluate RESTfulness.
 
-### 2.2. Kết nối lâu dài không làm HTTP thành stateful về nghiệp vụ
+### 2.2. Long-Lived Connections Do Not Make HTTP Business-Stateful
 
-HTTP/1.1 có thể **tái sử dụng kết nối TCP**, HTTP/2 có thể **multiplex nhiều stream** trên một kết nối, còn HTTP/3 dùng cơ chế truyền tải QUIC. Các kết nối có trạng thái kỹ thuật như bắt tay bảo mật, điều khiển luồng hoặc thông số phiên truyền tải. Chúng không tự tạo ra một **phiên mua hàng** hoặc cam kết rằng request sau sẽ đến đúng máy đã xử lý request trước.
+HTTP/1.1 can **reuse TCP connections**, HTTP/2 can **multiplex multiple streams** over one connection, and HTTP/3 uses QUIC transport. Connections hold technical state such as security handshakes, flow control, or transport session parameters. They do not automatically create a **shopping session** or guarantee that the next request will hit the exact same machine that handled the previous one.
 
-Không nên thiết kế giao dịch dựa vào giả định “hai request dùng cùng kết nối nên server sẽ nhớ giỏ hàng của tôi”. Kết nối có thể bị ngắt, được thay thế hoặc đi qua gateway và load balancer.
+Never design transactions assuming "both requests use the same connection so the server will remember my cart." Connections can drop, be replaced, or pass through gateways and load balancers.
 
-## 3. Năm loại trạng thái dễ bị nhầm lẫn
+## 3. Five Kinds of State That Are Easily Confused
 
-Từ “state” xuất hiện ở nhiều tầng khác nhau. Bảng sau giúp tách chúng khi đánh giá một API.
+The word "state" appears at many layers. The table below separates them when evaluating an API.
 
-| Loại trạng thái | Ví dụ | Thường nằm ở đâu? | Có mâu thuẫn với HTTP stateless không? |
+| State Type | Examples | Usually Lives Where? | Conflicts with HTTP Statelessness? |
 | --- | --- | --- | --- |
-| **Trạng thái thông điệp/request** | Method, `orderId`, body, `Authorization`, `If-Match` | Trong request đang xử lý | Không; đây là thông tin client gửi |
-| **Trạng thái truyền tải/kết nối** | TCP/TLS, stream HTTP/2, điều khiển luồng QUIC | Trong stack mạng, proxy, server | Không; đây là cơ chế truyền tải |
-| **Trạng thái tài nguyên/nghiệp vụ** | Đơn `ord-781` đang `PAID`, tồn kho còn 12 | Database, dịch vụ nghiệp vụ | Không; HTTP không cấm lưu dữ liệu |
-| **Trạng thái phiên tương tác** | “Người dùng này đang ở bước 2”, giỏ chỉ lưu theo session ID | Cookie/client, kho session phía server hoặc cả hai | HTTP cho phép ứng dụng tạo phiên; nhưng session ẩn ở server làm khó thỏa ràng buộc REST stateless |
-| **Trạng thái vận hành/hỗ trợ** | Hạn mức theo tài khoản, khóa idempotency, cache, log, tiến trình job | Cache, kho dữ liệu, hệ thống quan sát | Không tự mâu thuẫn; cần xét request có phụ thuộc ngữ cảnh phiên ẩn không |
+| **Message/request state** | Method, `orderId`, body, `Authorization`, `If-Match` | Inside the request being processed | No; this is information sent by the client |
+| **Transport/connection state** | TCP/TLS, HTTP/2 streams, QUIC flow control | Network stack, proxies, servers | No; this is transport mechanics |
+| **Resource/business state** | Order `ord-781` is `PAID`, inventory has 12 left | Database, business services | No; HTTP does not forbid storing data |
+| **Interaction session state** | "This user is on step 2", cart stored only by session ID | Cookie/client, server session store, or both | HTTP lets apps create sessions; hidden server sessions make REST statelessness hard |
+| **Operational/supporting state** | Per-account quotas, idempotency keys, cache, logs, job progress | Cache, data store, observability systems | Not inherently; check whether requests depend on hidden session context |
 
-**Điểm phân biệt cốt lõi:** server lưu **đơn hàng `ord-781`** là lưu trạng thái của một **đối tượng nghiệp vụ có định danh**. Server nhớ “client vừa chọn đơn nào ở request trước” nhưng request hiện tại không nêu ID là lưu **ngữ cảnh hội thoại ẩn**.
+**Core distinction:** a server storing **order `ord-781`** is storing the state of an **explicitly identified business object**. A server remembering "which order the client just picked in the previous request" when the current request specifies no ID is storing **hidden conversational context**.
 
-Để kiểm tra một thiết kế, hãy hỏi: **Nếu request hiện tại được chuyển đến một máy chủ khác chưa từng gặp client, máy đó có đủ ngữ cảnh từ request, dữ liệu chia sẻ và hợp đồng để xử lý đúng không?** Nếu câu trả lời là “phải chạy request trước trên đúng máy này”, thiết kế đang phụ thuộc vào trạng thái phiên cục bộ.
+To test a design, ask: **If the current request is routed to another server that has never seen this client before, does that server have enough context from the request, shared data, and contract to process it correctly?** If the answer is "the prior request had to run on this exact machine", the design depends on local session state.
 
-## 4. Ví dụ luồng hai bước: phiên ẩn và tài nguyên rõ ràng
+## 4. Two-Step Flow Example: Hidden Session vs. Explicit Resource
 
-### 4.1. Luồng dựa vào trí nhớ ngầm của server
+### 4.1. Flow Relying on Implicit Server Memory
 
-Hãy xem một API giả định:
+Consider a hypothetical API:
 
 ~~~http
 POST /v1/checkout/select-order HTTP/1.1
@@ -99,26 +99,26 @@ Content-Type: application/json
 { "orderId": "ord-781" }
 ~~~
 
-Sau đó:
+Followed by:
 
 ~~~http
 POST /v1/checkout/confirm HTTP/1.1
 Cookie: sid=sess-123
 ~~~
 
-Trong ví dụ này, `confirm` không chỉ ra đơn nào được xác nhận. Server phải đọc **trạng thái phiên** gắn với `sid` và tin rằng trước đó đã có bước chọn đơn. Luồng vẫn có thể chạy trên HTTP, nhưng phát sinh các câu hỏi khó:
+In this example, `confirm` does not specify which order is being confirmed. The server must read **session state** tied to `sid` and trust that an order-selection step ran earlier. The flow can still run over HTTP, yet hard questions emerge:
 
-- Request `confirm` đến trước `select-order` sẽ ra sao?
-- Hai tab trình duyệt cùng session chọn hai đơn khác nhau thì đơn nào được xác nhận?
-- Nếu session nằm trong RAM một máy và request kế tiếp tới máy khác thì sao?
-- Nếu session hết hạn ngay trước bước xác nhận, client có biết cách phục hồi không?
-- Sau lỗi timeout, client có thể xác định thao tác nào đã hoàn tất không?
+- What happens if `confirm` arrives before `select-order`?
+- If two browser tabs share the same session and pick two different orders, which one gets confirmed?
+- What if the session lives in one server's RAM and the next request lands on another server?
+- If the session expires right before confirmation, does the client know how to recover?
+- After a timeout, can the client determine which operation already completed?
 
-Một hệ thống có thể quyết định sử dụng server-side session vì lý do phù hợp, nhưng phải công bố vòng đời và xử lý các trường hợp trên. Đây không phải lỗi cú pháp HTTP; đây là **lựa chọn thiết kế trạng thái ứng dụng**.
+A system may decide to use server-side sessions for valid reasons, but it must publish the lifecycle and handle these cases. This is not an HTTP syntax error; it is an **application state design choice**.
 
-### 4.2. Mô hình hóa quy trình bằng tài nguyên có định danh
+### 4.2. Modeling the Workflow with an Identified Resource
 
-Một phương án khác là tạo **checkout resource**:
+Another approach is creating a **checkout resource**:
 
 ~~~http
 POST /v1/checkouts HTTP/1.1
@@ -140,7 +140,7 @@ Content-Type: application/json
 }
 ~~~
 
-Bước xác nhận mang định danh rõ:
+The confirmation step carries an explicit identifier:
 
 ~~~http
 POST /v1/checkouts/chk-51/confirmations HTTP/1.1
@@ -151,37 +151,37 @@ Idempotency-Key: partner-a-confirm-chk-51
 { "acceptedTermsVersion": "2026-11" }
 ~~~
 
-Server xử lý request dựa trên quyền người gọi, nội dung request và trạng thái **checkout `chk-51`** được lưu như tài nguyên. Client có thể dùng `GET /v1/checkouts/chk-51` để xem tiến trình; máy chủ bất kỳ có quyền truy cập dữ liệu liên quan đều có thể xử lý theo cùng hợp đồng.
+The server processes the request based on caller permissions, request payload, and the stored state of **checkout `chk-51`**. The client can call `GET /v1/checkouts/chk-51` to inspect progress; any server with access to the relevant data can process it under the same contract.
 
-Đường dẫn `confirmations`, trường `acceptedTermsVersion` và `Idempotency-Key` ở đây chỉ là **thiết kế minh họa**. Một API thực tế phải quy định schema, khả năng lặp thao tác, xung đột trạng thái, quyền và thời gian lưu tài nguyên. Chỉ thêm một header tên `Idempotency-Key` chưa làm server tự động chống trùng.
+The path `confirmations`, field `acceptedTermsVersion`, and `Idempotency-Key` here are **illustrative design elements**. A production API must specify schemas, repeatability, state conflicts, permissions, and resource retention. Adding a header named `Idempotency-Key` alone does not make a server deduplicate automatically.
 
-### 4.3. Stateless không loại bỏ workflow nhiều bước
+### 4.3. Statelessness Does Not Eliminate Multi-Step Workflows
 
-Hệ thống vẫn có thể có các trạng thái `READY → CONFIRMED → COMPLETED`, kiểm tra chuyển trạng thái và lưu lịch sử. Sự khác biệt là **workflow được biểu diễn và nhận diện tường minh**, thay vì dựa vào một ngữ cảnh vô hình chỉ tồn tại trong một phiên kết nối.
+A system can still have states like `READY → CONFIRMED → COMPLETED`, enforce transition rules, and store history. The difference is that **the workflow is represented and identified explicitly**, rather than relying on an invisible context existing only within a connection or session.
 
 ~~~text
-Client                       API/nguồn dữ liệu
+Client                       API / Data Source
    |                                 |
-   |-- POST /checkouts ------------->| tạo tài nguyên chk-51
+   |-- POST /checkouts ------------->| create resource chk-51
    |<-- 201 + Location --------------|
    |                                 |
-   |-- GET /checkouts/chk-51 ------->| đọc trạng thái READY
-   |<-- 200 + trạng thái ------------|
+   |-- GET /checkouts/chk-51 ------->| read status READY
+   |<-- 200 + status ----------------|
    |                                 |
    |-- POST /checkouts/chk-51/confirmations -->
-   |<-- 2xx hoặc lỗi nghiệp vụ theo hợp đồng
+   |<-- 2xx or business error per contract
    |                                 |
-   |-- GET /checkouts/chk-51 ------->| đọc trạng thái mới
-   |<-- 200 + trạng thái ------------|
+   |-- GET /checkouts/chk-51 ------->| read new status
+   |<-- 200 + status ----------------|
 ~~~
 
-## 5. Xác thực: cookie, server session và token
+## 5. Authentication: Cookies, Server Sessions, and Tokens
 
-Một API phải xác định **ai đang gọi và có quyền làm gì**. Stateless không đồng nghĩa “không cần đăng nhập”, “phải dùng JWT” hay “không được dùng cookie”.
+An API must determine **who is calling and what they are allowed to do**. Stateless does not mean "no login required", "must use JWT", or "cannot use cookies".
 
-### 5.1. Cookie và phiên ở server
+### 5.1. Cookies and Server Sessions
 
-Một ứng dụng web có thể đăng nhập rồi nhận:
+A web application might sign in and receive:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -191,7 +191,7 @@ Content-Type: application/json
 { "signedIn": true }
 ~~~
 
-Ở các request sau, trình duyệt gửi cookie phù hợp:
+On subsequent requests, the browser sends the matching cookie:
 
 ~~~http
 GET /v1/profile HTTP/1.1
@@ -199,13 +199,13 @@ Host: api.example.com
 Cookie: sid=opaque-session-id
 ~~~
 
-Server tra `sid` trong kho session để xác định danh tính, quyền và thời hạn phiên. Đây là **cơ chế stateful ở tầng ứng dụng** và hoàn toàn có thể triển khai trên HTTP. Nếu kho session chỉ nằm trên một máy, chuyển request giữa các máy có thể cần **session affinity** hoặc lưu session trong một kho dùng chung; mỗi lựa chọn có chi phí và điểm lỗi riêng.
+The server looks up `sid` in a session store to determine identity, permissions, and session expiration. This is an **application-layer stateful mechanism** and works completely over HTTP. If the session store lives on only one machine, routing requests across servers may require **session affinity** or a shared session store; each choice carries its own cost and failure modes.
 
-Trong ví dụ cookie, `Secure` giúp cookie chỉ được gửi qua kết nối an toàn phù hợp; `HttpOnly` hạn chế truy cập từ JavaScript; `SameSite` hỗ trợ hạn chế một số ngữ cảnh cross-site. Các thuộc tính này **không thay thế** HTTPS, kiểm tra phân quyền và các biện pháp chống **CSRF** khi xác thực bằng cookie. Chế độ `SameSite` cần chọn theo ứng dụng và luồng đăng nhập.
+In the cookie example, `Secure` ensures the cookie is sent only over appropriate secure connections; `HttpOnly` restricts access from JavaScript; `SameSite` helps mitigate certain cross-site contexts. These attributes **do not replace** HTTPS, authorization checks, and **CSRF** defenses when authenticating with cookies. The `SameSite` mode must be chosen to match the application and login flow.
 
-### 5.2. Bearer token trong mỗi request
+### 5.2. Bearer Token on Every Request
 
-Một API tích hợp giữa hệ thống thường yêu cầu mỗi request gửi:
+System-to-system integration APIs commonly require every request to send:
 
 ~~~http
 GET /v1/orders/ord-781 HTTP/1.1
@@ -214,30 +214,30 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Server dùng token, cấu hình và dữ liệu liên quan để xác thực bên gọi rồi kiểm tra quyền với đơn `ord-781`. Token có thể là **chuỗi opaque** cần tra cứu hoặc **token có cấu trúc** như JWT đã ký, tùy kiến trúc xác thực.
+The server uses the token, configuration, and relevant data to authenticate the caller and then check permissions for order `ord-781`. The token can be an **opaque string** requiring lookup or a **structured token** such as a signed JWT, depending on the auth architecture.
 
-**JWT không tự biến toàn hệ thống thành stateless tuyệt đối.** Một số xác minh JWT có thể làm cục bộ khi có khóa phù hợp, nhưng hệ thống có thể vẫn cần dữ liệu về quyền, thu hồi token, thay đổi tài khoản, khóa ký, tenant hoặc chính sách truy cập. JWT còn cần kiểm tra chữ ký, `iss`, `aud`, thời hạn và các ràng buộc liên quan; không chỉ giải mã payload rồi tin kết quả.
+**JWTs do not automatically make an entire system strictly stateless.** Some JWT verification can happen locally with the right keys, yet the system may still need data on permissions, token revocation, account changes, signing keys, tenants, or access policies. JWTs also require validating signature, `iss`, `aud`, expiration, and related claims—never merely decoding the payload and trusting it.
 
-Ngược lại, **opaque token** cần tra cứu hoặc introspection vẫn có thể được gửi độc lập trong mỗi request. Việc cần kho xác thực dùng chung khác với việc server phải nhớ “client đang ở bước nào của hội thoại trước”.
+Conversely, an **opaque token** requiring lookup or introspection can still be sent independently on every request. Needing a shared auth store differs from a server having to remember "which step of a previous conversation the client is on."
 
-### 5.3. Stateless và authentication có hai câu hỏi khác nhau
+### 5.3. Statelessness and Authentication Ask Two Different Questions
 
-| Câu hỏi | Trọng tâm |
+| Question | Focus |
 | --- | --- |
-| Request hiện tại có đủ thông tin để được hiểu? | **Ngữ cảnh request / ràng buộc stateless** |
-| Danh tính này có hợp lệ không? | **Authentication** |
-| Danh tính có được xem đơn `ord-781` không? | **Authorization** |
-| Có phải gửi credential hợp lệ ở các request sau không? | **Hợp đồng cơ chế xác thực** |
+| Does the current request contain enough info to be understood? | **Request context / stateless constraint** |
+| Is this identity valid? | **Authentication** |
+| Is this identity permitted to view order `ord-781`? | **Authorization** |
+| Must valid credentials be sent on subsequent requests? | **Authentication scheme contract** |
 
-Nếu thiếu hoặc sai thông tin xác thực, API có thể trả **401 Unauthorized** và challenge `WWW-Authenticate` phù hợp với cơ chế HTTP authentication. Nếu danh tính hợp lệ nhưng không có quyền trên tài nguyên, thường trả **403 Forbidden**, hoặc 404 khi chính sách yêu cầu che giấu sự tồn tại tài nguyên.
+If credentials are missing or invalid, the API can return **401 Unauthorized** with a `WWW-Authenticate` challenge matching the HTTP authentication scheme. If the identity is valid yet lacks permission on the resource, typically return **403 Forbidden**, or 404 when policy requires hiding the resource's existence.
 
-Không đưa token vào URL/query string vì URL thường xuất hiện trong log, lịch sử và các thành phần trung gian. Không ghi bí mật vào response lỗi. Mỗi request phải kiểm tra quyền trên **đúng tài nguyên/tenant**, dù client đã được xác thực trước đó.
+Never put tokens in URLs/query strings since URLs often appear in logs, history, and intermediaries. Never put secrets into error responses. Every request must verify permissions on the **specific resource/tenant**, even if the client was authenticated previously.
 
-## 6. Trạng thái nghiệp vụ vẫn cần được lưu và kiểm soát nhất quán
+## 6. Business State Still Must Be Stored and Kept Consistent
 
-HTTP stateless không bảo đảm dữ liệu trên server đúng hay an toàn trước cạnh tranh. Ví dụ, hai hệ thống cùng cập nhật địa chỉ giao hàng; nếu không kiểm tra phiên bản, thay đổi sau có thể vô tình ghi đè thay đổi trước.
+HTTP statelessness does not guarantee server data is valid or safe from concurrency races. For example, two systems update a delivery address simultaneously; without version checks, the later change can silently overwrite the earlier one.
 
-Một API có thể dùng **ETag và If-Match** để thực hiện cập nhật có điều kiện:
+An API can use **ETag and If-Match** for conditional updates:
 
 ~~~http
 GET /v1/orders/ord-781 HTTP/1.1
@@ -254,11 +254,11 @@ Cache-Control: private, no-store
 {
   "id": "ord-781",
   "status": "PENDING",
-  "deliveryNote": "Giao giờ hành chính"
+  "deliveryNote": "Deliver during business hours"
 }
 ~~~
 
-Client gửi cập nhật dựa trên phiên bản đã đọc:
+The client submits an update based on the version it read:
 
 ~~~http
 PATCH /v1/orders/ord-781 HTTP/1.1
@@ -266,10 +266,10 @@ Authorization: Bearer <access-token>
 Content-Type: application/merge-patch+json
 If-Match: "ord-781-v4"
 
-{ "deliveryNote": "Giao sau 17 giờ" }
+{ "deliveryNote": "Deliver after 5 PM" }
 ~~~
 
-Nếu tài nguyên đã được người khác cập nhật lên phiên bản mới, server có thể trả:
+If the resource has already been updated to a newer version by someone else, the server can respond:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -279,46 +279,46 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/resource-version-changed",
   "title": "Resource version changed",
   "status": 412,
-  "detail": "Dữ liệu đã đổi; cần tải phiên bản mới trước khi cập nhật.",
+  "detail": "The data has changed; fetch the latest version before updating.",
   "code": "RESOURCE_VERSION_CHANGED"
 }
 ~~~
 
-Trong ví dụ này, client **mang điều kiện phiên bản trong request hiện tại**. Server dùng **trạng thái bền vững của tài nguyên** để quyết định có cho cập nhật hay không. Điều đó vẫn phù hợp với cách thiết kế không phụ thuộc một phiên hội thoại ẩn.
+In this example, the client **carries the version condition in the current request**. The server uses the **durable state of the resource** to decide whether to allow the update. This remains aligned with a design that does not rely on a hidden conversational session.
 
-**Lưu ý:** `If-Match` thường sử dụng strong ETag để kiểm tra điều kiện ghi. `PATCH` và media type `application/merge-patch+json` phải được API công bố là có hỗ trợ; không được tự suy ra từ đường dẫn. ETag không thay thế transaction, kiểm tra quyền và quy tắc nghiệp vụ.
+**Note:** `If-Match` typically uses strong ETags to enforce write preconditions. `PATCH` and the `application/merge-patch+json` media type must be published as supported by the API; never infer support from the path alone. ETags do not replace transactions, permission checks, or business rules.
 
-### 6.1. Một request độc lập không có nghĩa các request không liên quan
+### 6.1. Independent Requests Do Not Mean Unrelated Requests
 
-Client có thể gửi ID đơn hàng, transaction ID hoặc `requestId` từ response trước để tham chiếu dữ liệu có thật. **Phụ thuộc dữ liệu được mô tả tường minh** khác với **phụ thuộc hội thoại ẩn**. Ví dụ, request thứ hai dùng ID đơn được tạo ở request thứ nhất là bình thường; vấn đề chỉ xuất hiện nếu server yêu cầu “phải gọi đúng request đầu trên đúng tiến trình” mà hợp đồng không cho biết.
+Clients can send an order ID, transaction ID, or `requestId` from an earlier response to reference real data. **Explicitly documented data dependencies** differ from **hidden conversational dependencies**. For example, a second request using an order ID created by the first request is normal; a problem only arises if the server requires "calling the first request on the exact same process" without stating so in the contract.
 
-### 6.2. Trạng thái ứng dụng không đồng nghĩa trạng thái chỉ nằm ở client
+### 6.2. Application State Does Not Mean State Only Lives on the Client
 
-Có thể có **state trên client** như giỏ hàng tạm, lựa chọn màn hình hoặc token; có thể có **state trên server** như đơn hàng, giỏ hàng có định danh, tiến trình job hoặc quyết định nghiệp vụ. Nơi lưu tùy tính chất dữ liệu, bảo mật, nhất quán, khả năng phục hồi và nhu cầu phối hợp nhiều thiết bị.
+There can be **client-side state** like a draft cart, UI selections, or tokens; and **server-side state** like orders, named carts, job progress, or business decisions. Where state lives depends on data nature, security, consistency, recoverability, and cross-device coordination needs.
 
-Nếu client giữ giá bán, quyền truy cập hoặc kết quả thanh toán trong dữ liệu gửi lên, server vẫn phải xác minh những giá trị quan trọng. Stateless không có nghĩa “tin mọi trạng thái client gửi”.
+If the client holds prices, access rights, or payment outcomes in submitted payloads, the server must still verify critical values. Statelessness does not mean "trust every state the client sends."
 
-## 7. Timeout và retry: request độc lập không có nghĩa thao tác chưa chạy
+## 7. Timeouts and Retries: Independent Requests Do Not Mean Operations Did Not Run
 
-Một lỗi tư duy phổ biến là: “Tôi không nhận response, vậy server chưa làm gì và có thể gửi lại”. Thực tế:
+A common flawed assumption is: "I didn't receive a response, so the server didn't do anything and I can retry." In reality:
 
 ~~~text
 Client                     API                     Database
    |                        |                         |
    |-- POST /orders ------->|                         |
    |                        |-- INSERT order -------->|
-   |                        |<-- COMMIT thành công ----|
-   |     mất kết nối        |                         |
+   |                        |<-- COMMIT succeeded ----|
+   |   connection dropped   |                         |
    X<-- 201 Created --------|                         |
    |                        |                         |
-   |-- POST /orders lại --->|   Có thể tạo đơn thứ hai |
+   |-- POST /orders again ->| May create second order |
 ~~~
 
-HTTP không tự bảo đảm **exactly-once execution** của hành động nghiệp vụ. Khi gặp timeout, có thể xảy ra ít nhất ba tình huống: server chưa nhận request; server nhận nhưng xử lý thất bại; hoặc server đã hoàn tất nhưng response bị mất. Client thường **không thể biết chắc** chỉ từ lỗi mạng.
+HTTP does not automatically guarantee **exactly-once execution** of business actions. On a timeout, at least three outcomes are possible: the server never received the request; the server received it and failed; or the server completed it and the response was lost. The client usually **cannot tell for sure** from the network error alone.
 
-### 7.1. Dùng idempotency theo hợp đồng
+### 7.1. Using Idempotency Per the Contract
 
-Một API có thể hỗ trợ header `Idempotency-Key` để nhận diện nhiều lần gửi lại của **cùng một ý định nghiệp vụ**:
+An API may support an `Idempotency-Key` header to recognize repeated submissions of **the same business intent**:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -332,37 +332,37 @@ Idempotency-Key: partner-a-create-781
 }
 ~~~
 
-Khi triển khai cơ chế này, server cần quyết định rõ:
+When implementing this mechanism, the server must clearly decide:
 
-1. **Phạm vi duy nhất của khóa:** theo tài khoản/đối tác, operation hay toàn hệ thống?
-2. **Thời hạn lưu khóa:** giữ kết quả bao lâu và client được retry trong khoảng nào?
-3. **Khóa trùng nhưng payload khác:** từ chối bằng lỗi hợp đồng hay xử lý theo quy tắc nào?
-4. **Request đang xử lý:** trả trạng thái nào và client tra cứu bằng cách nào?
-5. **Tính nguyên tử:** ghi nhận khóa và tác dụng phụ phải được phối hợp để tránh xử lý trùng khi nhiều request đồng thời.
+1. **Key uniqueness scope:** per account/partner, per operation, or system-wide?
+2. **Key retention period:** how long are results kept, and within what window can clients retry?
+3. **Same key with different payload:** reject with a contract error or handle per what rule?
+4. **In-flight request:** what status is returned, and how does the client poll/check?
+5. **Atomicity:** key recording and side effects must be coordinated to prevent duplicate execution under concurrent requests.
 
-Đây là cơ chế **ở tầng ứng dụng**, có thể cần lưu trạng thái khóa trong database hoặc kho dùng chung. Nó **không mâu thuẫn** với HTTP stateless: request tự mang ID ý định, còn server tra cứu **trạng thái giao dịch được nhận diện**.
+This is an **application-layer** mechanism and may require storing key state in a database or shared store. It **does not conflict** with HTTP statelessness: the request carries the intent ID itself, and the server looks up the **identified transaction state**.
 
-Một lựa chọn bổ sung là `externalOrderId` duy nhất theo đối tác, kết hợp API tra cứu đơn hàng. Không nên giả định chỉ vì một trường tên giống ID mà server đã có ràng buộc duy nhất.
+A complementary option is a partner-unique `externalOrderId` combined with an order lookup API. Do not assume that merely having a field named like an ID implies the server enforces a uniqueness constraint.
 
-### 7.2. Đặc tính safe và idempotent của phương thức
+### 7.2. Safe and Idempotent Method Properties
 
-| Phương thức | Ngữ nghĩa thường dùng | Khả năng retry |
+| Method | Typical Semantics | Retryability |
 | --- | --- | --- |
-| **GET** | Đọc tài nguyên, *safe* và idempotent theo HTTP | Thường có thể retry lỗi tạm thời nếu hợp đồng và tải cho phép |
-| **PUT** | Thay thế/tạo trạng thái tài nguyên đích, idempotent theo hiệu ứng yêu cầu | Có thể an toàn hơn khi retry cùng request, nhưng vẫn cần xét điều kiện/race |
-| **DELETE** | Yêu cầu xóa liên kết tài nguyên, idempotent theo hiệu ứng yêu cầu | Các lần gọi có thể trả status khác nhau nhưng hiệu ứng mục tiêu không đổi |
-| **POST** | Gửi nội dung để tài nguyên xử lý; không mặc nhiên idempotent | Cần chính sách chống trùng hoặc tra cứu kết quả với thao tác ghi |
-| **PATCH** | Thực hiện thay đổi một phần; không mặc nhiên idempotent | Phụ thuộc ngữ nghĩa phép thay đổi và điều kiện cập nhật |
+| **GET** | Read resource; *safe* and idempotent per HTTP | Usually retryable on transient errors if contract and load allow |
+| **PUT** | Replace/create target resource state; idempotent in intended effect | Safer to retry the exact request, though preconditions/races still matter |
+| **DELETE** | Request removal of resource association; idempotent in intended effect | Repeated calls may return different statuses while target effect stays unchanged |
+| **POST** | Submit content for resource processing; not idempotent by default | Needs deduplication policy or outcome lookup for write operations |
+| **PATCH** | Apply partial modification; not idempotent by default | Depends on patch semantics and update preconditions |
 
-**Idempotent** nghĩa là nhiều lần gửi cùng request có **hiệu ứng dự kiến** như một lần, không có nghĩa các response phải giống nhau hoặc không có log phát sinh. `POST` không tự trở thành idempotent chỉ vì chạy trên HTTP hay API được gắn nhãn RESTful.
+**Idempotent** means multiple identical requests have the **intended effect** of a single request, not that responses must be identical or that no logs are produced. `POST` does not become idempotent simply by running over HTTP or being labeled RESTful.
 
-Khi retry, client cần phân biệt lỗi yêu cầu cố định (validation, thiếu quyền) với sự cố tạm thời (503, timeout). Chính sách phải giới hạn số lần, tổng thời gian và áp dụng **exponential backoff + jitter** khi phù hợp để tránh khuếch đại tải.
+When retrying, clients must distinguish permanent request errors (validation, missing permissions) from transient failures (503, timeouts). Policies must bound retry count, total duration, and apply **exponential backoff + jitter** where appropriate to avoid amplifying load.
 
-## 8. Cache: một loại trạng thái hữu ích của HTTP
+## 8. Caching: A Useful Kind of HTTP State
 
-Stateless không đồng nghĩa “không được cache”. Cache lưu **biểu diễn đã nhận** theo quy tắc HTTP để giảm độ trễ và số lượt gọi về nguồn.
+Stateless does not mean "cannot cache". Caches store **received representations** according to HTTP rules to reduce latency and origin load.
 
-Ví dụ với danh mục công khai:
+Example with a public catalog:
 
 ~~~http
 GET /v1/catalog HTTP/1.1
@@ -378,27 +378,27 @@ ETag: "catalog-v8"
 {
   "version": 8,
   "products": [
-    { "id": "BOOK-01", "name": "Sổ tay" }
+    { "id": "BOOK-01", "name": "Notebook" }
   ]
 }
 ~~~
 
-Nếu client đã có bản biểu diễn với ETag đó, nó có thể xác minh:
+If the client already holds the representation with that ETag, it can validate:
 
 ~~~http
 GET /v1/catalog HTTP/1.1
 If-None-Match: "catalog-v8"
 ~~~
 
-Khi biểu diễn chưa đổi, server có thể trả **304 Not Modified** và không gửi lại body. Client tái sử dụng bản lưu. Khi dữ liệu đổi, server trả 200 cùng biểu diễn/ETag mới. Đây là **trạng thái cache**, không phải server nhớ “client đang ở bước mấy”.
+When the representation has not changed, the server may return **304 Not Modified** without resending the body. The client reuses its stored copy. When data changes, the server returns 200 with the new representation and ETag. This is **cache state**, not the server remembering "which step the client is on".
 
-Với dữ liệu người dùng hoặc thông tin nhạy cảm, cần dùng quy tắc cache phù hợp như `Cache-Control: private` hay `no-store` tùy mức bảo vệ và yêu cầu ứng dụng. Header `Authorization` và các quy tắc shared cache phải được cân nhắc theo HTTP; không công bố response cá nhân là `public` chỉ để tăng hiệu năng.
+For user-specific data or sensitive information, apply proper cache directives such as `Cache-Control: private` or `no-store` depending on protection level and application needs. `Authorization` headers and shared cache rules must follow HTTP; never mark personalized responses `public` just for performance.
 
-Ngoài cache HTTP, hệ thống có thể dùng cache nội bộ để lưu tra cứu quyền, dữ liệu thường đọc hoặc kết quả tính toán. Cache nội bộ phải có chính sách làm mới và cô lập tenant, nhưng sự tồn tại của cache không tự biến HTTP thành giao thức có session.
+Besides HTTP caching, systems may use internal caches for permission lookups, frequently read data, or computed results. Internal caches must enforce refresh policies and tenant isolation, yet having a cache does not turn HTTP into a sessionful protocol.
 
-## 9. Stateless giúp mở rộng hệ thống, nhưng vẫn cần kiến trúc dữ liệu
+## 9. Statelessness Aids Scaling, Yet Data Architecture Still Matters
 
-Xét một API được chạy trên nhiều instance sau load balancer:
+Consider an API running across multiple instances behind a load balancer:
 
 ~~~text
                           +---------------------+
@@ -411,32 +411,32 @@ Client ---- HTTP -------->|    Load Balancer    |
                               +------+-----+
                                      |
                                      v
-                           Database / kho dùng chung
+                           Database / shared store
 ~~~
 
-Nếu request mang đủ thông tin và mỗi instance có thể truy cập các tài nguyên cần thiết, load balancer có thể điều phối tới nhiều máy mà **không cần nhớ client đã đi vào máy nào trước đó**. Đây là lợi ích kiến trúc thường gắn với stateless: dễ cân bằng tải, phục hồi instance và triển khai thay thế.
+If requests carry sufficient information and every instance can access required resources, the load balancer can route to any server **without remembering which machine the client hit previously**. This is the architectural benefit commonly tied to statelessness: easier load balancing, instance recovery, and rolling replacements.
 
-Tuy nhiên:
+However:
 
-- **Dữ liệu nghiệp vụ vẫn cần nhất quán.** Hai instance cùng sửa một đơn có thể gặp race condition; cần giao dịch, version check hoặc phối hợp phù hợp.
-- **Kho session dùng chung** có thể giúp ứng dụng stateful chạy trên nhiều máy, nhưng thêm phụ thuộc về khả năng sẵn sàng và độ trễ.
-- **Sticky session/session affinity** có thể giảm việc chuyển instance trong một số mô hình, nhưng tạo phụ thuộc vào một máy và làm phục hồi sau sự cố phức tạp hơn.
-- **Cache, rate limit và idempotency** có thể phải phối hợp trên nhiều instance; nếu chỉ giữ trong RAM mỗi instance, các giới hạn và bảo đảm chống trùng có thể không nhất quán.
-- **Stateless không tự bảo đảm nhanh hoặc không lỗi.** Mỗi request có thể phải truy vấn database, xác thực token hoặc gọi service khác. Cần cân nhắc latency, tải, timeout, circuit breaker và khả năng quan sát.
+- **Business data still needs consistency.** Two instances editing the same order can hit race conditions; transactions, version checks, or coordination are required.
+- **Shared session stores** allow stateful apps to run across machines, yet introduce availability and latency dependencies.
+- **Sticky sessions / session affinity** can reduce instance switching in some models, yet create single-node dependencies and complicate failure recovery.
+- **Caching, rate limiting, and idempotency** may need coordination across instances; keeping them only in per-instance RAM can make limits and deduplication inconsistent.
+- **Statelessness does not guarantee speed or zero errors.** Each request might still query a database, validate tokens, or call another service. Account for latency, load, timeouts, circuit breakers, and observability.
 
-Một API có thể stateless ở tầng xử lý request nhưng sử dụng những thành phần **có trạng thái bền vững** ở phía sau. Phần trạng thái này là thiết yếu cho nghiệp vụ và phải được thiết kế về khả năng chịu lỗi.
+An API can be stateless at its request-handling tier while relying on **durably stateful** components behind it. That stateful layer is essential to the business and must be engineered for fault tolerance.
 
-### 9.1. Request ID và tracing không phải session nghiệp vụ
+### 9.1. Request IDs and Tracing Are Not Business Sessions
 
-Một gateway có thể thêm `X-Request-Id` hoặc trace context cho mỗi request. Các định danh này giúp nối log/tracing qua nhiều dịch vụ và điều tra 500/503; chúng **không chứng minh danh tính người dùng** và không nên được dùng làm credential. Có thể có nhiều request của cùng một quy trình nghiệp vụ nhưng mỗi request vẫn mang request ID riêng.
+A gateway may attach `X-Request-Id` or trace context to each request. These identifiers help link logs/traces across services and investigate 500/503 errors; they **do not prove user identity** and must never serve as credentials. Multiple requests in one business workflow can each carry their own request ID.
 
-### 9.2. Rate limit cần trạng thái, nhưng không làm mất tính độc lập request
+### 9.2. Rate Limiting Requires State Without Breaking Request Independence
 
-Để giới hạn “60 request/phút cho mỗi client”, server phải theo dõi số lượt gọi trong cửa sổ thời gian. Đây là **trạng thái vận hành**, không phải ngữ cảnh hội thoại ẩn kiểu “bước tiếp theo của giỏ hàng”. Khi vượt hạn mức, API có thể trả **429 Too Many Requests**, tùy hợp đồng có `Retry-After`. Trong môi trường nhiều instance, bộ đếm hạn mức cần có cơ chế phối hợp hoặc phân bổ phù hợp.
+To enforce "60 requests/minute per client", the server must track call counts within a time window. This is **operational state**, not hidden conversational context like "next step of the cart". When exceeding quota, the API can return **429 Too Many Requests**, optionally with `Retry-After` per contract. Across multiple instances, rate counters need appropriate coordination or distribution.
 
-## 10. Tình huống: xử lý đơn hàng bất đồng bộ mà vẫn rõ trạng thái
+## 10. Scenario: Asynchronous Order Processing with Explicit State
 
-Một thao tác dài như tạo vận đơn hoặc xuất báo cáo không nhất thiết phải hoàn tất trong cùng kết nối HTTP. API có thể nhận request rồi tạo **tài nguyên job**:
+Long operations like generating shipping labels or exporting reports do not have to finish within the same HTTP connection. The API can accept the request and create a **job resource**:
 
 ~~~http
 POST /v1/reports HTTP/1.1
@@ -459,7 +459,7 @@ Content-Type: application/json
 }
 ~~~
 
-Client tra cứu ở một request khác:
+The client polls in a separate request:
 
 ~~~http
 GET /v1/report-jobs/job-507 HTTP/1.1
@@ -467,97 +467,97 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Response có thể cho biết job đang `RUNNING`, đã `SUCCEEDED` hoặc `FAILED`. Những giá trị này là **trạng thái nghiệp vụ của job**, được server lưu và công bố. Client không phải giữ kết nối mở để server nhớ request trước; chỉ cần biết ID job, quyền truy cập và quy tắc polling.
+The response may show the job is `RUNNING`, `SUCCEEDED`, or `FAILED`. These values are the **business state of the job**, stored and published by the server. The client does not need to keep a connection open for the server to remember the earlier request; it only needs the job ID, access permissions, and polling rules.
 
-**202 Accepted** nghĩa là request đã được chấp nhận để xử lý; nó **không bảo đảm** job sẽ hoàn tất thành công. Hợp đồng cần mô tả các trạng thái cuối, thời hạn lưu kết quả, giới hạn polling, cách truy xuất báo cáo và xử lý khi job thất bại. Không biến `202` thành một thông báo giả “báo cáo đã tạo xong”.
+**202 Accepted** means the request was accepted for processing; it **does not guarantee** the job will succeed. The contract must describe terminal states, result retention, polling limits, how to retrieve the report, and failure handling. Never turn `202` into a false signal meaning "the report is already generated".
 
-## 11. Thiết kế lỗi và khả năng phục hồi theo ngữ cảnh request
+## 11. Error Design and Resilience by Request Context
 
-Một client tích hợp cần phân biệt **request không hợp lệ**, **thiếu xác thực**, **thiếu quyền**, **xung đột trạng thái** và **sự cố hệ thống**. Điều đó không phụ thuộc API có dùng session hay không.
+An integration client must distinguish **invalid requests**, **missing authentication**, **missing permissions**, **state conflicts**, and **system failures**. That does not depend on whether the API uses sessions.
 
-| Tình huống | HTTP status thường phù hợp | Hành động của client |
+| Scenario | Typically Appropriate HTTP Status | Client Action |
 | --- | --- | --- |
-| Thiếu/không hợp lệ thông tin xác thực | **401 Unauthorized** | Lấy credential hợp lệ theo luồng được phép |
-| Có danh tính nhưng thiếu quyền với đơn | **403 Forbidden** hoặc 404 để ẩn tài nguyên | Kiểm tra quyền; không lặp vô hạn |
-| Request thiếu ID hoặc có dữ liệu sai | **400 Bad Request** hoặc **422 Unprocessable Content** tùy hợp đồng | Sửa request |
-| Đơn ở trạng thái không cho phép xác nhận | **409 Conflict** | Đọc lại trạng thái và điều chỉnh quy trình |
-| `If-Match` không còn đúng | **412 Precondition Failed** | Tải phiên bản tài nguyên mới |
-| Vượt hạn mức | **429 Too Many Requests** | Giảm tốc và tuân theo hướng chờ nếu có |
-| Dịch vụ tạm không sẵn sàng | **503 Service Unavailable** | Cân nhắc retry có kiểm soát và an toàn |
-| Gateway đợi upstream quá lâu | **504 Gateway Timeout** | Không kết luận được tác dụng phụ đã xảy ra hay chưa |
+| Missing/invalid credentials | **401 Unauthorized** | Obtain valid credentials via an authorized flow |
+| Valid identity lacking permission on order | **403 Forbidden** or 404 to hide resource | Check permissions; do not loop indefinitely |
+| Request missing ID or invalid data | **400 Bad Request** or **422 Unprocessable Content** per contract | Fix the request |
+| Order state forbids confirmation | **409 Conflict** | Re-read state and adjust workflow |
+| `If-Match` no longer matches | **412 Precondition Failed** | Fetch new resource version |
+| Quota exceeded | **429 Too Many Requests** | Slow down and follow wait hints if present |
+| Service temporarily unavailable | **503 Service Unavailable** | Consider controlled, safe retries |
+| Gateway waited too long on upstream | **504 Gateway Timeout** | Cannot conclude whether side effects occurred |
 
-Một cấu trúc lỗi nhất quán như **Problem Details** (RFC 9457) có thể cung cấp `type`, `title`, `status`, `detail` và mã mở rộng `code` hoặc `requestId` do API quy định. Tránh dùng message hiển thị cho người dùng làm điều kiện phân nhánh chương trình, vì câu chữ có thể thay đổi hoặc được bản địa hóa.
+A consistent error format like **Problem Details** (RFC 9457) can supply `type`, `title`, `status`, `detail`, and API-defined extension `code` or `requestId` fields. Avoid branching program logic on human-readable messages, as wording may change or be localized.
 
-Với request đã được xử lý một phần hoặc kết nối mất giữa chừng, **mã lỗi mạng/timeout không phản ánh chắc chắn trạng thái nghiệp vụ**. Cần cơ chế tra cứu và chống trùng theo hợp đồng.
+When a request was partially processed or the connection dropped mid-flight, **network/timeout errors do not reliably indicate business state**. Lookup and deduplication mechanisms per the contract are required.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Stateless nghĩa là server không lưu được đơn hàng.” | Server vẫn lưu tài nguyên; stateless nói về ngữ cảnh phiên tương tác |
-| “HTTP/2 giữ một kết nối nên HTTP trở thành stateful về nghiệp vụ.” | Kết nối/stream có trạng thái truyền tải, không tự tạo phiên nghiệp vụ |
-| “Không thể dùng cookie trên HTTP stateless.” | Cookie là cơ chế bổ sung trạng thái ứng dụng; HTTP hỗ trợ truyền cookie |
-| “Dùng cookie luôn đồng nghĩa server lưu session.” | Cookie có thể chứa giá trị tự mô tả hoặc ID trỏ vào kho session; tùy thiết kế |
-| “Dùng JWT thì hệ thống hoàn toàn stateless và an toàn.” | Còn quyền, thu hồi token, key rotation, lưu trữ và kiểm tra claim |
-| “Stateless nghĩa là không cần database hoặc cache.” | Dữ liệu bền vững và cache vẫn cần cho nghiệp vụ/hiệu năng |
-| “Mỗi request độc lập nên có thể retry mọi POST.” | Request độc lập không bảo đảm thao tác idempotent hay chưa được xử lý |
-| “Đã gọi bước 1 thì bước 2 không cần gửi ID.” | Nếu bước 2 phụ thuộc tài nguyên, phải nhận diện nó qua hợp đồng rõ ràng |
-| “Một hệ thống stateless không có rate limit.” | Giới hạn tốc độ là trạng thái vận hành có thể lưu ngoài request handler |
-| “HTTP stateless đồng nghĩa mọi API HTTP đều là RESTful.” | REST có ràng buộc kiến trúc riêng và nhiều điều kiện khác |
+| "Stateless means the server cannot save orders." | The server still saves resources; stateless refers to interaction session context |
+| "HTTP/2 keeps one connection open so HTTP becomes business-stateful." | Connections/streams hold transport state, not automatic business sessions |
+| "Cookies cannot be used on stateless HTTP." | Cookies add application-layer state; HTTP supports transporting cookies |
+| "Using cookies always means server-side sessions." | Cookies can hold self-describing values or IDs pointing to a session store, depending on design |
+| "Using JWT makes a system completely stateless and secure." | Permissions, revocation, key rotation, storage, and claim checks still apply |
+| "Stateless means no database or cache is needed." | Persistent data and caches remain essential for business logic and performance |
+| "Every request is independent so any POST can be retried." | Independent requests do not guarantee idempotency or non-execution |
+| "Step 1 already ran, so step 2 doesn't need an ID." | If step 2 acts on a resource, identify it via an explicit contract |
+| "A stateless system has no rate limits." | Rate limits are operational state stored outside individual request handlers |
+| "HTTP statelessness means all HTTP APIs are RESTful." | REST imposes additional architectural constraints and conditions |
 
-## 13. Bài tập tình huống
+## 13. Case Study Exercises
 
-### Tình huống A: hai máy chủ xử lý hai request
+### Scenario A: Two Servers Handle Two Requests
 
-Client gửi `POST /v1/checkouts` và nhận `chk-51` từ API A. Lần sau, load balancer chuyển `POST /v1/checkouts/chk-51/confirmations` sang API B. API B đọc được dữ liệu `chk-51` từ database dùng chung.
+A client sends `POST /v1/checkouts` and receives `chk-51` from API A. Next, the load balancer routes `POST /v1/checkouts/chk-51/confirmations` to API B. API B reads `chk-51` from a shared database.
 
-**Câu hỏi:** Việc API B chưa từng gặp client có nhất thiết gây lỗi không?
+**Question:** Does the fact that API B has never seen this client before necessarily cause an error?
 
-**Giải thích:** Không. Nếu request mang ID, credential và nội dung cần thiết, API B có thể xác thực, kiểm tra quyền và truy vấn trạng thái tài nguyên trong database. Cần kiểm soát tính nhất quán và tác dụng phụ, nhưng không phải “nhớ” client từ lần trước.
+**Explanation:** No. If the request carries the ID, credentials, and required payload, API B can authenticate, authorize, and query the resource state in the database. Consistency and side effects still need control, yet there is no need to "remember" the client from the prior call.
 
-### Tình huống B: một request không gửi ID
+### Scenario B: A Request That Omits the ID
 
-Client lần đầu gọi `POST /select-order` để server lưu `ord-781` trong session. Lần sau gọi `POST /confirm` mà không nêu đơn nào. Trên server mới, session chỉ nằm trong RAM máy cũ.
+A client first calls `POST /select-order` so the server stores `ord-781` in a session. Next, it calls `POST /confirm` without specifying an order. On a new server, the session existed only in the old machine's RAM.
 
-**Câu hỏi:** Vấn đề nằm ở HTTP hay cách thiết kế ứng dụng?
+**Question:** Is the problem in HTTP or in the application design?
 
-**Giải thích:** Là **phụ thuộc trạng thái phiên cục bộ** do ứng dụng lựa chọn. HTTP vẫn truyền request hợp lệ, nhưng kiến trúc không thể xử lý độc lập trên máy khác nếu không có session affinity/kho dùng chung hoặc thay đổi hợp đồng để gửi ID tài nguyên rõ ràng.
+**Explanation:** It is a **dependency on local session state** chosen by the application. HTTP delivers valid requests, yet the architecture cannot process them independently on another machine without session affinity, shared storage, or updating the contract to pass the resource ID explicitly.
 
-### Tình huống C: retry sau timeout
+### Scenario C: Retry After Timeout
 
-Client dùng `POST /v1/orders` để tạo đơn. Server đã commit nhưng response bị mất. Client định gửi lại cùng body mà không có khóa chống trùng.
+A client uses `POST /v1/orders` to create an order. The server committed, yet the response was lost. The client plans to resend the exact same body without a deduplication key.
 
-**Câu hỏi:** “HTTP stateless” có bảo đảm đơn không bị tạo hai lần?
+**Question:** Does "HTTP statelessness" guarantee the order will not be created twice?
 
-**Giải thích:** Không. Stateless không phải cơ chế đảm bảo exactly-once. Cần idempotency theo hợp đồng hoặc API tra cứu kết quả bằng định danh nghiệp vụ duy nhất.
+**Explanation:** No. Statelessness does not guarantee exactly-once execution. Contract-level idempotency or a lookup API using a unique business identifier is required.
 
-### Tình huống D: JWT và quyền thay đổi
+### Scenario D: JWT and Changed Permissions
 
-Một token JWT chưa hết hạn được client gửi mỗi request, nhưng người dùng vừa bị thu hồi quyền xem đơn hàng.
+An unexpired JWT is sent on every request by a client, yet the user's permission to view orders was just revoked.
 
-**Câu hỏi:** Nếu xác thực chữ ký JWT thành công, có thể mặc định cho phép xem đơn không?
+**Question:** If JWT signature verification succeeds, can viewing orders be allowed by default?
 
-**Giải thích:** Không. Hệ thống phải áp dụng chính sách quyền đã thiết kế. Có thể cần kiểm tra quyền hiện hành, cách thu hồi token hoặc chấp nhận một cửa sổ hiệu lực được xác định rõ; chỉ xác minh chữ ký không trả lời đầy đủ câu hỏi phân quyền.
+**Explanation:** No. The system must enforce its designed authorization policy. It may need current permission lookups, token revocation, or an explicitly accepted validity window; verifying a signature alone does not answer authorization completely.
 
-## 14. Checklist khi thiết kế HTTP API theo hướng stateless
+## 14. Checklist for Designing Stateless-Oriented HTTP APIs
 
-- [ ] Mỗi request có đủ định danh tài nguyên, dữ liệu và ngữ cảnh xác thực cần thiết.
-- [ ] Server phân biệt rõ **trạng thái tài nguyên** và **trạng thái phiên tương tác**.
-- [ ] Quy trình nhiều bước có ID/trạng thái công bố và cách tiếp tục sau gián đoạn.
-- [ ] Không phụ thuộc việc request tiếp theo đến đúng instance hoặc cùng kết nối, trừ khi đó là một ràng buộc có chủ ý được chấp thuận và tài liệu hóa.
-- [ ] Nếu dùng cookie/session, có chính sách TTL, lưu trữ, bảo vệ cookie, CSRF và phục hồi khi session hết hạn.
-- [ ] Nếu dùng bearer/JWT, có kiểm tra chữ ký/claim và phân quyền hiện hành phù hợp.
-- [ ] Thao tác ghi có quy tắc chống trùng, kiểm tra điều kiện cập nhật và tra cứu kết quả sau timeout.
-- [ ] Cache/ETag có chính sách đúng về độ mới, quyền truy cập và dữ liệu nhạy cảm.
-- [ ] Rate limit, timeout, retry và cách xử lý 429/503/504 được công bố rõ.
-- [ ] Mã HTTP và payload lỗi nhất quán để client quyết định hành động mà không suy diễn từ câu chữ.
-- [ ] Log/tracing hỗ trợ theo dõi request mà không coi request ID là thông tin xác thực.
-- [ ] Có kiểm thử load balancing, request sau timeout, race condition và thay đổi trạng thái nghiệp vụ.
+- [ ] Every request contains all necessary resource identifiers, data, and authentication context.
+- [ ] The server clearly separates **resource state** from **interaction session state**.
+- [ ] Multi-step workflows expose explicit IDs/states and recovery steps after interruptions.
+- [ ] Requests do not rely on landing on the same instance or same connection, unless intentionally accepted and documented as a constraint.
+- [ ] If cookies/sessions are used, TTL, storage, cookie flags, CSRF defense, and expiration recovery policies exist.
+- [ ] If bearer/JWT tokens are used, signature/claim validation and current authorization checks are enforced appropriately.
+- [ ] Write operations define deduplication rules, update preconditions, and post-timeout status lookup.
+- [ ] Caching/ETags have proper policies for freshness, access control, and sensitive data.
+- [ ] Rate limits, timeouts, retries, and handling of 429/503/504 are clearly published.
+- [ ] HTTP codes and error payloads are consistent so clients act deterministically without parsing prose wording.
+- [ ] Logs/tracing track requests without treating request IDs as authentication credentials.
+- [ ] Tested against load balancing, post-timeout requests, race conditions, and business state transitions.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**HTTP stateless** nói rằng giao thức không tự duy trì một phiên nghiệp vụ giữa các request. **REST stateless** là ràng buộc kiến trúc chặt hơn về việc mỗi request mang đủ ngữ cảnh tương tác, trong khi server vẫn có thể lưu tài nguyên và dữ liệu nghiệp vụ. **Kết nối mạng, session đăng nhập, token, giỏ hàng, đơn hàng, cache, idempotency và bộ đếm giới hạn** là những loại trạng thái khác nhau cần được hiểu đúng theo tầng.
+**HTTP statelessness** means the protocol does not inherently maintain a business session between requests. **REST statelessness** is a stricter architectural constraint requiring every request to carry complete interaction context, while the server still stores resources and business data. **Network connections, login sessions, tokens, carts, orders, caches, idempotency records, and rate-limit counters** are distinct kinds of state that must be understood at their respective layers.
 
-Thiết kế API tích hợp tốt không tìm cách “xóa hết trạng thái”, mà xác định **trạng thái nào tồn tại, ai sở hữu, được nhận diện bằng gì, sống bao lâu và phục hồi thế nào**. Khi các quy tắc đó rõ ràng, client và server có thể xử lý request–response, lỗi, retry, bảo mật, hiệu năng và thay đổi phiên bản một cách có thể dự đoán.
+Good integration API design does not try to "eliminate all state"; it decides **which state exists, who owns it, how it is identified, how long it lives, and how it recovers**. When those rules are explicit, clients and servers handle request–response flows, errors, retries, security, performance, and version changes predictably.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*); RFC 9111 (*HTTP Caching*); RFC 6265 (*HTTP State Management Mechanism*, cookie); RFC 9457 (*Problem Details for HTTP APIs*); Roy T. Fielding, *Architectural Styles and the Design of Network-based Software Architectures*, Chương 5 (REST). Endpoint, chính sách và dữ liệu trong bài là ví dụ minh họa, cần xác nhận lại với hợp đồng API thực tế.
+**Reference reading:** RFC 9110 (*HTTP Semantics*); RFC 9111 (*HTTP Caching*); RFC 6265 (*HTTP State Management Mechanism*, cookies); RFC 9457 (*Problem Details for HTTP APIs*); Roy T. Fielding, *Architectural Styles and the Design of Network-based Software Architectures*, Chapter 5 (REST). Endpoints, policies, and data in this lesson are illustrative examples and should be verified against actual API contracts.

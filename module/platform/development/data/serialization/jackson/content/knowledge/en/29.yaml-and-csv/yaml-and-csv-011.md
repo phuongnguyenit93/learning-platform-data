@@ -1,17 +1,17 @@
-# Kiểm thử khả năng nhập lại và tương tác với công cụ bên ngoài
+# Testing Re-Importability and Interoperability with External Tools
 
-Một file YAML hoặc CSV được Jackson ghi ra chưa chắc đã dùng được trong hệ thống khác. File có thể đọc lại bằng chính mapper vừa ghi nhưng vẫn gây lỗi với Python, pandas, Excel, LibreOffice, một ETL tool hoặc parser của đối tác. Nguyên nhân thường nằm ở những chi tiết mà phép serialize đơn lẻ không kiểm tra: header CSV, thứ tự cột, kiểu scalar YAML, null và chuỗi rỗng, dấu phân cách, quoting, encoding, định dạng ngày giờ, độ chính xác số và quy tắc xử lý field lạ.
+A YAML or CSV file written by Jackson is not guaranteed to work in another system. A file might read back fine using the same mapper that wrote it yet fail in Python, pandas, Excel, LibreOffice, an ETL tool, or a partner's parser. Causes usually lie in details that isolated serialization tests do not check: CSV headers, column order, YAML scalar types, null and empty strings, delimiters, quoting, encoding, date/time formatting, numeric precision, and unknown-field rules.
 
-Vì vậy, kiểm thử YAML/CSV cần xem **khả năng nhập lại và tương tác với consumer bên ngoài là một phần của hợp đồng dữ liệu**. Round-trip test giúp phát hiện việc Jackson không đọc lại được output của chính nó; interoperability test xác nhận công cụ khác hiểu file theo cùng ý nghĩa; compatibility test bảo đảm thay đổi model hoặc thư viện không âm thầm làm hỏng file đã phát hành.
+Therefore, testing YAML/CSV must treat **re-importability and interoperability with external consumers as part of the data contract**. Round-trip tests catch cases where Jackson cannot read its own output; interoperability tests verify that external tools interpret the file with the same meaning; compatibility tests ensure model or library changes do not silently break previously published files.
 
-Bài này trình bày cách xây dựng các kiểm thử đó với Jackson YAML và CSV, cách kiểm tra giá trị thay vì phụ thuộc vào định dạng văn bản không ổn định, cách tạo fixture thực tế cho công cụ ngoài và các trường hợp biên thường bị bỏ sót.
+This lesson explains how to build those tests with Jackson YAML and CSV, how to verify values without depending on unstable textual formatting, how to create realistic fixtures for external tools, and common edge cases that are often missed.
 
-## 1. Round-trip test kiểm tra điều gì?
+## 1. What does a round-trip test verify?
 
-Một round-trip cơ bản có hai bước:
+A basic round-trip has two steps:
 
-1. Serialize object Java thành YAML hoặc CSV.
-2. Deserialize nội dung vừa ghi trở lại kiểu Java.
+1. Serialize a Java object into YAML or CSV.
+2. Deserialize the written content back into the Java type.
 
 ~~~text
 Java object
@@ -29,7 +29,7 @@ Restored Java object
 Assertions
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 String yaml = yamlMapper.writeValueAsString(original);
@@ -39,54 +39,54 @@ assertEquals(original.getId(), restored.getId());
 assertEquals(original.getName(), restored.getName());
 ~~~
 
-Round-trip test có thể phát hiện:
+Round-trip tests can uncover:
 
-- Property bị bỏ khỏi output.
-- Tên field ghi ra không khớp với tên reader mong đợi.
-- Kiểu số hoặc ngày giờ bị chuyển đổi sai.
-- Enum không thể đọc lại.
-- Null và empty bị nhập nhằng.
-- CSV schema ghi thiếu hoặc đảo cột.
-- Collection/map không được biểu diễn theo cách consumer hiểu.
-- Cấu hình serialize và deserialize không đồng bộ.
+- Properties omitted from output.
+- Written field names not matching names expected by the reader.
+- Incorrectly converted numbers or dates/times.
+- Enums that fail to deserialize.
+- Null and empty values getting confused.
+- CSV schemas omitting or swapping columns.
+- Collections/maps represented in ways the consumer cannot parse.
+- Mismatched serialization and deserialization configurations.
 
-Tuy nhiên, round-trip chỉ chứng minh rằng một mapper có thể đọc output của chính nó trong cùng cấu hình. Nó chưa chứng minh output tuân thủ dialect CSV hoặc semantics YAML mà công cụ khác sử dụng.
+However, a round-trip only proves that one mapper can read its own output under the same configuration. It does not prove the output follows CSV dialects or YAML semantics used by external tools.
 
-## 2. Phân biệt round-trip, interoperability và compatibility
+## 2. Distinguishing round-trip, interoperability, and compatibility
 
-Ba loại test này có mục tiêu khác nhau:
+These three test types have different objectives:
 
-| Loại test | Câu hỏi cần trả lời | Ví dụ |
+| Test type | Question to answer | Example |
 |---|---|---|
-| Round-trip | Jackson có đọc lại được dữ liệu Jackson vừa ghi không? | Object → CSV → Object |
-| Interoperability | Công cụ khác có hiểu file theo đúng ý nghĩa không? | Jackson CSV → pandas DataFrame |
-| Compatibility | File cũ và model mới có còn tương thích không? | Fixture từ phiên bản trước → DTO hiện tại |
+| Round-trip | Can Jackson read back the data Jackson just wrote? | Object → CSV → Object |
+| Interoperability | Do other tools understand the file with the right meaning? | Jackson CSV → pandas DataFrame |
+| Compatibility | Are older files and newer models still compatible? | Previous version fixture → current DTO |
 
-Một bộ kiểm thử tốt nên có cả ba khi YAML/CSV được dùng để trao đổi qua ranh giới hệ thống.
+A solid test suite should cover all three when YAML/CSV crosses system boundaries.
 
-### 2.1. Vì sao round-trip có thể tạo cảm giác an toàn giả?
+### 2.1. Why round-trip tests can create a false sense of security
 
-Giả sử producer và consumer cùng dùng một schema CSV có thứ tự cột sai so với hợp đồng bên ngoài. Jackson ghi theo schema đó và Jackson đọc lại theo đúng schema đó; test vẫn pass. Nhưng đối tác dùng header theo tên hoặc dùng thứ tự cột đã công bố có thể đọc nhầm dữ liệu.
+Suppose producer and consumer share a CSV schema whose column order violates the external contract. Jackson writes with that schema and Jackson reads back with that exact schema; the test passes. Yet a partner using header names or the published column order misreads the data.
 
-Tương tự, YAML có thể được Jackson đọc lại nhưng một thư viện YAML khác diễn giải scalar như `yes`, `no`, `on`, `off` theo quy tắc khác. Một round-trip nội bộ không phát hiện được sự khác biệt này.
+Similarly, YAML can be read back by Jackson while another YAML library interprets scalars such as `yes`, `no`, `on`, and `off` differently. An internal round-trip test will not detect that discrepancy.
 
-Vì vậy, hãy kiểm tra output với ít nhất một consumer độc lập khi file được trao đổi ra ngoài ứng dụng.
+Thus, verify output with at least one independent consumer when files are exchanged outside the application.
 
-## 3. Xây dựng test fixture ổn định
+## 3. Building stable test fixtures
 
-Fixture là file YAML/CSV mẫu được lưu cùng test để đại diện cho hợp đồng đã phát hành.
+A fixture is a sample YAML/CSV file stored with tests to represent a published contract.
 
-Một fixture tốt nên:
+A good fixture should:
 
-- Dùng dữ liệu thực tế nhưng không chứa bí mật hoặc thông tin cá nhân thật.
-- Bao gồm giá trị bình thường và các trường hợp biên.
-- Có encoding được xác định rõ, thường là UTF-8.
-- Ghi nhận quy tắc line ending và header CSV nếu chúng thuộc hợp đồng.
-- Có tên thể hiện mục đích, ví dụ `payments-v1.csv` hoặc `user-config-v2.yaml`.
-- Được đọc từ classpath hoặc test resources thay vì dựng lại hoàn toàn bằng string trong từng test.
-- Có nguồn gốc và version rõ nếu được tạo bởi hệ thống bên ngoài.
+- Use realistic data without containing real secrets or personal information.
+- Cover normal values and edge cases.
+- Have a clearly defined encoding, typically UTF-8.
+- Document line-ending and CSV header rules if part of the contract.
+- Have a purposeful name, such as `payments-v1.csv` or `user-config-v2.yaml`.
+- Be loaded from classpath or test resources instead of being rebuilt solely as inline strings in every test.
+- Have clear provenance and version if produced by an external system.
 
-Ví dụ cấu trúc thư mục:
+Example directory structure:
 
 ~~~text
 src/test/resources/
@@ -100,28 +100,28 @@ src/test/resources/
       payments-quoted-fields.csv
 ~~~
 
-Fixture giúp kiểm tra những file đã tồn tại ngoài production. Khi model hoặc Jackson được nâng cấp, test sẽ phát hiện nếu ứng dụng không còn đọc được định dạng cũ.
+Fixtures help verify files already existing in production. When models or Jackson are upgraded, tests catch regressions if the application can no longer read older formats.
 
-### 3.1. Fixture là hợp đồng, không phải snapshot tùy tiện
+### 3.1. Fixtures are contracts, not arbitrary snapshots
 
-Không nên cập nhật fixture chỉ để làm test pass sau khi thay đổi serializer. Trước khi thay fixture, xác định thay đổi đó là:
+Do not update a fixture merely to make a test pass after changing a serializer. Before changing a fixture, determine whether the change is:
 
-- Sửa lỗi implementation nhưng giữ nguyên contract.
-- Thay đổi contract có chủ đích.
-- Thay đổi formatting nhưng không thay đổi semantic value.
-- Thay đổi làm mất tương thích với consumer cũ.
+- An implementation bug fix that preserves the contract.
+- An intentional contract change.
+- A formatting change that leaves semantic values unchanged.
+- A change that breaks backward compatibility with older consumers.
 
-Nếu contract thay đổi, cần versioning và kế hoạch migration thay vì chỉ ghi đè file fixture cũ.
+If the contract changes, apply versioning and a migration plan instead of overwriting old fixture files.
 
-## 4. Kiểm thử YAML round-trip với Jackson
+## 4. Testing YAML round-trips with Jackson
 
-Jackson YAML nằm trong module `jackson-dataformat-yaml`. Có thể tạo mapper bằng YAMLFactory:
+Jackson YAML resides in the `jackson-dataformat-yaml` module. A mapper can be created with YAMLFactory:
 
 ~~~java
 ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory());
 ~~~
 
-Nếu model dùng các kiểu `java.time`, đăng ký JavaTimeModule như với Jackson Databind:
+If models use `java.time` types, register JavaTimeModule as with Jackson Databind:
 
 ~~~java
 ObjectMapper yamlMapper = JsonMapper.builder(new YAMLFactory())
@@ -129,7 +129,7 @@ ObjectMapper yamlMapper = JsonMapper.builder(new YAMLFactory())
         .build();
 ~~~
 
-Tùy phiên bản Jackson, builder overload có thể khác; có thể dùng `new ObjectMapper(new YAMLFactory())` rồi đăng ký module trước khi dùng mapper.
+Depending on the Jackson version, builder overloads may differ; you can use `new ObjectMapper(new YAMLFactory())` and register modules before using the mapper.
 
 DTO:
 
@@ -213,11 +213,11 @@ void shouldRoundTripYaml() throws Exception {
 }
 ~~~
 
-Test so sánh giá trị sau khi parse. Nó không yêu cầu YAML output phải có đúng indentation, quote style hoặc thứ tự trình bày như một chuỗi snapshot cố định, trừ khi các chi tiết đó là một phần contract đã công bố.
+The test compares values after parsing. It does not require YAML output to match an exact indentation, quote style, or property layout like a rigid string snapshot, unless those details are part of a published contract.
 
-## 5. Kiểm thử YAML bằng fixture bên ngoài
+## 5. Testing YAML with external fixtures
 
-Một fixture YAML có thể được tạo bởi Python, một công cụ cấu hình hoặc người vận hành. Đọc fixture bằng mapper hiện tại:
+A YAML fixture may come from Python, a configuration tool, or an operator. Read the fixture using the current mapper:
 
 ~~~java
 @Test
@@ -238,15 +238,15 @@ void shouldReadExternalYamlFixture() throws Exception {
 }
 ~~~
 
-Đây là kiểm thử consumer: Jackson phải đọc file đã được tạo ở nơi khác, không phải file do cùng test serialize trước đó.
+This is a consumer test: Jackson must read a file generated elsewhere, not a file serialized earlier in the same test.
 
-Nếu fixture được xuất từ hệ thống bên ngoài, nên lưu một bản nguyên gốc trong test resources. Tránh tự tạo lại fixture bằng Jackson trong bước setup, vì như vậy test sẽ không còn kiểm tra khác biệt giữa các producer.
+If a fixture was exported from an external system, store an original verbatim copy in test resources. Avoid regenerating the fixture using Jackson during test setup, because doing so stops testing differences between producers.
 
-## 6. YAML scalar có thể được diễn giải khác nhau
+## 6. YAML scalars can be interpreted differently
 
-YAML là định dạng có kiểu scalar, nhưng quy tắc nhận diện scalar có thể khác theo phiên bản specification và thư viện parser.
+YAML is a format with typed scalars, yet scalar recognition rules can differ by specification version and parser library.
 
-Những giá trị dễ gây nhầm:
+Commonly confused values:
 
 ~~~yaml
 enabled: yes
@@ -259,9 +259,9 @@ empty: ""
 nothing: null
 ~~~
 
-Một công cụ có thể hiểu `yes/no/on/off` là boolean theo quy tắc YAML cũ, trong khi công cụ khác coi đó là string. Giá trị bắt đầu bằng số 0 có thể bị diễn giải thành kiểu số hoặc mất số 0 đầu. Date-like scalar có thể được parse thành date object thay vì string.
+One tool may treat `yes/no/on/off` as booleans per older YAML rules, while another treats them as strings. Values starting with 0 may be parsed as numbers or lose leading zeros. Date-like scalars may be parsed as date objects instead of strings.
 
-Nếu field là mã định danh, mã bưu chính, số tài khoản hoặc code có số 0 đầu, hãy quote rõ ràng:
+If a field is an identifier, postal code, account number, or code with leading zeros, quote it explicitly:
 
 ~~~yaml
 postalCode: "00123"
@@ -270,16 +270,16 @@ enabledText: "yes"
 releaseLabel: "2025-01-02"
 ~~~
 
-Nếu field thực sự là boolean hoặc number, dùng scalar đúng kiểu:
+If a field is truly a boolean or number, use the properly typed scalar:
 
 ~~~yaml
 enabled: true
 retryCount: 3
 ~~~
 
-### 6.1. Kiểm thử kiểu dữ liệu sau khi đọc
+### 6.1. Testing data types after reading
 
-Không chỉ assert chuỗi output có chứa giá trị. Hãy kiểm tra kiểu Java và giá trị thực:
+Do not merely assert that the output string contains a value. Verify actual Java types and values:
 
 ~~~java
 @Test
@@ -294,29 +294,29 @@ void shouldPreserveIdentifierWithLeadingZeros() throws Exception {
 }
 ~~~
 
-Nếu field được khai báo String, test này bảo đảm số 0 đầu không bị mất do một producer ghi scalar không quote hoặc một consumer suy diễn thành số.
+If the field is declared as String, this test ensures leading zeros are not dropped by a producer writing unquoted scalars or a consumer inferring numbers.
 
-### 6.2. Null và empty trong YAML
+### 6.2. Null and empty in YAML
 
-YAML có thể biểu diễn null bằng `null`, `~` hoặc một số dạng scalar rỗng tùy context. Chuỗi rỗng được quote là giá trị khác:
+YAML can represent null using `null`, `~`, or certain empty scalar forms depending on context. A quoted empty string is a different value:
 
 ~~~yaml
 nickname: null
 description: ""
 ~~~
 
-Trong DTO, null và empty string có thể mang ý nghĩa nghiệp vụ khác nhau. Hãy có fixture cho cả hai và assert riêng:
+In a DTO, null and empty string can carry distinct business meanings. Keep fixtures for both and assert them separately:
 
 ~~~java
 assertNull(config.getNickname());
 assertEquals("", config.getDescription());
 ~~~
 
-Không nên giả định mọi công cụ YAML sẽ giữ nguyên semantics nếu field không được quote hoặc nếu schema của công cụ ngoài áp dụng default value.
+Do not assume every YAML tool preserves these semantics if fields are unquoted or if an external tool's schema applies default values.
 
-## 7. YAML aliases, anchors và tags
+## 7. YAML aliases, anchors, and tags
 
-YAML hỗ trợ anchors và aliases để tái sử dụng node:
+YAML supports anchors and aliases to reuse nodes:
 
 ~~~yaml
 defaults: &defaults
@@ -328,17 +328,17 @@ serviceA:
   name: alpha
 ~~~
 
-Không phải mọi parser hoặc công cụ xử lý YAML đều hỗ trợ merge key theo cùng cách. Jackson YAML, SnakeYAML và các công cụ khác có thể khác nhau theo version và cấu hình. Nếu file là hợp đồng trao đổi rộng, nên cân nhắc tránh các tính năng phụ thuộc parser như merge key hoặc anchors phức tạp.
+Not every YAML parser or tool supports merge keys identically. Jackson YAML, SnakeYAML, and other tools can differ by version and configuration. For broadly exchanged files, consider avoiding parser-dependent features like merge keys or complex anchors.
 
-YAML còn có explicit tags. Tag có thể biểu diễn kiểu đặc biệt và một số thư viện cho phép custom constructor. Không nên chấp nhận arbitrary tags hoặc object construction từ YAML không tin cậy. Dùng model rõ ràng, giới hạn tag cần thiết và kiểm tra cấu hình parser của phiên bản SnakeYAML mà Jackson YAML sử dụng.
+YAML also has explicit tags. Tags can denote special types, and some libraries permit custom constructors. Do not accept arbitrary tags or object construction from untrusted YAML. Use explicit models, restrict required tags, and check parser configuration for the SnakeYAML version used by Jackson YAML.
 
-Interoperability test nên bao gồm fixture có anchor/alias nếu contract cho phép, hoặc xác nhận ứng dụng từ chối chúng nếu không hỗ trợ.
+Interoperability tests should include fixtures with anchors/aliases if allowed by the contract, or confirm the application rejects them if unsupported.
 
-## 8. YAML và thay đổi field theo thời gian
+## 8. YAML and field changes over time
 
-Một file cấu hình cũ có thể không chứa property mới. Khi đọc, Jackson sẽ để giá trị Java mặc định hoặc giá trị initializer tùy cách tạo object và binding.
+An older configuration file may omit new properties. When reading, Jackson leaves Java defaults or initializer values depending on object creation and binding.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ServiceConfig {
@@ -349,48 +349,48 @@ public class ServiceConfig {
 }
 ~~~
 
-Fixture cũ:
+Old fixture:
 
 ~~~yaml
 name: worker
 ~~~
 
-Nếu property `retries` không xuất hiện, test nên xác nhận default mong muốn:
+If the `retries` property is absent, tests should confirm the intended default:
 
 ~~~java
 assertEquals(3, config.getRetries());
 ~~~
 
-Ngược lại, nếu property mới bắt buộc phải có, cần validation rõ ràng sau binding hoặc dùng creator/required property phù hợp. Đừng để thiếu field quan trọng âm thầm trở thành `0`, `false` hoặc null.
+Conversely, if a new property is mandatory, perform explicit validation after binding or use an appropriate creator/required property configuration. Do not let missing critical fields silently turn into `0`, `false`, or null.
 
 ### 8.1. Unknown YAML properties
 
-Nếu YAML chứa field mới mà DTO cũ không biết, behavior phụ thuộc `FAIL_ON_UNKNOWN_PROPERTIES` và annotation/configuration tương ứng.
+If YAML contains a new field unknown to an older DTO, behavior depends on `FAIL_ON_UNKNOWN_PROPERTIES` and corresponding annotations/configuration.
 
-Có ba chiến lược:
+There are three strategies:
 
-- Strict: từ chối field lạ để phát hiện file sai version.
-- Tolerant: bỏ qua field lạ để consumer cũ có thể đọc subset.
-- Preserve: lưu field lạ trong Map/JsonNode-like structure để round-trip hoặc chuyển tiếp.
+- Strict: reject unknown fields to detect mismatched file versions.
+- Tolerant: ignore unknown fields so older consumers can read a subset.
+- Preserve: store unknown fields in a Map/JsonNode-like structure for round-trip or forwarding.
 
-Test cần xác nhận chính sách đã chọn. Nếu tắt unknown-property failure, hãy có test để chứng minh field lạ không làm hỏng phần dữ liệu đã biết.
+Tests must verify the chosen policy. If unknown-property failure is disabled, add tests proving unknown fields do not corrupt known data.
 
-## 9. CSV cần schema tường minh
+## 9. CSV requires an explicit schema
 
-CSV không mang type metadata phong phú như YAML. Một file thường chỉ là hàng và cột văn bản, vì vậy consumer cần biết:
+CSV does not carry rich type metadata like YAML. A file is usually just text rows and columns, so consumers need to know:
 
-- Tên cột.
-- Thứ tự cột.
-- Dấu phân cách.
-- Quote character và escaping.
-- Có header hay không.
-- Quy tắc encoding và line ending.
-- Cách biểu diễn null/empty.
-- Kiểu dữ liệu của từng cột.
+- Column names.
+- Column order.
+- Delimiter.
+- Quote character and escaping.
+- Whether a header exists.
+- Encoding and line-ending rules.
+- Null/empty representation.
+- Data type of each column.
 
-Jackson CSV cung cấp CsvMapper và CsvSchema để mô tả cấu trúc.
+Jackson CSV provides CsvMapper and CsvSchema to describe structure.
 
-Ví dụ model phẳng:
+Example flat model:
 
 ~~~java
 public class PaymentRow {
@@ -402,7 +402,7 @@ public class PaymentRow {
     public PaymentRow() {
     }
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
@@ -420,7 +420,7 @@ CsvSchema schema = CsvSchema.builder()
         .build();
 ~~~
 
-Ghi nhiều record:
+Writing multiple records:
 
 ~~~java
 StringWriter output = new StringWriter();
@@ -432,7 +432,7 @@ try (SequenceWriter sequence = csvMapper.writer(schema)
 String csv = output.toString();
 ~~~
 
-Đọc theo header:
+Reading by header:
 
 ~~~java
 CsvSchema readSchema = CsvSchema.emptySchema().withHeader();
@@ -446,11 +446,11 @@ try (MappingIterator<PaymentRow> iterator =
 }
 ~~~
 
-Với schema có header, tên cột trong file được dùng để ánh xạ property. Nếu contract yêu cầu thứ tự cột cố định, test cả header lẫn thứ tự output.
+With a header-enabled schema, column names in the file map to properties. If the contract mandates fixed column order, test both the header and output order.
 
-## 10. Kiểm thử CSV round-trip
+## 10. Testing CSV round-trips
 
-Ví dụ test:
+Example test:
 
 ~~~java
 @Test
@@ -505,25 +505,25 @@ void shouldRoundTripCsvWithHeader() throws Exception {
 }
 ~~~
 
-Với `BigDecimal`, dùng compareTo nếu scale không phải một phần contract. Nếu scale có ý nghĩa, ví dụ số tiền luôn phải có hai chữ số thập phân, hãy assert scale riêng hoặc kiểm tra representation output.
+With `BigDecimal`, use compareTo if scale is not part of the contract. If scale matters—for example, monetary amounts must always have two decimal places—assert scale separately or check output string representation.
 
-### 10.1. Header là một phần của contract
+### 10.1. Headers are part of the contract
 
-Một header như:
+A header like:
 
 ~~~csv
 id,amount,currency,status
 ~~~
 
-khác với:
+differs from:
 
 ~~~csv
 amount,id,status,currency
 ~~~
 
-Nếu consumer ánh xạ theo header, thứ tự có thể không ảnh hưởng đến binding nhưng vẫn có thể quan trọng với công cụ chỉ đọc theo vị trí. Nếu file không có header, thứ tự cột trở thành yêu cầu bắt buộc.
+If consumers map by header, order may not affect binding yet can still matter to tools reading strictly by position. If a file has no header, column order becomes mandatory.
 
-Test nên xác nhận chính xác header được ghi ra:
+Tests should verify the exact header written:
 
 ~~~java
 String firstLine = csv.lines().findFirst().orElseThrow();
@@ -531,20 +531,20 @@ String firstLine = csv.lines().findFirst().orElseThrow();
 assertEquals("id,amount,currency,status", firstLine);
 ~~~
 
-Chỉ dùng assertion chính xác như trên khi delimiter, line ending và header order đã được chốt trong contract.
+Use an exact assertion like this only when delimiter, line ending, and header order are locked in the contract.
 
-## 11. CSV quoting và escaping
+## 11. CSV quoting and escaping
 
-CSV cần xử lý đúng các giá trị có:
+CSV must properly handle values containing:
 
-- Dấu phân cách, ví dụ dấu phẩy.
-- Dấu quote.
-- Ký tự xuống dòng.
-- Dấu cách ở đầu/cuối.
+- Delimiters, such as commas.
+- Quote characters.
+- Newline characters.
+- Leading/trailing spaces.
 - Unicode.
-- Chuỗi rỗng.
+- Empty strings.
 
-Ví dụ dữ liệu:
+Example data:
 
 ~~~text
 id=P-003
@@ -554,22 +554,22 @@ comment=Line one
 Line two
 ~~~
 
-CSV cần quote field chứa delimiter, quote hoặc newline. Dấu quote bên trong field thường được escape bằng cách lặp đôi:
+CSV must quote fields containing delimiters, quotes, or newlines. Quotes inside a field are typically escaped by doubling:
 
 ~~~csv
 id,description,note
 P-003,"Transfer, urgent","Customer said ""send today"""
 ~~~
 
-Không nên tự nối string bằng dấu phẩy:
+Do not concatenate strings with commas manually:
 
 ~~~java
 String line = id + "," + description + "," + note;
 ~~~
 
-Cách đó sẽ làm hỏng record nếu description chứa dấu phẩy hoặc newline. Dùng CsvMapper/CsvSchema để serializer xử lý quoting theo dialect đã chọn.
+That corrupts records if description contains commas or newlines. Use CsvMapper/CsvSchema so the serializer handles quoting per the chosen dialect.
 
-### 11.1. Kiểm thử ký tự đặc biệt
+### 11.1. Testing special characters
 
 ~~~java
 @Test
@@ -597,25 +597,25 @@ void shouldRoundTripQuotedCsvFields() throws Exception {
 }
 ~~~
 
-Ví dụ này dùng field status để minh họa text có dấu phẩy và quote; trong model thực tế, hãy đặt vào cột mô tả phù hợp. Quan trọng là test round-trip chính giá trị có ký tự đặc biệt, không chỉ assert output có dấu quote.
+This example uses the status field to illustrate text with commas and quotes; in a real model, place it in an appropriate description column. The key is round-trip testing the exact value with special characters, rather than only asserting that quotes appear in output.
 
-### 11.2. Newline bên trong một CSV field
+### 11.2. Newlines inside a CSV field
 
-CSV cho phép field có newline nếu field được quote đúng. Vì thế, số dòng vật lý trong file không nhất thiết bằng số record. Không nên đếm record bằng cách gọi split("\\n") hoặc đọc từng dòng text rồi coi mỗi dòng là một row CSV.
+CSV allows fields with newlines if properly quoted. Therefore, physical line count in a file does not necessarily equal record count. Do not count records by calling split("\\n") or reading lines of text and treating each line as a CSV row.
 
-Dùng CSV parser hiểu quoting để đọc record. Nếu ứng dụng cần streaming, dùng MappingIterator hoặc parser tương ứng thay vì tự chia chuỗi theo newline.
+Use a quote-aware CSV parser to read records. If the application needs streaming, use MappingIterator or an equivalent parser instead of splitting strings on newlines.
 
-## 12. Null và empty trong CSV
+## 12. Null and empty in CSV
 
-CSV không có một kiểu null tiêu chuẩn phổ quát. Một ô rỗng có thể có nghĩa:
+CSV has no universal standard null type. A blank cell can mean:
 
-- Giá trị null.
-- Chuỗi rỗng.
-- Không có dữ liệu.
-- Giá trị chưa được cung cấp.
-- Giá trị cần giữ nguyên mặc định.
+- A null value.
+- An empty string.
+- No data.
+- Value not yet provided.
+- Value to keep as default.
 
-Hai biểu diễn:
+Two representations:
 
 ~~~csv
 id,note
@@ -623,68 +623,68 @@ P-001,
 P-002,""
 ~~~
 
-có thể bị các công cụ diễn giải khác nhau. Một số parser coi cả hai là empty string; một số pipeline có thể coi ô không quote là null hoặc missing.
+may be interpreted differently by different tools. Some parsers treat both as empty strings; some pipelines treat unquoted blanks as null or missing.
 
-Nếu cần phân biệt null với empty, hãy định nghĩa convention rõ ràng, ví dụ:
+If distinguishing null from empty is necessary, define an explicit convention, for example:
 
-- Dùng một sentinel được escape và bảo đảm không đụng giá trị hợp lệ.
-- Thêm cột trạng thái null riêng.
-- Dùng một định dạng có null semantics rõ hơn như YAML/JSON khi contract cần giữ khác biệt.
-- Quy định empty luôn tương đương null hoặc luôn tương đương empty string, rồi test điều đó.
+- Use an escaped sentinel and guarantee it does not collide with valid values.
+- Add a separate null-status column.
+- Use a format with clearer null semantics such as YAML/JSON when the contract must preserve the distinction.
+- Specify that empty always equals null or always equals empty string, and test it.
 
-Không dựa vào hành vi mặc định của một spreadsheet hoặc ETL tool để suy ra null semantics cho toàn hệ thống.
+Do not rely on the default behavior of a spreadsheet or ETL tool to infer null semantics for the whole system.
 
-## 13. CSV và kiểu dữ liệu
+## 13. CSV and data types
 
-CSV thường đọc mọi cell như text trước khi ứng dụng chuyển sang kiểu đích. Điều này tạo ra các điểm cần kiểm thử.
+CSV typically reads every cell as text before the application converts to target types. This creates points that need testing.
 
-### 13.1. Số nguyên lớn
+### 13.1. Large integers
 
-Một số công cụ spreadsheet có thể tự chuyển chuỗi số dài thành dạng scientific notation hoặc làm tròn độ chính xác. Nếu cột là mã định danh, hãy coi nó là string, không phải số.
+Some spreadsheet tools automatically convert long digit strings into scientific notation or round precision. If a column is an identifier, treat it as a string, not a number.
 
-Ví dụ:
+Example:
 
 ~~~csv
 accountCode
 000012345678901234
 ~~~
 
-Nếu consumer tự suy diễn thành numeric, số 0 đầu có thể mất và số chữ số có thể bị thay đổi. Với ID, mã bưu chính, số tài khoản và mã sản phẩm, khai báo cột là text trong quy trình import của công cụ ngoài.
+If consumers auto-infer numeric types, leading zeros can be stripped and digits altered. For IDs, postal codes, account numbers, and product codes, declare the column as text in external tool import processes.
 
-### 13.2. Decimal và dấu thập phân
+### 13.2. Decimals and decimal separators
 
-Một số môi trường dùng dấu chấm làm decimal separator, môi trường khác dùng dấu phẩy. CSV có delimiter dấu phẩy có thể xung đột với locale dùng dấu phẩy cho decimal.
+Some environments use a dot as the decimal separator, while others use a comma. Comma-delimited CSV can conflict with locales using commas for decimals.
 
-Hãy xác định:
+Specify:
 
-- Decimal separator luôn là dấu chấm hay theo locale?
-- Grouping separator có xuất hiện không?
-- Số âm được biểu diễn ra sao?
-- Có giữ trailing zero không?
-- Consumer có tự parse theo locale máy không?
+- Is the decimal separator always a dot, or locale-dependent?
+- Are grouping separators present?
+- How are negative numbers represented?
+- Are trailing zeros preserved?
+- Do consumers auto-parse using machine locale?
 
-Đối với file trao đổi máy-máy, dùng biểu diễn canonical và không thêm grouping separator thường dễ tương thích hơn. Kiểm tra decimal bằng BigDecimal thay vì double để tránh sai số nhị phân.
+For machine-to-machine exchange files, using canonical representation without grouping separators improves compatibility. Check decimals with BigDecimal rather than double to avoid binary rounding errors.
 
-### 13.3. Ngày và giờ
+### 13.3. Dates and times
 
-CSV không có kiểu date/time. Một cột thời gian cần format đã thống nhất, thường là ISO-8601:
+CSV has no date/time type. A temporal column requires an agreed format, typically ISO-8601:
 
 ~~~csv
 id,createdAt
 P-001,2025-01-02T10:15:30Z
 ~~~
 
-Nếu chỉ có local date/time mà không có timezone, cần quy định timezone hoặc semantics rõ. Không để consumer tự đoán timezone theo máy đang mở file.
+If only a local date/time without timezone is present, define the timezone or semantics explicitly. Never let consumers guess the timezone based on the machine opening the file.
 
-Với các kiểu java.time, đăng ký JavaTimeModule khi cần và cấu hình format thống nhất. Interoperability test nên đọc fixture do công cụ ngoài xuất để xác nhận format thực tế được chấp nhận.
+For java.time types, register JavaTimeModule when needed and configure a uniform format. Interoperability tests should read fixtures exported by external tools to verify accepted formats.
 
-## 14. CSV column order và header evolution
+## 14. CSV column order and header evolution
 
-Nếu thêm property mới vào DTO, schema CSV không nhất thiết tự thay đổi theo cách mong muốn. Khi dùng CsvSchema tường minh, chỉ các cột được khai báo mới được ghi.
+Adding a new property to a DTO does not necessarily change the CSV schema as expected. With an explicit CsvSchema, only declared columns are written.
 
-Điều này có thể là lợi thế vì wire format không tự thay đổi khi thêm field Java. Nhưng nó cũng có nghĩa field mới sẽ không xuất hiện nếu schema chưa được cập nhật.
+This can be an advantage because the wire format does not silently shift when Java fields are added. However, it also means new fields will not appear unless the schema is updated.
 
-Nên quản lý schema như một contract có version:
+Manage schemas as versioned contracts:
 
 ~~~text
 payments-v1.csv
@@ -694,17 +694,17 @@ payments-v2.csv
 id,amount,currency,status,channel
 ~~~
 
-Khi consumer cũ đọc file mới:
+When an old consumer reads a new file:
 
-- Nếu có header và bỏ qua cột lạ, có thể tiếp tục đọc subset.
-- Nếu strict unknown column, cần từ chối và yêu cầu version phù hợp.
-- Nếu không có header, thêm cột giữa file có thể làm lệch mọi cột phía sau.
+- If header-enabled and unknown columns are ignored, it can continue reading a subset.
+- If strict on unknown columns, it should reject and request the matching version.
+- Without headers, inserting a column mid-file shifts all subsequent columns.
 
-Không nên thay đổi thứ tự cột trong file không header mà không tăng version.
+Do not change column order in headerless files without incrementing the version.
 
-## 15. CSV có nested object hoặc collection
+## 15. CSV with nested objects or collections
 
-CSV là bảng hai chiều, không biểu diễn trực tiếp object graph như YAML/JSON. Khi DTO có nested object:
+CSV is a two-dimensional table and does not directly represent object graphs like YAML/JSON. When a DTO has nested objects:
 
 ~~~java
 public class Customer {
@@ -719,18 +719,18 @@ public class Order {
 }
 ~~~
 
-cần chọn một quy ước:
+choose a convention:
 
-1. Flatten thành cột như `customerId`, `customerName`.
-2. Một order nhiều line thì xuất mỗi line thành một row, lặp các cột order-level.
-3. Tách thành nhiều file CSV có khóa liên kết.
-4. Đóng gói nested value thành JSON string trong một cột nếu consumer hỗ trợ và contract cho phép.
+1. Flatten into columns like `customerId`, `customerName`.
+2. For one order with multiple lines, emit one row per line, repeating order-level columns.
+3. Split into multiple CSV files with linking keys.
+4. Pack nested values into a JSON string in one column if consumers support it and the contract allows.
 
-Không nên giả định CsvMapper tự biến nested graph thành một schema relational phù hợp với mọi công cụ. Hãy thiết kế export DTO riêng cho CSV thay vì serialize trực tiếp persistence entity phức tạp.
+Do not assume CsvMapper automatically converts nested graphs into a relational schema suited for every tool. Design dedicated export DTOs for CSV rather than serializing complex persistence entities directly.
 
-### 15.1. Một dòng cho mỗi record hay một dòng cho mỗi child?
+### 15.1. One row per record or one row per child?
 
-Ví dụ order có nhiều line. Có thể dùng bảng:
+Consider an order with multiple lines. A table might look like:
 
 ~~~csv
 orderId,customerId,lineSku,quantity
@@ -738,13 +738,13 @@ ORD-1,CUS-1,SKU-1,2
 ORD-1,CUS-1,SKU-2,1
 ~~~
 
-Consumer hiểu mỗi row là một order line, còn order/customer được lặp theo từng row. Cần ghi rõ grain của bảng: một row đại diện cho order, order line, customer hay một event.
+Consumers interpret each row as an order line, with order/customer repeated on each row. Document the table's grain: whether a row represents an order, an order line, a customer, or an event.
 
-Nếu không định nghĩa grain, consumer có thể đếm order trùng hoặc cộng tổng tiền nhiều lần.
+Without defining grain, consumers may double-count orders or sum amounts multiple times.
 
-## 16. Tương tác với Python và pandas
+## 16. Interoperating with Python and pandas
 
-pandas là một consumer phổ biến của CSV. Ví dụ đọc file:
+pandas is a common consumer of CSV. Example of reading a file:
 
 ~~~python
 import pandas as pd
@@ -759,9 +759,9 @@ df = pd.read_csv(
 )
 ~~~
 
-Dùng dtype rõ ràng giúp giữ mã định danh dưới dạng string. Nếu để pandas tự suy luận, các cột có thể bị chuyển thành số hoặc kiểu khác dựa trên dữ liệu mẫu.
+Specifying explicit dtypes keeps identifiers as strings. Letting pandas auto-infer types can turn columns into numbers or other types based on sample rows.
 
-Khi ghi lại:
+When writing back:
 
 ~~~python
 df.to_csv(
@@ -771,11 +771,11 @@ df.to_csv(
 )
 ~~~
 
-`index=False` tránh thêm một cột index không thuộc schema ban đầu. Encoding cần được chốt với consumer. Nếu pandas ghi thêm index mặc định, Jackson có thể thấy một cột ngoài hợp đồng.
+`index=False` avoids adding an index column outside the original schema. Encoding must be aligned with the consumer. If pandas writes its default index, Jackson may encounter an unexpected extra column.
 
-### 16.1. Test hai chiều giữa Jackson và pandas
+### 16.1. Two-way testing between Jackson and pandas
 
-Một quy trình interoperability test có thể là:
+An interoperability test workflow can look like:
 
 ~~~text
 Java fixture objects
@@ -799,72 +799,72 @@ Jackson CsvMapper reads payments-export.csv
 Assertions on restored DTOs
 ~~~
 
-Test Python nên kiểm tra:
+Python tests should verify:
 
-- Tên và thứ tự cột.
-- Số lượng row.
-- Dtype của ID và decimal.
+- Column names and order.
+- Row count.
+- Dtypes of IDs and decimals.
 - Null/empty behavior.
-- Giá trị có dấu phẩy, quote và Unicode.
-- Không có cột index thừa.
+- Values with commas, quotes, and Unicode.
+- Absence of extra index columns.
 
-Test Java nên đọc file pandas xuất ra bằng cùng schema contract. Nếu môi trường build không cài Python/pandas, có thể chạy interoperability test ở pipeline riêng hoặc dùng file fixture đã được tạo bởi phiên bản pandas đã chốt.
+Java tests should read files exported by pandas using the same schema contract. If the build environment lacks Python/pandas, run interoperability tests in a separate pipeline or use fixtures produced by a pinned pandas version.
 
-### 16.2. CSV không phải spreadsheet workbook
+### 16.2. CSV is not a spreadsheet workbook
 
-Một file .csv không lưu kiểu cell, format number, formula, width hoặc style như .xlsx. Excel có thể tự suy luận kiểu khi mở CSV, nhưng việc hiển thị đúng trên một máy không chứng minh bytes trong file đã giữ nguyên giá trị.
+A .csv file does not store cell types, number formats, formulas, column widths, or styles like .xlsx. Excel may infer types when opening CSV, yet displaying properly on one machine does not prove the bytes in the file preserved exact values.
 
-Nếu consumer cần kiểu cột, công thức hoặc format hiển thị, cân nhắc XLSX thay vì CSV.
+If consumers need column types, formulas, or display formatting, consider XLSX instead of CSV.
 
-## 17. Tương tác với Excel và LibreOffice
+## 17. Interoperating with Excel and LibreOffice
 
-Spreadsheet thường có các hành vi tự động:
+Spreadsheets commonly exhibit automatic behaviors:
 
-- Nhận diện ngày theo locale.
-- Chuyển mã có số 0 đầu thành number.
-- Làm tròn số dài.
-- Diễn giải decimal theo dấu phân cách của locale.
-- Tự nhận diện delimiter khác nhau.
-- Thêm hoặc thay đổi quote/line ending khi lưu lại.
-- Tự động tạo hyperlink hoặc formula từ nội dung.
+- Recognizing dates by locale.
+- Converting codes with leading zeros into numbers.
+- Rounding long numbers.
+- Interpreting decimals via locale separators.
+- Auto-detecting different delimiters.
+- Adding or altering quotes/line endings upon saving.
+- Automatically creating hyperlinks or formulas from content.
 
-Nếu người dùng mở rồi Save As CSV, file có thể thay đổi encoding, delimiter hoặc kiểu dữ liệu so với file ban đầu.
+If a user opens and performs Save As CSV, the file may change encoding, delimiter, or data types compared to the original file.
 
-Đối với file trao đổi với người dùng spreadsheet:
+For files exchanged with spreadsheet users:
 
-- Cung cấp hướng dẫn import chọn encoding, delimiter và dtype.
-- Không dựa vào double-click để tự nhận diện.
-- Giữ ID và code dưới dạng text.
-- Xác định rõ locale và decimal format.
-- Kiểm thử file được lưu lại từ phiên bản spreadsheet được hỗ trợ.
+- Provide import instructions specifying encoding, delimiter, and dtype.
+- Do not rely on double-clicking for auto-detection.
+- Keep IDs and codes as text.
+- Define locale and decimal format clearly.
+- Test files saved back from supported spreadsheet versions.
 
 ### 17.1. CSV formula injection
 
-Nếu dữ liệu không tin cậy được xuất vào CSV rồi mở bằng spreadsheet, cell bắt đầu bằng các ký tự như `=`, `+`, `-` hoặc `@` có thể bị diễn giải như formula tùy công cụ và cấu hình.
+If untrusted data is exported to CSV and opened in a spreadsheet, cells starting with characters like `=`, `+`, `-`, or `@` may be interpreted as formulas depending on the tool and configuration.
 
-Ví dụ một giá trị do người dùng gửi:
+Example user-submitted value:
 
 ~~~csv
 name
 =HYPERLINK("https://example.invalid","open")
 ~~~
 
-Khi mở trong spreadsheet, cell có thể được xem là công thức thay vì text. Đây là rủi ro CSV formula injection.
+When opened in a spreadsheet, the cell may be evaluated as a formula rather than text. This is the CSV formula injection risk.
 
-Nếu CSV được dùng để mở trong spreadsheet, cần chính sách export an toàn cho text không tin cậy. Một số hệ thống thêm apostrophe ở đầu hoặc biến đổi giá trị theo quy tắc riêng, nhưng cách xử lý phụ thuộc spreadsheet và có thể làm thay đổi dữ liệu khi import lại. Hãy phân biệt:
+If CSV is meant to be opened in spreadsheets, enforce a safe export policy for untrusted text. Some systems prepend an apostrophe or transform values under specific rules, though handling varies by spreadsheet and can alter data upon re-import. Distinguish:
 
-- CSV dành cho máy-máy cần giữ nguyên dữ liệu.
-- CSV dành cho người dùng mở trong spreadsheet cần giảm rủi ro formula execution.
+- Machine-to-machine CSV must preserve raw data intact.
+- Human-opened spreadsheet CSV must mitigate formula execution risk.
 
-Có thể cung cấp hai export profile khác nhau thay vì âm thầm biến đổi mọi CSV.
+Provide two separate export profiles rather than silently altering all CSVs.
 
-## 18. Encoding, BOM và line ending
+## 18. Encoding, BOM, and line endings
 
-Một file có nội dung đúng vẫn có thể bị công cụ ngoài đọc sai vì encoding hoặc line ending.
+A file with valid content can still be misread by external tools due to encoding or line endings.
 
 ### 18.1. UTF-8
 
-Nên chốt UTF-8 trong contract và đọc/ghi file bằng charset tường minh:
+Lock UTF-8 in the contract and read/write files with an explicit charset:
 
 ~~~java
 try (Writer writer = Files.newBufferedWriter(
@@ -875,7 +875,7 @@ try (Writer writer = Files.newBufferedWriter(
 }
 ~~~
 
-Khi đọc:
+When reading:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(
@@ -886,43 +886,43 @@ try (Reader reader = Files.newBufferedReader(
 }
 ~~~
 
-Không dùng charset mặc định của máy. Cùng file có thể bị giải mã khác nhau giữa Windows, Linux hoặc container.
+Do not use the machine's default charset. The same file can decode differently between Windows, Linux, or containers.
 
 ### 18.2. UTF-8 BOM
 
-Một số công cụ spreadsheet xuất CSV UTF-8 có BOM để giúp nhận diện encoding. Một số parser có thể coi BOM là ký tự đầu của header, khiến cột đầu trở thành tên như `﻿id` thay vì `id`.
+Some spreadsheet tools export UTF-8 CSV with a BOM to aid encoding detection. Some parsers treat the BOM as the first character of the header, turning the first column name into `﻿id` instead of `id`.
 
-Nếu cần tương thích với tool xuất BOM, hãy kiểm thử rõ. Có thể xử lý BOM tại byte/reader boundary trước khi đưa nội dung vào CsvMapper. Đừng xóa ký tự BOM ở giữa file hoặc thay đổi mọi string field một cách vô điều kiện.
+If compatibility with BOM-emitting tools is needed, test explicitly. Handle the BOM at the byte/reader boundary before passing content into CsvMapper. Do not unconditionally strip BOM characters mid-file or modify all string fields.
 
-### 18.3. LF và CRLF
+### 18.3. LF and CRLF
 
-Các công cụ có thể ghi LF hoặc CRLF. CSV parser nên xử lý line ending theo dialect được hỗ trợ. Nếu contract yêu cầu CRLF, kiểm tra byte output; nếu consumer chấp nhận cả hai, test cả hai fixture.
+Tools may write LF or CRLF. CSV parsers should handle line endings per supported dialect. If the contract mandates CRLF, inspect output bytes; if consumers accept both, test both fixtures.
 
-Không dùng `String.split("\\n")` để đếm record vì field được quote có thể chứa newline hợp lệ.
+Do not use `String.split("\\n")` to count records because quoted fields can contain valid newlines.
 
-## 19. Test schema CSV khi có và không có header
+## 19. Testing CSV schemas with and without headers
 
-Với header, tên cột giúp ánh xạ property:
+With a header, column names map to properties:
 
 ~~~csv
 id,amount,currency,status
 P-001,125.50,VND,PAID
 ~~~
 
-Dùng:
+Use:
 
 ~~~java
 CsvSchema schema = CsvSchema.emptySchema().withHeader();
 ~~~
 
-Nếu file không có header:
+If the file has no header:
 
 ~~~csv
 P-001,125.50,VND,PAID
 P-002,80.00,USD,PENDING
 ~~~
 
-consumer phải dùng schema có thứ tự cột cố định:
+the consumer must use a schema with fixed column order:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -933,37 +933,37 @@ CsvSchema schema = CsvSchema.builder()
         .build();
 ~~~
 
-Test cần bảo đảm producer và consumer dùng cùng column order. Với file không header, không có cách đáng tin cậy để suy ra cột chỉ từ dữ liệu nếu các giá trị đều là text hoặc có format giống nhau.
+Tests must guarantee producer and consumer use the same column order. For headerless files, there is no reliable way to infer columns solely from data when values are text or share similar formats.
 
-### 19.1. Header trùng hoặc thiếu
+### 19.1. Duplicate or missing headers
 
-Header có thể bị sai do spreadsheet chỉnh sửa, ví dụ:
+Headers can become corrupted through spreadsheet edits, for example:
 
 ~~~csv
 id,amount,amount,status
 ~~~
 
-Hoặc thiếu cột:
+Or missing columns:
 
 ~~~csv
 id,amount,status
 ~~~
 
-Hãy quyết định consumer strict đến mức nào. Nếu schema yêu cầu currency, test cần xác nhận thiếu cột bị từ chối hoặc được default theo policy đã công bố. Không để giá trị null/default xuất hiện mà không có validation.
+Decide how strict the consumer should be. If the schema requires currency, tests must confirm missing columns are rejected or defaulted per published policy. Do not let null/default values appear without validation.
 
-## 20. Kiểm thử file thật thay vì chỉ string trong bộ nhớ
+## 20. Testing real files instead of only in-memory strings
 
-Một số lỗi chỉ xuất hiện khi ghi và đọc bytes:
+Some bugs surface only when writing and reading bytes:
 
-- Encoding không như dự kiến.
-- BOM ở đầu file.
-- Line ending khác nhau.
-- File bị truncate.
-- Writer chưa flush/close.
-- Path hoặc quyền truy cập sai.
-- Consumer đọc file trước khi producer hoàn tất.
+- Unexpected encoding.
+- BOM at start of file.
+- Differing line endings.
+- Truncated files.
+- Writer not flushed/closed.
+- Incorrect path or permissions.
+- Consumer reading a file before producer finishes.
 
-Test file:
+File test:
 
 ~~~java
 @Test
@@ -1010,13 +1010,13 @@ void shouldWriteAndReadCsvFileAsUtf8() throws Exception {
 }
 ~~~
 
-Test này kiểm tra file đã đóng và đọc lại từ filesystem. Nó vẫn chưa thay thế interoperability test với consumer ngoài.
+This test verifies the file was closed and read back from the filesystem. It still does not replace interoperability testing with external consumers.
 
-## 21. Compatibility test khi thay đổi Jackson hoặc DTO
+## 21. Compatibility testing when changing Jackson or DTOs
 
-Nâng Jackson, SnakeYAML, Woodstox hoặc CSV module có thể thay đổi chi tiết parse/generate. Thay đổi DTO cũng có thể ảnh hưởng property names, defaults, enum và schema.
+Upgrading Jackson, SnakeYAML, Woodstox, or the CSV module can alter parsing/generation details. Changing DTOs can also affect property names, defaults, enums, and schemas.
 
-Nên duy trì fixture versioned:
+Maintain versioned fixtures:
 
 ~~~text
 fixtures/
@@ -1028,43 +1028,43 @@ fixtures/
     payments-v2.csv
 ~~~
 
-Các test nên xác nhận:
+Tests should confirm:
 
-- DTO hiện tại đọc được file version cũ theo chính sách tương thích.
-- Serializer hiện tại phát đúng format version đang công bố.
-- Consumer cũ có thể đọc subset nếu contract yêu cầu backward compatibility.
-- Enum mới hoặc unknown value có behavior rõ.
-- Field mới có default hợp lệ hoặc được đánh dấu required.
-- Cột mới được thêm đúng vị trí và header.
-- Không có property vô tình biến mất sau refactor.
+- Current DTOs read older file versions per compatibility policy.
+- Current serializers emit the published version format.
+- Older consumers can read subsets if the contract requires backward compatibility.
+- New enums or unknown values have explicit behavior.
+- New fields have valid defaults or are marked required.
+- New columns appear in the right position and header.
+- No properties disappear accidentally after refactoring.
 
-Nếu format thay đổi không tương thích, tăng version contract và cung cấp migration/converter. Không dùng test snapshot để che giấu breaking change.
+If format changes are incompatible, bump the contract version and provide a migration/converter. Do not use snapshot tests to hide breaking changes.
 
-## 22. Kiểm thử property order và textual output
+## 22. Testing property order and textual output
 
-Với YAML, thứ tự property thường không nên là yếu tố semantic trừ khi consumer ngoài có yêu cầu riêng. YAML mapping về bản chất không nên được dùng như một sequence có thứ tự nghiệp vụ. Nếu output order quan trọng cho review hoặc tool legacy, cấu hình và test riêng.
+In YAML, property order should generally not carry semantic meaning unless an external consumer specifically requires it. YAML mappings fundamentally should not be used as business-ordered sequences. If output order matters for reviews or legacy tools, configure and test separately.
 
-Với CSV, thứ tự cột có ý nghĩa trực tiếp khi file không có header và thường vẫn là một phần giao ước ngay cả khi có header. Test header order và row order nếu consumer phụ thuộc.
+In CSV, column order has direct meaning when files lack headers and typically remains part of the agreement even with headers. Test header order and row order if consumers depend on them.
 
-Không nên so sánh toàn bộ YAML text theo snapshot nếu indentation, quote style hoặc line ending không phải contract. Thay vào đó:
+Do not snapshot-compare entire YAML text if indentation, quote style, or line endings are not contractual. Instead:
 
-- Parse YAML output thành DTO hoặc tree rồi so sánh values.
-- Assert những textual detail thật sự quan trọng riêng.
-- Với CSV, kiểm tra header, delimiter, quoting, record count và giá trị sau parse.
-- Giữ fixture bytes khi cần test encoding/BOM/line ending.
+- Parse YAML output into DTOs or trees and compare values.
+- Assert specific textual details that genuinely matter separately.
+- For CSV, verify headers, delimiters, quoting, record count, and parsed values.
+- Keep byte fixtures when testing encoding/BOM/line endings.
 
-## 23. Kiểm thử unknown fields và forward compatibility
+## 23. Testing unknown fields and forward compatibility
 
-Khi producer thêm field mới, consumer cũ có thể:
+When a producer adds a new field, older consumers can:
 
-- Từ chối file.
-- Bỏ qua field.
-- Giữ field chưa biết.
-- Đọc một subset và tiếp tục.
+- Reject the file.
+- Ignore the field.
+- Preserve the unknown field.
+- Read a subset and continue.
 
-Mỗi hành vi có trade-off.
+Each choice involves trade-offs.
 
-Ví dụ YAML có field mới:
+Example YAML with a new field:
 
 ~~~yaml
 id: U-100
@@ -1073,22 +1073,22 @@ newPreference:
   theme: dark
 ~~~
 
-Ví dụ CSV có cột mới:
+Example CSV with a new column:
 
 ~~~csv
 id,name,newPreference
 U-100,An,dark
 ~~~
 
-Đối với CSV có header, consumer có thể ánh xạ các cột đã biết và bỏ qua cột không biết tùy schema/configuration. Với file không header, cột mới có thể làm lệch vị trí của các cột sau. Vì vậy, header giúp mở rộng dễ hơn nhưng không tự giải quyết mọi vấn đề compatibility.
+For headered CSV, consumers can map known columns and ignore unknown columns depending on schema/configuration. For headerless files, inserting a column shifts subsequent column positions. Hence, headers ease evolution yet do not solve all compatibility issues.
 
-Test phải dùng đúng cấu hình unknown-field của production. Không bật tolerant mode chỉ để test pass nếu hợp đồng yêu cầu strict schema.
+Tests must use the exact unknown-field configuration used in production. Do not enable tolerant mode merely to make tests pass if the contract mandates strict schemas.
 
-## 24. Tách export model khỏi persistence model
+## 24. Separating export models from persistence models
 
-Một entity trong database có thể chứa lazy relationship, internal field, audit metadata hoặc object graph phức tạp. Serialize trực tiếp entity thành YAML/CSV có thể tạo output khó ổn định và lộ field ngoài ý muốn.
+A database entity can contain lazy relationships, internal fields, audit metadata, or complex object graphs. Serializing entities directly to YAML/CSV can produce unstable outputs and leak unintended fields.
 
-Nên tạo export DTO rõ ràng:
+Create explicit export DTOs:
 
 ~~~java
 public class PaymentExportRow {
@@ -1100,86 +1100,86 @@ public class PaymentExportRow {
 }
 ~~~
 
-Export DTO xác định:
+An export DTO specifies:
 
-- Tên cột và thứ tự cột.
-- Format ngày giờ.
-- Quy tắc decimal.
-- Cách biểu diễn null.
-- Field được phép chia sẻ với đối tác.
-- Version của file.
+- Column names and order.
+- Date/time formats.
+- Decimal rules.
+- Null representation.
+- Fields permitted to be shared with partners.
+- File version.
 
-Khi schema bên ngoài thay đổi, chỉ cần điều chỉnh export DTO và mapping, không buộc persistence model thay đổi theo.
+When external schemas change, only the export DTO and mapping need adjustment, without forcing changes to persistence models.
 
-## 25. Ma trận kiểm thử YAML và CSV
+## 25. YAML and CSV test matrix
 
-Một ma trận thực tế có thể bao gồm:
+A practical matrix may include:
 
-| Nhóm | YAML | CSV |
+| Group | YAML | CSV |
 |---|---|---|
 | Round-trip | Object → YAML → Object | Rows → CSV → Rows |
-| External fixture | File từ Python/config tool | File từ pandas/Excel/ETL |
-| Encoding | UTF-8, BOM nếu hỗ trợ | UTF-8, BOM, CRLF/LF |
-| Scalar/type | Boolean, number, date-like string | Decimal, integer, ID dạng text |
-| Null/empty | null, empty string, missing | Blank cell, quoted empty, sentinel |
-| Special characters | Unicode, quote, colon, multiline scalar | Delimiter, quote, newline, Unicode |
-| Schema evolution | Field mới/thiếu/unknown | Header mới, thiếu cột, reorder |
-| Security | Tags, aliases, parser limits nếu input không tin cậy | Formula injection, oversized field |
-| Compatibility | Fixture version cũ | CSV version cũ |
-| External consumer | YAML parser độc lập | pandas, spreadsheet hoặc ETL tool |
+| External fixture | Files from Python/config tools | Files from pandas/Excel/ETL |
+| Encoding | UTF-8, BOM if supported | UTF-8, BOM, CRLF/LF |
+| Scalar/type | Booleans, numbers, date-like strings | Decimals, integers, text IDs |
+| Null/empty | null, empty string, missing | Blank cells, quoted empty, sentinels |
+| Special characters | Unicode, quotes, colons, multiline scalars | Delimiters, quotes, newlines, Unicode |
+| Schema evolution | New/missing/unknown fields | New headers, missing columns, reordering |
+| Security | Tags, aliases, parser limits for untrusted input | Formula injection, oversized fields |
+| Compatibility | Older version fixtures | Older CSV versions |
+| External consumer | Independent YAML parser | pandas, spreadsheets, or ETL tools |
 
-Không nhất thiết mọi dự án phải kiểm thử tất cả dòng. Hãy chọn theo consumer thực tế và rủi ro của dữ liệu.
+Not every project must test every row. Select tests based on actual consumers and data risks.
 
-## 26. Những lỗi thường gặp
+## 26. Common mistakes
 
-**Chỉ test Jackson đọc lại output của chính nó.** Test này không chứng minh tool ngoài hiểu cùng semantics. Hãy có fixture độc lập hoặc interoperability test.
+**Testing only Jackson reading back its own output.** This does not prove external tools share the same semantics. Maintain independent fixtures or interoperability tests.
 
-**So sánh YAML bằng chuỗi tuyệt đối.** Quote style, indentation hoặc property order có thể thay đổi mà dữ liệu vẫn tương đương. Parse rồi so sánh values, trừ khi text format là contract.
+**Comparing YAML using exact string equality.** Quote style, indentation, or property order can change while data remains equivalent. Parse and compare values unless textual formatting is contractual.
 
-**Để spreadsheet tự suy luận ID là số.** Số 0 đầu hoặc chữ số dài có thể bị mất. Đặt dtype text khi import.
+**Letting spreadsheets auto-infer IDs as numbers.** Leading zeros or long digits can be lost. Specify text dtype on import.
 
-**Không cố định CSV header và column order.** Consumer có thể đọc sai field hoặc không biết cột nào tương ứng property nào.
+**Failing to lock CSV headers and column order.** Consumers may read the wrong fields or fail to map columns to properties.
 
-**Tự split CSV theo newline hoặc comma.** Quoted field có thể chứa delimiter và newline. Dùng parser CSV.
+**Splitting CSV manually by newline or comma.** Quoted fields can contain delimiters and newlines. Use a CSV parser.
 
-**Cho rằng blank cell luôn là null.** CSV không có null semantics phổ quát. Định nghĩa convention và test.
+**Assuming blank cells are always null.** CSV has no universal null semantics. Define a convention and test it.
 
-**Không test decimal/locale.** Dấu phẩy/dấu chấm có thể bị hiểu khác nhau giữa các môi trường.
+**Not testing decimals/locales.** Commas and dots can be interpreted differently across environments.
 
-**Không test BOM và line ending.** Header đầu file có thể dính BOM; một số consumer nhạy với CRLF/LF.
+**Not testing BOM and line endings.** Leading headers can pick up a BOM; some consumers are sensitive to CRLF/LF.
 
-**Ghi nested object trực tiếp vào CSV mà không có grain.** Hãy flatten, tách bảng hoặc dùng một cột JSON theo contract.
+**Writing nested objects directly to CSV without defined grain.** Flatten, split tables, or use a JSON column per contract.
 
-**Dùng cùng DTO persistence cho mọi file export.** Field nội bộ hoặc quan hệ lazy có thể lọt vào output. Dùng export DTO.
+**Reusing the same persistence DTO for all exports.** Internal fields or lazy relationships can leak into output. Use export DTOs.
 
-**Cập nhật fixture cũ sau mỗi thay đổi mà không review.** Điều này có thể che giấu breaking change. Giữ fixture versioned và kiểm tra migration.
+**Updating old fixtures after every change without review.** This can hide breaking changes. Keep versioned fixtures and verify migrations.
 
-**Không kiểm tra formula injection.** CSV mở trong spreadsheet có thể diễn giải text không tin cậy thành công thức.
+**Ignoring formula injection.** CSV opened in spreadsheets can evaluate untrusted text as formulas.
 
-## 27. Quy trình triển khai kiểm thử khả năng nhập lại
+## 27. Workflow for implementing re-importability testing
 
-Khi xây dựng YAML/CSV exchange:
+When building YAML/CSV exchanges:
 
-1. Xác định consumer: Jackson nội bộ, Python/pandas, spreadsheet, ETL hay hệ thống đối tác.
-2. Chốt format contract: encoding, line ending, header, column order, null, date, decimal và schema version.
-3. Tạo export DTO/schema riêng, không serialize tùy tiện persistence entity.
-4. Viết round-trip test cho YAML/CSV.
-5. Tạo fixture từ consumer/producer bên ngoài và test đọc vào.
-6. Nếu file do Jackson phát ra được công cụ ngoài dùng, test consumer đó đọc fixture thật.
-7. Nếu công cụ ngoài ghi lại file, test Jackson đọc file đã được tool xuất.
-8. Kiểm tra special characters, null/empty, số 0 đầu, decimal và ngày giờ.
-9. Giữ fixture version cũ để test compatibility.
-10. Kiểm tra bytes thực tế: UTF-8, BOM, CRLF/LF và file đã đóng hoàn chỉnh.
-11. Chạy test trên phiên bản Jackson và external tool được hỗ trợ.
-12. Chỉ cập nhật fixture hoặc schema version khi thay đổi contract đã được chấp thuận.
+1. Identify consumers: internal Jackson, Python/pandas, spreadsheets, ETL, or partner systems.
+2. Lock format contracts: encoding, line endings, headers, column order, nulls, dates, decimals, and schema versions.
+3. Create dedicated export DTOs/schemas; do not arbitrarily serialize persistence entities.
+4. Write round-trip tests for YAML/CSV.
+5. Obtain fixtures from external consumers/producers and test reading them.
+6. If Jackson-generated files go to external tools, test that tool reading real fixtures.
+7. If external tools rewrite files, test Jackson reading those tool-exported files.
+8. Verify special characters, null/empty, leading zeros, decimals, and dates/times.
+9. Retain older version fixtures to test compatibility.
+10. Inspect actual bytes: UTF-8, BOM, CRLF/LF, and properly closed files.
+11. Run tests against supported Jackson and external tool versions.
+12. Update fixtures or schema versions only when contract changes are approved.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Kiểm thử YAML/CSV cần vượt ra ngoài việc gọi serialize rồi deserialize bằng cùng một mapper. Round-trip test xác nhận Jackson giữ được giá trị qua hai chiều; fixture test xác nhận ứng dụng đọc được file đã tồn tại; interoperability test xác nhận công cụ ngoài hiểu header, scalar, encoding, null, date, decimal và quoting theo cùng hợp đồng; compatibility test bảo vệ file cũ khi model hoặc thư viện thay đổi.
+YAML/CSV testing must go beyond calling serialize and deserialize with the same mapper. Round-trip tests confirm Jackson preserves values in both directions; fixture tests verify the application can read existing files; interoperability tests confirm external tools interpret headers, scalars, encoding, nulls, dates, decimals, and quoting under the same contract; compatibility tests protect legacy files when models or libraries evolve.
 
-Với YAML, chú ý cách các parser diễn giải scalar, null, anchors, aliases và tags. Với CSV, chốt schema cột, header, delimiter, quoting, line ending và quy tắc null vì định dạng không mang type metadata đầy đủ. Đặc biệt, ID có số 0 đầu phải được giữ dưới dạng text và file mở trong spreadsheet cần được đánh giá nguy cơ formula injection. Khi có fixture độc lập, export DTO rõ ràng và test với consumer thực tế, các file Jackson tạo ra sẽ đáng tin cậy hơn ở ranh giới giữa các công cụ.
+With YAML, watch how parsers resolve scalars, nulls, anchors, aliases, and tags. With CSV, lock column schemas, headers, delimiters, quoting, line endings, and null rules because the format lacks full type metadata. Specifically, IDs with leading zeros must be preserved as text, and files opened in spreadsheets must be evaluated for formula injection risk. With independent fixtures, clear export DTOs, and testing against real consumers, files produced by Jackson become far more reliable across tool boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Dataformat YAML](https://github.com/FasterXML/jackson-dataformats-text/tree/2.x/yaml)
 - [Jackson Dataformat CSV](https://github.com/FasterXML/jackson-dataformats-text/tree/2.x/csv)
@@ -1190,4 +1190,3 @@ Với YAML, chú ý cách các parser diễn giải scalar, null, anchors, alias
 - [pandas — DataFrame.to_csv](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_csv.html)
 - [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection)
 - [YAML 1.2.2 Specification](https://yaml.org/spec/1.2.2/)
-

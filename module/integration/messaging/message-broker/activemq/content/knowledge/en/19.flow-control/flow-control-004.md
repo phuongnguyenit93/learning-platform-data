@@ -1,59 +1,59 @@
-# Cursor memory và giới hạn theo destination trên Classic
+# Cursor Memory and Per-Destination Limits on Classic
 
-> **Chương:** Điều tiết lưu lượng  
-> **Phạm vi:** Apache ActiveMQ **Classic** với Java/JMS. Bài giải thích cách broker giữ backlog qua **message cursor**, vì sao giới hạn **memoryLimit** theo queue/topic không đồng nghĩa giới hạn số message, và khi nào producer thực sự bị flow control. Cấu hình bên dưới dùng **Classic activemq.xml**, không phải **Artemis broker.xml**.
+> **Chapter:** Flow Control  
+> **Scope:** Apache ActiveMQ **Classic** with Java/JMS. This lesson explains how the broker holds backlogs via **message cursors**, why per-queue/topic **memoryLimit** does not mean a message count limit, and when producers actually hit flow control. The configurations below use **Classic `activemq.xml`**, not **Artemis `broker.xml`**.
 
-Một queue nhận 20.000 message nhưng consumer chỉ xử lý được 300 message/giây. Trên console, **QueueSize** tăng nhanh, trong khi bộ nhớ broker không nhất thiết tăng tương ứng. Lý do là ActiveMQ Classic không bắt buộc giữ toàn bộ backlog dưới dạng Java object trong heap: **message cursor** kiểm soát tập message sẵn sàng dispatch và có thể dựa vào persistent store hoặc temporary storage.
+A queue receives 20,000 messages while consumers process only 300 messages/second. On the console, **QueueSize** grows rapidly, while broker memory does not necessarily rise proportionally. The reason is that ActiveMQ Classic does not require keeping the entire backlog as Java objects on the heap: a **message cursor** manages the set of messages ready for dispatch and can rely on the persistent store or temporary storage.
 
-Mặt khác, đặt **memoryLimit="1048576"** cho queue **không** có nghĩa queue ấy chỉ nhận tối đa 1 MiB payload. Đây là **ngân sách bộ nhớ broker** sử dụng để quản lý destination/cursor, chịu ảnh hưởng của cursor policy, prefetch và cách lưu message. Nếu hiểu nó như quota dung lượng hay message-count hard limit, rất dễ cấu hình sai producer flow control, dự trù thiếu đĩa, hoặc cố tình giảm prefetch trong khi nguyên nhân thật là storage đang đầy.
+On the other hand, setting **memoryLimit="1048576"** on a queue does **not** mean the queue accepts at most 1 MiB of payload. It is a **broker memory budget** used to manage destination/cursor state, influenced by cursor policy, prefetch, and message storage. Treating it as a storage quota or hard message-count limit leads to misconfigured producer flow control, under-provisioned disk, or futilely lowering prefetch when the real cause is full storage.
 
-Mục tiêu bài học là **đọc được ba lớp giới hạn, chọn cursor có chủ đích và kiểm chứng bằng backlog thực**.
+The goal of this lesson is to **read the three limit layers correctly, choose cursors intentionally, and verify with real backlogs**.
 
-## 1. Ba lớp phải phân biệt trước khi chỉnh cấu hình
+## 1. Three Layers to Distinguish Before Editing Configs
 
-| Lớp | Ví dụ cấu hình / cơ chế | Chi phối điều gì? | Không cam kết điều gì? |
+| Layer | Config Example / Mechanism | What Does It Govern? | What Does It NOT Guarantee? |
 |---|---|---|---|
-| **Destination memory budget** | **policyEntry.memoryLimit** | Lượng memory được tính cho một destination/usage hierarchy | Không phải giới hạn tổng byte message đã lưu vào queue |
-| **Cursor policy** | **storeCursor**, **vmQueueCursor**, **fileQueueCursor** | Pending message được giữ/truy cập từ bộ nhớ, message store hoặc temporary files thế nào | Không thay thế persistence, ACK hoặc transaction |
-| **Broker-wide usage limits** | **systemUsage.memoryUsage**, **storeUsage**, **tempUsage** | Ngân sách bộ nhớ, persistent store, temporary store của broker | Không phải quota cố định dành riêng cho một queue |
+| **Destination memory budget** | **policyEntry.memoryLimit** | Amount of memory accounted to a destination/usage hierarchy | Not a limit on total message bytes stored in the queue |
+| **Cursor policy** | **storeCursor**, **vmQueueCursor**, **fileQueueCursor** | How pending messages are retained/accessed from memory, message store, or temporary files | Does not replace persistence, ACK, or transactions |
+| **Broker-wide usage limits** | **systemUsage.memoryUsage**, **storeUsage**, **tempUsage** | Broker budgets for memory, persistent store, and temporary store | Not a dedicated fixed quota per individual queue |
 
-Ngoài ba lớp trên còn có **producerFlowControl**, **prefetch**, **consumer speed**, **KahaDB disk I/O** và giới hạn disk thật. Chúng phối hợp nhưng không đồng nghĩa.
+Beyond these three layers are **producerFlowControl**, **prefetch**, **consumer speed**, **KahaDB disk I/O**, and actual disk limits. They interact but are not interchangeable.
 
-### 1.1. Bốn trạng thái của một message
+### 1.1. Four States of a Message
 
 ~~~mermaid
 flowchart LR
     P["Producer"] --> B["Classic queue"]
     B --> C["Pending message cursor"]
-    C --> D["Dispatch tới consumer / prefetch"]
+    C --> D["Dispatch to consumer / prefetch"]
     D --> A["Consumer ACK / commit"]
     C --- M["Broker RAM"]
     C --- S["Persistent message store"]
     C --- T["Temporary store"]
 ~~~
 
-**Pending**: message chưa được consumer xác nhận, đang đợi dispatch hoặc xử lý theo broker.
+**Pending**: messages not yet acknowledged by a consumer, waiting for dispatch or processing by the broker.
 
-**Cursor**: cơ chế mà broker dùng để truy cập, sắp xếp và cung cấp những message chờ dispatch. Nó không nhất thiết chứa toàn bộ message body trong RAM.
+**Cursor**: the mechanism the broker uses to access, order, and serve messages awaiting dispatch. It does not necessarily hold full message bodies in RAM.
 
-**Dispatched/in-flight**: message đã chuyển tới client/buffer, nhưng chưa chắc ứng dụng đã xử lý xong.
+**Dispatched/in-flight**: messages transferred to a client/buffer, though the application may not have finished processing them yet.
 
-**Acknowledged**: broker nhận được tín hiệu hoàn tất phù hợp với JMS ACK/transaction; queue reference được giải phóng theo cơ chế storage.
+**Acknowledged**: the broker has received completion confirmation per JMS ACK/transaction; queue references are released per storage mechanics.
 
-Không suy từ **QueueSize** hoặc **MemoryPercentUsage** riêng lẻ rằng message đã được xử lý. Cần quan sát đồng thời **Pending/QueueSize, InFlightCount, EnqueueCount, DequeueCount** và phía ứng dụng.
+Never conclude from **QueueSize** or **MemoryPercentUsage** alone that messages have been processed. Monitor **Pending/QueueSize, InFlightCount, EnqueueCount, DequeueCount**, and application metrics together.
 
-## 2. Cursor memory giải quyết vấn đề gì?
+## 2. What Problem Does Cursor Memory Solve?
 
-ActiveMQ Classic phải giải quyết hai nhu cầu đối nghịch:
+ActiveMQ Classic must reconcile two conflicting demands:
 
-1. Trả nhanh message cho consumer khi có khả năng nhận.
-2. Không giữ toàn bộ backlog của một destination trong JVM heap khi producer chạy nhanh hơn consumer.
+1. Deliver messages quickly to consumers when they can receive them.
+2. Avoid holding a destination's entire backlog in the JVM heap when producers outpace consumers.
 
-**PendingMessageCursor** là cơ chế nội bộ chịu trách nhiệm quản lý tập message chưa dispatch/đang chờ được gửi tới consumer. Chọn loại cursor có thể ảnh hưởng mạnh đến lượng memory cần cho backlog và việc broker sử dụng store.
+**PendingMessageCursor** is the internal mechanism responsible for managing undispatched messages waiting to be sent to consumers. Choosing a cursor type strongly impacts the memory needed for backlogs and how the broker uses stores.
 
-### 2.1. VM cursor: ưu tiên bộ nhớ, giới hạn tính mở rộng backlog
+### 2.1. VM Cursor: Memory-First, Limited Backlog Scalability
 
-**VM queue cursor** giữ pending messages trong bộ nhớ theo chiến lược cursor tương ứng. Cấu hình minh họa:
+**VM queue cursor** holds pending messages in memory according to its cursor strategy. Illustrative config:
 
 ~~~xml
 <policyEntry queue="LAB.FLOW.VM"
@@ -65,15 +65,15 @@ ActiveMQ Classic phải giải quyết hai nhu cầu đối nghịch:
 </policyEntry>
 ~~~
 
-**Ưu điểm:** phù hợp môi trường lab hoặc backlog được kiểm soát chặt, đường truy cập pending messages đơn giản.
+**Advantages:** suited for lab environments or tightly bounded backlogs, with a simple access path for pending messages.
 
-**Giới hạn:** nếu producer nhanh hơn consumer và cursor/bộ nhớ đạt ngưỡng, producer có thể gặp flow control, tăng latency hoặc timeout. Không dùng VM cursor làm câu trả lời mặc định cho queue có backlog lớn kéo dài, đặc biệt khi cần giữ nhiều persistent message.
+**Limitations:** if producers outpace consumers and the cursor/memory hits its threshold, producers can hit flow control, rising latency, or timeouts. Do not use VM cursor as the default answer for queues with sustained large backlogs, especially when holding many persistent messages.
 
-**Cần phân biệt:** VM cursor mô tả cách broker giữ **pending message references/data để dispatch**. Nó không tự biến một message **NON_PERSISTENT** thành durable, và cũng không xóa vai trò của message store cho persistent messages. Hành vi cụ thể còn phụ thuộc broker/client version.
+**Important distinction:** VM cursor describes how the broker keeps **pending message references/data for dispatch**. It does not turn a **NON_PERSISTENT** message into a durable one, nor does it eliminate the role of the message store for persistent messages. Exact behavior also depends on broker/client version.
 
-### 2.2. Store cursor: lấy dữ liệu từ message store thay vì giữ hết trong heap
+### 2.2. Store Cursor: Reading from the Message Store Instead of Keeping Everything in Heap
 
-**Store-based queue cursor** dựa vào persistent message store để duyệt message bền vững khi backlog vượt phần được cache. Đây là hướng thường phù hợp cho queue persistent có nhiều message chờ.
+**Store-based queue cursor** relies on the persistent message store to page through durable messages once the backlog exceeds the cached portion. This is generally appropriate for persistent queues with large pending backlogs.
 
 ~~~xml
 <policyEntry queue="LAB.FLOW.STORE"
@@ -85,25 +85,25 @@ ActiveMQ Classic phải giải quyết hai nhu cầu đối nghịch:
 </policyEntry>
 ~~~
 
-Một mô hình đơn giản:
+A simplified model:
 
 ~~~text
-Producer → Queue persistent → KahaDB message store
+Producer → Persistent queue → KahaDB message store
                                |
                    Store-backed pending cursor
                                |
-                     bộ đệm/dispatch theo nhu cầu
+                     buffered/dispatched on demand
                                |
                            Consumer
 ~~~
 
-**Điểm quan trọng nhất:** queue vẫn có thể tăng **QueueSize vượt xa lượng message có body vừa trong 1 MiB RAM**, vì message store giữ phần dữ liệu bền vững. **memoryLimit không trở thành giới hạn số byte của toàn bộ backlog**.
+**Crucial takeaway:** the queue can grow **QueueSize far beyond the number of messages whose bodies fit in 1 MiB of RAM**, because the message store holds the durable data. **`memoryLimit` does not become a byte limit on the entire backlog**.
 
-Không phải mọi message đều có thể suy luận nằm “chỉ trong KahaDB”; cách cursor xử lý **NON_PERSISTENT** có thể dùng temporary store/bộ nhớ tùy policy. Store cursor **không có nghĩa** broker sẽ không bao giờ block producer: storeUsage, tempUsage, disk hoặc giới hạn tổng của broker vẫn có thể bị chạm.
+You cannot assume every message lives "only in KahaDB"; how the cursor handles **NON_PERSISTENT** messages can involve temporary store/memory depending on policy. Store cursor **does not mean** the broker will never block producers: `storeUsage`, `tempUsage`, disk, or global broker limits can still be reached.
 
-### 2.3. File cursor: pending messages có thể dùng temporary files
+### 2.3. File Cursor: Pending Messages Can Use Temporary Files
 
-Classic cũng có cursor dựa trên file, thường quan trọng với những trường hợp **non-persistent pending backlog** và topic subscriptions. Ví dụ một queue lab:
+Classic also provides file-backed cursors, often important for **non-persistent pending backlogs** and topic subscriptions. Example on a lab queue:
 
 ~~~xml
 <policyEntry queue="LAB.FLOW.FILE"
@@ -115,26 +115,26 @@ Classic cũng có cursor dựa trên file, thường quan trọng với những 
 </policyEntry>
 ~~~
 
-File cursor có thể chuyển pending data/references sang **temporary store** khi cần giảm áp lực RAM. Vì thế phải theo dõi **tempUsage**, không chỉ memoryUsage.
+The file cursor can spill pending data/references to the **temporary store** when RAM pressure must be reduced. Therefore, you must monitor **`tempUsage`**, not just `memoryUsage`.
 
-**Đừng đồng nhất file cursor với journaling bền vững.** Temporary files phục vụ quản lý backlog; chúng không tạo cam kết sống qua broker restart giống **DeliveryMode.PERSISTENT** và persistent message store.
+**Do not equate file cursor with durable journaling.** Temporary files exist to manage backlogs; they do not provide survival across broker restarts like **DeliveryMode.PERSISTENT** and the persistent message store do.
 
-### 2.4. Bảng so sánh lựa chọn cursor
+### 2.4. Cursor Selection Comparison Table
 
-| Tiêu chí | VM queue cursor | Store queue cursor | File queue cursor |
+| Criterion | VM Queue Cursor | Store Queue Cursor | File Queue Cursor |
 |---|---|---|---|
-| Nơi dựa vào để giữ pending data | Bộ nhớ JVM | Persistent message store, có cache/buffer | Bộ nhớ và temporary file store |
-| Backlog tăng lâu | Dễ tạo memory pressure/flow control | Thường phù hợp với persistent queue | Giảm áp lực heap nhưng tăng temp disk I/O |
-| Khi nào xét dùng | Lab, backlog nhỏ/được kiểm soát | Queue persistent có backlog có thể lớn | Kịch bản pending non-persistent hoặc cần file-backed cursor |
-| Tài nguyên cần theo dõi | Destination/broker memory | Memory + store usage + journal I/O | Memory + temp usage + disk I/O |
-| Durable message do cursor quyết định? | **Không** | **Không**, do delivery mode/commit/persistence | **Không** |
-| Tự động giải quyết consumer chậm? | **Không** | **Không** | **Không** |
+| Backing storage for pending data | JVM memory | Persistent message store, with cache/buffer | Memory and temporary file store |
+| Sustained backlog growth | Easily causes memory pressure/flow control | Usually suitable for persistent queues | Reduces heap pressure at the cost of temp disk I/O |
+| When to consider | Labs, small/controlled backlogs | Persistent queues with potentially large backlogs | Non-persistent pending scenarios or file-backed cursor needs |
+| Resources to monitor | Destination/broker memory | Memory + store usage + journal I/O | Memory + temp usage + disk I/O |
+| Determines message durability? | **No** | **No**—governed by delivery mode/commit/persistence | **No** |
+| Automatically fixes slow consumers? | **No** | **No** | **No** |
 
-**Không có cursor “tốt nhất” cho mọi workload.** Cần đo với cùng message size, delivery mode, consumer prefetch, số queue và profile backlog. Store-based cursor thường là nền tảng hợp lý hơn cho queue persistent dài hạn, nhưng không làm producer/consumer nhanh hơn bản chất của họ.
+**There is no "best" cursor for every workload.** Measure with the same message size, delivery mode, consumer prefetch, queue count, and backlog profile. Store-based cursor is usually a better baseline for long-lived persistent queues, though it does not make producers or consumers inherently faster.
 
-## 3. memoryLimit: hạn mức bộ nhớ của destination, không phải quota lưu trữ
+## 3. memoryLimit: Destination Memory Budget, Not a Storage Quota
 
-Trong **destinationPolicy** của Classic, thuộc tính **memoryLimit** cấu hình bộ nhớ mà một queue hoặc topic được phép sử dụng trong hệ thống usage. Giá trị được tính bằng **byte** khi cung cấp số nguyên.
+In Classic's **destinationPolicy**, the **memoryLimit** attribute configures the memory a queue or topic is allowed to use in the usage hierarchy. Values are in **bytes** when specified as an integer.
 
 ~~~xml
 <policyEntry queue="LAB.FLOW.STORE"
@@ -147,50 +147,50 @@ Trong **destinationPolicy** của Classic, thuộc tính **memoryLimit** cấu h
 </policyEntry>
 ~~~
 
-Ở đây:
+Here:
 
-- **memoryLimit="1048576"** tương đương khoảng **1 MiB** trong ví dụ.
-- **cursorMemoryHighWaterMark="70"** đặt mốc sử dụng bộ nhớ liên quan cursor bằng **70% ngân sách đích** để điều khiển hành vi cache/đẩy ra store theo cursor hỗ trợ. **Nó không phải ngưỡng queue chỉ chứa 0,7 MiB message trên disk**.
-- **producerFlowControl="true"** cho phép broker thực thi cơ chế điều tiết producer khi các điều kiện sử dụng tài nguyên yêu cầu.
+- **memoryLimit="1048576"** equals roughly **1 MiB** in the example.
+- **cursorMemoryHighWaterMark="70"** sets the cursor-related memory threshold at **70% of the destination budget** to control caching/spilling to store where supported by the cursor. **It is not a threshold limiting the queue to 0.7 MiB of messages on disk**.
+- **producerFlowControl="true"** allows the broker to enforce producer throttling when resource usage conditions require it.
 
-**Mốc high-water mark không phải một công tắc chính xác đến từng byte.** Accounting của destination, kích thước object, message references, dispatch và version ảnh hưởng số liệu quan sát. Chỉ dùng nó để giải thích **chiến lược quản lý pending cursor memory**, không tính chính xác số message bằng phép chia memoryLimit / payloadSize.
+**The high-water mark is not a byte-exact switch.** Destination accounting, object sizes, message references, dispatches, and broker version all affect observed numbers. Use it only to explain **pending cursor memory management strategy**, not to calculate exact message counts by dividing `memoryLimit / payloadSize`.
 
-### 3.1. Ví dụ tính toán backlog để thấy giới hạn
+### 3.1. Backlog Calculation Example to See the Limits
 
-Giả sử:
+Suppose:
 
-- Producer: **1.000 message/giây**.
-- Consumer: **700 message/giây**.
-- Mỗi message trung bình **8 KiB** payload, chưa kể broker metadata.
-- Thời gian chênh lệch: **120 giây**.
+- Producer: **1,000 messages/second**.
+- Consumer: **700 messages/second**.
+- Average message payload: **8 KiB**, excluding broker metadata.
+- Duration of imbalance: **120 seconds**.
 
 ~~~text
-Net backlog growth = 1.000 - 700 = 300 messages/giây
-Pending tăng ≈ 300 × 120 = 36.000 messages
-Payload backlog ≈ 36.000 × 8 KiB ≈ 281,25 MiB
+Net backlog growth = 1,000 - 700 = 300 messages/second
+Pending growth ≈ 300 × 120 = 36,000 messages
+Payload backlog ≈ 36,000 × 8 KiB ≈ 281.25 MiB
 ~~~
 
-Một **memoryLimit=4 MiB** không ngăn về mặt nguyên lý queue tích lũy khoảng 281 MiB message nếu persistent store và policy cho phép. Nó giới hạn phần **bộ nhớ đích/cursor** dùng để điều phối pending messages, còn phần bền vững có thể nằm trên disk.
+A **memoryLimit=4 MiB** does not in principle stop the queue from accumulating ~281 MiB of messages if the persistent store and policy permit it. It limits the **destination/cursor memory** used to coordinate pending messages, while durable data can reside on disk.
 
-Bởi vậy bài toán capacity phải tính **cả message size, backlog duration, store overhead, retention, DLQ và disk throughput**. Không đặt memoryLimit theo suy nghĩ “queue tối đa 4 MiB dữ liệu”.
+Hence capacity planning must account for **message size, backlog duration, store overhead, retention, DLQs, and disk throughput**. Do not set `memoryLimit` thinking "the queue holds at most 4 MiB of data."
 
-### 3.2. Mức giới hạn không được bảo đảm cứng đến một byte
+### 3.2. Limits Are Not Hard-Guaranteed to the Single Byte
 
-Destination memory accounting là cơ chế quản trị tài nguyên nội bộ, không phải bộ giới hạn cứng của tổng RSS của process:
+Destination memory accounting is an internal resource-governance mechanism, not a hard cap on total process RSS:
 
-- Heap còn dùng cho kết nối, threads, transport buffers, management, GC và ứng dụng nhúng khác.
-- Message dispatch/prefetch có thể khiến dữ liệu nằm cả trong buffer client, không phản ánh một-một ở queue pending.
-- Một message lớn hơn ngưỡng có thể làm usage tạm thời vượt mốc trong khi broker thực thi policy.
-- Các giá trị memory usage tính theo tham chiếu và cấu trúc nội bộ, không phải phép đo chính xác OS heap usage.
+- Heap is also used by connections, threads, transport buffers, management, GC, and embedded apps.
+- Message dispatch/prefetch can keep data in client buffers without reflecting one-to-one in queue pending metrics.
+- A message larger than the threshold can temporarily push usage over the mark while the broker applies policy.
+- Memory usage values track internal references and structures, not an exact measurement of OS heap usage.
 
-Cần theo dõi cả **JMX destination MemoryPercentUsage**, **broker MemoryPercentUsage**, **JVM heap/GC**, và **StorePercentUsage/TempPercentUsage**.
+Monitor **JMX destination `MemoryPercentUsage`**, **broker `MemoryPercentUsage`**, **JVM heap/GC**, and **`StorePercentUsage`/`TempPercentUsage`** together.
 
-## 4. systemUsage toàn broker: memory, store và temp
+## 4. Broker-Wide systemUsage: Memory, Store, and Temp
 
-**systemUsage** quy định những ngưỡng tài nguyên chung của broker Classic. Nó khác với **memoryLimit theo destination**.
+**systemUsage** defines broker-wide resource thresholds in Classic. It is distinct from per-destination **memoryLimit**.
 
 ~~~xml
-<!-- Fragment bên trong <broker> của activemq.xml -->
+<!-- Fragment inside <broker> of activemq.xml -->
 <systemUsage>
     <systemUsage>
         <memoryUsage>
@@ -206,50 +206,50 @@ Cần theo dõi cả **JMX destination MemoryPercentUsage**, **broker MemoryPerc
 </systemUsage>
 ~~~
 
-Các giá trị lab tương ứng:
+Corresponding lab values:
 
-| Usage | Giới hạn ví dụ | Theo dõi |
+| Usage | Example Limit | What It Monitors |
 |---|---:|---|
-| **Broker memoryUsage** | 64 MiB | JVM/usage percent, nhiều destination chia sẻ |
-| **Broker storeUsage** | 1 GiB | Persistent store như KahaDB, message bền vững |
-| **Broker tempUsage** | 256 MiB | Pending data/file cursor/temp store tùy cấu hình |
+| **Broker memoryUsage** | 64 MiB | JVM/usage percentage shared across destinations |
+| **Broker storeUsage** | 1 GiB | Persistent store such as KahaDB, durable messages |
+| **Broker tempUsage** | 256 MiB | Pending data/file cursor/temp store depending on config |
 
-Đây là **hạn mức policy**, không có nghĩa broker luôn có sẵn đúng dung lượng disk ấy. Disk thật có thể nhỏ hơn, bị chia sẻ hoặc mất inode. Nếu giới hạn đặt lớn hơn dung lượng volume thì broker vẫn có thể gặp lỗi I/O khi đĩa đầy.
+These are **policy limits**, not guarantees that the broker always has that exact disk capacity available. The real disk may be smaller, shared, or run out of inodes. If limits exceed volume capacity, the broker can still hit I/O errors when disk fills up.
 
-### 4.1. Ba lớp giới hạn tương tác như thế nào?
+### 4.1. How Do the Three Limit Layers Interact?
 
 ~~~mermaid
 flowchart TD
-    P["Producer gửi message"] --> C{"Destination cursor/memory"}
-    C -->|Còn ngân sách| D["Cache/dispatch theo cursor policy"]
-    C -->|Áp lực memory| E{"Cursor hỗ trợ store/temp?"}
-    E -->|Có| F["Dùng persistent/temporary store"]
-    E -->|Không đủ| B["Producer flow control / chờ / lỗi"]
-    F --> G{"StoreUsage/TempUsage còn dung lượng?"}
-    G -->|Có| D
-    G -->|Đầy| B
-    D --> H["Consumer nhận và ACK"]
+    P["Producer sends message"] --> C{"Destination cursor/memory"}
+    C -->|Budget available| D["Cache/dispatch per cursor policy"]
+    C -->|Memory pressure| E{"Cursor supports store/temp?"}
+    E -->|Yes| F["Use persistent/temporary store"]
+    E -->|Insufficient| B["Producer flow control / wait / error"]
+    F --> G{"StoreUsage/TempUsage has space?"}
+    G -->|Yes| D
+    G -->|Full| B
+    D --> H["Consumer receives and ACKs"]
 ~~~
 
-Đây là **mô hình giải thích**, không phải khẳng định các bước nội bộ của mọi Classic version diễn ra theo đúng thứ tự này.
+This is an **explanatory model**, not a claim that internal steps in every Classic version execute in this exact sequence.
 
-**Thực tế quan trọng:** việc chạm memoryLimit của một queue **không buộc** producer dừng ngay nếu cursor có thể tiếp tục dựa vào store theo policy. Ngược lại, broker có thể chặn producer khi **storeUsage/tempUsage** tới hạn, ngay cả khi JVM heap còn khá trống.
+**Key operational reality:** hitting a queue's `memoryLimit` **does not force** producers to stop immediately if the cursor can fall back on the store per policy. Conversely, the broker can block producers when **`storeUsage`/`tempUsage`** hits its cap, even if the JVM heap still has plenty of free space.
 
-### 4.2. Sum(memoryLimit) không phải lượng RAM được cấp phát trước
+### 4.2. Sum(memoryLimit) Is Not Pre-Allocated RAM
 
-Nếu có 100 queue, mỗi queue memoryLimit=10 MiB, không có nghĩa lúc broker startup đã cấp ngay 1.000 MiB heap. Nó là giới hạn theo từng destination khi tài nguyên được sử dụng. Nhưng cũng không được kết luận cấu hình đó an toàn với một broker memoryUsage=128 MiB: nhiều queue đồng thời hoạt động có thể cạnh tranh bộ nhớ, gây memory pressure và flow control.
+If you have 100 queues, each with `memoryLimit=10 MiB`, the broker does not allocate 1,000 MiB of heap at startup. It is a per-destination cap enforced as resources are used. Yet you cannot assume that configuration is safe with a broker `memoryUsage=128 MiB`: many active queues simultaneously can compete for memory, causing memory pressure and flow control.
 
-**Nguyên tắc thiết kế:** giới hạn destination để **cô lập phần nào các queue nóng**, sau đó chọn giới hạn broker-wide theo heap, lưu lượng và số lượng destination. Phải kiểm chứng bằng workload đồng thời, không benchmark một queue rồi nhân tuyến tính kết quả.
+**Design principle:** set destination limits to **somewhat isolate hot queues**, then size broker-wide limits based on heap, traffic, and destination count. Validate under concurrent workloads rather than benchmarking one queue and scaling linearly.
 
-## 5. Cấu hình thực hành Classic cho ba queue
+## 5. Practical Classic Configuration for Three Queues
 
-Giả sử cần so sánh:
+Suppose you want to compare:
 
-- **LAB.FLOW.STORE:** queue persistent, store-backed cursor.
-- **LAB.FLOW.VM:** queue test dùng VM cursor để quan sát memory pressure.
-- **LAB.FLOW.FILE:** queue test file cursor/temporary store.
+- **LAB.FLOW.STORE:** persistent queue, store-backed cursor.
+- **LAB.FLOW.VM:** test queue using VM cursor to observe memory pressure.
+- **LAB.FLOW.FILE:** test queue for file cursor/temporary store.
 
-Các phần tử sau là **fragment cho Apache ActiveMQ Classic activemq.xml**. Đặt chúng vào phần **broker** có namespace Classic phù hợp, dùng đúng nơi **destinationPolicy** và **systemUsage**; nếu file đã có các phần tử ấy thì **thêm entry**, không chèn hai cấu trúc trùng nhau.
+The elements below are **fragments for Apache ActiveMQ Classic `activemq.xml`**. Place them inside `<broker>` using the appropriate Classic namespace, in the right **`destinationPolicy`** and **`systemUsage`** sections; if those elements already exist in the file, **add entries** rather than inserting duplicate structures.
 
 ~~~xml
 <destinationPolicy>
@@ -284,12 +284,12 @@ Các phần tử sau là **fragment cho Apache ActiveMQ Classic activemq.xml**. 
 </destinationPolicy>
 ~~~
 
-**Phạm vi đúng:** chỉ ba queue có tên cố định được match; tránh dùng **queue=">"** cho toàn production chỉ để làm lab. Dấu **>** trong Classic là wildcard match nhiều đoạn tên destination; không nhầm với **#** của Artemis address-settings.
+**Proper scoping:** only three fixed queue names are matched; avoid using **`queue=">"`** across all of production just for a lab. The **`>`** wildcard in Classic matches multiple destination segments; do not confuse it with Artemis's **`#`** in `address-settings`.
 
-### 5.1. Cấu hình một broker lab tối thiểu về storage và listener
+### 5.1. Minimal Lab Broker Configuration for Storage and Listener
 
 ~~~xml
-<!-- Những phần tử minh họa trong broker Classic tương ứng -->
+<!-- Illustrative elements inside the corresponding Classic broker -->
 <persistenceAdapter>
     <kahaDB directory="data/kahadb"/>
 </persistenceAdapter>
@@ -314,41 +314,41 @@ Các phần tử sau là **fragment cho Apache ActiveMQ Classic activemq.xml**. 
 </transportConnectors>
 ~~~
 
-**Không coi các fragment này là broker.xml của Artemis.** ActiveMQ Classic có mô hình broker, policyEntry, KahaDB và cursor khác. Trong môi trường thực phải bổ sung cấu hình security, broker name, directory và lifecycle theo hệ thống đang triển khai.
+**Do not treat these fragments as Artemis `broker.xml`.** ActiveMQ Classic has a different broker model, `policyEntry`, KahaDB, and cursors. In real environments, add security, broker name, directory, and lifecycle settings per your deployment.
 
-Một số cấu hình Classic có sẵn nhiều policyEntry. Khi policy wildcard chồng lấn, phải kiểm tra **effective policy** của destination đang test thay vì chỉ nhìn thứ tự XML. Sau thay đổi, xác nhận broker đã reload/restart và đang dùng đúng file cấu hình.
+Some Classic configs already contain multiple `policyEntry` elements. When wildcard policies overlap, check the **effective policy** of the tested destination instead of guessing from XML order. After changes, confirm the broker reloaded/restarted and is reading the right config file.
 
-### 5.2. Có nên dùng memoryLimit để áp hard backlog quota?
+### 5.2. Should `memoryLimit` Be Used as a Hard Backlog Quota?
 
-Không. Nếu nghiệp vụ yêu cầu **queue không được có quá N pending messages**, hoặc **message age không quá T**, hãy thiết kế policy/giám sát và cơ chế admission/backpressure rõ ràng. **memoryLimit là ngân sách bộ nhớ**, không phải giới hạn message count. Không dùng TTL hoặc DLQ để giả lập giới hạn bộ nhớ vì sẽ gây mất message theo thời gian.
+No. If business rules require **a queue to hold no more than N pending messages**, or **message age not to exceed T**, design explicit policies/monitoring and admission/backpressure mechanisms. **`memoryLimit` is a memory budget**, not a message count cap. Do not use TTL or DLQ to simulate a memory cap because it drops or diverts messages over time.
 
-Một queue persistent với store cursor có thể tích backlog lớn hơn memoryLimit rất nhiều, miễn storage capacity cho phép. Đó là **đặc tính có chủ đích** để xử lý consumer chậm, nhưng vẫn cần alert backlog age và disk capacity.
+A persistent queue with a store cursor can accumulate a backlog far larger than `memoryLimit`, as long as storage capacity allows. That is an **intentional feature** for absorbing slow consumers, though you still need alerts on backlog age and disk capacity.
 
-## 6. producerFlowControl: khi producer phải chờ
+## 6. producerFlowControl: When Producers Must Wait
 
-Khi **producerFlowControl=true**, broker Classic có thể dùng cơ chế điều tiết producer để tránh tiếp tục nhận dữ liệu vượt tài nguyên phù hợp. Quan sát được có thể là:
+With **`producerFlowControl=true`**, the Classic broker can apply producer throttling to avoid accepting data beyond appropriate resources. Observable effects include:
 
-- **send/commit latency tăng** khi broker bị áp lực.
-- Producer **block** chờ tài nguyên được giải phóng.
-- Producer thấy **timeout / ResourceAllocationException / lỗi kết nối** tùy client, timeout và tình trạng broker.
-- Store/temp gần đầy dẫn tới flow control ngay cả khi destination memory usage không cao.
+- **Increased send/commit latency** when the broker is under pressure.
+- Producers **blocking** until resources are freed.
+- Producers seeing **timeouts / `ResourceAllocationException` / connection errors** depending on client, timeout, and broker state.
+- Store/temp nearing capacity triggering flow control even when destination memory usage is not high.
 
-### 6.1. Flow control không phải một lệnh ACK
+### 6.1. Flow Control Is Not an ACK
 
-Producer **send/commit thành công** nói về kết quả gửi vào broker theo phiên và delivery mode; không có nghĩa consumer đã xử lý và ACK. Ngược lại, producer bị block vì flow control không nhất thiết do queue không có consumer: có thể còn nhiều queue khác cùng tiêu thụ broker store/temp limit.
+A producer's **successful send/commit** reports delivery to the broker per session and delivery mode; it does not mean a consumer processed and ACKed the message. Conversely, a producer blocked by flow control does not necessarily mean its queue lacks consumers: other queues may be consuming the shared broker store/temp limit.
 
-**Cẩn thận với deadlock ở application:**
+**Watch out for application-level deadlocks:**
 
 ~~~text
 Thread A:
-  producer.send() chờ broker giải phóng memory/store
-  → cùng thread chưa chạy tới đoạn consume/ACK
-  → áp lực không giảm
+  producer.send() waits for broker to free memory/store
+  → same thread never reaches consume/ACK code
+  → pressure never drops
 ~~~
 
-Với workload cần producer và consumer phối hợp, không đặt thiết kế mà **consumer chỉ có cơ hội chạy sau khi producer gửi xong một batch không giới hạn**. Nếu send có thể block, hãy dùng concurrency có kiểm soát, thời gian chờ và shutdown an toàn.
+For workloads where producers and consumers cooperate, never design a flow where **consumers run only after a producer finishes sending an unbounded batch**. If sends can block, use controlled concurrency, timeouts, and safe shutdown.
 
-### 6.2. Không tắt flow control như “cách sửa lỗi hiệu năng”
+### 6.2. Do Not Disable Flow Control as a "Performance Fix"
 
 ~~~xml
 <policyEntry queue="LAB.FLOW.STORE"
@@ -356,29 +356,29 @@ Với workload cần producer và consumer phối hợp, không đặt thiết k
              producerFlowControl="false"/>
 ~~~
 
-Đoạn trên chỉ minh họa cú pháp **false**, **không phải khuyến nghị production**. Tắt flow control có thể chuyển áp lực sang **memory, temporary store, persistent store hoặc producer-side buffering**, tùy cursor và delivery mode; không làm consumer chậm trở nên nhanh hơn.
+The snippet above illustrates only the **`false`** syntax, **not a production recommendation**. Disabling flow control shifts pressure to **memory, temporary store, persistent store, or producer-side buffering**, depending on cursor and delivery mode; it does not make slow consumers any faster.
 
-Giải pháp đúng thường nằm ở **consumer throughput, prefetch, batching, store capacity, message size, giới hạn số producer, rate limit và loại cursor**. Nếu cố tình thay đổi producerFlowControl, phải đo lại hành vi khi đầy memory/store/temp và kết quả bảo toàn message.
+Real fixes lie in **consumer throughput, prefetch, batching, store capacity, message size, producer count limits, rate limits, and cursor selection**. If you deliberately alter `producerFlowControl`, re-measure behavior when memory/store/temp fill up and verify message durability.
 
-## 7. Prefetch và cursor: hai tầng không thể thay nhau
+## 7. Prefetch and Cursor: Two Non-Interchangeable Layers
 
-**Classic prefetch** xác định số message broker có thể dispatch trước cho consumer. **Cursor** xác định cách broker quản lý pending backlog chờ dispatch. Điều chỉnh prefetch có thể giúp consumer chậm không giữ quá nhiều message in-flight, nhưng **không tự giải quyết queue backlog** khi producer > consumer.
+**Classic prefetch** determines how many messages the broker can pre-dispatch to a consumer. **Cursor** determines how the broker manages the pending backlog awaiting dispatch. Adjusting prefetch prevents slow consumers from holding too many in-flight messages, yet **it does not solve a queue backlog** when producer > consumer.
 
 ~~~text
 Persistent queue:
-    10.000 pending trong store/cursor
+    10,000 pending in store/cursor
        |
-       | dispatch đến consumer theo prefetch=20
+       | dispatched to consumer per prefetch=20
        v
-    Consumer buffer: tối đa khoảng 20 đang được dispatch trước
+    Consumer buffer: up to ~20 pre-dispatched
        |
        v
-    Application xử lý và ACK
+    Application processes and ACKs
 ~~~
 
-Các giá trị chỉ là **minh họa**; in-flight thực tế còn phụ thuộc ACK, dispatch, network và chính sách provider.
+Values are **illustrative only**; actual in-flight counts depend on ACK, dispatch, network, and provider policies.
 
-### 7.1. Cấu hình prefetch ở Classic Java client
+### 7.1. Configuring Prefetch on the Classic Java Client
 
 ~~~java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -386,19 +386,19 @@ import org.apache.activemq.ActiveMQConnectionFactory;
 ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 
-// Chỉ ảnh hưởng client/consumer dùng ConnectionFactory này.
+// Affects only clients/consumers using this ConnectionFactory.
 factory.getPrefetchPolicy().setQueuePrefetch(20);
 ~~~
 
-**queuePrefetch=20** không phải memoryLimit 20 message cho broker. Một queue có thể còn hàng triệu pending messages trong store, dù chỉ dispatch từng nhóm nhỏ tới consumer.
+**`queuePrefetch=20`** is not a 20-message `memoryLimit` for the broker. A queue can still hold millions of pending messages in the store while dispatching only small groups to consumers.
 
-Prefetch quá lớn với consumer xử lý chậm có thể tăng số message in-flight và làm phân phối kém cân bằng giữa competing consumers. Prefetch quá nhỏ lại có thể làm throughput giảm vì chờ lượt dispatch/ACK thường xuyên. Cần đo **InFlightCount, consumer rate, ACK latency, fairness** chứ không chọn một con số theo cảm tính.
+Excessively large prefetch with slow consumers increases in-flight counts and skews load balancing across competing consumers. Excessively small prefetch can hurt throughput due to frequent dispatch/ACK round trips. Measure **`InFlightCount`, consumer rate, ACK latency, and fairness** rather than guessing a number.
 
-### 7.2. Topic và subscriptions không đơn giản là queue pending
+### 7.2. Topics and Subscriptions Are Not Simply Pending Queues
 
-Đối với **non-durable topic subscribers**, Classic có chính sách pending subscriber cursor riêng, chẳng hạn **pendingSubscriberPolicy**; với **durable subscriber**, cơ chế store-backed cursor và backlog bền vững khác.
+For **non-durable topic subscribers**, Classic uses separate pending subscriber cursor policies, such as **`pendingSubscriberPolicy`**; for **durable subscribers**, store-backed cursors and durable backlog mechanics differ.
 
-Ví dụ hướng cấu hình file-backed pending subscriber cho một topic test:
+Example of configuring a file-backed pending subscriber cursor for a test topic:
 
 ~~~xml
 <policyEntry topic="LAB.EVENTS.>"
@@ -410,31 +410,31 @@ Ví dụ hướng cấu hình file-backed pending subscriber cho một topic tes
 </policyEntry>
 ~~~
 
-Phải kiểm tra version và policy effective của subscriber cụ thể. Đừng áp một **pendingQueuePolicy** cho topic rồi cho rằng mọi non-durable/durable subscriber đều dùng cursor tương tự queue ANYCAST.
+Verify the broker version and the effective policy for the specific subscriber. Never apply **`pendingQueuePolicy`** to a topic assuming every non-durable/durable subscriber uses the same cursor as an ANYCAST queue.
 
-Các chính sách pending message limit hoặc slow consumer riêng cho topic có thể ảnh hưởng message có được giữ lại cho subscriber hay không. Chúng không thay thế memoryLimit; đặc biệt không được thử một policy drop message trên topic production chỉ để tránh memory pressure.
+Topic-specific pending message limits or slow consumer policies can determine whether messages are retained for a subscriber. They do not replace `memoryLimit`; in particular, never test a message-dropping policy on a production topic just to avoid memory pressure.
 
-## 8. Lab Java/JMS: producer nhanh và consumer chậm
+## 8. Java/JMS Lab: Fast Producer and Slow Consumer
 
-Lab được thiết kế **không giả định gửi nhiều message sẽ luôn bị block**. Thay vào đó, nó cho phép quan sát:
+The lab is designed **without assuming sending many messages will always block**. Instead, it lets you observe:
 
-- Backlog tăng nhanh trong queue persistent dùng **storeCursor** mà destination memory usage không tăng tuyến tính cùng tổng payload.
-- Cấu hình **vmQueueCursor** có thể tạo áp lực memory/flow control sớm hơn.
-- Prefetch ảnh hưởng **InFlightCount** và tốc độ tiêu thụ, không phải giới hạn tổng số pending.
-- Broker **storeUsage/tempUsage** vẫn là các điểm nghẽn độc lập.
+- Backlogs growing rapidly in a persistent queue using **`storeCursor`** without destination memory usage scaling linearly with total payload.
+- **`vmQueueCursor`** producing memory pressure/flow control sooner.
+- Prefetch affecting **`InFlightCount`** and consumption speed, not limiting total pending messages.
+- Broker **`storeUsage`/`tempUsage`** acting as independent bottlenecks.
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-1. Dùng **ActiveMQ Classic broker lab**, không dùng Artemis. Áp policy ở mục 5; đảm bảo KahaDB, systemUsage và cổng OpenWire thực sự hoạt động.
-2. Dùng JDK và thư viện **org.apache.activemq:activemq-client** tương thích API **javax.jms** trong ví dụ. Nếu đang dùng Classic client Jakarta hoặc API phiên bản khác, đổi import/dependency một cách nhất quán.
-3. Queue **LAB.FLOW.STORE**, **LAB.FLOW.VM**, **LAB.FLOW.FILE** chỉ chứa dữ liệu test; không có consumer ngoài ý muốn.
-4. Set **MQ_URL**, **MQ_USER**, **MQ_PASSWORD** phù hợp môi trường. Ví dụ URL **tcp://127.0.0.1:61616** chỉ đúng khi listener đã mở. Không hardcode production credential.
-5. Bật JMX/console và quan sát **QueueSize, MemoryPercentUsage, EnqueueCount, DequeueCount, InFlightCount** cùng broker store/temp percent.
-6. Đảm bảo disk còn đủ chỗ; không dùng bài test để cố làm cạn đĩa thực. Bắt đầu với 100–400 message, tăng từng bước.
+1. Use a **lab ActiveMQ Classic broker**, not Artemis. Apply the policies from Section 5; ensure KahaDB, `systemUsage`, and the OpenWire port are genuinely active.
+2. Use a JDK and **`org.apache.activemq:activemq-client`** library compatible with the **`javax.jms`** API shown. If using a Classic Jakarta client or another API version, update imports and dependencies consistently.
+3. Ensure **`LAB.FLOW.STORE`**, **`LAB.FLOW.VM`**, and **`LAB.FLOW.FILE`** contain only test data and have no unintended consumers.
+4. Set **`MQ_URL`**, **`MQ_USER`**, and **`MQ_PASSWORD`** for your environment. The URL **`tcp://127.0.0.1:61616`** only works if that listener is open. Never hardcode production credentials.
+5. Open JMX/console and watch **`QueueSize`, `MemoryPercentUsage`, `EnqueueCount`, `DequeueCount`, `InFlightCount`** alongside broker store/temp percentages.
+6. Ensure sufficient disk space; never use this test to fill a real disk. Start with 100–400 messages and scale incrementally.
 
-### 8.2. Chương trình gửi/nhận JMS 1.1 tương thích Classic
+### 8.2. Classic-Compatible JMS 1.1 Send/Receive Program
 
-Các chế độ: **send STORE 400**, **send VM 400**, **send FILE 400**, hoặc **consume STORE**, **consume VM**, **consume FILE**.
+Modes: **`send STORE 400`**, **`send VM 400`**, **`send FILE 400`**, or **`consume STORE`**, **`consume VM`**, **`consume FILE`**.
 
 ~~~java
 import java.util.Arrays;
@@ -470,8 +470,8 @@ public final class ClassicCursorLab {
         // Classic-specific client configuration.
         factory.getPrefetchPolicy().setQueuePrefetch(20);
 
-        // Giới hạn thời gian gửi trong lab để tránh chờ vô hạn
-        // nếu broker đang flow-control. Kiểm tra API của version dùng.
+        // Cap send wait time in the lab to avoid hanging indefinitely
+        // if the broker applies flow control. Verify API for your version.
         factory.setSendTimeout(5000);
 
         Connection connection = factory.createConnection(user, pass);
@@ -517,7 +517,7 @@ public final class ClassicCursorLab {
 
                 producer.send(message);
 
-                // Chia batch nhỏ để quan sát commit, QueueSize.
+                // Small batches to observe commits and QueueSize.
                 if ((i + 1) % 20 == 0) {
                     session.commit();
                     System.out.println(
@@ -525,8 +525,8 @@ public final class ClassicCursorLab {
                 }
             }
         } catch (Exception error) {
-            // Những send chưa commit trong transaction hiện tại
-            // được rollback; những batch đã commit trước đó vẫn tồn tại.
+            // Uncommitted sends in the current transaction are
+            // rolled back; previously committed batches remain.
             session.rollback();
             throw error;
         } finally {
@@ -546,7 +546,7 @@ public final class ClassicCursorLab {
                     break;
                 }
 
-                // Giả lập consumer chậm: không gọi DB thật.
+                // Simulates a slow consumer without calling a real DB.
                 Thread.sleep(200);
                 session.commit();
                 count++;
@@ -587,59 +587,59 @@ public final class ClassicCursorLab {
 }
 ~~~
 
-**Các giới hạn của ví dụ:**
+**Limitations of the Example:**
 
-- **Session transacted** giúp nhóm send được commit và mỗi receive được ACK qua commit. Nó **không** bảo đảm logic nghiệp vụ đúng một lần khi consumer crash. Ở đây chỉ đo cơ chế cursor.
-- **setSendTimeout(5000)** là cấu hình riêng Classic client dùng để tránh test kẹt vô thời hạn. Nếu broker tiếp tục bị flow control, chương trình có thể ném exception; đó là **kết quả cần ghi**, không phải bằng chứng policy sai.
-- Message **PERSISTENT** với FileCursor/VM cursor vẫn phụ thuộc **persistent store** cho độ bền; tên cursor không sửa delivery mode.
-- Tổng payload 400 × 16 KiB ≈ **6,25 MiB**, chưa gồm JMS/broker overhead. Dữ liệu này vượt memoryLimit ví dụ 1 MiB nhưng **store cursor có thể giữ backlog trên disk**.
-- Không chạy nhiều producer đồng thời hoặc dùng queue production khi chưa hoàn tất baseline đơn luồng.
+- **Transacted sessions** group sends for commit and ACK each receive on commit. They do **not** guarantee exactly-once business logic if a consumer crashes. Here we only measure cursor mechanics.
+- **`setSendTimeout(5000)`** is a Classic client setting used to prevent the lab from hanging forever. If the broker stays under flow control, the program may throw an exception; that is an **observation to record**, not proof the policy is wrong.
+- **`PERSISTENT`** messages with FileCursor/VM cursor still depend on the **persistent store** for durability; cursor names do not change delivery mode.
+- Total payload `400 × 16 KiB ≈ 6.25 MiB`, excluding JMS/broker overhead. This exceeds the example 1 MiB `memoryLimit`, yet **store cursor can hold the backlog on disk**.
+- Do not run multiple concurrent producers or use production queues before completing the single-stream baseline.
 
-### 8.3. Lab A — Quan sát storeCursor
+### 8.3. Lab A — Observing `storeCursor`
 
-1. Xác nhận **LAB.FLOW.STORE** trống và policy đang dùng **storeCursor**, memoryLimit=1 MiB.
-2. Không chạy consumer. Chạy **send STORE** để gửi 400 persistent BytesMessage.
-3. Ghi kết quả các lần **commit**, QueueSize, MemoryPercentUsage, StorePercentUsage và kích thước KahaDB.
-4. Bắt đầu **consume STORE**; quan sát QueueSize giảm, DequeueCount tăng và in-flight theo prefetch.
-5. Đợi broker ổn định; xem memory usage có giảm/reclaim không, nhưng **không kỳ vọng KahaDB file xóa ngay** khi queue rỗng.
+1. Confirm **`LAB.FLOW.STORE`** is empty and policy uses **`storeCursor`** with `memoryLimit=1 MiB`.
+2. With no consumer running, run **`send STORE`** to send 400 persistent `BytesMessage`s.
+3. Record **commits**, `QueueSize`, `MemoryPercentUsage`, `StorePercentUsage`, and KahaDB size.
+4. Start **`consume STORE`**; observe `QueueSize` drop, `DequeueCount` rise, and in-flight match prefetch.
+5. Wait for the broker to stabilize; check whether memory usage drops/reclaims, but **do not expect KahaDB files to be deleted immediately** when the queue empties.
 
-**Kỳ vọng:** queue có thể lưu backlog nhiều MiB dù **memoryLimit=1 MiB**, cho thấy **memory budget khác persistent backlog capacity**. Nếu producer bị block, kiểm tra **storeUsage, memoryUsage tổng broker, policy effective, disk** trước khi kết luận store cursor bị lỗi.
+**Expectation:** the queue can hold several MiB of backlog despite **`memoryLimit=1 MiB`**, showing that **memory budget differs from persistent backlog capacity**. If the producer blocks, check **`storeUsage`, broker-wide `memoryUsage`, effective policy, and disk** before assuming store cursor is broken.
 
-### 8.4. Lab B — So với vmQueueCursor
+### 8.4. Lab B — Comparing with `vmQueueCursor`
 
-1. Xác nhận **LAB.FLOW.VM** trống, memoryLimit và producerFlowControl giống queue STORE.
-2. Không chạy consumer; chạy **send VM**.
-3. Đo số batch commit thành công trước khi xuất hiện block/timeout (nếu có), memoryPercentUsage và send latency.
-4. Chạy **consume VM** ở tiến trình khác để giải phóng áp lực, theo dõi producer có thể tiếp tục không.
-5. So sánh với storeCursor trên cùng broker, payload và số producer.
+1. Confirm **`LAB.FLOW.VM`** is empty, with the same `memoryLimit` and `producerFlowControl` as queue STORE.
+2. With no consumer running, run **`send VM`**.
+3. Measure how many batches commit before any blocking/timeout (if observed), `memoryPercentUsage`, and send latency.
+4. Run **`consume VM`** in another process to relieve pressure and watch whether the producer resumes.
+5. Compare against `storeCursor` on the same broker, payload, and producer count.
 
-**Kỳ vọng:** VM cursor nhấn mạnh chi phí giữ pending trong memory, nên có thể xuất hiện memory pressure rõ hơn. **Không hứa chắc 1 MiB sẽ chặn ngay sau đúng 64 message**: metadata, cursor cache, dispatch và usage accounting làm ngưỡng thay đổi.
+**Expectation:** VM cursor highlights the cost of keeping pending data in memory, so memory pressure can appear much sooner. **Do not promise 1 MiB will block after exactly 64 messages**: metadata, cursor cache, dispatch, and usage accounting shift the threshold.
 
-**An toàn:** Nếu producer timeout, đừng vòng lặp retry vô hạn; dừng, ghi trạng thái và drain queue lab. Một batch đã commit không biến mất khi một batch sau fail.
+**Safety:** If the producer times out, do not loop retries infinitely; stop, record state, and drain the lab queue. Previously committed batches do not vanish when a later batch fails.
 
-### 8.5. Lab C — File cursor và temp usage
+### 8.5. Lab C — File Cursor and Temp Usage
 
-1. Xác nhận policy **LAB.FLOW.FILE** dùng fileQueueCursor.
-2. Gửi backlog tương tự; theo dõi cả **TempPercentUsage** và MemoryPercentUsage.
-3. Có thể làm một biến thể dùng **NON_PERSISTENT** trên sandbox để làm rõ temporary store; khi thay delivery mode, nhớ rằng bài test durability không còn tương đương bài persistent.
-4. Drain queue và quan sát temp store cleanup theo broker lifecycle.
+1. Confirm **`LAB.FLOW.FILE`** uses `fileQueueCursor`.
+2. Send a similar backlog; track both **`TempPercentUsage`** and `MemoryPercentUsage`.
+3. You may run a variant using **`NON_PERSISTENT`** in a sandbox to highlight the temporary store; when changing delivery mode, remember durability guarantees no longer match the persistent test.
+4. Drain the queue and watch temp store cleanup across the broker lifecycle.
 
-**Kỳ vọng:** file-backed cursor có thể sử dụng temporary storage khi áp lực RAM tăng. Không suy từ “có temporary file” rằng message sẽ sống qua broker restart.
+**Expectation:** a file-backed cursor can use temporary storage when RAM pressure rises. Never infer from "temporary files exist" that messages will survive a broker restart.
 
-### 8.6. Bảng ghi kết quả
+### 8.6. Results Recording Table
 
-| Phép thử | Số gửi/commit | QueueSize cực đại | MemoryPercentUsage | StorePercentUsage | TempPercentUsage | Block/timeout | Số ACK |
+| Test | Sent / Committed | Peak QueueSize | MemoryPercentUsage | StorePercentUsage | TempPercentUsage | Block / Timeout | ACKs |
 |---|---:|---:|---:|---:|---:|---|---:|
-| Store cursor, persistent | Ghi thực tế | Ghi thực tế | Ghi thực tế | Ghi thực tế | Ghi thực tế | Có/không | Ghi thực tế |
-| VM cursor, persistent | Ghi thực tế | Ghi thực tế | Ghi thực tế | Ghi thực tế | Ghi thực tế | Có/không | Ghi thực tế |
-| File cursor, persistent | Ghi thực tế | Ghi thực tế | Ghi thực tế | Ghi thực tế | Ghi thực tế | Có/không | Ghi thực tế |
-| File cursor, non-persistent | Ghi thực tế | Ghi thực tế | Ghi thực tế | Ghi thực tế | Ghi thực tế | Có/không | Ghi thực tế |
+| Store cursor, persistent | Record actual | Record actual | Record actual | Record actual | Record actual | Yes/No | Record actual |
+| VM cursor, persistent | Record actual | Record actual | Record actual | Record actual | Record actual | Yes/No | Record actual |
+| File cursor, persistent | Record actual | Record actual | Record actual | Record actual | Record actual | Yes/No | Record actual |
+| File cursor, non-persistent | Record actual | Record actual | Record actual | Record actual | Record actual | Yes/No | Record actual |
 
-Không điền số giả định và gọi đó là kết quả benchmark. Trong bài lab, mọi phép so sánh phải giữ **cùng broker/version, storage, payload, prefetch, commit batch size và trạng thái ban đầu**.
+Never fill in fabricated numbers and call them benchmark results. In the lab, every comparison must keep the **same broker/version, storage, payload, prefetch, commit batch size, and initial state**.
 
-## 9. Quan sát JMX: đo destination trước khi chỉnh policy
+## 9. JMX Observation: Measure the Destination Before Tuning Policy
 
-Classic cung cấp destination và broker metrics qua JMX/console. Ví dụ ObjectName của một queue có thể có dạng:
+Classic exposes destination and broker metrics via JMX/console. For example, a queue's ObjectName may look like:
 
 ~~~text
 org.apache.activemq:type=Broker,
@@ -648,166 +648,166 @@ destinationType=Queue,
 destinationName=LAB.FLOW.STORE
 ~~~
 
-Tên broker và việc escape ObjectName phụ thuộc cấu hình thực tế. Mở JConsole/Hawtio/Classic web console hoặc công cụ quản trị sẵn có; không hardcode ObjectName từ ví dụ nếu brokerName khác.
+Broker name and ObjectName escaping depend on your actual configuration. Open JConsole/Hawtio/Classic web console or an existing admin tool; do not hardcode the example ObjectName if `brokerName` differs.
 
-### 9.1. Bộ chỉ số đủ để giải thích cursor pressure
+### 9.1. Sufficient Metrics to Explain Cursor Pressure
 
-| JMX/metric | Câu hỏi cần trả lời | Lỗi diễn giải thường gặp |
+| JMX / Metric | Question to Answer | Common Misinterpretation |
 |---|---|---|
-| **QueueSize** | Có bao nhiêu message còn trong queue ở trạng thái chờ theo metric của broker? | Tưởng là số message đã xử lý thất bại |
-| **EnqueueCount / DequeueCount** | Số message vào và ra theo counters | Tưởng difference luôn bằng QueueSize tức thời trong mọi trường hợp |
-| **InFlightCount** | Broker đã dispatch bao nhiêu message chưa ACK? | Coi mọi in-flight là ứng dụng đang xử lý CPU |
-| **MemoryPercentUsage** của queue | Destination đang dùng bao nhiêu phần trăm budget? | Coi là phần trăm toàn bộ backlog nằm trên RAM |
-| **MemoryLimit** của queue | Ngân sách bộ nhớ hiệu lực bao nhiêu? | Coi là quota dung lượng disk của queue |
-| **Broker MemoryPercentUsage** | Nhiều destination cùng gây memory pressure không? | Chỉ xem một queue rồi kết luận broker còn khỏe |
-| **StorePercentUsage** | Persistent store gần giới hạn policy chưa? | Chỉ nhìn Java heap mà bỏ qua disk |
-| **TempPercentUsage** | Temporary store có đang bị tiêu hao không? | Nhầm với durable message journal |
-| **ConsumerCount / ProducerCount** | Có đủ consumer và bao nhiêu producer đang tạo tải? | Tưởng consumer tồn tại đồng nghĩa throughput đáp ứng |
+| **QueueSize** | How many messages remain pending in the queue per broker metrics? | Assuming it is the count of failed messages |
+| **EnqueueCount / DequeueCount** | Cumulative messages in and out per counters | Assuming their difference always equals instantaneous QueueSize in every case |
+| **InFlightCount** | How many dispatched messages remain unACKed? | Treating every in-flight message as actively burning consumer CPU |
+| **MemoryPercentUsage** (queue) | What percentage of the destination's budget is used? | Treating it as the percentage of total backlog sitting in RAM |
+| **MemoryLimit** (queue) | What is the effective memory budget? | Treating it as the queue's disk quota |
+| **Broker MemoryPercentUsage** | Are multiple destinations jointly causing memory pressure? | Inspecting one queue and concluding the broker is healthy |
+| **StorePercentUsage** | Is the persistent store nearing its policy limit? | Looking only at Java heap and ignoring disk |
+| **TempPercentUsage** | Is the temporary store being consumed? | Confusing it with the durable message journal |
+| **ConsumerCount / ProducerCount** | Are enough consumers connected and how many producers drive load? | Assuming consumer presence equals adequate throughput |
 
-Các tên attribute cụ thể có thể khác theo MBean, Classic version và loại destination. Quan sát **giá trị theo thời gian**, không chỉ snapshot đơn lẻ.
+Exact attribute names can vary by MBean, Classic version, and destination type. Observe **trends over time**, not just a single snapshot.
 
-### 9.2. Dấu hiệu điển hình
+### 9.2. Typical Signatures
 
-**QueueSize tăng, MemoryPercentUsage thấp/ổn định, StorePercentUsage tăng:** store cursor đang giúp broker giữ backlog bền vững ngoài phần memory cache. Đây có thể là hành vi bình thường, nhưng disk capacity và message age đang trở thành rủi ro.
+**QueueSize rising, MemoryPercentUsage low/stable, StorePercentUsage rising:** the store cursor is helping the broker keep a durable backlog outside the memory cache. This may be normal behavior, though disk capacity and message age become risks.
 
-**QueueSize tăng, MemoryPercentUsage gần ngưỡng, send latency tăng:** kiểm tra VM cursor/high watermark, producer flow control và số consumer có ACK kịp không.
+**QueueSize rising, MemoryPercentUsage near threshold, send latency rising:** inspect VM cursor/high watermark, producer flow control, and whether consumers are ACKing fast enough.
 
-**Broker TempPercentUsage cao nhưng storeUsage chưa cao:** kiểm tra pending file cursor và non-persistent backlog hoặc những hoạt động dùng temporary store.
+**Broker TempPercentUsage high while storeUsage is low:** inspect pending file cursors and non-persistent backlogs, or other operations using temporary storage.
 
-**QueueSize thấp nhưng InFlightCount cao và consumer chậm:** có thể message đã được prefetch/dispatch nhưng chưa ACK; giảm queue memoryLimit không trực tiếp giải quyết client giữ message quá lâu.
+**QueueSize low yet InFlightCount high and consumers slow:** messages may already be prefetched/dispatched without ACKs; lowering queue `memoryLimit` does not directly stop clients from holding messages too long.
 
-**Journal/KahaDB vẫn lớn sau drain:** file pool/reuse và journal cleanup có chu kỳ riêng. Không xóa file store trực tiếp để làm đẹp chỉ số.
+**Journal/KahaDB still large after draining:** file pooling/reuse and journal cleanup have their own cycles. Never delete store files directly just to make metrics look clean.
 
-## 10. Phân tích lỗi thực tế theo nguyên nhân, không theo triệu chứng
+## 10. Root-Cause Incident Analysis Instead of Symptom Chasing
 
-### 10.1. Producer send bị treo trong giờ cao điểm
+### 10.1. Producer Sends Hang During Peak Hours
 
-**Cần phân biệt:**
+**Distinguish among:**
 
-1. MemoryPercentUsage của queue đạt ngưỡng?
-2. MemoryPercentUsage toàn broker gần hạn?
-3. StorePercentUsage hoặc TempPercentUsage có tới hạn?
-4. Disk đầy hoặc I/O latency tăng?
-5. Consumer stopped, ACK chậm hoặc prefetch quá cao?
-6. Có batch transaction quá lớn, một thread vừa send vừa đợi consumer?
+1. Did the queue's `MemoryPercentUsage` reach its threshold?
+2. Is broker-wide `MemoryPercentUsage` near its limit?
+3. Did `StorePercentUsage` or `TempPercentUsage` hit its limit?
+4. Is disk full or I/O latency spiking?
+5. Are consumers stopped, ACKing slowly, or using too high a prefetch?
+6. Is a transaction batch too large, or is one thread both sending and waiting on consumers?
 
-**Khắc phục:** nếu nguyên nhân là consumer chậm, tăng khả năng xử lý hoặc giảm rate producer; nếu do store/temp đầy, xử lý capacity/backlog; nếu VM cursor gây memory pressure, cân nhắc store/file cursor phù hợp. **Không tắt producerFlowControl trước khi có cơ chế giới hạn khác.**
+**Remediation:** if slow consumers are the cause, scale processing capacity or throttle producer rate; if store/temp is full, address capacity/backlog; if VM cursor causes memory pressure, consider an appropriate store/file cursor. **Never disable `producerFlowControl` before another bounding mechanism is in place.**
 
-### 10.2. Heap broker tăng nhưng QueueSize ít thay đổi
+### 10.2. Broker Heap Rises While QueueSize Barely Changes
 
-Có thể do:
+Possible reasons:
 
-- Prefetched/in-flight messages lớn.
-- Nhiều destination hoặc kết nối cùng hoạt động.
-- Producer/client batching, message body lớn hoặc temporary objects.
-- Memory accounting và JVM GC; không hoàn toàn cùng thước đo.
-- Một topic subscriber chậm hoặc cursor policy khác queue đang quan sát.
+- Large prefetched/in-flight message volumes.
+- Many active destinations or connections.
+- Producer/client batching, large message bodies, or temporary objects.
+- Differences between broker memory accounting and JVM GC metrics.
+- A slow topic subscriber or a different cursor policy on another queue.
 
-**Điều tra:** heap/GC, InFlightCount, number of destinations, per-destination memory, client prefetch và thread dumps có kiểm soát. Không đổ lỗi toàn bộ cho cursor của queue được thấy đầu tiên.
+**Investigation:** inspect heap/GC, `InFlightCount`, destination count, per-destination memory, client prefetch, and thread dumps under control. Do not blame the first queue cursor you happen to look at.
 
-### 10.3. Store cursor khiến disk tăng nhanh
+### 10.3. Store Cursor Causes Rapid Disk Growth
 
-Store cursor giúp broker không phải giữ toàn bộ backlog persistent trong heap, nhưng **không xóa chi phí lưu trữ**. Nếu producer lâu dài nhanh hơn consumer, backlog vẫn tăng và KahaDB có thể tới giới hạn storeUsage/disk.
+Store cursor spares the broker from holding the entire persistent backlog in heap, yet **it does not eliminate storage costs**. If producers outpace consumers over long periods, the backlog still grows and KahaDB can hit `storeUsage`/disk limits.
 
-**Điều tra:** enqueue rate − dequeue rate, queue age, oldest message age, store I/O, disk free, journal cleanup và quy trình retention. Có thể cần rate limiting, thêm consumer được thiết kế đúng, hoặc xử lý payload/dung lượng theo nghiệp vụ.
+**Investigation:** `enqueue rate − dequeue rate`, queue age, oldest message age, store I/O, free disk, journal cleanup, and retention procedures. You may need rate limiting, properly designed extra consumers, or business payload/capacity adjustments.
 
-### 10.4. Non-persistent message qua file cursor bị mất sau restart
+### 10.4. Non-Persistent Messages Lost After Restart with File Cursor
 
-Không phải bug tự động: **NON_PERSISTENT** không được hứa giữ qua broker restart như **PERSISTENT**. File cursor/temporary store không tự tạo durability.
+This is not automatically a bug: **`NON_PERSISTENT`** messages are not promised to survive broker restarts like **`PERSISTENT`** messages. File cursors/temporary stores do not create durability on their own.
 
-Nếu workload cần giữ message khi broker restart, phải xét **PERSISTENT delivery, storage bền vững, ACK/transaction và broker HA/backup**, không chỉ thay cursor policy.
+If a workload requires surviving broker restarts, design around **`PERSISTENT` delivery, durable storage, ACK/transactions, and broker HA/backups**, not just changing cursor policy.
 
-### 10.5. Thay memoryLimit nhưng không thấy tác dụng
+### 10.5. Changing memoryLimit Shows No Effect
 
-Kiểm tra:
+Check:
 
-- Broker có thực sự dùng file activemq.xml đã sửa?
-- Destination **match đúng policyEntry** hay bị wildcard/policy khác phủ?
-- Thay đổi có được reload/restart theo phiên bản hỗ trợ?
-- Queue đang dùng cursor nào; backlog nằm trong KahaDB hay memory?
-- Broker bị chặn bởi **storeUsage/tempUsage** chứ không phải memoryLimit?
-- Prefetch của client vẫn quá lớn?
-- JMX đang nhìn đúng broker và đúng queue, không nhầm namespace môi trường?
+- Is the broker actually reading the edited `activemq.xml`?
+- Does the destination **match the intended `policyEntry`**, or is another wildcard/policy overriding it?
+- Was the change reloaded/restarted per supported version behavior?
+- Which cursor is the queue using; is the backlog in KahaDB or memory?
+- Is the broker blocked by **`storeUsage`/`tempUsage`** instead of `memoryLimit`?
+- Is client prefetch still too high?
+- Is JMX inspecting the right broker and queue rather than another environment's namespace?
 
-Không kết luận policy sai chỉ từ việc queue vẫn nhận trên 1 MiB message sau khi đặt memoryLimit=1 MiB.
+Never conclude a policy is broken just because a queue still accepts more than 1 MiB of messages after setting `memoryLimit=1 MiB`.
 
-## 11. Điều chỉnh có kiểm soát khi đưa vào production
+## 11. Controlled Rollout to Production
 
-Một quy trình thay đổi hợp lý:
+A sound change process:
 
-1. **Đo baseline:** queue name, cursor policy hiện có, memoryLimit, broker systemUsage, backlog, peak producer rate, consumer ACK rate, p95/p99 send latency và disk capacity.
-2. **Phân loại workload:** persistent/non-persistent, queue/topic, durable subscriber, payload size, tolerated latency, retention/backlog.
-3. **Chọn cursor:** store-backed cho persistent queue backlog lớn; cân nhắc VM khi backlog nhỏ; file-backed cho trường hợp pending temp data phù hợp. Không thay tất cả queue bằng cùng một policy.
-4. **Đặt memoryLimit theo ngân sách thực:** heap và số destination đồng thời, chứ không dựa trên mong muốn hạn chế message count.
-5. **Chọn producerFlowControl:** bật bảo vệ nếu cần; định nghĩa client timeout, retry/backoff và hành vi khi broker không nhận thêm.
-6. **Kiểm tra usage limits:** memoryUsage, storeUsage, tempUsage, disk free và độ trễ storage.
-7. **Thử canary:** áp policy cho namespace cụ thể trước, dùng một queue test hoặc subset workload; đo send latency, ACK/consumer behavior và queue age.
-8. **Thử failure modes:** consumer dừng, broker restart, disk gần giới hạn trong lab, producer timeout, batch rollback và reconnect.
-9. **Rollout + monitor:** kiểm tra policy effective, memoryPercentUsage, queue age, store/temp growth, producer timeouts và DLQ.
-10. **Rollback có chủ đích:** khôi phục policy cũ qua quy trình broker phù hợp; không xóa backlog hoặc message store để “trở về trạng thái trước”.
+1. **Measure baseline:** queue name, current cursor policy, `memoryLimit`, broker `systemUsage`, backlog, peak producer rate, consumer ACK rate, p95/p99 send latency, and disk capacity.
+2. **Classify workload:** persistent/non-persistent, queue/topic, durable subscribers, payload size, tolerated latency, retention/backlog.
+3. **Select cursor:** store-backed for persistent queues with large backlogs; consider VM for small backlogs; file-backed for appropriate pending temp data. Do not force every queue onto a single policy.
+4. **Size `memoryLimit` from real budgets:** heap and concurrent destinations, not a wish to cap message counts.
+5. **Configure `producerFlowControl`:** enable protection as needed; define client timeouts, retry/backoff, and behavior when the broker stops accepting.
+6. **Verify usage limits:** `memoryUsage`, `storeUsage`, `tempUsage`, free disk, and storage latency.
+7. **Run a canary:** apply policy to a specific namespace first using a test queue or workload subset; measure send latency, ACK/consumer behavior, and queue age.
+8. **Test failure modes:** consumer outage, broker restart, near-full disk in lab, producer timeouts, batch rollbacks, and reconnects.
+9. **Roll out + monitor:** verify effective policy, `memoryPercentUsage`, queue age, store/temp growth, producer timeouts, and DLQs.
+10. **Intentional rollback:** restore old policies via proper broker procedures; never delete backlogs or message stores to "return to a clean state."
 
-### 11.1. Ma trận quyết định rút gọn
+### 11.1. Condensed Decision Matrix
 
-| Workload | Hướng cấu hình cần kiểm chứng | Không nên làm |
+| Workload | Configuration to Validate | What NOT to Do |
 |---|---|---|
-| Persistent queue, consumer có thể offline hàng giờ | Store cursor + memory budget hữu hạn + store capacity/monitoring | Coi memoryLimit là giới hạn backlog |
-| Non-persistent backlog tạm, chấp nhận mất khi restart | File cursor hoặc policy phù hợp + temp capacity | Gọi temp store là durable |
-| Queue lab backlog nhỏ | VM cursor để so hành vi memory pressure | Suy từ lab đó ra toàn bộ production |
-| Topic có subscriber chậm | Chính sách pending subscriber phù hợp + đánh giá durable/non-durable | Dùng pendingQueuePolicy cho mọi subscription |
-| Producer có yêu cầu latency chặt | Timeout/backoff, limit rate, SLO về flow control | Tắt flow control rồi đẩy OOM sang broker |
-| Nhiều queue đồng thời | memoryLimit theo destination + broker memoryUsage + full workload test | Cộng memoryLimit như bộ nhớ đã được cấp phát trước |
+| Persistent queue, consumers may go offline for hours | Store cursor + bounded memory budget + store capacity/monitoring | Treat `memoryLimit` as a backlog cap |
+| Temporary non-persistent backlog, loss on restart acceptable | File cursor or suitable policy + temp capacity | Call temp store durable |
+| Lab queue with small backlog | VM cursor to compare memory pressure behavior | Extrapolate that lab directly to all of production |
+| Topic with slow subscribers | Appropriate pending subscriber policy + durable/non-durable assessment | Use `pendingQueuePolicy` for every subscription |
+| Producers with strict latency requirements | Timeouts/backoff, rate limiting, flow-control SLOs | Disable flow control and push OOM onto the broker |
+| Many concurrent queues | Per-destination `memoryLimit` + broker `memoryUsage` + full workload test | Sum `memoryLimit` values as pre-allocated memory |
 
-## 12. Bài tập cuối bài
+## 12. End-of-Lesson Exercises
 
-### Bài A — Giải thích queue vượt memoryLimit
+### Exercise A — Explain a Queue Exceeding `memoryLimit`
 
-Một queue persistent đặt memoryLimit=2 MiB, storeCursor, nhưng dashboard báo **QueueSize=100.000 messages**, payload trung bình 4 KiB.
+A persistent queue has `memoryLimit=2 MiB` and `storeCursor`, yet the dashboard reports **`QueueSize=100,000 messages`** with 4 KiB average payload.
 
-**Yêu cầu:** giải thích tại sao không mâu thuẫn; tìm tài nguyên nào có nguy cơ cạn trước; đề xuất metric phải xem. **Đáp án mấu chốt:** memoryLimit là budget memory, store có thể giữ backlog bền vững; theo dõi storeUsage, disk, queue age và consumer rate.
+**Task:** explain why there is no contradiction; identify which resource risks exhausting first; propose metrics to watch. **Key answer:** `memoryLimit` is a memory budget, while the store holds durable backlogs; watch `storeUsage`, disk, queue age, and consumer rate.
 
-### Bài B — Producer block nhưng heap còn rảnh
+### Exercise B — Producer Blocks While Heap Is Free
 
-Broker có MemoryPercentUsage=40%, StorePercentUsage=100%, producer send đang chờ.
+A broker shows `MemoryPercentUsage=40%`, `StorePercentUsage=100%`, and producer sends are waiting.
 
-**Yêu cầu:** lý giải có thể là **storeUsage limit**, không phải queue memoryLimit. Đề xuất biện pháp xử lý backlog/capacity mà không tắt producerFlowControl tùy tiện.
+**Task:** explain how this points to the **`storeUsage` limit** rather than queue `memoryLimit`. Propose ways to handle backlog/capacity without blindly disabling `producerFlowControl`.
 
-### Bài C — VM cursor và store cursor trong cùng broker
+### Exercise C — VM Cursor vs. Store Cursor in the Same Broker
 
-Chạy hai queue **LAB.FLOW.VM** và **LAB.FLOW.STORE** với cùng payload, memoryLimit, delivery mode; ghi số commit, memory usage, send latency và QueueSize.
+Run **`LAB.FLOW.VM`** and **`LAB.FLOW.STORE`** with identical payload, `memoryLimit`, and delivery mode; record commit counts, memory usage, send latency, and `QueueSize`.
 
-**Yêu cầu:** giải thích khác biệt bằng **pending cursor policy**, không suy ra kết quả chính xác chỉ từ cấu hình. Đưa ra nhận xét dựa trên số đo thực tế.
+**Task:** explain differences via **pending cursor policy** without predicting exact results from config alone. Base conclusions on actual measurements.
 
-### Bài D — Consumer prefetch quá lớn
+### Exercise D — Excessive Consumer Prefetch
 
-Hai competing consumers: worker A rất chậm, worker B nhanh. Prefetch cao khiến A giữ nhiều message đã dispatch.
+Two competing consumers: worker A is very slow, worker B is fast. High prefetch makes A hold many dispatched messages.
 
-**Yêu cầu:** thử giảm queuePrefetch từ 100 xuống 20 trong lab; ghi InFlightCount và throughput của hai worker. Phân biệt prefetch với pending cursor memory và chỉ ra trade-off throughput/fairness.
+**Task:** try lowering `queuePrefetch` from 100 to 20 in the lab; record `InFlightCount` and throughput for both workers. Distinguish prefetch from pending cursor memory and state the throughput/fairness trade-off.
 
-### Bài E — Topic non-durable subscriber chậm
+### Exercise E — Slow Non-Durable Topic Subscriber
 
-Một non-durable topic subscriber có backlog lớn; broker memory/temp usage tăng.
+A non-durable topic subscriber builds a large backlog; broker memory/temp usage rises.
 
-**Yêu cầu:** xác định vì sao phải kiểm tra **pendingSubscriberPolicy** thay vì chỉ **pendingQueuePolicy**, và vì sao không tự động chuyển message sang persistent store để biến non-durable thành durable.
+**Task:** explain why you must inspect **`pendingSubscriberPolicy`** instead of only **`pendingQueuePolicy`**, and why you must not automatically move messages to a persistent store to turn non-durable into durable.
 
-### Bài F — Chọn memoryLimit cho nhiều queue
+### Exercise F — Choosing `memoryLimit` Across Many Queues
 
-Có 80 queue, mỗi queue có memoryLimit=8 MiB nhưng broker systemUsage.memoryUsage chỉ 128 MiB. Trong peak, 30 queue cùng nhận backlog.
+There are 80 queues, each with `memoryLimit=8 MiB`, while broker `systemUsage.memoryUsage` is only 128 MiB. At peak, 30 queues build backlogs simultaneously.
 
-**Yêu cầu:** giải thích đây là giới hạn **khi sử dụng**, không phải reservation; benchmark workload đồng thời, tìm queue nóng và kiểm tra tổng memory usage, store/temp capacity.
+**Task:** explain that these are **usage-time** limits rather than reservations; benchmark concurrent workloads, identify hot queues, and inspect total memory usage plus store/temp capacity.
 
-### Checklist cuối cùng
+### Final Checklist
 
-- [ ] Phân biệt **destination memoryLimit**, **cursor policy**, **broker systemUsage**.
-- [ ] Giải thích vì sao memoryLimit **không phải** giới hạn message count hoặc tổng backlog bytes.
-- [ ] Biết tác dụng và giới hạn của **vmQueueCursor**, **storeCursor**, **fileQueueCursor**.
-- [ ] Hiểu **cursorMemoryHighWaterMark** là mốc quản lý cursor memory, không phải disk quota.
-- [ ] Phân biệt **persistent store** với **temporary store** và **DeliveryMode.PERSISTENT**.
-- [ ] Biết producerFlowControl có thể tác động khi **memory/store/temp** bị áp lực.
-- [ ] Biết **prefetch** điều tiết số message dispatch trước, không thay pending cursor.
-- [ ] Cấu hình được policyEntry theo tên queue cụ thể trong **Classic activemq.xml**.
-- [ ] Theo dõi được **QueueSize, EnqueueCount, DequeueCount, InFlightCount, MemoryPercentUsage, StorePercentUsage, TempPercentUsage**.
-- [ ] Có phép thử consumer chậm, producer nhanh, timeout và drain queue được kiểm soát.
-- [ ] Không tắt flow control hoặc xóa KahaDB/temp files để chữa một triệu chứng chưa phân tích.
-- [ ] Nhớ rằng **Artemis có address paging/consumer window và mô hình broker.xml khác**, không sao chép các policy Classic sang Artemis.
+- [ ] Distinguish **destination `memoryLimit`**, **cursor policy**, and **broker `systemUsage`**.
+- [ ] Explain why `memoryLimit` **is not** a message count limit or total backlog byte cap.
+- [ ] Know the roles and limits of **`vmQueueCursor`**, **`storeCursor`**, and **`fileQueueCursor`**.
+- [ ] Understand **`cursorMemoryHighWaterMark`** manages cursor memory, not disk quotas.
+- [ ] Distinguish **persistent store** from **temporary store** and **`DeliveryMode.PERSISTENT`**.
+- [ ] Know `producerFlowControl` can engage under **memory/store/temp** pressure.
+- [ ] Know **prefetch** throttles pre-dispatched messages and does not replace pending cursors.
+- [ ] Configure `policyEntry` for specific queue names in **Classic `activemq.xml`**.
+- [ ] Monitor **`QueueSize`, `EnqueueCount`, `DequeueCount`, `InFlightCount`, `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage`**.
+- [ ] Have controlled tests for slow consumers, fast producers, timeouts, and queue draining.
+- [ ] Never disable flow control or delete KahaDB/temp files to mask an uninvestigated symptom.
+- [ ] Remember that **Artemis uses address paging/consumer windows and a different `broker.xml` model**—never copy Classic policies to Artemis.
 
-**Kết luận:** Với **ActiveMQ Classic**, **cursor** quyết định cách broker quản lý pending messages để dispatch mà không buộc toàn bộ backlog nằm trong heap. **memoryLimit theo destination** giới hạn ngân sách bộ nhớ, **systemUsage** giới hạn tài nguyên chung của broker, còn **producerFlowControl** phản ứng với áp lực theo policy. Tối ưu đúng không phải giảm mỗi memoryLimit, mà là **chọn cursor theo persistence/backlog, đo cả memory–store–temp, hiểu prefetch và kiểm chứng producer timeout/consumer ACK dưới tải thực**.
+**Conclusion:** In **ActiveMQ Classic**, the **cursor** governs how the broker manages pending messages for dispatch without forcing the entire backlog into the heap. **Per-destination `memoryLimit`** caps memory budgets, **`systemUsage`** caps shared broker resources, and **`producerFlowControl`** responds to pressure per policy. Proper optimization does not mean blindly shrinking `memoryLimit`—it means **choosing cursors based on persistence and backlog, measuring memory–store–temp together, understanding prefetch, and verifying producer timeouts and consumer ACKs under real load**.

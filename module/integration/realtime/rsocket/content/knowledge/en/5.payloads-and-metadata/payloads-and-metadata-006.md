@@ -1,26 +1,26 @@
-# WellKnownMimeType và định danh kiểu metadata
+# WellKnownMimeType and Metadata Type Identifiers
 
-Trong RSocket, payload có thể mang hai phần dữ liệu độc lập: **data** và **metadata**. Data thường chứa nội dung nghiệp vụ như một đối tượng `QuoteRequest`; metadata chứa thông tin giúp bên nhận hiểu cách định tuyến, xác thực, truy vết hoặc diễn giải payload. Cả hai phần đều được truyền dưới dạng byte, vì vậy hai phía cần thống nhất cách mã hóa.
+In RSocket, a payload can carry two independent data sections: **data** and **metadata**. Data typically holds business content such as a `QuoteRequest` object; metadata holds information helping the receiver know how to route, authenticate, trace, or interpret the payload. Both parts are transmitted as bytes, so both sides must agree on the encoding.
 
-MIME type là nhãn mô tả định dạng hoặc ý nghĩa của byte. RSocket truyền MIME type mặc định của data và metadata trong frame `SETUP`. Khi dùng Composite Metadata, mỗi mục metadata còn có MIME type riêng. `WellKnownMimeType` cung cấp các định danh ngắn cho những MIME type đã được chuẩn hóa trong phần mở rộng của RSocket, giúp biểu diễn chúng gọn hơn trong Composite Metadata.
+A MIME type is a label describing the format or meaning of bytes. RSocket transmits default MIME types for data and metadata in the `SETUP` frame. When using Composite Metadata, each metadata entry also carries its own MIME type. `WellKnownMimeType` provides short identifiers for MIME types standardized in RSocket extensions, allowing them to be represented more compactly in Composite Metadata.
 
-## 1. Data MIME type và Metadata MIME type
+## 1. Data MIME Type and Metadata MIME Type
 
-RSocket phân biệt hai loại nội dung trong một payload:
+RSocket distinguishes two kinds of content in a payload:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 |---|---|---|
-| Data | Nội dung chính của tương tác, thường là request hoặc response của nghiệp vụ. | JSON của `QuoteRequest`, bytes của ảnh hoặc dữ liệu nhị phân. |
-| Metadata | Thông tin bổ sung đi kèm kết nối, request hoặc payload. | Route, thông tin xác thực, trace context, tenant hoặc phiên bản schema. |
+| Data | Primary content of the interaction, typically a business request or response. | JSON of `QuoteRequest`, image bytes, or binary data. |
+| Metadata | Additional information accompanying the connection, request, or payload. | Route, authentication info, trace context, tenant, or schema version. |
 
-Trong frame `SETUP`, bên khởi tạo kết nối công bố hai MIME type độc lập:
+In the `SETUP` frame, the connection initiator announces two independent MIME types:
 
-- `dataMimeType` mô tả cách diễn giải phần data, ví dụ `application/json` hoặc `application/cbor`.
-- `metadataMimeType` mô tả định dạng của phần metadata. Nếu dùng Composite Metadata, giá trị thường là `message/x.rsocket.composite-metadata.v0`.
+- `dataMimeType` describes how to interpret the data section, such as `application/json` or `application/cbor`.
+- `metadataMimeType` describes the format of the metadata section. When using Composite Metadata, the value is typically `message/x.rsocket.composite-metadata.v0`.
 
-MIME type không phải nội dung và cũng không tự thực hiện serialization. Nó chỉ cho biết byte tiếp theo cần được hiểu theo định dạng nào. Nếu bên gửi mã hóa JSON nhưng bên nhận lại giải mã như CBOR, việc trao đổi vẫn có thể thành công ở tầng transport nhưng dữ liệu không thể được diễn giải đúng.
+A MIME type is not the content itself and does not perform serialization. It merely indicates which format the following bytes should be interpreted as. If the sender encodes JSON while the receiver decodes as CBOR, the exchange may still succeed at the transport layer, yet the data cannot be interpreted properly.
 
-Ví dụ, một payload có thể chứa JSON ở phần data và nhiều mục metadata với định dạng khác nhau:
+For example, a payload can contain JSON in the data section and multiple metadata entries in different formats:
 
 ```text
 SETUP
@@ -31,43 +31,43 @@ PAYLOAD
   data
     { "symbol": "ACME" }
   metadata (Composite Metadata)
-    message/x.rsocket.routing.v0       -> quotes.latest
-    application/vnd.acme.trace+json    -> { "traceId": "trace-123" }
-    message/x.rsocket.authentication.v0 -> thông tin xác thực
+    message/x.rsocket.routing.v0        -> quotes.latest
+    application/vnd.acme.trace+json     -> { "traceId": "trace-123" }
+    message/x.rsocket.authentication.v0 -> authentication info
 ```
 
-`metadataMimeType` ở đây mô tả toàn bộ vùng metadata là một danh sách mục Composite Metadata. MIME type nằm trong từng mục mới mô tả định dạng của giá trị metadata tương ứng.
+Here, `metadataMimeType` describes the entire metadata region as a list of Composite Metadata entries. The MIME type inside each entry describes the format of that specific metadata value.
 
-## 2. Well-known MIME type là gì?
+## 2. What Is a Well-Known MIME Type?
 
-Một MIME type thông thường được truyền dưới dạng chuỗi, chẳng hạn `application/json`. Để giảm kích thước metadata, RSocket định nghĩa một bảng MIME type phổ biến có định danh số trong phạm vi từ `0` đến `127`. Đây là **well-known MIME types**.
+A standard MIME type is transmitted as a string, such as `application/json`. To reduce metadata size, RSocket defines a table of common MIME types with numeric identifiers in the range `0` to `127`. These are **well-known MIME types**.
 
-Trong Java, thư viện RSocket cung cấp enum `io.rsocket.metadata.WellKnownMimeType` để ánh xạ giữa:
+In Java, the RSocket library provides the enum `io.rsocket.metadata.WellKnownMimeType` to map between:
 
-- Tên hằng enum trong mã nguồn, ví dụ `APPLICATION_JSON`.
-- Chuỗi MIME type, ví dụ `application/json`.
-- Định danh số được dùng trong header Composite Metadata.
+- Enum constant names in source code, e.g., `APPLICATION_JSON`.
+- MIME type strings, e.g., `application/json`.
+- Numeric identifiers used in Composite Metadata headers.
 
-Một số giá trị thường gặp:
+Common values:
 
-| Hằng enum | MIME type | Công dụng thường gặp |
+| Enum Constant | MIME Type | Typical Usage |
 |---|---|---|
-| `APPLICATION_JSON` | `application/json` | Nội dung JSON. |
-| `APPLICATION_CBOR` | `application/cbor` | Nội dung CBOR. |
-| `APPLICATION_OCTET_STREAM` | `application/octet-stream` | Dữ liệu nhị phân tổng quát. |
-| `TEXT_PLAIN` | `text/plain` | Văn bản thuần. |
-| `MESSAGE_RSOCKET_COMPOSITE_METADATA` | `message/x.rsocket.composite-metadata.v0` | Định dạng bao ngoài cho nhiều mục metadata. |
-| `MESSAGE_RSOCKET_ROUTING` | `message/x.rsocket.routing.v0` | Metadata định tuyến. |
-| `MESSAGE_RSOCKET_AUTHENTICATION` | `message/x.rsocket.authentication.v0` | Metadata xác thực. |
-| `MESSAGE_RSOCKET_TRACING_ZIPKIN` | `message/x.rsocket.tracing-zipkin.v0` | Metadata truy vết theo định dạng Zipkin. |
+| `APPLICATION_JSON` | `application/json` | JSON content. |
+| `APPLICATION_CBOR` | `application/cbor` | CBOR content. |
+| `APPLICATION_OCTET_STREAM` | `application/octet-stream` | Generic binary data. |
+| `TEXT_PLAIN` | `text/plain` | Plain text. |
+| `MESSAGE_RSOCKET_COMPOSITE_METADATA` | `message/x.rsocket.composite-metadata.v0` | Outer format for multiple metadata entries. |
+| `MESSAGE_RSOCKET_ROUTING` | `message/x.rsocket.routing.v0` | Routing metadata. |
+| `MESSAGE_RSOCKET_AUTHENTICATION` | `message/x.rsocket.authentication.v0` | Authentication metadata. |
+| `MESSAGE_RSOCKET_TRACING_ZIPKIN` | `message/x.rsocket.tracing-zipkin.v0` | Tracing metadata in Zipkin format. |
 
-Danh sách trên chỉ là những loại tiêu biểu. Bảng chuẩn còn có các MIME type cho nhiều định dạng dữ liệu và loại nội dung khác. Hãy tham chiếu bảng của phiên bản thư viện/giao thức đang sử dụng thay vì tự gán một số ID cho MIME type.
+The list above shows representative entries only. The standard table also contains MIME types for many other data formats and content types. Refer to the table of the library/protocol version in use instead of assigning arbitrary numeric IDs to MIME types.
 
-Well-known MIME type là quy ước của RSocket, không phải một serializer riêng. Ví dụ, `APPLICATION_JSON` giúp hai phía nhận diện chuỗi `application/json`; encoder và decoder vẫn phải chịu trách nhiệm chuyển đối tượng Java thành JSON bytes và ngược lại.
+A well-known MIME type is an RSocket convention, not a dedicated serializer. For instance, `APPLICATION_JSON` helps both sides recognize the string `application/json`; encoders and decoders remain responsible for converting Java objects to JSON bytes and back.
 
-## 3. Tra cứu định danh trong Java
+## 3. Looking Up Identifiers in Java
 
-`WellKnownMimeType` cung cấp các phương thức để tra cứu theo MIME type string hoặc theo identifier:
+`WellKnownMimeType` provides methods to look up by MIME type string or by identifier:
 
 ```java
 import io.rsocket.metadata.WellKnownMimeType;
@@ -88,39 +88,39 @@ WellKnownMimeType decoded =
 assert decoded == WellKnownMimeType.APPLICATION_JSON;
 ```
 
-Các phương thức chính:
+Key methods:
 
-| Phương thức | Chức năng |
+| Method | Function |
 |---|---|
-| `fromString(String)` | Tìm enum tương ứng với chuỗi MIME type đã biết. |
-| `fromIdentifier(int)` | Tìm enum tương ứng với identifier từ `0` đến `127`. |
-| `getString()` | Lấy chuỗi MIME type chuẩn mà enum đại diện. |
-| `getIdentifier()` | Lấy identifier dạng `byte`; giá trị hợp lệ nằm trong khoảng không âm `0` đến `127`. |
+| `fromString(String)` | Finds the enum matching a known MIME type string. |
+| `fromIdentifier(int)` | Finds the enum matching an identifier from `0` to `127`. |
+| `getString()` | Retrieves the standard MIME type string represented by the enum. |
+| `getIdentifier()` | Retrieves the identifier as a `byte`; valid values fall in the non-negative range `0` to `127`. |
 
-Không dùng `ordinal()` của enum làm identifier giao thức. `ordinal()` phụ thuộc thứ tự khai báo hằng enum trong một bản thư viện; `getIdentifier()` mới là giá trị được định nghĩa cho wire format. Tương tự, `name()` trả tên hằng Java như `APPLICATION_JSON`, không trả MIME type string; hãy dùng `getString()` khi cần chuỗi MIME type.
+Do not use the enum's `ordinal()` as a protocol identifier. `ordinal()` depends on enum constant declaration order in a particular library release; `getIdentifier()` is the value defined for the wire format. Likewise, `name()` returns the Java constant name like `APPLICATION_JSON`, not the MIME type string; use `getString()` when you need the MIME type string.
 
-### Hai trạng thái tra cứu cần phân biệt
+### Two Lookup States to Distinguish
 
-`WellKnownMimeType` có hai giá trị đặc biệt đáng chú ý:
+`WellKnownMimeType` has two notable special values:
 
-- `UNPARSEABLE_MIME_TYPE`: chuỗi không khớp với một well-known MIME type, hoặc identifier nằm ngoài phạm vi hợp lệ. Một MIME type tùy chỉnh như `application/vnd.acme.trace+json` có thể trả về giá trị này dù chuỗi đó vẫn là MIME type hợp lệ trong ứng dụng.
-- `UNKNOWN_RESERVED_MIME_TYPE`: identifier nằm trong phạm vi `0` đến `127` nhưng được dành riêng hoặc chưa được phiên bản thư viện hiện tại nhận diện.
+- `UNPARSEABLE_MIME_TYPE`: the string does not match a well-known MIME type, or the identifier is outside the valid range. A custom MIME type like `application/vnd.acme.trace+json` will return this value even though that string is still a valid MIME type in the application.
+- `UNKNOWN_RESERVED_MIME_TYPE`: the identifier is within `0` to `127`, but is reserved or not yet recognized by the current library version.
 
-Vì vậy, kết quả `UNPARSEABLE_MIME_TYPE` từ `fromString()` không có nghĩa metadata tùy chỉnh là sai. Nó chỉ cho biết MIME type đó không nằm trong bảng well-known mà enum hiện tại biết. Trong Composite Metadata, MIME type tùy chỉnh có thể được ghi dưới dạng chuỗi tường minh.
+Therefore, getting `UNPARSEABLE_MIME_TYPE` from `fromString()` does not mean custom metadata is invalid. It only indicates that the MIME type is not in the well-known table known to the current enum. In Composite Metadata, custom MIME types can be written as explicit strings.
 
-Khi gặp identifier đã được dành riêng nhưng chưa biết, một decoder có thể giữ lại identifier và nội dung gốc để chuyển tiếp hoặc xử lý ở tầng phù hợp. Không tự diễn giải một identifier chưa biết thành một MIME type khác.
+When encountering a reserved but unknown identifier, a decoder can preserve the identifier and raw content to forward or process at an appropriate layer. Never reinterpret an unknown identifier as another MIME type.
 
-## 4. Composite Metadata cho phép nhiều kiểu metadata
+## 4. Composite Metadata Enables Multiple Metadata Types
 
-Nếu metadata của một kết nối chỉ dùng một định dạng duy nhất, MIME type metadata trong `SETUP` có thể chỉ thẳng đến định dạng đó. Nhưng trong ứng dụng thực tế, một request có thể cần đồng thời route, thông tin xác thực và trace context. Composite Metadata giải quyết việc này bằng cách đóng gói nhiều mục metadata trong cùng một vùng metadata.
+If a connection's metadata uses only a single format, the metadata MIME type in `SETUP` can point directly to that format. In real-world applications, however, a request may need a route, authentication credentials, and trace context at the same time. Composite Metadata solves this by packing multiple metadata entries into the same metadata region.
 
-MIME type của vùng đóng gói là:
+The wrapper region's MIME type is:
 
 ```text
 message/x.rsocket.composite-metadata.v0
 ```
 
-Mỗi mục bên trong có MIME type và nội dung riêng. Các mục được nối liên tiếp, không cần một cấu trúc JSON chung để chứa tất cả. Nhờ đó, route có thể dùng định dạng routing của RSocket, authentication dùng định dạng xác thực, còn metadata riêng của ứng dụng có thể dùng JSON hoặc CBOR.
+Each entry inside has its own MIME type and content. Entries are concatenated sequentially without needing a single shared JSON structure to contain everything. Consequently, routing can use RSocket's routing format, authentication can use the authentication format, and application-specific metadata can use JSON or CBOR.
 
 ```text
 Composite Metadata
@@ -131,44 +131,44 @@ Composite Metadata
 └─────────────────────┴─────────────────────┴─────────────────────┘
 ```
 
-Mỗi mục có thể dùng một well-known MIME type hoặc một MIME type tùy chỉnh được mã hóa tường minh. Thứ tự các mục là thứ tự xuất hiện trong vùng metadata; bên nhận cần đọc hết vùng này để tìm những loại metadata mà ứng dụng quan tâm.
+Each entry can use a well-known MIME type or an explicitly encoded custom MIME type. Entry order is the order of appearance in the metadata region; the receiver must read through the region to locate the metadata types the application cares about.
 
-## 5. Cấu trúc một mục Composite Metadata trên wire
+## 5. Wire Structure of a Composite Metadata Entry
 
-Một mục Composite Metadata gồm phần header xác định MIME type, trường độ dài nội dung và các byte nội dung:
+A Composite Metadata entry consists of a header identifying the MIME type, a content length field, and the content bytes:
 
 ```text
 +----------------------+--------------------------+----------------------+
 | MIME header          | Metadata length          | Metadata content     |
-| 1 byte, có thể thêm  | 3 bytes, unsigned,       | số byte theo length  |
-| MIME string          | big-endian               |                      |
+| 1 byte, optionally   | 3 bytes, unsigned,       | bytes matching       |
+| plus MIME string     | big-endian               | length               |
 +----------------------+--------------------------+----------------------+
 ```
 
-Byte đầu tiên của MIME header dùng bit cao nhất để phân biệt hai cách mã hóa:
+The first byte of the MIME header uses the highest bit to distinguish two encoding modes:
 
-| Bit cao nhất | 7 bit còn lại | Các byte tiếp theo |
+| Highest Bit | Remaining 7 Bits | Following Bytes |
 |---|---|---|
-| `1` | Well-known MIME identifier, từ `0` đến `127`. | Không có MIME string; trường độ dài nội dung 3 byte theo sau ngay. |
-| `0` | Độ dài MIME string trừ đi `1`. | MIME string được mã hóa bằng US-ASCII, rồi đến trường độ dài nội dung 3 byte. |
+| `1` | Well-known MIME identifier, from `0` to `127`. | No MIME string; the 3-byte content length field follows immediately. |
+| `0` | MIME string length minus `1`. | US-ASCII encoded MIME string, followed by the 3-byte content length field. |
 
-Với MIME type tùy chỉnh, cách mã hóa độ dài trừ một cho phép biểu diễn chuỗi từ 1 đến 128 byte trong 7 bit. MIME string không có byte kết thúc NUL. Với well-known MIME type, bit cao nhất được bật và 7 bit còn lại chính là identifier đã đăng ký.
+For custom MIME types, the length-minus-one encoding represents strings from 1 to 128 bytes in 7 bits. The MIME string has no NUL terminator byte. For well-known MIME types, the highest bit is set and the remaining 7 bits hold the registered identifier.
 
-Trường độ dài metadata gồm 3 byte unsigned theo thứ tự big-endian. Giá trị này cho biết số byte của nội dung mục metadata, không bao gồm header MIME type và chính trường độ dài. Sau nội dung, mục kế tiếp bắt đầu ngay nếu còn byte trong vùng Composite Metadata.
+The metadata length field consists of 3 unsigned bytes in big-endian order. This value specifies the byte count of the metadata entry's content, excluding the MIME header and the length field itself. After the content, the next entry begins immediately if more bytes remain in the Composite Metadata region.
 
-Ví dụ minh họa cấu trúc một mục dùng well-known MIME type:
+Illustration of an entry using a well-known MIME type:
 
 ```text
 +--------------------------+-------------------------+-------------------+
 | 1xxxxxxx                 | length[23:16]           |                   |
 | bit 7 = 1                | length[15:8]            | metadata content  |
-| 7 bit = MIME identifier  | length[7:0]             |                   |
+| 7 bits = MIME identifier | length[7:0]             |                   |
 +--------------------------+-------------------------+-------------------+
 ```
 
-Với MIME type tùy chỉnh, phần đầu thay bằng byte có bit cao nhất bằng `0`, theo sau là chuỗi MIME ASCII có độ dài được mã hóa trong byte đầu. Trường độ dài nội dung 3 byte vẫn có cùng ý nghĩa.
+For a custom MIME type, the prefix begins with a byte whose highest bit is `0`, followed by the ASCII MIME string whose length is encoded in that first byte. The 3-byte content length field has the exact same meaning.
 
-Một vùng Composite Metadata có thể chứa nhiều mục liên tiếp:
+A Composite Metadata region can contain multiple consecutive entries:
 
 ```text
 ┌───────────────────── Composite Metadata ─────────────────────┐
@@ -176,11 +176,11 @@ Một vùng Composite Metadata có thể chứa nhiều mục liên tiếp:
 └───────────────────────────────────────────────────────────────┘
 ```
 
-Decoder phải đọc header trước, xác định đó là identifier hay MIME string, sau đó đọc đúng 3 byte độ dài và lấy chính xác số byte nội dung. Không thể tách các mục bằng dấu phẩy, dấu xuống dòng hay ký tự phân cách tự chọn.
+The decoder must read the header first, determine whether it is an identifier or a MIME string, then read exactly 3 length bytes and extract the exact number of content bytes. Entries cannot be split by commas, newlines, or arbitrary delimiters.
 
-## 6. MIME type tùy chỉnh và khả năng tương thích
+## 6. Custom MIME Types and Compatibility
 
-Không phải metadata nào cũng có trong bảng well-known. Ứng dụng có thể định nghĩa MIME type riêng, ví dụ:
+Not every metadata type is in the well-known table. Applications can define their own MIME types, for example:
 
 ```text
 application/vnd.acme.trace-context+json
@@ -188,38 +188,38 @@ application/vnd.acme.tenant+json
 application/vnd.acme.schema-version
 ```
 
-MIME type tùy chỉnh cần tuân thủ một quy ước ổn định và được cấu hình giống nhau ở hai phía. Khi đưa vào Composite Metadata, sender mã hóa MIME string tường minh thay vì tự gán một well-known identifier.
+Custom MIME types must follow a stable convention and be configured identically on both sides. When added to Composite Metadata, the sender encodes the MIME string explicitly instead of assigning a well-known identifier itself.
 
-Trong `rsocket-core`, `CompositeMetadataCodec` có overload nhận `String` cho MIME type tùy chỉnh và overload nhận `WellKnownMimeType` cho loại đã biết. `encodeAndAddMetadataWithCompression(...)` có thể kiểm tra chuỗi MIME type; nếu khớp bảng well-known thì dùng identifier rút gọn, nếu không thì mã hóa MIME string tường minh.
+In `rsocket-core`, `CompositeMetadataCodec` has an overload accepting `String` for custom MIME types and an overload accepting `WellKnownMimeType` for known ones. `encodeAndAddMetadataWithCompression(...)` checks the MIME type string; if it matches the well-known table, it writes the compact identifier, otherwise it encodes the explicit MIME string.
 
 ```java
-// Minh họa lựa chọn kiểu MIME trước khi ghi một metadata entry.
+// Illustrates choosing the MIME style before writing a metadata entry.
 WellKnownMimeType type = WellKnownMimeType.fromString(mimeType);
 
 if (type == WellKnownMimeType.UNPARSEABLE_MIME_TYPE) {
-    // MIME type tùy chỉnh: ghi MIME string tường minh.
+    // Custom MIME type: write explicit MIME string.
     CompositeMetadataCodec.encodeAndAddMetadata(
         compositeMetadata, allocator, mimeType, metadataBytes);
 } else {
-    // Well-known MIME type: ghi identifier rút gọn.
+    // Well-known MIME type: write compact identifier.
     CompositeMetadataCodec.encodeAndAddMetadata(
         compositeMetadata, allocator, type, metadataBytes);
 }
 ```
 
-Đoạn code trên minh họa lựa chọn overload của codec; trong ứng dụng thật, cần tạo và quản lý `ByteBuf` đúng vòng đời, giải phóng buffer sau khi không còn sử dụng và bảo đảm nội dung `metadataBytes` được serialize đúng theo MIME type đã khai báo.
+This snippet illustrates selecting the codec overload; in real applications, create and manage `ByteBuf` lifecycles properly, release buffers once no longer used, and ensure `metadataBytes` is serialized according to the declared MIME type.
 
-Một số nguyên tắc khi thiết kế MIME type tùy chỉnh:
+Guidelines when designing custom MIME types:
 
-1. Dùng tên có ý nghĩa và phiên bản rõ ràng nếu cấu trúc metadata có thể thay đổi.
-2. Chọn một định dạng nội dung thống nhất, ví dụ JSON hoặc CBOR, và dùng encoder/decoder tương ứng ở cả hai phía.
-3. Không tái sử dụng MIME type chuẩn của RSocket cho cấu trúc dữ liệu riêng của ứng dụng.
-4. Không tự cấp identifier trong dải well-known `0` đến `127`; hãy dùng MIME string tường minh cho kiểu tùy chỉnh.
-5. Kiểm tra tương thích khi nâng cấp thư viện, vì một identifier được dành riêng có thể được một phiên bản mới nhận diện với ý nghĩa đã đăng ký.
+1. Use meaningful names and explicit versioning if metadata structure may evolve.
+2. Pick one consistent content format, such as JSON or CBOR, and use matching encoders/decoders on both sides.
+3. Do not reuse standard RSocket MIME types for proprietary application data structures.
+4. Do not self-allocate identifiers in the well-known `0` to `127` range; use explicit MIME strings for custom types.
+5. Check compatibility when upgrading libraries, because a reserved identifier may become recognized with a registered meaning in a newer version.
 
-## 7. Sử dụng MIME type trong Spring RSocket
+## 7. Using MIME Types in Spring RSocket
 
-Spring RSocket thường dùng Composite Metadata mặc định để một request có thể mang nhiều cặp MIME type và giá trị metadata. Trong phần lớn ứng dụng, không cần thay đổi metadata MIME type của requester. Nếu cấu hình kết nối thủ công, có thể chỉ định rõ MIME type của data và metadata:
+Spring RSocket commonly uses Composite Metadata by default so a request can carry multiple pairs of MIME types and metadata values. In most applications, you do not need to change the requester's metadata MIME type. When configuring connections manually, you can explicitly specify both data and metadata MIME types:
 
 ```java
 MimeType compositeMimeType = MimeType.valueOf(
@@ -231,11 +231,11 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ```
 
-`dataMimeType` ở ví dụ là JSON; `metadataMimeType` là định dạng bao ngoài Composite Metadata. Bên server cần hiểu cùng định dạng metadata và có decoder cho những MIME type ứng dụng gửi.
+In this example, `dataMimeType` is JSON; `metadataMimeType` is the Composite Metadata wrapper format. The server side must understand the same metadata format and have decoders for the MIME types sent by the application.
 
-### Gửi metadata tùy chỉnh
+### Sending Custom Metadata
 
-Giả sử ứng dụng cần gửi trace context cùng request lấy báo giá:
+Suppose an application needs to send trace context along with a quote lookup request:
 
 ```java
 MimeType traceMimeType = MimeType.valueOf(
@@ -248,11 +248,11 @@ Mono<Quote> quote = requester
     .retrieveMono(Quote.class);
 ```
 
-`route(...)` tạo routing metadata theo cơ chế của Spring RSocket. Lời gọi `metadata(...)` thêm một mục metadata khác với MIME type tùy chỉnh. Để serialize `TraceContext`, requester phải có encoder phù hợp với MIME type đó.
+`route(...)` creates routing metadata using Spring RSocket's mechanism. The `metadata(...)` call adds another metadata entry with the custom MIME type. To serialize `TraceContext`, the requester must have an encoder compatible with that MIME type.
 
-### Đọc metadata ở phía server
+### Reading Metadata on the Server
 
-`DefaultMetadataExtractor` cho phép đăng ký MIME type và kiểu Java tương ứng. Ví dụ:
+`DefaultMetadataExtractor` lets you register MIME types and their corresponding Java types. For example:
 
 ```java
 DefaultMetadataExtractor extractor =
@@ -264,43 +264,43 @@ extractor.metadataToExtract(
     "traceContext");
 ```
 
-Sau khi extractor được gắn vào cấu hình `RSocketStrategies` của responder, ứng dụng có thể đọc giá trị đã giải mã bằng tên `traceContext` trong handler, chẳng hạn thông qua `@Header("traceContext")`. Decoder phải tương thích với encoder ở requester. Spring có hỗ trợ sẵn cho `message/x.rsocket.routing.v0` và ánh xạ route vào key `route`; những MIME type khác cần được đăng ký theo nhu cầu.
+Once the extractor is attached to the responder's `RSocketStrategies` configuration, the application can read the decoded value under the name `traceContext` in the handler, for instance via `@Header("traceContext")`. The decoder must be compatible with the requester's encoder. Spring provides built-in support for `message/x.rsocket.routing.v0` and maps the route to the `route` key; other MIME types must be registered as needed.
 
-Không nên giả định việc gửi metadata object tự động khiến server biết kiểu Java tương ứng. Hai phía cần thống nhất MIME type, cấu trúc byte và decoder.
+Do not assume that sending a metadata object automatically tells the server its corresponding Java type. Both sides must agree on the MIME type, byte structure, and decoder.
 
-## 8. Phân biệt MIME type của metadata với MIME type của từng mục
+## 8. Distinguishing Metadata MIME Type from Entry MIME Types
 
-Một nhầm lẫn phổ biến là dùng `application/json` làm `metadataMimeType` của kết nối rồi lại gửi Composite Metadata chứa nhiều mục. Hai cách cấu hình này mô tả hai định dạng khác nhau:
+A common mistake is setting the connection's `metadataMimeType` to `application/json` while sending Composite Metadata containing multiple entries. Those two configurations describe completely different formats:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `metadataMimeType = application/json` | Toàn bộ vùng metadata được diễn giải như một tài liệu JSON theo cấu hình đơn giản. |
-| `metadataMimeType = message/x.rsocket.composite-metadata.v0` | Vùng metadata là một chuỗi các mục; mỗi mục tự khai báo MIME type. |
-| Một entry có MIME type `application/json` bên trong Composite Metadata | Chỉ nội dung của entry đó được diễn giải theo JSON. |
+| `metadataMimeType = application/json` | The entire metadata region is interpreted as one JSON document under simple metadata configuration. |
+| `metadataMimeType = message/x.rsocket.composite-metadata.v0` | The metadata region is a sequence of entries; each entry declares its own MIME type. |
+| An entry with MIME type `application/json` inside Composite Metadata | Only that specific entry's content is interpreted as JSON. |
 
-Nếu peer mong đợi Composite Metadata nhưng nhận metadata được mã hóa như một tài liệu JSON đơn, decoder sẽ đọc sai cấu trúc ngay từ byte đầu. Ngược lại, nếu peer mong đợi một MIME type đơn nhưng nhận một chuỗi Composite Metadata, peer không thể tự suy ra cách tách từng mục.
+If a peer expects Composite Metadata but receives metadata encoded as a single JSON document, the decoder will fail to parse the structure from the very first byte. Conversely, if a peer expects a single MIME type but receives a Composite Metadata stream, it cannot infer how to split entries.
 
-Hãy đồng bộ `metadataMimeType` ở thời điểm thiết lập kết nối và cách serialize metadata của từng request. `dataMimeType` vẫn độc lập với cả hai lựa chọn này.
+Keep `metadataMimeType` at connection setup aligned with how per-request metadata is serialized. `dataMimeType` remains independent of both choices.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Dùng `ordinal()` làm MIME identifier. | Thứ tự enum Java không phải định danh trên wire. | Dùng `getIdentifier()` và `fromIdentifier()`. |
-| Dùng `name()` khi cần MIME string. | `name()` trả tên enum như `APPLICATION_JSON`. | Dùng `getString()` để lấy `application/json`. |
-| Coi `UNPARSEABLE_MIME_TYPE` là MIME type tùy chỉnh không hợp lệ. | Enum chỉ tra cứu bảng well-known, không bao gồm mọi MIME type của ứng dụng. | Mã hóa MIME type tùy chỉnh dưới dạng chuỗi tường minh. |
-| Tự gán identifier cho MIME type riêng. | Dải ID well-known thuộc bảng chuẩn của RSocket. | Chọn MIME string riêng và đăng ký encoder/decoder. |
-| Chỉ cấu hình decoder cho data nhưng quên metadata. | Data và metadata có MIME type, encoder/decoder độc lập. | Cấu hình metadata encoder ở requester và metadata extractor/decoder ở responder. |
-| Dùng sai `metadataMimeType` trong `SETUP`. | Hai peer không thống nhất metadata đơn hay Composite Metadata. | Đồng bộ cấu hình kết nối; dùng `message/x.rsocket.composite-metadata.v0` nếu gửi nhiều mục. |
-| Đọc sai độ dài entry. | Trường độ dài nội dung là 3 byte unsigned big-endian, còn MIME header có hai cách mã hóa. | Để codec RSocket xử lý; nếu tự viết parser, kiểm tra từng ranh giới trước khi đọc buffer. |
-| Không xử lý identifier chưa biết. | Peer có thể nhận một identifier đã dành riêng nhưng thư viện chưa hỗ trợ. | Giữ nguyên thông tin thô nếu cần chuyển tiếp; không tự diễn giải thành loại khác. |
-| Gửi token hoặc dữ liệu nhạy cảm rồi ghi log toàn bộ metadata. | Metadata có thể chứa thông tin xác thực hoặc định danh nhạy cảm. | Che giá trị nhạy cảm trong log và dùng transport bảo mật; MIME type không mã hóa hay xác thực nội dung. |
+| Using `ordinal()` as MIME identifier. | Java enum order is not the wire identifier. | Use `getIdentifier()` and `fromIdentifier()`. |
+| Using `name()` when needing the MIME string. | `name()` returns the enum name such as `APPLICATION_JSON`. | Use `getString()` to get `application/json`. |
+| Treating `UNPARSEABLE_MIME_TYPE` as an invalid custom MIME type. | The enum only looks up the well-known table, not all application MIME types. | Encode custom MIME types as explicit strings. |
+| Self-assigning an identifier to a custom MIME type. | The well-known ID range belongs to RSocket's standard table. | Choose a custom MIME string and register encoder/decoder. |
+| Configuring a decoder for data but forgetting metadata. | Data and metadata have independent MIME types and encoders/decoders. | Configure metadata encoders on the requester and metadata extractor/decoders on the responder. |
+| Using the wrong `metadataMimeType` in `SETUP`. | The two peers disagree on single metadata vs. Composite Metadata. | Align connection configuration; use `message/x.rsocket.composite-metadata.v0` when sending multiple entries. |
+| Misreading entry length. | Content length is 3-byte unsigned big-endian, and the MIME header has two encoding modes. | Let RSocket codecs handle it; if writing a custom parser, validate every boundary before reading the buffer. |
+| Mishandling unknown identifiers. | A peer may receive a reserved identifier not yet supported by its library version. | Preserve raw info if forwarding; do not reinterpret as a different type. |
+| Sending tokens or sensitive data and logging all metadata. | Metadata can contain credentials or sensitive identifiers. | Mask sensitive values in logs and use secure transport; MIME types do not encrypt or authenticate content. |
 
-## 10. Kiểm thử và chẩn đoán
+## 10. Testing and Diagnostics
 
-Khi kiểm tra metadata, nên xác minh cả tên MIME type, identifier và nội dung sau khi decode.
+When testing metadata, verify the MIME type name, identifier, and decoded content.
 
-**Kiểm tra ánh xạ well-known:**
+**Testing well-known mapping:**
 
 ```java
 WellKnownMimeType type =
@@ -311,7 +311,7 @@ assert WellKnownMimeType.fromIdentifier(
     Byte.toUnsignedInt(type.getIdentifier())) == type;
 ```
 
-**Kiểm tra MIME type tùy chỉnh:**
+**Testing a custom MIME type:**
 
 ```java
 String customMime = "application/vnd.acme.trace-context+json";
@@ -320,26 +320,26 @@ assert WellKnownMimeType.fromString(customMime)
     == WellKnownMimeType.UNPARSEABLE_MIME_TYPE;
 ```
 
-Assertion thứ hai là kết quả mong đợi: MIME type tùy chỉnh không nằm trong bảng well-known, nhưng vẫn có thể dùng trong Composite Metadata nếu cả hai phía hiểu nó.
+The second assertion is expected: a custom MIME type is not in the well-known table, yet can still be used inside Composite Metadata if both sides understand it.
 
-Khi đọc packet capture hoặc log:
+When inspecting packet captures or logs:
 
-1. Xác định `metadataMimeType` đã được công bố trong `SETUP`.
-2. Nếu là Composite Metadata, đọc bit cao nhất của MIME header để biết entry dùng identifier hay MIME string.
-3. Với well-known entry, tra identifier bằng bảng chuẩn hoặc `WellKnownMimeType.fromIdentifier()`.
-4. Với custom entry, đọc đúng độ dài MIME string và giải mã US-ASCII.
-5. Đọc 3 byte độ dài nội dung theo big-endian, rồi lấy đúng số byte metadata.
-6. Kiểm tra encoder và decoder của MIME type đó ở hai phía có cùng quy ước hay không.
+1. Identify the `metadataMimeType` announced in `SETUP`.
+2. If it is Composite Metadata, check the highest bit of the MIME header to see whether the entry uses an identifier or a MIME string.
+3. For a well-known entry, look up the identifier in the standard table or via `WellKnownMimeType.fromIdentifier()`.
+4. For a custom entry, read the exact MIME string length and decode as US-ASCII.
+5. Read the 3-byte big-endian content length, then extract that exact number of metadata bytes.
+6. Verify that the encoder and decoder for that MIME type share the same convention on both sides.
 
-Không nên log toàn bộ buffer metadata ở môi trường production nếu nó có thể chứa token xác thực, dữ liệu cá nhân hoặc trace baggage nhạy cảm. Hãy log tên MIME type, kích thước, route và correlation ID đã được phép ghi nhận; che hoặc loại bỏ giá trị bí mật.
+Never log entire metadata buffers in production if they may contain authentication tokens, personal data, or sensitive trace baggage. Log only safe fields such as MIME type name, size, route, and approved correlation IDs; mask or omit secret values.
 
-## Tài liệu tham khảo
+## References
 
-- [RSocket Protocol](https://rsocket.io/about/protocol/) — cấu trúc frame, `SETUP`, data và metadata.
-- [Spring Framework: RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html) — `RSocketRequester`, Composite Metadata và `MetadataExtractor`.
-- [RSocket Core 1.1.5: WellKnownMimeType](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/metadata/WellKnownMimeType.html) — enum, tra cứu MIME type và identifier.
-- [RSocket Core 1.1.0: CompositeMetadataCodec](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.0/io/rsocket/metadata/CompositeMetadataCodec.html) — encode/decode các mục Composite Metadata.
+- [RSocket Protocol](https://rsocket.io/about/protocol/) — frame structure, `SETUP`, data, and metadata.
+- [Spring Framework: RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html) — `RSocketRequester`, Composite Metadata, and `MetadataExtractor`.
+- [RSocket Core 1.1.5: WellKnownMimeType](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/metadata/WellKnownMimeType.html) — enum, MIME type lookup, and identifiers.
+- [RSocket Core 1.1.0: CompositeMetadataCodec](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.0/io/rsocket/metadata/CompositeMetadataCodec.html) — encoding/decoding Composite Metadata entries.
 
-## Kết luận
+## Conclusion
 
-MIME type cho biết cách diễn giải byte của data hoặc metadata. `WellKnownMimeType` ánh xạ các MIME type chuẩn của RSocket sang identifier nhỏ gọn từ `0` đến `127`, còn Composite Metadata cho phép nhiều mục với định dạng độc lập cùng tồn tại trong một payload. Khi triển khai, hãy đồng bộ MIME type ở `SETUP`, dùng `getIdentifier()` thay cho `ordinal()`, mã hóa MIME type tùy chỉnh dưới dạng chuỗi tường minh và đăng ký decoder tương ứng ở phía nhận. Những quy tắc này giúp các peer Java/Spring Boot và các implementation RSocket khác nhau trao đổi metadata nhất quán qua TCP hoặc WebSocket.
+MIME types indicate how to interpret data or metadata bytes. `WellKnownMimeType` maps standard RSocket MIME types to compact identifiers from `0` to `127`, while Composite Metadata enables multiple entries with independent formats to coexist within a single payload. When implementing, align MIME types in `SETUP`, use `getIdentifier()` instead of `ordinal()`, encode custom MIME types as explicit strings, and register matching decoders on the receiving side. These rules enable Java/Spring Boot peers and different RSocket implementations to exchange metadata consistently over TCP or WebSocket.

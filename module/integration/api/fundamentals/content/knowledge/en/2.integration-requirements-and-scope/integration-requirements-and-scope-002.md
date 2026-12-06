@@ -1,241 +1,241 @@
-# Chuyển yêu cầu nghiệp vụ thành khả năng mà API cần cung cấp
+# Turning Business Requirements into API Capabilities
 
-> **Chương:** Xác định nhu cầu tích hợp và phạm vi hợp đồng  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Defining Integration Requirements and Contract Scope  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-API là **hợp đồng giao tiếp giữa các hệ thống**. Một hợp đồng có giá trị khi những thao tác, dữ liệu và kết quả mà nó cam kết giúp các bên hoàn thành một mục tiêu nghiệp vụ cụ thể. Vì vậy, thiết kế API không bắt đầu từ việc liệt kê `GET`, `POST` hay đặt tên URL, mà từ việc biến nhu cầu thực tế thành những **khả năng (capabilities)** được mô tả rõ ràng, có ranh giới trách nhiệm và có thể kiểm chứng.
+An API is a **communication contract between systems**. A contract is valuable when the operations, data, and outcomes it commits to help the parties accomplish a concrete business goal. Therefore, API design does not begin by listing `GET`, `POST`, or naming URLs, but by turning real needs into clearly described **capabilities** with clear responsibility boundaries that can be verified.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt yêu cầu nghiệp vụ, ca sử dụng, khả năng API và đặc tả endpoint.
-2. Phân rã một mục tiêu nghiệp vụ thành hành vi mà hệ thống cung cấp API thực sự cần cam kết.
-3. Nhận diện thao tác, dữ liệu, quy tắc, trạng thái, lỗi, quyền truy cập và yêu cầu phi chức năng của mỗi khả năng.
-4. Xây dựng danh mục khả năng, ánh xạ tới HTTP hoặc sự kiện, xác định ưu tiên và phạm vi phiên bản đầu tiên.
-5. Liên kết từng khả năng với tiêu chí chấp nhận để tránh thiết kế thừa, thiếu hoặc sai ngữ nghĩa nghiệp vụ.
+1. Distinguish between business requirements, use cases, API capabilities, and endpoint specifications.
+2. Decompose a business goal into behaviors that the API provider genuinely needs to commit to.
+3. Identify operations, data, rules, states, errors, access permissions, and non-functional requirements for each capability.
+4. Build a capability catalog, map it to HTTP or events, and define priorities and V1 scope.
+5. Link each capability to acceptance criteria to avoid over-designing, under-designing, or misrepresenting business semantics.
 
-## 1. Phân biệt nhu cầu, khả năng và giao diện API
+## 1. Distinguishing Requirements, Capabilities, and API Interfaces
 
-Giả sử một nền tảng bán hàng nói: **“Không được nhận đơn khi hàng trong kho không đủ.”** Đây là yêu cầu nghiệp vụ; nó chưa cho biết phải cung cấp API nào.
+Suppose an e-commerce platform says: **"Do not accept orders when warehouse stock is insufficient."** This is a business requirement; it does not yet say which API must be provided.
 
-Một cách chuyển đổi hợp lý:
+A sensible translation looks like this:
 
-| Tầng mô tả | Câu hỏi cần trả lời | Ví dụ |
+| Description Layer | Question to Answer | Example |
 | --- | --- | --- |
-| **Mục tiêu nghiệp vụ** | Kết quả nào cần bảo đảm? | Không bán vượt số lượng hàng có thể phân bổ. |
-| **Ca sử dụng** | Ai làm gì, khi nào, trong tình huống nào? | Khi người mua xác nhận thanh toán, dịch vụ checkout yêu cầu giữ hàng cho đơn. |
-| **Khả năng API** | Hệ thống cung cấp phải làm được việc gì cho hệ thống gọi? | Giữ một lượng tồn kho theo yêu cầu và trả kết quả giữ thành công hoặc không đủ hàng một cách nhất quán. |
-| **Hợp đồng giao tiếp** | Bên gọi gửi gì, nhận gì, có thể tin vào điều gì? | Mã lần checkout, danh sách SKU/số lượng, mã giữ hàng, trạng thái, thời điểm hết hạn, mã lỗi. |
-| **Giao diện cụ thể** | Diễn đạt hợp đồng qua giao thức nào? | `POST /v1/inventory-reservations` và `GET /v1/inventory-reservations/{id}`. |
-| **Tiêu chí chấp nhận** | Làm sao chứng minh lời hứa được thực hiện? | Hai yêu cầu đồng thời không thể cùng giữ vượt lượng tồn khả dụng; retry không giữ hàng hai lần. |
+| **Business goal** | What outcome must be guaranteed? | Never oversell allocatable inventory. |
+| **Use case** | Who does what, when, and under what circumstances? | When the buyer confirms checkout, the checkout service requests an inventory reservation for the order. |
+| **API capability** | What must the providing system be able to do for the calling system? | Reserve a requested amount of stock and consistently return reservation success or insufficient-stock failure. |
+| **Communication contract** | What does the caller send, receive, and rely upon? | Checkout attempt ID, SKU/quantity list, reservation ID, status, expiration timestamp, error codes. |
+| **Concrete interface** | Which protocol expresses the contract? | `POST /v1/inventory-reservations` and `GET /v1/inventory-reservations/{id}`. |
+| **Acceptance criteria** | How do we prove the promise is kept? | Two concurrent requests cannot jointly reserve more than available stock; retries do not reserve stock twice. |
 
-**Khả năng** là một hành vi có ý nghĩa nghiệp vụ mà bên cung cấp cho phép bên sử dụng thực hiện hoặc quan sát. **Endpoint** là một điểm truy cập cụ thể để thực hiện một phần hoặc toàn bộ khả năng ấy. Không có quy tắc “một yêu cầu nghiệp vụ = một endpoint”: một khả năng có thể cần nhiều tương tác, và một endpoint có thể phục vụ nhiều kịch bản liên quan.
+A **capability** is a business-meaningful behavior that the provider allows consumers to execute or observe. An **endpoint** is a concrete access point to perform part or all of that capability. There is no "one business requirement = one endpoint" rule: one capability may require multiple interactions, and one endpoint may serve multiple related scenarios.
 
-Ví dụ, chỉ có `GET /stock/{sku}` là **chưa đủ** để thực thi “không bán vượt tồn”: số lượng trả về có thể thay đổi ngay sau khi đọc. Khả năng cốt lõi là **giữ/phân bổ hàng theo cơ chế kiểm soát đồng thời** do hệ thống có thẩm quyền quản lý tồn kho thực hiện.
+For example, having only `GET /stock/{sku}` is **not enough** to enforce "never oversell": the returned quantity can change right after reading. The core capability is **concurrently controlled stock reservation/allocation** executed by the system authoritative over inventory.
 
-## 2. Làm rõ yêu cầu trước khi chuyển đổi
+## 2. Clarifying Requirements Before Translating
 
-Một phát biểu nghiệp vụ thường còn chứa các khái niệm chưa xác định: “ngay lập tức”, “đơn hợp lệ”, “khách hàng được phép”, “không trùng”, “đủ hàng”. Nếu chuyển thẳng thành API, mỗi nhóm có thể hiểu một cách.
+Business statements often contain undefined concepts: "immediately," "valid order," "authorized customer," "no duplicates," "in stock." Translating them directly into APIs leads each team to a different interpretation.
 
-### 2.1. Viết yêu cầu theo kết quả quan sát được
+### 2.1. Writing Requirements by Observable Outcomes
 
-So sánh hai cách viết:
+Compare two ways of writing:
 
-| Câu nói ban đầu | Yêu cầu nghiệp vụ rõ hơn |
+| Initial Statement | Clearer Business Requirement |
 | --- | --- |
-| “Đồng bộ khách hàng.” | Khi hồ sơ khách hàng được xác minh, hệ thống CRM cung cấp mã định danh và các thuộc tính đã được phép chia sẻ cho hệ thống chăm sóc khách hàng. |
-| “Cần API tìm sản phẩm nhanh.” | Khi người mua nhập mã SKU, ứng dụng phải hiển thị sản phẩm tương ứng theo quyền truy cập và độ mới dữ liệu đã thống nhất. |
-| “Thanh toán không trùng.” | Khi dịch vụ đặt hàng gửi lại cùng một ý định thu tiền do timeout, hệ thống thanh toán không được ghi nhận giao dịch thu tiền thứ hai cho ý định đó. |
-| “Kho không được hết hàng âm.” | Khi nhiều giao dịch đồng thời giữ cùng SKU, tổng số lượng đang được phân bổ không được vượt lượng tồn có thể bán. |
+| "Sync customers." | When a customer profile is verified, the CRM system provides the identifier and approved attributes to the customer care system. |
+| "Need fast product search API." | When a buyer enters a SKU, the app must display the matching product according to agreed access permissions and data freshness. |
+| "No duplicate payments." | When the order service resends the same charge intent due to a timeout, the payment system must not record a second charge transaction for that intent. |
+| "Inventory must never go negative." | When multiple concurrent transactions reserve the same SKU, the total allocated quantity must not exceed sellable stock. |
 
-Yêu cầu tốt thường có **tác nhân**, **điểm kích hoạt**, **điều kiện**, **kết quả** và **quy tắc bất biến**. Các định lượng về tải, độ trễ hoặc độ mới dữ liệu cần được xác nhận từ thực tế, không tự gắn số liệu vào lời hứa của API.
+Good requirements usually include **actors**, **triggers**, **conditions**, **outcomes**, and **invariant rules**. Quantifications of load, latency, or data freshness must be confirmed against reality rather than invented as API promises.
 
-### 2.2. Bốn nguồn thông tin cần kết hợp
+### 2.2. Four Information Sources to Combine
 
-- **Mục tiêu và chỉ số nghiệp vụ:** cần giảm điều gì, tăng điều gì, tuân thủ điều gì; ví dụ giảm đơn bị hủy vì hết hàng.
-- **Quy trình thực tế và ca sử dụng:** ai kích hoạt, hệ thống nào tham gia, bước nào có thể lỗi, ai xử lý ngoại lệ.
-- **Quy tắc và dữ liệu nghiệp vụ:** quyền sở hữu dữ liệu, trường bắt buộc, trạng thái hợp lệ, điều kiện sửa/hủy, cách định danh duy nhất.
-- **Bối cảnh vận hành:** hệ thống hiện có, giới hạn đối tác, lưu lượng, dữ liệu nhạy cảm, kỳ vọng thời gian và cách khắc phục khi mất kết nối.
+- **Business goals and metrics:** what to reduce, increase, or comply with; e.g., reducing orders canceled due to stockouts.
+- **Actual processes and use cases:** who triggers, which systems participate, which steps can fail, who handles exceptions.
+- **Business rules and data:** data ownership, required fields, valid states, modification/cancellation conditions, unique identification.
+- **Operational context:** existing systems, partner constraints, traffic, sensitive data, timing expectations, and disconnect recovery.
 
-Với mỗi phát biểu còn mơ hồ, ghi rõ đó là **sự thật đã được xác nhận**, **giả định cần kiểm chứng** hay **câu hỏi mở có người chịu trách nhiệm trả lời**. Ví dụ “giữ hàng có hiệu lực 15 phút” chỉ được coi là yêu cầu khi bộ phận nghiệp vụ đã chốt, không vì lập trình viên chọn giá trị timeout dễ triển khai.
+For every still-ambiguous statement, label whether it is a **confirmed fact**, an **assumption to verify**, or an **open question with an assigned owner**. For example, "a stock hold lasts 15 minutes" counts as a requirement only when business stakeholders confirm it, not because a developer picked an easy-to-implement timeout value.
 
-### 2.3. Xác định đúng ranh giới trách nhiệm
+### 2.3. Defining the Right Responsibility Boundaries
 
-Trước khi thêm khả năng vào danh mục API, hỏi:
+Before adding a capability to the API catalog, ask:
 
-1. Hệ thống nào là **nguồn có thẩm quyền** quyết định kết quả? Ví dụ hệ thống kho quyết định giữ hàng, hệ thống thanh toán xác nhận giao dịch đã ghi nhận.
-2. Bên nào sở hữu **quy tắc bất biến** và có thể cập nhật nó an toàn trong điều kiện đồng thời?
-3. Bên gọi cần **ra lệnh**, **tra cứu** hay **được thông báo**? Ba nhu cầu này thường dẫn tới cách giao tiếp khác nhau.
-4. Có bước nào là quyết định nội bộ của provider, không cần mở thành một lời gọi công khai?
-5. Bên gọi thực sự cần biết kết quả gì để tiếp tục quy trình, và vào lúc nào?
+1. Which system is the **authoritative source** deciding the outcome? For instance, the warehouse system decides stock reservation; the payment system confirms recorded transactions.
+2. Which party owns the **invariants** and can safely update them under concurrency?
+3. Does the caller need to **issue a command**, **query**, or **be notified**? These three needs usually lead to different interaction styles.
+4. Are there steps that are internal provider decisions and do not need to be exposed as public calls?
+5. What outcome does the caller actually need to know to continue its process, and when?
 
-Không nên yêu cầu consumer tự đọc tồn kho rồi trừ số lượng ở hệ thống riêng nếu provider mới là nơi kiểm soát tồn kho. Việc đẩy quy tắc cốt lõi qua ranh giới hệ thống tạo ra nguy cơ xung đột dữ liệu và khó bảo đảm tính nhất quán.
+Avoid asking the consumer to read stock and subtract quantities in its own system if the provider controls inventory. Pushing core rules across system boundaries creates data conflict risks and makes consistency hard to guarantee.
 
-## 3. Quy trình chuyển đổi yêu cầu thành danh mục khả năng
+## 3. Process for Turning Requirements into a Capability Catalog
 
-Có thể làm theo bảy bước; mỗi bước để lại một đầu ra có thể thảo luận với nghiệp vụ và kỹ thuật.
+You can follow seven steps; each step leaves an artifact that can be discussed with both business and engineering teams.
 
-### Bước 1 — Chọn một kết quả nghiệp vụ cụ thể
+### Step 1 — Pick a Concrete Business Outcome
 
-Viết thành một câu có thể kiểm chứng, chẳng hạn: “Một lần checkout hợp lệ chỉ được xác nhận khi toàn bộ mặt hàng cần thiết đã được giữ; nếu không đủ hàng, hệ thống cho biết lý do để người mua sửa giỏ.” Tránh ghép nhiều kết quả không liên quan vào một yêu cầu chung chung.
+Write a verifiable sentence, such as: "A valid checkout is confirmed only when all required items are reserved; if stock is insufficient, the system states why so the buyer can update the cart." Avoid bundling unrelated outcomes into one vague requirement.
 
-### Bước 2 — Phác họa tình huống và các biến thể
+### Step 2 — Sketch Scenarios and Variants
 
-Ghi rõ tác nhân, sự kiện kích hoạt, điều kiện trước, kết quả thành công và tối thiểu các tình huống lỗi quan trọng. Với giữ hàng: còn hàng, không đủ hàng, yêu cầu lặp, khách bỏ giỏ, yêu cầu hết hạn, hai lần checkout tranh cùng SKU.
+Specify the actor, trigger event, preconditions, success outcome, and at least the key failure scenarios. For stock reservation: in stock, insufficient stock, duplicate requests, abandoned cart, expired reservation, and two checkouts competing for the same SKU.
 
-### Bước 3 — Trích xuất các hành vi mà provider phải cung cấp
+### Step 3 — Extract Behaviors the Provider Must Supply
 
-Sử dụng cách diễn đạt **động từ nghiệp vụ + đối tượng + kết quả cam kết**:
+Use the phrasing **business verb + object + committed outcome**:
 
-- *Giữ* số lượng hàng cho một lần checkout, có kiểm tra điều kiện tồn kho.
-- *Tra cứu* trạng thái giữ hàng theo định danh ổn định.
-- *Giải phóng* lượng hàng đã giữ khi ý định mua bị hủy và còn được phép giải phóng.
-- *Kết thúc hiệu lực* của yêu cầu giữ hàng hết hạn theo quy tắc nghiệp vụ.
-- *Thông báo* khi trạng thái giữ hàng đổi theo những sự kiện consumer cần biết.
+- *Reserve* a quantity of items for a checkout attempt, checking inventory rules.
+- *Look up* reservation status by a stable identifier.
+- *Release* reserved items when purchase intent is canceled and release is still permitted.
+- *Expire* expired reservation requests according to business rules.
+- *Notify* when reservation status changes for events the consumer needs to know.
 
-Trong danh mục đầu tiên, **chưa cần quyết định ngay URL, HTTP method hoặc tên class**. Mục đích là xác định hợp đồng hành vi, tránh tự giam bài toán vào CRUD.
+In the initial catalog, **do not jump straight to URLs, HTTP methods, or class names**. The goal is to establish the behavioral contract without forcing the problem into CRUD.
 
-### Bước 4 — Gắn dữ liệu, điều kiện và trạng thái vào từng khả năng
+### Step 4 — Attach Data, Conditions, and States to Each Capability
 
-Với khả năng “giữ hàng”, ghi: cần mã lần checkout, SKU, số lượng và ngữ cảnh kho; chỉ chấp nhận số lượng dương; chỉ giữ được phần hàng còn có thể phân bổ; trả mã giữ hàng và trạng thái; có quy tắc hết hạn. Xác định ai tạo định danh, cách phân biệt ý định mới với retry của ý định cũ, và tính duy nhất được giữ trong phạm vi nào.
+For "reserve inventory," note: requires checkout ID, SKU, quantity, and warehouse context; accepts only positive quantities; reserves only allocatable stock; returns reservation ID and status; follows expiration rules. Determine who generates identifiers, how new intents are distinguished from retries of old intents, and the scope within which uniqueness holds.
 
-### Bước 5 — Tìm những lời hứa ngầm về lỗi và độ tin cậy
+### Step 5 — Uncover Implicit Error and Reliability Promises
 
-Nếu bên gọi có thể timeout, khả năng “giữ hàng” còn cần **cách xác định kết quả sau khi response bị mất**. Nếu hai yêu cầu đến đồng thời, provider cần bảo toàn bất biến tồn kho. Nếu quá tải, caller cần hành vi giới hạn tốc độ và phục hồi an toàn. Các điều kiện này là một phần thiết yếu của khả năng, không phải chi tiết phụ có thể để cuối dự án.
+If the caller can time out, the "reserve inventory" capability also needs **a way to determine the outcome after a lost response**. If two requests arrive concurrently, the provider must preserve inventory invariants. Under overload, the caller needs rate-limiting behavior and safe recovery. These conditions are an essential part of the capability, not minor details to defer until the end of the project.
 
-### Bước 6 — Chọn cơ chế phơi bày khả năng và ranh giới hợp đồng
+### Step 6 — Choose Exposure Mechanisms and Contract Boundaries
 
-Xác định thao tác nào phù hợp với request–response, thao tác nào cần xử lý bất đồng bộ hoặc sự kiện. Sau đó mới quyết định tài nguyên, đường dẫn, phương thức HTTP, schema request/response, mã lỗi và chính sách phiên bản.
+Determine which operations fit request–response and which need asynchronous processing or events. Only then decide on resources, paths, HTTP methods, request/response schemas, error codes, and versioning policies.
 
-### Bước 7 — Ưu tiên và liên kết với phép thử chấp nhận
+### Step 7 — Prioritize and Link to Acceptance Tests
 
-Mỗi khả năng phải truy ngược được về nhu cầu ban đầu và có tiêu chí kiểm thử. Những khả năng không phục vụ ca sử dụng hiện tại, chưa có người sở hữu hoặc không có tiêu chí chấp nhận nên được xem xét lại trước khi đưa vào phạm vi phiên bản đầu.
+Every capability must trace back to an original need and have test criteria. Capabilities that serve no current use case, have no owner, or lack acceptance criteria should be reconsidered before inclusion in V1 scope.
 
 ```mermaid
 flowchart TD
-    A[Giá trị nghiệp vụ mong muốn] --> B[Ca sử dụng và tình huống lỗi]
-    B --> C[Hành vi hệ thống phải cam kết]
-    C --> D[Dữ liệu, quyền và quy tắc bất biến]
-    D --> E[Danh mục khả năng API]
-    E --> F[Hợp đồng request-response hoặc sự kiện]
-    F --> G[Tiêu chí chấp nhận và thử nghiệm]
-    G --> H{Đáp ứng mục tiêu ban đầu?}
-    H -- Chưa --> B
-    H -- Có --> I[Chốt phạm vi triển khai]
+    A[Desired business value] --> B[Use cases and failure scenarios]
+    B --> C[System behaviors to commit to]
+    C --> D[Data, permissions, and invariant rules]
+    D --> E[API capability catalog]
+    E --> F[Request-response or event contract]
+    F --> G[Acceptance criteria and testing]
+    G --> H{Meets original goal?}
+    H -- Not yet --> B
+    H -- Yes --> I[Finalize implementation scope]
 ```
 
-## 4. Ghi lại mỗi khả năng theo một mẫu thống nhất
+## 4. Documenting Each Capability with a Uniform Template
 
-Một **capability card** giúp các nhóm nghiệp vụ, thiết kế API và kiểm thử nói về cùng một lời hứa. Có thể dùng mẫu sau:
+A **capability card** keeps business, API design, and QA teams aligned on the same promise. You can use the following template:
 
-| Trường | Câu hỏi trả lời |
+| Field | Question to Answer |
 | --- | --- |
-| `Capability ID` và tên | Khả năng được định danh và đặt tên theo hành vi nghiệp vụ nào? |
-| Nhu cầu nguồn | Yêu cầu/ca sử dụng nào làm phát sinh khả năng? |
-| Consumer và provider | Bên nào yêu cầu/nhận kết quả; hệ thống nào chịu trách nhiệm thực hiện? |
-| Trigger và điều kiện trước | Khi nào được gọi; trạng thái/dữ liệu bắt buộc? |
-| Lời hứa nghiệp vụ | Hành động thành công mang ý nghĩa gì và điều gì tuyệt đối không được xảy ra? |
-| Dữ liệu đầu vào/đầu ra | Thông tin cần có và trả về, ý nghĩa đơn vị, định danh, tính tùy chọn. |
-| Quy tắc và vòng đời | Validation, quyền sở hữu dữ liệu, trạng thái và chuyển trạng thái được phép. |
-| Lỗi và phục hồi | Các trường hợp từ chối, lỗi tạm thời, timeout, retry, duplicate, đối soát. |
-| Bảo mật và vận hành | Xác thực, phân quyền, nhạy cảm dữ liệu, độ trễ, lưu lượng, ghi vết. |
-| Cơ chế tích hợp dự kiến | Request–response, webhook, thông điệp, polling, hoặc kết hợp. |
-| Ưu tiên và người chốt | Mức ưu tiên, người xác nhận nghiệp vụ và nhóm kỹ thuật chịu trách nhiệm. |
-| Tiêu chí chấp nhận | Các điều kiện cụ thể để khẳng định đã cung cấp đúng khả năng. |
+| `Capability ID` and name | How is the capability identified and named by business behavior? |
+| Source need | Which requirement/use case gives rise to this capability? |
+| Consumer and provider | Which side requests/receives results; which system is responsible for execution? |
+| Trigger and preconditions | When is it called; what state/data is mandatory? |
+| Business promise | What does a successful action mean, and what must never happen? |
+| Input/output data | Required and returned fields, unit semantics, identifiers, optionality. |
+| Rules and lifecycle | Validation, data ownership, states, and allowed state transitions. |
+| Errors and recovery | Rejection cases, transient errors, timeouts, retries, duplicates, reconciliation. |
+| Security and operations | Authentication, authorization, data sensitivity, latency, traffic, traceability. |
+| Proposed integration style | Request–response, webhook, messaging, polling, or hybrid. |
+| Priority and sign-off | Priority level, business approver, and accountable engineering team. |
+| Acceptance criteria | Concrete conditions to confirm the right capability has been delivered. |
 
-**Lưu ý:** card mô tả *điều hệ thống cần làm được*. Tài liệu OpenAPI, AsyncAPI hoặc tài liệu hợp đồng chi tiết sẽ cụ thể hóa cách gọi và dữ liệu, nhưng không thay thế việc chứng minh nhu cầu đứng sau khả năng.
+**Note:** the card describes *what the system needs to be able to do*. OpenAPI, AsyncAPI, or detailed contract specs concretize the calls and data, but they do not replace proving the underlying need.
 
-## 5. Ví dụ xuyên suốt: giữ tồn kho khi checkout
+## 5. End-to-End Example: Reserving Inventory at Checkout
 
-Giả định một nền tảng thương mại điện tử có dịch vụ checkout độc lập với dịch vụ quản lý tồn kho. Người mua chọn hàng; checkout phải xin giữ hàng trước khi xác nhận bước tiếp theo. Hàng được giữ có thời hạn và có thể được giải phóng khi hủy checkout. Các mã, đường dẫn và trạng thái bên dưới là **thiết kế minh họa** để luyện tư duy chuyển đổi, không phải đặc tả bắt buộc cho mọi dự án.
+Assume an e-commerce platform has a checkout service independent from its inventory management service. The buyer selects items; checkout must request stock reservation before confirming the next step. Reserved stock has a time limit and can be released when checkout is canceled. The IDs, paths, and statuses below are **illustrative designs** to practice translation thinking, not mandatory specs for every project.
 
-### 5.1. Từ yêu cầu của nghiệp vụ tới khả năng
+### 5.1. From Business Requirements to Capabilities
 
-| ID yêu cầu | Yêu cầu nghiệp vụ | Khả năng suy ra | Lý do |
+| Req ID | Business Requirement | Derived Capability | Rationale |
 | --- | --- | --- | --- |
-| `BR-01` | Không xác nhận checkout nếu không đủ hàng cho toàn bộ giỏ. | `CAP-01 – Giữ hàng có điều kiện, toàn bộ hoặc không giữ` | Cần quyết định từ provider và duy trì bất biến tồn kho. |
-| `BR-02` | Checkout có thể tiếp tục sau lỗi mạng mà không giữ hàng hai lần. | `CAP-02 – Tra cứu kết quả giữ hàng`; quy tắc gửi lại an toàn trong `CAP-01` | Kết quả giao tiếp có thể bị mất dù provider đã xử lý. |
-| `BR-03` | Người mua hủy checkout thì hàng được trả lại để người khác mua. | `CAP-03 – Giải phóng hàng đã giữ` | Cần chuyển trạng thái và trả lượng phân bổ. |
-| `BR-04` | Hàng không bị giữ mãi khi người mua bỏ dở. | `CAP-04 – Tự hết hạn giữ hàng` | Một quy tắc vòng đời ở provider, không nhất thiết cần endpoint kích hoạt riêng. |
-| `BR-05` | Checkout biết khi một yêu cầu giữ hàng không còn hiệu lực. | `CAP-05 – Cung cấp thay đổi trạng thái giữ hàng` | Consumer cần biết để không tiếp tục dựa vào dữ liệu cũ. |
-| `BR-06` | Người mua xem được ước lượng còn hàng trước khi checkout. | `CAP-06 – Xem khả dụng của sản phẩm` | Hữu ích cho UI nhưng chỉ là thông tin tham khảo, không thay thế giữ hàng. |
+| `BR-01` | Do not confirm checkout if stock is insufficient for the entire cart. | `CAP-01 – Conditional reservation, all-or-nothing` | Requires provider decision and maintaining inventory invariants. |
+| `BR-02` | Checkout can resume after network errors without reserving stock twice. | `CAP-02 – Look up reservation outcome`; safe retry rules in `CAP-01` | Communication results may be lost even when the provider succeeded. |
+| `BR-03` | When a buyer cancels checkout, stock is returned for others to buy. | `CAP-03 – Release reserved stock` | Requires state transition and returning allocated quantity. |
+| `BR-04` | Stock must not stay held forever when a buyer abandons checkout. | `CAP-04 – Auto-expire reservations` | A provider lifecycle rule; does not necessarily need a separate trigger endpoint. |
+| `BR-05` | Checkout knows when a reservation request is no longer valid. | `CAP-05 – Expose reservation state changes` | Consumer needs to know so it does not rely on stale state. |
+| `BR-06` | Buyers can view estimated stock availability before checkout. | `CAP-06 – View product availability` | Useful for UI, but informational only; does not replace reservation. |
 
-Điểm quan trọng: `CAP-04` có thể là hành vi nội bộ được đảm bảo bởi provider; `CAP-05` có thể được cung cấp qua webhook hoặc qua tra cứu; `CAP-01` và `CAP-02` có thể chia sẻ cùng một tài nguyên. **Danh mục khả năng không đồng nghĩa danh sách endpoint một-một.**
+Key takeaway: `CAP-04` can be an internal behavior guaranteed by the provider; `CAP-05` can be exposed via webhook or lookup; `CAP-01` and `CAP-02` may share the same resource. **A capability catalog is not a one-to-one endpoint list.**
 
-### 5.2. Viết card chi tiết cho khả năng cốt lõi
+### 5.2. Writing a Detailed Card for the Core Capability
 
-**`CAP-01 – Giữ hàng có điều kiện`**
+**`CAP-01 – Conditional Stock Reservation`**
 
-| Thành phần | Đặc tả nghiệp vụ minh họa |
+| Component | Illustrative Business Specification |
 | --- | --- |
-| Consumer | `checkout-service`, được xác thực theo danh tính dịch vụ. |
-| Provider | `inventory-service`, nguồn có thẩm quyền về số lượng hàng có thể phân bổ. |
-| Trigger | Người mua yêu cầu checkout từ giỏ hàng đã được kiểm tra hợp lệ. |
-| Input tối thiểu | Mã lần checkout, danh sách SKU và số lượng nguyên dương, ngữ cảnh kho/địa điểm nếu nghiệp vụ yêu cầu. |
-| Kết quả thành công | Một reservation được tạo, gắn với đúng lần checkout, giữ đủ tất cả mặt hàng được yêu cầu. |
-| Bất biến | Không giữ vượt lượng tồn có thể phân bổ; trong phương án này không giữ một phần giỏ; retry cùng ý định không tạo reservation thứ hai. |
-| Kết quả thất bại | Phản hồi có thể phân biệt không đủ tồn kho, dữ liệu sai, thiếu quyền, xung đột trạng thái và lỗi tạm thời. |
-| Vòng đời | `HELD` → `RELEASED`, `EXPIRED` hoặc trạng thái hoàn tất đã được thống nhất với quy trình đặt hàng. |
-| Thông tin trả về | `reservationId`, mã lần checkout, trạng thái, thời hạn hiệu lực và thông tin đối chiếu cần thiết. |
-| Chấp nhận | Kiểm thử đối đầu tranh cùng tồn, retry khi mất response, trường hợp SKU không tồn tại và thiếu quyền. |
+| Consumer | `checkout-service`, authenticated by service identity. |
+| Provider | `inventory-service`, the authoritative source for allocatable stock quantities. |
+| Trigger | Buyer initiates checkout from a validated shopping cart. |
+| Minimum input | Checkout attempt ID, list of SKUs and positive integer quantities, warehouse/location context if required by business rules. |
+| Success outcome | One reservation is created, tied to that exact checkout attempt, holding all requested items. |
+| Invariant | Never reserve beyond allocatable stock; in this option, no partial-cart reservations; retrying the same intent does not create a second reservation. |
+| Failure outcome | Response distinguishes insufficient stock, invalid data, lack of permission, state conflict, and transient errors. |
+| Lifecycle | `HELD` → `RELEASED`, `EXPIRED`, or a finalized status agreed with the ordering workflow. |
+| Returned info | `reservationId`, checkout attempt ID, status, expiration time, and necessary correlation fields. |
+| Acceptance | Adversarial concurrency tests on shared stock, retry on lost response, nonexistent SKU, and missing permissions. |
 
-Với yêu cầu `BR-01`, “toàn bộ hoặc không giữ” là **quy tắc thiết kế đã chọn trong ví dụ**. Một nghiệp vụ hỗ trợ giao từng phần có thể yêu cầu giữ được một phần giỏ và phải mô tả kết quả chi tiết cho từng dòng. Không tự áp dụng cùng một quy tắc cho mọi sản phẩm.
+For `BR-01`, "all-or-nothing" is a **design rule chosen in this example**. A business supporting partial shipments might allow partial-cart reservation and would need to describe per-line outcomes. Do not blindly apply the same rule to every product.
 
-### 5.3. Hình dung ranh giới giao tiếp
+### 5.3. Visualizing Communication Boundaries
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Buyer as Người mua
-    participant Checkout as Dịch vụ Checkout
-    participant Inventory as API Tồn kho
-    Buyer->>Checkout: Xác nhận giỏ hàng
-    Checkout->>Inventory: Yêu cầu giữ hàng (checkoutAttemptId, items)
-    alt Đủ hàng
-        Inventory-->>Checkout: Reservation HELD và expiresAt
-        Checkout-->>Buyer: Hàng đã được giữ, tiếp tục quy trình
-        opt Người mua hủy trước khi hoàn tất
-            Buyer->>Checkout: Hủy checkout
-            Checkout->>Inventory: Yêu cầu giải phóng reservation
+    actor Buyer as Buyer
+    participant Checkout as Checkout Service
+    participant Inventory as Inventory API
+    Buyer->>Checkout: Confirm cart
+    Checkout->>Inventory: Request reservation (checkoutAttemptId, items)
+    alt Sufficient stock
+        Inventory-->>Checkout: Reservation HELD and expiresAt
+        Checkout-->>Buyer: Stock reserved, proceed with flow
+        opt Buyer cancels before completion
+            Buyer->>Checkout: Cancel checkout
+            Checkout->>Inventory: Request reservation release
             Inventory-->>Checkout: Reservation RELEASED
         end
-    else Không đủ hàng
-        Inventory-->>Checkout: Lỗi nghiệp vụ INSUFFICIENT_STOCK
-        Checkout-->>Buyer: Cập nhật giỏ hoặc chọn sản phẩm khác
+    else Insufficient stock
+        Inventory-->>Checkout: Business error INSUFFICIENT_STOCK
+        Checkout-->>Buyer: Update cart or choose other items
     end
 ```
 
-Sơ đồ cố ý tập trung vào hợp đồng với kho. Xử lý thanh toán, giao hàng và quyết định chuyển giữ hàng thành lượng bán thực tế cần được thiết kế trong ca sử dụng liên quan; không mặc nhiên thuộc phạm vi của khả năng “giữ hàng”.
+The diagram intentionally focuses on the inventory contract. Payment processing, shipping, and deciding when to convert a reservation into an actual sale must be designed in related use cases; they do not automatically fall inside the "reserve inventory" capability scope.
 
-## 6. Từ danh mục khả năng đến mô hình giao diện
+## 6. From Capability Catalog to Interface Model
 
-### 6.1. Phân biệt truy vấn, mệnh lệnh và thông báo
+### 6.1. Distinguishing Queries, Commands, and Notifications
 
-| Nhu cầu trao đổi | Ví dụ | Cách thể hiện thường gặp | Cần làm rõ |
+| Interaction Need | Example | Common Representation | Must Clarify |
 | --- | --- | --- | --- |
-| **Tra cứu (query)** | Xem trạng thái reservation. | `GET` qua HTTP. | Độ mới dữ liệu, quyền xem, không làm thay đổi trạng thái nghiệp vụ. |
-| **Yêu cầu thay đổi (command)** | Giữ hoặc giải phóng tồn kho. | `POST`, đôi khi `PUT`, `PATCH`, `DELETE` theo ngữ nghĩa tài nguyên. | Điều kiện trước, tác động, lặp yêu cầu, xung đột, kết quả. |
-| **Thông báo (event)** | Reservation vừa hết hạn. | Webhook hoặc hệ thống thông điệp. | Ai phát, ai nhận, khả năng gửi lặp/trễ, xác minh nguồn và đối soát. |
+| **Query** | View reservation status. | `GET` over HTTP. | Data freshness, read permissions, no business state mutation. |
+| **Command** | Reserve or release inventory. | `POST`, sometimes `PUT`, `PATCH`, `DELETE` depending on resource semantics. | Preconditions, side effects, retries, conflicts, outcomes. |
+| **Event** | Reservation just expired. | Webhook or messaging system. | Producer, consumer, duplicate/late delivery, source verification, reconciliation. |
 
-Quyết định chọn `POST`, `PUT`, `PATCH` hay `DELETE` phụ thuộc vào mô hình tài nguyên và ngữ nghĩa, không phụ thuộc đơn giản vào tên động từ tiếng Việt. Ví dụ một reservation có lịch sử vòng đời cần lưu có thể dùng một thao tác nghiệp vụ `POST /.../{id}/release` thay vì xóa hẳn dữ liệu; hai cách đều cần giải thích rõ kết quả và tính lặp an toàn.
+Choosing `POST`, `PUT`, `PATCH`, or `DELETE` depends on the resource model and semantics, not simply on Vietnamese verb names. For instance, a reservation whose lifecycle history must be preserved might use a business action `POST /.../{id}/release` instead of deleting the record outright; either approach must clearly define outcomes and safe idempotency.
 
-### 6.2. Đề xuất ánh xạ HTTP cho ví dụ
+### 6.2. Proposed HTTP Mapping for the Example
 
-| Khả năng | Giao diện minh họa | Ngữ nghĩa |
+| Capability | Illustrative Interface | Semantics |
 | --- | --- | --- |
-| `CAP-01` | `POST /v1/inventory-reservations` | Yêu cầu tạo reservation; provider kiểm tra và giữ tồn kho theo quy tắc. |
-| `CAP-02` | `GET /v1/inventory-reservations/{reservationId}` | Đọc trạng thái; có thể cần thêm tra cứu bằng mã yêu cầu khi response tạo bị mất. |
-| `CAP-03` | `POST /v1/inventory-reservations/{reservationId}/release` | Đề nghị giải phóng theo điều kiện nghiệp vụ. |
-| `CAP-04` | Xử lý hạn dùng nội bộ | Bảo đảm hết hạn đúng quy tắc, không cần consumer kích hoạt riêng. |
-| `CAP-05` | `reservation.expired` qua webhook hoặc thông điệp | Thông báo thay đổi, có mã sự kiện và mã reservation. |
-| `CAP-06` | `GET /v1/products/{sku}/availability` | Trả kết quả tra cứu có độ mới và phạm vi kho xác định. |
+| `CAP-01` | `POST /v1/inventory-reservations` | Request reservation creation; provider checks and holds stock per rules. |
+| `CAP-02` | `GET /v1/inventory-reservations/{reservationId}` | Read status; may also need lookup by request ID when creation response is lost. |
+| `CAP-03` | `POST /v1/inventory-reservations/{reservationId}/release` | Request release under business rules. |
+| `CAP-04` | Internal expiration handling | Enforces expiration per rules without requiring a separate consumer trigger. |
+| `CAP-05` | `reservation.expired` via webhook or message | Change notification with event ID and reservation ID. |
+| `CAP-06` | `GET /v1/products/{sku}/availability` | Returns lookup result with defined freshness and warehouse scope. |
 
-Tên đường dẫn trên là **ví dụ**, không phải một quy chuẩn bất biến. Đặc biệt với `CAP-02`, nếu chỉ có `GET` theo `reservationId` nhưng consumer đã mất response tạo và chưa từng nhận được ID đó, cơ chế tra cứu chưa đủ để phục hồi. Cần xác định cách truy vấn an toàn theo `checkoutAttemptId` hoặc khoá idempotency, hoặc bảo đảm retry của request tạo luôn trả lại kết quả đã được ghi nhận.
+These paths are **examples**, not immutable standards. Specifically for `CAP-02`, if only `GET` by `reservationId` exists and the consumer lost the creation response before receiving that ID, lookup alone is insufficient for recovery. You must provide safe querying by `checkoutAttemptId` or idempotency key, or ensure retrying the creation request returns the already-recorded result.
 
-### 6.3. Ví dụ request–response của `CAP-01`
+### 6.3. Request–Response Example for `CAP-01`
 
-Giả sử provider chốt xử lý giữ hàng đồng bộ và trả `201 Created` chỉ sau khi đã giữ thành công:
+Suppose the provider finalizes synchronous reservation handling and returns `201 Created` only after successfully reserving stock:
 
 ```http
 POST /v1/inventory-reservations HTTP/1.1
@@ -270,9 +270,9 @@ Location: /v1/inventory-reservations/res-9102
 }
 ```
 
-Ở đây, `expiresAt` là giá trị mẫu để minh họa định dạng thời gian UTC theo ISO 8601; **không phải cam kết thời hạn giữ hàng áp dụng cho dự án thực tế**. Khi thống nhất schema, cần quyết định cách biểu diễn thời gian, đơn vị của số lượng, tính phân biệt chữ hoa/thường của SKU, mã kho hợp lệ, phần tử trùng SKU trong mảng và giới hạn kích thước giỏ.
+Here, `expiresAt` is a sample value illustrating ISO 8601 UTC timestamp formatting; **it is not a hold duration commitment for any real project**. When finalizing the schema, decide on timestamp representation, quantity units, SKU case sensitivity, valid warehouse codes, duplicate SKU entries in the array, and maximum cart size limits.
 
-Phản hồi lỗi nghiệp vụ có thể được thiết kế nhất quán, ví dụ:
+Business error responses can be designed consistently, for example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -282,220 +282,220 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/insufficient-stock",
   "title": "Unable to reserve requested stock",
   "status": 409,
-  "detail": "Không đủ hàng khả dụng cho một hoặc nhiều SKU.",
+  "detail": "Insufficient available stock for one or more SKUs.",
   "code": "INSUFFICIENT_STOCK",
   "traceId": "req-7fa2"
 }
 ```
 
-Đây là **schema minh họa** theo hướng Problem Details của HTTP; định dạng, mã lỗi nghiệp vụ, việc có trả tồn còn lại hay không và thông tin nào được phép lộ cho consumer cần được chốt trong hợp đồng. `409` là một lựa chọn hợp lý khi thao tác xung đột với tồn kho hiện tại; các hệ thống khác có thể thỏa thuận phân loại lỗi theo quy ước riêng, miễn nhất quán và có thể kiểm thử.
+This is an **illustrative schema** following HTTP Problem Details; the format, business error codes, whether remaining stock is returned, and what details may be exposed to the consumer must be settled in the contract. `409` is a reasonable choice when an operation conflicts with current stock; other systems may agree on their own error classification conventions as long as they are consistent and testable.
 
-### 6.4. Làm rõ ngữ nghĩa trước khi đặt tên trường
+### 6.4. Clarifying Semantics Before Naming Fields
 
-Các cặp câu hỏi sau thường quyết định đúng/sai của hợp đồng:
+The following question pairs often determine whether a contract is right or wrong:
 
-| Câu hỏi | Ví dụ phương án cần thống nhất |
+| Question | Example Options to Align On |
 | --- | --- |
-| “Một lần checkout” là gì? | Một mã `checkoutAttemptId` ổn định khi retry; thay đổi giỏ có tạo ý định mới không? |
-| Có được giữ từng phần không? | Giữ nguyên giỏ hoặc trả về số lượng đã giữ/thiếu cho từng SKU. |
-| Khi yêu cầu lặp, điều gì được trả? | Cùng reservation/kết quả tương đương; nếu cùng khóa nhưng nội dung khác, báo xung đột theo hợp đồng. |
-| “Hết hạn” có nghĩa gì? | Thời điểm không còn bảo đảm quyền giữ hàng, quy tắc giải phóng và thông báo tương ứng. |
-| Có thể giải phóng sau khi hàng đã chuyển sang đơn xác nhận không? | Phải định nghĩa trạng thái nào được phép release, trạng thái nào cần nghiệp vụ bù trừ riêng. |
-| Điều gì xảy ra khi provider lỗi sau khi đã giữ hàng nhưng trước khi trả lời? | Cách retry/tra cứu xác định kết quả và tránh giữ trùng. |
+| What is "one checkout attempt"? | One stable `checkoutAttemptId` across retries; does editing the cart create a new intent? |
+| Are partial holds allowed? | Hold the entire cart or return held/shortage quantities per SKU. |
+| When a request is repeated, what is returned? | Same reservation/equivalent result; if same key with different content, report conflict per contract. |
+| What does "expired" mean? | The timestamp when the hold guarantee ends, along with release rules and notifications. |
+| Can stock be released after conversion to a confirmed order? | Must define which states permit release and which require separate compensating business workflows. |
+| What happens if the provider fails after reserving stock but before responding? | How retry/lookup determines the outcome and avoids duplicate reservations. |
 
-Đó là các **quyết định nghiệp vụ của hợp đồng**. Tên JSON hợp lý hay tài liệu endpoint đẹp không thể bù cho việc bỏ trống những câu hỏi này.
+These are **business decisions of the contract**. Clean JSON field names or pretty endpoint docs cannot make up for leaving these questions unanswered.
 
-## 7. Gắn quy tắc dữ liệu, trạng thái và bảo mật vào khả năng
+## 7. Attaching Data, State, and Security Rules to Capabilities
 
-### 7.1. Dữ liệu cần được mô hình hóa theo ý nghĩa nghiệp vụ
+### 7.1. Data Must Be Modeled by Business Meaning
 
-Với mỗi trường, làm rõ kiểu dữ liệu, đơn vị, miền giá trị, tính bắt buộc, nguồn sở hữu và quyền đọc/ghi. Ví dụ `quantity` là số nguyên dương theo **đơn vị hàng hóa** được thống nhất, không tùy ý hiểu là số thùng hay số sản phẩm. `warehouseId` có thể do consumer chọn hoặc do provider quyết định theo chính sách phân bổ; sự khác biệt này tác động trực tiếp đến hợp đồng.
+For every field, clarify data type, unit, value range, optionality, authoritative source, and read/write permissions. For example, `quantity` is a positive integer in an agreed **unit of measure**, not arbitrarily interpreted as cartons or individual pieces. `warehouseId` might be chosen by the consumer or decided by the provider's allocation policy; this difference directly shapes the contract.
 
-Không sao chép cả hồ sơ người mua vào API tồn kho nếu việc giữ hàng chỉ cần mã checkout và danh sách sản phẩm. **Tối thiểu hóa dữ liệu** giảm rủi ro riêng tư và giảm phụ thuộc giữa các hệ thống.
+Do not copy the entire buyer profile into the inventory API if reservation only needs the checkout ID and item list. **Data minimization** lowers privacy risk and reduces coupling between systems.
 
-### 7.2. Vòng đời trạng thái phải có chuyển tiếp hợp lệ
+### 7.2. State Lifecycles Must Have Valid Transitions
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: Giữ hàng thành công
-    HELD --> RELEASED: Hủy checkout hợp lệ
-    HELD --> EXPIRED: Quá thời hạn giữ
-    HELD --> COMMITTED: Quy trình đơn hàng hoàn tất theo quy tắc
+    [*] --> HELD: Stock reserved successfully
+    HELD --> RELEASED: Valid checkout cancellation
+    HELD --> EXPIRED: Hold duration elapsed
+    HELD --> COMMITTED: Order workflow finalized per rules
     RELEASED --> [*]
     EXPIRED --> [*]
     COMMITTED --> [*]
 ```
 
-`COMMITTED` được nêu để chỉ ranh giới với bước hoàn tất đơn; bài này **không thiết kế chi tiết API chuyển trạng thái đó**. Trên thực tế, hệ thống cần chốt rõ thời điểm ghi nhận bán, cách xử lý trả hàng/hủy và việc có được chuyển ngược trạng thái hay không. Quy tắc nhất quán phải tính cả trường hợp thao tác hủy và tiến trình hết hạn xảy ra gần như đồng thời.
+`COMMITTED` is shown to mark the boundary with order finalization; this lesson **does not design the details of that state-transition API**. In practice, systems must lock down when a sale is recorded, how returns/cancellations work, and whether backward transitions are allowed. Consistency rules must also account for cancellation and expiration occurring nearly simultaneously.
 
-### 7.3. Quyền truy cập là một phần của lời hứa
+### 7.3. Access Permissions Are Part of the Promise
 
-Khả năng “tra cứu reservation” cần xác định **ai được xem reservation nào**. Việc biết `reservationId` không mặc nhiên cấp quyền đọc. Consumer phải được xác thực, phân quyền theo dịch vụ/đơn vị/khách hàng phù hợp và chỉ nhận dữ liệu cần thiết.
+The "look up reservation" capability must define **who may view which reservation**. Knowing `reservationId` does not automatically grant read access. The consumer must be authenticated, authorized by service/unit/customer scope, and receive only necessary fields.
 
-Với webhook, hai bên phải thỏa thuận cách xác minh nguồn gửi, chống phát lại trái phép, xác nhận đã nhận, retry và xử lý sự kiện trùng. Mã tương quan dùng để điều tra cần xuất hiện phù hợp trong log mà không ghi lộ access token hoặc dữ liệu nhạy cảm.
+For webhooks, both sides must agree on sender verification, replay protection, acknowledgment receipts, retries, and duplicate-event handling. Correlation IDs used for troubleshooting must appear appropriately in logs without leaking access tokens or sensitive data.
 
-## 8. Đưa yêu cầu phi chức năng vào ngay khi xác định khả năng
+## 8. Embedding Non-Functional Requirements During Capability Definition
 
-Một khả năng API được xem là đầy đủ khi có đủ hành vi **và** mức chất lượng cần thiết cho ca sử dụng. Các thuộc tính phi chức năng phải dựa trên yêu cầu đã đo đạc hoặc được bên liên quan xác nhận.
+An API capability is complete only when it has both the required behaviors **and** the quality levels needed for the use case. Non-functional attributes must rest on measured data or stakeholder confirmation.
 
-| Nhóm | Câu hỏi của nghiệp vụ/kỹ thuật | Ảnh hưởng đến hợp đồng |
+| Group | Business/Technical Questions | Contract Impact |
 | --- | --- | --- |
-| **Hiệu năng** | Người dùng có thể chờ bao lâu; tải đỉnh theo sự kiện gì? | Chọn đồng bộ hay bất đồng bộ; phân biệt timeout HTTP với thời gian hoàn tất nghiệp vụ. |
-| **Độ tin cậy** | Nếu request hoặc response bị mất thì sao? | Idempotency, retry/backoff, tra cứu trạng thái và cơ chế đối soát. |
-| **Tính nhất quán** | Trạng thái nào buộc phải đúng ngay khi trả kết quả? | Bảo đảm bất biến giữ tồn kho; xác định độ trễ cho bản sao đọc hoặc sự kiện. |
-| **Khả dụng** | Lúc provider bảo trì, checkout cần xử lý thế nào? | Thông báo lỗi tạm thời, hàng đợi nếu phù hợp, giới hạn thời gian chờ và cơ chế phục hồi. |
-| **Bảo mật** | Ai được dùng khả năng, dữ liệu nào nhạy cảm? | Xác thực, phân quyền, bảo vệ đường truyền, audit và dữ liệu được trả. |
-| **Khả năng quan sát** | Đội vận hành tìm được nguyên nhân lỗi bằng cách nào? | `traceId`, mã yêu cầu nghiệp vụ, log, chỉ số và cảnh báo phù hợp. |
-| **Khả năng tương thích** | Khi thêm trường, trạng thái hoặc thay đổi quy tắc thì sao? | Chính sách phiên bản, schema evolution, thông báo thay đổi và kiểm thử consumer. |
+| **Performance** | How long can users wait; what drives peak load? | Synchronous vs. asynchronous choice; distinguishing HTTP timeout from business completion time. |
+| **Reliability** | What if a request or response is lost? | Idempotency, retry/backoff, status lookup, and reconciliation mechanisms. |
+| **Consistency** | Which state must be accurate immediately upon response? | Enforcing reservation invariants; defining lag bounds for read replicas or events. |
+| **Availability** | During provider maintenance, how should checkout behave? | Transient error signaling, queuing if appropriate, wait limits, and recovery flows. |
+| **Security** | Who may invoke the capability; what data is sensitive? | Authentication, authorization, transport security, auditing, and returned fields. |
+| **Observability** | How does operations trace root causes of failures? | `traceId`, business request IDs, logs, metrics, and appropriate alerts. |
+| **Compatibility** | What when fields, statuses, or rules change? | Versioning policy, schema evolution, change notices, and consumer testing. |
 
-Ví dụ, yêu cầu “người mua không bị treo ở trang checkout” chưa đủ. Cần hỏi bên nghiệp vụ: thời gian chờ nào còn chấp nhận được, trạng thái chờ có hợp lệ không, lỗi cần hiển thị thế nào và khi nào được phép cho người mua thử lại. Sau đó mới chọn SLO/giới hạn cụ thể có thể đo được.
+For example, "buyers must not hang on the checkout page" is not enough. Ask business stakeholders: what wait time is acceptable, is a pending status valid, how should errors appear, and when may the buyer retry? Only then choose measurable SLOs/limits.
 
-### 8.1. Không nhầm các kiểu thành công
+### 8.1. Do Not Confuse Types of Success
 
-- `200 OK`/`201 Created` có thể biểu đạt kết quả đã hoàn thành tại thời điểm trả lời **nếu hợp đồng định nghĩa như vậy**.
-- `202 Accepted` cho biết yêu cầu đã được nhận để xử lý tiếp, **chưa chứng minh công việc nghiệp vụ hoàn tất**.
-- Gửi một webhook thành công về mặt HTTP chưa bảo đảm hệ thống nhận đã áp dụng sự kiện vào trạng thái nghiệp vụ đúng.
-- Không nhận response sau timeout không cho phép suy luận rằng provider chưa thực hiện thao tác.
+- `200 OK`/`201 Created` can express a completed outcome at response time **if the contract defines it that way**.
+- `202 Accepted` indicates the request was accepted for further processing; **it does not prove business work is complete**.
+- Delivering a webhook with HTTP success does not guarantee the receiving system has applied the event to its business state correctly.
+- Not receiving a response after a timeout never allows inferring that the provider did not perform the operation.
 
-Hãy ghi trạng thái nghiệp vụ và cách xác định kết quả cuối, đặc biệt với thao tác có tác dụng phụ như thanh toán, cấp quyền, tạo vận đơn và giữ tồn kho.
+Document business statuses and how final outcomes are confirmed, especially for operations with side effects such as payments, entitlement grants, shipment creation, and stock reservation.
 
-## 9. Ưu tiên phạm vi và quản lý thay đổi hợp đồng
+## 9. Prioritizing Scope and Managing Contract Changes
 
-Không phải mọi khả năng được phát hiện đều cần làm cùng lúc. Phạm vi phiên bản đầu phải khép kín một **hành trình nghiệp vụ có ích** và đủ điều kiện vận hành an toàn.
+Not every discovered capability needs to be built at once. V1 scope should enclose a **useful end-to-end business journey** and meet safe operational conditions.
 
-### 9.1. Phân nhóm khả năng trong ví dụ
+### 9.1. Grouping Capabilities in the Example
 
-| Khả năng | Phạm vi gợi ý cho bản đầu | Vì sao |
+| Capability | Suggested V1 Scope | Rationale |
 | --- | --- | --- |
-| `CAP-01 – Giữ hàng có điều kiện` | Bắt buộc | Đáp ứng giá trị nghiệp vụ cốt lõi. |
-| `CAP-02 – Tra cứu kết quả` | Bắt buộc | Phục hồi sau mất response và theo dõi trạng thái. |
-| `CAP-03 – Giải phóng giữ hàng` | Bắt buộc nếu checkout cho phép hủy | Tránh giữ tồn lâu và bảo toàn vòng đời quy trình. |
-| `CAP-04 – Tự hết hạn` | Bắt buộc nếu giữ hàng có hạn | Không để tài nguyên bị chiếm vô thời hạn. |
-| `CAP-05 – Thông báo thay đổi trạng thái` | Theo nhu cầu của consumer | Có thể được đáp ứng qua polling nếu độ trễ và tải cho phép. |
-| `CAP-06 – Xem khả dụng trước checkout` | Có thể triển khai sau | Hữu ích cho trải nghiệm nhưng không thay thế khả năng giữ hàng. |
+| `CAP-01 – Conditional reservation` | Mandatory | Delivers core business value. |
+| `CAP-02 – Outcome lookup` | Mandatory | Recovery after lost responses and status tracking. |
+| `CAP-03 – Release reservation` | Mandatory if checkout allows cancellation | Prevents holding stock too long and preserves workflow lifecycle. |
+| `CAP-04 – Auto-expiration` | Mandatory if holds are time-bound | Prevents resources from being held indefinitely. |
+| `CAP-05 – State change notifications` | Based on consumer needs | Can be met via polling if latency and load permit. |
+| `CAP-06 – Pre-checkout availability view` | Can defer | Helpful for UX, but does not replace reservation capability. |
 
-**Bảng chỉ là minh họa ưu tiên**, không phải kế hoạch chính thức. Nếu hệ thống có yêu cầu pháp lý, vận hành hoặc trải nghiệm bắt buộc khác, phạm vi phải điều chỉnh tương ứng.
+**This table is a prioritization illustration**, not a formal plan. If a system has other mandatory legal, operational, or UX requirements, scope must adjust accordingly.
 
-### 9.2. Đánh giá thay đổi về khả năng tương thích
+### 9.2. Evaluating Changes for Compatibility
 
-Khi một bên đề nghị “thêm một điều kiện mới” vào khả năng hiện hữu, hãy hỏi:
+When someone proposes "adding one new condition" to an existing capability, ask:
 
-- Thêm trường phản hồi tùy chọn có làm consumer cũ lỗi khi gặp trường lạ không?
-- Thêm giá trị enum hoặc trạng thái mới có khiến consumer cũ xử lý sai nhánh không?
-- Chuyển một trường request từ tùy chọn sang bắt buộc có chặn consumer hiện tại không?
-- Thay đổi ý nghĩa của `HELD`, cách tính thời hạn hoặc quy tắc idempotency có phá vỡ cam kết cũ không?
-- Có cần phiên bản mới, giai đoạn chuyển tiếp, thông báo trước và phép thử tương thích không?
+- Will adding an optional response field break older consumers on unknown fields?
+- Will adding a new enum or status value cause older consumers to mishandle branches?
+- Will making an optional request field mandatory block current consumers?
+- Will changing the meaning of `HELD`, expiration calculation, or idempotency rules break prior commitments?
+- Are a new version, transition period, advance notice, and compatibility tests needed?
 
-**Versioning** không chỉ là đổi `/v1` thành `/v2`; nhiều thay đổi về ngữ nghĩa và dữ liệu có thể gây lỗi ngay cả khi URL giữ nguyên. Nên có bảng lịch sử quyết định, người chịu trách nhiệm chấp nhận và kế hoạch kiểm thử consumer trước khi phát hành.
+**Versioning** is not just changing `/v1` to `/v2`; many semantic and data changes break integrations even when the URL stays identical. Maintain a decision log, accountable approvers, and consumer testing plans before release.
 
-## 10. Ma trận truy vết: bảo đảm API thực sự phục vụ nhu cầu
+## 10. Traceability Matrix: Ensuring APIs Truly Serve Needs
 
-Ma trận này nối từng yêu cầu với khả năng, phần hợp đồng dự kiến và phép kiểm thử. Nó giúp phát hiện hai loại khoảng trống: yêu cầu chưa có API hỗ trợ và endpoint không truy được về mục tiêu nghiệp vụ nào.
+This matrix connects each requirement to capabilities, expected contract components, and verification tests. It exposes two types of gaps: requirements with no API support and endpoints that trace back to no business goal.
 
-| Yêu cầu | Khả năng | Thành phần hợp đồng | Tiêu chí kiểm chứng |
+| Requirement | Capability | Contract Component | Verification Criterion |
 | --- | --- | --- | --- |
-| `BR-01` – Không bán vượt tồn | `CAP-01` | Tạo reservation nguyên tử; quy tắc tất cả hoặc không giữ; lỗi không đủ hàng | Hai checkout tranh số lượng cuối cùng không thể cùng giữ thành công vượt tồn. |
-| `BR-02` – Retry không giữ trùng | `CAP-01`, `CAP-02` | Khóa idempotency, mã ý định, API tra cứu kết quả | Gửi lặp và làm mất response vẫn dẫn đến tối đa một lần giữ theo ý định. |
-| `BR-03` – Hủy giải phóng hàng | `CAP-03` | Thao tác release, trạng thái và điều kiện cho phép | Sau hủy hợp lệ, lượng hàng trở lại mức khả dụng theo quy tắc kho. |
-| `BR-04` – Không giữ vô hạn | `CAP-04` | Thời hạn hiệu lực, chuyển trạng thái hết hạn | Reservation hết hạn không còn được coi là đang giữ hàng. |
-| `BR-05` – Checkout biết trạng thái | `CAP-02`, `CAP-05` | Truy vấn trạng thái/sự kiện và quy tắc xử lý trùng | Consumer có thể phục hồi nếu một thông báo bị mất. |
+| `BR-01` – No overselling | `CAP-01` | Atomic reservation creation; all-or-nothing rule; insufficient-stock error | Two checkouts racing for the last unit cannot both reserve beyond stock. |
+| `BR-02` – Retries do not double-reserve | `CAP-01`, `CAP-02` | Idempotency key, intent ID, outcome lookup API | Repeated sends and lost responses result in at most one reservation per intent. |
+| `BR-03` – Cancellation releases stock | `CAP-03` | Release operation, states, and allowed conditions | After valid cancellation, quantity returns to available stock per warehouse rules. |
+| `BR-04` – No indefinite holds | `CAP-04` | Expiration timestamp, expired state transition | Expired reservations no longer count as held stock. |
+| `BR-05` – Checkout knows status | `CAP-02`, `CAP-05` | Status/event queries and deduplication rules | Consumer can recover if a notification is lost. |
 
-Nếu bỏ `CAP-02` trong khi tiêu chí `BR-02` yêu cầu biết kết quả sau mất response, thiết kế có lỗ hổng. Nếu thêm API quản lý người dùng mà không có ca sử dụng hoặc nhu cầu đã chốt nào cần nó, đó là dấu hiệu mở rộng phạm vi chưa có căn cứ.
+Omitting `CAP-02` while `BR-02` requires knowing the outcome after a lost response leaves a design hole. Adding a user-management API when no finalized use case or need calls for it is a sign of unjustified scope creep.
 
-### 10.1. Tiêu chí chấp nhận theo tình huống
+### 10.1. Scenario-Based Acceptance Criteria
 
-**AC-01 — Không giữ vượt tồn trong cạnh tranh đồng thời**
-
-```gherkin
-Given SKU A chỉ còn 1 đơn vị có thể phân bổ
-And hai lần checkout độc lập cùng yêu cầu giữ 1 đơn vị SKU A
-When hai yêu cầu đến gần như đồng thời
-Then tối đa một lần checkout được giữ hàng thành công
-And số lượng hàng có thể phân bổ không trở thành số âm
-And lần checkout còn lại nhận kết quả từ chối theo hợp đồng
-```
-
-**AC-02 — Thử lại khi mất response**
+**AC-01 — Never Oversell Under Concurrent Contention**
 
 ```gherkin
-Given provider đã ghi nhận thành công lần giữ hàng đầu tiên
-And consumer không nhận được response do lỗi mạng
-When consumer gửi lại cùng ý định và khóa idempotency theo hợp đồng
-Then không phát sinh reservation thứ hai cho cùng ý định
-And consumer nhận hoặc tra cứu được kết quả đã ghi nhận
+Given SKU A has only 1 allocatable unit remaining
+And two independent checkout attempts both request to reserve 1 unit of SKU A
+When the two requests arrive nearly simultaneously
+Then at most one checkout attempt reserves the item successfully
+And the allocatable quantity does not become negative
+And the other checkout attempt receives a rejection per the contract
 ```
 
-**AC-03 — Trạng thái hết hạn**
+**AC-02 — Retry After Lost Response**
 
 ```gherkin
-Given một reservation đang ở trạng thái HELD
-When thời điểm hết hiệu lực theo quy tắc nghiệp vụ đã đến
-Then reservation không còn bảo đảm lượng hàng được giữ
-And yêu cầu đọc trạng thái phản ánh kết quả theo hợp đồng
-And bên gọi có phương án nhận biết hoặc đối soát thay đổi đó
+Given the provider has successfully recorded the first reservation
+And the consumer did not receive the response due to a network error
+When the consumer resends the same intent and idempotency key per the contract
+Then no second reservation is created for the same intent
+And the consumer receives or looks up the recorded outcome
 ```
 
-**AC-04 — Quyền truy cập**
+**AC-03 — Expired Status**
 
 ```gherkin
-Given consumer A không có quyền đọc reservation thuộc phạm vi consumer B
-When consumer A gửi yêu cầu xem reservation đó
-Then provider từ chối theo chính sách phân quyền
-And response không tiết lộ dữ liệu bảo mật của consumer B
+Given a reservation is in HELD status
+When the business-rule expiration time is reached
+Then the reservation no longer guarantees the held stock
+And status read requests reflect the outcome per the contract
+And the caller has a mechanism to detect or reconcile that change
 ```
 
-Các bài kiểm thử này đo **hành vi bên ngoài**. Không buộc provider triển khai bằng một cơ sở dữ liệu, queue hay thuật toán cụ thể nào, miễn hợp đồng và bất biến được đáp ứng.
+**AC-04 — Access Permissions**
 
-## 11. Các sai lầm thường gặp khi chuyển đổi yêu cầu
+```gherkin
+Given consumer A does not have permission to read reservations scoped to consumer B
+When consumer A sends a request to view that reservation
+Then the provider rejects it per the authorization policy
+And the response does not disclose confidential data of consumer B
+```
 
-| Sai lầm | Hệ quả | Cách sửa |
+These tests measure **external behavior**. They do not dictate that the provider use a specific database, queue, or algorithm, provided the contract and invariants hold.
+
+## 11. Common Mistakes When Translating Requirements
+
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi động từ trong tài liệu nghiệp vụ thành một endpoint | Nhiều API vụn, phụ thuộc chặt quy trình nội bộ. | Gom theo khả năng có giá trị và ranh giới trách nhiệm ổn định. |
-| Chỉ thiết kế CRUD | Không biểu đạt được quy tắc giữ hàng nguyên tử, phê duyệt, đối soát. | Đặt tên khả năng theo hành vi nghiệp vụ rồi lựa chọn mô hình tài nguyên thích hợp. |
-| Để consumer tự kết hợp nhiều thao tác để bảo đảm quy tắc cốt lõi | Race condition, dữ liệu không nhất quán. | Đưa kiểm tra và thay đổi bất biến vào hệ thống có thẩm quyền. |
-| Chỉ viết happy path | Không thể phục hồi sau timeout, dữ liệu sai hoặc sự kiện mất. | Liệt kê nhánh lỗi quan trọng và hợp đồng phục hồi cho từng khả năng. |
-| Trộn nghiệp vụ với cách hiện thực | Yêu cầu “dùng Kafka”, “tạo 5 endpoint” trước khi biết mục tiêu. | Tách kết quả cần đạt khỏi lựa chọn công nghệ, ghi rõ ràng buộc nền tảng nếu thực sự có. |
-| Dùng cùng từ cho nhiều trạng thái | Consumer hiểu `SUCCESS` là đã xong nhưng provider chỉ mới nhận request. | Định nghĩa trạng thái và thời điểm cam kết kết quả cuối. |
-| Quên nguồn dữ liệu và phạm vi quyền | Rò rỉ hoặc ghi sai dữ liệu giữa các đơn vị. | Xác định owner, quyền truy cập và dữ liệu tối thiểu cho từng khả năng. |
-| Không có ma trận truy vết | Không chứng minh được endpoint phục vụ yêu cầu nào. | Gắn `BR → CAP → contract → acceptance test`. |
-| Đưa số liệu chất lượng tùy ý | Cam kết không thể kiểm chứng hoặc không phù hợp chi phí. | Thu thập tải, ngưỡng, SLO với chủ nghiệp vụ và vận hành. |
+| Every verb in business docs becomes an endpoint | Fragmented APIs tightly coupled to internal workflows. | Group by valuable capabilities and stable responsibility boundaries. |
+| Designing only CRUD | Cannot express atomic stock holds, approvals, or reconciliation. | Name capabilities after business behaviors, then pick an appropriate resource model. |
+| Letting consumers combine multiple calls to enforce core rules | Race conditions, inconsistent data. | Keep invariant checks and updates inside the authoritative system. |
+| Writing only the happy path | Unable to recover from timeouts, invalid data, or lost events. | Enumerate key failure branches and recovery contracts for each capability. |
+| Mixing business needs with implementation | Demanding "use Kafka" or "build 5 endpoints" before knowing the goal. | Separate desired outcomes from technology choices; record real platform constraints if any. |
+| Reusing the same word for multiple states | Consumer interprets `SUCCESS` as finished while provider only queued the request. | Define states and when final outcomes are committed. |
+| Forgetting data source and permission scopes | Data leaks or miswrites across units. | Identify owner, access rights, and minimal data for each capability. |
+| No traceability matrix | Cannot prove which requirement an endpoint serves. | Link `BR → CAP → contract → acceptance test`. |
+| Arbitrary quality numbers | Unverifiable or cost-prohibitive commitments. | Gather load, thresholds, and SLOs with business and operations owners. |
 
-## 12. Bài thực hành: chuyển yêu cầu thành capability catalog
+## 12. Practice Exercise: Turning Requirements into a Capability Catalog
 
-**Bối cảnh:** Một tổ chức đào tạo dùng hệ thống học tập và hệ thống quản lý nhân sự riêng. Khi nhân viên hoàn thành khóa đào tạo bắt buộc, hệ thống nhân sự cần ghi nhận kết quả. Có nhân viên học lại, sự kiện hoàn thành có thể được gửi trùng, hệ thống nhân sự có lúc bảo trì và quản lý chỉ được xem kết quả của nhân viên thuộc phạm vi mình phụ trách.
+**Context:** A training organization uses separate learning and HR systems. When an employee completes a mandatory course, the HR system must record the outcome. Some employees retake courses, completion events may be sent twice, the HR system occasionally undergoes maintenance, and managers may only view results for employees within their scope.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Viết lại ít nhất ba yêu cầu nghiệp vụ theo mẫu *tác nhân – tình huống – kết quả – quy tắc*.
-2. Lập danh mục từ ba đến năm khả năng API, đặt tên bằng động từ nghiệp vụ. Phân biệt hành vi nào thuộc hệ thống học tập, hành vi nào thuộc hệ thống nhân sự.
-3. Với một khả năng, mô tả input, output, validation, phân quyền, trạng thái và cách phục hồi khi gửi trùng hoặc mất kết nối.
-4. Đề xuất cơ chế request–response hoặc sự kiện, giải thích vì sao phù hợp với điểm kích hoạt và yêu cầu độ trễ.
-5. Viết hai tiêu chí chấp nhận Given–When–Then: một về sự kiện gửi trùng, một về quản lý truy cập dữ liệu sai phạm vi.
+1. Rewrite at least three business requirements using the pattern *actor – situation – outcome – rule*.
+2. Build a catalog of three to five API capabilities named with business verbs. Distinguish behaviors belonging to the learning system from those belonging to the HR system.
+3. For one capability, describe inputs, outputs, validation, authorization, states, and recovery from duplicate sends or disconnects.
+4. Propose request–response or event mechanisms and explain why they fit the triggers and latency needs.
+5. Write two Given–When–Then acceptance criteria: one for duplicate events and one for out-of-scope data access by a manager.
 
-**Một phương án tham khảo để tự đối chiếu:**
+**A reference option for self-check:**
 
-| Nhu cầu | Khả năng có thể cần | Điều cần chốt |
+| Need | Possible Capability | Decisions to Finalize |
 | --- | --- | --- |
-| HR ghi nhận kết quả khi học viên hoàn tất | Tiếp nhận bản ghi hoàn thành đào tạo | Hệ thống nào có thẩm quyền về trạng thái hoàn thành, định danh nhân viên/khóa. |
-| Sự kiện có thể gửi trùng hoặc mất | Tra cứu kết quả đồng bộ và tiếp nhận an toàn theo mã sự kiện | Cách dedup, replay, đối soát và quy tắc khi có lần học lại. |
-| Quản lý xem tiến độ nhân viên | Tra cứu lịch sử đào tạo theo phạm vi quyền | Phân quyền theo cơ cấu tổ chức, tính mới dữ liệu, ẩn dữ liệu không được phép. |
-| Nhân viên học lại khóa | Phân biệt các lần hoàn thành | Khóa định danh `(employeeId, courseId, attemptId)` có phù hợp nghiệp vụ không. |
+| HR records result when learner completes | Ingest training completion record | Which system is authoritative for completion status, employee/course identifiers. |
+| Events may be duplicated or lost | Synchronous result lookup and safe event ingestion by event ID | Deduplication, replay, reconciliation, and rules for retakes. |
+| Manager views employee progress | Query training history within authorized scope | Authorization by org structure, data freshness, hiding unauthorized data. |
+| Employee retakes a course | Distinguish completion attempts | Whether `(employeeId, courseId, attemptId)` fits business semantics. |
 
-Ví dụ trên không có một danh sách endpoint duy nhất được coi là đúng. Điều cần chứng minh là **mỗi khả năng có chủ sở hữu và ý nghĩa rõ, phục vụ yêu cầu nguồn, có hợp đồng kiểm chứng được và xử lý được tình huống lỗi quan trọng**.
+There is no single "right" endpoint list for the exercise above. What matters is proving that **each capability has a clear owner and meaning, serves a source need, has a verifiable contract, and handles critical failure cases**.
 
-## 13. Checklist trước khi viết đặc tả API chi tiết
+## 13. Checklist Before Writing Detailed API Specs
 
-- [ ] Từng yêu cầu nghiệp vụ được viết bằng kết quả có thể quan sát, có sự kiện kích hoạt và điều kiện rõ ràng.
-- [ ] Đã nhận diện đúng consumer, provider, nguồn dữ liệu có thẩm quyền và bên chịu trách nhiệm xử lý lỗi.
-- [ ] Mỗi khả năng mang tên hành vi nghiệp vụ và truy vết được về ít nhất một nhu cầu thực tế.
-- [ ] Không nhầm khả năng với endpoint hoặc mặc định CRUD đủ để bảo đảm quy tắc nghiệp vụ.
-- [ ] Có mô tả input/output, ngữ nghĩa định danh, validation, trạng thái và điều kiện chuyển trạng thái.
-- [ ] Đã ghi bất biến nghiệp vụ, tình huống xử lý đồng thời, duplicate, timeout và cách phục hồi phù hợp.
-- [ ] Quyền truy cập, dữ liệu nhạy cảm và trách nhiệm sở hữu dữ liệu được xác định cho từng khả năng.
-- [ ] Đã quyết định cơ chế đồng bộ/bất đồng bộ dựa trên thời điểm cần kết quả, độ trễ và độ tin cậy.
-- [ ] Những mục tiêu về hiệu năng, khả dụng và giới hạn tải được xác nhận và có cách đo.
-- [ ] Phân biệt rõ phạm vi bản đầu, phụ thuộc, giả định và câu hỏi mở; có người chịu trách nhiệm chốt.
-- [ ] Có ma trận `yêu cầu → khả năng → hợp đồng → tiêu chí chấp nhận` và kiểm thử cả nhánh thất bại.
-- [ ] Đã xem xét phiên bản, tương thích ngược và cách triển khai thay đổi ngữ nghĩa hoặc schema.
+- [ ] Each business requirement is written as an observable outcome with clear triggers and conditions.
+- [ ] Consumers, providers, authoritative data sources, and error-handling owners are properly identified.
+- [ ] Every capability is named by business behavior and traces back to at least one real need.
+- [ ] Capabilities are not confused with endpoints, nor is CRUD assumed sufficient to enforce business rules.
+- [ ] Inputs/outputs, identifier semantics, validation, states, and valid state transitions are described.
+- [ ] Business invariants, concurrency, duplicates, timeouts, and appropriate recovery paths are documented.
+- [ ] Access permissions, sensitive data, and data ownership responsibilities are defined per capability.
+- [ ] Sync/async choices are based on when outcomes are needed, latency, and reliability.
+- [ ] Performance, availability, and load-limit targets are confirmed and measurable.
+- [ ] V1 scope, dependencies, assumptions, and open questions are clearly distinguished with assigned owners.
+- [ ] A `requirement → capability → contract → acceptance criteria` matrix exists and covers failure branches.
+- [ ] Versioning, backward compatibility, and rollout of semantic or schema changes have been considered.
 
-**Ghi nhớ:** yêu cầu nghiệp vụ trả lời **vì sao** cần tích hợp; khả năng API trả lời **hệ thống phải làm được gì**; hợp đồng request–response, dữ liệu, HTTP, lỗi và sự kiện trả lời **các bên phối hợp thế nào**; tiêu chí chấp nhận trả lời **điều đó đã được thực hiện đúng hay chưa**. Giữ liên kết giữa bốn tầng này là nền tảng để thiết kế API hữu ích, an toàn, đáng tin cậy, có hiệu năng phù hợp và có thể phát triển mà không phá vỡ nhu cầu tích hợp.
+**Takeaway:** business requirements answer **why** an integration is needed; API capabilities answer **what the system must be able to do**; contracts for request–response, data, HTTP, errors, and events answer **how the parties coordinate**; acceptance criteria answer **whether it was implemented properly**. Maintaining links across these four layers is the foundation for designing APIs that are useful, secure, reliable, appropriately performant, and able to evolve without breaking integration needs.

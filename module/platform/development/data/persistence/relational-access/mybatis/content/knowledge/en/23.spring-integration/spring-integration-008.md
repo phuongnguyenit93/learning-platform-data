@@ -1,43 +1,43 @@
-# Phối hợp @Transactional với các lời gọi Mapper
+# Coordinating @Transactional with Mapper Calls
 
-Trong ứng dụng MyBatis tích hợp Spring, mapper thực thi SQL, còn `@Transactional` xác định đơn vị công việc cần commit hoặc rollback cùng nhau. Ranh giới này thường nằm ở service: một thao tác nghiệp vụ có thể gọi nhiều mapper, nhưng chỉ được xem là thành công khi toàn bộ các bước cần thiết đã hoàn tất.
+In a MyBatis application integrated with Spring, mappers execute SQL, while `@Transactional` defines the unit of work that must commit or roll back together. This boundary usually lives at the service layer: a business operation may invoke multiple mappers, yet it is considered successful only when all required steps finish.
 
-Để phối hợp đúng, không chỉ thêm annotation vào một phương thức. Mapper phải sử dụng hạ tầng MyBatis-Spring, transaction manager phải quản lý đúng datasource và lời gọi service phải đi qua cơ chế áp dụng giao dịch của Spring.
+To coordinate properly, merely adding an annotation to a method is not enough. Mappers must use MyBatis-Spring infrastructure, the transaction manager must govern the right data source, and the service call must pass through Spring's transaction interception mechanism.
 
-## 1. Từ lời gọi service tới giao dịch JDBC
+## 1. From Service Call to JDBC Transaction
 
-Luồng phổ biến trong ứng dụng Spring dùng giao dịch khai báo:
+Common flow in a Spring application using declarative transactions:
 
 ```text
 Caller
   |
   v
-Proxy giao dịch của Spring
-  | bắt đầu hoặc tham gia giao dịch
+Spring Transaction Proxy
+  | begins or joins transaction
   v
-Service có @Transactional
+Service with @Transactional
   |
   +--> Mapper A --> SqlSessionTemplate
   |
   +--> Mapper B --> SqlSessionTemplate
   |
   v
-Proxy giao dịch
-  | commit khi thành công
-  | rollback khi có điều kiện rollback
+Transaction Proxy
+  | commits on success
+  | rolls back on rollback condition
   v
-Caller nhận kết quả hoặc ngoại lệ
+Caller receives result or exception
 ```
 
-Trong một giao dịch, các mapper dùng cùng `SqlSessionFactory` và được MyBatis-Spring quản lý sẽ sử dụng session phù hợp với giao dịch đó. `SqlSessionTemplate` phối hợp việc lấy session, kết nối và giải phóng tài nguyên với Spring.
+Within a transaction, mappers sharing the same `SqlSessionFactory` and managed by MyBatis-Spring use a session bound to that transaction. `SqlSessionTemplate` coordinates acquiring the session, connection, and releasing resources with Spring.
 
-Transaction manager quản lý giao dịch JDBC. Đối với một datasource thông thường, có thể dùng `DataSourceTransactionManager`. Datasource mà nó quản lý phải tương ứng với datasource dùng để tạo factory của mapper.
+The transaction manager governs the JDBC transaction. For a typical single data source, `DataSourceTransactionManager` can be used. The data source it manages must match the data source used to create the mappers' factory.
 
-`@Transactional` không tự tìm và gom mọi kết nối do code bất kỳ tự mở. Nếu một nhánh tự tạo datasource khác hoặc dùng session ngoài cơ chế tích hợp, nhánh đó có thể nằm ngoài giao dịch mong muốn.
+`@Transactional` does not seek out and gather every connection opened manually by arbitrary code. If one branch creates a different data source or uses sessions outside the integration mechanism, that branch may fall outside the intended transaction.
 
-## 2. Cấu hình hạ tầng tối thiểu
+## 2. Minimal Infrastructure Configuration
 
-Ví dụ sau giả định Spring đã có bean `DataSource`:
+The example below assumes Spring already has a `DataSource` bean:
 
 ```java
 package example.config;
@@ -80,20 +80,20 @@ public class PersistenceConfig {
 }
 ```
 
-Các mapper proxy được quét sẽ sử dụng tích hợp session của MyBatis-Spring. Không cần mỗi mapper tự mở và đóng một `SqlSession` trong code nghiệp vụ.
+Scanned mapper proxies will use MyBatis-Spring session integration. Each mapper does not need to open and close a `SqlSession` in business code.
 
-Nếu ứng dụng đã có cấu hình tương đương do Spring Boot hoặc cấu hình khác tạo, hãy dùng lại hạ tầng đó. Tránh tạo thêm factory hoặc transaction manager không cần thiết chỉ vì muốn thêm `@Transactional`.
+If the application already has equivalent infrastructure created by Spring Boot or another configuration, reuse that infrastructure. Avoid creating extra factories or transaction managers unnecessarily just to add `@Transactional`.
 
-## 3. Ví dụ nghiệp vụ: giữ hàng và ghi nhận yêu cầu
+## 3. Business Example: Reserving Stock and Recording a Request
 
-Một thao tác giữ hàng cần thực hiện hai việc:
+A stock reservation operation needs to perform two steps:
 
-1. Giảm lượng hàng khả dụng.
-2. Ghi bản ghi giữ hàng.
+1. Decrease the available quantity.
+2. Insert a reservation record.
 
-Nếu bước thứ hai lỗi, bước giảm hàng phải được rollback. Đây là ranh giới giao dịch nghiệp vụ, dù hai câu SQL thuộc hai mapper khác nhau.
+If the second step fails, the stock reduction must be rolled back. This defines a business transaction boundary, even though the two SQL statements belong to two different mappers.
 
-### 3.1. Schema minh họa
+### 3.1. Illustrative Schema
 
 ```sql
 CREATE TABLE inventory (
@@ -109,9 +109,9 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Ứng dụng cần chuẩn bị schema bằng migration hoặc cơ chế kiểm thử thích hợp. Ví dụ không bao quát toàn bộ bài toán giữ hàng trong sản xuất, nhưng thể hiện rõ nguyên tắc nhiều lệnh SQL trong một giao dịch.
+The application must prepare the schema via migrations or an appropriate test setup. The example does not cover every production inventory concern, yet clearly illustrates multiple SQL statements in one transaction.
 
-### 3.2. Hai mapper
+### 3.2. Two Mappers
 
 ```java
 package example.persistence.mapper;
@@ -168,9 +168,9 @@ public interface ReservationMapper {
 </mapper>
 ```
 
-Điều kiện lượng hàng nằm ngay trong câu `UPDATE` để tránh luồng kiểm tra bằng `SELECT` rồi cập nhật dựa trên giá trị đã có thể thay đổi. `@Transactional` không tự làm mọi thuật toán đọc rồi ghi trở nên an toàn trước cập nhật đồng thời.
+The quantity check is placed directly inside the `UPDATE` statement to avoid a `SELECT`-then-update pattern acting on stale values. `@Transactional` does not automatically make every read-then-write algorithm safe under concurrent updates.
 
-### 3.3. Service đặt ranh giới giao dịch
+### 3.3. Service Defining the Transaction Boundary
 
 ```java
 package example.application;
@@ -194,21 +194,21 @@ public class ReservationService {
     @Transactional
     public void reserve(String reservationId, long skuId, int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
         if (reservationId == null || reservationId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu mã giữ hàng");
+            throw new IllegalArgumentException("Missing reservation ID");
         }
 
         int changedRows = inventoryMapper.decreaseAvailable(skuId, quantity);
         if (changedRows != 1) {
-            throw new InsufficientStockException("Không đủ hàng hoặc SKU không tồn tại");
+            throw new InsufficientStockException("Insufficient stock or SKU does not exist");
         }
 
         int insertedRows = reservationMapper.insert(
                 reservationId, skuId, quantity);
         if (insertedRows != 1) {
-            throw new IllegalStateException("Không ghi được yêu cầu giữ hàng");
+            throw new IllegalStateException("Failed to insert reservation record");
         }
     }
 }
@@ -224,62 +224,62 @@ public class InsufficientStockException extends RuntimeException {
 }
 ```
 
-Ví dụ sử dụng executor thông thường, chẳng hạn `SIMPLE` mặc định, để kiểm tra số hàng ngay sau mỗi lời gọi. Nếu chuyển sang `BATCH`, giá trị trả về ngay và thời điểm SQL thực sự thực thi khác đi; phải thiết kế việc kiểm tra kết quả và flush theo chế độ batch, không áp nguyên đoạn kiểm tra này.
+The example uses a normal executor, such as the default `SIMPLE`, to inspect affected row counts immediately after each call. If switching to `BATCH`, immediate return values and actual SQL execution timing change; result checking and flushing must be designed for batch mode rather than reusing these checks verbatim.
 
-Khi service được gọi qua proxy Spring:
+When the service is called through the Spring proxy:
 
-- Cả hai bước thành công: giao dịch được commit sau khi phương thức hoàn tất theo đường bình thường.
-- Lệnh chèn lỗi do vi phạm khóa chính: ngoại lệ truy cập dữ liệu được truyền ra, giao dịch rollback, lượng hàng được khôi phục ở cơ sở dữ liệu.
-- Không đủ hàng: runtime exception làm giao dịch rollback theo quy tắc mặc định.
+- Both steps succeed: the transaction commits after the method completes normally.
+- Insert fails due to a primary key violation: the data access exception propagates out, the transaction rolls back, and inventory is restored in the database.
+- Insufficient stock: the runtime exception triggers rollback under default rules.
 
-Lỗi commit cũng có thể xảy ra sau khi phần thân service đã chạy xong. Vì vậy, chỉ khi lời gọi qua proxy kết thúc thành công thì caller mới nhận được kết quả hoàn tất giao dịch theo đường bình thường.
+Commit errors can also occur after the service body has finished executing. Consequently, only when the proxy call itself completes normally does the caller receive normal completion of the transaction.
 
-## 4. Nếu không có @Transactional thì chuyện gì xảy ra?
+## 4. What Happens Without @Transactional?
 
-Với mapper đi qua MyBatis-Spring mà không nằm trong giao dịch Spring hiện hành, các thao tác được hạ tầng xử lý riêng và có thể được commit độc lập. Không nên mặc định hai lời gọi mapper liên tiếp trong cùng phương thức Java đã là một giao dịch chung.
+When a mapper runs through MyBatis-Spring without an active Spring transaction, operations are handled individually by the infrastructure and may commit independently. Do not assume two consecutive mapper calls in the same Java method automatically form a shared transaction.
 
-Trong ví dụ giữ hàng, có thể xảy ra:
+In the stock reservation example, the following can happen:
 
 ```text
-decreaseAvailable -> được xác nhận riêng
-insert reservation -> lỗi
+decreaseAvailable -> confirmed independently
+insert reservation -> fails
 
-Lượng hàng đã giảm nhưng không có bản ghi giữ hàng.
+Available stock has decreased, yet no reservation record exists.
 ```
 
-Mục đích của `@Transactional` ở service là gom hai bước thành một đơn vị thành công hoặc thất bại theo yêu cầu nghiệp vụ.
+The purpose of `@Transactional` on the service is to combine both steps into a single unit of success or failure per business requirements.
 
-Đặt giao dịch riêng cho từng phương thức mapper cũng không thay thế ranh giới service nếu hai lần gọi không được một giao dịch bên ngoài bao phủ. Cần xuất phát từ thao tác nghiệp vụ, không chỉ từ nơi có SQL.
+Placing separate transactions on individual mapper methods also does not replace a service boundary if the two calls are not enclosed by an outer transaction. Start from the business operation, not merely from where SQL resides.
 
-## 5. Quy tắc rollback của ngoại lệ
+## 5. Exception Rollback Rules
 
-Theo quy tắc mặc định thường dùng của Spring:
+Under Spring's typical default rules:
 
-| Kết thúc phương thức | Hành vi giao dịch thông thường |
+| Method Outcome | Typical Transaction Behavior |
 |---|---|
-| Trả về bình thường | Commit nếu giao dịch không bị đánh dấu rollback-only |
-| Ném `RuntimeException` | Rollback |
-| Ném `Error` | Rollback |
-| Ném checked exception | Không tự rollback chỉ vì loại ngoại lệ đó, nếu chưa có quy tắc bổ sung |
+| Normal return | Commits unless the transaction is marked rollback-only |
+| Throws `RuntimeException` | Rolls back |
+| Throws `Error` | Rolls back |
+| Throws checked exception | Does not roll back merely due to that exception type unless configured |
 
-Hành vi thực tế còn phụ thuộc quy tắc đã cấu hình và trạng thái giao dịch, chẳng hạn cơ sở dữ liệu đã đánh dấu giao dịch lỗi.
+Actual behavior also depends on configured rules and transaction state, such as whether the database has already marked the transaction failed.
 
-Với checked exception nghiệp vụ:
+For business checked exceptions:
 
 ```java
 @Transactional(rollbackFor = ReservationRejectedException.class)
 public void reserveWithApproval(...) throws ReservationRejectedException {
-    // Các thao tác mapper và kiểm tra nghiệp vụ.
+    // Mapper operations and business checks.
 }
 ```
 
-Dấu `...` ở đây chỉ là phần rút gọn minh họa chữ ký và nội dung, không phải code để biên dịch nguyên trạng. Hãy áp dụng quy tắc rollback cho những loại ngoại lệ có ý nghĩa trong nghiệp vụ của dự án.
+The `...` here is only shorthand illustrating the signature and body, not compilable code as-is. Apply rollback rules to exception types that carry business meaning in the project.
 
-Không dùng `noRollbackFor` để cố commit một giao dịch đã ở trạng thái không thể tiếp tục do lỗi cơ sở dữ liệu. Quy tắc annotation không bảo đảm khôi phục khả năng commit của tài nguyên đã lỗi.
+Do not use `noRollbackFor` to try to commit a transaction that is already in an unrecoverable state due to a database error. Annotation rules do not guarantee restoring commit capability on a broken resource.
 
-## 6. Bắt ngoại lệ có thể thay đổi kết quả giao dịch
+## 6. Catching Exceptions Can Alter Transaction Outcomes
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ```java
 @Transactional
@@ -294,17 +294,17 @@ public boolean reserveQuietly(...) {
 }
 ```
 
-Nếu ngoại lệ bị nuốt và giao dịch chưa bị đánh dấu rollback-only bởi thành phần nào khác, proxy có thể thấy phương thức trả về bình thường và đi tới commit. Một số cơ sở dữ liệu hoặc luồng gọi lại làm giao dịch không thể commit, nên cũng không thể dựa vào việc bắt ngoại lệ để dự đoán một kết quả chung.
+If the exception is swallowed and no other component marked the transaction rollback-only, the proxy may see the method return normally and proceed to commit. Some databases or callback paths leave the transaction unable to commit, so catching an exception cannot be relied upon to produce a uniform outcome either.
 
-Cách dễ kiểm soát là truyền ngoại lệ thích hợp ra khỏi ranh giới transactional hoặc chuyển đổi rồi ném một ngoại lệ vẫn kích hoạt rollback. Nếu cần trả một kết quả thay vì ném lỗi, phải chủ động thiết kế cách đánh dấu rollback và ngữ nghĩa kết quả; không chỉ thêm `catch` để che lỗi SQL.
+A controllable approach is to let an appropriate exception propagate past the transactional boundary, or translate and throw an exception that still triggers rollback. If you must return a result instead of throwing, explicitly design how rollback is marked and what the return value means; do not merely add a `catch` block to hide SQL errors.
 
-Đặc biệt, tránh ghi log rồi tiếp tục xử lý như đã thành công khi một bước bắt buộc trong giao dịch đã thất bại.
+In particular, avoid logging an error and continuing as if everything succeeded when a mandatory step in the transaction has failed.
 
-## 7. Propagation giữa các service gọi mapper
+## 7. Propagation Across Services Calling Mappers
 
-### 7.1. REQUIRED: cùng giao dịch
+### 7.1. REQUIRED: Same Transaction
 
-`Propagation.REQUIRED` là lựa chọn mặc định. Nếu bên ngoài đã có giao dịch phù hợp, phương thức được gọi tham gia giao dịch đó; nếu chưa có, Spring tạo giao dịch mới.
+`Propagation.REQUIRED` is the default choice. If an appropriate outer transaction already exists, the called method joins that transaction; if none exists, Spring creates a new transaction.
 
 ```text
 ReservationWorkflow.reserveAll()  @Transactional
@@ -313,71 +313,71 @@ ReservationWorkflow.reserveAll()  @Transactional
        |
        +--> ReservationService.save()  @Transactional(REQUIRED)
 
-Các bước tham gia cùng giao dịch hiện hành.
+All steps participate in the active transaction.
 ```
 
-Với cấu hình datasource và mapper đúng, việc tách logic thành nhiều service không tự chia nhỏ tính nguyên tử.
+With proper data source and mapper configuration, splitting logic across multiple services does not break atomicity.
 
-### 7.2. Rollback-only và UnexpectedRollbackException
+### 7.2. Rollback-Only and UnexpectedRollbackException
 
-Nếu một service bên trong tham gia cùng giao dịch và thất bại theo quy tắc rollback, giao dịch có thể bị đánh dấu rollback-only. Service bên ngoài bắt ngoại lệ không nhất thiết xóa được trạng thái đó.
+If an inner service joins the same transaction and fails under a rollback rule, the transaction can be marked rollback-only. Catching the exception in an outer service does not necessarily clear that flag.
 
 ```text
-Outer bắt đầu giao dịch
-  -> Inner REQUIRED qua proxy ném runtime exception
-  -> Giao dịch chung bị đánh dấu rollback-only
-  -> Outer bắt lỗi và trả về bình thường
-  -> Lúc kết thúc, không thể commit như thành công
+Outer begins transaction
+  -> Inner REQUIRED via proxy throws runtime exception
+  -> Shared transaction is marked rollback-only
+  -> Outer catches error and returns normally
+  -> At completion, cannot commit as succeeded
 ```
 
-Trong trường hợp này, caller có thể nhận `UnexpectedRollbackException`. Đây là dấu hiệu đường xử lý lỗi bên ngoài không khớp với trạng thái giao dịch bên trong.
+In this case, the caller may receive `UnexpectedRollbackException`. That signals that the outer error-handling path conflicts with the inner transaction state.
 
-Cần chọn lại ranh giới và cách xử lý lỗi theo nghiệp vụ, thay vì chỉ bắt thêm ngoại lệ ở cuối để giấu việc rollback.
+Revisit the boundaries and business error handling rather than merely catching another exception at the end to conceal the rollback.
 
-### 7.3. REQUIRES_NEW: giao dịch độc lập
+### 7.3. REQUIRES_NEW: Independent Transaction
 
-`Propagation.REQUIRES_NEW` tạo giao dịch mới, tạm treo giao dịch ngoài theo khả năng của transaction manager. Giao dịch trong có thể commit dù giao dịch ngoài về sau rollback.
+`Propagation.REQUIRES_NEW` creates a new transaction, suspending the outer transaction as supported by the transaction manager. The inner transaction can commit even if the outer transaction later rolls back.
 
-Điều này phù hợp với một số yêu cầu độc lập, nhưng không dùng chỉ để làm cho thao tác giữ hàng “chắc chắn lưu”. Nếu bước giảm hàng và bước ghi giữ hàng phải nguyên tử, tách chúng sang hai giao dịch độc lập sẽ phá yêu cầu đó.
+This suits certain independent requirements, but do not use it merely to make stock reservation "definitely save." If deducting stock and recording the reservation must be atomic, separating them into two independent transactions breaks that requirement.
 
-Một giao dịch mới cũng có thể cần thêm kết nối trong khi giao dịch ngoài đang giữ kết nối. Nếu dùng nhiều tầng `REQUIRES_NEW` dưới tải cao, cần đánh giá pool và nguy cơ chờ tài nguyên.
+A new transaction may also require an additional connection while the outer transaction holds onto its connection. If using nested `REQUIRES_NEW` under high load, evaluate pool sizing and resource-wait risks.
 
-### 7.4. NESTED: không mặc định tương đương một giao dịch độc lập
+### 7.4. NESTED: Not Equivalent to an Independent Transaction by Default
 
-Với transaction manager và JDBC driver hỗ trợ, giao dịch lồng có thể sử dụng savepoint. Rollback về savepoint khác với commit độc lập của `REQUIRES_NEW`.
+When supported by the transaction manager and JDBC driver, nested transactions can use savepoints. Rolling back to a savepoint differs from `REQUIRES_NEW`'s independent commit.
 
-Cần kiểm tra hỗ trợ thực tế và cách MyBatis session, batch cũng như trạng thái đối tượng Java phối hợp với savepoint. Rollback một phần ở JDBC không mặc định hoàn nguyên mọi đối tượng hoặc cache cục bộ trong bộ nhớ. Nếu không có yêu cầu rollback một phần rõ ràng, không thêm `NESTED` chỉ vì có nhiều lời gọi mapper.
+Verify actual driver support and how MyBatis sessions, batching, and Java object state interact with savepoints. A partial JDBC rollback does not automatically revert every in-memory object or local cache entry. Unless there is an explicit partial-rollback requirement, do not add `NESTED` simply because multiple mappers are invoked.
 
-## 8. Proxy và lời gọi nội bộ
+## 8. Proxies and Internal Calls
 
-Trong cơ chế giao dịch dựa trên proxy thường dùng của Spring, lời gọi cần đi qua proxy để annotation được áp dụng.
+In Spring's standard proxy-based transaction model, calls must go through the proxy for the annotation to apply.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
 public class ReservationFacade {
     public void submit(...) {
-        reserve(...); // Lời gọi nội bộ trong cùng đối tượng.
+        reserve(...); // Internal call within the same object.
     }
 
     @Transactional
     public void reserve(...) {
-        // Gọi mapper.
+        // Calls mapper.
     }
 }
 ```
 
-Lời gọi nội bộ thông thường không đi qua proxy. Vì vậy, nếu `submit` được gọi mà không có giao dịch phù hợp bên ngoài, annotation trên `reserve` không tự tạo ranh giới như người viết có thể kỳ vọng.
+Ordinary internal calls bypass the proxy. Therefore, if `submit` is called without an appropriate outer transaction, the annotation on `reserve` does not establish the boundary the author may expect.
 
-Hai cách tổ chức phổ biến:
+Two common ways to organize this:
 
-- Đặt `@Transactional` ở phương thức public thực sự là điểm vào nghiệp vụ và được caller gọi qua bean Spring.
-- Tách phần transactional sang một bean khác, rồi tiêm bean đó để lời gọi đi qua proxy.
+- Place `@Transactional` on the public method that is the actual business entry point invoked by callers through the Spring bean.
+- Extract the transactional portion into a separate bean, then inject that bean so the call passes through its proxy.
 
-Không tự `new ReservationService(...)` trong code rồi kỳ vọng annotation có tác dụng như bean do Spring quản lý. Cũng cần xét giới hạn của loại proxy đang dùng đối với class và phương thức, thay vì đặt annotation vào bất kỳ vị trí nào rồi cho rằng nó đều được chặn.
+Do not manually instantiate `new ReservationService(...)` in code and expect annotations to behave like a Spring-managed bean. Also be mindful of the limits of the active proxy type on classes and methods, rather than placing annotations anywhere assuming they will always be intercepted.
 
-## 9. readOnly, isolation và timeout
+## 9. readOnly, Isolation, and Timeout
 
 ### 9.1. readOnly
 
@@ -388,17 +388,17 @@ public String loadName(long id) {
 }
 ```
 
-`readOnly=true` thể hiện ý định giao dịch chỉ đọc và có thể được hạ tầng dùng làm gợi ý tối ưu hoặc áp dụng ở kết nối theo cấu hình. Nó không tự biến các JavaBean nhận từ mapper thành đối tượng bất biến.
+`readOnly=true` expresses intent for a read-only transaction and may be used by infrastructure as an optimization hint or applied to the connection per configuration. It does not turn JavaBeans returned from mappers into immutable objects.
 
-Không dùng cờ này như cơ chế duy nhất cấm mọi câu `UPDATE`. Mức thực thi và phản ứng còn phụ thuộc transaction manager, driver và cơ sở dữ liệu.
+Do not rely on this flag as the sole mechanism prohibiting `UPDATE` statements. Enforcement and behavior depend on the transaction manager, driver, and database.
 
 ### 9.2. Isolation
 
-`@Transactional` không tự nâng mức cô lập lên mức mạnh nhất. Mặc định thường theo thiết lập của hệ thống/cơ sở dữ liệu khi tạo giao dịch.
+`@Transactional` does not automatically raise isolation to the strictest level. The default usually follows the system or database default when creating a transaction.
 
-Nếu thuật toán cần bảo vệ khỏi cập nhật mất dữ liệu, cần chọn SQL và cơ chế phù hợp như cập nhật có điều kiện, khóa hoặc kiểm tra phiên bản. Mức cô lập cao hơn cũng có chi phí và có thể cần xử lý xung đột hoặc retry.
+If an algorithm needs protection against lost updates, choose appropriate SQL and concurrency mechanisms such as conditional updates, locking, or version checks. Higher isolation levels also carry overhead and may require conflict handling or retries.
 
-Khi phương thức tham gia một giao dịch đã tồn tại, không mặc định việc khai báo một isolation khác sẽ tạo giao dịch độc lập với isolation mới. Cần hiểu propagation và chính sách kiểm tra cấu hình giao dịch của ứng dụng.
+When a method joins an existing transaction, do not assume declaring a different isolation level creates an independent transaction with the new isolation. Understand propagation and the application's transaction configuration checks.
 
 ### 9.3. Timeout
 
@@ -409,81 +409,81 @@ public void reserve(...) {
 }
 ```
 
-Giá trị timeout ở annotation giao dịch dùng đơn vị giây. Việc áp dụng tới thao tác JDBC còn phụ thuộc hạ tầng và hỗ trợ của driver. Nó không phải cam kết mọi đoạn xử lý Java hoặc cuộc gọi mạng trong phương thức sẽ bị dừng chính xác sau 10 giây.
+The timeout value on the transaction annotation is measured in seconds. Whether it propagates to JDBC operations depends on infrastructure and driver support. It is not a guarantee that arbitrary Java processing or network calls inside the method will terminate at exactly 10 seconds.
 
-Giữ giao dịch ngắn và tránh chờ dịch vụ bên ngoài lâu trong khi đang giữ khóa/kết nối. Nếu phải phối hợp với một hệ thống khác, cần thiết kế quy trình nghiệp vụ phù hợp thay vì chỉ tăng timeout.
+Keep transactions short and avoid waiting on slow external services while holding database locks or connections. When coordinating with external systems, design an appropriate business workflow instead of simply raising timeouts.
 
-## 10. Cache và đối tượng Java trong giao dịch
+## 10. Caching and Java Objects Inside a Transaction
 
-Nhiều lời gọi mapper trong cùng giao dịch có thể dùng chung session và cache cục bộ. Vì vậy:
+Multiple mapper calls within the same transaction can share a session and its local cache. Consequently:
 
-- Truy vấn lặp cùng khóa có thể không chạy SQL lần nữa.
-- Sửa bean kết quả có thể làm lần đọc lại thấy giá trị trong bộ nhớ.
-- Lệnh ghi qua executor có thể làm sạch cache cục bộ.
+- Repeated queries with the same key might not run SQL a second time.
+- Mutating a returned result bean can cause subsequent reads to observe the in-memory value.
+- Writes through the executor can clear the local cache.
 
-Rollback hủy các thay đổi SQL chưa commit theo giao dịch, nhưng không chạy ngược mọi setter trên đối tượng Java. ID được điền vào đối tượng bởi cơ chế generated keys cũng không nên được hiểu là bằng chứng bản ghi chắc chắn đã commit.
+Rollback undoes uncommitted SQL changes in the database, but it does not reverse setters already invoked on Java objects. An ID populated into an object via generated keys should also not be treated as proof that the record definitely committed.
 
-Cache cấp hai có vòng đời công bố/vô hiệu hóa gắn với giao dịch, nhưng vẫn cần thiết kế namespace và nguồn ghi đúng. `@Transactional` không tự vô hiệu hóa mọi cache liên quan tới cùng một bảng ở mapper hoặc instance khác.
+Second-level caches have publish/invalidation lifecycles tied to transactions, yet proper namespaces and write paths still matter. `@Transactional` does not automatically invalidate caches associated with the same table on other mappers or other application instances.
 
-Khi kiểm tra dữ liệu sau rollback, nên đọc lại trong ngữ cảnh độc lập phù hợp, thay vì chỉ nhìn đối tượng Java vẫn đang được giữ trong biến.
+When checking database state after rollback, read back in an appropriate independent context rather than inspecting Java objects still held in local variables.
 
-## 11. Batch và thời điểm lỗi
+## 11. Batching and Failure Timing
 
-Với executor `BATCH`, một lời gọi mapper có thể chỉ thêm thao tác vào batch. SQL hoặc lỗi ràng buộc có thể xuất hiện khi flush hoặc khi giao dịch kết thúc.
+With the `BATCH` executor, a mapper call may merely queue an operation into the batch. SQL errors or constraint violations may surface during flush or at transaction completion.
 
-Hệ quả:
+Consequences:
 
-- Không coi “mapper đã trả về” là bằng chứng mọi SQL đã được cơ sở dữ liệu chấp nhận.
-- Không dùng số hàng trả về tức thời như ở executor thông thường nếu đó không phải kết quả cập nhật thực tế.
-- Khi commit hoặc flush lỗi, giao dịch cần được xử lý thất bại đúng cách.
-- Không trộn các executor type không tương thích trong cùng giao dịch/session rồi kỳ vọng template tự chuyển đổi tùy ý.
+- Do not treat "the mapper returned" as proof that all SQL was accepted by the database.
+- Do not rely on immediate return row counts as with regular executors if they are not real update counts.
+- When flush or commit fails, handle the transaction failure properly.
+- Do not mix incompatible executor types within the same transaction/session expecting the template to switch seamlessly.
 
-Ranh giới service vẫn có thể sử dụng `@Transactional`, nhưng code kiểm tra kết quả và xử lý batch phải được viết theo đặc tính của batch.
+Service boundaries can still use `@Transactional`, but result checking and batch handling code must be written according to batch characteristics.
 
-## 12. Nhiều datasource và công việc bất đồng bộ
+## 12. Multiple Data Sources and Asynchronous Work
 
-### 12.1. Chọn đúng transaction manager
+### 12.1. Selecting the Right Transaction Manager
 
-Nếu có nhiều transaction manager:
+If multiple transaction managers exist:
 
 ```java
 @Transactional(transactionManager = "inventoryTransactionManager")
 public void reserve(...) {
-    // Mapper gắn với datasource tồn kho.
+    // Mapper bound to inventory data source.
 }
 ```
 
-Mapper cũng phải được liên kết tới factory/template của datasource tương ứng. Chỉ chọn transaction manager bằng tên không tự chuyển mapper sang datasource đó.
+Mappers must also be wired to the corresponding data source's factory/template. Selecting a transaction manager by name alone does not switch mappers to that data source.
 
-Một giao dịch JDBC cục bộ không tự bảo đảm nguyên tử trên hai datasource độc lập. Nếu một thao tác nghiệp vụ ghi nhiều nguồn, cần cơ chế giao dịch nhiều tài nguyên hoặc quy trình nhất quán khác được thiết kế rõ ràng.
+A local JDBC transaction does not guarantee atomicity across two independent data sources. If one business operation writes to multiple sources, use a multi-resource transaction mechanism or a clearly designed consistency workflow.
 
-### 12.2. Luồng mới không tự thừa hưởng giao dịch JDBC hiện hành
+### 12.2. New Threads Do Not Inherit the Active JDBC Transaction
 
-Trong mô hình giao dịch JDBC theo luồng thông thường, tạo `CompletableFuture`, executor task hoặc gọi một luồng khác không tự đưa các lời gọi mapper của luồng đó vào giao dịch đang chạy ở luồng gốc.
+In the standard thread-bound JDBC transaction model, spawning a `CompletableFuture`, executor task, or another thread does not bring that thread's mapper calls into the parent thread's active transaction.
 
-Một tác vụ `@Async` có thể cần ranh giới giao dịch riêng trong ngữ cảnh của nó. Giao dịch riêng đó không phải phần commit/rollback tự động của service đã khởi chạy tác vụ.
+An `@Async` task may need its own transaction boundary in its own context. That separate transaction does not automatically participate in the launching service's commit or rollback.
 
-Tương tự, rollback cơ sở dữ liệu không tự thu hồi email đã gửi hay một yêu cầu HTTP đã được hệ thống ngoài xử lý. Với sự kiện cần phát sau khi dữ liệu đã lưu, hãy xem xét cơ chế sau commit hoặc outbox theo yêu cầu độ tin cậy.
+Likewise, a database rollback does not retract an email already sent or an HTTP request already processed by an external system. For events that must be emitted after data is saved, consider post-commit hooks or an outbox pattern based on reliability needs.
 
-## 13. Kiểm thử tính nguyên tử thật sự
+## 13. Testing True Atomicity
 
-Kiểm thử rollback có ý nghĩa cần làm cho bước sau lỗi sau khi bước trước đã thực hiện SQL. Chỉ ném lỗi ở đầu phương thức chưa chứng minh nhiều mapper đã tham gia cùng giao dịch.
+Meaningful rollback tests must cause a later step to fail after an earlier step has already executed SQL. Throwing an error at the very beginning of a method does not prove multiple mappers joined the same transaction.
 
-Với ví dụ giữ hàng, chuẩn bị:
+For the reservation example, set up:
 
-- SKU 10 có lượng khả dụng là 10.
-- Đã có bản ghi giữ hàng mang ID `existing-reservation`.
-- Service và mapper được tạo bởi Spring.
-- Dùng executor thông thường như cấu hình trong bài.
+- SKU 10 has available quantity 10.
+- A reservation record with ID `existing-reservation` already exists.
+- The service and mappers are created by Spring.
+- Use the normal executor as configured in this article.
 
-Sau đó gọi:
+Then invoke:
 
 ```java
 assertThrows(DataAccessException.class, () ->
         reservationService.reserve("existing-reservation", 10L, 3));
 ```
 
-Bước giảm hàng chạy trước, rồi lệnh chèn vi phạm khóa chính. Sau khi lời gọi kết thúc và giao dịch đã rollback, đọc độc lập bằng `JdbcTemplate` hoặc một giao dịch mới:
+The stock decrease runs first, then the insert violates the primary key. After the call finishes and the transaction has rolled back, read independently via `JdbcTemplate` or a fresh transaction:
 
 ```java
 Integer quantity = jdbcTemplate.queryForObject(
@@ -494,40 +494,40 @@ Integer quantity = jdbcTemplate.queryForObject(
 assertEquals(10, quantity.intValue());
 ```
 
-Các assertion là của JUnit Jupiter; `DataAccessException` thuộc Spring và `JdbcTemplate` thuộc Spring JDBC. Kiểm thử cần có dữ liệu được chuẩn bị và kết thúc giao dịch fixture đúng cách.
+Assertions come from JUnit Jupiter; `DataAccessException` belongs to Spring and `JdbcTemplate` belongs to Spring JDBC. The test must have fixture data prepared and fixture transactions closed properly.
 
-Không đặt toàn bộ phép thử này vào một giao dịch test rồi mặc định đã kiểm tra ranh giới commit của service. Với propagation `REQUIRED`, service có thể chỉ tham gia giao dịch test đang tồn tại, và Spring Test thường rollback ở cuối. Để kiểm tra chính service mở và kết thúc giao dịch, dùng test không bao ngoài bằng giao dịch hoặc điều khiển các giao dịch thử nghiệm một cách tường minh.
+Do not wrap this entire test in a test transaction and assume you have tested the service's commit boundary. With `REQUIRED` propagation, the service may simply join the existing test transaction, which Spring Test usually rolls back at the end. To verify that the service itself opens and finishes transactions, run from a test without an outer transaction or manage test transactions explicitly.
 
-Một ma trận kiểm tra hữu ích:
+A useful test matrix:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Hai mapper đều thành công | Cả giảm tồn và bản ghi giữ hàng được commit |
-| Lệnh chèn lỗi sau giảm tồn | Tồn kho không bị giảm sau rollback |
-| Checked exception nghiệp vụ | Quy tắc `rollbackFor` đúng với mong muốn |
-| Service tự gọi phương thức annotated | Không dựa nhầm vào annotation không đi qua proxy |
-| Inner REQUIRED lỗi, outer bắt lỗi | Hành vi rollback-only được xử lý rõ |
-| REQUIRES_NEW | Giao dịch trong/ngoài có kết quả độc lập như thiết kế |
-| Nhiều datasource | Mapper và transaction manager dùng đúng tài nguyên |
-| Batch | Lỗi ở flush/commit vẫn làm toàn bộ đơn vị công việc thất bại |
+| Both mappers succeed | Both stock reduction and reservation record are committed |
+| Insert fails after stock reduction | Stock has not decreased after rollback |
+| Business checked exception | `rollbackFor` rule behaves as intended |
+| Service self-invokes annotated method | Do not rely mistakenly on annotations bypassed without a proxy |
+| Inner REQUIRED fails, outer catches | Rollback-only behavior is handled explicitly |
+| REQUIRES_NEW | Inner and outer transactions have independent outcomes as designed |
+| Multiple data sources | Mappers and transaction managers use matching resources |
+| Batch | Errors at flush/commit still fail the entire unit of work |
 
-## 14. Dấu hiệu cấu hình sai
+## 14. Signs of Misconfiguration
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| SQL đầu đã lưu dù bước sau lỗi | Không có giao dịch chung, lời gọi không qua proxy hoặc ngoại lệ bị nuốt |
-| Thêm annotation mà không đổi hành vi | Bean có do Spring tạo không; đã bật quản lý giao dịch chưa |
-| `@Transactional` ở một phương thức có tác dụng, ở phương thức khác không | Luồng gọi proxy, lời gọi nội bộ và giới hạn kiểu proxy |
-| Gặp `UnexpectedRollbackException` ở cuối | Giao dịch chung đã bị đánh dấu rollback-only trước đó |
-| Rollback nhưng bean vẫn có giá trị mới | Trạng thái Java không tự hoàn nguyên theo rollback JDBC |
-| Chỉ một datasource rollback | Giao dịch đang là giao dịch cục bộ trên tài nguyên đó |
-| Lỗi SQL xuất hiện lúc kết thúc service | Kiểm tra batch, flush và lỗi commit |
-| Giao dịch giữ kết nối rất lâu | Có xử lý chậm, chờ ngoài hệ thống hoặc ranh giới quá rộng |
+| First SQL persists despite later failure | No shared transaction, call bypassed proxy, or exception swallowed |
+| Adding annotation produces no change | Is the bean created by Spring; is transaction management enabled? |
+| `@Transactional` works on one method but not another | Proxy call path, self-invocation, and proxy type limitations |
+| `UnexpectedRollbackException` at the end | Shared transaction was marked rollback-only earlier |
+| Rolled back, yet bean still holds new values | Java state does not automatically revert on JDBC rollback |
+| Only one data source rolls back | Transaction is local to that resource only |
+| SQL error appears only when service finishes | Check batching, flushing, and commit errors |
+| Transaction holds connection for a long time | Slow processing, waiting on external calls, or overly broad boundary |
 
-Khi chẩn đoán, cần theo dõi ranh giới giao dịch, datasource, session và ngoại lệ thật. Không chỉ đếm số annotation hoặc nhìn thấy SQL trong log rồi kết luận các câu SQL đã cùng một giao dịch.
+When diagnosing, inspect real transaction boundaries, data sources, sessions, and exceptions. Do not merely count annotations or see SQL in logs and assume those SQL statements shared one transaction.
 
-## 15. Nguyên tắc phối hợp trong service
+## 15. Coordination Principles in Services
 
-Đặt `@Transactional` theo một đơn vị nghiệp vụ rõ ràng, để mọi mapper bắt buộc cùng thành công tham gia giao dịch đó. Dùng cùng hạ tầng datasource/session phù hợp, để ngoại lệ biểu đạt đúng thất bại và kiểm tra rollback bằng dữ liệu đọc độc lập.
+Place `@Transactional` around a clear business unit so every mapper required to succeed together joins that transaction. Use consistent data source and session infrastructure, let exceptions express failures properly, and verify rollback with independent data reads.
 
-Khi cần giao dịch độc lập, xử lý batch, nguồn dữ liệu khác hoặc tác vụ bất đồng bộ, hãy thể hiện sự khác biệt đó trong thiết kế. Một annotation giúp khai báo ranh giới, còn SQL, luồng gọi và cách quản lý tài nguyên quyết định ranh giới ấy có đáp ứng đúng nghiệp vụ hay không.
+When independent transactions, batching, separate data sources, or asynchronous work are needed, reflect those differences explicitly in the design. An annotation declares the boundary, while SQL, call flows, and resource management determine whether that boundary truly satisfies business requirements.

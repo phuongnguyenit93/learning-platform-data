@@ -1,8 +1,8 @@
-# Xử lý sự kiện sau khi entity được tải trong JPA
+# Handling Events After an Entity Is Loaded in JPA
 
-Trong Jakarta Persistence (JPA), một entity không chỉ trải qua các thao tác `persist()`, `merge()`, `remove()` và `flush()`. Khi JPA đưa dữ liệu của một entity vào **persistence context**, ứng dụng còn có thể được thông báo bằng **lifecycle callback**. Đối với thời điểm *sau khi entity được tải*, annotation quan trọng là **`@PostLoad`**.
+In Jakarta Persistence (JPA), an entity does not only go through `persist()`, `merge()`, `remove()`, and `flush()`. When JPA brings an entity's data into the **persistence context**, the application can also be notified via a **lifecycle callback**. For the moment *after an entity is loaded*, the key annotation is **`@PostLoad`**.
 
-Ví dụ một hệ thống quản lý sản phẩm lưu `firstName` và `lastName` của người phụ trách vào database, nhưng khi đưa entity vào bộ nhớ muốn tính trường chỉ dùng tại runtime `displayName`:
+For example, a product management system stores `firstName` and `lastName` of the person in charge in the database, but when the entity is brought into memory, wants to compute a runtime-only field `displayName`:
 
 ~~~java
 @Transient
@@ -14,39 +14,39 @@ private void afterLoad() {
 }
 ~~~
 
-Đây là một use case phù hợp vì callback chỉ tính một giá trị **trong bộ nhớ** từ các thuộc tính cơ bản đã tải, không phải chạy thêm SQL hay ghi dữ liệu ra hệ thống khác.
+This is an appropriate use case because the callback only computes an **in-memory** value from loaded basic attributes, without running extra SQL or writing data to external systems.
 
-Tuy nhiên, cần hiểu một số giới hạn ngay từ đầu:
+However, several limits must be understood upfront:
 
-- `@PostLoad` **không đồng nghĩa “sau mỗi câu SELECT”** hoặc “sau mỗi lần gọi `find()`”.
-- Một entity đã tồn tại trong **first-level cache** của cùng `EntityManager` thường được trả lại mà không tạo thêm instance và không có một lượt load mới.
-- Entity có thể được load thông qua **second-level cache** mà không có SQL SELECT tương ứng; lifecycle event và SQL event là hai khái niệm khác nhau.
-- Callback không phải nơi phù hợp để gọi repository, gửi HTTP, đọc LAZY association một cách tùy tiện hoặc phát business event.
-- Giá trị `@Transient` tính tại `@PostLoad` **không tự cập nhật** mỗi khi một setter thay đổi trường nguồn sau đó.
+- `@PostLoad` **does not mean "after every SELECT statement"** or "after every `find()` call".
+- An entity already present in the **first-level cache** of the same `EntityManager` is typically returned without creating a new instance and without a new load cycle.
+- An entity can be loaded from the **second-level cache** without a corresponding SQL SELECT; lifecycle events and SQL events are two different concepts.
+- Callbacks are not the right place to call repositories, send HTTP requests, arbitrarily read LAZY associations, or emit business events.
+- A `@Transient` value computed at `@PostLoad` **does not automatically update** whenever a setter changes the source fields later.
 
-Bài học này hướng dẫn **thời điểm JPA gọi `@PostLoad`**, khai báo callback bên trong entity và thông qua `@EntityListeners`, cách kết hợp với inheritance, fetch plan, transaction và cache, các use case nên/không nên dùng, cùng kỹ thuật kiểm thử trên persistence context thực.
+This lesson walks through **when JPA invokes `@PostLoad`**, declaring callbacks inside an entity and via `@EntityListeners`, combining with inheritance, fetch plans, transactions, and caching, appropriate and inappropriate use cases, and testing techniques on a real persistence context.
 
-## 1. Lifecycle callback là gì?
+## 1. What is a lifecycle callback?
 
-Lifecycle callback là một phương thức do JPA provider gọi tại các mốc được đặc tả trong vòng đời entity.
+A lifecycle callback is a method invoked by the JPA provider at specified milestones in the entity lifecycle.
 
-Một số annotation:
+Common annotations:
 
-| Annotation | Mốc sự kiện theo ngữ nghĩa JPA |
+| Annotation | Event milestone per JPA semantics |
 | --- | --- |
-| `@PrePersist` | Trước khi entity mới được persist |
-| `@PostPersist` | Sau hoạt động persist/insert theo lifecycle semantics |
-| `@PreUpdate` | Trước thao tác cập nhật persistent state |
-| `@PostUpdate` | Sau thao tác cập nhật tương ứng |
-| `@PreRemove` | Trước khi remove |
-| `@PostRemove` | Sau thao tác remove tương ứng |
-| **`@PostLoad`** | **Sau khi entity đã được tải vào persistence context hoặc được refresh** |
+| `@PrePersist` | Before a new entity is persisted |
+| `@PostPersist` | After the persist/insert operation per lifecycle semantics |
+| `@PreUpdate` | Before updating persistent state |
+| `@PostUpdate` | After the corresponding update operation |
+| `@PreRemove` | Before remove |
+| `@PostRemove` | After the corresponding remove operation |
+| **`@PostLoad`** | **After an entity has been loaded into the persistence context or refreshed** |
 
-Nhóm annotation này thuộc `jakarta.persistence` trong Jakarta Persistence 3.x; dự án JPA/Java EE cũ có thể dùng namespace `javax.persistence`.
+These annotations belong to `jakarta.persistence` in Jakarta Persistence 3.x; legacy JPA/Java EE projects may use the `javax.persistence` namespace.
 
-### Vì sao gọi là callback?
+### Why is it called a callback?
 
-Ứng dụng khai báo phương thức:
+The application declares the method:
 
 ~~~java
 @PostLoad
@@ -55,56 +55,56 @@ void initializeRuntimeState() {
 }
 ~~~
 
-Nhưng **không tự gọi phương thức đó** mỗi lần load. JPA provider điều phối việc gọi tại lifecycle event tương ứng. Vì thế callback phụ thuộc vào cách entity được đưa vào/refresh trong persistence context, không phụ thuộc trực tiếp vào số dòng code gọi `find()`.
+Yet it **does not invoke the method itself** on each load. The JPA provider coordinates the call at the corresponding lifecycle event. Therefore, the callback depends on how the entity is brought into or refreshed in the persistence context, not directly on how many lines of code call `find()`.
 
-## 2. PostLoad xảy ra ở thời điểm nào?
+## 2. When does PostLoad occur?
 
-Sơ đồ đơn giản:
+A simplified diagram:
 
 ~~~text
 EntityManager.find(Product.class, 10L)
                  |
                  v
-     Đã có managed Product#10?
+     Managed Product#10 already present?
             /          \
-          Có            Chưa
+          Yes           No
           |              |
           v              v
-  Trả instance      Provider lấy state
-  đang managed      từ DB hoặc shared cache
+ Return managed    Provider fetches state
+    instance       from DB or shared cache
                          |
                          v
-                 Gắn state cho entity
-                 trong persistence context
+                 Attach state to entity
+                 in persistence context
                          |
                          v
                       @PostLoad
                          |
                          v
-                  Trả managed entity
+                  Return managed entity
 ~~~
 
-Đây là **sơ đồ tư duy**, không phải cam kết một thuật toán nội bộ duy nhất cho mọi provider.
+This is a **mental model**, not a guarantee of a single internal algorithm across all providers.
 
-Điểm chính:
+Key points:
 
-1. `@PostLoad` liên quan **lifecycle của entity đang được tải/refresh**.
-2. Nếu entity đã managed trong context, việc gọi lại `find()` thường chỉ lấy chính managed instance đó, **không phải một lần load mới**.
-3. Callback được gọi khi provider thực hiện load entity trong phạm vi được đặc tả, có thể bao gồm việc load từ cache chia sẻ.
-4. Một entity có thể được tải do **truy cập quan hệ**, query trả entities hoặc gọi `refresh()`; không nhất thiết chỉ do `find()` trực tiếp.
+1. `@PostLoad` relates to the **lifecycle of the entity being loaded/refreshed**.
+2. If the entity is already managed in the context, calling `find()` again typically just retrieves that same managed instance, **not a new load**.
+3. The callback is invoked when the provider loads the entity within the specified scope, which can include loading from a shared cache.
+4. An entity can be loaded by **traversing a relationship**, a query returning entities, or calling `refresh()`; not solely via direct `find()`.
 
-### Không hiểu PostLoad thành hook của SQL
+### Do not confuse PostLoad with a SQL hook
 
-Không nên viết:
+Do not write:
 
 ~~~text
-Một SELECT -> chính xác một @PostLoad.
-Không có SELECT -> không có @PostLoad.
+One SELECT -> exactly one @PostLoad.
+No SELECT -> no @PostLoad.
 ~~~
 
-Số SQL, số row trả về, số managed entities và số callback invocations là những đại lượng khác nhau.
+SQL count, returned row count, managed entity count, and callback invocation count are distinct quantities.
 
-## 3. Một ví dụ tối thiểu có thể đọc được
+## 3. A minimal readable example
 
 Entity:
 
@@ -163,7 +163,7 @@ public class Customer {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -177,66 +177,66 @@ try {
 }
 ~~~
 
-Khi một Customer được load vào context và callback chạy, `displayName` được tính từ hai cột persistent. Vì trường được đánh dấu `@Transient`, nó **không phải một cột được JPA quản lý trong mapping này**.
+When a Customer is loaded into the context and the callback runs, `displayName` is computed from the two persistent columns. Because the field is marked `@Transient`, it **is not a column managed by JPA in this mapping**.
 
-### Tại sao constructor cũng gọi recomputeDisplayName?
+### Why does the constructor also call `recomputeDisplayName`?
 
-Một entity được tạo mới bằng:
+An entity newly created with:
 
 ~~~java
 new Customer("An", "Nguyễn");
 ~~~
 
-**chưa được load từ database**, nên `@PostLoad` chưa chạy. Việc gọi helper từ constructor bảo đảm derived field cũng có giá trị cho entity mới.
+**has not been loaded from the database**, so `@PostLoad` has not run. Calling the helper from the constructor ensures the derived field also has a value on a new entity.
 
-Không để use case phụ thuộc hoàn toàn vào callback mà bỏ quên các đường tạo entity khác.
+Do not make a use case depend entirely on the callback while forgetting other entity creation paths.
 
-## 4. Quy tắc về chữ ký phương thức @PostLoad trong entity
+## 4. Signature rules for `@PostLoad` methods in an entity
 
-Callback khai báo **trực tiếp trong entity hoặc mapped superclass** thường có dạng:
+A callback declared **directly in an entity or mapped superclass** typically takes the form:
 
 ~~~java
 @PostLoad
 private void onLoad() {
-    // Không tham số, trả void.
+    // No parameters, returns void.
 }
 ~~~
 
-Các yêu cầu quan trọng của callback method kiểu này:
+Important requirements for this style of callback method:
 
-- Có **return type là `void`**.
-- **Không nhận tham số** đối với callback method khai báo trực tiếp trong entity.
-- Không phải phương thức `static` hoặc `final` theo quy tắc portable lifecycle callback.
-- Có thể dùng visibility được JPA cho phép, ví dụ `private`, `protected` hoặc package-level.
-- Được provider gọi, không cần public API dành cho controller/service.
+- Has a **return type of `void`**.
+- **Takes no parameters** for callback methods declared directly in an entity.
+- Must not be `static` or `final` under portable lifecycle callback rules.
+- Can use visibility allowed by JPA, such as `private`, `protected`, or package-level.
+- Is invoked by the provider, not needed as a public API for controllers/services.
 
-Ví dụ sai:
+Invalid example:
 
 ~~~java
 @PostLoad
 public String afterLoad() {
-    return "Loaded"; // Sai chữ ký vì trả String.
+    return "Loaded"; // Invalid signature because it returns String.
 }
 ~~~
 
-Ví dụ sai:
+Invalid example:
 
 ~~~java
 @PostLoad
 public void afterLoad(EntityManager em) {
-    // Sai chữ ký callback trong entity.
+    // Invalid signature for an in-entity callback.
 }
 ~~~
 
-### Vì sao callback private có ích?
+### Why are private callbacks useful?
 
-Callback là chi tiết vòng đời của entity, không phải public business operation. Để `private` ngăn code bên ngoài gọi nó tùy ý, đồng thời tách rõ chức năng khỏi service API.
+A callback is a lifecycle detail of the entity, not a public business operation. Making it `private` prevents external code from calling it arbitrarily while clearly separating its role from the service API.
 
-## 5. Callback trong entity và EntityListener khác nhau thế nào?
+## 5. How do in-entity callbacks and `EntityListener` differ?
 
-Hai cách phổ biến:
+Two common approaches:
 
-**Cách A — Callback bên trong entity:**
+**Approach A — Callback inside the entity:**
 
 ~~~java
 @Entity
@@ -244,12 +244,12 @@ public class Product {
 
     @PostLoad
     private void postLoad() {
-        // Truy cập trực tiếp fields của Product.
+        // Directly accesses Product's fields.
     }
 }
 ~~~
 
-**Cách B — Listener class riêng:**
+**Approach B — Separate listener class:**
 
 ~~~java
 @Entity
@@ -264,30 +264,30 @@ public class ProductLoadListener {
 
     @PostLoad
     public void onLoad(Product product) {
-        // Callback nhận entity đang được load.
+        // Callback receives the entity being loaded.
     }
 }
 ~~~
 
-Khác biệt về signature:
+Signature differences:
 
-| Nơi khai báo | Dạng callback |
+| Declaration location | Callback form |
 | --- | --- |
-| Trong entity/mapped superclass | `void afterLoad()` |
-| Trong entity listener class | `void afterLoad(Product product)` hoặc dạng tham số entity phù hợp |
+| Inside entity/mapped superclass | `void afterLoad()` |
+| Inside entity listener class | `void afterLoad(Product product)` or suitable entity parameter form |
 
-Với listener, tham số thể hiện **entity nhận lifecycle event**, còn với method trong entity, `this` chính là entity đó.
+With a listener, the parameter represents **the entity receiving the lifecycle event**, whereas for a method inside the entity, `this` is that entity.
 
-### Chọn cách nào?
+### Which approach to choose?
 
-- Callback trong entity: logic rất gần domain state, ngắn, không cần tái dùng cho nhiều loại entity.
-- Listener class: muốn tách trách nhiệm, dùng chung logic hoặc giữ entity bớt dày.
+- In-entity callback: logic is very close to domain state, short, and does not need reuse across many entity types.
+- Listener class: you want to separate responsibilities, share logic, or keep the entity leaner.
 
-Không bắt buộc mọi dự án phải dùng listener class cho tất cả `@PostLoad`.
+Not every project is forced to use a listener class for all `@PostLoad` callbacks.
 
-## 6. Ví dụ đầy đủ với @EntityListeners
+## 6. Complete example with `@EntityListeners`
 
-Entity Product:
+Product entity:
 
 ~~~java
 package com.example.shop;
@@ -357,7 +357,7 @@ public class Product {
     public void changePrice(BigDecimal nextPrice) {
         if (nextPrice == null || nextPrice.signum() < 0) {
             throw new IllegalArgumentException(
-                "Giá không hợp lệ");
+                "Invalid price");
         }
         price = nextPrice;
         rebuildRuntimeSummary();
@@ -390,15 +390,15 @@ public class ProductLoadListener {
 }
 ~~~
 
-Khi Product được load, provider gọi listener để tính `runtimeSummary`. Phương thức helper nằm package-level để listener cùng package có thể gọi, nhưng vẫn không mở public setter cho client.
+When Product is loaded, the provider invokes the listener to compute `runtimeSummary`. The helper method is package-private so the listener in the same package can invoke it without exposing a public setter to clients.
 
-### Vì sao listener không gọi repository?
+### Why doesn't the listener call a repository?
 
-Mục đích listener ở ví dụ này chỉ là **khởi tạo derived transient state** từ dữ liệu của chính entity. Nó không cần EntityManager, JDBC hoặc HTTP. Điều này giúp callback dễ hiểu và không phụ thuộc transaction/service framework.
+The listener's purpose in this example is strictly **initializing derived transient state** from the entity's own data. It needs no EntityManager, JDBC, or HTTP. That keeps the callback easy to understand and free of transaction/service framework dependencies.
 
-## 7. Listener có thể dùng cho nhiều entity không?
+## 7. Can a listener be used for multiple entities?
 
-Có thể dùng một listener chung nếu các entities có một contract phù hợp.
+A shared listener can be used if the entities conform to a suitable contract.
 
 Interface:
 
@@ -438,20 +438,20 @@ public class Product
 
     @Override
     public void rebuildRuntimeState() {
-        // Chỉ tính dữ liệu transient thuần túy.
+        // Compute pure transient data only.
     }
 }
 ~~~
 
-Với listener callback, JPA cho phép chữ ký nhận một entity instance thích hợp; ví dụ `Object` có thể được dùng để xây listener tổng quát khi cần, tùy rules của phiên bản API.
+For listener callbacks, JPA allows signatures accepting an appropriate entity instance; for instance, `Object` can be used to build a general listener when needed, subject to the API version's rules.
 
 ### Trade-off
 
-Listener tổng quát giảm trùng lặp, nhưng việc kiểm tra `instanceof` cho hàng chục entity types dễ trở thành một “global hook” khó bảo trì. Nếu các entity có logic khác nhau, listener chuyên biệt hoặc callback trong entity thường rõ hơn.
+A generic listener reduces duplication, yet `instanceof` checks across dozens of entity types can easily become a hard-to-maintain "global hook". If entities have differing logic, specialized listeners or in-entity callbacks are usually clearer.
 
-## 8. @PostLoad được gọi khi find() load entity
+## 8. @PostLoad is invoked when `find()` loads an entity
 
-Ví dụ:
+Example:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -459,9 +459,9 @@ EntityManager em = emf.createEntityManager();
 Product p = em.find(Product.class, 10L);
 ~~~
 
-Nếu Product#10 chưa được quản lý trong `em`, provider phải tìm entity state theo mapping, trong database hoặc cơ chế shared cache phù hợp; khi load entity, `@PostLoad` được gọi theo lifecycle rules.
+If Product#10 is not yet managed in `em`, the provider looks up the entity state according to the mapping, in the database or a suitable shared cache; when loading the entity, `@PostLoad` is called per lifecycle rules.
 
-### Nhưng find() lần thứ hai thì sao?
+### What about the second `find()`?
 
 ~~~java
 Product p1 = em.find(Product.class, 10L);
@@ -470,66 +470,66 @@ Product p2 = em.find(Product.class, 10L);
 System.out.println(p1 == p2); // true
 ~~~
 
-Khi Product vẫn managed, lần gọi thứ hai thường lấy cùng instance. **Đừng đếm hai lần PostLoad chỉ vì có hai dòng find**.
+While Product remains managed, the second call typically returns the same instance. **Do not count two PostLoad invocations just because there are two `find` lines.**
 
-### Điều gì xảy ra sau clear()?
+### What happens after `clear()`?
 
 ~~~java
 em.clear();
 Product p3 = em.find(Product.class, 10L);
 ~~~
 
-`clear()` detach toàn bộ managed instances khỏi context. Lượt load tiếp theo có thể tạo/đưa một managed instance mới vào context, và lifecycle callback của lượt load được kích hoạt.
+`clear()` detaches all managed instances from the context. The next load can create/bring a new managed instance into the context, triggering the load lifecycle callback.
 
-Tuy nhiên, `clear()` **không xóa shared L2 cache** và có thể làm mất pending changes chưa flush. Không dùng clear chỉ để “làm cho callback chạy lại” trong một transaction đang sửa dữ liệu.
+However, `clear()` **does not clear the shared L2 cache** and can discard unflushed pending changes. Do not use `clear` merely to "make the callback run again" in a transaction that is modifying data.
 
-## 9. @PostLoad và EntityManager.refresh()
+## 9. @PostLoad and `EntityManager.refresh()`
 
-JPA gọi `@PostLoad` cho entity được **refresh** theo lifecycle semantics.
+JPA invokes `@PostLoad` for an entity that is **refreshed** according to lifecycle semantics.
 
-Ví dụ:
+Example:
 
 ~~~java
 Product product = em.find(Product.class, 10L);
 
-// Sau một sự kiện phù hợp, muốn load lại persistent state:
+// After an appropriate event, want to reload persistent state:
 em.refresh(product);
 ~~~
 
-Về ý nghĩa:
+Conceptually:
 
 ~~~text
-Entity đang managed
+Managed entity
       |
       v
 EntityManager.refresh(entity)
       |
       v
-Lấy lại persistent state theo DB/provider rules
+Reload persistent state per DB/provider rules
       |
       v
 @PostLoad
       |
       v
-Derived transient state được tính lại
+Derived transient state is recomputed
 ~~~
 
-### Refresh có thể ghi đè thay đổi chưa flush
+### Refresh can overwrite unflushed changes
 
 ~~~java
 product.changePrice(new BigDecimal("150000.00"));
 em.refresh(product);
 ~~~
 
-Nếu price trong DB vẫn là 100000, refresh có thể đưa price trở lại giá DB, làm mất thay đổi chưa được flush. `@PostLoad` chạy để phản ánh state vừa được refresh, **không phải để cứu pending changes**.
+If `price` in the DB is still 100000, refresh may revert `price` back to the DB price, losing unflushed changes. `@PostLoad` runs to reflect the newly refreshed state, **not to rescue pending changes**.
 
-### Refresh không có nghĩa mọi transaction thấy commit mới nhất
+### Refresh does not guarantee every transaction sees the latest commit
 
-Database isolation, transaction snapshot, shared cache hints, replication và provider configuration vẫn ảnh hưởng. Chỉ có callback chạy không chứng minh entity đang chứa “bản mới nhất toàn hệ thống”.
+Database isolation, transaction snapshots, shared cache hints, replication, and provider configuration still apply. Simply having the callback run does not prove the entity holds "the newest version across the entire system".
 
-## 10. Query trả entity cũng có thể kích hoạt PostLoad
+## 10. Queries returning entities can also trigger PostLoad
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -541,20 +541,20 @@ List<Product> products = em.createQuery(
     .getResultList();
 ~~~
 
-Các Product mới được load vào persistence context có thể nhận `@PostLoad`.
+Newly loaded Product entities entering the persistence context can receive `@PostLoad`.
 
-### Một query trả 100 rows có chắc 100 callbacks?
+### Does a query returning 100 rows guarantee 100 callbacks?
 
-Không nên coi số row SQL bằng số callback:
+Do not equate SQL row count with callback count:
 
-- Một phần entities có thể **đã managed** trong context.
-- Query có JOIN làm SQL lặp thông tin entity cùng identity.
-- Cache/backend có thể ảnh hưởng cách state được lấy.
-- Pagination/fetch graph làm số physical rows khác số distinct entities.
+- Some entities may **already be managed** in the context.
+- Queries with JOINs can repeat entity data for the same identity in SQL.
+- Caches/backends can affect how state is retrieved.
+- Pagination/fetch graphs make physical row counts differ from distinct entity counts.
 
-Điều nên kỳ vọng là callback gắn với **lifecycle load của mỗi entity**, không phải mỗi physical row trong ResultSet.
+What you should expect is that callbacks are tied to **each entity's load lifecycle**, not to each physical row in the ResultSet.
 
-### Query trả DTO thì sao?
+### What about queries returning DTOs?
 
 ~~~java
 List<ProductRow> rows = em.createQuery(
@@ -565,11 +565,11 @@ List<ProductRow> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Nếu đây là constructor projection/scalar query không instantiate managed Product entity, không có lý do để đòi `Product.@PostLoad` chạy cho từng DTO. DTO không phải lifecycle-managed entity.
+If this is a constructor projection/scalar query that does not instantiate managed Product entities, there is no reason to expect `Product.@PostLoad` to run for each DTO. A DTO is not a lifecycle-managed entity.
 
-## 11. Association LAZY và thời điểm tải entity liên quan
+## 11. LAZY associations and when related entities load
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Entity
@@ -579,34 +579,34 @@ public class PurchaseOrder {
 }
 ~~~
 
-Khi tải PurchaseOrder:
+When loading PurchaseOrder:
 
 ~~~java
 PurchaseOrder order =
     em.find(PurchaseOrder.class, orderId);
 ~~~
 
-Customer có thể chưa được khởi tạo. Khi code truy cập:
+Customer may not be initialized yet. When code accesses:
 
 ~~~java
 order.getCustomer().getDisplayName();
 ~~~
 
-provider có thể phải load Customer nếu nó chưa managed. Khi thực sự load Customer theo rules, `Customer.@PostLoad` có thể được gọi.
+the provider may have to load Customer if it is not yet managed. When Customer is actually loaded per rules, `Customer.@PostLoad` can be invoked.
 
-### Không kết luận load Order tự động gọi PostLoad của mọi quan hệ
+### Do not conclude loading Order automatically calls PostLoad on all relationships
 
-`@PostLoad` của PurchaseOrder không có nghĩa toàn bộ `customer`, `items`, `shippingAddress` hoặc object graph đã được load đầy đủ.
+PurchaseOrder's `@PostLoad` does not mean `customer`, `items`, `shippingAddress`, or the entire object graph has been loaded.
 
-### Proxy và lazy initialization
+### Proxies and lazy initialization
 
-Nếu `getReference()` trả một proxy chưa initialized, việc có một Java reference **chưa đồng nghĩa state entity đã được load**. Callback thường gắn với lúc provider materialize/initialize state. Chi tiết về proxies/enhancement và thời điểm có SQL có thể khác nhau giữa providers.
+If `getReference()` returns an uninitialized proxy, holding a Java reference **does not mean the entity's state has been loaded**. Callbacks generally correspond to when the provider materializes/initializes state. Details about proxies/enhancement and SQL timing can vary across providers.
 
-Không dùng callback như một API để ép toàn bộ LAZY graph tải ngay.
+Do not use callbacks as an API to force an entire LAZY graph to load immediately.
 
-## 12. Không đọc LAZY collection trong @PostLoad nếu không có yêu cầu rất rõ
+## 12. Do not read LAZY collections in `@PostLoad` without a very clear requirement
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -617,46 +617,46 @@ public class PurchaseOrder {
 
     @PostLoad
     private void afterLoad() {
-        // Không nên làm kiểu này:
+        // Avoid doing this:
         int count = lines.size();
     }
 }
 ~~~
 
-Rủi ro:
+Risks:
 
-- Callback có thể gây thêm SQL không mong muốn.
-- Query danh sách Orders có thể biến thành **N+1 queries**.
-- Provider có thể đang trong quá trình hydrate/fetch và callback truy cập graph chưa ở trạng thái người viết code giả định.
-- Callback có thể bị kích hoạt trong use case chỉ muốn load Order header.
-- Chi phí của một đoạn `lines.size()` trở nên khó nhìn thấy từ service.
+- The callback can cause unwanted extra SQL.
+- A query listing Orders can turn into **N+1 queries**.
+- The provider may still be hydrating/fetching, leaving the graph in a state different from what the author assumed.
+- The callback may be triggered in a use case that only wants to load the Order header.
+- The cost of `lines.size()` becomes hidden from the service layer.
 
-### Hướng tốt hơn
+### Better alternatives
 
-Nếu cần count số dòng đơn hàng:
+If you need the count of order lines:
 
-- Query DTO với `COUNT(line.id)`/`GROUP BY` phù hợp.
-- Lưu một derived counter persistent được quản lý theo business transaction nếu thật sự cần.
-- Tính khi caller yêu cầu và có fetch plan rõ.
-- Dùng service/query riêng, không ép mọi PostLoad tạo thêm SQL.
+- Query a DTO with `COUNT(line.id)`/`GROUP BY` as appropriate.
+- Store a persistent derived counter maintained by business transactions if genuinely needed.
+- Compute on demand when the caller requests it with an explicit fetch plan.
+- Use a dedicated service/query instead of forcing every PostLoad to emit extra SQL.
 
-**PostLoad nên ưu tiên xử lý local state đơn giản**, không âm thầm mở rộng truy vấn quan hệ.
+**PostLoad should prioritize simple local state handling**, not silently expanding relationship queries.
 
-## 13. N1 query do callback là một bẫy khó phát hiện
+## 13. N+1 queries caused by callbacks are a hard-to-spot trap
 
-Giả sử admin page:
+Suppose an admin page runs:
 
 ~~~java
 List<Order> orders = orderRepository.findAll();
 ~~~
 
-SQL kỳ vọng:
+Expected SQL:
 
 ~~~text
 1 SELECT orders
 ~~~
 
-Nếu mỗi `Order.@PostLoad` đọc một LAZY Customer:
+If each `Order.@PostLoad` reads a LAZY Customer:
 
 ~~~java
 @PostLoad
@@ -665,16 +665,16 @@ private void buildLabel() {
 }
 ~~~
 
-thì một số provider/fetch plans có thể phát:
+then some providers/fetch plans may emit:
 
 ~~~text
 1 SELECT orders
-N SELECT customers (hoặc các secondary SELECTs)
+N SELECT customers (or secondary SELECTs)
 ~~~
 
-### Giải pháp
+### Solution
 
-Nếu label cần `customer.name`:
+If the label needs `customer.name`:
 
 ~~~java
 List<OrderLabel> results = em.createQuery(
@@ -685,46 +685,46 @@ List<OrderLabel> results = em.createQuery(
     .getResultList();
 ~~~
 
-Hoặc yêu cầu entity graph/fetch join phù hợp ở **đúng use case**, thay vì implicit fetch trong callback toàn cục.
+Or request an appropriate entity graph/fetch join at the **specific use case**, rather than an implicit fetch inside a global callback.
 
-### Kết luận nhỏ
+### Key takeaway
 
-Một callback chạy khi nhiều truy vấn khác nhau load entity. Thêm logic cần association vào đó có thể ảnh hưởng hiệu năng **mọi** truy vấn, kể cả những truy vấn chỉ đọc một entity field.
+A callback runs whenever many different queries load the entity. Adding logic that requires associations there can degrade performance across **all** queries, even those only reading a single entity field.
 
-## 14. @PostLoad không phải @PostConstruct
+## 14. @PostLoad is not @PostConstruct
 
-`@PostConstruct` thường là lifecycle callback của CDI/Spring-managed bean, không phải entity-load callback chuẩn của JPA.
+`@PostConstruct` is typically a lifecycle callback of a CDI/Spring-managed bean, not a standard JPA entity-load callback.
 
-| Annotation | Thuộc cơ chế | Thời điểm |
+| Annotation | Mechanism | Timing |
 | --- | --- | --- |
-| `jakarta.persistence.PostLoad` | JPA | Khi entity được load/refresh theo contract |
-| `jakarta.annotation.PostConstruct` | Jakarta dependency injection/lifecycle | Sau khi một managed component được dựng và dependencies được inject theo container |
+| `jakarta.persistence.PostLoad` | JPA | When an entity is loaded/refreshed per contract |
+| `jakarta.annotation.PostConstruct` | Jakarta dependency injection/lifecycle | After a managed component is constructed and dependencies injected by the container |
 
-Không viết:
+Do not write:
 
 ~~~java
 @PostConstruct
 void initializeEntityAfterDbLoad() {
-    // Không phải cách chuẩn để nhận JPA load.
+    // Not the standard way to receive a JPA load.
 }
 ~~~
 
-### Entity có phải Spring Bean không?
+### Is an entity a Spring Bean?
 
-Một JPA entity thường được provider tạo/quản lý theo persistence lifecycle, không phải một singleton Spring service. Đừng kỳ vọng `@Autowired` hoặc `@PostConstruct` trên entity hoạt động giống Spring bean trong mọi môi trường.
+A JPA entity is normally instantiated and managed by the provider under the persistence lifecycle, not as a singleton Spring service. Do not expect `@Autowired` or `@PostConstruct` on an entity to work like a Spring bean across all environments.
 
-## 15. @PostLoad không phải event khi dữ liệu bị cập nhật
+## 15. @PostLoad is not an event for data updates
 
-Các sự kiện khác:
+Other events:
 
 ~~~text
 @PrePersist -> @PostPersist
 @PreUpdate  -> @PostUpdate
 @PreRemove  -> @PostRemove
-@PostLoad   -> sau load/refresh
+@PostLoad   -> after load/refresh
 ~~~
 
-Nếu service sửa Product:
+If a service modifies Product:
 
 ~~~java
 Product product = em.find(Product.class, id);
@@ -732,25 +732,25 @@ product.changePrice(newPrice);
 em.flush();
 ~~~
 
-`changePrice()` không có nghĩa JPA gọi lại `@PostLoad`. Provider có thể gọi `@PreUpdate`/`@PostUpdate` khi thực hiện cập nhật thuộc phạm vi tương ứng, nhưng đó là lifecycle phase khác.
+`changePrice()` does not mean JPA invokes `@PostLoad` again. The provider may call `@PreUpdate`/`@PostUpdate` when executing the corresponding update, which is a different lifecycle phase.
 
-### Vì sao cần quan tâm?
+### Why does this matter?
 
-Nếu chỉ tính `runtimeSummary` trong `@PostLoad`:
+If `runtimeSummary` is computed only inside `@PostLoad`:
 
 ~~~text
 Load Product price=100 -> runtimeSummary = "...100"
 changePrice(120)
-runtimeSummary vẫn "...100" nếu setter không cập nhật.
+runtimeSummary is still "...100" if the setter does not update it.
 ~~~
 
-Giải pháp: gọi helper tính lại trong domain method, hoặc thiết kế getter tính toán trực tiếp thay vì lưu state `@Transient` dễ bị stale.
+Solution: call the recomputation helper inside domain methods, or design a getter that computes directly rather than storing `@Transient` state that can go stale.
 
-## 16. Có nên tính derived field tại PostLoad hay trong getter?
+## 16. Compute derived fields in PostLoad or in a getter?
 
-Hai phương án:
+Two options:
 
-**Phương án A — Cache giá trị transient khi load:**
+**Option A — Cache the transient value on load:**
 
 ~~~java
 @Transient
@@ -766,7 +766,7 @@ public String getDisplayName() {
 }
 ~~~
 
-**Phương án B — Tính trực tiếp:**
+**Option B — Compute directly:**
 
 ~~~java
 public String getDisplayName() {
@@ -774,51 +774,51 @@ public String getDisplayName() {
 }
 ~~~
 
-### Khi nào dùng B?
+### When to use B?
 
-- Phép tính rất nhẹ.
-- Fields nguồn có thể bị setter/domain methods thay đổi nhiều lần.
-- Không muốn đồng bộ derived transient state với persistent fields.
-- Getter không gây IO và tính toán không phụ thuộc giờ hệ thống ngẫu nhiên.
+- The calculation is very lightweight.
+- Source fields may be changed repeatedly by setters/domain methods.
+- You do not want to synchronize derived transient state with persistent fields.
+- The getter performs no I/O and the computation does not depend on changing system time.
 
-### Khi nào A có ích?
+### When is A useful?
 
-- Có bước xây dựng runtime state đáng kể nhưng vẫn thuần túy/deterministic.
-- State cần chuẩn bị cho object mỗi lần được hydrate/refresh.
-- Có kế hoạch rõ cho entity được tạo mới và cho mọi mutation sau load.
+- Constructing runtime state involves a noticeable step yet remains pure and deterministic.
+- State needs to be prepared once whenever the object is hydrated/refreshed.
+- There is a clear plan for newly created entities and for every post-load mutation.
 
-Không bắt buộc phải dùng `@PostLoad` cho một chuỗi nối tên đơn giản nếu computed getter rõ ràng hơn.
+You do not have to use `@PostLoad` for simple string concatenation if a computed getter is clearer.
 
-## 17. @Transient của JPA và Java transient
+## 17. JPA `@Transient` and Java `transient`
 
-Trong entity:
+Inside an entity:
 
 ~~~java
 @jakarta.persistence.Transient
 private String formattedPrice;
 ~~~
 
-JPA `@Transient` báo rằng trường/property không được map thành persistent attribute.
+JPA `@Transient` declares that the field/property is not mapped as a persistent attribute.
 
-Java cũng có keyword:
+Java also has the keyword:
 
 ~~~java
 private transient String formattedPrice;
 ~~~
 
-Java `transient` chủ yếu liên quan Java object serialization và cũng được JPA xử lý theo quy tắc persistence mapping cho transient field khi field access thích hợp; tuy nhiên các hệ thống JSON serialization có quy tắc riêng.
+Java `transient` mainly relates to Java object serialization and is also handled by JPA according to persistence mapping rules for transient fields under field access; however, JSON serialization systems follow their own rules.
 
-### Cách làm dễ hiểu
+### Clear convention
 
-Trong bài học về JPA lifecycle, dùng annotation `jakarta.persistence.Transient` để làm rõ ý đồ **không persist** giá trị computed.
+In lessons on the JPA lifecycle, use `jakarta.persistence.Transient` to state explicitly the intent **not to persist** the computed value.
 
-### @Transient có tự ẩn khỏi JSON response không?
+### Does `@Transient` automatically hide a field from JSON responses?
 
-Không nên giả định. Một serializer như Jackson có cơ chế nhận diện annotation/JavaBean riêng. Nếu cần tránh expose một giá trị nội bộ, dùng DTO hoặc cấu hình serialization phù hợp thay vì tin `@Transient` là security annotation.
+Do not assume so. A serializer such as Jackson has its own annotation/JavaBean detection rules. To avoid exposing an internal value, use a DTO or configure serialization appropriately instead of treating `@Transient` as a security annotation.
 
-## 18. Không sửa persistent fields trong @PostLoad theo thói quen
+## 18. Do not mutate persistent fields in `@PostLoad` as a habit
 
-Ví dụ gây rủi ro:
+Risky example:
 
 ~~~java
 @PostLoad
@@ -827,37 +827,37 @@ private void normalize() {
 }
 ~~~
 
-Nếu `name` là persistent attribute, thao tác này có thể khiến entity thay đổi ngay khi load. Tùy provider/dirty checking, có thể:
+If `name` is a persistent attribute, this action can make the entity dirty right upon load. Depending on provider/dirty checking, it may:
 
-- Phát UPDATE ngoài ý định.
-- Tăng version và tạo optimistic conflicts không cần thiết.
-- Kích hoạt validation/audit triggers.
-- Làm dữ liệu trong database thay đổi khi một truy vấn “chỉ đọc” chạy.
-- Gây behavior khác nhau theo read-only/flush mode.
+- Issue an unintended UPDATE.
+- Increment `@Version` and create unnecessary optimistic conflicts.
+- Trigger validation/audit hooks.
+- Mutate database data while running a "read-only" query.
+- Produce different behavior under read-only/flush modes.
 
-### Hướng tốt hơn
+### Better alternatives
 
-Nếu dữ liệu legacy cần chuẩn hóa:
+If legacy data needs normalization:
 
-- Dùng data migration để sửa database.
-- Chuẩn hóa tại thời điểm nhập dữ liệu bằng domain method/validation.
-- Dùng `AttributeConverter` nếu đây là mapping conversion đúng nghĩa.
-- Tạo một derived `@Transient` field nếu chỉ cần representation hiển thị.
+- Use a data migration to clean the database.
+- Normalize at input time using domain methods/validation.
+- Use an `AttributeConverter` if it is a true mapping conversion.
+- Create a derived `@Transient` field if only a display representation is needed.
 
-**Tải entity không nên âm thầm trở thành nghiệp vụ ghi.**
+**Loading an entity should not silently turn into a write operation.**
 
-## 19. @PostLoad và dirty checking
+## 19. @PostLoad and dirty checking
 
-Dirty checking là cơ chế JPA provider phát hiện persistent attributes thay đổi trên managed entity để đưa UPDATE phù hợp lúc flush/commit.
+Dirty checking is the mechanism by which a JPA provider detects changed persistent attributes on a managed entity to issue appropriate UPDATEs at flush/commit.
 
-Nếu callback chỉ sửa:
+If the callback only modifies:
 
 ~~~java
 @Transient
 private boolean expiredForDisplay;
 ~~~
 
-và không động tới persistent fields/associations, đó là loại thao tác ít rủi ro hơn:
+and leaves persistent fields/associations untouched, that is a much lower-risk operation:
 
 ~~~java
 @PostLoad
@@ -868,11 +868,11 @@ void buildDerivedState() {
 }
 ~~~
 
-### Nhưng “expired” phụ thuộc thời gian thực
+### What if "expired" depends on current time?
 
-Nếu `fixedReferenceDate` thực chất là ngày hiện tại, giá trị tính khi load sẽ **dần cũ** khi thời gian trôi qua. Ví dụ entity được load trước nửa đêm và giữ trong long-lived context thì flag `expiredForDisplay` không tự đổi sau nửa đêm.
+If `fixedReferenceDate` is actually the current date, the value computed at load will **become stale** as time passes. For example, if the entity is loaded before midnight and kept in a long-lived context, `expiredForDisplay` will not flip automatically after midnight.
 
-Trường hợp này nên cân nhắc:
+In that case, consider:
 
 ~~~java
 public boolean isExpired(Clock clock) {
@@ -881,15 +881,15 @@ public boolean isExpired(Clock clock) {
 }
 ~~~
 
-ở domain/service layer, hoặc tính trong DTO theo thời điểm của request.
+at the domain/service layer, or compute it in a DTO at request time.
 
-### Tiêu chí chọn derived transient
+### Criteria for derived transient fields
 
-Ưu tiên giá trị được tính **deterministically từ persistent scalar attributes** và không phụ thuộc thông tin thay đổi liên tục ngoài entity.
+Prefer values computed **deterministically from persistent scalar attributes** without depending on continuously changing external information.
 
-## 20. Tại sao không nên gọi EntityManager trong lifecycle callback?
+## 20. Why should you not call `EntityManager` inside a lifecycle callback?
 
-Một ví dụ không nên dùng:
+An example to avoid:
 
 ~~~java
 @PostLoad
@@ -900,28 +900,28 @@ private void loadMore() {
 }
 ~~~
 
-Vấn đề:
+Problems:
 
-- Entity không nên phụ thuộc trực tiếp vào EntityManager service.
-- Trong portable lifecycle callbacks, JPA khuyến nghị **không gọi EntityManager/query operations, không truy cập tùy tiện các entity khác hoặc sửa relationships trong cùng persistence context**.
-- Provider có thể đang thực hiện một load graph phức tạp; query re-entrant có thể gây hành vi khó đoán.
-- Callback bị gọi ngầm ở nhiều entrypoints, làm database IO khó kiểm soát.
-- Có thể tạo vòng lặp callback giữa hai entity.
+- An entity should not depend directly on the EntityManager service.
+- In portable lifecycle callbacks, JPA advises **not calling EntityManager/query operations, not arbitrarily accessing other entities, and not modifying relationships within the same persistence context**.
+- The provider may be in the middle of a complex graph load; re-entrant queries can lead to unpredictable behavior.
+- Callbacks are invoked implicitly across many entry points, making database I/O hard to control.
+- Can create callback cycles between two entities.
 
-### Hướng thay thế
+### Alternative
 
-Nếu cần dữ liệu từ repository:
+If data from a repository is needed:
 
-1. Cho service thực hiện query tường minh.
-2. Chọn fetch plan/DTO phù hợp.
-3. Gọi một domain method thuần túy khi đã có đủ input.
-4. Đảm bảo transaction boundary do service quản lý.
+1. Have the service execute an explicit query.
+2. Choose an appropriate fetch plan/DTO.
+3. Call a pure domain method once all inputs are ready.
+4. Keep transaction boundaries managed by the service.
 
-**Callback không phải một service layer ẩn.**
+**A callback is not a hidden service layer.**
 
-## 21. Không phát HTTP hoặc message trong @PostLoad
+## 21. Do not send HTTP requests or messages in `@PostLoad`
 
-Ví dụ sai:
+Bad example:
 
 ~~~java
 @PostLoad
@@ -930,27 +930,27 @@ private void afterLoad() {
 }
 ~~~
 
-Một query hiển thị 5.000 Product có thể phát 5.000 HTTP calls chỉ vì entity được materialize.
+A query displaying 5,000 Products could fire 5,000 HTTP calls merely because the entities were materialized.
 
-Rủi ro:
+Risks:
 
-- Hiệu năng/timeout.
-- Side effect được thực hiện khi transaction có thể rollback.
-- Callback có thể xảy ra từ query background, cache warm-up, serialization flow.
-- Không có event ID/idempotency rõ.
-- Một người xem lại trang nhiều lần có thể phát nhiều external events.
+- Performance/timeouts.
+- Side effects executed when the transaction could roll back.
+- Callbacks can occur from background queries, cache warm-up, or serialization flows.
+- No clear event ID or idempotency.
+- One user refreshing a page repeatedly fires multiple external events.
 
-### Nếu cần audit lượt truy cập dữ liệu
+### If data-access auditing is required
 
-Ghi nhận audit ở **API/service boundary** với user, request ID, mục đích xử lý và bảo mật phù hợp. Đó là sự kiện “ai yêu cầu dữ liệu”, không phải lifecycle load object.
+Record access audits at the **API/service boundary** with the user, request ID, processing purpose, and proper security. That is an event for "who requested the data", not an object-load lifecycle event.
 
-### Nếu cần domain event
+### If a domain event is required
 
-Phát event khi business operation có ý nghĩa hoàn tất, ví dụ OrderConfirmed, không phải khi `@PostLoad` được gọi. Dùng transactional outbox hoặc cơ chế after-commit/idempotent phù hợp nếu event phải đồng bộ với commit.
+Emit events when meaningful business operations complete, such as OrderConfirmed, not when `@PostLoad` fires. Use a transactional outbox or appropriate after-commit/idempotent mechanism if events must align with commits.
 
-## 22. PostLoad không phải nơi xác thực quyền truy cập
+## 22. PostLoad is not the place for access control authorization
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 @PostLoad
@@ -961,24 +961,24 @@ private void checkTenant() {
 }
 ~~~
 
-Lý do:
+Reasons:
 
-- Callback có thể chạy trong background job không có HTTP user.
-- Thread-local/current user context có thể không tồn tại hoặc không đáng tin.
-- Query đã tải dữ liệu không được phép vào persistence context trước khi callback báo lỗi.
-- Quan hệ/caches và code paths khác có thể đi vòng logic kiểm tra.
-- Khi một entity đã managed, `find()` lại có thể không gọi PostLoad lần nữa; không phải mỗi lần truy cập đều được authorize.
+- The callback may run in a background job with no HTTP user.
+- Thread-local/current user context may be absent or untrusted.
+- The query has already loaded unauthorized data into the persistence context before the callback fails.
+- Relationships, caches, and other code paths can bypass the check.
+- Once an entity is managed, calling `find()` again may not re-invoke PostLoad; not every access gets authorized.
 
-### Cách đúng
+### Proper approach
 
-- Bảo vệ dữ liệu tại query/service authorization boundary.
-- Scope theo tenant/owner/ACL theo policy.
-- Xem xét database Row Level Security khi phù hợp.
-- Không coi PostLoad là một hệ thống kiểm soát truy cập.
+- Protect data at the query/service authorization boundary.
+- Scope by tenant/owner/ACL per policy.
+- Consider database Row Level Security where appropriate.
+- Do not treat PostLoad as an access control system.
 
-## 23. Có thể kiểm tra invariant trong @PostLoad không?
+## 23. Can invariants be checked in `@PostLoad`?
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostLoad
@@ -990,28 +990,28 @@ private void checkInvariant() {
 }
 ~~~
 
-Điều này có thể khiến một entity load thất bại nếu database đang chứa dữ liệu hỏng. Nhưng nếu app dùng callback để làm validation nghiệp vụ chính, các vấn đề xuất hiện:
+This can cause an entity load to fail if the database contains corrupted data. However, if an application relies on callbacks for primary business validation, issues emerge:
 
-- Mọi truy vấn đọc lỗi sẽ không lấy được entity, kể cả job đang cố sửa dữ liệu.
-- Validation tại load không ngăn writer khác lưu giá trị không hợp lệ.
-- Dữ liệu thiếu có thể do migration/schema inconsistency.
-- Exception có thể ảnh hưởng transaction và làm cả query fail.
+- Every query reading the bad row fails to fetch the entity, even a job trying to repair the data.
+- Validating on load does not prevent another writer from storing invalid values.
+- Missing data may stem from migration or schema inconsistencies.
+- Exceptions can affect the transaction and cause the entire query to fail.
 
-### Dùng đúng lớp trách nhiệm
+### Use the right layer of responsibility
 
-| Lớp | Cách bảo vệ |
+| Layer | Protection |
 | --- | --- |
 | API/request | Input validation |
-| Domain method | Business invariant khi thay đổi state |
-| `@PrePersist`/`@PreUpdate` | Hook validation trước persistence operations nếu cần |
+| Domain method | Business invariants on state changes |
+| `@PrePersist`/`@PreUpdate` | Validation hook before persistence operations if needed |
 | Database | NOT NULL/CHECK/UNIQUE/FK constraints |
-| `@PostLoad` | Khởi tạo derived state, quan sát cấu trúc đã tải một cách giới hạn |
+| `@PostLoad` | Derived state initialization, limited structural observation of loaded state |
 
-Có thể dùng PostLoad cho **điều kiện phát hiện data corruption** trong một hệ thống được kiểm soát, nhưng phải chấp nhận tác động tới mọi đường đọc.
+PostLoad can be used for **detecting data corruption** in a controlled system, provided you accept the impact on all read paths.
 
-## 24. Exception trong @PostLoad có tác động gì?
+## 24. What is the impact of an exception in `@PostLoad`?
 
-Một callback:
+A callback:
 
 ~~~java
 @PostLoad
@@ -1023,9 +1023,9 @@ private void afterLoad() {
 }
 ~~~
 
-Nếu exception không được xử lý, operation đang load entity có thể thất bại, và transaction có thể bị đánh dấu rollback-only tùy lifecycle/transaction contract. Đừng coi callback exception là một cảnh báo nhẹ không ảnh hưởng giao dịch.
+If the exception goes unhandled, the entity load operation may fail, and the transaction may be marked rollback-only depending on lifecycle/transaction contracts. Do not treat callback exceptions as mild warnings with no effect on the transaction.
 
-### Không cố nuốt mọi lỗi
+### Do not swallow all errors
 
 ~~~java
 @PostLoad
@@ -1033,23 +1033,23 @@ void afterLoad() {
     try {
         initializeSomething();
     } catch (Exception ignored) {
-        // Entity ở trạng thái dở dang, nhưng query vẫn thành công.
+        // Entity is left half-initialized, yet the query succeeds.
     }
 }
 ~~~
 
-Một callback im lặng tạo state không nhất quán có thể gây lỗi ở tầng khác khó debug hơn.
+A silent callback leaving inconsistent state can cause harder-to-debug failures in higher layers.
 
-### Hướng xử lý
+### How to handle
 
-- Viết callback nhỏ, thuần túy, ít khả năng ném lỗi.
-- Kiểm tra null và dữ liệu legacy theo quy tắc rõ.
-- Nếu lỗi nghiêm trọng, để service error handling/transaction boundary xử lý đúng.
-- Không dùng callback làm điểm retries hoặc tự mở một transaction khác.
+- Keep callbacks small, pure, and unlikely to throw.
+- Handle nulls and legacy data according to explicit rules.
+- If a serious error occurs, let service error handling and the transaction boundary handle it properly.
+- Do not use callbacks as retry points or open another transaction inside them.
 
-## 25. @PostLoad có chạy trong read-only transaction không?
+## 25. Does `@PostLoad` run in a read-only transaction?
 
-Ví dụ Spring:
+Spring example:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1059,80 +1059,80 @@ public ProductView getProduct(long id) {
 }
 ~~~
 
-Khi Product được load, `@PostLoad` vẫn là lifecycle event có liên quan. `readOnly=true` không phải một cơ chế tắt lifecycle callbacks.
+When Product is loaded, `@PostLoad` is still an applicable lifecycle event. `readOnly=true` is not a mechanism to disable lifecycle callbacks.
 
-### Hành vi mà readOnly không bảo đảm
+### What `readOnly` does not guarantee
 
-Một read-only hint có thể tác động flush mode hoặc JDBC transaction read-only tùy Spring/provider, nhưng không thay đổi ý nghĩa cơ bản của `@PostLoad`.
+A read-only hint may influence flush mode or JDBC transaction read-only flags depending on Spring/provider, but it does not change the basic meaning of `@PostLoad`.
 
-### Vì sao callback nên thuần túy?
+### Why should callbacks be pure?
 
-Vì entity có thể được load trong nghiệp vụ **chỉ đọc**. Nếu callback sửa persistent columns hoặc gọi service ghi, nó đi ngược ý định read-only và dễ có behavior provider-specific.
+Because entities can be loaded in **read-only** business flows. If a callback mutates persistent columns or invokes write services, it contradicts the read-only intent and risks provider-specific behavior.
 
-## 26. PostLoad và bộ nhớ đệm L1
+## 26. PostLoad and the L1 cache
 
-Persistence context giữ entity identity:
+The persistence context preserves entity identity:
 
 ~~~java
 Product p1 = em.find(Product.class, 10L);
 Product p2 = em.find(Product.class, 10L);
 ~~~
 
-Với Product#10 managed trong cùng context:
+With Product#10 managed in the same context:
 
 ~~~java
 p1 == p2 // true
 ~~~
 
-Do đó:
+Therefore:
 
 ~~~text
-find lần 1 -> entity được load -> PostLoad
-find lần 2 -> entity đã managed -> không phải load mới
+first find  -> entity loaded -> PostLoad
+second find -> entity already managed -> not a new load
 ~~~
 
-### Nếu persist entity mới?
+### What about persisting a new entity?
 
 ~~~java
 Product p = new Product(...);
 em.persist(p);
 ~~~
 
-Đây là lifecycle persist, không phải load. **Không kỳ vọng @PostLoad chạy cho một entity mới được persist** chỉ vì nó trở thành managed.
+This is the persist lifecycle, not load. **Do not expect `@PostLoad` to run for a newly persisted entity** just because it becomes managed.
 
-### Nếu merge?
+### What about merge?
 
-`em.merge(detached)` có thể tạo hoặc dùng một managed instance và tải state trong quá trình merge khi cần; việc callback nào chạy phụ thuộc managed entity có thực sự được load hay không. Không dùng merge làm cách thủ công “kích hoạt PostLoad”.
+`em.merge(detached)` can create or reuse a managed instance and load state during merging as needed; which callbacks run depends on whether a managed entity is actually loaded. Do not use `merge` as a manual way to "trigger PostLoad".
 
-## 27. PostLoad và shared cache L2
+## 27. PostLoad and the L2 shared cache
 
-Nếu second-level entity cache được cấu hình, một Product có thể được tạo thành managed instance mới từ cached state.
+If a second-level entity cache is configured, a Product can be instantiated as a new managed instance from cached state.
 
 ~~~text
 EntityManager A
-    SELECT Product#10 từ DB
-    Đưa state vào shared cache nếu được phép
-    PostLoad cho managed Product A
+    SELECT Product#10 from DB
+    Store state in shared cache if allowed
+    PostLoad for managed Product A
 
-EntityManager B mới
+New EntityManager B
     L2 hit Product#10
-    Tạo/nạp managed Product B từ state L2
-    PostLoad cho managed Product B theo lifecycle load
+    Create/hydrate managed Product B from L2 state
+    PostLoad for managed Product B per load lifecycle
 ~~~
 
-### Không đánh đồng callback với SQL count
+### Do not equate callbacks with SQL counts
 
-Một PostLoad được gọi không chứng minh có SQL SELECT; một câu SQL SELECT có thể trả dữ liệu phục vụ nhiều entities hoặc không tạo thêm managed instance nếu context đã chứa entity.
+A PostLoad invocation does not prove a SQL SELECT occurred; conversely, a single SQL SELECT can supply data for multiple entities or create no new managed instance if the context already holds the entity.
 
-### Cache stale thì sao?
+### What if the cache is stale?
 
-Nếu L2 chứa stale Product state do external writer không invalidates cache, callback sẽ tính derived transient state dựa trên **những field mà provider đang đưa vào entity**. Nó không tự kiểm tra database latest version.
+If L2 holds stale Product state because an external writer did not invalidate the cache, the callback computes derived transient state from **whatever fields the provider supplies to the entity**. It does not verify the latest database version on its own.
 
-Để bảo vệ tính mới phải dùng cache invalidation, transaction isolation, version/locking hoặc explicit refresh phù hợp. **PostLoad không phải validator về dữ liệu mới nhất toàn hệ thống.**
+Freshness must be protected via cache invalidation, transaction isolation, versioning/locking, or explicit refresh. **PostLoad is not a system-wide data freshness validator.**
 
-## 28. CacheRetrieveMode.BYPASS có làm callback luôn chạy?
+## 28. Does `CacheRetrieveMode.BYPASS` make callbacks always run?
 
-Ví dụ:
+Example:
 
 ~~~java
 Product p1 = em.find(Product.class, id);
@@ -1147,19 +1147,19 @@ Product p2 = em.find(
 );
 ~~~
 
-Mục đích `CacheRetrieveMode.BYPASS` là bỏ qua **shared entity cache** khi load phù hợp. Nó **không bỏ qua first-level identity map** nếu Product đã managed.
+`CacheRetrieveMode.BYPASS` is intended to bypass the **shared entity cache** when loading as applicable. It **does not bypass the first-level identity map** if Product is already managed.
 
-Do đó không thể dùng retrieve BYPASS để hứa `@PostLoad` chạy lại mỗi lần gọi `find()`.
+Therefore, retrieve BYPASS cannot be used to guarantee `@PostLoad` re-runs on every `find()` call.
 
-### Nếu muốn callback chạy lại để tính derived field?
+### What if you want to recompute a derived field?
 
-Đừng buộc JPA reload chỉ để tính một chuỗi/flag. Gọi helper domain hoặc computed getter thích hợp sẽ rẻ và rõ hơn.
+Do not force JPA to reload just to recompute a string or flag. Calling a domain helper or using a computed getter is cheaper and clearer.
 
-Nếu thật sự cần DB refresh, dùng `em.refresh(entity)` với transaction/consistency semantics phù hợp; callback khi refresh phục vụ lifecycle state vừa được làm mới, không phải “máy chạy lại business function”.
+If a DB refresh is genuinely needed, use `em.refresh(entity)` with proper transaction/consistency semantics; the callback during refresh serves the newly refreshed lifecycle state, not as a "business function re-runner".
 
-## 29. @PostLoad trong mapped superclass
+## 29. `@PostLoad` in a mapped superclass
 
-Khi nhiều entities cần một callback dùng chung, có thể đặt callback ở `@MappedSuperclass`.
+When multiple entities need a shared callback, it can be placed on a `@MappedSuperclass`.
 
 ~~~java
 package com.example.lifecycle;
@@ -1194,19 +1194,19 @@ public class Product extends VersionedDisplayBase {
 }
 ~~~
 
-### Được gọi trong inheritance như thế nào?
+### How is it invoked under inheritance?
 
-JPA có quy tắc thứ tự callback theo mapped superclasses/entity listeners/entity callback methods. Một callback ở superclass có thể tham gia vòng đời của subclass entity.
+JPA defines callback ordering rules across mapped superclasses, entity listeners, and entity callback methods. A superclass callback can participate in a subclass entity's lifecycle.
 
-### Cần chú ý override
+### Watch out for overriding
 
-Nếu subclass override một phương thức callback có cùng chữ ký, phải hiểu quy tắc override/suppression của JPA và Java. Không tự nghĩ rằng luôn có hai lần gọi base + subclass cho cùng một chữ ký.
+If a subclass overrides a callback method with the same signature, you must understand JPA and Java override/suppression rules. Do not assume both base and subclass run twice for the same signature.
 
-Một lựa chọn ít gây nhầm hơn là đặt các callback khác tên và kiểm tra lifecycle order với provider/test khi dựa vào thứ tự.
+A less confusing option is giving callbacks distinct names and verifying lifecycle order with your provider/tests when relying on order.
 
-## 30. Thứ tự các entity listeners
+## 30. Ordering of entity listeners
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Entity
@@ -1223,36 +1223,36 @@ public class Product {
 }
 ~~~
 
-JPA có quy tắc gọi listener ở tầng superclass/default/entity-specific và entity callbacks. Trong một danh sách listeners khai báo trên cùng entity, **thứ tự khai báo là một phần của ordering semantics** theo đặc tả khi áp dụng.
+JPA defines rules for invoking listeners at superclass, default, and entity-specific levels as well as entity callbacks. Within a list of listeners declared on the same entity, **declaration order is part of the ordering semantics** per the specification when applicable.
 
-### Nhưng không nên phụ thuộc thứ tự để “cứu” thiết kế yếu
+### Still, do not rely on order to "rescue" a weak design
 
-Nếu `SearchTextListener` chỉ chạy đúng khi `AuditInitListener` vừa gán một transient field, hệ thống đã tạo **coupling ẩn giữa callbacks**.
+If `SearchTextListener` only works when `AuditInitListener` has just assigned a transient field, the system has created **hidden coupling between callbacks**.
 
-Ưu tiên:
+Prefer:
 
-- Các callback độc lập.
-- Hoặc một listener/helper duy nhất tính toàn bộ derived state liên quan.
-- Hoặc service/domain method gọi các bước một cách tường minh nếu có dependency quan trọng.
+- Independent callbacks.
+- Or a single listener/helper computing all related derived state.
+- Or explicit steps called by a service/domain method when ordering dependencies matter.
 
 ### Default listeners
 
-Persistence XML có thể cấu hình default entity listeners. Những listeners này có thể chạy cho nhiều entities. Một đoạn code load một Product có thể bị ảnh hưởng bởi listener **không thấy trực tiếp trong source Product**.
+Persistence XML can configure default entity listeners. These listeners can run for many entities. Code loading a Product may be affected by a listener **not visible directly in Product's source**.
 
-Khi debugging cần kiểm tra mapping XML và inheritance, không chỉ annotation trên entity.
+When debugging, check mapping XML and inheritance, not just annotations on the entity.
 
-## 31. @ExcludeSuperclassListeners và @ExcludeDefaultListeners
+## 31. `@ExcludeSuperclassListeners` and `@ExcludeDefaultListeners`
 
-JPA có các annotation:
+JPA provides the annotations:
 
 ~~~java
 @ExcludeSuperclassListeners
 @ExcludeDefaultListeners
 ~~~
 
-Mục đích là điều khiển việc áp dụng **listener callbacks** được kế thừa từ superclasses hoặc được định nghĩa là default listeners theo phạm vi của đặc tả.
+Their purpose is to control the application of **listener callbacks** inherited from superclasses or defined as default listeners within specification scope.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @Entity
@@ -1263,22 +1263,22 @@ public class Product {
 }
 ~~~
 
-### Phân biệt “listener” với “callback method trong entity”
+### Distinguish "listeners" from "in-entity callback methods"
 
-Không được hiểu việc loại bỏ default/superclass listeners là tự động xóa mọi callback method khai báo ở tất cả mapped superclasses. JPA phân biệt callback methods của entity hierarchy và listener classes trong ordering/exclusion rules.
+Do not interpret excluding default/superclass listeners as automatically removing every callback method declared on all mapped superclasses. JPA distinguishes entity-hierarchy callback methods from listener classes in ordering and exclusion rules.
 
-### Khi nào cần?
+### When are they needed?
 
-Một entity có yêu cầu đặc biệt không phù hợp với default listener của persistence unit. Dùng exclusion annotation có chủ đích, ghi rõ lý do, và kiểm thử event invocation theo mapping thực tế.
+An entity has special requirements that conflict with the persistence unit's default listener. Use exclusion annotations deliberately, document the reason, and test event invocation under the real mapping.
 
-Không dùng annotation exclusion như phương án đầu tiên cho một listener toàn cục được viết quá phức tạp; đôi khi cần thiết kế listener lại.
+Do not reach for exclusion annotations as a first resort for an overly complex global listener; sometimes the listener itself needs redesigning.
 
-## 32. Attribute access và callback
+## 32. Attribute access and callbacks
 
-JPA có hai cách truy cập persistent state:
+JPA has two ways of accessing persistent state:
 
-- **Field access:** annotation mapping đặt trên fields.
-- **Property access:** annotation mapping đặt trên getters.
+- **Field access:** mapping annotations placed on fields.
+- **Property access:** mapping annotations placed on getters.
 
 ### Field access
 
@@ -1310,59 +1310,59 @@ public Long getId() {
 }
 ~~~
 
-Callback vẫn có thể là method không tham số:
+The callback can still be a no-argument method:
 
 ~~~java
 @PostLoad
 private void afterLoad() {
-    // Có thể dùng getter/fields của chính entity.
+    // Can use getters/fields of the entity itself.
 }
 ~~~
 
-### Phân biệt mapping access với callback visibility
+### Distinguish mapping access from callback visibility
 
-Việc JPA dùng field access hay property access **không làm @PostLoad trở thành getter/setter hook**. Callback là cơ chế lifecycle riêng.
+Whether JPA uses field access or property access **does not turn `@PostLoad` into a getter/setter hook**. Callbacks are a separate lifecycle mechanism.
 
-### Tránh recursion
+### Avoid recursion
 
-Nếu `getDisplayName()` có side effect cập nhật field mapping, và callback lại gọi getter đó, có thể tạo trạng thái khó dự đoán. Hãy để derived getter/helper thuần túy.
+If `getDisplayName()` has a side effect modifying a mapped field and the callback calls that getter, unpredictable state can result. Keep derived getters/helpers pure.
 
-## 33. Dữ liệu đã được convert trước khi callback?
+## 33. Is data converted before the callback?
 
-Một persistent attribute có thể sử dụng `@Convert`:
+A persistent attribute can use `@Convert`:
 
 ~~~java
 @Convert(converter = MoneyAmountConverter.class)
 private MoneyAmount amount;
 ~~~
 
-Ý tưởng mapping:
+Mapping flow:
 
 ~~~text
 Database column
     -> JDBC
     -> AttributeConverter/provider hydration
-    -> Persistent Java field được thiết lập
-    -> @PostLoad có thể xử lý state đã map
+    -> Persistent Java field is populated
+    -> @PostLoad can process mapped state
 ~~~
 
-Trong lifecycle load phù hợp, callback làm việc với **entity attributes dưới dạng Java đã được mapping**.
+In a proper load lifecycle, the callback operates on **entity attributes in their mapped Java representation**.
 
-### Khi nào dùng converter thay vì PostLoad?
+### When to use a converter instead of PostLoad?
 
-Nếu mục tiêu là chuyển một column string thành Java value object hoặc mã hóa/giải mã dữ liệu persistent, `AttributeConverter` thường đúng trách nhiệm hơn.
+If the goal is converting a column string into a Java value object or encrypting/decrypting persistent data, `AttributeConverter` is usually the proper mapping responsibility.
 
-Nếu mục tiêu là tạo một **runtime summary** kết hợp nhiều mapped attributes, `@PostLoad` hoặc computed getter có thể phù hợp.
+If the goal is building a **runtime summary** combining multiple mapped attributes, `@PostLoad` or a computed getter may fit.
 
-### Không duplicate logic
+### Do not duplicate logic
 
-Đừng viết một converter và một PostLoad cùng sửa một persistent field theo hai cách khác nhau. Nó khiến dữ liệu thay đổi tùy load path và có thể tác động dirty checking.
+Do not write both a converter and a PostLoad modifying the same persistent field in two different ways. That causes data to vary by load path and can affect dirty checking.
 
-## 34. Khi nào callback thực sự hữu ích?
+## 34. When are callbacks truly useful?
 
-Một số use case hợp lý:
+Some reasonable use cases:
 
-**A. Khởi tạo derived transient flag từ scalar fields**
+**A. Initializing a derived transient flag from scalar fields**
 
 ~~~java
 @Transient
@@ -1376,9 +1376,9 @@ private void deriveFlag() {
 }
 ~~~
 
-Nếu `reviewThreshold` là một field persistent hoặc hằng số domain ổn định và logic được recompute khi inputs thay đổi, đây là ví dụ dễ kiểm soát.
+If `reviewThreshold` is a persistent field or stable domain constant and the logic is recomputed when inputs change, this example is easy to manage.
 
-**B. Khôi phục cấu trúc runtime đơn giản không persist**
+**B. Rebuilding a simple non-persisted runtime structure**
 
 ~~~java
 @Transient
@@ -1393,38 +1393,38 @@ private void initializeTags() {
 }
 ~~~
 
-Ví dụ này chỉ phù hợp nếu `simpleTagValues` đã có sẵn và **không là một LAZY collection cần query thêm** tại callback.
+This example is appropriate only if `simpleTagValues` is already present and **not a LAZY collection requiring another query** inside the callback.
 
-**C. Xây local read-only index/lookup**
+**C. Building a small local read-only index/lookup**
 
-Một entity có vài scalar fields và cần một map transient nhỏ để xử lý tại runtime; callback có thể xây lại map sau hydration. Không nên dùng callback cho tập dữ liệu lớn hoặc query-driven index.
+An entity has a few scalar fields and needs a small transient map at runtime; the callback can rebuild the map after hydration. Do not use callbacks for large datasets or query-driven indexes.
 
-## 35. Khi nào không nên dùng @PostLoad?
+## 35. When should `@PostLoad` NOT be used?
 
-Không dùng callback như nơi mặc định để:
+Do not use this callback as a default place to:
 
-- Gửi email/SMS/webhook.
-- Tạo đơn hàng mới.
-- Gọi payment gateway.
-- Tự động UPDATE nhiều rows.
-- Kiểm tra quyền user theo request context.
-- Fetch toàn bộ LAZY relations.
-- Chạy query tổng hợp N lần cho N entities.
-- Tính toán nặng theo mạng hoặc một mô hình ML.
-- Lấy cấu hình remote service.
-- Gắn một EntityManager vào entity.
-- Làm nóng toàn application cache không có giới hạn.
-- Tự retry optimistic/pessimistic transaction failures.
+- Send emails/SMS/webhooks.
+- Create new orders.
+- Call payment gateways.
+- Automatically UPDATE multiple rows.
+- Check user permissions from request context.
+- Fetch entire LAZY relationships.
+- Run aggregation queries N times for N entities.
+- Perform heavy network or ML model computations.
+- Fetch configuration from a remote service.
+- Attach an EntityManager to an entity.
+- Warm an entire application cache without bounds.
+- Retry optimistic/pessimistic transaction failures.
 
-### Vì sao?
+### Why?
 
-PostLoad được gọi **ngầm** qua nhiều đường đọc và có thể xảy ra trong các transaction read-only hoặc background processing. Một side effect không kiểm soát tại đây dễ bị nhân số lần, sai transaction scope và làm khó việc phân tích hiệu năng.
+PostLoad is invoked **implicitly** across many read paths and can occur inside read-only transactions or background processing. An uncontrolled side effect here can easily be multiplied, run in the wrong transaction scope, and hinder performance analysis.
 
-**Dùng callback cho state initialization nhỏ; dùng service cho business workflow.**
+**Use callbacks for small state initialization; use services for business workflows.**
 
-## 36. Rủi ro khi sử dụng dependency injection trong listener
+## 36. Risks of dependency injection in listeners
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ProductLoadListener {
@@ -1439,20 +1439,20 @@ public class ProductLoadListener {
 }
 ~~~
 
-Có hai vấn đề:
+There are two issues:
 
-1. **Injection/lifecycle của listener phụ thuộc môi trường và cách provider tích hợp CDI/Spring**. Không phải listener class do JPA trong Java SE đơn giản luôn là một Spring/CDI bean có dependencies được inject theo cách kỳ vọng.
-2. **Repository call trong lifecycle callback không portable/dễ an toàn** và có thể dẫn tới re-entrant load/N+1 hoặc vòng lặp.
+1. **Listener injection/lifecycle depends on the environment and how the provider integrates CDI/Spring**. A listener class used in plain Java SE JPA is not automatically a Spring/CDI bean with dependencies injected as expected.
+2. **Repository calls inside lifecycle callbacks are non-portable/unsafe** and can lead to re-entrant loads, N+1 queries, or cycles.
 
-### Hướng khuyến nghị
+### Recommended approach
 
-Thiết kế listener stateless, với constructor đơn giản, không cần IO/service dependencies. Nếu cần một business service, hãy để application service gọi sau khi load với input rõ ràng.
+Design stateless listeners with simple constructors and no I/O or service dependencies. If a business service is needed, let the application service invoke it after loading with explicit inputs.
 
-Trong một ứng dụng Jakarta EE có CDI integration chính thức, listener injection có thể được hỗ trợ theo spec/environment. Nhưng **việc được phép inject không làm mọi database query trong callback trở thành lựa chọn kiến trúc tốt**.
+In a Jakarta EE application with official CDI integration, listener injection may be supported per spec/environment. Still, **being allowed to inject does not make database queries inside callbacks a good architectural choice**.
 
-## 37. Listener nên stateless và thread-safe
+## 37. Listeners should be stateless and thread-safe
 
-Một listener không nên giữ state thay đổi theo entity:
+A listener should not hold mutable per-entity state:
 
 ~~~java
 public class BadListener {
@@ -1466,13 +1466,13 @@ public class BadListener {
 }
 ~~~
 
-Rủi ro:
+Risks:
 
-- Listener instance lifecycle có thể được container/provider quản lý và chia sẻ/khởi tạo theo cách người viết không kiểm soát hoàn toàn.
-- Nhiều transactions/requests có thể được thực thi song song.
-- State của entity này có thể làm ảnh hưởng callback của entity khác.
+- Listener instance lifecycle may be managed and shared/instantiated by the container/provider in ways the author does not fully control.
+- Multiple transactions/requests may execute concurrently.
+- One entity's state can bleed into another entity's callback.
 
-### Mẫu tốt hơn
+### Better pattern
 
 ~~~java
 public class ProductLoadListener {
@@ -1484,11 +1484,11 @@ public class ProductLoadListener {
 }
 ~~~
 
-Không có mutable fields trong listener. Mọi state tính ra nằm trên entity tương ứng và được khai báo transient.
+No mutable fields in the listener. Any computed state resides on the corresponding entity and is declared transient.
 
-## 38. @PostLoad và inheritance: một ví dụ nhiều tầng
+## 38. `@PostLoad` and inheritance: a multi-level example
 
-Giả sử:
+Suppose:
 
 ~~~java
 @MappedSuperclass
@@ -1520,19 +1520,19 @@ public class Supplier extends NamedRecord {
 }
 ~~~
 
-Khi Supplier được load, callback từ mapped superclass có thể tính normalizedName qua method được subclass implement.
+When Supplier is loaded, the callback from the mapped superclass can compute `normalizedName` via the subclass-implemented method.
 
-### Rủi ro virtual dispatch
+### Virtual dispatch risk
 
-Callback của superclass gọi một overridable method của subclass. Nếu method truy cập quan hệ chưa initialized hoặc giả định fields khác đã sẵn sàng theo cách provider không bảo đảm, có thể gặp lỗi.
+The superclass callback calls an overridable method on the subclass. If that method accesses uninitialized relationships or assumes other fields are ready in ways the provider does not guarantee, failures can happen.
 
-### Cách làm thận trọng
+### Cautious approach
 
-Giữ helper dựa trên scalar attributes đơn giản. Nếu logic giữa subclass khác biệt quá lớn, đặt callback tại subclass hoặc listener chuyên biệt thay vì một generic callback phức tạp ở superclass.
+Keep helpers based on simple scalar attributes. If logic differs significantly across subclasses, put callbacks on subclasses or specialized listeners instead of a complex generic callback in the superclass.
 
-## 39. EntityGraph và PostLoad
+## 39. EntityGraph and PostLoad
 
-JPA cho phép cấu hình fetch graph/load graph:
+JPA allows configuring fetch graphs and load graphs:
 
 ~~~java
 EntityGraph<PurchaseOrder> graph =
@@ -1546,51 +1546,51 @@ PurchaseOrder order =
     em.find(PurchaseOrder.class, orderId, hints);
 ~~~
 
-Fetch graph có thể điều chỉnh những attributes cần tải. **PostLoad không phải nơi quyết định graph nào được fetch**.
+A fetch graph adjusts which attributes to fetch. **PostLoad is not the place that decides which graph is fetched**.
 
-### Hạn chế quan trọng
+### Important limitation
 
-Ngay cả khi graph bao gồm một association, đừng viết callback phụ thuộc vào một trình tự chính xác “Customer luôn PostLoad hoàn tất trước Order PostLoad” nếu hợp đồng ứng dụng chưa được chứng minh theo JPA/provider/mapping.
+Even when a graph includes an association, do not write callbacks relying on an exact sequence like "Customer always finishes PostLoad before Order PostLoad" unless the application contract is verified for your JPA/provider/mapping.
 
-Provider có thể có những điểm materialization/initialization nội bộ khác nhau. Nếu một tính toán cần cả Order và Customer, service nên query/fetch rõ và tính ở bước có input đã sẵn sàng.
+Providers may have different internal materialization/initialization points. If a computation requires both Order and Customer, the service should explicitly query/fetch both and compute when inputs are ready.
 
-### Không “chữa lazy load” bằng PostLoad
+### Do not "fix lazy loading" with PostLoad
 
-Nếu API trả `LazyInitializationException` sau khi đóng EntityManager, lỗi là fetch plan/transaction boundary, không phải “thiếu callback”. Cần DTO/EntityGraph/transactional service phù hợp.
+If an API throws `LazyInitializationException` after closing the EntityManager, the problem is the fetch plan or transaction boundary, not a "missing callback". Use an appropriate DTO, EntityGraph, or transactional service.
 
-## 40. EntityListener vs Spring @EventListener
+## 40. EntityListener vs. Spring `@EventListener`
 
-Tên gọi dễ gây nhầm:
+The similar names can cause confusion:
 
 ~~~java
 @EntityListeners(ProductLoadListener.class)
 ~~~
 
-và:
+and:
 
 ~~~java
 @org.springframework.context.event.EventListener
 public void handle(ProductLoadedEvent event) { ... }
 ~~~
 
-là hai cơ chế hoàn toàn khác nhau.
+are two completely different mechanisms.
 
 ### JPA EntityListener
 
-- JPA provider gọi trong lifecycle entity theo mapping.
-- Có thể được kích hoạt do load/refresh.
-- Thường chạy trong call stack của persistence operation.
-- Không mặc định là một domain event phát tới message bus.
+- Invoked by the JPA provider in the entity lifecycle per mapping.
+- Can be triggered by load/refresh.
+- Typically runs on the persistence operation call stack.
+- Is not by default a domain event published to a message bus.
 
-### Spring @EventListener
+### Spring `@EventListener`
 
-- Spring application context gọi khi application publish một application event.
-- Người phát sự kiện quyết định thời điểm và payload.
-- Có thể dùng `@TransactionalEventListener` khi cần event handling theo transaction phase, với các giới hạn riêng.
+- Invoked by the Spring application context when the application publishes an application event.
+- The publisher decides timing and payload.
+- Can use `@TransactionalEventListener` when transaction-phase event handling is needed, with its own limitations.
 
-**Không dùng @PostLoad để mô phỏng ứng dụng “phát event mỗi khi ai đó nhìn dữ liệu”** nếu use case thật cần theo dõi user request hoặc business event có identity/idempotency.
+**Do not use `@PostLoad` to simulate "emitting an event whenever someone views data"** if the real use case requires tracking user requests or business events with identity and idempotency.
 
-## 41. Một luồng API đầy đủ: load entity và trả DTO
+## 41. A complete API flow: load entity and return DTO
 
 DTO:
 
@@ -1633,7 +1633,7 @@ public class ProductQueryService {
 
         if (p == null) {
             throw new IllegalArgumentException(
-                "Product không tồn tại");
+                "Product does not exist");
         }
 
         return new ProductView(
@@ -1647,18 +1647,18 @@ public class ProductQueryService {
 }
 ~~~
 
-Khi Product được load, listener xây runtime summary. Service chuyển managed entity thành DTO **trong transactional read boundary**, không trả entity graph thẳng ra HTTP serializer.
+When Product is loaded, the listener builds the runtime summary. The service converts the managed entity into a DTO **inside the transactional read boundary**, without returning the entity graph directly to the HTTP serializer.
 
-### Vì sao dùng DTO?
+### Why use a DTO?
 
-- Chỉ expose dữ liệu người dùng được phép xem.
-- Tránh lazy loading khi JSON serializer chạy ngoài transaction.
-- Có contract ổn định cho client.
-- Tách logic persistence khỏi representation.
+- Exposes only data the user is authorized to view.
+- Avoids lazy loading when the JSON serializer runs outside the transaction.
+- Provides a stable contract for clients.
+- Separates persistence logic from representation.
 
-### Có thể bỏ PostLoad và tính DTO trực tiếp không?
+### Can we drop PostLoad and compute in the DTO directly?
 
-Hoàn toàn có thể:
+Absolutely:
 
 ~~~java
 return new ProductView(
@@ -1667,11 +1667,11 @@ return new ProductView(
 );
 ~~~
 
-Nếu summary chỉ phục vụ một API, cách tính ở DTO/service thường dễ hiểu và có ít global side effects hơn callback chạy cho mọi Product load.
+If the summary serves only one API, computing it in the DTO/service is usually easier to understand and has fewer global side effects than a callback running on every Product load.
 
-## 42. @PostLoad trong RESOURCE_LOCAL transaction
+## 42. `@PostLoad` in a RESOURCE_LOCAL transaction
 
-Ví dụ thuần JPA:
+Pure JPA example:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1683,8 +1683,8 @@ try {
     Product product =
         em.find(Product.class, productId);
 
-    // Nếu Product được load: @PostLoad đã có
-    // cơ hội khởi tạo runtimeSummary.
+    // If Product was loaded: @PostLoad has had
+    // the chance to initialize runtimeSummary.
     String summary = product.getRuntimeSummary();
 
     tx.commit();
@@ -1698,17 +1698,17 @@ try {
 }
 ~~~
 
-### Callback có bắt buộc phải có transaction không?
+### Does a callback strictly require an active transaction?
 
-Không nên gắn một quy tắc đơn giản “PostLoad chỉ chạy khi `tx.begin()` được gọi” cho mọi môi trường. Một số read operations có thể load entity trong context mà transaction không active theo rules JPA/provider. Nhưng nếu callback cần một transaction để query/write thì đó lại là dấu hiệu **thiết kế callback sai trách nhiệm**.
+Do not attach a simplistic rule like "PostLoad only runs when `tx.begin()` is called" across all environments. Some read operations can load entities into a context without an active transaction under JPA/provider rules. However, if a callback needs a transaction in order to query or write, that is a sign of a **misplaced callback responsibility**.
 
-### Khi dùng JTA/Spring
+### When using JTA/Spring
 
-Không gọi `em.getTransaction()` đối với JTA-managed hoặc Spring-managed transactional EntityManager. Transaction do container/manager sở hữu; callback vẫn được provider gọi trong lifecycle load.
+Do not call `em.getTransaction()` on a JTA-managed or Spring-managed transactional EntityManager. Transactions are owned by the container/manager; callbacks are still invoked by the provider during the load lifecycle.
 
-## 43. Lỗi transaction và exception callback
+## 43. Transaction errors and callback exceptions
 
-Giả sử `@PostLoad` ném một unchecked exception. Controller có thể thấy lỗi ngay lúc `find()` hoặc lúc query materialization.
+Suppose `@PostLoad` throws an unchecked exception. The controller may see the error right at `find()` or during query materialization.
 
 ~~~text
 Service @Transactional
@@ -1723,50 +1723,50 @@ Service @Transactional
     +-- Transaction failure/rollback handling
 ~~~
 
-### Có nên catch rồi tiếp tục cùng transaction?
+### Should you catch it and continue in the same transaction?
 
-Không mặc định. Exception từ lifecycle callback có thể khiến load operation thất bại và transaction bị đánh dấu rollback-only tùy contract. Với nghiệp vụ cần toàn vẹn, rollback và xử lý tại service/controller boundary thường an toàn hơn việc cố tiếp tục trên context chưa rõ trạng thái.
+Not by default. An exception from a lifecycle callback can cause the load operation to fail and mark the transaction rollback-only per contract. For business flows requiring integrity, rolling back and handling at the service/controller boundary is usually safer than trying to continue on a context in an uncertain state.
 
-### Không làm logging “sửa” lỗi
+### Do not let logging "fix" errors
 
-Nếu callback có lỗi do data corruption, không nên catch-all rồi return DTO với state chưa khởi tạo mà không có contract. Chẩn đoán nguyên nhân và sửa dữ liệu/mapping/callback đúng nguồn.
+If a callback fails due to data corruption, do not catch-all and return a DTO with uninitialized state without a clear contract. Diagnose the cause and fix the data, mapping, or callback at the root.
 
-## 44. Test callback thực sự chạy khi entity được load
+## 44. Testing that the callback actually runs when an entity is loaded
 
-Một unit test:
+A unit test:
 
 ~~~java
 Product product = new Product(...);
 product.rebuildRuntimeSummary();
 ~~~
 
-chỉ test helper; nó **không chứng minh JPA đã gọi `@PostLoad`**.
+only tests the helper; it **does not prove JPA invoked `@PostLoad`**.
 
-Integration test nên tạo fixture đã commit và dùng **EntityManager mới** để load.
+An integration test should create a committed fixture and use a **fresh EntityManager** to load it.
 
-Quy trình:
+Procedure:
 
 ~~~text
 Phase 1:
-  EM_A mở transaction
+  EM_A opens transaction
   persist Product
   commit
   close EM_A
 
 Phase 2:
-  EM_B mới
+  Fresh EM_B
   find Product#ID
-  assert runtimeSummary được khởi tạo từ persistent state
+  assert runtimeSummary is initialized from persistent state
   close EM_B
 ~~~
 
-### Tại sao đóng EM_A?
+### Why close EM_A?
 
-Nếu Product vẫn managed trong EM_A sau `persist()`, gọi `find()` lại có thể chỉ trả managed instance và **không tạo lifecycle load**. Khi test PostLoad, phải buộc entity được hydrate vào một context mới.
+If Product remains managed in EM_A after `persist()`, calling `find()` again may just return the managed instance and **will not trigger a load lifecycle**. When testing PostLoad, you must force the entity to hydrate into a fresh context.
 
-## 45. Skeleton test với EntityManagerFactory
+## 45. Test skeleton with `EntityManagerFactory`
 
-Pseudocode theo style JUnit:
+JUnit-style pseudocode:
 
 ~~~java
 @Test
@@ -1791,18 +1791,18 @@ void postLoadInitializesRuntimeSummary() {
 }
 ~~~
 
-`persistFixtureProduct` là helper test tạo Product hợp lệ trong transaction riêng rồi commit, không phải API JPA built-in. Format kỳ vọng phải phù hợp `BigDecimal.toPlainString()` và dữ liệu fixture.
+`persistFixtureProduct` is a test helper that creates a valid Product in its own transaction and commits, not a built-in JPA API. Expected formatting must match `BigDecimal.toPlainString()` and the fixture data.
 
-### Điều nên kiểm tra thêm
+### Additional checks worth verifying
 
-- Runtime summary có giá trị sau load từ context mới.
-- Column database không chứa field transient.
-- Một entity mới chưa load được khởi tạo đúng qua constructor/domain methods.
-- Cập nhật price qua domain method không làm summary stale.
+- `runtimeSummary` is populated after loading from a fresh context.
+- Database columns do not contain the transient field.
+- A newly created, unloaded entity is properly initialized via constructor/domain methods.
+- Updating `price` through a domain method does not leave `runtimeSummary` stale.
 
-**Đây là kiểm thử behavior, không cần đếm số lần callback nếu use case không phụ thuộc count.**
+**This tests behavior; there is no need to count callback invocations if the use case does not depend on counts.**
 
-## 46. Test PostLoad khi refresh
+## 46. Testing PostLoad on refresh
 
 Fixture:
 
@@ -1811,20 +1811,20 @@ Product#10:
   price = 100000
 ~~~
 
-Luồng:
+Flow:
 
-1. EM_A load Product#10, summary phản ánh giá 100000.
-2. Một transaction **khác** cập nhật Product#10 thành 120000 rồi commit.
-3. EM_A gọi `refresh(product)` với điều kiện database isolation/transaction cho phép quan sát update mới.
-4. Kiểm tra price và summary của Product được cập nhật phù hợp.
+1. EM_A loads Product#10; summary reflects price 100000.
+2. A **different** transaction updates Product#10 to 120000 and commits.
+3. EM_A calls `refresh(product)` under database isolation/transaction rules that allow observing the new commit.
+4. Verify Product's price and summary update accordingly.
 
-### Ví dụ ý tưởng
+### Conceptual example
 
 ~~~java
 Product product =
     em.find(Product.class, productId);
 
-// Một writer khác đã commit giá mới.
+// Another writer has committed a new price.
 em.refresh(product);
 
 assertEquals(
@@ -1835,16 +1835,16 @@ assertTrue(
     product.getRuntimeSummary().contains("120000.00"));
 ~~~
 
-### Thận trọng
+### Cautions
 
-- Nếu transaction đang giữ snapshot cũ, refresh có thể không thấy commit mới.
-- Nếu shared cache/provider có cấu hình khác, test cần đặt fetch/cache hints thích hợp.
-- Không nên sửa Product chưa flush trước refresh rồi mong giữ thay đổi.
-- Không dùng cùng EntityManager cho writer bên ngoài và reader nếu cần kiểm tra concurrency thực.
+- If the active transaction holds an old snapshot, refresh may not see the new commit.
+- If shared cache/provider settings differ, tests must specify appropriate fetch/cache hints.
+- Do not modify Product without flushing before refresh and expect changes to be preserved.
+- Do not share the same EntityManager between the external writer and reader when testing real concurrency.
 
-## 47. Test L1: find() hai lần trong một context
+## 47. Testing L1: calling `find()` twice in one context
 
-Một bài test dùng identity:
+A test checking identity:
 
 ~~~java
 Product a = em.find(Product.class, productId);
@@ -1853,21 +1853,21 @@ Product b = em.find(Product.class, productId);
 assertSame(a, b);
 ~~~
 
-Mục tiêu là chứng minh **managed identity** được tái sử dụng.
+The goal is to prove **managed identity** is reused.
 
-### Có nên đếm callback đúng một lần?
+### Should you assert a callback count of exactly one?
 
-Nếu cần quan sát behavior với provider hiện tại, có thể thêm test-only instrumentation để ghi nhận callback. Nhưng một test dựa trên counter global có thể nhiễu khi fixture setup, query phụ hoặc test chạy song song.
+If you want to observe behavior with the current provider, you can add test-only instrumentation to record callbacks. However, tests relying on a global counter can be noisy when fixture setup, auxiliary queries, or parallel tests run.
 
-Điểm cần học là: **hai lời gọi find không đồng nghĩa hai load lifecycle events**.
+The lesson to learn is: **two `find` calls do not mean two load lifecycle events**.
 
-### Dùng callback counter như thế nào?
+### How to use a callback counter?
 
-Trong môi trường test cô lập có thể dùng listener ghi một event vào test recorder thread-confined. Tránh để static mutable counter trong entity production vì nó làm callback có side effects và khó kiểm thử song song.
+In an isolated test environment, a listener can record events into a thread-confined test recorder. Avoid static mutable counters in production entities, as they introduce side effects into callbacks and impede parallel testing.
 
-## 48. Test entity listener riêng
+## 48. Testing a separate entity listener
 
-Một entity sử dụng:
+An entity using:
 
 ~~~java
 @EntityListeners(ProductLoadListener.class)
@@ -1876,25 +1876,25 @@ public class Product {
 }
 ~~~
 
-Integration test phải kiểm tra listener được provider nhận diện từ annotation/mapping và gọi khi một Product được load.
+An integration test must verify that the listener is recognized by the provider from annotations/mappings and invoked when a Product is loaded.
 
-### Đừng chỉ gọi listener trực tiếp
+### Do not only call the listener directly
 
 ~~~java
 new ProductLoadListener().afterLoad(product);
 ~~~
 
-chỉ xác nhận logic trong method, **không xác nhận mapping `@EntityListeners` đã hoạt động**.
+only verifies the logic inside the method; **it does not verify that the `@EntityListeners` mapping works**.
 
-### Test nên phân tách
+### Tests should be separated
 
-- Unit test helper thuần túy (nhanh, không DB).
-- Integration test PostLoad wiring (EntityManagerFactory thật).
-- Integration test refresh/inheritance/cascade nếu business phụ thuộc behavior đó.
+- Unit tests for pure helpers (fast, no DB).
+- Integration tests for PostLoad wiring (real EntityManagerFactory).
+- Integration tests for refresh/inheritance/cascades if business behavior depends on them.
 
-## 49. Test inheritance và callback order
+## 49. Testing inheritance and callback order
 
-Nếu entity có:
+If an entity has:
 
 ~~~java
 @MappedSuperclass
@@ -1904,7 +1904,7 @@ abstract class BaseRecord {
 }
 ~~~
 
-và:
+and:
 
 ~~~java
 @Entity
@@ -1915,42 +1915,42 @@ class Product extends BaseRecord {
 }
 ~~~
 
-hãy tạo Product từ DB rồi kiểm tra state của từng callback.
+load Product from the DB and inspect the state produced by each callback.
 
-### Nếu business phụ thuộc thứ tự
+### If business behavior depends on order
 
-Một test có thể ghi lại thứ tự gọi trong một recorder test-only, nhưng nên đánh giá xem thiết kế có thể được đơn giản hóa để không phụ thuộc vào những bước initialization rời rạc hay không.
+A test can record invocation order in a test-only recorder, though you should evaluate whether the design can be simplified so it does not rely on fragmented initialization steps.
 
 ### Default listeners/XML
 
-Nếu persistence unit cấu hình default listeners qua XML, thêm integration test cho chúng và exclusion annotations tương ứng. Chỉ nhìn source Product không đủ thấy toàn bộ lifecycle pipeline.
+If the persistence unit configures default listeners via XML, add integration tests for them and their exclusion annotations. Reading Product's source alone is not enough to see the entire lifecycle pipeline.
 
-## 50. Test không làm thêm SQL ngoài ý muốn
+## 50. Testing that no unintended extra SQL is emitted
 
-Một callback sạch chỉ tính derived scalar field thường **không cần SELECT bổ sung**.
+A clean callback that only computes a derived scalar field normally **needs no extra SELECTs**.
 
-Test đo:
+Measurement test:
 
 ~~~text
 SELECT Product list (100 entities)
-  -> Product @PostLoad chạy khi load
-  -> Không phát thêm 100 SELECT Category/OrderLines
+  -> Product @PostLoad runs on load
+  -> Does NOT emit 100 extra SELECT Category/OrderLines
 ~~~
 
-### Cách quan sát
+### How to observe
 
-- Bật SQL logging trong môi trường test.
-- Dùng Hibernate Statistics nếu project dùng Hibernate.
-- Đo query count trước/sau khi thêm callback.
-- Thử query danh sách và query detail với các fetch plans khác nhau.
+- Enable SQL logging in the test environment.
+- Use Hibernate Statistics if the project uses Hibernate.
+- Measure query counts before/after adding the callback.
+- Test both list queries and detail queries with varying fetch plans.
 
-### Không chỉ đo happy path
+### Do not measure only the happy path
 
-Một callback có thể chạy tốt khi Product được find bằng PK nhưng gây N+1 khi dùng list query. Kiểm thử **access pattern đại diện**, không chỉ một entity.
+A callback may run fine when Product is found by PK yet trigger N+1 queries on a list query. Test **representative access patterns**, not just a single entity.
 
-## 51. Đồng bộ transient state khi entity bị thay đổi sau load
+## 51. Keeping transient state synchronized when an entity changes after load
 
-Đây là lỗi thiết kế phổ biến:
+This is a common design mistake:
 
 ~~~java
 @PostLoad
@@ -1963,9 +1963,9 @@ void changePrice(BigDecimal newPrice) {
 }
 ~~~
 
-Sau `changePrice()`, summary vẫn mang giá cũ.
+After `changePrice()`, `runtimeSummary` still holds the old price.
 
-### Cách A — Recompute trong mutation
+### Approach A — Recompute inside mutations
 
 ~~~java
 void changePrice(BigDecimal newPrice) {
@@ -1975,7 +1975,7 @@ void changePrice(BigDecimal newPrice) {
 }
 ~~~
 
-### Cách B — Computed getter
+### Approach B — Computed getter
 
 ~~~java
 public String getRuntimeSummary() {
@@ -1983,7 +1983,7 @@ public String getRuntimeSummary() {
 }
 ~~~
 
-### Cách C — Derived value trong DTO
+### Approach C — Derived value in DTO
 
 ~~~java
 ProductView view = new ProductView(
@@ -1995,32 +1995,32 @@ ProductView view = new ProductView(
 );
 ~~~
 
-Chọn theo số lượng use cases và chi phí phép tính. **@PostLoad không tự theo dõi và tính lại transient values khi fields bị dirty.**
+Choose based on the number of use cases and calculation cost. **`@PostLoad` does not automatically track and recompute transient values when fields become dirty.**
 
-## 52. Callback có phải luôn chạy sau mọi @PostUpdate?
+## 52. Does the callback always run after every `@PostUpdate`?
 
-Không. `@PostLoad` là **load/refresh** event, còn `@PostUpdate` là event liên quan update.
+No. `@PostLoad` is a **load/refresh** event, while `@PostUpdate` is an update-related event.
 
 ~~~text
 find Product
   -> PostLoad
 changePrice
 flush/commit
-  -> PreUpdate / PostUpdate theo lifecycle rules
-Không có lý do tự động PostLoad lần nữa chỉ do update.
+  -> PreUpdate / PostUpdate per lifecycle rules
+No reason for PostLoad to run again automatically solely because of an update.
 ~~~
 
-### Có nên thêm @PostUpdate để tính lại summary?
+### Should you add `@PostUpdate` to recompute the summary?
 
-Nếu mục tiêu là cập nhật transient summary ngay khi domain method sửa price, `@PostUpdate` có thể **quá muộn** (chỉ chạy lúc flush/update) và còn phụ thuộc operation có thực sự tạo update không. Domain method hoặc computed getter là giải pháp rõ hơn.
+If the goal is updating the transient summary right when a domain method modifies `price`, `@PostUpdate` can be **too late** (only running at flush/update) and also depends on whether the operation actually causes an update. A domain method or computed getter is a clearer solution.
 
-### @PostLoad + @PostUpdate cùng một method?
+### `@PostLoad` + `@PostUpdate` on one method?
 
-JPA cho phép một method được gắn nhiều lifecycle annotations trong những trường hợp phù hợp với signature, nhưng cần kiểm chứng mapping/version và tránh thiết kế phụ thuộc vào callback invocation ở mọi setter. Mục tiêu bài học vẫn là **xử lý sau load**, không dời business logic sang mọi lifecycle phase.
+JPA allows a method to bear multiple lifecycle annotations where compatible with the signature, though you must verify mapping/versioning and avoid designs relying on callback invocation on every setter. The focus of this lesson remains **handling post-load**, not shifting business logic into every lifecycle phase.
 
-## 53. Bulk JPQL và native SQL không kích hoạt PostLoad của entity chưa được load
+## 53. Bulk JPQL and native SQL do not trigger PostLoad on unloaded entities
 
-Ví dụ:
+Example:
 
 ~~~java
 int count = em.createQuery(
@@ -2031,9 +2031,9 @@ int count = em.createQuery(
     .executeUpdate();
 ~~~
 
-Đây là bulk update; JPA không cần load Product entity vào persistence context rồi gọi `@PostLoad` cho từng affected row.
+This is a bulk update; JPA does not need to load the Product entity into the persistence context and invoke `@PostLoad` for each affected row.
 
-Tương tự:
+Similarly:
 
 ~~~java
 em.createNativeQuery(
@@ -2042,15 +2042,15 @@ em.createNativeQuery(
   .executeUpdate();
 ~~~
 
-không đồng nghĩa JPA đã load Product#10.
+does not imply JPA loaded Product#10.
 
-### Hệ quả về state
+### State consequences
 
-Nếu một Product đang managed trước bulk UPDATE, nó có thể giữ state cũ và transient summary cũ sau bulk. Cần thiết kế `refresh()`, `clear()` hoặc context mới theo transaction semantics, không kỳ vọng bulk update tự gọi PostLoad để đồng bộ mọi entity.
+If a Product was already managed before the bulk UPDATE, it may retain old state and an old transient summary afterward. Design `refresh()`, `clear()`, or a fresh context per transaction semantics, rather than expecting bulk updates to call PostLoad to synchronize every entity.
 
-## 54. JSON deserialization không kích hoạt @PostLoad
+## 54. JSON deserialization does not trigger `@PostLoad`
 
-Controller nhận JSON:
+Controller receives JSON:
 
 ~~~json
 {
@@ -2060,78 +2060,78 @@ Controller nhận JSON:
 }
 ~~~
 
-Nếu Jackson tạo một Java Product/DTO từ JSON, đó không phải lifecycle event JPA load.
+If Jackson constructs a Java Product/DTO from JSON, that is not a JPA load lifecycle event.
 
-### Vì sao quan trọng?
+### Why does this matter?
 
-Nếu entity được khởi tạo từ HTTP request rồi `merge()` trực tiếp, các transient fields chỉ có trong @PostLoad có thể chưa được xây dựng. Quan trọng hơn, nhận entity trực tiếp từ client có thể làm lẫn authorization, version và field update semantics.
+If an entity is constructed from an HTTP request and passed directly to `merge()`, transient fields populated only in `@PostLoad` will not have been built. More importantly, accepting entities directly from clients blurs authorization, versioning, and field-update semantics.
 
-### Hướng tốt hơn
+### Better approach
 
-Nhận DTO request, validate, load entity managed qua JPA, áp domain method rõ. Đừng phụ thuộc vào callback để sửa state của một object được tạo từ JSON.
+Accept a request DTO, validate it, load the managed entity via JPA, and invoke explicit domain methods. Do not depend on callbacks to repair state on objects created from JSON.
 
-## 55. @PostLoad và serialization
+## 55. `@PostLoad` and serialization
 
-Khi trả entity trực tiếp ra JSON:
+When returning an entity directly as JSON:
 
 ~~~java
 return productRepository.findById(id).orElseThrow();
 ~~~
 
-serializer có thể truy cập getters, bao gồm getter của transient field và LAZY relationships, sau khi transaction đã đóng.
+the serializer may invoke getters—including getters of transient fields and LAZY relationships—after the transaction has closed.
 
-### PostLoad không giải quyết lazy serialization
+### PostLoad does not solve lazy serialization
 
-Không có nghĩa callback đã tải toàn bộ graph. Jackson có thể vẫn gây `LazyInitializationException` hoặc phát thêm SQL nếu OSIV còn mở.
+It does not mean the callback loaded the entire graph. Jackson can still throw `LazyInitializationException` or emit extra SQL if OSIV is open.
 
-### Hướng tốt hơn
+### Better approach
 
-Trong service:
+In the service:
 
-1. Query dữ liệu đúng use case.
-2. Map sang DTO rõ fields.
-3. Không expose associations hoặc internal transient state vô tình.
-4. Kết thúc transaction trước khi trả HTTP response theo architecture phù hợp.
+1. Query data tailored to the use case.
+2. Map to a DTO with explicit fields.
+3. Avoid accidentally exposing associations or internal transient state.
+4. End the transaction before returning the HTTP response per proper architecture.
 
-**Một entity callback không thay thế API response design.**
+**An entity callback does not replace API response design.**
 
-## 56. Performance: callback càng rộng càng cần nhỏ
+## 56. Performance: the broader a callback's reach, the smaller it must be
 
-Một callback chạy trên entity được load từ nhiều chỗ:
+A callback runs on an entity loaded from many places:
 
 ~~~text
 Product detail page:      1 Product
 Product list page:      100 Products
-Nightly export:      50.000 Products
-Data import compare: 200.000 Products
+Nightly export:      50,000 Products
+Data import compare: 200,000 Products
 ~~~
 
-Nếu mỗi `@PostLoad` tốn 1 ms CPU không cần thiết:
+If each `@PostLoad` wastes 1 ms of unnecessary CPU:
 
 ~~~text
-50.000 entities × 1 ms = 50 giây CPU cộng dồn
+50,000 entities × 1 ms = 50 seconds of cumulative CPU
 ~~~
 
-chưa tính network/SQL nếu callback thực hiện IO.
+not even counting network/SQL if the callback performs I/O.
 
-### Nguyên tắc tối ưu
+### Optimization principles
 
-- Không truy cập repository/remote services.
-- Không tạo object graph khổng lồ.
-- Không format theo locale/timezone của user nếu entity dùng chung nhiều contexts.
-- Không chuyển đổi dữ liệu lớn khi chỉ một số use cases cần.
-- Dùng DTO projection cho batch/reporting khi không cần entity lifecycle.
-- Nếu derived value đơn giản, computed getter có thể là lựa chọn tốt.
+- Do not access repositories or remote services.
+- Do not build huge object graphs.
+- Do not format per user locale/timezone if the entity is shared across contexts.
+- Do not run heavy data transformations when only a few use cases need them.
+- Use DTO projections for batch/reporting when entity lifecycle is unnecessary.
+- For simple derived values, a computed getter can be a good choice.
 
-Một callback nhỏ có thể ổn, nhưng callback được gọi **ngầm** có chi phí khó nhìn thấy hơn code service.
+A small callback may seem harmless, yet an **implicitly** invoked callback carries costs harder to see than service code.
 
-## 57. Thread-safety và EntityManager lifecycle
+## 57. Thread-safety and EntityManager lifecycle
 
-EntityManager thường **không thread-safe**. Một managed entity thuộc về persistence context đang xử lý; đừng dùng cùng EntityManager giữa các threads để mong callback chạy ổn định.
+`EntityManager` is normally **not thread-safe**. A managed entity belongs to the active persistence context; do not share the same EntityManager across threads expecting stable callback behavior.
 
-### Listener không nên lưu state mỗi request
+### Listeners should not store per-request state
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
 public class CounterListener {
@@ -2144,111 +2144,111 @@ public class CounterListener {
 }
 ~~~
 
-Biến `loadCount` không có contract rõ về concurrency/lifecycle; listener có thể được provider/container khởi tạo/chia sẻ theo cách khác mong đợi.
+`loadCount` has no clear concurrency/lifecycle contract; the listener can be instantiated/shared by the provider or container differently from what you expect.
 
-### Nếu cần metrics
+### If metrics are needed
 
-Đo SQL/cache/entity load statistics qua instrumentation ở tầng provider/observability. Nếu bắt buộc custom load metrics, cân nhắc service boundary và test concurrency/privacy, không gắn counter mutable tùy ý vào listener production.
+Measure SQL/cache/entity load statistics via instrumentation at the provider/observability layer. If custom load metrics are strictly required, consider the service boundary and test concurrency/privacy instead of putting arbitrary mutable counters on production listeners.
 
-## 58. Troubleshooting: PostLoad không chạy
+## 58. Troubleshooting: PostLoad does not run
 
-Một số nguyên nhân có thể:
+Possible causes:
 
-| Triệu chứng | Nguyên nhân cần xem xét |
+| Symptom | Cause to check |
 | --- | --- |
-| `new Product()` không chạy callback | Constructor không phải JPA load |
-| `persist(product)` không chạy PostLoad | Persist là lifecycle phase khác |
-| `find()` lần hai không chạy thêm | Product đã managed trong L1 |
-| Query DTO không gọi Product PostLoad | Không load managed Product |
-| Entity listener không được gọi | `@EntityListeners` thiếu/sai class/mapping |
-| Callback method có tham số trong entity | Sai signature |
-| Listener method không nhận entity param đúng | Sai signature hoặc mapping |
-| Callback static/final hoặc return type sai | Không portable/không hợp lệ |
-| Default listener không chạy | Exclusion annotation hoặc XML mapping |
-| Listener superclass không chạy | Inheritance/exclusion/override rules |
-| Cache USE cho load mà không thấy SELECT | L2 hit, không chứng minh callback không chạy |
-| `getReference()` không tạo SQL/callback ngay | Proxy chưa initialized |
-| Bulk JPQL UPDATE không gọi callback | Không load per-row entity |
-| Product detached từ JSON không có callback | Không phải JPA load |
-| Refresh không phản ánh giá mới | Isolation/cache/DB routing hoặc pending state |
-| Callback gọi LAZY collection rồi lỗi | Truy cập graph không phù hợp |
-| Callback làm UPDATE ngoài ý định | Sửa persistent mapped attributes |
-| Runtime summary sai sau setter | Derived transient không được recompute |
-| Callback lỗi làm query fail | Exception propagation/transaction |
+| `new Product()` does not run callback | Constructor is not a JPA load |
+| `persist(product)` does not run PostLoad | Persist is a different lifecycle phase |
+| Second `find()` does not run it again | Product is already managed in L1 |
+| DTO query does not call Product PostLoad | Does not load managed Products |
+| Entity listener is not called | Missing/wrong class/mapping in `@EntityListeners` |
+| Callback method in entity has a parameter | Invalid signature |
+| Listener method lacks proper entity param | Invalid signature or mapping |
+| Callback is static/final or wrong return type | Non-portable/invalid |
+| Default listener does not run | Exclusion annotation or XML mapping |
+| Superclass listener does not run | Inheritance/exclusion/override rules |
+| Cache USE loads without showing SELECT | L2 hit; does not prove callback didn't run |
+| `getReference()` produces no immediate SQL/callback | Proxy not yet initialized |
+| Bulk JPQL UPDATE does not invoke callback | Does not load entities per row |
+| Product detached from JSON lacks callback | Not a JPA load |
+| Refresh does not reflect new price | Isolation/cache/DB routing or pending state |
+| Callback calls LAZY collection and errors | Improper graph access |
+| Callback causes unintended UPDATE | Mutated persistent mapped attributes |
+| Runtime summary is wrong after setter | Derived transient value not recomputed |
+| Callback error fails the query | Exception propagation/transaction |
 
-### Cách chẩn đoán theo thứ tự
+### Step-by-step diagnosis
 
-1. Xác nhận instance được **JPA load vào persistence context** thực sự.
-2. Xác nhận mapping `@PostLoad` hoặc `@EntityListeners` đúng class/method.
-3. Kiểm tra first-level cache và việc entity đã managed chưa.
-4. Kiểm tra entity có được tạo từ DTO/JSON/constructor thay vì load không.
-5. Xem mapped superclass, default listeners và exclusions.
-6. Dùng integration test với EntityManagerFactory thực.
-7. Đo SQL/cache nếu behavior có vẻ liên quan hiệu năng.
+1. Confirm the instance was actually **loaded into a persistence context by JPA**.
+2. Confirm `@PostLoad` or `@EntityListeners` is mapped on the right class/method.
+3. Check the first-level cache and whether the entity was already managed.
+4. Check whether the entity was constructed from a DTO/JSON/constructor instead of loaded.
+5. Inspect mapped superclasses, default listeners, and exclusions.
+6. Run an integration test with a real `EntityManagerFactory`.
+7. Measure SQL/cache behavior if the issue appears performance-related.
 
-## 59. Quy trình thiết kế một PostLoad callback
+## 59. Process for designing a PostLoad callback
 
-Trước khi thêm `@PostLoad`:
+Before adding `@PostLoad`:
 
-1. Xác định **giá trị runtime** muốn khởi tạo sau load.
-2. Kiểm tra có thể dùng computed getter hay map DTO rõ ràng hơn không.
-3. Chỉ dùng các mapped scalar attributes chắc chắn có sẵn theo contract.
-4. Giữ callback **thuần túy, deterministic, nhanh và không IO**.
-5. Đặt field derived là `@Transient` nếu không muốn persist.
-6. Đảm bảo constructor tạo entity mới cũng khởi tạo đúng.
-7. Đảm bảo mọi domain mutations có thể thay đổi inputs sẽ cập nhật derived state.
-8. Không phụ thuộc HTTP user/session, external service hoặc repository.
-9. Không dùng callback để authorize hoặc phát business event.
-10. Nếu dùng listener, giữ listener stateless và signature đúng.
-11. Nếu dùng inheritance, hiểu default/superclass listener ordering và exclusions.
-12. Kiểm thử load trong EntityManager mới, refresh và list query có quan hệ LAZY.
-13. Đo query count để phát hiện N+1/hidden work.
-14. Ghi rõ behavior khi state được cache và khi entity đã managed.
+1. Identify the **runtime value** to initialize after load.
+2. Check whether a computed getter or DTO mapping would be clearer.
+3. Use only mapped scalar attributes guaranteed to be available per contract.
+4. Keep the callback **pure, deterministic, fast, and I/O-free**.
+5. Mark derived fields `@Transient` if they should not be persisted.
+6. Ensure constructors creating new entities also initialize them properly.
+7. Ensure all domain mutations capable of changing inputs update derived state.
+8. Do not depend on HTTP user/session, external services, or repositories.
+9. Do not use callbacks to authorize or emit business events.
+10. If using a listener, keep it stateless with the right signature.
+11. If using inheritance, understand default/superclass listener ordering and exclusions.
+12. Test loading in a fresh EntityManager, refreshing, and list queries with LAZY relationships.
+13. Measure query counts to detect N+1/hidden work.
+14. Document behavior when state is cached and when the entity is already managed.
 
-### Sơ đồ quyết định
+### Decision diagram
 
 ~~~text
-Có dữ liệu cần tính sau khi entity được load?
+Is there data to compute after the entity is loaded?
                      |
                      v
-Chỉ phục vụ một API/DTO?
+Does it serve only one API/DTO?
         |                      |
-       Có                    Không
+       Yes                     No
         |                      |
         v                      v
- Tính trong DTO          Có cần lưu runtime state
- projection/service?     trong entity không?
+ Compute in DTO          Need to store runtime state
+ projection/service?     inside the entity?
                                |
                       +--------+--------+
-                     Không              Có
+                     No                 Yes
                       |                  |
                       v                  v
-                Computed getter   Giá trị chỉ dùng scalar fields
-                                  và tính nhanh/thuần túy?
+                Computed getter   Uses only scalar fields
+                                  and fast/pure computation?
                                           |
                                 +---------+---------+
-                               Không               Có
-                                |                  |
-                                v                  v
-                       Chuyển về service      @Transient field
-                       /query rõ ràng          + @PostLoad
-                                                 |
-                                                 v
-                                       Constructor + domain methods
-                                       cũng phải giữ state nhất quán
+                               No                  Yes
+                                |                   |
+                                v                   v
+                       Move to explicit       @Transient field
+                       service/query          + @PostLoad
+                                                  |
+                                                  v
+                                        Constructor + domain methods
+                                        must also keep state consistent
 ~~~
 
-## 60. Bài tập thực hành
+## 60. Practice exercises
 
-### Bài 1 — Nhận diện lifecycle event
+### Exercise 1 — Identifying the lifecycle event
 
-Khi JPA provider load một Product lần đầu vào persistence context, annotation nào được dùng để chạy xử lý ngay sau sự kiện đó?
+When the JPA provider loads a Product into the persistence context for the first time, which annotation runs processing right after that event?
 
-**Gợi ý:** `@PostLoad`.
+**Hint:** `@PostLoad`.
 
-### Bài 2 — Chữ ký phương thức
+### Exercise 2 — Method signature
 
-Trong entity, phương thức sau đúng hay sai?
+Inside an entity, is the following method valid or invalid?
 
 ~~~java
 @PostLoad
@@ -2257,214 +2257,214 @@ public Product afterLoad(EntityManager em) {
 }
 ~~~
 
-**Gợi ý:** sai; entity callback cần `void`, không tham số, không dùng EM parameter.
+**Hint:** invalid; an entity callback requires `void`, no parameters, and no EM parameter.
 
-### Bài 3 — Listener class
+### Exercise 3 — Listener class
 
-Với `@EntityListeners(ProductLoadListener.class)`, listener method thường nhận tham số gì?
+With `@EntityListeners(ProductLoadListener.class)`, what parameter does the listener method normally accept?
 
-**Gợi ý:** entity instance đang nhận event, ví dụ `void afterLoad(Product product)`.
+**Hint:** the entity instance receiving the event, e.g., `void afterLoad(Product product)`.
 
-### Bài 4 — Two finds
+### Exercise 4 — Two finds
 
-Gọi `em.find(Product.class, 10L)` hai lần trên cùng EntityManager. Có chắc PostLoad được gọi hai lần không?
+`em.find(Product.class, 10L)` is called twice on the same EntityManager. Is PostLoad guaranteed to run twice?
 
-**Gợi ý:** không; L1 identity map thường trả cùng managed entity.
+**Hint:** no; the L1 identity map usually returns the same managed entity.
 
-### Bài 5 — Cache
+### Exercise 5 — Cache
 
-Không có SQL SELECT khi gọi find nhưng có một managed Product mới. PostLoad có thể liên quan không?
+No SQL SELECT occurs when calling `find`, yet a new managed Product is produced. Can PostLoad be involved?
 
-**Gợi ý:** có; entity có thể được hydrate từ shared cache.
+**Hint:** yes; the entity may have been hydrated from a shared cache.
 
-### Bài 6 — Refresh
+### Exercise 6 — Refresh
 
-`em.refresh(product)` có liên quan gì đến PostLoad?
+How does `em.refresh(product)` relate to PostLoad?
 
-**Gợi ý:** refresh là một lifecycle event sau đó PostLoad được gọi theo JPA semantics.
+**Hint:** refresh is a lifecycle event after which PostLoad is called per JPA semantics.
 
-### Bài 7 — Pending changes
+### Exercise 7 — Pending changes
 
-Sửa price trong entity nhưng chưa flush, rồi gọi refresh. Điều gì có thể xảy ra?
+Modify `price` in an entity without flushing, then call `refresh`. What may happen?
 
-**Gợi ý:** refresh có thể ghi đè thay đổi chưa flush bằng DB state.
+**Hint:** refresh can overwrite unflushed changes with DB state.
 
-### Bài 8 — DTO projection
+### Exercise 8 — DTO projection
 
-Một JPQL constructor projection chỉ trả `ProductDto`, có cần chạy Product.@PostLoad cho mỗi DTO không?
+A JPQL constructor projection returns only `ProductDto`; must `Product.@PostLoad` run for each DTO?
 
-**Gợi ý:** không; không load managed Product tương ứng.
+**Hint:** no; no corresponding managed Product is loaded.
 
-### Bài 9 — Constructor
+### Exercise 9 — Constructor
 
-Vì sao entity mới được `new` không thể phụ thuộc @PostLoad để xây displayName?
+Why can't a newly `new`'d entity depend on `@PostLoad` to build `displayName`?
 
-**Gợi ý:** chưa có JPA load event; constructor/domain method phải khởi tạo.
+**Hint:** no JPA load event has occurred; constructors/domain methods must initialize it.
 
-### Bài 10 — Derived state stale
+### Exercise 10 — Stale derived state
 
-PostLoad xây `summary = name + price`, sau đó setter đổi price. Summary có tự cập nhật không?
+PostLoad builds `summary = name + price`, then a setter changes `price`. Does `summary` update automatically?
 
-**Gợi ý:** không; recompute trong domain method hoặc computed getter.
+**Hint:** no; recompute inside the domain method or use a computed getter.
 
-### Bài 11 — Lazy association
+### Exercise 11 — Lazy association
 
-Một PostLoad gọi `order.getLines().size()` cho 1.000 Orders. Rủi ro gì?
+A PostLoad calls `order.getLines().size()` across 1,000 Orders. What is the risk?
 
-**Gợi ý:** N+1/hidden SQL và graph loading side effects.
+**Hint:** N+1/hidden SQL and graph-loading side effects.
 
-### Bài 12 — Service call
+### Exercise 12 — Service call
 
-Có nên inject repository rồi query Categories từ PostLoad của Product không?
+Should you inject a repository and query Categories from Product's PostLoad?
 
-**Gợi ý:** không phải thiết kế portable/đơn giản; chuyển query sang service/fetch plan.
+**Hint:** not a portable/simple design; move queries to services/fetch plans.
 
-### Bài 13 — Security
+### Exercise 13 — Security
 
-Có thể coi PostLoad kiểm tra `CurrentUser.tenantId()` là authorization đầy đủ không?
+Can PostLoad checking `CurrentUser.tenantId()` serve as complete authorization?
 
-**Gợi ý:** không; không chạy trên mọi access và phụ thuộc request context.
+**Hint:** no; it does not run on every access and depends on request context.
 
-### Bài 14 — External HTTP
+### Exercise 14 — External HTTP
 
-Vì sao gửi webhook trong @PostLoad có thể tạo 1.000 requests ngoài ý muốn?
+Why can sending a webhook inside `@PostLoad` generate 1,000 unintended requests?
 
-**Gợi ý:** callback được gọi khi nhiều entities được materialize từ một query.
+**Hint:** the callback is invoked as many entities are materialized from a single query.
 
-### Bài 15 — Persistent field mutation
+### Exercise 15 — Persistent field mutation
 
-PostLoad gọi `name = name.trim()` trên persistent field có rủi ro gì?
+What is the risk of PostLoad calling `name = name.trim()` on a persistent field?
 
-**Gợi ý:** dirty checking/UPDATE/version tăng ngoài ý muốn.
+**Hint:** unintended dirty checking, UPDATEs, and version increments.
 
-### Bài 16 — Transient vs JSON
+### Exercise 16 — Transient vs. JSON
 
-Một field có `@Transient` có chắc không xuất hiện trong JSON response không?
+Does a field annotated with `@Transient` definitely stay absent from JSON responses?
 
-**Gợi ý:** không; JPA mapping và JSON serializer là cơ chế khác nhau.
+**Hint:** no; JPA mapping and JSON serializers are separate mechanisms.
 
-### Bài 17 — Inheritance
+### Exercise 17 — Inheritance
 
-Callback trong `@MappedSuperclass` có thể liên quan đến load event của entity subclass không?
+Can a callback in a `@MappedSuperclass` participate in the load event of a subclass entity?
 
-**Gợi ý:** có; cần hiểu override và ordering rules.
+**Hint:** yes; you must understand override and ordering rules.
 
-### Bài 18 — Exclude annotations
+### Exercise 18 — Exclusion annotations
 
-`@ExcludeDefaultListeners` và `@ExcludeSuperclassListeners` dùng để điều khiển cái gì?
+What do `@ExcludeDefaultListeners` and `@ExcludeSuperclassListeners` control?
 
-**Gợi ý:** default/superclass listener application theo lifecycle rules; không đơn giản xóa mọi callback method.
+**Hint:** application of default/superclass listeners per lifecycle rules; they do not simply remove every callback method.
 
-### Bài 19 — Read-only transaction
+### Exercise 19 — Read-only transaction
 
-Entity được load trong `@Transactional(readOnly=true)`. Có chắc PostLoad bị tắt không?
+An entity is loaded in `@Transactional(readOnly=true)`. Is PostLoad guaranteed to be disabled?
 
-**Gợi ý:** không; read-only không tự vô hiệu hóa lifecycle callback.
+**Hint:** no; read-only does not automatically disable lifecycle callbacks.
 
-### Bài 20 — @PostConstruct
+### Exercise 20 — `@PostConstruct`
 
-`@PostConstruct` của Spring/CDI bean có phải JPA entity load event không?
+Is `@PostConstruct` from Spring/CDI beans a JPA entity load event?
 
-**Gợi ý:** không; dùng `jakarta.persistence.PostLoad` cho JPA entity lifecycle.
+**Hint:** no; use `jakarta.persistence.PostLoad` for the JPA entity lifecycle.
 
-### Bài 21 — Bulk UPDATE
+### Exercise 21 — Bulk UPDATE
 
-Một JPQL bulk UPDATE thay giá của 500 Product. Có bắt buộc gọi PostLoad cho 500 rows không?
+A JPQL bulk UPDATE changes prices for 500 Products. Must PostLoad run for those 500 rows?
 
-**Gợi ý:** không; bulk update không load entity per row.
+**Hint:** no; bulk updates do not load entities per row.
 
-### Bài 22 — Mapped field conversion
+### Exercise 22 — Mapped field conversion
 
-Khi chỉ muốn chuyển column code thành value object tương ứng, nên cân nhắc `AttributeConverter` hay PostLoad?
+When simply converting a column code into a corresponding value object, should you prefer `AttributeConverter` or PostLoad?
 
-**Gợi ý:** `AttributeConverter` đúng trách nhiệm mapping hơn.
+**Hint:** `AttributeConverter` is the right mapping responsibility.
 
-### Bài 23 — Business event
+### Exercise 23 — Business event
 
-Một đơn hàng được load bởi màn hình admin. Có nên từ PostLoad phát sự kiện `OrderConfirmed` không?
+An order is loaded on an admin screen. Should PostLoad emit an `OrderConfirmed` event?
 
-**Gợi ý:** không; load không phải hành động confirm.
+**Hint:** no; loading is not a confirmation action.
 
-### Bài 24 — Integration test
+### Exercise 24 — Integration test
 
-Vì sao cần đóng EntityManager sau persist fixture rồi mở context mới để test PostLoad?
+Why close the EntityManager after persisting a fixture and open a fresh context to test PostLoad?
 
-**Gợi ý:** entity persist vẫn managed ở context cũ, find có thể trả ngay instance cũ.
+**Hint:** the persisted entity remains managed in the old context, so `find` may return the old instance immediately.
 
-### Bài 25 — L1 và L2
+### Exercise 25 — L1 and L2
 
-Gọi `CacheRetrieveMode.BYPASS` lần hai trong cùng EntityManager có chắc làm PostLoad chạy lại không?
+Does calling `CacheRetrieveMode.BYPASS` a second time in the same EntityManager guarantee PostLoad runs again?
 
-**Gợi ý:** không; BYPASS chủ yếu áp dụng L2 chứ không bỏ L1.
+**Hint:** no; BYPASS primarily applies to L2, not bypassing L1.
 
-### Bài 26 — Callback exception
+### Exercise 26 — Callback exception
 
-Một callback ném unchecked exception khi load. Có thể chỉ log warning rồi mặc định transaction vẫn khỏe không?
+A callback throws an unchecked exception during load. Can you just log a warning and assume the transaction is still healthy?
 
-**Gợi ý:** không; load có thể thất bại/transaction rollback-only, cần xử lý đúng boundary.
+**Hint:** no; the load may fail or the transaction become rollback-only, requiring proper boundary handling.
 
-### Bài 27 — Performance
+### Exercise 27 — Performance
 
-Một callback tốn 2 ms CPU và 50.000 entities được load trong export. Tổng chi phí callback là bao nhiêu?
+A callback takes 2 ms of CPU and 50,000 entities are loaded in an export. What is the total callback cost?
 
-**Gợi ý:** 100 giây CPU cộng dồn, chưa tính IO/overhead.
+**Hint:** 100 seconds of cumulative CPU, before I/O or overhead.
 
-### Bài 28 — Test count
+### Exercise 28 — Test count
 
-Tại sao chỉ assert callback counter từ một query duy nhất có thể gây sai nhận định?
+Why can asserting a callback counter from a single query lead to wrong conclusions?
 
-**Gợi ý:** entities có thể đã managed, JOIN rows trùng, L2/cache/fixtures ảnh hưởng.
+**Hint:** entities may already be managed, JOIN rows duplicate, and L2/caches/fixtures affect counts.
 
-### Bài 29 — EntityGraph
+### Exercise 29 — EntityGraph
 
-`@PostLoad` có bảo đảm mọi LAZY association đã được load trước khi callback chạy không?
+Does `@PostLoad` guarantee all LAZY associations have loaded before the callback runs?
 
-**Gợi ý:** không; dùng fetch plan/service logic khi cần graph.
+**Hint:** no; use fetch plans/service logic when the graph is needed.
 
-### Bài 30 — Quyết định kiến trúc
+### Exercise 30 — Architectural decision
 
-Một Product cần hiển thị chuỗi `name + price` duy nhất ở một endpoint. Có nhất thiết phải dùng PostLoad không?
+A Product needs to display `name + price` at only one endpoint. Is PostLoad strictly necessary?
 
-**Gợi ý:** không; computed getter hoặc DTO mapper có thể rõ ràng hơn.
+**Hint:** no; a computed getter or DTO mapper may be clearer.
 
-## 61. Bảng ghi nhớ nhanh
+## 61. Quick reference table
 
-| Câu hỏi | Quy tắc |
+| Question | Rule |
 | --- | --- |
-| Hook sau khi JPA tải entity là gì? | `@PostLoad` |
-| Hook thuộc package nào? | `jakarta.persistence` (Jakarta Persistence 3.x) |
+| What is the hook after JPA loads an entity? | `@PostLoad` |
+| Which package does it belong to? | `jakarta.persistence` (Jakarta Persistence 3.x) |
 | Entity callback signature? | `void method()` |
 | Listener callback signature? | `void method(EntityType entity)` |
-| Được khai báo trong mapped superclass? | Có, theo lifecycle inheritance rules |
-| Entity đã managed, find lại? | Thường không tạo load/callback mới |
-| Load từ second-level cache? | Có thể có PostLoad dù không SQL SELECT |
-| `EntityManager.refresh()`? | Load lại managed entity, PostLoad theo lifecycle rules |
-| Callback chạy khi `new Entity()`? | Không |
-| Callback chạy chỉ vì `persist()`? | Không, đó là phase khác |
-| JPQL DTO projection? | Không mặc định load entity/không đòi PostLoad |
-| `getReference()`? | Proxy reference chưa chắc đã load state |
-| Có nên query trong callback? | Không cho portable, dễ N+1/re-entrant |
-| Có nên sửa persistent fields? | Tránh để không dirty/update ngoài ý muốn |
-| Derived state không persist? | `@Transient` |
-| Derived state sau setter có tự mới? | Không; recompute hoặc computed getter |
-| `@PostConstruct` có tương đương? | Không |
-| `@EntityListeners` để làm gì? | Tách callback vào listener class |
-| Listener nên lưu mutable state? | Không, nên stateless |
-| Callback là authorization hook? | Không |
-| Callback là business event? | Không |
-| Callback gửi HTTP/email? | Không nên |
-| Exception trong callback? | Có thể làm load/transaction thất bại |
-| L1 clear có làm PostLoad có cơ hội chạy lại? | Có khi load lại, nhưng clear có tác động khác |
-| L2 BYPASS có buộc reload managed entity? | Không |
-| Test đúng? | Persist fixture, EntityManager mới, load thật |
-| Performance? | Giữ callback nhỏ, không IO/lazy graph |
+| Allowed in a mapped superclass? | Yes, per lifecycle inheritance rules |
+| Entity already managed, `find` again? | Usually does not trigger a new load/callback |
+| Load from second-level cache? | May trigger PostLoad even without a SQL SELECT |
+| `EntityManager.refresh()`? | Reloads managed entity; PostLoad runs per lifecycle rules |
+| Does callback run on `new Entity()`? | No |
+| Does callback run just from `persist()`? | No, that is a different phase |
+| JPQL DTO projection? | Does not load managed entities / does not require PostLoad by default |
+| `getReference()`? | Proxy reference may not have loaded state yet |
+| Should you query inside the callback? | Avoid for portability; risks N+1 and re-entrancy |
+| Should you mutate persistent fields? | Avoid so you do not cause unintended dirty/updates |
+| Non-persisted derived state? | `@Transient` |
+| Does derived state auto-update after setters? | No; recompute or use a computed getter |
+| Is `@PostConstruct` equivalent? | No |
+| What is `@EntityListeners` for? | Separating callbacks into a listener class |
+| Should listeners hold mutable state? | No, keep them stateless |
+| Is the callback an authorization hook? | No |
+| Is the callback a business event? | No |
+| Should callbacks send HTTP/emails? | Avoid |
+| Exception in callback? | Can fail the load/transaction |
+| Does L1 `clear` give PostLoad a chance to run again? | Yes on reload, though `clear` has other side effects |
+| Does L2 BYPASS force reloading a managed entity? | No |
+| Proper test? | Persist fixture, fresh EntityManager, perform real load |
+| Performance? | Keep callback small, no I/O or lazy graph traversal |
 
-## Kết luận
+## Conclusion
 
-**`@PostLoad` là callback chuẩn của JPA để xử lý sự kiện sau khi một entity được tải vào persistence context hoặc được refresh.** Callback có thể nằm trực tiếp trong entity/mapped superclass hoặc trong class được đăng ký qua `@EntityListeners`. Nó phù hợp nhất với việc **khởi tạo một lượng nhỏ trạng thái `@Transient`, thuần túy và có thể xác định từ các persistent attributes đã được nạp**.
+**`@PostLoad` is JPA's standard callback for handling events after an entity is loaded into a persistence context or refreshed.** Callbacks can reside directly in an entity/mapped superclass or in a class registered via `@EntityListeners`. It is best suited for **initializing a small amount of pure `@Transient` state determinable from loaded persistent attributes**.
 
-Điều cần nhớ là **load lifecycle khác với gọi phương thức Java và khác với SQL SELECT**. Một `EntityManager` có first-level identity map; entity đã managed có thể được trả lại mà không tạo load mới. Provider cũng có thể phục vụ state từ shared cache; ngược lại, một query DTO hoặc bulk update không nhất thiết tạo managed entities. Khi `refresh()`, JPA có thể gọi PostLoad lại nhưng đồng thời thay đổi persistent state trong RAM theo database và transaction visibility.
+Keep in mind that **load lifecycle differs from Java method calls and differs from SQL SELECT**. An `EntityManager` maintains a first-level identity map; an already-managed entity may be returned without triggering a new load. A provider can also serve state from a shared cache; conversely, a DTO query or bulk update does not necessarily produce managed entities. On `refresh()`, JPA may invoke PostLoad again while replacing in-memory persistent state according to database and transaction visibility.
 
-Hãy **tránh biến PostLoad thành một service ẩn**: không query repository, không fetch LAZY graph tùy tiện, không gửi thông báo, không ủy quyền truy cập, không thay đổi persistent columns chỉ vì entity được đọc. Nếu derived state phải đổi cùng setter, hãy tính lại bằng domain method hoặc computed getter; nếu chỉ phục vụ API, DTO mapper thường rõ hơn. Cuối cùng, kiểm thử bằng **EntityManager thực, context mới và những fetch patterns đại diện** để xác nhận event wiring, behavior khi refresh và chi phí SQL.
+**Avoid turning PostLoad into a hidden service**: do not query repositories, traverse LAZY graphs arbitrarily, send notifications, enforce access authorization, or mutate persistent columns simply because an entity was read. If derived state must update alongside setters, recompute it via domain methods or computed getters; if it serves only an API response, a DTO mapper is usually clearer. Finally, test with **a real EntityManager, fresh contexts, and representative fetch patterns** to verify event wiring, refresh behavior, and SQL cost.
 
-Nguyên tắc thực hành là **dùng `@PostLoad` cho khởi tạo runtime state nhỏ và deterministic, dùng transaction/service cho nghiệp vụ, và dùng query/DTO/fetch plan cho nhu cầu dữ liệu cụ thể**. Ranh giới đó giúp lifecycle callback hữu ích mà không làm thay đổi ngầm tính nhất quán hoặc hiệu năng của lớp persistence.
+The practical rule is to **use `@PostLoad` for small, deterministic runtime state initialization, use transactions/services for business logic, and use queries/DTOs/fetch plans for specific data needs**. That boundary keeps lifecycle callbacks helpful without silently altering consistency or performance at the persistence layer.

@@ -1,84 +1,84 @@
-# Thông điệp mất hoặc hết hạn do delivery mode, subscription hay chính sách DROP
+# Missing or Expired Messages Due to Delivery Mode, Subscriptions, or DROP Policies
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** Apache ActiveMQ Classic và Artemis trong Java/JMS; điều tra message không tới consumer, biến mất sau restart, không được route do subscription, bị loại bởi resource policy hoặc hết hạn trước dispatch.  
-> **Mục tiêu:** Lần theo logical event từ producer tới broker, queue/subscription và consumer; phân biệt non-persistent delivery, non-durable topic subscription, selector/no-route, TTL expiration và các chính sách DROP; kết luận bằng event ID và trạng thái broker.
+> **Chapter:** Troubleshooting  
+> **Scope:** Apache ActiveMQ Classic and Artemis in Java/JMS; investigating messages not reaching consumers, disappearing after restarts, not routing due to subscriptions, discarded by resource policies, or expiring before dispatch.  
+> **Goal:** Trace a logical event from producer to broker, queue/subscription, and consumer; distinguish non-persistent delivery, non-durable topic subscriptions, selectors/no-route, TTL expiration, and DROP policies; conclude using event IDs and broker state.
 
-## 1. “Producer gửi thành công nhưng consumer không thấy” chưa đủ để kết luận broker làm mất message
+## 1. "Producer Sent Successfully, Consumer Sees Nothing" Does Not Prove the Broker Lost Messages
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Producer gửi **NON_PERSISTENT**; broker không cam kết khôi phục message sau crash/restart.
-- Producer gửi vào topic nhưng subscriber là **non-durable** hoặc offline; topic không giữ bản sao cho subscriber chưa tồn tại.
-- Durable subscription được tạo với **clientID**, subscription name hoặc selector khác lần trước.
-- Artemis topic address không có multicast queue/subscription phù hợp; message không có queue đích để route.
-- Queue/address có **purge-on-no-consumers**, auto-delete hoặc lifecycle policy làm xóa dữ liệu khi consumer disconnect.
-- Message đã hết **JMSExpiration**; broker loại bỏ hoặc chuyển tới expiry destination.
-- Artemis address đầy và **address-full-policy=DROP**, **page-full-policy=DROP** hoặc **disk-full-policy=DROP** đang có hiệu lực.
-- Classic producer flow control, async send, store/memory/temp usage làm producer block, timeout hoặc không nhận confirmation như ứng dụng giả định.
-- Message vẫn tồn tại nhưng selector, **noLocal**, acknowledgment, transaction hoặc destination name khiến consumer không nhận được nó.
+- Producer sent **NON_PERSISTENT**; the broker does not guarantee message survival across crashes/restarts.
+- Producer sent to a topic, yet the subscriber is **non-durable** or offline; topics do not retain copies for non-existent subscribers.
+- Durable subscription was created with a different **clientID**, subscription name, or selector than before.
+- Artemis topic address lacks a matching multicast queue/subscription; the message has no target queue to route to.
+- Queue/address has **purge-on-no-consumers**, auto-delete, or a lifecycle policy clearing data when consumers disconnect.
+- Message exceeded **JMSExpiration**; the broker dropped it or moved it to an expiry destination.
+- Artemis address is full and **address-full-policy=DROP**, **page-full-policy=DROP**, or **disk-full-policy=DROP** is active.
+- Classic producer flow control, async sends, or store/memory/temp usage caused the producer to block, time out, or miss confirmations the application assumed existed.
+- Message still exists, yet selectors, **noLocal**, acknowledgments, transactions, or destination names prevent the consumer from receiving it.
 
-Điều tra theo chuỗi:
+Investigate sequentially:
 
 ```mermaid
 flowchart TD
-    P["Producer tạo message"] --> S["send() / commit()"]
-    S --> A{"Broker đã nhận và xác nhận?"}
-    A -->|"Không rõ / exception"| U["Kiểm tra timeout, async send,<br/>transaction outcome"]
-    A -->|"Có confirmation"| R["Broker route tới destination"]
-    R --> Q{"Có queue/subscription phù hợp?"}
-    Q -->|"Không"| N["No route / topic không có subscriber"]
-    Q -->|"Có"| D{"Persistent message + durable queue/subscription?"}
-    D -->|"Không"| V["Chỉ tồn tại khi runtime/subscription active"]
-    D -->|"Có"| X{"TTL còn hiệu lực và không DROP?"}
-    X -->|"Không"| E["Expiry / DROP / policy loại bỏ"]
-    X -->|"Có"| C["Consumer, selector, ack/transaction"]
-    C --> F{"Đã commit/ack?"}
-    F -->|"Có"| DONE["Message đã được xử lý/loại khỏi queue"]
-    F -->|"Không"| RETRY["Pending / delivering / redelivery"]
+    P["Producer creates message"] --> S["send() / commit()"]
+    S --> A{"Did broker receive and confirm?"}
+    A -->|"Unclear / exception"| U["Check timeouts, async sends,<br/>transaction outcome"]
+    A -->|"Confirmed"| R["Broker routes to destination"]
+    R --> Q{"Matching queue/subscription exists?"}
+    Q -->|"No"| N["No route / topic has no subscriber"]
+    Q -->|"Yes"| D{"Persistent message + durable queue/subscription?"}
+    D -->|"No"| V["Exists only while runtime/subscription active"]
+    D -->|"Yes"| X{"TTL valid and not DROP?"}
+    X -->|"No"| E["Expiry / DROP / policy discarded"]
+    X -->|"Yes"| C["Consumer, selector, ack/transaction"]
+    C --> F{"Committed/acked?"}
+    F -->|"Yes"| DONE["Message processed/removed from queue"]
+    F -->|"No"| RETRY["Pending / delivering / redelivery"]
 ```
 
-Một lần send không phải bằng chứng consumer đã xử lý. Producer không nhận exception cũng chưa chứng minh message đã route tới **subscription mong muốn**, còn hạn và vẫn nằm trong queue.
+A single `send()` call is not proof a consumer processed it. Even no exception on the producer does not prove the message routed to the **intended subscription**, has not expired, and remains in the queue.
 
-## 2. Thu thập bằng chứng trước khi thay cấu hình
+## 2. Collect Evidence Before Changing Configuration
 
-Chọn một message đại diện và thu thập các trường ở producer, broker và consumer:
+Pick one representative message and gather fields across producer, broker, and consumer:
 
-| Trường | Nguồn | Câu hỏi cần trả lời |
+| Field | Source | Question to answer |
 |---|---|---|
-| **eventId** | Application property | Logical event nào đang được điều tra? |
-| **JMSMessageID** | JMS provider sau send | Provider đã gán ID cho lần gửi nào? |
-| **JMSCorrelationID** | JMS header | Message thuộc request/workflow nào? |
-| Destination | Producer và broker | Đã gửi đúng queue/topic/address chưa? |
-| **JMSDeliveryMode** | Producer/consumer | Persistent hay non-persistent? |
-| **JMSExpiration** | JMS header | Message còn hạn tại thời điểm điều tra không? |
-| **JMSRedelivered**, **JMSXDeliveryCount** | Consumer/provider | Có delivery trước đó hoặc rollback không? |
-| Client ID + subscription name | Subscriber | Có đang attach đúng durable subscription không? |
-| Selector, **noLocal** | Consumer config | Message có đủ điều kiện lọt qua filter không? |
-| Send/commit result | Producer | Send đã commit hay outcome còn UNKNOWN? |
-| Queue depth, delivering, expiry/DLQ counts | Broker | Message đang pending, in-flight, expired hay đã route nơi khác? |
+| **eventId** | Application property | Which logical event is under investigation? |
+| **JMSMessageID** | JMS provider after send | Which send attempt ID did the provider assign? |
+| **JMSCorrelationID** | JMS header | Which request/workflow does the message belong to? |
+| Destination | Producer and broker | Was it sent to the right queue/topic/address? |
+| **JMSDeliveryMode** | Producer/consumer | Persistent or non-persistent? |
+| **JMSExpiration** | JMS header | Is the message still valid at investigation time? |
+| **JMSRedelivered**, **JMSXDeliveryCount** | Consumer/provider | Were there prior deliveries or rollbacks? |
+| Client ID + subscription name | Subscriber | Is it attached to the right durable subscription? |
+| Selector, **noLocal** | Consumer config | Does the message pass the filter criteria? |
+| Send/commit result | Producer | Did send commit or is outcome UNKNOWN? |
+| Queue depth, delivering, expiry/DLQ counts | Broker | Is it pending, in-flight, expired, or routed elsewhere? |
 
-**Dùng eventId làm khóa đối soát nghiệp vụ.** JMSMessageID có thể thay đổi khi producer gửi lại hoặc bridge/redrive tạo message mới. Đừng chỉ tìm theo message ID rồi kết luận event chưa từng được gửi.
+**Use `eventId` as the business reconciliation key.** `JMSMessageID` can change when producers resend or bridges/redrives create new messages. Do not search solely by message ID and conclude the event was never sent.
 
-### 2.1. Xác định chính xác broker, client và protocol
+### 2.1. Pinpoint the exact broker, client, and protocol
 
-Ghi lại broker/product/version, client artifact/version, JMS namespace (javax.jms hay jakarta.jms), protocol, destination type, routing type, persistence store, delivery mode, TTL, transaction mode, async-send options và subscription identity. Không áp cấu hình Classic sang Artemis chỉ vì cả hai đều cung cấp JMS API.
+Record broker/product/version, client artifact/version, JMS namespace (`javax.jms` vs. `jakarta.jms`), protocol, destination type, routing type, persistence store, delivery mode, TTL, transaction mode, async-send options, and subscription identity. Never apply Classic configurations to Artemis simply because both expose JMS APIs.
 
-## 3. Delivery mode: persistent và non-persistent
+## 3. Delivery Mode: Persistent vs. Non-Persistent
 
-JMS định nghĩa hai delivery modes:
+JMS defines two delivery modes:
 
-| Delivery mode | Ý nghĩa | Sau broker restart/crash |
+| Delivery mode | Meaning | Across broker restart/crash |
 |---|---|---|
-| **PERSISTENT** | Provider phải lưu message bền vững theo semantics của broker/store | Có thể phục hồi nếu destination/store và broker persistence đúng, send/transaction đã được xác nhận |
-| **NON_PERSISTENT** | Không yêu cầu provider lưu bền vững | Không có cam kết message còn sau broker failure/restart |
+| **PERSISTENT** | Provider must store the message durably per broker/store semantics | Recoverable if destination/store and broker persistence are sound and send/transaction was confirmed |
+| **NON_PERSISTENT** | Provider is not required to store durably | No guarantee messages survive broker failure/restart |
 
-JMS producer mặc định dùng PERSISTENT nếu ứng dụng không đổi delivery mode. Tuy nhiên, delivery mode có thể được thay ở cấp producer hoặc từng lần send:
+JMS producers default to `PERSISTENT` unless overridden. However, delivery mode can be changed at the producer level or per send call:
 
 ```java
 producer.setDeliveryMode(jakarta.jms.DeliveryMode.NON_PERSISTENT);
 
-// Override cho riêng message:
+// Override per message:
 producer.send(
     message,
     jakarta.jms.DeliveryMode.NON_PERSISTENT,
@@ -87,22 +87,22 @@ producer.send(
 );
 ```
 
-Nếu producer/framework có cấu hình ở nơi khác, đọc message.getJMSDeliveryMode() ở consumer hoặc message browser để xác nhận mode thực tế; đừng suy từ tên method hay default.
+If producers or frameworks configure this elsewhere, read `message.getJMSDeliveryMode()` on a consumer or message browser to confirm the effective mode rather than assuming from method names or defaults.
 
-### 3.1. Persistent vẫn cần destination bền vững và broker store
+### 3.1. Persistent still requires durable destinations and a broker store
 
-Để kỳ vọng message sống qua restart, phải đồng thời kiểm tra:
+To expect survival across restarts, verify all of the following together:
 
-1. Producer gửi PERSISTENT.
-2. Queue đích là durable, hoặc topic có durable subscription đang tồn tại.
-3. Broker persistence/store được bật và hoạt động bình thường.
-4. Transaction producer đã commit nếu dùng transacted Session.
-5. Broker đã xử lý send theo confirmation semantics mà ứng dụng dựa vào.
-6. Message chưa bị expire, purge, DROP, ack hoặc quản trị viên xóa.
+1. Producer sends `PERSISTENT`.
+2. Target queue is durable, or topic has an existing durable subscription.
+3. Broker persistence/store is enabled and healthy.
+4. Producer transaction committed if using a transacted `Session`.
+5. Broker processed the send under the confirmation semantics the app relies on.
+6. Message has not expired, been purged, dropped, ACKed, or deleted by an administrator.
 
-PERSISTENT không thể biến một non-durable topic subscription thành durable subscription. Nó cũng không tự tạo queue/subscription để lưu bản sao cho subscriber sẽ được tạo trong tương lai.
+`PERSISTENT` cannot turn a non-durable topic subscription into a durable subscription. Nor does it auto-create queues/subscriptions to hold copies for future subscribers.
 
-### 3.2. Producer gửi persistent và commit rõ ràng
+### 3.2. Persistent producer with explicit commit
 
 ```java
 import jakarta.jms.Connection;
@@ -155,23 +155,23 @@ public final class ReliablePublisher {
 }
 ```
 
-Nếu commit ném exception vì kết nối đứt, outcome có thể là **UNKNOWN**: broker có thể đã commit nhưng confirmation không về producer. Retry cùng logical event phải giữ eventId và consumer phải idempotent. Không tạo eventId mới mỗi lần retry rồi đếm thành event khác.
+If `commit` throws due to a dropped connection, the outcome may be **UNKNOWN**: the broker may have committed while confirmation never returned to the producer. Retrying the same logical event must preserve `eventId`, and consumers must be idempotent. Do not generate a new `eventId` per retry and count them as distinct events.
 
-### 3.3. Classic: async send có thể làm producer không nhận được feedback
+### 3.3. Classic: async sends can deprive producers of feedback
 
-ActiveMQ Classic thường gửi non-persistent messages theo đường asynchronous. Producer có thể return mà không đợi broker acknowledgment cho từng message; khi resource limit bị vượt, producer không nhất thiết nhận được lỗi ngay. Classic cung cấp ProducerWindowSize hoặc alwaysSyncSend để kiểm soát feedback của async producer.
+ActiveMQ Classic often sends non-persistent messages asynchronously. Producers can return without waiting for per-message broker acknowledgments; when resource limits are exceeded, the producer might not receive an immediate error. Classic provides `ProducerWindowSize` or `alwaysSyncSend` to control async producer feedback.
 
-Với persistent messages, synchronous send thường chờ producer acknowledgment từ broker; nhưng useAsyncSend có thể thay đổi hành vi. Khi điều tra:
+For persistent messages, synchronous sends usually wait for broker acknowledgments, yet `useAsyncSend` can alter this behavior. When investigating:
 
-- Kiểm tra connection factory có useAsyncSend hay không.
-- Kiểm tra ProducerWindowSize hoặc alwaysSyncSend nếu cần feedback.
-- Đối chiếu thời điểm send return với broker log/store/queue state.
-- Xác nhận producer transaction đã commit hay bị rollback.
-- Phân loại send timeout thành FAILED hoặc UNKNOWN; không tự coi timeout là chắc chắn chưa được gửi.
+- Check whether the connection factory sets `useAsyncSend`.
+- Check `ProducerWindowSize` or `alwaysSyncSend` if feedback is needed.
+- Correlate send return timestamps with broker logs/store/queue state.
+- Confirm whether the producer transaction committed or rolled back.
+- Classify send timeouts as FAILED or UNKNOWN; never assume timeout guarantees not-sent.
 
-### 3.4. Artemis: message durable và queue durable
+### 3.4. Artemis: durable messages and durable queues
 
-Artemis map JMS Queue sang address với một Anycast queue. Đối với durable recovery, message cần durable/persistent và queue cần durable. Nếu queue được cấu hình durable="false", không thể dựa vào persistent delivery mode để biến queue thành durable.
+Artemis maps a JMS Queue to an address with an Anycast queue. For durable recovery, both the message must be durable/persistent and the queue must be durable. If the queue is configured with `durable="false"`, persistent delivery mode cannot make the queue durable.
 
 ```xml
 <addresses>
@@ -183,28 +183,28 @@ Artemis map JMS Queue sang address với một Anycast queue. Đối với durab
 </addresses>
 ```
 
-Đây là fragment trong broker.xml; ghép vào phần addresses hiện có. Kiểm tra queue thực tế qua management API, vì auto-create hoặc deployment có thể tạo queue với thuộc tính khác dự kiến.
+This is a `broker.xml` fragment; merge into the existing `addresses` section. Verify actual queue settings via the management API, since auto-create or deployment descriptors may create queues with unexpected attributes.
 
-## 4. Topic subscription: persistent message không cứu được subscriber non-durable
+## 4. Topic Subscriptions: Persistent Messages Cannot Save Non-Durable Subscribers
 
-### 4.1. Queue và Topic có quy tắc lưu giữ khác nhau
+### 4.1. Queues and Topics have different retention rules
 
-| Mô hình | Khi consumer offline | Ai nhận message? |
+| Model | When consumer is offline | Who receives the message? |
 |---|---|---|
-| Durable Queue | Message vẫn pending trong durable queue nếu persistent và chưa hết hạn | Consumer phù hợp kế tiếp |
-| Non-durable Topic subscription | Không giữ bản sao cho subscriber khi subscriber không active | Chỉ subscriber active tại thời điểm publish |
-| Durable Topic subscription | Giữ một bản sao cho subscription khi subscriber offline, nếu message persistent | Đúng subscription identity khi reconnect |
-| Artemis Topic address không có subscription queue | Không có queue multicast để route | Message có thể bị drop vì không có route |
+| Durable Queue | Messages stay pending in durable queue if persistent and unexpired | Next eligible consumer |
+| Non-durable Topic subscription | Retains no copy while subscriber is inactive | Only subscribers active at publish time |
+| Durable Topic subscription | Retains a copy per subscription while offline, if message is persistent | Exact subscription identity upon reconnect |
+| Artemis Topic address with no subscription queue | No multicast queue to route to | Messages may be dropped due to no route |
 
-Với Topic, mỗi subscription có một bản sao logic riêng. Nếu có ba durable subscribers thì broker cần giữ message cho từng subscription tới khi từng subscriber xử lý/ack hoặc message hết hạn.
+With Topics, every subscription gets its own logical copy. Three durable subscribers require the broker to retain messages for each subscription until each processes/ACKs or expires.
 
-### 4.2. Classic durable topic subscription cần client ID và subscription name ổn định
+### 4.2. Classic durable topic subscriptions need stable client ID and subscription name
 
-Trong JMS, durable subscription được nhận diện bằng cặp client ID của Connection và subscription name. Khi ứng dụng restart, phải reconnect bằng cùng hai giá trị để gắn lại đúng subscription. Nếu đổi một trong hai, ứng dụng có thể tạo subscription khác và nhìn thấy queue trống, trong khi message cũ vẫn nằm ở subscription cũ.
+In JMS, a durable subscription is identified by the pair of Connection `clientID` and subscription name. Upon application restart, it must reconnect with both exact values to reattach to the same subscription. Changing either can create a brand-new subscription showing an empty queue while old messages remain stranded on the original subscription.
 
-Subscription phải được tạo trước khi publisher phát các message cần giữ. Durable subscription mới tạo không nhận lại những topic messages đã được publish trước thời điểm subscription tồn tại.
+The subscription must exist before publishers emit messages that must be retained. Newly created durable subscriptions do not retroactively receive topic messages published before they existed.
 
-Ví dụ JMS 2.0:
+JMS 2.0 example:
 
 ```java
 import jakarta.jms.Connection;
@@ -233,8 +233,8 @@ public final class DurableTopicReader {
             }
             consumer.close();
             session.close();
-            // close() detach consumer nhưng vẫn giữ durable subscription.
-            // Chỉ unsubscribe khi chủ đích xóa backlog/subscription.
+            // close() detaches consumer while retaining durable subscription.
+            // Call unsubscribe only when intentionally deleting backlog/subscription.
             connection.close();
         } catch (Exception failure) {
             try {
@@ -248,9 +248,9 @@ public final class DurableTopicReader {
 }
 ```
 
-Trong ứng dụng thật, listener container quản lý lifecycle và reconnect. Khi cần xóa durable subscription, thao tác unsubscribe sẽ xóa trạng thái broker giữ cho subscription đó; không dùng trong routine shutdown nếu muốn nhận lại message offline.
+In real applications, listener containers manage lifecycle and reconnects. When deleting a durable subscription, `unsubscribe` deletes broker state held for that subscription; never invoke it during routine shutdown if offline messages must be retained.
 
-### 4.3. Message gửi tới durable subscriber phải là persistent
+### 4.3. Messages sent to durable subscribers must be persistent
 
 ```java
 Topic topic = session.createTopic("orders.events");
@@ -262,16 +262,16 @@ event.setStringProperty("eventId", "order-created:ORD-42:v1");
 producer.send(event);
 ```
 
-Nếu subscriber offline và publisher gửi NON_PERSISTENT, không kỳ vọng broker lưu bản sao để subscriber nhận sau khi reconnect.
+If subscribers go offline and the publisher sends `NON_PERSISTENT`, do not expect the broker to retain copies for delivery upon reconnect.
 
-### 4.4. Artemis: mỗi subscription là một multicast queue
+### 4.4. Artemis: every subscription is a multicast queue
 
-Artemis map JMS Topic thành address cùng tên; mỗi subscription được biểu diễn bằng một multicast queue gắn vào address. Tên queue subscription dựa trên durability, client ID và subscription name.
+Artemis maps a JMS Topic to an address of the same name; each subscription is represented by a multicast queue bound to that address. Subscription queue names derive from durability, client ID, and subscription name.
 
-- Có durable subscription queue và persistent message: broker có nơi giữ message cho subscriber offline.
-- Subscription non-durable thường dùng temporary queue; queue bị xóa khi subscription kết thúc.
-- Nếu address không có queue nào gắn vào, message gửi tới topic address không có nơi route và có thể bị drop.
-- Nhiều durable subscribers nhận các bản sao riêng, không tranh nhau một bản như consumer group trên queue.
+- Durable subscription queue + persistent message: broker has storage to retain messages for offline subscribers.
+- Non-durable subscriptions typically use temporary queues deleted when the subscription closes.
+- If the address has no bound queues, messages sent to the topic address have no route and may be dropped.
+- Multiple durable subscribers receive separate copies rather than competing for a single copy like consumers on one queue.
 
 ```xml
 <addresses>
@@ -283,11 +283,11 @@ Artemis map JMS Topic thành address cùng tên; mỗi subscription được bi�
 </addresses>
 ```
 
-Đây là queue multicast được cấu hình tĩnh; nếu dùng JMS durable subscription, ưu tiên tạo/reattach qua JMS API để broker quản lý identity theo client ID và subscription name. Không tự đặt queue name tùy ý rồi cho rằng JMS client sẽ tự nhận đó là durable subscription của mình.
+This is a statically configured multicast queue; when using JMS durable subscriptions, prefer creating/reattaching via the JMS API so the broker manages identity by client ID and subscription name. Never pick an arbitrary queue name and assume JMS clients will automatically treat it as their durable subscription.
 
-### 4.5. purge-on-no-consumers có thể xóa message khi consumer cuối disconnect
+### 4.5. `purge-on-no-consumers` can delete messages when the last consumer disconnects
 
-Artemis hỗ trợ purge-on-no-consumers cho queue. Khi đặt true, queue bị purge khi consumer cuối detach và không nhận message mới tới khi consumer mới attach. Đây là hành vi phù hợp với queue muốn mô phỏng non-durable subscription, nhưng sẽ gây mất backlog nếu áp nhầm cho queue cần giữ message offline.
+Artemis supports `purge-on-no-consumers` on queues. When set to `true`, the queue is purged when the last consumer detaches and accepts no new messages until a new consumer attaches. This suits queues simulating non-durable subscriptions, yet causes backlog loss if mistakenly applied to queues needing offline retention.
 
 ```xml
 <addresses>
@@ -301,11 +301,11 @@ Artemis hỗ trợ purge-on-no-consumers cho queue. Khi đặt true, queue bị 
 </addresses>
 ```
 
-Kiểm tra cấu hình thực tế và default override (default-purge-on-no-consumers) ở address-settings. Không bật thuộc tính này cho durable subscription/queue nghiệp vụ nếu yêu cầu là giữ message khi không có consumer.
+Inspect effective configuration and default overrides (`default-purge-on-no-consumers`) in `address-settings`. Do not enable this on durable business subscriptions/queues when messages must persist without active consumers.
 
-### 4.6. Classic có thể tự xóa durable subscriber không hoạt động nếu được cấu hình
+### 4.6. Classic can auto-delete inactive durable subscribers if configured
 
-Classic hỗ trợ offlineDurableSubscriberTimeout và offlineDurableSubscriberTaskSchedule. Nếu đội vận hành cấu hình timeout dương, broker có thể xóa durable subscription offline quá thời gian đó; mặc định timeout -1 nghĩa là không tự xóa.
+Classic supports `offlineDurableSubscriberTimeout` and `offlineDurableSubscriberTaskSchedule`. If operations configures a positive timeout, the broker can delete durable subscriptions offline longer than that duration; the default `-1` disables automatic deletion.
 
 ```xml
 <broker brokerName="classic-prod"
@@ -315,11 +315,11 @@ Classic hỗ trợ offlineDurableSubscriberTimeout và offlineDurableSubscriberT
 </broker>
 ```
 
-Nếu message chỉ mất với subscriber offline lâu ngày, kiểm tra hai thuộc tính này, management view của durable subscribers và broker logs. Không nhầm subscriber bị cleanup với persistence store làm mất message.
+If messages disappear only for subscribers offline for extended periods, inspect these two attributes, the durable subscribers management view, and broker logs. Do not confuse subscriber cleanup with persistence store data loss.
 
-### 4.7. Selector và noLocal cũng có thể làm message biến mất khỏi subscriber
+### 4.7. Selectors and `noLocal` can also make messages vanish from a subscriber
 
-JMS selector chỉ giao message có property thỏa điều kiện:
+JMS selectors deliver only messages whose properties match the predicate:
 
 ```java
 MessageConsumer consumer =
@@ -331,24 +331,24 @@ MessageConsumer consumer =
     );
 ```
 
-Nếu producer gửi eventType="OrderCreated", subscriber này không nhận message. Với durable subscription, message không match selector không trở thành backlog chờ selector khác. Classic cũng xem việc thay selector của durable subscription như thay đổi subscription; kiểm tra identity/selector khi reconnect.
+If the producer sends `eventType="OrderCreated"`, this subscriber does not receive it. With durable subscriptions, non-matching messages do not stay queued waiting for a different selector. Classic also treats changing a durable subscription's selector as changing the subscription; verify identity/selector upon reconnect.
 
-Tham số noLocal=true yêu cầu subscriber không nhận messages được publish từ cùng connection theo semantics JMS. Khi điều tra, so sánh selector, noLocal, producer connection và application properties, không chỉ queue depth.
+The `noLocal=true` parameter prevents a subscriber from receiving messages published on the same connection per JMS semantics. When investigating, compare selectors, `noLocal`, producer connection, and application properties—not just queue depth.
 
-## 5. Artemis DROP policy: phân biệt ba giới hạn khác nhau
+## 5. Artemis DROP Policies: Distinguish Three Different Limits
 
-### 5.1. address-full-policy
+### 5.1. `address-full-policy`
 
-Khi max-size-bytes hoặc max-size-messages của address đạt giới hạn:
+When an address reaches `max-size-bytes` or `max-size-messages`:
 
-| Policy | Hành vi | Producer quan sát |
+| Policy | Behavior | Producer observes |
 |---|---|---|
-| PAGE | Page thêm message xuống disk | Send có thể tiếp tục; backlog dùng paging store |
-| DROP | Âm thầm bỏ message mới khi address full | Có thể không nhận exception |
-| FAIL | Bỏ message và báo lỗi | Producer nhận exception |
-| BLOCK | Chặn producer tới khi có capacity | send() có thể chờ |
+| PAGE | Pages additional messages to disk | Sends may continue; backlog uses paging store |
+| DROP | Silently discards new messages when address is full | May receive no exception |
+| FAIL | Drops messages and signals an error | Producer receives an exception |
+| BLOCK | Blocks producer until capacity opens | `send()` may wait |
 
-PAGE là lựa chọn mặc định phổ biến của Artemis. Chỉ thấy queue depth không tăng chưa đủ để kết luận DROP; kiểm tra cả page files, address size và effective address settings.
+`PAGE` is Artemis's common default. Simply seeing queue depth stop growing does not prove `DROP`; inspect page files, address size, and effective address settings.
 
 ```xml
 <address-settings>
@@ -359,11 +359,11 @@ PAGE là lựa chọn mặc định phổ biến của Artemis. Chỉ thấy que
 </address-settings>
 ```
 
-Đây là cấu hình có thể làm message biến mất mà producer không thấy lỗi. Trên production, chỉ dùng nếu business contract chấp nhận mất message và có metric/alert rõ. Với command/event cần độ tin cậy, cân nhắc BLOCK, FAIL hoặc PAGE tùy capacity và flow-control design.
+This configuration can cause messages to vanish without producer errors. In production, use it only if the business contract tolerates message loss with clear metrics/alerts. For reliable commands/events, consider `BLOCK`, `FAIL`, or `PAGE` according to capacity and flow-control design.
 
-### 5.2. page-full-policy khi paging đã chạm page limit
+### 5.2. `page-full-policy` when paging reaches its page limit
 
-Có thể dùng PAGE để chuyển backlog ra disk, nhưng nếu đặt page-limit-bytes hoặc page-limit-messages, paging cũng có giới hạn. Từ Artemis 2.28.0, page-full-policy cho biết điều gì xảy ra khi page limit bị chạm; giá trị hợp lệ là DROP hoặc FAIL.
+`PAGE` moves backlog to disk, yet if `page-limit-bytes` or `page-limit-messages` is set, paging also has a ceiling. Since Artemis 2.28.0, `page-full-policy` determines what happens when the page limit is hit; valid values are `DROP` or `FAIL`.
 
 ```xml
 <address-settings>
@@ -377,11 +377,11 @@ Có thể dùng PAGE để chuyển backlog ra disk, nhưng nếu đặt page-li
 </address-settings>
 ```
 
-Trong cấu hình này, address bắt đầu paging khi vượt ngưỡng memory; khi page limit đạt, message mới có thể bị DROP âm thầm. Nếu phiên bản broker cũ hơn 2.28.0, xác minh option có được hỗ trợ trước khi triển khai.
+Here, the address begins paging above the memory threshold; once the page limit is reached, new messages can be silently dropped. If your broker version predates 2.28.0, verify option support before deploying.
 
-### 5.3. disk-full-policy là giới hạn dung lượng disk
+### 5.3. `disk-full-policy` is a disk usage limit
 
-disk-full-policy có thể là BLOCK, FAIL hoặc DROP, tùy cấu hình address settings và disk monitoring. Nó xử lý tình huống broker chạm ngưỡng disk usage được cấu hình; không đồng nghĩa với address-full-policy.
+`disk-full-policy` can be `BLOCK`, `FAIL`, or `DROP`, depending on address settings and disk monitoring. It handles the broker hitting its configured disk usage threshold and is distinct from `address-full-policy`.
 
 ```xml
 <address-settings>
@@ -391,27 +391,27 @@ disk-full-policy có thể là BLOCK, FAIL hoặc DROP, tùy cấu hình address
 </address-settings>
 ```
 
-Kiểm tra cả ngưỡng max-disk-usage/min-disk-free, filesystem free space, paging directory và journal directory. Nếu filesystem thực sự hết dung lượng, broker có thể gặp lỗi persistence hoặc tự dừng theo cơ chế bảo vệ; đừng coi BLOCK là thay thế cho capacity planning.
+Check `max-disk-usage`/`min-disk-free` thresholds, filesystem free space, paging directory, and journal directory. If the filesystem truly runs out of space, the broker can suffer persistence errors or shut down protectively; never treat `BLOCK` as a substitute for capacity planning.
 
-### 5.4. Address đầy do queue chậm không giống disk đầy
+### 5.4. Address full from a slow queue is not the same as disk full
 
-- max-size-bytes là giới hạn address và có thể kích hoạt PAGE, DROP, FAIL hoặc BLOCK.
-- page-limit-bytes giới hạn lượng dữ liệu được phép paging; page-full-policy xử lý khi chạm giới hạn này.
-- disk-full-policy áp khi broker đạt ngưỡng disk usage.
-- global-max-size/global-max-messages có thể tác động nhiều addresses cùng lúc.
-- Consumer chậm có thể khiến address đi vào paging dù disk vẫn còn nhiều dung lượng.
+- `max-size-bytes` is an address limit that can trigger `PAGE`, `DROP`, `FAIL`, or `BLOCK`.
+- `page-limit-bytes` caps how much data may be paged; `page-full-policy` governs behavior at that limit.
+- `disk-full-policy` triggers when the broker reaches its disk usage threshold.
+- `global-max-size`/`global-max-messages` can affect multiple addresses simultaneously.
+- Slow consumers can force an address into paging even while plenty of disk space remains.
 
-Ghi nhận đúng loại limit đã chạm trước khi đổi policy. Nếu chỉ tăng max-size-bytes trong khi disk sắp đầy, sự cố có thể chuyển từ backlog sang disk exhaustion.
+Identify which exact limit fired before changing policies. Simply raising `max-size-bytes` while disk is nearly full can turn a backlog into disk exhaustion.
 
-## 6. Classic: producer flow control không giống Artemis DROP
+## 6. Classic: Producer Flow Control Is Not Artemis DROP
 
-ActiveMQ Classic có cơ chế **Producer Flow Control**. Khi destination memory limit hoặc broker temp/store usage limit bị vượt, broker thường throttle producer bằng cách giữ send/producer ACK hoặc trả JMSException tùy cấu hình.
+ActiveMQ Classic uses **Producer Flow Control**. When destination memory limits or broker temp/store usage limits are exceeded, the broker normally throttles producers by withholding send/producer ACKs or throwing a `JMSException` depending on configuration.
 
-- producerFlowControl=true là cơ chế điều tiết mặc định thường gặp.
-- sendFailIfNoSpace=true có thể khiến send fail với ResourceAllocationException.
-- sendFailIfNoSpaceAfterTimeout cho phép chờ một khoảng rồi trả exception.
-- producerFlowControl=false làm thay đổi hành vi throttling; không nên tắt chỉ để tránh producer bị block.
-- Async non-persistent sends có thể không đợi broker acknowledgment; dùng ProducerWindowSize hoặc alwaysSyncSend nếu ứng dụng cần feedback.
+- `producerFlowControl=true` is the common default throttling mechanism.
+- `sendFailIfNoSpace=true` can make sends fail with `ResourceAllocationException`.
+- `sendFailIfNoSpaceAfterTimeout` allows waiting briefly before throwing an exception.
+- `producerFlowControl=false` alters throttling behavior; do not disable it merely to prevent producer blocking.
+- Async non-persistent sends may not await broker acknowledgments; use `ProducerWindowSize` or `alwaysSyncSend` when applications need feedback.
 
 ```xml
 <systemUsage>
@@ -429,17 +429,17 @@ ActiveMQ Classic có cơ chế **Producer Flow Control**. Khi destination memory
 </systemUsage>
 ```
 
-Đây là fragment systemUsage cho activemq.xml; giá trị chỉ là ví dụ. Khi broker hết resource, producer có thể block hoặc nhận exception, chứ không nên mặc định Classic âm thầm DROP như Artemis address-full-policy=DROP.
+This is a `systemUsage` fragment for `activemq.xml`; values are illustrative. When Classic runs out of resources, producers block or receive exceptions—do not assume Classic silently drops messages like Artemis `address-full-policy=DROP`.
 
-### 6.1. Producer bị block có thể bị hiểu nhầm là message mất
+### 6.1. A blocked producer can be mistaken for lost messages
 
-Nếu send() chưa return, message có thể đang chờ broker capacity. Hãy kiểm tra thread dump, producer flow-control logs, store/memory/temp usage và destination policy trước khi retry bằng một event ID mới.
+If `send()` has not returned, the message may be waiting on broker capacity. Inspect thread dumps, producer flow-control logs, store/memory/temp usage, and destination policies before retrying with a new event ID.
 
-Nếu send timeout hoặc connection mất, kết quả có thể UNKNOWN. Retry phải giữ eventId và xử lý idempotent; nếu không, lần send đầu có thể đã được broker nhận trước khi response bị mất.
+If a send times out or the connection drops, the outcome may be UNKNOWN. Retries must preserve `eventId` and be idempotent; otherwise, the first send may have been accepted before the response was lost.
 
-## 7. TTL và expiry: message có thể đã hết hạn trước khi consumer đọc
+## 7. TTL and Expiry: Messages May Expire Before Consumers Read Them
 
-JMS producer đặt TTL theo milliseconds. Provider chuyển TTL thành thời điểm tuyệt đối JMSExpiration; TTL 0 nghĩa là không hết hạn theo JMS API.
+JMS producers specify TTL in milliseconds. The provider converts TTL into an absolute `JMSExpiration` timestamp; TTL `0` means no expiration per the JMS API.
 
 ```java
 long ttlMs = 60_000L;
@@ -455,15 +455,15 @@ long expiration = message.getJMSExpiration();
 System.out.println("JMSExpiration=" + expiration);
 ```
 
-Không dùng Message.setJMSExpiration() để sửa header provider quản lý. Đọc getJMSExpiration() sau send hoặc từ message được browse/consume tùy provider.
+Do not call `Message.setJMSExpiration()` to override provider-managed headers. Read `getJMSExpiration()` after sending or from browsed/consumed messages depending on provider.
 
-### 7.1. Đồng hồ producer và broker phải đồng bộ
+### 7.1. Producer and broker clocks must stay synchronized
 
-JMSExpiration là timestamp dựa trên thời điểm gửi. Nếu clock producer nhanh hơn broker, message có thể bị xem là hết hạn sớm; nếu chậm, message có thể sống lâu hơn dự kiến. Đồng bộ UTC clock giữa producer, broker và consumer; log publishedAt, JMSExpiration, receivedAt để tính tuổi message.
+`JMSExpiration` is a timestamp computed at send time. If the producer's clock runs ahead of the broker, messages may expire prematurely; if behind, messages may live longer than expected. Synchronize UTC clocks across producers, brokers, and consumers; log `publishedAt`, `JMSExpiration`, and `receivedAt` to compute message age.
 
-### 7.2. Artemis: không có expiry address thì expired message bị loại bỏ
+### 7.2. Artemis: without an expiry address, expired messages are discarded
 
-Artemis có thể route expired messages tới expiry-address. Nếu không cấu hình expiry address (hoặc cấu hình unset), message hết hạn sẽ bị loại khỏi queue và drop.
+Artemis can route expired messages to an `expiry-address`. If no expiry address is configured (or left unset), expired messages are removed from the queue and dropped.
 
 ```xml
 <address-settings>
@@ -482,43 +482,43 @@ Artemis có thể route expired messages tới expiry-address. Nếu không cấ
 </addresses>
 ```
 
-Provision expiry address/queue và ACL trước khi bật TTL cho producer. Nếu auto-create-expiry-resources=false, tài nguyên phải tồn tại đúng như cấu hình. Monitor expiry queue; message chuyển sang đây không còn nằm trong queue gốc.
+Provision expiry addresses/queues and ACLs before enabling TTL on producers. When `auto-create-expiry-resources=false`, resources must already exist as configured. Monitor the expiry queue; messages moved here no longer reside in the original queue.
 
-### 7.3. Classic: expired message không mặc định đi vào poison DLQ
+### 7.3. Classic: expired messages do not go to the poison DLQ by default
 
-Classic có policy processExpired trong dead-letter strategy. Nếu không bật xử lý expired message, message hết hạn có thể bị loại bỏ thay vì xuất hiện trong DLQ. Vì vậy, queue DLQ rỗng không chứng minh không có message hết hạn.
+Classic has a `processExpired` policy on its dead-letter strategy. Unless expired-message handling is enabled, expired messages may be discarded rather than placed in the DLQ. Thus, an empty DLQ does not prove no messages expired.
 
-Tách hai câu hỏi khi điều tra:
+Separate two questions during investigation:
 
-1. Message có bị consumer xử lý thất bại vượt retry limit không?
-2. Message có hết TTL trước khi được dispatch không?
+1. Did the message fail consumer processing past the retry limit?
+2. Did the message exceed its TTL before dispatch?
 
-DLQ phục vụ poison/undelivered handling; expiry destination/policy phục vụ message quá hạn.
+DLQs handle poison/undeliverable messages; expiry destinations/policies handle expired messages.
 
-## 8. Phân biệt no-route, DROP, expiry và ack bằng trạng thái broker
+## 8. Distinguish No-Route, DROP, Expiry, and ACK via Broker State
 
-Dùng management/JMX/API của đúng phiên bản để lấy các trạng thái:
+Use management/JMX/APIs matching your exact version to read state:
 
-| Trạng thái | Dấu hiệu | Cách xác minh |
+| State | Signal | How to verify |
 |---|---|---|
-| Message chưa được broker xác nhận | Producer timeout, exception, async send | Producer logs, send/commit outcome, broker ingress logs |
-| Message đã route tới queue | Queue message count tăng hoặc có message browse được | Queue management/browse |
-| Message đang paging | Page files/address paging state tăng | Paging directory, address metrics |
-| Message bị DROP | Ingress/send có thể không exception nhưng queue không tăng khi limit chạm | Effective DROP settings, limit metrics/logs |
-| Message hết hạn | JMSExpiration ở quá khứ, expiry counter/queue tăng | Expiry destination và broker expiry metrics |
-| Topic không có subscriber | Artemis address không có multicast queue; Classic không có durable/active subscriber phù hợp | Subscription topology, clientID/subscriptionName |
-| Message bị selector loại khỏi subscriber | Property không match selector | Consumer selector và message properties |
-| Message đã được ack/commit | Queue depth giảm, consumer success | Consumer logs, transaction outcome, business DB |
-| Message còn in-flight | Delivering count tăng, consumer chưa ack | Consumer connection/session và transaction state |
-| Message vào DLQ | Source giảm, dead-letter destination tăng | DLQ browse và original destination metadata |
+| Message not yet confirmed by broker | Producer timeout, exception, async send | Producer logs, send/commit outcome, broker ingress logs |
+| Message routed to queue | Queue message count rises or message is browsable | Queue management/browse |
+| Message paging | Page files/address paging state grows | Paging directory, address metrics |
+| Message DROPped | Ingress/send may show no exception while queue stops growing at limit | Effective DROP settings, limit metrics/logs |
+| Message expired | `JMSExpiration` in the past, expiry counter/queue grows | Expiry destination and broker expiry metrics |
+| Topic lacks subscribers | Artemis address has no multicast queue; Classic lacks matching durable/active subscriber | Subscription topology, `clientID`/`subscriptionName` |
+| Message filtered out by subscriber selector | Properties do not match selector | Consumer selector and message properties |
+| Message ACKed/committed | Queue depth drops, consumer succeeds | Consumer logs, transaction outcome, business DB |
+| Message still in-flight | Delivering count rises, consumer has not ACKed | Consumer connection/session and transaction state |
+| Message moved to DLQ | Source drops, dead-letter destination rises | DLQ browse and original destination metadata |
 
-Không giả định mọi broker đều có một counter duy nhất tên droppedMessages. Nếu không có metric riêng, kết hợp broker log, effective configuration, queue/address counts và producer confirmation để kết luận.
+Do not assume every broker exposes a single counter named `droppedMessages`. If no dedicated counter exists, combine broker logs, effective configuration, queue/address counts, and producer confirmations to draw conclusions.
 
-### 8.1. Artemis no-route có thể drop ngay cả khi address tồn tại
+### 8.1. Artemis no-route can drop messages even when the address exists
 
-JMS Topic được map thành address + multicast queues. Nếu address orders.events tồn tại nhưng không có queue subscription nào bind vào, message không có queue đích và có thể bị drop.
+A JMS Topic maps to an address + multicast queues. If address `orders.events` exists without any bound subscription queues, messages have no target queue and may be dropped.
 
-Có thể cấu hình send-to-dla-on-no-route để chuyển message không route được tới dead-letter address; option này khác với address-full-policy:
+You can configure `send-to-dla-on-no-route` to send unroutable messages to a dead-letter address; this option differs from `address-full-policy`:
 
 ```xml
 <address-settings>
@@ -529,159 +529,159 @@ Có thể cấu hình send-to-dla-on-no-route để chuyển message không rout
 </address-settings>
 ```
 
-Dùng khi muốn giữ bằng chứng no-route; phải provision DLA queue và kiểm soát vòng lặp. Không dùng DLA thay cho durable subscription: message được chuyển vào queue điều tra, không tự tạo lại bản sao cho subscriber offline.
+Use this when you need to preserve evidence of unrouted messages; provision the DLA queue and prevent loops. Never use DLA as a substitute for durable subscriptions: messages move into an investigation queue rather than creating per-offline-subscriber copies.
 
-## 9. Runbook điều tra một event cụ thể
+## 9. Runbook to Investigate a Specific Event
 
-### Bước 1 — Xác định producer outcome
+### Step 1 — Determine producer outcome
 
-- Tìm eventId, destination, delivery mode và TTL.
-- Xác nhận send() có return không, có exception/timeout không.
-- Nếu dùng transacted Session, xác nhận commit() đã hoàn tất.
-- Nếu dùng async send, ghi rõ producer có chờ broker confirmation không.
-- Nếu outcome UNKNOWN, giữ nguyên eventId cho retry và kiểm tra duplicate trước khi tạo event mới.
+- Find `eventId`, destination, delivery mode, and TTL.
+- Confirm whether `send()` returned or threw an exception/timeout.
+- If using a transacted `Session`, confirm `commit()` completed.
+- If using async send, note whether the producer waited for broker confirmation.
+- If outcome is UNKNOWN, keep the same `eventId` for retries and check for duplicates before creating a new event.
 
-### Bước 2 — Kiểm tra destination và subscription
+### Step 2 — Check destination and subscriptions
 
-- Với Queue: xác nhận đúng queue name, durable flag và routing type.
-- Với Topic: xác nhận subscription tồn tại **trước thời điểm publish**.
-- Với durable topic: xác nhận clientID, subscription name, selector và durable identity giống lúc trước.
-- Với Artemis: kiểm tra multicast subscription queues và purge-on-no-consumers.
-- Với Classic: kiểm tra durable subscriber inventory và offline subscriber timeout.
-- Kiểm tra selector, noLocal, consumer count và destination auto-delete.
+- For Queues: verify exact queue name, durable flag, and routing type.
+- For Topics: confirm subscription existed **before publish time**.
+- For durable topics: confirm `clientID`, subscription name, selector, and durable identity match prior runs.
+- For Artemis: inspect multicast subscription queues and `purge-on-no-consumers`.
+- For Classic: inspect durable subscriber inventory and offline subscriber timeout.
+- Check selectors, `noLocal`, consumer count, and destination auto-delete.
 
-### Bước 3 — Kiểm tra persistence và resource policy
+### Step 3 — Check persistence and resource policies
 
-- Message là PERSISTENT hay NON_PERSISTENT?
-- Broker persistence/store có enabled và healthy không?
-- Artemis address-full-policy, page-full-policy, disk-full-policy đang là gì?
-- max-size-bytes, page-limit-bytes, global limits và disk free có bị chạm không?
-- Classic producerFlowControl, systemUsage, memoryUsage, storeUsage, tempUsage có đang throttle producer không?
-- Có broker restart/crash trong khoảng message được gửi không?
+- Is the message `PERSISTENT` or `NON_PERSISTENT`?
+- Is broker persistence/store enabled and healthy?
+- What are Artemis `address-full-policy`, `page-full-policy`, and `disk-full-policy`?
+- Were `max-size-bytes`, `page-limit-bytes`, global limits, or disk free space hit?
+- Are Classic `producerFlowControl`, `systemUsage`, `memoryUsage`, `storeUsage`, or `tempUsage` throttling producers?
+- Did any broker restart/crash occur near the send timestamp?
 
-### Bước 4 — Kiểm tra expiry và dead-letter paths
+### Step 4 — Check expiry and dead-letter paths
 
-- Đọc JMSExpiration, so với broker clock.
-- Kiểm tra Artemis expiry-address hoặc Classic processExpired.
-- Browse expiry queue và DLQ.
-- Kiểm tra scheduled delivery: message có đang chờ tới due time không?
-- Kiểm tra redelivery/poison policy có chuyển message khỏi source queue không.
+- Read `JMSExpiration` and compare against the broker clock.
+- Check Artemis `expiry-address` or Classic `processExpired`.
+- Browse expiry queues and DLQs.
+- Check scheduled delivery: is the message waiting for its delivery due time?
+- Check whether redelivery/poison policies moved the message out of the source queue.
 
-### Bước 5 — Đối soát consumer và business state
+### Step 5 — Reconcile consumer and business state
 
-- Consumer đã nhận chưa? Log JMSMessageID, eventId, delivery count.
-- Transaction đã commit/ack chưa? Có exception bị nuốt làm container commit nhầm không?
-- DB có business effect tương ứng không?
-- Nếu message redeliver, consumer idempotency có giữ một side effect duy nhất không?
-- Nếu message nằm ở expiry/DLQ/no-route queue, xác định có được phép redrive hay cần quarantine.
+- Did the consumer receive it? Log `JMSMessageID`, `eventId`, delivery count.
+- Did the transaction commit/ACK? Were exceptions swallowed causing premature container commits?
+- Does the DB show the corresponding business effect?
+- If the message redelivered, did consumer idempotency preserve a single side effect?
+- If the message sits in an expiry/DLQ/no-route queue, determine whether redrive is permitted or quarantine is required.
 
-## 10. Bộ kiểm thử tái hiện nguyên nhân mất message
+## 10. Test Suite to Reproduce Causes of Missing Messages
 
-Chạy trên broker staging cô lập, dùng destination/event ID riêng cho mỗi test. Không cố tình đặt DROP, purge hoặc disk limit trên production.
+Run on an isolated staging broker using dedicated destinations/event IDs per test. Never intentionally set DROP, purge, or artificial disk limits in production.
 
-### Bài A — Persistent và non-persistent qua broker restart
+### Test A — Persistent and non-persistent across broker restart
 
-1. Gửi một persistent message và một non-persistent message vào durable queue.
-2. Xác nhận queue depth và JMSDeliveryMode.
-3. Dừng broker theo failure scenario test, restart đúng store.
-4. Browse/consume queue sau restart.
-5. So sánh event IDs còn lại.
+1. Send one persistent message and one non-persistent message to a durable queue.
+2. Confirm queue depth and `JMSDeliveryMode`.
+3. Stop the broker per the failure test scenario and restart on the same store.
+4. Browse/consume the queue after restart.
+5. Compare surviving event IDs.
 
-**PASS:** persistent message được phục hồi theo store/destination contract; non-persistent message không được giả định sống qua restart. Ghi nhận provider/version và send confirmation.
+**PASS:** persistent message recovers per store/destination contract; non-persistent message is not assumed to survive restart. Record provider/version and send confirmations.
 
-### Bài B — Durable Topic subscriber offline
+### Test B — Offline durable Topic subscriber
 
-1. Tạo durable subscription với clientID=billing-projection-v1, name billing-projection.
-2. Disconnect subscriber nhưng giữ durable subscription.
-3. Publish persistent messages vào topic.
-4. Reconnect bằng đúng client ID/name và consume.
-5. Đối chiếu từng event ID.
+1. Create a durable subscription with `clientID=billing-projection-v1`, name `billing-projection`.
+2. Disconnect the subscriber while keeping the durable subscription.
+3. Publish persistent messages to the topic.
+4. Reconnect with the exact client ID/name and consume.
+5. Reconcile every event ID.
 
-**PASS:** subscriber nhận persistent messages được publish trong thời gian offline, miễn chưa hết TTL và subscription chưa bị unsubscribe/cleanup.
+**PASS:** subscriber receives persistent messages published while offline, provided TTL has not expired and the subscription was not unsubscribed/cleaned up.
 
-### Bài C — Non-durable Topic subscriber offline
+### Test C — Offline non-durable Topic subscriber
 
-1. Tạo non-durable consumer và nhận một message khi active.
-2. Disconnect consumer.
-3. Publish messages khi không có subscriber.
-4. Reconnect một non-durable consumer mới.
-5. Kiểm tra messages được publish lúc offline.
+1. Create a non-durable consumer and receive one message while active.
+2. Disconnect the consumer.
+3. Publish messages with no active subscribers.
+4. Connect a new non-durable consumer.
+5. Inspect messages published during the offline window.
 
-**PASS:** consumer mới không nhận backlog của khoảng thời gian nó không active. Đây là semantics pub/sub, không phải broker storage corruption.
+**PASS:** the new consumer receives no backlog from its offline window. This is pub/sub semantics, not broker storage corruption.
 
-### Bài D — Sai client ID hoặc subscription name
+### Test D — Wrong client ID or subscription name
 
-1. Tạo durable subscription clientID=A, name billing-v1.
-2. Disconnect, publish messages persistent.
-3. Reconnect với clientID=B hoặc name billing-v2.
-4. Quan sát subscription mới không có backlog cũ.
-5. Reconnect lại bằng identity ban đầu và đối chiếu.
+1. Create durable subscription `clientID=A`, name `billing-v1`.
+2. Disconnect, publish persistent messages.
+3. Reconnect with `clientID=B` or name `billing-v2`.
+4. Observe the new subscription lacks the old backlog.
+5. Reconnect with the original identity and reconcile.
 
-**PASS:** durable subscription là identity cụ thể; đổi ID/name không tự tiếp quản backlog của subscription cũ.
+**PASS:** durable subscriptions have specific identities; changing ID/name does not adopt the prior subscription's backlog.
 
-### Bài E — Selector và noLocal
+### Test E — Selectors and `noLocal`
 
-1. Tạo durable subscriber selector eventType = 'InvoiceCreated'.
-2. Publish OrderCreated, rồi InvoiceCreated.
-3. Kiểm tra subscriber chỉ nhận message match.
-4. Test noLocal=true với publisher cùng connection.
-5. Xác minh message không match được giải thích bằng filter, không gắn nhãn broker loss.
+1. Create a durable subscriber with selector `eventType = 'InvoiceCreated'`.
+2. Publish `OrderCreated`, then `InvoiceCreated`.
+3. Verify the subscriber receives only matching messages.
+4. Test `noLocal=true` with a publisher on the same connection.
+5. Verify excluded messages are explained by filtering rather than labeled broker loss.
 
-**PASS:** selector/noLocal có thể giải thích message không xuất hiện ở subscriber cụ thể.
+**PASS:** selectors/`noLocal` explain why messages do not appear on a specific subscriber.
 
-### Bài F — Artemis purge-on-no-consumers
+### Test F — Artemis `purge-on-no-consumers`
 
-1. Provision test multicast queue với purge-on-no-consumers=true.
-2. Attach consumer, gửi messages và kiểm tra queue.
-3. Detach consumer cuối.
-4. Attach lại consumer và browse queue.
-5. So sánh với queue không bật purge.
+1. Provision a test multicast queue with `purge-on-no-consumers=true`.
+2. Attach a consumer, send messages, and inspect the queue.
+3. Detach the last consumer.
+4. Reattach a consumer and browse the queue.
+5. Compare with a queue without purge enabled.
 
-**PASS:** thấy rõ queue bị purge khi consumer cuối detach; không áp setting này vào queue cần giữ offline backlog.
+**PASS:** clearly observe the queue purging when the last consumer detaches; never apply this setting to queues needing offline backlog retention.
 
-### Bài G — Artemis address-full-policy
+### Test G — Artemis `address-full-policy`
 
-1. Dừng consumer để address tích backlog.
-2. Đặt max-size-bytes nhỏ trong staging và address-full-policy=DROP.
-3. Gửi messages mang event IDs liên tiếp tới khi chạm limit.
-4. Kiểm tra producer outcome, queue count, address size và broker logs.
-5. Lặp lại với FAIL, BLOCK, PAGE trong các test riêng.
+1. Stop consumers so the address builds backlog.
+2. Configure small `max-size-bytes` in staging and `address-full-policy=DROP`.
+3. Send messages with sequential event IDs until the limit is reached.
+4. Check producer outcome, queue count, address size, and broker logs.
+5. Repeat with `FAIL`, `BLOCK`, and `PAGE` in separate runs.
 
-**PASS:** phân biệt silent drop, exception, producer blocking và paging. Không dùng “producer không báo lỗi” làm tiêu chí duy nhất.
+**PASS:** distinguish silent drop, exceptions, producer blocking, and paging. Never use "producer threw no error" as the sole criterion.
 
-### Bài H — Artemis page-full-policy và disk policy
+### Test H — Artemis `page-full-policy` and disk policies
 
-1. Dùng Artemis version hỗ trợ page-limit-bytes/page-full-policy (2.28.0 trở lên).
-2. Cấu hình address PAGE với page limit nhỏ và page-full-policy=DROP.
-3. Gửi message đến khi page limit đạt.
-4. Xác nhận message sau ngưỡng bị xử lý theo page-full policy.
-5. Test disk-full-policy riêng trong môi trường có disk quota giới hạn an toàn.
+1. Use an Artemis version supporting `page-limit-bytes`/`page-full-policy` (2.28.0 or newer).
+2. Configure `PAGE` address with a small page limit and `page-full-policy=DROP`.
+3. Send messages until the page limit is reached.
+4. Confirm messages past the limit follow the page-full policy.
+5. Test `disk-full-policy` separately in an environment with a safely constrained disk quota.
 
-**PASS:** không nhầm address memory threshold, page limit và filesystem disk threshold.
+**PASS:** do not confuse address memory thresholds, page limits, and filesystem disk thresholds.
 
-### Bài I — TTL và expiry route
+### Test I — TTL and expiry routing
 
-1. Gửi persistent message với TTL 2 giây.
-2. Không attach consumer tới khi message hết hạn.
-3. Với Artemis, cấu hình expiry-address và queue tương ứng; với Classic, kiểm tra processExpired.
-4. Browse source và expiry destinations sau thời gian tolerance.
-5. So sánh JMSExpiration, broker clock và event IDs.
+1. Send a persistent message with a 2-second TTL.
+2. Keep consumers detached until the message expires.
+3. On Artemis, configure `expiry-address` and target queue; on Classic, verify `processExpired`.
+4. Browse source and expiry destinations after the tolerance window.
+5. Compare `JMSExpiration`, broker clock, and event IDs.
 
-**PASS:** expired message được giải thích qua expiry policy, không bị nhầm với DLQ hoặc DROP.
+**PASS:** expired messages are accounted for via expiry policy rather than confused with DLQ or DROP.
 
-### Bài J — Classic flow control và async producer
+### Test J — Classic flow control and async producers
 
-1. Trong staging, cấu hình systemUsage nhỏ và producerFlowControl=true.
-2. Dừng consumer, gửi persistent messages để chạm resource limit.
-3. Quan sát producer block hoặc nhận ResourceAllocationException theo config.
-4. Test non-persistent async producer; so sánh ProducerWindowSize/alwaysSyncSend.
-5. Khôi phục limits và xác minh producer tiếp tục gửi.
+1. In staging, configure small `systemUsage` and `producerFlowControl=true`.
+2. Stop consumers and send persistent messages to hit resource limits.
+3. Observe producer blocking or `ResourceAllocationException` per configuration.
+4. Test a non-persistent async producer; compare `ProducerWindowSize`/`alwaysSyncSend`.
+5. Restore limits and verify the producer resumes sending.
 
-**PASS:** hiểu producer bị block/không có confirmation khác với broker silent DROP.
+**PASS:** understand how blocked/unconfirmed producers differ from silent broker DROP.
 
-### Bảng kết quả test
+### Test results table
 
-| Case | Delivery mode | Destination/subscription | Policy | Broker state | Event IDs | Kết quả |
+| Case | Delivery mode | Destination/subscription | Policy | Broker state | Event IDs | Result |
 |---|---|---|---|---|---|---|
 | A | Persistent / Non-persistent | Durable queue | Restart | Store recovered | | |
 | B | Persistent | Durable topic | Subscriber offline | Subscription retained | | |
@@ -694,77 +694,77 @@ Chạy trên broker staging cô lập, dùng destination/event ID riêng cho m�
 | I | Persistent | Queue/address | TTL + expiry | Expired | | |
 | J | Persistent/Non-persistent | Classic destination | Producer flow control | Resource limit | | |
 
-## 11. Những triệu chứng thường gặp và hướng xử lý
+## 11. Common Symptoms and Remediation Directions
 
-| Triệu chứng | Nguyên nhân có khả năng | Bằng chứng cần tìm |
+| Symptom | Likely cause | Evidence to look for |
 |---|---|---|
-| Message mất sau broker restart | Non-persistent delivery hoặc queue/store không durable | JMSDeliveryMode, queue durable, persistence store |
-| Durable topic subscriber không nhận message gửi khi offline | Producer gửi non-persistent hoặc durable identity không khớp | Delivery mode, client ID, subscription name |
-| Topic subscriber mới không thấy message cũ | Non-durable subscription hoặc durable subscription được tạo sau thời điểm publish | Subscription inventory và thời điểm tạo |
-| Durable subscription backlog biến mất sau thời gian dài | Classic offline durable subscriber timeout/cleanup hoặc unsubscribe | Broker config, management view, audit |
-| Artemis topic publish nhưng không subscriber nào nhận | Không có multicast subscription queue/no route | Address bindings, queue count, send-to-dla-on-no-route |
-| Artemis queue bị trống khi consumer disconnect | purge-on-no-consumers=true hoặc queue auto-delete lifecycle | Queue attributes và address settings |
-| Producer không lỗi nhưng queue không tăng | Artemis DROP policy hoặc async send không có confirmation | Effective DROP settings, producer send mode, broker metrics |
-| Producer bị treo khi gửi | Classic flow control hoặc Artemis BLOCK/backpressure | Thread dump, resource usage, producer ACK, broker logs |
-| Producer nhận ResourceAllocationException | Classic sendFailIfNoSpace hoặc provider resource limit | systemUsage, destination policy, exception cause |
-| Message không tới một durable subscriber nhưng subscriber khác nhận | Selector khác nhau hoặc durable identity khác nhau | Selector expression, clientID/subscriptionName |
-| Message biến mất sau một khoảng thời gian | TTL/JMSExpiration hoặc expiry policy | JMSExpiration, clock sync, expiry queue |
-| DLQ trống dù message đã hết hạn | Expired message không được cấu hình đi DLQ | Classic processExpired, Artemis expiry-address |
-| Message vẫn pending nhưng consumer không nhận | Selector, noLocal, consumer disconnected hoặc destination mismatch | Queue browse, consumer count, selector |
-| Queue depth giảm nhưng nghiệp vụ không hoàn tất | Consumer ack/commit trước side effect hoặc lỗi business bị nuốt | Transaction boundary, application audit |
-| Chỉ mất một phần batch khi address đầy | Limit bị chạm giữa batch, DROP/FAIL policy hoặc async send | Per-event IDs, address size, send confirmations |
-| Message không còn ở source queue | Có thể đã được ack, dead-letter, expire, divert hoặc bridge | DLQ/expiry/target queue, audit và broker topology |
+| Messages lost after broker restart | Non-persistent delivery or non-durable queue/store | `JMSDeliveryMode`, queue durability, persistence store |
+| Durable topic subscriber misses messages sent while offline | Producer sent non-persistent or durable identity mismatch | Delivery mode, client ID, subscription name |
+| New topic subscriber sees no old messages | Non-durable subscription or durable subscription created after publish time | Subscription inventory and creation timestamps |
+| Durable subscription backlog vanishes after long outage | Classic offline durable subscriber timeout/cleanup or unsubscribe | Broker config, management view, audit |
+| Artemis topic published yet no subscriber receives | No multicast subscription queue/no route | Address bindings, queue count, `send-to-dla-on-no-route` |
+| Artemis queue empties when consumers disconnect | `purge-on-no-consumers=true` or queue auto-delete lifecycle | Queue attributes and address settings |
+| Producer sees no errors yet queue stays flat | Artemis DROP policy or async send without confirmation | Effective DROP settings, producer send mode, broker metrics |
+| Producer hangs while sending | Classic flow control or Artemis BLOCK/backpressure | Thread dumps, resource usage, producer ACKs, broker logs |
+| Producer gets `ResourceAllocationException` | Classic `sendFailIfNoSpace` or provider resource limit | `systemUsage`, destination policy, exception cause |
+| One durable subscriber misses messages while another receives them | Different selectors or different durable identities | Selector expressions, `clientID`/`subscriptionName` |
+| Messages vanish after some time | TTL/`JMSExpiration` or expiry policy | `JMSExpiration`, clock sync, expiry queue |
+| DLQ empty despite expired messages | Expired messages not configured to route to DLQ | Classic `processExpired`, Artemis `expiry-address` |
+| Messages stay pending yet consumer receives nothing | Selector, `noLocal`, consumer disconnected, or destination mismatch | Queue browse, consumer count, selector |
+| Queue depth drops yet business action incomplete | Consumer ACKed/committed before side effect or swallowed business error | Transaction boundaries, application audit |
+| Only part of a batch lost when address full | Limit hit mid-batch, DROP/FAIL policy, or async send | Per-event IDs, address size, send confirmations |
+| Messages missing from source queue | May have been ACKed, dead-lettered, expired, diverted, or bridged | DLQ/expiry/target queues, audit, broker topology |
 
-## 12. Biện pháp phòng ngừa và checklist production
+## 12. Preventive Measures and Production Checklist
 
 ### Producer
 
-- [ ] Chọn PERSISTENT tường minh cho command/event cần lưu bền.
-- [ ] Ghi eventId ổn định và lưu outbox trước khi publish nếu cần bảo đảm phát lại.
-- [ ] Xác định TTL theo business deadline; không đặt TTL ngắn chỉ để “dọn queue”.
-- [ ] Biết send() có synchronous confirmation hay async; phân loại outcome UNKNOWN.
-- [ ] Dùng transaction commit rõ ràng; không log “published” trước khi commit.
-- [ ] Không retry với event ID mới khi outcome của lần gửi trước chưa rõ.
+- [ ] Explicitly select `PERSISTENT` for commands/events requiring durable storage.
+- [ ] Assign stable `eventId` and persist to an outbox before publishing when delivery guarantees are needed.
+- [ ] Set TTL from business deadlines; never set short TTLs just to "keep queues tidy."
+- [ ] Know whether `send()` receives synchronous confirmation or is async; classify UNKNOWN outcomes.
+- [ ] Use explicit transaction commits; never log "published" prior to commit.
+- [ ] Never retry with a new event ID when the prior send outcome is unknown.
 
 ### Queue/Topic/Subscription
 
-- [ ] Queue cần giữ offline backlog phải durable và nhận persistent messages.
-- [ ] Topic cần subscriber offline phải dùng durable subscription.
-- [ ] clientID và subscription name ổn định; có quy trình unsubscribe/retention rõ.
-- [ ] Selector/noLocal được review như một phần contract routing.
-- [ ] Artemis topic address có multicast queues phù hợp; không để address không có queue đích.
-- [ ] Không bật purge-on-no-consumers cho queue cần giữ backlog.
-- [ ] Classic durable subscriber timeout được đặt có chủ đích và có cảnh báo trước cleanup.
+- [ ] Queues retaining offline backlog must be durable and receive persistent messages.
+- [ ] Topics requiring offline subscribers must use durable subscriptions.
+- [ ] Keep `clientID` and subscription name stable; enforce clear unsubscribe/retention workflows.
+- [ ] Review selectors/`noLocal` as part of the routing contract.
+- [ ] Artemis topic addresses must have matching multicast queues; avoid unrouted addresses.
+- [ ] Never enable `purge-on-no-consumers` on queues retaining backlog.
+- [ ] Classic durable subscriber timeouts must be set intentionally with alerts prior to cleanup.
 
-### Broker/resource policy
+### Broker/resource policies
 
-- [ ] Artemis address-full-policy được đặt rõ theo business semantics; tránh DROP cho command/event cần tin cậy.
-- [ ] Nếu dùng PAGE, giám sát page limit và page-full-policy.
-- [ ] Disk usage policy và filesystem free space được cảnh báo trước ngưỡng nguy hiểm.
-- [ ] Expiry address/queue được provision và giám sát; phân biệt expiry với DLQ.
-- [ ] Classic producerFlowControl, memory/store/temp usage và async send được đo.
-- [ ] Có alert cho producer blocked, resource allocation exceptions, address full, paging, disk usage và dropped/expired messages.
-- [ ] Có test restart, subscriber offline, DROP, TTL và broker failover trong staging.
+- [ ] Set Artemis `address-full-policy` explicitly per business semantics; avoid `DROP` for reliable commands/events.
+- [ ] When using `PAGE`, monitor page limits and `page-full-policy`.
+- [ ] Alert on disk usage policy and filesystem free space well before critical thresholds.
+- [ ] Provision and monitor expiry addresses/queues; distinguish expiry from DLQ.
+- [ ] Measure Classic `producerFlowControl`, memory/store/temp usage, and async sends.
+- [ ] Alert on blocked producers, resource allocation exceptions, address full, paging, disk usage, and dropped/expired messages.
+- [ ] Test restarts, offline subscribers, DROP, TTL, and broker failovers in staging.
 
-### Consumer và nghiệp vụ
+### Consumer and business layer
 
-- [ ] Consumer log eventId, destination, delivery mode, expiration và delivery attempt.
-- [ ] Consumer chỉ ack/commit sau khi side effect nghiệp vụ bền vững.
-- [ ] DB có unique constraint/inbox table để xử lý duplicate idempotently.
-- [ ] DLQ và expiry queue có owner, retention, access control và quy trình redrive.
-- [ ] Không xóa durable subscription hoặc purge queue bằng thao tác vận hành chưa được phê duyệt.
-- [ ] Đối soát broker queue state với outbox/DB khi có incident.
+- [ ] Consumer logs `eventId`, destination, delivery mode, expiration, and delivery attempt.
+- [ ] Consumer ACKs/commits only after durable business side effects succeed.
+- [ ] Database enforces unique constraints/inbox tables to handle duplicates idempotently.
+- [ ] DLQs and expiry queues have owners, retention, access controls, and redrive procedures.
+- [ ] Never delete durable subscriptions or purge queues via unapproved operational actions.
+- [ ] Reconcile broker queue state with outbox/DB during incidents.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-1. [ActiveMQ Classic — Persistent and Non-persistent Delivery](https://activemq.apache.org/components/classic/documentation/what-is-the-difference-between-persistent-and-non-persistent-delivery): semantics của delivery mode và khả năng tồn tại qua broker restart.
-2. [ActiveMQ Classic — Durable Queues and Topics](https://activemq.apache.org/components/classic/documentation/how-do-durable-queues-and-topics-work): durable topic identity, client ID, subscription name và offline subscriber.
-3. [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): memory/store/temp limits, producer blocking, async sends và exception.
-4. [ActiveMQ Classic — Manage Durable Subscribers](https://activemq.apache.org/components/classic/documentation/manage-durable-subscribers): offline durable subscriber timeout và expiry handling.
-5. [ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): address-full, disk-full, expiry, no-route và queue lifecycle settings.
-6. [ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): PAGE/DROP/FAIL/BLOCK, page limits và page-full policy.
+1. [ActiveMQ Classic — Persistent and Non-persistent Delivery](https://activemq.apache.org/components/classic/documentation/what-is-the-difference-between-persistent-and-non-persistent-delivery): delivery mode semantics and survival across broker restarts.
+2. [ActiveMQ Classic — Durable Queues and Topics](https://activemq.apache.org/components/classic/documentation/how-do-durable-queues-and-topics-work): durable topic identity, client ID, subscription name, and offline subscribers.
+3. [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): memory/store/temp limits, producer blocking, async sends, and exceptions.
+4. [ActiveMQ Classic — Manage Durable Subscribers](https://activemq.apache.org/components/classic/documentation/manage-durable-subscribers): offline durable subscriber timeouts and expiry handling.
+5. [ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): address-full, disk-full, expiry, no-route, and queue lifecycle settings.
+6. [ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): PAGE/DROP/FAIL/BLOCK, page limits, and page-full policy.
 7. [ActiveMQ Artemis — JMS/Core Mapping](https://artemis.apache.org/components/artemis/documentation/latest/jms-core-mapping.html): Topic → address/multicast queues; Queue → address/anycast queue.
-8. [ActiveMQ Artemis — Message Expiry](https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html): TTL, expiry address và xử lý expired messages.
-9. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): delivery modes, destinations, durable subscriptions, selectors, headers và transaction semantics.
+8. [ActiveMQ Artemis — Message Expiry](https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html): TTL, expiry address, and expired message handling.
+9. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): delivery modes, destinations, durable subscriptions, selectors, headers, and transaction semantics.
 
-> **Ghi nhớ:** Khi một message không tới consumer, hãy chứng minh lần lượt **producer đã gửi/commit**, **broker đã route**, **queue/subscription có tồn tại**, **delivery mode và durability phù hợp**, **message còn TTL**, và **không có DROP/purge/filter policy**. PERSISTENT không cứu được non-durable topic subscription; durable subscription không giữ non-persistent messages qua restart; Artemis DROP có thể âm thầm bỏ message khi address/page/disk limit đạt. Chỉ sau khi đối chiếu event IDs, broker state và consumer transaction mới kết luận được message thực sự bị mất ở đâu.
+> **Takeaway:** When a message fails to reach a consumer, prove step-by-step that **the producer sent/committed**, **the broker routed it**, **the queue/subscription existed**, **delivery mode and durability matched**, **TTL remained valid**, and **no DROP/purge/filter policy intervened**. `PERSISTENT` cannot save a non-durable topic subscription; durable subscriptions cannot keep non-persistent messages across restarts; Artemis `DROP` can silently discard messages when address/page/disk limits are reached. Only after reconciling event IDs, broker state, and consumer transactions can you determine where the message was truly lost.

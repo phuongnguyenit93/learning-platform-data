@@ -1,152 +1,152 @@
-# Lập danh mục dịch vụ và xác định chủ sở hữu vận hành
+# Service Cataloging and Operational Ownership Identification
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Bối cảnh:** Quản lý sự cố dịch vụ (DevOps Incident Management)
+> **Chapter:** Response Preparation  
+> **Context:** Service Incident Management (DevOps Incident Management)
 
-Một cảnh báo về tỷ lệ lỗi tăng đột biến chỉ thực sự hữu ích khi người trực biết **dịch vụ nào bị ảnh hưởng, ai có quyền xử lý, phải gọi ai nếu người đầu tiên không phản hồi và những hệ thống nào có thể bị tác động dây chuyền**. Danh mục dịch vụ (service catalog) và cơ chế xác định chủ sở hữu vận hành là phần chuẩn bị giúp biến tín hiệu giám sát thành hành động ứng phó có trách nhiệm.
+An alert about a spike in error rates is only truly useful when the on-call engineer knows **which service is affected, who has the authority to act, who to call if the first responder does not respond, and which systems may suffer cascading effects**. The service catalog and the mechanism for identifying operational owners are the preparation steps that turn monitoring signals into accountable response actions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định ranh giới của một dịch vụ cần quản lý trong quy trình ứng phó sự cố.
-- Thiết kế bản ghi danh mục đủ thông tin để nhận diện ảnh hưởng, phân tuyến cảnh báo và phối hợp khôi phục.
-- Phân biệt chủ sở hữu vận hành, nhóm trực sự cố, chủ sở hữu sản phẩm và Incident Commander.
-- Thiết lập người chịu trách nhiệm chính, phương án dự phòng, tuyến leo thang và quy tắc chuyển giao.
-- Duy trì và kiểm thử danh mục để thông tin vẫn sử dụng được khi có sự cố thực tế.
+- Define the boundaries of a service that needs to be managed in the incident response workflow.
+- Design a catalog record with sufficient information to identify impact, route alerts, and coordinate recovery.
+- Distinguish between operational owner, on-call team, product owner, and Incident Commander.
+- Establish primary owners, backups, escalation paths, and handoff rules.
+- Maintain and test the catalog so that information remains usable during real incidents.
 
-## 1. Vì sao phải chuẩn bị danh mục trước khi có sự cố?
+## 1. Why Prepare a Catalog Before an Incident Occurs?
 
-Giả sử lúc 02:15, hệ thống giám sát báo tỷ lệ yêu cầu thất bại của luồng thanh toán tăng lên 30%. Nếu cảnh báo chỉ chứa tên máy chủ hoặc tên container, người trực có thể phải dò từ repository đến nhóm triển khai rồi tìm người có quyền rollback. Trong thời gian đó, các nhóm khác không biết có nên kích hoạt quy trình sự cố mức độ cao hay thông báo cho bộ phận hỗ trợ khách hàng.
+Suppose at 02:15, the monitoring system reports that the failure rate of the payment flow has spiked to 30%. If the alert only contains a host name or container name, the on-call engineer may have to trace from the repository to the deployment team and then look for someone with rollback permissions. Meanwhile, other teams do not know whether to trigger a high-severity incident process or notify customer support.
 
-Một bản ghi danh mục được chuẩn bị tốt giúp trả lời ngay:
+A well-prepared catalog record immediately answers:
 
-| Câu hỏi lúc xảy ra sự cố | Thông tin cần tìm trong danh mục |
+| Question during an incident | Information to find in the catalog |
 | --- | --- |
-| Dịch vụ nào đang lỗi? | Mã dịch vụ ổn định, tên dễ hiểu, môi trường và phạm vi cung cấp |
-| Người dùng hoặc hoạt động kinh doanh nào chịu ảnh hưởng? | Năng lực nghiệp vụ, mức độ quan trọng, phụ thuộc và chỉ số chất lượng |
-| Ai nhận cảnh báo đầu tiên? | Tuyến trực (on-call), lịch trực còn hiệu lực và kênh gọi khẩn cấp |
-| Nếu không ai phản hồi thì sao? | Người hoặc nhóm dự phòng, tuyến leo thang, thời hạn leo thang |
-| Ai quyết định thay đổi khẩn cấp cho dịch vụ? | Chủ sở hữu vận hành và quyền quyết định đã được phân định |
-| Người xử lý bắt đầu từ đâu? | Dashboard, log, trace, runbook, hướng dẫn rollback và cách kiểm tra khôi phục |
-| Cần kéo thêm đội nào vào cuộc? | Phụ thuộc thượng nguồn/hạ nguồn và chủ sở hữu của từng phụ thuộc |
+| Which service is failing? | Stable service ID, human-readable name, environment, and scope of delivery |
+| Which users or business operations are affected? | Business capability, criticality level, dependencies, and quality metrics |
+| Who receives the first alert? | On-call route, active on-call schedule, and emergency paging channel |
+| What if no one responds? | Backup person or team, escalation path, and escalation timeout |
+| Who decides on emergency changes for the service? | Operational owner and clearly delegated decision-making authority |
+| Where does the responder start? | Dashboards, logs, traces, runbooks, rollback guide, and recovery verification checks |
+| Which other teams need to be pulled in? | Upstream/downstream dependencies and the owner of each dependency |
 
-Danh mục dịch vụ là **nguồn tra cứu vận hành**; nó không tự phát hiện sự cố và không thay thế lịch trực, hệ thống giám sát hay runbook. Giá trị của nó nằm ở các liên kết đã được kiểm chứng tới những hệ thống đó.
+The service catalog is an **operational lookup source**; it does not detect incidents on its own and does not replace on-call schedules, monitoring systems, or runbooks. Its value lies in verified links to those systems.
 
-## 2. Xác định đúng đơn vị được đưa vào danh mục
+## 2. Identifying the Right Unit to Include in the Catalog
 
-### 2.1. Phân biệt dịch vụ, thành phần kỹ thuật và tài sản
+### 2.1. Distinguishing Services, Technical Components, and Assets
 
-- **Dịch vụ (service):** Chức năng có đầu ra và kỳ vọng chất lượng xác định được, ví dụ “Đặt hàng”, “Thanh toán”, “Xác thực người dùng”. Có thể là dịch vụ hướng khách hàng hoặc dịch vụ nền tảng nội bộ.
-- **Thành phần kỹ thuật (component):** API, worker, job, database, queue hoặc cụm Kubernetes góp phần cung cấp dịch vụ. Một dịch vụ có thể gồm nhiều thành phần.
-- **Tài sản/cấu hình (asset/CI):** Máy chủ, tài khoản đám mây, chứng chỉ, kho mã nguồn hoặc cấu hình được quản lý. Các đối tượng này có thể nằm trong CMDB hoặc inventory hạ tầng.
-- **Năng lực nghiệp vụ (business capability):** Kết quả mà tổ chức cần, ví dụ “hoàn tất đơn hàng”; có thể được nhiều dịch vụ cùng cung cấp.
+- **Service:** A function with a definable output and quality expectation, such as "Ordering", "Payments", or "User Authentication". It may be a customer-facing service or an internal platform service.
+- **Technical component:** An API, worker, job, database, queue, or Kubernetes cluster that contributes to delivering a service. One service may consist of multiple components.
+- **Asset/Configuration Item (asset/CI):** A server, cloud account, certificate, source code repository, or managed configuration. These objects may reside in a CMDB or infrastructure inventory.
+- **Business capability:** An outcome the organization needs, such as "complete order fulfillment"; it may be delivered jointly by multiple services.
 
-Không nên tạo một bản ghi dịch vụ riêng cho mỗi pod tạm thời; cũng không nên gom toàn bộ nền tảng vào một bản ghi “Backend” nếu các nhóm trực và cơ chế khôi phục khác nhau. Một ranh giới dịch vụ phù hợp có **đầu ra, khả năng đo lường, người chịu trách nhiệm và quy trình ứng phó** tương đối độc lập.
+Do not create a separate service record for every ephemeral pod; likewise, do not lump the entire platform into a single "Backend" record if on-call teams and recovery mechanisms differ. An appropriate service boundary has a relatively independent **output, measurability, accountable owner, and response workflow**.
 
-### 2.2. Quy tắc chọn ranh giới
+### 2.2. Rules for Choosing Boundaries
 
-Hãy đặt các câu hỏi sau cho từng ứng viên:
+Ask the following questions for each candidate:
 
-1. Khi thành phần này hỏng, có xác định được **ảnh hưởng thực tế** và cách kiểm tra đã phục hồi chưa?
-2. Có **một nhóm chịu trách nhiệm vận hành chính** và tuyến trực rõ ràng không?
-3. Có thể chỉ ra dashboard, cảnh báo và runbook cho nó không?
-4. Nó có vòng đời triển khai/khôi phục đủ độc lập để người trực hành động không?
-5. Các thành phần con có cùng chủ sở hữu và cùng quy trình ứng phó hay cần tách riêng?
+1. When this component fails, can the **real-world impact** and how to verify recovery be clearly determined?
+2. Is there **one primary operationally accountable team** and a clear on-call route?
+3. Can dashboards, alerts, and runbooks be pointed to it?
+4. Does it have a sufficiently independent deployment/recovery lifecycle for an on-call responder to act on?
+5. Do sub-components share the same owner and response workflow, or should they be separated?
 
-Ví dụ, “Checkout API” và “Checkout Queue Consumer” có thể là hai thành phần trong dịch vụ “Checkout” nếu cùng đội trực, cùng SLO và được khôi phục theo một runbook. Nếu consumer xử lý bất đồng bộ, có đội vận hành riêng và sự cố có biểu hiện/biện pháp khắc phục khác, tách thành hai bản ghi dịch vụ rồi liên kết chúng sẽ hữu ích hơn.
+For example, "Checkout API" and "Checkout Queue Consumer" can be two components within the "Checkout" service if they share the same on-call team, the same SLO, and are recovered using one runbook. If the consumer processes asynchronously, has a separate operations team, and incidents exhibit different symptoms/remediation steps, splitting them into two service records and linking them is more useful.
 
-**Nguyên tắc thực dụng:** Danh mục phải đủ chi tiết để định tuyến đúng người xử lý, nhưng đủ ổn định để không đổi mã dịch vụ mỗi lần thay tên container, repository hoặc nhà cung cấp.
+**Pragmatic principle:** The catalog must be detailed enough to route to the right responder, yet stable enough not to change the service ID every time a container name, repository, or provider changes.
 
-## 3. Thiết kế bản ghi danh mục phục vụ ứng phó
+## 3. Designing Catalog Records for Response
 
-Không phải thông tin nào cũng cần có ngay ngày đầu. Có thể bắt đầu bằng bộ trường **bắt buộc để ứng phó**, sau đó bổ sung trường để đánh giá rủi ro và tối ưu vận hành.
+Not all information is needed on day one. You can start with the set of **mandatory fields for response**, then add fields for risk assessment and operational optimization.
 
-| Nhóm thông tin | Trường cốt lõi | Mục đích khi xảy ra sự cố |
+| Information group | Core fields | Purpose during an incident |
 | --- | --- | --- |
-| Nhận diện | **service_id**, tên, mô tả, môi trường, phạm vi vùng triển khai | Tra cứu thống nhất giữa cảnh báo, log, tài liệu và ticket |
-| Ảnh hưởng | Chức năng/người dùng phục vụ, mức độ quan trọng, chỉ báo sức khỏe | Đánh giá mức độ ảnh hưởng ban đầu |
-| Sở hữu | **operational_owner_team**, đầu mối chịu trách nhiệm, đội hỗ trợ | Xác định bên chịu trách nhiệm cuối cùng cho khả năng vận hành |
-| Trực và leo thang | **oncall_route**, backup route, điều kiện và thời hạn leo thang | Gọi được người có khả năng xử lý ngoài giờ |
-| Thao tác | Dashboard, log/trace, **runbook**, hướng dẫn rollback hoặc failover | Rút ngắn thời gian điều tra, giảm thiểu và phục hồi |
-| Quan hệ hệ thống | Phụ thuộc đi/đến, hệ thống bên thứ ba, đội phụ trách từng phụ thuộc | Dự đoán ảnh hưởng lan truyền và gọi đúng đội |
-| Quản trị | Nguồn dữ liệu chuẩn, người xác minh, ngày xác minh gần nhất | Phát hiện thông tin lỗi thời và truy vết thay đổi |
+| Identification | **service_id**, name, description, environment, deployment region scope | Consistent lookup across alerts, logs, docs, and tickets |
+| Impact | Functions/users served, criticality level, health indicators | Initial impact assessment |
+| Ownership | **operational_owner_team**, accountable point of contact, supporting teams | Identify the party ultimately accountable for operability |
+| On-call & escalation | **oncall_route**, backup route, escalation conditions and timeouts | Reach someone capable of handling issues after hours |
+| Operations | Dashboards, logs/traces, **runbook**, rollback or failover guides | Shorten investigation, mitigation, and recovery time |
+| System relationships | Outbound/inbound dependencies, third-party systems, team owning each dependency | Predict cascading impact and page the right teams |
+| Governance | Authoritative data source, verifier, last verified date | Detect stale information and trace changes |
 
-Các trường mở rộng thường có giá trị:
+Extended fields that are often valuable:
 
-- **SLI/SLO:** Chỉ số đo trải nghiệm và mục tiêu chất lượng, như tỷ lệ yêu cầu thành công hoặc độ trễ. Có ích để phát hiện suy giảm và xác nhận khôi phục.
-- **RTO/RPO:** Mục tiêu thời gian khôi phục và mức mất dữ liệu có thể chấp nhận đối với các kịch bản cần khôi phục thảm họa. Đây là mục tiêu khác SLO; không nên dùng thay thế cho nhau.
-- **Dữ liệu nhạy cảm và nghĩa vụ tuân thủ:** Phân loại ở mức đủ cho quyết định ứng phó, tránh đưa thông tin mật hoặc khóa truy cập vào danh mục.
-- **Lịch bảo trì và phụ thuộc hạ tầng:** Giúp đối chiếu sự cố với thay đổi đã lên kế hoạch.
-- **Liên kết tới quy trình giao tiếp:** Nhóm cập nhật tình trạng, đầu mối liên hệ với khách hàng, trang trạng thái nếu có.
+- **SLI/SLO:** Experience measurement indicators and quality targets, such as request success rate or latency. Useful for detecting degradation and confirming recovery.
+- **RTO/RPO:** Recovery time objective and acceptable data loss level for disaster recovery scenarios. These are distinct from SLOs and should not be used interchangeably.
+- **Sensitive data and compliance obligations:** Classified at a level sufficient for response decisions; avoid storing secrets or access keys in the catalog.
+- **Maintenance schedule and infrastructure dependencies:** Helps correlate incidents with planned changes.
+- **Links to communication workflows:** Status update team, customer contact point, and status page if available.
 
-### 3.1. Quy ước mã và dữ liệu chuẩn
+### 3.1. ID Conventions and Authoritative Data
 
-Mỗi dịch vụ cần một **mã duy nhất, ổn định**, ví dụ **checkout-api**, được tái sử dụng trong nhãn metric, log, tracing, alert rule, hệ thống trực và ticket. Tên hiển thị được phép thay đổi mà không làm mất lịch sử. Nếu một mã được dùng cho nhiều môi trường, phải bổ sung nhãn môi trường như **production**, **staging**; cảnh báo phải chỉ rõ cả mã dịch vụ lẫn môi trường.
+Each service needs a **unique, stable ID**, such as **checkout-api**, reused across metric labels, logs, tracing, alert rules, paging systems, and tickets. Display names may change without losing history. If an ID is used across multiple environments, environment labels such as **production** and **staging** must be added; alerts must specify both the service ID and the environment.
 
-Liên kết trong danh mục nên trỏ tới địa chỉ chuẩn đang được quản lý. Không sao chép lịch trực thủ công thành tên một cá nhân cố định: sau mỗi lần đổi ca hoặc nhân sự, danh mục sẽ sai. Trường **oncall_route** nên dẫn tới lịch trực đang hoạt động; thông tin **operational_owner_team** vẫn phải là đội có trách nhiệm dài hạn.
+Links in the catalog should point to actively managed authoritative addresses. Do not manually copy an on-call schedule as a fixed individual's name: after every shift rotation or personnel change, the catalog will become wrong. The **oncall_route** field should lead to the active on-call schedule; the **operational_owner_team** field must still be the team with long-term accountability.
 
-### 3.2. Phân loại mức độ quan trọng
+### 3.2. Classifying Criticality Levels
 
-Mức độ quan trọng của dịch vụ (**service criticality**) là thuộc tính phục vụ lập kế hoạch. Nó **không tự động bằng mức độ nghiêm trọng của một incident cụ thể**: một lỗi nhỏ trên dịch vụ rất quan trọng có thể gây ảnh hưởng thấp, trong khi lỗi diện rộng trên dịch vụ thông thường có thể cần phản ứng khẩn cấp.
+Service criticality (**service criticality**) is a planning attribute. It **does not automatically equal the severity of a specific incident**: a minor bug in a highly critical service may cause low impact, while a widespread outage on a standard service may require an emergency response.
 
-Có thể dùng phân loại tham khảo sau và điều chỉnh theo chính sách tổ chức:
+The following reference classification can be used and adjusted to organizational policy:
 
-| Nhóm | Tiêu chí tham khảo | Kỳ vọng chuẩn bị |
+| Tier | Reference criteria | Preparation expectations |
 | --- | --- | --- |
-| **C1 – Tối quan trọng** | Gián đoạn trực tiếp giao dịch cốt lõi, bảo mật hoặc nghĩa vụ pháp lý với tác động lớn | Phân tuyến 24/7 khi cần, diễn tập, backup rõ ràng, kiểm thử khôi phục định kỳ |
-| **C2 – Quan trọng** | Làm suy giảm đáng kể chức năng chính hoặc nhiều dịch vụ khác | Có trực/leo thang theo cam kết, SLI và runbook |
-| **C3 – Hỗ trợ** | Ảnh hưởng có giới hạn, có phương án thủ công hoặc thời gian xử lý linh hoạt | Đầu mối vận hành, mức giám sát và thời hạn xử lý rõ ràng |
+| **C1 – Mission Critical** | Directly disrupts core transactions, security, or legal obligations with major impact | 24/7 routing when needed, drills, clear backups, periodic recovery testing |
+| **C2 – Important** | Significantly degrades key functions or multiple other services | Committed on-call/escalation coverage, SLIs, and runbooks |
+| **C3 – Supporting** | Limited impact, manual workarounds available, or flexible resolution timelines | Operational point of contact, appropriate monitoring, and clear resolution timelines |
 
-Đánh giá dựa trên số người dùng bị ảnh hưởng, tác động doanh thu, tính toàn vẹn dữ liệu, nghĩa vụ bảo mật, phụ thuộc dây chuyền và thời gian có thể chấp nhận gián đoạn. Cần ghi **lý do phân loại** để người tiếp nhận hiểu được, thay vì chỉ gắn nhãn “critical”.
+Assess based on the number of affected users, revenue impact, data integrity, security obligations, cascading dependencies, and tolerable downtime. Record the **rationale for classification** so responders understand why, rather than simply tagging it "critical".
 
-## 4. Xác định chủ sở hữu vận hành và quyền hạn
+## 4. Defining Operational Owners and Authority
 
-Một dịch vụ có thể do nhiều nhóm đóng góp mã nguồn, nhưng phải có **một nhóm chủ sở hữu vận hành chính** chịu trách nhiệm bảo đảm có người tiếp nhận và phối hợp khi xảy ra sự cố. “Chủ sở hữu” ở đây là **trách nhiệm có thể kiểm chứng**, không nhất thiết là người viết nhiều mã nhất.
+A service may have code contributions from many teams, but there must be **one primary operational owner team** responsible for ensuring someone responds and coordinates during an incident. "Owner" here means **verifiable accountability**, not necessarily the person who wrote the most code.
 
-| Vai trò | Trách nhiệm chính | Điều cần tránh nhầm lẫn |
+| Role | Primary responsibilities | Confusion to avoid |
 | --- | --- | --- |
-| **Chủ sở hữu vận hành (operational owner)** | Duy trì khả năng vận hành, lịch trực, dashboard, runbook, phương án khôi phục và bản ghi danh mục; bảo đảm đội xử lý được gọi đúng | Không phải lúc nào cũng là người đang trực hoặc người chỉ huy toàn bộ incident |
-| **Người/đội trực (on-call responder)** | Nhận cảnh báo, xác minh, giảm thiểu, thực hiện thao tác trong phạm vi được ủy quyền và leo thang kịp thời | Không mặc nhiên chịu trách nhiệm một mình về mọi dịch vụ liên đới |
-| **Chủ sở hữu sản phẩm/nghiệp vụ (product/business owner)** | Xác định tác động tới khách hàng, mức ưu tiên nghiệp vụ, quyết định chấp nhận rủi ro theo thẩm quyền | Không thay đội kỹ thuật thao tác hạ tầng khi chưa có quyền/năng lực |
-| **Incident Commander (IC)** | Điều phối mục tiêu khôi phục, phân công, duy trì nhận thức tình huống, quyết định khi cần leo thang và tổ chức liên lạc theo quy trình | Không đồng nhất với chủ sở hữu vận hành; một incident có thể ảnh hưởng nhiều dịch vụ |
-| **Đội phụ thuộc hoặc nhà cung cấp** | Xử lý phần dịch vụ trong phạm vi sở hữu; cung cấp dữ kiện, phương án thay thế và tiến độ | Không xóa trách nhiệm điều phối của đội nội bộ sở hữu dịch vụ |
+| **Operational owner** | Maintain operability, on-call schedule, dashboards, runbooks, recovery plans, and catalog record; ensure the right response team is paged | Not always the person currently on call or the commander of the entire incident |
+| **On-call responder** | Receive alerts, verify, mitigate, execute actions within delegated authority, and escalate promptly | Not automatically solely responsible for all related services |
+| **Product/business owner** | Determine customer impact, business priority, and risk-acceptance decisions within authority | Does not perform infrastructure operations in place of technical teams without permission/capability |
+| **Incident Commander (IC)** | Coordinate recovery objectives, delegate tasks, maintain situational awareness, decide when to escalate, and organize communication per policy | Not synonymous with operational owner; one incident may affect multiple services |
+| **Dependency team or vendor** | Handle the service portion within their ownership scope; provide facts, workarounds, and progress | Does not absolve the internal owning team of coordination responsibility |
 
-### 4.1. Làm rõ trách nhiệm bằng RACI
+### 4.1. Clarifying Responsibilities with RACI
 
-Trong RACI: **R** (Responsible) thực hiện, **A** (Accountable) chịu trách nhiệm cuối cùng, **C** (Consulted) được tham vấn, **I** (Informed) được thông báo. Bảng dưới là ví dụ và phải thích nghi với cấu trúc thực tế; mỗi hoạt động cần một đầu mối **A** rõ ràng.
+In RACI: **R** (Responsible) executes, **A** (Accountable) is ultimately answerable, **C** (Consulted) provides input, and **I** (Informed) is kept updated. The table below is an example and must be adapted to the actual structure; each activity needs one clear **A**.
 
-| Hoạt động | Chủ sở hữu vận hành | Đội trực | Chủ sở hữu nghiệp vụ | IC |
+| Activity | Operational owner | On-call team | Business owner | IC |
 | --- | --- | --- | --- | --- |
-| Duy trì bản ghi, runbook, quy tắc phân tuyến | A | R | C | I |
-| Xác minh cảnh báo, thu thập dấu hiệu ban đầu | A | R | I | I |
-| Phê duyệt phương án thay đổi khẩn cấp trong phạm vi dịch vụ | A | R | C | C |
-| Đánh giá ảnh hưởng đối với khách hàng và ưu tiên nghiệp vụ | C | I | A/R | C |
-| Điều phối incident nhiều đội và cập nhật tình trạng chung | C | R | C | A |
-| Theo dõi biện pháp phòng ngừa tái diễn thuộc dịch vụ | A | R | C | I |
+| Maintain catalog record, runbook, routing rules | A | R | C | I |
+| Verify alert, gather initial signals | A | R | I | I |
+| Approve emergency change plan within service scope | A | R | C | C |
+| Assess customer impact and business priority | C | I | A/R | C |
+| Coordinate multi-team incident and overall status updates | C | R | C | A |
+| Track recurrence-prevention actions for the service | A | R | C | I |
 
-Trong ca trực đơn giản, một người có thể kiêm nhiều vai trò. Khi sự cố lan rộng, nên **chỉ định IC riêng** để người kỹ thuật tập trung điều tra. Quyền thực hiện rollback, cô lập traffic, tắt tính năng hoặc thay đổi cấu hình cần được diễn đạt trong runbook và chính sách vận hành; không suy đoán chỉ từ nhãn “owner”.
+During a simple on-call shift, one person may wear multiple hats. When an incident spreads, a **dedicated IC should be assigned** so engineers can focus on investigation. Permissions to perform rollbacks, isolate traffic, disable features, or change configurations need to be stated explicitly in runbooks and operational policies; do not infer them solely from the "owner" label.
 
-### 4.2. Chủ sở hữu chính, dự phòng và leo thang
+### 4.2. Primary Owner, Backup, and Escalation
 
-Mỗi dịch vụ production cần trả lời được bốn câu hỏi:
+Every production service must be able to answer four questions:
 
-1. **Ai được gọi đầu tiên?** Một tuyến trực gắn với lịch thực tế và kênh báo động có xác nhận nhận việc.
-2. **Bao lâu không phản hồi thì leo thang?** Có ngưỡng cụ thể, dựa trên mức quan trọng và chính sách trực.
-3. **Ai nhận việc kế tiếp?** Đội trực dự phòng hoặc quản lý kỹ thuật có khả năng huy động người xử lý.
-4. **Nếu có tranh chấp ranh giới thì ai giữ trách nhiệm?** Chủ sở hữu của dịch vụ đang phát cảnh báo tiếp tục điều phối cho đến khi bên nhận mới xác nhận chuyển giao.
+1. **Who is paged first?** An on-call route tied to an active schedule and an alerting channel with acknowledgement.
+2. **How long without a response before escalating?** A concrete threshold based on criticality and on-call policy.
+3. **Who takes over next?** A backup on-call team or engineering manager capable of mobilizing responders.
+4. **If there is a boundary dispute, who retains responsibility?** The owner of the alerting service continues coordinating until the new receiving party confirms handoff.
 
-Ví dụ chính sách nội bộ cho dịch vụ C1 có thể là: hệ thống gọi tuyến trực chính; sau **5 phút** chưa xác nhận thì gọi tuyến dự phòng; tiếp tục **5 phút** chưa có người nhận thì báo người quản lý trực và kích hoạt quy trình incident theo chính sách. Các mốc này **chỉ là ví dụ thiết kế**, phải điều chỉnh theo khả năng tổ chức và cam kết hỗ trợ. Đo lường tỷ lệ xác nhận và thời gian phản hồi để biết tuyến leo thang có hoạt động hay không.
+For example, an internal policy for a C1 service might be: the system pages the primary on-call route; if unacknowledged after **5 minutes**, it pages the backup route; if still unacknowledged after another **5 minutes**, it notifies the on-call manager and activates the incident process per policy. These thresholds are **design examples only** and must be adjusted to organizational capacity and support commitments. Measure acknowledgement rates and response times to see whether the escalation path actually works.
 
-Một địa chỉ email nhóm thường phù hợp cho trao đổi thông thường, nhưng có thể không đủ làm kênh gọi khẩn cấp. Cần kiểm thử từ sự kiện cảnh báo tới thiết bị và người đang trực, bao gồm ngày nghỉ, thời gian ngoài giờ và tình huống người trực không phản hồi.
+A group email address is usually fine for routine communication, but may be insufficient as an emergency paging channel. Test end-to-end from the alert event to the device and person on call, including holidays, after-hours periods, and scenarios where the responder does not respond.
 
-## 5. Ghi nhận phụ thuộc để biết cần gọi thêm ai
+## 5. Recording Dependencies to Know Who Else to Call
 
-Sự cố không tuân theo ranh giới tổ chức. Danh mục nên mô tả ít nhất **phụ thuộc trực tiếp**, chiều phụ thuộc, tác dụng khi phụ thuộc lỗi và đội sở hữu. Nên phân biệt:
+Incidents do not respect organizational boundaries. The catalog should describe at least **direct dependencies**, dependency direction, impact when a dependency fails, and owning teams. Distinguish between:
 
-- **Upstream (bên gọi/tiêu thụ):** Những dịch vụ phụ thuộc vào dịch vụ đang xét; chúng có thể bị ảnh hưởng khi dịch vụ này lỗi.
-- **Downstream (bên được gọi/phụ thuộc):** Những dịch vụ mà dịch vụ đang xét cần để hoạt động; chúng có thể là nguyên nhân gây lỗi dây chuyền.
-- **Phụ thuộc dùng chung:** DNS, identity provider, network, cache, nền tảng sự kiện, công cụ triển khai và dịch vụ bên thứ ba. Một sự cố ở đây có thể tác động nhiều đội.
+- **Upstream (callers/consumers):** Services that depend on the service under consideration; they may be affected when this service fails.
+- **Downstream (callees/dependencies):** Services that the service under consideration needs to function; they may cause cascading failures.
+- **Shared dependencies:** DNS, identity providers, network, cache, event platforms, deployment tools, and third-party services. An incident here can impact multiple teams.
 
-Ví dụ bản đồ phụ thuộc của luồng đặt hàng:
+Example dependency map for the ordering flow:
 
 ~~~mermaid
 flowchart LR
@@ -154,82 +154,82 @@ flowchart LR
     CHECKOUT --> AUTH["Identity"]
     CHECKOUT --> PAY["Payment Gateway Adapter"]
     CHECKOUT --> STOCK["Inventory"]
-    PAY --> PSP["Nhà cung cấp thanh toán"]
+    PAY --> PSP["Payment Provider"]
     CHECKOUT --> EVENTS["Order Events"]
     EVENTS --> NOTIFY["Notification Worker"]
 ~~~
 
-Nếu tỷ lệ lỗi Checkout API tăng, người trực có thể kiểm tra tình trạng của Identity, Inventory và Payment Gateway Adapter, rồi gọi chủ sở hữu tương ứng. Việc có đường nối **không chứng minh nguyên nhân gốc**; nó là danh sách giả thuyết ưu tiên và giúp xác định phạm vi ảnh hưởng. Với các phụ thuộc quan trọng, nên ghi thêm **triệu chứng điển hình, cách giảm phụ thuộc** (circuit breaker, hàng đợi, chế độ suy giảm chức năng) và điều kiện phục hồi.
+If the Checkout API error rate spikes, the responder can check the status of Identity, Inventory, and Payment Gateway Adapter, and then contact the respective owners. Having a connecting edge **does not prove root cause**; it serves as a prioritized list of hypotheses and helps determine the blast radius. For critical dependencies, also record **typical symptoms, dependency mitigation methods** (circuit breakers, queues, degraded mode), and recovery conditions.
 
-Danh mục có thể liên kết tới CMDB hoặc sơ đồ kiến trúc hiện có; không cần nhân bản mọi chi tiết tài sản. Đặc biệt, với dịch vụ SaaS hoặc nhà cung cấp ngoài, vẫn phải chỉ định **một chủ sở hữu nội bộ**, người nắm hợp đồng hỗ trợ, đường liên hệ khẩn cấp, phương án giảm ảnh hưởng và trách nhiệm cập nhật tình trạng.
+The catalog can link to an existing CMDB or architecture diagram; there is no need to duplicate every asset detail. In particular, for SaaS or external vendor services, **an internal owner** must still be designated—someone who holds the support contract, emergency contact path, impact-mitigation plan, and status-update responsibility.
 
-## 6. Quy trình lập danh mục từng bước
+## 6. Step-by-Step Cataloging Process
 
-### Bước 1 — Khám phá các dịch vụ thật sự đang chạy
+### Step 1 — Discover Services Actually Running
 
-Lập danh sách ứng viên từ hệ thống triển khai, kho mã, API gateway, service discovery, hạ tầng cloud, dashboard APM, DNS và tài liệu kiến trúc. Đối chiếu thêm với nhóm nghiệp vụ để tìm dịch vụ ít thay đổi nhưng vẫn quan trọng, cron job hoặc tích hợp bên thứ ba dễ bị bỏ sót.
+Build a candidate list from deployment systems, code repositories, API gateways, service discovery, cloud infrastructure, APM dashboards, DNS, and architecture documentation. Cross-check with business teams to find low-change yet critical services, cron jobs, or third-party integrations that are easily missed.
 
-Kết quả cần có **một danh sách dịch vụ**, không đơn thuần là danh sách máy chủ. Với mỗi ứng viên, xác định production hay non-production, người dùng/năng lực phục vụ và dấu hiệu đo lường sức khỏe.
+The output must be **a list of services**, not merely a list of servers. For each candidate, identify whether it is production or non-production, which users/capabilities it serves, and how its health is measured.
 
-### Bước 2 — Xác nhận ranh giới và mã dịch vụ
+### Step 2 — Confirm Boundaries and Service IDs
 
-Phỏng vấn đội triển khai hoặc người hiểu hệ thống: “Khi cái này lỗi, ai bị ảnh hưởng?”, “Đội nào khôi phục?”, “Có thể kiểm thử độc lập không?”. Gộp hoặc tách bản ghi theo tiêu chí tại mục 2. Dùng mã ổn định, chuẩn hóa tên môi trường và mối quan hệ thành phần.
+Interview the development team or people who know the system: "When this fails, who is affected?", "Which team recovers it?", "Can it be tested independently?". Merge or split records according to the criteria in Section 2. Use stable IDs and standardize environment names and component relationships.
 
-### Bước 3 — Gán chủ sở hữu có xác nhận
+### Step 3 — Assign Confirmed Owners
 
-Đề xuất một nhóm chủ sở hữu vận hành chính cho từng dịch vụ, xác nhận với đại diện nhóm và người quản lý chịu trách nhiệm. Ghi lại nhóm hỗ trợ và bên cung cấp phụ thuộc. Dịch vụ **chưa có owner** phải nằm trong danh sách rủi ro có người được giao xử lý; không được lặng lẽ đặt “DevOps”, “Platform” hoặc “Unknown” làm owner mặc định nếu nhóm đó chưa chấp nhận.
+Propose one primary operational owner team for each service, and confirm with team representatives and the accountable manager. Record supporting teams and dependency owners. Services **without an owner** must be placed on a risk register with an assigned person to resolve them; never quietly set "DevOps", "Platform", or "Unknown" as the default owner if that team has not accepted it.
 
-### Bước 4 — Nối tới lịch trực và quy tắc leo thang
+### Step 4 — Connect to On-Call Schedules and Escalation Rules
 
-Kết nối bản ghi với hệ thống quản lý on-call, định nghĩa primary/backup và các mốc leo thang. Kiểm tra người trực thực tế có quyền truy cập dashboard, log, hạ tầng và công cụ giảm thiểu hay không. Với dịch vụ chỉ hỗ trợ giờ hành chính, phải ghi rõ **khung thời gian**, cách xử lý khẩn ngoài giờ và người ra quyết định.
+Link the record to the on-call management system, defining primary/backup and escalation thresholds. Verify whether actual on-call responders have access to dashboards, logs, infrastructure, and mitigation tools. For services supported only during business hours, explicitly record the **coverage window**, after-hours emergency handling, and decision-makers.
 
-### Bước 5 — Liên kết các tài liệu ứng phó
+### Step 5 — Link Response Documentation
 
-Mỗi bản ghi nên trỏ tới:
+Each record should point to:
 
-- Dashboard có thể quan sát triệu chứng và mức ảnh hưởng.
-- Runbook về điều tra bước đầu, giảm thiểu, rollback/failover và kiểm tra khôi phục.
-- Nguồn log/trace và cách truy vấn bằng mã dịch vụ, môi trường, request ID.
-- Biểu đồ phụ thuộc và đầu mối liên hệ với các hệ thống liên đới.
-- Hướng dẫn giao tiếp khi phải cập nhật trạng thái cho khách hàng hoặc bộ phận kinh doanh.
+- Dashboards that show symptoms and impact levels.
+- Runbooks for initial investigation, mitigation, rollback/failover, and recovery verification.
+- Log/trace sources and how to query them by service ID, environment, and request ID.
+- Dependency diagrams and points of contact for related systems.
+- Communication guides for updating status to customers or business units.
 
-Nên lưu **đường dẫn và quyền truy cập**, không lưu mật khẩu, token hoặc dữ liệu cá nhân nhạy cảm ngay trong danh mục.
+Store **links and access permissions**, not passwords, tokens, or sensitive personal data directly inside the catalog.
 
-### Bước 6 — Kiểm thử bằng một tình huống giả định
+### Step 6 — Test Using a Hypothetical Scenario
 
-Chọn một dịch vụ và giả lập sự kiện: “Ở production, 20% yêu cầu trả 5xx trong 10 phút lúc 02:00”. Đưa cảnh báo cho người không thuộc đội triển khai và yêu cầu họ dùng danh mục để:
+Pick a service and simulate an event: "In production, 20% of requests return 5xx for 10 minutes at 02:00". Hand the alert to someone outside the build team and ask them to use the catalog to:
 
-1. Nhận diện mã dịch vụ và đối tượng bị ảnh hưởng.
-2. Tìm tuyến trực, gọi người nhận việc và kiểm tra nhánh dự phòng.
-3. Mở dashboard/runbook có quyền truy cập phù hợp.
-4. Xác định ít nhất hai phụ thuộc đáng kiểm tra.
-5. Chỉ ra ai quyết định giảm thiểu, ai điều phối nếu incident ảnh hưởng nhiều đội.
-6. Đề xuất tín hiệu cần quan sát để công bố dịch vụ đã khôi phục.
+1. Identify the service ID and affected parties.
+2. Find the on-call route, page the responder, and check the backup branch.
+3. Open dashboards/runbooks with appropriate access permissions.
+4. Identify at least two dependencies worth checking.
+5. Point out who decides on mitigation and who coordinates if the incident spans multiple teams.
+6. Propose signals to observe before declaring the service recovered.
 
-Nếu người tham gia không tìm được một thông tin trong thời gian chấp nhận được, đó là **lỗi chất lượng danh mục** cần sửa ngay.
+If the participant cannot find a piece of information within an acceptable time, that is a **catalog quality defect** to fix immediately.
 
-### Bước 7 — Công bố, đồng bộ và duy trì
+### Step 7 — Publish, Sync, and Maintain
 
-Chọn **một nguồn dữ liệu chuẩn** và chủ sở hữu cập nhật. Nguồn đó có thể là tệp cấu hình được review trong Git, hệ thống service catalog hoặc CMDB có trường phù hợp. Khi cần nhiều hệ thống, xác định rõ nguồn chuẩn cho từng thuộc tính: catalog cho owner và metadata, hệ thống on-call cho lịch trực hiện tại, dashboard cho số liệu thời gian thực.
+Choose **one authoritative data source** and an update owner. That source could be a Git-reviewed config file, a service catalog system, or a CMDB with appropriate fields. When multiple systems are needed, clearly define the authoritative source for each attribute: catalog for owners and metadata, on-call system for current rotations, dashboards for real-time metrics.
 
-Tích hợp thay đổi danh mục vào quy trình tạo dịch vụ, chuyển đội sở hữu, thay đổi lịch trực, triển khai vùng mới và ngừng dịch vụ. Khi một dịch vụ ngừng hoạt động, đánh dấu vòng đời, giữ lịch sử để phục vụ postmortem và xóa tuyến cảnh báo đã hết hiệu lực theo quy trình.
+Integrate catalog updates into workflows for creating services, transferring team ownership, changing on-call rotations, deploying to new regions, and retiring services. When a service is decommissioned, mark its lifecycle status, retain history for postmortems, and remove obsolete alert routes per policy.
 
-## 7. Ví dụ bản ghi dịch vụ có thể dùng làm mẫu
+## 7. Example Service Record Template
 
-Ví dụ dưới đây là **dữ liệu minh họa** cho một dịch vụ giả định; đường dẫn và tên nhóm cần thay bằng nguồn thật trong tổ chức. Cấu trúc YAML chỉ là một schema tham khảo, không hàm ý phần mềm nào tự hiểu toàn bộ trường này.
+The example below is **illustrative data** for a hypothetical service; paths and team names must be replaced with real organizational sources. The YAML structure is a reference schema only and does not imply any specific tool natively parses all these fields.
 
 ~~~yaml
 service_id: checkout-api
 display_name: Checkout API
-description: Tiep nhan va xac nhan yeu cau tao don hang
+description: Accepts and confirms order creation requests
 lifecycle: production
 environment: production
 regions:
   - ap-southeast-1
 
-business_capability: Hoan tat don hang
+business_capability: Order completion
 criticality: C1
-criticality_reason: Loi tren checkout co the chan giao dich truc tiep
+criticality_reason: Failures on checkout can directly block transactions
 
 operational_owner_team: commerce-reliability
 product_owner_team: commerce-product
@@ -244,8 +244,8 @@ oncall:
   coverage: 24x7
 
 observability:
-  health_indicator: ty_le_checkout_thanh_cong
-  availability_slo: "99.95% trong cua so 30 ngay"
+  health_indicator: checkout_success_rate
+  availability_slo: "99.95% over a 30-day window"
   dashboard: catalog://checkout-api/dashboard
   logs: catalog://checkout-api/logs
   traces: catalog://checkout-api/traces
@@ -272,89 +272,89 @@ catalog_maintainer: commerce-reliability
 last_verified_on: "2026-11-20"
 ~~~
 
-**Cách đọc bản ghi khi nhận cảnh báo:** Dựa vào **checkout-api** và **production** để mở đúng hồ sơ; dùng **primary_route** để gọi đội trực; kiểm tra **dashboard**, log và runbook; nếu không ai xác nhận trong ngưỡng quy định thì chuyển **backup_route**; đối chiếu ba downstream để thu hẹp giả thuyết; dùng **recovery_check** để xác nhận khôi phục. Trường **last_verified_on** cho biết thời điểm đã rà soát metadata, không chứng minh lịch trực hiện tại còn chính xác; lịch trực phải được truy vấn từ hệ thống vận hành.
+**How to read the record when an alert arrives:** Use **checkout-api** and **production** to open the right profile; use **primary_route** to page the on-call team; check the **dashboard**, logs, and runbook; if no one acknowledges within the specified threshold, escalate to **backup_route**; cross-check the three downstream dependencies to narrow hypotheses; use **recovery_check** to confirm recovery. The **last_verified_on** field indicates when metadata was reviewed, not proof that the current on-call schedule is accurate; the on-call schedule must be queried from the live operational system.
 
-### 7.1. Khi chưa đủ dữ liệu
+### 7.1. When Data Is Incomplete
 
-Không nên trì hoãn toàn bộ danh mục chỉ vì chưa có đầy đủ phụ thuộc hay SLO. Có thể ghi trạng thái **cần bổ sung** cho các trường chưa được xác minh, kèm người nhận việc và hạn xử lý. Tuy nhiên, bản ghi được coi là **sẵn sàng ứng phó production** tối thiểu phải có **mã dịch vụ, người chịu trách nhiệm, tuyến tiếp nhận cảnh báo hoạt động, tuyến dự phòng và cách bắt đầu điều tra**. Nếu thiếu các mục này, cần xem đó là rủi ro vận hành hiện hữu và có phương án tạm thời được chấp thuận.
+Do not delay the entire catalog just because all dependencies or SLOs are not yet documented. You can mark unverified fields as **needs completion**, along with an assignee and due date. However, a record considered **production response-ready** must at minimum have a **service ID, accountable owner, active alert-receiving route, backup route, and how to start investigation**. If these are missing, treat it as an active operational risk and establish an approved interim plan.
 
-## 8. Tình huống thực hành: Sự cố thanh toán ngoài giờ
+## 8. Practical Scenario: After-Hours Payment Incident
 
-**Bối cảnh:** Lúc 02:15, cảnh báo từ **checkout-api** ở production báo tỷ lệ lỗi 5xx trên 25% trong 10 phút. Bộ phận hỗ trợ nhận nhiều phản ánh “không tạo được đơn hàng”.
+**Context:** At 02:15, an alert from **checkout-api** in production reports a 5xx error rate above 25% for 10 minutes. Support receives multiple complaints of "unable to place orders".
 
-| Thời điểm minh họa | Hành động dựa trên danh mục | Kết quả cần đạt |
+| Illustrative time | Action based on the catalog | Expected outcome |
 | --- | --- | --- |
-| 02:15 | Hệ thống cảnh báo gắn service_id và environment, định tuyến tới **commerce/checkout-primary** | Cảnh báo tới đúng lịch trực |
-| 02:17 | Người trực xác nhận; mở dashboard, log, trace và runbook | Nhận biết ảnh hưởng và thu thập dấu hiệu |
-| 02:20 | Kiểm tra **payment-adapter**, **identity**, **inventory**; liên hệ đội sở hữu phụ thuộc có tín hiệu bất thường | Tạo giả thuyết có bằng chứng, tránh quy lỗi cảm tính |
-| 02:23 | Khi ảnh hưởng lớn, theo chính sách tổ chức kích hoạt incident và chỉ định IC | Có người điều phối, đầu mối thông tin và mục tiêu khôi phục |
-| 02:30 | Đội có quyền áp dụng biện pháp giảm thiểu đã được mô tả trong runbook; IC ghi mốc hành động và cập nhật tình trạng | Giảm tác động và giữ diễn biến sự kiện rõ ràng |
-| Sau giảm thiểu | Theo dõi tỷ lệ giao dịch thành công, độ trễ và kiểm thử luồng đặt hàng từ góc nhìn người dùng | Xác nhận dịch vụ **đã thực sự khôi phục**, không chỉ process đã chạy |
-| Sau sự cố | Chủ sở hữu cập nhật phụ thuộc/runbook, tham gia postmortem không đổ lỗi, giao hành động phòng ngừa | Cải tiến khả năng chuẩn bị cho lần sau |
+| 02:15 | Alerting system attaches service_id and environment, routing to **commerce/checkout-primary** | Alert reaches the right on-call schedule |
+| 02:17 | On-call acknowledges; opens dashboard, logs, traces, and runbook | Understands impact and gathers signals |
+| 02:20 | Checks **payment-adapter**, **identity**, **inventory**; contacts owners of dependencies showing anomalies | Forms evidence-based hypotheses, avoiding gut-feel blame |
+| 02:23 | Given major impact, declares an incident per policy and assigns an IC | Establishes a coordinator, comms point, and recovery objective |
+| 02:30 | Authorized team applies mitigation described in the runbook; IC logs action timestamps and updates status | Reduces impact and keeps event timeline clear |
+| Post-mitigation | Monitors transaction success rate, latency, and tests ordering flow from a user perspective | Confirms the service **has actually recovered**, not just that processes are running |
+| Post-incident | Owner updates dependencies/runbook, participates in a blameless postmortem, assigns preventive actions | Improves readiness for next time |
 
-Các mốc thời gian trong bảng chỉ minh họa diễn biến, không phải cam kết SLA. Nếu tuyến trực chính không xác nhận, quy trình leo thang ở mục 4.2 phải được kích hoạt **mà không phụ thuộc vào việc tìm người quen trong chat**.
+Timestamps in the table only illustrate progression, not SLA commitments. If the primary on-call route does not acknowledge, the escalation process in Section 4.2 must trigger **without relying on finding acquaintances in chat**.
 
-Tình huống cũng cho thấy sự khác nhau giữa **owner của dịch vụ bị ảnh hưởng** và **owner của nguyên nhân kỹ thuật**. Nếu nguyên nhân nằm ở Payment Gateway Adapter, đội checkout vẫn phải theo dõi tác động tới luồng đặt hàng và phối hợp giao tiếp cho đến khi có chuyển giao rõ ràng; đội payments chịu trách nhiệm khôi phục phần thuộc phạm vi của họ.
+The scenario also highlights the difference between the **owner of the affected service** and the **owner of the technical cause**. If the cause lies in the Payment Gateway Adapter, the checkout team must still monitor impact on the ordering flow and coordinate communication until an explicit handoff occurs; the payments team is responsible for restoring the portion within their scope.
 
-## 9. Quy tắc kiểm soát chất lượng và vòng đời danh mục
+## 9. Quality Controls and Catalog Lifecycle
 
-Danh mục chỉ đáng tin khi được sử dụng và cập nhật. Có thể áp dụng các kiểm soát sau:
+A catalog is only trustworthy when it is used and kept up to date. The following controls can be applied:
 
-| Thời điểm | Kiểm soát | Bằng chứng |
+| Trigger point | Control | Evidence |
 | --- | --- | --- |
-| **Tạo dịch vụ mới** | Có owner được xác nhận, mã dịch vụ, phân tuyến cảnh báo và hướng dẫn xử lý ban đầu trước khi tiếp nhận traffic quan trọng | Bản ghi được review, alert route thử thành công |
-| **Đổi đội hoặc lịch trực** | Nhóm cũ và nhóm mới xác nhận trách nhiệm, quyền truy cập và thời điểm hiệu lực | Biên bản/bản thay đổi, chạy thử gọi tuyến mới |
-| **Thay đổi kiến trúc** | Cập nhật phụ thuộc, nơi phát tín hiệu và phương án khôi phục | Sơ đồ phụ thuộc và runbook được cập nhật |
-| **Sau incident** | So lại người đã nhận cảnh báo, tuyến leo thang thực tế và chỗ tra cứu bị thiếu | Hành động cải tiến có owner và hạn hoàn thành |
-| **Rà soát định kỳ** | Đội sở hữu xác nhận dịch vụ vẫn chạy, quyền truy cập còn đủ, link còn hoạt động và backup còn hiệu lực | Ngày xác minh mới, kết quả thử nghiệm |
-| **Ngừng dịch vụ** | Xác nhận không còn traffic/phụ thuộc, lưu lịch sử và xử lý tuyến cảnh báo cũ | Trạng thái retired và ghi nhận phê duyệt |
+| **New service creation** | Confirmed owner, service ID, alert routing, and initial response guide before accepting critical traffic | Reviewed record, successful test alert route |
+| **Team or rotation change** | Outgoing and incoming teams confirm accountability, access permissions, and effective date | Change record/minutes, successful test page to new route |
+| **Architecture change** | Update dependencies, telemetry emission points, and recovery plans | Updated dependency diagram and runbook |
+| **Post-incident** | Audit who received alerts, actual escalation path, and missing lookup info | Improvement action with owner and due date |
+| **Periodic review** | Owning team confirms service still runs, access remains sufficient, links work, and backups are valid | New verification date, test results |
+| **Service retirement** | Confirm no remaining traffic/dependencies, archive history, and retire old alert routes | Retired status and recorded approval |
 
-Những chỉ số theo dõi chất lượng danh mục có thể gồm:
+Metrics for tracking catalog quality may include:
 
-- **Độ phủ sở hữu:** Số dịch vụ production có owner đã xác nhận / tổng số dịch vụ production.
-- **Độ phủ phân tuyến:** Số dịch vụ production có primary và backup route đã kiểm thử / tổng số dịch vụ production.
-- **Độ phủ hướng dẫn:** Số dịch vụ quan trọng có runbook truy cập được và bước xác minh khôi phục / tổng số dịch vụ quan trọng.
-- **Độ mới metadata:** Tỷ lệ bản ghi được rà soát trong kỳ quy định và tỷ lệ liên kết lỗi.
-- **Khả năng gọi được người:** Tỷ lệ thử gọi tuyến trực được xác nhận trong thời hạn mục tiêu.
-- **Sai lệch phát hiện qua incident:** Số lần cảnh báo gửi nhầm đội, owner không rõ hoặc thiếu phụ thuộc làm trì hoãn điều tra.
+- **Ownership coverage:** Production services with confirmed owners / total production services.
+- **Routing coverage:** Production services with tested primary and backup routes / total production services.
+- **Guide coverage:** Critical services with accessible runbooks and recovery verification steps / total critical services.
+- **Metadata freshness:** Percentage of records reviewed within the scheduled period and broken-link rate.
+- **Reachability:** Percentage of test pages acknowledged within the target timeframe.
+- **Discrepancies found during incidents:** Number of times alerts went to the wrong team, ownership was unclear, or missing dependencies delayed investigation.
 
-Các tỷ lệ có mẫu số rõ ràng sẽ giúp phát hiện vấn đề sớm. Không nên tối ưu số lượng bản ghi đơn thuần: một danh mục 100% “đã điền owner” nhưng không gọi được ai lúc 02:00 vẫn thất bại.
+Ratios with clear denominators help surface problems early. Do not optimize purely for record count: a catalog that is 100% "owner filled" yet fails to reach anyone at 02:00 is still a failure.
 
-### Các lỗi thường gặp
+### Common Pitfalls
 
-1. **Dùng tên người làm owner duy nhất:** Dữ liệu lỗi thời khi nhân sự nghỉ phép hoặc chuyển đội. Giải pháp: nhóm sở hữu ổn định và lịch trực theo ca.
-2. **Mọi thứ thuộc chung nhóm “DevOps”:** Không rõ ai hiểu hệ thống để quyết định khôi phục. Giải pháp: một owner chính cho từng dịch vụ, DevOps/Platform đóng vai trò hỗ trợ nếu phù hợp.
-3. **Có owner nhưng không có quyền xử lý:** Người nhận cảnh báo không xem được log hoặc không thể thực hiện runbook. Giải pháp: kiểm thử quyền truy cập trong diễn tập.
-4. **Danh mục chỉ có phụ thuộc kỹ thuật, thiếu ảnh hưởng kinh doanh:** Khó phân cấp incident và chọn thứ tự ưu tiên. Giải pháp: gắn dịch vụ với năng lực nghiệp vụ và chỉ báo người dùng.
-5. **Bản đồ phụ thuộc được vẽ một lần rồi bỏ:** Dẫn người trực điều tra sai hướng sau các lần tái cấu trúc. Giải pháp: yêu cầu cập nhật khi thay đổi kiến trúc và đối chiếu bằng telemetry.
-6. **Cho rằng vendor tự chịu mọi trách nhiệm:** Không ai trong tổ chức liên hệ hỗ trợ hoặc cập nhật khách hàng. Giải pháp: chỉ định owner nội bộ cho tích hợp ngoài.
-7. **Nhầm criticality với severity:** Mọi lỗi của dịch vụ C1 đều bị gán cùng mức incident. Giải pháp: dùng criticality để chuẩn bị; dùng **ảnh hưởng đang xảy ra** và chính sách phân cấp để đánh giá severity.
+1. **Using a person's name as the sole owner:** Data goes stale when staff take leave or switch teams. Solution: stable owning teams and shift-based on-call schedules.
+2. **Putting everything under a generic "DevOps" team:** Unclear who understands the system well enough to decide on recovery. Solution: one primary owner per service, with DevOps/Platform playing a supporting role where appropriate.
+3. **Having an owner without operational permissions:** Alert recipients cannot view logs or execute the runbook. Solution: test access permissions during drills.
+4. **Catalog has only technical dependencies, lacking business impact:** Hard to triage incident severity and prioritize. Solution: link services to business capabilities and user indicators.
+5. **Dependency map drawn once and abandoned:** Misleads responders after refactorings. Solution: require updates on architecture changes and cross-check with telemetry.
+6. **Assuming vendors take care of everything:** No one internally contacts support or updates customers. Solution: assign an internal owner for external integrations.
+7. **Confusing criticality with severity:** Every failure of a C1 service gets assigned the same incident level. Solution: use criticality for preparation; use **ongoing impact** and triage policy to assess severity.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercise
 
-**Đề bài:** Một nền tảng có ba dịch vụ: **Identity** (đăng nhập), **Checkout** (đặt hàng) và **Email Notification** (gửi thông báo sau đơn hàng). Checkout gọi Identity; Email Notification tiêu thụ sự kiện đặt hàng. Hiện Checkout có dashboard nhưng chưa có backup on-call; Email Notification có repository nhưng chưa ai nhận owner. Lúc nửa đêm, tỷ lệ checkout thất bại tăng 15% và hàng đợi email tồn đọng.
+**Prompt:** A platform has three services: **Identity** (login), **Checkout** (ordering), and **Email Notification** (post-order notifications). Checkout calls Identity; Email Notification consumes order events. Currently, Checkout has dashboards but no backup on-call; Email Notification has a repository but no one has accepted ownership. At midnight, checkout failure rate spikes by 15% and the email queue backs up.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Lập bản ghi tối thiểu cho ba dịch vụ, xác định upstream/downstream và nêu những thông tin **chưa được xác minh**.
-2. Chỉ ra hai lỗ hổng sẵn sàng ứng phó cần xử lý trước, người chịu trách nhiệm giải quyết và cách kiểm thử sau khi sửa.
-3. Đề xuất cách xác định owner cho Email Notification mà không tự động gán cho đội có repository hoặc một nhóm vận hành chung.
-4. Giải thích vì sao chưa thể kết luận lỗi Email Notification là nguyên nhân khiến Checkout thất bại chỉ từ việc hai cảnh báo xuất hiện cùng lúc.
-5. Mô tả bằng chứng cần có để xác nhận Checkout và Email Notification đã khôi phục từ góc nhìn người dùng hoặc kết quả nghiệp vụ.
+1. Create minimal records for the three services, identify upstream/downstream relationships, and note **unverified** information.
+2. Identify the two response-readiness gaps that must be addressed first, who is responsible for resolving them, and how to test after fixing.
+3. Propose how to determine the owner for Email Notification without automatically assigning it to whoever holds the repository or a generic operations team.
+4. Explain why you cannot conclude that the Email Notification failure caused Checkout to fail merely because both alerts fired at the same time.
+5. Describe the evidence needed to confirm that Checkout and Email Notification have recovered from a user perspective or business outcome.
 
-**Gợi ý đối chiếu:** Backup on-call thiếu ở Checkout và owner chưa được xác nhận ở Email Notification là hai lỗ hổng trực tiếp. Cần ghi nhận owner theo trách nhiệm vận hành có xác nhận, dùng metric và trace để kiểm tra quan hệ nhân quả; trạng thái pod “Running” không đủ chứng minh giao dịch và thông báo hoạt động đúng.
+**Self-check hints:** Missing backup on-call on Checkout and unconfirmed owner on Email Notification are the two direct gaps. Record ownership based on confirmed operational accountability, use metrics and traces to test causality; a pod status of "Running" is insufficient to prove transactions and notifications are working properly.
 
-## 11. Checklist nghiệm thu một dịch vụ sẵn sàng ứng phó
+## 11. Acceptance Checklist for a Response-Ready Service
 
-- [ ] Có **service_id** ổn định, mô tả ngắn, môi trường và nhóm người dùng/năng lực nghiệp vụ phục vụ.
-- [ ] Có **một nhóm owner vận hành chính đã xác nhận**, cùng quy tắc chuyển giao trách nhiệm.
-- [ ] Có **tuyến trực chính và dự phòng**; thử gọi thành công theo khung hỗ trợ đã công bố.
-- [ ] Có **điều kiện và thời hạn leo thang** khi cảnh báo không được xác nhận.
-- [ ] Có **dashboard, log/trace và runbook** mà người trực truy cập được.
-- [ ] Có cách **giảm thiểu/rollback** phù hợp quyền hạn và cách **xác minh khôi phục** bằng SLI hoặc giao dịch mẫu.
-- [ ] Có **mức độ quan trọng cùng lý do phân loại**, và biết cách đánh giá ảnh hưởng của incident thực tế.
-- [ ] Có **phụ thuộc quan trọng, nhóm sở hữu phụ thuộc và phương án liên hệ nhà cung cấp** khi cần.
-- [ ] Có **nguồn dữ liệu chuẩn, người duy trì, ngày xác minh** và quy trình cập nhật khi thay đổi.
-- [ ] Ít nhất một người ngoài đội xây dựng dịch vụ đã **thử tra cứu và mô phỏng tuyến ứng phó** thành công.
+- [ ] Has a stable **service_id**, brief description, environment, and served user group/business capability.
+- [ ] Has **one confirmed primary operational owner team**, along with responsibility handoff rules.
+- [ ] Has **primary and backup on-call routes**; successfully tested paging within the published support window.
+- [ ] Has **escalation conditions and timeouts** when an alert is not acknowledged.
+- [ ] Has **dashboards, logs/traces, and runbooks** accessible to on-call responders.
+- [ ] Has **mitigation/rollback** options aligned with permissions and **recovery verification** via SLIs or synthetic transactions.
+- [ ] Has **criticality level with classification rationale**, and a clear way to assess real incident impact.
+- [ ] Has **critical dependencies, dependency-owning teams, and vendor contact plans** when needed.
+- [ ] Has an **authoritative data source, maintainer, verification date**, and update process on changes.
+- [ ] At least one person outside the service's build team has **successfully tested lookup and simulated the response path**.
 
-Khi checklist này có bằng chứng kiểm chứng được, đội vận hành có cơ sở để tiếp nhận cảnh báo, xác định mức ảnh hưởng, tổ chức Incident Command, phối hợp giảm thiểu và xác nhận khôi phục. Những thiếu sót lộ ra trong diễn tập hoặc postmortem cần quay lại cập nhật danh mục, lịch trực và runbook để lần ứng phó sau nhanh và nhất quán hơn.
+When this checklist has verifiable evidence, the operations team has the foundation to receive alerts, determine impact levels, organize Incident Command, coordinate mitigation, and confirm recovery. Gaps uncovered during drills or postmortems must feed back into updating the catalog, on-call schedules, and runbooks so future responses are faster and more consistent.

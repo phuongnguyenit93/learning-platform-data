@@ -1,38 +1,38 @@
-# Optional arguments, x-queue-type và default queue type
+# Optional Arguments, x-queue-type, and Default Queue Type
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **thuộc tính bắt buộc** của một queue với **optional arguments** (`x-arguments`) trong lệnh khai báo queue bằng AMQP 0-9-1.
-- Giải thích `x-queue-type` quyết định cách RabbitMQ tạo **classic queue**, **quorum queue** hoặc **stream**; lựa chọn loại queue theo yêu cầu nghiệp vụ.
-- Hiểu **default queue type (DQT)** ở cấp node và virtual host, cùng cách RabbitMQ chọn loại queue khi client **không truyền** `x-queue-type`.
-- Biết tham số nào phù hợp để khai báo trong ứng dụng, tham số nào nên cấu hình bằng **policy/operator policy**, và quy tắc ưu tiên cơ bản.
-- Xử lý tình huống khai báo lại queue gây `PRECONDITION_FAILED`; viết ví dụ thực hành với **RabbitMQ Java Client** và **Spring AMQP** mà không xóa nhầm message của queue đang hoạt động.
+- Distinguish **core attributes** of a queue from **optional arguments** (`x-arguments`) in an AMQP 0-9-1 queue declaration.
+- Explain how `x-queue-type` determines whether RabbitMQ creates a **classic queue**, **quorum queue**, or **stream**, and choose the type matching business requirements.
+- Understand **default queue type (DQT)** at the node and virtual host levels, and how RabbitMQ selects a queue type when a client **omits** `x-queue-type`.
+- Identify which parameters belong in application declarations versus **policies/operator policies**, along with basic precedence rules.
+- Handle queue redeclaration issues causing `PRECONDITION_FAILED`, and write practical examples with **RabbitMQ Java Client** and **Spring AMQP** without accidentally deleting messages from active queues.
 
-## 1. Vị trí của queue trong hệ thống tích hợp RabbitMQ
+## 1. The Queue's Place in a RabbitMQ Integration System
 
-Trong một ứng dụng tích hợp bất đồng bộ, publisher gửi message đến **exchange** kèm routing key; exchange xét **binding** để chuyển message tới queue. Consumer đọc từ queue, xử lý nghiệp vụ và xác nhận delivery theo chính sách.
+In an asynchronous integration application, a publisher sends messages to an **exchange** with a routing key; the exchange evaluates **bindings** to forward messages to queues. Consumers read from queues, execute business logic, and acknowledge deliveries per policy.
 
 ```mermaid
 flowchart LR
     P["Order Service<br/>Publisher"] -->|"routing key: order.created"| E{"Exchange<br/>orders.events"}
     E -->|"binding: order.created"| Q[("Queue<br/>billing.orders")]
     Q --> C["Billing Service<br/>Consumer"]
-    X["Cấu hình queue:<br/>durable / exclusive / autoDelete<br/>x-queue-type / TTL / length / DLX"] -.-> Q
+    X["Queue config:<br/>durable / exclusive / autoDelete<br/>x-queue-type / TTL / length / DLX"] -.-> Q
 ```
 
-Cùng một exchange và routing key có thể định tuyến vào nhiều queue với các đặc tính khác nhau. Chẳng hạn:
+The same exchange and routing key can route into multiple queues with distinct characteristics. For instance:
 
-- Queue **classic** có thể phù hợp một công việc đơn giản, không yêu cầu sao chép dữ liệu giữa các node.
-- Queue **quorum** phù hợp nhóm tác vụ cần dữ liệu bền vững và khả năng chịu lỗi node qua replication.
-- **Stream** phù hợp luồng sự kiện cần giữ lịch sử và đọc lại theo offset; nó có mô hình tiêu thụ/retention khác queue công việc thông thường.
+- A **classic** queue may suit simple tasks not needing cross-node data replication.
+- A **quorum** queue suits workloads requiring durable data and node fault tolerance via replication.
+- A **stream** suits event streams needing history retention and offset-based replay; it has a different consumption/retention model than ordinary work queues.
 
-**Cần phân biệt:** loại queue là thuộc tính của tài nguyên lưu trữ, **không phải** loại exchange hoặc giao thức mạng. AMQP 0-9-1, Java Client hay Spring AMQP chỉ cung cấp cách khai báo và sử dụng tài nguyên mà broker hỗ trợ.
+**Important distinction:** queue type is a property of the storage resource, **not** the exchange type or wire protocol. AMQP 0-9-1, Java Client, and Spring AMQP merely provide ways to declare and interact with the resources supported by the broker.
 
-## 2. Khai báo queue gồm những thuộc tính nào?
+## 2. Which Parameters Make Up a Queue Declaration?
 
-Ở RabbitMQ Java Client, phương thức AMQP 0-9-1 thường gặp:
+In RabbitMQ Java Client, the standard AMQP 0-9-1 method is:
 
 ```java
 channel.queueDeclare(
@@ -44,21 +44,21 @@ channel.queueDeclare(
 );
 ```
 
-| Tham số | Ý nghĩa | Có phải `x-argument`? |
+| Parameter | Meaning | Is It an `x-argument`? |
 |---|---|:---:|
-| `name` | Tên queue trong virtual host | Không |
-| `durable` | Queue được khai báo bền vững qua restart broker theo đặc tính loại queue | Không |
-| `exclusive` | Queue gắn với connection sở hữu, thường dành cho queue tạm | Không |
-| `autoDelete` | Queue tự xóa theo điều kiện consumer rời đi | Không |
-| `arguments` | Map key/value cho các tính năng bổ sung | **Có** |
+| `name` | Queue name inside the virtual host | No |
+| `durable` | Queue declared to survive broker restarts per queue type semantics | No |
+| `exclusive` | Queue bound to owning connection, typically for temporary queues | No |
+| `autoDelete` | Queue self-deletes based on consumers leaving | No |
+| `arguments` | Key/value map for extended features | **Yes** |
 
-**Đừng nhầm `durable=true` với bảo đảm mọi message đã được xử lý.** Độ bền của message còn phụ thuộc loại queue, cách publish, publisher confirms, trạng thái sao chép và cơ chế phục hồi; consumer acknowledgement giải quyết một vấn đề khác.
+**Do not confuse `durable=true` with a guarantee that every message was processed.** Message durability also depends on queue type, publish properties, publisher confirms, replication status, and recovery mechanics; consumer acknowledgement solves a different problem.
 
-Nếu `arguments=null` hoặc map rỗng, ứng dụng **không chỉ rõ optional arguments**. Điều đó không đồng nghĩa queue không có cấu hình bổ sung nào: broker vẫn có thể áp dụng **DQT** và các **policy** phù hợp.
+Passing `arguments=null` or an empty map means the application **did not explicitly specify optional arguments**. That does not mean the queue receives no extra configuration: the broker can still apply **DQT** and matching **policies**.
 
-### 2.1. Optional arguments là gì?
+### 2.1. What Are Optional Arguments?
 
-**Optional queue arguments**, thường gọi là `x-arguments`, là bảng key/value cung cấp lúc khai báo queue. Nhiều tên bắt đầu bằng `x-`, ví dụ:
+**Optional queue arguments**, commonly called `x-arguments`, are a key/value table supplied at queue declaration time. Many names begin with `x-`, for example:
 
 ```java
 Map<String, Object> arguments = Map.of(
@@ -71,31 +71,31 @@ channel.queueDeclare(
         "lab.queue-types.limited", true, false, false, arguments);
 ```
 
-Ý nghĩa đoạn mã: yêu cầu một classic queue có thời hạn lưu message và giới hạn số message **theo các cơ chế mà loại queue hỗ trợ**. `x-message-ttl` tính bằng **mili giây**; `x-max-length` là giới hạn số message, không phải thời gian và không phải giới hạn kích thước của từng message.
+Meaning of the snippet: requests a classic queue with a message lifetime limit and message count limit **under mechanisms supported by that queue type**. `x-message-ttl` is in **milliseconds**; `x-max-length` caps message count, not duration and not individual message size.
 
-Map này được gửi trong thao tác **queue declaration**, không phải là body hay headers của từng message. Ngược lại, `messageId`, `contentType` và `deliveryMode` thuộc **message properties**, được truyền khi publish.
+This map is sent in the **queue declaration** operation, not as message bodies or message headers. Conversely, `messageId`, `contentType`, and `deliveryMode` belong to **message properties**, passed when publishing.
 
-### 2.2. Bảng các argument cần nhận biết
+### 2.2. Table of Key Arguments to Recognize
 
-| Argument | Mục đích thường gặp | Phạm vi và lưu ý |
+| Argument | Typical Purpose | Scope and Notes |
 |---|---|---|
-| `x-queue-type` | Chọn `classic`, `quorum` hoặc `stream` | Chốt khi tạo queue; **không đổi tại chỗ** |
-| `x-message-ttl` | Thời gian message được giữ trước khi hết hạn | Giá trị thường tính bằng **ms**; có thể dùng policy |
-| `x-expires` | Thời gian queue không được sử dụng trước khi tự hết hạn | Khác TTL của message; có thể dùng policy |
-| `x-max-length` | Giới hạn số message của queue | Cần xem cách xử lý khi đạt giới hạn; có thể dùng policy |
-| `x-max-length-bytes` | Giới hạn tổng dung lượng theo chính sách áp dụng | Khác giới hạn từng message; có thể dùng policy |
-| `x-overflow` | Ứng xử khi queue đạt giới hạn | Các giá trị/hành vi hỗ trợ phụ thuộc queue type |
-| `x-dead-letter-exchange` | Exchange nhận message bị dead-letter | Cần thêm binding/queue nhận và quyền phù hợp |
-| `x-dead-letter-routing-key` | Routing key thay thế khi dead-letter | Không tự tạo dead-letter queue |
-| `x-delivery-limit` | Giới hạn số lần giao lại của quorum queue | Ý nghĩa/phạm vi tùy phiên bản; xem cấu hình quorum queues |
-| `x-max-priority` | Số mức ưu tiên cho **classic priority queue** | Cố định khi khai báo; không dùng để bật priority của quorum queue |
-| `x-single-active-consumer` | Chỉ một consumer active của queue tại một thời điểm | Chức năng queue/consumer, không phải chọn loại queue |
+| `x-queue-type` | Select `classic`, `quorum`, or `stream` | Fixed at queue creation; **cannot change in place** |
+| `x-message-ttl` | How long messages stay before expiring | Value usually in **ms**; can use policy |
+| `x-expires` | How long a queue stays unused before expiring | Different from message TTL; can use policy |
+| `x-max-length` | Max number of messages in queue | Consider overflow handling; can use policy |
+| `x-max-length-bytes` | Max total payload size per applicable policy | Distinct from per-message size limit; can use policy |
+| `x-overflow` | Behavior when queue reaches limit | Supported values/behavior depend on queue type |
+| `x-dead-letter-exchange` | Exchange receiving dead-lettered messages | Needs target binding/queue and proper permissions |
+| `x-dead-letter-routing-key` | Replacement routing key on dead-lettering | Does not create the dead-letter queue automatically |
+| `x-delivery-limit` | Quorum queue redelivery cap | Meaning/scope vary by version; check quorum queue config |
+| `x-max-priority` | Number of priority levels for **classic priority queues** | Fixed at declaration; does not enable priority on quorum queues |
+| `x-single-active-consumer` | Only one active consumer at a time on the queue | Queue/consumer feature, not a queue type selector |
 
-**Không phải argument nào cũng hợp lệ với mọi queue type.** Ví dụ quorum queue luôn durable, không hỗ trợ exclusive và có các khác biệt về priority, prefetch, giới hạn và dead-lettering. Stream dùng cơ chế log/offset và các tham số retention riêng. Hãy chọn queue type trước rồi mới xét tính năng cụ thể.
+**Not every argument is valid for every queue type.** For example, quorum queues are always durable, do not support exclusive, and differ on priority, prefetch, limits, and dead-lettering. Streams use log/offset semantics and distinct retention arguments. Choose the queue type first before checking specific features.
 
-## 3. `x-queue-type`: chọn loại queue ngay khi tạo
+## 3. `x-queue-type`: Choosing Queue Type at Creation
 
-Trong AMQP 0-9-1, `x-queue-type` là một optional argument trong **`queue.declare`**. Những giá trị quen thuộc:
+In AMQP 0-9-1, `x-queue-type` is an optional argument in **`queue.declare`**. Familiar values:
 
 ```text
 x-queue-type = classic
@@ -103,15 +103,15 @@ x-queue-type = quorum
 x-queue-type = stream
 ```
 
-| Loại | Đặc điểm nổi bật | Workload phù hợp | Ràng buộc/đánh đổi |
+| Type | Key Characteristics | Suitable Workloads | Constraints / Trade-offs |
 |---|---|---|---|
-| **Classic** | Queue thông thường, không tự sao chép dữ liệu giữa các node | Task queue đơn giản, queue tạm khi tính năng cho phép | Không có HA qua replication như quorum |
-| **Quorum** | Queue durable và replicated dựa trên cơ chế đồng thuận | Tác vụ cần an toàn dữ liệu/khả năng chịu lỗi node | Cần tài nguyên, thành viên replica và thiết kế consumer phù hợp |
-| **Stream** | Append-only log, retention và đọc lại theo offset | Sự kiện throughput lớn, phân tích/replay | Khác vòng đời queue tác vụ; phải quản lý offset/retention |
+| **Classic** | Standard queue; does not automatically replicate across nodes | Simple task queues, temporary queues where features allow | No consensus-based replication HA like quorum |
+| **Quorum** | Durable, replicated queue using consensus | Tasks needing data safety / node fault tolerance | Needs resources, replica members, and proper consumer design |
+| **Stream** | Append-only log, retention, and offset replay | High-throughput events, analytics/replay | Different lifecycle from work queues; must manage offsets/retention |
 
-**Lưu ý:** một quorum queue trên một node đơn lẻ có thể hoạt động để học cú pháp, nhưng không có khả năng chịu lỗi node nhờ nhiều replica khi chỉ có một node. Muốn đánh giá HA phải thử trong cluster thực sự có đủ node/thành viên.
+**Note:** a quorum queue on a single-node broker works for learning syntax, yet provides no multi-replica node fault tolerance with only one node. Evaluating HA requires a real cluster with enough nodes/members.
 
-### 3.1. Khai báo classic queue
+### 3.1. Declaring a Classic Queue
 
 ```java
 channel.queueDeclare(
@@ -120,9 +120,9 @@ channel.queueDeclare(
         Map.of("x-queue-type", "classic"));
 ```
 
-Đây là yêu cầu **tường minh** về loại classic. Nó không dựa vào DQT. Dùng khi ứng dụng thật sự cần những khả năng/đặc tính dành riêng cho classic queue và muốn hợp đồng topology độc lập với mặc định của broker.
+This is an **explicit** request for classic type. It does not depend on DQT. Use this when the application specifically relies on classic-only capabilities/traits and wants a topology contract independent of broker defaults.
 
-### 3.2. Khai báo quorum queue
+### 3.2. Declaring a Quorum Queue
 
 ```java
 channel.queueDeclare(
@@ -131,11 +131,11 @@ channel.queueDeclare(
         Map.of("x-queue-type", "quorum"));
 ```
 
-Ở đây `durable=true`, `exclusive=false` và `autoDelete=false` là cấu hình phù hợp với quorum queue. **Không** dùng `durable=false` hoặc `exclusive=true` với quorum queue; đây không phải loại queue tạm theo connection.
+Here `durable=true`, `exclusive=false`, and `autoDelete=false` match quorum queue requirements. **Do not** use `durable=false` or `exclusive=true` with quorum queues; they are not connection-bound temporary queues.
 
-Vì sao chọn quorum: trường hợp thanh toán/hóa đơn, xử lý công việc mà độ bền khi node gặp sự cố quan trọng và chấp nhận chi phí sao chép. Tuy vậy, queue không giải quyết các thao tác nghiệp vụ **exactly-once**; vẫn cần publisher confirms, consumer acknowledgements và idempotency.
+Why choose quorum: payments/invoicing or jobs where surviving node failures matters and replication overhead is acceptable. Even so, the queue does not make business operations **exactly-once**; publisher confirms, consumer acknowledgements, and idempotency remain required.
 
-### 3.3. Khai báo stream (minh họa)
+### 3.3. Declaring a Stream (Illustration)
 
 ```java
 channel.queueDeclare(
@@ -144,75 +144,75 @@ channel.queueDeclare(
         Map.of("x-queue-type", "stream"));
 ```
 
-Khai báo này tạo **stream** nếu phiên bản và cấu hình RabbitMQ hỗ trợ. Dù có thể truy cập stream qua AMQP 0-9-1 với các giới hạn/tùy chọn tương ứng, **native RabbitMQ Stream Protocol** và Stream Client là cách nên đánh giá khi cần các tính năng/performance riêng của stream.
+This creates a **stream** if supported by your RabbitMQ version and setup. While streams can be accessed over AMQP 0-9-1 with corresponding constraints/options, the **native RabbitMQ Stream Protocol** and Stream Client should be evaluated when you need stream-specific features and performance.
 
-Stream không phải “classic queue bền hơn”: **đọc không hủy bản ghi ngay**, consumer tiến theo offset và dữ liệu tồn tại theo retention. Các API/consumer options cần chọn theo mô hình đó.
+A stream is not a "more durable classic queue": **reading does not remove records**, consumers advance by offset, and data persists per retention. Choose APIs and consumer options for that model.
 
-### 3.4. Queue type không phải phiên bản giao thức
+### 3.4. Queue Type Is Not Protocol Version
 
-RabbitMQ có thể hỗ trợ AMQP 0-9-1, AMQP 1.0 hoặc Stream Protocol, tùy phiên bản/cấu hình. Việc đặt `x-queue-type=quorum` **không chuyển kết nối sang AMQP 1.0**, và đặt `x-queue-type=stream` **không làm Java Client tự dùng native Stream Protocol**.
+RabbitMQ can support AMQP 0-9-1, AMQP 1.0, or Stream Protocol depending on version/configuration. Setting `x-queue-type=quorum` **does not switch the connection to AMQP 1.0**, and setting `x-queue-type=stream` **does not make the Java Client automatically speak native Stream Protocol**.
 
-Ba lớp độc lập cần phân biệt:
+Three independent layers to keep separate:
 
 ```text
-Ứng dụng / Client / Framework
-         │  dùng giao thức hỗ trợ
+Application / Client / Framework
+         │  uses supported protocol
          ▼
 RabbitMQ exchange / routing / queue declaration
-         │  x-queue-type hoặc DQT
+         │  x-queue-type or DQT
          ▼
 Queue type: classic | quorum | stream
-         │  tùy cấu hình loại tài nguyên
+         │  depends on resource type config
          ▼
-Lưu trữ / sao chép / retention / tiêu thụ
+Storage / replication / retention / consumption
 ```
 
-## 4. Default queue type (DQT) là gì?
+## 4. What Is Default Queue Type (DQT)?
 
-**Default queue type** là **loại queue được broker lựa chọn khi client không gửi `x-queue-type`** trong khai báo queue mới. Nó giúp thay đổi hành vi mặc định theo phạm vi quản trị mà không bắt buộc mọi ứng dụng truyền loại queue một cách tường minh.
+**Default queue type** is the **queue type chosen by the broker when a client omits `x-queue-type`** in a new queue declaration. It lets administrators shift default behavior at an administrative scope without forcing every application to pass the queue type explicitly.
 
-Ví dụ hai lệnh:
+Compare two declarations:
 
 ```java
-// Không truyền x-queue-type: RabbitMQ dùng DQT hiệu lực.
+// Omits x-queue-type: RabbitMQ uses effective DQT.
 channel.queueDeclare("lab.queue-types.implicit", true, false, false, null);
 
-// Có truyền x-queue-type: loại yêu cầu rõ ràng.
+// Specifies x-queue-type: explicitly requested type.
 channel.queueDeclare("lab.queue-types.explicit",
         true, false, false,
         Map.of("x-queue-type", "quorum"));
 ```
 
-Queue `lab.queue-types.implicit` có thể là classic hoặc quorum (hoặc một loại khác mà DQT của broker hỗ trợ) tùy DQT tại thời điểm **nó được tạo mới**. Đừng chỉ nhìn `arguments=null` rồi khẳng định “queue này chắc chắn classic”.
+`lab.queue-types.implicit` could be classic or quorum (or another broker-supported DQT) depending on the DQT active at **the moment it is created**. Do not glance at `arguments=null` and claim "this queue is definitely classic."
 
-### 4.1. DQT có những tầng cấu hình nào?
+### 4.1. Which Configuration Layers Does DQT Have?
 
-**Thứ tự cần hiểu:**
+**Order to understand:**
 
-1. **Client chỉ rõ `x-queue-type`:** lựa chọn tường minh cho queue mới.
-2. **Client không chỉ rõ, vhost có DQT:** dùng DQT của **virtual host**.
-3. **Client không chỉ rõ và vhost không có override:** dùng **node-wide DQT** cấu hình trong `rabbitmq.conf` hoặc giá trị mặc định hiệu lực của phiên bản RabbitMQ.
+1. **Client specifies `x-queue-type`:** explicit selection for the new queue.
+2. **Client omits it, vhost has a DQT:** uses the **virtual host** DQT.
+3. **Client omits it and vhost has no override:** uses the **node-wide DQT** configured in `rabbitmq.conf`, or the RabbitMQ version's effective default.
 
 ```mermaid
 flowchart TD
-    A["Client queue.declare"] --> B{"Có x-queue-type?"}
-    B -->|Có| C["Dùng type client yêu cầu"]
-    B -->|Không| D{"Vhost cấu hình DQT?"}
-    D -->|Có| E["Dùng vhost DQT"]
-    D -->|Không| F{"Node-wide DQT?"}
-    F -->|Có| G["Dùng node-wide DQT"]
-    F -->|Không| H["Dùng mặc định của broker/version"]
-    C --> I["Tạo queue mới với type hiệu lực"]
+    A["Client queue.declare"] --> B{"Has x-queue-type?"}
+    B -->|Yes| C["Use client-requested type"]
+    B -->|No| D{"Vhost has DQT configured?"}
+    D -->|Yes| E["Use vhost DQT"]
+    D -->|No| F{"Node-wide DQT?"}
+    F -->|Yes| G["Use node-wide DQT"]
+    F -->|No| H["Use broker/version default"]
+    C --> I["Create new queue with effective type"]
     E --> I
     G --> I
     H --> I
 ```
 
-**Classic** là mặc định quen thuộc ở nhiều bản cài đặt RabbitMQ, nhưng cấu hình tổ chức có thể chọn quorum hoặc stream. Khi đọc code cũ không truyền `x-queue-type`, bạn **phải kiểm tra broker/vhost thực tế** thay vì suy luận loại queue từ tên gọi hoặc thư viện.
+**Classic** has historically been the default in many RabbitMQ setups, yet organizational configurations may choose quorum or stream. When reading legacy code that omits `x-queue-type`, you **must inspect the actual broker/vhost** instead of guessing the queue type from naming or libraries.
 
-### 4.2. Cấu hình DQT bằng virtual host metadata
+### 4.2. Configuring DQT via Virtual Host Metadata
 
-Nếu người quản trị muốn các queue mới ở vhost `rabbitmq_dqt_demo` mặc định là quorum, có thể tạo **vhost riêng cho bài thực hành**:
+If an administrator wants new queues in vhost `rabbitmq_dqt_demo` to default to quorum, create a **dedicated lab vhost**:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl add_vhost rabbitmq_dqt_demo --default-queue-type quorum
@@ -220,89 +220,89 @@ docker exec rabbitmq-lab rabbitmqctl set_permissions -p rabbitmq_dqt_demo lab_st
 docker exec rabbitmq-lab rabbitmqctl list_vhosts name default_queue_type
 ```
 
-**Chỉ thực hiện trên broker lab bạn quản lý.** Lệnh cần quyền quản trị RabbitMQ; ví dụ giả định có container `rabbitmq-lab` và user `lab_student` đã được tạo từ bài chuẩn bị môi trường. Để giữ các bài học khác không bị ảnh hưởng, **không thay DQT trên vhost `rabbitmq_lab` dùng chung**.
+**Execute only on a lab broker you manage.** Commands require RabbitMQ admin privileges; examples assume container `rabbitmq-lab` and user `lab_student` already exist from environment setup. To keep other lessons unaffected, **do not alter DQT on a shared `rabbitmq_lab` vhost**.
 
-Với vhost đã tồn tại và do bạn kiểm soát, lệnh cập nhật metadata là:
+For an existing vhost you control, the metadata update command is:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl update_vhost_metadata rabbitmq_dqt_demo --default-queue-type classic
 ```
 
-Lệnh này **chỉ thay DQT áp dụng khi tạo queue mới về sau**, không chuyển mọi queue quorum đã có thành classic. Nếu muốn xem rõ hiệu lực, tạo **queue tên mới** trước/sau khi đổi DQT và kiểm tra type của chúng.
+This command **only changes the DQT applied to future newly created queues**; it does not convert existing quorum queues to classic. To observe clearly, create **newly named queues** before and after changing DQT and check their types.
 
-### 4.3. DQT cấp node trong `rabbitmq.conf`
+### 4.3. Node-Level DQT in `rabbitmq.conf`
 
-Trong cấu hình broker, quản trị viên có thể đặt:
+In broker configuration, an administrator can set:
 
 ```ini
-# Ví dụ trong rabbitmq.conf (không phải lệnh chạy ở terminal)
+# Example in rabbitmq.conf (not a terminal command)
 default_queue_type = quorum
 ```
 
-Khi **vhost có DQT riêng**, vhost DQT được ưu tiên hơn node-wide DQT. Node-wide config cần được quản trị/triển khai nhất quán với kiến trúc cluster; đừng sửa tệp cấu hình hoặc restart broker đang dùng chung chỉ để thử một bài lab.
+When a **vhost specifies its own DQT**, the vhost DQT takes precedence over node-wide DQT. Node-wide configuration must be managed/deployed consistently across cluster architecture; do not edit config files or restart shared brokers just to try a lab.
 
-### 4.4. DQT chỉ tác động lúc tạo queue, không biến đổi queue cũ
+### 4.4. DQT Only Affects Creation, Not Existing Queues
 
-| Thời điểm / thao tác | DQT hiệu lực | Điều gì xảy ra? |
+| Time / Action | Effective DQT | What Happens? |
 |---|---|---|
-| Tạo queue A với `arguments=null`, DQT là classic | classic | Queue A là classic |
-| Đổi DQT vhost thành quorum | quorum | **Queue A vẫn là classic** |
-| Tạo queue B tên mới, không gửi `x-queue-type` | quorum | Queue B là quorum |
-| Tạo queue C tên mới với `x-queue-type=classic` | quorum | Queue C vẫn là classic do khai báo tường minh |
-| Khai báo lại queue A với yêu cầu quorum | quorum | **Không chuyển** queue A; có thể gây lỗi khác biệt thuộc tính |
+| Create queue A with `arguments=null`, DQT is classic | classic | Queue A is classic |
+| Change vhost DQT to quorum | quorum | **Queue A remains classic** |
+| Create newly named queue B without `x-queue-type` | quorum | Queue B is quorum |
+| Create newly named queue C with `x-queue-type=classic` | quorum | Queue C stays classic due to explicit declaration |
+| Redeclare queue A requesting quorum | quorum | **Does not convert** queue A; may trigger mismatch error |
 
-**Queue type là thuộc tính cố định khi tạo**. DQT là quy tắc chọn loại cho **lần tạo mới**, không phải công cụ di chuyển hoặc chuyển đổi queue đang chứa message.
+**Queue type is fixed at creation time.** DQT is a creation-time default rule for **new queues**, not a migration tool for converting queues holding messages.
 
-## 5. Cấu hình nào nên nằm trong ứng dụng, cấu hình nào thuộc policy?
+## 5. Which Settings Belong in Application Code vs. Policy?
 
-Một queue có nhiều optional arguments, nhưng chúng **không có cùng vòng đời**.
+A queue has many optional arguments, yet they **do not share the same lifecycle**.
 
-- **Declaration-time / immutable:** loại queue `x-queue-type`; giới hạn mức ưu tiên của **classic queue** `x-max-priority`; một số tùy chọn đặc biệt khác. Cần quyết định đúng khi tạo, không thể đổi bằng policy động sau đó.
-- **Có thể được broker điều chỉnh qua policy:** ví dụ message TTL, giới hạn queue length, dead-letter exchange theo tính năng/loại queue hỗ trợ. Policy được quản trị theo **vhost và tên tài nguyên**, có thể thay đổi mà không yêu cầu sửa code mọi publisher/consumer.
+- **Declaration-time / immutable:** queue type `x-queue-type`; priority limit `x-max-priority` for **classic queues**; certain specialized options. Must be chosen right at creation and cannot be changed dynamically later via policy.
+- **Dynamically adjustable via broker policy:** e.g., message TTL, queue length limits, dead-letter exchanges per supported feature/queue type. Policies are managed by **vhost and resource pattern** and can be updated without modifying code across every publisher/consumer.
 
-| Nhu cầu | Gợi ý | Lý do |
+| Requirement | Suggestion | Reason |
 |---|---|---|
-| Cần quorum queue cho nghiệp vụ quan trọng | Khai báo rõ `x-queue-type=quorum` hoặc quản lý DQT phù hợp | Type cố định lúc queue được tạo |
-| Muốn giới hạn TTL cho cả nhóm queue | **User policy**/operator policy | Có thể quản trị một lần cho nhiều queue |
-| Muốn thay DLX theo vận hành | **Policy** nếu được hỗ trợ | Tránh hardcode vào ứng dụng phải redeploy |
-| Cần classic priority queue với số mức xác định | `x-max-priority` khi tạo | Không phải setting động qua policy |
-| Muốn đặt ngưỡng tài nguyên tối đa không cho ứng dụng tự vượt | **Operator policy** | Đặt giới hạn phía quản trị |
+| Need quorum queue for critical workflow | Declare `x-queue-type=quorum` explicitly or manage DQT intentionally | Type is immutable after queue creation |
+| Want to set TTL for a whole group of queues | **User policy** / operator policy | Centrally managed once across many queues |
+| Want to change DLX operationally | **Policy** if supported | Avoids hardcoding in app requiring redeploys |
+| Need classic priority queue with fixed levels | `x-max-priority` at creation | Not a dynamic policy setting |
+| Want hard upper resource caps apps cannot override | **Operator policy** | Administrative ceiling |
 
-### 5.1. Ưu tiên giữa client argument, user policy và operator policy
+### 5.1. Precedence Among Client Arguments, User Policies, and Operator Policies
 
-Với những tham số **có thể cấu hình bằng policy**, cần phân biệt:
+For parameters **configurable via policy**, distinguish:
 
-1. **Client-provided x-argument** thường ưu tiên hơn giá trị trùng key từ **user policy**.
-2. **Operator policy** đặt giới hạn quản trị cao hơn, có thể khống chế giá trị ứng dụng/user policy.
-3. Với các giới hạn số học như TTL hoặc max queue length, khi bị operator policy giới hạn, **giá trị nhỏ hơn** giữa yêu cầu ứng dụng và ngưỡng quản trị thường được áp dụng.
-4. **Không áp dụng máy móc** các quy tắc tổng quát này cho mọi queue type/argument: RabbitMQ có ngoại lệ, nhất là một số tham số stream và quorum queue; hãy xem tài liệu theo phiên bản đang chạy.
+1. **Client-provided x-arguments** typically take precedence over matching keys from a **user policy**.
+2. **Operator policies** impose higher administrative bounds that can constrain application/user policy values.
+3. For numeric bounds like TTL or max queue length, when constrained by an operator policy, the **smaller value** between the application request and the administrative cap typically applies.
+4. **Do not apply these general rules mechanically** to every queue type/argument: RabbitMQ has exceptions, especially for certain stream and quorum queue parameters; check documentation for your exact running version.
 
-Ví dụ khái niệm:
+Conceptual example:
 
-| Nguồn cấu hình | Message TTL |
-|---|---:|
-| Client khai báo `x-message-ttl=120000` | 120 giây |
-| User policy đề xuất `message-ttl=60000` | 60 giây |
-| Operator policy giới hạn `message-ttl=30000` | 30 giây |
+| Configuration Source | Message TTL |
+|---|---|
+| Client declares `x-message-ttl=120000` | 120 seconds |
+| User policy proposes `message-ttl=60000` | 60 seconds |
+| Operator policy caps `message-ttl=30000` | 30 seconds |
 
-Với những điều kiện áp dụng phù hợp, client có thể thắng user policy, nhưng **không vượt được giới hạn 30 giây** của operator policy. Các policy dùng key thường là `message-ttl`, `max-length`, `dead-letter-exchange` (không có tiền tố `x-`); client dùng các key tương ứng bắt đầu bằng `x-` trong `arguments`.
+Under normal rules, the client can override the user policy, yet **cannot exceed the 30-second cap** of the operator policy. Policy keys are named `message-ttl`, `max-length`, `dead-letter-exchange` (without the `x-` prefix); clients use the corresponding `x-` keys in `arguments`.
 
-### 5.2. Không dùng policy để đổi `x-queue-type`
+### 5.2. Do Not Use Policy to Change `x-queue-type`
 
-Ví dụ sai về mặt thiết kế: tạo classic queue hôm nay, ngày mai cấu hình user policy kiểu “queue-type=quorum” và kỳ vọng nó biến thành quorum queue. **RabbitMQ không hỗ trợ đổi queue type bằng policy.**
+Design mistake: creating a classic queue today, then adding a user policy like "queue-type=quorum" tomorrow expecting it to become a quorum queue. **RabbitMQ does not support changing queue type via policy.**
 
-Để nâng từ classic sang quorum, phải tạo queue **mới** với type cần dùng, thiết kế đường định tuyến/cắt chuyển, giải quyết backlog và consumer, rồi loại bỏ queue cũ sau khi đã xác minh an toàn. Cấu hình DQT hay cơ chế kiểm tra khai báo lại mềm dẻo **không thực hiện phép chuyển dữ liệu này**.
+To move from classic to quorum, create a **new** queue with the target type, design routing/cutover, drain backlog and consumers, and retire the old queue after verifying safety. DQT settings or relaxed redeclaration checks **do not migrate data**.
 
-## 6. Thực hành khai báo queue bằng RabbitMQ Java Client
+## 6. Practice Declaring Queues with RabbitMQ Java Client
 
-Ví dụ dưới sử dụng Java 17+ và dependency `com.rabbitmq:amqp-client`. Môi trường giả định:
+Examples below use Java 17+ and dependency `com.rabbitmq:amqp-client`. Assumed environment:
 
-- RabbitMQ đang hoạt động ở `localhost:5672`.
-- Virtual host `rabbitmq_lab` và user `lab_student` đã có, được cấp quyền cấu hình queue có tên bắt đầu bằng `lab.`.
-- Biến môi trường `RABBITMQ_PASSWORD` chứa mật khẩu của user lab; **không ghi mật khẩu trực tiếp vào mã nguồn**.
-- Nếu muốn thử DQT độc lập, có thể thay biến `RABBITMQ_VHOST` thành `rabbitmq_dqt_demo` đã được người quản trị tạo/cấp quyền theo phần 4.
+- RabbitMQ running at `localhost:5672`.
+- Virtual host `rabbitmq_lab` and user `lab_student` exist, permitted to configure queues starting with `lab.`.
+- Environment variable `RABBITMQ_PASSWORD` holds the lab user's password; **never put passwords directly in source code**.
+- To test DQT independently, change `RABBITMQ_VHOST` to `rabbitmq_dqt_demo` created/permitted by an admin per Section 4.
 
-### 6.1. Demo khai báo mặc định và tường minh
+### 6.1. Demo: Implicit and Explicit Declarations
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -316,7 +316,7 @@ public class QueueArgumentsLab {
     public static void main(String[] args) throws Exception {
         String password = System.getenv("RABBITMQ_PASSWORD");
         if (password == null || password.isBlank()) {
-            throw new IllegalStateException("Chua dat RABBITMQ_PASSWORD");
+            throw new IllegalStateException("RABBITMQ_PASSWORD not set");
         }
 
         String vhost = System.getenv().getOrDefault(
@@ -332,21 +332,21 @@ public class QueueArgumentsLab {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // Queue A: không gửi x-queue-type, broker chọn DQT.
+            // Queue A: omits x-queue-type; broker uses DQT.
             channel.queueDeclare(
                     "lab.queue-types.implicit", true, false, false, null);
 
-            // Queue B: type được chọn rõ ràng, không phụ thuộc DQT.
+            // Queue B: explicit type, independent of DQT.
             channel.queueDeclare(
                     "lab.queue-types.classic", true, false, false,
                     Map.of("x-queue-type", "classic"));
 
-            // Queue C: quorum durable, không exclusive, không auto-delete.
+            // Queue C: durable quorum, non-exclusive, non-auto-delete.
             channel.queueDeclare(
                     "lab.queue-types.quorum", true, false, false,
                     Map.of("x-queue-type", "quorum"));
 
-            // Queue D: thêm các giới hạn trực tiếp trong x-arguments.
+            // Queue D: adds limits directly in x-arguments.
             Map<String, Object> limits = new HashMap<>();
             limits.put("x-queue-type", "classic");
             limits.put("x-message-ttl", 60_000);
@@ -354,57 +354,57 @@ public class QueueArgumentsLab {
             channel.queueDeclare(
                     "lab.queue-types.limited", true, false, false, limits);
 
-            System.out.println("Da khai bao queue trong vhost: " + vhost);
-            System.out.println("Kiem tra type/arguments bang rabbitmqctl");
+            System.out.println("Declared queues in vhost: " + vhost);
+            System.out.println("Inspect type/arguments with rabbitmqctl");
         }
     }
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `lab.queue-types.implicit` không có argument type: loại queue **phụ thuộc DQT khi queue được tạo mới**. Nếu queue cùng tên đã tồn tại, broker thực hiện kiểm tra tương đương khai báo thay vì tạo lại.
-2. `lab.queue-types.classic` và `lab.queue-types.quorum` gửi `x-queue-type` tường minh nên không dùng DQT để chọn type khi tạo mới.
-3. `lab.queue-types.limited` minh họa kiểu dữ liệu của `x-message-ttl` và `x-max-length`. Ứng dụng thực tế có thể chọn policy để quản trị những giới hạn này linh hoạt hơn.
-4. Code **không xóa queue** để bảo đảm không vô tình mất message của bài khác. Nếu chạy lại trong cùng vhost, các khai báo phải tương thích với trạng thái đang có.
+1. `lab.queue-types.implicit` has no type argument: its queue type **depends on DQT when newly created**. If a queue of the same name already exists, the broker performs an equivalence check instead of recreating it.
+2. `lab.queue-types.classic` and `lab.queue-types.quorum` send `x-queue-type` explicitly so they do not depend on DQT on creation.
+3. `lab.queue-types.limited` illustrates value types for `x-message-ttl` and `x-max-length`. Real apps may prefer policies to manage these limits flexibly.
+4. The code **does not delete queues** to avoid accidentally dropping another lesson's messages. On reruns in the same vhost, declarations must stay compatible with existing state.
 
-**Nếu thử với broker một node:** tạo quorum queue giúp hiểu khai báo và kiểm tra loại, nhưng không chứng minh chịu lỗi node qua Raft với nhiều replica. Nếu ứng dụng kết nối vào container khác, `localhost` phải được đổi thành địa chỉ RabbitMQ mà container đó truy cập được.
+**If testing on a single-node broker:** creating a quorum queue helps verify declaration syntax and type, yet does not prove Raft multi-replica node failover. If connecting from another container, replace `localhost` with the reachable RabbitMQ address.
 
-### 6.2. Quan sát queue type và arguments
+### 6.2. Observing Queue Type and Arguments
 
-Nếu RabbitMQ chạy trong container `rabbitmq-lab`:
+If RabbitMQ runs in container `rabbitmq-lab`:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name type durable arguments policy
 ```
 
-Nếu đang thử DQT trong vhost riêng:
+If testing DQT in a dedicated vhost:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_vhosts name default_queue_type
 docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_dqt_demo name type durable arguments policy
 ```
 
-**Cột quan trọng:**
+**Important columns:**
 
-- `type` là **loại queue thực tế**: `classic`, `quorum` hoặc `stream`.
-- `arguments` cho thấy các argument của queue theo cách broker xuất ra; không nên xem `arguments` là nguồn duy nhất để đoán DQT nếu giá trị type đã có cột riêng.
-- `policy` cho biết user policy đang áp dụng, nếu có. Một operator policy cũng có thể áp đặt ràng buộc và cần được kiểm tra riêng.
+- `type` is the **actual queue type**: `classic`, `quorum`, or `stream`.
+- `arguments` shows queue arguments as reported by the broker; do not rely on `arguments` alone to guess DQT when `type` has its own column.
+- `policy` shows the applied user policy, if any. Operator policies can also impose constraints and should be checked separately.
 
-Trong RabbitMQ Management UI, mục **Queues and Streams** (tên có thể thay đổi theo phiên bản) cũng cho phép quan sát loại tài nguyên, properties, arguments và policies. Khi có nhiều ứng dụng khai báo cùng queue, đối chiếu cấu hình của **mọi bên** thay vì chỉ xem một client.
+In RabbitMQ Management UI, **Queues and Streams** (name varies slightly by version) also shows resource type, properties, arguments, and policies. When multiple apps declare the same queue, compare configs across **every side** rather than checking just one client.
 
-### 6.3. Thử thay DQT mà không làm hỏng queue cũ
+### 6.3. Testing a DQT Change Without Breaking Old Queues
 
-Thực hiện **chỉ trên vhost lab độc lập** `rabbitmq_dqt_demo`, có quyền quản trị và quyền truy cập thích hợp:
+Run **only in the isolated lab vhost** `rabbitmq_dqt_demo`, with admin and appropriate access permissions:
 
-1. Đảm bảo vhost đang có DQT `quorum`.
-2. Chạy chương trình Java với `RABBITMQ_VHOST=rabbitmq_dqt_demo`; queue `lab.queue-types.implicit` được tạo với type `quorum` nếu trước đó chưa tồn tại.
-3. Kiểm tra bằng `rabbitmqctl list_queues -p rabbitmq_dqt_demo name type arguments`.
-4. Đổi DQT vhost thành `classic`, **không xóa** bất kỳ queue nào.
-5. Khai báo một **queue tên mới**, ví dụ `lab.queue-types.implicit-after-change`, với `arguments=null`.
-6. Quan sát: queue mới là classic; queue `lab.queue-types.implicit` trước đó vẫn quorum.
+1. Ensure the vhost currently has DQT=`quorum`.
+2. Run the Java program with `RABBITMQ_VHOST=rabbitmq_dqt_demo`; `lab.queue-types.implicit` is created as `quorum` if nonexistent.
+3. Check with `rabbitmqctl list_queues -p rabbitmq_dqt_demo name type arguments`.
+4. Change vhost DQT to `classic`, **without deleting** any existing queues.
+5. Declare a **newly named queue**, e.g., `lab.queue-types.implicit-after-change`, with `arguments=null`.
+6. Observe: the new queue is classic; the earlier `lab.queue-types.implicit` remains quorum.
 
-Để tạo queue tên mới trong bước 5, thay duy nhất tên trong lệnh khai báo, hoặc dùng ví dụ Java ngắn:
+To create the new queue in step 5, change only the name in the declaration call, or use this short Java snippet:
 
 ```java
 channel.queueDeclare(
@@ -412,13 +412,13 @@ channel.queueDeclare(
         true, false, false, null);
 ```
 
-**Đừng xóa rồi khai báo lại queue có message chỉ để thử thay DQT**: xóa queue làm mất dữ liệu chưa tiêu thụ của queue đó. Mục tiêu của bài là kiểm chứng **thay đổi mặc định cho tài nguyên mới**, không phải di chuyển queue đang hoạt động.
+**Never delete and redeclare a queue holding messages just to test changing DQT**: deleting a queue destroys unconsumed data. The goal here is verifying **default type selection for new resources**, not migrating live queues.
 
-## 7. Spring AMQP: QueueBuilder và ảnh hưởng của DQT
+## 7. Spring AMQP: `QueueBuilder` and DQT Impact
 
-Với Spring Boot và `spring-boot-starter-amqp`, ứng dụng có thể dùng `QueueBuilder` để định nghĩa queue. Spring AMQP vẫn gửi khai báo queue xuống RabbitMQ; **RabbitMQ quyết định type cuối cùng** theo argument/DQT.
+With Spring Boot and `spring-boot-starter-amqp`, applications can use `QueueBuilder` to define queues. Spring AMQP still sends the queue declaration to RabbitMQ; **RabbitMQ determines the final type** from arguments/DQT.
 
-### 7.1. Hai khai báo khác nhau
+### 7.1. Two Different Declarations
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -428,21 +428,21 @@ import org.springframework.context.annotation.Configuration;
 
 @Configuration
 class QueueTypeConfig {
-    // Không có x-queue-type: RabbitMQ sử dụng DQT nếu tạo mới.
+    // No x-queue-type: RabbitMQ uses DQT when newly created.
     @Bean
     Queue implicitTypeQueue() {
         return QueueBuilder.durable(
                 "lab.queue-types.implicit").build();
     }
 
-    // Có x-queue-type=quorum, tường minh trong topology.
+    // Explicit x-queue-type=quorum in topology.
     @Bean
     Queue explicitQuorumQueue() {
         return QueueBuilder.durable(
                 "lab.queue-types.quorum").quorum().build();
     }
 
-    // Có x-queue-type=classic, tường minh trong topology.
+    // Explicit x-queue-type=classic in topology.
     @Bean
     Queue explicitClassicQueue() {
         return QueueBuilder.durable(
@@ -453,11 +453,11 @@ class QueueTypeConfig {
 }
 ```
 
-Trong các phiên bản Spring AMQP hiện đại, `QueueBuilder#quorum()` là cách thuận tiện để yêu cầu quorum queue. Nếu phiên bản thư viện của bạn không có API này, có thể truyền optional argument bằng `withArgument("x-queue-type", "quorum")` khi builder hỗ trợ.
+In modern Spring AMQP releases, `QueueBuilder#quorum()` is a convenient way to request a quorum queue. If your library version lacks this helper, pass the optional argument via `withArgument("x-queue-type", "quorum")` where supported.
 
-**Rủi ro quan trọng:** khi Spring `RabbitAdmin` tự khai báo topology lúc ứng dụng kết nối/khởi động, các bean `Queue` có thể khiến broker kiểm tra lại các queue cùng tên. Nếu một service dùng `quorum()` còn service khác dùng `withArgument("x-queue-type", "classic")` cho cùng tên queue, có thể nhận `PRECONDITION_FAILED`. Hãy thống nhất định nghĩa queue giữa tất cả thành phần khai báo.
+**Important risk:** when Spring `RabbitAdmin` auto-declares topology at connection/startup, `Queue` beans trigger broker checks on queues of the same name. If one service uses `quorum()` while another uses `withArgument("x-queue-type", "classic")` for the same queue name, you can get `PRECONDITION_FAILED`. Align queue definitions across all declaring components.
 
-### 7.2. Ví dụ ứng dụng dùng DQT theo môi trường
+### 7.2. Example Application Using Environment DQT
 
 ```yaml
 spring:
@@ -469,11 +469,11 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Nếu đổi `virtual-host` sang `rabbitmq_dqt_demo` và bean không truyền `x-queue-type`, type của queue **mới** sẽ được chọn từ DQT của vhost đó. **Không có thuộc tính `spring.rabbitmq.default-queue-type` chung nào tự thay thế quy tắc DQT của broker** trong ví dụ này; cấu hình `virtual-host` chỉ cho ứng dụng biết nó đang truy cập không gian tài nguyên nào.
+If you change `virtual-host` to `rabbitmq_dqt_demo` and the bean omits `x-queue-type`, the **new** queue's type comes from that vhost's DQT. **There is no generic `spring.rabbitmq.default-queue-type` property that overrides broker DQT rules** in this example; `virtual-host` only specifies which broker namespace the application connects to.
 
-Trong production, tốt nhất xác định ai sở hữu **topology declaration**: ứng dụng, hạ tầng hay một công cụ triển khai riêng. Nhiều service khai báo cùng queue với các arguments khác nhau dễ dẫn đến lỗi lúc khởi động và gián đoạn consumer.
+In production, clearly assign who owns **topology declaration**: application, infrastructure, or a dedicated deployment tool. Having multiple services declare the same queue with differing arguments easily causes startup failures and consumer disruptions.
 
-### 7.3. Optional arguments từ Spring
+### 7.3. Optional Arguments from Spring
 
 ```java
 @Bean
@@ -486,15 +486,15 @@ Queue limitedClassicQueue() {
 }
 ```
 
-Đây là cách thể hiện tương đương với Java Client. Tuy nhiên, với những thiết lập như TTL, giới hạn queue hoặc DLX cần thay thường xuyên, **policy** có thể phù hợp hơn. Nếu đã hardcode `x-message-ttl` ở client, một user policy có giá trị khác có thể **không** có tác dụng như người vận hành kỳ vọng do quy tắc ưu tiên.
+This is equivalent to the Java Client example. However, for settings such as TTL, queue limits, or DLX that change often, **policies** can be preferable. If `x-message-ttl` is hardcoded on the client, a user policy with a different value may **not** take effect as operators expect due to precedence rules.
 
-## 8. Khai báo lại queue và lỗi `PRECONDITION_FAILED`
+## 8. Queue Redeclaration and `PRECONDITION_FAILED`
 
-RabbitMQ không tự thay loại queue hoặc toàn bộ thuộc tính chỉ vì một ứng dụng khai báo lại cùng tên.
+RabbitMQ does not automatically alter a queue's type or all attributes merely because an application redeclares the same name.
 
-### 8.1. Một tình huống lỗi điển hình
+### 8.1. Typical Failure Scenario
 
-Giả sử queue `lab.queue-types.quorum` đã được tạo với:
+Suppose `lab.queue-types.quorum` was already created with:
 
 ```text
 name         = lab.queue-types.quorum
@@ -504,95 +504,95 @@ autoDelete   = false
 x-queue-type = quorum
 ```
 
-Một ứng dụng cũ khởi động với khai báo **cùng tên** nhưng yêu cầu:
+An older application starts up declaring the **same name** while requesting:
 
 ```java
-// Ví dụ phản chứng: KHÔNG chạy lên queue đang có dữ liệu.
+// Counter-example: DO NOT run against queues holding live data.
 channel.queueDeclare(
         "lab.queue-types.quorum", true, false, false,
         Map.of("x-queue-type", "classic"));
 ```
 
-RabbitMQ thường từ chối vì thuộc tính không tương đương và đóng **channel** với mã `406 PRECONDITION_FAILED`. Tên queue vẫn là tên cũ, và khai báo lại không thực hiện chuyển từ quorum sang classic.
+RabbitMQ normally rejects this because attributes are inequivalent and closes the **channel** with code `406 PRECONDITION_FAILED`. The queue keeps its name and old type, and redeclaration does not convert quorum to classic.
 
-Lỗi tương tự có thể xuất hiện khi một bên khai báo `durable=true`, bên còn lại `durable=false`, hoặc các thuộc tính/argument cố định khác mâu thuẫn. Đối với `x-queue-type`, RabbitMQ có **một số cơ chế tương đương khai báo lại được nới lỏng** dành cho quá trình chuyển đổi cụ thể, phụ thuộc phiên bản/cấu hình; không nên dựa vào ngoại lệ để thiết kế việc chuyển type.
+Similar errors occur when one side declares `durable=true` and the other `durable=false`, or other fixed attributes/arguments conflict. For `x-queue-type`, RabbitMQ has **certain relaxed redeclaration equivalence checks** intended for specific migration transitions, depending on version/configuration; do not rely on exceptions as a type-conversion design.
 
-### 8.2. Phân biệt với user policy
+### 8.2. Distinguishing from User Policies
 
-Đừng suy luận mọi thay đổi policy có thể gây `PRECONDITION_FAILED`. Một user policy về TTL/max-length được thiết kế để áp dụng động theo những khả năng của queue; trong khi **queue type** và một số argument cố định khác là phần của quyết định tại lúc tạo.
+Do not assume every policy change triggers `PRECONDITION_FAILED`. A user policy for TTL/max-length is designed to apply dynamically within the queue's capabilities; whereas **queue type** and certain fixed arguments belong to creation-time decisions.
 
-Vì vậy:
+Thus:
 
-- **Đổi policy TTL** có thể thay hành vi TTL của queue phù hợp mà không cần thay loại queue.
-- **Đổi DQT** chỉ ảnh hưởng loại queue được chọn khi tạo **queue mới**.
-- **Đổi `x-queue-type` trong code** rồi redeclare cùng tên **không thực hiện migration** và có thể gây channel exception.
+- **Changing a TTL policy** can update TTL behavior on eligible queues without changing queue type.
+- **Changing DQT** only affects the type selected when creating **new queues**.
+- **Changing `x-queue-type` in code** and redeclaring the same name **does not migrate** and can raise a channel exception.
 
-### 8.3. Hướng xử lý khi gặp lỗi
+### 8.3. How to Troubleshoot This Error
 
-1. Ghi nhận **tên queue, vhost, tên client/service, lỗi AMQP cụ thể và thời điểm**.
-2. Dùng Management UI hoặc `rabbitmqctl list_queues ... name type durable arguments` xem trạng thái queue đang tồn tại.
-3. So sánh tất cả thuộc tính/arguments mà **mỗi ứng dụng đang khai báo**.
-4. Kiểm tra DQT của vhost, node và các policy có hiệu lực.
-5. Nếu chỉ một bên khai báo sai, sửa cấu hình đó cho khớp thiết kế đã thống nhất.
-6. Nếu cần thay loại queue, **thiết kế queue mới và migration**, không xóa queue cũ một cách vội vàng.
+1. Record **queue name, vhost, client/service name, exact AMQP error, and timestamp**.
+2. Use Management UI or `rabbitmqctl list_queues ... name type durable arguments` to inspect the existing queue.
+3. Compare all attributes/arguments declared by **every application**.
+4. Inspect vhost/node DQT and active policies.
+5. If only one side declared wrong settings, fix that configuration to match the agreed design.
+6. If changing queue type is truly needed, **design a new queue and migration**, rather than deleting the old queue hastily.
 
-Sau `PRECONDITION_FAILED`, channel thường không còn dùng được. Trong code lab có thể tạo **channel mới** để tiếp tục sau khi sửa lỗi, nhưng không nên dùng catch rồi lặp lại khai báo sai vô hạn.
+After `PRECONDITION_FAILED`, the channel is usually unusable. In lab code you can open a **new channel** to continue after fixing the error, but never catch and retry an invalid declaration in an infinite loop.
 
-### 8.4. Relaxed checks chỉ là công cụ hỗ trợ chuyển tiếp
+### 8.4. Relaxed Checks Are Only a Transition Aid
 
-Một số phiên bản RabbitMQ có cấu hình `quorum_queue.property_equivalence.relaxed_checks_on_redeclaration` để nới kiểm tra loại queue trong một kịch bản chuyển đổi từ client cũ vẫn yêu cầu classic sang quorum đã tồn tại. Cơ chế đó **không chuyển đổi dữ liệu classic thành quorum**, không làm mọi kiểu khác biệt đều được chấp nhận và không thay thế quá trình thống nhất topology.
+Some RabbitMQ versions offer `quorum_queue.property_equivalence.relaxed_checks_on_redeclaration` to relax queue-type checks during a transition where legacy clients still request classic against an existing quorum queue. This mechanism **does not convert classic data to quorum**, does not allow arbitrary attribute differences, and does not replace topology alignment.
 
-Chỉ quản trị viên đã hiểu phạm vi, phiên bản và rủi ro nên bật cấu hình này trong **giai đoạn chuyển tiếp có kế hoạch**. Bài lab không yêu cầu thay đổi cấu hình đó.
+Only administrators who understand its scope, version behavior, and risks should enable it during a **planned transition phase**. This lab does not require modifying that setting.
 
-## 9. Tình huống sử dụng và thiết kế queue type
+## 9. Use Cases and Queue Type Design
 
-### Tình huống A — Tác vụ xử lý ảnh không cần replica trên nhiều node
+### Scenario A — Image Processing Tasks Not Needing Cross-Node Replication
 
-Ứng dụng gửi việc tạo thumbnail; queue có nhiều worker cạnh tranh và hệ thống chấp nhận khôi phục lại một số job khi node gặp sự cố theo hợp đồng đã xác định.
+An application dispatches thumbnail generation jobs; multiple competing workers consume the queue, and the system can handle recovering a few jobs on node failure under a defined contract.
 
-**Gợi ý:** classic queue có thể phù hợp nếu không có yêu cầu replication/HA ở mức queue. Vẫn cần xác nhận consumer đúng thời điểm, cơ chế retry và idempotency đối với các tác vụ có tác dụng phụ.
+**Suggestion:** classic queue can fit if queue-level replication/HA is not required. You still need proper consumer acknowledgement, retries, and idempotency for side-effecting tasks.
 
-### Tình huống B — Lập hóa đơn cần độ bền và chịu lỗi node
+### Scenario B — Invoicing Requiring Durability and Node Fault Tolerance
 
-Publisher tạo lệnh xử lý hóa đơn, consumer có thể mất kết nối hoặc một node broker bị hỏng. Yêu cầu là bảo vệ dữ liệu bằng replication ở cấp queue trong cluster phù hợp.
+Publishers emit invoice processing commands; consumers can disconnect or a broker node can fail. Data must be protected via queue-level replication in a suitable cluster.
 
-**Gợi ý:** quorum queue; khai báo `x-queue-type=quorum` hoặc đặt DQT có chủ đích, chạy trên cluster đủ node/thành viên, dùng publisher confirms, consumer acknowledgements, giới hạn redelivery và idempotency để tránh lập hóa đơn hai lần.
+**Suggestion:** quorum queue; declare `x-queue-type=quorum` or set DQT intentionally, run on a cluster with sufficient nodes/members, use publisher confirms, consumer acknowledgements, redelivery limits, and idempotency to avoid double invoicing.
 
-### Tình huống C — Nhiều nhóm phân tích cần đọc lại lịch sử sự kiện
+### Scenario C — Multiple Analytics Teams Needing to Replay Event History
 
-Analytics và audit cần tiêu thụ độc lập các record trong một khoảng thời gian có thể replay.
+Analytics and audit must independently consume records over a replayable retention window.
 
-**Gợi ý:** RabbitMQ stream với retention và offset; dùng client/giao thức phù hợp. Không dùng classic/quorum queue thông thường rồi kỳ vọng consumer mới đọc lại mọi message đã ack.
+**Suggestion:** RabbitMQ stream with retention and offsets; use the appropriate client/protocol. Do not use standard classic/quorum queues expecting late consumers to reread already-acked messages.
 
-### Tình huống D — Đổi mặc định queue của một nhóm ứng dụng
+### Scenario D — Changing the Default Queue Type for a Group of Applications
 
-Nhiều ứng dụng legacy vẫn gọi `queueDeclare(..., null)`. Nhóm vận hành muốn các queue **mới** trên một vhost dành riêng được tạo là quorum, mà không sửa ngay tất cả client.
+Legacy applications still call `queueDeclare(..., null)`. Operations wants **new** queues in a dedicated vhost created as quorum without editing every client immediately.
 
-**Gợi ý:** cấu hình **vhost DQT=quorum**, kiểm tra các ứng dụng có tương thích với quorum, và quan sát type các queue mới. **Không** giả định các queue classic đang có sẽ được chuyển loại; cần kế hoạch migration riêng nếu muốn thay queue cũ.
+**Suggestion:** configure **vhost DQT=quorum**, verify application compatibility with quorum, and check the type of newly created queues. **Do not** assume existing classic queues will be converted; plan a separate migration if old queues must change.
 
-## 10. Checklist vận hành và bảo mật
+## 10. Operations and Security Checklist
 
-Trước khi chọn DQT và optional arguments cho một ứng dụng Java/Spring AMQP, hãy xác nhận:
+Before choosing DQT and optional arguments for a Java/Spring AMQP application, confirm:
 
-1. **Ai tạo queue?** Một service duy nhất, hạ tầng hay nhiều service cùng redeclare?
-2. **Queue có cần tồn tại lâu dài không?** Xem `durable`, `exclusive`, `autoDelete` và các ràng buộc của type.
-3. **Loại queue có phù hợp workload không?** Classic cho tình huống đơn giản; quorum cho replication; stream cho retention/replay.
-4. **Ứng dụng có gửi `x-queue-type` không?** Nếu không, xác minh DQT của vhost/node và queue `type` thực tế.
-5. **Các optional arguments có phải khai báo một lần không?** Loại queue và ưu tiên classic cần được chọn khi tạo.
-6. **Có policy/operator policy nào đang áp dụng không?** Kiểm tra thứ tự ưu tiên, ngoại lệ và giới hạn tài nguyên.
-7. **TTL, DLX và overflow có đúng nhu cầu nghiệp vụ không?** Hết hạn/giới hạn có thể dẫn tới dead-letter hoặc loại bỏ message tùy cấu hình.
-8. **Độ tin cậy đã có đủ các lớp?** Publisher confirms, consumer acknowledgements, retry/dead-letter và idempotency phải được thiết kế riêng.
-9. **Có giới hạn tải không?** Prefetch, concurrency, max-length, disk/memory alarms, backpressure và giám sát queue depth.
-10. **Có đủ quyền và bảo mật không?** Vhost, `configure/write/read`, TLS, secret management và giới hạn quyền thao tác quản trị DQT/policy.
-11. **Có quy trình thay đổi không?** Không chuyển queue type bằng cách sửa `x-queue-type` trên tài nguyên đã tồn tại; cần tạo queue mới, kế hoạch routing, xử lý backlog và rollback.
+1. **Who creates the queue?** One dedicated service, infrastructure, or multiple services redeclaring?
+2. **Must the queue persist long-term?** Check `durable`, `exclusive`, `autoDelete`, and type constraints.
+3. **Does queue type fit the workload?** Classic for simple cases; quorum for replication; stream for retention/replay.
+4. **Does the app send `x-queue-type`?** If omitted, verify vhost/node DQT and the actual queue `type`.
+5. **Are declaration-time arguments set right once?** Queue type and classic priority levels must be chosen at creation.
+6. **Are policies/operator policies active?** Verify precedence, exceptions, and resource limits.
+7. **Do TTL, DLX, and overflow match business needs?** Expiration/limits can dead-letter or drop messages depending on configuration.
+8. **Are all reliability layers present?** Publisher confirms, consumer acknowledgements, retry/dead-lettering, and idempotency must each be designed.
+9. **Are load limits in place?** Prefetch, concurrency, max-length, disk/memory alarms, backpressure, and queue-depth monitoring.
+10. **Are permissions and security configured?** Vhost, `configure/write/read`, TLS, secret management, and restricted admin permissions for DQT/policies.
+11. **Is there a change procedure?** Do not convert queue type by editing `x-queue-type` on an existing queue; create a new queue, plan routing, drain backlog, and keep rollback ready.
 
-Một queue có thể được tạo thành công nhưng vẫn không phù hợp nghiệp vụ. Ví dụ, thay DQT sang quorum mà không đo throughput/latency hoặc chưa kiểm tra các tùy chọn mà client hiện dùng có thể gây lỗi runtime, chi phí tài nguyên hoặc sai giả định về consumer behavior.
+A queue can declare successfully yet still fail business requirements. For instance, flipping DQT to quorum without benchmarking throughput/latency or verifying client-used features can cause runtime errors, resource overhead, or false consumer behavior assumptions.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-### Bài 1 — Dự đoán DQT
+### Exercise 1 — Predicting DQT
 
-Broker có node-wide DQT=classic; vhost `rabbitmq_dqt_demo` có DQT=quorum. Client trên vhost đó khai báo:
+A broker has node-wide DQT=classic; vhost `rabbitmq_dqt_demo` has DQT=quorum. A client on that vhost declares:
 
 ```java
 channel.queueDeclare("lab.queue-types.a", true, false, false, null);
@@ -600,80 +600,80 @@ channel.queueDeclare("lab.queue-types.b", true, false, false,
         Map.of("x-queue-type", "classic"));
 ```
 
-**Câu hỏi:** với giả định cả hai queue chưa tồn tại, type thực tế là gì?
+**Question:** assuming neither queue exists yet, what are their actual types?
 
-**Đáp án:** A là **quorum** vì vhost DQT ưu tiên hơn node-wide; B là **classic** vì client yêu cầu tường minh.
+**Answer:** A is **quorum** because vhost DQT overrides node-wide DQT; B is **classic** because the client specified it explicitly.
 
-### Bài 2 — Thay DQT có chuyển loại queue cũ không?
+### Exercise 2 — Does Changing DQT Convert Old Queues?
 
-Queue A đã được tạo là classic. Sau đó quản trị viên đổi vhost DQT=quorum nhưng không xóa queue A. Một ứng dụng khai báo queue mới B không gửi `x-queue-type`.
+Queue A was created as classic. Afterward, an admin changes vhost DQT=quorum without deleting queue A. An application declares new queue B without `x-queue-type`.
 
-**Đáp án:** A vẫn classic; B là quorum nếu type mới được broker hỗ trợ và khai báo hợp lệ. DQT chỉ áp dụng lúc tạo queue mới.
+**Answer:** A stays classic; B becomes quorum if supported by the broker and validly declared. DQT only applies when creating new queues.
 
-### Bài 3 — Vì sao đổi sang quorum gây lỗi khi khởi động?
+### Exercise 3 — Why Does Switching to Quorum Fail at Startup?
 
-Ứng dụng Billing V1 đã tạo queue `billing.jobs` với `x-queue-type=classic`. Billing V2 bắt đầu khai báo cùng queue với `x-queue-type=quorum`.
+Billing V1 created `billing.jobs` with `x-queue-type=classic`. Billing V2 starts declaring the same queue with `x-queue-type=quorum`.
 
-**Đáp án:** Hai khai báo không tương đương; có thể gây `406 PRECONDITION_FAILED` và đóng channel. Cần kế hoạch queue mới/migration, không kỳ vọng code tự đổi type.
+**Answer:** The two declarations are inequivalent; this can raise `406 PRECONDITION_FAILED` and close the channel. Plan a new queue/migration rather than expecting code to convert the type.
 
-### Bài 4 — Chọn policy hay khai báo client
+### Exercise 4 — Policy vs. Client Declaration
 
-Nhóm vận hành muốn thay `message TTL` của hàng chục queue khi điều chỉnh tải, nhưng các ứng dụng đã hardcode `x-message-ttl`. Có nên tiếp tục thay TTL trong từng service?
+Operations wants to adjust `message TTL` across dozens of queues during load tuning, but applications hardcoded `x-message-ttl`. Should they keep changing TTL in each service?
 
-**Gợi ý:** cân nhắc chuyển quyền quản lý TTL sang **policy** với phương án xử lý x-arguments đang được client khai báo; nếu client vẫn hardcode cùng key, user policy có thể không ghi đè như mong muốn. Operator policy có thể áp đặt giới hạn theo cơ chế phù hợp.
+**Hint:** consider moving TTL management to **policies** along with a plan to remove hardcoded client `x-arguments`; if clients keep hardcoding the same key, user policies may not override as desired. Operator policies can enforce caps under applicable rules.
 
-### Bài 5 — Chọn queue type theo nghiệp vụ
+### Exercise 5 — Matching Queue Type to Business Need
 
-Ghép nhu cầu với loại tài nguyên:
+Match each requirement with a resource type:
 
-- Cần worker chia nhau job, không đòi replicate qua nhiều node.
-- Cần job durable, replicated để chịu lỗi node.
-- Cần consumer đọc lại event log theo offset trong phạm vi retention.
+- Workers splitting jobs without requiring cross-node replication.
+- Durable, replicated jobs surviving node failure.
+- Consumers rereading an event log by offset within retention.
 
-**Đáp án gợi ý:** lần lượt classic, quorum, stream. Trong thực tế cần kiểm tra thêm throughput, số node, tải và thời gian lưu giữ.
+**Suggested answer:** classic, quorum, stream respectively. In practice, also verify throughput, node count, load, and retention duration.
 
-## 12. Câu hỏi ôn tập nhanh
+## 12. Quick Review Questions
 
-**Câu 1.** `arguments=null` trong `queueDeclare` luôn có nghĩa classic queue?
+**Q1.** Does `arguments=null` in `queueDeclare` always mean a classic queue?
 
-**Đáp án:** Không. Nếu queue chưa tồn tại, RabbitMQ dùng DQT hiệu lực của vhost/node/broker khi client không chỉ rõ type.
+**Answer:** No. If the queue does not yet exist, RabbitMQ uses the effective vhost/node/broker DQT when the client omits the type.
 
-**Câu 2.** `x-queue-type=quorum` có làm exchange thành quorum hoặc đổi giao thức AMQP không?
+**Q2.** Does `x-queue-type=quorum` make the exchange a quorum exchange or switch the AMQP protocol?
 
-**Đáp án:** Không. Đây là argument của queue; exchange type và wire protocol độc lập.
+**Answer:** No. It is a queue argument; exchange type and wire protocol are independent.
 
-**Câu 3.** Đổi `default_queue_type` có chuyển các queue đã có sang loại mới không?
+**Q3.** Does changing `default_queue_type` convert existing queues to the new type?
 
-**Đáp án:** Không. Queue type là thuộc tính được quyết định lúc tạo.
+**Answer:** No. Queue type is determined at creation time.
 
-**Câu 4.** Có thể cấu hình `x-queue-type` bằng một user policy động để đổi queue cũ không?
+**Q4.** Can you set `x-queue-type` in a dynamic user policy to convert an existing queue?
 
-**Đáp án:** Không. Queue type không phải setting thay được bằng policy.
+**Answer:** No. Queue type is not changeable via policy.
 
-**Câu 5.** Cả client và user policy đặt message TTL khác nhau; ai thường ưu tiên?
+**Q5.** Both client and user policy specify different message TTLs; which usually takes precedence?
 
-**Đáp án:** Với tham số áp dụng được theo quy tắc thông thường, client-provided x-argument ưu tiên hơn user policy; operator policy có thể đặt giới hạn cao hơn. Kiểm tra ngoại lệ theo queue type/phiên bản.
+**Answer:** For parameters following normal rules, client-provided x-arguments take precedence over user policies; operator policies can enforce stricter caps. Check version/queue-type exceptions.
 
-**Câu 6.** Khi queue đã là quorum, khai báo lại tường minh là classic có tự chuyển queue không?
+**Q6.** If a queue is already quorum, does explicitly redeclaring it as classic convert it back?
 
-**Đáp án:** Không. Thường bị từ chối khi các thuộc tính không tương đương, trừ trường hợp cấu hình nới kiểm tra cụ thể; trong mọi trường hợp không có migration dữ liệu chỉ bằng redeclare.
+**Answer:** No. It is normally rejected for inequivalent properties unless specific relaxed check settings apply; in no case does redeclaring migrate data.
 
-**Câu 7.** Quorum queue có làm ứng dụng khỏi cần publisher confirms và idempotency không?
+**Q7.** Do quorum queues remove the need for publisher confirms and idempotency?
 
-**Đáp án:** Không. Replication bảo vệ một phần dữ liệu trên broker; trạng thái publish chưa rõ kết quả và redelivery vẫn có thể gây xử lý lặp.
+**Answer:** No. Replication protects broker-side data to a degree; uncertain publish outcomes and redeliveries can still cause duplicate processing.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-Để kiểm tra các khác biệt theo phiên bản đang sử dụng, tham khảo tài liệu chính thức:
+To check version-specific differences, consult the official documentation:
 
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): optional arguments, khai báo lại và tính tương đương.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): DQT theo vhost, node-wide DQT và metadata.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): user policies, operator policies và thứ tự ưu tiên.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): đặc tính, giới hạn và khai báo quorum.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): khai báo stream và mô hình offset/retention.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): optional arguments, redeclaration, and equivalence.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): per-vhost DQT, node-wide DQT, and metadata.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): user policies, operator policies, and precedence rules.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): characteristics, limits, and declaring quorum queues.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): declaring streams and offset/retention models.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Optional arguments** là các tham số bổ sung trong `queue.declare`. `x-queue-type` chọn loại tài nguyên lưu trữ **classic**, **quorum** hoặc **stream** khi queue được tạo. Nếu client không truyền argument đó, RabbitMQ dùng **default queue type** hiệu lực của virtual host/node/broker. **DQT chỉ áp dụng cho queue mới**, không đổi loại queue đã tồn tại.
+**Optional arguments** are extra parameters in `queue.declare`. `x-queue-type` selects the **classic**, **quorum**, or **stream** storage resource when a queue is created. If the client omits that argument, RabbitMQ uses the effective **default queue type** of the virtual host/node/broker. **DQT only applies to new queues**, never converting existing ones.
 
-Hãy đặt cấu hình cố định như queue type đúng ở **thời điểm khai báo**; ưu tiên **policy/operator policy** khi cần quản lý động những tùy chọn được hỗ trợ như TTL, dead-letter và giới hạn queue. Khi mở rộng hệ thống RabbitMQ với Java hoặc Spring AMQP, cần thống nhất topology giữa các service, tránh `PRECONDITION_FAILED`, thiết kế migration khi đổi loại queue và kết hợp publisher confirms, consumer acknowledgements, retry/dead-letter, idempotency, giới hạn tải, bảo mật và giám sát cụm.
+Set fixed configurations like queue type accurately at **declaration time**; prefer **policies/operator policies** for dynamically managing supported options such as TTL, dead-lettering, and queue limits. When scaling RabbitMQ systems with Java or Spring AMQP, align topology across services, avoid `PRECONDITION_FAILED`, plan migrations when changing queue types, and combine publisher confirms, consumer acknowledgements, retry/dead-lettering, idempotency, load limits, security, and cluster monitoring.

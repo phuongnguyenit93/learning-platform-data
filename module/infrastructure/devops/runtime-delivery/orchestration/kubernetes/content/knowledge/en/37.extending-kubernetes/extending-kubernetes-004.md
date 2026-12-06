@@ -1,12 +1,12 @@
-# Phân biệt CRD, custom controller và Operator
+# Distinguishing CRD, Custom Controller, and Operator
 
-> **Chương:** Mở rộng Kubernetes
+> **Chapter:** Extending Kubernetes
 >
-> **Bối cảnh:** Kubernetes điều phối workload dựa trên trạng thái mong muốn (*desired state*). Ngoài những tài nguyên có sẵn như Pod, Deployment, Service và StatefulSet, tổ chức có thể mở rộng API và tự động hóa vận hành ứng dụng phức tạp bằng **CustomResourceDefinition (CRD)**, **custom controller** và **Operator**. Ba thuật ngữ liên quan chặt chẽ nhưng **không đồng nghĩa**.
+> **Context:** Kubernetes orchestrates workloads based on *desired state*. Beyond built-in resources like Pod, Deployment, Service, and StatefulSet, organizations can extend the API and automate complex application operations using **CustomResourceDefinition (CRD)**, **custom controller**, and **Operator**. These three terms are closely related, yet **not synonymous**.
 
-## 1. Bài toán: muốn Kubernetes hiểu một đối tượng nghiệp vụ mới
+## 1. The Problem: Making Kubernetes Understand a New Domain Object
 
-Giả sử nhóm nền tảng muốn nhà phát triển chỉ cần khai báo:
+Suppose a platform team wants developers to simply declare:
 
 ~~~yaml
 apiVersion: platform.example.org/v1alpha1
@@ -19,110 +19,110 @@ spec:
   replicas: 3
 ~~~
 
-Nhóm nền tảng kỳ vọng Kubernetes tự tạo Deployment với ba Pod, Service kết nối tới Pod, theo dõi readiness, xử lý thay đổi `spec.replicas` và báo trạng thái vào `status` của `WebApp`.
+The platform team expects Kubernetes to automatically create a Deployment with three Pods, a Service connecting to the Pods, monitor readiness, handle changes to `spec.replicas`, and report status into `WebApp`'s `status`.
 
-Tuy nhiên, **Kubernetes không tự thực hiện tất cả những hành động đó chỉ vì đã thấy một YAML có `kind: WebApp`**. Cần tách ba phần:
+However, **Kubernetes does not perform all those actions just because it sees YAML with `kind: WebApp`**. Three parts must be separated:
 
-1. **CRD** khai báo Kubernetes API có loại tài nguyên `WebApp` mới, schema nào hợp lệ và tài nguyên có phạm vi namespace hay toàn cluster.
-2. **Custom resource (CR)** là một đối tượng `WebApp` cụ thể như `shops/storefront`, chứa trạng thái mong muốn do người dùng khai báo.
-3. **Custom controller** đọc và theo dõi các đối tượng đó, so sánh trạng thái mong muốn với trạng thái thực tế rồi tạo, sửa hoặc xóa các tài nguyên liên quan.
-4. **Operator** là một kiểu thiết kế và triển khai controller nhằm tự động hóa kiến thức vận hành cho một hệ thống, có thể bao gồm khởi tạo, nâng cấp, backup, phục hồi và xử lý lỗi.
+1. **CRD** tells the Kubernetes API that a new `WebApp` resource type exists, which schema is valid, and whether the resource is namespaced or cluster-wide.
+2. **Custom resource (CR)** is a specific `WebApp` object such as `shops/storefront`, containing the user-declared desired state.
+3. **Custom controller** reads and watches those objects, compares desired state with actual state, and creates, modifies, or deletes related resources.
+4. **Operator** is a pattern for designing and deploying controllers to automate operational knowledge for a system, which can include provisioning, upgrades, backups, recovery, and failure handling.
 
-Vì thế, **CRD là phần định nghĩa API, controller là phần thực thi điều khiển, Operator là cách đóng gói kiến thức vận hành vào quá trình điều khiển**.
+Therefore, **a CRD is the API definition, a controller is the control-loop implementation, and an Operator is the packaging of operational expertise into that control process**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt CRD, CR, custom controller và Operator bằng vai trò và ví dụ.
-- Giải thích cơ chế `watch → reconcile → cập nhật trạng thái` và tính hội tụ về desired state.
-- Đọc ví dụ CRD với OpenAPI schema, custom resource, controller và `status`.
-- Nhận biết RBAC, finalizer, ownerReference, API version và điều kiện vận hành quan trọng.
-- Chẩn đoán các tình huống “CR được tạo nhưng không có Pod”, “Operator không reconcile”, hoặc “xóa CR bị kẹt Terminating”.
-- Thực hành quan sát API extension an toàn trước khi quyết định cài một Operator trên cluster.
+- Distinguish CRD, CR, custom controller, and Operator by role and example.
+- Explain the `watch → reconcile → status update` mechanism and convergence toward desired state.
+- Read examples of a CRD with an OpenAPI schema, a custom resource, a controller, and `status`.
+- Recognize RBAC, finalizers, ownerReferences, API versions, and critical operational requirements.
+- Diagnose scenarios such as "CR created but no Pods", "Operator not reconciling", or "CR deletion stuck in Terminating".
+- Practice safely observing API extensions before deciding to install an Operator on a cluster.
 
-## 2. Bức tranh tổng thể
+## 2. The Big Picture
 
 ~~~mermaid
 flowchart TD
-    C["CRD: định nghĩa kind WebApp,<br/>schema, versions, scope"] --> A["API server phục vụ<br/>WebApp API"]
-    U["Người dùng / GitOps"] --> R["Custom resource:<br/>WebApp storefront"]
+    C["CRD: defines kind WebApp,<br/>schema, versions, scope"] --> A["API server serves<br/>WebApp API"]
+    U["User / GitOps"] --> R["Custom resource:<br/>WebApp storefront"]
     A --> R
     R --> W["Custom controller<br/>WATCH / reconcile"]
     W --> D["Deployment"]
     W --> S["Service"]
     D --> P["ReplicaSet / Pod"]
-    P --> H["Readiness, endpoints,<br/>trạng thái thực tế"]
+    P --> H["Readiness, endpoints,<br/>actual state"]
     H --> W
     W --> T["WebApp.status<br/>conditions, readyReplicas"]
     T --> R
     O["Operator pattern:<br/>domain knowledge + controller(s)"] -.-> W
 ~~~
 
-Sơ đồ biểu diễn một kiến trúc thường gặp, không phải nghĩa vụ của mọi CRD: có những CRD chỉ lưu dữ liệu cho hệ thống khác đọc, và cũng có custom controller **không cần CRD** vì nó quan sát tài nguyên Kubernetes có sẵn.
+This diagram shows a common architecture, not a requirement for every CRD: some CRDs only store data for external systems to read, and there are custom controllers that **do not need a CRD** because they watch built-in Kubernetes resources.
 
-Bảng tóm tắt:
+Summary table:
 
-| Khái niệm | Trả lời câu hỏi | Là gì? | Tự tạo Pod không? |
+| Concept | Question Answered | What Is It? | Creates Pods Automatically? |
 |---|---|---|---|
-| **CRD** | “Có thể tạo kiểu tài nguyên nào?” | Định nghĩa API resource mới | Không |
-| **CR (custom resource)** | “Người dùng muốn một đối tượng cụ thể thế nào?” | Instance của kiểu tài nguyên do CRD cung cấp | Không, nếu không có logic điều khiển |
-| **Custom controller** | “Làm gì để trạng thái thực tế giống trạng thái mong muốn?” | Chương trình theo dõi API và reconcile | Có thể, nếu được lập trình để làm vậy |
-| **Operator** | “Làm sao tự động vận hành hệ thống chuyên biệt?” | Mẫu hình đóng gói kiến thức vận hành, thường gồm controller + CRD + quy trình vòng đời | Có thể, tùy thiết kế |
-| **Admission webhook** | “Request API này có được sửa/chấp nhận không?” | Extension kiểm tra/chỉnh request tại thời điểm admission | Không thay thế reconcile liên tục |
+| **CRD** | "What kind of resource can be created?" | Definition of a new API resource | No |
+| **CR (custom resource)** | "How does the user want a specific object configured?" | Instance of the resource type provided by a CRD | No, without control logic |
+| **Custom controller** | "What should be done so actual state matches desired state?" | Program that watches the API and reconciles | Yes, if programmed to do so |
+| **Operator** | "How do we automate operating a specialized system?" | Pattern packaging operational expertise, usually controller + CRD + lifecycle workflows | Yes, depending on design |
+| **Admission webhook** | "Should this API request be modified or accepted?" | Extension checking/mutating requests at admission time | Does not replace continuous reconciliation |
 
-Hãy nhớ sự khác biệt **khai báo dữ liệu** và **thực thi hành vi**. Một tài nguyên mới có thể được API server lưu thành công nhưng không có thành phần nào hành động dựa vào nó.
+Remember the difference between **declaring data** and **executing behavior**. A new resource can be stored successfully by the API server while nothing acts upon it.
 
-## 3. CRD: mở rộng tập loại tài nguyên Kubernetes
+## 3. CRD: Extending the Set of Kubernetes Resource Types
 
-### 3.1. CustomResourceDefinition định nghĩa những gì?
+### 3.1. What Does a CustomResourceDefinition Define?
 
-`CustomResourceDefinition` là tài nguyên cluster-scoped thuộc API group `apiextensions.k8s.io`. Khi CRD hợp lệ được tạo và đã được API server thiết lập, Kubernetes có thể phục vụ một loại tài nguyên mới qua REST API, ví dụ:
+`CustomResourceDefinition` is a cluster-scoped resource in the `apiextensions.k8s.io` API group. When a valid CRD is created and established by the API server, Kubernetes can serve a new resource type via the REST API, for example:
 
 ~~~text
 /apis/platform.example.org/v1alpha1/namespaces/shops/webapps/storefront
 ~~~
 
-Những phần chính của CRD gồm:
+Key parts of a CRD include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `metadata.name` | Thường có dạng `<plural>.<group>`, ví dụ `webapps.platform.example.org` |
-| `spec.group` | API group mới, ví dụ `platform.example.org` |
-| `spec.names.plural` | Tên số nhiều dùng trên API path, ví dụ `webapps` |
-| `spec.names.singular` | Tên số ít, ví dụ `webapp` |
-| `spec.names.kind` | Kind được dùng trong YAML, ví dụ `WebApp` |
-| `spec.names.shortNames` | Bí danh tùy chọn cho lệnh `kubectl` |
-| `spec.scope` | `Namespaced` hoặc `Cluster` |
-| `spec.versions[]` | Các API version được phục vụ, đánh dấu `served` và `storage` |
-| `schema.openAPIV3Schema` | Cấu trúc kiểu dữ liệu, quy tắc validate/default của resource |
-| `subresources.status` | Cho phép cập nhật `status` qua endpoint riêng nếu được bật |
-| `subresources.scale` | Hỗ trợ giao diện `scale` nếu được định nghĩa đúng |
+| `metadata.name` | Typically `<plural>.<group>`, e.g. `webapps.platform.example.org` |
+| `spec.group` | New API group, e.g. `platform.example.org` |
+| `spec.names.plural` | Plural name used in the API path, e.g. `webapps` |
+| `spec.names.singular` | Singular name, e.g. `webapp` |
+| `spec.names.kind` | Kind used in YAML, e.g. `WebApp` |
+| `spec.names.shortNames` | Optional alias for `kubectl` commands |
+| `spec.scope` | `Namespaced` or `Cluster` |
+| `spec.versions[]` | Served API versions, marked with `served` and `storage` |
+| `schema.openAPIV3Schema` | Data structure, validation/defaulting rules of the resource |
+| `subresources.status` | Allows updating `status` through a separate endpoint when enabled |
+| `subresources.scale` | Supports the `scale` interface when properly defined |
 
-**CRD là cluster-scoped ngay cả khi custom resource do nó tạo có phạm vi Namespaced.** Tạo/sửa/xóa CRD vì thế là thao tác ảnh hưởng khả năng phục vụ một loại tài nguyên trên cả cluster.
+**A CRD is cluster-scoped even when the custom resources it creates are Namespaced.** Creating/editing/deleting a CRD therefore affects the availability of a resource type across the entire cluster.
 
-### 3.2. CRD đem lại tính năng API nào?
+### 3.2. What API Capabilities Does a CRD Provide?
 
-Sau khi CRD được thiết lập đúng, API server có thể:
+Once a CRD is properly established, the API server can:
 
-- Nhận `CREATE`, `GET`, `LIST`, `WATCH`, `UPDATE`, `PATCH`, `DELETE` cho custom resource.
-- Lưu và truy xuất CR qua backend lưu trữ API (thường là etcd).
-- Áp dụng schema validation, field pruning/defaulting theo khả năng của CRD.
-- Tích hợp với cơ chế authentication, authorization/RBAC và API discovery.
-- Hỗ trợ watch, metadata, finalizer, ownerReference và một số subresource tùy khai báo.
-- Công bố cấu trúc để các client có thể khám phá và sử dụng tài nguyên.
+- Accept `CREATE`, `GET`, `LIST`, `WATCH`, `UPDATE`, `PATCH`, and `DELETE` for custom resources.
+- Store and retrieve CRs via the API storage backend (typically etcd).
+- Apply schema validation, field pruning/defaulting per CRD capabilities.
+- Integrate with authentication, authorization/RBAC, and API discovery.
+- Support watch, metadata, finalizers, ownerReferences, and certain declared subresources.
+- Publish the structure so clients can discover and use the resource.
 
-**CRD không tự biết phải tạo Deployment, Service, database, tài khoản cloud hoặc backup.** Những hành vi đó phải do controller, Operator hoặc một hệ thống bên ngoài thực hiện.
+**A CRD does not inherently know how to create a Deployment, Service, database, cloud account, or backup.** Those behaviors must be implemented by a controller, Operator, or external system.
 
-### 3.3. CRD khác API server binary ra sao?
+### 3.3. How Does a CRD Differ from a Built-In API Server Binary?
 
-Với tài nguyên built-in như `Deployment`, Kubernetes cung cấp API definition và controller tích hợp. Với CRD, có thêm API definition nhưng **controller riêng không tự xuất hiện**.
+For built-in resources like `Deployment`, Kubernetes provides both the API definition and the built-in controller. With a CRD, you add the API definition, but **a dedicated controller does not appear automatically**.
 
-Nếu cần một API với semantics phức tạp mà CRD không đáp ứng, Kubernetes còn có **API aggregation** để phục vụ API group từ một API server extension riêng. Đây là cơ chế khác với CRD và thường có chi phí triển khai/vận hành lớn hơn. Không nên mặc định CRD và aggregated API giống nhau.
+If you need an API with complex semantics that CRDs cannot satisfy, Kubernetes also offers **API aggregation** to serve an API group from a custom extension API server. That is a different mechanism from CRDs and usually carries higher implementation and operational overhead. Do not assume CRDs and aggregated APIs are the same.
 
-## 4. Ví dụ CRD có schema rõ ràng
+## 4. Example CRD with a Clear Schema
 
-CRD dưới đây là **ví dụ thiết kế**, chỉ dùng để giải thích cấu trúc. Nó sẽ đăng ký API kind `WebApp` trong toàn cluster khi được cài; không apply lên cluster dùng chung hoặc production chỉ để thử.
+The CRD below is a **design example**, used purely to explain structure. It registers the `WebApp` API kind cluster-wide when installed; do not apply it to shared or production clusters just for testing.
 
 ~~~yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -175,22 +175,22 @@ spec:
         status: {}
 ~~~
 
-### 4.1. Phân tích từng phần
+### 4.1. Breaking Down Each Part
 
-- `webapps.platform.example.org` là tên CRD theo plural và API group.
-- `kind: WebApp` là kiểu mà manifest người dùng sẽ khai báo.
-- `scope: Namespaced` giúp mỗi custom resource thuộc một namespace.
-- `v1alpha1` cho biết API version của ví dụ; tên alpha chưa nói rõ mức ổn định thực tế, nhưng theo quy ước biểu thị API đang được phát triển.
-- `served: true` cho phép API server tiếp nhận request version này.
-- `storage: true` chọn version lưu trữ; một CRD có nhiều version được phục vụ nhưng chỉ một storage version được chỉ định.
-- Schema yêu cầu `spec.image` là chuỗi không rỗng và `spec.replicas` là số nguyên từ 0 tới 20.
-- `subresources.status: {}` tạo con đường cập nhật status riêng, cho phép controller cập nhật tình trạng quan sát mà không ghi đè `spec` theo thao tác thường.
+- `webapps.platform.example.org` is the CRD name formed from plural and API group.
+- `kind: WebApp` is the type user manifests declare.
+- `scope: Namespaced` places each custom resource inside a namespace.
+- `v1alpha1` indicates the example API version; an alpha name does not prove actual stability, though by convention it signals an API under development.
+- `served: true` lets the API server accept requests for this version.
+- `storage: true` selects the storage version; a CRD can have multiple served versions, but only one storage version is designated.
+- The schema requires `spec.image` to be a non-empty string and `spec.replicas` to be an integer from 0 to 20.
+- `subresources.status: {}` creates a dedicated status update path, letting the controller update observed state without overwriting `spec` during normal updates.
 
-**Điểm đáng lưu ý:** `maximum: 20` chỉ kiểm tra contract của CR trong ví dụ. Nó không tự cấp quota CPU/RAM, không bảo đảm scheduler có capacity và không bảo đảm ứng dụng có thể chịu 20 replica.
+**Important caveat:** `maximum: 20` only validates the CR's contract in the example. It does not grant CPU/RAM quota, guarantee scheduler capacity, or guarantee the application can handle 20 replicas.
 
-### 4.2. API validation khác business validation
+### 4.2. API Validation vs. Business Validation
 
-Schema có thể kiểm tra dữ liệu như kiểu số, min/max, chuỗi, trường bắt buộc, cấu trúc object. Nhưng một CR `WebApp` hợp lệ về schema vẫn có thể bị lỗi vận hành:
+Schemas can validate data such as numeric types, min/max, strings, required fields, and object structure. However, a schema-valid `WebApp` CR can still fail operationally:
 
 ~~~yaml
 spec:
@@ -198,13 +198,13 @@ spec:
   replicas: 3
 ~~~
 
-Image name là chuỗi hợp lệ, nhưng registry/tag có thể không tồn tại. API server có thể lưu CR, còn controller tạo Deployment rồi Pod gặp `ImagePullBackOff`. Tương tự, CR có thể tham chiếu một Secret chưa có; đây thường là lỗi cần controller phát hiện và thể hiện qua `status.conditions`.
+The image name is a valid string, yet the registry/tag may not exist. The API server can persist the CR, and the controller creates a Deployment whose Pods then hit `ImagePullBackOff`. Similarly, a CR might reference a missing Secret; that is typically an error the controller must detect and expose via `status.conditions`.
 
-Nếu muốn kiểm tra logic giữa các trường hoặc thông tin từ hệ thống khác, có thể dùng validation rules được CRD hỗ trợ (như CEL trong các phiên bản thích hợp), admission webhook hoặc validation bên controller. Cần chọn cơ chế theo phạm vi validation và khả năng vận hành.
+If you need cross-field logic or checks against external systems, you can use validation rules supported by CRDs (such as CEL in suitable versions), admission webhooks, or validation inside the controller. Choose the mechanism based on validation scope and operability.
 
-## 5. Custom resource: một instance cụ thể của CRD
+## 5. Custom Resource: A Concrete Instance of a CRD
 
-Sau khi CRD `WebApp` đã được cài hợp lệ, người dùng có thể tạo CR:
+Once the `WebApp` CRD is properly installed, users can create a CR:
 
 ~~~yaml
 apiVersion: platform.example.org/v1alpha1
@@ -217,9 +217,9 @@ spec:
   replicas: 3
 ~~~
 
-`WebApp/shops/storefront` là **một đối tượng** của loại `WebApp`, tương tự như `Deployment/shops/storefront` là một đối tượng của loại `Deployment`. CRD là định nghĩa loại, CR là instance.
+`WebApp/shops/storefront` is **one object** of type `WebApp`, just as `Deployment/shops/storefront` is one object of type `Deployment`. The CRD is the type definition; the CR is the instance.
 
-Với CRD này, những lệnh đọc có thể sử dụng:
+With this CRD, read commands you can use include:
 
 ~~~bash
 kubectl -n shops get webapps
@@ -228,11 +228,11 @@ kubectl -n shops describe webapp storefront
 kubectl api-resources --api-group=platform.example.org
 ~~~
 
-Các lệnh chỉ hoạt động nếu cluster thực sự có CRD/API group và tài khoản có quyền tương ứng. Dùng `kubectl get webapps` khi chưa cài CRD có thể báo `the server doesn't have a resource type "webapps"`; đây là thiếu API type, không phải lỗi của Pod.
+These commands only work if the cluster actually has the CRD/API group and the account has appropriate permissions. Running `kubectl get webapps` before the CRD is installed may return `the server doesn't have a resource type "webapps"`; that is a missing API type, not a Pod error.
 
-### 5.1. Desired state nằm trong spec, observed state nằm trong status
+### 5.1. Desired State Lives in Spec; Observed State Lives in Status
 
-Một CR đang hoạt động có thể có status do controller cập nhật:
+An active CR might have status updated by its controller:
 
 ~~~yaml
 apiVersion: platform.example.org/v1alpha1
@@ -249,65 +249,65 @@ status:
   readyReplicas: 2
 ~~~
 
-Ví dụ trạng thái trên minh họa controller đã quan sát desired-state generation 3 nhưng mới thấy 2/3 replica Ready. Kubernetes **không tự sinh `observedGeneration`, `readyReplicas` cho CR tùy chỉnh** theo ý nghĩa nghiệp vụ này; đó là các field do tác giả CRD định nghĩa và controller có trách nhiệm cập nhật.
+This status example illustrates that the controller has observed desired-state generation 3, yet sees only 2/3 replicas Ready. Kubernetes **does not automatically generate `observedGeneration` or `readyReplicas` for custom CRs** with this domain meaning; those fields are defined by the CRD author and updated by the controller.
 
-Khi CR dùng `status` subresource, client thường sửa `spec` qua endpoint chính; controller sửa `status` qua endpoint `/status`, với RBAC cho phép `update`/`patch` subresource đó. Tách hai luồng tránh controller vô tình ghi đè ý định của người dùng.
+When a CR uses the `status` subresource, clients typically edit `spec` via the main endpoint; the controller updates `status` via `/status`, with RBAC allowing `update`/`patch` on that subresource. Separating the two paths prevents the controller from accidentally overwriting user intent.
 
-### 5.2. CRD và CR ở những namespace nào?
+### 5.2. Which Namespaces Do CRDs and CRs Live In?
 
-- CRD `metadata.name=webapps.platform.example.org` là cluster-scoped.
-- CR `metadata.namespace=shops` tồn tại trong namespace `shops` vì CRD có `scope: Namespaced`.
-- Nếu CRD có `scope: Cluster`, instance CR không có namespace.
-- Controller có thể watch một namespace hoặc nhiều namespace; **phạm vi watch của controller không được quyết định tự động chỉ bởi CRD scope**.
-- RBAC của controller phải phù hợp phạm vi watch. Controller watch tất cả namespace thường cần quyền cluster-scoped; controller chỉ xem một namespace có thể dùng Role/RoleBinding cho quyền namespaced tương ứng.
+- CRD `metadata.name=webapps.platform.example.org` is cluster-scoped.
+- CR `metadata.namespace=shops` exists in namespace `shops` because the CRD has `scope: Namespaced`.
+- If a CRD has `scope: Cluster`, CR instances have no namespace.
+- A controller can watch one namespace or many namespaces; **the controller's watch scope is not automatically decided solely by the CRD scope**.
+- The controller's RBAC must match its watch scope. A controller watching all namespaces typically needs cluster-scoped permissions; a controller watching only one namespace can use Role/RoleBinding for the corresponding namespaced permissions.
 
-## 6. Custom controller: vòng lặp reconcile
+## 6. Custom Controller: The Reconciliation Loop
 
-### 6.1. Controller làm công việc gì?
+### 6.1. What Work Does a Controller Perform?
 
-Một **controller** là chương trình quan sát các tài nguyên Kubernetes, xác định sự khác biệt giữa desired state và observed state, rồi thực hiện những hành động cần thiết để đưa hệ thống dần hội tụ.
+A **controller** is a program that observes Kubernetes resources, determines the difference between desired state and observed state, and takes the actions necessary to gradually converge the system.
 
-Với `WebApp`, controller được viết riêng có thể:
+For `WebApp`, a custom-written controller may:
 
-1. Watch CR `WebApp` và những Deployment/Service mà nó quản lý.
-2. Khi có thay đổi, đưa khóa `namespace/name` vào workqueue.
-3. Lấy CR hiện tại từ API/cache để biết `spec`.
-4. Tính Deployment/Service mong muốn.
-5. Tạo hoặc cập nhật các object phụ thuộc bằng Kubernetes API.
-6. Đọc status Deployment/Pod hoặc EndpointSlice để đánh giá readiness.
-7. Cập nhật `WebApp.status` bằng kết quả quan sát.
-8. Retry/backoff hoặc lên lịch reconcile lại khi chưa hội tụ.
+1. Watch `WebApp` CRs and the Deployments/Services it manages.
+2. When changes occur, place the `namespace/name` key into a workqueue.
+3. Fetch the current CR from the API/cache to read `spec`.
+4. Compute the desired Deployment/Service.
+5. Create or update dependent objects via the Kubernetes API.
+6. Read Deployment/Pod or EndpointSlice status to evaluate readiness.
+7. Update `WebApp.status` with observed results.
+8. Retry/backoff or schedule another reconcile when not yet converged.
 
 ~~~mermaid
 flowchart TD
-    S["WebApp spec thay đổi<br/>hoặc resource liên quan đổi"] --> W["WATCH / informer"]
+    S["WebApp spec changes<br/>or related resource changes"] --> W["WATCH / informer"]
     W --> Q["Workqueue: namespace/name"]
     Q --> R["Reconcile WebApp"]
-    R --> G{"CR còn tồn tại<br/>và không đang xóa?"}
-    G -- "Có" --> D["Tính Deployment/Service<br/>mong muốn"]
-    D --> A["Create/patch/apply<br/>chênh lệch cần thiết"]
-    A --> H["Đọc observed state,<br/>Ready replicas, lỗi"]
-    H --> T["Cập nhật WebApp.status"]
-    T --> Z{"Đã hội tụ?"}
-    Z -- "Chưa" --> B["Requeue / backoff"]
+    R --> G{"CR still exists<br/>and not deleting?"}
+    G -- "Yes" --> D["Compute desired<br/>Deployment/Service"]
+    D --> A["Create/patch/apply<br/>necessary diffs"]
+    A --> H["Read observed state,<br/>Ready replicas, errors"]
+    H --> T["Update WebApp.status"]
+    T --> Z{"Converged?"}
+    Z -- "No" --> B["Requeue / backoff"]
     B --> Q
-    Z -- "Rồi" --> X["Chờ sự kiện thay đổi mới"]
-    G -- "Đang xóa" --> F["Cleanup theo finalizer/<br/>ownerReferences"]
+    Z -- "Yes" --> X["Wait for next change event"]
+    G -- "Deleting" --> F["Clean up via finalizer/<br/>ownerReferences"]
     F --> X
 ~~~
 
-**Điểm then chốt:** reconcile là cơ chế **liên tục**, không chỉ một script chạy một lần lúc CR được tạo. Controller phải xử lý cả việc người khác sửa/xóa Deployment, Pod crash, scheduling chưa thành công hoặc readiness chưa đạt.
+**Key takeaway:** reconciliation is a **continuous** mechanism, not a script that runs once when the CR is created. The controller must also handle someone editing/deleting the Deployment, Pods crashing, failed scheduling, or unmet readiness.
 
-### 6.2. Pseudocode reconcile
+### 6.2. Reconcile Pseudocode
 
-Ví dụ logic minh họa (không phải chương trình có thể chạy trực tiếp):
+Illustrative logic example (not a directly runnable program):
 
 ~~~text
 reconcile(namespace, name):
     app = get_WebApp(namespace, name)
 
     if app_not_found:
-        return_success()  # CR đã bị xóa
+        return_success()  # CR was deleted
 
     if app.deletionTimestamp is not null:
         cleanup_external_resources_if_needed(app)
@@ -335,55 +335,55 @@ reconcile(namespace, name):
     return_success()
 ~~~
 
-Logic thực tế cần xử lý trường hợp cập nhật bị `409 Conflict`, eventual consistency của informer cache, lỗi API tạm thời, phân quyền, rate limiting và khả năng mất kết nối. Không ghi status `Ready=True` chỉ vì lệnh tạo Deployment trả thành công.
+Real-world logic must handle `409 Conflict` on updates, eventual consistency of the informer cache, transient API errors, permissions, rate limiting, and connection drops. Never set `Ready=True` just because the Deployment creation call succeeded.
 
-### 6.3. Idempotent là yêu cầu thiết yếu
+### 6.3. Idempotency Is Essential
 
-Một reconcile **idempotent** nghĩa là có thể chạy lại nhiều lần mà không tạo tác dụng phụ không mong muốn cho cùng desired state.
+An **idempotent** reconcile means it can run repeatedly without producing unintended side effects for the same desired state.
 
-Ví dụ lỗi:
+Example bug:
 
 ~~~text
-Mỗi lần reconcile WebApp:
-    create Deployment tên ngẫu nhiên mới
-    create LoadBalancer Service mới
+On every WebApp reconcile:
+    create Deployment with new random name
+    create new LoadBalancer Service
 ~~~
 
-Sau vài lần retry, cluster có nhiều Deployment/LoadBalancer thừa. Controller tốt nên tạo object theo tên ổn định, so sánh thay đổi, cập nhật khi cần và nhận diện các object mình sở hữu.
+After a few retries, the cluster accumulates redundant Deployments and LoadBalancers. A well-written controller creates objects with deterministic names, diffs changes, updates only when needed, and verifies ownership of objects it manages.
 
-Với tài nguyên ngoài Kubernetes như database cloud, idempotency còn quan trọng hơn: request tạo database bị timeout không đồng nghĩa database chưa được tạo. Controller phải dùng resource identifier, external operation token hoặc phương pháp reconciliation có thể kiểm chứng.
+With off-Kubernetes resources such as cloud databases, idempotency matters even more: a database creation request that timed out does not mean the database was not created. The controller must use resource identifiers, external operation tokens, or verifiable reconciliation methods.
 
-### 6.4. Level-triggered khác event-triggered một lần
+### 6.4. Level-Triggered vs. One-Shot Event-Triggered
 
-Event của watch chủ yếu **báo rằng cần kiểm tra lại**. Controller không nên giả định nhận đủ mọi event theo đúng thứ tự tuyệt đối hoặc dùng event như nguồn dữ liệu duy nhất.
+Watch events primarily **signal that re-evaluation is needed**. A controller should not assume it receives every event in strict order or rely on events as the sole data source.
 
-Lối làm bền vững:
+Resilient practices:
 
-- Khi reconcile, đọc trạng thái hiện tại từ API/cache.
-- Chỉ dựa vào trạng thái hiện tại và `spec` để quyết định chênh lệch.
-- Khôi phục sau restart bằng `LIST/WATCH`, resync hoặc cơ chế requeue phù hợp.
-- Dùng queue có rate limiting để tránh vòng retry nhanh gây quá tải API server.
-- Nếu nhiều resource liên quan, watch cả child resources và ánh xạ event về CR chủ.
+- During reconcile, read current state from the API/cache.
+- Base diff decisions strictly on current state and `spec`.
+- Recover after restarts via `LIST/WATCH`, resync, or appropriate requeue mechanisms.
+- Use a rate-limited queue to avoid tight retry loops overloading the API server.
+- When multiple resources are involved, watch child resources as well and map their events back to the owning CR.
 
-Một controller đúng phải có thể khởi động lại và **tái dựng trạng thái điều khiển** từ dữ liệu API cùng external state đã quản lý, không phụ thuộc event chỉ tồn tại trong RAM.
+A proper controller must be able to restart and **rebuild its control state** from API data and managed external state, without relying on events held solely in RAM.
 
-## 7. Operator: đưa kiến thức vận hành vào controller
+## 7. Operator: Encoding Operational Knowledge into a Controller
 
-### 7.1. Operator không phải một Kubernetes kind bắt buộc
+### 7.1. An Operator Is Not a Mandatory Kubernetes Kind
 
-**Operator** là một *mẫu hình* (*pattern*) tự động hóa kiến thức của người vận hành hệ thống. Một Operator thường bao gồm:
+An **Operator** is a *pattern* that automates the operational knowledge of a human system operator. An Operator typically includes:
 
-- Một hoặc nhiều **custom controller**.
-- Một hoặc nhiều **CRD** thể hiện API cho người dùng.
-- Deployment/ServiceAccount/RBAC và cấu hình chạy bộ điều khiển.
-- Logic xử lý cài đặt, nâng cấp, cấu hình, backup, restore, failover hoặc điều phối vòng đời của hệ thống chuyên biệt.
-- Cơ chế status, logging, metrics, Events và quy trình nâng cấp Operator.
+- One or more **custom controllers**.
+- One or more **CRDs** exposing the user-facing API.
+- Deployment/ServiceAccount/RBAC and configuration running the controller.
+- Logic handling installation, upgrades, configuration, backups, restores, failover, or lifecycle orchestration for a specialized system.
+- Status, logging, metrics, Events, and Operator upgrade procedures.
 
-Kubernetes **không có yêu cầu** rằng một chương trình phải đăng ký `kind: Operator` để trở thành Operator. Tên “Operator” phản ánh trách nhiệm và kiến trúc vận hành, không phải một nhãn API kỹ thuật tự động cấp thêm quyền.
+Kubernetes **has no requirement** that a program register `kind: Operator` to be an Operator. The term "Operator" reflects operational responsibility and architecture, not a technical API label that automatically grants extra capabilities.
 
-### 7.2. Ví dụ Operator cho PostgreSQL
+### 7.2. Example Operator for PostgreSQL
 
-Giả sử người dùng khai báo một CR:
+Suppose a user declares a CR:
 
 ~~~yaml
 apiVersion: database.example.org/v1alpha1
@@ -398,49 +398,49 @@ spec:
     enabled: true
 ~~~
 
-Một Operator chuyên PostgreSQL có thể hiểu:
+A PostgreSQL-focused Operator may know that:
 
-1. Cần StatefulSet hoặc tập Pod database với identity và PVC ổn định.
-2. Khi mở rộng replica, phải chọn vai trò leader/replica và thiết lập replication hợp lệ.
-3. Khi nâng cấp database, phải xem tương thích phiên bản, thứ tự rolling update và khả năng rollback.
-4. Khi Pod/database fail, cần phân biệt restart thông thường với failover, tránh split-brain.
-5. Khi backup, phải phối hợp dữ liệu thực tế, WAL/transaction log và địa điểm lưu.
-6. Khi xóa CR, không nhất thiết được phép xóa sạch dữ liệu; phải tuân chính sách retention.
+1. It needs a StatefulSet or database Pods with stable identity and PVCs.
+2. When scaling replicas, it must assign leader/replica roles and configure replication properly.
+3. When upgrading the database, it must handle version compatibility, rolling update ordering, and rollback constraints.
+4. When a Pod/database fails, it must distinguish a routine restart from a failover and avoid split-brain.
+5. When backing up, it must coordinate live data, WAL/transaction logs, and storage targets.
+6. When deleting the CR, it must not necessarily wipe data; it must enforce retention policies.
 
-CRD chỉ định nghĩa `DatabaseCluster` và schema. **Những quyết định về quorum, migration, backup và failover nằm trong logic Operator**, không nằm trong Kubernetes API server chỉ vì có CRD.
+The CRD only defines `DatabaseCluster` and its schema. **Decisions about quorum, migration, backup, and failover live in the Operator's logic**, not inside the Kubernetes API server just because the CRD exists.
 
-### 7.3. Một controller thường hay một Operator?
+### 7.3. Ordinary Controller or Operator?
 
-Đường biên không phải phép phân loại cứng; có Operator nhỏ và controller rất phức tạp. Có thể dùng mức độ hiểu biết nghiệp vụ để so sánh:
+The boundary is not a rigid taxonomy; there are small Operators and very complex controllers. You can compare them by level of domain expertise:
 
-| Tiêu chí | Custom controller | Operator theo pattern |
+| Criterion | Custom Controller | Operator (Pattern) |
 |---|---|---|
-| Mục đích điển hình | Tự động reconcile một quan hệ resource hoặc quy tắc cụ thể | Tự động vận hành vòng đời hệ thống chuyên biệt |
-| API tùy chỉnh | Có thể dùng CRD hoặc chỉ tài nguyên built-in | Thường dùng CRD để mô tả hệ thống cần quản lý |
-| Hành vi | Tạo/sửa resource, đồng bộ policy, phát hiện drift | Có thể thêm upgrade, backup, restore, failover, version compatibility |
-| Độ phức tạp | Từ đơn giản đến rất phức tạp | Thường mang logic domain và trạng thái vận hành phức tạp |
-| Rủi ro | Loop sai, quyền quá rộng, tạo resource thừa | Ngoài các rủi ro trên còn có dữ liệu bền vững, nâng cấp, rollback, split-brain |
-| Cách đánh giá | Reconcile đúng, idempotent, không gây tải quá mức | Thêm tính an toàn của thao tác nghiệp vụ và khả năng DR |
+| Typical purpose | Automate reconciliation of a specific resource relationship or rule | Automate lifecycle operations of a specialized system |
+| Custom API | May use a CRD or only built-in resources | Usually uses CRDs to describe the managed system |
+| Behavior | Create/modify resources, sync policies, detect drift | May add upgrades, backups, restores, failover, version compatibility |
+| Complexity | Ranges from simple to very complex | Typically carries complex domain logic and operational state |
+| Risks | Bad loops, overly broad permissions, duplicate resources | All of the above plus persistent data, upgrades, rollback, split-brain |
+| Evaluation criteria | Accurate reconcile, idempotent, no excessive load | Plus safety of domain operations and DR capability |
 
-Không phải cứ có CRD + controller là tự động có một Operator chất lượng. Operator phải xử lý đúng các trường hợp lỗi và vòng đời mà nó hứa sẽ quản lý.
+Simply having a CRD + controller does not automatically yield a quality Operator. An Operator must safely handle the failure modes and lifecycle operations it promises to manage.
 
-### 7.4. Custom controller không nhất thiết cần CRD
+### 7.4. A Custom Controller Does Not Necessarily Need a CRD
 
-Ví dụ controller nội bộ chỉ watch các Namespace có label `environment=development` rồi tạo ResourceQuota theo policy tổ chức. Nó có thể hoạt động hoàn toàn trên các tài nguyên built-in:
+For instance, an internal controller only watches Namespaces labeled `environment=development` and creates a ResourceQuota per organizational policy. It can operate entirely on built-in resources:
 
 ~~~text
 Watch Namespace
    ↓
-Nếu namespace mang label environment=development
+If namespace has label environment=development
    ↓
-Ensure ResourceQuota phù hợp
+Ensure appropriate ResourceQuota
 ~~~
 
-Không có lý do bắt buộc tạo CRD trong trường hợp này. Chỉ thêm API type khi người dùng thật sự cần khai báo một đối tượng hoặc contract mới.
+There is no mandatory reason to create a CRD in this case. Only add a new API type when users genuinely need to declare a new domain object or contract.
 
-## 8. Ví dụ end-to-end: ai làm gì khi tạo WebApp?
+## 8. End-to-End Example: Who Does What When Creating a WebApp?
 
-Giả sử có CRD `WebApp` (mục 4), một CR `WebApp/storefront` (mục 5) và controller do nhóm nền tảng viết. Controller có thể tạo Deployment và Service sau:
+Assume the `WebApp` CRD (section 4), a `WebApp/storefront` CR (section 5), and a platform-built controller exist. The controller might create the following Deployment and Service:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -480,9 +480,9 @@ spec:
       targetPort: 8080
 ~~~
 
-**Đây là output dự kiến của controller, không phải kết quả tự động từ CRD.** Nếu controller chưa được cài hoặc chưa chạy, không có thành phần nào cam kết tạo các resource trên.
+**This is expected controller output, not an automatic result of the CRD.** If the controller is not installed or not running, nothing will create these resources.
 
-### 8.1. Chuỗi tương tác
+### 8.1. Interaction Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -493,63 +493,63 @@ sequenceDiagram
     participant D as Deployment/ReplicaSet
     U->>API: Create WebApp storefront
     API->>API: Validate CRD schema, authn/authz/admission
-    API->>ETCD: Lưu custom resource
-    API-->>U: Đã chấp nhận object
+    API->>ETCD: Store custom resource
+    API-->>U: Object accepted
     API-->>C: Watch event WebApp
-    C->>API: Get WebApp và các object liên quan
+    C->>API: Get WebApp and related objects
     C->>API: Ensure Deployment/Service
-    API-->>D: Resource mới / thay đổi
-    D->>API: Pod/replica status dần cập nhật
-    C->>API: Cập nhật WebApp /status
+    API-->>D: New / updated resource
+    D->>API: Pod/replica status gradually updates
+    C->>API: Update WebApp /status
     U->>API: Get WebApp
-    API-->>U: spec và status mới nhất
+    API-->>U: Latest spec and status
 ~~~
 
-`Create WebApp` thành công chỉ cho biết API đã chấp nhận/lưu đối tượng. Nó **không** bảo đảm Deployment đã tồn tại, image đã pull được, ba Pod đã Ready hay Service đã phục vụ traffic.
+A successful `Create WebApp` only indicates the API accepted/persisted the object. It **does not** guarantee the Deployment exists, the image can be pulled, three Pods are Ready, or the Service is serving traffic.
 
-### 8.2. Nếu người dùng sửa replicas từ 3 xuống 2
+### 8.2. If a User Changes Replicas from 3 to 2
 
-Khi `spec.replicas` thay đổi:
+When `spec.replicas` changes:
 
-1. API server lưu spec mới và cập nhật `metadata.generation` theo semantics tài nguyên.
-2. Watch/informer đưa CR vào queue.
-3. Controller tính Deployment mong muốn với `spec.replicas=2`.
-4. Controller patch/apply Deployment.
-5. Deployment/ReplicaSet thực hiện scale, theo dõi Pod.
-6. Controller cập nhật `WebApp.status.observedGeneration` và `readyReplicas` tương ứng khi quan sát trạng thái mới.
+1. The API server stores the new spec and updates `metadata.generation` per resource semantics.
+2. Watch/informer enqueues the CR.
+3. The controller computes the desired Deployment with `spec.replicas=2`.
+4. The controller patches/applies the Deployment.
+5. Deployment/ReplicaSet performs scaling and monitors Pods.
+6. The controller updates `WebApp.status.observedGeneration` and `readyReplicas` as it observes the new state.
 
-Không sửa `status.readyReplicas` bằng tay để “ép” số Pod chạy; `status` là phản ánh quan sát, còn `spec` thể hiện ý định. Trường hợp controller lỗi, status có thể **cũ hơn thực tế**, vì vậy nên so sánh `observedGeneration` với `metadata.generation`.
+Do not manually edit `status.readyReplicas` to "force" running Pod counts; `status` reflects observations, whereas `spec` expresses intent. If the controller fails, status may **lag behind reality**, which is why you should compare `observedGeneration` against `metadata.generation`.
 
-### 8.3. Ai có trách nhiệm duy trì các Pod?
+### 8.3. Who Is Responsible for Maintaining the Pods?
 
-- **Custom controller `WebApp`**: duy trì cấu hình Deployment/Service tương ứng với CR.
-- **Deployment controller**: duy trì ReplicaSet và tiến trình rollout theo `strategy`.
-- **ReplicaSet controller**: duy trì số Pod mong muốn.
-- **Scheduler và kubelet**: đặt Pod và quản lý container trên node.
-- **Service/EndpointSlice controllers và dataplane**: kết nối Service đến backend phù hợp.
+- **Custom `WebApp` controller**: maintains Deployment/Service configuration matching the CR.
+- **Deployment controller**: maintains ReplicaSets and rollout progression per `strategy`.
+- **ReplicaSet controller**: maintains the desired Pod count.
+- **Scheduler and kubelet**: place Pods and manage containers on nodes.
+- **Service/EndpointSlice controllers and dataplane**: connect the Service to eligible backends.
 
-Controller tốt **tận dụng built-in controller**, không tự viết lại scheduler hoặc điều phối Pod thấp tầng khi Deployment đã cung cấp cơ chế cần thiết.
+A good controller **leverages built-in controllers**, rather than rewriting a scheduler or low-level Pod orchestration when Deployment already provides the needed mechanisms.
 
-## 9. OwnerReference, finalizer và vòng đời xóa
+## 9. OwnerReference, Finalizer, and Deletion Lifecycle
 
-### 9.1. OwnerReference để garbage collection xử lý resource con
+### 9.1. OwnerReference for Garbage Collection of Child Resources
 
-Controller có thể đặt `metadata.ownerReferences` trên Deployment/Service mà nó tạo để liên kết chúng với CR `WebApp`. Kubernetes garbage collector dùng quan hệ owner/dependent để xử lý tài nguyên phụ thuộc theo chính sách xóa.
+A controller can set `metadata.ownerReferences` on the Deployment/Service it creates to link them to the `WebApp` CR. The Kubernetes garbage collector uses owner/dependent relationships to handle dependent resources according to deletion policy.
 
-Với CR Namespaced như `WebApp/shops/storefront`, những dependent namespaced như Deployment/Service nên ở **cùng namespace** nếu dùng ownerReference. Cross-namespace ownerReferences không hợp lệ theo semantics Kubernetes; không thiết kế cleanup bằng liên kết owner vượt namespace.
+For a Namespaced CR like `WebApp/shops/storefront`, namespaced dependents like Deployment/Service should be in the **same namespace** if using ownerReferences. Cross-namespace ownerReferences are invalid under Kubernetes semantics; do not design cleanup around cross-namespace owner links.
 
-**OwnerReference không đảm bảo dữ liệu bên ngoài Kubernetes được xóa.** Ví dụ cloud database hoặc bucket được Operator tạo không phải API object chỉ cần garbage collector là xóa đúng.
+**OwnerReference does not guarantee deletion of data outside Kubernetes.** For example, a cloud database or bucket created by an Operator is not an API object that the garbage collector alone can clean up properly.
 
-### 9.2. Finalizer dùng khi cần dọn dẹp có điều kiện
+### 9.2. Finalizers for Conditional Cleanup
 
-Giả sử Operator tạo database bên ngoài Kubernetes. Khi người dùng xóa CR:
+Suppose an Operator provisions a database outside Kubernetes. When a user deletes the CR:
 
-1. API server đặt `deletionTimestamp` trên CR nếu CR có finalizer.
-2. Controller thấy CR đang xóa và thực hiện cleanup hoặc chính sách retain dữ liệu.
-3. Khi cleanup an toàn thành công, controller xóa finalizer của mình.
-4. API server mới hoàn tất xóa CR khi không còn finalizer chặn.
+1. The API server sets `deletionTimestamp` on the CR if the CR has a finalizer.
+2. The controller sees the CR is deleting and performs cleanup or applies data retention policy.
+3. Once safe cleanup succeeds, the controller removes its finalizer.
+4. Only when no blocking finalizers remain does the API server finish deleting the CR.
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 metadata:
@@ -559,34 +559,34 @@ metadata:
     - database.example.org/protect-external-resources
 ~~~
 
-**Finalizer không phải một callback được API server tự chạy.** Chính controller chịu trách nhiệm quan sát và gỡ finalizer khi điều kiện đã thỏa mãn.
+**A finalizer is not a callback automatically executed by the API server.** The controller itself is responsible for observing and removing the finalizer once conditions are satisfied.
 
-Nếu controller hỏng hoặc không có quyền cập nhật CR, tài nguyên có thể kẹt ở trạng thái `Terminating`. Xóa finalizer thủ công có thể để lại tài nguyên cloud, gây rò rỉ chi phí hoặc mất quyền xử lý dữ liệu. Chỉ can thiệp theo runbook sau khi hiểu logic cleanup.
+If the controller fails or lacks permission to update the CR, the resource can get stuck in `Terminating`. Manually removing a finalizer can leave cloud resources behind, leaking cost or leaving data unprotected. Only intervene per runbook after understanding the cleanup logic.
 
-### 9.3. Phân biệt delete resource và delete dữ liệu
+### 9.3. Distinguishing Resource Deletion from Data Deletion
 
-Một Operator tốt có thể định nghĩa chính sách:
+A well-designed Operator may define policies such as:
 
-- Xóa CR thì xóa Deployment/Service nhưng **giữ PVC**.
-- Xóa cluster database nhưng giữ snapshot, cần xác nhận bằng quy trình vận hành.
-- Xóa hẳn external resource khi đã có backup hoặc được owner phê duyệt.
-- Dừng controller tạo lại resource nếu CR đang được xóa.
+- Deleting the CR deletes Deployment/Service while **retaining PVCs**.
+- Deleting a database cluster keeps snapshots and requires operational confirmation.
+- Deleting external resources completely only after backups exist or owner approval is granted.
+- Stopping the controller from recreating resources while the CR is deleting.
 
-Tùy domain, xóa dữ liệu có thể không thể đảo ngược. Đừng mặc định một `kubectl delete <custom-kind>` tương đương xóa một Deployment bình thường.
+Depending on the domain, deleting data may be irreversible. Do not assume `kubectl delete <custom-kind>` behaves like deleting a normal stateless Deployment.
 
-## 10. RBAC và an toàn khi cài controller/Operator
+## 10. RBAC and Safety When Installing Controllers/Operators
 
-### 10.1. Controller cần quyền gì?
+### 10.1. What Permissions Does a Controller Need?
 
-Controller không thể tạo Deployment chỉ vì có CRD. Pod controller chạy bằng ServiceAccount và phải có RBAC phù hợp:
+A controller cannot create a Deployment just because a CRD exists. The controller Pod runs with a ServiceAccount and must have matching RBAC:
 
-- `get/list/watch` custom resources mà nó quản lý.
-- Quyền cập nhật `<resource>/status` nếu cần ghi status.
-- Quyền `create/get/list/watch/update/patch/delete` lên resource con đúng phạm vi.
-- Quyền leader election qua Lease nếu controller dùng leader election.
-- Quyền tạo Event hoặc đọc Secret khi thực sự cần; quyền Secret đặc biệt nhạy cảm.
+- `get/list/watch` on the custom resources it manages.
+- Update permissions on `<resource>/status` if it needs to write status.
+- `create/get/list/watch/update/patch/delete` on child resources within proper scope.
+- Leader election permissions via Lease if the controller uses leader election.
+- Permissions to create Events or read Secrets when genuinely necessary; Secret access is especially sensitive.
 
-Ví dụ Role **chỉ minh họa cho một controller chạy namespace `shops`**:
+Illustrative Role **only demonstrating a controller running in namespace `shops`**:
 
 ~~~yaml
 apiVersion: v1
@@ -629,11 +629,11 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Ví dụ này **chưa có Deployment để chạy code controller**, cũng chưa bao quát tất cả quyền có thể cần để xử lý event, finalizer hoặc leader election. Nó cho thấy controller là một workload cần ServiceAccount/RBAC chứ không được tự cấp quyền từ CRD.
+This example **does not include the Deployment to run the controller code**, nor does it cover all permissions that might be needed for events, finalizers, or leader election. It demonstrates that a controller is a workload requiring its own ServiceAccount/RBAC rather than inheriting privileges from a CRD.
 
-Nếu controller watch toàn cluster, Role/RoleBinding tại `shops` không đủ; có thể cần ClusterRole/ClusterRoleBinding. Hãy giới hạn quyền theo nhu cầu thay vì dùng `cluster-admin` mặc định.
+If a controller watches cluster-wide, a Role/RoleBinding in `shops` is insufficient; a ClusterRole/ClusterRoleBinding may be needed. Scope permissions to actual requirements rather than defaulting to `cluster-admin`.
 
-### 10.2. Đọc quyền thực tế khi chẩn đoán
+### 10.2. Inspecting Effective Permissions During Diagnostics
 
 ~~~bash
 kubectl -n shops get serviceaccount webapp-controller
@@ -647,29 +647,29 @@ kubectl auth can-i patch webapps/status \
   --as=system:serviceaccount:shops:webapp-controller
 ~~~
 
-Những lệnh `--as` có thể yêu cầu quyền impersonation; kết quả không phù hợp nếu tài khoản không được phép impersonate. Không tự kết luận controller đủ quyền chỉ từ kết quả của tài khoản quản trị đang chạy `kubectl`.
+`--as` commands may require impersonation permissions; results will not be useful if the caller is not allowed to impersonate. Do not assume the controller has enough permissions based solely on the admin account running `kubectl`.
 
-**Lưu ý:** RBAC API resource và subresource phải được viết đúng tên; quyền `patch webapps` không tự động thay cho quyền `patch webapps/status`.
+**Note:** RBAC API resources and subresources must be spelled accurately; permission to `patch webapps` does not automatically grant permission to `patch webapps/status`.
 
-### 10.3. Rủi ro khi cài Operator
+### 10.3. Risks When Installing an Operator
 
-Operator có thể mang quyền rất rộng vì quản lý resource liên namespace, Secret, PVC và thậm chí external cloud credentials. Trước khi cài:
+An Operator may carry very broad permissions because it manages cross-namespace resources, Secrets, PVCs, and even external cloud credentials. Before installing:
 
-1. Kiểm tra nguồn phát hành, image digest, phiên bản và lịch sử security.
-2. Review RBAC, ServiceAccount, pod security và network egress.
-3. Xem CRD và conversion/mutating/validating webhooks có được cài không.
-4. Xác định Operator watch những namespace nào và có quản lý resource ngoài cluster không.
-5. Kiểm tra backup/restore của CRD/CR và dữ liệu mà Operator sở hữu.
-6. Có kế hoạch nâng cấp/rollback và loại bỏ Operator không gây orphan/mất dữ liệu.
-7. Thử nghiệm trên cluster cô lập trước khi bật ở production.
+1. Verify release source, image digest, version, and security history.
+2. Review RBAC, ServiceAccount, pod security, and network egress.
+3. Check whether CRDs and conversion/mutating/validating webhooks are installed.
+4. Identify which namespaces the Operator watches and whether it manages off-cluster resources.
+5. Verify backup/restore of CRDs/CRs and Operator-owned data.
+6. Have an upgrade/rollback plan and an Operator removal plan that avoids orphans/data loss.
+7. Test in an isolated cluster before enabling in production.
 
-Không vì một Operator “được community sử dụng nhiều” mà bỏ qua phân tích quyền và lifecycle của dữ liệu.
+Do not skip permission and data-lifecycle analysis just because an Operator is "widely used by the community".
 
-## 11. API version, schema evolution và tương thích
+## 11. API Versions, Schema Evolution, and Compatibility
 
-### 11.1. Served version và storage version
+### 11.1. Served Version and Storage Version
 
-Một CRD có thể khai báo nhiều version:
+A CRD can declare multiple versions:
 
 ~~~yaml
 versions:
@@ -693,40 +693,40 @@ versions:
             type: object
 ~~~
 
-Đoạn này **chỉ minh họa các trường version, không phải CRD hoàn chỉnh**. Một version `storage: true` được chọn để lưu trữ CR. Nhiều version có thể được phục vụ, nhưng khi dữ liệu giữa các version khác nhau về cấu trúc thì cần chiến lược conversion, migration và compatibility phù hợp. Đừng mặc định API server tự dịch những thay đổi schema nghiệp vụ phức tạp.
+This snippet **only illustrates version fields and is not a complete CRD**. One `storage: true` version is selected for persisting CRs. Multiple versions may be served, but when data structures differ across versions, appropriate conversion, migration, and compatibility strategies are needed. Do not assume the API server translates complex domain schema changes automatically.
 
-Ví dụ: `v1alpha1.spec.size` chuyển thành `v1.spec.replicas` có ý nghĩa chuyển đổi; nếu không có conversion logic hoặc quá trình migrate được kiểm chứng, dữ liệu có thể không được diễn giải như tác giả kỳ vọng.
+For example, moving from `v1alpha1.spec.size` to `v1.spec.replicas` requires semantic conversion; without conversion logic or a verified migration process, data may not be interpreted as the author expects.
 
-### 11.2. Conversion webhook là thành phần vận hành quan trọng
+### 11.2. Conversion Webhooks Are Critical Operational Components
 
-Khi dùng conversion webhook:
+When using a conversion webhook:
 
-- API server gọi webhook để chuyển đổi object giữa các version.
-- Webhook phải sẵn sàng, có certificate hợp lệ và được định tuyến đúng.
-- Nếu conversion webhook lỗi, thao tác đọc/ghi/list CR phiên bản khác có thể thất bại.
-- Nâng cấp cluster hoặc Operator cần tính đến tuổi thọ của các version đã lưu trong storage.
-- Restore etcd/CR vào cluster mới có thể phụ thuộc webhook cũ để đọc dữ liệu.
+- The API server calls the webhook to convert objects across versions.
+- The webhook must be available, have valid certificates, and be routed properly.
+- If the conversion webhook fails, reading/writing/listing CRs of other versions can fail.
+- Cluster or Operator upgrades must account for the lifetime of versions stored in storage.
+- Restoring etcd/CRs into a new cluster may depend on the old webhook to read stored data.
 
-CRD có thể dùng conversion strategy không cần webhook khi schema tương thích trong phạm vi được hỗ trợ; nhưng cấu trúc khác biệt thực sự cần conversion logic hoặc migration được thiết kế, không chỉ thay tên version trong manifest.
+A CRD can use a webhookless conversion strategy when schemas are compatible within supported bounds; however, genuine structural differences require conversion logic or a designed migration, not merely renaming the version in a manifest.
 
-### 11.3. Giữ API contract rõ ràng
+### 11.3. Keep the API Contract Clear
 
-Nên thiết kế CRD như một API công khai nội bộ:
+Design a CRD like an internal public API:
 
-- Có tài liệu ý nghĩa của từng field, default và giới hạn.
-- Phân biệt field người dùng được chỉnh trong `spec` và field controller ghi trong `status`.
-- Không tùy tiện đổi tên/ý nghĩa field sau khi có nhiều CR trong production.
-- Bảo đảm schema structural hợp lệ, xác định hành vi với unknown fields.
-- Có chiến lược deprecate, migrate stored versions và thử upgrade/rollback.
-- Với nhiều tenant, kiểm soát namespace, quota, RBAC và khả năng một tenant tạo resource tiêu thụ nhiều tài nguyên.
+- Document the meaning of each field, defaults, and bounds.
+- Distinguish user-editable fields in `spec` from controller-written fields in `status`.
+- Avoid arbitrarily renaming or changing field semantics once many CRs exist in production.
+- Ensure the schema is structurally valid and define unknown field behavior.
+- Have a strategy for deprecation, migrating stored versions, and testing upgrades/rollbacks.
+- In multi-tenant clusters, control namespaces, quotas, RBAC, and the ability of a tenant to create resource-heavy objects.
 
-Một CRD tốt không chỉ “apply được”, mà còn dễ dùng, dễ nâng cấp và không gây bất ngờ khi reconcile.
+A good CRD does not just "apply cleanly"; it is easy to use, safe to upgrade, and unsurprising during reconciliation.
 
-## 12. Status và khả năng quan sát controller
+## 12. Status and Controller Observability
 
-### 12.1. Conditions có ích hơn một boolean đơn lẻ
+### 12.1. Conditions Are More Informative Than a Single Boolean
 
-Một Operator có thể báo status:
+An Operator may report status like:
 
 ~~~yaml
 status:
@@ -741,67 +741,67 @@ status:
       lastTransitionTime: "2026-11-29T10:00:00Z"
 ~~~
 
-Đây là ví dụ **một CRD khác có schema khai báo `conditions`**; CRD `WebApp` tối giản ở mục 4 mới định nghĩa `observedGeneration` và `readyReplicas`, nên phải mở rộng schema trước khi sử dụng mẫu điều kiện này. Không áp dụng một field `status.conditions` chỉ vì nó quen thuộc ở tài nguyên built-in nếu CRD không khai báo.
+This illustrates **a different CRD whose schema declares `conditions`**; the minimal `WebApp` CRD in section 4 only defined `observedGeneration` and `readyReplicas`, so the schema must be extended before using this condition pattern. Do not assume `status.conditions` exists just because it is familiar on built-in resources if the CRD does not declare it.
 
-Thông tin nên có trong status của controller phức tạp:
+Information a complex controller's status should include:
 
-- `observedGeneration` cho biết controller đã đọc version spec nào.
-- `Ready` hoặc điều kiện có ý nghĩa domain thể hiện mức sẵn sàng.
-- `reason` là mã ổn định để máy và người vận hành phân loại sự cố.
-- `message` giải thích vấn đề (không chứa Secret).
-- `lastTransitionTime` giúp xác định thời điểm thay đổi trạng thái.
-- Thống kê desired/ready/updated replicas khi phù hợp.
+- `observedGeneration` indicating which spec version the controller read.
+- `Ready` or domain-meaningful conditions showing readiness level.
+- `reason` as a stable code for machines and operators to classify failures.
+- `message` explaining the issue (containing no Secrets).
+- `lastTransitionTime` marking when the status changed.
+- Desired/ready/updated replica counts where appropriate.
 
-Một CR hiện `Ready=True` nhưng `status.observedGeneration` cũ hơn `metadata.generation` có thể nghĩa là thông tin Ready chưa áp dụng cho cấu hình mới.
+A CR showing `Ready=True` while `status.observedGeneration` is older than `metadata.generation` may mean the Ready status does not yet apply to the new configuration.
 
-### 12.2. Logs, metrics, Events và health
+### 12.2. Logs, Metrics, Events, and Health
 
-Khi vận hành custom controller/Operator, cần quan sát:
+When operating a custom controller/Operator, observe:
 
-| Tín hiệu | Câu hỏi cần trả lời |
+| Signal | Question to Answer |
 |---|---|
-| Controller Pod Ready/Restart | Process có hoạt động ổn định không? |
-| Leader election/Lease | Instance nào đang chủ động reconcile, có tranh chấp leader không? |
-| Reconcile success/error rate | Những CR nào gặp lỗi, retry có quá nhanh không? |
-| Workqueue depth/latency | Số lượng CR tồn đọng và thời gian chờ hội tụ có tăng không? |
-| Kubernetes API 403/409/429 | Thiếu RBAC, update conflict, API server throttling? |
-| CR `status.conditions` | Resource đã sẵn sàng chưa; controller đã quan sát generation mới chưa? |
-| Child Deployment/Pod/PVC | Controller đã tạo đúng resource chưa; resource con có Ready không? |
-| External dependency | Cloud API, database, DNS, secret manager hoặc storage có lỗi không? |
+| Controller Pod Ready/Restarts | Is the process running stably? |
+| Leader election/Lease | Which instance is actively reconciling; is there leader contention? |
+| Reconcile success/error rate | Which CRs are failing; are retries too aggressive? |
+| Workqueue depth/latency | Are CR backlogs and convergence wait times growing? |
+| Kubernetes API 403/409/429 | Missing RBAC, update conflicts, or API server throttling? |
+| CR `status.conditions` | Is the resource ready; has the controller observed the new generation? |
+| Child Deployment/Pod/PVC | Did the controller create the right resources; are children Ready? |
+| External dependencies | Are cloud APIs, databases, DNS, secret managers, or storage failing? |
 
-Tên metrics cụ thể phụ thuộc framework/operator (ví dụ controller-runtime, client-go) và cấu hình export; không mặc định metric của hai Operator khác nhau cùng tên.
+Exact metric names depend on the framework/operator (e.g., controller-runtime, client-go) and export configuration; never assume two different Operators share identical metric names.
 
-### 12.3. Theo dõi quá trình reconcile, không chỉ sự tồn tại của CR
+### 12.3. Monitor Reconciliation, Not Just CR Existence
 
-Một CR `WebApp` có thể xuất hiện trong `kubectl get webapps` dù controller không chạy. Vì vậy muốn kết luận hệ thống khỏe phải kiểm tra cả:
+A `WebApp` CR can appear in `kubectl get webapps` even when the controller is not running. Therefore, to conclude the system is healthy, verify all of:
 
-1. CR có hợp lệ theo schema không?
-2. Controller có quan sát thế hệ hiện tại không?
-3. Tài nguyên con được tạo/cập nhật theo spec chưa?
-4. Pod/Service/EndpointSlice có phục vụ được không?
-5. Error rate, latency và hành vi nghiệp vụ có đạt mục tiêu không?
+1. Is the CR schema-valid?
+2. Has the controller observed the current generation?
+3. Are child resources created/updated according to spec?
+4. Are Pods/Services/EndpointSlices serving?
+5. Are error rates, latency, and business behavior meeting targets?
 
-Một vòng reconcile thành công ở cấp API object chưa chắc đồng nghĩa ứng dụng đã khỏe; image có thể không kéo được, Secret có thể thiếu hoặc Pod có thể bị scheduler chặn.
+A successful reconcile at the API object level does not guarantee the application is healthy; the image may fail to pull, a Secret may be missing, or Pods may be blocked by the scheduler.
 
-## 13. Runbook xử lý sự cố CRD/controller/Operator
+## 13. Troubleshooting Runbook for CRDs, Controllers, and Operators
 
-### 13.1. Triệu chứng: kubectl báo “no matches for kind”
+### 13.1. Symptom: kubectl Reports "no matches for kind"
 
-Ví dụ:
+Example:
 
 ~~~text
 error: resource mapping not found ... no matches for kind "WebApp" in version "platform.example.org/v1alpha1"
 ~~~
 
-Khả năng thường gặp:
+Common possibilities:
 
-- CRD chưa được cài.
-- CRD có group/version/kind khác manifest.
-- Version đang dùng có `served: false`.
-- API discovery cache trên client chưa cập nhật hoặc CRD chưa Established.
-- API server không phục vụ CRD do lỗi hệ thống.
+- CRD is not installed.
+- CRD has a different group/version/kind than the manifest.
+- The requested version has `served: false`.
+- Client API discovery cache is stale or CRD is not yet Established.
+- API server is not serving the CRD due to a system error.
 
-Các lệnh đọc:
+Read commands:
 
 ~~~bash
 kubectl get crds
@@ -811,21 +811,21 @@ kubectl get crd webapps.platform.example.org \
   -o jsonpath='{.status.conditions}{"\n"}'
 ~~~
 
-Nếu CRD mới tạo chưa `Established=True`, cần xem conditions và chờ API registration hội tụ. **Đừng khắc phục bằng cách sửa trực tiếp etcd**.
+If a newly created CRD is not yet `Established=True`, inspect conditions and wait for API registration to converge. **Do not try to fix this by editing etcd directly.**
 
-### 13.2. Triệu chứng: tạo CR thành công nhưng không có Deployment
+### 13.2. Symptom: CR Created Successfully but No Deployment Exists
 
-Quy trình:
+Procedure:
 
-1. Xác minh CR tồn tại và `spec` đúng.
-2. Xác minh controller/Operator đã cài và Pod controller đang Running/Ready.
-3. Kiểm tra controller có watch namespace chứa CR không.
-4. Xem RBAC và log lỗi `Forbidden` / `403`.
-5. Xem reconcile error, queue backlog, leader election và API 429.
-6. Kiểm tra controller có xác định tên resource con đúng và có lỗi admission không.
-7. Xem `status.conditions`/`observedGeneration`, Deployment/Service nếu đã tạo.
+1. Verify the CR exists and `spec` is accurate.
+2. Verify the controller/Operator is installed and controller Pods are Running/Ready.
+3. Check whether the controller watches the CR's namespace.
+4. Inspect RBAC and logs for `Forbidden` / `403` errors.
+5. Check reconcile errors, queue backlog, leader election, and API 429s.
+6. Check whether the controller resolves child resource names properly and whether admission errors occur.
+7. Inspect `status.conditions`/`observedGeneration`, and any Deployment/Service if already created.
 
-Các lệnh minh họa khi controller tên `webapp-controller` ở namespace `platform-system`:
+Illustrative commands assuming a controller named `webapp-controller` in namespace `platform-system`:
 
 ~~~bash
 kubectl -n shops get webapp storefront -o yaml
@@ -835,106 +835,106 @@ kubectl -n shops get deployments,services -o wide
 kubectl -n shops get events --sort-by=.lastTimestamp
 ~~~
 
-Đây là tên ví dụ; thực tế cần thay theo cấu hình Operator. Không kết luận CRD lỗi chỉ vì controller không tạo Pod: CRD và controller là hai lớp độc lập.
+These are example names; substitute according to actual Operator configuration. Do not conclude the CRD is broken just because the controller didn't create Pods: CRD and controller are two independent layers.
 
-### 13.3. Triệu chứng: status không đổi sau khi spec thay đổi
+### 13.3. Symptom: Status Does Not Change After Spec Changes
 
-Kiểm tra:
+Check:
 
-- `metadata.generation` có lớn hơn `status.observedGeneration` không?
-- Controller có nhận được event/watcher đúng namespace và đúng kind không?
-- Có conflict `409` khi cập nhật status hoặc thiếu quyền `webapps/status` không?
-- Controller đang đợi một điều kiện chưa đạt hay đang retry với backoff?
-- Logic cập nhật status có bị bỏ qua khi không phát hiện child resource thay đổi không?
+- Is `metadata.generation` greater than `status.observedGeneration`?
+- Did the controller receive the event/watch for the right namespace and kind?
+- Are there `409` conflicts when updating status or missing `webapps/status` permissions?
+- Is the controller waiting on an unmet condition or backing off on retries?
+- Is status-update logic skipped when no child resource changes are detected?
 
-Nếu status cũ nhưng Deployment/Pod đã thay đổi, có thể controller chưa ghi được status; nếu cả child resource không đổi, nguyên nhân có thể nằm ở phía reconcile.
+If status is stale while Deployment/Pods have changed, the controller may be failing to write status; if child resources are unchanged too, the issue likely lies in reconciliation itself.
 
-### 13.4. Triệu chứng: CR kẹt ở Terminating
+### 13.4. Symptom: CR Stuck in Terminating
 
-Kiểm tra:
+Check:
 
 ~~~bash
 kubectl -n shops get webapp storefront -o yaml
 kubectl -n shops describe webapp storefront
 ~~~
 
-Xem `deletionTimestamp` và `metadata.finalizers`, log cleanup, external resource, quyền patch/update và kết nối hệ thống phụ thuộc. Không xóa finalizer khi chưa xác minh tác động với dữ liệu và tài nguyên ngoài cluster.
+Inspect `deletionTimestamp` and `metadata.finalizers`, cleanup logs, external resources, patch/update permissions, and connectivity to dependent systems. Never delete finalizers without verifying the impact on data and off-cluster resources.
 
-### 13.5. Triệu chứng: Operator chạy nhưng ứng dụng vẫn lỗi
+### 13.5. Symptom: Operator Running Yet Application Still Failing
 
-Kiểm tra các thành phần mà Operator quản lý:
+Inspect the components managed by the Operator:
 
-- Deployment/StatefulSet và Pod conditions.
-- Scheduling, image, liveness/readiness, ConfigMap/Secret.
-- PVC/PV binding, CSI và khả năng mount.
-- Service selectors, EndpointSlice và network policy.
-- Backup, replication/failover và trạng thái dữ liệu nghiệp vụ nếu Operator quản lý database.
+- Deployment/StatefulSet and Pod conditions.
+- Scheduling, image, liveness/readiness, ConfigMaps/Secrets.
+- PVC/PV binding, CSI, and mount capabilities.
+- Service selectors, EndpointSlices, and network policies.
+- Backups, replication/failover, and domain data state if the Operator manages a database.
 
-Operator không biến lỗi Pod, DNS hay storage thành điều không thể xảy ra; nó phải báo và xử lý trong phạm vi đã thiết kế.
+An Operator does not make Pod, DNS, or storage errors impossible; it must surface and handle them within its designed scope.
 
-### 13.6. Triệu chứng: nhiều controller tranh chấp cùng resource
+### 13.6. Symptom: Multiple Controllers Contending Over the Same Resource
 
-Nếu nhiều controller cùng sửa một Deployment hoặc field `spec.replicas`, có thể thấy status “nhảy qua lại”, `409 Conflict` hoặc update liên tục. Nguyên nhân có thể gồm:
+If multiple controllers modify the same Deployment or `spec.replicas` field, you may see status "flip-flopping", `409 Conflict`, or continuous updates. Possible causes include:
 
-- Owner hoặc field ownership không rõ ràng.
-- GitOps áp dụng manifest con trong khi controller cũng quản lý chúng.
-- HPA/VPA hoặc công cụ autoscaling và Operator cùng thay field.
-- Controller không kiểm tra diff trước khi patch.
+- Unclear owner or field ownership.
+- GitOps applying child manifests while a controller also manages them.
+- HPA/VPA or autoscalers and the Operator both modifying the same field.
+- Controller not diffing before patching.
 
-Cần xác định **nguồn chân lý của từng field** và thiết kế phối hợp: ai sở hữu Deployment, ai sở hữu replicas, ai ghi annotations, ai là người cập nhật status. Server-side apply và field management có thể giúp phát hiện/điều phối ownership nhưng không thay thế thiết kế contract.
+Establish a **single source of truth per field** and design coordination: who owns the Deployment, who owns replicas, who writes annotations, who updates status. Server-side apply and field management help surface/coordinate ownership, but do not replace designing the contract.
 
-## 14. Những sai lầm triển khai phổ biến
+## 14. Common Implementation Pitfalls
 
-| Hiểu nhầm | Vì sao sai? | Cách làm đúng |
+| Misconception | Why Is It Wrong? | Proper Practice |
 |---|---|---|
-| “Cài CRD là tự chạy ứng dụng.” | CRD chỉ đăng ký API type | Cần controller/Operator với logic reconcile phù hợp |
-| “CRD và custom resource là cùng một object.” | CRD định nghĩa loại, CR là instance | Phân biệt CRD cluster-scoped và CR namespaced/cluster-scoped |
-| “Mọi controller đều là Operator.” | Nhiều controller chỉ đồng bộ tài nguyên đơn giản | Dùng từ Operator cho giải pháp mang kiến thức vận hành domain |
-| “Operator luôn có sẵn backup và failover.” | Tính năng phụ thuộc từng Operator | Đọc API contract, tài liệu và kiểm thử thực tế |
-| “Controller nhận một event rồi xử lý một lần là đủ.” | Có thể bỏ lỡ event, lỗi API hoặc drift | Reconcile dựa trên trạng thái hiện tại, retry/backoff |
-| “CR có status Ready=True thì spec mới đã áp dụng.” | Status có thể phản ánh generation cũ | So sánh `observedGeneration` với `metadata.generation` |
-| “CRD schema hợp lệ là Pod sẽ Ready.” | Schema không xác minh image, Secret, capacity | Kiểm tra controller/child resources và app health |
-| “Cho controller cluster-admin cho nhanh.” | Quyền quá rộng, tăng blast radius | Thiết kế least privilege và phạm vi watch phù hợp |
-| “Xóa CRD chỉ xóa định nghĩa, CR vẫn còn.” | Xóa CRD có thể xóa toàn bộ CR thuộc loại đó | Backup/đánh giá data trước; không xóa CRD trên production tùy tiện |
-| “OwnerReference xóa mọi external resource.” | Kubernetes GC chỉ xử lý Kubernetes objects theo semantics | Dùng finalizer và cleanup ngoài cluster có kiểm soát |
-| “Xóa finalizer để sửa lỗi Terminating không có rủi ro.” | Có thể bỏ qua cleanup, làm orphan/mất dữ liệu | Điều tra controller và external state trước |
-| “Upgrade CRD version chỉ cần sửa v1alpha1 thành v1.” | Có storage version, conversion, migration và compatibility | Thiết kế, thử upgrade/rollback và migration |
-| “Operator chạy Healthy nên database có dữ liệu đúng.” | Health controller khác integrity dữ liệu ứng dụng | Kiểm tra backup, replication, schema và giao dịch |
+| "Installing a CRD runs the application automatically." | CRDs only register an API type | Requires a controller/Operator with appropriate reconcile logic |
+| "CRD and custom resource are the same object." | CRD defines the type; CR is an instance | Distinguish cluster-scoped CRD from namespaced/cluster-scoped CRs |
+| "Every controller is an Operator." | Many controllers simply sync straightforward resources | Reserve Operator for solutions encapsulating domain operational knowledge |
+| "Operators always include built-in backup and failover." | Capabilities depend on each Operator | Read the API contract, documentation, and test in practice |
+| "A controller receives an event and handles it once." | Events can be missed, APIs can fail, or drift can occur | Reconcile from current state with retry/backoff |
+| "CR status Ready=True means the new spec is applied." | Status may reflect an older generation | Compare `observedGeneration` with `metadata.generation` |
+| "A valid CRD schema means Pods will be Ready." | Schemas do not verify images, Secrets, or capacity | Inspect controller/child resources and app health |
+| "Granting cluster-admin to controllers is faster." | Overly broad privileges increase blast radius | Design least-privilege RBAC and appropriate watch scopes |
+| "Deleting a CRD only deletes the definition; CRs stay." | Deleting a CRD can delete all CRs of that type | Back up/assess data first; never delete CRDs arbitrarily in production |
+| "OwnerReference deletes all external resources." | Kubernetes GC only handles Kubernetes objects per semantics | Use finalizers and controlled off-cluster cleanup |
+| "Deleting a finalizer to fix Terminating is risk-free." | May skip cleanup, leaving orphans/data loss | Investigate controller and external state first |
+| "Upgrading CRD version just means editing v1alpha1 to v1." | Involves storage version, conversion, migration, and compatibility | Design and test upgrades/rollbacks and migrations |
+| "Operator is Healthy so database data is valid." | Controller health differs from application data integrity | Check backups, replication, schemas, and transactions |
 
-## 15. Bài thực hành an toàn
+## 15. Safe Hands-On Practice
 
-### 15.1. Bài lab mặc định: chỉ đọc một CRD sẵn có
+### 15.1. Default Lab: Read-Only Inspection of an Existing CRD
 
-Bài lab này **không yêu cầu cài Operator, tạo CRD hay thay đổi control plane**. Áp dụng nếu cluster đã có CRD do nền tảng quản lý và tài khoản được cấp quyền đọc.
+This lab **does not require installing an Operator, creating a CRD, or changing the control plane**. Use it when the cluster already has platform-managed CRDs and your account has read access.
 
-Liệt kê:
+List them:
 
 ~~~bash
 kubectl get crds
 kubectl api-resources --api-group=apiextensions.k8s.io
 ~~~
 
-Chọn một CRD mà bạn có quyền xem và thay `<TEN_CRD>`:
+Pick a CRD you are permitted to view and replace `<CRD_NAME>`:
 
 ~~~bash
-kubectl get crd <TEN_CRD> -o yaml
-kubectl describe crd <TEN_CRD>
+kubectl get crd <CRD_NAME> -o yaml
+kubectl describe crd <CRD_NAME>
 ~~~
 
-Ghi lại các phần:
+Record:
 
 - `spec.group`, `spec.names.kind`, `spec.names.plural`.
-- `spec.scope`: Namespaced hay Cluster.
-- `spec.versions[]`: version nào `served` và `storage`.
-- `spec.versions[].schema.openAPIV3Schema`: những trường `spec` quan trọng.
-- `spec.versions[].subresources`: có `status` và `scale` không.
-- `status.conditions` của **CRD**: có `Established=True` không.
+- `spec.scope`: Namespaced or Cluster.
+- `spec.versions[]`: which versions are `served` and `storage`.
+- `spec.versions[].schema.openAPIV3Schema`: key `spec` fields.
+- `spec.versions[].subresources`: whether `status` and `scale` exist.
+- `status.conditions` of the **CRD**: whether `Established=True`.
 
-Dùng `kubectl api-resources` để tìm resource tương ứng, rồi đọc một CR thực tế nếu được phép. **Không giả định CRD có controller**: hỏi nhóm sở hữu CRD xem ai tiêu thụ hoặc reconcile những CR đó.
+Use `kubectl api-resources` to find the corresponding resource, then read an actual CR if permitted. **Do not assume a CRD has a controller**: ask the CRD's owning team who consumes or reconciles those CRs.
 
-### 15.2. Bài lab suy luận bằng WebApp manifest
+### 15.2. Reasoning Lab Using the WebApp Manifest
 
-Không cần apply YAML. Dựa vào CRD ở mục 4 và CR dưới đây:
+No YAML apply needed. Based on the CRD in section 4 and the CR below:
 
 ~~~yaml
 apiVersion: platform.example.org/v1alpha1
@@ -947,21 +947,21 @@ spec:
   replicas: 2
 ~~~
 
-Trả lời:
+Answer:
 
-1. CRD nào cho phép API server chấp nhận `kind: WebApp`?
-2. Tài nguyên `demo` có phạm vi cluster hay namespace?
-3. Ai chịu trách nhiệm tạo Deployment và Service?
-4. Nếu chưa chạy controller, `kubectl get webapp demo` có thể trả resource trong khi `kubectl get deployment demo` báo NotFound không?
-5. Nếu sửa replicas từ 2 thành 3, field nào biểu diễn ý định và field nào biểu diễn kết quả quan sát?
-6. Nếu image lỗi, API server có nhất thiết từ chối CR không?
-7. Nếu xóa CR có finalizer, thành phần nào thực hiện cleanup?
+1. Which CRD allows the API server to accept `kind: WebApp`?
+2. Is the `demo` resource cluster-scoped or namespace-scoped?
+3. Who is responsible for creating the Deployment and Service?
+4. If no controller is running yet, can `kubectl get webapp demo` return the resource while `kubectl get deployment demo` returns NotFound?
+5. If replicas changes from 2 to 3, which field represents intent and which represents observed outcome?
+6. If the image is broken, will the API server necessarily reject the CR?
+7. If a CR with a finalizer is deleted, which component performs cleanup?
 
-Đáp án ngắn: CRD `webapps.platform.example.org`; CR thuộc `lab-extensions`; custom controller; có; `spec` và `status`; không; controller tương ứng với finalizer.
+Short answers: CRD `webapps.platform.example.org`; the CR belongs to `lab-extensions`; the custom controller; yes; `spec` and `status`; no; the controller owning the finalizer.
 
-### 15.3. Thử tạo CRD chỉ trên cluster thực hành tách biệt (tùy chọn)
+### 15.3. Creating a CRD Only on an Isolated Practice Cluster (Optional)
 
-Nếu bạn có **cluster dùng riêng cho lab**, được quản trị đầy đủ và không có resource khác phụ thuộc `webapps.platform.example.org`, có thể lưu CRD ở mục 4 vào file `webapp-crd.yaml` và CR ở mục 15.2 vào file `webapp-demo.yaml`, rồi làm:
+If you have a **dedicated lab-only cluster** with full admin rights and no other resources depending on `webapps.platform.example.org`, you can save the CRD from section 4 to `webapp-crd.yaml` and the CR from section 15.2 to `webapp-demo.yaml`, then run:
 
 ~~~bash
 kubectl create namespace lab-extensions
@@ -973,11 +973,11 @@ kubectl -n lab-extensions get webapps -o yaml
 kubectl -n lab-extensions get deployments,services
 ~~~
 
-Nếu thiếu CRD permission hoặc cluster không chấp nhận schema, **dừng lại** và kiểm tra message/conditions; không tìm cách vượt quyền. Kỳ vọng khi **chưa có custom controller**: CR `WebApp/demo` được lưu và đọc qua API, nhưng **không tự có Deployment/Service do CRD tạo**. Cluster có thể có resource unrelated trùng tên; không dùng riêng tên `demo` để xác định resource có phải do controller tạo.
+If CRD permissions are missing or the cluster rejects the schema, **stop** and inspect the message/conditions; do not attempt to bypass permissions. Expected result when **no custom controller exists**: CR `WebApp/demo` is persisted and readable via the API, yet **no Deployment/Service is automatically created by the CRD**. The cluster may happen to have unrelated resources with the same name; do not rely solely on the name `demo` to determine whether a resource was created by a controller.
 
-**Quan trọng:** cài CRD là hành động cluster-wide. Chỉ làm trên cluster riêng, không dùng production, staging dùng chung hoặc cluster do nhà cung cấp quản lý khi không được phép.
+**Important:** installing a CRD is a cluster-wide action. Do this only on a private cluster, never on production, shared staging, or provider-managed clusters without permission.
 
-Dọn dẹp sau lab nếu chắc chắn CRD và tất cả CR thuộc nó chỉ được tạo riêng cho bài:
+Clean up after the lab only if certain the CRD and all its CRs were created solely for this exercise:
 
 ~~~bash
 kubectl -n lab-extensions delete webapp demo
@@ -985,104 +985,104 @@ kubectl delete namespace lab-extensions
 kubectl delete crd webapps.platform.example.org
 ~~~
 
-Lệnh xóa CRD **có thể xóa mọi custom resource thuộc kind đó trên cluster**. Không dùng lệnh dọn dẹp này nếu bạn không sở hữu toàn bộ CRD và các instance; dừng và nhờ administrator kiểm tra. Trong cluster thử nghiệm chỉ dùng một lần, hủy toàn bộ cluster lab theo quy trình nền tảng còn an toàn hơn việc chạy script xóa không kiểm soát.
+Deleting a CRD **can delete every custom resource of that kind across the cluster**. Never run this cleanup command unless you own the entire CRD and all its instances; stop and ask an administrator to check. In disposable single-use test clusters, tearing down the entire lab cluster per platform workflow is safer than running unverified delete scripts.
 
-### 15.4. Tiêu chí hoàn thành
+### 15.4. Completion Criteria
 
-- Bạn có thể chỉ vào CRD và nêu được group/kind/versions/scope/schema.
-- Bạn phân biệt CRD definition với custom resource instance.
-- Bạn giải thích được vì sao một CR có thể tồn tại mà không tạo workload.
-- Bạn mô tả được reconcile loop và cách controller biểu diễn trạng thái.
-- Bạn biết Operator bổ sung logic vận hành domain ra sao và cần kiểm tra những nguy cơ nào khi cài đặt.
-- Bạn không thay đổi CRD/Operator của cluster dùng chung chỉ để thử nghiệm.
+- You can inspect a CRD and state its group/kind/versions/scope/schema.
+- You distinguish a CRD definition from a custom resource instance.
+- You can explain why a CR can exist without creating workloads.
+- You can describe the reconciliation loop and how controllers represent status.
+- You understand how Operators add domain operational logic and which risks to check before installation.
+- You never alter CRDs/Operators on shared clusters solely for experimentation.
 
-## 16. Khi nào nên tạo CRD, controller hay Operator?
+## 16. When to Choose a CRD, Controller, or Operator?
 
-| Nhu cầu | Lựa chọn nên cân nhắc | Vì sao |
+| Requirement | Option to Consider | Why |
 |---|---|---|
-| Khai báo một object nghiệp vụ mới và lưu/truy vấn qua Kubernetes API | CRD + CR | Có API type, schema, validation, RBAC và watch |
-| Chỉ cần điều khiển dựa trên Namespace, Pod hoặc Deployment có sẵn | Custom controller trên built-in resources | Không cần thêm loại resource mới |
-| CR mới phải tự sinh Deployment/Service | CRD + custom controller | API definition không tự tạo tài nguyên con |
-| Tự động vận hành database, message broker hoặc hệ thống stateful phức tạp | Operator có logic domain/CRD phù hợp | Cần xử lý backup, upgrade, failover, phục hồi |
-| Chỉ muốn kiểm tra/chỉnh request lúc được tạo hoặc cập nhật | Validating/Mutating admission webhook, CEL policy phù hợp | Admission khác với reconcile liên tục |
-| Chỉ muốn chuẩn hóa manifest và triển khai release có cấu hình | Helm/Kustomize/GitOps có thể đã đủ | Không cần viết controller nếu không có nhu cầu liên tục reconcile domain riêng |
-| Cần API behavior phức tạp hơn khả năng CRD | Xem xét API aggregation | Cần extension API server và vận hành riêng |
+| Declare a new domain object and store/query it via Kubernetes API | CRD + CR | Provides API type, schema, validation, RBAC, and watch |
+| Only need control logic over existing Namespaces, Pods, or Deployments | Custom controller on built-in resources | No need to introduce a new resource type |
+| A new CR must automatically produce Deployments/Services | CRD + custom controller | API definitions do not create child resources themselves |
+| Automate operations of databases, message brokers, or complex stateful systems | Operator with appropriate domain logic/CRDs | Needed for backups, upgrades, failover, and recovery |
+| Only validate/mutate requests at creation or update time | Validating/Mutating admission webhook or suitable CEL policy | Admission differs from continuous reconciliation |
+| Only standardize manifests and deploy configurable releases | Helm/Kustomize/GitOps may suffice | No need to write a controller if continuous domain reconciliation isn't required |
+| Need API behavior beyond CRD capabilities | Consider API aggregation | Requires a custom extension API server and separate operations |
 
-**Không phải lúc nào “Operator hóa” cũng là phương án tốt nhất.** Một chart Helm, Deployment và quy trình CI/CD có thể đủ cho ứng dụng stateless đơn giản. CRD/controller/Operator mang thêm chi phí API lifecycle, RBAC, controller reliability, version conversion và backup.
+**"Operatorizing" everything is not always the best choice.** A Helm chart, Deployment, and CI/CD pipeline may suffice for simple stateless applications. CRDs/controllers/Operators introduce ongoing costs for API lifecycle, RBAC, controller reliability, version conversion, and backups.
 
-## 17. Checklist thiết kế và vận hành
+## 17. Design and Operations Checklist
 
-### A. Thiết kế API
+### A. API Design
 
-- [ ] Tên group/plural/kind rõ ràng, không xung đột.
-- [ ] Chọn `Namespaced` hay `Cluster` theo ranh giới sở hữu và multi-tenancy.
-- [ ] OpenAPI schema có types, required fields, giới hạn và tài liệu hành vi.
-- [ ] Phân biệt `spec` với `status`, có `observedGeneration` khi hữu ích.
-- [ ] Đã thiết kế versioning, migration và conversion strategy.
-- [ ] Có chính sách backup CRD/CR và external dependencies.
+- [ ] Clear, non-conflicting group/plural/kind names.
+- [ ] Choose `Namespaced` or `Cluster` based on ownership boundaries and multi-tenancy.
+- [ ] OpenAPI schema specifies types, required fields, bounds, and behavioral docs.
+- [ ] Separate `spec` from `status`, with `observedGeneration` where helpful.
+- [ ] Versioning, migration, and conversion strategies designed.
+- [ ] Backup policy exists for CRDs/CRs and external dependencies.
 
-### B. Thiết kế reconcile
+### B. Reconcile Design
 
-- [ ] Reconcile idempotent, level-triggered, xử lý retry/backoff.
-- [ ] Watch cả parent và các child resources phù hợp.
-- [ ] Không tạo object trùng khi API timeout hoặc controller restart.
-- [ ] Ownership và field management rõ ràng với GitOps/HPA/những controller khác.
-- [ ] Finalizer và ownerReference tuân phạm vi namespace và chính sách dữ liệu.
-- [ ] Status phản ánh lỗi domain, readiness và generation đã quan sát.
-- [ ] Có giới hạn tải API, queue metrics, logs và health.
+- [ ] Reconcile is idempotent, level-triggered, and handles retry/backoff.
+- [ ] Watches both parent and relevant child resources.
+- [ ] Does not create duplicate objects on API timeouts or controller restarts.
+- [ ] Clear ownership and field management with GitOps/HPA/other controllers.
+- [ ] Finalizers and ownerReferences respect namespace scope and data policies.
+- [ ] Status reflects domain errors, readiness, and observed generation.
+- [ ] API load limits, queue metrics, logs, and health checks are in place.
 
-### C. Vận hành Operator
+### C. Operating an Operator
 
-- [ ] ServiceAccount/RBAC đúng phạm vi, không dùng cluster-admin vô cớ.
-- [ ] Biết Operator quản lý Secret/PVC/database hoặc cloud resource nào.
-- [ ] Có nâng cấp/rollback và compat matrix cho CRD, Operator, Kubernetes.
-- [ ] Có DR plan cho CRD/CR và **dữ liệu ứng dụng** do Operator quản lý.
-- [ ] Đã kiểm thử failover, finalizer cleanup và tình huống controller ngừng chạy.
-- [ ] Đã thử trên môi trường tách biệt trước production.
+- [ ] ServiceAccount/RBAC properly scoped, no unnecessary cluster-admin.
+- [ ] Clear inventory of which Secrets/PVCs/databases or cloud resources the Operator manages.
+- [ ] Upgrade/rollback procedures and compatibility matrix for CRD, Operator, and Kubernetes.
+- [ ] DR plan for CRDs/CRs and **application data** managed by the Operator.
+- [ ] Failover, finalizer cleanup, and controller-down scenarios tested.
+- [ ] Validated in an isolated environment prior to production.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Tình huống A:** CRD `WebApp` đã `Established=True`. Người dùng tạo `WebApp/demo` thành công, nhưng không có Deployment nào xuất hiện.
+**Scenario A:** The `WebApp` CRD is `Established=True`. A user successfully creates `WebApp/demo`, yet no Deployment appears.
 
-**Trả lời:** CRD chỉ cho API server biết cách lưu/kiểm tra resource. Cần một controller thực sự watch `WebApp` và tạo Deployment.
+**Answer:** A CRD only tells the API server how to store/validate the resource. A controller must actually watch `WebApp` and create the Deployment.
 
-**Tình huống B:** Một controller chỉ quan sát Namespace có label `department=analytics` để bảo đảm ResourceQuota.
+**Scenario B:** A controller only watches Namespaces labeled `department=analytics` to ensure a ResourceQuota exists.
 
-**Trả lời:** Có thể viết custom controller mà không cần CRD vì input và output đều là tài nguyên built-in.
+**Answer:** You can write a custom controller without a CRD because both inputs and outputs are built-in resources.
 
-**Tình huống C:** Một hệ thống cài CRD `DatabaseCluster` và controller tự động backup, upgrade, failover PostgreSQL.
+**Scenario C:** A system installs a `DatabaseCluster` CRD and a controller that automates PostgreSQL backups, upgrades, and failover.
 
-**Trả lời:** Đây là trường hợp điển hình của Operator pattern, nhưng chất lượng cần được xác minh bằng các kịch bản lỗi, tính nhất quán dữ liệu, backup/restore và RBAC.
+**Answer:** This is a classic case of the Operator pattern, though its quality must be verified across failure scenarios, data consistency, backup/restore, and RBAC.
 
-**Tình huống D:** `metadata.generation=12` nhưng `status.observedGeneration=10` và `Ready=True`.
+**Scenario D:** `metadata.generation=12`, while `status.observedGeneration=10` and `Ready=True`.
 
-**Trả lời:** Trạng thái Ready có thể đang phản ánh cấu hình cũ; chưa được dùng nó làm bằng chứng thế hệ 12 đã hội tụ.
+**Answer:** The Ready state may reflect an older configuration; do not use it as proof that generation 12 has converged.
 
-**Tình huống E:** CR bị xóa nhưng kẹt ở `Terminating`, có finalizer của Operator.
+**Scenario E:** A CR is deleted and stuck in `Terminating` with an Operator finalizer.
 
-**Trả lời:** Kiểm tra controller cleanup, quyền và external dependencies. Không gỡ finalizer một cách mù quáng vì có thể orphan tài nguyên hoặc gây mất dữ liệu.
+**Answer:** Inspect the cleanup controller, permissions, and external dependencies. Do not blindly strip the finalizer, as that can orphan resources or cause data loss.
 
-**Tình huống F:** Operator được cấp `cluster-admin` mặc dù chỉ cần quản lý Deployment trong namespace `shops`.
+**Scenario F:** An Operator is granted `cluster-admin` even though it only needs to manage Deployments in namespace `shops`.
 
-**Trả lời:** Đây là quyền quá rộng. Nên thiết kế Role/RoleBinding và phạm vi watch cụ thể nếu workload/domain cho phép.
+**Answer:** That permission is overly broad. Design specific Role/RoleBinding and watch scopes where the workload/domain permits.
 
-**Tình huống G:** Có CRD version `v1alpha1` và muốn chuyển sang `v1` với field đổi cấu trúc.
+**Scenario G:** A CRD is at `v1alpha1` and needs to move to `v1` with restructured fields.
 
-**Trả lời:** Cần đánh giá conversion, storage version, migration của CR đã lưu và tương thích controller/client; không chỉ đổi `apiVersion` trong YAML.
+**Answer:** You must evaluate conversion, storage version, migration of stored CRs, and controller/client compatibility; do not just change `apiVersion` in YAML.
 
-**Tình huống H:** Hai controller cùng liên tục sửa `Deployment.spec.replicas` và HPA cũng hoạt động.
+**Scenario H:** Two controllers continuously modify `Deployment.spec.replicas` while HPA is also active.
 
-**Trả lời:** Có xung đột ownership. Phải quy định nguồn chân lý cho replicas và cơ chế phối hợp field/scale; không tăng tốc reconcile để “thắng” controller khác.
+**Answer:** There is an ownership conflict. Establish a single source of truth for replicas and field/scale coordination; do not speed up reconciliation to "out-race" the other controller.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-1. **CRD định nghĩa API type; CR là đối tượng cụ thể.** Tạo một CRD không tạo sẵn logic điều khiển ứng dụng.
-2. **Custom controller thực thi reconcile**: quan sát, tính desired state, cập nhật resource, theo dõi observed state rồi retry an toàn.
-3. **Operator là pattern vận hành** dùng một hoặc nhiều controller để tự động hóa kiến thức domain; thường dùng CRD nhưng không phải một Kubernetes kind đặc biệt.
-4. **Spec và status có trách nhiệm khác nhau.** Spec do người dùng khai báo, status do controller cập nhật theo trạng thái quan sát; kiểm tra `observedGeneration`.
-5. **Idempotency, RBAC, ownerReference và finalizer** quyết định độ an toàn của hệ thống mở rộng khi retry, xóa và khôi phục.
-6. **Versioning và conversion phải được thiết kế sớm.** CRD/CR là API contract có thể tồn tại qua nhiều lần nâng cấp cluster và Operator.
-7. **Không đánh đồng khả năng tạo object với khả dụng ứng dụng.** CRD và CR có thể khỏe trong khi Pod, storage, network hoặc dữ liệu ứng dụng vẫn lỗi.
-8. **Chỉ cài hoặc gỡ CRD/Operator trên cluster phù hợp và có quyền.** Thay đổi CRD ảnh hưởng mọi instance của loại tài nguyên đó.
+1. **A CRD defines an API type; a CR is a concrete instance.** Creating a CRD does not provide application control logic.
+2. **A custom controller executes reconciliation**: observes, computes desired state, updates resources, tracks observed state, and retries safely.
+3. **An Operator is an operational pattern** using one or more controllers to automate domain expertise; it typically uses CRDs, though it is not a special Kubernetes kind.
+4. **Spec and status have distinct responsibilities.** Spec is declared by users; status is updated by the controller per observed state; always check `observedGeneration`.
+5. **Idempotency, RBAC, ownerReferences, and finalizers** determine how safely an extension handles retries, deletions, and recovery.
+6. **Versioning and conversion must be designed early.** CRDs/CRs are API contracts that may outlive multiple cluster and Operator upgrades.
+7. **Do not equate object creation with application availability.** CRDs and CRs can be healthy while Pods, storage, networking, or application data are failing.
+8. **Only install or remove CRDs/Operators on appropriate clusters with authorization.** CRD changes affect every instance of that resource type.
 
-Mô hình tư duy cuối cùng: **CRD định nghĩa “hệ thống hiểu loại tài nguyên gì” → CR nói “người dùng muốn gì” → custom controller điều phối “cần thay đổi gì” → Operator áp dụng “kiến thức vận hành nào để hệ thống an toàn suốt vòng đời”**. Phân biệt đúng bốn tầng sẽ giúp bạn lựa chọn cơ chế mở rộng Kubernetes phù hợp, chẩn đoán chính xác và vận hành workload theo trạng thái mong muốn.
+Final mental model: **CRD defines "what resource type the system understands" → CR states "what the user wants" → custom controller orchestrates "what must change" → Operator applies "what operational expertise keeps the system safe throughout its lifecycle"**. Separating these four layers cleanly helps you select the right Kubernetes extension mechanism, diagnose accurately, and run workloads according to desired state.

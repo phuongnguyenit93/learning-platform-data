@@ -1,70 +1,70 @@
-# Address full policy PAGE, BLOCK, FAIL và DROP của Artemis
+# Artemis Address Full Policies: PAGE, BLOCK, FAIL, and DROP
 
-> **Chương:** Điều tiết lưu lượng  
-> **Phạm vi:** Apache ActiveMQ **Artemis**: cách broker xử lý message gửi tới một **address đã chạm ngưỡng dung lượng** bằng `address-full-policy`. Bài tập trung vào `PAGE`, `BLOCK`, `FAIL`, `DROP`, điều kiện kích hoạt, hệ quả với producer Java/JMS, độ bền message và cách kiểm chứng trên broker; không đồng nhất các cơ chế này với flow control của ActiveMQ Classic.
+> **Chapter:** Flow Control  
+> **Scope:** Apache ActiveMQ **Artemis**: how the broker handles messages sent to an **address that has reached its capacity threshold** via `address-full-policy`. This lesson focuses on `PAGE`, `BLOCK`, `FAIL`, `DROP`, trigger conditions, consequences for Java/JMS producers, message durability, and broker verification; do not equate these mechanisms with ActiveMQ Classic flow control.
 
-## 1. Khi producer nhanh hơn consumer, broker phải chọn một hành vi
+## 1. When Producers Outpace Consumers, the Broker Must Choose a Behavior
 
-Giả sử producer gửi 500 thông điệp/giây tới address anycast `lab.flow.orders`, nhưng consumer chỉ xử lý 100 thông điệp/giây. Backlog tăng, message và cấu trúc quản lý queue tiêu thụ thêm bộ nhớ. Nếu không có cơ chế bảo vệ, broker có thể cạn heap hoặc tài nguyên trước khi consumer bắt kịp.
+Suppose a producer sends 500 messages/second to the anycast address `lab.flow.orders`, while consumers process only 100 messages/second. The backlog grows, and messages along with queue management structures consume more memory. Without a safeguard, the broker can run out of heap or resources before consumers catch up.
 
-Artemis cho phép đặt **address full policy** để quyết định chuyện gì xảy ra khi dung lượng message do address sử dụng đạt ngưỡng áp dụng. Bốn lựa chọn phản ánh bốn cách chấp nhận rủi ro khác nhau:
+Artemis lets you set an **address full policy** to decide what happens when message space used by an address reaches the applicable threshold. The four options reflect four different ways of accepting risk:
 
-- **`PAGE`:** đưa message ra **paging store trên đĩa** để hạn chế áp lực bộ nhớ; backlog có thể tiếp tục tăng trên đĩa.
-- **`BLOCK`:** áp **backpressure** lên producer; thao tác gửi có thể bị chặn hoặc chậm cho tới khi có tài nguyên trống.
-- **`FAIL`:** **từ chối** message mới vượt ngưỡng, để phía gửi nhận lỗi theo giao thức/chế độ xác nhận phù hợp.
-- **`DROP`:** **bỏ** message mới vượt ngưỡng; việc gửi có thể trông như thành công dù message không được định tuyến vào queue.
+- **`PAGE`:** writes messages out to a **paging store on disk** to reduce memory pressure; the backlog can continue growing on disk.
+- **`BLOCK`:** applies **backpressure** to producers; send operations can block or slow down until space becomes available.
+- **`FAIL`:** **rejects** new messages past the threshold so senders receive errors according to the protocol/acknowledgment mode.
+- **`DROP`:** **discards** new messages past the threshold; sends may appear to succeed even though messages are never routed to the queue.
 
 ```mermaid
 flowchart TD
-    P["Producer gửi vào address"] --> M{"Address đã full<br/>theo ngưỡng áp dụng?"}
-    M -->|"Chưa"| N["Định tuyến thông thường<br/>tới queue bindings"]
-    M -->|"Rồi"| S{"address-full-policy"}
-    S -->|"PAGE"| A["Lưu phần message<br/>vào paging store"]
-    S -->|"BLOCK"| B["Tạo backpressure<br/>chờ còn dung lượng"]
-    S -->|"FAIL"| C["Từ chối send<br/>báo lỗi"]
-    S -->|"DROP"| D["Loại message<br/>không giao cho queue"]
-    A --> Q["Consumer vẫn xử lý backlog"]
-    B --> R["Producer tiếp tục khi<br/>tài nguyên được giải phóng"]
+    P["Producer sends to address"] --> M{"Is address full<br/>per applicable threshold?"}
+    M -->|"No"| N["Normal routing<br/>to queue bindings"]
+    M -->|"Yes"| S{"address-full-policy"}
+    S -->|"PAGE"| A["Store overflow messages<br/>in paging store"]
+    S -->|"BLOCK"| B["Apply backpressure<br/>wait for free space"]
+    S -->|"FAIL"| C["Reject send<br/>return error"]
+    S -->|"DROP"| D["Discard message<br/>do not deliver to queue"]
+    A --> Q["Consumers keep draining backlog"]
+    B --> R["Producer resumes when<br/>resources are freed"]
 ```
 
-**Quan trọng:** chữ *full* ở đây chủ yếu nói về **ngưỡng dung lượng message áp cho address**, không đồng nghĩa partition lưu trữ đã dùng hết 100% đĩa. Với `PAGE`, đĩa còn trống vẫn có thể được sử dụng tiếp; vì vậy PAGE bảo vệ heap tốt hơn nhưng **không** tự bảo đảm capacity vô hạn.
+**Important:** the word *full* here refers mainly to the **message-size threshold configured for the address**, not that the storage partition is 100% out of disk space. With `PAGE`, remaining free disk can still be used; thus PAGE protects the heap better, yet **does not** guarantee infinite capacity.
 
-### 1.1. Bốn câu hỏi phải quyết định trước khi chọn policy
+### 1.1. Four Questions to Decide Before Picking a Policy
 
-| Câu hỏi nghiệp vụ | Nếu câu trả lời là… | Hướng cân nhắc |
+| Business Question | If the Answer Is… | Option to Consider |
 |---|---|---|
-| Có chấp nhận tăng độ trễ xử lý backlog không? | Có, ưu tiên giữ event | `PAGE` với dung lượng đĩa và retention được quản lý |
-| Có thể làm chậm/đợi producer khi downstream nghẽn không? | Có, producer có deadline phù hợp | `BLOCK` với timeout và capacity planning |
-| Có cần ứng dụng biết chắc message không được nhận để retry? | Có, muốn **fail fast** | `FAIL`, producer phải xử lý exception và durable retry |
-| Có chấp nhận mất event khi tải cao không? | Chỉ với telemetry/best-effort | `DROP` sau khi đã đo mất mát và chấp nhận rõ |
+| Is higher backlog processing latency acceptable? | Yes, prioritize retaining events | `PAGE` with managed disk space and retention |
+| Can producers slow down/wait during downstream congestion? | Yes, producers have suitable deadlines | `BLOCK` with timeouts and capacity planning |
+| Does the app need clear confirmation of rejection to retry? | Yes, want **fail fast** | `FAIL`; producer must handle exceptions and durable retries |
+| Can events be dropped under high load? | Only for telemetry/best-effort | `DROP` after measuring loss and getting explicit sign-off |
 
-Không chọn `DROP` cho lệnh thanh toán, đặt hàng hoặc các event cần đảm bảo **không bỏ sót**. Cũng không chọn `BLOCK` cho thread HTTP mà không thiết kế timeout, giới hạn thread và phản ứng với backpressure.
+Never pick `DROP` for payments, orders, or events requiring **no missed deliveries**. Nor should you pick `BLOCK` for HTTP threads without designing timeouts, thread caps, and backpressure handling.
 
-## 2. Address full khác với queue đầy, đĩa đầy và producer window
+## 2. Address Full Differs from Queue Full, Disk Full, and Producer Window
 
-Artemis định tuyến message tới **address**; một address có thể gắn một hoặc nhiều queue với `ANYCAST`/`MULTICAST`. `address-full-policy` nằm trong **address settings**, tác động vào cách broker tiếp nhận và quản lý message của address, chứ không phải nút cấu hình ở từng `MessageConsumer`.
+Artemis routes messages to an **address**; an address can bind one or more queues with `ANYCAST`/`MULTICAST`. `address-full-policy` lives in **address settings**, governing how the broker admits and manages messages for an address—not as a toggle on individual `MessageConsumer` instances.
 
-Các giới hạn dễ bị nhầm:
+Limits commonly confused:
 
-| Giới hạn/cơ chế | Áp dụng ở đâu? | Ý nghĩa |
+| Limit / Mechanism | Where Applied? | Meaning |
 |---|---|---|
-| `max-size-bytes` | `address-setting` | Ngưỡng dung lượng message của address dùng để kích hoạt hành vi full; **không phải quota đĩa** |
-| `page-size-bytes` | `address-setting` | Kích thước mục tiêu của một page file khi broker paging; không phải tổng dung lượng được dùng |
-| `address-full-policy` | `address-setting` | Quy tắc `PAGE`, `BLOCK`, `FAIL` hoặc `DROP` khi address đầy |
-| `global-max-size` | Broker-level | Ngưỡng tổng dung lượng message memory trên broker; có thể ảnh hưởng trạng thái paging/flow control của các address |
-| Producer credits/window | Artemis Core client/transport | Điều tiết message/buffer đang gửi; **không thay** chính sách address full |
-| JVM heap/GC | Tiến trình broker | Vẫn có thể cạn vì các thành phần khác; đặt `max-size-bytes` không phải bảo hiểm chống mọi OOM |
-| Disk usage/paging storage | Filesystem/volume của broker | PAGE cần đủ không gian và I/O; disk-full có hành vi bảo vệ khác address-full |
+| `max-size-bytes` | `address-setting` | Address message-memory threshold triggering full behavior; **not a disk quota** |
+| `page-size-bytes` | `address-setting` | Target size of a single page file when paging; not total space usable |
+| `address-full-policy` | `address-setting` | Rule (`PAGE`, `BLOCK`, `FAIL`, or `DROP`) when address is full |
+| `global-max-size` | Broker-level | Total message memory threshold across the broker; can trigger paging/flow control on addresses |
+| Producer credits/window | Artemis Core client/transport | Throttles messages/buffers in transit; **does not replace** address-full policy |
+| JVM heap/GC | Broker process | Can still exhaust from other components; setting `max-size-bytes` does not insure against every OOM |
+| Disk usage/paging storage | Broker filesystem/volume | PAGE requires adequate space and I/O; disk-full uses a separate protection mechanism from address-full |
 
-**Tính theo address, không suy theo từng message đơn lẻ.** Broker có thể vượt nhẹ ngưỡng vì message lớn, giao đồng thời/batch và thời điểm cập nhật thống kê. `max-size-bytes=65536` không có nghĩa byte thứ 65.537 lập tức bị chặn với độ chính xác tuyệt đối.
+**Accounted per address, not reasoned per single message.** The broker can slightly exceed the threshold due to large messages, concurrent/batch deliveries, and stats update timing. `max-size-bytes=65536` does not mean the 65,537th byte is instantaneously blocked with absolute precision.
 
-**Trường hợp MULTICAST:** cùng một address có thể định tuyến message tới nhiều subscription queues. Một consumer chậm có thể giữ backlog, page files hoặc cursor state lâu hơn dù các subscriber khác đã xử lý nhanh. Để debug chính sách full, quan sát **address lẫn tất cả queue bindings**; chỉ nhìn queue của consumer nhanh có thể gây kết luận sai.
+**MULTICAST case:** the same address can route messages to multiple subscription queues. One slow consumer can retain backlog, page files, or cursor state longer even if other subscribers process fast. To debug full policies, inspect **both the address and all queue bindings**; checking only a fast consumer's queue leads to wrong conclusions.
 
-### 2.1. Cấu hình broker.xml cho lab
+### 2.1. Lab `broker.xml` Configuration
 
-Giả sử broker Artemis có endpoint native JMS `tcp://localhost:61616` và account lab có quyền `send`/`consume`. Ta dùng một **address ANYCAST** với một queue cùng tên để loại bỏ nhiễu từ routing.
+Assume an Artemis broker with native JMS endpoint `tcp://localhost:61616` and a lab account with `send`/`consume` permissions. We use an **ANYCAST address** with a single same-named queue to eliminate routing noise.
 
-Thêm phần tử sau vào khối `<addresses>` **đang tồn tại** dưới `<core>` của `broker.xml`:
+Add the following inside the **existing** `<addresses>` block under `<core>` in `broker.xml`:
 
 ```xml
 <address name="lab.flow.orders">
@@ -74,7 +74,7 @@ Thêm phần tử sau vào khối `<addresses>` **đang tồn tại** dưới `<
 </address>
 ```
 
-Thêm phần tử sau vào khối `<address-settings>` **đang tồn tại** (nếu đã có pattern trùng tên, chỉnh chính sách đã có thay vì tạo bản trùng):
+Add the following inside the **existing** `<address-settings>` block (if a matching pattern already exists, edit the existing setting instead of duplicating it):
 
 ```xml
 <address-setting match="lab.flow.orders">
@@ -84,155 +84,155 @@ Thêm phần tử sau vào khối `<address-settings>` **đang tồn tại** (n�
 </address-setting>
 ```
 
-Giải nghĩa: `65536` byte ≈ 64 KiB là **ngưỡng rất nhỏ chỉ để tạo áp lực nhanh trong lab**; `16384` byte ≈ 16 KiB là kích thước page file mục tiêu. Trong production, kích thước phải được chọn theo tốc độ gửi/nhận, số queue, kích thước message, bộ nhớ, throughput disk và SLA. Không lấy hai con số này làm khuyến nghị triển khai thật.
+Explanation: `65536` bytes ≈ 64 KiB is a **tiny threshold meant solely to build pressure quickly in the lab**; `16384` bytes ≈ 16 KiB is the target page file size. In production, sizes must be chosen based on ingress/egress rates, queue count, message sizes, memory, disk throughput, and SLAs. Never copy these two values as production recommendations.
 
-**Thay giữa bốn policy:** chỉ đổi **một dòng** `<address-full-policy>PAGE</address-full-policy>` sang `BLOCK`, `FAIL` hoặc `DROP` trên **broker lab**, rồi áp cấu hình theo cơ chế của phiên bản/runtime đang dùng. Một số thay đổi có thể reload, số khác cần restart; luôn xác minh policy **đang có hiệu lực** qua management/log/test. Không assume sửa file trên host sẽ tự vào container.
+**Switching among the four policies:** change only the **single line** `<address-full-policy>PAGE</address-full-policy>` to `BLOCK`, `FAIL`, or `DROP` on the **lab broker**, then apply the config per your runtime/version procedure. Some changes reload dynamically while others require a restart; always verify the **effective policy** via management/logs/tests. Never assume editing a host file updates a container automatically.
 
-Với thử nghiệm so sánh công bằng, phải làm sạch **chỉ dữ liệu của queue/address lab** và kiểm soát state paging trước mỗi ca; **không** xóa page directory khi broker còn chạy, không xóa store của address khác. Cách đơn giản là tạo instance thử riêng hoặc tái tạo broker lab từ snapshot rỗng.
+For fair comparison tests, clean **only the lab queue/address data** and verify paging state before each run; **never** delete the page directory while the broker is running, and never wipe stores belonging to other addresses. The simplest approach is a dedicated test instance or resetting a lab broker from an empty snapshot.
 
-## 3. PAGE: đưa backlog ra paging store để giảm áp lực bộ nhớ
+## 3. PAGE: Offloading Backlog to the Paging Store to Relieve Memory Pressure
 
-`PAGE` phù hợp khi **không muốn từ chối message chỉ vì backlog dùng nhiều memory**, nhưng chấp nhận lưu dữ liệu đang chờ ở paging store và trả giá bằng I/O, dung lượng đĩa và thời gian xả backlog.
+`PAGE` fits when you **do not want to reject messages solely because the backlog uses too much memory**, and are willing to keep pending data in the paging store at the cost of I/O, disk space, and backlog drain time.
 
-Khi ngưỡng áp dụng bị vượt, Artemis bắt đầu **paging**: message/các biểu diễn cần thiết được ghi vào các page files của address. Broker quản lý các queue cursors để biết mỗi queue đã tiêu thụ những message nào. Khi consumer bắt kịp, những page không còn được queue nào cần giữ có thể được dọn theo cơ chế broker.
+Once the applicable threshold is exceeded, Artemis begins **paging**: messages/necessary representations are written to the address's page files. The broker maintains queue cursors to track which messages each queue has consumed. As consumers catch up, pages no longer needed by any queue can be cleaned up by the broker.
 
 ```mermaid
 flowchart LR
     P["Producer"] --> A["Address lab.flow.orders"]
     A --> Q["Queue / cursor"]
-    A --> PG["Paging store<br/>page files trên disk"]
+    A --> PG["Paging store<br/>page files on disk"]
     PG --> Q
     Q --> C["Consumer"]
     C --> ACK["Commit/ACK"]
-    ACK -. "Cursor tiến, page đủ điều kiện dọn" .-> PG
+    ACK -. "Cursor advances, eligible pages cleaned" .-> PG
 ```
 
-### 3.1. PAGE **không** làm mất message ngay khi full, nhưng có các điều kiện
+### 3.1. PAGE Does **Not** Drop Messages Immediately When Full, Subject to Conditions
 
-- Broker vẫn cần **disk capacity**; page files có thể tăng liên tục nếu ingress vượt egress trong nhiều giờ.
-- Message `PERSISTENT` và broker persistence/journal quyết định khả năng phục hồi khi broker restart/crash. **Page ra disk không tự biến message NON_PERSISTENT thành một sự kiện được đảm bảo bền vững.**
-- `TTL`/expiry, giao dịch và ACK vẫn tác động vòng đời message. Page không phải nơi giữ lịch sử đã ACK mãi mãi.
-- Trong lúc paging, thêm chi phí page read/write, cache, cursor, disk latency; consumer có thể thấy độ trễ cao hơn khi backlog sâu.
-- Một slow subscriber của cùng address multicast có thể trì hoãn việc thu hồi page files. Khi thấy page file không giảm, kiểm tra **tất cả queue/subscription**, không chỉ queue mình đang quan sát.
+- The broker still requires **disk capacity**; page files can grow continuously if ingress exceeds egress for hours.
+- `PERSISTENT` messages and broker persistence/journal govern survival across restarts/crashes. **Paging to disk does not automatically turn a `NON_PERSISTENT` message into a durably guaranteed event.**
+- `TTL`/expiry, transactions, and ACKs still govern message lifecycles. Paging is not a permanent archive of ACKed history.
+- During paging, page reads/writes, caching, cursors, and disk latency add overhead; consumers may see higher latency on deep backlogs.
+- A slow subscriber on the same multicast address can delay page file reclamation. When page files do not shrink, inspect **every queue/subscription**, not just the one you are watching.
 
-### 3.2. Nhầm lẫn phổ biến: `max-size-bytes` không phải disk quota
+### 3.2. Common Mistake: `max-size-bytes` Is Not a Disk Quota
 
-Ví dụ producer gửi 10.000 message, mỗi message khoảng 4 KiB, trong khi `max-size-bytes=64 KiB`. Nếu policy là PAGE, message sau ngưỡng **không mặc nhiên bị xóa ở 64 KiB**; broker có thể ghi phần lớn backlog ra paging store. Dữ liệu có thể chiếm hàng chục MiB trên đĩa, chưa kể journal/metadata và các yếu tố khác.
+Suppose a producer sends 10,000 messages of ~4 KiB each while `max-size-bytes=64 KiB`. Under `PAGE`, messages beyond the threshold **are not automatically dropped at 64 KiB**; the broker can write most of the backlog to the paging store. Data can occupy tens of MiB on disk, excluding journal/metadata and other overhead.
 
-Khi muốn ngăn paging ăn hết đĩa, cần kết hợp **giám sát/giới hạn ở tầng storage** và các chính sách page capacity tương ứng với **phiên bản Artemis sử dụng**. Một số bản hỗ trợ thêm giới hạn page và hành vi khi page store đầy; đó là **cơ chế khác `address-full-policy`**. Không tự bịa rằng `max-size-bytes` đã giới hạn đĩa.
+To stop paging from filling the disk, combine **storage-level monitoring/limits** with page capacity policies supported by your **Artemis version**. Some versions support page limits and actions when the page store fills up; those are **separate mechanisms from `address-full-policy`**. Never invent the claim that `max-size-bytes` caps disk usage.
 
-### 3.3. PAGE phù hợp và không phù hợp khi nào?
+### 3.3. When Is PAGE Appropriate vs. Inappropriate?
 
-| Trường hợp | Đánh giá |
+| Scenario | Assessment |
 |---|---|
-| Consumer tạm ngừng vài phút; có disk reserve đủ | Thường phù hợp để hấp thu burst mà không làm producer dừng ngay |
-| Producer nhanh hơn consumer **liên tục** | Chỉ trì hoãn vấn đề; cần scale consumer/giảm input, nếu không disk vẫn tăng |
-| Nhiều durable topic subscriptions; một subscriber rất chậm | PAGE vẫn dùng được nhưng phải dự trù page retention và theo dõi mỗi queue |
-| Latency thấp nhất là yêu cầu cứng trong mọi tình huống | Paging I/O có thể làm độ trễ biến động; cần đo, không chỉ bật PAGE |
-| Disk gần đầy hoặc volume không persistent | Không nên dựa vào PAGE như cơ chế bảo toàn dữ liệu |
+| Consumers pause briefly; adequate disk reserve exists | Usually suitable for absorbing bursts without halting producers immediately |
+| Producers outpace consumers **continuously** | Only postpones the problem; must scale consumers or throttle ingress, or disk will fill |
+| Multiple durable topic subscriptions; one subscriber very slow | PAGE works, but requires planning page retention and monitoring every queue |
+| Lowest latency is a hard requirement under all conditions | Paging I/O can add latency variance; measure rather than blindly enabling PAGE |
+| Disk nearly full or non-persistent volume | Do not rely on PAGE for data preservation |
 
-## 4. BLOCK: chuyển áp lực từ broker về producer
+## 4. BLOCK: Pushing Pressure Back from Broker to Producer
 
-Với `address-full-policy=BLOCK`, Artemis cố gắng **ngăn producer đẩy thêm message vào một address đã full** cho tới khi áp lực giảm. Khi consumer ACK/commit và tài nguyên được thu hồi, send có thể tiếp tục. Đây là **backpressure**, không phải retry tự động có vô hạn lần ở application.
+With `address-full-policy=BLOCK`, Artemis tries to **prevent producers from pushing more messages into a full address** until pressure subsides. Once consumers ACK/commit and resources are reclaimed, sending can resume. This is **backpressure**, not unlimited application retries.
 
 ```mermaid
 sequenceDiagram
     participant P as Java producer
     participant B as Artemis broker
     participant C as Queue consumer
-    P->>B: Gửi message mới
-    Note over B: Address đạt ngưỡng full, policy BLOCK
-    Note over P,B: Send có thể phải chờ hoặc bị trì hoãn
-    C->>B: Receive + commit/ACK các message cũ
-    Note over B: Có dung lượng trở lại
-    B-->>P: Gửi tiếp/confirmation
+    P->>B: Send new message
+    Note over B: Address reaches full threshold, policy BLOCK
+    Note over P,B: Send may wait or be delayed
+    C->>B: Receive + commit/ACK older messages
+    Note over B: Capacity becomes available again
+    B-->>P: Resume sending / confirmation
 ```
 
-### 4.1. BLOCK trên broker không đồng nghĩa mọi `send()` Java chắc chắn block ngay
+### 4.1. Broker-Side BLOCK Does Not Guarantee Every Java `send()` Blocks Immediately
 
-Artemis native client có producer credits/buffer và tùy chọn gửi chờ xác nhận. Một message có thể đã được xếp trong **client buffer** khi method Java return, trong khi broker đang tạo backpressure. Do đó, nếu muốn đo chính xác độ trễ producer, phải xác định **cấu hình client và loại confirmation**.
+Artemis native clients maintain producer credits/buffers and confirmation wait options. A message may already sit in a **client buffer** when the Java method returns while the broker is applying backpressure. Therefore, to measure producer latency accurately, check **client settings and confirmation mode**.
 
-Với JMS client Artemis và persistent messages, có thể minh họa factory:
+With the Artemis JMS client and persistent messages, a factory can be configured as:
 
 ```java
 ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://localhost:61616");
 factory.setBlockOnDurableSend(true);
-// Kết hợp với producer DeliveryMode.PERSISTENT và kết nối đã xác thực.
+// Combine with producer DeliveryMode.PERSISTENT and authenticated connection.
 ```
 
-`setBlockOnDurableSend(true)` là tùy chọn Artemis-specific nhằm yêu cầu chờ server confirmation cho durable send theo cơ chế client. Điều này giúp thí nghiệm nhìn thấy backpressure rõ hơn; các tình huống/phiên bản và protocol khác vẫn cần xác minh. **Không** coi flag này là guarantee consumer đã xử lý message.
+`setBlockOnDurableSend(true)` is an Artemis-specific option instructing the client to wait for server confirmation on durable sends. This makes backpressure clearer in experiments; other scenarios, versions, and protocols still require verification. **Do not** treat this flag as a guarantee that a consumer processed the message.
 
-### 4.2. BLOCK có thể làm cạn HTTP thread pool
+### 4.2. BLOCK Can Exhaust HTTP Thread Pools
 
-Ví dụ một REST endpoint tạo đơn, trên mỗi request gọi `producer.send` và đợi hàng chờ được giải phóng. Khi consumer dừng, 200 request cùng lúc có thể treo trong send, làm cạn servlet worker threads và kéo theo các endpoint không liên quan bị chậm.
+Consider an order-creation REST endpoint whose request threads call `producer.send` and wait for queue space. If consumers stop, 200 concurrent requests can hang in `send`, exhausting servlet worker threads and dragging down unrelated endpoints.
 
-Thiết kế an toàn hơn gồm **deadline tổng**, giới hạn số request/send in-flight, circuit breaker, trả kết quả quá tải rõ ràng và lưu trạng thái gửi bền vững nếu cần. Không đặt BLOCK rồi mặc định toàn bộ chuỗi “producer → HTTP client → database” tự nhận được timeout phù hợp.
+A safer design includes an **overall deadline**, bounded in-flight requests/sends, circuit breakers, clear overload responses, and durable local staging if needed. Never enable BLOCK and assume the entire "producer → HTTP client → database" chain magically receives appropriate timeouts.
 
-Nếu mục tiêu là *fail fast*, `FAIL` có thể thích hợp hơn khi ứng dụng có cơ chế ghi nhận lỗi và retry. Nếu mục tiêu là *không từ chối nhưng chấp nhận backlog trên disk*, `PAGE` có thể thích hợp hơn khi storage được quản trị.
+If the goal is *fail fast*, `FAIL` may fit better when the app logs errors and retries. If the goal is *accept without rejecting while storing backlog on disk*, `PAGE` may fit better when storage is managed.
 
-### 4.3. Điều gì giải phóng BLOCK?
+### 4.3. What Releases BLOCK?
 
-Không phải cứ có consumer kết nối là đủ. Consumer phải **tiến triển thật sự**: nhận, hoàn tất công việc rồi ACK/commit; nếu nó nhận nhiều message nhưng giữ chúng ở trạng thái delivering chưa ack, broker vẫn có thể chịu áp lực. Kiểm tra queue ready, delivering, messages acknowledged, memory usage và producer latency. Khi không có consumer hoặc tất cả consumer rollback liên tục, BLOCK có thể kéo dài cho tới khi hệ thống xử lý áp lực.
+Having a consumer connected is not enough. Consumers must **make real progress**: receive, finish work, and ACK/commit; if they pull many messages and leave them delivering without ACKs, the broker can stay under pressure. Check queue ready, delivering, messages acknowledged, memory usage, and producer latency. Without consumers—or when all consumers roll back continuously—BLOCK can persist until pressure is resolved.
 
-**Cảnh báo thao tác lab:** không chạy một lệnh gửi BLOCK không có đường thoát trên broker production. Dùng tiến trình lab riêng, terminal riêng để drain queue, và cơ chế giới hạn thời gian/interrupt ở lớp vận hành. Một send bị block không nên bị “sửa” bằng cách xóa journal hoặc purge dữ liệu chưa được phép bỏ.
+**Lab safety warning:** never run an unbounded BLOCK send against a production broker. Use a dedicated lab process, a separate terminal to drain the queue, and operational timeouts/interrupts. Never "fix" a blocked send by deleting journals or purging unapproved data.
 
-## 5. FAIL: báo rõ việc không tiếp nhận message mới
+## 5. FAIL: Explicitly Signaling That New Messages Are Rejected
 
-Với `FAIL`, khi address đạt ngưỡng, broker **từ chối message mới** thay vì dùng paging hoặc chờ đến khi còn tài nguyên. Ứng dụng gửi có thể nhận exception/error tương ứng. Trong JMS với producer đồng bộ và client được cấu hình chờ phản hồi broker, lỗi thường biểu hiện ở lời gọi `send(...)`; với transport/buffering, asynchronous API hoặc transaction, lỗi có thể xuất hiện ở callback/`commit()` hay bước xử lý tiếp theo.
+With `FAIL`, once an address reaches its threshold, the broker **rejects new messages** rather than paging or waiting for free space. Sending applications can receive a corresponding exception/error. In JMS with synchronous producers configured to wait for broker responses, errors usually surface at `send(...)`; with transport buffering, async APIs, or transactions, errors may surface in callbacks/`commit()` or subsequent steps.
 
-**FAIL không phải DLQ.** DLQ dùng cho message đã được broker tiếp nhận rồi xử lý/redelivery thất bại theo policy; một send bị FAIL **chưa trở thành message đang chờ trong queue**, nên không kỳ vọng nó tự xuất hiện trong DLQ.
+**FAIL is not DLQ.** A DLQ is for messages already accepted by the broker whose processing/redelivery failed per policy; a message rejected by FAIL **never entered the queue as a pending message**, so do not expect it in the DLQ.
 
-Producer cần:
+Producers must:
 
-1. Phân biệt **address full (capacity)** với lỗi auth, payload invalid, timeout, mất kết nối.
-2. Không coi `send()` thất bại là chắc chắn broker chưa từng nhận bản message nào khi có sự cố transport; thiết kế retry với **eventId ổn định** và idempotency.
-3. Sử dụng retry có backoff/jitter hoặc outbox bền vững khi phải phát event đáng tin cậy; không retry tức thì vòng nóng, càng làm address nghẽn.
-4. Có giới hạn nỗ lực, đo error rate và cảnh báo; nếu không có durable retry state, application có thể mất event sau khi process crash.
+1. Distinguish **address full (capacity)** from auth, invalid payload, timeout, and connection-loss errors.
+2. Never assume a failed `send()` means the broker definitely never received any copy during transport failures; design retries with a **stable `eventId`** and idempotency.
+3. Use backoff/jitter retries or a durable outbox for reliable event publishing; never hot-loop immediate retries, which worsen address congestion.
+4. Cap retry attempts, measure error rates, and alert; without durable retry state, the app can lose events on process crashes.
 
-`FAIL` hữu ích khi downstream producer **có khả năng phản ứng rõ ràng với quá tải**: trả 429/503 cho upstream, giữ công việc trong outbox hoặc đẩy sang một kênh xử lý chịu được backpressure.
+`FAIL` works well when downstream producers **can react explicitly to overload**: returning 429/503 upstream, holding work in an outbox, or routing to a backpressure-tolerant channel.
 
-## 6. DROP: chấp nhận mất message mới một cách có chủ đích
+## 6. DROP: Intentionally Accepting Loss of New Messages
 
-Với `DROP`, khi address đã full, broker có thể **bỏ qua message mới** thay vì đưa vào queue hay trả lỗi đầy đủ cho producer. Producer chỉ thấy send kết thúc bình thường **không đủ chứng minh queue đã nhận message**.
+With `DROP`, when an address is full, the broker can **discard new messages** instead of enqueuing them or returning full errors to producers. A producer observing `send` return normally **has no proof the queue accepted the message**.
 
 ```text
-Producer: send(eventId=E-9001) -> không thấy lỗi
-Broker:   address full, policy DROP -> message không được route vào queue
-Consumer: không bao giờ nhận E-9001
+Producer: send(eventId=E-9001) -> no error seen
+Broker:   address full, policy DROP -> message not routed to queue
+Consumer: never receives E-9001
 ```
 
-Với một queue lab **không có consumer** và gửi N message, số message đang chờ có thể nhỏ hơn N khi DROP được kích hoạt. Đừng mong chính xác nó dừng ở bao nhiêu message: message metadata, batching, client buffers và ngưỡng đo lường có thể thay đổi điểm kích hoạt.
+On a lab queue **with no consumers** receiving N sends, pending messages can be fewer than N once DROP engages. Do not expect it to stop at an exact message number: message metadata, batching, client buffers, and accounting thresholds shift the cutoff point.
 
-`DROP` chỉ hợp lý cho những trường hợp có **quyết định sản phẩm rõ ràng về mất dữ liệu**, như bản tin telemetry thay thế được, sự kiện có thể tổng hợp lại, hoặc dữ liệu best-effort mà tốc độ quan trọng hơn độ đầy đủ. Không sử dụng DROP cho message liên quan tính tiền, giao dịch, đơn hàng hoặc các sự kiện bắt buộc audit.
+`DROP` makes sense only when there is an **explicit product decision allowing data loss**, such as replaceable telemetry, aggregatable metrics, or best-effort data where speed outweighs completeness. Never use DROP for billing, financial transactions, orders, or auditable events.
 
-**DROP không giống sampling:** broker không bảo đảm phân phối mẫu đại diện. Nó loại các message tới khi đang full, có thể thiên lệch mạnh theo thời điểm tải. Nếu cần lấy mẫu ngẫu nhiên/tỷ lệ xác định, hãy thực hiện sampling ở ứng dụng hoặc pipeline được thiết kế riêng.
+**DROP is not sampling:** the broker does not guarantee a representative sample distribution. It drops messages arriving while full, which can bias heavily toward load spikes. If deterministic/random sampling is needed, implement sampling in the application or a dedicated pipeline.
 
-### 6.1. So sánh bốn policy tại đúng một ngưỡng
+### 6.1. Comparing the Four Policies at the Same Threshold
 
-| Tiêu chí | `PAGE` | `BLOCK` | `FAIL` | `DROP` |
+| Criterion | `PAGE` | `BLOCK` | `FAIL` | `DROP` |
 |---|---|---|---|---|
-| Message mới khi address full | Chuyển sang paging path | Chờ/cản producer | Bị từ chối với error | Bị bỏ |
-| Tín hiệu cho producer | Có thể tiếp tục gửi; theo dõi paging | Latency/backpressure tăng | Error rõ nếu client nhận đủ feedback | Có thể không báo mất message |
-| Rủi ro chính | Disk đầy, I/O và backlog tăng | Cạn producer threads/timeout | Retry storm nếu ứng dụng retry mù | Silent data loss |
-| Message đang có từ trước | Tiếp tục tồn tại theo vòng đời/policy | Không bị xóa chỉ do BLOCK | Không bị xóa chỉ do FAIL | Không bị xóa chỉ do DROP |
-| Đòi hỏi ở application | Capacity planning, alert lag/disk | Deadline, flow control, backpressure handling | Retry bền vững, error classification | Chấp nhận mất dữ liệu, telemetry đo loss |
-| Trường hợp ưu tiên | Burst có thể đệm trên disk | Có thể làm chậm phía gửi | Cần từ chối rõ ràng | Best-effort có thể mất event |
+| New message when address full | Routed to paging path | Waits/throttles producer | Rejected with error | Discarded |
+| Signal to producer | Sends keep succeeding; monitor paging | Rising latency/backpressure | Clear error if client awaits feedback | May give no loss indication |
+| Primary risk | Full disk, I/O, growing backlog | Exhausted producer threads/timeouts | Retry storm on blind app retries | Silent data loss |
+| Pre-existing messages | Remain per lifecycle/policy | Not deleted by BLOCK | Not deleted by FAIL | Not deleted by DROP |
+| App requirements | Capacity planning, lag/disk alerts | Deadlines, flow control, backpressure handling | Durable retries, error classification | Loss tolerance, loss-tracking telemetry |
+| Best-fit scenario | Bursts bufferable on disk | Sender can be slowed down | Explicit rejection required | Best-effort where events can be dropped |
 
-## 7. Lab Java/JMS: tạo áp lực và chứng minh hành vi từng policy
+## 7. Java/JMS Lab: Generating Pressure and Proving Each Policy's Behavior
 
-Mục tiêu của lab là **không chỉ đọc cấu hình mà còn quan sát kết quả**:
+The goal of this lab is **not just reading config, but observing actual outcomes**:
 
-- Không có consumer khi producer gửi đủ nhanh để vượt `max-size-bytes`.
-- Gửi `PERSISTENT`, dùng client Artemis native và yêu cầu chờ broker confirmation để giảm nhiễu từ buffering.
-- Gắn `runId` và `sequence` để đối chiếu tổng message đã được gửi, message được queue tiếp nhận, message đọc ra.
-- Sau mỗi lần đổi policy, thử với broker/queue **lab sạch** và xem metric server trước khi khởi động consumer.
+- No consumers running while the producer sends fast enough to exceed `max-size-bytes`.
+- Sending `PERSISTENT` messages with the native Artemis client configured to wait for broker confirmation to minimize buffering noise.
+- Tagging `runId` and `sequence` to reconcile total sent, queue-accepted, and consumed messages.
+- After each policy change, test on a **clean lab** broker/queue and inspect server metrics before starting consumers.
 
-### 7.1. Project Maven
+### 7.1. Maven Project
 
-Ví dụ JDK 17, Jakarta Messaging (`jakarta.jms`), Artemis client dòng tương thích. Version `2.38.0` chỉ dùng để ghim dependency trong ví dụ; môi trường thực tế cần chọn client/server đã được kiểm thử cùng nhau.
+Example uses JDK 17, Jakarta Messaging (`jakarta.jms`), and a compatible Artemis client. Version `2.38.0` simply pins the dependency in the example; real environments must select mutually tested client/server versions.
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -272,9 +272,9 @@ Tạo `pom.xml`:
 </project>
 ```
 
-### 7.2. Một chương trình cho cả gửi và tiêu thụ
+### 7.2. Single Program for Both Sending and Draining
 
-Tạo `src/main/java/AddressFullProbe.java`:
+Create `src/main/java/AddressFullProbe.java`:
 
 ```java
 import jakarta.jms.BytesMessage;
@@ -312,7 +312,7 @@ public final class AddressFullProbe {
 
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
-        // Giup client quan sat xac nhan durable send tu server.
+        // Helps client observe durable send confirmation from server.
         factory.setBlockOnDurableSend(true);
 
         Connection connection = factory.createConnection(user, password);
@@ -400,8 +400,8 @@ public final class AddressFullProbe {
                     if (message == null) {
                         break;
                     }
-                    // Lab: commit ngay; production chi commit khi xu ly
-                    // nghiep vu da thanh cong va co idempotency.
+                    // Lab: commit immediately; production commits only when
+                    // business processing succeeds with idempotency.
                     session.commit();
                     processed++;
                     if (processed <= 5 || processed % 10 == 0) {
@@ -423,25 +423,25 @@ public final class AddressFullProbe {
 }
 ```
 
-**Vì sao in `SEND_CALL_RETURNED` thay vì `PERSISTED`?** Để không tuyên bố quá mức về dữ liệu. Java send trả về theo provider/settings; các policy, protocol, disk và transaction vẫn quyết định message có thực sự nằm trong backlog và sống qua failure hay không. Riêng `DROP` còn có thể khiến ứng dụng không thấy exception dù message không được route.
+**Why print `SEND_CALL_RETURNED` instead of `PERSISTED`?** To avoid overclaiming about the data. Java `send` returns according to provider/settings; policies, protocols, disk, and transactions still govern whether a message truly enters the backlog and survives failures. With `DROP` in particular, the app may see no exception even when messages are never routed.
 
-**Vì sao `drain` commit ngay?** Đây là phép thử giải phóng queue pressure; nó **không mô phỏng business processing**. Khi chạy `drain`, message được xác nhận đã tiêu thụ, nên phải dùng queue lab và không áp dụng lệnh này cho production backlog.
+**Why does `drain` commit immediately?** This is a test to relieve queue pressure; it **does not simulate business processing**. Running `drain` confirms messages as consumed, so use only the lab queue and never run this command on a production backlog.
 
-### 7.3. Chuẩn bị lệnh chạy
+### 7.3. Preparing Run Commands
 
-Trên Bash/WSL:
+On Bash/WSL:
 
 ```bash
 export BROKER_URL='tcp://localhost:61616'
 export BROKER_USER='lab'
 export BROKER_PASSWORD='replace-with-your-lab-password'
 
-# Một lần gửi thử, ở queue lab trống:
+# One test send run on an empty lab queue:
 mvn -q compile exec:java \
   -Dexec.mainClass=AddressFullProbe \
   -Dexec.args="send page-01 200 4096"
 
-# Chỉ chạy khi muốn tiêu thụ backlog lab:
+# Run only when you want to consume the lab backlog:
 mvn -q compile exec:java \
   -Dexec.mainClass=AddressFullProbe \
   -Dexec.args="drain 200"
@@ -458,132 +458,132 @@ mvn -q compile exec:java -Dexec.mainClass=AddressFullProbe -Dexec.args="send pag
 mvn -q compile exec:java -Dexec.mainClass=AddressFullProbe -Dexec.args="drain 200"
 ```
 
-**Lưu ý trước khi thử BLOCK:** lệnh `send ... 200 4096` có thể giữ tiến trình trong trạng thái chờ vì address đã full. Phải chạy producer ở **Terminal A**, chủ động mở **Terminal B** để chạy `drain 200` giải phóng áp lực; không xem việc process im lặng là đã gửi xong. Dùng môi trường lab cô lập; nếu không có consumer/đường thoát, thao tác gửi có thể chờ lâu.
+**Note before testing BLOCK:** `send ... 200 4096` can leave the process waiting once the address is full. Run the producer in **Terminal A**, and proactively open **Terminal B** to run `drain 200` to relieve pressure; do not mistake a silent waiting process for completion. Use an isolated lab environment; without a consumer/drain path, sending can stall for a long time.
 
-### 7.4. Bốn kịch bản kiểm chứng
+### 7.4. Four Verification Scenarios
 
-| Policy đang có hiệu lực | Thao tác khi queue lab ban đầu rỗng | Quan sát ở producer | Quan sát ở broker |
+| Effective Policy | Action on Initially Empty Lab Queue | Producer Observation | Broker Observation |
 |---|---|---|---|
-| **PAGE** | Không bật consumer; gửi 200 × 4096 byte | `send` tiếp tục hoàn tất nếu disk/resources đủ | Address vào trạng thái paging; page files có thể xuất hiện/tăng; queue có backlog |
-| **BLOCK** | Không bật consumer; gửi 200 × 4096 byte, sau đó cho Terminal B drain | Gửi có thể chậm/đứng ở một `send`; tiếp tục khi consumer commit | Address usage cao rồi giảm; queue nhận các message đã được giải phóng cho phép gửi tiếp |
-| **FAIL** | Không bật consumer; gửi 200 × 4096 byte | Có `SEND_ERROR`/JMSException khi đạt full, với đường gửi chờ feedback | Message bị từ chối không vào queue; message trước đó vẫn còn |
-| **DROP** | Không bật consumer; gửi 200 × 4096 byte | Nhiều hoặc tất cả lời gọi có thể return không exception | Số message lưu ở queue **nhỏ hơn** số lần gửi khi drop kích hoạt |
+| **PAGE** | No consumer; send 200 × 4096 bytes | `send` keeps completing if disk/resources suffice | Address enters paging state; page files may appear/grow; queue holds backlog |
+| **BLOCK** | No consumer; send 200 × 4096 bytes, then drain from Terminal B | Sends slow/stall at some `send`; resume when consumer commits | Address usage climbs then drops; queue receives released messages allowing sends to resume |
+| **FAIL** | No consumer; send 200 × 4096 bytes | `SEND_ERROR`/`JMSException` once full, on feedback-waiting send path | Rejected messages do not enter queue; earlier messages remain |
+| **DROP** | No consumer; send 200 × 4096 bytes | Many or all calls may return without exception | Messages stored in queue are **fewer** than send count once drop engages |
 
-Đây là **kết quả định tính**, không khẳng định đúng bao nhiêu message được giữ ở mỗi chính sách. Overhead message, byte accounting, batching, global policy, transport và phiên bản broker đều ảnh hưởng điểm bắt đầu full. Nếu test không đạt, kiểm tra address setting đã áp đúng, queue còn sạch, global limit có kích hoạt trước, người khác có đang tiêu thụ và policy hiện hành là gì.
+These are **qualitative outcomes**, without claiming an exact message count per policy. Message overhead, byte accounting, batching, global policies, transport, and broker version all influence the exact full point. If a test does not behave as expected, verify that the address setting applied properly, the queue was clean, no global limit triggered first, no other consumer was draining, and which policy is active.
 
-#### Ca PAGE: quan sát paging và xả backlog
+#### PAGE Case: Observing Paging and Draining Backlog
 
-1. Chọn `PAGE`; đảm bảo paging storage có dung lượng và policy đã được nạp.
-2. Gửi `send page-01 200 4096` khi không có consumer.
-3. Qua Artemis console/JMX/API quản trị, xem trạng thái **paging**, số page files, address memory usage và message count của `lab.flow.orders`.
-4. Chạy `drain 200` và theo dõi backlog giảm, cursor tiến, page files được giải phóng dần khi không còn queue nào cần chúng.
-5. Nếu page files không giảm, xem có queue/subscription khác, pending ACK/delivering hoặc tác vụ cleanup đang diễn ra không; **không xóa file thủ công**.
+1. Choose `PAGE`; verify paging storage has room and the policy is loaded.
+2. Run `send page-01 200 4096` with no consumers.
+3. In the Artemis console/JMX/management API, inspect **paging** status, page file count, address memory usage, and message count for `lab.flow.orders`.
+4. Run `drain 200` and watch the backlog drop, cursors advance, and page files gradually get reclaimed once no queue needs them.
+5. If page files do not shrink, check for other queues/subscriptions, pending ACK/delivering messages, or ongoing cleanup tasks; **never delete files manually**.
 
-#### Ca BLOCK: chứng minh backpressure
+#### BLOCK Case: Proving Backpressure
 
-1. Chọn `BLOCK`, khởi động một broker/queue lab sạch.
-2. Terminal A: `send block-01 200 4096`. Ghi lại số thứ tự `seq` cuối in được và thời gian mỗi `send`.
-3. Khi producer dừng tiến triển, Terminal B: chạy `drain 200`; nếu `drain` kết thúc sớm khi publisher vẫn còn, chạy tiếp để giải phóng backlog.
-4. Producer có thể tiếp tục in `SEND_CALL_RETURNED` sau khi queue giảm sử dụng; so sánh latency trước và sau full.
-5. Nếu producer vẫn không tiến triển, kiểm tra delivering nhưng chưa ACK, các giới hạn global, disk-full và trạng thái connection, không vội xóa message.
+1. Choose `BLOCK` and start with a clean lab broker/queue.
+2. Terminal A: `send block-01 200 4096`. Record the last printed `seq` and per-send duration.
+3. Once the producer stalls, Terminal B: run `drain 200`; if `drain` exits early while the publisher still has items, run it again to clear the backlog.
+4. The producer should resume printing `SEND_CALL_RETURNED` once queue usage drops; compare latency before and after full.
+5. If the producer still makes no progress, check delivering-but-unACKed messages, global limits, disk-full state, and connection state rather than rushing to delete messages.
 
-#### Ca FAIL: lỗi phải được ghi nhận để ứng dụng xử lý
+#### FAIL Case: Errors Must Be Handled by the Application
 
-1. Chọn `FAIL`; không bật consumer.
-2. Gửi `send fail-01 200 4096`.
-3. Với cấu hình producer chờ broker confirmation, dự kiến code ném `JMSException` tại/đến khi gửi vượt ngưỡng. Ghi lại `seq` thất bại, thông báo lỗi và message count phía broker.
-4. Xác minh message được gửi thành công **trước** lỗi còn trong queue; message bị broker từ chối không được lấy từ DLQ.
-5. Thiết kế publisher có outbox/retry backoff với ID ổn định cho `seq` chưa xác nhận; không lập vòng `catch → send lại ngay`.
+1. Choose `FAIL`; keep consumers off.
+2. Run `send fail-01 200 4096`.
+3. With the producer configured to await broker confirmation, expect `JMSException` once sending exceeds the threshold. Record the failed `seq`, error message, and broker message count.
+4. Verify messages sent **before** the error remain in the queue; rejected messages are not in the DLQ.
+5. Design publishers with an outbox/backoff retry using a stable ID for unconfirmed `seq` values; avoid a `catch → resend immediately` loop.
 
-#### Ca DROP: phát hiện “send thành công giả”
+#### DROP Case: Detecting "Silent False Success"
 
-1. Chọn `DROP`, đảm bảo queue thử sạch và producer không bị các giới hạn khác chặn.
-2. Gửi `send drop-01 200 4096`; ghi tổng số `send` đã return.
-3. Dùng Artemis queue browser/management để lấy các property `runId`/`sequence` hiện còn; đối chiếu các sequence bị thiếu.
-4. Không dùng `drain` trước khi browse nếu cần bằng chứng về những sequence bị drop.
-5. Giải thích vì sao không thể dùng `send()` return như cam kết giao đầy đủ với policy này.
+1. Choose `DROP`; verify the test queue is empty and producers are not blocked by other limits.
+2. Run `send drop-01 200 4096`; record total `send` calls that returned.
+3. Use an Artemis queue browser/management tool to inspect remaining `runId`/`sequence` properties; identify missing sequences.
+4. Do not run `drain` before browsing if you need evidence of dropped sequences.
+5. Explain why `send()` returning cannot serve as a reliable delivery guarantee under this policy.
 
-### 7.5. Lỗi của phép thử cần phân loại đúng
+### 7.5. Properly Classifying Test Errors
 
-**`JMSException` không nhất thiết đồng nghĩa `FAIL` đã kích hoạt.** Nó cũng có thể do sai user/password, mạng mất, queue không tồn tại, journal bị lỗi hoặc server từ chối khi disk gần đầy. Đối chiếu log broker và mã lỗi/exception cùng trạng thái address. Tương tự, một `send` treo không chứng minh `BLOCK`: có thể broker down, network unreachable, connection pool cạn hoặc transaction đang đợi.
+**`JMSException` does not automatically mean `FAIL` triggered.** It can also result from bad credentials, network loss, a missing queue, journal errors, or server rejections when disk nears capacity. Cross-check broker logs, error codes/exceptions, and address state. Likewise, a hanging `send` does not prove `BLOCK`: the broker could be down, the network unreachable, the connection pool exhausted, or a transaction waiting.
 
-Thử nghiệm tạo nhiều message có thể để lại backlog và paging files. Sau khi thử, dùng `drain` chỉ trên queue lab, theo dõi việc broker dọn page data, hoặc reset **instance lab** bằng quy trình dừng/backup/cleanup có kiểm soát; không dùng `docker volume rm` hay xóa journal cho một broker đang lưu dữ liệu cần bảo toàn.
+Tests generating many messages can leave backlogs and paging files behind. Afterward, use `drain` strictly on the lab queue and observe broker page cleanup, or reset the **lab instance** via controlled stop/backup/cleanup procedures; never run `docker volume rm` or delete journals on a broker holding data you need to keep.
 
-## 8. Quan sát đúng ba thứ: memory, paging/storage và tín hiệu producer
+## 8. Watching Three Things Properly: Memory, Paging/Storage, and Producer Signals
 
-Một hệ thống có thể đang paging thành công nhưng sắp đầy đĩa, hoặc chưa chạm ngưỡng address nhưng vẫn nghẽn do global resource. Vì vậy **không đủ nếu chỉ xem queue length**.
+A system can be paging successfully yet running out of disk, or below its address threshold yet stalled by global resources. Thus **looking only at queue length is never enough**.
 
-| Nhóm quan sát | Metric/trạng thái cần tìm trong Artemis management (tên có thể khác theo phiên bản) | Diễn giải |
+| Observation Group | Metrics / State to Check in Artemis Management (Names Vary by Version) | Interpretation |
 |---|---|---|
-| **Address** | Address size/memory usage, paging flag, page count và queue bindings | Có chạm ngưỡng không, PAGE đã hoạt động chưa, những queue nào giữ backlog |
-| **Queue** | Message count/ready, delivering count, consumer count, messages added/acknowledged | Tải đến có vượt tải xử lý không, ACK có giải phóng tài nguyên không |
-| **Paging store** | Dung lượng/số page files, disk I/O, page read/write latency | PAGE có đang chuyển áp lực từ RAM sang disk không |
-| **Broker chung** | Global memory usage, JVM heap/GC, paging directory disk usage, storage limits | Cổ chai có thể nằm ngoài một address |
-| **Producer** | `send` p50/p95/p99 latency, gửi thành công/thất bại, pending/in-flight, timeout, callback errors | Phân biệt BLOCK, FAIL, transport và client buffer |
-| **Consumer** | Throughput commit/ACK, processing latency, rollback/redelivery, DLQ/expiry | Xác nhận backlog có thể giảm thực sự |
-| **Nghiệp vụ** | Số event phát, số event đến queue, số event xử lý, thiếu sequence/event ID | Cần thiết khi dùng DROP hoặc có retry tạo bản trùng |
+| **Address** | Address size/memory usage, paging flag, page count, queue bindings | Is threshold reached, is PAGE active, which queues hold backlog |
+| **Queue** | Message count/ready, delivering count, consumer count, messages added/acknowledged | Does ingress exceed processing, do ACKs free resources |
+| **Paging store** | Page file size/count, disk I/O, page read/write latency | Is PAGE shifting pressure from RAM to disk |
+| **Broker-wide** | Global memory usage, JVM heap/GC, paging directory disk usage, storage limits | Bottleneck may lie outside a single address |
+| **Producer** | `send` p50/p95/p99 latency, success/failure counts, pending/in-flight, timeouts, callback errors | Distinguishes BLOCK, FAIL, transport, and client buffers |
+| **Consumer** | Commit/ACK throughput, processing latency, rollbacks/redeliveries, DLQ/expiry | Confirms backlog can genuinely drain |
+| **Business** | Events published, events reaching queue, events processed, missing sequence/event IDs | Essential when using DROP or retries that create duplicates |
 
-### 8.1. Chẩn đoán khi broker đột nhiên chậm
+### 8.1. Diagnosing When the Broker Suddenly Slows Down
 
 ```mermaid
 flowchart TD
-    A["Producer send latency tăng / lỗi"] --> B{"Address usage gần ngưỡng?"}
-    B -->|"Không"| C["Kiểm tra global memory, disk,<br/>network, auth, broker health"]
-    B -->|"Có"| D{"Policy đang áp?"}
-    D -->|"BLOCK"| E["Đo blocked producer,<br/>consumer ACK throughput"]
-    D -->|"PAGE"| F["Đo page files, disk I/O,<br/>consumer lag, disk headroom"]
-    D -->|"FAIL"| G["Kiểm tra broker rejection,<br/>retry/outbox của producer"]
-    D -->|"DROP"| H["Đối chiếu event IDs,<br/>đếm message bị thiếu"]
+    A["Producer send latency rises / errors"] --> B{"Address usage near threshold?"}
+    B -->|"No"| C["Check global memory, disk,<br/>network, auth, broker health"]
+    B -->|"Yes"| D{"Which policy applies?"}
+    D -->|"BLOCK"| E["Measure blocked producers,<br/>consumer ACK throughput"]
+    D -->|"PAGE"| F["Measure page files, disk I/O,<br/>consumer lag, disk headroom"]
+    D -->|"FAIL"| G["Inspect broker rejections,<br/>producer retry/outbox"]
+    D -->|"DROP"| H["Reconcile event IDs,<br/>count missing messages"]
 ```
 
-#### Cảnh báo và hành động khuyến nghị
+#### Recommended Alerts and Actions
 
-- **PAGE:** cảnh báo theo tốc độ tăng page storage và **thời gian còn lại trước khi đầy volume**, không chỉ tổng bytes. Có thể cần tăng capacity, scale consumer, throttle producer hoặc cách ly subscriber chậm. Không tự xóa page files đang được broker sử dụng.
-- **BLOCK:** cảnh báo số thread/send đang chờ, p99 send latency và số request HTTP còn in-flight. Nếu broker chưa giải phóng áp lực, cần điều tiết ingress chứ không mở thêm vô hạn producers.
-- **FAIL:** cảnh báo rejection rate và độ trễ outbox/retry. Retry phải có backoff/jitter và bền vững; xử lý như một loại quá tải có thể phục hồi, không ghi “message đã phát” rồi bỏ lỗi.
-- **DROP:** cảnh báo dựa trên đối chiếu **producer event ID/counter với queue/consumer counter**. Chỉ báo send exception có thể bằng 0 dù dữ liệu đã bị loại.
+- **PAGE:** alert on page storage growth rate and **time remaining until volume exhaustion**, not just total bytes. You may need to add capacity, scale consumers, throttle producers, or isolate slow subscribers. Never delete page files actively used by the broker.
+- **BLOCK:** alert on waiting threads/sends, p99 send latency, and in-flight HTTP requests. If the broker cannot relieve pressure, throttle ingress instead of opening unbounded producers.
+- **FAIL:** alert on rejection rates and outbox/retry lag. Retries must use backoff/jitter and durability; treat it as recoverable overload rather than logging "event sent" and ignoring errors.
+- **DROP:** alert based on reconciling **producer event IDs/counters against queue/consumer counters**. Send-exception counters alone can read zero even while data is discarded.
 
-**Không đánh đồng queue ready với tổng backlog:** message đang delivering, scheduled/redelivery hoặc paged có thể có cách hiển thị riêng tùy công cụ quản trị. Khi page count cao mà ready count nhỏ, kiểm tra cursor/queue bindings/ACK và consistency giữa metric trước khi kết luận dữ liệu đã mất.
+**Do not equate ready queue count with total backlog:** delivering, scheduled/redelivery, or paged messages may be displayed differently depending on management tools. When page count is high while ready count looks small, inspect cursors, queue bindings, ACKs, and metric consistency before assuming data was lost.
 
-## 9. Khi nhiều cấu hình cùng tác động: lỗi thường bị chẩn đoán sai
+## 9. When Multiple Settings Interact: Commonly Misdiagnosed Issues
 
-### 9.1. Global memory limit có thể kích hoạt áp lực trước ngưỡng address
+### 9.1. Global Memory Limits Can Trigger Pressure Before Address Thresholds
 
-Nếu broker có nhiều address, `global-max-size` có thể tạo áp lực tổng **trước khi** `lab.flow.orders` chạm `max-size-bytes` của riêng nó. Khi thí nghiệm không có kết quả như bảng, hãy xem global usage và những address khác đang giữ message. Tránh so sánh hai policy trên cùng một broker đang chịu tải bên ngoài lab.
+If a broker hosts multiple addresses, `global-max-size` can create aggregate pressure **before** `lab.flow.orders` hits its own `max-size-bytes`. When test results diverge from the table, inspect global usage and other addresses holding messages. Avoid comparing policies on a broker carrying non-lab traffic.
 
-### 9.2. Disk full là sự cố khác address full
+### 9.2. Disk Full Is a Different Failure from Address Full
 
-PAGE có thể tiếp tục ghi page files tới khi disk safeguards hoặc storage limits can thiệp. Khi disk chạm ngưỡng, broker có thể chặn/từ chối xử lý hoặc phát lỗi khác tùy cấu hình. **Không khẳng định PAGE bảo đảm send luôn thành công.** Việc disk chật cũng có thể ảnh hưởng journal/transaction của cả broker, không chỉ address đang paging.
+PAGE can keep writing page files until disk safeguards or storage limits intervene. When disk hits its threshold, the broker may block/reject operations or raise other errors depending on configuration. **Do not claim PAGE guarantees sends always succeed.** A tight disk can also affect journals/transactions across the whole broker, not just the paging address.
 
-### 9.3. Send return/callback và transaction commit là các mốc khác nhau
+### 9.3. Send Return/Callback and Transaction Commit Are Different Milestones
 
-Với gửi bất đồng bộ và client buffering, có thể quan sát return từ API **trước khi broker thực sự hoàn tất tiếp nhận**; errors có thể được báo sau. Với producer dùng `SESSION_TRANSACTED`, kết quả của `send` còn phụ thuộc `commit()`. Vì thế bảng so sánh trong bài dùng **producer non-transacted, persistent, chờ durable confirmation** để tăng khả năng quan sát phản ứng của broker.
+With asynchronous sending and client buffering, API calls can return **before the broker finishes admitting the message**; errors may arrive later. With `SESSION_TRANSACTED` producers, `send` outcomes also depend on `commit()`. That is why the comparison table in this lesson uses **non-transacted, persistent producers awaiting durable confirmation** to keep broker reactions observable.
 
-Không tự giả định `DROP` khiến `JMSException`, cũng không coi `FAIL` luôn xuất hiện tại đúng một dòng Java trên mọi protocol/provider. Khi sử dụng AMQP/OpenWire/STOMP hoặc phiên bản client khác, xác minh **cách lỗi/backpressure được chuyển về client**; chính sách broker ở address vẫn là trung tâm nhưng bề mặt API có thể khác.
+Do not assume `DROP` throws `JMSException`, nor assume `FAIL` always surfaces on the exact same Java line across every protocol/provider. When using AMQP/OpenWire/STOMP or other client versions, verify **how errors/backpressure propagate back to the client**; the address policy on the broker stays central, yet the API surface can differ.
 
-### 9.4. Broker có thể có nhiều queue trên một address
+### 9.4. A Broker Can Have Multiple Queues on One Address
 
-Với multicast hoặc nhiều bindings, message không chỉ tạo một đơn vị công việc; tốc độ ACK giữa các queues khác nhau. Một subscriber offline có thể khiến paging lâu hơn, gây tác động với producer và các subscribers còn online. Đừng cấu hình address full dựa trên throughput của consumer nhanh nhất; tính cả subscriber chậm nhất và khả năng loại bỏ subscription cũ có chủ đích.
+With multicast or multiple bindings, a message creates more than one unit of work, and ACK rates differ across queues. One offline subscriber can prolong paging, impacting producers and healthy online subscribers alike. Never size address-full settings around the fastest consumer's throughput; account for the slowest subscriber and intentional cleanup of stale subscriptions.
 
-### 9.5. Đổi policy trên address đang có backlog
+### 9.5. Switching Policies on an Address with an Existing Backlog
 
-Từ PAGE sang BLOCK/FAIL/DROP **không tự làm mất hết** những message đã được nhận trước đó, nhưng có thể thay đổi cách xử lý **message mới** và việc thu hồi paging data. Nếu có backlog đang paged, không được suy luận file paging lập tức biến mất khi đổi policy. Cần kiểm thử trên bản sao môi trường hoặc kế hoạch change window với theo dõi backpressure, page cursor và recovery.
+Changing from PAGE to BLOCK/FAIL/DROP **does not automatically wipe** already-accepted messages, though it alters handling of **new messages** and paging data reclamation. If a paged backlog exists, do not assume paging files vanish instantly on policy change. Test in a staging replica or scheduled change window while monitoring backpressure, page cursors, and recovery.
 
-## 10. Quyết định thiết kế dựa trên mục tiêu nghiệp vụ
+## 10. Design Decisions Based on Business Goals
 
-| Kiểu luồng | Ưu tiên | Policy nên cân nhắc | Bảo vệ bổ sung bắt buộc |
+| Flow Type | Priority | Policy to Consider | Mandatory Additional Safeguards |
 |---|---|---|---|
-| Thanh toán, đơn hàng cần giữ đủ message | Không được mất event; có thể chịu trễ | `PAGE` khi disk/persistence đủ; hoặc `BLOCK/FAIL` nếu upstream/outbox xử lý tốt | Event ID ổn định, idempotency, disk/paging alerts, retry bền vững |
-| Dịch vụ front-end cần timeout nhanh | Không được giữ request HTTP vô hạn | `FAIL` nếu có cơ chế phản hồi/ghi outbox | Quota, retry backoff, circuit breaker, 429/503 hoặc trạng thái pending |
-| Batch producer kiểm soát được tốc độ | Có thể chờ consumer bắt kịp | `BLOCK` | Deadline hợp lý, giới hạn concurrency, đo latency |
-| Event ingestion biến động lớn, storage đáng tin cậy | Hấp thụ burst mà không bắt producer fail ngay | `PAGE` | Dung lượng đĩa, I/O và thời gian xử lý backlog |
-| Telemetry best-effort có thể tái tạo | Ưu tiên tốc độ hơn độ đầy đủ | `DROP` chỉ nếu thật sự được cho phép | Chỉ số mất dữ liệu, sampling upstream, nhãn data quality |
+| Payments, orders requiring every message preserved | Zero lost events; latency tolerable | `PAGE` with sufficient disk/persistence; or `BLOCK/FAIL` if upstream/outbox handles it well | Stable event IDs, idempotency, disk/paging alerts, durable retries |
+| Front-end services requiring fast timeouts | Must not hold HTTP requests indefinitely | `FAIL` if feedback/outbox recording exists | Quotas, retry backoff, circuit breakers, 429/503 or pending status |
+| Rate-controllable batch producers | Can wait for consumers to catch up | `BLOCK` | Reasonable deadlines, bounded concurrency, latency monitoring |
+| Bursty event ingestion with reliable storage | Absorb bursts without immediately failing producers | `PAGE` | Disk capacity, I/O, and backlog drain time |
+| Best-effort reproducible telemetry | Speed prioritized over completeness | `DROP` only if explicitly permitted | Loss metrics, upstream sampling, data quality flags |
 
-### 10.1. Đối chiếu ngắn với ActiveMQ Classic
+### 10.1. Brief Comparison with ActiveMQ Classic
 
-**Artemis `address-full-policy` không phải một thuộc tính dùng trực tiếp trên ActiveMQ Classic.** Classic có cơ chế `systemUsage`, `memoryUsage`, `storeUsage`, `tempUsage` và `producerFlowControl`/destination policies riêng. Dù hai broker đều có khả năng backpressure, cấu hình và ngữ nghĩa của chúng khác nhau.
+**Artemis `address-full-policy` is not an attribute used directly in ActiveMQ Classic.** Classic has its own `systemUsage`, `memoryUsage`, `storeUsage`, `tempUsage`, and `producerFlowControl`/destination policies. While both brokers support backpressure, their configuration and semantics differ.
 
-Ví dụ dạng cấu hình **Classic** (chỉ minh họa một khía cạnh flow control, không tương đương đầy đủ với bốn policy Artemis):
+Example **Classic** configuration (illustrating only one aspect of flow control, not a full equivalent to Artemis's four policies):
 
 ```xml
 <destinationPolicy>
@@ -595,26 +595,26 @@ Ví dụ dạng cấu hình **Classic** (chỉ minh họa một khía cạnh flo
 </destinationPolicy>
 ```
 
-Nếu migration Classic → Artemis, hãy chuyển **yêu cầu chức năng** (chặn, từ chối, page, chấp nhận mất) và test matrix, **không sao chép tên setting**. Classic `producerFlowControl=true` không có nghĩa đây là `PAGE` của Artemis; Classic `storeUsage` cũng không phải `max-size-bytes` của Artemis.
+When migrating Classic → Artemis, translate **functional requirements** (block, reject, page, allow loss) and test matrices—**do not copy setting names**. Classic's `producerFlowControl=true` is not Artemis `PAGE`; Classic's `storeUsage` is not Artemis `max-size-bytes`.
 
-## 11. Bài tập thực hành có tiêu chí kiểm chứng
+## 11. Practice Exercises with Verification Criteria
 
-1. **PAGE và disk headroom:** chọn `PAGE`, gửi 200 message 4 KiB vào queue lab trống. Ghi số page files và disk usage trước/sau khi gửi, rồi drain. Vì sao `max-size-bytes=64 KiB` không giới hạn tổng disk usage ở 64 KiB?
-2. **BLOCK và drain:** chọn `BLOCK`, chạy producer ở Terminal A, consumer ở Terminal B. Đo p95 latency của `send` trước và sau khi consumer commit. Giải thích vì sao `consumer.connect()` mà không ACK chưa chắc đã giải phóng pressure.
-3. **FAIL và retry bền vững:** chọn `FAIL`. Khi producer nhận `JMSException` do full, thiết kế cơ chế outbox giữ event ID và retry exponential backoff. Làm sao phân biệt lỗi capacity với lỗi auth/connection?
-4. **DROP và đối chiếu sequence:** chọn `DROP`, lưu `runId`/`sequence` cho 200 lần send. Đọc queue bằng management browser (không ACK) và tìm những sequence vắng mặt. Vì sao số lần `send` return không phản ánh đủ số message thực sự được lưu?
-5. **Multicast chậm:** giả lập một address với hai subscription queues, tạm dừng một consumer. Theo dõi paging khi consumer còn lại xử lý hết. Vì sao page files có thể được giữ lâu?
-6. **Global threshold:** cấu hình một broker lab có hai address gửi tải đồng thời; thay đổi `global-max-size` trong phạm vi test. Vì sao chính sách address-full có thể biểu hiện khác so với ca một address cô lập?
-7. **Đánh giá production:** ingress 5.000 message/giây, consumer bình thường xử lý 4.500/giây, mỗi message trung bình 2 KiB. Tính tốc độ backlog tăng về payload **xấp xỉ 1.000 KiB/s**, chưa tính metadata/copy/journal. Với outage 30 phút, ước lượng lượng payload tích tụ và đề xuất PAGE/BLOCK/FAIL cùng alert/storage reserve; giải thích vì sao không nên lấy kết quả này như kích thước file thật tuyệt đối.
+1. **PAGE and disk headroom:** select `PAGE` and send 200 messages of 4 KiB to an empty lab queue. Record page file count and disk usage before/after sending, then drain. Why does `max-size-bytes=64 KiB` not cap total disk usage at 64 KiB?
+2. **BLOCK and drain:** select `BLOCK`, run producer in Terminal A and consumer in Terminal B. Measure p95 `send` latency before and after the consumer commits. Explain why `consumer.connect()` without ACKs does not necessarily relieve pressure.
+3. **FAIL and durable retry:** select `FAIL`. When the producer gets `JMSException` due to full address, design an outbox retaining event IDs with exponential backoff retries. How do you distinguish capacity errors from auth/connection errors?
+4. **DROP and sequence reconciliation:** select `DROP` and save `runId`/`sequence` across 200 sends. Browse the queue via management (without ACKing) and identify missing sequences. Why do `send` return counts fail to reflect actually stored messages?
+5. **Slow multicast:** simulate an address with two subscription queues and pause one consumer. Watch paging while the remaining consumer finishes everything. Why can page files be retained for a long time?
+6. **Global threshold:** configure a lab broker with two addresses receiving load simultaneously; vary `global-max-size` within test bounds. Why can address-full policies behave differently from an isolated single-address run?
+7. **Production sizing:** ingress 5,000 messages/second, normal consumer processing 4,500/second, average message 2 KiB. Compute payload backlog growth at **roughly 1,000 KiB/s**, excluding metadata/copies/journals. For a 30-minute outage, estimate accumulated payload and propose PAGE/BLOCK/FAIL along with alerts/storage reserves; explain why this figure must not be treated as exact physical file size.
 
-### Checklist nghiệm thu bài
+### Lab Acceptance Checklist
 
-- [ ] Phân biệt được address memory threshold, page file size, global memory limit và disk capacity.
-- [ ] Giải thích được từng chính sách `PAGE`, `BLOCK`, `FAIL`, `DROP` và rủi ro nghiệp vụ của nó.
-- [ ] Biết cấu hình `<address-setting>` trong Artemis `broker.xml` và xác minh cấu hình hiệu lực.
-- [ ] Có kết quả thử gửi `PERSISTENT`, đo latency/exception và quan sát queue/paging metrics với từng policy.
-- [ ] Không suy `send()` returned = consumer đã nhận hoặc dữ liệu chắc chắn tồn tại khi dùng `DROP`.
-- [ ] Thiết kế được biện pháp bảo vệ producer và broker: timeout, backpressure, retry bền vững, idempotency, disk alarms.
-- [ ] Biết phân biệt cơ chế Artemis address full với ActiveMQ Classic producer flow control.
+- [ ] Can distinguish address memory threshold, page file size, global memory limit, and disk capacity.
+- [ ] Can explain each policy (`PAGE`, `BLOCK`, `FAIL`, `DROP`) and its business risks.
+- [ ] Know how to configure `<address-setting>` in Artemis `broker.xml` and verify the effective setting.
+- [ ] Have test results sending `PERSISTENT` messages, measuring latency/exceptions, and observing queue/paging metrics for each policy.
+- [ ] Do not equate `send()` returning with consumer receipt or guaranteed storage under `DROP`.
+- [ ] Can design producer and broker safeguards: timeouts, backpressure, durable retries, idempotency, and disk alarms.
+- [ ] Can distinguish Artemis address-full mechanics from ActiveMQ Classic producer flow control.
 
-**Kết luận:** `PAGE` chuyển backlog sang disk chứ không xóa giới hạn tài nguyên; `BLOCK` yêu cầu phía gửi chịu backpressure; `FAIL` từ chối rõ để ứng dụng có thể phản ứng; `DROP` chủ động đánh đổi tính đầy đủ dữ liệu. Quyết định đúng không chỉ là chọn một giá trị trong `broker.xml` mà phải có **mục tiêu nghiệp vụ, cách producer nhận tín hiệu, giới hạn capacity và phép kiểm chứng end-to-end**.
+**Conclusion:** `PAGE` shifts backlogs to disk without removing resource limits; `BLOCK` requires senders to tolerate backpressure; `FAIL` rejects explicitly so apps can react; `DROP` intentionally trades away completeness. Sound engineering is not picking a single value in `broker.xml`—it requires aligning **business goals, producer feedback paths, capacity limits, and end-to-end verification**.

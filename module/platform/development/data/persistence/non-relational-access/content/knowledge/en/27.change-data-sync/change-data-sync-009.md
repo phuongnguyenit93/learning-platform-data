@@ -1,74 +1,74 @@
-# Đối soát, phát hiện sai lệch và tái tạo dữ liệu dẫn xuất
+# Reconciliation, Drift Detection, and Rebuilding Derived Data
 
-## 1. Khi mọi API vẫn hoạt động nhưng dữ liệu dẫn xuất không còn đúng
+## 1. When All APIs Still Work but Derived Data Is No Longer Accurate
 
-Một hệ thống Java lưu thông tin vận đơn trong MongoDB làm **nguồn có thẩm quyền**, đồng thời tạo các bản phục vụ nhiều mẫu đọc:
+A Java system stores shipment information in MongoDB as the **authoritative source**, while creating copies to serve multiple read patterns:
 
-- **Redis** giữ cache trạng thái mới nhất để tra cứu nhanh.
-- **Cassandra** lưu lịch sử sự kiện quét hàng theo partition và thời gian.
-- **Neo4j** lưu quan hệ giữa kiện hàng, tuyến vận chuyển, kho và đối tác.
-- **Search/analytics index** (nếu có) phục vụ tìm kiếm, lọc và báo cáo.
+- **Redis** holds a cache of the latest status for fast lookups.
+- **Cassandra** stores scan event history by partition and time.
+- **Neo4j** stores relationships between packages, shipping routes, hubs, and partners.
+- **Search/analytics index** (if present) serves search, filtering, and reporting.
 
-Sau một đợt failover, consumer có thể dừng; sự kiện có thể đến muộn hoặc bị xử lý hai lần; mapper có thể đổi schema mà dữ liệu cũ chưa được tái tạo. Vận đơn `S-101` ở MongoDB đã chuyển sang `DELIVERED` nhưng Neo4j vẫn ghi `IN_TRANSIT`, còn search index không liệt kê vận đơn ấy. Các API đều có thể trả `200 OK` nhưng **đưa ra thông tin không còn nhất quán**.
+After a failover, consumers may stop; events may arrive late or be processed twice; mappers may change schemas without rebuilding old data. Shipment `S-101` in MongoDB has transitioned to `DELIVERED`, yet Neo4j still records `IN_TRANSIT`, and the search index does not list that shipment. All APIs may return `200 OK` while **returning inconsistent information**.
 
-Bài **“Đối soát, phát hiện sai lệch và tái tạo dữ liệu dẫn xuất”** thuộc chương **Thay đổi và đồng bộ**, module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát cách Java truy cập NoSQL kiểu document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra, Neo4j; đánh giá chỉ mục, tính nhất quán, giao dịch, khả năng mở rộng và xử lý lỗi. Trọng tâm bài này là **kiểm chứng và phục hồi dữ liệu dẫn xuất khi pipeline đồng bộ gặp sự cố**, không giả định các kho tạo thành một transaction phân tán.
+This article **"Reconciliation, Drift Detection, and Rebuilding Derived Data"** belongs to the **Change and Synchronization** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module explores how Java accesses document, key-value, wide-column, and graph NoSQL stores via MongoDB, Redis, Cassandra, and Neo4j; it evaluates indexing, consistency, transactions, scalability, and error handling. The focus of this lesson is **verifying and recovering derived data when the synchronization pipeline encounters failures**, without assuming the stores form a single distributed transaction.
 
-**Mục tiêu học tập:**
+**Learning Objectives:**
 
-1. Phân biệt **source of truth**, projection, cache, event log, replica và backup.
-2. Phân loại **missing, stale, mismatched, extra, ahead, duplicate, schema drift** và trạng thái chưa đủ bằng chứng.
-3. Thiết kế identity, `sourceVersion`, canonical digest, schema version, coverage và watermark.
-4. Phân biệt drift thật với eventual consistency/consumer lag trong thời gian cho phép.
-5. Đối soát bằng keyset/partition, counts, hashes và đối chiếu từng key.
-6. Sửa lỗi bằng idempotent reapply, backfill hoặc rebuild từ snapshot + CDC không để mất khoảng cập nhật.
-7. Xử lý deletion/tombstone, thứ tự sự kiện, retry và race với writers mới.
-8. Viết Java worker, kiểm thử fault injection, giám sát SLO và runbook.
+1. Distinguish **source of truth**, projection, cache, event log, replica, and backup.
+2. Classify **missing, stale, mismatched, extra, ahead, duplicate, schema drift**, and states with insufficient evidence.
+3. Design identity, `sourceVersion`, canonical digest, schema version, coverage, and watermarks.
+4. Distinguish genuine drift from eventual consistency/consumer lag within an acceptable timeframe.
+5. Reconcile using keysets/partitions, counts, hashes, and per-key comparisons.
+6. Remediate using idempotent reapply, backfill, or rebuild from snapshot + CDC without losing update windows.
+7. Handle deletions/tombstones, event ordering, retries, and races with new writers.
+8. Write Java workers, test fault injection, monitor SLOs, and author runbooks.
 
-**Nguyên tắc chính:** dữ liệu dẫn xuất phải trả lời được câu hỏi **“Được tạo từ nguồn nào, phiên bản nào, theo logic nào, đã bao phủ đến đâu, và bằng chứng nào cho thấy nó đúng?”**.
+**Core Principle:** derived data must be able to answer the question: **"From which source, which version, by what logic was it produced, how far has it covered, and what evidence shows it is accurate?"**
 
-## 2. Các loại dữ liệu không có cùng trách nhiệm
+## 2. Different Data Types Do Not Share the Same Responsibilities
 
-| Loại | Chức năng | Đối soát thế nào? |
+| Type | Function | How to Reconcile? |
 | --- | --- | --- |
-| **Authoritative store** | Quyết định trạng thái của một thực thể/trường thuộc phạm vi sở hữu | Là phía chuẩn trong **ownership contract** |
-| **Materialized projection** | Trạng thái tính từ nguồn, lưu để phục vụ một access pattern | So những fields/relations được hứa trong projection |
-| **Cache Redis** | Dữ liệu có thể bị TTL/eviction, refill khi cần | Cache miss thường bình thường; kiểm tra entry **đang tồn tại** |
-| **Search index** | Tài liệu được project và lập chỉ mục | So membership, indexed fields, version, schema |
-| **Event log/outbox** | Dòng thay đổi để replay/lan truyền | So offset, sequence, gap, delivery và retention |
-| **Replica cùng database** | Sao chép dữ liệu theo cơ chế replication của DB | Xem read concern/consistency, replication lag, repair của DB |
-| **Backup/Cold archive** | Bằng chứng khôi phục tại mốc nhất định | Không phải read model luôn mới |
-| **Analytical rollup** | Tổng hợp theo bucket/dimensions | So count/sum/coverage, không so raw từng record 1:1 |
+| **Authoritative store** | Decides the state of an entity/field within its scope of ownership | Acts as the ground truth in the **ownership contract** |
+| **Materialized projection** | State computed from the source, stored to serve a specific access pattern | Compare the fields/relations promised in the projection |
+| **Redis cache** | Data subject to TTL/eviction, refilled as needed | Cache misses are usually normal; verify **existing** entries |
+| **Search index** | Documents projected and indexed | Compare membership, indexed fields, version, schema |
+| **Event log/outbox** | Stream of changes for replay/propagation | Compare offset, sequence, gaps, delivery, and retention |
+| **Same-database replica** | Replicates data via the DB's native replication mechanism | Check read concern/consistency, replication lag, and DB repair |
+| **Backup/Cold archive** | Recovery evidence at a point in time | Not a continuously up-to-date read model |
+| **Analytical rollup** | Aggregated by buckets/dimensions | Compare count/sum/coverage, not 1:1 raw records |
 
-Một tổ chức có thể có **nhiều authoritative stores theo trường hoặc aggregate**: MongoDB sở hữu `Shipment.status`, trong khi Neo4j sở hữu `Route.capacity` do một hệ thống khác cập nhật. Không được chọn “MongoDB luôn đúng cho tất cả fields” nếu ownership chưa được định nghĩa.
+An organization may have **multiple authoritative stores per field or aggregate**: MongoDB owns `Shipment.status`, whereas Neo4j owns `Route.capacity` updated by another system. Do not assume "MongoDB is always right for all fields" if ownership has not been defined.
 
-### 2.1. Projection không phải bản sao đầy đủ
+### 2.1. A Projection Is Not a Full Copy
 
-Nếu Neo4j chỉ cần `shipmentId`, `currentHubId` và relationships, nó không cần sao chép `recipientPhone` hoặc payment details từ MongoDB. So toàn bộ BSON document với Neo4j properties vừa tạo false positives vừa tăng rủi ro lộ PII.
+If Neo4j only needs `shipmentId`, `currentHubId`, and relationships, it does not need to copy `recipientPhone` or payment details from MongoDB. Comparing an entire BSON document against Neo4j properties both generates false positives and increases PII exposure risk.
 
-Đối soát cần **projection contract** quy định fields, transformations, eligibility, uniqueness, schema version và quyền truy cập.
+Reconciliation requires a **projection contract** specifying fields, transformations, eligibility, uniqueness, schema version, and access permissions.
 
-### 2.2. Cache miss khác missing projection
+### 2.2. A Cache Miss Is Different from a Missing Projection
 
-Redis TTL/eviction được thiết kế để key có thể không còn; một miss không tự là drift. Một index được giao nhiệm vụ chứa **mọi** shipment đủ điều kiện thì missing sau freshness SLO có thể là sai lệch. Nếu dùng Redis làm một **materialized authoritative read model** chứ không chỉ cache, cần hợp đồng về độ đầy đủ/durability riêng.
+Redis TTL/eviction is designed so keys can disappear; a miss alone is not drift. An index tasked with holding **every** eligible shipment means a missing item beyond the freshness SLO could be drift. If using Redis as a **materialized authoritative read model** rather than just a cache, a separate completeness/durability contract is required.
 
-## 3. Định nghĩa “đúng” trước khi chạy đối soát
+## 3. Define "Correctness" Before Running Reconciliation
 
-Một hợp đồng đối soát cần ghi rõ:
+A reconciliation contract must explicitly state:
 
-1. **Ownership:** ai quyết định giá trị của từng trường?
-2. **Identity:** khóa `tenantId + shipmentId` hay composite key nào bất biến?
-3. **Eligibility:** các bản ghi nào phải xuất hiện ở projection?
-4. **Transformation:** phép tính/mapper nào tạo dữ liệu đích, có deterministic không?
-5. **Ordering:** version tăng theo thực thể, event ID và commit/log position có phạm vi ra sao?
-6. **Deletes:** hard-delete, soft-delete, tombstone, TTL và quyền xóa cá nhân.
-7. **Freshness:** độ trễ/eventual lag được chấp nhận và điều kiện báo lỗi.
-8. **Coverage:** snapshot/manifest, tập partitions, watermark và biên kiểm tra.
-9. **Accuracy:** equality chính xác, subset, tolerance cho float/aggregates.
-10. **Repair authority:** ai được upsert, xóa, rebuild hoặc cutover?
-11. **Security:** giới hạn tenant, fields được phép hash/log, IAM/roles.
-12. **Success evidence:** báo hoàn tất dựa trên invariants nào?
+1. **Ownership:** who determines the value of each field?
+2. **Identity:** is `tenantId + shipmentId` or which composite key immutable?
+3. **Eligibility:** which records must appear in the projection?
+4. **Transformation:** which calculations/mappers produce target data, and are they deterministic?
+5. **Ordering:** how are per-entity increasing versions, event IDs, and commit/log positions scoped?
+6. **Deletes:** hard-delete, soft-delete, tombstone, TTL, and personal data erasure rights.
+7. **Freshness:** acceptable delay/eventual lag and error reporting conditions.
+8. **Coverage:** snapshot/manifest, partition set, watermarks, and verification boundaries.
+9. **Accuracy:** exact equality, subset, tolerance for floats/aggregates.
+10. **Repair authority:** who is permitted to upsert, delete, rebuild, or cut over?
+11. **Security:** tenant boundaries, fields allowed to be hashed/logged, IAM/roles.
+12. **Success evidence:** based on which invariants is completion declared?
 
-Ví dụ mẫu hợp đồng, **không phải cấu hình có sẵn của MongoDB**:
+Example contract template, **not a built-in MongoDB configuration**:
 
 ```yaml
 projection: shipment-search-v3
@@ -89,33 +89,33 @@ repairMode: conditional_upsert
 snapshotRequired: true
 ```
 
-Nếu shipment `ARCHIVED` không thuộc index, đó là **vắng mặt có chủ đích**, không phải lỗi missing.
+If an `ARCHIVED` shipment is absent from the index, that is an **intentional absence**, not a missing error.
 
-## 4. Phân loại sai lệch để chọn phương án đúng
+## 4. Classify Drift to Choose the Right Remediation
 
-| Trạng thái | Ví dụ | Chẩn đoán |
+| Status | Example | Diagnosis |
 | --- | --- | --- |
-| **IN_SYNC** | Cùng sourceVersion/schema/digest | Đúng theo phạm vi bằng chứng |
-| **MISSING** | Source có S-101 nhưng index không có | Kiểm tra eligibility, lag và quyền đọc |
-| **STALE** | Mongo version 18, Neo4j version 15 | Kiểm tra consumer lag, event gap |
-| **CONTENT_MISMATCH** | Cùng version 18 nhưng `currentHubId` khác | Lỗi transform, corruption hoặc schema |
-| **EXTRA/ORPHAN** | Target có S-102, source đã xóa | Cần tombstone/bằng chứng absence trước xóa |
-| **AHEAD** | Target version 21, source đọc version 18 | Nguồn replica trễ, conflict hoặc target lỗi |
+| **IN_SYNC** | Matching sourceVersion/schema/digest | Correct within the scope of evidence |
+| **MISSING** | Source has S-101, index does not | Check eligibility, lag, and read permissions |
+| **STALE** | Mongo version 18, Neo4j version 15 | Check consumer lag, event gaps |
+| **CONTENT_MISMATCH** | Same version 18, different `currentHubId` | Transform bug, corruption, or schema issue |
+| **EXTRA/ORPHAN** | Target has S-102, source deleted it | Need tombstone/absence proof before deletion |
+| **AHEAD** | Target version 21, source reads version 18 | Source replica lag, conflict, or target bug |
 | **SCHEMA_MISMATCH** | Target mapper v2, contract v3 | Migration/rebuild |
-| **DUPLICATE** | Một event tạo nhiều graph nodes | Khóa/constraint/consumer idempotency |
-| **BROKEN_RELATION** | Neo4j edge thiếu endpoint hoặc sai tenant | Projection ordering/schema/authorization |
-| **AGGREGATE_DRIFT** | Hourly count không bằng tổng event hợp lệ | Thiếu, lặp hoặc lọc sai |
-| **UNKNOWN** | Nguồn timeout, không đọc được snapshot | **Không kết luận drift/deletion** |
+| **DUPLICATE** | One event created multiple graph nodes | Key/constraint/consumer idempotency |
+| **BROKEN_RELATION** | Neo4j edge missing endpoint or wrong tenant | Projection ordering/schema/authorization |
+| **AGGREGATE_DRIFT** | Hourly count != sum of valid events | Missing, duplicated, or wrongly filtered events |
+| **UNKNOWN** | Source timeout, snapshot unreadable | **Do not conclude drift/deletion** |
 
-**Không map timeout của MongoDB thành “không có source item” rồi xóa hàng loạt Neo4j/index.** Phải giữ `UNKNOWN` và hoãn sửa cho đến khi có bằng chứng đáng tin.
+**Never map a MongoDB timeout to "source item absent" and mass-delete Neo4j/index records.** Keep it as `UNKNOWN` and defer repair until reliable evidence is available.
 
-### 4.1. Độ trễ tạm thời khác drift bền
+### 4.1. Transient Lag Is Different from Persistent Drift
 
-Nếu một consumer có freshness SLO 120 giây, một projection chậm 5 giây chưa nhất thiết là incident. Dùng watermark, age và trạng thái consumer để phân loại **PENDING_CONVERGENCE**. Nếu quá SLA, đứng mãi ở v15 hoặc cùng version nhưng nội dung sai, cần kiểm tra và sửa.
+If a consumer has a 120-second freshness SLO, a projection lagging by 5 seconds is not necessarily an incident. Use watermark, age, and consumer state to classify **PENDING_CONVERGENCE**. If it exceeds the SLA, remains stuck at v15, or has matching versions with differing content, investigation and repair are needed.
 
-Một lỗi **CONTENT_MISMATCH ở cùng version/schema** là đáng ngờ ngay, không thể chỉ chờ đủ thời gian nếu mọi phép transform đều deterministic.
+A **CONTENT_MISMATCH at the same version/schema** is immediately suspicious; simply waiting longer will not fix it if all transforms are deterministic.
 
-## 5. Một timeline lệch trạng thái giữa MongoDB và Neo4j
+## 5. A State Divergence Timeline Between MongoDB and Neo4j
 
 ```mermaid
 sequenceDiagram
@@ -138,11 +138,11 @@ sequenceDiagram
     N-->>R: Version 18, matching digest
 ```
 
-Bước `R` phải xác định v15 **trong grace period** hay đã quá freshness SLO. Không phát lệnh repair liên tục cho mọi sự kiện đang trên đường đồng bộ. Sau khi repair hoặc consumer tự bắt kịp, **verify lần nữa** thay vì coi việc submit một command là đã khắc phục xong.
+Step `R` must determine whether v15 is **within the grace period** or past the freshness SLO. Do not continuously fire repair commands for every event still in flight. After a repair or once the consumer catches up on its own, **verify again** instead of treating command submission as fixing the issue.
 
-## 6. Lưu provenance và version trên projection
+## 6. Store Provenance and Version on the Projection
 
-Nguồn MongoDB:
+MongoDB source:
 
 ```json
 {
@@ -156,7 +156,7 @@ Nguồn MongoDB:
 }
 ```
 
-Projection cần giữ metadata:
+The projection needs to retain metadata:
 
 ```json
 {
@@ -171,9 +171,9 @@ Projection cần giữ metadata:
 }
 ```
 
-`sourceVersion` tăng theo **mỗi shipment**, không là global ordering. `materializedAt` là thời gian xử lý tại đích, không chứng minh đã áp dụng đầy đủ events. `canonicalDigest` so những trường được phép theo contract, không phải chứng nhận mọi hệ thống đã đúng.
+`sourceVersion` increases **per shipment**, not as a global ordering. `materializedAt` is the processing time at the destination and does not prove all events have been applied. `canonicalDigest` compares permitted fields per the contract, rather than certifying every system is correct.
 
-### 6.1. Version guard ở sink chống event đến ngược thứ tự
+### 6.1. Version Guard at the Sink Prevents Out-of-Order Events
 
 ```text
 Target currently v18; incoming v17  -> stale, ignore/audit
@@ -182,29 +182,28 @@ Target currently v18; incoming v18, different digest -> conflict
 Target currently v18; incoming v19 -> conditional apply, update digest
 ```
 
-Đối với chuyển mapper từ schema v3 sang v4, cùng sourceVersion v18 vẫn có thể tạo digest khác hợp lệ. Vì vậy so thêm `projectionSchemaVersion` và dùng quy trình migration/rebuild riêng; không coi mọi sự kiện cùng sourceVersion là duplicate.
+When transitioning a mapper from schema v3 to v4, the same sourceVersion v18 can legitimately produce a different digest. Therefore, also compare `projectionSchemaVersion` and use a dedicated migration/rebuild procedure; do not treat every event with the same sourceVersion as a duplicate.
 
-### 6.2. Version tốt cần được tạo ở nơi có quyền ghi
+### 6.2. Good Versions Must Be Generated Where Write Authority Resides
 
-Timestamp `updatedAt` có thể trùng, bị lệch clock hoặc được ghi muộn; không nên mặc nhiên dùng làm version ordering. Nên tạo version tăng có điều kiện trong cùng atomic update/transaction phù hợp của source aggregate. Nếu nguồn không có version, cần thiết kế ordering/receipt và giới hạn rõ những gì có thể chứng minh.
+The `updatedAt` timestamp can collide, suffer clock skew, or be written late; it should not be used by default for version ordering. Generate a conditionally incremented version within the same appropriate atomic update/transaction of the source aggregate. If the source lacks a version, design ordering/receipts and clearly bound what can be proven.
 
-Một `sourceVersion` theo entity có thể bỏ qua số nếu coalescing; kiểm tra **thiếu sự kiện** cần sequence/offset ở log hoặc outbox receipts riêng, không dựa duy nhất vào khoảng trống version.
+A per-entity `sourceVersion` may skip numbers if coalescing occurs; checking for **missing events** requires separate log sequences/offsets or outbox receipts, rather than relying solely on version gaps.
 
+## 7. Canonical Digest: Compare Business Semantics, Not Raw JSON
 
-## 7. Canonical digest: so sánh ý nghĩa nghiệp vụ, không so raw JSON
+Computing checksums directly from the source's JSON/BSON string and the target's JSON string often produces false positives because:
 
-Tính checksum trực tiếp từ chuỗi JSON/BSON của nguồn và chuỗi JSON của đích thường sinh sai lệch giả vì:
+- Field order differs despite identical values.
+- `null` and an absent property may carry different semantics.
+- `Decimal128` gets converted to `double`, distorting monetary amounts.
+- Timestamps have differing millisecond or microsecond precision.
+- Unicode has multiple normalization forms.
+- Some arrays have business ordering, while others are merely sets.
+- `materializedAt`, TTL, and correlation IDs change on every rebuild.
+- Neo4j has internal node/relationship IDs that are not stable business keys.
 
-- Thứ tự field khác nhau dù cùng giá trị.
-- `null` và thuộc tính không tồn tại có thể mang ngữ nghĩa khác nhau.
-- `Decimal128` bị chuyển thành `double`, làm sai số tiền.
-- Timestamp có precision milliseconds hay microseconds khác nhau.
-- Unicode có nhiều dạng normalization.
-- Một số arrays có thứ tự nghiệp vụ, một số khác chỉ là sets.
-- `materializedAt`, TTL, correlation ID thay đổi mỗi lần rebuild.
-- Neo4j có node/relationship identity nội bộ không phải business key ổn định.
-
-**Canonicalization** là hàm biến bản ghi hợp lệ thành một chuỗi bytes xác định theo projection contract:
+**Canonicalization** is a function that converts a valid record into a deterministic byte sequence according to the projection contract:
 
 ```text
 Input:
@@ -221,9 +220,9 @@ Digest:
   SHA-256(canonical bytes)
 ```
 
-Các dấu phân cách chỉ mang tính minh họa. Trong triển khai thật, không nối chuỗi có delimiter mà dữ liệu có thể chứa sẵn; dùng serialization xác định với length-prefix/type tags, chuẩn hóa timezone, numeric/Unicode/set ordering và schema version.
+Separators are illustrative only. In a real implementation, do not concatenate strings with delimiters that the data itself might contain; use deterministic serialization with length-prefixes/type tags, timezone normalization, numeric/Unicode/set ordering, and schema version.
 
-### 7.1. Count bằng nhau không chứng minh hai tập bằng nhau
+### 7.1. Equal Counts Do Not Prove Two Sets Are Equal
 
 ```text
 Source keys = {A, B, C}
@@ -234,17 +233,17 @@ D is EXTRA.
 C is MISSING.
 ```
 
-Hai tập có cùng số lượng nhưng sai hai bản ghi. `sum(sourceVersion)` cũng không chứng minh set equality; các lỗi có thể bù nhau.
+Two sets have the same count yet differ by two records. `sum(sourceVersion)` also does not prove set equality; errors can cancel each other out.
 
-Hash/checksum theo partition giúp **ưu tiên tìm vùng nghi ngờ**. Để kết luận chắc hơn cần so key sets, versions, canonical digests hoặc business invariants; với hash bất kỳ vẫn tồn tại xác suất va chạm. Nếu hàm chuẩn hóa sai, source và target cùng chạy hàm sai có thể có digest bằng nhau mà kết quả nghiệp vụ vẫn không đúng.
+Partition-level hashes/checksums help **prioritize finding suspect regions**. To draw firmer conclusions, compare key sets, versions, canonical digests, or business invariants; any hash still carries a collision probability. If the canonicalization function is buggy, running the same buggy function on source and target may yield matching digests even when the business outcome is wrong.
 
-### 7.2. Dữ liệu nhạy cảm và hash
+### 7.2. Sensitive Data and Hashing
 
-Hash thô của email/số điện thoại có entropy thấp có thể bị đoán bằng dictionary attack. Không log digest chứa thông tin giúp suy đoán PII nếu không có kiểm soát. Bảo vệ raw payload, keys, signatures và reports bằng quyền truy cập tối thiểu, retention và encryption phù hợp.
+Raw hashes of emails/phone numbers have low entropy and can be guessed via dictionary attacks. Do not log digests containing information that enables inferring PII without controls. Protect raw payloads, keys, signatures, and reports with least-privilege access, retention, and appropriate encryption.
 
-## 8. Chọn mốc so sánh để không nhầm propagation lag là drift
+## 8. Choose Comparison Points to Avoid Mistaking Propagation Lag for Drift
 
-Một phép so kiểu:
+A comparison like:
 
 ```text
 09:00:00.000 read MongoDB v18
@@ -253,7 +252,7 @@ Một phép so kiểu:
 => compare v18 source vs v18 target
 ```
 
-không phản ánh phiên bản v19 vừa xảy ra. Ngược lại:
+does not reflect the v19 version that just occurred. Conversely:
 
 ```text
 09:00:00.000 read source v19
@@ -261,49 +260,49 @@ không phản ánh phiên bản v19 vừa xảy ra. Ngược lại:
 09:00:00.100 consumer applies v19
 ```
 
-là trạng thái **tạm trễ** hợp lệ nếu SLO cho phép.
+is a valid **transient lag** state if permitted by the SLO.
 
-Một lần đọc ở hai kho khác nhau **không tạo distributed snapshot**. Reconciler phải công bố **scope của kết luận**, ví dụ:
-- “Đúng với source snapshot/manifest `M` tại watermark `W`.”
-- “Projection v18 khác source v19, nhưng age 25s dưới SLO 120s.”
-- “Cùng schema/version nhưng canonical fields khác: mismatch xác nhận.”
-- “Không thể xác minh do source read timeout: UNKNOWN.”
+Reading from two different stores **does not create a distributed snapshot**. The reconciler must state the **scope of its conclusion**, for example:
+- "Matches source snapshot/manifest `M` at watermark `W`."
+- "Projection v18 differs from source v19, but age 25s is under the 120s SLO."
+- "Same schema/version yet canonical fields differ: confirmed mismatch."
+- "Unable to verify due to source read timeout: UNKNOWN."
 
-### 8.1. Watermark có loại và phạm vi khác nhau
+### 8.1. Watermarks Have Different Types and Scopes
 
-| Watermark | Ý nghĩa | Không chứng minh |
+| Watermark | Meaning | Does Not Prove |
 | --- | --- | --- |
-| **Source commit watermark** | Nguồn có những writes đã commit đến vị trí nào | Target đã áp chúng |
-| **Consumer last-fetched** | Consumer đã đọc event nào | Sink effect đã durable |
-| **Consumer last-applied** | Hiệu ứng đã ACK và checkpoint đến vị trí nào | Những streams độc lập cũng đã theo kịp |
-| **Projection published watermark** | Read model công bố đã bao phủ mốc nào | Mọi entity trong toàn hệ có cùng version |
-| **Reconciliation scan watermark** | Job đã kiểm tra/so được đoạn nào | Những records mới sau đó không thể thay đổi |
-| **Aggregate finalization watermark** | Bucket/window đủ điều kiện chốt theo policy | Không có late correction sau đó |
+| **Source commit watermark** | Which committed writes exist on the source up to a position | That the target has applied them |
+| **Consumer last-fetched** | Which event the consumer has read | That the sink effect is durable |
+| **Consumer last-applied** | Which position has had effects ACKed and checkpointed | That independent streams have caught up |
+| **Projection published watermark** | Which point the read model announces it covers | That every entity system-wide has the same version |
+| **Reconciliation scan watermark** | Which segment the job has inspected/compared | That newer records afterward cannot change |
+| **Aggregate finalization watermark** | Window/bucket eligible for sealing per policy | That no late corrections will arrive afterward |
 
-Nếu chỉ lưu `lastFetchedToken`, consumer có thể đã đọc event nhưng crash trước khi ghi Neo4j. Đánh dấu “caught up” theo fetched token là sai. Cần **ACK của sink trước khi ghi durable last-applied token** hoặc transaction/receipt tương đương.
+If only `lastFetchedToken` is persisted, the consumer might read an event and crash before writing to Neo4j. Marking "caught up" based on the fetched token is wrong. Persist a **durable last-applied token only after the sink ACKs** or via an equivalent transaction/receipt.
 
-### 8.2. Không so offset của hai hệ không cùng log
+### 8.2. Do Not Compare Offsets Across Systems Without a Shared Log
 
-MongoDB change stream resume token, Redis Stream ID và Cassandra sequence theo partition không có cùng thước đo trực tiếp. Không lấy số lớn hơn nghĩa là dữ liệu mới hơn trên hệ khác. Cần map qua `sourceEventId` / `sourceVersion` / provenance và **mốc cutover có chứng cứ**.
+A MongoDB change stream resume token, a Redis Stream ID, and a Cassandra per-partition sequence do not share a direct common scale. Never assume a larger number means newer data on another system. Map via `sourceEventId` / `sourceVersion` / provenance and an **evidenced cutover point**.
 
-### 8.3. Đặt grace period theo SLO
+### 8.3. Set Grace Periods Based on SLOs
 
-Ví dụ:
-- Freshness SLO: 120s với phần lớn updates theo phạm vi cam kết.
-- Consumer lag hiện tại: 35s.
-- Reconciler thấy target v17, source v18 với tuổi thay đổi 20s.
+For example:
+- Freshness SLO: 120s for the majority of updates within the committed scope.
+- Current consumer lag: 35s.
+- Reconciler observes target v17, source v18 with change age 20s.
 
-Có thể đánh dấu `PENDING_CONVERGENCE` và kiểm tra lại. Nhưng nếu version đã cũ 30 phút, hoặc cùng version nhưng digest sai, tăng độ ưu tiên repair.
+This can be marked `PENDING_CONVERGENCE` and rechecked later. However, if the version is already 30 minutes stale, or has the same version with a differing digest, escalate repair priority.
 
-SLO **không tự chứng minh** drift chỉ vì quá 120s; trước khi sửa cần kiểm tra nguồn đọc authoritative, eligibility, schema, projection owner và tình trạng CDC. Một consumer đang xử lý cũng có thể cạnh tranh với reconciler, nên sink phải có version guard.
+Exceeding an SLO **does not automatically prove** drift simply because 120s passed; before repairing, check authoritative source reads, eligibility, schema, projection owner, and CDC health. An active consumer may also race with the reconciler, so the sink must enforce a version guard.
 
-## 9. Đối soát hai chiều theo business key: thiếu và thừa đều quan trọng
+## 9. Two-Way Reconciliation by Business Key: Missing and Extra Are Both Important
 
-Chỉ quét source rồi tìm target sẽ phát hiện `MISSING`, `STALE` và `MISMATCH`, nhưng **không phát hiện target-only records**. Muốn tìm `EXTRA/ORPHAN`, phải quét target hoặc có tombstone/manifest authoritative của tập keys được phép.
+Scanning only the source and looking up the target detects `MISSING`, `STALE`, and `MISMATCH`, but **does not detect target-only records**. To find `EXTRA/ORPHAN`, you must scan the target or have an authoritative tombstone/manifest of permitted keys.
 
-### 9.1. Thuật toán merge hai stream đã sắp xếp
+### 9.1. Sorted Two-Stream Merge Algorithm
 
-Giả sử cả source và target có thể trả danh sách keys **theo cùng comparator**, từ các input sets đã được định nghĩa:
+Assume both source and target can return key lists **using the same comparator**, from defined input sets:
 
 ```text
 Source sorted: A, B, C, E, G
@@ -318,7 +317,7 @@ F -> EXTRA on target (verify)
 G -> compare version/digest
 ```
 
-Thuật toán hai con trỏ có chi phí so sánh tuyến tính theo số keys và có thể stream theo page:
+The two-pointer algorithm has linear comparison cost in the number of keys and can stream page by page:
 
 ```text
 while sourceNext or targetNext:
@@ -331,59 +330,59 @@ while sourceNext or targetNext:
       advance both
 ```
 
-**Điều kiện:** cả hai streams phải được sắp xếp bằng **cùng comparator/collation**, key là duy nhất và có giới hạn partition/manifest. Java `String.compareTo` có thể khác MongoDB collation hoặc Cypher ordering nếu dùng locale/case-insensitive index; phải normalize keys trong cùng contract.
+**Preconditions:** both streams must be sorted using **the same comparator/collation**, keys must be unique, and partition/manifest bounds must be fixed. Java `String.compareTo` may differ from MongoDB collation or Cypher ordering if locale/case-insensitive indexes are used; normalize keys within the same contract.
 
-### 9.2. Dataset thay đổi trong khi quét làm sai so sánh
+### 9.2. Dataset Changes During a Scan Skew Comparisons
 
-Nếu Java đọc source page 1 lúc t0, target page 1 lúc t1, source page 2 lúc t2 và có writes đồng thời, merge có thể báo drift giả hoặc bỏ sót. Các lựa chọn:
+If Java reads source page 1 at t0, target page 1 at t1, and source page 2 at t2 amidst concurrent writes, the merge may report false drift or miss items. Options:
 
-- **Immutable source/target generation**: so hai snapshots tương ứng cùng mốc.
-- **Snapshot + committed log barrier**: cố định đầu vào và áp events tới một watermark xác nhận.
-- **Version guard + double-read**: so candidate, rồi đọc lại hai phía và xác minh trước repair.
-- **Eventual convergence audit**: chấp nhận false positives tạm thời, lưu trạng thái pending và quét bổ sung.
+- **Immutable source/target generation**: compare two snapshots corresponding to the same point.
+- **Snapshot + committed log barrier**: freeze the input and apply events up to a confirmed watermark.
+- **Version guard + double-read**: compare candidates, then re-read both sides and verify before repairing.
+- **Eventual convergence audit**: tolerate transient false positives, persist pending state, and run follow-up scans.
 
-Không giả định `Query/Scan` nhiều pages tự có snapshot isolation; cùng một query có pagination không có nghĩa tập được cố định.
+Never assume a multi-page `Query/Scan` automatically provides snapshot isolation; paginating the same query does not guarantee a frozen set.
 
-### 9.3. Keyset pagination thay vì OFFSET sâu
+### 9.3. Keyset Pagination Instead of Deep OFFSET
 
-Với MongoDB, một truy vấn theo composite key bất biến và index phù hợp thường có thể resume bằng `lastKey`. Với Cassandra, cần partition/clustering model. Với Neo4j, dùng business key và index/constraint. Redis `SCAN` không có ordering ổn định hay snapshot và có thể trả trùng: không thể merge như một sorted immutable stream nếu chưa materialize/key-dedup vào một manifest thích hợp.
+With MongoDB, a query by immutable composite key with an appropriate index can typically resume using `lastKey`. With Cassandra, follow the partition/clustering model. With Neo4j, use business keys and indexes/constraints. Redis `SCAN` has no stable ordering or snapshot and can return duplicates: it cannot be merged as a sorted immutable stream without first materializing/key-deduplicating into an appropriate manifest.
 
-Một `lastFetchedKey` **không phải** checkpoint sau repair. Phải lưu `lastVerifiedKey` sau khi đã xử lý/ghi nhận sai lệch của các keys trước đó, kể cả khi job có crash.
+A `lastFetchedKey` **is not** a post-repair checkpoint. Persist `lastVerifiedKey` after processing/recording findings for prior keys, even across job crashes.
 
-## 10. Kiểm tra nhiều mức: từ tín hiệu rẻ đến đối chiếu từng item
+## 10. Multi-Tier Checks: From Cheap Signals to Item-by-Item Comparison
 
-Không phải lúc nào cũng cần đọc toàn bộ raw payload từ mọi store. Có thể thiết kế ba tầng:
+Reading full raw payloads from every store is not always necessary. You can design three tiers:
 
-1. **Health/lag checks**: consumer heartbeat, last-applied watermark, DLQ, backlog, TTL, projection generation và error rate.
-2. **Partition summaries**: số distinct keys, số tombstones, histogram versions, canonical aggregate digest/checksum theo cùng contract.
-3. **Key-level diff**: lấy keys, versions, fields/digests; đối chiếu chi tiết và tạo repair plan cho vùng nghi ngờ.
+1. **Health/lag checks**: consumer heartbeat, last-applied watermark, DLQ, backlog, TTL, projection generation, and error rate.
+2. **Partition summaries**: distinct key counts, tombstone counts, version histograms, and canonical aggregate digests/checksums under the same contract.
+3. **Key-level diff**: fetch keys, versions, fields/digests; compare in detail and generate a repair plan for suspect regions.
 
-Ví dụ chia theo `(tenantId, hash(shipmentId) % 256)` giúp giới hạn mỗi cuộc quét. Nhưng phải áp **cùng hàm hash, serialization, modulus và schema version** ở mọi phía, và không đổi modulus giữa job đang chạy.
+For example, sharding by `(tenantId, hash(shipmentId) % 256)` bounds each scan. However, **the same hash function, serialization, modulus, and schema version** must be applied across all sides, and the modulus must not change mid-job.
 
-### 10.1. Hash tree/Merkle tree hỗ trợ khoanh vùng, không thay semantics
+### 10.1. Hash Trees / Merkle Trees Help Localize, Not Replace Semantics
 
-Một cây hash theo partition có thể so root hash rồi mở rộng nhánh khác nhau để tìm key sai. Điều kiện:
-- Leaf key ổn định và unique.
-- Leaf digest theo canonical projection contract.
-- Cùng tập keys, cùng thứ tự, cùng thế hệ snapshot/cutover.
-- Cách xử lý deletes/eligibility thống nhất.
-- Chấp nhận xác suất va chạm và có verification cần thiết.
+A per-partition hash tree can compare root hashes and drill into differing branches to locate faulty keys. Requirements:
+- Leaf keys are stable and unique.
+- Leaf digests follow the canonical projection contract.
+- Same key set, same ordering, same snapshot/cutover generation.
+- Consistent handling of deletes/eligibility.
+- Accepted collision probability with necessary verification.
 
-Nếu nguồn/đích được quét ở những thời điểm khác nhau, root hash khác có thể chỉ là replication lag, không nhất thiết corruption. Merkle tree không tự biến dữ liệu động thành snapshot.
+If source and target are scanned at different times, differing root hashes may merely indicate replication lag rather than corruption. A Merkle tree does not turn mutable data into a snapshot.
 
-### 10.2. Sampling chỉ phát hiện mẫu lỗi
+### 10.2. Sampling Only Detects Sampled Faults
 
-Kiểm tra ngẫu nhiên 1% items có thể rẻ và hữu ích cho canary, nhưng không chứng minh 99% còn lại đều đúng. Nên kết hợp:
-- Full keyset audit theo lịch.
-- Priority sampling cho tenant/partition có nhiều lỗi.
-- Sample mới được cập nhật, deleted, high-risk business entities.
-- Kiểm tra độc lập những quan hệ/aggregates quan trọng.
+Randomly checking 1% of items is cheap and useful as a canary, yet it does not prove the remaining 99% are accurate. Combine:
+- Scheduled full keyset audits.
+- Priority sampling for error-prone tenants/partitions.
+- Sampling recently updated, deleted, and high-risk business entities.
+- Independent verification of critical relationships/aggregates.
 
-Khi báo cáo, ghi rõ `sampledCoverage` và `fullCoverage`, không gọi sample result là full reconciliation.
+When reporting, explicitly record `sampledCoverage` and `fullCoverage`; never label a sampled result a full reconciliation.
 
-## 11. Audit manifest và checkpoint cho một đợt đối soát
+## 11. Audit Manifest and Checkpoints for a Reconciliation Run
 
-Một đợt đối soát nên có ID và metadata bất biến:
+A reconciliation run should have an immutable ID and metadata:
 
 ```json
 {
@@ -412,23 +411,23 @@ Một đợt đối soát nên có ID và metadata bất biến:
 }
 ```
 
-**Quan trọng:** `sourceWatermark` trong ví dụ là token opaque, không mang nghĩa bất kỳ khi chưa gắn với chính xác source log/pipeline. `targetGeneration` không thể đổi giữa job mà không ghi lại reset/migration.
+**Important:** `sourceWatermark` in the example is an opaque token and holds no meaning until tied to the exact source log/pipeline. `targetGeneration` cannot change mid-job without recording a reset or migration.
 
-Checkpoint cập nhật theo **contiguous verified prefix**, có CAS/version và ownership/fencing; không đánh dấu partition hoàn tất chỉ vì số keys được *fetch* bằng expected count. Có thể audit-only hoặc audit+repair theo policy nhưng phải thể hiện riêng:
-- `SCANNED`: đã đọc.
-- `CLASSIFIED`: đã so sánh hợp lệ.
-- `REPAIR_PLANNED`: đã đề xuất.
-- `REPAIRED`: sink xác nhận đã áp sửa.
-- `VERIFIED`: đọc lại và khớp contract.
-- `COMPLETED`: toàn partition/manifest đạt tiêu chí.
+Checkpoints advance along a **contiguous verified prefix**, with CAS/versioning and ownership/fencing; never mark a partition complete merely because the count of *fetched* keys equals the expected count. You can run audit-only or audit+repair per policy, while tracking stages separately:
+- `SCANNED`: read.
+- `CLASSIFIED`: validly compared.
+- `REPAIR_PLANNED`: proposed.
+- `REPAIRED`: sink confirmed repair applied.
+- `VERIFIED`: read back and matched contract.
+- `COMPLETED`: entire partition/manifest meets criteria.
 
-### 11.1. Không để một job kiểm toán tự trở thành nguồn drift mới
+### 11.1. Never Let an Audit Job Become a New Source of Drift
 
-Một job repair có concurrency lớn có thể tranh chấp với CDC consumer đang cập nhật, gây write amplification hoặc ghi lùi. Cần rate limit/bulkhead theo tenant, compare-and-set ở target, idempotency và policy chỉ repair khi vượt SLO hoặc phát hiện mismatch chắc chắn.
+A high-concurrency repair job can contend with active CDC consumers, causing write amplification or version regressions. Enforce per-tenant rate limits/bulkheads, target compare-and-set, idempotency, and policies that repair only after exceeding SLOs or confirming mismatches.
 
-## 12. Thuật toán repair: cập nhật có điều kiện và đối chiếu sau ghi
+## 12. Repair Algorithm: Conditional Updates and Post-Write Verification
 
-Một quy trình repair cho `S-101`:
+A repair workflow for `S-101`:
 
 ```mermaid
 flowchart TD
@@ -446,9 +445,9 @@ flowchart TD
     I -->|No| K[Recheck newer source and schedule follow-up]
 ```
 
-Không sửa source theo giá trị của projection chỉ vì projection có version lớn hơn; trước hết xác minh nguồn đang đọc đúng consistency/Region và contract ownership.
+Never update the source from a projection's value simply because the projection has a higher version; first verify that the source is being read with the right consistency/Region and ownership contract.
 
-### 12.1. Sửa lặp được mới đủ an toàn khi timeout
+### 12.1. Only Idempotent Repairs Are Safe Under Timeouts
 
 ```text
 Operation ID:
@@ -459,20 +458,19 @@ Attempt 2: same operation, guarded upsert
 Result: one logical projection state, no duplicate graph edges
 ```
 
-Đối với Redis cache `SET` cùng value/version thường lặp được nhưng không được ghi đè bản mới hơn. Đối với Neo4j `MERGE` cần unique constraint và chỉ sửa properties/relations thuộc version phù hợp. Đối với Cassandra, upsert cùng primary key không tự bảo vệ `counter`, TTL reset hoặc timestamp conflict. Với search index, dùng deterministic document ID và external version/compare-and-set nếu engine hỗ trợ đúng semantics.
+For Redis cache, `SET` with the same value/version is typically repeatable, provided it never overwrites a newer version. For Neo4j, `MERGE` requires unique constraints and must update only properties/relations belonging to the matching version. For Cassandra, upserting the same primary key does not automatically protect `counter`s, TTL resets, or timestamp conflicts. For search indexes, use deterministic document IDs and external versioning/compare-and-set if the engine supports exact semantics.
 
-### 12.2. Repair không kết thúc ở “command đã gửi”
+### 12.2. Repair Does Not End at "Command Sent"
 
-Sau khi target ACK, đọc lại theo mức nhất quán phù hợp để kiểm tra version, schema và digest. Nếu một CDC update v19 chạy giữa repair v18, target có thể hợp lệ ở v19; **không ép quay về v18** chỉ vì đó là snapshot của job. Kết luận `VERIFIED` phải ghi lại nguồn/target version nào được so, watermark và liệu có concurrent writes.
+After the target ACKs, read back at an appropriate consistency level to verify version, schema, and digest. If a CDC update v19 executes between v18 repairs, the target may legitimately be at v19; **do not force it back to v18** just because that was the job's snapshot. A `VERIFIED` outcome must log which source/target versions were compared, the watermark, and whether concurrent writes occurred.
 
-### 12.3. Khi thiếu khả năng sửa một phần
+### 12.3. When Partial Repair Falls Short
 
-Một số projections là kết quả **tổng hợp hoặc graph phụ thuộc nhiều entity**. Sửa một node có thể không khôi phục đầy đủ path indexes, counters hoặc aggregate totals. Khi error lan rộng, mapping schema đổi, input log mất history hoặc không thể xác định effects đã áp, **rebuild toàn generation** thường an toàn hơn nhiều lần patch chắp vá.
+Some projections are **aggregates or multi-entity dependent graphs**. Fixing one node may fail to restore path indexes, counters, or aggregate totals. When errors are widespread, mapping schemas change, input logs lose history, or applied effects cannot be determined, a **full-generation rebuild** is usually far safer than piecemeal patches.
 
+## 13. Rebuilding While the Source Is Still Taking Writes: No-Gap Snapshot + CDC
 
-## 13. Rebuild khi nguồn vẫn đang được ghi: snapshot + CDC không để gap
-
-Một cách làm sai:
+An incorrect approach:
 
 ```text
 t0: Begin scanning MongoDB
@@ -482,9 +480,9 @@ t3: Scan finishes without rereading S-101
 t4: Publish new index => index still contains version 17
 ```
 
-Một rebuild **không làm ngừng writes** phải có protocol kết nối dữ liệu snapshot với các thay đổi xảy ra trong khi scan.
+A rebuild **without halting writes** must have a protocol bridging snapshot data with changes that occur during the scan.
 
-### 13.1. Luồng mục tiêu
+### 13.1. Target Flow
 
 ```mermaid
 sequenceDiagram
@@ -504,17 +502,17 @@ sequenceDiagram
     V->>L: Verify last applied watermark W1
 ```
 
-Đây là **hợp đồng kiến trúc**, không phải một method dùng chung cho mọi NoSQL. Để tránh gap cần ít nhất một trong các cơ chế được chứng minh:
+This is an **architectural contract**, not a generic method available across all NoSQL stores. Avoiding gaps requires at least one proven mechanism:
 
-- Snapshot của nguồn có mốc liên kết được với log position.
-- Transactional outbox chứa đầy đủ thay đổi kể từ mốc cutover.
-- Manifest cố định cùng CDC được bắt đầu đủ sớm và giữ history cho backfill.
-- Tạm khóa writers có kiểm soát nếu hệ thống không thể hỗ trợ snapshot + CDC đồng thời.
-- Reconciliation bổ sung có chứng cứ nếu pipeline chỉ có eventual convergence thay vì snapshot chặt.
+- Source snapshot tied to an exact log position.
+- Transactional outbox containing complete changes since the cutover point.
+- Fixed manifest paired with CDC started early enough and retaining history for the backfill duration.
+- Controlled writer pause if the system cannot support concurrent snapshot + CDC.
+- Evidenced follow-up reconciliation if the pipeline only provides eventual convergence instead of tight snapshots.
 
-**Không** quét xong rồi mới mở `watch()` vì writes ở giữa có thể mất; cũng không chỉ mở watch trong RAM rồi tin events được giữ vô hạn. Cần durable token/checkpoint, log retention đủ dài và cách nối chính xác.
+**Do not** finish scanning first and then call `watch()`, as intervening writes can be lost; likewise, do not merely keep watch tokens in RAM assuming events are retained indefinitely. Durable tokens/checkpoints, sufficient log retention, and an exact handoff are required.
 
-### 13.2. Backfill và CDC có thể xử lý cùng key ngược thứ tự
+### 13.2. Backfill and CDC May Process the Same Key Out of Order
 
 ```text
 Backfill reads S-101 version 18
@@ -523,17 +521,17 @@ Delayed backfill attempts version 18
 Result required: retain version 19, never downgrade
 ```
 
-**Version guard tại target** là bắt buộc. Nếu một delete ở v20 đã ghi tombstone, event v19 muộn không được hồi sinh item. Với aggregate phụ thuộc nhiều entities, cần bổ sung logic invariant, không chỉ so version của một item.
+**Target-side version guards** are mandatory. If a delete at v20 recorded a tombstone, a late v19 event must not resurrect the item. For multi-entity aggregates, add invariant verification rather than comparing single-item versions alone.
 
-### 13.3. Không có CDC history thì không thể tuyên bố no-gap
+### 13.3. Without CDC History, No-Gap Cannot Be Claimed
 
-Nếu backfill mất 8 giờ còn oplog/history chỉ đủ giữ 2 giờ tại mức ghi thực tế, token W0 có thể không còn dùng được. Lúc đó phải tăng history retention, giảm thời gian backfill, dùng snapshot/export protocol khác hoặc chạy lại rebuild từ một cutover còn hợp lệ. **Không** tiếp tục từ “now” rồi đánh dấu hoàn tất.
+If backfill takes 8 hours while oplog/history only retains 2 hours under actual write load, token W0 may expire. You must increase history retention, shorten backfill duration, use an alternative snapshot/export protocol, or restart the rebuild from a still-valid cutover. **Never** resume from "now" and mark the rebuild complete.
 
-Nhiều streams/partitions không nhất thiết có một global order có thể so trực tiếp. Watermark phải mô tả nguồn và phạm vi partition, rồi xác nhận tất cả phạm vi trước khi công bố generation mới.
+Multiple streams/partitions do not necessarily share a directly comparable global order. Watermarks must describe the source and partition scope, verifying all scopes before publishing a new generation.
 
-## 14. Shadow rebuild và chuyển generation an toàn
+## 14. Shadow Rebuild and Safe Generation Cutover
 
-Thay vì xóa projection đang phục vụ, tạo một phiên bản mới bên cạnh:
+Instead of deleting the serving projection, create a new version alongside it:
 
 ```text
 Current reads -> shipment_projection_gen7
@@ -548,44 +546,44 @@ Cutover when ready:
   keep gen7 temporarily for rollback
 ```
 
-### 14.1. Quy trình nhiều giai đoạn
+### 14.1. Multi-Phase Process
 
-| Bước | Hành động | Điều kiện trước khi đi tiếp |
+| Step | Action | Gate Before Proceeding |
 | --- | --- | --- |
-| PLAN | Cố định mapper, eligibility, source, schema và budget | Contract + rebuild/generation ID rõ |
-| PREPARE | Tạo generation mới, indexes, constraints, ACL | Schema đích sẵn sàng |
-| BACKFILL | Quét manifest/snapshot, áp idempotent writes | Input coverage, checkpoint và DLQ đủ |
-| CATCH_UP | Replay thay đổi kể từ cutover an toàn | Không lost history, version/tombstone đúng |
-| VERIFY | So membership/fields/hash/relations/aggregates | Audit đạt tiêu chí, unknown được xử lý |
-| CUTOVER | Chuyển alias/router/version pointer | Phương thức chuyển có atomicity và rollback được xác minh |
-| OBSERVE | Giám sát canary, latency, correctness | SLO đạt, có rollback window |
-| RETIRE | Thu hồi generation cũ theo policy | Không còn client dùng, backup/privacy được kiểm soát |
+| PLAN | Lock mapper, eligibility, source, schema, and budget | Clear contract + rebuild/generation ID |
+| PREPARE | Provision new generation, indexes, constraints, ACLs | Target schema ready |
+| BACKFILL | Scan manifest/snapshot, apply idempotent writes | Sufficient input coverage, checkpoints, and DLQ |
+| CATCH_UP | Replay changes since safe cutover | No lost history; versions/tombstones accurate |
+| VERIFY | Compare membership/fields/hashes/relations/aggregates | Audit meets criteria; unknowns resolved |
+| CUTOVER | Switch alias/router/version pointer | Cutover atomicity and rollback verified |
+| OBSERVE | Monitor canary, latency, correctness | SLO met, rollback window active |
+| RETIRE | Decommission old generation per policy | No remaining clients; backups/privacy controlled |
 
-Một alias switch chỉ atomic **trong phạm vi cơ chế routing đó**; nếu nhiều Java services cache config hoặc dùng nhiều endpoints, phải thiết kế rollout/compatibility để không trộn gen7/gen8.
+An alias switch is atomic **only within that routing mechanism**; if multiple Java services cache configs or connect to multiple endpoints, design rollout/compatibility so gen7 and gen8 are never mixed unintentionally.
 
-### 14.2. Mapper v2/v3 và rollback
+### 14.2. Mapper v2/v3 and Rollback
 
-Đổi schema đích cần bảo đảm readers đang chạy hiểu cả version mới; có thể triển khai dual-read/dual-write tạm thời. Giữ old generation để rollback nhưng không giả định old generation tự theo kịp writes mới sau cutover. Nếu rollback, có thể phải replay CDC cho gen cũ hoặc định nghĩa chế độ read-only tạm thời.
+Changing target schemas requires ensuring active readers understand the new version; temporary dual-read/dual-write may be needed. Keep the old generation for rollback, but do not assume it automatically tracks new writes post-cutover. On rollback, replaying CDC to the old generation or entering a temporary read-only mode may be necessary.
 
-### 14.3. Điều kiện cutover không chỉ là count
+### 14.3. Cutover Gates Go Beyond Row Counts
 
-- Tất cả partitions/manifest có coverage hoàn chỉnh.
-- Source và target key set phù hợp eligibility.
-- Version/schema/digest được kiểm chứng theo mức đã cam kết.
-- Deletes/tombstones đã được áp.
-- Consumer last-applied watermark đáp ứng cutover SLO.
-- Không còn DLQ/UNKNOWN chưa xử lý ngoài chính sách.
-- Neo4j relationships và aggregate invariants đúng.
-- Performance/latency, tenant isolation và resource quotas đạt.
-- Có rollback/RPO/RTO rõ ràng.
+- All partitions/manifests have complete coverage.
+- Source and target key sets match eligibility.
+- Versions/schemas/digests are verified to the committed tier.
+- Deletes/tombstones have been applied.
+- Consumer last-applied watermark meets the cutover SLO.
+- No unresolved DLQ/UNKNOWN items outside policy.
+- Neo4j relationships and aggregate invariants are accurate.
+- Performance/latency, tenant isolation, and resource quotas are satisfied.
+- Rollback/RPO/RTO procedures are clear.
 
-Nếu input đã bị TTL xóa và không còn archive, phải ghi nhận **phạm vi không thể rebuild**; không phát biểu dữ liệu có thể tái tạo hoàn toàn từ một bản tổng hợp bị mất fields.
+If inputs were deleted by TTL and no archive remains, record the **unrebuildable scope**; never claim data can be fully reconstructed from an aggregate missing raw fields.
 
-## 15. Xóa dữ liệu: tombstone, TTL và ngăn hồi sinh bản cũ
+## 15. Deleting Data: Tombstones, TTL, and Preventing Zombie Resurrection
 
-Nguồn có thể xóa theo nhiều cách: soft-delete có `sourceVersion`, hard-delete, chuyển trạng thái làm mất eligibility, TTL, hoặc privacy erasure. Projection phải có một contract riêng cho từng kiểu.
+Sources can delete in multiple ways: soft-delete with `sourceVersion`, hard-delete, status transitions losing eligibility, TTL expiration, or privacy erasure. Projections need explicit contracts for each.
 
-### 15.1. Chống tái tạo dữ liệu đã xóa
+### 15.1. Preventing Deleted Data from Being Recreated
 
 ```text
 v19: S-101 status DELIVERED
@@ -594,33 +592,33 @@ v19: Delayed event arrives
 Correct: do not recreate S-101 from v19
 ```
 
-Nếu target xóa vật lý ngay và quên version v20, replay v19 có thể `upsert` lại. Giữ minimal tombstone/negative receipt với version hoặc generation đủ lâu để chặn replay; tối thiểu là **dài hơn cửa sổ event có thể được phát lại**, hoặc dùng phương pháp rebuild/source version check khác.
+If the target deletes physically immediately and forgets v20, replaying v19 can `upsert` the record back. Keep a minimal tombstone/negative receipt with version or generation long enough to block replay—at minimum **longer than the possible event replay window**, or rely on another rebuild/source-version verification mechanism.
 
-Nếu business key có thể được tái sử dụng, thêm `incarnationId` hoặc domain epoch để phân biệt thực thể cũ với thực thể mới, không so version xuyên hai vòng đời khác nhau.
+If business keys can be reused, add an `incarnationId` or domain epoch to distinguish old entities from new ones, never comparing versions across two separate lifecycles.
 
-### 15.2. Xóa extra cần bằng chứng authoritative
+### 15.2. Deleting Extras Requires Authoritative Proof
 
-Target có `S-102` còn một lần source read trả empty. Trước khi xóa:
-1. Xác nhận source read thành công trên đúng tenant/Region/read concern.
-2. Kiểm tra nguồn đã thật sự xóa hoặc bản ghi không còn eligibility.
-3. Kiểm tra tombstone/manifest và khả năng source read đang stale.
-4. Không có write source mới hơn làm target v19 vẫn hợp lệ.
-5. Dùng conditional delete theo target version/generation.
-6. Ghi audit và đọc lại xác minh.
+Target has `S-102` while a single source read returned empty. Before deleting:
+1. Confirm the source read succeeded against the right tenant/Region/read concern.
+2. Verify the source genuinely deleted it or the record lost eligibility.
+3. Check tombstones/manifests and whether the source read might be stale.
+4. Ensure no newer source write makes target v19 valid.
+5. Execute a conditional delete scoped by target version/generation.
+6. Write an audit record and read back to verify.
 
-**Không** biến source timeout hoặc lỗi permission thành câu lệnh xóa target.
+**Never** turn a source timeout or permission error into a target delete statement.
 
-### 15.3. TTL không có semantics giống nhau giữa các kho
+### 15.3. TTL Semantics Differ Across Stores
 
-MongoDB TTL xóa bất đồng bộ; Redis TTL/eviction khiến cache miss có thể bình thường; Cassandra TTL tạo tombstones và có yêu cầu repair/compaction; Neo4j thường cần workflow xóa graph có chủ đích. Không giả định mọi TTL đều sinh ra một domain event đầy đủ qua CDC. Với dữ liệu cần privacy deletion, phải xem cả backup, indexes, caches, graph, exports và derived aggregates theo policy.
+MongoDB TTL deletes asynchronously; Redis TTL/eviction makes cache misses normal; Cassandra TTL creates tombstones requiring repair/compaction; Neo4j usually requires explicit graph deletion workflows. Do not assume every TTL triggers a complete domain event over CDC. For privacy-erasure data, inspect backups, indexes, caches, graphs, exports, and derived aggregates per policy.
 
-## 16. MongoDB: nguồn, Change Streams và point-in-time concerns
+## 16. MongoDB: Source, Change Streams, and Point-in-Time Concerns
 
-MongoDB phù hợp làm authoritative document store khi ownership rõ. Reconciler thường dùng composite identity `(tenantId, shipmentId)`, `sourceVersion` được cập nhật atomically, index phục vụ keyset và Change Streams/outbox để bắt cập nhật.
+MongoDB fits well as an authoritative document store when ownership is clear. Reconcilers commonly rely on composite identities `(tenantId, shipmentId)`, atomically updated `sourceVersion`, indexes supporting keyset scans, and Change Streams/outbox to capture updates.
 
-### 16.1. Java đọc một page có keyset
+### 16.1. Reading a Keyset Page in Java
 
-Giả định `shipmentId` bất biến, duy nhất trong tenant, có index `(tenantId, shipmentId)` với collation tương thích và source input manifest đã xác định.
+Assuming `shipmentId` is immutable and unique within a tenant, backed by a `(tenantId, shipmentId)` index with matching collation and a defined source input manifest.
 
 ```java
 import java.util.ArrayList;
@@ -668,17 +666,17 @@ final class MongoPageReader {
 }
 ```
 
-Đây chỉ là **page reader**, không là snapshot nhiều trang. Concurrent writes/backdated inserts có thể gây missing nếu không có manifest/CDC handoff hoặc reconciliation bổ sung.
+This is strictly a **page reader**, not a multi-page snapshot. Concurrent writes or backdated inserts can cause misses without a manifest/CDC handoff or follow-up reconciliation.
 
-### 16.2. MongoDB change-stream token không phải cursor có thể dùng vô hạn
+### 16.2. MongoDB Change-Stream Tokens Are Not Indefinitely Usable Cursors
 
-Theo tài liệu MongoDB:
-- `resumeAfter` tiếp tục sau event token khi history còn.
-- `startAfter` phục vụ trường hợp sau `invalidate` theo điều kiện của API.
-- Pipeline/options khi resume cần đồng nhất; thay có thể gây unpredictable behavior.
-- Oplog phải giữ đủ history, nếu không sẽ có gap/không resume được.
-- Token opaque; không tự cộng số hoặc suy ý nghĩa.
-- Driver có thể auto-resume một số lỗi; business `lastAppliedToken` chỉ ghi **sau khi sink ACK**.
+Per MongoDB documentation:
+- `resumeAfter` resumes after an event token while history remains.
+- `startAfter` handles resuming after `invalidate` per API conditions.
+- Pipeline/options upon resume must match; altering them can cause unpredictable behavior.
+- The oplog must retain sufficient history; otherwise gaps/unresumable errors occur.
+- Tokens are opaque; do not increment or parse meaning into them.
+- Drivers may auto-resume certain errors; business `lastAppliedToken` must be persisted **only after sink ACK**.
 
 ```text
 Event E18, token T18
@@ -688,24 +686,23 @@ Event E18, token T18
   -> restart with resumeAfter(T18)
 ```
 
-Nếu lưu token trước khi apply E18, crash có thể bỏ qua event. Nếu apply trước token, crash có thể replay E18: sink cần idempotent. Nếu token đã hết history, phải chạy rebuild/backfill theo cutover mới.
+Saving the token before applying E18 risks skipping the event on crash. Applying before saving the token may replay E18 on crash: the sink must be idempotent. If the token falls out of history, run a rebuild/backfill from a new cutover.
 
-### 16.3. Cẩn trọng với `fullDocument` và update lookup
+### 16.3. Be Careful with `fullDocument` and Update Lookup
 
-Một change event có thể được enrich bằng lookup tài liệu hiện hành; với writes cạnh tranh, dữ liệu lookup không nhất thiết là snapshot tại chính thời điểm **mỗi** event. Nếu cần final state, fetch source authoritative theo key rồi version-guard; nếu cần lịch sử thay đổi chính xác, sử dụng event payload/outbox hoặc pre/post-images theo cấu hình hỗ trợ. Không ghi change token của một event trước khi toàn bộ effect mà pipeline cam kết được áp.
+A change event may be enriched by looking up the current document; under concurrent writes, the looked-up data is not guaranteed to reflect the snapshot at **each** event's exact instant. If final state is needed, fetch the authoritative source by key and version-guard; if exact change history is required, use event payloads/outbox or pre/post-images where supported by configuration. Do not persist an event's change token until all effects promised by the pipeline are applied.
 
-### 16.4. MongoDB `bulkWrite` có partial failures
+### 16.4. MongoDB `bulkWrite` Can Have Partial Failures
 
-Dùng deterministic target ID, unique constraints và conditional version updates. Một unordered bulk có thể thành công ở nhiều rows và lỗi ở những rows khác; checkpoint chỉ tiến qua **prefix đã xử lý/được xác minh** hoặc qua chunk khi tất cả operations của chunk được ACK. Nếu ACK bị mất, readback target version/digest rồi retry cùng operation identity.
+Use deterministic target IDs, unique constraints, and conditional version updates. An unordered bulk operation may succeed on some rows and fail on others; checkpoints may only advance past the **verified/processed prefix** or per chunk once all operations in the chunk are ACKed. If an ACK is lost, read back the target version/digest and retry with the same operation identity.
 
+## 17. Redis: Cache Drift Differs from Lost Data in Streams
 
-## 17. Redis: cache drift khác mất dữ liệu từ Streams
+Redis can serve two distinct roles in the same system: a **state cache** or an **event source via Redis Streams**. They require separate reconciliation strategies.
 
-Redis có thể đóng hai vai trò khác nhau trong cùng hệ thống: **cache trạng thái** hoặc **nguồn sự kiện dùng Redis Streams**. Cần đối soát khác nhau.
+### 17.1. Redis Cache: Checking Existing Entries and Refill Rules
 
-### 17.1. Cache Redis: kiểm tra entry tồn tại và cách refill
-
-Một cache value có thể chứa:
+A cache value might store:
 
 ```json
 {
@@ -717,25 +714,25 @@ Một cache value có thể chứa:
 }
 ```
 
-Khi cache hit, nếu đã có source version cần tối thiểu, Java có thể từ chối cache stale và đọc authoritative source. Cache miss **không phải MISSING projection** nếu TTL/eviction được cho phép.
+On a cache hit, if a minimum required source version is known, Java can reject a stale cache entry and read the authoritative source. A cache miss **is not a MISSING projection** when TTL/eviction is allowed.
 
-Chính sách:
-- Namespace cache keys theo tenant và schema/generation.
-- Dùng version/TTL để không serve dữ liệu quá cũ.
-- Invalidate bằng event hoặc cache-aside tùy hợp đồng.
-- Khi source cập nhật v19, một invalidation event v18 đến muộn không được xóa cache mới hoặc tái ghi v18.
-- Nếu chỉ `SET` với cùng value thì có thể idempotent, nhưng **không** nếu version cũ overwrite version mới.
-- Không lưu checkpoint bền của CDC chỉ trong một key dễ eviction/trimming, trừ khi đã thiết kế đầy đủ durability/RPO.
+Policies:
+- Namespace cache keys by tenant and schema/generation.
+- Use version/TTL to prevent serving excessively stale data.
+- Invalidate by event or cache-aside depending on the contract.
+- When the source updates to v19, a late v18 invalidation event must neither delete the newer cache entry nor overwrite it with v18.
+- Simple `SET` with the same value can be idempotent, yet **not** if an older version overwrites a newer version.
+- Never store durable CDC checkpoints solely in a key subject to eviction/trimming unless durability/RPO is fully engineered.
 
-### 17.2. Redis `SCAN` không tạo snapshot và có thể trả duplicate
+### 17.2. Redis `SCAN` Does Not Create Snapshots and May Return Duplicates
 
-Redis `SCAN` incremental thuận tiện để kiểm tra keyspace nhưng có hạn chế chính thức:
+Incremental Redis `SCAN` is convenient for inspecting keyspaces, with official caveats:
 
-- Một key có thể được trả **nhiều lần**.
-- Một lần `SCAN` có thể trả **0 keys** dù cursor tiếp theo chưa bằng 0.
-- `COUNT` là **hint**.
-- Key thêm/xóa trong quá trình scan có thể xuất hiện hoặc không; không phải một snapshot.
-- Nếu keyspace liên tục tăng, có thể không có bound thực tế để kết thúc một iteration.
+- A key may be returned **multiple times**.
+- A `SCAN` call may return **0 keys** even when the next cursor is non-zero.
+- `COUNT` is a **hint**.
+- Keys added or removed mid-scan may or may not appear; it is not a snapshot.
+- If the keyspace keeps growing, iteration may have no practical termination bound.
 
 ```text
 SCAN 0 MATCH tracking:* COUNT 100
@@ -746,15 +743,15 @@ SCAN 510 MATCH tracking:* COUNT 100
  -> cursor 0, keys [C, D]  // C can repeat
 ```
 
-Do đó không dùng số khóa `SCAN` thấy được làm bằng chứng tuyệt đối “Redis đã chứa đủ source”. Nếu thật sự cần đối soát chính xác tập key **cache bắt buộc thường trú**, trước hết phải tạo inventory/manifest theo contract và kiểm soát writers/eviction tương ứng.
+Therefore, never use the number of keys observed via `SCAN` as absolute proof that "Redis contains the entire source." If you truly need exact reconciliation of a **mandatory resident key set**, first build an inventory/manifest per contract and control writers/eviction accordingly.
 
-### 17.3. Redis Streams: pending và ACK thuộc workflow đồng bộ
+### 17.3. Redis Streams: Pending Entries and ACKs Belong to the Sync Workflow
 
-Với Redis Streams consumer group:
-- `XREADGROUP` giao event cho consumer; event chưa `XACK` nằm ở pending entries list (PEL).
-- `XPENDING` hỗ trợ kiểm tra backlog pending.
-- `XAUTOCLAIM` có thể reclaim idle pending events sau worker crash.
-- `XACK` chỉ nên thực hiện **sau khi sink effect bền**, trừ khi ownership đã được bàn giao an toàn cho hệ bền khác.
+With a Redis Streams consumer group:
+- `XREADGROUP` delivers events to consumers; un-`XACK`ed events remain in the pending entries list (PEL).
+- `XPENDING` helps inspect the pending backlog.
+- `XAUTOCLAIM` can reclaim idle pending events after a worker crash.
+- `XACK` should only execute **after the sink effect is durable**, unless ownership has been safely handed off to another durable store.
 
 ```text
 Read event E18
@@ -767,27 +764,27 @@ Crash after sink, before XACK:
  -> target must stay logically identical
 ```
 
-Nếu stream bị `XTRIM` hoặc xóa quá sớm, pending entry có thể không còn payload để replay. Redis 8.2 bổ sung các lựa chọn `KEEPREF/DELREF/ACKED` cho nhiều thao tác xóa/trim; **không áp giả định cùng behavior cho mọi Redis release**. Retention của event phải đủ dài hơn worst-case downtime/backfill/reconciliation, không chỉ thời gian consumer xử lý bình thường.
+If a stream is trimmed via `XTRIM` or deleted too early, pending entries may lose their payloads for replay. Redis 8.2 added `KEEPREF/DELREF/ACKED` options across deletion/trimming operations; **do not assume identical behavior across all Redis releases**. Event retention must exceed worst-case downtime/backfill/reconciliation duration, not just normal consumer processing time.
 
-## 18. Cassandra: anti-entropy giữa replicas không sửa read model ứng dụng
+## 18. Cassandra: Intra-Replica Anti-Entropy Does Not Fix Application Read Models
 
-Cassandra có cơ chế repair **bên trong cluster** nhằm đồng bộ replica data thuộc cùng token ranges. Theo tài liệu Apache Cassandra, `nodetool repair` dùng đối chiếu datasets (Merkle trees), stream differences giữa replica; hints là best-effort và không thay repair.
+Cassandra includes **intra-cluster** repair mechanisms to synchronize replica data within token ranges. Per Apache Cassandra documentation, `nodetool repair` compares datasets (Merkle trees) and streams differences among replicas; hints are best-effort and do not replace repair.
 
-**Nhưng `nodetool repair` không biết gì về một Neo4j projection, Redis cache hay search index do Java consumer xây từ Cassandra.**
+**Yet `nodetool repair` knows nothing about a Neo4j projection, Redis cache, or search index built by a Java consumer from Cassandra.**
 
-| Cơ chế | Phạm vi | Không xử lý được |
+| Mechanism | Scope | Cannot Handle |
 | --- | --- | --- |
-| Cassandra read/write consistency level | Visibility/durability theo yêu cầu trong cluster Cassandra | Projection MongoDB/Neo4j chậm |
-| Hints | Hỗ trợ thông báo missed writes cho replica | Không bảo đảm 100%, không thay repair |
-| `nodetool repair` | Anti-entropy giữa Cassandra replicas/token ranges | Sai mapper Java, mất outbox event ngoài cluster |
-| Application reconciliation | So Cassandra authoritative rows với derived model | Không sửa inconsistency nội bộ replica nếu nguồn đọc chưa đáng tin |
-| CDC/outbox consumer | Phát sự kiện sang projection | Không tự chứng minh completeness nếu mất/retained log thiếu |
+| Cassandra read/write consistency level | Requested visibility/durability inside the Cassandra cluster | Lagging MongoDB/Neo4j projections |
+| Hints | Assists delivering missed writes to replicas | Not 100% guaranteed, does not replace repair |
+| `nodetool repair` | Anti-entropy across Cassandra replicas/token ranges | Buggy Java mappers, lost external outbox events |
+| Application reconciliation | Compares Cassandra authoritative rows against derived models | Cannot fix internal replica inconsistency if source reads are untrustworthy |
+| CDC/outbox consumer | Emits events to projections | Cannot prove completeness if retained logs lack history |
 
-Cần đảm bảo đọc source ở consistency level phù hợp và hiểu TTL/tombstones trước khi dùng nó làm phía chuẩn. Nếu replica có bất đồng do chưa được repair hoặc đọc với CL không phù hợp, Java reconciler có thể tạo false drift.
+Ensure source reads use an appropriate consistency level and understand TTLs/tombstones before treating Cassandra as the ground truth. If replicas diverge due to missed repairs or weak consistency levels, the Java reconciler may report false drift.
 
-### 18.1. Duyệt theo partition/clustering key thay vì “quét mọi row”
+### 18.1. Iterate by Partition/Clustering Key Rather Than "Scanning Every Row"
 
-Giả sử lịch sử kiện hàng:
+Suppose scan event history is modeled as:
 
 ```sql
 CREATE TABLE scan_events_by_shipment (
@@ -801,7 +798,7 @@ CREATE TABLE scan_events_by_shipment (
 ) WITH CLUSTERING ORDER BY (sequence_no ASC);
 ```
 
-Query trong partition đã xác định:
+Querying within a known partition:
 
 ```sql
 SELECT sequence_no, event_id, event_type, source_version
@@ -813,23 +810,23 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Để duyệt **tất cả shipments**, cần một manifest các `(tenantId, shipmentId)` từ nguồn authoritative, hoặc một pipeline/bảng lookup được duy trì đúng contract. Cassandra không phải SQL analytics DB cho mọi `WHERE` không có partition key. `PagingState` của Java driver gắn với cùng query/params, không tự là business checkpoint hay snapshot.
+To iterate **all shipments**, you need a manifest of `(tenantId, shipmentId)` from an authoritative source, or a pipeline/lookup table maintained under contract. Cassandra is not a general SQL analytics DB for arbitrary `WHERE` clauses lacking a partition key. The Java driver's `PagingState` is bound to the exact query/params and is not itself a business checkpoint or snapshot.
 
-### 18.2. Tombstone và thao tác replay
+### 18.2. Tombstones and Replay Operations
 
-Một record Cassandra có thể TTL hết, tạo tombstone; nếu repair/compaction và `gc_grace_seconds` không được quản lý đúng theo topology, có rủi ro deleted data xuất hiện trở lại trong những failure scenarios. Đừng nghĩ “đã chạy repair một node” nghĩa là toàn cluster và projection bên ngoài đều hoàn tất. Nếu cần idempotency, tránh dùng `COUNTER` update để apply lại cùng event nếu không có receipt/transaction semantics đúng.
+A Cassandra record can expire via TTL, creating a tombstone; if repair/compaction and `gc_grace_seconds` are not managed properly for the topology, deleted data risks resurfacing in certain failure scenarios. Do not assume "running repair on one node" completes the whole cluster or external projections. When idempotency is required, avoid using `COUNTER` updates to replay the same event without proper receipt/transaction semantics.
 
-### 18.3. Projection aggregate từ Cassandra
+### 18.3. Aggregating Projections from Cassandra
 
-Một shipment có 100 scan events; Neo4j chỉ giữ `lastHub`. Khi scan events bị xử lý đảo thứ tự, việc chọn “event mới đến gần nhất” có thể sai nếu event-time/sequence khác ingest order. Dùng stable sequence và domain tie-breaker để tính lastHub, rồi persist `sourceVersion/sequence`. Nếu một sự kiện cũ được backfill, phải bảo vệ projection khỏi ghi lùi.
+A shipment has 100 scan events; Neo4j only retains `lastHub`. When scan events arrive out of order, picking the "most recently arrived event" can be wrong if event-time/sequence differs from ingest order. Use a stable sequence and deterministic domain tie-breaker to compute `lastHub`, then persist `sourceVersion/sequence`. If older events are backfilled, protect the projection from downgrades.
 
-## 19. Neo4j: kiểm tra cả nodes, relationships và tính toàn vẹn đồ thị
+## 19. Neo4j: Verify Nodes, Relationships, and Graph Integrity
 
-Một graph projection có thể có đúng số node nhưng thiếu edges hoặc chứa relationship nối sai tenant. Vì vậy không thể chỉ so `count(:Shipment)`.
+A graph projection can have the right number of nodes while missing edges or containing cross-tenant relationships. Thus, comparing `count(:Shipment)` alone is insufficient.
 
-**Business identity** nên là tổ hợp `tenantId + shipmentId` và có constraint thích hợp, không lưu Neo4j internal node ID làm khóa bền qua restore/migration.
+**Business identity** should combine `tenantId + shipmentId` with an appropriate constraint; never store Neo4j internal node IDs as durable keys across restores/migrations.
 
-Ví dụ constraint trên một label dành cho projection:
+Example constraint on a dedicated projection label:
 
 ```cypher
 CREATE CONSTRAINT shipment_projection_identity IF NOT EXISTS
@@ -837,9 +834,9 @@ FOR (s:ShipmentProjection)
 REQUIRE (s.tenantId, s.shipmentId) IS UNIQUE;
 ```
 
-Trong triển khai thật, constraints có thể phụ thuộc Neo4j edition/version, kiểu dữ liệu và schema; kiểm tra syntax/scope của release đang chạy.
+In production, constraints depend on Neo4j edition/version, data types, and schema; verify syntax and scope for your running release.
 
-### 19.1. Kiểm tra một loại relationship vi phạm tenant isolation
+### 19.1. Detecting a Class of Tenant Isolation Violations in Relationships
 
 ```cypher
 MATCH (s:ShipmentProjection)-[:CURRENT_AT]->(h:Hub)
@@ -851,58 +848,57 @@ RETURN s.tenantId AS shipmentTenant,
 LIMIT 100;
 ```
 
-Query này phát hiện **một loại** lỗi khác tenant trên những edges đang tồn tại; nó không phát hiện shipment đáng lẽ có edge nhưng **không có edge**. Để phát hiện missing relations, phải so bộ edges dự kiến từ nguồn/manifest với bộ edges hiện hữu, dùng key ổn định của cả endpoints và relation type.
+This query catches **one class** of cross-tenant mismatch on existing edges; it does not detect shipments that should have an edge yet **have none**. Detecting missing relations requires comparing expected edges from the source/manifest against existing edges using stable keys for both endpoints and the relationship type.
 
-Nếu `Hub` có thể dùng chung qua tenants theo business contract, điều kiện ở trên cần chỉnh; không giả định mọi quan hệ cross-tenant đều sai khi domain có shared resources.
+If a `Hub` can be shared across tenants by business contract, adjust the predicate above; do not assume every cross-tenant link is invalid when the domain permits shared resources.
 
-### 19.2. Upsert có điều kiện cần bảo vệ writer cạnh tranh
+### 19.2. Conditional Upserts Must Guard Against Concurrent Writers
 
-`MERGE` trên khóa nghiệp vụ có thể chống tạo node trùng nếu constraints đúng. Nhưng một thao tác `SET s.sourceVersion=17` có thể ghi lùi sau khi v18 đã được áp. Chỉ kiểm tra version trong Java rồi `SET` vô điều kiện **không đủ** nếu hai transactions cạnh tranh; dùng transaction/locking và update predicate phù hợp, có retry và verify.
+`MERGE` on business keys prevents duplicate nodes if constraints are configured. However, `SET s.sourceVersion=17` can still overwrite v18 backward. Checking the version in Java followed by an unconditional `SET` **is insufficient** under concurrent transactions; use transactions/locking and conditional update predicates with retries and verification.
 
-Graph projection còn có thể có nhiều relations phải được thay **theo một version của shipment**. Nếu node v18 nhưng edges đang v17, một phép so chỉ node props sẽ báo sai `IN_SYNC`. Thiết kế `projectionRevision` cho nhóm node+edges hoặc rebuild theo source event có tính nguyên tử phù hợp.
+A graph projection may also require updating multiple relationships **together for a single shipment version**. If a node is at v18 while its edges remain at v17, checking only node properties falsely reports `IN_SYNC`. Design a `projectionRevision` spanning node + edges, or rebuild per source event with appropriate atomicity.
 
-### 19.3. Neo4j CDC là tính năng có phạm vi và retention riêng
+### 19.3. Neo4j CDC Has Specific Scope and Retention Rules
 
-Neo4j có Change Data Capture (CDC) ở các edition/offerings nhất định, có thể dùng `db.cdc.earliest`, `db.cdc.current`, `db.cdc.query` và change identifiers theo database.
+Neo4j offers Change Data Capture (CDC) in certain editions/offerings, exposing `db.cdc.earliest`, `db.cdc.current`, `db.cdc.query`, and database-scoped change identifiers.
 
-Những thay đổi cần lưu ý:
-- Change identifiers **chỉ hợp lệ cho database đã tạo ra chúng**, không copy sang database vừa restore như token dùng chung.
-- Chế độ CDC và tx log enrichment (`OFF/DIFF/FULL`) phụ thuộc cấu hình/edition.
-- Đổi hoặc tắt/bật CDC có thể làm hỏng continuity hoặc thay cấu trúc event.
-- Transaction log retention có thể khiến change identifier hết hiệu lực.
-- `elementId` không phải business key bền qua backup restore/import trong mọi trường hợp.
-- Một CDC stream không phải cơ chế copy toàn bộ metadata của database.
+Key caveats:
+- Change identifiers **are only valid for the database that generated them**; do not copy them to a restored database as universal tokens.
+- CDC mode and transaction log enrichment (`OFF/DIFF/FULL`) depend on configuration/edition.
+- Altering or toggling CDC off/on can break continuity or change event structure.
+- Transaction log retention can cause change identifiers to expire.
+- `elementId` is not universally durable across backup restore/import.
+- A CDC stream is not a mechanism for copying all database metadata.
 
-Nếu Neo4j là **đích**, consumer cần ghi last-applied source watermark; nếu Neo4j là **nguồn authoritative cho một lĩnh vực khác**, dùng CDC riêng của Neo4j theo đúng contract/retention. Không trộn Neo4j bookmark (causal read) với CDC change identifier (vị trí event).
+When Neo4j is the **target**, the consumer should persist the last-applied source watermark; when Neo4j is the **authoritative source for another domain**, consume Neo4j's own CDC within its contract and retention bounds. Never confuse Neo4j bookmarks (causal reads) with CDC change identifiers (event positions).
 
-## 20. Tổng hợp và các phép biến đổi không tương ứng 1:1
+## 20. Aggregations and Non-1:1 Transformations
 
-Một `analytics_read_model` có thể lưu `countEventsPerHour` hoặc p95 latency chứ không lưu từng event. Khi đó so keys 1:1 với nguồn không có ý nghĩa. Cần đối soát **bất biến của phép tổng hợp**:
+An `analytics_read_model` may store `countEventsPerHour` or p95 latency rather than individual events. Here, 1:1 key comparison against the source makes no sense. Reconcile **aggregation invariants** instead:
 
-| Metric | Nguồn đối soát | Không được làm |
+| Metric | Reconciliation Basis | What Not to Do |
 | --- | --- | --- |
-| Count | Số distinct eligible event IDs trong window | Đếm lại duplicate delivery như event mới |
-| Sum | Tổng số lượng theo đúng đơn vị/eligibility | Cộng values từ hai windows chồng lấn |
-| Average | `sum/count` hoặc weighted sum/weight | Lấy trung bình của các trung bình không trọng số |
-| Min/Max | Extremes của tập eligible | Suy max từ average |
-| Ratio | Tổng numerator / tổng denominator | Average ratios khi denominators khác nhau |
-| Percentile | Merge histograms/sketch phù hợp hoặc raw | Average p95 của các partitions |
-| Distinct count | Exact set hoặc mergeable sketch | Cộng distinct counts nếu tập có overlap |
+| Count | Distinct eligible event IDs in window | Count duplicate deliveries as new events |
+| Sum | Sum of quantities matching units/eligibility | Add values from overlapping windows |
+| Average | `sum/count` or weighted sum/weight | Take an unweighted average of averages |
+| Min/Max | Extremes of the eligible set | Infer max from average |
+| Ratio | Total numerator / total denominator | Average ratios when denominators differ |
+| Percentile | Merge compatible histograms/sketches or raw data | Average per-partition p95 values |
+| Distinct count | Exact set or mergeable sketch | Add distinct counts if sets overlap |
 
-### 20.1. Late events và correction propagation
+### 20.1. Late Events and Correction Propagation
 
-Event timestamp 09:02 có thể đến 09:20. Bucket 09:00–09:05 đã được công bố `FINAL`, nhưng theo policy được phép sửa. Khi tính lại 5m, phải cập nhật 1h, 1d liên quan, tăng `rollupVersion` và invalidate cache. Nếu raw đã hết retention, phải có archive/replay input hoặc công bố không thể tính lại chính xác.
+An event timestamped 09:02 might arrive at 09:20. Bucket 09:00–09:05 was already published `FINAL`, yet policy permits corrections. Recomputing the 5m bucket must propagate updates to 1h and 1d rollups, bump `rollupVersion`, and invalidate caches. If raw data passed retention, an archive/replay input is required, or the inability to accurately recompute must be declared.
 
-Một digest bằng nhau của bucket 1h chưa chứng minh mọi event đều hiện diện nếu phép hash chỉ dùng average hoặc count. Tối thiểu nên giữ mergeable states và `inputCoverage` để có thể recompute.
+Matching 1h bucket digests do not prove every event is present if the hash only inspects counts or averages. At minimum, retain mergeable states and `inputCoverage` so recomputation remains possible.
 
-### 20.2. Đối soát projection không tự là backup
+### 20.2. Projection Reconciliation Is Not a Backup
 
-Một bảng hour aggregate không tái tạo các raw events bị mất; một graph shortest-path projection không chứa mọi route node property. Không gọi “đã giữ 5 năm rollups” là đáp ứng yêu cầu lưu raw data 5 năm nếu nghiệp vụ/tuân thủ cần điều đó.
+An hourly aggregate table cannot reconstruct lost raw events; a shortest-path graph projection does not preserve all route node attributes. Never claim "keeping 5 years of rollups" satisfies a 5-year raw data retention requirement if business or compliance demands raw history.
 
+## 21. Java 17: Classify Drift Using Explicit Domain Types
 
-## 21. Java 17: phân loại sai lệch bằng các kiểu domain rõ ràng
-
-Lớp so sánh không nên biết MongoDB BSON, Redis bytes, Cassandra `Row` hay Neo4j `Record`. Mỗi adapter cần chuẩn hóa về một model theo projection contract.
+The comparison layer should stay decoupled from MongoDB BSON, Redis bytes, Cassandra `Row`, or Neo4j `Record`. Each adapter normalizes inputs into a model adhering to the projection contract.
 
 ```java
 import java.util.Objects;
@@ -1013,11 +1009,11 @@ final class DriftClassifier {
 }
 ```
 
-**Phạm vi code:** xử lý *những source keys đã đọc được* và so một tập field; nó không phát hiện target-only extras. `DELETE_PENDING` chỉ là candidate: nếu projection có tombstone bằng version mới nhất thì cần thêm kiểu/logic so tombstone ở target, không đơn thuần yêu cầu node biến mất.
+**Code scope:** processes *readable source keys* and compares a subset of fields; it does not detect target-only extras. `DELETE_PENDING` is only a candidate: if the projection keeps a tombstone matching the latest version, extend the model/logic to compare target tombstones rather than blindly demanding node deletion.
 
-`DriftClassifier` không xử lý timeout. Nếu adapter đọc nguồn/đích lỗi, nó **ném lỗi lên tầng audit**, không trả `Optional.empty()` cho exception. Một source snapshot cũ có thể khiến target `AHEAD` hợp lệ; tuyệt đối không hạ version theo kết luận một lần so sánh.
+`DriftClassifier` does not handle timeouts. If source or target adapters fail reads, they **throw up to the audit layer**, never returning `Optional.empty()` on exceptions. An older source snapshot can legitimately make a target appear `AHEAD`; never downgrade versions based on a single comparison.
 
-### 21.1. Ví dụ kiểm tra mismatch theo version và nội dung
+### 21.1. Example Test Checking Mismatches by Version and Content
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1069,13 +1065,13 @@ final class DriftClassifierTest {
 }
 ```
 
-Đây là unit test cho classifier, không chứng minh snapshot consistency, Neo4j transaction isolation hay Redis script atomicity. Các điều đó cần integration tests.
+This is a unit test for the classifier; it does not prove snapshot consistency, Neo4j transaction isolation, or Redis script atomicity. Those require integration tests.
 
-## 22. Worker Java đối soát: checkpoint sau khi đã lưu kết quả kiểm tra
+## 22. Java Reconciliation Worker: Checkpoint Only After Persisting Findings
 
-Một worker có thể chạy ở **AUDIT_ONLY** mode trước để tạo danh sách sai lệch, không trực tiếp sửa hệ thống. Chỉ khi hợp đồng/policy được xác nhận mới chạy **REPAIR** mode xử lý findings được phê duyệt.
+A worker can run in **AUDIT_ONLY** mode first to build a discrepancy list without mutating systems. Only once policies/contracts are verified should **REPAIR** mode run against approved findings.
 
-Mẫu dưới dùng các interfaces có contracts rõ:
+The pattern below uses interfaces with explicit contracts:
 
 ```java
 import java.util.List;
@@ -1233,24 +1229,24 @@ final class ReconciliationAuditWorker {
 }
 ```
 
-**Điểm quan trọng:** gọi `findings.record` trước `checkpoints.advance`. Nếu process chết giữa hai bước, khi restart nó sẽ kiểm tra lại source key và ghi cùng finding bằng **idempotent audit key**; không bỏ sót kết quả đã nhìn thấy nhưng chưa durable.
+**Key point:** invoke `findings.record` before `checkpoints.advance`. If the process dies between the two steps, upon restart it re-checks that source key and writes the same finding using an **idempotent audit key**; no observed result is dropped without being durable.
 
-### 22.1. Worker minh họa không thay đủ hệ thống production
+### 22.1. An Illustrative Worker Does Not Replace a Production System
 
-Cần implement/kiểm thử thêm:
-- Source manifest/snapshot phải có **coverage đủ**, không chỉ một flag cấu hình.
-- Checkpoint store có durable CAS, owner/leaseEpoch, version và chống lùi key.
-- Dữ liệu source có thể thay đổi giữa audit/recheck: freshness/SLO và read mode do adapter định nghĩa.
-- `target.read` có thể trả error; không được nuốt exception.
-- Giới hạn kết nối, retry có jitter/deadline, circuit-breaker, cancellation.
-- Audit findings cần retention/encryption/tenant isolation.
-- **Target-only pass** duyệt target generation và xác minh authoritative absence, sau đó mới đánh dấu full audit complete.
-- Repair worker riêng dùng conditional idempotent sink, kiểm tra lại trước xóa/upsert.
-- Metrics phân biệt scanned/classified/findingRecorded/repaired/verified.
+Production additionally requires implementing and testing:
+- Source manifest/snapshot with verified **sufficient coverage**, not merely a config flag.
+- Checkpoint store with durable CAS, owner/leaseEpoch, versioning, and key-regression prevention.
+- Source mutations occurring between audit and recheck: freshness/SLOs and read modes defined by adapters.
+- `target.read` error handling; never swallow exceptions.
+- Connection limits, jittered retries with deadlines, circuit breakers, and cancellation.
+- Retention, encryption, and tenant isolation for audit findings.
+- **Target-only pass** scanning the target generation and verifying authoritative absence before marking the full audit complete.
+- Separate repair worker using a conditional idempotent sink, re-verifying before delete/upsert.
+- Metrics distinguishing scanned/classified/findingRecorded/repaired/verified.
 
-Một `SourceState` có `deleted=true` phải có tombstone/receipt từ authoritative source. Nếu source hard-delete làm key biến mất, worker này không thể tự phát hiện extra, vì vậy cần target-only audit riêng như đã mô tả.
+A `SourceState` with `deleted=true` must come from an authoritative source tombstone/receipt. If source hard-deletes erase keys entirely, this worker cannot detect extras on its own, necessitating the separate target-only audit described above.
 
-### 22.2. Xử lý lỗi giữa việc ghi findings và checkpoint
+### 22.2. Handling Failures Between Recording Findings and Checkpointing
 
 ```text
 Classify S-101 as STALE
@@ -1262,28 +1258,28 @@ Persist same finding ID -> no duplicate logical finding
 Advance checkpoint
 ```
 
-Một hệ thống cần hỗ trợ reclassification: lần thứ hai có thể thấy target đã bắt kịp và finding `IN_SYNC` thay vì `STALE`. Do đó audit result có thể được **versioned/upsert** theo `(auditId, key, observationRevision)` hoặc lưu một journal các observations; không khóa mãi kết luận stale đầu tiên như tình trạng hiện tại.
+A system should support reclassification: the second pass may observe that the target caught up and record `IN_SYNC` instead of `STALE`. Thus audit results can be **versioned/upserted** by `(auditId, key, observationRevision)` or stored as an observation journal, avoiding locking the initial stale verdict permanently as current reality.
 
-## 23. Tách audit, repair và rebuild thành ba quyền vận hành
+## 23. Separate Audit, Repair, and Rebuild into Three Operational Permissions
 
-Một phản hồi production an toàn nên có ba chế độ:
+A safe production posture distinguishes three modes:
 
-| Chế độ | Được làm gì? | Không được làm gì? |
+| Mode | Allowed To Do | Forbidden From Doing |
 | --- | --- | --- |
-| **AUDIT** | Đọc, so, lập findings/metrics và report | Không tự xóa/upsert dữ liệu |
-| **REPAIR** | Upsert/delete có điều kiện cho những findings đủ bằng chứng | Không sửa `UNKNOWN`, không ghi lùi version |
-| **REBUILD** | Tạo shadow generation, backfill, CDC catch-up, verify và cutover | Không xóa active generation trước khi có rollback |
+| **AUDIT** | Read, compare, record findings/metrics, and report | Mutating/deleting/upserting data |
+| **REPAIR** | Conditional upserts/deletes on findings with sufficient proof | Mutating `UNKNOWN`, regressing versions |
+| **REBUILD** | Create shadow generation, backfill, CDC catch-up, verify, cut over | Deleting active generation before rollback is ready |
 
-Nếu phát hiện 10.000.000 `MISSING` sau 1 phút MongoDB read timeout, **không cho chạy auto-repair**. Đặt safeguards:
-- Stop-the-world hoặc circuit breaker khi missing ratio tăng đột biến.
-- Sampling/canary verification trước bulk mutation.
-- Quota số deletes mỗi job/tenant.
-- Two-person approval hoặc change management cho bulk deletion khi có hậu quả lớn.
-- Dry-run diff report và inventory snapshot.
-- Khóa generation/manifest/schema version vào repair plan.
-- Thao tác idempotent và audit mọi lần apply.
+If 10,000,000 `MISSING` findings appear after a 1-minute MongoDB read timeout, **do not let auto-repair run**. Enforce safeguards:
+- Stop-the-world or circuit breaker on sudden spikes in missing ratios.
+- Sampling/canary verification prior to bulk mutations.
+- Per-job/tenant deletion quotas.
+- Two-person approval or change management for high-impact bulk deletions.
+- Dry-run diff reports and inventory snapshots.
+- Lock generation/manifest/schema version into the repair plan.
+- Idempotent operations with auditing on every apply.
 
-### 23.1. Các mức quyết định
+### 23.1. Decision Hierarchy
 
 ```text
 Candidate drift
@@ -1303,53 +1299,52 @@ Candidate drift
   +-- Missing authoritative data/archive? -> incident/limited recovery
 ```
 
-Khi một repair hoàn tất, cần update **finding resolution state** và đọc lại để xác nhận. Một task job “queued” không có nghĩa source/target đã hội tụ.
+Once a repair finishes, update the **finding resolution state** and read back to confirm. A "queued" task job does not mean source and target have converged.
 
+## 24. Observing Drift, Lag, and Remediation Progress
 
-## 24. Quan sát drift, độ trễ và tiến độ khắc phục
+Do not monitor only "consumer is alive" or "recent last event time." A consumer can read steadily while failing writes on thousands of events; a projection may display a fresh watermark while old data in one partition stays broken.
 
-Không nên chỉ theo dõi “consumer vẫn chạy” hoặc “last event time mới”. Một consumer có thể đọc đều nhưng ghi lỗi hàng nghìn events; một projection có thể có watermark mới nhưng dữ liệu cũ ở một partition vẫn sai.
-
-| Metric / tín hiệu | Ý nghĩa |
+| Metric / Signal | Meaning |
 | --- | --- |
-| `source_committed_watermark` | Mốc đã commit theo nguồn và partition |
-| `consumer_last_fetched_watermark` | Mốc đã đọc, **không** là mốc xử lý thành công |
-| `consumer_last_applied_watermark` | Mốc sink effect đã được xác nhận |
-| `projection_published_generation` | Generation/read model đang phục vụ traffic |
-| `projection_lag_seconds` | Độ trễ đã áp, theo phạm vi được định nghĩa |
-| `reconciliation_scan_coverage_ratio` | Phần tập khóa đã kiểm tra trên manifest |
-| `reconciliation_keys_verified_total` | Keys đã đối chiếu hợp lệ, không chỉ fetch |
-| `reconciliation_findings_total` | Số findings theo loại và projection |
-| `reconciliation_pending_convergence_total` | Sai khác nằm trong grace period |
-| `reconciliation_unknown_total` | Không đủ bằng chứng do read/snapshot/ACL lỗi |
-| `reconciliation_false_positive_total` | Candidate biến mất sau recheck/lag |
-| `reconciliation_oldest_unresolved_age` | Drift tồn tại lâu nhất chưa được sửa |
-| `repair_attempts/success/conflict_total` | Số lần sửa, version guard/CAS conflicts |
-| `repair_replay_total` | Repair retry cùng operation ID |
-| `repair_delete_candidates_total` | Khối lượng xóa cần kiểm tra |
-| `rebuild_backfill_progress` | Phần manifest đã tạo trong shadow |
-| `rebuild_cdc_catchup_lag` | Còn bao xa tới cutover watermark |
-| `rebuild_verification_failures` | Bao nhiêu partitions chưa đạt invariant |
-| `change_stream_history_headroom` | Còn bao lâu trước khi resume token quá cũ |
-| `dead_letter_unresolved_total` | Events chưa xử lý/đối soát |
-| `graph_integrity_mismatches` | Orphan node, missing edges, sai tenant |
-| `aggregate_count_sum_diff` | Sai lệch số liệu rollup |
-| `source_target_query_latency_p95/p99` | Chi phí/độ trễ đọc đối soát |
-| `tenant_scan_budget_exceeded` | Nguy cơ một tenant chiếm tài nguyên |
+| `source_committed_watermark` | Committed position per source and partition |
+| `consumer_last_fetched_watermark` | Read position, **not** successful processing position |
+| `consumer_last_applied_watermark` | Position with confirmed sink effects |
+| `projection_published_generation` | Generation/read model currently serving traffic |
+| `projection_lag_seconds` | Applied lag within the defined scope |
+| `reconciliation_scan_coverage_ratio` | Fraction of manifest key set inspected |
+| `reconciliation_keys_verified_total` | Keys validly compared, not merely fetched |
+| `reconciliation_findings_total` | Findings count by type and projection |
+| `reconciliation_pending_convergence_total` | Discrepancies within the grace period |
+| `reconciliation_unknown_total` | Insufficient evidence due to read/snapshot/ACL failures |
+| `reconciliation_false_positive_total` | Candidates resolved upon recheck/lag convergence |
+| `reconciliation_oldest_unresolved_age` | Age of the oldest unremediated drift |
+| `repair_attempts/success/conflict_total` | Repair counts and version guard/CAS conflicts |
+| `repair_replay_total` | Repair retries with the same operation ID |
+| `repair_delete_candidates_total` | Volume of delete candidates awaiting verification |
+| `rebuild_backfill_progress` | Fraction of manifest materialized in shadow |
+| `rebuild_cdc_catchup_lag` | Distance remaining to the cutover watermark |
+| `rebuild_verification_failures` | Partitions failing invariant checks |
+| `change_stream_history_headroom` | Time remaining before resume tokens expire |
+| `dead_letter_unresolved_total` | Unprocessed/unreconciled events |
+| `graph_integrity_mismatches` | Orphan nodes, missing edges, wrong tenants |
+| `aggregate_count_sum_diff` | Rollup metric discrepancies |
+| `source_target_query_latency_p95/p99` | Reconciliation read cost/latency |
+| `tenant_scan_budget_exceeded` | Risk of one tenant exhausting shared resources |
 
-Không dùng `shipmentId`, `eventId`, `resumeToken` hoặc user ID làm metrics labels: cardinality và quyền riêng tư có thể trở thành vấn đề nghiêm trọng. Trường hợp cần điều tra một record cụ thể, dùng audit log có kiểm soát quyền/retention.
+Never use `shipmentId`, `eventId`, `resumeToken`, or user IDs as metric labels: cardinality and privacy issues quickly become severe. When investigating specific records, use access-controlled, retention-bounded audit logs.
 
-### 24.1. Freshness SLO có thể đo theo phiên bản và thời gian
+### 24.1. Freshness SLOs Can Be Measured by Version and Time
 
-Ví dụ mục tiêu vận hành: **99,9% những cập nhật đủ điều kiện trở nên nhìn thấy trong projection trong vòng 120 giây**. Để đo đúng, cần dữ liệu nguồn cho thời gian commit và bằng chứng target đã áp version tương ứng, không chỉ dùng thời gian Java consumer phát log.
+Example operational target: **99.9% of eligible updates become visible in the projection within 120 seconds**. Measuring this accurately requires source commit timestamps and proof the target applied the matching version, not merely timestamps emitted by Java consumer logs.
 
-SLO này không đồng nghĩa mỗi `Query` ngoài hệ đều là strong read. Nếu target chỉ eventual, phải kiểm tra thời điểm **read path có thể quan sát** phiên bản mới theo hợp đồng. Một số batch analytics cho phép watermark cách vài giờ; không dùng cùng SLO cho tất cả projections.
+This SLO does not imply every external `Query` is a strong read. If the target is eventually consistent, measure when the **read path can observe** the new version per contract. Batch analytics may permit watermarks several hours behind; never apply one SLO across all projections.
 
-### 24.2. Cảnh báo nên nhìn cả backlog và tỷ lệ lỗi theo partition
+### 24.2. Alerts Must Inspect Per-Partition Backlog and Error Rates
 
-Nếu một consumer partition dừng nhưng partitions khác vẫn chạy, global max watermark có thể trông mới. Theo dõi **minimum per-partition applied watermark**, lag distribution, oldest unresolved finding, DLQ và source history retention headroom. Khi nguồn retention gần hết mà backlog chưa xử lý, ưu tiên bảo vệ history/khởi động recovery trước khi thực hiện optimization nhỏ.
+If one consumer partition stalls while others proceed, the global max watermark still looks fresh. Monitor the **minimum per-partition applied watermark**, lag distribution, oldest unresolved finding, DLQ, and source history retention headroom. When source retention is nearing exhaustion with an unprocessed backlog, prioritize preserving history/starting recovery before minor optimizations.
 
-### 24.3. Một báo cáo đối soát cần có giới hạn của kết luận
+### 24.3. A Reconciliation Report Must Declare Its Conclusion Boundaries
 
 ```json
 {
@@ -1369,250 +1364,250 @@ Nếu một consumer partition dừng nhưng partitions khác vẫn chạy, glob
 }
 ```
 
-`scanCoverage=1.0` ở ví dụ là coverage theo manifest đã đóng, không phải “100% mọi shipment từng tồn tại trong lịch sử”. `result=FAILED_VERIFICATION` vì còn 4 unresolved drift; không đổi sang PASS chỉ vì số verifiedKeys lớn.
+`scanCoverage=1.0` here represents coverage of the closed manifest, not "100% of all shipments ever existing historically." `result=FAILED_VERIFICATION` because 4 unresolved drifts remain; never flip it to PASS merely because `verifiedKeys` is large.
 
-## 25. Runbook: xử lý một đợt sai lệch lớn mà không làm hại nguồn
+## 25. Runbook: Handling Large-Scale Drift Without Harming the Source
 
-### 25.1. Điều tra trước khi repair
+### 25.1. Investigate Before Repairing
 
-1. **Xác định phạm vi:** tenant, projection, generation, schema, loại dữ liệu và earliest observed mismatch.
-2. **Kiểm tra health:** MongoDB read concern/primary, Redis eviction/Streams pending, Cassandra replica availability, Neo4j transactions/CDC.
-3. **Tách known vs unknown:** nếu source đang lỗi, không phát lệnh delete dựa trên kết quả rỗng.
-4. **Kiểm tra freshness SLO:** tình trạng đang hội tụ hay đã vượt thời gian chấp nhận?
-5. **Đọc một mẫu authoritative keys** theo consistency phù hợp, kèm target version/schema/digest.
-6. **Xác minh mapper/contract:** schema mới có làm thay đổi canonical fields không?
-7. **Kiểm tra nguồn thay đổi:** outbox/CDC retention, token, DLQ, event gaps, source ownership.
-8. **Kiểm tra version conflict:** target có newer version không, consumer có đang apply song song không?
-9. **Khoanh vùng:** một tenant/partition hay toàn generation, có quan hệ tới deployment nào?
-10. **Lập repair plan:** audit-only hoặc small conditional repair trước; nếu rộng thì shadow rebuild.
-11. **Thực hiện có giới hạn:** concurrency, dry run, delete quota, rollback và audit logging.
-12. **Xác minh sau sửa:** key membership, field versions, canonical digest, tombstones, graph edges, aggregates và watermark.
-13. **Chốt incident:** nguyên nhân gốc, gap duration, ảnh hưởng UX/quyền riêng tư, hành động phòng ngừa.
+1. **Determine scope:** tenant, projection, generation, schema, data class, and earliest observed mismatch.
+2. **Check health:** MongoDB read concern/primary, Redis eviction/Streams pending, Cassandra replica availability, Neo4j transactions/CDC.
+3. **Separate known vs. unknown:** if the source is unhealthy, never issue deletes based on empty results.
+4. **Check freshness SLO:** is the gap converging or past acceptable bounds?
+5. **Sample authoritative keys** at proper consistency alongside target version/schema/digest.
+6. **Verify mapper/contract:** did a recent schema change alter canonical fields?
+7. **Inspect change sources:** outbox/CDC retention, tokens, DLQ, event gaps, source ownership.
+8. **Check version conflicts:** does the target hold newer versions, or is a consumer concurrently applying updates?
+9. **Isolate:** single tenant/partition or whole generation; correlated with any deployment?
+10. **Formulate repair plan:** audit-only or small conditional repairs first; shadow rebuild if widespread.
+11. **Execute with guardrails:** concurrency limits, dry runs, delete quotas, rollback plan, and audit logging.
+12. **Verify post-repair:** key membership, field versions, canonical digests, tombstones, graph edges, aggregates, and watermarks.
+13. **Close incident:** root cause, gap duration, UX/privacy impact, preventive action items.
 
-### 25.2. Khi nào nên tạm dừng auto-repair?
+### 25.2. When to Pause Auto-Repair
 
-Tạm dừng nếu xuất hiện một trong các dấu hiệu:
-- Số `MISSING` tăng bất thường cùng thời điểm nguồn read lỗi.
-- Source snapshot/manifest không còn đáng tin.
-- CDC resume token bị mất history, không biết khoảng event bị bỏ.
-- Reconciler thấy target `AHEAD` ở quy mô lớn và chưa giải thích được.
-- Repair version guards báo conflict hàng loạt.
-- Có yêu cầu xóa dữ liệu cá nhân mà policy retention/tombstone chưa rõ.
-- Schema/mapper đang triển khai không thống nhất.
-- Target indexes/constraints chưa sẵn sàng.
-- Rebuild đạt count nhưng graph/aggregate invariants không khớp.
+Pause immediately if any of these signals appear:
+- `MISSING` spikes simultaneously with source read errors.
+- Source snapshot/manifest is no longer trustworthy.
+- CDC resume token lost history, leaving an unknown gap of missed events.
+- Reconciler reports target `AHEAD` at large scale without explanation.
+- Repair version guards trigger widespread conflicts.
+- Personal data deletion requests arrive while retention/tombstone policies are unclear.
+- Inconsistent schemas/mappers are currently rolled out across instances.
+- Target indexes/constraints are not ready.
+- Rebuild meets row counts yet fails graph/aggregate invariants.
 
-Không cố đạt “0 drift” bằng cách tắt guards hoặc bỏ qua `UNKNOWN`; đó là cách biến phép kiểm toán thành tác nhân gây sai lệch mới.
+Never chase "zero drift" by disabling guards or ignoring `UNKNOWN`; that turns an audit into a new source of corruption.
 
-### 25.3. Khi nào chuyển sang rebuild?
+### 25.3. When to Switch to Rebuild
 
-Ưu tiên shadow rebuild khi:
-- Một release mapper đã tạo projection sai hàng loạt.
-- Event log không còn đủ history để replay phần thiếu.
-- Constraints/identity mapping đã thay đổi không tương thích.
-- Có nhiều target-only/orphan records không thể suy đúng bằng patch nhỏ.
-- Aggregate state không thể đảo lại từng contribution.
-- Projection không còn tin cậy để chứng minh nguồn gốc của từng record.
-- Nâng version index/schema cần migration có kiểm chứng.
+Prefer a shadow rebuild when:
+- A buggy mapper release generated malformed projections at scale.
+- Event logs lack sufficient history to replay missing segments.
+- Constraints or identity mappings changed incompatibly.
+- Many target-only/orphan records cannot be accurately resolved via small patches.
+- Aggregate states cannot reverse individual contributions.
+- The projection is no longer trustworthy for proving per-record lineage.
+- Upgrading index/schema versions requires verified migration.
 
-Nếu source data cũng mất, cần backup/archive/incident response, không thể tuyên bố rebuild chắc chắn khôi phục điều không còn nguồn.
+If source data itself is lost, trigger backup/archive/incident response; never claim a rebuild can recover data whose source no longer exists.
 
-## 26. Ma trận kiểm thử: từ drift thông thường tới rebuild khi crash
+## 26. Test Matrix: From Routine Drift to Crash-During-Rebuild
 
-Test phải chia thành unit, integration, fault-injection và load tests. Các trường hợp liên quan failover, stream expiration hoặc delete hàng loạt phải dùng môi trường test được phép.
+Tests should span unit, integration, fault-injection, and load tests. Scenarios involving failovers, stream expiration, or bulk deletions must execute only in authorized test environments.
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| D01 | Source và target cùng key/version/schema/fields | `IN_SYNC` |
-| D02 | Source có key, target không có, vượt SLO | `MISSING` confirmed candidate |
-| D03 | Target version thấp hơn source | `STALE`, không kết luận ngay nếu trong grace |
-| D04 | Cùng version, field khác | `CONTENT_MISMATCH` |
-| D05 | Target schema v2, contract v3 | `SCHEMA_MISMATCH`, cần migration/rebuild |
-| D06 | Target version lớn hơn source đọc | `AHEAD`, không ghi lùi |
-| D07 | Source hard-delete nhưng target còn item | `EXTRA` chỉ sau authoritative absence proof |
-| D08 | Source đọc timeout, target còn item | `UNKNOWN`, tuyệt đối không auto-delete |
-| D09 | Redis cache key bị TTL xóa | Normal cache miss, không là missing projection bắt buộc |
-| D10 | Redis cached entry cùng key nhưng version cũ | Cache stale, refill/invalidate theo policy |
-| D11 | Redis `SCAN` trả duplicate keys | Dedup/idempotent audit, không double count |
-| D12 | Redis `SCAN` trả empty page, cursor còn | Tiếp tục iteration |
-| D13 | Redis keyspace thay đổi giữa SCAN | Không tuyên bố snapshot |
-| D14 | Redis Streams sink commit, crash trước XACK | Reclaim/replay an toàn, không nhân đôi effect |
-| D15 | Redis Streams trim message đang pending | Phát hiện mất payload, mở recovery gap |
-| D16 | Redis 8.2+ trim options vs release cũ | Capability/version được đối chiếu |
-| D17 | MongoDB Change Stream duplicate delivery | Target update idempotent |
-| D18 | MongoDB event v17 đến sau v18 | Version guard giữ v18 |
-| D19 | MongoDB token còn history | Resume từ last-applied, không bỏ event |
-| D20 | MongoDB token hết history | `NEEDS_REBUILD` hoặc backfill, không resume từ now âm thầm |
-| D21 | MongoDB invalidate event | Dùng protocol `startAfter` nếu hỗ trợ/đúng điều kiện |
-| D22 | MongoDB thay pipeline khi resume | Reject/khởi tạo cutover có kiểm chứng |
-| D23 | Scan snapshot rồi mở CDC quá muộn | Test phát hiện gap, thay bằng no-gap handoff |
-| D24 | Backfill v18 đến sau CDC v19 | Target giữ v19 |
-| D25 | Delete v20 rồi replay insert v19 | Tombstone ngăn resurrect |
-| D26 | Cùng version nhưng khác canonical digest | Báo conflict, không ghi đè im lặng |
-| D27 | Thứ tự trường JSON khác | Canonical digest vẫn bằng nhau |
-| D28 | Timestamp/decimal khác serialization | Canonicalization giữ semantics/precision |
-| D29 | Count source=target nhưng keys khác | Two-way key diff phát hiện missing/extra |
-| D30 | Source-side scan không quét target | Không tuyên bố đã phát hiện target-only extras |
-| D31 | Một page chỉ fetch, chưa persist finding | Không advance lastVerifiedKey |
-| D32 | Persist finding xong, crash trước checkpoint | Replay same audit key không nhân đôi |
-| D33 | Hai audit workers cạnh tranh | Lease/CAS/fencing từ chối stale owner |
-| D34 | Source key thay giữa hai pages | Manifest/snapshot phát hiện mismatch hoặc có reconciliation |
-| D35 | Target có duplicate graph node do thiếu unique constraint | Integration test bắt duplicate |
-| D36 | Neo4j node đủ nhưng edge CURRENT_AT thiếu | Relationship audit phát hiện |
-| D37 | Neo4j edge nối sang tenant khác | Policy/graph check phát hiện |
-| D38 | Neo4j CDC identifier từ database đã restore | Reject token không tương thích |
-| D39 | Neo4j CDC bị OFF rồi ON | Phát hiện continuity broken, rebuild/cutover lại |
-| D40 | Cassandra replicas chưa repair, read CL khác | Không dùng dữ liệu stale làm deletion proof |
-| D41 | Cassandra `nodetool repair` chạy | Không tự đánh dấu Neo4j projection repaired |
-| D42 | Cassandra paging state khác params | Reject token, dùng đúng query/manifest |
-| D43 | Cassandra tombstone TTL và late replay | Không tạo lại dữ liệu đã xóa do thiếu negative receipt |
-| D44 | Aggregate 5m được sửa vì late event | 1h/1d rollups được invalidate/recompute |
-| D45 | Avg của 2 windows có counts khác | Merge `sum/count`, không average averages |
-| D46 | Histogram p95 nhiều partitions | Merge histogram/sketch, không avg p95 |
-| D47 | Target-only extra nhưng source read permission error | UNKNOWN, không delete |
-| D48 | Auto-repair thấy 90% records missing đột ngột | Circuit breaker/dry run chặn bulk delete |
-| D49 | Repair write ACK mất | Readback/version/receipt rồi retry same operation |
-| D50 | Repair v18 cạnh tranh CDC v19 | Không ghi lùi; recheck v19 |
-| D51 | Shadow gen8 backfill hoàn tất nhưng CDC còn trễ | Chưa cutover |
-| D52 | Shadow gen8 đã catch-up nhưng checksum khác | FAILED_VERIFICATION, chưa cutover |
-| D53 | Rebuild mapping v4 trong khi reader chỉ hỗ trợ v3 | Compatibility gate từ chối switch |
-| D54 | Cutover gen8, rollback gen7 không còn cập nhật | Rollback phải có CDC catchup/điều kiện |
-| D55 | Target-side scan hết nhưng source-side còn chạy | Audit chưa toàn phần |
-| D56 | Tenant A yêu cầu audit keys của tenant B | Scope/ACL từ chối |
-| D57 | Resume token/PII xuất hiện trong metric labels/log | Redaction policy ngăn lộ |
-| D58 | Audit sampling 1% không thấy lỗi | Không tuyên bố full audit |
-| D59 | One partition lag nhưng global max watermark mới | Theo dõi min/partition distribution |
-| D60 | Source data đã TTL xóa và archive không có | Báo giới hạn phục hồi, không giả hoàn tất |
+| D01 | Source and target share key/version/schema/fields | `IN_SYNC` |
+| D02 | Key in source, absent in target, past SLO | Confirmed `MISSING` candidate |
+| D03 | Target version lower than source | `STALE`, do not immediately alert within grace |
+| D04 | Same version, differing field | `CONTENT_MISMATCH` |
+| D05 | Target schema v2, contract v3 | `SCHEMA_MISMATCH`, requires migration/rebuild |
+| D06 | Target version higher than source read | `AHEAD`, do not downgrade |
+| D07 | Source hard-deleted, target still holds item | `EXTRA` only after authoritative absence proof |
+| D08 | Source read timeout, target still holds item | `UNKNOWN`, strictly no auto-delete |
+| D09 | Redis cache key removed by TTL | Normal cache miss, not a missing required projection |
+| D10 | Redis cached entry matches key with stale version | Stale cache, refill/invalidate per policy |
+| D11 | Redis `SCAN` returns duplicate keys | Deduplicated/idempotent audit, no double counting |
+| D12 | Redis `SCAN` returns empty page, non-zero cursor | Continue iteration |
+| D13 | Redis keyspace mutates mid-SCAN | Do not claim snapshot |
+| D14 | Redis Streams sink commits, crash before XACK | Safely reclaimed/replayed, no duplicate effects |
+| D15 | Redis Streams trims a pending message | Detect lost payload, open recovery gap |
+| D16 | Redis 8.2+ trim options vs. older releases | Capability/version verified |
+| D17 | MongoDB Change Stream duplicate delivery | Idempotent target update |
+| D18 | MongoDB event v17 arrives after v18 | Version guard keeps v18 |
+| D19 | MongoDB token within history retention | Resumes from last-applied without dropping events |
+| D20 | MongoDB token beyond history retention | `NEEDS_REBUILD` or backfill, never silent resume from now |
+| D21 | MongoDB invalidate event | Follow `startAfter` protocol if supported/eligible |
+| D22 | MongoDB pipeline changed on resume | Reject/initiate verified cutover |
+| D23 | Snapshot scanned before opening CDC too late | Test catches gap, replaced with no-gap handoff |
+| D24 | Backfill v18 arrives after CDC v19 | Target retains v19 |
+| D25 | Delete v20 followed by replayed insert v19 | Tombstone prevents resurrection |
+| D26 | Matching versions, differing canonical digests | Report conflict, never overwrite silently |
+| D27 | Differing JSON field order | Canonical digests match |
+| D28 | Differing timestamp/decimal serialization | Canonicalization preserves semantics/precision |
+| D29 | Source count == target count, differing keys | Two-way key diff detects missing/extra |
+| D30 | Source-side scan without scanning target | Do not claim target-only extras were checked |
+| D31 | Page fetched only, finding not persisted | Do not advance `lastVerifiedKey` |
+| D32 | Finding persisted, crash before checkpoint | Replaying same audit key causes no duplication |
+| D33 | Two competing audit workers | Lease/CAS/fencing rejects stale owner |
+| D34 | Source key mutates between two pages | Manifest/snapshot detects mismatch or triggers reconciliation |
+| D35 | Target has duplicate graph node due to missing constraint | Integration test catches duplicate |
+| D36 | Neo4j nodes present, `CURRENT_AT` edge missing | Relationship audit detects it |
+| D37 | Neo4j edge links across tenants | Policy/graph check detects violation |
+| D38 | Neo4j CDC identifier from restored database | Reject incompatible token |
+| D39 | Neo4j CDC toggled OFF then ON | Detect broken continuity, trigger rebuild/cutover |
+| D40 | Unrepaired Cassandra replicas, varying read CL | Never use stale reads as deletion proof |
+| D41 | Cassandra `nodetool repair` completes | Does not mark Neo4j projection repaired |
+| D42 | Cassandra paging state with altered params | Reject token, enforce consistent query/manifest |
+| D43 | Cassandra tombstone TTL and late replay | Prevent recreating deleted data due to missing negative receipt |
+| D44 | 5m aggregate corrected for late event | 1h/1d rollups invalidated/recomputed |
+| D45 | Average across 2 windows with different counts | Merge `sum/count`, never average averages |
+| D46 | p95 histogram across partitions | Merge histograms/sketches, never average p95s |
+| D47 | Target-only extra with source read permission error | `UNKNOWN`, no deletion |
+| D48 | Auto-repair suddenly sees 90% missing records | Circuit breaker/dry run blocks bulk delete |
+| D49 | Repair write ACK lost | Readback/version/receipt check then retry same operation |
+| D50 | Repair v18 races with CDC v19 | Never downgrade; recheck v19 |
+| D51 | Shadow gen8 backfill done while CDC lags | Do not cut over |
+| D52 | Shadow gen8 caught up yet checksum differs | `FAILED_VERIFICATION`, no cutover |
+| D53 | Rebuilding mapping v4 while readers support v3 only | Compatibility gate rejects switch |
+| D54 | Cut over to gen8; gen7 stops receiving updates | Rollback requires CDC catch-up/conditions |
+| D55 | Target scan finishes while source scan still runs | Audit incomplete |
+| D56 | Tenant A requests auditing tenant B's keys | Scope/ACL denies request |
+| D57 | Resume token/PII appears in metric labels/logs | Redaction policy prevents leak |
+| D58 | 1% audit sampling finds zero errors | Do not claim full audit |
+| D59 | One partition lags while global max watermark is fresh | Monitor min/partition lag distribution |
+| D60 | Source data TTL-expired with no archive | Report recovery limits, never fake completeness |
 
-### 26.1. Unit test không chứng minh integration guarantees
+### 26.1. Unit Tests Do Not Prove Integration Guarantees
 
-`DriftClassifierTest` chỉ xác minh logic so sánh nội bộ Java. Nó không chứng minh:
-- MongoDB source snapshot có coverage và read concern đúng.
-- Redis pending claim/stream retention thực tế.
-- Cassandra replica repair hoặc tombstone correctness.
-- Neo4j unique constraints/transaction retry/cross-tenant paths.
-- Search index alias switch là atomic trên tất cả clients.
-- Driver cancellation/timeout không để lại effect mơ hồ.
+`DriftClassifierTest` only verifies internal Java comparison logic. It does not prove:
+- Correct MongoDB source snapshot coverage and read concern.
+- Actual Redis pending claim and stream retention behavior.
+- Cassandra replica repair or tombstone correctness.
+- Neo4j unique constraints, transaction retries, or cross-tenant paths.
+- Atomicity of search index alias switches across all clients.
+- That driver cancellations/timeouts leave no ambiguous effects.
 
-Cần integration tests với database version, topology và failure modes thật (nhưng trong môi trường test), và load tests cho hàng triệu records/partitions.
+Integration tests against real database versions, topologies, and failure modes (in test environments) are needed, along with load tests spanning millions of records/partitions.
 
-### 26.2. Một chuỗi kiểm thử rebuild có giá trị
+### 26.2. A Valuable Rebuild Verification Sequence
 
-1. Tạo manifest 1.000 shipments, 100 records đã archived/ineligible, 10 hard deletes có tombstones.
-2. Tạo gen7 với vài stale/missing/extra/mismatched edges.
-3. Mở cutover log position đúng, bắt đầu backfill gen8.
-4. Trong lúc backfill, tạo v19 của một shipment đã được đọc ở v18.
-5. Đảm bảo CDC v19 áp trước khi backfill v18 đến, target không downgrade.
-6. Thử delete v20, rồi replay v19, target không resurrect.
-7. Inject crash sau khi sink effect ACK nhưng trước checkpoint; worker chạy lại idempotently.
-8. Force MongoDB Change Stream history gap; job phải fail `NEEDS_REBUILD`, không âm thầm publish gen8.
-9. Khi không có gap, replay tới watermark, full keyset diff và graph/aggregate checks.
-10. Thử canary generation switch; validate query latency và tenant isolation.
-11. Khi gen8 đã cutover, tiếp tục writes; thử rollback theo kế hoạch để chắc gen7 không trở thành stale không kiểm soát.
-12. Audit sau 24h, xác nhận drift vẫn trong SLO và không có unknown findings.
+1. Build a manifest of 1,000 shipments, 100 archived/ineligible records, and 10 hard deletes with tombstones.
+2. Seed gen7 with several stale/missing/extra/mismatched edges.
+3. Establish a valid cutover log position and start backfilling gen8.
+4. During backfill, write v19 for a shipment already read at v18.
+5. Verify CDC v19 applies before backfill v18 arrives, and the target never downgrades.
+6. Execute delete v20, then replay v19; verify the target does not resurrect it.
+7. Inject a crash after sink ACK but before checkpointing; confirm the worker resumes idempotently.
+8. Force a MongoDB Change Stream history gap; verify the job fails with `NEEDS_REBUILD` instead of silently publishing gen8.
+9. Without a gap, replay to watermark, run full keyset diff plus graph/aggregate checks.
+10. Test a canary generation switch; validate query latency and tenant isolation.
+11. Once gen8 is live, continue writes; test planned rollback to verify gen7 does not silently become stale.
+12. Re-audit after 24h to confirm drift stays within SLO with zero unknown findings.
 
-## 27. Bài thực hành: đối soát và tái tạo màn hình theo dõi vận đơn
+## 27. Hands-On Exercise: Reconciling and Rebuilding a Shipment Tracking View
 
-Một nền tảng giao hàng có:
-- **MongoDB Shipments** là nguồn `status`, `currentHubId` và version.
-- **Redis** là cache có TTL cho trạng thái tra cứu.
-- **Cassandra** lưu lịch sử scan events theo shipment/sequence.
-- **Neo4j** là read model cho hub/tracking relationships.
-- **Search index** cho trang lọc danh sách; schema hiện tại là v2, sẽ nâng lên v3.
-- Java worker dùng transactional outbox hoặc MongoDB Change Streams để phát thay đổi.
+A delivery platform uses:
+- **MongoDB Shipments** as the source for `status`, `currentHubId`, and version.
+- **Redis** as a TTL cache for lookup statuses.
+- **Cassandra** storing scan event history by shipment/sequence.
+- **Neo4j** as the read model for hub/tracking relationships.
+- **Search index** for list filtering; currently schema v2, upgrading to v3.
+- Java workers emitting changes via transactional outbox or MongoDB Change Streams.
 
-Sự cố mô phỏng:
-- MongoDB đã ghi `S-101 v18 = DELIVERED`; Neo4j mới ở v16.
-- Search index thiếu S-103 dù record vẫn active.
-- Neo4j có relationship của S-105 trỏ hub thuộc tenant khác.
-- Redis cache còn S-104 v17 trong khi nguồn v19.
-- Một shipment S-106 đã xóa v20, nhưng event v19 được replay.
-- `shipment_search_v2` cần được xây lại thành `shipment_search_v3` khi writes vẫn tiếp tục.
+Simulated incidents:
+- MongoDB recorded `S-101 v18 = DELIVERED`; Neo4j is still at v16.
+- Search index is missing S-103 even though the record is active.
+- Neo4j has a relationship from S-105 pointing to a hub owned by another tenant.
+- Redis cache holds S-104 v17 while the source is at v19.
+- Shipment S-106 was deleted at v20, yet event v19 gets replayed.
+- `shipment_search_v2` must be rebuilt into `shipment_search_v3` while writes continue.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ ownership map cho từng store, phân biệt cache/authoritative/projection/event log.
-2. Định nghĩa projection contract của Neo4j và search index với eligibility và schemaVersion.
-3. Thiết kế `EntityKey`, `sourceVersion`, `sourceEventId`, `canonicalDigest` và tombstone.
-4. Phân loại các tình huống S-101..S-106, nêu bằng chứng cần thêm trước khi repair.
-5. Viết canonicalizer có type tags/field ordering và test null/missing, decimal, timestamp.
-6. Implement classifier Java trả `IN_SYNC`, `MISSING`, `STALE`, `AHEAD`, `CONTENT_MISMATCH`.
-7. Lập audit manifest theo tenant/partition, dùng keyset và checkpoint lastVerified.
-8. Làm source-side + target-only passes để phát hiện cả missing lẫn extra.
-9. Thử consumer lag 20 giây với SLO 120 giây; vì sao chưa nhất thiết là incident?
-10. Thiết kế version-guarded upsert; v19 không bị ghi lùi thành v18.
-11. Thiết kế negative receipt/tombstone để v19 không hồi sinh S-106 đã xóa v20.
-12. Với MongoDB, giải thích no-gap snapshot + Change Stream handoff và giới hạn oplog.
-13. Với Redis, phân biệt cache miss với missing required projection; thử SCAN duplicate/empty page.
-14. Với Redis Streams, mô tả `XREADGROUP`, `XACK`, `XPENDING` và `XAUTOCLAIM` sau crash.
-15. Với Cassandra, phân biệt `nodetool repair` replicas với application reconciliation.
-16. Với Neo4j, kiểm tra orphan relationships, uniqueness và CDC identifier theo database.
-17. Tạo shadow gen3, backfill từ manifest, replay CDC tới cutover watermark và full audit.
-18. Thử phiên bản mapper thay trong lúc rebuild, bảo đảm sourceVersion/schemaVersion không bị nhầm.
-19. Đề xuất generation routing/alias switch và rollback khi writes tiếp tục.
-20. Đặt quotas max mutations/deletes, canary và phê duyệt cho bulk repair.
-21. Viết ít nhất 15 tests của D01..D60, có 5 fault-injection tests ở những ranh giới có thể mất dữ liệu.
-22. Xây dashboard theo consumer lag, unresolved findings, oldest drift, rebuild coverage, stream history headroom.
-23. Chạy thử trường hợp source timeout; chứng minh không tạo hàng nghìn delete commands.
-24. Khi source history đã mất và không có archive, trình bày chính xác những gì **không thể** khôi phục.
+1. Draw an ownership map per store, distinguishing cache/authoritative/projection/event log.
+2. Define projection contracts for Neo4j and the search index with eligibility and `schemaVersion`.
+3. Design `EntityKey`, `sourceVersion`, `sourceEventId`, `canonicalDigest`, and tombstones.
+4. Classify scenarios S-101..S-106, stating what additional evidence is required before repair.
+5. Implement a canonicalizer with type tags/field ordering and test null/missing, decimals, and timestamps.
+6. Implement the Java classifier returning `IN_SYNC`, `MISSING`, `STALE`, `AHEAD`, `CONTENT_MISMATCH`.
+7. Build per-tenant/partition audit manifests using keyset pagination and `lastVerified` checkpoints.
+8. Implement source-side + target-only passes to catch both missing and extra entries.
+9. Test a 20-second consumer lag against a 120-second SLO; explain why it is not yet an incident.
+10. Design version-guarded upserts ensuring v19 cannot be downgraded to v18.
+11. Design negative receipts/tombstones preventing v19 from resurrecting S-106 deleted at v20.
+12. For MongoDB, explain no-gap snapshot + Change Stream handoff and oplog retention bounds.
+13. For Redis, distinguish cache misses from missing required projections; test duplicate/empty `SCAN` pages.
+14. For Redis Streams, describe `XREADGROUP`, `XACK`, `XPENDING`, and `XAUTOCLAIM` after crashes.
+15. For Cassandra, distinguish replica `nodetool repair` from application reconciliation.
+16. For Neo4j, check orphan relationships, uniqueness constraints, and database-scoped CDC identifiers.
+17. Create shadow gen3, backfill from manifest, replay CDC to the cutover watermark, and run a full audit.
+18. Test changing mapper versions mid-rebuild, ensuring `sourceVersion` and `schemaVersion` are never confused.
+19. Propose generation routing/alias switches and rollback procedures under ongoing writes.
+20. Enforce max mutation/delete quotas, canary checks, and approvals for bulk repairs.
+21. Write at least 15 tests from D01..D60, including 5 fault-injection tests at data-loss boundaries.
+22. Build dashboards tracking consumer lag, unresolved findings, oldest drift, rebuild coverage, and stream history headroom.
+23. Simulate a source timeout; prove it generates zero delete commands.
+24. When source history is lost without archives, clearly document what **cannot** be recovered.
 
-**Tiêu chí đạt:** không coi toàn bộ dữ liệu dẫn xuất là authoritative, không phát lệnh xóa từ read error, mọi sửa chữa có identity/version/idempotency, và chỉ cutover khi generation mới **bao phủ đúng input, bắt kịp thay đổi và được xác minh**.
+**Passing Criteria:** never treat all derived data as authoritative, never emit deletes from read errors, include identity/version/idempotency in all repairs, and cut over only when the new generation **covers exact inputs, catches up on changes, and passes verification**.
 
-## 28. Checklist kiểm toán, repair và rebuild trong sản xuất
+## 28. Production Checklist for Auditing, Repairing, and Rebuilding
 
-1. **Ownership rõ:** mỗi field/aggregate có một nguồn có thẩm quyền đã xác nhận.
-2. **Projection contract:** identity, eligibility, transformations, schema version và deletes.
-3. **Phân biệt cache với required index:** cache miss không tự là drift.
-4. **Có provenance:** sourceVersion, schemaVersion, eventId, generation và watermark.
-5. **Canonicalization đúng:** normalize types/units/null/timestamps/sets, không hash raw JSON tùy tiện.
-6. **Không chỉ so count:** cần kiểm tra keysets, versions, digests và graph/aggregate invariants.
-7. **Source read thành công mới là bằng chứng:** lỗi/permission không thành “absent”.
-8. **Grace period theo SLO:** tách lag bình thường với drift lâu dài.
-9. **Watermark có scope:** source committed khác consumer fetched/applied.
-10. **Đối soát hai chiều:** source-only và target-only, tránh bỏ sót extras.
-11. **Có snapshot/manifest:** nhiều pages không tự cho cùng point-in-time.
-12. **Checkpoint durable:** `lastVerified` chỉ tiến sau kết quả so sánh/repair được ghi bền.
-13. **CAS, lease, fencing:** ngăn worker cũ ghi lùi.
-14. **Repair idempotent:** same operation ID có cùng logical effect.
-15. **Version guard:** sự kiện cũ không overwrite bản mới.
-16. **Tombstones/negative receipts:** delete không bị stale event hồi sinh.
-17. **No-gap cutover:** snapshot + CDC/outbox phải có ranh giới đã chứng minh.
-18. **Log retention đủ dài:** backfill+retry+recovery nằm trong lịch sử có thể replay.
-19. **Mất token không được che giấu:** đánh dấu NEEDS_REBUILD hoặc backfill.
-20. **MongoDB:** Change Stream token opaque, pipeline/options và oplog history hợp lệ.
-21. **Redis cache:** TTL/eviction là bình thường, không ép cache full completeness.
-22. **Redis SCAN:** duplicate/empty page/keyspace mutating, không là snapshot.
-23. **Redis Streams:** pending, reclaim, XACK sau durable sink effect.
-24. **Cassandra:** sửa replica nội bộ khác application projection repair.
-25. **Cassandra data model:** partition/clustering key, TTL/tombstones, CL và paging.
-26. **Neo4j:** so node/edge identity, uniqueness, tenant and relationship integrity.
-27. **Neo4j CDC:** đúng edition, database ID, log retention và CDC mode.
-28. **Aggregates:** đối soát mergeable states/coverage, không trung bình của p95.
-29. **Shadow rebuild:** tạo generation mới, backfill, catch-up, verify rồi cutover.
-30. **Rollback có điều kiện:** old generation có thể stale sau cutover.
-31. **Có dry-run và mutation quota:** ngăn auto-repair xóa diện rộng.
-32. **Unknown là trạng thái thật:** không cưỡng ép thành MISSING hoặc IN_SYNC.
-33. **Đo chất lượng:** oldest drift, unresolved count, reconciliation coverage và per-partition lag.
-34. **Bảo mật:** tenant isolation, least privilege, PII và resume tokens không lọt logs.
-35. **Có integration/fault tests:** test crash windows, stale events, token loss, tombstone và failover.
-36. **Có runbook:** ai được repair/rebuild/cutover, cách rollback và lúc nào phải mở incident.
+1. **Clear ownership:** every field/aggregate has a confirmed authoritative source.
+2. **Projection contract:** identity, eligibility, transformations, schema version, and deletes.
+3. **Distinguish caches from required indexes:** a cache miss alone is not drift.
+4. **Track provenance:** `sourceVersion`, `schemaVersion`, `eventId`, generation, and watermarks.
+5. **Proper canonicalization:** normalize types/units/nulls/timestamps/sets; do not arbitrarily hash raw JSON.
+6. **Go beyond counts:** check keysets, versions, digests, and graph/aggregate invariants.
+7. **Only successful source reads count as proof:** timeouts/permission errors never mean "absent."
+8. **SLO-based grace periods:** separate normal lag from persistent drift.
+9. **Scoped watermarks:** source committed differs from consumer fetched/applied.
+10. **Two-way reconciliation:** source-only and target-only passes avoid missing extras.
+11. **Use snapshots/manifests:** multi-page scans do not automatically share one point-in-time.
+12. **Durable checkpoints:** `lastVerified` advances only after comparison/repair outcomes are persisted.
+13. **CAS, leases, and fencing:** prevent stale workers from writing backward.
+14. **Idempotent repairs:** the same operation ID yields the same logical effect.
+15. **Version guards:** older events never overwrite newer versions.
+16. **Tombstones/negative receipts:** deletes cannot be resurrected by stale events.
+17. **No-gap cutovers:** snapshot + CDC/outbox handoffs must have proven boundaries.
+18. **Sufficient log retention:** backfill + retry + recovery fit within replayable history.
+19. **Never hide lost tokens:** mark `NEEDS_REBUILD` or run a backfill.
+20. **MongoDB:** opaque Change Stream tokens, matching pipeline/options, valid oplog history.
+21. **Redis cache:** TTL/eviction is normal; do not enforce full completeness on caches.
+22. **Redis SCAN:** duplicates/empty pages/mutating keyspaces; never a snapshot.
+23. **Redis Streams:** pending entries, reclaim, and `XACK` after durable sink effects.
+24. **Cassandra:** internal replica repair differs from application projection repair.
+25. **Cassandra data model:** partition/clustering keys, TTL/tombstones, CL, and paging constraints.
+26. **Neo4j:** verify node/edge identity, uniqueness, tenant isolation, and relationship integrity.
+27. **Neo4j CDC:** verify edition, database ID, log retention, and CDC mode.
+28. **Aggregates:** reconcile mergeable states/coverage; never average p95 values.
+29. **Shadow rebuilds:** provision new generation, backfill, catch up, verify, then cut over.
+30. **Conditional rollback:** old generations can go stale after cutover.
+31. **Dry-runs and mutation quotas:** block auto-repair from mass deletion.
+32. **Treat UNKNOWN as a first-class state:** never force it into `MISSING` or `IN_SYNC`.
+33. **Measure quality:** oldest drift, unresolved count, reconciliation coverage, per-partition lag.
+34. **Security:** tenant isolation, least privilege, and keeping PII and resume tokens out of logs/metrics.
+35. **Integration/fault tests:** test crash windows, stale events, token loss, tombstones, and failovers.
+36. **Runbooks:** define repair/rebuild/cutover authority, rollback paths, and incident escalation triggers.
 
-## 29. Tài liệu kỹ thuật tham khảo và giới hạn phiên bản
+## 29. Technical References and Version Boundaries
 
-- [MongoDB Change Streams](https://www.mongodb.com/docs/manual/changestreams/): `resumeAfter`, `startAfter`, same pipeline/options, oplog history và resume tokens.
-- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/): keyset/aggregation/bulk writes, transactions và error handling.
-- [Redis SCAN](https://redis.io/docs/latest/commands/scan/): duplicate keys, empty pages, COUNT hint và các bảo đảm hạn chế khi tập khóa thay đổi.
-- [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/): consumer groups, pending entries và stream lifecycle.
-- [Redis XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/): reclaim pending messages và trường hợp payload đã bị trim.
-- [Redis XTRIM](https://redis.io/docs/latest/commands/xtrim/): retention/trimming và thay đổi `KEEPREF/DELREF/ACKED` theo Redis 8.2+.
-- [Apache Cassandra Repair](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/repair.html): Merkle trees, consistency giữa replicas, `nodetool repair` và phạm vi anti-entropy.
-- [Apache Cassandra Java Driver Paging](https://apache.github.io/cassandra-java-driver/4.18.0/core/paging/): `PagingState`, `AsyncResultSet` và same-query constraints.
-- [Neo4j CDC Introduction](https://neo4j.com/docs/cdc/current/): edition/feature scope và identity caveats.
-- [Neo4j CDC Procedures](https://neo4j.com/docs/cdc/current/procedures/): `db.cdc.current`, `db.cdc.earliest` và change identifiers theo database.
-- [Neo4j CDC Troubleshooting](https://neo4j.com/docs/cdc/current/troubleshooting/): invalid identifier, transaction-log retention và continuity.
-- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): sessions, managed transactions và resource lifecycle.
-- [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/): unique constraints, matching và query execution.
+- [MongoDB Change Streams](https://www.mongodb.com/docs/manual/changestreams/): `resumeAfter`, `startAfter`, matching pipeline/options, oplog history, and resume tokens.
+- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/): keyset/aggregation/bulk writes, transactions, and error handling.
+- [Redis SCAN](https://redis.io/docs/latest/commands/scan/): duplicate keys, empty pages, `COUNT` hint, and limited guarantees when the keyspace mutates.
+- [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/): consumer groups, pending entries, and stream lifecycle.
+- [Redis XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/): reclaiming pending messages and handling trimmed payloads.
+- [Redis XTRIM](https://redis.io/docs/latest/commands/xtrim/): retention/trimming and `KEEPREF/DELREF/ACKED` behavior changes in Redis 8.2+.
+- [Apache Cassandra Repair](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/repair.html): Merkle trees, replica consistency, `nodetool repair`, and anti-entropy scope.
+- [Apache Cassandra Java Driver Paging](https://apache.github.io/cassandra-java-driver/4.18.0/core/paging/): `PagingState`, `AsyncResultSet`, and identical-query constraints.
+- [Neo4j CDC Introduction](https://neo4j.com/docs/cdc/current/): edition/feature scope and identity caveats.
+- [Neo4j CDC Procedures](https://neo4j.com/docs/cdc/current/procedures/): `db.cdc.current`, `db.cdc.earliest`, and database-scoped change identifiers.
+- [Neo4j CDC Troubleshooting](https://neo4j.com/docs/cdc/current/troubleshooting/): invalid identifiers, transaction-log retention, and continuity.
+- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): sessions, managed transactions, and resource lifecycle.
+- [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/): unique constraints, matching, and query execution.
 
-**Lưu ý triển khai:** driver/release, edition, topology và retention thay đổi theo thời gian. Trước khi vận hành, phải kiểm tra chức năng thực sự được bật trong MongoDB, Redis, Cassandra và Neo4j. Các ví dụ Java/Cypher trong bài minh họa hợp đồng và điểm kiểm soát, không thay thế integration tests hay một migration script đã được phê duyệt.
+**Implementation Note:** driver releases, editions, topologies, and retention policies evolve over time. Before operating in production, verify which features are actually enabled in MongoDB, Redis, Cassandra, and Neo4j. The Java/Cypher examples in this article illustrate contracts and checkpoints and do not replace integration tests or an approved migration script.
 
-**Kết luận:** đối soát không phải một lần so tổng số rows; đó là quá trình **định nghĩa nguồn có thẩm quyền, cố định phạm vi, so đúng identity/version/schema/nội dung, phân biệt lag với drift, và sửa có điều kiện**. Khi bản dữ liệu dẫn xuất không còn đáng tin, cần tạo shadow generation từ một nguồn đủ history, kết nối snapshot với CDC không mất khoảng cập nhật, verify và chỉ sau đó mới chuyển traffic. Với ứng dụng Java truy cập MongoDB, Redis, Cassandra và Neo4j, điểm quyết định chất lượng không nằm ở số lần retry mà ở **bằng chứng về độ đầy đủ, tính đúng và khả năng tái tạo của dữ liệu dẫn xuất**.
+**Conclusion:** reconciliation is not a one-off row-count check; it is a disciplined process of **defining authoritative sources, fixing scope, comparing exact identities/versions/schemas/content, distinguishing lag from drift, and repairing conditionally**. When derived data is no longer trustworthy, build a shadow generation from a source with sufficient history, bridge the snapshot with CDC without update gaps, verify thoroughly, and switch traffic only afterward. For Java applications accessing MongoDB, Redis, Cassandra, and Neo4j, quality is determined not by retry counts, but by **proof of completeness, correctness, and rebuildability of derived data**.

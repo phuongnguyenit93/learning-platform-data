@@ -1,12 +1,12 @@
-# 304 cho xác thực bộ nhớ đệm và nội dung không thay đổi
+# 304 for Cache Revalidation and Unchanged Content
 
-> **Module:** INTEGRATION_API_REST — thiết kế REST API theo resource, URI, phương thức và mã trạng thái HTTP; xây dựng hợp đồng dữ liệu rõ ràng, thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử API với Java/Spring hoặc công nghệ tương đương.  
-> **Chương:** Mã trạng thái.  
-> **Trọng tâm bài học:** HTTP `304 Not Modified` dùng để **xác thực lại nội dung đã lưu trong bộ nhớ đệm** (*cache revalidation*) bằng các điều kiện HTTP; biết khi nào phải trả `200 OK`, `304 Not Modified` hoặc `412 Precondition Failed` và triển khai đúng trên REST API.
+> **Module:** INTEGRATION_API_REST — designing REST APIs around resources, URIs, HTTP methods, and status codes; building clear data contracts, practicing pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and API testing with Java/Spring or equivalent technologies.  
+> **Chapter:** Status Codes.  
+> **Lesson focus:** HTTP `304 Not Modified` is used for **cache revalidation** using HTTP conditional requests; knowing when to return `200 OK`, `304 Not Modified`, or `412 Precondition Failed` and implementing it accurately in REST APIs.
 
-## 1. Bài toán: đọc tài nguyên nhiều lần nhưng nội dung ít thay đổi
+## 1. Problem: Reading a Resource Repeatedly When Content Rarely Changes
 
-Một ứng dụng web gọi:
+A web application calls:
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -14,39 +14,39 @@ Host: api.example.com
 Accept: application/json
 ```
 
-Server trả về bài viết có tiêu đề, nội dung, tác giả và thời điểm cập nhật. Trong vài phút tiếp theo, người dùng mở lại cùng bài viết nhiều lần. Nếu server liên tục gửi lại toàn bộ JSON, hệ thống sẽ tiêu tốn băng thông, tài nguyên xử lý và thời gian chờ, dù bài viết chưa thay đổi.
+The server returns an article with title, content, author, and update timestamp. Over the next few minutes, the user reopens the same article several times. If the server repeatedly sends the entire JSON payload, the system wastes bandwidth, processing resources, and latency even though the article has not changed.
 
-HTTP có cơ chế để client hoặc cache trung gian hỏi:
+HTTP provides a mechanism for a client or intermediate cache to ask:
 
-> “Tôi đang giữ phiên bản tài nguyên này. Phiên bản đó còn phù hợp để dùng không?”
+> "I am holding this version of the resource. Is that version still valid to use?"
 
-Nếu điều kiện kiểm tra cho thấy **biểu diễn được chọn của tài nguyên** (*selected representation*) chưa thay đổi theo bộ xác thực, server có thể trả `304 Not Modified` **không kèm body**. Client dùng bản đã lưu để hiển thị.
+If the check shows that the **selected representation** of the resource has not changed according to the validator, the server can return `304 Not Modified` **with no body**. The client uses its stored copy to display.
 
-Mục tiêu sau khi học:
+Learning objectives:
 
-1. Giải thích đúng ý nghĩa của `304` trong một giao thức request/response REST.
-2. Phân biệt **cache freshness** với **cache revalidation**.
-3. Thiết kế và đọc header `ETag`, `Last-Modified`, `If-None-Match`, `If-Modified-Since` và `Cache-Control`.
-4. Biết quy tắc ưu tiên validator, phản hồi phù hợp cho GET/HEAD và điều kiện sửa dữ liệu.
-5. Triển khai conditional GET với Java/Spring và kiểm thử cả nhánh có thay đổi lẫn không thay đổi.
-6. Tránh cache nhầm dữ liệu cá nhân, trả 304 sai, hoặc khiến frontend không có body để hiển thị.
+1. Explain the exact meaning of `304` in a REST request/response protocol.
+2. Distinguish **cache freshness** from **cache revalidation**.
+3. Design and read `ETag`, `Last-Modified`, `If-None-Match`, `If-Modified-Since`, and `Cache-Control` headers.
+4. Know validator precedence rules, proper responses for GET/HEAD, and modification preconditions.
+5. Implement conditional GET with Java/Spring and test both modified and unmodified branches.
+6. Avoid accidentally caching personal data, returning false 304s, or leaving the frontend with no body to display.
 
-## 2. Ý nghĩa chính xác của HTTP 304
+## 2. Exact Meaning of HTTP 304
 
-**`304 Not Modified`** là mã trong nhóm 3xx, cho biết điều kiện trên yêu cầu `GET` hoặc `HEAD` đã được đánh giá và server không cần chuyển lại nội dung đã được lưu trước đó. Nó phục vụ **tái xác thực bản cache**.
+**`304 Not Modified`** is a 3xx status code indicating that the conditions on a `GET` or `HEAD` request were evaluated and the server does not need to retransmit previously stored content. It serves **cache revalidation**.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `304` **không mang message body**. Không gửi một JSON như `{"message":"Not modified"}` trong phản hồi 304.
-- `304` **không phải chuyển hướng** sang URI khác như `301`/`302`. Client vẫn đang làm việc với tài nguyên cũ.
-- `304` có ích khi client hoặc cache trung gian **đang có một bản biểu diễn đã lưu phù hợp** để tái sử dụng.
-- Server không được dùng `304` như thông báo chung “thao tác thành công nhưng không có dữ liệu”. Trường hợp đó có thể là `204 No Content` hoặc mã khác tùy nghiệp vụ.
-- Nếu tài nguyên thay đổi theo validator hoặc request không thỏa điều kiện để 304, một `GET` thông thường có thể trả `200 OK` cùng biểu diễn mới.
-- `304` không có nghĩa tài nguyên vĩnh viễn không đổi. Nó nói rằng **điều kiện tái xác thực tại thời điểm đánh giá** không đòi gửi lại biểu diễn.
+- `304` **carries no message body**. Never send JSON like `{"message":"Not modified"}` in a 304 response.
+- `304` **is not a redirect** to another URI like `301`/`302`. The client is still working with the same resource.
+- `304` is useful when the client or intermediate cache **already holds a suitable stored representation** to reuse.
+- The server must not use `304` as a generic "operation succeeded with no data" notice. That case calls for `204 No Content` or another status depending on business semantics.
+- If the resource changed according to the validator or the request does not satisfy the conditions for 304, a normal `GET` returns `200 OK` with the new representation.
+- `304` does not mean the resource never changes. It states that **the revalidation condition at evaluation time** does not require resending the representation.
 
-Tài nguyên là đối tượng logic gắn với URI, còn **biểu diễn** là nội dung cụ thể được trả về sau *content negotiation* (ví dụ JSON theo ngôn ngữ `vi` hoặc `en`, định dạng/nén khác nhau). Validator phải được quản lý phù hợp với biểu diễn đã chọn.
+A resource is the logical object bound to a URI, whereas a **representation** is the concrete content returned after *content negotiation* (e.g., JSON in language `vi` or `en`, different formats/encodings). Validators must be managed consistently with the selected representation.
 
-### 2.1. 304 nằm ở đâu trong vòng đời cache?
+### 2.1. Where Does 304 Sit in the Cache Lifecycle?
 
 ```mermaid
 sequenceDiagram
@@ -54,41 +54,41 @@ sequenceDiagram
     participant S as REST API
     C->>S: GET /api/articles/42
     S-->>C: 200 OK + ETag + JSON body
-    Note over C: Lưu body cùng ETag và metadata cache
-    Note over C: Khi bản lưu cần xác thực lại
+    Note over C: Store body along with ETag and cache metadata
+    Note over C: When stored entry needs revalidation
     C->>S: GET /api/articles/42 + If-None-Match
-    alt Biểu diễn chưa thay đổi
-        S-->>C: 304 Not Modified + headers, không có body
-        Note over C: Dùng body đã lưu
-    else Biểu diễn đã thay đổi
-        S-->>C: 200 OK + ETag mới + JSON mới
-        Note over C: Thay bản lưu
+    alt Representation unchanged
+        S-->>C: 304 Not Modified + headers, no body
+        Note over C: Reuse stored body
+    else Representation changed
+        S-->>C: 200 OK + new ETag + new JSON
+        Note over C: Replace stored entry
     end
 ```
 
-Cơ chế này có hai mục tiêu khác nhau:
+This mechanism serves two distinct goals:
 
-- **Freshness:** khi bản cache còn *fresh* theo chính sách, client có thể dùng ngay mà **không cần gọi server**.
-- **Revalidation:** khi cần kiểm tra lại, client gửi conditional request. Nếu nhận 304 thì tái sử dụng body cũ, nhưng vẫn phải trả chi phí một lượt trao đổi header và kết nối mạng.
+- **Freshness:** while a cached entry is still *fresh* under policy, the client can reuse it immediately **without calling the server**.
+- **Revalidation:** when checking is needed, the client sends a conditional request. Receiving 304 reuses the old body, though it still pays the cost of one header exchange and network round trip.
 
-Vì thế, `304` tiết kiệm **băng thông body** và có thể giảm xử lý truyền tải; nó không nhất thiết nhanh hơn một cache hit được phục vụ hoàn toàn tại trình duyệt.
+Thus, `304` saves **body bandwidth** and can reduce transfer overhead; it is not necessarily faster than a cache hit served completely inside the browser.
 
-## 3. Hai validator quan trọng: ETag và Last-Modified
+## 3. Two Important Validators: ETag and Last-Modified
 
-**Validator** là metadata cho phép xác định bản biểu diễn đã lưu còn thích hợp hay không.
+A **validator** is metadata enabling determination of whether a stored representation is still suitable.
 
-| Validator | Response header | Request header đi kèm | Đặc trưng |
+| Validator | Response Header | Accompanying Request Header | Characteristics |
 |---|---|---|---|
-| **Entity Tag (ETag)** | `ETag: "article-42-rev7"` | `If-None-Match: "article-42-rev7"` | Chuỗi mờ đối với client, do server cấp, thường phản ánh phiên bản/biểu diễn |
-| **Thời điểm sửa cuối** | `Last-Modified: Tue, 17 Nov 2026 08:00:00 GMT` | `If-Modified-Since: Tue, 17 Nov 2026 08:00:00 GMT` | Dựa vào thời điểm thay đổi, có giới hạn độ chính xác và phụ thuộc đồng hồ |
+| **Entity Tag (ETag)** | `ETag: "article-42-rev7"` | `If-None-Match: "article-42-rev7"` | Opaque string to the client, issued by the server, usually reflecting version/representation |
+| **Last modification time** | `Last-Modified: Tue, 17 Nov 2026 08:00:00 GMT` | `If-Modified-Since: Tue, 17 Nov 2026 08:00:00 GMT` | Based on modification timestamp, subject to precision limits and clock dependencies |
 
-Server có thể gửi cả hai. Khi client gửi `If-None-Match`, server **ưu tiên điều kiện ETag**; đối với `GET`/`HEAD`, nó không dùng `If-Modified-Since` để ghi đè kết quả đó.
+The server can send both. When the client sends `If-None-Match`, the server **gives precedence to the ETag condition**; for `GET`/`HEAD`, it does not use `If-Modified-Since` to override that result.
 
-### 3.1. ETag là gì?
+### 3.1. What Is an ETag?
 
-`ETag` là giá trị mà server gắn vào **biểu diễn tài nguyên**; client phải coi nó là chuỗi mờ (*opaque*). Server có thể sinh từ revision, version của record, fingerprint nội dung hoặc cơ chế riêng, miễn các thay đổi ảnh hưởng tới biểu diễn được quản lý nhất quán.
+`ETag` is a value the server attaches to a **resource representation**; clients must treat it as an *opaque* string. The server can generate it from a revision, record version, content fingerprint, or custom scheme, provided any change affecting the representation is managed consistently.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -101,23 +101,23 @@ Date: Wed, 18 Nov 2026 09:15:00 GMT
 {"id":42,"title":"HTTP caching","revision":7}
 ```
 
-`"article-42-rev7"` là một **strong ETag** minh họa. Strong validator chỉ thích hợp khi các biểu diễn được coi là có cùng strong ETag thực sự tương đương ở mức byte theo ngữ nghĩa HTTP. Nếu server biến đổi nội dung giữa các encoding hoặc biến thể mà bytes khác nhau, phải bảo đảm validator tương ứng không bị dùng sai.
+`"article-42-rev7"` is an illustrative **strong ETag**. Strong validators are appropriate only when representations sharing the same strong ETag are truly byte-for-byte equivalent per HTTP semantics. If the server transforms content across encodings or variants with differing bytes, ensure the corresponding validator is not misused.
 
-**Weak ETag** có tiền tố `W/`:
+**Weak ETags** have the `W/` prefix:
 
 ```http
 ETag: W/"article-42-rev7"
 ```
 
-Weak ETag cho phép coi hai biểu diễn là **tương đương về ngữ nghĩa** dù không nhất thiết giống từng byte. Với yêu cầu `If-None-Match` trên GET/HEAD, HTTP dùng **weak comparison**: cùng opaque tag có thể khớp ngay cả khi một bên là weak. Đối với `If-Match` dùng để bảo vệ cập nhật, quy tắc so sánh **strong** được áp dụng; weak ETag không thể dùng thay strong validator cho cùng mục đích kiểm soát đồng thời.
+A weak ETag lets two representations be considered **semantically equivalent** even if not byte-for-byte identical. For `If-None-Match` on GET/HEAD, HTTP uses **weak comparison**: the same opaque tag can match even when one side is weak. For `If-Match` protecting updates, **strong comparison** rules apply; weak ETags cannot substitute for strong validators for that concurrency-control purpose.
 
-**ETag không nhất thiết là hash mật mã.** Không yêu cầu client giải mã giá trị đó. Không nên đưa email, số định danh nhạy cảm, secret hoặc nội dung riêng tư nguyên văn vào ETag.
+**An ETag does not have to be a cryptographic hash.** Do not require clients to decode its value. Do not embed raw emails, sensitive identifiers, secrets, or private content directly in ETags.
 
-### 3.2. Last-Modified và giới hạn thời gian
+### 3.2. Last-Modified and Time Precision Limits
 
-`Last-Modified` thể hiện thời điểm server tin rằng biểu diễn đã được sửa lần cuối, theo cú pháp ngày giờ HTTP ở GMT.
+`Last-Modified` states when the server believes the representation was last modified, formatted as an HTTP-date in GMT.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -127,7 +127,7 @@ Cache-Control: public, max-age=0, must-revalidate
 {"id":42,"title":"HTTP caching"}
 ```
 
-Lần sau:
+Next time:
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -135,32 +135,32 @@ Host: api.example.com
 If-Modified-Since: Tue, 17 Nov 2026 08:00:00 GMT
 ```
 
-Nếu biểu diễn được chọn **không được sửa sau thời điểm nêu trong header**, server có thể trả 304. Nếu đã sửa sau mốc đó, trả biểu diễn mới bằng 200.
+If the selected representation **was not modified after the time stated in the header**, the server can return 304. If it was modified after that mark, return the new representation with 200.
 
-**Hạn chế:** HTTP-date có độ chính xác phổ biến tới giây. Hai lần sửa nhanh trong cùng một giây có thể không được phân biệt bằng Last-Modified đơn thuần; lệch đồng hồ giữa các node cũng tạo nguy cơ. Vì vậy ETag phù hợp hơn khi API cập nhật thường xuyên hoặc đòi kiểm soát phiên bản chặt.
+**Limitations:** HTTP-date commonly has one-second resolution. Two rapid edits within the same second may not be distinguished by Last-Modified alone; clock skew across nodes also poses risks. Hence ETag fits better when an API updates frequently or needs strict version control.
 
-### 3.3. Khi nào sinh ETag mới?
+### 3.3. When Should a New ETag Be Generated?
 
-Với cùng một URI và một biến thể response, cần thay ETag khi nội dung có thể đã khác theo tiêu chí validator được dùng.
+For the same URI and response variant, change the ETag whenever the content may have changed under the chosen validator criteria.
 
-Ví dụ:
+Examples:
 
-| Tình huống | ETag nên xử lý thế nào? |
+| Scenario | How Should ETag Be Handled? |
 |---|---|
-| Tên bài viết thay đổi, JSON trả về thay đổi | Sinh giá trị mới |
-| Chỉ có cập nhật nội bộ không ảnh hưởng biểu diễn API | Có thể giữ weak validator nếu ngữ nghĩa biểu diễn không đổi |
-| Thêm field vào JSON body được trả về | Đảm bảo validator phản ánh sự thay đổi |
-| API dùng nhiều máy chủ | Cùng biểu diễn phải có quy tắc sinh ETag ổn định giữa các instance |
-| Có biến thể `Accept-Language` | Tách biến thể và quản lý ETag tương ứng, kèm `Vary` thích hợp |
-| Trả cả compressed và uncompressed body | Không dùng cùng một strong ETag cho các bytes biểu diễn khác nhau do content coding |
+| Article title changes, returned JSON changes | Generate a new value |
+| Only an internal update occurs that does not affect the API representation | Can keep a weak validator if representation semantics are unchanged |
+| Adding a field to the returned JSON body | Ensure the validator reflects the change |
+| API runs on multiple servers | The same representation must have a deterministic ETag rule across instances |
+| `Accept-Language` variants exist | Separate variants and manage corresponding ETags with proper `Vary` |
+| Returning both compressed and uncompressed bodies | Do not reuse the same strong ETag across different representation bytes caused by content coding |
 
-Không nên sinh ETag bằng một giá trị ngẫu nhiên ở mỗi request: như vậy mọi lần xác thực đều thấy phiên bản “mới”, làm mất lợi ích cache. Ngược lại, chỉ dùng ID tài nguyên mà không thay theo biểu diễn sẽ tạo **304 sai** sau cập nhật.
+Do not generate a random ETag on every request: every revalidation would see a "new" version, negating cache benefits. Conversely, using only the resource ID without changing on representation updates causes **false 304s** after edits.
 
-## 4. Luồng giao thức đầy đủ: 200 → 304 → 200
+## 4. Full Protocol Flow: 200 -> 304 -> 200
 
-Xét tài nguyên công khai `/api/articles/42`. Ban đầu server có revision 7.
+Consider the public resource `/api/articles/42`. Initially the server has revision 7.
 
-### Bước 1 — Lấy lần đầu: 200 kèm nội dung
+### Step 1 — Initial Fetch: 200 with Content
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -176,12 +176,12 @@ Cache-Control: public, max-age=60, must-revalidate
 ETag: W/"article-42-rev7"
 Last-Modified: Tue, 17 Nov 2026 08:00:00 GMT
 
-{"id":42,"title":"Kiểm thử API","revision":7}
+{"id":42,"title":"API Testing","revision":7}
 ```
 
-Client lưu body, URL, ETag và các metadata cache cần thiết nếu chính sách cho phép. Trong 60 giây còn *fresh*, cache có thể tái sử dụng trực tiếp mà không gửi request mới.
+The client stores the body, URL, ETag, and necessary cache metadata if policy allows. During the 60 seconds while still *fresh*, the cache can reuse it directly without sending a new request.
 
-### Bước 2 — Sau khi cần kiểm tra lại: gửi If-None-Match
+### Step 2 — When Revalidation Is Needed: Send If-None-Match
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -190,7 +190,7 @@ Accept: application/json
 If-None-Match: W/"article-42-rev7"
 ```
 
-Server kiểm tra biểu diễn hiện tại. Nếu vẫn thuộc revision 7:
+The server checks the current representation. If still at revision 7:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -199,11 +199,11 @@ ETag: W/"article-42-rev7"
 Cache-Control: public, max-age=60, must-revalidate
 ```
 
-Không có dòng JSON phía sau header response. **Cache sử dụng body của phản hồi 200 đã lưu**, cập nhật metadata theo quy tắc HTTP caching, rồi cung cấp nội dung cho ứng dụng.
+No JSON lines follow the response headers. **The cache uses the body from the stored 200 response**, updates metadata per HTTP caching rules, and serves the content to the application.
 
-### Bước 3 — Tài nguyên đổi sang revision 8
+### Step 3 — Resource Moves to Revision 8
 
-Giả sử tác giả chỉnh tiêu đề. Client vẫn gửi ETag của revision 7:
+Suppose the author edits the title. The client still sends the revision 7 ETag:
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -211,7 +211,7 @@ Host: api.example.com
 If-None-Match: W/"article-42-rev7"
 ```
 
-Server không thấy validator khớp và trả:
+The server sees the validator does not match and returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -221,57 +221,57 @@ Cache-Control: public, max-age=60, must-revalidate
 ETag: W/"article-42-rev8"
 Last-Modified: Wed, 18 Nov 2026 09:20:00 GMT
 
-{"id":42,"title":"Kiểm thử REST API","revision":8}
+{"id":42,"title":"REST API Testing","revision":8}
 ```
 
-Client lưu body và validator mới. Lần tái xác thực kế tiếp dùng `W/"article-42-rev8"`.
+The client stores the new body and validator. The next revalidation uses `W/"article-42-rev8"`.
 
-### Bước 4 — Không có bản cache để dùng lại
+### Step 4 — No Cached Copy Available to Reuse
 
-Nếu cache bị xóa hoặc ứng dụng chỉ biết một ETag nhưng **không còn body**, `304` không cung cấp nội dung để hiển thị. Client cần yêu cầu lại bản đầy đủ (ví dụ một GET không kèm validator). Đây là lý do conditional GET và cache storage phải hoạt động cùng nhau.
+If the cache was cleared or the app only knows an ETag but **no longer has the body**, `304` provides no content to display. The client must request the full copy again (e.g., a GET without validators). This is why conditional GET and cache storage must work together.
 
-## 5. Thuật toán chọn trạng thái HTTP
+## 5. HTTP Status Selection Algorithm
 
-Một quy trình thực tế cho endpoint GET:
+A practical flow for a GET endpoint:
 
 ```mermaid
 flowchart TD
-    A["GET/HEAD resource"] --> B{"Resource tồn tại<br/>và người gọi có quyền?"}
-    B -->|Không| X["404 hoặc 401/403 theo hợp đồng"]
-    B -->|Có| C["Chọn biểu diễn theo URI,<br/>ngôn ngữ, media type..."]
-    C --> D{"Có If-None-Match?"}
-    D -->|Có| E{"ETag hiện tại khớp<br/>weak comparison?"}
-    E -->|Có| F["304 Not Modified<br/>Không body"]
-    E -->|Không| G["200 OK + body hiện tại<br/>(GET)"]
-    D -->|Không| H{"Có If-Modified-Since<br/>hợp lệ?"}
-    H -->|Không| G
-    H -->|Có| I{"Biểu diễn có được sửa<br/>sau thời điểm đó?"}
-    I -->|Có| G
-    I -->|Không| F
+    A["GET/HEAD resource"] --> B{"Resource exists<br/>and caller authorized?"}
+    B -->|No| X["404 or 401/403 per contract"]
+    B -->|Yes| C["Select representation by URI,<br/>language, media type..."]
+    C --> D{"Has If-None-Match?"}
+    D -->|Yes| E{"Current ETag matches<br/>weak comparison?"}
+    E -->|Yes| F["304 Not Modified<br/>No body"]
+    E -->|No| G["200 OK + current body<br/>(GET)"]
+    D -->|No| H{"Has valid<br/>If-Modified-Since?"}
+    H -->|No| G
+    H -->|Yes| I{"Representation modified<br/>after that time?"}
+    I -->|Yes| G
+    I -->|No| F
 ```
 
-*Sơ đồ tập trung vào GET. Với HEAD, nhánh phản hồi không chuyển body, kể cả khi trạng thái là 200; các HTTP precondition khác như If-Match/If-Unmodified-Since có thứ tự đánh giá riêng.*
+*This diagram focuses on GET. For HEAD, the response branch sends no body even when status is 200; other HTTP preconditions such as If-Match/If-Unmodified-Since follow separate evaluation order.*
 
-### 5.1. Bảng tình huống cốt lõi
+### 5.1. Core Scenario Table
 
-| Request | Trạng thái tài nguyên/validator | Phản hồi nên dùng |
+| Request | Resource/Validator State | Recommended Response |
 |---|---|---|
-| `GET` không có điều kiện | Có quyền đọc, tài nguyên tồn tại | Thông thường `200 OK` + body |
-| `GET` + `If-None-Match` khớp | Biểu diễn hiện tại phù hợp với tag client gửi | `304 Not Modified`, không body |
-| `GET` + `If-None-Match` không khớp | Biểu diễn đã thay đổi | `200 OK` + body và ETag mới |
-| `HEAD` + điều kiện cache khớp | Không cần gửi biểu diễn | `304` không body |
-| `GET` + `If-Modified-Since` hợp lệ, nội dung không mới hơn | Không có `If-None-Match` và thời gian còn phù hợp | `304` |
-| `GET` có cả `If-None-Match` và `If-Modified-Since` | Hai giá trị mâu thuẫn nhau | `If-None-Match` được ưu tiên; không lấy mốc thời gian để bác kết quả ETag |
-| `GET` tài nguyên không tồn tại | Không có biểu diễn để xác thực | `404 Not Found` theo hợp đồng API |
-| `GET` tài nguyên bị chặn quyền truy cập | Chưa đủ quyền | `401` hoặc `403` theo ngữ nghĩa/auth policy; không dùng 304 để bỏ qua kiểm tra quyền |
-| `PUT` + `If-Match` sai | Người dùng cập nhật trên phiên bản cũ | `412 Precondition Failed` |
-| `PUT` + `If-None-Match` khớp | Điều kiện “không được tồn tại/không khớp” thất bại | `412 Precondition Failed`, không trả 304 |
+| Unconditional `GET` | Read permission granted, resource exists | Normally `200 OK` + body |
+| `GET` + matching `If-None-Match` | Current representation matches tag sent by client | `304 Not Modified`, no body |
+| `GET` + non-matching `If-None-Match` | Representation has changed | `200 OK` + new body and ETag |
+| `HEAD` + matching cache condition | No need to send representation | `304` no body |
+| `GET` + valid `If-Modified-Since`, content not newer | No `If-None-Match` and timestamp still valid | `304` |
+| `GET` with both `If-None-Match` and `If-Modified-Since` | Two values disagree | `If-None-Match` takes precedence; do not use timestamp to override ETag result |
+| `GET` non-existent resource | No representation to validate | `404 Not Found` per API contract |
+| `GET` access-denied resource | Insufficient permission | `401` or `403` per auth semantics/policy; never use 304 to bypass auth checks |
+| `PUT` + mismatched `If-Match` | User updating against stale version | `412 Precondition Failed` |
+| `PUT` + matching `If-None-Match` | "Must not exist/match" condition failed | `412 Precondition Failed`, never return 304 |
 
-Điều kiện HTTP được đánh giá **sau khi** xử lý các kiểm tra bình thường của request, như xác thực, quyền và khả năng tìm tài nguyên. Không trả 304 chỉ vì ETag có vẻ khớp khi resource cần được che khỏi người không đủ quyền.
+HTTP preconditions are evaluated **after** normal request checks such as authentication, authorization, and resource lookup. Never return 304 just because an ETag seems to match when the resource must be hidden from an unauthorized caller.
 
-### 5.2. Ưu tiên giữa If-None-Match và If-Modified-Since
+### 5.2. Precedence Between If-None-Match and If-Modified-Since
 
-Ví dụ request gửi cả hai:
+Example request sending both:
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -280,23 +280,23 @@ If-None-Match: W/"article-42-rev6"
 If-Modified-Since: Wed, 18 Nov 2026 09:30:00 GMT
 ```
 
-Giả sử phiên bản hiện tại là revision 7, dù header ngày gợi ý tài nguyên không mới hơn mốc thời gian nêu, **ETag không khớp** nên GET thông thường trả **200** cùng revision 7. Với GET/HEAD, `If-Modified-Since` bị bỏ qua khi có `If-None-Match`.
+Assuming the current version is revision 7, even though the date header suggests the resource is no newer than the given timestamp, **the ETag does not match**, so a normal GET returns **200** with revision 7. For GET/HEAD, `If-Modified-Since` is ignored when `If-None-Match` is present.
 
-Nếu client muốn kiểm tra nhiều tag có sẵn, HTTP hỗ trợ danh sách:
+If the client wants to validate multiple cached tags, HTTP supports a list:
 
 ```http
 If-None-Match: "article-v5", "article-v6", "article-v7"
 ```
 
-Server kiểm tra xem **bất kỳ tag nào** khớp biểu diễn hiện tại theo quy tắc dành cho `If-None-Match`. Cú pháp `If-None-Match: *` có nghĩa đặc biệt về sự tồn tại của biểu diễn hiện tại, không phải yêu cầu kiểm tra một revision cụ thể.
+The server checks whether **any tag** matches the current representation under `If-None-Match` rules. The syntax `If-None-Match: *` has a special meaning regarding existence of any current representation, not checking a specific revision.
 
-### 5.3. 304 và 412: hai mục đích khác nhau
+### 5.3. 304 and 412: Two Different Purposes
 
-**`If-None-Match` với GET/HEAD** thường dùng để tiết kiệm việc tải lại nội dung: điều kiện khớp → 304.
+**`If-None-Match` with GET/HEAD** is typically used to avoid re-downloading content: condition matches -> 304.
 
-**`If-Match` với PUT/PATCH/DELETE** thường dùng để tránh **lost update** trong optimistic concurrency control: điều kiện không đạt → 412.
+**`If-Match` with PUT/PATCH/DELETE** is typically used to prevent **lost updates** in optimistic concurrency control: condition fails -> 412.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /api/articles/42 HTTP/1.1
@@ -304,78 +304,78 @@ Host: api.example.com
 Content-Type: application/json
 If-Match: "article-42-rev7"
 
-{"title":"Phiên bản sửa"}
+{"title":"Revised version"}
 ```
 
-Nếu tài nguyên hiện tại đã là `"article-42-rev8"`, server không được ghi đè dựa trên phiên bản cũ; một phản hồi thích hợp là:
+If the resource is already `"article-42-rev8"`, the server must not overwrite based on the old version; an appropriate response is:
 
 ```http
 HTTP/1.1 412 Precondition Failed
 Content-Type: application/problem+json
 
-{"type":"about:blank","title":"Precondition Failed","status":412,"detail":"Phiên bản tài nguyên đã thay đổi."}
+{"type":"about:blank","title":"Precondition Failed","status":412,"detail":"The resource version has changed."}
 ```
 
-Không dùng `304` ở đây vì đây là thao tác sửa tài nguyên. `409 Conflict` cũng có vai trò trong một số xung đột nghiệp vụ, nhưng **precondition HTTP thất bại** được biểu diễn bằng `412`. Nếu dùng `If-Match` để kiểm soát cập nhật, cần **strong ETag** thích hợp.
+Do not use `304` here because this is a resource modification operation. `409 Conflict` also has a role in some business conflicts, yet a **failed HTTP precondition** is represented by `412`. When using `If-Match` to guard updates, an appropriate **strong ETag** is required.
 
-## 6. Cache-Control: khi nào cần tái xác thực?
+## 6. Cache-Control: When Is Revalidation Needed?
 
-ETag cho biết **cách kiểm tra**; `Cache-Control` giúp quyết định **khi nào cache có thể dùng lại** và có thể lưu ở đâu.
+ETag defines **how to check**; `Cache-Control` helps decide **when caches can reuse entries** and where they may be stored.
 
-| Chỉ thị | Ý nghĩa thực tế | Liên hệ với 304 |
+| Directive | Practical Meaning | Relation to 304 |
 |---|---|---|
-| `public` | Cache chia sẻ có thể lưu nếu các điều kiện HTTP khác cho phép | Phù hợp nội dung thực sự công khai |
-| `private` | Không lưu trong shared cache; cache riêng của client có thể lưu | Có thể revalidate bằng ETag ở trình duyệt |
-| `max-age=60` | Biểu diễn được coi là fresh trong khoảng thời gian quy định theo quy tắc cache | Chỉ cần revalidate khi stale hoặc client buộc xác thực |
-| `max-age=0` | Bản lưu thường trở thành stale ngay | Khuyến khích revalidation trước tái sử dụng |
-| `no-cache` | **Được phép lưu**, nhưng phải xác thực với origin trước khi dùng lại | 304 là cách revalidation phổ biến |
-| `no-store` | Yêu cầu cache **không lưu** request/response theo chỉ thị áp dụng | Không nên trông đợi tái sử dụng body qua 304 |
-| `must-revalidate` | Khi stale, cache không được tái sử dụng mà thiếu xác thực thành công theo quy tắc | Giảm khả năng phục vụ dữ liệu cũ khi không revalidate được |
-| `s-maxage=300` | Quy định tuổi fresh cho shared cache | Có thể cho CDN khác chính sách trình duyệt |
-| `immutable` | Tài nguyên còn fresh được coi là không thay đổi ở URL đó | Phù hợp asset có tên hash; thường giảm nhu cầu revalidate |
+| `public` | Shared caches may store if other HTTP conditions allow | Suits truly public content |
+| `private` | Must not store in shared caches; client's private cache may store | Can revalidate with ETag in browser |
+| `max-age=60` | Representation is considered fresh for the specified duration per cache rules | Only needs revalidation when stale or client forces validation |
+| `max-age=0` | Stored entry usually becomes stale immediately | Encourages revalidation before reuse |
+| `no-cache` | **Allowed to store**, but must revalidate with origin before reuse | 304 is the common revalidation outcome |
+| `no-store` | Instructs caches **not to store** request/response per applicable directive | Should not expect body reuse via 304 |
+| `must-revalidate` | Once stale, cache must not reuse without successful revalidation per rules | Reduces serving stale data when revalidation fails |
+| `s-maxage=300` | Sets freshness lifetime for shared caches | Lets CDN use a different policy than browsers |
+| `immutable` | Fresh resource is considered unchanged at that URL | Suits hashed assets; typically reduces revalidation |
 
-**Hai nhầm lẫn phổ biến:**
+**Two common misconceptions:**
 
-- `no-cache` **không có nghĩa** “không lưu cache”. Nó yêu cầu tái xác thực trước khi dùng; có thể dẫn tới 304.
-- `no-store` khác `no-cache`: khi không lưu body, client thường không có nội dung cũ để ghép với 304.
+- `no-cache` **does not mean** "do not store in cache." It requires revalidating before reuse; it can lead to 304.
+- `no-store` differs from `no-cache`: when the body is not stored, clients usually have no old content to combine with 304.
 
-### 6.1. Chính sách ví dụ theo loại endpoint
+### 6.1. Example Policies by Endpoint Type
 
-| Resource | Header minh họa | Lý do |
+| Resource | Illustrative Header | Reason |
 |---|---|---|
-| `GET /api/articles/42` công khai | `Cache-Control: public, max-age=60, must-revalidate` + ETag | Cân bằng độ mới và số request |
-| `GET /api/catalog` công khai | `public, max-age=30, s-maxage=120` + ETag | CDN có thể giữ lâu hơn trình duyệt nếu nghiệp vụ cho phép |
-| `GET /api/me` dữ liệu người dùng | `private, no-cache` + ETag nếu rủi ro cho phép | Chỉ cache riêng và phải xác thực lại |
-| `GET /api/bank-accounts` nhạy cảm | `no-store` | Không lưu nội dung; không thiết kế luồng 304 dựa trên cache body |
-| Asset có tên chứa content hash | `public, max-age=31536000, immutable` | URL thay đổi khi content đổi, cho phép cache dài |
+| Public `GET /api/articles/42` | `Cache-Control: public, max-age=60, must-revalidate` + ETag | Balances freshness and request volume |
+| Public `GET /api/catalog` | `public, max-age=30, s-maxage=120` + ETag | CDN can hold longer than browsers if business allows |
+| User data `GET /api/me` | `private, no-cache` + ETag if risk allows | Private cache only and must revalidate |
+| Sensitive `GET /api/bank-accounts` | `no-store` | Do not store content; do not design 304 flows relying on cached bodies |
+| Asset with content-hashed name | `public, max-age=31536000, immutable` | URL changes when content changes, allowing long caching |
 
-TTL chỉ mang tính minh họa. Chọn TTL phải dựa trên yêu cầu nghiệp vụ, dữ liệu có thể bị sửa, rủi ro dữ liệu cũ, chi phí và đặc điểm client/CDN.
+TTLs are illustrative only. Choosing TTLs must reflect business requirements, mutability, staleness risk, cost, and client/CDN behavior.
 
-### 6.2. Cache của browser khác cache của CDN
+### 6.2. Browser Cache vs. CDN Cache
 
 ```mermaid
 flowchart LR
-    B["Browser cache"] -->|"GET có điều kiện khi cần"| E["CDN / shared cache"]
-    E -->|"Nếu CDN cần revalidate"| O["Origin REST API"]
-    O -->|"304 hoặc 200"| E
-    E -->|"Có thể trả 200 body từ cache"| B
+    B["Browser cache"] -->|"Conditional GET when needed"| E["CDN / shared cache"]
+    E -->|"If CDN needs revalidation"| O["Origin REST API"]
+    O -->|"304 or 200"| E
+    E -->|"Can return 200 body from cache"| B
 ```
 
-Ví dụ CDN gửi `If-None-Match` tới origin, nhận 304, sau đó kết hợp **body đã lưu tại CDN** và metadata mới để trả **200 body** cho browser. Vì thế việc origin ghi log 304 **không có nghĩa** browser sẽ thấy 304 trong mọi tình huống.
+For example, the CDN sends `If-None-Match` to origin, receives 304, then combines the **body stored at the CDN** with updated metadata to return **200 with body** to the browser. Therefore, origin logging 304 **does not mean** the browser sees 304 in every case.
 
-Ngược lại, browser cũng có thể trực tiếp nhận 304 từ CDN nếu browser gửi điều kiện, CDN có đủ thông tin để đánh giá, và phản hồi tương ứng hợp lệ.
+Conversely, the browser can also receive 304 directly from the CDN if the browser sends conditions, the CDN has enough info to evaluate them, and the resulting response is valid.
 
-Khi một cache nhận 304, nó dùng quy tắc HTTP caching để **cập nhật metadata của bản đã lưu phù hợp**. Những header như `Date`, `ETag`, `Cache-Control`, `Expires`, `Content-Location` và `Vary` cần được cung cấp nhất quán với phản hồi 200 tương ứng khi áp dụng. Không được gửi lại JSON body trong phản hồi 304.
+When a cache receives 304, it follows HTTP caching rules to **update metadata of the matching stored entry**. Headers such as `Date`, `ETag`, `Cache-Control`, `Expires`, `Content-Location`, and `Vary` should be provided consistently with the corresponding 200 response where applicable. Never send a JSON body in a 304 response.
 
-## 7. Vary, content negotiation và thiết kế cache key
+## 7. Vary, Content Negotiation, and Cache Key Design
 
-REST API có thể trả những biểu diễn khác nhau của cùng resource:
+REST APIs can return different representations of the same resource:
 
-- JSON hoặc XML tùy `Accept`.
-- Nội dung tiếng Việt hoặc tiếng Anh tùy `Accept-Language`.
-- Biểu diễn nén hay không nén tùy `Accept-Encoding`.
+- JSON or XML depending on `Accept`.
+- Vietnamese or English content depending on `Accept-Language`.
+- Compressed or uncompressed representations depending on `Accept-Encoding`.
 
-Ví dụ với bài viết hỗ trợ hai ngôn ngữ:
+Example with an article supporting two languages:
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -393,7 +393,7 @@ Content-Type: application/json
 {"id":42,"title":"Giới thiệu REST API"}
 ```
 
-Yêu cầu khác:
+Another request:
 
 ```http
 GET /api/articles/42 HTTP/1.1
@@ -411,13 +411,13 @@ Content-Type: application/json
 {"id":42,"title":"Introduction to REST APIs"}
 ```
 
-Nếu cache bỏ qua ngôn ngữ, nó có thể trả tiêu đề tiếng Việt cho client yêu cầu tiếng Anh. `Vary` cho cache biết những header request cần được xem xét khi chọn phản hồi đã lưu. CDN có thể có thêm **cache key policy**; phải thống nhất chính sách này với biến thể mà server thật sự trả.
+If a cache ignores language, it may return a Vietnamese title to a client requesting English. `Vary` tells caches which request headers must be considered when selecting a stored response. CDNs may also have a **cache key policy**; align that policy with the variants the server actually returns.
 
-Đặc biệt chú ý: với nội dung riêng theo người dùng/tenant, **không** tạo bộ đệm chia sẻ chỉ vì đã có ETag. Quyết định cache phải xét phạm vi phân quyền, `Cache-Control: private` hoặc `no-store` theo mức độ nhạy cảm, và không được trộn các tài khoản trong một cache key.
+Special care: for per-user/per-tenant private content, **never** enable shared caching just because an ETag exists. Cache decisions must consider authorization scope, `Cache-Control: private` or `no-store` depending on sensitivity, and never mix accounts under one cache key.
 
-## 8. Triển khai trong Java/Spring MVC
+## 8. Implementation in Java/Spring MVC
 
-Ví dụ một REST endpoint công khai trả bài viết. Phần lưu trữ và DTO được giả định đã có; trọng tâm là kiểm tra điều kiện và gắn header. Mã minh họa sử dụng Spring MVC, `WebRequest.checkNotModified(...)` và `ResponseEntity`.
+Example of a public REST endpoint returning an article. Persistence and DTOs are assumed to exist; focus is conditional checking and setting headers. Code illustrates Spring MVC, `WebRequest.checkNotModified(...)`, and `ResponseEntity`.
 
 ```java
 import jakarta.servlet.http.HttpServletResponse;
@@ -446,11 +446,11 @@ public class ArticleController {
             WebRequest request,
             HttpServletResponse response) {
 
-        // Chỉ trả bài đã xuất bản, kiểm tra quyền/trạng thái trước khi xét ETag.
+        // Return only published articles; verify auth/state before checking ETag.
         ArticleDto article = articleService.getPublishedArticle(id);
 
-        // Revision thay đổi khi biểu diễn trả về thay đổi.
-        // Weak ETag phù hợp tái xác thực ngữ nghĩa trên GET/HEAD.
+        // Revision increments whenever returned representation changes.
+        // Weak ETag suits semantic revalidation on GET/HEAD.
         String etag = "W/\"article-" + article.id()
                 + "-rev" + article.revision() + "\"";
 
@@ -461,10 +461,10 @@ public class ArticleController {
                 "public, max-age=60, must-revalidate"
         );
 
-        // Spring kiểm tra HTTP preconditions và tự đặt status/header phù hợp.
-        // Có thể trả 304 cho GET/HEAD hoặc 412 cho precondition khác.
+        // Spring evaluates HTTP preconditions and sets status/headers accordingly.
+        // Can return 304 for GET/HEAD or 412 for other preconditions.
         if (request.checkNotModified(etag, lastModifiedMillis)) {
-            return null; // Response đã được Spring chuẩn bị, không ghi body.
+            return null; // Response already prepared by Spring; do not write body.
         }
 
         return ResponseEntity.ok()
@@ -475,42 +475,42 @@ public class ArticleController {
 }
 ```
 
-**Các giả định của đoạn code:**
+**Assumptions in this snippet:**
 
-1. `ArticleService` và `ArticleDto` là kiểu do dự án định nghĩa; ví dụ giả định DTO có `id()`, `revision()`, `updatedAt()` (chẳng hạn Java record). Có thể thay bằng getter thông thường.
-2. Endpoint là **nội dung công khai** và không có khác biệt theo user, tenant hoặc header thương lượng. Nếu có biến thể ngôn ngữ/định dạng, phải chọn đúng biểu diễn và ETag cho biến thể đó, kèm `Vary`.
-3. Phần `getPublishedArticle(id)` phải trả 404 phù hợp nếu không tìm thấy hoặc bài chưa công khai; nếu là API riêng tư, phải xác thực và kiểm tra quyền **trước** điều kiện cache.
-4. Revision phải được tăng mỗi khi nội dung biểu diễn thay đổi. Nếu có thay đổi body không làm tăng revision, có nguy cơ trả 304 sai; khi cần, tính validator trên biểu diễn đã chuẩn hóa.
-5. `WebRequest.checkNotModified` là API của Spring giúp xử lý điều kiện HTTP theo ngữ nghĩa framework. Không tự viết so sánh chuỗi ETag kiểu `if (header.equals(etag))` vì dễ sai với weak tag, danh sách tag, ưu tiên header và các HTTP precondition khác.
-6. `return null` là lối xử lý khi Spring đã đặt trạng thái phù hợp cho response; không thay bằng `ResponseEntity.ok().body(null)`, vì như vậy có thể trả 200 với body rỗng.
-7. Ví dụ chỉ phác họa HTTP và cache contract; các thành phần production còn cần quan sát, kiểm tra quyền, serialization, lỗi dịch vụ và test tích hợp.
+1. `ArticleService` and `ArticleDto` are project-defined types; the example assumes the DTO exposes `id()`, `revision()`, and `updatedAt()` (e.g., a Java record). Standard getters work too.
+2. The endpoint serves **public content** with no differences by user, tenant, or negotiated headers. If language/format variants exist, select the matching representation and ETag for that variant, along with `Vary`.
+3. `getPublishedArticle(id)` must return 404 appropriately if missing or unpublished; for private APIs, authenticate and authorize **before** checking cache conditions.
+4. Revision must increment whenever representation content changes. If body changes occur without bumping revision, false 304s risk occurring; when needed, compute the validator over the normalized representation.
+5. `WebRequest.checkNotModified` is Spring's API for evaluating HTTP conditions per framework semantics. Never hand-roll string checks like `if (header.equals(etag))`, which break easily on weak tags, tag lists, header precedence, and other HTTP preconditions.
+6. `return null` is the pattern when Spring has already set the response status; do not replace it with `ResponseEntity.ok().body(null)`, which could return 200 with an empty body.
+7. The example outlines only the HTTP and cache contract; production code also needs observability, authorization checks, serialization handling, service errors, and integration tests.
 
-### 8.1. Vì sao dùng weak ETag trong ví dụ?
+### 8.1. Why Use a Weak ETag in the Example?
 
-API mô tả revision của dữ liệu bài viết, không đưa ra lời hứa rằng **từng byte** JSON trên mọi biến thể content coding sẽ giống nhau. Weak ETag thể hiện mục tiêu kiểm tra ngữ nghĩa đã thay đổi hay chưa. Nếu cần strong ETag cho `If-Match` khi sửa tài nguyên, hãy thiết kế validator mạnh và nhất quán ở đường ghi, thay vì dùng weak ETag phía đọc rồi tự coi nó là strong.
+The API describes article data revisions without promising that **every JSON byte** across all content coding variants is identical. A weak ETag expresses checking whether semantic content changed. If you need a strong ETag for `If-Match` when editing resources, design a consistent strong validator on the write path rather than emitting weak ETags on reads and treating them as strong.
 
-### 8.2. Có thể tối ưu để khỏi dựng toàn bộ body không?
+### 8.2. Can We Optimize to Avoid Building the Full Body?
 
-Trong ví dụ, service đã tải ArticleDto trước khi xét validator. Với resource lớn hoặc serialization đắt, có thể:
+In the example, the service loaded ArticleDto before checking validators. For large resources or expensive serialization, you can:
 
-1. Đọc metadata nhẹ như version/timestamp và xác thực quyền.
-2. Tính validator hợp lệ cho biểu diễn được chọn.
-3. Nếu cache khớp, trả 304 không dựng body.
-4. Nếu khác, tải/serialize body và trả 200.
+1. Read lightweight metadata such as version/timestamp and verify authorization.
+2. Compute the valid validator for the selected representation.
+3. If the cache matches, return 304 without building the body.
+4. Otherwise, load/serialize the body and return 200.
 
-Cần bảo đảm **không có race** làm ETag và body thuộc hai revision khác nhau. Có thể đọc qua snapshot nhất quán, transaction phù hợp hoặc kết hợp version check. Nếu metadata và payload không nhất quán, một request 200/304 có thể tạo cache sai.
+Ensure **no race** causes the ETag and body to come from two different revisions. Read via a consistent snapshot, appropriate transaction, or version checks. If metadata and payload disagree, a 200/304 response can poison caches.
 
-## 9. Kiểm thử API với curl và MockMvc
+## 9. Testing the API with curl and MockMvc
 
-### 9.1. Kiểm tra thủ công bằng curl
+### 9.1. Manual Verification with curl
 
-Lần đầu lấy ETag:
+First fetch to get the ETag:
 
 ```bash
 curl -i https://api.example.com/api/articles/42
 ```
 
-Giả sử phản hồi chứa:
+Suppose the response contains:
 
 ```http
 HTTP/2 200
@@ -518,10 +518,10 @@ etag: W/"article-42-rev7"
 cache-control: public, max-age=60, must-revalidate
 content-type: application/json
 
-{"id":42,"title":"Kiểm thử API","revision":7}
+{"id":42,"title":"API Testing","revision":7}
 ```
 
-Gửi GET có điều kiện:
+Send conditional GET:
 
 ```bash
 curl -i \
@@ -529,7 +529,7 @@ curl -i \
   https://api.example.com/api/articles/42
 ```
 
-Kết quả kỳ vọng khi chưa có cập nhật:
+Expected result when there are no updates:
 
 ```http
 HTTP/2 304
@@ -537,13 +537,13 @@ etag: W/"article-42-rev7"
 cache-control: public, max-age=60, must-revalidate
 ```
 
-Nếu bài viết đã đổi sang revision 8, response kỳ vọng là **200 với body và ETag mới**. Không thể mặc định 304 chỉ vì client đã gửi `If-None-Match`.
+If the article moved to revision 8, the expected response is **200 with the new body and ETag**. Never assume 304 simply because the client sent `If-None-Match`.
 
-**Lưu ý về curl:** `curl` chỉ gửi request/hiển thị response theo các tùy chọn được chọn, không tự đảm bảo một bộ nhớ đệm HTTP đầy đủ như trình duyệt. Ví dụ trên dùng để quan sát **giao thức**; việc ghép 304 với body cũ cần một cache/client có lưu trữ tương ứng.
+**Note on curl:** `curl` simply sends requests/prints responses per chosen flags and does not automatically maintain a full HTTP cache like a browser. These commands observe the **protocol**; combining 304 with an old body requires a cache/client with storage.
 
-### 9.2. Kiểm thử nhánh 200 và 304 bằng MockMvc
+### 9.2. Testing 200 and 304 Branches with MockMvc
 
-Đoạn kiểm thử minh họa giả định dữ liệu fixture bài `42` đang ở revision 7; dependency và Spring test configuration đã thiết lập:
+Illustrative test snippet assuming article `42` fixture data is at revision 7 with dependencies and Spring test config set up:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -594,32 +594,32 @@ class ArticleCacheIntegrationTest {
 }
 ```
 
-Đây là **mẫu test sử dụng fixture giả định**. Muốn chạy đúng cần có `ArticleService`, `ArticleDto`, dữ liệu thử và Spring Boot/Spring MVC được cấu hình tương ứng; không được coi snippet là bằng chứng test đã chạy.
+This is a **sample test using assumed fixtures**. Running it requires `ArticleService`, `ArticleDto`, test data, and Spring Boot/Spring MVC configured accordingly; never treat snippets as proof of executed tests.
 
-### 9.3. Test matrix đầy đủ hơn
+### 9.3. A More Complete Test Matrix
 
-| Test ID | Chuẩn bị | Request | Kỳ vọng |
+| Test ID | Setup | Request | Expected Outcome |
 |---|---|---|---|
-| T-304-01 | Resource tồn tại | GET không có điều kiện | 200, body, ETag, chính sách cache |
-| T-304-02 | Client giữ ETag hiện tại | GET + `If-None-Match` khớp | 304, không body, header cần thiết |
-| T-304-03 | Resource có revision mới | GET + ETag cũ | 200, body và ETag mới |
-| T-304-04 | Có Last-Modified | GET + `If-Modified-Since` hợp lệ, không sửa sau đó | 304 nếu không có điều kiện khác ưu tiên cao hơn |
-| T-304-05 | Cả hai validator có mặt | ETag cũ nhưng thời gian cho kết quả “chưa sửa” | 200 theo điều kiện ETag |
-| T-304-06 | Resource không tồn tại | GET + ETag bất kỳ | 404, không tạo 304 giả |
-| T-304-07 | Caller không đủ quyền | GET resource riêng tư + ETag biết trước | Không lộ nội dung hoặc tình trạng cache ngoài quyền |
-| T-304-08 | Hai biến thể ngôn ngữ | GET theo `Accept-Language` | `Vary` và ETag không làm dùng sai ngôn ngữ |
-| T-304-09 | PUT có precondition sai | `If-Match` cũ hoặc `If-None-Match` khớp | 412, không ghi đè dữ liệu |
-| T-304-10 | Cache không còn body | GET unconditional sau khi bỏ bản lưu | 200, body đầy đủ |
-| T-304-11 | Nhiều instance cùng revision | GET có điều kiện qua nhiều node | Không có ETag thay đổi ngẫu nhiên giữa node |
-| T-304-12 | HEAD trên resource | HEAD + validator còn hợp lệ | Phản hồi điều kiện phù hợp, không body |
+| T-304-01 | Resource exists | Unconditional GET | 200, body, ETag, cache policy |
+| T-304-02 | Client holds current ETag | GET + matching `If-None-Match` | 304, no body, required headers |
+| T-304-03 | Resource has new revision | GET + stale ETag | 200, new body and ETag |
+| T-304-04 | Has Last-Modified | GET + valid `If-Modified-Since`, unmodified since | 304 if no higher-precedence condition applies |
+| T-304-05 | Both validators present | Stale ETag but timestamp yields "unmodified" | 200 per ETag condition |
+| T-304-06 | Resource missing | GET + any ETag | 404, no bogus 304 |
+| T-304-07 | Caller lacks permission | GET private resource + known ETag | No leak of content or cache state beyond authorization |
+| T-304-08 | Two language variants | GET per `Accept-Language` | `Vary` and ETag prevent serving wrong language |
+| T-304-09 | PUT with failing precondition | Stale `If-Match` or matching `If-None-Match` | 412, data not overwritten |
+| T-304-10 | Cache lost its body | Unconditional GET after purging stored entry | 200, full body |
+| T-304-11 | Multiple instances, same revision | Conditional GET across nodes | No random ETag changes across nodes |
+| T-304-12 | HEAD on resource | HEAD + valid validator | Proper conditional response, no body |
 
-Cần kiểm thử **header và body cùng lúc**. Một bộ test chỉ assert `status().isNotModified()` mà không kiểm tra body có rỗng hay validator đúng vẫn có thể bỏ lọt lỗi.
+Test **headers and body together**. A test suite that only asserts `status().isNotModified()` without checking an empty body or proper validator can still miss bugs.
 
-## 10. Cách khai báo trong OpenAPI
+## 10. Declaring in OpenAPI
 
-Ở cấp hợp đồng, tài liệu API cần cho người dùng biết endpoint hỗ trợ conditional request và khi nào 304 xuất hiện.
+At the contract level, API docs must tell consumers that the endpoint supports conditional requests and when 304 occurs.
 
-Ví dụ OpenAPI minh họa:
+Illustrative OpenAPI example:
 
 ```yaml
 openapi: 3.0.3
@@ -629,7 +629,7 @@ info:
 paths:
   /api/articles/{id}:
     get:
-      summary: Xem bài viết theo ID, hỗ trợ xác thực cache
+      summary: View article by ID, supporting cache revalidation
       parameters:
         - name: id
           in: path
@@ -640,18 +640,18 @@ paths:
         - name: If-None-Match
           in: header
           required: false
-          description: ETag của bản biểu diễn đã lưu
+          description: ETag of the cached representation
           schema:
             type: string
         - name: If-Modified-Since
           in: header
           required: false
-          description: Ngày sửa cuối của bản biểu diễn đã lưu
+          description: Last modification date of the cached representation
           schema:
             type: string
       responses:
         '200':
-          description: Trả biểu diễn hiện tại
+          description: Returns current representation
           headers:
             ETag:
               schema:
@@ -672,7 +672,7 @@ paths:
                   title:
                     type: string
         '304':
-          description: Validator khớp; client sử dụng bản đã lưu, không có body
+          description: Validator matches; client reuses cached copy, no body
           headers:
             ETag:
               schema:
@@ -681,18 +681,18 @@ paths:
               schema:
                 type: string
         '404':
-          description: Không tìm thấy tài nguyên
+          description: Resource not found
 ```
 
-**Điểm cần lưu ý:** phản hồi `304` không khai báo `content`, bởi nó không có body. Không nên yêu cầu client parse JSON ở mọi response thành công về mặt giao thức, vì code 304 phải được xử lý theo cache logic.
+**Important note:** the `304` response declares no `content`, because it has no body. Never require clients to parse JSON on every protocol-level success response, since 304 must be handled through cache logic.
 
-Một số trình sinh client tự động không hỗ trợ cache revalidation đầy đủ. Khi đó ứng dụng phải sử dụng HTTP client hoặc cache implementation có khả năng xử lý 304, hoặc quản lý rõ ràng quá trình lưu body + validator và ghép kết quả.
+Some automated client generators do not fully support cache revalidation. In that case, the application must use an HTTP client or cache implementation capable of handling 304, or explicitly manage storing the body + validator and merging results.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### 11.1. Trả JSON body trong phản hồi 304
+### 11.1. Returning a JSON Body in a 304 Response
 
-**Sai:**
+**Wrong:**
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -701,74 +701,74 @@ Content-Type: application/json
 {"message":"Data unchanged"}
 ```
 
-`304` không được mang body. Nếu muốn trả message nghiệp vụ, chọn phản hồi khác theo hợp đồng. Với conditional GET, chỉ trả header phù hợp rồi kết thúc message.
+`304` must not carry a body. If you want to return a business message, choose another response per contract. For conditional GET, return only appropriate headers and end the message.
 
-### 11.2. Dùng 304 để thông báo “không tìm thấy dữ liệu”
+### 11.2. Using 304 to Report "No Data Found"
 
-Query tìm kiếm trả danh sách rỗng vẫn có thể là response **200** với `[]` nếu hợp đồng định nghĩa như vậy. `404` có thể phù hợp khi resource mục tiêu không tồn tại. `304` chỉ dùng khi **điều kiện tái xác thực** phù hợp, không thay cho kết quả rỗng.
+A search query returning an empty list can still be a **200** response with `[]` if defined by the contract. `404` fits when the target resource does not exist. `304` is only used when **revalidation conditions** match, never as a substitute for empty results.
 
-### 11.3. ETag không đổi sau khi body đổi
+### 11.3. ETag Does Not Change After Body Changes
 
-Nếu version chỉ tăng khi chỉnh tiêu đề nhưng API còn trả tags, permissions hoặc các field khác được sửa riêng, ETag có thể cũ. Client sẽ tiếp tục dùng JSON đã lưu và bỏ lỡ cập nhật. Validator phải bao phủ **biểu diễn và biến thể được kiểm tra**, không chỉ một cột dễ lấy trong database.
+If the version only increments on title edits while the API also returns tags, permissions, or other fields edited separately, the ETag goes stale. Clients will keep reusing cached JSON and miss updates. Validators must cover **the representation and variant being checked**, not just one convenient database column.
 
-### 11.4. Gắn ETag ngẫu nhiên vào mỗi response
+### 11.4. Attaching a Random ETag to Every Response
 
-Mỗi GET lại sinh tag khác thì không có lần tái xác thực nào khớp. Với hệ thống nhiều instance, phải có quy tắc version ổn định, không lệ thuộc thời điểm process khởi động.
+Generating a new tag on every GET means no revalidation ever matches. In multi-instance systems, use a deterministic versioning rule independent of process startup time.
 
-### 11.5. Bỏ qua header If-None-Match khi có If-Modified-Since
+### 11.5. Ignoring If-None-Match When If-Modified-Since Is Present
 
-`If-None-Match` có ưu tiên cao hơn `If-Modified-Since` trong các conditional GET thông thường. Tự code kiểm tra thời gian trước có thể gây 304 sai khi ETag đã đổi.
+`If-None-Match` takes precedence over `If-Modified-Since` in typical conditional GETs. Hand-coding timestamp checks first can produce false 304s when the ETag has already changed.
 
-### 11.6. Cho cache chung giữ tài nguyên riêng tư
+### 11.6. Letting Shared Caches Store Private Resources
 
-ETag không phải quyền truy cập. Cache `GET /api/me` theo URL và lưu ở CDN chung có thể trộn dữ liệu các tài khoản. Dùng `private` hoặc `no-store` tùy mức độ nhạy cảm, kiểm tra quyền trước điều kiện cache, và thiết kế cache key/Vary theo contract.
+ETags are not access control. Caching `GET /api/me` by URL in a shared CDN can mix data across accounts. Use `private` or `no-store` depending on sensitivity, enforce authorization before cache conditions, and design cache keys/`Vary` per contract.
 
-### 11.7. Trả 304 dù client không có bản lưu
+### 11.7. Returning 304 When the Client Has No Stored Entry
 
-Ứng dụng tự đặt `If-None-Match` nhưng đã xóa body cache, sau đó không xử lý 304 để lấy lại bản đầy đủ. Cần quản lý vòng đời body và validator nhất quán; nếu cache miss thật sự, gửi GET không điều kiện.
+An app manually sets `If-None-Match` after purging its cached body, then fails to handle 304 to refetch the full copy. Manage body and validator lifecycles consistently; on a true cache miss, send an unconditional GET.
 
-### 11.8. Cố dùng weak ETag để bảo vệ PUT
+### 11.8. Trying to Protect PUT with a Weak ETag
 
-Weak comparison có thể phù hợp `If-None-Match` của GET/HEAD; `If-Match` dùng strong comparison. Nếu dùng weak tag cho optimistic locking mà không hiểu khác biệt, có thể nhận 412 không mong muốn hoặc tự cài điều kiện sai.
+Weak comparison works for `If-None-Match` on GET/HEAD; `If-Match` uses strong comparison. Using weak tags for optimistic locking without understanding the difference can cause unexpected 412s or broken preconditions.
 
-### 11.9. Không xử lý trạng thái của HEAD và cache trung gian
+### 11.9. Misinterpreting HEAD and Intermediate Cache Statuses
 
-HEAD không có body; 304 cũng không có body. Khi CDN revalidate với origin và nhận 304, nó có thể phục vụ body cũ dưới response 200 tới client khác. Cần phân tích đúng **tầng phát sinh status**, tránh suy diễn từ một log.
+HEAD has no body; 304 also has no body. When a CDN revalidates with origin and receives 304, it can serve its cached body under a 200 response to another client. Analyze the exact **layer emitting the status** instead of guessing from a single log.
 
-### 11.10. Coi 304 là giải pháp cho mọi vấn đề hiệu năng
+### 11.10. Treating 304 as a Cure-All for Performance
 
-304 vẫn cần round-trip; việc sinh validator có thể đòi truy vấn database và kiểm tra quyền. Nếu tài nguyên quá lớn hoặc update ít, chính sách freshness phù hợp, ETag từ metadata ổn định và CDN sẽ có ích. Nhưng nếu API có query database rất đắt trước khi so sánh ETag, lợi ích CPU có thể không như kỳ vọng.
+304 still costs a round trip; generating validators may require database queries and auth checks. For large or rarely updated resources, proper freshness policies, ETags from stable metadata, and CDNs help. Yet if an API runs expensive DB queries before comparing ETags, CPU savings may disappoint.
 
-## 12. Thiết kế quyết định chọn cache và 304
+## 12. Designing Cache and 304 Decisions
 
-Khi review endpoint REST, trả lời lần lượt:
+When reviewing a REST endpoint, answer in order:
 
-1. **Resource có thể lưu cache không?** Nội dung công khai, cá nhân hóa, thuộc tenant hay dữ liệu nhạy cảm?
-2. **Độ mới cần đến đâu?** Người dùng chấp nhận nội dung cũ vài giây, vài phút hay phải xác thực mỗi lần?
-3. **Biểu diễn thay đổi theo gì?** URI, query, ngôn ngữ, Accept, content coding, user?
-4. **Validator đáng tin cậy lấy từ đâu?** Revision/updatedAt, snapshot, fingerprint của body, consistency giữa node?
-5. **Ai giữ cache?** Browser, mobile app, proxy, CDN; có `Vary` và cache key phù hợp không?
-6. **Có thể trả 304 an toàn không?** Đã xác thực quyền và kiểm tra tồn tại/resource state trước chưa?
-7. **Khi version đổi thì sao?** Có trả body, ETag và metadata mới nhất quán không?
-8. **Đo hiệu quả thế nào?** Cache hit/revalidation rate, bandwidth saved, origin load, p95 latency, tỷ lệ stale data và lỗi phân quyền.
+1. **Is the resource cacheable?** Public content, personalized, tenant-scoped, or sensitive data?
+2. **How fresh must it be?** Can users tolerate seconds/minutes of staleness or must every access revalidate?
+3. **What varies the representation?** URI, query, language, Accept, content coding, user?
+4. **Where does a reliable validator come from?** Revision/updatedAt, snapshot, body fingerprint, cross-node consistency?
+5. **Who holds the cache?** Browser, mobile app, proxy, CDN; are `Vary` and cache keys aligned?
+6. **Is returning 304 safe?** Were authorization and resource existence/state checked first?
+7. **What happens when the version changes?** Are body, ETag, and metadata returned consistently?
+8. **How is effectiveness measured?** Cache hit/revalidation rate, bandwidth saved, origin load, p95 latency, stale data rate, and auth errors.
 
-Ví dụ quyết định cho một API tài liệu công khai:
+Example decisions for a public documentation API:
 
-| Quyết định | Phương án mẫu | Lý do / đánh đổi |
+| Decision | Sample Option | Reason / Trade-off |
 |---|---|---|
-| Cache policy | `public, max-age=60, must-revalidate` | Có thể đọc lại nhanh, vẫn xác thực sau 60 giây |
-| Validator | Weak ETag theo revision nội dung + locale | Không phụ thuộc từng byte nén; cần quản lý revision đúng |
-| Fallback validator | Last-Modified | Tương thích client cũ, nhưng kém chính xác khi cập nhật sát nhau |
-| Cache key | URL + ngôn ngữ phù hợp `Vary` | Không phục vụ sai ngôn ngữ |
-| Security | Chỉ bài đã công khai mới cache shared | Tránh đưa dữ liệu nhạy cảm vào CDN |
-| Verification | 200 → 304 → 200 sau cập nhật | Kiểm tra cả body, header và tính nhất quán |
-| Monitoring | 304 rate, origin bandwidth, error rate | Đánh giá lợi ích thực tế; 304 rate cao chưa chắc tối ưu latency |
+| Cache policy | `public, max-age=60, must-revalidate` | Fast re-reads while still revalidating after 60 seconds |
+| Validator | Weak ETag from content revision + locale | Independent of compression bytes; requires proper revision tracking |
+| Fallback validator | Last-Modified | Compatible with older clients, less accurate for rapid edits |
+| Cache key | URL + language matching `Vary` | Prevents serving the wrong language |
+| Security | Only published articles in shared cache | Keeps sensitive data out of CDN |
+| Verification | 200 -> 304 -> 200 after update | Verifies body, headers, and consistency |
+| Monitoring | 304 rate, origin bandwidth, error rate | Evaluates real gains; high 304 rate alone does not guarantee optimal latency |
 
-## 13. Thực hành tổng hợp
+## 13. Comprehensive Practice
 
-### Bài A — Phân tích chuỗi phản hồi
+### Exercise A — Analyzing a Response Sequence
 
-Một client nhận:
+A client receives:
 
 ```http
 HTTP/1.1 200 OK
@@ -779,64 +779,64 @@ Content-Type: application/json
 {"id":7,"price":120000}
 ```
 
-Sau đó gửi:
+Then sends:
 
 ```http
 GET /api/products/7 HTTP/1.1
 If-None-Match: "product-7-v3"
 ```
 
-Hãy giải thích:
+Explain:
 
-1. Khi sản phẩm vẫn ở version 3, server nên trả gì và body có hay không?
-2. Nếu giá đổi sang 125000 nhưng server vẫn giữ ETag cũ thì client gặp lỗi gì?
-3. Nếu sản phẩm bị xóa, server có nên trả 304 không?
-4. Nếu tài nguyên thuộc riêng một tenant, cần điều chỉnh cache policy và authorization thế nào?
+1. While the product stays at version 3, what should the server return and is there a body?
+2. If the price changes to 125000 but the server keeps the old ETag, what bug does the client experience?
+3. If the product is deleted, should the server return 304?
+4. If the resource belongs privately to one tenant, how must the cache policy and authorization change?
 
-### Bài B — Ưu tiên điều kiện
+### Exercise B — Condition Precedence
 
-Giả sử resource có ETag hiện tại `W/"news-v9"` và `Last-Modified` là 08:00 GMT. Client gửi `If-None-Match: W/"news-v8"` đồng thời `If-Modified-Since` là 09:00 GMT cùng ngày.
+Suppose a resource has current ETag `W/"news-v9"` and `Last-Modified` at 08:00 GMT. The client sends `If-None-Match: W/"news-v8"` together with `If-Modified-Since` at 09:00 GMT on the same day.
 
-Hãy xác định trạng thái cần trả cho GET và giải thích **vì sao không lấy điều kiện thời gian để trả 304**.
+Determine what status to return for GET and explain **why the timestamp condition is not used to return 304**.
 
-### Bài C — Thiết kế Spring endpoint
+### Exercise C — Designing a Spring Endpoint
 
-Thiết kế `GET /api/catalog/items/{id}`:
+Design `GET /api/catalog/items/{id}`:
 
-- Cache public trong 30 giây.
-- Mỗi bản biểu diễn có revision và Last-Modified.
-- GET có `If-None-Match` đúng trả 304.
-- GET có ETag cũ trả 200 kèm JSON mới.
-- Người dùng không đủ quyền đọc mục catalog nội bộ không được biết thông tin phiên bản tài nguyên đó.
+- Public cache for 30 seconds.
+- Each representation has a revision and Last-Modified.
+- GET with matching `If-None-Match` returns 304.
+- GET with stale ETag returns 200 with new JSON.
+- Users lacking permission to read internal catalog items must not learn version details of that resource.
 
-Hãy viết controller/service pseudocode, OpenAPI responses và tối thiểu sáu test case, bao gồm một test đảm bảo 304 **không có body**.
+Write controller/service pseudocode, OpenAPI responses, and at least six test cases, including a test ensuring 304 **has no body**.
 
-### Bài D — CDN và quan sát
+### Exercise D — CDN and Observability
 
-Một CDN gửi conditional GET đến origin, nhận 304, nhưng người dùng trong trình duyệt nhìn thấy 200 kèm JSON. Hãy vẽ lại luồng dữ liệu và trả lời:
+A CDN sends a conditional GET to origin and receives 304, yet a user in a browser sees 200 with JSON. Diagram the data flow and answer:
 
-1. 304 phát sinh trên đoạn mạng nào?
-2. JSON được lấy từ đâu?
-3. Header nào quyết định cache còn fresh?
-4. Khi có nội dung riêng theo user, điều gì phải thay đổi để tránh cache chung?
+1. On which network segment did the 304 occur?
+2. Where did the JSON come from?
+3. Which header determines whether the cache is still fresh?
+4. When content is user-specific, what must change to avoid shared caching?
 
-## 14. Checklist review cho mã trạng thái 304
+## 14. Review Checklist for Status Code 304
 
-- [ ] Chỉ dùng 304 cho conditional GET/HEAD khi điều kiện HTTP phù hợp.
-- [ ] Phản hồi 304 không có body, không giả làm JSON hay redirect.
-- [ ] 200 có body, ETag/Last-Modified và Cache-Control nếu API hỗ trợ cache.
-- [ ] Nếu có cả If-None-Match và If-Modified-Since, xử lý đúng ưu tiên.
-- [ ] Strong/weak ETag được dùng theo đúng mục đích, nhất là khi so sánh với If-Match.
-- [ ] Validator thay đổi khi biểu diễn tương ứng thay đổi; không bị ngẫu nhiên giữa instance.
-- [ ] Cache key và Vary khớp các biến thể header/query mà server thực sự trả.
-- [ ] Kiểm tra resource existence, authentication và authorization trước khi quyết định 304.
-- [ ] Dữ liệu cá nhân/nhạy cảm không bị lưu vào shared cache ngoài chính sách cho phép.
-- [ ] Client chỉ tái sử dụng 304 khi còn bản cache phù hợp; nếu mất body phải lấy lại 200.
-- [ ] Test 200 → 304 → 200 sau cập nhật, 404, 412 và HEAD khi áp dụng.
-- [ ] Có log/metric cho hành vi cache nhưng không lộ token, ETag nhạy cảm hoặc dữ liệu cá nhân.
+- [ ] Use 304 only for conditional GET/HEAD when HTTP conditions match.
+- [ ] 304 responses have no body, never masquerading as JSON or a redirect.
+- [ ] 200 includes body, ETag/Last-Modified, and Cache-Control when the API supports caching.
+- [ ] When both If-None-Match and If-Modified-Since are present, precedence is handled properly.
+- [ ] Strong/weak ETags are used for their intended purposes, especially compared with If-Match.
+- [ ] Validators change when the corresponding representation changes; never randomized across instances.
+- [ ] Cache keys and Vary match all header/query variants the server actually returns.
+- [ ] Resource existence, authentication, and authorization are checked before deciding 304.
+- [ ] Personal/sensitive data is never stored in shared caches beyond permitted policies.
+- [ ] Clients only reuse 304 when holding a valid cached entry; if the body is lost, refetch 200.
+- [ ] Test 200 -> 304 -> 200 after update, 404, 412, and HEAD where applicable.
+- [ ] Logs/metrics track caching behavior without leaking tokens, sensitive ETags, or personal data.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**HTTP 304 Not Modified** không trả nội dung mới: nó xác nhận rằng bản biểu diễn client/cache đang giữ **vẫn có thể được tái sử dụng** theo điều kiện đã gửi. Cơ chế vận hành dựa vào `ETag`/`Last-Modified` và `If-None-Match`/`If-Modified-Since`; `Cache-Control` quyết định khi nào phải tái xác thực và cache nào được phép lưu.
+**HTTP 304 Not Modified** returns no new content: it confirms that the representation the client/cache already holds **can still be reused** under the submitted conditions. The mechanism relies on `ETag`/`Last-Modified` and `If-None-Match`/`If-Modified-Since`; `Cache-Control` governs when revalidation is needed and which caches may store entries.
 
-Khi thiết kế REST API, cần phân biệt 304 với 200, 204 và 412, bảo đảm ETag đúng với biểu diễn/biến thể, kiểm tra quyền truy cập trước conditional response và kiểm thử cả body lẫn header. Một triển khai tốt giảm băng thông không cần thiết trong khi vẫn duy trì **tính đúng dữ liệu, bảo mật và hợp đồng HTTP rõ ràng**.
+When designing REST APIs, distinguish 304 from 200, 204, and 412, ensure ETags match representations/variants, enforce access control before conditional responses, and test both body and headers. A solid implementation cuts unnecessary bandwidth while preserving **data correctness, security, and a clear HTTP contract**.

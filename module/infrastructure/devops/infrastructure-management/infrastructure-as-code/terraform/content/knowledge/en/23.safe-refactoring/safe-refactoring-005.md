@@ -1,130 +1,130 @@
-# Di chuyển địa chỉ bằng terraform state mv trong tình huống phù hợp
+# Moving Addresses With terraform state mv in Appropriate Scenarios
 
-`terraform state mv` là lệnh dùng để chuyển binding của một resource, resource instance hoặc module từ địa chỉ cũ sang địa chỉ mới trong state đang được chọn. Lệnh thay đổi cách Terraform nhận diện đối tượng trong state; nó không gọi API để đổi tên, cập nhật hoặc tạo lại tài nguyên trên nền tảng.
+`terraform state mv` is a command used to move the binding of a resource, resource instance, or module from an old address to a new address within the selected state. The command changes how Terraform identifies an object in state; it does not call APIs to rename, update, or recreate resources on the platform.
 
-Lệnh này hữu ích khi cần refactor địa chỉ Terraform nhưng muốn giữ nguyên đối tượng thật, chẳng hạn đổi resource label, chuyển resource vào child module hoặc đổi key của `for_each`. Tuy nhiên, `state mv` là thao tác ghi state trực tiếp. Cần xác nhận đúng backend/workspace, backup state, ngăn thao tác đồng thời và kiểm tra plan sau khi di chuyển.
+This command is useful when you need to refactor Terraform addresses while preserving real objects, such as renaming a resource label, moving a resource into a child module, or changing a `for_each` key. However, `state mv` is a direct state-writing operation. You must confirm the right backend/workspace, back up state, prevent concurrent operations, and check the plan after moving.
 
-Bài học này tập trung vào các trường hợp phù hợp để dùng `terraform state mv`, cú pháp địa chỉ, quy trình vận hành an toàn và cách phân biệt lệnh này với `moved` block, import hoặc chuyển tài nguyên giữa các state.
+This lesson focuses on appropriate scenarios for using `terraform state mv`, address syntax, safe operational procedures, and distinguishing this command from `moved` blocks, imports, or moving resources between states.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích `terraform state mv` thay đổi binding nào và không thay đổi điều gì trên nền tảng.
-- Xác định trường hợp đổi resource address nhưng vẫn giữ nguyên remote object.
-- Dùng cú pháp `SOURCE DESTINATION` cho resource, instance và module address.
-- Di chuyển một resource có `count` hoặc `for_each` mà không nhầm key/instance.
-- Dùng `-dry-run` và `-lock-timeout` đúng mục đích.
-- Xử lý quoting địa chỉ có dấu ngoặc vuông và key dạng chuỗi.
-- Chuẩn bị backend, workspace, backup và state lock trước thao tác.
-- Xác minh binding sau khi di chuyển bằng `state list`, `state show` và `plan`.
-- Phân biệt `state mv` với `moved` block, import, `state rm` và cross-state migration.
-- Nhận biết lỗi thường gặp và cách khôi phục có kiểm soát.
+- Explain which binding `terraform state mv` changes and what it does not change on the platform.
+- Identify scenarios where the resource address changes while the remote object remains unchanged.
+- Use `SOURCE DESTINATION` syntax for resource, instance, and module addresses.
+- Move a resource with `count` or `for_each` without mixing up keys/instances.
+- Use `-dry-run` and `-lock-timeout` appropriately.
+- Handle quoting addresses containing square brackets and string keys.
+- Prepare backend, workspace, backup, and state locks before operating.
+- Verify bindings after moving via `state list`, `state show`, and `plan`.
+- Distinguish `state mv` from `moved` blocks, imports, `state rm`, and cross-state migrations.
+- Recognize common errors and controlled recovery methods.
 
-## 2. `terraform state mv` làm gì?
+## 2. What Does `terraform state mv` Do?
 
-### 2.1. Chuyển binding giữa hai địa chỉ
+### 2.1. Moving a binding between two addresses
 
-Terraform state liên kết resource address trong cấu hình với đối tượng thật mà provider quản lý. Ví dụ:
+Terraform state links a resource address in configuration to the real object managed by the provider. For example:
 
 ```text
-Trước khi di chuyển:
+Before moving:
   aws_instance.app -> i-0123456789abcdef0
 
-Sau khi di chuyển:
+After moving:
   aws_instance.application -> i-0123456789abcdef0
 ```
 
-`terraform state mv` đổi địa chỉ ở phía trái. Remote ID ở phía phải vẫn là cùng một instance.
+`terraform state mv` changes the address on the left side. The remote ID on the right side remains the exact same instance.
 
-### 2.2. Lệnh không thay đổi hạ tầng thật
+### 2.2. The command does not change real infrastructure
 
-`state mv` không thực hiện các hành động sau:
+`state mv` does not perform the following actions:
 
-- Không đổi tên resource trên cloud.
-- Không thay đổi thuộc tính resource qua provider API.
-- Không tạo resource mới hoặc destroy resource cũ trên nền tảng.
-- Không sao chép dữ liệu hoặc di chuyển workload.
-- Không thay provider account, region hoặc credentials.
+- Does not rename resources in the cloud.
+- Does not change resource attributes via provider APIs.
+- Does not create new resources or destroy old resources on the platform.
+- Does not copy data or migrate workloads.
+- Does not change provider account, region, or credentials.
 
-Lệnh chỉ cập nhật state mapping. Sau đó cấu hình HCL phải khớp với địa chỉ đích; nếu không, lần plan tiếp theo có thể đề xuất create/destroy hoặc các thay đổi khác.
+The command only updates state mapping. Afterward, the HCL configuration must match the target address; otherwise, the next plan may propose create/destroy or other changes.
 
-### 2.3. Điều kiện cốt lõi
+### 2.3. Core requirement
 
-Chỉ dùng `state mv` khi địa chỉ nguồn và địa chỉ đích đại diện cho cùng một đối tượng hoặc cùng một nhóm instance cần giữ nguyên. Trước khi chạy, phải biết chính xác remote ID nào đang được chuyển.
+Only use `state mv` when the source address and destination address represent the same object or the same group of instances to be preserved. Before running, you must know exactly which remote ID is being moved.
 
-Không dùng lệnh để gắn một remote object khác vào địa chỉ mới. Trường hợp nhận quản lý đối tượng khác đã tồn tại thường cần import; trường hợp thay đổi thuộc tính bất biến cần review replacement.
+Do not use the command to attach a different remote object to a new address. Taking over management of a different existing object usually requires importing; changing immutable attributes requires replacement review.
 
-## 3. Khi nào phù hợp để dùng state mv?
+## 3. When Is It Appropriate to Use state mv?
 
-### 3.1. Đổi tên resource label
+### 3.1. Renaming a resource label
 
-Ví dụ đổi `aws_instance.app` thành `aws_instance.application` để tên trong cấu hình rõ nghĩa hơn. Nếu instance vẫn là cùng đối tượng, có thể chuyển binding từ địa chỉ cũ sang địa chỉ mới.
+For example, changing `aws_instance.app` to `aws_instance.application` for clearer naming in configuration. If the instance is still the same object, you can move the binding from the old address to the new address.
 
-### 3.2. Chuyển resource vào hoặc ra child module
+### 3.2. Moving a resource into or out of a child module
 
-Ví dụ chuyển `aws_s3_bucket.artifacts` từ root module vào `module.artifact_storage.aws_s3_bucket.artifacts`. Nếu module mới quản lý cùng bucket, binding có thể được di chuyển thay vì tạo bucket mới.
+For example, moving `aws_s3_bucket.artifacts` from the root module into `module.artifact_storage.aws_s3_bucket.artifacts`. If the new module manages the same bucket, the binding can be moved instead of creating a new bucket.
 
-### 3.3. Đổi key của for_each
+### 3.3. Changing a for_each key
 
-Ví dụ đổi key `"api"` thành `"backend"` trong cùng resource collection. Nếu hai key đại diện cho cùng một instance, cần chuyển địa chỉ instance tương ứng.
+For example, changing the key `"api"` to `"backend"` in the same resource collection. If both keys represent the same instance, move the corresponding instance address.
 
-### 3.4. Chuyển đổi count sang for_each
+### 3.4. Converting count to for_each
 
-Resource có địa chỉ theo chỉ số như `aws_instance.worker[0]` có thể được chuyển sang địa chỉ có key như `aws_instance.worker["worker-a"]` nếu instance đích vẫn là cùng đối tượng.
+A resource with an indexed address like `aws_instance.worker[0]` can be moved to a keyed address like `aws_instance.worker["worker-a"]` if the target instance is still the same object.
 
-### 3.5. Di chuyển module instance
+### 3.5. Moving a module instance
 
-Có thể đổi địa chỉ module call hoặc chuyển module instance sang một địa chỉ khác khi cấu trúc module thay đổi nhưng các resource bên trong cần tiếp tục được state nhận diện.
+You can rename a module call or move a module instance to another address when module structure changes but resources inside need to remain recognized by state.
 
-### 3.6. Khi nào không phù hợp?
+### 3.6. When is it inappropriate?
 
-Không dùng `state mv` như giải pháp mặc định khi:
+Do not use `state mv` as a default solution when:
 
-- Thuộc tính remote thay đổi và provider yêu cầu replacement.
-- Địa chỉ đích đại diện cho một đối tượng mới hoặc khác remote ID.
-- Muốn đưa một đối tượng chưa được quản lý vào state: dùng import.
-- Muốn ngừng quản lý đối tượng nhưng giữ nó trên nền tảng: cân nhắc `state rm` hoặc `removed` block phù hợp.
-- Muốn chuyển resource giữa hai backend/state độc lập: cần quy trình bàn giao source/target riêng.
-- Chưa xác định được state, workspace hoặc remote ID của đối tượng.
+- Remote attributes change and the provider requires replacement.
+- The destination address represents a new object or different remote ID.
+- Bringing an unmanaged object into state: use import.
+- Stopping management of an object while keeping it on the platform: consider `state rm` or an appropriate `removed` block.
+- Moving resources between two independent backends/states: requires a separate source/target handoff workflow.
+- The object's state, workspace, or remote ID has not been confirmed.
 
-## 4. Cú pháp và các tùy chọn
+## 4. Syntax and Options
 
-### 4.1. Cú pháp cơ bản
+### 4.1. Basic syntax
 
 ```bash
 terraform state mv SOURCE DESTINATION
 ```
 
-`SOURCE` là địa chỉ hiện có trong state. `DESTINATION` là địa chỉ mới mà binding sẽ được chuyển đến. Cả hai phải mô tả loại đối tượng tương thích theo quy tắc của Terraform.
+`SOURCE` is the existing address in state. `DESTINATION` is the new address to which the binding will move. Both must describe compatible object types per Terraform rules.
 
-### 4.2. Các tùy chọn thường dùng
+### 4.2. Common options
 
-| Tùy chọn | Công dụng | Lưu ý |
+| Option | Purpose | Notes |
 |---|---|---|
-| `-dry-run` | Liệt kê các đối tượng khớp địa chỉ nguồn mà lệnh sẽ di chuyển | Không thực hiện thay đổi state |
-| `-lock-timeout=5m` | Chờ tối đa khoảng thời gian chỉ định để lấy state lock | Chỉ có ý nghĩa khi backend hỗ trợ locking |
-| `-lock=false` | Tắt cơ chế lấy lock | Tránh dùng trong vận hành thông thường vì có thể gây ghi đồng thời |
+| `-dry-run` | Lists objects matching the source address that the command would move | Makes no changes to state |
+| `-lock-timeout=5m` | Waits up to the specified duration to acquire state lock | Only meaningful when the backend supports locking |
+| `-lock=false` | Disables lock acquisition | Avoid in normal operations as it risks concurrent writes |
 
-Ví dụ chạy dry-run:
+Example dry-run:
 
 ```bash
 terraform state mv -dry-run aws_instance.app aws_instance.application
 ```
 
-`-dry-run` giúp kiểm tra phạm vi địa chỉ nguồn, đặc biệt khi nguồn là địa chỉ resource có nhiều instance. Nó không thay thế `terraform plan` và không chứng minh cấu hình đích tương thích.
+`-dry-run` helps verify the scope of the source address, especially when the source is a resource address with multiple instances. It does not replace `terraform plan` and does not prove the destination configuration is compatible.
 
-Ví dụ chờ lock tối đa năm phút:
+Example waiting up to five minutes for lock:
 
 ```bash
 terraform state mv -lock-timeout=5m aws_instance.app aws_instance.application
 ```
 
-Giữ locking mặc định. Nếu không lấy được lock, điều tra tiến trình đang giữ lock và backend trước khi thử lại; không tắt lock chỉ để lệnh chạy qua.
+Keep locking enabled by default. If unable to acquire the lock, investigate the process holding the lock and the backend before retrying; do not disable locking just to force the command through.
 
-### 4.3. Resource address và module address
+### 4.3. Resource addresses and module addresses
 
-Địa chỉ có thể chỉ một resource, một resource instance hoặc một module instance. Ví dụ:
+An address can identify a resource, a resource instance, or a module instance. For example:
 
 ```text
 aws_instance.app
@@ -135,17 +135,17 @@ module.network.aws_subnet.private
 module.application["prod"].aws_instance.app
 ```
 
-Khi di chuyển cả module address, các resource nằm bên trong module sẽ đi theo module instance đó. Khi di chuyển một resource address cụ thể, chỉ binding resource được chỉ định được chuyển.
+When moving an entire module address, resources inside the module move along with that module instance. When moving a specific resource address, only the specified resource binding is moved.
 
-### 4.4. Di chuyển cả resource hay một instance?
+### 4.4. Moving the whole resource or a single instance?
 
-Nếu resource dùng `count` hoặc `for_each`, địa chỉ resource không có index/key có thể đại diện cho toàn bộ resource collection. Địa chỉ có `[0]` hoặc `["api"]` xác định một instance cụ thể.
+If a resource uses `count` or `for_each`, a resource address without an index/key can represent the whole resource collection. An address with `[0]` or `["api"]` identifies a specific instance.
 
-Trước khi dùng địa chỉ tổng thể, kiểm tra số instance trong state và xác nhận tất cả đều cần chuyển. Nếu chỉ đổi một instance, dùng địa chỉ có index/key rõ ràng.
+Before using a collection-level address, check the number of instances in state and confirm all need to move. If changing only one instance, use an address with an explicit index/key.
 
-## 5. Ví dụ 1: đổi resource label
+## 5. Example 1: Renaming a Resource Label
 
-### 5.1. Cấu hình cũ
+### 5.1. Old configuration
 
 ```hcl
 resource "aws_instance" "app" {
@@ -158,15 +158,15 @@ resource "aws_instance" "app" {
 }
 ```
 
-State có binding:
+State has the binding:
 
 ```text
 aws_instance.app -> i-0123456789abcdef0
 ```
 
-### 5.2. Cấu hình mới
+### 5.2. New configuration
 
-Đổi label trong HCL:
+Change the label in HCL:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -179,28 +179,28 @@ resource "aws_instance" "application" {
 }
 ```
 
-Địa chỉ mới là `aws_instance.application`. Nếu không di chuyển binding, Terraform có thể xem địa chỉ cũ cần bị loại bỏ và địa chỉ mới cần được tạo.
+The new address is `aws_instance.application`. Without moving the binding, Terraform may treat the old address as needing removal and the new address as needing creation.
 
-### 5.3. Chuyển binding
+### 5.3. Moving the binding
 
 ```bash
 terraform state mv aws_instance.app aws_instance.application
 ```
 
-Sau khi lệnh thành công, state theo dõi cùng instance ID dưới địa chỉ mới. Kiểm tra:
+Once the command succeeds, state tracks the same instance ID under the new address. Verify:
 
 ```bash
 terraform state list
 terraform state show aws_instance.application
 ```
 
-Đối chiếu ID hiển thị với ID trước thao tác. Sau đó tạo plan mới và xác nhận không có destroy/create ngoài mục tiêu.
+Compare the displayed ID with the ID prior to the operation. Then run a new plan and confirm no unintended destroy/create actions.
 
-## 6. Ví dụ 2: chuyển resource vào child module
+## 6. Example 2: Moving a Resource Into a Child Module
 
-### 6.1. Cấu hình mới
+### 6.1. New configuration
 
-Giả sử trước đó resource nằm ở root module:
+Suppose the resource previously lived in the root module:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -208,7 +208,7 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Nhóm chuyển resource vào module:
+The team moves the resource into a module:
 
 ```hcl
 module "artifact_storage" {
@@ -216,7 +216,7 @@ module "artifact_storage" {
 }
 ```
 
-Bên trong `modules/artifact-storage/main.tf`:
+Inside `modules/artifact-storage/main.tf`:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -224,9 +224,9 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Địa chỉ đích đầy đủ từ root module là `module.artifact_storage.aws_s3_bucket.artifacts`.
+The full destination address from the root module is `module.artifact_storage.aws_s3_bucket.artifacts`.
 
-### 6.2. Di chuyển địa chỉ
+### 6.2. Moving the address
 
 ```bash
 terraform state mv \
@@ -234,17 +234,17 @@ terraform state mv \
   module.artifact_storage.aws_s3_bucket.artifacts
 ```
 
-Đảm bảo child module đã được gọi trong root module và resource address đích là hợp lệ. Sau khi di chuyển, kiểm tra state và plan để xác nhận bucket ID không đổi.
+Ensure the child module is already called in the root module and the destination resource address is valid. After moving, check state and plan to confirm the bucket ID has not changed.
 
-### 6.3. Kiểm tra input của module
+### 6.3. Checking module inputs
 
-Resource trong child module có thể dùng biến `var.bucket_name` thay cho giá trị literal. Giá trị input phải tương đương với cấu hình cũ nếu mục tiêu chỉ là refactor địa chỉ.
+The resource inside the child module may use variable `var.bucket_name` instead of a literal value. Input values must be equivalent to the old configuration if the goal is solely address refactoring.
 
-Nếu đồng thời đổi bucket name, encryption, policy hoặc lifecycle, plan có thể xuất hiện thay đổi remote ngoài việc chuyển binding. Tách refactor và thay đổi hành vi thành các bước riêng giúp review rõ ràng hơn.
+If you simultaneously change the bucket name, encryption, policy, or lifecycle, the plan may show remote changes beyond moving the binding. Separating refactoring from behavior changes makes reviews clearer.
 
-## 7. Ví dụ 3: đổi key for_each
+## 7. Example 3: Changing a for_each Key
 
-### 7.1. Địa chỉ cũ
+### 7.1. Old address
 
 ```hcl
 resource "aws_instance" "service" {
@@ -259,9 +259,9 @@ resource "aws_instance" "service" {
 }
 ```
 
-State theo dõi `aws_instance.service["api"]`.
+State tracks `aws_instance.service["api"]`.
 
-### 7.2. Địa chỉ mới
+### 7.2. New address
 
 ```hcl
 resource "aws_instance" "service" {
@@ -276,7 +276,7 @@ resource "aws_instance" "service" {
 }
 ```
 
-Địa chỉ mới là `aws_instance.service["backend"]`. Nếu đây vẫn là cùng instance, chuyển binding bằng:
+The new address is `aws_instance.service["backend"]`. If this is still the same instance, move the binding with:
 
 ```bash
 terraform state mv \
@@ -284,22 +284,22 @@ terraform state mv \
   'aws_instance.service["backend"]'
 ```
 
-### 7.3. Xác nhận key đại diện cùng đối tượng
+### 7.3. Confirming keys represent the same object
 
-Đổi key chỉ là rename logic khi `"api"` và `"backend"` cùng đại diện một remote object. Nếu key mới mô tả một service khác, không chuyển binding cũ sang key mới.
+Changing a key is only a logical rename when `"api"` and `"backend"` represent the same remote object. If the new key describes a different service, do not move the old binding to the new key.
 
-Với nhiều instance, lập bảng mapping trước khi thao tác:
+With multiple instances, build a mapping table before operating:
 
-| Địa chỉ cũ | Địa chỉ mới | Remote ID cần giữ |
+| Old address | New address | Remote ID to preserve |
 |---|---|---|
 | `aws_instance.service["api"]` | `aws_instance.service["backend"]` | `i-0123456789abcdef0` |
 | `aws_instance.service["worker"]` | `aws_instance.service["jobs"]` | `i-0abcdef1234567890` |
 
-Không suy ra remote ID chỉ từ key; xác minh bằng `terraform state show` trước khi di chuyển.
+Do not infer remote IDs solely from keys; verify via `terraform state show` before moving.
 
-## 8. Ví dụ 4: chuyển count sang for_each
+## 8. Example 4: Converting count to for_each
 
-### 8.1. Cấu hình count cũ
+### 8.1. Old count configuration
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -309,9 +309,9 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Địa chỉ instance là `aws_instance.worker[0]`.
+The instance address is `aws_instance.worker[0]`.
 
-### 8.2. Cấu hình for_each mới
+### 8.2. New for_each configuration
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -324,7 +324,7 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Địa chỉ mới là `aws_instance.worker["worker-a"]`. Nếu remote ID phải được giữ nguyên, chạy:
+The new address is `aws_instance.worker["worker-a"]`. If the remote ID must be preserved, run:
 
 ```bash
 terraform state mv \
@@ -332,17 +332,17 @@ terraform state mv \
   'aws_instance.worker["worker-a"]'
 ```
 
-### 8.3. Khi có nhiều instance
+### 8.3. When there are multiple instances
 
-Khi chuyển nhiều phần tử, cần xác định mapping từng index sang key mới. Không giả định index và key có cùng thứ tự hoặc ý nghĩa. Dùng `terraform state list` và `terraform state show` để lập bảng mapping dựa trên remote IDs.
+When converting multiple items, determine the mapping from each index to its new key. Do not assume indices and keys share the same order or meaning. Use `terraform state list` and `terraform state show` to build a mapping table based on remote IDs.
 
-Nếu một index bị loại bỏ vì instance không còn cần thiết, không chuyển binding đó sang một key bất kỳ chỉ để tránh destroy. Xác định rõ tài nguyên nào được giữ, tài nguyên nào được destroy và vì sao.
+If an index is removed because the instance is no longer needed, do not move that binding to an arbitrary key just to avoid destruction. Explicitly determine which resources are kept, which are destroyed, and why.
 
-## 9. Di chuyển module address
+## 9. Moving a Module Address
 
-### 9.1. Đổi tên module call
+### 9.1. Renaming a module call
 
-Ví dụ đổi module call từ:
+For example, changing a module call from:
 
 ```hcl
 module "network" {
@@ -350,7 +350,7 @@ module "network" {
 }
 ```
 
-sang:
+to:
 
 ```hcl
 module "shared_network" {
@@ -358,27 +358,27 @@ module "shared_network" {
 }
 ```
 
-Địa chỉ module thay đổi từ `module.network` thành `module.shared_network`. Nếu muốn giữ toàn bộ resource instance bên trong, có thể di chuyển module address:
+The module address changes from `module.network` to `module.shared_network`. If you want to keep all child resource instances inside, you can move the module address:
 
 ```bash
 terraform state mv module.network module.shared_network
 ```
 
-### 9.2. Di chuyển module instance có key
+### 9.2. Moving a keyed module instance
 
-Với module sử dụng `for_each`, có thể cần địa chỉ như `module.application["dev"]`. Đảm bảo quoting và mapping đúng instance. Nếu chuyển cả module instance, tất cả resource con trong instance đó sẽ đi theo.
+For modules using `for_each`, you may need an address like `module.application["dev"]`. Ensure accurate quoting and instance mapping. If moving an entire module instance, all child resources within that instance move with it.
 
-### 9.3. Xác minh nội dung module đích
+### 9.3. Verifying target module contents
 
-Module source đích cần khai báo các resource tương ứng với binding được chuyển. Nếu module mới không còn một resource, Terraform có thể đề xuất destroy hoặc quên binding tùy cấu hình migration tiếp theo.
+The target module source must declare resources corresponding to the moved bindings. If the new module drops a resource, Terraform may propose destroying it or losing the binding depending on subsequent migration configuration.
 
-Không chuyển module address chỉ dựa vào tên thư mục. Đọc cấu hình đích và kiểm tra địa chỉ đầy đủ trước khi chạy lệnh.
+Do not move a module address based solely on directory names. Read the target configuration and check full addresses before running commands.
 
-## 10. Quy trình vận hành an toàn
+## 10. Safe Operational Procedure
 
-### Bước 1: xác định đúng root module và state
+### Step 1: confirm the right root module and state
 
-Kiểm tra thư mục làm việc, backend và workspace trước mọi thao tác:
+Check the working directory, backend, and workspace before any operation:
 
 ```bash
 terraform workspace show
@@ -386,166 +386,166 @@ terraform workspace list
 terraform state list
 ```
 
-State command tác động lên state context đang được khởi tạo. Chạy nhầm workspace có thể di chuyển binding của môi trường khác.
+State commands act on the currently initialized state context. Running in the wrong workspace can move bindings for a different environment.
 
-### Bước 2: xác minh địa chỉ và remote ID
+### Step 2: verify address and remote ID
 
 ```bash
 terraform state show aws_instance.app
 ```
 
-Ghi nhận remote ID, provider/account/region và các thuộc tính quan trọng. Xác nhận destination address chưa có binding xung đột.
+Record the remote ID, provider/account/region, and key attributes. Confirm the destination address has no conflicting binding.
 
-### Bước 3: lập kế hoạch địa chỉ cũ/mới
+### Step 3: plan old/new addresses
 
-Viết bảng mapping cho từng resource hoặc instance cần di chuyển. Xác định mục tiêu là giữ nguyên remote object hay chủ động tạo object mới. Không chạy lệnh nếu mapping còn mơ hồ.
+Write out the mapping table for each resource or instance to move. Confirm whether the goal is keeping the existing remote object or intentionally creating a new object. Do not run commands if the mapping is ambiguous.
 
-### Bước 4: backup state
+### Step 4: back up state
 
-Với remote backend, dùng cơ chế backup/versioning của backend hoặc xuất snapshot state bằng quy trình được tổ chức phê duyệt. Ví dụ có thể lấy state hiện tại qua:
+For remote backends, use backend backup/versioning mechanisms or export a state snapshot using an organization-approved procedure. For example, current state can be retrieved via:
 
 ```bash
 terraform state pull
 ```
 
-Output của `state pull` có thể chứa thông tin nhạy cảm. Nếu lưu thành file backup, hạn chế quyền đọc, mã hóa và không commit vào repository hoặc đính kèm ticket công khai.
+Output of `state pull` may contain sensitive information. If saved to a backup file, restrict read permissions, encrypt it, and do not commit it to repositories or attach it to public tickets.
 
-Không dựa vào việc backend có versioning hoặc Terraform tạo backup local để bỏ qua quy trình backup đã được nhóm quy định.
+Do not rely on backend versioning or Terraform creating local backups as an excuse to skip the team's defined backup procedure.
 
-### Bước 5: đóng băng các thao tác ghi
+### Step 5: freeze write operations
 
-Thông báo migration và tạm dừng các pipeline/apply khác có thể ghi vào cùng state. State lock mặc định giúp bảo vệ thao tác ghi đồng thời nếu backend hỗ trợ, nhưng change window giúp tránh các thay đổi cấu hình hoặc pipeline khác chen vào giữa quy trình.
+Announce the migration and pause other pipelines/applies that might write to the same state. Default state locking protects against concurrent writes if supported by the backend, but a change window prevents other configuration changes or pipelines from interfering mid-procedure.
 
-### Bước 6: cập nhật HCL
+### Step 6: update HCL
 
-Chỉnh cấu hình để resource xuất hiện tại địa chỉ đích. Nếu dùng child module, module call và resource block đích phải tồn tại. Không chạy plan giữa thời điểm HCL đã đổi nhưng binding chưa được chuyển.
+Edit the configuration so the resource appears at the destination address. If using a child module, the module call and target resource block must exist. Do not run plan in the intermediate state where HCL has changed but bindings have not yet moved.
 
-### Bước 7: chạy dry-run nếu hữu ích
+### Step 7: run dry-run if helpful
 
 ```bash
 terraform state mv -dry-run aws_instance.app aws_instance.application
 ```
 
-Đọc danh sách đối tượng khớp nguồn. Với địa chỉ cụ thể, xác nhận source đúng; với resource collection, kiểm tra phạm vi tất cả instance.
+Read the list of matching source objects. For a specific address, confirm the source is right; for a resource collection, check the scope across all instances.
 
-### Bước 8: thực hiện state mv
+### Step 8: execute state mv
 
 ```bash
 terraform state mv -lock-timeout=5m aws_instance.app aws_instance.application
 ```
 
-Giữ locking mặc định và chờ lock theo thời gian phù hợp. Nếu lệnh báo lock conflict, xác minh tiến trình đang chạy thay vì tắt lock.
+Keep locking enabled by default and wait for locks as appropriate. If the command reports a lock conflict, check the running process rather than disabling locks.
 
-### Bước 9: xác minh state mới
+### Step 9: verify new state
 
 ```bash
 terraform state list
 terraform state show aws_instance.application
 ```
 
-Xác nhận địa chỉ cũ không còn binding, địa chỉ mới có binding và remote ID vẫn đúng. Với module hoặc nhiều instance, kiểm tra đầy đủ các địa chỉ con.
+Confirm the old address no longer holds the binding, the new address holds the binding, and the remote ID remains right. For modules or multiple instances, check all child addresses thoroughly.
 
-### Bước 10: tạo plan mới
+### Step 10: generate a new plan
 
 ```bash
 terraform plan
 ```
 
-Đọc từng resource trong plan. Nếu mục tiêu chỉ là đổi địa chỉ, không nên xuất hiện destroy/create ngoài dự kiến. Nếu có update hoặc replacement, xác định thuộc tính nào gây ra và tách khỏi refactor nếu có thể.
+Read every resource in the plan. If the goal was only changing addresses, no unexpected destroy/create should appear. If there are updates or replacements, determine which attributes caused them and separate them from the refactor if possible.
 
-### Bước 11: lưu dấu vết thay đổi
+### Step 11: record audit trail
 
-Ghi lại người thực hiện, thời gian, backend/workspace, địa chỉ nguồn/đích, remote IDs, backup reference, plan kết quả và reviewer. Điều này giúp nhóm điều tra nếu state hoặc plan sau đó không như mong đợi.
+Document the operator, timestamp, backend/workspace, source/destination addresses, remote IDs, backup reference, resulting plan, and reviewer. This helps the team investigate if state or plans later behave unexpectedly.
 
-## 11. Quoting địa chỉ trong shell
+## 11. Quoting Addresses in the Shell
 
-### 11.1. Địa chỉ có key dạng string
+### 11.1. Addresses with string keys
 
-Địa chỉ `for_each` có dấu ngoặc vuông và dấu nháy. Trong Bash hoặc PowerShell, dùng single quotes để giữ nguyên chuỗi:
+`for_each` addresses contain square brackets and quotes. In Bash or PowerShell, use single quotes to preserve the string literally:
 
 ```bash
 terraform state mv 'aws_instance.worker["api"]' 'aws_instance.worker["backend"]'
 ```
 
-Trong PowerShell, single-quoted string cũng giữ nguyên dấu nháy kép bên trong. Tránh để shell diễn giải dấu ngoặc hoặc dấu nháy thành cú pháp của chính shell.
+In PowerShell, single-quoted strings also preserve double quotes inside. Avoid letting the shell interpret brackets or quotes as shell syntax.
 
-### 11.2. Địa chỉ có index số
+### 11.2. Addresses with numeric indices
 
 ```bash
 terraform state mv 'aws_instance.worker[0]' 'aws_instance.worker[1]'
 ```
 
-Chỉ dùng ví dụ chuyển index khi hai địa chỉ thật sự đại diện cho cùng các đối tượng cần đổi vị trí. Thường nên chuyển sang key ổn định bằng một mapping đã xác minh.
+Only use index-swapping examples when the two addresses genuinely represent the same objects needing swapped positions. Usually, it is better to move to stable keys using a verified mapping.
 
-### 11.3. Kiểm tra lệnh trước khi chạy
+### 11.3. Inspect commands before running
 
-Khi viết script hoặc pipeline, không tự nối chuỗi địa chỉ từ input không tin cậy. In hoặc review command đã dựng, bảo đảm quote đúng và xác nhận destination address. Với thao tác production, ưu tiên một lệnh được review rõ ràng thay vì lệnh tổng quát khó kiểm soát.
+When writing scripts or pipelines, do not concatenate addresses from untrusted input. Print or review the constructed command, ensure proper quoting, and confirm the destination address. For production operations, prefer explicit, clearly reviewed commands over generic scripts that are hard to control.
 
-## 12. Phân biệt state mv với các cơ chế khác
+## 12. Distinguishing state mv From Other Mechanisms
 
-| Cơ chế | Mục đích | Khi phù hợp |
+| Mechanism | Purpose | When Appropriate |
 |---|---|---|
-| `terraform state mv` | Di chuyển binding trực tiếp trong state đang chọn | Migration một lần cần thao tác state có kiểm soát |
-| `moved` block | Khai báo migration địa chỉ trong HCL | Refactor được quản lý qua Git hoặc module dùng chung |
-| `terraform import` / import block | Gắn đối tượng có sẵn chưa được state quản lý vào địa chỉ | Tiếp nhận resource đã tồn tại |
-| `terraform state rm` | Bỏ binding khỏi state mà không destroy object | Ngừng quản lý hoặc bước trong quy trình bàn giao |
-| `terraform init -migrate-state` | Chuyển state khi đổi backend của root module | Di chuyển nơi lưu state của cùng cấu hình |
+| `terraform state mv` | Moves bindings directly in the selected state | One-off migration requiring controlled state operation |
+| `moved` block | Declares address migrations in HCL | Refactors managed via Git or shared modules |
+| `terraform import` / import block | Attaches an existing unmanaged object to an address | Adopting existing resources |
+| `terraform state rm` | Removes binding from state without destroying the object | Stopping management or a step in a handoff procedure |
+| `terraform init -migrate-state` | Transfers state when changing root module backend | Moving where state is stored for the same configuration |
 
-### 12.1. state mv và moved block
+### 12.1. state mv vs. moved block
 
-`moved` block lưu migration trong HCL, có thể được review, version control và áp dụng cho nhiều state cũ khi người dùng nâng cấp. `state mv` sửa binding trực tiếp trong state hiện tại, phù hợp cho thao tác một lần hoặc khi cần xử lý state có chủ đích.
+`moved` blocks store migrations in HCL, which can be reviewed, version-controlled, and applied to multiple older states as users upgrade. `state mv` edits bindings directly in the current state, fitting one-time operations or intentional direct state handling.
 
-Không cần dùng cả hai cho cùng một lần migration nếu điều đó tạo mapping trùng hoặc gây khó hiểu. Chọn một cơ chế và xác minh plan.
+Do not use both for the same migration if doing so creates duplicate mappings or confusion. Choose one mechanism and verify the plan.
 
-### 12.2. state mv và import
+### 12.2. state mv vs. import
 
-`state mv` giả định binding nguồn đã tồn tại và đang trỏ tới đúng đối tượng cần giữ. Import dùng khi đối tượng thật chưa được state đích quản lý.
+`state mv` assumes a source binding already exists and points to the object to be kept. Import is used when the real object is not yet managed by the destination state.
 
-Không import cùng remote ID vào địa chỉ đích khi binding cũ vẫn còn trong cùng hoặc một state khác có thẩm quyền. Điều đó có thể tạo duplicate ownership.
+Do not import the same remote ID into a destination address while the old binding still remains in the same or another authoritative state. That can create duplicate ownership.
 
-### 12.3. state mv và chuyển giữa hai state
+### 12.3. state mv vs. moving between two states
 
-`terraform state mv` thông thường thao tác trong state context đang được chọn; không xem nó như một transaction nguyên tử giữa hai backend/workspace độc lập.
+`terraform state mv` normally operates within the currently selected state context; do not treat it as an atomic transaction between two independent backends/workspaces.
 
-Khi chuyển ownership giữa hai state, cần đóng băng apply ở cả hai bên, backup cả hai state, bỏ binding ở nguồn mà không destroy rồi import vào đích, sau đó xác minh hai plan. Lock của state nguồn không tự khóa state đích.
+When transferring ownership between two states, freeze applies on both sides, back up both states, remove the binding at the source without destroying, import into the target, and then verify both plans. A lock on the source state does not automatically lock the destination state.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible Cause | Resolution |
 |---|---|---|
-| Source address không tồn tại | Sai workspace, sai module path hoặc sai key | Kiểm tra `workspace show` và `state list` |
-| Destination address đã tồn tại | Có binding khác tại địa chỉ đích | Xác minh remote ID và xử lý xung đột trước khi di chuyển |
-| Resource type không tương thích | Source và destination mô tả loại resource khác nhau | Kiểm tra provider type và migration plan; không ép chuyển |
-| Plan đề xuất create/destroy sau state mv | HCL không khớp destination hoặc thuộc tính remote đã đổi | Đọc diff, sửa cấu hình hoặc phục hồi theo backup đã duyệt |
-| Không lấy được state lock | Pipeline/apply khác đang giữ lock | Xác minh tiến trình, chờ hoặc điều phối change window |
-| Sai instance được di chuyển | Nhầm index/key hoặc shell quote sai | Dùng state show và single quotes cho địa chỉ có key |
-| Remote ID thay đổi ngoài dự kiến | Di chuyển nhầm binding hoặc có thay đổi state khác | Dừng apply, đối chiếu backup và remote object |
-| Lệnh chạy ở sai workspace | Context CLI hoặc `TF_WORKSPACE` không đúng | Xác minh workspace và backend trước thao tác |
-| Dùng state mv để chuyển backend | Nhầm refactor address với state migration | Dùng quy trình source/target hoặc backend migration phù hợp |
+| Source address does not exist | Wrong workspace, wrong module path, or wrong key | Check `workspace show` and `state list` |
+| Destination address already exists | Another binding occupies the target address | Verify remote ID and resolve conflict before moving |
+| Incompatible resource types | Source and destination describe different resource types | Check provider types and migration plan; do not force |
+| Plan proposes create/destroy after state mv | HCL does not match destination or remote attributes changed | Read diff, fix config, or restore per approved backup |
+| Cannot acquire state lock | Another pipeline/apply holds the lock | Verify process, wait, or coordinate a change window |
+| Wrong instance moved | Mixed up index/key or wrong shell quoting | Use `state show` and single quotes for keyed addresses |
+| Unexpected remote ID change | Moved wrong binding or state changed elsewhere | Stop apply, compare against backup and remote object |
+| Command run in wrong workspace | Incorrect CLI context or `TF_WORKSPACE` | Verify workspace and backend before operating |
+| Using state mv to migrate backend | Confused address refactoring with state migration | Use proper source/target workflow or backend migration |
 
-Nếu lệnh thất bại, không lặp lại một cách máy móc. Đọc thông báo, xác định state có thay đổi hay không bằng `state list` và `state show`, rồi mới quyết định bước tiếp theo. Nếu trạng thái không rõ, giữ nguyên hiện trường và yêu cầu người quản lý state xác minh.
+If a command fails, do not blindly retry it. Read the message, determine whether state changed via `state list` and `state show`, and only then decide the next step. If status is unclear, preserve the current state and ask a state administrator to verify.
 
-## 14. Tình huống không nên dùng state mv
+## 14. Situations Not to Use state mv
 
-### 14.1. Muốn đổi thuộc tính buộc replacement
+### 14.1. Wanting to change attributes that force replacement
 
-Nếu đổi `ami`, bucket name hoặc một thuộc tính khác mà provider đánh dấu replacement, `state mv` không làm thay đổi hành vi provider. Terraform vẫn có thể đề xuất thay thế object sau khi binding được chuyển.
+If changing `ami`, bucket name, or another attribute the provider marks for replacement, `state mv` does not change provider behavior. Terraform may still propose replacing the object after the binding moves.
 
-### 14.2. Muốn nhận một resource chưa được quản lý
+### 14.2. Wanting to adopt an unmanaged resource
 
-Nếu resource được tạo thủ công và chưa có binding trong state, dùng import block hoặc `terraform import`. `state mv` không thể chuyển một binding không tồn tại.
+If a resource was created manually and has no binding in state, use an import block or `terraform import`. `state mv` cannot move a nonexistent binding.
 
-### 14.3. Muốn chuyển ownership giữa state
+### 14.3. Wanting to transfer ownership between states
 
-Không dùng state mv như một lệnh hai đầu để chuyển resource giữa hai backend độc lập. Lập migration source/target với freeze, backup, remove binding và import.
+Do not use `state mv` as a two-ended command to move resources between two independent backends. Plan a source/target migration with freeze, backup, binding removal, and import.
 
-### 14.4. Chưa xác định remote identity
+### 14.4. Remote identity not yet confirmed
 
-Không di chuyển chỉ vì tên resource cũ và mới giống nhau. Xác minh ID qua state và provider trước. Nếu destination thực ra là đối tượng khác, mapping sẽ khiến Terraform quản lý sai tài nguyên.
+Do not move simply because old and new resource names look similar. Verify the ID via state and provider first. If the destination is actually a different object, mapping it will make Terraform manage the wrong resource.
 
-## 15. Ví dụ tổng hợp: refactor module có nhiều instance
+## 15. Comprehensive Example: Refactoring a Module With Multiple Instances
 
-Giả sử state hiện có:
+Suppose state currently contains:
 
 ```text
 module.legacy.aws_instance.service["api"]
@@ -555,61 +555,61 @@ module.legacy.aws_instance.service["worker"]
   -> i-0abcdef1234567890
 ```
 
-Nhóm muốn đổi module call từ `legacy` thành `application` và đổi key `worker` thành `jobs`. Hai thay đổi tạo ra các địa chỉ mới:
+The team wants to rename the module call from `legacy` to `application` and rename the key `worker` to `jobs`. These two changes produce the new addresses:
 
 ```text
 module.application.aws_instance.service["api"]
 module.application.aws_instance.service["jobs"]
 ```
 
-Trước khi chạy, lập mapping:
+Before running, prepare the mapping:
 
 | Source | Destination | Remote ID |
 |---|---|---|
 | `module.legacy.aws_instance.service["api"]` | `module.application.aws_instance.service["api"]` | `i-0123456789abcdef0` |
 | `module.legacy.aws_instance.service["worker"]` | `module.application.aws_instance.service["jobs"]` | `i-0abcdef1234567890` |
 
-Có thể di chuyển cả module instance nếu toàn bộ resource bên trong đều chuyển cùng địa chỉ module và không có thay đổi khác. Nếu chỉ một số instance đổi key, dùng mapping chính xác cho từng địa chỉ. Sau thao tác, kiểm tra toàn bộ state list và plan; không chỉ xác minh một resource.
+You can move the entire module instance if all resources inside move to the same module address and nothing else changes. If only some instances change keys, use exact mappings for each address. After operating, inspect the full state list and plan; do not verify just one resource.
 
-## 16. Checklist trước và sau khi chạy
+## 16. Pre- and Post-Execution Checklist
 
-### Trước thao tác
+### Before operating
 
-- [ ] Mục tiêu là đổi resource address nhưng giữ nguyên remote object.
-- [ ] Đã xác nhận đúng root module, backend và workspace.
-- [ ] Đã kiểm tra cloud account/project/region liên quan.
-- [ ] Đã ghi địa chỉ nguồn và địa chỉ đích chính xác.
-- [ ] Đã xác minh remote ID bằng `terraform state show`.
-- [ ] Destination chưa có binding xung đột.
-- [ ] HCL đã được cập nhật để có địa chỉ đích hợp lệ.
-- [ ] Đã backup state theo quy trình backend.
-- [ ] Các pipeline/apply khác đã được điều phối hoặc tạm dừng.
-- [ ] Đã chọn đúng cơ chế: state mv, moved block, import hay state migration.
+- [ ] Goal is changing resource address while keeping the remote object intact.
+- [ ] Confirmed right root module, backend, and workspace.
+- [ ] Checked relevant cloud account/project/region.
+- [ ] Recorded exact source and destination addresses.
+- [ ] Verified remote ID via `terraform state show`.
+- [ ] Destination has no conflicting binding.
+- [ ] HCL has been updated to have a valid destination address.
+- [ ] State backed up per backend procedure.
+- [ ] Other pipelines/applies coordinated or paused.
+- [ ] Chose the right mechanism: state mv, moved block, import, or state migration.
 
-### Sau thao tác
+### After operating
 
-- [ ] Lệnh hoàn tất và state lock được giải phóng.
-- [ ] Địa chỉ cũ không còn binding cần di chuyển.
-- [ ] Địa chỉ mới có binding đúng.
-- [ ] Remote ID trước và sau vẫn giống nhau.
-- [ ] Resource/module instances cần chuyển đều đã được xác minh.
-- [ ] Plan mới không có destroy/create ngoài mục tiêu.
-- [ ] Mọi update/replacement còn lại đã được giải thích.
-- [ ] Backup và log migration được lưu an toàn.
-- [ ] README hoặc migration note được cập nhật nếu cần.
-- [ ] Pipeline được mở lại sau khi owner xác nhận.
+- [ ] Command completed and state lock released.
+- [ ] Old address no longer has the binding that needed moving.
+- [ ] New address has the right binding.
+- [ ] Remote ID before and after remains identical.
+- [ ] All resource/module instances needing movement are verified.
+- [ ] New plan has no unintended destroy/create.
+- [ ] Any remaining updates/replacements are explained.
+- [ ] Backups and migration logs are stored safely.
+- [ ] README or migration notes updated if needed.
+- [ ] Pipelines re-enabled after owner confirmation.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. `terraform state mv` thay đổi state binding hay đối tượng thật trên cloud?
-2. Khi nào đổi resource label là lý do phù hợp để dùng state mv?
-3. Địa chỉ resource có `for_each` cần được quote như thế nào trong shell?
-4. Khác biệt giữa di chuyển cả resource collection và một instance là gì?
-5. `-dry-run` giúp kiểm tra điều gì và không thay thế bước nào?
-6. Vì sao cần backup state và giữ locking trước thao tác?
-7. Khi nào `moved` block phù hợp hơn state mv?
-8. Vì sao state mv không phải cơ chế import hoặc chuyển giữa hai backend độc lập?
-9. Sau lệnh state mv, cần xác minh những gì trong state và plan?
-10. Nếu plan đề xuất destroy/create sau migration, cần làm gì trước khi apply?
+1. Does `terraform state mv` change state bindings or real objects in the cloud?
+2. When is renaming a resource label an appropriate reason to use `state mv`?
+3. How should a resource address with `for_each` be quoted in a shell?
+4. What is the difference between moving an entire resource collection and moving a single instance?
+5. What does `-dry-run` check and which step does it not replace?
+6. Why back up state and keep locking enabled before operating?
+7. When is a `moved` block more suitable than `state mv`?
+8. Why is `state mv` not an import mechanism or a transfer between two independent backends?
+9. After running `state mv`, what needs to be verified in state and plan?
+10. If a plan proposes destroy/create after migration, what should be done before applying?
 
-Người học sẵn sàng dùng `terraform state mv` khi xác định được chính xác state context, địa chỉ nguồn/đích và remote ID, hiểu rằng lệnh chỉ di chuyển binding, đồng thời có backup, locking và plan review để chứng minh tài nguyên thật vẫn được giữ nguyên.
+Learners are ready to use `terraform state mv` when they can accurately identify the state context, source/destination addresses, and remote ID, understand that the command only moves bindings, and combine backups, locking, and plan review to prove the real resource remains preserved.

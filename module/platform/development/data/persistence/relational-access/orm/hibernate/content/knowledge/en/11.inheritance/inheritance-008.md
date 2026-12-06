@@ -1,17 +1,17 @@
-# Chi phí truy vấn khi số kiểu con hoặc độ sâu kế thừa tăng trong Hibernate ORM
+# Query Costs as Subtype Count or Inheritance Depth Increases in Hibernate ORM
 
-## 1. Mục tiêu: hiểu chi phí của cả cây kế thừa, không chỉ của một entity
+## 1. Goal: Understand the Cost of the Entire Inheritance Tree, Not Just One Entity
 
-Kế thừa trong Java cho phép biểu diễn một khái niệm chung bằng lớp cha và nhiều lớp con. Trong Hibernate ORM, khi lớp cha cũng là **entity**, một truy vấn kiểu cha có thể phải trả về những **thực thể thuộc nhiều kiểu con khác nhau**. Hibernate cần vừa lấy các cột dữ liệu vừa xác định object cụ thể cần tạo. Khi số kiểu con hoặc độ sâu của cây tăng, phần SQL mà database phải xử lý có thể phình to đáng kể.
+Inheritance in Java allows representing a shared concept with a parent class and multiple child classes. In Hibernate ORM, when the parent class is also an **entity**, a query on the parent type may return **entities of many different child types**. Hibernate must both retrieve data columns and identify the exact object type to instantiate. As subtype count or tree depth grows, the SQL the database must process can expand significantly.
 
-Ví dụ hệ thống thanh toán của ứng dụng đặt hàng có lớp **Payment** và các kiểu:
+For example, an order application's payment system has a **Payment** class and these types:
 
-- **CardPayment**: thanh toán thẻ, có bốn số cuối và thông tin cổng xử lý.
-- **WalletPayment**: ví điện tử, có tên ví và mã giao dịch.
-- **BankTransferPayment**: chuyển khoản, có mã tham chiếu ngân hàng.
-- **CashPayment**: tiền mặt, có người thu.
+- **CardPayment**: card payment, with last four digits and gateway details.
+- **WalletPayment**: digital wallet, with wallet name and transaction ID.
+- **BankTransferPayment**: bank transfer, with bank reference code.
+- **CashPayment**: cash payment, with collector name.
 
-CardPayment và WalletPayment còn cùng kế thừa **DigitalPayment**, một loại thanh toán điện tử có thông tin gateway chung.
+CardPayment and WalletPayment also both extend **DigitalPayment**, an electronic payment type sharing gateway details.
 
 ~~~mermaid
 classDiagram
@@ -43,7 +43,7 @@ classDiagram
     }
 ~~~
 
-Giả sử màn hình “Tất cả thanh toán” thực hiện JPQL:
+Suppose an “All Payments” screen executes the JPQL:
 
 ~~~java
 select p from Payment p
@@ -51,22 +51,22 @@ where p.orderId = :orderId
 order by p.occurredAt desc, p.id desc
 ~~~
 
-Đây là **truy vấn đa hình (polymorphic query)**. Hibernate cần trả về CardPayment, WalletPayment, BankTransferPayment hoặc CashPayment tùy hàng dữ liệu. Nếu cùng hệ thống chỉ truy vấn CardPayment, phạm vi dữ liệu cần đọc khác hẳn. Với một cây có 4 kiểu con, có thể chưa thấy rõ vấn đề; khi cây tăng thành 20–50 kiểu con và sâu 4–6 tầng, chiến lược ánh xạ quyết định cấu trúc SQL và khả năng mở rộng.
+This is a **polymorphic query**. Hibernate must return CardPayment, WalletPayment, BankTransferPayment, or CashPayment depending on the data row. If the same system queries only CardPayment, the scope of data read differs completely. With a tree of 4 subtypes, the cost may go unnoticed; when the tree grows to 20–50 subtypes and 4–6 levels deep, the mapping strategy dictates SQL structure and scalability.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu vì sao truy vấn từ **entity cha** có thể đắt hơn truy vấn từ **entity con cụ thể**.
-2. So sánh ba chiến lược JPA/Hibernate: **SINGLE_TABLE**, **JOINED**, **TABLE_PER_CLASS**.
-3. Phân tích tác động của **số kiểu con**, **độ sâu**, **số hàng**, **bề rộng dòng** và **kiểu truy vấn**.
-4. Biết cách dùng **TYPE**, **TREAT**, projection DTO, phân trang và fetch plan để giới hạn dữ liệu truy vấn.
-5. Đọc SQL Hibernate sinh ra, dùng **EXPLAIN (ANALYZE, BUFFERS)** và các chỉ số Hibernate để đánh giá bằng dữ liệu thật.
-6. Nhận biết khi nào nên giảm mức kế thừa, tách dữ liệu thành composition hoặc dùng **@MappedSuperclass**.
+1. Understand why querying from a **parent entity** can be more expensive than querying from a **concrete child entity**.
+2. Compare the three JPA/Hibernate strategies: **SINGLE_TABLE**, **JOINED**, and **TABLE_PER_CLASS**.
+3. Analyze the effects of **subtype count**, **depth**, **row count**, **row width**, and **query shape**.
+4. Know how to use **TYPE**, **TREAT**, DTO projections, pagination, and fetch plans to narrow queried data.
+5. Read Hibernate-generated SQL, using **EXPLAIN (ANALYZE, BUFFERS)** and Hibernate metrics to evaluate with real data.
+6. Recognize when to flatten inheritance, split data via composition, or use **@MappedSuperclass**.
 
-**Phạm vi ví dụ:** Java 17+, Jakarta Persistence (package **jakarta.persistence**), Hibernate ORM 6.x, PostgreSQL. SQL dưới đây mô tả **hình dạng truy vấn có thể phát sinh**, không khẳng định Hibernate sẽ sinh chính xác từng alias, JOIN hay kế hoạch thực thi trên mọi phiên bản/dialect.
+**Example Scope:** Java 17+, Jakarta Persistence (**jakarta.persistence** package), Hibernate ORM 6.x, PostgreSQL. SQL below depicts **query shapes that may be generated**, without claiming Hibernate emits identical aliases, JOINs, or execution plans across all versions/dialects.
 
-## 2. Tại sao “thêm một subclass” có thể làm truy vấn cũ chậm đi?
+## 2. Why Can “Adding One Subclass” Slow Down Old Queries?
 
-Một repository truy vấn:
+A repository queries:
 
 ~~~java
 List<Payment> payments = entityManager.createQuery(
@@ -76,33 +76,33 @@ List<Payment> payments = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Khi hệ thống có thêm một lớp con như CryptoPayment, code JPQL trên **không đổi**. Nhưng tùy chiến lược kế thừa, Hibernate có thể phải:
+When the system adds a new child class such as CryptoPayment, the JPQL code above **does not change**. Yet depending on the inheritance strategy, Hibernate may have to:
 
-- Đọc thêm cột mới trên một bảng rộng.
-- JOIN thêm bảng subclass mới để lấy field riêng hoặc xác định kiểu cụ thể.
-- Thêm một nhánh **UNION ALL** đại diện cho một bảng concrete subclass.
-- Thay đổi kế hoạch sort, count, phân trang, memory và số byte truyền giữa DB và Java.
+- Read new columns on a wider table.
+- JOIN an extra new subclass table to fetch specific fields or identify concrete types.
+- Add another **UNION ALL** branch representing a concrete subclass table.
+- Alter sorting, counting, pagination plans, memory usage, and bytes transferred between DB and Java.
 
-Chi phí còn có thể tăng ở phía ứng dụng: Hibernate hydrate nhiều kiểu object hơn, quản lý entity trong persistence context, tạo proxy/liên kết và phân bổ bộ nhớ cho result set lớn. Do đó **số câu SQL không phải đơn vị đo chi phí duy nhất**: một SQL có thể chứa hàng chục JOIN, một UNION nhiều nhánh hoặc trả hàng triệu byte.
+Cost can also increase on the application side: Hibernate hydrates more object types, tracks entities in the persistence context, creates proxies/associations, and allocates memory for larger result sets. Thus **SQL statement count is not the sole cost metric**: a single SQL statement can contain dozens of JOINs, a multi-branch UNION, or return millions of bytes.
 
-Phân biệt các đại lượng:
+Distinguish the quantities:
 
-| Đại lượng | Ký hiệu tham khảo | Tác động chính |
+| Quantity | Reference Symbol | Primary Impact |
 |---|---|---|
-| Số concrete subclass | **C** | Số loại thực thể có bản ghi thật; ảnh hưởng số nhánh UNION của TABLE_PER_CLASS |
-| Số bảng subclass trong JOINED | **T** | Có thể làm tăng số JOIN ở truy vấn đa hình |
-| Độ sâu đường kế thừa | **D** | Số tầng cha–con phải lần theo khi truy vấn một kiểu con sâu |
-| Số hàng phù hợp bộ lọc | **R** | Ảnh hưởng scan, sort, memory, network, hydration |
-| Số cột thuộc toàn hierarchy | **W** | Ảnh hưởng bề rộng row trong SINGLE_TABLE hoặc schema UNION |
-| Số collection fetch thêm | **F** | Có thể nhân số hàng SQL qua JOIN FETCH, độc lập với inheritance |
+| Concrete subclass count | **C** | Number of entity types with actual records; affects UNION branch count in TABLE_PER_CLASS |
+| Subclass table count in JOINED | **T** | Can increase JOIN count in polymorphic queries |
+| Inheritance path depth | **D** | Number of parent–child levels traversed when querying a deep subtype |
+| Matching row count | **R** | Affects scans, sorts, memory, network, hydration |
+| Columns across whole hierarchy | **W** | Affects row width in SINGLE_TABLE or UNION schemas |
+| Extra collection fetches | **F** | Can multiply SQL rows via JOIN FETCH, independent of inheritance |
 
-Các ký hiệu chỉ dùng để **tư duy về xu hướng**, không tạo thành công thức thời gian chạy. Query plan, chỉ mục, phân bố dữ liệu, độ chọn lọc của điều kiện, cache, IO và phần cứng thường quyết định độ trễ thực tế nhiều hơn một con số C hay D.
+These symbols are only for **reasoning about trends**, not a runtime formula. Query plans, indexes, data distribution, filter selectivity, caching, I/O, and hardware typically dictate real latency far more than a raw C or D number.
 
-## 3. Cấu hình một hierarchy mẫu bằng Jakarta Persistence
+## 3. Configuring a Sample Hierarchy with Jakarta Persistence
 
-### 3.1. Entity cha dùng chung
+### 3.1. Shared Parent Entity
 
-Bắt đầu với chiến lược **SINGLE_TABLE** để nhìn rõ các thành phần. Các ví dụ JOINED/TABLE_PER_CLASS ở phần sau là **những phương án thay thế** cho cùng mô hình nghiệp vụ, không phải ba annotation cùng đặt lên một entity.
+Start with **SINGLE_TABLE** to see the components clearly. The JOINED/TABLE_PER_CLASS examples later are **alternatives** for the same business model, not three annotations stacked onto one entity.
 
 ~~~java
 package com.example.shop.payment;
@@ -138,7 +138,7 @@ public abstract class Payment {
 
     protected Payment(Long orderId, BigDecimal amount, Instant occurredAt) {
         if (orderId == null || amount == null || amount.signum() < 0) {
-            throw new IllegalArgumentException("Thanh toán không hợp lệ");
+            throw new IllegalArgumentException("Invalid payment");
         }
         this.orderId = orderId;
         this.amount = amount;
@@ -152,9 +152,9 @@ public abstract class Payment {
 }
 ~~~
 
-Khi quản lý schema bằng migration, sequence **payment_seq** thật phải phù hợp với chiến lược cấp phát của Hibernate. Đoạn này dùng một sequence chung để việc so sánh ba chiến lược rõ ràng; không phụ thuộc vào identity tăng độc lập trên mỗi bảng concrete subclass.
+When managing schemas via migrations, the real **payment_seq** sequence must match Hibernate's allocation strategy. This snippet uses a shared sequence to make comparing the three strategies clear, rather than relying on independent identity increments per concrete subclass table.
 
-### 3.2. Lớp trung gian và các lớp con
+### 3.2. Intermediate Class and Child Classes
 
 ~~~java
 package com.example.shop.payment;
@@ -202,7 +202,7 @@ public class CardPayment extends DigitalPayment {
                        String gatewayCode, String cardLast4) {
         super(orderId, amount, time, gatewayCode);
         if (cardLast4 == null || !cardLast4.matches("[0-9]{4}")) {
-            throw new IllegalArgumentException("Bốn số cuối thẻ không hợp lệ");
+            throw new IllegalArgumentException("Invalid card last four digits");
         }
         this.cardLast4 = cardLast4;
     }
@@ -262,22 +262,22 @@ class CashPayment extends Payment {
 }
 ~~~
 
-Đoạn sau dùng nhiều class package-private trong cùng package để cô đọng ví dụ. Trong ứng dụng thật, có thể đặt mỗi concrete entity trong một file riêng và công khai API tạo object theo nhu cầu. Mỗi entity có constructor không tham số phù hợp cho JPA, không khai báo class **final** để tương thích các cơ chế proxy thông thường.
+The snippet above uses multiple package-private classes in the same package to keep the example concise. In a real application, place each concrete entity in its own file and expose object creation APIs as needed. Each entity has a JPA-compatible no-arg constructor and is not declared **final** to remain compatible with standard proxy mechanisms.
 
-Lưu ý rằng **DigitalPayment là abstract entity**: nó tạo một tầng kế thừa nhưng không có bản ghi mang kiểu trừu tượng đó. Vẫn có thể query DigitalPayment và nhận CardPayment/WalletPayment; một tầng trừu tượng vẫn ảnh hưởng thiết kế bảng trong một số chiến lược.
+Note that **DigitalPayment is an abstract entity**: it adds an inheritance layer without having records of that abstract type. You can still query DigitalPayment to receive CardPayment/WalletPayment; an abstract intermediate layer still influences table layout in certain strategies.
 
-## 4. Chiến lược SINGLE_TABLE: số subclass tăng thì bảng rộng hơn
+## 4. SINGLE_TABLE Strategy: More Subclasses Make the Table Wider
 
-Với:
+With:
 
 ~~~java
 @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
 @DiscriminatorColumn(name = "payment_type")
 ~~~
 
-toàn bộ hierarchy dùng **một bảng payments**. Các cột riêng của từng subclass xuất hiện trên cùng bảng; cột **payment_type** xác định object Java cần dựng.
+the entire hierarchy uses **one `payments` table**. Subtype-specific columns sit on the same table; **payment_type** identifies which Java object to instantiate.
 
-### 4.1. Hình dạng schema
+### 4.1. Schema Shape
 
 ~~~sql
 CREATE TABLE payments (
@@ -299,7 +299,7 @@ CREATE INDEX idx_payments_type_order
     ON payments(payment_type, order_id);
 ~~~
 
-Ví dụ dữ liệu:
+Sample data:
 
 | payment_type | gateway_code | card_last4 | wallet_provider | bank_reference | collected_by |
 |---|---|---|---|---|---|
@@ -308,7 +308,7 @@ Ví dụ dữ liệu:
 | BANK | NULL | NULL | NULL | bank-7381 | NULL |
 | CASH | NULL | NULL | NULL | NULL | cashier-01 |
 
-Trong SINGLE_TABLE, các cột chỉ dành cho một subtype thường phải **nullable ở cấp schema**, dù trong subtype tương ứng chúng bắt buộc theo nghiệp vụ. Nếu muốn bảo vệ dữ liệu, có thể dùng **CHECK điều kiện theo discriminator**:
+In SINGLE_TABLE, columns belonging to only one subtype normally must be **nullable at the schema level**, even when required by business rules on that subtype. To protect data, you can use **discriminator-conditional CHECKs**:
 
 ~~~sql
 ALTER TABLE payments
@@ -316,9 +316,9 @@ ADD CONSTRAINT ck_card_last4
 CHECK (payment_type <> 'CARD' OR card_last4 IS NOT NULL);
 ~~~
 
-Đây là constraint minh họa của PostgreSQL, chưa kiểm tra toàn bộ cột/rule khác. Mỗi subtype mới có thể kéo theo migration thêm cột, default, constraint và index.
+This is an illustrative PostgreSQL constraint and does not check every other column/rule. Each new subtype may entail migrations adding columns, defaults, constraints, and indexes.
 
-### 4.2. Truy vấn đa hình ở lớp cha
+### 4.2. Polymorphic Query at the Parent Class
 
 JPQL:
 
@@ -328,7 +328,7 @@ where p.orderId = :orderId
 order by p.occurredAt desc, p.id desc
 ~~~
 
-SQL có thể có dạng:
+SQL may take the form:
 
 ~~~sql
 SELECT p.id, p.order_id, p.amount, p.occurred_at, p.payment_type,
@@ -339,24 +339,24 @@ WHERE p.order_id = ?
 ORDER BY p.occurred_at DESC, p.id DESC;
 ~~~
 
-**Không có JOIN giữa các bảng subtype và không có UNION**. Hibernate đọc discriminator rồi hydrate entity tương ứng. Khi số concrete subclass tăng từ 4 lên 20:
+**There are no JOINs between subtype tables and no UNIONs**. Hibernate reads the discriminator and hydrates the corresponding entity. When concrete subclass count rises from 4 to 20:
 
-- Số bảng đọc vẫn là **1**.
-- Số cột tùy subclass có thể tăng mạnh.
-- SQL lấy trọn entity có thể chọn thêm nhiều cột; bề rộng result set và chi phí hydrate có thể tăng.
-- Một bảng chứa nhiều loại dữ liệu, dẫn tới nhiều cột NULL và nhiều chỉ mục/constraint theo loại.
-- Tổng số hàng và pattern truy cập của các subtype chia sẻ cùng heap/index/storage.
+- The number of tables read remains **1**.
+- The number of subtype-specific columns can grow rapidly.
+- SQL fetching whole entities may select many more columns; result set width and hydration cost can rise.
+- One table holds many data types, resulting in many NULL columns and per-type indexes/constraints.
+- Total rows and access patterns of all subtypes share the same heap/indexes/storage.
 
-**Độ sâu D** gần như không tự tạo thêm JOIN vì các field kế thừa vẫn nằm trong bảng duy nhất. Đây là ưu điểm lớn của SINGLE_TABLE khi hệ thống thường truy vấn qua lớp cha.
+**Depth D** hardly adds extra JOINs because inherited fields still reside in the single table. This is a major advantage of SINGLE_TABLE when the system frequently queries via the parent class.
 
-### 4.3. Truy vấn theo subtype
+### 4.3. Querying by Subtype
 
 ~~~java
 select p from CardPayment p
 where p.orderId = :orderId
 ~~~
 
-SQL có thể lọc discriminator:
+SQL can filter by discriminator:
 
 ~~~sql
 SELECT p.id, p.order_id, p.amount, p.occurred_at,
@@ -365,38 +365,38 @@ FROM payments p
 WHERE p.payment_type = 'CARD' AND p.order_id = ?;
 ~~~
 
-Khi query một concrete subclass, Hibernate có thể giảm số cột cần đọc so với query lớp cha. Chỉ mục theo **(payment_type, order_id)** có thể giúp khi truy vấn này phổ biến và có tính chọn lọc. Không tự động lập index cho mọi subtype nếu tổng chi phí ghi/không gian lưu trữ vượt lợi ích.
+When querying a concrete subclass, Hibernate can select fewer columns than a parent-class query. An index on **(payment_type, order_id)** can help when this query is common and selective. Do not automatically index every subtype if total write/storage overhead outweighs benefits.
 
-### 4.4. Chi phí khi thêm nhiều subclass
+### 4.4. Costs When Adding Many Subclasses
 
-SINGLE_TABLE thường có **đường đọc ngắn** cho polymorphism, nhưng khi W tăng rất cao:
+SINGLE_TABLE generally offers a **short read path** for polymorphism, yet when W grows very large:
 
-1. Bảng rộng có thể làm một lần SELECT toàn entity mang nhiều cột và tăng lưu lượng mạng.
-2. Trong PostgreSQL, giá trị NULL và cơ chế lưu trữ thực tế không đồng nghĩa mọi cột NULL tiêu thụ đầy đủ kích thước kiểu dữ liệu; tuy nhiên row layout, metadata và việc chọn nhiều field vẫn có chi phí.
-3. Những field lớn như JSON, text dài hoặc byte[] nên được thiết kế theo nhu cầu truy cập; không đưa tất cả vào base entity chỉ vì dùng cùng bảng.
-4. Thêm loại mới có thể yêu cầu migration trên bảng thanh toán chung đang rất lớn.
-5. Ràng buộc bắt buộc của riêng subclass khó diễn đạt chỉ bằng NOT NULL đơn giản; phải dùng conditional check/validation.
+1. Wide tables can cause full-entity SELECTs to carry many columns and increase network traffic.
+2. In PostgreSQL, NULL representation and physical storage do not mean every NULL column consumes full data-type size; however, row layout, metadata, and selecting many fields still carry overhead.
+3. Large fields such as JSON, long text, or byte[] should be designed around access patterns; do not put everything into the base entity simply because one table is shared.
+4. Adding a new type may require migrating a massive shared payments table.
+5. Subtype-specific mandatory constraints are difficult to express with simple NOT NULL; conditional checks/validation are required.
 
-Nếu query chỉ cần **id, amount, occurredAt**, projection DTO sẽ giúp giảm bề rộng dữ liệu ngay cả với SINGLE_TABLE.
+If a query needs only **id, amount, occurredAt**, a DTO projection reduces row width even in SINGLE_TABLE.
 
-## 5. Chiến lược JOINED: số bảng và độ sâu quyết định số JOIN
+## 5. JOINED Strategy: Table Count and Depth Determine JOIN Count
 
-Đổi mapping của Payment thành:
+Change Payment's mapping to:
 
 ~~~java
 @Entity
 @Table(name = "payments")
 @Inheritance(strategy = InheritanceType.JOINED)
 public abstract class Payment {
-    // Các field và constructor dùng chung như phần trước.
+    // Shared fields and constructors as in the previous section.
 }
 ~~~
 
-Các subclass vẫn là entity kế thừa Payment. Có thể khai báo **@Table** rõ ràng trên từng subclass để kiểm soát tên bảng; với JOINED có thể khai báo **@PrimaryKeyJoinColumn** khi cần thay tên cột PK/FK.
+Subclasses remain entities extending Payment. You can declare **@Table** explicitly on each subclass to control table names; with JOINED, **@PrimaryKeyJoinColumn** can customize PK/FK column names.
 
-### 5.1. Mỗi tầng có bảng riêng
+### 5.1. Each Level Has Its Own Table
 
-Một thiết kế SQL minh họa:
+An illustrative SQL design:
 
 ~~~sql
 CREATE TABLE payments (
@@ -432,9 +432,9 @@ CREATE TABLE cash_payments (
 );
 ~~~
 
-Với CardPayment, một bản ghi cùng ID xuất hiện ở **payments → digital_payments → card_payments**. Các trường của từng tầng nằm tại bảng tương ứng. Trong DB thật, migration, tên bảng và cấu hình discriminator có thể khác theo mapping; SQL minh họa tập trung vào quan hệ khóa chung.
+For a CardPayment, a record with the same ID appears in **payments → digital_payments → card_payments**. Fields for each level sit in their respective tables. In a real DB, migrations, table names, and discriminator configs may differ per mapping; illustrative SQL focuses on the shared-key relationship.
 
-### 5.2. Truy vấn một kiểu con sâu
+### 5.2. Querying a Deep Child Type
 
 JPQL:
 
@@ -443,7 +443,7 @@ select p from CardPayment p
 where p.orderId = :orderId
 ~~~
 
-SQL có thể cần nối ba tầng:
+SQL may need to join three levels:
 
 ~~~sql
 SELECT p.id, p.order_id, p.amount, p.occurred_at,
@@ -454,11 +454,11 @@ JOIN payments p ON p.id = d.id
 WHERE p.order_id = ?;
 ~~~
 
-Với lớp con ở độ sâu **D**, truy vấn lấy trọn object thường phải nối các bảng trên đường từ subclass đến root. Nếu thêm một tầng **AuthenticatedCardPayment** rồi **TokenizedCardPayment**, truy vấn subtype sâu có thể cần nhiều JOIN hơn nữa.
+For a child class at depth **D**, querying the full object generally joins the tables along the path from subclass to root. Adding an **AuthenticatedCardPayment** level and then **TokenizedCardPayment** can require even more JOINs when querying the deep subtype.
 
-Mặc dù mỗi JOIN thường dùng khóa chính/khóa ngoại và có index hỗ trợ, việc thêm tầng vẫn làm optimizer có thêm thao tác và có thể tăng IO, CPU, độ phức tạp kế hoạch. Không thể nói chi phí bằng đúng D lần một truy vấn: planner có thể tối ưu, dữ liệu có thể đã ở cache, và điều kiện lọc có thể loại phần lớn hàng.
+Although each JOIN typically uses primary/foreign keys backed by indexes, adding levels still gives the optimizer extra operations and can increase I/O, CPU, and plan complexity. You cannot claim cost equals exactly D times a single query: the planner can optimize, data may be cached, and filters may eliminate most rows.
 
-### 5.3. Truy vấn đa hình từ root
+### 5.3. Polymorphic Query from the Root
 
 JPQL:
 
@@ -467,7 +467,7 @@ select p from Payment p
 where p.orderId = :orderId
 ~~~
 
-Để materialize đầy đủ các concrete subtype, Hibernate thường phải lấy thông tin từ các bảng subclass. Một cấu trúc SQL khả dĩ:
+To fully materialize concrete subtypes, Hibernate typically must pull details from subclass tables. A plausible SQL structure:
 
 ~~~sql
 SELECT p.id, p.order_id, p.amount, p.occurred_at,
@@ -482,51 +482,51 @@ LEFT JOIN cash_payments h ON h.id = p.id
 WHERE p.order_id = ?;
 ~~~
 
-Ở đây nhiều LEFT JOIN **không** có nghĩa mỗi payment thực sự có dữ liệu ở mọi bảng. Các bảng khác nhánh chỉ trả cột NULL. Hibernate dựa vào metadata/discriminator hoặc sự hiện diện của hàng subclass để xác định concrete type.
+Here, multiple LEFT JOINs do **not** mean each payment actually has data in every table. Tables in other branches simply return NULL columns. Hibernate uses metadata/discriminator or child-row presence to determine the concrete type.
 
-Khi thêm một subtype mới ở nhánh khác, **truy vấn cũ từ Payment** có thể phải bao gồm bảng mới để tạo entity đầy đủ. Khi thêm một tầng ở một nhánh, truy vấn subtype của nhánh đó cũng cần thêm đường JOIN.
+When a new subtype is added on another branch, **existing queries from Payment** may need to include the new table to build full entities. Adding a level to one branch likewise adds a JOIN step to queries of that branch's subtype.
 
-Không phải mọi query ở root luôn join tất cả bảng:
+Not every root query joins all tables:
 
-- Query chỉ lấy vài field chung qua **DTO projection** có thể tránh hydrate các subclass và không cần toàn bộ JOIN.
-- Một query aggregate, count hoặc filter bằng root fields có thể được optimizer hoặc Hibernate xử lý ngắn hơn.
-- Cách xác định concrete type, đặc biệt khi có discriminator và query-specific fetch plan, phụ thuộc mapping/Hibernate version.
+- Queries selecting only a few shared fields via a **DTO projection** can avoid hydrating subclasses and skip unneeded JOINs.
+- Aggregate, count, or root-field-filtered queries may be simplified by the optimizer or Hibernate.
+- How concrete types are resolved—especially with discriminators and query-specific fetch plans—depends on mapping and Hibernate version.
 
-Vì vậy kết luận đúng là **truy vấn materialize toàn bộ hierarchy có nguy cơ tăng số JOIN theo số bảng subtype**, chứ không phải mọi câu query từ Payment luôn join đúng T bảng.
+Hence the accurate conclusion is that **queries materializing the entire hierarchy risk increasing JOIN counts with subtype table counts**, not that every Payment query always joins exactly T tables.
 
-### 5.4. Khi JOINED hữu ích
+### 5.4. When JOINED Is Useful
 
-JOINED phù hợp khi:
+JOINED fits when:
 
-- Có nhiều thuộc tính đặc thù nhưng mỗi subtype thường được truy vấn riêng.
-- Cần NOT NULL, unique constraint và index rõ ràng cho trường của từng subclass.
-- Muốn tránh một bảng khổng lồ chứa mọi field của mọi subtype.
-- Cây kế thừa tương đối ổn định, không quá sâu, và polymorphic root query không phải đường truy cập nóng nhất.
+- There are many specific attributes, yet subtypes are mostly queried individually.
+- Clear NOT NULL, unique constraints, and indexes are needed for each subclass's fields.
+- You want to avoid one massive table holding every field of every subtype.
+- The inheritance tree is relatively stable, not too deep, and polymorphic root queries are not the hottest access path.
 
-Nhược điểm:
+Disadvantages:
 
-- **Root polymorphic query** có thể có nhiều LEFT JOIN.
-- **Subtype sâu** phải join dọc cây.
-- Insert hoặc delete concrete entity chạm nhiều bảng; flush có thể phát sinh nhiều SQL.
-- Bộ kế hoạch tối ưu có thể phức tạp hơn, đặc biệt khi lọc bằng thuộc tính ở nhiều nhánh.
+- **Root polymorphic queries** can incur many LEFT JOINs.
+- **Deep subtypes** must join up the tree.
+- Inserting or deleting concrete entities touches multiple tables; flush can emit multiple SQL statements.
+- Optimizer plans can grow complex, especially when filtering by attributes across multiple branches.
 
-JOINED thường là lựa chọn cân bằng về chuẩn hóa dữ liệu, nhưng không nên mặc định là nhanh nhất khi hierarchy phình rộng và sâu.
+JOINED is often a balanced choice for data normalization, yet should not be assumed fastest when a hierarchy grows wide and deep.
 
-## 6. Chiến lược TABLE_PER_CLASS: số concrete subclass quyết định UNION
+## 6. TABLE_PER_CLASS Strategy: Concrete Subclass Count Determines UNIONs
 
-Đổi mapping:
+Change the mapping:
 
 ~~~java
 @Entity
 @Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)
 public abstract class Payment {
-    // Các field, constructor, ID generator dùng chung như phần trước.
+    // Shared fields, constructors, ID generator as in the previous section.
 }
 ~~~
 
-Không sử dụng discriminator column của SINGLE_TABLE cho chiến lược này; các bảng concrete tự xác định type. Mỗi concrete subclass có **bảng riêng, chứa cả các field kế thừa**. Với root abstract, thường không có hàng Payment thuần, và query đa hình được tổng hợp từ bảng concrete. Abstract DigitalPayment cũng không đại diện loại thanh toán có thể lưu riêng.
+Do not use SINGLE_TABLE's discriminator column for this strategy; concrete tables inherently identify types. Each concrete subclass has **its own table, containing inherited fields as well**. With an abstract root, there are no standalone Payment rows, and polymorphic queries aggregate across concrete tables. Abstract DigitalPayment likewise does not represent a separately persisted payment type.
 
-### 6.1. Hình dạng schema
+### 6.1. Schema Shape
 
 ~~~text
 card_payments:
@@ -542,16 +542,16 @@ cash_payments:
     id, order_id, amount, occurred_at, collected_by
 ~~~
 
-Các cột chung như **order_id**, **amount**, **occurred_at** được lặp lại trên các bảng concrete. Với TABLE_PER_CLASS, giữ ID duy nhất trong cả hierarchy là quan trọng; một **sequence chung** cho mọi subclass là lựa chọn thông dụng. Dùng IDENTITY độc lập trên từng bảng có thể sinh ID trùng giữa các loại và không phù hợp với yêu cầu danh tính đa hình trong nhiều mô hình/provider.
+Shared columns such as **order_id**, **amount**, and **occurred_at** are duplicated across concrete tables. With TABLE_PER_CLASS, keeping IDs unique across the hierarchy is important; a **shared sequence** for all subclasses is a common choice. Independent IDENTITY per table can generate colliding IDs across types and conflicts with polymorphic identity requirements in many models/providers.
 
-### 6.2. Query subtype cụ thể
+### 6.2. Querying a Specific Subtype
 
 ~~~java
 select p from CardPayment p
 where p.orderId = :orderId
 ~~~
 
-SQL có thể rất đơn giản:
+SQL can be very simple:
 
 ~~~sql
 SELECT p.id, p.order_id, p.amount, p.occurred_at,
@@ -560,11 +560,11 @@ FROM card_payments p
 WHERE p.order_id = ?;
 ~~~
 
-Không cần join bảng root hay bảng digital vì mọi field liên quan đã được sao chép xuống bảng concrete. Độ sâu kế thừa không trực tiếp biến truy vấn subtype cụ thể thành D JOIN.
+No joins to a root table or digital table are needed because all relevant fields are copied down into the concrete table. Inheritance depth does not directly turn a specific-subtype query into D JOINs.
 
-### 6.3. Query root đa hình
+### 6.3. Polymorphic Root Query
 
-Ngược lại:
+Conversely:
 
 ~~~java
 select p from Payment p
@@ -572,7 +572,7 @@ where p.orderId = :orderId
 order by p.occurredAt desc
 ~~~
 
-Hibernate thường phải tổng hợp hàng từ các bảng concrete bằng **UNION ALL** với các cột đồng nhất; những cột không có ở một nhánh được đưa giá trị NULL với kiểu phù hợp:
+Hibernate usually must combine rows from concrete tables via **UNION ALL** with aligned columns; columns absent from a branch receive suitably typed NULLs:
 
 ~~~sql
 SELECT u.id, u.order_id, u.amount, u.occurred_at,
@@ -623,52 +623,52 @@ WHERE u.order_id = ?
 ORDER BY u.occurred_at DESC;
 ~~~
 
-Đây là SQL **giản lược để diễn giải**, không phải bản sao nguyên văn SQL Hibernate sinh. Với PostgreSQL/Hibernate, SQL thực tế có thể đẩy predicate vào các nhánh hoặc chọn cách render khác. Nhưng phần chi phí quan trọng vẫn là **nhiều nguồn dữ liệu cần được hợp nhất**.
+This is **simplified explanatory SQL**, not a verbatim copy of Hibernate's output. With PostgreSQL/Hibernate, actual SQL may push predicates into branches or choose another rendering. Still, the major cost remains **multiple data sources requiring consolidation**.
 
-Khi số concrete subtype tăng từ **C = 4** lên **C = 30**, root query có thể có **30 nhánh UNION ALL**, mỗi nhánh có plan scan/index riêng. Với ORDER BY và LIMIT trên kết quả toàn hierarchy, database cần phối hợp thứ tự giữa các bảng, có thể dùng sort, append hoặc merge tùy planner và index. Phân trang sâu với OFFSET có thể phải đọc/bỏ qua nhiều hàng hơn.
+When concrete subtype count rises from **C = 4** to **C = 30**, root queries can involve **30 UNION ALL branches**, each with its own scan/index plan. With hierarchy-wide ORDER BY and LIMIT, the database must coordinate ordering across tables, using sorts, appends, or merges depending on planner and indexes. Deep pagination with OFFSET may scan and discard many rows.
 
-### 6.4. Ảnh hưởng của độ sâu
+### 6.4. Impact of Depth
 
-Về cấu trúc query subtype cụ thể, một tầng con mới không nhất thiết thêm JOIN. Nhưng các field của lớp cha và các lớp trung gian được lặp lại xuống bảng concrete. Khi thay đổi một field chung trong hierarchy:
+For single-subtype query structure, a new intermediate level does not necessarily add JOINs. However, fields from the parent and intermediate classes are duplicated down into concrete tables. When modifying a shared field in the hierarchy:
 
-- Schema của **nhiều bảng concrete** có thể cần migration.
-- Index/constraint cho field chung có thể phải được áp dụng trên mọi bảng.
-- Query đa hình vẫn cần hợp nhất các nhánh concrete.
+- Schemas of **multiple concrete tables** may require migrations.
+- Indexes/constraints for shared fields may need to be applied across every table.
+- Polymorphic queries still must unify all concrete branches.
 
-Vì vậy TABLE_PER_CLASS đổi **chi phí JOIN** thành **chi phí UNION, nhân bản schema và quản trị nhiều bảng**.
+Thus TABLE_PER_CLASS trades **JOIN cost** for **UNION cost, schema duplication, and multi-table administration**.
 
-### 6.5. Khi TABLE_PER_CLASS thích hợp
+### 6.5. When TABLE_PER_CLASS Is Appropriate
 
-Nó có thể hợp lý khi:
+It can make sense when:
 
-- Phần lớn use case truy vấn **một subtype cụ thể**.
-- Các subtype khá độc lập, dữ liệu không cần join xuyên hierarchy thường xuyên.
-- Mỗi bảng cần index/retention và vận hành riêng.
+- Most use cases query **one specific subtype**.
+- Subtypes are fairly independent, with data rarely needing cross-hierarchy joins.
+- Each table requires separate indexes, retention, and operations.
 
-Nó thường kém hấp dẫn khi hệ thống thường xuyên cần “tất cả Payment”, phân trang toàn hierarchy, aggregate toàn hierarchy hoặc có nhiều concrete subtype. Một tính năng chung mới trên lớp cha cũng có chi phí migration lặp lại.
+It is typically less attractive when the system frequently needs “all Payments,” hierarchy-wide pagination, hierarchy-wide aggregations, or has many concrete subtypes. Adding a new shared feature to the parent class also incurs repeated migration costs.
 
-## 7. So sánh trực tiếp theo số kiểu con và độ sâu
+## 7. Direct Comparison by Subtype Count and Depth
 
-| Khía cạnh | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
+| Aspect | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
 |---|---|---|---|
-| Lưu dữ liệu | Một bảng cho cả hierarchy | Bảng root và bảng cho các tầng subclass | Mỗi concrete subclass một bảng có cả field kế thừa |
-| Root polymorphic full-entity query | Thường một SELECT từ một bảng | Có thể nhiều LEFT JOIN tới bảng subclass | Thường UNION ALL nhiều bảng concrete |
-| Khi **C** tăng | Số cột, kiểu discriminator, nullability/index có thể tăng | Số bảng cần JOIN cho materialization có thể tăng | Số nhánh UNION tăng gần số concrete type |
-| Khi **D** tăng | Không tự làm tăng số bảng JOIN | Truy vấn subclass sâu cần nhiều JOIN trên đường kế thừa | Không tự thêm JOIN; các field kế thừa bị nhân bản |
-| Query một concrete subclass | Lọc discriminator, vẫn ở bảng chung | JOIN đường từ leaf đến root | Thường đọc một bảng concrete |
-| Insert một concrete entity | Thường một bảng | Nhiều bảng dọc đường kế thừa | Một bảng concrete |
-| Constraint field riêng | Khó dùng NOT NULL vô điều kiện | Dễ đặt tại bảng subclass | Dễ đặt tại bảng concrete |
-| Field chung | Một bản sao | Một bản sao ở bảng root/tầng chung | Lặp lại trên nhiều concrete table |
-| Index phục vụ subtype | Có thể dùng discriminator/partial index | Index của bảng tương ứng + PK/FK join | Index riêng cho từng bảng concrete |
-| Nguy cơ nổi bật | Bảng quá rộng, nhiều cột nullable | JOIN lớn, chiều sâu, flush nhiều bảng | UNION lớn, phân trang toàn hierarchy, schema lặp |
+| Data storage | One table for the whole hierarchy | Root table plus tables for subclass levels | One table per concrete subclass including inherited fields |
+| Root polymorphic full-entity query | Usually one SELECT from one table | Potentially many LEFT JOINs to subclass tables | Usually UNION ALL across concrete tables |
+| When **C** increases | Column count, discriminator values, nullability/indexes may grow | Tables needing JOIN for materialization may grow | UNION branch count grows near concrete type count |
+| When **D** increases | Does not itself add table JOINs | Querying deep subtypes needs more JOINs along path | Does not itself add JOINs; inherited fields are duplicated |
+| Querying one concrete subtype | Discriminator filter, still in shared table | JOIN path from leaf to root | Usually reads one concrete table |
+| Inserting one concrete entity | Usually one table | Multiple tables along inheritance path | One concrete table |
+| Specific-field constraints | Hard to apply unconditional NOT NULL | Easy on subclass tables | Easy on concrete tables |
+| Shared fields | One copy | One copy in root/shared level | Duplicated across concrete tables |
+| Subtype-serving indexes | Can use discriminator/partial indexes | Respective table index + PK/FK joins | Separate index per concrete table |
+| Notable risk | Overly wide table, many nullable columns | Large JOINs, depth, multi-table flushes | Large UNIONs, hierarchy-wide pagination, duplicated schema |
 
-**Không có chiến lược nhanh nhất trong mọi truy vấn.** Nếu 95% traffic chỉ truy vấn CardPayment, TABLE_PER_CLASS có thể mạnh; nếu phần lớn API đọc Payment chung, SINGLE_TABLE thường dễ tối ưu hơn. JOINED có thể rất tốt khi truy vấn subtype tương đối ít tầng và cần schema chuẩn hóa, nhưng root full-entity query trên hierarchy rộng là điểm phải đo.
+**There is no fastest strategy for every query.** If 95% of traffic queries only CardPayment, TABLE_PER_CLASS can excel; if most APIs read Payment generally, SINGLE_TABLE is usually easier to optimize. JOINED can work very well when querying moderately shallow subtypes needing normalized schemas, yet full-entity root queries on wide hierarchies must be benchmarked.
 
-## 8. Phân tích tăng trưởng theo những tình huống cụ thể
+## 8. Growth Analysis Under Specific Scenarios
 
-### 8.1. Thêm nhiều sibling subtype nhưng giữ độ sâu
+### 8.1. Adding Many Sibling Subtypes While Keeping Depth Constant
 
-Ban đầu Payment có 4 loại cùng một tầng; sau đó thành 24 loại cùng một tầng.
+Initially Payment has 4 types on one level; later it grows to 24 types on one level.
 
 ~~~text
 Payment
@@ -680,48 +680,48 @@ Payment
   \- Type24Payment
 ~~~
 
-- **SINGLE_TABLE:** vẫn có một bảng; số cột riêng và discriminator values có thể tăng. Query root chịu ảnh hưởng bề rộng row và số hàng hơn là số JOIN.
-- **JOINED:** nếu query cần full entity, số LEFT JOIN đến các bảng subtype có thể tăng từ khoảng 4 lên khoảng 24.
-- **TABLE_PER_CLASS:** root query có thể tăng từ 4 lên 24 nhánh UNION ALL.
+- **SINGLE_TABLE:** still one table; specific columns and discriminator values grow. Root queries are affected more by row width and row count than JOIN count.
+- **JOINED:** if a query needs full entities, LEFT JOINs to subtype tables can grow from roughly 4 to roughly 24.
+- **TABLE_PER_CLASS:** root queries can grow from 4 to 24 UNION ALL branches.
 
-Nếu query trả một trang chỉ gồm 20 bản ghi nhưng SQL cần chọn nhiều bảng và sắp xếp ở cấp hierarchy, chi phí **đọc/tổng hợp trước LIMIT** có thể đáng kể. Một LIMIT nhỏ không tự bảo đảm query rẻ.
+If a query returns a page of just 20 records while SQL must scan multiple tables and sort hierarchy-wide, **reading/combining costs before LIMIT** can be substantial. A small LIMIT does not automatically guarantee a cheap query.
 
-### 8.2. Giữ số leaf, tăng độ sâu
+### 8.2. Keeping Leaf Count Constant, Increasing Depth
 
-Ban đầu:
+Initially:
 
 ~~~text
 Payment -> CardPayment
 ~~~
 
-Sau đó:
+Later:
 
 ~~~text
 Payment -> DigitalPayment -> AuthorizedPayment
         -> CardPayment -> TokenizedCardPayment
 ~~~
 
-- **SINGLE_TABLE:** các thuộc tính của tầng trung gian thành cột trên cùng bảng; không tạo chuỗi JOIN.
-- **JOINED:** để hydrate TokenizedCardPayment, phải đọc dữ liệu ở các tầng có bảng trên đường kế thừa.
-- **TABLE_PER_CLASS:** bảng TokenizedCardPayment thường chứa cả field ở các tầng cha; query riêng subtype không cần join dọc hierarchy, nhưng schema leaf rộng và field chung lặp lại.
+- **SINGLE_TABLE:** intermediate-level attributes become columns on the same table; no JOIN chain is created.
+- **JOINED:** hydrating TokenizedCardPayment must read data from every table-backed level along the inheritance path.
+- **TABLE_PER_CLASS:** `TokenizedCardPayment`'s table typically holds fields from all parent levels; querying that subtype alone needs no vertical hierarchy joins, though leaf schemas widen and shared fields repeat.
 
-Một cây sâu 5 nhưng chỉ có 2 concrete type có thể tạo rất ít UNION ở TABLE_PER_CLASS, trong khi một cây nông với 30 concrete type có nhiều nhánh UNION. **Số kiểu con và độ sâu là hai trục độc lập**, phải đánh giá riêng.
+A tree of depth 5 with only 2 concrete types may produce very few UNIONs in TABLE_PER_CLASS, while a shallow tree with 30 concrete types produces many UNION branches. **Subtype count and depth are two independent axes** and must be evaluated separately.
 
-### 8.3. Thêm cả chiều rộng lẫn chiều sâu
+### 8.3. Increasing Both Breadth and Depth
 
-Trong hierarchy lớn, một root query có thể chịu ảnh hưởng của:
+In a large hierarchy, a root query can be impacted by:
 
-- Cây JOINED có nhiều nhánh và nhiều tầng.
-- Nhiều liên kết entity khác (Customer, Order, Account) cần eager/fetch join.
-- Bộ lọc theo field của subtype, khiến SQL cần tham chiếu các bảng con.
-- Sort theo trường riêng của subtype hoặc biểu thức computed.
-- Phân trang kết quả polymorphic.
+- A JOINED tree with many branches and levels.
+- Multiple associations to other entities (Customer, Order, Account) needing eager/fetch joins.
+- Filters on subtype fields forcing SQL to reference child tables.
+- Sorting by subtype-specific fields or computed expressions.
+- Paginating polymorphic results.
 
-Khi kết hợp các yếu tố, chi phí có thể phức tạp hơn tăng tuyến tính đơn giản. Ví dụ nhiều **collection JOIN FETCH** còn có thể nhân số hàng kết quả. Vì vậy không dùng một ước lượng “mỗi subclass thêm đúng một mili giây” hay “mỗi tầng làm query chậm gấp đôi”; phải xem execution plan.
+When factors combine, cost can behave worse than simple linear growth. For example, multiple **collection JOIN FETCHes** can even multiply result rows. Therefore, never use heuristics like “each subclass adds exactly 1 ms” or “each level doubles query time”; inspect the execution plan.
 
-## 9. Chọn đúng kiểu truy vấn: root, subclass, TYPE và TREAT
+## 9. Choosing the Right Query Type: Root, Subclass, TYPE, and TREAT
 
-### 9.1. Truy vấn root mặc định là polymorphic
+### 9.1. Root Queries Are Polymorphic by Default
 
 ~~~java
 List<Payment> payments = em.createQuery(
@@ -731,10 +731,10 @@ List<Payment> payments = em.createQuery(
  .getResultList();
 ~~~
 
-Hibernate có thể trả về hỗn hợp CardPayment, WalletPayment, CashPayment... theo dữ liệu trong DB. Khi use case chỉ cần thanh toán bằng thẻ, truy vấn root rồi lọc bằng **instanceof** trong Java là lãng phí:
+Hibernate may return a mix of CardPayment, WalletPayment, CashPayment, etc. depending on DB data. When a use case only needs card payments, querying the root and filtering with **instanceof** in Java is wasteful:
 
 ~~~java
-// Không nên tải tất cả Payment chỉ để lọc CardPayment trong memory.
+// Do not load all Payments just to filter CardPayment in memory.
 List<Payment> all = /* root query */;
 List<CardPayment> cards = all.stream()
     .filter(CardPayment.class::isInstance)
@@ -742,7 +742,7 @@ List<CardPayment> cards = all.stream()
     .toList();
 ~~~
 
-Thay bằng truy vấn subtype:
+Replace with a subtype query:
 
 ~~~java
 List<CardPayment> cards = em.createQuery(
@@ -752,11 +752,11 @@ List<CardPayment> cards = em.createQuery(
  .getResultList();
 ~~~
 
-Trong **SINGLE_TABLE**, nó có thể thêm điều kiện discriminator; trong **JOINED**, join đường subtype; trong **TABLE_PER_CLASS**, thường đọc bảng concrete trực tiếp. Cách truy vấn này cho database cơ hội giới hạn dữ liệu sớm hơn.
+In **SINGLE_TABLE**, it can add a discriminator filter; in **JOINED**, join the subtype path; in **TABLE_PER_CLASS**, usually read the concrete table directly. This query form lets the database narrow data earlier.
 
-### 9.2. Dùng TYPE để lọc theo loại
+### 9.2. Using TYPE to Filter by Kind
 
-JPQL hỗ trợ **TYPE** để kiểm tra kiểu entity:
+JPQL supports **TYPE** to check entity type:
 
 ~~~java
 select p from Payment p
@@ -764,22 +764,22 @@ where type(p) = CardPayment
   and p.orderId = :orderId
 ~~~
 
-Trong ví dụ, nếu chỉ cần CardPayment, truy vấn trực tiếp **from CardPayment** thường dễ diễn đạt hơn. **TYPE** hữu ích khi cấu trúc query bắt buộc bắt đầu từ root hoặc cần kiểm tra loại trong biểu thức phức tạp. Với các provider/strategy khác nhau, việc lọc TYPE có thể biến thành điều kiện discriminator hoặc lựa chọn nhánh subtype; kiểm tra SQL thực tế.
+In this example, if only CardPayment is needed, querying **from CardPayment** directly is usually clearer to express. **TYPE** helps when query structure must start at the root or evaluate types within a complex expression. Across providers/strategies, TYPE filtering may become a discriminator condition or subtype branch selection; inspect actual SQL.
 
-### 9.3. Dùng TREAT khi cần thuộc tính chỉ có ở subclass
+### 9.3. Using TREAT When Subclass-Only Attributes Are Needed
 
-Giả sử cần các khoản thanh toán thẻ có 4 số cuối nhất định:
+Suppose you need card payments with specific last 4 digits:
 
 ~~~java
 select p from Payment p
 where treat(p as CardPayment).cardLast4 = :last4
 ~~~
 
-**TREAT** cho phép truy cập thuộc tính của subclass trong JPQL. Trong JOINED, nó có thể kéo theo JOIN/điều kiện trên bảng CardPayment; trong TABLE_PER_CLASS, Hibernate có thể phải giới hạn hoặc xử lý nhánh phù hợp. Cú pháp TREAT và SQL sinh ra có những khác biệt theo provider/phiên bản, nên khi bài toán chỉ liên quan một subclass, query trực tiếp subtype vẫn thường đơn giản hơn.
+**TREAT** enables accessing subclass attributes in JPQL. In JOINED, it can pull in JOINs/conditions on the CardPayment table; in TABLE_PER_CLASS, Hibernate may prune or handle matching branches. Exact TREAT syntax and generated SQL vary by provider/version, so when a problem concerns only one subtype, querying the subtype directly remains simpler.
 
-### 9.4. Projection DTO chỉ lấy field của root
+### 9.4. DTO Projections Selecting Only Root Fields
 
-Màn hình lịch sử thanh toán thường chỉ cần ID, số tiền và thời gian. Không nhất thiết phải tạo full entity từ mọi subclass:
+A payment history screen often needs only ID, amount, and timestamp. There is no need to instantiate full entities from every subtype:
 
 ~~~java
 package com.example.shop.payment;
@@ -803,13 +803,13 @@ where p.orderId = :orderId
 order by p.occurredAt desc, p.id desc
 ~~~
 
-DTO projection tránh hydrate và theo dõi toàn bộ entity graph. Với JOINED, Hibernate hoặc database có thể bỏ những JOIN không cần thiết khi chỉ lấy field root; với TABLE_PER_CLASS, query root vẫn có thể cần UNION để đọc các bảng concrete vì **không có một bảng root chứa toàn bộ hàng**. Hãy đọc SQL kế tiếp để biết cụ thể.
+DTO projections avoid hydrating and tracking the full entity graph. With JOINED, Hibernate or the database can omit unnecessary JOINs when selecting only root fields; with TABLE_PER_CLASS, root queries may still need a UNION to read concrete tables because **no single root table holds all rows**. Check the resulting SQL to be sure.
 
-**DTO không phải thuốc chữa tuyệt đối:** projection cần field của từng subtype hoặc truy vấn gốc TABLE_PER_CLASS có nhiều nhánh vẫn có thể đắt, nhưng đây thường là bước tối ưu đúng hướng cho API chỉ đọc.
+**DTOs are not a silver bullet:** projections needing fields from individual subtypes or TABLE_PER_CLASS root queries with many branches can still be expensive, yet this is usually the right optimization direction for read-only APIs.
 
-## 10. Phân trang trên hierarchy: một LIMIT nhỏ vẫn có thể đắt
+## 10. Pagination on a Hierarchy: A Small LIMIT Can Still Be Expensive
 
-Giả sử UI hiển thị 20 khoản thanh toán mỗi trang trên tất cả kiểu con.
+Suppose the UI shows 20 payments per page across all child types.
 
 ~~~java
 @Query("""
@@ -820,30 +820,30 @@ Giả sử UI hiển thị 20 khoản thanh toán mỗi trang trên tất cả k
 Page<Payment> findByOrderId(Long orderId, Pageable pageable);
 ~~~
 
-Đây là ví dụ một phương thức trong Spring Data JPA repository (cần import **Page**, **Pageable**, **@Query**). Thứ tự theo **occurredAt + id** giúp kết quả ổn định hơn so với chỉ sort một timestamp có thể trùng.
+This is a Spring Data JPA repository method example (requires importing **Page**, **Pageable**, **@Query**). Ordering by **occurredAt + id** produces more deterministic results than sorting solely by a potentially duplicate timestamp.
 
-### 10.1. Chiến lược tác động đến paging thế nào?
+### 10.1. How Do Strategies Affect Paging?
 
-| Strategy | Điều DB có thể phải làm trước hoặc trong phân trang |
+| Strategy | What the DB May Have to Do Before or During Pagination |
 |---|---|
-| SINGLE_TABLE | Dùng index chung theo order/time, lọc/sort trên một bảng; chi phí hydrate full entity vẫn tùy bề rộng |
-| JOINED | Xác định/đọc subclass phù hợp, có thể nối nhiều bảng cho các hàng trong trang, tùy SQL/fetch plan |
-| TABLE_PER_CLASS | Đọc dữ liệu từ nhiều bảng rồi hợp nhất/sort ở cấp UNION để chọn trang toàn hierarchy |
+| SINGLE_TABLE | Uses shared index on order/time, filters/sorts on one table; full-entity hydration cost still depends on width |
+| JOINED | Resolves/reads matching subclasses, potentially joining multiple tables for rows on the page depending on SQL/fetch plan |
+| TABLE_PER_CLASS | Reads data from multiple tables then merges/sorts at the UNION level to pick a hierarchy-wide page |
 
-**COUNT query** đi kèm Page có thể là chi phí riêng. Trong TABLE_PER_CLASS, đếm tất cả payment có thể cần tổng hợp từ nhiều bảng concrete. Trong JOINED, nếu điều kiện chỉ dùng field root và schema bảo đảm một row root cho mỗi entity, count có thể chỉ cần root; đừng đồng nhất count với SQL full-entity.
+The **COUNT query** accompanying `Page` can be a separate cost. In TABLE_PER_CLASS, counting all payments may aggregate across concrete tables. In JOINED, if conditions use only root fields and the schema guarantees one root row per entity, count may touch only the root; do not equate count SQL with full-entity SQL.
 
-Nếu giao diện chỉ cần biết “còn trang sau không”, **Slice** có thể tránh count query của Page. Nếu cần phân trang sâu trên dữ liệu lớn, cân nhắc **keyset pagination** theo (occurredAt, id), nhưng với TABLE_PER_CLASS vẫn cần điều phối dữ liệu nhiều bảng; phải kiểm tra tính đúng và kế hoạch SQL ở dialect thực tế.
+If the UI only needs to know “is there a next page,” **Slice** avoids Page's count query. If deep pagination over large datasets is needed, consider **keyset pagination** on `(occurredAt, id)`, though TABLE_PER_CLASS still must coordinate multiple tables; verify correctness and SQL plans on the actual dialect.
 
-### 10.2. FETCH JOIN collection làm vấn đề nặng thêm
+### 10.2. Collection FETCH JOIN Makes Things Worse
 
-Giả sử Payment còn có danh sách PaymentEvent:
+Suppose Payment also has a list of PaymentEvents:
 
 ~~~java
 @OneToMany(mappedBy = "payment", fetch = FetchType.LAZY)
 private List<PaymentEvent> events = new ArrayList<>();
 ~~~
 
-Nếu dùng:
+If using:
 
 ~~~java
 select distinct p from Payment p
@@ -851,19 +851,19 @@ left join fetch p.events
 order by p.occurredAt desc
 ~~~
 
-mỗi Payment có nhiều Event, số hàng SQL có thể **nhân lên** theo số event. Kết hợp collection JOIN FETCH với Pageable có thể buộc Hibernate phân trang trong bộ nhớ hoặc cảnh báo/từ chối tùy cấu hình. Khi hierarchy đã có nhiều JOIN hoặc UNION, việc fetch collection có thể làm SQL còn nặng hơn.
+each Payment with multiple Events can **multiply** SQL rows by event count. Combining collection JOIN FETCH with Pageable can force Hibernate to paginate in memory or warn/fail depending on configuration. When a hierarchy already involves many JOINs or UNIONs, collection fetching makes SQL even heavier.
 
-Một chiến lược an toàn hơn cho danh sách:
+A safer list strategy:
 
-1. Truy vấn trang ID hoặc DTO payment cần hiển thị, không fetch collection.
-2. Nếu cần event của các ID thuộc trang, truy vấn riêng theo tập ID.
-3. Gắn kết quả theo ID trong service rồi trả DTO, giữ đúng thứ tự trang.
+1. Query the page of IDs or payment DTOs to display without fetching collections.
+2. If events for those page IDs are needed, query them separately by ID set.
+3. Attach results by ID in the service and return DTOs preserving page order.
 
-Với màn hình chi tiết **một Payment**, fetch association có thể phù hợp hơn vì không phải phân trang nhiều entity cha.
+For a **single Payment** detail screen, fetch-joining associations can make sense because you are not paginating across many parent entities.
 
-## 11. Quan hệ LAZY trỏ đến entity cha: chi phí khó nhìn thấy
+## 11. LAZY Relationships Pointing to a Parent Entity: Hidden Costs
 
-Không phải chỉ query **from Payment** mới phải trả giá cho hierarchy. Một entity khác có thể tham chiếu:
+It is not only `from Payment` queries that pay the hierarchy price. Another entity might hold a reference:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -871,9 +871,9 @@ Không phải chỉ query **from Payment** mới phải trả giá cho hierarchy
 private Payment payment;
 ~~~
 
-Khi truy cập **invoice.getPayment()**, Hibernate có thể tạo proxy của Payment chưa được nạp. Nếu sau đó cần một field của subclass, proxy được khởi tạo và Hibernate phải tìm đúng concrete type. Với JOINED có thể cần nhiều JOIN; với TABLE_PER_CLASS có thể cần polymorphic lookup/UNION hoặc chiến lược xác định subtype phù hợp. Cơ chế thực tế phụ thuộc provider, bytecode enhancement và mapping.
+When accessing **invoice.getPayment()**, Hibernate may return an uninitialized Payment proxy. If a subclass field is subsequently needed, the proxy initializes and Hibernate must locate the right concrete type. With JOINED this can require multiple JOINs; with TABLE_PER_CLASS it can require polymorphic lookup/UNION or an appropriate subtype resolution strategy. Exact behavior depends on provider, bytecode enhancement, and mapping.
 
-Trong vòng lặp:
+Inside a loop:
 
 ~~~java
 for (Invoice invoice : invoices) {
@@ -881,29 +881,29 @@ for (Invoice invoice : invoices) {
 }
 ~~~
 
-còn có nguy cơ **N+1**: một query lấy invoices rồi nhiều query riêng lấy Payment. Khi Payment là root của hierarchy rộng, **mỗi query bổ sung** có thể là một SELECT đắt. Đừng chỉ đếm số subclass mà bỏ qua số lần truy cập đến hierarchy.
+there is also **N+1** risk: one query fetching invoices followed by multiple separate queries fetching Payment. When Payment is the root of a wide hierarchy, **each extra query** can be an expensive SELECT. Do not count only subtypes while overlooking how often the hierarchy is accessed.
 
-Biện pháp:
+Mitigations:
 
-- DTO projection hoặc JOIN hợp lý nếu dữ liệu root cần thiết trong danh sách.
-- Batch fetching theo mapping/use case để giảm số lần round-trip khi lazy reference được truy cập nhiều lần.
-- Truy vấn theo ID/thao tác đơn lẻ nếu use case không cần toàn bộ graph.
-- Tránh đánh dấu mọi quan hệ thành EAGER: nó có thể làm các query khác tải thừa dữ liệu.
+- DTO projections or judicious JOINs if root data is needed in the list.
+- Batch fetching per mapping/use case to reduce round-trips when lazy references are accessed repeatedly.
+- Single-ID queries/operations when the use case does not need the whole graph.
+- Avoid marking every relationship EAGER: that causes other queries to over-fetch data.
 
-**Hibernate cache cấp 1** giúp dùng lại entity managed trong cùng persistence context. Cache cấp 2 nếu được cấu hình có thể giảm một số lần truy cập DB, nhưng không làm chi phí của những polymorphic query chưa được cache biến mất. Không coi cache là cách sửa một schema/mapping không phù hợp.
+**Hibernate first-level cache** reuses managed entities within the same persistence context. Second-level cache, if configured, can reduce some DB hits, yet does not eliminate the cost of uncached polymorphic queries. Do not treat caching as a fix for an unsuitable schema/mapping.
 
-## 12. Hiểu chi phí của truy vấn COUNT, aggregate và filter
+## 12. Understanding the Cost of COUNT, Aggregate, and Filter Queries
 
-### 12.1. Đếm tất cả Payment
+### 12.1. Counting All Payments
 
 ~~~java
 select count(p) from Payment p
 where p.orderId = :orderId
 ~~~
 
-SINGLE_TABLE thường có thể dùng một bảng và index phù hợp. JOINED có một bảng root chứa tất cả row Payment nên truy vấn count chỉ dựa vào root fields có thể rất nhẹ. TABLE_PER_CLASS có thể cần tính trên nhiều concrete tables, dù SQL được tối ưu bằng aggregate trên từng nhánh.
+SINGLE_TABLE can usually use one table and an appropriate index. JOINED has one root table holding all Payment rows, so count queries relying only on root fields can be very lightweight. TABLE_PER_CLASS may need to count across concrete tables, even when SQL optimizes via per-branch aggregates.
 
-### 12.2. Tính tổng tiền
+### 12.2. Summing Amounts
 
 ~~~java
 select sum(p.amount) from Payment p
@@ -911,11 +911,11 @@ where p.occurredAt >= :fromTime
   and p.occurredAt < :toTime
 ~~~
 
-Tương tự, aggregate trên root fields không đòi materialize full Java entity. Nên để database tính tổng thay vì tải hàng nghìn Payment về rồi cộng trong memory. Với TABLE_PER_CLASS, tổng vẫn có thể cần đọc dữ liệu ở mọi concrete table; từng nhánh cần index theo bộ lọc nếu workload có lợi.
+Similarly, aggregating on root fields does not require materializing full Java entities. Let the database compute the sum rather than loading thousands of Payments into memory to sum them. With TABLE_PER_CLASS, the sum may still read data from every concrete table; each branch needs indexes matching the filter if the workload benefits.
 
-### 12.3. Filter theo subtype làm thay đổi plan
+### 12.3. Subtype Filters Alter the Plan
 
-Ví dụ report chỉ thanh toán điện tử:
+For example, a report of digital payments only:
 
 ~~~java
 select sum(p.amount) from DigitalPayment p
@@ -923,28 +923,28 @@ where p.occurredAt >= :fromTime
   and p.occurredAt < :toTime
 ~~~
 
-Với SINGLE_TABLE có thể lọc các discriminator thuộc nhánh digital. JOINED có thể cần bảng DigitalPayment để xác định membership của nhánh. TABLE_PER_CLASS thường hợp nhất những concrete table là con của DigitalPayment (CardPayment và WalletPayment), ít hơn tổng tất cả loại Payment nếu Hibernate cắt đúng phạm vi polymorphism.
+With SINGLE_TABLE, it can filter discriminators belonging to the digital branch. JOINED may need the DigitalPayment table to verify branch membership. TABLE_PER_CLASS typically merges only concrete tables descending from DigitalPayment (CardPayment and WalletPayment)—fewer than all Payment types when Hibernate scopes polymorphism accurately.
 
-Điểm cần học là **kiểu entity trong FROM clause ảnh hưởng phạm vi polymorphic query**. Không nên luôn bắt đầu từ lớp cha sâu nhất nếu use case chỉ dùng một nhóm con.
+Key takeaway: **the entity type in the FROM clause affects polymorphic query scope**. Do not always start from the topmost parent class when a use case targets only one subgroup.
 
-### 12.4. Nhãn loại trong DTO
+### 12.4. Type Labels in DTOs
 
-Một query chỉ lấy TYPE hoặc discriminator để hiển thị tên kiểu có thể hữu ích, nhưng đừng để UI phụ thuộc trực tiếp tên Java class. Nếu cần API ổn định, có thể tạo một giá trị **paymentKind** nghiệp vụ rõ nghĩa được định nghĩa trong domain/DTO; tránh ràng buộc client vào chi tiết ánh xạ inheritance.
+A query selecting only TYPE or a discriminator to display type names can be handy, yet do not couple the UI directly to Java class names. If a stable API is needed, define a meaningful business **paymentKind** value in the domain/DTO; avoid binding clients to inheritance mapping internals.
 
-## 13. Chỉ mục: từ join/union tới khả năng lọc sớm
+## 13. Indexes: From Joins/Unions to Early Filtering
 
-Số subtype không quyết định mọi thứ. Một index tốt có thể làm query nhiều bảng nhanh hơn query một bảng quét toàn bộ dữ liệu.
+Subtype count does not dictate everything. A good index can make a multi-table query faster than a single-table query scanning all data.
 
 ### 13.1. SINGLE_TABLE
 
-Nếu màn hình thường lấy payment theo order, sắp xếp mới nhất:
+If a screen typically fetches payments by order, sorted newest first:
 
 ~~~sql
 CREATE INDEX idx_payments_order_time
 ON payments(order_id, occurred_at DESC, id DESC);
 ~~~
 
-Nếu thường truy vấn CardPayment:
+If querying CardPayment frequently:
 
 ~~~sql
 CREATE INDEX idx_card_payments_order_time
@@ -952,55 +952,55 @@ ON payments(order_id, occurred_at DESC, id DESC)
 WHERE payment_type = 'CARD';
 ~~~
 
-Đây là **partial index PostgreSQL**. Chỉ mục có điều kiện phù hợp khi subtype có pattern truy cập rõ và đủ chọn lọc. Với hàng chục subtype, không nhất thiết tạo hàng chục index mà không có số liệu.
+This is a **PostgreSQL partial index**. Conditional indexes fit when a subtype has clear, sufficiently selective access patterns. With dozens of subtypes, do not create dozens of indexes without empirical metrics.
 
 ### 13.2. JOINED
 
-Các bảng subclass thường có PK cùng ID với bảng cha và FK reference. Join theo khóa chính có thể dùng index PK. Nhưng nếu WHERE lọc field riêng của CardPayment, index ở bảng card (ví dụ cardLast4) có thể giúp; planner vẫn phải join bảng cha để lấy orderId/time hoặc các field chung.
+Subclass tables typically share the parent's PK ID and FK reference. Primary-key joins can use the PK index. However, if WHERE filters on a CardPayment-specific field, an index on the card table (e.g., cardLast4) can help; the planner still must join the parent table to obtain orderId/time or shared fields.
 
 ### 13.3. TABLE_PER_CLASS
 
-Mỗi concrete table có thể cần index riêng theo **(order_id, occurred_at, id)**. Khi root query UNION cả 20 bảng, thiết kế index chung không tồn tại ở một chỗ. Thêm kiểu mới đòi hỏi xem xét index và maintenance cho bảng mới.
+Each concrete table may need its own index on **(order_id, occurred_at, id)**. When a root query UNIONs 20 tables, no single shared index exists in one place. Adding a new type requires planning indexes and maintenance for the new table.
 
-### 13.4. Kế hoạch thực thi quan trọng hơn số JOIN
+### 13.4. Execution Plans Matter More Than JOIN Count
 
-Một query gồm 5 JOIN theo PK trên vài trăm hàng có thể rất nhanh; một query một bảng nhưng quét hàng triệu hàng và sort ra disk có thể rất chậm. Đừng tối ưu bằng cách đếm JOIN như một luật cứng. Hãy đo **actual rows**, **loops**, **buffers**, **sort method**, **temp reads/writes** và thời gian thực thi trong execution plan.
+A query with 5 PK JOINs over a few hundred rows can be blazing fast; a single-table query scanning millions of rows and spilling sorts to disk can be very slow. Never optimize by treating JOIN counting as a hard rule. Measure **actual rows**, **loops**, **buffers**, **sort method**, **temp reads/writes**, and execution time in the plan.
 
-## 14. Chọn chiến lược trên dữ liệu lệch phân bố
+## 14. Choosing a Strategy on Skewed Data
 
-Giả sử 98% thanh toán là CardPayment, 1% WalletPayment, phần còn lại là Cash/BankTransfer.
+Suppose 98% of payments are CardPayment, 1% WalletPayment, and the rest Cash/BankTransfer.
 
-- SINGLE_TABLE chứa chủ yếu hàng CARD; index theo subtype hoặc order có thể phục vụ rất tốt luồng chính. Nhưng các field hiếm từ subtype khác vẫn nằm trên schema bảng chung.
-- JOINED có nhiều hàng trong bảng card và ít ở các bảng khác. Query CardPayment chỉ join root/digital/card; query root có thể vẫn chứa join cho những nhánh rất ít dữ liệu.
-- TABLE_PER_CLASS có bảng card rất lớn, các bảng còn lại nhỏ. Query card trực tiếp có thể đơn giản; query “tất cả thanh toán” phải hợp nhất các bảng, nhưng chi phí có thể tập trung vào bảng card.
+- SINGLE_TABLE holds mostly CARD rows; indexes by subtype or order can serve the main flow well. Still, rare fields from other subtypes remain on the shared table schema.
+- JOINED has many rows in the card table and few in others. CardPayment queries join only root/digital/card; root queries may still include joins for sparsely populated branches.
+- TABLE_PER_CLASS has a huge card table and tiny remaining tables. Direct card queries can be simple; “all payments” queries must merge tables, though cost concentrates in the card table.
 
-Một thử nghiệm phân bố **đều 25% mỗi subtype** có thể dẫn tới kết luận khác với production nơi một subtype chiếm 98%. Khi benchmark, phải mô phỏng phân bố thực tế và sự tăng trưởng trong tương lai.
+A test with an **even 25% split per subtype** can lead to different conclusions than production where one subtype dominates at 98%. When benchmarking, simulate realistic distributions and future growth.
 
-Đặc biệt, kích thước theo **byte**, không chỉ số row, ảnh hưởng tới IO và network. Một bảng single-table có một cột JSON lớn cho một subtype có thể rất khác bảng chứa vài chuỗi nhỏ, ngay cả khi số cột là như nhau.
+Notably, size in **bytes**, not just row count, impacts I/O and network. A single-table layout with a large JSON column for one subtype behaves very differently from a table of small strings, even with the same column count.
 
-## 15. Chi phí ghi dữ liệu và thay đổi schema
+## 15. Write Costs and Schema Changes
 
-Bài học tập trung vào query, nhưng lựa chọn strategy còn tác động đến ghi và việc triển khai:
+This lesson focuses on queries, yet strategy choice also impacts writes and deployments:
 
-| Hoạt động | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
+| Operation | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
 |---|---|---|---|
-| Insert CardPayment | Ghi một hàng payments | Ghi payments, digital_payments, card_payments | Ghi card_payments |
-| Update field chung amount | UPDATE một hàng payments | UPDATE ở bảng root | UPDATE ở bảng concrete tương ứng |
-| Update field cardLast4 | UPDATE một hàng payments | UPDATE bảng card_payments | UPDATE bảng card_payments |
-| Delete concrete entity | Một bảng | Nhiều bảng dọc cây | Một bảng concrete |
-| Thêm field vào Payment | ALTER một bảng | ALTER bảng root | Có thể ALTER mọi bảng concrete |
-| Thêm subtype | Thêm cột/discriminator/constraint trong bảng chung | Thêm bảng subclass, liên kết PK/FK | Thêm bảng concrete với các cột chung |
-| Di chuyển field từ cha xuống con | Có thể phải migrate dữ liệu theo discriminator | Di chuyển cột/bảng và migration FK | Điều chỉnh nhiều bảng cụ thể |
+| Insert CardPayment | Writes one row to payments | Writes payments, digital_payments, card_payments | Writes card_payments |
+| Update shared field amount | UPDATE one row in payments | UPDATE in root table | UPDATE in matching concrete table |
+| Update cardLast4 field | UPDATE one row in payments | UPDATE card_payments table | UPDATE card_payments table |
+| Delete concrete entity | One table | Multiple tables along tree | One concrete table |
+| Add field to Payment | ALTER one table | ALTER root table | Potentially ALTER all concrete tables |
+| Add subtype | Add columns/discriminator/constraints in shared table | Add subclass table, link PK/FK | Add concrete table with shared columns |
+| Move field from parent to child | May require migrating data by discriminator | Move column/table and migrate FKs | Adjust multiple concrete tables |
 
-Với JOINED, một insert có nhiều statement vẫn có thể được Hibernate/JDBC xử lý trong transaction; số statement không tự phản ánh latency nếu batching và DB cache tốt. Với TABLE_PER_CLASS, write một concrete subtype có thể đơn giản nhưng migration field chung khó hơn khi số subclass lớn.
+With JOINED, one insert emitting multiple statements can still be handled cleanly by Hibernate/JDBC inside a transaction; statement count alone does not determine latency if batching and DB caching are strong. With TABLE_PER_CLASS, writing one concrete subtype can be simple, whereas migrating shared fields grows harder as subclass count climbs.
 
-**Đổi chiến lược trên hệ thống đang chạy là migration lớn**, thường phải di chuyển dữ liệu, tái tạo PK/FK/index, kiểm tra ID toàn hierarchy, chuyển code/query và đảm bảo giao dịch diễn ra an toàn. Không đổi chỉ bằng một dòng annotation rồi mong Hibernate tự giữ nguyên dữ liệu production.
+**Changing strategies on a live system is a major migration**, typically requiring moving data, recreating PKs/FKs/indexes, verifying hierarchy-wide IDs, updating code/queries, and ensuring safe rollouts. Never flip a single annotation line expecting Hibernate to preserve production data automatically.
 
-## 16. Đo hiệu năng với SQL Hibernate và PostgreSQL
+## 16. Measuring Performance with Hibernate SQL and PostgreSQL
 
-Tối ưu đúng bắt đầu từ **truy vấn thực tế**, không từ hình dạng class diagram.
+Effective optimization starts from **actual queries**, not class diagram shapes.
 
-### 16.1. Bật log trong môi trường phát triển
+### 16.1. Enabling Logs in Development
 
 ~~~yaml
 spring:
@@ -1018,13 +1018,13 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-- **org.hibernate.SQL** cho biết cấu trúc SQL: một bảng, nhiều LEFT JOIN hay UNION ALL.
-- **org.hibernate.orm.jdbc.bind** ở TRACE trong Hibernate 6 cho biết tham số bind. Nó có thể lộ dữ liệu người dùng nên chỉ bật ngắn hạn ở môi trường phù hợp.
-- **generate_statistics** bật thống kê Hibernate; tắt lại khi không cần vì thu thập số liệu có chi phí.
+- **org.hibernate.SQL** reveals SQL structure: one table, multiple LEFT JOINs, or UNION ALL.
+- **org.hibernate.orm.jdbc.bind** at TRACE in Hibernate 6 reveals bind parameters. It can expose user data, so enable only briefly in safe environments.
+- **generate_statistics** enables Hibernate stats; disable when unneeded since collecting metrics adds overhead.
 
-Khi tập trung vào kế thừa, hãy lưu log **cùng một use case** trên ba mapping tương đương. Đảm bảo dữ liệu và điều kiện lọc tương đương để có cơ sở so sánh.
+When studying inheritance, capture logs for **the exact same use case** across three equivalent mappings. Keep data and filter conditions equivalent for a fair comparison.
 
-### 16.2. Thống kê từ SessionFactory
+### 16.2. Statistics from SessionFactory
 
 ~~~java
 import jakarta.persistence.EntityManagerFactory;
@@ -1037,7 +1037,7 @@ Statistics stats = sessionFactory.getStatistics();
 long beforeStatements = stats.getPrepareStatementCount();
 long beforeLoads = stats.getEntityLoadCount();
 
-// Thực thi use case trong transaction/test cô lập, flush nếu cần.
+// Execute use case in an isolated transaction/test, flushing if needed.
 
 long statementDelta =
     stats.getPrepareStatementCount() - beforeStatements;
@@ -1045,19 +1045,19 @@ long loadedEntityDelta =
     stats.getEntityLoadCount() - beforeLoads;
 ~~~
 
-Đoạn trên giả định có **EntityManagerFactory emf** được inject/khởi tạo sẵn. Statistics là bộ đếm **tích lũy toàn SessionFactory**; phép trừ before/after chỉ đại diện một use case nếu test cô lập, không có request khác chạy cùng. **prepareStatementCount không đo trực tiếp số JOIN, số nhánh UNION, số row hay thời gian database**. Hai truy vấn đều chuẩn bị một statement nhưng SQL bên trong có thể khác nhau một trời một vực.
+This snippet assumes an initialized/injected **EntityManagerFactory emf**. Statistics counters are **SessionFactory-wide cumulative**; subtracting before/after reflects a single use case only in isolated tests without concurrent requests. **`prepareStatementCount` does not directly measure JOIN count, UNION branch count, row count, or database time**. Two queries may both prepare one statement while their internal SQL differs vastly.
 
-Để đo đúng hơn, kết hợp:
+For thorough measurement, combine:
 
-- Thời gian request/service và p50/p95 latency.
-- Số prepared statements, entity loads, collection fetches.
-- Số row trả về và kích thước dữ liệu.
-- Actual execution plan, buffers và thời gian query ở database.
-- CPU/memory và tác động của caching, pooling, batching.
+- Request/service timing and p50/p95 latency.
+- Prepared statement counts, entity loads, and collection fetches.
+- Returned row counts and payload sizes.
+- Actual execution plans, buffers, and DB query duration.
+- CPU/memory and effects of caching, pooling, and batching.
 
-### 16.3. Đọc execution plan trong PostgreSQL
+### 16.3. Reading Execution Plans in PostgreSQL
 
-Sau khi lấy SQL thực tế và bind parameter, chạy trong môi trường kiểm soát:
+After capturing actual SQL and bind parameters, run in a controlled environment:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1068,92 +1068,92 @@ ORDER BY p.occurred_at DESC, p.id DESC
 LIMIT 20;
 ~~~
 
-**EXPLAIN ANALYZE thực thi câu SELECT**, nên có chi phí thật; với DML còn có thể gây tác động dữ liệu nếu không kiểm soát transaction. Phần trên là truy vấn đọc. Những chỉ số cần xem:
+**EXPLAIN ANALYZE actually executes the SELECT**, incurring real execution cost; for DML, it can also mutate data unless wrapped and rolled back carefully. The query above is read-only. Metrics to inspect:
 
-| Thông tin plan | Ý nghĩa khi so sánh strategy |
+| Plan Information | Meaning When Comparing Strategies |
 |---|---|
-| Seq Scan / Index Scan | Có dùng index phù hợp với WHERE và ORDER BY không? |
-| Nested Loop / Hash Join / Merge Join | Cách DB kết hợp bảng trong JOINED, số lần lặp và kích thước dữ liệu |
-| Append / Merge Append / Set operation | Cách DB xử lý nhánh UNION trong TABLE_PER_CLASS |
-| Sort / Incremental Sort | Chi phí ORDER BY sau JOIN/UNION |
-| actual rows / loops | Cardinality thực, tác động điều kiện lọc |
-| shared hit/read, temp read/write | Dữ liệu lấy từ cache hay phải IO/tạm ghi ra disk |
-| Execution Time | Thời gian DB thực thi query trong lần thử đó |
+| Seq Scan / Index Scan | Are indexes matching WHERE and ORDER BY used? |
+| Nested Loop / Hash Join / Merge Join | How the DB combines tables in JOINED, iteration counts, and data sizes |
+| Append / Merge Append / Set operation | How the DB processes UNION branches in TABLE_PER_CLASS |
+| Sort / Incremental Sort | Cost of ORDER BY after JOIN/UNION |
+| actual rows / loops | Actual cardinality and filter selectivity impact |
+| shared hit/read, temp read/write | Whether data comes from cache or triggers disk I/O / temp spills |
+| Execution Time | DB query execution duration in that test run |
 
-Đừng chỉ đọc **estimated cost** của planner như thời gian mili giây. Đó là thước đo chi phí nội bộ tương đối của PostgreSQL; để đánh giá thời gian thực phải xem actual timings và lặp lại trên điều kiện đại diện.
+Do not read the planner's **estimated cost** as milliseconds. It is PostgreSQL's internal relative cost unit; evaluate real timing via actual timings repeated under representative conditions.
 
-## 17. Thiết kế thí nghiệm có thể so sánh
+## 17. Designing Comparable Experiments
 
-Không thể đánh giá “JOINED nhanh hơn SINGLE_TABLE” chỉ bằng một lần chạy vài entity H2. Hãy tạo **ba phiên bản mapping hoặc ba persistence unit/schema riêng** chứa cùng tập payment tương đương. Không ánh xạ ba class khác strategy vào cùng một bảng đang dùng trong một phép thử.
+You cannot prove “JOINED is faster than SINGLE_TABLE” from a quick run over a handful of H2 entities. Create **three separate mapping setups or three isolated persistence units/schemas** holding equivalent payment datasets. Never map three differently-strategized classes onto the same active table during one test.
 
-### 17.1. Ma trận dữ liệu
+### 17.1. Data Matrix
 
-Thay đổi từng trục:
+Vary one axis at a time:
 
-| Biến | Kịch bản nhỏ | Kịch bản vừa | Kịch bản lớn |
+| Variable | Small Scenario | Medium Scenario | Large Scenario |
 |---|---:|---:|---:|
-| Số concrete type C | 2 | 8 | 24 |
-| Độ sâu tối đa D | 1 | 3 | 5 |
-| Tổng bản ghi R | 10.000 | 100.000 | 1.000.000 |
-| Phân bố subtype | Đều | Một type 80% | Một type 98% |
-| Số cột riêng/type | 2–3 | 8–12 | 20+ |
-| Trang danh sách | 20 | 50 | 100 |
+| Concrete type count C | 2 | 8 | 24 |
+| Maximum depth D | 1 | 3 | 5 |
+| Total records R | 10,000 | 100,000 | 1,000,000 |
+| Subtype distribution | Uniform | One type 80% | One type 98% |
+| Specific columns/type | 2–3 | 8–12 | 20+ |
+| List page size | 20 | 50 | 100 |
 
-Không nhất thiết chạy toàn bộ tổ hợp. Chọn vài lát cắt: **giữ D và R cố định, tăng C**; **giữ C và R cố định, tăng D**; **giữ C/D, tăng R**; cuối cùng kiểm tra phân bố lệch.
+You do not need to run the entire Cartesian product. Pick clear slices: **hold D and R fixed, vary C**; **hold C and R fixed, vary D**; **hold C/D, vary R**; finally test skewed distributions.
 
-### 17.2. Các phép đo
+### 17.2. Measurements
 
-1. **findById** một Payment đã biết subtype.
-2. **SELECT root full entity** theo order/time.
-3. **SELECT root DTO** chỉ field chung.
-4. **SELECT CardPayment** riêng.
-5. **COUNT root** và **SUM amount** theo khoảng thời gian.
-6. **Page<Payment>** toàn hierarchy, trang đầu và trang sâu.
-7. **Slice DTO** thay Page khi không cần total count.
-8. **Load một danh sách entity khác tham chiếu Payment LAZY**, đo N+1.
+1. **findById** on a Payment of known subtype.
+2. **SELECT root full entity** by order/time.
+3. **SELECT root DTO** with shared fields only.
+4. **SELECT CardPayment** alone.
+5. **COUNT root** and **SUM amount** over a time range.
+6. **Page<Payment>** across the whole hierarchy, first page and deep page.
+7. **Slice DTO** instead of Page when total count is unneeded.
+8. **Load a list of another entity referencing Payment LAZY**, measuring N+1.
 
-Mỗi phép thử cần dữ liệu fixture, index và giới hạn kết nối tương đương. Làm ấm JVM/DB cache trước, chạy nhiều lần, thống kê độ trễ thay vì dùng một con số ngẫu nhiên. Nếu dùng JMH, cần cẩn trọng vì benchmark ORM có IO, transaction, pool và DB nằm ngoài phạm vi phép đo microbenchmark thông thường; một integration performance test có workload thực tế có thể hữu ích hơn.
+Each test run needs equivalent fixtures, indexes, and connection limits. Warm JVM/DB caches beforehand, run multiple iterations, and record latency percentiles instead of single noisy numbers. If using JMH, be careful because ORM benchmarks include I/O, transactions, pools, and DB state outside typical microbenchmark scope; an integration performance test with realistic workloads is often more informative.
 
-### 17.3. Mẫu báo cáo
+### 17.3. Report Template
 
-| Strategy | C | D | Query | SQL shape | Statements | DB time p95 | Rows | Buffers |
+| Strategy | C | D | Query | SQL Shape | Statements | DB Time p95 | Rows | Buffers |
 |---|---:|---:|---|---|---:|---:|---:|---|
-| SINGLE_TABLE | Điền | Điền | Root page | Một bảng | Đo | Đo | Đo | Đo |
-| JOINED | Điền | Điền | Root page | LEFT JOIN | Đo | Đo | Đo | Đo |
-| TABLE_PER_CLASS | Điền | Điền | Root page | UNION ALL | Đo | Đo | Đo | Đo |
-| SINGLE_TABLE | Điền | Điền | Subtype query | Discriminator | Đo | Đo | Đo | Đo |
-| JOINED | Điền | Điền | Subtype query | JOIN dọc cây | Đo | Đo | Đo | Đo |
-| TABLE_PER_CLASS | Điền | Điền | Subtype query | Concrete table | Đo | Đo | Đo | Đo |
+| SINGLE_TABLE | Fill | Fill | Root page | One table | Measure | Measure | Measure | Measure |
+| JOINED | Fill | Fill | Root page | LEFT JOIN | Measure | Measure | Measure | Measure |
+| TABLE_PER_CLASS | Fill | Fill | Root page | UNION ALL | Measure | Measure | Measure | Measure |
+| SINGLE_TABLE | Fill | Fill | Subtype query | Discriminator | Measure | Measure | Measure | Measure |
+| JOINED | Fill | Fill | Subtype query | Tree JOINs | Measure | Measure | Measure | Measure |
+| TABLE_PER_CLASS | Fill | Fill | Subtype query | Concrete table | Measure | Measure | Measure | Measure |
 
-Các ô **Đo** phải được điền bằng số liệu thực sau khi chạy; bài học không giả định một kết quả benchmark cố định. Quan trọng nhất là từ số liệu tìm ra **query nóng** và thành phần chi phí có thể thay đổi bằng thiết kế.
+The **Measure** cells must be filled with observed metrics after execution; this lesson assumes no fixed benchmark outcome. Above all, use the numbers to pinpoint **hot queries** and cost components modifiable through design.
 
-## 18. Một ví dụ đọc kết quả và chọn hướng tối ưu
+## 18. Example: Interpreting Results and Choosing Optimizations
 
-Giả sử dự án có 18 concrete subtype, query root mỗi request nhưng UI chỉ hiện:
+Suppose a project has 18 concrete subtypes and queries the root on every request, yet the UI shows only:
 
 ~~~text
-Payment ID | Order ID | Amount | Occurred At | Trạng thái
+Payment ID | Order ID | Amount | Occurred At | Status
 ~~~
 
-Nếu đang dùng JOINED, SQL có thể chứa nhiều LEFT JOIN dù UI không hiển thị các field riêng; với TABLE_PER_CLASS có thể có nhiều UNION. Các hướng thay đổi theo mức độ can thiệp:
+If currently on JOINED, SQL may contain many LEFT JOINs even though the UI displays zero specific fields; on TABLE_PER_CLASS, it may emit many UNIONs. Optimization steps ordered by intrusiveness:
 
-**Bước 1: Chọn DTO projection.** Không hydrate toàn bộ hierarchy khi chỉ cần field chung. Đo lại SQL, row width và latency; Hibernate có thể bỏ được các JOIN không cần thiết trong JOINED.
+**Step 1: Choose a DTO projection.** Stop hydrating the entire hierarchy when only shared fields are needed. Remeasure SQL, row width, and latency; Hibernate may drop unneeded JOINs in JOINED.
 
-**Bước 2: Phân trang đúng.** Chỉ lấy trang nhỏ với ORDER BY ổn định; tránh collection FETCH JOIN trên danh sách; dùng Slice nếu không cần count.
+**Step 2: Paginate properly.** Fetch only small pages with stable ORDER BY; avoid collection FETCH JOINs on lists; use Slice if count is unnecessary.
 
-**Bước 3: Index theo điều kiện thật.** Với JOINED/SINGLE_TABLE, đảm bảo có index trên root/order/time và phân tích execution plan; TABLE_PER_CLASS cần cân nhắc index cho từng concrete table.
+**Step 3: Index for actual conditions.** With JOINED/SINGLE_TABLE, ensure indexes exist on root/order/time and analyze execution plans; TABLE_PER_CLASS requires indexing each concrete table.
 
-**Bước 4: Đánh giá lại mô hình.** Nếu 18 subtype chủ yếu khác nhau ở một vài trường/enum và root polymorphic list là use case chính, SINGLE_TABLE hoặc composition có thể hợp hơn. Nếu subtype hoàn toàn độc lập và ít khi query root, giữ TABLE_PER_CLASS có thể hợp lý.
+**Step 4: Reassess the model.** If the 18 subtypes differ mainly by a few fields/enums and polymorphic root lists are the core use case, SINGLE_TABLE or composition may fit better. If subtypes are completely independent and root queries are rare, keeping TABLE_PER_CLASS may make sense.
 
-**Bước 5: Migration có kế hoạch.** Nếu đổi inheritance strategy, phải kiểm tra schema, ID, constraint, data backfill, đường ghi mới, deployment và rollback. Không đổi chỉ vì một benchmark nhỏ.
+**Step 5: Plan migrations carefully.** Switching inheritance strategies requires validating schemas, IDs, constraints, data backfills, new write paths, deployment, and rollbacks. Never switch based solely on a tiny benchmark.
 
-Quan trọng là **tối ưu query trước khi thay đổi mô hình toàn hệ thống**, vì đổi inheritance strategy thường tốn công và có rủi ro dữ liệu lớn.
+Crucially, **optimize queries before overhauling the system-wide model**, because changing inheritance strategies is labor-intensive and carries significant data risk.
 
-## 19. Khi nào không nên dùng entity inheritance?
+## 19. When Should Entity Inheritance Be Avoided?
 
-Không phải mọi quan hệ “is-a” trong Java đều phải trở thành kế thừa entity. Hibernate/JPA có hai lựa chọn khác đáng cân nhắc.
+Not every Java “is-a” relationship belongs as entity inheritance. Hibernate/JPA offers two noteworthy alternatives.
 
-### 19.1. @MappedSuperclass: dùng chung field mà không tạo polymorphic entity root
+### 19.1. @MappedSuperclass: Sharing Fields Without Creating a Polymorphic Entity Root
 
 ~~~java
 import jakarta.persistence.*;
@@ -1190,13 +1190,13 @@ public class ProductRecord extends AuditedRecord {
 }
 ~~~
 
-Các subclass kế thừa mapping field từ AuditedRecord nhưng **AuditedRecord không phải entity độc lập để truy vấn bằng JPQL**. Không thể làm **select a from AuditedRecord a** như với một @Entity root. Vì thế @MappedSuperclass phù hợp khi mục tiêu chỉ là **tái sử dụng cấu trúc field**, chứ không cần truy vấn đa hình trên một hierarchy.
+Subclasses inherit field mappings from AuditedRecord, yet **AuditedRecord is not an independent entity queryable via JPQL**. You cannot execute **select a from AuditedRecord a** as with an `@Entity` root. Thus `@MappedSuperclass` fits when the goal is purely **field structure reuse**, without needing polymorphic queries across a hierarchy.
 
-**Lưu ý:** ví dụ ánh xạ từng subclass vào bảng riêng; schema và ID strategy phải được hoàn thiện theo dự án thật. Nếu hệ thống cần tra cứu chung mọi loại audited record bằng một query, @MappedSuperclass không cung cấp sẵn khả năng ấy.
+**Note:** the snippet maps each subclass to its own table; schemas and ID strategies must be completed for a real project. If the system needs to look up all audited record types in a single query, `@MappedSuperclass` does not provide that out of the box.
 
-### 19.2. Composition và bảng chi tiết theo loại
+### 19.2. Composition and Type-Specific Detail Tables
 
-Một phương án khác là entity Payment **không có subclass JPA**, chứa field chung và discriminator nghiệp vụ:
+Another option is a Payment entity **with no JPA subclasses**, holding shared fields and a business discriminator:
 
 ~~~java
 @Entity
@@ -1211,67 +1211,67 @@ public class Payment {
     private BigDecimal amount;
     private Instant occurredAt;
 
-    // Các field chung và business method.
+    // Shared fields and business methods.
 }
 ~~~
 
-Dữ liệu chi tiết có thể nằm trong **CardPaymentDetails**, **WalletPaymentDetails**... dưới dạng entity có quan hệ one-to-one hoặc bảng riêng theo nhu cầu. Root query về danh sách Payment chỉ đọc một bảng **nhỏ và ổn định**, còn chi tiết subtype được đọc khi thực sự cần. Đổi lại, ứng dụng phải tự đảm bảo:
+Detail data can reside in **CardPaymentDetails**, **WalletPaymentDetails**, etc. as one-to-one related entities or separate tables as needed. Root queries for Payment lists read only a **small, stable** table, while subtype details are loaded only when genuinely needed. In return, the application must ensure:
 
-- Kind phù hợp với detail record được tạo.
-- Một payment không có hai loại detail trái nhau.
-- Khi đổi trạng thái, transaction cập nhật phần chung và phần chi tiết nhất quán.
-- API/domain service diễn đạt đúng quy tắc riêng của mỗi loại.
+- `kind` matches the detail record created.
+- One payment never holds two conflicting detail types.
+- Status updates keep shared and detail parts consistent within transactions.
+- APIs/domain services express per-type rules cleanly.
 
-Composition không tự động “nhanh hơn inheritance” trong mọi trường hợp: nếu use case luôn đọc mọi detail và phải join hàng loạt, chi phí vẫn tồn tại. Nó giúp **kiểm soát đường truy cập** khi phần lớn use case dùng field chung, và tránh bắt ORM tự materialize polymorphic object graph trên mọi query.
+Composition is not automatically “faster than inheritance” in every case: if use cases always read all details and bulk-join them, cost remains. It helps **control access paths** when most use cases need shared fields, avoiding forcing the ORM to materialize a polymorphic object graph on every query.
 
-### 19.3. Entity kế thừa sâu có thể là dấu hiệu domain đang gộp nhiều khái niệm
+### 19.3. Deep Entity Inheritance Can Signal Domain Conflation
 
-Nếu hierarchy liên tục thêm tầng chỉ để tái sử dụng hai field hoặc một phương thức, cân nhắc tách:
+If a hierarchy keeps adding levels solely to reuse two fields or one method, consider extracting:
 
-- **Value object** như Money, PaymentReference.
-- **Service/strategy interface** để xử lý behavior theo loại.
-- **@Embeddable** cho nhóm field thuộc giá trị.
-- **@MappedSuperclass** cho field audit chung.
-- **Entity liên kết** khi bản thân mối quan hệ có thuộc tính.
+- **Value objects** such as Money, PaymentReference.
+- **Service/strategy interfaces** to handle per-type behavior.
+- **@Embeddable** for value field groups.
+- **@MappedSuperclass** for shared audit fields.
+- **Associative entities** when the relationship itself holds attributes.
 
-Kế thừa sâu là một công cụ, không phải mục tiêu. Giữ class diagram gọn không có nghĩa bỏ polymorphism khi domain thật sự cần nó.
+Deep inheritance is a tool, not a goal. Keeping class diagrams tidy does not mean abandoning polymorphism when the domain genuinely calls for it.
 
-## 20. Quyết định thiết kế theo pattern truy vấn
+## 20. Design Decisions by Query Pattern
 
-| Pattern chủ đạo | Lựa chọn đáng đánh giá đầu tiên | Điều phải đo/kiểm tra |
+| Dominant Pattern | Option Worth Evaluating First | What to Measure/Verify |
 |---|---|---|
-| Thường query toàn bộ entity qua root | SINGLE_TABLE hoặc root gọn + detail composition | Bề rộng row, index, hydration, số field riêng |
-| Nhiều field đặc thù, query subtype là chủ yếu | JOINED hoặc TABLE_PER_CLASS | JOIN theo depth, index subtype, UNION khi query root |
-| Cần NOT NULL/index riêng cho mỗi subtype | JOINED hoặc TABLE_PER_CLASS | Chi phí JOIN/UNION so với constraint rõ ràng |
-| Root list chỉ cần vài field chung | Projection DTO trên strategy hiện có | SQL thực tế có bỏ JOIN/chọn ít cột không |
-| Có nhiều concrete type và root Page thường xuyên | SINGLE_TABLE, composition hoặc read model riêng | Count/sort/pagination trên JOIN hoặc UNION |
-| Chỉ cần dùng chung field, không query đa hình | @MappedSuperclass | Không có JPQL root polymorphic |
-| Cây ngày càng sâu, nhiều tầng chỉ vì code reuse | Giảm kế thừa, composition | Migration và hợp đồng nghiệp vụ |
+| Frequent full-entity queries through root | SINGLE_TABLE or lean root + detail composition | Row width, indexes, hydration, specific-field count |
+| Many specific fields, predominantly subtype queries | JOINED or TABLE_PER_CLASS | JOINs by depth, subtype indexes, UNION on root queries |
+| Per-subtype NOT NULL/indexes required | JOINED or TABLE_PER_CLASS | JOIN/UNION cost vs. clear constraints |
+| Root lists need only a few shared fields | DTO projection on current strategy | Whether actual SQL drops JOINs / selects fewer columns |
+| Many concrete types and frequent root `Page` | SINGLE_TABLE, composition, or dedicated read model | Count/sort/pagination across JOINs or UNIONs |
+| Only field sharing needed, no polymorphic queries | @MappedSuperclass | No polymorphic root JPQL available |
+| Tree growing deeper solely for code reuse | Flatten inheritance, use composition | Migrations and business contracts |
 
-**Quy trình chọn thực tế:** liệt kê các truy vấn hot → xác định root/subtype và field cần lấy → ước lượng sự phát triển của C/D/R/W → tạo schema/mapping thử nghiệm → xem SQL và execution plan → quyết định theo dữ liệu đo được.
+**Practical selection process:** list hot queries → identify root/subtypes and needed fields → estimate growth of C/D/R/W → build prototype schemas/mappings → inspect SQL and execution plans → decide based on measured data.
 
-## 21. Các lỗi suy luận phổ biến
+## 21. Common Reasoning Pitfalls
 
-| Nhận định hoặc triệu chứng | Vì sao chưa đúng | Hướng xử lý |
+| Claim or Symptom | Why It Is Inaccurate | Remediation |
 |---|---|---|
-| “Chỉ một SQL nên chắc chắn nhanh.” | Một SQL có thể JOIN 20 bảng hoặc UNION 30 nhánh. | Xem SQL shape, plan, row và buffers. |
-| “JOINED luôn chậm vì có JOIN.” | JOIN theo PK với ít hàng và index phù hợp có thể rất nhanh. | Đo actual timing và IO. |
-| “SINGLE_TABLE luôn nhanh nhất.” | Bảng có thể rất rộng, query full entity tải nhiều cột không cần. | Dùng projection, cân nhắc width/index/constraints. |
-| “TABLE_PER_CLASS rất nhanh vì mỗi bảng nhỏ.” | Root query có thể UNION tất cả bảng và sort kết quả chung. | Đo root list, count và paging. |
-| “Thêm một subclass không ảnh hưởng query cũ.” | Root polymorphic query có thể rộng hơn/JOINS thêm/UNION thêm. | Kiểm tra SQL sau khi tăng C. |
-| “Độ sâu chỉ là thiết kế Java, không tác động SQL.” | JOINED có thể nối qua mọi tầng của subtype sâu. | Đo leaf query theo D. |
-| “@ManyToOne LAZY không liên quan inheritance.” | Khi lazy base reference khởi tạo, Hibernate cần xác định và load subclass. | Kiểm tra SQL lazy và N+1. |
-| “DTO luôn bỏ hết JOIN/UNION.” | Root TABLE_PER_CLASS vẫn có thể cần UNION; query field subclass vẫn cần truy cập đúng bảng. | Đọc generated SQL của projection. |
-| “LIMIT 20 nghĩa là DB chỉ đọc 20 hàng.” | Sort/UNION/joins có thể phải xử lý nhiều hàng trước LIMIT. | Xem actual rows, sort và buffers. |
-| “Benchmark H2 sẽ giống PostgreSQL.” | Planner, index, dialect, query execution khác nhau. | Dùng DB mục tiêu hoặc Testcontainers. |
-| “Thêm index cho mọi cột subtype là tốt.” | Index tăng chi phí ghi, dung lượng và maintenance. | Chọn index theo workload/plan. |
-| “Chỉ đổi @Inheritance là xong migration.” | Cần tái cấu trúc bảng, ID, FK, dữ liệu và query. | Lập migration từng bước và xác minh. |
+| “It's only one SQL query, so it must be fast.” | One SQL query can JOIN 20 tables or UNION 30 branches. | Inspect SQL shape, plan, rows, and buffers. |
+| “JOINED is always slow because it has JOINs.” | PK JOINs over few rows with good indexes can be very fast. | Measure actual timing and I/O. |
+| “SINGLE_TABLE is always fastest.” | Tables can get very wide; full-entity queries pull unneeded columns. | Use projections; evaluate width/indexes/constraints. |
+| “TABLE_PER_CLASS is super fast because each table is small.” | Root queries can UNION every table and sort globally. | Measure root lists, counts, and paging. |
+| “Adding one subclass won't affect old queries.” | Polymorphic root queries can widen / add JOINs / add UNIONs. | Re-check SQL after increasing C. |
+| “Depth is only a Java design choice, with no SQL impact.” | JOINED may traverse every level of a deep subtype. | Measure leaf queries as D grows. |
+| “LAZY `@ManyToOne` has nothing to do with inheritance.” | Initializing a lazy base reference requires Hibernate to resolve and load the subclass. | Inspect lazy SQL and N+1 queries. |
+| “DTOs always eliminate all JOINs/UNIONs.” | TABLE_PER_CLASS roots may still need UNIONs; querying subclass fields still hits their tables. | Read generated SQL for projections. |
+| “LIMIT 20 means the DB reads only 20 rows.” | Sorts/UNIONs/joins may process many rows prior to LIMIT. | Inspect actual rows, sorts, and buffers. |
+| “H2 benchmarks match PostgreSQL.” | Planners, indexes, dialects, and execution engines differ. | Test against the target DB or Testcontainers. |
+| “Indexing every subtype column is always good.” | Indexes increase write overhead, storage, and maintenance. | Select indexes per workload/plan. |
+| “Changing `@Inheritance` completes the migration.” | Tables, IDs, FKs, data, and queries must be restructured. | Plan phased migrations and verify. |
 
-## 22. Bài tập thực hành với nhiều kiểu con và nhiều tầng
+## 22. Practice Exercises with Many Subtypes and Levels
 
-### Bài 1 — Quan sát hình dạng SQL
+### Exercise 1 — Observing SQL Shapes
 
-Tạo Payment với CardPayment, WalletPayment, BankTransferPayment và CashPayment theo SINGLE_TABLE. Insert dữ liệu thử tương đương cho cả bốn loại; chạy:
+Create Payment with CardPayment, WalletPayment, BankTransferPayment, and CashPayment using SINGLE_TABLE. Insert equivalent test data for all four types; run:
 
 ~~~java
 select p from Payment p
@@ -1280,25 +1280,25 @@ select p.id, p.amount from Payment p
 select count(p) from Payment p
 ~~~
 
-Ghi lại các cột được SELECT, cách lọc discriminator và số statement.
+Record the selected columns, discriminator filtering, and statement count.
 
-### Bài 2 — Đổi sang JOINED trong schema thí nghiệm riêng
+### Exercise 2 — Switching to JOINED in a Separate Experimental Schema
 
-Tạo cùng số lượng bản ghi theo JOINED, đảm bảo các field chung ở root và field riêng trong bảng subtype. Chạy lại bốn query. Thêm một tầng concrete subtype mới bên dưới CardPayment, quan sát số JOIN của query leaf và root. Dùng EXPLAIN ANALYZE trên SQL do Hibernate sinh ra.
+Create the same record counts under JOINED, keeping shared fields at the root and specific fields in subtype tables. Rerun all four queries. Add a new concrete subtype level beneath CardPayment and observe JOIN counts on leaf and root queries. Run EXPLAIN ANALYZE on Hibernate-generated SQL.
 
-### Bài 3 — Đổi sang TABLE_PER_CLASS
+### Exercise 3 — Switching to TABLE_PER_CLASS
 
-Tạo schema mới với mỗi concrete subtype một bảng, dùng shared sequence và field tương đương. Chạy root query, subtype query, count và Page 20 bản ghi. Tăng số concrete type lên 12 hoặc 24 trong phép thử có kiểm soát; ghi số nhánh UNION và sự khác nhau ở plan.
+Create a fresh schema with one table per concrete subtype, using a shared sequence and equivalent fields. Run root queries, subtype queries, counts, and a 20-record Page. Scale concrete types up to 12 or 24 in a controlled experiment; record UNION branch counts and plan differences.
 
-### Bài 4 — Chỉ lấy field cần thiết
+### Exercise 4 — Selecting Only Required Fields
 
-Trên cả ba chiến lược, so sánh:
+Across all three strategies, compare:
 
 ~~~java
 select p from Payment p
 ~~~
 
-với:
+with:
 
 ~~~java
 select new com.example.shop.payment.PaymentListRow(
@@ -1307,32 +1307,32 @@ select new com.example.shop.payment.PaymentListRow(
 from Payment p
 ~~~
 
-Giải thích chiến lược nào giảm được JOIN, chiến lược nào vẫn cần UNION, và việc giảm số field có ảnh hưởng thế nào tới bytes truyền/hydration.
+Explain which strategy eliminates JOINs, which still requires UNIONs, and how reducing fields affects bytes transferred and hydration.
 
-### Bài 5 — Gắn lazy reference và kiểm tra N+1
+### Exercise 5 — Attaching Lazy References and Checking N+1
 
-Thêm Invoice trỏ đến Payment, tạo 100 invoices ứng với nhiều payment type; tải danh sách invoice rồi đọc Payment.amount trong vòng lặp. Đếm statement và xem SQL. Sau đó thử projection hoặc batch fetch phù hợp; so sánh lại bằng dữ liệu đo được.
+Add Invoice pointing to Payment, create 100 invoices across multiple payment types, load the invoice list, and read `Payment.amount` in a loop. Count statements and inspect SQL. Then try projections or appropriate batch fetching and compare with measured metrics.
 
-### Bài 6 — Viết kết luận có bằng chứng
+### Exercise 6 — Writing an Evidence-Based Conclusion
 
-Đánh giá một workload giả định:
+Evaluate a hypothetical workload:
 
-- **80% request:** trang 20 Payment chỉ cần amount/occurredAt.
-- **15% request:** xem chi tiết một CardPayment.
-- **5% request:** báo cáo SUM amount theo tháng trên tất cả payment.
-- Cây sẽ tăng từ 4 lên 16 subtype; độ sâu từ 2 lên 4.
+- **80% of requests:** 20-item Payment page needing only amount/occurredAt.
+- **15% of requests:** viewing details of a single CardPayment.
+- **5% of requests:** monthly SUM(amount) report across all payments.
+- The tree will grow from 4 to 16 subtypes; depth from 2 to 4.
 
-Trình bày chiến lược bạn chọn, SQL shape ở ba use case, index dự kiến, rủi ro khi C/D tăng, và kết quả benchmark nào có thể khiến bạn đổi quyết định. Không có một đáp án duy nhất nếu chưa biết số lượng bản ghi và phân bố dữ liệu.
+Present your chosen strategy, SQL shapes for the three use cases, expected indexes, risks as C/D grow, and what benchmark results would make you reverse your decision. There is no single universal answer without knowing record volumes and data skew.
 
-## 23. Nguyên tắc ghi nhớ
+## 23. Principles to Remember
 
-Khi số lớp con hoặc độ sâu tăng, chi phí truy vấn ORM phải được phân tích theo **hình dạng vật lý của dữ liệu**:
+As subclass count or depth grows, ORM query costs must be analyzed in terms of **physical data shape**:
 
-1. **SINGLE_TABLE:** đa hình trên một bảng, không trả giá thêm JOIN/UNION theo độ sâu, nhưng bảng có thể rộng khi số kiểu con và field riêng tăng.
-2. **JOINED:** dữ liệu chuẩn hóa qua nhiều bảng; leaf query có thể nối theo độ sâu, root polymorphic full-entity query có thể nối tới nhiều nhánh subclass.
-3. **TABLE_PER_CLASS:** leaf query thường đơn giản trên một bảng concrete, nhưng root polymorphic query phải hợp nhất nhiều bảng, thường qua UNION ALL; số concrete subtype làm query tổng hợp phức tạp hơn.
-4. **Loại query quyết định chi phí:** đọc root entity đầy đủ, lọc subtype, chỉ lấy DTO, COUNT, aggregate, paging hoặc nạp lazy reference là những bài toán khác nhau.
-5. **Không tối ưu theo số annotation:** xem SQL Hibernate sinh, dữ liệu thật, index, execution plan, time và memory. Một query với ít câu SQL chưa chắc rẻ.
-6. **Thiết kế lại khi nhu cầu thay đổi:** @MappedSuperclass hoặc composition có thể phù hợp hơn entity inheritance nếu mục tiêu chỉ là reuse field hoặc phần lớn màn hình chỉ cần dữ liệu chung.
+1. **SINGLE_TABLE:** polymorphism on one table, paying no extra JOIN/UNION cost with depth, though the table can widen as subtype count and specific fields grow.
+2. **JOINED:** data normalized across tables; leaf queries may join along depth, and full-entity root polymorphic queries may join across many subclass branches.
+3. **TABLE_PER_CLASS:** leaf queries are usually simple on one concrete table, whereas root polymorphic queries must unify multiple tables, typically via UNION ALL; concrete subtype count complicates consolidated queries.
+4. **Query shape drives cost:** loading full root entities, filtering subtypes, fetching DTOs only, COUNT, aggregates, paging, or initializing lazy references are distinct problems.
+5. **Do not optimize by annotation count:** inspect Hibernate-generated SQL, real data, indexes, execution plans, latency, and memory. Fewer SQL statements are not automatically cheaper.
+6. **Redesign when needs shift:** `@MappedSuperclass` or composition can fit better than entity inheritance if the goal is merely field reuse or most screens need only shared data.
 
-Thiết kế kế thừa tốt trong Hibernate là thiết kế mà **số loại cụ thể và chiều sâu có thể phát triển mà những truy vấn quan trọng vẫn có chi phí được hiểu và kiểm soát**. Điều đó cần bắt đầu từ use case, theo dõi SQL đa hình và đo trên cơ sở dữ liệu triển khai, thay vì suy đoán hiệu năng từ sơ đồ class Java.
+Good inheritance design in Hibernate is one where **concrete types and depth can grow while critical queries keep understood, controlled costs**. That starts from use cases, monitoring polymorphic SQL, and measuring on the target database—not guessing performance from Java class diagrams.

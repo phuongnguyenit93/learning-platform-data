@@ -1,47 +1,47 @@
-# Phân biệt thay thế lúc nạp Mapper với ràng buộc lúc thực thi
+# Distinguishing Load-Time Mapper Substitution from Runtime Binding
 
-Trong MyBatis, một mapper có thể chứa cả `${...}`, `#{...}`, property của `<include>` và biến do `<bind>` tạo ra. Các thành phần này có thể trông giống những cách “truyền tham số”, nhưng chúng hoạt động ở những thời điểm khác nhau và có trách nhiệm khác nhau.
+In MyBatis, a mapper can contain `${...}`, `#{...}`, `<include>` properties, and variables created by `<bind>`. These constructs can look like ways of "passing parameters," but they operate at different times and have different responsibilities.
 
-Một property dùng để chọn alias trong fragment không phải tham số JDBC. Ngược lại, ID hoặc trạng thái của một request không nên được thay trực tiếp vào cấu trúc SQL chỉ vì chúng là chuỗi.
+A property used to select an alias inside a fragment is not a JDBC parameter. Conversely, an ID or status from a request should not be substituted directly into the SQL structure merely because it is a string.
 
-Trong chương **Tái sử dụng SQL** của module **MYBATIS**, phân biệt các giai đoạn này giúp thiết kế fragment đúng hợp đồng, truyền giá trị Java nhất quán và tránh nhầm lẫn giữa cấu hình SQL với dữ liệu của từng lần gọi Mapper.
+In the **Reusable SQL** chapter of the **MYBATIS** module, distinguishing these phases helps design fragments with clear contracts, pass Java values consistently, and avoid confusing SQL configuration with per-call Mapper data.
 
-## 1. Ba giai đoạn cần phân biệt
+## 1. Three phases to distinguish
 
-Có thể hình dung một statement đi qua ba giai đoạn:
+You can picture a statement passing through three phases:
 
 ```text
-Mapper XML và properties cấu hình
+Mapper XML and configuration properties
                 |
                 v
-Nạp, giải quyết include, xây dựng statement
+Load, resolve includes, build statement
                 |
                 v
-Tham số của lời gọi Mapper hiện tại
+Parameters of the current Mapper call
                 |
                 v
-Dựng SQL động nếu có if, choose, foreach, bind...
+Build dynamic SQL if if, choose, foreach, bind... are present
                 |
                 v
-Chuẩn bị JDBC statement và bind giá trị
+Prepare JDBC statement and bind values
                 |
                 v
-Thực thi tại cơ sở dữ liệu
+Execute on the database
 ```
 
-| Giai đoạn | Thứ được xử lý | Ví dụ |
+| Phase | What is processed | Examples |
 | --- | --- | --- |
-| Nạp và xây dựng Mapper | Cấu hình, fragment, property của include | Alias cố định `o`, schema cấu hình, refid của fragment. |
-| Dựng SQL cho lời gọi cụ thể | Tham số Java và biểu thức SQL động | Có thêm bộ lọc hay không, số phần tử trong IN, mẫu tìm kiếm. |
-| Bind và thực thi JDBC | Giá trị ứng với từng placeholder | ID, tenant ID, trạng thái, ngày giờ. |
+| Load and build Mapper | Configuration, fragments, include properties | Fixed alias `o`, configured schema, fragment refid. |
+| Build SQL for a specific call | Java parameters and dynamic SQL expressions | Whether a filter is added, number of elements in IN, search pattern. |
+| JDBC bind and execution | Values corresponding to each placeholder | ID, tenant ID, status, timestamp. |
 
-Các giai đoạn có liên hệ nhưng không thể thay thế nhau.
+The phases are related but not interchangeable.
 
-Đặc biệt, không nên đồng nhất “runtime” với “chỉ còn thay giá trị”. MyBatis vẫn có thể tạo cấu trúc SQL khác nhau theo từng lời gọi thông qua SQL động. Điều cần phân biệt là cấu trúc do mapper kiểm soát với giá trị được bind qua JDBC.
+In particular, do not equate "runtime" with "only substituting values anymore." MyBatis can still produce different SQL structures per call via dynamic SQL. What must be distinguished is mapper-controlled structure versus values bound via JDBC.
 
-## 2. Thay thế lúc nạp Mapper: chọn cấu trúc tĩnh
+## 2. Substitution at Mapper load time: choosing static structure
 
-Giả sử có fragment dùng một alias do caller của `<include>` cung cấp:
+Suppose a fragment uses an alias supplied by the `<include>` caller:
 
 ```xml
 <sql id="orderColumns">
@@ -50,7 +50,7 @@ Giả sử có fragment dùng một alias do caller của `<include>` cung cấp
 </sql>
 ```
 
-Statement sử dụng:
+Statement using it:
 
 ```xml
 <select id="findByStatus"
@@ -65,34 +65,34 @@ Statement sử dụng:
 </select>
 ```
 
-Trong quá trình giải quyết include, property `tableAlias=o` được dùng để thay `${tableAlias}` trong fragment.
+During include resolution, the property `tableAlias=o` is used to replace `${tableAlias}` in the fragment.
 
-Phần projection trở thành:
+The projection becomes:
 
 ```sql
 o.id AS order_id,
 o.status AS order_status
 ```
 
-Alias `o` xuất phát từ XML do ứng dụng kiểm soát. Nó không được lấy từ request, không tạo placeholder và không được bind bằng `PreparedStatement.setString()`.
+The alias `o` originates from application-controlled XML. It is not taken from a request, does not create a placeholder, and is not bound with `PreparedStatement.setString()`.
 
-Sau khi statement đã được xây dựng với alias đó, truyền thêm một giá trị `tableAlias` trong Map tham số runtime không làm nội dung đã thay thành `o` tự đổi sang alias khác.
+After the statement has been built with that alias, passing an additional `tableAlias` value in a runtime parameter Map does not automatically change the already-substituted `o` into another alias.
 
-### Không phải lời gọi Java cho fragment
+### Not a Java call to the fragment
 
-Property trong `<include>` không giống tham số của một phương thức:
+A property in `<include>` is not like an argument to a method:
 
 ```java
 orderColumns("o");
 ```
 
-Đây chỉ là một cách hình dung dễ gây nhầm. `<include>` tham gia ghép cấu trúc mapper, không thực hiện một lần gọi hàm tại mỗi lần truy vấn.
+This is a misleading mental model. `<include>` participates in composing mapper structure; it does not perform a function call on every query.
 
-Fragment cũng không trở thành một statement riêng để cơ sở dữ liệu thực thi.
+Nor does the fragment become a separate statement executed by the database.
 
-## 3. Ràng buộc lúc thực thi: truyền giá trị dữ liệu
+## 3. Binding at execution time: passing data values
 
-Interface tương ứng với statement trên:
+The interface corresponding to the statement above:
 
 ```java
 public interface OrderMapper {
@@ -103,14 +103,14 @@ public interface OrderMapper {
 }
 ```
 
-Lời gọi:
+Call:
 
 ```java
 List<OrderRow> orders =
     mapper.findByStatus(7L, "DRAFT");
 ```
 
-SQL có dạng:
+The SQL has the form:
 
 ```sql
 SELECT
@@ -121,38 +121,38 @@ WHERE o.tenant_id = ?
   AND o.status = ?
 ```
 
-Giá trị của hai placeholder lần lượt là `7L` và `"DRAFT"`.
+The values of the two placeholders are `7L` and `"DRAFT"`, respectively.
 
-MyBatis dùng ánh xạ tham số và TypeHandler phù hợp để gán giá trị qua JDBC. Về ý tưởng, nó thực hiện những thao tác tương ứng với:
+MyBatis uses parameter mappings and the appropriate `TypeHandler` to assign values via JDBC. Conceptually, it performs operations equivalent to:
 
 ```java
 preparedStatement.setLong(1, 7L);
 preparedStatement.setString(2, "DRAFT");
 ```
 
-Đoạn Java này minh họa cơ chế, không phải lời gọi mà ứng dụng cần tự viết khi đã dùng Mapper.
+This Java snippet illustrates the mechanism, not calls the application writes directly when using a Mapper.
 
-Lần gọi tiếp theo:
+The next call:
 
 ```java
 mapper.findByStatus(9L, "CONFIRMED");
 ```
 
-vẫn dùng alias `o`, nhưng có giá trị tenant và trạng thái khác.
+still uses alias `o`, but has different tenant and status values.
 
-### Placeholder không phải phép nối chuỗi có escape
+### A placeholder is not escaped string concatenation
 
-Không nên hình dung `#{status}` là thao tác tạo chuỗi:
+Do not think of `#{status}` as a string-building operation:
 
 ```text
 "... status = '" + escapedStatus + "'"
 ```
 
-Placeholder cùng giá trị bind là hai phần tách biệt của cơ chế JDBC. Một chuỗi có dấu nháy hoặc những từ như `OR` vẫn được truyền như dữ liệu, thay vì trở thành một toán tử mới trong câu SQL.
+The placeholder and the bound value are two separate parts of the JDBC mechanism. A string containing quotes or words like `OR` is still transmitted as data rather than becoming a new operator in the SQL statement.
 
-Việc log có thể hiển thị SQL cùng giá trị không thay đổi cơ chế này. Chuỗi log đã định dạng không phải bằng chứng rằng driver đã ghép dữ liệu bằng phép nối văn bản.
+The fact that logs may display SQL with values does not change this mechanism. A formatted log string is not evidence that the driver assembled the data via text concatenation.
 
-## 4. Ví dụ đầy đủ có cả hai giai đoạn
+## 4. Complete example involving both phases
 
 ```xml
 <mapper namespace="com.example.order.OrderMapper">
@@ -183,28 +183,28 @@ Việc log có thể hiển thị SQL cùng giá trị không thay đổi cơ ch
 </mapper>
 ```
 
-`OrderRow` là JavaBean có thuộc tính `id` và `status`.
+`OrderRow` is a JavaBean with properties `id` and `status`.
 
-Phân loại các tên trong mapper:
+Classification of names in the mapper:
 
-| Tên hoặc cú pháp | Nguồn | Vai trò |
+| Name or syntax | Source | Role |
 | --- | --- | --- |
-| `orderColumns` | ID fragment trong mapper | Xác định đoạn SQL được ghép. |
-| `tableAlias` | Property của include | Thay văn bản trong fragment khi xử lý include. |
-| `o` | Giá trị XML cố định | Alias bảng trong cấu trúc SQL. |
-| `tenantId` | Tham số có tên của Mapper | Giá trị runtime được bind bằng JDBC. |
-| `status` | Tham số có tên của Mapper | Giá trị runtime được bind bằng JDBC. |
-| `orderRowResult` | ResultMap trong cấu hình | Ánh xạ các cột kết quả thành thuộc tính Java. |
+| `orderColumns` | Fragment ID in mapper | Identifies the SQL segment to compose. |
+| `tableAlias` | Include property | Substitutes text in the fragment when resolving include. |
+| `o` | Fixed XML value | Table alias in SQL structure. |
+| `tenantId` | Named Mapper parameter | Runtime value bound via JDBC. |
+| `status` | Named Mapper parameter | Runtime value bound via JDBC. |
+| `orderRowResult` | ResultMap in configuration | Maps result columns to Java properties. |
 
-Đây là một statement có cấu trúc được chuẩn bị từ mapper và giá trị thay đổi theo từng lời gọi.
+This is a statement whose structure is prepared from the mapper and whose values vary per call.
 
-## 5. Không kết luận rằng mọi ${...} đều chạy lúc nạp
+## 5. Do not conclude that every ${...} runs at load time
 
-Cùng cú pháp `${...}` có thể xuất hiện trong các ngữ cảnh khác nhau.
+The same `${...}` syntax can appear in different contexts.
 
-### 5.1. Property cấu hình được giải quyết khi đọc mapper
+### 5.1. Configuration properties resolved when reading the mapper
 
-Ví dụ cấu hình MyBatis có property:
+For example, the MyBatis configuration has a property:
 
 ```xml
 <properties>
@@ -212,7 +212,7 @@ Ví dụ cấu hình MyBatis có property:
 </properties>
 ```
 
-Một mapper có thể dùng:
+A mapper can use:
 
 ```xml
 SELECT id, status
@@ -220,23 +220,23 @@ FROM ${appSchema}.orders
 WHERE id = #{id}
 ```
 
-Khi property cấu hình được áp dụng, tên schema trở thành một phần cấu trúc:
+When the configuration property is applied, the schema name becomes part of the structure:
 
 ```sql
 FROM learning.orders
 ```
 
-Đây là cấu hình do ứng dụng kiểm soát. Tham số `id` vẫn là giá trị của từng lần thực thi.
+This is application-controlled configuration. The `id` parameter remains a per-execution value.
 
-### 5.2. Property cục bộ của include được dùng khi ghép fragment
+### 5.2. Local include properties used when composing fragments
 
-Ví dụ `${tableAlias}` nhận giá trị `o` từ `<property>` trong include thuộc nhóm này.
+For example, `${tableAlias}` receiving the value `o` from `<property>` inside an include belongs to this group.
 
-### 5.3. Thay thế văn bản khi dựng SQL runtime
+### 5.3. Text substitution when building runtime SQL
 
-Nếu `${...}` còn lại trong nội dung SQL và được xử lý như thành phần SQL động, nó có thể lấy giá trị từ ngữ cảnh runtime rồi chèn trực tiếp thành văn bản.
+If `${...}` remains in the SQL body and is processed as part of dynamic SQL, it can read a value from the runtime context and insert it directly as text.
 
-Ví dụ:
+For example:
 
 ```xml
 <select id="findWithUnsafeSort"
@@ -247,47 +247,47 @@ Ví dụ:
 </select>
 ```
 
-Nếu `sortBy` chưa được thay bởi cấu hình và được lấy từ tham số của lời gọi, nó là thay thế văn bản runtime, không phải bind giá trị.
+If `sortBy` was not replaced by configuration and is taken from the call's parameter, that is runtime text substitution, not value binding.
 
-Vì vậy, quy tắc “dấu đô la là lúc khởi động, dấu thăng là lúc chạy” không đúng trong mọi trường hợp. Phải xem:
+Therefore, the rule "dollar sign is at startup, hash is at runtime" is not true in all cases. You must check:
 
-1. Biểu thức nằm ở đâu?
-2. Nguồn biến nào được cung cấp?
-3. Nó đã được giải quyết ở giai đoạn trước chưa?
-4. Nếu còn lại, nó sẽ được xử lý theo cơ chế nào?
+1. Where is the expression located?
+2. Which variable source is provided?
+3. Was it already resolved in an earlier phase?
+4. If it remains, which mechanism processes it?
 
-Dữ liệu không tin cậy không nên được đưa vào cấu trúc SQL trực tiếp ở bất kỳ giai đoạn nào.
+Untrusted data should never be inserted directly into the SQL structure at any phase.
 
-## 6. #{...} có thể được phân tích sớm, nhưng giá trị vẫn được bind sau
+## 6. #{...} may be parsed early, but values are still bound later
 
-Với một statement tĩnh, MyBatis có thể chuẩn bị cấu trúc SQL và metadata tham số khi xây dựng statement. Với SQL động, phần xử lý đó còn phụ thuộc SQL được tạo cho lời gọi cụ thể.
+For a static statement, MyBatis can prepare the SQL structure and parameter metadata when building the statement. For dynamic SQL, that processing also depends on the SQL generated for the specific call.
 
-Điểm bất biến cần nhớ là: **giá trị dữ liệu cụ thể của request không được chốt trong mapper chỉ vì placeholder đã được phân tích**.
+The invariant to remember is: **specific request data values are not locked into the mapper just because placeholders have been parsed**.
 
 ```xml
 WHERE id = #{id}
 ```
 
-có thể dẫn tới SQL và metadata đã biết:
+can yield known SQL and metadata:
 
 ```text
 SQL: WHERE id = ?
-Tham số cần đọc: id
+Parameter to read: id
 ```
 
-Giá trị `100L` hoặc `200L` được lấy theo lần thực thi tương ứng.
+Values such as `100L` or `200L` are retrieved for each respective execution.
 
-Do đó, cần phân biệt:
+Hence, distinguish between:
 
-- Phân tích khai báo tham số.
-- Xác định SQL và các ánh xạ tham số.
-- Gán giá trị thực tế vào JDBC statement.
+- Parsing parameter declarations.
+- Determining SQL and parameter mappings.
+- Assigning actual values to the JDBC statement.
 
-Gọi chung cả ba việc là “thay biến” sẽ làm mất ranh giới quan trọng giữa cấu trúc và dữ liệu.
+Calling all three "variable substitution" obscures the vital boundary between structure and data.
 
-## 7. Property của include không trở thành tham số runtime
+## 7. Include properties do not become runtime parameters
 
-Giả sử caller có:
+Suppose the caller has:
 
 ```xml
 <include refid="orderColumns">
@@ -295,55 +295,55 @@ Giả sử caller có:
 </include>
 ```
 
-Điều đó không đồng nghĩa ngữ cảnh runtime có một tham số Java tên `tableAlias` với giá trị `"o"`.
+That does not mean the runtime context has a Java parameter named `tableAlias` with value `"o"`.
 
-Nếu viết thêm:
+If you also write:
 
 ```xml
 WHERE some_value = #{tableAlias}
 ```
 
-không nên kỳ vọng placeholder này nhận property của include. Nó yêu cầu một giá trị từ cơ chế tham số runtime hoặc ngữ cảnh runtime thích hợp.
+do not expect this placeholder to receive the include property. It requires a value from the runtime parameter mechanism or appropriate runtime context.
 
-Tương tự:
+Similarly:
 
 ```xml
 <property name="tenantId" value="7"/>
 ```
 
-không phải cách khai báo giá trị `tenantId` cho `#{tenantId}`.
+is not a way to declare the `tenantId` value for `#{tenantId}`.
 
-Property của include phục vụ thay thế property trong giai đoạn ghép. `#{...}` phục vụ ánh xạ dữ liệu khi thực thi.
+Include properties serve property substitution during the composition phase. `#{...}` serves data mapping at execution time.
 
-Để tránh nhầm lẫn, có thể dùng tên cho hai nhóm theo ý nghĩa:
+To avoid confusion, you can name the two groups according to their meaning:
 
 ```text
-Cấu trúc: tableAlias, columnPrefix, schemaName
-Dữ liệu: tenantId, orderId, status, createdBefore
+Structure: tableAlias, columnPrefix, schemaName
+Data: tenantId, orderId, status, createdBefore
 ```
 
-Tên không tự bảo đảm tính an toàn, nhưng giúp người đọc xác định hợp đồng của fragment.
+Naming alone does not guarantee safety, but it helps readers identify the fragment's contract.
 
-## 8. Không truyền alias từ request bằng cách đổi sang #{...}
+## 8. Do not pass an alias from a request by switching to #{...}
 
-Placeholder JDBC không thay được vai trò của một định danh SQL:
+A JDBC placeholder cannot play the role of a SQL identifier:
 
 ```xml
 SELECT #{columnName}
 FROM orders
 ```
 
-Đoạn trên không có nghĩa “đọc cột có tên bằng giá trị columnName”. Placeholder đại diện cho giá trị; tùy vị trí và cơ sở dữ liệu, nó có thể trở thành một hằng trong kết quả hoặc gây lỗi cú pháp.
+This does not mean "read the column whose name equals the value of `columnName`." A placeholder represents a value; depending on position and database, it can become a constant in the result or cause a syntax error.
 
-Tương tự:
+Similarly:
 
 ```xml
 ORDER BY #{sortColumn}
 ```
 
-không phải cách chọn cột sắp xếp động theo tên.
+is not a way to dynamically choose a sort column by name.
 
-Nếu cấu trúc cần thay đổi theo lựa chọn runtime, hãy để mapper chọn giữa các mảnh SQL đã được kiểm soát:
+If the structure needs to vary based on a runtime choice, let the mapper select among controlled SQL pieces:
 
 ```xml
 ORDER BY
@@ -360,15 +360,15 @@ ORDER BY
 </choose>
 ```
 
-Ví dụ giả định Mapper cung cấp tham số `@Param("sortBy") String sortBy`.
+The example assumes the Mapper supplies parameter `@Param("sortBy") String sortBy`.
 
-Đây là thay đổi cấu trúc SQL runtime có chủ định. Dữ liệu lựa chọn chỉ quyết định nhánh; tên cột trong từng nhánh do ứng dụng kiểm soát.
+This is intentional runtime SQL structure variation. The selection data only determines the branch; the column names in each branch are controlled by the application.
 
-Không cần chèn trực tiếp tên cột do client gửi bằng `${sortBy}`.
+There is no need to inject a client-supplied column name directly with `${sortBy}`.
 
-## 9. SQL động và bind vẫn hoạt động sau khi include được giải quyết
+## 9. Dynamic SQL and bind still operate after include resolution
 
-Một fragment có thể chứa:
+A fragment can contain:
 
 ```xml
 <sql id="optionalStatusPredicate">
@@ -389,35 +389,35 @@ FROM orders o
 </where>
 ```
 
-Include đưa cấu trúc `<if>` vào statement. Nó không quyết định một lần tại lúc nạp rằng `status` có `null` hay không.
+Include brings the `<if>` structure into the statement. It does not decide once at load time whether `status` is `null`.
 
-Mỗi khi SQL động được dựng với tham số cụ thể:
+Each time dynamic SQL is built with specific parameters:
 
-- Nếu có trạng thái, predicate được thêm.
-- Nếu trạng thái vắng mặt, predicate bị bỏ.
-- Điều kiện tenant vẫn còn.
+- If status is present, the predicate is added.
+- If status is absent, the predicate is omitted.
+- The tenant condition remains.
 
-Fragment cũng có thể chứa `<bind>`:
+A fragment can also contain `<bind>`:
 
 ```xml
 <bind name="statusPattern"
       value="status == null ? null : '%' + status + '%'"/>
 ```
 
-Đây là một biến được tính trong ngữ cảnh SQL động runtime. Nó khác property của include:
+This is a variable computed in the runtime dynamic SQL context. It differs from an include property:
 
-| Cơ chế | Đọc dữ liệu từ đâu? | Dùng cho việc gì? |
+| Mechanism | Where does it read data from? | What is it used for? |
 | --- | --- | --- |
-| Property cấu hình | Cấu hình ứng dụng | Thay các thành phần cấu hình của mapper. |
-| Property trong include | Nội dung include và ngữ cảnh property tương ứng | Chuyên biệt hóa fragment khi ghép. |
-| Tham số `@Param` | Lời gọi Java hiện tại | Cung cấp dữ liệu cho biểu thức và placeholder. |
-| `<bind>` | Biểu thức OGNL trên ngữ cảnh runtime | Chuẩn bị giá trị dùng tiếp trong SQL động. |
+| Configuration property | Application configuration | Replace mapper configuration components. |
+| Include property | Include body and corresponding property context | Specialize a fragment during composition. |
+| `@Param` parameter | Current Java call | Supply data for expressions and placeholders. |
+| `<bind>` | OGNL expression on runtime context | Prepare values for subsequent use in dynamic SQL. |
 
-Một giá trị tạo bằng `<bind>` vẫn nên được truyền qua `#{...}` khi nó đóng vai trò dữ liệu.
+A value created with `<bind>` should still be passed via `#{...}` when it acts as data.
 
-## 10. Ví dụ lỗi: tưởng property được lấy từ tham số Java
+## 10. Error example: assuming a property comes from a Java parameter
 
-Giả sử có fragment:
+Suppose there is a fragment:
 
 ```xml
 <sql id="columns">
@@ -426,7 +426,7 @@ Giả sử có fragment:
 </sql>
 ```
 
-Caller cố làm:
+The caller tries to do:
 
 ```xml
 <include refid="columns">
@@ -434,30 +434,30 @@ Caller cố làm:
 </include>
 ```
 
-và mong `requestedAlias` được lấy từ tham số của lời gọi Mapper.
+and expects `requestedAlias` to be read from the Mapper call's parameter.
 
-Đây không phải một hợp đồng truyền tham số runtime rõ ràng. Property đang được xử lý ở giai đoạn ghép mapper. Nếu biến không được cung cấp ở ngữ cảnh property thích hợp, không nên mặc định nó sẽ được báo lỗi ngay hoặc sẽ tự biến thành một tham số JDBC đúng kiểu.
+This is not a clear runtime parameter-passing contract. The property is processed during the mapper composition phase. If the variable is not provided in the appropriate property context, do not assume it will always fail immediately or automatically become a properly typed JDBC parameter.
 
-Một placeholder chưa được giải quyết còn có thể tồn tại tới giai đoạn xử lý sau và dẫn tới thay thế văn bản ngoài dự kiến. Điều đó càng làm cấu hình khó đánh giá.
+An unresolved placeholder may also persist into a later processing phase and lead to unintended text substitution. That makes the configuration even harder to reason about.
 
-Cách sửa tùy theo ý định:
+The fix depends on intent:
 
-- Nếu alias là cấu trúc cố định, truyền giá trị XML cố định như `o`.
-- Nếu cần vài biến thể SQL, định nghĩa các nhánh hoặc statement có cấu trúc rõ.
-- Nếu đó là một giá trị dữ liệu, giữ cấu trúc cố định và truyền bằng `#{...}`.
+- If the alias is fixed structure, pass a fixed XML value such as `o`.
+- If a few SQL variants are needed, define branches or statements with explicit structure.
+- If it is a data value, keep the structure fixed and pass it with `#{...}`.
 
-Không dùng cùng một tên để vừa đại diện một property cấu trúc, vừa đại diện dữ liệu của request.
+Do not use the same name to represent both a structural property and request data.
 
-## 11. Thay đổi cấu hình không giống thay đổi tham số
+## 11. Changing configuration is not the same as changing parameters
 
-Giả sử statement đã được xây dựng với:
+Suppose a statement has been built with:
 
 ```text
 appSchema = learning
 tableAlias = o
 ```
 
-Sau đó, lời gọi Mapper có Map:
+Later, a Mapper call receives a Map:
 
 ```java
 Map<String, Object> parameters = new HashMap<>();
@@ -466,31 +466,31 @@ parameters.put("tableAlias", "x");
 parameters.put("id", 100L);
 ```
 
-Những tên trùng không tự sửa các phần văn bản đã được thay lúc nạp. Statement vẫn có thể tham chiếu `learning.orders` và alias `o`.
+These matching names do not retroactively modify text segments already substituted at load time. The statement can still reference `learning.orders` and alias `o`.
 
-Muốn thay đổi cấu trúc cấu hình đã được áp dụng, cần sử dụng cơ chế nạp hoặc xây dựng lại cấu hình, statement phù hợp với vòng đời ứng dụng. Không nên chỉ thay Map tham số rồi kỳ vọng mapper tự được ghép lại.
+To change configuration structure that has already been applied, use a configuration or statement loading/rebuilding mechanism appropriate to the application lifecycle. Do not merely swap the parameter Map and expect the mapper to recompose itself.
 
-Cũng không nên sửa trực tiếp một cấu hình đang dùng chung giữa nhiều request để chọn schema cho từng request. Một nhu cầu như multi-tenancy theo schema cần thiết kế quản lý kết nối hoặc định tuyến phù hợp, với phạm vi và nguồn dữ liệu được kiểm soát.
+Nor should you directly mutate a configuration shared across requests to pick a schema per request. A requirement such as schema-based multi-tenancy needs proper connection management or routing design, with controlled scope and data sources.
 
-Tái sử dụng fragment giúp quản lý nguồn XML. Nó không biến mọi cấu trúc cấu hình thành tham số động.
+Fragment reuse helps manage XML source. It does not turn every configuration structure into a dynamic parameter.
 
-## 12. Kiểm chứng từng giai đoạn
+## 12. Verifying each phase
 
-### Kiểm tra cấu hình và statement
+### Checking configuration and statements
 
-Xác nhận:
+Confirm:
 
-- Mapper chứa fragment đã được nạp.
-- Refid và namespace đúng.
-- Những property cấu trúc bắt buộc có giá trị thích hợp.
-- Alias và tên bảng sau khi ghép hợp lệ.
-- Không còn placeholder cấu trúc chưa được giải quyết ngoài chủ định.
+- The mapper containing the fragment is loaded.
+- Refid and namespace are correct.
+- Required structural properties have appropriate values.
+- Aliases and table names after composition are valid.
+- No unintended unresolved structural placeholders remain.
 
-Lỗi tham chiếu có thể lộ ra trong quá trình nạp hoặc hoàn tất statement; không nên dùng việc ứng dụng vừa khởi động làm bằng chứng duy nhất rằng mọi statement đều đã được kiểm tra đầy đủ.
+Reference errors may surface during configuration loading or statement completion; do not treat the fact that the application just started as sole proof that every statement has been thoroughly checked.
 
-### Kiểm tra SQL theo hai bộ tham số
+### Checking SQL across two parameter sets
 
-Có thể lấy `BoundSql` mà chưa thực thi JDBC:
+You can inspect `BoundSql` without executing JDBC:
 
 ```java
 Configuration configuration =
@@ -512,32 +512,32 @@ BoundSql firstSql = statement.getBoundSql(first);
 BoundSql secondSql = statement.getBoundSql(second);
 ```
 
-Với statement ở ví dụ đầy đủ, cấu trúc SQL của hai bộ tham số nên giống nhau: cùng alias `o`, cùng hai placeholder. Các tham số dữ liệu khác nhau.
+For the statement in the complete example, the SQL structure for both parameter sets should be identical: the same alias `o`, the same two placeholders. The data parameters differ.
 
-Nếu statement có `<if>` hoặc `<foreach>`, hình dạng SQL có thể khác nhau theo đầu vào. Đó là hành vi SQL động, không phải dấu hiệu property cấu hình đã được bind lại.
+If the statement has `<if>` or `<foreach>`, the SQL shape can differ based on input. That is dynamic SQL behavior, not a sign that configuration properties were rebound.
 
-`getBoundSql()` dựng hoặc cung cấp SQL cùng metadata tham số; nó chưa gọi `PreparedStatement.setXxx()` và chưa thực thi truy vấn. Muốn xác nhận kiểu bind và kết quả dữ liệu cần kiểm thử với JDBC và cơ sở dữ liệu thực tế.
+`getBoundSql()` builds or provides the SQL along with parameter metadata; it has not yet called `PreparedStatement.setXxx()` or executed the query. To confirm bind types and data results, test with JDBC and a real database.
 
-### Kiểm tra dữ liệu có ký tự đặc biệt
+### Checking data with special characters
 
-Với một giá trị String chứa dấu nháy, SQL bind giá trị phải giữ nguyên cấu trúc statement. Giá trị không được làm xuất hiện một toán tử, comment hoặc mệnh đề mới trong SQL.
+With a String value containing quotes, SQL that binds the value must preserve the statement structure. The value must not introduce a new operator, comment, or clause into the SQL.
 
-Đồng thời, cần kiểm tra ý nghĩa của dữ liệu đối với toán tử đang dùng. Chẳng hạn bind một mẫu `LIKE` không tự loại ý nghĩa wildcard `%` và `_`.
+At the same time, check the meaning of the data for the operator in use. For example, binding a `LIKE` pattern does not automatically strip the wildcard meaning of `%` and `_`.
 
-## 13. Chẩn đoán theo dấu hiệu
+## 13. Diagnosing by symptom
 
-| Dấu hiệu | Giai đoạn cần xem trước |
+| Symptom | Phase to check first |
 | --- | --- |
-| Không tìm được fragment | Nạp mapper, namespace và refid. |
-| Alias vẫn là giá trị cũ dù đổi Map tham số | Property đã được thay khi xây dựng statement. |
-| Placeholder cấu trúc chưa được thay | Nguồn property và nơi nó được áp dụng. |
-| Không tìm thấy tham số cho `#{...}` | Tên `@Param`, JavaBean hoặc biến runtime trong ngữ cảnh. |
-| SQL có trực tiếp nội dung từ request | Tìm thay thế văn bản runtime bằng `${...}`. |
-| `ORDER BY #{column}` không sắp xếp theo cột mong muốn | Nhầm giá trị với định danh SQL. |
-| Số placeholder thay đổi theo danh sách | Xem foreach và SQL động runtime. |
-| Tên bind không nhận property của include | Nhầm hai ngữ cảnh có vòng đời khác nhau. |
-| SQL đúng cấu trúc nhưng bind sai kiểu | Kiểm tra metadata tham số, JDBC type và TypeHandler. |
+| Fragment not found | Mapper loading, namespace, and refid. |
+| Alias remains the old value despite changing parameter Map | Property was substituted when building the statement. |
+| Structural placeholder not substituted | Property source and where it is applied. |
+| Parameter not found for `#{...}` | `@Param` name, JavaBean, or runtime variable in context. |
+| SQL directly contains content from request | Look for runtime text substitution with `${...}`. |
+| `ORDER BY #{column}` does not sort by desired column | Confusing a value with a SQL identifier. |
+| Placeholder count changes with list size | Check `foreach` and runtime dynamic SQL. |
+| `bind` name does not receive include property | Confusing two contexts with different lifecycles. |
+| SQL structure is right but binding uses wrong type | Check parameter metadata, JDBC type, and TypeHandler. |
 
-Cách đọc mapper hiệu quả là hỏi ba câu theo thứ tự: phần nào được quyết định từ cấu hình, phần nào được quyết định bởi SQL động của lời gọi hiện tại và giá trị nào được gửi qua JDBC.
+An effective way to read a mapper is to ask three questions in order: which part is decided from configuration, which part is decided by dynamic SQL for the current call, and which values are sent via JDBC.
 
-Khi giữ các ranh giới đó rõ ràng, fragment có thể tái sử dụng cấu trúc SQL mà không làm mờ nguồn dữ liệu. Alias và schema được quản lý như cấu trúc có kiểm soát; ID, trạng thái và các giá trị nghiệp vụ được truyền như tham số dữ liệu; còn các lựa chọn SQL động được thể hiện trực tiếp bằng những nhánh mapper có thể quan sát và kiểm chứng.
+When keeping those boundaries clear, fragments can reuse SQL structure without obscuring data sources. Aliases and schemas are managed as controlled structure; IDs, statuses, and business values are passed as data parameters; and dynamic SQL choices are expressed directly through observable, testable mapper branches.

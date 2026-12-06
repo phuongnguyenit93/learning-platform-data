@@ -1,62 +1,62 @@
-# Luồng hữu hạn, luồng liên tục và điều kiện hoàn thành
+# Finite Streams, Continuous Streams, and Completion Conditions
 
-Trong RSocket, request-stream cho phép requester gửi một request ban đầu và nhận về một chuỗi response. Chuỗi này có thể hữu hạn, chẳng hạn danh sách giao dịch trong một khoảng thời gian, hoặc liên tục, chẳng hạn giá thị trường và trạng thái thiết bị realtime. Điểm quan trọng khi thiết kế request-stream là xác định rõ **khi nào luồng kết thúc**, ai có quyền dừng luồng và cách hệ thống xử lý khi không còn dữ liệu.
+In RSocket, request-stream allows a requester to send one initial request and receive a sequence of responses. This sequence can be finite, such as a list of transactions within a time range, or continuous, such as real-time market prices and device status. The key point when designing a request-stream is clearly defining **when the stream ends**, who has the authority to stop it, and how the system behaves when there is no new data.
 
-Trong Java, Reactor biểu diễn chuỗi response bằng **Flux<T>**. Một Flux có thể phát không, một hoặc nhiều phần tử; nó có thể hoàn tất bình thường, kết thúc bằng lỗi hoặc tiếp tục cho đến khi bị hủy. Spring RSocket ánh xạ mô hình này qua @MessageMapping ở phía responder và retrieveFlux ở phía requester. Bài học này đặt các điều kiện hoàn thành trong bối cảnh RSocket, điều tiết luồng và vận hành realtime.
+In Java, Reactor represents the response sequence using **Flux<T>**. A Flux can emit zero, one, or more items; it can complete normally, terminate with an error, or continue until canceled. Spring RSocket maps this model via @MessageMapping on the responder side and retrieveFlux on the requester side. This lesson places completion conditions in the context of RSocket, stream throttling, and real-time operation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt luồng hữu hạn, luồng liên tục, luồng rỗng và publisher không phát tín hiệu.
-- Giải thích các tín hiệu onNext, onComplete và onError trong vòng đời Flux.
-- Xác định điều kiện hoàn tất cho request-stream.
-- Triển khai request-stream bằng Spring Boot và RSocketRequester.
-- Hiểu cách demand/backpressure và CANCEL ảnh hưởng đến luồng.
-- Thiết kế timeout, giới hạn số phần tử, cleanup và kiểm thử cho cả luồng hữu hạn lẫn liên tục.
+- Distinguish finite streams, continuous streams, empty streams, and publishers that emit no signals.
+- Explain the onNext, onComplete, and onError signals in the Flux lifecycle.
+- Define completion conditions for a request-stream.
+- Implement request-stream using Spring Boot and RSocketRequester.
+- Understand how demand/backpressure and CANCEL affect a stream.
+- Design timeouts, item limits, cleanup, and tests for both finite and continuous streams.
 
-## 1. Request-stream trả về một chuỗi response
+## 1. Request-Stream Returns a Sequence of Responses
 
-Requester gửi một request payload để bắt đầu interaction. Responder trả về không hoặc nhiều response payload theo cùng một stream ID. Khác với request-response, responder không cần kết thúc ngay sau response đầu tiên.
+The requester sends one request payload to start the interaction. The responder returns zero or more response payloads under the same stream ID. Unlike request-response, the responder does not need to terminate immediately after the first response.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Requester
     participant S as Responder
     C->>S: REQUEST_STREAM (request + initial requestN)
-    Note over S: Tạo publisher response
-    loop Mỗi phần tử được yêu cầu
+    Note over S: Create response publisher
+    loop For each requested item
         S-->>C: PAYLOAD (NEXT)
-        C->>S: REQUEST_N (khi cần thêm demand)
+        C->>S: REQUEST_N (when additional demand is needed)
     end
-    alt Nguồn hoàn tất tự nhiên
+    alt Source completes naturally
         S-->>C: PAYLOAD (COMPLETE)
-    else Nguồn gặp lỗi
+    else Source encounters an error
         S-->>C: ERROR
-    else Client không còn cần dữ liệu
+    else Client no longer needs data
         C--xS: CANCEL
     end
 ~~~
 
-Một request-stream có các đặc điểm:
+A request-stream has these characteristics:
 
-- Một request ban đầu mở interaction.
-- Responder phát nhiều response payload theo thời gian.
-- Mỗi response được gắn với stream ID của interaction.
-- Interaction kết thúc khi responder hoàn tất, responder phát lỗi, requester hủy hoặc kết nối không còn khả dụng.
+- One initial request opens the interaction.
+- The responder emits multiple response payloads over time.
+- Each response is associated with the interaction's stream ID.
+- The interaction ends when the responder completes, the responder emits an error, the requester cancels, or the connection becomes unavailable.
 
-Trong Reactor, kiểu trả về thường là Flux<T>. Flux biểu diễn số lượng phần tử từ 0 đến N, không giới hạn trước số lượng phần tử tối đa.
+In Reactor, the return type is typically Flux<T>. Flux represents 0 to N items without predetermining a fixed maximum item count.
 
-## 2. Bốn trạng thái cần phân biệt
+## 2. Four States to Distinguish
 
-Không phải mọi Flux đều có cùng cách kết thúc. Hãy phân biệt luồng hữu hạn, luồng liên tục, luồng rỗng và publisher không phát tín hiệu.
+Not every Flux terminates the same way. Distinguish finite streams, continuous streams, empty streams, and publishers that emit no signals.
 
-| Trạng thái | Giá trị được phát | Kết thúc bình thường? | Ví dụ |
+| State | Emitted Values | Ends Normally? | Example |
 |---|---:|---|---|
-| Luồng hữu hạn | 0..N phần tử | Có, khi nguồn phát hết dữ liệu | Danh sách đơn hàng |
-| Luồng liên tục | Có thể phát vô hạn | Không tự hoàn tất nếu nguồn vẫn hoạt động | Giá realtime |
-| Luồng rỗng | Không có phần tử | Có, hoàn tất ngay | Không có sự kiện phù hợp |
-| Publisher không phát tín hiệu | Không có phần tử | Không tự hoàn tất hoặc báo lỗi | Chờ một sự kiện chưa đến |
+| Finite stream | 0..N items | Yes, when the source finishes emitting data | List of orders |
+| Continuous stream | Can emit indefinitely | Does not auto-complete while the source remains active | Real-time prices |
+| Empty stream | No items | Yes, completes immediately | No matching events |
+| Publisher emitting no signals | No items | Does not auto-complete or signal an error | Waiting for an event that has not arrived |
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Integer> finite = Flux.range(1, 5);
@@ -68,20 +68,20 @@ Flux<Long> continuous = Flux.interval(Duration.ofSeconds(1));
 Flux<String> pending = Flux.never();
 ~~~
 
-**finite** phát các số từ 1 đến 5 rồi gọi onComplete. **empty** không phát onNext nhưng gọi onComplete ngay. **continuous** phát số tăng dần theo chu kỳ và tiếp tục cho đến khi bị hủy hoặc gặp lỗi. **pending** không phát onNext, onComplete hay onError.
+**finite** emits numbers 1 through 5 and then calls onComplete. **empty** emits no onNext signals and calls onComplete immediately. **continuous** emits incrementing numbers periodically and continues until canceled or an error occurs. **pending** emits neither onNext, onComplete, nor onError.
 
-Luồng rỗng và publisher không phát tín hiệu có vẻ giống nhau vì cả hai đều chưa phát giá trị, nhưng vòng đời khác nhau hoàn toàn: luồng rỗng đã hoàn tất; publisher không phát tín hiệu vẫn đang chờ.
+An empty stream and a publisher that emits no signals may look similar because neither has emitted values yet, but their lifecycles are completely different: the empty stream has already completed; the non-emitting publisher is still waiting.
 
-## 3. Vòng đời của Flux và tín hiệu kết thúc
+## 3. Flux Lifecycle and Terminal Signals
 
-Một publisher Reactive Streams có thể phát các tín hiệu sau khi subscriber đăng ký:
+A Reactive Streams publisher can emit the following signals after a subscriber subscribes:
 
-1. onSubscribe: tạo subscription và cung cấp quyền yêu cầu dữ liệu.
-2. onNext: phát một phần tử.
-3. onComplete: kết thúc bình thường.
-4. onError: kết thúc do lỗi.
+1. onSubscribe: creates the subscription and grants the ability to request data.
+2. onNext: emits one item.
+3. onComplete: normal termination.
+4. onError: termination due to an error.
 
-onComplete và onError là các tín hiệu terminal. Một publisher chỉ được kết thúc bằng một trong hai tín hiệu này; sau đó không phát thêm onNext. Publisher cũng có thể hoàn tất mà không phát phần tử nào.
+onComplete and onError are terminal signals. A publisher may only terminate with one of these two signals; afterwards, no further onNext signals are emitted. A publisher can also complete without emitting any items.
 
 ~~~mermaid
 stateDiagram-v2
@@ -95,25 +95,25 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-**Cancel không phải onComplete.** Cancel là hành động của subscriber yêu cầu dừng việc phát dữ liệu. Publisher được thông báo hủy và nên giải phóng tài nguyên, nhưng không phát một tín hiệu onComplete ngược trở lại subscriber đã hủy.
+**Cancel is not onComplete.** Cancel is an action by the subscriber requesting to stop emitting data. The publisher is notified of cancellation and should release resources, but it does not emit an onComplete signal back to the canceled subscriber.
 
-Với request-stream, cần phân biệt:
+For request-stream, distinguish:
 
-- Server hoàn tất tự nhiên: responder gửi tín hiệu kết thúc cho requester.
-- Server gặp lỗi: responder kết thúc interaction bằng ERROR.
-- Client hủy: requester gửi CANCEL; server nhận tín hiệu hủy để dừng công việc.
-- Kết nối đóng: interaction có thể kết thúc do lỗi kết nối; đây không phải hoàn tất nghiệp vụ bình thường.
+- Server completes naturally: the responder sends the completion signal to the requester.
+- Server encounters an error: the responder ends the interaction with ERROR.
+- Client cancels: the requester sends CANCEL; the server receives the cancellation signal to stop work.
+- Connection closes: the interaction may end due to a connection error; this is not normal business completion.
 
-## 4. Thiết kế luồng hữu hạn
+## 4. Designing Finite Streams
 
-Luồng hữu hạn phù hợp khi nguồn dữ liệu có điểm kết thúc xác định. Ví dụ:
+A finite stream is suitable when the data source has a well-defined endpoint. For example:
 
-- Lấy các giao dịch trong một khoảng thời gian.
-- Trả về các thay đổi đã xảy ra từ một mốc thời gian đến hiện tại.
-- Gửi danh sách cảnh báo đang chờ xử lý.
-- Trả về kết quả tính toán theo từng phần rồi hoàn tất.
+- Fetching transactions within a time interval.
+- Returning changes that occurred from a given timestamp up to the present.
+- Sending a list of pending alerts.
+- Returning computation results in chunks and then completing.
 
-Các nguồn hữu hạn thường được tạo từ collection, truy vấn database hoặc một phép biến đổi kết thúc khi nguồn đầu vào kết thúc:
+Finite sources are typically created from collections, database queries, or transformations that end when the input source finishes:
 
 ~~~java
 Flux<OrderEvent> recentEvents(String customerId) {
@@ -122,9 +122,9 @@ Flux<OrderEvent> recentEvents(String customerId) {
 }
 ~~~
 
-Nếu repository phát hết các bản ghi phù hợp rồi hoàn tất, request-stream cũng kết thúc. Không cần tự gửi một thông điệp "đã xong" nếu giao thức và client đã nhận được tín hiệu hoàn tất của stream.
+Once the repository emits all matching records and completes, the request-stream also ends. There is no need to manually send a "done" message when the protocol and client already receive the stream completion signal.
 
-Có thể giới hạn một nguồn lớn thành một luồng hữu hạn:
+You can bound a large source into a finite stream:
 
 ~~~java
 Flux<OrderEvent> latestEvents(String customerId) {
@@ -134,11 +134,11 @@ Flux<OrderEvent> latestEvents(String customerId) {
 }
 ~~~
 
-take(100) chỉ cho downstream tối đa 100 phần tử. Khi đạt giới hạn, Flux phía requester hoàn tất và cancellation được truyền ngược upstream để dừng việc đọc thêm nếu nguồn hỗ trợ hủy.
+take(100) allows at most 100 items downstream. When the limit is reached, the requester-side Flux completes and cancellation propagates upstream to stop reading further if the source supports cancellation.
 
-### Kết hợp nhiều nguồn hữu hạn
+### Combining Multiple Finite Sources
 
-Nếu một request cần ghép các nguồn dữ liệu, hãy chọn toán tử phù hợp với điều kiện kết thúc:
+If a request needs to combine data sources, choose an operator that matches the termination condition:
 
 ~~~java
 Flux<AuditEvent> auditTrail(String aggregateId) {
@@ -149,21 +149,21 @@ Flux<AuditEvent> auditTrail(String aggregateId) {
 }
 ~~~
 
-concat đăng ký nguồn sau khi nguồn trước hoàn tất. Toàn bộ Flux hoàn tất khi tất cả nguồn được nối tiếp đã hoàn tất. Nếu một nguồn phát lỗi, chuỗi kết thúc bằng lỗi trừ khi ứng dụng xử lý lỗi đó.
+concat subscribes to the next source after the previous source completes. The entire Flux completes when all concatenated sources have completed. If one source emits an error, the sequence terminates with that error unless the application handles it.
 
-Với merge, các nguồn có thể phát xen kẽ; Flux kết quả hoàn tất khi tất cả nguồn đã hoàn tất. Chọn concat hay merge dựa trên yêu cầu về thứ tự và tính đồng thời, không chỉ dựa vào cú pháp ngắn hơn.
+With merge, sources can emit interleaved items; the resulting Flux completes when all sources have completed. Choose concat or merge based on ordering and concurrency requirements, not merely shorter syntax.
 
-## 5. Thiết kế luồng liên tục
+## 5. Designing Continuous Streams
 
-Luồng liên tục phù hợp với dữ liệu phát sinh theo thời gian và không có mốc kết thúc tự nhiên ngay khi request bắt đầu:
+Continuous streams fit data generated over time that has no natural endpoint when the request starts:
 
-- Giá cổ phiếu hoặc tỷ giá realtime.
-- Trạng thái cảm biến hoặc thiết bị.
-- Vị trí của phương tiện.
-- Thông báo trạng thái của một tiến trình đang chạy.
-- Sự kiện thay đổi của một thực thể đang được theo dõi.
+- Real-time stock prices or exchange rates.
+- Sensor or device status.
+- Vehicle locations.
+- Status notifications of a running process.
+- Change events of a monitored entity.
 
-Một nguồn có thể phát theo chu kỳ:
+A source can emit periodically:
 
 ~~~java
 Flux<Heartbeat> heartbeatStream() {
@@ -175,9 +175,9 @@ Flux<Heartbeat> heartbeatStream() {
 }
 ~~~
 
-Flux.interval tiếp tục phát cho đến khi subscription bị hủy hoặc scheduler/nguồn phát sinh lỗi. Vì vậy, request-stream dựa trên nguồn này sẽ không tự hoàn tất sau một số phần tử cố định.
+Flux.interval continues emitting until the subscription is canceled or the scheduler/source encounters an error. Therefore, a request-stream backed by this source will not auto-complete after a fixed number of items.
 
-Trong hệ thống thực tế, luồng liên tục thường cần một khóa đăng ký hoặc bộ lọc:
+In real systems, a continuous stream usually requires a subscription key or filter:
 
 ~~~java
 Flux<PriceUpdate> watchPrice(String symbol) {
@@ -190,34 +190,34 @@ Flux<PriceUpdate> watchPrice(String symbol) {
 }
 ~~~
 
-Nguồn priceFeed có thể là hot publisher kết nối với một luồng sự kiện bên ngoài. Khi không có cập nhật, nó có thể tạm thời không phát onNext nhưng vẫn giữ stream mở. Điều này không có nghĩa là stream đã hoàn tất.
+The priceFeed source may be a hot publisher connected to an external event stream. When there are no updates, it may temporarily emit no onNext signals while keeping the stream open. This does not mean the stream has completed.
 
-### Hot source và cold source
+### Hot Sources and Cold Sources
 
-Nguồn cold thường bắt đầu công việc khi có subscriber và mỗi subscriber có thể tạo một luồng thực thi riêng. Nguồn hot có thể phát sự kiện độc lập với thời điểm subscriber đăng ký; subscriber mới có thể chỉ nhận sự kiện từ thời điểm đăng ký trở đi, tùy chính sách replay của nguồn.
+A cold source typically starts work when a subscriber subscribes, and each subscriber may create its own execution flow. A hot source can emit events independently of when a subscriber subscribes; a new subscriber may only receive events from the moment it subscribes, depending on the source's replay policy.
 
-| Loại nguồn | Hành vi thường gặp | Ví dụ |
+| Source Type | Typical Behavior | Example |
 |---|---|---|
-| Cold | Mỗi subscription bắt đầu một lần thực thi | Flux.fromIterable, truy vấn reactive |
-| Hot | Sự kiện phát độc lập với subscriber | Feed giá, event bus, Sinks.Many |
-| Replayable | Có thể phát lại một phần lịch sử cho subscriber mới | Replay sink hoặc event log |
+| Cold | Each subscription starts a new execution | Flux.fromIterable, reactive queries |
+| Hot | Events emit independently of subscribers | Price feed, event bus, Sinks.Many |
+| Replayable | Can replay part of history to new subscribers | Replay sink or event log |
 
-Khi dùng hot source cho request-stream, hãy xác định subscriber mới nhận dữ liệu từ thời điểm nào. Nếu client cần không bỏ sót sự kiện, hãy thiết kế cursor/offset, replay window hoặc cơ chế snapshot kết hợp với stream sự kiện.
+When using a hot source for request-stream, determine from what point in time a new subscriber receives data. If the client must not miss events, design a cursor/offset, replay window, or snapshot mechanism combined with the event stream.
 
-## 6. Điều kiện hoàn thành của luồng
+## 6. Stream Completion Conditions
 
-Điều kiện hoàn thành phải xuất phát từ nghiệp vụ. Một số mẫu phổ biến:
+Completion conditions must come from business requirements. Some common patterns:
 
-| Điều kiện | Cách biểu diễn | Khi phù hợp |
+| Condition | Representation | When Suitable |
 |---|---|---|
-| Nguồn hết dữ liệu | Nguồn phát onComplete | Truy vấn hoặc batch hữu hạn |
-| Đạt số lượng phần tử | take(n) | Chỉ cần N sự kiện đầu tiên |
-| Hết khoảng thời gian theo dõi | take(Duration) | Theo dõi trong một cửa sổ thời gian |
-| Đạt điều kiện nghiệp vụ | takeUntil(predicate) | Dừng khi tiến trình đạt trạng thái đích |
-| Server chủ động đóng | Trả publisher đã hoàn tất | Phiên theo dõi kết thúc theo chính sách server |
-| Client không còn cần dữ liệu | Hủy subscription, truyền CANCEL | Người dùng rời màn hình hoặc bỏ thao tác |
+| Source runs out of data | Source emits onComplete | Finite query or batch |
+| Item count reached | take(n) | Only the first N events are needed |
+| Monitoring duration elapsed | take(Duration) | Monitoring within a time window |
+| Business condition met | takeUntil(predicate) | Stop when a process reaches a target state |
+| Server proactively closes | Return a completed publisher | Monitoring session ends per server policy |
+| Client no longer needs data | Cancel subscription, propagate CANCEL | User leaves the screen or aborts the action |
 
-### Hoàn tất theo số lượng
+### Completion by Count
 
 ~~~java
 Flux<PriceUpdate> firstTenUpdates(String symbol) {
@@ -226,9 +226,9 @@ Flux<PriceUpdate> firstTenUpdates(String symbol) {
 }
 ~~~
 
-Client nhận tối đa mười cập nhật. Khi nhận đủ mười phần tử, Flux phía client hoàn tất. Nếu nguồn phía server còn hoạt động, cancellation sẽ được truyền ngược để dừng đăng ký tương ứng.
+The client receives at most ten updates. Upon receiving ten items, the client-side Flux completes. If the server-side source is still active, cancellation propagates upstream to stop the corresponding subscription.
 
-### Hoàn tất theo thời gian
+### Completion by Duration
 
 ~~~java
 Flux<PriceUpdate> watchForThirtySeconds(String symbol) {
@@ -237,9 +237,9 @@ Flux<PriceUpdate> watchForThirtySeconds(String symbol) {
 }
 ~~~
 
-take(Duration) kết thúc luồng sau khoảng thời gian quy định và hủy upstream. Đây là giới hạn tổng thời gian theo dõi. Nó khác timeout(Duration), vốn thường đặt giới hạn thời gian chờ một tín hiệu tiếp theo.
+take(Duration) ends the stream after the specified duration and cancels upstream. This is a total monitoring duration limit. It differs from timeout(Duration), which typically sets a wait-time limit for the next signal.
 
-### Hoàn tất theo điều kiện nghiệp vụ
+### Completion by Business Condition
 
 ~~~java
 Flux<JobStatus> watchUntilFinished(String jobId) {
@@ -251,22 +251,22 @@ Flux<JobStatus> watchUntilFinished(String jobId) {
 }
 ~~~
 
-Khi phần tử thỏa điều kiện được phát, takeUntil vẫn phát phần tử đó rồi hoàn tất downstream và hủy upstream. Nếu muốn dừng mà không phát phần tử kết thúc, hãy chọn toán tử khác và diễn đạt rõ hợp đồng.
+When an item matching the condition is emitted, takeUntil still emits that item, then completes downstream and cancels upstream. If you want to stop without emitting the terminating item, choose another operator and make the contract explicit.
 
-### Luồng không có dữ liệu mới
+### Streams with No New Data
 
-Một stream realtime có thể không phát dữ liệu trong một khoảng thời gian nhưng vẫn còn hoạt động. Đừng tự động xem im lặng là hoàn tất. Hãy phân biệt:
+A real-time stream can go without emitting data for a period of time while still remaining active. Do not automatically treat silence as completion. Distinguish:
 
-- Không có sự kiện mới: stream vẫn mở.
-- Nguồn đã hết dữ liệu: onComplete.
-- Nguồn không thể tiếp tục: onError.
-- Client chủ động dừng: CANCEL.
+- No new events: the stream remains open.
+- Source has exhausted data: onComplete.
+- Source cannot continue: onError.
+- Client proactively stops: CANCEL.
 
-Nếu nghiệp vụ cần thông báo "không có cập nhật", có thể phát heartbeat hoặc trạng thái keep-alive ở tầng ứng dụng. RSocket KEEPALIVE frame phục vụ quản lý kết nối và không thay thế một response event nghiệp vụ trong request-stream.
+If business logic needs a "no updates" notification, you can emit an application-level heartbeat or keep-alive status. The RSocket KEEPALIVE frame serves connection management and does not replace a business response event in a request-stream.
 
-## 7. Triển khai request-stream ở phía responder
+## 7. Implementing Request-Stream on the Responder Side
 
-Spring ánh xạ route vào method @MessageMapping. Method trả về Flux<T> khi server cần phát nhiều response:
+Spring maps routes to `@MessageMapping` methods. A method returns Flux<T> when the server needs to emit multiple responses:
 
 ~~~java
 @Controller
@@ -290,9 +290,9 @@ public class PriceController {
 }
 ~~~
 
-Requester gửi một WatchPriceRequest. Responder trả về Flux<PriceUpdate>. Nếu priceFeed là nguồn liên tục, handler giữ stream mở trong khi nguồn còn hoạt động.
+The requester sends a WatchPriceRequest. The responder returns Flux<PriceUpdate>. If priceFeed is a continuous source, the handler keeps the stream open while the source stays active.
 
-Với nguồn hữu hạn, handler có thể trả trực tiếp Flux từ repository:
+For a finite source, the handler can return the Flux directly from a repository:
 
 ~~~java
 @MessageMapping("orders.events")
@@ -302,11 +302,11 @@ public Flux<OrderEvent> orderEvents(OrderEventsRequest request) {
 }
 ~~~
 
-Nguồn repository hoàn tất sau khi phát các event phù hợp. RSocket kết thúc interaction khi publisher hoàn tất.
+The repository source completes after emitting the matching events. RSocket ends the interaction when the publisher completes.
 
-### Dọn dẹp khi client hủy
+### Cleanup When the Client Cancels
 
-Nguồn realtime có thể tạo subscription vào broker, event bus hoặc tài nguyên bên ngoài. Hãy giải phóng chúng khi stream hoàn tất, gặp lỗi hoặc bị hủy:
+A real-time source may hold subscriptions to a broker, event bus, or external resource. Release them when the stream completes, errors, or is canceled:
 
 ~~~java
 @MessageMapping("prices.watch")
@@ -324,13 +324,13 @@ public Flux<PriceUpdate> watch(WatchPriceRequest request) {
 }
 ~~~
 
-doFinally được gọi khi chuỗi kết thúc bằng complete, error hoặc cancel. Dùng nó để ghi nhận vòng đời hoặc gọi cleanup phù hợp. Nếu việc đăng ký nguồn ngoài cần đóng tài nguyên, hãy dùng API tạo publisher có hỗ trợ cleanup khi cancel, chẳng hạn Flux.using hoặc Flux.usingWhen cho tài nguyên bất đồng bộ.
+doFinally is invoked when the sequence ends with complete, error, or cancel. Use it to log lifecycle events or invoke appropriate cleanup. If subscribing to an external source requires closing resources, use a publisher-creation API that supports cleanup on cancel, such as Flux.using or Flux.usingWhen for asynchronous resources.
 
-Không dùng doOnComplete làm nơi duy nhất để cleanup một stream liên tục: khi client hủy, onComplete không được phát về subscriber đã hủy. Cần xử lý cả cancellation.
+Do not use doOnComplete as the sole place for cleanup on a continuous stream: when the client cancels, onComplete is not emitted back to the canceled subscriber. Cancellation must be handled as well.
 
-## 8. Nhận request-stream bằng RSocketRequester
+## 8. Receiving Request-Stream with RSocketRequester
 
-Ở phía client, retrieveFlux yêu cầu response dưới dạng Flux:
+On the client side, retrieveFlux requests responses as a Flux:
 
 ~~~java
 Flux<PriceUpdate> updates = requester
@@ -339,7 +339,7 @@ Flux<PriceUpdate> updates = requester
     .retrieveFlux(PriceUpdate.class);
 ~~~
 
-Có thể xử lý từng phần tử khi nó đến:
+Each item can be processed as it arrives:
 
 ~~~java
 updates
@@ -356,7 +356,7 @@ updates
     .subscribe();
 ~~~
 
-Trong ứng dụng reactive, nên trả Flux từ service để caller quyết định subscription và vòng đời. Ví dụ:
+In reactive applications, it is best to return Flux from the service so the caller controls the subscription and lifecycle. For example:
 
 ~~~java
 @Service
@@ -377,16 +377,16 @@ public class PriceClient {
 }
 ~~~
 
-UI hoặc tầng gọi có thể hủy subscription khi người dùng rời màn hình. Khi đó cancellation truyền ngược đến request-stream và server có thể dừng việc phát dữ liệu cho subscriber đó.
+The UI or calling layer can cancel the subscription when the user leaves the screen. Cancellation then propagates back to the request-stream and the server can stop emitting data for that subscriber.
 
-## 9. Backpressure và demand trong request-stream
+## 9. Backpressure and Demand in Request-Stream
 
-Một stream có thể phát nhanh hơn tốc độ client xử lý. Reactive Streams dùng demand để subscriber báo trước số phần tử nó sẵn sàng nhận. RSocket hỗ trợ cơ chế này ở tầng giao thức:
+A stream may emit faster than the client can process. Reactive Streams uses demand so a subscriber signals in advance how many items it is ready to receive. RSocket supports this mechanism at the protocol layer:
 
-- REQUEST_STREAM mang số lượng response ban đầu mà requester muốn nhận, gọi là initial request N.
-- Khi requester cần thêm phần tử, nó gửi REQUEST_N với số lượng demand bổ sung.
-- Responder chỉ được phát số phần tử tương ứng với demand đã nhận.
-- Demand được cộng dồn; số lượng yêu cầu phải là số dương.
+- REQUEST_STREAM carries the initial number of responses the requester wants to receive, called initial request N.
+- When the requester needs more items, it sends REQUEST_N with an additional demand count.
+- The responder may only emit up to the number of items granted by received demand.
+- Demand is cumulative; the requested count must be positive.
 
 ~~~mermaid
 sequenceDiagram
@@ -396,7 +396,7 @@ sequenceDiagram
     S-->>C: PAYLOAD 1
     S-->>C: PAYLOAD 2
     S-->>C: PAYLOAD 3
-    Note over C: Client xử lý dữ liệu
+    Note over C: Client processes data
     C->>S: REQUEST_N (requestN = 3)
     S-->>C: PAYLOAD 4
     S-->>C: PAYLOAD 5
@@ -404,21 +404,21 @@ sequenceDiagram
     S-->>C: PAYLOAD 7
 ~~~
 
-Ở tầng ứng dụng, Spring và RSocket Java quản lý việc chuyển demand của Reactive Streams thành request N của giao thức. Thông thường, bạn làm việc với Flux và các subscriber/operator thay vì tự gửi REQUEST_N frame.
+At the application layer, Spring and RSocket Java manage translating Reactive Streams demand into protocol request N. Normally, you work with Flux and subscribers/operators rather than sending REQUEST_N frames directly.
 
-Backpressure không đồng nghĩa với việc nguồn dữ liệu luôn có thể chậm lại. Một số nguồn bên ngoài không hỗ trợ demand, chẳng hạn thiết bị phát dữ liệu liên tục hoặc broker đã đẩy sự kiện vào consumer. Khi đó ứng dụng cần quyết định cách đệm, giới hạn, bỏ hoặc gộp dữ liệu.
+Backpressure does not mean the data source can always slow down. Some external sources do not support demand, such as a device emitting data continuously or a broker pushing events to a consumer. In such cases, the application must decide how to buffer, bound, drop, or coalesce data.
 
-### Chọn chiến lược khi consumer chậm
+### Choosing a Strategy for Slow Consumers
 
-| Chiến lược | Cách xử lý | Phù hợp khi |
+| Strategy | Handling | Suitable When |
 |---|---|---|
-| Buffer có giới hạn | Lưu tạm tối đa N phần tử; xử lý chính sách khi đầy | Mỗi event đều quan trọng trong giới hạn tải |
-| Drop | Bỏ phần tử mới hoặc cũ theo chính sách | Dữ liệu có thể mất mà không làm sai nghiệp vụ |
-| Latest | Chỉ giữ giá trị mới nhất | UI chỉ cần trạng thái hiện tại |
-| Sample/throttle | Giảm tần suất phát | Telemetry hoặc cập nhật quá dày |
-| Từ chối/đóng stream | Kết thúc khi vượt ngưỡng | Không thể tiếp tục an toàn khi quá tải |
+| Bounded buffer | Temporarily stores up to N items; handles full policy | Every event matters within load limits |
+| Drop | Discards new or old items according to policy | Data can be lost without breaking business logic |
+| Latest | Keeps only the newest value | UI only needs the current state |
+| Sample/throttle | Reduces emission frequency | Telemetry or overly frequent updates |
+| Reject/close stream | Terminates when threshold is exceeded | Cannot safely continue under overload |
 
-Ví dụ giới hạn buffer:
+Example of bounding a buffer:
 
 ~~~java
 Flux<PriceUpdate> updates =
@@ -433,13 +433,13 @@ Flux<PriceUpdate> updates =
         );
 ~~~
 
-Chọn buffer có giới hạn để bộ nhớ không tăng vô hạn. Nếu dữ liệu bị drop, phải xác định ứng dụng có thể khôi phục bằng snapshot hoặc truy vấn lại hay không. Với giao dịch tài chính hoặc lệnh điều khiển, bỏ sự kiện có thể không được phép; khi đó cần cơ chế lưu bền vững hoặc dừng consumer có kiểm soát.
+Choose a bounded buffer so memory does not grow unboundedly. If data is dropped, determine whether the application can recover via a snapshot or re-query. For financial transactions or control commands, dropping events may be unacceptable; in those cases, durable storage or controlled consumer shutdown is required.
 
-Các toán tử onBackpressureBuffer, onBackpressureDrop và onBackpressureLatest thay đổi cách ứng dụng xử lý khi nguồn không tuân theo demand. Chúng không thay thế backpressure của RSocket và không tự tạo ra khả năng điều tiết cho một nguồn ngoài vốn không thể tạm dừng.
+The operators onBackpressureBuffer, onBackpressureDrop, and onBackpressureLatest change how the application behaves when a source does not honor demand. They do not replace RSocket backpressure and cannot create throttling capability for an external source that cannot pause.
 
-## 10. Timeout, im lặng và heartbeat
+## 10. Timeouts, Silence, and Heartbeats
 
-Đối với stream liên tục, timeout cần được hiểu chính xác. Reactor timeout(Duration) thường giới hạn khoảng thời gian chờ tín hiệu tiếp theo. Nếu stream phát đều đặn, timer được làm mới theo từng tín hiệu; nếu không có dữ liệu trong khoảng quy định, chuỗi kết thúc bằng TimeoutException.
+For continuous streams, timeouts must be understood accurately. Reactor timeout(Duration) typically limits the wait time for the next signal. If the stream emits steadily, the timer resets on each signal; if no data arrives within the specified interval, the sequence terminates with TimeoutException.
 
 ~~~java
 Flux<PriceUpdate> watch(String symbol) {
@@ -451,9 +451,9 @@ Flux<PriceUpdate> watch(String symbol) {
 }
 ~~~
 
-Ví dụ này phù hợp khi nghiệp vụ kỳ vọng có ít nhất một cập nhật trong mỗi khoảng 15 giây. Nếu thị trường có thể không thay đổi lâu hơn, timeout như vậy có thể gây ngắt stream dù kết nối vẫn khỏe. Khi đó hãy dùng heartbeat ứng dụng hoặc một chính sách timeout phù hợp với tần suất sự kiện.
+This example fits when business logic expects at least one update every 15 seconds. If the market can remain unchanged for longer, such a timeout can disconnect the stream even when the connection is healthy. In that case, use an application heartbeat or a timeout policy tailored to event frequency.
 
-Timeout theo khoảng thời gian chờ tín hiệu khác với giới hạn tổng thời gian theo dõi:
+Timeout on signal wait intervals differs from limiting total monitoring time:
 
 ~~~java
 Flux<PriceUpdate> watchForOneMinute(String symbol) {
@@ -465,13 +465,13 @@ Flux<PriceUpdate> watchForOneMinute(String symbol) {
 }
 ~~~
 
-take(Duration) kết thúc downstream sau một phút dù các event vẫn tiếp tục đến. timeout(Duration) kết thúc khi không nhận được tín hiệu tiếp theo đủ lâu.
+take(Duration) terminates downstream after one minute even if events continue arriving. timeout(Duration) terminates when the next signal does not arrive for too long.
 
-RSocket KEEPALIVE dùng để phát hiện trạng thái kết nối ở tầng giao thức. Nó không nhất thiết tạo ra onNext trong Flux nghiệp vụ. Vì thế, một stream không có event không đồng nghĩa kết nối đã chết; cần phân biệt timeout của event với keepalive/connection liveness.
+RSocket KEEPALIVE is used to detect connection status at the protocol layer. It does not necessarily produce an onNext in a business Flux. Therefore, a stream with no events does not mean the connection is dead; distinguish event timeouts from keepalive/connection liveness.
 
-## 11. Lỗi và phục hồi stream
+## 11. Stream Errors and Recovery
 
-Nếu publisher phát onError, stream kết thúc. Không có response event tiếp theo trên cùng interaction sau lỗi terminal đó. Client có thể xử lý lỗi, chuyển sang nguồn dự phòng hoặc tạo một subscription mới tùy hợp đồng:
+If the publisher emits onError, the stream ends. No further response events occur on the same interaction after that terminal error. The client can handle the error, switch to a fallback source, or create a new subscription depending on the contract:
 
 ~~~java
 Flux<PriceUpdate> watch(String symbol) {
@@ -483,9 +483,9 @@ Flux<PriceUpdate> watch(String symbol) {
 }
 ~~~
 
-Nếu lỗi xảy ra ở một nguồn liên tục, cần xác định việc fallback có giữ được thứ tự, độ mới và tính đầy đủ của dữ liệu không. Hai feed có thể có offset hoặc thời gian cập nhật khác nhau.
+If an error occurs on a continuous source, verify whether falling back preserves ordering, freshness, and completeness of the data. Two feeds may have different offsets or update times.
 
-Có thể retry stream khi lỗi được xác định là tạm thời:
+You can retry a stream when an error is identified as transient:
 
 ~~~java
 Flux<PriceUpdate> watch(String symbol) {
@@ -500,15 +500,15 @@ Flux<PriceUpdate> watch(String symbol) {
 }
 ~~~
 
-Retry tạo subscription mới. Nó không tự khôi phục chính xác vị trí trong luồng cũ. Nếu stream chứa event có thể bị phát lại, client có thể nhận trùng hoặc bỏ sót event trong khoảng ngắt. Với event quan trọng, hãy truyền cursor/offset, sequence number hoặc timestamp có quy tắc rõ ràng; server cần hỗ trợ tiếp tục từ vị trí đó và client cần xử lý trùng lặp.
+Retry creates a new subscription. It does not automatically restore the exact position in the previous stream. If the stream contains replayable events, the client may receive duplicates or miss events during the outage. For critical events, pass a cursor/offset, sequence number, or timestamp with clear rules; the server must support resuming from that position and the client must handle duplicates.
 
-Với stream realtime, phục hồi kết nối ở tầng RSocket và phục hồi vị trí nghiệp vụ là hai vấn đề riêng. Resumption có thể hỗ trợ tiếp tục session theo khả năng của triển khai, nhưng không thay thế thiết kế replay/cursor của nguồn dữ liệu ứng dụng.
+For real-time streams, connection-level recovery in RSocket and business-position recovery are two separate concerns. Resumption can help continue a session depending on implementation capabilities, but it does not replace replay/cursor design in the application's data source.
 
-## 12. Kiểm thử luồng hữu hạn và liên tục
+## 12. Testing Finite and Continuous Streams
 
-StepVerifier giúp kiểm tra các tín hiệu phát ra và điều kiện kết thúc.
+StepVerifier helps verify emitted signals and termination conditions.
 
-### Luồng hữu hạn hoàn tất
+### Finite Stream Completes
 
 ~~~java
 @Test
@@ -521,7 +521,7 @@ void finiteStreamEmitsValuesAndCompletes() {
 }
 ~~~
 
-### Luồng rỗng hoàn tất ngay
+### Empty Stream Completes Immediately
 
 ~~~java
 @Test
@@ -531,9 +531,9 @@ void emptyStreamCompletesWithoutValues() {
 }
 ~~~
 
-### Luồng liên tục được kiểm tra bằng giới hạn
+### Testing Continuous Streams with Limits
 
-Không nên chờ một Flux.interval vô hạn hoàn tất tự nhiên trong test. Dùng take để tạo một phần kiểm tra hữu hạn:
+Do not wait for an infinite Flux.interval to complete naturally in a test. Use take to create a finite testable portion:
 
 ~~~java
 @Test
@@ -547,9 +547,9 @@ void continuousSourceCanBeCancelledAfterThreeValues() {
 }
 ~~~
 
-Với scheduler ảo, hãy tạo publisher bên trong Supplier truyền cho withVirtualTime để timer dùng virtual scheduler do StepVerifier cài đặt.
+With a virtual scheduler, create the publisher inside the Supplier passed to withVirtualTime so timers use the virtual scheduler installed by StepVerifier.
 
-### Kiểm tra cancellation
+### Testing Cancellation
 
 ~~~java
 @Test
@@ -568,9 +568,9 @@ void cancellationReachesSource() {
 }
 ~~~
 
-Kiểm tra cancellation đặc biệt quan trọng với stream liên tục vì nó xác nhận server hoặc publisher có cơ hội dừng nguồn và giải phóng tài nguyên khi client rời đi.
+Testing cancellation is especially important for continuous streams because it confirms the server or publisher has an opportunity to stop the source and release resources when the client leaves.
 
-### Kiểm tra lỗi
+### Testing Errors
 
 ~~~java
 @Test
@@ -587,51 +587,50 @@ void streamTerminatesOnError() {
 }
 ~~~
 
-Kiểm thử tích hợp requester/responder nên bao gồm cả transport thực tế, metadata route, serialization, nhiều subscriber, client hủy stream, nguồn phát lỗi và hành vi khi consumer chậm.
+Requester/responder integration tests should also cover the actual transport, route metadata, serialization, multiple subscribers, client-initiated cancellation, source errors, and slow-consumer behavior.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Stream giữ kết nối mãi dù dữ liệu đã hết | Nguồn không phát onComplete | Chọn nguồn hữu hạn hoặc thêm điều kiện kết thúc |
-| Stream kết thúc quá sớm | Dùng take, timeout hoặc filter sai | Kiểm tra điều kiện giới hạn và tần suất event |
-| Không có event nhưng client cho rằng lỗi | Nhầm im lặng với completion hoặc connection failure | Xác định rõ chính sách idle và heartbeat |
-| Server vẫn làm việc sau khi client rời màn hình | Nguồn không phản ứng với cancel hoặc cleanup thiếu | Dùng doFinally/using và kiểm thử CANCEL |
-| Bộ nhớ tăng khi client chậm | Buffer không giới hạn hoặc nguồn không hỗ trợ demand | Giới hạn buffer và chọn drop/latest/persist |
-| Event bị trùng sau retry | Subscription mới phát lại dữ liệu cũ | Dùng sequence, cursor và deduplication |
-| Client không nhận đủ event | Buffer overflow, drop hoặc reconnect không có replay | Chọn chính sách dữ liệu và cơ chế phục hồi rõ ràng |
-| Timeout liên tục trên feed ít cập nhật | Timeout được đặt ngắn hơn khoảng im lặng hợp lệ | Điều chỉnh timeout hoặc phát heartbeat ứng dụng |
+| Stream holds connection forever even after data ends | Source never emits onComplete | Choose a finite source or add a termination condition |
+| Stream ends too early | Incorrect use of take, timeout, or filter | Check bounding conditions and event frequency |
+| No events, yet client treats it as an error | Confusing silence with completion or connection failure | Clearly define idle and heartbeat policies |
+| Server keeps working after client leaves the screen | Source does not react to cancel or cleanup is missing | Use doFinally/using and test CANCEL |
+| Memory grows when client is slow | Unbounded buffer or source ignores demand | Bound buffers and choose drop/latest/persist |
+| Duplicate events after retry | New subscription replays old data | Use sequence numbers, cursors, and deduplication |
+| Client misses events | Buffer overflow, drop, or reconnect without replay | Choose clear data policies and recovery mechanisms |
+| Frequent timeouts on low-activity feeds | Timeout is shorter than valid silent intervals | Adjust timeout or emit application heartbeats |
 
-## 14. Quy trình chọn điều kiện hoàn thành
+## 14. Process for Choosing Completion Conditions
 
-Khi thiết kế request-stream, hãy trả lời các câu hỏi sau:
+When designing a request-stream, answer the following questions:
 
-1. Nguồn có điểm kết thúc tự nhiên không? Nếu có, dùng publisher hữu hạn và để onComplete kết thúc stream.
-2. Nếu là feed liên tục, ai quyết định dừng: server, client hay một điều kiện nghiệp vụ?
-3. Khi client không còn cần dữ liệu, cancellation có dừng subscription và giải phóng tài nguyên không?
-4. Nếu không có event trong một khoảng thời gian, đó là bình thường hay là lỗi cần timeout?
-5. Consumer chậm thì dữ liệu được buffer, drop, gộp hay stream bị đóng?
-6. Khi lỗi hoặc mất kết nối, client bắt đầu lại từ đâu? Có cursor, sequence hoặc replay không?
-7. Test đã xác nhận completion, error, cancellation và backpressure chưa?
+1. Does the source have a natural endpoint? If so, use a finite publisher and let onComplete end the stream.
+2. If it is a continuous feed, who decides when to stop: the server, the client, or a business condition?
+3. When the client no longer needs data, does cancellation stop the subscription and release resources?
+4. If no events arrive for a period of time, is that normal or an error requiring a timeout?
+5. If a consumer is slow, should data be buffered, dropped, coalesced, or should the stream be closed?
+6. On error or connection loss, where does the client resume? Is there a cursor, sequence, or replay?
+7. Do tests verify completion, error, cancellation, and backpressure?
 
-Luồng hữu hạn nên kết thúc khi nguồn hoàn tất hoặc đạt giới hạn đã định. Luồng liên tục cần có chính sách vòng đời rõ ràng, thường kết thúc do client hủy, server đóng theo điều kiện nghiệp vụ hoặc lỗi. Phân biệt các tín hiệu này giúp RSocket stream hoạt động ổn định và tránh giữ tài nguyên vô thời hạn.
+Finite streams should end when the source completes or reaches a defined limit. Continuous streams need a clear lifecycle policy, typically ending via client cancellation, server-side closure on a business condition, or an error. Distinguishing these signals keeps RSocket streams stable and prevents holding resources indefinitely.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Request-stream gửi một request và nhận không hoặc nhiều response payload.
-- Flux có thể hữu hạn hoặc liên tục; kiểu Flux tự nó không nói trước khi nào stream kết thúc.
-- onComplete là hoàn tất bình thường; onError là kết thúc do lỗi; cancel là yêu cầu dừng từ subscriber.
-- Nguồn liên tục cần điều kiện kết thúc hoặc cơ chế hủy rõ ràng.
-- RSocket dùng demand/request N để điều tiết số response được phát.
-- Timeout giới hạn khoảng chờ tín hiệu; take(Duration) giới hạn tổng thời gian theo dõi.
-- Retry tạo subscription mới; muốn tiếp tục đúng vị trí cần cursor/offset và xử lý trùng lặp.
-- Luôn kiểm thử completion, error, cancellation và hành vi khi consumer chậm.
+- Request-stream sends one request and receives zero or more response payloads.
+- A Flux can be finite or continuous; the Flux type itself does not indicate in advance when a stream ends.
+- onComplete is normal completion; onError is error termination; cancel is a stop request from the subscriber.
+- Continuous sources need explicit termination conditions or cancellation handling.
+- RSocket uses demand/request N to regulate the number of emitted responses.
+- Timeout limits the wait between signals; take(Duration) limits total monitoring duration.
+- Retry creates a new subscription; resuming from the exact position requires a cursor/offset and duplicate handling.
+- Always test completion, errors, cancellation, and slow-consumer behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [RSocket Protocol: Request-Stream](https://github.com/rsocket/rsocket/blob/master/Protocol.md)
 - [Spring Framework: RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/)
 - [Reactive Streams Specification](https://github.com/reactive-streams/reactive-streams-jvm)
-

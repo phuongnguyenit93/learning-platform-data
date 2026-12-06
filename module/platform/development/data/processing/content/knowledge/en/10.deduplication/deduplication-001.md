@@ -1,48 +1,48 @@
-# Định nghĩa hai bản ghi trùng theo dữ liệu hoặc theo nghiệp vụ
+# Defining Two Records as Duplicates by Data or by Business Semantics
 
-> **Khử trùng lặp · DATA_PROCESSING** — “Hai bản ghi trùng nhau” là một phát biểu **chưa đủ rõ** để thiết kế pipeline. Trùng **dữ liệu thô**, trùng **dữ liệu sau chuẩn hóa**, trùng **thông điệp được gửi lại** và trùng **thực thể nghiệp vụ** là các quan hệ khác nhau. Xác định sai loại trùng có thể làm doanh thu bị cộng hai lần, bỏ mất giao dịch hợp lệ hoặc chọn nhầm phiên bản của đơn hàng. Bài học này xây dựng hợp đồng khử trùng phù hợp với Java Collections và Stream API, rồi liên hệ đến batch, streaming, xử lý phân tán, state, cửa sổ thời gian, backpressure, lỗi và kiểm chứng kết quả.
+> **Deduplication · DATA_PROCESSING** — “Two duplicate records” is a statement **not clear enough** to design a pipeline. **Raw data** duplicates, **post-normalization** duplicates, **redelivered message** duplicates, and **business entity** duplicates are different relationships. Misidentifying the duplicate type can double-count revenue, drop valid transactions, or pick the wrong version of an order. This lesson builds a deduplication contract suited for Java Collections and the Stream API, then connects it to batch, streaming, distributed processing, state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **trùng nguyên văn**, **trùng theo giá trị đã chuẩn hóa**, **trùng theo khóa nghiệp vụ**, **trùng thông điệp** và **bản cập nhật hợp lệ**.
-2. Quy định **miền so sánh**, **khóa định danh**, **phạm vi thời gian/snapshot**, **cách xử lý `null`**, **xung đột** và **chính sách chọn hoặc cách ly**.
-3. Hiểu vì sao `distinct()`, `Set`, `Map.putIfAbsent` và `Collectors.toMap` cho kết quả khác nhau khi tiêu chí bằng nhau khác nhau.
-4. Xây dựng pipeline Java 17 chuẩn hóa → xác minh → chống lặp sự kiện → chống lặp phiên bản nghiệp vụ → chọn phiên bản hiện hành → lọc, join và tổng hợp.
-5. Đối soát số bản ghi trước/sau từng bước để biết những bản ghi bị loại là **lặp thực sự**, **xung đột**, **cập nhật**, hay **không đạt điều kiện báo cáo**.
-6. Thiết kế chính sách idempotency, state và thời gian lưu phù hợp cho batch, streaming và hệ thống xử lý phân tán.
+1. Distinguish **exact literal duplicates**, **duplicates by normalized value**, **duplicates by business key**, **message duplicates**, and **valid updates**.
+2. Specify the **comparison domain**, **identifying key**, **time/snapshot scope**, **`null` handling**, **conflicts**, and **selection or quarantine policy**.
+3. Understand why `distinct()`, `Set`, `Map.putIfAbsent`, and `Collectors.toMap` produce different results when equality criteria differ.
+4. Build a Java 17 pipeline: normalize → validate → deduplicate events → deduplicate business versions → select current version → filter, join, and aggregate.
+5. Reconcile record counts before/after each step to know whether dropped records were **true repeats**, **conflicts**, **updates**, or **records failing reporting criteria**.
+6. Design idempotency, state, and retention policies suitable for batch, streaming, and distributed processing systems.
 
-## 2. “Trùng” là một quan hệ phải định nghĩa trên tập dữ liệu
+## 2. “Duplicate” Is a Relationship That Must Be Defined on the Dataset
 
-Hãy tưởng tượng dữ liệu từ hệ thống đơn hàng:
+Imagine data from an order system:
 
-| Dòng nguồn | eventId | orderId | version | amount | Ý nghĩa giả định |
+| Source Row | eventId | orderId | version | amount | Assumed Meaning |
 |---:|---|---|---:|---:|---|
-| 1 | E01 | O01 | 1 | 100000 | Trạng thái đơn ở phiên bản 1 |
-| 2 | E01 | O01 | 1 | 100000 | **Phát lại đúng sự kiện E01** |
-| 3 | E02 | `" o01 "` | 1 | 100000.00 | Sự kiện ID khác nhưng cùng phiên bản nghiệp vụ sau chuẩn hóa |
-| 4 | E03 | O01 | 2 | 120000 | **Phiên bản mới** của đơn O01 |
-| 5 | E04 | O02 | 1 | 90000 | Bản ghi đầu của phiên bản O02/v1 |
-| 6 | E05 | O02 | 1 | 95000 | **Xung đột**: cùng phiên bản nhưng tiền khác |
+| 1 | E01 | O01 | 1 | 100000 | Order state at version 1 |
+| 2 | E01 | O01 | 1 | 100000 | **Exact redelivery of event E01** |
+| 3 | E02 | `" o01 "` | 1 | 100000.00 | Different event ID, but same business version after normalization |
+| 4 | E03 | O01 | 2 | 120000 | **New version** of order O01 |
+| 5 | E04 | O02 | 1 | 90000 | First record of version O02/v1 |
+| 6 | E05 | O02 | 1 | 95000 | **Conflict**: same version but different amount |
 
-Không nên gộp cả sáu dòng theo `orderId`. Làm vậy sẽ bỏ phiên bản `O01/v2` hợp lệ và che giấu việc `O02/v1` có số tiền mâu thuẫn. Đồng thời, chỉ gọi `distinct()` trên toàn bộ đối tượng chưa chắc loại được dòng 3, bởi `eventId` của nó khác dòng 1.
+You should not collapse all six rows by `orderId`. Doing so would drop the valid `O01/v2` version and hide the fact that `O02/v1` has conflicting amounts. Meanwhile, simply calling `distinct()` across the whole object may fail to remove row 3, because its `eventId` differs from row 1.
 
-**Quy tắc trùng luôn gắn với câu hỏi nghiệp vụ**:
+**Deduplication rules are always tied to the business question**:
 
-- Đang muốn đếm **số thông điệp được phát**? Dòng 1 và 2 có thể vẫn cần được ghi nhận là hai lần nhận.
-- Đang muốn xử lý mỗi **sự kiện** đúng một lần? Dòng 2 là bản sao theo `eventId`.
-- Đang muốn lưu mỗi **phiên bản đơn hàng** một lần? Dòng 3 có thể là bản gửi lặp của `(orderId=O01, version=1)`.
-- Đang muốn tính **trạng thái hiện hành của đơn**? `O01/v2` là trạng thái mới nhất; `O01/v1` là lịch sử, không phải dữ liệu cần xóa mù quáng.
-- Đang muốn điều tra dữ liệu sai? Dòng 5 và 6 có cùng khóa phiên bản nhưng tiền khác; **không nên gọi chúng là hai bản sao y hệt**.
+- Trying to count the **number of messages emitted**? Rows 1 and 2 may still need to be recorded as two deliveries.
+- Trying to process each **event** exactly once? Row 2 is a duplicate by `eventId`.
+- Trying to store each **order version** once? Row 3 may be a redelivery of `(orderId=O01, version=1)`.
+- Trying to compute the **current state of an order**? `O01/v2` is the latest state; `O01/v1` is history, not data to be blindly deleted.
+- Trying to investigate bad data? Rows 5 and 6 share the same version key but differ in amount; **they should not be called two identical duplicates**.
 
-Nói ngắn gọn: **không có một khái niệm trùng lặp phổ quát cho mọi pipeline**.
+In short: **there is no universal concept of duplication for every pipeline**.
 
-## 3. Các mức độ so sánh hai bản ghi
+## 3. Levels of Comparing Two Records
 
-### 3.1. Trùng byte hoặc trùng nguyên văn
+### 3.1. Byte-Level or Literal Duplicates
 
-Hai payload trùng nguyên văn nếu chúng có cùng dãy byte (khi nói về byte), hoặc cùng chuỗi ký tự đã nhận theo một quy ước so sánh cụ thể. Ví dụ:
+Two payloads are literal duplicates if they have the same byte sequence (when speaking of bytes), or the same received character string under a specific comparison convention. For example:
 
 ```text
 A = {"id":"O01","amount":"100000"}
@@ -50,13 +50,13 @@ B = {"id":"O01","amount":"100000"}
 C = {"amount":"100000","id":"O01"}
 ```
 
-`A` và `B` giống chuỗi nguyên văn; `C` có cùng cặp khóa–giá trị nhưng thứ tự thuộc tính JSON khác. Vì vậy, **so sánh byte** có thể coi `A != C` dù về mặt dữ liệu JSON object, chúng biểu đạt tương tự trong điều kiện các trường có cùng ý nghĩa.
+`A` and `B` have identical literal strings; `C` has the same key–value pairs but a different JSON property order. Therefore, **byte comparison** may treat `A != C` even though as JSON objects they express the same thing provided the fields carry the same meaning.
 
-Trùng byte hữu ích khi kiểm tra truyền lại một payload nguyên dạng, kiểm tra hash của file hoặc so sánh chữ ký. Nhưng nó **không đủ** khi nguồn có khác biệt vô hại về khoảng trắng, thứ tự trường, định dạng số và cách mã hóa.
+Byte-level duplicates are useful when checking literal payload retransmission, file hashes, or signature comparisons. However, they are **insufficient** when sources have harmless differences in whitespace, field order, number formatting, and encoding.
 
-### 3.2. Trùng toàn bộ thuộc tính đã parse
+### 3.2. Duplicates Across All Parsed Attributes
 
-Sau khi parse thành đối tượng Java, ta có thể so sánh theo các thành phần dữ liệu:
+After parsing into Java objects, we can compare by data components:
 
 ```java
 record Payment(String eventId, String orderId,
@@ -70,107 +70,107 @@ Payment b = new Payment("E01", "O01",
 boolean same = a.equals(b); // true
 ```
 
-Java `record` tạo `equals/hashCode` dựa trên **toàn bộ thành phần** của record. Điều này tiện dụng, nhưng cần cẩn thận:
+A Java `record` generates `equals/hashCode` based on **all components** of the record. This is convenient, but requires caution:
 
-- Nếu `eventId` khác, `a.equals(b)` trả `false` dù cùng phiên bản nghiệp vụ.
-- `BigDecimal.equals` còn xét `scale`: `100000.0` và `100000.00` không nhất thiết bằng nhau theo `equals`, dù `compareTo` cho biết chúng bằng nhau về số học.
-- Nếu record chứa `List`, `Map` hoặc các object mutable, cách so sánh và độ ổn định phụ thuộc cấu trúc phần tử; việc đối tượng bị sửa sau khi đưa vào `HashSet` có thể làm sai khả năng tra cứu.
-- Hai bản ghi cùng nội dung nhưng khác `receivedAt` hoặc metadata vận chuyển có thể không `equals`; metadata nào được so sánh phải do hợp đồng quy định.
+- If `eventId` differs, `a.equals(b)` returns `false` even for the same business version.
+- `BigDecimal.equals` also checks `scale`: `100000.0` and `100000.00` are not necessarily equal under `equals`, even though `compareTo` says they are numerically equal.
+- If a record contains `List`, `Map`, or mutable objects, comparison semantics and stability depend on element structure; mutating an object after inserting it into a `HashSet` can break lookup.
+- Two records with the same content but different `receivedAt` or transport metadata may not be `equals`; which metadata are compared must be specified by contract.
 
-Tức là “trùng toàn bộ record” vẫn đòi hỏi xác định **record gồm những trường nào và các kiểu so sánh ra sao**.
+That means “full-record duplicate” still requires specifying **which fields the record comprises and how types are compared**.
 
-### 3.3. Trùng sau chuẩn hóa (*canonical equivalence*)
+### 3.3. Duplicates After Normalization (*Canonical Equivalence*)
 
-Ta có thể chuẩn hóa các trường được phép, chẳng hạn:
+We can normalize permitted fields, for example:
 
 ```text
 orderId: " o01 "   → "O01"
 status:  " paid "  → "PAID"
-amount:  "100000.00" → BigDecimal có giá trị số học 100000
+amount:  "100000.00" → BigDecimal with numeric value 100000
 ```
 
-Sau chuẩn hóa, hai bản ghi khác chuỗi nguồn có thể cùng giá trị nghiệp vụ. Đây có thể là điều mong muốn, nhưng phải công bố chính xác quy tắc:
+After normalization, two records with different source strings may share the same business value. This may be desirable, but the exact rules must be published:
 
-- ID có phân biệt chữ hoa/thường trong hệ thống nguồn không?
-- `trim`/`strip` có làm gộp nhầm các ID khác nhau không?
-- Đồng tiền và đơn vị giá trị có thống nhất không? `100 USD` **không trùng giá trị tiền** với `100 VND`.
-- Timestamps có được chuyển về `Instant` cùng độ chính xác không?
-- `null`, trường vắng mặt, chuỗi rỗng có được coi là giống nhau không?
-- Có chấp nhận hai bản ghi `amount` bằng nhau về số học nhưng khác cách viết không?
+- Are IDs case-sensitive in the source system?
+- Could `trim`/`strip` accidentally merge distinct IDs?
+- Are currency and value units consistent? `100 USD` **does not duplicate the monetary value** of `100 VND`.
+- Are timestamps converted to `Instant` at the same precision?
+- Are `null`, absent fields, and empty strings treated as equivalent?
+- Are two records with numerically equal `amount` values but different representations accepted?
 
-Hợp đồng chuẩn hóa là **một phần của hợp đồng khử trùng**. Khi đổi thuật toán chuẩn hóa, kết quả trùng lặp có thể thay đổi, vì vậy nên gắn phiên bản cho quy tắc.
+The normalization contract is **part of the deduplication contract**. When the normalization algorithm changes, duplicate outcomes can change, so rules should be versioned.
 
-### 3.4. Trùng theo khóa nghiệp vụ
+### 3.4. Duplicates by Business Key
 
-Thông thường doanh nghiệp định nghĩa một **business key**:
+Businesses typically define a **business key**:
 
-| Loại dữ liệu | Khóa gợi ý | Phạm vi duy nhất cần công bố |
+| Data Type | Suggested Key | Uniqueness Scope to Publish |
 |---|---|---|
-| Thực thể đơn hàng hiện hành | `(sourceSystem, orderId)` | Một trạng thái hiện hành cho mỗi đơn trong nguồn |
-| Phiên bản đơn hàng | `(sourceSystem, orderId, version)` | Một payload được chấp nhận cho một phiên bản |
-| Thông điệp sự kiện | `(sourceSystem, eventId)` | Một sự kiện logic có thể được giao nhiều lần |
-| Dòng sản phẩm | `(orderId, lineId)` | `lineId` có thể chỉ duy nhất trong từng đơn |
-| Giao dịch kế toán | `(ledgerId, transactionId)` | Hai bút toán khác ID có thể đều hợp lệ dù cùng số tiền |
-| Báo cáo tổng hợp | `(snapshotId, businessDate, region)` | Một nhóm cho mỗi ảnh chụp và khóa báo cáo |
+| Current order entity | `(sourceSystem, orderId)` | One current state per order within the source |
+| Order version | `(sourceSystem, orderId, version)` | One accepted payload per version |
+| Event message | `(sourceSystem, eventId)` | One logical event that may be delivered multiple times |
+| Line item | `(orderId, lineId)` | `lineId` may be unique only within each order |
+| Accounting transaction | `(ledgerId, transactionId)` | Two entries with different IDs may both be valid even with the same amount |
+| Aggregate report | `(snapshotId, businessDate, region)` | One group per snapshot and reporting key |
 
-Đây là **ví dụ**, không phải khóa bắt buộc cho mọi sản phẩm. Nếu đơn hàng có thể dùng chung `orderId` giữa hai nguồn, khóa chỉ gồm `orderId` là không đủ; nếu nguồn không có `version`, cần thiết kế cơ chế xác định lần cập nhật riêng.
+These are **examples**, not mandatory keys for every product. If orders can share `orderId` across two sources, a key with only `orderId` is insufficient; if a source lacks `version`, a dedicated mechanism must be designed to determine updates.
 
-### 3.5. Gần giống nhau không tự động là bản trùng
+### 3.5. Near Similarity Is Not Automatically a Duplicate
 
-Hai tên người, địa chỉ hoặc tiêu đề gần giống nhau có thể thuộc cùng thực thể, nhưng cũng có thể chỉ là **hai thực thể khác nhau**. `Levenshtein distance`, token similarity hoặc thuật toán fuzzy matching cho điểm tương đồng, **không phải bằng chứng xác định** để xóa một bản ghi.
+Two similar person names, addresses, or titles may belong to the same entity, or they may simply be **two distinct entities**. `Levenshtein distance`, token similarity, or fuzzy matching algorithms produce a similarity score, **not definitive proof** to delete a record.
 
-Nếu dùng gần trùng để hợp nhất thực thể (*entity resolution*), cần có ngưỡng, phương án kiểm tra thủ công, xử lý cặp nhập nhằng và lưu nguồn quyết định. Đối với tiền hoặc đơn hàng, việc tự động hợp nhất chỉ vì số tiền/ngày giống nhau đặc biệt nguy hiểm: hai khách hoàn toàn có thể mua cùng sản phẩm với cùng giá.
+If using near-duplication for *entity resolution*, you need thresholds, manual review workflows, handling for ambiguous pairs, and provenance for the decision. For money or orders, automatically merging solely because amount/date match is especially dangerous: two customers can easily buy the same product at the same price.
 
-## 4. Phân biệt gửi lại, bản cập nhật và xung đột
+## 4. Distinguishing Redeliveries, Updates, and Conflicts
 
-Bộ phân loại có thể dùng hai cấp ID: **`eventId`** cho thông điệp, sau đó **`(orderId,version)`** cho trạng thái nghiệp vụ.
+A classifier can use two ID levels: **`eventId`** for the message, then **`(orderId,version)`** for business state.
 
 ```mermaid
 flowchart TB
-    R["Bản ghi nhận từ nguồn"] --> N["Parse + chuẩn hóa + validate"]
-    N --> E{"eventId đã thấy?"}
-    E -->|"Có, cùng nội dung"| ED["Ghi nhận bản gửi lại"]
-    E -->|"Có, nội dung khác"| EC["Xung đột eventId: chặn/cách ly"]
-    E -->|"Chưa"| B{"Khóa (orderId, version) đã thấy?"}
-    B -->|"Chưa"| A["Chấp nhận phiên bản"]
-    B -->|"Có, cùng payload nghiệp vụ"| BD["Ghi nhận bản gửi lại theo nghiệp vụ"]
-    B -->|"Có, payload khác"| BC["Cách ly phiên bản xung đột"]
-    A --> L["Xác định phiên bản hiện hành theo từng đơn"]
-    L --> F["Lọc → join → nhóm → tổng hợp"]
+    R["Record received from source"] --> N["Parse + normalize + validate"]
+    N --> E{"eventId seen?"}
+    E -->|"Yes, same content"| ED["Record redelivery"]
+    E -->|"Yes, different content"| EC["eventId conflict: block/quarantine"]
+    E -->|"No"| B{"Key (orderId, version) seen?"}
+    B -->|"No"| A["Accept version"]
+    B -->|"Yes, same business payload"| BD["Record business redelivery"]
+    B -->|"Yes, different payload"| BC["Quarantine conflicting version"]
+    A --> L["Determine current version per order"]
+    L --> F["Filter → join → group → aggregate"]
 ```
 
-| Tình huống | So sánh | Hành động minh họa |
+| Scenario | Comparison | Illustrative Action |
 |---|---|---|
-| Cùng `eventId`, nội dung giống nhau | Trùng sự kiện | Chỉ xử lý nghiệp vụ một lần, tăng bộ đếm giao lại |
-| Cùng `eventId`, nội dung khác nhau | ID xung đột | Dừng công bố hoặc cách ly để điều tra |
-| `eventId` khác, cùng `(orderId,version)` và cùng nội dung nghiệp vụ | Trùng phiên bản nghiệp vụ | Giữ một phiên bản, ghi nhận bản gửi lặp |
-| `eventId` khác, cùng `(orderId,version)` nhưng khác nội dung | Phiên bản xung đột | **Không chọn tùy tiện**; cách ly/giữ để giải quyết |
-| Cùng `orderId`, `version` khác và diễn tiến hợp lệ | **Bản cập nhật**, không phải trùng | Giữ lịch sử; chọn trạng thái hiện hành theo version |
-| Khác `orderId`, cùng số tiền/ngày/khách | Hai đơn có thể hợp lệ | Không gộp chỉ vì nội dung giống |
-| Cùng `orderId`, có bản `PAID` và sau đó `REFUNDED` | Thay đổi nghiệp vụ | Tính trạng thái/ledger theo hợp đồng, không `distinct` mù quáng |
+| Same `eventId`, identical content | Event duplicate | Process business effect once, increment redelivery counter |
+| Same `eventId`, different content | Conflicting ID | Halt publishing or quarantine for investigation |
+| Different `eventId`, same `(orderId,version)` and same business content | Business version duplicate | Keep one version, record redelivery |
+| Different `eventId`, same `(orderId,version)` but different content | Conflicting version | **Do not pick arbitrarily**; quarantine/hold for resolution |
+| Same `orderId`, different `version` and valid progression | **Update**, not duplicate | Keep history; select current state by version |
+| Different `orderId`, same amount/date/customer | Two potentially valid orders | Do not merge solely due to identical content |
+| Same `orderId`, has `PAID` then `REFUNDED` | Business state change | Compute state/ledger per contract, do not blindly `distinct` |
 
-**Quy tắc chọn bản ghi khi xung đột là quyết định nghiệp vụ.** “Bản đầu tiên thắng” dễ viết bằng `putIfAbsent` nhưng phụ thuộc thứ tự đọc; “bản cuối thắng” còn rủi ro hơn nếu sự kiện đến sai thứ tự. “Phiên bản lớn nhất thắng” chỉ đúng khi version có ý nghĩa, đơn điệu và được phát hành đáng tin cậy; **hai payload khác nhau trong cùng một version** vẫn là lỗi cần giải quyết.
+**The rule for picking a record on conflict is a business decision.** “First wins” is easy to write with `putIfAbsent` but depends on read order; “last wins” is even riskier if events arrive out of order. “Highest version wins” is only valid when version is meaningful, monotonic, and reliably issued; **two different payloads for the same version** remain an error to resolve.
 
-## 5. Xác định phạm vi duy nhất trước khi dùng `distinct`
+## 5. Define the Uniqueness Scope Before Using `distinct`
 
-Một khóa được coi là duy nhất trong **phạm vi nào**?
+Within **what scope** is a key considered unique?
 
-- **Trong một trang dữ liệu:** trùng giữa hai trang có thể không được phát hiện.
-- **Trong một lô (`runId`):** phát lại ở lô sau vẫn có thể bị tính lần nữa.
-- **Trong một snapshot xác định:** phù hợp với batch báo cáo một thời điểm, nhưng khác với lịch sử đa phiên bản.
-- **Trong khoảng thời gian của sự kiện:** cần nêu sự kiện đến muộn bao lâu vẫn được chống trùng.
-- **Trong toàn bộ vòng đời thực thể:** yêu cầu lưu khóa lâu dài hoặc một bảng/upsert có ràng buộc.
-- **Trong từng partition:** chưa đủ nếu cùng business key có thể xuất hiện ở nhiều partition.
+- **Within a single data page:** duplicates across two pages may go undetected.
+- **Within a single batch (`runId`):** replays in a later batch may still be counted again.
+- **Within a defined snapshot:** suitable for point-in-time reporting batches, but different from multi-version history.
+- **Within an event-time interval:** must state how late an event can arrive and still be deduplicated.
+- **Across the full entity lifecycle:** requires long-term key storage or a table/upsert with constraints.
+- **Within each partition:** insufficient if the same business key can appear in multiple partitions.
 
-Ví dụ, `Set<String> seenEventIds` tồn tại trong RAM chỉ biết những ID **của lần chạy hiện tại**. Nó không nhận diện được bản gửi lặp sau khi tiến trình khởi động lại nếu state không được khôi phục.
+For example, an in-memory `Set<String> seenEventIds` only knows IDs **from the current run**. It cannot recognize redeliveries after a process restart unless state is restored.
 
-Cũng cần phân biệt **tính duy nhất của khóa** và **giá trị bằng nhau**. Hai bút toán khác `transactionId` có cùng số tiền và cùng ngày chưa chắc trùng. Ngược lại, một event có ID trùng nhưng amount thay đổi cần được báo cáo xung đột, không nên âm thầm gộp.
+It is also necessary to distinguish **key uniqueness** from **value equality**. Two ledger entries with different `transactionId` values having the same amount and date are not necessarily duplicates. Conversely, an event with a duplicate ID whose amount changes must be reported as a conflict, not silently merged.
 
-## 6. Các công cụ Java và giới hạn của chúng
+## 6. Java Tools and Their Limitations
 
 ### 6.1. `Stream.distinct()`
 
-`distinct()` loại các phần tử bằng nhau theo `Object.equals`/`hashCode`. Với record bất biến, nó hữu ích để loại **trùng toàn bộ giá trị**:
+`distinct()` removes elements equal under `Object.equals`/`hashCode`. With immutable records, it is useful for eliminating **full-value duplicates**:
 
 ```java
 record Item(String sku, int quantity) {}
@@ -185,13 +185,13 @@ List<Item> unique = items.stream().distinct().toList();
 // [Item("PEN",2), Item("PEN",3)]
 ```
 
-Nhưng `distinct()` **không hỗ trợ tham số “chỉ so sánh orderId”** và không tự phát hiện xung đột phiên bản. Nếu làm `map(Order::orderId).distinct()`, kết quả chỉ còn **các ID**, mất bản ghi và thông tin về version.
+However, `distinct()` **does not accept a parameter like “compare only orderId”** and does not automatically detect version conflicts. Doing `map(Order::orderId).distinct()` leaves only **the IDs**, losing the records and version information.
 
-`distinct()` cần lưu những khóa đã thấy trong lúc duyệt; với nguồn rất lớn hoặc nhiều khóa duy nhất, state có thể tốn nhiều bộ nhớ. Trên ordered stream, semantics giữ phần tử đầu tiên theo encounter order; nhưng chính sách “đầu tiên” vẫn phải được đánh giá nếu dữ liệu đến hoặc thứ tự partition thay đổi.
+`distinct()` must store seen keys during traversal; with very large sources or many unique keys, state can consume substantial memory. On an ordered stream, semantics keep the first element by encounter order; however, a “first” policy still must be evaluated if data arrival or partition order can change.
 
-### 6.2. `Set`/`Map` theo khóa
+### 6.2. `Set`/`Map` by Key
 
-`Set<Key>` cho phép kiểm tra liệu khóa đã xuất hiện; `Map<Key,Record>` vừa lưu khóa vừa giữ bản ghi đại diện. Ví dụ:
+`Set<Key>` checks whether a key has appeared; `Map<Key,Record>` both records the key and holds a representative record. For example:
 
 ```java
 record BusinessKey(String orderId, int version) {}
@@ -203,16 +203,16 @@ Order previous = byVersion.putIfAbsent(
 );
 
 if (previous != null) {
-    // Chưa đủ thông tin để bỏ qua:
-    // so sánh payload; nếu khác phải xử lý xung đột.
+    // Not enough information to simply skip:
+    // compare payloads; if different, handle the conflict.
 }
 ```
 
-**Đừng nhầm** `putIfAbsent` với “chống trùng đúng nghiệp vụ”. Nó chỉ thực hiện một thao tác trên map; quy tắc chọn bản nào, xử lý bản cập nhật và cảnh báo xung đột đều do bạn thiết kế.
+**Do not confuse** `putIfAbsent` with “business-correct deduplication.” It merely performs a map operation; the rules for choosing which record to keep, handling updates, and alerting on conflicts must be designed by you.
 
-### 6.3. `Collectors.toMap` và merge function
+### 6.3. `Collectors.toMap` and Merge Functions
 
-`Collectors.toMap(keyMapper, valueMapper)` sẽ lỗi khi gặp **khóa trùng** nếu không cung cấp quy tắc hợp nhất. Đây có thể là biện pháp hữu ích để phát hiện dữ liệu nguồn không thỏa kỳ vọng về tính duy nhất. Nếu dùng merge:
+`Collectors.toMap(keyMapper, valueMapper)` throws an error when encountering a **duplicate key** unless a merge rule is provided. This can be a useful measure to detect source data that violates uniqueness expectations. If using a merge function:
 
 ```java
 Map<String, Order> byOrder = orders.stream().collect(
@@ -224,59 +224,59 @@ Map<String, Order> byOrder = orders.stream().collect(
 );
 ```
 
-Thì chính sách đang là **giữ bản gặp đầu tiên**. Với parallel stream, nguồn không có thứ tự hoặc dữ liệu thay đổi, điều này dễ không phù hợp cho nghiệp vụ. Ngoài ra, nó **không báo** khi hai bản cùng khóa nhưng tiền khác nhau.
+Then the policy is **keep the first encountered record**. With parallel streams, unordered sources, or changing data, this can easily become unsuitable for business semantics. Furthermore, it **does not report** when two records share the same key but have different amounts.
 
-Nếu cần chính sách xác định như `max(version)`, phải bảo đảm quy tắc hợp nhất có tính kết hợp, xử lý trường hợp hòa và không làm mất bản ghi xung đột. Với yêu cầu kiểm toán, cách ly và thống kê các key có xung đột thường rõ ràng hơn việc âm thầm chọn một giá trị.
+If a deterministic policy such as `max(version)` is needed, you must ensure the merge rule is associative, handles ties, and does not lose conflicting records. For auditing requirements, quarantining and counting conflicting keys is usually clearer than silently picking one value.
 
-### 6.4. Một hàm kiểm tra không nên có tác dụng phụ
+### 6.4. A Check Function Should Not Have Side Effects
 
-Đừng biến `filter` thành nơi gọi API hoặc cập nhật database để hỏi “đã thấy ID này chưa” trên mỗi bản ghi. Thao tác I/O trên mỗi phần tử làm pipeline chậm, khó retry và dễ không nhất quán.
+Do not turn `filter` into a place that calls an API or updates a database per record to ask “have I seen this ID?”. Per-element I/O makes pipelines slow, hard to retry, and prone to inconsistency.
 
-Một thiết kế dễ kiểm thử hơn là:
+A more testable design is:
 
-1. Adapter đọc dữ liệu và snapshot khóa tham chiếu cần thiết.
-2. Hàm chuẩn hóa/kiểm tra tạo giá trị có kiểu và mã lỗi.
-3. Bộ khử trùng áp dụng khóa và chính sách xung đột tường minh.
-4. Sau đó mới lọc, join và tổng hợp.
-5. Adapter ghi kết quả cùng trạng thái idempotent và số liệu đối soát.
+1. An adapter reads input data and snapshots the needed reference keys.
+2. Normalization/validation functions produce typed values and error codes.
+3. The deduplicator applies keys and explicit conflict policies.
+4. Only then filter, join, and aggregate.
+5. An adapter writes outputs along with idempotency state and reconciliation metrics.
 
-Trong streaming, bộ xử lý có thể cần truy cập state store do engine quản lý thay vì tạo toàn bộ `Map` trong RAM, nhưng logic so sánh và xung đột vẫn có thể viết thành các hàm kiểm thử độc lập.
+In streaming, the processor may need to access an engine-managed state store instead of building a full `Map` in RAM, while keeping comparison and conflict logic in independently testable functions.
 
-## 7. Ví dụ Java 17: chống trùng theo hai cấp mà không nuốt xung đột
+## 7. Java 17 Example: Two-Level Deduplication Without Swallowing Conflicts
 
-Ví dụ này xây dựng báo cáo **doanh thu hiện hành của các đơn ở trạng thái `PAID` theo khu vực**. Có hai loại trùng được nhận diện riêng:
+This example builds a report of **current revenue of orders in `PAID` status by region**. Two duplicate types are identified separately:
 
-1. **Trùng event**: cùng `eventId` và cùng nội dung chuẩn hóa.
-2. **Trùng business version**: khác `eventId` nhưng cùng `(orderId, version)` và nội dung nghiệp vụ tương đương.
+1. **Event duplicate**: same `eventId` and same normalized content.
+2. **Business version duplicate**: different `eventId` but same `(orderId, version)` and equivalent business content.
 
-Nếu hai bản cùng `(orderId,version)` nhưng nội dung khác nhau, ví dụ chọn **cách ly toàn bộ phiên bản xung đột**, không giữ bản nào để cộng doanh thu. Lưu ý: trong mô hình tài chính thật, việc cách ly một phiên bản có thể cần **chặn công bố báo cáo chính thức** cho đến khi được giải quyết, thay vì công bố kết quả thiếu; trong bài này ta hiển thị kết quả còn lại **chỉ để kiểm chứng đường đi dữ liệu**.
+If two records share `(orderId,version)` with different content, the example chooses to **quarantine the entire conflicting version**, keeping neither for revenue aggregation. Note: in a real financial model, quarantining a version may require **blocking official report publication** until resolved, rather than publishing partial results; in this lesson we display the remaining results **solely to verify the data path**.
 
-### 7.1. Dữ liệu mẫu và hợp đồng
+### 7.1. Sample Data and Contract
 
-Nguồn có **9 lần nhận**:
+The source has **9 deliveries**:
 
-| Dòng | eventId | orderId | version | customerId | status | amount (VND) | Dự kiến |
+| Row | eventId | orderId | version | customerId | status | amount (VND) | Expected |
 |---:|---|---|---:|---|---|---:|---|
-| 1 | E01 | O01 | 1 | C01 | PAID | 100000 | Phiên bản hợp lệ |
-| 2 | E01 | O01 | 1 | C01 | PAID | 100000 | Giao lại `E01` |
-| 3 | E02 | `" o01 "` | 1 | C01 | PAID | 100000.00 | Trùng nghiệp vụ phiên bản 1 sau chuẩn hóa |
-| 4 | E03 | O01 | 2 | C01 | PAID | 120000 | **Bản cập nhật hợp lệ** |
-| 5 | E04 | O02 | 1 | C02 | PAID | 90000 | Cùng version với dòng 6 |
-| 6 | E05 | O02 | 1 | C02 | PAID | 95000 | **Xung đột**, cách ly cả hai dòng 5/6 |
-| 7 | E06 | O03 | 1 | C01 | CANCELLED | 50000 | Hợp lệ nhưng không tính doanh thu |
-| 8 | E07 | O04 | 1 | C99 | PAID | 70000 | Thiếu thông tin khu vực khi join |
-| 9 | E08 | O05 | 1 | C02 | PAID | 80000 | Hợp lệ |
+| 1 | E01 | O01 | 1 | C01 | PAID | 100000 | Valid version |
+| 2 | E01 | O01 | 1 | C01 | PAID | 100000 | Redelivery of `E01` |
+| 3 | E02 | `" o01 "` | 1 | C01 | PAID | 100000.00 | Business duplicate of version 1 after normalization |
+| 4 | E03 | O01 | 2 | C01 | PAID | 120000 | **Valid update** |
+| 5 | E04 | O02 | 1 | C02 | PAID | 90000 | Same version as row 6 |
+| 6 | E05 | O02 | 1 | C02 | PAID | 95000 | **Conflict**, quarantine both rows 5/6 |
+| 7 | E06 | O03 | 1 | C01 | CANCELLED | 50000 | Valid but excluded from revenue |
+| 8 | E07 | O04 | 1 | C99 | PAID | 70000 | Missing region info on join |
+| 9 | E08 | O05 | 1 | C02 | PAID | 80000 | Valid |
 
-Bảng tham chiếu khách hàng: `C01 → Bắc`, `C02 → Nam`; không có `C99`. Quy tắc:
+Customer reference table: `C01 → Bắc`, `C02 → Nam`; `C99` is absent. Rules:
 
-- `eventId` duy nhất trong một nguồn; cùng ID với payload khác phải báo lỗi nghiêm trọng.
-- Chuẩn hóa ID/status bằng `strip()` và `Locale.ROOT`; so sánh amount theo **giá trị số học**, không theo cách viết thập phân.
-- Một phiên bản nghiệp vụ là `(orderId,version)`; trong ví dụ chỉ có **một nguồn**, nên không cần thêm `sourceSystem` vào khóa.
-- Phiên bản hiện hành là version lớn nhất **trong các phiên bản hợp lệ, không xung đột**. Nếu nghiệp vụ bắt buộc không có xung đột nào trước khi công bố, báo cáo phải chặn ở ranh giới xuất.
-- Chỉ tính đơn hiện hành `PAID`; inner join theo khách hàng có khóa duy nhất; đơn không khớp được ghi nhận riêng.
-- Không có sự kiện hoàn tiền hoặc trạng thái đa bước phức tạp; `version` đại diện trạng thái đầy đủ của mỗi đơn, không phải bút toán tăng giảm.
+- `eventId` is unique within a single source; the same ID with a different payload must raise a critical error.
+- Normalize IDs/status with `strip()` and `Locale.ROOT`; compare `amount` by **numeric value**, not decimal formatting.
+- One business version is `(orderId,version)`; since the example has only **one source**, `sourceSystem` does not need to be added to the key.
+- The current version is the highest version **among valid, non-conflicting versions**. If business rules require zero conflicts before publication, the report must block at the output boundary.
+- Count only current `PAID` orders; inner join with customers having unique keys; unmatched orders are recorded separately.
+- No refund events or complex multi-step states; `version` represents the full state of each order, not incremental ledger entries.
 
-### 7.2. Chương trình Java 17
+### 7.2. Java 17 Program
 
 ```java
 import java.math.BigDecimal;
@@ -303,7 +303,7 @@ public class DeduplicationDemo {
             ? null : value.strip().toUpperCase(Locale.ROOT);
     }
 
-    // Demo: bản ghi sai hợp đồng là lỗi đầu vào.
+    // Demo: a record violating the contract is an input error.
     static Event validateAndNormalize(RawEvent raw) {
         Objects.requireNonNull(raw, "raw");
         String eventId = normalize(raw.eventId());
@@ -321,7 +321,7 @@ public class DeduplicationDemo {
             throw new IllegalArgumentException("INVALID_EVENT");
         }
 
-        // Gộp cách viết 100000 và 100000.00 về cùng biểu diễn số học.
+        // Collapse notations like 100000 and 100000.00 to the same numeric representation.
         return new Event(
             eventId, orderId, raw.version(), customerId,
             status, raw.amount().stripTrailingZeros());
@@ -365,7 +365,7 @@ public class DeduplicationDemo {
             "C01", "Bắc", "C02", "Nam"
         );
 
-        // Cấp 1: trùng theo eventId.
+        // Level 1: deduplication by eventId.
         Map<String, Event> byEvent = new LinkedHashMap<>();
         int eventDuplicates = 0;
         for (RawEvent input : raw) {
@@ -379,8 +379,8 @@ public class DeduplicationDemo {
             eventDuplicates++;
         }
 
-        // Cấp 2: trùng theo khóa phiên bản nghiệp vụ.
-        // Khi hai payload cùng phiên bản xung đột, loại cả hai.
+        // Level 2: deduplication by business version key.
+        // When two payloads for the same version conflict, drop both.
         Map<BusinessKey, Event> byVersion = new LinkedHashMap<>();
         Set<BusinessKey> conflictingKeys = new LinkedHashSet<>();
         int businessDuplicates = 0;
@@ -400,7 +400,7 @@ public class DeduplicationDemo {
             }
         }
 
-        // Chọn version cao nhất trong các phiên bản còn hợp lệ.
+        // Select the highest version among remaining valid versions.
         Map<String, Event> currentByOrder = new HashMap<>();
         for (Event event : byVersion.values()) {
             currentByOrder.merge(
@@ -469,7 +469,7 @@ public class DeduplicationDemo {
 }
 ```
 
-### 7.3. Kết quả dự kiến và cách diễn giải
+### 7.3. Expected Output and Interpretation
 
 ```text
 raw=9 uniqueEvents=8 eventDuplicates=1 businessDuplicates=1 conflictingKeys=1 acceptedVersions=5 currentOrders=4 paid=3 matched=2 unmatched=1 groups=2
@@ -479,22 +479,22 @@ CONFLICT orderId=O02 version=1
 UNMATCHED O04
 ```
 
-**Giải thích từng chặng:**
+**Step-by-step explanation:**
 
-1. **9 lần nhận** từ nguồn.
-2. `E01` xuất hiện hai lần giống nhau → `eventDuplicates=1`; còn **8 sự kiện logic có eventId khác nhau**.
-3. `E02` có eventId mới, nhưng trùng nghiệp vụ với `O01/v1` sau chuẩn hóa → `businessDuplicates=1`.
-4. `O02/v1` có hai payload số tiền `90000` và `95000` → **một khóa xung đột**; cả hai bản ghi ở phiên bản này bị loại khỏi tập được chấp nhận.
-5. `byVersion` còn **5 phiên bản hợp lệ**: `O01/v1`, `O01/v2`, `O03/v1`, `O04/v1`, `O05/v1`.
-6. Chọn trạng thái hiện hành còn **4 đơn**; `O01/v2` thay thế `O01/v1`. Đây là **cập nhật**, không phải bản gửi trùng.
-7. Có **3 đơn hiện hành PAID**: `O01`, `O04`, `O05`; `O03` là `CANCELLED`.
-8. `O04` không tìm được `C99` nên không vào báo cáo theo khu vực; **2 đơn** được tổng hợp: `O01=120000` vào Bắc, `O05=80000` vào Nam.
+1. **9 deliveries** from the source.
+2. `E01` appears twice identically → `eventDuplicates=1`; leaving **8 logical events with distinct eventIds**.
+3. `E02` has a new eventId, but is a business duplicate of `O01/v1` after normalization → `businessDuplicates=1`.
+4. `O02/v1` has two payloads with amounts `90000` and `95000` → **one conflicting key**; both records at this version are excluded from the accepted set.
+5. `byVersion` keeps **5 valid versions**: `O01/v1`, `O01/v2`, `O03/v1`, `O04/v1`, `O05/v1`.
+6. Selecting current state leaves **4 orders**; `O01/v2` supersedes `O01/v1`. This is an **update**, not a duplicate delivery.
+7. There are **3 current PAID orders**: `O01`, `O04`, `O05`; `O03` is `CANCELLED`.
+8. `O04` cannot find `C99`, so it is excluded from the regional report; **2 orders** are aggregated: `O01=120000` to Bắc, `O05=80000` to Nam.
 
-Báo cáo trong ví dụ được xem là **báo cáo thử nghiệm có ghi chú chưa hoàn chỉnh** vì `O02` bị cách ly do xung đột. Nếu cần số liệu tài chính chính thức, lớp ghi kết quả phải dừng công bố hoặc gắn trạng thái `BLOCKED` cho đến khi xử lý được `O02/v1` và bản ghi không khớp `O04` theo chính sách.
+The report in this example is treated as a **trial report marked incomplete** because `O02` was quarantined due to conflict. For official financial figures, the output layer must halt publication or mark status `BLOCKED` until `O02/v1` and unmatched `O04` are handled per policy.
 
-### 7.4. Đối soát không nhầm “trùng” với “bị loại”
+### 7.4. Reconciling Without Confusing “Duplicate” With “Filtered Out”
 
-Nhờ thứ tự xử lý rõ ràng, có thể đối soát:
+Thanks to the clear processing order, we can reconcile:
 
 ```text
 raw_count = event_duplicate_count + unique_event_count
@@ -521,197 +521,197 @@ SUM(report.revenue) = 120000 + 80000 = 200000 VND
 
 SUM(current_paid_amount_before_join) = 120000 + 70000 + 80000
                                      = 270000 VND
-270000 - 200000 = 70000 VND (O04 thiếu tham chiếu)
+270000 - 200000 = 70000 VND (O04 missing reference)
 ```
 
-Các đẳng thức này không phải công thức chung cho mọi pipeline: nếu bản ghi có nhiều lỗi, có join một-nhiều, hoặc có bút toán bù trừ, phải thiết kế lại nhánh đối soát. Quan trọng là **mọi dòng bị giảm phải có lý do**, và sự kiện cập nhật hợp lệ không được tính như “bản sao cần xóa”.
+These identities are not universal formulas for every pipeline: if records have multiple errors, one-to-many joins, or offsetting entries, the reconciliation branches must be redesigned. What matters is that **every reduction in row count has a reason**, and valid update events are never counted as “duplicates to delete.”
 
-### 7.5. Giới hạn của ví dụ Java
+### 7.5. Limitations of the Java Example
 
-- Dữ liệu đều đã có kiểu hợp lệ; `validateAndNormalize` ném lỗi khi gặp bản ghi không hợp lệ. Hệ thống thực tế thường phân loại vào **luồng cách ly** có mã lỗi và vị trí nguồn, thay vì làm mất cả lô.
-- Mẫu dùng `Map` trong một JVM và một lần chạy; chưa giải quyết state, checkpoint, đồng thời nhiều consumer hoặc replay sau restart.
-- Khi phát hiện xung đột business key, code giữ **khóa xung đột**, không giữ payload đầy đủ của cả hai bản ghi. Trong hệ thống kiểm toán cần lưu chúng một cách an toàn để truy nguyên và xử lý lại.
-- Bản ghi `RawEvent` đại diện **snapshot trạng thái đã gắn version**. Nếu nguồn là **ledger** hay luồng giao dịch tăng/giảm, không dùng “chọn phiên bản lớn nhất” để thay cho phép cộng bút toán.
-- So sánh cùng `eventId` dùng `Event.equals` sau chuẩn hóa; nếu nguồn coi hai payload nguyên văn khác nhau là lỗi ngay cả khi tương đương theo nghiệp vụ, phải đổi hợp đồng so sánh của bước này.
-- `BigDecimal.stripTrailingZeros()` trong ví dụ giúp so sánh giá trị theo cùng biểu diễn, không dùng để phục hồi cách viết số tiền ở nguồn.
+- All inputs already have valid types; `validateAndNormalize` throws an exception on invalid records. Production systems usually route them into a **quarantine stream** with error codes and source positions rather than failing the whole batch.
+- The sample uses an in-memory `Map` in a single JVM and single run; it does not address state, checkpoints, concurrent consumers, or replay after restart.
+- When detecting a business key conflict, the code stores the **conflicting key**, not the full payloads of both records. Auditing systems must store them securely for traceability and reprocessing.
+- `RawEvent` represents a **versioned state snapshot**. If the source is a **ledger** or incremental/decremental transaction stream, do not use “pick highest version” instead of summing entries.
+- Same-`eventId` comparison uses `Event.equals` after normalization; if a source treats two literally different payloads as an error even when business-equivalent, the comparison contract for this step must change.
+- `BigDecimal.stripTrailingZeros()` in the example helps compare values under the same representation, not recover the original source number formatting.
 
-## 8. Chọn khóa và chính sách không được phá hợp đồng join, group và aggregate
+## 8. Choosing Keys and Policies Must Not Break Join, Group, and Aggregate Contracts
 
-Khử trùng là một phần của **quy trình xử lý dữ liệu**, không phải một bước có thể chèn ngẫu nhiên:
+Deduplication is part of the **data processing workflow**, not a step that can be inserted at random:
 
 ```text
-đầu vào thô
-  → parse/chuẩn hóa/validate
-  → nhận diện trùng eventId
-  → kiểm tra trùng/xung đột theo khóa nghiệp vụ
-  → chọn snapshot hoặc bản hiện hành
-  → lọc trạng thái, phạm vi ngày
-  → join tham chiếu
-  → gom nhóm, tổng hợp
-  → đối soát và ghi kết quả
+raw input
+  → parse/normalize/validate
+  → identify eventId duplicates
+  → check duplicates/conflicts by business key
+  → select snapshot or current record
+  → filter status, date range
+  → join reference data
+  → group, aggregate
+  → reconcile and write output
 ```
 
-Một số sai khác về thứ tự có thể làm đổi kết quả:
+Certain ordering mistakes can alter results:
 
-- **Chống trùng trước chuẩn hóa:** `" o01 "` và `"O01"` không được nhận diện là cùng khóa.
-- **Gom nhóm trước chống trùng:** thông điệp `E01` lặp làm doanh thu tăng sai.
-- **Chỉ dùng `distinct()` toàn record:** `E02` không bị loại dù cùng phiên bản đơn `O01/v1`.
-- **Chống trùng theo `orderId` rồi mới chọn version:** loại `O01/v2` và giữ trạng thái cũ.
-- **Join với bảng khách hàng có khóa trùng:** doanh thu có thể bị nhân lên mặc dù dedup đầu vào đúng.
-- **Khử trùng sau khi bỏ `eventId`/`version`:** thiếu thông tin để phân biệt gửi lại với cập nhật.
-- **Lấy `receivedAt` mới nhất thay cho version:** thứ tự mạng không luôn trùng thứ tự nghiệp vụ; sự kiện đến muộn có thể ghi đè trạng thái mới bằng trạng thái cũ.
+- **Deduplicating before normalization:** `" o01 "` and `"O01"` are not recognized as the same key.
+- **Grouping before deduplication:** repeated `E01` messages inflate revenue.
+- **Using only whole-record `distinct()`:** `E02` is not removed despite sharing order version `O01/v1`.
+- **Deduplicating by `orderId` before selecting version:** drops `O01/v2` and retains the stale state.
+- **Joining with a customer table that has duplicate keys:** revenue can be multiplied even when input deduplication was correct.
+- **Deduplicating after dropping `eventId`/`version`:** lacks information to distinguish redeliveries from updates.
+- **Taking the latest `receivedAt` instead of version:** network order does not always match business order; a late event can overwrite newer state with older state.
 
-Với báo cáo theo `(day,region)`, cần bảo đảm `day` lấy từ một trường thời gian có quy tắc múi giờ rõ ràng, không suy từ thời gian xử lý một cách ngầm định. Nếu cùng order có nhiều phiên bản qua các ngày, hợp đồng còn phải chỉ rõ báo cáo **trạng thái hiện hành**, **đơn phát sinh trong kỳ** hay **dòng giao dịch thực tế**.
+For reports grouped by `(day,region)`, ensure `day` comes from a timestamp field with explicit timezone rules rather than implicitly inferring from processing time. If the same order has multiple versions across days, the contract must also specify whether to report **current state**, **orders originated in the period**, or **actual transaction flow**.
 
-## 9. Batch: trùng trong lô, giữa các lô và lúc chạy lại
+## 9. Batch: Duplicates Within a Batch, Across Batches, and on Rerun
 
-Batch xử lý một tập hữu hạn, thường theo `runId` hoặc snapshot. Các câu hỏi quan trọng:
+Batch processing operates on a finite set, typically identified by `runId` or snapshot. Key questions:
 
-1. Đơn vị khử trùng là **dòng file**, **sự kiện**, **phiên bản thực thể** hay **thực thể hiện hành**?
-2. Các trang/tệp khác nhau của cùng lô có thể chứa cùng ID không? Nếu có, phải so sánh trên **toàn bộ phạm vi cần duy nhất**, không chỉ từng chunk.
-3. Có thể đọc lại **cùng snapshot** và dùng **cùng version hợp đồng** không?
-4. Bản sao từ **lô trước** có thể đến lại không? Nếu có, state dedup ngoài phạm vi lô lưu ở đâu?
-5. Khi job thất bại sau khi ghi kết quả một phần, chạy lại có nhân đôi dữ liệu đích không?
+1. Is the deduplication unit a **file row**, **event**, **entity version**, or **current entity**?
+2. Can different pages/files of the same batch contain the same ID? If so, comparison must span **the entire required uniqueness scope**, not just each chunk.
+3. Can we reread the **same snapshot** using the **same contract version**?
+4. Can duplicates from a **previous batch** arrive again? If so, where is cross-batch dedup state stored?
+5. When a job fails after writing partial outputs, will rerunning duplicate target data?
 
-Ví dụ, với file 100 GB, không nhất thiết nạp tất cả bản ghi vào `List` chỉ để khử trùng. Có thể dùng công cụ xử lý trên database, external sort, partition theo khóa, hoặc state store có lưu bền vững. Nhưng **phân vùng theo khóa** phải khiến các bản ghi cùng business key được kiểm tra với nhau; nếu cắt file tùy ý thành nhiều mảnh rồi dedup độc lập, vẫn có thể sót trùng giữa các mảnh.
+For example, with a 100 GB file, you do not need to load every record into a `List` just to deduplicate. You can use database processing, external sort, key-based partitioning, or a durable state store. However, **key partitioning** must route records with the same business key together for comparison; arbitrarily splitting a file into chunks and deduplicating independently can still miss duplicates across chunks.
 
-**Idempotent sink** là một hợp đồng riêng: dùng khóa đầu ra như `(snapshotId, businessDate, region)` với `UPSERT`/ghi đè có kiểm soát, thay vì `INSERT` mới mỗi lần retry. Khử trùng nguồn tốt vẫn chưa đủ nếu bước ghi báo cáo có thể bị lặp.
+**Idempotent sink** is a separate contract: using an output key like `(snapshotId, businessDate, region)` with controlled `UPSERT`/overwrite, rather than inserting a new row on every retry. Good source deduplication is not enough if writing the report itself can repeat.
 
-## 10. Streaming: khóa trùng, cửa sổ thời gian và state
+## 10. Streaming: Duplicate Keys, Time Windows, and State
 
-Với luồng sự kiện, không tồn tại điểm “đọc xong toàn bộ nguồn” mặc định. Hệ thống phải giữ bằng chứng về ID hoặc phiên bản đã thấy qua nhiều lần cập nhật. Điều này đặt thêm yêu cầu:
+For an event stream, there is no default “finished reading the entire source” point. The system must retain evidence of seen IDs or versions across many updates. This introduces additional requirements:
 
-### 10.1. `eventId`, offset và business key không phải một
+### 10.1. `eventId`, Offset, and Business Key Are Not the Same
 
-**Offset** thường là vị trí thông điệp trong một partition của log; nó hữu ích để tiếp tục đọc nhưng không nhất thiết là ID nghiệp vụ. Một cùng sự kiện có thể bị publish **hai lần tại hai offset khác nhau**. Vì vậy:
+An **offset** is typically a message position within a log partition; it helps resume reading but is not necessarily a business ID. The exact same event can be published **twice at two different offsets**. Therefore:
 
-- `(topic, partition, offset)` là định danh vị trí một bản ghi trong log cụ thể.
-- `eventId` định danh sự kiện logic nếu bên phát bảo đảm tính duy nhất.
-- `(orderId,version)` định danh một phiên bản nghiệp vụ khi hợp đồng công bố như vậy.
+- `(topic, partition, offset)` identifies a record's position in a specific log.
+- `eventId` identifies a logical event if the producer guarantees uniqueness.
+- `(orderId,version)` identifies a business version when the contract declares it so.
 
-Không dùng offset để thay thế mặc định cho business key hoặc `eventId`.
+Do not use offset by default as a substitute for a business key or `eventId`.
 
-### 10.2. Dữ liệu đến muộn và phạm vi chống trùng
+### 10.2. Late Data and Deduplication Horizon
 
-Một sự kiện xảy ra lúc `09:59` nhưng đến consumer sau `10:07`. Nếu dedup dựa vào **cửa sổ event time**, phải quyết định:
+An event occurs at `09:59` but reaches the consumer after `10:07`. If deduplication relies on **event-time windows**, you must decide:
 
-- Event thuộc cửa sổ nào và được nhận tới khi nào?
-- Khi state của cửa sổ đã bị dọn, một bản phát lại cũ có thể xuất hiện không?
-- Watermark và chính sách *allowed lateness* có cho phép cập nhật kết quả đã công bố không?
-- Nếu ID từng thấy nhưng đã hết retention, hệ thống xử lý nó ra sao?
+- Which window does the event belong to, and until when is it accepted?
+- Once window state is cleaned up, can an old replay still arrive?
+- Do watermarks and *allowed lateness* policies permit updating already-published results?
+- If an ID was seen previously but retention has expired, how does the system handle it?
 
-**TTL** giúp giới hạn kích thước state, nhưng không bảo đảm chống lặp mãi mãi. Bản sao đến sau TTL có thể bị nhận như sự kiện mới. Thiết kế TTL phải dựa trên **độ trễ nguồn, thời gian replay, SLA và tác động nghiệp vụ**. Với định danh bắt buộc duy nhất trọn đời, một bảng khóa bền vững hoặc sink có unique constraint có thể cần thiết, tùy kiến trúc.
+**TTL** bounds state size, but does not guarantee eternal deduplication. A duplicate arriving after TTL may be treated as a new event. TTL design must reflect **source latency, replay window, SLAs, and business impact**. For identifiers that must remain unique for life, a durable key table or a sink with a unique constraint may be required, depending on architecture.
 
-### 10.3. Cập nhật/hủy và ý nghĩa “không đếm trùng”
+### 10.3. Updates/Cancellations and What “No Double Counting” Means
 
-Nếu hệ thống nhận `OrderPaid` rồi `OrderRefunded`, đó là **hai sự kiện khác nhau**, không phải gửi lại. Một báo cáo doanh thu có thể cần ghi bút toán âm hoặc **retraction** cho giá trị đã cộng. Việc chỉ dùng `distinct(orderId)` sẽ làm mất sự kiện hoàn tiền hợp lệ.
+If the system receives `OrderPaid` then `OrderRefunded`, those are **two distinct events**, not a redelivery. A revenue report may need negative entries or a **retraction** for the previously added value. Simply calling `distinct(orderId)` would lose valid refund events.
 
-Tương tự, khi hai phiên bản `O01/v1` và `O01/v2` cùng đến, muốn báo cáo **trạng thái hiện hành**, hệ thống cần cập nhật đúng giá trị mới và loại ảnh hưởng của bản cũ. Nếu đang báo cáo trên **dòng giao dịch** thì logic có thể khác hoàn toàn. Chính sách dedup phải bám vào **mô hình dữ liệu: state snapshot hay event ledger**.
+Similarly, when two versions `O01/v1` and `O01/v2` arrive and you want to report **current state**, the system must update to the new value and remove the effect of the old one. If reporting on an **event transaction stream**, the logic can be completely different. The deduplication policy must align with the **data model: state snapshot vs. event ledger**.
 
-### 10.4. Checkpoint, replay và exactly-once
+### 10.4. Checkpoints, Replay, and Exactly-Once
 
-Khi consumer xử lý bản ghi rồi gặp sự cố trước khi lưu tiến độ, sự kiện có thể được đọc lại. Trong mô hình **at-least-once**, điều này là tình huống bình thường.
+When a consumer processes a record and crashes before saving progress, the event may be read again. In an **at-least-once** model, this is normal.
 
-- **Checkpoint/state recovery** giúp khôi phục tiến độ và state theo khả năng của engine.
-- **Idempotency key** giúp xử lý lại cùng tác động ghi mà không nhân bản kết quả.
-- **Exactly-once** chỉ có bảo đảm trong phạm vi kết hợp source, state, sink và cấu hình cụ thể; không tự bảo đảm mọi API bên ngoài chỉ được gọi một lần.
-- Nếu công việc ghi database và phát thông điệp ở hai hệ thống, phải có chiến lược transaction, outbox hoặc hòa giải phù hợp; dedup trong RAM không đủ.
+- **Checkpoint/state recovery** restores progress and state within the engine's capabilities.
+- **Idempotency key** enables reapplying the same write effect without duplicating results.
+- **Exactly-once** is guaranteed only within a specific combination of source, state, sink, and configuration; it does not automatically ensure every external API is called only once.
+- If a job writes to a database and emits messages to another system, an appropriate transaction, outbox, or reconciliation strategy is needed; in-memory dedup is not enough.
 
-Streaming engine có thể hỗ trợ state bền vững, nhưng cần kiểm tra cách partition state, phục hồi và giới hạn thời gian lưu trong chính sản phẩm được sử dụng.
+Streaming engines can support durable state, but you must verify how state is partitioned, recovered, and retained in the specific product used.
 
-## 11. Xử lý phân tán: trùng lặp vượt qua ranh giới máy
+## 11. Distributed Processing: Duplicates Across Machine Boundaries
 
-Với hàng triệu sự kiện, công việc thường được chia cho nhiều worker. Trùng lặp có thể bị bỏ sót nếu cùng khóa nằm trên hai worker khác nhau mà không có cơ chế phối hợp.
+With millions of events, work is often split across multiple workers. Duplicates can be missed if the same key lands on two different workers without coordination.
 
 ```mermaid
 flowchart LR
-    E["Các sự kiện từ nhiều partition"] --> K["Xác định business/event key"]
-    K --> P["Partition/shuffle theo khóa"]
-    P --> W1["Worker A: state khóa nhóm 1"]
-    P --> W2["Worker B: state khóa nhóm 2"]
-    W1 --> R["Bộ kết quả + số liệu đối soát"]
+    E["Events from multiple partitions"] --> K["Extract business/event key"]
+    K --> P["Partition/shuffle by key"]
+    P --> W1["Worker A: state for key group 1"]
+    P --> W2["Worker B: state for key group 2"]
+    W1 --> R["Result set + reconciliation metrics"]
     W2 --> R
 ```
 
-Các yêu cầu chính:
+Key requirements:
 
-- **Cùng khóa đến đúng nơi kiểm tra** hoặc dùng kho ràng buộc duy nhất có tính nhất quán phù hợp.
-- **Cùng thuật toán chuẩn hóa và version hợp đồng** trên tất cả worker.
-- **Xử lý xung đột có tính xác định**; không dùng thứ tự mạng làm trọng tài khi có hai payload khác nhau.
-- **Quản lý state** theo khóa và thời gian lưu; theo dõi số khóa, mức dùng bộ nhớ, checkpoint và disk spill.
-- **Đo skews**: một khóa quá nóng có thể khiến worker riêng bị quá tải; cần chiến lược phân phối hoặc thiết kế lại phép tính.
-- **Backpressure/điều tiết tải** khi tốc độ nguồn cao hơn khả năng validate, lưu state hoặc ghi sink; theo dõi consumer lag và retry.
+- **Route the same key to the same checking point** or use a unique-constraint store with appropriate consistency.
+- **Same normalization algorithm and contract version** across all workers.
+- **Deterministic conflict handling**; do not use network arrival order as the arbiter when two payloads differ.
+- **State management** by key and retention; monitor key count, memory usage, checkpoints, and disk spill.
+- **Measure skew**: a hot key can overload an individual worker; apply distribution strategies or redesign the computation.
+- **Backpressure/load shedding** when source rate exceeds validation, state storage, or sink write capacity; monitor consumer lag and retries.
 
-Trong Java, `parallelStream()` chỉ tạo xử lý song song trong một JVM, không tự cung cấp phân phối state, giao thức kiểm tra khóa toàn cụm hoặc khả năng khôi phục sau lỗi nút. Đối với dedup bằng `HashSet` chia sẻ, mutate từ nhiều lambda có thể sinh race condition. Hãy dùng collector/hàm kết hợp phù hợp hoặc engine/state store có cơ chế đồng bộ cần thiết.
+In Java, `parallelStream()` only creates parallel execution within a single JVM; it does not provide distributed state, cluster-wide key checking, or node-failure recovery. For deduplication using a shared `HashSet`, mutating from multiple lambdas can introduce race conditions. Use proper collectors/combiners or an engine/state store with the required synchronization.
 
-## 12. Chỉ số và phép kiểm chứng khử trùng
+## 12. Deduplication Metrics and Verification Checks
 
-Một bộ chỉ số tối thiểu nên phân biệt rõ **bản ghi không hợp lệ**, **bản sao**, **xung đột**, **phiên bản bị thay thế**, **bản hợp lệ nhưng bị lọc theo nghiệp vụ** và **bản thiếu tham chiếu**.
+A minimal metric set should clearly separate **invalid records**, **duplicates**, **conflicts**, **superseded versions**, **valid records filtered by business rules**, and **records missing reference data**.
 
-| Chỉ số | Diễn giải | Giá trị ví dụ |
+| Metric | Description | Example Value |
 |---|---|---:|
-| `raw_count` | Số lần nhận bản ghi | 9 |
-| `invalid_count` | Dòng không đạt validation | 0 |
-| `event_duplicate_count` | Bản gửi lại cùng `eventId`, cùng payload chuẩn hóa | 1 |
-| `unique_event_count` | Sự kiện logic khác `eventId` | 8 |
-| `business_duplicate_count` | Event khác ID nhưng trùng `(orderId,version)` và payload | 1 |
-| `conflicting_business_key_count` | Số khóa phiên bản có payload xung đột | 1 |
-| `records_in_conflict_count` | Số event bị cách ly thuộc các khóa xung đột | 2 |
-| `accepted_version_count` | Phiên bản hợp lệ sau dedup | 5 |
-| `superseded_version_count` | Phiên bản lịch sử bị thay bằng bản cao hơn trong ảnh hiện hành | 1 |
-| `current_order_count` | Số đơn còn trạng thái hiện hành hợp lệ trong mô hình ví dụ | 4 |
-| `business_filtered_count` | Đơn hiện hành không phải `PAID` | 1 |
-| `unmatched_reference_count` | Đơn `PAID` không có khu vực | 1 |
-| `included_order_count` | Đơn được tính doanh thu báo cáo | 2 |
-| `report_revenue` | Tổng tiền theo hợp đồng báo cáo | 200000 |
+| `raw_count` | Number of record deliveries | 9 |
+| `invalid_count` | Rows failing validation | 0 |
+| `event_duplicate_count` | Redeliveries with same `eventId` and same normalized payload | 1 |
+| `unique_event_count` | Number of logical events with distinct `eventId` | 8 |
+| `business_duplicate_count` | Events with different IDs matching `(orderId,version)` and payload | 1 |
+| `conflicting_business_key_count` | Number of version keys with conflicting payloads | 1 |
+| `records_in_conflict_count` | Number of quarantined events belonging to conflicting keys | 2 |
+| `accepted_version_count` | Valid versions after dedup | 5 |
+| `superseded_version_count` | Historical versions replaced by higher ones in current snapshot | 1 |
+| `current_order_count` | Orders with valid current state in the example model | 4 |
+| `business_filtered_count` | Current orders that are not `PAID` | 1 |
+| `unmatched_reference_count` | `PAID` orders missing a region | 1 |
+| `included_order_count` | Orders counted in report revenue | 2 |
+| `report_revenue` | Total amount per reporting contract | 200000 |
 
-**Đừng chỉ giám sát “đã bỏ N dòng trùng”.** Một tỷ lệ xung đột tăng mạnh có thể báo hiệu lỗi upstream, sai thuật toán version, eventId bị tái sử dụng hoặc định nghĩa business key sai. Các bản bị cách ly cần có mã lý do và đường dẫn tới dữ liệu gốc để điều tra.
+**Do not monitor only “dropped N duplicate rows.”** A sharp spike in conflict rate can signal an upstream bug, broken versioning, reused `eventId`, or misdefined business key. Quarantined records need reason codes and pointers to raw data for investigation.
 
-### Kiểm thử cần có
+### Required Tests
 
-1. **Sao y hệt:** gửi lại cùng `eventId` và payload → số bản xử lý nghiệp vụ không đổi, bộ đếm giao lại tăng.
-2. **Trùng sau chuẩn hóa:** `" o01 "` và `"O01"` theo chính sách → kiểm tra đúng khóa.
-3. **Cùng key, payload khác:** không được âm thầm lấy bản đầu/cuối; phải cách ly hoặc chặn công bố.
-4. **Version hợp lệ:** `O01/v2` phải thay thế `O01/v1` khi tính trạng thái hiện hành.
-5. **Hai đơn thật trùng số tiền:** khác `orderId` vẫn phải là hai đơn độc lập.
-6. **Trùng giữa hai file, trang hoặc partition:** dedup phải nhận được trùng trên toàn bộ phạm vi đã công bố.
-7. **Đổi thứ tự sự kiện:** khi có version/khóa hòa xác định, kết quả chính thức không đổi theo thứ tự nhận.
-8. **Khôi phục:** dừng consumer sau khi cập nhật state nhưng trước khi lưu offset/sink; kiểm tra không nhân kết quả sau replay theo bảo đảm thiết kế.
-9. **TTL:** gửi bản sao sau khi state hết hạn để xác minh hành vi dự kiến.
-10. **Kết quả cuối:** đếm dòng sau join và tổng doanh thu phải khớp với các đơn hiện hành hợp lệ, đã qua chính sách xung đột.
+1. **Exact copy:** resend the same `eventId` and payload → business-processed count stays unchanged, redelivery counter increments.
+2. **Duplicate after normalization:** `" o01 "` and `"O01"` per policy → verify matching key.
+3. **Same key, different payload:** never silently take first/last; must quarantine or block publication.
+4. **Valid version:** `O01/v2` must replace `O01/v1` when computing current state.
+5. **Two real orders with same amount:** different `orderId` values must remain two independent orders.
+6. **Duplicates across two files, pages, or partitions:** dedup must catch duplicates across the entire published scope.
+7. **Reordered events:** given deterministic version/tie-breaker keys, official output must not vary with arrival order.
+8. **Recovery:** stop the consumer after updating state but before saving offset/sink; verify no result duplication after replay per design guarantees.
+9. **TTL:** send a duplicate after state expiration to verify expected behavior.
+10. **Final output:** row count after join and total revenue must match valid current orders that passed conflict policy.
 
-### Lưu vết (*lineage*) và xử lý lại
+### Lineage and Reprocessing
 
-Để lần chạy lại có thể giải thích, hãy giữ `sourceSystem`, `sourceRecordId` hoặc `eventId`, `orderId`, `version`, `schemaVersion`, `contractVersion`, mốc đọc, snapshot và thông tin nhận diện nhóm xung đột. Nếu phải tái tính từ raw, còn cần giữ đủ dữ liệu thô đúng thời gian lưu và bảo vệ thông tin nhạy cảm.
+To make reruns explainable, retain `sourceSystem`, `sourceRecordId` or `eventId`, `orderId`, `version`, `schemaVersion`, `contractVersion`, read watermark/cutoff, snapshot, and conflict-group identifiers. If recomputing from raw is required, keep enough raw data for the retention period while protecting sensitive fields.
 
-**Không nên xóa vĩnh viễn tất cả bản sao ngay khi phát hiện trùng** nếu hệ thống cần điều tra lỗi giao hàng lại hoặc chứng minh lịch sử nhận sự kiện. Thay vì cộng chúng vào báo cáo, có thể ghi một tập/metric kiểm toán theo chính sách retention phù hợp.
+**Do not permanently delete every copy immediately upon detecting a duplicate** if the system needs to investigate redelivery bugs or prove event delivery history. Rather than adding them into reports, you can log an audit dataset/metric under an appropriate retention policy.
 
-## 13. Sai lầm thường gặp
+## 13. Common Pitfalls
 
-- **“Hai đơn cùng số tiền là hai bản trùng”**: có thể là hai giao dịch thật.
-- **“Cùng orderId là trùng”**: phiên bản mới hoặc sự kiện hoàn tiền có thể hợp lệ.
-- **“Khác eventId thì không trùng”**: một phiên bản nghiệp vụ có thể được phát lại bằng ID mới.
-- **“Cùng eventId thì bỏ ngay”**: payload khác nhau phải được nhận diện là xung đột.
-- **“`distinct()` là đủ”**: so sánh toàn record không thay thế khóa nghiệp vụ.
-- **“`putIfAbsent` chọn đúng bản”**: bản đầu có thể không phải phiên bản hiện hành hay bản đúng.
-- **“`BigDecimal.equals` luôn biểu đạt bằng nhau về tiền”**: scale có thể khác; cần hợp đồng so sánh số học và đơn vị.
-- **“Giữ bản cuối luôn đúng”**: sự kiện đến sai thứ tự có thể khiến bản cũ ghi đè bản mới.
-- **“Dedup được trong batch thì tự chống lặp streaming”**: state RAM không bền vững qua restart.
-- **“Có checkpoint là đảm bảo mọi sink chỉ ghi một lần”**: phạm vi bảo đảm cần kiểm chứng.
-- **“Có trùng thì xóa dòng”**: phải phân biệt giao lại, xung đột, dữ liệu sai và thay đổi nghiệp vụ.
-- **“Chỉ cần đếm số dòng đầu ra”**: không biết liệu dòng bị mất do filter, join, conflict hay dedup.
+- **“Two orders with the same amount are duplicates”**: they may be two genuine transactions.
+- **“Same orderId means duplicate”**: a new version or a refund event may be valid.
+- **“Different eventId means not duplicate”**: a business version may be redelivered with a new ID.
+- **“Same eventId means drop immediately”**: differing payloads must be detected as conflicts.
+- **“`distinct()` is enough”**: full-record comparison does not replace a business key.
+- **“`putIfAbsent` picks the right record”**: the first record may not be the current or correct version.
+- **“`BigDecimal.equals` always expresses monetary equality”**: scales can differ; a numeric and currency comparison contract is needed.
+- **“Keeping the last record is always right”**: out-of-order events can let an older record overwrite a newer one.
+- **“Batch dedup automatically prevents streaming duplicates”**: in-memory state does not survive restarts.
+- **“Having checkpoints guarantees every sink writes only once”**: the exact scope of guarantees must be verified.
+- **“If there’s a duplicate, delete the row”**: must distinguish redeliveries, conflicts, bad data, and valid business changes.
+- **“Only counting output rows is enough”**: you will not know whether rows disappeared due to filters, joins, conflicts, or dedup.
 
-## 14. Bài tập và câu hỏi tự kiểm tra
+## 14. Exercises and Self-Check Questions
 
-1. Nêu hai ví dụ **trùng nguyên văn** nhưng không thể kết luận là “một giao dịch cần bỏ”, và hai ví dụ **khác nguyên văn** nhưng trùng theo hợp đồng nghiệp vụ.
-2. Với hai bản ghi có `orderId=O01`, `version=1` và `version=2`, vì sao `distinct` theo `orderId` có thể làm sai báo cáo trạng thái hiện hành?
-3. Viết `record BusinessKey(String source, String orderId, int version)`. Giải thích khi nào bắt buộc có `source` trong khóa.
-4. Tại sao `BigDecimal("100.0").equals(BigDecimal("100.00"))` có thể khác kết quả so sánh bằng `compareTo`? Điều đó ảnh hưởng thế nào tới dedup?
-5. Thêm dòng `E09/O05/v2/PAID/90000` vào dữ liệu mẫu. Hãy dự đoán `currentOrderCount` và doanh thu Nam sau khi chọn phiên bản hiện hành.
-6. Đổi `E05` thành cùng giá trị `90000` với `E04`. Tập `conflictingKeys`, bộ đếm `businessDuplicates` và số đơn được tổng hợp thay đổi thế nào?
-7. Nếu nguồn có `eventId` được tái sử dụng ở các hệ thống khác nhau, tại sao phải chọn khóa tổng hợp như `(sourceSystem,eventId)` thay vì chỉ `eventId`?
-8. Một sự kiện trùng đến muộn sau TTL của dedup state. Những kết quả sai nào có thể xảy ra và cần giới hạn/metric nào để phát hiện?
-9. Trong distributed processing, cùng `orderId` nằm ở hai partition; cách xử lý độc lập `HashSet` ở từng partition có phát hiện trùng toàn cục không? Hãy nêu cách điều phối.
-10. Hãy thiết kế bộ chỉ số có thể chứng minh **9 lần nhận = 1 trùng event + 1 trùng business version + 2 bản thuộc khóa xung đột + 5 phiên bản hợp lệ được giữ** mà không đếm lặp nguyên nhân.
+1. Give two examples of **literal duplicates** that cannot be concluded to be “one transaction to drop,” and two examples that **differ literally** yet are duplicates under a business contract.
+2. Given two records with `orderId=O01`, `version=1` and `version=2`, why can `distinct` by `orderId` corrupt a current-state report?
+3. Write `record BusinessKey(String source, String orderId, int version)`. Explain when `source` is mandatory in the key.
+4. Why can `BigDecimal("100.0").equals(BigDecimal("100.00"))` differ from `compareTo`? How does that affect deduplication?
+5. Add row `E09/O05/v2/PAID/90000` to the sample dataset. Predict `currentOrderCount` and Nam revenue after selecting current versions.
+6. Change `E05` to have the same amount `90000` as `E04`. How do `conflictingKeys`, `businessDuplicates`, and the number of aggregated orders change?
+7. If a source reuses `eventId` across different systems, why must you choose a composite key like `(sourceSystem,eventId)` instead of only `eventId`?
+8. A duplicate event arrives late after the dedup state TTL expires. What wrong outcomes can occur, and what bounds/metrics are needed to detect them?
+9. In distributed processing, the same `orderId` lands in two partitions; does running independent `HashSet` instances per partition detect global duplicates? Describe how to coordinate them.
+10. Design a metric set that proves **9 deliveries = 1 event duplicate + 1 business version duplicate + 2 records in conflicting key + 5 kept valid versions** without double-counting causes.
 
-**Ghi nhớ:** Trong `DATA_PROCESSING`, “trùng” chỉ có nghĩa khi đã quy định **mức so sánh (raw/canonical/business), khóa định danh, phạm vi duy nhất, phiên bản và chính sách xung đột**. `distinct`, `Set` và `Map` là công cụ thực thi, không thay thế hợp đồng nghiệp vụ. Hãy khử trùng trước khi join/gom nhóm/tổng hợp, nhưng **đừng xóa bản cập nhật hoặc bút toán hợp lệ**; đồng thời giữ đối soát, lineage, state, thời gian lưu, xử lý replay và idempotent sink để kết quả vẫn đúng trong batch, streaming và hệ thống phân tán.
+**Key takeaway:** In `DATA_PROCESSING`, “duplicate” only has meaning once you specify **the comparison level (raw/canonical/business), identifying key, uniqueness scope, versioning, and conflict policy**. `distinct`, `Set`, and `Map` are implementation tools, not substitutes for a business contract. Deduplicate before joining/grouping/aggregating, yet **never drop valid updates or entries**; and maintain reconciliation, lineage, state, retention, replay handling, and an idempotent sink so results stay accurate across batch, streaming, and distributed systems.

@@ -1,27 +1,27 @@
-# Tạo, gắn, kiểm tra và xóa named volume
+# Creating, Attaching, Inspecting, and Removing Named Volumes
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Container thường có filesystem riêng được tạo từ image và writable layer. Khi container bị xóa, writable layer cũng mất theo. Dữ liệu cần tồn tại qua nhiều lần tạo lại container, chẳng hạn dữ liệu database, file upload, chỉ mục hoặc trạng thái ứng dụng, cần được lưu ở một vùng có vòng đời độc lập hơn.
+A container typically has its own filesystem built from an image and a writable layer. When the container is removed, the writable layer is lost as well. Data that must survive across container recreations—such as database data, uploaded files, indexes, or application state—needs to be stored in an area with a more independent lifecycle.
 
-Docker volume là cơ chế lưu trữ do Docker quản lý và gắn vào một đường dẫn trong container. **Named volume** có tên do người vận hành hoặc cấu hình triển khai đặt, vì vậy có thể được tham chiếu lại khi tạo container mới. Volume tồn tại độc lập với vòng đời của container sử dụng nó; xóa container không tự động xóa named volume.
+A Docker volume is a storage mechanism managed by Docker and attached to a path inside a container. A **named volume** has a name assigned by the operator or deployment configuration, allowing it to be referenced again when creating a new container. A volume exists independently of the lifecycle of the container using it; removing the container does not automatically delete the named volume.
 
-Bài học thuộc chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Named volume là một cách lưu dữ liệu bền vững cho workload container và cần được quản lý như một tài nguyên riêng.
+This lesson belongs to the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs** of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. Named volumes are a way to persist data for container workloads and must be managed as distinct resources.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích named volume và phân biệt nó với writable layer, anonymous volume, bind mount và tmpfs.
-- Tạo, liệt kê, kiểm tra và gắn named volume vào container.
-- Chọn chế độ read-write hoặc read-only và hiểu ảnh hưởng đến quyền truy cập.
-- Chia sẻ volume giữa các container khi ứng dụng cho phép.
-- Kiểm tra dữ liệu, backup, restore và quản lý quyền sở hữu file.
-- Ngắt sử dụng và xóa volume an toàn, tránh xóa nhầm dữ liệu còn cần.
+- Explain named volumes and distinguish them from the writable layer, anonymous volumes, bind mounts, and tmpfs.
+- Create, list, inspect, and attach named volumes to containers.
+- Choose read-write or read-only mode and understand the impact on access permissions.
+- Share volumes between containers when the application allows it.
+- Inspect data, back up, restore, and manage file ownership.
+- Detach and safely remove volumes, avoiding accidental deletion of needed data.
 
-## 2. Named volume là gì?
+## 2. What is a named volume?
 
-Named volume là một vùng lưu trữ được Docker quản lý dưới một tên xác định. Docker tạo và theo dõi volume thông qua volume driver. Với driver `local` mặc định trên Docker Engine Linux, dữ liệu thường được lưu dưới thư mục quản lý của Docker trên host; người dùng container truy cập dữ liệu thông qua mount point bên trong container.
+A named volume is a storage area managed by Docker under a specific name. Docker creates and tracks volumes through a volume driver. With the default `local` driver on Linux Docker Engine, data is typically stored under a Docker-managed directory on the host; container users access the data through a mount point inside the container.
 
-Ví dụ, volume tên `orders-data` có thể được gắn vào đường dẫn `/var/lib/orders`:
+For example, a volume named `orders-data` can be attached to the path `/var/lib/orders`:
 
 ~~~bash
 docker volume create orders-data
@@ -32,66 +32,66 @@ docker run -d \
   registry.example.com/team/orders-api:1.0
 ~~~
 
-Ứng dụng ghi vào `/var/lib/orders` sẽ ghi vào volume. Khi xóa container `orders-api` rồi tạo container mới và gắn lại `orders-data` vào đúng đường dẫn, dữ liệu vẫn còn.
+An application writing to `/var/lib/orders` writes into the volume. When removing the `orders-api` container, creating a new container, and reattaching `orders-data` to the exact path, the data remains intact.
 
-### 2.1. Vòng đời volume độc lập với container
+### 2.1. Volume lifecycle independent of the container
 
 ~~~mermaid
 flowchart TD
-    A["docker volume create orders-data"] --> B["Named volume tồn tại"]
-    B --> C["Container A gắn volume"]
-    C --> D["Ứng dụng ghi dữ liệu"]
-    D --> E["Xóa container A"]
-    E --> F["Volume vẫn tồn tại"]
-    F --> G["Container B gắn lại volume"]
-    G --> H["Ứng dụng đọc dữ liệu cũ"]
-    H --> I["docker volume rm orders-data khi không còn sử dụng"]
+    A["docker volume create orders-data"] --> B["Named volume exists"]
+    B --> C["Container A attaches volume"]
+    C --> D["Application writes data"]
+    D --> E["Remove container A"]
+    E --> F["Volume still exists"]
+    F --> G["Container B reattaches volume"]
+    G --> H["Application reads old data"]
+    H --> I["docker volume rm orders-data when no longer in use"]
 ~~~
 
-Volume được tạo một lần và có thể được gắn vào các container ở những thời điểm khác nhau. Dữ liệu chỉ được xóa khi volume bị xóa hoặc dữ liệu bên trong bị ứng dụng hay thao tác quản trị thay đổi.
+A volume is created once and can be attached to different containers at different times. Data is only deleted when the volume is removed or the data inside is modified by the application or an administrative action.
 
-### 2.2. Named volume và anonymous volume
+### 2.2. Named volumes vs. anonymous volumes
 
-Named volume có tên do người dùng chỉ định:
+A named volume has a user-specified name:
 
 ~~~bash
 docker volume create orders-data
 docker run -d --name api --mount type=volume,source=orders-data,target=/data app:1.0
 ~~~
 
-Anonymous volume không có tên do người dùng đặt; Docker tạo một định danh riêng khi khai báo volume mà không cung cấp source:
+An anonymous volume does not have a user-assigned name; Docker generates a unique identifier when declaring a volume without providing a source:
 
 ~~~bash
 docker run -d --name api -v /data app:1.0
 ~~~
 
-Anonymous volume hữu ích khi image cần một vùng lưu trữ nhưng người dùng không cần tham chiếu nó bằng tên. Với dữ liệu cần giữ và gắn lại có chủ đích, named volume dễ quản lý, backup và chia sẻ hơn.
+Anonymous volumes are useful when an image needs a storage area but the user does not need to reference it by name. For data that needs to be retained and intentionally reattached, named volumes are easier to manage, back up, and share.
 
-### 2.3. So sánh các kiểu lưu trữ
+### 2.3. Comparing storage types
 
-| Kiểu lưu trữ | Nơi quản lý dữ liệu | Vòng đời điển hình | Trường hợp phù hợp |
+| Storage Type | Where Data Is Managed | Typical Lifecycle | Suitable Use Cases |
 |---|---|---|---|
-| Writable layer | Layer ghi của container | Đi cùng container | File tạm hoặc thay đổi không cần giữ khi tạo lại container |
-| Named volume | Docker volume driver | Độc lập với container | Database, upload, dữ liệu ứng dụng cần giữ |
-| Anonymous volume | Docker volume driver, tên do Docker sinh | Độc lập nhưng khó tham chiếu hơn | Image cần vùng lưu trữ mặc định |
-| Bind mount | Đường dẫn cụ thể trên host | Do host quản lý | Source code, file cấu hình hoặc thư mục host cần chia sẻ |
-| tmpfs | Bộ nhớ trên host, hiển thị trong container | Tạm thời, mất khi container dừng/host khởi động lại | Cache hoặc dữ liệu tạm nhạy cảm không cần lưu bền vững |
+| Writable layer | Container's writable layer | Tied to the container | Temporary files or changes not needed after container recreation |
+| Named volume | Docker volume driver | Independent of the container | Databases, uploads, application data needing persistence |
+| Anonymous volume | Docker volume driver, Docker-generated name | Independent, but harder to reference | Image requiring a default storage area |
+| Bind mount | Specific path on the host | Managed by the host | Source code, configuration files, or host directories needing sharing |
+| tmpfs | Memory on the host, exposed in the container | Temporary, lost when container stops/host reboots | Cache or temporary sensitive data not needing persistent storage |
 
-Named volume không đồng nghĩa với backup. Nó giúp dữ liệu tách khỏi vòng đời container, nhưng vẫn cần chính sách sao lưu, phục hồi, retention và kiểm soát truy cập.
+A named volume is not synonymous with a backup. It helps decouple data from the container lifecycle, but you still need policies for backup, recovery, retention, and access control.
 
-## 3. Tạo named volume
+## 3. Creating a named volume
 
-### 3.1. Tạo volume cơ bản
+### 3.1. Basic volume creation
 
-Dùng `docker volume create`:
+Use `docker volume create`:
 
 ~~~bash
 docker volume create orders-data
 ~~~
 
-Nếu không chỉ định driver, Docker dùng driver mặc định `local`. Nếu tên volume đã tồn tại, Docker trả về tên volume đó; lệnh không tạo một bản sao dữ liệu mới.
+If no driver is specified, Docker uses the default `local` driver. If the volume name already exists, Docker returns that volume name; the command does not create a new copy of the data.
 
-Có thể đặt label để ghi metadata phục vụ quản trị:
+You can attach labels to record metadata for administrative purposes:
 
 ~~~bash
 docker volume create \
@@ -100,9 +100,9 @@ docker volume create \
   orders-data
 ~~~
 
-Label giúp lọc và nhận diện tài nguyên. Không nên đưa secret hoặc dữ liệu nhạy cảm vào label vì metadata có thể hiển thị qua công cụ quản trị.
+Labels help filter and identify resources. Do not put secrets or sensitive data in labels because metadata may be exposed through management tools.
 
-### 3.2. Tạo volume với driver cụ thể
+### 3.2. Creating a volume with a specific driver
 
 ~~~bash
 docker volume create \
@@ -110,9 +110,9 @@ docker volume create \
   orders-data
 ~~~
 
-Driver `local` là lựa chọn mặc định cho lưu trữ do Docker host quản lý. Docker còn hỗ trợ volume plugin và các driver khác để tích hợp lưu trữ ngoài, tùy môi trường cài đặt.
+The `local` driver is the default choice for storage managed by the Docker host. Docker also supports volume plugins and other drivers to integrate external storage, depending on the installed environment.
 
-Ví dụ tạo volume với driver có tên do plugin cung cấp:
+Example creating a volume with a driver provided by a plugin:
 
 ~~~bash
 docker volume create \
@@ -120,11 +120,11 @@ docker volume create \
   orders-shared
 ~~~
 
-Tên driver ở ví dụ là placeholder. Driver thực tế phải được cài, cấu hình và hỗ trợ bởi Docker Engine. Khi dùng storage ngoài, cần hiểu cơ chế xác thực, tính sẵn sàng, hiệu năng, quyền truy cập và hành vi khi node mất kết nối.
+The driver name in the example is a placeholder. The actual driver must be installed, configured, and supported by Docker Engine. When using external storage, understand authentication mechanisms, availability, performance, access permissions, and behavior when a node loses connectivity.
 
-### 3.3. Tạo local volume với tùy chọn mount
+### 3.3. Creating a local volume with mount options
 
-Driver `local` có thể nhận các tùy chọn theo nền tảng, ví dụ mount một filesystem hoặc NFS. Cú pháp phụ thuộc hệ điều hành và cấu hình host. Một ví dụ minh họa trên Linux:
+The `local` driver can accept platform-specific options, such as mounting a filesystem or NFS. The syntax depends on the operating system and host configuration. An illustrative example on Linux:
 
 ~~~bash
 docker volume create \
@@ -135,41 +135,41 @@ docker volume create \
   orders-nfs
 ~~~
 
-Ví dụ giả định host có quyền truy cập NFS server, đường dẫn export tồn tại và các tùy chọn được hỗ trợ. Không áp dụng nguyên lệnh này cho mọi môi trường. Với storage từ xa, cần phối hợp với quản trị hạ tầng để xác định mount option, network, credential và chính sách phục hồi.
+The example assumes the host has access to the NFS server, the export path exists, and the options are supported. Do not apply this command verbatim to every environment. For remote storage, coordinate with infrastructure administrators to determine mount options, networking, credentials, and recovery policies.
 
-## 4. Liệt kê và kiểm tra named volume
+## 4. Listing and inspecting named volumes
 
-### 4.1. Liệt kê volume
+### 4.1. Listing volumes
 
 ~~~bash
 docker volume ls
 ~~~
 
-Có thể lọc theo driver hoặc label:
+You can filter by driver or label:
 
 ~~~bash
 docker volume ls --filter driver=local
 docker volume ls --filter label=app=orders
 ~~~
 
-Danh sách cho biết tên và driver. Đây là bước đầu để xác nhận volume đã được tạo và phát hiện volume không còn gắn với workload nào.
+The list shows the name and driver. This is the first step to confirm a volume was created and to detect volumes no longer attached to any workload.
 
-### 4.2. Xem chi tiết bằng inspect
+### 4.2. Viewing details with inspect
 
 ~~~bash
 docker volume inspect orders-data
 ~~~
 
-Kết quả thường có các trường:
+The output typically contains these fields:
 
-- `Name`: tên volume.
-- `Driver`: volume driver đang quản lý.
-- `Mountpoint`: đường dẫn mount point mà Docker báo cáo trên host.
-- `Scope`: phạm vi quản lý, thường là local với driver local.
-- `Options`: tùy chọn driver nếu có.
-- `Labels`: metadata gắn với volume.
+- `Name`: volume name.
+- `Driver`: managing volume driver.
+- `Mountpoint`: the mount point path reported by Docker on the host.
+- `Scope`: management scope, typically local for the local driver.
+- `Options`: driver options if any.
+- `Labels`: metadata attached to the volume.
 
-Có thể chỉ xem một số trường:
+You can view only specific fields:
 
 ~~~bash
 docker volume inspect \
@@ -177,21 +177,21 @@ docker volume inspect \
   orders-data
 ~~~
 
-`Mountpoint` là thông tin để nhận diện nơi driver quản lý dữ liệu. Không nên tự ý sửa, di chuyển hoặc xóa file trực tiếp tại đường dẫn này khi Docker đang quản lý volume. Với Docker Desktop, rootless mode hoặc driver từ xa, đường dẫn có thể nằm trong môi trường máy ảo hoặc không đại diện cho một thư mục host mà người dùng có thể thao tác trực tiếp.
+`Mountpoint` identifies where the driver manages data. Do not manually modify, move, or delete files directly at this path while Docker is managing the volume. With Docker Desktop, rootless mode, or remote drivers, the path may reside inside a VM environment or may not represent a host directory that users can manipulate directly.
 
-### 4.3. Kiểm tra volume đang được container nào sử dụng
+### 4.3. Checking which containers are using a volume
 
 ~~~bash
 docker ps -a --filter volume=orders-data
 ~~~
 
-Có thể inspect từng container để xem mount:
+You can inspect individual containers to see mounts:
 
 ~~~bash
 docker inspect orders-api
 ~~~
 
-Trong kết quả, trường `Mounts` cho biết source, destination, type và chế độ read/write. Có thể truy vấn riêng:
+In the output, the `Mounts` field indicates source, destination, type, and read/write mode. You can query it directly:
 
 ~~~bash
 docker inspect \
@@ -199,13 +199,13 @@ docker inspect \
   orders-api
 ~~~
 
-Lệnh kiểm tra này giúp xác nhận container đang gắn đúng volume và đúng đường dẫn đích.
+This inspection command helps confirm the container is attaching the right volume and the right destination path.
 
-## 5. Gắn named volume vào container
+## 5. Attaching a named volume to a container
 
-### 5.1. Dùng tùy chọn --mount
+### 5.1. Using the --mount option
 
-Cách khai báo rõ ràng là `--mount`:
+The explicit declaration syntax is `--mount`:
 
 ~~~bash
 docker run -d \
@@ -214,15 +214,15 @@ docker run -d \
   registry.example.com/team/orders-api:1.0
 ~~~
 
-Các tham số:
+Parameters:
 
-- `type=volume`: loại mount là Docker volume.
-- `source=orders-data`: tên volume cần gắn.
-- `target=/var/lib/orders`: đường dẫn bên trong container.
+- `type=volume`: mount type is Docker volume.
+- `source=orders-data`: name of the volume to attach.
+- `target=/var/lib/orders`: path inside the container.
 
-Nếu volume chưa tồn tại, Docker có thể tạo volume theo tên được chỉ định trong quá trình tạo container. Dù vậy, tạo trước bằng `docker volume create` giúp quản trị và kiểm tra tài nguyên rõ ràng hơn.
+If the volume does not exist yet, Docker can create a volume with the specified name during container creation. Even so, creating it beforehand with `docker volume create` makes resource management and inspection clearer.
 
-Có thể khai báo read-only:
+You can declare it read-only:
 
 ~~~bash
 docker run -d \
@@ -231,11 +231,11 @@ docker run -d \
   report-image:1.0
 ~~~
 
-Container chỉ đọc được dữ liệu qua mount này; ứng dụng không thể ghi vào volume tại đường dẫn `/data` qua mount read-only. Điều này không ngăn một container khác đang gắn volume ở chế độ read-write thay đổi dữ liệu.
+The container can only read data through this mount; the application cannot write to the volume at `/data` via the read-only mount. This does not prevent another container attaching the volume in read-write mode from modifying the data.
 
-### 5.2. Dùng cú pháp -v
+### 5.2. Using the -v syntax
 
-Cú pháp ngắn `-v` cũng có thể gắn named volume:
+The short `-v` syntax can also attach a named volume:
 
 ~~~bash
 docker run -d \
@@ -244,7 +244,7 @@ docker run -d \
   registry.example.com/team/orders-api:1.0
 ~~~
 
-Cú pháp read-only:
+Read-only syntax:
 
 ~~~bash
 docker run -d \
@@ -253,27 +253,27 @@ docker run -d \
   report-image:1.0
 ~~~
 
-`-v` ngắn gọn và thường gặp trong ví dụ Docker. `--mount` tường minh hơn vì phân tách loại mount, source, target và các tùy chọn thành từng trường; nó cũng dễ đọc khi cấu hình phức tạp.
+`-v` is concise and common in Docker examples. `--mount` is more explicit because it separates mount type, source, target, and options into distinct fields; it is also easier to read for complex configurations.
 
-### 5.3. So sánh --mount và -v
+### 5.3. Comparing --mount and -v
 
-| Tiêu chí | --mount | -v |
+| Criterion | --mount | -v |
 |---|---|---|
-| Cách viết | Các trường key=value | source:target[:options] |
-| Độ tường minh | Cao, dễ nhận diện type/source/target | Ngắn gọn |
-| Read-only | readonly hoặc ro | Hậu tố :ro |
-| Tùy chọn volume | Có thể biểu diễn rõ bằng các trường mount | Dùng cú pháp hậu tố |
-| Khả năng đọc khi cấu hình phức tạp | Thường dễ đọc hơn | Chuỗi ngắn có thể khó phân tích hơn |
+| Syntax | key=value fields | source:target[:options] |
+| Explicitness | High, easy to identify type/source/target | Concise |
+| Read-only | readonly or ro | :ro suffix |
+| Volume options | Can be clearly expressed with mount fields | Uses suffix syntax |
+| Readability in complex configs | Generally easier to read | Short string can be harder to parse |
 
-Cả hai đều có thể dùng named volume. Với cấu hình production cần review, `--mount` thường làm ý định rõ hơn.
+Both can be used with named volumes. For production configurations needing review, `--mount` generally makes the intent clearer.
 
-### 5.4. Đường dẫn target và dữ liệu có sẵn trong image
+### 5.4. Target path and existing data in the image
 
-Khi mount volume vào một đường dẫn đã có dữ liệu trong image, Docker thường khởi tạo một volume rỗng bằng cách copy dữ liệu hiện có ở đường dẫn đó vào volume. Cơ chế này giúp image có thể cung cấp dữ liệu mặc định cho volume lần đầu.
+When mounting a volume onto a path that already has data in the image, Docker typically initializes an empty volume by copying existing data at that path into the volume. This mechanism allows the image to provide default data for the volume on first use.
 
-Ví dụ, image có thư mục `/var/lib/orders` chứa file khởi tạo. Khi gắn volume rỗng vào đường dẫn này, nội dung có sẵn có thể được copy vào volume. Các lần tạo container sau sẽ sử dụng dữ liệu đã có trong volume.
+For example, an image has a `/var/lib/orders` directory containing initialization files. When attaching an empty volume to this path, existing contents can be copied into the volume. Subsequent container creations will use the data already present in the volume.
 
-Nếu không muốn Docker copy nội dung từ image vào volume rỗng, có thể dùng tùy chọn `volume-nocopy` với `--mount`:
+If you do not want Docker to copy contents from the image into an empty volume, you can use the `volume-nocopy` option with `--mount`:
 
 ~~~bash
 docker run -d \
@@ -282,17 +282,17 @@ docker run -d \
   report-image:1.0
 ~~~
 
-Hành vi copy-up và tùy chọn volume-nocopy cần được hiểu rõ khi image chứa dữ liệu mẫu hoặc thư mục đã có file. Mount volume cũng che khuất nội dung tại đường dẫn target trong container; dữ liệu gốc trong image không bị xóa khỏi image nhưng không còn nhìn thấy qua mount khi container chạy.
+Copy-up behavior and the `volume-nocopy` option must be clearly understood when an image contains sample data or pre-populated directories. Mounting a volume also obscures contents at the target path inside the container; original data in the image is not deleted from the image, but is no longer visible through the mount while the container runs.
 
-## 6. Kiểm tra dữ liệu trong volume
+## 6. Inspecting data inside a volume
 
-### 6.1. Dùng container ứng dụng
+### 6.1. Using the application container
 
-Nếu ứng dụng có lệnh kiểm tra dữ liệu, nên dùng chính ứng dụng để xác nhận volume đã được gắn và dữ liệu đọc/ghi đúng. Cách này phản ánh quyền và hành vi thực tế của runtime.
+If the application provides data inspection commands, use the application itself to confirm the volume is attached and data reads/writes properly. This approach reflects actual runtime permissions and behavior.
 
-### 6.2. Dùng container tiện ích
+### 6.2. Using a utility container
 
-Có thể tạo một container tạm để xem nội dung volume:
+You can launch a temporary container to view volume contents:
 
 ~~~bash
 docker run --rm \
@@ -301,9 +301,9 @@ docker run --rm \
   sh -c 'ls -la /data'
 ~~~
 
-Container tiện ích chỉ gắn volume ở chế độ read-only, tránh vô tình sửa dữ liệu. Image Alpine ở ví dụ cần có shell và lệnh ls; nếu dùng image tối giản, hãy chọn công cụ kiểm tra phù hợp.
+The utility container mounts the volume in read-only mode to avoid accidentally modifying data. The Alpine image in the example needs a shell and `ls` command; if using a minimal image, choose an appropriate inspection tool.
 
-Để tạo một file kiểm tra trên volume trong môi trường lab:
+To create a test file on a volume in a lab environment:
 
 ~~~bash
 docker run --rm \
@@ -312,7 +312,7 @@ docker run --rm \
   sh -c 'date -u > /data/created-at.txt'
 ~~~
 
-Sau đó đọc lại:
+Then read it back:
 
 ~~~bash
 docker run --rm \
@@ -321,19 +321,19 @@ docker run --rm \
   cat /data/created-at.txt
 ~~~
 
-Nếu container thứ hai đọc được nội dung đã ghi, có thể xác nhận dữ liệu nằm trong volume và tồn tại ngoài writable layer của container đầu tiên.
+If the second container reads the written content, you can confirm the data resides in the volume and exists outside the first container's writable layer.
 
-### 6.3. Không thao tác trực tiếp trên Mountpoint
+### 6.3. Do not operate directly on Mountpoint
 
-Docker quản lý mount point và có thể dùng namespace, filesystem hoặc storage driver khác nhau. Không nên dùng trình quản lý file hay lệnh host để sửa dữ liệu trực tiếp bên trong mount point khi volume đang được container sử dụng. Hãy thao tác qua container được gắn volume hoặc công cụ backup phù hợp với driver.
+Docker manages the mount point and may use different namespaces, filesystems, or storage drivers. Do not use a file manager or host commands to modify data directly inside the mount point while the volume is in use by containers. Operate via a container with the volume attached or a backup tool compatible with the driver.
 
-## 7. Quyền sở hữu và quyền truy cập
+## 7. Ownership and access permissions
 
-### 7.1. UID/GID của tiến trình
+### 7.1. Process UID/GID
 
-Ứng dụng trong container thường chạy bằng một UID/GID. Nếu volume chứa file thuộc UID khác hoặc thư mục không có quyền ghi, ứng dụng có thể gặp lỗi permission denied.
+An application in a container typically runs under a specific UID/GID. If a volume contains files owned by a different UID or the directory lacks write permission, the application may encounter permission denied errors.
 
-Có thể xem user của image:
+You can check the image's user:
 
 ~~~bash
 docker image inspect \
@@ -341,13 +341,13 @@ docker image inspect \
   registry.example.com/team/orders-api:1.0
 ~~~
 
-Có thể kiểm tra quyền file bằng một container chẩn đoán có công cụ `ls -ln` hoặc `stat`. Dùng UID/GID số giúp tránh nhầm lẫn giữa tên user trong các image khác nhau.
+You can check file permissions using a diagnostic container with `ls -ln` or `stat`. Using numeric UID/GID helps avoid confusion between user names across different images.
 
-### 7.2. Khởi tạo quyền cho volume
+### 7.2. Initializing volume permissions
 
-Một số image database hoặc ứng dụng có entrypoint thực hiện khởi tạo thư mục dữ liệu. Nếu cần tạo quyền rõ ràng, có thể dùng container init chạy với quyền phù hợp, sau đó ứng dụng chạy non-root.
+Some database or application images have an entrypoint that initializes the data directory. If explicit permissions need to be created, you can use an init container running with appropriate privileges, after which the application runs non-root.
 
-Ví dụ trong môi trường lab:
+Example in a lab environment:
 
 ~~~bash
 docker run --rm \
@@ -357,15 +357,15 @@ docker run --rm \
   sh -c 'chown -R 10001:10001 /data && chmod 750 /data'
 ~~~
 
-Sau đó ứng dụng chạy bằng UID/GID 10001 có thể ghi nếu quyền và cấu trúc thư mục cho phép. Không nên mặc định chạy ứng dụng bằng root để tránh xử lý vấn đề quyền. Với volume lớn, `chown -R` có thể tốn thời gian; nên thiết kế ownership lúc khởi tạo hoặc dùng cơ chế phù hợp với storage driver.
+Then the application running as UID/GID 10001 can write if permissions and directory structure allow. Do not default to running the application as root just to work around permission issues. For large volumes, `chown -R` can be time-consuming; design ownership at initialization time or use a mechanism suited to the storage driver.
 
-### 7.3. Read-only mount và quyền trong ứng dụng
+### 7.3. Read-only mounts and in-application permissions
 
-Read-only mount ngăn ghi qua mount point đó, nhưng không thay thế quyền file ở filesystem hoặc quyền của ứng dụng trên các đường dẫn khác. Một container có thể có volume read-only nhưng vẫn ghi vào writable layer hoặc volume khác. Cần xác định rõ đường dẫn dữ liệu nào được phép thay đổi.
+A read-only mount prevents writes through that mount point, but does not replace filesystem file permissions or the application's permissions on other paths. A container can have a read-only volume while still writing to its writable layer or another volume. Clearly define which data paths are permitted to change.
 
-## 8. Chia sẻ named volume giữa nhiều container
+## 8. Sharing a named volume across multiple containers
 
-Một named volume có thể được gắn vào nhiều container. Ví dụ:
+A named volume can be attached to multiple containers. Example:
 
 ~~~bash
 docker run -d \
@@ -379,23 +379,23 @@ docker run -d \
   reader-image:1.0
 ~~~
 
-Container writer ghi dữ liệu; reader chỉ đọc. Đây là mô hình có thể phù hợp khi một workload tạo artifact và workload khác tiêu thụ chúng.
+The writer container writes data; the reader only reads. This is a model that works well when one workload produces artifacts and another consumes them.
 
-Tuy nhiên, việc hai container cùng mount một volume read-write không tự bảo đảm dữ liệu an toàn. Cần xem xét:
+However, having two containers mount the same volume read-write does not automatically ensure data safety. Consider:
 
-- Ứng dụng có hỗ trợ nhiều tiến trình cùng ghi hay không.
-- File locking, transaction và tính nhất quán.
-- Quyền sở hữu UID/GID giữa các image.
-- Cơ chế xử lý file đang ghi dở hoặc crash.
-- Hiệu năng và giới hạn của filesystem hoặc volume driver.
+- Whether the application supports concurrent writes from multiple processes.
+- File locking, transactions, and consistency.
+- UID/GID ownership across images.
+- Handling partially written files or crashes.
+- Performance and limitations of the filesystem or volume driver.
 
-Đối với database, không nên gắn cùng một data directory read-write vào nhiều instance database độc lập nếu hệ quản trị không hỗ trợ mô hình đó. Volume chỉ cung cấp nơi lưu byte; tính nhất quán dữ liệu do ứng dụng và storage system quyết định.
+For databases, do not attach the same data directory read-write to multiple independent database instances if the database system does not support that model. The volume only provides a place to store bytes; data consistency is determined by the application and storage system.
 
-## 9. Backup và restore named volume
+## 9. Backing up and restoring named volumes
 
-### 9.1. Backup bằng container tiện ích
+### 9.1. Backing up using a utility container
 
-Có thể dùng một container tạm với volume dữ liệu và bind mount thư mục backup trên host:
+You can use a temporary container with the data volume and a bind mount to a host backup directory:
 
 ~~~bash
 docker run --rm \
@@ -405,13 +405,13 @@ docker run --rm \
   sh -c 'tar czf /backup/orders-data.tgz -C /data .'
 ~~~
 
-Lệnh trên đọc dữ liệu từ named volume và tạo file archive trong thư mục hiện tại của host. `source="$PWD"` là ví dụ cho shell Linux/macOS; trên Windows PowerShell, cần dùng đường dẫn tuyệt đối phù hợp với Docker Desktop và cú pháp shell đang sử dụng.
+The command reads data from the named volume and creates an archive file in the current host directory. `source="$PWD"` is an example for Linux/macOS shells; on Windows PowerShell, use an absolute path compatible with Docker Desktop and the shell syntax in use.
 
-Backup dạng file-level cần bảo đảm dữ liệu nhất quán. Với database đang hoạt động, chỉ tar thư mục dữ liệu khi database vẫn ghi có thể tạo bản backup không nhất quán. Nên dùng công cụ dump/backup native của database hoặc dừng/quiesce workload theo quy trình hỗ trợ trước khi snapshot file.
+File-level backups must ensure data consistency. For a running database, simply tarring the data directory while the database is still writing can produce an inconsistent backup. Use the database's native dump/backup tool or stop/quiesce the workload according to supported procedures before snapshotting files.
 
-### 9.2. Restore vào volume
+### 9.2. Restoring into a volume
 
-Đảm bảo volume đích đã được tạo và dữ liệu cũ đã được xử lý theo kế hoạch. Ví dụ giải nén archive vào volume:
+Ensure the target volume has been created and old data has been handled according to plan. Example extracting an archive into a volume:
 
 ~~~bash
 docker volume create orders-data-restore
@@ -423,24 +423,24 @@ docker run --rm \
   sh -c 'tar xzf /backup/orders-data.tgz -C /data'
 ~~~
 
-Sau restore, kiểm tra file, quyền sở hữu và khả năng đọc của ứng dụng. Nếu backup được tạo từ UID/GID khác, có thể cần điều chỉnh ownership theo user mà ứng dụng sử dụng.
+After restoring, check files, ownership, and the application's ability to read. If the backup was created under a different UID/GID, you may need to adjust ownership to match the user the application runs as.
 
-### 9.3. Chính sách backup
+### 9.3. Backup policy
 
-Một kế hoạch backup cần xác định:
+A backup plan should specify:
 
-- Dữ liệu nào phải backup và tần suất bao lâu.
-- Thời gian lưu bản backup và vị trí lưu độc lập với host nguồn.
-- Mã hóa, quyền truy cập và quản lý khóa.
-- Cách kiểm tra tính toàn vẹn của archive hoặc snapshot.
-- Quy trình restore và thời gian phục hồi mục tiêu.
-- Cách kiểm thử restore định kỳ.
+- Which data must be backed up and how frequently.
+- Backup retention period and a storage location independent of the source host.
+- Encryption, access permissions, and key management.
+- How to verify integrity of archives or snapshots.
+- Restore procedures and target recovery time.
+- How restore tests are conducted periodically.
 
-Một volume tồn tại sau khi container bị xóa không có nghĩa dữ liệu đã an toàn trước lỗi đĩa, lỗi host, xóa nhầm volume hoặc lỗi ứng dụng.
+A volume surviving container removal does not mean data is safe against disk failure, host failure, accidental volume deletion, or application bugs.
 
-## 10. Named volume trong Docker Compose
+## 10. Named volumes in Docker Compose
 
-Compose cho phép khai báo volume ở cấp project và tham chiếu từ service:
+Compose allows declaring volumes at the project level and referencing them from services:
 
 ~~~yaml
 services:
@@ -459,9 +459,9 @@ volumes:
     name: orders-data
 ~~~
 
-Trong ví dụ, cả hai service dùng cùng named volume. Service report gắn read-only. Khai báo top-level `volumes` giúp Compose quản lý tài nguyên volume; `name` chỉ định tên thực tế của volume thay vì tên được tạo theo project prefix.
+In this example, both services use the same named volume. The report service mounts it read-only. Top-level `volumes` declarations let Compose manage volume resources; `name` specifies the actual volume name instead of a name generated with a project prefix.
 
-Có thể dùng external volume đã được tạo bên ngoài Compose:
+You can use an external volume already created outside Compose:
 
 ~~~yaml
 services:
@@ -476,9 +476,9 @@ volumes:
     name: orders-data
 ~~~
 
-Với `external: true`, Compose mong volume đã tồn tại và không quản lý vòng đời tạo/xóa của volume đó như volume nội bộ project. Nếu volume không tồn tại, quá trình triển khai sẽ báo lỗi.
+With `external: true`, Compose expects the volume to already exist and does not manage its creation/deletion lifecycle like internal project volumes. If the volume does not exist, deployment will fail with an error.
 
-Các lệnh thường dùng:
+Common commands:
 
 ~~~bash
 docker compose up -d
@@ -486,97 +486,97 @@ docker compose ps
 docker compose down
 ~~~
 
-`docker compose down` mặc định xóa container và network do Compose tạo, nhưng giữ named volume khai báo trong project. `docker compose down -v` yêu cầu xóa các named volume do Compose quản lý trong project cùng anonymous volume gắn với container; external volume không bị Compose xóa. Cần xác nhận dữ liệu đã backup và volume không dùng chung trước khi dùng.
+`docker compose down` by default deletes containers and networks created by Compose, but preserves named volumes declared in the project. `docker compose down -v` requests deletion of Compose-managed named volumes in the project along with anonymous volumes attached to containers; external volumes are not deleted by Compose. Confirm data is backed up and volumes are not shared before running it.
 
-## 11. Xóa named volume an toàn
+## 11. Safely removing named volumes
 
-### 11.1. Xác nhận volume không còn được sử dụng
+### 11.1. Confirming the volume is no longer in use
 
-Trước khi xóa, kiểm tra volume và các container đang tham chiếu:
+Before removing, check the volume and referencing containers:
 
 ~~~bash
 docker volume inspect orders-data
 docker ps -a --filter volume=orders-data
 ~~~
 
-Nếu còn container tham chiếu volume, hãy dừng và xóa hoặc cập nhật container theo kế hoạch. Container đã dừng vẫn có thể giữ tham chiếu đến volume; vì vậy, cần kiểm tra toàn bộ container chứ không chỉ container đang chạy.
+If containers still reference the volume, stop and remove or update those containers as planned. Stopped containers can still hold references to a volume; therefore, check all containers, not just running ones.
 
-### 11.2. Xóa volume cụ thể
+### 11.2. Removing a specific volume
 
 ~~~bash
 docker volume rm orders-data
 ~~~
 
-Lệnh chỉ thành công khi volume không còn được container sử dụng và driver cho phép xóa. Xóa named volume sẽ xóa dữ liệu mà volume quản lý. Không thể khôi phục dữ liệu chỉ bằng cách tạo lại volume cùng tên.
+The command only succeeds when the volume is no longer used by any container and the driver allows removal. Removing a named volume deletes the data managed by that volume. Data cannot be recovered simply by recreating a volume with the same name.
 
-### 11.3. Xóa volume không còn được sử dụng
+### 11.3. Removing unused volumes
 
-Có thể xem danh sách volume trước:
+You can list volumes first:
 
 ~~~bash
 docker volume ls
 ~~~
 
-Lệnh prune xóa các volume không được container tham chiếu. Tùy chọn `-a` có thể bao gồm cả named volume không sử dụng, trong khi hành vi mặc định của Docker CLI thường giới hạn ở anonymous volume không sử dụng:
+The prune command deletes volumes not referenced by any container. The `-a` option can include unused named volumes, whereas the default Docker CLI behavior typically limits pruning to unused anonymous volumes:
 
 ~~~bash
 docker volume prune
 docker volume prune --all
 ~~~
 
-`docker volume prune --all` có thể xóa named volume không còn container tham chiếu, kể cả volume vẫn được giữ để dự phòng hoặc rollback. Hãy xem danh sách, label và chính sách retention trước khi chạy. Volume không được gắn vào container tại thời điểm kiểm tra không nhất thiết là dữ liệu có thể xóa.
+`docker volume prune --all` can delete named volumes that have no container references, including volumes kept for standby or rollback. Review the list, labels, and retention policy before running it. A volume not attached to a container at the moment of inspection is not necessarily deletable data.
 
-### 11.4. Xóa container không đồng nghĩa xóa named volume
+### 11.4. Removing a container does not mean removing a named volume
 
 ~~~bash
 docker rm orders-api
 ~~~
 
-Lệnh xóa container nhưng giữ named volume. Tùy chọn `-v` trong `docker rm` có thể xóa anonymous volume được gắn với container; named volume không bị xóa chỉ vì container bị xóa. Dù vậy, cần kiểm tra lệnh và tài nguyên cụ thể trước khi dọn dẹp.
+This command removes the container while keeping the named volume. The `-v` option in `docker rm` can delete anonymous volumes attached to the container; named volumes are not deleted simply because the container is removed. Still, verify the command and specific resources before cleaning up.
 
-## 12. Volume driver và giới hạn lưu trữ
+## 12. Volume drivers and storage limitations
 
-Driver `local` phù hợp với dữ liệu được lưu trên Docker host. Khi dùng nhiều host, volume local trên mỗi host là các vùng lưu trữ khác nhau; cùng một tên volume không tự làm dữ liệu được đồng bộ giữa các node.
+The `local` driver is suitable for data stored on a single Docker host. When using multiple hosts, local volumes on each host are distinct storage areas; the same volume name does not automatically synchronize data across nodes.
 
-Để dùng storage dùng chung hoặc storage chuyên biệt, có thể cần volume plugin hoặc giải pháp của nền tảng. Khi lựa chọn driver, cần xem:
+To use shared storage or specialized storage, you may need a volume plugin or platform solution. When choosing a driver, evaluate:
 
-- Volume có sẵn ở node nào và khi workload di chuyển thì dữ liệu được truy cập ra sao.
-- Cơ chế mount/unmount và xử lý node mất kết nối.
-- Hiệu năng, latency, throughput và giới hạn IOPS.
-- Quyền truy cập, encryption và xác thực.
-- Snapshot, backup, replication và retention.
-- Khả năng phục hồi khi driver hoặc storage backend lỗi.
+- Which nodes the volume is available on and how data is accessed when workloads move.
+- Mount/unmount mechanisms and handling of node disconnections.
+- Performance, latency, throughput, and IOPS limits.
+- Access permissions, encryption, and authentication.
+- Snapshots, backups, replication, and retention.
+- Recovery capability when the driver or storage backend fails.
 
-Named volume là giao diện quản lý mount, không tự cung cấp replication, backup hoặc high availability. Những tính năng này phụ thuộc driver và storage backend.
+Named volumes provide a mount management interface; they do not inherently provide replication, backups, or high availability. Those features depend on the driver and storage backend.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Troubleshooting common errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Ứng dụng báo permission denied | UID/GID hoặc mode của volume không phù hợp | Kiểm tra user container và quyền thư mục |
-| Volume rỗng dù image có dữ liệu mẫu | Mount volume che khuất nội dung target hoặc volume đã tồn tại | Kiểm tra volume và hành vi copy-up |
-| Không xóa được volume | Có container đang tham chiếu volume | Dùng docker ps -a --filter volume=... |
-| Container mới không thấy dữ liệu cũ | Gắn nhầm volume hoặc mount vào đường dẫn khác | Kiểm tra source/target bằng docker inspect |
-| Hai container ghi đè dữ liệu nhau | Cùng mount read-write nhưng ứng dụng không hỗ trợ concurrent access | Thiết kế locking, transaction hoặc phân vùng dữ liệu |
-| Volume không có trên node khác | Driver local chỉ lưu trên host hiện tại | Dùng shared storage hoặc scheduling đúng node |
-| Restore xong ứng dụng không khởi động | Sai ownership, permission, format hoặc dữ liệu backup không nhất quán | Kiểm tra log, quyền và quy trình backup |
-| docker compose down -v làm mất dữ liệu | Volume thuộc project bị yêu cầu xóa | Xác nhận backup và external volume trước khi chạy |
+| Application reports permission denied | Mismatched UID/GID or volume mode | Check container user and directory permissions |
+| Volume is empty despite sample data in image | Volume mount obscures target contents or volume already existed | Check the volume and copy-up behavior |
+| Cannot remove volume | A container still references the volume | Use `docker ps -a --filter volume=...` |
+| New container does not see old data | Wrong volume attached or mounted to a different path | Check source/target with `docker inspect` |
+| Two containers overwrite each other's data | Both mounted read-write but application does not support concurrent access | Design locking, transactions, or data partitioning |
+| Volume is missing on another node | `local` driver only stores on the current host | Use shared storage or schedule on the right node |
+| Application fails to start after restore | Wrong ownership, permissions, format, or inconsistent backup data | Check logs, permissions, and backup procedure |
+| `docker compose down -v` causes data loss | Project volumes were requested to be deleted | Confirm backups and external volumes before running |
 
-Khi điều tra, nên kiểm tra lần lượt:
+When investigating, check in order:
 
-1. Volume có tồn tại không?
-2. Container đang gắn đúng tên volume và đúng target không?
-3. Mount là read-write hay read-only?
-4. User của tiến trình có quyền đọc/ghi không?
-5. Volume driver và node có truy cập được storage không?
-6. Dữ liệu có được khởi tạo, backup hoặc restore đúng không?
-7. Ứng dụng có hỗ trợ cách chia sẻ volume hiện tại không?
+1. Does the volume exist?
+2. Is the container attaching the right volume name and target?
+3. Is the mount read-write or read-only?
+4. Does the process user have read/write permissions?
+5. Can the volume driver and node access the storage?
+6. Was the data initialized, backed up, or restored properly?
+7. Does the application support the current volume sharing setup?
 
-## 14. Bài thực hành: tạo, gắn, kiểm tra và xóa named volume
+## 14. Hands-on lab: creating, attaching, inspecting, and removing a named volume
 
-Bài thực hành dùng một volume có tên `lab-data` và image Alpine để minh họa vòng đời dữ liệu.
+This lab uses a volume named `lab-data` and the Alpine image to demonstrate data lifecycle.
 
-### Bước 1: tạo và kiểm tra volume
+### Step 1: create and inspect the volume
 
 ~~~bash
 docker volume create lab-data
@@ -584,9 +584,9 @@ docker volume ls
 docker volume inspect lab-data
 ~~~
 
-Xác nhận volume xuất hiện trong danh sách và driver là `local` nếu dùng Docker Engine mặc định.
+Confirm the volume appears in the list and the driver is `local` if using the default Docker Engine.
 
-### Bước 2: ghi dữ liệu vào volume
+### Step 2: write data to the volume
 
 ~~~bash
 docker run --rm \
@@ -595,9 +595,9 @@ docker run --rm \
   sh -c 'echo "persistent container data" > /data/message.txt'
 ~~~
 
-Container kết thúc sau lệnh, nhưng named volume vẫn tồn tại.
+The container exits after the command, but the named volume still exists.
 
-### Bước 3: tạo container khác và đọc lại
+### Step 3: create another container and read back
 
 ~~~bash
 docker run --rm \
@@ -606,55 +606,55 @@ docker run --rm \
   cat /data/message.txt
 ~~~
 
-Kết quả mong đợi là nội dung `persistent container data`. Việc đọc được dữ liệu từ container mới chứng minh dữ liệu nằm trong volume độc lập với container ghi ban đầu.
+The expected output is `persistent container data`. Reading the data from a new container proves the data resides in the volume independently of the container that originally wrote it.
 
-### Bước 4: kiểm tra mount
+### Step 4: inspect mounts
 
 ~~~bash
 docker volume inspect lab-data
 docker ps -a --filter volume=lab-data
 ~~~
 
-Container dùng `--rm` đã được xóa sau khi kết thúc nên có thể không còn xuất hiện trong danh sách container. Volume vẫn tồn tại cho đến khi bị xóa.
+The container run with `--rm` was deleted upon exiting, so it may no longer appear in the container list. The volume continues to exist until deleted.
 
-### Bước 5: xóa volume
+### Step 5: remove the volume
 
 ~~~bash
 docker volume rm lab-data
 ~~~
 
-Nếu volume vẫn được container khác tham chiếu, Docker từ chối xóa. Trong bài thực hành, xác nhận không còn container sử dụng trước khi thực hiện.
+If the volume is still referenced by another container, Docker refuses to remove it. In this lab, confirm no containers are using it before running the command.
 
-### Bước 6: xác minh đã xóa
+### Step 6: verify removal
 
 ~~~bash
 docker volume ls
 docker volume inspect lab-data
 ~~~
 
-Volume không còn trong danh sách. Lệnh inspect sẽ báo không tìm thấy volume. Dữ liệu trong volume đã bị xóa; muốn sử dụng lại cần tạo volume mới và restore dữ liệu nếu có backup.
+The volume is no longer in the list. The inspect command will report that the volume was not found. Data in the volume has been deleted; to use it again, you must create a new volume and restore data if a backup exists.
 
-## 15. Checklist vận hành named volume
+## 15. Named volume operations checklist
 
-Trước khi đưa volume vào workload, hãy xác nhận:
+Before putting a volume into a workload, confirm:
 
-- Tên volume phản ánh ứng dụng hoặc mục đích lưu trữ.
-- Driver và storage backend phù hợp với môi trường chạy.
-- Đường dẫn target trong container đúng với cấu hình ứng dụng.
-- Mount mode read-write/read-only được chọn theo nhu cầu.
-- UID/GID và quyền thư mục cho phép tiến trình hoạt động đúng.
-- Đã xác định hành vi copy-up khi gắn volume rỗng vào thư mục có dữ liệu trong image.
-- Không có nhiều writer nếu ứng dụng không hỗ trợ concurrent access.
-- Backup có tính nhất quán và đã thử restore.
-- Retention giữ dữ liệu cần thiết cho rollback và điều tra.
-- Việc xóa volume có bước kiểm tra container đang tham chiếu.
-- Các lệnh prune hoặc Compose down -v được dùng theo chính sách đã xác nhận.
-- Với volume dùng chung nhiều host, driver và backend có cơ chế sẵn sàng phù hợp.
+- The volume name reflects the application or storage purpose.
+- The driver and storage backend fit the runtime environment.
+- The target path in the container matches the application configuration.
+- Read-write or read-only mount mode is chosen according to need.
+- UID/GID and directory permissions allow the process to function properly.
+- Copy-up behavior when attaching an empty volume to a directory containing image data is understood.
+- There are no multiple writers if the application does not support concurrent access.
+- Backups are consistent and restores have been tested.
+- Retention keeps data needed for rollback and investigation.
+- Volume deletion includes checking for referencing containers.
+- Prune commands or `compose down -v` are used only according to approved policy.
+- For volumes shared across multiple hosts, the driver and backend provide appropriate availability mechanisms.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Named volume là vùng lưu trữ do Docker quản lý và có tên ổn định để container có thể gắn lại qua nhiều lần tạo mới. `docker volume create` tạo volume; `docker volume ls` và `docker volume inspect` giúp kiểm tra; `docker run --mount type=volume` hoặc `-v` gắn volume vào đường dẫn trong container. Có thể gắn read-only, chia sẻ giữa container hoặc dùng volume driver phù hợp với storage backend.
+A named volume is a Docker-managed storage area with a stable name so containers can reattach it across multiple recreations. `docker volume create` creates a volume; `docker volume ls` and `docker volume inspect` help inspect it; `docker run --mount type=volume` or `-v` attaches the volume to a path inside the container. It can be mounted read-only, shared across containers, or configured with a volume driver suited to the storage backend.
 
-Named volume tồn tại sau khi container bị xóa, nhưng không tự tạo bản backup hoặc bảo đảm dữ liệu nhất quán khi nhiều tiến trình cùng ghi. Cần quản lý UID/GID, quyền truy cập, backup/restore và retention theo yêu cầu ứng dụng. Trước khi xóa, hãy xác nhận volume không còn được container tham chiếu và dữ liệu không còn cần; `docker volume rm`, `docker volume prune` và `docker compose down -v` có thể làm mất dữ liệu.
+Named volumes persist after container removal, but do not automatically create backups or guarantee data consistency when multiple processes write simultaneously. You must manage UID/GID, access permissions, backup/restore, and retention according to application requirements. Before removing a volume, verify it is no longer referenced by any container and the data is no longer needed; `docker volume rm`, `docker volume prune`, and `docker compose down -v` can cause data loss.
 
-Quản lý named volume tốt giúp tách dữ liệu khỏi vòng đời container, hỗ trợ thay thế workload và duy trì trạng thái ứng dụng. Quy trình tạo, gắn, kiểm tra, backup và xóa cần được thực hiện có chủ đích để dữ liệu bền vững, truy cập đúng quyền và có thể phục hồi khi cần.
+Good named volume management separates data from the container lifecycle, supports workload replacement, and preserves application state. Creation, attachment, inspection, backup, and removal procedures must be performed intentionally so data remains persistent, properly permissioned, and recoverable when needed.

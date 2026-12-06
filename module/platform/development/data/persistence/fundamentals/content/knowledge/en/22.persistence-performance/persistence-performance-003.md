@@ -1,57 +1,57 @@
-# Phát hiện số lần truy cập vượt nhu cầu nghiệp vụ
+# Detecting Database Access Exceeding Business Requirements
 
-Trong chương **Hiệu năng** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một ứng dụng Java có thể chạy chậm dù từng câu SQL riêng lẻ đều mất rất ít thời gian. Nguyên nhân thường gặp là **một thao tác nghiệp vụ tạo ra nhiều lượt truy cập database hơn mức cần thiết**: lấy danh sách đơn hàng rồi đọc chi tiết từng đơn, kiểm tra cùng một điều kiện lặp lại ở nhiều tầng, hoặc thực thi hàng trăm câu `INSERT` từng dòng thay vì xử lý theo lô.
+In the **Performance** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a Java application can run slowly even when each individual SQL statement takes very little time. A common cause is that **one business operation triggers more database round trips than necessary**: fetching a list of orders and then querying each order's details, checking the same condition repeatedly across layers, or executing hundreds of single-row `INSERT` statements instead of processing in batches.
 
-Phát hiện vấn đề này đòi hỏi nhìn từ **một use case có kết quả nghiệp vụ cụ thể** xuống các lần gọi persistence, chứ không chỉ tìm “câu SQL chậm nhất”. Một truy vấn mất 2 ms nhưng bị gọi 500 lần trong một request có thể tạo ra chi phí lớn hơn một truy vấn phù hợp mất 30 ms. Ngược lại, ép mọi công việc vào một SQL khổng lồ cũng có thể gây tải dữ liệu thừa, khóa lâu hoặc làm sai điều kiện nghiệp vụ.
+Detecting this requires looking from **a use case with a specific business outcome** down into persistence calls, rather than hunting only for "the slowest SQL query." A query taking 2 ms yet called 500 times within a single request can cost far more than one well-designed query taking 30 ms. Conversely, forcing everything into one gigantic SQL query can also cause excessive data loading, long locks, or violated business conditions.
 
-Mục tiêu là tìm **truy cập dư thừa so với dữ liệu và bảo đảm mà use case thật sự cần**, rồi giảm chúng mà vẫn giữ đúng transaction, isolation, phân quyền, kết quả ghi, retry và khả năng vận hành. Bài học minh họa bằng JDBC, Spring JDBC, JPA/Hibernate, PostgreSQL và các kỹ thuật quan sát thực tế.
+The goal is to find **accesses that are redundant relative to the data and guarantees a use case genuinely needs**, then reduce them while preserving transactions, isolation, authorization, write outcomes, retries, and operability. This lesson illustrates concepts with JDBC, Spring JDBC, JPA/Hibernate, PostgreSQL, and practical observability techniques.
 
-## 1. Truy cập “vượt nhu cầu” nghĩa là gì?
+## 1. What Does Access "Exceeding Requirements" Mean?
 
-Không tồn tại một ngưỡng cố định như “mỗi HTTP request chỉ được phép chạy tối đa ba SQL”. Một thao tác xác thực đơn giản có thể chỉ cần một lần đọc, trong khi giao dịch ghi nhiều bảng cần nhiều câu SQL để đảm bảo atomicity và lưu lịch sử.
+There is no fixed threshold such as "each HTTP request may execute at most three SQL queries." A simple authentication check may need only one read, whereas a multi-table write transaction may need several SQL statements to ensure atomicity and record history.
 
-**Số lần truy cập vượt nhu cầu nghiệp vụ** là phần công việc đọc/ghi/phối hợp database có thể được giảm hoặc gộp mà **không làm mất**:
+**Database access exceeding business requirements** is the portion of read/write/coordination work against the database that can be reduced or consolidated **without sacrificing**:
 
-- Dữ liệu thực sự cần để trả kết quả.
-- Bất biến nghiệp vụ và quyền truy cập.
-- Tính nguyên tử của các thay đổi.
-- Kiểm soát đồng thời, isolation và khả năng phát hiện xung đột.
-- Cơ chế idempotency, kiểm toán và đối soát khi commit không rõ kết quả.
-- Hợp đồng nhất quán/độ mới mà khách hàng sử dụng API mong đợi.
+- Data genuinely needed to return the result.
+- Business invariants and access permissions.
+- Atomicity of changes.
+- Concurrency control, isolation, and conflict detection.
+- Idempotency, auditing, and reconciliation mechanisms for ambiguous commits.
+- Consistency/freshness contracts expected by API consumers.
 
-Ví dụ một API trả 20 đơn hàng, mỗi đơn có tên khách và tổng tiền:
+Example of an API returning 20 orders, each with customer name and total amount:
 
-| Cách thực hiện | Số lượt SQL gần đúng | Nhận xét |
+| Approach | Approx. SQL count | Notes |
 | --- | ---: | --- |
-| 1 SQL lấy danh sách + 20 SQL lấy khách + 20 SQL lấy dòng hàng | 41 | Nghi vấn **N+1 ở hai quan hệ**. |
-| 1 SQL lấy danh sách + 1 SQL tải khách + 1 SQL lấy tổng theo các đơn | 3 | Có thể đáp ứng cùng dữ liệu nếu thiết kế đúng. |
-| 1 SQL join mọi bảng và trả hàng nghìn dòng trùng lặp | 1 | Ít round-trip, nhưng có thể **over-fetch** rất nặng. |
-| 2–4 SQL có phân trang và projection phù hợp | 2–4 | Có thể tốt hơn một SQL join lớn. |
+| 1 SQL for list + 20 SQL for customers + 20 SQL for lines | 41 | Suspected **N+1 across two associations**. |
+| 1 SQL for list + 1 SQL loading customers + 1 SQL for totals per order | 3 | Can satisfy the same data if designed properly. |
+| 1 SQL joining all tables returning thousands of duplicate rows | 1 | Fewer round trips, yet may **over-fetch** heavily. |
+| 2–4 SQL queries with proper pagination and projection | 2–4 | Often better than one huge join query. |
 
-**Ít SQL hơn không tự động đồng nghĩa hiệu năng tốt hơn.** Định nghĩa cần xét tổng thời gian, dữ liệu truyền, công việc máy chủ, concurrency và tính đúng đắn.
+**Fewer SQL statements do not automatically mean better performance.** Evaluation must consider total latency, bytes transferred, server work, concurrency, and correctness.
 
-## 2. Đo đúng đơn vị: truy vấn, round-trip, hàng và thao tác nghiệp vụ
+## 2. Measure the Right Unit: Queries, Round Trips, Rows, and Business Operations
 
-Một câu “ứng dụng truy cập database 100 lần” dễ gây nhầm lẫn. Cần thống nhất đang đếm gì.
+Saying "the application hits the database 100 times" is ambiguous. Agree on what is being counted.
 
-| Đơn vị | Ý nghĩa | Ví dụ |
+| Unit | Meaning | Example |
 | --- | --- | --- |
-| **Use-case invocation** | Một lần thực hiện nghiệp vụ. | `GET /orders?customerId=...`. |
-| **SQL execution** | Một lần thực thi statement. | `SELECT ... WHERE order_id=?`. |
-| **Network round-trip** | Một lượt trao đổi cần chờ mạng. | Một hoặc nhiều statement tùy driver/protocol/batching. |
-| **Prepared-statement execution** | Một statement đã chuẩn bị được thực thi. | Một query lặp trong vòng `for`. |
-| **Rows returned** | Số hàng đi từ database về ứng dụng. | Join trả 20.000 hàng để tạo 20 DTO. |
-| **Rows examined/visited** | Công việc quét dữ liệu trong execution plan. | Quét hàng triệu hàng để trả 20 hàng. |
-| **Logical block accesses** | Trang dữ liệu/index engine xử lý. | Cache hit trong buffer pool. |
-| **Physical I/O** | Đọc/ghi thực tới thiết bị lưu trữ. | Miss từ DB buffer và OS cache. |
-| **Connection acquisitions** | Số lần mượn JDBC connection từ pool. | Một transaction giữ một connection cho nhiều SQL. |
+| **Use-case invocation** | One business operation execution. | `GET /orders?customerId=...`. |
+| **SQL execution** | One statement execution. | `SELECT ... WHERE order_id=?`. |
+| **Network round-trip** | One exchange waiting on the network. | One or more statements depending on driver/protocol/batching. |
+| **Prepared-statement execution** | Execution of a prepared statement. | A query repeated inside a `for` loop. |
+| **Rows returned** | Rows sent from database to application. | A join returning 20,000 rows to build 20 DTOs. |
+| **Rows examined/visited** | Scanning work inside the execution plan. | Scanning millions of rows to return 20 rows. |
+| **Logical block accesses** | Data/index pages processed by the engine. | Buffer pool cache hits. |
+| **Physical I/O** | Actual reads/writes hitting storage devices. | Misses from both DB buffers and OS cache. |
+| **Connection acquisitions** | Borrows of a JDBC connection from the pool. | One transaction holding one connection across many SQL calls. |
 
-Các đơn vị này **không thay thế nhau**. Một transaction dùng một connection có thể chạy 100 SQL; một SQL có thể đọc rất nhiều trang; một batch API có thể giảm round-trip nhưng server vẫn phải xử lý mỗi hàng. Cần đo riêng số lần query, độ trễ query, lượng dữ liệu và chi phí server.
+These units **are not interchangeable**. One transaction using one connection can run 100 SQL queries; one SQL query can read huge numbers of pages; a batch API may cut round trips while the server still processes each row. Measure query count, query latency, data volume, and server cost separately.
 
-### Nhìn theo đường đi của một request
+### Tracing Along a Request Path
 
 ```text
-Client gọi GET /customers/42/orders
+Client calls GET /customers/42/orders
                  |
                  v
             Controller
@@ -67,7 +67,7 @@ Client gọi GET /customers/42/orders
       SQL A          SQL B, C, D ...
         |
         v
-      ORM ánh xạ Order
+      ORM maps Order
         |
         +-- foreach Order: lazy-load lines
         |       SQL E, F, G ... (N+1)
@@ -76,40 +76,40 @@ Client gọi GET /customers/42/orders
       JSON response
 ```
 
-Nếu chỉ xem tên phương thức `findAllByCustomerId(...)`, lập trình viên có thể nghĩ một lệnh repository tương ứng một query. Lazy loading khi mapping DTO hoặc serialize JSON có thể thực thi thêm SQL **sau đó**, thậm chí khi business service đã kết thúc nếu cấu hình session cho phép.
+Looking only at a method name like `findAllByCustomerId(...)`, a developer might assume one repository call equals one query. Lazy loading during DTO mapping or JSON serialization can run additional SQL **afterward**, even after the business service has finished if session configuration permits.
 
-## 3. Đặt “ngân sách truy cập” theo use case, không theo cảm tính
+## 3. Set an "Access Budget" per Use Case, Not by Guesswork
 
-Một cách thực dụng là lập **query budget** cho các use case quan trọng. Đây là tiêu chí để **phát hiện hồi quy**, không phải một giới hạn phổ quát độc lập với yêu cầu.
+A pragmatic practice is defining a **query budget** for critical use cases. It serves as a **regression detection criterion**, not a universal requirement-independent ceiling.
 
-Ví dụ một hệ thống giả định:
+Hypothetical system example:
 
-| Use case | Dữ liệu cần có | Mô hình truy vấn cần khảo sát | Tín hiệu bất thường |
+| Use case | Required data | Query pattern to inspect | Abnormal signal |
 | --- | --- | --- | --- |
-| Xem chi tiết một sản phẩm | SKU, tên, giá hiển thị, trạng thái | Một projection hoặc vài đọc có lý do rõ. | Mỗi thuộc tính lại kéo thêm query. |
-| Danh sách 25 đơn | 25 phần tử, tổng tiền, tên khách | Truy vấn trang + truy vấn gộp dữ liệu liên quan; count nếu hợp đồng cần. | Tăng page size 25→50 làm SQL tăng thêm khoảng 25. |
-| Giữ tồn kho | Kiểm tra điều kiện và ghi nguyên tử | Cập nhật có điều kiện, ghi kết quả/idempotency trong transaction. | Đọc–kiểm tra lại nhiều lần rồi update không có guard. |
-| Import 2.000 dòng | Validation, ghi dữ liệu, báo cáo lỗi | Batch/chunk theo tài nguyên và tính đúng đắn. | 2.000 lượt mạng riêng cho câu SQL có thể gộp. |
-| Báo cáo tổng hợp | Nhóm theo chiều dữ liệu, tổng/count | SQL aggregate/projection hoặc pipeline được thiết kế. | Tải toàn bộ entity vào JVM chỉ để cộng một cột. |
+| View product details | SKU, name, display price, status | Single projection or justified reads. | Every attribute triggers another query. |
+| List of 25 orders | 25 items, total amount, customer name | Page query + batched related data; count only if contract requires. | Increasing page size 25→50 adds ~25 SQL queries. |
+| Reserve inventory | Condition check and atomic write | Conditional update, storing result/idempotency inside transaction. | Repeated reads/re-checks followed by unguarded update. |
+| Import 2,000 rows | Validation, persistence, error report | Batch/chunk tuned for resources and correctness. | 2,000 separate network trips for batchable SQL. |
+| Summary report | Grouped dimensions, sums/counts | SQL aggregate/projection or purpose-built pipeline. | Loading all entities into JVM just to sum one column. |
 
-Cần quyết định rõ **mục đích của từng truy cập**: đọc để hiển thị, kiểm tra quyền, khóa bảo vệ concurrency, ghi audit, outbox hay đối soát. Các lượt dùng để bảo vệ bất biến **không phải tự động dư thừa**, ngay cả khi cùng đụng một bảng.
+Explicitly decide **the purpose of each access**: display reading, authorization check, concurrency locking, audit logging, outbox, or reconciliation. Reads protecting invariants **are not automatically redundant**, even when touching the same table.
 
-Ngân sách nên được xác minh theo **kích thước đầu vào**. Với endpoint trang 20/50/100 phần tử, đường cong query count cho biết liệu chi phí có tăng theo số entity hay không.
+Verify budgets against **input size**. For paginated endpoints of 20/50/100 items, the query-count curve reveals whether cost scales per entity.
 
-## 4. N+1 query: dấu hiệu điển hình của truy cập tăng theo dữ liệu
+## 4. N+1 Queries: Classic Sign of Data-Scaled Access
 
-**N+1** xuất hiện khi lấy một tập N đối tượng bằng một query, sau đó phát sinh thêm một query cho từng đối tượng.
+**N+1** occurs when one query fetches a set of N parent objects, and then one extra query runs for each individual object.
 
 ```text
-1 SQL tải 100 orders
-  + 1 SQL tải lines của order #1
-  + 1 SQL tải lines của order #2
+1 SQL loads 100 orders
+  + 1 SQL loads lines for order #1
+  + 1 SQL loads lines for order #2
   ...
-  + 1 SQL tải lines của order #100
+  + 1 SQL loads lines for order #100
   = 101 SQL executions
 ```
 
-Một ví dụ minh họa với JPA/Hibernate:
+Illustrative example with JPA/Hibernate:
 
 ```java
 import java.util.List;
@@ -136,96 +136,96 @@ public class OrderReadService {
 }
 ```
 
-Giả định `OrderRepository.findByCustomerId(...)` trả danh sách entity `Order`, quan hệ `Order.lines` được tải lazy và chưa có batch fetching/second-level cache phù hợp. Mỗi lời gọi `getLines().size()` **có thể** kích hoạt một SQL riêng. Cơ chế cụ thể còn phụ thuộc mapping, cache, phiên bản ORM và fetch strategy.
+Assuming `OrderRepository.findByCustomerId(...)` returns `Order` entities, `Order.lines` is lazy-loaded, and no suitable batch fetching or second-level cache is active, each `getLines().size()` call **may** trigger a separate SQL query. Exact behavior depends on mapping, caching, ORM version, and fetch strategy.
 
-Không nên kết luận chỉ từ code rằng chắc chắn có 101 câu SQL. Phải **đo SQL thực thi** với mapping, dữ liệu và cấu hình đang chạy. Nếu collection đã được nạp bằng entity graph hoặc batch fetching, số query thực tế có thể khác.
+Never conclude solely from reading code that 101 SQL statements definitely execute. Always **measure actual executed SQL** with the active mappings, data, and config. If the collection is already fetched via an entity graph or batch fetching, actual query count will differ.
 
-### Vì sao N+1 trở nên nghiêm trọng khi tăng tải?
+### Why Does N+1 Become Severe Under Load?
 
-Giả sử một request hiển thị 50 đơn và ORM phát 51 SQL. Với **200 request/giây**, riêng use case này có thể tạo khoảng:
-
-```text
-51 SQL/request × 200 request/giây = 10.200 SQL executions/giây
-```
-
-Nếu thiết kế lại để còn 3 SQL/request trên cùng workload giả định:
+Suppose a request displays 50 orders and the ORM issues 51 SQL statements. At **200 requests/second**, this use case alone can generate roughly:
 
 ```text
-3 SQL/request × 200 request/giây = 600 SQL executions/giây
+51 SQL/request × 200 requests/second = 10,200 SQL executions/second
 ```
 
-Đây chỉ là phép nhân minh họa, **không phải benchmark đo được**. Tổng chi phí còn phụ thuộc số hàng, execution plan và dữ liệu truyền. Nhưng nó cho thấy vì sao SQL nhanh 1–2 ms vẫn gây áp lực lớn nếu gọi lặp.
+If redesigned down to 3 SQL/request for the same hypothetical workload:
 
-## 5. Tìm N+1 bằng tương quan giữa số SQL và số phần tử
+```text
+3 SQL/request × 200 requests/second = 600 SQL executions/second
+```
 
-Thử cùng một endpoint với N = 1, 5, 20, 50 đơn có dữ liệu quan hệ tương tự. Ghi lại số SQL và độ trễ:
+This is an illustrative multiplication, **not a measured benchmark**. Actual total cost also depends on row counts, execution plans, and transferred bytes. Still, it shows why even 1–2 ms SQL queries create heavy pressure when called repeatedly.
 
-| N đơn | Số SQL giả định | Biểu thức gần đúng | Khả năng |
+## 5. Detecting N+1 by Correlating SQL Count with Item Count
+
+Test the same endpoint with N = 1, 5, 20, 50 orders having similar related data. Record SQL counts and latency:
+
+| N orders | Hypothetical SQL count | Approximate formula | Likelihood |
 | ---: | ---: | --- | --- |
-| 1 | 2 | 1 + N | Query danh sách rồi query từng đơn. |
-| 5 | 6 | 1 + N | Có thể N+1. |
-| 20 | 21 | 1 + N | Cần kiểm tra call site trong vòng lặp. |
-| 50 | 51 | 1 + N | N+1 có bằng chứng định lượng. |
+| 1 | 2 | 1 + N | List query then per-order query. |
+| 5 | 6 | 1 + N | Possible N+1. |
+| 20 | 21 | 1 + N | Inspect call sites inside loop. |
+| 50 | 51 | 1 + N | Quantitative evidence of N+1. |
 
-Nếu còn quan hệ `customer` được đọc riêng cho mỗi đơn, số query có thể thành `1 + 2N`, hoặc thấp hơn nếu nhiều đơn cùng trỏ tới một customer được identity map/cache phục vụ.
+If a `customer` association is also read separately per order, query count can reach `1 + 2N`, or fewer if multiple orders share a customer served from the identity map/cache.
 
-Các vị trí dễ phát sinh N+1:
+Common N+1 hotspots:
 
-- Vòng `for` gọi repository cho từng ID.
-- ORM lazy collection khi tạo DTO.
-- Chuyển entity thẳng sang JSON khiến serializer gọi getter tải thêm dữ liệu.
-- Mapping `@ManyToOne` mặc định eager ở JPA mà thiếu fetch plan chủ đích.
-- Validation theo từng dòng gọi `existsBy...` hoặc `findBy...`.
-- GraphQL resolver truy vấn mỗi field/record thay vì gom bằng batch loader.
-- Gọi SQL function hoặc stored procedure cho từng item từ application.
+- `for` loops calling a repository per ID.
+- ORM lazy collections accessed while constructing DTOs.
+- Serializing entities directly to JSON so serializers invoke lazy getters.
+- Default-eager JPA `@ManyToOne` mappings lacking an intentional fetch plan.
+- Per-row validation calling `existsBy...` or `findBy...`.
+- GraphQL resolvers querying per field/record instead of batch loading.
+- Calling SQL functions or stored procedures item by item from the application.
 
-**Dấu hiệu quan sát mạnh nhất** là số SQL tăng tỷ lệ với số phần tử được xử lý, trong khi nghiệp vụ chủ yếu cần một tập dữ liệu có thể đọc theo lô.
+The **strongest observational signal** is SQL count scaling proportionally with processed items when business logic actually needs a batch-readable dataset.
 
-## 6. Giảm N+1: chọn đúng cách tải dữ liệu
+## 6. Reducing N+1: Choosing the Right Data Loading Strategy
 
-Không có một cách sửa cho mọi quan hệ. Những lựa chọn thường gặp:
+No single fix fits every relationship. Common options:
 
-| Chiến lược | Cách làm | Điểm cần cân nhắc |
+| Strategy | How it works | Considerations |
 | --- | --- | --- |
-| **Fetch join** | Tải entity cùng quan hệ bằng join trong một query. | Nhân số hàng khi join collection; pagination có thể sai/kém hiệu năng. |
-| **Entity graph** | Khai báo các quan hệ cần tải cho use case. | Cần đo SQL thực tế và kiểm soát kích thước graph. |
-| **Batch fetching** | ORM tải nhiều quan hệ lazy bằng số ít query theo batch. | Vẫn có nhiều query và có thể nạp dư; tùy provider. |
-| **DTO projection** | Truy vấn đúng trường cần cho response. | Mapping và group/aggregate phải chính xác. |
-| **Bulk fetch by IDs** | Query danh sách ID rồi query dữ liệu con theo tập ID. | Chia chunk, xử lý thứ tự/kết quả trống, số tham số và giới hạn DB. |
-| **Aggregate SQL** | Tính count/sum/group trong database. | Kiểm tra bộ lọc và định nghĩa nghiệp vụ; không dùng aggregate sai phạm vi tenant. |
+| **Fetch join** | Loads entities with associations via join in one query. | Multiplies rows on collections; pagination may break or perform poorly. |
+| **Entity graph** | Declares associations to load for a use case. | Measure actual SQL and control graph size. |
+| **Batch fetching** | ORM loads multiple lazy associations in fewer batched queries. | Still uses multiple queries and may over-fetch; provider-dependent. |
+| **DTO projection** | Queries exact fields needed for the response. | Mapping and grouping/aggregation must be exact. |
+| **Bulk fetch by IDs** | Queries parent IDs then loads child data for the ID set. | Handle chunking, ordering/empty results, parameter counts, and DB limits. |
+| **Aggregate SQL** | Computes counts/sums/groups inside the database. | Verify filters and business rules; never aggregate across tenant scopes. |
 
-### Giải pháp hai pha khi phân trang collection
+### Two-Phase Solution When Paginating Collections
 
-Với endpoint trả **một trang đơn hàng và số lượng dòng mỗi đơn**, có thể:
+For an endpoint returning **one page of orders and the line count per order**, you can:
 
-1. Chọn 25 order ID phù hợp bộ lọc, sắp xếp ổn định và phân trang trên **bảng order**.
-2. Truy vấn số dòng hoặc dữ liệu liên quan cho **chính tập ID đã chọn**.
-3. Ghép theo order ID trong Java và duy trì thứ tự của trang đầu.
+1. Select 25 order IDs matching filters with deterministic ordering and pagination on the **orders table**.
+2. Query line counts or related data for **exactly those selected IDs**.
+3. Merge by order ID in Java while preserving the initial page order.
 
-Ví dụ SQL PostgreSQL:
+PostgreSQL SQL example:
 
 ```sql
--- Bước 1: phân trang đơn hàng theo bộ lọc và thứ tự xác định.
+-- Step 1: paginate orders with filters and deterministic ordering.
 SELECT id, created_at, status
 FROM orders
 WHERE customer_id = :customer_id
 ORDER BY created_at DESC, id DESC
 LIMIT :page_size OFFSET :offset;
 
--- Bước 2: lấy số dòng cho các ID thực sự nằm trong trang.
+-- Step 2: fetch line counts for IDs actually on the page.
 SELECT order_id, COUNT(*) AS line_count
 FROM order_lines
 WHERE order_id IN (:order_ids)
 GROUP BY order_id;
 ```
 
-`:order_ids` đại diện một tập tham số do thư viện truy vấn mở rộng/bind an toàn; JDBC thuần không tự hiểu cú pháp `IN (:order_ids)`. Với tập ID rỗng, bỏ qua bước 2; với danh sách lớn, có thể dùng array binding hoặc chunk theo khả năng driver/DB.
+`:order_ids` represents a parameter list safely expanded/bound by the query library; raw JDBC does not automatically understand `IN (:order_ids)`. Skip step 2 if the ID set is empty; for large lists, use array binding or chunk according to driver/DB limits.
 
-Đừng cố `LEFT JOIN FETCH order.lines` một collection rồi áp dụng pagination mà không kiểm tra cách ORM xử lý. Join làm nhân số hàng, và một số cấu hình ORM có thể phải phân trang trong bộ nhớ hoặc từ chối/hỏi lỗi khi fetch collection kết hợp limit. **Phân trang trên parent IDs rồi tải children theo IDs** thường dễ kiểm soát hơn.
+Never `LEFT JOIN FETCH order.lines` on a collection and apply pagination without checking how the ORM handles it. Joining multiplies rows, and some ORM configs paginate in memory or warn/fail when collection fetch is combined with limits. **Paginating parent IDs first and loading children by IDs** is usually easier to control.
 
-### DTO projection cho trường hợp chỉ cần tổng
+### DTO Projection When Only Totals Are Needed
 
-Nếu response chỉ cần `lineCount`, không nhất thiết tải mọi `OrderLine` object vào heap. Có thể dùng SQL tổng hợp:
+If the response needs only `lineCount`, there is no need to load every `OrderLine` object into the heap. An aggregate SQL query can be used:
 
 ```sql
 SELECT o.id,
@@ -239,11 +239,11 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :page_size;
 ```
 
-Đây là một phương án nếu filter/group/order semantics phù hợp và query plan chấp nhận được. Khi thêm nhiều quan hệ 1-N, join có thể **nhân bản các dòng con và làm COUNT/SUM sai** nếu không xử lý. Không phải cứ một query tổng hợp là luôn tốt hơn hai query rõ ràng.
+This works if filter/group/order semantics fit and the query plan is acceptable. Joining multiple 1-to-N relationships can **duplicate child rows and skew `COUNT`/`SUM` results** if unhandled. A single aggregate query is not always superior to two clear queries.
 
-## 7. Truy vấn lặp nhưng không phải N+1: đọc cùng một dữ liệu nhiều lần
+## 7. Repeated Queries That Are Not N+1: Reading the Same Data Multiple Times
 
-Một use case có thể đọc cùng bản ghi nhiều lần vì các tầng không chia sẻ thông tin đã lấy:
+A use case can read the same record repeatedly because layers do not share already-fetched data:
 
 ```text
 Controller:  existsById(orderId)       → SQL 1
@@ -253,19 +253,19 @@ Repository:  SELECT status ...         → SQL 4
              UPDATE orders ...         → SQL 5
 ```
 
-Một phần có thể cần thiết tùy isolation, bảo mật và transaction. Nhưng thường có những truy cập chỉ để kiểm tra sự tồn tại trước khi đọc cùng hàng, rồi tiếp tục đọc lại vì dữ liệu đã bị chuyển thành một `boolean` quá sớm.
+Some reads may be warranted depending on isolation, security, and transaction boundaries. Often, however, extra reads exist merely to check existence before reading the same row again, or because data was prematurely collapsed into a `boolean`.
 
-Hướng xử lý:
+Remediation approaches:
 
-- Cho application service đọc **một bản dữ liệu đủ phục vụ domain policy**, thay vì mỗi policy lại tự mở repository.
-- Đưa những điều kiện cần đảm bảo **ngay tại thời điểm ghi** vào một `UPDATE ... WHERE ...` nguyên tử.
-- Định nghĩa rõ kết quả `not found`, `forbidden`, `condition failed` và `concurrent modification`.
-- Không dùng một cache in-memory thiếu chính sách nhất quán để che giấu việc đọc lặp.
+- Have the application service load **one data snapshot sufficient for domain policies**, instead of every policy opening the repository independently.
+- Push invariants that must hold **at write time** into an atomic `UPDATE ... WHERE ...`.
+- Clearly distinguish `not found`, `forbidden`, `condition failed`, and `concurrent modification` outcomes.
+- Never mask redundant reads behind an in-memory cache lacking a consistency policy.
 
-Ví dụ muốn kiểm tra “có bản ghi nào thỏa điều kiện hay không” có thể cân nhắc `EXISTS` thay vì tải mọi hàng hoặc đếm chính xác số hàng:
+For example, to check "does any record satisfy a condition," consider `EXISTS` rather than loading all rows or counting exact rows:
 
 ```sql
--- Khi chỉ cần biết có ít nhất một dòng:
+-- When only checking whether at least one row exists:
 SELECT EXISTS (
     SELECT 1
     FROM active_sessions
@@ -273,28 +273,28 @@ SELECT EXISTS (
       AND expires_at > CURRENT_TIMESTAMP
 );
 
--- COUNT(*) phù hợp khi thật sự cần số lượng chính xác.
+-- COUNT(*) fits when the exact count is genuinely needed.
 SELECT COUNT(*)
 FROM active_sessions
 WHERE user_id = :user_id
   AND expires_at > CURRENT_TIMESTAMP;
 ```
 
-Không giả định `EXISTS` luôn nhanh hơn trong mọi execution plan; thường nó thể hiện ý định **chỉ cần tìm thấy một dòng**, cho planner khả năng dừng sớm khi phù hợp.
+Do not assume `EXISTS` is always faster in every execution plan; it expresses the intent that **only one matching row is needed**, allowing the planner to short-circuit where appropriate.
 
-## 8. Đọc trước khi ghi: truy cập thừa hay bảo vệ nghiệp vụ?
+## 8. Read-Before-Write: Redundant Access or Business Protection?
 
-Một mẫu dễ gây cả dư query **và race condition**:
+A pattern prone to both extra queries **and race conditions**:
 
 ```text
 SELECT available FROM inventory WHERE sku = :sku
-nếu available >= quantity:
+if available >= quantity:
     UPDATE inventory
     SET available = available - :quantity
     WHERE sku = :sku
 ```
 
-Hai request có thể cùng đọc tồn kho = 5 rồi cùng trừ 4. Việc giảm số query từ hai xuống một không chỉ tối ưu hiệu năng mà còn có thể **làm bất biến chắc chắn hơn** khi chuyển sang một câu cập nhật có điều kiện:
+Two requests can both read `available = 5` and both subtract `4`. Cutting from two queries to one not only improves performance, it can **strengthen the invariant** when rewritten as a conditional update:
 
 ```sql
 UPDATE inventory
@@ -305,27 +305,27 @@ WHERE sku = :sku
   AND available >= :quantity;
 ```
 
-Ứng dụng phải kiểm tra **số hàng cập nhật = 1**. Kết quả 0 chỉ có nghĩa điều kiện tổng không thỏa tại lúc ghi; chưa đủ để kết luận sản phẩm hết hàng hay bị ngừng bán.
+The application must verify **affected row count = 1**. A result of 0 only means the combined predicate failed at write time; it does not alone distinguish out-of-stock from discontinued SKU.
 
-Nếu yêu cầu còn phải tạo `reservations` và ghi idempotency key, các bước cần chung một transaction:
+If the request must also insert `reservations` and record an idempotency key, these steps belong in one transaction:
 
 ```text
 BEGIN
-  chặn trùng bằng UNIQUE(request_id) hoặc giao thức tương đương
-  UPDATE tồn kho có điều kiện
-  INSERT reservation / business result / outbox nếu cần
+  prevent duplicates via UNIQUE(request_id) or equivalent protocol
+  conditional inventory UPDATE
+  INSERT reservation / business result / outbox if needed
 COMMIT
 ```
 
-**Không được bỏ lượt đọc thực sự cần thiết** để tính toán chính sách phức tạp, kiểm tra quyền hoặc đối chiếu dữ liệu nếu câu `UPDATE` không thể bảo vệ đầy đủ ngữ nghĩa. Với bất biến trải nhiều hàng, cần xem isolation, lock chung hoặc transaction `SERIALIZABLE` và retry; một cập nhật tối ưu cục bộ không tự ngăn *write skew*.
+**Never drop genuinely needed reads** for complex policy checks, authorization, or cross-checking if a single `UPDATE` cannot capture full semantics. For multi-row invariants, address isolation, shared locks, or `SERIALIZABLE` transactions with retries; a locally optimized single update does not automatically prevent *write skew*.
 
-Mục tiêu là **tối thiểu hóa truy cập không cần thiết mà vẫn giữ đúng quyết định nghiệp vụ**, không phải bỏ kiểm tra để đạt con số query đẹp.
+The goal is **minimizing unnecessary accesses while preserving business decisions**, not skipping checks to get a low query count.
 
-## 9. Batch: tránh một network round-trip cho mỗi dòng
+## 9. Batching: Avoiding One Network Round Trip per Row
 
-Một tác vụ nhập 2.000 bản ghi qua JDBC có thể thực thi 2.000 câu `INSERT` riêng biệt. Mỗi lần gửi có thể tạo overhead driver, parse/bind, mạng và database, tùy cách driver thực thi.
+Importing 2,000 records via JDBC might run 2,000 individual `INSERT` statements. Each submission incurs driver, parse/bind, network, and database overhead depending on driver execution.
 
-JDBC hỗ trợ batching:
+JDBC supports batching:
 
 ```java
 import java.sql.Connection;
@@ -383,21 +383,21 @@ public final class ProductBatchWriter {
 }
 ```
 
-Ví dụ dùng **batch kích thước 200 trong một transaction** cho toàn bộ danh sách; số 200 chỉ là giá trị minh họa. Driver/database có thể gửi batch theo các cách khác nhau nên **200 lượt addBatch không đồng nghĩa chắc chắn một network packet hay một SQL statement**. Phải đo round-trip và throughput thực tế.
+The example uses a **batch size of 200 within a single transaction** for the whole list; 200 is illustrative only. Drivers/databases transmit batches differently, so **200 `addBatch` calls do not automatically equal one network packet or one SQL statement**. Always measure actual round trips and throughput.
 
-Điểm đánh đổi:
+Trade-offs:
 
-- Transaction quá lớn có thể giữ khóa, tăng WAL/redo, memory, độ trễ commit và chi phí rollback.
-- Chia transaction thành nhiều chunk giúp giảm phạm vi lỗi nhưng có thể làm thay đổi yêu cầu atomicity: import không còn “tất cả hoặc không có gì”.
-- Khi gặp `BatchUpdateException`, cần xử lý kết quả theo hợp đồng driver và trạng thái transaction; không tự giả định mọi dòng đã hoặc chưa được ghi.
-- Retry sau kết quả commit không rõ cần **khóa idempotency**; chạy lại cả batch với ID mới có thể tạo trùng dữ liệu.
-- Trong JPA/Hibernate, chiến lược sinh ID, thứ tự insert/update, cơ chế flush và persistence context có thể ảnh hưởng khả năng batching; cần đo generated SQL và bộ nhớ.
+- Overly large transactions hold locks longer and increase WAL/redo, memory, commit latency, and rollback cost.
+- Splitting into multiple transaction chunks limits blast radius, yet changes atomicity: the import is no longer "all or nothing."
+- On `BatchUpdateException`, inspect results per driver contract and transaction state; never assume all or no rows were written.
+- Retrying after an ambiguous commit requires **idempotency keys**; re-running the batch with fresh IDs can duplicate data.
+- In JPA/Hibernate, ID generation strategy, insert/update ordering, flush timing, and persistence context affect batching; inspect generated SQL and memory usage.
 
-Batching tối ưu cách **chuyển nhiều thao tác hợp lệ xuống database**, không thay thế validation, unique constraint hoặc transaction.
+Batching optimizes **delivering valid operations to the database**, not replacing validation, unique constraints, or transactions.
 
-## 10. Chuyển vòng lặp truy vấn sang thao tác theo tập
+## 10. Converting Query Loops into Set-Based Operations
 
-Giả sử dịch vụ cần kiểm tra trạng thái của 300 SKU. Cách tốn kém:
+Suppose a service must check the status of 300 SKUs. The expensive approach:
 
 ```java
 for (String sku : skus) {
@@ -406,7 +406,7 @@ for (String sku : skus) {
 }
 ```
 
-Nếu mỗi `findStatusBySku` là một SQL, 300 SKU tạo khoảng 300 SQL. Một cách đọc theo tập:
+If each `findStatusBySku` emits one SQL query, 300 SKUs generate roughly 300 SQL calls. A set-based read:
 
 ```sql
 SELECT sku, status, available
@@ -414,23 +414,23 @@ FROM inventory
 WHERE sku IN (:sku_list);
 ```
 
-Ứng dụng ánh xạ kết quả sang `Map<String, ProductStatus>`, rồi đối chiếu từng SKU. Với danh sách dài, cần chia chunk hoặc dùng kỹ thuật bind tập/temporary table phù hợp DBMS và driver.
+The application maps results to `Map<String, ProductStatus>` and matches each SKU. For long lists, chunk or use array binding/temporary tables supported by the DBMS and driver.
 
-Phải xử lý chính xác:
+Handle edge cases accurately:
 
-- SKU không tồn tại: query theo tập chỉ trả hàng **được tìm thấy**, không tự tạo kết quả cho key mất.
-- SKU trùng trong đầu vào: có thể trả một hàng; nếu nghiệp vụ cần nhiều vị trí đầu vào, phải giữ mapping.
-- Thứ tự: SQL với `IN` không cam kết giữ thứ tự danh sách đầu vào nếu không có `ORDER BY`/cách ghép thích hợp.
-- Tenant/quyền: thêm điều kiện tenant và quyền đúng phạm vi; không để batch vượt quyền giữa nhiều đối tượng.
-- Dữ liệu thay đổi đồng thời: một lần truy vấn theo tập thường cho góc nhìn nhất quán hơn nhiều query rải thời gian, nhưng mức snapshot vẫn phụ thuộc isolation và DBMS.
+- Missing SKUs: set queries return only **found** rows; do not assume missing keys receive default rows.
+- Duplicate SKUs in input: the query may return one row; if business logic tracks multiple input positions, preserve the mapping.
+- Ordering: `IN` queries do not guarantee preserving input order without `ORDER BY`/application mapping.
+- Tenant/authorization: apply tenant and permission predicates properly; never let a batch read across unauthorized records.
+- Concurrent mutations: one set query usually sees a more consistent view than many time-spread queries, though snapshot semantics still depend on isolation and DBMS.
 
-Trong GraphQL có nhiều resolver cần dữ liệu theo ID, cơ chế tương tự *DataLoader/batch loading* giúp gom các yêu cầu trong cùng đợt xử lý. Tuy nhiên, cache/batch loader cần phạm vi request hoặc ngữ cảnh phân quyền rõ; không được lưu dữ liệu người dùng này cho người dùng khác.
+In GraphQL where many resolvers request records by ID, patterns like *DataLoader/batch loading* coalesce requests within the execution batch. Still, caches/batch loaders must be scoped per request or authorization context; never serve one user's data to another.
 
-## 11. Over-fetching: ít query nhưng đọc quá nhiều dữ liệu
+## 11. Over-Fetching: Fewer Queries Yet Reading Too Much Data
 
-Tối ưu đếm query mà bỏ qua lượng dữ liệu có thể đưa hệ thống từ một lỗi sang lỗi khác.
+Optimizing query counts while ignoring data volume can trade one problem for another.
 
-Ví dụ API chỉ cần `id, title, price` nhưng repository trả:
+Suppose an API needs only `id, title, price`, yet the repository runs:
 
 ```sql
 SELECT *
@@ -438,7 +438,7 @@ FROM products
 WHERE category_id = :category_id;
 ```
 
-Nếu bảng có cột mô tả rất dài, metadata JSON lớn hoặc hàng chục nghìn sản phẩm, ứng dụng sẽ đọc và deserialize nhiều dữ liệu không dùng. Một projection có giới hạn:
+If the table has long descriptions, large JSON metadata, or tens of thousands of products, the app reads and deserializes large unused payloads. A bounded projection:
 
 ```sql
 SELECT id, title, price
@@ -449,51 +449,51 @@ ORDER BY updated_at DESC, id DESC
 LIMIT :page_size;
 ```
 
-Chi phí thường cần đo: số hàng, số byte phản hồi, thời gian driver đọc dữ liệu, heap allocation, GC và số block database phải xử lý. Câu SQL vẫn có thể phải đọc thêm dữ liệu nội bộ tùy index/plan, nhưng giảm payload là lợi ích có thể kiểm chứng.
+Costs to measure: row count, response bytes, driver fetch time, heap allocation, GC, and database blocks touched. The SQL query might still scan extra internal data depending on indexes/plans, yet shrinking payload yields verifiable savings.
 
-### Join nhiều quan hệ 1-N
+### Joining Multiple 1-to-N Relationships
 
-Giả sử 100 đơn, mỗi đơn có 10 dòng hàng và 5 ghi chú. Một query join hai collection có thể tạo:
+Suppose 100 orders each have 10 lines and 5 notes. Joining both collections in one query can yield:
 
 ```text
-100 orders × 10 lines × 5 notes = 5.000 joined rows
+100 orders × 10 lines × 5 notes = 5,000 joined rows
 ```
 
-Những dòng này lặp lại phần dữ liệu order và line, có thể gây **Cartesian product amplification**. Hai hoặc ba truy vấn theo tập có thể chuyển ít dữ liệu hơn một truy vấn cực lớn.
+These rows repeat order and line data, causing **Cartesian product amplification**. Two or three set queries can transfer far less data than one massive join.
 
-Khi join để tính tổng, nhớ rằng `COUNT` hoặc `SUM` cũng có thể bị nhân bởi các quan hệ 1-N khác, làm **sai kết quả nghiệp vụ**, không chỉ chậm. Giảm query count không được đánh đổi bằng đếm sai.
+When joining to aggregate, remember `COUNT` or `SUM` can also be multiplied across unrelated 1-to-N joins, producing **incorrect business numbers**, not just slow queries. Never trade accurate counts for a lower query count.
 
-## 12. Cache giúp giảm truy cập, nhưng phải xét tính nhất quán
+## 12. Caching Reduces Accesses, Yet Must Respect Consistency
 
-Cache ở JVM/Redis hoặc second-level cache của ORM có thể giảm số lần SQL. Tuy nhiên, **tối ưu query thừa** và **tạo một bản dữ liệu cũ** là hai quyết định khác nhau.
+JVM/Redis caches or ORM second-level caches can reduce SQL calls. However, **eliminating redundant queries** and **serving potentially stale copies** are two distinct decisions.
 
-Ví dụ dữ liệu danh mục công khai có thể cache theo key và TTL hợp lý; nhưng tồn kho để xác nhận đơn hoặc số dư để chi tiền **không được tin từ cache hiển thị** nếu database là nguồn có thẩm quyền cho quyết định đó.
+Public catalog data can often be cached with sensible keys and TTLs; however, inventory checked before confirming an order or balances checked before spending **must not trust a display cache** when the database is the authoritative source for that decision.
 
-| Loại truy cập | Cache có thể giúp? | Điều phải giữ |
+| Access type | Can cache help? | Must preserve |
 | --- | --- | --- |
-| Danh mục ít đổi, nhiều lượt đọc | Thường có. | TTL, invalidation và fallback khi cache lỗi. |
-| Một projection được nhiều request đọc lại | Có thể. | Key chứa đủ tham số, tenant và phiên bản dữ liệu cần thiết. |
-| Kiểm tra tồn kho trước khi trừ | Chỉ giúp hiển thị/tham khảo. | Quyết định cuối phải được bảo vệ trong transaction/conditional write. |
-| Đối soát kết quả commit không rõ | Cần đọc nguồn có thẩm quyền. | Không suy ra “chưa commit” từ cache miss hoặc replica chậm. |
-| Kiểm tra quyền nhạy cảm | Cân nhắc thận trọng. | Thu hồi quyền và cách cô lập tenant; cache hit không bypass authorization. |
+| Infrequently changing, read-heavy catalog | Often yes. | TTL, invalidation, and fallback on cache failure. |
+| Projection re-read by many requests | Possibly. | Keys including all parameters, tenant, and needed data version. |
+| Inventory check before decrement | Display/advisory only. | Final decision guarded in transaction/conditional write. |
+| Reconciling ambiguous commit outcome | Must read authoritative source. | Never infer "uncommitted" from a cache miss or lagging replica. |
+| Sensitive permission checks | Weigh carefully. | Permission revocation and tenant isolation; cache hits must not bypass authz. |
 
-Cache có thể tạo **stampede**: khi key hết hạn, nhiều request đồng thời miss rồi dồn query xuống DB. Thay vì chỉ giảm số SQL ở tải bình thường, cần thử cả cache cold, eviction, Redis timeout, nhiều pod cùng miss và race nạp dữ liệu cũ sau invalidation.
+Caching introduces **stampedes**: when a hot key expires, concurrent requests miss simultaneously and flood the DB. Beyond counting SQL under steady load, test cold caches, eviction, Redis timeouts, multi-pod misses, and stale-write races after invalidation.
 
-### DB buffer pool không thay thế cache ứng dụng
+### DB Buffer Pool Does Not Replace Application Caching
 
-Một query đọc block có sẵn trong PostgreSQL `shared_buffers` vẫn là **một SQL execution**. DB buffer hit giảm I/O lưu trữ, không làm query trở thành “không truy cập DB”. Vì vậy metric `blks_hit` cao không thể được dùng làm bằng chứng rằng N+1 đã biến mất.
+A query reading pages already in PostgreSQL `shared_buffers` is still **one SQL execution**. DB buffer hits avoid disk I/O; they do not turn the query into "no DB access." High `blks_hit` therefore never proves N+1 is gone.
 
-Ngược lại, giảm SQL ở ứng dụng có thể giảm CPU DB, round-trip và số connection active ngay cả khi buffer hit ratio vốn đã rất cao.
+Conversely, cutting redundant SQL in the application reduces DB CPU, round trips, and active connections even when the buffer hit ratio is already very high.
 
-## 13. Quan sát tại Java: đếm truy cập theo request/use case
+## 13. Observing in Java: Counting Accesses per Request/Use Case
 
-Để tìm truy cập vượt nhu cầu, nên đo ở **ranh giới persistence** rồi gắn về một use case:
+To catch excessive access, instrument at the **persistence boundary** and correlate to each use case:
 
 ```text
 HTTP / message / batch span
       |
       +-- useCase = listCustomerOrders
-      +-- requestId / traceId / tenant (đã xử lý bảo mật)
+      +-- requestId / traceId / tenant (sanitized)
       |
       +-- JDBC call #1  SELECT orders
       +-- JDBC call #2  SELECT order_lines...
@@ -508,29 +508,29 @@ HTTP / message / batch span
              app.response.p95 = ...
 ```
 
-Các hướng công cụ phù hợp:
+Suitable instrumentation options:
 
-- **SQL logging** của Hibernate, driver hoặc công cụ proxy để thấy mẫu câu SQL lặp; bật ở môi trường có kiểm soát hoặc sampling vì log đầy đủ có thể tốn chi phí.
-- **Hibernate Statistics** để đo prepared statement count và entity/collection fetch trong phạm vi thích hợp.
-- **DataSource instrumentation/proxy** để đếm execution, batch, thời gian SQL ở JDBC và gắn trace ID.
-- **Micrometer/OpenTelemetry** để kết nối số liệu request/use case với span database; kiểm tra phiên bản instrumentation và hệ thống trace.
-- **Application-level counters** cho đường đọc repository có ngữ nghĩa rõ, ví dụ `orders.loaded`, `orderLines.batchFetch`.
+- **SQL logging** from Hibernate, drivers, or proxies to spot repeated SQL templates; enable under controlled environments or sampling since full logging is costly.
+- **Hibernate Statistics** to count prepared statements and entity/collection fetches in appropriate scopes.
+- **DataSource instrumentation/proxies** to count executions, batches, and JDBC SQL durations with trace correlation.
+- **Micrometer/OpenTelemetry** to link request/use-case metrics with DB spans; check instrumentation versions and tracing backends.
+- **Application-level counters** on semantically clear read paths, e.g., `orders.loaded`, `orderLines.batchFetch`.
 
-**Đừng log giá trị bind nhạy cảm** như mật khẩu, token, số thẻ hoặc dữ liệu cá nhân. Có thể lưu dạng query được chuẩn hóa và số lượng tham số/hàng. Cardinality của metric phải được kiểm soát: không nên dùng `requestId` hoặc SQL đầy đủ làm label của metric thời gian dài vì số series có thể bùng nổ.
+**Never log sensitive bind values** such as passwords, tokens, card numbers, or personal data. Record normalized SQL patterns and parameter/row counts instead. Keep metric cardinality bounded: never use `requestId` or raw SQL strings as long-lived metric labels, which explode time-series counts.
 
-### Ba lớp số liệu nên đặt cạnh nhau
+### Three Metric Layers to View Side-by-Side
 
-| Tầng | Dữ liệu muốn biết | Lý do |
+| Layer | What to inspect | Why |
 | --- | --- | --- |
-| Application/JDBC | SQL executions trên một use case, round-trip, duration, rows, transaction boundary. | Phát hiện N+1, truy cập lặp và số lượng query tỷ lệ với kích thước đầu vào. |
-| Connection pool | Active, idle, pending, acquisition latency, hold time. | Phân biệt xếp hàng chờ connection với SQL chạy nhiều/chậm. |
-| DBMS/storage | Calls theo mẫu SQL, rows, CPU, I/O, lock waits, buffer reads, WAL. | Xác định hậu quả phía server và loại nút nghẽn. |
+| Application/JDBC | SQL executions per use case, round trips, duration, rows, transaction boundaries. | Detect N+1, repeated reads, and input-proportional query counts. |
+| Connection pool | Active, idle, pending, acquisition latency, hold time. | Distinguish pool queuing from many/slow SQL statements. |
+| DBMS/storage | Calls per SQL pattern, rows, CPU, I/O, lock waits, buffer reads, WAL. | Identify server-side impact and bottleneck category. |
 
-Một HTTP request có thể thực thi SQL từ nhiều thread hoặc nhiều service. Nếu chỉ đếm trên thread hiện tại, async callbacks có thể bị bỏ sót; nếu chỉ đếm trên DB toàn cục, khó gán số liệu cho đúng use case. Tracing và span context giúp ghép chúng nhưng cần thiết kế truyền context phù hợp.
+A single HTTP request may execute SQL across multiple threads or services. Counting only on the current thread misses async callbacks; counting only globally on the DB makes attribution to specific use cases hard. Tracing and span context bridge them when context propagation is configured properly.
 
-## 14. Hibernate Statistics: công cụ phát hiện hồi quy trong test
+## 14. Hibernate Statistics: A Regression Detection Tool in Tests
 
-Hibernate cung cấp API thống kê cho SessionFactory khi được bật. Ví dụ với Spring Boot và Hibernate, có thể bật thu thập thống kê trong môi trường test:
+Hibernate provides statistics APIs on `SessionFactory` when enabled. In Spring Boot with Hibernate, collection can be enabled in test configuration:
 
 ```yaml
 spring:
@@ -539,7 +539,7 @@ spring:
       hibernate.generate_statistics: true
 ```
 
-Với ứng dụng kiểm thử tuần tự và một SessionFactory, có thể dùng:
+In sequential tests with a single `SessionFactory`, you can assert:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -549,7 +549,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OrderQueryBudgetTest {
-    // Các field này được khởi tạo/inject trong cấu hình test.
+    // Fields initialized/injected by test configuration.
     private EntityManagerFactory entityManagerFactory;
     private OrderReadService orderReadService;
 
@@ -569,19 +569,19 @@ class OrderQueryBudgetTest {
 }
 ```
 
-Đoạn này là **khung minh họa**, không phải test chạy độc lập: cần Spring test context, dữ liệu fixture, injection, transaction boundary và chuẩn bị SessionFactory. `getPrepareStatementCount()` phản ánh số prepared statements được thống kê theo provider và cấu hình, không phải đo chính xác mọi round-trip mạng.
+This is an **illustrative skeleton**, not a standalone runnable test: it requires a Spring test context, fixture data, dependency injection, transaction boundaries, and `SessionFactory` setup. `getPrepareStatementCount()` reflects prepared statements recorded per provider/config, not exact network round trips.
 
-**Quan trọng:** Hibernate Statistics thường thuộc phạm vi **SessionFactory, không riêng một request**. Gọi `clear()` rồi đo trong test chạy song song hoặc khi thread khác cũng truy cập DB có thể cho kết quả sai. Chỉ dùng cách này trong test cô lập/tuần tự, hoặc dùng instrumentation theo từng request/span để có số liệu tốt hơn.
+**Important:** Hibernate Statistics are generally scoped to the **`SessionFactory`, not an isolated request**. Calling `clear()` and measuring during parallel tests or concurrent DB traffic yields noisy numbers. Restrict this technique to isolated/sequential tests, or use per-request/span datasource instrumentation for cleaner counts.
 
-Một test mạnh hơn chạy cùng nghiệp vụ với **5, 20 và 50 order**, rồi khẳng định số SQL **không tăng tuyến tính với N** ngoài phạm vi được chấp nhận. Ngưỡng 4 ở trên chỉ là ví dụ cho một use case cụ thể, không phải chuẩn chung của JPA.
+A stronger test runs the same use case with **5, 20, and 50 orders**, asserting that SQL counts **do not scale linearly with N** beyond accepted bounds. The threshold 4 above is specific to one example use case, not a universal JPA rule.
 
-### Lưu ý về lazy loading và test
+### Notes on Lazy Loading in Tests
 
-Trong môi trường test, cache đã được “làm nóng” hoặc persistence context đã quản lý sẵn entity có thể che mất N+1. Cần tạo dữ liệu đại diện, clear/đóng context khi phù hợp, thử cold/warm path và quan sát query thật. Trong Spring web, Open Session in View có thể khiến SQL xảy ra **lúc serialize response**, ngoài method service; phải đo cả request chứ không chỉ đoạn service.
+In test suites, warmed caches or an open persistence context already holding entities can hide N+1 queries. Seed representative data, clear/close contexts appropriately, test cold and warm paths, and inspect actual SQL. In Spring web apps, Open Session in View can delay SQL execution until **response serialization**, outside the service method; measure the full request rather than only the service layer.
 
-## 15. PostgreSQL: tìm mẫu truy vấn bị gọi quá nhiều
+## 15. PostgreSQL: Finding Over-Called Query Patterns
 
-Ở phía database, tiện ích **`pg_stat_statements`** (khi được cài đặt và kích hoạt phù hợp) giúp tổng hợp số lần thực thi, thời gian và một số bộ đếm theo mẫu câu SQL. Truy vấn minh họa:
+On the database side, **`pg_stat_statements`** (when properly installed and enabled) aggregates execution counts, durations, and counters per normalized SQL pattern. Illustrative query:
 
 ```sql
 SELECT
@@ -598,21 +598,21 @@ ORDER BY calls DESC
 LIMIT 20;
 ```
 
-Điều cần diễn giải:
+Interpretation points:
 
-- `calls` lớn + `mean_exec_time` nhỏ có thể phản ánh một query **rất thường xuyên**; nếu là một truy vấn theo từng hàng do N+1 thì tổng chi phí đáng chú ý.
-- `total_exec_time` giúp xếp thứ tự công việc database đã dùng thời gian, nhưng không đo đầy đủ **network latency hoặc thời gian chờ connection pool** phía Java.
-- `rows` là tổng số dòng trả hoặc chịu tác động theo thống kê statement; cần xem đơn vị và ý nghĩa của từng loại SQL.
-- `shared_blks_hit/read` giúp xem hoạt động buffer của PostgreSQL; `read` không nhất thiết đồng nghĩa physical disk I/O vì OS page cache.
-- Mẫu SQL đã được chuẩn hóa giúp nhận diện truy vấn cùng hình dạng với tham số khác nhau; cần đối chiếu đúng DB/user và khoảng thời gian.
+- High `calls` + low `mean_exec_time` can indicate a **very frequent** query; if it is a per-row query caused by N+1, total cost is significant.
+- `total_exec_time` ranks DB execution work, yet does not fully reflect **Java-side network latency or connection pool wait time**.
+- `rows` shows total returned/affected rows per statement stats; interpret units by SQL statement type.
+- `shared_blks_hit/read` reveals PostgreSQL buffer activity; `read` does not necessarily equal physical disk I/O due to OS page cache.
+- Normalized SQL samples group queries differing only by parameters; filter by matching DB/user and time window.
 
-Các bộ đếm này **tích lũy** từ lần reset/thời điểm khởi tạo thống kê phù hợp. Để so sánh trước và sau tối ưu, đo delta trên cùng khoảng tải. Phiên bản PostgreSQL, extension, quyền truy cập và chính sách thu thập có thể ảnh hưởng cột/khả năng xem. Không tự bật extension hay nâng quyền production khi chưa theo quy trình vận hành.
+These counters are **cumulative** since the last stats reset/initialization. To compare before and after optimization, take deltas over identical load intervals. PostgreSQL version, extension config, permissions, and collection policies affect available columns and access. Never enable extensions or escalate production privileges outside operational procedures.
 
-**Giới hạn:** database thấy nhiều calls cho một query không tự chứng minh query đó là dư thừa. Có thể đây là truy vấn đúng do hệ thống phục vụ rất nhiều request. Cần **ghép với trace/use case và N đầu vào** để xác nhận nguyên nhân.
+**Limitation:** seeing high `calls` in the database does not prove the query is redundant. It may simply be a valid query serving heavy legitimate traffic. **Correlate with traces/use cases and input size N** to verify root cause.
 
-### EXPLAIN cho câu SQL nghi vấn
+### `EXPLAIN` on Suspect SQL
 
-Nếu đã xác nhận một SQL vừa bị gọi nhiều vừa đắt:
+Once a SQL statement is confirmed to be both frequent and costly:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -623,124 +623,124 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ```
 
-Đọc execution plan, hàng ước lượng/thực tế, thời gian, hoạt động buffer và index. `ANALYZE` **thực thi câu SQL thật**; với `UPDATE/DELETE/INSERT`, phải dùng môi trường hoặc transaction kiểm soát để tránh tác dụng phụ ngoài ý muốn.
+Inspect execution plans, estimated vs. actual rows, timings, buffer usage, and index usage. `ANALYZE` **actually runs the SQL statement**; for `UPDATE/DELETE/INSERT`, use controlled test environments or transactions to avoid unintended side effects.
 
-Giảm số query và tối ưu **mỗi query còn lại** là hai việc bổ sung cho nhau. Sửa N+1 nhưng query tải theo tập thiếu index vẫn có thể chậm.
+Reducing query count and optimizing **each remaining query** complement one another. Fixing N+1 still leaves a slow endpoint if the batched set query lacks an index.
 
-## 16. Phân biệt lượt truy cập nhiều với connection pool quá nhỏ
+## 16. Distinguishing Excessive Queries from an Undersized Connection Pool
 
-Hai dấu hiệu dễ bị nhầm:
+Two symptoms are easily confused:
 
-**Trường hợp A — N+1:** mỗi request thực hiện 100 SQL liên tiếp trên một connection. Thời gian giữ connection kéo dài, số query/giây tăng và pool có thể hết slot khi tải cao.
+**Case A — N+1:** each request runs 100 sequential SQL statements over one connection. Connection hold time stretches, queries/second spike, and the pool can exhaust slots under load.
 
-**Trường hợp B — database bão hòa:** mỗi request chỉ chạy một truy vấn nặng nhưng rất nhiều request đồng thời; pool vẫn có thể chờ vì DB CPU, I/O hoặc khóa chậm.
+**Case B — saturated database:** each request runs only one heavy query, yet many concurrent requests arrive; the pool still builds pending waits because DB CPU, I/O, or locks are slow.
 
-Nếu chỉ tăng `maximumPoolSize`, trường hợp A có thể tạm giảm thời gian chờ mượn nhưng lại đưa **nhiều chuỗi 100 SQL** vào DB; trường hợp B có thể tăng tranh chấp hơn nữa.
+Simply raising `maximumPoolSize` in Case A may briefly cut acquire waits while flooding the DB with **more 100-SQL chains**; in Case B it can worsen contention.
 
-Một số dấu hiệu:
+Diagnostic clues:
 
-| Quan sát | Giả thuyết cần kiểm tra | Ưu tiên |
+| Observation | Hypothesis to check | Priority |
 | --- | --- | --- |
-| SQL/request tăng gần bằng số phần tử | N+1 hoặc truy vấn trong vòng lặp. | Trace theo use case, batch/fetch đúng phạm vi. |
-| SQL/request ít nhưng DB CPU cao | Query nặng, plan/index hoặc số hàng lớn. | EXPLAIN, indexing, projection, resource profile. |
-| Pool pending cao, hold time dài, SQL count cao | Nhiều round-trip hoặc transaction quá dài. | Giảm truy cập thừa, rút ngắn transaction. |
-| Pool pending cao, SQL count thấp, nhiều lock wait | Contention hoặc giao dịch giữ khóa. | Xem lock/transaction design, không chỉ tăng pool. |
-| Redis hit cao nhưng DB vẫn bị dồn tải lúc TTL hết | Cache stampede hoặc cache miss đồng loạt. | Coalescing, jitter, giới hạn fallback. |
-| DB buffer hit cao nhưng request chậm | SQL vẫn tốn CPU/round-trip/mapping. | Đo query count, rows, CPU và network. |
+| SQL/request grows nearly equal to item count | N+1 or queries inside loops. | Trace by use case, batch/fetch at proper scope. |
+| Low SQL/request yet high DB CPU | Heavy query, bad plan/index, or huge rows. | EXPLAIN, indexing, projection, resource profiling. |
+| High pool pending, long hold time, high SQL count | Excessive round trips or overly long transactions. | Eliminate redundant accesses, shorten transactions. |
+| High pool pending, low SQL count, heavy lock waits | Contention or transactions holding locks. | Review locks/transaction design; don't just grow pool. |
+| High Redis hits yet DB spiked at TTL expiry | Cache stampede or synchronized misses. | Coalescing, jitter, bounded fallbacks. |
+| High DB buffer hits yet slow requests | SQL still burns CPU/round trips/mapping. | Measure query count, rows, CPU, and network. |
 
-**Một connection đang active không đồng nghĩa một SQL đang chạy.** Connection có thể bị giữ khi code Java xử lý kết quả hoặc chờ một API khác. Do đó thời gian giữ connection và số SQL thực thi phải được đo riêng.
+**An active pool connection does not mean SQL is currently running on the DB.** A connection may sit held while Java processes results or waits on another external API. Measure connection hold time and executed SQL counts separately.
 
-## 17. Một quy trình điều tra có thể lặp lại
+## 17. A Repeatable Investigation Process
 
-Khi một endpoint chậm và nghi truy cập database quá nhiều, hãy đi theo thứ tự:
+When an endpoint is slow and excessive database access is suspected, follow this sequence:
 
-1. **Xác định use case và kết quả cần trả.** Ví dụ “trang 25 đơn, ID, trạng thái, số dòng”; không bắt đầu bằng ý định “bỏ ORM”.
-2. **Đo baseline dưới dữ liệu đại diện.** SQL count/request, round-trip, latency p50/p95/p99, rows, DB CPU/I/O, pool wait và hold time.
-3. **Phân loại SQL.** Đọc cần thiết, ghi nghiệp vụ, kiểm tra cạnh tranh, audit/outbox, truy vấn lặp, lazy load hoặc dữ liệu không dùng.
-4. **Thử N khác nhau.** Với trang 5/25/50 phần tử, SQL count có tăng theo N không?
-5. **Tìm call site.** Ghép normalized SQL với trace/span và đoạn gọi repository, mapper DTO hoặc serializer.
-6. **Chọn phép biến đổi nhỏ nhất an toàn.** Projection, fetch plan, batch fetch, bulk-by-ID, query aggregate hay conditional update.
-7. **Kiểm chứng tính đúng đắn.** So JSON/ngữ nghĩa, quyền, pagination, count, kết quả khi dữ liệu đổi đồng thời, retry/idempotency.
-8. **Đo lại trên cùng workload và topology.** So cả query count, rows/bytes, throughput, latency và CPU/heap.
-9. **Thêm regression test và metric.** Query budget gắn use case, cảnh báo theo tỷ lệ SQL/record hoặc p95 tăng bất thường.
+1. **Define the use case and required output.** E.g., "page of 25 orders, ID, status, line count"; do not start with "rip out the ORM."
+2. **Measure baseline on representative data.** SQL count/request, round trips, p50/p95/p99 latency, rows, DB CPU/I/O, pool waits, and hold times.
+3. **Classify SQL calls.** Necessary reads, business writes, concurrency checks, audit/outbox, duplicate reads, lazy loads, or unused fields.
+4. **Vary N.** Across pages of 5/25/50 items, does SQL count grow with N?
+5. **Locate call sites.** Match normalized SQL to traces/spans and repository, DTO mapper, or serializer call sites.
+6. **Pick the smallest safe transformation.** Projection, fetch plan, batch fetch, bulk-by-ID, SQL aggregate, or conditional update.
+7. **Verify correctness.** Check JSON/semantics, permissions, pagination, counts, behavior under concurrent edits, retries/idempotency.
+8. **Re-measure under the same workload and topology.** Compare query count, rows/bytes, throughput, latency, and CPU/heap.
+9. **Add regression tests and metrics.** Per-use-case query budgets, alerts on SQL/record ratio or p95 spikes.
 
-Trong quá trình thử, nên giữ nguyên index/schema/dữ liệu/số pod/connection budget để giảm nhiễu. Nếu đồng thời thay cache, index, code và hạ tầng, rất khó biết thay đổi nào đem lại hiệu quả hoặc tạo lỗi.
+During experimentation, hold indexes/schema/data/pod counts/connection budgets constant to reduce noise. Changing cache, indexes, code, and infra all at once makes it impossible to tell which change helped or broke something.
 
-### Ví dụ bảng kết quả thử nghiệm giả định
+### Hypothetical Experiment Results Table
 
-| Phương án | SQL/request | Rows trả từ DB | p95 request | Ghi chú |
+| Option | SQL/request | Rows returned from DB | Request p95 | Notes |
 | --- | ---: | ---: | ---: | --- |
-| ORM lazy từng order | 51 | 170 | 340 ms | N+1 rõ với 50 đơn. |
-| Join tất cả order + lines | 1 | 1.900 | 290 ms | Ít SQL nhưng payload quá lớn. |
-| Trang parent + bulk aggregate | 3 | 100 | 95 ms | Giữ số SQL thấp và payload vừa đủ. |
+| ORM lazy per order | 51 | 170 | 340 ms | Clear N+1 across 50 orders. |
+| Join all orders + lines | 1 | 1,900 | 290 ms | Minimal SQL, bloated payload. |
+| Parent page + bulk aggregate | 3 | 100 | 95 ms | Low SQL count and lean payload. |
 
-Đây là **dữ liệu minh họa, không phải phép đo thực tế**. Cần thay số bằng kết quả benchmark từ môi trường của dự án trước khi khẳng định một phương án tốt hơn.
+These are **illustrative figures, not real benchmark measurements**. Replace them with measurements from your project's environment before declaring a winner.
 
-## 18. Kiểm thử đúng đắn sau khi gộp truy vấn
+## 18. Correctness Testing After Consolidating Queries
 
-Tối ưu hiệu năng không phải chỉ là phép biến đổi cú pháp. Những lỗi có thể phát sinh:
+Performance tuning is never purely a syntactic rewrite. Potential bugs introduced:
 
-- **Bỏ sót phân quyền:** bulk query bỏ điều kiện `tenant_id` hoặc trả thông tin mà repository từng lọc ở từng hàng.
-- **Sai phân trang:** join collection làm duplicate parent hoặc áp dụng `LIMIT` lên hàng join thay vì số entity gốc.
-- **Sai aggregation:** join nhiều bảng 1-N làm nhân bản các phần tử khi `COUNT/SUM`.
-- **Thiếu hàng kết quả:** query `IN (...)` bỏ qua ID không tồn tại, ứng dụng ngầm giả định thứ tự và đủ số hàng.
-- **Thay đổi độ mới dữ liệu:** nhiều query trong `READ COMMITTED` có thể thấy snapshot khác nhau; gộp thành một query thay đổi thời điểm quan sát.
-- **Bỏ kiểm soát đồng thời:** bỏ lượt đọc/câu khóa cần thiết mà không có guard hoặc isolation tương ứng.
-- **Giao dịch quá dài:** một SQL lớn hoặc batch lớn giữ khóa và connection lâu hơn.
-- **Cập nhật sai version:** bulk JPQL/native SQL không tự vận hành `@Version` như update entity thông thường.
-- **Mất trạng thái commit:** tự retry sau timeout mà không có idempotency key hoặc đối soát.
+- **Dropped authorization:** bulk queries missing `tenant_id` predicates or returning records a per-row repository previously filtered out.
+- **Broken pagination:** collection joins duplicating parents or applying `LIMIT` to joined rows instead of root entities.
+- **Wrong aggregation:** joining multiple 1-to-N tables multiplying rows inside `COUNT/SUM`.
+- **Missing result rows:** `IN (...)` queries omitting non-existent IDs while callers assume input order and matching count.
+- **Altered freshness:** separate queries in `READ COMMITTED` see distinct snapshots; merging them into one changes observation semantics.
+- **Lost concurrency safety:** dropping necessary reads/locks without equivalent guards or isolation.
+- **Overly long transactions:** a massive SQL statement or batch holding locks and connections longer.
+- **Skipped version updates:** bulk JPQL/native SQL bypassing `@Version` increments automatically applied on normal entity updates.
+- **Lost commit awareness:** blindly retrying after timeouts without idempotency keys or reconciliation.
 
-Nên có **integration test với database thật** cho những thay đổi liên quan concurrency, isolation, unique constraint và transaction. Unit test của repository mock không tái hiện đầy đủ khóa, snapshot hoặc lỗi commit không rõ.
+Write **integration tests against a real database** for changes involving concurrency, isolation, unique constraints, and transactions. Mocked repository unit tests cannot faithfully reproduce locks, snapshots, or ambiguous commit failures.
 
-### Mẫu test nhận diện N+1 theo đầu vào
+### Input-Scaled N+1 Test Template
 
 ```text
 Fixture:
-  tạo 5, 25, 50 orders, mỗi order có lines/customer
+  seed 5, 25, 50 orders, each with lines/customer
 
 For each N:
-  làm sạch context/cache kiểm thử theo chính sách
-  bắt đầu đo SQL executions trong phạm vi use case
-  gọi API/service để lấy N orders
-  xác nhận DTO đúng và phân trang đúng
-  ghi number_of_queries(N), rows(N), duration(N)
+  reset test context/cache per policy
+  start counting SQL executions within use-case scope
+  call API/service to fetch N orders
+  verify DTO correctness and pagination
+  record number_of_queries(N), rows(N), duration(N)
 
-Kỳ vọng của thiết kế bulk:
-  number_of_queries(50) không tăng gần tuyến tính so với (5)
+Bulk design expectation:
+  number_of_queries(50) does not scale nearly linearly vs (5)
 
-Kỳ vọng nghiệp vụ:
-  không thiếu/cộng trùng orders hoặc lines,
-  không rò rỉ dữ liệu tenant,
-  trạng thái và tổng tính đúng.
+Business expectations:
+  no missing/duplicated orders or lines,
+  no cross-tenant data leakage,
+  statuses and totals computed accurately.
 ```
 
-Hãy dùng ngưỡng test có lý do theo fetch plan. Việc dùng `@DataJpaTest` hoặc in-memory database không tự bảo đảm behavior của PostgreSQL/MySQL giống production; khi kiểm thử SQL dialect, locking, plan hoặc JDBC batching, cần môi trường tích hợp chạy đúng DBMS mục tiêu.
+Set test assertions thoughtfully per fetch plan. `@DataJpaTest` or an in-memory database does not guarantee identical behavior to production PostgreSQL/MySQL; when verifying SQL dialects, locking, plans, or JDBC batching, run integration tests against the actual target DBMS.
 
-## 19. Case study: từ một trang đơn hàng 101 SQL xuống mô hình ổn định
+## 19. Case Study: From 101 SQL Queries to a Stable Order List Model
 
-Một nhóm nhận phản ánh trang “50 đơn gần đây” chậm khi khách có nhiều đơn. Ban đầu:
+A team receives complaints that the "50 recent orders" page slows down for customers with many orders. Initially:
 
 ```text
-1 SQL: SELECT 50 orders
-50 SQL: SELECT customer info cho từng order
-50 SQL: SELECT line count cho từng order
+1 SQL:  SELECT 50 orders
+50 SQL: SELECT customer info for each order
+50 SQL: SELECT line count for each order
 ---------------------------------------------
-101 SQL executions / trang 50 đơn
+101 SQL executions / page of 50 orders
 ```
 
-**Bước 1 — xác định dữ liệu cần:** response chỉ chứa order ID, thời gian tạo, trạng thái, tên khách và tổng số dòng. Không cần toàn bộ object Customer hoặc tất cả OrderLine.
+**Step 1 — identify needed data:** the response requires only order ID, created time, status, customer name, and total line count. Neither full `Customer` graphs nor individual `OrderLine` rows are needed.
 
-**Bước 2 — đo theo quy mô:** trang 10 đơn ≈ 21 SQL, trang 50 đơn ≈ 101 SQL. Đây là tín hiệu truy vấn tăng theo N, không phải chỉ một query chậm.
+**Step 2 — measure across scale:** a 10-order page runs ~21 SQL queries, a 50-order page runs ~101 SQL queries. This confirms input-proportional queries rather than a single slow SQL statement.
 
-**Bước 3 — phân tách phần truy vấn có thể gộp:** tìm 50 order IDs bằng một query trang; lấy tên khách qua join/projection phù hợp; lấy `COUNT(*) GROUP BY order_id` cho tập ID đã chọn.
+**Step 3 — separate consolidatable queries:** fetch 50 order IDs via a paged query; pull customer names via an appropriate join/projection; compute `COUNT(*) GROUP BY order_id` for the selected ID set.
 
-**Bước 4 — giữ điều kiện:** mọi query vẫn lọc đúng customer/tenant, sắp xếp ổn định và dùng mapping theo ID; số dòng bằng 0 được biểu diễn 0 thay vì bỏ mất đơn khỏi response.
+**Step 4 — preserve invariants:** every query filters by customer/tenant, keeps deterministic ordering, and maps by ID; orders with zero lines show `0` rather than disappearing from the response.
 
-**Bước 5 — xác minh:** thêm integration test cho các trang 10/50, order không có dòng, nhiều order cùng customer, tenant khác và dữ liệu thay đổi đồng thời theo hợp đồng đọc đã định nghĩa.
+**Step 5 — verify:** add integration tests for 10/50-item pages, orders with zero lines, multiple orders sharing a customer, distinct tenants, and concurrent updates per the documented read contract.
 
-Kết quả có thể giảm xuống khoảng **2–3 SQL/trang**, tùy cách triển khai và việc API có cần tổng số trang hay không. Nhưng chỉ chấp nhận thay đổi khi đo được p95, bytes, DB work và kết quả nghiệp vụ không bị suy giảm.
+The query count can drop to roughly **2–3 SQL/page**, depending on implementation and whether total page count is required. Still, accept the change only once p95, bytes, DB load, and business output are verified without regressions.
 
-Một đoạn service dùng port có ngữ nghĩa:
+Sample semantic port and service:
 
 ```java
 public record OrderRow(long id, long customerId, String status) {}
@@ -749,7 +749,7 @@ public record OrderPageLineCount(long orderId, long lineCount) {}
 public interface OrderPageReader {
     java.util.List<OrderRow> loadOrderPage(long customerId, int limit);
 
-    // Một thao tác theo tập, không gọi từng orderId.
+    // A set-based operation, never invoked per orderId.
     java.util.Map<Long, Long> countLinesForOrders(
             java.util.List<Long> orderIds);
 }
@@ -779,59 +779,59 @@ public final class OrderPageUseCase {
 }
 ```
 
-Đây là **mẫu thiết kế port/use case**, không phải ứng dụng hoàn chỉnh. Repository hiện thực `countLinesForOrders(...)` bằng một query group theo tập ID; nếu method đó lén gọi một query cho từng ID, N+1 vẫn tồn tại dù giao diện nhìn có vẻ “bulk”. Cần test ở tầng adapter thật.
+This is a **port/use-case design pattern**, not a complete application. The repository must implement `countLinesForOrders(...)` as one grouped query over the ID list; if that method secretly loops per ID internally, N+1 persists behind a "bulk-looking" interface. Always test the real adapter layer.
 
-## 20. Checklist nhanh trước khi kết luận một query là dư thừa
+## 20. Quick Checklist Before Declaring a Query Redundant
 
-| Câu hỏi | Vì sao cần hỏi? |
+| Question | Why ask it? |
 | --- | --- |
-| Query này phục vụ dữ liệu nào trong response hoặc bất biến nào? | Tránh bỏ một kiểm tra đúng đắn. |
-| Nó có chạy trong vòng lặp theo số entity không? | Tìm N+1 hoặc truy cập tuyến tính. |
-| Có bị gọi lại với cùng key trong một use case không? | Tìm đọc trùng giữa controller/service/repository. |
-| Có thể dùng projection/aggregate/bulk fetch không? | Giảm payload hoặc round-trip. |
-| Một query join có nhân số hàng hoặc làm sai `COUNT/SUM` không? | Tránh over-fetch và sai kết quả. |
-| Đường ghi có cần conditional update, version hoặc lock không? | Bảo vệ concurrency trước khi tối ưu. |
-| DataSource/proxy/ORM có thực sự gửi SQL ở runtime không? | Không suy từ số method call. |
-| Có nhầm cache hit với DB buffer hit không? | Biết tầng nào giảm công việc. |
-| Có đo p95/p99, rows/bytes, pool wait và server resource không? | Tránh tối ưu một chỉ số mà làm chậm hệ thống. |
-| Có test tenant, pagination, retry, commit không rõ và concurrency không? | Bảo đảm kết quả nghiệp vụ sau thay đổi. |
+| Which response field or invariant does this query serve? | Avoid deleting a necessary safety check. |
+| Does it execute inside a loop over entity count? | Catch N+1 or linear access growth. |
+| Is it called repeatedly with the same key in one use case? | Spot duplicate reads across controller/service/repository. |
+| Can projection, aggregation, or bulk fetch apply? | Shrink payloads or round trips. |
+| Would a join query multiply rows or skew `COUNT/SUM`? | Avoid over-fetching and wrong totals. |
+| Does the write path need conditional updates, versioning, or locks? | Protect concurrency before optimizing. |
+| Does the DataSource/proxy/ORM actually emit SQL at runtime? | Do not guess from method calls alone. |
+| Are cache hits being confused with DB buffer hits? | Know which layer's work was reduced. |
+| Were p95/p99, rows/bytes, pool wait, and server resources measured? | Avoid improving one number while slowing the system. |
+| Were tenancy, pagination, retries, ambiguous commits, and concurrency tested? | Guarantee business correctness post-change. |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** API lấy 100 đơn hàng bằng một query, rồi gọi một query lấy chi tiết cho từng đơn. Đây là dấu hiệu gì?
+**Question 1.** An API fetches 100 orders in one query, then runs one query per order for details. What pattern is this?
 
-**N+1 query**: khoảng 101 SQL executions. Cần đo runtime và xem bulk loading, projection hoặc fetch strategy phù hợp.
+**N+1 queries**: roughly 101 SQL executions. Measure runtime SQL and evaluate bulk loading, projections, or an appropriate fetch strategy.
 
-**Câu 2.** Sau khi tối ưu, số SQL giảm từ 101 xuống 1 nhưng rows trả về tăng từ 300 lên 30.000. Có chắc đã tốt hơn không?
+**Question 2.** After optimizing, SQL count drops from 101 to 1, yet returned rows jump from 300 to 30,000. Is it definitely better?
 
-**Không.** Query join có thể làm nhân hàng và tăng dữ liệu truyền, CPU mapping và memory. Phải đo tổng chi phí và xác minh kết quả không sai.
+**No.** Joining can cause row multiplication, inflating network transfer, mapping CPU, and heap memory. Measure total cost and verify result accuracy.
 
-**Câu 3.** PostgreSQL buffer hit ratio là 99%. Có thể kết luận ứng dụng không gặp N+1 không?
+**Question 3.** PostgreSQL's buffer hit ratio is 99%. Does that prove the application has no N+1?
 
-**Không.** Buffer hit đo truy cập block trong database, còn N+1 là nhiều SQL phát sinh từ ứng dụng. Một trăm query đều đọc buffer hit vẫn là một trăm query.
+**No.** Buffer hits measure block accesses inside the database, while N+1 is excessive SQL calls coming from the application. A hundred queries hitting memory buffers are still a hundred queries.
 
-**Câu 4.** Vì sao chỉ mock repository trong unit test thường không chứng minh được đã sửa N+1?
+**Question 4.** Why do unit tests mocking repositories usually fail to prove N+1 is fixed?
 
-Vì mock không thực thi SQL thực, ORM lazy loading, fetch plan, pagination hoặc mapping. Cần đo trong integration test có database phù hợp.
+Because mocks do not execute real SQL, ORM lazy loading, fetch plans, pagination, or mapping. You need integration tests with a real database.
 
-**Câu 5.** Có nên bỏ `SELECT` trước `UPDATE` trong mọi trường hợp để giảm một query?
+**Question 5.** Should `SELECT` before `UPDATE` always be removed to save one query?
 
-**Không.** Có trường hợp cần dữ liệu để đánh giá chính sách hoặc lấy khóa. Nếu chỉ cần bảo vệ điều kiện trên một hàng, conditional update có thể giảm round-trip và ngăn race; vẫn phải xác nhận kết quả và giữ transaction phù hợp.
+**No.** Sometimes data is needed to evaluate policies or acquire locks. When merely enforcing a single-row condition, a conditional update saves a round trip and prevents races; still verify affected row counts and maintain proper transactions.
 
-**Câu 6.** Tại sao batch 2.000 dòng không có nghĩa là 2.000 dòng đã được commit ngay sau `executeBatch()`?
+**Question 6.** Why does batching 2,000 rows not mean 2,000 rows are committed right after `executeBatch()`?
 
-Vì còn phụ thuộc transaction và thời điểm `commit()`; batch có thể gặp lỗi, rollback hoặc kết quả commit chưa rõ. Mức giảm round-trip cũng phụ thuộc driver/database.
+Because commit state depends on transactions and when `commit()` finishes; batches can fail, roll back, or end in an uncertain commit state. Round-trip reduction also depends on driver/database behavior.
 
-**Câu 7.** Một truy vấn được gọi 1 triệu lần/giờ trong `pg_stat_statements` có chắc là truy cập dư thừa không?
+**Question 7.** If a query is called 1 million times/hour in `pg_stat_statements`, is it definitely redundant access?
 
-**Chưa chắc.** Đó có thể là một truy vấn hợp lệ cho lượng request lớn. Cần tương quan theo use case, số SQL/request, kích thước đầu vào và mục đích của query.
+**Not necessarily.** It could be a valid query driven by high legitimate traffic. Correlate with use cases, SQL/request, input size, and the query's purpose.
 
-**Câu 8.** Tối ưu query count có thể gây vi phạm bảo mật như thế nào?
+**Question 8.** How can optimizing query counts introduce security vulnerabilities?
 
-Ví dụ một truy vấn bulk thiếu điều kiện `tenant_id` hoặc cache dùng chung trả dữ liệu khác tenant. Mọi đường query mới phải giữ đủ bộ lọc quyền và được kiểm thử.
+For example, a bulk query omitting a `tenant_id` filter or a shared cache serving cross-tenant records. Every new query path must preserve authorization predicates and be tested.
 
-## Kết luận
+## Conclusion
 
-**Phát hiện số lần truy cập vượt nhu cầu nghiệp vụ** là quá trình so sánh **dữ liệu/bảo đảm mà một use case cần** với **số lần SQL, round-trip, hàng và tài nguyên thực sự tiêu thụ**. Những dấu hiệu như N+1, kiểm tra lặp, truy vấn trong vòng lặp và ghi từng dòng thường chỉ lộ rõ khi đo ở ranh giới request/use case kết hợp quan sát database.
+**Detecting database access exceeding business requirements** means comparing **the data and guarantees a use case requires** against **the SQL calls, round trips, rows, and resources actually consumed**. Patterns such as N+1, duplicate checks, in-loop queries, and row-by-row writes typically become clear only when combining request/use-case boundary metrics with database observations.
 
-Trong Java, hãy dùng SQL instrumentation, Hibernate Statistics, tracing và thống kê DBMS để xác định nguyên nhân; sau đó cân nhắc projection, bulk fetch, aggregate, batch và cập nhật có điều kiện. Không chạy theo mục tiêu “càng ít query càng tốt” nếu làm sai pagination, phân quyền, concurrency, transaction hoặc kết quả ghi. **Tối ưu persistence tốt là giảm công việc không cần thiết trong khi vẫn chứng minh được tính đúng đắn và lợi ích hiệu năng bằng phép đo có thể lặp lại.**
+In Java, use SQL instrumentation, Hibernate Statistics, tracing, and DBMS statistics to pinpoint causes; then apply projections, bulk fetches, aggregates, batching, and conditional updates as appropriate. Never chase "fewest queries at all costs" if it breaks pagination, authorization, concurrency, transactions, or write integrity. **Good persistence optimization eliminates unnecessary work while proving both correctness and performance gains through repeatable measurement.**

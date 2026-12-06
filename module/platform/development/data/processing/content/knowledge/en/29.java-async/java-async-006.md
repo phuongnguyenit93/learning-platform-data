@@ -1,37 +1,37 @@
-# Tập hợp kết quả và xử lý lỗi khi nhiều tác vụ cùng chạy
+# Collecting Results and Handling Errors Across Concurrent Tasks
 
-Một pipeline **DATA_PROCESSING** cần đọc 12 phân vùng giao dịch, chuẩn hóa dữ liệu, kiểm tra các bản ghi, join danh mục sản phẩm rồi tổng hợp doanh thu theo ngày. Nếu xử lý từng phân vùng tuần tự, thời gian chờ I/O có thể lớn. Java cho phép chạy nhiều công việc độc lập cùng lúc bằng `ExecutorService` và `CompletableFuture`; tuy nhiên, khi công việc được phân tán thành nhiều tác vụ, câu hỏi quan trọng không chỉ là “chạy nhanh hơn bao nhiêu?” mà còn là:
+A **DATA_PROCESSING** pipeline needs to read 12 transaction partitions, normalize data, validate records, join the product catalog, and aggregate daily revenue. Processing each partition sequentially can incur high I/O wait time. Java enables running independent tasks concurrently using `ExecutorService` and `CompletableFuture`; however, once work is fanned out across multiple tasks, the key questions are not just "how much faster is it?" but also:
 
-- Làm thế nào biết **mọi tác vụ bắt buộc** đã hoàn tất và thu thập đúng kết quả?
-- Nếu **một** tác vụ thất bại, các tác vụ khác vẫn chạy thì kết quả nào được phép công bố?
-- Nếu một tác vụ **timeout** sau khi sink đã commit nhưng client chưa nhận phản hồi, retry có làm cộng tiền hai lần không?
-- Có được chọn kết quả của tác vụ nhanh nhất, bỏ những tác vụ chậm, rồi gọi đó là thống kê cuối cùng?
-- Làm thế nào giữ thứ tự kết quả, chặn việc khởi tạo quá nhiều tác vụ và tránh khóa nghẽn thread pool?
+- How do we know **every required task** has finished and collect the exact results?
+- If **one** task fails while others are still running, what results are allowed to be published?
+- If a task **times out** after the sink already committed yet the client missed the response, will a retry double-count money?
+- May we pick the fastest task's result, drop slower ones, and call that the final statistics?
+- How do we preserve result ordering, prevent launching too many tasks, and avoid deadlocking the thread pool?
 
-Những vấn đề ấy thuộc **fan-out/fan-in**: chia công việc thành các nhánh chạy đồng thời, sau đó **tập hợp kết quả, quyết định lỗi và commit** ở ranh giới được thiết kế rõ. Trong Java 17, `CompletableFuture.allOf`, `anyOf`, `thenCombine`, `thenCompose`, `handle`, `exceptionally` và các cơ chế timeout là những công cụ thiết yếu; nhưng **không API nào tự biến một tập kết quả trong RAM thành giao dịch nghiệp vụ đúng một lần**.
+These concerns belong to **fan-out/fan-in**: splitting work into concurrent branches, then **gathering outcomes, deciding on errors, and committing** at a clearly designed boundary. In Java 17, `CompletableFuture.allOf`, `anyOf`, `thenCombine`, `thenCompose`, `handle`, `exceptionally`, and timeout APIs are essential tools; yet **no API automatically turns an in-RAM collection of results into an exactly-once business transaction**.
 
-Bài thuộc chương **Java bất đồng bộ** của module **DATA_PROCESSING**. Các ví dụ đặt trong luồng chuẩn hóa, lọc, biến đổi, gom nhóm, join, tổng hợp bằng Java Collections và Stream API, đồng thời liên hệ tới batch, streaming, phân tán, state, cửa sổ thời gian, backpressure, retry và kiểm chứng kết quả.
+This lesson belongs to the **Java Async** chapter of the **DATA_PROCESSING** module. Examples are set within normalization, filtering, transformation, grouping, joining, and aggregation pipelines using Java Collections and the Stream API, while connecting to batch, streaming, distributed processing, state, time windows, backpressure, retries, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Future` và `CompletableFuture`, trạng thái kết thúc **thành công/thất bại/hủy**, cùng việc blocking ở `get` hoặc `join`.
-2. Thiết kế **fan-out/fan-in** bằng `supplyAsync`, `thenCombine`, `thenCompose` và `allOf`.
-3. Biết `allOf` chỉ cung cấp **barrier hoàn tất**, không tự tạo `List<T>`, không tự khôi phục task lỗi và không tự commit kết quả.
-4. Chọn đúng `handle`, `exceptionally`, `whenComplete`, `exceptionallyCompose` để biến lỗi thành outcome hoặc khôi phục có kiểm soát.
-5. Hiểu `anyOf` là **kết quả hoàn tất đầu tiên (thành công hoặc thất bại)**, không phải thuật toán “lấy tác vụ thành công nhanh nhất”.
-6. Xây dựng kết quả gộp có danh tính, thứ tự, khóa nghiệp vụ, **dedup** và quy tắc xử lý lỗi rõ ràng.
-7. Phân biệt **fail toàn run**, **partial/provisional**, **skip**, **quarantine** và fallback; không biến lỗi nguồn thành số 0.
-8. Thiết kế timeout, cancellation, retry có deadline, idempotency và quản lý vòng đời `ExecutorService`.
-9. Giới hạn concurrency, queue depth, bytes in flight; nhận biết starvation/deadlock khi task chờ task khác trên cùng pool.
-10. Viết chương trình Java 17 chạy được với ba phân vùng thành công, một tình huống phân vùng lỗi, và kiểm tra không công bố kết quả thiếu.
-11. Áp dụng cho batch, streaming/window, phân tán, source offsets, checkpoint và sink transaction.
-12. Thiết kế fault injection và đối soát kết quả khi thành công, timeout, retry, completion order thay đổi hoặc một nhánh thất bại.
+1. Distinguish `Future` and `CompletableFuture`, terminal states (**success/failure/cancelled**), and blocking on `get` or `join`.
+2. Design **fan-out/fan-in** using `supplyAsync`, `thenCombine`, `thenCompose`, and `allOf`.
+3. Recognize that `allOf` provides only a **completion barrier**—it does not build `List<T>`, recover failed tasks, or commit results.
+4. Choose properly among `handle`, `exceptionally`, `whenComplete`, and `exceptionallyCompose` to map errors to outcomes or recover safely.
+5. Understand `anyOf` as the **first completed result (whether success or failure)**, not a "fastest successful task" selector.
+6. Construct aggregated results with clear identity, ordering, business keys, **dedup**, and explicit error-handling rules.
+7. Distinguish **fail whole run**, **partial/provisional**, **skip**, **quarantine**, and fallback; never turn source errors into zero.
+8. Design timeouts, cancellation, deadline-bounded retries, idempotency, and `ExecutorService` lifecycle management.
+9. Bound concurrency, queue depth, and bytes in flight; recognize starvation/deadlock when tasks wait on other tasks in the same pool.
+10. Write a runnable Java 17 program with three successful partitions and one failing-partition scenario, verifying incomplete results are not published.
+11. Apply concepts to batch, streaming/windows, distributed execution, source offsets, checkpoints, and sink transactions.
+12. Design fault injection and result reconciliation across success, timeout, retry, varying completion order, and branch failures.
 
-## 2. Mô hình fan-out/fan-in trong pipeline
+## 2. The Fan-out/Fan-in Model in a Pipeline
 
-Thay vì một thread đợi từng I/O:
+Instead of one thread waiting on each I/O sequentially:
 
 ```text
 Read partition 0 -> process 0 -> wait
@@ -40,103 +40,103 @@ Read partition 2 -> process 2 -> wait
 MERGE -> publish
 ```
 
-Ta có thể cho những tác vụ **độc lập** chạy đồng thời:
+We can let **independent** tasks run concurrently:
 
 ```mermaid
 flowchart LR
-    A[Run với source snapshot cố định] --> B[Phân vùng P0]
-    A --> C[Phân vùng P1]
-    A --> D[Phân vùng P2]
+    A[Run with fixed source snapshot] --> B[Partition P0]
+    A --> C[Partition P1]
+    A --> D[Partition P2]
     B --> E[Future P0]
     C --> F[Future P1]
     D --> G[Future P2]
     E --> H[Barrier / collect outcomes]
     F --> H
     G --> H
-    H --> I{Đủ mọi required unit?}
+    H --> I{All required units present?}
     I -->|YES| J[Dedup / join / aggregate]
     I -->|NO| K[BLOCK / retry / quarantine]
     J --> L[Validate + durable commit]
     L --> M[Publish result]
 ```
 
-**Fan-out:** mỗi task nhận một phạm vi xác định, ví dụ `(partitionId,offsetStart,offsetEnd,sourceVersion)`. **Fan-in:** đợi và đánh giá mọi task bắt buộc, đối soát phạm vi, rồi merge **chỉ các kết quả thuộc committed/accepted attempt**.
+**Fan-out:** each task receives a well-defined scope, such as `(partitionId, offsetStart, offsetEnd, sourceVersion)`. **Fan-in:** wait for and inspect all required tasks, reconcile scopes, and merge **only results from committed/accepted attempts**.
 
-Một kết quả `P0` đã xong sớm **không** có nghĩa báo cáo tổng của `P0+P1+P2` được phép mang trạng thái `FINAL`. Cần phân biệt **tiến độ bên trong** với **sản phẩm đã công bố**.
+`P0` finishing early does **not** permit marking the `P0+P1+P2` summary report as `FINAL`. Distinguish **internal progress** from **published artifacts**.
 
-### 2.1. Ba cấp độ hoàn thành
+### 2.1. Three Levels of Completion
 
-| Cấp độ | Ví dụ | Ý nghĩa |
+| Level | Example | Meaning |
 |---|---|---|
-| Task completion | `future.isDone() == true` | Task kết thúc thành công, thất bại hoặc hủy |
-| Run aggregation | Toàn bộ required outcomes có kết quả hợp lệ | Có đủ đầu vào để đối soát run |
-| Publication completion | Output bền vững, quality gate PASS, pointer commit | Consumer được phép nhìn thấy version |
+| Task completion | `future.isDone() == true` | Task ended via success, failure, or cancellation |
+| Run aggregation | All required outcomes have valid results | Sufficient inputs exist to reconcile the run |
+| Publication completion | Output durable, quality gate PASS, pointer committed | Consumers are permitted to read this version |
 
-Một task `isDone()` có thể là **exceptional completion**. `allOf` hoàn thành exceptionally cũng là “done”, chứ không phải dữ liệu sẵn sàng. Và việc `allOf.join()` không ném exception **không** chứng minh nội dung nghiệp vụ đúng: vẫn phải kiểm tra uniqueness, currency, join cardinality, overflow, reference version và trạng thái source.
+A `isDone()` task can be an **exceptional completion**. `allOf` completing exceptionally is also "done," not ready data. Moreover, `allOf.join()` not throwing an exception does **not** prove business correctness: you must still check uniqueness, currency, join cardinality, overflow, reference versions, and source state.
 
-### 2.2. Khi nào được fan-out?
+### 2.2. When Can You Fan Out?
 
-Fan-out phù hợp khi công việc có thể chạy độc lập:
+Fan-out works when tasks can execute independently:
 
-- Đọc/parse các partition có ranh giới rõ;
-- Tra cứu nhiều dịch vụ/nguồn tham chiếu không phụ thuộc lẫn nhau;
-- Tạo partial `COUNT/SUM` theo partition và merge;
-- Validate các phần của một source snapshot hữu hạn.
+- Reading/parsing partitions with clear boundaries;
+- Querying multiple mutually independent services/reference sources;
+- Computing per-partition partial `COUNT/SUM` and merging;
+- Validating parts of a finite source snapshot.
 
-Không được mặc định song song hóa những thao tác có **phụ thuộc thứ tự**, shared mutable state hoặc ranh giới transaction bắt buộc. Ví dụ event `OrderCorrected` chỉ có ý nghĩa sau revision gốc; việc xử lý song song không theo khóa và thứ tự có thể tạo kết quả sai.
+Never parallelize operations with **ordering dependencies**, shared mutable state, or mandatory transaction boundaries by default. For example, an `OrderCorrected` event is meaningful only after the original revision; running updates concurrently without key-level ordering can corrupt results.
 
-## 3. `CompletableFuture<T>` biểu diễn một kết quả sẽ có sau
+## 3. `CompletableFuture<T>` Represents a Future Result
 
-Một `CompletableFuture<T>` có thể hoàn tất:
+A `CompletableFuture<T>` can complete in three ways:
 
-1. **Normally:** có giá trị `T` (có thể null nếu API cho phép).
-2. **Exceptionally:** có exception làm nguyên nhân.
-3. **Cancelled:** trạng thái hủy, cũng là dạng hoàn tất exceptional theo hợp đồng `CompletableFuture`.
+1. **Normally:** holds a value of type `T` (possibly `null` if allowed by the API).
+2. **Exceptionally:** holds an exception cause.
+3. **Cancelled:** cancelled state, which is also an exceptional completion per the `CompletableFuture` contract.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<Long> f =
     CompletableFuture.supplyAsync(() -> expensiveRead());
 ```
 
-`supplyAsync` nhận `Supplier<T>` trả giá trị. Với việc không truyền executor, mặc định các async methods sử dụng **ForkJoinPool.commonPool()** trong điều kiện triển khai thông thường (có cơ chế fallback khi parallelism thấp). Đối với pipeline cần giới hạn kết nối hoặc kiểm soát tải, **nên truyền executor có chủ đích**, không để mọi task tràn vào common pool.
+`supplyAsync` accepts a value-producing `Supplier<T>`. Without an executor argument, async methods default to **`ForkJoinPool.commonPool()`** under standard runtime conditions (with fallback when parallelism is low). For pipelines requiring connection bounds or load control, **pass an explicit executor** instead of flooding the common pool.
 
-### 3.1. Phân biệt `runAsync` và `supplyAsync`
+### 3.1. Distinguishing `runAsync` and `supplyAsync`
 
-| API | Lambda | Future kết quả |
+| API | Lambda | Resulting Future |
 |---|---|---|
-| `CompletableFuture.runAsync(Runnable,executor)` | Không trả dữ liệu | `CompletableFuture<Void>` |
-| `CompletableFuture.supplyAsync(Supplier<T>,executor)` | Trả dữ liệu `T` | `CompletableFuture<T>` |
+| `CompletableFuture.runAsync(Runnable,executor)` | Returns no value | `CompletableFuture<Void>` |
+| `CompletableFuture.supplyAsync(Supplier<T>,executor)` | Returns data `T` | `CompletableFuture<T>` |
 
-Nếu task cần tạo partial aggregate hoặc dữ liệu join, `supplyAsync` thường rõ hơn việc viết vào một `List` global rồi trả `Void`.
+If a task produces a partial aggregate or joined records, `supplyAsync` is much cleaner than appending to a global `List` and returning `Void`.
 
-### 3.2. Không lấy `isDone` để quyết định thành công
+### 3.2. Never Use `isDone` to Infer Success
 
 ```java
 if (future.isDone()) {
-    // Không suy ra future đã thành công!
+    // Do NOT conclude the future succeeded!
 }
 ```
 
-`isDone()` trả true cho cả normal, exceptional và cancelled. Nếu cần kiểm tra tình trạng, có thể dùng `isCompletedExceptionally()`/`isCancelled()`; nhưng cách tốt nhất để lập quyết định nghiệp vụ thường là **thu outcome có kiểu rõ** thay vì đọc nhiều cờ rồi gọi `get` ở các thời điểm khác nhau.
+`isDone()` returns `true` for normal, exceptional, and cancelled outcomes alike. If you must inspect status, `isCompletedExceptionally()`/`isCancelled()` exist; however, the best way to drive business decisions is to **collect explicitly typed outcomes** rather than polling flags and calling `get` at separate times.
 
-### 3.3. `get` và `join`
+### 3.3. `get` and `join`
 
 ```java
 T a = future.get();  // Checked: InterruptedException, ExecutionException.
-T b = future.join(); // Unchecked: CompletionException hoặc CancellationException.
+T b = future.join(); // Unchecked: CompletionException or CancellationException.
 ```
 
-`get()` có thể bị ngắt, và nguyên nhân lỗi của task thường được bọc trong `ExecutionException`. `join()` thuận tiện trong composition nhưng khi future kết thúc exceptionally, thường ném `CompletionException` bao nguyên nhân; canceled future có thể ném `CancellationException`.
+`get()` is interruptible, and task exceptions are typically wrapped in `ExecutionException`. `join()` is convenient in stream compositions, wrapping task exceptions in `CompletionException` (or throwing `CancellationException` if cancelled).
 
-**Điều quan trọng:** cả `get` và `join` có thể **block thread hiện tại** nếu future chưa hoàn tất. Đừng gọi `join` bên trong chính một task đang chiếm thread trong pool nhỏ để đợi một task khác còn đang nằm trong queue cùng pool: có nguy cơ starvation/deadlock.
+**Critical rule:** both `get` and `join` can **block the current thread** if the future has not yet completed. Never call `join` inside a task occupying a thread in a small pool while waiting on another task queued in that same pool: that risks starvation/deadlock.
 
-## 4. Xác định các phụ thuộc: `thenApply`, `thenCombine`, `thenCompose`
+## 4. Expressing Dependencies: `thenApply`, `thenCombine`, `thenCompose`
 
-Ba họ API giải quyết ba kiểu quan hệ khác nhau.
+Three API families address three distinct relationship types.
 
-### 4.1. `thenApply`: biến đổi kết quả một task
+### 4.1. `thenApply`: Transform a Single Task's Result
 
 ```java
 CompletableFuture<RawPartition> rawFuture =
@@ -147,9 +147,9 @@ CompletableFuture<ValidatedPartition> validated =
         rawFuture.thenApply(AsyncLesson::validateAndNormalize);
 ```
 
-`thenApply` dùng kết quả sẵn có để tính một giá trị mới. Hàm non-async **có thể thực thi trên thread hoàn tất stage trước hoặc thread gọi phương thức**, tùy completion timing; không dựa vào thread cụ thể. Nếu bước CPU nặng, cân nhắc `thenApplyAsync(function,cpuExecutor)` để kiểm soát tài nguyên rõ ràng.
+`thenApply` computes a new value from an available result. Non-async variants **may run on the thread that completed the prior stage or the calling thread**, depending on timing; do not depend on a specific thread. If the step is CPU-heavy, consider `thenApplyAsync(function, cpuExecutor)` for explicit resource isolation.
 
-### 4.2. `thenCombine`: hai việc độc lập, cần cả hai
+### 4.2. `thenCombine`: Two Independent Tasks, Need Both
 
 ```java
 CompletableFuture<Orders> ordersFuture =
@@ -164,9 +164,9 @@ CompletableFuture<EnrichedOrders> enriched =
                 (orders, products) -> join(orders, products));
 ```
 
-Hai future được khởi chạy độc lập. Callback combine chỉ có thể tạo result bình thường khi **cả hai đều thành công**. Nếu một nhánh lỗi, resulting stage kết thúc exceptionally theo quy tắc composition; không tự tạo một bảng sản phẩm rỗng để “cho job chạy tiếp”.
+Both futures start independently. The combine callback produces a normal result only if **both succeed**. If one branch fails, the resulting stage finishes exceptionally by composition rules; never synthesize an empty product catalog just to "keep the job running."
 
-### 4.3. `thenCompose`: việc sau phụ thuộc giá trị của việc trước
+### 4.3. `thenCompose`: Next Task Depends on Previous Value
 
 ```java
 CompletableFuture<Order> orderFuture = fetchOrder(orderId);
@@ -175,23 +175,23 @@ CompletableFuture<Payment> paymentFuture =
                 order -> fetchPaymentFor(order.paymentId()));
 ```
 
-Hàm tiếp theo trả một `CompletableFuture<Payment>`; `thenCompose` làm phẳng tương đương `flatMap` cho future. Nếu viết `thenApply(order -> fetchPaymentFor(...))`, bạn sẽ nhận `CompletableFuture<CompletableFuture<Payment>>`, thường không đúng cấu trúc cần dùng.
+The follow-up function returns a `CompletableFuture<Payment>`; `thenCompose` flattens it like `flatMap` for futures. Writing `thenApply(order -> fetchPaymentFor(...))` produces `CompletableFuture<CompletableFuture<Payment>>`, which is rarely what you want.
 
-### 4.4. Bảng lựa chọn
+### 4.4. Selection Table
 
-| Quan hệ | API | Giá trị |
+| Relationship | API | Result Type |
 |---|---|---|
-| A → tính B đồng bộ từ A | `thenApply` | `CompletableFuture<B>` |
-| A → tạo future B phụ thuộc A | `thenCompose` | `CompletableFuture<B>` |
-| A và B độc lập → ghép khi cả hai xong | `thenCombine` | `CompletableFuture<C>` |
-| N future độc lập → barrier hoàn tất | `allOf` | `CompletableFuture<Void>` |
-| N future → lấy kết quả của một future hoàn tất sớm | `anyOf` | `CompletableFuture<Object>` |
+| A → compute B synchronously from A | `thenApply` | `CompletableFuture<B>` |
+| A → create future B depending on A | `thenCompose` | `CompletableFuture<B>` |
+| A and B independent → join once both finish | `thenCombine` | `CompletableFuture<C>` |
+| N independent futures → completion barrier | `allOf` | `CompletableFuture<Void>` |
+| N futures → take result of earliest completion | `anyOf` | `CompletableFuture<Object>` |
 
-Các đoạn ngắn trong mục 4 là **mã minh họa về API**; các kiểu như `Orders`, `Payment`, `AsyncLesson` và methods fetch/join cần do ứng dụng định nghĩa. Mục 14 có chương trình Java 17 chạy được độc lập.
+The short snippets in Section 4 are **API illustrations**; types such as `Orders`, `Payment`, `AsyncLesson`, and fetch/join helpers must be defined by the application. Section 14 provides a standalone runnable Java 17 program.
 
-## 5. `allOf`: barrier, **không** phải List kết quả
+## 5. `allOf`: A Barrier, **Not** a List of Results
 
-Giả sử đã có ba future:
+Suppose you have three futures:
 
 ```java
 List<CompletableFuture<PartitionResult>> futures =
@@ -200,18 +200,18 @@ List<CompletableFuture<PartitionResult>> futures =
 CompletableFuture<Void> barrier = CompletableFuture.allOf(
         futures.toArray(CompletableFuture<?>[]::new));
 
-barrier.join(); // Có thể ném CompletionException.
+barrier.join(); // May throw CompletionException.
 ```
 
-Điểm cần hiểu:
+Key facts:
 
-- `allOf` trả `CompletableFuture<Void>`, không phải `CompletableFuture<List<PartitionResult>>`.
-- Future từ `allOf` hoàn tất khi **tất cả future thành phần hoàn tất**, dù bình thường hay exceptional. Nếu một hoặc nhiều future lỗi, barrier hoàn tất exceptionally.
-- `allOf` **không tự hủy** các future khác khi một future lỗi.
-- `allOf` trên mảng rỗng trả một future hoàn tất bình thường; tuy nhiên một run có **0 required partitions** không mặc nhiên là dữ liệu hợp lệ, phải dựa vào source scope contract.
-- Sau barrier thành công, có thể lấy từng kết quả bằng `join` mà **không phải chờ thêm** cho các future thành phần. Nhưng không được bỏ qua ngoại lệ/barrier state.
+- `allOf` returns `CompletableFuture<Void>`, not `CompletableFuture<List<PartitionResult>>`.
+- The `allOf` future completes when **all component futures complete**, whether normally or exceptionally. If one or more fail, the barrier completes exceptionally.
+- `allOf` **does not cancel** remaining futures when one fails.
+- `allOf` on an empty array returns a normally completed future; however, a run with **0 required partitions** is not automatically valid data—check the source scope contract.
+- After the barrier succeeds, each result can be read via `join` **without further waiting**. Never bypass checking barrier state or exceptions.
 
-### 5.1. Thu danh sách kết quả sau barrier
+### 5.1. Gathering a List of Results After the Barrier
 
 ```java
 CompletableFuture<List<PartitionResult>> gathered =
@@ -222,44 +222,44 @@ CompletableFuture<List<PartitionResult>> gathered =
                 .toList());
 ```
 
-`thenApply` chỉ chạy bình thường nếu barrier đã thành công. `List` nhận được theo **thứ tự của danh sách futures đầu vào**, không phải thứ tự tác vụ hoàn thành.
+`thenApply` runs normally only if the barrier succeeded. The resulting `List` matches **the input futures list order**, not task completion order.
 
-**Không viết:**
+**Avoid writing:**
 
 ```java
-// KHÔNG TỐT: gọi join lần lượt khi mới submit,
-// khiến thread điều phối bị block và che mất lỗi tổ hợp.
+// POOR: calling join sequentially right after submission
+// blocks the coordinator thread per position and hides multi-error reporting.
 for (CompletableFuture<PartitionResult> f : futures) {
     results.add(f.join());
 }
 ```
 
-Đoạn này không nhất thiết làm các task ngừng chạy song song vì futures đã submit, nhưng thread điều phối block theo từng vị trí và thường khó thiết kế timeout/tổng hợp nhiều lỗi hơn. `allOf` hoặc thu kết quả qua completion callbacks thể hiện rõ barrier.
+This does not necessarily stop submitted tasks from running concurrently, yet it blocks the coordinator thread sequentially and makes holistic timeouts and multi-error aggregation harder. `allOf` or completion callbacks express the barrier cleanly.
 
-### 5.2. `allOf` không tự giữ mọi nguyên nhân lỗi
+### 5.2. `allOf` Does Not Preserve Every Failure Cause
 
-Nếu P0 lỗi do schema và P2 lỗi do timeout, `barrier.join()` chỉ ném một exception được chọn theo quy tắc của implementation/hợp đồng, không tạo cho bạn một báo cáo lỗi đầy đủ từng partition. Muốn liệt kê **mọi** failure, hãy giữ future riêng, chuyển từng future thành **outcome** trước khi tập hợp.
+If P0 fails due to schema error and P2 fails due to timeout, `barrier.join()` throws a single exception selected by implementation/contract rules rather than giving a per-partition error report. To inspect **all** failures, keep each future and map each into an **outcome** before gathering.
 
-## 6. Thu cả thành công và thất bại: dùng `handle` để biến mỗi future thành outcome
+## 6. Collecting Both Successes and Failures: Map Each Future to an Outcome via `handle`
 
-Mô hình phù hợp cho một batch cần đối soát toàn bộ:
+An effective pattern for batches needing full reconciliation:
 
 ```text
 CompletableFuture<PartitionResult>
   --handle--> CompletableFuture<TaskOutcome>
 
-Mọi TaskOutcome đều được hoàn tất bình thường:
+Every TaskOutcome completes normally:
   SUCCESS(partitionId,result)
   FAILURE(partitionId,error)
 
 allOf(outcomeFutures)
-  -> List<TaskOutcome> theo partitionId
-  -> kiểm tra đủ expected
-  -> nếu có required failure: BLOCK/RETRY
-  -> nếu đủ success: merge, verify, publish
+  -> List<TaskOutcome> by partitionId
+  -> verify all expected units present
+  -> if any required failure: BLOCK/RETRY
+  -> if all succeeded: merge, verify, publish
 ```
 
-Ví dụ ngắn:
+Short snippet:
 
 ```java
 CompletableFuture<TaskOutcome> monitored =
@@ -272,11 +272,11 @@ CompletableFuture<TaskOutcome> monitored =
         });
 ```
 
-Trong demo đầy đủ, `TaskOutcome` có kiểu cụ thể, `unwrap` là hàm lấy nguyên nhân lỗi khỏi `CompletionException`/`ExecutionException`. Khi `handle` không ném lỗi, `monitored` hoàn tất bình thường ngay cả khi `rawFuture` thất bại; vì thế một barrier trên các future đã chuyển outcome có thể chờ tất cả mà **không short-circuit mất thông tin lỗi**.
+In the full demo, `TaskOutcome` is concretely typed and `unwrap` strips `CompletionException`/`ExecutionException` wrappers. As long as `handle` itself does not throw, `monitored` completes normally even when `rawFuture` fails; a barrier over outcome futures therefore waits for everything **without short-circuiting away error details**.
 
-### 6.1. Điều kiện của outcome đáng tin
+### 6.1. Requirements for a Trustworthy Outcome
 
-Mỗi outcome nên có:
+Each outcome should carry:
 
 ```text
 runId
@@ -284,16 +284,16 @@ partitionId / workUnitId
 attemptId
 sourceSnapshot / offsetRange
 status = SUCCESS | FAILED | CANCELLED | TIMED_OUT
-result hoặc errorCode/cause (không trộn mơ hồ)
-startedAt / completedAt (nếu cần)
-commitStatus tách riêng task completion
+result or errorCode/cause (never mix ambiguously)
+startedAt / completedAt (if needed)
+commitStatus separate from task completion
 ```
 
-Một task có `SUCCESS` nhưng trả source scope khác hoặc version mapping khác cũng phải **bị từ chối khi validate**. Kết quả type-safe chưa thay được metadata/provenance.
+A `SUCCESS` task returning the wrong source scope or mapping version must still be **rejected during validation**. Type-safe results do not replace metadata/provenance checks.
 
-### 6.2. Khi fallback được phép
+### 6.2. When Fallback Is Permitted
 
-Giả sử đọc metadata tùy chọn từ một API phụ, và business contract cho phép dùng cache đã được chốt:
+Suppose an optional secondary API supplies metadata, and the business contract permits falling back to a pinned cache:
 
 ```java
 CompletableFuture<Reference> reference =
@@ -301,64 +301,64 @@ CompletableFuture<Reference> reference =
             .exceptionally(error -> cachedReferenceAtApprovedVersion);
 ```
 
-Nếu cache là **đúng phiên bản** và có provenance thì fallback có thể hợp lệ. Nếu nhánh thất bại là **required sales partition** và ta thay bằng `List.of()`, báo cáo tổng sẽ thiếu tiền. Việc lấp lỗi bằng giá trị rỗng **không** được xem là recovery thành công nếu hợp đồng yêu cầu completeness.
+If the cache holds the **exact approved version** with provenance, fallback can be valid. If the failed branch is a **required sales partition** and you substitute `List.of()`, total revenue will be undercounted. Filling failures with empty values is **not** valid recovery when the contract requires completeness.
 
-### 6.3. Nhiều lỗi cùng xảy ra
+### 6.3. Handling Multiple Simultaneous Failures
 
-Khi collect outcomes, bạn có thể phân loại:
+When collecting outcomes, classify them clearly:
 
-| Lỗi P0 | Lỗi P1 | Hành động |
+| P0 Error | P1 Error | Action |
 |---|---|---|
-| Không | Không | Merge/validate |
-| Schema không hợp lệ | Không | STOP hoặc quarantine đúng policy; chưa FINAL |
-| Timeout nguồn | Không | Retry bounded, giữ phạm vi chưa hoàn tất |
-| Timeout nguồn | Quota exhausted | Backoff, áp backpressure, có thể BLOCK |
-| Dữ liệu tham chiếu thiếu | Partition hợp lệ | Không tự sinh join fallback sai |
-| Không | Hủy theo deadline | Run chưa có đủ bằng chứng để FINAL |
+| None | None | Merge/validate |
+| Invalid schema | None | STOP or quarantine per policy; not FINAL |
+| Source timeout | None | Bounded retry, keep scope incomplete |
+| Source timeout | Quota exhausted | Backoff, apply backpressure, possibly BLOCK |
+| Reference data missing | Partition valid | Do not synthesize wrong join fallback |
+| None | Cancelled at deadline | Run lacks evidence for FINAL |
 
-Tùy nghiệp vụ, các nhánh **optional** có thể cho phép PROVISIONAL. Nhưng trạng thái output phải nói rõ `missingPartitions`, nguồn/độ đầy đủ, và được consumer chấp nhận. **Không tự đổi một required failure thành success với số 0** chỉ để barrier không ném exception.
+Depending on business rules, **optional** branches might permit `PROVISIONAL` output. Even then, output metadata must state `missingPartitions`, provenance/completeness, and consumer acceptance. **Never convert a required failure into success with 0** just to keep the barrier from throwing.
 
-## 7. `anyOf`, “race” và vấn đề tác vụ đầu tiên hoàn tất
+## 7. `anyOf`, "Races," and the First-Completed Trap
 
-`CompletableFuture.anyOf(f0,f1,...)` hoàn tất cùng trạng thái/giá trị của **một future hoàn tất đầu tiên**. Future nhanh nhất có thể hoàn tất **thất bại**, không phải thành công.
+`CompletableFuture.anyOf(f0, f1, ...)` completes with the state/value of **whichever future completes first**. The fastest future may complete **with failure**, not success.
 
 ```java
 CompletableFuture<Object> first =
         CompletableFuture.anyOf(primary, secondary);
 ```
 
-Cần nhớ:
+Keep in mind:
 
-- Kiểu result là `Object` vì các future có thể khác kiểu; caller cần mô hình kiểu/cast an toàn.
-- Nếu future đầu tiên thất bại, `first` cũng thất bại; nó **không đợi** future còn lại thành công.
-- `anyOf` không tự hủy các future thua cuộc; network calls khác vẫn có thể chạy và gây side effect.
-- Với **mảng rỗng**, `anyOf` trả một future chưa hoàn tất (không phải một result rỗng đã xong).
-- Tính “đầu tiên” dựa vào thời điểm hoàn tất quan sát được, **không** phải event time hoặc thứ tự business key.
+- Return type is `Object` because futures may have different types; callers need safe typing/casting.
+- If the first future fails, `first` fails too; it **does not wait** for remaining futures to succeed.
+- `anyOf` does not cancel losing futures; other network calls can continue and cause side effects.
+- On an **empty array**, `anyOf` returns an incomplete future (not an empty completed result).
+- "First" means earliest observed completion time, **not** event time or business key order.
 
-### 7.1. Khi `anyOf` phù hợp
+### 7.1. When `anyOf` Fits
 
-Một trường hợp có thể hợp lý là **hedged read**: đọc cùng một snapshot bất biến từ hai replica tương đương, lấy response đầu tiên hợp lệ theo policy và đóng/gỡ yêu cầu dư theo client protocol. Tuy nhiên, nếu replica khác version hoặc dữ liệu chưa cùng consistency contract, “nhanh nhất” có thể là snapshot cũ hoặc sai.
+One valid use case is **hedged reads**: querying the same immutable snapshot from two equivalent replicas, taking the first valid response per policy, and closing/cancelling redundant requests at the client protocol level. However, if replicas differ in version or consistency guarantees, the "fastest" response may be stale or inconsistent.
 
-### 7.2. Khi `anyOf` không phù hợp
+### 7.2. When `anyOf` Does Not Fit
 
-Nếu P0, P1, P2 **mỗi phân vùng giữ một phần giao dịch khác nhau**, chọn kết quả đầu tiên hoàn tất sẽ làm mất dữ liệu của các phân vùng còn lại. `anyOf` không thay `allOf` đối với fan-in của các **required** partial aggregates.
+If P0, P1, and P2 **each hold a distinct slice of transactions**, picking the first completed result drops the remaining partitions' data. `anyOf` never replaces `allOf` for fan-in of **required** partial aggregates.
 
-### 7.3. “First successful” không phải `anyOf` mặc định
+### 7.3. "First Successful" Is Not Built Into `anyOf`
 
-Nếu cần **first successful result**, phải xây cơ chế bỏ qua những exceptional completions trước, tiếp tục đợi các ứng viên còn lại, tổng hợp failure nếu tất cả lỗi, và quyết định timeout/cancellation cho các task thua. Cách dễ nhất cho một số nhu cầu là chờ các outcome, sau đó chọn theo quy tắc đã định; nếu ưu tiên latency phải xây state machine riêng hoặc dùng library có contract rõ. Không tự suy `anyOf` đã có semantics “first successful”.
+If you need the **first successful result**, you must ignore individual exceptional completions while waiting on remaining candidates, aggregate errors if all fail, and manage timeouts/cancellation for losing tasks. A simple option for some workloads is waiting for outcomes and choosing by rule; latency-sensitive cases need a dedicated state machine or library with explicit contracts. Never assume `anyOf` means "first successful."
 
-## 8. Phân biệt `exceptionally`, `handle` và `whenComplete`
+## 8. Distinguishing `exceptionally`, `handle`, and `whenComplete`
 
-Ba phương thức dễ bị nhầm vì đều có thể liên quan tới lỗi.
+These three methods are easily confused because all relate to completion and errors.
 
-| Phương thức | Chạy lúc bình thường? | Chạy lúc lỗi? | Có thể đổi kết quả? | Vai trò phù hợp |
+| Method | Runs on Normal? | Runs on Error? | Can Change Result? | Appropriate Role |
 |---|---|---|---|---|
-| `exceptionally(fn)` | Không | Có | Có: tạo giá trị fallback | Khôi phục lỗi bằng một giá trị thay thế hợp lệ |
-| `handle((value,error) -> ...)` | Có | Có | Có: trả kiểu kết quả mới | Chuyển sang typed outcome / thống kê lỗi |
-| `whenComplete((value,error) -> ...)` | Có | Có | Không phải phép chuyển giá trị của stage gốc | Ghi nhận/cleanup/observability |
-| `exceptionallyCompose(fn)` | Không | Có | Có: nối sang một future fallback | Recovery bất đồng bộ |
+| `exceptionally(fn)` | No | Yes | Yes: returns fallback value | Recover from error with a valid substitute |
+| `handle((value,error) -> ...)` | Yes | Yes | Yes: returns new result type | Convert into typed outcome / error summary |
+| `whenComplete((value,error) -> ...)` | Yes | Yes | Does not transform stage's normal/error outcome | Logging/cleanup/observability |
+| `exceptionallyCompose(fn)` | No | Yes | Yes: chains to a fallback future | Asynchronous recovery |
 
-### 8.1. `exceptionally`: chỉ chạy khi stage lỗi
+### 8.1. `exceptionally`: Runs Only on Stage Failure
 
 ```java
 CompletableFuture<Reference> future =
@@ -366,46 +366,46 @@ CompletableFuture<Reference> future =
         .exceptionally(error -> approvedSnapshotCache);
 ```
 
-Nếu remote thành công, giữ kết quả remote. Nếu remote thất bại, tạo fallback `approvedSnapshotCache`.
+If remote succeeds, its value passes through. If remote fails, `approvedSnapshotCache` is returned.
 
-**Điều kiện:** fallback phải thật sự tương đương theo hợp đồng. Đừng viết:
+**Condition:** the fallback must be semantically valid per contract. Never write:
 
 ```java
-// SAI nếu salesPartition là nguồn bắt buộc:
+// WRONG if salesPartition is a required source:
 CompletableFuture<List<Sale>> sales =
         loadRequiredSalesAsync()
         .exceptionally(error -> List.of());
 ```
 
-Đoạn này biến sự cố đọc nguồn thành dữ liệu rỗng như thể **không có giao dịch**, khiến tổng doanh thu sai mà downstream không biết.
+This turns a source read outage into empty data as if **zero sales occurred**, silently corrupting total revenue downstream.
 
-### 8.2. `handle`: luôn nhận cả giá trị và lỗi
+### 8.2. `handle`: Always Receives Both Value and Error
 
 ```java
 CompletableFuture<Outcome> outcome =
         requiredPartition.handle((value, error) ->
                 error == null
-                    ? Outcome.success(value)
+                    ? Outcome.ok(value)
                     : Outcome.failure(unwrap(error)));
 ```
 
-Tốt để thu đủ kết quả và lỗi của mọi task. Tuy nhiên nếu chính `handle` ném exception, future trả về vẫn có thể kết thúc exceptionally. Cần giữ callback đơn giản và không tạo side effect ngoài không kiểm soát.
+Ideal for gathering successes and failures across all tasks. However, if `handle` itself throws an exception, the resulting future completes exceptionally. Keep the callback simple and avoid uncontrolled external side effects.
 
-### 8.3. `whenComplete`: dùng để quan sát, không mặc định recovery
+### 8.3. `whenComplete`: For Observation, Not Default Recovery
 
 ```java
 CompletableFuture<PartitionResult> observed =
         requiredPartition.whenComplete((value, error) -> {
-            // Ghi telemetry có kiểm soát.
+            // Controlled telemetry recording.
             if (error != null) {
                 logFailureCode(error);
             }
         });
 ```
 
-`whenComplete` thường **chuyển tiếp** result/exception gốc. Nếu callback quan sát cũng ném lỗi, resulting stage có quy tắc ưu tiên lỗi của `whenComplete`; không dùng callback quan sát làm giao thức phục hồi. Tránh gọi remote logger chậm hay synchronous database write trong callback vì có thể kéo dài completion path và làm nghẽn executor.
+`whenComplete` normally **forwards** the original result or exception. If the observation callback throws, precedence follows `whenComplete` rules; never treat observation callbacks as a recovery protocol. Avoid slow remote logging or synchronous database writes inside callbacks because they prolong the completion path and stall executors.
 
-### 8.4. `exceptionallyCompose`: khôi phục bằng một future khác
+### 8.4. `exceptionallyCompose`: Recovering with Another Future
 
 ```java
 CompletableFuture<Reference> reference =
@@ -413,11 +413,11 @@ CompletableFuture<Reference> reference =
         .exceptionallyCompose(error -> fetchFromReplica());
 ```
 
-`exceptionallyCompose` có trong Java 17, cho phép fallback bất đồng bộ mà không tạo nested future. Nhưng fallback chỉ hợp lệ nếu replica có **đúng snapshot/version/quyền dữ liệu** và không tạo effect trùng. Với lỗi có tính permanent như invalid schema, không mặc định thử các nguồn khác rồi nuốt lỗi.
+Available in Java 17, `exceptionallyCompose` enables async fallback without nested futures. Yet the fallback is valid only if the replica holds the **exact snapshot/version/permissions** and introduces no duplicate side effects. For permanent errors like invalid schema, do not blindly retry alternative sources and swallow the failure.
 
-### 8.5. Lỗi bị bọc nhiều lớp
+### 8.5. Multi-Layered Exception Wrapping
 
-Khi stage lỗi, `join()` có thể ném `CompletionException`. `get()` có thể ném `ExecutionException`. Để phân loại:
+When a stage fails, `join()` may throw `CompletionException` and `get()` may throw `ExecutionException`. To classify:
 
 ```java
 static Throwable unwrap(Throwable failure) {
@@ -431,30 +431,30 @@ static Throwable unwrap(Throwable failure) {
 }
 ```
 
-Không phải mọi wrapper đều là `CompletionException`: ứng dụng có thể có exception nghiệp vụ với cause; không tự lột bỏ vô hạn tất cả exception nếu điều đó làm mất `errorCode`/context quan trọng. Khi hiển thị lỗi cho người dùng, log/correlation ID phù hợp; tránh leak payload nhạy cảm qua exception message.
+Not every wrapper is `CompletionException`: application exceptions may carry domain causes; avoid stripping all wrappers indiscriminately if doing so loses important `errorCode`/context. When surfacing errors, attach correlation IDs and avoid leaking sensitive payloads in exception messages.
 
-## 9. Phân loại lỗi theo khả năng khôi phục
+## 9. Classifying Errors by Recoverability
 
-Không phải mọi exception đều đáng retry. Cần tách **lỗi dữ liệu**, **lỗi hạ tầng tạm thời**, **lỗi code** và **lỗi không rõ đã commit**.
+Not all exceptions warrant retries. Separate **data errors**, **transient infrastructure errors**, **code bugs**, and **unknown-commit outcomes**.
 
-| Loại | Ví dụ | Chính sách thông thường |
+| Category | Example | Typical Policy |
 |---|---|---|
-| Permanent data error | Record thiếu event ID, sai schema | STOP/QUARANTINE theo contract; không retry vô hạn |
-| Semantic conflict | Hai payload khác nhau cùng event ID | STOP và điều tra; không lấy kết quả bất kỳ |
-| Transient network error | 503, reset connection, rate limit | Retry có giới hạn, backoff+jitter |
-| Resource overload | Executor queue đầy, downstream throttle | Backpressure, giảm concurrency, giới hạn retry |
-| Timeout đọc nguồn | Nguồn không phản hồi đúng deadline | Phân loại unknown/incomplete, retry có budget |
-| Timeout **sau** sink write | Commit có thể đã xảy ra nhưng mất ACK | **Tra idempotency key/commit marker**, không ghi lại mù |
-| Cancellation | User hủy job hoặc deadline hết | Dừng cấp task mới, cleanup/đợi task đang chạy theo policy |
-| Programming bug | Null bất ngờ, invariant fail | STOP, quan sát/khắc phục; không biến thành dữ liệu rỗng |
-| Quarantine sink lỗi | Không thể lưu record bị loại một cách bền vững | Không ACK như đã xử lý; BLOCK/retry |
-| Join reference unavailable | Snapshot tham chiếu bắt buộc không có | BLOCK hoặc fallback đúng version nếu policy cho phép |
+| Permanent data error | Record missing event ID, bad schema | STOP/QUARANTINE per contract; no infinite retries |
+| Semantic conflict | Two different payloads with same event ID | STOP and investigate; never pick arbitrarily |
+| Transient network error | 503, connection reset, rate limit | Bounded retry with backoff + jitter |
+| Resource overload | Executor queue full, downstream throttle | Backpressure, reduce concurrency, cap retries |
+| Source read timeout | Source fails to respond by deadline | Classify unknown/incomplete, budgeted retry |
+| Timeout **after** sink write | Commit may have succeeded yet ACK lost | **Check idempotency key/commit marker**; do not blindly re-write |
+| Cancellation | User cancels job or deadline expires | Stop submitting new tasks, clean up/wait per policy |
+| Programming bug | Unexpected null, invariant failure | STOP, observe/fix; never turn into empty data |
+| Quarantine sink failure | Cannot durably store rejected record | Do not ACK as processed; BLOCK/retry |
+| Join reference unavailable | Mandatory reference snapshot missing | BLOCK or version-matched fallback if policy permits |
 
-### 9.1. Fail whole-run, best-effort và partial output
+### 9.1. Fail Whole-Run, Best-Effort, and Partial Output
 
-Với một job báo cáo tài chính cần **12/12 phân vùng**, bất kỳ phân vùng required nào thiếu đều khiến trạng thái `FINAL` không hợp lệ. Có thể vẫn giữ partial results trong staging để khôi phục, nhưng **không** để dashboard đọc như báo cáo cuối.
+For a financial reporting job requiring **12/12 partitions**, any missing required partition invalidates `FINAL` status. Partial results may remain in staging for recovery, yet must **never** be read by dashboards as the final report.
 
-Với dashboard telemetry được phép best-effort, hệ có thể xuất `PROVISIONAL` khi chỉ có 11/12 phân vùng, nhưng phải mang metadata:
+For a telemetry dashboard allowing best-effort mode, the system might publish `PROVISIONAL` with 11/12 partitions, explicitly attaching metadata:
 
 ```text
 datasetId        = telemetry-hourly
@@ -468,20 +468,20 @@ revision         = 2
 publishedAt      = ...
 ```
 
-**Mức độ hoàn tất là một phần của hợp đồng xuất bản.** Không coi `Optional.empty()` của một phân vùng required là “0 contribution” nếu chưa có bằng chứng đơn vị đó thực sự không có record.
+**Completeness is part of the publication contract.** Never treat `Optional.empty()` for a required partition as "0 contribution" without proof that the partition truly contained zero records.
 
-### 9.2. Fail-fast và wait-all là hai mục tiêu khác nhau
+### 9.2. Fail-Fast and Wait-All Are Distinct Goals
 
-- **Fail-fast notification:** nhận ra sớm lỗi nghiêm trọng, dừng cấp thêm task và báo người điều phối.
-- **Wait-all cleanup/barrier:** đảm bảo các task đã được khởi chạy đi tới trạng thái xác định để thu lỗi, giải phóng tài nguyên và không còn ghi sink ngầm sau khi run bị tuyên bố kết thúc.
+- **Fail-fast notification:** detect critical errors early, stop submitting additional tasks, and alert the coordinator.
+- **Wait-all cleanup/barrier:** ensure already-started tasks reach a terminal state to collect failures, release resources, and prevent lingering sink writes after the run is declared stopped.
 
-`CompletableFuture.allOf` thích hợp cho barrier vì nó đợi tất cả complete. Nếu cần fail-fast, phải bổ sung cơ chế báo lỗi và ngừng scheduling; nhưng **không** được mặc định `cancel` đã thực sự ngắt mọi network request hoặc rollback side effect. Trong hệ có sink ngoài, cần cleanup/commit protocol độc lập.
+`CompletableFuture.allOf` serves well as a barrier because it waits for all completions. If fail-fast is required, add signaling to halt scheduling; however, **never** assume `cancel` stops every network request or rolls back side effects. With external sinks, implement an independent cleanup/commit protocol.
 
-## 10. Deadline, timeout và hủy tác vụ
+## 10. Deadlines, Timeouts, and Task Cancellation
 
-Một batch có 20 shard; 19 shard xong trong 2 giây, một shard treo 5 phút. Nếu dùng `allOf.join()` không giới hạn, thread điều phối có thể chờ không kết thúc.
+A batch has 20 shards; 19 finish in 2 seconds while one hangs for 5 minutes. With an unbounded `allOf.join()`, the coordinator thread can hang indefinitely.
 
-Java 17 có:
+Java 17 provides:
 
 ```java
 future.orTimeout(2, TimeUnit.SECONDS);
@@ -489,20 +489,20 @@ future.completeOnTimeout(fallbackValue, 2, TimeUnit.SECONDS);
 future.get(2, TimeUnit.SECONDS);
 ```
 
-**Những phương thức này khác nhau rất quan trọng.**
+**These methods differ significantly.**
 
-| API | Tác dụng | Lưu ý |
+| API | Effect | Note |
 |---|---|---|
-| `get(timeout,unit)` | Chỉ giới hạn **thời gian thread gọi chờ** | Future/task có thể vẫn chạy |
-| `orTimeout(timeout,unit)` | Hoàn tất **future đó** exceptionally với `TimeoutException` nếu chưa xong | Không bảo đảm ngắt/đóng I/O phía dưới |
-| `completeOnTimeout(value,timeout,unit)` | Hoàn tất future bằng fallback nếu hết hạn | Fallback phải hợp đồng cho phép; task nền có thể tiếp tục |
-| `cancel(true)` với `CompletableFuture` | Đánh dấu future bị hủy nếu còn chưa hoàn tất | `mayInterruptIfRunning` không có hiệu lực interrupt task tương đương như nhiều người nghĩ |
-| Client socket/request timeout | Giới hạn một thao tác I/O thực tế | Phải được cấu hình ở client/transport |
-| Run deadline | Giới hạn tổng công việc theo thời gian | Cần ngừng scheduling, cleanup, kiểm tra commit |
+| `get(timeout,unit)` | Bounds only **how long the caller waits** | Underlying future/task may keep running |
+| `orTimeout(timeout,unit)` | Completes **that future** exceptionally with `TimeoutException` on expiry | Does not guarantee interrupting/closing underlying I/O |
+| `completeOnTimeout(value,timeout,unit)` | Completes future with fallback value on expiry | Fallback must fit contract; background task may keep running |
+| `cancel(true)` on `CompletableFuture` | Marks future cancelled if not yet complete | `mayInterruptIfRunning` does not interrupt tasks as many assume |
+| Client socket/request timeout | Bounds an actual I/O operation | Must be configured on client/transport |
+| Run deadline | Bounds total work duration | Must stop scheduling, clean up, verify commits |
 
-### 10.1. Timeout của future **không** tự dừng việc đang chạy
+### 10.1. Future Timeout **Does Not** Stop Background Work
 
-Nếu thực hiện:
+If you run:
 
 ```java
 CompletableFuture<Output> f = CompletableFuture.supplyAsync(
@@ -511,15 +511,15 @@ CompletableFuture<Output> f = CompletableFuture.supplyAsync(
 f.orTimeout(1, TimeUnit.SECONDS);
 ```
 
-Sau 1 giây, `f` có thể hoàn tất bằng lỗi timeout. **Không được suy ra database write đã dừng**. Task nền có thể đang gửi/đợi phản hồi và thậm chí commit thành công sau đó. Khi retry, phải dùng `idempotencyKey` hoặc truy vấn trạng thái giao dịch; không gửi thêm effect mới với khóa khác chỉ vì `f` timeout.
+After 1 second, `f` may complete exceptionally with timeout. **Never assume the database write stopped**. The background task may still be sending/awaiting a response and may even commit later. When retrying, use an `idempotencyKey` or query transaction state; never issue a new effect under a different key merely because `f` timed out.
 
-### 10.2. `orTimeout` và `completeOnTimeout` sửa chính CompletableFuture được gọi
+### 10.2. `orTimeout` and `completeOnTimeout` Mutate the Receiver `CompletableFuture`
 
-Hai API **trả về chính `CompletableFuture` đã được cấu hình** theo mô tả JDK; chúng không phải lúc nào cũng tạo một wrapper độc lập bảo vệ upstream. Nếu nhiều consumer dùng cùng future, gắn timeout vào nó có thể tác động các consumer khác. Khi cần timeout theo **riêng một nhánh quan sát**, thiết kế future phụ/dependent có chủ ý và hiểu cancellation propagation.
+Both APIs **return and modify the receiver `CompletableFuture` itself** per JDK behavior; they do not always wrap it cleanly in isolation. If multiple consumers share the same future, attaching a timeout affects all consumers. When one branch needs a scoped timeout, derive a separate future intentionally and account for cancellation propagation.
 
-### 10.3. Hủy không phải rollback
+### 10.3. Cancellation Is Not Rollback
 
-Một user nhấn “Hủy job”:
+A user clicks "Cancel job":
 
 ```text
 Cancellation requested
@@ -531,15 +531,15 @@ Cancellation requested
   -> Never publish incomplete run as FINAL
 ```
 
-`CompletableFuture.cancel(true)` không mang ý nghĩa “interrupt chính thread thực thi” như cách một số `FutureTask` trong `ExecutorService` có thể xử lý. Phải dựa vào tài liệu executor/client đang dùng để ngừng công việc vật lý và phân biệt **task cancellation** với **transaction rollback**.
+`CompletableFuture.cancel(true)` does not mean "interrupt the executing thread" the way `FutureTask` in `ExecutorService` can. Rely on your executor/client documentation to terminate physical work and distinguish **task cancellation** from **transaction rollback**.
 
-### 10.4. Ngân sách thời gian nhiều tầng
+### 10.4. Multi-Tier Time Budgets
 
-Giả sử run deadline 30 giây, I/O timeout mỗi attempt 5 giây, retry tối đa 2 lần. Cần chặn retry khi thời gian còn lại không đủ, không cộng ba lần timeout mà vượt deadline. Dùng **monotonic time** (`System.nanoTime()` cho khoảng thời gian trong một JVM) khi đo thời hạn; không lấy `Instant.now()` thay cho elapsed time trong logic bị ảnh hưởng bởi clock adjustment.
+Suppose a run deadline is 30 seconds, per-attempt I/O timeout is 5 seconds, and max retries is 2. Block retries when remaining budget is insufficient rather than blindly adding three timeouts past the deadline. Use **monotonic time** (`System.nanoTime()` for intra-JVM durations) for elapsed budgets; never use `Instant.now()` where wall-clock adjustments can skew elapsed time.
 
-### 10.5. Xử lý interrupt đúng
+### 10.5. Handling Interrupts Properly
 
-Với blocking `Future.get` hoặc `awaitTermination`, nếu nhận `InterruptedException`:
+With blocking `Future.get` or `awaitTermination`, if `InterruptedException` occurs:
 
 ```java
 try {
@@ -550,23 +550,23 @@ try {
 }
 ```
 
-Đây là mẫu khôi phục cờ interrupt khi lớp hiện tại không muốn khai báo `throws InterruptedException`. Khi method có quyền truyền exception lên caller, có thể ném tiếp nguyên `InterruptedException` theo contract. **Không nuốt interrupt** rồi tiếp tục coi run đã hoàn tất.
+This restores the interrupt flag when the current method cannot declare `throws InterruptedException`. Where allowed by contract, propagate `InterruptedException` directly. **Never swallow interrupts** and pretend the run succeeded.
 
-## 11. Giới hạn concurrency và queue: bất đồng bộ không có nghĩa vô hạn
+## 11. Bounding Concurrency and Queues: Async Does Not Mean Unlimited
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// KHÔNG NÊN với nguồn vô hạn/khối lượng rất lớn:
+// AVOID for unbounded or very large inputs:
 List<CompletableFuture<Output>> all = events.stream()
         .map(e -> CompletableFuture.supplyAsync(
                 () -> callExternalService(e)))
         .toList();
 ```
 
-Nếu tạo một `CompletableFuture`, closure và request cho **mỗi event** rồi chờ ở cuối, hàng triệu future có thể nằm trong queue hoặc treo ở sink. `Executors.newFixedThreadPool(n)` giới hạn số **thread đang chạy**, nhưng queue của nó thường **không giới hạn**, nên không phải cơ chế backpressure đầy đủ.
+Creating a `CompletableFuture`, closure, and request for **every event** and waiting at the end can queue millions of futures or overwhelm the sink. `Executors.newFixedThreadPool(n)` bounds **running threads**, yet its queue is **unbounded**, so it is not full backpressure.
 
-### 11.1. ThreadPoolExecutor có hàng đợi giới hạn
+### 11.1. `ThreadPoolExecutor` with a Bounded Queue
 
 ```java
 ThreadPoolExecutor ioPool = new ThreadPoolExecutor(
@@ -576,33 +576,33 @@ ThreadPoolExecutor ioPool = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Tối đa 8 worker threads trong cấu hình này.
-- Queue giữ tối đa 64 **task đang chờ**.
-- Khi pool/queue bão hòa, `AbortPolicy` từ chối submission bằng `RejectedExecutionException`; cần xử lý ở **caller**, không phải một `CompletableFuture` đã được tạo thành công.
-- Số phần tử queue **không** tự giới hạn số byte payload/response trong RAM hoặc số future đã được giữ ở ngoài pool.
+- At most 8 worker threads in this setup.
+- Queue holds at most 64 **waiting tasks**.
+- When pool/queue saturate, `AbortPolicy` rejects submissions with `RejectedExecutionException`; this must be handled by the **caller**, as no `CompletableFuture` was created.
+- Task count in the queue does **not** automatically bound payload/response bytes in RAM or externally retained futures.
 
-Đây là đoạn cấu hình minh họa. Ở production, cần đặt chiến lược queue/rejection, monitoring và shutdown theo workload; không mặc định 8/64 là cấu hình tối ưu.
+This is an illustrative configuration. In production, select queue/rejection strategy, monitoring, and shutdown based on workload; never assume 8/64 is universally optimal.
 
-### 11.2. Submission failure có thể xảy ra **đồng bộ**
+### 11.2. Submission Failures Happen **Synchronously**
 
 ```java
 try {
     CompletableFuture<Result> f = CompletableFuture.supplyAsync(
             () -> process(input), ioPool);
-    // Chỉ có f nếu submission được chấp nhận.
+    // f exists only if submission was accepted.
 } catch (RejectedExecutionException overloaded) {
-    // Pause nguồn / retry scheduling với backoff / fail run,
-    // không coi result là empty success.
+    // Pause source / retry scheduling with backoff / fail run;
+    // do not treat result as empty success.
 }
 ```
 
-Khi submit bị reject, chưa có future thành công để gọi `handle`. Bộ điều phối phải ghi nhận work unit chưa được nhận, không mất nó khỏi expected set.
+When submission is rejected, there is no future on which to attach `handle`. The coordinator must record the rejected work unit rather than losing it from the expected set.
 
-### 11.3. Byte budget quan trọng hơn chỉ giới hạn task count
+### 11.3. Byte Budgets Matter More Than Task Counts Alone
 
-Hai record có thể khác nhau từ 1 KiB đến 10 MiB. Một queue 64 task không bảo đảm giữ dưới 64 MiB. Hệ cần cân nhắc:
+Two records can range from 1 KiB to 10 MiB. A 64-task queue does not guarantee staying under 64 MiB. Systems should consider:
 
 ```text
 maxRunningTasks
@@ -613,11 +613,11 @@ maxRetriesPerRecord
 maxSourceLag / queueWait
 ```
 
-Byte budget nên bao phủ cả task đã dequeue nhưng vẫn giữ payload/response trong RAM cho tới khi commit/giải phóng. Với streaming, có thể dùng giới hạn theo weight/semaphore, bounded batch, pause nguồn hoặc durable spool.
+Byte budgets should cover dequeued tasks still retaining payloads/responses in RAM until commit/release. In streaming, use weighted semaphores, bounded batches, source pausing, or durable spooling.
 
-### 11.4. Thread starvation khi chờ task trên cùng pool
+### 11.4. Thread Starvation When Waiting on the Same Pool
 
-Ví dụ pool 1 thread:
+Single-thread pool example:
 
 ```java
 ExecutorService one = Executors.newFixedThreadPool(1);
@@ -626,45 +626,45 @@ CompletableFuture<Integer> outer =
         CompletableFuture.supplyAsync(() -> {
             CompletableFuture<Integer> inner =
                     CompletableFuture.supplyAsync(() -> 42, one);
-            return inner.join(); // Có nguy cơ deadlock/starvation.
+            return inner.join(); // Risks deadlock/starvation.
         }, one);
 ```
 
-`outer` chiếm thread duy nhất rồi block đợi `inner`; `inner` không có thread để chạy. Tránh block `join` bên trong worker cùng pool; biểu diễn phụ thuộc bằng `thenCompose/thenCombine` ở **bên ngoài** hoặc dùng một executor phù hợp khi cần I/O blocking.
+`outer` holds the sole thread while blocking for `inner`; `inner` has no thread to run. Avoid calling blocking `join` inside a worker on the same pool; express dependencies **externally** via `thenCompose/thenCombine` or use an appropriate dedicated executor for blocking I/O.
 
-### 11.5. Phân biệt CPU-bound và I/O-bound
+### 11.5. Distinguishing CPU-bound and I/O-bound
 
-| Loại | Ví dụ | Lưu ý |
+| Category | Examples | Note |
 |---|---|---|
-| CPU-bound | Normalize, hash/dedup, serialize, aggregate | Giới hạn theo CPU cores/memory; quá nhiều thread tăng contention |
-| I/O-bound blocking | JDBC, HTTP client sync, file read | Cần giới hạn connection và thread; pool có thể lớn hơn CPU nhưng theo đo đạc |
-| I/O async nonblocking | HTTP client async, event loop | Không block event-loop; vẫn cần in-flight requests/byte budget |
+| CPU-bound | Normalize, hash/dedup, serialize, aggregate | Size by CPU cores/memory; too many threads increase contention |
+| Blocking I/O-bound | JDBC, sync HTTP client, file reads | Bound connections and threads; pool can exceed core count per benchmarks |
+| Non-blocking async I/O | Async HTTP client, event loop | Never block event loops; still bound in-flight requests/bytes |
 
-Không trộn tác vụ I/O treo lâu và CPU aggregate nặng vào cùng common pool mà không xét starvation. Khi dùng `thenApplyAsync`, truyền executor cụ thể để tránh đẩy thêm workload không kiểm soát.
+Never mix long-stalling I/O tasks and heavy CPU aggregations into the common pool without analyzing starvation. When calling `thenApplyAsync`, supply an explicit executor to avoid uncontrolled workload spillover.
 
-## 12. Tập hợp kết quả phải **giữ danh tính và thứ tự có ý nghĩa**
+## 12. Result Collection Must **Preserve Meaningful Identity and Order**
 
-Với ba future tương ứng P0, P1, P2, **thứ tự hoàn tất** có thể là P2 → P0 → P1. Nếu dùng `whenComplete` gọi `results.add(...)` vào `ArrayList` chung:
+With three futures for P0, P1, and P2, **completion order** might be P2 → P0 → P1. Using `whenComplete` to call `results.add(...)` on a shared `ArrayList`:
 
 ```java
-// SAI nếu không đồng bộ và cần mapping chính xác theo partition:
+// WRONG without synchronization and partition mapping:
 future.whenComplete((r,e) -> results.add(r));
 ```
 
-Bạn vừa có:
+This creates multiple bugs:
 
-- Data race vì `ArrayList` không thread-safe;
-- Thứ tự hoàn tất không phải partition order;
-- Khả năng thêm null/kết quả lỗi nếu không kiểm tra;
-- Không có liên kết chắc chắn giữa result và source range;
-- Không có ranh giới kết thúc trước khi consumer đọc list;
-- Không có idempotency nếu task retry/worker tái chạy.
+- Data race because `ArrayList` is not thread-safe;
+- Completion order is not partition order;
+- Risk of adding `null` or error states without checking;
+- No reliable link between result and source range;
+- No completion boundary before consumers read the list;
+- No idempotency when tasks retry or workers rerun.
 
-**Cách tốt:** mỗi `CompletableFuture<UnitOutcome>` mang `unitId` riêng; sau barrier, map outcomes theo expected set và sort theo `unitId` khi cần output ổn định. Sau đó validate toàn bộ trước khi merge hoặc publish.
+**Better:** every `CompletableFuture<UnitOutcome>` carries its own `unitId`; after the barrier, map outcomes against the expected set and sort by `unitId` for deterministic output. Validate everything before merging or publishing.
 
-### 12.1. SUM/COUNT nên được gộp theo khóa nghiệp vụ
+### 12.1. SUM/COUNT Must Merge by Business Key
 
-Với hai partial độc lập:
+Given two independent partials:
 
 ```text
 P0: PHONE/USD count=2 sum=1500
@@ -672,68 +672,68 @@ P1: PHONE/USD count=1 sum=-100
 => PHONE/USD count=3 sum=1400
 ```
 
-Không cộng PHONE/USD vào PHONE/EUR nếu chưa quy đổi có version. Không cộng hai partial của **cùng source unit nhưng khác attempt**. Với phép trung bình, merge `(sum,count)` rồi mới chia; không lấy trung bình đều các partial averages.
+Never add `PHONE/USD` to `PHONE/EUR` without versioned currency conversion. Never merge two partials from the **same source unit across different attempts**. For averages, merge `(sum, count)` first and divide once at the end; never average partial averages.
 
-### 12.2. Những phép không tự merge như SUM
+### 12.2. Operations That Do Not Merge Like SUM
 
-- `COUNT(DISTINCT)`: hai partition có thể cùng event ID; cần dedup đúng phạm vi hoặc sketch gần đúng theo contract.
-- `JOIN`: một event có thể match nhiều record; phải xác định cardinality, composite identity và chống fanout sai.
-- `FIRST/LAST`: cần event time/tie-break, không chọn task hoàn tất sớm.
-- `TOP-K`: cần comparator và phép merge candidate đúng.
-- `MEDIAN/PERCENTILE`: cần state/algorithm riêng, không lấy average của medians.
-- `CORRECTION`: cần link fact/revision và delta/retraction semantics.
+- `COUNT(DISTINCT)`: two partitions may contain the same event ID; deduplicate at the proper scope or use an approximate sketch per contract.
+- `JOIN`: one event may match multiple records; define cardinality, composite identity, and fan-out safeguards.
+- `FIRST/LAST`: requires event time and tie-breakers, never whichever task finished first.
+- `TOP-K`: requires a comparator and exact candidate-merge logic.
+- `MEDIAN/PERCENTILE`: requires dedicated state/algorithms, never averaging medians.
+- `CORRECTION`: requires linking original facts/revisions and delta/retraction semantics.
 
-### 12.3. Tránh “merge as arrive” vào shared mutable Map không kiểm soát
+### 12.3. Avoid Uncontrolled "Merge-as-Arrive" into a Shared Mutable Map
 
 ```java
-// NGUY HIỂM nếu nhiều task cùng gọi và stats mutable:
+// DANGEROUS if concurrent tasks mutate Stats unsafely:
 sharedHashMap.computeIfAbsent(key, k -> new Stats())
              .add(delta);
 ```
 
-`ConcurrentHashMap` có thể bảo vệ các thao tác map, nhưng **không** tự làm `Stats.add` trên object mutable an toàn hay đảm bảo exactly-once effect. Một cách dễ kiểm chứng là **partition-local immutable result** và **single-threaded final merge** sau barrier; khi kết quả quá lớn, dùng merge phân tầng và reducer có ownership/commit protocol.
+`ConcurrentHashMap` protects map operations, yet does **not** automatically make `Stats.add` on mutable value objects thread-safe or guarantee exactly-once effects. An easily verifiable approach is **partition-local immutable results** followed by a **single-threaded final merge** after the barrier; for large results, use hierarchical merges and reducers with clear ownership and commit protocols.
 
-## 13. Tập kết quả **được tính xong** khác **được phép công bố**
+## 13. Computed Results Are Different from Publishable Results
 
-Giả sử P0, P1 hoàn tất, P2 timeout. Một API không được công bố bảng doanh thu như FULL/FINAL chỉ vì đã có hai `PartitionResult` hợp lệ. Tối thiểu cần:
+Suppose P0 and P1 complete while P2 times out. An API must not publish a revenue table as `FULL/FINAL` just because two valid `PartitionResult` objects exist. Minimum requirements:
 
-1. **Expected set:** chính xác những partition/offset ranges bắt buộc cho run.
-2. **Outcomes:** mỗi unit có kết quả hoặc lý do chưa hoàn tất; không bị mất khi task submit reject.
-3. **Uniqueness:** mỗi unit/attempt chỉ có một result được chấp nhận, mỗi event chỉ có một business effect theo contract.
-4. **Consistency:** source snapshot, logicVersion, referenceVersion, currency và window tương thích.
-5. **Reconciliation:** tổng `COUNT/SUM` đối chiếu nguồn được chấp nhận; quarantine/skip có lý do.
-6. **Durability:** output đã ghi bền vững trong staging hoặc transaction.
-7. **Atomic publication:** consumer không thấy nửa tập kết quả.
-8. **Retry/commit ambiguity:** mất ACK được xử lý bằng identity/ledger, không bằng đoán.
+1. **Expected set:** exact required partitions/offset ranges for the run.
+2. **Outcomes:** every unit has a result or failure reason; nothing silently dropped on rejected submission.
+3. **Uniqueness:** each unit/attempt has at most one accepted result, and each event has one business effect per contract.
+4. **Consistency:** compatible source snapshot, `logicVersion`, `referenceVersion`, currency, and window.
+5. **Reconciliation:** `COUNT/SUM` totals reconcile against accepted source coverage; quarantine/skips have reasons.
+6. **Durability:** output written durably to staging or within a transaction.
+7. **Atomic publication:** consumers never observe half-written results.
+8. **Retry/commit ambiguity:** lost ACKs resolved via identity/ledger, never by guessing.
 
-Sơ đồ quyết định:
+Decision flow:
 
 ```mermaid
 flowchart TD
-    A[Thu tất cả required outcomes] --> B{Thiếu / failure?}
-    B -->|Có| C[Retry bounded / BLOCK / PROVISIONAL nếu được phép]
-    B -->|Không| D[Merge theo key + dedup]
+    A[Collect all required outcomes] --> B{Missing / failure?}
+    B -->|Yes| C[Bounded retry / BLOCK / PROVISIONAL if allowed]
+    B -->|No| D[Merge by key + dedup]
     D --> E{Quality/reconcile PASS?}
-    E -->|Không| F[STOP + điều tra / quarantine]
-    E -->|Có| G[Write staging + durable commit]
+    E -->|No| F[STOP + investigate / quarantine]
+    E -->|Yes| G[Write staging + durable commit]
     G --> H{Commit confirmed?}
-    H -->|Không rõ| I[Tra idempotency/transaction]
-    H -->|Có| J[Publish version nguyên tử]
-    J --> K[Consumer đọc snapshot]
+    H -->|Unknown| I[Check idempotency/transaction]
+    H -->|Yes| J[Publish version atomically]
+    J --> K[Consumer reads snapshot]
 ```
 
-Một `List<PartitionResult>` sau `allOf` là **candidate data**, không phải giao dịch đã commit. Nếu quy định nghiệp vụ cho phép một số partition optional, phải gắn explicit `COMPLETENESS=PARTIAL` và schema/version phù hợp. Khi không có căn cứ chấp thuận dữ liệu một phần, mặc định **không publish FINAL**.
+A `List<PartitionResult>` after `allOf` is **candidate data**, not a committed transaction. If business rules allow optional partitions, attach explicit `COMPLETENESS=PARTIAL` and proper schema/version metadata. Without approval for partial data, default to **do not publish `FINAL`**.
 
-## 14. Chương trình Java 17 hoàn chỉnh: thu outcomes và chặn kết quả thiếu
+## 14. Complete Java 17 Program: Collecting Outcomes and Blocking Incomplete Results
 
-Ví dụ sau mô phỏng ba đơn vị công việc độc lập. Mỗi work unit trả một danh sách `Sale` đã normalize. Một bản `E-03` được giao lại giữa hai partition; bước fan-in **dedup theo event ID** rồi tính `COUNT/SUM` theo `(currency,category)`. Chúng ta chạy hai tình huống:
+The following example simulates three independent work units. Each work unit returns a normalized `Sale` list. Record `E-03` is redelivered across two partitions; the fan-in step **deduplicates by event ID** and then computes `COUNT/SUM` by `(currency, category)`. We run two scenarios:
 
-1. **Ba đơn vị thành công:** có đủ P0/P1/P2, dữ liệu hợp lệ, thu sáu business events duy nhất, tổng 4.600 USD cent.
-2. **Thêm P3 bị lỗi:** có ba đơn vị thành công và một đơn vị lỗi; không tạo `FinalReport`, không “cộng tạm” rồi coi đó là FINAL.
+1. **Three succeeding units:** all P0/P1/P2 present, valid data, yielding six unique business events totaling 4,600 USD cents.
+2. **Adding failing P3:** three succeeding units and one failing unit; no `FinalReport` is produced, and no "provisional sum" is labeled `FINAL`.
 
-Trong mô hình này, `FinalReport` chỉ là **candidate trong RAM đã đạt gate về số task**. Chương trình không thật sự ghi database, checkpoint hoặc publish snapshot; tên `finalCandidate` nhấn mạnh sự phân biệt ấy.
+In this model, `FinalReport` is strictly an **in-RAM candidate that passed task-count gating**. The program does not write to a database, checkpoint, or publish snapshots; the name `finalCandidate` underscores that distinction.
 
-Chép toàn bộ đoạn sau vào `AsyncFanInDemo.java` và dùng Java 17:
+Copy the code below into `AsyncFanInDemo.java` and run on Java 17:
 
 ```java
 import java.util.ArrayList;
@@ -790,7 +790,7 @@ public class AsyncFanInDemo {
         }
     }
 
-    // result hoặc error: một outcome cho một đơn vị.
+    // Either result or error: one outcome per work unit.
     record Outcome(
             int unitId, UnitResult result, Throwable error
     ) {}
@@ -930,16 +930,16 @@ public class AsyncFanInDemo {
                         });
                 settled.add(outcome);
             } catch (RejectedExecutionException rejected) {
-                // Submission có thể bị từ chối đồng bộ.
-                // Giữ outcome thất bại của unit trong expected set.
+                // Submission can be rejected synchronously.
+                // Retain the unit's failure outcome in the expected set.
                 settled.add(CompletableFuture.completedFuture(
                         new Outcome(
                                 unit.unitId(), null, rejected)));
             }
         }
 
-        // Mỗi future đã được handle: lỗi task thành Outcome,
-        // không làm mất failure của một partition khác.
+        // Every future is handled: task errors become Outcome,
+        // without hiding failures from other partitions.
         CompletableFuture.allOf(
                 settled.toArray(new CompletableFuture<?>[0]))
                 .join();
@@ -957,7 +957,7 @@ public class AsyncFanInDemo {
 
         int succeededUnits = completed.size() - failedIds.size();
         if (!failedIds.isEmpty()) {
-            // Không tạo báo cáo FINAL từ partial results.
+            // Do not produce a FINAL report from partial results.
             return new RunSummary(requiredUnits.size(),
                     succeededUnits, failedIds, Optional.empty());
         }
@@ -965,8 +965,8 @@ public class AsyncFanInDemo {
         Map<String, Sale> uniqueById = new LinkedHashMap<>();
         int attempts = 0;
 
-        // Merge theo thứ tự unit ID để audit/tái lập dễ hơn.
-        // Nhóm có thể trùng event ID giữa các unit.
+        // Merge in unit ID order for easier audit/reproducibility.
+        // Units may contain overlapping event IDs.
         for (Outcome outcome : completed) {
             UnitResult result = outcome.result();
             if (result.unitId() != outcome.unitId()) {
@@ -1089,7 +1089,7 @@ public class AsyncFanInDemo {
 }
 ```
 
-Kết quả các dòng `System.out.println`:
+Output of the `System.out.println` lines:
 
 ```text
 successRun=3/3 failed=[] finalCandidate=true
@@ -1102,37 +1102,37 @@ USD/PHONE count=3 sum=1400
 failureRun=3/4 failed=[3] finalCandidate=false
 ```
 
-### 14.1. Điều gì được bảo đảm trong mô hình?
+### 14.1. What Does This Model Guarantee?
 
-1. **Fan-out:** các `WorkUnit` có thể chạy trên nhiều thread của `ExecutorService`, không cần tuần tự đọc P0 rồi P1 rồi P2.
-2. **Tách lỗi:** `handle` chuyển mỗi future thành `Outcome(unitId,result,error)`; vì thế failure của P3 không che mất result của P0–P2.
-3. **Barrier:** `allOf` trên các outcome futures chỉ đi qua khi mọi unit đã kết thúc.
-4. **Đúng tập required:** `execute` kiểm tra unit ID hợp lệ và không trùng; chỉ có `FinalReport` khi **tất cả** unit đã thành công.
-5. **Tái lập thứ tự merge:** kết quả được sort theo `unitId`; không lấy completion order làm thứ tự nghiệp vụ.
-6. **Dedup cross-unit:** cùng E-03/cùng nội dung canonical chỉ tính một effect; cùng ID nhưng payload mâu thuẫn gây exception.
-7. **Số học kiểm soát:** `Stats::plus` và tổng cuối dùng `Math.addExact` cho count/sum trong ví dụ.
-8. **Tách result khỏi mutable state:** `List.copyOf` và `Map.copyOf` cùng immutable records giữ candidate result không bị sửa qua API thông thường.
-9. **Submission overload:** `RejectedExecutionException` được ghi nhận thành outcome thất bại chứ không làm mất unit khỏi tập expected.
-10. **Vòng đời executor:** `shutdown` và `awaitTermination` giúp dừng nhận task mới và thu dọn pool sau khi demo xong.
+1. **Fan-out:** `WorkUnit` tasks can run across multiple threads of `ExecutorService`, without reading P0, P1, and P2 sequentially.
+2. **Error isolation:** `handle` turns each future into `Outcome(unitId, result, error)`, so P3's failure does not hide results from P0–P2.
+3. **Barrier:** `allOf` over outcome futures completes only after every unit finishes.
+4. **Exact required set:** `execute` validates non-duplicate unit IDs; `FinalReport` is produced only when **all** units succeed.
+5. **Deterministic merge order:** results are sorted by `unitId` rather than relying on completion order as business order.
+6. **Cross-unit dedup:** duplicate `E-03` with matching canonical data contributes one effect; matching ID with conflicting payload throws an exception.
+7. **Checked arithmetic:** `Stats::plus` and final summing use `Math.addExact` for counts and sums in the example.
+8. **Separating results from mutable state:** `List.copyOf`, `Map.copyOf`, and immutable records protect candidate results from casual mutation.
+9. **Submission overload:** `RejectedExecutionException` is recorded as a failure outcome rather than losing the unit from the expected set.
+10. **Executor lifecycle:** `shutdown` and `awaitTermination` stop new submissions and clean up the pool after the demo.
 
-### 14.2. Những giới hạn không được suy rộng
+### 14.2. Limits That Must Not Be Overgeneralized
 
-- `CompletableFuture.supplyAsync` không tự giữ source offsets, checkpoint, watermark, retry state hoặc sink transaction.
-- `finalCandidate=true` **không** nghĩa báo cáo đã được commit/publish bền vững; vẫn cần quality gate, reconcile, staging và publication pointer.
-- `List.copyOf` không deep-copy mọi object: demo dùng records bất biến nên phù hợp.
-- Tập `WorkUnit` trong RAM là source scope đã biết; production cần gắn file/partition offset range và source snapshot đúng.
-- Demo dùng `newFixedThreadPool(3)` trên ba/bốn đơn vị hữu hạn; internal queue không phải bounded budget cho dữ liệu streaming vô hạn.
-- `simulatedFailure` là lỗi được tạo cố ý; không có actual network I/O, deadline, exponential backoff hoặc transaction ambiguity.
-- `execute` không tự retry; P3 lỗi làm run không có finalCandidate. Chính sách retry thực tế phải xét permanent/transient, attempt ID, deadline và idempotency.
-- Khi dedup thấy same ID/different payload, `execute` ném exception. Production cần chuyển nó thành failure outcome của **giai đoạn fan-in**, ghi audit và chặn publish.
-- Dữ liệu ví dụ chỉ có USD. Nếu có nhiều currency, tổng `totalCents` toàn cục không có ý nghĩa nếu chưa tách hoặc convert theo tỷ giá được version.
-- Correction âm được giả định là **delta hợp lệ đã kiểm chứng**; nghiệp vụ thật cần link fact gốc, ID/revision, quy tắc retraction và đối soát.
-- `Math.addExact` phát hiện overflow trung gian; nếu cần bảo đảm kết quả độc lập với mọi thứ tự merge trong miền số lớn, dùng số nguyên rộng hơn (ví dụ `BigInteger`).
-- Một reader có thể lấy `FinalReport` trong RAM từ demo nhưng đó không phải snapshot đã công bố. Muốn công bố phải dùng cơ chế durable/atomic publication riêng.
+- `CompletableFuture.supplyAsync` does not manage source offsets, checkpoints, watermarks, retry state, or sink transactions.
+- `finalCandidate=true` does **not** mean the report was durably committed/published; quality gates, reconciliation, staging, and publication pointers are still needed.
+- `List.copyOf` does not deep-copy nested mutable objects: the demo relies on immutable records.
+- In-memory `WorkUnit` collections represent a known source scope; production needs file/partition offset ranges and valid source snapshots.
+- The demo uses `newFixedThreadPool(3)` on three/four finite units; its internal queue is not a bounded budget for unbounded streaming data.
+- `simulatedFailure` is intentionally synthetic; there is no real network I/O, deadline, exponential backoff, or transaction ambiguity.
+- `execute` does not retry; P3's failure leaves `finalCandidate` empty. Production retry policies must evaluate permanent vs. transient errors, attempt IDs, deadlines, and idempotency.
+- On conflicting payloads for the same ID, `execute` throws an exception. Production should convert that into a **fan-in stage** failure outcome, log an audit entry, and block publication.
+- Demo data uses USD only. With multiple currencies, a global `totalCents` sum is meaningless without splitting or converting with versioned exchange rates.
+- Negative corrections are assumed to be **verified valid deltas**; real business logic needs links to original facts, IDs/revisions, retraction rules, and reconciliation.
+- `Math.addExact` catches intermediate overflow; if results must be invariant to merge order across huge numeric ranges, use a wider numeric type (such as `BigInteger`).
+- A caller can read `FinalReport` in RAM from the demo, yet that is not a published snapshot. Publication requires a dedicated durable/atomic protocol.
 
-### 14.3. Nếu cần xử lý lỗi của chính fan-in
+### 14.3. Handling Failures During Fan-in Itself
 
-Không chỉ các work units mới thất bại. Bước final merge có thể lỗi do duplicate conflict, overflow, reference mismatch hoặc validator. Vì vậy production nên coi fan-in là một **giai đoạn có trạng thái lỗi riêng**:
+Work units are not the only things that fail. The final merge step itself can fail due to duplicate conflicts, overflow, reference mismatches, or validators. Production should treat fan-in as a **stage with its own failure states**:
 
 ```text
 unitOutcomes: all SUCCESS
@@ -1142,27 +1142,27 @@ unitOutcomes: all SUCCESS
     -> no publish
 ```
 
-Không đặt `published=true` ngay sau `allOf.join()` rồi mới merge; nếu bước merge lỗi, trạng thái public sẽ nói sai.
+Never set `published=true` immediately after `allOf.join()` and then merge afterward; if merging fails, public state would report falsely.
 
-## 15. Retry có giới hạn: đừng xem future lỗi là lý do gọi lại vô tận
+## 15. Bounded Retries: Never Treat a Failed Future as Reason for Infinite Retries
 
-Giả sử P2 đọc nguồn bị lỗi HTTP 503. Một retry policy phù hợp có thể có:
+Suppose P2 fails to read the source with HTTP 503. A sound retry policy might specify:
 
 ```text
-maxAttempts = 3 (gồm cả lần đầu)
-perAttemptTimeout = 2 giây
-overallDeadline = 8 giây
-backoff = exponential có jitter
-retryable = 429 / 503 / network transient
+maxAttempts = 3 (including initial attempt)
+perAttemptTimeout = 2 seconds
+overallDeadline = 8 seconds
+backoff = exponential with jitter
+retryable = 429 / 503 / transient network
 nonRetryable = schema conflict / invalid business key
 idempotencyKey = (runId,partitionId,sourceSnapshot,logicVersion)
 ```
 
-Các thông số này **chỉ là ví dụ**; phải dựa vào SLA, capacity của dịch vụ, đặc điểm lỗi và chính sách dữ liệu.
+These parameters are **examples only**; tune them to SLAs, service capacity, error profiles, and data policies.
 
-### 15.1. Retry phải giữ cùng danh tính logic
+### 15.1. Retries Must Preserve Logical Identity
 
-Một unit `P2` có thể được chạy bởi ba attempts:
+A single unit `P2` may execute across three attempts:
 
 ```text
 P2 attempt 1 -> NETWORK_TIMEOUT
@@ -1170,52 +1170,52 @@ P2 attempt 2 -> NETWORK_TIMEOUT
 P2 attempt 3 -> SUCCESS
 ```
 
-Không tạo ba unit output độc lập với ba ID rồi merge cả ba. Tập nguồn cần một logical `workUnitId=P2`, còn `attemptId` chỉ để ghi dấu thực thi; **chỉ một attempt được chấp nhận/commit**.
+Never create three distinct unit outputs with separate IDs and merge all three. The source scope needs one logical `workUnitId=P2`, while `attemptId` solely tracks execution; **only one attempt is accepted/committed**.
 
-### 15.2. Retry sau khi ghi sink khác retry đọc nguồn
+### 15.2. Retrying Sink Writes Differs from Retrying Source Reads
 
-Đọc một source snapshot bất biến có thể thường được retry khi rõ lỗi transient. Nhưng với ghi database:
+Reading an immutable source snapshot is generally safe to retry on clear transient failures. For database writes:
 
 ```text
-Client gửi update event E-17
-Database commit thành công
-Response/ACK bị mất
-Client thấy TimeoutException
+Client sends update for event E-17
+Database commits successfully
+Response/ACK is lost
+Client observes TimeoutException
 ```
 
-Retry vô điều kiện bằng `revenue = revenue + amount` có thể cộng hai lần. Cần dùng:
+Blindly retrying `revenue = revenue + amount` double-counts revenue. Use:
 
-- `eventId`/`idempotencyKey` cho hiệu lực nghiệp vụ;
-- Unique constraint hoặc ledger `(projectionId,eventId)`;
-- Transaction ghi ledger cùng aggregate/sink effect khi có thể;
-- Tra commit marker nếu timeout làm kết quả không rõ;
-- Outbox/inbox hoặc transactional sink connector khi nhiều hệ.
+- `eventId`/`idempotencyKey` for business effect identity;
+- Unique constraints or a ledger `(projectionId, eventId)`;
+- Transactions writing the ledger atomically with aggregate/sink effects where possible;
+- Commit marker lookup when a timeout leaves the outcome unknown;
+- Outbox/inbox or transactional sink connectors across disparate systems.
 
-**Future lỗi không chứng minh side effect bên ngoài đã rollback.**
+**A failed Future does not prove external side effects rolled back.**
 
-### 15.3. Retry không được khuếch đại quá tải
+### 15.3. Retries Must Not Amplify Overload
 
-Nếu sink đang chịu 100 requests/s mà 30% timeout, việc mỗi task retry ngay ba lần có thể đẩy tải còn cao hơn. Cần:
+If a sink handles 100 requests/s and 30% time out, having every task immediately retry three times drives load even higher. Implement:
 
-1. Phân loại lỗi retryable.
-2. Có retry budget toàn run và theo key/partition.
-3. Exponential backoff với jitter.
-4. Tôn trọng `Retry-After` hoặc giới hạn của downstream.
-5. Giảm concurrency/circuit-break theo policy khi overload kéo dài.
-6. Đo số in-flight và byte, không chỉ số thread.
-7. Dừng khi hết overall deadline, không biến một lỗi nhỏ thành retry storm.
+1. Retryable error classification.
+2. Run-wide and per-key/partition retry budgets.
+3. Exponential backoff with jitter.
+4. Respect for `Retry-After` headers and downstream limits.
+5. Concurrency reduction/circuit breaking per policy during sustained overload.
+6. Tracking in-flight counts and bytes, not just thread counts.
+7. Stopping when the overall deadline expires rather than turning a hiccup into a retry storm.
 
-### 15.4. Hạn chế của `CompletableFuture.delayedExecutor`
+### 15.4. Limits of `CompletableFuture.delayedExecutor`
 
-Java 17 có `CompletableFuture.delayedExecutor(delay,unit,executor)` để lên lịch tiếp tục sau một khoảng trễ. Đó là công cụ hữu ích để xây backoff **không block thread bằng `Thread.sleep`**. Tuy nhiên nó không tự cung cấp max attempts, jitter, circuit breaker, idempotency, source progress hoặc bounded scheduling. Nếu executor bị reject, việc lên lịch cũng phải được tính là chưa hoàn tất, không bỏ quên unit.
+Java 17 provides `CompletableFuture.delayedExecutor(delay, unit, executor)` to schedule continuations after a delay. It helps implement backoff **without blocking a thread via `Thread.sleep`**. However, it does not provide max attempts, jitter, circuit breakers, idempotency, source progress, or bounded scheduling. If the executor rejects the delayed task, that failure must keep the unit marked incomplete rather than silently dropping it.
 
-### 15.5. Lỗi permanent không nên được bao bằng fallback sai
+### 15.5. Never Mask Permanent Errors with Wrong Fallbacks
 
-`IllegalArgumentException("invalid currency")` là một tín hiệu có thể thuộc dữ liệu sai theo contract. Thay nó bằng `new PartitionResult(id,List.of())` sẽ âm thầm làm thiếu doanh thu. Cần lưu raw record vào quarantine theo identity và quy tắc commit, hoặc BLOCK run nếu không thể đảm bảo kết quả.
+`IllegalArgumentException("invalid currency")` indicates likely bad input data per contract. Replacing it with `new PartitionResult(id, List.of())` silently drops revenue. Persist raw records to quarantine with identity and commit tracking, or `BLOCK` the run when completeness cannot be guaranteed.
 
-## 16. Thu nhiều lỗi rồi quyết định: tránh “chỉ thấy lỗi đầu tiên”
+## 16. Collecting Multiple Errors Before Deciding: Avoid "Seeing Only the First Error"
 
-Một run có 20 partitions, ba lỗi khác nhau:
+A run has 20 partitions with three distinct failures:
 
 ```text
 P3  -> SCHEMA_VERSION_UNSUPPORTED
@@ -1223,7 +1223,7 @@ P7  -> SOURCE_TIMEOUT
 P15 -> RATE_LIMITED
 ```
 
-Nếu chỉ gọi `allOf(...).join()` rồi bắt một `CompletionException`, báo cáo điều tra có thể mất P7/P15. Thiết kế `Outcome` giúp:
+Calling `allOf(...).join()` and catching a single `CompletionException` drops P7 and P15 from diagnostic reporting. Using `Outcome` yields:
 
 ```text
 OUTCOMES:
@@ -1243,9 +1243,9 @@ DECISION:
   finalPublish   = false
 ```
 
-### 16.1. Không nên lấy message của Throwable làm mã lỗi duy nhất
+### 16.1. Never Use `Throwable.getMessage()` as the Sole Error Code
 
-Error text có thể thay đổi theo phiên bản thư viện hoặc chứa dữ liệu nhạy cảm. Nên dùng **typed exception**, error code ổn định hoặc kết quả phân loại:
+Error text varies across library versions and can leak sensitive data. Use **typed exceptions**, stable error codes, or explicit classification enums:
 
 ```java
 enum ErrorKind {
@@ -1259,11 +1259,11 @@ enum ErrorKind {
 }
 ```
 
-`Throwable` và stack trace có thể được giữ trong logs/traces theo quyền để điều tra. Consumer và metric label dùng `ErrorKind`, `stage`, `runId` (có giới hạn cardinality) thay vì raw message.
+Keep `Throwable` and stack traces in access-controlled logs/traces for debugging. Consumers and metric labels should use `ErrorKind`, `stage`, and `runId` (keeping cardinality bounded) instead of raw messages.
 
-### 16.2. Audit từng attempt và quyết định cuối là hai dữ liệu khác nhau
+### 16.2. Per-Attempt Audits and Final Unit Status Are Different Data
 
-Một unit có ba attempts có thể tạo ba dòng attempt audit; nhưng **logical status** của P2 chỉ là một status:
+A unit with three attempts produces three attempt audit records, yet `P2`'s **logical status** is singular:
 
 ```text
 P2 attempts = 3
@@ -1271,26 +1271,26 @@ P2 committed accepted result = 1
 P2 final status = SUCCESS
 ```
 
-Metrics `attempts_total=3` không có nghĩa đã nhập ba lần doanh thu. Cần tách `attemptId`, `logicalUnitId` và `resultCommitId`.
+A metric showing `attempts_total=3` does not mean revenue was booked three times. Separate `attemptId`, `logicalUnitId`, and `resultCommitId`.
 
-### 16.3. Nhóm lỗi theo mức nghiêm trọng
+### 16.3. Grouping Errors by Severity
 
-Trong một hệ, phát hiện P3 sai schema có thể cần **dừng khởi tạo thêm task** vì toàn bộ source version có thể không được hỗ trợ. Trong hệ khác, chỉ P3 cần quarantine. Quyết định phải dựa vào contract:
+In some systems, detecting a schema error in P3 means **stopping further task launches** because the entire source version may be unsupported. In others, only P3 goes to quarantine. Base decisions on the contract:
 
-| Chính sách | Điều kiện | Hệ quả |
+| Policy | Condition | Consequence |
 |---|---|---|
-| STOP WHOLE RUN | Dữ liệu bắt buộc không thể xử lý đáng tin | Không FINAL |
-| RETRY UNIT | Transient error và còn budget | Giữ unit pending |
-| SKIP RECORD | Bản ghi bị loại theo rule nghiệp vụ đã định | Audit reason, không cộng |
-| QUARANTINE | Record cần được giữ để sửa/replay | Durable record + source identity |
-| PROVISIONAL | Consumer cho phép dữ liệu thiếu và gắn nhãn | Nêu scope/độ đầy đủ |
-| FINAL | Mọi required gate PASS và output commit | Có thể công bố atomic snapshot |
+| STOP WHOLE RUN | Mandatory data cannot be processed reliably | No FINAL |
+| RETRY UNIT | Transient error within budget | Keep unit pending |
+| SKIP RECORD | Record excluded per defined business rule | Audit reason, do not aggregate |
+| QUARANTINE | Record preserved for repair/replay | Durable record + source identity |
+| PROVISIONAL | Consumer permits missing data with explicit labels | Declare scope/completeness |
+| FINAL | All required gates PASS and output committed | Atomic snapshot publication permitted |
 
-Đừng đưa cả lỗi mã nguồn và lỗi dữ liệu vào một `exceptionally(error -> emptyList)` duy nhất.
+Never funnel both code bugs and data errors into a single `exceptionally(error -> emptyList)`.
 
-## 17. Kết quả gộp và tính chính xác của Java Collections/Stream API
+## 17. Aggregated Results and Correctness of Java Collections / Stream API
 
-Trong module DATA_PROCESSING, một task có thể đọc/normalize rồi trả:
+In `DATA_PROCESSING`, a task may read/normalize and return:
 
 ```java
 record PartitionPartial(
@@ -1300,11 +1300,11 @@ record PartitionPartial(
 ) {}
 ```
 
-Nhưng cấu trúc partial cần được thiết kế theo tính chất toán học của phép gộp.
+However, partial structures must match the mathematical properties of the aggregation.
 
-### 17.1. SUM/COUNT có phép merge theo key
+### 17.1. Keyed Merging for SUM/COUNT
 
-Với các **tập input không trùng**:
+For **non-overlapping inputs**:
 
 ```text
 Partial A: PHONE/USD count=2 sum=1500
@@ -1312,9 +1312,9 @@ Partial B: PHONE/USD count=1 sum=-100
 => Combined: PHONE/USD count=3 sum=1400
 ```
 
-`Stats::plus` với `Math.addExact` giúp tránh silent overflow. Tuy nhiên nếu các partial **chứa cùng E-03** ở hai partition, chỉ cộng partial stats **không** thể biết cần trừ duplicate. Demo mục 14 cố ý thu normalized events rồi dedup cross-partition trước aggregate. Với quy mô lớn, có thể repartition theo event ID trước khi aggregate hoặc dùng durable dedup state/ledger.
+`Stats::plus` with `Math.addExact` prevents silent overflow. However, if partials **both contain `E-03`** across two partitions, simply summing partial stats **cannot** subtract the duplicate. Section 14's demo intentionally collects normalized events and deduplicates across partitions before aggregating. At large scale, repartition by event ID prior to aggregation or maintain durable dedup state/ledgers.
 
-### 17.2. Trung bình gộp bằng cặp `(sum,count)`
+### 17.2. Merge Averages via `(sum, count)` Pairs
 
 ```text
 Partition A: sumA=100, countA=2  -> avgA=50
@@ -1324,47 +1324,47 @@ Global avg = (100+900)/(2+9)
            = 1000/11 ≈ 90.91
 ```
 
-Trung bình hai giá trị 50 và 100 bằng 75 là **sai** nếu cần average của 11 event. Giữ `sum,count` nguyên vẹn tới final; chỉ chia/làm tròn một lần theo chính sách tiền/precision.
+Averaging 50 and 100 to get 75 is **wrong** for the average across 11 events. Keep `(sum, count)` intact until final reduction; divide and round once per monetary/precision policy.
 
-### 17.3. `COUNT(DISTINCT)` không cộng các distinct count cục bộ
+### 17.3. `COUNT(DISTINCT)` Cannot Sum Local Distinct Counts
 
 ```text
 P0 distinct IDs = {E1,E2}
 P1 distinct IDs = {E2,E3}
 
-2 + 2 = 4          (sai toàn cục)
-|union IDs| = 3    (đúng toàn cục)
+2 + 2 = 4          (globally wrong)
+|union IDs| = 3    (globally right)
 ```
 
-Với exact distinct, cần merge tập ID hoặc phân vùng theo identity. Sketch gần đúng có thể giảm RAM nhưng không dùng để xóa giao dịch bắt buộc. Kết quả async chạy song song **không làm thay đổi** quy tắc toán học của phép tổng hợp.
+For exact distinct counts, merge ID sets or partition by identity. Approximate sketches reduce RAM, yet must never discard required transactions. Running asynchronously in parallel **never alters** the mathematical rules of aggregation.
 
-### 17.4. Không chia sẻ một `HashMap` mutable giữa tất cả task
+### 17.4. Never Share a Mutable `HashMap` Across All Tasks
 
 ```java
-// ANTI-PATTERN: HashMap không thread-safe và mutable Stats
-// không tự có atomic update.
+// ANTI-PATTERN: HashMap is not thread-safe and mutable Stats
+// lacks atomic updates.
 tasks.forEach(task -> CompletableFuture.runAsync(
         () -> sharedMap.get(key).add(amount), executor));
 ```
 
-Thay vào đó:
+Instead:
 
-- Mỗi task trả result bất biến/không chia sẻ;
-- Fan-in sau barrier dùng một owner merge theo key;
-- Hoặc có reducer theo partition/key, state backend và transaction;
-- Nếu dùng concurrent map, hiểu rõ synchronization của **cả map và value**, dedup, retry, rollback.
+- Have each task return immutable/unshared results;
+- Run fan-in after the barrier with a single owner merging by key;
+- Or use keyed/partitioned reducers, state backends, and transactions;
+- If using a concurrent map, understand synchronization for **both map and value**, dedup, retries, and rollbacks.
 
-### 17.5. Sort kết quả theo business key khi cần
+### 17.5. Sort Output by Business Key When Required
 
-Completion order của futures là chi tiết scheduling. Muốn output ổn định, sort theo `(currency,category,businessDay,windowStart)` với comparator/tie-break; không dựa vào thứ tự hoàn tất hoặc iteration của `HashMap`.
+Future completion order is a scheduling detail. For deterministic output, sort by `(currency, category, businessDay, windowStart)` with an explicit comparator and tie-breakers; never rely on completion order or `HashMap` iteration order.
 
-### 17.6. Collector không thay commit protocol
+### 17.6. Collectors Do Not Replace Commit Protocols
 
-Một collector associative đúng chỉ chứng minh state có thể merge theo quy tắc; nó không tự chứng minh **mỗi partial đến đúng một lần** sau retry, hay sink đã publish nguyên tử. Khi mapper chạy lại và gửi partial cũ thêm lần nữa, tổng vẫn có thể bị nhân đôi.
+An associative collector proves only that state merges mathematically; it does not prove **each partial arrived exactly once** after retries or that the sink published atomically. If a mapper reruns and resubmits an old partial, totals can still double.
 
-## 18. Batch hữu hạn: chia việc, khôi phục và công bố theo run
+## 18. Finite Batches: Splitting Work, Recovering, and Publishing per Run
 
-Một job xử lý 20 file:
+A job processing 20 files:
 
 ```text
 Run R:
@@ -1380,11 +1380,11 @@ allOf/outcomes -> compare expected/actual -> merge
                -> stage -> reconcile -> atomic publish
 ```
 
-### 18.1. Một file lỗi không làm “đã xong 19/20” thành FINAL
+### 18.1. One Failing File Does Not Make "19/20 Done" Ready for FINAL
 
-Nếu F19 timeout, vẫn có thể giữ output F00..F18 trong staging. Khi retry F19 thành công và đã kiểm chứng, merge mới được phép tạo ứng viên đầy đủ. Không dùng `completeOnTimeout(emptyList)` để khiến `allOf` trở thành success giả.
+If F19 times out, outputs for F00..F18 can remain in staging. Once F19 retries successfully and passes validation, the merge produces a complete candidate. Never use `completeOnTimeout(emptyList)` to make `allOf` succeed falsely.
 
-### 18.2. Đề xuất state của mỗi work unit
+### 18.2. Suggested Per-Work-Unit State
 
 ```text
 unitId
@@ -1398,35 +1398,35 @@ logicVersion/referenceVersion
 commitMarker
 ```
 
-Task `SUCCEEDED` ở runtime chưa chắc output đã `COMMITTED` bền vững. Một lần retry mất ACK có thể sinh hai kết quả trung gian; chỉ một attempt được chọn commit theo protocol.
+A runtime `SUCCEEDED` task does not guarantee the output is durably `COMMITTED`. A retry after a lost ACK can produce two intermediate results; only one attempt is selected to commit per protocol.
 
-### 18.3. Khi kết quả lớn hơn RAM
+### 18.3. When Results Exceed RAM
 
-Không bắt buộc thu mọi record của 20 file vào một `List<CompletableFuture<List<Event>>>` rồi tạo list tổng khổng lồ. Có thể:
+You do not need to collect every record from 20 files into a giant `List<CompletableFuture<List<Event>>>`. Instead:
 
-1. Task ghi partial result vào staging có key riêng, manifest/checksum.
-2. Future trả **metadata nhỏ** `(unitId,partPath,count,checksum)`.
-3. Fan-in kiểm tra manifests/commit markers.
-4. Reducer đọc partial theo chunk và merge có memory budget.
-5. Publish một snapshot/table version sau khi validation PASS.
+1. Each task writes its partial result to staging under a dedicated key with manifest/checksum.
+2. The Future returns **small metadata**: `(unitId, partPath, count, checksum)`.
+3. Fan-in verifies manifests/commit markers.
+4. Reducers stream partials in chunks and merge within a memory budget.
+5. Publish a snapshot/table version once validation passes.
 
-Với nhiều file hoặc nhiều triệu event, cách này kiểm soát heap tốt hơn thu mọi payload vào RAM, miễn storage và manifest protocol bảo đảm tính đúng.
+For many files or millions of events, this keeps heap usage controlled compared to holding all payloads in RAM, provided storage and manifest protocols preserve correctness.
 
-## 19. Streaming: Java Future khác một runtime stream processing
+## 19. Streaming: Java Futures Differ from a Stream Processing Runtime
 
-`CompletableFuture` là abstraction cho một computation sẽ hoàn tất. `java.util.stream.Stream` là abstraction duyệt một sequence. Cả hai **không tự cung cấp**:
+`CompletableFuture` abstracts a computation that will finish. `java.util.stream.Stream` abstracts traversing a sequence. Neither automatically provides:
 
-- Checkpoint đồng bộ source/state/sink;
-- Event-time watermark và allowed lateness;
-- Keyed state/remote state store;
-- Partition rebalance và fencing;
-- Backpressure end-to-end trên nguồn liên tục;
-- Semantics exactly-once khi nhiều sink không cùng transaction;
-- Distributed shuffle và retry có bền vững.
+- Coordinated checkpoints across source, state, and sink;
+- Event-time watermarks and allowed lateness;
+- Keyed state / remote state stores;
+- Partition rebalancing and fencing;
+- End-to-end backpressure on continuous sources;
+- Exactly-once semantics across sinks without a shared transaction;
+- Distributed shuffles and durable retries.
 
-### 19.1. Một cửa sổ cần nhiều enrichment async
+### 19.1. A Window Needing Multiple Async Enrichments
 
-Ví dụ một window thu 3 sự kiện và cần hai nguồn tham chiếu:
+Suppose a window collects 3 events and needs two reference lookups:
 
 ```text
 Events W = [10:00,10:05)
@@ -1434,21 +1434,21 @@ Events W = [10:00,10:05)
   -> enrich currency rates async
   -> join/groupBy
   -> ON_TIME / LATE revision
-  -> FINAL khi watermark đạt điều kiện
+  -> FINAL when watermark reaches condition
 ```
 
-Nếu một enrichment required timeout, không được tự dùng object rỗng rồi publish FINAL. Nếu reference cache fallback được hợp đồng cho phép, phải giữ version và quality metadata. Nếu late event hợp lệ còn được chấp nhận, kết quả ON_TIME chưa phải FINAL.
+If a required enrichment times out, never substitute an empty object and publish `FINAL`. If cached reference fallback is permitted by contract, preserve version and quality metadata. While valid late events may still arrive, `ON_TIME` output is not yet `FINAL`.
 
-### 19.2. Bounded async I/O và event ordering
+### 19.2. Bounded Async I/O and Event Ordering
 
-Với nguồn liên tục, một event chậm có thể khiến các event sau hoàn tất trước. Nếu mỗi event có riêng future:
+On a continuous stream, a slow event can allow later events to finish first. When each event gets its own future:
 
-- Completion order không bảo đảm event-time/offset order.
-- Để commit source offset theo prefix liên tiếp, cần lưu tiến độ các offset trước đó; không ACK offset 105 nếu 104 chưa commit theo contract.
-- Nếu keyed state yêu cầu thứ tự theo business key, cần serialize xử lý per key hoặc sắp xếp/merge theo version/event-time với policy.
-- Cần bounded async requests/bytes để không làm window state và queue nở vô hạn.
+- Completion order does not match event-time or offset order.
+- To commit contiguous source offsets, track progress of earlier offsets; never ACK offset 105 while 104 remains uncommitted per contract.
+- If keyed state requires ordering per business key, serialize processing per key or reorder/merge by version/event time per policy.
+- Bound in-flight async requests and bytes so window state and queues cannot grow without limit.
 
-### 19.3. Window revisions khác các business facts mới
+### 19.3. Window Revisions Are Not New Business Facts
 
 ```text
 W0: EARLY    revision 1 -> sum=300
@@ -1456,31 +1456,31 @@ W0: ON_TIME  revision 2 -> sum=450
 W0: FINAL    revision 3 -> sum=500
 ```
 
-Consumer của **full-value UPSERT** phải giữ giá trị revision mới nhất là 500, **không** cộng 300+450+500 thành 1250. Async task có thể tạo nhiều lần tính; giá trị business output phụ thuộc vào semantics của kết quả, không phải số lần future hoàn tất.
+A consumer of **full-value UPSERT** must keep the latest revision value `500`, **not** sum `300+450+500 = 1250`. Async tasks may compute revisions multiple times; business output depends on result semantics, not how many times a future finished.
 
-### 19.4. Timeout với watermark và state TTL
+### 19.4. Timeouts vs. Watermarks and State TTL
 
-Nếu một key có enrichment async chưa trả, watermark có thể đã tiến qua cửa sổ nhưng record đó vẫn ở in-flight. Engine cần quy định cách phối hợp watermark, pending async operations và allowed lateness. Không xóa state trước thời hạn chỉ để giảm memory, cũng không kéo watermark vượt chính sách để che việc một future chậm. Kết quả late hoặc missing phải đi qua đường được hợp đồng cho phép.
+If a key has an outstanding async enrichment while the watermark advances past the window, the record is still in flight. The engine must define how watermarks, pending async operations, and allowed lateness interact. Never drop state prematurely just to save memory, and never advance watermarks past policy to hide a slow future. Late or missing outcomes must follow contract-defined paths.
 
-## 20. Phân tán: future cục bộ không thay được coordinator/commit
+## 20. Distributed Processing: Local Futures Cannot Replace Coordinators and Commits
 
-Ở một cụm gồm nhiều máy, một task trên node A có thể chết, mạng tách hoặc coordinator được bầu lại. `CompletableFuture` trong JVM của coordinator không đủ để chứng minh trạng thái durable của task trên node khác.
+In a multi-node cluster, a worker on node A can crash, the network can partition, or a coordinator can fail over. A `CompletableFuture` in the coordinator's JVM cannot prove durable state on another node.
 
-### 20.1. Các tình huống phân tán
+### 20.1. Distributed Failure Scenarios
 
-| Tình huống | Điều cần làm |
+| Scenario | Required Action |
 |---|---|
-| Worker crash trước khi ghi output | Retry unit từ source snapshot |
-| Worker ghi output rồi mất kết nối | Kiểm tra commit marker trước khi retry |
-| Hai attempts cùng hoàn tất | Chỉ một result hợp lệ của logical unit được commit |
-| Worker cũ quay lại sau rescale | Fencing generation/lease token để không ghi đè mới |
-| Network partition làm coordinator nghi timeout | Phân biệt unknown với rolled back |
-| Một reducer thiếu partial | Không tạo FINAL thiếu unit |
-| Partial dùng khác logic/reference version | Reject/rebuild |
-| Một hot key làm reducer chậm | Skew handling và bounded state; không bỏ event |
-| Checkpoint và sink commit không nhất quán | Recovery protocol, transaction/outbox |
+| Worker crashes before writing output | Retry unit from source snapshot |
+| Worker writes output then disconnects | Check commit marker before retrying |
+| Two attempts both complete | Commit only one valid result per logical unit |
+| Stale worker returns after rescale | Fencing generation/lease token prevents overwriting newer output |
+| Network partition causes coordinator timeout | Distinguish unknown outcome from rolled-back |
+| Reducer missing a partial | Do not generate `FINAL` missing a unit |
+| Partial used wrong logic/reference version | Reject and rebuild |
+| Hot key slows down a reducer | Skew handling and bounded state; never drop events |
+| Checkpoint and sink commit out of sync | Recovery protocol, transactions/outbox |
 
-### 20.2. Sơ đồ commit
+### 20.2. Commit Flow
 
 ```mermaid
 flowchart LR
@@ -1490,257 +1490,257 @@ flowchart LR
     C --> E[Staging result B]
     D --> F{Commit protocol + fencing}
     E --> F
-    F --> G[Một accepted attempt / unit]
+    F --> G[One accepted attempt / unit]
     G --> H[Fan-in all required units]
     H --> I[Validate + publish snapshot]
 ```
 
-Mục đích của fencing là bảo đảm attempt cũ không được commit sau attempt mới đã thắng, **không phải** làm mọi attempt biến mất. Audit/metrics có thể ghi cả hai attempts; business result chỉ lấy kết quả được chấp nhận.
+Fencing ensures an older attempt cannot commit after a newer attempt has won—**not** that prior attempts vanish. Audits/metrics can record both attempts; business results take only the accepted outcome.
 
-### 20.3. “Quorum” không mặc định là đủ dữ liệu
+### 20.3. "Quorum" Does Not Automatically Mean Complete Data
 
-Nếu bạn đọc cùng một object đã replicated trên 3 replica, quorum hoặc first-success với consistency contract phù hợp có thể tạo dữ liệu hợp lệ. Nhưng nếu ba partition mỗi cái chứa **một phần khác nhau** của doanh thu, “2/3 hoàn thành” **không** phải quorum của cùng thông tin—đó là thiếu 1/3 phạm vi. Đừng mang chính sách quorum của hệ replication sang thống kê phân vùng mà không xét nghĩa của dữ liệu.
+When reading the same replicated object across 3 replicas, quorum or first-success under a valid consistency contract can yield valid data. Yet if three partitions each contain **a different slice** of revenue, "2/3 completed" is **not** a quorum on the same data—it is missing 1/3 of the scope. Never apply replication quorum rules to partitioned aggregations without checking data semantics.
 
-## 21. Kiểm chứng end-to-end và fault injection
+## 21. End-to-End Verification and Fault Injection
 
-### 21.1. Bất biến về tập required
+### 21.1. Invariants on the Required Set
 
 ```text
 ExpectedUnitIDs = committed/acceptedUnitIDs
 
-Với mỗi logical unit:
+For each logical unit:
   acceptedAttemptCount == 1
 
-Không có missing, duplicate hoặc wrong-version unit
-trong snapshot FINAL.
+No missing, duplicate, or wrong-version units
+in the FINAL snapshot.
 ```
 
-Trong demo, `succeededUnits == expectedUnits` là điều kiện tối thiểu để tạo candidate; production còn yêu cầu accepted commit marker và source scope chứng minh sự đầy đủ.
+In the demo, `succeededUnits == expectedUnits` is the minimum condition to construct a candidate; production additionally requires accepted commit markers and source scope proof of completeness.
 
-### 21.2. Bất biến về COUNT/SUM
+### 21.2. Invariants on COUNT/SUM
 
 ```text
 Unique accepted event IDs
-  -> SUM/COUNT theo (currency,category,window,...)
-  -> đối chiếu baseline tuần tự cùng source snapshot
+  -> SUM/COUNT by (currency,category,window,...)
+  -> reconcile against sequential baseline on same source snapshot
 
-Retry cùng eventId/payload không đổi output.
-Conflicting eventId/payload phải STOP hoặc
-đi theo correction/revision policy.
+Retrying same eventId/payload does not change output.
+Conflicting eventId/payload must STOP or follow
+correction/revision policy.
 ```
 
-Với 6 unique events của demo:
+For the 6 unique events in the demo:
 
-| Nhóm | COUNT | SUM (cent) |
+| Group | COUNT | SUM (cents) |
 |---|---:|---:|
 | USD/BOOK | 2 | 700 |
-| USD/LAPTOP | 1 | 2.500 |
-| USD/PHONE | 3 | 1.400 |
-| **Tổng** | **6** | **4.600** |
+| USD/LAPTOP | 1 | 2,500 |
+| USD/PHONE | 3 | 1,400 |
+| **Total** | **6** | **4,600** |
 
-Nếu chạy input theo completion order khác, output vẫn phải là tập tương đương. Nếu một partial thiếu, không được “sửa” số tiền bằng cách cho group còn lại mang nhãn FINAL.
+If inputs complete in a different order, output must remain equivalent. If a partial is missing, never "patch" totals by labeling remaining groups `FINAL`.
 
-### 21.3. Ma trận thử nghiệm
+### 21.3. Test Matrix
 
-| Ca thử | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| 3/3 units success | Thu 3 outcomes, dedup, tổng đúng |
-| 1 required unit lỗi | Không có FINAL candidate |
-| 2 unit lỗi khác nhau | Giữ **cả hai** lỗi trong outcome report |
-| Unit ID trùng | Từ chối run trước fan-out |
-| Submission bị reject | Unit vẫn có outcome failure, không biến mất |
-| Same event ID/payload giao lại | Một business effect |
-| Same event ID/payload khác | BLOCK merge, không publish |
-| Nhánh A hoàn tất sau B/C | Output không phụ thuộc completion order |
-| Future hoàn tất exceptionally | `allOf` đơn thuần exceptional; `handle` outcome vẫn thu đầy đủ |
-| Future bị hủy | Trạng thái CANCELLED/FAIL, không coi success |
-| `anyOf` gặp lỗi trước success | Future trả lỗi đầu, không phải “first success” |
-| `orTimeout` nhưng task nền vẫn ghi sink | Không ghi lại side effect mù |
-| `completeOnTimeout(emptyList)` cho required unit | Test phải từ chối fallback sai |
-| Executor queue đầy | Backpressure/rejection được xử lý có chủ ý |
-| Pool 1 thread, task chờ inner task cùng pool | Test phát hiện starvation, thay design composition |
-| Retry sau mất ACK | Không cộng effect hai lần |
-| Merge `long` overflow | STOP hoặc chuyển sang kiểu số phù hợp |
-| Hai currency khác nhau | Không cộng thành một tổng không có đơn vị |
-| Partial average khác trọng số | Merge `sum,count`, không average các average |
-| Mapper retry partial | Chỉ một accepted attempt |
-| One partition schema drift | Chặn publish hoặc quarantine theo policy |
-| Window late event | Revision/correction theo allowed lateness |
-| Sink notification timeout sau commit | Tra transaction/outbox, không đoán rollback |
-| Reader đang xem snapshot cũ | Không thấy hỗn hợp revision cũ/mới |
+| 3/3 units succeed | Collect 3 outcomes, dedup, exact totals |
+| 1 required unit fails | No `FINAL` candidate produced |
+| 2 units fail differently | Keep **both** errors in outcome report |
+| Duplicate unit ID | Reject run before fan-out |
+| Rejected submission | Unit still gets failure outcome, never lost |
+| Same event ID/payload redelivered | Single business effect |
+| Same event ID/different payload | BLOCK merge, do not publish |
+| Branch A finishes after B/C | Output independent of completion order |
+| Future completes exceptionally | Plain `allOf` fails; `handle`-wrapped outcomes still collect all |
+| Cancelled future | Status CANCELLED/FAIL, never treated as success |
+| `anyOf` hits error before success | Returns first error, not "first success" |
+| `orTimeout` yet background task writes sink | Never blindly re-execute side effect |
+| `completeOnTimeout(emptyList)` on required unit | Test rejects invalid fallback |
+| Executor queue full | Backpressure/rejection handled intentionally |
+| 1-thread pool, task awaits inner task on same pool | Test catches starvation, refactors to composition |
+| Retry after lost ACK | Never double-applies effect |
+| Merge `long` overflow | STOP or switch to wider numeric type |
+| Multiple currencies | Never sum into unitless total |
+| Weighted partial averages | Merge `(sum, count)`, never average averages |
+| Mapper retries partial | Only one accepted attempt |
+| One partition schema drift | Block publish or quarantine per policy |
+| Late window event | Revision/correction per allowed lateness |
+| Sink notification timeout after commit | Inspect transaction/outbox, never guess rollback |
+| Reader viewing older snapshot | Never observes mixed old/new revisions |
 
-### 21.4. Fault injection theo đúng ranh giới
+### 21.4. Fault Injection at Exact Boundaries
 
-Một bài test mạnh nên gây lỗi ở:
+A thorough test suite injects faults:
 
-1. **Trước khi submit** một unit;
-2. **Sau submit, trước kết quả**;
-3. **Sau tính toán, trước staging**;
-4. **Trong lúc staging**;
-5. **Sau staging, trước quality gate**;
-6. **Sau validation, trước commit**;
-7. **Sau commit, trước ACK**;
-8. **Sau publication pointer commit, trước notification**.
+1. **Before submitting** a unit;
+2. **After submission, before result**;
+3. **After computation, before staging**;
+4. **During staging**;
+5. **After staging, before quality gate**;
+6. **After validation, before commit**;
+7. **After commit, before ACK**;
+8. **After publication pointer commit, before notification**.
 
-Đối với mỗi điểm, kiểm tra trạng thái unit, run, source progress, số effect đã commit và phiên bản mà consumer nhìn thấy. Nếu gặp failure, retry phải giữ identity cũ; không được tạo “doanh thu mới” từ một attempt trùng.
+At each boundary, verify unit state, run state, source progress, committed effects, and the version visible to consumers. On failure, retries must preserve identity; never generate "new revenue" from a duplicate attempt.
 
-## 22. Observability: đo task, run và commit riêng
+## 22. Observability: Measuring Tasks, Runs, and Commits Separately
 
-Với các tác vụ async, chỉ đo “task completed” thường không đủ. Nên phân biệt:
+For async tasks, counting "tasks completed" is rarely enough. Distinguish:
 
-| Chỉ số | Điều được đo | Không được suy ra |
+| Metric | What It Measures | What Must Not Be Inferred |
 |---|---|---|
-| `tasks_submitted_total` | Số lần submit được thử/được chấp nhận theo định nghĩa | Số work unit duy nhất |
-| `executor_rejections_total` | Lần bị từ chối khi đầy/shutdown | Unit đã được xử lý |
-| `tasks_in_flight` | Task đang được xử lý/chưa kết thúc | Byte RAM chính xác |
-| `executor_queue_depth` | Task đang đợi trong executor queue | Toàn bộ requests đang chờ ở các hệ khác |
-| `outstanding_bytes` | Payload/response còn in-flight | Tổng retained heap/RSS |
-| `task_success_total` | Attempts hoàn tất bình thường | Output đã commit |
-| `task_failure_total{kind=...}` | Attempts thất bại theo loại | Số record nghiệp vụ mất |
-| `retry_attempts_total` | Số lần thử lại | Số transaction mới |
-| `time_to_complete_seconds` | Phân bố task latency | Thời gian publish cuối |
-| `queue_wait_seconds` | Độ trễ đợi worker | Hiệu lực nghiệp vụ |
-| `run_required_units_missing` | Số logical units chưa đủ kết quả | Nguyên nhân mất dữ liệu |
-| `fan_in_merge_seconds` | Chi phí merge/dedup/validation | Sink đã ghi bền vững |
-| `publication_commit_seconds` | Thời gian commit publication | Mọi cache đã refresh |
-| `source_lag` / `watermark_lag` | Tiến độ so với nguồn/event time | Đã nhận mọi event vật lý |
+| `tasks_submitted_total` | Submission attempts or accepted submissions per definition | Unique work units |
+| `executor_rejections_total` | Rejections on full queue/shutdown | Processed units |
+| `tasks_in_flight` | Currently active/unfinished tasks | Exact RAM bytes |
+| `executor_queue_depth` | Tasks waiting in executor queue | Total requests waiting in external systems |
+| `outstanding_bytes` | In-flight payloads/responses | Total retained heap/RSS |
+| `task_success_total` | Attempts completing normally | Committed output |
+| `task_failure_total{kind=...}` | Failed attempts by category | Lost business records |
+| `retry_attempts_total` | Number of retries | New transactions |
+| `time_to_complete_seconds` | Task latency distribution | Final publication time |
+| `queue_wait_seconds` | Delay waiting for a worker | Business validity |
+| `run_required_units_missing` | Logical units lacking results | Cause of data loss |
+| `fan_in_merge_seconds` | Merge/dedup/validation cost | Durable sink write |
+| `publication_commit_seconds` | Time to commit publication | All caches refreshed |
+| `source_lag` / `watermark_lag` | Progress relative to source/event time | All physical events received |
 
-Nên liên kết log/trace bằng `runId`, `unitId`, `attemptId` và correlation ID, nhưng **không** dùng `eventId`/raw payload làm metric label có cardinality vô hạn. Log có thể lặp/mất; số giao dịch chính xác cần dựa vào committed ledger/result.
+Correlate logs/traces using `runId`, `unitId`, `attemptId`, and correlation IDs, yet **never** put `eventId` or raw payloads into unbounded-cardinality metric labels. Logs can duplicate or drop; exact transaction counts must rely on committed ledgers/results.
 
-### 22.1. Phân biệt task latency và fan-in latency
+### 22.1. Distinguishing Task Latency from Fan-in Latency
 
 ```text
 Task P0: 1s
 Task P1: 2s
 Task P2: 9s
 
-Nếu cùng khởi động:
-  Fan-in >= khoảng 9s (+ overhead)
-  Không phải 1 + 2 + 9 = 12s
+If started together:
+  Fan-in >= ~9s (+ overhead)
+  Not 1 + 2 + 9 = 12s
 ```
 
-Với các tác vụ phụ thuộc, tổng critical path khác với max đơn giản. Ví dụ đọc metadata → rồi mới fetch detail có chain phụ thuộc. Nên đo **critical path**, queue wait, network time, CPU time và commit latency riêng để tối ưu đúng điểm nghẽn.
+For dependent tasks, critical path differs from a simple max. For example, reading metadata → fetching details creates a serial chain. Measure **critical path**, queue wait, network time, CPU time, and commit latency separately to optimize the true bottleneck.
 
-### 22.2. p99 toàn cụm không phải trung bình các p99
+### 22.2. Cluster-Wide p99 Is Not the Average of Worker p99s
 
-Khi một partition bị skew, p99 của nó có thể lớn dù trung bình toàn cụm thấp. Không lấy trung bình p99 của từng worker như p99 global; dùng histogram phân bố với bucket/semantics phù hợp hoặc dữ liệu mẫu đủ để tính percentile đúng.
+When one partition is skewed, its p99 can spike while the cluster mean stays low. Never average worker p99 values to estimate global p99; use properly bucketed histograms or sufficient raw samples to compute true percentiles.
 
-### 22.3. Backpressure alert
+### 22.3. Backpressure Alerts
 
-Đặt cảnh báo khi:
+Alert when:
 
-- Queue depth/bytes tăng đều;
-- Nhiều submission bị reject;
-- Timeouts/retries vượt budget;
-- Executor active threads luôn chạm giới hạn;
-- Sink p99 và commit latency tăng;
-- Source lag/watermark lag tăng dù CPU không cao;
-- Số missing required units không giảm tới deadline.
+- Queue depth/bytes grow steadily;
+- Many submissions are rejected;
+- Timeouts/retries exceed budget;
+- Executor active threads remain pegged at capacity;
+- Sink p99 and commit latency rise;
+- Source lag/watermark lag climbs despite low CPU;
+- Missing required units fail to decrease toward deadline.
 
-**Không tăng concurrency một cách mù quáng**: nếu nguyên nhân là sink rate limit, thêm thread có thể làm timeout và áp lực memory nặng hơn.
+**Never increase concurrency blindly**: if the bottleneck is a sink rate limit, adding threads worsens timeouts and memory pressure.
 
-## 23. Lỗi thường gặp khi tập hợp nhiều tác vụ
+## 23. Common Pitfalls When Aggregating Concurrent Tasks
 
-1. **Dùng `allOf` như thể nó trả `List<T>`.** Kết quả của nó là `CompletableFuture<Void>`.
-2. **Gọi `allOf.join()` rồi bỏ qua exception và vẫn publish.** Barrier exceptional là thất bại.
-3. **Chỉ báo một exception từ `allOf`, không giữ lỗi theo từng partition.** Khó khôi phục.
-4. **Thay required failure bằng `List.of()` trong `exceptionally`.** Biến thiếu nguồn thành kết quả 0.
-5. **Nhầm `whenComplete` với `handle`.** Callback quan sát không tự recovery.
-6. **Dùng `anyOf` để gom các partition có dữ liệu khác nhau.** Chọn một phần, mất các phần còn lại.
-7. **Nghĩ `anyOf` luôn trả thành công đầu tiên.** Nó có thể trả exception đầu tiên.
-8. **Gọi `isDone` rồi tin task đã success.** Done có thể là exceptional/cancelled.
-9. **Dùng `get(timeout)` và nghĩ đã hủy task vật lý.** Nó chỉ giới hạn thời gian chờ.
-10. **Gắn `orTimeout` rồi suy rằng database đã rollback.** Task nền vẫn có thể commit.
-11. **Gọi `cancel(true)` trên CompletableFuture như cam kết interrupt công việc.** Không có bảo đảm ấy.
-12. **Chỉ định timeout riêng trên một future chia sẻ mà không xét ảnh hưởng consumer khác.** Trạng thái chung bị đổi.
-13. **Quên xử lý `RejectedExecutionException` khi submit.** Một required unit mất khỏi tập theo dõi.
-14. **Dùng `newFixedThreadPool` và tưởng queue mặc định đã bounded.** Có thể tích tụ rất nhiều task.
-15. **Tạo một future cho mỗi record của luồng vô hạn.** RAM/queue tăng không kiểm soát.
-16. **Dùng `Thread.sleep` trên worker pool để chờ retry backoff.** Chiếm thread xử lý.
-17. **Cho task gọi `join` chờ task khác trong cùng pool một thread.** Starvation/deadlock.
-18. **Dựa vào completion order như thứ tự event time/partition.** Scheduler không mang business semantics.
-19. **Ghi vào `ArrayList` global trong `whenComplete` đồng thời.** Data race và dữ liệu không định danh.
-20. **Dùng `ConcurrentHashMap` rồi coi mutable value có update nguyên tử.** Race ở cấp object value vẫn có thể xảy ra.
-21. **Cộng partial sum của nhiều retry attempts.** Nhân đôi dữ liệu.
-22. **Không dedup cùng event ID xuất hiện ở nhiều source partitions.** Tổng sai khi redelivery/repartition.
-23. **Dedup theo orderId thay vì event ID/revision.** Làm mất correction hợp lệ.
-24. **Gộp nhiều currency hoặc reference version.** Sai phạm vi/đơn vị.
-25. **Coi số task SUCCEEDED là số unit đã COMMITTED.** Thiếu durable marker.
-26. **Công bố partial result là FINAL khi một required partition còn lỗi.** Dashboard nhìn thấy báo cáo thiếu.
-27. **Coi future normal completion là bằng chứng quality gate.** Join fanout/schema/overflow vẫn có thể sai.
-28. **Nuốt `InterruptedException` rồi tiếp tục như run thành công.** Vi phạm cancellation policy.
-29. **Giữ `Throwable.getMessage()` làm nhãn metrics.** Có thể rò dữ liệu, bùng cardinality.
-30. **Chỉ test đường thành công, không test timeout sau commit.** Bỏ qua một nguồn duplicate rất nguy hiểm.
-31. **Gắn một fallback mặc định cho cả lỗi permanent và transient.** Che bug/data corruption.
-32. **Lẫn `CompletableFuture` với distributed streaming runtime.** Future không có watermark/checkpoint/source replay.
-33. **Không shutdown executor.** Thread/resource tồn tại vượt vòng đời run.
-34. **Tuyên bố “exactly once” chỉ vì `allOf` chạy một lần.** Replay và transaction ngoài JVM vẫn có thể tạo effect trùng.
+1. **Treating `allOf` as returning `List<T>`.** Its return type is `CompletableFuture<Void>`.
+2. **Calling `allOf.join()`, ignoring exceptions, and publishing anyway.** An exceptional barrier is a failure.
+3. **Reporting only one exception from `allOf`, discarding other partitions' errors.** Makes recovery difficult.
+4. **Replacing a required failure with `List.of()` in `exceptionally`.** Turns missing data into zero.
+5. **Confusing `whenComplete` with `handle`.** Observation callbacks do not recover errors.
+6. **Using `anyOf` to merge partitions holding different data.** Picks one slice and drops the rest.
+7. **Assuming `anyOf` always returns the first success.** It can return the first exception.
+8. **Checking `isDone` and assuming success.** Done includes exceptional and cancelled completions.
+9. **Calling `get(timeout)` and assuming the physical task stopped.** It only limits caller wait time.
+10. **Attaching `orTimeout` and assuming the database rolled back.** Background tasks can still commit.
+11. **Calling `cancel(true)` on `CompletableFuture` expecting guaranteed thread interruption.** No such guarantee exists.
+12. **Adding a local timeout directly onto a shared future without considering other consumers.** Mutates shared state.
+13. **Forgetting to handle `RejectedExecutionException` on submit.** A required unit vanishes from tracking.
+14. **Using `newFixedThreadPool` and assuming its queue is bounded.** Tasks can pile up unboundedly.
+15. **Creating one future per record in an unbounded stream.** Uncontrolled RAM/queue growth.
+16. **Calling `Thread.sleep` on worker threads for retry backoff.** Ties up execution threads.
+17. **Calling `join` inside a task waiting on another task in the same single-thread pool.** Starvation/deadlock.
+18. **Relying on completion order as event-time or partition order.** Scheduling does not carry business semantics.
+19. **Mutating a global `ArrayList` concurrently inside `whenComplete`.** Data races and non-deterministic contents.
+20. **Using `ConcurrentHashMap` and assuming mutable values update atomically.** Value-level races still happen.
+21. **Summing partial totals from multiple retry attempts.** Double-counts data.
+22. **Failing to deduplicate identical event IDs across source partitions.** Totals break on redelivery/repartition.
+23. **Deduplicating by `orderId` instead of event ID/revision.** Drops valid corrections.
+24. **Summing across different currencies or reference versions.** Invalid units/scopes.
+25. **Treating `SUCCEEDED` task counts as `COMMITTED` units.** Missing durable markers.
+26. **Publishing partial results as `FINAL` while a required partition failed.** Dashboards show incomplete reports.
+27. **Treating normal future completion as passing quality gates.** Join fan-out, schema, and overflow bugs can still exist.
+28. **Swallowing `InterruptedException` and proceeding as if the run succeeded.** Violates cancellation policy.
+29. **Using `Throwable.getMessage()` as metric labels.** Leaks data and explodes cardinality.
+30. **Testing only happy paths, ignoring timeouts after commit.** Misses a dangerous source of duplicates.
+31. **Attaching one default fallback for both permanent and transient failures.** Hides bugs and data corruption.
+32. **Confusing `CompletableFuture` with a distributed streaming runtime.** Futures lack watermarks, checkpoints, and source replay.
+33. **Forgetting to shut down executors.** Threads and resources outlive the run.
+34. **Claiming "exactly once" just because `allOf` ran once.** Replays and external transactions outside the JVM can still duplicate effects.
 
-## 24. Bài tập vận dụng
+## 24. Practice Exercises
 
-**Bài 1 — Nhận diện quan hệ.** Cho ba thao tác: đọc orders, đọc product reference và fetch payment theo `order.paymentId`. Với từng cặp, chọn `thenCombine` hay `thenCompose` và giải thích.
+**Exercise 1 — Identify relationships.** Given three operations: reading orders, reading product references, and fetching payment by `order.paymentId`. For each pair, pick `thenCombine` or `thenCompose` and explain why.
 
-**Bài 2 — `runAsync` và `supplyAsync`.** Một task chỉ dọn cache, một task trả `PartitionResult`. Chọn API nào? Vì sao tránh ghi kết quả chung vào global `ArrayList`?
+**Exercise 2 — `runAsync` vs. `supplyAsync`.** One task only clears a cache; another returns `PartitionResult`. Which API fits each? Why avoid writing results into a shared global `ArrayList`?
 
-**Bài 3 — `get` và `join`.** Mô tả các loại exception liên quan; vì sao gọi `join` trên future chưa xong có thể block và gây starvation?
+**Exercise 3 — `get` vs. `join`.** Describe the exception types involved; why can calling `join` on an incomplete future block and cause starvation?
 
-**Bài 4 — `allOf`.** Ba future xong tại t=1s,2s,5s. Khi nào barrier có thể hoàn tất? Kiểu kết quả của barrier là gì?
+**Exercise 4 — `allOf`.** Three futures finish at t=1s, 2s, and 5s. When can the barrier complete? What is the barrier's result type?
 
-**Bài 5 — Một lỗi trong `allOf`.** P0/P1 thành công, P2 exceptional. `allOf.join()` sẽ thế nào? Các task P0/P1 có tự bị cancel không?
+**Exercise 5 — One failure in `allOf`.** P0/P1 succeed while P2 completes exceptionally. What does `allOf.join()` do? Are P0/P1 cancelled automatically?
 
-**Bài 6 — Tập hợp đủ lỗi.** Có P3 lỗi schema, P7 timeout và P15 rate-limited. Xây dựng `Outcome(unitId,result,errorKind)` và mô tả cách dùng `handle` + `allOf` giữ cả ba lỗi.
+**Exercise 6 — Collect all errors.** P3 has a schema error, P7 times out, and P15 is rate-limited. Design `Outcome(unitId, result, errorKind)` and explain how `handle` + `allOf` preserves all three errors.
 
-**Bài 7 — `whenComplete`.** Tại sao ghi log trong `whenComplete` không tương đương recovery? So với `exceptionally` và `handle`.
+**Exercise 7 — `whenComplete`.** Why is logging inside `whenComplete` not equivalent to recovery? Contrast with `exceptionally` and `handle`.
 
-**Bài 8 — Fallback.** Một required sales partition timeout. Có được dùng `exceptionally(e -> List.of())` không? Nêu trường hợp fallback tương đương hợp lệ.
+**Exercise 8 — Fallback.** A required sales partition times out. May you use `exceptionally(e -> List.of())`? Give an example where an equivalent fallback is valid.
 
-**Bài 9 — `anyOf`.** Future A lỗi ở 100 ms, Future B thành công ở 200 ms. `anyOf(A,B)` trả gì? Làm sao thiết kế first-success semantics thực sự?
+**Exercise 9 — `anyOf`.** Future A fails at 100 ms; Future B succeeds at 200 ms. What does `anyOf(A, B)` return? How do you implement true first-success semantics?
 
-**Bài 10 — First-success read.** Khi đọc cùng reference snapshot từ hai replica, những điều kiện consistency/version nào phải được xác minh trước khi chọn response nhanh nhất?
+**Exercise 10 — First-success read.** When reading the same reference snapshot from two replicas, what consistency/version conditions must be verified before accepting the fastest response?
 
-**Bài 11 — Timeout.** Phân biệt `get(2,SECONDS)`, `orTimeout(2,SECONDS)` và `completeOnTimeout(default,2,SECONDS)`. Task nền có chắc bị ngắt không?
+**Exercise 11 — Timeouts.** Compare `get(2, SECONDS)`, `orTimeout(2, SECONDS)`, and `completeOnTimeout(default, 2, SECONDS)`. Is the background task guaranteed to be interrupted?
 
-**Bài 12 — Cancellation.** User hủy run khi hai task đang ghi sink. Vì sao `CompletableFuture.cancel(true)` không tự rollback? Mô tả cleanup và kiểm tra commit markers.
+**Exercise 12 — Cancellation.** A user cancels a run while two tasks are writing to the sink. Why doesn't `CompletableFuture.cancel(true)` roll back writes? Describe cleanup and checking commit markers.
 
-**Bài 13 — Uncertain commit.** HTTP write request timeout nhưng database có thể đã commit. Thiết kế idempotency key và cách kiểm tra để tránh ghi gấp đôi.
+**Exercise 13 — Uncertain commit.** An HTTP write times out yet the database may have committed. Design an idempotency key and verification step to prevent double writes.
 
-**Bài 14 — Overload.** Executor 8 thread/queue 64 bị đầy khi cần submit unit thứ 73. Tại sao phải bắt `RejectedExecutionException` ở caller và giữ unit trong expected set?
+**Exercise 14 — Overload.** An 8-thread executor with queue size 64 fills when submitting unit 73. Why must the caller catch `RejectedExecutionException` and retain the unit in the expected set?
 
-**Bài 15 — Byte budget.** Một queue 64 task nhưng mỗi payload 10 MiB. Có thể giữ ít nhất bao nhiêu byte payload chỉ riêng queue ở kịch bản đó? Vì sao cần giới hạn cả in-flight payload?
+**Exercise 15 — Byte budget.** A queue holds 64 tasks, each with a 10 MiB payload. How many payload bytes can sit in the queue alone in that scenario? Why bound total in-flight payloads too?
 
-**Bài 16 — Deadlock/starvation.** Pool có một thread; outer future chạy trên pool đó rồi `join` inner future cũng submit vào cùng pool. Phân tích lý do bị kẹt và viết lại quan hệ bằng `thenCompose`.
+**Exercise 16 — Deadlock/starvation.** A pool has one thread; an outer future runs on that pool and calls `join` on an inner future submitted to the same pool. Explain why it stalls and rewrite using `thenCompose`.
 
-**Bài 17 — Java demo.** Chạy `AsyncFanInDemo` và giải thích `businessAttempts=7`, `uniqueEvents=6`, `totalCents=4600`.
+**Exercise 17 — Java demo.** Run `AsyncFanInDemo` and explain `businessAttempts=7`, `uniqueEvents=6`, and `totalCents=4600`.
 
-**Bài 18 — Partial failure.** Trong demo, P3 lỗi nhưng P0–P2 thành công. Vì sao `finalCandidate=false`? Có thể giữ partial data ở đâu để retry mà không công bố thiếu?
+**Exercise 18 — Partial failure.** In the demo, P3 fails while P0–P2 succeed. Why is `finalCandidate=false`? Where can partial data be held for retry without publishing an incomplete report?
 
-**Bài 19 — Duplicate conflict.** Thay bản E-03 ở P2 từ 300 thành 301. Điều gì xảy ra ở fan-in? Vì sao không được giữ một bản tùy theo thứ tự hoàn tất?
+**Exercise 19 — Duplicate conflict.** Change P2's `E-03` amount from 300 to 301. What happens during fan-in? Why must you not pick whichever arrived first?
 
-**Bài 20 — Completion order.** Thêm độ trễ giả lập khác nhau vào P0/P1/P2 sao cho P2 xong trước P0. Kết quả tổng và thứ tự print của demo có được phép thay đổi không?
+**Exercise 20 — Completion order.** Add varying simulated delays to P0/P1/P2 so P2 finishes before P0. Should the demo's totals or print order change?
 
-**Bài 21 — Retry unit.** P2 retry ba attempts. Thiết kế `workUnitId`/`attemptId` và commit marker để chỉ lấy một partial.
+**Exercise 21 — Retrying a unit.** P2 retries for three attempts. Design `workUnitId`/`attemptId` and commit markers so only one partial is accepted.
 
-**Bài 22 — Error policy.** Phân loại schema error, 503, rate limit, duplicate ID conflict, sink commit unknown và cancellation vào RETRY/STOP/QUARANTINE/UNKNOWN.
+**Exercise 22 — Error policies.** Classify schema error, 503, rate limit, duplicate ID conflict, unknown sink commit, and cancellation into RETRY/STOP/QUARANTINE/UNKNOWN.
 
-**Bài 23 — Multi-currency.** Thêm các record EUR. Thiết kế `GroupKey(currency,category)`, kiểm tra vì sao `totalCents` toàn cục không còn mang một currency cụ thể.
+**Exercise 23 — Multi-currency.** Add EUR records. Design `GroupKey(currency, category)` and explain why a single global `totalCents` no longer carries a valid currency.
 
-**Bài 24 — Partial average.** P0 có `sum=100,count=2`, P1 có `sum=900,count=9`. Gộp trung bình đúng theo sum/count và giải thích vì sao average của averages sai.
+**Exercise 24 — Partial averages.** P0 has `sum=100, count=2`; P1 has `sum=900, count=9`. Merge the average properly via `(sum, count)` and explain why averaging averages fails.
 
-**Bài 25 — COUNT DISTINCT.** P0 có {E1,E2}, P1 có {E2,E3}. Tính unique global và thiết kế dedup cross-partition.
+**Exercise 25 — COUNT DISTINCT.** P0 has `{E1, E2}`; P1 has `{E2, E3}`. Compute the global unique count and design cross-partition dedup.
 
-**Bài 26 — Streaming window.** Một cửa sổ phát EARLY=300, ON_TIME=450, FINAL=500 dưới full-value upsert. Consumer giữ bao nhiêu? Vì sao không cộng ba revision?
+**Exercise 26 — Streaming windows.** A window emits `EARLY=300`, `ON_TIME=450`, `FINAL=500` under full-value upsert. What does the consumer keep? Why not sum the three revisions?
 
-**Bài 27 — Watermark.** Một enrichment future giữ sự kiện của cửa sổ còn pending, trong khi watermark đã tới ngưỡng FINAL. Engine cần xem những policy nào trước khi xóa window state?
+**Exercise 27 — Watermarks.** An async enrichment future keeps a window's event pending while the watermark reaches `FINAL`. What policies must the engine check before evicting window state?
 
-**Bài 28 — Multi-sink.** Database commit thành công, webhook notification thất bại. Có thể coi hai sink atomic không? Đề xuất outbox và idempotent relay.
+**Exercise 28 — Multi-sink.** Database commit succeeds while webhook notification fails. Are the two sinks atomic? Propose an outbox and idempotent relay.
 
-**Bài 29 — Monitoring.** Đề xuất metrics phân biệt submission, queue wait, task latency, retry, committed unit, source lag, publication commit và outstanding bytes.
+**Exercise 29 — Monitoring.** Propose metrics separating submissions, queue wait, task latency, retries, committed units, source lag, publication commit, and outstanding bytes.
 
-**Bài 30 — Fault injection.** Lập bảng kết quả đúng khi crash trước submit, sau submit, sau staging, trước transaction commit, sau commit trước ACK và sau publication trước notification.
+**Exercise 30 — Fault injection.** Tabulate expected outcomes for crashes before submit, after submit, after staging, before transaction commit, after commit before ACK, and after publication before notification.
 
-**Bài 31 — Correctness test.** Tạo một baseline tuần tự cho dataset 100.000 event, rồi fan-out trên nhiều mức concurrency. Đối chiếu `SUM/COUNT` theo group và kiểm tra output không phụ thuộc completion order.
+**Exercise 31 — Correctness test.** Build a sequential baseline over 100,000 events, then fan out across multiple concurrency levels. Reconcile `SUM/COUNT` per group and verify output invariance to completion order.
 
-**Bài 32 — Review kiến trúc.** Đánh giá đoạn giả mã:
+**Exercise 32 — Architecture review.** Critique this pseudo-code:
 
 ```java
 for (Event event : events) {
@@ -1750,48 +1750,48 @@ for (Event event : events) {
 publishFinal();
 ```
 
-Liệt kê ít nhất sáu lỗi về completion, error swallowing, bounded concurrency, idempotency, durable commit, source progress và publication.
+List at least six flaws involving completion, error swallowing, bounded concurrency, idempotency, durable commit, source progress, and publication.
 
-### Gợi ý bài 9
+### Hint for Exercise 9
 
 ```text
 A: exceptional completion at 100ms
 B: successful completion at 200ms
 
-anyOf(A,B) => exceptional completion từ A.
-Không phải B dù B thành công sau đó.
+anyOf(A,B) => exceptional completion from A.
+Not B, even though B succeeds later.
 ```
 
-Để chọn first successful, cần một thuật toán hoặc utility có hợp đồng rõ: bỏ qua các failure riêng lẻ, tiếp tục chờ ứng viên còn lại, fail khi **tất cả** fail và quản lý timeout/hủy những call không còn cần thiết.
+To select the first success, use an algorithm or utility with a clear contract: ignore individual failures, continue waiting on remaining candidates, fail when **all** fail, and handle timeouts/cancellation for unneeded calls.
 
-### Gợi ý bài 15
+### Hint for Exercise 15
 
 ```text
-64 task × 10 MiB = 640 MiB payload
+64 tasks × 10 MiB = 640 MiB payload
 ```
 
-Đây mới là giả định riêng payload của queue. Còn task đang chạy, request buffers, result retained, object headers, GC và native memory. Queue bounded theo số phần tử không đủ để khẳng định tổng bộ nhớ dưới 640 MiB.
+This counts only queued payload assumptions. Running tasks, request buffers, retained results, object headers, GC, and native memory also consume RAM. Bounding queue length by item count alone cannot guarantee total memory stays under 640 MiB.
 
-### Gợi ý bài 32
+### Hint for Exercise 32
 
 ```text
-Không đợi futures kết thúc;
-Không thu failure theo ID;
-exceptionally(e -> null) che lỗi required;
-Không giới hạn task/in-flight bytes;
-Không có idempotency với external sink;
-Không có transaction/commit markers;
-Không có deadline/cancellation/cleanup;
-publishFinal() chạy dù sink còn pending hoặc failed;
-Không kiểm chứng source scope/reconciliation.
+Does not wait for futures to finish;
+Does not collect failures by ID;
+exceptionally(e -> null) hides required failures;
+No task/in-flight byte limits;
+No idempotency against external sink;
+No transaction/commit markers;
+No deadline/cancellation/cleanup;
+publishFinal() runs while sink writes are pending or failed;
+No source scope verification or reconciliation.
 ```
 
-Một cách viết lại cần nhận diện **tập required units**, tạo future có bounded concurrency, thu typed outcomes, retry theo policy, validate, commit durable rồi mới publish. Không chỉ thêm `allOf` mà giữ các lỗi còn lại.
+A proper rewrite identifies the **required unit set**, creates futures under bounded concurrency, collects typed outcomes, retries per policy, validates, commits durably, and only then publishes. Simply adding `allOf` while keeping the other bugs is insufficient.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Tập hợp kết quả bất đồng bộ là một bài toán về tính đúng, không chỉ về tốc độ.** `supplyAsync` khởi chạy công việc, `thenApply/thenCompose/thenCombine` biểu diễn phụ thuộc, `allOf` tạo barrier hoàn tất còn `anyOf` lấy kết quả hoàn tất sớm, kể cả khi đó là lỗi. `exceptionally` khôi phục bằng fallback, `handle` chuyển success/failure thành outcome, `whenComplete` chủ yếu để quan sát. **Không** biến một lỗi required source thành kết quả rỗng rồi tính đó là thành công.
+**Collecting results from asynchronous tasks is a correctness problem, not just a speed optimization.** `supplyAsync` starts work, `thenApply/thenCompose/thenCombine` express dependencies, `allOf` forms a completion barrier, and `anyOf` picks the earliest completion—even if it is an error. `exceptionally` recovers with a fallback, `handle` converts success/failure into an outcome, and `whenComplete` is primarily for observation. **Never** replace a required source failure with an empty result and treat it as success.
 
-Trong **DATA_PROCESSING**, mỗi kết quả cần có **workUnitId, source scope, attemptId, logic/reference version**, khóa nhóm và currency. Khi fan-in, phải đối chiếu expected units, giữ mọi lỗi, khử trùng lặp theo identity, merge đúng `SUM/COUNT`, kiểm tra overflow và quan hệ join/window. Timeout/cancellation của `CompletableFuture` **không tự rollback** I/O; retry phải có deadline, backoff, idempotency và kiểm tra commit không rõ. Executor phải có concurrency/queue/byte budget và cơ chế backpressure thực sự.
+In **DATA_PROCESSING**, every result must carry **`workUnitId`, source scope, `attemptId`, logic/reference version**, grouping key, and currency. At fan-in, reconcile against expected units, preserve all errors, deduplicate by identity, merge `SUM/COUNT` properly, check for overflow, and respect join/window semantics. `CompletableFuture` timeouts and cancellation **do not roll back** I/O; retries need deadlines, backoff, idempotency, and verification of uncertain commits. Executors need concurrency, queue, and byte budgets plus real backpressure.
 
-Với batch, chỉ dùng một committed attempt mỗi unit; với streaming, không lấy completion order thay event time, không cộng các revision UPSERT như event mới; với phân tán, cần checkpoint, fencing và transactional publication. **Future hoàn tất ≠ công việc đã commit ≠ kết quả được phép nhìn thấy.** Một pipeline đáng tin phải qua đủ ba ranh giới: **thu hết các kết quả bắt buộc, xác minh tính đúng, và công bố nguyên tử sau khi output bền vững**.
+In batch, accept only one committed attempt per unit; in streaming, never substitute completion order for event time or sum UPSERT revisions as new events; in distributed systems, use checkpoints, fencing, and transactional publication. **Future completed ≠ work committed ≠ output publishable.** A trustworthy pipeline passes all three boundaries: **collect all required outcomes, verify correctness, and publish atomically after durable output.**

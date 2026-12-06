@@ -1,34 +1,34 @@
-# Chọn kích thước bộ đệm theo bộ nhớ và độ trễ
+# Sizing Buffers by Memory and Latency
 
-Một pipeline DATA_PROCESSING đọc bản ghi từ nguồn, chuẩn hóa mã hàng, lọc dữ liệu lỗi, tra cứu thông tin sản phẩm, ghép, gom nhóm và ghi tổng hợp xuống database. Khi tốc độ đọc cao hơn tốc độ xử lý ở phía sau, dữ liệu bắt đầu xếp hàng. **Bộ đệm** (*buffer*) có thể hấp thụ một đợt tăng tải ngắn, gom bản ghi thành batch để ghi hiệu quả hơn và tách nhịp hoạt động giữa các công đoạn. Nhưng bộ đệm quá lớn làm tăng RAM và thời gian chờ; bộ đệm quá nhỏ có thể khiến CPU hoặc sink không được cung cấp đủ công việc, tăng số lần flush và kích hoạt backpressure liên tục.
+A DATA_PROCESSING pipeline reads records from a source, normalizes item codes, filters bad records, looks up product details, joins, groups, and writes aggregates to a database. When reading outpaces downstream processing, data begins queuing. A **buffer** can absorb short load bursts, batch records for more efficient writes, and decouple stage pacing. However, an overly large buffer inflates RAM usage and wait times; an overly small buffer can starve CPU or the sink, trigger excessive flushes, and trip backpressure constantly.
 
-Vì thế, **chọn kích thước bộ đệm** không đơn giản là đặt `ArrayBlockingQueue(10000)`. Cần đồng thời trả lời: bộ đệm chứa bao nhiêu **byte thực tế**, có bao nhiêu bản ghi **đang chờ và đang xử lý**, mất bao lâu để một bản ghi đi qua hàng đợi, sink có công suất bao nhiêu, và khi bộ đệm đầy thì **hệ thống phải làm gì để không mất dữ liệu**.
+Therefore, **sizing a buffer** is not as simple as writing `ArrayBlockingQueue(10000)`. You must simultaneously answer: how many **actual bytes** the buffer holds, how many records are **waiting and in-flight**, how long a record takes to traverse the queue, what the sink's capacity is, and when the buffer fills, **what the system must do to avoid losing data**.
 
-Bài thuộc chương **Điều tiết tải** trong module **DATA_PROCESSING**. Nội dung kết nối Java Collections/Stream API với thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp; đồng thời so sánh batch, streaming, xử lý phân tán, state, cửa sổ thời gian, backpressure, lỗi và kiểm chứng kết quả.
+This lesson belongs to the **Load Regulation** chapter in **DATA_PROCESSING**. It connects Java Collections and the Stream API with designing normalization, filtering, transformation, grouping, join, and aggregation pipelines; and compares batch, streaming, distributed processing, state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **buffer**, **queue**, **batch**, **in-flight request**, **state** và **backlog lưu bền vững**.
-2. Xác định giới hạn bộ nhớ của buffer từ byte payload, overhead đối tượng, dữ liệu đang xử lý, JVM heap, native memory và vùng dự phòng.
-3. Ước lượng số phần tử được phép xếp hàng theo **ngân sách độ trễ**, công suất downstream và định luật Little, đồng thời nêu rõ điều kiện áp dụng.
-4. Tính khả năng hấp thụ burst ngắn và giải thích vì sao buffer không giải quyết được tình trạng `arrivalRate > serviceRate` kéo dài.
-5. Chọn ngưỡng flush batch theo **số bản ghi**, **số byte** và **thời gian chờ tối đa**.
-6. Viết Java 17 dùng `ArrayBlockingQueue` cùng `Semaphore` để giới hạn cả **số task** lẫn **byte payload chưa hoàn tất**.
-7. Thiết kế backpressure, timeout, retry và phương án từ chối/giữ dữ liệu khi bộ đệm đã đầy.
-8. Đánh giá batch, streaming và phân tán bằng throughput, p95/p99 latency, queue depth, memory usage, checkpoint, lỗi và đối soát dữ liệu.
+1. Distinguish **buffers**, **queues**, **batches**, **in-flight requests**, **state**, and **durable backlogs**.
+2. Determine buffer memory limits from payload bytes, object overhead, in-flight data, JVM heap, native memory, and safety headroom.
+3. Estimate allowed queued elements from **latency budgets**, downstream capacity, and Little's Law while stating applicability conditions.
+4. Compute short-burst absorption and explain why buffers cannot solve sustained `arrivalRate > serviceRate`.
+5. Choose batch flush thresholds by **record count**, **byte size**, and **max wait time**.
+6. Write Java 17 using `ArrayBlockingQueue` with `Semaphore`s to bound both **task count** and **unfinished payload bytes**.
+7. Design backpressure, timeouts, retries, and rejection/retention strategies when buffers fill.
+8. Evaluate batch, streaming, and distributed systems via throughput, p95/p99 latency, queue depth, memory usage, checkpoints, errors, and data reconciliation.
 
-## 2. Bộ đệm nằm ở đâu trong pipeline?
+## 2. Where Do Buffers Live in a Pipeline?
 
-Một pipeline thường có **nhiều nơi giữ dữ liệu**, không chỉ một hàng đợi Java.
+A pipeline typically holds data in **multiple places**, not just one Java queue.
 
 ```mermaid
 flowchart LR
     A[File / message broker / API] --> B[Input buffer]
     B --> C[Parse, normalize, filter]
-    C --> D[Queue chờ join / enrichment]
-    D --> E[Join và aggregate state]
+    C --> D[Queue awaiting join / enrichment]
+    D --> E[Join and aggregate state]
     E --> F[Batch buffer]
     F --> G[In-flight request]
     G --> H[Database / sink]
@@ -38,101 +38,101 @@ flowchart LR
     I -.-> G
 ```
 
-| Thành phần | Vì sao tồn tại? | Nguy cơ nếu không giới hạn |
+| Component | Why It Exists | Risk If Unbounded |
 |---|---|---|
-| **Input buffer** | Tách nhịp đọc từ nguồn và nhịp xử lý | Producer tạo nhiều record hơn tốc độ downstream |
-| **Queue giữa stage** | Cho phép parse và join hoạt động khác tốc độ | Bản ghi, Future hoặc closure tích tụ trong RAM |
-| **Batch buffer** | Gom nhiều record thành một lần ghi | Bản ghi đầu batch chờ lâu nếu lưu lượng thấp |
-| **In-flight requests** | Giữ yêu cầu đang chờ phản hồi sink | Pool/connection/memory cạn khi latency tăng |
-| **Keyed state** | Lưu thông tin dedup, join, window, aggregate | Tăng theo số khóa/cửa sổ hoặc watermark chậm |
-| **Backlog bền vững** | Giữ dữ liệu chưa thể xử lý khi job dừng/chậm | Hết quota ổ đĩa, retention, hoặc thời gian replay |
+| **Input buffer** | Decouples source read speed from processing speed | Producer emits more records than downstream pace |
+| **Inter-stage queue** | Allows parsing and joining at different speeds | Records, Futures, or closures pile up in RAM |
+| **Batch buffer** | Groups multiple records into one write | First record in batch waits too long at low traffic |
+| **In-flight requests** | Holds requests awaiting sink responses | Pools/connections/memory exhaust when latency climbs |
+| **Keyed state** | Holds dedup, join, window, aggregate info | Grows with key/window count or stalled watermarks |
+| **Durable backlog** | Retains unprocessed data during job pause/slowdown | Exhausts disk quota, retention, or replay time |
 
-**Buffer khác state.** Một `HashMap<customerId, Sum>` lưu tổng hợp của toàn phiên không nên bị coi là queue có thể xóa phần tử cũ khi đầy. Xóa state aggregate có thể làm sai kết quả; xóa một bản ghi trong queue có thể làm **mất dữ liệu chưa xử lý**. Chúng đều tiêu tốn RAM nhưng có hợp đồng vòng đời khác nhau.
+**Buffers differ from state.** A `HashMap<customerId, Sum>` storing session-wide aggregates should not be treated like a queue whose oldest entries can be evicted when full. Evicting aggregate state corrupts results; dropping a queued record can **lose unprocessed data**. Both consume RAM, yet have different lifecycle contracts.
 
-### Đơn vị đo phải rõ ràng
+### Units Must Be Explicit
 
-Thuật ngữ “buffer size = 1000” có thể có nghĩa:
+Saying “buffer size = 1000” could mean:
 
-- 1.000 **record** đang xếp hàng;
-- 1.000 **byte** hoặc 1.000 KiB dữ liệu đã mã hóa;
-- 1.000 **request in flight**, chưa chắc đã nằm trong queue;
-- 1.000 **batch** có thể mỗi batch chứa nhiều record;
-- 1.000 **khóa state**, với mỗi khóa giữ danh sách dài.
+- 1,000 queued **records**;
+- 1,000 **bytes** or 1,000 KiB of encoded data;
+- 1,000 **in-flight requests**, not necessarily sitting in a queue;
+- 1,000 **batches**, each holding many records;
+- 1,000 **state keys**, each holding a long list.
 
-Tất cả khác nhau. Trong tài liệu thiết kế và metric, nên ghi rõ `queue_capacity_records`, `queue_payload_bytes`, `batch_max_bytes`, `outstanding_requests` hoặc `state_bytes`.
+All five are different. In design docs and metrics, state `queue_capacity_records`, `queue_payload_bytes`, `batch_max_bytes`, `outstanding_requests`, or `state_bytes` explicitly.
 
-## 3. Vì sao buffer lớn không đồng nghĩa throughput lớn?
+## 3. Why Larger Buffers Do Not Mean Higher Throughput
 
-Giả sử nguồn tạo `λ = 5.000` bản ghi/giây nhưng sink chỉ có thể commit `μ = 4.000` bản ghi/giây.
+Suppose the source emits `λ = 5,000` records/second while the sink commits at most `μ = 4,000` records/second.
 
 ```text
-Tốc độ backlog tăng xấp xỉ:
-  λ - μ = 1.000 record/giây
+Approximate backlog growth rate:
+  λ - μ = 1,000 records/second
 
-Sau 60 giây:
-  khoảng 60.000 record chưa được sink xử lý
+After 60 seconds:
+  roughly 60,000 records not yet processed by sink
 
-Sau 10 phút:
-  khoảng 600.000 record chưa được xử lý
+After 10 minutes:
+  roughly 600,000 records not yet processed by sink
 ```
 
-Nếu một buffer trong RAM có sức chứa 60.000 record, nó chỉ hấp thụ chênh lệch trên trong **khoảng một phút** khi các tốc độ được giữ nguyên. Tăng lên 600.000 record sẽ kéo dài thời gian trước khi đầy nhưng không thay đổi công suất sink.
+A 60,000-record RAM buffer only absorbs that mismatch for **about one minute** under steady rates. Growing it to 600,000 records postpones when it fills without raising sink capacity.
 
-**Điều tiết tải** là quản lý tốc độ và công suất, không phải kéo dài vô hạn thời gian trước khi lỗi. Cần có backpressure, tăng công suất downstream, giảm công việc mỗi bản ghi, ghi batch hiệu quả hơn hoặc đưa backlog sang hệ lưu trữ bền vững đã có quota/retention phù hợp.
+**Load regulation** manages rates and capacity rather than endlessly delaying failure. You need backpressure, higher downstream capacity, less work per record, more efficient batch writes, or offloading backlog to durable storage with appropriate quotas/retention.
 
-### Đường truyền không cần đầy mới có vấn đề
+### Pipelines Fail Before Queues Fill
 
-Ngay cả khi heap chưa hết, queue sâu làm **độ trễ từ lúc ingest đến lúc kết quả xuất hiện** tăng. Với hệ có SLA kết quả trong 200 ms, một buffer giữ nhiều giây công việc là không phù hợp dù còn hàng chục GiB RAM.
+Even before heap runs out, deep queues inflate **end-to-end latency from ingest to output visibility**. With a 200 ms result SLA, a buffer holding several seconds of work fails requirements despite tens of GiB of free RAM.
 
-Một cách thiết kế tốt là kiểm tra **hai trần độc lập**:
+Good design enforces **two independent ceilings**:
 
-1. **Trần byte/RAM:** không để JVM cạn bộ nhớ khi burst hoặc payload lớn.
-2. **Trần độ trễ:** không để bản ghi hợp lệ chờ sau hàng nghìn phần tử nếu kết quả cần gần thời gian thực.
+1. **Byte/RAM ceiling:** prevents JVM OOM during bursts or large payloads.
+2. **Latency ceiling:** prevents valid records from queuing behind thousands of items when near-real-time output is required.
 
-Sau đó phải xét thêm trần **tài nguyên đích**, số partition có thể xử lý và sự biến động của tải.
+Then also account for **target resource** limits, partition counts, and traffic variance.
 
-## 4. Đo dữ liệu trước khi tính dung lượng
+## 4. Measure Data Before Calculating Capacity
 
-Đừng ước lượng một record chỉ bằng kích thước chuỗi JSON trên wire. Sau parse, một record Java có thể bao gồm object, `String`, mảng, danh sách, key của map, metadata và reference tới bảng tra cứu.
+Never size a record solely from its JSON wire length. Once parsed, a Java record includes objects, `String`s, arrays, lists, map keys, metadata, and lookup references.
 
-| Dữ liệu cần đo | Dùng để làm gì? |
+| Measurement Needed | Used For |
 |---|---|
-| `record_bytes_p50/p95/p99/max` | Biết sự phân bố kích thước, không chỉ trung bình |
-| `queue_payload_bytes` | Theo dõi byte đang chờ |
-| `inflight_payload_bytes` | Tính cả bản ghi đã lấy khỏi queue nhưng chưa hoàn tất |
-| `object_overhead` / bytes allocated per record | Ước lượng heap thực, GC pressure |
-| `input_rate` và `sink_rate` theo khoảng ngắn | Nhận biết burst và chênh lệch cung–cầu |
-| `queue_wait_p50/p95/p99` | Đo ngân sách độ trễ bị tiêu thụ trước processing |
-| `sink_service_time_p95/p99` | Hiểu khi nào sink làm backlog tăng |
-| `gc_pause`, `heap_used`, `process_rss` | Tránh nhầm heap với toàn bộ RAM tiến trình |
-| `retry_count`, `timeout_count` | Xác định việc buffer đang che giấu lỗi downstream |
+| `record_bytes_p50/p95/p99/max` | Knowing size distribution, not just average |
+| `queue_payload_bytes` | Tracking waiting bytes |
+| `inflight_payload_bytes` | Including records dequeued yet still unfinished |
+| `object_overhead` / bytes allocated per record | Estimating real heap and GC pressure |
+| `input_rate` and `sink_rate` over short windows | Spotting bursts and supply–demand gaps |
+| `queue_wait_p50/p95/p99` | Seeing how much latency budget queues burn before processing |
+| `sink_service_time_p95/p99` | Understanding when the sink drives backlog growth |
+| `gc_pause`, `heap_used`, `process_rss` | Avoiding confusing heap with total process RAM |
+| `retry_count`, `timeout_count` | Detecting whether buffers mask downstream failures |
 
-Đo kích thước ở **đúng representation cần giữ trong buffer**. Nếu queue chứa `byte[]`, đo byte mảng kèm overhead; nếu chứa `Sale` với các trường chuỗi, cần profile heap hoặc ước lượng cấu trúc object. Một queue giữ reference đến object khác có thể làm object lớn không được GC dù bản thân queue chỉ có vài byte reference.
+Measure size in **the exact representation stored in the buffer**. If a queue holds `byte[]`, measure array bytes plus overhead; if it holds `Sale` objects with string fields, profile heap or estimate object layout. A queue holding references to larger objects keeps them from GC even if the queue itself only holds tiny references.
 
-### Trung bình và p99 không phải trần
+### Average and p99 Are Not Hard Ceilings
 
-Ví dụ phân bố:
+Example distribution:
 
 ```text
-90% record: khoảng 1 KiB
- 9% record: khoảng 8 KiB
- 1% record: từ 32 KiB đến vài MiB
+90% records: ~1 KiB
+ 9% records: ~8 KiB
+ 1% records: 32 KiB up to several MiB
 ```
 
-Nhân `bufferCapacity × averageBytes` có thể đánh giá quá thấp bộ nhớ trong một burst chứa nhiều record lớn. Dùng `p99` cũng **không bảo đảm tuyệt đối** vì vẫn có record lớn hơn p99. Nếu yêu cầu trần RAM cứng, phải có **giới hạn byte đang giữ**, giới hạn kích thước record hoặc cơ chế spill/chunk cho record quá lớn.
+Multiplying `bufferCapacity × averageBytes` severely underestimates memory during a burst of large records. Even `p99` **is no absolute guarantee** since records beyond p99 exist. If a strict RAM cap is needed, enforce a **retained-byte limit**, per-record size limits, or spilling/chunking for oversized records.
 
-## 5. Tính ngân sách bộ nhớ cho buffer
+## 5. Calculating a Memory Budget for Buffers
 
-Giả sử tiến trình có giới hạn RAM và heap. Không dành toàn bộ bộ nhớ cho queue: pipeline còn code/JIT, thread stack, GC, state của join/dedup/window, buffer của network client, kết quả đang chờ commit, checkpoint và các thư viện.
+Assume the process has finite RAM and heap. Never give all memory to queues: pipelines also need code/JIT, thread stacks, GC, join/dedup/window state, network client buffers, results awaiting commit, checkpoints, and libraries.
 
-Ký hiệu:
+Notation:
 
-- `M_limit`: giới hạn bộ nhớ thực cho tiến trình.
-- `M_base`: bộ nhớ tối thiểu khi không có backlog.
-- `M_state`: state nghiệp vụ và dữ liệu tham chiếu.
-- `M_active`: batch đang xử lý, request đang gửi, serialization, checkpoint.
-- `M_headroom`: vùng dự phòng cho GC, biến động payload và tải.
-- `M_buffer`: ngân sách **còn lại** để chứa queue/buffer.
+- `M_limit`: real memory limit for the process.
+- `M_base`: baseline memory with zero backlog.
+- `M_state`: business state and reference data.
+- `M_active`: executing batches, outbound requests, serialization, checkpoints.
+- `M_headroom`: reserve for GC, payload spikes, and load swings.
+- `M_buffer`: **remaining** budget for queues/buffers.
 
 ```text
 M_buffer <= M_limit
@@ -142,36 +142,36 @@ M_buffer <= M_limit
             - M_headroom
 ```
 
-Với Java, còn phải kiểm tra **giới hạn heap**, native memory và RSS riêng; không được giả định `-Xmx` bằng toàn bộ memory limit của container. Mỗi nhóm bộ nhớ có giới hạn và cách đo khác nhau; phép trừ trên là **sơ đồ lập ngân sách**, cần làm trên vùng nhớ tương ứng để tránh cộng sai.
+With Java, separately check **heap limits**, native memory, and RSS; never assume `-Xmx` equals the container memory limit. Each memory region has distinct limits and measurement tools; the subtraction above is a **budgeting template** that must be applied per memory space to avoid adding apples and oranges.
 
-### Ví dụ
+### Example
 
-| Hạng mục | Ngân sách minh họa |
+| Item | Illustrative Budget |
 |---|---:|
-| Bộ nhớ dành cho nhóm heap/đối tượng đang xét | 512 MiB |
-| Dữ liệu nền, schema, reference cache | 110 MiB |
+| Heap/object memory pool under consideration | 512 MiB |
+| Baseline runtime, schemas, reference cache | 110 MiB |
 | Dedup/aggregate/window state | 140 MiB |
-| Batch đang xử lý, request, serialization | 70 MiB |
-| Dự phòng cho biến động và GC | 64 MiB |
-| **Ngân sách còn cho queue** | **128 MiB** |
+| In-flight batches, requests, serialization | 70 MiB |
+| Variance and GC headroom | 64 MiB |
+| **Remaining queue budget** | **128 MiB** |
 
-Nếu mỗi record chiếm trung bình 6 KiB trong queue:
+If each record averages 6 KiB in the queue:
 
 ```text
 N_avg ≈ floor(128 MiB / 6 KiB)
-      ≈ 21.845 record
+      ≈ 21,845 records
 ```
 
-Đây chỉ là phép chia **theo trung bình**. Nếu tải có thể gồm toàn record 24 KiB:
+That is merely **division by the average**. If traffic shifts to all 24 KiB records:
 
 ```text
 N_24KiB ≈ floor(128 MiB / 24 KiB)
-         ≈ 5.461 record
+         ≈ 5,461 records
 ```
 
-Với payload biến đổi mạnh, một thiết kế **giới hạn theo byte thực tế** tin cậy hơn chỉ đếm số record. Cũng có thể dùng **cả trần byte và trần số record** để tránh hàng triệu đối tượng rất nhỏ làm tăng overhead metadata.
+When payloads vary widely, a **byte-bounded design** is far more reliable than counting records alone. You can also enforce **both a byte ceiling and a record ceiling** to prevent millions of tiny objects from inflating metadata overhead.
 
-### Bộ đệm nhiều tầng không được tính trùng hoặc bỏ sót
+### Multi-Tier Buffers Must Never Double-Count or Omit
 
 ```text
 TotalBufferedMemory =
@@ -183,102 +183,102 @@ TotalBufferedMemory =
   + overhead
 ```
 
-Một đối tượng có thể chuyển qua nhiều stage. Nếu mỗi stage giữ bản sao, phải tính **các bản sao tồn tại đồng thời**. Nếu chỉ di chuyển reference, cần bảo đảm không tính hai lần cùng object nhưng cũng không được bỏ metadata, queue node và bộ đệm sinh bởi API client.
+An object can pass through several stages. If each stage copies it, count **all concurrent copies**. If only references pass through, avoid counting the same object twice while still accounting for metadata, queue nodes, and API client buffers.
 
-## 6. Chọn kích thước theo độ trễ
+## 6. Sizing by Latency
 
-Với một hệ đang ổn định, **định luật Little** cho mối quan hệ:
+For a steady-state system, **Little's Law** gives:
 
 ```text
 L = λ × W
 ```
 
-Trong đó:
+where:
 
-- `L`: số công việc trung bình **ở trong ranh giới đang xét**.
-- `λ`: tốc độ công việc hoàn thành/đi qua ranh giới ổn định (record/giây).
-- `W`: thời gian trung bình một record ở trong ranh giới ấy (giây).
+- `L`: average work items **inside the measured boundary**.
+- `λ`: steady completion/throughput rate across the boundary (records/second).
+- `W`: average residence time of a record inside that boundary (seconds).
 
-Nếu chỉ đo **queue trước sink**, có thể viết:
+Measuring only the **pre-sink queue**:
 
 ```text
 L_queue = λ_effective × W_queue
 ```
 
-**Cần tách queue wait khỏi service time.** Một bản ghi có thể chờ 80 ms trong queue rồi mất 40 ms để được xử lý và commit. Tổng 120 ms, chưa tính các stage trước. Không thể dùng cả 120 ms làm ngân sách queue.
+**Separate queue wait from service time.** A record may wait 80 ms in the queue and take 40 ms to process and commit — 120 ms total, excluding earlier stages. You cannot allocate all 120 ms to the queue budget.
 
-### Ví dụ: từ SLA ra số phần tử
+### Example: From SLA to Item Count
 
-Giả sử:
+Suppose:
 
 ```text
-SLA end-to-end:       200 ms
-Các stage khác:        70 ms
+End-to-end SLA:       200 ms
+Other stages:          70 ms
 Sink + commit:         50 ms
-Ngân sách queue:       80 ms
-Sink xả ổn định:    2.000 record/giây
+Queue budget:          80 ms
+Steady sink drain:  2,000 records/second
 ```
 
-Ở mức xấp xỉ theo throughput, `2.000 × 0,080 = 160` record đại diện cho **80 ms công việc** của sink. Do đó, có thể bắt đầu **thử** một hàng đợi quanh 160 record hoặc nhỏ hơn, chứ không chọn ngay 21.845 record chỉ vì còn RAM.
+Approximating by throughput, `2,000 × 0.080 = 160` records represent **80 ms of sink work**. Thus, start **testing** a queue near 160 records or fewer, rather than picking 21,845 records simply because RAM permits it.
 
-**Không được hứa “queue 160 phần tử bảo đảm p99 chờ ≤ 80 ms”.** Đây chỉ là ước lượng theo tốc độ xả trung bình, không kể phân bố thời gian service, thứ tự ưu tiên, số sink worker, batch flush, GC, pause hoặc retry. p95/p99 chỉ có thể xác nhận qua đo tải đúng workload và cơ chế lập lịch.
+**Never promise “a 160-element queue guarantees p99 wait ≤ 80 ms”.** That estimate uses average drain speed and ignores service-time variance, priorities, sink worker count, batch flushes, GC, pauses, and retries. Confirm p95/p99 only by load testing with realistic workloads and scheduling.
 
-### Độ trễ chờ khi queue gần đầy
+### Wait Latency When the Queue Nears Full
 
-Nếu có `N` record đứng trước một record mới và downstream xử lý bền vững ở tốc độ `μ`:
+With `N` records ahead of a new record and sustainable downstream rate `μ`:
 
 ```text
 W_queue_rough ≈ N / μ
 ```
 
-Với `N = 400`, `μ = 2.000/s`, thời gian chờ sơ bộ khoảng `0,2 s`, chưa tính xử lý chính bản ghi, batching hay những stage khác. Nếu `μ` giảm khi database nghẽn, thực tế có thể lâu hơn nhiều. Công thức hữu ích để **đặt giả thuyết thử tải**, không phải một bound toán học cho từng request.
+With `N = 400` and `μ = 2,000/s`, rough wait is ~`0.2 s`, excluding processing the record itself, batching, or other stages. If `μ` drops during DB contention, real waits get much longer. This formula helps **form load-test hypotheses**, not mathematical per-request guarantees.
 
-### Độ trễ cuối đuôi và head-of-line blocking
+### Tail Latency and Head-of-Line Blocking
 
-Một queue FIFO có thể bị chặn bởi một tác vụ đặc biệt chậm hoặc một batch cần retry. Khi đó các record đứng sau phải chờ dù phần lớn record xử lý nhanh. Có thể cân nhắc:
+A FIFO queue can stall behind one unusually slow task or retrying batch. Subsequent records wait even though most finish quickly. Consider:
 
-- Hàng đợi riêng cho task ngắn/dài nếu business semantics cho phép;
-- Giới hạn thời gian gọi sink, retry và in-flight;
-- Phân vùng theo khóa hoặc tenant để một hot key không chặn mọi khóa;
-- Batch giới hạn cả byte và số record;
-- Đo `p99_queue_wait`, không chỉ `average_queue_wait`.
+- Separate queues for short vs. long tasks if business semantics allow;
+- Timeouts on sink calls, retries, and in-flight work;
+- Partitioning by key or tenant so one hot key doesn't block all keys;
+- Bounding batches by both bytes and record count;
+- Measuring `p99_queue_wait`, not just `average_queue_wait`.
 
-Nếu xử lý yêu cầu thứ tự chặt theo từng khóa, không được phá thứ tự chỉ để giảm độ trễ bằng cách gửi các bản sửa song song không có revision/sequence.
+If strict per-key ordering is required, never break ordering just to lower latency by sending concurrent mutations without revisions/sequences.
 
-## 7. Buffer hấp thụ burst trong bao lâu?
+## 7. How Long Can a Buffer Absorb a Burst?
 
-Nếu nguồn đến nhanh hơn downstream trong một khoảng ngắn:
+When source speed briefly exceeds downstream speed:
 
 ```text
 BacklogGrowthRate = max(0, λ_in - μ_out)
 
 T_fill ≈ AvailableBufferRecords / (λ_in - μ_out)
-  khi λ_in > μ_out
+  when λ_in > μ_out
 ```
 
-Giả sử:
+Suppose:
 
 ```text
-λ_in = 2.600 record/s
-μ_out = 2.000 record/s
-Buffer còn 160 slot
+λ_in = 2,600 records/s
+μ_out = 2,000 records/s
+Buffer has 160 free slots
 
-T_fill ≈ 160 / 600 ≈ 0,267 s
+T_fill ≈ 160 / 600 ≈ 0.267 s
 ```
 
-Buffer 160 record chỉ chịu được khoảng **267 ms chênh lệch** theo mô hình tốc độ cố định. Nếu burst kéo dài 10 giây, phải **điều tiết nguồn**, tăng hiệu quả downstream hoặc lưu backlog ở nơi phù hợp; không thể chỉ dựa vào một hàng đợi nhỏ để làm cả hai.
+A 160-record buffer absorbs only **~267 ms of mismatch** under constant rates. If bursts last 10 seconds, **throttle the source**, speed up downstream, or offload backlog to appropriate storage; a small queue cannot solve both alone.
 
-Khi sink dừng hoàn toàn, `μ_out = 0`. Với nguồn 1.000 record/s và 160 slot trống:
+When the sink stops completely, `μ_out = 0`. At 1,000 records/s with 160 free slots:
 
 ```text
-T_fill ≈ 160 / 1.000 = 0,16 s
+T_fill ≈ 160 / 1,000 = 0.16 s
 ```
 
-Kết quả cho thấy **buffer là bộ giảm chấn**, không phải hệ thống lưu trữ đảm bảo vô hạn. Mỗi công thức chỉ đúng nếu không có cơ chế ngừng đọc/khác dạng burst; trong thực tế backpressure sẽ thay đổi `λ_in` khi queue gần đầy.
+This shows **buffers are shock absorbers**, not unbounded guaranteed storage. Each formula assumes no read-pausing or burst shaping; in practice, backpressure alters `λ_in` as queues fill.
 
-### Burst tính theo byte
+### Bursts Measured in Bytes
 
-Khi payload khác kích thước, phải xét tốc độ byte:
+When payload sizes vary, evaluate byte rates:
 
 ```text
 ByteBacklogGrowth = inputBytesPerSecond - outputBytesPerSecond
@@ -286,27 +286,27 @@ ByteBacklogGrowth = inputBytesPerSecond - outputBytesPerSecond
 T_fill_bytes ≈ availableByteBudget / positiveByteBacklogGrowth
 ```
 
-Không nên ước lượng bằng record/s nếu một đợt tải có toàn payload ảnh/video hoặc JSON lớn hơn gấp nhiều lần bình thường. Với dữ liệu lớn bất thường, có thể chuyển sang xử lý chunk/streaming serialization, giới hạn kích thước đầu vào hoặc đẩy sang storage bền vững.
+Do not size by records/s if a wave of traffic carries images/videos or oversized JSONs many times larger than normal. For unusually large payloads, use chunking/streaming serialization, enforce input size limits, or offload to durable storage.
 
-## 8. Phải chọn cả kích thước batch và thời hạn flush
+## 8. Pick Both Batch Size and Flush Deadline
 
-Trong pipeline, **queue capacity** và **batch size** là hai tham số khác nhau:
+In pipelines, **queue capacity** and **batch size** are distinct parameters:
 
-- Queue capacity quyết định bao nhiêu công việc có thể **chờ**.
-- Batch size quyết định một lần gọi sink xử lý bao nhiêu bản ghi/byte.
-- Flush timeout quyết định record đầu batch có thể chờ bao lâu trước khi đóng batch dù chưa đủ kích thước.
+- Queue capacity decides how much work can **wait**.
+- Batch size decides how many records/bytes one sink call writes.
+- Flush timeout decides how long the first record in a batch waits before flushing even if the batch is not full.
 
-| Batch | Ưu điểm | Rủi ro |
+| Batch Size | Pros | Risks |
 |---|---|---|
-| Rất nhỏ | Chờ gom ít, dễ retry từng phần | Nhiều call/transaction, overhead lớn |
-| Vừa đủ | Amortize overhead của sink | Cần đo throughput và latency |
-| Rất lớn | Ít lời gọi, đôi khi ghi tuần tự hiệu quả | Latency đầu batch tăng, memory burst và transaction kéo dài |
-| Chỉ flush khi đủ số record | Đơn giản | Có thể **không bao giờ flush** khi lưu lượng thấp |
-| Flush theo count/bytes/time | Cân bằng throughput và độ trễ | Cần code timer, shutdown và retry đúng |
+| Very small | Low gather delay, easy partial retries | Many calls/transactions, high overhead |
+| Moderate | Amortizes sink overhead | Requires measuring throughput and latency |
+| Very large | Fewer calls, sometimes efficient sequential writes | High batch-head latency, memory bursts, long transactions |
+| Flush only when full | Simple | May **never flush** during low traffic |
+| Flush by count/bytes/time | Balances throughput and latency | Requires careful timers, shutdown, and retries |
 
-### 8.1. Ba trigger thường dùng
+### 8.1. Three Common Flush Triggers
 
-Một microbatch nên có thể flush khi **bất kỳ** điều kiện nào đạt:
+A microbatch should flush whenever **any** condition is met:
 
 ```text
 batch.records >= maxBatchRecords
@@ -314,7 +314,7 @@ OR batch.bytes >= maxBatchBytes
 OR elapsedSinceFirstRecord >= maxBatchWait
 ```
 
-Ví dụ:
+Example:
 
 ```text
 maxBatchRecords = 500
@@ -322,23 +322,23 @@ maxBatchBytes   = 2 MiB
 maxBatchWait    = 40 ms
 ```
 
-Nếu tốc độ thấp, hết 40 ms kể từ **record đầu batch** thì flush thay vì chờ đủ 500. Nếu record rất lớn, dừng gom ở ngưỡng byte dù chưa đủ count. Nếu sink có kích thước request tối đa, không được tạo batch vượt trần đó.
+At low rates, flushing 40 ms after the **first record in the batch** prevents waiting forever for 500 records. With large records, stop gathering at the byte threshold even before reaching max count. If the sink enforces a max request size, never form batches exceeding it.
 
-### 8.2. Ước lượng thời gian gom batch
+### 8.2. Estimating Batch Gather Time
 
-Với tốc độ nguồn khoảng `λ` record/giây và batch yêu cầu `b` record, record đầu tiên có thể phải chờ gần:
+At steady source rate `λ` records/second and target batch `b` records, the first record waits roughly:
 
 ```text
 T_fill_batch ≈ (b - 1) / λ
 ```
 
-Ví dụ `b = 100`, `λ = 50/s`, thời gian gom đủ có thể gần `99/50 = 1,98 s` nếu không có flush timeout. Không phù hợp SLA 200 ms. Với `maxBatchWait = 40 ms`, batch nhỏ hơn sẽ được flush khi lưu lượng thưa.
+With `b = 100` and `λ = 50/s`, filling takes ~`99/50 = 1.98 s` without a flush timeout — breaking a 200 ms SLA. Adding `maxBatchWait = 40 ms` flushes smaller batches during sparse traffic.
 
-Đây là xấp xỉ cho luồng đến đều. Khi bursty, thời gian gom khác nhiều; **mốc flush phải dùng đồng hồ đo khoảng thời gian đơn điệu** để tránh điều chỉnh đồng hồ hệ thống làm timer chạy sai.
+This approximates steady arrivals. Under bursts, fill time differs widely; **flush timers must use a monotonic clock** so wall-clock adjustments don't skew deadlines.
 
-### 8.3. Cần tính byte của batch đang xử lý
+### 8.3. Count Bytes of Batches Currently Processing
 
-Nếu consumer lấy 500 record khỏi queue rồi giữ chúng trong batch để gọi sink, bộ nhớ chưa được giải phóng chỉ vì `queue.size()` giảm. Một metric tốt phải tính:
+If a consumer takes 500 records from the queue and holds them in a batch while calling the sink, memory is not freed merely because `queue.size()` dropped. A good metric tracks:
 
 ```text
 outstandingBytes =
@@ -348,19 +348,19 @@ outstandingBytes =
   + serializationCopies
 ```
 
-Vì thế, **chỉ trả lại ngân sách byte khi downstream đã hoàn tất hoặc payload thực sự được giải phóng**, không trả lúc vừa `take()` khỏi queue. Nếu downstream thất bại, phải có cơ chế retry/khôi phục thay vì coi dữ liệu đã được xử lý.
+Thus, **release the byte budget only after downstream finishes or payloads are actually freed**, not right after `take()` from the queue. If downstream fails, retry/recover instead of treating data as handled.
 
-## 9. Java 17: queue giới hạn cả số record và số byte
+## 9. Java 17: Bounding Both Record Count and Byte Size
 
-Ví dụ sau sử dụng một producer và một consumer trong một JVM:
+The example below uses one producer and one consumer in a single JVM:
 
-1. Producer đọc một danh sách mô phỏng nguồn gồm ID, số byte payload và số tiền cent; **chưa tạo `byte[]`** cho tới khi lấy được ngân sách.
-2. `Semaphore` thứ nhất giới hạn số record **chưa hoàn tất**; semaphore thứ hai giới hạn tổng byte payload của các record ấy.
-3. `ArrayBlockingQueue` giữ những event đang chờ; consumer gom tối đa ba event hoặc flush sau 50 ms kể từ event đầu tiên.
-4. Sau khi xử lý batch thành công trong mô phỏng, consumer mới trả các permit để producer được nạp thêm.
-5. Một thông điệp sentinel đánh dấu hết input. Dữ liệu đã nhận được xử lý hết trước khi consumer kết thúc.
+1. The producer reads a simulated source list containing IDs, payload byte sizes, and cents; **it does not allocate `byte[]`** until acquiring budget.
+2. The first `Semaphore` bounds **unfinished records**; the second bounds total payload bytes across those records.
+3. `ArrayBlockingQueue` holds queued events; the consumer batches up to three events or flushes 50 ms after the first event.
+4. Only after simulated batch processing succeeds does the consumer release permits so the producer can admit more.
+5. A sentinel marks end-of-input. Admitted data finishes processing before the consumer exits.
 
-Hợp đồng giới hạn minh họa là **4 record chưa hoàn tất và 4 KiB payload**. Byte ở đây là kích thước `byte[]`, chưa tính toàn bộ object overhead hoặc bản sao serialization; trong hệ thật phải có vùng dự phòng và bộ đo chi phí thực.
+The illustrative budget is **4 unfinished records and 4 KiB of payload**. Bytes here measure `byte[]` length only, excluding object overhead or serialization copies; production requires headroom and real cost profiling.
 
 ```java
 import java.util.ArrayList;
@@ -385,7 +385,7 @@ public class BoundedBufferDemo {
     record Event(String id, byte[] payload, long cents) {}
     record Report(long records, long totalCents, int batchCount) {}
 
-    // Sentinel duy nhất; so sánh bằng identity, không theo id.
+    // Unique sentinel; compare by identity, not by id.
     private static final Event END =
             new Event("__END__", new byte[0], 0L);
 
@@ -399,7 +399,7 @@ public class BoundedBufferDemo {
             if (payloadBytes <= 0
                     || payloadBytes > MAX_PAYLOAD_BYTES) {
                 throw new IllegalArgumentException(
-                        "Một event vượt byte budget");
+                        "Single event exceeds byte budget");
             }
 
             slots.acquire();
@@ -428,10 +428,10 @@ public class BoundedBufferDemo {
         for (SourceRow row : source) {
             if (row == null || row.id() == null
                     || row.id().isBlank()) {
-                throw new IllegalArgumentException("Record không hợp lệ");
+                throw new IllegalArgumentException("Invalid record");
             }
 
-            // Reserve trước khi cấp phát payload và enqueue.
+            // Reserve before allocating payload and enqueueing.
             budget.acquire(row.payloadBytes());
             boolean enqueued = false;
             try {
@@ -443,13 +443,13 @@ public class BoundedBufferDemo {
                 queue.put(event);
                 enqueued = true;
             } finally {
-                // Nếu bị interrupt trước khi put thành công,
-                // hoàn trả permit đã giữ.
+                // If interrupted before put succeeds,
+                // refund reserved permits.
                 if (!enqueued) budget.release(row.payloadBytes());
             }
         }
-        // Sentinel không chiếm ngân sách payload của event.
-        // Nó đi vào queue sau toàn bộ event của producer.
+        // Sentinel does not consume event payload budget.
+        // Enqueued after all producer events.
         queue.put(END);
     }
 
@@ -477,9 +477,9 @@ public class BoundedBufferDemo {
 
                 Event next = queue.poll(
                         remainingNanos, TimeUnit.NANOSECONDS);
-                if (next == null) break; // Hết thời hạn gom.
+                if (next == null) break; // Gather deadline reached.
                 if (next == END) {
-                    finished = true; // Đã hết input; flush batch.
+                    finished = true; // End of input; flush batch.
                     break;
                 }
                 batch.add(next);
@@ -495,16 +495,16 @@ public class BoundedBufferDemo {
                 long nextCount = Math.addExact(
                         count, (long) batch.size());
 
-                // Mô phỏng sink xác nhận thành công sau 10 ms.
-                // Thực tế cần timeout/transaction/idempotency.
+                // Simulate sink confirming success after 10 ms.
+                // Real systems need timeouts/transactions/idempotency.
                 Thread.sleep(10);
                 total = nextTotal;
                 count = nextCount;
                 batches++;
             } finally {
-                // Giải phóng payload của batch đã được lấy ra.
-                // Nếu lỗi, toàn bộ demo sẽ báo thất bại: không
-                // có sink ngoài hay commit marker được ghi.
+                // Release payload budget for dequeued batch.
+                // On error, entire demo fails: no external
+                // sink or commit marker was written.
                 for (Event event : batch) {
                     budget.release(event.payload().length);
                 }
@@ -541,7 +541,7 @@ public class BoundedBufferDemo {
                 () -> consume(queue, budget));
 
         try {
-            // Deadline chỉ bảo vệ ví dụ, không phải SLA production.
+            // Deadline guards only the demo, not a production SLA.
             producer.get(30, TimeUnit.SECONDS);
             Report result = consumer.get(30, TimeUnit.SECONDS);
             System.out.println("records=" + result.records());
@@ -556,86 +556,86 @@ public class BoundedBufferDemo {
 }
 ```
 
-Kết quả ổn định về mặt nghiệp vụ:
+Business-deterministic output:
 
 ```text
 records=8
 totalCents=5150
 ```
 
-`batches` có thể khác nhau theo lịch chạy của producer/consumer vì consumer flush khi đủ ba record hoặc hết thời hạn 50 ms, nhưng **số record và tổng cent cuối phải luôn đúng** khi không có lỗi. Dữ liệu minh họa gồm tám event với tổng:
+`batches` can vary depending on producer/consumer scheduling because the consumer flushes at three records or 50 ms timeout, yet **record count and final total cents must always match** when error-free. The eight sample events sum to:
 
 ```text
 1200 + 2500 + 300 - 100 + 400 + 200 + 700 - 50
-  = 5150 cent
+  = 5150 cents
 ```
 
-### Vì sao trần bộ nhớ không mất khi consumer lấy event khỏi queue?
+### Why Does the Memory Ceiling Hold After Events Leave the Queue?
 
-Producer gọi `budget.acquire()` **trước** khi cấp phát `byte[]`. Khi consumer gọi `queue.take()`, event chuyển từ queue sang `batch` nhưng **không trả permit ngay**. Permit chỉ được trả sau khi batch được xử lý trong mô hình. Như vậy, tổng byte payload **đang xếp hàng cộng đang xử lý** vẫn bị khống chế bởi 4 KiB.
+The producer calls `budget.acquire()` **before** allocating `byte[]`. When the consumer calls `queue.take()`, events move into `batch` without **releasing permits immediately**. Permits are released only after the simulated batch finishes processing. Thus, total payload bytes **queued plus processing** never exceed 4 KiB.
 
-Nếu chỉ nhìn `queue.size()`, ta có thể thấy số lượng nhỏ trong khi consumer đang giữ một batch lớn. Do đó, trong production cần theo dõi cả `queuedBytes` và `inFlightBytes` hoặc một **outstanding byte budget** bao phủ toàn bộ thời gian sống cần thiết.
+Watching only `queue.size()` can show a small count while the consumer holds a large batch. Production must monitor both `queuedBytes` and `inFlightBytes`, or an **outstanding byte budget** spanning the full required lifetime.
 
-### Giới hạn cần biết trước khi áp dụng thật
+### Limitations to Know Before Production Use
 
-1. Đây là **một producer, một consumer, một JVM và nguồn hữu hạn**. Danh sách `SourceRow` đã nằm trong RAM để mô phỏng; khi đọc nguồn thật phải điều tiết cả buffer ở client/connector và số bản ghi chưa được tạo thành `Event`.
-2. Byte budget chỉ tính `byte[].length`, chưa gồm `Event`, chuỗi ID, `List`, đối tượng `Future`, network serialization, heap overhead, thread stack hay native memory. Vẫn cần **headroom** và profile heap/RSS.
-3. `Semaphore.acquire(n)` giới hạn permit theo `int`; ngân sách hàng GiB hoặc payload vượt giới hạn phải dùng bộ quản lý byte `long` phù hợp hoặc chunking, không cố ép vào số permit nguyên có thể overflow.
-4. Một event lớn hơn 4 KiB bị từ chối rõ ràng; production cần quyết định trả lỗi/quarantine hoặc xử lý streaming chunk **không bỏ mất event hợp lệ**.
-5. Nếu consumer/sink lỗi, code hủy cả demo và không công bố kết quả. Với dữ liệu thật, không được trả permit đồng nghĩa **ack thành công** khi sink chưa commit; cần timeout, huỷ phối hợp, replay, checkpoint và xử lý partial commit.
-6. `finally` trả permit để dọn resource khi demo thất bại, không phải xác nhận ghi thành công. Một queue RAM **không bền vững sau crash**; nguồn phải giữ dữ liệu có thể đọc lại.
-7. `System.nanoTime()` dùng cho deadline flush tương đối; `Thread.sleep(10)` chỉ mô phỏng thời gian sink, không đo hiệu năng database.
-8. Mã không dedup các `eventId`, không xử lý thay đổi revision hay đa currency. Các quy tắc này phải được đảm bảo upstream hoặc thêm state/logic chính xác.
-9. Một producer mà chờ sau khi giữ slot và trước khi lấy byte permit có thể gây head-of-line blocking khi chuyển sang nhiều producer. Production cần cân nhắc cách cấp ngân sách thống nhất và fairness, không mặc định copy nguyên nhiều semaphore cho hàng trăm thread.
-10. Giới hạn số bản ghi ở queue **không phải** trần các request ngoài JVM, nếu các stage sau tự tạo request/queue bổ sung; phải điều tiết theo mọi công đoạn.
+1. This is **one producer, one consumer, one JVM, and a finite source**. `SourceRow` already sits in RAM for simulation; reading real sources must also throttle client/connector buffers and unparsed raw records.
+2. The byte budget tracks `byte[].length` only, omitting `Event`, ID strings, `List`s, `Future`s, network serialization, heap overhead, thread stacks, and native memory. Keep **headroom** and profile heap/RSS.
+3. `Semaphore.acquire(n)` takes an `int` permit count; GiB budgets or huge payloads require a `long`-based byte manager or chunking rather than risking integer overflow.
+4. Any single event exceeding 4 KiB is rejected explicitly; production must reject/quarantine or stream-chunk **without dropping valid events**.
+5. If consumer/sink fails, the code aborts the demo and publishes nothing. With real data, releasing permits must never signal **successful ACK** before sink commit; handle timeouts, coordinated cancellation, replay, checkpoints, and partial commits.
+6. `finally` releases permits to clean up when the demo fails, not to confirm durable writes. A RAM queue **does not survive crashes**; the source must stay replayable.
+7. `System.nanoTime()` handles relative flush deadlines; `Thread.sleep(10)` only simulates sink delay, not real database performance.
+8. The code does not dedup `eventId`s, handle revisions, or handle multi-currency. Enforce those upstream or add proper state/logic.
+9. A producer holding a slot permit while waiting for byte permits can cause head-of-line blocking with multiple producers. Production needs unified budget allocation and fairness rather than naively copying multiple semaphores across hundreds of threads.
+10. Bounding queue record counts **does not** cap requests outside the JVM if downstream stages spawn extra requests/queues; regulate across every stage.
 
-## 10. Nếu muốn giới hạn thời gian chờ chặt hơn
+## 10. Tightening Wait-Time Bounds
 
-Một hàng đợi chỉ có `capacity = 160` không tự buộc từng bản ghi chờ dưới 80 ms. Khi downstream giảm công suất, phải có **điều kiện phát hiện và phản ứng**:
+A queue with `capacity = 160` does not by itself force every record to wait under 80 ms. When downstream slows down, you need **detection and reaction rules**:
 
-- Ghi timestamp **khi enqueue** và **khi dequeue**, dùng đồng hồ đơn điệu để đo `queueWaitMillis`.
-- Đặt ngưỡng cảnh báo cho p95/p99 queue wait và tuổi bản ghi lớn nhất, không chỉ số phần tử.
-- Nếu độ trễ vượt ngân sách, giảm số job phát vào queue, giảm batch wait, ưu tiên luồng có SLA khác hoặc tăng công suất sink nếu khả thi.
-- Với dữ liệu có hạn chót xử lý, quyết định timeout/reject/quarantine phải gắn với hợp đồng; không đơn giản xóa record im lặng.
-- Nếu cần ưu tiên task, dùng hàng đợi có chính sách priority/fairness, nhưng phải kiểm chứng đó là thứ tự được phép, không phá keyed ordering của dedup/CEP/CDC.
+- Record timestamps **on enqueue** and **on dequeue** using a monotonic clock to measure `queueWaitMillis`.
+- Alert on p95/p99 queue wait and oldest item age, not element count alone.
+- When latency exceeds budget, throttle intake into the queue, lower batch wait, prioritize stricter SLAs, or scale sink capacity if possible.
+- For deadline-bound data, timeout/reject/quarantine decisions must tie to the contract; never silently delete records.
+- If task prioritization is needed, use priority/fairness queues only when ordering permits it without breaking keyed ordering for dedup/CEP/CDC.
 
-### Tail latency khi service time biến động
+### Tail Latency When Service Time Varies
 
-Giả sử 99% request sink mất 10 ms nhưng 1% mất vài giây. Một batch hoặc request chậm có thể kéo theo nhiều bản ghi sau trong queue, khiến **p99 end-to-end latency tăng mạnh** dù thời gian trung bình nhỏ. Cần đưa phân bố service time và retry vào thử nghiệm; không chọn buffer chỉ theo `avgSinkLatency`.
+Suppose 99% of sink requests take 10 ms while 1% take several seconds. One slow batch or request holds up trailing records in the queue, causing **p99 end-to-end latency to surge** even when average latency is small. Include service-time variance and retries in tests; never pick buffers from `avgSinkLatency` alone.
 
-Khi timeout tăng, retry cũng tạo thêm lưu lượng. Nếu mỗi event được retry nhiều lần, `λ_in` hữu hiệu đối với sink có thể cao hơn lượng event nghiệp vụ ban đầu. Backpressure và rate limiter cần giới hạn **cả retry**, không để lỗi kéo theo vòng lặp tăng tải.
+As timeouts rise, retries generate extra traffic. If each event retries several times, effective `λ_in` hitting the sink exceeds original business volume. Backpressure and rate limits must cover **retries too**, preventing failure loops from amplifying load.
 
-## 11. Backpressure khi buffer đầy
+## 11. Backpressure When Buffers Fill
 
-Khi không còn slot/byte, hệ thống cần có chính sách rõ ràng:
+When slots/bytes run out, the system needs an explicit policy:
 
-| Hành vi | Điều xảy ra | Dùng khi nào? |
+| Behavior | What Happens | When to Use |
 |---|---|---|
-| **Block producer** | Producer chờ cho tới khi còn capacity | Nguồn file/broker có thể tạm dừng an toàn |
-| **Pause poll / giảm prefetch** | Giảm tốc đọc dữ liệu vào RAM | Connector hỗ trợ điều tiết nhưng vẫn phải duy trì lease/heartbeat |
-| **Reject với tín hiệu retry** | Không nhận thêm request; upstream biết cần gửi lại | API có hợp đồng retry, không xác nhận giả |
-| **Durable queue / spill** | Đưa backlog sang disk/object store/broker | Cần giữ dữ liệu khi burst dài; phải có quota/retention |
-| **Drop/sampling** | Bỏ bớt record theo chính sách | Chỉ với telemetry được phép mất mẫu, không áp vào tiền/giao dịch |
-| **Autoscale/scale sink** | Tăng năng lực tiêu thụ | Khi hạ tầng, state partition và nguồn cho phép |
+| **Block producer** | Producer waits until capacity returns | File/broker sources that can safely pause |
+| **Pause poll / reduce prefetch** | Slows data reading into RAM | Connector supports throttling while keeping leases/heartbeats |
+| **Reject with retry signal** | Refuses new work; upstream retries | APIs with retry contracts, zero fake ACKs |
+| **Durable queue / spill** | Moves backlog to disk/object store/broker | Must retain data across long bursts; needs quotas/retention |
+| **Drop / sampling** | Drops records per policy | Telemetry tolerating sampling only, never money/transactions |
+| **Autoscale / scale sink** | Increases consumption capacity | When infra, state partitions, and sources allow |
 
-**Không dùng hàng đợi không giới hạn làm phương án xử lý quá tải.** Trong JVM, điều đó có thể dẫn đến GC kéo dài hoặc `OutOfMemoryError`, khiến tất cả công đoạn và checkpoint cùng thất bại.
+**Never use unbounded queues as an overload strategy.** In the JVM, that leads to long GC pauses or `OutOfMemoryError`, failing all stages and checkpoints together.
 
-### Rate limit và concurrency limit khác nhau
+### Rate Limits and Concurrency Limits Differ
 
-Một API có quota 600 request/phút không thể được bảo vệ chỉ bằng semaphore 10 request đồng thời: nếu mỗi request rất nhanh, tổng request/s vẫn có thể vượt quota. Cần:
+An API with a 600 requests/minute quota cannot be protected solely by a 10-concurrent-request semaphore: if calls return fast, requests/second still blow past the quota. Combine:
 
-- **Concurrency limiter** cho số request đang thực hiện;
-- **Rate limiter/token bucket** cho số request khởi tạo theo thời gian;
-- **Bounded queue/byte budget** cho số request/payload đang chờ;
-- **Timeout/retry budget** để tránh storm khi đích trả 429/503.
+- **Concurrency limiter** for active requests;
+- **Rate limiter / token bucket** for initiation rate over time;
+- **Bounded queue / byte budget** for pending requests/payloads;
+- **Timeout / retry budget** to prevent storms on 429/503 responses.
 
-Đo connection pool wait, API throttling, sink commit latency và số request retry để biết bottleneck thật, không chỉ CPU của producer.
+Measure connection pool waits, API throttling, sink commit latency, and retry counts to find the true bottleneck, not just producer CPU.
 
-## 12. Buffer trong batch, streaming và phân tán
+## 12. Buffers in Batch, Streaming, and Distributed Pipelines
 
-### 12.1. Batch hữu hạn
+### 12.1. Finite Batch
 
-Batch có điểm kết thúc và có thể chia nguồn thành các chunk:
+Batches have an end and split sources into chunks:
 
 ```text
 Chunk 1 -> parse -> normalize -> partial aggregate -> commit
@@ -643,245 +643,245 @@ Chunk 2 -> parse -> normalize -> partial aggregate -> commit
 Chunk 3 -> ...
 ```
 
-- Dùng chunk theo **số byte hoặc số record**, tránh một file lớn chiếm hết heap.
-- Nếu mỗi chunk là đơn vị retry, cần ID, fingerprint nguồn, logic version và kết quả được commit an toàn.
-- Khi cuối file còn ít record, **flush phần batch chưa đầy**; không để chúng bị mắc kẹt vì chưa đạt ngưỡng.
-- Nếu có xử lý song song, giới hạn số chunk/task outstanding bằng ngân sách byte, không submit cả triệu chunk vào executor.
-- Merge partial aggregate **mỗi committed chunk đúng một lần**; nếu source trùng xuyên chunk thì cần dedup theo hợp đồng.
+- Size chunks by **bytes or record count** so large files never blow heap.
+- If each chunk is a retry unit, assign IDs, source fingerprints, logic versions, and safely committed outputs.
+- At end-of-file, **flush partial batches**; never leave trailing records stuck below thresholds.
+- When parallelizing, bound outstanding chunks/tasks via byte budgets instead of dumping a million chunks into an executor.
+- Merge partial aggregates **once per committed chunk**; if sources duplicate across chunks, dedup per contract.
 
-Một batch có thể cho phép buffer lớn hơn vì không có SLA per-event vài chục mili-giây, nhưng vẫn cần kiểm soát checkpoint, RAM và thời gian chạy lại khi lỗi. Không nên chỉ tối đa hóa throughput mà khiến một job bị kill phải xử lý lại cả ngày.
+Batches often allow larger buffers without tens-of-milliseconds per-event SLAs, yet still need checkpoint, RAM, and failure-rerun bounds. Don't tune solely for throughput if a killed job forces re-running an entire day of work.
 
-### 12.2. Streaming liên tục
+### 12.2. Continuous Streaming
 
-Streaming không có end-of-input tự nhiên. Queue có thể tăng không giới hạn nếu upstream duy trì tốc độ cao hơn sink. Cần:
+Streaming has no natural end-of-input. Queues grow endlessly if upstream stays faster than the sink. You must:
 
-- Giới hạn input prefetch, số message unacked và request in flight.
-- Gắn buffer với backpressure tới source/connector.
-- Theo dõi **event-time watermark lag** và **processing lag**, không đồng nhất chúng với queue size.
-- Giữ state cửa sổ/join/CEP theo watermark/TTL và allowed lateness; đừng dọn sớm state hợp lệ để nhường RAM cho queue.
-- Checkpoint trạng thái, vị trí nguồn và tiến độ sink đủ để khôi phục; queue RAM có thể mất khi crash và nguồn phải replay được.
+- Bound input prefetch, unACKed messages, and in-flight requests.
+- Tie buffers to source/connector backpressure.
+- Monitor **event-time watermark lag** and **processing lag** without conflating them with queue size.
+- Retain window/join/CEP state per watermarks/TTLs and allowed lateness; never evict valid state early just to make room for queues.
+- Checkpoint state, source offsets, and sink progress enough to recover; RAM queues vanish on crashes and sources must replay.
 
-Một watermark chậm có thể khiến state mở nhiều cửa sổ. Khi đó tổng bộ nhớ dùng không chỉ là queue: **queue + keyed state + timer + snapshot copy** đều cần ngân sách. Giảm queue size có thể làm backpressure xuất hiện sớm hơn, giúp tránh tình trạng state và queue cùng phình quá mức.
+A stalled watermark keeps many windows open. Total memory isn't just queues: **queues + keyed state + timers + snapshot copies** all share the budget. Shrinking queue size triggers backpressure earlier, helping prevent state and queues from ballooning together.
 
-### 12.3. Xử lý phân tán
+### 12.3. Distributed Processing
 
-Nếu có 8 worker, mỗi worker cho phép 64 MiB buffer:
+With 8 workers each allowed a 64 MiB buffer:
 
 ```text
-Tổng byte buffer theo cấu hình:
+Total configured buffer bytes:
   8 × 64 MiB = 512 MiB
 ```
 
-Nhưng khi autoscale lên 32 worker:
+Autoscaling to 32 workers:
 
 ```text
 32 × 64 MiB = 2 GiB
 ```
 
-Tổng yêu cầu đến database/sink cũng tăng. Mỗi worker “chưa đầy queue” **không đảm bảo** hệ thống đích còn khả năng nhận. Cần ngân sách cấp cụm cho RAM, connection/QPS và output throughput.
+Total load hitting the database/sink scales up too. Each worker having “non-full queues” **does not guarantee** the target can handle more traffic. Set cluster-wide budgets for RAM, connections/QPS, and output throughput.
 
-Đối với keyed stream, một key nóng có thể khiến chỉ một worker đầy buffer, trong khi các worker khác rảnh. Tăng tổng số queue slot không giải quyết được hot key nếu không có thay đổi partitioning hoặc thuật toán partial aggregation giữ đúng ngữ nghĩa. Giám sát p99 queue depth và state theo partition, không chỉ số trung bình toàn cụm.
+In keyed streams, one hot key can fill one worker's buffer while others stay idle. Adding global queue slots won't fix hot keys without changing partitioning or using semantically valid partial aggregation. Monitor p99 queue depth and state per partition, not cluster averages alone.
 
-## 13. Bộ đệm và tính đúng nghiệp vụ
+## 13. Buffers and Business Correctness
 
-Bộ đệm không được làm thay đổi ý nghĩa của các bước xử lý:
+Buffers must never alter processing semantics:
 
-| Công đoạn | Vấn đề khi điều tiết/buffering |
+| Stage | Buffering / Regulation Concern |
 |---|---|
-| Chuẩn hóa, lọc thuần | Có thể batch/parallel nếu input và logic version cố định |
-| Dedup | Retry hoặc buffer nhiều partition có thể đưa cùng ID đến nhiều lần; cần dedup state/idempotency |
-| Join | Cặp đến ở hai queue khác nhau; cần giữ state theo khóa và thời gian, không bỏ vì một queue đầy |
-| GroupBy/SUM | Có thể partial aggregate nhưng mỗi record hợp lệ chỉ đóng góp một lần |
-| AVG | Phải merge `sum` và `count`, không lấy trung bình các AVG batch |
-| COUNT(DISTINCT) | Không cộng distinct của hai batch có trùng ID |
-| FIRST/LAST, CEP | Thứ tự hoàn thành batch khác thứ tự event time; cần sequencing |
-| Window | Late event, watermark, timer và update/retraction không tự sửa nhờ buffer |
-| Sink | Sau timeout có thể đã ghi; retry phải idempotent hoặc có transaction |
+| Pure normalize/filter | Safe to batch/parallelize if input and logic versions are pinned |
+| Dedup | Retries or multi-partition buffers can re-deliver IDs; requires dedup state/idempotency |
+| Join | Matching pairs arrive in separate queues; keep keyed/timed state without dropping on full queue |
+| GroupBy / SUM | Can partial aggregate, yet each valid record contributes exactly once |
+| AVG | Merge `sum` and `count`; never average batch averages |
+| COUNT(DISTINCT) | Never sum distinct counts across batches with overlapping IDs |
+| FIRST/LAST, CEP | Batch completion order differs from event time; needs sequencing |
+| Window | Late events, watermarks, timers, and updates/retractions aren't fixed by buffers |
+| Sink | Post-timeout writes may have committed; retries must be idempotent or transactional |
 
-Một producer trả permit ngay khi `queue.take()` thành công nhưng consumer chưa ghi sink xong có thể tiếp tục tạo thêm record; nếu buffer downstream không bị giới hạn, số payload vẫn tăng. Tốt hơn là định nghĩa **ranh giới “outstanding” từ lúc tạo record đến lúc được xác nhận** và giới hạn phù hợp với hợp đồng.
+A producer releasing permits right on `queue.take()` before the consumer writes the sink can keep allocating records; if downstream buffers aren't bounded, total payloads keep climbing. Define the **“outstanding” boundary from record creation to confirmation** and bound it per contract.
 
-### Tránh xác nhận nguồn quá sớm
+### Avoid Premature Source ACKs
 
-Đối với message broker, không được ack/commit offset chỉ vì đã đưa message vào một queue RAM. Nếu tiến trình crash, queue biến mất nhưng nguồn có thể tin rằng message đã được xử lý. Thời điểm ack phải theo bảo đảm xử lý nguồn–state–sink, hoặc dữ liệu phải được ghi bền vững vào tầng trung gian trước.
+With message brokers, never ACK/commit offsets merely upon putting messages into a RAM queue. On process crash, the queue disappears while the source believes records were handled. Align ACK timing with source–state–sink guarantees, or persist durably to an intermediate tier first.
 
-## 14. Sizing theo cả số record, byte, latency và burst
+## 14. Sizing Simultaneously by Records, Bytes, Latency, and Bursts
 
-Một cách chọn ứng viên ban đầu:
+Initial candidate sizing approach:
 
 ```text
 N_memory = floor(M_buffer / estimatedBytesPerRecord)
 N_latency ≈ drainRate × queueWaitBudget
-N_target = trần task/connection mà đích chấp nhận
+N_target = max tasks/connections accepted by target
 
 N_candidate <= min(N_memory, N_latency, N_targetOrPolicy)
 ```
 
-Đây là **bản đồ quyết định sơ bộ**. `N_target` thường là giới hạn **request in flight**, không thể luôn so trực tiếp với số **record đang queue**, nhất là khi mỗi request mang một batch nhiều record. Cần quy đổi về cùng loại đơn vị trước khi lấy `min`.
+This is a **rough decision map**. `N_target` usually limits **in-flight requests**, which is not directly comparable to **queued records** when each request carries a multi-record batch. Convert to matching units before taking `min`.
 
-### Ví dụ tổng hợp
+### Combined Example
 
-Giả sử:
+Suppose:
 
-| Thông số | Giá trị |
+| Parameter | Value |
 |---|---:|
 | Queue RAM budget | 128 MiB |
-| Record trung bình | 6 KiB |
-| Record ở kích thước cao dùng để thử | 24 KiB |
-| Sink commit ổn định | 2.000 record/s |
-| Queue wait budget (ước lượng) | 80 ms |
-| Số record theo RAM trung bình | Khoảng 21.845 |
-| Số record theo RAM 24 KiB | Khoảng 5.461 |
-| Số record tương ứng 80 ms công việc | Khoảng 160 |
+| Average record | 6 KiB |
+| High-percentile test record size | 24 KiB |
+| Steady sink commit rate | 2,000 records/s |
+| Queue wait budget (estimated) | 80 ms |
+| Records by avg RAM | ~21,845 |
+| Records by 24 KiB RAM | ~5,461 |
+| Records matching 80 ms of work | ~160 |
 
-**Ứng viên để thử tải là một buffer nhỏ quanh 160 record**, kết hợp giới hạn byte và flush timeout phù hợp, **không** mặc định lấy 5.461 hoặc 21.845 chỉ vì đủ RAM. Tiếp theo, đo p95/p99 queue wait, số batch và độ trễ ghi thực tế. Nếu burst thường vượt 160 record, phải có backpressure/durable backlog; tăng queue chỉ được cân nhắc khi SLA/latency budget cho phép.
+**The load-test candidate is a small buffer around 160 records**, paired with byte limits and flush timeouts — **not** blindly picking 5,461 or 21,845 just because RAM fits. Next, measure p95/p99 queue wait, batch counts, and actual write latency. If bursts routinely exceed 160 records, use backpressure / durable backlogs; enlarge queues only if SLA/latency budgets allow.
 
-### Không có công thức cố định cho mọi hệ
+### No Single Formula Fits Every System
 
-Khi sink service time thay đổi theo batch size hoặc concurrency, `μ_out` không phải hằng số. Việc tăng batch size từ 100 lên 500 có thể làm throughput tốt hơn nhưng p99 commit tăng, hoặc gây DB transaction lock. Đo dưới đúng phân bố workload, pool, retry và giới hạn production mới xác định được điểm cân bằng.
+When sink service time varies with batch size or concurrency, `μ_out` is not constant. Raising batch size from 100 to 500 might boost throughput yet worsen p99 commit latency or trigger DB transaction locks. Only testing under real workload distributions, pools, retries, and production limits finds the right balance.
 
-## 15. Kế hoạch thử nghiệm thực tế
+## 15. Practical Test Plan
 
-### 15.1. Tạo workload đại diện
+### 15.1. Build Representative Workloads
 
-Tối thiểu gồm:
+Minimum test suite:
 
-1. **Tải ổn định dưới công suất sink:** queue phải không tăng liên tục.
-2. **Burst ngắn:** xác nhận buffer hấp thụ tới mức nào, backpressure kích hoạt đúng.
-3. **Burst kéo dài hơn sức chứa:** hệ thống chặn/giảm tải hoặc đưa sang durable backlog, không OOM.
-4. **Payload lệch kích thước:** gồm record gần trần và record vượt trần; không dựa vào trung bình.
-5. **Lưu lượng thấp:** batch phải flush khi hết max wait, không chờ đủ số record.
-6. **Sink chậm/thất bại:** timeout, retry và dọn resource không gây mất/hồi sinh record.
-7. **Nhiều partition và hot key:** queue bị skew, watermark lag và state không được bỏ sớm.
-8. **Crash/restart:** dữ liệu đã ack được lưu/commit theo hợp đồng; dữ liệu chưa ack có thể replay.
+1. **Steady load below sink capacity:** queue must not grow continuously.
+2. **Short burst:** verify absorption limits and clean backpressure activation.
+3. **Burst longer than capacity:** system blocks/throttles or spills to durable backlog without OOM.
+4. **Skewed payload sizes:** include near-limit and over-limit records; never test averages only.
+5. **Low traffic:** batches flush on max wait without stalling for full count.
+6. **Slow/failing sink:** timeouts, retries, and resource cleanup cause zero lost or resurrected records.
+7. **Multiple partitions and hot keys:** skewed queues, watermark lag, and state must not be prematurely evicted.
+8. **Crash/restart:** ACKed data is safely stored/committed per contract; unACKed data replays cleanly.
 
-### 15.2. Ma trận thử cấu hình
+### 15.2. Configuration Test Matrix
 
-| Cấu hình | Queue records | Byte budget | Batch records | Max wait |
+| Config | Queue Records | Byte Budget | Batch Records | Max Wait |
 |---|---:|---:|---:|---:|
-| A — độ trễ thấp | 64 | 8 MiB | 50 | 20 ms |
-| B — cân bằng | 160 | 16 MiB | 200 | 40 ms |
-| C — ưu tiên throughput | 512 | 32 MiB | 500 | 100 ms |
-| D — thử burst có kiểm soát | 1.024 | 64 MiB | 500 | 40 ms |
+| A — low latency | 64 | 8 MiB | 50 | 20 ms |
+| B — balanced | 160 | 16 MiB | 200 | 40 ms |
+| C — throughput-oriented | 512 | 32 MiB | 500 | 100 ms |
+| D — controlled burst test | 1,024 | 64 MiB | 500 | 40 ms |
 
-Các con số trên **chỉ là phương án thử**. Không có bảo đảm rằng A luôn thấp latency hơn B khi overhead ghi mỗi batch quá lớn; cũng không có bảo đảm D có throughput tốt nhất. Nếu batch size lớn hơn queue capacity, vẫn có thể gom đủ batch theo dòng producer/consumer chạy đồng thời, nhưng cách điều phối phải cho phép; trong nhiều kiến trúc nên đặt batch size phù hợp số phần tử/outstanding thực tế.
+These numbers **are only test candidates**. A is not guaranteed to beat B in latency if per-batch write overhead is high; D is not guaranteed to have highest throughput. Even if batch size exceeds queue capacity, concurrent producer/consumer streaming can fill batches if orchestration permits; in many designs, align batch size with actual queued/outstanding counts.
 
-### 15.3. Điều kiện chọn cấu hình
+### 15.3. Selection Criteria
 
-Không chỉ chọn cấu hình có record/s lớn nhất. Một tiêu chí đủ tốt có thể là:
+Do not just pick the config with highest records/s. Good acceptance criteria verify:
 
-- `p99_end_to_end_latency` không vượt SLA;
-- `p99_queue_wait` nằm trong ngân sách được phân;
-- `process_rss`, heap và GC còn headroom;
-- Sink không vượt connection/rate/transaction quota;
-- Không có backlog tăng kéo dài ở tải mục tiêu;
-- Khi sink lỗi, hệ thống phát tín hiệu backpressure/từ chối đúng;
-- Số lượng và tổng dữ liệu cuối đối soát chính xác với nguồn.
+- `p99_end_to_end_latency` stays within SLA;
+- `p99_queue_wait` fits its allocated budget;
+- `process_rss`, heap, and GC retain headroom;
+- Sink stays within connection/rate/transaction quotas;
+- No persistent backlog growth at target load;
+- On sink errors, backpressure/rejection signals fire cleanly;
+- Final record counts and totals reconcile exactly with the source.
 
-Phải thử trong giai đoạn đủ dài để thấy GC, leak, watermark stall và tải biến động. Một lần đo vài giây với bộ dữ liệu nhỏ có thể không phản ánh khi chạy cả ngày.
+Test long enough to expose GC, leaks, watermark stalls, and load fluctuations. A few-second micro-run on tiny datasets rarely reflects full-day production behavior.
 
-## 16. Các metric quan trọng
+## 16. Essential Metrics
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question Answered |
 |---|---|
-| `queue_depth_records` | Có bao nhiêu phần tử đang chờ? |
-| `queue_bytes` | Byte payload đang chờ có tăng bất thường? |
-| `outstanding_bytes` | Tính cả payload đang chạy và batch chưa commit? |
-| `queue_wait_p95/p99` | Buffer tiêu thụ bao nhiêu SLA? |
-| `oldest_queue_item_age` | Có item bị kẹt lâu do head-of-line? |
-| `input_records_per_second` | Tốc độ nguồn tại các đợt burst |
-| `sink_committed_records_per_second` | Công suất thực của đích |
-| `batch_records_p50/p99` / `batch_bytes` | Batch có thường quá nhỏ/lớn? |
-| `batch_fill_timeout_count` | Bao nhiêu batch flush vì deadline? |
-| `producer_block_time` | Backpressure đang ảnh hưởng nguồn bao lâu? |
-| `pool_wait` / `sink_latency_p99` | Sink đang nghẽn ở đâu? |
-| `retry_rate` / `timeout_rate` | Có retry storm hoặc lỗi dây chuyền? |
-| `heap_used` / `rss` / `gc_pause` | Có nguy cơ cạn RAM? |
-| `watermark_lag` / `open_windows` | Buffer/backpressure có giữ state streaming? |
-| `checkpoint_duration` / `restore_duration` | State và backlog ảnh hưởng khôi phục ra sao? |
-| `reconciliation_diff` | Có mất, trùng hoặc nhân bản record? |
+| `queue_depth_records` | How many items are waiting? |
+| `queue_bytes` | Are queued payload bytes growing abnormally? |
+| `outstanding_bytes` | Includes executing payloads and uncommitted batches? |
+| `queue_wait_p95/p99` | How much SLA is the buffer consuming? |
+| `oldest_queue_item_age` | Is an item stuck due to head-of-line blocking? |
+| `input_records_per_second` | Source speed during bursts |
+| `sink_committed_records_per_second` | Actual downstream capacity |
+| `batch_records_p50/p99` / `batch_bytes` | Are batches too small or too large? |
+| `batch_fill_timeout_count` | How many batches flushed due to deadline? |
+| `producer_block_time` | How long is backpressure throttling the source? |
+| `pool_wait` / `sink_latency_p99` | Where is the sink bottlenecking? |
+| `retry_rate` / `timeout_rate` | Are retry storms or cascading errors occurring? |
+| `heap_used` / `rss` / `gc_pause` | Is RAM near exhaustion? |
+| `watermark_lag` / `open_windows` | Are buffers/backpressure holding streaming state? |
+| `checkpoint_duration` / `restore_duration` | How do state and backlog affect recovery? |
+| `reconciliation_diff` | Are records lost, duplicated, or over-multiplied? |
 
-Khi đo queue wait, nên ghi timestamp ở đúng thời điểm **được nhận vào queue**. Không lấy event time của dữ liệu làm thời gian enqueue: một giao dịch xảy ra hôm qua nhưng mới được ingest hôm nay không có nghĩa nó đã chờ một ngày **trong queue Java**. Event-time lag và queue-wait là hai metric khác nhau.
+When measuring queue wait, timestamp right when items are **admitted into the queue**. Never use the data's event time as enqueue time: a transaction from yesterday ingested today has not waited a day **inside the Java queue**. Event-time lag and queue wait are distinct metrics.
 
-**Tránh cardinality quá cao**: không dùng từng `eventId`, `customerId` hoặc payload size duy nhất làm nhãn metric. Dùng histogram/bucket và audit log khi cần truy vết một ID.
+**Avoid high cardinality:** never put individual `eventId`, `customerId`, or unique payload sizes into metric labels. Use histograms/buckets and audit logs when tracing specific IDs.
 
-## 17. Sai lầm thường gặp
+## 17. Common Mistakes
 
-1. **Coi số phần tử là số byte.** Một queue 1.000 record có thể từ vài MiB đến hàng GiB.
-2. **Dùng kích thước trung bình làm trần RAM.** Burst gồm nhiều payload lớn vượt ngân sách.
-3. **Dành hết heap cho queue.** Quên state, batch, request in flight, GC và checkpoint.
-4. **Trả permit ngay khi dequeue.** Batch và sink vẫn giữ payload, tổng outstanding vượt budget.
-5. **Tăng buffer để chữa tình trạng sink luôn chậm hơn nguồn.** Chỉ trì hoãn thời điểm đầy.
-6. **Áp định luật Little cho hàng đợi đang tăng vô hạn.** Quan hệ trạng thái ổn định không phải công thức giải quyết overload.
-7. **Chọn queue theo RAM mà quên SLA.** Đủ bộ nhớ nhưng record chờ nhiều giây.
-8. **Cam kết p99 từ phép tính `N/μ` trung bình.** Bỏ biến động service, retry và head-of-line blocking.
-9. **Chỉ flush batch khi đủ kích thước.** Record cuối/ít lưu lượng chờ vô hạn.
-10. **Chỉ flush theo thời gian, không giới hạn byte.** Một batch vài record khổng lồ vượt request/heap limit.
-11. **Dùng queue không giới hạn giữa các stage.** Backpressure bị vô hiệu hóa và GC/OOM.
-12. **Chỉ giới hạn request concurrency mà bỏ rate limit.** Có thể vẫn vượt quota API.
-13. **Ack message khi mới enqueue vào RAM.** Crash làm mất message đã được xác nhận nhưng chưa xử lý.
-14. **Bỏ bản ghi khi queue đầy mà không có hợp đồng mất dữ liệu.** Làm sai tổng hợp, đối soát.
-15. **Không tính tổng budget khi autoscale.** Nhiều instance đồng thời làm quá tải sink.
-16. **Xóa keyed state để nhường chỗ cho queue.** Join/dedup/window mất dữ liệu còn hiệu lực.
-17. **Không phân biệt burst với bottleneck dài hạn.** Chọn buffer quá lớn nhưng không cải thiện công suất.
-18. **Chỉ kiểm tra throughput, không so kết quả final.** Retry/overflow/late event làm sai dữ liệu dù hệ thống “nhanh”.
+1. **Treating item counts as bytes.** A 1,000-record queue can range from MiB to GiB.
+2. **Using average size as a RAM ceiling.** Bursts of large payloads blow budgets.
+3. **Allocating all heap to queues.** Forgetting state, batches, in-flight requests, GC, and checkpoints.
+4. **Releasing permits immediately on dequeue.** Batches and sinks still retain payloads, breaking outstanding budgets.
+5. **Enlarging buffers to fix a sink persistently slower than the source.** Only delays hitting full.
+6. **Applying Little's Law to unboundedly growing queues.** Steady-state equations do not solve overload.
+7. **Sizing queues by RAM while ignoring SLAs.** Enough memory, yet records wait seconds.
+8. **Promising p99 from average `N/μ`.** Ignores service variance, retries, and head-of-line blocking.
+9. **Flushing batches only when full.** Tail records / low traffic wait indefinitely.
+10. **Flushing only by time without byte limits.** A batch of huge records breaks request/heap caps.
+11. **Using unbounded queues between stages.** Disables backpressure and invites GC/OOM.
+12. **Limiting request concurrency without rate limits.** Can still breach API quotas.
+13. **ACKing messages upon RAM enqueue.** Crashes lose acknowledged yet unprocessed records.
+14. **Dropping records on full queues without a loss contract.** Corrupts aggregations and reconciliation.
+15. **Forgetting total budgets when autoscaling.** Multiple instances overload the sink together.
+16. **Evicting keyed state to make room for queues.** Joins/dedup/windows lose live data.
+17. **Confusing bursts with long-term bottlenecks.** Building oversized buffers without fixing capacity.
+18. **Testing throughput without checking final outputs.** Retries/overflows/late events corrupt data even in “fast” runs.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Bộ nhớ.** Một pipeline dành 96 MiB cho queue, mỗi payload trung bình 3 KiB nhưng đôi lúc 48 KiB. Tính số record tương ứng theo hai giả định và giải thích vì sao cần byte budget cứng.
+**Exercise 1 — Memory.** A pipeline allocates 96 MiB for queues; payloads average 3 KiB but occasionally reach 48 KiB. Compute record counts under both assumptions and explain why a strict byte budget is necessary.
 
-**Bài 2 — Ngân sách độ trễ.** SLA end-to-end 300 ms. Parse/normalize cần 40 ms, join trung bình 60 ms, sink 80 ms. Ngân sách queue còn bao nhiêu? Nếu sink xử lý 1.500 record/s, có thể bắt đầu thử queue khoảng bao nhiêu record theo công suất trung bình? Vì sao không phải bảo đảm p99?
+**Exercise 2 — Latency Budget.** End-to-end SLA is 300 ms. Parse/normalize takes 40 ms, join averages 60 ms, sink takes 80 ms. How much queue budget remains? If the sink processes 1,500 records/s, roughly how many records make a starting queue candidate based on average throughput? Why is this no p99 guarantee?
 
-**Bài 3 — Burst.** Nguồn 3.500 event/s, sink 2.800 event/s trong năm giây. Có bao nhiêu event backlog tăng theo mô hình tốc độ cố định? Buffer 1.000 record đầy sau bao lâu khi ban đầu rỗng?
+**Exercise 3 — Burst.** Source emits 3,500 events/s against a 2,800 events/s sink for five seconds. By how many events does backlog grow in a constant-rate model? How long until an initially empty 1,000-record buffer fills?
 
-**Bài 4 — Sink dừng.** Nguồn 800 event/s, sink ngừng trong hai giây, buffer còn 1.200 slot. Có đủ không? Nếu không, chính sách nào giúp giữ dữ liệu mà không OOM?
+**Exercise 4 — Sink Pause.** Source emits 800 events/s, sink pauses for two seconds, buffer has 1,200 free slots. Is it enough? If not, which policy retains data without OOM?
 
-**Bài 5 — Microbatch.** `maxBatchRecords=200`, `maxBatchWait=50 ms`, nguồn đều 20 event/s. Vì sao sẽ hiếm khi đủ 200 record trong một lần flush? Thiết kế cách flush phần cuối khi nguồn kết thúc.
+**Exercise 5 — Microbatch.** `maxBatchRecords=200`, `maxBatchWait=50 ms`, steady source at 20 events/s. Why will a flush rarely reach 200 records? Design end-of-source flushing.
 
-**Bài 6 — Java.** Trong `BoundedBufferDemo`, tăng kích thước payload của một record lên 5.000 byte. Chương trình phản ứng thế nào? Đề xuất phương án đọc streaming theo chunk cho payload lớn hợp lệ.
+**Exercise 6 — Java.** In `BoundedBufferDemo`, increase one record's payload size to 5,000 bytes. How does the program respond? Propose a chunked streaming approach for valid oversized payloads.
 
-**Bài 7 — Byte vs record.** Một queue còn 100 slot nhưng chỉ còn 8 KiB byte permits. Hai record tiếp theo có payload 6 KiB và 4 KiB. Nếu record 6 KiB chiếm budget trước, điều gì xảy ra với record 4 KiB? Nêu vai trò của fairness, thứ tự lấy permit và backpressure.
+**Exercise 7 — Bytes vs. Records.** A queue has 100 free slots yet only 8 KiB of byte permits left. The next two records carry 6 KiB and 4 KiB payloads. If the 6 KiB record acquires budget first, what happens to the 4 KiB record? Explain fairness, permit acquisition order, and backpressure.
 
-**Bài 8 — Permit lifetime.** Consumer lấy ba record 1 KiB ra khỏi queue, đang chờ database commit. Vì sao không nên trả ba KiB permit ngay sau `take()` nếu mục tiêu là giới hạn byte chưa hoàn tất?
+**Exercise 8 — Permit Lifetime.** A consumer takes three 1 KiB records from the queue while awaiting database commit. Why should you not release those three KiB of permits right after `take()` if bounding unfinished bytes?
 
-**Bài 9 — Đa tầng.** Một pipeline có input queue 32 MiB, enrichment queue 64 MiB, batch buffer 16 MiB và serialization có thể tạo thêm một bản sao 16 MiB. Tính ngân sách tối thiểu theo giả định các vùng cùng đầy và nêu các overhead chưa tính.
+**Exercise 9 — Multi-Tier.** A pipeline has a 32 MiB input queue, 64 MiB enrichment queue, 16 MiB batch buffer, and serialization can allocate an extra 16 MiB copy. Compute the minimum budget assuming all regions fill simultaneously and list uncounted overheads.
 
-**Bài 10 — Little.** Tốc độ ổn định 2.000 event/s, trung bình 150 event đang chờ queue. Ước lượng thời gian chờ trung bình. Vì sao không suy ngay ra p99?
+**Exercise 10 — Little's Law.** Steady rate is 2,000 events/s with an average of 150 waiting in the queue. Estimate average wait time. Why cannot p99 be inferred directly?
 
-**Bài 11 — Streaming.** Một partition bị chậm làm watermark đứng yên, state của cửa sổ tăng. Vì sao giảm queue không đồng nghĩa có thể xóa state? Nêu metric cần quan sát và hướng điều tiết.
+**Exercise 11 — Streaming.** One slow partition stalls watermarks, growing window state. Why does shrinking queues not authorize deleting state? List metrics to watch and how to throttle.
 
-**Bài 12 — Nhiều instance.** Có 10 worker mỗi worker 64 MiB queue, autoscale lên 25 worker. Tổng budget queue thay đổi ra sao? Nếu sink vẫn chỉ nhận 2.000 event/s, scale worker có chắc cải thiện độ trễ không?
+**Exercise 12 — Multi-Instance.** 10 workers each have a 64 MiB queue, then autoscale to 25 workers. How does the total queue budget change? If the sink still takes only 2,000 events/s, will scaling workers reliably improve latency?
 
-**Bài 13 — Tính đúng.** Sink đã ghi 100 record nhưng client timeout trước khi xác nhận. Nếu cả batch được gửi lại, điều gì có thể xảy ra? Thiết kế idempotency key/transaction/checkpoint để retry an toàn.
+**Exercise 13 — Correctness.** The sink writes 100 records, then the client times out before receiving confirmation. If the whole batch resends, what can happen? Design idempotency keys/transactions/checkpoints for safe retries.
 
-**Bài 14 — Thử tải.** Xây dựng ma trận 4 cấu hình queue size/batch size/flush timeout; chọn metric để kết luận cấu hình tối ưu dưới SLA p99 250 ms và heap budget 256 MiB.
+**Exercise 14 — Load Test.** Build a 4-config matrix of queue size / batch size / flush timeout; select metrics to pick the optimal config under a 250 ms p99 SLA and 256 MiB heap budget.
 
-**Bài 15 — Dedup xuyên stage.** Nguồn có cùng `eventId` ở hai partition. Hai queue riêng được xả theo thứ tự khác nhau. Tại sao việc mỗi queue giới hạn byte không bảo đảm dedup chính xác? Nêu state/partitioning cần thiết.
+**Exercise 15 — Cross-Stage Dedup.** A source sends the same `eventId` across two partitions. Two separate queues drain in different orders. Why do per-queue byte bounds not ensure accurate dedup? Specify required state/partitioning.
 
-**Bài 16 — Ưu tiên và fairness.** Cùng một queue chứa thanh toán cần xác nhận trong 100 ms và báo cáo telemetry có SLA 5 giây. Thiết kế hàng đợi riêng hoặc scheduler để không làm mất thứ tự bắt buộc theo ID và không khiến nhóm telemetry bị đói hoàn toàn.
+**Exercise 16 — Priority and Fairness.** One queue holds payments needing 100 ms confirmation and telemetry reports with a 5-second SLA. Design separate queues or a scheduler that preserves mandatory per-ID ordering while preventing total telemetry starvation.
 
-### Gợi ý bài 2 và bài 3
+### Hints for Exercises 2 and 3
 
-Với bài 2:
+For Exercise 2:
 
 ```text
 Queue budget = 300 - 40 - 60 - 80 = 120 ms
-1.500 record/s × 0,120 s ≈ 180 record
+1,500 records/s × 0.120 s ≈ 180 records
 ```
 
-`180` là ứng viên sơ bộ. Phải đo p95/p99 thực tế và có headroom; nếu 60/80 ms là thời gian trung bình trong khi SLA là p99, phép trừ ấy **không** tạo một ngân sách p99 chính xác.
+`180` is a preliminary candidate. Measure actual p95/p99 and reserve headroom; if 60/80 ms are averages while SLA is p99, subtracting averages **does not** yield an exact p99 budget.
 
-Với bài 3:
+For Exercise 3:
 
 ```text
-Chênh lệch = 3.500 - 2.800 = 700 event/s
-Backlog sau 5 s = 700 × 5 = 3.500 event
-Buffer 1.000 record đầy sau ≈ 1.000/700 = 1,43 s
+Mismatch = 3,500 - 2,800 = 700 events/s
+Backlog after 5 s = 700 × 5 = 3,500 events
+1,000-record buffer fills in ≈ 1,000/700 = 1.43 s
 ```
 
-Nếu upstream có backpressure, tốc độ nhận hiệu dụng có thể giảm trước thời điểm trên. Khi queue đầy, cần điều tiết thay vì tiếp tục đặt dữ liệu vào RAM không giới hạn.
+If upstream has backpressure, effective intake rate may drop before then. Once full, throttle rather than allocating RAM unboundedly.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Bộ đệm tốt là bộ đệm bảo vệ đồng thời độ trễ và bộ nhớ, không chỉ có nhiều slot.** Hãy đo byte record (kể cả phần đuôi lớn), state và payload đang xử lý; dành một ngân sách RAM có dự phòng; ước lượng mức chờ theo throughput trong điều kiện ổn định và kiểm chứng bằng p95/p99 trên workload thực. Bộ đệm có thể hấp thụ burst nhưng **không tạo công suất mới** khi sink liên tục chậm hơn nguồn.
+**Good buffers protect both latency and memory simultaneously, rather than merely offering many slots.** Measure record bytes (including large tails), state, and in-flight payloads; carve out a RAM budget with headroom; estimate waits from steady throughput and verify via p95/p99 under real workloads. Buffers absorb bursts yet **create no new capacity** when the sink persistently lags behind the source.
 
-Trong module **DATA_PROCESSING**, nên giới hạn **cả số phần tử và byte outstanding**, lựa chọn batch theo **records/bytes/maxWait**, trả ngân sách sau khi payload được xử lý đúng và dùng backpressure tới nguồn khi downstream không đủ khả năng. Với batch phải flush phần cuối; với streaming cần giữ state/window và offset đúng hợp đồng; với phân tán phải tính quota toàn cụm và hot partition. Cuối cùng, kiểm chứng không chỉ throughput/RAM mà còn **tổng hợp, dedup, join, retry, checkpoint và kết quả đã commit** để bảo đảm pipeline vẫn đúng khi buffer đầy, sink chậm hoặc hệ thống phải khôi phục sau lỗi.
+In the **DATA_PROCESSING** module, bound **both item counts and outstanding bytes**, trigger batches by **records/bytes/maxWait**, release budgets only after payloads finish processing safely, and apply backpressure upstream when downstream lacks capacity. Flush trailing records in batches; preserve state/windows and offsets per contract in streaming; account for cluster-wide quotas and hot partitions when distributed. Finally, verify not only throughput/RAM but also **aggregations, dedup, joins, retries, checkpoints, and committed outputs** so the pipeline remains accurate when buffers fill, sinks slow, or failures trigger recovery.

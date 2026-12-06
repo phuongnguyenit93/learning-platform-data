@@ -1,22 +1,22 @@
-# Tùy biến source, destination và project theo tham số được kiểm soát
+# Customizing source, destination, and project with Controlled Parameters
 
-ApplicationSet có thể tạo nhiều Application dùng repository, path, revision, cluster, namespace hoặc AppProject khác nhau. Khả năng này hữu ích khi một chuẩn triển khai cần phục vụ nhiều nhóm và môi trường, nhưng các tham số ấy đồng thời quyết định phạm vi quyền của ứng dụng được sinh.
+ApplicationSet can create multiple Applications using different repositories, paths, revisions, clusters, namespaces, or AppProjects. This capability is useful when a deployment standard serves multiple teams and environments, yet those same parameters also determine the permission scope of the generated applications.
 
-Một biểu thức như `project: '{{.project}}'` chỉ thay giá trị. Nó không tự kiểm tra ai có quyền chọn project đó. Tương tự, một destination render đúng YAML chưa chứng minh đội được phép triển khai tới nơi đó.
+An expression like `project: '{{.project}}'` only substitutes a value. It does not automatically check who has permission to choose that project. Likewise, a destination that renders valid YAML does not prove the team is permitted to deploy there.
 
-Bài thuộc chương **ApplicationSet** của module **DEVOPS_ARGO_CD**, hướng dẫn thiết kế tham số có nguồn quản lý rõ ràng, giữ quan hệ giữa source/destination/project và kiểm chứng Application cuối cùng trong luồng GitOps.
+This lesson belongs to the **ApplicationSet** chapter of the **DEVOPS_ARGO_CD** module, guiding parameter design with clear management sources, preserving relationships among source/destination/project, and verifying final Applications in a GitOps workflow.
 
-## 1. Ba nhóm field cần kiểm soát cùng nhau
+## 1. Three Field Groups That Must Be Controlled Together
 
-Một Application có thể được mô tả bằng bộ lựa chọn:
+An Application can be described by a set of choices:
 
 ```text
 Project
-+ nguồn cấu hình và revision
-+ cluster/namespace đích
++ configuration source and revision
++ target cluster/namespace
 ```
 
-Ví dụ một bộ hợp lệ cho Red dev:
+Example of a valid tuple for Red dev:
 
 ```yaml
 project: red-dev
@@ -27,94 +27,94 @@ destinationServer: https://kubernetes.default.svc
 destinationNamespace: red-dev
 ```
 
-Các tên `sourceRepo`, `sourcePath` và `destinationServer` ở đây là tham số của thiết kế bài, không phải field tự động có sẵn từ mọi generator.
+The names `sourceRepo`, `sourcePath`, and `destinationServer` here are parameters designed for this lesson, not fields automatically provided by every generator.
 
-### Ý nghĩa của từng nhóm
+### Meaning of Each Group
 
-| Nhóm | Những lựa chọn thường gặp | Điều cần biết |
+| Group | Common choices | What to know |
 |---|---|---|
-| source | repoURL, path/chart, targetRevision, values/overlay | Nguồn nào được đọc và render? |
-| destination | server hoặc name, namespace | Resource sẽ được áp dụng vào đâu? |
-| project | Tên AppProject của Application | Những giới hạn và role nào được áp dụng? |
+| source | `repoURL`, `path`/`chart`, `targetRevision`, `values`/`overlay` | Which source is read and rendered? |
+| destination | `server` or `name`, `namespace` | Where will resources be applied? |
+| project | AppProject name for the Application | Which restrictions and roles apply? |
 
-Chỉ kiểm tra từng chuỗi thuộc một danh sách độc lập có thể chưa đủ. `red-dev` và `red-stage` đều là namespace hợp lệ trong hệ thống, nhưng ghép project dev với namespace stage có thể trái thiết kế.
+Checking each string against an independent list may not be enough. Both `red-dev` and `red-stage` are valid namespaces in the system, yet pairing the dev project with the stage namespace violates the design.
 
-### Kiểm soát một bộ quan hệ, không chỉ một tập giá trị
+### Control a Tuple of Relationships, Not Just Sets of Values
 
-Một bảng ánh xạ được quản lý có thể quy định:
+A managed mapping table may specify:
 
-| Đội/môi trường | Project | Repo | Path | Namespace |
+| Team/environment | Project | Repo | Path | Namespace |
 |---|---|---|---|---|
 | Red/dev | red-dev | red-workloads.git | apps/catalog/overlays/dev | red-dev |
 | Red/stage | red-stage | red-workloads.git | apps/catalog/overlays/stage | red-stage |
 
-Khi thêm cluster, server cũng là một phần của mỗi hàng. Không tạo mọi tổ hợp từ các cột rồi coi chúng đều được cấp quyền.
+When adding clusters, `server` is also part of each row. Do not take the Cartesian product of the columns and assume every combination is authorized.
 
-## 2. Chọn mức tùy biến nhỏ nhất đáp ứng nhu cầu
+## 2. Choose the Smallest Customization Level That Meets the Need
 
-Có ba cách thiết kế phổ biến:
+There are three common design approaches:
 
-| Cách | Trường hợp phù hợp | Quyền kiểm soát cần có |
+| Approach | Suitable case | Required controls |
 |---|---|---|
-| Cố định project/repo/đích, chỉ biến thiên app hoặc revision | Một nhóm trong một phạm vi ổn định | Hợp đồng đầu vào nhỏ, quyền sửa nguồn phù hợp |
-| Cố định phần lớn field, chọn một profile đã cấp | Nhiều môi trường có ánh xạ rõ | Catalog profile do owner quản lý |
-| Template cả project, source và destination | Bộ sinh do platform quản trị cho nhiều phạm vi | Kiểm soát toàn bộ nguồn tham số và kiểm tra kết quả |
+| Fix project/repo/destination, vary only app or revision | One team within a stable boundary | Small input contract, appropriate source edit permissions |
+| Fix most fields, select an approved profile | Multiple environments with explicit mappings | Owner-managed profile catalog |
+| Template project, source, and destination | Platform-governed generator spanning multiple scopes | Control the entire parameter source and validate outputs |
 
-Không cần template project nếu mỗi ApplicationSet chỉ phục vụ một project. Tách ApplicationSet theo ranh giới quyền thường làm việc review và phân quyền đơn giản hơn.
+There is no need to template `project` if each ApplicationSet serves only one project. Splitting ApplicationSets along permission boundaries often makes reviews and access control simpler.
 
-### Tham số của tenant khác catalog của platform
+### Tenant Parameters Differ from the Platform Catalog
 
-Một form tự phục vụ có thể chỉ cho người dùng chọn:
+A self-service form might only let users select:
 
 ```json
 {
   "application": "catalog",
   "profile": "red-dev",
-  "revision": "<commit đã kiểm tra>"
+  "revision": "<verified-commit>"
 }
 ```
 
-Hệ thống quản trị đối chiếu profile được cấp để tạo bộ đầy đủ. Người dùng không được tự đổi `profile` thành một project bất kỳ rồi được tin cậy chỉ vì chuỗi có định dạng hợp lệ.
+The governance system resolves the granted profile to construct the full tuple. Users must not be able to freely swap `profile` to an arbitrary project and be trusted merely because the string has a valid format.
 
-Tách rõ phần người dùng đề xuất, phần ánh xạ đã được cấp và phần kết quả cuối được controller tiêu thụ. Nếu các phần nằm chung repository, quyền review/merge phải giữ được ranh giới đó.
+Clearly separate user proposals, approved mappings, and final outputs consumed by the controller. If they live in the same repository, review/merge rules must preserve that boundary.
 
-## 3. Xác định nguồn gốc và owner của tham số
+## 3. Identify Parameter Origin and Owners
 
-Ví dụ luồng có kiểm soát:
+Example controlled flow:
 
 ```mermaid
 flowchart TD
-    A[Đội đề xuất app, profile và revision] --> B[Kiểm tra quyền dùng profile]
-    C[Catalog do platform quản lý] --> B
-    B --> D[Kiểm tra bộ source, destination, project]
-    D --> E[Review và merge nguồn được bảo vệ]
-    E --> F[Generator đọc dữ liệu đã duyệt]
-    F --> G[ApplicationSet render Application]
-    G --> H[AppProject và quyền cluster kiểm tra phạm vi]
-    H --> I[Đối soát workload]
+    A[Team proposes app, profile, and revision] --> B[Check permission to use profile]
+    C[Platform-managed catalog] --> B
+    B --> D[Validate source, destination, project tuple]
+    D --> E[Review and merge to protected source]
+    E --> F[Generator reads approved data]
+    F --> G[ApplicationSet renders Application]
+    G --> H[AppProject and cluster permissions enforce scope]
+    H --> I[Reconcile workload]
 ```
 
-Bảng ownership mẫu:
+Sample ownership table:
 
-| Dữ liệu | Người có thể đề xuất | Người quyết định cuối |
+| Data | Who may propose | Final decision maker |
 |---|---|---|
-| Revision workload của app đã đăng ký | Đội ứng dụng hoặc pipeline được giao | Reviewer/phê duyệt phát hành theo môi trường |
-| Repository mới | Owner ứng dụng | Owner catalog và chính sách nguồn |
-| Cluster/namespace mới | Đội có nhu cầu | Chủ quản đích và platform |
-| Project mới hoặc chuyển project | Owner ứng dụng | Người quản trị project/phân quyền |
-| Công thức template và generator scope | Platform | Owner cơ chế sinh Application |
+| Workload revision of a registered app | Application team or assigned pipeline | Environment release reviewer/approver |
+| New repository | Application owner | Catalog owner and source policy |
+| New cluster/namespace | Team with requirement | Destination owner and platform |
+| New project or project move | Application owner | Project/access administrator |
+| Template formula and generator scope | Platform | Application generation mechanism owner |
 
-Đây là thiết kế quy trình mẫu; Argo CD không tự tạo những vai trò nghiệp vụ này từ tên file hoặc tên nhánh.
+This is an example process design; Argo CD does not create these organizational roles automatically from file names or branch names.
 
-### Một nhãn approved không tự là phê duyệt
+### An approved Label Is Not Approval by Itself
 
-Annotation hoặc field ghi ticket hữu ích để truy vết. Nếu chính người yêu cầu sửa được nó, field đó chưa chứng minh quyết định của người có thẩm quyền.
+An annotation or field recording a ticket is useful for traceability. If the requester themselves can edit it, that field does not prove a decision by an authorized approver.
 
-Điều kiện merge phải được thực thi ở hệ thống quản lý nguồn. Ví dụ GitHub có required reviews/checks và cấu hình bypass cần được đánh giá theo quyền thực tế. [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+Merge conditions must be enforced at the source management system. For example, GitHub has required reviews/checks, and bypass settings must be evaluated against actual permissions. [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
 
-## 4. Tùy biến source đúng loại nguồn
+## 4. Customize source Appropriately for the Source Type
 
-Với Git chứa manifest, Kustomize hoặc Helm chart trong repository:
+For Git containing manifests, Kustomize, or a Helm chart inside a repository:
 
 ```yaml
 source:
@@ -123,26 +123,26 @@ source:
   path: '{{.sourcePath}}'
 ```
 
-`sourcePath` trỏ tới nơi cấu hình ứng dụng được render. `sourceRevision` là revision của repository workload, không tự là revision mà Git generator đang theo dõi.
+`sourcePath` points to where the application configuration is rendered. `sourceRevision` is the workload repository's revision, not automatically the revision the Git generator is tracking.
 
-### Repository của generator và repository của Application có thể khác nhau
+### Generator Repository and Application Repository Can Differ
 
-Ví dụ:
+For example:
 
 ```text
-Generator đọc: platform/deployment-catalog.git, nhánh main
-Application đọc: teams/red-workloads.git, commit hoặc nhánh đã chọn
+Generator reads: platform/deployment-catalog.git, branch main
+Application reads: teams/red-workloads.git, selected commit or branch
 ```
 
-Git generator đọc dữ liệu để biết cần sinh app nào. Application source được repo-server dùng để tạo manifest của workload. Hai đường có mục đích, quyền đọc và dấu vết revision riêng.
+The Git generator reads data to know which apps to generate. The Application source is used by repo-server to produce workload manifests. The two paths have separate purposes, read permissions, and revision trails.
 
-Không đánh dấu một catalog commit đã được duyệt rồi suy rằng mọi commit workload mà nó tham chiếu cũng đã được duyệt.
+Do not mark a catalog commit as approved and infer that every workload commit it references has also been approved.
 
-### Git-hosted Helm chart và chart repository khác nhau
+### Git-Hosted Helm Charts and Chart Repositories Differ
 
-Nếu chart nằm trong Git, dùng Git URL và path tới chart. Nếu lấy chart trực tiếp từ Helm repository, dùng trường `chart` và `targetRevision` là phiên bản chart; không coi path Git là trường chọn chart tương đương.
+If the chart lives in Git, use a Git URL and `path` to the chart. If pulling a chart directly from a Helm repository, use the `chart` field and `targetRevision` as the chart version; do not treat Git `path` as an equivalent chart selector.
 
-Ví dụ cấu trúc Helm repository:
+Example Helm repository structure:
 
 ```yaml
 source:
@@ -151,23 +151,23 @@ source:
   targetRevision: '{{.chartVersion}}'
 ```
 
-Các cấu trúc source được mô tả trong [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+Source structures are described in the [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-### Repository được cho phép chưa phải ACL theo path
+### An Allowed Repository Is Not Per-Path ACL
 
-AppProject giới hạn repository nguồn, nhưng không tự biến mỗi thư mục trong repository thành một phạm vi quyền độc lập. Nếu nhiều đội có thể sửa những path ảnh hưởng cùng ứng dụng, cần kiểm soát quyền Git, template path và kết quả render tương ứng.
+AppProject restricts source repositories, but does not turn every directory inside a repository into an independent permission boundary. If multiple teams can edit paths affecting the same application, control Git permissions, path templating, and rendered results accordingly.
 
-Trong catalog, nên đối chiếu path đúng với app/profile, thay vì chỉ kiểm tra không rỗng. Giá trị được quote đúng vẫn có thể trỏ tới nguồn ngoài ý định.
+In the catalog, validate that `path` matches the app/profile rather than merely checking non-empty. A properly quoted value can still point to an unintended source.
 
-### Revision cần được kiểm tra theo môi trường
+### Revisions Must Be Checked by Environment
 
-Một nhánh như `main` tiếp tục thay đổi khi có commit mới. Một tag có thể cần chính sách bảo vệ riêng. Commit đầy đủ giúp xác định nguồn Git cụ thể nhưng vẫn cần kiểm tra commit tồn tại và đáp ứng điều kiện phát hành.
+A branch like `main` keeps changing with new commits. A tag may require its own protection policy. A full commit SHA pinpoints a specific Git source, yet you must still verify the commit exists and meets release conditions.
 
-Với chart dependency, Kustomize remote base hoặc nhiều nguồn, cần biết các đầu vào thực tế đã được giải quyết ra sao. Pin một SHA không tự cố định mọi artifact hoặc dependency mà nguồn đó đọc.
+With chart dependencies, Kustomize remote bases, or multiple sources, understand how actual inputs are resolved. Pinning a SHA does not automatically pin every external artifact or dependency that source reads.
 
-## 5. Tùy biến destination mà không nhầm các namespace
+## 5. Customize destination Without Confusing Namespaces
 
-Destination thường có dạng:
+Destinations typically look like:
 
 ```yaml
 destination:
@@ -175,7 +175,7 @@ destination:
   namespace: '{{.destinationNamespace}}'
 ```
 
-Hoặc chọn cluster bằng tên đã đăng ký:
+Or selecting a cluster by its registered name:
 
 ```yaml
 destination:
@@ -183,43 +183,43 @@ destination:
   namespace: '{{.destinationNamespace}}'
 ```
 
-Chọn một cách xác định cluster cho cấu trúc Application; không điền cả name và server rồi suy rằng đó là phép kiểm tra hai điều kiện đồng thời.
+Pick one way to identify the cluster in the Application structure; do not fill in both `name` and `server` assuming it checks both conditions simultaneously.
 
-### Cluster cần được đăng ký và có quyền thực thi phù hợp
+### Clusters Must Be Registered and Have Proper Execution Permissions
 
-Một URL render đúng không tự đăng ký cluster hoặc tạo credential. Cluster identity, kết nối, credential và quyền Kubernetes của Argo CD phải được quản trị ở lớp cấu hình cluster. [Cluster Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/).
+A properly rendered URL does not register a cluster or create credentials. Cluster identity, connectivity, credentials, and Argo CD's Kubernetes permissions must be managed at the cluster configuration layer. [Cluster Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/).
 
-Không đặt bearer token, kubeconfig hoặc credential chọn theo request vào file tham số thông thường.
+Do not place bearer tokens, kubeconfigs, or per-request credentials into regular parameter files.
 
-### Namespace của Application khác namespace workload
+### Application Namespace Differs from Workload Namespace
 
-Trong ví dụ bài:
+In this lesson's example:
 
 ```text
 ApplicationSet CR: argocd
-Application CR được sinh: argocd
-Workload: red-dev hoặc red-stage
+Generated Application CR: argocd
+Workload: red-dev or red-stage
 ```
 
-`destination.namespace` chỉ định nơi triển khai workload theo cơ chế của Application. Nó không chuyển Application CR ra khỏi control plane.
+`destination.namespace` specifies where to deploy the workload per the Application mechanism. It does not move the Application CR out of the control plane.
 
-Nếu dùng tính năng quản lý Application ngoài control plane, phải xét thêm namespace scope/sourceNamespaces theo mô hình đó; không suy từ destination workload rằng feature đã được bật.
+If using the feature to manage Applications outside the control plane, also account for namespace scope and `sourceNamespaces` under that model; do not infer from the workload destination that the feature is enabled.
 
-### Namespace trong manifest có thể đã được đặt sẵn
+### Manifests May Already Hardcode a Namespace
 
-Destination namespace không tự viết lại mọi `metadata.namespace` đã có trong manifest nguồn. Khi chọn profile dev/stage, phải render và đọc namespace thật của resource.
+Destination namespace does not automatically rewrite every `metadata.namespace` already present in source manifests. When selecting dev/stage profiles, render and read the actual resource namespaces.
 
-Một overlay stage trỏ tới namespace dev vẫn là dữ liệu cần phát hiện, dù tên Application có chữ stage. AppProject cần kiểm tra resource theo phạm vi cho phép, đồng thời pipeline nên báo sai mapping trước khi sync.
+A stage overlay pointing to a dev namespace is still bad data to catch, even if the Application name says `stage`. AppProject should check resources against allowed scopes, and the pipeline should flag mapping errors before syncing.
 
-### CreateNamespace không thay quyết định cấp namespace
+### CreateNamespace Does Not Replace Namespace Provisioning Decisions
 
-Bài chuẩn bị namespace trước. Nếu bật tự tạo namespace ở thiết kế khác, cần xác định ai được cấp namespace nào và policy metadata/quota đi cùng.
+This lesson prepares namespaces beforehand. If enabling automatic namespace creation in another design, determine who can provision which namespaces and what metadata/quota policies accompany them.
 
-Không coi một biến `destinationNamespace` tự do kết hợp CreateNamespace là quy trình cấp phát đã được kiểm soát.
+Do not treat an unconstrained `destinationNamespace` variable combined with `CreateNamespace` as a governed provisioning workflow.
 
-## 6. Tùy biến project là tùy biến ranh giới chính sách
+## 6. Customizing project Means Customizing Policy Boundaries
 
-`template.spec.project` chọn AppProject cho Application:
+`template.spec.project` selects the AppProject for an Application:
 
 ```yaml
 spec:
@@ -228,62 +228,62 @@ spec:
       project: '{{.project}}'
 ```
 
-AppProject xác định những giới hạn ứng dụng và role liên quan. Vì vậy người có thể tác động tham số project có thể tác động project mà Application được sinh sẽ sử dụng.
+AppProject defines application restrictions and associated roles. Therefore, anyone who can influence the `project` parameter can influence which project generated Applications use.
 
-Tài liệu ApplicationSet yêu cầu quản trị viên kiểm soát nguồn của generator khi project không được cố định trong template. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+ApplicationSet documentation requires administrators to control generator sources when `project` is not fixed in the template. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-### Tên có prefix đúng chưa chứng minh được cấp quyền
+### A Matching Name Prefix Does Not Prove Authorization
 
-Kiểm tra project bắt đầu bằng `red-` không đủ thay một danh mục profile được phê duyệt. Một project mới tên phù hợp nhưng có destination hoặc loại resource rộng hơn vẫn làm thay đổi ranh giới.
+Checking that `project` starts with `red-` is not enough to replace an approved profile catalog. A newly created project with a matching name prefix but broader destinations or resource kinds still alters boundaries.
 
-Review cả policy của project và ai được sửa project. Dữ liệu catalog đúng hôm nay có thể dẫn tới quyền khác sau khi policy project đổi.
+Review both the project's policy and who can edit the project. Catalog data that is safe today can lead to different permissions after a project policy changes.
 
-### Không fallback về default để che dữ liệu thiếu
+### Do Not Fall Back to default to Hide Missing Data
 
-Với project bắt buộc, nên để lỗi thiếu tham số được phát hiện. Không tự dùng `default` khi key project mất hoặc không tìm thấy ánh xạ.
+For a required `project`, let missing-parameter errors surface. Do not use `default` when the `project` key is missing or no mapping is found.
 
-Fallback có thể làm một lỗi catalog trở thành lựa chọn project ngoài ý định. Nếu có profile mặc định hợp lệ, định nghĩa nó rõ trong hợp đồng và kiểm tra như một lựa chọn được cấp.
+A fallback can turn a catalog error into an unintended project choice. If a valid default profile exists, define it explicitly in the contract and validate it like any granted choice.
 
-### templatePatch không dùng để chuyển project
+### templatePatch Is Not Used to Switch Projects
 
-Tài liệu không hỗ trợ thay `spec.project` qua templatePatch. Đặt project ở template phù hợp và kiểm soát nguồn giá trị tại đó. [Templates — Template Patch](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#template-patch).
+Documentation does not support changing `spec.project` via `templatePatch`. Set the project in the appropriate template and control the value source there. [Templates — Template Patch](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#template-patch).
 
-Điều này không làm những field source/destination biến thiên trở nên tự an toàn. Vẫn cần kiểm tra chúng trong bộ cuối cùng.
+This does not make variable source/destination fields automatically safe. They still must be validated in the final tuple.
 
-## 7. Phân biệt API Argo CD và đường quản trị Kubernetes
+## 7. Distinguishing the Argo CD API and the Kubernetes Management Path
 
-Có ít nhất hai đường ghi khác nhau:
+There are at least two different write paths:
 
-| Đường | Lớp quyền đầu vào chính |
+| Path | Primary entry permission layer |
 |---|---|
-| UI/CLI/API Argo CD tạo ApplicationSet | Argo CD RBAC và kiểm tra của API |
-| GitOps quản trị hoặc kubectl ghi ApplicationSet CR | Kubernetes authorization/admission của danh tính ghi |
+| Argo CD UI/CLI/API creating an ApplicationSet | Argo CD RBAC and API validation checks |
+| Management GitOps or `kubectl` writing an ApplicationSet CR | Kubernetes authorization/admission for the writing identity |
 
-Cấp quyền trên một đường không tự tương đương quyền trên đường còn lại.
+Granting permissions on one path is not automatically equivalent to permissions on the other.
 
-### API có giới hạn với project được templated
+### The API Has Restrictions on Templated Projects
 
-Mã server hiện hành từ chối ApplicationSet có project chứa biểu thức template trong bước validation API. Đường Generate của API cũng gọi bước validation này; vì vậy `argocd appset generate` không nên được coi là chắc chắn preview được manifest project động trong mọi bản cài. [ApplicationSet API implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/applicationset/applicationset.go).
+Current server code rejects ApplicationSets whose `project` contains a template expression during API validation. The API's Generate path also invokes this validation step; therefore `argocd appset generate` should not be assumed guaranteed to preview manifests with dynamic projects on every installation. [ApplicationSet API implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/applicationset/applicationset.go).
 
-Đây là điểm cần kiểm tra theo phiên bản, không phải lý do cấp thêm quyền ghi Kubernetes cho tenant để lách quy tắc API.
+This is a point to verify per version, not a reason to grant tenants extra Kubernetes write permissions to bypass API rules.
 
-Trong ví dụ project động của bài, platform quản trị CR qua nguồn Kubernetes đã được ủy quyền trong lab riêng. Người dùng thông thường không được giao quyền sửa ApplicationSet hoặc project tùy ý.
+In this lesson's dynamic-project example, the platform manages the CR through a Kubernetes path authorized in a dedicated lab. Regular users are not granted permission to edit ApplicationSets or projects arbitrarily.
 
-### Giữ lựa chọn cố định project khi cần phân quyền API đơn giản
+### Keep Fixed Projects When Simple API RBAC Is Desired
 
-Một ApplicationSet có project cố định thường dễ nối với policy `applicationsets` theo project hơn. Tài liệu RBAC giải thích quyền tạo ApplicationSet có thể dẫn tới tạo Application qua bộ sinh. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+An ApplicationSet with a fixed project is generally easier to align with project-scoped `applicationsets` policies. RBAC documentation explains that permission to create an ApplicationSet can lead to creating Applications via the generator. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-Khi không cần project động, có thể tạo một bộ sinh cho red-dev và một bộ sinh cho red-stage. Cấu hình dài hơn chút nhưng ranh giới và quyền review có thể rõ hơn.
+When dynamic projects are unnecessary, you can create one generator for `red-dev` and one for `red-stage`. The configuration is slightly longer, but boundaries and review permissions can be clearer.
 
-### Kubernetes RBAC cần được xem riêng
+### Kubernetes RBAC Must Be Examined Separately
 
-Quyền create/update/patch ApplicationSet, AppProject hoặc cấu hình Argo CD qua Kubernetes phải thuộc đúng danh tính quản trị. Không suy từ việc người dùng thiếu quyền API Argo CD rằng họ không có đường sửa CR.
+Permission to create/update/patch ApplicationSets, AppProjects, or Argo CD configs via Kubernetes must belong to the proper administrative identities. Do not infer from a user lacking Argo CD API permissions that they lack a path to edit CRs.
 
-Kubernetes áp dụng Role/ClusterRole và binding theo cơ chế riêng. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes enforces Roles/ClusterRoles and bindings via its own mechanism. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 8. Catalog mẫu do platform sở hữu
+## 8. Sample Platform-Owned Catalog
 
-Ví dụ dùng repository catalog riêng:
+Example using a separate catalog repository:
 
 ```text
 platform/deployment-catalog.git
@@ -295,9 +295,9 @@ platform/deployment-catalog.git
         catalog.json
 ```
 
-Hai file được review bởi owner của catalog/phạm vi đích. Đội ứng dụng gửi đề xuất theo quy trình, không có direct push không kiểm soát vào nhánh mà generator theo dõi.
+Both files are reviewed by the owners of the catalog and target scope. Application teams submit proposals through the process, without uncontrolled direct pushes to the branch tracked by the generator.
 
-File dev:
+Dev file:
 
 ```json
 {
@@ -313,7 +313,7 @@ File dev:
 }
 ```
 
-File stage:
+Stage file:
 
 ```json
 {
@@ -329,30 +329,30 @@ File stage:
 }
 ```
 
-Các URL là ví dụ và phải thay bằng nguồn thật. `main` chỉ giúp lab dễ quan sát; môi trường cần phát hành có thể yêu cầu commit hoặc version được duyệt theo chính sách.
+The URLs are examples and must be replaced with real sources. `main` simply keeps the lab easy to observe; environments needing release governance may require approved commits or versions per policy.
 
-### Đây là dữ liệu có thẩm quyền, không phải form tùy ý
+### This Is Authoritative Data, Not a Freeform Form
 
-Catalog đã chứa bộ giá trị đầy đủ. Người duyệt phải kiểm tra quan hệ của chúng, không chỉ định dạng JSON.
+The catalog already holds complete tuples. Approvers must verify their relationships, not just JSON formatting.
 
-Nếu chuyển sang tự phục vụ bằng profile, bộ đầy đủ được lấy từ ánh xạ do platform quản lý. Đừng cho request của đội ghi đè lại các field vừa được lấy từ profile.
+If moving to profile-based self-service, the full tuple is looked up from a platform-managed mapping. Do not allow a team's request to override fields just resolved from the profile.
 
-### Hợp đồng kiểm tra mẫu
+### Sample Validation Contract
 
 ```text
-- Chỉ có các key đã định nghĩa, kiểu string đúng và không bỏ key bắt buộc.
-- id duy nhất, hợp lệ và khớp ứng dụng/môi trường đã đăng ký.
-- profile Red/dev chỉ dùng bộ project/repo/path/server/namespace Red/dev.
-- revision tồn tại và đáp ứng điều kiện của môi trường.
-- Số Application trong tập sau thay đổi nằm trong mức được cấp.
-- Source không bổ sung công cụ hoặc đầu vào ngoài danh mục ngoài ý định.
+- Only defined keys, valid string types, and no omitted required keys.
+- id is unique, valid, and matches the registered application/environment.
+- Profile Red/dev only uses the Red/dev project/repo/path/server/namespace tuple.
+- revision exists and meets the environment's requirements.
+- Application count in the post-change set stays within granted limits.
+- Source does not add unintended tools or external inputs.
 ```
 
-Đây là các điều kiện cần triển khai tại CI/đường quản trị của catalog; bản thân Git file generator không tự biến chúng thành chính sách nghiệp vụ.
+These are conditions to enforce in CI / catalog governance; the Git file generator itself does not turn them into business policy.
 
-## 9. ApplicationSet sử dụng bộ tham số đã duyệt
+## 9. ApplicationSet Consuming Approved Parameter Sets
 
-Ví dụ đọc các file JSON ở đúng hai mức thư mục của Red:
+Example reading JSON files at exactly two directory levels under Red:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -387,47 +387,47 @@ spec:
         namespace: '{{.destinationNamespace}}'
 ```
 
-Ví dụ không bật automated sync. Nó sinh Application để quan sát rồi đồng bộ có chủ đích trong lab. Thiết kế thực tế có thể chọn automated sync sau khi review đường promotion và quyền thay revision.
+The example does not enable automated sync. It generates Applications to inspect and then sync intentionally in the lab. Real designs can enable automated sync after reviewing promotion paths and revision-change permissions.
 
-### missingkey=error không phải enum hay authorization
+### missingkey=error Is Neither an Enum Check Nor Authorization
 
-Nếu thiếu sourcePath, template có thể báo lỗi. Nếu sourcePath tồn tại nhưng chỉ tới path sai, cấu hình này chưa tự biết lựa chọn đó ngoài hợp đồng.
+If `sourcePath` is missing, the template can report an error. If `sourcePath` is present yet points to the wrong path, this configuration does not automatically know that choice violates the contract.
 
-Go template giúp render và báo lỗi lookup theo tùy chọn; không tự kiểm tra quyền của người đã commit dữ liệu. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+Go template helps render and report lookup errors per its options; it does not check permissions of whoever committed the data. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-### Kiểm tra pattern của Git generator trên bản cài
+### Check Git Generator Patterns on Your Installation
 
-Cấu trúc lab chỉ có dev/stage với pattern một cấp môi trường. Xem tập file thực được match và Application được sinh, nhất là khi bản cài dùng tùy chọn globbing khác.
+The lab structure only has dev/stage with a single environment-level pattern. Inspect the actual files matched and Applications generated, especially if your installation uses different globbing options.
 
-Thêm một file mới trong phạm vi generator có thể thêm Application. Xóa/di chuyển file có thể làm Application rời tập mong muốn. Phạm vi đường dẫn cũng là một phần của thay đổi cần review.
+Adding a new file inside the generator's scope can add an Application. Deleting/moving a file can drop an Application from the desired set. Path scope is also part of the change to review.
 
-### Không mặc định label owner chứng minh quyền sở hữu
+### Do Not Assume an Owner Label Proves Ownership
 
-Label `owner-team: red` do template cố định giúp theo dõi, nhưng không thay authorization. Template hoặc policy mapping bị sửa sai vẫn có thể tạo app mang label Red mà nhắm tới nơi khác.
+The template-fixed `owner-team: red` label helps with tracking, but does not replace authorization. A mis-edited template or policy mapping can still generate an app carrying the Red label while targeting somewhere else.
 
-Quyền sở hữu phải được nối với catalog, project, nguồn workload và quyền ở đích.
+Ownership must be anchored to the catalog, project, workload source, and destination permissions.
 
-## 10. Credential của generator cần được đánh giá riêng
+## 10. Generator Credentials Must Be Evaluated Separately
 
-Nếu Git generator cần credential để đọc repository và project trong template có biểu thức, tài liệu yêu cầu repository dùng cho đường đó được đăng ký theo dạng không gắn project cụ thể. Không mặc định repository credential gắn red-dev sẽ được dùng để đọc catalog cho project động. [Git Generator — Repository credentials for ApplicationSets](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#repository-credentials-for-applicationsets).
+If the Git generator needs credentials to read a repository and `project` in the template contains an expression, documentation requires repositories used for that path to be registered without being scoped to a specific project. Do not assume repository credentials scoped to `red-dev` will be used to read the catalog for a dynamic project. [Git Generator — Repository credentials for ApplicationSets](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#repository-credentials-for-applicationsets).
 
-Quản trị viên cấp quyền đọc đúng repository catalog bằng cơ chế của bản cài; không nhúng credential vào JSON. Đánh giá riêng repository workload và project sau render theo cấu hình credential thực tế.
+Administrators grant read access to the exact catalog repository via the installation's mechanism; do not embed credentials in JSON. Evaluate the workload repository and rendered project separately against actual credential configurations.
 
-### Quyền đọc nguồn không thay source policy
+### Source Read Permission Does Not Replace Source Policy
 
-Credential trả lời thành phần Argo CD có đọc được repo hay không. AppProject/source policy trả lời ứng dụng có được dùng nguồn tương ứng hay không. Hai kết quả cần được kiểm tra riêng.
+Credentials answer whether Argo CD components can read the repo. AppProject/source policy answers whether the application is permitted to use that source. Both outcomes must be checked separately.
 
-Nếu repository đọc được nhưng bị policy chặn, sửa mapping hoặc đề xuất policy đúng quy trình. Không mở mọi source chỉ để che lỗi credential hoặc project.
+If a repository is readable yet blocked by policy, fix the mapping or propose a policy change through proper channels. Do not open all sources just to mask credential or project errors.
 
-### Không bỏ qua các giới hạn liên quan templated project
+### Do Not Ignore Limits Around Templated Projects
 
-Tài liệu Git generator cũng nêu giới hạn signature verification khi project được templated. Vì vậy không coi việc source workload có cơ chế xác minh ở thiết kế khác là bằng chứng catalog động đã tự có cùng lớp xác minh. Kiểm tra khả năng đúng phiên bản và mô hình nguồn đang dùng.
+Git generator documentation also notes signature verification limitations when `project` is templated. Therefore, do not treat the presence of source verification in another design as proof that a dynamic catalog automatically has the same verification layer. Verify capabilities for your exact version and source model.
 
-Để giảm nhu cầu credential không gắn project hoặc giảm độ rộng catalog, có thể chọn thiết kế project cố định nếu nó đáp ứng bài toán.
+To reduce the need for project-unscoped credentials or narrow catalog breadth, choose a fixed-project design when it satisfies the problem.
 
-## 11. AppProject giới hạn từng bộ nguồn và đích
+## 11. AppProject Restricts Each Source and Destination Tuple
 
-Hai project lab:
+Two lab projects:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -463,110 +463,110 @@ spec:
       kind: ConfigMap
 ```
 
-Chúng cho phép lab ConfigMap ở đúng namespace; namespace được cấp trước. AppProject là lớp giới hạn source/destination/resource của Application. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+They permit ConfigMaps in the exact namespaces for the lab; namespaces are pre-provisioned. AppProject is the layer restricting an Application's sources, destinations, and resources. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-### Mỗi hàng destination là một cặp
+### Each Destination Entry Is a Pair
 
-Không tách danh sách server và namespace rồi suy mọi tổ hợp đều được phép. Trong ví dụ mỗi project chỉ có một cặp rõ ràng để quan sát.
+Do not split lists of servers and namespaces and infer every combination is allowed. In the example, each project has only one explicit pair to observe.
 
-Nếu môi trường có project-scoped cluster hoặc chính sách toàn cục, kiểm kê cả cấu hình liên quan khi đánh giá quyền hiệu lực; không chỉ đọc một đoạn destinations được trích ra.
+If the environment uses project-scoped clusters or global policies, inventory all related configurations when evaluating effective permissions; do not read only an isolated `destinations` snippet.
 
-### Project không biết người đề xuất có được chọn nó không
+### A Project Does Not Know Whether the Requester May Select It
 
-Một Application ở red-stage dùng project red-stage, source và destination đều hợp lệ có thể vượt qua policy của chính project ấy. Điều này không tự chứng minh người tạo request được phép chọn môi trường stage.
+An Application in `red-stage` using project `red-stage` with valid source and destination can pass that project's own policy. That does not prove the person who submitted the request was permitted to pick the stage environment.
 
-Do đó cần kiểm tra quyền dùng profile trước khi dữ liệu vào nguồn generator. AppProject và quyền sửa catalog cùng bảo vệ một thiết kế, mỗi lớp trả lời câu hỏi khác nhau.
+Hence, permission to use a profile must be checked before data enters the generator source. AppProject and catalog write permissions protect a design together, each layer answering a different question.
 
-### Đánh giá quyền quản trị project
+### Evaluate Project Administration Permissions
 
-Thay policy project có thể làm quyền của cả tập app thay đổi mà template không đổi. Quyền sửa AppProject, source registry, cluster registry và binding phải thuộc đúng owner.
+Changing a project policy can change the permissions of an entire set of apps without touching the template. Permissions to edit AppProject, source registry, cluster registry, and bindings must belong to the proper owners.
 
-Không xử lý một yêu cầu app mới bằng cách mở wildcard repo/cluster/resource cho project rồi bỏ quên sau khi sự cố hết.
+Do not handle a new app request by opening wildcard repos/clusters/resources on a project and forgetting about it after the incident passes.
 
-## 12. Nhiều source cần kiểm soát toàn bộ tập đầu vào
+## 12. Multiple Sources Require Controlling the Entire Input Set
 
-Nếu chuyển từ `source` sang `sources`, phải kiểm tra từng nguồn. Một app có thể kết hợp chart và values từ repo khác; dữ liệu values cũng tác động manifest cuối.
+If switching from `source` to `sources`, every source must be checked. An app can combine a chart and values from another repo; values data also affects the final manifests.
 
-Khi `sources` được dùng, Argo CD bỏ qua field `source` dạng số ít. Không sửa `source.repoURL` rồi kết luận nguồn hiệu lực đã được đổi nếu Application vẫn có sources. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+When `sources` is used, Argo CD ignores the singular `source` field. Do not edit `source.repoURL` and conclude the effective source changed if the Application still has `sources`. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-### Hợp đồng source cần nêu cả vai trò
+### Source Contracts Should State Roles Too
 
-Ví dụ thiết kế có thể quy định:
-
-```text
-Nguồn 1: chart đã được cấp, version cụ thể
-Nguồn 2: repo values Red, revision đã duyệt, ref cố định
-Không thêm nguồn thứ ba qua request thông thường
-```
-
-Kiểm tra URL, revision, ref, path và kết quả render của cả tập. Việc chỉ một source tạo manifest trực tiếp không làm nguồn values trở thành dữ liệu không có ảnh hưởng.
-
-### Không dùng templatePatch tùy ý thay nguyên bộ source từ input thô
-
-Nếu cần danh sách động, serialize/escape đúng kiểu và xác thực schema/phạm vi trước. `toJson` giúp biểu diễn chuỗi/cấu trúc, nhưng không tự quyết định nguồn được phép.
-
-Đừng để một field `customPatch` do người dùng nhập có thể ghi đè source/destination rộng hơn hợp đồng mà reviewer đang nghĩ mình phê duyệt.
-
-## 13. Kiểm tra kết quả cuối và các đường từ chối
-
-Trước thay đổi, lập inventory theo Application:
+For example, a design may specify:
 
 ```text
-Tên và namespace Application:
-Project cuối:
-Mọi source hiệu lực, revision và path/chart:
-Destination cluster đã giải quyết và namespace:
-Namespace thật/loại resource sau render:
-Owner nguồn catalog, template và workload:
-Sync policy và thay đổi lifecycle:
+Source 1: approved chart, specific version
+Source 2: Red values repo, approved revision, fixed ref
+Do not add a third source via normal requests
 ```
 
-So sánh tập trước/sau: app mới, app bị loại, app đổi project, đổi source hoặc đổi destination. Không chỉ so vài dòng template.
+Check URLs, revisions, refs, paths, and rendered outputs across the entire set. Just because only one source produces manifests directly does not make the values source uninfluential.
 
-### Kiểm tra dựa trên quan hệ
+### Do Not Use templatePatch to Arbitrarily Replace Entire sources from Raw Input
 
-Một pipeline có thể thực hiện:
+If a dynamic list is needed, serialize/escape with proper types and validate schema/scope first. `toJson` formats strings/structures safely, yet does not decide which sources are allowed.
 
-1. Xác minh schema và danh tính người có quyền sửa path/request.
-2. Nối request với profile được cấp; từ chối profile không thuộc phạm vi.
-3. Kiểm tra toàn bộ bộ project/source/destination khớp catalog.
-4. Kiểm tra revision và render Application bằng cơ chế tương thích phiên bản.
-5. Render workload để đọc resource identity, loại resource và namespace thật.
-6. Đối chiếu policy hiệu lực và xuất diff cuối cho reviewer.
+Do not let a user-supplied `customPatch` field overwrite sources/destinations more broadly than the contract reviewers believe they are approving.
 
-Nếu cần chặn đường ghi Kubernetes hợp lệ ngoài CI, dùng admission policy được thiết kế đúng phạm vi. Kubernetes có cơ chế ValidatingAdmissionPolicy khai báo điều kiện tại admission; không tự biết mọi quan hệ nghiệp vụ nếu chưa được biểu diễn trong policy/dữ liệu. [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
+## 13. Inspecting Final Outputs and Rejection Paths
 
-### Ma trận từ chối mẫu
+Before a change, build a per-Application inventory:
 
-| Đầu vào thử | Lớp mong đợi phát hiện |
+```text
+Application name and namespace:
+Final project:
+All effective sources, revisions, and paths/charts:
+Resolved destination cluster and namespace:
+Actual namespace and resource kinds after rendering:
+Owners of catalog source, template, and workload:
+Sync policy and lifecycle changes:
+```
+
+Compare sets before/after: new apps, removed apps, apps changing project, changing source, or changing destination. Do not compare only a few template lines.
+
+### Relationship-Based Checks
+
+A pipeline can perform:
+
+1. Verify schema and the identity of whoever has permission to edit the path/request.
+2. Join the request with granted profiles; reject out-of-scope profiles.
+3. Verify the full project/source/destination tuple matches the catalog.
+4. Check the revision and render the Application via a version-compatible mechanism.
+5. Render workloads to inspect resource identities, resource kinds, and actual namespaces.
+6. Check effective policies and output the final diff for reviewers.
+
+If valid Kubernetes write paths outside CI must be blocked, use an appropriately scoped admission policy. Kubernetes offers `ValidatingAdmissionPolicy` to declare admission conditions; it does not automatically know business relationships unless expressed in policy/data. [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
+
+### Sample Rejection Matrix
+
+| Test input | Expected detection layer |
 |---|---|
-| Project không nằm trong profile được cấp | Kiểm tra quyền dùng profile/catalog |
-| red-dev ghép destination red-stage | Kiểm tra bộ mapping; project cũng cần từ chối đích ngoài phạm vi |
-| Repo khác dù path giống | Source mapping và AppProject source policy |
-| Path khác trong repo đã cho phép | Hợp đồng path/render checks, không dựa vào repo allowlist đơn lẻ |
-| Revision không tồn tại | Kiểm tra nguồn trước merge hoặc lỗi đọc nguồn khi reconcile |
-| Manifest dev ghi namespace stage | Render checks và chính sách resource/destination |
-| Thêm file ngoài số app được cấp | Kiểm tra toàn bộ tập kết quả |
-| Tenant sửa template/project trực tiếp | Quyền quản trị nguồn/Kubernetes phù hợp |
+| Project outside granted profiles | Profile/catalog authorization check |
+| `red-dev` paired with destination `red-stage` | Mapping tuple check; project should also reject out-of-scope destination |
+| Different repo despite identical path | Source mapping and AppProject source policy |
+| Different path inside an allowed repo | Path contract / render checks, not relying on repo allowlist alone |
+| Non-existent revision | Pre-merge source check or source read error during reconcile |
+| Dev manifest sets `namespace: stage` | Render checks and resource/destination policy |
+| Extra file beyond granted app count | Whole-output-set check |
+| Tenant edits template/project directly | Appropriate source/Kubernetes governance permissions |
 
-Mỗi phép thử nên có kết quả mong đợi tại một lớp cụ thể. Một lỗi mạng hoặc credential không chứng minh project đã chặn đúng mapping.
+Each test should have an expected outcome at a specific layer. A network or credential failure does not prove the project blocked the bad mapping.
 
-## 14. Lab: hai profile, hai project và cùng ứng dụng catalog
+## 14. Lab: Two Profiles, Two Projects, and the Same Catalog Application
 
-Lab dùng instance thực hành riêng, namespace workload `red-dev` và `red-stage` đã được cấp. Platform là owner của CR ApplicationSet có project động và toàn bộ catalog được generator đọc.
+The lab uses a dedicated practice instance, with workload namespaces `red-dev` and `red-stage` already provisioned. Platform is the owner of the ApplicationSet CR with dynamic project and the full catalog read by the generator.
 
-Chuẩn bị project phần 11, catalog phần 8 và ApplicationSet phần 9. Thay URL thống nhất; không dùng repository hoặc tài nguyên đang thuộc bài triển khai khác.
+Prepare the projects from section 11, catalog from section 8, and ApplicationSet from section 9. Replace URLs consistently; do not use repositories or resources belonging to another deployment exercise.
 
-### 14.1. Nguồn workload tối thiểu
+### 14.1. Minimal Workload Source
 
-Repository Red chứa:
+The Red repository contains:
 
 ```text
 apps/catalog/overlays/dev/configmap.yaml
 apps/catalog/overlays/stage/configmap.yaml
 ```
 
-Manifest dev:
+Dev manifest:
 
 ```yaml
 apiVersion: v1
@@ -579,7 +579,7 @@ data:
   release: lab-v1
 ```
 
-Manifest stage:
+Stage manifest:
 
 ```yaml
 apiVersion: v1
@@ -592,15 +592,15 @@ data:
   release: lab-v1
 ```
 
-Đây là hai thư mục YAML thông thường của lab, chưa cần Kustomize file. Nếu tổ chức dùng Kustomize/Helm, chuẩn bị nguồn tương ứng và kiểm tra namespace sau render.
+These are two plain YAML directories for the lab, without needing a Kustomize file yet. If your organization uses Kustomize/Helm, prepare corresponding sources and check namespaces after rendering.
 
-### 14.2. Quan sát render theo đường hỗ trợ
+### 14.2. Observe Rendering via Supported Path
 
-Với project động, không mặc định CLI Generate sẽ qua validation API như đã giải thích. Có thể dùng công cụ render phù hợp đã được kiểm chứng trong CI hoặc controller lab cô lập để quan sát kết quả.
+With a templated project, do not assume CLI Generate will pass API validation as explained earlier. You can use an appropriate rendering tool verified in CI or an isolated lab controller to observe results.
 
-Trong lab này, platform tạo CR qua nguồn quản trị Kubernetes đã được cấp; Application không có automated sync. Đây là bước tạo đối tượng trong lab để xem kết quả controller, chưa phải triển khai workload.
+In this lab, platform creates the CR through the authorized Kubernetes management path; Applications have no automated sync. This is a lab object-creation step to inspect controller outputs, not deploying workloads yet.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 kubectl get applicationset red-controlled-deployments -n argocd -o yaml
@@ -608,18 +608,18 @@ kubectl get application red-catalog-dev -n argocd -o yaml
 kubectl get application red-catalog-stage -n argocd -o yaml
 ```
 
-Đối chiếu bảng:
+Verify against the table:
 
 | Application | Project | Source path | Destination namespace |
 |---|---|---|---|
 | red-catalog-dev | red-dev | apps/catalog/overlays/dev | red-dev |
 | red-catalog-stage | red-stage | apps/catalog/overlays/stage | red-stage |
 
-Cả hai phải dùng repo workload Red và cluster server đã cấp. Đọc condition thực tế nếu thiếu app hoặc generator báo lỗi; không mở thêm quyền trước khi biết lớp nào lỗi.
+Both must use the Red workload repo and granted cluster server. Read actual conditions if apps are missing or the generator reports an error; do not widen permissions before knowing which layer failed.
 
-### 14.3. Đồng bộ baseline có chủ đích
+### 14.3. Intentional Baseline Sync
 
-Với danh tính lab có quyền đọc/sync đúng hai Application, xem nguồn/diff rồi thực hiện:
+With a lab identity permitted to read/sync these exact two Applications, inspect source/diff and run:
 
 ```bash
 argocd app get red-catalog-dev --refresh
@@ -630,73 +630,73 @@ argocd app sync red-catalog-stage
 argocd app wait red-catalog-stage --sync --health --timeout 180
 ```
 
-Người có quyền Kubernetes đọc hai ConfigMap:
+An identity with Kubernetes read access checks both ConfigMaps:
 
 ```bash
 kubectl get configmap catalog-settings -n red-dev -o yaml
 kubectl get configmap catalog-settings -n red-stage -o yaml
 ```
 
-Đối chiếu namespace, data và tracking thực tế. Tên ConfigMap giống nhau ở hai namespace không phải cùng một object.
+Compare actual namespaces, data, and tracking. Identical ConfigMap names in two namespaces are not the same object.
 
-### 14.4. Thử mapping sai ngoài baseline
+### 14.4. Test Invalid Mappings Outside the Baseline
 
-Trước hết, gửi một đề xuất thử ghép project red-dev với destination red-stage qua đường kiểm tra catalog. Kỳ vọng check quan hệ thất bại trước merge.
+First, submit a test proposal pairing project `red-dev` with destination `red-stage` through the catalog check path. Expect the relationship check to fail before merge.
 
-Nếu cần quan sát lớp AppProject riêng, quản trị lab tạo bản thử mang tên riêng và nguồn catalog thử đã được giới hạn. Không sửa bản baseline và không bật auto-sync. Đọc lỗi đích không được phép mà không mở rộng project.
+If you need to observe the AppProject layer separately, a lab admin creates a distinctly named test manifest and a scoped test catalog source. Do not modify the baseline and do not enable auto-sync. Read the unauthorized destination error without expanding the project.
 
-Để kiểm tra quyền chọn project, thử một request mà người đề xuất không được dùng profile stage. Nó phải bị từ chối ở đường cấp profile, kể cả bộ red-stage tự nó hợp lệ với AppProject.
+To test project selection permissions, try a request where the proposer is not allowed to use the stage profile. It must be rejected at the profile-granting path, even though the `red-stage` tuple is valid with AppProject on its own.
 
-Không dùng việc project chặn một tuple sai để suy rằng mọi lựa chọn project hợp lệ đã được phân quyền cho người đề xuất.
+Do not use the fact that a project blocked a bad tuple to infer that every valid project choice is authorized for the requester.
 
-### 14.5. Kiểm tra phương án project cố định
+### 14.5. Check the Fixed-Project Alternative
 
-Nếu cần trải nghiệm API/CLI theo project, tạo một thiết kế riêng chỉ đọc file Red/dev và cố định `project: red-dev`; không đồng thời quản lý cùng Application với bản project động.
+If you want to try project-scoped API/CLI workflows, create a separate design reading only the Red/dev file and fixing `project: red-dev`; do not simultaneously manage the same Applications as the dynamic-project version.
 
-Với manifest project cố định và phiên bản hỗ trợ, CLI có thể dùng lệnh Generate theo quyền đã cấp:
+With a fixed-project manifest on a supported version, the CLI can run Generate per granted permissions:
 
 ```bash
 argocd appset generate red-dev-fixed.yaml -o yaml
 ```
 
-Lệnh preview vẫn phụ thuộc khả năng, kết nối và quyền của bản cài. [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+The preview command still depends on the installation's capabilities, connectivity, and permissions. [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-So sánh độ rõ ràng của quyền và cách quản trị hai thiết kế trước khi chọn mô hình cho production.
+Compare permission clarity and governance overhead between both designs before picking a model for production.
 
-## 15. Điều tra lỗi và thay đổi phạm vi đang chạy
+## 15. Troubleshooting and Changing Running Scope
 
-| Quan sát | Điều cần xác minh |
+| Observation | What to verify |
 |---|---|
-| Render ra repo/path ngoài ý định | Nguồn tham số, mapping và override/templatePatch hiệu lực |
-| Catalog đọc được nhưng workload repo lỗi | Credential/permission của hai đường nguồn riêng |
-| API từ chối project template | Validation API và mô hình project động của phiên bản |
-| AppProject từ chối repository | Repo cuối cùng, project cuối cùng và source policy |
-| Destination đúng tên nhưng sai cluster | Cách giải quyết name/server và registry cluster |
-| App ở dev nhưng resource chỉ stage | Namespace thật trong manifest/overlay |
-| Project cho phép nhưng người yêu cầu không nên được chọn | Đường cấp profile và quyền sửa nguồn generator |
-| Chuyển repo/project rồi app lỗi quyền | Credential scope và policy của bộ lựa chọn mới |
-| App mới và cũ cùng quản lý resource | Danh tính Application/resource và thay đổi nguồn quản lý |
+| Rendered unexpected repo/path | Parameter source, mapping, and effective override/`templatePatch` |
+| Catalog readable but workload repo fails | Credentials/permissions for the two separate source paths |
+| API rejects templated project | API validation and version's dynamic-project model |
+| AppProject rejects repository | Final repo, final project, and source policy |
+| Destination name right but wrong cluster | How `name`/`server` is resolved and cluster registry |
+| App in dev yet resources specify stage | Actual namespace in manifests/overlays |
+| Project permits it yet requester should not pick it | Profile granting path and generator source edit permissions |
+| Switched repo/project then app hits permission errors | Credential scope and policies of the new selection tuple |
+| New and old apps both manage resources | Application/resource identities and management source changes |
 
-### Đổi destination không phải tự động di chuyển tài nguyên
+### Changing Destination Does Not Automatically Migrate Resources
 
-Đổi namespace hoặc cluster đích có thể làm tập resource mong muốn thay đổi danh tính. Không coi thao tác này tự sao chép dữ liệu, dọn đích cũ hoặc chuyển consumer.
+Changing a target namespace or cluster can change the identity of desired resource sets. Do not assume this copies data, cleans up the old target, or switches consumers automatically.
 
-Kiểm kê resource/data, ownership, operation đang chạy và cách giữ/dọn tài nguyên cũ. Nếu có StatefulSet/PVC, migration dữ liệu là phần công việc riêng với điều kiện phục hồi rõ ràng.
+Inventory resources/data, ownership, running operations, and how old resources should be retained or cleaned up. If StatefulSets/PVCs exist, data migration is separate work with clear recovery conditions.
 
-### Đổi project ảnh hưởng quyền liên quan
+### Changing Project Affects Related Permissions
 
-Ngay cả khi resource không đổi, project mới có thể có source/destination/resource policy khác, role khác hoặc credential có phạm vi khác. Kiểm tra cả quyền thao tác của người vận hành sau chuyển.
+Even when resources stay the same, the new project may have different source/destination/resource policies, different roles, or differently scoped credentials. Also check operators' permissions after moving.
 
-Không chuyển tạm sang project rộng để “qua sync” rồi quên xem lại nguồn Git đang mô tả gì.
+Do not temporarily switch to an overly broad project to "get sync green" and then forget to re-examine what the Git source describes.
 
-### Đổi tên hoặc bỏ file còn liên quan lifecycle
+### Renaming or Removing Files Still Involves Lifecycle
 
-Nếu tên Application được sinh đổi hoặc file rời phạm vi generator, controller có thể xử lý tập Application khác. Tác động xóa còn phụ thuộc chính sách ApplicationSet và quan hệ ownership/finalizer; không được suy từ việc manual sync đang bật hay prune đang tắt. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+If generated Application names change or a file leaves generator scope, the controller may process a different set of Applications. Deletion effects still depend on ApplicationSet policies and ownership/finalizer relationships; do not infer them from manual sync being active or prune being off. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Xem diff tập Application trước khi merge thay đổi catalog. Khi cần phục hồi, sửa nguồn có thẩm quyền và kiểm tra cả desired state lẫn tài nguyên live.
+Inspect the Application set diff before merging catalog changes. When recovery is needed, fix the authoritative source and inspect both desired state and live resources.
 
-## 16. Kết quả cần đạt
+## 16. Expected Outcomes
 
-Bạn cần phân biệt tham số làm thay đổi dữ liệu triển khai với tham số làm thay đổi phạm vi quyền. Source, destination và project phải được kiểm tra như một bộ lựa chọn gắn với owner/profile, không chỉ là những chuỗi render được.
+You should distinguish parameters that change deployment data from parameters that change permission scope. Source, destination, and project must be verified as a coupled selection tied to owners/profiles, not merely as renderable strings.
 
-Một thiết kế đạt yêu cầu có nguồn tham số được quản lý, quyền chọn profile rõ ràng, AppProject phù hợp, credential được cấp đúng đường và bằng chứng Application cuối cùng. Khi cần project động, hãy quản trị toàn bộ nguồn sinh theo mức quyền của nó; khi project cố định đáp ứng nhu cầu, dùng ranh giới đơn giản đó để giảm công việc vận hành.
+A satisfactory design has a governed parameter source, clear profile selection permissions, fitting AppProjects, properly scoped credentials, and evidence of the final Applications. When dynamic projects are needed, govern the entire generation source at its corresponding privilege level; when fixed projects meet the requirement, use that simpler boundary to reduce operational overhead.

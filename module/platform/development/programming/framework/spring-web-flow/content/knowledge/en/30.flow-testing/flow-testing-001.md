@@ -1,25 +1,25 @@
-# Phạm vi kiểm thử định nghĩa và hành vi điều hướng
+# Scope of Definition Testing and Navigation Behavior Testing
 
-**Spring Web Flow** tổ chức các hành trình web nhiều bước bằng các **state, event, transition và subflow**. Người dùng có thể nhập thông tin trên một màn hình, hệ thống xử lý một số bước không cần màn hình, rồi chuyển sang xác nhận hoặc phục hồi khi có lỗi. Khác với ứng dụng điều hướng rải rác trong nhiều Spring MVC controller, phần lớn đường đi của một hành trình được thể hiện ngay trong định nghĩa flow.
+**Spring Web Flow** organizes multi-step web journeys using **states, events, transitions, and subflows**. Users can enter information on one screen, the system processes several non-visual steps, and then transitions to confirmation or error recovery. Unlike applications with navigation scattered across many Spring MVC controllers, most of a journey's paths are expressed directly in the flow definition.
 
-Vì thế, việc kiểm thử cần trả lời **hai câu hỏi độc lập nhưng bổ sung cho nhau**:
+Therefore, testing needs to answer **two independent yet complementary questions**:
 
-1. **Định nghĩa flow có hợp lệ và đầy đủ không?** Ví dụ XML tải được, các state được khai báo đúng, transition trỏ đến state tồn tại, event nghiệp vụ và subflow có hợp đồng rõ ràng.
-2. **Khi flow thực sự chạy, nó có đi đúng hướng không?** Ví dụ submit biểu mẫu hợp lệ thì sang bước xác nhận, submit sai thì ở lại form, action báo hết hàng thì quay lại, người dùng bấm hủy thì kết thúc.
+1. **Is the flow definition valid and complete?** For example, does the XML load, are the states declared properly, do transitions point to existing states, and do business events and subflows have clear contracts?
+2. **When the flow actually runs, does it follow the right paths?** For example, submitting a valid form moves to the confirmation step, submitting invalid data stays on the form, an action reporting out-of-stock goes back, and a user clicking cancel terminates the flow.
 
-Chương **Kiểm thử flow** tập trung vào **phạm vi kiểm thử định nghĩa và hành vi điều hướng**, đồng thời liên hệ trực tiếp với form binding, validation, scope, session, tích hợp Spring MVC và phục hồi execution khi gặp lỗi.
+The **Flow Testing** chapter focuses on the **scope of definition testing and navigation behavior testing**, while also directly connecting to form binding, validation, scopes, sessions, Spring MVC integration, and execution recovery on errors.
 
-## 1. Hai lớp kiểm thử và những điều chúng chứng minh
+## 1. Two Layers of Testing and What They Prove
 
-| Tiêu chí | Kiểm thử định nghĩa flow | Kiểm thử hành vi điều hướng |
+| Criterion | Flow definition testing | Navigation behavior testing |
 | --- | --- | --- |
-| Đối tượng | `FlowDefinition`: cấu trúc state, transition, action, input, outcome | `FlowExecution`: một lần chạy cụ thể của flow |
-| Đầu vào | Flow XML/cấu hình, flow registry, bean và resource | Flow input, event, request parameter, dữ liệu scope, kết quả service |
-| Câu hỏi | Luồng có thể build, tham chiếu đúng và mô tả các nhánh cần thiết không? | Với một tình huống cụ thể, flow tới state nào và có tác dụng phụ gì? |
-| Kết quả | Có thể khởi tạo định nghĩa, không có state đích sai, hợp đồng rõ ràng | Active state, end outcome, dữ liệu model, thông báo lỗi và số lần gọi action |
-| Giới hạn | Cấu trúc đúng không chứng minh runtime chọn đúng nhánh | Vài kịch bản đi đúng không chứng minh tất cả transition đều được bao phủ |
+| Target | `FlowDefinition`: structure of states, transitions, actions, inputs, outcomes | `FlowExecution`: a specific run of the flow |
+| Inputs | Flow XML/configuration, flow registry, beans, and resources | Flow inputs, events, request parameters, scope data, service results |
+| Question | Can the flow be built, reference targets properly, and describe the required branches? | Given a specific scenario, which state does the flow reach and what side effects occur? |
+| Result | Definition can be initialized, no invalid target states, clear contracts | Active state, end outcome, model data, error messages, and action invocation counts |
+| Limitation | Valid structure does not prove runtime picks the right branch | A few passing scenarios do not prove all transitions are covered |
 
-Ví dụ, một file XML có thể khai báo:
+For example, an XML file might declare:
 
 ```xml
 <action-state id="reserveInventory">
@@ -29,27 +29,27 @@ Ví dụ, một file XML có thể khai báo:
 </action-state>
 ```
 
-Định nghĩa này có thể tải thành công. Nhưng nếu action thực sự phát event `unavailable` khi hết hàng, flow lại **không có transition tương ứng**. Kiểm thử định nghĩa dựa vào danh sách event kỳ vọng có thể phát hiện thiếu sót khi rà soát; kiểm thử thực thi sẽ chứng minh điều gì xảy ra khi action trả `unavailable`.
+This definition can load successfully. However, if the action actually emits an `unavailable` event when stock runs out, the flow **has no matching transition**. Definition testing based on expected event lists can catch this omission during review; execution testing proves what happens when the action returns `unavailable`.
 
-### Phân biệt các mức kiểm thử
+### Distinguishing Testing Levels
 
-| Mức | Trọng tâm | Ví dụ |
+| Level | Focus | Example |
 | --- | --- | --- |
-| Unit test | Logic độc lập của converter, validator và action | `InventoryAction` trả event `unavailable` |
-| Definition test | Nạp cấu trúc và rà soát hợp đồng điều hướng | Mọi nhánh event quan trọng có state đích |
-| Flow-execution test | Cho engine Web Flow thực sự start/resume với event | `unavailable` chuyển đến `reviewOrder` |
-| MVC integration test | HTTP request, handler, form, session, flow execution key và view | POST sai dữ liệu render lại trang nhập với thông báo |
-| End-to-end test | Hành trình thực qua trình duyệt và các tích hợp cần thiết | Nhập → xác nhận → thử lại → hoàn tất |
+| Unit test | Isolated logic of converters, validators, and actions | `InventoryAction` returns event `unavailable` |
+| Definition test | Loading structure and reviewing navigation contracts | Every important event branch has a target state |
+| Flow-execution test | Having the Web Flow engine actually start/resume with events | `unavailable` transitions to `reviewOrder` |
+| MVC integration test | HTTP requests, handlers, forms, sessions, flow execution keys, and views | Invalid POST re-renders the input page with messages |
+| End-to-end test | Real journey through the browser and required integrations | Enter → confirm → retry → complete |
 
-**Đừng dùng unit test cho action để thay thế flow test.** Unit test có thể chứng minh action trả chuỗi event đúng, nhưng chỉ khi chạy qua engine và định nghĩa XML ta mới biết transition đích có đúng hay không.
+**Do not use action unit tests to replace flow tests.** Unit tests can prove an action returns the right event string, but only by running through the engine and XML definition do we know whether the target transition is correct.
 
-## 2. Flow definition, flow execution và external context
+## 2. Flow Definition, Flow Execution, and External Context
 
-Để thiết kế test chính xác, cần phân biệt:
+To design tests accurately, it is necessary to distinguish:
 
-- **Flow definition:** bản mô tả có thể tái sử dụng gồm các state, biến, event và transition. Nhiều người dùng có thể thực thi cùng một definition.
-- **Flow execution:** một lần thực hiện definition, có state hiện tại, các scope và trạng thái đã được giữ lại theo cấu hình.
-- **External context:** thông tin phía ngoài engine, gồm input ban đầu, event request, parameter và ngữ cảnh ứng dụng web.
+- **Flow definition:** a reusable description consisting of states, variables, events, and transitions. Multiple users can execute the same definition.
+- **Flow execution:** a single execution instance of a definition, holding the current state, scopes, and state persisted according to configuration.
+- **External context:** information outside the engine, including initial inputs, request events, parameters, and web application context.
 
 ```mermaid
 flowchart TD
@@ -61,17 +61,17 @@ flowchart TD
     C --> S2["End outcome: cancelled"]
 ```
 
-Hai execution chạy cùng definition có thể tới kết quả khác nhau. Vì vậy, mỗi test cần xác định rõ **trạng thái xuất phát**, **event gửi vào**, **dữ liệu liên quan** và **state/outcome kỳ vọng**. Không nên dùng chung execution giữa những test độc lập, vì dữ liệu scope hoặc trạng thái trước đó có thể khiến kết quả phụ thuộc thứ tự chạy.
+Two executions running the same definition can reach different outcomes. Therefore, each test must clearly specify the **starting state**, **dispatched event**, **relevant data**, and **expected state/outcome**. Do not share an execution across independent tests, as prior scope data or state can make results depend on execution order.
 
-## 3. Flow đặt hàng mẫu làm đối tượng kiểm thử
+## 3. Sample Order Flow as the Test Target
 
-Giả sử quy trình bán hàng đi qua:
+Suppose a sales process goes through:
 
-1. `enterDetails`: người dùng nhập số lượng.
-2. `checkEligibility`: action tự động kiểm tra điều kiện mua.
-3. `reviewOrder`: người dùng xem và xác nhận.
-4. `reserveInventory`: action tự động giữ hàng.
-5. `completed`: kết thúc thành công; các nhánh lỗi dẫn tới `notEligible`, `technicalError` hoặc quay về màn hình xác nhận.
+1. `enterDetails`: the user enters the quantity.
+2. `checkEligibility`: an automatic action checks purchase eligibility.
+3. `reviewOrder`: the user reviews and confirms.
+4. `reserveInventory`: an automatic action reserves inventory.
+5. `completed`: ends successfully; error branches lead to `notEligible`, `technicalError`, or back to the confirmation screen.
 
 ```mermaid
 flowchart LR
@@ -89,7 +89,7 @@ flowchart LR
     G -->|cancel| H
 ```
 
-Định nghĩa XML rút gọn:
+Abbreviated XML definition:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -142,9 +142,9 @@ flowchart LR
 </flow>
 ```
 
-Giả sử `CheckoutForm` có property `Integer quantity`, validator kiểm tra số lượng dương, và `eligibilityAction`/`inventoryAction` là Spring beans do ứng dụng cung cấp. XML chỉ diễn tả điều hướng; các lớp domain, service, view và xử lý transaction phải được triển khai riêng.
+Assume `CheckoutForm` has property `Integer quantity`, a validator checks for a positive quantity, and `eligibilityAction`/`inventoryAction` are Spring beans provided by the application. The XML only describes navigation; domain classes, services, views, and transaction handling must be implemented separately.
 
-Một action có thể trả về event:
+An action can return an event:
 
 ```java
 public Event check(CheckoutForm form) {
@@ -153,98 +153,98 @@ public Event check(CheckoutForm form) {
 }
 ```
 
-Điều quan trọng khi viết test là **tên event do action trả phải khớp transition** trong XML. Một ngoại lệ Java chưa được xử lý không mặc nhiên biến thành event `failed`.
+A key point when writing tests is that **the event name returned by the action must match the transition** in the XML. An unhandled Java exception does not automatically turn into a `failed` event.
 
-## 4. Kiểm thử định nghĩa flow: cú pháp, cấu trúc và hợp đồng
+## 4. Flow Definition Testing: Syntax, Structure, and Contracts
 
-### 4.1. Nạp và build definition
+### 4.1. Loading and Building the Definition
 
-Trước hết, test phải xác minh tài nguyên flow được đọc và build thành công qua đúng bộ cấu hình mà ứng dụng sử dụng. Những điểm đáng kiểm tra gồm:
+First, tests must verify that the flow resource is read and built successfully through the exact configuration used by the application. Points worth checking include:
 
-1. Resource XML được đăng ký với flow ID đúng trong flow registry.
-2. Schema, namespace và các thành phần XML được phiên bản Web Flow chấp nhận.
-3. State bắt đầu và các state đích có tên xác định, không trùng và không thiếu.
-4. Các transition tham chiếu tới state hợp lệ; end-state có outcome rõ ràng.
-5. Biểu thức, input, bean action và subflow reference được cấu hình phù hợp với ngữ cảnh test.
-6. Form model, các property được binding và scope được khai báo có chủ đích.
+1. The XML resource is registered with the correct flow ID in the flow registry.
+2. The schema, namespace, and XML elements are accepted by the Web Flow version.
+3. The start state and target states have defined names, without duplicates or omissions.
+4. Transitions reference valid states; end-states have clear outcomes.
+5. Expressions, inputs, action beans, and subflow references are configured appropriately for the test context.
+6. The form model, bound properties, and scopes are declared intentionally.
 
-**Build definition thành công chưa chứng minh mọi expression chạy được.** Một số lời gọi bean hoặc phép đánh giá điều kiện chỉ xuất hiện khi execution đi qua state cụ thể, nên cần flow-execution test để phát hiện sai chữ ký method, sai kiểu dữ liệu hoặc exception.
+**Successfully building the definition does not prove every expression can run.** Some bean calls or condition evaluations only occur when execution passes through a specific state, so flow-execution tests are needed to catch wrong method signatures, data type mismatches, or exceptions.
 
-### 4.2. Xem flow như một đồ thị
+### 4.2. Viewing the Flow as a Graph
 
-Đặt **state là đỉnh**, **transition là cạnh** và **event/guard là nhãn**. Khi review, có thể hỏi:
+Treat **states as vertices**, **transitions as edges**, and **events/guards as labels**. During review, you can ask:
 
-- Từ điểm bắt đầu, state nào **không thể đi tới**?
-- Có action-state nào phát event dự kiến nhưng **không có transition**?
-- Có state nào đi vào được nhưng không có lối ra hợp lý (ngoài chủ đích kết thúc)?
-- Hai action-state có tạo **vòng lặp tự động** mà không có điểm dừng?
-- Những nhánh `completed`, `cancelled` và lỗi kỹ thuật có thể được chạm tới không?
-- Các nhánh `back`, `edit`, `retry` có trả lại đúng bước không?
+- From the starting point, which states are **unreachable**?
+- Does any action-state emit an expected event that **has no transition**?
+- Is there any reachable state without a reasonable exit (other than intentional termination)?
+- Do two action-states create an **automatic loop** without a stopping point?
+- Can the `completed`, `cancelled`, and technical error branches be reached?
+- Do `back`, `edit`, and `retry` branches return to the right step?
 
-Việc phân tích đồ thị giúp tìm nhánh bị bỏ quên. Tuy nhiên, một công cụ duyệt XML không thể tự biết **tất cả event một service Java có thể trả về**; cần thiết lập hợp đồng event và dùng test hành vi để kiểm chứng.
+Graph analysis helps find overlooked branches. However, an XML inspection tool cannot automatically know **all events a Java service can return**; event contracts must be established and verified with behavioral tests.
 
-### 4.3. Hợp đồng input, subflow và binding
+### 4.3. Input, Subflow, and Binding Contracts
 
-| Phần khai báo | Điều cần xác minh |
+| Declaration | What to verify |
 | --- | --- |
-| `<input>` | Tên, kiểu, tính bắt buộc, hành vi khi thiếu/sai dữ liệu |
-| `<binder>` | Chỉ cho phép những property mà người dùng được sửa |
-| `flowScope` | Biến được khởi tạo trước khi state sau tham chiếu |
-| `viewScope` / `flashScope` | Dữ liệu và thông báo có vòng đời phù hợp |
-| `<subflow-state>` | Đúng flow con, input mapping và outcome mapping |
-| `<end-state>` | Kết thúc đúng nghĩa và cung cấp output cần thiết cho bên gọi |
+| `<input>` | Name, type, required status, behavior when missing/invalid |
+| `<binder>` | Allow only the properties the user is permitted to modify |
+| `flowScope` | Variables are initialized before subsequent states reference them |
+| `viewScope` / `flashScope` | Data and messages have appropriate lifecycles |
+| `<subflow-state>` | Correct subflow, input mapping, and outcome mapping |
+| `<end-state>` | Terminates meaningfully and provides necessary outputs to the caller |
 
-Trong ví dụ, binder chỉ cho phép `quantity`. Nếu `CheckoutForm` hoặc entity có field nội bộ như `approved`, `price`, `paid`, test HTTP nên xác nhận client không thể sửa chúng bằng cách tự gửi thêm tham số. Bảo vệ binding bổ sung cho kiểm tra phân quyền ở service, không thay thế nó.
+In the example, the binder only allows `quantity`. If `CheckoutForm` or an entity has internal fields such as `approved`, `price`, or `paid`, HTTP tests should confirm that the client cannot modify them by submitting extra parameters. Binding protection complements authorization checks in the service layer; it does not replace them.
 
-## 5. Mỗi test điều hướng nên mô tả Given–When–Then
+## 5. Every Navigation Test Should Describe Given–When–Then
 
-Một kịch bản đủ để người khác tái lập gồm:
+A scenario complete enough for others to reproduce includes:
 
-- **Given:** flow đang ở state nào, scope chứa gì và service giả lập sẽ trả event nào.
-- **When:** người dùng gửi event gì và những parameter nào.
-- **Then:** flow dừng ở state nào hoặc kết thúc bằng outcome nào.
-- **And:** dữ liệu scope, thông báo và số lần gọi service phải đúng; các tác vụ không liên quan chưa được thực thi.
+- **Given:** which state the flow is in, what the scopes contain, and which event the mock/fake service will return.
+- **When:** which event and parameters the user submits.
+- **Then:** which state the flow stops in or which outcome it ends with.
+- **And:** scope data, messages, and service invocation counts must be right; unrelated operations have not been executed.
 
-Ví dụ:
+Example:
 
 ```text
-Given: execution ở enterDetails
-       checkoutForm.quantity chưa có giá trị
-       eligibilityAction sẽ trả Event("eligible")
-When:  gửi Event("next") kèm quantity="3"
+Given: execution is in enterDetails
+       checkoutForm.quantity has no value yet
+       eligibilityAction will return Event("eligible")
+When:  send Event("next") with quantity="3"
 Then:  active state = reviewOrder
        checkoutForm.quantity = Integer(3)
-And:   inventoryAction chưa được gọi
+And:   inventoryAction has not been called
 ```
 
-Nếu test chỉ kiểm tra `reviewOrder` được render, lỗi gọi `inventoryAction` quá sớm hoặc lưu số lượng sai có thể lọt qua. Kiểm thử điều hướng tốt nên xác nhận cả **đích đến** và **tác dụng phụ trên đường đi**.
+If a test only checks that `reviewOrder` is rendered, a bug calling `inventoryAction` prematurely or storing the wrong quantity could slip through. Good navigation tests should verify both the **destination** and **side effects along the way**.
 
-### Ma trận kịch bản quan trọng
+### Matrix of Key Scenarios
 
-| State xuất phát | Event / điều kiện | State hoặc outcome kỳ vọng |
+| Starting state | Event / condition | Expected state or outcome |
 | --- | --- | --- |
-| Bắt đầu flow | Start không có event | `enterDetails` |
-| `enterDetails` | `next`; dữ liệu hợp lệ; `eligible` | `reviewOrder` |
+| Flow start | Start without event | `enterDetails` |
+| `enterDetails` | `next`; valid data; `eligible` | `reviewOrder` |
 | `enterDetails` | `next`; `rejected` | `notEligible` |
-| `enterDetails` | `next`; `quantity=-2` | Ở lại `enterDetails`, có validation error |
-| `enterDetails` | `next`; `quantity=abc` | Ở lại `enterDetails`, có binding error |
-| `enterDetails` | `cancel` với form sai | `cancelled`, không gọi service |
+| `enterDetails` | `next`; `quantity=-2` | Stay in `enterDetails`, with validation error |
+| `enterDetails` | `next`; `quantity=abc` | Stay in `enterDetails`, with binding error |
+| `enterDetails` | `cancel` with invalid form | `cancelled`, no service called |
 | `notEligible` | `edit` | `enterDetails` |
-| `reviewOrder` | `back` | `enterDetails`, dữ liệu còn theo thiết kế |
+| `reviewOrder` | `back` | `enterDetails`, data preserved as designed |
 | `reviewOrder` | `confirm`; `reserved` | `completed` |
-| `reviewOrder` | `confirm`; `unavailable` | `reviewOrder` và thông báo lỗi nghiệp vụ |
+| `reviewOrder` | `confirm`; `unavailable` | `reviewOrder` and business error message |
 | `reviewOrder` | `confirm`; `failed` | `technicalError` |
-| `technicalError` | `retry`; lần sau `reserved` | `completed`, không ghi trùng |
+| `technicalError` | `retry`; next attempt `reserved` | `completed`, no duplicate writes |
 | `technicalError` | `cancel` | `cancelled` |
 
-Không nhất thiết tạo tất cả hoán vị dữ liệu. Ưu tiên các event có ý nghĩa nghiệp vụ, dữ liệu biên, lỗi chuyển kiểu, nhánh hiếm, thao tác quay lại/hủy và giao dịch có tác dụng phụ.
+It is not necessary to create all data permutations. Prioritize business-critical events, boundary data, type conversion errors, rare branches, back/cancel operations, and transactions with side effects.
 
-## 6. Kiểm thử FlowExecution bằng Spring Web Flow Test support
+## 6. Testing FlowExecution with Spring Web Flow Test Support
 
-Trong Spring Web Flow 2.x, thư viện test support có các lớp như `AbstractXmlFlowExecutionTests`, `AbstractFlowExecutionTests` và `MockExternalContext`. Chúng hỗ trợ nạp định nghĩa XML, khởi động flow execution, gửi event và kiểm tra active state. **API chính xác và cách chạy với JUnit phụ thuộc phiên bản**, nên các ví dụ dưới đây trình bày mẫu thao tác và cần đối chiếu thư viện đang được dự án sử dụng.
+In Spring Web Flow 2.x, the test support library provides classes such as `AbstractXmlFlowExecutionTests`, `AbstractFlowExecutionTests`, and `MockExternalContext`. They help load XML definitions, start flow executions, send events, and inspect the active state. **Exact APIs and how they run with JUnit depend on the version**, so the examples below demonstrate usage patterns and should be cross-checked against the library version used by your project.
 
 ```java
-// Ví dụ dạng phác thảo với API Spring Web Flow 2.x.
+// Sketch example with Spring Web Flow 2.x API.
 public class CheckoutFlowTests extends AbstractXmlFlowExecutionTests {
 
     @Override
@@ -267,66 +267,66 @@ public class CheckoutFlowTests extends AbstractXmlFlowExecutionTests {
         resumeFlow(context);
 
         assertFlowExecutionEnded();
-        // Ngoài ra, kiểm tra end outcome = "cancelled"
-        // theo API assertion của phiên bản đang dùng.
+        // Additionally, verify end outcome = "cancelled"
+        // according to the assertion API of the version in use.
     }
 }
 ```
 
-Đoạn minh họa cố ý lược bỏ import, cách cấu hình bean và khởi tạo model/validator để tập trung vào ba thao tác cơ bản:
+This snippet intentionally omits imports, bean configuration, and model/validator setup to focus on three fundamental operations:
 
-1. **Load:** lấy resource định nghĩa bằng `getResource`.
-2. **Start:** gọi `startFlow()` và khẳng định state ban đầu.
-3. **Resume:** tạo external context có event, gọi `resumeFlow(context)` và khẳng định kết quả.
+1. **Load:** retrieve the definition resource using `getResource`.
+2. **Start:** call `startFlow()` and assert the initial state.
+3. **Resume:** create an external context with an event, call `resumeFlow(context)`, and assert the result.
 
-Đối với action-state, test phải cung cấp các Spring bean hoặc mock/fake tương ứng vào flow builder context. Không nên chạy test với service kho hoặc hệ thống thanh toán thật chỉ để kích hoạt transition; điều đó khiến test chậm và thiếu ổn định.
+For action-states, the test must register the corresponding Spring beans or mocks/fakes in the flow builder context. Avoid running tests against real inventory services or payment systems just to trigger transitions; doing so makes tests slow and flaky.
 
-### Test với action trả event
+### Testing with Event-Returning Actions
 
-Giả sử `checkEligibility` trả `eligible`. Khi người dùng gửi `next`, engine có thể chuyển trong cùng một lượt xử lý:
+Suppose `checkEligibility` returns `eligible`. When the user sends `next`, the engine can transition within the same processing turn:
 
 ```text
 enterDetails --next--> checkEligibility --eligible--> reviewOrder
 ```
 
-Do `checkEligibility` là action-state tự động, assertion **sau khi `resumeFlow` hoàn tất** thường cần kiểm tra active state là `reviewOrder`, không phải `checkEligibility`. Nếu action trả `rejected`, active state phải là `notEligible`.
+Because `checkEligibility` is an automatic action-state, the assertion **after `resumeFlow` completes** generally needs to check that the active state is `reviewOrder`, not `checkEligibility`. If the action returns `rejected`, the active state must be `notEligible`.
 
-Để kiểm tra chuyển nhánh, cung cấp fake action trả event cố định. Cùng một XML có thể được chạy qua ba kịch bản: thành công, từ chối và lỗi. Unit test riêng của action sẽ kiểm tra sự tương ứng giữa phản hồi service và tên event, còn flow-execution test kiểm tra **XML xử lý event đó thế nào**.
+To test branching, provide fake actions that return fixed events. The same XML can be run across three scenarios: success, rejection, and failure. Separate unit tests for the action verify the mapping between service responses and event names, while flow-execution tests verify **how the XML handles those events**.
 
-### Một lớp test chỉ bao phủ điều gì?
+### What Does Each Test Layer Cover?
 
-Unit test gọi trực tiếp `eligibilityAction.check(...)` chỉ chứng minh logic action. Flow test gọi `startFlow` và `resumeFlow` với definition thực mới bao phủ đường chuyển trạng thái. Integration test qua Spring MVC mới bao phủ route HTTP, view rendering, binding theo request thật và session/repository.
+Unit tests calling `eligibilityAction.check(...)` directly only prove action logic. Flow tests calling `startFlow` and `resumeFlow` against the real definition cover state transition paths. Integration tests via Spring MVC cover HTTP routing, view rendering, real request binding, and sessions/repositories.
 
-Nếu một test runner JUnit 5 không tự phát hiện các test theo phong cách JUnit 3 của bộ test support cũ, hãy dùng cấu hình runner/adapter hoặc lớp test tương thích phiên bản. Không nên giả định tên phương thức `test...` sẽ luôn được chạy bởi mọi JUnit engine.
+If a JUnit 5 test runner does not automatically discover JUnit 3-style tests from the legacy test support library, use a runner/adapter configuration or a version-compatible test class. Do not assume `test...` method names will always be run by every JUnit engine.
 
-## 7. Kiểm thử binding, conversion và validation trước transition
+## 7. Testing Binding, Conversion, and Validation Before Transitions
 
-Flow nhiều bước thường có `view-state` gắn model. Event `next` đưa dữ liệu từ HTTP vào model, chuyển kiểu rồi validation theo cấu hình của Web Flow. Test cần chứng minh:
+Multi-step flows typically have a `view-state` bound to a model. The `next` event transfers data from HTTP into the model, performs type conversion, and then runs validation according to Web Flow's configuration. Tests need to prove:
 
-| Input và event | Kết quả kỹ thuật | Kết quả điều hướng |
+| Input and event | Technical result | Navigation result |
 | --- | --- | --- |
-| `quantity="3"`, `next` | Bind được thành `Integer(3)` | Đi tiếp nếu validator và action đồng ý |
-| `quantity="abc"`, `next` | Lỗi conversion/binding | Ở lại `enterDetails`, thông báo rõ |
-| `quantity="-2"`, `next` | Chuyển kiểu thành công nhưng validation không đạt | Ở lại `enterDetails` |
-| Không có quantity bắt buộc, `next` | Lỗi thiếu trường theo binder/validator | Ở lại form |
-| `quantity="abc"`, `cancel` | Binding/validation được bỏ qua theo cấu hình | Flow vẫn hủy được |
+| `quantity="3"`, `next` | Binds to `Integer(3)` | Proceeds if validator and action agree |
+| `quantity="abc"`, `next` | Conversion/binding error | Stays in `enterDetails`, clear message |
+| `quantity="-2"`, `next` | Conversion succeeds but validation fails | Stays in `enterDetails` |
+| Missing required quantity, `next` | Missing field error per binder/validator | Stays on the form |
+| `quantity="abc"`, `cancel` | Binding/validation skipped per configuration | Flow still cancels |
 
-**Conversion khác validation:** chuỗi `abc` không chuyển thành số nguyên, còn `-2` có thể chuyển thành số nguyên nhưng vi phạm ràng buộc. Cả hai đều phải ngăn transition `next` đến action nghiệp vụ. Test cũng nên kiểm tra action chưa bị gọi khi form không hợp lệ.
+**Conversion differs from validation:** the string `abc` cannot be converted to an integer, whereas `-2` converts to an integer but violates constraints. Both must prevent the `next` transition from reaching the business action. Tests should also verify that the action has not been called when the form is invalid.
 
-Trong XML ví dụ, transition `cancel` có:
+In the example XML, the `cancel` transition has:
 
 ```xml
 <transition on="cancel" to="cancelled"
             bind="false" validate="false" />
 ```
 
-Điều đó cho phép hủy hành trình dù biểu mẫu hiện tại chưa hợp lệ. Với transition `next`, nếu dự án dùng Spring `Validator` hoặc Bean Validation, test tích hợp cần chứng minh **validator thực sự được Web Flow gọi**, không chỉ là class validator đã tồn tại.
+This allows cancelling the journey even when the current form is invalid. For the `next` transition, if the project uses a Spring `Validator` or Bean Validation, integration tests must prove **the validator is actually invoked by Web Flow**, not merely that the validator class exists.
 
-Khi test sai định dạng, kiểm tra `MessageContext` và thông báo được render tại form. Đặc biệt với lỗi convert, giao diện nên cho người dùng sửa giá trị bị từ chối thay vì âm thầm gán `0` hoặc để thông điệp lỗi cũ kéo dài qua những lần submit hợp lệ.
+When testing format errors, inspect `MessageContext` and the messages rendered on the form. Especially for conversion errors, the UI should allow the user to correct the rejected value rather than silently assigning `0` or letting stale error messages persist across valid submissions.
 
-## 8. Kiểm thử state, scope và dữ liệu qua nhiều request
+## 8. Testing State, Scopes, and Data Across Multiple Requests
 
-Một flow giữ dữ liệu qua các bước, vì vậy kiểm thử điều hướng cần theo dõi cả model:
+A flow retains data across steps, so navigation tests need to track the model as well:
 
 ```text
 start → enterDetails
@@ -336,21 +336,21 @@ next(quantity=5) → reviewOrder
 confirm → reserveInventory → completed
 ```
 
-Sau lần sửa, service giữ hàng phải nhận `5`, không phải `3`. Nếu phí giao hàng đã được tính từ dữ liệu cũ, phần phụ thuộc phải được đánh giá lại theo quy tắc nghiệp vụ trước khi hoàn tất.
+After the edit, the inventory service must receive `5`, not `3`. If shipping fees were computed from old data, dependent parts must be re-evaluated according to business rules before completion.
 
-| Scope | Ý nghĩa trong kiểm thử |
+| Scope | Meaning in testing |
 | --- | --- |
-| `requestScope` | Dữ liệu tạm không được giả định tồn tại qua request sau |
-| `viewScope` | Dữ liệu của view có vòng đời đúng khi vào, thoát và quay lại state |
-| `flowScope` | Model và dữ liệu liên bước còn, được cập nhật sau khi sửa |
-| `flashScope` | Thông báo ngắn hạn hiển thị đúng lần cần thiết |
-| `conversationScope` | Dữ liệu dùng chung với flow con phù hợp và không rò giữa hành trình độc lập |
+| `requestScope` | Temporary data must not be assumed to survive into the next request |
+| `viewScope` | View data has the proper lifecycle when entering, exiting, and returning to a state |
+| `flowScope` | Model and cross-step data persist and update after edits |
+| `flashScope` | Short-lived messages display at the exact required moment |
+| `conversationScope` | Data shared with subflows appropriately and does not leak between independent journeys |
 
-Ngoài trạng thái active, hãy kiểm tra **số lần service được gọi**, dữ liệu cập nhật, thông báo và hành vi khi người dùng lặp lại event. Điều này đặc biệt quan trọng với action-state lưu đơn, giữ hàng hoặc thanh toán.
+Beyond active state, verify **service call counts**, updated data, messages, and behavior when the user repeats an event. This is especially important for action-states that save orders, reserve inventory, or process payments.
 
-## 9. Subflow: kiểm thử hợp đồng vào, ra và outcome
+## 9. Subflows: Testing Input, Output, and Outcome Contracts
 
-Giả sử luồng đặt hàng gọi một flow con để xác minh địa chỉ:
+Suppose the order flow calls a subflow to verify an address:
 
 ```xml
 <subflow-state id="verifyAddress" subflow="addressVerification">
@@ -360,44 +360,44 @@ Giả sử luồng đặt hàng gọi một flow con để xác minh địa ch�
 </subflow-state>
 ```
 
-Với một `subflow-state`, cần kiểm tra:
+For a `subflow-state`, test:
 
-1. **Điểm gọi:** khi nào flow cha vào `verifyAddress` và có tìm được flow con `addressVerification` không.
-2. **Input mapping:** flow con nhận đúng địa chỉ, kiểu dữ liệu và những input bắt buộc.
-3. **Outcome mapping:** flow con kết thúc bằng `verified` thì flow cha vào `reviewOrder`; kết thúc bằng `rejected` thì quay lại `enterDetails`.
-4. **Output mapping:** nếu flow con trả dữ liệu ra qua `output`, flow cha có đọc được đúng dữ liệu mong đợi không.
-5. **Scope:** dữ liệu cần chia sẻ vẫn còn, dữ liệu riêng flow con không bị dùng nhầm ở flow cha.
+1. **Invocation point:** when the parent flow enters `verifyAddress` and whether it locates the `addressVerification` subflow.
+2. **Input mapping:** the subflow receives the right address, data types, and required inputs.
+3. **Outcome mapping:** if the subflow ends with `verified`, the parent flow enters `reviewOrder`; if it ends with `rejected`, it returns to `enterDetails`.
+4. **Output mapping:** if the subflow returns data via `output`, the parent flow reads the expected values.
+5. **Scopes:** data meant to be shared remains available, while subflow-private data is not misused in the parent flow.
 
-Chỉ kiểm tra XML của flow cha có nhắc tới `addressVerification` là chưa đủ. Bài test thực thi cần đưa flow con tới end-state cụ thể rồi xác nhận state tiếp theo của flow cha. Nếu flow con có nhiều view-state, cũng cần kiểm tra hành vi tạm dừng/tiếp tục qua request.
+Merely checking that the parent flow's XML mentions `addressVerification` is insufficient. Execution tests need to drive the subflow to a specific end-state and verify the parent flow's next state. If the subflow has multiple view-states, also test pause/resume behavior across requests.
 
-## 10. Lỗi, retry, session và phục hồi execution
+## 10. Errors, Retries, Sessions, and Execution Recovery
 
-Các nhánh khó thường xuất hiện khi hệ thống đã thực hiện một phần nghiệp vụ:
+Tricky branches often appear when the system has partially executed business logic:
 
-- Action giữ hàng trả `unavailable`: quay về `reviewOrder` với thông báo hết hàng.
-- Action giữ hàng trả `failed`: đi tới `technicalError` để thử lại hoặc hủy.
-- Action ném exception không xử lý: được cơ chế exception handling của flow/ứng dụng tiếp nhận; **không tự biến thành event `failed`**.
-- Người dùng thử lại sau lỗi: service phải xử lý việc gửi lặp bằng **idempotency key** hoặc chiến lược phù hợp, tránh đặt hàng/giữ hàng hai lần.
+- Inventory reservation action returns `unavailable`: returns to `reviewOrder` with an out-of-stock message.
+- Inventory reservation action returns `failed`: goes to `technicalError` to retry or cancel.
+- Action throws an unhandled exception: handled by the flow/application exception handling mechanism; **does not automatically turn into a `failed` event**.
+- User retries after an error: the service must handle duplicate submissions using an **idempotency key** or an appropriate strategy to avoid creating duplicate orders/reservations.
 
-| Kịch bản | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Service trả event nghiệp vụ | Đúng transition và view thông báo |
-| Service ném ngoại lệ | Đường xử lý exception, không đánh dấu thành công sai |
-| Retry lần thứ hai | Số lần gọi và side effect đúng; không tạo hai giao dịch |
-| Refresh trang sau POST | Không tự động lặp lại thao tác gây side effect ngoài ý muốn |
-| Execution key cũ | Ứng dụng phản hồi phù hợp thay vì chỉnh sửa execution khác |
-| Session hết hạn | Hành vi phục hồi/thông báo cho người dùng rõ ràng |
-| Hai request cạnh tranh | Trạng thái và giao dịch nhất quán với repository/locking đang cấu hình |
+| Service returns business event | Correct transition and message view |
+| Service throws exception | Exception handling path, not falsely marked successful |
+| Second retry | Correct call count and side effects; no duplicate transactions |
+| Page refresh after POST | Does not automatically repeat operations with unintended side effects |
+| Stale execution key | Application responds appropriately rather than mutating another execution |
+| Expired session | Clear recovery behavior/user notification |
+| Two concurrent requests | State and transactions remain consistent with configured repository/locking |
 
-`FlowExecutionRepository` quyết định cách execution được lưu, phục hồi và khóa tùy cấu hình. Test không được mặc định mọi repository đều giữ cùng một key qua tất cả request hoặc cho phép quay lại mọi snapshot đã đi qua.
+`FlowExecutionRepository` determines how executions are stored, restored, and locked based on configuration. Tests must not assume every repository preserves the same key across all requests or permits stepping back to every past snapshot.
 
-Một bài integration test hữu ích là khởi động flow, lấy execution key, submit để sang `reviewOrder`, gửi request tiếp theo bằng key hợp lệ rồi xác nhận model còn dữ liệu. Sau đó cố tình dùng key đã hết hạn hoặc bị từ chối để kiểm chứng chính sách lỗi của ứng dụng.
+A useful integration test starts the flow, captures the execution key, submits to reach `reviewOrder`, sends the next request with a valid key, and verifies the model retains data. Then intentionally submit an expired or rejected key to verify the application's error policy.
 
-**Action-state thường thực thi đồng bộ** khi flow đi qua state; nếu nghiệp vụ là job bất đồng bộ thực sự, kiểm thử riêng đường gửi job, lưu mã theo dõi và nhận kết quả ở request sau. Không suy diễn rằng action-state tự biến mọi thao tác dài thành job nền.
+**Action-states typically execute synchronously** as the flow passes through the state; if the business operation is a true asynchronous job, separately test submitting the job, storing the tracking ID, and retrieving the result in a later request. Do not assume an action-state automatically turns every long-running operation into a background job.
 
-## 11. Kiểm thử Spring MVC và HTTP integration
+## 11. Testing Spring MVC and HTTP Integration
 
-Các lớp hạ tầng Web Flow thường tích hợp với Spring MVC qua `FlowHandlerMapping`, `FlowHandlerAdapter`, `FlowExecutor` và flow registry. Flow-execution test kiểm tra engine; test HTTP xác nhận request đi đúng vào engine:
+Web Flow infrastructure typically integrates with Spring MVC via `FlowHandlerMapping`, `FlowHandlerAdapter`, `FlowExecutor`, and the flow registry. Flow-execution tests verify the engine; HTTP tests confirm requests enter the engine properly:
 
 ```mermaid
 flowchart TD
@@ -406,65 +406,65 @@ flowchart TD
     E --> F["FlowExecution<br/>state + scopes"]
     F --> O{"Event / outcome"}
     O --> V["Render view + messages"]
-    O --> X["Transition / kết thúc"]
+    O --> X["Transition / end"]
 ```
 
-Các trường hợp cần kiểm thử ở mức HTTP:
+Cases to test at the HTTP level:
 
-1. URL bắt đầu flow được ánh xạ tới đúng flow ID.
-2. Form gửi đúng event theo quy ước Web Flow, chẳng hạn `_eventId_next`.
-3. Tham số form được bind đúng property và chỉ những property cho phép mới được cập nhật.
-4. Lỗi binding/validation render lại form với thông báo dễ hiểu và giá trị người dùng vừa nhập.
-5. Hành trình tiếp tục sau một request có đúng execution key và dữ liệu session.
-6. Kết thúc flow hiển thị view/outcome thích hợp và không vô tình tạo lại đơn.
+1. The flow start URL maps to the right flow ID.
+2. Forms send the right event per Web Flow conventions, such as `_eventId_next`.
+3. Form parameters bind to the right properties and only permitted properties are updated.
+4. Binding/validation errors re-render the form with understandable messages and the user's submitted values.
+5. Continuing the journey after a request carries the right execution key and session data.
+6. Ending the flow displays the appropriate view/outcome and does not accidentally recreate the order.
 
-Nếu sử dụng `MockMvc`, cần nạp cấu hình Web Flow thích hợp vào Spring TestContext. Một HTTP test chỉ mock controller thông thường mà không chạy `FlowExecutor` sẽ không chứng minh điều hướng Web Flow đang đúng.
+If using `MockMvc`, load the appropriate Web Flow configuration into the Spring TestContext. An HTTP test that only mocks a standard controller without running `FlowExecutor` will not prove Web Flow navigation is working.
 
-## 12. Độ bao phủ của flow không đồng nghĩa line coverage
+## 12. Flow Coverage Is Not Line Coverage
 
-Line coverage trên các class Java không cho thấy mọi nhánh XML đã được thử. Có thể đo các chiều bao phủ:
+Line coverage on Java classes does not show whether every XML branch has been tested. You can measure these coverage dimensions:
 
-| Loại bao phủ | Câu hỏi |
+| Coverage type | Question |
 | --- | --- |
-| State coverage | Mỗi state quan trọng đã từng được vào chưa? |
-| Transition coverage | Mỗi event/guard quan trọng đã kích hoạt transition tương ứng chưa? |
-| Outcome coverage | Mỗi đường kết thúc và outcome của subflow đã được kiểm tra chưa? |
-| Invalid-input coverage | Những lỗi chuyển kiểu và validation quan trọng đã được đưa vào test chưa? |
-| Recovery coverage | Có test lỗi kỹ thuật, retry, cancel và execution key lỗi chưa? |
-| Scope coverage | Dữ liệu quan trọng còn đúng sau back, edit và nhiều request chưa? |
+| State coverage | Has every important state been entered? |
+| Transition coverage | Has every important event/guard triggered its corresponding transition? |
+| Outcome coverage | Has every end path and subflow outcome been tested? |
+| Invalid-input coverage | Have key type conversion and validation errors been tested? |
+| Recovery coverage | Have technical errors, retries, cancellations, and invalid execution keys been tested? |
+| Scope coverage | Does important data remain accurate after back, edit, and multiple requests? |
 
-Không nhất thiết thử mọi tổ hợp event vì số lượng có thể tăng rất nhanh. Ưu tiên đường nghiệp vụ rủi ro cao, điều kiện biên và các transition phục hồi. Dùng test tham số cho danh sách kết quả của action; dùng execution riêng cho mỗi trường hợp để giữ test độc lập.
+You do not need to test every combination of events because the count can grow rapidly. Prioritize high-risk business paths, boundary conditions, and recovery transitions. Use parameterized tests for lists of action results; use a separate execution for each case to keep tests independent.
 
-### Các sai lầm thường gặp
+### Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Chỉ test XML có thể parse | Bỏ sót hành vi event và action | Chạy flow-execution test trên nhánh thực |
-| Chỉ test action Java | Không biết transition trong flow có khớp event | Test qua engine với action fake |
-| Mock luôn flow engine | Test không còn xác nhận semantics state/transition | Dùng engine thật, mock dependency nghiệp vụ |
-| Chỉ assert tên view | Scope sai và side effect thừa có thể lọt qua | Assert state, model, message và số lần gọi service |
-| Không test cancel khi form sai | Người dùng bị kẹt ở form | Kiểm tra `bind="false" validate="false"` |
-| Không test lỗi Java thực | Nhầm ngoại lệ với event `failed` | Kiểm tra exception handling riêng |
-| Test dùng chung execution | Kết quả phụ thuộc thứ tự, rò dữ liệu | Khởi động execution mới cho mỗi case |
-| Dùng service thực trong test logic flow | Test chậm và không ổn định | Fake dữ liệu/response của service |
-| Bỏ qua refresh/retry/session | Dễ gây giao dịch trùng ở production | Test nhiều request và idempotency |
-| Chỉ tin validation của form | Service vẫn có thể bị gọi trực tiếp | Kiểm tra bất biến và quyền ở tầng service |
+| Only testing that XML parses | Misses event and action behavior | Run flow-execution tests across real branches |
+| Only testing Java actions | Unknown whether flow transitions match events | Test through the engine with fake actions |
+| Mocking the flow engine itself | Tests no longer verify state/transition semantics | Use the real engine, mock business dependencies |
+| Only asserting view names | Wrong scopes and extra side effects slip through | Assert state, model, messages, and service call counts |
+| Not testing cancel on invalid form | Users get stuck on the form | Test `bind="false" validate="false"` |
+| Not testing real Java exceptions | Confusing exceptions with the `failed` event | Test exception handling separately |
+| Sharing an execution across tests | Order-dependent results, data leaks | Start a fresh execution for each case |
+| Using real services in flow logic tests | Slow and flaky tests | Fake service data/responses |
+| Ignoring refresh/retry/session | Prone to duplicate transactions in production | Test multiple requests and idempotency |
+| Relying only on form validation | Services can still be called directly | Enforce invariants and permissions at the service layer |
 
-## 13. Bài thực hành: lập bộ test cho flow đặt hàng
+## 13. Practice Exercise: Building a Test Suite for the Order Flow
 
-Với flow ở mục 3, hãy lập các kịch bản sau:
+For the flow in section 3, design the following scenarios:
 
-1. **Definition:** nạp XML; rà soát state bắt đầu, các event và transition quan trọng.
-2. **Start:** khởi động execution, assert state `enterDetails`.
-3. **Happy path:** submit số lượng hợp lệ, fake `eligible`, assert `reviewOrder`; xác nhận inventory chưa được gọi.
-4. **Rejected:** fake `rejected`, assert `notEligible`; nhấn `edit` quay về form.
-5. **Binding/validation:** thử `quantity=abc` và `quantity=-2`; xác nhận form giữ nguyên state và service không chạy.
-6. **Cancel:** submit `cancel` với form chưa hợp lệ; assert end outcome `cancelled`.
-7. **Back/edit:** từ `reviewOrder` quay lại, sửa số lượng rồi xác nhận model nhận giá trị mới.
-8. **Reserve:** fake các event `reserved`, `unavailable`, `failed`; kiểm tra lần lượt `completed`, `reviewOrder`, `technicalError`.
-9. **Retry:** từ `technicalError` gửi `retry`; bảo đảm tác vụ nghiệp vụ không gây dữ liệu trùng.
-10. **HTTP/session:** khởi động flow qua Spring MVC, dùng execution key qua hai request, kiểm tra binding, messages và khôi phục đúng.
+1. **Definition:** load the XML; review the start state, events, and key transitions.
+2. **Start:** start the execution, assert state `enterDetails`.
+3. **Happy path:** submit a valid quantity, fake `eligible`, assert `reviewOrder`; confirm inventory has not been called.
+4. **Rejected:** fake `rejected`, assert `notEligible`; click `edit` to return to the form.
+5. **Binding/validation:** try `quantity=abc` and `quantity=-2`; confirm the form keeps the state and services do not run.
+6. **Cancel:** submit `cancel` with an invalid form; assert end outcome `cancelled`.
+7. **Back/edit:** from `reviewOrder` go back, edit the quantity, and verify the model receives the new value.
+8. **Reserve:** fake the events `reserved`, `unavailable`, and `failed`; verify `completed`, `reviewOrder`, and `technicalError` respectively.
+9. **Retry:** from `technicalError` send `retry`; ensure the business operation does not produce duplicate data.
+10. **HTTP/session:** start the flow via Spring MVC, use the execution key across two requests, and verify binding, messages, and proper recovery.
 
-Mỗi kịch bản nên có **Given–When–Then** cùng assertion về event, state, dữ liệu scope, thông báo và số lần gọi dependency. Khi test thất bại, việc phân loại thành lỗi **định nghĩa XML**, **action Java**, **binding/validation**, **scope** hoặc **tích hợp MVC/session** sẽ giúp tìm nguyên nhân nhanh và sửa đúng vị trí.
+Each scenario should have **Given–When–Then** along with assertions on events, states, scope data, messages, and dependency call counts. When a test fails, classifying it as an **XML definition**, **Java action**, **binding/validation**, **scope**, or **MVC/session integration** issue helps pinpoint the root cause quickly and fix it in the right place.
 
-Kiểm thử flow hiệu quả nghĩa là kiểm tra cả **bản thiết kế điều hướng** lẫn **hành vi một execution qua nhiều request**. Định nghĩa hợp lệ giúp engine xây dựng hành trình; kiểm thử các state, event và transition chứng minh hành trình xử lý đúng dữ liệu hợp lệ, đầu vào sai và lỗi có thể phục hồi. Các bài test về scope, subflow, session và tích hợp MVC bổ sung sự tin cậy để thay đổi ứng dụng mà vẫn giữ đúng đường đi của người dùng.
+Effective flow testing means testing both the **navigation blueprint** and the **behavior of an execution across multiple requests**. A valid definition lets the engine build the journey; testing states, events, and transitions proves the journey properly handles valid data, invalid input, and recoverable errors. Tests for scopes, subflows, sessions, and MVC integration provide the confidence to evolve the application while keeping user paths intact.

@@ -1,60 +1,60 @@
-# Nhận diện orphaned resources và tài nguyên dùng chung
+# Identifying Orphaned Resources and Shared Resources
 
-Một cảnh báo orphaned resource cho biết Argo CD thấy tài nguyên ngoài quan hệ quản lý Application trong phạm vi theo dõi tương ứng. Nó chưa chứng minh tài nguyên vô dụng hoặc có thể xóa. Resource đó có thể do platform, operator hoặc công cụ khác duy trì có chủ đích.
+An orphaned resource warning indicates that Argo CD sees a resource outside Application management within the corresponding monitoring scope. It does not prove the resource is useless or safe to delete. That resource may be intentionally maintained by the platform, an operator, or another tool.
 
-Tài nguyên dùng chung cũng cần được hiểu rõ: nhiều ứng dụng có thể cùng sử dụng một dịch vụ mà chỉ một nguồn quản lý cấu hình; tình huống này khác với hai Application cùng ghi vào một object Kubernetes.
+Shared resources must also be clearly understood: multiple applications can consume the same capability while only one source manages its configuration; this situation differs from two Applications writing to the same Kubernetes object.
 
-Bài học thuộc chương **Vòng đời tài nguyên** của module **DEVOPS_ARGO_CD**, tập trung vào phát hiện, phân loại và xác minh ownership trước khi nhận quản lý, bỏ qua cảnh báo, chuyển giao hoặc thu hồi tài nguyên.
+This lesson belongs to the **Resource Lifecycle** chapter of the **DEVOPS_ARGO_CD** module, focusing on detecting, classifying, and verifying ownership before adopting management, ignoring warnings, handing over, or reclaiming resources.
 
-## 1. Tách những khái niệm dễ bị gom chung
+## 1. Separating Concepts Often Lumped Together
 
-| Khái niệm | Cách hiểu trong điều tra |
+| Concept | How to Interpret During Investigation |
 |---|---|
-| Orphaned theo Argo CD | Resource trong phạm vi monitor không được nhận diện thuộc Application phù hợp |
-| Dependent theo Kubernetes | Resource có quan hệ owner/dependent với resource khác |
-| Resource ngoài GitOps | Được cung cấp bằng công cụ/quy trình khác |
-| Resource dùng chung | Nhiều bên sử dụng cùng một năng lực hoặc object |
-| Resource bị tranh quản lý | Nhiều nguồn cùng muốn duy trì cùng danh tính object |
-| Resource dư thừa | Đã xác minh không còn mục đích sử dụng theo lifecycle |
+| Orphaned per Argo CD | Resource within monitoring scope not recognized as belonging to an appropriate Application |
+| Dependent per Kubernetes | Resource in an owner/dependent relationship with another resource |
+| Non-GitOps resource | Provisioned by another tool/process |
+| Shared resource | Multiple parties consuming the same capability or object |
+| Contested resource | Multiple sources attempting to maintain the same object identity |
+| Extraneous/obsolete resource | Verified to no longer serve a purpose in its lifecycle |
 
-Không thay một khái niệm bằng khái niệm khác chỉ vì từ “orphan” gợi cảm giác không có ai chịu trách nhiệm.
+Do not substitute one concept for another merely because the word "orphan" sounds like nobody is responsible.
 
-Ví dụ một Secret được hệ thống certificate cấp cho nhiều workload có thể không có manifest riêng trong repository ứng dụng. Trước khi quyết định nó dư thừa, phải tìm nguồn sinh và những workload còn tham chiếu.
+For example, a Secret issued by a certificate system for multiple workloads may have no separate manifest in an application repository. Before deciding it is obsolete, find the generating source and all workloads still referencing it.
 
-### Kubernetes ownerReferences là một trục riêng
+### Kubernetes ownerReferences Is a Separate Axis
 
-Pod do ReplicaSet quản lý có quan hệ khác với ConfigMap top-level không thuộc Application. Kubernetes dùng ownerReferences cho quan hệ owner/dependent và lifecycle tương ứng. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
+A Pod managed by a ReplicaSet has a different relationship from a top-level ConfigMap outside an Application. Kubernetes uses `ownerReferences` for owner/dependent relationships and their corresponding lifecycles. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
 
-Một resource không có ownerReference vẫn có thể được một đội hoặc một công cụ ngoài Argo CD quản lý. Thiếu ownerReference không phải chứng nhận có thể xóa.
+A resource without an `ownerReference` can still be managed by a team or a tool outside Argo CD. Lacking an `ownerReference` is not a certificate to delete.
 
-## 2. Phạm vi orphan monitoring của Argo CD
+## 2. Scope of Argo CD Orphan Monitoring
 
-Tính năng tập trung vào top-level resource có phạm vi namespace trong namespace đích được monitor, không phải bộ kiểm kê hoàn chỉnh mọi tài sản của cluster hoặc cloud.
+The feature focuses on namespaced top-level resources within monitored target namespaces, not a complete inventory of every cluster or cloud asset.
 
-Nó được bật qua AppProject. Khi có orphan phù hợp và cảnh báo được bật, những Application trong project hướng tới namespace tương ứng có thể nhận cảnh báo. [Orphaned Resources Monitoring](https://argo-cd.readthedocs.io/en/stable/user-guide/orphaned-resources/).
+It is enabled via AppProject. When eligible orphans exist and warnings are enabled, Applications in the project targeting the corresponding namespace may receive warnings. [Orphaned Resources Monitoring](https://argo-cd.readthedocs.io/en/stable/user-guide/orphaned-resources/).
 
-Những giới hạn cần nhớ:
+Limitations to remember:
 
-- Resource cấp cluster như CRD hoặc ClusterRole cần kiểm kê theo phạm vi riêng.
-- Resource con trong quan hệ controller không nên được phân tích như những object top-level độc lập.
-- Quyền quan sát, loại resource được phép và cấu hình loại trừ ảnh hưởng dữ liệu nhìn thấy.
-- Một instance Argo CD không tự cung cấp mọi ngữ cảnh của công cụ/instance khác.
+- Cluster-scoped resources such as CRDs or ClusterRoles require separate inventorying by scope.
+- Child resources in controller relationships should not be analyzed as independent top-level objects.
+- Observation permissions, allowed resource types, and exclusion settings affect what is visible.
+- One Argo CD instance does not automatically supply full context about other tools or instances.
 
-### Cảnh báo trên một app chưa chứng minh app đó tạo resource
+### A Warning on One App Does Not Prove That App Created the Resource
 
-Nếu nhiều Application cùng hướng tới một namespace dùng chung, một resource ngoài quan hệ quản lý có thể được thấy từ những Application đó. Cần chốt danh tính resource trước khi cộng số cảnh báo để tránh đếm cùng object nhiều lần.
+If multiple Applications target a shared namespace, an unmanaged resource may be visible from those Applications. Pin down the resource identity before summing warning counts so you do not count the same object multiple times.
 
-Danh tính tối thiểu:
+Minimum identity:
 
 ```text
 cluster + group + kind + namespace + name
 ```
 
-Thêm UID và thời điểm khi cần phân biệt object bị xóa/tạo lại.
+Add UID and timestamp when distinguishing deleted/recreated objects.
 
-## 3. Bật quan sát có phạm vi ở AppProject
+## 3. Enabling Scoped Observation on AppProject
 
-Ví dụ phần liên quan:
+Relevant snippet example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -67,9 +67,9 @@ spec:
     warn: true
 ```
 
-Đây chỉ là đoạn cấu hình tính năng; AppProject thật cần source, destination và chính sách tài nguyên phù hợp.
+This is only the feature configuration snippet; a real AppProject requires appropriate sources, destinations, and resource policies.
 
-Có thể khởi đầu bằng:
+You can start with:
 
 ```yaml
 spec:
@@ -77,127 +77,127 @@ spec:
     warn: false
 ```
 
-`warn: false` tắt cảnh báo của tính năng nhưng không đồng nghĩa tắt khả năng xem danh sách orphaned. Điều này hữu ích khi cần phân loại hiện trạng trước khi đưa cảnh báo vào quy trình vận hành.
+`warn: false` disables warnings for the feature, but does not disable viewing the orphaned list. This is useful when classifying the current state before feeding alerts into operational workflows.
 
-Cấu trúc orphan monitoring và các ignore rules được định nghĩa trong API AppProject. [Application API types](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/types.go).
+Orphan monitoring structure and ignore rules are defined in the AppProject API. [Application API types](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/types.go).
 
-### Không bật rộng rồi coi mọi kết quả là việc phải dọn
+### Do Not Enable Broadly and Treat Every Result as Cleanup Work
 
-Một namespace nền tảng có nhiều tài nguyên ngoài Argo CD có thể làm monitor phát sinh nhiều dữ liệu và chi phí quan sát. Chọn những project/namespace có ownership đủ rõ để điều tra kết quả.
+A platform namespace with many non-Argo CD resources can cause monitoring to generate significant noise and observation overhead. Choose projects/namespaces with clear enough ownership to investigate results.
 
-Khi thay AppProject, sửa nguồn thực sự quản lý nó. Một chỉnh sửa live có thể bị lớp GitOps cấp trên khôi phục nếu nguồn vẫn khác.
+When editing an AppProject, edit the source actually managing it. A live edit may be reverted by an upper GitOps layer if the source still differs.
 
-## 4. Xem danh sách bằng UI và CLI
+## 4. Viewing the List via UI and CLI
 
-Trong trang Application, dùng bộ lọc hiển thị orphaned resources theo UI của phiên bản đang vận hành. Đọc tên/namespace/kind, không chỉ số lượng warning.
+On the Application page, use the UI filter for orphaned resources per your running version. Read names, namespaces, and kinds—not just warning counts.
 
-CLI hiện hành hỗ trợ:
+Current CLI supports:
 
 ```bash
 argocd app resources catalog-staging --orphaned
 argocd app resources catalog-staging --output tree=detailed
 ```
 
-Cờ `--orphaned` yêu cầu danh sách orphaned; dạng cây hỗ trợ đọc quan hệ resource. Xác minh những cờ được hỗ trợ ở phiên bản CLI/server thực tế. [argocd app resources](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_resources/).
+The `--orphaned` flag requests the orphaned list; tree format helps inspect resource relationships. Verify supported flags on the actual CLI/server version. [argocd app resources](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_resources/).
 
-Đọc thêm trạng thái Application/project:
+Inspect Application/project status as well:
 
 ```bash
 argocd app get catalog-staging --refresh
 kubectl get appproject team-catalog -n argocd -o yaml
 ```
 
-### Đối chiếu với API trực tiếp
+### Cross-Checking Directly Against the API
 
-Một lượt đọc có mục tiêu:
+A targeted read pass:
 
 ```bash
 kubectl get deployments,services,configmaps,secrets -n catalog-staging
 kubectl get configmap unknown-settings -n catalog-staging -o yaml --show-managed-fields
 ```
 
-Danh sách loại trên chỉ minh họa, không đầy đủ mọi API. Bổ sung loại resource thật mà hệ thống sử dụng; một lệnh kiểm kê ngắn không chứng minh toàn namespace đã được rà soát.
+The list of types above is illustrative, not exhaustive of every API. Add the actual resource types used by the system; a short inventory command does not prove the entire namespace was reviewed.
 
-Với Secret, ưu tiên lấy metadata cần điều tra thay vì đưa toàn bộ dữ liệu vào hồ sơ. Ví dụ PowerShell:
+For Secrets, prioritize retrieving only metadata needed for investigation rather than dumping full data into records. PowerShell example:
 
 ```powershell
 $secretState = kubectl get secret shared-tls -n catalog-staging -o json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được Secret cần điều tra' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read Secret under investigation' }
 $secretState.metadata |
     Select-Object name, namespace, uid, creationTimestamp, labels, annotations, ownerReferences
 ```
 
-## 5. Đọc bằng chứng ownership theo nhiều lớp
+## 5. Reading Ownership Evidence Across Multiple Layers
 
-Một resource cần được đối chiếu với:
+A resource should be cross-checked against:
 
-| Bằng chứng | Điều có thể hỗ trợ | Điều chưa tự chứng minh |
+| Evidence | What It Can Support | What It Does Not Prove Alone |
 |---|---|---|
-| Tracking metadata | Liên kết với Application theo mode cấu hình | Ai sử dụng resource hoặc ai quyết định mọi field |
-| ownerReferences | Controller/owner Kubernetes liên quan | Toàn bộ nguồn khai báo của tổ chức |
-| managedFields | Workflow đã ghi những field | Chủ sở hữu vận hành đầy đủ |
-| Desired manifest | Application nào đang khai báo danh tính đó | Tác dụng thực tế đã hoàn tất |
-| Logs/events/audit phù hợp | Thời điểm và thao tác đã quan sát | Ý định business của mọi lần tạo |
-| Hồ sơ platform/Git | Nguồn cung cấp, lịch sử và trách nhiệm | Nội dung live chưa đổi ngoài luồng |
+| Tracking metadata | Association with an Application per configured mode | Who consumes the resource or who controls every field |
+| ownerReferences | Related Kubernetes controller/owner | The organization's entire declaration source |
+| managedFields | Workflows that wrote specific fields | Complete operational owner |
+| Desired manifest | Which Application declares that identity | Whether the intended effect completed |
+| Appropriate logs/events/audit | Observed timing and operations | Business intent of every creation |
+| Platform/Git records | Provisioning source, history, and accountability | Whether live content drifted out-of-band |
 
-Argo CD có các mode tracking khác nhau. Cần đọc key/method/installation của instance trước khi gán nghĩa cho một label giống tên ứng dụng. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Argo CD has different tracking modes. Read the instance's key/method/installation before assigning meaning to a label resembling an application name. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-### Đừng biến thiếu metadata thành thiếu người dùng
+### Do Not Turn Missing Metadata into Missing Users
 
-Một ConfigMap tạo thủ công từ nhiều tháng trước vẫn có thể được một CronJob dùng. Một Service không có request ngay tại thời điểm quan sát vẫn có thể phục vụ tác vụ theo lịch.
+A ConfigMap created manually months ago may still be used by a CronJob. A Service with no requests at the instant of observation may still serve a scheduled job.
 
-Tìm tham chiếu và nhịp sử dụng theo loại tài nguyên. Một khoảng không có traffic ngắn không phải tiêu chí duy nhất để kết luận hết nhu cầu.
+Look for references and usage cadence appropriate to the resource type. A short period with zero traffic is not the sole criterion to conclude demand has ended.
 
-## 6. Tài nguyên dùng chung: nhiều consumer, một nguồn quyết định
+## 6. Shared Resources: Multiple Consumers, One Authoritative Source
 
-Mô hình rõ ràng thường có dạng:
+A clear model typically looks like:
 
 ```mermaid
 flowchart LR
-    A[Nguồn quản lý platform] --> B[Tài nguyên dùng chung]
-    B --> C[Ứng dụng A sử dụng]
-    B --> D[Ứng dụng B sử dụng]
-    B --> E[Ứng dụng C sử dụng]
+    A[Platform management source] --> B[Shared resource]
+    B --> C[Consumed by App A]
+    B --> D[Consumed by App B]
+    B --> E[Consumed by App C]
 ```
 
-Nhiều consumer không yêu cầu nhiều Application cùng áp dụng cùng manifest cho B.
+Multiple consumers do not require multiple Applications to apply the same manifest for B.
 
-Ví dụ:
+Examples:
 
-| Tài nguyên/năng lực | Mô hình ownership cần mô tả |
+| Resource/Capability | Ownership Model to Describe |
 |---|---|
-| Namespace dùng chung | Ai duy trì metadata và ai có quyền thu hồi? |
-| Certificate/Secret được cấp | Nguồn cấp, vòng đời rotation và các consumer |
-| Gateway/controller chung | Chủ cấu hình nền và hợp đồng route của ứng dụng |
-| CRD/operator | Chủ API cấp cluster và đội tạo CR |
-| Database ngoài cluster | Chủ tài sản, credential và hợp đồng sử dụng |
+| Shared namespace | Who maintains metadata and who has authority to decommission? |
+| Issued Certificate/Secret | Issuing source, rotation lifecycle, and consumers |
+| Shared Gateway/controller | Owner of base configuration and application route contract |
+| CRD/operator | Cluster-wide API owner and teams creating CRs |
+| Off-cluster database | Asset owner, credentials, and usage contract |
 
-Tài sản ngoài cluster có thể cần hồ sơ riêng; danh sách orphan Kubernetes không thay bộ kiểm kê đó.
+Off-cluster assets may require separate records; the Kubernetes orphan list does not replace that inventory.
 
-### Ghi cả lifecycle của consumer
+### Record Consumer Lifecycles Too
 
-Một nguồn quản lý chung cần biết ứng dụng nào còn dùng resource. Khi thu hồi ứng dụng A, không để thao tác của A làm mất năng lực B và C còn cần.
+A shared management source must know which applications still rely on the resource. When decommissioning application A, do not let A's cleanup disrupt capabilities B and C still require.
 
-Nếu namespace được chia sẻ, việc xóa Namespace tác động mọi tài nguyên bên trong theo cơ chế Kubernetes. Không coi nó là cách tiện nhất để xử lý một vài object chưa rõ ownership.
+If a namespace is shared, deleting the Namespace affects all resources inside it per Kubernetes mechanics. Do not treat it as a convenient shortcut to clear a few objects with unclear ownership.
 
-## 7. Tài nguyên bị tranh quản lý là vấn đề khác
+## 7. Contested Resources Are a Different Problem
 
-Một xung đột thực sự có thể có dạng:
+A real conflict might look like:
 
 ```text
-Application A render Service catalog-staging/shared-api
-Application B cũng render Service catalog-staging/shared-api
-Hai nguồn muốn những giá trị khác nhau
+Application A renders Service catalog-staging/shared-api
+Application B also renders Service catalog-staging/shared-api
+Both sources want different values
 ```
 
-Triệu chứng cần điều tra:
+Symptoms to investigate:
 
-- Metadata tracking đổi sau những operation khác nhau.
-- Live liên tục đổi về hai bộ giá trị.
-- Diff của app này thay đổi sau lần sync app kia.
-- Cảnh báo/resource result cho biết object liên quan Application khác.
+- Tracking metadata changes after different operations.
+- Live state repeatedly alternates between two sets of values.
+- One app's diff changes after the other app syncs.
+- Warnings/resource results indicate the object is associated with another Application.
 
-Có thể dùng guard phù hợp:
+An appropriate guard can be applied:
 
 ```yaml
 spec:
@@ -206,39 +206,39 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Khi phát hiện resource đã được Application khác áp dụng, tùy chọn làm sync thất bại theo cơ chế đó. Nó giúp phát hiện xung đột nhưng không tự thiết kế nguồn quyết định mới. [FailOnSharedResource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+When detecting a resource already applied by another Application, this option fails the sync under that mechanism. It helps catch conflicts, though it does not design the new authoritative source by itself. [FailOnSharedResource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-### Không giải quyết bằng tranh nhau gắn nhãn
+### Do Not Resolve by Competing Over Labels
 
-Patch tracking từ A sang B trong khi cả hai nguồn vẫn khai báo object chỉ đổi một biểu hiện tạm thời. Cần thống nhất chủ sở hữu, cập nhật nguồn và đánh giá thao tác chuyển giao có thể gây prune.
+Patching tracking from A to B while both sources still declare the object only alters a temporary symptom. Agree on an owner, update sources, and evaluate handover steps that could trigger pruning.
 
-Một resource của platform được nhiều app dùng có thể hoàn toàn hợp lệ. Hai app cùng cạnh tranh duy trì object là một thiết kế cần được sửa, không chỉ một cảnh báo nên ignore.
+A platform resource used by multiple apps can be completely valid. Two apps competing to maintain an object is a design flaw to fix, not merely a warning to ignore.
 
-## 8. Hiểu ngoại lệ và nguyên nhân danh sách không đầy đủ
+## 8. Understanding Exceptions and Why the List May Be Incomplete
 
-Không phải mọi object không nằm trong Git đều được báo như nhau. Phạm vi quyền/project, các ngoại lệ hệ thống, tracking và những ignore rules ảnh hưởng kết quả.
+Not every object absent from Git is reported identically. Project/permission scopes, system exceptions, tracking, and ignore rules affect the results.
 
-Ví dụ các ngoại lệ được tính năng mô tả có những resource hệ thống như ServiceAccount default, ConfigMap kube-root-ca.crt và một số object đặc thù khác. Resource namespaced bị project từ chối cũng có cách xử lý ngoại lệ tương ứng.
+Examples of documented exceptions include system resources such as the `default` ServiceAccount, the `kube-root-ca.crt` ConfigMap, and certain specific objects. Namespaced resources denied by the project also have corresponding exception handling.
 
-Controller hiện hành lọc theo phạm vi resource được phép, những exclusion và quan hệ với Application khác trước khi tạo danh sách/cảnh báo orphan. [Orphan processing trong controller](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/appcontroller.go).
+The current controller filters by permitted resource scope, exclusions, and relationships with other Applications before building the orphan list/warnings. [Orphan processing in controller](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/appcontroller.go).
 
-### Không có cảnh báo chưa phải bằng chứng sạch
+### No Warnings Is Not Proof of Cleanliness
 
-Những khả năng cần kiểm tra:
+Possibilities to check:
 
 ```text
-Monitor chưa bật hoặc warn đang false
-Resource nằm ngoài scope/permission
-Resource thuộc exception hoặc ignore rule
-Resource được nhận diện do Application khác quản lý
-Thông tin chưa được làm mới
+Monitor not enabled or warn is false
+Resource outside scope/permissions
+Resource falls under system exception or ignore rule
+Resource recognized as managed by another Application
+Information has not been refreshed
 ```
 
-Đối với CRD, ClusterRole hoặc tài sản cloud, cần một đường kiểm kê đúng loại. Không biến giới hạn của monitor thành khẳng định chúng không còn tồn tại.
+For CRDs, ClusterRoles, or cloud assets, use an inventory path suited to those types. Do not turn monitoring limits into assertions that they no longer exist.
 
-## 9. Ignore rule chỉ dùng sau khi giải thích được ownership
+## 9. Use Ignore Rules Only After Ownership Is Explained
 
-Ví dụ một ConfigMap được workflow nền tảng cấp và đã có hồ sơ trách nhiệm:
+Example of a ConfigMap provisioned by a platform workflow with documented accountability:
 
 ```yaml
 spec:
@@ -250,56 +250,56 @@ spec:
         name: platform-provided-settings
 ```
 
-Tên trong rule có thể là glob theo hỗ trợ của tính năng. Tuy vậy, ưu tiên phạm vi đủ nhỏ để không che object ngoài ý định.
+Names in rules may use globs as supported by the feature. Still, prefer a narrow enough scope so unintended objects are not hidden.
 
-Bản ghi đi kèm rule nên nêu:
+The record accompanying a rule should state:
 
-| Thông tin | Ví dụ nội dung cần có |
+| Field | Example Required Content |
 |---|---|
-| Chủ sở hữu | Đội/công cụ cấp resource |
-| Nguồn cấp | Repository hoặc quy trình tương ứng |
-| Consumer | Những workload/hệ thống dùng nó |
-| Vòng đời | Cập nhật, rotation, thu hồi và bàn giao |
-| Lý do ignore | Ngoài phạm vi GitOps của project có chủ đích |
-| Điều kiện xem lại | Thay owner, migration hoặc hết nhu cầu |
+| Owner | Team/tool provisioning the resource |
+| Provisioning source | Corresponding repository or workflow |
+| Consumers | Workloads/systems using it |
+| Lifecycle | Updates, rotation, revocation, and handover |
+| Ignore reason | Intentionally outside this project's GitOps scope |
+| Review trigger | Owner change, migration, or end of demand |
 
-Không thêm `kind: Secret, name: "*"` chỉ để mất mọi cảnh báo Secret. Nếu có nhiều resource sinh tự động, thiết kế rule theo đặc điểm đã xác minh và phạm vi project phù hợp.
+Do not add `kind: Secret, name: "*"` just to silence all Secret warnings. If many auto-generated resources exist, design rules around verified characteristics and appropriate project scope.
 
-### Ba hành động khác nhau
+### Three Different Actions
 
 ```text
-Ignore trong orphan monitor → thay điều kiện hiển thị/cảnh báo của tính năng
-Ignore diff                → thay cách đối chiếu desired/live
-Prune/Delete protection    → thay hành vi lifecycle tương ứng
+Ignore in orphan monitor → alters feature's display/warning conditions
+Ignore diff              → alters desired/live comparison
+Prune/Delete protection  → alters corresponding lifecycle behavior
 ```
 
-Một rule orphan ignore không nhận quản lý object, không sao lưu dữ liệu và không là cơ chế ngăn mọi đường xóa.
+An orphan ignore rule does not adopt object management, does not back up data, and is not a mechanism preventing deletion paths.
 
-## 10. Phân loại để chọn hành động phù hợp
+## 10. Classifying to Pick the Right Action
 
-| Nhóm sau điều tra | Hướng xử lý |
+| Group After Investigation | Way Forward |
 |---|---|
-| Được công cụ khác quản lý, vẫn cần dùng | Ghi owner/lifecycle; thêm ngoại lệ nhỏ nếu phù hợp |
-| Lẽ ra thuộc GitOps nhưng chưa khai báo | Chuẩn bị adoption, review diff và quyền quản lý |
-| Tracking bị mất sau migration | Điều tra nguồn/phiên bản và phục hồi liên kết theo quy trình |
-| Được Application khác quản lý hợp lệ | Làm rõ phạm vi hiển thị, không nhận lại tùy tiện |
-| Hai Application cùng muốn cùng object | Sửa kiến trúc ownership và kế hoạch chuyển giao |
-| Chưa tìm được chủ sở hữu/consumer | Giữ trạng thái đang điều tra, bổ sung bằng chứng |
-| Đã xác minh dư thừa | Lập kế hoạch thu hồi có phạm vi và phục hồi phù hợp |
+| Managed by another tool, still needed | Record owner/lifecycle; add narrow exception if appropriate |
+| Should be in GitOps, not yet declared | Prepare adoption, review diff and management permissions |
+| Tracking lost after migration | Investigate source/version and restore association per workflow |
+| Validly managed by another Application | Clarify display scope; do not arbitrarily re-adopt |
+| Two Applications want the same object | Fix ownership architecture and handover plan |
+| Owner/consumer not yet found | Keep under investigation; gather further evidence |
+| Verified obsolete | Plan scoped decommissioning and appropriate recovery |
 
-“Chưa tìm được người nhận trách nhiệm” khác với “không còn ai sử dụng”. Tài nguyên có dữ liệu hoặc đường truy cập cần tiêu chí thu hồi cụ thể hơn tuổi object hoặc tên có chữ old.
+"Owner not yet found" differs from "nobody uses it anymore." Resources holding data or access paths need stronger decommissioning criteria than object age or having "old" in the name.
 
-### Adoption không chỉ là export YAML
+### Adoption Is More Than Exporting YAML
 
-Nguồn Git mới cần biểu đạt những field chủ sở hữu muốn quản lý, không chép nguyên UID/status/managedFields của live object. Trước sync, đọc những writer còn hoạt động và tác động của các field được khai báo.
+The new Git source should express the fields the owner wants to manage, without copying live `UID`, `status`, or `managedFields` verbatim. Before syncing, inspect active writers and the impact of declared fields.
 
-Khi chuyển nguồn quản lý, bảo đảm nguồn cũ không tiếp tục prune hoặc ghi lại object. Cách nhận quyền cần giữ đúng danh tính/dữ liệu theo mục tiêu đã chọn.
+When switching management sources, ensure the old source stops pruning or overwriting the object. Adoption must preserve identity/data according to the chosen goal.
 
-## 11. Lab: nhìn thấy orphan, xác nhận resource nền tảng, rồi thu hẹp cảnh báo
+## 11. Lab: Seeing Orphans, Confirming a Platform Resource, Then Narrowing Warnings
 
-Lab dùng namespace `gitops-orphan-lab` đã tồn tại, AppProject mới có scope nhỏ và Application riêng. Không thay project production để thực hành.
+The lab uses an existing `gitops-orphan-lab` namespace, a new narrow-scoped AppProject, and a dedicated Application. Do not modify a production project for practice.
 
-### 11.1. AppProject có monitor nhưng chưa cảnh báo
+### 11.1. AppProject with Monitoring Enabled but Without Warnings
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -317,11 +317,11 @@ spec:
     warn: false
 ```
 
-Thay repository bằng nguồn thật và tạo project theo quyền/quy trình lab. Những resource ở bài này chỉ là ConfigMap namespaced; không cần cấp quyền rộng cho resource cấp cluster.
+Replace the repository with the real source and create the project following lab permissions/procedures. Resources in this lesson are namespaced ConfigMaps only; do not grant broad permissions for cluster-scoped resources.
 
-### 11.2. Một resource được Application khai báo
+### 11.2. One Resource Declared by the Application
 
-Trong path `labs/orphan-review`, tạo:
+In path `labs/orphan-review`, create:
 
 ```yaml
 apiVersion: v1
@@ -352,7 +352,7 @@ spec:
     namespace: gitops-orphan-lab
 ```
 
-Commit/push, tạo Application, review và sync theo mô hình lab:
+Commit/push, create the Application, review, and sync per the lab model:
 
 ```bash
 argocd app diff orphan-review-lab
@@ -360,20 +360,20 @@ argocd app sync orphan-review-lab
 kubectl get configmap app-settings -n gitops-orphan-lab -o yaml
 ```
 
-Xác nhận resource được triển khai và tracking hợp lệ trước khi tạo các ví dụ ngoài desired.
+Confirm the resource is deployed and tracking is valid before creating examples outside desired state.
 
-### 11.3. Hai resource ngoài nguồn Application
+### 11.3. Two Resources Outside the Application Source
 
-Xác minh các tên chưa tồn tại rồi tạo:
+Verify the names do not exist yet, then create:
 
 ```bash
 kubectl create configmap platform-provided-settings -n gitops-orphan-lab --from-literal=origin=platform-lab
 kubectl create configmap unclassified-settings -n gitops-orphan-lab --from-literal=origin=investigation-lab
 ```
 
-Cả hai được tạo ngoài Application trong bài. Ghi rằng resource đầu mô phỏng một nguồn platform có owner/lifecycle đã biết; resource thứ hai mô phỏng một object cần điều tra tiếp.
+Both are created outside the Application in this exercise. Note that the first simulates a platform source with a known owner/lifecycle; the second simulates an object needing further investigation.
 
-Đọc:
+Inspect:
 
 ```bash
 argocd app get orphan-review-lab --refresh
@@ -381,13 +381,13 @@ argocd app resources orphan-review-lab --orphaned
 kubectl get configmaps -n gitops-orphan-lab
 ```
 
-Nếu instance/project có những chính sách khác, đối chiếu chúng trước khi giải thích danh sách. Khi monitor hoạt động phù hợp, cần nhìn thấy những resource ngoài quan hệ quản lý theo scope của lab.
+If the instance/project has other policies, compare against them before interpreting the list. When monitoring works properly, unmanaged resources within the lab's scope should be visible.
 
-Vì warn false, việc không thấy warning không phủ định kết quả orphan list. UI vẫn có thể cho xem thông tin khi tính năng được cấu hình như trên.
+Because `warn` is false, seeing no warning does not contradict the orphan list output. The UI may still display details when the feature is configured this way.
 
-### 11.4. Bật warning và quan sát condition
+### 11.4. Enable Warnings and Observe the Condition
 
-Sửa nguồn sở hữu AppProject:
+Update the authoritative AppProject source:
 
 ```diff
    orphanedResources:
@@ -395,7 +395,7 @@ Sửa nguồn sở hữu AppProject:
 +    warn: true
 ```
 
-Áp dụng theo quy trình lab, làm mới quan sát và đọc:
+Apply via lab procedure, refresh observation, and read:
 
 ```bash
 argocd app get orphan-review-lab --refresh
@@ -403,11 +403,11 @@ argocd app get orphan-review-lab -o yaml
 argocd app resources orphan-review-lab --orphaned
 ```
 
-Ghi condition/message và trạng thái sync riêng. Warning báo có object cần được xem xét; nó không tự có nghĩa manifest app-settings đang lệch và không tự là một operation dọn tài nguyên.
+Record the condition/message separately from sync status. The warning signals objects needing review; it does not mean the `app-settings` manifest itself drifted and is not an automatic resource cleanup operation.
 
-### 11.5. Ignore đúng một resource đã có owner
+### 11.5. Ignore Only the Resource with a Known Owner
 
-Sau khi ghi hồ sơ mô phỏng của platform-provided-settings, cập nhật project:
+After recording the simulated profile for `platform-provided-settings`, update the project:
 
 ```yaml
 orphanedResources:
@@ -418,67 +418,67 @@ orphanedResources:
       name: platform-provided-settings
 ```
 
-Áp dụng/làm mới rồi đối chiếu:
+Apply/refresh and compare:
 
-- Resource nền tảng còn tồn tại trên API.
-- Nó được loại khỏi phân loại orphan theo rule đã chọn.
-- Resource unclassified vẫn cần điều tra.
-- app-settings vẫn thuộc desired/tracking của Application.
+- The platform resource still exists in the API.
+- It is excluded from orphan classification under the chosen rule.
+- The `unclassified` resource still needs investigation.
+- `app-settings` remains part of the Application's desired/tracked state.
 
-Không có resource nào cần bị xóa để chứng minh rule hoạt động. Kiểm tra tồn tại thật giúp phân biệt ignore với cleanup.
+No resource needs to be deleted to prove the rule works. Verifying live existence separates ignoring from cleanup.
 
-### 11.6. Hoàn tất hồ sơ phân loại
+### 11.6. Complete the Classification Record
 
-Điền bảng:
+Fill in the table:
 
-| Resource | Argo CD quản lý? | Owner vận hành | Consumer | Quyết định |
+| Resource | Managed by Argo CD? | Operational Owner | Consumer | Decision |
 |---|---|---|---|---|
-| app-settings | Theo tracking đã xác minh | Đội ứng dụng lab | Ứng dụng lab | Giữ trong GitOps |
-| platform-provided-settings | Ngoài Application lab | Platform lab đã mô tả | Theo hợp đồng lab | Ignore có lý do |
-| unclassified-settings | Ngoài Application lab | Cần xác định trong bài tập | Cần điều tra | Chưa kết luận dư thừa |
+| app-settings | Per verified tracking | Lab app team | Lab app | Keep in GitOps |
+| platform-provided-settings | Outside lab Application | Described lab platform | Per lab contract | Ignore with justification |
+| unclassified-settings | Outside lab Application | Must be identified in exercise | Needs investigation | Do not yet conclude obsolete |
 
-Sau thực hành, quản lý/dọn đúng những object lab đã tạo theo phạm vi được xác minh. Không dùng bài này làm mẫu lệnh xóa hàng loạt mọi kết quả orphan.
+After practicing, manage/clean up only the lab objects created within the verified scope. Do not use this lesson as a template for bulk-deleting every orphan result.
 
-## 12. Nhận diện resource dùng chung bằng một hồ sơ consumer
+## 12. Identifying Shared Resources with a Consumer Profile
 
-Với một Service hoặc Secret dùng chung, danh sách cần vượt ra ngoài một Application:
+For a shared Service or Secret, the record must extend beyond a single Application:
 
 ```text
-Resource identity và UID:
-Nguồn tạo/cập nhật:
-Đội chịu trách nhiệm:
-Application/workload consumer:
-Mục đích và lịch sử sử dụng:
-Cơ chế rotation hoặc thay thế:
-Điều kiện thu hồi:
-Phương án phục hồi:
+Resource identity and UID:
+Creating/updating source:
+Accountable team:
+Consumer Applications/workloads:
+Purpose and usage history:
+Rotation or replacement mechanism:
+Decommissioning conditions:
+Recovery plan:
 ```
 
-Khi một consumer dừng dùng, cập nhật hồ sơ chứ không tự suy tài nguyên hết vòng đời. Nếu resource chung được chia thành resource riêng cho từng app, theo dõi bước chuyển tham chiếu trước khi loại bản chung.
+When one consumer stops using it, update the record rather than assuming the resource reached end-of-life. If a shared resource is split into per-app resources, track reference migration before removing the shared one.
 
-### Dùng bằng chứng theo loại resource
+### Use Evidence Appropriate to the Resource Type
 
-Với Service, kiểm tra selector/EndpointSlice và đường gọi liên quan. Với ConfigMap/Secret, kiểm tra Pod template, controller sinh hoặc tác vụ theo lịch. Với CR, xem operator và tài sản nó điều khiển.
+For Services, check selectors/EndpointSlices and relevant call paths. For ConfigMaps/Secrets, check Pod templates, generating controllers, or scheduled jobs. For CRs, inspect the operator and assets it controls.
 
-Không mặc định một lệnh tìm chuỗi tên trong một repository đã bao phủ consumer từ repository khác, script vận hành hoặc hệ thống ngoài cluster.
+Do not assume a string search in one repository covers consumers from other repositories, operational scripts, or off-cluster systems.
 
-## 13. Điều tra cảnh báo nhiễu và ownership chưa rõ
+## 13. Investigating Noisy Warnings and Unclear Ownership
 
-| Quan sát | Điều cần kiểm tra |
+| Observation | What to Check |
 |---|---|
-| Một object được nhiều app báo | Những app có chung namespace đích không? |
-| Đã thêm ignore nhưng vẫn báo | Group/kind/name, glob, project live và thời điểm refresh |
-| Object khác biến mất khỏi danh sách sau rule | Rule có quá rộng không? |
-| Resource có tracking mà vẫn khó phân loại | Mode, installation và danh tính annotation có khớp không? |
-| Resource từ operator bị báo | Nó là top-level, ownerReference và nguồn sinh thế nào? |
-| Không có orphan nhưng nghi có tài sản dư | Resource có thuộc scope/permission của monitor không? |
-| Shared resource đổi giá trị liên tục | Có nhiều writer/Application cùng desired không? |
-| Xóa rồi object được tạo lại | Controller/nguồn sở hữu nào vẫn đang reconcile? |
+| One object reported by multiple apps | Do those apps share the same target namespace? |
+| Added ignore, yet still reported | Group/kind/name, glob, live project, and refresh timing |
+| Other objects vanished from list after adding rule | Is the rule overly broad? |
+| Resource has tracking, yet still hard to classify | Do mode, installation, and annotation identity match? |
+| Resource from operator gets reported | Is it top-level, how are ownerReference and generating source set? |
+| No orphans reported, yet leftover assets suspected | Is the resource within the monitor's scope/permissions? |
+| Shared resource values flip continuously | Are multiple writers/Applications declaring the same desired state? |
+| Deleted, then object gets recreated | Which controller/authoritative source is still reconciling? |
 
-Việc xác định nguồn sinh thường có giá trị hơn xóa bản hiện tại. Nếu nguồn tạo vẫn hoạt động, thao tác xóa có thể chỉ làm resource trở lại mà không sửa lifecycle.
+Identifying the generating source is usually more valuable than deleting the current instance. If the generating source remains active, deleting may just bring the resource back without fixing its lifecycle.
 
-## 14. Kết quả cần đạt khi nhận diện orphan và resource chung
+## 14. Desired Outcomes When Identifying Orphans and Shared Resources
 
-Bạn nên phân biệt được object ngoài tracking với object đã hết nhu cầu, xác định được ai quản lý resource dùng chung và phát hiện tình huống nhiều nguồn cùng tranh một danh tính Kubernetes.
+You should be able to distinguish untracked objects from objects no longer needed, identify who manages shared resources, and detect situations where multiple sources contend for one Kubernetes identity.
 
-Monitor cung cấp tín hiệu để điều tra. Khi tín hiệu đó được nối với tracking, quan hệ controller, nguồn khai báo và hồ sơ consumer, quyết định ignore/adopt/chuyển giao/thu hồi có thể được review bằng bằng chứng, giữ vòng đời tài nguyên rõ ràng trong GitOps.
+Monitoring provides a signal to investigate. When that signal is connected to tracking, controller relationships, declaration sources, and consumer profiles, decisions to ignore, adopt, hand over, or reclaim can be reviewed with evidence, keeping resource lifecycles clear in GitOps.

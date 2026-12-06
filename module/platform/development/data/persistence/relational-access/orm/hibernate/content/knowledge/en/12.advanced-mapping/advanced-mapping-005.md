@@ -1,16 +1,16 @@
-# Tùy chỉnh SQL insert, update hoặc delete và trách nhiệm giữ đúng trạng thái
+# Customizing SQL Insert, Update, or Delete and the Responsibility to Preserve Correct State
 
-Trong Hibernate/JPA, ứng dụng thường thao tác với entity bằng các lệnh `persist()`, thay đổi thuộc tính trên đối tượng managed, hoặc `remove()`. Hibernate theo dõi trạng thái entity và sinh SQL `INSERT`, `UPDATE`, `DELETE` thích hợp khi flush. Đây là con đường được ưu tiên vì ORM có thể đồng bộ định danh, khóa phiên bản, quan hệ, callback và persistence context dựa trên mapping.
+In Hibernate/JPA, applications typically interact with entities using `persist()`, mutating properties on managed objects, or `remove()`. Hibernate tracks entity state and generates appropriate SQL `INSERT`, `UPDATE`, and `DELETE` statements on flush. This is the preferred path because the ORM can synchronize identifiers, version locks, associations, callbacks, and the persistence context based on mappings.
 
-Tuy nhiên, một số hệ thống cần **thay thế SQL mà Hibernate mặc định phát ra**: xóa mềm bằng `UPDATE` thay vì `DELETE`, gọi stored procedure, ghi thêm cột audit do database quản lý, hoặc tương thích với schema hiện hữu có quy tắc DML đặc biệt. Hibernate cung cấp các annotation như **`@SQLInsert`, `@SQLUpdate` và `@SQLDelete`** để khai báo câu SQL tùy chỉnh cho thao tác ghi của entity.
+However, some systems need to **replace the SQL Hibernate emits by default**: soft deleting with `UPDATE` instead of `DELETE`, calling stored procedures, writing extra database-managed audit columns, or adapting to an existing schema with special DML rules. Hibernate provides annotations such as **`@SQLInsert`, `@SQLUpdate`, and `@SQLDelete`** to declare custom SQL statements for entity write operations.
 
-Khả năng viết SQL tùy chỉnh đi kèm trách nhiệm: **Hibernate vẫn quản lý vòng đời và trạng thái entity theo quy tắc ORM, nhưng câu SQL tự viết phải giữ đúng những giả định đó**. Một câu SQL chạy thành công ở database chưa chắc làm trạng thái trong bộ nhớ, khóa optimistic locking, quan hệ và kết quả đọc về sau trở nên nhất quán.
+The ability to write custom SQL comes with responsibility: **Hibernate still manages entity lifecycle and state under ORM rules, so your hand-written SQL must uphold those assumptions**. A SQL statement that executes cleanly in the database does not automatically leave in-memory state, optimistic locking, associations, and subsequent reads consistent.
 
-Bài học tập trung vào các tình huống sử dụng, cơ chế thực thi, thứ tự tham số, số hàng ảnh hưởng, xóa mềm, đồng bộ trạng thái và những rủi ro thực tế khi làm việc với Hibernate ORM.
+This lesson focuses on use cases, execution mechanics, parameter ordering, affected row counts, soft deletes, state synchronization, and real-world risks when working with Hibernate ORM.
 
-## 1. SQL mặc định của Hibernate đến từ đâu?
+## 1. Where Does Hibernate's Default SQL Come From?
 
-Giả sử entity:
+Consider the entity:
 
 ~~~java
 import jakarta.persistence.*;
@@ -38,7 +38,7 @@ public class CatalogItem {
 }
 ~~~
 
-Khi dùng:
+When using:
 
 ~~~java
 CatalogItem item = new CatalogItem(10L, "Original");
@@ -46,14 +46,14 @@ entityManager.persist(item);
 entityManager.flush();
 ~~~
 
-Hibernate thường gửi một lệnh có ý nghĩa tương đương:
+Hibernate typically sends a statement semantically equivalent to:
 
 ~~~sql
 INSERT INTO catalog_items (label, id)
 VALUES (?, ?);
 ~~~
 
-Khi thay đổi một entity đang managed:
+When modifying a managed entity:
 
 ~~~java
 CatalogItem managed = entityManager.find(CatalogItem.class, 10L);
@@ -61,7 +61,7 @@ managed.rename("Updated");
 entityManager.flush();
 ~~~
 
-Hibernate có thể gửi:
+Hibernate may send:
 
 ~~~sql
 UPDATE catalog_items
@@ -69,36 +69,36 @@ SET label = ?
 WHERE id = ?;
 ~~~
 
-Khi xóa:
+When removing:
 
 ~~~java
 entityManager.remove(managed);
 entityManager.flush();
 ~~~
 
-Hibernate có thể gửi:
+Hibernate may send:
 
 ~~~sql
 DELETE FROM catalog_items
 WHERE id = ?;
 ~~~
 
-Đây là **SQL minh họa**, không phải cam kết thứ tự cột hoặc chính xác từng lệnh ở mọi phiên bản. SQL thực tế phụ thuộc metadata, dialect, chiến lược ID, cấu hình cập nhật, khóa phiên bản và các mapping liên quan.
+This is **illustrative SQL**, not a guarantee of column order or exact statement format across versions. Actual SQL depends on metadata, dialect, ID strategy, update configuration, version locks, and related mappings.
 
-Thông thường, Hibernate có nhiệm vụ:
+Normally, Hibernate is responsible for:
 
-1. Quyết định **khi nào** cần INSERT, UPDATE hoặc DELETE.
-2. Xác định entity và các thuộc tính persistent tham gia thao tác.
-3. Tạo SQL phù hợp schema và dialect.
-4. Bind các tham số JDBC tương ứng.
-5. Thực thi trong transaction đang hoạt động.
-6. Đồng bộ trạng thái entity, kiểm tra số hàng ảnh hưởng và khóa phiên bản theo cấu hình.
+1. Deciding **when** to INSERT, UPDATE, or DELETE.
+2. Identifying the entity and persistent properties participating in the operation.
+3. Generating SQL matching the schema and dialect.
+4. Binding the corresponding JDBC parameters.
+5. Executing within the active transaction.
+6. Synchronizing entity state, verifying affected row counts, and checking version locks per configuration.
 
-Khi thay SQL bằng câu tùy chỉnh, phần lớn trách nhiệm từ bước 1, 2, 4, 5 và quản lý persistence context **vẫn tồn tại**. Bạn phải viết câu SQL khớp các giả định của những bước còn lại.
+When replacing SQL with a custom statement, most responsibilities from steps 1, 2, 4, 5, and persistence context management **still remain**. You must write SQL that matches the assumptions of those remaining steps.
 
-## 2. Ba annotation Hibernate dùng để thay DML
+## 2. Three Hibernate Annotations for Replacing DML
 
-Các annotation được import từ Hibernate:
+The annotations are imported from Hibernate:
 
 ~~~java
 import org.hibernate.annotations.SQLInsert;
@@ -106,15 +106,15 @@ import org.hibernate.annotations.SQLUpdate;
 import org.hibernate.annotations.SQLDelete;
 ~~~
 
-| Annotation | Thao tác ORM gắn với nó | Mục đích |
+| Annotation | ORM Operation Attached To | Purpose |
 | --- | --- | --- |
-| `@SQLInsert` | SQL khi Hibernate insert hàng entity | Thay `INSERT` mặc định |
-| `@SQLUpdate` | SQL khi Hibernate update hàng entity | Thay `UPDATE` mặc định |
-| `@SQLDelete` | SQL khi Hibernate delete hàng entity | Thay `DELETE` mặc định; có thể dùng `UPDATE` để xóa mềm |
+| `@SQLInsert` | SQL when Hibernate inserts an entity row | Replaces the default `INSERT` |
+| `@SQLUpdate` | SQL when Hibernate updates an entity row | Replaces the default `UPDATE` |
+| `@SQLDelete` | SQL when Hibernate deletes an entity row | Replaces the default `DELETE`; can use `UPDATE` for soft delete |
 
-Các annotation này là **tính năng của Hibernate**, không thuộc chuẩn Jakarta Persistence/JPA. Nếu chuyển provider khác, code sẽ phải thay thế hoặc điều chỉnh.
+These annotations are **Hibernate features**, not part of the Jakarta Persistence/JPA standard. If you switch providers, the code will have to be replaced or adjusted.
 
-Ví dụ minh họa ba cú pháp trên một entity tối giản có ID tự gán và một trường persistent:
+Example illustrating all three syntaxes on a minimal entity with an assigned ID and one persistent field:
 
 ~~~java
 import jakarta.persistence.*;
@@ -157,27 +157,27 @@ public class CatalogFlag {
 }
 ~~~
 
-Ví dụ cố tình giữ **chỉ hai cột persistent: `enabled` và `id`**, không có `@Version` hoặc ID tự sinh để minh họa ý tưởng về tham số. Những câu lệnh này gần như trùng SQL mặc định, nên trong ứng dụng thật **không có lý do tốt để ghi đè chỉ nhằm lặp lại SQL Hibernate đã tạo**.
+The example intentionally keeps **only two persistent columns: `enabled` and `id`**, with no `@Version` or auto-generated ID, to illustrate parameter concepts. These statements nearly match default SQL, so in a real application **there is no good reason to override DML just to repeat what Hibernate already generates**.
 
-Với entity phức tạp, cấu hình cột thứ cấp, cột sinh bởi database, khóa phiên bản hoặc ID tự động, danh sách và thứ tự dấu `?` có thể thay đổi. Không được lấy ví dụ tối giản làm mẫu sao chép nguyên xi.
+For complex entities, secondary-table setups, database-generated columns, version locks, or generated IDs, the list and order of `?` placeholders can change. Do not copy a minimal example verbatim into complex mappings.
 
-### 2.1. Hibernate vẫn quyết định lúc nào chạy SQL
+### 2.1. Hibernate Still Decides When to Run SQL
 
-`@SQLUpdate` không buộc Hibernate gửi UPDATE khi setter được gọi. Nếu entity không có thay đổi persistent hoặc không được Hibernate coi là cần update, câu SQL tùy chỉnh có thể **không chạy**.
+`@SQLUpdate` does not force Hibernate to send an UPDATE when a setter is called. If the entity has no persistent changes or Hibernate does not consider it dirty, the custom SQL **will not run**.
 
-Tương tự, `@SQLDelete` được áp dụng khi Hibernate thực hiện thao tác delete entity theo vòng đời thích hợp. Nó không có nghĩa mọi câu SQL xóa hàng từ bất kỳ nguồn nào đều tự biến thành câu tùy chỉnh.
+Similarly, `@SQLDelete` is applied when Hibernate executes an entity delete in the proper lifecycle. It does not mean every SQL delete from any source automatically becomes the custom statement.
 
-### 2.2. Annotation khai báo SQL tĩnh
+### 2.2. Annotations Declare Static SQL
 
-Chuỗi trong `sql = "..."` được khai báo tại mapping. Giá trị entity vẫn được Hibernate bind vào các tham số `?`. Không nối trực tiếp dữ liệu người dùng vào câu SQL, và không xem annotation như công cụ thay đổi tên bảng hoặc điều kiện truy vấn theo tham số nghiệp vụ ở mỗi request.
+The string in `sql = "..."` is declared in the mapping. Entity values are still bound by Hibernate into `?` parameters. Never concatenate user input directly into SQL, and do not treat the annotation as a tool for dynamically altering table names or predicates per request.
 
-Nếu cần thao tác khác nhau theo từng trạng thái hoặc request, hãy cân nhắc dùng phương thức domain, service, SQL riêng có tham số, converter, event, hoặc cơ chế Hibernate thích hợp thay vì cố nhét mọi nhánh nghiệp vụ vào SQL DML tĩnh.
+If operations must differ by state or request, consider domain methods, services, dedicated parameterized SQL, converters, events, or suitable Hibernate mechanisms rather than stuffing every business branch into static DML SQL.
 
-## 3. Thứ tự dấu hỏi (?) là hợp đồng rất chặt
+## 3. Question Mark (`?`) Order Is a Strict Contract
 
-Một vấn đề quan trọng của custom SQL: **Hibernate bind tham số theo thứ tự mà metadata của nó quy định**, không theo tên biến Java bạn tự chọn.
+A critical rule of custom SQL: **Hibernate binds parameters in the order dictated by its metadata**, not by the Java field names you expect.
 
-Ví dụ:
+For example:
 
 ~~~java
 @SQLUpdate(sql = """
@@ -186,7 +186,7 @@ Ví dụ:
     """)
 ~~~
 
-SQL yêu cầu dấu `?` thứ nhất nhận `enabled` và dấu `?` thứ hai nhận `id`. Nếu viết nhầm:
+The SQL expects the first `?` to receive `enabled` and the second `?` to receive `id`. If mistakenly written as:
 
 ~~~sql
 UPDATE catalog_flags
@@ -194,33 +194,33 @@ SET id = ?
 WHERE enabled = ?;
 ~~~
 
-mà Hibernate vẫn bind theo thứ tự ban đầu, database có thể nhận giá trị sai loại, update sai hàng hoặc phát lỗi. **SQL có số dấu hỏi đúng chưa chắc đã đúng nghĩa.**
+while Hibernate still binds in the original order, the database may receive wrong types, update wrong rows, or throw errors. **Having the right number of question marks does not make the SQL semantically right.**
 
-Với Hibernate custom DML, các cột dùng để định vị hàng, như khóa chính và các cột kiểm tra optimistic locking, có vị trí tham số do Hibernate quy định. Các thuộc tính khác cũng có thứ tự dựa trên mapping Hibernate; **không nên đoán từ thứ tự field hiển thị trong class**.
+In Hibernate custom DML, columns used to locate the row—such as primary keys and optimistic locking columns—have parameter positions prescribed by Hibernate. Other properties also follow ordering based on Hibernate mappings; **do not guess from field declaration order in the class**.
 
-Đặc biệt, khi entity có:
+Specifically, when an entity has:
 
-- Khóa chính tổng hợp (`@EmbeddedId`, `@IdClass`);
+- Composite primary keys (`@EmbeddedId`, `@IdClass`);
 - `@Version`;
-- Thuộc tính kiểu composite/embeddable;
-- Nhiều bảng (`@SecondaryTable`);
-- Cột do database tạo;
-- Kế thừa hoặc association phức tạp;
+- Composite/embeddable properties;
+- Multiple tables (`@SecondaryTable`);
+- Database-generated columns;
+- Inheritance or complex associations;
 
-thì số lượng và thứ tự bind có thể khác ví dụ đơn giản. Câu SQL tùy chỉnh phải phù hợp với **đúng phiên bản Hibernate và mapping hiện tại**.
+the bind count and order may differ from simple examples. Custom SQL must match the **exact Hibernate version and current mapping**.
 
-### 3.1. Cách tiếp cận khi triển khai
+### 3.1. Approach During Implementation
 
-Trước khi thay SQL:
+Before replacing SQL:
 
-1. Xác định mapping entity, cột persistent và cột thuộc từng bảng.
-2. Quan sát SQL do Hibernate sinh trước khi override.
-3. Xác nhận các JDBC bind parameter mà Hibernate mong đợi cho thao tác tương ứng.
-4. Viết SQL tùy chỉnh với số `?`, thứ tự và kiểu JDBC phù hợp.
-5. Xem kết quả thực tế trong môi trường test với database/driver tương tự production.
-6. Xem lại mapping mỗi khi bổ sung cột, version hoặc thay đổi chiến lược ID.
+1. Identify the entity mapping, persistent columns, and columns belonging to each table.
+2. Observe the SQL Hibernate generates before overriding.
+3. Confirm the JDBC bind parameters Hibernate expects for the target operation.
+4. Write the custom SQL with matching `?` count, order, and JDBC types.
+5. Verify actual results in a test environment with a database/driver matching production.
+6. Review the mapping whenever adding columns, `@Version`, or changing ID strategies.
 
-Ở Hibernate 6, logger SQL và logger bind có thể hỗ trợ quan sát:
+In Hibernate 6, SQL and bind loggers help inspect this:
 
 ~~~yaml
 logging:
@@ -229,18 +229,18 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-Chỉ bật binding log chi tiết trong môi trường phù hợp vì nó có thể chứa dữ liệu nhạy cảm. Cũng cần hiểu rằng SQL tùy chỉnh có thể khó suy luận hơn từ log so với SQL do Hibernate tự sinh; khi cần hãy kiểm tra giá trị được ghi vào database.
+Only enable detailed bind logging in appropriate environments as it can log sensitive data. Also note that custom SQL can be harder to reason about from logs than Hibernate-generated SQL; verify the values actually written in the database when needed.
 
-## 4. @SQLInsert: tùy chỉnh cách tạo hàng
+## 4. `@SQLInsert`: Customizing Row Creation
 
-`@SQLInsert` thay câu INSERT do Hibernate phát ra cho entity/bảng được ánh xạ. Các trường hợp có thể dùng:
+`@SQLInsert` replaces the INSERT emitted by Hibernate for the mapped entity/table. Use cases include:
 
-- Cần gọi stored procedure ghi dữ liệu do database quy định.
-- Tương thích với schema legacy yêu cầu biểu thức SQL đặc biệt khi insert.
-- Có lý do cụ thể để đưa một phép biến đổi vào SQL.
-- Cần thao tác database chuyên biệt mà mapping thông thường không diễn đạt được.
+- Calling a database-mandated stored procedure to write data.
+- Compatibility with a legacy schema requiring special SQL expressions on insert.
+- A specific reason to embed a SQL transformation.
+- Specialized database operations not expressible with standard mappings.
 
-Ví dụ về ý định:
+Example of intent:
 
 ~~~java
 @SQLInsert(sql = """
@@ -249,11 +249,11 @@ Ví dụ về ý định:
     """)
 ~~~
 
-Ở đây application tiếp tục gọi `persist()`; Hibernate dùng SQL đã khai báo thay SQL INSERT mà nó tự tạo.
+Here the application still calls `persist()`; Hibernate uses the declared SQL instead of generating its own INSERT.
 
-### 4.1. ID tự sinh là rủi ro quan trọng
+### 4.1. Auto-Generated IDs Are a Significant Risk
 
-Khi ID được database tạo, chẳng hạn:
+When IDs are generated by the database, such as:
 
 ~~~java
 @Id
@@ -261,43 +261,43 @@ Khi ID được database tạo, chẳng hạn:
 private Long id;
 ~~~
 
-Hibernate có kỳ vọng cụ thể về **cách nhận khóa mới** từ lệnh INSERT. Một custom INSERT dùng stored procedure, `RETURNING` hoặc cấu trúc khác phải tương thích cơ chế lấy ID của Hibernate và JDBC driver.
+Hibernate has specific expectations for **retrieving the newly generated key** from the INSERT. A custom INSERT using a stored procedure, `RETURNING`, or another construct must be compatible with Hibernate's ID-retrieval mechanism and the JDBC driver.
 
-Không nên tùy ý thêm `@SQLInsert` cho entity dùng IDENTITY rồi giả định Hibernate luôn đọc được ID sau đó. Nếu mục tiêu chỉ là điền một giá trị default, thường nên dùng database default, mapping generated value hoặc callback phù hợp mà không cần thay toàn bộ INSERT.
+Do not arbitrarily add `@SQLInsert` to an `IDENTITY`-based entity assuming Hibernate can always read back the ID afterward. If the goal is merely filling a default value, database defaults, generated-value mappings, or callbacks usually work without replacing the entire INSERT.
 
-### 4.2. Cột default và giá trị sinh ở database
+### 4.2. Default Columns and Database-Generated Values
 
-Ví dụ bảng có:
+Suppose a table has:
 
 ~~~sql
 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ~~~
 
-Nếu một INSERT tùy chỉnh **không gửi** cột `created_at`, database có thể sinh giá trị, nhưng entity Java đang managed chưa chắc lập tức có timestamp chính xác đó.
+If a custom INSERT **omits** `created_at`, the database may generate the value, yet the managed Java entity might not immediately contain that exact timestamp.
 
-Cần xem xét:
+Consider:
 
-- Hibernate có biết cột được database generate không?
-- Có mapping generated value tương ứng không?
-- Khi nào cần đọc lại giá trị?
-- Có cần `refresh()` hoặc truy vấn bổ sung không?
-- Giá trị của object trong persistence context có đồng bộ với database sau INSERT không?
+- Does Hibernate know the column is database-generated?
+- Is there a corresponding generated-value mapping?
+- When must the value be read back?
+- Is `refresh()` or a follow-up query needed?
+- Is the object in the persistence context synchronized with the database after INSERT?
 
-Một cách khai báo có thể dùng annotation Hibernate `@Generated` cho thuộc tính database-generated theo phiên bản đang dùng; với các mapping khác, có thể cần cơ chế lấy giá trị phát sinh riêng. **Viết INSERT thành công chưa đồng nghĩa trạng thái Java đã đúng.**
+One declarative approach uses Hibernate's `@Generated` annotation for database-generated attributes in supported versions; in other mappings, an explicit fetch of generated values may be required. **A successful INSERT does not mean Java state is already correct.**
 
-### 4.3. Không biến @SQLInsert thành upsert tùy tiện
+### 4.3. Do Not Arbitrarily Turn `@SQLInsert` into an Upsert
 
-Một yêu cầu dễ gặp: “nếu chưa có thì insert, nếu đã có thì update”. Một số database hỗ trợ `INSERT ... ON CONFLICT ...` hoặc `ON DUPLICATE KEY UPDATE`. Tuy nhiên, đưa upsert vào `@SQLInsert` không tự làm Hibernate hiểu rằng entity đã tồn tại.
+A common request: "insert if absent, update if present." Some databases support `INSERT ... ON CONFLICT ...` or `ON DUPLICATE KEY UPDATE`. However, putting an upsert into `@SQLInsert` does not make Hibernate understand that the entity already existed.
 
-Hibernate vẫn đang thực hiện **một thao tác INSERT trong vòng đời ORM**; nó có kỳ vọng về số hàng ảnh hưởng, identity, version, callback và cache. Nếu SQL thực tế lại cập nhật hàng cũ hoặc bỏ qua insert, object managed có thể không khớp thực tế.
+Hibernate is still executing **an INSERT operation in the ORM lifecycle**; it has expectations regarding affected row count, identity, version, callbacks, and caches. If the SQL actually updates an existing row or skips insertion, the managed object can diverge from reality.
 
-Đối với upsert nghiệp vụ, thường nên có repository method/native SQL riêng và thiết kế rõ cách đồng bộ persistence context, xử lý khóa và kết quả trả về; chỉ dùng `@SQLInsert` cho trường hợp này khi đã hiểu đầy đủ hợp đồng của Hibernate.
+For business upserts, it is usually better to create a dedicated repository method or native SQL command and explicitly manage persistence context synchronization, keys, and return values; only use `@SQLInsert` for this when you fully understand Hibernate's contract.
 
-## 5. @SQLUpdate: tùy chỉnh SQL khi entity thay đổi
+## 5. `@SQLUpdate`: Customizing SQL When an Entity Changes
 
-`@SQLUpdate` can thiệp câu UPDATE Hibernate phát khi entity managed cần đồng bộ thay đổi persistent.
+`@SQLUpdate` intercepts the UPDATE Hibernate emits when a managed entity needs to synchronize persistent changes.
 
-Ví dụ một entity chỉ có `id` và `enabled`:
+Example for an entity with only `id` and `enabled`:
 
 ~~~java
 @SQLUpdate(sql = """
@@ -307,24 +307,24 @@ Ví dụ một entity chỉ có `id` và `enabled`:
     """)
 ~~~
 
-Hibernate vẫn dùng dirty checking để quyết định có cần UPDATE; annotation chỉ định **câu SQL nào sẽ được thực thi khi UPDATE được lên lịch**.
+Hibernate still uses dirty checking to decide whether an UPDATE is needed; the annotation only specifies **which SQL statement executes when an UPDATE is scheduled**.
 
-### 5.1. SQL tùy chỉnh không thay dirty checking
+### 5.1. Custom SQL Does Not Replace Dirty Checking
 
-Giả sử entity có:
+Suppose an entity has:
 
 ~~~java
 CatalogFlag flag = entityManager.find(CatalogFlag.class, id);
 flag.setEnabled(true);
 ~~~
 
-Nếu `enabled` ban đầu đã là `true`, Hibernate có thể không nhận diện một thay đổi persistent cần update. Một phép tính audit đặt bên trong custom UPDATE **sẽ không tự chạy** trong trường hợp không có update.
+If `enabled` was already `true`, Hibernate may not detect a persistent change needing an update. Any audit logic placed inside a custom UPDATE **will not run automatically** when no update occurs.
 
-Vì vậy, dùng custom SQL để biểu diễn một hành vi như “ghi lại mọi lần người dùng nhấn nút”, dù dữ liệu không thay đổi, có thể không phù hợp. Hành vi đó cần một thao tác nghiệp vụ tường minh, ví dụ insert audit event qua service hoặc truy vấn riêng.
+Therefore, using custom SQL to express behavior like "record every time the user clicks the button" even when data hasn't changed is usually unsuitable. That behavior requires an explicit business operation, such as inserting an audit event through a service or dedicated query.
 
-### 5.2. Khi SQL cập nhật thêm cột ngoài state Java
+### 5.2. When SQL Updates Additional Columns Outside Java State
 
-Ví dụ một ý định hợp lý là để database cập nhật timestamp:
+For example, a reasonable intent is letting the database update a timestamp:
 
 ~~~sql
 UPDATE catalog_flags
@@ -333,30 +333,30 @@ SET enabled = ?,
 WHERE id = ?;
 ~~~
 
-Nhưng nếu entity cũng có `updatedAt`, object managed sau flush có thể **vẫn giữ giá trị cũ** nếu Hibernate không biết đây là cột do database sinh.
+However, if the entity also maps `updatedAt`, the managed object after flush may **still hold the old value** if Hibernate does not know the column is database-generated.
 
-Tùy cấu hình, nên đánh dấu cột là generated để Hibernate đọc lại, hoặc chủ động `refresh()` sau flush khi cần. Đừng giả định database trigger hay biểu thức `CURRENT_TIMESTAMP` làm field Java tự đổi.
+Depending on configuration, mark the column as generated so Hibernate reads it back, or explicitly call `refresh()` after flush when needed. Do not assume database triggers or `CURRENT_TIMESTAMP` expressions automatically update Java fields.
 
-### 5.3. Cột không cập nhật được và mapping riêng
+### 5.3. Non-Updatable Columns and Partial Mappings
 
-Nếu một field khai báo:
+If a field declares:
 
 ~~~java
 @Column(name = "external_code", updatable = false)
 private String externalCode;
 ~~~
 
-thì Hibernate không xem nó như một giá trị nên ghi lại trong UPDATE thông thường. Khi tự viết SQL, phải bảo đảm **không vô tình phá** ngữ nghĩa read-only hoặc cập nhật trường mà ứng dụng hứa không thay đổi.
+Hibernate treats it as a value that should not be written in normal UPDATEs. When writing custom SQL, ensure you **do not accidentally violate** read-only semantics or overwrite fields the application promised never to modify.
 
-Tương tự, nếu entity có nhiều cột persistent nhưng custom UPDATE chỉ cập nhật một phần, thay đổi những field còn lại có thể bị **mất âm thầm**: Hibernate có thể cho rằng thao tác update đã hoàn thành, trong khi SQL không ghi hết dữ liệu mà ứng dụng vừa thay đổi.
+Similarly, if an entity has many persistent columns but a custom UPDATE updates only a subset, changes to the remaining fields can be **silently lost**: Hibernate assumes the update succeeded while the SQL failed to persist all modified attributes.
 
-Vì vậy, custom UPDATE phải phù hợp với toàn bộ nhóm thuộc tính Hibernate dự kiến đồng bộ hoặc phải có chiến lược tách mapping/chỉnh mô hình có chủ đích.
+Thus, custom UPDATEs must cover all properties Hibernate expects to synchronize, or else you must intentionally split mappings or adjust the model.
 
-## 6. @SQLDelete: tùy chỉnh cách xóa hàng
+## 6. `@SQLDelete`: Customizing Row Deletion
 
-`@SQLDelete` cho phép Hibernate thực thi một SQL khác khi entity được xóa qua vòng đời ORM. Nó có thể là DELETE đặc biệt, stored procedure, hoặc một UPDATE đánh dấu xóa mềm.
+`@SQLDelete` lets Hibernate execute a different SQL statement when an entity is deleted via the ORM lifecycle. This can be a special DELETE, a stored procedure, or an UPDATE setting a soft-delete flag.
 
-Ví dụ thông thường:
+Ordinary example:
 
 ~~~java
 @SQLDelete(sql = """
@@ -365,11 +365,11 @@ Ví dụ thông thường:
     """)
 ~~~
 
-Không có lợi ích khi câu SQL y hệt mặc định, nhưng cơ chế này trở nên hữu ích khi muốn **soft delete**.
+There is no benefit when the SQL is identical to the default, but this mechanism becomes useful for **soft deletes**.
 
-### 6.1. Soft delete: thay DELETE bằng UPDATE
+### 6.1. Soft Delete: Replacing DELETE with UPDATE
 
-Xóa mềm nghĩa là giữ hàng vật lý, nhưng đánh dấu hàng không còn được hiển thị trong các truy vấn nghiệp vụ thông thường:
+Soft delete means keeping the physical row while marking it hidden from standard business queries:
 
 ~~~sql
 UPDATE documents
@@ -377,7 +377,7 @@ SET deleted = true
 WHERE id = ?;
 ~~~
 
-Một mapping Hibernate 6 minh họa:
+An illustrative Hibernate 6 mapping:
 
 ~~~java
 import jakarta.persistence.*;
@@ -419,9 +419,9 @@ public class Document {
 }
 ~~~
 
-Để tránh làm phức tạp thứ tự bind, ví dụ này **chưa có `@Version`**. Mỗi hàng chỉ có một khóa chính đơn; SQL delete tùy chỉnh dùng một tham số ID.
+To avoid complicating bind ordering, this example **omits `@Version`**. Each row has only a single primary key; the custom SQL delete uses one ID parameter.
 
-Khi ứng dụng gọi:
+When the application calls:
 
 ~~~java
 Document document = entityManager.find(Document.class, id);
@@ -429,11 +429,11 @@ entityManager.remove(document);
 entityManager.flush();
 ~~~
 
-Hibernate sẽ thực thi SQL dạng `UPDATE documents SET deleted = true WHERE id = ?` thay vì xóa vật lý hàng. Đồng thời, thao tác `remove()` vẫn có ý nghĩa **xóa entity khỏi persistence context** theo vòng đời JPA. Bạn không nên tiếp tục coi object vừa remove là một entity managed bình thường chỉ vì database giữ lại hàng.
+Hibernate executes SQL like `UPDATE documents SET deleted = true WHERE id = ?` instead of physically deleting the row. At the same time, `remove()` still **removes the entity from the persistence context** per the JPA lifecycle. You should not keep treating the removed object as a normal managed entity simply because the database retains the row.
 
-### 6.2. @SQLRestriction xử lý mặt đọc, @SQLDelete xử lý mặt ghi
+### 6.2. `@SQLRestriction` Handles Reads, `@SQLDelete` Handles Writes
 
-Nếu chỉ có:
+If you only have:
 
 ~~~java
 @SQLDelete(sql = """
@@ -441,37 +441,37 @@ Nếu chỉ có:
     """)
 ~~~
 
-thì câu delete đã đổi sang update, nhưng các query khác **vẫn có thể đọc hàng `deleted = true`**. Vì vậy nhiều cách triển khai soft delete cũ cần thêm điều kiện lọc trên các câu truy vấn.
+the delete statement changed to an update, yet other queries **can still read rows where `deleted = true`**. Consequently, older soft-delete implementations had to add filtering conditions to queries.
 
-Hibernate cung cấp `@SQLRestriction("deleted = false")` trong những phiên bản hỗ trợ annotation này để bổ sung điều kiện lọc tĩnh theo mapping:
+Hibernate provides `@SQLRestriction("deleted = false")` in versions supporting this annotation to add a static mapping-level filter:
 
 ~~~java
 @SQLRestriction("deleted = false")
 ~~~
 
-Điều kiện này là **SQL fragment**, không phải JPQL, và không hỗ trợ tham số động như một Hibernate filter có parameter. Nó thường phù hợp khi mọi lần đọc qua entity này đều phải loại hàng đã xóa.
+This condition is a **SQL fragment**, not JPQL, and does not support dynamic parameters like a parameterized Hibernate filter. It typically fits when every read through this entity must exclude deleted rows.
 
-Một số giới hạn quan trọng:
+Several important limitations:
 
-- Điều kiện tĩnh có thể khiến màn hình quản trị cần xem hàng đã xóa phải dùng một đường truy cập khác có chủ đích.
-- Truy vấn **native SQL tự viết** không tự có điều kiện này.
-- Những thao tác bulk DML có đường đi riêng so với entity lifecycle.
-- Logic soft delete còn có thể ảnh hưởng association, cascade, uniqueness và xóa bản ghi con.
+- A static condition can make admin screens that need to view deleted rows require a separate intentional access path.
+- **Hand-written native SQL** queries do not automatically receive this condition.
+- Bulk DML operations take a different path from entity lifecycles.
+- Soft-delete logic can also affect associations, cascades, uniqueness, and child-record deletion.
 
-Với Hibernate mới có hỗ trợ **`@SoftDelete`** (từ dòng Hibernate 6.4), nên cân nhắc khả năng tích hợp sẵn thay cho tự ghép `@SQLDelete` và điều kiện lọc. API, phạm vi và giới hạn cụ thể phụ thuộc phiên bản Hibernate; không nên trộn hai cơ chế tùy ý trong một entity.
+In newer Hibernate versions supporting **`@SoftDelete`** (since Hibernate 6.4), consider built-in support over manually combining `@SQLDelete` and filter predicates. Exact API, scope, and limitations depend on the Hibernate version; do not mix both mechanisms arbitrarily on the same entity.
 
-### 6.3. Xóa mềm không biến database thành “đã xóa”
+### 6.3. Soft Delete Does Not Make the Database Treat It as "Deleted"
 
-Sau `remove()`:
+After `remove()`:
 
-- Hàng trong database **vẫn tồn tại** với `deleted = true`.
-- Một query Hibernate có filter sẽ không trả hàng đó trong tập dữ liệu thông thường.
-- Một native query không lọc có thể vẫn tìm thấy hàng.
-- Các khóa ngoại của bảng khác vẫn có thể tham chiếu hàng.
-- UNIQUE constraint áp dụng trên toàn bảng vẫn coi giá trị ở hàng đã xóa là đang chiếm chỗ.
-- Kho lưu trữ tăng theo thời gian nếu không có chính sách purge/archive.
+- The row in the database **still exists** with `deleted = true`.
+- A filtered Hibernate query will not return that row in normal datasets.
+- An unfiltered native query can still find the row.
+- Foreign keys from other tables can still reference the row.
+- Table-wide `UNIQUE` constraints still treat values in deleted rows as occupied.
+- Storage grows over time without a purge/archive policy.
 
-Ví dụ PostgreSQL khi muốn chỉ bắt buộc mã tài liệu duy nhất giữa những hàng chưa bị xóa:
+PostgreSQL example when enforcing unique document codes only among non-deleted rows:
 
 ~~~sql
 CREATE UNIQUE INDEX ux_documents_active_code
@@ -479,23 +479,23 @@ ON documents (code)
 WHERE deleted = false;
 ~~~
 
-Cú pháp **partial unique index** trên là đặc thù PostgreSQL. Điều kiện duy nhất trên hàng active phải được thiết kế theo nhu cầu nghiệp vụ và DB đang dùng; `@SQLDelete` không tự tạo index đó.
+The **partial unique index** syntax above is PostgreSQL-specific. Uniqueness over active rows must be designed for your business needs and DBMS; `@SQLDelete` does not create that index automatically.
 
-## 7. Kiểm tra số hàng ảnh hưởng: SQL chạy không có nghĩa thao tác đúng
+## 7. Checking Affected Row Count: SQL Running Does Not Mean the Operation Succeeded
 
-Một lệnh `UPDATE ... WHERE id = ?` có thể hoàn tất không lỗi nhưng ảnh hưởng **0 hàng**. Điều này có thể xảy ra khi:
+An `UPDATE ... WHERE id = ?` statement can complete without error while affecting **0 rows**. This can happen when:
 
-- Hàng đã bị xóa bởi transaction khác.
-- Điều kiện version không còn khớp.
-- Tenant hoặc predicate bảo vệ không khớp.
-- Dữ liệu bị thay đổi trước đó.
-- Câu SQL custom viết sai điều kiện WHERE.
+- The row was deleted by another transaction.
+- The version condition no longer matches.
+- A tenant or protective predicate does not match.
+- Data was modified earlier.
+- The custom SQL has a mistake in its `WHERE` condition.
 
-Nếu Hibernate cho rằng đã update hoặc delete một entity tồn tại, nhưng database không thay đổi hàng nào, trạng thái ORM có thể trở nên không nhất quán.
+If Hibernate believes it updated or deleted an existing entity, yet the database changed zero rows, ORM state can become inconsistent.
 
-### 7.1. Expectation kiểm tra row count
+### 7.1. Row Count Expectation Checks
 
-Trong các phiên bản Hibernate mới có hỗ trợ thuộc tính `verify` trên annotation custom DML, có thể cấu hình kỳ vọng kiểm tra row count:
+In Hibernate versions supporting the `verify` attribute on custom DML annotations, you can configure row-count verification expectations:
 
 ~~~java
 import org.hibernate.jdbc.Expectation;
@@ -506,22 +506,22 @@ import org.hibernate.jdbc.Expectation;
 )
 ~~~
 
-Cấu hình này yêu cầu Hibernate kiểm tra kết quả thao tác thông qua expectation phù hợp. Với SQL dạng update một entity theo khóa đơn, thường kỳ vọng ảnh hưởng **1 hàng**. Khi số hàng không khớp, Hibernate có cơ chế báo lỗi/stale state tương ứng, giúp ứng dụng tránh giả định rằng update đã thành công.
+This configuration instructs Hibernate to check the operation's result via the corresponding expectation. For SQL updating one entity by single key, **1 affected row** is typically expected. When row count mismatches, Hibernate throws an appropriate stale-state/error exception, preventing the application from assuming the update succeeded.
 
-**Chi tiết API phụ thuộc phiên bản Hibernate.** Một số phiên bản cũ sử dụng thuộc tính `check` cùng `ResultCheckStyle`; các phiên bản mới dùng `verify` và lớp `Expectation`. Cần chọn cú pháp phù hợp đúng Hibernate version trong dự án.
+**API details depend on the Hibernate version.** Older versions used the `check` attribute with `ResultCheckStyle`; newer versions use `verify` and `Expectation` classes. Choose syntax matching your project's Hibernate version.
 
-Không nên luôn áp dụng “phải đúng 1 hàng” cho stored procedure hoặc lệnh đặc biệt có ngữ nghĩa row count khác. Với các thao tác đó, xác định expectation/điều kiện thành công rõ ràng trước khi thiết kế SQL custom.
+Do not blindly enforce "must be exactly 1 row" for stored procedures or special statements with different row-count semantics. For those operations, define clear expectations/success conditions before writing custom SQL.
 
-### 7.2. Tác động với optimistic locking
+### 7.2. Impact on Optimistic Locking
 
-Nếu entity có:
+If an entity has:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Hibernate mặc định thường dùng version trong `WHERE` khi cập nhật/xóa để phát hiện sửa đổi cạnh tranh:
+Hibernate normally includes the version in `WHERE` during updates/deletes to detect concurrent modifications:
 
 ~~~sql
 UPDATE documents
@@ -529,22 +529,22 @@ SET title = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Hoặc:
+Or:
 
 ~~~sql
 DELETE FROM documents
 WHERE id = ? AND version = ?;
 ~~~
 
-Khi thay DML, bạn phải bảo toàn ngữ nghĩa tương ứng. Nếu viết custom DELETE chỉ có:
+When replacing DML, you must preserve those semantics. If a custom DELETE only has:
 
 ~~~sql
 DELETE FROM documents WHERE id = ?;
 ~~~
 
-thì có thể **làm mất kiểm tra version**, thậm chí số placeholder cũng không khớp kỳ vọng Hibernate.
+it can **drop the version check**, or even mismatch the placeholder count Hibernate expects.
 
-Với soft delete trên entity versioned, một thiết kế có thể cần logic kiểu:
+For soft delete on a versioned entity, a design might need logic like:
 
 ~~~sql
 UPDATE documents
@@ -554,115 +554,115 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-Đây là **mẫu SQL giải thích ý tưởng**, không phải một đoạn annotation hoàn chỉnh để dán vào mọi mapping. Cần đối chiếu thứ tự bind chính xác mà Hibernate yêu cầu đối với ID và version, cách Hibernate quản lý version khi delete và cơ chế xác minh row count.
+This is an **illustrative SQL pattern explaining the idea**, not a complete annotation snippet to paste into any mapping. You must verify the exact bind order Hibernate requires for ID and version, how Hibernate manages version on delete, and the row-count verification mechanism.
 
-Điều kiện version và việc kiểm tra số hàng ảnh hưởng bổ trợ cho nhau: `WHERE version = ?` giới hạn cập nhật vào phiên bản mong đợi; kiểm tra row count phát hiện trường hợp phiên bản không khớp.
+The version condition and row-count check complement each other: `WHERE version = ?` restricts the update to the expected version; row-count verification detects version mismatches.
 
-## 8. Trạng thái entity trong persistence context sau custom DML
+## 8. Entity State in the Persistence Context After Custom DML
 
-Hibernate duy trì một **persistence context** (first-level cache) chứa những entity đang managed và snapshot cần thiết cho dirty checking. Một SQL custom có thể làm database thay đổi theo cách Hibernate không hiểu đầy đủ.
+Hibernate maintains a **persistence context** (first-level cache) holding managed entities and snapshots for dirty checking. Custom SQL can change database data in ways Hibernate does not fully observe.
 
-Ví dụ trong một transaction:
+For example, within a transaction:
 
 ~~~java
 Document doc = entityManager.find(Document.class, documentId);
 String original = doc.getTitle();
 ~~~
 
-Sau đó một câu SQL tùy chỉnh hoặc trigger trong database thay đổi `title`. Object `doc` **không tự cập nhật** chỉ vì hàng DB đã đổi. Khi gọi:
+Then a custom SQL statement or database trigger changes `title`. The `doc` object **does not auto-update** just because the DB row changed. Calling:
 
 ~~~java
 Document again = entityManager.find(Document.class, documentId);
 ~~~
 
-trong cùng persistence context, Hibernate thường trả về **chính instance đã managed** và có thể không gửi truy vấn mới. Giá trị `title` có thể vẫn là giá trị cũ.
+in the same persistence context typically returns **the same managed instance** and may not issue a new query. `title` may still hold the old value.
 
-### 8.1. Khi nào cần flush, refresh hoặc clear?
+### 8.1. When Are `flush`, `refresh`, or `clear` Needed?
 
-| Phương thức | Ý nghĩa | Lưu ý |
+| Method | Meaning | Note |
 | --- | --- | --- |
-| `flush()` | Đồng bộ các thay đổi persistent đang chờ của context tới DB | Không tự làm managed object nhận mọi giá trị DB vừa được trigger tính |
-| `refresh(entity)` | Đọc lại trạng thái persistent của entity từ DB | Cần entity còn managed và hợp lệ để refresh |
-| `clear()` | Detach toàn bộ managed entities khỏi context | Mọi thay đổi chưa flush có thể bị mất khỏi kế hoạch đồng bộ |
-| `detach(entity)` | Detach một entity cụ thể | Entity cũ vẫn giữ giá trị trong RAM nhưng không còn managed |
+| `flush()` | Synchronizes pending persistent changes in the context to the DB | Does not automatically populate managed objects with trigger-computed DB values |
+| `refresh(entity)` | Reloads the entity's persistent state from the DB | Requires the entity to still be managed and refreshable |
+| `clear()` | Detaches all managed entities from the context | Any unflushed changes may be lost from synchronization |
+| `detach(entity)` | Detaches a specific entity | The old instance keeps in-memory values but is no longer managed |
 
-Nếu custom SQL làm thay đổi cột mà Hibernate không biết, có thể dùng `refresh()` sau khi flush nếu entity vẫn còn managed và đọc được từ DB. Nếu vừa gọi `remove()`, entity đang ở trạng thái removed; **không nên cố refresh nó như một managed entity bình thường**. Khi cần quan sát trạng thái soft-deleted, hãy dùng một transaction mới hoặc một truy vấn chuyên dụng phù hợp với filter hiện có.
+If custom SQL alters a column Hibernate is unaware of, you can call `refresh()` after flushing provided the entity is still managed and readable from the DB. If you just called `remove()`, the entity is in the removed state; **do not try to refresh it like a normal managed entity**. When you need to inspect soft-deleted state, use a new transaction or a dedicated query aligned with active filters.
 
-### 8.2. Cột generated phải có hợp đồng mapping
+### 8.2. Generated Columns Must Have a Mapping Contract
 
-Một cách bền vững hơn việc gọi `refresh()` khắp service là khai báo rõ rằng cột được database generate hoặc cập nhật trong các sự kiện thích hợp, dùng khả năng mapping của Hibernate mà phiên bản đang hỗ trợ, chẳng hạn `@Generated`.
+A more sustainable approach than scattering `refresh()` calls throughout services is explicitly declaring that a column is generated or updated by the database on appropriate events, using features supported by your Hibernate version such as `@Generated`.
 
-Ví dụ nếu SQL custom tự tăng `last_modified_at` tại database, Hibernate cần có cơ chế đọc lại hoặc biết field đó không còn mang giá trị do Java tự gán.
+For example, if custom SQL updates `last_modified_at` in the database, Hibernate needs a mechanism to re-read it or know that the field no longer holds a Java-assigned value.
 
-Tránh tình huống:
+Avoid this scenario:
 
-1. Java đổi `status`.
-2. SQL custom đồng thời đổi `calculated_total`.
-3. Hibernate vẫn giữ `calculatedTotal` cũ.
-4. Service đọc từ entity rồi trả response dựa trên giá trị cũ.
-5. Đến transaction sau dữ liệu mới xuất hiện, gây hành vi khó giải thích.
+1. Java changes `status`.
+2. Custom SQL simultaneously updates `calculated_total`.
+3. Hibernate keeps the stale `calculatedTotal`.
+4. The service reads from the entity and returns a response with the old value.
+5. On the next transaction, the new data appears, causing confusing behavior.
 
-### 8.3. Second-level cache và query cache
+### 8.3. Second-Level Cache and Query Cache
 
-First-level cache thuộc một `Session`/`EntityManager`. Nếu ứng dụng bật **second-level cache** hoặc query cache, những thay đổi ngoài cơ chế Hibernate hiểu cũng có thể làm cache liên phiên bị cũ.
+The first-level cache belongs to one `Session`/`EntityManager`. If the application enables **second-level cache** or query cache, changes outside Hibernate's awareness can also make cross-session caches stale.
 
-Custom SQL do Hibernate thực thi trong entity lifecycle có một số cơ chế phối hợp với hành động entity. Nhưng **đừng mặc định mọi cột, mọi bảng hay mọi kết quả đọc gián tiếp mà câu SQL tự viết tác động đều được cache invalidation chính xác**.
+Custom SQL executed by Hibernate within the entity lifecycle has some coordination with entity actions. However, **do not assume every column, table, or indirect read affected by hand-written SQL will receive accurate cache invalidation**.
 
-Đặc biệt cần cảnh giác khi SQL custom:
+Be especially cautious when custom SQL:
 
-- Cập nhật thêm bảng khác ngoài bảng Hibernate nghĩ đang ghi.
-- Gọi stored procedure thay đổi nhiều entity.
-- Kích hoạt trigger cập nhật bảng tổng hợp.
-- Thay đổi cột mà mapping Hibernate đánh dấu không được cập nhật.
+- Updates additional tables beyond the table Hibernate thinks it is writing.
+- Calls a stored procedure modifying multiple entities.
+- Fires triggers updating summary tables.
+- Modifies columns marked non-updatable in Hibernate mappings.
 
-Trong những trường hợp đó, cần thiết kế đồng bộ/cache eviction/refresh và giao dịch phù hợp, hoặc tránh đặt những hiệu ứng phụ rộng trong DML của một entity.
+In those scenarios, design proper synchronization, cache eviction/refresh, and transactions, or avoid placing broad side effects inside single-entity DML.
 
-## 9. Vòng đời JPA vẫn có ý nghĩa
+## 9. The JPA Lifecycle Still Matters
 
-Khi gọi `persist()`, `remove()` hoặc thay đổi một entity managed, Hibernate còn có thể áp dụng:
+When calling `persist()`, `remove()`, or mutating a managed entity, Hibernate may still apply:
 
 - Entity state transitions: transient, managed, removed, detached.
 - Dirty checking.
-- Callback như `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PreRemove`, `@PostRemove` theo các điều kiện JPA.
-- Cascade của quan hệ khi được cấu hình.
+- Callbacks such as `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PreRemove`, and `@PostRemove` per JPA conditions.
+- Association cascades when configured.
 - Optimistic locking.
-- Xử lý transaction và flush.
+- Transaction and flush handling.
 
-Thay SQL bằng `@SQLDelete` **không có nghĩa** xóa mềm trở thành một thao tác update entity theo mọi khía cạnh callback. Ở tầng lifecycle, Hibernate đang xử lý yêu cầu `remove(entity)`, dù SQL là UPDATE.
+Replacing SQL with `@SQLDelete` **does not mean** soft delete becomes an entity update operation for callback purposes. At the lifecycle layer, Hibernate is processing a `remove(entity)` request even though the SQL is an UPDATE.
 
-Ví dụ:
+For example:
 
 ~~~java
 @PreRemove
 private void beforeRemove() {
-    // Callback của thao tác remove entity.
+    // Callback for the entity remove operation.
 }
 ~~~
 
-Với soft delete qua `@SQLDelete`, `@PreRemove` có thể vẫn là callback phù hợp vì sự kiện ORM là remove. Không nên kỳ vọng `@PreUpdate` sẽ được gọi chỉ vì câu SQL thực tế có từ `UPDATE`.
+With soft delete via `@SQLDelete`, `@PreRemove` remains the appropriate callback because the ORM event is remove. Do not expect `@PreUpdate` to be invoked merely because the actual SQL contains `UPDATE`.
 
-Ngược lại, SQL do database trigger thực hiện sẽ **không gọi ngược** lifecycle callback Java cho những entity khác mà trigger vô tình cập nhật.
+Conversely, SQL executed by database triggers will **not invoke** Java lifecycle callbacks on other entities the trigger happens to update.
 
-### 9.1. Cascade vẫn phải phản ánh nghiệp vụ
+### 9.1. Cascades Must Still Reflect Business Logic
 
-Giả sử `Order` có `OrderLine` với `cascade = REMOVE`. Khi xóa Order qua Hibernate, cascade remove có thể dẫn đến các thao tác xóa đối với OrderLine. Nhưng nếu chỉ Order được gắn `@SQLDelete`, còn OrderLine vẫn dùng DELETE thật, kết quả có thể là:
+Suppose `Order` has `OrderLine` with `cascade = REMOVE`. Deleting `Order` via Hibernate cascades remove operations to `OrderLine`. If only `Order` has `@SQLDelete` while `OrderLine` still uses a real DELETE, the outcome may be:
 
-- Order được đánh dấu `deleted = true`.
-- Các dòng hàng bị xóa vật lý, tùy mapping cascade.
+- `Order` is marked `deleted = true`.
+- Order lines are physically deleted, depending on cascade mapping.
 
-Đây có thể là kết quả mong muốn, hoặc có thể làm mất thông tin lịch sử mà bạn định giữ. Vì thế, **soft delete cần được thiết kế ở cấp aggregate**, không chỉ thêm annotation cho một class rồi xem như hoàn tất.
+This might be desired, or it might destroy historical data you meant to preserve. Therefore, **soft delete must be designed at the aggregate level**, not by slapping an annotation onto one class and calling it done.
 
-### 9.2. Database cascade không thay Java cascade
+### 9.2. Database Cascades Do Not Replace Java Cascades
 
-FK `ON DELETE CASCADE` do database thực hiện khi có DELETE vật lý hàng cha. Nếu `@SQLDelete` chuyển thao tác thành UPDATE, **database không nhận một DELETE cha**, nên FK `ON DELETE CASCADE` thông thường không tự kích hoạt theo cách cũ.
+An `ON DELETE CASCADE` FK is executed by the database upon a physical parent DELETE. If `@SQLDelete` turns the operation into an UPDATE, **the database never receives a parent DELETE**, so standard `ON DELETE CASCADE` FKs do not fire as before.
 
-Nếu hệ thống trước đây dựa vào `ON DELETE CASCADE` để xóa child khi xóa parent, đổi sang soft delete có thể làm những hàng child còn nguyên. Cần cân nhắc chiến lược lọc/soft delete child riêng, ràng buộc FK và truy vấn liên quan.
+If the system previously relied on `ON DELETE CASCADE` to clean up children when deleting a parent, switching to soft delete leaves child rows intact. You must account for child filtering/soft-delete strategies, FK constraints, and related queries.
 
-## 10. Native SQL và bulk DML đi đường khác
+## 10. Native SQL and Bulk DML Take Different Paths
 
-Đây là nguồn lỗi dễ bị bỏ qua: **custom SQL của entity không thay thế mọi đường ghi vào bảng**.
+This is an easily overlooked source of bugs: **entity custom SQL does not replace every write path to the table**.
 
-Ví dụ:
+For example:
 
 ~~~java
 entityManager.createQuery("""
@@ -675,9 +675,9 @@ entityManager.createQuery("""
     .executeUpdate();
 ~~~
 
-Đây là JPQL **bulk UPDATE**. Nó thao tác theo tập hàng ở database và không áp dụng dirty checking/lifecycle entity như việc tìm entity rồi gọi setter. Do đó, đừng mặc định `@SQLUpdate` của entity sẽ được áp dụng cho bulk update.
+This is a JPQL **bulk UPDATE**. It operates on sets of rows in the database and does not invoke dirty checking or entity lifecycle hooks like loading an entity and calling a setter. Thus, do not assume the entity's `@SQLUpdate` applies to bulk updates.
 
-Tương tự:
+Similarly:
 
 ~~~java
 entityManager.createQuery("""
@@ -688,7 +688,7 @@ entityManager.createQuery("""
     .executeUpdate();
 ~~~
 
-Đây là bulk DELETE; không thể dựa vào `@SQLDelete` để bảo đảm nó tự biến thành soft delete như `entityManager.remove(entity)`. Khi thiết kế xóa mềm, cần **kiểm soát tất cả đường xóa**, gồm JPQL/HQL bulk delete, repository batch-delete và SQL direct từ các công cụ khác.
+This is a bulk DELETE; you cannot rely on `@SQLDelete` to automatically convert it into a soft delete like `entityManager.remove(entity)`. When designing soft delete, **control all deletion paths**, including JPQL/HQL bulk deletes, repository batch deletes, and direct SQL from other tools.
 
 Native SQL:
 
@@ -700,13 +700,13 @@ entityManager.createNativeQuery("""
     .executeUpdate();
 ~~~
 
-là lệnh bạn viết trực tiếp. Nó không tự dùng annotation `@SQLDelete` của entity.
+is a statement you write directly. It does not automatically use the entity's `@SQLDelete` annotation.
 
-### 10.1. Bulk DML có thể làm entity managed bị cũ
+### 10.1. Bulk DML Can Make Managed Entities Stale
 
-Giả sử một `Document` đã được nạp trong persistence context, sau đó bulk UPDATE đổi dữ liệu hàng đó. Object đã nạp có thể giữ snapshot cũ.
+Suppose a `Document` was loaded into the persistence context, and then a bulk UPDATE modified that row. The loaded object may hold stale snapshots.
 
-Một cách xử lý tùy use case:
+One handling pattern depending on the use case:
 
 ~~~java
 entityManager.flush();
@@ -723,17 +723,17 @@ int changed = entityManager.createQuery("""
 entityManager.clear();
 ~~~
 
-`flush()` đảm bảo các thay đổi persistent đang chờ được đồng bộ trước thao tác bulk. `clear()` detach các entity cũ để những lần đọc tiếp phải nạp lại. Tuy nhiên, thao tác này có ảnh hưởng tới mọi entity managed trong context, nên phải đặt ở ranh giới nghiệp vụ hợp lý.
+`flush()` ensures pending persistent changes are synchronized before the bulk operation. `clear()` detaches stale entities so subsequent reads reload them. However, this affects every managed entity in the context, so place it at sensible business boundaries.
 
-Nếu hệ thống dùng soft delete, bulk delete nên được thay bằng **bulk update với cờ deleted và các điều kiện version/tenant phù hợp**, hoặc dùng một API chuyên biệt thay vì `DELETE FROM` tùy tiện.
+If the system uses soft delete, bulk deletes should be replaced by **bulk updates setting the deleted flag along with appropriate version/tenant predicates**, or a dedicated API rather than arbitrary `DELETE FROM` calls.
 
-## 11. Transaction và concurrency: giữ đúng ngữ nghĩa
+## 11. Transactions and Concurrency: Preserving Semantics
 
-Custom DML chạy trong transaction Hibernate đang sử dụng. Nhưng chính bạn phải bảo đảm SQL **đúng tính nguyên tử và điều kiện thành công** của thao tác.
+Custom DML runs within Hibernate's active transaction. Still, you are responsible for ensuring the SQL **preserves atomicity and success conditions** for the operation.
 
-### 11.1. SQL phải chạy trong transaction phù hợp
+### 11.1. SQL Must Run in an Appropriate Transaction
 
-Nếu Hibernate thực thi SQL custom khi flush, nó tham gia transaction của session theo cấu hình thông thường. Với Spring, transaction có thể do `@Transactional` quản lý:
+When Hibernate runs custom SQL on flush, it joins the session's transaction normally. In Spring, transactions may be managed via `@Transactional`:
 
 ~~~java
 @Service
@@ -750,7 +750,7 @@ public class DocumentService {
         Document document = em.find(Document.class, id);
 
         if (document == null) {
-            throw new IllegalArgumentException("Không tìm thấy tài liệu");
+            throw new IllegalArgumentException("Document not found");
         }
 
         em.remove(document);
@@ -758,11 +758,11 @@ public class DocumentService {
 }
 ~~~
 
-Ứng dụng không cần tự gọi JDBC `commit()` trong annotation. Điều quan trọng là transaction manager nhận được lỗi khi câu SQL tùy chỉnh không thỏa kỳ vọng, để rollback phù hợp.
+The application does not call JDBC `commit()` inside the annotation. What matters is that the transaction manager receives an exception when custom SQL fails expectations so it rolls back properly.
 
-### 11.2. Race condition khi xóa mềm
+### 11.2. Race Conditions During Soft Delete
 
-Hai request có thể cùng tải một document active và cùng xóa. Nếu SQL là:
+Two requests can load the same active document concurrently and both delete it. If the SQL is:
 
 ~~~sql
 UPDATE documents
@@ -770,7 +770,7 @@ SET deleted = true
 WHERE id = ?;
 ~~~
 
-cả hai lệnh có thể đều báo ảnh hưởng một hàng, vì một số database vẫn tính UPDATE trùng giá trị là update. Nếu nghiệp vụ yêu cầu phát hiện “đã xóa rồi”, có thể cân nhắc thêm điều kiện:
+both statements may report one affected row because some databases count setting the same value as an updated row. If business logic must detect "already deleted," consider adding a predicate:
 
 ~~~sql
 UPDATE documents
@@ -779,48 +779,48 @@ WHERE id = ?
   AND deleted = false;
 ~~~
 
-Lúc này thao tác xóa lần hai có thể ảnh hưởng 0 hàng. Khi dùng expectation kiểm tra row count, ứng dụng cần quyết định 0 hàng là **lỗi cạnh tranh** hay một thao tác **idempotent** được chấp nhận. Không có chính sách đúng cho mọi nghiệp vụ.
+Now the second delete affects 0 rows. When using row-count verification expectations, the application must decide whether 0 rows is a **concurrency failure** or an acceptable **idempotent** operation. No single policy fits every business case.
 
-Nếu entity versioned, có thể cần cả điều kiện version để phát hiện cập nhật cạnh tranh. Việc thêm điều kiện/placeholder tùy ý vào annotation phải tương thích đúng cách Hibernate bind tham số.
+If the entity is versioned, a version predicate may also be needed to detect concurrent edits. Adding extra conditions/placeholders to the annotation must align precisely with how Hibernate binds parameters.
 
-### 11.3. Multi-tenancy và điều kiện bảo vệ dữ liệu
+### 11.3. Multi-Tenancy and Data Protection Predicates
 
-Trong ứng dụng đa tenant, một câu custom SQL chỉ có:
+In a multi-tenant application, custom SQL containing only:
 
 ~~~sql
 UPDATE documents SET deleted = true WHERE id = ?;
 ~~~
 
-có thể không đủ nếu ID chỉ duy nhất trong từng tenant hoặc quyền ghi phải bị giới hạn bởi `tenant_id`. Điều kiện tenant, database row-level security, discriminator multi-tenancy hoặc mapping Hibernate phải bảo đảm đúng giới hạn truy cập.
+may be insufficient if IDs are only unique per tenant or write access must be scoped by `tenant_id`. Tenant predicates, database row-level security, discriminator multi-tenancy, or Hibernate mappings must enforce proper access boundaries.
 
-Cần kiểm tra **hành vi cụ thể của custom SQL đối với mô hình multi-tenancy**. Không nên giả định một filter của SELECT tự được chèn vào mọi câu DML tĩnh. Thiết kế an toàn có thể cần query rõ điều kiện tenant hoặc cơ chế bảo vệ database độc lập với SQL Hibernate tạo.
+Check the **exact behavior of custom SQL with your multi-tenancy model**. Do not assume a SELECT filter is automatically injected into static DML statements. Safe designs may need explicit tenant predicates in queries or database-level safeguards independent of Hibernate-generated SQL.
 
-### 11.4. Trigger và side effects
+### 11.4. Triggers and Side Effects
 
-Nếu một stored procedure hoặc trigger làm thay đổi bảng khác, transaction có thể bao phủ những thao tác đó, nhưng Hibernate chưa chắc biết:
+If a stored procedure or trigger alters other tables, the transaction may cover those changes, yet Hibernate might not know:
 
-- Những entity nào cần refresh.
-- Query cache nào cần invalidated.
-- Version hoặc timestamp nào thay đổi.
-- Callback nghiệp vụ nào không được gọi.
+- Which entities need refreshing.
+- Which query caches need invalidation.
+- Which versions or timestamps changed.
+- Which business callbacks were skipped.
 
-Vì thế, side effect của custom SQL phải được tài liệu hóa và kết hợp với chiến lược đồng bộ. Nếu logic quá rộng, việc đặt nó ở application service hoặc một repository command riêng có thể minh bạch hơn.
+Therefore, side effects of custom SQL must be documented and paired with a synchronization strategy. If logic is broad, placing it in an application service or dedicated repository command is often more transparent.
 
-## 12. Câu SQL tùy chỉnh ảnh hưởng schema như thế nào?
+## 12. How Custom SQL Affects the Schema
 
-Khi dùng SQL do Hibernate tự sinh, mapping metadata thường là nguồn hướng dẫn chính cho cột và kiểu JDBC. Với custom DML, câu SQL lại chứa trực tiếp:
+With Hibernate-generated SQL, mapping metadata serves as the primary guide for columns and JDBC types. With custom DML, the SQL string embeds directly:
 
-- Tên bảng và tên cột.
-- Hàm SQL của database.
-- Danh sách cột cần bind.
-- Predicate WHERE.
-- Cú pháp `RETURNING`, stored procedure hoặc cast nếu có.
+- Table and column names.
+- Database SQL functions.
+- Columns to bind.
+- `WHERE` predicates.
+- `RETURNING` clauses, stored procedures, or casts if present.
 
-Nếu migration đổi tên cột từ `deleted` sang `is_deleted` nhưng annotation vẫn ghi `deleted`, code có thể compile bình thường rồi **hỏng khi chạy DML**.
+If a migration renames `deleted` to `is_deleted` while the annotation still mentions `deleted`, the code compiles cleanly and **breaks at runtime when DML executes**.
 
-### 12.1. Hạn chế tính di động
+### 12.1. Reduced Portability
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 UPDATE documents
@@ -828,60 +828,60 @@ SET deleted_at = now()
 WHERE id = ?;
 ~~~
 
-Cú pháp `now()` và các hàm thời gian khác không nhất thiết giống nhau trên mọi database. Tương tự, `RETURNING`, `ON CONFLICT`, CTE dùng trong DML hoặc named function có thể phụ thuộc dialect.
+`now()` and other temporal functions are not uniform across all databases. Likewise, `RETURNING`, `ON CONFLICT`, CTEs in DML, or named functions can be dialect-dependent.
 
-Nếu ứng dụng chạy trên nhiều DB vendor, custom SQL nhiều khi là khoản chi phí bảo trì cần chủ động chấp nhận. DML mặc định do Hibernate/dialect sinh có lợi thế giảm phụ thuộc SQL riêng của database.
+If an application supports multiple DB vendors, custom SQL represents an ongoing maintenance cost that must be accepted intentionally. Default DML generated by Hibernate/dialects has the advantage of reducing database-specific SQL dependencies.
 
-### 12.2. Nhiều bảng và secondary table
+### 12.2. Multiple Tables and Secondary Tables
 
-Một entity có `@SecondaryTable` hoặc kế thừa theo JOINED có thể cần ghi nhiều bảng. Khi đó custom DML thường phải xem xét **đúng bảng mục tiêu** và cách Hibernate xử lý thứ tự insert/update/delete giữa các bảng.
+An entity using `@SecondaryTable` or `JOINED` inheritance may write to multiple tables. Custom DML must target the **right table** and respect how Hibernate orders inserts/updates/deletes across tables.
 
-Những phiên bản Hibernate có hỗ trợ tham số `table` trong annotation custom DML để nhắm tới bảng nhất định. Không nên lấy một câu `@SQLUpdate` cho bảng chính rồi giả định nó sẽ thay tất cả SQL ghi vào secondary table hoặc bảng subtype.
+Hibernate versions support a `table` attribute on custom DML annotations to target a specific table. Do not write a `@SQLUpdate` for the primary table and assume it replaces SQL writes to secondary or subtype tables.
 
-Cần xem mapping và API chính xác của Hibernate version trong dự án khi override từng bảng, đồng thời bảo đảm khóa ngoại và thứ tự thao tác hợp lệ.
+Check the mapping and exact API of your project's Hibernate version when overriding individual tables, ensuring foreign keys and operation ordering remain valid.
 
-### 12.3. Association và collection table
+### 12.3. Association and Collection Tables
 
-Các thao tác thêm/xóa phần tử trong bảng liên kết hoặc collection table có thể không đi qua `@SQLInsert`/`@SQLDelete` của entity chứa collection theo cách bạn mong đợi. Hibernate có các cơ chế riêng để tùy chỉnh SQL cho collection/join table ở những phiên bản tương ứng.
+Adding/removing elements in a join table or collection table may not go through the owning entity's `@SQLInsert`/`@SQLDelete` as you might expect. Hibernate provides separate mechanisms to customize SQL for collections/join tables in corresponding versions.
 
-Ví dụ thêm một phần tử vào `@ManyToMany` thường là insert hàng trong **join table**, không phải insert entity đích. Khi cần custom SQL ở đó, phải chọn mapping annotation tương ứng, không áp dụng nhầm entity-level DML.
+For instance, adding an element to `@ManyToMany` inserts a row into the **join table**, not the target entity. When custom SQL is needed there, use the corresponding collection-level mapping annotation rather than mistakenly applying entity-level DML.
 
-## 13. Cùng một yêu cầu, những giải pháp khác có thể phù hợp hơn
+## 13. Alternatives That May Fit the Same Requirement Better
 
-Không phải lần nào cần khác SQL mặc định cũng nên thay toàn bộ DML.
+Not every deviation from default SQL requires replacing the entire DML statement.
 
-| Yêu cầu | Cách nên cân nhắc | Lý do |
+| Requirement | Approach to Consider | Reason |
 | --- | --- | --- |
-| Xóa mềm đơn giản | Hibernate `@SoftDelete` nếu phiên bản hỗ trợ, hoặc `@SQLDelete` + điều kiện lọc | Cần đồng bộ hành vi ghi và đọc |
-| Cập nhật timestamp tự động | Database default/trigger + mapping generated, hoặc callback | Không nhất thiết thay cả câu UPDATE |
-| Biến đổi một giá trị trước khi lưu | `AttributeConverter` hoặc custom type | Tập trung vào mapping giá trị |
-| Chỉ ghi một phần cột | Mapping update semantics, `@DynamicUpdate` khi phù hợp | Giữ Hibernate quản lý DML |
-| Update hàng loạt | JPQL/HQL bulk DML hoặc native SQL command | Đơn vị công việc là tập hàng, không phải entity lifecycle |
-| Gọi stored procedure nghiệp vụ | Repository/service command rõ ràng hoặc procedure mapping | Có thể cần input/output và nhiều side effect |
-| Bổ sung audit trail | Domain event, audit table, trigger hoặc giải pháp auditing | Audit có vòng đời khác entity chính |
-| Kiểm soát ghi theo tenant | Transaction/security/row-level security hoặc query có predicate rõ | Bảo vệ dữ liệu là ràng buộc nghiệp vụ và bảo mật |
-| Tránh UPDATE khi không đổi | Dirty checking mặc định của Hibernate | Không cần custom SQL |
-| Đồng bộ optimistic locking | `@Version` và DML mặc định | Hibernate đã biết quy tắc version |
+| Simple soft delete | Hibernate `@SoftDelete` if supported, or `@SQLDelete` + filter condition | Write and read behaviors must stay aligned |
+| Automatic timestamp updates | Database default/trigger + generated mapping, or callback | No need to replace the entire UPDATE statement |
+| Transforming a value before saving | `AttributeConverter` or custom type | Focuses on value mapping |
+| Writing only changed columns | Update semantics mapping, `@DynamicUpdate` when appropriate | Keeps Hibernate managing DML |
+| Bulk updates | JPQL/HQL bulk DML or native SQL command | Unit of work is a set of rows, not entity lifecycle |
+| Calling business stored procedures | Explicit repository/service command or procedure mapping | May need inputs/outputs and broad side effects |
+| Adding an audit trail | Domain events, audit tables, triggers, or auditing solution | Audit has a different lifecycle from the main entity |
+| Tenant-scoped write control | Transaction/security/row-level security or explicit query predicates | Data protection is a business and security constraint |
+| Avoiding UPDATE when unchanged | Hibernate's default dirty checking | No custom SQL required |
+| Optimistic locking synchronization | `@Version` and default DML | Hibernate already knows version rules |
 
-Đặc biệt với soft delete, chọn giải pháp có khả năng xử lý nhất quán **truy vấn, quan hệ, cascade và bulk operations** quan trọng hơn việc tạo được một câu UPDATE thay DELETE.
+Especially for soft delete, choosing a solution that consistently handles **queries, associations, cascades, and bulk operations** matters more than simply turning a DELETE into an UPDATE.
 
-## 14. Một ví dụ thiết kế soft delete ở cấp nghiệp vụ
+## 14. Example of Business-Level Soft Delete Design
 
-Giả sử hệ thống tài liệu cần:
+Suppose a document system requires:
 
-1. Người dùng bình thường chỉ xem tài liệu active.
-2. Xóa tài liệu giữ lịch sử.
-3. Admin có thể xem tài liệu đã xóa để khôi phục.
-4. Code không xóa vật lý dữ liệu nếu chưa qua quy trình purge.
+1. Regular users only see active documents.
+2. Deleting a document preserves history.
+3. Admins can view deleted documents to restore them.
+4. Code never physically deletes data outside a purge workflow.
 
-Nếu gắn `@SQLDelete` và `@SQLRestriction` lên cùng một entity, việc ẩn hàng active có thể thuận tiện nhưng **admin cũng khó đọc hàng deleted qua mapping đã restriction**. Một thiết kế có thể tách hai đường truy cập:
+Putting `@SQLDelete` and `@SQLRestriction` on the same entity conveniently hides inactive rows, yet **admins also struggle to read deleted rows through the restricted mapping**. One design separates the two access paths:
 
-- Entity thông thường dùng filter/soft-delete mapping thích hợp cho nghiệp vụ active.
-- Một repository/admin read model hoặc DTO query riêng, có điều kiện bảo mật rõ, cho phép xem bản ghi deleted.
-- Lệnh restore được thiết kế riêng và bảo đảm trạng thái trong persistence context được làm mới.
-- Purge vật lý là thao tác riêng có kiểm soát, không gọi ngẫu nhiên một bulk delete vào bảng.
+- The standard entity uses appropriate soft-delete/filter mappings for active business workflows.
+- A separate admin repository/read model or DTO query, with explicit authorization checks, reads deleted records.
+- Restore commands are explicitly implemented and ensure persistence context state is refreshed.
+- Physical purging is an isolated, controlled operation rather than an arbitrary bulk delete on the table.
 
-Ví dụ restore bằng native SQL minh họa:
+Illustrative restore via native SQL:
 
 ~~~java
 @Transactional
@@ -899,100 +899,100 @@ public boolean restoreDocument(Long id) {
 }
 ~~~
 
-Đoạn này cần được dùng trong **service/repository có phân quyền admin** và chính sách cạnh tranh phù hợp. Nếu cùng transaction đã nạp document cũ, cần xử lý cache/persistence context để tránh stale state; nếu mapping restriction khiến document không load được khi deleted, có thể dùng đọc chuyên biệt.
+This snippet must sit inside an **admin-authorized service/repository** with an appropriate concurrency policy. If the same transaction previously loaded the document, handle cache/persistence context state to avoid stale data; if mapping restrictions block loading deleted rows, use a dedicated read path.
 
-Nếu dự án có Hibernate `@SoftDelete` hỗ trợ soft delete/restore theo nhu cầu, cần đánh giá tính năng và giới hạn thực tế trước khi tự duy trì cơ chế này.
+If your project uses Hibernate `@SoftDelete` and it supports soft delete/restore per requirements, evaluate its actual features and limits before maintaining a custom setup.
 
-### 14.1. Unique constraint và khôi phục
+### 14.1. Unique Constraints and Restoration
 
-Giả sử mã tài liệu phải duy nhất giữa các tài liệu active. Khi tài liệu A xóa mềm, người dùng tạo tài liệu B có cùng mã. Sau đó admin muốn restore A.
+Suppose document codes must be unique among active documents. When document A is soft-deleted, a user creates document B with the same code. Later, an admin wants to restore A.
 
-Nếu database dùng partial unique index chỉ áp dụng `deleted = false`, lệnh restore có thể **vi phạm unique constraint** vì B đang active. Đây là quyết định nghiệp vụ: có thể từ chối restore, yêu cầu đổi mã hoặc thực hiện một quy trình giải quyết xung đột.
+If the database uses a partial unique index applying only where `deleted = false`, restoring A will **violate the unique constraint** because B is active. This is a business decision: reject restoration, require renaming the code, or run a conflict-resolution workflow.
 
-`@SQLDelete` không xử lý các quy tắc này; nó chỉ thay SQL của thao tác delete.
+`@SQLDelete` does not handle these rules; it only replaces the SQL of the delete action.
 
-## 15. Trạng thái đúng nghĩa là gì?
+## 15. What Does "Correct State" Actually Mean?
 
-Trong bài này, “giữ đúng trạng thái” không chỉ nghĩa là database nhận được UPDATE. Cần kiểm soát nhiều lớp trạng thái đồng thời:
+In this lesson, "preserving correct state" means more than getting the database to accept an UPDATE. Multiple state layers must remain consistent simultaneously:
 
 ~~~mermaid
 flowchart LR
-    A["Domain state<br/>quy tắc nghiệp vụ"] --> B["Managed entity<br/>persistence context"]
+    A["Domain state<br/>business rules"] --> B["Managed entity<br/>persistence context"]
     B --> C["Custom DML<br/>INSERT / UPDATE / DELETE"]
     C --> D[("Database state")]
-    D --> E["Đọc lại / cache / truy vấn"]
+    D --> E["Re-reads / cache / queries"]
     E --> A
 ~~~
 
-| Lớp trạng thái | Điều phải đúng | Ví dụ sai |
+| State Layer | What Must Be Right | Example Failure |
 | --- | --- | --- |
-| Domain | Invariant và lifecycle có ý nghĩa | Đơn hàng đã confirmed vẫn được đổi dòng hàng vì SQL đi tắt |
-| Managed entity | Thuộc tính Java phản ánh đúng dữ liệu cần dùng | Trigger đổi timestamp nhưng entity còn timestamp cũ |
-| JDBC bind | Mỗi dấu `?` nhận đúng cột, kiểu và vị trí | `id` và `version` bị bind đảo |
-| Database | Dữ liệu, constraint và hàng ảnh hưởng đúng | WHERE quá rộng cập nhật nhiều tenant |
-| Concurrency | Version và conflict được phát hiện | Custom UPDATE bỏ điều kiện version |
-| ORM lifecycle | Cascade, callback, state transition phù hợp | Soft-delete parent nhưng hard-delete child ngoài ý định |
-| Query và cache | Các lần đọc sau thấy dữ liệu hợp lý | Hàng deleted vẫn xuất hiện trong native query |
-| Vận hành | Migration và logging nhất quán | Đổi tên cột, annotation SQL chưa đổi |
+| Domain | Invariants and lifecycle make sense | A confirmed order still gets lines modified via shortcut SQL |
+| Managed entity | Java fields reflect needed data | Trigger updates timestamp, yet entity holds old timestamp |
+| JDBC bind | Each `?` receives the right column, type, and position | `id` and `version` bound in swapped order |
+| Database | Data, constraints, and affected rows are accurate | Overly broad `WHERE` updates multiple tenants |
+| Concurrency | Versions and conflicts are detected | Custom UPDATE omits version check |
+| ORM lifecycle | Cascades, callbacks, and state transitions align | Soft-deleting parent unexpectedly hard-deletes children |
+| Query and cache | Subsequent reads see sensible data | Deleted rows still appear in native queries |
+| Operations | Migrations and logging stay consistent | Column renamed in DB, annotation SQL still outdated |
 
-Cần bảo đảm các lớp này có **một hợp đồng rõ ràng**. Custom SQL càng mạnh, càng phải chủ động về những phần Hibernate không còn tự suy luận được.
+Ensure these layers share **one clear contract**. The more powerful custom SQL becomes, the more deliberately you must manage what Hibernate can no longer infer automatically.
 
-## 16. Các tình huống dễ mắc lỗi
+## 16. Error-Prone Scenarios
 
-### 16.1. SQL UPDATE thiếu một cột
+### 16.1. SQL UPDATE Missing a Column
 
-Entity có `name` và `price`, nhưng custom SQL chỉ cập nhật `name`. Khi người dùng đổi giá, dirty checking có thể lên lịch UPDATE và SQL vẫn chạy, nhưng database không nhận thay đổi `price`. Khi transaction kết thúc, response có thể hiển thị giá mới từ RAM, còn request sau đọc lại giá cũ.
+An entity has `name` and `price`, while custom SQL updates only `name`. When a user changes `price`, dirty checking schedules an UPDATE and the SQL runs, yet the database never receives the new `price`. Until the transaction ends, the response may show the new price from RAM, while the next request reads the old price.
 
-### 16.2. SQL DELETE thiếu version
+### 16.2. SQL DELETE Missing Version
 
-Entity có `@Version`, nhưng custom delete chỉ WHERE theo ID. Có thể bỏ qua kiểm tra concurrency hoặc không khớp số tham số Hibernate kỳ vọng. Phải bảo toàn logic version và kiểm tra row count.
+An entity has `@Version`, while custom delete filters only by ID. It may bypass concurrency checks or mismatch Hibernate's expected parameter count. Preserve version logic and verify row counts.
 
-### 16.3. Soft delete không lọc truy vấn
+### 16.3. Soft Delete Without Query Filtering
 
-`@SQLDelete` đổi DELETE thành UPDATE `deleted = true`, nhưng `findAll()` vẫn đọc cả hàng deleted nếu không có cơ chế lọc. Xóa mềm gồm cả **ghi và đọc**, không chỉ một annotation.
+`@SQLDelete` turns DELETE into `UPDATE deleted = true`, yet `findAll()` still reads deleted rows without filtering. Soft delete spans **both writes and reads**, not just one annotation.
 
-### 16.4. Soft delete cùng cascade không nhất quán
+### 16.4. Inconsistent Soft Delete with Cascades
 
-Xóa mềm entity cha nhưng cascade loại bỏ entity con khỏi database. Dữ liệu lịch sử thiếu quan hệ để khôi phục. Thiết kế vòng đời cho toàn aggregate trước khi cấu hình.
+Soft-deleting a parent entity while cascading physical deletion to child entities. Historical data loses child relations needed for restoration. Design lifecycle policies for the whole aggregate before configuring cascades.
 
-### 16.5. Gọi native SQL ngoài hạ tầng ORM
+### 16.5. Calling Native SQL Outside ORM Infrastructure
 
-Một stored procedure thay đổi hàng nhưng entity managed đã nạp không đổi. Trong cùng transaction, `em.find()` trả về object cũ. Cần refresh/clear hoặc tránh giữ object đã mất đồng bộ.
+A stored procedure updates rows, yet already-loaded managed entities do not change. In the same transaction, `em.find()` returns the old object. Refresh/clear or avoid holding stale objects.
 
-### 16.6. Sử dụng bulk delete qua repository
+### 16.6. Using Bulk Delete Through a Repository
 
-Một phương thức repository thực hiện bulk HQL/SQL DELETE và bỏ qua custom `@SQLDelete` của entity. Hệ thống âm thầm xóa vật lý dữ liệu thay vì xóa mềm. Cần quy định API cho các đường ghi và kiểm tra query thực tế.
+A repository method executes a bulk HQL/SQL DELETE and bypasses the entity's custom `@SQLDelete`. The system silently hard-deletes data instead of soft-deleting. Standardize write APIs and inspect actual queries.
 
-### 16.7. Ghi audit trong SQL nhưng không có thay đổi entity
+### 16.7. Writing Audit in SQL Without Entity Changes
 
-Custom `@SQLUpdate` thêm `updated_at = CURRENT_TIMESTAMP`, nhưng Hibernate không phát UPDATE nếu entity không dirty. Không nên gắn hành vi audit bắt buộc mỗi request vào một UPDATE chỉ xảy ra khi dữ liệu đổi.
+A custom `@SQLUpdate` adds `updated_at = CURRENT_TIMESTAMP`, yet Hibernate skips emitting UPDATE if the entity is not dirty. Do not attach mandatory per-request auditing to an UPDATE that only fires when data changes.
 
-### 16.8. Nhầm số hàng ảnh hưởng
+### 16.8. Misinterpreting Affected Row Counts
 
-SQL có câu điều kiện `WHERE deleted = false`, lần xóa thứ hai ảnh hưởng 0 hàng. Nếu ứng dụng coi “xóa lại” là idempotent success nhưng Hibernate expectation đòi 1 hàng, sẽ báo lỗi. Cần chọn rõ semantics thành công của nghiệp vụ.
+SQL includes `WHERE deleted = false`; a second delete affects 0 rows. If the application treats "re-deleting" as idempotent success while Hibernate's expectation demands 1 row, an exception occurs. Define clear business success semantics.
 
-## 17. Quy trình triển khai custom DML có kiểm soát
+## 17. Controlled Process for Implementing Custom DML
 
-Khi thực sự cần `@SQLInsert`, `@SQLUpdate` hoặc `@SQLDelete`, nên làm theo trình tự sau:
+When `@SQLInsert`, `@SQLUpdate`, or `@SQLDelete` is truly necessary, proceed in order:
 
-1. **Xác định nhu cầu không đáp ứng được bằng mapping mặc định.** Viết rõ database phải làm thêm điều gì và tại sao.
-2. **Xác định entity lifecycle.** Đây là một persist/update/remove entity hay thao tác bulk/command riêng?
-3. **Kiểm tra schema và constraints.** Tên bảng/cột, PK, version, FK, tenant, unique, generated columns.
-4. **Xác định SQL của đúng phiên bản Hibernate.** Đếm placeholder, thứ tự bind, kết quả trả về và cách lấy generated key.
-5. **Chọn cơ chế kiểm tra thành công.** Row count, returned value, version conflict hoặc expectation tương ứng.
-6. **Chọn chiến lược đồng bộ state.** Generated mapping, flush/refresh, clear, cache invalidation hoặc thiết kế service không dựa vào object cũ.
-7. **Kiểm tra cascade và callback.** Hành vi với entity cha/con và với đường ghi ngoài ORM.
-8. **Kiểm soát các đường đọc.** Với soft delete, bao gồm entity query, native SQL, report và admin restoration.
-9. **Kiểm tra concurrency và transaction.** Hai request xóa/cập nhật cùng lúc, row count 0, lock, rollback.
-10. **Quản lý migration/rollout.** SQL tĩnh trong annotation phải được cập nhật cùng schema database.
+1. **Identify the requirement unmet by default mapping.** Document what extra work the database must do and why.
+2. **Determine entity lifecycle.** Is this an entity persist/update/remove or a separate bulk/command operation?
+3. **Inspect schema and constraints.** Table/column names, PKs, versions, FKs, tenants, unique constraints, and generated columns.
+4. **Verify SQL for your exact Hibernate version.** Count placeholders, bind order, return values, and generated-key retrieval.
+5. **Choose success verification.** Row count, returned values, version conflicts, or corresponding expectations.
+6. **Choose a state synchronization strategy.** Generated mapping, flush/refresh, clear, cache invalidation, or avoiding stale-object usage in services.
+7. **Verify cascades and callbacks.** Behavior for parent/child entities and non-ORM write paths.
+8. **Control read paths.** For soft deletes, cover entity queries, native SQL, reports, and admin restoration.
+9. **Test concurrency and transactions.** Concurrent deletes/updates, 0 affected rows, locks, and rollbacks.
+10. **Manage migrations/rollouts.** Static SQL inside annotations must stay in sync with database schema changes.
 
-Một nguyên tắc tốt là **giữ SQL tùy chỉnh càng hẹp càng tốt**. Khi nhu cầu là một thao tác nghiệp vụ khác biệt, hãy cân nhắc tạo command/repository method riêng thay vì âm thầm thay SQL của mọi thao tác trên entity.
+A good rule of thumb is to **keep custom SQL as narrow as possible**. When a use case represents a distinct business action, consider a dedicated command/repository method instead of silently replacing SQL for all entity operations.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-### Bài tập 1 — Chẩn đoán soft delete thiếu điều kiện lọc
+### Exercise 1 — Diagnosing Soft Delete Missing Filter Conditions
 
-Một entity khai báo:
+An entity declares:
 
 ~~~java
 @SQLDelete(sql = "UPDATE notes SET deleted = true WHERE id = ?")
@@ -1004,29 +1004,29 @@ class Note {
 }
 ~~~
 
-Sau khi gọi `remove(note)`, người dùng vẫn nhìn thấy ghi chú qua một query khác. Hãy giải thích vì sao và đề xuất cơ chế lọc phù hợp với phiên bản Hibernate đang dùng. Trường hợp admin cần xem ghi chú đã xóa thì nên thiết kế thế nào?
+After calling `remove(note)`, users still see the note via another query. Explain why and propose a filtering mechanism appropriate for your Hibernate version. How should admin viewing of deleted notes be designed?
 
-### Bài tập 2 — Optimistic locking
+### Exercise 2 — Optimistic Locking
 
-Entity có `@Id Long id` và `@Version long version`. Một developer tự viết:
+An entity has `@Id Long id` and `@Version long version`. A developer writes:
 
 ~~~sql
 UPDATE items SET name = ? WHERE id = ?;
 ~~~
 
-Hãy nêu vấn đề về tham số, điều kiện version và row count. Vì sao không nên chỉ nhìn SQL chạy thành công để kết luận entity update đúng?
+Identify the problems regarding parameters, version conditions, and row counts. Why is observing that the SQL ran without error insufficient to conclude the entity updated properly?
 
-### Bài tập 3 — Database trigger và state trong RAM
+### Exercise 3 — Database Triggers and In-Memory State
 
-Trigger tự cập nhật `updated_at` khi hàng bị UPDATE. Sau khi đổi `name` và flush, entity vẫn có `updatedAt` cũ. Giải thích nguyên nhân và nêu hai cách đồng bộ giá trị đó.
+A trigger automatically updates `updated_at` when a row is updated. After changing `name` and flushing, the entity still holds the old `updatedAt`. Explain why and name two ways to synchronize that value.
 
-### Bài tập 4 — Cascade và xóa mềm
+### Exercise 4 — Cascades and Soft Delete
 
-`Order` dùng `@SQLDelete` để đổi DELETE thành UPDATE `deleted = true`. `OrderLine` được cấu hình cascade REMOVE nhưng không có soft delete. Khi xóa Order qua Hibernate, dữ liệu lịch sử có thể bị ảnh hưởng thế nào? Hãy đề xuất quy tắc lifecycle nhất quán cho cả aggregate.
+`Order` uses `@SQLDelete` to turn DELETE into `UPDATE deleted = true`. `OrderLine` has cascade REMOVE configured without soft delete. When deleting an Order via Hibernate, how could historical data be affected? Propose a consistent lifecycle rule for the whole aggregate.
 
-### Bài tập 5 — Bulk operation
+### Exercise 5 — Bulk Operations
 
-Một repository dùng:
+A repository executes:
 
 ~~~java
 entityManager.createQuery("""
@@ -1036,21 +1036,21 @@ entityManager.createQuery("""
     .executeUpdate();
 ~~~
 
-Có thể giả định câu này chạy `@SQLDelete` của `Note` hay không? Khi ứng dụng yêu cầu xóa mềm, cần sửa quy trình theo hướng nào?
+Can you assume this runs `Note`'s `@SQLDelete`? When the application requires soft delete, how should the workflow be fixed?
 
-### Bài tập 6 — Kiểm tra đa tenant
+### Exercise 6 — Multi-Tenant Checks
 
-Bảng `documents` có `id` và `tenant_id`. Một lệnh custom UPDATE chỉ có `WHERE id = ?`. Hãy nêu tình huống có thể sai và các lớp bảo vệ cần xem xét trước khi dùng production.
+A `documents` table has `id` and `tenant_id`. A custom UPDATE has only `WHERE id = ?`. Describe what can go wrong and what protection layers are needed before production use.
 
-### Định hướng trả lời
+### Answer Guidance
 
-- **Bài 1:** `@SQLDelete` chỉ thay thao tác ghi; cần filter/`@SQLRestriction` hoặc `@SoftDelete` phù hợp và thiết kế riêng đường đọc admin.
-- **Bài 2:** Custom DML phải phù hợp kỳ vọng bind ID/version của Hibernate, bảo toàn điều kiện version và xác minh số hàng ảnh hưởng.
-- **Bài 3:** Trigger chạy ở database không tự cập nhật managed object; dùng generated mapping thích hợp hoặc flush rồi refresh khi entity còn managed.
-- **Bài 4:** Parent soft-deleted có thể vẫn còn hàng vật lý, còn child bị xóa thật; phải quyết định rõ chính sách lịch sử và cascade cho cả hai.
-- **Bài 5:** Bulk delete không đi qua remove entity theo cách thông thường; cần một API xóa mềm rõ ràng hoặc Hibernate feature hỗ trợ phù hợp.
-- **Bài 6:** Điều kiện tenant phải được bảo vệ bằng mapping/transaction/query/row-level security và constraint phù hợp, không dựa vào filter SELECT tự đi vào SQL tĩnh.
+- **Exercise 1:** `@SQLDelete` only changes the write operation; pair with an appropriate filter/`@SQLRestriction` or `@SoftDelete`, and build a separate admin read path.
+- **Exercise 2:** Custom DML must match Hibernate's ID/version bind expectations, preserve the version check, and verify affected row counts.
+- **Exercise 3:** Database triggers do not automatically update managed objects; use an appropriate generated mapping or flush then refresh while the entity is still managed.
+- **Exercise 4:** The soft-deleted parent may retain its physical row while children are physically deleted; define clear history and cascade policies for both.
+- **Exercise 5:** Bulk delete does not go through standard entity removal; use an explicit soft-delete API or a supporting Hibernate feature.
+- **Exercise 6:** Tenant isolation must be enforced via mappings, transactions, queries, row-level security, and proper constraints rather than assuming SELECT filters inject themselves into static DML.
 
 ---
 
-**Ghi nhớ:** `@SQLInsert`, `@SQLUpdate` và `@SQLDelete` cho phép thay SQL của thao tác ghi trong vòng đời entity Hibernate. Chúng **không thay thế trách nhiệm bảo đảm tính đúng đắn** của ID, version, row count, cascade, callback, persistence context, cache, constraint và truy vấn sau đó. Hãy dùng chúng cho nhu cầu rõ ràng, xác minh hợp đồng bind theo phiên bản Hibernate, và chọn cơ chế đồng bộ state phù hợp với hành vi nghiệp vụ.
+**Takeaway:** `@SQLInsert`, `@SQLUpdate`, and `@SQLDelete` allow replacing write SQL within Hibernate's entity lifecycle. They **do not replace the responsibility to ensure correctness** across IDs, versions, row counts, cascades, callbacks, persistence contexts, caches, constraints, and subsequent queries. Use them for clear requirements, verify the bind contract for your Hibernate version, and choose a state-synchronization strategy matching business behavior.

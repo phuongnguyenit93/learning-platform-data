@@ -1,33 +1,33 @@
-# Decision-state và điều kiện kiểm tra bằng `if` trong Spring Web Flow
+# Decision-state and Conditional Checks with `if` in Spring Web Flow
 
-Trong một hành trình web nhiều bước, không phải quyết định điều hướng nào cũng đến từ nút bấm. Sau khi người dùng nhập thông tin giao hàng, ứng dụng có thể phải tự kiểm tra khu vực phục vụ; sau khi nhận hồ sơ, hệ thống có thể tự chọn giữa bước xét duyệt và màn hình yêu cầu bổ sung giấy tờ. **Spring Web Flow (SWF)** mô hình hóa kiểu rẽ nhánh đó bằng `decision-state`: một state điều khiển, đọc một điều kiện và tự chuyển sang state tiếp theo.
+In a multi-step web journey, not every navigation decision comes from a button click. After a user enters shipping information, the application may need to automatically check the service area; after receiving an application, the system may need to automatically choose between a review step and a screen requesting additional documents. **Spring Web Flow (SWF)** models this kind of branching using `decision-state`: a control state that reads a condition and automatically transitions to the next state.
 
-Chủ đề này thuộc chương **Rẽ nhánh và kết thúc**. Bài học sẽ giải thích cách viết `<decision-state>` với `<if>`, thời điểm điều kiện được đánh giá, cách kết hợp với form binding, validation, `action-state` và `end-state`, cũng như cách kiểm thử các nhánh đúng, sai và lỗi. Mục tiêu là thể hiện rõ logic điều hướng ngay trong định nghĩa flow khi tích hợp Spring Web Flow với Spring MVC.
+This topic belongs to the **Branching and Termination** chapter. This lesson explains how to write `<decision-state>` with `<if>`, when the condition is evaluated, how to combine it with form binding, validation, `action-state`, and `end-state`, as well as how to test true, false, and error branches. The goal is to express navigation logic clearly right inside the flow definition when integrating Spring Web Flow with Spring MVC.
 
-## 1. `decision-state` giải quyết vấn đề gì?
+## 1. What Problem Does `decision-state` Solve?
 
-Hãy xét luồng đặt hàng:
+Consider an order placement flow:
 
-1. Người mua nhập địa chỉ và chọn hình thức giao hàng.
-2. Hệ thống kiểm tra địa chỉ có nằm trong khu vực phục vụ không.
-3. Nếu hợp lệ, hệ thống kiểm tra tổng tiền tối thiểu; nếu không, hiển thị hướng dẫn sửa địa chỉ.
-4. Nếu cả hai điều kiện đạt, người mua được xem lại và xác nhận đơn hàng.
+1. The buyer enters an address and selects a shipping method.
+2. The system checks whether the address is within the service area.
+3. If valid, the system checks the minimum total amount; if not, it displays instructions to fix the address.
+4. If both conditions pass, the buyer reviews and confirms the order.
 
-Trong controller truyền thống, những quy tắc trên dễ bị phân tán qua nhiều nhánh `if/else` và nhiều URL. Với Spring Web Flow, **điều hướng** được biểu diễn bằng state và transition, còn **quy tắc nghiệp vụ** có thể được đặt trong service hoặc model riêng.
+In a traditional controller, these rules easily get scattered across multiple `if/else` branches and multiple URLs. With Spring Web Flow, **navigation** is represented by states and transitions, while **business rules** can be placed in a separate service or model.
 
-| Khái niệm | Trách nhiệm | Có chờ người dùng tương tác? |
+| Concept | Responsibility | Waits for user interaction? |
 |---|---|---|
-| `view-state` | Hiển thị giao diện, nhận sự kiện từ form/nút bấm, binding và validation | Có |
-| `action-state` | Thực thi action/service và chuyển tiếp theo kết quả action | Không |
-| `decision-state` | Đánh giá điều kiện Boolean để chọn state đích | Không |
-| `subflow-state` | Gọi luồng con, chờ luồng con kết thúc và trả outcome | Có thể, thông qua luồng con |
-| `end-state` | Kết thúc flow và có thể trả outcome cho flow cha | Không |
+| `view-state` | Renders the UI, receives events from forms/buttons, handles binding and validation | Yes |
+| `action-state` | Executes an action/service and transitions based on the action result | No |
+| `decision-state` | Evaluates a Boolean condition to select the target state | No |
+| `subflow-state` | Calls a subflow, waits for the subflow to finish, and returns an outcome | Possibly, via the subflow |
+| `end-state` | Terminates the flow and can return an outcome to the parent flow | No |
 
-**Đặc điểm cốt lõi:** `decision-state` không render một trang nhập liệu. Khi flow đi vào state này, SWF đánh giá biểu thức điều kiện rồi **chuyển tiếp ngay** theo nhánh tương ứng.
+**Core characteristic:** `decision-state` does not render an input page. When the flow enters this state, SWF evaluates the conditional expression and **transitions immediately** along the corresponding branch.
 
-## 2. Cú pháp `<decision-state>` và `<if>`
+## 2. Syntax of `<decision-state>` and `<if>`
 
-Ví dụ tối giản:
+Minimal example:
 
 ```xml
 <decision-state id="checkEligibility">
@@ -37,23 +37,23 @@ Ví dụ tối giản:
 </decision-state>
 ```
 
-Trong ví dụ, `eligibilityService` là Spring bean do ứng dụng cung cấp, `application` là đối tượng đã được lưu trong `flowScope`, còn `reviewApplication` và `notEligible` là ID của các state khác trong cùng flow.
+In this example, `eligibilityService` is a Spring bean provided by the application, `application` is an object already stored in `flowScope`, and `reviewApplication` and `notEligible` are IDs of other states in the same flow.
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 |---|---|
-| `<decision-state id="checkEligibility">` | Khai báo state quyết định có ID `checkEligibility` |
-| `<if .../>` | Khai báo phép kiểm tra điều kiện để điều hướng |
-| `test="..."` | Biểu thức trả về giá trị Boolean |
-| `then="reviewApplication"` | State đích khi điều kiện đúng |
-| `else="notEligible"` | State đích khi điều kiện sai |
+| `<decision-state id="checkEligibility">` | Declares a decision state with ID `checkEligibility` |
+| `<if .../>` | Declares a conditional check for navigation |
+| `test="..."` | An expression that returns a Boolean value |
+| `then="reviewApplication"` | Target state when the condition is true |
+| `else="notEligible"` | Target state when the condition is false |
 
-Đọc thành câu: *Khi đến `checkEligibility`, nếu `eligibilityService.isEligible(...)` đúng thì chuyển tới `reviewApplication`, ngược lại tới `notEligible`.*
+Read as a sentence: *Upon reaching `checkEligibility`, if `eligibilityService.isEligible(...)` is true, transition to `reviewApplication`; otherwise, go to `notEligible`.*
 
-### 2.1. Khi nào điều kiện được đánh giá?
+### 2.1. When Is the Condition Evaluated?
 
-Điều kiện trong `test` được đánh giá **khi flow đi vào `decision-state`**. Nó không được tự động đánh giá lại liên tục trong lúc người dùng đang xem một `view-state` trước đó.
+The condition in `test` is evaluated **when the flow enters `decision-state`**. It is not continuously re-evaluated automatically while the user is viewing a preceding `view-state`.
 
-Một chuỗi xử lý điển hình:
+A typical processing sequence:
 
 ```mermaid
 flowchart LR
@@ -62,54 +62,54 @@ flowchart LR
     B -->|"test = false"| D["view-state: notEligible"]
 ```
 
-Nút `next` phát sinh **event ID** để rời khỏi `editApplication`; `checkEligibility` sau đó dựa trên **Boolean** để chọn nhánh. Hai cơ chế này có thể nối tiếp nhau nhưng không phải là một.
+The `next` button triggers an **event ID** to leave `editApplication`; `checkEligibility` then relies on a **Boolean** to choose the branch. These two mechanisms can follow one another, but they are not the same thing.
 
-### 2.2. Viết biểu thức `test`
+### 2.2. Writing `test` Expressions
 
-Trong cấu hình SWF sử dụng SpEL, điều kiện có thể so sánh thuộc tính của model hoặc gọi phương thức chỉ đọc trên Spring bean:
+In an SWF configuration using SpEL, a condition can compare model properties or invoke a read-only method on a Spring bean:
 
 ```xml
-<!-- So sánh giá trị chuỗi -->
+<!-- Compare a string value -->
 <if test="flowScope.application.type == 'BUSINESS'"
     then="companyDetails" else="personalDetails" />
 
-<!-- So sánh số, dùng toán tử dạng từ để dễ đọc trong XML -->
+<!-- Compare numbers, using word operators for readability in XML -->
 <if test="flowScope.cart.totalAmount ge 100000"
     then="reviewOrder" else="belowMinimum" />
 
-<!-- Gọi quy tắc nghiệp vụ của service -->
+<!-- Call a service business rule -->
 <if test="permissionService.canProceed(flowScope.application)"
     then="reviewApplication" else="accessDenied" />
 ```
 
-Ba đoạn trên là **các ví dụ độc lập**, không phải ba thẻ `<if>` để dán vào cùng một decision-state. Các tên `application`, `cart`, `permissionService` và những state đích là các thành phần mẫu do ứng dụng định nghĩa.
+The three snippets above are **independent examples**, not three `<if>` tags to paste into the same decision-state. Names like `application`, `cart`, `permissionService`, and the target states are sample components defined by the application.
 
-Các toán tử thường gặp trong biểu thức SpEL:
+Common operators in SpEL expressions:
 
-| Nhu cầu | Ví dụ |
+| Need | Example |
 |---|---|
-| Bằng / khác | `flowScope.user.role == 'ADMIN'`, `flowScope.user.status != 'LOCKED'` |
-| Lớn hơn, nhỏ hơn | `flowScope.cart.itemCount gt 0`, `flowScope.cart.itemCount le 10` |
-| Kết hợp điều kiện | `flowScope.person.age ge 18 and flowScope.person.verified == true` |
-| Một trong nhiều điều kiện | `flowScope.order.channel == 'WEB' or flowScope.order.channel == 'MOBILE'` |
-| Kiểm tra `null` | `flowScope.application != null` |
-| Gọi hàm trả Boolean | `approvalService.isAllowed(flowScope.application)` |
+| Equal / not equal | `flowScope.user.role == 'ADMIN'`, `flowScope.user.status != 'LOCKED'` |
+| Greater than, less than | `flowScope.cart.itemCount gt 0`, `flowScope.cart.itemCount le 10` |
+| Combining conditions | `flowScope.person.age ge 18 and flowScope.person.verified == true` |
+| One of several conditions | `flowScope.order.channel == 'WEB' or flowScope.order.channel == 'MOBILE'` |
+| Checking for `null` | `flowScope.application != null` |
+| Calling a method returning Boolean | `approvalService.isAllowed(flowScope.application)` |
 
-Trong thuộc tính XML, ký tự `<` phải escape thành `&lt;`; dấu `&` trong `&&` cũng phải escape. Để giảm lỗi cú pháp, có thể dùng `lt`, `le`, `gt`, `ge`, `and` và `or`.
+In XML attributes, the `<` character must be escaped as `&lt;`; the `&` in `&&` must also be escaped. To reduce syntax errors, you can use `lt`, `le`, `gt`, `ge`, `and`, and `or`.
 
 ```xml
-<!-- Viết đúng cú pháp XML khi cần dấu nhỏ hơn -->
+<!-- Valid XML syntax when a less-than sign is needed -->
 <if test="flowScope.customer.age &lt; 18"
     then="underAge" else="adult" />
 ```
 
-Giá trị của `test` phải là Boolean hoặc biểu thức có thể được bộ đánh giá biểu thức chuyển hợp lệ thành Boolean. Biểu thức sai tên biến, null không được xử lý, hoặc lỗi khi gọi service có thể làm flow phát sinh exception. **Nhánh `else` không phải nơi tự động bắt exception**.
+The value of `test` must be a Boolean or an expression that the expression evaluator can validly convert to a Boolean. An expression with a wrong variable name, an unhandled null, or an error when calling a service can cause the flow to throw an exception. **The `else` branch is not a place that automatically catches exceptions**.
 
-### 2.3. Bảo vệ trước dữ liệu `null`
+### 2.3. Guarding Against `null` Data
 
-Ví dụ `flowScope.application.customer.age ge 18` giả định `application` và `customer` luôn tồn tại. Nếu một giá trị trung gian là `null`, truy cập thuộc tính tiếp theo có thể lỗi.
+An example like `flowScope.application.customer.age ge 18` assumes `application` and `customer` always exist. If an intermediate value is `null`, accessing the next property can fail.
 
-Có thể kiểm tra điều kiện theo thứ tự:
+You can check conditions in order:
 
 ```xml
 <decision-state id="checkAdult">
@@ -121,27 +121,27 @@ Có thể kiểm tra điều kiện theo thứ tự:
 </decision-state>
 ```
 
-Ngoài kiểm tra trong `test`, cần bảo đảm model đã được khởi tạo và form được validation từ bước trước. Guard như trên giúp xử lý dữ liệu thiếu theo nhánh dự kiến; nó không thay thế validation của biểu mẫu.
+In addition to checking inside `test`, ensure the model has been initialized and the form has been validated in the previous step. A guard like the one above helps route missing data along an expected branch; it does not replace form validation.
 
-## 3. Ví dụ hoàn chỉnh: rẽ nhánh trong checkout
+## 3. Complete Example: Branching in Checkout
 
-Giả sử ứng dụng có lớp `com.example.checkout.CheckoutDraft` với hai thuộc tính `shippingCountry` (chuỗi mã quốc gia) và `totalAmount` (`BigDecimal`). Quy tắc demo:
+Suppose the application has a class `com.example.checkout.CheckoutDraft` with two properties: `shippingCountry` (a country code string) and `totalAmount` (`BigDecimal`). Demo rules:
 
-- Chỉ hỗ trợ giao hàng tại Việt Nam: `shippingCountry == 'VN'`.
-- Đơn hàng phải có tổng tiền ít nhất 100.000 VND.
-- Người mua xem lại thông tin trước khi xác nhận.
-- Khi service đặt hàng báo thành công, flow kết thúc; khi thất bại, cho phép xem lỗi và quay lại.
+- Only supports shipping within Vietnam: `shippingCountry == 'VN'`.
+- The order must have a total amount of at least 100,000 VND.
+- The buyer reviews the information before confirming.
+- When the order placement service reports success, the flow ends; when it fails, allow viewing the error and going back.
 
-Sơ đồ toàn bộ nhánh:
+Diagram of all branches:
 
 ```mermaid
 flowchart TD
     A["editCheckout (view)"] -->|"next: binding + validation"| B{"checkCountry"}
     A -->|"cancel"| X(["cancelled (end)"])
     B -->|"VN"| C{"checkMinimum"}
-    B -->|"khác VN"| D["unsupportedCountry (view)"]
-    C -->|"đủ 100.000 VND"| E["reviewCheckout (view)"]
-    C -->|"chưa đủ"| F["belowMinimum (view)"]
+    B -->|"other than VN"| D["unsupportedCountry (view)"]
+    C -->|"at least 100,000 VND"| E["reviewCheckout (view)"]
+    C -->|"below minimum"| F["belowMinimum (view)"]
     D -->|"edit"| A
     F -->|"edit"| A
     E -->|"back"| A
@@ -151,7 +151,7 @@ flowchart TD
     I -->|"back"| E
 ```
 
-Định nghĩa flow XML minh họa:
+Illustrative XML flow definition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -159,7 +159,7 @@ flowchart TD
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           http://www.springframework.org/schema/webflow/spring-webflow-2.0.xsd">
 
-    <!-- Khởi tạo một model cho flow, dùng lại qua nhiều màn hình. -->
+    <!-- Initialize a model for the flow, reused across multiple screens. -->
     <var name="checkout" class="com.example.checkout.CheckoutDraft" />
 
     <view-state id="editCheckout"
@@ -170,14 +170,14 @@ flowchart TD
         <transition on="cancel" to="cancelled" bind="false" />
     </view-state>
 
-    <!-- Quyết định thứ nhất: có hỗ trợ quốc gia giao hàng không? -->
+    <!-- First decision: is the shipping country supported? -->
     <decision-state id="checkCountry">
         <if test="flowScope.checkout.shippingCountry == 'VN'"
             then="checkMinimum"
             else="unsupportedCountry" />
     </decision-state>
 
-    <!-- Quyết định thứ hai: tổng tiền đã đạt mức tối thiểu? -->
+    <!-- Second decision: has the total amount reached the minimum? -->
     <decision-state id="checkMinimum">
         <if test="flowScope.checkout.totalAmount ge 100000"
             then="reviewCheckout"
@@ -201,7 +201,7 @@ flowchart TD
         <transition on="confirm" to="placeOrder" />
     </view-state>
 
-    <!-- Action trả về outcome success hoặc failure. -->
+    <!-- Action returns outcome success or failure. -->
     <action-state id="placeOrder">
         <evaluate expression="checkoutService.placeOrder(flowScope.checkout)" />
         <transition on="success" to="completed" />
@@ -217,57 +217,57 @@ flowchart TD
 </flow>
 ```
 
-Đây là flow minh họa để thực hành, cần các view template, model, validator, Spring bean và cấu hình tích hợp MVC/Web Flow tương ứng để chạy trong ứng dụng thực tế. `checkoutService.placeOrder(...)` phải trả về outcome tương thích với các transition (chẳng hạn chuỗi `success` hoặc `failure`). Exception phát sinh từ service cần được xử lý riêng, không tự động biến thành `failure`.
+This is an illustrative flow for practice; it requires the corresponding view templates, model, validator, Spring beans, and MVC/Web Flow integration configuration to run in a real application. `checkoutService.placeOrder(...)` must return an outcome compatible with the transitions (such as the string `success` or `failure`). Exceptions thrown by the service must be handled separately and do not automatically turn into `failure`.
 
-### 3.1. Điểm nối giữa form và decision-state
+### 3.1. Connection Point Between Form and decision-state
 
-Giao diện `checkout/edit` có thể gửi event bằng nút submit:
+The `checkout/edit` view can send an event via a submit button:
 
 ```jsp
 <form:form method="post"
            action="${flowExecutionUrl}"
            modelAttribute="checkout">
-    <label for="shippingCountry">Quốc gia nhận hàng</label>
+    <label for="shippingCountry">Shipping country</label>
     <form:input path="shippingCountry" id="shippingCountry" />
     <form:errors path="shippingCountry" />
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form:form>
 ```
 
-Request gửi `_eventId_next` là tín hiệu kích hoạt transition `on="next"`. Nếu binding/validation thành công, SWF chuyển vào `checkCountry` và đánh giá điều kiện. Nếu dữ liệu form không hợp lệ, bước chuyển có thể bị chặn để render lại view cùng lỗi validation, trước khi đến decision-state.
+A request sending `_eventId_next` is the signal that triggers the `on="next"` transition. If binding/validation succeeds, SWF transitions into `checkCountry` and evaluates the condition. If the form data is invalid, the transition can be blocked to re-render the view with validation errors before reaching the decision-state.
 
-Lưu ý `totalAmount` không nên được chấp nhận trực tiếp từ một trường giá tiền tự do do người dùng gửi rồi dùng ngay để xác nhận đơn. Trong ứng dụng thật, hãy tính hoặc xác minh tổng tiền ở phía server; minh họa này giả định model đã chứa số tiền hợp lệ.
+Note that `totalAmount` should not be accepted directly from an arbitrary price input field submitted by the user and immediately used to confirm an order. In a real application, calculate or verify the total amount on the server side; this illustration assumes the model already holds a valid amount.
 
-### 3.2. Tại sao dùng hai decision-state?
+### 3.2. Why Use Two decision-states?
 
-Hai quy tắc có ưu tiên rõ ràng: **kiểm tra quốc gia trước, rồi mới kiểm tra tổng tiền**. Việc dùng `checkCountry` và `checkMinimum` cho phép:
+The two rules have a clear priority: **check the country first, then check the total amount**. Using `checkCountry` and `checkMinimum` lets you:
 
-1. Đọc sơ đồ flow là thấy thứ tự xử lý.
-2. Có state ID ổn định để log, kiểm thử và tìm nguyên nhân rẽ sai nhánh.
-3. Tái cấu trúc hoặc thay thế từng quy tắc mà không sửa màn hình nhập liệu.
-4. Tránh một biểu thức Boolean rất dài khó đọc và khó xác định điều kiện nào bị sai.
+1. See the processing order just by reading the flow diagram.
+2. Have stable state IDs for logging, testing, and diagnosing why a wrong branch was taken.
+3. Refactor or replace each rule without modifying the input screen.
+4. Avoid a very long Boolean expression that is hard to read and makes it difficult to identify which condition failed.
 
-Với một quy tắc đơn giản, một `decision-state` và một `<if>` thường đã đủ. Với nhiều nhánh độc lập, có thể nối nhiều decision-state theo thứ tự hoặc chuyển việc tính **kết quả nghiệp vụ nhiều trạng thái** sang `action-state`.
+For a simple rule, a single `decision-state` and a single `<if>` are usually enough. For multiple independent branches, you can chain multiple decision-states sequentially or move the calculation of a **multi-state business outcome** into an `action-state`.
 
-## 4. Dữ liệu nào được dùng để rẽ nhánh?
+## 4. What Data Is Used for Branching?
 
-Biểu thức `test` được đánh giá trong ngữ cảnh của flow. Một số nguồn dữ liệu thường gặp:
+The `test` expression is evaluated in the context of the flow. Some common data sources:
 
-| Nguồn | Cách dùng điển hình | Lưu ý |
+| Source | Typical Usage | Notes |
 |---|---|---|
-| `flowScope` | Đọc model đã được tích lũy qua nhiều bước | Phù hợp cho trạng thái wizard; dữ liệu phải được khởi tạo |
-| `viewScope` | Đọc dữ liệu chỉ thuộc một view-state | Không dựa vào viewScope cũ sau khi rời view |
-| `requestParameters` | Đọc tham số request hiện tại | Do client kiểm soát, cần kiểm tra trước |
-| Spring bean/service | `eligibilityService.isEligible(...)` | Nên là phép kiểm tra rõ ràng, ít tác dụng phụ |
-| Kết quả action lưu trong scope | Đọc flag/result được action tính trước | Hữu ích khi kiểm tra phức tạp hoặc gọi hệ thống ngoài |
+| `flowScope` | Reads the model accumulated across multiple steps | Suitable for wizard state; data must be initialized |
+| `viewScope` | Reads data belonging only to a single view-state | Do not rely on old `viewScope` data after leaving the view |
+| `requestParameters` | Reads current request parameters | Client-controlled; must be validated first |
+| Spring bean/service | `eligibilityService.isEligible(...)` | Should be a clear check with minimal side effects |
+| Action result stored in scope | Reads a flag/result precomputed by an action | Useful for complex checks or external system calls |
 
-Một thiết kế tốt là **form nhập → binding/validation → kiểm tra bằng decision-state → chuyển tới view/action/end-state phù hợp**. Thông tin nhạy cảm và các quyết định như cấp quyền, duyệt giao dịch vẫn phải được xác minh ở tầng nghiệp vụ trước khi thực hiện tác động thật.
+A good design is **input form → binding/validation → check via decision-state → transition to the appropriate view/action/end-state**. Sensitive information and decisions such as granting permissions or approving transactions must still be verified at the business layer before performing actual side effects.
 
-### 4.1. Dùng kết quả tính sẵn thay vì gọi service liên tục
+### 4.1. Using Precomputed Results Instead of Calling Services Repeatedly
 
-Không phải điều kiện nào cũng nên thực thi trực tiếp trong `test`. Ví dụ, quy trình xét duyệt phụ thuộc nhiều dịch vụ ngoài hoặc phải ghi nhận lý do từ chối có thể được tách ra:
+Not every condition should be executed directly inside `test`. For example, a review process that depends on multiple external services or needs to record a rejection reason can be separated out:
 
 ```xml
 <action-state id="evaluateApplication">
@@ -283,7 +283,7 @@ Không phải điều kiện nào cũng nên thực thi trực tiếp trong `tes
 </decision-state>
 ```
 
-Trong đoạn XML, `approvalEvaluationAction` là action bean đã đăng ký với Spring và có phương thức `execute(RequestContext)` trả về một `Event`. Có thể triển khai phần cốt lõi của phương thức như sau:
+In this XML snippet, `approvalEvaluationAction` is an action bean registered with Spring that has an `execute(RequestContext)` method returning an `Event`. The core of the method can be implemented as follows:
 
 ```java
 @Override
@@ -300,32 +300,32 @@ public Event execute(RequestContext context) {
 }
 ```
 
-Khi action trả `success`, transition mới đi tới `routeApproval`. Quy tắc then/else tiếp tục dựa trên Boolean `approvalResult.approved` đã tính. Nếu service không khả dụng, action chuyển sang `evaluationFailed` qua outcome `error`. Các kiểu `Application`, `ApprovalResult`, `ApprovalServiceUnavailableException` và bean `approvalEvaluationAction` là thành phần nghiệp vụ minh họa, cần được định nghĩa và cấu hình bởi ứng dụng; exception không được bắt sẽ tiếp tục đi theo cơ chế xử lý lỗi của SWF.
+When the action returns `success`, the transition proceeds to `routeApproval`. The then/else rule continues based on the computed Boolean `approvalResult.approved`. If the service is unavailable, the action transitions to `evaluationFailed` via the `error` outcome. The types `Application`, `ApprovalResult`, `ApprovalServiceUnavailableException`, and the bean `approvalEvaluationAction` are illustrative business components that must be defined and configured by the application; uncaught exceptions continue through SWF's error-handling mechanism.
 
-### 4.2. Kiểm tra quyền truy cập và dữ liệu tin cậy
+### 4.2. Checking Access Permissions and Trusted Data
 
-Một URL hay tham số `_eventId` có thể được client tự gửi. Các kiểm tra quan trọng phải nằm ở server và được thực hiện tại thời điểm hành động nghiệp vụ. Ví dụ, `permissionService.canProceed(...)` dùng để chọn view có thể giúp giao diện rõ ràng hơn, nhưng `placeOrder` hoặc `approveApplication` vẫn cần xác minh người dùng, đối tượng và quyền truy cập trước khi ghi dữ liệu.
+A URL or `_eventId` parameter can be forged by the client. Critical checks must reside on the server and be performed at the time of the business action. For example, using `permissionService.canProceed(...)` to choose a view can make the UI clearer, but `placeOrder` or `approveApplication` still needs to verify the user, target object, and permissions before writing data.
 
-Đặc biệt, không dùng một field client nhập như `isAdmin=true` làm điều kiện phân quyền. Hãy lấy vai trò, quyền và trạng thái hồ sơ từ nguồn tin cậy ở phía server.
+In particular, never use a client-submitted field like `isAdmin=true` as an authorization condition. Retrieve roles, permissions, and record status from a trusted server-side source.
 
-## 5. `decision-state`, `action-state` và event khác nhau ở đâu?
+## 5. How Do `decision-state`, `action-state`, and Events Differ?
 
-Nhìn bề ngoài, cả ba đều có thể đưa flow tới state kế tiếp. Tuy nhiên, tín hiệu điều hướng không giống nhau:
+On the surface, all three can advance the flow to the next state. However, the navigation signals are not the same:
 
-| Trường hợp | Cơ chế chọn nhánh | Ví dụ |
+| Situation | Branch Selection Mechanism | Example |
 |---|---|---|
-| Người dùng nhấn nút trong `view-state` | Transition khớp **event ID** | `on="next"`, `on="cancel"` |
-| Flow đi vào `decision-state` | Đánh giá **Boolean** trong `<if test="...">` | `then="approved"`, `else="rejected"` |
-| `action-state` gọi Java action | Kết quả action được ánh xạ thành **outcome event** | `on="success"`, `on="failure"` |
-| Flow con kết thúc | ID của `end-state` trong flow con trở thành outcome cho flow cha | `on="verified"`, `on="cancelled"` |
+| User clicks a button in a `view-state` | Transition matches **event ID** | `on="next"`, `on="cancel"` |
+| Flow enters a `decision-state` | Evaluates a **Boolean** in `<if test="...">` | `then="approved"`, `else="rejected"` |
+| `action-state` invokes a Java action | Action result is mapped to an **outcome event** | `on="success"`, `on="failure"` |
+| Subflow finishes | The `end-state` ID in the subflow becomes the outcome for the parent flow | `on="verified"`, `on="cancelled"` |
 
-**Khi chọn state:** dùng `decision-state` cho câu hỏi đúng/sai không cần hiển thị màn hình; dùng `action-state` khi phải thực thi nghiệp vụ và rẽ theo kết quả; dùng `view-state` khi cần người dùng nhập hoặc xác nhận thông tin.
+**When choosing a state:** use `decision-state` for a true/false check that does not require displaying a screen; use `action-state` when business logic must execute and branch on the result; use `view-state` when the user needs to enter or confirm information.
 
-Đừng cố tạo event ID `true`/`false` chỉ để thay thế một `decision-state`. Ngược lại, đừng nhét lệnh cập nhật cơ sở dữ liệu vào biểu thức `test`: khi flow được thực thi lại hoặc có request lặp, phép kiểm tra có tác dụng phụ sẽ khó kiểm soát.
+Do not try to invent `true`/`false` event IDs just to replace a `decision-state`. Conversely, do not stuff database update statements into a `test` expression: when the flow is re-executed or receives duplicate requests, a check with side effects becomes hard to control.
 
-## 6. Rẽ nhánh và kết thúc flow
+## 6. Branching and Ending a Flow
 
-Decision-state tự nó **không kết thúc flow**. Nó chỉ đưa điều khiển tới state đích. Nếu nhánh phải dừng quy trình, hãy trỏ tới `end-state`:
+A decision-state by itself **does not end a flow**. It only passes control to the target state. If a branch must stop the workflow, point it to an `end-state`:
 
 ```xml
 <decision-state id="checkApplicationState">
@@ -337,10 +337,10 @@ Decision-state tự nó **không kết thúc flow**. Nó chỉ đưa điều khi
 <end-state id="cancelled" />
 ```
 
-Khi đi vào `end-state`, flow execution kết thúc và dữ liệu trong các scope gắn với flow không còn được dùng như trạng thái của một luồng đang chạy. Nếu flow là **subflow**, ID của `end-state` còn có ý nghĩa như outcome để flow cha chọn transition:
+Upon entering `end-state`, the flow execution ends, and data in scopes tied to the flow is no longer used as the state of a running flow. If the flow is a **subflow**, the `end-state` ID also serves as the outcome for the parent flow to select a transition:
 
 ```xml
-<!-- Định nghĩa trong flow cha -->
+<!-- Defined in the parent flow -->
 <subflow-state id="verifyAddress" subflow="addressVerification">
     <transition on="verified" to="reviewOrder" />
     <transition on="rejected" to="editAddress" />
@@ -348,24 +348,24 @@ Khi đi vào `end-state`, flow execution kết thúc và dữ liệu trong các 
 ```
 
 ```xml
-<!-- Các state kết thúc trong flow con -->
+<!-- End states in the subflow -->
 <end-state id="verified" />
 <end-state id="rejected" />
 ```
 
-Việc thiết lập `end-state` đúng chỗ giúp hạn chế flow lơ lửng. Tuy nhiên, **không nên kết thúc ngay tại mọi nhánh từ chối**. Nếu người dùng có thể chỉnh sửa hồ sơ, nên đưa tới một `view-state` hiển thị lý do và có transition quay lại; chỉ dùng end-state cho trường hợp thực sự kết thúc.
+Placing `end-state` appropriately helps prevent dangling flows. However, **you should not end immediately on every rejection branch**. If the user can edit the application, route them to a `view-state` that displays the reason and has a transition to go back; reserve `end-state` for cases that genuinely terminate.
 
-## 7. Xử lý lỗi, vòng lặp và tính nhất quán
+## 7. Error Handling, Loops, and Consistency
 
-### 7.1. Điều kiện trả về `false` khác lỗi thực thi
+### 7.1. A Condition Returning `false` vs. an Execution Error
 
-`false` là kết quả kiểm tra hợp lệ: `then` không được chọn, hệ thống đi theo `else`. Nhưng nếu biểu thức `test` lỗi vì thuộc tính sai, model `null`, hoặc service ném exception thì đó là **lỗi xử lý**. Không nên xem lỗi đó như một kết quả từ chối nghiệp vụ.
+`false` is a valid check result: `then` is not selected, and the system follows `else`. However, if the `test` expression fails due to a wrong property name, a `null` model, or an exception thrown by a service, that is a **processing error**. You should not treat that error as a business rejection result.
 
-Cách triển khai an toàn là kiểm tra dữ liệu đầu vào, tách lời gọi phức tạp sang action/service, và thiết lập cơ chế exception handling phù hợp với ứng dụng. Nếu flow cần hiển thị thông báo, hãy chuẩn hóa mã lỗi nghiệp vụ trong scope rồi điều hướng tới view có thể phục hồi.
+A safe implementation validates input data, extracts complex calls into an action/service, and configures exception handling appropriate for the application. If the flow needs to display a message, standardize the business error code in a scope and navigate to a recoverable view.
 
-### 7.2. Tránh vòng lặp tự động
+### 7.2. Avoiding Automatic Loops
 
-Ví dụ có lỗi thiết kế:
+Example of a design flaw:
 
 ```xml
 <decision-state id="checkStock">
@@ -375,58 +375,58 @@ Ví dụ có lỗi thiết kế:
 </decision-state>
 ```
 
-Nếu `inStock` luôn là `false`, state này chuyển về chính nó liên tục, không đợi người dùng thay đổi dữ liệu. Sửa bằng cách đưa nhánh thất bại tới `view-state` cho phép chọn sản phẩm khác hoặc `end-state` nếu hành trình phải dừng.
+If `inStock` is always `false`, this state transitions back to itself continuously without waiting for the user to change the data. Fix this by routing the failure branch to a `view-state` that allows choosing another product, or to an `end-state` if the journey must stop.
 
-### 7.3. Dữ liệu thay đổi giữa lúc kiểm tra và xác nhận
+### 7.3. Data Changing Between Check and Confirmation
 
-Một quyết định như `stockService.isAvailable(...)` chỉ đúng tại thời điểm đánh giá. Hàng tồn kho, quyền người dùng và số dư có thể thay đổi trước khi người dùng bấm xác nhận.
+A decision such as `stockService.isAvailable(...)` is only accurate at the time of evaluation. Inventory, user permissions, and account balances can change before the user clicks confirm.
 
-Vì vậy:
+Therefore:
 
-- `decision-state` giúp điều hướng dựa trên trạng thái hiện tại.
-- Tầng service phải **kiểm tra lại điều kiện quan trọng** khi đặt hàng, thanh toán hoặc phê duyệt.
-- Các thao tác ghi cần có cơ chế chống gửi trùng hoặc tính lặp an toàn (idempotency) khi phù hợp.
-- Không lưu đối tượng kết nối, transaction đang mở hoặc dữ liệu session không cần thiết trong `flowScope`.
+- `decision-state` helps navigate based on the current state.
+- The service layer must **re-verify critical conditions** when placing an order, processing a payment, or approving.
+- Write operations should have duplicate-submission protection or safe repeatability (idempotency) where appropriate.
+- Do not store connection objects, open transactions, or unnecessary session data in `flowScope`.
 
-### 7.4. Quay lại, refresh và nhiều tab
+### 7.4. Back, Refresh, and Multiple Tabs
 
-Flow thường giữ dữ liệu của wizard trong execution/session theo cấu hình repository của SWF. Khi người dùng quay lại rồi tiếp tục, biểu thức quyết định được đánh giá theo dữ liệu hiện có ở lần đi vào state đó. Hãy thử các trường hợp submit lại form, refresh trang, mở cùng hành trình ở nhiều tab và sử dụng flow execution URL đã cũ; một số trường hợp có thể cần thông báo khôi phục hoặc khởi động lại flow thay vì điều hướng bình thường.
+A flow typically keeps wizard data in execution/session storage according to SWF's repository configuration. When the user goes back and then continues, the decision expression is evaluated using the data present at the moment that state is entered. Test cases such as form resubmission, page refresh, opening the same journey in multiple tabs, and using a stale flow execution URL; some cases may require a recovery notice or restarting the flow instead of normal navigation.
 
-## 8. Kiểm thử các nhánh bằng bảng quyết định
+## 8. Testing Branches with a Decision Table
 
-Một bảng case nhỏ giúp tránh sót nhánh và giúp xác minh cả binding/validation trước khi vào decision-state:
+A small test-case table helps avoid missed branches and helps verify both binding/validation before entering the decision-state:
 
-| Tình huống | Dữ liệu đầu vào | State mong đợi | Điều cần xác minh |
+| Scenario | Input Data | Expected State | What to Verify |
 |---|---|---|---|
-| Quốc gia được hỗ trợ, đủ tiền | `VN`, `150000` | `reviewCheckout` | Đi qua cả `checkCountry` và `checkMinimum` |
-| Quốc gia không được hỗ trợ | `US`, `150000` | `unsupportedCountry` | Không đi tới `checkMinimum` |
-| Quốc gia hợp lệ, tiền thấp | `VN`, `50000` | `belowMinimum` | Nhánh sai của `checkMinimum` |
-| Thiếu quốc gia | Chuỗi rỗng | `editCheckout` nếu form validator chặn | Có lỗi validation, chưa vào decision-state |
-| Thiếu số tiền | `VN`, `totalAmount=null` | Màn hình lỗi validation hoặc nhánh xử lý đã thiết kế | Không xảy ra lỗi null ngoài dự kiến |
-| Người dùng bấm hủy | Event `cancel` | `cancelled` | Không bắt buộc binding form đang dở |
-| Đặt hàng thành công | Action outcome `success` | `completed` | Flow kết thúc |
-| Service báo thất bại nghiệp vụ | Action outcome `failure` | `submitError` | Hiển thị thông tin phục hồi phù hợp |
-| Điều kiện gọi service ném exception | Ví dụ timeout hệ thống ngoài | Error handling đã cấu hình | Không nhầm với nhánh `else` |
+| Supported country, sufficient amount | `VN`, `150000` | `reviewCheckout` | Passes through both `checkCountry` and `checkMinimum` |
+| Unsupported country | `US`, `150000` | `unsupportedCountry` | Does not reach `checkMinimum` |
+| Valid country, low amount | `VN`, `50000` | `belowMinimum` | False branch of `checkMinimum` |
+| Missing country | Empty string | `editCheckout` if blocked by form validator | Validation error present, has not entered decision-state |
+| Missing amount | `VN`, `totalAmount=null` | Validation error screen or designed handling branch | No unexpected null error occurs |
+| User clicks cancel | Event `cancel` | `cancelled` | Does not enforce binding on an incomplete form |
+| Order placed successfully | Action outcome `success` | `completed` | Flow ends |
+| Service reports business failure | Action outcome `failure` | `submitError` | Displays appropriate recovery information |
+| Condition calling service throws exception | E.g., external system timeout | Configured error handling | Not confused with the `else` branch |
 
-Khi dùng bộ hỗ trợ kiểm thử flow của Spring Web Flow (chẳng hạn lớp kiểm thử XML flow phù hợp phiên bản), hãy khởi động flow với model thử nghiệm, gửi event `next` từ `editCheckout` và kiểm tra state cuối cùng sau các decision-state. Ngoài đường đi thành công, cần có test riêng cho mọi nhánh `else`, đầu vào `null` và lỗi service. Với kiểm thử tích hợp Spring MVC, kiểm tra thêm request có execution key, lỗi binding/validation và điều hướng khi refresh/quay lại.
+When using Spring Web Flow's flow testing support (such as the XML flow test class appropriate for your version), start the flow with a test model, send the `next` event from `editCheckout`, and assert the resulting state after the decision-states. Beyond the happy path, write separate tests for every `else` branch, `null` inputs, and service errors. For Spring MVC integration tests, also verify requests with an execution key, binding/validation errors, and navigation on refresh/back.
 
-Một checklist ngắn khi thấy flow đi sai nhánh:
+A short checklist when you see a flow taking the wrong branch:
 
-1. Xác nhận state hiện tại và event ID từ form có đúng như transition khai báo không.
-2. Kiểm tra form đã binding và validation thành công trước lúc vào `decision-state` chưa.
-3. Ghi nhận giá trị thực sự của các thuộc tính trong `flowScope` được `test` đọc.
-4. Xác định biểu thức trả `true`, `false` hay ném exception.
-5. Đối chiếu ID trong `then`/`else` với state đích và kiểm tra xem có vòng lặp không chủ ý.
-6. Kiểm thử lại các trường hợp dữ liệu đổi giữa lúc kiểm tra và lúc thực hiện action cuối.
+1. Confirm whether the current state and the event ID from the form match the declared transitions.
+2. Check whether form binding and validation succeeded before entering `decision-state`.
+3. Inspect the actual values of the properties in `flowScope` read by `test`.
+4. Determine whether the expression returns `true`, `false`, or throws an exception.
+5. Cross-check the IDs in `then`/`else` with the target states and verify there is no unintended loop.
+6. Retest cases where data changes between the check and the final action execution.
 
-## 9. Bài tập thực hành
+## 9. Hands-on Exercise
 
-Xây dựng một flow đăng ký tài khoản doanh nghiệp với những bước sau:
+Build a business account registration flow with the following steps:
 
-1. `view-state` `enterProfile` cho phép nhập tên doanh nghiệp, quốc gia và số lượng nhân viên; binding dữ liệu vào model được giữ trong `flowScope`.
-2. `decision-state` `checkCountry` dùng `<if>` phân nhánh quốc gia hỗ trợ và quốc gia chưa hỗ trợ.
-3. Sau đó `decision-state` `checkTeamSize` kiểm tra ngưỡng số nhân viên; người dùng đạt điều kiện đi tới `reviewProfile`, còn trường hợp thiếu điều kiện được yêu cầu điều chỉnh gói đăng ký.
-4. `action-state` `createAccount` gọi service thực hiện, phát outcome `success`/`failure`. Nhánh thành công dẫn tới `end-state` `completed`; nhánh thất bại dẫn tới view giải thích và cách phục hồi.
-5. Viết kiểm thử cho bốn đường đi: cả hai điều kiện đúng; quốc gia sai; số nhân viên ngoài phạm vi; binding/validation lỗi. Thêm test về exception trong service và về việc flow không tự quay vòng.
+1. A `view-state` `enterProfile` that allows entering the business name, country, and employee count; bind the data to a model kept in `flowScope`.
+2. A `decision-state` `checkCountry` using `<if>` to branch between supported and unsupported countries.
+3. Next, a `decision-state` `checkTeamSize` checking the employee count threshold; users meeting the condition proceed to `reviewProfile`, while those falling short are asked to adjust their subscription plan.
+4. An `action-state` `createAccount` calling a service to execute and emitting outcomes `success`/`failure`. The success branch leads to `end-state` `completed`; the failure branch leads to a view explaining the issue and how to recover.
+5. Write tests for four paths: both conditions true; invalid country; employee count out of range; binding/validation error. Add tests for a service exception and for ensuring the flow does not loop on itself.
 
-**Tiêu chí hoàn thành:** đọc riêng định nghĩa flow có thể xác định rõ *điều kiện nào được kiểm tra, khi nào nó được kiểm tra, dữ liệu lấy từ đâu, state đích là gì và trường hợp nào thực sự kết thúc flow*. Khi quy tắc nghiệp vụ thay đổi, phần điều hướng vẫn rõ ràng và đủ điểm tựa để bổ sung kiểm thử hoặc xử lý phục hồi.
+**Completion criteria:** reading the flow definition alone makes it clear *what condition is checked, when it is checked, where the data comes from, what the target state is, and which cases actually end the flow*. When business rules change, the navigation structure remains clear and provides solid anchor points for adding tests or recovery handling.

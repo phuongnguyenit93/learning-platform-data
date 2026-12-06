@@ -1,25 +1,25 @@
-# Gán tham số IN và đăng ký tham số OUT
+# Binding IN Parameters and Registering OUT Parameters
 
-## 1. Vì sao thủ tục lưu trữ cần hai cách xử lý tham số?
+## 1. Why Do Stored Procedures Need Two Ways to Handle Parameters?
 
-Trong **JDBC**, ứng dụng Java có thể truy cập cơ sở dữ liệu quan hệ bằng `Connection`, gửi lệnh SQL với `PreparedStatement` và đọc dữ liệu từ `ResultSet`. Khi cơ sở dữ liệu cung cấp **stored procedure** (thủ tục lưu trữ), ứng dụng còn có thể gọi thủ tục thông qua `CallableStatement`.
+In **JDBC**, a Java application can access a relational database using `Connection`, send SQL commands with `PreparedStatement`, and read data from `ResultSet`. When the database provides a **stored procedure**, the application can also invoke the procedure through `CallableStatement`.
 
-Khác với một câu `SELECT` trả nhiều hàng, thủ tục có thể nhận dữ liệu đầu vào, thực hiện nhiều lệnh ở phía cơ sở dữ liệu và trả kết quả qua **tham số đầu ra**. Vì vậy, khi gọi thủ tục, ta phải phân biệt rõ:
+Unlike a `SELECT` statement that returns multiple rows, a procedure can accept input data, execute multiple statements on the database side, and return results through **output parameters**. Therefore, when calling a procedure, we must clearly distinguish:
 
-- **IN:** ứng dụng **gán giá trị** trước khi gọi. Trong JDBC, dùng các phương thức `setLong()`, `setString()`, `setBigDecimal()`, `setNull()` hoặc `setObject()`.
-- **OUT:** thủ tục **gán giá trị trả về**. Ứng dụng phải gọi `registerOutParameter()` với **kiểu JDBC tương ứng trước khi thực thi**, sau đó mới đọc bằng `getString()`, `getBigDecimal()`, `getLong()` hoặc phương thức getter phù hợp.
-- **INOUT:** cùng một vị trí tham số vừa nhận giá trị vào, vừa trả giá trị ra. Ứng dụng phải thực hiện **cả hai việc**: gán bằng `setXxx()` và đăng ký bằng `registerOutParameter()`.
+- **IN:** the application **binds a value** before calling. In JDBC, use methods such as `setLong()`, `setString()`, `setBigDecimal()`, `setNull()`, or `setObject()`.
+- **OUT:** the procedure **assigns the return value**. The application must call `registerOutParameter()` with the **corresponding JDBC type before execution**, and then read it using `getString()`, `getBigDecimal()`, `getLong()`, or the appropriate getter method.
+- **INOUT:** the same parameter position both receives an input value and returns an output value. The application must perform **both actions**: bind via `setXxx()` and register via `registerOutParameter()`.
 
-Ví dụ nghiệp vụ: một thủ tục trừ tiền trong tài khoản nhận **mã tài khoản và số tiền** (IN), trả về **số dư sau khi trừ** và **mã kết quả** (OUT). Ứng dụng cần đọc mã kết quả để biết trừ tiền thành công hay không mà không phải đoán từ giá trị đầu ra.
+Business example: an account-debiting procedure takes an **account ID and an amount** (IN), and returns the **balance after debit** and a **result code** (OUT). The application needs to read the result code to know whether the debit succeeded without guessing from output values.
 
-Sau bài này, bạn có thể tạo lời gọi `{call ...}`, gán các tham số IN theo đúng vị trí, đăng ký OUT theo kiểu `java.sql.Types`, xử lý `NULL`, đọc kết quả sau `execute()`, dùng INOUT và phân biệt tham số OUT với `ResultSet`. Bạn cũng sẽ biết những khác biệt cần kiểm tra giữa các hệ quản trị cơ sở dữ liệu.
+After this lesson, you will be able to construct `{call ...}` calls, bind IN parameters at the right positions, register OUT parameters using `java.sql.Types`, handle `NULL`, read results after `execute()`, use INOUT, and distinguish OUT parameters from `ResultSet`. You will also know the differences to check across database management systems.
 
-## 2. Ba chế độ tham số và vòng đời một lời gọi
+## 2. Three Parameter Modes and the Lifecycle of a Call
 
-Giả sử thủ tục được khai báo với bốn tham số:
+Suppose a procedure is declared with four parameters:
 
 ```sql
--- Chữ ký minh họa (cú pháp CREATE PROCEDURE tùy hệ quản trị):
+-- Illustrative signature (CREATE PROCEDURE syntax varies by DBMS):
 debit_account(
     IN  p_account_id      BIGINT,
     IN  p_amount          DECIMAL(15,2),
@@ -28,36 +28,36 @@ debit_account(
 )
 ```
 
-Các vị trí tham số trong JDBC bắt đầu từ **1**, không phải 0:
+Parameter positions in JDBC start at **1**, not 0:
 
-| Vị trí | Tên ở thủ tục | Chế độ | Kiểu SQL | Thao tác JDBC |
+| Position | Name in Procedure | Mode | SQL Type | JDBC Operation |
 |---|---|---|---|---|
 | 1 | `p_account_id` | IN | `BIGINT` | `setLong(1, accountId)` |
 | 2 | `p_amount` | IN | `DECIMAL(15,2)` | `setBigDecimal(2, amount)` |
-| 3 | `p_balance_after` | OUT | `DECIMAL(15,2)` | `registerOutParameter(3, Types.DECIMAL)`; sau khi gọi dùng `getBigDecimal(3)` |
-| 4 | `p_result_code` | OUT | `VARCHAR(24)` | `registerOutParameter(4, Types.VARCHAR)`; sau khi gọi dùng `getString(4)` |
+| 3 | `p_balance_after` | OUT | `DECIMAL(15,2)` | `registerOutParameter(3, Types.DECIMAL)`; read with `getBigDecimal(3)` after call |
+| 4 | `p_result_code` | OUT | `VARCHAR(24)` | `registerOutParameter(4, Types.VARCHAR)`; read with `getString(4)` after call |
 
-Quy trình thông thường:
+Typical flow:
 
 ```mermaid
 flowchart TD
     A["DataSource → Connection"] --> B["prepareCall('{call debit_account(?, ?, ?, ?)}')"]
-    B --> C["Gán IN: setLong(1), setBigDecimal(2)"]
-    C --> D["Đăng ký OUT: registerOutParameter(3, 4)"]
+    B --> C["Bind IN: setLong(1), setBigDecimal(2)"]
+    C --> D["Register OUT: registerOutParameter(3, 4)"]
     D --> E["CallableStatement.execute()"]
-    E --> F["Đọc OUT: getBigDecimal(3), getString(4)"]
-    F --> G["Đánh giá kết quả và hoàn tất transaction"]
+    E --> F["Read OUT: getBigDecimal(3), getString(4)"]
+    F --> G["Evaluate result and complete transaction"]
 ```
 
-Thứ tự gọi `setXxx()` và `registerOutParameter()` có thể thay đổi, miễn là đều thực hiện **trước `execute()`**. Điều quan trọng hơn là loại tham số, số thứ tự và kiểu SQL khai báo phải khớp chữ ký thủ tục.
+The order of calling `setXxx()` and `registerOutParameter()` can vary, as long as both are performed **before `execute()`**. More importantly, the parameter mode, ordinal position, and declared SQL type must match the procedure signature.
 
-`CallableStatement` là giao diện mở rộng của `PreparedStatement`, nên vẫn dùng tham số `?` thay cho nối chuỗi giá trị trực tiếp vào SQL. Việc tham số hóa **giá trị** không cho phép truyền tên thủ tục, tên bảng hoặc cấu trúc SQL tùy ý từ người dùng.
+`CallableStatement` extends `PreparedStatement`, so it still uses `?` parameters instead of concatenating values directly into SQL. Parameterizing **values** does not allow passing arbitrary procedure names, table names, or SQL structures from user input.
 
-## 3. Tạo stored procedure minh họa trên MySQL
+## 3. Creating an Illustrative Stored Procedure on MySQL
 
-Để có ví dụ chạy được, phần này dùng **MySQL 8.0**. Cú pháp khai báo thủ tục ở PostgreSQL, SQL Server và Oracle khác nhau; phần Java sử dụng **JDBC chuẩn** và phải kiểm tra hỗ trợ của driver đang dùng.
+To provide a runnable example, this section uses **MySQL 8.0**. Procedure declaration syntax differs across PostgreSQL, SQL Server, and Oracle; the Java code uses **standard JDBC** and must be verified against the driver in use.
 
-Tạo bảng và dữ liệu thử nghiệm:
+Create the table and test data:
 
 ```sql
 CREATE TABLE bank_accounts (
@@ -69,11 +69,11 @@ INSERT INTO bank_accounts (id, balance)
 VALUES (1001, 500.00);
 ```
 
-Thủ tục sau nhận mã tài khoản và số tiền, chỉ trừ khi số tiền dương và số dư đủ. Hai tham số OUT luôn được gán giá trị ở các nhánh xử lý.
+The following procedure takes an account ID and an amount, deducting only when the amount is positive and the balance is sufficient. Both OUT parameters are always assigned values across execution branches.
 
 ```sql
--- MySQL CLI / mysql client; DELIMITER là chỉ thị của công cụ,
--- không phải SQL gửi qua JDBC.
+-- MySQL CLI / mysql client; DELIMITER is a client tool directive,
+-- not SQL sent through JDBC.
 DELIMITER //
 
 CREATE PROCEDURE debit_account(
@@ -108,29 +108,29 @@ END //
 DELIMITER ;
 ```
 
-Mục đích của từng phần:
+Purpose of each part:
 
-1. `p_account_id` và `p_amount` là **IN**: thủ tục dùng chúng để xác định hàng cần cập nhật và số tiền cần trừ.
-2. `p_balance_after` và `p_result_code` là **OUT**: thủ tục gán kết quả trước khi kết thúc.
-3. `UPDATE ... WHERE balance >= p_amount` kết hợp kiểm tra số dư với phép trừ trong **cùng một lệnh**, tránh tách riêng bước kiểm tra và ghi dựa trên một bản đọc cũ.
-4. `ROW_COUNT()` ở đây là hàm của MySQL, được gọi ngay sau `UPDATE` để xem lệnh có tác động đúng một hàng hay không. Thủ tục khác hoặc hệ quản trị khác có thể dùng cách đọc update count riêng.
-5. `SELECT ... INTO p_balance_after` gán biến OUT bên trong thủ tục; nó **không phải** một result set mà Java phải lặp `ResultSet.next()` để lấy số dư.
-6. Thủ tục **không tự `COMMIT` hoặc `ROLLBACK`**, để connection gọi thủ tục có thể quyết định transaction theo chính sách ứng dụng.
+1. `p_account_id` and `p_amount` are **IN**: the procedure uses them to identify the row to update and the amount to subtract.
+2. `p_balance_after` and `p_result_code` are **OUT**: the procedure assigns results before returning.
+3. `UPDATE ... WHERE balance >= p_amount` combines the balance check and deduction in **the same statement**, avoiding a separate read-then-write based on stale data.
+4. `ROW_COUNT()` here is a MySQL function called immediately after `UPDATE` to check whether the statement affected exactly one row. Other procedures or DBMSs may use their own update-count mechanism.
+5. `SELECT ... INTO p_balance_after` assigns an OUT variable inside the procedure; it is **not** a result set requiring Java to loop with `ResultSet.next()` to obtain the balance.
+6. The procedure **does not `COMMIT` or `ROLLBACK` itself**, allowing the calling connection to decide transaction outcome per application policy.
 
-Kết quả dự kiến trên dữ liệu ban đầu:
+Expected results on the initial data:
 
-| Lời gọi | Mã OUT `p_result_code` | Số dư OUT `p_balance_after` | Tác động dữ liệu |
+| Call | OUT Code `p_result_code` | OUT Balance `p_balance_after` | Data Effect |
 |---|---|---:|---|
-| Trừ `120.00` từ tài khoản `1001` | `OK` | `380.00` | Số dư giảm từ `500.00` xuống `380.00` |
-| Trừ `600.00` khi số dư chỉ còn `380.00` | `NOT_APPLIED` | `NULL` | Số dư không đổi |
-| Trừ số âm hoặc `NULL` | `INVALID_AMOUNT` | `NULL` | Số dư không đổi |
-| Tài khoản không tồn tại | `NOT_APPLIED` | `NULL` | Không có hàng bị tác động |
+| Debit `120.00` from account `1001` | `OK` | `380.00` | Balance drops from `500.00` to `380.00` |
+| Debit `600.00` when balance is only `380.00` | `NOT_APPLIED` | `NULL` | Balance unchanged |
+| Debit negative amount or `NULL` | `INVALID_AMOUNT` | `NULL` | Balance unchanged |
+| Account does not exist | `NOT_APPLIED` | `NULL` | No rows affected |
 
-Bảng này mô tả **các lời gọi tuần tự** trên dữ liệu thử nghiệm. Giá trị thực tế còn phụ thuộc các transaction đồng thời, quyền truy cập, ràng buộc và trạng thái dữ liệu tại thời điểm chạy.
+This table describes **sequential calls** on the test data. Actual values also depend on concurrent transactions, permissions, constraints, and data state at runtime.
 
-## 4. Dùng `CallableStatement` gán IN và đăng ký OUT
+## 4. Using `CallableStatement` to Bind IN and Register OUT
 
-Ví dụ repository Java 17+ dùng `DataSource` do ứng dụng cấu hình và các API `java.sql` chuẩn:
+Java 17+ repository example using an application-configured `DataSource` and standard `java.sql` APIs:
 
 ```java
 import java.math.BigDecimal;
@@ -162,7 +162,7 @@ public final class AccountRepository {
         try (Connection connection = dataSource.getConnection();
              CallableStatement call = connection.prepareCall(DEBIT_CALL)) {
 
-            // IN: truyền dữ liệu, đúng vị trí và kiểu SQL.
+            // IN: pass data at the exact position and SQL type.
             call.setLong(1, accountId);
             if (amount == null) {
                 call.setNull(2, Types.DECIMAL);
@@ -170,14 +170,14 @@ public final class AccountRepository {
                 call.setBigDecimal(2, amount);
             }
 
-            // OUT: khai báo trước kiểu để driver chuẩn bị đọc đầu ra.
+            // OUT: declare types beforehand so the driver prepares to read outputs.
             call.registerOutParameter(3, Types.DECIMAL);
             call.registerOutParameter(4, Types.VARCHAR);
 
-            // Không dùng kết quả boolean của execute() làm mã nghiệp vụ.
+            // Do not use execute()'s boolean result as a business status code.
             call.execute();
 
-            // Chỉ đọc OUT sau khi thực thi lời gọi.
+            // Only read OUT after executing the call.
             BigDecimal balanceAfter = call.getBigDecimal(3);
             String resultCode = call.getString(4);
 
@@ -208,23 +208,23 @@ public final class AccountRepository {
 }
 ```
 
-Những điều đáng chú ý:
+Key takeaways:
 
-- `connection.prepareCall(...)` trả về `CallableStatement`; JDBC escape syntax `{call ...}` là cách diễn đạt lời gọi thủ tục theo JDBC, được driver chuyển sang cú pháp phù hợp khi hỗ trợ.
-- Chỉ số tham số là **1, 2, 3, 4** theo thứ tự trong lời gọi, không nhất thiết theo tên biến Java.
-- `setLong(1, ...)` và `setBigDecimal(2, ...)` gán hai tham số IN. `setNull(2, Types.DECIMAL)` là cách truyền SQL `NULL` với kiểu rõ ràng khi cần.
-- `registerOutParameter(3, Types.DECIMAL)` và `registerOutParameter(4, Types.VARCHAR)` báo với driver rằng vị trí 3, 4 cần cung cấp đầu ra có kiểu tương ứng.
-- `execute()` thực thi thủ tục. Giá trị `boolean` của phương thức này cho biết **kết quả đầu tiên có phải `ResultSet` hay không**, không biểu thị thủ tục đã thành công về nghiệp vụ.
-- `getBigDecimal(3)` và `getString(4)` đọc các tham số OUT **sau** lời gọi. Vì `BigDecimal` và `String` là kiểu tham chiếu, getter có thể trả `null` nếu OUT là SQL `NULL`.
-- Mẫu `try-with-resources` đóng cả `CallableStatement` và `Connection`. Với pool, đóng connection thường trả kết nối lại pool theo hợp đồng `DataSource`.
+- `connection.prepareCall(...)` returns a `CallableStatement`; the JDBC escape syntax `{call ...}` expresses a procedure call in JDBC and is translated by the driver to an appropriate syntax when supported.
+- Parameter indices are **1, 2, 3, 4** according to their order in the call, not necessarily matching Java variable names.
+- `setLong(1, ...)` and `setBigDecimal(2, ...)` bind the two IN parameters. `setNull(2, Types.DECIMAL)` passes SQL `NULL` with an explicit type when needed.
+- `registerOutParameter(3, Types.DECIMAL)` and `registerOutParameter(4, Types.VARCHAR)` inform the driver that positions 3 and 4 provide outputs of those respective types.
+- `execute()` runs the procedure. Its `boolean` return value indicates **whether the first result is a `ResultSet`**, not whether the procedure succeeded from a business perspective.
+- `getBigDecimal(3)` and `getString(4)` read the OUT parameters **after** the call. Since `BigDecimal` and `String` are reference types, getters may return `null` if the OUT parameter is SQL `NULL`.
+- The `try-with-resources` pattern closes both `CallableStatement` and `Connection`. With a pool, closing the connection typically returns it to the pool under the `DataSource` contract.
 
-Ví dụ này tập trung vào **gán và đọc tham số**. Để diễn giải kết quả trên transaction nhiều bước, phải xác định ai quản lý commit/rollback. Nếu connection được cấp ở chế độ auto-commit mặc định và thủ tục không tự quản lý transaction, câu lệnh có thể được commit khi lời gọi hoàn tất theo quy tắc DB/driver. Phần 8 trình bày cách kiểm soát một transaction tường minh.
+This example focuses on **binding and reading parameters**. To interpret results across a multi-step transaction, you must establish who owns commit/rollback. If the connection is obtained in default auto-commit mode and the procedure does not manage transactions itself, the statement may be committed upon completion according to DB/driver rules. Section 8 covers explicit transaction control.
 
-## 5. Kiểu JDBC phải khớp kiểu SQL
+## 5. JDBC Type Must Match SQL Type
 
-`registerOutParameter(index, sqlType)` nhận kiểu trong `java.sql.Types`. Đây là **kiểu SQL của tham số OUT**, không phải kiểu Java của biến sẽ nhận.
+`registerOutParameter(index, sqlType)` takes a type constant from `java.sql.Types`. This is the **SQL type of the OUT parameter**, not the Java type of the receiving variable.
 
-| Kiểu SQL trong thủ tục | Gán IN thường dùng | Đăng ký OUT | Đọc OUT |
+| SQL Type in Procedure | Common IN Setter | OUT Registration | Reading OUT |
 |---|---|---|---|
 | `INTEGER` | `setInt(i, value)` | `Types.INTEGER` | `getInt(i)` |
 | `BIGINT` | `setLong(i, value)` | `Types.BIGINT` | `getLong(i)` |
@@ -233,13 +233,13 @@ Ví dụ này tập trung vào **gán và đọc tham số**. Để diễn giả
 | `BOOLEAN` | `setBoolean(i, value)` | `Types.BOOLEAN` | `getBoolean(i)` |
 | `DATE` | `setDate(i, value)` | `Types.DATE` | `getDate(i)` |
 | `TIMESTAMP` | `setTimestamp(i, value)` | `Types.TIMESTAMP` | `getTimestamp(i)` |
-| `BLOB` | `setBlob(i, value)` nếu phù hợp | `Types.BLOB` | `getBlob(i)` |
+| `BLOB` | `setBlob(i, value)` if appropriate | `Types.BLOB` | `getBlob(i)` |
 
-Các ví dụ minh họa kiểu phổ biến; một số hệ quản trị lưu boolean dưới dạng kiểu khác, hoặc có kiểu JSON, array, cursor, structured type riêng. Khả năng hỗ trợ tương ứng tùy driver.
+These examples show common types; some DBMSs store booleans as another type or have custom JSON, array, cursor, or structured types. Support depends on the driver.
 
-### OUT kiểu số và `NULL`
+### Numeric OUT parameters and `NULL`
 
-Getter trả kiểu nguyên thủy như `getInt()` hoặc `getLong()` sẽ trả `0` nếu giá trị SQL là `NULL`. Để phân biệt `NULL` với số `0`, gọi `wasNull()` **ngay sau lần đọc đó**:
+Getters returning primitives such as `getInt()` or `getLong()` return `0` if the SQL value is `NULL`. To distinguish `NULL` from `0`, call `wasNull()` **immediately after that read**:
 
 ```java
 call.registerOutParameter(3, Types.BIGINT);
@@ -249,32 +249,32 @@ long rawCount = call.getLong(3);
 Long optionalCount = call.wasNull() ? null : rawCount;
 ```
 
-Đừng gọi một getter khác giữa `getLong(3)` và `wasNull()`, vì `wasNull()` phản ánh giá trị **vừa đọc gần nhất**.
+Do not call another getter between `getLong(3)` and `wasNull()`, because `wasNull()` reflects the **most recently read** value.
 
-Với kiểu tham chiếu `BigDecimal`:
+With the reference type `BigDecimal`:
 
 ```java
 BigDecimal balance = call.getBigDecimal(3);
 if (balance == null) {
-    // OUT thứ ba trả SQL NULL.
+    // The third OUT parameter returned SQL NULL.
 }
 ```
 
-Không dùng `double` để ánh xạ tiền từ `DECIMAL` vì có nguy cơ sai số dấu phẩy động.
+Do not use `double` to map money from `DECIMAL` because of floating-point precision error risks.
 
-### Đăng ký `DECIMAL` với scale
+### Registering `DECIMAL` with scale
 
-JDBC hỗ trợ overload:
+JDBC supports the overload:
 
 ```java
 call.registerOutParameter(3, Types.DECIMAL, 2);
 ```
 
-Tham số thứ ba ở overload này là **scale** (số chữ số thập phân), không phải precision (tổng số chữ số). Với `DECIMAL(15,2)`, scale là `2`. Sự hỗ trợ và cách áp dụng scale phụ thuộc driver/DB; ứng dụng vẫn cần xác định quy tắc làm tròn và kiểm tra dữ liệu đầu ra nếu tính chính xác tài chính quan trọng.
+The third argument in this overload is **scale** (number of fractional digits), not precision (total number of digits). For `DECIMAL(15,2)`, the scale is `2`. Support and how scale is applied depend on the driver/DB; the application still needs to define rounding rules and validate output data when financial accuracy matters.
 
-JDBC phiên bản mới có các overload nhận `SQLType` như `JDBCType.DECIMAL`, nhưng nếu cần tương thích rộng với driver cũ, `java.sql.Types` là lựa chọn dễ nhận biết.
+Recent JDBC versions include overloads accepting `SQLType` such as `JDBCType.DECIMAL`, though when broad compatibility with older drivers is required, `java.sql.Types` is the recognizable choice.
 
-### OUT kiểu thời gian
+### Temporal OUT parameters
 
 ```java
 call.registerOutParameter(4, Types.TIMESTAMP);
@@ -284,11 +284,11 @@ java.time.LocalDateTime time = updatedAt == null
         ? null : updatedAt.toLocalDateTime();
 ```
 
-`LocalDateTime` không chứa múi giờ. Nếu cột mang ngữ nghĩa “thời điểm tuyệt đối”, cần quy ước timezone/offset nhất quán giữa DB, driver và Java; không tự suy múi giờ từ một `Timestamp`.
+`LocalDateTime` carries no timezone. If the column represents an "absolute point in time," establish a consistent timezone/offset convention across DB, driver, and Java; do not infer a timezone from a `Timestamp` alone.
 
-## 6. Tham số INOUT: vừa `setXxx` vừa `registerOutParameter`
+## 6. INOUT Parameters: Both `setXxx` and `registerOutParameter`
 
-Để phân biệt rõ ba chế độ, xét một thủ tục biến đổi giá trị tính toán mà **không ghi dữ liệu vào bảng**:
+To clearly distinguish the three modes, consider a procedure that transforms a calculated value **without writing data to any table**:
 
 ```sql
 -- MySQL CLI:
@@ -305,7 +305,7 @@ END //
 DELIMITER ;
 ```
 
-Với `INOUT p_balance` ở vị trí 1, Java phải **gán giá trị ban đầu** và **đăng ký kiểu đầu ra** ở cùng vị trí:
+With `INOUT p_balance` at position 1, Java must **bind the initial value** and **register the output type** at the same position:
 
 ```java
 import java.math.BigDecimal;
@@ -320,30 +320,30 @@ try (Connection connection = dataSource.getConnection();
     BigDecimal balanceBefore = new BigDecimal("100.00");
     BigDecimal fee = new BigDecimal("3.50");
 
-    call.setBigDecimal(1, balanceBefore);         // IN của tham số INOUT
-    call.registerOutParameter(1, Types.DECIMAL);  // OUT của cùng vị trí
-    call.setBigDecimal(2, fee);                   // IN thuần
+    call.setBigDecimal(1, balanceBefore);         // IN side of the INOUT parameter
+    call.registerOutParameter(1, Types.DECIMAL);  // OUT side at the same position
+    call.setBigDecimal(2, fee);                   // Pure IN
 
     call.execute();
     BigDecimal balanceAfter = call.getBigDecimal(1); // 96.50
 }
 ```
 
-Nếu chỉ gọi `setBigDecimal(1, ...)`, driver không có khai báo OUT cần thiết để truy xuất đầu ra theo giao thức JDBC. Nếu chỉ `registerOutParameter(1, ...)` mà không gán IN, thủ tục không nhận được giá trị đầu vào mong muốn. INOUT phải thỏa **cả hai hợp đồng**.
+If you only call `setBigDecimal(1, ...)`, the driver lacks the OUT declaration needed to retrieve output under the JDBC protocol. If you only call `registerOutParameter(1, ...)` without binding IN, the procedure will not receive the desired input value. INOUT must satisfy **both contracts**.
 
-Không nên dùng thủ tục ví dụ này để tính tiền trong hệ thống thật nếu chưa kiểm tra `NULL`, số âm, scale và giới hạn số dư. Nó chỉ minh họa cơ chế truyền hai chiều.
+Do not use this sample procedure for real monetary calculations without validating `NULL`, negative numbers, scale, and balance limits. It only illustrates two-way parameter passing.
 
-## 7. Phân biệt OUT của procedure với giá trị trả về của function
+## 7. Distinguishing Procedure OUT from Function Return Values
 
-Một **stored function** có giá trị trả về riêng, khác với OUT của procedure. JDBC escape syntax thường dùng:
+A **stored function** has its own return value, distinct from a procedure's OUT parameter. Common JDBC escape syntax:
 
 ```java
-// Ví dụ khái niệm: giả sử DB có function calculate_fee(amount).
+// Conceptual example: assume DB has function calculate_fee(amount).
 try (Connection connection = dataSource.getConnection();
      CallableStatement call = connection.prepareCall(
              "{? = call calculate_fee(?)}")) {
 
-    call.registerOutParameter(1, Types.DECIMAL); // Giá trị trả về
+    call.registerOutParameter(1, Types.DECIMAL); // Return value
     call.setBigDecimal(2, new BigDecimal("200.00")); // IN
     call.execute();
 
@@ -351,26 +351,26 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Ở cú pháp function này, **vị trí 1 là giá trị trả về**, nên tham số IN đầu tiên nằm ở vị trí 2. Nếu dùng cú pháp `{call procedure(?, ...)}`, không có vị trí trả về đứng trước dấu `call` và việc đánh số dựa trực tiếp vào danh sách tham số.
+In this function syntax, **position 1 is the return value**, so the first IN parameter is at position 2. When using `{call procedure(?, ...)}`, there is no return slot before `call`, and numbering follows the parameter list directly.
 
-Cơ sở dữ liệu có quy định riêng về function, procedure, tên tham số và khả năng gọi qua `CallableStatement`. Một số hệ như PostgreSQL phân biệt đáng kể giữa `CALL` cho procedure và `SELECT function(...)` cho function; JDBC driver có thể có cấu hình escape syntax đặc thù. Hãy kiểm tra cách gọi được driver hỗ trợ, không giả định mọi DB áp dụng giống ví dụ.
+Databases have their own rules regarding functions, procedures, parameter names, and calling via `CallableStatement`. Some systems like PostgreSQL distinguish sharply between `CALL` for procedures and `SELECT function(...)` for functions; JDBC drivers may also have specific escape syntax configurations. Check the calling mechanism supported by your driver rather than assuming all DBs work like the example.
 
-### Tham số có tên
+### Named parameters
 
-Giao diện `CallableStatement` còn định nghĩa các overload như:
+The `CallableStatement` interface also defines overloads such as:
 
 ```java
 call.setBigDecimal("p_amount", amount);
 call.registerOutParameter("p_balance_after", Types.DECIMAL);
 ```
 
-Đây là ví dụ API, **không bảo đảm chạy được trên mọi driver hoặc mọi dạng thủ tục**. Một số driver không hỗ trợ gọi tham số bằng tên, hoặc tên tham số mà JDBC nhận diện khác tên trong cơ sở dữ liệu. Với ứng dụng cần tính di động, gán và đăng ký **theo chỉ số** như các ví dụ trước thường dễ kiểm soát hơn.
+This is an API example and **is not guaranteed to run on every driver or every procedure form**. Some drivers do not support named parameter calls, or the parameter name recognized by JDBC differs from the database's name. For applications needing portability, binding and registering **by index** as in the earlier examples is usually easier to control.
 
-## 8. OUT và transaction: khi nào được coi là hoàn tất?
+## 8. OUT and Transactions: When Is Work Considered Complete?
 
-OUT là dữ liệu do thủ tục trả về sau khi thực thi; nhận `p_result_code = 'OK'` chưa tự chứng minh mọi thay đổi đã được **commit**. Nếu nghiệp vụ gồm nhiều bước JDBC, cần điều phối transaction trên cùng một `Connection`.
+OUT is data returned by a procedure after execution; receiving `p_result_code = 'OK'` does not by itself prove that all changes have been **committed**. If the business flow involves multiple JDBC steps, you need to coordinate the transaction on the same `Connection`.
 
-Giả sử bạn muốn gọi thủ tục trong transaction do ứng dụng quản lý, không tự động xác nhận khi vừa nhận OUT. Khung xử lý sau minh họa việc **commit kết quả OK** và **rollback khi thủ tục từ chối**:
+Suppose you want to call the procedure inside an application-managed transaction rather than auto-committing as soon as OUT is received. The following structure demonstrates **committing on OK** and **rolling back when the procedure rejects**:
 
 ```java
 import java.math.BigDecimal;
@@ -379,7 +379,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
 
-// Phác họa phần thân một phương thức dịch vụ; dataSource đã được cấu hình.
+// Sketch of a service method body; dataSource is already configured.
 try (Connection connection = dataSource.getConnection()) {
     boolean originalAutoCommit = connection.getAutoCommit();
     if (!originalAutoCommit) {
@@ -427,27 +427,27 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Trong hệ thống thật, đoạn này nên nằm trong một phương thức có dữ liệu đầu vào đã được xác thực, xử lý rõ giá trị OUT và đối soát khi `commit()` thất bại. Đoạn mã giả định connection không nằm trong transaction do framework quản lý và thủ tục không tự commit.
+In a real system, this code should reside inside a method with validated inputs, explicit handling of OUT values, and reconciliation if `commit()` fails. The snippet assumes the connection is not inside a framework-managed transaction and the procedure does not commit itself.
 
-Nếu `commit()` ném lỗi do mất kết nối, **trạng thái commit có thể không rõ**; gọi rollback trong nhánh catch không bảo đảm có thể hoàn tác một commit đã hoàn tất ở server. Với giao dịch tài chính, cần mã định danh thao tác, ràng buộc chống thực hiện lặp và cơ chế đối soát, thay vì tự gọi lại vô điều kiện.
+If `commit()` throws an error due to a lost connection, **the commit state may be indeterminate**; calling rollback in the catch block does not guarantee undoing a commit that already completed on the server. For financial transactions, use an operation identifier, duplicate-execution prevention constraints, and reconciliation rather than unconditional retries.
 
-Nếu `rollback()` thất bại, không nên mù quáng bật lại auto-commit trên connection còn có thể chứa transaction dang dở, vì một số driver sẽ commit khi đổi lại chế độ auto-commit. Để transaction manager hoặc connection pool xử lý kết nối không lành mạnh theo hợp đồng của chúng.
+If `rollback()` fails, do not blindly re-enable auto-commit on a connection that might still hold an unfinished transaction, because some drivers commit when switching auto-commit back on. Let the transaction manager or connection pool handle unhealthy connections according to their contract.
 
-**Quy tắc:** tham số OUT diễn tả kết quả của thủ tục; tầng dịch vụ quyết định **thành công nghiệp vụ** dựa trên cả OUT, các điều kiện nghiệp vụ và kết quả transaction.
+**Rule:** OUT parameters describe the procedure's result; the service layer determines **business success** based on OUT values, business rules, and the transaction outcome.
 
-## 9. Khi thủ tục còn trả `ResultSet` hoặc update count
+## 9. When a Procedure Also Returns a `ResultSet` or Update Count
 
-Không phải stored procedure nào cũng chỉ có OUT. Một thủ tục có thể trả các hàng từ `SELECT`, các update count hoặc nhiều tập kết quả liên tiếp. `CallableStatement.execute()` vẫn có thể được dùng, nhưng cần phân biệt các kênh kết quả:
+Not every stored procedure has only OUT parameters. A procedure may return rows from `SELECT`, update counts, or multiple consecutive result sets. `CallableStatement.execute()` can still be used, but you must distinguish the result channels:
 
-| Kênh | Cách lấy qua JDBC | Ý nghĩa |
+| Channel | How to Retrieve in JDBC | Meaning |
 |---|---|---|
-| IN | `setXxx(index, value)` trước khi execute | Dữ liệu đưa vào thủ tục |
-| OUT/INOUT | `registerOutParameter()` trước execute; `getXxx(index)` sau execute | Dữ liệu trả qua tham số |
-| `ResultSet` | `getResultSet()` và `rs.next()` | Các hàng trả về từ một truy vấn trong thủ tục |
-| Update count | `getUpdateCount()` | Số dòng được driver báo cho một kết quả cập nhật |
-| Kết quả kế tiếp | `getMoreResults()` | Chuyển sang result set/update count kế tiếp |
+| IN | `setXxx(index, value)` before execute | Data passed into the procedure |
+| OUT/INOUT | `registerOutParameter()` before execute; `getXxx(index)` after execute | Data returned via parameters |
+| `ResultSet` | `getResultSet()` and `rs.next()` | Rows returned from a query inside the procedure |
+| Update count | `getUpdateCount()` | Row count reported by the driver for an update result |
+| Next result | `getMoreResults()` | Advances to the next result set/update count |
 
-Đoạn ví dụ duyệt kết quả có thể được đặt sau khi đã gán IN, đăng ký OUT và chuẩn bị `CallableStatement`:
+The following result-traversal snippet can be placed after binding IN, registering OUT, and preparing `CallableStatement`:
 
 ```java
 import java.sql.ResultSet;
@@ -459,47 +459,47 @@ while (true) {
     if (hasResultSet) {
         try (ResultSet rs = call.getResultSet()) {
             while (rs.next()) {
-                // Đọc cột, ánh xạ từng hàng vào đối tượng Java.
+                // Read columns, map each row to a Java object.
             }
         }
     } else {
         int count = call.getUpdateCount();
         if (count == -1) {
-            break; // Không còn kết quả cập nhật hoặc result set.
+            break; // No more update counts or result sets.
         }
-        // Xử lý update count theo quy tắc nghiệp vụ.
+        // Handle update count according to business rules.
     }
     hasResultSet = call.getMoreResults();
 }
 
-// Sau khi xử lý hết các kết quả, đọc các OUT đã đăng ký.
+// After processing all results, read the registered OUT parameters.
 String code = call.getString(4);
 ```
 
-Nhiều driver cho phép đọc OUT ngay sau `execute()`; một số môi trường yêu cầu tiêu thụ hoặc đóng các `ResultSet` trước khi truy xuất OUT. Việc đọc OUT sau khi xử lý hết kết quả là một lựa chọn thận trọng khi thủ tục có nhiều kết quả. Thủ tục `debit_account` ở ví dụ chính chỉ dùng `SELECT ... INTO`, không chủ động trả tập hàng cho Java.
+Many drivers allow reading OUT immediately after `execute()`; some environments require consuming or closing all `ResultSet` objects before accessing OUT parameters. Reading OUT after draining all results is a prudent choice when a procedure has multiple outputs. The `debit_account` procedure in the main example only uses `SELECT ... INTO` and does not actively return a row set to Java.
 
-Hãy bảo đảm không nhầm `execute() == false` với “thủ tục thất bại”: `false` chỉ cho biết kết quả đầu tiên **không phải một `ResultSet`**. Nếu thủ tục trả update count hoặc không trả tập kết quả, giá trị `false` vẫn có thể đi cùng với OUT hợp lệ.
+Be sure not to confuse `execute() == false` with "procedure failed": `false` only indicates that the first result is **not a `ResultSet`**. If the procedure returns an update count or no result set, `false` can still accompany valid OUT parameters.
 
-## 10. Các lỗi thường gặp khi gán IN và đọc OUT
+## 10. Common Mistakes When Binding IN and Reading OUT
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Lỗi tham số chưa gán | Thiếu `setXxx()` cho IN hoặc phần IN của INOUT | Kiểm tra đủ mọi vị trí và thứ tự bind |
-| Không đọc được OUT | Quên `registerOutParameter()` | Đăng ký đúng vị trí/kiểu trước `execute()` |
-| Đọc sai giá trị | Nhầm chỉ số bắt đầu bằng 0 hoặc nhầm vị trí trả về của function | Đối chiếu chữ ký thủ tục và cú pháp call |
-| `SQLException` về kiểu | `registerOutParameter` không khớp kiểu SQL, driver không hỗ trợ chuyển đổi | Dùng `Types` phù hợp; kiểm tra tài liệu driver |
-| `NullPointerException` hoặc mất phân biệt null | OUT trả `NULL` nhưng code giả định luôn có giá trị | Kiểm tra null; với getter nguyên thủy gọi `wasNull()` |
-| Đọc OUT trước khi gọi | Thủ tục chưa thực thi | Chỉ đọc OUT sau `execute()` hoặc `executeUpdate()` thích hợp |
-| Hiểu nhầm `execute() == false` là lỗi | `boolean` chỉ biểu thị loại kết quả đầu tiên | Đọc OUT hoặc các result set/update count đúng API |
-| Thiếu kết quả khi thủ tục có nhiều `SELECT` | Chỉ đọc một `ResultSet` rồi bỏ qua phần sau | Duyệt `getMoreResults()` và `getUpdateCount()` |
-| Không tương thích giữa các DB | Cú pháp procedure, kiểu, tên tham số và escape call khác nhau | Đối chiếu DB/driver, kiểm thử trên môi trường đích |
-| Thủ tục báo `OK` nhưng ứng dụng khác chưa thấy dữ liệu | Transaction chưa commit hoặc ở mức cô lập khác | Kiểm tra ranh giới commit/rollback, isolation |
-| Kết quả OUT là số tiền bị sai | Dùng `double` hoặc làm tròn không nhất quán | Dùng `BigDecimal` và quy định rõ scale |
-| Lỗi bị che hoặc lộ dữ liệu | Log nguyên SQL, giá trị IN hoặc exception message có nội dung nhạy cảm | Log mã thao tác, SQLState và loại tham số đã duyệt; không log bí mật |
+| Unbound parameter error | Missing `setXxx()` for IN or the IN side of INOUT | Check all positions and bind order |
+| Cannot read OUT | Forgot `registerOutParameter()` | Register correct position/type before `execute()` |
+| Reads wrong value | Mistakenly used 0-based index or missed function return slot | Compare against procedure signature and call syntax |
+| Type-related `SQLException` | `registerOutParameter` mismatches SQL type or driver lacks conversion | Use appropriate `Types`; check driver docs |
+| `NullPointerException` or lost null distinction | OUT returned `NULL` but code assumed a value | Check null; call `wasNull()` for primitive getters |
+| Reading OUT before calling | Procedure has not executed yet | Read OUT only after `execute()` or appropriate `executeUpdate()` |
+| Mistaking `execute() == false` for an error | `boolean` only indicates the first result's kind | Read OUT or result sets/update counts with the right API |
+| Missing results when procedure has multiple `SELECT`s | Read only one `ResultSet` and ignored the rest | Loop using `getMoreResults()` and `getUpdateCount()` |
+| Incompatibility across DBs | Procedure syntax, types, parameter names, and escape calls differ | Check DB/driver docs and test on target environment |
+| Procedure reports `OK` but another app does not see data | Transaction not committed or different isolation level | Check commit/rollback boundaries and isolation |
+| Monetary OUT value is inaccurate | Used `double` or inconsistent rounding | Use `BigDecimal` and specify scale clearly |
+| Errors hidden or data leaked | Logged raw SQL, IN values, or sensitive exception messages | Log operation code, SQLState, and validated parameter types; never log secrets |
 
-### Xử lý `SQLException` an toàn
+### Handling `SQLException` safely
 
-`CallableStatement` có thể ném `SQLException` khi sai chữ ký, sai kiểu tham số, thiếu quyền `EXECUTE`, thủ tục vi phạm ràng buộc hoặc có lỗi trong DB. Để chẩn đoán:
+`CallableStatement` can throw `SQLException` when the signature is wrong, parameter types mismatch, `EXECUTE` privilege is missing, constraints are violated, or an error occurs inside the DB. For diagnostics:
 
 ```java
 try {
@@ -507,42 +507,42 @@ try {
 } catch (SQLException error) {
     String sqlState = error.getSQLState();
     int vendorCode = error.getErrorCode();
-    // Ghi thông tin đã kiểm soát: operationId cố định, SQLState,
-    // vendorCode và kiểu tham số. Không ghi giá trị bind hay
-    // error.getMessage() nguyên văn vào log chia sẻ.
+    // Log controlled details: fixed operationId, SQLState,
+    // vendorCode, and parameter types. Do not write bound values or
+    // verbatim error.getMessage() to shared logs.
     throw error;
 }
 ```
 
-`SQLState` và mã lỗi nhà cung cấp hỗ trợ phân loại, nhưng không đủ để tự động retry mọi trường hợp. Nếu lỗi xảy ra trong transaction, tầng gọi phải quản lý rollback; không nuốt exception rồi trả kết quả thành công.
+`SQLState` and vendor error codes help classify failures, though they are not enough to automatically retry every case. If an error occurs inside a transaction, the caller must manage rollback; never swallow the exception and return a success status.
 
-### Kiểu tham số không phải quyền truy cập
+### Parameter typing is not access control
 
-Dù `CallableStatement` sử dụng dấu `?`, vẫn phải kiểm tra người dùng có quyền tác động đến tài khoản hoặc dữ liệu được chọn. Thủ tục chạy trong DB có thể thực hiện với quyền khác quyền của người gọi, tùy cấu hình `DEFINER`/`INVOKER` hoặc cơ chế tương ứng của hệ quản trị. Không truyền một ID tùy ý rồi cho rằng câu lệnh tham số hóa tự bảo vệ quyền truy cập.
+Even though `CallableStatement` uses `?`, you must still verify that the user is authorized to act on the selected account or data. A procedure running in the DB may execute under privileges different from the caller's, depending on `DEFINER`/`INVOKER` configuration or the DBMS's equivalent mechanism. Never pass an arbitrary ID assuming parameterized statements automatically enforce authorization.
 
-## 11. Thực hành kiểm chứng
+## 11. Verification Exercises
 
-Sử dụng MySQL thử nghiệm và JDBC driver tương thích để thực hiện:
+Use a test MySQL instance and compatible JDBC driver to perform the following:
 
-1. **Trừ tiền thành công.** Chèn tài khoản `1001` với số dư `500.00`. Gọi `debit(1001, new BigDecimal("120.00"))`; kiểm tra `resultCode = "OK"`, `balanceAfter = 380.00` và số dư DB được cập nhật sau commit.
-2. **Số dư không đủ.** Tiếp tục trừ `600.00`. Kiểm tra OUT là `NOT_APPLIED` và `NULL`, số dư vẫn `380.00`. Lệnh có thể chạy hợp lệ mà không có hàng thỏa điều kiện.
-3. **Đầu vào không hợp lệ.** Gọi với `amount = null` hoặc số âm. Xác nhận tham số IN được gán đúng kiểu và thủ tục trả `INVALID_AMOUNT`.
-4. **Tài khoản không tồn tại.** Gọi với ID hợp lệ về kiểu nhưng không có hàng tương ứng. Đánh giá lý do `NOT_APPLIED` thay vì kết luận chắc chắn “số dư không đủ”.
-5. **Quên đăng ký OUT.** Trong môi trường thử nghiệm, bỏ `registerOutParameter(3, Types.DECIMAL)` rồi thử đọc vị trí 3; quan sát lỗi hoặc hành vi driver, sau đó sửa lại.
-6. **Sai thứ tự.** Cố tình tráo vị trí setter hoặc đăng ký sai kiểu để xem tại sao bảng ánh xạ tham số phải khớp chữ ký thủ tục.
-7. **INOUT.** Gọi `subtract_fee` với `100.00` và `3.50`. Xác nhận phương thức `getBigDecimal(1)` trả `96.50` sau khi đã vừa set vừa register vị trí 1.
-8. **Kiểm soát transaction.** Chạy lời gọi trừ tiền trên connection có `autoCommit = false`, đọc OUT rồi thử `rollback()` thay vì `commit()`. Xác nhận số dư trở về trạng thái trước lời gọi, với điều kiện thủ tục và DB hỗ trợ rollback như ví dụ.
-9. **Kiểm thử driver.** Nếu chuyển sang hệ quản trị khác, viết thủ tục tương đương bằng cú pháp native và kiểm tra `prepareCall()`, `registerOutParameter()`, giá trị `NULL`, scale của `DECIMAL`, khả năng hỗ trợ tên tham số và các result set bổ sung.
+1. **Successful debit.** Insert account `1001` with balance `500.00`. Call `debit(1001, new BigDecimal("120.00"))`; verify `resultCode = "OK"`, `balanceAfter = 380.00`, and the DB balance is updated after commit.
+2. **Insufficient balance.** Next, debit `600.00`. Verify OUT is `NOT_APPLIED` and `NULL`, and the balance remains `380.00`. A call can execute validly even when no row matches the condition.
+3. **Invalid input.** Call with `amount = null` or a negative number. Confirm the IN parameter is bound with the proper type and the procedure returns `INVALID_AMOUNT`.
+4. **Non-existent account.** Call with a type-valid ID that has no matching row. Evaluate why `NOT_APPLIED` occurs instead of assuming "insufficient balance."
+5. **Forgetting to register OUT.** In a test environment, omit `registerOutParameter(3, Types.DECIMAL)` and try reading position 3; observe the error or driver behavior, then restore the correct code.
+6. **Wrong order.** Intentionally swap setter positions or register the wrong type to see why the parameter mapping table must match the procedure signature.
+7. **INOUT.** Call `subtract_fee` with `100.00` and `3.50`. Confirm `getBigDecimal(1)` returns `96.50` after both setting and registering position 1.
+8. **Transaction control.** Run the debit call on a connection with `autoCommit = false`, read OUT, and call `rollback()` instead of `commit()`. Confirm the balance reverts to its pre-call state, provided the procedure and DB support rollback as in the example.
+9. **Driver testing.** If switching to another DBMS, write the equivalent procedure in native syntax and test `prepareCall()`, `registerOutParameter()`, `NULL` values, `DECIMAL` scale, named parameter support, and additional result sets.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao hai tham số OUT ở vị trí 3 và 4 phải đăng ký kiểu trước khi gọi `execute()`?
-- Đối với tham số INOUT, tại sao chỉ gọi `setBigDecimal()` là chưa đủ?
-- `execute()` trả `false` có chứng minh thủ tục đã thất bại không?
-- Khi OUT kiểu số nguyên trả SQL `NULL`, làm thế nào phân biệt với số `0`?
-- Tại sao một hàm `{? = call ...}` có thể bắt đầu gán tham số IN tại vị trí 2?
-- Nếu thủ tục trả `OK` nhưng transaction bị rollback, dữ liệu có được lưu vĩnh viễn không?
+- Why must the two OUT parameters at positions 3 and 4 be type-registered before calling `execute()`?
+- For an INOUT parameter, why is calling only `setBigDecimal()` insufficient?
+- Does `execute()` returning `false` prove that the procedure failed?
+- When an integer OUT parameter returns SQL `NULL`, how do you distinguish it from `0`?
+- Why might a `{? = call ...}` function start binding IN parameters at position 2?
+- If a procedure returns `OK` but the transaction is rolled back, is the data persisted permanently?
 
-### Ghi nhớ
+### Key Takeaways
 
-Trong JDBC, **IN được gán bằng `setXxx()`, OUT được khai báo bằng `registerOutParameter()`, INOUT cần cả hai thao tác trên cùng vị trí tham số**. Sau `CallableStatement.execute()`, đọc OUT bằng getter phù hợp và xử lý `NULL` đúng cách. Đánh số tham số từ 1, chọn `Types` khớp với chữ ký trong DB, phân biệt OUT với `ResultSet` và giá trị trả về của function, đồng thời kiểm soát transaction trước khi kết luận nghiệp vụ hoàn tất. Kết hợp các bước này với `DataSource`, SQL tham số hóa, kiểm tra kết quả và xử lý `SQLException` để gọi stored procedure bằng JDBC một cách rõ ràng, an toàn và có thể kiểm chứng.
+In JDBC, **IN is bound with `setXxx()`, OUT is declared with `registerOutParameter()`, and INOUT requires both operations on the same parameter position**. After `CallableStatement.execute()`, read OUT using the appropriate getter and handle `NULL` properly. Number parameters starting from 1, choose `Types` matching the DB signature, distinguish OUT from `ResultSet` and function return values, and control transactions before considering business work complete. Combine these steps with `DataSource`, parameterized SQL, result validation, and `SQLException` handling to call stored procedures cleanly, safely, and verifiably with JDBC.

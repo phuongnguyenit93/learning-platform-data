@@ -1,32 +1,32 @@
-# Tham số IN, OUT và INOUT trong lời gọi thủ tục
+# IN, OUT, and INOUT Parameters in Procedure Calls
 
-Khi gọi stored procedure bằng MyBatis, một tham số có thể được gửi vào, nhận ra hoặc tham gia cả hai chiều. MyBatis biểu đạt hướng truyền bằng `mode=IN`, `mode=OUT` và `mode=INOUT`, kết hợp `statementType="CALLABLE"` để thực thi qua JDBC `CallableStatement`.
+When calling a stored procedure with MyBatis, a parameter can be passed in, received out, or participate in both directions. MyBatis expresses parameter direction with `mode=IN`, `mode=OUT`, and `mode=INOUT`, combined with `statementType="CALLABLE"` to execute via JDBC `CallableStatement`.
 
-Điểm cần nhớ là output parameter thường được ghi trở lại đối tượng tham số sau khi lời gọi hoàn tất. Nó không tự trở thành giá trị trả về của phương thức mapper. Một `int` trả về từ mapper update cũng không mặc định là mã OUT hoặc giá trị RETURN của thủ tục.
+Keep in mind that an output parameter is normally written back onto the parameter object after the call completes. It does not automatically become the mapper method's return value. An `int` returned from a mapper update also does not default to the procedure's OUT code or RETURN value.
 
-## 1. Ba hướng tham số
+## 1. Three Parameter Directions
 
-| Mode | Đầu vào được gửi cho thủ tục? | Giá trị được nhận lại? |
+| Mode | Input Sent to Procedure? | Value Received Back? |
 |---|---|---|
-| `IN` | Có | Không theo cơ chế output parameter |
-| `OUT` | Không dùng như giá trị đầu vào thông thường | Có |
-| `INOUT` | Có | Có, ghi lại vào property tương ứng |
+| `IN` | Yes | Not via output parameter mechanism |
+| `OUT` | Not used as a normal input value | Yes |
+| `INOUT` | Yes | Yes, written back to the matching property |
 
-`IN` là mode mặc định trong mapping tham số MyBatis, nhưng viết tường minh có thể giúp lời gọi thủ tục dễ đọc hơn.
+`IN` is the default mode in MyBatis parameter mapping, though writing it explicitly can make procedure calls easier to read.
 
-Ví dụ hợp đồng:
+Example contract:
 
 ```text
-requested: IN       - số lượng muốn cấp
-budget:    INOUT    - ngân sách ban đầu, sau đó là ngân sách còn lại
-status:    OUT      - kết quả ACCEPTED, REJECTED hoặc INVALID
+requested: IN       - quantity requested for allocation
+budget:    INOUT    - initial budget, then remaining budget
+status:    OUT      - outcome ACCEPTED, REJECTED, or INVALID
 ```
 
-Với `requested=3`, `budget=10`, thủ tục có thể trả `budget=7`, `status=ACCEPTED`. Giá trị budget ban đầu và budget sau gọi là hai trạng thái của cùng tham số INOUT.
+With `requested=3` and `budget=10`, the procedure can return `budget=7` and `status=ACCEPTED`. The initial budget and post-call budget are two states of the same INOUT parameter.
 
-## 2. Hướng tham số khác với kiểu dữ liệu
+## 2. Parameter Direction Differs from Data Type
 
-Một khai báo hoàn chỉnh có thể gồm:
+A complete declaration can include:
 
 ```xml
 #{budget,
@@ -35,20 +35,20 @@ Một khai báo hoàn chỉnh có thể gồm:
   jdbcType=INTEGER}
 ```
 
-| Thành phần | Vai trò |
+| Part | Role |
 |---|---|
-| `budget` | Đường dẫn property trên đối tượng tham số |
-| `mode` | Hướng truyền |
-| `javaType` | Kiểu Java phục vụ mapping/TypeHandler khi cần xác định rõ |
-| `jdbcType` | Kiểu JDBC để bind hoặc đăng ký output parameter |
+| `budget` | Property path on the parameter object |
+| `mode` | Transfer direction |
+| `javaType` | Java type for mapping/TypeHandler when disambiguation is needed |
+| `jdbcType` | JDBC type to bind or register an output parameter |
 
-Đối với OUT/INOUT, `jdbcType` là thông tin quan trọng để `CallableStatement` đăng ký tham số nhận ra. Không bỏ nó rồi kỳ vọng MyBatis luôn suy được từ khai báo thủ tục trong DB.
+For OUT/INOUT, `jdbcType` is essential information for `CallableStatement` to register the outgoing parameter. Do not omit it assuming MyBatis can always infer it from the database's procedure declaration.
 
-`javaType` càng cần rõ khi tham số là `Map` hoặc không có metadata property cụ thể. Nó không thay thế `jdbcType`, và `mode=OUT` không tự xác định output là số, chuỗi hay cursor.
+`javaType` is even more important when the parameter is a `Map` or lacks concrete property metadata. It does not replace `jdbcType`, and `mode=OUT` does not by itself specify whether output is numeric, string, or cursor.
 
-## 3. Một thủ tục minh họa cụ thể trên MySQL
+## 3. Concrete MySQL Procedure Example
 
-Ví dụ sau chỉ tính ngân sách, không ghi bảng và không tự commit:
+The example below only computes budget without writing to a table or self-committing:
 
 ```sql
 DELIMITER //
@@ -72,11 +72,11 @@ END//
 DELIMITER ;
 ```
 
-`DELIMITER` là lệnh của công cụ client hỗ trợ cú pháp đó, không phải phần SQL cần gửi nguyên trong mapper JDBC. Khi tạo thủ tục bằng migration tool, dùng cách phân tách statement mà công cụ đó yêu cầu.
+`DELIMITER` is a command for client tools supporting that syntax, not part of the SQL to send verbatim inside a JDBC mapper. When creating the procedure with a migration tool, use the statement delimiter that tool requires.
 
-Đây là DDL MySQL minh họa. Oracle, SQL Server và PostgreSQL có cách định nghĩa thủ tục/hàm khác nhau; MyBatis không chuyển đổi phần thân thủ tục giữa các hệ quản trị.
+This is illustrative MySQL DDL. Oracle, SQL Server, and PostgreSQL define procedures/functions differently; MyBatis does not translate procedure bodies across database engines.
 
-## 4. Dùng DTO có thể ghi lại output
+## 4. Using a DTO Capable of Receiving Output
 
 ```java
 package com.example.procedure;
@@ -97,13 +97,13 @@ public class AllocationCall {
 }
 ```
 
-DTO có setter cho các property OUT/INOUT. Dùng wrapper như `Integer` nếu null là giá trị hợp lệ hoặc cần nhận biết đầu vào chưa được cung cấp.
+The DTO has setters for OUT/INOUT properties. Use wrappers like `Integer` if null is a valid value or if missing input must be recognizable.
 
-Một record bất biến không phải lựa chọn trực tiếp thuận tiện cho hợp đồng MyBatis cần ghi output trở lại property sau execute. Có thể dùng một đối tượng lời gọi mutable ở tầng persistence rồi chuyển kết quả sang DTO bất biến của service/API.
+An immutable record is not a convenient direct choice for a MyBatis contract that writes outputs back into properties after execution. You can use a mutable call object in the persistence layer and convert the result into an immutable DTO for the service/API layer.
 
-Không dùng chung một `AllocationCall` giữa nhiều luồng hoặc nhiều request; mỗi lời gọi cần trạng thái đầu vào/output riêng.
+Do not share one `AllocationCall` across threads or requests; each call needs its own input/output state.
 
-## 5. Mapper CALLABLE với IN, OUT và INOUT
+## 5. CALLABLE Mapper with IN, OUT, and INOUT
 
 Interface:
 
@@ -129,17 +129,17 @@ XML:
 </mapper>
 ```
 
-Trình tự chính:
+Main sequence:
 
-1. MyBatis tạo `CallableStatement` từ SQL của mapped statement.
-2. Đăng ký output cho OUT/INOUT theo JDBC type.
-3. Bind giá trị đầu vào cho IN/INOUT.
-4. Thực thi lời gọi.
-5. Đọc output và ghi về property `budget`, `status` trên đối tượng `call`.
+1. MyBatis creates a `CallableStatement` from the mapped statement's SQL.
+2. Registers outputs for OUT/INOUT per JDBC type.
+3. Binds input values for IN/INOUT.
+4. Executes the call.
+5. Reads outputs and writes them back to the `budget` and `status` properties on `call`.
 
-Ví dụ dùng `<update>` vì không yêu cầu trả một tập dòng truy vấn. Mapper trả `void`, nên không diễn giải update count của JDBC thành kết quả nghiệp vụ.
+The example uses `<update>` because it does not ask to return a query row set. The mapper returns `void`, so JDBC's update count is not interpreted as a business outcome.
 
-Lời gọi:
+Invocation:
 
 ```java
 AllocationCall call = new AllocationCall();
@@ -152,29 +152,29 @@ System.out.println(call.getBudget()); // 7
 System.out.println(call.getStatus()); // ACCEPTED
 ```
 
-Ví dụ giả định executor thực thi lời gọi ngay, chẳng hạn SIMPLE. Không coi BATCH executor là thay thế tương đương cho thủ tục có output; driver và cơ chế batch có các giới hạn cần kiểm chứng riêng.
+The example assumes an executor that executes calls immediately, such as SIMPLE. Do not treat a BATCH executor as an equivalent drop-in for procedures with outputs; drivers and batching impose constraints that must be verified separately.
 
-## 6. Vị trí tham số trong lời gọi phải khớp khai báo DB
+## 6. Parameter Positions in the Call Must Match DB Declaration
 
-Các tên property Java không tự biến lời gọi thành named-parameter invocation của DB. MyBatis/JDBC vẫn bind các vị trí `?` theo thứ tự xuất hiện trong câu gọi.
+Java property names do not automatically turn the call into a DB named-parameter invocation. MyBatis/JDBC still binds `?` positions in the order they appear in the call string.
 
-Trong ví dụ:
+In the example:
 
 ```text
-Vị trí 1 -> requested -> IN
-Vị trí 2 -> budget    -> INOUT
-Vị trí 3 -> status    -> OUT
+Position 1 -> requested -> IN
+Position 2 -> budget    -> INOUT
+Position 3 -> status    -> OUT
 ```
 
-Đổi thứ tự hai placeholder mà không đổi chữ ký thủ tục có thể gây lỗi kiểu dữ liệu hoặc nhận giá trị sai.
+Swapping two placeholders without changing the procedure signature can cause data-type errors or assign values to the wrong meanings.
 
-Tên `requested` không cần giống tên `p_requested` trong thủ tục, nhưng hướng truyền, vị trí và kiểu phải tương thích. Đối chiếu cả schema/package của thủ tục khi có các tên trùng nhau hoặc overload ở DB.
+The name `requested` does not have to match `p_requested` inside the procedure, yet direction, position, and type must be compatible. Also check the procedure's schema/package when duplicate names or overloads exist in the DB.
 
-Không nhận tên thủ tục tùy ý từ request rồi nội suy vào SQL. Hãy định nghĩa các lời gọi được hỗ trợ trong mapper và bind dữ liệu nghiệp vụ bằng `#{...}`.
+Do not take an arbitrary procedure name from a request and interpolate it into SQL. Define supported calls in mappers and bind business data with `#{...}`.
 
-## 7. Khi dùng @Param hoặc Map
+## 7. When Using @Param or Map
 
-Nếu interface thay thành:
+If the interface changes to:
 
 ```java
 void calculate(
@@ -182,7 +182,7 @@ void calculate(
 );
 ```
 
-XML cần đường dẫn tương ứng:
+XML needs matching paths:
 
 ```xml
 #{call.requested,mode=IN,jdbcType=INTEGER}
@@ -190,61 +190,61 @@ XML cần đường dẫn tương ứng:
 #{call.status,mode=OUT,javaType=java.lang.String,jdbcType=VARCHAR}
 ```
 
-Không thêm `@Param("call")` mà vẫn giữ mọi property như thể đối tượng còn là root trực tiếp.
+Do not add `@Param("call")` while leaving every property as if the object were still the direct root.
 
-Có thể dùng một map mutable:
+You can use a mutable map:
 
 ```java
 Map<String, Object> args = new java.util.HashMap<>();
 args.put("requested", 3);
 args.put("budget", 10);
-// status có thể được MyBatis ghi vào sau execute.
+// status can be written by MyBatis after execute.
 ```
 
-Với map, khai báo `javaType` tường minh cho output giúp tránh sự mơ hồ khi giá trị ban đầu không có hoặc null. DTO thường dễ bảo trì hơn khi thủ tục có nhiều tham số vì tên và kiểu được thể hiện trong một hợp đồng Java.
+With a map, declaring `javaType` explicitly for outputs avoids ambiguity when no initial value exists or it is null. A DTO is usually easier to maintain when a procedure has many parameters because names and types are expressed in a Java contract.
 
-Không dùng map bất biến nếu MyBatis cần ghi output vào nó.
+Do not use an immutable map if MyBatis needs to write outputs into it.
 
-## 8. Null cần có ý nghĩa ở cả ba tầng
+## 8. Null Must Have Clear Meaning Across All Three Layers
 
-Một IN null, một OUT chưa được gán và một INOUT null là các trường hợp khác nhau:
+A null IN, an unassigned OUT, and a null INOUT are distinct cases:
 
-- IN null được bind làm đầu vào theo kiểu JDBC đã xác định.
-- OUT không cần một giá trị khởi tạo có nghĩa trong Java, nhưng cần nơi nhận kết quả.
-- INOUT null vừa là đầu vào null vừa có thể nhận output sau xử lý.
+- A null IN is bound as input under the specified JDBC type.
+- An OUT needs no meaningful initial value in Java, only a target to receive the result.
+- A null INOUT acts both as a null input and as a slot to receive post-processing output.
 
-Thủ tục cần quy định cách xử lý null. Wrapper Java giúp giữ trạng thái đó, nhưng không tự quyết định null có hợp lệ hay không.
+The procedure must define how nulls are handled. Java wrappers preserve that state, but do not by themselves decide whether null is valid.
 
-Nếu kết quả số có thể null, không chuyển ngay sang primitive mà bỏ qua kiểm tra. Driver/handler cũng cần phân biệt null với 0 theo đúng kiểu.
+If numeric results can be null, do not convert straight to primitives skipping checks. The driver/handler must also distinguish null from 0 according to the type.
 
-Với chuỗi, kiểm tra thêm rỗng, null, Unicode và kích thước output thực tế. Cách một DB hoặc driver xử lý các giá trị này không nhất thiết giống vendor khác.
+For strings, also verify empty strings, null, Unicode, and actual output length limits. How one DB or driver handles these values does not necessarily match another vendor.
 
-## 9. OUT parameter khác result set và giá trị RETURN
+## 9. OUT Parameters Differ from Result Sets and RETURN Values
 
-Một lời gọi thủ tục có thể tạo nhiều loại đầu ra:
+A procedure call can produce several kinds of outputs:
 
-| Loại | Cách hiểu |
+| Kind | How to Understand It |
 |---|---|
-| OUT/INOUT parameter | Giá trị ở vị trí tham số đã đăng ký output |
-| Result set | Một hoặc nhiều tập dòng cần result mapping tương ứng |
-| Update count | Số dòng ảnh hưởng hoặc trạng thái update count theo JDBC/driver |
-| Function return/procedure return code | Giá trị trả ở vị trí/cú pháp riêng theo DB và JDBC |
+| OUT/INOUT parameter | Value at an output-registered parameter position |
+| Result set | One or more row sets needing corresponding result mapping |
+| Update count | Affected row count or update-count status per JDBC/driver |
+| Function return / procedure return code | Value returned at a DB- and JDBC-specific position/syntax |
 
-Đặt mapper trả `int` không tự chọn một OUT integer làm giá trị trả về. Với đường update, `int` thường là update count mà executor trả, không phải `status` hoặc `returnCode` trong DTO.
+Making a mapper return `int` does not automatically pick an integer OUT parameter as the return value. On the update path, `int` is normally the update count returned by the executor, not `status` or `returnCode` inside the DTO.
 
-Một hàm theo JDBC có thể dùng dạng escape tương tự:
+A JDBC function call can use an escape form like:
 
 ```text
 {? = call function_name(?) }
 ```
 
-Vị trí đầu là giá trị nhận về, làm thay đổi chỉ số các tham số còn lại. Cách gọi hàm, thủ tục và return code cần được xác định theo vendor/driver, không đổi `{call ...}` thành dạng đó chỉ vì muốn mapper trả một số.
+The first position is the return slot, shifting the indices of remaining parameters. How functions, procedures, and return codes are called must be determined per vendor/driver; do not switch `{call ...}` to that form merely because you want the mapper to return a number.
 
-Nếu thủ tục trả bảng dữ liệu, cần cấu hình result map/result set phù hợp. OUT cursor của một số DB còn có yêu cầu JDBC type, result mapping và vòng đời riêng; nó không tương đương một OUT VARCHAR lớn.
+If a procedure returns data tables, configure appropriate result maps/result sets. An OUT cursor in some DBs also has its own JDBC type, result mapping, and lifecycle requirements; it is not equivalent to an OUT large VARCHAR.
 
-## 10. Kiểu số và numericScale cho output
+## 10. Numeric Types and numericScale for Outputs
 
-Ví dụ output thập phân:
+Decimal output example:
 
 ```xml
 #{total,
@@ -254,25 +254,25 @@ Ví dụ output thập phân:
   numericScale=2}
 ```
 
-`numericScale` có thể tham gia cách đăng ký tham số số qua JDBC. Nó không thay thế định nghĩa precision/scale của thủ tục, kiểu DB hoặc quy tắc làm tròn nghiệp vụ.
+`numericScale` can participate in registering numeric parameters through JDBC. It does not replace the procedure's precision/scale definition, DB column types, or business rounding rules.
 
-Cần kiểm tra giá trị lớn, phần lẻ, null và hành vi đọc lại trên từng driver. Không đổi sang `double` chỉ để tránh khai báo output chính xác, vì có thể làm mất tính chính xác thập phân.
+Verify large values, fractional digits, nulls, and read-back behavior on each driver. Do not switch to `double` just to avoid declaring exact output types, as that can lose decimal precision.
 
-Với kiểu vendor-specific như array, object hoặc cursor, chỉ ghi `javaType` không đủ. Cần JDBC type/TypeHandler và hợp đồng hỗ trợ của driver phù hợp.
+For vendor-specific types such as arrays, objects, or cursors, writing `javaType` alone is not enough. Appropriate JDBC types/TypeHandlers and driver support contracts are required.
 
-## 11. Cache và lời gọi thủ tục có output hoặc tác dụng ghi
+## 11. Caching and Procedure Calls with Outputs or Write Effects
 
-Cache kết quả SELECT không có cùng hợp đồng với việc thực thi một thủ tục có output. Trong MyBatis, cache cấp hai không hỗ trợ lưu lời gọi stored procedure có OUT parameter như một truy vấn cache thông thường; cần đặt `useCache=false` cho đường SELECT CALLABLE tương ứng.
+Caching SELECT results does not share the same contract as executing a procedure with outputs. In MyBatis, second-level cache does not support caching stored procedure calls with OUT parameters like ordinary cached queries; set `useCache=false` on the corresponding SELECT CALLABLE path.
 
-Nếu dùng `<select statementType="CALLABLE">` cho một thủ tục có ghi dữ liệu hoặc cần thực thi lại mỗi lần, còn phải xét local cache. `useCache=false` không tắt local cache. Một yêu cầu flush phù hợp giúp không thay lần gọi thực tế bằng kết quả cũ trong session.
+If using `<select statementType="CALLABLE">` for a procedure that writes data or must run every time, also consider local cache. `useCache=false` does not turn off local cache. An appropriate flush setting prevents replacing an actual call with a stale result inside the session.
 
-Ví dụ chính dùng `<update>` nên đi qua đường thao tác ghi của executor: local cache được xóa, và `flushCache=true` yêu cầu invalidation cache liên quan theo cấu hình. Điều này vẫn không làm MyBatis tự nhận diện mọi bảng mà thủ tục tác động.
+The main example uses `<update>`, so it goes through the executor's write path: local cache is cleared, and `flushCache=true` requests invalidation of related caches per configuration. This still does not make MyBatis automatically detect every table the procedure touches.
 
-Nếu thủ tục thay đổi các bảng đang được cache ở namespace khác, cần chính sách invalidation rõ ràng. Nội dung bên trong DB không tự cung cấp bản đồ phụ thuộc cache cho MyBatis.
+If a procedure modifies tables cached in other namespaces, an explicit invalidation policy is needed. Internal DB logic does not supply a cache dependency map to MyBatis.
 
-## 12. Giao dịch Spring và output không phải cùng một mốc
+## 12. Spring Transactions and Output Are Not the Same Milestone
 
-Trong Spring, mapper CALLABLE nên dùng cùng template/factory/datasource với transaction manager của ca sử dụng:
+In Spring, CALLABLE mappers should share the same template/factory/data source as the use case's transaction manager:
 
 ```java
 @Transactional(transactionManager = "appTransactionManager")
@@ -287,64 +287,64 @@ public AllocationResult calculate(int requested, int budget) {
 }
 ```
 
-`AllocationResult` ở đây là DTO kết quả của service. Thủ tục ví dụ chỉ tính toán, nhưng với thủ tục ghi dữ liệu cần phân biệt:
+`AllocationResult` here is the service's result DTO. The example procedure only computes, whereas for write procedures distinguish:
 
 ```text
-Đã nhận OUT status
-    không đồng nghĩa
-Giao dịch nghiệp vụ đã commit thành công
+Receiving OUT status
+    does not mean
+The business transaction committed successfully
 ```
 
-Lỗi còn có thể xuất hiện ở bước sau hoặc khi transaction hoàn tất. Các property Java đã được gán output cũng không tự trở lại giá trị cũ nếu JDBC rollback.
+Errors can still happen in later steps or when the transaction completes. Java properties already populated with outputs also do not revert to old values if JDBC rolls back.
 
-Nếu thủ tục trả mã lỗi nghiệp vụ qua OUT thay vì ném lỗi DB, Spring không tự hiểu mã đó phải làm rollback. Service cần diễn giải kết quả và ném lỗi/đánh dấu rollback theo hợp đồng phù hợp.
+If the procedure returns a business error code via OUT instead of throwing a DB error, Spring does not automatically interpret that code as requiring rollback. The service must interpret the result and throw an exception or mark rollback per contract.
 
-Không tự gọi commit/rollback trên `SqlSessionTemplate`. Đồng thời, cần biết thủ tục có tự commit, dùng transaction tự trị hoặc thao tác trên tài nguyên khác hay không; những semantics đó có thể vượt phạm vi rollback mà Spring bên ngoài quản lý.
+Do not manually call commit/rollback on `SqlSessionTemplate`. Also know whether the procedure self-commits, uses autonomous transactions, or touches external resources; those semantics can fall outside the rollback scope managed externally by Spring.
 
-## 13. Khác biệt vendor cần kiểm chứng
+## 13. Vendor Differences to Verify
 
-| Khía cạnh | Điều cần kiểm tra |
+| Aspect | What to Check |
 |---|---|
-| Procedure và function | DB phân biệt thế nào, JDBC cần cú pháp nào? |
-| Escape call syntax | Driver xử lý `{call ...}` ra sao với đối tượng được gọi? |
-| Chữ ký | Vị trí, mode, overload, schema/package |
-| Kiểu dữ liệu | Boolean, số, ngày giờ, chuỗi và kiểu vendor-specific |
-| Output | Giá trị trả qua OUT, return code, result set hay kết hợp? |
-| Update counts | Có nhiều update count/result set trước output không? |
-| Giao dịch | Có commit nội bộ hoặc yêu cầu transaction đặc biệt không? |
-| Driver options | Có lựa chọn ảnh hưởng cách phân biệt call procedure/function không? |
+| Procedure vs. function | How the DB distinguishes them and what syntax JDBC requires |
+| Escape call syntax | How the driver handles `{call ...}` for the target object |
+| Signature | Position, mode, overloads, schema/package |
+| Data types | Booleans, numbers, date/time, strings, and vendor-specific types |
+| Outputs | Returned via OUT, return code, result set, or combination |
+| Update counts | Whether multiple update counts/result sets precede outputs |
+| Transactions | Whether internal commits or special transaction requirements exist |
+| Driver options | Whether options affect how procedure vs. function calls are distinguished |
 
-Một lời gọi chạy trên MySQL không chứng minh nó chạy tương đương trên Oracle hoặc PostgreSQL. Tách statement theo vendor khi cần, nhưng giữ hợp đồng service rõ ràng và kiểm tra cả giá trị lẫn tác dụng dữ liệu.
+A call working on MySQL does not prove it works identically on Oracle or PostgreSQL. Split statements by vendor when needed, while keeping the service contract clear and verifying both values and data effects.
 
-## 14. Không tái sử dụng output cũ sau lỗi
+## 14. Do Not Reuse Stale Outputs After an Error
 
-Nếu gọi lại cùng DTO sau một lần thất bại, một số property có thể vẫn mang output của lần trước hoặc chỉ được gán một phần trước khi lỗi xuất hiện.
+If reusing the same DTO after a failure, some properties may still hold previous outputs or only be partially populated before the error occurred.
 
-Do đó:
+Therefore:
 
-- Tạo đối tượng lời gọi mới cho mỗi thao tác độc lập khi có thể.
-- Không đọc output sau exception như thể đó là kết quả thành công đầy đủ.
-- Không dùng cùng DTO mutable giữa các luồng.
-- Khi retry transaction, chuẩn bị lại đầu vào/INOUT theo ý định gốc, không lấy nhầm output dở dang làm đầu vào mới.
+- Create a fresh call object for each independent operation whenever possible.
+- Do not read outputs after an exception as if they were a complete successful result.
+- Do not share mutable DTOs across threads.
+- When retrying a transaction, re-initialize inputs/INOUTs to original intent rather than accidentally feeding partial outputs back as new inputs.
 
-Trong ví dụ budget, retry với budget đã bị giảm ở lần gọi trước có thể làm phép tính lặp lại sai, ngay cả khi phần DB đã rollback. Trạng thái Java và trạng thái transaction là hai vòng đời khác nhau.
+In the budget example, retrying with a budget already decremented by a prior call would repeat the math erroneously even if the DB rolled back. Java object state and transaction state have two separate lifecycles.
 
-## 15. Kiểm thử lời gọi hai chiều
+## 15. Testing Two-Way Calls
 
-Một bộ kiểm thử tích hợp nên có:
+An integration test suite should cover:
 
-| Ca | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| IN bình thường | Thủ tục nhận đúng giá trị theo vị trí |
-| OUT không khởi tạo | Property được gán đúng sau execute |
-| INOUT | Đầu vào được dùng và output ghi lại đúng |
-| Null | Không nhầm null với 0/false/rỗng ngoài hợp đồng |
-| Chuỗi/số biên | Không cắt dữ liệu hoặc làm tròn ngoài dự kiến |
-| Mã nghiệp vụ thất bại | Service diễn giải đúng và quyết định transaction phù hợp |
-| Lỗi JDBC/thủ tục | Không dùng output cũ hoặc báo thành công giả |
-| Gọi lặp trong cùng session | Không bị cache thay thế thực thi ngoài ý muốn |
-| Nhiều vendor/driver | Cú pháp, kiểu và transaction đúng trên từng môi trường hỗ trợ |
+| Normal IN | Procedure receives exact values by position |
+| Uninitialized OUT | Property is populated accurately after execute |
+| INOUT | Input is consumed and output written back accurately |
+| Null | Null is not confused with 0/false/empty contrary to contract |
+| Boundary strings/numbers | No unexpected truncation or rounding |
+| Business failure code | Service interprets accurately and makes the right transaction decision |
+| JDBC/procedure error | Stale outputs are not used and false success is not reported |
+| Repeated calls in same session | Not unexpectedly served from cache instead of executing |
+| Multiple vendors/drivers | Syntax, types, and transactions are right in every supported environment |
 
-Với thủ tục có ghi, kiểm tra dữ liệu bằng transaction/session mới sau khi lời gọi service hoàn tất. Unit test chỉ gán output lên mock DTO không thể chứng minh `CallableStatement` đã đăng ký đúng kiểu hoặc driver đọc output đúng.
+For write procedures, verify data using a fresh transaction/session after the service call completes. Unit tests that merely assign outputs on a mocked DTO cannot prove `CallableStatement` registered the right types or that the driver reads outputs properly.
 
-IN, OUT và INOUT là một hợp đồng truyền dữ liệu hai chiều. Để dùng đúng với MyBatis, hãy khai báo CALLABLE, khớp vị trí và JDBC type, cung cấp nơi nhận output có thể ghi được, rồi tách rõ output parameter với result set, update count và kết quả commit của giao dịch.
+IN, OUT, and INOUT form a two-way data-transfer contract. To use them properly with MyBatis, declare CALLABLE, align positions and JDBC types, provide writable targets for outputs, and keep output parameters clearly separated from result sets, update counts, and transaction commit outcomes.

@@ -1,46 +1,46 @@
-# Tránh giả định MyBatis-Plus hoặc tiện ích bên ngoài là khả năng của lõi
+# Avoiding Mistaking MyBatis-Plus or External Utilities for Core Capabilities
 
-Một dự án có thể dùng MyBatis cùng Spring Boot, MyBatis-Plus, PageHelper, MyBatis Generator và nhiều tiện ích nội bộ. Các thành phần cùng xuất hiện trên đường truy cập dữ liệu nên người đọc dễ nghĩ tất cả API đều là khả năng sẵn có của MyBatis.
+A project may use MyBatis alongside Spring Boot, MyBatis-Plus, PageHelper, MyBatis Generator, and various internal utilities. Because all of these components appear along the data-access path, readers can easily assume every API is a built-in capability of core MyBatis.
 
-Sự nhầm lẫn này ảnh hưởng trực tiếp đến tổ chức mã: một module được giới thiệu là dùng MyBatis thuần nhưng lại yêu cầu `BaseMapper`, một DTO API phụ thuộc kiểu phân trang của plugin, hoặc một câu SQL tự viết được cho là tự động có điều kiện xóa mềm. Để giữ chủ động với SQL và mapping, cần biết tính năng đến từ thành phần nào, cần cấu hình gì và có phạm vi tác động đến đâu.
+This confusion directly harms code organization: a module described as plain MyBatis ends up requiring `BaseMapper`, an API DTO becomes coupled to a plugin's pagination type, or a handwritten SQL statement is assumed to automatically include a soft-delete predicate. To stay in control of SQL and mapping, you must know which component provides each feature, what configuration it needs, and what scope it affects.
 
-## 1. MyBatis là lõi; hệ sinh thái bổ sung các vai trò khác
+## 1. MyBatis is the core; the ecosystem supplies other roles
 
-MyBatis lõi cung cấp các khái niệm như:
+Core MyBatis provides concepts such as:
 
-- `SqlSessionFactory`, `SqlSession`, executor và mapped statement.
-- Mapper interface liên kết với SQL XML hoặc annotation.
-- Binding tham số qua `#{...}`, named parameters và các quy tắc liên quan.
-- SQL động XML như `<if>`, `<foreach>`, `<where>`, `<set>`, `<choose>`.
-- `resultMap`, association, collection và ánh xạ kết quả.
-- `TypeHandler`, plugin `Interceptor`, `LanguageDriver`.
-- Local cache và second-level cache theo cấu hình MyBatis.
-- Giao dịch qua cơ chế transaction được cấu hình và các thao tác session tương ứng.
+- `SqlSessionFactory`, `SqlSession`, executors, and mapped statements.
+- Mapper interfaces bound to XML or annotation SQL.
+- Parameter binding via `#{...}`, named parameters, and related rules.
+- XML dynamic SQL tags such as `<if>`, `<foreach>`, `<where>`, `<set>`, and `<choose>`.
+- `resultMap`, associations, collections, and result mapping.
+- `TypeHandler`, plugin `Interceptor`, and `LanguageDriver`.
+- Local cache and second-level cache per MyBatis configuration.
+- Transactions via the configured transaction mechanism and corresponding session operations.
 
-Các khả năng đó không tự đồng nghĩa MyBatis có một lớp CRUD generic cho mọi entity, tự viết SQL phân trang theo mọi database, tự thêm tenant, tự cấu hình Spring transaction hoặc tự sinh Java model từ bảng.
+Those capabilities do not mean core MyBatis comes with a generic CRUD base class for every entity, writes dialect-specific pagination SQL automatically, injects tenant filters, configures Spring transactions, or generates Java models from tables.
 
-Những chức năng bổ sung có thể được cung cấp bởi thư viện khác hoặc bằng mã tự viết. Việc một khả năng không nằm trong lõi không làm nó kém giá trị; điều cần thiết là nhận diện đúng dependency và hợp đồng của nó.
+Additional features can come from external libraries or handwritten code. The fact that a feature sits outside core does not make it less valuable; what matters is identifying its exact dependency and contract.
 
-## 2. Bản đồ các thành phần thường gặp
+## 2. Map of commonly seen components
 
-| Thành phần | Vai trò chính | Ví dụ nhận diện |
+| Component | Primary role | Identification examples |
 |---|---|---|
-| MyBatis lõi | Thực thi SQL và mapping | `org.apache.ibatis.session.SqlSession`, `org.apache.ibatis.annotations.Select` |
-| MyBatis-Spring | Tích hợp MyBatis với Spring | `SqlSessionTemplate`, `@MapperScan`, tham gia giao dịch Spring theo cấu hình |
-| MyBatis Spring Boot starter | Hỗ trợ cấu hình trong Spring Boot | Auto-configuration và cấu hình `mybatis.*` phù hợp phiên bản tích hợp |
-| MyBatis-Plus | Mở rộng MyBatis với CRUD, wrapper và các tiện ích khác | `BaseMapper`, `LambdaQueryWrapper`, các annotation `com.baomidou...` |
-| PageHelper | Cơ chế hỗ trợ phân trang qua tích hợp/plugin | `com.github.pagehelper.PageHelper` |
-| MyBatis Generator | Sinh mã từ metadata database | Model, Mapper, XML hoặc loại đầu ra theo target runtime |
-| MyBatis Dynamic SQL | Thư viện riêng để dựng SQL bằng DSL Java | API trong `org.mybatis.dynamic.sql` |
-| Tiện ích của dự án | Quy ước và hành vi do nhóm tự xây | `TenantContext`, `BaseRepository`, wrapper hoặc interceptor nội bộ |
+| Core MyBatis | SQL execution and mapping | `org.apache.ibatis.session.SqlSession`, `org.apache.ibatis.annotations.Select` |
+| MyBatis-Spring | Integrates MyBatis with Spring | `SqlSessionTemplate`, `@MapperScan`, joins Spring transactions per config |
+| MyBatis Spring Boot starter | Configuration support in Spring Boot | Auto-configuration and `mybatis.*` properties for the integrated version |
+| MyBatis-Plus | Extends MyBatis with CRUD, wrappers, and utilities | `BaseMapper`, `LambdaQueryWrapper`, `com.baomidou...` annotations |
+| PageHelper | Pagination mechanism via integration/plugin | `com.github.pagehelper.PageHelper` |
+| MyBatis Generator | Generates code from database metadata | Models, Mappers, XML, or outputs per target runtime |
+| MyBatis Dynamic SQL | Separate library for building SQL via Java DSL | APIs in `org.mybatis.dynamic.sql` |
+| Project utilities | Team-built conventions and behaviors | `TenantContext`, `BaseRepository`, internal wrappers or interceptors |
 
-MyBatis Generator và MyBatis Dynamic SQL thuộc hệ sinh thái MyBatis nhưng vẫn là thành phần riêng cần được chọn và cấu hình. “Cùng hệ sinh thái” không có nghĩa các API đó có sẵn khi chỉ khai báo dependency lõi.
+MyBatis Generator and MyBatis Dynamic SQL belong to the MyBatis ecosystem yet remain separate components that must be explicitly chosen and configured. "Same ecosystem" does not mean those APIs are available when only the core dependency is declared.
 
-MyBatis lõi cũng có một số API dựng SQL bằng Java, chẳng hạn `org.apache.ibatis.jdbc.SQL`, cùng cơ chế SQL provider. Không nên gọi mọi hình thức dựng SQL bằng Java là MyBatis Dynamic SQL; cần xem đúng API đang dùng.
+Core MyBatis also includes Java SQL-building helpers such as `org.apache.ibatis.jdbc.SQL` alongside SQL providers. Do not call every form of Java-based SQL construction "MyBatis Dynamic SQL"; verify the exact API in use.
 
-## 3. Nhìn import trước khi kết luận về tính năng
+## 3. Check imports before concluding what features exist
 
-Ví dụ mapper thuần:
+Example plain mapper:
 
 ```java
 import org.apache.ibatis.annotations.Param;
@@ -52,9 +52,9 @@ public interface OrderMapper {
 }
 ```
 
-SQL của phương thức được khai báo rõ. MyBatis biết statement nào tương ứng với lời gọi đó.
+The method's SQL is declared explicitly. MyBatis knows which statement corresponds to that call.
 
-Một ví dụ khác:
+Another example:
 
 ```java
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -63,27 +63,27 @@ public interface OrderPlusMapper extends BaseMapper<OrderEntity> {
 }
 ```
 
-`BaseMapper` ở đây là API của MyBatis-Plus. Lớp generic này không phải một interface CRUD trong MyBatis lõi mà mọi mapper đều có thể kế thừa sau khi chỉ thêm `org.mybatis:mybatis`.
+Here `BaseMapper` is a MyBatis-Plus API. This generic interface is not a core MyBatis CRUD class that any mapper can extend simply by adding `org.mybatis:mybatis`.
 
-Ngay cả khi dự án compile được do một dependency bắc cầu cung cấp class, vẫn cần cấu hình runtime phù hợp để các statement được mở rộng hoạt động. Thêm một import không tự cấu hình toàn bộ cơ chế tích hợp.
+Even when a project compiles because a transitive dependency supplies the class, proper runtime configuration is still required for extended statements to work. Adding an import does not configure the entire integration mechanism.
 
-### Import là dấu hiệu, artifact là bằng chứng đầy đủ hơn
+### Imports are clues; resolved artifacts are stronger proof
 
-| Import hoặc API | Nguồn cần kiểm tra |
+| Import or API | Source to inspect |
 |---|---|
-| `org.apache.ibatis.annotations.Mapper` | MyBatis lõi |
+| `org.apache.ibatis.annotations.Mapper` | Core MyBatis |
 | `org.mybatis.spring.annotation.MapperScan` | MyBatis-Spring |
-| `org.springframework.transaction.annotation.Transactional` | Spring transaction |
+| `org.springframework.transaction.annotation.Transactional` | Spring transactions |
 | `com.baomidou.mybatisplus.core.mapper.BaseMapper` | MyBatis-Plus |
 | `com.baomidou.mybatisplus.annotation.TableName` | MyBatis-Plus |
 | `com.github.pagehelper.PageHelper` | PageHelper |
 | `org.mybatis.dynamic.sql...` | MyBatis Dynamic SQL |
 
-Tên package là cách tìm nhanh, nhưng để kết luận dependency thực tế cần xem artifact được resolve và phiên bản của nó. Một class được kéo vào qua starter hoặc dependency bắc cầu vẫn có nguồn sở hữu riêng.
+Package names offer a quick lookup, yet to confirm actual dependencies you must inspect resolved artifacts and their versions. A class pulled in via a starter or transitive dependency still has its own owning library.
 
-## 4. Ví dụ CRUD của MyBatis-Plus cần được gọi đúng tên
+## 4. MyBatis-Plus CRUD examples must be named accurately
 
-Một entity minh họa:
+Illustrative entity:
 
 ```java
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -122,7 +122,7 @@ public interface OrderPlusMapper extends BaseMapper<OrderEntity> {
 }
 ```
 
-Tạo điều kiện bằng wrapper:
+Building predicates with a wrapper:
 
 ```java
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -134,23 +134,23 @@ LambdaQueryWrapper<OrderEntity> condition =
 java.util.List<OrderEntity> rows = mapper.selectList(condition);
 ```
 
-Đây là cách dùng MyBatis-Plus. Generic CRUD, metadata entity và wrapper thuộc lớp mở rộng đó. Chúng không phải cú pháp thay thế có sẵn trong mapper XML của MyBatis lõi.
+This is MyBatis-Plus usage. Generic CRUD, entity metadata, and wrappers belong to that extension layer. They are not built-in alternatives inside core MyBatis XML mappers.
 
-Ví dụ chỉ mô tả điều kiện trạng thái, không đại diện cho mọi điều kiện nghiệp vụ của một hệ thống đa tenant. Dự án vẫn phải xác định tenant, quyền truy cập, xóa mềm và giới hạn truy vấn theo hợp đồng thực tế.
+The example illustrates only a status condition and does not represent every business constraint in a multi-tenant system. Projects must still define tenant filters, access rights, soft deletes, and query limits per actual contracts.
 
-Nếu chuyển đoạn mã sang một module chỉ có MyBatis lõi, cần thay wrapper và generic CRUD bằng SQL hoặc một cơ chế dựng SQL khác được module đó sử dụng. Không thể chỉ đổi tên dependency rồi giữ nguyên mọi API.
+If moving this code to a module containing only core MyBatis, replace wrappers and generic CRUD with SQL or another SQL-building mechanism used by that module. You cannot simply swap dependency names while keeping all the same APIs.
 
-## 5. Phân trang: RowBounds, SQL tự viết và plugin là ba lựa chọn khác nhau
+## 5. Pagination: RowBounds, handwritten SQL, and plugins are three distinct options
 
-### RowBounds là khái niệm của lõi
+### RowBounds is a core concept
 
-`RowBounds` có trong MyBatis, nhưng không nên mặc định nó sẽ chuyển mọi câu SELECT thành SQL phân trang vật lý đúng dialect. Cơ chế giới hạn ở tầng MyBatis/JDBC và khả năng driver có thể khác với một câu SQL có `LIMIT/OFFSET` hoặc cú pháp tương ứng.
+`RowBounds` exists in MyBatis, yet you should not assume it converts every `SELECT` into dialect-appropriate physical pagination SQL. Limiting at the MyBatis/JDBC layer and driver capabilities can behave differently from SQL with explicit `LIMIT/OFFSET` or equivalent syntax.
 
-Một plugin có thể can thiệp để tạo phân trang vật lý, nhưng đó là hành vi của plugin và cấu hình thực tế, không phải bảo đảm chung chỉ vì phương thức nhận `RowBounds`.
+A plugin can intercept calls to generate physical pagination, but that is behavior of the plugin and active configuration—not a universal guarantee merely because a method accepts `RowBounds`.
 
-### SQL phân trang có thể viết bằng MyBatis thuần
+### Pagination SQL can be written in plain MyBatis
 
-Ví dụ cho PostgreSQL:
+PostgreSQL example:
 
 ```java
 public interface OrderSearchMapper {
@@ -183,89 +183,89 @@ public interface OrderSearchMapper {
 </mapper>
 ```
 
-Interface trong ví dụ thuộc package `com.example`; DTO `OrderRow` có các thuộc tính tương ứng. Giá trị limit và offset cần được kiểm tra trước khi gọi.
+The interface in this example belongs to package `com.example`; DTO `OrderRow` holds matching properties. `limit` and `offset` must be validated before calling.
 
-Ở đây SQL vật lý được lập trình viên viết trực tiếp. Không có một đối tượng page tự biết tổng số bản ghi; nếu use case cần tổng, cần thêm truy vấn đếm hoặc một thiết kế khác phù hợp.
+Here physical SQL is written directly by the developer. There is no page object automatically knowing the total record count; if the use case needs a total, add a count query or another suitable design.
 
-### PageHelper và phân trang MyBatis-Plus là phần mở rộng
+### PageHelper and MyBatis-Plus pagination are extensions
 
-Nếu thấy `PageHelper.startPage(...)`, hãy tìm dependency và cấu hình PageHelper. Nếu thấy `Page`, `IPage` hoặc interceptor phân trang của MyBatis-Plus, hãy xác định đúng lớp và cấu hình của MyBatis-Plus.
+If you see `PageHelper.startPage(...)`, inspect the PageHelper dependency and configuration. If you see `Page`, `IPage`, or a MyBatis-Plus pagination interceptor, identify the exact MyBatis-Plus classes and setup.
 
-Không cài đồng thời nhiều cơ chế phân trang lên cùng đường truy vấn mà không kiểm chứng thứ tự và phạm vi. Việc một plugin thêm phân trang rồi SQL lại có phân trang sẵn có thể gây biến đổi ngoài mong muốn.
+Never install multiple pagination mechanisms simultaneously on the same query path without verifying order and scope. Having a plugin inject pagination onto SQL that already includes pagination can cause unintended SQL rewrites.
 
-## 6. Những tính năng thường bị gán nhầm cho lõi
+## 6. Features frequently misattributed to core MyBatis
 
-| Tính năng được nhắc tới | Điều cần xác định trước khi dùng |
+| Claimed feature | What to verify before relying on it |
 |---|---|
-| “Mapper có sẵn insert/update/delete cho entity” | Do generic mapper nào cung cấp, cấu hình metadata ra sao |
-| “Tự thêm điều kiện tenant” | Plugin hoặc SQL nào thực hiện; đường nào được bao phủ |
-| “Tự xóa mềm” | Annotation/cấu hình của tiện ích nào; SQL tự viết có áp dụng không |
-| “Tự optimistic locking bằng version” | Cơ chế nào thêm điều kiện và tăng version; method nào được hỗ trợ |
-| “Tự điền createdAt, updatedAt” | Java-side fill handler, database default, trigger hay mã ứng dụng |
-| “Tự sinh ID” | JDBC generated key, `selectKey`, database sequence hay bộ sinh ID ứng dụng |
-| “Tự tạo schema từ entity” | Công cụ nào thực hiện; MyBatis mapping không tự là migration |
-| “Cache sẵn dùng Redis” | Cache adapter và cấu hình nào; lõi không tự chọn Redis |
-| “Có transaction nhờ BaseMapper” | Transaction manager và ranh giới service thực tế là gì |
+| "Mappers have built-in insert/update/delete for entities" | Which generic mapper supplies them, and how metadata is configured |
+| "Automatically adds tenant predicates" | Which plugin or SQL does it; which paths are covered |
+| "Automatic soft delete" | Which utility's annotations/config apply; does custom handwritten SQL get it? |
+| "Automatic optimistic locking via version" | Which mechanism adds version checks and increments; which methods are supported |
+| "Auto-populates createdAt, updatedAt" | Java-side fill handler, database default, trigger, or application code |
+| "Auto-generates IDs" | JDBC generated keys, `selectKey`, database sequences, or app ID generator |
+| "Auto-creates schema from entities" | Which tool executes DDL; MyBatis mappings are not migrations |
+| "Built-in Redis caching" | Which cache adapter and configuration; core does not choose Redis on its own |
+| "Transactions come from BaseMapper" | What actual transaction manager and service boundaries are configured |
 
-Không chỉ hỏi “có tính năng không”. Cần hỏi thêm “tính năng này áp dụng ở đâu và khi nào không áp dụng”.
+Do not ask only "do we have this feature?" Also ask "where does this feature apply, and when does it not apply?"
 
-## 7. Annotation mở rộng không bảo đảm mọi SQL tự viết được biến đổi
+## 7. Extension annotations do not guarantee every handwritten SQL statement is rewritten
 
-### Xóa mềm
+### Soft delete
 
-Một annotation hoặc cấu hình xóa mềm của MyBatis-Plus có thể tác động tới các thao tác được cơ chế đó quản lý. Không suy luận rằng một câu XML tự viết bất kỳ sẽ luôn tự có:
+A MyBatis-Plus soft-delete annotation or configuration can affect operations managed by that mechanism. Never assume any arbitrary handwritten XML statement will automatically receive:
 
 ```sql
 AND deleted = 0
 ```
 
-Tùy loại thao tác và cách tích hợp, custom SQL có thể cần biểu diễn điều kiện rõ ràng. Hợp đồng cần được xác minh bằng SQL cuối cùng và kết quả trả về.
+Depending on the operation type and integration setup, custom SQL may need to write that predicate explicitly. Contracts must be verified using the final SQL and returned results.
 
 ### Optimistic locking
 
-Có field version không tự ngăn lost update. Cần một cơ chế thực sự tạo điều kiện expected version, cập nhật version và diễn giải kết quả. Các plugin có thể chỉ hỗ trợ một số dạng method, tham số hoặc câu lệnh theo phiên bản.
+Having a version field does not prevent lost updates by itself. You need a mechanism that actually appends the expected-version condition, increments the version, and interprets results. Plugins may support only specific method shapes, parameters, or statement types depending on version.
 
-Nếu custom SQL không nằm trong phạm vi hỗ trợ, cần viết và kiểm tra điều kiện đó. Không dựa vào tên annotation để kết luận mọi câu UPDATE đều an toàn trước cạnh tranh đồng thời.
+If custom SQL falls outside supported scope, write and test that predicate explicitly. Never assume from an annotation name alone that every `UPDATE` is safe under concurrency.
 
-### Tự động điền field
+### Automatic field filling
 
-Một handler điền thời gian ở phía Java khác với `DEFAULT` hoặc trigger ở database. Nó có thể không chạy cho một đường ghi dữ liệu khác, một câu SQL đặc thù hoặc một ứng dụng ngoài hệ thống.
+A Java-side timestamp fill handler differs from a database `DEFAULT` or trigger. It may not execute for another write path, a specialized SQL statement, or an external application.
 
-Phải biết nguồn nào là chuẩn cho giá trị và những writer nào tuân theo quy ước đó.
+Know which source is canonical for each value and which writers honor that convention.
 
-### Tenant và cache
+### Tenant scoping and caching
 
-Một plugin thêm tenant không tự được chứng minh đúng với cache chỉ vì SQL lúc cache miss đã có điều kiện. Cần xác minh thời điểm biến đổi, tham số và cache key. Các tác nhân dùng SQL thô hoặc datasource khác cũng có thể nằm ngoài phạm vi plugin.
+A tenant-injecting plugin is not proven cache-safe simply because the SQL on a cache miss includes the tenant predicate. Verify transformation timing, parameters, and cache keys. Actors using raw SQL or other datasources may also sit outside plugin scope.
 
-Các vấn đề này thuộc hợp đồng của phần mở rộng và cách dự án sử dụng nó; chúng không được giải quyết chỉ bằng việc gọi mọi thành phần là MyBatis.
+These issues belong to extension contracts and project usage; calling everything "MyBatis" does not solve them.
 
-## 8. Spring integration là một ranh giới khác
+## 8. Spring integration is a distinct boundary
 
-Một method có `@Transactional` dùng khả năng quản lý giao dịch của Spring theo cấu hình. MyBatis-Spring giúp session và các thao tác MyBatis tham gia phù hợp vào môi trường đó.
+A method annotated with `@Transactional` uses Spring's configured transaction management. MyBatis-Spring enables sessions and MyBatis operations to participate properly in that environment.
 
-Phân biệt:
+Distinguish:
 
 ```text
-MyBatis lõi:
-    có session, executor và cơ chế transaction được cấu hình.
+Core MyBatis:
+    provides sessions, executors, and configured transaction mechanisms.
 
 MyBatis-Spring:
-    tích hợp mapper/session với Spring và giao dịch Spring.
+    integrates mappers/sessions with Spring and Spring transactions.
 
 Spring Boot starter:
-    hỗ trợ cấu hình tích hợp trong ứng dụng Spring Boot.
+    provides integration configuration support in Spring Boot apps.
 
 MyBatis-Plus:
-    thêm các khả năng truy cập dữ liệu và tiện ích theo cấu hình.
+    adds data-access capabilities and utilities per configuration.
 ```
 
-Kế thừa `BaseMapper` không tự thiết lập một giao dịch use case kéo dài qua nhiều thao tác. Ranh giới commit/rollback vẫn cần được xác định trong service và transaction manager phù hợp.
+Extending `BaseMapper` does not establish a use-case transaction spanning multiple operations. Commit/rollback boundaries still belong in services with an appropriate transaction manager.
 
-Khi có nhiều `SqlSessionFactory`, mapper và plugin phải gắn với đúng factory. Thấy class interceptor trong dependency tree không chứng minh nó đã được đăng ký vào factory mà use case đang dùng.
+With multiple `SqlSessionFactory` instances, mappers and plugins must attach to the right factory. Seeing an interceptor class in the dependency tree does not prove it is registered on the factory used by a given use case.
 
-## 9. Tổ chức mã để dependency mở rộng có phạm vi rõ
+## 9. Organize code so extension dependencies stay cleanly scoped
 
-Nếu miền nghiệp vụ không cần biết MyBatis-Plus hoặc PageHelper, có thể giữ chúng ở adapter persistence:
+If the business domain does not need to know about MyBatis-Plus or PageHelper, keep them inside the persistence adapter:
 
 ```text
 order/
@@ -281,15 +281,15 @@ order/
         └── MyBatisPlusOrderRepository.java
 ```
 
-Nếu chỉ dùng MyBatis lõi, package có thể là `persistence/mybatis`. Tên package không phải yêu cầu kỹ thuật; nó giúp người đọc nhận ra implementation và dependency được chọn.
+If using only core MyBatis, the package can be `persistence/mybatis`. Package names are not technical requirements; they help readers spot the chosen implementation and dependencies.
 
-Không cần tạo cả hai implementation nếu dự án chỉ có một lựa chọn. Tách adapter có ích khi nó giữ một hợp đồng thực sự; không cần bọc lại mọi phương thức chỉ để thêm tên lớp.
+Do not create both implementations if the project uses only one option. Separating an adapter is helpful when it protects a real contract; do not wrap every method just to add class names.
 
-### Đừng để kiểu page của tiện ích lan ra ngoài ý muốn
+### Keep utility page types from leaking unintentionally
 
-Nếu API công khai hoặc domain contract trả trực tiếp `IPage` hoặc một kiểu page của plugin, các bên phụ thuộc vào thư viện đó. Điều này có thể chấp nhận được trong ứng dụng nội bộ, nhưng cần là quyết định có chủ ý.
+If a public API or domain contract returns `IPage` or a plugin page type directly, callers become coupled to that library. That may be fine in an internal app, provided it is an intentional decision.
 
-Một hợp đồng riêng có thể chỉ chứa dữ liệu cần thiết:
+A dedicated contract can hold only what is needed:
 
 ```java
 public record PageResult<T>(
@@ -301,91 +301,91 @@ public record PageResult<T>(
 }
 ```
 
-Adapter chuyển kết quả từ tiện ích sang hợp đồng này. Ví dụ yêu cầu Java 17; dự án Java cũ có thể dùng class thông thường.
+The adapter maps utility outputs to this contract. The example requires Java 17; older Java projects can use a standard class.
 
-Chỉ dùng `total` nếu use case thực sự cần và có cách tính đúng. Một hợp đồng “còn trang tiếp theo hay không” có thể phù hợp hơn nếu không muốn chạy query đếm.
+Include `total` only when the use case truly needs it and calculates it accurately. A "has next page" contract can fit better when you want to avoid count queries.
 
-## 10. Cách đọc một dự án để xác định khả năng thực tế
+## 10. How to inspect a project to identify real capabilities
 
-### Bước 1: kiểm tra dependency đã resolve
+### Step 1: check resolved dependencies
 
-Xem build file và cây dependency để biết:
+Inspect build files and the dependency tree to see:
 
-- Có `org.mybatis:mybatis` ở phiên bản nào.
-- Có MyBatis-Spring hoặc Spring Boot starter nào.
-- Có MyBatis-Plus, PageHelper hoặc generic mapper khác không.
-- Có dependency bắc cầu hoặc phiên bản bị ghi đè không.
+- Which version of `org.mybatis:mybatis` is present.
+- Which MyBatis-Spring or Spring Boot starter is included.
+- Whether MyBatis-Plus, PageHelper, or another generic mapper exists.
+- Whether transitive dependencies or version overrides apply.
 
-Không đoán theo tên repository hoặc README cũ. Một starter có thể mang theo các thành phần khác, và runtime classpath mới quyết định class nào thực sự được dùng.
+Do not guess from repository names or outdated READMEs. A starter can pull in additional components, and the resolved runtime classpath governs which classes actually load.
 
-### Bước 2: kiểm tra import và kiểu được mở rộng
+### Step 2: check imports and extended types
 
-Tìm `BaseMapper`, wrapper, page, annotation entity và các lớp cấu hình. Với một class tên `BaseRepository`, mở đúng định nghĩa của dự án: tên đó không chứng minh nó thuộc MyBatis hoặc bất kỳ thư viện nào.
+Look for `BaseMapper`, wrappers, page types, entity annotations, and configuration classes. For a class named `BaseRepository`, open its project definition: that name alone does not prove it belongs to MyBatis or any external library.
 
-### Bước 3: kiểm tra cấu hình runtime
+### Step 3: check runtime configuration
 
-Xác định factory nào quản lý mapper, interceptor nào được đăng ký, thứ tự của chúng, cấu hình driver và cấu hình cache. Một dependency hiện diện nhưng chưa được gắn vào runtime có thể không tạo tác động nào.
+Identify which factory manages which mappers, which interceptors are registered, their order, driver settings, and cache settings. A dependency present on the classpath yet unwired at runtime has no effect.
 
-### Bước 4: kiểm tra SQL cuối và hành vi
+### Step 4: check final SQL and runtime behavior
 
-Dùng môi trường kiểm thử để quan sát câu SQL, giá trị bind phù hợp và kết quả. Kiểm tra các đường quan trọng như generic CRUD, custom XML, batch, cache hit và giao dịch.
+Use a test environment to observe final SQL, bind values, and results. Test key paths such as generic CRUD, custom XML, batching, cache hits, and transactions.
 
-Log SQL giúp hiểu một lần thực thi, nhưng không chứng minh tất cả đường gọi khác cũng có cùng hành vi. Đặc biệt, cache hit có thể không gửi SQL mới xuống JDBC.
+SQL logs illuminate a single execution, yet do not prove other call paths behave identically. In particular, cache hits may send no new SQL to JDBC at all.
 
-### Bước 5: ghi nhận nguồn và điều kiện của tính năng
+### Step 5: document feature sources and conditions
 
-Một mô tả hữu ích có dạng:
+A useful summary reads like:
 
 ```text
-Phân trang vật lý của màn hình tìm đơn hàng:
-- Được cung cấp bởi cơ chế X.
-- Được gắn vào SqlSessionFactory Y.
-- Áp dụng cho nhóm mapper Z.
-- Custom SQL loại W cần xử lý riêng.
+Physical pagination for the order search screen:
+- Provided by mechanism X.
+- Attached to SqlSessionFactory Y.
+- Applies to mapper group Z.
+- Custom SQL of kind W requires separate handling.
 ```
 
-Mô tả này có ích hơn câu “MyBatis có phân trang tự động”.
+This is far more informative than "MyBatis has automatic pagination."
 
-## 11. Khi dùng tài liệu hoặc ví dụ bên ngoài
+## 11. When using external documentation or examples
 
-Trước khi chép một đoạn mã, kiểm tra:
+Before copying a snippet, check:
 
-1. Ví dụ dùng thư viện và target runtime nào.
-2. Import đầy đủ của các kiểu như `Mapper`, `Page`, `QueryWrapper`.
-3. Cấu hình nào đã bị lược bỏ vì người viết giả định sẵn có.
-4. Phiên bản của thư viện có tương thích với môi trường dự án không.
-5. Ví dụ có dùng plugin nội bộ hoặc base class riêng không.
-6. Hành vi có giới hạn với custom SQL, database dialect hoặc method cụ thể không.
+1. Which library and target runtime the example uses.
+2. Full imports for types such as `Mapper`, `Page`, and `QueryWrapper`.
+3. Which configurations the author omitted assuming they already exist.
+4. Whether library versions are compatible with your project's environment.
+5. Whether the example uses internal plugins or custom base classes.
+6. Whether behavior has caveats for custom SQL, database dialects, or specific methods.
 
-Không ghép tùy ý nhiều starter và tự ghi đè các phiên bản nền chỉ để giải quyết một class bị thiếu. Trước hết cần chọn bộ tích hợp phù hợp và xem thành phần nào đã được starter cung cấp.
+Never mix arbitrary starters and override core versions randomly just to resolve a missing class. Select a coherent integration stack first and check what the starter already supplies.
 
-Khi nâng cấp, kiểm chứng dựa trên API và hợp đồng của phiên bản đang dùng. Tên tính năng giống nhau không bảo đảm mọi chi tiết về dependency, phương thức và cấu hình giữ nguyên giữa các phiên bản.
+When upgrading, verify against the APIs and contracts of the target version. Identical feature names do not guarantee identical dependencies, methods, or configuration behavior across versions.
 
-## 12. Kiểm thử tại đúng ranh giới của phần mở rộng
+## 12. Test right at extension boundaries
 
-| Tuyên bố của ứng dụng | Điều nên được kiểm chứng |
+| Application claim | What should be verified |
 |---|---|
-| Mọi truy vấn nghiệp vụ có tenant | Các nhóm mapper và custom SQL trong phạm vi, cache, đường ghi/đọc liên quan |
-| Xóa mềm không làm lộ bản ghi đã xóa | Generic CRUD và truy vấn tự viết thực tế |
-| Optimistic locking bảo vệ cập nhật | Hai thao tác cạnh tranh và dữ liệu cuối |
-| Phân trang trả đúng dữ liệu | SQL vật lý, thứ tự ổn định, page/count và dialect |
-| Tự điền thời gian cho mọi thao tác ghi cần thiết | Từng đường ghi được hỗ trợ, bao gồm null và custom method |
-| Use case rollback toàn bộ | Gọi qua cấu hình giao dịch thật và kiểm tra dữ liệu sau lỗi |
+| All business queries are tenant-scoped | Covered mapper groups, custom SQL, caches, and related read/write paths |
+| Soft deletes never expose deleted records | Both generic CRUD and actual handwritten queries |
+| Optimistic locking protects updates | Concurrent competing updates and final persisted state |
+| Pagination returns accurate data | Physical SQL, deterministic ordering, page/count consistency, and dialect |
+| Timestamps auto-fill on required writes | Every supported write path, including nulls and custom methods |
+| Use case rolls back atomically | Invoke through real transaction configuration and inspect data after errors |
 
-Không cần viết lại test cho toàn bộ thư viện ngoài. Cần chứng minh cách tích hợp và các giả định mà nghiệp vụ của dự án đang dựa vào.
+You do not need to rewrite tests for an entire third-party library. You need to prove your integration and the assumptions your business logic depends on.
 
-Một test chỉ mock `BaseMapper` không chứng minh interceptor tenant đã chạy. Một test chỉ nhìn annotation `@TableLogic` cũng không chứng minh custom XML đã loại dữ liệu xóa mềm. Hành vi cần được kiểm tra ở nơi SQL và cấu hình thực sự gặp nhau.
+A test that only mocks `BaseMapper` does not prove a tenant interceptor ran. A test that only checks a `@TableLogic` annotation does not prove custom XML excludes soft-deleted rows. Behavior must be verified where SQL and real configuration meet.
 
-## 13. Nguyên tắc ghi tên khả năng trong mã và tài liệu
+## 13. Guidelines for naming capabilities in code and docs
 
-Nên diễn đạt chính xác:
+Phrase statements precisely:
 
-- “Mapper dùng MyBatis-Plus `BaseMapper` cho CRUD cơ bản.”
-- “Truy vấn này viết phân trang PostgreSQL trực tiếp trong XML.”
-- “PageHelper cung cấp phân trang cho nhóm mapper được cấu hình.”
-- “Spring quản lý giao dịch của use case qua MyBatis-Spring.”
-- “MyBatis Generator tạo model và mapper từ lược đồ tham chiếu.”
+- "This mapper uses MyBatis-Plus `BaseMapper` for basic CRUD."
+- "This query implements PostgreSQL pagination directly in XML."
+- "PageHelper provides pagination for the configured mapper group."
+- "Spring manages use-case transactions via MyBatis-Spring."
+- "MyBatis Generator generates models and mappers from the reference schema."
 
-Những mô tả đó chỉ ra nguồn, điều kiện và trách nhiệm. Chúng giúp người bảo trì biết cần đọc cấu hình nào, kiểm thử ở đâu và thay đổi gì khi bỏ hoặc nâng cấp một dependency.
+Such descriptions pinpoint sources, preconditions, and ownership. They tell maintainers which config to inspect, where to test, and what changes when removing or upgrading a dependency.
 
-MyBatis lõi cung cấp nền tảng SQL và mapping linh hoạt. Các phần mở rộng có thể làm công việc thuận tiện hơn, nhưng cần được nhận diện như dependency có hợp đồng và phạm vi riêng. Tổ chức mã theo ranh giới đó giúp dự án dùng tiện ích có chủ ý mà vẫn hiểu rõ SQL nào được thực thi và cơ chế nào bảo đảm hành vi mong muốn.
+Core MyBatis provides a flexible SQL and mapping foundation. Extensions can make work more convenient, yet they must be recognized as dependencies with distinct contracts and scopes. Organizing code along those boundaries lets projects use utilities intentionally while always understanding which SQL executes and which mechanism guarantees desired behavior.

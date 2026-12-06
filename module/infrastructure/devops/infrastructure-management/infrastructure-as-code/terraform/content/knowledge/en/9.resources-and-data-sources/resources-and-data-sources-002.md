@@ -1,12 +1,12 @@
-# Phân biệt đối số cấu hình với thuộc tính do provider tính toán
+# Distinguishing Configuration Arguments from Provider-Computed Attributes
 
-Khi khai báo resource hoặc data source trong Terraform, HCL có thể chứa những giá trị người viết cấu hình phải cung cấp và những giá trị chỉ được provider trả về sau khi đọc hoặc tạo tài nguyên. Phân biệt hai nhóm này giúp tránh gán nhầm thuộc tính chỉ đọc, hiểu đúng nội dung execution plan và biết khi nào một giá trị chỉ có thể sử dụng sau khi apply.
+When declaring a resource or data source in Terraform, HCL can contain values that the configuration author must provide and values that are only returned by the provider after reading or creating the resource. Distinguishing between these two groups helps avoid accidentally assigning read-only attributes, understand execution plan output accurately, and know when a value can only be used after apply.
 
-Trong quản lý hạ tầng bằng Terraform và HCL, resource mô tả một đối tượng mà Terraform quản lý vòng đời, còn data source truy vấn thông tin từ một đối tượng hoặc dịch vụ có sẵn. Provider định nghĩa schema cho từng resource và data source. Schema quy định trường nào cần cấu hình, trường nào có thể bỏ qua và trường nào do provider tính toán.
+In managing infrastructure with Terraform and HCL, a resource describes an object whose lifecycle Terraform manages, whereas a data source queries information from an existing object or service. The provider defines a schema for each resource and data source. The schema specifies which fields must be configured, which fields can be omitted, and which fields are computed by the provider.
 
-## 1. Đối số cấu hình và thuộc tính đầu ra
+## 1. Configuration arguments and output attributes
 
-Một block resource có dạng:
+A resource block has the form:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -15,60 +15,60 @@ resource "aws_instance" "web" {
 }
 ```
 
-Các biểu thức `ami` và `instance_type` là những đối số cấu hình mà người viết cung cấp cho resource. Terraform chuyển các giá trị này qua provider để tạo hoặc điều chỉnh máy ảo. Sau khi provider làm việc với API của nền tảng, nó có thể trả về các thông tin như ID, ARN, địa chỉ IP hoặc trạng thái hiện tại.
+The expressions `ami` and `instance_type` are configuration arguments supplied by the author for the resource. Terraform passes these values to the provider to create or modify the virtual machine. After the provider interacts with the platform's API, it can return details such as ID, ARN, IP address, or current status.
 
-Có thể đọc những giá trị do provider trả về bằng cách tham chiếu resource:
+You can read the values returned by the provider by referencing the resource:
 
 ```hcl
 output "instance_id" {
-  description = "ID của máy ảo được quản lý"
+  description = "ID of the managed virtual machine"
   value       = aws_instance.web.id
 }
 
 output "instance_public_ip" {
-  description = "Địa chỉ IPv4 công khai của máy ảo"
+  description = "Public IPv4 address of the virtual machine"
   value       = aws_instance.web.public_ip
 }
 ```
 
-`aws_instance.web.id` và `aws_instance.web.public_ip` là các thuộc tính đầu ra được đọc từ state sau khi provider cung cấp giá trị. Người cấu hình không tự đặt ID hay địa chỉ IP được AWS cấp cho máy ảo. Terraform dùng các thuộc tính đó để nối dữ liệu giữa các resource, tạo output và xây dựng dependency graph.
+`aws_instance.web.id` and `aws_instance.web.public_ip` are output attributes read from state after the provider supplies the values. The configuration author does not manually set the ID or IP address assigned by AWS to the virtual machine. Terraform uses those attributes to pass data between resources, generate outputs, and build the dependency graph.
 
-Trong tài liệu Terraform, từ *argument* thường chỉ giá trị cấu hình mà người dùng truyền vào block; từ *attribute* thường chỉ giá trị có thể đọc từ resource hoặc data source. Về cú pháp HCL, cả hai đều xuất hiện dưới dạng thuộc tính `tên = biểu_thức`, nhưng quyền ghi và ý nghĩa của chúng do schema provider quyết định.
+In Terraform documentation, *argument* generally refers to a configuration value passed into a block by the user; *attribute* generally refers to a value readable from a resource or data source. In HCL syntax, both appear as `name = expression`, but their writability and meaning are governed by the provider schema.
 
-## 2. Schema provider: Required, Optional và Computed
+## 2. Provider schema: Required, Optional, and Computed
 
-Provider định nghĩa schema cho mỗi resource và data source. Với resource, các trạng thái thường gặp là:
+The provider defines a schema for each resource and data source. For resources, common schema states are:
 
-| Trạng thái schema | Ý nghĩa | Cách sử dụng |
+| Schema state | Meaning | Usage |
 |---|---|---|
-| Required | Người cấu hình phải cung cấp giá trị | Bỏ qua trường sẽ khiến cấu hình không hợp lệ |
-| Optional | Người cấu hình có thể cung cấp hoặc bỏ qua | Provider xử lý theo schema và API khi trường không được đặt |
-| Computed | Provider xác định và trả về giá trị | Chỉ đọc từ resource hoặc data source, không gán trong cấu hình |
-| Optional + Computed | Có thể cấu hình giá trị; nếu bỏ qua, provider có thể tự xác định | Dùng khi trường vừa cho phép người dùng đặt vừa có thể được provider/API điền |
+| Required | Configuration author must supply a value | Omitting the field makes the configuration invalid |
+| Optional | Configuration author may supply or omit it | Provider handles it per schema and API when omitted |
+| Computed | Provider determines and returns the value | Read-only from the resource or data source; do not assign in config |
+| Optional + Computed | Value can be configured; if omitted, the provider can determine it automatically | Used when a field can be set by the user or populated by the provider/API |
 
-Các nhãn `Required`, `Optional` và `Computed` là đặc điểm schema của provider, không phải từ khóa mà người dùng tự thêm vào block HCL. Một trường cụ thể là required hay computed phụ thuộc loại resource, data source và phiên bản provider đang dùng. Cần đọc tài liệu đúng phiên bản trước khi viết cấu hình.
+The labels `Required`, `Optional`, and `Computed` are properties of the provider schema, not keywords that users add to an HCL block. Whether a specific field is required or computed depends on the resource type, data source, and provider version in use. Read the documentation for the exact version before writing configuration.
 
-Ví dụ minh họa với `aws_instance`:
+Illustrative example with `aws_instance`:
 
-- `ami` và `instance_type` là các đối số cần cấu hình để xác định máy ảo.
-- `id` và `arn` là các thuộc tính do AWS/provider trả về.
-- `public_ip` có thể chỉ có giá trị sau khi máy ảo được tạo và có địa chỉ IP công khai.
+- `ami` and `instance_type` are arguments that must be configured to define the virtual machine.
+- `id` and `arn` are attributes returned by AWS/the provider.
+- `public_ip` may only have a value after the virtual machine is created and assigned a public IP address.
 
-Không nên suy luận rằng mọi trường có tên giống nhau giữa các provider đều có cùng trạng thái schema. Hãy kiểm tra tài liệu resource cụ thể.
+Do not assume that fields with the same name across different providers share the same schema state. Always check the specific resource documentation.
 
-## 3. Đối số Required: giá trị cấu hình bắt buộc
+## 3. Required arguments: mandatory configuration values
 
-Một đối số Required phải được khai báo với giá trị tương thích kiểu. Giá trị có thể là hằng số, input variable, local value hoặc tham chiếu tới một resource khác.
+A Required argument must be declared with a type-compatible value. The value can be a literal, input variable, local value, or reference to another resource.
 
 ```hcl
 variable "ami_id" {
   type        = string
-  description = "AMI ID dùng để tạo máy chủ"
+  description = "AMI ID used to create the server"
 }
 
 variable "instance_type" {
   type        = string
-  description = "Loại EC2 instance"
+  description = "EC2 instance type"
   default     = "t3.micro"
 }
 
@@ -78,15 +78,15 @@ resource "aws_instance" "web" {
 }
 ```
 
-Trong ví dụ, `ami` nhận giá trị qua `var.ami_id`; người gọi module phải cung cấp biến này vì nó không có default. `instance_type` cũng được gán vào resource, nhưng module cung cấp default cho biến đầu vào nên người gọi có thể bỏ qua biến đó.
+In this example, `ami` receives its value through `var.ami_id`; the module caller must provide this variable because it has no default. `instance_type` is also assigned to the resource, but the module provides a default for the input variable so the caller can omit it.
 
-Đối số Required không nhất thiết phải có giá trị đã biết ngay tại thời điểm plan. Nếu giá trị phụ thuộc vào một resource sẽ được tạo, Terraform có thể đánh dấu giá trị là unknown trong plan và xác định sau apply. Điều kiện quan trọng là Terraform có thể suy ra dependency và provider chấp nhận giá trị đó ở giai đoạn thực thi tương ứng.
+A Required argument does not necessarily have to have a value known at plan time. If the value depends on a resource yet to be created, Terraform can mark the value as unknown in the plan and resolve it after apply. The important conditions are that Terraform can infer the dependency and the provider accepts the value at the corresponding execution stage.
 
-## 4. Đối số Optional: có thể bỏ qua hoặc đặt tường minh
+## 4. Optional arguments: can be omitted or explicitly set
 
-Đối số Optional cho phép cấu hình lược bỏ một trường. Khi bỏ qua, provider có thể để API áp dụng mặc định, đọc giá trị hiện tại hoặc dùng hành vi riêng được mô tả trong tài liệu provider. Không phải mọi đối số Optional đều có một giá trị mặc định cố định.
+Optional arguments allow a configuration to omit a field. When omitted, the provider may let the API apply a default, read the current value, or follow specific behavior described in the provider documentation. Not every Optional argument has a fixed default value.
 
-Ví dụ, resource có thể cho phép bỏ qua tags:
+For example, a resource may allow omitting tags:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -95,7 +95,7 @@ resource "aws_instance" "web" {
 }
 ```
 
-Nếu muốn đặt tags rõ ràng, có thể cung cấp một map:
+If you want to set tags explicitly, you can provide a map:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -110,11 +110,11 @@ resource "aws_instance" "web" {
 }
 ```
 
-Khi cần phân biệt việc bỏ qua với việc đặt giá trị rỗng, hãy đọc tài liệu của provider. Với một số thuộc tính, bỏ qua và gán `[]`, `{}` hoặc `null` có thể dẫn tới hành vi khác nhau. Đặc biệt với các thuộc tính ảnh hưởng đến mạng, mã hóa, sao lưu hoặc quyền truy cập, nên đặt giá trị có chủ đích và xem plan trước khi apply.
+When distinguishing between omitting a field and setting an empty value, read the provider documentation. For some properties, omitting versus assigning `[]`, `{}`, or `null` can produce different behavior. Especially for properties affecting networking, encryption, backups, or access permissions, set values deliberately and inspect the plan before applying.
 
-## 5. Thuộc tính Computed: provider trả về, người dùng chỉ đọc
+## 5. Computed attributes: provider-returned, user read-only
 
-Thuộc tính Computed được provider xác định dựa trên dữ liệu từ API, kết quả tạo tài nguyên hoặc trạng thái hiện tại. Người dùng có thể tham chiếu thuộc tính này trong biểu thức, nhưng không được gán một giá trị tùy ý vào block resource.
+Computed attributes are determined by the provider based on API data, resource creation results, or current state. Users can reference these attributes in expressions, but cannot assign an arbitrary value in the resource block.
 
 ```hcl
 resource "aws_instance" "web" {
@@ -124,44 +124,44 @@ resource "aws_instance" "web" {
 
 output "instance_arn" {
   value       = aws_instance.web.arn
-  description = "ARN do AWS cấp cho EC2 instance"
+  description = "ARN assigned by AWS for the EC2 instance"
 }
 ```
 
-`arn` là giá trị do provider trả về. Nếu cố viết `arn = "arn:aws:ec2:..."` trong block `aws_instance`, Terraform sẽ báo đối số không được hỗ trợ hoặc cấu hình không hợp lệ vì thuộc tính đó không phải đầu vào có thể cấu hình.
+`arn` is a value returned by the provider. If you try to write `arn = "arn:aws:ec2:..."` inside the `aws_instance` block, Terraform reports an unsupported argument or invalid configuration because that attribute is not a configurable input.
 
-Thuộc tính Computed có thể chứa:
+Computed attributes can contain:
 
-- Định danh do nền tảng cấp, như ID hoặc ARN.
-- Địa chỉ mạng được gán sau khi tạo.
-- Endpoint, hostname hoặc thông tin kết nối do dịch vụ trả về.
-- Trạng thái hoặc metadata mà provider đọc từ API.
+- Platform-assigned identifiers, such as ID or ARN.
+- Network addresses assigned after creation.
+- Endpoints, hostnames, or connection details returned by a service.
+- Status or metadata read by the provider from the API.
 
-Các giá trị này thường được lưu trong state sau khi provider đọc hoặc tạo đối tượng. Cấu hình có thể dùng chúng để nối resource, ví dụ đưa subnet ID vào một resource khác hoặc công bố endpoint qua output.
+These values are typically stored in state after the provider reads or creates the object. Configurations can use them to wire resources together, such as passing a subnet ID into another resource or publishing an endpoint via an output.
 
-## 6. Thuộc tính Optional và Computed
+## 6. Optional and Computed attributes
 
-Một số trường vừa có thể được người dùng cấu hình, vừa có thể do provider xác định khi người dùng bỏ qua. Schema đánh dấu chúng là Optional và Computed. Trạng thái này thường dùng khi dịch vụ có thể tự chọn giá trị nhưng vẫn cho phép người dùng ghi đè.
+Some fields can both be configured by the user and determined by the provider when omitted. The schema marks these as Optional and Computed. This state is commonly used when a service can pick a value automatically while still allowing the user to override it.
 
-Ví dụ tổng quát:
+General example:
 
 ```hcl
 resource "example_service" "app" {
   name = "catalog-api"
-  # service_class có thể được provider hoặc dịch vụ xác định
-  # nếu cấu hình không cung cấp giá trị.
+  # service_class can be determined by the provider or service
+  # if the configuration does not supply a value.
 }
 ```
 
-`example_service` là tên resource minh họa, không phải resource của provider cụ thể. Nếu tài liệu provider xác nhận `service_class` là Optional và Computed, người dùng có thể bỏ qua để provider/API chọn giá trị, hoặc gán giá trị tường minh khi cần kiểm soát.
+`example_service` is an illustrative resource name, not a specific provider's resource. If the provider documentation confirms that `service_class` is Optional and Computed, the user can omit it to let the provider/API select a value, or set a value explicitly when control is needed.
 
-Không nên tự xem một thuộc tính Optional là Optional + Computed. Nếu schema chỉ đánh dấu Optional, giá trị khi bỏ qua có thể được xử lý khác với một trường mà provider chủ động tính toán. Tài liệu provider và kết quả plan là nguồn xác định hành vi thực tế.
+Do not assume an Optional attribute is Optional + Computed. If the schema marks it only as Optional, omitting it may behave differently than a field the provider actively computes. Provider documentation and plan output are the authoritative sources for actual behavior.
 
-## 7. Data source: đối số truy vấn và thuộc tính kết quả
+## 7. Data sources: query arguments and result attributes
 
-Data source dùng block `data` để đọc thông tin từ một đối tượng hoặc dịch vụ có sẵn. Nó không tạo hay quản lý vòng đời đối tượng như resource. Schema data source cũng phân biệt các giá trị đầu vào cần cho truy vấn và các thuộc tính kết quả do provider trả về.
+A data source uses a `data` block to read information from an existing object or service. It does not create or manage the object's lifecycle like a resource. A data source schema also separates the input values needed for querying from the result attributes returned by the provider.
 
-Ví dụ tìm một AMI phù hợp trên AWS:
+Example finding a suitable AMI on AWS:
 
 ```hcl
 data "aws_ami" "ubuntu" {
@@ -180,19 +180,19 @@ resource "aws_instance" "web" {
 }
 ```
 
-Trong data source:
+In the data source:
 
-- `most_recent`, `owners` và các điều kiện trong `filter` là dữ liệu đầu vào cho truy vấn.
-- `data.aws_ami.ubuntu.id` là giá trị kết quả được provider trả về sau khi tìm thấy AMI phù hợp.
-- Resource EC2 sử dụng ID do data source trả về làm đối số `ami`.
+- `most_recent`, `owners`, and the conditions in `filter` are query inputs.
+- `data.aws_ami.ubuntu.id` is the result value returned by the provider after finding a matching AMI.
+- The EC2 resource uses the ID returned by the data source as its `ami` argument.
 
-Đây là ví dụ về cách kết hợp dữ liệu được đọc với resource được quản lý. Người viết cấu hình chỉ định tiêu chí tìm kiếm; provider thực hiện truy vấn và cung cấp kết quả. Nếu có nhiều AMI khớp, `most_recent = true` yêu cầu chọn bản mới nhất theo cách provider định nghĩa.
+This illustrates combining queried data with a managed resource. The configuration author specifies search criteria; the provider executes the query and supplies the result. If multiple AMIs match, `most_recent = true` selects the newest one according to the provider's definition.
 
-## 8. Giá trị unknown trong execution plan
+## 8. Unknown values in an execution plan
 
-Khi Terraform chưa thể biết giá trị cho tới lúc provider thực hiện thao tác, plan hiển thị giá trị đó là `(known after apply)`. Đây là trạng thái unknown, khác với `null` hoặc một thuộc tính bị bỏ qua.
+When Terraform cannot know a value until the provider performs the operation, the plan displays that value as `(known after apply)`. This is an unknown state, distinct from `null` or an omitted attribute.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -206,22 +206,22 @@ resource "aws_subnet" "app" {
 }
 ```
 
-`aws_vpc.main.id` chỉ được AWS cấp sau khi VPC được tạo. Vì vậy, khi plan một lần tạo mới, giá trị `vpc_id` của subnet có thể hiện là `(known after apply)`. Terraform vẫn biết subnet phụ thuộc vào VPC nhờ tham chiếu trực tiếp, nên có thể sắp xếp thứ tự tạo đúng.
+`aws_vpc.main.id` is only assigned by AWS after the VPC is created. Therefore, when planning an initial creation, the subnet's `vpc_id` value may appear as `(known after apply)`. Terraform still knows the subnet depends on the VPC through the direct reference, so it can order creation properly.
 
-Các giá trị unknown thường xuất hiện khi:
+Unknown values typically appear when:
 
-- Resource mới chưa được tạo nên ID hoặc ARN chưa tồn tại.
-- Thuộc tính phụ thuộc kết quả của một thao tác apply.
-- Data source chỉ có thể đọc sau khi một resource phụ thuộc được tạo hoặc cập nhật.
-- Provider chỉ xác định một trường khi truy vấn hoặc cập nhật đối tượng.
+- A new resource has not been created yet, so its ID or ARN does not exist.
+- An attribute depends on the result of an apply operation.
+- A data source can only be read after a dependent resource is created or updated.
+- A provider only determines a field when querying or updating the object.
 
-Không nên thay giá trị unknown bằng chuỗi rỗng hoặc giá trị giả chỉ để plan hiển thị đầy đủ. Hãy giữ tham chiếu dữ liệu để Terraform xây dựng dependency graph và nhận giá trị thực từ provider.
+Do not replace unknown values with empty strings or dummy values just to make the plan look complete. Keep the data reference so Terraform can build the dependency graph and receive the real value from the provider.
 
-## 9. Thời điểm Terraform đọc data source
+## 9. When Terraform reads a data source
 
-Terraform cố gắng đọc data source trong giai đoạn plan nếu mọi đối số truy vấn đã biết. Nếu một đối số phụ thuộc vào giá trị chỉ có sau apply, việc đọc có thể được trì hoãn tới giai đoạn apply; khi đó các thuộc tính kết quả cũng có thể unknown trong plan.
+Terraform attempts to read a data source during the plan phase if all query arguments are known. If an argument depends on a value only available after apply, reading can be deferred to the apply phase; in that case, result attributes may also be unknown in the plan.
 
-Ví dụ tổng quát:
+General example:
 
 ```hcl
 resource "example_network" "main" {
@@ -233,40 +233,40 @@ data "example_network_details" "main" {
 }
 ```
 
-Hai resource và data source trên là minh họa schema. Vì `network_id` phụ thuộc ID của network mới, Terraform có thể chưa đọc được data source trong plan. Sau khi network được tạo, provider mới có thể thực hiện truy vấn và trả về các thuộc tính kết quả.
+The two resource and data source blocks above are schema illustrations. Because `network_id` depends on the ID of the new network, Terraform may not be able to read the data source during plan. After the network is created, the provider can execute the query and return the result attributes.
 
-Khi đọc plan, cần phân biệt data source đã được đọc và có kết quả ngay trong plan với data source được đánh dấu sẽ đọc trong apply. Nếu dữ liệu kết quả được dùng trong resource khác, giá trị unknown có thể lan truyền tới các đối số phụ thuộc; đó là hành vi bình thường khi dependency chưa hoàn thành.
+When reading a plan, distinguish between a data source already read with results available during plan and a data source marked to be read during apply. If the resulting data is used in another resource, unknown values can propagate to dependent arguments; this is normal behavior when dependencies have not completed yet.
 
-Không nên thêm `depends_on` một cách máy móc cho mọi data source. Tham chiếu trực tiếp tới output của resource thường đủ để Terraform suy ra phụ thuộc. Chỉ dùng phụ thuộc tường minh khi có quan hệ thực tế mà biểu thức không thể thể hiện, và hiểu rằng điều đó có thể khiến data source bị đọc muộn hơn.
+Do not mechanically add `depends_on` to every data source. A direct reference to a resource's output is usually enough for Terraform to infer the dependency. Only use explicit dependencies when a real relationship exists that expressions cannot express, and understand that doing so can cause the data source to be read later.
 
-## 10. Quan sát schema và kiểm tra tài liệu provider
+## 10. Inspecting schemas and checking provider documentation
 
-Khi chưa rõ một trường là đối số cấu hình hay thuộc tính computed, hãy tra tài liệu của đúng resource hoặc data source và đúng phiên bản provider. Tài liệu thường phân chia nội dung thành:
+When it is unclear whether a field is a configuration argument or a computed attribute, look up the documentation for the exact resource or data source and exact provider version. Documentation typically divides content into:
 
-- **Argument Reference:** các đối số người dùng có thể hoặc phải cấu hình.
-- **Attribute Reference:** các thuộc tính có thể đọc từ đối tượng sau khi provider truy vấn hoặc tạo tài nguyên.
+- **Argument Reference:** arguments the user can or must configure.
+- **Attribute Reference:** attributes readable from the object after the provider queries or creates the resource.
 
-Có thể xem schema provider mà Terraform đã cài bằng lệnh:
+You can inspect the schema of providers Terraform has installed using:
 
 ```bash
 terraform providers schema -json
 ```
 
-Lệnh này xuất schema dưới dạng JSON, gồm thông tin resource, data source và các thuộc tính tương ứng. Đây là đầu ra máy đọc được, hữu ích cho công cụ kiểm tra hoặc tra cứu tự động. Không nên suy luận quyền ghi chỉ từ tên thuộc tính; hãy xem các cờ schema và tài liệu provider.
+This command outputs the schema as JSON, including resource, data source, and attribute details. This is machine-readable output useful for verification tools or automated lookups. Do not infer writability from attribute names alone; check schema flags and provider documentation.
 
-Một quy trình kiểm tra một trường cụ thể:
+A workflow for checking a specific field:
 
-1. Xác định trường thuộc resource hay data source.
-2. Mở tài liệu của đúng provider và phiên bản đã khóa.
-3. Tìm trường trong phần Argument Reference hoặc Attribute Reference.
-4. Xác định trường là Required, Optional, Computed hay Optional + Computed.
-5. Viết HCL phù hợp, chạy `terraform validate` và tạo plan để quan sát kết quả.
+1. Determine whether the field belongs to a resource or a data source.
+2. Open the documentation for the exact provider and locked version.
+3. Locate the field under Argument Reference or Attribute Reference.
+4. Identify whether the field is Required, Optional, Computed, or Optional + Computed.
+5. Write appropriate HCL, run `terraform validate`, and generate a plan to observe the result.
 
-## 11. Ảnh hưởng tới state và tham chiếu giữa resource
+## 11. Impact on state and cross-resource references
 
-Provider đọc và ghi các giá trị của đối tượng vào state. State giữ ánh xạ giữa địa chỉ Terraform và đối tượng thực tế, cùng các thuộc tính mà provider cần để tiếp tục quản lý. Các thuộc tính computed là một phần quan trọng của dữ liệu này.
+The provider reads and writes an object's values into state. State holds the mapping between Terraform addresses and actual objects, along with attributes the provider needs to continue management. Computed attributes are an essential part of this data.
 
-Ví dụ resource có thể cung cấp subnet ID cho một resource khác:
+For example, one resource can supply a subnet ID to another resource:
 
 ```hcl
 resource "aws_subnet" "app" {
@@ -281,31 +281,31 @@ resource "aws_security_group" "app" {
 }
 ```
 
-Trong trường hợp này, `aws_subnet.app.vpc_id` là thuộc tính có thể đọc từ resource subnet. Terraform nhận biết quan hệ phụ thuộc qua tham chiếu và dùng dữ liệu đã được provider ghi nhận trong state.
+In this case, `aws_subnet.app.vpc_id` is a readable attribute on the subnet resource. Terraform recognizes the dependency via the reference and uses the data recorded by the provider in state.
 
-State có thể chứa thông tin nhạy cảm ngay cả khi một giá trị được đánh dấu `sensitive`. Vì vậy, cần bảo vệ backend, quyền truy cập, mã hóa và bản sao lưu state. Không chỉnh sửa state trực tiếp để thay đổi giá trị computed; nếu cần thay đổi hạ tầng, hãy sửa đối số cấu hình phù hợp và review plan.
+State can contain sensitive information even when a value is marked `sensitive`. Therefore, protect the backend, access permissions, encryption, and state backups. Do not edit state directly to alter computed values; if infrastructure needs to change, update the appropriate configuration arguments and review the plan.
 
-## 12. Lỗi thường gặp khi nhầm đối số và thuộc tính computed
+## 12. Common errors when confusing arguments and computed attributes
 
-| Lỗi hoặc tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Error or situation | Common cause | Resolution |
 |---|---|---|
-| `Unsupported argument` | Gán một thuộc tính computed hoặc tên không tồn tại trong schema vào resource | Kiểm tra Argument Reference và xóa phép gán không được hỗ trợ |
-| Thiếu required argument | Không cung cấp đối số mà schema yêu cầu | Cấp giá trị trực tiếp hoặc qua biến đầu vào |
-| Giá trị hiện `(known after apply)` | Provider chỉ trả về giá trị sau khi tạo hoặc đọc đối tượng | Giữ tham chiếu và để Terraform xác định sau apply |
-| Data source bị đọc trong apply | Đối số truy vấn phụ thuộc giá trị chưa biết tại plan | Kiểm tra dependency và chấp nhận việc đọc sau khi resource sẵn sàng |
-| Plan đề xuất thay đổi ngoài dự kiến | Đặt tường minh một trường optional có hành vi mặc định khác, hoặc provider/API trả về giá trị khác | Đọc diff từng thuộc tính và tài liệu provider trước khi apply |
-| Giá trị computed không cập nhật như mong đợi | Provider chưa refresh hoặc đối tượng ngoài Terraform đã thay đổi | Tạo plan/refresh theo quy trình và kiểm tra trạng thái thực tế |
+| `Unsupported argument` | Assigning a computed attribute or a name missing from the schema in a resource | Check Argument Reference and remove unsupported assignment |
+| Missing required argument | Failing to supply an argument required by the schema | Provide a value directly or via an input variable |
+| Value shows `(known after apply)` | Provider only returns the value after creating or reading the object | Keep the reference and let Terraform resolve it after apply |
+| Data source read during apply | Query argument depends on a value unknown at plan time | Verify dependencies and allow reading after the resource is ready |
+| Plan proposes unexpected changes | Explicitly setting an optional field with different default behavior, or provider/API returns a different value | Read per-attribute diff and provider documentation before applying |
+| Computed value does not update as expected | Provider has not refreshed or the object changed outside Terraform | Run plan/refresh per workflow and verify actual state |
 
-Không dùng `ignore_changes` để che mọi khác biệt giữa cấu hình và thuộc tính do provider tính toán. Lifecycle rule này chỉ phù hợp khi có lý do vận hành cụ thể và đã xác định rõ thuộc tính nào được một hệ thống khác quản lý. Dùng sai có thể làm Terraform bỏ qua drift cần xử lý.
+Do not use `ignore_changes` to hide every difference between configuration and provider-computed attributes. This lifecycle rule is only appropriate when there is a specific operational reason and it is clear which attribute is managed by another system. Misuse can cause Terraform to overlook drift that needs attention.
 
-## 13. Ví dụ tổng hợp: truy vấn AMI và tạo EC2
+## 13. Comprehensive example: querying an AMI and creating an EC2 instance
 
-Ví dụ dưới đây cho thấy rõ dữ liệu đầu vào của data source, giá trị computed của kết quả truy vấn và đối số cấu hình của resource:
+The example below clearly shows data source query inputs, computed values from the query result, and resource configuration arguments:
 
 ```hcl
 variable "instance_type" {
   type        = string
-  description = "Loại EC2 instance"
+  description = "EC2 instance type"
   default     = "t3.micro"
 }
 
@@ -330,35 +330,35 @@ resource "aws_instance" "web" {
 
 output "selected_ami_id" {
   value       = data.aws_ami.ubuntu.id
-  description = "AMI ID được data source tìm thấy"
+  description = "AMI ID found by the data source"
 }
 
 output "created_instance_id" {
   value       = aws_instance.web.id
-  description = "EC2 instance ID do AWS cấp sau khi tạo"
+  description = "EC2 instance ID assigned by AWS after creation"
 }
 ```
 
-Luồng dữ liệu:
+Data flow:
 
-1. Data source nhận tiêu chí truy vấn `most_recent`, `owners` và `filter`.
-2. Provider truy vấn AWS và trả về thuộc tính `id` của AMI phù hợp.
-3. Resource EC2 nhận `data.aws_ami.ubuntu.id` làm đối số cấu hình `ami`.
-4. AWS tạo máy ảo và provider trả về `aws_instance.web.id`.
-5. Output công bố các giá trị được provider trả về để người dùng hoặc cấu hình khác tham chiếu.
+1. The data source receives query criteria `most_recent`, `owners`, and `filter`.
+2. The provider queries AWS and returns the `id` attribute of the matching AMI.
+3. The EC2 resource takes `data.aws_ami.ubuntu.id` as the `ami` configuration argument.
+4. AWS creates the virtual machine and the provider returns `aws_instance.web.id`.
+5. Outputs publish provider-returned values for users or other configurations to reference.
 
-Trong lần plan đầu tiên, data source thường có thể được đọc ngay vì các tiêu chí truy vấn đã biết. ID AMI sẽ xuất hiện trong plan nếu truy vấn hoàn tất. ID của EC2 mới thường chỉ biết sau apply. Người review cần phân biệt giá trị nào là đầu vào đã xác định và giá trị nào là kết quả do provider cấp.
+On the initial plan, the data source can usually be read immediately because the query criteria are already known. The AMI ID appears in the plan once the query completes. The ID of the new EC2 instance is usually known only after apply. Reviewers need to distinguish which values are known inputs and which are results supplied by the provider.
 
-## 14. Thực hành tốt
+## 14. Best practices
 
-Khi làm việc với resource và data source, hãy:
+When working with resources and data sources:
 
-1. Đọc schema và tài liệu provider trước khi thêm một trường vào HCL.
-2. Cung cấp đầy đủ các đối số Required và chỉ đặt các trường Optional khi có chủ đích.
-3. Tham chiếu thuộc tính Computed thay vì cố gán giá trị cho chúng.
-4. Dùng data source để truy vấn đối tượng hoặc metadata cần thiết; dùng resource để quản lý vòng đời đối tượng.
-5. Giữ tham chiếu trực tiếp giữa resource để Terraform xây dựng dependency graph.
-6. Hiểu rằng unknown trong plan thường là kết quả bình thường của giá trị chỉ biết sau apply.
-7. Review thay đổi trong plan và bảo vệ state vì state có thể chứa thuộc tính nhạy cảm.
+1. Read the schema and provider documentation before adding a field to HCL.
+2. Supply all Required arguments and only set Optional fields deliberately.
+3. Reference Computed attributes rather than trying to assign values to them.
+4. Use data sources to query required objects or metadata; use resources to manage object lifecycles.
+5. Keep direct references between resources so Terraform builds the dependency graph.
+6. Understand that unknown in a plan is normally the result of values only known after apply.
+7. Review plan changes and protect state because state can contain sensitive attributes.
 
-Phân biệt đúng đối số cấu hình với thuộc tính do provider tính toán giúp HCL phản ánh đúng giao diện của provider. Người vận hành biết giá trị nào phải nhập, giá trị nào provider sẽ trả về và khi nào dữ liệu có thể được sử dụng. Điều này làm cho dependency graph, execution plan và state dễ hiểu hơn, đồng thời giảm lỗi do cố ghi vào thuộc tính chỉ đọc hoặc giả định dữ liệu đã có trước khi provider hoàn tất thao tác.
+Properly distinguishing configuration arguments from provider-computed attributes ensures HCL accurately reflects the provider interface. Operators know which values must be entered, which values the provider will return, and when data becomes available. This makes the dependency graph, execution plan, and state easier to understand, while reducing errors from attempting to write read-only attributes or assuming data exists before the provider completes its operations.

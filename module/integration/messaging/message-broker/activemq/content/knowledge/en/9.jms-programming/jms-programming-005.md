@@ -1,15 +1,15 @@
-# Giới hạn chia sẻ Session, producer và consumer giữa các luồng
+# Thread-Sharing Limits for Session, Producer, and Consumer
 
-> **Chương:** Lập trình JMS  
-> **Phạm vi:** Java Message Service (JMS) với Apache ActiveMQ Classic và Apache Artemis; các ví dụ chính dùng `javax.jms` (JMS 1.1-compatible API), đồng thời nêu khác biệt khi dùng `JMSContext`/Jakarta Messaging.  
-> **Mục tiêu:** Thiết kế producer/consumer chạy nhiều luồng mà không dùng đồng thời một `Session`; hiểu ranh giới transaction, acknowledgment, listener callback và vòng đời tài nguyên; kiểm chứng được việc scale consumer bằng nhiều Session độc lập.
+> **Chapter:** JMS Programming  
+> **Scope:** Java Message Service (JMS) with Apache ActiveMQ Classic and Apache Artemis; main examples use `javax.jms` (JMS 1.1-compatible API), while noting differences when using `JMSContext`/Jakarta Messaging.  
+> **Goal:** Design multi-threaded producers/consumers without concurrently using a single `Session`; understand transaction, acknowledgment, listener callback, and resource lifecycle boundaries; verify scaling consumers with multiple independent Sessions.
 
-## 1. Một lỗi đồng thời khó phát hiện: hai luồng cùng gọi `Session.commit()`
+## 1. A subtle concurrency bug: two threads calling `Session.commit()` together
 
-Một dịch vụ Java có pool 8 luồng để gửi sự kiện đơn hàng vào ActiveMQ. Nhằm “tiết kiệm kết nối”, lập trình viên tạo **một `Session` và một `MessageProducer`** rồi lưu chúng trong singleton:
+A Java service uses an 8-thread pool to publish order events to ActiveMQ. Trying to "save connections," a developer creates **one `Session` and one `MessageProducer`** and stores them in a singleton:
 
 ```java
-// MINH HỌA LỖI — không dùng trong production.
+// BUG ILLUSTRATION — do not use in production.
 Connection connection = factory.createConnection();
 Session sharedSession = connection.createSession(
         true, Session.SESSION_TRANSACTED);
@@ -17,7 +17,7 @@ Queue orders = sharedSession.createQueue("orders.process");
 MessageProducer sharedProducer =
         sharedSession.createProducer(orders);
 
-// Nhiều thread gọi đồng thời:
+// Multiple threads invoke concurrently:
 pool.submit(() -> {
     try {
         sharedProducer.send(sharedSession.createTextMessage("A"));
@@ -36,15 +36,15 @@ pool.submit(() -> {
 });
 ```
 
-Cách làm này vi phạm mô hình sử dụng `Session` của JMS. Một `Session` là **ngữ cảnh giao tiếp một luồng tại một thời điểm**. Nó chứa trạng thái transaction và acknowledgment; những đối tượng `MessageProducer` và `MessageConsumer` tạo từ nó cũng hoạt động trong ngữ cảnh đó.
+This approach violates JMS's `Session` usage model. A `Session` is a **single-threaded communication context at any given time**. It holds transaction and acknowledgment state; `MessageProducer` and `MessageConsumer` objects created from it also operate within that context.
 
-Giả sử A gửi message rồi B gửi message trước khi A commit. Vì **transaction thuộc Session**, lần commit có thể bao gồm cả hai thao tác gửi thay vì độc lập theo request. Thực tế khi các lời gọi chạy đồng thời, hành vi còn có thể phụ thuộc provider và không được bảo đảm: sai thứ tự, lỗi bất thường, race hoặc đóng tài nguyên khi thread khác còn dùng.
+Suppose A sends a message and then B sends a message before A commits. Because **the transaction belongs to the Session**, a commit may include both sends instead of isolating per request. In reality, when calls execute concurrently, behavior also becomes provider-dependent and unguaranteed: wrong ordering, sporadic errors, races, or closing resources while another thread is still using them.
 
-**Giải pháp cơ bản:** dùng chung `ConnectionFactory`, có thể dùng chung `Connection` theo phạm vi và cấu hình cho phép, nhưng **mỗi luồng xử lý JMS đồng thời phải sở hữu `Session` riêng** cùng các producer/consumer được tạo từ chính Session đó.
+**Fundamental solution:** share `ConnectionFactory`, share `Connection` where scope and configuration allow, but **every concurrent JMS processing thread must own its own `Session`** along with the producers/consumers created from that Session.
 
 ```mermaid
 flowchart TB
-    CF["ConnectionFactory (cấu hình chung)"] --> C["Connection dùng chung"]
+    CF["ConnectionFactory (shared config)"] --> C["Shared Connection"]
     C --> S1["Session worker A"]
     C --> S2["Session worker B"]
     C --> S3["Session worker C"]
@@ -56,25 +56,25 @@ flowchart TB
     B --> Q3
 ```
 
-Bài tập trung vào **quyền sở hữu Session và đồng thời hóa ở JVM client**. Broker có thể nhận nhiều connection/session và xử lý queue/topic, redelivery, DLQ như bình thường; những tính năng đó không làm Session phía Java trở thành thread-safe.
+This guide focuses on **Session ownership and concurrency on the Java client**. The broker can accept many connections/sessions and handle queues/topics, redelivery, and DLQs normally; those features do not make a Java-side Session thread-safe.
 
-## 2. Quy tắc chia sẻ theo từng đối tượng JMS
+## 2. Sharing rules per JMS object
 
-| Đối tượng | Có thể dùng chung giữa nhiều luồng? | Quy tắc thực dụng |
+| Object | Can it be shared across threads? | Pragmatic rule |
 |---|---|---|
-| `ConnectionFactory` | Thông thường **có** khi được cấu hình xong; provider/pool có thể có quy định riêng | Dùng factory hoặc dependency-injected bean chung; không sửa cấu hình trong lúc nhiều thread sử dụng |
-| `Connection` | JMS cho phép một Connection phục vụ nhiều Session và nhiều luồng | Có thể chia sẻ Connection; kiểm soát chung `start()`, `stop()`, `close()` và failover |
-| `Session` | **Không dùng đồng thời từ nhiều luồng** | Mỗi luồng công việc đang chạy có một Session riêng; transaction/ack thuộc Session |
-| `MessageProducer` | Không giả định thread-safe; nó thuộc Session | Dùng producer từ Session do luồng hiện tại sở hữu; không chia sẻ producer singleton qua các luồng |
-| `MessageConsumer` | Không dùng một consumer để nhiều luồng cùng `receive()`/quản lý callback | Mỗi worker có consumer riêng gắn với Session riêng, hoặc dùng listener container |
-| `MessageListener` | Callback chạy trong ngữ cảnh Session | Một Session không chạy song song nhiều callback `onMessage()` của chính nó; cần nhiều Session để xử lý song song |
-| `Message` | Không giả định an toàn khi nhiều luồng đang sửa properties/body | Tạo message riêng cho từng send hoặc truyền payload bất biến; không sửa một Message khi thread khác dùng |
-| `JMSContext` (JMS 2.0/Jakarta) | Cũng có mô hình một luồng sử dụng tại một thời điểm | Tạo `JMSContext` riêng theo task/worker; `JMSProducer`/`JMSConsumer` gắn với context đó |
-| `Destination` (`Queue`/`Topic`) | Thường là đối tượng mô tả đích, có thể tái sử dụng khi provider cho phép | Có thể chia sẻ tên/config destination bất biến; **chia sẻ Destination không có nghĩa chia sẻ Session** |
+| `ConnectionFactory` | Usually **yes** once configured; provider/pool may have specific rules | Use a shared factory or dependency-injected bean; do not mutate config while threads use it |
+| `Connection` | JMS allows one Connection to serve multiple Sessions and threads | Connection can be shared; centrally control `start()`, `stop()`, `close()`, and failover |
+| `Session` | **Never use concurrently from multiple threads** | Each active work stream gets its own Session; transaction/ack belong to the Session |
+| `MessageProducer` | Do not assume thread-safe; it belongs to a Session | Use a producer from the Session owned by the current thread; do not share a singleton producer across threads |
+| `MessageConsumer` | Do not use one consumer across threads for concurrent `receive()`/callbacks | Each worker has its own consumer bound to its own Session, or use a listener container |
+| `MessageListener` | Callback runs in the Session's context | One Session does not execute multiple `onMessage()` callbacks concurrently; multiple Sessions are needed for parallelism |
+| `Message` | Do not assume safe while multiple threads mutate properties/body | Create a dedicated message per send or pass immutable payloads; do not modify a Message while another thread uses it |
+| `JMSContext` (JMS 2.0/Jakarta) | Also follows a single-threaded-at-a-time usage model | Create a dedicated `JMSContext` per task/worker; `JMSProducer`/`JMSConsumer` bind to that context |
+| `Destination` (`Queue`/`Topic`) | Usually a destination descriptor, reusable when provider permits | Immutable destination names/configs can be shared; **sharing a Destination does not mean sharing a Session** |
 
-**Đọc đúng câu “Session một luồng”:** điều bị cấm là **truy cập Session đồng thời**, không phải bắt buộc một đối tượng Session mãi mãi chỉ được một Java `Thread` vật lý chạm tới. Về lý thuyết, chuyển giao tuần tự với đồng bộ chặt chẽ có thể tồn tại; tuy nhiên Session còn chứa transaction state và callback bất đồng bộ nên cách đơn giản, dễ kiểm chứng là **mỗi worker giữ riêng Session trong toàn bộ vòng đời làm việc**.
+**Reading "single-threaded Session" accurately:** what is forbidden is **concurrent access to a Session**, not a hard requirement that one Session object may only ever be touched by one physical Java `Thread` for eternity. In theory, strictly synchronized sequential handoff can exist; however, a Session also holds transaction state and asynchronous callbacks, so the simple, verifiable rule is **each worker keeps its own Session for its entire work lifecycle**.
 
-### 2.1. Connection và Session có phạm vi trách nhiệm khác nhau
+### 2.1. Connection and Session have different responsibility scopes
 
 ```text
 Connection
@@ -83,38 +83,38 @@ Connection
   └── Session C ── Consumer C ── Transaction/ack state C
 ```
 
-Một Connection có thể có nhiều Session, nhưng **không có nghĩa các Session chia sẻ một transaction**. Nếu Session A gửi rồi commit, Session B đang rollback thì A không bị rollback chỉ vì hai Session cùng thuộc một Connection.
+One Connection can hold multiple Sessions, yet **that does not mean those Sessions share a transaction**. If Session A sends and commits while Session B rolls back, A is not rolled back merely because both Sessions belong to the same Connection.
 
-Ngược lại, gọi `connection.stop()` có ảnh hưởng đến việc delivery trên các Session thuộc Connection đó; `connection.close()` đóng tài nguyên phụ thuộc. Vì vậy Connection có thể chia sẻ nhưng **lifecycle phải do một owner cấp ứng dụng/container quản lý**.
+Conversely, calling `connection.stop()` affects delivery across Sessions on that Connection; `connection.close()` closes dependent resources. Thus a Connection can be shared, but its **lifecycle must be managed by a single application/container-level owner**.
 
-### 2.2. Broker Classic và Artemis có quy tắc tương tự
+### 2.2. Classic and Artemis brokers follow the same rule
 
-Cho dù dùng:
+Whether using:
 
-- ActiveMQ Classic client qua OpenWire,
+- ActiveMQ Classic client over OpenWire,
 - Artemis Core JMS client,
-- Artemis nhận client OpenWire,
-- hoặc một JMS provider khác,
+- Artemis accepting OpenWire clients,
+- or another JMS provider,
 
-**nguyên tắc Session single-threaded xuất phát từ hợp đồng JMS**, không phải tùy chọn tuning của broker. Classic `queuePrefetch` hay Artemis `consumerWindowSize` ảnh hưởng số message client giữ trước, nhưng **không cho phép nhiều thread cùng gọi vào một Session**.
+**the single-threaded Session rule stems from the JMS contract**, not a broker tuning option. Classic `queuePrefetch` or Artemis `consumerWindowSize` affects how many messages the client buffers ahead, yet **never permits multiple threads to call into one Session concurrently**.
 
-## 3. Vì sao `Session` không thread-safe? Ba trạng thái bị chia sẻ
+## 3. Why is `Session` not thread-safe? Three shared states
 
-### 3.1. Một Session transacted chỉ có một transaction JMS đang hoạt động
+### 3.1. A transacted Session has only one active JMS transaction
 
 ```java
 Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 ```
 
-Khi `transacted=true`:
+When `transacted=true`:
 
-- Các thao tác send/receive hợp lệ trong cùng Session tham gia transaction JMS của Session đó.
-- `session.commit()` hoàn tất **toàn bộ transaction hiện tại** của Session, không chỉ message của producer vừa gọi.
-- `session.rollback()` rollback transaction hiện tại; message nhận chưa được commit đủ điều kiện redelivery theo policy.
-- Sau commit/rollback, Session chuyển sang transaction tiếp theo theo semantics provider.
+- Valid send/receive operations within the same Session participate in that Session's JMS transaction.
+- `session.commit()` completes **the Session's entire current transaction**, not just the message sent by the calling producer.
+- `session.rollback()` rolls back the current transaction; uncommitted received messages become eligible for redelivery per policy.
+- After commit/rollback, the Session transitions to the next transaction per provider semantics.
 
-Một timeline minh họa khi dùng sai Session chung:
+An illustrative timeline when misusing a shared Session:
 
 ```mermaid
 sequenceDiagram
@@ -124,38 +124,38 @@ sequenceDiagram
     A->>S: send(order-A)
     B->>S: send(order-B)
     A->>S: commit()
-    Note over S: Có thể commit cả A và B<br/>cùng transaction của Session
+    Note over S: May commit both A and B<br/>in the Session's single transaction
     B->>S: rollback()
-    Note over S: B không còn sở hữu transaction<br/>riêng để rollback order-B
+    Note over S: B no longer owns a separate<br/>transaction to roll back order-B
 ```
 
-Timeline giúp hình dung **phạm vi transaction**, không phải cam kết một thứ tự cụ thể trong chương trình đã vi phạm thread-safety. Lỗi không thể được sửa bằng cách “thread nào gửi thì thread đó commit” nếu Session vẫn dùng chung.
+The timeline illustrates **transaction scope**, not a guarantee of any specific ordering in a program already violating thread-safety. The bug cannot be fixed by "whichever thread sends should commit" as long as the Session remains shared.
 
-### 3.2. `CLIENT_ACKNOWLEDGE` có phạm vi Session
+### 3.2. `CLIENT_ACKNOWLEDGE` is Session-scoped
 
-Với `Session.CLIENT_ACKNOWLEDGE`, `message.acknowledge()` trong JMS 1.1 xác nhận **các message đã được Session đó tiêu thụ**, không chỉ message Java hiện tại.
+With `Session.CLIENT_ACKNOWLEDGE`, `message.acknowledge()` in JMS 1.1 acknowledges **messages already consumed by that Session**, not only the current Java message object.
 
-Nếu hai luồng dùng chung Session để receive message A và B rồi thread A gọi `acknowledge()` khi A xong, message B có thể được đánh dấu đã ack **trước khi công việc của B hoàn tất**. Khi JVM crash, B có thể không được giao lại dù side effect chưa được ghi.
+If two threads share a Session to receive messages A and B, and thread A calls `acknowledge()` when A finishes, message B can be marked acknowledged **before B's work completes**. If the JVM crashes, B may not be redelivered even though its side effect was never written.
 
 ```text
-Một Session (SAI):
-  Thread A nhận A ─ xử lý xong ─ acknowledge()
-  Thread B nhận B ─ đang ghi DB ...
-  => ack scope thuộc Session, không thuộc từng Thread.
+Single Session (WRONG):
+  Thread A receives A ─ finishes ─ acknowledge()
+  Thread B receives B ─ writing DB ...
+  => ack scope belongs to Session, not individual Thread.
 
-Hai Session (ĐÚNG):
-  Thread A / Session A ─ nhận A ─ ack/commit A
-  Thread B / Session B ─ nhận B ─ ack/commit B
+Two Sessions (RIGHT):
+  Thread A / Session A ─ receives A ─ ack/commit A
+  Thread B / Session B ─ receives B ─ ack/commit B
 ```
 
-Nếu yêu cầu “chỉ ack message đã xử lý”, cách dễ kiểm soát là **một Session transacted riêng cho mỗi consumer/worker**, commit ngay sau side effect thành công và thiết kế idempotency. Dù tách Session, vấn đề DB commit trước JMS commit vẫn có thể gây redelivery; tách Session **không** tạo exactly-once end-to-end.
+If the requirement is "ACK only the processed message," the controllable pattern is **a dedicated transacted Session per consumer/worker**, committing right after the side effect succeeds and designing idempotency. Even with separate Sessions, committing the DB before committing JMS can still cause redelivery; separating Sessions does **not** create end-to-end exactly-once semantics.
 
-### 3.3. Session điều phối thứ tự callback và `receive()`
+### 3.3. Session serializes callbacks and `receive()` order
 
-Một Session có thể tạo nhiều consumer, nhưng listener callback trong cùng Session **được tuần tự hóa**. Tạo năm consumer với cùng Session không tự tạo năm lane xử lý song song.
+One Session can create multiple consumers, yet listener callbacks within the same Session **are serialized**. Creating five consumers on the same Session does not magically create five parallel processing lanes.
 
 ```java
-// MINH HỌA HIỂU SAI.
+// MISCONCEPTION ILLUSTRATION.
 Session session = connection.createSession(
         false, Session.AUTO_ACKNOWLEDGE);
 
@@ -167,43 +167,43 @@ MessageConsumer b = session.createConsumer(
 a.setMessageListener(message -> slowProcess(message));
 b.setMessageListener(message -> slowProcess(message));
 
-// Các callback thuộc cùng Session; đừng kỳ vọng chúng chạy song song.
+// Callbacks belong to the same Session; do not expect them to run in parallel.
 ```
 
-Một callback chậm có thể trì hoãn các callback khác thuộc Session. Để xử lý song song: **mỗi consumer/listener có Session riêng**; nếu dùng framework, cho listener container tạo các Session/consumer theo concurrency cấu hình.
+One slow callback can delay other callbacks belonging to that Session. For parallel processing: **each consumer/listener gets its own Session**; if using a framework, let the listener container create Sessions/consumers according to configured concurrency.
 
-## 4. Mẫu sai phổ biến và điều gì sẽ hỏng
+## 4. Common anti-patterns and what breaks
 
-| Mẫu dùng sai | Dấu hiệu | Nguyên nhân |
+| Anti-pattern | Symptom | Cause |
 |---|---|---|
-| Singleton `Session` inject cho mọi request HTTP | Lỗi lẻ tẻ khi tăng tải; commit chéo request | Một transaction state bị nhiều thread dùng |
-| Singleton `MessageProducer` từ Session chung | Send race, `JMSException` không ổn định | Producer dùng trạng thái Session không an toàn khi gọi đồng thời |
-| Nhiều thread cùng `receive()` một `MessageConsumer` | Blocking khó đoán, lỗi cạnh tranh receive | Consumer không được thiết kế như queue nội bộ thread-safe |
-| Một listener nhận rồi chuyển Message cho thread khác, ack ngay | Mất công việc khi worker phía sau chưa xong | Ack diễn ra trước business side effect |
-| Một Session chứa 10 consumer/10 listener | Throughput vẫn chỉ như một worker | Callback serialization trong Session |
-| Thread A đang receive, thread B gọi `session.close()` không phối hợp | Đóng tài nguyên trong lúc xử lý, exceptions | Lifecycle và in-flight work chồng chéo |
-| Dùng `synchronized(session)` bọc từng `send` riêng lẻ nhưng commit bên ngoài | Chuyển ngữ cảnh chéo transaction | Lock không bao toàn bộ send→commit và không giải quyết callback |
-| Gắn `Session` vào `ThreadLocal` không cleanup | Session leak, transaction cũ còn treo | Pool thread tái sử dụng lâu; Session không được đóng lúc task kết thúc |
-| Scale bằng cách tăng prefetch mà giữ một Session | Heap client tăng, xử lý không song song | Prefetch là buffer; Session vẫn tuần tự |
+| Singleton `Session` injected into every HTTP request | Intermittent errors under load; cross-request commits | Single transaction state used by multiple threads |
+| Singleton `MessageProducer` from shared Session | Send races, sporadic `JMSException` | Producer mutates Session state unsafe for concurrent calls |
+| Multiple threads calling `receive()` on one `MessageConsumer` | Unpredictable blocking, receive contention errors | Consumer is not designed as a thread-safe internal queue |
+| Listener receives and hands Message off to another thread, ACKing immediately | Lost work when downstream worker hasn't finished | Ack happens before business side effect |
+| One Session holding 10 consumers/10 listeners | Throughput stays like a single worker | Callback serialization inside the Session |
+| Thread A in receive while thread B calls `session.close()` uncoordinated | Resources closed mid-processing, exceptions | Lifecycle and in-flight work overlap |
+| Wrapping individual `send` calls with `synchronized(session)` while committing outside | Context crossing transactions | Lock does not cover the full send→commit span and fails to address callbacks |
+| Storing `Session` in `ThreadLocal` without cleanup | Session leaks, stale open transactions | Thread pool threads live long; Session never closed when task finishes |
+| Scaling by raising prefetch while keeping one Session | Client heap grows, processing stays sequential | Prefetch is a buffer; Session remains serial |
 
-### 4.1. Tại sao thêm `synchronized` chưa chắc giải quyết đúng vấn đề?
+### 4.1. Why adding `synchronized` does not reliably fix the problem
 
 ```java
 synchronized (sharedSession) {
     producer.send(message);
 }
-sharedSession.commit(); // Vẫn có thể bị thread khác xen vào.
+sharedSession.commit(); // Another thread can still interleave here.
 ```
 
-Khóa một lời gọi không bảo vệ **tập thao tác logic** gồm tạo message, send, xử lý, commit/rollback và cleanup. Kể cả khóa toàn bộ transaction, bạn đã biến các request thành **tuần tự**, làm mất lợi ích concurrency. Với asynchronous listener callback do provider gọi, các lock do ứng dụng tự đặt cũng có thể không bao phủ hoạt động của provider.
+Locking a single call does not protect the **logical operation sequence** of message creation, send, processing, commit/rollback, and cleanup. Even if you lock the entire transaction, you have **serialized** requests, losing concurrency benefits. For asynchronous listener callbacks invoked by the provider, application-level locks may also fail to cover provider internals.
 
-Thay vì chia sẻ Session có khóa, nên tạo **Session độc lập** và để broker xử lý concurrency ở mức nhiều producer/consumer.
+Instead of sharing a Session with locks, create **independent Sessions** and let the broker handle concurrency across multiple producers/consumers.
 
-## 5. Mẫu an toàn cho producer: chung Connection, Session riêng cho mỗi worker
+## 5. Safe pattern for producers: shared Connection, dedicated Session per worker
 
-Dưới đây là ví dụ dùng `javax.jms` tương thích JMS 1.1, hữu ích cho ActiveMQ Classic và Artemis client có namespace tương ứng.
+Below is an example using `javax.jms` compatible with JMS 1.1, useful for ActiveMQ Classic and Artemis clients with the corresponding namespace.
 
-### 5.1. Kiến trúc mong muốn
+### 5.1. Desired architecture
 
 ```text
                           +--> Worker 1: Session 1 -> Producer 1
@@ -211,15 +211,15 @@ ConnectionFactory -> Conn +--> Worker 2: Session 2 -> Producer 2 -> orders.proce
                           +--> Worker 3: Session 3 -> Producer 3
 ```
 
-Để tạo nhiều worker, ta có thể:
+To support multiple workers, you can:
 
-- Cấp mỗi worker một `Session` và một `MessageProducer`, rồi worker gửi tuần tự nhiều message.
-- Tạo Session theo phạm vi request/task, đóng ngay khi hoàn tất (đơn giản nhưng tốn tạo/đóng hơn).
-- Dùng **connection/session pooling** của thư viện/framework đã kiểm thử, bảo đảm mỗi Session đang mượn chỉ được một task dùng và được trả lại khi hoàn tất.
+- Give each worker a `Session` and a `MessageProducer`, and have the worker send multiple messages sequentially.
+- Create a Session per request/task scope, closing right upon completion (simple, though higher create/close cost).
+- Use **connection/session pooling** from a tested library/framework, ensuring each borrowed Session is used by only one task and returned when done.
 
-Một Connection có thể được dùng cho các Session của nhiều thread. Mỗi Session cần được tạo và đóng theo một owner duy nhất.
+One Connection can serve Sessions across multiple threads. Each Session should be created and closed by a single owner.
 
-### 5.2. Ví dụ đầy đủ: bốn producer workers, mỗi worker một Session
+### 5.2. Complete example: four producer workers, one Session per worker
 
 ```java
 import javax.jms.Connection;
@@ -253,12 +253,12 @@ public final class ParallelOrderPublisher {
         try {
             List<Future<Integer>> results = new ArrayList<>();
 
-            // Chia danh sách thành 4 nhóm độc lập.
+            // Partition the list into 4 independent groups.
             for (int i = 0; i < workerCount; i++) {
                 final int workerIndex = i;
 
                 Callable<Integer> task = () -> {
-                    // Session được tạo, dùng và đóng trên worker này.
+                    // Session created, used, and closed on this worker.
                     Session session = connection.createSession(
                             true, Session.SESSION_TRANSACTED);
                     try {
@@ -307,7 +307,7 @@ public final class ParallelOrderPublisher {
 
             int total = 0;
             for (Future<Integer> result : results) {
-                total += result.get(); // Quan sát lỗi task, không nuốt exception.
+                total += result.get(); // Observe worker errors; do not swallow exceptions.
             }
             System.out.println("Committed sends: " + total);
 
@@ -322,37 +322,37 @@ public final class ParallelOrderPublisher {
 }
 ```
 
-**Điểm cần kiểm tra trong ví dụ:**
+**Checks to verify in the example:**
 
-1. `connection` được chia sẻ, còn mỗi `task` gọi `connection.createSession(...)` riêng.
-2. `producer` chỉ tồn tại và được sử dụng trong thread của Session tương ứng.
-3. `commit()` áp dụng **chính xác transaction của Session hiện tại**, không thể commit message của worker khác.
-4. Lỗi `send/commit` đi vào `rollback` của **cùng Session**.
-5. `Future.get()` trả lỗi của worker về thread điều phối, tránh trường hợp “background thread chết nhưng API vẫn báo success”.
-6. Resource được đóng khi worker kết thúc; Connection được đóng sau lúc executor đã được yêu cầu dừng.
+1. `connection` is shared, while each `task` calls `connection.createSession(...)` separately.
+2. `producer` exists and is used solely within the thread of its corresponding Session.
+3. `commit()` applies **exclusively to the current Session's transaction**, never committing another worker's messages.
+4. `send/commit` failures go into `rollback` on the **same Session**.
+5. `Future.get()` propagates worker failures back to the coordinator thread, preventing "background thread died while API still reports success."
+6. Resources are closed when the worker finishes; the Connection is closed after the executor has been shut down.
 
-**Giới hạn của ví dụ:** tạo Session rồi giữ trong cả task là mô hình minh họa. Trong hệ thống chạy liên tục, cần quản lý graceful shutdown, stop accepting tasks, drain và timeouts; nếu một task lỗi, các task khác có thể vẫn đang làm việc trong lúc thread điều phối xử lý exception. Khi kết nối hỏng giữa `send` và `commit`, kết quả cuối cùng có thể không xác định từ phía producer: thiết kế retry với **idempotency key** (`eventId`), không suy ra “exception nghĩa là message chắc chắn chưa vào broker”.
+**Limitations of the example:** creating a Session and holding it for the entire task is an illustrative model. In long-running systems, manage graceful shutdown, stop accepting tasks, draining, and timeouts; if one task fails, other tasks may still be running while the coordinator handles the exception. When the connection drops between `send` and `commit`, the final outcome can be indeterminate from the producer's view: design retries with an **idempotency key** (`eventId`) rather than assuming "an exception means the message definitely did not enter the broker."
 
-### 5.3. Một producer/Session cho mỗi task hay mỗi worker?
+### 5.3. One producer/Session per task or per worker?
 
-| Chiến lược | Điểm mạnh | Chi phí và lưu ý |
+| Strategy | Strengths | Cost and caveats |
 |---|---|---|
-| Session/producer mỗi message | Cô lập đơn giản, đóng tài nguyên sớm | Nhiều thao tác tạo/đóng, không hiệu quả với message rate cao |
-| Session/producer mỗi worker chạy lâu | Tái sử dụng tốt; transaction độc lập theo worker | Cần xử lý connection loss và session recreation, shutdown |
-| Session pool/container | Quản lý resource tập trung, có concurrency cap | Phải kiểm chứng mỗi lần lease độc quyền và cleanup đúng |
-| Singleton Session/producer dùng chung | Ít đối tượng | **Không an toàn** khi nhiều thread đồng thời |
+| Session/producer per message | Simple isolation, early resource closure | Heavy create/close churn, inefficient at high message rates |
+| Session/producer per long-lived worker | Good reuse; independent transactions per worker | Must handle connection loss, session recreation, and shutdown |
+| Session pool/container | Centralized resource management, concurrency cap | Must verify exclusive leasing per checkout and proper cleanup |
+| Shared singleton Session/producer | Fewer objects | **Unsafe** under concurrent threads |
 
-Số producer không nhất thiết phải bằng số HTTP requests. Nên giới hạn số worker theo throughput broker, số connection/session cho phép, memory, send latency và chiến lược backpressure.
+Producer count does not have to equal HTTP request count. Bound worker counts according to broker throughput, allowed connection/session limits, memory, send latency, and backpressure strategy.
 
-### 5.4. Có cần gọi `connection.start()` ở producer?
+### 5.4. Does a producer need `connection.start()`?
 
-`Connection.start()` bật quá trình **delivery message tới consumer** trên Connection. Producer chỉ gửi message thường không cần start để gửi. Khi cùng một Connection có cả consumer, owner của Connection phải gọi `start()` ở thời điểm phù hợp sau khi tạo consumer.
+`Connection.start()` enables **message delivery to consumers** on the Connection. A send-only producer normally does not need `start()` to send. When the same Connection also hosts consumers, the Connection owner must call `start()` at the right moment after creating the consumers.
 
-Không nên gọi `start()`/`stop()` tùy tiện từ từng producer task khi Connection được chia sẻ: các thao tác lifecycle đó ảnh hưởng các Session khác trên Connection.
+Avoid arbitrarily calling `start()`/`stop()` from individual producer tasks when the Connection is shared: those lifecycle operations affect other Sessions on the Connection.
 
-## 6. Mẫu an toàn cho consumer: một Session và một consumer trên mỗi worker
+## 6. Safe pattern for consumers: one Session and one consumer per worker
 
-Đối với queue `orders.process`, nhiều consumer ở các Session khác nhau là **competing consumers**. Broker giao mỗi message tới một consumer tại một thời điểm; khi transaction rollback/consumer crash có thể redeliver theo policy.
+For queue `orders.process`, multiple consumers across separate Sessions act as **competing consumers**. The broker delivers each message to one consumer at a time; on transaction rollback or consumer crash, messages can be redelivered per policy.
 
 ```mermaid
 flowchart LR
@@ -361,7 +361,7 @@ flowchart LR
     B --> C3["Session 3 → Consumer 3 → DB"]
 ```
 
-### 6.1. Consumer đồng bộ `receive(timeout)` trên thread của chính nó
+### 6.1. Synchronous `receive(timeout)` consumer on its own thread
 
 ```java
 import javax.jms.Connection;
@@ -407,7 +407,7 @@ public final class OrderWorker implements Runnable {
                     String orderId =
                             ((TextMessage) message).getText();
 
-                    // Production: idempotent DB operation theo eventId.
+                    // Production: idempotent DB operation keyed by eventId.
                     handleOrder(eventId, orderId);
                     session.commit();
 
@@ -418,12 +418,12 @@ public final class OrderWorker implements Runnable {
                         error.addSuppressed(rollbackError);
                         throw rollbackError;
                     }
-                    // Log/metrics thực tế; message có thể redeliver.
+                    // Real logs/metrics; message can be redelivered.
                     System.err.println("Rolled back: " + error);
                 }
             }
         } catch (JMSException error) {
-            // Có thể cần reconnect và tạo Session mới.
+            // May need to reconnect and create a new Session.
             System.err.println("JMS worker stopped: " + error);
         } finally {
             if (consumer != null) {
@@ -446,12 +446,12 @@ public final class OrderWorker implements Runnable {
             throw new IllegalArgumentException("Missing eventId");
         }
         System.out.println(eventId + " / " + orderId);
-        // Minh họa: triển khai thực tế phải commit DB một cách idempotent.
+        // Illustration: real implementation must commit DB idempotently.
     }
 }
 ```
 
-Một coordinator khởi tạo các worker:
+A coordinator initializes the workers:
 
 ```java
 Connection connection = factory.createConnection();
@@ -461,15 +461,15 @@ for (int i = 0; i < 3; i++) {
     consumers.submit(new OrderWorker(connection));
 }
 
-connection.start(); // Bật delivery cho tất cả Session của Connection.
+connection.start(); // Enable delivery for all Sessions of the Connection.
 
-// Khi shutdown: yêu cầu workers dừng, đợi hoàn tất/rollback,
-// rồi đóng Connection sau cùng; không close khi worker còn xử lý.
+// On shutdown: signal workers to stop, wait for completion/rollback,
+// then close Connection last; do not close while workers are still processing.
 ```
 
-Trong chương trình thật, cần lưu `Future` hoặc mechanism quản lý worker để phát hiện worker chết, bổ sung health checks, retry/backoff và graceful shutdown. `receive(1000)` có timeout để vòng lặp thăm trạng thái interrupt; nó **không** tự đảm bảo mọi lỗi connection sẽ được phục hồi. Khi reconnect cần tạo Session và consumer mới theo hướng dẫn provider/framework.
+In a real program, retain `Future` references or a worker supervisor to detect dead workers, add health checks, retry/backoff, and graceful shutdown. `receive(1000)` uses a timeout so the loop polls interrupt status; it does **not** automatically recover from all connection failures. On reconnect, recreate Sessions and consumers per provider/framework guidance.
 
-### 6.2. Tại sao không chỉ tạo nhiều consumer từ một Session?
+### 6.2. Why not simply create multiple consumers from one Session?
 
 ```java
 Session oneSession = connection.createSession(
@@ -480,14 +480,14 @@ MessageConsumer first =
 MessageConsumer second =
         oneSession.createConsumer(oneSession.createQueue("orders.process"));
 
-// Đặt hai listener không biến oneSession thành hai lane xử lý song song.
+// Attaching two listeners does not turn oneSession into two parallel processing lanes.
 ```
 
-Hai consumer thuộc một Session vẫn cùng ngữ cảnh xử lý, acknowledgment và callback serial. Nếu handler mất 200 ms/message, một Session có thể là điểm nghẽn dù prefetch cao. Để xử lý nhiều message đồng thời, dùng **nhiều Session**, không chỉ nhiều consumer.
+Two consumers belonging to one Session still share one processing context, acknowledgment scope, and serial callback execution. If a handler takes 200 ms/message, a single Session becomes a bottleneck regardless of high prefetch. To process multiple messages concurrently, use **multiple Sessions**, not just multiple consumers.
 
-### 6.3. Nên dùng một Session cho consumer và producer phản hồi?
+### 6.3. Should one Session be used for a consumer and a reply producer?
 
-Có thể dùng cùng Session khi **cùng một worker/luồng** vừa nhận message vừa gửi message liên quan rồi commit chung transaction JMS:
+You can use the same Session when **the same worker/thread** receives a message, sends a related message, and commits them together in one JMS transaction:
 
 ```java
 Session session = connection.createSession(
@@ -499,64 +499,64 @@ Topic outbound = session.createTopic("orders.events");
 MessageConsumer consumer = session.createConsumer(inbound);
 MessageProducer producer = session.createProducer(outbound);
 
-// Trong worker duy nhất:
-// receive(inbound) -> xử lý -> producer.send(outbound) -> session.commit()
+// Inside a single worker:
+// receive(inbound) -> process -> producer.send(outbound) -> session.commit()
 ```
 
-Khi đó nhận lệnh và gửi event có thể tham gia **cùng local JMS transaction** của Session. Tuy nhiên cập nhật **database bên ngoài** không tự được kéo vào transaction này. Nếu cần tránh tình huống DB commit xong nhưng JMS rollback, dùng idempotency/outbox hoặc cơ chế phối hợp transaction được hỗ trợ và vận hành đúng.
+In that case, receiving the command and emitting the event can participate in **the Session's shared local JMS transaction**. However, **external database** updates are not automatically pulled into this transaction. To avoid the case where the DB commits yet JMS rolls back, use idempotency/outbox or a properly supported and operated transaction coordination mechanism.
 
-## 7. Asynchronous `MessageListener`: luồng nào sở hữu Session?
+## 7. Asynchronous `MessageListener`: which thread owns the Session?
 
-Với callback:
+With a callback:
 
 ```java
 consumer.setMessageListener(message -> {
-    // JMS provider/container gọi callback trong ngữ cảnh Session.
+    // JMS provider/container invokes callback in the Session context.
     process(message);
 });
 ```
 
-Lập trình viên có thể không tự tạo thread callback; **JMS provider hoặc listener container** điều phối thread thực thi. Nhưng nguyên tắc vẫn là:
+The developer might not spawn the callback thread themselves; the **JMS provider or listener container** schedules the execution thread. Yet the principles remain:
 
-- Không gọi `session.send/receive/commit/rollback/close` từ một luồng bên ngoài **đồng thời** với callback của Session, trừ những ngoại lệ/lifecycle mà provider/spec/framework cho phép một cách rõ ràng.
-- Callback trên **một Session** được serialize. Muốn chạy song song nhiều `onMessage`, cấp nhiều Session độc lập.
-- Không tự tạo `Thread` bên trong `onMessage` rồi chuyển tiếp `Message`/`Session` để worker khác ack. Khi callback trả về, provider có thể thực hiện ack theo mode; ứng dụng chưa xong business work.
-- Nếu framework đang quản lý Session transaction, không tự ý gọi `commit()` từ callback nếu container đã chịu trách nhiệm commit/rollback.
+- Do not call `session.send/receive/commit/rollback/close` from an external thread **concurrently** with the Session's callback, except for lifecycle/exceptions explicitly permitted by provider/spec/framework.
+- Callbacks on **one Session** are serialized. To run multiple `onMessage` executions in parallel, allocate multiple independent Sessions.
+- Do not spawn a `Thread` inside `onMessage` and hand off the `Message`/`Session` for another worker to ACK. Once the callback returns, the provider may perform ACK per mode while the application's business work is still unfinished.
+- If the framework manages the Session transaction, do not manually call `commit()` from inside the callback if the container owns commit/rollback.
 
-### 7.1. Hai pattern dễ nhầm
+### 7.1. Two patterns easy to confuse
 
-**Pattern A — một callback xử lý xong rồi kết thúc:**
+**Pattern A — callback finishes the work before returning:**
 
 ```text
 Broker -> listener callback -> validate -> DB commit -> callback return
-                                 (container/JMS ack theo chế độ đã cấu hình)
+                                 (container/JMS acks per configured mode)
 ```
 
-**Pattern B — callback chỉ xếp việc vào executor:**
+**Pattern B — callback merely enqueues work into an executor:**
 
 ```text
 Broker -> listener callback -> executor.submit(work) -> callback return
                                         |
-                                        +-- DB commit có thể xảy ra rất lâu sau
+                                        +-- DB commit may happen much later
 ```
 
-Pattern B nguy hiểm nếu callback return làm JMS auto-ack trước khi executor hoàn thành; worker crash sẽ làm mất công việc dù broker đã xóa trạng thái pending. Nếu cần xử lý nền, phải giữ hợp đồng xác nhận đúng, hoặc lưu **durable work** trước khi ack, hoặc để container xử lý đồng bộ với concurrency riêng.
+Pattern B is dangerous if returning from the callback causes JMS auto-ack before the executor finishes; a worker crash loses work even though the broker already cleared the pending state. If background processing is required, preserve proper acknowledgment contracts, persist **durable work** prior to ACK, or let the container process synchronously with dedicated concurrency.
 
-### 7.2. Có thể gọi `commit()` trong `onMessage()` không?
+### 7.2. Can `commit()` be called inside `onMessage()`?
 
-Trong một số cấu hình JMS listener tự quản lý transacted Session, thao tác commit/rollback trong callback có thể được provider hỗ trợ. Nhưng với các container như Spring JMS, **container thường là bên sở hữu transaction và ack policy**. Trộn tự commit và container-managed commit có thể gây ack sớm hoặc lỗi lifecycle.
+In certain self-managed transacted-Session JMS listener setups, calling commit/rollback inside the callback may be supported by the provider. However, with containers like Spring JMS, **the container typically owns the transaction and ack policy**. Mixing manual commits with container-managed commits can cause premature ACKs or lifecycle errors.
 
-Quy tắc vận hành: **quyết định rõ chỉ một owner quản lý transaction**. Nếu đang dùng framework listener container, cấu hình transaction trên container và để callback trả kết quả/throw exception theo hợp đồng framework.
+Operational rule: **decide on strictly one transaction owner**. When using a framework listener container, configure transactions on the container and have the callback return normally or throw exceptions per the framework contract.
 
-### 7.3. Không gọi `stop()` hoặc `close()` tùy tiện từ callback
+### 7.3. Do not call `stop()` or `close()` arbitrarily from inside a callback
 
-Các thao tác Connection/Session lifecycle có thể đợi callback hoàn tất hoặc ảnh hưởng các consumer khác. Gọi `connection.stop()`/`close()` ngay bên trong `onMessage()` có thể gây chờ, deadlock hoặc behavior provider-specific. Nên gửi tín hiệu shutdown cho coordinator/container, để coordinator dừng nhận việc và đóng tài nguyên theo thứ tự.
+Connection/Session lifecycle operations may wait for active callbacks to complete or disrupt other consumers. Calling `connection.stop()`/`close()` directly inside `onMessage()` can cause hangs, deadlocks, or provider-specific errors. Instead, send a shutdown signal to the coordinator/container so the coordinator stops accepting new work and closes resources in order.
 
-## 8. JMS 2.0 `JMSContext` và `JMSProducer` có thay quy tắc không?
+## 8. Do JMS 2.0 `JMSContext` and `JMSProducer` change the rules?
 
-**Không.** JMS 2.0 cung cấp simplified API, nhưng `JMSContext` vẫn gắn một connection/session context và không được sử dụng đồng thời từ nhiều thread.
+**No.** JMS 2.0 offers a simplified API, yet `JMSContext` still wraps a single connection/session context and must not be used concurrently from multiple threads.
 
-Ví dụ **mỗi task tạo context riêng** (JMS 2.0 `javax.jms`, không áp dụng nếu chỉ có JMS 1.1 API):
+Example of **creating a dedicated context per task** (JMS 2.0 `javax.jms`, not applicable if only the JMS 1.1 API is present):
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -590,23 +590,23 @@ public final class ContextPublisher {
 }
 ```
 
-Mỗi lời gọi `sendOne` có context riêng nên nhiều task có thể chạy song song, miễn provider và ConnectionFactory/connection pooling được cấu hình phù hợp. `JMSContext` implement `AutoCloseable` nên có thể dùng try-with-resources; **`Session`/`Connection` kiểu JMS 1.1 không có cùng hợp đồng AutoCloseable**.
+Each call to `sendOne` has its own context so multiple tasks can execute concurrently, provided the provider and ConnectionFactory/connection pooling are configured properly. `JMSContext` implements `AutoCloseable`, supporting try-with-resources; **JMS 1.1-style `Session`/`Connection` do not share the same AutoCloseable contract**.
 
-**Cẩn trọng với phiên bản:**
+**Be careful with versions:**
 
 - JMS 1.1 API: `javax.jms`, `Connection`/`Session`/`MessageProducer`/`MessageConsumer`.
-- JMS 2.0: bổ sung `JMSContext`/`JMSProducer`/`JMSConsumer` cùng namespace `javax.jms`.
-- Jakarta Messaging 3.x: các kiểu tương ứng thuộc `jakarta.jms`; chọn **artifact client** đúng namespace và framework.
+- JMS 2.0: adds `JMSContext`/`JMSProducer`/`JMSConsumer` under the same `javax.jms` namespace.
+- Jakarta Messaging 3.x: corresponding types belong to `jakarta.jms`; pick the **client artifact** matching your namespace and framework.
 
-Cấu hình broker Classic/Artemis không tự sửa import Java. Đừng lấy một đoạn `javax.jms` rồi ghép với `jakarta.jms.ConnectionFactory` trong cùng class.
+Classic/Artemis broker configuration does not rewrite Java imports. Never grab a `javax.jms` snippet and pair it with `jakarta.jms.ConnectionFactory` in the same class.
 
-## 9. Với Spring JMS: chia sẻ `JmsTemplate`, không chia sẻ raw `Session`
+## 9. With Spring JMS: share `JmsTemplate`, never share a raw `Session`
 
-Trong ứng dụng Spring, một cách phổ biến để khỏi tự quản lý Session là dùng `JmsTemplate` cùng listener container.
+In Spring applications, a standard way to avoid manually managing Sessions is using `JmsTemplate` alongside listener containers.
 
-### 9.1. Gửi từ nhiều request thread
+### 9.1. Sending from multiple request threads
 
-`JmsTemplate` sau khi được cấu hình đầy đủ được thiết kế để tái sử dụng giữa các thread. Nó tạo/lấy connection/session theo `ConnectionFactory` và chính sách pooling/caching khi thực hiện thao tác:
+Once configured, `JmsTemplate` is designed to be reused safely across threads. It acquires/creates connections and sessions via the `ConnectionFactory` and pooling/caching policies during operations:
 
 ```java
 @Service
@@ -623,13 +623,13 @@ public class OrderPublisher {
 }
 ```
 
-Bean singleton `OrderPublisher` có thể được gọi đồng thời từ nhiều HTTP request mà không cần lưu một raw `Session` trong field. **Không chỉnh cấu hình `JmsTemplate` trong lúc các thread đang gửi.** Điều kiện delivery mode/transaction phải được thiết kế theo `ConnectionFactory`, transaction manager và setup của ứng dụng.
+The singleton `OrderPublisher` bean can be invoked concurrently by many HTTP requests without storing a raw `Session` in a field. **Do not mutate `JmsTemplate` configuration while threads are sending.** Delivery mode and transaction settings must match the application's `ConnectionFactory`, transaction manager, and setup.
 
-Với Spring Boot 3/Jakarta, import JMS là `jakarta.jms`; code Spring class ở đây minh họa pattern, cần dependency/context tương ứng.
+With Spring Boot 3/Jakarta, JMS imports are `jakarta.jms`; the Spring class above illustrates the pattern and requires matching dependencies/context.
 
-### 9.2. Song song hóa consumer qua listener container
+### 9.2. Scaling consumers via listener container
 
-Ví dụ Spring JMS annotation:
+Spring JMS annotation example:
 
 ```java
 @JmsListener(destination = "orders.process",
@@ -639,204 +639,204 @@ public void onOrder(String orderId) {
 }
 ```
 
-Listener container quản lý các consumer/Session độc lập theo concurrency và cách cấu hình. Giá trị `"3-8"` là minh họa và phải được kiểm tra trên container tương ứng; không tự hiểu là mỗi callback tạo 8 Java threads ngay lập tức.
+The listener container manages independent consumers/Sessions according to concurrency and configuration. `"3-8"` is illustrative and must be verified on the specific container; do not assume every callback immediately spawns 8 Java threads.
 
-Để rollback/redelivery đáng tin cậy, cấu hình container transaction thích hợp, ví dụ `sessionTransacted=true` trên factory/container có hỗ trợ, hoặc dùng transaction manager phù hợp. Cần nhớ **local JMS transaction không bao gồm DB transaction** trừ khi có cơ chế điều phối; xử lý idempotent vẫn cần.
+For reliable rollback/redelivery, configure container transactions appropriately—such as `sessionTransacted=true` where supported on the factory/container, or an appropriate transaction manager. Remember **a local JMS transaction does not include DB transactions** unless a coordination mechanism is configured; idempotent processing remains necessary.
 
-### 9.3. Pool Session cần tuân theo ownership
+### 9.3. Session pooling must respect ownership
 
-Một session pool tốt:
+A well-behaved session pool:
 
-1. Chỉ cấp một Session cho **một borrower tại một thời điểm**.
-2. Cùng session có thể được tái sử dụng tuần tự sau khi borrower trả về.
-3. Reset/rollback trạng thái chưa commit và làm sạch producer/consumer/cache theo policy.
-4. Giới hạn số Session/connections, xử lý invalid resource sau failover.
-5. Không giữ `Session` đã mượn trong một singleton hoặc callback chạy sau khi đã return về pool.
+1. Leases a Session to **only one borrower at a time**.
+2. Allows the same session to be reused sequentially after the borrower returns it.
+3. Resets/rolls back uncommitted state and cleans up cached producers/consumers per policy.
+4. Caps Session/connection counts and invalidates broken resources after failover.
+5. Never retains a borrowed `Session` in a singleton or in a callback executing after returning to the pool.
 
-**Không dùng `ThreadLocal<Session>` như một “pool tự chế”** nếu không quản lý cleanup, transaction recovery và lifecycle thread pool.
+**Never use `ThreadLocal<Session>` as a "DIY pool"** without managing cleanup, transaction recovery, and thread-pool lifecycles.
 
-## 10. Khi scale consumer, tài nguyên nào thực sự tăng?
+## 10. When scaling consumers, what resources actually increase?
 
-Tạo nhiều Session/consumer là cách mở concurrency nhưng không phải miễn phí.
+Creating more Sessions/consumers increases concurrency, but it is not free.
 
-| Tăng số lượng | Tác động tích cực | Chi phí/rủi ro cần đo |
+| Increasing count | Positive impact | Costs/risks to measure |
 |---|---|---|
-| Connection | Cô lập transport, credential, failover | Socket, TLS handshake, reconnect storm, file descriptors |
-| Session | Thêm lane xử lý JMS độc lập | Session state, transaction overhead, thread/container resources |
-| Consumer | Đọc song song từ queue khi broker phân phối | Prefetch/window, unacked messages, fairness, memory client |
-| Producer | Có thể publish song song | Send buffer, journal pressure, broker/disk throughput |
-| Thread/worker | Tăng CPU parallelism khi handler độc lập | Context switching, DB pool contention, memory, lock contention |
+| Connection | Isolates transport, credentials, failover | Sockets, TLS handshakes, reconnect storms, file descriptors |
+| Session | Adds independent JMS processing lanes | Session state, transaction overhead, thread/container resources |
+| Consumer | Reads in parallel from queue as broker distributes | Prefetch/window, unacked messages, fairness, client memory |
+| Producer | Enables parallel publishing | Send buffers, journal pressure, broker/disk throughput |
+| Thread/worker | Increases CPU parallelism for independent handlers | Context switching, DB pool contention, memory, lock contention |
 
-### 10.1. Prefetch/window ảnh hưởng RAM client, không thay thế Session
+### 10.1. Prefetch/window affects client RAM, does not replace Sessions
 
-ActiveMQ Classic thường dùng **prefetch theo số message** cho queue consumer; Artemis Core JMS có **consumer window theo byte**. Khi tăng số Session/consumer, số message in-flight trong client có thể tăng mạnh.
+ActiveMQ Classic typically uses **message-count prefetch** for queue consumers; Artemis Core JMS uses a **byte-based consumer window**. Increasing Session/consumer counts can sharply increase in-flight messages buffered inside the client.
 
-Ví dụ 8 consumer, mỗi consumer có prefetch 100 và payload trung bình 128 KiB:
+For example, 8 consumers each with prefetch 100 and average 128 KiB payloads:
 
 ```text
-8 × 100 × 128 KiB = 102.400 KiB ≈ 100 MiB payload
+8 × 100 × 128 KiB = 102,400 KiB ≈ 100 MiB payload
 ```
 
-Đó mới là payload ước lượng, chưa tính object, bộ đệm, processing queue và garbage collector. Kết quả là thêm consumer có thể tăng throughput nhưng làm JVM consumer OOM nếu window quá rộng hoặc handler chậm.
+That is payload estimate alone, excluding objects, buffers, processing queues, and garbage collection. As a result, adding consumers can boost throughput yet cause consumer JVM OOM if windows are too wide or handlers are slow.
 
-Với Artemis, giới hạn byte-window và semantics provider/version cần được đo thực tế. Giảm prefetch/window có thể giảm in-flight nhưng tăng round-trip. Không cố dùng một giá trị cho tất cả payload.
+With Artemis, byte-window limits and provider/version semantics should be measured empirically. Lowering prefetch/window reduces in-flight memory but increases network round-trips. Avoid assuming one setting fits all payload sizes.
 
-### 10.2. Chú ý message ordering và `JMSXGroupID`
+### 10.2. Watch message ordering and `JMSXGroupID`
 
-Một queue có nhiều consumer/Session không bảo đảm **thời điểm hoàn tất nghiệp vụ** giữ nguyên thứ tự tuyệt đối khi xử lý song song, redelivery hoặc failover.
+A queue with multiple consumers/Sessions does not guarantee **business completion order** stays strictly ordered under parallel processing, redelivery, or failover.
 
-Nếu mỗi `orderId` cần xử lý tuần tự, cân nhắc message grouping (`JMSXGroupID`) theo broker/provider và idempotency ở database. Nhóm message thường được gắn tới một consumer trong từng giai đoạn, nhưng failover/rollback có thể gây redelivery; phải kiểm thử thực tế.
+If each `orderId` requires sequential processing, consider message grouping (`JMSXGroupID`) per broker/provider alongside database idempotency. A message group is typically pinned to one consumer at a time, yet failover/rollback can still cause redelivery; test under real scenarios.
 
-### 10.3. Shared topic subscription khác việc chia sẻ `MessageConsumer` Java
+### 10.3. Shared topic subscriptions differ from sharing a Java `MessageConsumer`
 
-Nếu muốn nhiều instance Billing cùng chia tải một **JMS topic subscription**, dùng shared subscription theo JMS 2.0/provider hoặc một queue subscription được quản trị rõ. Mỗi instance vẫn nên có **Session/consumer riêng**. “Shared subscription” nghĩa là **chia sẻ backlog của một subscription trong broker**, không phải dùng chung **đối tượng `MessageConsumer`** trong JVM qua nhiều thread.
+If multiple Billing instances need to share load on a **JMS topic subscription**, use a shared subscription per JMS 2.0/provider or an explicitly managed subscription queue. Each instance should still hold **its own Session/consumer**. "Shared subscription" means **sharing a subscription's backlog inside the broker**, not sharing one **`MessageConsumer` object** in the JVM across threads.
 
-## 11. Error handling, restart và transaction khi mỗi worker có Session riêng
+## 11. Error handling, restarts, and transactions when each worker owns a Session
 
-Tách Session giải quyết vấn đề thread safety, nhưng vẫn cần thiết kế lỗi phân tán:
+Separating Sessions solves thread safety, yet distributed failure design is still required:
 
-| Tình huống | Hành vi cần dự trù | Cách xử lý |
+| Scenario | Behavior to expect | How to handle |
 |---|---|---|
-| `send()` timeout hoặc `commit()` mất kết nối | Producer có thể không biết broker đã commit hay chưa | Retry theo `eventId`; downstream idempotent; log kết quả không xác định |
-| Consumer DB commit rồi crash trước `session.commit()` | Broker có thể redeliver | Unique key/idempotency table trong DB |
-| Consumer ném exception | Rollback và retry theo broker policy | Redelivery delay, max attempts, DLQ, poison-message handling |
-| Worker thread chết | Session/consumer có thể leak nếu không cleanup | `try/finally`, supervisor, health checks |
-| Broker failover | Session cũ có thể không còn hợp lệ; client tự reconnect tùy provider | Kiểm thử recovery/transaction state; recreate resource khi cần |
-| App shutdown | Có message in-flight chưa commit | Dừng nhận việc, đợi handler, commit/rollback rồi đóng consumer/session/connection |
-| Connection dùng chung bị đóng bởi một worker | Tất cả Session thuộc Connection bị ảnh hưởng | Chỉ owner cấp coordinator/container được close Connection |
+| `send()` timeout or `commit()` disconnect | Producer cannot tell whether broker committed | Retry with `eventId`; idempotent downstream; log uncertain outcome |
+| Consumer DB commit then crash before `session.commit()` | Broker may redeliver | Unique key/idempotency table in DB |
+| Consumer throws exception | Rollback and retry per broker policy | Redelivery delay, max attempts, DLQ, poison-message handling |
+| Worker thread dies | Session/consumer may leak without cleanup | `try/finally`, supervisor, health checks |
+| Broker failover | Old Session may become invalid; client reconnects depending on provider | Test recovery/transaction state; recreate resources as needed |
+| App shutdown | Uncommitted in-flight messages exist | Stop taking work, wait for handlers, commit/rollback, then close consumer/session/connection |
+| Shared Connection closed by one worker | All Sessions on Connection are disrupted | Only the coordinator/container owner may close the Connection |
 
-### 11.1. Transaction JMS và transaction database vẫn khác nhau
+### 11.1. JMS transactions and database transactions remain separate
 
-Một worker có Session riêng:
+A worker with its own Session:
 
 ```text
 receive(JMS)
-    -> xử lý và DB commit
+    -> process and DB commit
     -> JMS session.commit()
 ```
 
-Nếu process crash giữa hai bước commit, message có thể được giao lại. Để tránh thực hiện tác dụng phụ hai lần:
+If the process crashes between the two commits, the message can be redelivered. To avoid executing side effects twice:
 
-- Thiết kế khóa idempotency theo `eventId`/business key với unique constraint trong DB.
-- Lưu trạng thái “đã xử lý” cùng DB transaction với cập nhật nghiệp vụ.
-- Nếu producer phải phát event sau DB update, cân nhắc transactional outbox.
-- Chỉ dùng XA/JTA khi hạ tầng và yêu cầu thực tế tương xứng với chi phí khôi phục transaction phân tán.
+- Design an idempotency key by `eventId`/business key with a unique constraint in the DB.
+- Persist the "processed" marker in the same DB transaction as the business update.
+- If a producer must emit events after a DB update, consider the transactional outbox pattern.
+- Use XA/JTA only when infrastructure and actual requirements justify the operational cost of distributed transaction recovery.
 
-Không gộp nhiều đơn hàng không liên quan vào một Session transaction vô tình vì để Session dùng chung.
+Never accidentally bundle unrelated orders into one Session transaction by leaving a Session shared.
 
-### 11.2. Ranh giới cleanup nên thuộc owner
+### 11.2. Cleanup boundaries belong to the owner
 
-Với Session do worker tạo, worker chịu trách nhiệm đóng `MessageConsumer`/`MessageProducer` và `Session` trong `finally`. Với Connection dùng chung, coordinator chịu trách nhiệm đóng Connection **sau khi** các worker ngừng sử dụng Session.
+For Sessions created by a worker, the worker is responsible for closing `MessageConsumer`/`MessageProducer` and `Session` in `finally`. For a shared Connection, the coordinator is responsible for closing the Connection **after** workers have stopped using their Sessions.
 
-Nếu Session lấy từ pool/framework, không tự động gọi `connection.close()` từ worker trừ khi hợp đồng pooling nói rõ; việc “close” có thể có nghĩa **return resource** về pool thay vì đóng socket thực.
+If Sessions come from a pool/framework, do not arbitrarily call `connection.close()` from a worker unless the pooling contract states otherwise; "close" may mean **returning the resource** to the pool rather than closing the underlying socket.
 
-## 12. Thực hành và phép kiểm chứng cần có
+## 12. Hands-on exercises and required verifications
 
-Đừng chỉ chạy hai thread rồi kết luận thread-safe vì “không thấy exception”. Race có thể hiếm và phụ thuộc tải. Hãy lập các phép thử có kết quả đo được.
+Do not just run two threads and conclude thread-safety because "no exception occurred." Races can be rare and load-dependent. Set up tests with measurable outcomes.
 
-### Thử nghiệm A — Tái hiện Session dùng chung (chỉ trong test)
+### Experiment A — Reproducing a shared Session bug (test-only)
 
-1. Tạo một transacted Session và một producer dùng chung.
-2. Cho hai task gửi message có `eventId` riêng và có barrier để các lời gọi send/commit gần nhau.
-3. Ghi lại thứ tự send, commit, rollback, kết quả callback và message ở queue.
-4. So sánh với hai Session tách biệt.
+1. Create one transacted Session and one shared producer.
+2. Have two tasks send messages with distinct `eventId`s using a barrier so send/commit calls overlap closely.
+3. Record the order of send, commit, rollback, callback outcomes, and messages on the queue.
+4. Compare against two separate Sessions.
 
-**Mục đích:** quan sát rằng Session không cung cấp transaction độc lập theo task. **Không coi việc chương trình chạy không lỗi là bằng chứng hợp lệ**; mô hình dùng chung đã vi phạm quy tắc ngay cả khi test hiếm khi tái hiện race.
+**Purpose:** observe that a Session does not isolate transactions per task. **Do not treat an error-free run as valid proof**; the shared design violates the rule even when a test rarely triggers a race.
 
-### Thử nghiệm B — Hai producer worker, hai transaction độc lập
+### Experiment B — Two producer workers, two independent transactions
 
-1. Chạy hai worker, mỗi worker có Session riêng.
-2. Worker A gửi 100 event và commit từng event.
-3. Worker B gửi 100 event, cố ý rollback mỗi event thứ 10.
-4. Đối chiếu các `eventId` được commit thật bằng consumer và DLQ nếu có.
+1. Run two workers, each with its own Session.
+2. Worker A sends 100 events and commits each event.
+3. Worker B sends 100 events, intentionally rolling back every 10th event.
+4. Reconcile truly committed `eventId`s via a consumer and DLQ if configured.
 
-**Đạt khi:** rollback B không làm mất message A; mỗi Session chỉ tác động transaction của chính nó. Để tránh kết quả mơ hồ, cấu hình mỗi test một queue sạch và kiểm soát thời điểm đọc.
+**Pass criterion:** rolling back B does not lose A's messages; each Session affects only its own transaction. To avoid ambiguous results, configure a clean queue per test and control when consumers read.
 
-### Thử nghiệm C — Concurrent consumers theo số Session
+### Experiment C — Concurrent consumers vs. Session count
 
-1. Cho 1 Session + 2 consumers/listeners, handler giả lập mất 200 ms.
-2. Đo throughput và số callback cùng lúc.
-3. Cho 2 Session + 2 consumers trên cùng queue, giữ workload tương tự.
-4. So sánh throughput, số callback concurrent, broker delivering và CPU.
+1. Run 1 Session + 2 consumers/listeners with a simulated 200 ms handler.
+2. Measure throughput and simultaneous active callbacks.
+3. Run 2 Sessions + 2 consumers on the same queue under the same workload.
+4. Compare throughput, concurrent callbacks, broker delivering count, and CPU.
 
-**Đạt khi:** chứng minh nhiều consumer chung Session không tương đương nhiều Session xử lý song song. Đo thay vì đoán rằng throughput sẽ tăng tuyến tính.
+**Pass criterion:** prove multiple consumers sharing one Session do not equal multiple parallel Sessions. Measure rather than guessing throughput scales linearly.
 
-### Thử nghiệm D — CLIENT_ACKNOWLEDGE và phạm vi Session
+### Experiment D — CLIENT_ACKNOWLEDGE and Session scope
 
-1. Trong test tuần tự, dùng một `Session.CLIENT_ACKNOWLEDGE` nhận hai message A và B.
-2. Gọi `acknowledge()` trên B, rồi restart consumer theo cách có kiểm soát.
-3. Quan sát A và B có còn pending/redeliver hay không theo semantics Session.
-4. Lặp lại với hai Session, mỗi Session nhận một message.
+1. In a sequential test, use one `Session.CLIENT_ACKNOWLEDGE` to receive messages A and B.
+2. Call `acknowledge()` on B, then restart the consumer cleanly.
+3. Observe whether A and B remain pending/redelivered per Session semantics.
+4. Repeat with two Sessions, each receiving one message.
 
-**Đạt khi:** hiểu `acknowledge()` theo phạm vi Session, không theo một Java variable/Thread. Đừng cần hai thread đồng thời để chứng minh đặc tính này.
+**Pass criterion:** understand `acknowledge()` as Session-scoped rather than tied to a single Java variable/Thread. You do not need two concurrent threads to prove this property.
 
-### Thử nghiệm E — Callback offload có thể ack quá sớm
+### Experiment E — Callback offloading can ACK prematurely
 
-1. Dùng listener `AUTO_ACKNOWLEDGE` đưa việc vào executor rồi return ngay.
-2. Tạm dừng executor trước DB write; quan sát callback đã return.
-3. Kill ứng dụng trong test, kiểm tra có mất công việc không.
-4. Chuyển sang container concurrency với transaction đúng và xử lý trước ack/commit; thử lại.
+1. Use an `AUTO_ACKNOWLEDGE` listener that hands work to an executor and returns immediately.
+2. Pause the executor before DB write; observe the callback has already returned.
+3. Kill the app during the test and check whether work was lost.
+4. Switch to container concurrency with proper transactions, finishing work before ack/commit, and retest.
 
-**Đạt khi:** listener không ack/return thành công trước khi công việc đã được hoàn thành hoặc được lưu bền vững ở nơi khác.
+**Pass criterion:** the listener must not ack/return successfully before work is completed or durably stored elsewhere.
 
-### Thử nghiệm F — Worker chết và resource recovery
+### Experiment F — Worker crash and resource recovery
 
-1. Chạy 4 Sessions/4 consumers.
-2. Kill hoặc ngắt kết nối một worker ở thời điểm đang xử lý message.
-3. Kiểm tra redelivery, requeue/DLQ, in-flight counts và Session/consumer metrics sau reconnect.
-4. Dừng ứng dụng có graceful shutdown và so sánh số message đang xử lý trước/sau.
+1. Run 4 Sessions/4 consumers.
+2. Kill or disconnect one worker mid-processing.
+3. Inspect redelivery, requeue/DLQ, in-flight counts, and Session/consumer metrics after reconnect.
+4. Gracefully shut down the app and compare in-flight counts before/after.
 
-**Đạt khi:** không có resource leak kéo dài; message chưa commit vẫn được xử lý theo policy; idempotency bảo vệ side effect.
+**Pass criterion:** no prolonged resource leaks; uncommitted messages are still handled per policy; idempotency protects side effects.
 
-### Mẫu bảng kết quả
+### Sample result table
 
-| Case | Threads | Connections | Sessions | Producers/Consumers | Ack/transaction | Kỳ vọng | Kết quả |
+| Case | Threads | Connections | Sessions | Producers/Consumers | Ack/transaction | Expected | Result |
 |---|---:|---:|---:|---|---|---|---|
-| Session chia sẻ (để tái hiện lỗi) | 2 | 1 | 1 | 1 producer | Transacted | Thiếu cô lập; không dùng | |
-| Producer đúng | 4 | 1 | 4 | 4 producers | Commit riêng | Không commit chéo | |
-| Consumer chung Session | 1 callback lane | 1 | 1 | 2 consumers | AUTO_ACK | Callback tuần tự | |
-| Consumer đúng | 3 | 1 | 3 | 3 consumers | Transacted | Xử lý đồng thời; retry độc lập | |
-| Spring listener container | Theo cấu hình | Theo factory | >= lane đồng thời | Container-managed | Cấu hình container | Concurrency có giới hạn | |
+| Shared Session (bug repro) | 2 | 1 | 1 | 1 producer | Transacted | Lacks isolation; do not use | |
+| Correct producers | 4 | 1 | 4 | 4 producers | Separate commits | No cross-commits | |
+| Shared-Session consumers | 1 callback lane | 1 | 1 | 2 consumers | AUTO_ACK | Serialized callbacks | |
+| Correct consumers | 3 | 1 | 3 | 3 consumers | Transacted | Concurrent processing; independent retries | |
+| Spring listener container | Per config | Per factory | >= concurrent lanes | Container-managed | Container config | Bounded concurrency | |
 
-**Bằng chứng cần lưu:** test data/`eventId`, số producer/consumer trên broker, Session counts, enqueue/ack rates, message pending/delivering, lỗi send/rollback, log callback start/end, số business effects duy nhất trong DB, heap và GC client.
+**Evidence to keep:** test data/`eventId`s, broker producer/consumer counts, Session counts, enqueue/ack rates, pending/delivering messages, send/rollback errors, callback start/end logs, unique business effects in DB, client heap and GC.
 
-## 13. Cách chọn kiến trúc theo yêu cầu
+## 13. Choosing an architecture by requirement
 
-| Hệ thống | Mẫu nên chọn | Lý do |
+| System | Recommended pattern | Reason |
 |---|---|---|
-| Dịch vụ HTTP nhận nhiều request gửi JMS | `JmsTemplate`/pooled factory hoặc bounded publisher workers | Không lộ raw Session ra các request threads |
-| Batch publisher tốc độ cao | Một Session/producer theo worker, commit theo batch phù hợp | Tái sử dụng tài nguyên, cô lập transaction theo worker |
-| Consumer xử lý đơn hàng | N Session + N consumers trên cùng queue | Competing consumers, callback/ack độc lập |
-| Topic Billing có nhiều instance | Shared subscription hoặc subscription queue chung, mỗi instance có Session riêng | Một backlog cho nhóm, phân phối cho nhiều worker |
-| Consumer vừa nhận lệnh vừa phát event JMS | Một transacted Session **trong cùng worker** cho receive/send | Local JMS transaction chung, không chia sẻ cross-thread |
-| App Java SE nhỏ, ít message | Một Session trong một thread tuần tự | Đơn giản, đúng hợp đồng; scale sau khi đo |
-| App Spring Boot/Jakarta | Container-managed JMS resources và namespace phù hợp | Framework quản lý lifecycle/pooling và lỗi |
+| HTTP service receiving many requests to send JMS | `JmsTemplate`/pooled factory or bounded publisher workers | Never exposes raw Sessions to request threads |
+| High-throughput batch publisher | One Session/producer per worker, committing in suitable batches | Resource reuse, per-worker transaction isolation |
+| Order-processing consumers | N Sessions + N consumers on the same queue | Competing consumers, independent callbacks/acks |
+| Multi-instance Billing topic | Shared subscription or shared subscription queue, each instance with its own Session | Single group backlog distributed across workers |
+| Consumer receiving command and emitting JMS event | One transacted Session **within the same worker** for receive/send | Shared local JMS transaction, not shared cross-thread |
+| Small Java SE app, low message rate | One Session on one sequential thread | Simple, contract-compliant; scale after measuring |
+| Spring Boot/Jakarta app | Container-managed JMS resources and matching namespace | Framework handles lifecycle/pooling and errors |
 
-**Không có một số Session tối ưu mặc định.** Điểm cân bằng phụ thuộc throughput, handler time, database pool, transaction size, prefetch/window, payload, broker CPU/disk và network.
+**There is no universal optimal Session count.** The balance depends on throughput, handler latency, DB pool size, transaction size, prefetch/window, payload size, broker CPU/disk, and network.
 
-## 14. Checklist trước production
+## 14. Pre-production checklist
 
-- [ ] Không có singleton/static `Session`, `MessageProducer` hoặc `MessageConsumer` bị nhiều thread dùng đồng thời.
-- [ ] Mỗi worker/callback lane sở hữu Session độc lập hoặc do container quản lý độc quyền.
-- [ ] Transaction và acknowledgment được xác định rõ ở **mức Session**.
-- [ ] Không gọi `message.acknowledge()` từ một luồng khác khi Session đang có việc chưa hoàn tất.
-- [ ] Callback `onMessage()` không return thành công trước khi xử lý/ghi bền vững công việc cần ack.
-- [ ] `Connection.start/stop/close` có một owner lifecycle; worker không đóng Connection chung.
-- [ ] Producer/consumer/Session được đóng hoặc return pool đúng cách khi fail/shutdown.
-- [ ] Worker failures được quan sát qua `Future`/logs/metrics; không âm thầm mất task.
-- [ ] Session pool, Spring listener container/JmsTemplate được cấu hình và kiểm thử đúng namespace JMS/Jakarta.
-- [ ] Đã đo số Session/consumer, in-flight/prefetch, heap, throughput và backlog khi scale.
-- [ ] Retry/rollback/DLQ và idempotency được thử khi crash giữa DB commit và JMS commit.
-- [ ] Không dựa vào `synchronized` để che giấu thiết kế shared transaction state.
-- [ ] Các phiên bản ActiveMQ Classic/Artemis/JMS client được thử với scenario concurrency thật.
+- [ ] No singleton/static `Session`, `MessageProducer`, or `MessageConsumer` is used concurrently across threads.
+- [ ] Each worker/callback lane owns an independent Session or is exclusively container-managed.
+- [ ] Transactions and acknowledgments are explicitly scoped at the **Session level**.
+- [ ] `message.acknowledge()` is never called from another thread while the Session holds unfinished work.
+- [ ] `onMessage()` callbacks never return successfully before completing/persisting work requiring ACK.
+- [ ] `Connection.start/stop/close` has a single lifecycle owner; workers never close the shared Connection.
+- [ ] Producers/consumers/Sessions are properly closed or returned to the pool on failure/shutdown.
+- [ ] Worker failures are observed via `Future`/logs/metrics; tasks never vanish silently.
+- [ ] Session pools, Spring listener containers/`JmsTemplate` are configured and tested with the right JMS/Jakarta namespace.
+- [ ] Session/consumer counts, in-flight/prefetch, heap, throughput, and backlog have been measured under scale.
+- [ ] Retry/rollback/DLQ and idempotency have been tested on crashes between DB commit and JMS commit.
+- [ ] `synchronized` is never relied upon to paper over shared transaction state.
+- [ ] ActiveMQ Classic/Artemis/JMS client versions have been tested under realistic concurrency scenarios.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
-1. [Java EE 7 JMS Session API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): định nghĩa Session là single-threaded context, transaction, acknowledgment và callback.
-2. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/): hợp đồng Session/JMSContext, simplified API và các quy tắc concurrency.
-3. [Apache ActiveMQ Classic — Prefetch Limit](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): vai trò prefetch trong consumer.
-4. [Apache Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): ứng dụng Java JMS với Artemis.
-5. [Apache Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): consumer window và producer flow control.
-6. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, listener containers và transaction.
+1. [Java EE 7 JMS Session API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): defines Session as a single-threaded context, transactions, acknowledgment, and callbacks.
+2. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/): Session/`JMSContext` contract, simplified API, and concurrency rules.
+3. [Apache ActiveMQ Classic — Prefetch Limit](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): role of prefetch in consumers.
+4. [Apache Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): Java JMS applications with Artemis.
+5. [Apache Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): consumer window and producer flow control.
+6. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, listener containers, and transactions.
 
-> **Ghi nhớ:** **Connection có thể phục vụ nhiều luồng qua nhiều Session; Session là ranh giới một luồng, một transaction/acknowledgment context tại một thời điểm.** Producer, consumer và listener phải tuân thủ ranh giới đó. Muốn scale throughput, tạo nhiều Session độc lập hoặc để framework/container quản lý; đừng biến một Session thành tài nguyên dùng chung cho cả thread pool.
+> **Remember:** **A Connection can serve multiple threads via multiple Sessions; a Session is the boundary of one thread and one transaction/acknowledgment context at a time.** Producers, consumers, and listeners must respect that boundary. To scale throughput, create multiple independent Sessions or let a framework/container manage them; never turn one Session into a shared resource across an entire thread pool.

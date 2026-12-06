@@ -1,16 +1,16 @@
-# Tùy chỉnh bộ lọc, loại kết quả và cách hiển thị
+# Customizing Filters, Result Types, and Result Rendering
 
-## 1. Mục tiêu của Search trong Backstage
+## 1. Purpose of Search in Backstage
 
-Developer portal chỉ hữu ích khi người dùng tìm được đúng service, API, tài liệu và quy trình cần thiết. Khi Catalog có hàng trăm Component, API, Resource và System, TechDocs có nhiều runbook, còn các hệ thống DevOps lưu thêm pipeline hoặc bài hướng dẫn, một ô tìm kiếm chung giúp người dùng đi tới thông tin từ một điểm duy nhất.
+A developer portal is only useful when users can find the right services, APIs, documentation, and procedures they need. When the Catalog holds hundreds of Components, APIs, Resources, and Systems, TechDocs holds many runbooks, and DevOps systems store additional pipelines or guides, a unified search box helps users reach information from a single entry point.
 
-Backstage Search cung cấp nền tảng tìm kiếm có thể mở rộng. Nó kết nối frontend Search với search backend và search engine; các plugin cung cấp dữ liệu qua collator; frontend cho phép lọc theo metadata, chọn loại kết quả và tùy chỉnh component hiển thị từng kết quả.
+Backstage Search provides an extensible search platform. It connects the Search frontend to the search backend and search engine; plugins supply data via collators; and the frontend enables filtering by metadata, selecting result types, and customizing components that render individual results.
 
-Trong module **DEVOPS_BACKSTAGE**, Search giúp developer tìm Software Catalog entities, API definitions, TechDocs, runbooks và nội dung DevOps được tích hợp. Bài này tập trung vào ba điểm tùy chỉnh mà người dùng nhìn thấy: **bộ lọc (filters), loại kết quả (result types) và renderer (result list items)**; đồng thời giải thích các thành phần backend cần thiết để các tùy chỉnh đó hoạt động.
+In the **DEVOPS_BACKSTAGE** module, Search helps developers find Software Catalog entities, API definitions, TechDocs, runbooks, and integrated DevOps content. This lesson focuses on three user-facing customization points: **filters, result types, and renderers (result list items)**, while explaining the backend components needed for those customizations to work.
 
-## 2. Kiến trúc tổng quan: frontend, backend và search engine
+## 2. Architectural Overview: Frontend, Backend, and Search Engine
 
-Backstage Search không phải một search engine độc lập. Nó cung cấp lớp tích hợp để Backstage có thể dùng search engine phù hợp với quy mô và hạ tầng của tổ chức.
+Backstage Search is not a standalone search engine. It provides an integration layer so Backstage can use a search engine suited to the organization's scale and infrastructure.
 
 ```mermaid
 flowchart TD
@@ -27,46 +27,46 @@ flowchart TD
     API --> UI
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Search frontend | Nhận từ khóa, filter, result type; hiển thị danh sách và pagination |
-| `SearchApi` | Gửi query từ frontend tới search backend |
-| Search backend | Điều phối query và truy cập search engine |
-| Search engine | Lưu index và thực hiện truy vấn |
-| Collator | Thu thập tài liệu từ một nguồn và chuyển thành search documents |
-| IndexBuilder | Chạy collators, xử lý stream và ghi documents vào engine |
-| Decorator/Transformer | Bổ sung, biến đổi hoặc loại metadata/documents trong quá trình index |
-| Scheduler | Lập lịch xây dựng lại index theo chu kỳ |
-| Query translator | Chuyển query trừu tượng thành query cụ thể của engine |
+| Search frontend | Accepts keywords, filters, and result types; renders result list and pagination |
+| `SearchApi` | Sends queries from the frontend to the search backend |
+| Search backend | Orchestrates queries and accesses the search engine |
+| Search engine | Stores indexes and executes queries |
+| Collator | Collects documents from a source and converts them into search documents |
+| IndexBuilder | Runs collators, processes streams, and writes documents to the engine |
+| Decorator/Transformer | Adds, transforms, or removes metadata/documents during indexing |
+| Scheduler | Schedules periodic index rebuilds |
+| Query translator | Converts abstract queries into engine-specific queries |
 
-Frontend filter chỉ có tác dụng nếu document trong index có field tương ứng và backend/engine hiểu query đó. Thêm một dropdown ở UI không tự tạo metadata hoặc làm nguồn dữ liệu mới xuất hiện trong kết quả.
+A frontend filter only works if documents in the index contain the corresponding field and the backend/engine understands that query. Adding a dropdown in the UI does not automatically create metadata or make a new data source appear in results.
 
-## 3. Các khái niệm cốt lõi
+## 3. Core Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ trong DEVOPS_BACKSTAGE |
+| Concept | Meaning | Example in DEVOPS_BACKSTAGE |
 | --- | --- | --- |
-| Search document | Một đối tượng có thể tìm được; tối thiểu có `title`, `text`, `location` | Component, trang TechDocs, bài viết runbook |
-| Document type | Nhóm/nguồn của document, thường là `type` của collator | `software-catalog`, `techdocs`, `runbooks` |
-| Index | Tập hợp documents của một type | Index Catalog hoặc TechDocs |
-| Collator | Đọc dữ liệu từ một nguồn và phát documents | Catalog collator, TechDocs collator, custom pipeline collator |
-| Filter | Điều kiện giới hạn documents theo metadata | Owner, lifecycle, kind, environment |
-| Result type filter | Chọn nguồn/loại document muốn xem | Chỉ xem API hoặc chỉ xem TechDocs |
-| Result list item | Component hiển thị một kết quả | Catalog result card hoặc runbook result row |
-| Decorator | Bổ sung hoặc thay đổi metadata trong lúc index | Gắn team tags hoặc mức ưu tiên |
+| Search document | A searchable object; has at minimum `title`, `text`, `location` | Component, TechDocs page, runbook article |
+| Document type | Group/source of documents, typically the collator's `type` | `software-catalog`, `techdocs`, `runbooks` |
+| Index | Collection of documents of one type | Catalog index or TechDocs index |
+| Collator | Reads data from a source and emits documents | Catalog collator, TechDocs collator, custom pipeline collator |
+| Filter | Condition restricting documents by metadata | Owner, lifecycle, kind, environment |
+| Result type filter | Selects the source/group of documents to view | View only APIs or only TechDocs |
+| Result list item | Component rendering a single result | Catalog result card or runbook result row |
+| Decorator | Adds or modifies metadata during indexing | Attaches team tags or priority level |
 
-Phân biệt `filter` và `type`: filter giới hạn documents theo field/giá trị; type chọn index hoặc nhóm document. Ví dụ, `type=techdocs` giới hạn kết quả ở tài liệu TechDocs, còn `owner=group:default/platform-team` chỉ lọc những document có owner tương ứng nếu collator đã index field đó.
+Distinguishing `filter` and `type`: a filter restricts documents by field/value; `type` selects the index or document group. For example, `type=techdocs` restricts results to TechDocs documentation, while `owner=group:default/platform-team` filters only documents having that owner if the collator has indexed that field.
 
-## 4. Cài Search frontend
+## 4. Installing the Search Frontend
 
-Với ứng dụng dùng **New Frontend System**, thêm hai package:
+For applications using the **New Frontend System**, add two packages:
 
 ```bash
 yarn --cwd packages/app add @backstage/plugin-search @backstage/plugin-search-react
 ```
 
-Sau khi cài, default feature discovery tự phát hiện Search plugin. Ứng dụng có trang `/search`, mục Search ở sidebar và Search modal theo cấu hình plugin.
+Once installed, default feature discovery automatically detects the Search plugin. The app gets the `/search` page, the Search sidebar item, and the Search modal per plugin configuration.
 
-Ví dụ tắt tracking kết quả trong `app-config.yaml`:
+Example disabling result tracking in `app-config.yaml`:
 
 ```yaml
 app:
@@ -76,30 +76,30 @@ app:
           noTrack: true
 ```
 
-`noTrack` điều khiển việc theo dõi analytics của Search page; nó không thay đổi indexing hoặc quyền đọc documents. Nếu muốn đổi page title hoặc route, hãy dùng extension configuration mà đúng phiên bản Search plugin hỗ trợ.
+`noTrack` controls analytics tracking on the Search page; it does not affect indexing or document read permissions. If you want to change the page title or route, use the extension configuration supported by your installed Search plugin version.
 
-## 5. Cài Search frontend trong Classic Frontend System
+## 5. Installing the Search Frontend in the Classic Frontend System
 
-Với ứng dụng dùng frontend classic, cài các package Search:
+For applications using the classic frontend, install the Search packages:
 
 ```bash
 yarn --cwd packages/app add @backstage/plugin-search @backstage/plugin-search-react
 ```
 
-Thêm `SearchPage` vào `FlatRoutes` trong `packages/app/src/App.tsx` theo hướng dẫn của phiên bản plugin đang cài:
+Add `SearchPage` to `FlatRoutes` in `packages/app/src/App.tsx` per the guide for your installed plugin version:
 
 ```tsx
 import { SearchPage } from '@backstage/plugin-search';
 
-// Trong FlatRoutes hiện có
+// Inside existing FlatRoutes
 <Route path="/search" element={<SearchPage />} />
 ```
 
-Classic app thường tự xây bố cục Search page từ các component `SearchBar`, `SearchFilter`, `SearchResult`, `SearchResultPager` của `@backstage/plugin-search-react`. Không trộn extension IDs của New Frontend System với route/component registration của classic app.
+Classic apps typically compose the Search page layout from `SearchBar`, `SearchFilter`, `SearchResult`, and `SearchResultPager` components in `@backstage/plugin-search-react`. Do not mix New Frontend System extension IDs with classic app route/component registration.
 
-## 6. Cài Search backend và các collator cơ bản
+## 6. Installing the Search Backend and Core Collators
 
-Search backend cần plugin xử lý query, một search engine và các collator cung cấp dữ liệu. Với Catalog và TechDocs, có thể cài các module:
+The Search backend needs the query-handling plugin, a search engine, and collators supplying data. For Catalog and TechDocs, install the modules:
 
 ```bash
 yarn --cwd packages/backend add \
@@ -108,7 +108,7 @@ yarn --cwd packages/backend add \
   @backstage/plugin-search-backend-module-techdocs
 ```
 
-Đăng ký trong backend entrypoint:
+Register them in the backend entrypoint:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -122,19 +122,19 @@ backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 backend.start();
 ```
 
-Hai collator này tạo index cho Catalog entities và TechDocs. Nếu ứng dụng đã có Search module hoặc các package được cài qua template, không đăng ký trùng. Hãy xác nhận backend plugin graph của đúng phiên bản Backstage trước khi thêm module.
+These two collators build indexes for Catalog entities and TechDocs. If the app already has Search modules or packages installed via a template, do not register duplicates. Verify the backend plugin graph for your Backstage version before adding modules.
 
-## 7. Chọn search engine
+## 7. Choosing a Search Engine
 
-Backstage hiện hỗ trợ các engine chính sau:
+Backstage currently supports the following main engines:
 
-| Engine | Đặc điểm | Phù hợp |
+| Engine | Characteristics | Suitability |
 | --- | --- | --- |
-| Lunr | In-memory, ít cấu hình, đi kèm Search backend | Local development và thử nghiệm; không khuyến nghị production |
-| PostgreSQL | Dùng PostgreSQL database hiện có của Backstage; Search yêu cầu PostgreSQL 12 trở lên | Tổ chức muốn giảm số dịch vụ phải vận hành và có lượng documents vừa phải |
-| Elasticsearch / OpenSearch | Engine tìm kiếm chuyên dụng, có khả năng mở rộng và cấu hình query/index chi tiết | Portal lớn, nhiều nguồn dữ liệu hoặc cần scale độc lập |
+| Lunr | In-memory, minimal configuration, bundled with Search backend | Local development and testing; not recommended for production |
+| PostgreSQL | Uses Backstage's existing PostgreSQL database; Search requires PostgreSQL 12 or higher | Organizations wanting fewer services to operate with a moderate document volume |
+| Elasticsearch / OpenSearch | Dedicated search engine with scalability and fine-grained query/index configuration | Large portals, many data sources, or needing independent scaling |
 
-Thêm module PostgreSQL:
+Add the PostgreSQL module:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend-module-pg
@@ -145,7 +145,7 @@ backend.add(import('@backstage/plugin-search-backend'));
 backend.add(import('@backstage/plugin-search-backend-module-pg'));
 ```
 
-Hoặc Elasticsearch/OpenSearch:
+Or Elasticsearch/OpenSearch:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend-module-elasticsearch
@@ -156,11 +156,11 @@ backend.add(import('@backstage/plugin-search-backend'));
 backend.add(import('@backstage/plugin-search-backend-module-elasticsearch'));
 ```
 
-Lựa chọn engine phụ thuộc lượng documents, tần suất index, hạ tầng vận hành, khả năng backup và yêu cầu truy vấn. Tài liệu Backstage hiện liệt kê Elasticsearch từ `8.19` trở lên và OpenSearch `1.x`/`2.x`; Elasticsearch 7.x không còn được hỗ trợ. Kiểm tra lại compatibility matrix trước khi nâng cấp engine.
+Engine choice depends on document volume, indexing frequency, operational infrastructure, backup capabilities, and query requirements. Current Backstage documentation lists Elasticsearch `8.19` and above and OpenSearch `1.x`/`2.x`; Elasticsearch 7.x is no longer supported. Check the compatibility matrix before upgrading engines.
 
-## 8. Cấu hình loại kết quả và số kết quả mặc định
+## 8. Configuring Default Result Type and Result Count
 
-Search có thể đặt loại document mặc định và page limit ban đầu trong `app-config.yaml`:
+Search allows setting a default document type and initial page limit in `app-config.yaml`:
 
 ```yaml
 search:
@@ -169,21 +169,21 @@ search:
     pageLimit: 25
 ```
 
-Các giá trị `pageLimit` được tài liệu plugin mô tả gồm `10`, `25`, `50` và `100`. Cấu hình này phản ánh initial state khi Search React components khởi tạo hoặc reset; nó không tự đặt giới hạn cứng cho mọi API request hoặc thay thế pagination ở backend.
+`pageLimit` values described in plugin documentation include `10`, `25`, `50`, and `100`. This configuration reflects initial state when Search React components initialize or reset; it does not impose a hard cap on every API request or replace backend pagination.
 
-Nếu muốn ưu tiên người dùng tìm service trước, có thể đặt `defaultType: software-catalog`. Nếu portal có nhiều tài liệu, hãy cân nhắc loại mặc định phù hợp và cho phép người dùng chuyển giữa Catalog, TechDocs và các loại document khác.
+If you want to prioritize service discovery first, you can set `defaultType: software-catalog`. If the portal has extensive documentation, choose an appropriate default type and let users switch between Catalog, TechDocs, and other document types.
 
-## 9. Phân biệt filter, result type và query term
+## 9. Distinguishing Filter, Result Type, and Query Term
 
-Một truy vấn Search thường có ba nhóm điều kiện:
+A Search query typically has three condition groups:
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question It Answers | Example |
 | --- | --- | --- |
-| Term | Người dùng đang tìm từ nào? | `payments timeout` |
-| Filters | Chỉ lấy document có metadata nào? | Owner là Payments Team, lifecycle production |
-| Types | Muốn tìm trong nguồn/nhóm document nào? | `software-catalog`, `techdocs`, `runbooks` |
+| Term | What words is the user searching for? | `payments timeout` |
+| Filters | Which metadata must documents match? | Owner is Payments Team, lifecycle production |
+| Types | Which source/document group to search in? | `software-catalog`, `techdocs`, `runbooks` |
 
-Ví dụ:
+Example:
 
 ```text
 term = "payments timeout"
@@ -191,20 +191,20 @@ filters = { owner: ["group:default/payments-team"] }
 types = ["techdocs"]
 ```
 
-Query này tìm từ khóa trong nhóm TechDocs, giới hạn documents theo owner. Để hoạt động, TechDocs collator hoặc custom transformer phải đưa field owner vào documents và query translator/search engine phải hỗ trợ filter đó.
+This query searches keywords in the TechDocs group, restricting documents by owner. For this to work, the TechDocs collator or a custom transformer must include the `owner` field on documents, and the query translator/search engine must support that filter.
 
-## 10. Tùy chỉnh bộ lọc trên New Frontend System
+## 10. Customizing Filters in the New Frontend System
 
-New Frontend System cho phép cài custom filter extensions bằng `SearchFilterBlueprint` và filter theo result type bằng `SearchFilterResultTypeBlueprint` từ `@backstage/plugin-search-react/alpha`.
+The New Frontend System allows installing custom filter extensions via `SearchFilterBlueprint` and result type filters via `SearchFilterResultTypeBlueprint` from `@backstage/plugin-search-react/alpha`.
 
-Hai blueprint có mục đích khác nhau:
+The two blueprints serve different purposes:
 
-- `SearchFilterBlueprint`: thêm filter metadata/field để giới hạn kết quả, ví dụ owner, team, lifecycle hoặc environment.
-- `SearchFilterResultTypeBlueprint`: tùy chỉnh filter chọn loại document/index, ví dụ Catalog, TechDocs hoặc runbooks.
+- `SearchFilterBlueprint`: adds a metadata/field filter to narrow results, such as owner, team, lifecycle, or environment.
+- `SearchFilterResultTypeBlueprint`: customizes the filter for selecting document/index types, such as Catalog, TechDocs, or runbooks.
 
-Các blueprint này nằm trong entrypoint `/alpha`; API có thể thay đổi giữa các phiên bản. Hãy đọc type definitions và ví dụ của version đang pin để xác định component props, filter value và cách xuất extension. Sau khi tạo extension, export từ frontend plugin/module để Search tự phát hiện.
+These blueprints live under the `/alpha` entrypoint; APIs may change across versions. Read the type definitions and examples for your pinned version to verify component props, filter values, and how extensions are exported. Once created, export the extension from a frontend plugin/module so Search discovers it automatically.
 
-Ví dụ đăng ký filter component đã được viết trong ứng dụng:
+Example registering a filter component already written in the app:
 
 ```tsx
 import { SearchFilterBlueprint } from '@backstage/plugin-search-react/alpha';
@@ -218,9 +218,9 @@ export const OwnerSearchFilter = SearchFilterBlueprint.make({
 });
 ```
 
-`OwnerFilter` là React component nhận prop `className` do Search truyền vào. Component chịu trách nhiệm tạo UI và cập nhật search context theo contract của phiên bản `@backstage/plugin-search-react` đang dùng. Không giả định chỉ cần khai báo blueprint là backend tự có field `owner` trong index.
+`OwnerFilter` is a React component receiving the `className` prop passed by Search. The component is responsible for rendering the UI and updating the search context according to the contract of your `@backstage/plugin-search-react` version. Do not assume declaring a blueprint automatically puts the `owner` field in the backend index.
 
-Result type filter khai báo biểu tượng, nhãn và giá trị type tương ứng với `type` mà collator phát ra:
+A result type filter declares an icon, name, and type value matching the `type` emitted by the collator:
 
 ```tsx
 import { SearchFilterResultTypeBlueprint } from '@backstage/plugin-search-react/alpha';
@@ -235,13 +235,13 @@ export const RunbooksResultType = SearchFilterResultTypeBlueprint.make({
 });
 ```
 
-Export cả hai extension trong frontend module gắn với plugin ID `search`. Giá trị `value: 'runbooks'` phải trùng `type` của custom collator; nếu khác nhau, filter type sẽ không chọn đúng index.
+Export both extensions in a frontend module attached to plugin ID `search`. The `value: 'runbooks'` must match the custom collator's `type`; if they differ, the type filter will not select the right index.
 
-## 11. Tùy chỉnh filter trong Classic Frontend System
+## 11. Customizing Filters in the Classic Frontend System
 
-Với classic frontend, có thể tự viết filter control dựa trên `useSearch` trong `@backstage/plugin-search-react`. Hook cung cấp `filters` và `setFilters` để đọc/cập nhật trạng thái filter.
+With the classic frontend, you can write custom filter controls based on `useSearch` from `@backstage/plugin-search-react`. The hook provides `filters` and `setFilters` to read and update filter state.
 
-Ví dụ component filter theo owner:
+Example owner filter component:
 
 ```tsx
 import { useSearch } from '@backstage/plugin-search-react';
@@ -286,20 +286,20 @@ export function OwnerFilter({ className }: OwnerFilterProps) {
 }
 ```
 
-Đặt component bên trong `SearchContextProvider`/Search page để nó có search context. Khi filter thay đổi, query được thực thi lại và results cập nhật. Giữ nguyên các filter khác khi gọi `setFilters`; không ghi đè toàn bộ state nếu chỉ thay đổi một field.
+Place the component inside `SearchContextProvider`/the Search page so it has access to the search context. When a filter changes, the query re-executes and results update. Preserve other active filters when calling `setFilters`; do not overwrite the entire state if only one field changed.
 
-## 12. Tùy chỉnh loại kết quả
+## 12. Customizing Result Types
 
-Result type là `type` do collator gắn cho index/documents. Các built-in collators thường tạo type tương ứng với Catalog và TechDocs. Khi tạo custom collator, hãy chọn một type ổn định, ví dụ `runbooks` hoặc `deployment-guides`.
+A result type is the `type` attached by a collator to its index/documents. Built-in collators typically produce types corresponding to Catalog and TechDocs. When creating a custom collator, choose a stable type such as `runbooks` or `deployment-guides`.
 
-Result type filter giúp người dùng:
+Result type filters allow users to:
 
-- Chỉ xem Software Catalog entities.
-- Chỉ xem TechDocs pages.
-- Chỉ xem runbooks hoặc deployment documents.
-- Chuyển qua lại giữa API contracts, services và tài liệu hướng dẫn.
+- View only Software Catalog entities.
+- View only TechDocs pages.
+- View only runbooks or deployment documents.
+- Switch between API contracts, services, and guide documentation.
 
-Trong frontend, state `types` có thể được thiết lập ban đầu bằng `SearchContextProvider`:
+In the frontend, initial `types` state can be configured via `SearchContextProvider`:
 
 ```tsx
 const initialState = {
@@ -314,13 +314,13 @@ const initialState = {
 </SearchContextProvider>
 ```
 
-Trong New Frontend System, có thể thêm result type filter extension qua `SearchFilterResultTypeBlueprint`. Chỉ tạo filter type sau khi collator tương ứng đã được đăng ký và có documents trong index; nếu không, người dùng sẽ chọn một loại kết quả luôn rỗng.
+In the New Frontend System, result type filter extensions can be added via `SearchFilterResultTypeBlueprint`. Only create a result type filter after the corresponding collator is registered and has documents in the index; otherwise, users will select a result type that is always empty.
 
-## 13. Tùy chỉnh cách hiển thị kết quả bằng Result List Item
+## 13. Customizing Result Rendering with Result List Items
 
-Search page tự động phát hiện result list item extensions từ plugin đã cài. Ví dụ Catalog plugin cung cấp `CatalogSearchResultListItem`, TechDocs plugin cung cấp `TechDocsSearchResultListItem`. Khi có custom collator, có thể viết renderer riêng để hiển thị icon, owner, trạng thái hoặc thông tin domain-specific.
+The Search page automatically discovers result list item extensions from installed plugins. For example, the Catalog plugin provides `CatalogSearchResultListItem`, and the TechDocs plugin provides `TechDocsSearchResultListItem`. When you have a custom collator, you can write a dedicated renderer to display icons, owners, statuses, or domain-specific info.
 
-New Frontend System dùng `SearchResultListItemBlueprint`:
+The New Frontend System uses `SearchResultListItemBlueprint`:
 
 ```tsx
 import { SearchResultListItemBlueprint } from '@backstage/plugin-search-react/alpha';
@@ -337,9 +337,9 @@ export const RunbookSearchResultListItem = SearchResultListItemBlueprint.make({
 });
 ```
 
-Renderer chỉ được chọn khi `predicate` khớp result type. Nếu có nhiều renderer cùng khớp, extension đầu tiên phù hợp được sử dụng; renderer fallback không có predicate nên đặt sau các renderer chuyên biệt.
+A renderer is only chosen when `predicate` matches the result type. If multiple renderers match, the first matching extension is used; a fallback renderer without a predicate should be ordered after specialized renderers.
 
-Đăng ký renderer trong frontend module:
+Register the renderer in a frontend module:
 
 ```tsx
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
@@ -351,7 +351,7 @@ export const searchCustomizations = createFrontendModule({
 });
 ```
 
-Và thêm module vào app:
+And add the module to the app:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -364,11 +364,11 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-## 14. Thiết kế component kết quả dễ đọc
+## 14. Designing Readable Result Components
 
-Một result list item nên trả lời nhanh bốn câu hỏi: kết quả là gì, thuộc nguồn nào, vì sao khớp và người dùng sẽ mở tới đâu.
+A result list item should quickly answer four questions: what is the result, which source does it belong to, why did it match, and where will the user go when opening it?
 
-Ví dụ component custom cho runbook:
+Example custom component for runbooks:
 
 ```tsx
 import { Link } from '@backstage/core-components';
@@ -397,21 +397,21 @@ export function RunbookResultItem({ icon, result }: RunbookResultItemProps) {
 }
 ```
 
-`location` phải là URL/path mà người dùng được phép truy cập và được tạo từ nguồn tin cậy. Không render HTML tùy ý từ document text. Với kết quả dài, nên cắt snippet ở mức hiển thị và giữ title/link có thể truy cập bằng bàn phím.
+`location` must be a URL/path that users are permitted to access and generated from a trusted source. Do not render arbitrary HTML from document text. For long results, truncate snippets at display time and keep titles/links keyboard-accessible.
 
-## 15. Tạo Custom Collator để index nguồn dữ liệu mới
+## 15. Creating a Custom Collator to Index New Data Sources
 
-Nếu muốn tìm runbooks từ hệ thống quản lý vận hành, cần custom collator. Backstage khuyến nghị tạo module từ template:
+If you want to search runbooks from an operations management system, you need a custom collator. Backstage recommends generating the module from a template:
 
 ```bash
 yarn new --select search-collator-module
 ```
 
-Scaffolder tạo package `search-backend-module-<name>` với backend module, collator factory và test. Module đăng ký collator vào `searchIndexRegistryExtensionPoint` cùng schedule.
+The scaffolder creates a `search-backend-module-<name>` package with a backend module, collator factory, and tests. The module registers the collator with `searchIndexRegistryExtensionPoint` along with a schedule.
 
-Một collator triển khai `DocumentCollatorFactory`, khai báo `type`, cung cấp `getCollator()` và phát `IndexableDocument` qua async generator. Mỗi document tối thiểu cần `title`, `text`, `location`.
+A collator implements `DocumentCollatorFactory`, declares `type`, provides `getCollator()`, and emits `IndexableDocument` records via an async generator. Each document requires at minimum `title`, `text`, and `location`.
 
-Ví dụ factory rút gọn:
+Condensed factory example:
 
 ```ts
 import { LoggerService } from '@backstage/backend-plugin-api';
@@ -467,11 +467,11 @@ export class RunbooksCollatorFactory implements DocumentCollatorFactory {
 }
 ```
 
-Ví dụ minh họa hợp đồng collator; trong production cần thêm timeout, pagination, schema validation, credential handling, logging an toàn và xử lý cancellation theo API client của hệ thống nguồn. Với dữ liệu lớn, dùng cursor-based pagination và `yield` từng document thay vì tải toàn bộ records vào memory.
+This example illustrates the collator contract; in production, add timeouts, pagination, schema validation, credential handling, safe logging, and cancellation handling per the source system's API client. For large datasets, use cursor-based pagination and `yield` each document instead of loading all records into memory.
 
-## 16. Đăng ký collator và cấu hình lịch index
+## 16. Registering the Collator and Configuring the Index Schedule
 
-Backend module kết nối collator với Search index registry. Một schedule mặc định có thể chạy mỗi 10 phút; có thể cấu hình trong `app-config.yaml`:
+The backend module connects the collator to the Search index registry. A default schedule can run every 10 minutes; it can be configured in `app-config.yaml`:
 
 ```yaml
 runbooks:
@@ -486,7 +486,7 @@ search:
         timeout: { minutes: 5 }
 ```
 
-Backend module (rút gọn theo New Backend System):
+Backend module (condensed using the New Backend System):
 
 ```ts
 import {
@@ -527,17 +527,17 @@ export const searchRunbooksModule = createBackendModule({
 });
 ```
 
-Đăng ký module vào backend entrypoint:
+Register the module in the backend entrypoint:
 
 ```ts
 backend.add(searchRunbooksModule);
 ```
 
-Đảm bảo `runbooks.baseUrl` là endpoint tin cậy do backend quản lý. Không để user-controlled search query biến thành URL nguồn mà collator truy cập.
+Ensure `runbooks.baseUrl` is a trusted endpoint managed by the backend. Do not allow user-controlled search queries to turn into source URLs accessed by the collator.
 
-## 17. Lọc documents tại collator và tùy chỉnh metadata
+## 17. Filtering Documents at the Collator and Customizing Metadata
 
-Có thể giới hạn Catalog collator chỉ index các entity cần thiết bằng `search.collators.catalog.filter`:
+You can restrict the Catalog collator to index only necessary entities using `search.collators.catalog.filter`:
 
 ```yaml
 search:
@@ -548,9 +548,9 @@ search:
         spec.lifecycle: production
 ```
 
-Điều kiện trong cùng filter object được kết hợp bằng AND: entity phải là Component hoặc API và có lifecycle production.
+Conditions within the same filter object are combined with AND: the entity must be a Component or API and have lifecycle `production`.
 
-Có thể dùng danh sách filter object để biểu diễn OR giữa các nhóm điều kiện:
+A list of filter objects can express OR across condition groups:
 
 ```yaml
 search:
@@ -563,9 +563,9 @@ search:
           spec.lifecycle: experimental
 ```
 
-Ví dụ này index API loại OpenAPI hoặc Component lifecycle experimental. Cú pháp filter dựa trên `EntityFilterQuery`.
+This example indexes OpenAPI APIs or experimental Components. Filter syntax is based on `EntityFilterQuery`.
 
-Nếu cần bổ sung dữ liệu vào document, có thể dùng `entityTransformer` trong `DefaultCatalogCollatorFactory` hoặc `DefaultTechDocsCollatorFactory`. Ví dụ gắn tags cho entity:
+To add data to documents, you can use `entityTransformer` in `DefaultCatalogCollatorFactory` or `DefaultTechDocsCollatorFactory`. Example attaching tags to entities:
 
 ```ts
 const catalogEntityTransformer = (entity: Entity) => ({
@@ -574,29 +574,29 @@ const catalogEntityTransformer = (entity: Entity) => ({
 });
 ```
 
-Lưu ý quan trọng: `authorization` và `location` không thể sửa qua `entityTransformer`; `location` chỉ được tùy chỉnh bằng `locationTemplate`. Không loại bỏ metadata authorization của document để làm kết quả “dễ thấy hơn”.
+Important note: `authorization` and `location` cannot be modified via `entityTransformer`; `location` may only be customized using `locationTemplate`. Do not strip document authorization metadata to make results "easier to see".
 
-## 18. Decorators, ranking và highlight
+## 18. Decorators, Ranking, and Highlighting
 
-Decorator nằm giữa collator stream và indexer. Nó có thể thêm metadata mà nguồn gốc không cung cấp, loại field không cần thiết, lọc documents hoặc bổ sung documents trong quá trình index.
+A decorator sits between the collator stream and the indexer. It can add metadata not provided by the origin source, strip unnecessary fields, filter documents, or append documents during indexing.
 
-Ví dụ về metadata có thể giúp cải thiện tìm kiếm:
+Examples of metadata that can improve search:
 
-- `owner`: nhóm chịu trách nhiệm.
-- `tags`: domain như payments, security, platform.
-- `lifecycle`: experimental, production hoặc deprecated.
-- `serviceTier`: tier vận hành do hệ thống chuẩn cung cấp.
-- `popularity`/`usage`: tín hiệu được tính từ dữ liệu vận hành đã kiểm chứng.
+- `owner`: responsible team.
+- `tags`: domains such as payments, security, platform.
+- `lifecycle`: experimental, production, or deprecated.
+- `serviceTier`: operational tier supplied by a canonical system.
+- `popularity`/`usage`: signals computed from verified operational data.
 
-Chỉ dùng dữ liệu có nguồn gốc và ý nghĩa rõ ràng. Nếu thêm `boost`/ranking metadata, hãy đo chất lượng kết quả bằng truy vấn thực tế thay vì tăng trọng số tùy cảm tính.
+Only use data with clear provenance and semantics. If adding `boost`/ranking metadata, evaluate result quality with real queries rather than adjusting weights arbitrarily.
 
-Search có thể hiển thị phần text khớp từ khóa bằng highlighting. Mặc định phần khớp sử dụng HTML `<mark>`; có thể tùy chỉnh style trong unified theme, ví dụ làm chữ đậm hoặc gạch chân. Với PostgreSQL engine, `ts_headline` có thể ảnh hưởng hiệu năng; nếu gặp vấn đề, có thể tắt highlight qua `search.pg.highlightOptions.useHighlight: false`.
+Search can highlight keyword-matching text segments. By default, matching segments use HTML `<mark>`; styling can be customized in the unified theme, such as bold or underlined text. With the PostgreSQL engine, `ts_headline` may affect performance; if issues occur, highlighting can be disabled via `search.pg.highlightOptions.useHighlight: false`.
 
-## 19. Lập lịch index và độ mới của kết quả
+## 19. Indexing Schedules and Result Freshness
 
-Backstage Search xây dựng lại index theo lịch. Catalog collator và TechDocs collator mặc định thường chạy mỗi 10 phút; custom collator có thể có lịch riêng.
+Backstage Search rebuilds indexes on a schedule. Catalog and TechDocs collators typically run every 10 minutes by default; custom collators can have separate schedules.
 
-Ví dụ Catalog chạy mỗi 6 giờ:
+Example running Catalog every 6 hours:
 
 ```yaml
 search:
@@ -608,19 +608,19 @@ search:
         timeout: { minutes: 3 }
 ```
 
-Chọn tần suất theo tốc độ thay đổi nguồn dữ liệu:
+Choose frequency according to source data change velocity:
 
-- Catalog metadata ít thay đổi có thể chạy thưa hơn.
-- TechDocs và runbooks vận hành có thể cần cập nhật thường xuyên hơn.
-- Dữ liệu pipeline/deployment trạng thái nhanh có thể cần nguồn search khác hoặc UI chuyên biệt thay vì full index rebuild quá dày.
+- Infrequently changing Catalog metadata can run less often.
+- TechDocs and operational runbooks may need more frequent updates.
+- Fast-changing pipeline/deployment status data may need a different search source or dedicated UI rather than overly frequent full index rebuilds.
 
-Khi Search backend chạy trên nhiều node, cần scheduler phân tán để phối hợp index jobs và tránh nhiều node rebuild cùng lúc. Với Lunr in-memory, nhiều backend node có thể giữ index khác nhau; không dùng cấu hình này cho production cluster.
+When the Search backend runs across multiple nodes, a distributed scheduler is required to coordinate index jobs and prevent multiple nodes from rebuilding simultaneously. With in-memory Lunr, multiple backend nodes can hold divergent indexes; do not use this setup for a production cluster.
 
-## 20. Tìm kiếm trong một plugin hoặc trang riêng
+## 20. Searching Within a Plugin or Dedicated Page
 
-Không phải mọi trải nghiệm tìm kiếm đều cần dùng toàn bộ Search page. Một plugin có thể tạo search nhỏ theo ngữ cảnh, ví dụ tìm runbook cho service đang mở.
+Not every search experience needs the full Search page. A plugin can provide a compact contextual search, such as searching runbooks for the currently open service.
 
-`SearchContextProvider` khởi tạo trạng thái tìm kiếm; `SearchBar`, `SearchFilter` và `SearchResult` dùng context đó. Ví dụ tìm TechDocs cho một service:
+`SearchContextProvider` initializes search state; `SearchBar`, `SearchFilter`, and `SearchResult` consume that context. Example searching TechDocs for a single service:
 
 ```tsx
 import {
@@ -645,104 +645,104 @@ export function ServiceDocsSearch() {
 }
 ```
 
-Đây là ví dụ minh họa; field filter như `entityRef` phải có trong TechDocs documents/index và query engine phải hỗ trợ filter đó. Nếu field chưa được index, component vẫn render nhưng kết quả sẽ rỗng. Với trang chuyên biệt, có thể dùng `useSearch` để xây controls riêng và cập nhật `filters`, `types`, `term` mà vẫn dùng chung Search API.
+This is an illustrative example; filter fields such as `entityRef` must exist in TechDocs documents/indexes and the query engine must support that filter. If the field is not indexed, the component still renders, but results will be empty. For dedicated pages, `useSearch` can build custom controls updating `filters`, `types`, and `term` while sharing the Search API.
 
-## 21. Bảo mật và quyền truy cập kết quả
+## 21. Security and Result Access Control
 
-Search index có thể chứa metadata từ nhiều nguồn. Cần bảo đảm người dùng chỉ tìm và mở những nội dung họ được phép truy cập.
+The search index can contain metadata from multiple sources. Ensure users only search and open content they are permitted to access.
 
-- Không index password, access token, private key, secret values hoặc dữ liệu cá nhân không cần thiết.
-- Giữ metadata `authorization` do collator/backend tạo; không sửa nó qua `entityTransformer`.
-- Không coi filter UI là cơ chế bảo vệ dữ liệu. Người dùng có thể gọi API trực tiếp; backend phải thực thi authorization.
-- Custom collator cần áp dụng quyền đọc của nguồn dữ liệu khi tạo documents và location.
-- Không tạo `location` trỏ tới URL không được kiểm soát hoặc resource mà user không có quyền truy cập.
-- Kiểm tra quyền truy cập khi document được index và khi người dùng mở đích; quyền có thể thay đổi sau lần indexing.
-- Dùng service credential tối thiểu khi collator đọc nguồn nội bộ; không log credential hoặc payload nhạy cảm.
-- Cân nhắc dữ liệu nhạy cảm trong `text` và highlight snippet vì chúng có thể xuất hiện trực tiếp trong kết quả.
+- Do not index passwords, access tokens, private keys, secret values, or unnecessary personal data.
+- Preserve `authorization` metadata generated by collators/backend; do not alter it via `entityTransformer`.
+- Do not treat UI filters as a data protection mechanism. Users can call APIs directly; the backend must enforce authorization.
+- Custom collators must enforce source read permissions when generating documents and locations.
+- Do not generate `location` pointing to uncontrolled URLs or resources users lack permission to access.
+- Verify access permissions both when documents are indexed and when users open destinations; permissions can change after an indexing run.
+- Use least-privilege service credentials when collators read internal sources; do not log credentials or sensitive payloads.
+- Consider sensitive data in `text` and highlight snippets because they can appear directly in results.
 
-Search giúp tìm tài liệu; nó không thay thế authorization của Catalog, TechDocs, SCM hoặc hệ thống đích. Một link ẩn khỏi kết quả không đồng nghĩa resource đã được bảo vệ.
+Search helps locate documentation; it does not replace authorization in Catalog, TechDocs, SCM, or destination systems. Hiding a link from results does not mean the underlying resource is protected.
 
 ## 22. Troubleshooting Search
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `/search` không tồn tại | Search frontend chưa cài hoặc extension/page chưa được đăng ký | Kiểm tra package, feature discovery hoặc route classic |
-| Không có Catalog results | Catalog collator chưa đăng ký hoặc index job lỗi | Kiểm tra backend module và collator logs |
-| Không có TechDocs results | TechDocs collator chưa đăng ký, entity thiếu `techdocs-ref` hoặc site chưa publish | Kiểm tra Catalog annotation, TechDocs source và collator |
-| Custom type không xuất hiện | Collator chưa đăng ký hoặc chưa chạy | Kiểm tra `indexRegistry.addCollator`, schedule và document `type` |
-| Filter không làm thay đổi kết quả | Field không có trong index hoặc filter key/value sai | Kiểm tra document metadata và query context |
-| Filter mới không xuất hiện | Frontend blueprint/module chưa được phát hiện | Kiểm tra export, plugin ID và alpha entrypoint |
-| Renderer custom không được dùng | Predicate không khớp `result.type` | Đồng bộ type của collator và renderer |
-| Renderer mặc định che renderer custom | Extension predicate/fallback ordering không đúng | Đặt renderer cụ thể trước fallback |
-| Kết quả cũ | Collator schedule chưa chạy hoặc indexing fail | Kiểm tra lần index thành công gần nhất và schedule |
-| Lunr kết quả khác giữa các pod | In-memory index không được chia sẻ | Chọn engine bền vững và scheduler phù hợp |
-| PostgreSQL query chậm | Highlight `ts_headline` hoặc index/database chưa phù hợp | Đo query và cân nhắc tắt highlight |
-| Elasticsearch bulk trả 429 | Batch size vượt khả năng cluster | Giảm `search.elasticsearch.batchSize` và kiểm tra thread pool |
-| Không thấy kết quả vì filter collator | Entity bị loại bởi `search.collators.catalog.filter` | Kiểm tra AND/OR và giá trị kind/lifecycle |
-| Link kết quả trả 404 | `location` sai hoặc nguồn đã bị xóa | Kiểm tra collator `location` và source of truth |
+| `/search` does not exist | Search frontend not installed or extension/page unregistered | Check packages, feature discovery, or classic routes |
+| No Catalog results | Catalog collator not registered or index job failed | Check backend modules and collator logs |
+| No TechDocs results | TechDocs collator unregistered, entity lacks `techdocs-ref`, or site unpublished | Check Catalog annotations, TechDocs source, and collator |
+| Custom type does not appear | Collator unregistered or hasn't run | Check `indexRegistry.addCollator`, schedule, and document `type` |
+| Filter does not change results | Field missing from index or wrong filter key/value | Check document metadata and query context |
+| New filter does not appear | Frontend blueprint/module not discovered | Check exports, plugin ID, and alpha entrypoint |
+| Custom renderer not used | Predicate does not match `result.type` | Align collator and renderer types |
+| Default renderer shadows custom renderer | Incorrect extension predicate/fallback ordering | Order specialized renderers before fallback |
+| Stale results | Collator schedule hasn't run or indexing failed | Check last successful index run and schedule |
+| Lunr results differ across pods | In-memory index not shared | Choose a persistent engine and suitable scheduler |
+| PostgreSQL query slow | `ts_headline` highlighting or unoptimized index/database | Profile query and consider disabling highlighting |
+| Elasticsearch bulk returns 429 | Batch size exceeds cluster capacity | Reduce `search.elasticsearch.batchSize` and check thread pools |
+| Results missing due to collator filter | Entities excluded by `search.collators.catalog.filter` | Check AND/OR logic and kind/lifecycle values |
+| Result link returns 404 | Incorrect `location` or source deleted | Check collator `location` and source of truth |
 
-Thứ tự điều tra nên là **frontend extension → Search API/backend → engine → collator schedule → source documents → filters/type → renderer/location**. Với lỗi dữ liệu nhạy cảm, kiểm tra authorization trước khi thay đổi filter hoặc transformer.
+The investigation sequence should be **frontend extension → Search API/backend → engine → collator schedule → source documents → filters/type → renderer/location**. For sensitive data exposure, check authorization before changing filters or transformers.
 
-## 23. Bài thực hành
+## 23. Hands-On Exercise
 
-Tùy chỉnh Search trong Backstage development environment:
+Customize Search in a Backstage development environment:
 
-1. Cài `@backstage/plugin-search` và `@backstage/plugin-search-react` trong frontend.
-2. Cài Search backend cùng Catalog và TechDocs collators.
-3. Chọn engine cho môi trường thử nghiệm; bắt đầu bằng Lunr local hoặc PostgreSQL đã cấu hình.
-4. Mở `/search`, tìm Component và TechDocs để xác nhận hai nguồn mặc định đã được index.
-5. Đặt `search.defaultType` và `search.query.pageLimit`, kiểm tra initial state.
-6. Tạo filter Owner trong frontend; kiểm tra owner field có trong documents trước khi mong kết quả lọc hoạt động.
-7. Thêm result type `runbooks` bằng custom collator đọc dữ liệu từ API thử nghiệm.
-8. Đăng ký collator với schedule và xác nhận documents có `title`, `text`, `location`.
-9. Tạo `SearchResultListItemBlueprint` có predicate `result.type === 'runbooks'`.
-10. Tạo frontend module và thêm custom renderer vào app.
-11. Tạo một result type filter để người dùng chọn Catalog, TechDocs hoặc Runbooks.
-12. Dùng `entityTransformer` để bổ sung metadata không nhạy cảm; giữ nguyên authorization/location.
-13. Thử thay đổi lịch collator và xác nhận thời gian dữ liệu cập nhật.
-14. Thử một user không có quyền đọc tài liệu và xác nhận Search không làm lộ nội dung/đường dẫn bị cấm.
-15. Ghi nhận truy vấn mẫu và kiểm tra chất lượng thứ tự kết quả.
+1. Install `@backstage/plugin-search` and `@backstage/plugin-search-react` in the frontend.
+2. Install the Search backend along with Catalog and TechDocs collators.
+3. Choose an engine for the test environment; start with local Lunr or configured PostgreSQL.
+4. Open `/search`, search for Components and TechDocs to confirm both default sources are indexed.
+5. Set `search.defaultType` and `search.query.pageLimit`, and check initial state.
+6. Create an Owner filter in the frontend; verify the `owner` field exists in documents before expecting filtering to work.
+7. Add the `runbooks` result type via a custom collator reading data from a test API.
+8. Register the collator with a schedule and verify documents have `title`, `text`, and `location`.
+9. Create a `SearchResultListItemBlueprint` with predicate `result.type === 'runbooks'`.
+10. Create a frontend module and add the custom renderer to the app.
+11. Create a result type filter allowing users to select Catalog, TechDocs, or Runbooks.
+12. Use `entityTransformer` to add non-sensitive metadata while preserving authorization/location.
+13. Experiment with changing the collator schedule and confirm data update timing.
+14. Test with a user lacking read permissions for a document and verify Search does not leak forbidden content/paths.
+15. Record sample queries and evaluate result ordering quality.
 
-Bảng ghi nhận:
+Recording table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to Verify | Notes |
 | --- | --- | --- |
-| Search frontend | `/search` và modal mở được | ... |
-| Backend/engine | Query trả kết quả ổn định | ... |
-| Catalog collator | Entity được index | ... |
-| TechDocs collator | Trang tài liệu được index | ... |
-| Custom filter | Owner/lifecycle filter hoạt động | ... |
-| Result type | Chọn `runbooks` chỉ hiển thị runbook | ... |
-| Custom renderer | Result type được hiển thị bằng component riêng | ... |
-| Schedule | Index cập nhật theo tần suất cấu hình | ... |
-| Security | Không lộ dữ liệu user không được phép đọc | ... |
+| Search frontend | `/search` and modal open cleanly | ... |
+| Backend/engine | Queries return consistent results | ... |
+| Catalog collator | Entities are indexed | ... |
+| TechDocs collator | Documentation pages are indexed | ... |
+| Custom filter | Owner/lifecycle filters work | ... |
+| Result type | Selecting `runbooks` shows only runbooks | ... |
+| Custom renderer | Result type renders with dedicated component | ... |
+| Schedule | Index updates at configured frequency | ... |
+| Security | No unauthorized data leaked to users | ... |
 
-## 24. Checklist và tiêu chí hoàn thành
+## 24. Checklist and Completion Criteria
 
-Trước khi đưa Search customization vào portal, hãy xác nhận:
+Before deploying Search customizations to the portal, confirm:
 
-- [ ] Search frontend và `SearchApi` được cài đúng theo frontend system.
-- [ ] Search backend có search engine được cấu hình phù hợp môi trường.
-- [ ] Catalog và TechDocs collators được đăng ký nếu cần tìm hai nguồn này.
-- [ ] Mỗi custom collator có type ổn định và document tối thiểu gồm `title`, `text`, `location`.
-- [ ] Collator xử lý pagination, timeout, lỗi nguồn và logging an toàn.
-- [ ] Schedule phù hợp với tốc độ thay đổi nguồn; indexing job không chồng lấn.
-- [ ] Chọn engine production phù hợp; không dùng Lunr in-memory cho production cluster.
-- [ ] Filter frontend khớp field thực sự được index và query translator hỗ trợ.
-- [ ] Phân biệt filter metadata với result type filter.
-- [ ] New Frontend System dùng đúng `SearchFilterBlueprint`, `SearchFilterResultTypeBlueprint` và `SearchResultListItemBlueprint` của phiên bản cài.
-- [ ] Classic frontend dùng Search context/components và giữ filter state hiện có.
-- [ ] Custom renderer predicate khớp `result.type`; fallback renderer được đặt sau.
-- [ ] Custom transformer không thay đổi `authorization` hoặc `location`; location chỉ qua `locationTemplate`.
-- [ ] Highlight, page limit và result ranking được đánh giá bằng truy vấn thực tế.
-- [ ] Không index secret hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Backend thực thi authorization; filter UI không được xem là ranh giới bảo mật.
-- [ ] Link `location` của mỗi result trỏ tới resource hợp lệ và có kiểm soát quyền.
-- [ ] Đã kiểm tra lịch index, stale results, engine performance và lỗi collator.
+- [ ] Search frontend and `SearchApi` are installed appropriately for the frontend system.
+- [ ] Search backend has a search engine configured appropriately for the environment.
+- [ ] Catalog and TechDocs collators are registered if searching both sources is required.
+- [ ] Each custom collator has a stable type and documents containing at least `title`, `text`, and `location`.
+- [ ] Collators handle pagination, timeouts, source errors, and safe logging.
+- [ ] Schedules match source change rates; indexing jobs do not overlap.
+- [ ] Production engine is appropriate; in-memory Lunr is not used in production clusters.
+- [ ] Frontend filters match fields actually indexed and supported by the query translator.
+- [ ] Metadata filters are distinguished from result type filters.
+- [ ] New Frontend System uses `SearchFilterBlueprint`, `SearchFilterResultTypeBlueprint`, and `SearchResultListItemBlueprint` matching the installed version.
+- [ ] Classic frontend uses Search context/components and preserves existing filter state.
+- [ ] Custom renderer predicates match `result.type`; fallback renderers are ordered last.
+- [ ] Custom transformers do not alter `authorization` or `location`; location is only customized via `locationTemplate`.
+- [ ] Highlighting, page limits, and result ranking are evaluated with real queries.
+- [ ] No secrets or unnecessary sensitive data are indexed.
+- [ ] Backend enforces authorization; UI filters are not treated as a security boundary.
+- [ ] Each result's `location` link points to a valid resource with access controls.
+- [ ] Index schedules, stale results, engine performance, and collator errors have been verified.
 
-Người học hoàn thành chủ đề **Tìm kiếm — Tùy chỉnh bộ lọc, loại kết quả và cách hiển thị** khi có thể giải thích Search architecture, cấu hình engine/collators, thiết kế filter theo metadata, phân biệt result type, tạo custom result renderer và mở rộng nguồn dữ liệu bằng collator. Đây là kỹ năng giúp **DEVOPS_BACKSTAGE** biến Catalog, TechDocs và dữ liệu DevOps thành một trải nghiệm tìm kiếm thống nhất, dễ mở rộng và có kiểm soát quyền truy cập.
+Learners complete the topic **Search — Customizing Filters, Result Types, and Result Rendering** when they can explain Search architecture, configure engines/collators, design metadata filters, distinguish result types, create custom result renderers, and extend data sources with collators. This skill enables **DEVOPS_BACKSTAGE** to turn Catalog, TechDocs, and DevOps data into a unified, extensible, and access-controlled search experience.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Search Overview](https://backstage.io/docs/features/search/)
 - [Backstage — Getting Started with Search](https://backstage.io/docs/features/search/getting-started/)

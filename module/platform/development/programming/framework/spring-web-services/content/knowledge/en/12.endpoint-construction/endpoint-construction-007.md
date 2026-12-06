@@ -1,27 +1,27 @@
-# Endpoint singleton, dữ liệu theo yêu cầu và an toàn luồng
+# Singleton Endpoints, Per-Request Data, and Thread Safety
 
-Trong **Spring Web Services (Spring-WS)**, một SOAP endpoint thường là **Spring bean singleton**: chỉ một instance của lớp `@Endpoint` được dùng để phục vụ nhiều yêu cầu trong suốt thời gian ứng dụng chạy. Khi hai hệ thống đối tác gửi SOAP request đồng thời, các lời gọi có thể vào **cùng một object Java** nhưng phải được xử lý với **dữ liệu riêng cho từng yêu cầu**. Nếu endpoint lưu request hiện tại, SOAP Header, token hay response đang xây dựng trong field có thể thay đổi, dữ liệu của khách hàng A có nguy cơ bị trả cho khách hàng B.
+In **Spring Web Services (Spring-WS)**, a SOAP endpoint is typically a **singleton Spring bean**: a single instance of the `@Endpoint` class serves many requests over the application's lifetime. When two partner systems send SOAP requests concurrently, both calls can enter **the exact same Java object** yet must be processed with **isolated per-request data**. If an endpoint stores the current request, SOAP Header, token, or in-progress response in a mutable field, Customer A's data risks leaking to Customer B.
 
-Bài học thuộc chương **Xây dựng endpoint** của module **SPRING_WEB_SERVICES**, trong bối cảnh phát triển dịch vụ SOAP **contract-first**: XSD/WSDL xác định QName và cấu trúc thông điệp; JAXB/OXM chuyển XML thành object; endpoint thực hiện nghiệp vụ; interceptor xử lý validation, SOAP Fault, XML security và WS-Security; client dùng hợp đồng để kiểm thử tương thích. Trọng tâm ở đây không phải “làm mọi thứ thành singleton”, mà là **tách vòng đời bean dùng chung khỏi trạng thái thuộc mỗi lần gọi**.
+This lesson belongs to the **Endpoint Construction** chapter of the **SPRING_WEB_SERVICES** module, within **contract-first** SOAP development: XSD/WSDL defines QNames and message shapes; JAXB/OXM maps XML to objects; endpoints execute business delegation; interceptors handle validation, SOAP Faults, XML security, and WS-Security; and clients test against the contract for interoperability. The focus here is not "making everything a singleton," but **decoupling shared bean lifecycles from per-invocation state**.
 
-> Nguyên tắc thiết kế: endpoint singleton nên giữ **các dependency đã cấu hình và an toàn đồng thời**, còn request, response, correlation ID, SOAP message, token và bộ đệm xử lý phải thuộc **phạm vi một lời gọi** hoặc một cơ chế scope được quản lý rõ ràng.
+> Design principle: a singleton endpoint should hold only **configured, thread-safe dependencies**, while requests, responses, correlation IDs, SOAP messages, tokens, and processing buffers must belong to a **single invocation's scope** or an explicitly managed scoped context.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **singleton bean**, **thread**, **HTTP request**, **SOAP message** và **business transaction**.
-- Xây dựng `@Endpoint` stateless, dùng `@PayloadRoot` và `@RequestPayload` mà không lưu dữ liệu của request trong instance field.
-- Phát hiện race condition và data leakage khi endpoint hoặc service phụ thuộc giữ trạng thái mutable.
-- Phân biệt dữ liệu **request-local**, dữ liệu **immutable dùng chung** và tài nguyên **dùng chung có đồng bộ**.
-- Sử dụng dependency injection, service/repository, transaction và idempotency phù hợp với nhiều yêu cầu đồng thời.
-- Nhận diện các nguy cơ từ JAXB/OXM, SOAP interceptor, WS-Security callback, ThreadLocal và xử lý bất đồng bộ.
-- Viết kiểm thử nhiều luồng và kiểm thử SOAP/XSD/WSDL để xác nhận không lẫn dữ liệu giữa request.
-- Thiết lập checklist trước khi công bố endpoint cho hệ thống doanh nghiệp.
+- Explain the differences among **singleton bean**, **thread**, **HTTP request**, **SOAP message**, and **business transaction**.
+- Build stateless `@Endpoint` classes using `@PayloadRoot` and `@RequestPayload` without storing request data in instance fields.
+- Detect race conditions and data leakage when endpoints or dependent services hold mutable state.
+- Distinguish **request-local** data, **shared immutable** data, and **synchronized shared** resources.
+- Apply dependency injection, services/repositories, transactions, and idempotency safely under concurrent requests.
+- Recognize concurrency hazards in JAXB/OXM, SOAP interceptors, WS-Security callbacks, `ThreadLocal`, and asynchronous execution.
+- Write multi-threaded tests and SOAP/XSD/WSDL tests verifying no data crosses between requests.
+- Establish a pre-release checklist for enterprise endpoints.
 
-## 2. Hiểu đúng vòng đời một `@Endpoint` singleton
+## 2. Understanding a Singleton `@Endpoint`'s Lifecycle Properly
 
-Spring mặc định tạo bean `@Endpoint` với **singleton scope** nếu không có định nghĩa scope khác. Nghĩa là một instance được quản lý trong một Spring application context, **không có nghĩa** toàn bộ hệ thống chỉ có một bản sao khi ứng dụng chạy nhiều instance/pod hoặc có nhiều application context.
+By default, Spring creates `@Endpoint` beans with **singleton scope** unless another scope is specified. That means one managed instance per Spring application context—it **does not mean** only one copy exists globally when running multiple instances/pods or multiple application contexts.
 
 ```mermaid
 sequenceDiagram
@@ -48,24 +48,24 @@ sequenceDiagram
     end
 ```
 
-Hai lời gọi có thể xen kẽ trên cùng endpoint instance. Tuy nhiên, tham số Java `requestA` và `requestB` là **hai đối tượng khác nhau** nếu runtime tạo/unmarshal riêng cho mỗi thông điệp. Mỗi phương thức có các biến cục bộ và stack frame riêng; những biến đó không tự chia sẻ chỉ vì hai phương thức chạy trên cùng object.
+Two calls can interleave on the same endpoint instance. However, the Java parameters `requestA` and `requestB` are **two distinct objects** when the runtime creates/unmarshals one per message. Each method invocation gets its own stack frame and local variables; those variables are not shared merely because both calls run on the same object.
 
-### Bốn phạm vi cần phân biệt
+### Four Scopes to Distinguish
 
-| Phạm vi | Thường tồn tại bao lâu? | Ví dụ | Nguyên tắc |
+| Scope | Typical Lifetime | Examples | Rule |
 |---|---|---|---|
-| **Bean singleton** | Vòng đời Spring application context | `OrderEndpoint`, service stateless, marshaller cấu hình | Không giữ trạng thái request mutable trong field. |
-| **Thread thực thi** | Theo thread pool; có thể tái sử dụng qua nhiều request | Servlet worker thread | Không coi một thread tương đương với một request mãi mãi. |
-| **Một SOAP request** | Từ lúc nhận message đến khi kết thúc xử lý yêu cầu đó | JAXB request DTO, SOAP header, correlation ID, writer | Dữ liệu phải được cô lập khỏi request khác. |
-| **Business transaction** | Theo ranh giới transaction được quản lý | Đọc/ghi order, idempotency key | Duy trì atomicity/isolation tại data store, không nhờ field singleton. |
+| **Singleton bean** | Lifetime of the Spring application context | `OrderEndpoint`, stateless services, configured marshallers | Do not store mutable per-request state in fields. |
+| **Execution thread** | Managed by thread pool; reused across many requests | Servlet worker thread | Never treat one thread as permanently bound to one request. |
+| **Single SOAP request** | From message receipt until that request completes | JAXB request DTO, SOAP header, correlation ID, writer | Data must stay isolated from other requests. |
+| **Business transaction** | Managed transaction boundary | Reading/writing orders, idempotency keys | Maintain atomicity/isolation at the data store, not via singleton fields. |
 
-**Singleton khác với thread-safe.** Singleton chỉ là cách quản lý số instance. Một singleton **stateless** thường dễ dùng đồng thời; một singleton có field mutable vẫn có thể tạo race condition. Ngược lại, một dependency dùng chung như connection pool có thể an toàn nhờ cơ chế đồng bộ nội bộ được thiết kế phù hợp.
+**Singleton does not mean thread-safe.** Singleton only governs instance count. A **stateless** singleton is naturally safe for concurrent calls; a singleton with mutable fields still breeds race conditions. Conversely, a shared dependency like a connection pool can be thread-safe through proper internal synchronization.
 
-## 3. Bắt đầu từ XSD/WSDL để thiết kế dữ liệu đúng phạm vi
+## 3. Starting from XSD/WSDL to Scope Data Correctly
 
-Trong cách làm **contract-first**, XSD quyết định chính xác hình dạng XML request/response, còn WSDL mô tả operation và liên hệ đến các phần tử toàn cục đó. Không để tên bean hoặc trạng thái trong endpoint tự định nghĩa ngầm API.
+In **contract-first** design, the XSD defines the exact XML request/response structure while the WSDL describes operations linked to those global elements. Never let bean names or endpoint state implicitly define the API.
 
-Ví dụ tệp `orders-v1.xsd` rút gọn:
+Abbreviated `orders-v1.xsd` example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -115,19 +115,19 @@ Ví dụ tệp `orders-v1.xsd` rút gọn:
 </xs:schema>
 ```
 
-Trong WSDL 1.1, `GetOrderStatus` thường là operation request–response, với `input` tham chiếu WSDL message chứa `wsdl:part element="ord:GetOrderStatusRequest"`, `output` tham chiếu `ord:GetOrderStatusResponse`. Fault nghiệp vụ, nếu được khai báo, liên kết qua `wsdl:fault` đến message có detail element `ord:OrderNotFoundFault`.
+In WSDL 1.1, `GetOrderStatus` is typically a request–response operation whose `input` references a WSDL message with `wsdl:part element="ord:GetOrderStatusRequest"` and `output` references `ord:GetOrderStatusResponse`. Business faults, when declared, link via `wsdl:fault` to a message carrying detail element `ord:OrderNotFoundFault`.
 
 ```text
 WSDL operation: GetOrderStatus
   input:  {https://example.org/contracts/order/v1}GetOrderStatusRequest
   output: {https://example.org/contracts/order/v1}GetOrderStatusResponse
-  fault detail (theo contract):
+  fault detail (per contract):
           {https://example.org/contracts/order/v1}OrderNotFoundFault
 ```
 
-**Đừng nhầm** tên operation `GetOrderStatus` với local name của payload `GetOrderStatusRequest`. Spring-WS thường dùng `@PayloadRoot` để định tuyến theo QName của phần tử trong SOAP Body, không dựa trên instance field, tên phương thức Java hoặc prefix `ord`.
+**Do not confuse** the operation name `GetOrderStatus` with the payload local name `GetOrderStatusRequest`. Spring-WS typically uses `@PayloadRoot` to route by the SOAP Body element's QName, independent of instance fields, Java method names, or prefix `ord`.
 
-Request SOAP 1.1 minh họa:
+Illustrative SOAP 1.1 request:
 
 ```xml
 <soap:Envelope
@@ -142,11 +142,11 @@ Request SOAP 1.1 minh họa:
 </soap:Envelope>
 ```
 
-Trong mỗi lượt xử lý, `requestId` và `orderId` của request này phải đi cùng nhau đến response/Fault, kể cả khi có một request khác đang xử lý.
+Within each invocation, this request's `requestId` and `orderId` must stay paired all the way to the response/Fault, even while another request executes concurrently.
 
-## 4. Endpoint đúng: dependency dùng chung, dữ liệu request cục bộ
+## 4. The Right Endpoint: Shared Dependencies, Request-Local Data
 
-Giả sử các lớp `GetOrderStatusRequest` và `GetOrderStatusResponse` được sinh từ XSD bằng công cụ JAXB tương thích và có mapping root element phù hợp. Endpoint có thể viết:
+Suppose `GetOrderStatusRequest` and `GetOrderStatusResponse` are generated from the XSD by a compatible JAXB tool with proper root element mappings. The endpoint can be written as:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -191,28 +191,28 @@ public class OrderEndpoint {
 }
 ```
 
-`OrderQueryService` là interface hoặc service nghiệp vụ của dự án với phương thức `getStatus(String orderId)`. Đoạn mã này minh họa chữ ký endpoint; import các lớp JAXB và logic truy cập dữ liệu được lược bớt. Trong một dự án mà XJC sinh `JAXBElement<T>` thay vì lớp có `@XmlRootElement`, signature và cách trả result cần phù hợp `ObjectFactory`/marshaller thực tế.
+`OrderQueryService` is a project business interface or service exposing `getStatus(String orderId)`. This snippet illustrates the endpoint signature; JAXB imports and data-access logic are omitted. In a project where XJC generates `JAXBElement<T>` instead of `@XmlRootElement` classes, adapt the signature and return handling to match your `ObjectFactory`/marshaller.
 
-### Vì sao an toàn hơn?
+### Why Is This Safer?
 
-- `NS` là hằng bất biến, an toàn để dùng chung.
-- `orderQueryService` là tham chiếu `final`, được inject một lần; nó không bị gán lại giữa các request.
-- `request` do Spring-WS đưa vào phương thức cho lượt SOAP hiện tại; không được lưu vào field của endpoint.
-- `orderId`, `requestId`, `status` là biến cục bộ, gắn với invocation hiện tại.
-- `response` được tạo mới bên trong method và chỉ trả cho lời gọi đang thực hiện.
-- Endpoint không có field `currentRequest`, `lastResponse` hay `currentCustomer` dùng chung.
+- `NS` is an immutable constant, safe to share.
+- `orderQueryService` is a `final` reference injected once; it is never reassigned across requests.
+- `request` is supplied by Spring-WS for the current SOAP exchange and never stored in an endpoint field.
+- `orderId`, `requestId`, and `status` are local variables bound to the active invocation.
+- `response` is freshly instantiated inside the method and returned solely to the current caller.
+- The endpoint holds no shared `currentRequest`, `lastResponse`, or `currentCustomer` field.
 
-**Điều kiện quan trọng:** tham chiếu `final` không tự chứng minh rằng bản thân `OrderQueryService` là thread-safe. Nếu service giữ mutable state hoặc sử dụng tài nguyên không an toàn đồng thời, endpoint vẫn có thể hỏng. Phải kiểm tra **toàn bộ chuỗi phụ thuộc**, không chỉ lớp endpoint.
+**Crucial caveat:** a `final` reference does not prove `OrderQueryService` itself is thread-safe. If the service holds mutable state or uses non-thread-safe resources, the endpoint can still break. Audit the **entire dependency chain**, not only the endpoint class.
 
-### Phân biệt request-local với immutable
+### Distinguishing Request-Local from Immutable
 
-`GetOrderStatusRequest` do JAXB sinh thường là **mutable** vì có getter/setter. Nó vẫn có thể an toàn nếu mỗi lần gọi sở hữu một instance riêng và không cho thread khác sửa trong quá trình xử lý. Không cần ép mọi DTO thành immutable để đạt cô lập request, nhưng **không được đưa DTO mutable vào một cache dùng chung rồi sửa nó đồng thời**.
+XJC-generated `GetOrderStatusRequest` objects are normally **mutable** due to setters. They remain safe when each call owns a dedicated instance and no other thread modifies it during processing. You do not need every DTO to be immutable to achieve request isolation, though **you must never place a mutable DTO into a shared cache and mutate it concurrently**.
 
-Một giá trị immutable như `String requestId` có thể được truyền qua nhiều method trong cùng lượt gọi mà không cần khóa. Mối nguy nằm ở việc sử dụng một nơi chứa mutable chung, không phải ở bản thân việc truyền tham số.
+An immutable value like `String requestId` can pass across methods within a call without locking. The danger lies in shared mutable containers, not in parameter passing itself.
 
-## 5. Phản mẫu: field `lastRequest` gây rò dữ liệu chéo
+## 5. Anti-Pattern: A `lastRequest` Field Causing Cross-Request Data Leakage
 
-Xem endpoint sau:
+Inspect the following endpoint:
 
 ```java
 @Endpoint
@@ -246,7 +246,7 @@ public class UnsafeOrderEndpoint {
 }
 ```
 
-Ví dụ cố tình lược bỏ import/khai báo `orderQueryService` vì mục đích chỉ ra lỗi. Đây là mã **không an toàn khi có hai request đồng thời**:
+This example intentionally omits imports and the `orderQueryService` declaration to highlight the bug. This code is **unsafe under two concurrent requests**:
 
 ```mermaid
 sequenceDiagram
@@ -255,30 +255,30 @@ sequenceDiagram
     participant E as Endpoint singleton
 
     A->>E: currentRequest = requestA
-    Note over E: currentRequest trỏ đến A
+    Note over E: currentRequest points to A
     B->>E: currentRequest = requestB
-    Note over E: currentRequest trỏ đến B
-    A->>E: getOrderId từ currentRequest
-    Note over A,E: A có thể đọc orderId của B
-    B->>E: getStatus của B
+    Note over E: currentRequest points to B
+    A->>E: read getOrderId from currentRequest
+    Note over A,E: A can read B's orderId
+    B->>E: getStatus for B
 ```
 
-Ngay cả khi A đã lấy được `status` từ đơn A, nó vẫn có thể lấy `requestId` và `orderId` của B khi xây response. Điều này tạo **data race**, dữ liệu sai hợp đồng và có thể trở thành sự cố bảo mật nếu hai request thuộc hai tổ chức/khách hàng khác nhau.
+Even if A already fetched `status` for order A, it can still read B's `requestId` and `orderId` when building its response. This causes a **data race**, contract-violating data, and a potential security incident if the two requests belong to different organizations/customers.
 
-### `volatile`, `synchronized` hoặc `AtomicReference` có giải quyết đúng không?
+### Do `volatile`, `synchronized`, or `AtomicReference` Fix It Properly?
 
-Thông thường **không phải giải pháp thiết kế phù hợp**:
+Usually **none of these is the right design fix**:
 
-- `volatile currentRequest` chỉ giúp quản lý tính nhìn thấy của tham chiếu; thread A vẫn có thể thấy request B.
-- `AtomicReference<GetOrderStatusRequest>` làm thao tác ghi/đọc tham chiếu có tính atomic, nhưng vẫn là **một ô lưu duy nhất cho nhiều request**; không cô lập dữ liệu.
-- `synchronized` toàn bộ method có thể ngăn xen kẽ trong phạm vi một instance, nhưng tuần tự hóa mọi request, gây nút thắt cổ chai và không bảo đảm độc lập giữa nhiều instance/pod.
-- Các khóa thủ công không thay thế giao dịch dữ liệu hoặc cơ chế idempotency.
+- `volatile currentRequest` only guarantees reference visibility; Thread A can still observe Request B.
+- `AtomicReference<GetOrderStatusRequest>` makes reading/writing the reference atomic, yet remains **a single storage slot shared across requests**; it provides no isolation.
+- `synchronized` on the entire method prevents interleaving within one instance, but serializes all requests, creates a bottleneck, and gives no isolation across multiple instances/pods.
+- Manual locks do not replace database transactions or idempotency mechanisms.
 
-**Cách sửa đúng ở đây là bỏ field `currentRequest` và dùng tham số + biến cục bộ.** Nếu một tài nguyên thật sự phải dùng chung, hãy thiết kế cơ chế đồng bộ tại **tài nguyên đó**, không khóa toàn bộ SOAP endpoint để bù cho mô hình dữ liệu sai.
+**The proper fix is removing `currentRequest` and using parameters + local variables.** If a resource genuinely must be shared, synchronize at **that resource**, rather than locking the entire SOAP endpoint to compensate for a flawed data model.
 
-## 6. Race condition có thể đến từ service phụ thuộc
+## 6. Race Conditions Can Originate in Dependent Services
 
-Một endpoint stateless vẫn có thể gọi vào service có trạng thái:
+A stateless endpoint can still invoke a stateful service:
 
 ```java
 @Service
@@ -295,9 +295,9 @@ public class UnsafeOrderQueryService
 }
 ```
 
-Giữa thao tác gán `lastOrderId` và đọc field, thread khác có thể ghi đè. Dù `OrderEndpoint` không lưu request, việc chia sẻ singleton service này vẫn tạo race condition.
+Between assigning `lastOrderId` and reading the field, another thread can overwrite it. Even though `OrderEndpoint` stores no request state, sharing this singleton service still introduces a race condition.
 
-Sửa bằng cách dùng tham số trực tiếp:
+Fix by passing parameters directly:
 
 ```java
 @Service
@@ -318,29 +318,29 @@ public class OrderQueryServiceImpl
 }
 ```
 
-Ví dụ giả định `OrderRepository.findStatus` trả `Optional<String>` và `OrderNotFoundException` do ứng dụng định nghĩa. Các phụ thuộc `repository`, `service` được inject một lần; dữ liệu `orderId` chỉ đi qua tham số. `@Service`, `@Transactional` hoặc Spring Data không tự làm an toàn cho mọi mutable field do lập trình viên tự thêm.
+This example assumes `OrderRepository.findStatus` returns `Optional<String>` and `OrderNotFoundException` is application-defined. Dependencies (`repository`, `service`) are injected once; `orderId` flows strictly as a parameter. `@Service`, `@Transactional`, and Spring Data do not magically make developer-added mutable fields thread-safe.
 
-### Những field nào có thể hợp lệ trong singleton?
+### Which Fields Are Valid in a Singleton?
 
-| Loại field | Ví dụ | Đánh giá |
+| Field Kind | Example | Assessment |
 |---|---|---|
-| Hằng bất biến | `private static final String NS = "...";` | Phù hợp. |
-| Dependency được inject một lần | `private final OrderQueryService service;` | Phù hợp nếu dependency dùng chung an toàn. |
-| Cấu hình immutable | `private final Set<String> allowedStatuses;` tạo bản sao bất biến | Phù hợp khi không có mutable object lồng trong. |
-| Metric thread-safe | Counter của thư viện metrics | Có thể phù hợp; kiểm tra API và không gắn dữ liệu nhạy cảm. |
-| Cache dùng chung | `ConcurrentHashMap<Key, Value>` | Có thể phù hợp nếu khóa, giá trị, eviction, nhất quán và quyền truy cập đúng. |
-| Request hiện tại | `private GetOrderStatusRequest request;` | Không phù hợp. |
-| Response đang xây | `private StringBuilder responseBuffer;` | Không phù hợp. |
-| Token/người dùng hiện tại | `private String currentToken;` | Rủi ro lộ thông tin chéo, không phù hợp. |
-| JDBC `Connection`/JPA `EntityManager` thao tác trực tiếp | Instance dùng chung không qua quản lý transaction | Không nên giữ như trạng thái request trong singleton. |
+| Immutable constant | `private static final String NS = "...";` | Appropriate. |
+| Dependency injected once | `private final OrderQueryService service;` | Appropriate if the shared dependency is thread-safe. |
+| Immutable configuration | `private final Set<String> allowedStatuses;` immutable copy | Appropriate when no mutable nested objects exist. |
+| Thread-safe metrics | Metrics library counter | Usually appropriate; verify API and avoid sensitive labels. |
+| Shared cache | `ConcurrentHashMap<Key, Value>` | Can work if keys, values, eviction, consistency, and access controls are sound. |
+| Current request | `private GetOrderStatusRequest request;` | Inappropriate. |
+| In-progress response | `private StringBuilder responseBuffer;` | Inappropriate. |
+| Current token/user | `private String currentToken;` | Cross-request leak risk; inappropriate. |
+| Raw JDBC `Connection` / JPA `EntityManager` | Shared instance outside transaction management | Never hold as per-request state on a singleton. |
 
-Một collection dùng chung không mặc nhiên sai; câu hỏi là collection dùng cho **dữ liệu chia sẻ đúng nghĩa** hay để chứa **dữ liệu của request hiện tại**. Dùng `ConcurrentHashMap` không biến logic check-then-act thành giao dịch nguyên tử và cũng không ngăn cache key thiếu tenant gây rò dữ liệu.
+A shared collection is not inherently wrong; the question is whether it holds **genuinely shared data** versus **the current request's data**. Using `ConcurrentHashMap` neither makes check-then-act logic atomic nor prevents missing tenant keys from leaking data.
 
-## 7. Dependency injection, bean scope và request-scoped data
+## 7. Dependency Injection, Bean Scopes, and Request-Scoped Data
 
-### Constructor injection cho dependency lâu dài
+### Constructor Injection for Long-Lived Dependencies
 
-Ưu tiên constructor injection với field `final`:
+Prefer constructor injection with `final` fields:
 
 ```java
 @Endpoint
@@ -357,11 +357,11 @@ public class OrderEndpoint {
 }
 ```
 
-Hai bean này có thể là singleton nếu thread-safe. Tránh tạo service hoặc SOAP client mới trong mỗi request chỉ để “tránh chia sẻ”, vì cấu hình và connection pool có thể tốn kém. Thay vào đó, chia sẻ dependency phù hợp và cô lập trạng thái của mỗi invocation.
+Both beans can be singletons if thread-safe. Avoid instantiating a new service or SOAP client per request just to "avoid sharing," as configuration and connection pools can be expensive. Instead, share thread-safe dependencies and isolate per-invocation state.
 
-### Khi nào dùng `@RequestScope`?
+### When to Use `@RequestScope`?
 
-Trong ứng dụng Spring Web chạy trên servlet HTTP, có thể khai báo một bean request-scoped nếu thực sự cần chia sẻ metadata trong **cùng HTTP request** giữa nhiều thành phần:
+In a Spring Web servlet HTTP application, you can declare a request-scoped bean when metadata truly needs to be shared within **the same HTTP request** across multiple components:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -383,15 +383,15 @@ public class RequestAuditContext {
 }
 ```
 
-Nếu singleton cần dùng bean request-scoped, Spring phải giải quyết đúng scope thông qua scoped proxy hoặc `ObjectProvider<RequestAuditContext>` thay vì giữ trực tiếp một instance cụ thể được tạo ngoài request. Mặc định `@RequestScope` có cơ chế proxy theo cấu hình annotation trong môi trường web phù hợp, nhưng hãy kiểm tra behavior thực tế.
+If a singleton accesses a request-scoped bean, Spring must resolve the scope via a scoped proxy or `ObjectProvider<RequestAuditContext>` rather than holding a concrete instance created outside a request. By default, `@RequestScope` uses a proxy in compatible web configurations, though you should verify runtime behavior.
 
-**Giới hạn:** `@RequestScope` là scope theo **web request context**; nó không tự tồn tại trên mọi transport SOAP như JMS, và không tự lan sang thread xử lý bất đồng bộ. Không mặc định “SOAP request” luôn là HTTP request hay luôn được xử lý bởi một thread duy nhất.
+**Limitation:** `@RequestScope` is tied to the **web request context**; it does not automatically exist across non-HTTP SOAP transports like JMS, nor does it propagate into async worker threads. Never assume "SOAP request" always equals HTTP request or runs on a single thread.
 
-Trong đa số endpoint đơn giản, **truyền dữ liệu qua tham số** rõ ràng hơn việc tạo một request-scope bean mới. Dùng request scope khi có lợi ích thực tế và đã xác định rõ phạm vi transport.
+In most straightforward endpoints, **passing data as method parameters** is clearer than introducing a request-scoped bean. Reserve request scope for clear needs with well-defined transport boundaries.
 
-### ThreadLocal là công cụ, không phải request scope mặc định
+### `ThreadLocal` Is a Tool, Not a Default Request Scope
 
-Một `ThreadLocal<String>` tách dữ liệu theo thread, nhưng server dùng thread pool và thread có thể được tái sử dụng cho nhiều request liên tiếp. Nếu lưu correlation ID vào ThreadLocal mà không xóa, request sau có thể nhìn thấy giá trị cũ.
+A `ThreadLocal<String>` isolates data per thread, yet servers use thread pools and reuse threads across consecutive requests. Storing a correlation ID in a `ThreadLocal` without clearing it lets subsequent requests observe stale values.
 
 ```java
 try {
@@ -402,15 +402,15 @@ try {
 }
 ```
 
-Ví dụ khái niệm này giả định `correlationIdHolder` là `ThreadLocal<String>` thuộc code ứng dụng. Trong xử lý bất đồng bộ, dữ liệu không tự động chuyển sang thread khác; với virtual threads hoặc reactive transport, càng không nên coi thread identity là định danh nghiệp vụ.
+This conceptual snippet assumes `correlationIdHolder` is an application `ThreadLocal<String>`. In asynchronous execution, values do not automatically transfer to worker threads; with virtual threads or reactive transports, you should especially avoid equating thread identity with business context.
 
-Hãy ưu tiên dữ liệu được truyền rõ ràng hoặc context API do framework quản lý, có cleanup chắc chắn kể cả khi phát sinh SOAP Fault.
+Prefer explicit parameter passing or framework-managed context APIs with guaranteed cleanup even when SOAP Faults occur.
 
-## 8. SOAP headers, interceptor và WS-Security cũng phải cô lập request
+## 8. SOAP Headers, Interceptors, and WS-Security Must Also Isolate Requests
 
-Spring-WS hỗ trợ các `EndpointInterceptor` nhận `MessageContext` và phối hợp tiền xử lý/hậu xử lý SOAP message. Interceptor thường là bean dùng chung, vì vậy cũng không nên giữ header, exception, token hoặc message hiện tại trong field mutable.
+Spring-WS supports `EndpointInterceptor`s receiving `MessageContext` to coordinate pre- and post-processing of SOAP messages. Interceptors are normally shared beans, so they must likewise never store current headers, exceptions, tokens, or messages in mutable fields.
 
-**Không an toàn:**
+**Unsafe:**
 
 ```java
 public class UnsafeCorrelationInterceptor
@@ -425,43 +425,43 @@ public class UnsafeCorrelationInterceptor
         return true;
     }
 
-    // Các method interface còn lại bị lược bỏ.
+    // Remaining interface methods omitted.
 }
 ```
 
-Không nên coi mã trên là implementation hoàn chỉnh; `EndpointInterceptor` còn có các callback khác theo API. Vấn đề nằm ở field `lastCorrelationId` dùng chung. Nếu một callback khác dùng nó để ghi response header, request đồng thời có thể khiến response của A chứa ID của B.
+Do not treat the code above as a complete implementation; `EndpointInterceptor` includes other API callbacks. The defect is the shared `lastCorrelationId` field. If another callback reads it to write a response header, concurrent requests can stamp B's ID onto A's response.
 
-**Thiết kế phù hợp:** đọc/ghi qua `MessageContext` **của chính lượt gọi**, sử dụng dữ liệu local hoặc context được gắn với message theo API, không ghi vào field interceptor. Với logging, dùng correlation ID trong từng sự kiện thay vì một “last request ID” toàn cục.
+**Proper design:** read/write through **this invocation's `MessageContext`**, using local variables or message-scoped properties via the API rather than interceptor fields. For logging, attach the correlation ID per log event instead of keeping a global "last request ID."
 
-### WS-Security và dữ liệu nhạy cảm
+### WS-Security and Sensitive Data
 
-WS-Security có thể yêu cầu xác minh `UsernameToken`, `Timestamp`, XML Signature hoặc Encryption. Khi cấu hình `Wss4jSecurityInterceptor` và các callback/crypto liên quan:
+WS-Security may verify `UsernameToken`, `Timestamp`, XML Signature, or Encryption. When configuring `Wss4jSecurityInterceptor` and related callbacks/crypto providers:
 
-- Các **policy**, certificate/keystore configuration và metadata không thay đổi có thể được quản lý chung theo bean scope thích hợp.
-- SOAP signature, nonce, token, timestamp và identity của **từng message** không được lưu tạm trong field singleton để request khác tái sử dụng.
-- Không lưu plaintext password hoặc token vào log; chỉ ghi mã lỗi/correlation ID đã qua lọc.
-- Cần xử lý replay protection và timestamp theo policy; singleton endpoint stateless không tự bảo đảm ngăn replay.
-- Chữ ký XML được xác thực trên message theo contract trước khi tin dữ liệu; XSD hợp lệ không đồng nghĩa caller được phép gọi operation.
+- Immutable **policies**, certificate/keystore configurations, and static metadata may be shared in appropriately scoped beans.
+- **Per-message** SOAP signatures, nonces, tokens, timestamps, and identities must never be cached in singleton fields for reuse across requests.
+- Never log plaintext passwords or tokens; log only sanitized error codes/correlation IDs.
+- Enforce replay protection and timestamp checks per policy; a stateless singleton endpoint does not prevent replay attacks on its own.
+- Verify XML signatures on the contract message before trusting data; XSD validity never implies caller authorization.
 
-Bảo mật transport cũng là lớp riêng: TLS/mTLS và chứng chỉ được xác minh trước hoặc tại cổng HTTP/gateway. Một request bị chặn tại TLS/HTTP security có thể chưa hề được đưa vào `@PayloadRoot` hoặc bất kỳ SOAP endpoint nào.
+Transport security is a separate layer: TLS/mTLS and certificates are verified at or before the HTTP/gateway boundary. Requests rejected at TLS/HTTP security may never reach `@PayloadRoot` or any SOAP endpoint.
 
-## 9. JAXB/OXM, marshaller và object mutability
+## 9. JAXB/OXM, Marshallers, and Object Mutability
 
-Khi dùng JAXB được sinh từ XSD, server/client có thể sử dụng `Jaxb2Marshaller` của Spring OXM hoặc endpoint adapter hỗ trợ JAXB để chuyển SOAP payload qua lại với object Java.
+When using XSD-generated JAXB classes, servers and clients may use Spring OXM's `Jaxb2Marshaller` or JAXB-capable endpoint adapters to convert between SOAP payloads and Java objects.
 
-Phân biệt những vòng đời quan trọng:
+Distinguish these key lifecycles:
 
-| Thành phần | Cách dùng phù hợp |
+| Component | Proper Usage |
 |---|---|
-| `JAXBContext` | Metadata JAXB; thường được khởi tạo/cache và chia sẻ. |
-| JAXB `Marshaller` | Tạo instance riêng cho từng thao tác marshal; không chia sẻ cùng instance giữa nhiều thread. |
-| JAXB `Unmarshaller` | Tạo riêng cho từng thao tác unmarshal; không chia sẻ cùng instance giữa nhiều thread. |
-| `Jaxb2Marshaller` | Bean cấu hình lâu dài, thường singleton; không thay context path/schema/properties giữa các request. |
-| JAXB request/response DTO | Instance theo từng message, không chỉnh sửa đồng thời khi marshal. |
-| `XmlAdapter`/listener có mutable state | Cần stateless hoặc quản lý instance riêng từng lời gọi. |
-| XML `Source`/`Result`, reader/writer | Thuộc từng lượt thao tác, đóng tài nguyên theo ownership. |
+| `JAXBContext` | JAXB metadata; typically initialized/cached and shared. |
+| JAXB `Marshaller` | Create a separate instance per marshal call; never share one instance across threads. |
+| JAXB `Unmarshaller` | Create separately per unmarshal call; never share one instance across threads. |
+| `Jaxb2Marshaller` | Long-lived configuration bean, usually singleton; never mutate contextPath/schema/properties per request. |
+| JAXB request/response DTO | Per-message instance; never mutate concurrently while marshalling. |
+| Stateful `XmlAdapter`/listener | Keep stateless or instantiate per invocation. |
+| XML `Source`/`Result`, reader/writer | Per-invocation; close resources according to ownership. |
 
-Ví dụ cấu hình Spring OXM:
+Spring OXM configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -480,29 +480,29 @@ public class JaxbConfiguration {
 }
 ```
 
-Package ở đây là ví dụ; nó phải chứa metadata JAXB phù hợp như `ObjectFactory`/`jaxb.index` hoặc sử dụng `setClassesToBeBound(...)`. Không cho endpoint singleton đổi `contextPath` theo tenant trong lúc chạy để dùng chung một mapper cho nhiều namespace: điều này tạo state mutation và race condition.
+The package above is illustrative; it must contain appropriate JAXB metadata such as `ObjectFactory`/`jaxb.index`, or use `setClassesToBeBound(...)`. Never let a singleton endpoint swap `contextPath` at runtime per tenant to share one mapper across namespaces: that causes state mutation and race conditions.
 
-Trong ứng dụng Spring Boot 3/Spring-WS 4, JAXB thường dùng `jakarta.xml.bind.*`; ở stack cũ có thể là `javax.xml.bind.*`. Riêng `javax.xml.namespace.QName` và `javax.xml.validation.SchemaFactory` thuộc JDK vẫn dùng `javax.xml`.
+In Spring Boot 3 / Spring-WS 4, JAXB typically uses `jakarta.xml.bind.*`; older stacks may use `javax.xml.bind.*`. Note that `javax.xml.namespace.QName` and `javax.xml.validation.SchemaFactory` belong to the JDK and still use `javax.xml`.
 
-### Cẩn thận với việc đặt object JAXB vào cache
+### Be Careful Putting JAXB Objects in a Cache
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 private final Map<String, GetOrderStatusResponse> cachedResponses =
     new ConcurrentHashMap<>();
 
-// Một thread lấy object response rồi setRequestId(request của nó),
-// trong khi thread khác cũng đang trả cùng object này.
+// One thread fetches the cached response and calls setRequestId(its requestId),
+// while another thread is concurrently returning the exact same object.
 ```
 
-`ConcurrentHashMap` chỉ làm an toàn hơn cho thao tác cấu trúc map; nó **không tự biến object value mutable thành immutable**. Nếu cache dữ liệu trạng thái chung, hãy cache snapshot immutable và **tạo response JAXB mới cho mỗi request**.
+`ConcurrentHashMap` only protects map structural operations; it **does not turn mutable map values into immutable objects**. When caching shared status data, cache immutable snapshots and **instantiate a fresh JAXB response per request**.
 
-## 10. Transaction, isolation và idempotency khi ghi dữ liệu
+## 10. Transactions, Isolation, and Idempotency on Writes
 
-Một endpoint stateless **không tự bảo đảm** đúng đắn khi hai request cùng thay đổi một bản ghi. Race condition cũng có thể xảy ra ở **cơ sở dữ liệu**.
+A stateless endpoint **does not automatically ensure** correctness when two requests modify the same record simultaneously. Race conditions can also happen inside the **database**.
 
-Giả sử operation `CreateOrder` nhận `requestId` làm idempotency key. Hai SOAP request trùng ID được gửi gần như đồng thời:
+Suppose `CreateOrder` uses `requestId` as an idempotency key. Two SOAP requests with the same ID arrive nearly simultaneously:
 
 ```mermaid
 sequenceDiagram
@@ -510,28 +510,28 @@ sequenceDiagram
     participant B as Client B
     participant S as OrderService
     participant DB as Database
-    par Cùng requestId
+    par Same requestId
         A->>S: CreateOrder(REQ-77)
         B->>S: CreateOrder(REQ-77)
     end
-    S->>DB: Check/insert theo khóa
-    Note over DB: Cần unique constraint và transaction
-    DB-->>S: Một kết quả được ghi nhận
-    S-->>A: Kết quả của REQ-77
-    S-->>B: Cùng kết quả hoặc chính sách duplicate đã công bố
+    S->>DB: Check/insert by key
+    Note over DB: Requires unique constraint and transaction
+    DB-->>S: Single recorded outcome
+    S-->>A: Result for REQ-77
+    S-->>B: Same result or published duplicate policy
 ```
 
-Nếu service làm `if (!exists(requestId)) insert(...)` mà không có constraint/giao dịch phù hợp, cả hai request có thể cùng thấy “chưa tồn tại” rồi tạo hai đơn. Không thể giải quyết lỗi này chỉ bằng cách đặt `synchronized` trên endpoint: có thể có nhiều instance ứng dụng.
+If the service runs `if (!exists(requestId)) insert(...)` without an atomic constraint/transaction, both requests can see "does not exist" and create two orders. Putting `synchronized` on the endpoint cannot fix this: multiple application replicas may be running.
 
-Thiết kế thường gồm:
+A solid design typically combines:
 
-1. **Idempotency key** ổn định được gửi trong contract.
-2. **Unique constraint** hoặc cách ghi nguyên tử tại database theo khóa nghiệp vụ phù hợp, có tính đến tenant.
-3. **Transaction boundary** trong service/repository, ví dụ `@Transactional` khi phù hợp.
-4. Quy tắc trả kết quả cho request trùng, xử lý khác payload cùng ID và cơ chế đối soát khi timeout.
-5. Test hai lời gọi đồng thời, kể cả khi chạy nhiều replica ứng dụng.
+1. A stable **idempotency key** carried in the contract.
+2. A **unique constraint** or atomic database write keyed appropriately, including tenant scope.
+3. A **transaction boundary** in the service/repository, e.g., `@Transactional` when appropriate.
+4. Rules for responding to duplicates, handling payload mismatches under the same ID, and reconciling timeouts.
+5. Concurrency tests executing parallel calls, including across multiple replicas.
 
-Ví dụ mức ý tưởng:
+Conceptual SQL example:
 
 ```sql
 CREATE TABLE order_request (
@@ -542,24 +542,24 @@ CREATE TABLE order_request (
 );
 ```
 
-Mã SQL là minh họa một bảng lưu định danh đã xử lý; hệ thống thực cần ràng buộc phù hợp loại database, transaction, retention, fingerprint payload và các quan hệ dữ liệu. **Unique key bảo vệ insert trùng**, nhưng chưa tự định nghĩa toàn bộ ngữ nghĩa idempotency, nhất là khi nhiều bước nghiệp vụ hoặc gửi sự kiện ra hệ thống khác.
+This SQL illustrates a deduplication table; real systems require database-specific constraints, transactions, retention, payload fingerprints, and relational integrity. **A unique key prevents duplicate inserts**, though it does not define full idempotency semantics alone—especially across multi-step workflows or external event publishing.
 
-### Không lưu trạng thái giao dịch trong field endpoint
+### Never Store Transaction State in Endpoint Fields
 
-Không làm:
+Never write:
 
 ```java
 private OrderEntity currentOrder;
 private EntityManager currentEntityManager;
 ```
 
-rồi thay các field này theo request. Nếu dùng Spring Data/JPA, hãy inject repository hoặc một abstraction được framework quản lý đúng và để transaction/persistence context tuân thủ vòng đời do framework thiết lập. Một `EntityManager` thực có trạng thái không nên được dùng trực tiếp như một đối tượng request mutable trong singleton.
+and reassign them per request. With Spring Data/JPA, inject repositories or framework-managed abstractions and let transaction/persistence contexts follow framework-managed lifecycles. A stateful `EntityManager` should never be held directly as per-request state inside a singleton.
 
-## 11. SOAP Fault: lỗi hiện tại phải được ánh xạ cho đúng request
+## 11. SOAP Faults: Errors Must Map to the Right Request
 
-Nếu đơn hàng không tồn tại, service có thể ném `OrderNotFoundException`. Hệ thống cần quy định điều đó được biểu diễn bằng **SOAP Fault** hay một business response hợp lệ theo WSDL.
+If an order does not exist, the service can throw `OrderNotFoundException`. The system must specify whether that is represented as a **SOAP Fault** or a valid business response in the WSDL.
 
-Ví dụ một SOAP 1.1 Fault nếu contract có khai báo `OrderNotFoundFault`:
+Sample SOAP 1.1 Fault if the contract declares `OrderNotFoundFault`:
 
 ```xml
 <soap:Envelope
@@ -580,39 +580,39 @@ Ví dụ một SOAP 1.1 Fault nếu contract có khai báo `OrderNotFoundFault`:
 </soap:Envelope>
 ```
 
-`soap:Fault` là phần tử cấp SOAP protocol. Phần tử `ord:OrderNotFoundFault` trong `detail` có thể được định nghĩa bằng XSD và liên kết từ `wsdl:fault`. Khai báo WSDL **không tự làm** Spring-WS sinh đúng Fault detail; cần `EndpointExceptionResolver` hoặc cơ chế xử lý ngoại lệ tương ứng và test output.
+`soap:Fault` is a SOAP protocol-level element. `ord:OrderNotFoundFault` inside `detail` can be XSD-defined and linked from `wsdl:fault`. Declaring it in the WSDL **does not automatically make** Spring-WS emit the right Fault detail; you need an `EndpointExceptionResolver` or equivalent error handler and output tests.
 
-**Quy tắc an toàn đồng thời cho Fault resolver:**
+**Concurrency rules for Fault resolvers:**
 
-- Không lưu `lastException`, `lastOrderId`, `lastFaultDetail` hay `currentRequestId` trong field mutable.
-- Tạo Fault detail mới từ exception và context **của lượt xử lý hiện tại**.
-- Không để nội dung Fault của một khách hàng lẫn sang khách hàng khác.
-- Không trả stack trace, token, mật khẩu, private key hoặc SQL detail trong SOAP Fault công khai.
-- Nếu SOAP 1.2, phải sử dụng cấu trúc Fault tương ứng (`Code`, `Reason`, `Detail`), không dùng nguyên mẫu SOAP 1.1.
+- Never store `lastException`, `lastOrderId`, `lastFaultDetail`, or `currentRequestId` in mutable fields.
+- Build a fresh Fault detail from **the current invocation's** exception and context.
+- Never let one customer's Fault details leak to another customer.
+- Never expose stack traces, tokens, passwords, private keys, or SQL details in public SOAP Faults.
+- For SOAP 1.2, use SOAP 1.2 Fault structure (`Code`, `Reason`, `Detail`), not the SOAP 1.1 template verbatim.
 
-HTTP 500 không đủ để xác định SOAP Fault đúng contract. Test phải kiểm tra SOAP Body, QName, fault code và detail thực tế.
+HTTP 500 alone does not prove a contract-compliant SOAP Fault. Tests must assert the actual SOAP Body, QName, fault code, and detail.
 
-## 12. XSD validation, XML security và thứ tự xử lý
+## 12. XSD Validation, XML Security, and Processing Order
 
-Trong một server SOAP tích hợp doanh nghiệp, luồng chức năng có thể gồm:
+In an enterprise SOAP server, the functional flow may look like:
 
 ```text
 HTTP/TLS request
   -> SOAP parser / message factory
-  -> Endpoint mapping + interceptor theo cấu hình
-  -> Kiểm tra WS-Security / SOAP header policy
+  -> Endpoint mapping + configured interceptors
+  -> WS-Security / SOAP header policy checks
   -> XSD payload validation
   -> JAXB unmarshalling
   -> @Endpoint + business service/transaction
   -> JAXB marshalling
-  -> SOAP response hoặc Fault
+  -> SOAP response or Fault
 ```
 
-Đây là **sơ đồ trách nhiệm**, không phải thứ tự cố định của mọi triển khai Spring-WS: một lỗi parser/TLS có thể chặn request trước khi endpoint mapping; interceptor chỉ chạy theo chuỗi framework và cấu hình cụ thể.
+This is a **responsibility diagram**, not an invariant sequence across every Spring-WS setup: a parser/TLS failure can reject a request before endpoint mapping, and interceptors execute strictly according to framework chains and configuration.
 
-### `PayloadValidatingInterceptor` trong Spring-WS
+### `PayloadValidatingInterceptor` in Spring-WS
 
-Ví dụ ý tưởng cấu hình validation với schema đã tồn tại:
+Conceptual configuration using an existing schema bean:
 
 ```java
 import java.util.List;
@@ -644,25 +644,25 @@ public class SoapValidationConfiguration implements WsConfigurer {
 }
 ```
 
-`XsdSchema` phải được khai báo bằng bean tải XSD đã phê duyệt từ classpath hoặc nguồn tin cậy. Validation giúp từ chối XML sai kiểu, thiếu phần tử, sai `xs:sequence` hoặc khác QName theo cách áp dụng của interceptor; nhưng **không thể thay thế** kiểm tra quyền truy cập, tồn tại order hoặc transaction.
+`XsdSchema` must be declared via a bean loading approved XSDs from the classpath or a trusted source. Validation rejects wrong XML types, missing elements, broken `xs:sequence`, or mismatched QNames as configured; yet it **never replaces** authorization checks, order-existence checks, or transactions.
 
-Một lưu ý về endpoint mapping: nếu QName payload sai khiến Spring-WS **không tìm được endpoint**, chuỗi interceptor được gắn với endpoint có thể chưa có cơ hội chạy. Vì vậy test sai namespace cần xác nhận behavior thực tế, không giả định mọi tình huống đều cho cùng một Fault validation.
+Note on endpoint mapping: if a wrong payload QName prevents Spring-WS from **finding an endpoint**, endpoint-scoped interceptors may never execute. Therefore, wrong-namespace tests should verify actual behavior rather than assuming all failures yield identical validation Faults.
 
-### XML parser safety
+### XML Parser Safety
 
-Một payload hợp lệ theo XSD vẫn có thể chứa rủi ro trong quá trình parse nếu các parser được cấu hình không an toàn. Cần:
+Even an XSD-valid payload can pose parsing risks if parsers are configured unsafely. You must:
 
-- Kiểm soát DTD, external entities và quyền đọc tài nguyên ngoài khi triển khai DOM/SAX/StAX/SAAJ/JAXP.
-- Giới hạn kích thước SOAP Body, số phần tử, độ sâu XML, attachments/MTOM tùy môi trường.
-- Dùng XSD từ cấu hình tin cậy; không tải schema theo URL do client tùy ý cung cấp.
-- Kiểm tra hiệu lực của WS-Security signature/timestamp/token theo policy.
-- Kiểm soát logging để không lộ XML chứa dữ liệu cá nhân, token hay chữ ký nhạy cảm.
+- Control DTDs, external entities, and external resource access across DOM/SAX/StAX/SAAJ/JAXP.
+- Enforce limits on SOAP Body size, element count, XML depth, and attachments/MTOM per environment.
+- Load XSDs strictly from trusted configuration; never resolve schemas from client-supplied URLs.
+- Validate WS-Security signatures/timestamps/tokens per policy.
+- Control logging so XML containing personal data, tokens, or sensitive signatures is never leaked.
 
-Đây là các lớp bảo vệ bổ sung; singleton endpoint không tạo ra tính an toàn XML một cách tự động.
+These are complementary defenses; a singleton endpoint does not produce XML safety automatically.
 
-## 13. Xử lý bất đồng bộ và công việc kéo dài
+## 13. Asynchronous Processing and Long-Running Work
 
-Một request SOAP có thể chỉ khởi tạo một công việc rồi trả `ACCEPTED` và một `jobId`. Khi đó lượt SOAP ban đầu vẫn là **request–response** nếu WSDL khai báo output; nhưng công việc thực tế được xử lý ở thread/worker khác.
+A SOAP request may merely initiate a job and return `ACCEPTED` with a `jobId`. The initial exchange remains **request–response** when the WSDL declares output, while actual execution runs on another thread/worker.
 
 ```mermaid
 sequenceDiagram
@@ -671,31 +671,31 @@ sequenceDiagram
     participant Q as Queue/Job service
     participant W as Worker
     C->>E: SubmitBatchRequest(requestId)
-    E->>Q: Ghi job với context tối thiểu
+    E->>Q: Record job with minimal context
     E-->>C: SubmitBatchResponse(jobId, ACCEPTED)
     Q->>W: Job payload/ID
-    W->>W: Xử lý nền
-    Note over C,W: Theo dõi qua operation tra cứu hoặc callback riêng
+    W->>W: Background processing
+    Note over C,W: Track via lookup operation or separate callback
 ```
 
-Để không lẫn dữ liệu request:
+To prevent cross-request data contamination:
 
-- Truyền **job ID, tenant ID, correlation ID và dữ liệu nghiệp vụ cần thiết** một cách tường minh vào job/payload.
-- Không chuyển reference đến mutable SOAP message, servlet request, JAXB object đang bị sửa hoặc ThreadLocal có vòng đời chỉ gắn với HTTP request.
-- Không trông đợi `@RequestScope` hoặc HTTP security context tự động có mặt ở worker thread.
-- Nếu cần security context ở worker, dùng cơ chế propagation được framework hỗ trợ và chỉ truyền thông tin tối thiểu, đúng quyền.
-- Xác định transaction boundary và cách xử lý lỗi/retry ở job riêng, không giữ transaction HTTP mở trong suốt xử lý nền.
-- Với one-way operation không có business output, hãy thiết kế acknowledgement, retry và cơ chế tra cứu/callback riêng nếu cần xác nhận kết quả.
+- Pass **job ID, tenant ID, correlation ID, and required business data** explicitly into the job/payload.
+- Never pass references to mutable SOAP messages, servlet requests, mutating JAXB objects, or HTTP-request-bound `ThreadLocal`s.
+- Never expect `@RequestScope` or HTTP security contexts to appear automatically on worker threads.
+- If workers need security context, use framework-supported propagation carrying only minimal authorized details.
+- Define transaction boundaries and error/retry policies on the background job itself, never holding HTTP transactions open across background work.
+- For one-way operations without business output, design explicit acknowledgements, retries, and lookup/callback mechanisms if confirmation is needed.
 
-Một lỗi thường gặp là lambda bất đồng bộ capture một object request mutable rồi endpoint sửa hoặc giải phóng tài nguyên liên quan trước khi worker đọc nó. Tốt hơn, trích xuất các giá trị cần thiết thành command/snapshot riêng và lưu bền vững khi nghiệp vụ yêu cầu.
+A common bug is an async lambda capturing a mutable request object that the endpoint mutates or releases before the worker reads it. Better yet, extract needed values into an immutable command/snapshot and persist durably when required.
 
-## 14. Kiểm thử endpoint: từ unit đến nhiều SOAP request đồng thời
+## 14. Testing Endpoints: From Unit Tests to Concurrent SOAP Requests
 
-Kiểm thử phải bảo đảm hai yêu cầu khác nhau **không làm nhiễm** nhau ở cả data, response, Fault và security.
+Tests must verify that two distinct requests **never contaminate** each other across data, responses, Faults, or security.
 
-### 14.1. Unit test trực tiếp một instance endpoint
+### 14.1. Direct Concurrency Unit Testing of One Endpoint Instance
 
-Giả sử `OrderQueryService` là functional interface với phương thức `String getStatus(String orderId)`. Có thể kiểm tra endpoint stateless với **cùng một instance được gọi đồng thời**:
+Suppose `OrderQueryService` is a functional interface with `String getStatus(String orderId)`. You can test the stateless endpoint by **invoking the same instance concurrently**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -762,98 +762,98 @@ class OrderEndpointConcurrencyTest {
 }
 ```
 
-Đây là **mẫu unit test minh họa**: các lớp JAXB và `OrderQueryService` phải có trong dự án. Nó kiểm tra endpoint Java chạy đồng thời **không chia sẻ response/request field**. Nó **không** kiểm tra SOAP dispatch, XSD, marshalling, HTTP security hoặc database transaction. Race condition vốn không tất định nên một lần chạy pass cũng không chứng minh tuyệt đối; cần kết hợp review và test lặp/tải phù hợp.
+This is an **illustrative unit test**: JAXB classes and `OrderQueryService` must exist in your project. It verifies that concurrent Java calls on the endpoint **do not share request/response fields**. It **does not** test SOAP dispatch, XSD, marshalling, HTTP security, or database transactions. Because race conditions are non-deterministic, a single passing run is not absolute proof—combine code review with repeated/load testing.
 
-### 14.2. Kiểm thử SOAP endpoint qua dispatcher
+### 14.2. Testing SOAP Endpoints Through the Dispatcher
 
-Dùng **`MockWebServiceClient`** gửi SOAP payload vào cấu hình Spring-WS của ứng dụng. Với request hợp lệ, cần assert:
+Use **`MockWebServiceClient`** to send SOAP payloads through your Spring-WS application configuration. For valid requests, assert:
 
-1. Phần tử đầu tiên của SOAP Body có QName `{https://example.org/contracts/order/v1}GetOrderStatusRequest`.
-2. Response có QName `GetOrderStatusResponse` và chứa đúng `requestId`, `orderId` của request.
-3. Response hợp lệ với XSD và không chứa dữ liệu của request trước.
-4. Nếu request thiếu phần tử bắt buộc, validation từ chối và service không bị gọi theo cấu hình yêu cầu.
-5. Nếu service trả lỗi nghiệp vụ, Fault detail đúng QName và chứa orderId của **request lỗi đó**, không phải từ request khác.
+1. The first element of the SOAP Body has QName `{https://example.org/contracts/order/v1}GetOrderStatusRequest`.
+2. The response has QName `GetOrderStatusResponse` and contains the exact `requestId` and `orderId` from the request.
+3. The response complies with the XSD and contains no data from prior requests.
+4. When a required element is missing, validation rejects the request and the service is not invoked per configuration.
+5. When the service throws a business error, the Fault detail carries the expected QName and the `orderId` of **that failing request**, not another request.
 
-Với SOAP client gọi ra ngoài, **`MockWebServiceServer`** kiểm tra payload gửi qua `WebServiceTemplate`, phản hồi/Fault được đọc đúng và callback không dùng chung dữ liệu.
+On the outbound SOAP client side, **`MockWebServiceServer`** verifies payloads sent via `WebServiceTemplate`, confirms responses/Faults are read cleanly, and ensures callbacks do not share mutable state.
 
-**Cẩn trọng:** không mặc định đối tượng mock test là thread-safe hoặc kiểm thử đồng thời nhiều request bằng một mock context mà framework không bảo đảm. Kiểm thử sự đồng thời của end-to-end SOAP nên ưu tiên các **HTTP client request độc lập** gửi tới server đang chạy thực tế hoặc test harness hỗ trợ concurrency rõ ràng.
+**Caution:** never assume mock test helpers are thread-safe or run concurrent requests against a shared mock context unless the framework guarantees it. End-to-end SOAP concurrency tests should favor **independent HTTP client requests** hitting a live running server or an explicitly concurrency-safe test harness.
 
-### 14.3. Kiểm thử tích hợp đồng thời qua HTTP
+### 14.3. Concurrent Integration Testing Over HTTP
 
-Khởi động ứng dụng với servlet mapping thật, dùng nhiều worker gửi các request SOAP có `requestId` và `orderId` khác nhau; sau đó đọc SOAP response bằng XML parser namespace-aware và đối chiếu:
+Start the application with real servlet mappings, use multiple workers to send SOAP requests with distinct `requestId` and `orderId` values, then parse SOAP responses with a namespace-aware XML parser and verify:
 
-| Điều cần kiểm | Kỳ vọng |
+| What to Check | Expectation |
 |---|---|
-| QName response | Luôn đúng `GetOrderStatusResponse` theo XSD/WSDL. |
-| Correlation | `requestId` trả về khớp với request đã gửi. |
-| Data isolation | Không có `orderId` hoặc thông tin khách hàng khác. |
-| Fault isolation | Fault của request lỗi không xuất hiện ở response thành công của request khác. |
-| Security | Token/chữ ký/tenant của A không được tái sử dụng cho B. |
-| Không gây tác động phụ | Request validation/security thất bại không ghi dữ liệu. |
-| Throughput | Không có khóa toàn endpoint gây tuần tự hóa không cần thiết. |
-| Timeout/retry | Idempotency key không bị đổi giữa các lần retry của cùng yêu cầu. |
+| Response QName | Always `GetOrderStatusResponse` per XSD/WSDL. |
+| Correlation | Returned `requestId` matches the sent request. |
+| Data isolation | No `orderId` or details from other customers. |
+| Fault isolation | Faults from failing requests never appear in another request's success response. |
+| Security | Token/signature/tenant from A is never reused for B. |
+| No side effects on failure | Requests failing validation/security write zero data. |
+| Throughput | No global endpoint lock unnecessarily serializing calls. |
+| Timeout/retry | Idempotency keys stay unchanged across retries of the same request. |
 
-Nếu có load balancer và nhiều replica, kiểm tra thêm việc lưu state trong bộ nhớ của một instance: request tiếp theo có thể đến replica khác. Những giá trị phải tồn tại lâu dài hoặc được chia sẻ giữa các replica cần dùng data store/queue thích hợp, không dựa vào field của endpoint.
+When running behind a load balancer with multiple replicas, also check any in-memory state held on a single instance: subsequent requests may route to a different replica. Data that must persist or be shared across replicas belongs in an appropriate data store or queue, never in endpoint fields.
 
-## 15. Các lỗi thực tế và hướng khắc phục
+## 15. Real-World Bugs and How to Fix Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | How to Resolve |
 |---|---|---|
-| Response A chứa requestId của B | Endpoint giữ `currentRequest`/`lastResponse` trong singleton. | Chỉ dùng method parameters và response object mới. |
-| SOAP Fault chứa orderId sai | Resolver/interceptor giữ `lastException` hoặc `lastOrderId`. | Tạo Fault detail riêng từ exception hiện tại. |
-| Khi có tải cao, XML thỉnh thoảng hỏng | Chia sẻ JAXB `Marshaller` hoặc `StringWriter` mutable. | Dùng chung `JAXBContext`/mapper được cấu hình, tạo đối tượng xử lý theo lời gọi. |
-| Request có thể truy cập dữ liệu tenant khác | Cache key không gồm tenant, context của request trước còn sót. | Phân quyền tại service/data access, khóa cache đầy đủ, xóa context. |
-| Retry sau timeout tạo hai đơn | Check-then-insert không atomic, không có idempotency key. | Dùng unique constraint, transaction và chính sách retry/đối soát. |
-| Service stateless nhưng transaction chồng lấn | Chia sẻ persistence context/connection mutable không đúng. | Sử dụng repository và transaction manager đúng vòng đời. |
-| Interceptor trả token của lượt trước | Field `currentToken` được dùng chung. | Lấy dữ liệu từ MessageContext/credential context riêng mỗi lượt. |
-| Xử lý nền mất correlationId | Dựa vào request ThreadLocal/@RequestScope trong worker. | Truyền snapshot/correlation ID rõ ràng vào job. |
-| Thread pool tăng memory | ThreadLocal không được cleanup hoặc cache giữ XML/DTO. | `remove()` trong `finally`, giới hạn cache, quản lý resource. |
-| Kiểm thử tuần tự pass, production lỗi ngẫu nhiên | Race condition chưa được mô phỏng. | Thêm test đồng thời và rà soát toàn bộ shared state. |
-| Prefix thay đổi làm endpoint không match | So prefix như chuỗi, không dùng QName. | So namespace URI + local name theo XML chuẩn. |
-| HTTP 401 trước khi vào endpoint | TLS/HTTP authentication policy chặn request. | Kiểm tra security filter/gateway/certificate trước endpoint mapping. |
+| Response A contains B's `requestId` | Endpoint stores `currentRequest`/`lastResponse` in singleton. | Use only method parameters and new response objects. |
+| SOAP Fault reports wrong `orderId` | Resolver/interceptor stores `lastException` or `lastOrderId`. | Build fresh Fault details from the current exception. |
+| XML occasionally corrupts under load | Sharing a mutable JAXB `Marshaller` or `StringWriter`. | Share configured `JAXBContext`/mapper; create per-call helpers. |
+| Request accesses another tenant's data | Cache key lacks tenant, or stale context leaked from prior request. | Enforce authorization at service/data access, include tenant in keys, clear context. |
+| Retry after timeout creates two orders | Non-atomic check-then-insert without idempotency key. | Add unique constraints, transactions, and retry/reconciliation policies. |
+| Stateless service suffers overlapping transactions | Improperly sharing a mutable persistence context/connection. | Use framework-managed repositories and transaction lifecycles. |
+| Interceptor emits prior turn's token | Shared `currentToken` field. | Read credentials from per-invocation `MessageContext`/security context. |
+| Background job loses `correlationId` | Relying on request `ThreadLocal`/`@RequestScope` inside worker. | Pass explicit snapshot/correlation ID into the job. |
+| Thread pool memory grows steadily | Uncleaned `ThreadLocal` or unbounded XML/DTO cache. | `remove()` in `finally`, bound caches, manage resources. |
+| Sequential tests pass, production fails intermittently | Unsimulated race condition. | Add concurrency tests and audit all shared state. |
+| Prefix change breaks endpoint match | Comparing prefixes as strings instead of QNames. | Match namespace URI + local name per XML standards. |
+| HTTP 401 before reaching endpoint | TLS/HTTP authentication policy rejects request. | Inspect security filters/gateways/certificates ahead of endpoint mapping. |
 
-### Quy trình debug khi nghi lẫn dữ liệu
+### Debugging Playbook When Suspecting Data Contamination
 
-1. Ghi `requestId` hoặc correlation ID duy nhất (đã qua lọc) tại đầu và cuối mỗi lượt, kèm QName của SOAP payload.
-2. Đối chiếu cặp `requestId`–`orderId` ở input, service invocation, DB transaction và output/Fault.
-3. Tìm field mutable trong `@Endpoint`, service singleton, interceptor, event handler, listener, adapter và callback.
-4. Kiểm tra cache key có bao gồm tenant/version và object value có bị sửa sau khi lấy ra không.
-5. Kiểm tra ThreadLocal/scoped context cleanup, đặc biệt nhánh throw exception hoặc SOAP Fault.
-6. Chạy lại với request đồng thời có giá trị phân biệt mạnh; kiểm tra sự độc lập của response, Fault và log.
-7. Sau khi sửa race condition, chạy kiểm thử XSD/WSDL, authentication/authorization và hiệu năng để tránh phát sinh tác động phụ.
+1. Log a unique `requestId` or sanitized correlation ID at the start and end of each invocation, along with the SOAP payload QName.
+2. Trace the `requestId`–`orderId` pair across input, service invocation, DB transaction, and output/Fault.
+3. Hunt for mutable fields in `@Endpoint`, singleton services, interceptors, event handlers, listeners, adapters, and callbacks.
+4. Check whether cache keys include tenant/version and whether cached values are mutated after retrieval.
+5. Verify `ThreadLocal`/scoped context cleanup, especially on exception and SOAP Fault paths.
+6. Re-run with concurrent requests using sharply distinct values; verify independence across responses, Faults, and logs.
+7. After fixing race conditions, re-run XSD/WSDL, authentication/authorization, and performance tests to rule out regressions.
 
-## 16. Tình huống thực hành: endpoint tiếp nhận nhiều tenant
+## 16. Practical Scenario: Multi-Tenant Endpoint
 
-Một hệ thống SOAP xử lý tra cứu đơn hàng của ba công ty đối tác. Endpoint dùng chung trong một ứng dụng, SOAP Header mang định danh/credential đã được xác thực, payload chứa `requestId` và `orderId`. Hệ thống chạy nhiều thread và nhiều replica.
+A SOAP service handles order lookups for three partner companies. A single shared endpoint serves all tenants; SOAP Headers carry authenticated credentials/identities, and payloads contain `requestId` and `orderId`. The service runs multi-threaded across multiple replicas.
 
-### Thiết kế cần lựa chọn
+### Design Choices to Make
 
-- **Endpoint**: singleton và stateless; chỉ nhận payload/context tương ứng từng lượt.
-- **Service**: stateless hoặc có shared state được đồng bộ đúng; kiểm tra tenant khi truy vấn repository.
-- **Payload**: JAXB DTO mới cho request/response; không lưu response đã set requestId trong cache dùng chung.
-- **Thông tin xác thực**: do security layer xác minh theo policy; đưa tenant identity đáng tin vào service qua context có phạm vi phù hợp, không tin trường tenant tùy ý trong XML nếu hợp đồng không cho phép.
-- **Cache**: khóa phải bao gồm tenant và các thông số tạo nên quyền truy cập; giá trị trả về không được là mutable DTO dùng chung.
-- **Audit**: ghi requestId, tenant ID và trạng thái đã qua che dữ liệu; không log token/password hoặc toàn bộ SOAP Header nhạy cảm.
-- **Lỗi**: SOAP Fault có correlation ID/chi tiết hợp đồng phù hợp; không rò đơn hàng của tenant khác.
-- **Kiểm thử**: chạy các request có cùng orderId nhưng khác tenant để xác minh không lẫn dữ liệu hoặc bỏ qua authorization.
+- **Endpoint**: singleton and stateless; receives only per-invocation payloads/contexts.
+- **Service**: stateless or properly synchronized shared state; enforces tenant filtering on repository queries.
+- **Payloads**: fresh JAXB DTOs per request/response; never store a response with `requestId` already set in a shared cache.
+- **Authentication info**: verified by the security layer per policy; pass trusted tenant identity into the service via an appropriate scoped context rather than trusting arbitrary XML tenant fields when the contract forbids it.
+- **Cache**: keys must include tenant and every attribute affecting access rights; cached values must never be shared mutable DTOs.
+- **Audit**: log masked `requestId`, tenant ID, and status; never log tokens, passwords, or full sensitive SOAP Headers.
+- **Errors**: SOAP Faults include correlation ID/contract details without leaking another tenant's orders.
+- **Testing**: send concurrent requests with identical `orderId`s across different tenants to prove zero leakage or authorization bypass.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một `@Endpoint` singleton có thể nhận hai request cùng lúc?
-2. `final OrderQueryService service` có chứng minh service thread-safe không?
-3. Tại sao `volatile currentRequest` không ngăn request A đọc request B?
-4. Khi nào một `ConcurrentHashMap` trong service vẫn gây rò dữ liệu?
-5. Có nên lưu `GetOrderStatusResponse` mutable vào cache rồi sửa `requestId` theo từng request không?
-6. Khác biệt giữa `@RequestScope` và `ThreadLocal` là gì?
-7. Tại sao `synchronized getStatus()` không giải quyết trùng đơn trong hệ thống có ba replica?
-8. Nếu XSD validation pass nhưng WS-Security signature fail, endpoint có nên thực hiện nghiệp vụ không?
-9. Kiểm thử nào giúp xác định SOAP Fault detail không lẫn `orderId` của hai request?
-10. Với tác vụ xử lý nền, nên chuyển dữ liệu gì sang worker?
+1. Why can a singleton `@Endpoint` receive two requests simultaneously?
+2. Does `final OrderQueryService service` prove the service is thread-safe?
+3. Why does `volatile currentRequest` fail to prevent Request A from reading Request B?
+4. When can a `ConcurrentHashMap` inside a service still leak data?
+5. Should you cache a mutable `GetOrderStatusResponse` and mutate `requestId` per request?
+6. What is the difference between `@RequestScope` and `ThreadLocal`?
+7. Why does `synchronized getStatus()` fail to prevent duplicate orders across three replicas?
+8. If XSD validation passes yet the WS-Security signature fails, should the endpoint execute business logic?
+9. What test proves SOAP Fault details never mix `orderId` values across two requests?
+10. For background jobs, what data should be passed to the worker?
 
-**Gợi ý trả lời:** (1) Spring web/server có thể thực thi nhiều lời gọi trên các worker threads cùng một bean; (2) không, phụ thuộc cũng phải an toàn; (3) tham chiếu vẫn bị ghi đè; (4) thiếu tenant trong cache key hoặc mutable values; (5) không, tạo response mới; (6) request scope do web context quản lý, ThreadLocal theo thread và cần cleanup; (7) khóa chỉ có hiệu lực trong một instance và không thay thế DB atomicity; (8) không, phải tuân theo security policy; (9) test hai lỗi đồng thời và so QName, orderId/correlation; (10) snapshot/correlation/tenant/job ID cần thiết cùng quyền truy cập hợp lệ, không mang servlet request mutable.
+**Suggested answers:** (1) Spring web/server stacks dispatch multiple worker threads concurrently through the same bean; (2) no, the dependency itself must also be thread-safe; (3) the shared reference is still overwritten; (4) missing tenant in cache keys or shared mutable values; (5) no, build a fresh response; (6) request scope is managed by the web context, while `ThreadLocal` is bound to a thread and requires manual cleanup; (7) JVM locks apply only within one instance and do not replace DB atomicity; (8) no, enforce security policy first; (9) trigger two concurrent failures and assert QNames and `orderId`/correlation values; (10) immutable snapshots/correlation/tenant/job IDs and valid authorization context, never mutable servlet requests.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Endpoint singleton không đồng nghĩa với endpoint dùng chung dữ liệu yêu cầu.** Một bean `@Endpoint` có thể phục vụ nhiều SOAP request đồng thời nếu nó **stateless** và các dependency dùng chung đều an toàn. Request/response JAXB, correlation ID, SOAP Header, Fault detail và buffer thuộc từng lượt gọi nên được giữ trong **tham số, biến cục bộ hoặc context có vòng đời rõ ràng**, không nằm trong instance field mutable.
+**A singleton endpoint does not mean an endpoint sharing per-request data.** An `@Endpoint` bean can safely serve many concurrent SOAP requests when it is **stateless** and all shared dependencies are thread-safe. Per-invocation JAXB requests/responses, correlation IDs, SOAP Headers, Fault details, and buffers belong in **method parameters, local variables, or explicitly scoped contexts**—never in mutable instance fields.
 
-Trong Spring Web Services **contract-first**, thread safety phải được bảo đảm từ QName/XSD/WSDL qua marshalling, endpoint, service, transaction, interceptor và WS-Security đến SOAP response/Fault. Kết hợp nguyên tắc cô lập dữ liệu với idempotency ở data store, kiểm thử đồng thời và kiểm thử hợp đồng thực tế sẽ giúp dịch vụ tích hợp doanh nghiệp vừa chính xác, vừa an toàn, vừa có khả năng mở rộng.
+In **contract-first** Spring Web Services, thread safety must hold end-to-end from QName/XSD/WSDL through marshalling, endpoints, services, transactions, interceptors, and WS-Security to SOAP responses and Faults. Combining strict data isolation with data-store idempotency, concurrency testing, and real contract testing keeps enterprise integrations accurate, secure, and scalable.

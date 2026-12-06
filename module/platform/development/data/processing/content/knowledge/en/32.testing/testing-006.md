@@ -1,90 +1,90 @@
-# Đối chiếu kết quả tuần tự với kết quả song song
+# Comparing Sequential and Parallel Execution Results
 
-Trong chương **Kiểm thử** của module **DATA_PROCESSING**, ta cần bảo đảm pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu vẫn cho kết quả đúng khi chuyển từ vòng lặp Java Collections hoặc Stream API tuần tự sang `parallelStream()`, `ExecutorService`, các worker batch, hoặc hệ thống streaming/phân tán. Tăng số luồng có thể cải thiện thông lượng, nhưng cũng có thể làm lộ lỗi chia sẻ trạng thái, gộp kết quả sai, thiếu bản ghi, tính trùng và kết quả thay đổi theo thứ tự thực thi.
+In the **Testing** chapter of the **DATA_PROCESSING** module, we must ensure that a pipeline normalizing, filtering, transforming, grouping, joining, and aggregating data still produces accurate results when moving from sequential Java Collections loops or the Stream API to `parallelStream()`, `ExecutorService`, batch workers, or streaming/distributed systems. Increasing thread counts can improve throughput, yet it can also expose bugs in shared mutable state, faulty result merging, dropped records, double counting, and schedule-dependent outputs.
 
-**Đối chiếu tuần tự–song song** là dùng một cách tính tham chiếu dễ kiểm tra làm *oracle* và so kết quả với các cách xử lý song song trên **cùng tập dữ liệu, cùng quy tắc và cùng phạm vi thời gian**. Ngoài so đầu ra cuối, ta phải kiểm tra các bất biến trung gian, trạng thái, chính sách lỗi và khả năng khôi phục.
+**Sequential–parallel parity testing** uses an easily verifiable reference computation as an *oracle* and compares its results against parallel implementations on **the same dataset, the same rules, and the same time scope**. Beyond comparing final outputs, we must check intermediate invariants, state, error policies, and recovery capability.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định điều kiện để kết quả của hai cách chạy được xem là tương đương.
-- Viết chương trình Java 17 đối chiếu vòng lặp tuần tự, `parallelStream()` và chia lô bằng `ExecutorService`/`Future`.
-- Kiểm thử tổng số dòng, tập khóa, kết quả gom nhóm và tổng giá trị theo từng nhóm.
-- Nhận diện ảnh hưởng của thứ tự, `reduce` không kết hợp, số thực dấu phẩy động và trạng thái chia sẻ.
-- Tạo dữ liệu biên, hoán vị thứ tự, chạy lặp và phát hiện lỗi không ổn định theo lịch thực thi.
-- Mở rộng cách đối chiếu cho batch có restart, dữ liệu streaming theo window và xử lý phân tán nhiều partition.
+- Define conditions under which results from two execution modes are considered equivalent.
+- Write a Java 17 program comparing a sequential loop, `parallelStream()`, and batch chunking with `ExecutorService`/`Future`.
+- Verify total row counts, key sets, grouped results, and per-group sums.
+- Recognize the impact of ordering, non-associative `reduce`, floating-point arithmetic, and shared state.
+- Construct boundary datasets, permutations, and repeated runs to detect schedule-dependent flakiness.
+- Extend parity checks to batch jobs with restarts, windowed streaming data, and multi-partition distributed processing.
 
-## 1. Phải thống nhất “kết quả giống nhau” nghĩa là gì
+## 1. First Agree on What “Same Results” Means
 
-Không phải mọi pipeline đều cần hai danh sách có cùng thứ tự. Tiêu chí đối chiếu phụ thuộc hợp đồng của bước xử lý:
+Not every pipeline requires two lists to share the exact same order. Equivalence criteria depend on the processing step's contract:
 
-| Bài toán | Tiêu chí tương đương | Khi nào phải lưu ý thêm? |
+| Problem | Equivalence Criterion | When to Pay Extra Attention |
 | --- | --- | --- |
-| Lọc giao dịch | Cùng tập ID và giá trị được giữ, không mất hoặc dư item | Nếu cho phép bản ghi trùng, phải so **đa tập** (số lần xuất hiện), không chỉ `Set` |
-| Chuẩn hóa | Cùng đầu ra cho từng ID nguồn | Unicode, timezone, null, rounding |
-| Khử trùng lặp | Một bản ghi thắng duy nhất theo business key và thứ tự ưu tiên | Hai phiên bản hòa nhau cần tie-breaker xác định |
-| Join 1:1 hoặc N:1 | Cùng số dòng, cùng khóa khớp/không khớp, cùng giá trị | Join fan-out hoặc mất khóa |
-| `groupingBy` / tổng hợp | Cùng map từ khóa nhóm đến số lượng và tổng | Thứ tự duyệt `Map` thường không có ý nghĩa |
-| Sắp xếp | Cùng thứ tự theo comparator đã định nghĩa | Comparator chưa phân giải các giá trị bằng nhau |
-| Báo cáo có thứ tự | Cùng các dòng ở đúng vị trí được quy định | Cần xác định rõ `ORDER BY` hoặc khóa sắp xếp |
-| Ghi dữ liệu nhiều partition | Cùng trạng thái đích sau commit và cùng số bản ghi đã xử lý | Retry, idempotency, checkpoint |
+| Filtering transactions | Same set of kept IDs and values, no missing or extra items | If duplicate records are permitted, compare **multisets** (multiplicities), not just `Set` |
+| Normalization | Same output per source ID | Unicode, timezone, null, rounding |
+| Deduplication | One winning record per business key and priority order | Ties between versions require a deterministic tie-breaker |
+| 1:1 or N:1 join | Same row count, matched/unmatched keys, and values | Join fan-out or dropped keys |
+| `groupingBy` / aggregation | Same map from group key to count and sum | `Map` iteration order is normally meaningless |
+| Sorting | Same order under the defined comparator | Comparator does not resolve tied values |
+| Ordered report | Same rows at their specified positions | Requires explicit `ORDER BY` or sort keys |
+| Multi-partition write | Same committed target state and processed record count | Retries, idempotency, checkpoints |
 
-Ví dụ `Map.of("HN", 3, "HCM", 2)` và `Map.of("HCM", 2, "HN", 3)` là **hai map bằng nhau theo `Map.equals`**, dù thứ tự in khác. Ngược lại, với log giao dịch theo đúng trình tự thời gian, đổi vị trí hai sự kiện có thể làm kết quả sai về ngữ nghĩa.
+For example, `Map.of("HN", 3, "HCM", 2)` and `Map.of("HCM", 2, "HN", 3)` are **two equal maps under `Map.equals`**, even though their print orders differ. Conversely, for a time-ordered transaction log, swapping two events can make the output semantically wrong.
 
-Các mức đối chiếu nên sử dụng phối hợp:
+Comparison levels to combine:
 
-1. **Từng bản ghi:** ID, trường chuẩn hóa, phiên bản được chọn và kết quả join.
-2. **Theo nhóm:** `count`, `sum`, các khóa nhóm phải có/không được có.
-3. **Toàn batch/window:** tổng số item đầu vào, đã lọc, thành công, bị loại và thất bại.
-4. **Hệ thống đích:** trạng thái đã commit, ID ghi trùng, các lần retry và checkpoint.
+1. **Per record:** ID, normalized fields, winning version, and join outcome.
+2. **Per group:** `count`, `sum`, group keys that must or must not exist.
+3. **Whole batch/window:** total input, filtered, succeeded, rejected, and failed counts.
+4. **Target system:** committed state, duplicate-write IDs, retries, and checkpoints.
 
-So một tổng duy nhất là chưa đủ: nhóm HN thiếu 100.000 VND, nhóm HCM dư 100.000 VND thì tổng toàn hệ thống vẫn bằng nhau.
+Comparing a single grand total is insufficient: if group HN is short by 100,000 VND and group HCM is over by 100,000 VND, the system-wide total remains unchanged.
 
-## 2. Chọn một oracle tuần tự có thể kiểm chứng
+## 2. Pick a Verifiable Sequential Oracle
 
-Oracle thường là cách tính đơn giản bằng một vòng lặp, có ít trạng thái và dễ đọc. Đừng dùng nguyên xi cùng một thuật toán phức tạp cho cả tuần tự lẫn song song rồi mặc định hai kết quả trùng nhau nghĩa là đúng: **cả hai có thể cùng chứa một lỗi nghiệp vụ**.
+An oracle is usually a straightforward loop calculation with minimal state and high readability. Never copy the exact same complex algorithm into both sequential and parallel versions and assume matching results mean correctness: **both can share the same business bug**.
 
-Một bài kiểm thử đáng tin cậy gồm ba lớp:
+A trustworthy test suite has three layers:
 
-- **Ví dụ có đáp án tính tay:** Tập nhỏ với từng kết quả mong đợi, dùng để xác nhận đúng quy tắc lọc và tổng hợp.
-- **Oracle tuần tự:** Tính đầu ra tham chiếu cho nhiều trường hợp dữ liệu lớn hơn.
-- **Biến đổi song song:** Chạy cùng nguồn qua `parallelStream()` hoặc chia lô, đối chiếu oracle và các bất biến.
+- **Hand-calculated examples:** small datasets with known expected values to confirm filter and aggregation rules.
+- **Sequential oracle:** computes reference outputs across larger datasets.
+- **Parallel variants:** run the same source through `parallelStream()` or chunked workers, comparing against the oracle and invariants.
 
-Ví dụ nghiệp vụ: chỉ tính các giao dịch có `status = PAID`, giữ cả giao dịch số tiền bằng 0, bỏ `CANCELLED` và `PENDING`, rồi thống kê theo `region`. Tiền tính theo **đồng Việt Nam nguyên** bằng `long`; mọi phép cộng dùng `Math.addExact` để phát hiện tràn số thay vì im lặng trả tổng sai.
+Business example: count only transactions with `status = PAID`, keep zero-amount transactions, exclude `CANCELLED` and `PENDING`, and aggregate by `region`. Money is tracked in **integer Vietnamese Dong** using `long`; every addition uses `Math.addExact` to catch overflow rather than silently returning wrong sums.
 
-Tập mẫu:
+Sample dataset:
 
-| ID | Region | Status | Amount VND | Có tính? |
+| ID | Region | Status | Amount VND | Included? |
 | --- | --- | --- | ---: | --- |
-| T01 | HN | PAID | 100000 | Có |
-| T02 | HCM | PAID | 200000 | Có |
-| T03 | HN | PAID | 150000 | Có |
-| T04 | HCM | CANCELLED | 500000 | Không |
-| T05 | DN | PAID | 90000 | Có |
-| T06 | HCM | PAID | 300000 | Có |
-| T07 | HN | PENDING | 999000 | Không |
-| T08 | HCM | PAID | 0 | Có |
+| T01 | HN | PAID | 100000 | Yes |
+| T02 | HCM | PAID | 200000 | Yes |
+| T03 | HN | PAID | 150000 | Yes |
+| T04 | HCM | CANCELLED | 500000 | No |
+| T05 | DN | PAID | 90000 | Yes |
+| T06 | HCM | PAID | 300000 | Yes |
+| T07 | HN | PENDING | 999000 | No |
+| T08 | HCM | PAID | 0 | Yes |
 
-Kết quả mong đợi:
+Expected results:
 
-| Vùng | Số giao dịch PAID | Tổng VND |
+| Region | PAID Count | Total VND |
 | --- | ---: | ---: |
 | DN | 1 | 90000 |
 | HCM | 3 | 500000 |
 | HN | 2 | 250000 |
-| **Tất cả** | **6** | **840000** |
+| **All** | **6** | **840000** |
 
-Việc có giao dịch 0, hai trạng thái cần loại và nhiều giao dịch cùng vùng giúp phát hiện những lỗi mà tập dữ liệu toàn giá trị dương, cùng trạng thái có thể bỏ sót.
+Having a zero-amount transaction, two excluded statuses, and multiple transactions per region exposes bugs that datasets with all positive amounts and a single status would miss.
 
-## 3. Ví dụ Java 17 chạy độc lập: tuần tự, parallel stream và thread pool
+## 3. Standalone Java 17 Example: Sequential, Parallel Stream, and Thread Pool
 
-Mã dưới đây dùng **chỉ Java standard library của JDK 17**. Nó:
+The code below uses **only the JDK 17 standard library**. It:
 
-1. Tạo dữ liệu bất biến.
-2. Tính bằng vòng lặp `for` tuần tự.
-3. Tính bằng `parallelStream()` và collector có phép gộp kết hợp.
-4. Chia dữ liệu thành các lô để gửi vào `ExecutorService`, thu `Future` và gộp kết quả.
-5. So cả ba cách với đáp án đã tính tay.
-6. Đảo thứ tự dữ liệu nhiều lần để phát hiện thuật toán phụ thuộc vào thứ tự khi nghiệp vụ không cho phép.
+1. Builds immutable input data.
+2. Computes results with a sequential `for` loop.
+3. Computes results with `parallelStream()` and an associative collector.
+4. Splits data into chunks submitted to `ExecutorService`, gathers `Future`s, and merges results.
+5. Compares all three approaches against the hand-calculated answer.
+6. Shuffles data order repeatedly to uncover algorithms that depend on order when business does not allow it.
 
 ```java
 import java.util.ArrayList;
@@ -116,12 +116,12 @@ public class SequentialParallelParity {
     static boolean paidAndValid(Tx tx) {
         if (tx == null || tx.region() == null
                 || tx.region().isBlank() || tx.amountVnd() < 0) {
-            throw new IllegalArgumentException("Dữ liệu giao dịch không hợp lệ");
+            throw new IllegalArgumentException("Invalid transaction data");
         }
         return "PAID".equals(tx.status());
     }
 
-    // Oracle: chỉ dùng vòng lặp, không chia sẻ trạng thái giữa các luồng.
+    // Oracle: simple loop, no state shared across threads.
     static Map<String, Stats> sequential(List<Tx> rows) {
         Map<String, Stats> totals = new HashMap<>();
         for (Tx tx : rows) {
@@ -136,7 +136,7 @@ public class SequentialParallelParity {
         return Map.copyOf(totals);
     }
 
-    // Collector tự quản lý các kết quả cục bộ và gọi combiner khi cần.
+    // Collector manages local results and invokes the combiner as needed.
     static Map<String, Stats> parallel(List<Tx> rows) {
         Map<String, Stats> result = rows.parallelStream()
             .filter(SequentialParallelParity::paidAndValid)
@@ -151,7 +151,7 @@ public class SequentialParallelParity {
         return Map.copyOf(result);
     }
 
-    // Một phiên bản chia lô, chạy tối đa 3 worker riêng.
+    // Chunked version running on at most 3 separate workers.
     static Map<String, Stats> withFutures(List<Tx> rows)
             throws InterruptedException, ExecutionException, TimeoutException {
 
@@ -172,7 +172,7 @@ public class SequentialParallelParity {
             for (Future<Map<String, Stats>> job : jobs) {
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0L) {
-                    throw new TimeoutException("Quá hạn toàn batch");
+                    throw new TimeoutException("Whole batch timed out");
                 }
                 Map<String, Stats> partial =
                     job.get(remaining, TimeUnit.NANOSECONDS);
@@ -196,7 +196,7 @@ public class SequentialParallelParity {
             Map<String, Stats> expected, Map<String, Stats> actual) {
         if (!expected.equals(actual)) {
             throw new AssertionError(
-                label + " khác: expected=" + expected + ", actual=" + actual
+                label + " mismatch: expected=" + expected + ", actual=" + actual
             );
         }
     }
@@ -219,15 +219,15 @@ public class SequentialParallelParity {
             "DN",  new Stats(1L,  90_000L)
         );
 
-        assertSame("Đáp án tính tay vs tuần tự",
+        assertSame("Hand-calculated vs sequential",
                 expected, sequential(rows));
-        assertSame("Đáp án tính tay vs parallelStream",
+        assertSame("Hand-calculated vs parallelStream",
                 expected, parallel(rows));
-        assertSame("Đáp án tính tay vs Future",
+        assertSame("Hand-calculated vs Future",
                 expected, withFutures(rows));
-        assertSame("Nguồn rỗng", Map.of(), parallel(List.of()));
+        assertSame("Empty source", Map.of(), parallel(List.of()));
 
-        // Bất biến: hoán vị đầu vào không đổi kết quả tổng hợp.
+        // Invariant: permuting input does not alter aggregated results.
         for (int seed = 0; seed < 50; seed++) {
             List<Tx> shuffled = new ArrayList<>(rows);
             Collections.shuffle(shuffled, new Random(seed));
@@ -243,37 +243,37 @@ public class SequentialParallelParity {
         long totalAmount = expected.values().stream()
             .mapToLong(Stats::amountVnd).sum();
         if (totalCount != 6L || totalAmount != 840_000L) {
-            throw new AssertionError("Sai bất biến tổng count/amount");
+            throw new AssertionError("Total count/amount invariant failed");
         }
 
-        System.out.println("PASS: tuần tự = parallelStream = Future");
-        System.out.println("PASS: 50 hoán vị và tổng theo vùng");
+        System.out.println("PASS: sequential = parallelStream = Future");
+        System.out.println("PASS: 50 permutations and per-region totals");
     }
 }
 ```
 
-Kết quả khi mọi phép đối chiếu đạt:
+Output when all parity checks pass:
 
 ```text
-PASS: tuần tự = parallelStream = Future
-PASS: 50 hoán vị và tổng theo vùng
+PASS: sequential = parallelStream = Future
+PASS: 50 permutations and per-region totals
 ```
 
-**Giải thích các lựa chọn quan trọng:**
+**Explanation of key choices:**
 
-- `Tx` và `Stats` là Java `record`, dùng các giá trị bất biến. `List.of` chứa dữ liệu thử; `List.copyOf` tạo danh sách chunk không thể sửa cấu trúc trong lúc worker xử lý.
-- Oracle tuần tự dùng `Map.merge` trên map **riêng của một lần gọi**, không phải map dùng chung của nhiều thread.
-- `parallelStream()` dùng `Collectors.groupingBy` và `reducing`, nhờ vậy framework tự tạo/kết hợp kết quả cục bộ theo hợp đồng collector. Không cần gọi `synchronized` hoặc cập nhật `HashMap` chung trong lambda.
-- `Stats.add` cộng count và amount; phép cộng số nguyên có kiểm tra tràn phù hợp với tổng các số không âm của ví dụ. Đây là phép kết hợp, có phần tử trung hòa `Stats(0,0)`.
-- `Map.equals` so đúng tập khóa và giá trị `Stats`, không phụ thuộc thứ tự in của `HashMap`. So tổng chung mà bỏ qua map từng vùng sẽ bỏ sót các sai lệch bù trừ.
-- Phiên bản `Future` gửi tất cả chunk rồi mới nhận kết quả, đặt **deadline chung cho batch**, dùng `cancel(true)` khi lỗi và đóng thread pool. `cancel(true)` chỉ yêu cầu hủy; tác vụ thực tế phải hợp tác với interrupt nếu muốn dừng kịp thời.
-- Vòng kiểm tra 50 hạt giống là **bài thử có thể lặp lại**; nó không chứng minh không có race condition trong mọi lịch thực thi. Muốn kiểm thử stress thật sự, cần dữ liệu đủ lớn, nhiều lần chạy, thay đổi số worker và sử dụng công cụ kiểm tra concurrency phù hợp.
+- `Tx` and `Stats` are Java `record`s holding immutable values. `List.of` holds test data; `List.copyOf` produces chunks whose structure cannot mutate while workers run.
+- The sequential oracle calls `Map.merge` on a **per-invocation map**, never a map shared across threads.
+- `parallelStream()` uses `Collectors.groupingBy` and `reducing`, so the framework creates and merges local containers per the collector contract. There is no need to call `synchronized` or update a shared `HashMap` inside lambdas.
+- `Stats.add` sums count and amount; overflow-checked integer addition matches non-negative sums in the example. It is associative with identity element `Stats(0,0)`.
+- `Map.equals` compares exact key sets and `Stats` values, independent of `HashMap` print order. Comparing only the grand total while skipping per-region maps would miss offsetting errors.
+- The `Future` version submits all chunks before reading results, enforces a **batch-wide deadline**, calls `cancel(true)` on failures, and shuts down the pool. `cancel(true)` only requests interruption; actual tasks must cooperate with interrupts to stop promptly.
+- The 50-seed loop is a **repeatable probe**; it does not prove absence of race conditions under every thread schedule. True stress testing requires sufficiently large data, many runs, varying worker counts, and proper concurrency testing tools.
 
-**Giới hạn của oracle:** `sequential` và `parallel` cùng sử dụng hàm `paidAndValid`, nên nếu hàm này chứa quy tắc lọc sai thì cả hai có thể sai giống nhau. Bảng đáp án tính tay, test riêng cho status/giá trị biên và kiểm chứng độc lập bằng SQL giúp phát hiện lỗi chung đó.
+**Oracle limitation:** `sequential` and `parallel` share `paidAndValid`, so a wrong filter rule in that function would make both fail the same way. Hand-calculated tables, unit tests on status/boundary cases, and independent SQL verification catch such shared bugs.
 
-## 4. Những bất biến cần kiểm trước khi so kết quả
+## 4. Invariants to Check Before Comparing Results
 
-Một pipeline có nhiều phép biến đổi nên ghi lại những counter có ý nghĩa:
+A multi-step pipeline should record meaningful counters:
 
 ```text
 rawCount
@@ -284,37 +284,37 @@ rawCount
   → aggregated groups
 ```
 
-Các quan hệ ở đây chỉ hợp lệ khi **mỗi dòng thuộc đúng một nhánh phân loại của từng bước**. Với join một-nhiều hoặc xử lý phát ra nhiều item trên một đầu vào, không thể áp dụng bất biến số dòng 1:1 một cách máy móc.
+These equations hold only when **each row goes to exactly one classification branch per step**. With one-to-many joins or operators emitting multiple items per input, 1:1 row-count invariants cannot be applied mechanically.
 
-| Công đoạn | Bất biến gợi ý | Lỗi có thể phát hiện |
+| Stage | Suggested Invariant | Bugs Detected |
 | --- | --- | --- |
-| Chuẩn hóa | Mỗi input hợp lệ ánh xạ đến một output đúng quy tắc | Đổi sai mã, sai timezone, bỏ sót |
-| Lọc | `inputCount = keptCount + filteredCount` | Mất/dư dòng, logic `filter` sai |
-| Dedup | `raw = selected + superseded` khi không có reject khác | Chọn sai key, giữ nhiều bản thắng |
-| Join N:1 | `leftRows = matched + unmatched` và không fan-out | Trùng dimension, khóa không ghép |
-| Aggregate | Tổng count và sum các nhóm bằng tập item đóng góp | Mất nhóm, đếm trùng, gộp sai |
-| Partition | Hợp các khóa partition bằng khóa nguồn, không giao nhau | Phân vùng thiếu/chồng lặp |
-| Writer | Khóa output duy nhất, số dòng commit đúng chính sách | Retry ghi trùng hoặc ghi thiếu |
+| Normalization | Each valid input maps to one properly formatted output | Wrong code mapping, timezone error, dropped items |
+| Filtering | `inputCount = keptCount + filteredCount` | Missing/extra rows, wrong `filter` logic |
+| Dedup | `raw = selected + superseded` when no other rejections exist | Wrong key selection, keeping multiple winners |
+| N:1 Join | `leftRows = matched + unmatched` with no fan-out | Duplicate dimension rows, unmatched keys |
+| Aggregation | Sum of group counts and sums equals contributing items | Dropped groups, double counting, wrong merge |
+| Partition | Disjoint union of partition keys equals source keys | Incomplete or overlapping partitioning |
+| Writer | Unique output keys, committed count matches policy | Duplicate or missing writes on retry |
 
-Trong ví dụ Java, đối chiếu theo `region` mới là bước quan trọng nhất. Nếu chỉ so `sum(amountVnd)`, một lỗi chuyển nhầm mã `HN` thành `HCM` có thể không làm đổi tổng 840.000 VND.
+In the Java example, comparing by `region` is the critical check. If you only compare `sum(amountVnd)`, accidentally converting `"HN"` into `"HCM"` would leave the `840,000 VND` total unchanged.
 
-### Kiểm tra cùng snapshot
+### Verify Against the Same Snapshot
 
-Hai lần chạy chỉ so được khi dùng cùng tập input logic:
+Two runs can only be compared when reading the exact same logical input set:
 
-- Với DB, cần cùng transaction snapshot hoặc nguồn dữ liệu snapshot ổn định; hai truy vấn trên bảng đang thay đổi có thể trả dữ liệu khác nhau dù thuật toán đúng.
-- Với file, dùng file version/checksum và cùng cấu hình parser.
-- Với API, mock/record response hoặc chốt dữ liệu đầu vào đã nhận; gọi API hai lần có thể gặp dữ liệu thay đổi.
-- Với streaming, cần cùng tập event và cùng cửa sổ đã được chốt theo watermark/chính sách độ trễ cho phép.
+- With a DB, use the same transaction snapshot or a stable snapshot source; two queries on a live changing table can differ even when both algorithms are right.
+- With files, verify file version/checksum and identical parser config.
+- With APIs, mock/record responses or freeze captured inputs; calling an API twice may observe shifting data.
+- With streaming, lock the exact event set and closed windows under the same watermark/allowed-lateness policy.
 
-Không thể kết luận xử lý song song sai chỉ vì phiên bản tuần tự chạy lúc 10:00 còn phiên bản song song chạy lúc 10:05 trên hai snapshot khác nhau.
+You cannot conclude parallel processing is wrong merely because the sequential version ran at 10:00 and the parallel version ran at 10:05 on two different snapshots.
 
-## 5. Rủi ro 1: Chia sẻ dữ liệu mutable giữa các worker
+## 5. Risk 1: Sharing Mutable Data Across Workers
 
-Một lỗi điển hình:
+A classic bug:
 
 ```java
-// SAI: HashMap và phép cập nhật này không an toàn khi gọi đồng thời.
+// WRONG: HashMap and this update pattern are unsafe under concurrent calls.
 Map<String, Long> sums = new HashMap<>();
 rows.parallelStream()
     .filter(tx -> "PAID".equals(tx.status()))
@@ -323,9 +323,9 @@ rows.parallelStream()
     ));
 ```
 
-Đây là đoạn minh họa riêng giả định `rows` có kiểu `List<Tx>` và đã import các lớp liên quan. `HashMap` không hỗ trợ ghi đồng thời theo cách trên. Hai worker có thể cùng đọc giá trị cũ rồi ghi đè kết quả của nhau, dẫn đến **lost update** hoặc các hành vi không được bảo đảm.
+This standalone snippet assumes `rows` has type `List<Tx>` with relevant imports. `HashMap` does not support concurrent writes like this. Two workers can read the same stale value and overwrite each other, causing **lost updates** or undefined behavior.
 
-Sửa theo hướng giảm chia sẻ trạng thái:
+Fix by eliminating shared mutable state:
 
 ```java
 Map<String, Long> sums = rows.parallelStream()
@@ -336,41 +336,41 @@ Map<String, Long> sums = rows.parallelStream()
     ));
 ```
 
-`groupingBy` trong stream song song sử dụng cơ chế collector để kết hợp các kết quả trung gian theo hợp đồng, thay cho side effect ghi vào map chung. Nếu phép cộng có thể tràn `long`, `summingLong` không tự báo lỗi tràn; trong bài toán tiền cần yêu cầu kiểm soát overflow như ví dụ `Stats.add` hoặc dùng `BigDecimal`.
+`groupingBy` in a parallel stream uses collector mechanics to combine intermediate containers per contract rather than mutating a shared map via side effects. Note that `summingLong` does not report `long` overflow; monetary calculations requiring overflow detection should use explicit checks like `Stats.add` or `BigDecimal`.
 
-Có thể dùng `ConcurrentHashMap` và các phép `merge` atomic khi thật sự cần shared state, nhưng phải hiểu thread safety của **toàn bộ quá trình** và không mặc nhiên xem concurrent collection là giải pháp cho mọi bài toán. Với phép tính độc lập có thể reduce, xử lý cục bộ rồi gộp thường dễ kiểm chứng hơn.
+`ConcurrentHashMap` and atomic `merge` can be used when shared state is genuinely necessary, yet you must reason about thread safety for the **entire operation** rather than assuming concurrent collections solve every concurrency issue. For reducible independent computations, local accumulation followed by merging is far easier to verify.
 
-## 6. Rủi ro 2: Phép gộp không kết hợp hoặc phụ thuộc thứ tự
+## 6. Risk 2: Non-Associative or Order-Dependent Merge Operations
 
-Với xử lý song song, framework có thể chia dữ liệu thành nhiều phần rồi gộp theo một cây khác với thứ tự của vòng lặp. Phép gộp dùng trong `reduce`/collector cần đáp ứng hợp đồng tương ứng, đặc biệt là:
+Under parallel execution, frameworks may split data into chunks and merge them in a tree different from loop iteration order. Merge functions in `reduce`/collectors must satisfy their contract—specifically:
 
-- **Tính kết hợp (associativity):** `combine(combine(a,b),c) = combine(a,combine(b,c))`.
-- **Phần tử trung hòa (identity):** `combine(identity,a) = a` và `combine(a,identity) = a`.
-- **Không side effect** gây phụ thuộc thứ tự hoặc trạng thái chia sẻ.
+- **Associativity:** `combine(combine(a,b),c) = combine(a,combine(b,c))`.
+- **Identity:** `combine(identity,a) = a` and `combine(a,identity) = a`.
+- **No side effects** introducing order or shared-state dependencies.
 
-Phép cộng số nguyên chính xác trong phạm vi không tràn có tính kết hợp; phép trừ thì không. Ví dụ:
+Exact integer addition within non-overflowing bounds is associative; subtraction is not. For example:
 
 ```text
 (10 - 3) - 2 = 5
 10 - (3 - 2) = 9
 ```
 
-Vì vậy dùng phép trừ làm phép gộp của `reduce` là sai hợp đồng khi mong đợi một kết quả bất biến theo cách phân vùng.
+Using subtraction as a `reduce` combiner therefore violates the contract whenever partitioning-invariant results are expected.
 
-Với `long`, tràn số cũng cần lưu ý: phép cộng Java bình thường có thể wrap-around. `Math.addExact` báo lỗi khi một phép cộng trung gian vượt phạm vi; nếu dữ liệu gồm nhiều số âm và dương, một thứ tự gộp có thể tràn dù kết quả toán học cuối nằm trong phạm vi. Khi miền giá trị lớn hoặc có thể triệt tiêu nhau, dùng `BigInteger`/`BigDecimal` hoặc chiến lược kiểm soát miền giá trị nhất quán.
+With `long`, overflow also matters: standard Java addition wraps around silently. `Math.addExact` throws when any intermediate sum exceeds range; if data mixes positive and negative numbers, one merge order might overflow even when the mathematical final sum fits in range. When value ranges are large or cancel out, use `BigInteger`/`BigDecimal` or consistent range enforcement.
 
-### Dấu phẩy động có thể cho sai khác nhỏ
+### Floating-Point Numbers Can Exhibit Small Differences
 
-Số `double` không có tính kết hợp tuyệt đối theo số học trên máy tính:
+`double` arithmetic is not strictly associative on computers:
 
 ```java
 double left  = (1.0e16 + (-1.0e16)) + 1.0; // 1.0
 double right = 1.0e16 + ((-1.0e16) + 1.0); // 0.0
 ```
 
-Phép tính tuần tự có thể gom theo một thứ tự, còn song song gom theo thứ tự khác; kết quả `sum()` trên dữ liệu dấu phẩy động có thể khác ở một vài bit, hoặc khác đáng kể với tập số có độ lớn chênh lệch.
+Sequential evaluation groups additions in one order while parallel evaluation groups them in another; `sum()` on floating-point values can differ in low-order bits, or significantly when magnitudes vary widely.
 
-Đối chiếu theo **sai số có ý nghĩa nghiệp vụ** nếu bài toán cho phép:
+Compare using **business-meaningful tolerances** when the problem allows:
 
 ```java
 static boolean approximatelyEqual(
@@ -387,27 +387,27 @@ static boolean approximatelyEqual(
 }
 ```
 
-Đoạn mã trên là cách minh họa một tiêu chí so sánh hỗn hợp; `absoluteTolerance` và `relativeTolerance` phải được định nghĩa từ yêu cầu độ chính xác, không chọn quá lớn để che lỗi. Với dữ liệu tiền tệ, nên ưu tiên số nguyên theo đơn vị nhỏ nhất hoặc `BigDecimal` với quy tắc rounding thống nhất, thay vì áp dụng một epsilon tùy tiện.
+This snippet illustrates a combined tolerance criterion; `absoluteTolerance` and `relativeTolerance` must come from precision requirements rather than being chosen arbitrarily large to hide bugs. For currency, prefer integer smallest units or `BigDecimal` with consistent rounding rules instead of an arbitrary epsilon.
 
-### Thứ tự không được bảo đảm
+### Ordering Is Not Guaranteed
 
-`parallelStream().forEach(...)` không hứa giữ encounter order của nguồn. Nếu yêu cầu kết quả theo thứ tự, hãy:
+`parallelStream().forEach(...)` does not promise to preserve source encounter order. If ordered results are required:
 
-- Giữ chỉ số/khóa thứ tự ở bản ghi đầu ra rồi sắp xếp theo comparator đầy đủ.
-- Dùng `forEachOrdered` khi thật sự cần side effect theo encounter order, chấp nhận chi phí đồng bộ và khả năng mất lợi ích song song.
-- Với truy vấn SQL, dùng `ORDER BY` nếu hợp đồng yêu cầu thứ tự; không dựa vào thứ tự hàng mặc định.
+- Carry sequence/order keys in output records and sort using a complete comparator.
+- Use `forEachOrdered` only when side effects genuinely require encounter order, accepting synchronization overhead and reduced parallelism.
+- In SQL queries, use `ORDER BY` when order is part of the contract; never rely on default row order.
 
-Đối với `findAny()`, việc một luồng chọn item A còn luồng khác chọn B có thể hoàn toàn hợp lệ theo API. Nếu nghiệp vụ yêu cầu một item xác định, cần quy tắc chọn rõ như `min`/`max` theo comparator có tie-breaker, hoặc `findFirst()` trên nguồn có encounter order xác định khi phù hợp.
+With `findAny()`, one thread picking item A while another picks item B is completely valid per the API. If business needs a deterministic item, define explicit rules such as `min`/`max` with a tie-breaker comparator, or `findFirst()` on an ordered source when appropriate.
 
-## 7. Rủi ro 3: Dedup và join có thể đổi kết quả khi chia partition
+## 7. Risk 3: Deduplication and Joins Can Change Outcomes Under Partitioning
 
-Một pipeline dữ liệu thường có nhiều bước hơn `filter → groupBy`. Khi thêm dedup hoặc join, phải kiểm tra **grain** (một dòng đại diện cho gì) và khóa nghiệp vụ.
+Real pipelines go beyond `filter → groupBy`. When adding deduplication or joins, verify **grain** (what one row represents) and business keys.
 
-### 7.1. Dedup cần hàm chọn bản ghi thắng ổn định
+### 7.1. Deduplication Needs a Deterministic Winner Rule
 
-Giả sử một `orderId` có nhiều phiên bản. Nếu mỗi partition chọn bản đến đầu tiên rồi gộp các map theo quy tắc "giữ giá trị cũ", bản thắng có thể phụ thuộc thứ tự partition hoàn tất.
+Suppose an `orderId` has multiple versions. If each partition keeps the first arrival and merges maps using “keep existing value,” the winner depends on which partition finishes first.
 
-Một chính sách xác định hơn là chọn `versionNo` lớn nhất, nếu bằng nhau chọn `ingestSeq` lớn nhất, với `ingestSeq` duy nhất trong tập đối soát. Ví dụ khái niệm Java:
+A deterministic policy picks the highest `versionNo`, breaking ties by highest `ingestSeq`, where `ingestSeq` is unique within the reconciliation set. Conceptual Java example:
 
 ```java
 record Event(String orderId, long versionNo, long ingestSeq) {}
@@ -424,73 +424,73 @@ Map<String, Event> newest = events.parallelStream()
     ));
 ```
 
-Đoạn này giả định `events` là danh sách `Event` và import `Map`, `Comparator`, `Collectors`. Toàn bộ code phải dùng một chính sách chọn bản ghi thắng nhất quán; nếu vẫn có hai bản cùng `versionNo` và `ingestSeq` nhưng nội dung khác nhau, cần một tie-breaker bổ sung hoặc báo dữ liệu mâu thuẫn.
+This snippet assumes `events` is a list of `Event` with `Map`, `Comparator`, and `Collectors` imported. All code must share a consistent winner-selection rule; if two records share both `versionNo` and `ingestSeq` with different payloads, add another tie-breaker or flag conflicting data.
 
-**Bài kiểm thử:** Hoán đổi thứ tự đầu vào, thay số partition, rồi xác nhận cùng tập `orderId` và cùng phiên bản thắng. Nếu dedup theo `orderId` nhưng partition theo `region` và một đơn có thể đổi vùng, hai partition có thể cùng giữ đơn đó; phải đối soát uniqueness ở mức toàn cục.
+**Test case:** Permute input order, vary partition counts, and confirm the exact same set of `orderId`s and winning versions emerge. If deduplicating by `orderId` while partitioning by `region` and an order can change regions, two partitions might both retain that order; enforce global uniqueness.
 
-### 7.2. Join cần kiểm tra cardinality và unmatched
+### 7.2. Joins Require Cardinality and Unmatched Checks
 
-Giả sử `orders` có 1.000 dòng và `customers` có hai dòng cùng `customerId = C01`. Một phép join 1:N ngoài ý muốn sẽ nhân số đơn của C01 và tổng doanh thu. So:
+Suppose `orders` has 1,000 rows and `customers` has two rows with `customerId = C01`. An unintended 1:N join multiplies C01's orders and revenue. Compare:
 
-- Số dòng đầu vào và đầu ra theo từng khóa `orderId`.
-- Số khóa không khớp (`unmatched`).
-- Số bản ghi fan-out khi một đơn ghép nhiều dòng.
-- Tổng doanh thu trước/sau join khi số tiền được kỳ vọng bảo toàn.
+- Input and output row counts per `orderId`.
+- Number of unmatched keys (`unmatched`).
+- Fan-out record count when one order matches multiple rows.
+- Pre/post-join total revenue when amounts are expected to be conserved.
 
-Trong Java, dựng `Map<customerId, Customer>` có thể làm mất dấu dữ liệu dimension trùng nếu dùng merge tùy tiện; cần kiểm tra uniqueness trước. Trong SQL, kiểm tra `GROUP BY customer_id HAVING COUNT(*) > 1` và đối soát `LEFT JOIN` để thấy unmatched. Với quan hệ 1:N **hợp lệ**, phải định nghĩa cách phân bổ giá trị và so kết quả ở grain đúng, thay vì bắt buộc một đơn chỉ có một dòng.
+In Java, building `Map<customerId, Customer>` with an arbitrary merge function can mask duplicate dimension data; check uniqueness first. In SQL, run `GROUP BY customer_id HAVING COUNT(*) > 1` and reconcile `LEFT JOIN` to expose unmatched keys. For **valid** 1:N relationships, define how values allocate and compare at the proper grain rather than forcing every order to have one row.
 
-## 8. Thiết kế bộ kiểm thử đủ mạnh
+## 8. Designing a Sufficiently Strong Test Suite
 
-### 8.1. Kiểm thử với dữ liệu biên
+### 8.1. Testing with Boundary Data
 
-| Dữ liệu thử | Điều cần khẳng định |
+| Test Data | What to Assert |
 | --- | --- |
-| Danh sách rỗng | Hai phiên bản đều trả cấu trúc rỗng hoặc giá trị identity đúng |
-| Chỉ một phần tử | Không lỗi chia chunk, tổng đúng |
-| Số lượng không chia hết chunk size | Chunk cuối không bị bỏ sót |
-| Tất cả bị filter | Không phát sinh nhóm giả |
-| Số tiền 0, trạng thái khác `PAID` | Đúng chính sách filter/aggregation |
-| Nhiều item cùng khóa nhóm | Combiner gộp đúng count và sum |
-| Số tiền lớn gần `Long.MAX_VALUE` | Phát hiện overflow hoặc dùng kiểu lớn hơn |
-| Khóa `null`/rỗng, status sai | Báo lỗi hoặc quarantine theo hợp đồng |
-| Nhiều phiên bản cùng `orderId` | Giữ đúng bản thắng có tie-breaker |
-| Lookup missing hoặc dimension trùng | Kiểm soát unmatched/fan-out |
-| Chạy lặp với thứ tự dữ liệu khác | Kết quả bất biến nếu nghiệp vụ không phụ thuộc thứ tự |
+| Empty list | Both versions return empty structures or proper identity values |
+| Single element | No chunk-splitting off-by-one errors; exact sum |
+| Count not divisible by chunk size | Final partial chunk is not dropped |
+| All filtered out | No phantom groups created |
+| Zero amount, non-`PAID` statuses | Filter and aggregation policies match |
+| Multiple items sharing a group key | Combiner merges count and sum accurately |
+| Large amounts near `Long.MAX_VALUE` | Overflow detected or larger numeric type used |
+| `null`/blank keys, invalid status | Error reported or quarantined per contract |
+| Multiple versions for same `orderId` | Correct winner retained with tie-breaker |
+| Missing lookup or duplicate dimension | Unmatched/fan-out controlled |
+| Repeated runs with varied data ordering | Results invariant if business is order-independent |
 
-Nên kiểm thử **từng bước** và cả pipeline cuối. Ví dụ nếu `normalization` gộp mã `"hcm"` thành `"HCM"`, phải xác minh theo ID sau chuẩn hóa trước khi tính tổng; tổng cuối có thể đúng nhưng nhóm sai.
+Test **step by step** as well as the full pipeline. For instance, if `normalization` folds `"hcm"` into `"HCM"`, verify normalized IDs before summing; grand totals could look right while groups are wrong.
 
-### 8.2. Kiểm thử dựa trên thuộc tính (property-based / metamorphic)
+### 8.2. Property-Based and Metamorphic Testing
 
-Thay vì chỉ so một vài ví dụ, thiết lập những thuộc tính đúng với mọi đầu vào hợp lệ.
+Rather than checking only a handful of examples, establish properties holding for all valid inputs.
 
-**Bất biến hoán vị** cho tổng theo nhóm:
+**Permutation invariance** for grouped sums:
 
 \[
 f(\operatorname{shuffle}(D)) = f(D)
 \]
 
-**Bất biến chia–gộp** cho phép tổng hợp kết hợp, khi `A` và `B` là hai phần **không trùng nhau** của dữ liệu:
+**Split–merge invariance** for associative aggregation when `A` and `B` are **disjoint** parts of the data:
 
 \[
 f(A \cup B) = \operatorname{merge}(f(A), f(B))
 \]
 
-**Bất biến chọn tập con:** Khi thêm một giao dịch `CANCELLED` vào nguồn mà quy tắc chỉ tính `PAID`, kết quả tổng hợp phải giữ nguyên.
+**Subset invariance:** Adding a `CANCELLED` transaction to a source when rules count only `PAID` leaves aggregated results unchanged.
 
-**Bất biến đồng nhất phiên bản:** Khi thêm một bản sao sự kiện có cùng `eventId` vào pipeline có dedup theo event ID, trạng thái đích sau dedup không thay đổi.
+**Version-idempotency invariance:** Adding a duplicate event with the same `eventId` to a pipeline deduplicating by event ID leaves post-dedup target state unchanged.
 
-Các thuộc tính phải phù hợp với bài toán: nếu hệ thống đếm mọi event thực nhận, thêm sự kiện trùng có thể **phải** làm tăng count; nếu phép gộp là phép trừ hoặc logic có side effect, chia–gộp không có ý nghĩa.
+Properties must match the problem: if the system counts every physical event received, adding duplicates **should** increase counts; if merging involves subtraction or side effects, split–merge does not apply.
 
-### 8.3. Randomized tests và seed có thể tái hiện
+### 8.3. Randomized Tests and Reproducible Seeds
 
-Khi tạo dữ liệu giả, dùng hạt giống `Random(seed)` cố định và ghi seed nếu bài thử thất bại. Đa dạng:
+When generating synthetic data, use a fixed `Random(seed)` and log the seed upon failure. Vary:
 
-- Số item và kích thước partition/chunk.
-- Phân bố khóa: vài khóa tập trung (skew) hoặc rất nhiều nhóm.
-- Tỷ lệ filter, duplicate, unmatched, giá trị 0 và các giá trị biên.
-- Thứ tự input, độ trễ tác vụ, số worker.
+- Item counts and partition/chunk sizes.
+- Key distributions: heavy skew on a few keys or high cardinality across many groups.
+- Rates of filtering, duplicates, unmatched keys, zeros, and boundary values.
+- Input order, task latencies, and worker counts.
 
-Ví dụ sinh dữ liệu:
+Data generation example:
 
 ```java
 Random random = new Random(12345L);
@@ -507,93 +507,93 @@ assertSame("Generated data",
            sequential(generated), parallel(generated));
 ```
 
-Đoạn sinh dữ liệu giả định đặt trong lớp `SequentialParallelParity` đã có các import và phương thức tương ứng. Giá trị `amount` không âm và tổng không vượt `long` trong tập thử này. Việc dùng nhiều item làm tăng cơ hội thực thi song song, nhưng một lần PASS không thể chứng minh mọi interleaving đều an toàn.
+This snippet assumes placement inside `SequentialParallelParity` with its imports and methods. `amount` is non-negative and sums stay within `long` in this test set. Larger item counts increase chances of parallel execution, yet one PASS cannot prove every interleaving is safe.
 
-Để tránh các bài kiểm thử chập chờn, **đừng assert số mili-giây hoặc thứ tự hoàn tất thread**. Hãy assert kết quả, bất biến, thời hạn hợp lý và tình trạng tài nguyên sau khi chạy. Thử nghiệm hiệu năng nên tách khỏi kiểm thử tính đúng.
+To avoid flaky tests, **never assert millisecond timings or thread completion order**. Assert results, invariants, reasonable timeouts, and post-run resource health. Separate performance benchmarking from correctness testing.
 
-## 9. Kiểm thử `Future`, hủy, timeout và lỗi từng partition
+## 9. Testing `Future`, Cancellation, Timeouts, and Per-Partition Failures
 
-Phiên bản `withFutures` minh họa tính toán độc lập và gộp kết quả trên một thread. Khi áp dụng thực tế, cần kiểm tra thêm:
+The `withFutures` version illustrates independent computation and single-threaded merging. In real pipelines, also verify:
 
-1. **Tác vụ thất bại:** Lỗi trong `Callable` được bọc trong `ExecutionException` ở `Future.get()`; không được âm thầm bỏ chunk lỗi và xuất báo cáo thiếu.
-2. **Timeout toàn batch:** Deadline không được reset sau mỗi `Future.get()`. Nếu hết hạn, phải có chính sách hủy tác vụ và trạng thái batch.
-3. **Interrupt:** Nếu luồng điều phối bị ngắt, cần dừng chờ, khôi phục cờ interrupt ở nơi bắt ngoại lệ phù hợp, và thu hồi tài nguyên.
-4. **Retry:** Nếu task được chạy lại, output không được ghi trùng; dùng transaction hoặc idempotency key.
-5. **Nguồn lỗi giữa chừng:** Với reader có trạng thái, không được đánh dấu checkpoint đã hoàn thành trước khi writer thật sự commit.
-6. **Quá tải:** Hàng đợi của `newFixedThreadPool` mặc định không giới hạn dung lượng; lượng công việc lớn cần bounded queue hoặc backpressure.
+1. **Task failure:** exceptions inside `Callable` arrive wrapped in `ExecutionException` at `Future.get()`; never silently ignore failed chunks and emit partial reports.
+2. **Whole-batch timeout:** deadlines must not reset after every `Future.get()`. Upon expiration, enforce task cancellation and batch status policies.
+3. **Interruption:** if the coordinating thread is interrupted, stop waiting, restore the interrupt flag at the right catch boundary, and release resources.
+4. **Retries:** if tasks retry, outputs must not double-write; use transactions or idempotency keys.
+5. **Mid-stream source failures:** with stateful readers, never mark checkpoints complete before writers actually commit.
+6. **Overload:** `newFixedThreadPool` uses an unbounded queue by default; heavy workloads need bounded queues or backpressure.
 
-Khi một batch có 100 partition và partition thứ 20 lỗi, hai phiên bản tuần tự và song song có thể đã làm những tập việc **khác nhau trước khi dừng**. Không so số item đã *từng được bắt đầu xử lý* rồi kết luận sai; hãy so **trạng thái đã commit** và kết quả sau cùng theo cùng chính sách retry/rollback.
+When a batch has 100 partitions and partition 20 fails, sequential and parallel runs may have *started* different subsets of work before halting. Never compare items *attempted* and conclude a bug; compare **committed state** and final outcomes under identical retry/rollback policies.
 
-Nếu có side effect như gửi HTTP request, ghi file hoặc phát sự kiện, một `Future` bị hủy không tự thu hồi side effect đã xảy ra. Cần xác minh trực tiếp hệ thống đích và thiết kế ghi lại an toàn.
+When side effects occur—like HTTP calls, file writes, or event emissions—cancelling a `Future` does not undo side effects already executed. Verify the target system directly and design safe retry/write semantics.
 
-## 10. Khi dữ liệu có thứ tự, thời gian và trạng thái
+## 10. When Data Has Ordering, Time, and State
 
-### Batch có dữ liệu hữu hạn
+### Bounded Batch Data
 
-Có thể so kết quả sau khi mọi chunk đã xử lý và commit. Đối với pipeline xử lý DB, giữ cùng snapshot hoặc cùng `batchId`, đối chiếu các bảng đầu ra theo khóa duy nhất và kiểm tra số lần ghi. Nếu cần báo cáo sắp xếp, chỉ so danh sách đã sắp theo comparator xác định.
+Compare results after all chunks finish and commit. For DB pipelines, use the same snapshot or `batchId`, reconcile output tables by unique key, and inspect write counts. If an ordered report is required, compare sorted lists under a deterministic comparator.
 
-### Streaming theo cửa sổ
+### Windowed Streaming
 
-Khi xử lý dữ liệu theo event time, không thể so cửa sổ đang mở với kết quả batch cuối ngày rồi yêu cầu bằng nhau. Phải định nghĩa:
+When processing by event time, you cannot compare an open window against an end-of-day batch and demand equality. Specify:
 
-- Ranh giới window theo event time, timezone và quy tắc bao gồm mốc đầu/cuối.
-- Watermark, allowed lateness và thời điểm coi một cửa sổ là hoàn tất.
-- Chính sách correction/retraction hoặc upsert khi dữ liệu đến muộn.
-- Cách khử trùng lặp khi cùng `eventId` được gửi lại.
+- Window boundaries by event time, timezone, and start/end inclusion rules.
+- Watermark, allowed lateness, and when a window is deemed finalized.
+- Correction/retraction or upsert policy for late arrivals.
+- Deduplication rules when the same `eventId` is redelivered.
 
-Một cách kiểm chứng là ghi lại tập sự kiện chuẩn của một cửa sổ đã chốt, tính oracle tuần tự, rồi so với trạng thái cuối của streaming sink cho **chính window đó**. Nếu sink phát nhiều phiên bản kết quả theo thời gian, phải so phiên bản đã được cập nhật cuối cùng, không cộng tất cả thông điệp upsert như thể mỗi thông điệp là một giao dịch mới.
+One verification approach records a canonical event set for a closed window, computes the sequential oracle, and compares it against the final streaming sink state for **that exact window**. If the sink emits multiple result revisions over time, compare the latest updated revision rather than summing every upsert message as a brand-new transaction.
 
-### Phân tán nhiều máy
+### Distributed Multi-Machine Execution
 
-Không chỉ so tổng cuối: kiểm tra mỗi khóa nghiệp vụ được giao đúng partition hoặc có cơ chế dedup toàn cục. Một bản ghi được đọc hai lần ở hai partition có thể dẫn tới tổng lớn hơn dù mỗi worker cục bộ đều tính đúng.
+Beyond comparing grand totals, verify that each business key routes to the right partition or undergoes global deduplication. A record read twice across two partitions inflates totals even when each local worker computes accurately.
 
-Hãy kiểm tra theo ba tầng:
+Verify at three levels:
 
-1. **Local:** Mỗi worker/partition tính đúng số lượng, tổng và tập ID.
-2. **Merge:** Combiner toàn cụm cho kết quả đúng bất kể thứ tự hoàn tất của worker.
-3. **Sink:** Không thiếu, không trùng sau retry, failover, rescale hoặc restart.
+1. **Local:** each worker/partition computes accurate counts, sums, and ID sets.
+2. **Merge:** cluster-wide combiners produce accurate totals regardless of worker finish order.
+3. **Sink:** no dropped or duplicated outputs after retries, failovers, rescales, or restarts.
 
-Các kết quả cần đi kèm metadata `runId`, `partitionId`, snapshot/offset và phiên bản quy tắc. Đây là nền tảng để truy vết nguyên nhân khi đầu ra song song lệch oracle tuần tự.
+Attach metadata—`runId`, `partitionId`, snapshot/offset, and rule version—to outputs. This enables root-cause tracing whenever parallel output diverges from the sequential oracle.
 
-## 11. Quy trình điều tra khi hai kết quả khác nhau
+## 11. Investigation Workflow When Two Results Differ
 
-Khi test phát hiện lệch, đừng vội thêm `synchronized` vào mọi chỗ. Hãy xác định mức chênh và công đoạn đầu tiên tạo ra nó:
+When a test catches a mismatch, resist adding `synchronized` everywhere. Pinpoint the discrepancy level and the first stage introducing it:
 
 ```mermaid
 flowchart TD
-    A["Kết quả tuần tự và song song khác nhau"] --> B{"Cùng input/snapshot?"}
-    B -->|Không| C["Chốt input rồi chạy lại"]
-    B -->|Có| D{"Khác tập ID, count hay chỉ sum?"}
-    D -->|Khác ID/count| E["Kiểm tra filter, dedup, join, partition, retry"]
-    D -->|Chỉ sum| F["Kiểm tra combiner, overflow, floating-point, rounding"]
-    E --> G["Đối soát per-key/per-stage"]
+    A["Sequential and parallel results differ"] --> B{"Same input/snapshot?"}
+    B -->|No| C["Freeze input and rerun"]
+    B -->|Yes| D{"IDs/counts differ or only sums?"}
+    D -->|IDs/counts differ| E["Check filter, dedup, join, partition, retry"]
+    D -->|Only sums| F["Check combiner, overflow, floating-point, rounding"]
+    E --> G["Reconcile per-key/per-stage"]
     F --> G
-    G --> H{"Có shared mutable state?"}
-    H -->|Có| I["Loại side effect; dùng kết quả cục bộ và reduce"]
-    H -->|Không| J["Xem thứ tự, khóa, transaction và lỗi từng tác vụ"]
+    G --> H{"Shared mutable state?"}
+    H -->|Yes| I["Remove side effects; use local results and reduce"]
+    H -->|No| J["Inspect ordering, keys, transactions, and task errors"]
 ```
 
-Các dấu hiệu và hướng kiểm tra:
+Symptoms and diagnostic steps:
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common Cause | How to Verify |
 | --- | --- | --- |
-| Kết quả khác nhau giữa các lần chạy cùng input | Race condition, biến mutable chung, thứ tự chọn tùy ý | Bỏ side effect, chạy nhiều seed/partition, kiểm tra `findAny` và dedup |
-| Chỉ lệch vài đơn vị nhỏ ở tổng số thực | Cách nhóm phép cộng `double` khác | So với ngưỡng số học phù hợp; dùng `BigDecimal` nếu cần chính xác |
-| Thiếu item ở cuối batch | Chia chunk sai chỉ số, không xử lý chunk cuối | Kiểm tra item count và tập ID, test kích thước không chia hết |
-| Tổng lớn hơn oracle | Join fan-out, duplicate/retry, merge lặp | So counts theo khóa, lineage và số lần ghi |
-| Tổng nhỏ hơn oracle | Filter sai, exception bị nuốt, unmatched bị bỏ | So tập ID bị loại, lỗi từng chunk và count |
-| Tổng đúng nhưng nhóm sai | Chuẩn hóa khóa sai, join dimension sai | So map từng nhóm và từng ID |
-| Chỉ khác thứ tự danh sách | Không bảo đảm encounter order | Đọc lại hợp đồng: sort theo khóa hay so đa tập |
-| Chỉ lệch khi input thật đang thay đổi | Không cùng snapshot | Chốt version nguồn, window, checkpoint |
-| Chỉ lệch sau restart | Checkpoint/commit sai, sink thiếu idempotency | Đối chiếu trạng thái đã commit theo run/partition |
+| Results vary across runs on identical input | Race conditions, shared mutable state, arbitrary selection | Eliminate side effects, run multiple seeds/partitions, inspect `findAny` and dedup |
+| Only tiny discrepancies in floating-point totals | Different `double` addition grouping | Check against justified tolerance; switch to `BigDecimal` if exactness is needed |
+| Missing items at end of batch | Off-by-one chunk slicing, skipped last chunk | Check item counts and ID sets; test sizes indivisible by chunk size |
+| Total exceeds oracle | Join fan-out, duplicate/retry, double merge | Compare per-key counts, lineage, and write counts |
+| Total is below oracle | Wrong filter, swallowed exceptions, dropped unmatched rows | Check excluded IDs, per-chunk errors, and counts |
+| Total matches yet groups are wrong | Faulty key normalization, wrong dimension join | Compare per-group maps and individual IDs |
+| Only list ordering differs | Encounter order not guaranteed | Re-read contract: sort by key or compare multisets |
+| Differs only while real input is changing | Different snapshots | Freeze source version, window, checkpoint |
+| Differs only after restart | Faulty checkpoint/commit, sink lacks idempotency | Reconcile committed state per run/partition |
 
-Nếu có một seed gây sai, lưu seed, input tối thiểu, số worker, kích thước chunk và log ID liên quan để tái hiện. Khi có thể, thu nhỏ tập gây lỗi xuống vài bản ghi để thấy trực tiếp phép biến đổi hoặc interleaving sai.
+If a specific seed fails, record the seed, minimal input, worker count, chunk size, and relevant log IDs to reproduce it. Whenever possible, shrink the failing set to a few records to inspect the buggy transformation or interleaving directly.
 
-## 12. Đối soát bằng SQL khi kết quả được ghi vào DB
+## 12. SQL Reconciliation When Results Are Written to a Database
 
-Nếu cả hai phiên bản ghi vào hai bảng kết quả có cùng schema, hãy đối chiếu trên **cùng một snapshot và khóa nghiệp vụ**, ví dụ `seq_results` và `parallel_results` đều có `region`, `order_count`, `revenue_vnd`.
+If both versions write to output tables with identical schemas, reconcile over **the same snapshot and business keys**—for instance, `seq_results` and `parallel_results` both holding `region`, `order_count`, and `revenue_vnd`.
 
-### 12.1. Phát hiện nhóm thiếu hoặc sai giá trị
+### 12.1. Detecting Missing Groups or Mismatched Values
 
 ```sql
 SELECT
@@ -611,9 +611,9 @@ WHERE s.region IS NULL
    OR s.revenue_vnd IS DISTINCT FROM p.revenue_vnd;
 ```
 
-Đây là cú pháp phù hợp với PostgreSQL, giả định `region` không `NULL` và duy nhất trong mỗi bảng. `IS DISTINCT FROM` giúp so cả trường hợp một phía có `NULL`. Nếu truy vấn trả 0 dòng, hai bảng khớp **theo các cột đã chọn**; vẫn cần đối chiếu ràng buộc duy nhất, tổng hàng và metadata.
+This syntax suits PostgreSQL and assumes `region` is non-`NULL` and unique in each table. `IS DISTINCT FROM` safely compares cases where one side is `NULL`. Zero returned rows confirm the two tables match **on the selected columns**; uniqueness constraints, row totals, and metadata still need verification.
 
-### 12.2. So đa tập bản ghi bằng `EXCEPT ALL` hai chiều
+### 12.2. Comparing Record Multisets with Bidirectional `EXCEPT ALL`
 
 ```sql
 SELECT order_id, amount_vnd FROM seq_detail
@@ -625,9 +625,9 @@ EXCEPT ALL
 SELECT order_id, amount_vnd FROM seq_detail;
 ```
 
-`EXCEPT ALL` giữ số lần xuất hiện khác nhau của mỗi dòng, giúp phát hiện ghi trùng mà `EXCEPT` thông thường có thể che. Hai chiều là cần thiết vì một chiều chỉ phát hiện những dòng dư từ một phía. Trong hệ thống có bản ghi được phép trùng theo hợp đồng, đây là lựa chọn chính xác hơn việc chuyển hai danh sách thành `Set`.
+`EXCEPT ALL` preserves duplicate row multiplicities, exposing double writes that plain `EXCEPT` would hide. Both directions are required because one direction only catches extra rows from one side. When duplicate records are allowed by contract, this is far more accurate than turning lists into `Set`s.
 
-### 12.3. Kiểm tra tổng quan
+### 12.3. Overview Check
 
 ```sql
 SELECT COUNT(*) AS group_count,
@@ -636,40 +636,40 @@ SELECT COUNT(*) AS group_count,
 FROM parallel_results;
 ```
 
-Với dữ liệu mẫu, kỳ vọng `group_count = 3`, `transaction_count = 6` và `revenue = 840000`. So tổng chỉ là **một lớp kiểm chứng**; truy vấn per-key ở trên mới tìm được lỗi bù trừ giữa nhóm.
+For the sample dataset, expect `group_count = 3`, `transaction_count = 6`, and `revenue = 840000`. Checking totals is only **one verification layer**; the per-key query above catches cross-group offsetting errors.
 
-## 13. Tách kiểm thử tính đúng khỏi đo hiệu năng
+## 13. Separating Correctness Testing from Performance Measurement
 
-Một pipeline song song có thể đúng nhưng chậm hơn tuần tự vì:
+A parallel pipeline can be right yet slower than sequential because:
 
-- Tập dữ liệu quá nhỏ, chi phí chia task và gộp kết quả lớn hơn chi phí xử lý.
-- Nhiều worker tranh chấp cache, khóa, CPU hoặc connection pool.
-- Công việc chủ yếu chờ DB/API, trong khi downstream đã có concurrency/rate limit.
-- Số nhóm lớn, dữ liệu lệch khóa (skew) hoặc phải shuffle nhiều giữa các partition.
-- Bộ nhớ trung gian, garbage collector và thread scheduling tạo overhead.
+- Datasets are too small, so task splitting and merging overhead exceeds processing cost.
+- Workers contend on caches, locks, CPU, or connection pools.
+- Work is I/O-bound against DBs/APIs where downstream already imposes concurrency/rate limits.
+- High group counts, skewed keys, or heavy cross-partition shuffling occur.
+- Intermediate allocations, garbage collection, and thread scheduling add overhead.
 
-**Không viết unit test kiểu `parallelTime < sequentialTime`**: phép đo ngắn dễ nhiễu và phụ thuộc máy chạy. Trước hết kiểm tra tính đúng bằng các bất biến; sau đó đo riêng với dữ liệu đủ lớn, warm-up, điều kiện tài nguyên ổn định và benchmark phù hợp (ví dụ JMH cho Java). Khi dùng DB/API, đo cả throughput, latency p95/p99, lỗi, hàng đợi và mức sử dụng tài nguyên.
+**Never write unit tests asserting `parallelTime < sequentialTime`**: short measurements are noisy and hardware-dependent. Prove correctness first using invariants; then benchmark separately using large representative data, warm-ups, stable resource conditions, and proper tooling (such as JMH for Java). For DB/API workloads, measure throughput, p95/p99 latency, error rates, queue depths, and resource utilization.
 
-Đặc biệt, `parallelStream()` dùng cơ chế thực thi song song của JVM (thông thường dựa trên `ForkJoinPool.commonPool`). Không nên mặc nhiên dùng nó để gọi hàng nghìn HTTP request blocking hoặc JDBC query mà thiếu giới hạn truy cập. Số luồng đồng thời và tải downstream là hai vấn đề khác nhau; dùng thread pool riêng, semaphore, rate limiter và backpressure khi cần.
+Notably, `parallelStream()` relies on JVM parallel execution (typically backed by `ForkJoinPool.commonPool`). Never default to it for thousands of blocking HTTP requests or JDBC queries without concurrency bounds. Concurrency thread count and downstream load are separate concerns; use dedicated thread pools, semaphores, rate limiters, and backpressure where needed.
 
-## 14. Bài tập tự thực hành
+## 14. Practice Exercises
 
-**Bài 1 — Phát hiện lỗi `HashMap` dùng chung.** Chạy một phép tính tổng trên vài trăm nghìn bản ghi bằng `parallelStream().forEach` cập nhật `HashMap` không đồng bộ, rồi so với oracle. Thay bằng `groupingBy` với collector phù hợp và kiểm chứng theo từng nhóm. Không dựa vào việc lần chạy sai có luôn tái hiện được.
+**Exercise 1 — Catching shared `HashMap` bugs.** Run a summation over a few hundred thousand records using `parallelStream().forEach` updating an unsynchronized `HashMap`, then compare against the oracle. Replace it with `groupingBy` and a proper collector, verifying per-group accuracy. Do not rely on the buggy run failing consistently every time.
 
-**Bài 2 — Phép gộp sai.** Thử một phép `reduce` dùng phép trừ rồi thay đổi số partition/đầu vào. Giải thích vì sao phép trừ không có tính kết hợp. Chuyển sang một phép gộp có identity và associativity đúng.
+**Exercise 2 — Faulty combiner.** Try a `reduce` using subtraction while changing partition counts/inputs. Explain why subtraction is non-associative. Switch to a combiner with valid identity and associativity.
 
-**Bài 3 — Dữ liệu dấu phẩy động.** Tạo tập gồm các số `1.0e16`, `-1.0e16`, `1.0`, so sánh các cách nhóm phép cộng và kết quả parallel. Viết bộ kiểm thử với sai số tuyệt đối/tương đối được xác nhận; nêu lý do không dùng `double` cho tổng tiền.
+**Exercise 3 — Floating-point data.** Create a dataset containing `1.0e16`, `-1.0e16`, and `1.0`; compare different addition groupings and parallel outcomes. Write tests with justified absolute/relative tolerances; explain why `double` should not be used for monetary sums.
 
-**Bài 4 — Dedup song song.** Sinh một danh sách sự kiện có nhiều `orderId` và `versionNo`, thậm chí có phiên bản bằng nhau. Định nghĩa tie-breaker; xác nhận chạy tuần tự, song song và đảo thứ tự input đều giữ cùng bản ghi thắng. Ghi lại các bản bị thay thế.
+**Exercise 4 — Parallel deduplication.** Generate an event list with multiple `orderId`s and `versionNo`s, including equal-version ties. Define a tie-breaker; confirm sequential, parallel, and reversed input runs keep the exact same winning record. Log superseded records.
 
-**Bài 5 — Join và aggregation.** Cho một bảng khách hàng bị trùng khóa và một đơn không ghép được. So tuần tự với song song theo từng `orderId`, số matched/unmatched và tổng theo vùng. Chứng minh vì sao chỉ so tổng sau join không đủ.
+**Exercise 5 — Joins and aggregation.** Use a customer table with duplicate keys and an unmatched order. Compare sequential vs. parallel per `orderId`, matched/unmatched counts, and regional sums. Prove why comparing post-join totals alone is inadequate.
 
-**Bài 6 — Batch restart.** Chia dữ liệu thành bốn chunk; giả lập lỗi sau hai chunk đã commit. Cho chạy lại bằng chính sách idempotent, rồi so tập khóa và tổng tiền ở sink với oracle tính trên snapshot gốc. Kiểm tra cả khi một chunk được gửi lại hai lần.
+**Exercise 6 — Batch restart.** Split data into four chunks; simulate a failure after two chunks commit. Re-run with an idempotent policy, then compare sink key sets and monetary sums against the oracle computed on the original snapshot. Also test replaying one chunk twice.
 
-**Bài 7 — Streaming window.** Từ một danh sách event có timestamp và ID, tạo tổng theo cửa sổ 5 phút theo event time. Cho event đến trễ và bị replay, xác định watermark và chính sách update; so trạng thái cuối từng cửa sổ với oracle tuần tự khi cửa sổ đã chốt.
+**Exercise 7 — Streaming windows.** From a list of events with timestamps and IDs, compute 5-minute event-time window sums. Include late and replayed events, define watermarks and update policies, and compare finalized window states against a sequential oracle.
 
-## Ghi nhớ
+## Takeaway
 
-Đối chiếu kết quả tuần tự và song song là một phép **kiểm thử tính đúng**, không phải phép đo tốc độ. Hãy chốt cùng nguồn dữ liệu, viết oracle đơn giản và đáp án tính tay, rồi so theo **khóa, số lượng, giá trị và các bất biến của từng công đoạn**. Khi kết quả không phụ thuộc thứ tự, kiểm thử bằng hoán vị và chia–gộp; khi nghiệp vụ đòi thứ tự hoặc chọn bản ghi thắng, phải định nghĩa tiêu chí xác định.
+Comparing sequential and parallel results is a **correctness test**, not a speed benchmark. Lock down the same input source, build a simple oracle alongside hand-calculated answers, and compare **keys, counts, values, and per-stage invariants**. When outcomes are order-independent, test with permutations and split–merge; when business demands ordering or winner selection, define deterministic criteria.
 
-Trong **DATA_PROCESSING**, các nguyên tắc này áp dụng từ Java Collections/Stream API tới `ExecutorService`, pipeline batch, streaming và hệ thống phân tán. Tránh shared mutable state, dùng phép gộp kết hợp, kiểm soát overflow/rounding và kiểm tra trạng thái đã commit sau lỗi hoặc retry. Chỉ khi các phép đối chiếu và quality gate đạt yêu cầu mới nên tin kết quả tổng hợp song song.
+In **DATA_PROCESSING**, these principles apply from Java Collections/Stream API through `ExecutorService`, batch pipelines, streaming, and distributed systems. Avoid shared mutable state, use associative combiners, guard against overflow/rounding, and verify committed state after failures or retries. Only when all reconciliation checks and quality gates pass should parallel aggregations be trusted.

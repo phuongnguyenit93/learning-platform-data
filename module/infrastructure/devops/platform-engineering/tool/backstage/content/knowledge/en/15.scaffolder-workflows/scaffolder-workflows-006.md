@@ -1,24 +1,24 @@
-# Truyền secrets hoặc thông tin xác thực với quyền giới hạn
+# Passing Secrets or Credentials with Least-Privilege Scope
 
-## 1. Vì sao Scaffolder cần quản lý secrets?
+## 1. Why Does Scaffolder Need to Manage Secrets?
 
-Software Templates thường thực hiện các thao tác vượt quá việc tạo file: đọc repository private, publish source code, tạo pull request, đẩy package, gọi cloud API hoặc kích hoạt deployment. Những thao tác này cần thông tin xác thực như OAuth access token, API token, password hoặc credential của service account.
+Software Templates often perform actions beyond generating files: reading private repositories, publishing source code, creating pull requests, pushing packages, calling cloud APIs, or triggering deployments. These operations require credentials such as OAuth access tokens, API tokens, passwords, or service account credentials.
 
-Trong module **DEVOPS_BACKSTAGE**, Software Templates giúp developer tự tạo service, website, thư viện và quy trình DevOps theo chuẩn tổ chức. Template có thể cần quyền của người đang chạy để publish repository của họ, hoặc dùng credential backend để thực hiện tác vụ nền thuộc trách nhiệm của platform. Nếu truyền credential sai cách, token có thể xuất hiện trong form review, task log, file được commit hoặc metadata Catalog.
+In the **DEVOPS_BACKSTAGE** module, Software Templates enable developers to self-service create services, websites, libraries, and DevOps workflows following organizational standards. A template may need the running user's permissions to publish their repository, or use backend credentials to perform background platform tasks. If credentials are passed improperly, tokens can leak into the review form, task logs, committed files, or Catalog metadata.
 
-Backstage Scaffolder cung cấp **secrets context** để chuyển các giá trị nhạy cảm tới action cần chúng. Với SCM, `RepoUrlPicker` có thể xin OAuth credential từ người dùng qua `ScmAuthApi` và đặt token vào `secrets` context. Với API token khác, có thể dùng field `Secret` hoặc cung cấp secret khi tạo task qua API. Mục tiêu là giữ credential trong đúng luồng cần thiết và giới hạn quyền theo nguyên tắc least privilege.
+Backstage Scaffolder provides a **secrets context** to deliver sensitive values to actions that require them. For SCM, `RepoUrlPicker` can request OAuth credentials from the user via `ScmAuthApi` and place the token into the `secrets` context. For other API tokens, you can use the `Secret` field or supply secrets when creating tasks via API. The goal is to keep credentials scoped strictly to the necessary flow and enforce the principle of least privilege.
 
-## 2. Phân biệt ba nguồn credential
+## 2. Distinguishing Three Credential Sources
 
-Trước khi viết template, hãy xác định token thuộc về ai và ai chịu trách nhiệm quản lý nó.
+Before writing a template, determine who owns the token and who is responsible for managing it.
 
-| Loại credential | Danh tính tại hệ thống đích | Nguồn cấp | Trường hợp phù hợp |
+| Credential Type | Identity at Target System | Issuing Source | Appropriate Use Case |
 | --- | --- | --- | --- |
-| **User delegated credential** | Người dùng đang chạy template | OAuth/SCM auth flow qua `ScmAuthApi` | Publish repository hoặc thao tác phải tuân theo quyền riêng của user |
-| **Backend integration credential** | Backstage backend/service account/app | `integrations.*` trong `app-config.yaml`, secret manager hoặc workload identity | Catalog ingestion, job nền và tác vụ thuộc trách nhiệm của portal |
-| **Secret do người dùng cung cấp** | Tùy token mà người dùng nhập | `ui:field: Secret` hoặc task API `secrets` | Credential cho một hệ thống ngoài chưa có delegated auth integration |
+| **User delegated credential** | User running the template | OAuth/SCM auth flow via `ScmAuthApi` | Publishing repositories or operations bound to the user's personal permissions |
+| **Backend integration credential** | Backstage backend/service account/app | `integrations.*` in `app-config.yaml`, secret manager, or workload identity | Catalog ingestion, background jobs, and portal-owned tasks |
+| **User-provided secret** | Depends on the token entered by the user | `ui:field: Secret` or task API `secrets` | Credentials for an external system lacking a delegated auth integration |
 
-Ví dụ backend integration credential cho GitHub:
+Example backend integration credential for GitHub:
 
 ```yaml
 integrations:
@@ -27,44 +27,44 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-`GITHUB_TOKEN` phải được inject từ secret manager hoặc môi trường backend. Token này thuộc workload Backstage; nó không tự xuất hiện trong `${{ secrets.* }}` và không đại diện cho người dùng đang chạy template.
+`GITHUB_TOKEN` must be injected from a secret manager or backend environment. This token belongs to the Backstage workload; it does not automatically appear in `${{ secrets.* }}` and does not represent the user running the template.
 
-Ba loại này không thay thế nhau:
+These three types are not interchangeable:
 
-- User token thể hiện quyền của người chạy template ở Git provider.
-- Backend integration credential thể hiện quyền của workload Backstage, không phải quyền cá nhân của user.
-- Secret nhập thủ công là dữ liệu nhạy cảm do người dùng cung cấp; template phải xác định rõ action nào sử dụng và quyền nào cần có.
+- A user token represents the template runner's permissions at the Git provider.
+- A backend integration credential represents the Backstage workload's permissions, not an individual user's permissions.
+- A manually entered secret is sensitive user-supplied data; the template must explicitly define which action consumes it and what permissions are required.
 
-Không dùng backend token quản trị chung để thay cho quyền cá nhân khi nghiệp vụ yêu cầu external service phải xác minh chính người dùng. Ngược lại, không bắt mọi người dùng nhập một token thủ công nếu Backstage có thể dùng delegated auth hoặc workload identity phù hợp.
+Do not use a shared administrative backend token in place of personal permissions when business rules require the external service to verify the individual user. Conversely, do not force every user to manually paste a token when Backstage can use delegated auth or workload identity appropriately.
 
-## 3. Bốn lớp kiểm soát khi truyền credential
+## 3. Four Control Layers When Passing Credentials
 
-Một template an toàn cần kiểm soát đồng thời bốn lớp:
+A secure template requires controlling four layers simultaneously:
 
-1. **Nguồn cấp credential:** ai cấp token, token đại diện user hay service, scope và thời hạn ra sao.
-2. **Phạm vi template:** host, organization, project, repository và action nào được phép dùng token.
-3. **Permission trong Backstage:** ai được xem template, đọc parameter/step, tạo task và thực thi action.
-4. **Xử lý secret trong task:** token chỉ được truyền tới action cần nó, không bị ghi vào log, file output, Catalog metadata hoặc kết quả hiển thị.
+1. **Credential source:** who issues the token, whether it represents a user or a service, and its scopes and lifetime.
+2. **Template scope:** which hosts, organizations, projects, repositories, and actions are permitted to use the token.
+3. **Permissions in Backstage:** who can view the template, read parameters/steps, create tasks, and execute actions.
+4. **Secret handling within the task:** the token is passed only to the action needing it and is never written into logs, output files, Catalog metadata, or displayed results.
 
 ```mermaid
 flowchart TD
-    U[Người dùng đã đăng nhập] --> P[RepoUrlPicker / Secret field]
-    P -->|OAuth token hoặc secret| S[Scaffolder secrets context]
-    S -->|Chỉ truyền vào input cần thiết| A[Action handler]
-    A -->|Credential có scope giới hạn| EXT[SCM / Cloud / API đích]
+    U[Signed-in user] --> P[RepoUrlPicker / Secret field]
+    P -->|OAuth token or secret| S[Scaffolder secrets context]
+    S -->|Passed only to required input| A[Action handler]
+    A -->|Scoped credential| EXT[Target SCM / Cloud / API]
     U --> PERM[Backstage Permission Framework]
-    PERM -->|Cho phép hoặc từ chối| TASK[Task / Step / Action]
+    PERM -->|Allow or deny| TASK[Task / Step / Action]
     TASK --> A
-    A -->|Không ghi token vào output/log/file| R[Kết quả không chứa secret]
+    A -->|Never write token to output/log/file| R[Result without secrets]
 ```
 
-Permission ở Backstage và scope ở hệ thống đích là hai lớp độc lập. Một user có quyền chạy template vẫn có thể bị GitHub từ chối nếu token thiếu scope; một token GitHub có quyền ghi cũng không có nghĩa user được phép chạy template trong Backstage.
+Permissions in Backstage and scopes on the target system are two independent layers. A user permitted to run a template can still be rejected by GitHub if the token lacks scopes; likewise, a GitHub token with write access does not mean the user is allowed to run the template in Backstage.
 
-## 4. Dùng `RepoUrlPicker` để xin OAuth token của người dùng
+## 4. Using `RepoUrlPicker` to Request User OAuth Tokens
 
-`RepoUrlPicker` có thể yêu cầu người dùng xác thực với SCM provider đã chọn. Cấu hình `requestUserCredentials` xác định key lưu token trong template secrets context và các scope bổ sung cần xin.
+`RepoUrlPicker` can prompt users to authenticate with the selected SCM provider. The `requestUserCredentials` configuration defines the key storing the token in the template `secrets` context and any additional scopes to request.
 
-Ví dụ GitHub:
+GitHub example:
 
 ```yaml
 parameters:
@@ -88,19 +88,19 @@ parameters:
                 - workflow:write
 ```
 
-Khi người dùng chọn repository, picker sử dụng `ScmAuthApi` để xin credential từ provider. Token được lưu dưới key `USER_OAUTH_TOKEN` trong secrets context và có thể tham chiếu trong template bằng `${{ secrets.USER_OAUTH_TOKEN }}`.
+When the user chooses a repository, the picker uses `ScmAuthApi` to request credentials from the provider. The token is stored under `USER_OAUTH_TOKEN` in the `secrets` context and can be referenced in the template via `${{ secrets.USER_OAUTH_TOKEN }}`.
 
-`allowedHosts` và `allowedOrganizations` giới hạn lựa chọn trong picker. Có thể dùng thêm `allowedProjects`, `allowedOwners` và `allowedRepos` nếu provider hỗ trợ. Đây là giới hạn giao diện lựa chọn; backend permission và quyền thực tế của token vẫn phải được kiểm tra riêng.
+`allowedHosts` and `allowedOrganizations` restrict choices in the picker. You can also use `allowedProjects`, `allowedOwners`, and `allowedRepos` when supported by the provider. These are UI selection constraints; backend permissions and the token's actual privileges must still be validated separately.
 
-### Lưu ý về scope mặc định của RepoUrlPicker
+### Note on Default Scopes of RepoUrlPicker
 
-Trong implementation `RepoUrlPicker` hiện tại, khi `requestUserCredentials` được bật, picker gọi `ScmAuthApi.getCredentials` với `repoWrite: true` và các `additionalScopes` đã khai báo. Vì vậy, việc dùng picker cho publish flow có thể yêu cầu quyền ghi repository ngay cả khi template chỉ khai báo một vài field bổ sung. Hãy kiểm tra phiên bản Backstage đang pin và không dùng luồng này như một cách xin token read-only nếu yêu cầu bảo mật cần scope hẹp hơn.
+In the current `RepoUrlPicker` implementation, when `requestUserCredentials` is enabled, the picker calls `ScmAuthApi.getCredentials` with `repoWrite: true` plus any declared `additionalScopes`. Consequently, using the picker for a publish flow may request repository write permissions even if the template only declares a few extra fields. Check your pinned Backstage version and do not treat this flow as a way to obtain a read-only token if security requirements demand narrower scopes.
 
-`additionalScopes` hỗ trợ provider như `github`, `gitlab`, `bitbucket`, `azure` và `gerrit` theo tích hợp tương ứng. Chỉ thêm scope thực sự cần; ví dụ quyền workflow chỉ nên xin nếu template tạo hoặc cập nhật workflow CI.
+`additionalScopes` supports providers such as `github`, `gitlab`, `bitbucket`, `azure`, and `gerrit` according to their integrations. Add only genuinely needed scopes; for instance, `workflow` permissions should only be requested if the template creates or modifies CI workflows.
 
-## 5. Truyền token vào đúng action
+## 5. Passing the Token into the Right Action
 
-Sau khi picker lưu token vào secrets context, truyền token vào input của action cần nó. Ví dụ `publish:github`:
+After the picker stores the token in the `secrets` context, pass it to the input of the action that needs it. Example with `publish:github`:
 
 ```yaml
 steps:
@@ -114,9 +114,9 @@ steps:
       defaultBranch: main
 ```
 
-Token chỉ được truyền vào action publish. Không đưa token vào `fetch:template.values`, vì các giá trị đó có thể được dùng để render file trong workspace. Không đưa token vào `spec.output`, `metadata.annotations`, `catalog-info.yaml`, link hoặc description.
+The token is passed only to the publish action. Do not put the token into `fetch:template.values`, because those values can be rendered into workspace files. Do not put the token into `spec.output`, `metadata.annotations`, `catalog-info.yaml`, links, or descriptions.
 
-Một workflow hoàn chỉnh có thể dùng token ở step publish, còn step đăng ký Catalog chỉ dùng URL output:
+A complete workflow can use the token in the publish step while the Catalog registration step uses only the output URL:
 
 ```yaml
 steps:
@@ -135,56 +135,56 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ```
 
-`catalog:register` không cần nhận lại token chỉ vì step trước đã dùng nó. Hãy chỉ truyền credential cho action có hợp đồng input yêu cầu.
+`catalog:register` does not need to receive the token again merely because the previous step used it. Pass credentials only to actions whose input contract requires them.
 
-## 6. `ScmAuthApi` và điều kiện để user credential hoạt động
+## 6. `ScmAuthApi` and Prerequisites for User Credentials
 
-`ScmAuthApi` là API chung để frontend xin credential cho SCM resource thay vì gọi trực tiếp từng provider auth API. Nó được dùng bởi `RepoUrlPicker`, Catalog Import và những luồng SCM khác.
+`ScmAuthApi` is the unified API used by the frontend to request credentials for SCM resources instead of calling provider-specific auth APIs directly. It is used by `RepoUrlPicker`, Catalog Import, and other SCM flows.
 
-Để `requestUserCredentials` hoạt động, cần:
+For `requestUserCredentials` to work, you must:
 
-- Cấu hình auth provider cho SCM tương ứng, ví dụ GitHub OAuth.
-- Đăng ký `ScmAuthApi` cùng SCM integration trong frontend.
-- Cho phép callback/redirect URI của auth provider trỏ đúng Backstage instance.
-- Đảm bảo người dùng đã đăng nhập và có thể cấp quyền OAuth cho host được chọn.
-- Dùng provider key đúng với `additionalScopes` và host trong `integrations`.
+- Configure the auth provider for the corresponding SCM, such as GitHub OAuth.
+- Register `ScmAuthApi` alongside SCM integrations in the frontend.
+- Allow the auth provider's callback/redirect URI to point to the right Backstage instance.
+- Ensure the user is signed in and can grant OAuth permissions for the selected host.
+- Use the provider key matching `additionalScopes` and the host in `integrations`.
 
-Với **New Frontend System**, default `ScmAuthApi` hỗ trợ GitHub, GitLab, Azure DevOps, Bitbucket Server và Bitbucket Cloud được đăng ký tự động. Với frontend classic, ứng dụng thường cần đăng ký factory trong `packages/app/src/apis.ts`, ví dụ:
+With the **New Frontend System**, the default `ScmAuthApi` supporting GitHub, GitLab, Azure DevOps, Bitbucket Server, and Bitbucket Cloud is registered automatically. With the classic frontend, applications typically register the factory in `packages/app/src/apis.ts`, for example:
 
 ```ts
 import { ScmAuth } from '@backstage/integration-react';
 
 export const apis = [
   ScmAuth.createDefaultApiFactory(),
-  // Các API factory khác của ứng dụng
+  // Other application API factories
 ];
 ```
 
-Đây là đoạn trích cho classic frontend; không đăng ký factory trùng nếu new frontend system đã cung cấp mặc định. Nếu tổ chức chỉ hỗ trợ một tập provider, có thể cấu hình custom `ScmAuthApi` chỉ gồm provider được cho phép.
+This snippet applies to the classic frontend; do not register a duplicate factory if the New Frontend System already provides the default. If an organization only supports a subset of providers, a custom `ScmAuthApi` can be configured with only the allowed providers.
 
-## 7. Giới hạn quyền bằng `scaffolder.requireScmUserCredentials`
+## 7. Restricting Privileges with `scaffolder.requireScmUserCredentials`
 
-Theo mặc định, một số built-in SCM actions có thể sử dụng backend integration credential nếu template không truyền user token. Nếu tổ chức muốn các thao tác SCM được thực hiện bằng quyền của chính người chạy template, có thể bật:
+By default, several built-in SCM actions can fall back to backend integration credentials if a template does not pass a user token. If an organization wants SCM operations to execute under the template runner's own permissions, it can enable:
 
 ```yaml
 scaffolder:
   requireScmUserCredentials: true
 ```
 
-Khi bật, các built-in mutation actions được hỗ trợ của GitHub, GitLab, Bitbucket Cloud, Bitbucket Server và Azure DevOps từ chối request không có user-provided token. Các action đọc `fetch:plain`, `fetch:plain:file`, `fetch:template` và `fetch:template:file` cũng áp dụng yêu cầu này cho GitHub và GitLab.
+When enabled, supported built-in mutation actions for GitHub, GitLab, Bitbucket Cloud, Bitbucket Server, and Azure DevOps reject requests lacking a user-provided token. The read actions `fetch:plain`, `fetch:plain:file`, `fetch:template`, and `fetch:template:file` also enforce this requirement for GitHub and GitLab.
 
-Có một số giới hạn cần nhớ:
+Several limitations must be remembered:
 
-- Custom actions không tự động bị ràng buộc bởi cờ này; action tự viết phải tự thiết kế credential và authorization.
-- SCM readers không nhận user token input không bị cờ này điều khiển.
-- Cờ này không thay thế Backstage Permission Framework; nó chỉ thay đổi yêu cầu credential của các action được hỗ trợ.
-- Với GitLab `publish:gitlab`, inputs `setUserAsOwner` và `ownerUsername` không dùng được cùng cờ này vì chúng cần privileged credential từ GitLab integration.
+- Custom actions are not automatically bound by this flag; custom-written actions must implement their own credential and authorization policies.
+- SCM readers that do not accept a user token input are not controlled by this flag.
+- This flag does not replace the Backstage Permission Framework; it only alters credential requirements for supported actions.
+- For GitLab `publish:gitlab`, the `setUserAsOwner` and `ownerUsername` inputs cannot be used with this flag because they require privileged credentials from the GitLab integration.
 
-Đây là một kiểm soát hữu ích để tránh template vô tình publish bằng credential service account có quyền rộng. Trước khi bật trên production, hãy kiểm tra tất cả template hiện có để bổ sung `requestUserCredentials` và token input ở các action cần thiết.
+This is a helpful safeguard against templates accidentally publishing using a broad-privilege service account credential. Before enabling it in production, audit all existing templates to add `requestUserCredentials` and `token` inputs to required actions.
 
-## 8. Giới hạn repository bằng RepoUrlPicker
+## 8. Restricting Repositories with RepoUrlPicker
 
-Ngoài việc xin credential, picker còn giúp giới hạn phạm vi repository mà người dùng có thể chọn:
+Beyond requesting credentials, the picker helps constrain the repository scope users can select:
 
 ```yaml
 repoUrl:
@@ -205,18 +205,18 @@ repoUrl:
       secretsKey: USER_OAUTH_TOKEN
 ```
 
-Các danh sách allowlist ở picker giúp form chỉ đưa ra các lựa chọn đã định trước. Tuy nhiên, đây không phải security boundary duy nhất: template có thể được gọi qua API, descriptor có thể bị chỉnh sửa hoặc custom action có thể xử lý input theo cách riêng. Backend action vẫn cần validate host, owner, project và quyền của credential trước khi thực hiện.
+Picker allowlists ensure the form presents only predefined choices. However, this is not the sole security boundary: templates can be invoked via API, descriptors can be edited, or custom actions can process inputs independently. Backend actions must still validate the host, owner, project, and credential permissions before execution.
 
-Đối với nhiều SCM provider, `allowedHosts` phải khớp host có trong `integrations` của `app-config.yaml`. Không cho phép `*` hoặc mọi host nếu template chỉ cần một organization cụ thể.
+For many SCM providers, `allowedHosts` must match a host configured in `integrations` in `app-config.yaml`. Do not allow `*` or arbitrary hosts if a template only targets a specific organization.
 
-## 9. Thu thập API token thủ công bằng `ui:field: Secret`
+## 9. Collecting Manual API Tokens with `ui:field: Secret`
 
-Một số hệ thống ngoài chưa có `ScmAuthApi` hoặc OAuth provider tích hợp. Trong trường hợp đó, template có thể yêu cầu người dùng nhập token bằng field extension `Secret`:
+Some external systems lack a built-in `ScmAuthApi` or OAuth provider. In such cases, a template can ask the user to enter a token using the `Secret` field extension:
 
 ```yaml
 parameters:
-  - title: Kết nối Registry
-    description: Nhập token có quyền publish package vào registry thử nghiệm
+  - title: Registry Connection
+    description: Enter a token with permission to publish packages to the test registry
     required:
       - registryToken
     properties:
@@ -224,7 +224,7 @@ parameters:
         title: Registry token
         type: string
         ui:field: Secret
-        ui:help: Token chỉ được dùng cho bước publish package
+        ui:help: Token is only used for the package publish step
 
 steps:
   - id: publishPackage
@@ -235,13 +235,13 @@ steps:
       packageName: ${{ parameters.packageName }}
 ```
 
-Mặc dù field được khai báo bên trong `spec.parameters`, giá trị của `ui:field: Secret` được truy cập qua `${{ secrets.registryToken }}`, không phải `${{ parameters.registryToken }}`. Built-in Secret field được thiết kế để bảo vệ giá trị nhạy cảm và không cung cấp giá trị đó qua các REST endpoint thông thường như parameter thường.
+Although the field is declared inside `spec.parameters`, the value of `ui:field: Secret` is accessed via `${{ secrets.registryToken }}`, not `${{ parameters.registryToken }}`. The built-in `Secret` field is designed to protect sensitive values and does not expose them through standard REST endpoints like regular parameters.
 
-Không thay `ui:field: Secret` bằng một text/password input thông thường rồi cho rằng trình duyệt tự bảo vệ được token. Field Secret phải được xử lý qua secrets context và action input cần thiết.
+Do not replace `ui:field: Secret` with a standard text/password input and assume the browser alone protects the token. `Secret` fields must be handled via the `secrets` context and the required action input.
 
-## 10. Khai báo schema cho secrets khi tạo task qua API
+## 10. Declaring a Schema for Secrets When Creating Tasks via API
 
-Template có thể được chạy từ frontend hoặc được gọi bằng API. Nếu task được tạo theo cách lập trình, cần xác thực rằng các secret bắt buộc đã được cung cấp. Có thể khai báo `spec.secrets.schema`:
+Templates can be executed from the frontend or invoked via API. When tasks are created programmatically, you must validate that required secrets have been provided. You can declare `spec.secrets.schema`:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -259,7 +259,7 @@ spec:
       properties:
         NPM_TOKEN:
           type: string
-          description: Token có quyền publish package vào registry
+          description: Token with permission to publish packages to the registry
   parameters:
     - title: Package
       required:
@@ -276,13 +276,13 @@ spec:
         token: ${{ secrets.NPM_TOKEN }}
 ```
 
-`spec.secrets.schema` mô tả cấu trúc và field bắt buộc của secrets được truyền khi tạo task qua API. Nếu thiếu secret bắt buộc, API trả lỗi validation (ví dụ HTTP 400) trước khi task thực thi.
+`spec.secrets.schema` describes the structure and required fields of secrets passed when creating a task via API. If a required secret is missing, the API returns a validation error (such as HTTP 400) before the task executes.
 
-`secrets.schema` khác `ui:field: Secret`: Secret field thu thập giá trị qua form; `secrets.schema` kiểm tra secrets được gửi cùng task creation request. Một template có thể cần cả hai cách tùy nguồn tạo task, nhưng không nên tạo hai kênh nhập cùng một credential nếu không có lý do rõ.
+`secrets.schema` differs from `ui:field: Secret`: the `Secret` field collects values through the form; `secrets.schema` validates secrets submitted alongside a task creation request. A template may need both approaches depending on task creation sources, but avoid creating two input channels for the same credential without a clear reason.
 
-## 11. Viết custom action nhận secret an toàn
+## 11. Writing Custom Actions That Handle Secrets Safely
 
-Custom action có thể nhận token qua input, nhưng phải coi nó là dữ liệu nhạy cảm trong toàn bộ handler. Ví dụ logic minh họa:
+Custom actions can accept tokens via inputs, but must treat them as sensitive data throughout the handler. Illustrative logic example:
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -290,7 +290,7 @@ import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 export const createRegistryPublishAction = () =>
   createTemplateAction({
     id: 'acme:registry:publish',
-    description: 'Publish package tới registry nội bộ',
+    description: 'Publish package to internal registry',
     schema: {
       input: {
         packageName: z => z.string().min(1),
@@ -313,33 +313,33 @@ export const createRegistryPublishAction = () =>
   });
 ```
 
-Ví dụ này minh họa cách nhận token và dùng nó để gọi client; trong code thực tế cần import schema helpers/client, validate registry URL và xử lý lỗi theo API của tổ chức. Không log `ctx.input`, `token`, Authorization header hoặc response có thể chứa credential. Output chỉ trả URL package không nhạy cảm.
+This example demonstrates receiving a token and using it to call a client; production code must import schema helpers/clients, validate registry URLs, and handle errors per organizational APIs. Never log `ctx.input`, `token`, `Authorization` headers, or responses that may contain credentials. Outputs should return only non-sensitive package URLs.
 
-Custom action nên:
+Custom actions should:
 
-- Chỉ khai báo input token nếu action thật sự cần credential.
-- Validate token tồn tại và validate target host trước khi gửi request.
-- Dùng HTTPS và thư viện HTTP có timeout.
-- Không ghi token vào file workspace, artifact, output, task metadata hoặc Catalog entity.
-- Không đưa token vào exception message; trả lỗi đã loại bỏ header/body nhạy cảm.
-- Hỗ trợ cancellation/abort nếu request dài và có side effect.
-- Có unit test xác nhận logger và error path không làm lộ token.
+- Declare a token input only if the action genuinely needs credentials.
+- Validate that the token is present and validate the target host before sending requests.
+- Use HTTPS and an HTTP client configured with timeouts.
+- Never write tokens into workspace files, artifacts, outputs, task metadata, or Catalog entities.
+- Never include tokens in exception messages; return sanitized errors stripped of sensitive headers/bodies.
+- Support cancellation/abort for long-running requests with side effects.
+- Have unit tests confirming loggers and error paths do not leak tokens.
 
-## 12. Phân quyền cho template, parameters, steps và actions
+## 12. Authorizing Templates, Parameters, Steps, and Actions
 
-Secret handling không chỉ là giấu field. Backstage Permission Framework có các permission cho Scaffolder, gồm quyền tạo task, đọc task, đọc parameter, đọc step và thực thi action. Có thể dùng permission tags trong template để đánh dấu phần nhạy cảm.
+Secret handling is not limited to hiding fields. The Backstage Permission Framework provides Scaffolder permissions covering task creation, task reading, parameter reading, step reading, and action execution. Permission tags can be used in templates to mark sensitive sections.
 
-Ví dụ gắn tag `sensitive` cho parameter và step:
+Example tagging a parameter and step as `sensitive`:
 
 ```yaml
 spec:
   parameters:
-    - title: Thông tin cơ bản
+    - title: Basic Information
       properties:
         serviceName:
           type: string
 
-    - title: Thông tin nhạy cảm
+    - title: Sensitive Information
       backstage:permissions:
         tags:
           - sensitive
@@ -359,47 +359,47 @@ spec:
         token: ${{ secrets.registryToken }}
 ```
 
-Permission policy có thể kiểm soát các permission `scaffolder.template.parameter.read` (`templateParameterReadPermission`) và `scaffolder.template.step.read` (`templateStepReadPermission`) dựa trên tags; action có thể bị giới hạn bằng `scaffolder.action.execute` (`actionExecutePermission`) và các action conditions. Ngoài ra, `scaffolder.task.create`, `scaffolder.task.read` và `scaffolder.task.cancel` kiểm soát việc tạo, đọc log và hủy task.
+A permission policy can govern `scaffolder.template.parameter.read` (`templateParameterReadPermission`) and `scaffolder.template.step.read` (`templateStepReadPermission`) based on tags; actions can be restricted using `scaffolder.action.execute` (`actionExecutePermission`) and action conditions. Additionally, `scaffolder.task.create`, `scaffolder.task.read`, and `scaffolder.task.cancel` control creating, reading logs of, and cancelling tasks.
 
-Ví dụ policy cần quyết định ai được xem parameter/step gắn tag `sensitive`, ai được thực thi action `acme:registry:publish` và ai được tạo task. Không nên chỉ ẩn form field ở frontend: backend Permission Framework phải enforce quyết định cho request API tương ứng.
+For instance, a policy should decide who can view parameters/steps tagged `sensitive`, who can execute `acme:registry:publish`, and who can create tasks. Never rely solely on hiding form fields in the frontend: the backend Permission Framework must enforce decisions for the corresponding API requests.
 
-Permission tag chỉ là metadata cho policy; tự gắn `sensitive` không tự bảo vệ secret nếu policy không kiểm tra tag hoặc action không được kiểm soát.
+Permission tags are purely metadata for policies; tagging something `sensitive` does not protect secrets on its own if the policy does not inspect tags or if the action is left unrestricted.
 
-## 13. Bật yêu cầu user credential và đánh giá tác động
+## 13. Enabling Required User Credentials and Assessing Impact
 
-Một cấu hình production có thể chọn buộc các built-in SCM actions dùng token do người đăng nhập cung cấp:
+A production configuration may enforce that built-in SCM actions use tokens provided by the signed-in user:
 
 ```yaml
 scaffolder:
   requireScmUserCredentials: true
 ```
 
-Trước khi bật, lập danh sách các template hiện có và phân loại:
+Before enabling it, inventory existing templates and classify them:
 
-| Workflow | Cần kiểm tra |
+| Workflow | What to Check |
 | --- | --- |
-| Publish repository GitHub/GitLab/Bitbucket/Azure | Picker yêu cầu user credential và action nhận `token` |
-| Tạo pull/merge request | Token có scope/permission tương ứng và action hỗ trợ user token |
-| Fetch private GitHub/GitLab skeleton | Các fetch action được hỗ trợ nhận user credential theo yêu cầu cấu hình |
-| Job nền do Platform Team sở hữu | Xác định có nên dùng service credential hay không; cờ chỉ áp dụng cho các action được hỗ trợ |
-| Custom SCM action | Tự implement user/service credential policy và kiểm tra quyền |
+| Publish GitHub/GitLab/Bitbucket/Azure repository | Picker requests user credentials and action receives `token` |
+| Create pull/merge request | Token has matching scopes/permissions and action supports user tokens |
+| Fetch private GitHub/GitLab skeleton | Supported fetch actions receive user credentials as required by config |
+| Background jobs owned by Platform Team | Decide whether service credentials should be used; flag applies only to supported actions |
+| Custom SCM action | Must implement user/service credential policy and permission checks explicitly |
 
-Khi bật cờ, built-in SCM mutation actions được hỗ trợ từ chối request thiếu user token. Các fetch action `fetch:plain`, `fetch:plain:file`, `fetch:template`, `fetch:template:file` áp dụng yêu cầu này cho GitHub và GitLab. Custom actions và SCM readers không nhận user token input không bị cờ này tác động.
+When enabled, supported built-in SCM mutation actions reject requests missing a user token. The fetch actions `fetch:plain`, `fetch:plain:file`, `fetch:template`, and `fetch:template:file` enforce this requirement for GitHub and GitLab. Custom actions and SCM readers that do not accept a user token input are unaffected by this flag.
 
-Đặc biệt, GitLab `publish:gitlab` không thể dùng `setUserAsOwner` hoặc `ownerUsername` cùng cờ này vì hai input đó cần privileged credential của GitLab integration. Nếu template đang dựa vào chúng, phải thiết kế lại ownership flow trước khi bật.
+In particular, GitLab `publish:gitlab` cannot use `setUserAsOwner` or `ownerUsername` alongside this flag because both inputs require privileged credentials from the GitLab integration. If existing templates rely on them, redesign the ownership flow before enabling the flag.
 
-## 14. Vòng đời, lưu trữ và thu hồi secret
+## 14. Secret Lifecycle, Storage, and Revocation
 
-Secret nên tồn tại trong thời gian ngắn nhất cần thiết. Khi task kết thúc, không sao chép token sang kết quả hoặc nơi lưu trữ khác. Tổ chức cần xác định:
+Secrets should exist for the shortest time necessary. Once a task finishes, never copy tokens to results or other storage. Organizations must define:
 
-- **Nguồn cấp:** OAuth provider, secret manager hay người dùng nhập thủ công.
-- **Scope:** repository/project/organization/action cụ thể.
-- **TTL/expiry:** token sống bao lâu và có refresh hay không.
-- **Rotation/revocation:** ai thu hồi token khi nhân sự rời nhóm hoặc credential bị lộ.
-- **Task retention:** task parameters/logs được giữ bao lâu và ai có quyền đọc.
-- **Task recovery:** nếu bật task recovery, secrets được giữ tới khi task ở trạng thái terminal (completed/failed); cần tính đến điều này khi thiết kế retention và storage.
+- **Issuing source:** OAuth provider, secret manager, or manual user entry.
+- **Scope:** specific repository/project/organization/action.
+- **TTL/expiry:** how long the token lives and whether it refreshes.
+- **Rotation/revocation:** who revokes tokens when personnel leave or credentials are compromised.
+- **Task retention:** how long task parameters/logs are retained and who may read them.
+- **Task recovery:** if task recovery is enabled, secrets are retained until the task reaches a terminal state (`completed`/`failed`); factor this into retention and storage design.
 
-Ví dụ bật task recovery:
+Example enabling task recovery:
 
 ```yaml
 scaffolder:
@@ -407,96 +407,96 @@ scaffolder:
     enabled: true
 ```
 
-Khi bật recovery, secret của task được giữ để task có thể tiếp tục sau khi worker/backend restart và chỉ được giải phóng khi task kết thúc ở trạng thái terminal. Vì vậy, hãy bảo đảm task storage/database được bảo vệ, quyền đọc task/log được giới hạn và không dùng recovery để kéo dài vòng đời credential ngoài nhu cầu.
+When recovery is enabled, task secrets are preserved so the task can resume after a worker/backend restart and are only cleared once the task reaches a terminal state. Ensure task storage/databases are protected, task/log read permissions are restricted, and recovery is not used to extend credential lifetimes unnecessarily.
 
-Không giả định mọi loại token có cùng vòng đời. OAuth user token do provider quản lý; PAT/API key do tổ chức hoặc người dùng quản lý; backend credential có thể được cấp từ workload identity hoặc secret manager. Mỗi loại cần quy trình rotation/revoke riêng.
+Do not assume all token types share the same lifecycle. OAuth user tokens are managed by the provider; PATs/API keys are managed by the organization or user; backend credentials may be issued via workload identity or secret managers. Each type requires its own rotation/revocation procedure.
 
-Khi task có thể được retry hoặc recover, action có thể chạy lại. Vì vậy, custom action tạo tài nguyên cần idempotent và không ghi credential ra workspace để “lưu lại cho lần chạy sau”.
+When tasks can be retried or recovered, actions may execute again. Therefore, custom actions that create resources must be idempotent and never write credentials into the workspace to "save them for the next run."
 
-## 15. Những lỗi bảo mật thường gặp
+## 15. Common Security Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Đặt token trong parameter string thông thường | Giá trị có thể xuất hiện trong review/API response hoặc task metadata | Dùng `ui:field: Secret` hoặc `requestUserCredentials` |
-| Truy cập Secret bằng `parameters.token` | Dùng sai context, có thể không có giá trị hoặc lộ cách xử lý không đúng | Dùng `${{ secrets.token }}` |
-| Truyền token vào `fetch:template.values` | Token có thể được render vào source code/file commit | Chỉ truyền token vào action input cần nó |
-| Ghi token bằng `ctx.output` | Secret trở thành step output và có thể xuất hiện trong task result | Output chỉ dữ liệu không nhạy cảm |
-| Log toàn bộ `ctx.input` | Token có thể xuất hiện trong log backend | Log field không nhạy cảm, redact lỗi và request |
-| Dùng backend PAT quyền admin cho mọi người | Hành động của user có thể chạy với quyền quá rộng của service | Dùng delegated token hoặc service identity tối thiểu theo nghiệp vụ |
-| Yêu cầu scope rộng không cần thiết | Token có thể tạo workflow/repo hoặc truy cập nhiều tài nguyên ngoài mục đích | Chỉ yêu cầu scope cần thiết và giới hạn host/owner |
-| Chỉ ẩn nút ở frontend | API trực tiếp vẫn có thể được gọi | Enforce Scaffolder permissions ở backend |
-| Nghĩ `requireScmUserCredentials` áp dụng custom action | Custom action có thể tiếp tục dùng credential rộng | Tự implement policy và validate credential cho custom action |
-| Đưa token vào URL hoặc Catalog annotation | Token dễ xuất hiện trong log, UI và index | Dùng Authorization header qua client bảo mật |
-| Không có rotation/revoke | Token bị lộ vẫn dùng được lâu dài | TTL, secret manager, audit và quy trình revoke |
+| Putting a token in a regular string parameter | Value may appear in review/API responses or task metadata | Use `ui:field: Secret` or `requestUserCredentials` |
+| Accessing a Secret via `parameters.token` | Wrong context; may be missing or mishandled | Use `${{ secrets.token }}` |
+| Passing a token into `fetch:template.values` | Token may be rendered into source code/committed files | Pass tokens only into the action input that needs them |
+| Writing a token via `ctx.output` | Secret becomes a step output and may appear in task results | Output only non-sensitive data |
+| Logging entire `ctx.input` | Token may appear in backend logs | Log non-sensitive fields; redact errors and requests |
+| Using an admin backend PAT for everyone | User actions run with overly broad service privileges | Use delegated tokens or least-privilege service identities per use case |
+| Requesting unnecessarily broad scopes | Token can create workflows/repos or access unrelated resources | Request only required scopes and restrict hosts/owners |
+| Only hiding buttons in the frontend | Direct API calls can still be invoked | Enforce Scaffolder permissions in the backend |
+| Assuming `requireScmUserCredentials` applies to custom actions | Custom actions may continue using broad credentials | Implement credential policy and validation in custom actions |
+| Putting tokens into URLs or Catalog annotations | Tokens easily leak into logs, UI, and indexes | Use `Authorization` headers through secure clients |
+| Lacking rotation/revocation | Exposed tokens remain usable indefinitely | Enforce TTLs, secret managers, auditing, and revocation workflows |
 
-## 16. Quy trình thiết kế credential cho một template
+## 16. Process for Designing Credentials in a Template
 
-Khi tạo một template mới, hãy đi theo trình tự:
+When creating a new template, follow this sequence:
 
-1. Liệt kê từng action cần gọi hệ thống ngoài và xác định action có hỗ trợ user token không.
-2. Chọn user delegated credential hay backend integration credential dựa trên trách nhiệm nghiệp vụ.
-3. Nếu là SCM user token, cấu hình auth provider và `ScmAuthApi`; dùng `RepoUrlPicker` với `requestUserCredentials`.
-4. Chỉ thêm `additionalScopes` thực sự cần; giới hạn host, organization, project và repository.
-5. Nếu là API token nhập thủ công, dùng `ui:field: Secret` hoặc `spec.secrets.schema` khi tạo task qua API.
-6. Truyền secret qua `${{ secrets.KEY }}` vào duy nhất action cần nó.
-7. Bật `requireScmUserCredentials` nếu tổ chức muốn ngăn supported SCM actions fallback sang integration credential.
-8. Thiết kế Permission Framework để giới hạn template, parameter, step, task và action.
-9. Kiểm tra custom action không log, persist hoặc output credential.
-10. Xác định TTL, task retention, task recovery, rotation và revoke.
-11. Chạy positive/negative tests trong sandbox với user và token có scope khác nhau.
+1. List every action that calls an external system and determine whether it supports user tokens.
+2. Choose user delegated credentials or backend integration credentials based on business responsibility.
+3. For SCM user tokens, configure the auth provider and `ScmAuthApi`; use `RepoUrlPicker` with `requestUserCredentials`.
+4. Add only genuinely necessary `additionalScopes`; restrict hosts, organizations, projects, and repositories.
+5. For manually entered API tokens, use `ui:field: Secret`, plus `spec.secrets.schema` when tasks are created via API.
+6. Pass secrets via `${{ secrets.KEY }}` exclusively to the action requiring them.
+7. Enable `requireScmUserCredentials` if the organization wants to prevent supported SCM actions from falling back to integration credentials.
+8. Design the Permission Framework to restrict templates, parameters, steps, tasks, and actions.
+9. Verify custom actions do not log, persist, or output credentials.
+10. Define TTL, task retention, task recovery, rotation, and revocation rules.
+11. Run positive/negative tests in a sandbox with users and tokens holding varying scopes.
 
-## 17. Bài thực hành
+## 17. Hands-On Exercise
 
-Tạo template publish một repository GitHub bằng quyền của người chạy:
+Create a template that publishes a GitHub repository using the runner's permissions:
 
-1. Cấu hình GitHub auth provider và `ScmAuthApi` trong Backstage frontend.
-2. Tạo form `RepoUrlPicker` với `allowedHosts: [github.com]`, giới hạn organization và `requestUserCredentials.secretsKey: USER_OAUTH_TOKEN`.
-3. Chỉ xin scope bổ sung `workflow:write` nếu skeleton thực sự tạo GitHub Actions workflow.
-4. Thêm step `publish:github` và truyền `token: ${{ secrets.USER_OAUTH_TOKEN }}`.
-5. Thêm step `catalog:register` chỉ nhận `repoContentsUrl` từ output của publish.
-6. Bật `scaffolder.requireScmUserCredentials: true` ở môi trường thử nghiệm và xác nhận action publish từ chối khi không có user token.
-7. Tạo một custom action giả lập nhận API token qua `ui:field: Secret`; xác nhận template dùng `${{ secrets.registryToken }}`.
-8. Kiểm tra log, task output và repository được tạo không chứa token.
-9. Thử user token thiếu quyền ghi và xác nhận SCM provider từ chối thao tác.
-10. Thử user không có permission chạy template/action và xác nhận Backstage từ chối trước khi thực thi.
-11. Thu hồi token test hoặc đăng xuất/revoke OAuth grant theo quy trình provider.
+1. Configure the GitHub auth provider and `ScmAuthApi` in the Backstage frontend.
+2. Create a `RepoUrlPicker` field with `allowedHosts: [github.com]`, organization restriction, and `requestUserCredentials.secretsKey: USER_OAUTH_TOKEN`.
+3. Request the additional `workflow:write` scope only if the skeleton actually creates GitHub Actions workflows.
+4. Add a `publish:github` step and pass `token: ${{ secrets.USER_OAUTH_TOKEN }}`.
+5. Add a `catalog:register` step receiving only `repoContentsUrl` from the publish output.
+6. Enable `scaffolder.requireScmUserCredentials: true` in a test environment and confirm the publish action rejects requests without a user token.
+7. Create a mock custom action accepting an API token via `ui:field: Secret`; confirm the template uses `${{ secrets.registryToken }}`.
+8. Verify logs, task outputs, and the created repository contain no tokens.
+9. Test with a user token lacking write permission and confirm the SCM provider rejects the operation.
+10. Test with a user lacking permission to run the template/action and confirm Backstage rejects it before execution.
+11. Revoke the test token or sign out/revoke the OAuth grant following provider procedures.
 
-Ghi nhận kết quả:
+Record results:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Expected Verification Result | Notes |
 | --- | --- | --- |
-| User credential | `RepoUrlPicker` xin token cho host đúng | ... |
-| Scope | Chỉ có quyền cần cho publish | ... |
-| Secret context | Token truy cập qua `${{ secrets.* }}` | ... |
-| Action input | Token chỉ được truyền vào publish action | ... |
-| SCM enforcement | `requireScmUserCredentials` từ chối request thiếu user token | ... |
-| Permission | User không đủ quyền bị từ chối | ... |
-| Secret exposure | Không xuất hiện trong log, output, workspace hoặc repository | ... |
-| Revocation | Token test được thu hồi thành công | ... |
+| User credential | `RepoUrlPicker` requests token for the right host | ... |
+| Scope | Holds only permissions needed for publish | ... |
+| Secret context | Token accessed via `${{ secrets.* }}` | ... |
+| Action input | Token passed only to the publish action | ... |
+| SCM enforcement | `requireScmUserCredentials` rejects requests without a user token | ... |
+| Permission | Users with insufficient permissions are denied | ... |
+| Secret exposure | Does not appear in logs, outputs, workspace, or repository | ... |
+| Revocation | Test token revoked successfully | ... |
 
-## 18. Checklist và tiêu chí hoàn thành
+## 18. Checklist and Completion Criteria
 
-Trước khi đưa template có credential vào production, hãy xác nhận:
+Before promoting a credentialed template to production, confirm:
 
-- [ ] Đã xác định rõ credential đại diện user, backend service hay secret do người dùng nhập.
-- [ ] User SCM credential được xin qua `ScmAuthApi` và `requestUserCredentials` khi cần delegated access.
-- [ ] `secretsKey` duy nhất, dễ hiểu và được tham chiếu bằng `${{ secrets.KEY }}`.
-- [ ] `additionalScopes` chỉ gồm quyền bổ sung cần thiết; đã kiểm tra scope mặc định của picker và phiên bản Backstage.
-- [ ] `allowedHosts`, organization/project/owner/repository giới hạn đúng phạm vi template.
-- [ ] Action nhận token có schema input hỗ trợ và chỉ được truyền token khi cần.
-- [ ] `scaffolder.requireScmUserCredentials` đã được đánh giá và kiểm thử nếu cần buộc user credential cho supported SCM actions.
-- [ ] Đã xem xét các ngoại lệ như custom actions, SCM readers và GitLab owner inputs.
-- [ ] API token thủ công dùng `ui:field: Secret`; secrets truyền qua API có `spec.secrets.schema` nếu cần validate.
-- [ ] Permission policy giới hạn task, parameter, step và action; backend thực thi quyền.
-- [ ] Custom action không log, output, persist hoặc ghi credential vào workspace/repository.
-- [ ] Không truyền secret vào template values, Catalog metadata, link hoặc `spec.output`.
-- [ ] Task retention/recovery và secret lifecycle được hiểu rõ; có rotation/revoke procedure.
-- [ ] Đã test với token thiếu scope, user không có permission, task failure và task retry/recovery.
-- [ ] Log, task details và repository output không chứa credential.
+- [ ] Clearly identified whether credentials represent the user, backend service, or user-entered secret.
+- [ ] User SCM credentials are requested via `ScmAuthApi` and `requestUserCredentials` when delegated access is needed.
+- [ ] `secretsKey` is unique, clear, and referenced via `${{ secrets.KEY }}`.
+- [ ] `additionalScopes` includes only required extra scopes; picker defaults and Backstage version behavior have been checked.
+- [ ] `allowedHosts` and organization/project/owner/repository accurately constrain template scope.
+- [ ] Actions receiving tokens have supporting input schemas and receive tokens only when necessary.
+- [ ] `scaffolder.requireScmUserCredentials` has been evaluated and tested if user credentials must be enforced for supported SCM actions.
+- [ ] Exceptions such as custom actions, SCM readers, and GitLab owner inputs have been reviewed.
+- [ ] Manual API tokens use `ui:field: Secret`; API-submitted secrets declare `spec.secrets.schema` for validation if needed.
+- [ ] Permission policies restrict tasks, parameters, steps, and actions; the backend enforces permissions.
+- [ ] Custom actions do not log, output, persist, or write credentials into workspace/repository.
+- [ ] Secrets are never passed into template values, Catalog metadata, links, or `spec.output`.
+- [ ] Task retention/recovery and secret lifecycle are well understood; rotation/revocation procedures exist.
+- [ ] Tested with under-scoped tokens, unauthorized users, task failure, and task retry/recovery.
+- [ ] Logs, task details, and repository outputs contain no credentials.
 
-Người học hoàn thành chủ đề **Quy trình Scaffolder — Truyền secrets hoặc thông tin xác thực với quyền giới hạn** khi có thể chọn đúng nguồn credential, xin user token bằng `RepoUrlPicker`/`ScmAuthApi`, dùng `secrets` context, giới hạn scope và repository, bật chính sách yêu cầu user credentials khi phù hợp, và bảo vệ custom action cùng task lifecycle khỏi rò rỉ secret. Đây là nền tảng để **DEVOPS_BACKSTAGE** cung cấp Software Templates an toàn, tôn trọng quyền của developer và không trao credential vượt quá nhu cầu của từng workflow.
+Learners complete the topic **Scaffolder Workflows — Passing Secrets or Credentials with Least-Privilege Scope** when they can choose the right credential source, request user tokens with `RepoUrlPicker`/`ScmAuthApi`, use the `secrets` context, constrain scopes and repositories, enable required user credentials policies when appropriate, and protect custom actions and task lifecycles from secret leaks. This establishes the foundation for **DEVOPS_BACKSTAGE** to deliver secure Software Templates that respect developer permissions without granting excessive credentials to workflows.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Writing Templates: Using Secrets](https://backstage.io/docs/features/software-templates/writing-templates/)
 - [Backstage — UI Options Examples: RepoUrlPicker](https://backstage.io/docs/features/software-templates/ui-options-examples/)

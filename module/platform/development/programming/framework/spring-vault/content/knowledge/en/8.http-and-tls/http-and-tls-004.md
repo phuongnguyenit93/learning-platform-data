@@ -1,103 +1,103 @@
-# Truststore, CA nội bộ và xác minh tên máy chủ
+# Truststores, Internal CAs, and Hostname Verification
 
-## 1. Vì sao ứng dụng Spring Vault phải tin đúng máy chủ?
+## 1. Why Must a Spring Vault Application Trust the Right Server?
 
-**Spring Vault** cho phép ứng dụng Java dùng `VaultTemplate` truy cập **HashiCorp Vault** để xác thực theo workload, đọc KV secrets, quản lý token/lease, mã hóa bằng Transit và yêu cầu chứng chỉ từ PKI. Các thao tác này thường gửi token hoặc dữ liệu nhạy cảm qua HTTP API, vì vậy endpoint Vault trong môi trường thực tế nên dùng **HTTPS với TLS được xác minh đầy đủ**.
+**Spring Vault** enables a Java application using `VaultTemplate` to access **HashiCorp Vault** for workload authentication, reading KV secrets, managing tokens/leases, encrypting with Transit, and requesting certificates from PKI. These operations routinely send tokens or sensitive data over the HTTP API, so Vault endpoints in production should use **HTTPS with full TLS verification**.
 
-Với một URI như `https://vault.example.internal:8200`, TLS có ba câu hỏi quan trọng:
+For a URI like `https://vault.example.internal:8200`, TLS answers three key questions:
 
-1. Máy chủ có xuất trình một **chứng chỉ còn hiệu lực**, được cấp qua chuỗi CA mà client tin cậy không?
-2. Chứng chỉ ấy có chứng minh được máy chủ đang dùng **đúng tên `vault.example.internal`** không?
-3. Sau khi nhận diện đúng máy chủ, kênh TLS có bảo vệ việc truyền dữ liệu giữa client và điểm kết thúc TLS không?
+1. Does the server present a **currently valid certificate**, issued through a CA chain that the client trusts?
+2. Does that certificate prove the server actually holds the **exact name `vault.example.internal`**?
+3. Once the server is verified, does the TLS channel protect data transmitted between the client and the TLS termination point?
 
-Trong Java, **truststore** giúp trả lời câu hỏi tin ai; **hostname verification** giúp trả lời đang nói chuyện với đúng máy chủ nào. Một CA được tin cậy **không có nghĩa** mọi tên máy chủ sử dụng chứng chỉ do CA đó cấp đều được chấp nhận.
+In Java, the **truststore** answers whom to trust; **hostname verification** answers whether you are talking to the right server. A trusted CA **does not mean** every hostname presenting a certificate signed by that CA is accepted.
 
-> Đích của bài này là cấu hình sự tin cậy TLS cho kết nối **ứng dụng Java → Vault HTTP API**. Nó khác với chính sách quyền truy cập Vault, quyền KV, cơ chế đăng nhập AppRole/Kubernetes và việc Vault PKI engine cấp chứng chỉ cho các hệ thống khác.
+> This article focuses on configuring TLS trust for the **Java application → Vault HTTP API** connection. That is distinct from Vault access policies, KV permissions, AppRole/Kubernetes login mechanisms, and the Vault PKI engine issuing certificates for other systems.
 
-## 2. Luồng bắt tay TLS và hai phép kiểm tra độc lập
+## 2. TLS Handshake Flow and Two Independent Checks
 
-Ví dụ một ứng dụng sử dụng `VaultTemplate` kết nối đến endpoint Vault:
+Consider an application using `VaultTemplate` to connect to a Vault endpoint:
 
 ```text
-Ứng dụng Java / VaultTemplate
+Java Application / VaultTemplate
           |
           | HTTPS: https://vault.example.internal:8200
           v
      HTTP transport
           |
-          | 1. TLS handshake; nhận certificate chain
-          | 2. Xây dựng đường tin cậy đến CA trong truststore
-          | 3. Đối chiếu hostname với SAN của leaf certificate
+          | 1. TLS handshake; receive certificate chain
+          | 2. Build trust path to a CA in the truststore
+          | 3. Match hostname against leaf certificate SAN
           v
-   Vault listener hoặc proxy kết thúc TLS
+   Vault listener or TLS-terminating proxy
           |
           v
    Vault HTTP API (/v1/...)
 ```
 
-HTTP client chỉ nên gửi request có token và secret sau khi bắt tay TLS cùng các kiểm tra bắt buộc đã thành công. Hai nhóm lỗi cơ bản khác nhau:
+The HTTP client should only send requests carrying tokens and secrets after the TLS handshake and required checks succeed. Two fundamental error categories are distinct:
 
-| Kiểm tra | Cần thỏa mãn | Ví dụ lỗi |
+| Check | Requirement | Example Error |
 | --- | --- | --- |
-| **Certificate chain / trust** | Chuỗi chứng chỉ hợp lệ, đi đến trust anchor được Java tin; chứng chỉ trong thời gian hiệu lực và đáp ứng yêu cầu TLS. | `PKIX path building failed`, `unable to find valid certification path`. |
-| **Hostname verification** | Host trong URL khớp với Subject Alternative Name (SAN) trên chứng chỉ máy chủ. | `No subject alternative DNS name matching ... found` hoặc lỗi hostname mismatch. |
+| **Certificate chain / trust** | Valid certificate chain leading to a Java-trusted trust anchor; within validity dates and meeting TLS requirements. | `PKIX path building failed`, `unable to find valid certification path`. |
+| **Hostname verification** | Host in the URL matches a Subject Alternative Name (SAN) on the server certificate. | `No subject alternative DNS name matching ... found` or hostname mismatch error. |
 
-Hai lỗi có thể xuất hiện lần lượt: sau khi sửa truststore, kết nối vẫn có thể thất bại vì SAN sai. Tương tự, một chứng chỉ chứa đúng SAN nhưng ký bởi CA lạ vẫn không được Java tin.
+The two failures can surface sequentially: after fixing the truststore, the connection can still fail due to a wrong SAN. Likewise, a certificate with the right SAN signed by an unknown CA will still not be trusted by Java.
 
-## 3. Truststore, keystore và CA nội bộ
+## 3. Truststores, Keystores, and Internal CAs
 
-### 3.1. Chứng chỉ lá, intermediate CA và root CA
+### 3.1. Leaf Certificate, Intermediate CA, and Root CA
 
-Một chuỗi chứng chỉ đơn giản:
+A simple certificate chain:
 
 ```text
 Vault server certificate (leaf)
   Subject: vault.example.internal
   SAN: DNS:vault.example.internal
-           │ được ký bởi
+           │ signed by
            ▼
 Internal Intermediate CA
-           │ được ký bởi
+           │ signed by
            ▼
-Internal Root CA  <── Java truststore đặt niềm tin tại đây
+Internal Root CA  <── Java truststore places trust here
 ```
 
-- **Leaf certificate:** chứng chỉ mà Vault listener hoặc TLS-terminating proxy xuất trình để chứng minh danh tính máy chủ; đi cùng private key tương ứng **ở phía server**.
-- **Intermediate CA:** CA trung gian ký leaf certificate; server thường cần gửi các intermediate cần thiết để client dựng được chain.
-- **Root CA / trust anchor:** CA được người vận hành xác minh và chủ động đặt vào truststore của client. Root thường không cần được server gửi trong TLS handshake.
+- **Leaf certificate:** the certificate presented by the Vault listener or TLS-terminating proxy to prove server identity, paired with its corresponding private key **on the server side**.
+- **Intermediate CA:** the intermediate CA signing the leaf certificate; the server typically needs to send necessary intermediates so the client can build the chain.
+- **Root CA / trust anchor:** the CA verified by operators and explicitly placed in the client's truststore. The root usually does not need to be sent by the server during the TLS handshake.
 
-CA nội bộ có thể là CA của doanh nghiệp, CA do nền tảng Kubernetes hoặc hệ thống PKI riêng quản lý. Điều quyết định là **CA nào thực sự ký chứng chỉ của điểm kết thúc HTTPS**, chứ không phải một CA có tên liên quan đến Vault.
+An internal CA may be a corporate CA, a Kubernetes platform CA, or one managed by a private PKI system. What matters is **which CA actually signed the certificate of the HTTPS termination point**, not merely a CA whose name happens to mention Vault.
 
-### 3.2. Truststore khác keystore
+### 3.2. Truststore vs. Keystore
 
-| Thành phần | Chứa gì? | Dùng khi nào? |
+| Component | What It Contains | When It Is Used |
 | --- | --- | --- |
-| **Truststore của Java client** | Chứng chỉ CA đáng tin hoặc các trust anchor được chấp nhận. | Xác minh chứng chỉ của Vault/proxy khi Java kết nối HTTPS. |
-| **Keystore danh tính client** | Private key và certificate chain của **client**. | Chỉ cần khi phía Vault/proxy yêu cầu **mutual TLS (mTLS)** hoặc ứng dụng dùng danh tính chứng chỉ client. |
-| **TLS certificate/key của Vault listener** | Chứng chỉ máy chủ và private key máy chủ. | Vault hoặc proxy xuất trình cho các HTTP client. |
-| **Vault PKI secrets engine** | Vai trò, CA, API cấp và quản lý chứng chỉ. | Dùng trong nghiệp vụ PKI; không tự cấu hình truststore JVM của mọi ứng dụng. |
+| **Java client truststore** | Trusted CA certificates or accepted trust anchors. | Verifying Vault/proxy certificates when Java connects over HTTPS. |
+| **Client identity keystore** | The **client's** private key and certificate chain. | Only needed when Vault/proxy requires **mutual TLS (mTLS)** or the app uses client certificate identity. |
+| **Vault listener TLS certificate/key** | Server certificate and server private key. | Presented by Vault or proxy to HTTP clients. |
+| **Vault PKI secrets engine** | Roles, CAs, certificate issuance and management APIs. | Used in PKI workflows; does not automatically configure every application's JVM truststore. |
 
-**Không đưa private key của Vault server vào truststore ứng dụng.** Thông thường phía Java chỉ cần bản sao **chứng chỉ CA công khai**, không phải private key của bất kỳ CA nào. Nếu hệ thống yêu cầu mTLS, private key của **chính client** nằm trong keystore danh tính được bảo vệ riêng.
+**Never put the Vault server's private key into the application truststore.** Java normally only needs a copy of the **public CA certificate**, not any CA's private key. If mTLS is required, the **client's own** private key resides in a separately protected identity keystore.
 
-Mặc dù cả truststore và keystore có thể dùng `PKCS12` hoặc `JKS`, vai trò và cách quản lý chúng khác nhau. Trên Java hiện đại, **PKCS12** là lựa chọn phù hợp cho một truststore ứng dụng riêng khi không có ràng buộc tương thích khác.
+Although both truststores and keystores can use `PKCS12` or `JKS`, their roles and management differ. On modern Java, **PKCS12** is an appropriate choice for a dedicated application truststore when no other compatibility constraints apply.
 
-### 3.3. Dùng truststore riêng thay vì thay đổi toàn JVM
+### 3.3. Use a Dedicated Truststore Instead of Modifying the Entire JVM
 
-JVM thường có tập CA mặc định từ bản phân phối JDK (thường nằm trong `cacerts`). Một ứng dụng chỉ chạy với Java **không mặc định** đọc danh sách CA của công cụ `curl`, Vault CLI hoặc toàn bộ kho chứng chỉ của hệ điều hành theo cùng cách.
+A JVM usually ships with a default CA bundle from the JDK distribution (commonly located in `cacerts`). An application running purely on Java does **not automatically** read the CA list from `curl`, the Vault CLI, or the OS certificate store in the same way.
 
-Các mô hình phổ biến:
+Common patterns:
 
-1. **Dùng truststore mặc định** nếu CA của chứng chỉ Vault đã được JVM tin.
-2. **Dùng truststore riêng cho ứng dụng** nếu Vault dùng CA nội bộ, để biết chính xác CA nào được chấp nhận.
-3. **Dùng SSLContext/trust material riêng của một HTTP client** nếu nhiều endpoint trong cùng JVM cần các chính sách tin cậy khác nhau.
+1. **Use the default truststore** if the CA for Vault's certificate is already trusted by the JVM.
+2. **Use a dedicated truststore for the application** if Vault uses an internal CA, so you know exactly which CAs are accepted.
+3. **Use a per-HTTP-client `SSLContext`/trust material** if multiple endpoints in the same JVM require different trust policies.
 
-Hãy cẩn thận khi thay thế truststore mặc định: một truststore chỉ có root CA nội bộ có thể khiến những HTTPS endpoint công khai khác mà ứng dụng cần truy cập không còn được tin qua cấu hình JSSE đó. Khi phải dùng chung HTTP client cho nhiều loại endpoint, thiết kế tập trust anchor phù hợp hoặc tách SSL context theo mục đích.
+Be careful when replacing the default truststore: a truststore containing only an internal root CA can cause other public HTTPS endpoints the application needs to stop being trusted under that JSSE configuration. When sharing an HTTP client across multiple endpoint types, design the trust anchor set carefully or isolate SSL contexts by purpose.
 
-## 4. Hostname verification và Subject Alternative Name (SAN)
+## 4. Hostname Verification and Subject Alternative Name (SAN)
 
-**Hostname verification** đối chiếu **tên trong URL mà Java kết nối** với danh sách SAN trên **leaf certificate** được server xuất trình.
+**Hostname verification** compares **the host in the URL Java connects to** against the SAN list on the **leaf certificate** presented by the server.
 
-Giả sử chứng chỉ server có:
+Suppose the server certificate contains:
 
 ```text
 Subject Alternative Name:
@@ -106,88 +106,88 @@ Subject Alternative Name:
   IP Address:10.20.30.40
 ```
 
-Khi kết nối:
+When connecting:
 
-| URI mà Java gọi | Kết quả kiểm tra tên, giả sử chain hợp lệ | Giải thích |
+| URI Called by Java | Name Check Result (Assuming Valid Chain) | Explanation |
 | --- | --- | --- |
-| `https://vault.example.internal:8200` | Khớp | Có DNS SAN tương ứng. |
-| `https://vault.service.example:8200` | Khớp | Có DNS SAN tương ứng. |
-| `https://10.20.30.40:8200` | Khớp | Có SAN kiểu **IP Address** tương ứng. |
-| `https://vault.vault.svc.cluster.local:8200` | Không khớp | Không có DNS SAN cho tên Kubernetes này. |
-| `https://10.20.30.41:8200` | Không khớp | Không có IP SAN cho địa chỉ đó. |
-| `https://localhost:8200` | Không khớp | Không có DNS SAN `localhost`. |
+| `https://vault.example.internal:8200` | Match | Matching DNS SAN present. |
+| `https://vault.service.example:8200` | Match | Matching DNS SAN present. |
+| `https://10.20.30.40:8200` | Match | Matching **IP Address** SAN present. |
+| `https://vault.vault.svc.cluster.local:8200` | Mismatch | No DNS SAN for this Kubernetes name. |
+| `https://10.20.30.41:8200` | Mismatch | No IP SAN for that address. |
+| `https://localhost:8200` | Mismatch | No `localhost` DNS SAN. |
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- Với hệ thống hiện đại, nên cấp chứng chỉ với **SAN đầy đủ**; không dựa vào trường Common Name (CN) như cách xác minh tên mặc định.
-- Nếu kết nối bằng **địa chỉ IP**, chứng chỉ cần SAN kiểu **iPAddress** thích hợp; chuỗi IP đặt trong SAN kiểu DNS không tương đương.
-- Wildcard như `*.example.internal` có phạm vi khớp hữu hạn; không giả định nó hợp lệ với tên nhiều cấp như `vault.prod.example.internal`.
-- Cổng `:8200` là phần chọn dịch vụ TCP, **không phải** nội dung dùng để so SAN; hostname mới là phần quan trọng.
+- In modern systems, issue certificates with **complete SANs**; do not rely on the Common Name (CN) field as the default name check.
+- If connecting by **IP address**, the certificate needs an appropriate **iPAddress** SAN; putting an IP string into a DNS SAN is not equivalent.
+- Wildcards like `*.example.internal` have limited matching scope; do not assume they match multi-level names like `vault.prod.example.internal`.
+- The `:8200` port selects the TCP service and is **not** compared against SANs; the hostname is what matters.
 
-**Cẩn thận với DNS alias:** ngay cả khi `vault-alias.example.internal` phân giải về cùng IP với `vault.example.internal`, chứng chỉ vẫn phải hợp lệ cho **alias mà client dùng trong URL**. Hostname verification không đơn thuần dựa vào IP cuối cùng sau phân giải DNS.
+**Watch out for DNS aliases:** even if `vault-alias.example.internal` resolves to the same IP as `vault.example.internal`, the certificate must still be valid for **the alias the client uses in the URL**. Hostname verification does not simply check the resolved IP address.
 
-### 4.1. Vai trò của SNI
+### 4.1. Role of SNI
 
-Khi kết nối HTTPS bằng tên DNS, TLS client thường gửi **Server Name Indication (SNI)** trong handshake. Một ingress hoặc proxy có nhiều chứng chỉ có thể dựa vào SNI để chọn đúng leaf certificate.
+When connecting over HTTPS using a DNS name, the TLS client typically sends **Server Name Indication (SNI)** during the handshake. An ingress or proxy holding multiple certificates can rely on SNI to select the right leaf certificate.
 
-Nếu Java gọi `https://vault.example.internal` nhưng gateway cấp chứng chỉ cho tên khác, kết nối có thể thất bại dù DNS và port đều đúng. Kiểm tra **hostname trong URL, SNI và SAN của chứng chỉ đang được xuất trình** cùng nhau; không tắt hostname verification để che lỗi định tuyến hoặc cấu hình virtual host.
+If Java calls `https://vault.example.internal` while the gateway serves a certificate for another name, the connection can fail even with correct DNS and port. Inspect **the hostname in the URL, SNI, and SANs on the presented certificate** together; never disable hostname verification to mask routing or virtual-host misconfigurations.
 
-## 5. Tạo truststore PKCS12 từ CA nội bộ
+## 5. Creating a PKCS12 Truststore from an Internal CA
 
-Giả sử nhóm nền tảng cấp cho ứng dụng tệp **chứng chỉ CA công khai** `vault-root-ca.pem`. Hãy xác minh nguồn và fingerprint của tệp CA bằng kênh quản trị đáng tin cậy trước khi nhập. **Không lấy tùy tiện chứng chỉ nhận được từ một kết nối HTTPS đang bị báo không tin cậy rồi coi đó là root CA hợp lệ.**
+Suppose the platform team gives the application a **public CA certificate** file `vault-root-ca.pem`. Verify the source and fingerprint of the CA file through a trusted administrative channel before importing it. **Never arbitrarily grab a certificate returned by an untrusted HTTPS connection and treat it as a valid root CA.**
 
-### 5.1. Xem thông tin CA
+### 5.1. Inspecting CA Details
 
-Trên môi trường có OpenSSL:
+In an environment with OpenSSL:
 
 ```bash
 openssl x509 -in vault-root-ca.pem -noout -subject -issuer -dates -fingerprint -sha256
 ```
 
-So sánh fingerprint SHA-256 với giá trị do bên quản lý CA công bố **qua kênh độc lập**. Đây là điểm thiết lập niềm tin đầu tiên, nên không bỏ qua chỉ vì tệp có tên `root-ca.pem`.
+Compare the SHA-256 fingerprint against the value published by the CA administrator **through an independent channel**. This is the first anchor of trust, so do not skip it just because the file is named `root-ca.pem`.
 
-### 5.2. Nhập CA vào truststore riêng
+### 5.2. Importing the CA into a Dedicated Truststore
 
-Sử dụng `keytool` của JDK:
+Using the JDK's `keytool`:
 
 ```bash
 keytool -importcert -alias vault-internal-root -file vault-root-ca.pem -keystore vault-truststore.p12 -storetype PKCS12
 ```
 
-`keytool` có thể hỏi mật khẩu truststore và xác nhận có tin chứng chỉ hay không; chỉ xác nhận sau khi đã kiểm tra danh tính CA. Lệnh trên tạo truststore nếu chưa tồn tại. Với chain có nhiều root CA được tổ chức cho phép, nhập **đúng các trust anchor cần thiết** bằng các alias riêng.
+`keytool` may prompt for a truststore password and confirmation to trust the certificate; confirm only after verifying the CA's identity. This command creates the truststore if it does not already exist. When multiple organization-approved root CAs exist, import **the exact trust anchors needed** under distinct aliases.
 
-Kiểm tra lại mục vừa nhập:
+Verify the imported entry:
 
 ```bash
 keytool -list -v -keystore vault-truststore.p12 -storetype PKCS12 -alias vault-internal-root
 ```
 
-Một số nguyên tắc quản lý:
+Management principles:
 
-- Cấp quyền đọc truststore cho danh tính chạy ứng dụng; tránh phát tán tệp trong repository, image công khai hoặc artifact không kiểm soát.
-- Không đưa mật khẩu thật vào Git, ví dụ shell công khai hay tham số command line mà môi trường có thể ghi log; lấy từ cơ chế quản lý cấu hình/bí mật phù hợp.
-- Không nhập leaf certificate để “vá” lỗi trong lúc CA có thể được cấu hình chuẩn; pin leaf có thể khiến lần xoay chứng chỉ tiếp theo làm ứng dụng mất kết nối.
-- Nếu server thiếu intermediate certificate, nên sửa **certificate chain của server** trước; việc nhập hàng loạt intermediate/leaf không rõ nguồn vào truststore dễ che giấu vấn đề cấu hình TLS.
+- Grant read permissions on the truststore only to the application runtime identity; avoid committing or leaking the file into repositories, public images, or uncontrolled artifacts.
+- Never put real passwords into Git, public shell examples, or command-line arguments that the environment might log; supply them via proper configuration/secret management.
+- Do not import a leaf certificate as a “quick patch” when a CA can be configured properly; pinning a leaf can break connectivity on the next certificate rotation.
+- If the server is missing an intermediate certificate, fix the **server's certificate chain** first; importing arbitrary intermediates/leaves into the truststore easily hides TLS misconfigurations.
 
-### 5.3. Áp dụng truststore ở mức JVM khi dùng JSSE mặc định
+### 5.3. Applying the Truststore at the JVM Level for Default JSSE
 
-Ứng dụng dùng JSSE và HTTP client không thiết lập SSL context riêng có thể chỉ định truststore bằng JVM system properties:
+Applications using JSSE and HTTP clients without a custom SSL context can specify the truststore via JVM system properties:
 
 ```text
 -Djavax.net.ssl.trustStore=/etc/vault/tls/vault-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
--Djavax.net.ssl.trustStorePassword=<mật-khẩu-được-cấp-an-toàn>
+-Djavax.net.ssl.trustStorePassword=<securely-supplied-password>
 ```
 
-Đây là **các tùy chọn cấu hình**, không phải giá trị mật khẩu để sao chép nguyên xi. Cấp mật khẩu theo cơ chế của môi trường chạy và hạn chế để nó xuất hiện trong process arguments hoặc log. Các system properties trên ảnh hưởng đến các HTTP client sử dụng **trust configuration mặc định của JVM**; client tự tạo `SSLContext` riêng có thể không áp dụng chúng.
+These are **configuration options**, not literal password values to copy verbatim. Supply the password using your runtime environment's mechanism and avoid exposing it in process arguments or logs. These system properties affect HTTP clients using the **JVM's default trust configuration**; clients that construct a custom `SSLContext` may ignore them.
 
-Nếu hệ thống còn cần nhiều HTTPS endpoint khác, hãy cân nhắc tác động của một truststore toàn JVM như đã nêu ở mục 3.3. Không sửa trực tiếp `$JAVA_HOME/lib/security/cacerts` trong image dùng chung chỉ để một ứng dụng truy cập Vault.
+If the system needs many other HTTPS endpoints, weigh the impact of a JVM-wide truststore as noted in section 3.3. Never modify `$JAVA_HOME/lib/security/cacerts` directly inside a shared base image just for one application to reach Vault.
 
-## 6. Kết hợp với Spring Vault và Spring Cloud Vault
+## 6. Integrating with Spring Vault and Spring Cloud Vault
 
-### 6.1. Spring Vault trực tiếp: `VaultTemplate` và request factory
+### 6.1. Spring Vault Directly: `VaultTemplate` and Request Factory
 
-Khi tự tạo `VaultTemplate`, phải biết **HTTP transport cụ thể** đang thực hiện HTTPS request. Đoạn sau minh họa endpoint và một request factory chuẩn của Spring Web:
+When instantiating `VaultTemplate` manually, you must know the **specific HTTP transport** executing HTTPS requests. The snippet below illustrates the endpoint and a standard Spring Web request factory:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -217,13 +217,13 @@ class VaultClientConfig {
 }
 ```
 
-Trong ví dụ, cần có bean `ClientAuthentication` được khai báo riêng theo cách ứng dụng đăng nhập vào Vault (Kubernetes, AppRole hoặc cơ chế phù hợp). Với cấu hình mặc định của `SimpleClientHttpRequestFactory`, HTTPS sử dụng cơ sở TLS của Java; có thể chỉ định JVM truststore từ lúc khởi động theo mục 5.3.
+In this example, a `ClientAuthentication` bean must be declared separately according to how the application logs into Vault (Kubernetes, AppRole, or another appropriate mechanism). With `SimpleClientHttpRequestFactory`'s default configuration, HTTPS uses Java's TLS stack; you can specify the JVM truststore at startup as shown in section 5.3.
 
-Khi thay transport bằng Apache HttpClient, Jetty hoặc một HTTP client có SSL context được cấu hình riêng, hãy kiểm tra **truststore được client đó thực sự sử dụng**. Việc đặt `VAULT_CACERT` cho Vault CLI hoặc đặt JVM properties không tự động bảo đảm mọi custom HTTP client dùng cùng CA.
+When switching the transport to Apache HttpClient, Jetty, or an HTTP client with a custom-configured SSL context, check the **truststore actually used by that client**. Setting `VAULT_CACERT` for the Vault CLI or setting JVM properties does not automatically guarantee every custom HTTP client uses the same CA.
 
-### 6.2. Spring Cloud Vault: truststore ở phần tích hợp
+### 6.2. Spring Cloud Vault: Truststore in the Integration
 
-Với dự án sử dụng **Spring Cloud Vault** và tính năng SSL configuration tương ứng, ví dụ:
+For projects using **Spring Cloud Vault** and its corresponding SSL configuration support, for example:
 
 ```yaml
 spring:
@@ -235,28 +235,28 @@ spring:
         trust-store-password: ${VAULT_TRUSTSTORE_PASSWORD}
 ```
 
-Các thuộc tính `spring.cloud.vault.ssl.*` thuộc **Spring Cloud Vault**; một dự án chỉ thêm `spring-vault-core` sẽ không tự kích hoạt cơ chế đọc các property này. Định dạng và những thuộc tính bổ sung như loại keystore/truststore phụ thuộc phiên bản Spring Cloud Vault đang dùng, vì vậy cần đối chiếu tài liệu version của dự án.
+The `spring.cloud.vault.ssl.*` properties belong to **Spring Cloud Vault**; a project adding only `spring-vault-core` will not automatically enable reading these properties. Formatting and additional properties such as keystore/truststore types depend on your Spring Cloud Vault version, so check the documentation for your project's version.
 
-Lưu ý:
+Notes:
 
-- `uri` vẫn là **HTTP(S) endpoint**; không thêm `/v1` hay thay `https://` thành `vault://`.
-- `trust-store` là đường dẫn **tài nguyên truststore của phía Java**, không phải đường dẫn certificate/key của Vault listener.
-- `trust-store-password` dùng placeholder môi trường để tránh ghi thẳng mật khẩu vào YAML; cơ chế cung cấp biến môi trường phải được tổ chức vận hành an toàn.
-- Nếu `VaultTemplate` được tạo thủ công với HTTP client khác, cấu hình Spring Cloud Vault chưa chắc chi phối client đó.
+- `uri` remains the **HTTP(S) endpoint**; do not add `/v1` or replace `https://` with `vault://`.
+- `trust-store` is the path to the **Java-side truststore resource**, not the Vault listener's certificate/key path.
+- `trust-store-password` uses an environment placeholder to avoid hardcoding passwords in YAML; environment variable injection must be operated securely.
+- If `VaultTemplate` is created manually with another HTTP client, Spring Cloud Vault settings may not govern that client.
 
-### 6.3. AuthN/AuthZ không thay thế được TLS
+### 6.3. AuthN/AuthZ Does Not Replace TLS
 
-Trong Spring Vault, **client authentication** (token, Kubernetes, AppRole hoặc TLS certificate authentication) quyết định Vault nhận diện workload theo cơ chế nào; **policy** quyết định workload được truy cập các path nào.
+In Spring Vault, **client authentication** (token, Kubernetes, AppRole, or TLS certificate authentication) determines how Vault identifies the workload; **policies** determine which paths the workload can access.
 
-**Truststore + hostname verification** quyết định ứng dụng có tin đúng endpoint HTTPS trước khi gửi thông tin xác thực hay không. Hai lớp này độc lập: token đúng không sửa được lỗi `PKIX` hoặc SAN; CA đúng cũng không tự cấp quyền đọc `secret/data/app`.
+**Truststore + hostname verification** determine whether the application trusts the right HTTPS endpoint before sending credentials. These two layers are independent: a valid token cannot fix a `PKIX` or SAN error, and a valid CA does not grant permission to read `secret/data/app`.
 
-Nếu dùng **mutual TLS (mTLS)**, server còn xác minh chứng chỉ **client**; lúc ấy client cần keystore chứa danh tính riêng. Truststore dùng để xác minh **server** vẫn cần thiết. Tình huống mTLS cũng phải được phân biệt với các auth method của Vault và cách chúng gắn danh tính vào policy.
+When using **mutual TLS (mTLS)**, the server also verifies the **client's** certificate; in that case the client needs a keystore holding its own identity. The truststore for verifying the **server** is still required. mTLS must also be distinguished from Vault auth methods and how they bind identities to policies.
 
-## 7. Vault listener, ingress và Kubernetes: CA nào là đúng?
+## 7. Vault Listener, Ingress, and Kubernetes: Which CA Is Right?
 
-### 7.1. Vault trực tiếp kết thúc TLS
+### 7.1. Vault Terminating TLS Directly
 
-Khi Java kết nối trực tiếp tới Vault listener tại `vault.example.internal:8200`, Vault phải xuất trình certificate chain cho host đó. Ví dụ cấu trúc listener HCL:
+When Java connects directly to a Vault listener at `vault.example.internal:8200`, Vault must present the certificate chain for that host. Example HCL listener structure:
 
 ```hcl
 listener "tcp" {
@@ -266,142 +266,142 @@ listener "tcp" {
 }
 ```
 
-Đây là ví dụ phía máy chủ để hiểu nơi certificate được cấu hình, **không phải cấu hình Java client**. Tệp `server-fullchain.pem` được dùng ở đây để minh họa việc Vault listener phải có certificate chain thích hợp; khóa riêng phải được bảo vệ ở phía server.
+This is a server-side example showing where the certificate is configured, **not a Java client configuration**. `server-fullchain.pem` illustrates that the Vault listener must carry an appropriate certificate chain; the private key must be protected on the server side.
 
-### 7.2. Reverse proxy hoặc load balancer kết thúc TLS
+### 7.2. Reverse Proxy or Load Balancer Terminating TLS
 
-Nếu một gateway công bố `https://vault.example.com` cổng 443, còn Vault thật lắng nghe ở `https://vault-internal:8200`, ứng dụng Java bắt tay TLS với **gateway**:
+If a gateway exposes `https://vault.example.com` on port 443 while the real Vault listens on `https://vault-internal:8200`, the Java application performs the TLS handshake with the **gateway**:
 
 ```text
-Java ── HTTPS tới vault.example.com:443 ──► Gateway
-                                             │
-                                             └── kết nối riêng ──► Vault
+Java ── HTTPS to vault.example.com:443 ──► Gateway
+                                              │
+                                              └── internal connection ──► Vault
 ```
 
-Java cần trust CA đã ký chứng chỉ **gateway** và kiểm tra SAN `vault.example.com`. Việc gateway xác minh TLS tới Vault backend (nếu dùng HTTPS cho chặng sau) là **trách nhiệm cấu hình riêng** của gateway. Nếu gateway chuyển tiếp TLS mà không kết thúc TLS (passthrough), ứng dụng Java sẽ nhận chứng chỉ của Vault backend, nên certificate vẫn phải hợp lệ cho hostname client dùng.
+Java needs to trust the CA that signed the **gateway's** certificate and verify the `vault.example.com` SAN. Whether the gateway verifies TLS to the Vault backend (if the second hop uses HTTPS) is a **separate gateway configuration responsibility**. If the gateway forwards TLS without terminating it (passthrough), the Java application receives the Vault backend's certificate, so that certificate must still be valid for the hostname the client uses.
 
-Không suy đoán truststore Java phải chứa “Vault CA” chỉ vì dịch vụ ở cuối đường đi là Vault: điều quan trọng là **CA của certificate mà Java thật sự nhìn thấy trong handshake**.
+Do not assume Java's truststore must contain a “Vault CA” merely because the final backend is Vault: what matters is **the CA of the certificate Java actually sees during the handshake**.
 
-### 7.3. Tên Kubernetes Service và Vault HA
+### 7.3. Kubernetes Service Names and Vault HA
 
-Ví dụ client trong Pod gọi:
+Suppose a client inside a Pod calls:
 
 ```text
 https://vault.vault.svc.cluster.local:8200
 ```
 
-Chứng chỉ TLS tại đầu kết nối phải chứa `DNS:vault.vault.svc.cluster.local` hoặc một tên SAN phù hợp với endpoint mà client thực tế gọi. Nếu dùng DNS alias, tên ngắn của Service hoặc tên của ingress thì cũng phải cấp chứng chỉ tương ứng.
+The TLS certificate at the connection endpoint must include `DNS:vault.vault.svc.cluster.local` or a SAN matching the endpoint the client actually calls. If using a DNS alias, short Service name, or ingress hostname, the certificate must be issued accordingly.
 
-Với Vault HA, một node có thể quảng bá địa chỉ API trong tình huống redirect. Hãy kiểm tra **endpoint được client gọi và endpoint xuất hiện trong redirect**, bảo đảm DNS, HTTPS và chứng chỉ đều hợp lệ; một hostname không có SAN phù hợp vẫn sẽ lỗi dù nằm trong cùng cụm.
+With Vault HA, a node may advertise an API address during redirects. Verify both **the endpoint called by the client and any endpoint appearing in redirects** so DNS, HTTPS, and certificates are all valid; a hostname lacking a matching SAN will still fail even inside the same cluster.
 
-## 8. Chẩn đoán certificate chain, CA và tên máy chủ
+## 8. Diagnosing Certificate Chains, CAs, and Hostnames
 
-### 8.1. Kiểm tra bằng `openssl s_client`
+### 8.1. Checking with `openssl s_client`
 
-Với máy có OpenSSL và tệp CA phù hợp:
+On a host with OpenSSL and the appropriate CA file:
 
 ```bash
 openssl s_client -connect vault.example.internal:8200 -servername vault.example.internal -verify_hostname vault.example.internal -CAfile vault-root-ca.pem -verify_return_error -showcerts
 ```
 
-- `-connect`: địa chỉ TCP đích.
-- `-servername`: SNI dùng khi bắt tay TLS.
-- `-verify_hostname`: yêu cầu OpenSSL kiểm tra hostname; chỉ kiểm tra chain thôi **chưa đủ**.
-- `-CAfile`: CA được cấp tin cậy trong lệnh chẩn đoán.
-- `-showcerts`: hiển thị các chứng chỉ được server gửi để xem có thiếu intermediate không.
+- `-connect`: target TCP address.
+- `-servername`: SNI sent during the TLS handshake.
+- `-verify_hostname`: instructs OpenSSL to verify the hostname; checking the chain alone is **not enough**.
+- `-CAfile`: CA trusted for the diagnostic command.
+- `-showcerts`: prints the certificates sent by the server to spot missing intermediates.
 
-Lệnh này hỗ trợ kiểm tra nhanh ngoài Java, nhưng OpenSSL và Java có thể dùng kho CA, thuật toán và chính sách TLS khác nhau. **OpenSSL thành công không tự chứng minh HTTP client Java đã dùng đúng truststore.**
+This command helps perform quick checks outside Java, though OpenSSL and Java can use different CA stores, algorithms, and TLS policies. **OpenSSL succeeding does not automatically prove the Java HTTP client is using the right truststore.**
 
-### 8.2. Kiểm tra bằng `curl`
+### 8.2. Checking with `curl`
 
 ```bash
 curl --verbose --cacert vault-root-ca.pem "https://vault.example.internal:8200/v1/sys/health"
 ```
 
-Endpoint `sys/health` có thể trả HTTP status khác `200` tùy Vault đang standby, sealed hoặc uninitialized. Nếu nhận được HTTP response hợp lệ thì kết nối mạng/TLS đã thành công theo cấu hình TLS của **curl**; response code còn phải được phân tích theo trạng thái Vault.
+The `sys/health` endpoint can return an HTTP status other than `200` depending on whether Vault is standby, sealed, or uninitialized. Receiving a valid HTTP response confirms network/TLS connectivity under **curl's** TLS settings; the status code still needs to be interpreted based on Vault's state.
 
-Để chẩn đoán một IP trực tiếp nhưng vẫn giữ hostname chuẩn cho URL/SNI/kiểm tra SAN, có thể dùng:
+To diagnose a specific IP directly while keeping the standard hostname for URL/SNI/SAN verification, use:
 
 ```bash
 curl --verbose --cacert vault-root-ca.pem --resolve vault.example.internal:8200:10.20.30.40 "https://vault.example.internal:8200/v1/sys/health"
 ```
 
-`--resolve` ánh xạ tạm host sang IP ở phía **curl**; nó không sửa DNS của JVM hay chứng chỉ. Đây là kỹ thuật điều tra định tuyến hữu ích mà không tắt hostname verification.
+`--resolve` temporarily maps the host to an IP inside **curl**; it modifies neither JVM DNS nor certificates. This is a useful routing diagnostic technique without disabling hostname verification.
 
-### 8.3. Xem truststore Java và debug handshake
+### 8.3. Inspecting the Java Truststore and Debugging Handshakes
 
 ```bash
 keytool -list -v -keystore vault-truststore.p12 -storetype PKCS12
 ```
 
-Đọc thông báo lỗi Java theo **root cause**. Nếu cần điều tra sâu, có thể bật tùy chọn JVM sau trong môi trường được kiểm soát:
+Read Java error messages down to their **root cause**. For deep investigation in a controlled environment, you can enable the JVM option:
 
 ```text
 -Djavax.net.debug=ssl,handshake,trustmanager
 ```
 
-Log handshake có thể rất lớn và chứa thông tin nhận diện hệ thống/chứng chỉ, vì vậy chỉ bật tạm thời và quản lý quyền truy cập log. Thông thường không cần bật full TLS debug trong production để quan sát mọi request.
+Handshake logs can be very verbose and expose system/certificate details, so enable them only temporarily and restrict log access. Full TLS debugging should not normally be left enabled in production for all requests.
 
-### 8.4. Bảng phân loại lỗi
+### 8.4. Error Classification Table
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác minh/sửa đúng chỗ |
+| Symptom | Common Cause | How to Verify / Fix Properly |
 | --- | --- | --- |
-| `PKIX path building failed` | JVM không có CA tin cậy hoặc server thiếu intermediate | Xem CA trong truststore **được HTTP client dùng**, chain server và fingerprint CA. |
-| `No subject alternative DNS name matching ...` | SAN không khớp hostname trong URI | Cấp lại chứng chỉ đúng SAN hoặc đổi sang hostname hợp lệ có ý nghĩa vận hành. |
-| Lỗi khi kết nối qua IP | Chứng chỉ chỉ có DNS SAN | Dùng hostname có trong DNS SAN hoặc cấp chứng chỉ có IP SAN đúng. |
-| `certificate expired` / `not yet valid` | Chứng chỉ ngoài thời gian hiệu lực hoặc đồng hồ hệ thống sai | Kiểm tra thời hạn chứng chỉ và đồng bộ thời gian của các node. |
-| `handshake_failure` | Lệch TLS protocol/cipher, server yêu cầu mTLS hoặc cấu hình TLS khác | Kiểm tra thông tin handshake, TLS policy, client certificate nếu mTLS. |
-| Java lỗi nhưng Vault CLI hoạt động | JVM dùng truststore khác với Vault CLI | So sánh cấu hình JSSE/SSLContext và `VAULT_CACERT` của CLI. |
-| Lúc chạy qua ingress đúng, gọi Pod IP lại sai | Certificate hợp lệ cho ingress DNS nhưng không cho Pod IP | Dùng đúng điểm vào được cấp chứng chỉ, tránh gọi ngẫu nhiên bằng IP. |
-| HTTP `403` sau khi HTTPS thành công | Sai xác thực/token/policy/namespace | Điều tra Vault auth/policy; đây không phải lỗi truststore. |
+| `PKIX path building failed` | JVM lacks a trusted CA or server lacks an intermediate | Check CAs in the truststore **used by the HTTP client**, the server chain, and the CA fingerprint. |
+| `No subject alternative DNS name matching ...` | SAN does not match the URI hostname | Reissue the certificate with the proper SAN or switch to a valid operational hostname. |
+| Failure when connecting by IP | Certificate only has DNS SANs | Use a hostname present in DNS SANs or issue a certificate with the right IP SAN. |
+| `certificate expired` / `not yet valid` | Certificate outside validity window or system clock skew | Check certificate validity dates and node time synchronization. |
+| `handshake_failure` | TLS protocol/cipher mismatch, server requires mTLS, or other TLS settings | Inspect handshake details, TLS policy, and client certificate if mTLS is used. |
+| Java fails while Vault CLI succeeds | JVM uses a different truststore than the Vault CLI | Compare JSSE/`SSLContext` config against the CLI's `VAULT_CACERT`. |
+| Works via ingress, fails via Pod IP | Certificate valid for ingress DNS, not Pod IP | Use the certified entry point rather than calling Pod IPs directly. |
+| HTTP `403` after HTTPS succeeds | Wrong auth/token/policy/namespace | Investigate Vault auth/policy; this is not a truststore error. |
 
-**Không** sửa lỗi bằng `curl -k`, `--insecure`, Vault CLI skip-verify, `TrustManager` chấp nhận mọi certificate hoặc `HostnameVerifier` luôn trả `true`. Các biện pháp ấy có thể làm request chạy qua nhưng bỏ đi kiểm tra danh tính server, khiến token và secrets có thể được gửi tới một endpoint giả mạo.
+**Never** work around errors with `curl -k`, `--insecure`, Vault CLI skip-verify, a `TrustManager` accepting all certificates, or a `HostnameVerifier` always returning `true`. Those bypasses may let requests go through, but they strip away server identity verification, allowing tokens and secrets to be sent to a spoofed endpoint.
 
-## 9. Xoay CA, thay chứng chỉ và vòng đời truststore
+## 9. CA Rotation, Certificate Replacement, and Truststore Lifecycle
 
-Chứng chỉ server có ngày hết hạn; tổ chức có thể phải đổi intermediate hoặc root CA. Đây là công việc **quản trị vòng đời tin cậy**, có ảnh hưởng trực tiếp tới khả năng ứng dụng Spring Vault đăng nhập và gia hạn token/lease.
+Server certificates expire, and organizations may need to rotate intermediate or root CAs. This is **trust lifecycle management**, and it directly affects a Spring Vault application's ability to log in and renew tokens/leases.
 
-Một quy trình xoay CA an toàn, ở mức nguyên tắc:
+A safe CA rotation process, in principle:
 
-1. **Chuẩn bị CA mới:** xác minh fingerprint, phân phối chứng chỉ CA mới từ kênh tin cậy.
-2. **Giai đoạn chồng lấn:** khi chính sách cho phép, truststore client chứa cả CA cũ và CA mới để ứng dụng chấp nhận certificate chain trong giai đoạn chuyển đổi.
-3. **Đổi certificate server:** cấp và triển khai leaf/intermediate mới với SAN đúng cho mọi endpoint thực tế.
-4. **Kiểm thử từ đúng workload:** xác minh kết nối Spring Vault/Java qua endpoint, ingress và các tình huống Vault HA.
-5. **Rút CA cũ:** sau khi không còn endpoint hợp lệ dùng CA cũ và mọi client đã chuyển cấu hình, gỡ CA cũ theo kế hoạch.
+1. **Prepare the new CA:** verify its fingerprint and distribute the new CA certificate over a trusted channel.
+2. **Overlap period:** where policy permits, include both old and new CAs in the client truststore so the application accepts certificate chains during transition.
+3. **Swap server certificates:** issue and deploy new leaf/intermediate certificates with proper SANs for every real endpoint.
+4. **Test from the actual workload:** verify Spring Vault/Java connectivity across endpoints, ingresses, and Vault HA scenarios.
+5. **Retire the old CA:** once no valid endpoint uses the old CA and all clients have updated configs, remove the old CA as planned.
 
-**Không giả định** HTTP client luôn tự nạp lại truststore khi một tệp được thay thế trên disk. Nhiều SSL context và connection pool giữ trust material trong bộ nhớ; thay file có thể cần tạo lại SSL context, HTTP client hoặc restart ứng dụng để có hiệu lực. Đồng thời, connection HTTPS đang được tái sử dụng có thể chưa bắt tay TLS lại cho đến khi bị đóng.
+**Do not assume** HTTP clients automatically reload a truststore when a file changes on disk. Many SSL contexts and connection pools cache trust material in memory; replacing the file may require recreating the SSL context, HTTP client, or restarting the application to take effect. Likewise, existing reused HTTPS connections may not re-handshake TLS until closed.
 
-Trong Kubernetes/container, nên phân phối CA/truststore theo cơ chế volume hoặc secret/config được quản trị phù hợp và kiểm soát vòng đời cập nhật. Tránh đóng băng truststore quá cũ trong application image mà không có quy trình rebuild/redeploy trước khi CA hoặc leaf hết hạn.
+In Kubernetes/containers, distribute CAs/truststores using properly managed volumes or secrets/configs and govern the update lifecycle. Avoid baking aging truststores into application images without a rebuild/redeploy process before CA or leaf expiration.
 
-## 10. Kiểm thử tích hợp Spring Vault với TLS thực
+## 10. Integration Testing Spring Vault with Real TLS
 
-Một bài kiểm thử chất lượng cần đi qua **đúng HTTP client mà ứng dụng sẽ sử dụng**. Chỉ gọi `curl` thành công ngoài container không chứng minh `VaultTemplate` hoặc Spring Cloud Vault đang đọc truststore đúng.
+A thorough test must go through the **exact HTTP client the application will use**. A passing `curl` check outside the container does not prove `VaultTemplate` or Spring Cloud Vault reads the truststore properly.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| CA tin cậy + SAN khớp | HTTPS handshake thành công; sau đó mới kiểm tra auth/policy và API Vault. |
-| CA ký server chưa nằm trong truststore | Lỗi xác minh certificate chain; không gửi token vào request HTTP thành công. |
-| CA tin cậy nhưng SAN sai | Bắt tay/kiểm tra HTTPS thất bại do hostname mismatch. |
-| Server thiếu intermediate cần thiết | Client báo lỗi path building khi không dựng được chain. |
-| Server certificate hết hạn | Lỗi xác minh validity; không bỏ qua bằng trust-all. |
-| Kết nối qua ingress và trực tiếp | Kết quả phụ thuộc certificate/CA của endpoint thật sự kết thúc TLS ở từng đường đi. |
-| Sau khi đổi root CA | Chỉ kết nối thành công khi truststore được cập nhật và client thực sự nạp material mới. |
-| HTTPS thành công nhưng Vault trả `403` | Phân biệt lỗi quyền truy cập Vault với lỗi TLS. |
+| Trusted CA + matching SAN | HTTPS handshake succeeds; auth/policy and Vault APIs are checked next. |
+| Server-signing CA missing from truststore | Certificate chain verification fails; no token is sent in an HTTP request. |
+| Trusted CA but wrong SAN | HTTPS handshake/verification fails due to hostname mismatch. |
+| Server missing required intermediate | Client reports path-building failure when unable to construct the chain. |
+| Expired server certificate | Validity check fails; never bypassed via trust-all. |
+| Direct vs. ingress connection | Outcome depends on the certificate/CA of the endpoint actually terminating TLS on each path. |
+| After root CA rotation | Connection succeeds only once the truststore is updated and the client actually loads the new material. |
+| HTTPS succeeds but Vault returns `403` | Separates Vault authorization failures from TLS failures. |
 
-Có thể dựng một Vault thử nghiệm bật TLS hoặc một mock HTTPS server có chứng chỉ từ CA test để kiểm tra ba trường hợp **CA hợp lệ + hostname khớp**, **CA không tin cậy**, **hostname không khớp**. Với Spring Cloud Vault, xác minh cả giai đoạn Config Data import/startup nếu ứng dụng lấy cấu hình từ Vault ngay khi khởi động. Với Spring Vault trực tiếp, gọi operations phù hợp qua `VaultTemplate` và kiểm tra ngoại lệ thực tế.
+You can spin up a test Vault instance with TLS enabled or a mock HTTPS server using certificates from a test CA to verify all three cases: **valid CA + matching hostname**, **untrusted CA**, and **mismatched hostname**. For Spring Cloud Vault, also verify the Config Data import/startup phase if the application fetches configuration from Vault at boot. For direct Spring Vault, invoke operations through `VaultTemplate` and verify the actual exceptions.
 
-Khi cần đánh giá toàn bộ hệ thống, lặp lại các thử nghiệm theo workload authentication, KV, Transit, PKI và token/lease renewal. TLS handshake là lớp chung của các lời gọi ấy; còn các lỗi HTTP `401/403/404`, lease hết hạn hoặc policy thiếu quyền phải được kiểm tra ở lớp ứng dụng/Vault riêng.
+When evaluating the whole system, repeat checks across workload authentication, KV, Transit, PKI, and token/lease renewal. The TLS handshake is the shared foundation for all those calls, while HTTP `401/403/404`, expired leases, or missing policy permissions must be verified at the application/Vault layer separately.
 
-## 11. Bốn tình huống tự suy luận
+## 11. Four Reasoning Scenarios
 
-**Tình huống A — Thêm CA rồi vẫn lỗi:** ứng dụng ban đầu báo `PKIX path building failed`. Sau khi nhập root CA nội bộ vào truststore, lỗi chuyển thành `No subject alternative DNS name matching vault.example.internal`. Điều này cho thấy lớp trust đã được xử lý, nhưng certificate server vẫn cần SAN cho hostname ứng dụng sử dụng.
+**Scenario A — Adding the CA still fails:** the application initially reported `PKIX path building failed`. After importing the internal root CA into the truststore, the error changed to `No subject alternative DNS name matching vault.example.internal`. That shows trust has been resolved, while the server certificate still needs a SAN for the hostname the application uses.
 
-**Tình huống B — CLI hoạt động, Java không:** quản trị viên chạy `VAULT_CACERT=/etc/vault/ca.pem vault status` thành công, nhưng ứng dụng Java vẫn lỗi PKIX. Vault CLI đọc CA theo cấu hình của CLI, còn Java có truststore/SSLContext riêng. Cần xác minh cấu hình TLS của Java thay vì sao chép biến `VAULT_CACERT` rồi kỳ vọng JVM tự dùng.
+**Scenario B — CLI works, Java fails:** an administrator runs `VAULT_CACERT=/etc/vault/ca.pem vault status` successfully, yet the Java app still throws a PKIX error. The Vault CLI reads CA settings from its own configuration, whereas Java has its own truststore/`SSLContext`. Inspect Java's TLS setup rather than copying `VAULT_CACERT` and expecting the JVM to pick it up.
 
-**Tình huống C — Chuyển từ Service DNS sang ingress:** ban đầu Java gọi `https://vault.vault.svc.cluster.local:8200`, sau đó chuyển sang `https://vault.example.com`. Nếu ingress kết thúc TLS, CA và SAN cần kiểm tra là của ingress. Không mặc định dùng lại CA của certificate Vault backend mà bỏ qua certificate mới.
+**Scenario C — Switching from Service DNS to ingress:** Java initially called `https://vault.vault.svc.cluster.local:8200`, then switched to `https://vault.example.com`. If the ingress terminates TLS, the CA and SAN to verify belong to the ingress. Do not blindly reuse the Vault backend certificate's CA while ignoring the new certificate.
 
-**Tình huống D — Xoay root CA gây lỗi từng phần:** một số Pod có truststore cũ, một số Pod đã nạp CA mới. Khi certificate server đổi sang CA mới, chỉ nhóm Pod đã tin CA mới thành công. Giải pháp là triển khai truststore giai đoạn chồng lấn và xác minh từng replica trước khi đổi certificate, đồng thời kiểm tra thời điểm SSL context được nạp.
+**Scenario D — Root CA rotation causes partial failures:** some Pods hold the old truststore while others have loaded the new CA. Once the server certificate switches to the new CA, only Pods trusting the new CA succeed. The fix is to roll out an overlapping truststore and verify every replica before swapping the server certificate, while checking when the SSL context reloads.
 
-### Ghi nhớ
+### Key Takeaway
 
-Với Spring Vault, **truststore quyết định tin CA nào**, **certificate chain chứng minh chứng chỉ được cấp bởi CA đó**, và **SAN/hostname verification chứng minh endpoint đang kết nối có đúng tên**. Hãy xác định nơi TLS thực sự kết thúc, đưa **CA được xác minh** vào truststore mà HTTP client Java thật sự dùng, giữ tên host trong URI khớp SAN, không tắt kiểm tra chứng chỉ và kiểm thử cả quá trình xoay CA. Khi ba điều kiện này đúng, các thao tác `VaultTemplate`, xác thực workload, KV secrets, token/lease, Transit và PKI mới có một kênh HTTPS đáng tin cậy để hoạt động.
+In Spring Vault, the **truststore determines which CAs are trusted**, the **certificate chain proves the certificate was issued by that CA**, and **SAN/hostname verification proves the connected endpoint has the expected name**. Identify where TLS actually terminates, place the **verified CA** into the truststore used by the Java HTTP client, keep the URI hostname aligned with SANs, never disable certificate validation, and test CA rotation end-to-end. Only when these three conditions hold do `VaultTemplate`, workload authentication, KV secrets, tokens/leases, Transit, and PKI have a trustworthy HTTPS channel to operate over.

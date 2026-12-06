@@ -1,50 +1,50 @@
-# Áp dụng điều kiện phân quyền và phân tách đơn vị thuê
+# Enforcing Authorization and Tenant Isolation Conditions
 
-Trong ứng dụng nhiều đơn vị thuê, một câu SQL bind tham số đúng vẫn có thể trả dữ liệu của đơn vị khác nếu thiếu điều kiện phạm vi. Tương tự, người dùng đã đăng nhập không tự được phép đọc hoặc sửa mọi bản ghi trong tenant của họ.
+In multi-tenant applications, a properly parameterized SQL statement can still return data belonging to another tenant if scoping conditions are missing. Similarly, an authenticated user is not automatically permitted to read or modify every record within their tenant.
 
-Với MyBatis, cần đưa các điều kiện phân quyền và tenant vào thiết kế mapper, SQL, giao dịch và cache. Mục tiêu là mỗi đường truy cập dữ liệu đều thực hiện đúng phạm vi đã được xác định, kể cả truy vấn danh sách, cập nhật theo ID, thao tác theo lô và các query phụ.
+With MyBatis, authorization and tenant predicates must be built into mapper, SQL, transaction, and cache designs. The goal is for every data-access path to enforce the exact defined scope, including list queries, updates by ID, batch operations, and sub-queries.
 
-Bài này lấy mô hình dùng chung bảng với cột `tenant_id` làm ví dụ chính. Tenant là đơn vị thuê hoặc tổ chức có dữ liệu cần tách biệt theo hợp đồng của ứng dụng.
+This article uses a shared-table model with a `tenant_id` column as the primary example. A tenant is an organization or customer unit whose data must remain isolated according to the application's contract.
 
-## 1. Phân biệt xác thực, quyền thao tác và phạm vi bản ghi
+## 1. Distinguish authentication, action permissions, and record scope
 
-| Lớp kiểm soát | Câu hỏi |
+| Control layer | Question |
 |---|---|
-| Xác thực | Chủ thể đang gọi là ai? |
-| Quyền chức năng | Chủ thể có được gọi thao tác đọc, sửa, xuất hoặc quản trị không? |
-| Tenant | Thao tác đang áp dụng trong đơn vị thuê nào và chủ thể có quyền vào đó không? |
-| Quyền bản ghi | Trong tenant đó, chủ thể được thao tác trên những bản ghi nào? |
-| Quyền trường dữ liệu | Những cột hoặc thuộc tính nào được đọc/thay đổi? |
+| Authentication | Who is the calling principal? |
+| Functional permission | Is the principal permitted to invoke read, edit, export, or admin operations? |
+| Tenant | Which tenant does the operation apply to, and is the principal permitted into it? |
+| Record-level permission | Within that tenant, which records may the principal act upon? |
+| Field-level permission | Which columns or attributes may be read/modified? |
 
-Ví dụ, người dùng có quyền xem đơn hàng nhưng chỉ được xem đơn mình phụ trách. Quản lý có thể xem mọi đơn trong một tenant, nhưng không vì vậy mà được xem tenant khác.
+For example, a user may have permission to view orders, yet only orders they are responsible for. A manager may view all orders within one tenant, yet still must not view another tenant.
 
-Các lớp này cần kết hợp. Chỉ kiểm tra một role ở controller không thay thế điều kiện bản ghi trong truy vấn, nhất là khi cùng service được gọi từ job, message handler hoặc một API khác.
+These layers must work together. Checking a role solely at the controller does not replace record conditions in queries, especially when the same service is called from jobs, message handlers, or another API.
 
-## 2. Tenant phải đến từ một ngữ cảnh được xác nhận
+## 2. Tenant must come from a verified context
 
-Client có thể gửi tenant đang chọn trong path, header hoặc request body. Giá trị đó là một yêu cầu chọn ngữ cảnh, không phải bằng chứng có quyền.
+Clients may send the chosen tenant in the path, header, or request body. That value is a context selection request, not proof of authorization.
 
-Một luồng hợp lý:
+A sound flow:
 
 ```text
-Thông tin xác thực
-  -> xác định actor
-  -> lấy tenant được yêu cầu
-  -> kiểm tra actor còn có quyền vào tenant
-  -> tạo ngữ cảnh truy cập nội bộ
-  -> service kiểm tra thao tác
-  -> mapper nhận tenant/actor đã được xác nhận
+Authentication credentials
+  -> identify actor
+  -> obtain requested tenant
+  -> verify actor still has access to the tenant
+  -> build internal access context
+  -> service checks operation
+  -> mapper receives verified tenant/actor
 ```
 
-Không nhận một DTO từ request rồi chuyển nguyên `tenantId`, `actorId` hoặc `isAdmin` của DTO xuống mapper như nguồn quyền đáng tin cậy.
+Never accept a request DTO and pass its `tenantId`, `actorId`, or `isAdmin` straight down to the mapper as a trusted authorization source.
 
-Ngữ cảnh nội bộ nên biểu diễn đủ thông tin cần dùng và được giữ ổn định trong một thao tác. Nếu thiếu ngữ cảnh bắt buộc, từ chối thao tác; không tự chọn tenant mặc định, tenant đầu tiên hoặc bỏ điều kiện tenant.
+The internal context should represent all needed information and remain stable throughout an operation. If a mandatory context is missing, reject the operation; never fall back to a default tenant, the first tenant, or drop the tenant condition.
 
-Danh tính đã xác thực cũng không bảo đảm membership chưa bị thu hồi. Cơ chế kiểm tra và cache quyền phải đáp ứng yêu cầu về độ mới của quyền trong hệ thống.
+An authenticated identity also does not guarantee membership has not been revoked. Permission checks and permission caches must meet the system's freshness requirements.
 
-## 3. Một điều kiện tenant bắt buộc trong query cơ bản
+## 3. A mandatory tenant condition in a basic query
 
-Mapper đọc một đơn của người phụ trách:
+Mapper reading an order belonging to the assignee:
 
 ```java
 public interface OrderQueryMapper {
@@ -73,42 +73,42 @@ SQL:
 </select>
 ```
 
-Ở đây:
+Here:
 
-- Tenant giới hạn đơn vị dữ liệu.
-- Owner giới hạn bản ghi trong tenant.
-- ID chọn đối tượng cần đọc.
-- `deleted_at` là một quy tắc hiển thị khác, không thay cho tenant hay owner.
+- Tenant bounds the data partition.
+- Owner bounds records within the tenant.
+- ID selects the target object to read.
+- `deleted_at` is a separate visibility rule, not a substitute for tenant or owner.
 
-Dùng `#{...}` để bind các giá trị. Binding ngăn dữ liệu trở thành cú pháp SQL, còn các điều kiện hiện diện trong query mới thực thi nghĩa phạm vi đã thiết kế.
+Use `#{...}` to bind values. Binding prevents data from becoming SQL syntax, while the predicates present in the query enforce the designed scope.
 
-Không dựa vào giả định “ID rất khó đoán” hoặc “ID là duy nhất toàn hệ thống” để bỏ điều kiện quyền. Một ID hợp lệ của tenant khác vẫn không phải dữ liệu được phép đọc.
+Never rely on assumptions like "IDs are hard to guess" or "IDs are globally unique" to omit authorization conditions. A valid ID belonging to another tenant is still unauthorized data.
 
-## 4. Quyền xem toàn tenant nên có đường gọi rõ
+## 4. Tenant-wide read access should have an explicit call path
 
-Có thể tách hai phương thức:
+Two methods can be separated:
 
 ```text
 findOwnedOrder(tenantId, actorId, orderId)
 findOrderInTenant(tenantId, orderId)
 ```
 
-Service chỉ gọi phương thức thứ hai sau khi xác nhận quyền xem toàn tenant. Dù xem toàn tenant, query vẫn giữ `tenant_id`.
+The service calls the second method only after confirming tenant-wide read permission. Even for tenant-wide access, the query retains `tenant_id`.
 
-Cách khác là một criteria nội bộ biểu diễn phạm vi bằng một tập giá trị hữu hạn. Nếu dùng SQL động, mọi giá trị không nhận diện phải bị từ chối hoặc dẫn tới không có quyền, thay vì rơi vào nhánh rộng nhất.
+An alternative is an internal criteria object representing scope with a finite enum/value set. If using dynamic SQL, any unrecognized value must be rejected or lead to no access, rather than falling back to the broadest branch.
 
-Không dùng quy ước như:
+Avoid conventions such as:
 
 ```text
-actorId = null  -> xem mọi owner
- tenantId = null -> xem mọi tenant
+actorId = null  -> view all owners
+ tenantId = null -> view all tenants
 ```
 
-cho một mapper được dùng rộng rãi. Một lỗi truyền tham số có thể biến thành mở rộng quyền. Tách đường quản trị hoặc kiểu phạm vi rõ giúp người đọc nhìn thấy nơi quyền được nâng lên.
+in a widely used mapper. A parameter-passing bug can turn into privilege escalation. Separating admin paths or explicit scope types makes it clear where privileges are elevated.
 
-## 5. Nhóm AND/OR đúng để không thoát phạm vi tenant
+## 5. Group `AND`/`OR` properly to avoid escaping tenant scope
 
-Khi quyền đọc gồm “là owner hoặc có grant”, tenant phải áp dụng cho toàn bộ nhóm quyền:
+When read access means "is owner or holds a grant", tenant must apply to the entire permission group:
 
 ```xml
 WHERE o.tenant_id = #{tenantId}
@@ -125,21 +125,21 @@ WHERE o.tenant_id = #{tenantId}
   )
 ```
 
-Không viết logic theo kiểu:
+Never write logic resembling:
 
 ```text
- tenant phù hợp AND là owner OR có grant
+ tenant matches AND is owner OR has grant
 ```
 
-rồi hy vọng SQL hiểu tenant áp dụng cho cả hai nhánh. Dấu ngoặc phải diễn đạt đúng cấu trúc quyền.
+and hope SQL applies tenant to both branches. Parentheses must express the exact permission structure.
 
-Nếu grant có thời hạn, trạng thái hoặc bị thu hồi, query hoặc cơ chế quyền tương ứng phải kiểm tra các yếu tố đó. Không chỉ kiểm tra rằng từng có một hàng grant tồn tại.
+If grants have expiration, status, or revocation, the query or permission mechanism must check those attributes as well. Do not merely check that a grant row ever existed.
 
-`EXISTS` thường diễn đạt tốt điều kiện có quyền và tránh nhân một hàng đơn thành nhiều hàng khi có nhiều grant phù hợp. Tuy nhiên, vẫn cần kiểm tra index và kế hoạch thực thi theo dữ liệu thật.
+`EXISTS` usually expresses permission checks cleanly and avoids multiplying one order row into many rows when multiple matching grants exist. However, still inspect indexes and execution plans against realistic data.
 
-## 6. Join và query con phải giữ quan hệ tenant
+## 6. Joins and sub-queries must preserve tenant relationships
 
-Đọc đơn kèm items:
+Reading an order along with items:
 
 ```xml
 SELECT
@@ -157,9 +157,9 @@ WHERE o.tenant_id = #{tenantId}
   AND o.id = #{orderId}
 ```
 
-Không chỉ kiểm tra bảng parent rồi join child bằng một ID có thể trùng giữa tenant. Điều kiện join cần phản ánh đúng khóa và mô hình dữ liệu.
+Never check only the parent table and then join child rows on an ID that might collide across tenants. Join conditions must reflect the actual keys and data model.
 
-Với query children riêng, cũng cần tenant:
+When querying children separately, tenant is still required:
 
 ```xml
 WHERE i.tenant_id = #{tenantId}
@@ -171,35 +171,35 @@ WHERE i.tenant_id = #{tenantId}
   </foreach>
 ```
 
-Danh sách parent phải đến từ một bước đã xác định phạm vi quyền theo thiết kế, không chỉ đổi tên danh sách request thành `authorizedOrderIds`.
+The parent list must originate from a step that verified authorization by design, not merely renaming a request list to `authorizedOrderIds`.
 
-Khi danh sách rỗng, service trả ngay hoặc mapper có nhánh không trả hàng. Không bỏ điều kiện ID và đọc toàn bộ children của tenant ngoài ý định.
+When the list is empty, the service returns immediately or the mapper uses a branch returning no rows. Never drop the ID condition and unintentionally read all children of the tenant.
 
-## 7. Danh sách, count, tổng hợp và export phải cùng chính sách
+## 7. Lists, counts, aggregations, and exports must share the same policy
 
-Một API có thể giữ query dữ liệu đúng nhưng query count thiếu điều kiện owner. Dù không trả bản ghi chi tiết, tổng số vẫn có thể làm lộ thông tin ngoài phạm vi.
+An API might keep the data query correct while its count query omits the owner predicate. Even without returning detailed records, totals can leak out-of-scope information.
 
-Những đường cần kiểm tra cùng nhau:
+Paths to review together:
 
-| Đường đọc | Điều cần giữ |
+| Read path | What to preserve |
 |---|---|
-| Danh sách | Chỉ những bản ghi được phép, sort/phân trang đúng |
-| Chi tiết | Không đọc theo ID đơn lẻ mà bỏ quyền |
-| Count | Đếm cùng tập dữ liệu được phép |
-| Tổng hợp | Chỉ cộng/nhóm dữ liệu được phép |
-| Export | Không dùng mapper rộng hơn vì bỏ phân trang |
-| Autocomplete | Không làm lộ tên hoặc mã của tenant/bản ghi khác |
-| Query phụ | Giữ đúng tenant và phạm vi liên quan |
+| List | Only authorized records, proper sort/pagination |
+| Detail | Never read by single ID omitting permissions |
+| Count | Count the exact same authorized dataset |
+| Aggregation | Sum/group only authorized data |
+| Export | Never use a broader mapper because pagination was removed |
+| Autocomplete | Never expose names or codes of other tenants/records |
+| Sub-queries | Preserve correct tenant and related scope |
 
-Có thể tái sử dụng một SQL fragment khi ngữ cảnh alias và quyền thật sự giống nhau. Fragment cần có hợp đồng rõ, không trở thành cơ chế chèn điều kiện tùy tiện khiến người đọc không biết query cuối có tenant hay không.
+A SQL fragment can be reused when alias context and permissions genuinely match. Fragments must have explicit contracts and never become an arbitrary injection mechanism that hides whether the final query includes tenant filters.
 
-Khi quyền ở các use case khác nhau, cần diễn đạt sự khác nhau thay vì ép mọi query dùng chung một fragment quá tổng quát.
+When permissions differ across use cases, express those differences explicitly instead of forcing every query onto an overly generic fragment.
 
-## 8. Kiểm tra điều kiện ngay trong UPDATE hoặc DELETE
+## 8. Enforce conditions directly inside `UPDATE` or `DELETE`
 
-Một luồng chỉ “SELECT để kiểm tra quyền, sau đó UPDATE theo ID” có khoảng hở nếu owner, trạng thái hoặc quyền liên quan thay đổi giữa hai bước.
+A flow that only does "SELECT to check permissions, then UPDATE by ID" leaves a gap if owner, state, or relevant permissions change between the two steps.
 
-Khi có thể biểu diễn quyền bằng điều kiện dữ liệu, đưa điều kiện cần thiết vào chính câu lệnh ghi:
+When permissions can be expressed as data predicates, place the needed conditions directly in the write statement:
 
 ```xml
 <update id="updateOwnedDraftNote">
@@ -214,32 +214,32 @@ Khi có thể biểu diễn quyền bằng điều kiện dữ liệu, đưa đi
 </update>
 ```
 
-Service vẫn kiểm tra quyền chức năng trước. Predicate trong UPDATE bổ sung việc chỉ thay đổi hàng còn khớp tenant, owner, trạng thái và version tại thời điểm câu lệnh được database xử lý theo cơ chế đồng thời của nó.
+The service still checks functional permissions beforehand. Predicates in the `UPDATE` ensure only rows still matching tenant, owner, state, and version at execution time are modified under the database's concurrency semantics.
 
-Nếu số hàng tác động không đạt kỳ vọng, không báo thành công như thể dữ liệu đã được cập nhật. Trường hợp không khớp có thể do không tồn tại, không có quyền, sai trạng thái hoặc xung đột version.
+If the affected row count does not meet expectations, never report success as if data were updated. Zero matches could mean non-existent, unauthorized, wrong state, or a version conflict.
 
-Cách phân loại response cần theo hợp đồng API. Không cần truy vấn rộng hơn để tiết lộ cho client rằng ID của tenant khác thật sự tồn tại chỉ nhằm phân biệt lỗi.
+Response classification must follow the API contract. Never run a broader query just to tell the client whether another tenant's ID actually exists solely to distinguish error messages.
 
-Với executor batch, giá trị trả sớm từ lời gọi mapper không nhất thiết là số hàng đã ghi thực tế. Phải xử lý kết quả flush và giao dịch phù hợp trước khi kết luận thao tác thành công.
+With a batch executor, early return values from mapper calls are not necessarily actual written row counts. Handle flush results and transactions appropriately before concluding the operation succeeded.
 
-## 9. INSERT cũng có phạm vi quyền
+## 9. `INSERT` also has permission scope
 
-Không chỉ đọc và cập nhật mới cần tenant. Khi tạo đơn:
+Reads and updates are not the only operations needing tenant scoping. When creating an order:
 
-- `tenant_id` lấy từ ngữ cảnh đã xác nhận.
-- Owner được chọn theo quyền của thao tác, không mặc định tin giá trị request.
-- Các khóa liên quan như customer, project hoặc parent phải thuộc phạm vi cho phép.
-- Không cho request gán thêm các cột quyền/trạng thái ngoài hợp đồng.
+- `tenant_id` comes from the verified context.
+- Owner is assigned per operation permissions, never trusting request values by default.
+- Related keys such as customer, project, or parent must belong to the permitted scope.
+- Never allow requests to set extra permission/status columns outside the contract.
 
-Khi tạo child, có thể kiểm tra parent trong cùng transaction hoặc dùng cấu trúc INSERT từ tập parent đủ điều kiện, tùy thiết kế. Điều quan trọng là ID parent hợp lệ về kiểu không đồng nghĩa parent thuộc tenant và được phép dùng.
+When creating child records, verify the parent within the same transaction or use an `INSERT` structure selecting from eligible parents, depending on design. Importantly, a type-valid parent ID does not mean the parent belongs to the tenant and is authorized for use.
 
-Tránh truyền một model có mọi field database từ request xuống `insert`/`update` một cách không kiểm soát. Chọn các cột được ghi và giá trị do hệ thống sở hữu một cách tường minh.
+Avoid passing a model containing every database column straight from the request into `insert`/`update` unchecked. Explicitly specify writable columns and system-owned values.
 
-Đây là vấn đề quyền gán trường dữ liệu; `#{...}` vẫn bind an toàn một `tenantId` sai nếu ứng dụng cung cấp giá trị đó.
+This is a field-level assignment authorization issue; `#{...}` will still safely bind a wrong `tenantId` if the application supplies it.
 
-## 10. Ràng buộc database hỗ trợ giữ dữ liệu đúng tenant
+## 10. Database constraints help keep data in the right tenant
 
-Với ID có phạm vi trong tenant, có thể dùng khóa ghép. Ví dụ cấu trúc rút gọn:
+When IDs are scoped within a tenant, composite keys can be used. Condensed structural example:
 
 ```sql
 CREATE TABLE purchase_order (
@@ -260,221 +260,221 @@ CREATE TABLE order_item (
 );
 ```
 
-Khóa ngoại ghép giúp ngăn một child khai tenant A nhưng tham chiếu parent chỉ tồn tại ở tenant B qua quan hệ đó.
+Composite foreign keys prevent a child claiming tenant A from referencing a parent that exists only in tenant B through that relation.
 
-Nó không thay thế phân quyền actor và không tự thêm tenant predicate vào SELECT. Database constraint giữ invariant dữ liệu; mapper và cơ chế quyền quyết định tập hàng được thao tác.
+They do not replace actor authorization and do not automatically add tenant predicates to `SELECT`. Database constraints enforce data invariants; mappers and authorization mechanisms govern which rows can be accessed.
 
-Nếu ID parent duy nhất toàn hệ thống, vẫn cần đánh giá ràng buộc nào bảo đảm `tenant_id` trên child khớp parent. Duy nhất toàn cục của ID và tính nhất quán tenant là hai điều khác nhau.
+If parent IDs are globally unique, still evaluate what constraint guarantees `tenant_id` on the child matches the parent. Global ID uniqueness and tenant consistency are two distinct properties.
 
-## 11. Thao tác theo lô cần định nghĩa “toàn bộ” hay “phần được phép”
+## 11. Batch operations must define "all-or-nothing" versus "permitted subset"
 
-Giả sử client gửi mười ID, trong đó một ID không được phép. API cần xác định:
+Suppose a client sends ten IDs, one of which is unauthorized. The API must specify:
 
-- Từ chối toàn bộ yêu cầu và không giữ thay đổi nào?
-- Chỉ xử lý các hàng được phép và trả kết quả từng phần?
-- Hay dùng một quy tắc khác được mô tả rõ?
+- Reject the entire request and keep no changes?
+- Process only permitted rows and return partial results?
+- Or apply another explicitly documented rule?
 
-Không âm thầm cập nhật chín hàng rồi trả thành công chung nếu hợp đồng yêu cầu mười hàng cùng thành công.
+Never silently update nine rows and return overall success if the contract requires all ten to succeed together.
 
-Các câu lệnh vẫn cần tenant và điều kiện quyền. Nếu thực hiện kiểm tra rồi ghi thành nhiều bước, phải thiết kế giao dịch và cơ chế đồng thời tương ứng.
+Statements still need tenant and permission conditions. If checking and writing occur across multiple steps, design matching transaction and concurrency controls.
 
-Không so sánh máy móc `affectedRows == ids.size()` trong mọi trường hợp: danh sách có thể trùng ID, cách đếm hàng thay đổi/khớp có thể phụ thuộc loại thao tác và driver, hoặc batch chưa thực thi xong. Chuẩn hóa đầu vào và kiểm chứng hợp đồng số hàng theo môi trường thật.
+Do not mechanically compare `affectedRows == ids.size()` in every case: the list might contain duplicates, matched-vs-changed row counts can depend on operation type and driver, or batches may not have flushed yet. Normalize inputs and verify row-count contracts against the real environment.
 
-Với trường hợp cần toàn bộ thành công, phát hiện kết quả không đạt phải dẫn tới hành vi rollback theo thiết kế, không chỉ ghi một cảnh báo rồi commit phần còn lại.
+When all-or-nothing is required, detecting a shortfall must trigger rollback per design, not merely log a warning and commit the rest.
 
-## 12. Không tin cache chỉ vì SQL đã có tenant ở đâu đó
+## 12. Do not trust caches merely because SQL contains tenant somewhere
 
-Cache là một ranh giới dữ liệu quan trọng. Kết quả cho tenant hoặc phạm vi quyền khác nhau phải không bị dùng lại nhầm.
+Caches are a critical data boundary. Results for different tenants or permission scopes must never be mistakenly reused.
 
-Khi tenant/actor là tham số thật sự tham gia truy vấn, những giá trị liên quan cần được phản ánh đúng trong khóa cache của đường chạy. Nhưng các trường hợp sau dễ gây lỗi:
+When tenant/actor are real query parameters, the relevant values must be accurately reflected in the execution path's cache keys. However, the following patterns easily introduce bugs:
 
-- Plugin thêm điều kiện sau khi khóa cache liên quan đã được tạo mà không giữ nhất quán.
-- Tenant chỉ nằm trong `ThreadLocal` hoặc trạng thái connection, trong khi SQL và tham số dùng tạo cache key giống nhau.
-- Thêm tenant vào một map tham số nhưng giá trị đó không tham gia SQL/mapping liên quan rồi giả định khóa cache tự biết phân biệt.
-- Cache ở tầng service dùng mỗi `orderId` cho nhiều tenant.
-- Cache dữ liệu quyền không đáp ứng yêu cầu thu hồi quyền.
+- A plugin appends predicates after the relevant cache key has already been computed without maintaining consistency.
+- Tenant sits only in `ThreadLocal` or connection state while the SQL and parameters used to compute cache keys remain identical.
+- Adding tenant into a parameter map without it participating in the SQL/mapping and assuming cache keys distinguish it automatically.
+- A service-layer cache keyed solely by `orderId` across multiple tenants.
+- Permission data caches failing to meet permission-revocation freshness requirements.
 
-`useCache="false"` của một select không có nghĩa mọi cache ở mọi tầng đã tắt; cần phân biệt cache cấp namespace với local cache trong session và cache của ứng dụng.
+`useCache="false"` on a select does not mean all caches across all layers are disabled; distinguish namespace-level cache from session local cache and application caches.
 
-Không tái sử dụng một `SqlSession` qua các ngữ cảnh quyền/tenant theo cách không được kiểm soát. Với cache có dữ liệu phụ thuộc quyền, cần chính sách khóa, invalidation và độ mới rõ ràng. TTL đơn thuần không đáp ứng yêu cầu thu hồi ngay nếu hợp đồng đòi hỏi như vậy.
+Never reuse a `SqlSession` across different permission/tenant contexts in an uncontrolled way. For permission-dependent cached data, define clear key structures, invalidation, and freshness policies. Simple TTLs do not satisfy immediate revocation if the contract requires it.
 
-## 13. Plugin tenant có thể giảm lặp nhưng không tự chứng minh đúng quyền
+## 13. Tenant plugins reduce repetition but do not prove authorization
 
-Một interceptor thêm tenant predicate có thể hữu ích, nhưng phải kiểm chứng:
+An interceptor adding tenant predicates can help, but must be verified:
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why does it matter? |
 |---|---|
-| Chặn tại điểm nào? | Cache hit có thể không đi tới một điểm JDBC thấp |
-| Áp dụng những statement nào? | Mapper mới hoặc query phụ có thể bị bỏ sót |
-| SQL nào được hỗ trợ? | Join, CTE, UNION và subquery cần hiểu đúng cấu trúc |
-| Thay SQL trước/sau cache key? | Phải giữ SQL, tham số và cache nhất quán |
-| Phối hợp phân trang/count ra sao? | Query dữ liệu và query đếm cần cùng phạm vi |
-| Thiếu tenant thì làm gì? | Không được biến thành bỏ điều kiện |
-| Đường quản trị được nhận diện thế nào? | Không dùng một cờ client có thể bật |
+| Where does it intercept? | Cache hits may bypass a low-level JDBC interception point |
+| Which statements are covered? | New mappers or sub-queries might be missed |
+| Which SQL forms are supported? | Joins, CTEs, UNIONs, and subqueries require accurate structural parsing |
+| Does it alter SQL before/after cache key creation? | SQL, parameters, and caches must stay consistent |
+| How does it coordinate pagination/counts? | Data queries and count queries need identical scope |
+| What happens when tenant is missing? | Must never drop the condition |
+| How are admin paths identified? | Never rely on a client-toggleable flag |
 
-Nối `AND tenant_id = ...` bằng regex hoặc thay chuỗi không đủ để xử lý mọi SQL và alias. Plugin còn phải giữ parameter mappings và additional parameters của SQL động đúng.
+Appending `AND tenant_id = ...` via regex or string replacement is insufficient to handle all SQL and aliases. Plugins must also keep parameter mappings and dynamic SQL additional parameters accurate.
 
-Ngay cả khi tenant plugin đúng, quyền theo owner, grant hoặc trường dữ liệu vẫn cần thiết kế riêng. Tenant isolation và authorization có liên hệ nhưng không phải một quy tắc duy nhất.
+Even when a tenant plugin is correct, owner, grant, or field-level permissions still require dedicated design. Tenant isolation and authorization are related, not a single identical rule.
 
-## 14. Ngữ cảnh thread và công việc bất đồng bộ
+## 14. Thread context and asynchronous work
 
-Nếu ứng dụng dùng `ThreadLocal` chứa tenant hoặc actor, phải có vòng đời rõ:
+If the application uses a `ThreadLocal` holding tenant or actor, it must have a strict lifecycle:
 
 ```text
-Thiết lập ngữ cảnh đã xác nhận
-  -> xử lý thao tác
-  -> phục hồi hoặc xóa trong finally
+Set verified context
+  -> execute operation
+  -> restore or clear in finally
 ```
 
-Thread pool tái sử dụng thread. Thiếu cleanup sau một lỗi có thể khiến công việc sau nhận ngữ cảnh trước đó.
+Thread pools reuse threads. Missing cleanup after an error can cause subsequent work to inherit the prior context.
 
-Lời gọi lồng cần phục hồi ngữ cảnh cũ khi thoát, không chỉ xóa tùy ý. Công việc bất đồng bộ không tự nhận đúng ngữ cảnh của thread gửi; cần cơ chế truyền dữ liệu nội bộ đã được kiểm soát và xác định chính sách kiểm tra quyền tại thời điểm chạy.
+Nested calls must restore the previous context upon exit rather than blindly clearing it. Asynchronous tasks do not automatically inherit the submitting thread's context; use controlled internal context propagation and define permission re-evaluation policies at execution time.
 
-Job không có HTTP request vẫn cần một chủ thể dịch vụ và tenant/phạm vi rõ. Không tạo quy tắc “không có request thì xem toàn bộ” như một mặc định chung.
+Jobs without an HTTP request still require a service principal and explicit tenant/scope. Never establish a default rule like "no request means access everything".
 
-Nếu message chứa tenant, cần xem xét nguồn message, quyền của bên phát và cách xử lý ở consumer. Đổi kênh truyền không tự biến tenant thành một quyền hợp lệ.
+If a message carries a tenant, evaluate the message source, publisher permissions, and consumer handling. Changing transport channels does not automatically turn a tenant value into valid authorization.
 
-## 15. Schema/database riêng cũng cần định tuyến đúng
+## 15. Separate schemas/databases also require proper routing
 
-Các mô hình thường gặp:
+Common models:
 
-| Mô hình | Ranh giới cần giữ |
+| Model | Boundaries to maintain |
 |---|---|
-| Dùng chung bảng, có tenant_id | Predicate, khóa/join và cache phân biệt tenant |
-| Schema riêng | Chọn schema từ cấu hình đã xác nhận, tránh trạng thái session rò qua pool |
-| Database/datasource riêng | Chọn đúng datasource/factory và transaction tương ứng |
+| Shared tables with `tenant_id` | Predicates, keys/joins, and caches distinguish tenants |
+| Separate schemas | Choose schema from verified config; avoid session state leaking across pool |
+| Separate databases/datasources | Choose matching datasource/factory and transaction |
 
-Khi dùng định tuyến datasource, tenant phải được xác định trước khi connection/giao dịch được gắn với nguồn dữ liệu cần dùng. Đổi một biến tenant giữa giao dịch không có nghĩa connection hiện tại tự chuyển database.
+With datasource routing, the tenant must be determined before a connection/transaction is bound to the target datasource. Changing a tenant variable mid-transaction does not switch the current connection to another database.
 
-Không chèn schema request trực tiếp bằng `${schema}`. Cần ánh xạ từ tenant được phép sang cấu hình/identifier do hệ thống quản lý.
+Never inject a request schema directly with `${schema}`. Map from an authorized tenant to system-managed configuration/identifiers.
 
-Tách database có thể tăng mức cô lập nhưng không tự giải quyết quyền actor trong mỗi database, định tuyến sai hoặc việc giữ ngữ cảnh của request trước.
+Separating databases can increase isolation, yet does not automatically solve actor permissions inside each database, misrouting, or stale contexts carried over from prior requests.
 
-## 16. Row-level security cần phối hợp với connection pool và cache
+## 16. Row-level security must coordinate with connection pools and caches
 
-Một số database hỗ trợ row-level security để thực thi chính sách theo hàng. Đây có thể là một lớp bảo vệ bổ sung hoặc một phần chính sách trung tâm, tùy kiến trúc.
+Some databases support row-level security (RLS) to enforce per-row policies. Depending on architecture, this can be an extra defense layer or part of the central policy.
 
-Nếu chính sách dựa vào ngữ cảnh đặt trên connection, phải bảo đảm:
+If policies rely on context set on the connection, ensure:
 
-- Ngữ cảnh được thiết lập trên đúng physical connection phục vụ câu SQL.
-- Vòng đời ngữ cảnh khớp giao dịch/thao tác.
-- Connection không quay về pool với trạng thái quyền sai.
-- Đường lỗi, timeout và hủy tác vụ đều được xử lý phù hợp.
-- Tài khoản database thực tế không vô tình bỏ qua chính sách vì đặc quyền hoặc vai trò sở hữu.
+- Context is set on the exact physical connection serving the SQL.
+- Context lifecycle matches the transaction/operation.
+- Connections never return to the pool with stale authorization state.
+- Error, timeout, and cancellation paths are all properly handled.
+- The actual database account does not inadvertently bypass policies via superuser or table-owner privileges.
 
-Ví dụ PostgreSQL có cơ chế thiết lập cấu hình theo transaction. Nếu ứng dụng dùng cơ chế đó, cần một transaction thực sự và cùng connection; trong autocommit, một lệnh thiết lập chỉ có phạm vi transaction của chính nó có thể kết thúc trước query tiếp theo.
+For instance, PostgreSQL offers transaction-scoped configuration settings. If using that mechanism, ensure an actual transaction and the same connection are used; under autocommit, a setting command forms its own transaction and can finish before the next query.
 
-RLS không tự làm cache MyBatis hoặc service hiểu tenant. Một kết quả lấy từ cache có thể không đi xuống database để chính sách được đánh giá lại. Phải thiết kế cache theo phạm vi quyền và kiểm thử bằng vai trò database thực tế.
+RLS does not automatically make MyBatis or service caches tenant-aware. A cached result may never hit the database for the policy to be re-evaluated. Design caches around permission scope and test using the real database role.
 
-Nếu ứng dụng có quyền tự đặt tenant trên session database, cơ chế đó còn dựa vào sự đúng đắn của bước xác nhận ngữ cảnh ứng dụng; nó không tự bảo vệ trước mọi trường hợp thông tin truy cập database bị sử dụng sai.
+If the application has privileges to set tenant in the database session, that mechanism still relies on the correctness of the application's context verification; it cannot protect against all cases where database credentials themselves are misused.
 
-## 17. Đường quản trị xuyên tenant phải được tách và kiểm soát
+## 17. Cross-tenant admin paths must be separated and controlled
 
-Có hệ thống cần tác vụ hỗ trợ hoặc vận hành đọc nhiều tenant. Hãy biểu diễn nó bằng một năng lực và đường thực thi rõ:
+Some systems need support or operational tasks reading across tenants. Express them as explicit capabilities and execution paths:
 
-- Xác định ai hoặc service principal nào được dùng.
-- Giới hạn thao tác và phạm vi thật sự cần.
-- Ghi nhận ngữ cảnh truy cập phù hợp mà không log dữ liệu nhạy cảm quá mức.
-- Dùng mapper/repository hoặc cấu hình riêng khi điều đó giúp tránh gọi nhầm.
-- Kiểm thử không thể bật đường đó bằng tham số request thông thường.
+- Define which user or service principal is permitted.
+- Limit actions and scope strictly to what is needed.
+- Record appropriate access context without over-logging sensitive data.
+- Use dedicated mappers/repositories or configurations when that helps prevent accidental calls.
+- Test that normal request parameters cannot activate those paths.
 
-Không dùng `tenantId = 0`, `tenantId = null` hoặc một tenant đặc biệt để âm thầm biểu diễn “bỏ mọi giới hạn” trong mapper nghiệp vụ chung.
+Never use `tenantId = 0`, `tenantId = null`, or a magic tenant ID to silently signify "bypass all restrictions" in a shared business mapper.
 
-Một admin của tenant A không tự là admin toàn hệ thống. Mô hình quyền cần phân biệt hai vai trò đó ở nơi quyết định quyền, không chỉ ở tên nút trên giao diện.
+An admin of tenant A is not automatically a system-wide admin. The permission model must distinguish those two roles where authorization decisions happen, not just in UI button names.
 
-## 18. Kiểm thử bằng dữ liệu dễ phát hiện đọc chéo
+## 18. Test with data that exposes cross-tenant reads easily
 
-Dữ liệu thử nghiệm nên có:
+Test fixtures should include:
 
 ```text
 Tenant A:
-  đơn id 100, owner A1, nội dung chỉ thuộc A
-  đơn id 101, owner A2
+  order id 100, owner A1, content exclusive to A
+  order id 101, owner A2
 
 Tenant B:
-  đơn id 100, owner B1, nội dung khác A
-  child có dữ liệu đặc trưng của B
+  order id 100, owner B1, content distinct from A
+  child rows containing B-specific data
 ```
 
-Nếu mô hình dùng ID toàn cục, vẫn tạo các bản ghi tenant khác có giá trị dễ phân biệt. Mục tiêu là làm lộ việc bỏ tenant hoặc dùng nhầm join/cache.
+Even if the model uses globally unique IDs, create records across distinct tenants with easily distinguishable values. The aim is to catch missing tenant filters or faulty joins/caches.
 
-Ma trận quan trọng:
+Key test matrix:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected outcome |
 |---|---|
-| A1 đọc đơn của mình trong A | Đúng dữ liệu |
-| A1 đọc đơn A2 khi không có grant | Không nhận dữ liệu ngoài quyền |
-| A1 gửi tenant B | Bị từ chối ở bước xác nhận hoặc không có truy cập theo contract |
-| Admin A đọc tenant B | Không được nâng thành admin toàn hệ thống |
-| Join parent/child | Không có child của tenant khác |
-| Count/tổng hợp/export | Cùng phạm vi quyền với use case tương ứng |
-| UPDATE sai owner/tenant/version | Không thay đổi hàng ngoài điều kiện |
-| INSERT child tham chiếu parent tenant khác | Không tạo quan hệ sai tenant |
-| Danh sách ID rỗng | Không mở rộng thao tác |
-| Thiếu ngữ cảnh | Từ chối hoặc không có kết quả theo thiết kế an toàn |
+| A1 reads own order in A | Correct data |
+| A1 reads A2's order without grant | No out-of-scope data returned |
+| A1 submits tenant B | Rejected at context verification or no access per contract |
+| Admin A reads tenant B | Not elevated to system-wide admin |
+| Parent/child join | No child rows from another tenant |
+| Count/aggregation/export | Identical permission scope as the corresponding use case |
+| `UPDATE` with wrong owner/tenant/version | Modifies no out-of-condition rows |
+| `INSERT` child referencing parent in other tenant | Does not create cross-tenant relation |
+| Empty ID list | Does not widen operation |
+| Missing context | Rejected or empty under fail-closed design |
 
-Kiểm tra trạng thái database sau thao tác ghi, không chỉ response của service.
+Inspect database state after write operations, not solely service responses.
 
-## 19. Kiểm thử cache, thu hồi quyền và đồng thời
+## 19. Test caching, permission revocation, and concurrency
 
-Các kiểm tra quyền cần có tình huống liên tiếp:
+Authorization tests should include sequential scenarios:
 
 ```text
-Đọc bằng tenant A để làm nóng cache.
-Đọc bằng tenant B với khóa nghiệp vụ dễ trùng.
-Đọc lại tenant A.
-Xác nhận không lẫn dữ liệu ở cả ba lần.
+Read as tenant A to warm cache.
+Read as tenant B with a colliding business key.
+Read again as tenant A.
+Verify zero data cross-contamination across all three reads.
 ```
 
-Thực hiện theo những phạm vi session và cache mà ứng dụng thật sự dùng. Nếu có cache cấp namespace, cần tạo điều kiện để nó được dùng; chỉ chạy mọi thứ trong một session không chứng minh hành vi giữa các session.
+Run tests under the actual session and cache scopes used by the application. If a namespace-level cache exists, ensure conditions exercise it; running everything in one session does not prove cross-session behavior.
 
-Với quyền có thể thu hồi:
+For revocable permissions:
 
 ```text
-Actor có grant -> đọc được.
-Thu hồi grant theo quy trình ứng dụng.
-Sau mốc hiệu lực mà hợp đồng quy định -> không còn đọc được.
+Actor has grant -> read succeeds.
+Revoke grant through application workflow.
+After effective boundary defined by contract -> read no longer succeeds.
 ```
 
-Kiểm tra cả cache dữ liệu và cache quyền. Quyết định về độ trễ thu hồi phải rõ, không suy rằng cache tự biến mất đúng lúc.
+Verify both data caches and permission caches. Decisions around revocation latency must be explicit rather than assuming caches expire at the right moment on their own.
 
-Với đồng thời, thử owner hoặc version thay đổi quanh thao tác cập nhật. Kiểm tra số hàng, rollback và kết quả cuối theo isolation/locking thực tế. Một test tuần tự không chứng minh đã xử lý được khoảng hở giữa kiểm tra và ghi.
+For concurrency, vary owner or version around update operations. Verify row counts, rollbacks, and final state under real isolation/locking settings. Sequential tests do not prove check-then-write race gaps are closed.
 
-## 20. Phản hồi và quan sát cần giữ giới hạn thông tin
+## 20. Responses and observability must keep information boundaries
 
-API cần có quy tắc cho trường hợp không tồn tại và không có quyền. Tùy hợp đồng, có thể trả cùng một dạng kết quả bên ngoài để tránh tiết lộ sự tồn tại của một bản ghi ngoài phạm vi.
+The API needs rules for not-found versus unauthorized responses. Depending on the contract, returning the same external result can avoid disclosing the existence of an out-of-scope record.
 
-Log nội bộ có thể ghi statement ID, tenant, actor và loại thao tác theo chính sách xử lý dữ liệu của hệ thống. Không cần ghi toàn bộ bản ghi hoặc các bí mật để chứng minh đã kiểm tra quyền.
+Internal logs may record statement ID, tenant, actor, and operation type per the system's data handling policy. Logging entire records or secrets is unnecessary to prove authorization checks ran.
 
-Phân biệt các sự kiện:
+Distinguish events clearly:
 
-- Từ chối quyền trước khi gọi mapper.
-- Query không tìm thấy hàng trong phạm vi.
-- UPDATE không đạt điều kiện/version.
-- Lỗi database hoặc giao dịch.
+- Authorization denied before calling the mapper.
+- Query found no rows within scope.
+- `UPDATE` failed condition/version checks.
+- Database or transaction error.
 
-Không coi mọi trường hợp số hàng bằng 0 là lỗi hạ tầng, cũng không coi nó luôn là thành công không cần xử lý.
+Do not treat every zero row count as an infrastructure error, nor treat it as an unexamined success.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common design mistakes
 
-| Lỗi | Hướng sửa |
+| Mistake | Fix |
 |---|---|
-| Tin tenantId trong body | Xác nhận membership và tạo ngữ cảnh nội bộ |
-| Chỉ kiểm tra quyền ở controller | Giữ kiểm soát ở đường service/use case và SQL cần thiết |
-| Query theo ID rồi lọc Java | Giới hạn dữ liệu ngay trong query phù hợp |
-| Thiếu ngoặc quanh các nhánh OR | Tenant áp dụng cho toàn bộ biểu thức quyền |
-| Join child chỉ bằng ID | Join theo khóa đúng và quan hệ tenant |
-| Count/export dùng mapper rộng | Áp dụng cùng chính sách theo hợp đồng use case |
-| SELECT kiểm quyền rồi UPDATE chỉ theo ID | Giữ điều kiện quyền/trạng thái/version cần thiết trong câu ghi |
-| Tenant null thì bỏ filter | Fail closed và từ chối ngữ cảnh không hợp lệ |
-| RLS nên cache không cần tenant | Thiết kế cache riêng theo phạm vi dữ liệu/quyền |
-| ThreadLocal có nhưng không cleanup | Phục hồi/xóa đúng vòng đời, kể cả khi lỗi |
-| Admin tenant đồng nghĩa admin hệ thống | Phân biệt năng lực và đường gọi rõ |
+| Trusting `tenantId` in request body | Verify membership and build internal context |
+| Checking permissions only in controller | Enforce controls along service/use-case paths and needed SQL |
+| Querying by ID then filtering in Java | Scope data directly in appropriate queries |
+| Missing parentheses around `OR` branches | Apply tenant to the entire permission expression |
+| Joining child rows by ID alone | Join on proper keys and tenant relation |
+| Broad mapper for count/export | Apply identical policy per use-case contract |
+| `SELECT` permission check then `UPDATE` by ID only | Keep required permission/state/version conditions in the write statement |
+| Dropping filter when tenant is null | Fail closed and reject invalid contexts |
+| Assuming RLS eliminates tenant-aware caching | Design caches separately around data/permission scope |
+| Using `ThreadLocal` without cleanup | Restore/clear across lifecycle, including errors |
+| Equating tenant admin with system admin | Separate capabilities and call paths clearly |
 
-Khi sửa một mapper thiếu tenant, cần kiểm tra các phương thức liên quan trong cùng use case: list, count, detail, children và write. Một điều kiện chỉ được thêm vào đường chính chưa làm toàn bộ chức năng được cô lập đúng.
+When fixing a mapper missing tenant checks, review sibling methods in the same use case: list, count, detail, children, and writes. Adding a predicate to only the primary path does not isolate the entire feature.
 
-## 22. Nguyên tắc áp dụng
+## 22. Practical guiding rules
 
-Lấy tenant và chủ thể từ ngữ cảnh đã xác nhận, kiểm tra quyền thao tác và biểu diễn phạm vi bản ghi trong những câu SQL liên quan. Giữ điều kiện tenant bắt buộc, nhóm logic quyền rõ và kiểm tra điều kiện cần thiết ngay tại câu lệnh ghi.
+Obtain tenant and principal from a verified context, verify action permissions, and express record scope in relevant SQL statements. Keep tenant conditions mandatory, group permission logic clearly, and enforce required conditions directly inside write statements.
 
-Thiết kế join, constraint, cache, plugin và connection lifecycle cùng theo một ranh giới dữ liệu. Kiểm chứng bằng ít nhất hai tenant, nhiều mức quyền, đường cache và thao tác đồng thời để chứng minh ứng dụng không chỉ chạy đúng với người dùng được phép, mà còn từ chối đúng những truy cập nằm ngoài phạm vi.
+Design joins, constraints, caches, plugins, and connection lifecycles around a single consistent data boundary. Verify with at least two tenants, multiple permission levels, cache paths, and concurrent operations to prove the application not only works for authorized users, but accurately denies out-of-scope access.

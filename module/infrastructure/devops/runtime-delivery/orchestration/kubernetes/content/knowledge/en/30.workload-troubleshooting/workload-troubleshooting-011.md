@@ -1,28 +1,28 @@
-# Pod ở trạng thái Terminating và đánh giá trước khi ép xóa
+# Pod in Terminating State and Assessment Before Force Deletion
 
-Khi chạy `kubectl get pods`, đôi lúc Pod hiển thị `Terminating` trong nhiều phút dù một lệnh xóa, rollout hoặc thao tác drain đã được gửi. Thao tác `kubectl delete pod --force --grace-period=0` có thể làm đối tượng Pod biến mất khỏi API nhanh hơn, nhưng **không bảo đảm process trên Node đã dừng**. Với ứng dụng có dữ liệu trạng thái, ghi vào volume hoặc tham gia một cụm có leader/quorum, xóa cưỡng bức sai thời điểm có thể tạo hai tiến trình cùng dùng một danh tính logic và gây hỏng dữ liệu.
+When running `kubectl get pods`, a Pod sometimes remains in `Terminating` for several minutes after a delete, rollout, or drain command has been issued. Running `kubectl delete pod --force --grace-period=0` may make the Pod object vanish from the API faster, yet **does not guarantee the process on the Node has stopped**. For stateful applications, workloads writing to volumes, or participants in a leader/quorum cluster, force-deleting at the wrong moment can create two live processes sharing the same logical identity and corrupt data.
 
-Bài học thuộc chương **Chẩn đoán workload** của module điều phối Kubernetes. Trọng tâm là **xác định Pod đang dừng bình thường hay bị mắc kẹt**, phân biệt lỗi ở ứng dụng, kubelet/Node, finalizer và storage; kiểm tra tác động đến Deployment, StatefulSet, Service và PodDisruptionBudget; sau đó lựa chọn chờ, sửa nguyên nhân, hoặc ép xóa khi có căn cứ và biện pháp an toàn. Các ví dụ sử dụng lệnh chỉ đọc cho quá trình quan sát và đặt lệnh xóa cưỡng bức trong phần đánh giá rủi ro riêng.
+This lesson belongs to the **Workload Troubleshooting** chapter of the Kubernetes orchestration module. The focus is on **determining whether a Pod is shutting down normally or genuinely stuck**, distinguishing issues across the application, kubelet/Node, finalizers, and storage; assessing impacts on Deployments, StatefulSets, Services, and PodDisruptionBudgets; and choosing whether to wait, fix the root cause, or force-delete with verified safeguards. Examples use read-only commands for inspection and isolate the force-delete command inside a dedicated risk evaluation section.
 
-## 1. Hiểu đúng `Terminating`
+## 1. Understanding `Terminating` Accurately
 
-### 1.1. `Terminating` là trạng thái trình bày, không phải Pod phase
+### 1.1. `Terminating` Is a Display Status, Not a Pod Phase
 
-Kubernetes Pod có các phase chính như `Pending`, `Running`, `Succeeded`, `Failed` và `Unknown`. `Terminating` mà `kubectl get pods` hiển thị **không phải một giá trị độc lập của `status.phase`**. Nó thường cho biết Pod đã nhận yêu cầu xóa và có `metadata.deletionTimestamp` nhưng đối tượng vẫn còn trong API.
+Kubernetes Pods have main lifecycle phases such as `Pending`, `Running`, `Succeeded`, `Failed`, and `Unknown`. The `Terminating` label shown by `kubectl get pods` **is not a distinct `status.phase` value**. It typically indicates that deletion has been requested on the Pod and `metadata.deletionTimestamp` is set while the object still exists in the API.
 
-Đọc các trường sau để xác nhận:
+Inspect these fields to confirm:
 
-| Trường | Điều cần hiểu |
+| Field | What to Understand |
 | --- | --- |
-| `metadata.deletionTimestamp` | Thời điểm API server ghi nhận dự định xóa Pod. Có giá trị nghĩa là yêu cầu xóa đã được chấp nhận; chưa chứng minh process đã chết |
-| `metadata.deletionGracePeriodSeconds` | Grace period liên quan yêu cầu xóa đang diễn ra, nếu được ghi nhận |
-| `spec.terminationGracePeriodSeconds` | Khoảng thời gian dừng êm mặc định của Pod (thông thường 30 giây nếu không cấu hình); không phải đồng hồ bảo đảm tuyệt đối trong mọi lỗi hạ tầng |
-| `metadata.finalizers` | Danh sách thành phần phải hoàn tất công việc dọn dẹp trước khi API xóa hẳn object |
-| `status.phase` | Phase theo vòng đời Pod, có thể vẫn là `Running` khi giao diện hiển thị `Terminating` |
-| `status.containerStatuses` | Process/container đang chạy, đã dừng, mã thoát, lần restart |
-| `spec.nodeName` | Node mà Pod được gán, điểm bắt đầu để tìm trạng thái kubelet và khả năng liên lạc |
+| `metadata.deletionTimestamp` | Timestamp when the API server recorded the intent to delete the Pod. Being populated means deletion was accepted; does not prove the process exited |
+| `metadata.deletionGracePeriodSeconds` | Grace period associated with the active deletion request, if recorded |
+| `spec.terminationGracePeriodSeconds` | Default graceful shutdown budget for the Pod (typically 30 seconds if unspecified); not an absolute guarantee under infrastructure failures |
+| `metadata.finalizers` | List of components that must complete cleanup before the API permanently deletes the object |
+| `status.phase` | Pod lifecycle phase, which can remain `Running` even while UI displays `Terminating` |
+| `status.containerStatuses` | Running/stopped containers, exit codes, restart counts |
+| `spec.nodeName` | Node assigned to the Pod, the starting point to inspect kubelet health and reachability |
 
-Ví dụ dữ liệu **minh họa**:
+**Illustrative** example data:
 
 ```yaml
 metadata:
@@ -39,50 +39,50 @@ status:
   phase: Running
 ```
 
-Pod này đã được yêu cầu xóa và vẫn có finalizer tùy chỉnh. `phase: Running` không phủ định việc nó đang ở quy trình kết thúc, nhưng bản ghi cũng **chưa cho biết** process thực tế trên `worker-3` đã dừng chưa.
+This Pod has received a deletion request and still carries a custom finalizer. `phase: Running` does not contradict that it is undergoing termination, yet this record **does not indicate** whether the actual process on `worker-3` has exited.
 
-### 1.2. Xóa Pod là chuỗi bước phối hợp
+### 1.2. Pod Deletion Is a Coordinated Sequence
 
-Một quy trình dừng êm thông thường diễn ra như sau:
+A normal graceful shutdown proceeds as follows:
 
 ```mermaid
 flowchart TD
-    A["Người dùng / controller / drain yêu cầu xóa hoặc eviction"] --> B["API server ghi deletionTimestamp và grace period"]
-    B --> C["Pod xuất hiện Terminating trong kubectl"]
-    C --> D["Kubelet trên Node quan sát Pod cần dừng"]
-    D --> E["Thực thi preStop nếu có và đủ điều kiện"]
-    E --> F["Yêu cầu process dừng (thường SIGTERM)"]
-    F --> G{"Container kết thúc trong grace period?"}
-    G -->|Có| H["Kubelet dọn container và tài nguyên cục bộ"]
-    G -->|Không| I["Hết thời hạn: cố dừng cưỡng bức (thường SIGKILL)"]
+    A["User / controller / drain requests deletion or eviction"] --> B["API server sets deletionTimestamp and grace period"]
+    B --> C["Pod shows Terminating in kubectl"]
+    C --> D["Kubelet on Node observes Pod requires shutdown"]
+    D --> E["Execute preStop if configured and eligible"]
+    E --> F["Send stop signal to process (typically SIGTERM)"]
+    F --> G{"Did container exit within grace period?"}
+    G -->|Yes| H["Kubelet cleans up containers and local resources"]
+    G -->|No| I["Budget expired: attempt force stop (typically SIGKILL)"]
     I --> H
-    H --> J{"Còn finalizer hoặc trở ngại hoàn tất?"}
-    J -->|Có| K["API object còn lại; cần điều tra"]
-    J -->|Không| L["Pod được xóa khỏi API"]
+    H --> J{"Any finalizers or cleanup blockers left?"}
+    J -->|Yes| K["API object remains; investigate"]
+    J -->|No| L["Pod deleted from API"]
 ```
 
-Sơ đồ tóm lược đường đi phổ biến; một số bước chạy bất đồng bộ và thứ tự thực tế phụ thuộc container runtime, sidecar, cấu hình Pod, phiên bản Kubernetes và lỗi hạ tầng. Trong lúc dừng, EndpointSlice có thể đánh dấu endpoint đang kết thúc để thiết bị định tuyến ngừng cấp **lưu lượng mới**, trong khi ứng dụng hoàn thành những request còn lại.
+This diagram summarizes the common flow; several steps execute asynchronously, and exact ordering depends on container runtime, sidecars, Pod config, Kubernetes version, and infrastructure failures. During shutdown, EndpointSlice may mark the endpoint as terminating so routers stop sending **new traffic** while the application finishes in-flight requests.
 
-Khi nhận tín hiệu dừng, ứng dụng phải chủ động thực hiện shutdown: ngừng nhận request mới, chờ request đang xử lý trong giới hạn thời gian, flush/commit dữ liệu, nhả lease/lock và thoát. Nếu process chính không truyền đúng tín hiệu xuống tiến trình con (chẳng hạn shell không dùng `exec`) hoặc `preStop` bị treo, việc dừng có thể kéo dài.
+Upon receiving the stop signal, the application must actively shut down: stop accepting new requests, wait for in-flight requests within a timeout, flush/commit data, release leases/locks, and exit. If the main process fails to forward signals to child processes (such as a shell without `exec`) or `preStop` hangs, shutdown can stall.
 
-**Không có bảo đảm rằng mọi thứ sẽ hoàn tất đúng sau 30 giây:** thời gian xử lý của kubelet, khả năng Node liên lạc, preStop, finalizer, runtime và volume cleanup có thể ảnh hưởng kết quả. Khoảng grace chủ yếu quy định ngân sách shutdown thông thường khi Node còn hoạt động và nhận được yêu cầu.
+**There is no guarantee everything finishes strictly at 30 seconds:** kubelet processing, Node reachability, `preStop`, finalizers, runtime, and volume cleanup can all affect timing. The grace period primarily governs the normal shutdown budget while the Node is healthy and receives the request.
 
-### 1.3. Ai có thể khởi động quá trình xóa?
+### 1.3. Who Can Initiate Deletion?
 
-Nguồn yêu cầu có thể là:
+Deletion requests can come from:
 
-- Người vận hành hoặc pipeline trực tiếp gọi `DELETE Pod`.
-- Deployment rollout hoặc scale xuống, làm ReplicaSet giảm Pod cũ.
-- StatefulSet cập nhật, scale hoặc đổi template theo chiến lược của nó.
-- Job/CronJob hoàn thành hay tác vụ dọn dẹp controller.
-- `kubectl drain` gọi **Eviction API** đối với Pod đủ điều kiện, thường xét PodDisruptionBudget (PDB).
-- Node bị áp lực hoặc bị đánh dấu bảo trì khiến Pod bị loại bỏ tùy cơ chế.
+- An operator or pipeline directly issuing `DELETE Pod`.
+- A Deployment rollout or scale-down, causing the ReplicaSet to trim old Pods.
+- A StatefulSet update, scale-down, or template change per its update strategy.
+- Job/CronJob completion or controller cleanup tasks.
+- `kubectl drain` calling the **Eviction API** for eligible Pods, typically honoring PodDisruptionBudgets (PDBs).
+- Node pressure or maintenance taints triggering Pod removal depending on policy.
 
-Xem ownerReferences, Events và lịch sử triển khai để biết nguồn thay đổi. `deletionTimestamp` tự thân **không ghi danh tính người khởi xướng**; nếu cần truy chủ thể API request, audit log (nếu bật, có quyền và còn retention) mới phù hợp.
+Inspect `ownerReferences`, Events, and deployment history to trace the change source. `deletionTimestamp` alone **does not record the requester's identity**; if you need the API caller, audit logs (if enabled, accessible, and retained) are the proper source.
 
-## 2. Thu thập bằng chứng trước mọi hành động
+## 2. Collect Evidence Before Taking Any Action
 
-Giả sử namespace là `app` và Pod là `payments-0`. Đó chỉ là tên minh họa; cần thay bằng tên Pod đang gặp sự cố. Bắt đầu bằng xác minh đúng cụm:
+Assume namespace `app` and Pod `payments-0`. These are illustrative names; substitute the actual Pod experiencing the issue. Begin by confirming the right cluster:
 
 ```bash
 kubectl config current-context
@@ -91,9 +91,9 @@ kubectl -n app get pod payments-0 -o wide
 kubectl -n app describe pod payments-0
 ```
 
-Khi truy cụm production, nên ghi lại **cluster/context, namespace, tên, Pod UID, Node, thời điểm bắt đầu Terminating**. Tên Pod có thể được dùng lại bởi StatefulSet sau khi một object cũ biến mất; UID giúp phân biệt lần tồn tại cũ với lần thay thế.
+When inspecting a production cluster, record **cluster/context, namespace, name, Pod UID, Node, and when Terminating began**. Pod names can be reused by a StatefulSet after an old object disappears; the UID distinguishes the prior instance from its replacement.
 
-### 2.1. Đọc metadata và trạng thái trực tiếp
+### 2.1. Read Metadata and Status Directly
 
 ```bash
 kubectl -n app get pod payments-0 -o yaml
@@ -103,25 +103,25 @@ kubectl -n app get pod payments-0 -o jsonpath='{.metadata.uid}{"\n"}{.metadata.d
 kubectl -n app get pod payments-0 -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.state.running.startedAt}{"\t"}{.state.terminated.reason}{"\t"}{.state.terminated.exitCode}{"\n"}{end}'
 ```
 
-Nếu dùng PowerShell, có thể cần điều chỉnh cách trích dẫn JSONPath khi shell diễn giải dấu nháy; `-o yaml` là cách đối chiếu đầy đủ. Nếu `metadata.deletionTimestamp` không có, chưa thể khẳng định Pod đang trải qua quá trình xóa chỉ dựa vào giao diện hoặc ảnh chụp cũ.
+In PowerShell, JSONPath quoting may need adjustment depending on shell quote parsing; `-o yaml` is always a reliable full reference. If `metadata.deletionTimestamp` is absent, do not assume the Pod is undergoing deletion solely from a UI view or stale screenshot.
 
-Đọc cả `status.conditions` và trạng thái init container/sidecar nếu có. Container đang `Terminated` không đồng nghĩa object xóa được ngay: có thể còn finalizer hoặc lỗi cleanup. Ngược lại, object đã biến mất khỏi API **không phải chứng cứ chắc chắn** process trên Node đã kết thúc khi đã dùng force delete.
+Inspect `status.conditions` as well as init containers/sidecars if present. A container showing `Terminated` does not mean the object disappears immediately: finalizers or cleanup errors may still hold it. Conversely, an object disappearing from the API **is not reliable proof** the process on the Node exited once force deletion was used.
 
-### 2.2. Đọc Event và log, biết giới hạn của chúng
+### 2.2. Read Events and Logs, Knowing Their Limits
 
 ```bash
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 kubectl -n app describe pod payments-0
 
-# Thay "payments" bằng tên container có thật trong Pod.
+# Replace "payments" with an actual container name in the Pod.
 kubectl -n app logs payments-0 -c payments --timestamps --tail=200
 ```
 
-Event có thể cho biết `Killing`, lỗi preStop hook, volume mount/unmount, vấn đề Node hoặc component tương ứng; tuy nhiên Event lưu có thời hạn, có thể gộp, bị trễ hay không hiện đủ. Log stdout/stderr có thể cho thấy ứng dụng đã nhận SIGTERM và bắt đầu flush/close. Với Pod đã bị xóa hẳn, khả năng đọc log qua `kubectl logs` thường mất; nếu có hệ thống log tập trung thì truy theo Pod UID, container ID và mốc thời gian.
+Events can report `Killing`, `preStop` hook errors, volume mount/unmount issues, Node issues, or component messages; however, Events have finite retention and can be aggregated, delayed, or incomplete. Stdout/stderr logs can show whether the app received SIGTERM and started flushing/closing. Once a Pod is completely deleted, `kubectl logs` access is usually lost; query centralized logging using the Pod UID, container ID, and timestamps.
 
-Không suy luận “không có Event nghĩa là kubelet không làm gì” hoặc “log ghi Shutting down nghĩa là process đã chết”. Cần kiểm tra trạng thái runtime và Node khi kết luận về việc process còn sống.
+Do not infer "no Events means kubelet is doing nothing" or "logs say Shutting down so the process is dead". Verify runtime and Node state before concluding a process has exited.
 
-### 2.3. Kiểm tra owner và sức khỏe workload
+### 2.3. Inspect Owner and Workload Health
 
 ```bash
 kubectl -n app get pod payments-0 -o jsonpath='{.metadata.ownerReferences}'
@@ -132,32 +132,32 @@ kubectl -n app get pdb
 kubectl -n app get pods -o wide
 ```
 
-Cần hiểu Pod thuộc:
+Understand what owns the Pod:
 
-- **Deployment/ReplicaSet:** controller thường quản lý số replica khả dụng. Pod mới có thể được tạo trong rollout; vẫn cần kiểm tra readiness, replica và capacity trước khi kết luận force delete vô hại.
-- **StatefulSet:** Pod mang danh tính bền vững như `payments-0`, có thể dùng PVC/volume ổn định. Việc API tạo lại cùng ordinal trong khi process cũ còn chạy là tình huống **rủi ro cao**.
-- **Job/CronJob:** Pod có thể đang thực hiện một tác vụ hữu hạn; ép xóa dễ gây xử lý lặp nếu tác vụ chưa commit hoặc không idempotent.
-- **Pod không có owner:** xóa object có thể làm workload biến mất vĩnh viễn cho đến khi quy trình triển khai tạo lại.
+- **Deployment/ReplicaSet:** the controller manages available replicas. New Pods may spawn during rollouts; still verify readiness, replica counts, and capacity before assuming force deletion is harmless.
+- **StatefulSet:** Pods carry persistent identities like `payments-0` and often stable PVCs/volumes. Having the API recreate the same ordinal while the old process still runs is a **high-risk** situation.
+- **Job/CronJob:** the Pod may be executing a finite batch task; force-deleting risks duplicate processing if work was uncommitted or non-idempotent.
+- **Standalone Pod (no owner):** deleting the object may remove the workload permanently until a deployment workflow recreates it.
 
-PDB đặc biệt quan trọng khi có drain/eviction; xem `disruptionsAllowed` và selector tương ứng. Tuy nhiên **PDB không phải nguyên nhân thông thường khiến một Pod đã có `deletionTimestamp` bị treo**. PDB giới hạn eviction tự nguyện *trước khi yêu cầu đó được chấp nhận*; direct Pod deletion và force delete không được PDB bảo vệ như Eviction API.
+PDBs matter especially during drain/eviction; check `disruptionsAllowed` and selectors. However, **PDBs are not the usual reason a Pod that already has `deletionTimestamp` hangs**. A PDB restricts voluntary evictions *before the deletion is accepted*; direct Pod deletion and force deletion bypass Eviction API PDB protection.
 
-## 3. Phân loại nguyên nhân Pod bị giữ ở Terminating
+## 3. Classifying Why a Pod Stays in Terminating
 
-| Nhóm nguyên nhân | Bằng chứng thường gặp | Hướng điều tra phù hợp |
+| Cause Group | Common Evidence | Appropriate Investigation Path |
 | --- | --- | --- |
-| **Graceful shutdown lâu** | Thời gian từ `deletionTimestamp` còn ngắn so với grace; log đang xử lý request/flush; Node khỏe | Xem grace period, `preStop`, tín hiệu PID 1, thời gian thực tế cần để hoàn tất |
-| **Hook hoặc ứng dụng không thoát** | preStop báo lỗi/treo; log dừng giữa chừng; thời gian vượt grace; Node vẫn liên lạc | Kiểm tra hook, child process, kubelet/container runtime và shutdown path |
-| **Finalizer chưa hoàn tất** | `metadata.finalizers` khác rỗng; object vẫn tồn tại sau khi container dừng | Xác định chủ sở hữu finalizer, controller dọn dẹp và tài nguyên phụ thuộc |
-| **Node/kubelet không liên lạc** | Node `Ready=False/Unknown`, Event Node bất thường, mất heartbeat | Kiểm tra Node, hạ tầng, khả năng process cũ còn sống, yêu cầu fencing |
-| **Container runtime hoặc volume cleanup kẹt** | Node vẫn sống nhưng kubelet báo lỗi stop/unmount; VolumeAttachment/PVC bất thường | Nhờ operator xem kubelet/runtime/CSI; kiểm tra attachment và ứng dụng còn giữ file |
-| **Rollout, drain hoặc controller đồng thời thay đổi** | Nhiều Pod đang dừng, PDB không cho eviction mới, resource áp lực | Xác định sequence của controller, replica, disruption budget và quyền vận hành |
-| **Chưa đủ bằng chứng hoặc chỉ là hiển thị cũ** | Ảnh chụp không khớp `kubectl get ... -o yaml` | Lấy lại trạng thái trực tiếp, so UID, context và mốc thời gian |
+| **Long graceful shutdown** | Elapsed time since `deletionTimestamp` is still within grace; logs show draining/flushing; Node healthy | Check grace period, `preStop`, PID 1 signal handling, actual time needed to drain |
+| **Hung hook or non-exiting app** | `preStop` errors/hangs; logs stall mid-shutdown; elapsed time exceeds grace; Node reachable | Check hook, child processes, kubelet/container runtime, and shutdown path |
+| **Pending finalizer** | `metadata.finalizers` non-empty; object lingers after containers stopped | Identify finalizer owner, cleanup controller, and dependent resources |
+| **Node/kubelet unreachable** | Node `Ready=False/Unknown`, abnormal Node Events, lost heartbeat | Check Node, infrastructure, whether old process still runs, request fencing |
+| **Container runtime or volume cleanup stuck** | Node alive yet kubelet reports stop/unmount errors; abnormal VolumeAttachment/PVC | Engage operator for kubelet/runtime/CSI logs; inspect attachments and open file handles |
+| **Concurrent rollout, drain, or controller changes** | Multiple Pods stopping, PDB blocking new evictions, resource pressure | Trace controller sequence, replicas, disruption budgets, and operational permissions |
+| **Insufficient evidence or stale view** | Screenshot disagrees with `kubectl get ... -o yaml` | Re-fetch live state; compare UID, context, and timestamps |
 
-Không có một mốc cố định kiểu “quá 5 phút phải force delete”. Một ứng dụng xử lý giao dịch có thể cần grace dài; một Pod với finalizer tùy chỉnh cần controller dọn dẹp; một Node bị cô lập mạng có thể vẫn còn ghi dữ liệu. Tiêu chí phải dựa trên **nguyên nhân và ảnh hưởng của việc thay thế Pod**.
+There is no universal fixed cutoff like "force delete after 5 minutes". A transaction-processing app may legitimately need a long grace period; a Pod with custom finalizers may need its controller to finish cleanup; a network-partitioned Node may still be writing data. Base decisions on **root cause and the impact of replacing the Pod**.
 
-## 4. Nhánh điều tra A: ứng dụng đang dừng êm hoặc bị kẹt trong hook
+## 4. Investigation Branch A: App Draining Gracefully or Hung in Hook
 
-### 4.1. Xác nhận ngân sách shutdown
+### 4.1. Verify the Shutdown Budget
 
 ```bash
 kubectl -n app get pod payments-0 -o jsonpath='{.spec.terminationGracePeriodSeconds}{"\n"}'
@@ -165,9 +165,9 @@ kubectl -n app get pod payments-0 -o jsonpath='{.metadata.deletionTimestamp}{"\n
 kubectl -n app get pod payments-0 -o yaml
 ```
 
-Trong Pod spec, kiểm tra `containers[].lifecycle.preStop`, image, command/args và `terminationGracePeriodSeconds`. Grace period thường bắt đầu tính khi kubelet xử lý termination và bao gồm thời gian `preStop`; nếu hook chiếm hết ngân sách, ứng dụng còn ít thời gian nhận TERM để thoát. Kubelet có thể xin gia hạn ngắn trong một số phiên bản khi preStop vẫn chạy, nhưng không thể dựa vào đó để thiết kế shutdown.
+In the Pod spec, check `containers[].lifecycle.preStop`, image, command/args, and `terminationGracePeriodSeconds`. The grace period typically starts once kubelet begins termination and includes `preStop` execution; if the hook consumes the entire budget, little time remains for the app to catch TERM and exit. Kubelet may allow a short extension in some versions if `preStop` overruns, though shutdown designs must not rely on that.
 
-Ví dụ một hook dễ kéo dài hoặc treo:
+Example of a hook prone to dragging or hanging:
 
 ```yaml
 terminationGracePeriodSeconds: 45
@@ -183,63 +183,63 @@ containers:
             - "curl -fsS http://127.0.0.1:8080/drain"
 ```
 
-Trong cấu hình này, lệnh `curl` không có timeout rõ ràng và phụ thuộc ứng dụng/đường HTTP loopback đáp ứng. Nếu handler đang chờ DB hoặc deadlock, hook có thể dùng cạn grace period. Ví dụ chỉ nhằm nhận diện vấn đề; nếu image không có `/bin/sh` hoặc `curl`, hook có thể thất bại thay vì chạy.
+In this configuration, `curl` lacks an explicit timeout and depends on the app and loopback HTTP path responding. If the handler blocks on a DB call or deadlocks, the hook can burn the entire grace period. This example is purely diagnostic; if the image lacks `/bin/sh` or `curl`, the hook fails instead of hanging.
 
-Một thiết kế dừng êm tốt thường gồm: cho endpoint readiness báo không sẵn sàng, ngừng nhận request mới, dọn các kết nối đang mở, flush/commit đúng hạn, thoát process chính với mã phù hợp và đo thời gian shutdown dưới tải thực tế.
+Clean graceful shutdown design typically covers: flipping readiness to unready, stopping new request acceptance, draining open connections, flushing/committing within a bound, exiting the main process cleanly, and measuring shutdown duration under real load.
 
-### 4.2. Kiểm tra tín hiệu đến PID 1
+### 4.2. Check Signal Delivery to PID 1
 
-Container có thể chạy `/bin/sh -c "/app/server & wait"` hoặc startup script tự tạo child process. Nếu script không truyền SIGTERM xuống tiến trình con hoặc chờ sai cách, ứng dụng không shutdown đúng hạn. Khởi động executable trực tiếp hoặc dùng `exec` khi phù hợp giúp việc nhận tín hiệu rõ ràng hơn.
+A container might run `/bin/sh -c "/app/server & wait"` or a wrapper script that spawns child processes. If the script fails to forward `SIGTERM` to children or waits improperly, the app will not shut down on time. Invoking the executable directly or using `exec` where appropriate ensures clean signal delivery.
 
 ```yaml
-# Ví dụ entrypoint cho image có /bin/sh
+# Example entrypoint for images that include /bin/sh
 command: ["/bin/sh", "-c"]
 args:
   - "exec /app/server --port 8080"
 ```
 
-Không thay đổi entrypoint ngay trên production để thử nghiệm thiếu kiểm soát: cần xác minh image thực có executable, phụ thuộc startup và cách process xử lý SIGTERM. Log, metric shutdown và thử nghiệm trong môi trường tương đương có ích hơn chỉ quan sát `Terminating`.
+Do not tweak entrypoints directly in production for unverified experiments: confirm the image actually contains the executable, check startup dependencies, and verify how the process handles `SIGTERM`. Shutdown logs, metrics, and staging tests beat guessing from `Terminating`.
 
-### 4.3. Ảnh hưởng đến traffic và Service
+### 4.3. Impact on Traffic and Services
 
-Khi Pod đang kết thúc, EndpointSlice thường đánh dấu endpoint `terminating=true` và `ready=false` để tương thích với client cũ; trường `serving` có thể cho biết endpoint vẫn phục vụ được trong khi drain. Có ngoại lệ về cách biểu diễn readiness, chẳng hạn Service dùng `publishNotReadyAddresses`. Vì vậy, không suy đoán traffic chỉ từ nhãn `Terminating` của Pod.
+While a Pod terminates, EndpointSlice commonly marks the endpoint `terminating=true` and `ready=false` for older-client compatibility; `serving` may indicate whether the endpoint can still serve during draining. Exceptions exist in readiness behavior, such as Services with `publishNotReadyAddresses`. Never guess traffic routing solely from the `Terminating` label on a Pod.
 
-Nếu Pod phục vụ qua Service tên `payments`:
+If the Pod serves behind Service `payments`:
 
 ```bash
 kubectl -n app get service payments -o yaml
 kubectl -n app get endpointslices -l kubernetes.io/service-name=payments -o yaml
 ```
 
-Kiểm tra các endpoint thuộc đúng Pod/UID, tình trạng `ready`, `serving`, `terminating` và khả năng replica thay thế đã Ready. Việc Service không gửi traffic mới **không chứng minh** không còn kết nối đang xử lý hoặc không còn writer vào database.
+Inspect endpoints matching the Pod/UID, their `ready`, `serving`, and `terminating` flags, and whether replacement replicas are already Ready. Stopping new Service traffic **does not prove** in-flight connections have closed or no database writer remains active.
 
-**Nên chờ và quan sát** khi ứng dụng đang drain hợp lệ, Node khỏe và thời gian còn nằm trong cửa sổ shutdown dự kiến. Đánh giá có thể gồm số kết nối còn lại, request duration, metric backlog, transaction đang mở và readiness của replica thay thế.
+**Wait and observe** when the app is legitimately draining, the Node is healthy, and elapsed time remains inside the designed shutdown window. Track active connection counts, request durations, backlog metrics, open transactions, and replacement replica readiness.
 
-## 5. Nhánh điều tra B: finalizer ngăn object bị xóa
+## 5. Investigation Branch B: Finalizer Blocking Object Deletion
 
-Finalizer là các chuỗi trong `metadata.finalizers`, dùng để buộc một controller hoặc cơ chế dọn dẹp hoàn tất trước khi xóa object khỏi API. Khi một object có finalizer nhận yêu cầu xóa, API server đặt `deletionTimestamp` nhưng giữ object đến khi danh sách finalizer trống.
+Finalizers are strings in `metadata.finalizers` used to ensure a controller or cleanup mechanism completes work before an object is removed from the API. When an object carrying finalizers receives a delete request, the API server sets `deletionTimestamp` yet retains the object until the finalizer list is empty.
 
-Xem finalizer:
+Inspect finalizers:
 
 ```bash
 kubectl -n app get pod payments-0 -o jsonpath='{.metadata.finalizers}{"\n"}'
 kubectl -n app get pod payments-0 -o yaml
 ```
 
-Nếu thấy finalizer tên miền ứng dụng như `example.com/storage-cleanup`, cần trả lời:
+If you see an application-domain finalizer such as `example.com/storage-cleanup`, answer:
 
-1. Controller/hệ thống nào sở hữu finalizer và có đang chạy khỏe không?
-2. Finalizer đang bảo vệ dữ liệu nào: lease, tài nguyên bên ngoài, snapshot, trạng thái giao dịch, hay bước cleanup?
-3. Controller có lỗi RBAC, dependency, API, timeout hoặc thiếu tài nguyên không?
-4. Có bằng chứng cleanup đã hoàn tất hoặc hệ thống đã được cô lập/fenced an toàn chưa?
+1. Which controller/system owns the finalizer, and is it running healthily?
+2. What state is the finalizer protecting: leases, external resources, snapshots, transaction state, or cleanup steps?
+3. Is that controller hitting RBAC, dependency, API, timeout, or resource failures?
+4. Is there proof cleanup finished or the system has been safely isolated/fenced?
 
-**Force delete không phải cách đáng tin để bỏ qua finalizer.** Một yêu cầu `--force --grace-period=0` có thể rút ngắn dừng êm nhưng object vẫn bị finalizer giữ lại. Việc patch/xóa finalizer bằng tay bỏ qua giao thức dọn dẹp của controller và có thể để lại dữ liệu/ràng buộc ngoài Kubernetes; chỉ nên cân nhắc qua quy trình xử lý riêng với chủ sở hữu finalizer, sau khi xác minh hậu quả. Bài này không cung cấp lệnh xóa finalizer tùy tiện.
+**Force deletion is not a reliable way to bypass finalizers.** `--force --grace-period=0` may shorten graceful wait, yet the API object stays blocked by remaining finalizers. Manually patching away finalizers bypasses the controller's cleanup contract and can orphan external resources or corrupt state; consider it only under a dedicated procedure with the finalizer owner after verifying consequences. This lesson intentionally omits commands for arbitrary finalizer removal.
 
-Phân biệt finalizer trên **Pod** với finalizer `kubernetes.io/pvc-protection` trên **PVC**: cần kiểm tra object nào thực sự đang bị giữ. Một PVC ở `Terminating` không mặc nhiên đồng nghĩa Pod có finalizer.
+Distinguish finalizers on a **Pod** from `kubernetes.io/pvc-protection` on a **PVC**: inspect which object is actually held. A PVC stuck in `Terminating` does not automatically mean the Pod itself carries a finalizer.
 
-## 6. Nhánh điều tra C: Node không sẵn sàng hoặc kubelet không hoàn tất cleanup
+## 6. Investigation Branch C: Node Unready or Kubelet Failing Cleanup
 
-### 6.1. Kiểm tra Node
+### 6.1. Inspect the Node
 
 ```bash
 kubectl -n app get pod payments-0 -o jsonpath='{.spec.nodeName}{"\n"}'
@@ -248,13 +248,13 @@ kubectl describe node worker-3
 kubectl get node worker-3 -o yaml
 ```
 
-`worker-3` chỉ là tên ví dụ. Tìm `Ready=True/False/Unknown`, thời gian heartbeat, dấu hiệu áp lực bộ nhớ/đĩa, taint và Event của Node. Có quyền phù hợp mới đọc được Node toàn cụm; không có quyền là giới hạn RBAC, không phải bằng chứng Node khỏe.
+`worker-3` is just an example name. Look for `Ready=True/False/Unknown`, heartbeat timestamps, memory/disk pressure conditions, taints, and Node Events. Proper RBAC is required to read cluster-wide Nodes; lacking permission is an RBAC limit, not proof the Node is healthy.
 
-Node `NotReady` hoặc `Unknown` là tín hiệu quan trọng, nhưng **không phải chứng cứ chắc chắn máy ảo/máy vật lý đã tắt**. Node có thể bị tách khỏi mạng API server trong khi process ứng dụng vẫn chạy và vẫn kết nối được đến storage hoặc database. Nếu đó là Pod ghi dữ liệu, việc force delete rồi để controller tạo Pod mới có thể sinh hai writer.
+Node `NotReady` or `Unknown` is a vital signal, yet **is not definitive proof the VM/physical host is powered off**. A Node may simply be network-partitioned from the API server while app processes continue running and writing to storage or databases. If that Pod writes data, force-deleting it so the controller spawns a new Pod risks creating two concurrent writers.
 
-Tùy mức quyền và nền tảng, quản trị viên Node có thể cần kiểm tra nhật ký kubelet, container runtime, mạng giữa Node và control plane, trạng thái compute instance và hệ thống giám sát. Người vận hành workload nên cung cấp Pod UID, Node, khoảng thời gian, Event và yêu cầu xác minh **process cũ đã chết hay đã được fencing**.
+Depending on platform and permissions, Node administrators may need to inspect kubelet logs, container runtime, control-plane-to-Node networking, compute instance state, and monitoring. Workload operators should supply Pod UID, Node, time window, Events, and request confirmation of **whether the old process stopped or was fenced**.
 
-### 6.2. Storage và CSI là nhánh kiểm tra bắt buộc với StatefulSet
+### 6.2. Storage and CSI Checks Are Mandatory for StatefulSets
 
 ```bash
 kubectl -n app get pod payments-0 -o yaml
@@ -263,22 +263,22 @@ kubectl get pv
 kubectl get volumeattachments
 ```
 
-`VolumeAttachment` là tài nguyên cấp cụm, có thể không được RBAC cho phép xem; danh sách PVC/PV cũng cần lọc theo claim thuộc đúng Pod. Xem Event và trạng thái từ CSI controller/operator nếu có quyền. Những điều cần kiểm chứng:
+`VolumeAttachment` is cluster-scoped and may be restricted by RBAC; filter PVC/PV lists down to claims used by that Pod. Inspect Events and statuses from the CSI controller/operator if permitted. Verify:
 
-- Pod dùng volume nào, access mode nào (`ReadWriteOnce`, `ReadWriteOncePod`, `ReadWriteMany`) và có đang mount ở Node cũ không?
-- Có tiến trình/Node cũ vẫn ghi dữ liệu hoặc giữ file handle không?
-- Driver CSI và backend storage đã detach/unmount thành công chưa?
-- Workload có yêu cầu leader election, lease, quorum hoặc fencing độc lập không?
+- Which volumes, access modes (`ReadWriteOnce`, `ReadWriteOncePod`, `ReadWriteMany`), and old Node mounts does the Pod have?
+- Could an old process/Node still be writing data or holding open file handles?
+- Have the CSI driver and storage backend confirmed detach/unmount?
+- Does the workload depend on independent leader election, leases, quorum, or fencing?
 
-**`ReadWriteOnce` không tự tương đương cơ chế khóa ứng dụng hay fencing writer.** Nó giới hạn cách mount theo Node trong những điều kiện nhất định, không chứng minh không có hai process đang ghi trên cùng Node hoặc qua đường truy cập khác. `ReadWriteOncePod` có thể giới hạn việc sử dụng PVC chặt hơn khi được hỗ trợ, nhưng cũng không thay thế xác minh tình trạng process trên Node bị cô lập trước thao tác nguy hiểm.
+**`ReadWriteOnce` is not equivalent to application-level locking or writer fencing.** It constrains Node-level mounting under specific conditions, without proving two processes cannot write from the same Node or via another access path. `ReadWriteOncePod` narrows PVC usage further where supported, yet still does not replace verifying old-process termination on an isolated Node before risky actions.
 
-Với workload stateful, thứ tự an toàn thường là **xác minh trạng thái Node và writer cũ → thực hiện fencing/khóa cần thiết theo runbook → xác nhận storage có thể chuyển quyền → mới cân nhắc force delete để controller tái tạo Pod**. Nếu chưa xác minh được các điều kiện này, nên chuyển cho nhóm vận hành hạ tầng và storage.
+For stateful workloads, the safe order is typically **verify Node and old writer state → perform required fencing/locking per runbook → confirm storage can safely transfer ownership → only then consider force deletion so the controller recreates the Pod**. If these checks remain unconfirmed, escalate to infrastructure and storage owners.
 
-## 7. Eviction, PodDisruptionBudget và lý do drain có thể bị chặn
+## 7. Eviction, PodDisruptionBudget, and Why Drain Can Be Blocked
 
-Khi chạy `kubectl drain`, đối với nhiều Pod được quản lý, client gửi yêu cầu tới **Eviction API**. Eviction xét PDB để tránh giảm số Pod khả dụng vượt mức đã khai báo trong disruption tự nguyện. Nếu PDB không cho phép, yêu cầu eviction có thể bị từ chối hoặc phải chờ; đó là một nhánh khác với Pod đã được API chấp nhận xóa và có `deletionTimestamp`.
+When running `kubectl drain`, for many managed Pods the client sends requests to the **Eviction API**. Eviction checks PDBs to prevent dropping available Pods below the declared threshold during voluntary disruptions. If the PDB forbids disruption, eviction is rejected or waits—a different path from a Pod whose deletion was already accepted with `deletionTimestamp`.
 
-Các lệnh quan sát:
+Observation commands:
 
 ```bash
 kubectl -n app get pdb
@@ -287,86 +287,86 @@ kubectl -n app get pods -o wide
 kubectl -n app get deployments,statefulsets
 ```
 
-Kiểm tra selector của PDB có thực sự chọn Pod tương ứng không, `disruptionsAllowed` và replica Ready. Nếu `disruptionsAllowed=0`, tìm xem thiếu replica, readiness lỗi, quorum/capacity hạn chế hoặc cấu hình PDB quá nghiêm ngặt. Không tự xóa Pod trực tiếp để “vượt PDB” khi mục tiêu là drain an toàn; direct deletion không đi qua bảo vệ eviction như mong muốn.
+Verify the PDB's selector matches the Pods, `disruptionsAllowed`, and Ready replicas. If `disruptionsAllowed=0`, check for missing replicas, failing readiness, quorum/capacity limits, or an overly strict PDB. Do not delete Pods directly to "bypass the PDB" when the goal is a safe drain; direct deletion skips eviction safeguards.
 
-Ví dụ:
+Examples:
 
-- Deployment có 3 replicas, PDB yêu cầu tối thiểu 2 Pod Available; drain một Node có thể đợi khi các replica khác chưa Ready.
-- StatefulSet 3 replicas nhưng chỉ 2 khỏe; một lần eviction mới có thể làm mất quorum nếu cứ cố vượt cơ chế bảo vệ.
+- A Deployment has 3 replicas and a PDB requires at least 2 Pods Available; draining a Node waits if another replica is unready.
+- A 3-replica StatefulSet has only 2 healthy members; another eviction could break quorum if safeguards were bypassed.
 
-Nếu Pod đã có `deletionTimestamp` nhưng không biến mất, phải quay lại nhánh graceful shutdown, Node, finalizer và cleanup. Tăng timeout của `drain` không khắc phục được finalizer hoặc process treo.
+If a Pod already has `deletionTimestamp` yet fails to vanish, return to the graceful shutdown, Node, finalizer, and cleanup branches. Increasing `drain` timeout will not fix a stuck finalizer or hung process.
 
-## 8. Quyết định trước khi ép xóa
+## 8. Decision Criteria Before Force Deleting
 
-`kubectl delete pod --force --grace-period=0` yêu cầu API xóa đối tượng ngay, **không đợi xác nhận từ kubelet rằng process đã dừng**. Nếu Node đang mất liên lạc với control plane, process có thể tiếp tục chạy. Controller có thể tạo bản thay thế trong khi bản cũ vẫn tồn tại ngoài tầm nhìn API server.
+`kubectl delete pod --force --grace-period=0` instructs the API to remove the object immediately **without waiting for kubelet confirmation that processes stopped**. If the Node is disconnected from the control plane, the old process can keep running. The controller may then create a replacement while the old instance stays active out of the API server's sight.
 
-### 8.1. Bảng cân nhắc theo loại workload
+### 8.1. Risk Matrix by Workload Type
 
-| Workload / tình trạng | Rủi ro khi force delete | Cần xác minh trước |
+| Workload / Situation | Force-Delete Risk | Verify First |
 | --- | --- | --- |
-| Deployment stateless, nhiều replica khỏe, không giữ local state | Có thể tương đối thấp nhưng vẫn có request đang xử lý và rủi ro tăng tải bản thay thế | Pod đang phục vụ traffic không, replica mới Ready chưa, Node có còn chạy không |
-| API/worker dùng queue có xử lý tác vụ | Có thể xử lý trùng hoặc mất xử lý nếu không checkpoint/ack đúng | Chính sách ack/retry, idempotency, inflight job, consumer group |
-| Job/CronJob đang chạy | Chạy lại tác vụ hoặc mất side effect trung gian | Có thể retry an toàn, checkpoint, transaction và khóa ngoài |
-| StatefulSet có PVC/định danh cố định | Rất cao: hai process cùng ordinal, tranh quyền ghi, split-brain/hỏng dữ liệu | Fencing Node cũ, lease/quorum, volume detach, owner đồng ý |
-| Node `Unknown`, không biết process cũ còn chạy | Cao kể cả khi workload trông stateless | Bằng chứng từ hạ tầng về Node/instance và ứng dụng |
-| Pod có finalizer bảo vệ cleanup | Nguy cơ bỏ dở tài nguyên phụ thuộc; force không tự bỏ finalizer | Chủ sở hữu finalizer, trạng thái cleanup, quy trình phục hồi |
+| Stateless Deployment, multiple healthy replicas, no local state | Relatively low, though in-flight requests drop and replacement load spikes | Is Pod still taking traffic, are new replicas Ready, is Node still running? |
+| Queue-backed API/worker | Risk of duplicate or lost processing without proper checkpoint/ack | Ack/retry semantics, idempotency, in-flight jobs, consumer groups |
+| Running Job/CronJob | Re-runs task or orphans partial external side effects | Safe retryability, checkpoints, transactions, external locks |
+| StatefulSet with PVC / persistent identity | Very high: two processes with same ordinal, write contention, split-brain/corruption | Old Node fenced, leases/quorum, volume detached, owner sign-off |
+| Node `Unknown`, old process state unverified | High even for seemingly stateless workloads | Infrastructure proof of Node/instance and app termination |
+| Pod with cleanup finalizer | Risks leaving orphaned external dependencies; force does not clear finalizers | Finalizer owner, cleanup status, recovery runbook |
 
-### 8.2. Sáu câu hỏi bắt buộc
+### 8.2. Six Mandatory Questions
 
-Trước khi thực hiện force delete trên production, người ra quyết định phải trả lời được:
+Before running force delete in production, decision-makers must be able to answer:
 
-1. **Đúng đối tượng chưa?** Cluster/context, namespace, tên Pod, UID, owner, Node và thời điểm deletion có xác thực?
-2. **Lý do mắc kẹt là gì?** Graceful shutdown còn hợp lệ, hook lỗi, finalizer, kubelet hoặc storage? Có chứng cứ đủ để loại trừ lỗi hiển thị?
-3. **Process cũ còn sống không?** Đã nhận bằng chứng kubelet/container runtime hoặc xác nhận hạ tầng rằng Node/process cũ đã dừng? Nếu Node unreachable, có phương án fencing phù hợp chưa?
-4. **Có dữ liệu trạng thái không?** PVC, database transaction, leader lease, queue ack, shared lock, in-flight request hoặc local storage có thể bị ảnh hưởng?
-5. **Bản thay thế có an toàn không?** Controller tạo Pod mới ra sao, còn replica đủ phục vụ không, giới hạn capacity, readiness và PDB/quorum đang thế nào?
-6. **Ai phê duyệt và làm sao xác minh?** Runbook, người sở hữu dịch vụ/hạ tầng, cách theo dõi duplicate writer, rollback/cứu hộ và lưu bằng chứng đã rõ chưa?
+1. **Right object?** Are cluster/context, namespace, Pod name, UID, owner, Node, and deletion timestamp verified?
+2. **Why is it stuck?** Legitimate graceful shutdown, hung hook, finalizer, kubelet, or storage? Is there enough evidence to rule out a stale display?
+3. **Is the old process still alive?** Have kubelet/runtime evidence or infrastructure checks confirmed the old Node/process stopped? If the Node is unreachable, is proper fencing in place?
+4. **Is stateful data involved?** Could PVCs, database transactions, leader leases, queue acks, shared locks, in-flight requests, or local storage be affected?
+5. **Is replacement safe?** How will the controller spawn the new Pod, are enough replicas serving, and what are capacity, readiness, and PDB/quorum states?
+6. **Who approves and how will we verify?** Are the runbook, service/infra owners, duplicate-writer checks, rollback/recovery steps, and evidence logging clear?
 
-Nếu các câu 3 hoặc 4 chưa trả lời được đối với StatefulSet hoặc dữ liệu quan trọng, **không nên ép xóa**. Chờ xác minh/fencing hoặc chuyển tuyến phù hợp. `Terminating` lâu là triệu chứng cần điều tra; nó không tự cấp quyền xóa cưỡng bức.
+If questions 3 or 4 remain unanswered for a StatefulSet or critical data workload, **do not force delete**. Wait for verification/fencing or escalate properly. Prolonged `Terminating` is a symptom to investigate; it does not grant permission to force delete.
 
-### 8.3. Phân biệt các lệnh thường bị hiểu sai
+### 8.3. Distinguishing Commonly Misunderstood Commands
 
-| Lệnh / cách gọi | Tác động |
+| Command / Invocation | Effect |
 | --- | --- |
-| `kubectl delete pod NAME -n NAMESPACE` | Yêu cầu xóa thông thường, sử dụng cơ chế graceful termination phù hợp |
-| `kubectl delete pod NAME -n NAMESPACE --wait=false` | Client không chờ kết thúc; **không có nghĩa** yêu cầu force hoặc Pod đã dừng |
-| `kubectl wait --for=delete pod/NAME -n NAMESPACE --timeout=120s` | Chờ đối tượng biến mất khỏi API; không trực tiếp ra lệnh xóa |
-| `kubectl delete pod NAME -n NAMESPACE --force --grace-period=0` | Force delete, có thể bỏ qua chờ xác nhận từ kubelet; nguy cơ process cũ còn chạy |
-| Xóa `metadata.finalizers` bằng patch | Bỏ qua cơ chế dọn dẹp controller; không phải biện pháp khắc phục mặc định |
+| `kubectl delete pod NAME -n NAMESPACE` | Standard deletion request using configured graceful termination |
+| `kubectl delete pod NAME -n NAMESPACE --wait=false` | Client does not wait for completion; **does not mean** force delete or that the Pod stopped |
+| `kubectl wait --for=delete pod/NAME -n NAMESPACE --timeout=120s` | Waits for object disappearance from API; does not issue deletion itself |
+| `kubectl delete pod NAME -n NAMESPACE --force --grace-period=0` | Force delete; may skip kubelet stop confirmation; risks orphaned running processes |
+| Patching `metadata.finalizers` | Bypasses controller cleanup contract; never a default fix |
 
-**Ví dụ lệnh force delete để nhận biết, chỉ chạy khi đã hoàn tất đánh giá và được phê duyệt:**
+**Example force-delete command for recognition only—run strictly after full assessment and approval:**
 
 ```bash
 kubectl -n app delete pod payments-0 --force --grace-period=0
 ```
 
-Trong thực tế, đây là lệnh **thay đổi tài nguyên**, có thể kích hoạt controller tạo Pod mới ngay. Không sao chép lệnh từ tài liệu vào production khi chưa đối chiếu danh tính Pod và rủi ro nêu trên. Với Pod có finalizer, object có thể vẫn tồn tại vì finalizer chưa được gỡ. Đừng gửi lặp nhiều lệnh force delete để cố sửa tình huống không hiểu rõ.
+In practice, this is a **mutating command** that can immediately trigger the controller to create a new Pod. Never copy commands from documentation into production without verifying Pod identity and the risks above. On Pods with finalizers, the object can still remain because finalizers were not cleared. Never spam repeated force deletes to fix an undiagnosed hang.
 
-## 9. Quy trình ra quyết định có thể thực hiện trong incident
+## 9. Incident Decision Workflow
 
 ```mermaid
 flowchart TD
-    A["Pod hiển thị Terminating lâu bất thường"] --> B["Xác nhận cluster, namespace, UID, deletionTimestamp"]
-    B --> C{"Graceful shutdown vẫn trong thời gian dự kiến?"}
-    C -->|Có| D["Quan sát log/drain, capacity, EndpointSlice"]
-    C -->|Không hoặc chưa rõ| E["Kiểm tra finalizers, container, Node, Event, volume"]
-    E --> F{"Có finalizer chưa hoàn tất?"}
-    F -->|Có| G["Liên hệ/khôi phục controller sở hữu cleanup"]
-    F -->|Không| H{"Node/process cũ có thể còn chạy?"}
-    H -->|Có hoặc chưa biết| I["Xác minh thực tế; fencing khi cần"]
-    H -->|Đã xác nhận dừng an toàn| J["Kiểm tra workload/volume/PDB/quorum và khả năng bản thay thế"]
+    A["Pod shows Terminating abnormally long"] --> B["Verify cluster, namespace, UID, deletionTimestamp"]
+    B --> C{"Graceful shutdown still within expected window?"}
+    C -->|Yes| D["Observe logs/draining, capacity, EndpointSlice"]
+    C -->|No or unclear| E["Inspect finalizers, containers, Node, Events, volumes"]
+    E --> F{"Any uncompleted finalizers?"}
+    F -->|Yes| G["Contact/restore controller owning cleanup"]
+    F -->|No| H{"Could old Node/process still run?"}
+    H -->|Yes or unknown| I["Verify live state; fence if needed"]
+    H -->|Confirmed safely stopped| J["Check workload/volume/PDB/quorum and replacement readiness"]
     I --> J
-    J --> K{"Rủi ro xử lý được và có phê duyệt?"}
-    K -->|Chưa| L["Dừng force delete; điều tra hoặc chuyển tuyến"]
-    K -->|Có| M["Cân nhắc force delete có kiểm soát"]
-    M --> N["Xác minh Pod mới, workload, volume và dữ liệu"]
-    D --> O["Chờ dừng hợp lệ rồi xác minh"]
+    J --> K{"Risks mitigated and approved?"}
+    K -->|Not yet| L["Halt force delete; investigate or escalate"]
+    K -->|Yes| M["Consider controlled force delete"]
+    M --> N["Verify new Pod, workload, volume, and data"]
+    D --> O["Wait for valid exit and verify"]
     G --> O
 ```
 
-Nhánh từ “xác minh thực tế” đến đánh giá thay thế **chỉ hợp lệ nếu đã đạt điều kiện an toàn cần thiết**, đặc biệt là fencing với hệ thống stateful; không được hiểu rằng vừa xem Node `NotReady` là có thể xóa.
+The branch from "verify live state" to replacement evaluation **is only valid once necessary safety prerequisites are met**, especially fencing for stateful systems; never interpret Node `NotReady` alone as authorization to delete.
 
-### Mẫu bằng chứng tối thiểu
+### Minimum Evidence Template
 
 ```text
 Cluster/context:    prod-eu-1
@@ -377,115 +377,115 @@ Node:               worker-3
 Deletion timestamp: 2026-11-29T03:15:00Z
 Grace period:       30s
 Finalizers:         []
-Node Ready:         Unknown (không chứng minh process chết)
-PVC:                data-payments-0 (cần xác minh mount/attach)
-Replica/quorum:     Chưa xác nhận
-Kết luận:           Chưa đủ điều kiện force delete; chuyển hạ tầng kiểm tra/fence Node
+Node Ready:         Unknown (does not prove process stopped)
+PVC:                data-payments-0 (must verify mount/attach)
+Replica/quorum:     Unconfirmed
+Conclusion:         Not eligible for force delete; escalate to infra to inspect/fence Node
 ```
 
-Mẫu nhấn mạnh bằng chứng và giới hạn của kết luận. Khi chuyển tuyến cho nhóm khác, giữ Pod UID và mốc thời gian, tránh chỉ ghi “Pod bị treo”.
+This template emphasizes evidence and conclusion boundaries. When escalating to another team, include Pod UID and timestamps rather than just writing "Pod is hung".
 
-## 10. Tình huống điển hình
+## 10. Typical Scenarios
 
-### Tình huống A: Pod có `preStop` đang hoàn thành kết nối còn mở
+### Scenario A: Pod with `preStop` Finishing Open Connections
 
-**Dữ kiện:** Pod của Deployment `web` có grace period 120 giây, đã `Terminating` 50 giây; Node `Ready=True`; log đang ghi “draining 25 requests”; các replica còn lại Ready và nhận request mới.
+**Facts:** A Pod in Deployment `web` has a 120-second grace period and has been `Terminating` for 50 seconds; Node `Ready=True`; logs say "draining 25 requests"; remaining replicas are Ready and serving new traffic.
 
-**Kết luận tạm thời:** shutdown đang diễn ra trong thời gian dự kiến. Việc force delete ngay có thể hủy request và làm tăng retry. Nên quan sát thêm metric kết nối, theo dõi đến hết cửa sổ đã được thiết kế, kiểm tra endpoint readiness và tìm request không kết thúc nếu quá thời gian.
+**Preliminary conclusion:** shutdown is progressing within expected bounds. Force deleting now would abort requests and drive retries. Continue watching connection metrics, observe up to the designed window, verify endpoint readiness, and trace stalled requests only if it overruns.
 
-**Hành động cải tiến sau incident:** giới hạn timeout của preStop và từng request, điều chỉnh shutdown window dựa trên latency thực tế, kiểm tra xử lý SIGTERM/PID 1.
+**Post-incident improvements:** bound timeouts on `preStop` and individual requests, calibrate shutdown windows from real latency, and verify SIGTERM/PID 1 handling.
 
-### Tình huống B: Pod đã dừng container nhưng finalizer vẫn tồn tại
+### Scenario B: Containers Exited Yet Finalizer Persists
 
-**Dữ kiện:** Container có `state.terminated`, Node khỏe, đã vượt thời gian shutdown; Pod YAML có `metadata.finalizers: ["example.com/backup-cleanup"]`.
+**Facts:** Container shows `state.terminated`, Node is healthy, shutdown window elapsed; Pod YAML has `metadata.finalizers: ["example.com/backup-cleanup"]`.
 
-**Kết luận tạm thời:** khâu xử lý finalizer cần được điều tra. Yêu cầu force delete với grace bằng 0 không tự loại bỏ finalizer. Cần xác định controller sở hữu finalizer, xem log/permission/dependency của nó và xác minh backup/cleanup trước khi quyết định sửa cơ chế dọn dẹp.
+**Preliminary conclusion:** finalizer handling needs investigation. Force delete with grace 0 will not clear finalizers. Identify the controller owning the finalizer, inspect its logs/permissions/dependencies, and confirm backup/cleanup before deciding how to fix cleanup.
 
-**Sai lầm cần tránh:** patch `finalizers: []` chỉ vì muốn màn hình sạch; tài nguyên backup bên ngoài có thể còn dang dở.
+**Mistake to avoid:** patching `finalizers: []` just to tidy the screen; external backup state may be left inconsistent.
 
-### Tình huống C: StatefulSet gặp Node mất liên lạc
+### Scenario C: StatefulSet on an Unreachable Node
 
-**Dữ kiện:** `db-0` ở `Terminating`, Node `worker-3` chuyển `Ready=Unknown`; PVC là volume của database. Kubernetes không nhận heartbeat nhưng trạng thái compute instance chưa được kiểm chứng.
+**Facts:** `db-0` is `Terminating`, Node `worker-3` flipped to `Ready=Unknown`; PVC backs a database volume. Kubernetes receives no heartbeat, yet the underlying compute instance state is unverified.
 
-**Kết luận tạm thời:** không đủ cơ sở xác nhận `db-0` đã ngừng ghi. Nếu force delete, StatefulSet có thể tạo lại Pod `db-0` với cùng identity trong API trong khi writer cũ vẫn chạy.
+**Preliminary conclusion:** insufficient evidence that `db-0` stopped writing. Force deleting could let the StatefulSet recreate `db-0` in the API with the same identity while the old writer remains active.
 
-**Hành động phù hợp:** liên hệ đội quản trị Node/storage và owner database, kiểm tra máy cũ, fencing/lease/quorum, detach volume và failover theo runbook. Sau khi an toàn, mới cân nhắc force delete và xác minh integrity.
+**Appropriate action:** engage Node/storage admins and database owners, inspect the old host, enforce fencing/leases/quorum, detach the volume, and fail over per runbook. Only once safe, consider force delete and verify integrity.
 
-### Tình huống D: `kubectl drain` chờ PDB
+### Scenario D: `kubectl drain` Waiting on PDB
 
-**Dữ kiện:** drain một Node dừng ở eviction của Deployment; PDB có `disruptionsAllowed=0` do một replica chưa Ready, Pod đó chưa có `deletionTimestamp`.
+**Facts:** Draining a Node pauses on evicting a Deployment Pod; PDB reports `disruptionsAllowed=0` because another replica is unready, and that Pod has no `deletionTimestamp`.
 
-**Kết luận tạm thời:** chưa phải Pod mắc kẹt ở `Terminating`; Eviction API đang bảo vệ availability. Hướng đúng là phục hồi readiness/capacity hoặc xử lý budget theo quy trình, thay vì xóa trực tiếp để vượt cơ chế PDB.
+**Preliminary conclusion:** this is not a Pod stuck in `Terminating`; the Eviction API is protecting availability. The right path is restoring readiness/capacity or managing the budget via procedure, rather than deleting Pods directly to bypass PDBs.
 
-### Tình huống E: Sau force delete API không còn Pod cũ nhưng storage vẫn lỗi
+### Scenario E: Old Pod Gone After Force Delete Yet Storage Still Fails
 
-**Dữ kiện:** Pod cũ biến mất, controller tạo Pod mới, nhưng Pod mới bị `ContainerCreating` và Event liên quan attach/mount volume.
+**Facts:** Old Pod vanished, controller spawned a replacement Pod, yet the new Pod stays `ContainerCreating` with volume attach/mount Events.
 
-**Kết luận tạm thời:** force delete chỉ thay đổi trạng thái API; không đảm bảo storage Node cũ đã nhả attachment. Tiếp tục điều tra CSI/PV/PVC/VolumeAttachment và writer cũ, không liên tục xóa Pod mới. Nếu đây là database, kiểm tra quyền truy cập dữ liệu trước khi cho ứng dụng ghi trở lại.
+**Preliminary conclusion:** force delete only altered API state; it did not guarantee the old Node released storage attachments. Investigate CSI/PV/PVC/VolumeAttachment and the old writer rather than repeatedly deleting the new Pod. For databases, verify data access exclusivity before allowing writes again.
 
-## 11. Xác minh sau khi Pod kết thúc hoặc đã được xử lý
+## 11. Verification After Pod Termination or Remediation
 
-Một cuộc xử lý thành công cần chứng minh **dịch vụ phục hồi** và **không có tác dụng phụ do Pod cũ**. Chỉ thấy tên Pod không còn trong `kubectl get` là chưa đủ.
+Successful resolution requires proving **service recovery** and **absence of lingering side effects from the old Pod**. Simply seeing the Pod name disappear from `kubectl get` is insufficient.
 
 ```bash
-# Đối tượng cũ đã biến mất hay chưa?
+# Has the old object disappeared?
 kubectl -n app get pod payments-0
 
-# Theo dõi workload owner và Pod mới (nếu có).
+# Check owning workload and new Pods (if any).
 kubectl -n app get statefulsets,deployments
 kubectl -n app get pods -o wide
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 
-# Nếu là Deployment, thay tên tương ứng.
+# If Deployment, substitute actual name.
 kubectl -n app rollout status deployment/payments --timeout=120s
 
-# Nếu ứng dụng nhận traffic qua Service:
+# If app serves traffic via a Service:
 kubectl -n app get endpointslices -l kubernetes.io/service-name=payments -o yaml
 
-# Nếu có volume:
+# If using volumes:
 kubectl -n app get pvc
 kubectl get volumeattachments
 ```
 
-`kubectl -n app get pod payments-0` trả `NotFound` có thể là kết quả bình thường sau xóa thành công; nếu cùng tên xuất hiện lại ở StatefulSet, so **UID mới** để phân biệt Pod được tái tạo. Lệnh `rollout status` ở ví dụ chỉ dành cho Deployment thực sự tồn tại; với StatefulSet, kiểm tra `readyReplicas`, `updatedReplicas`, `currentRevision/updateRevision` tùy phiên bản và chiến lược, cùng health check ứng dụng.
+`kubectl -n app get pod payments-0` returning `NotFound` can be expected after successful deletion; if the same name reappears in a StatefulSet, compare the **new UID** to distinguish the recreated Pod. The `rollout status` command above applies only when an actual Deployment exists; for a StatefulSet, check `readyReplicas`, `updatedReplicas`, and `currentRevision/updateRevision` per version and strategy, plus application health checks.
 
-Điểm xác minh tùy workload:
+Workload-dependent verification points:
 
-1. **Controller:** replica mong muốn và hiện tại, Pod Ready, rollout thành công, không liên tục tạo/xóa.
-2. **Traffic:** Service/EndpointSlice, lỗi request, timeout, latency, session đang xử lý và SLO.
-3. **Dữ liệu:** PVC được gắn đúng nơi, không còn writer/lease trái phép, không có split-brain, replication/quorum nhất quán.
-4. **Tác vụ nền:** queue backlog, ack/retry, các job bị chạy trùng hoặc thiếu xử lý.
-5. **Hạ tầng:** Node và CSI không còn lỗi stop/unmount/attach, Event mới không báo tái diễn.
-6. **Dấu vết:** lưu Pod UID, các log/Event còn có, lý do quyết định và bằng chứng fencing/approval vào incident; loại bỏ Secret/token khỏi dữ liệu chia sẻ.
+1. **Controller:** desired vs. current replicas, Ready Pods, rollout complete, no create/delete thrashing.
+2. **Traffic:** Service/EndpointSlice, request errors, timeouts, latency, active sessions, and SLOs.
+3. **Data:** PVC attached cleanly to the right Node, no stray writers/leases, no split-brain, consistent replication/quorum.
+4. **Background work:** queue backlog, ack/retries, duplicate or dropped jobs.
+5. **Infrastructure:** Node and CSI show no lingering stop/unmount/attach errors; no recurring failure Events.
+6. **Audit trail:** record Pod UID, retained logs/Events, decision rationale, and fencing/approval evidence in the incident record; scrub Secrets/tokens before sharing.
 
-Nếu cần theo dõi Pod biến mất bằng lệnh chỉ đọc:
+To wait read-only for a Pod to disappear:
 
 ```bash
 kubectl -n app wait --for=delete pod/payments-0 --timeout=120s
 ```
 
-Lệnh đợi này chỉ xác minh đối tượng đã biến mất khỏi API trong thời hạn đã chọn; nếu hết thời gian chờ, phải điều tra tiếp chứ không tự động chuyển sang force delete.
+This wait only confirms the object disappeared from the API within the timeout; if it times out, continue investigating rather than automatically switching to force delete.
 
-## 12. Sai lầm phổ biến và bài tập tự kiểm tra
+## 12. Common Mistakes and Self-Check Exercises
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Terminating là một Pod phase nên `status.phase` phải bằng Terminating.” | Đây thường là trạng thái hiển thị khi có `deletionTimestamp`; phase có thể vẫn `Running` |
-| “Quá 30 giây thì chắc chắn process đã chết.” | Kubelet có thể không nhận lệnh, Node bị cô lập, hoặc cleanup/finalizer chưa hoàn tất |
-| “Force delete bảo đảm kubelet đã kill tiến trình.” | API có thể xóa object mà không đợi xác nhận từ Node |
-| “Node NotReady nghĩa là máy đã tắt.” | Node có thể chỉ mất liên lạc với control plane nhưng vẫn chạy và ghi storage |
-| “ReadWriteOnce bảo vệ hoàn toàn khỏi double writer.” | Access mode không thay thế application lock, lease, fencing và xác minh process cũ |
-| “PDB làm Pod đang xóa bị treo.” | PDB chủ yếu ảnh hưởng yêu cầu eviction trước khi được chấp nhận; sau khi Pod có deletionTimestamp cần kiểm tra nhánh khác |
-| “Chỉ cần xóa finalizer là xong.” | Finalizer là hợp đồng cleanup; bỏ nó có thể để lại tài nguyên hoặc trạng thái dữ liệu không an toàn |
-| “Pod cũ biến mất khỏi API tức sự cố đã hết.” | Phải xác minh workload, endpoints, dữ liệu, volume và process cũ theo mức rủi ro |
+| "Terminating is a Pod phase so `status.phase` must equal Terminating." | It is typically a display status when `deletionTimestamp` is set; phase may remain `Running` |
+| "After 30 seconds the process is definitely dead." | Kubelet may not have received the request, Node may be partitioned, or cleanup/finalizers may still be running |
+| "Force delete guarantees kubelet killed the process." | The API can delete the object without waiting for Node confirmation |
+| "Node NotReady means the machine is powered off." | The Node may only have lost control-plane connectivity while still running and writing storage |
+| "ReadWriteOnce completely prevents double writers." | Access modes do not replace application locks, leases, fencing, and verifying old processes |
+| "PDB causes a deleting Pod to hang." | PDB primarily governs eviction requests before acceptance; once `deletionTimestamp` exists, inspect other branches |
+| "Just delete the finalizer and it's done." | Finalizers are cleanup contracts; stripping them can orphan resources or leave unsafe data state |
+| "Old Pod gone from API means the incident is over." | Must verify workload, endpoints, data, volumes, and old processes proportional to risk |
 
-**Câu hỏi luyện tập:**
+**Practice questions:**
 
-1. Một Pod `Terminating` có `status.phase=Running`. Hai trường metadata nào giúp xác nhận nó đã nhận yêu cầu xóa?
-2. Với Pod của Deployment đang drain 80 giây trong ngân sách grace 120 giây và còn request đang xử lý, nên quan sát gì trước khi làm gì thêm?
-3. Vì sao một StatefulSet Pod trên Node `Unknown` là ca nguy hiểm khi dùng `--force --grace-period=0`? Cần bằng chứng an toàn nào?
-4. Khi Pod có finalizer tùy chỉnh, vì sao force delete không phải biện pháp sửa đúng nguyên nhân?
-5. Một thao tác `drain` không eviction được Pod vì PDB. Trường hợp này khác gì Pod đã có `deletionTimestamp` nhưng không biến mất?
-6. Sau khi force delete, Pod mới báo lỗi attach volume. Những nguồn dữ liệu nào phải được đối chiếu để tránh ghi dữ liệu từ hai nơi?
+1. A `Terminating` Pod shows `status.phase=Running`. Which two metadata fields confirm deletion was requested?
+2. A Deployment Pod has been draining for 80 seconds out of a 120-second grace budget with active requests remaining—what should you observe before taking further action?
+3. Why is a StatefulSet Pod on an `Unknown` Node high-risk for `--force --grace-period=0`? What safety evidence is needed?
+4. When a Pod carries a custom finalizer, why is force deletion not the right root-cause fix?
+5. A `drain` operation cannot evict a Pod due to a PDB. How does this differ from a Pod that already has `deletionTimestamp` yet fails to disappear?
+6. After a force delete, the replacement Pod reports a volume attach error. Which sources must be cross-checked to prevent split-brain writes?
 
-**Kết quả cần đạt:** người học biết bắt đầu từ `deletionTimestamp`, grace period, finalizer, owner và Node; đọc Event/log/probe/storage đúng ngữ cảnh; phân biệt graceful termination hợp lệ với lỗi cleanup; đánh giá PDB và rủi ro thay thế workload; chỉ cân nhắc ép xóa khi đã xác nhận process cũ, an toàn dữ liệu và quyền vận hành. Trong hệ thống điều phối theo trạng thái mong muốn, **xóa object khỏi API và chấm dứt tác động thực tế của workload là hai việc cần được xác minh riêng**.
+**Expected outcome:** learners know to start from `deletionTimestamp`, grace period, finalizers, owner, and Node; read Events/logs/probes/storage in context; distinguish valid graceful termination from cleanup failures; evaluate PDBs and replacement risks; and only consider force deletion once old-process stop, data safety, and operational approval are confirmed. In desired-state orchestration, **removing an object from the API and stopping a workload's real-world side effects are two separate facts that must be verified independently**.

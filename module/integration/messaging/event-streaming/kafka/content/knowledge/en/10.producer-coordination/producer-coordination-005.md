@@ -1,30 +1,30 @@
-# acks=0, acks=1 và acks=all
+# acks=0, acks=1, and acks=all
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này giải thích ba chế độ xác nhận của producer: **acks=0**, **acks=1** và **acks=all**.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows, handle retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, tune, and recover clusters. This lesson explains the three producer acknowledgement modes: **acks=0**, **acks=1**, and **acks=all**.
 
-Thuộc tính acks quyết định producer chờ broker xác nhận đến mức nào trước khi coi một lần gửi là hoàn tất. Lựa chọn này ảnh hưởng trực tiếp đến độ trễ, khả năng phát hiện lỗi và độ bền dữ liệu. Để hiểu đúng acks, cần xem đồng thời replication factor, In-Sync Replicas (ISR) và min.insync.replicas.
+The acks property determines how much broker acknowledgement the producer waits for before considering a send complete. This choice directly affects latency, error detection, and data durability. To understand acks properly, you must consider replication factor, In-Sync Replicas (ISR), and min.insync.replicas together.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của acks=0, acks=1 và acks=all.
-- Mô tả producer, partition leader và follower tương tác như thế nào khi gửi record.
-- Phân biệt replication factor với ISR.
-- Giải thích vai trò của min.insync.replicas khi producer dùng acks=all.
-- Dự đoán kết quả ghi khi số replica trong ISR thay đổi.
-- Nhận biết các lỗi NotEnoughReplicas và NotEnoughReplicasAfterAppend.
-- Cấu hình acks trong Java Kafka Producer và Spring Kafka.
-- Kết hợp acks=all với idempotent producer để tăng độ tin cậy khi retry.
-- Đánh giá trade-off giữa latency, throughput, availability và durability.
+- Explain the meaning of acks=0, acks=1, and acks=all.
+- Describe how the producer, partition leader, and followers interact when sending records.
+- Distinguish replication factor from ISR.
+- Explain the role of min.insync.replicas when a producer uses acks=all.
+- Predict write outcomes when the number of replicas in ISR changes.
+- Recognize NotEnoughReplicas and NotEnoughReplicasAfterAppend errors.
+- Configure acks in Java Kafka Producer and Spring Kafka.
+- Combine acks=all with an idempotent producer to improve reliability during retries.
+- Evaluate trade-offs among latency, throughput, availability, and durability.
 
-## 2. Producer gửi record và broker xác nhận
+## 2. Producer sends records and broker acknowledges
 
-Producer gửi record đến partition leader. Leader append record vào log của partition, sau đó replica follower fetch dữ liệu từ leader theo cơ chế replication.
+The producer sends records to the partition leader. The leader appends records to the partition's log, and follower replicas then fetch data from the leader via Kafka's replication mechanism.
 
-Một record được gửi thành công qua producer API không đồng nghĩa consumer đã đọc hoặc xử lý record. Acks chỉ điều khiển mức xác nhận từ phía Kafka broker đối với yêu cầu ghi.
+A record sent successfully through the producer API does not mean a consumer has read or processed it. Acks only controls the acknowledgement level from the Kafka broker for the write request.
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -35,89 +35,89 @@ sequenceDiagram
 
     P->>L: Produce request
     L->>L: Append record
-    L->>F1: Replication qua follower fetch
-    L->>F2: Replication qua follower fetch
-    Note over P,F2: Thời điểm trả ACK phụ thuộc cấu hình acks
+    L->>F1: Replication via follower fetch
+    L->>F2: Replication via follower fetch
+    Note over P,F2: ACK timing depends on acks configuration
     L-->>P: Produce response
 ~~~
 
-Kafka hỗ trợ ba lựa chọn chính:
+Kafka supports three main options:
 
-| Giá trị | Broker xác nhận | Đặc điểm |
+| Value | Broker acknowledgement | Characteristics |
 |---|---|---|
-| acks=0 | Producer không chờ response từ broker | Độ trễ thấp, không biết chắc broker đã append record hay chưa. |
-| acks=1 | Partition leader xác nhận sau khi append vào log cục bộ | Nhanh hơn acks=all, nhưng record có thể mất nếu leader hỏng trước khi replica khác sao chép. |
-| acks=all hoặc -1 | Leader chờ các replica hiện thuộc ISR xác nhận ghi | Độ bền cao hơn khi kết hợp replication và min.insync.replicas phù hợp. |
+| acks=0 | Producer does not wait for a response from the broker | Low latency; uncertain whether the broker actually appended the record. |
+| acks=1 | Partition leader acknowledges after appending to its local log | Faster than acks=all, but records can be lost if the leader fails before another replica replicates them. |
+| acks=all or -1 | Leader waits for replicas currently in ISR to acknowledge the write | Higher durability when combined with appropriate replication and min.insync.replicas. |
 
-Acks được áp dụng cho yêu cầu ghi của producer. Với producer gửi batch, kết quả xác nhận tương ứng với request/batch đó; các record trong batch không có một mức acks riêng biệt.
+Acks applies to the producer's write request. For a producer sending batches, the acknowledgement result corresponds to that request/batch; individual records in the batch do not have separate acks levels.
 
-## 3. acks=0: không chờ broker xác nhận
+## 3. acks=0: do not wait for broker acknowledgement
 
-Với **acks=0**, producer gửi request và không chờ broker trả Produce response. Client không có xác nhận từ broker rằng record đã được append vào log.
+With **acks=0**, the producer sends the request and does not wait for the broker to return a Produce response. The client has no confirmation from the broker that the record was appended to the log.
 
-### 3.1. Luồng xử lý
+### 3.1. Processing flow
 
-1. Producer tạo record và gửi dữ liệu đến broker.
-2. Producer không đợi response xác nhận từ partition leader.
-3. Client tiếp tục xử lý các record tiếp theo theo cơ chế gửi của producer.
-4. Ứng dụng không thể dựa vào response để biết broker đã lưu record hay từ chối request.
+1. The producer creates a record and sends data to the broker.
+2. The producer does not wait for an acknowledgement response from the partition leader.
+3. The client continues processing subsequent records according to the producer's send mechanism.
+4. The application cannot rely on a response to know whether the broker stored the record or rejected the request.
 
-Nếu broker không thể nhận dữ liệu, leader không sẵn sàng hoặc kết nối bị lỗi sau khi dữ liệu rời producer, ứng dụng có thể không xác định được record đã được ghi hay chưa.
+If the broker cannot accept data, the leader is unavailable, or the connection fails after data leaves the producer, the application may not be able to tell whether the record was written.
 
-### 3.2. Ưu điểm và giới hạn
+### 3.2. Advantages and limitations
 
-Ưu điểm:
+Advantages:
 
-- Không phải chờ broker gửi response.
-- Có thể giảm thời gian chờ ở phía producer trong một số workload.
-- Hữu ích với dữ liệu có thể mất và có thể được tạo lại, chẳng hạn một số loại telemetry không quan trọng.
+- Does not have to wait for the broker to send a response.
+- Can reduce wait time on the producer side in some workloads.
+- Useful for data that can be lost and regenerated, such as some non-critical telemetry.
 
-Giới hạn:
+Limitations:
 
-- Không nhận được xác nhận rằng record đã được append.
-- Khó phát hiện lỗi ghi ở phía broker.
-- Không có cơ sở đáng tin cậy để retry một record dựa trên kết quả broker.
-- Không phù hợp với dữ liệu nghiệp vụ cần bảo đảm như thanh toán, đơn hàng hoặc số dư.
+- Receives no confirmation that the record was appended.
+- Difficult to detect write errors on the broker side.
+- No reliable basis to retry a record based on broker outcome.
+- Unsuitable for business data requiring guarantees such as payments, orders, or balances.
 
-Cấu hình acks=0 không có nghĩa record chắc chắn bị mất. Nó có nghĩa producer không đợi xác nhận nên không thể biết chắc kết quả ghi. Một số lỗi mạng cục bộ vẫn có thể được client phát hiện, nhưng lỗi broker sau khi request đã được gửi không được phản ánh qua Produce response.
+Configuring acks=0 does not mean records are guaranteed to be lost. It means the producer does not wait for acknowledgement and therefore cannot know the write outcome for certain. Some local network errors can still be detected by the client, but broker errors after the request is sent are not reflected through a Produce response.
 
-### 3.3. Khi nào cân nhắc acks=0?
+### 3.3. When to consider acks=0?
 
-Chỉ cân nhắc khi:
+Consider it only when:
 
-- Dữ liệu có giá trị thấp hoặc có thể tái tạo.
-- Mất một phần record không làm sai lệch nghiệp vụ.
-- Hệ thống ưu tiên giảm độ trễ gửi hơn việc xác nhận từng lần ghi.
-- Có một nguồn dữ liệu khác để khôi phục nếu cần.
+- Data is low-value or regenerable.
+- Losing some records does not corrupt business logic.
+- The system prioritizes lower send latency over per-write acknowledgement.
+- Another data source exists for recovery if needed.
 
-Không nên chọn acks=0 chỉ để tăng throughput khi chưa đo được bottleneck. Batching, compression, partitioning và cấu hình network cũng ảnh hưởng lớn đến throughput.
+Do not choose acks=0 solely to boost throughput without measuring the bottleneck. Batching, compression, partitioning, and network configuration also strongly affect throughput.
 
-## 4. acks=1: leader xác nhận sau khi append
+## 4. acks=1: leader acknowledges after appending
 
-Với **acks=1**, producer chờ partition leader xác nhận sau khi record được append vào log cục bộ của leader.
+With **acks=1**, the producer waits for the partition leader to acknowledge after the record is appended to the leader's local log.
 
-Follower không bắt buộc phải xác nhận record trước khi leader trả response cho producer. Follower tiếp tục sao chép dữ liệu bất đồng bộ.
+Followers do not have to acknowledge the record before the leader returns a response to the producer. Followers continue replicating data asynchronously.
 
-### 4.1. Luồng xử lý
+### 4.1. Processing flow
 
-1. Producer gửi record đến partition leader.
-2. Leader append record vào log cục bộ.
-3. Leader trả response thành công cho producer.
-4. Follower fetch record từ leader sau đó.
-5. Khi follower bắt kịp, tiến độ replication và high watermark có thể tiến lên.
+1. The producer sends a record to the partition leader.
+2. The leader appends the record to its local log.
+3. The leader returns a success response to the producer.
+4. Followers fetch the record from the leader afterward.
+5. As followers catch up, replication progress and the high watermark can advance.
 
-### 4.2. Rủi ro khi leader gặp sự cố
+### 4.2. Risk when the leader fails
 
-Giả sử topic có replication factor 3:
+Suppose a topic has replication factor 3:
 
-- Broker 1 là leader.
-- Broker 2 và broker 3 là follower.
-- Producer gửi record với acks=1.
-- Broker 1 append record và trả ACK.
-- Trước khi follower sao chép record, broker 1 bị dừng.
-- Một follower chưa có record được bầu làm leader mới.
+- Broker 1 is the leader.
+- Broker 2 and Broker 3 are followers.
+- The producer sends a record with acks=1.
+- Broker 1 appends the record and returns ACK.
+- Before followers replicate the record, Broker 1 stops.
+- A follower that does not yet have the record is elected as the new leader.
 
-Trong tình huống này, record mà producer đã nhận ACK có thể không còn trong log của leader mới. Vì thế, acks=1 có thể chấp nhận rủi ro mất record đã được xác nhận khi leader gặp sự cố trước khi replication hoàn tất.
+In this situation, a record for which the producer already received an ACK may no longer exist in the new leader's log. Therefore, acks=1 accepts the risk of losing acknowledged records when the leader fails before replication completes.
 
 ~~~mermaid
 sequenceDiagram
@@ -125,46 +125,46 @@ sequenceDiagram
     participant L as Broker 1 (leader)
     participant F as Broker 2 (follower)
 
-    P->>L: Gửi record R
-    L->>L: Append R vào log
-    L-->>P: ACK thành công (acks=1)
-    Note over L,F: Follower chưa fetch R
-    L-xF: Broker 1 gặp sự cố
-    Note over P,F: Broker 2 có thể được bầu làm leader nhưng chưa có R
+    P->>L: Send record R
+    L->>L: Append R to log
+    L-->>P: Success ACK (acks=1)
+    Note over L,F: Follower has not fetched R yet
+    L-xF: Broker 1 fails
+    Note over P,F: Broker 2 may be elected leader without having R
 ~~~
 
-Đây là ví dụ rủi ro, không phải điều chắc chắn xảy ra với mọi lần leader failover. Nếu follower đã sao chép record trước khi leader hỏng, record vẫn có thể tồn tại trên leader mới.
+This is an example of risk, not something guaranteed to happen on every leader failover. If a follower had already replicated the record before the leader failed, the record can still exist on the new leader.
 
-### 4.3. Ưu điểm và giới hạn
+### 4.3. Advantages and limitations
 
-Ưu điểm:
+Advantages:
 
-- Producer có response xác nhận từ leader.
-- Không cần chờ toàn bộ ISR xác nhận.
-- Độ trễ thường thấp hơn acks=all khi follower replication chậm.
+- Producer receives an acknowledgement response from the leader.
+- Does not have to wait for the entire ISR to acknowledge.
+- Latency is usually lower than acks=all when follower replication is slow.
 
-Giới hạn:
+Limitations:
 
-- Chỉ xác nhận append tại leader.
-- Không bảo đảm record đã được follower sao chép.
-- Có thể mất record đã ACK nếu leader gặp sự cố trước khi replica khác bắt kịp.
-- Không phải lựa chọn phù hợp nhất khi yêu cầu durability cao.
+- Only confirms appending at the leader.
+- Does not guarantee the record has been replicated by followers.
+- Acknowledged records can be lost if the leader fails before other replicas catch up.
+- Not the most suitable choice when high durability is required.
 
-Acks=1 có thể phù hợp với dữ liệu có thể chấp nhận một mức rủi ro mất record thấp, trong khi vẫn cần xác nhận broker đã nhận và append dữ liệu.
+acks=1 can fit data where a low risk of record loss is acceptable while still needing confirmation that the broker received and appended the data.
 
-## 5. acks=all: chờ toàn bộ ISR xác nhận
+## 5. acks=all: wait for the entire ISR to acknowledge
 
-Với **acks=all** (giá trị tương đương là **acks=-1**), leader chỉ trả response thành công sau khi các replica hiện thuộc In-Sync Replicas (ISR) đã xác nhận ghi record theo giao thức replication của Kafka.
+With **acks=all** (equivalent value **acks=-1**), the leader only returns a success response after the replicas currently in the In-Sync Replicas (ISR) have acknowledged writing the record according to Kafka's replication protocol.
 
-Điểm quan trọng: “all” ở đây là **tất cả replica đang thuộc ISR tại thời điểm ghi**, không nhất thiết là tất cả replica được gán cho partition.
+Important point: "all" here means **all replicas currently in ISR at the time of the write**, not necessarily all replicas assigned to the partition.
 
-### 5.1. Luồng xử lý
+### 5.1. Processing flow
 
-1. Producer gửi record đến leader.
-2. Leader append record vào log.
-3. Follower trong ISR fetch và append record.
-4. Kafka theo dõi tiến độ replica và điều kiện xác nhận.
-5. Khi các replica trong ISR đáp ứng yêu cầu, leader trả response thành công cho producer.
+1. The producer sends a record to the leader.
+2. The leader appends the record to its log.
+3. Followers in ISR fetch and append the record.
+4. Kafka tracks replica progress and acknowledgement conditions.
+5. Once replicas in ISR satisfy the requirement, the leader returns a success response to the producer.
 
 ~~~mermaid
 sequenceDiagram
@@ -181,141 +181,141 @@ sequenceDiagram
     F2->>L: Fetch
     L-->>F2: Record batch
     F2->>F2: Append record
-    Note over L,F2: Các replica trong ISR đã xác nhận
-    L-->>P: Produce response thành công
+    Note over L,F2: Replicas in ISR have acknowledged
+    L-->>P: Successful Produce response
 ~~~
 
-Acks=all thường có độ trễ cao hơn acks=1 vì producer phải chờ replication. Đổi lại, record được xác nhận có khả năng tồn tại trên nhiều replica đồng bộ hơn, giúp tăng độ bền khi một broker gặp sự cố.
+acks=all usually has higher latency than acks=1 because the producer waits for replication. In return, an acknowledged record is likely to exist on more synchronized replicas, increasing durability when a broker fails.
 
-### 5.2. acks=all không có nghĩa mọi replica assignment đều phải xác nhận
+### 5.2. acks=all does not mean every assigned replica must acknowledge
 
-Giả sử partition có:
+Suppose a partition has:
 
 - Replication factor = 3.
 - Replica assignment = broker 1, broker 2, broker 3.
-- ISR hiện tại = broker 1 và broker 2.
-- Broker 3 đang chậm và đã bị loại khỏi ISR.
+- Current ISR = broker 1 and broker 2.
+- Broker 3 is lagging and has been removed from ISR.
 
-Với acks=all, producer chờ các replica trong ISR hiện tại, tức broker 1 và broker 2. Broker 3 không nằm trong ISR nên không thuộc tập phải xác nhận cho lần ghi đó.
+With acks=all, the producer waits for the replicas in the current ISR, namely broker 1 and broker 2. Broker 3 is not in ISR and therefore is not part of the set required to acknowledge that write.
 
-Điều này cho phép Kafka tiếp tục ghi khi một replica không đồng bộ, nhưng số bản sao đồng bộ đang có đã giảm. Cấu hình min.insync.replicas giúp kiểm soát mức giảm này.
+This allows Kafka to keep accepting writes when one replica is out of sync, though the number of synchronized copies available has dropped. The `min.insync.replicas` configuration helps control this reduction.
 
-## 6. min.insync.replicas: ngưỡng replica tối thiểu
+## 6. min.insync.replicas: minimum replica threshold
 
-**min.insync.replicas** (min ISR) là cấu hình broker hoặc topic quy định số replica tối thiểu phải có trong ISR để Kafka chấp nhận ghi với acks=all.
+**min.insync.replicas** (min ISR) is a broker or topic configuration specifying the minimum number of replicas that must be in ISR for Kafka to accept writes with acks=all.
 
-Acks và min ISR giải quyết hai câu hỏi khác nhau:
+acks and min ISR answer two different questions:
 
-- **acks**: producer muốn chờ mức xác nhận nào?
-- **min.insync.replicas**: với acks=all, Kafka yêu cầu ít nhất bao nhiêu replica đang đồng bộ trước khi chấp nhận ghi?
+- **acks**: what level of acknowledgement does the producer want to wait for?
+- **min.insync.replicas**: with acks=all, at least how many in-sync replicas does Kafka require before accepting a write?
 
-Nếu ISR có ít replica hơn min ISR, Kafka từ chối yêu cầu ghi với acks=all. Điều này giúp hệ thống dừng ghi khi mức dự phòng không còn đáp ứng chính sách durability.
+If ISR has fewer replicas than min ISR, Kafka rejects write requests with acks=all. This allows the system to stop writes when redundancy no longer meets the durability policy.
 
-### 6.1. Ví dụ replication factor 3, min ISR 2
+### 6.1. Example: replication factor 3, min ISR 2
 
-Giả sử:
+Suppose:
 
 - Replication factor = 3.
 - min.insync.replicas = 2.
-- Producer dùng acks=all.
+- Producer uses acks=all.
 
-Các trường hợp:
+Cases:
 
-| Trạng thái ISR | Số replica trong ISR | Kết quả ghi |
+| ISR state | Replicas in ISR | Write outcome |
 |---|---:|---|
-| Broker 1, 2, 3 đồng bộ | 3 | Chấp nhận, chờ cả 3 replica trong ISR xác nhận. |
-| Broker 1, 2 đồng bộ | 2 | Chấp nhận, chờ cả 2 replica trong ISR xác nhận. |
-| Chỉ broker 1 đồng bộ | 1 | Từ chối vì thấp hơn min ISR. |
-| Không có leader khả dụng | 0 leader | Không thể ghi; producer nhận lỗi hoặc timeout tùy tình huống. |
+| Brokers 1, 2, 3 in sync | 3 | Accepted; waits for all 3 replicas in ISR to acknowledge. |
+| Brokers 1, 2 in sync | 2 | Accepted; waits for both replicas in ISR to acknowledge. |
+| Only broker 1 in sync | 1 | Rejected because it is below min ISR. |
+| No leader available | 0 leaders | Cannot write; producer receives error or timeout depending on the situation. |
 
-Min ISR không yêu cầu số replica bằng replication factor. Nó đặt ngưỡng tối thiểu để bảo đảm một lần ghi acks=all không diễn ra khi số replica đồng bộ quá thấp.
+Min ISR does not require the number of replicas to equal the replication factor. It sets a minimum threshold to ensure an acks=all write does not proceed when the number of synchronized replicas is too low.
 
-### 6.2. Điều gì xảy ra khi ISR thấp hơn min ISR?
+### 6.2. What happens when ISR falls below min ISR?
 
-Khi ISR giảm xuống dưới ngưỡng:
+When ISR drops below the threshold:
 
-- Producer dùng acks=all không thể ghi thành công.
-- Kafka có thể trả về NotEnoughReplicasException.
-- Nếu ISR thay đổi sau khi record đã append nhưng trước khi điều kiện xác nhận hoàn tất, producer có thể nhận NotEnoughReplicasAfterAppendException.
-- Producer client có thể retry các lỗi retriable trong giới hạn delivery timeout và cấu hình retry.
+- Producers using acks=all cannot write successfully.
+- Kafka may return `NotEnoughReplicasException`.
+- If ISR changes after the record has been appended but before acknowledgement conditions complete, the producer may receive `NotEnoughReplicasAfterAppendException`.
+- The producer client can retry retriable errors within the delivery timeout and retry configuration.
 
-Việc ghi bị từ chối là hành vi bảo vệ dữ liệu. Nếu ứng dụng tiếp tục chấp nhận đơn hàng trong khi Kafka không thể ghi event, cần có chiến lược xử lý nghiệp vụ riêng như trả lỗi tạm thời, lưu outbox hoặc retry ở tầng ứng dụng.
+Rejecting writes is a data-protection behavior. If the application continues accepting orders while Kafka cannot write events, a dedicated business-handling strategy is needed, such as returning a transient error, saving to an outbox, or retrying at the application layer.
 
-### 6.3. Vì sao không nên đặt min ISR bằng 1 một cách tùy tiện?
+### 6.3. Why should min ISR not be set to 1 arbitrarily?
 
-Nếu replication factor bằng 3 nhưng min ISR bằng 1, producer dùng acks=all vẫn có thể ghi khi chỉ còn leader trong ISR. Lúc đó acks=all chỉ chờ replica duy nhất còn trong ISR xác nhận.
+If replication factor is 3 but min ISR is 1, a producer using acks=all can still write when only the leader remains in ISR. At that point, acks=all only waits for the single remaining replica in ISR to acknowledge.
 
-Cấu hình này làm giảm khả năng bảo vệ khi broker gặp sự cố tiếp theo. Với workload cần độ bền cao, mô hình thường gặp là:
+This configuration weakens protection if a broker fails next. For workloads needing high durability, a common pattern is:
 
 - Replication factor = 3.
 - min.insync.replicas = 2.
 - Producer acks = all.
 
-Mức cấu hình cụ thể vẫn phải dựa trên yêu cầu availability, durability, số broker và failure domain của cluster.
+Specific configuration levels must still be based on availability requirements, durability, broker count, and the cluster's failure domains.
 
-## 7. So sánh ba chế độ acks
+## 7. Comparing the three acks modes
 
-| Tiêu chí | acks=0 | acks=1 | acks=all |
+| Criterion | acks=0 | acks=1 | acks=all |
 |---|---|---|---|
-| Chờ response broker | Không | Có, từ leader | Có, sau khi ISR đáp ứng |
-| Xác nhận append tại leader | Không có xác nhận | Có | Có |
-| Chờ follower trong ISR | Không | Không | Có |
-| Phát hiện broker từ chối ghi qua response | Không | Có | Có |
-| Rủi ro mất record khi leader hỏng trước replication | Cao | Có | Thấp hơn khi ISR và min ISR được cấu hình phù hợp |
-| Độ trễ xác nhận | Thường thấp nhất | Thường thấp | Thường cao hơn |
-| Phù hợp dữ liệu nghiệp vụ quan trọng | Không | Tùy mức rủi ro chấp nhận | Thường là lựa chọn khuyến nghị |
+| Wait for broker response | No | Yes, from leader | Yes, after ISR satisfies condition |
+| Confirm append at leader | No confirmation | Yes | Yes |
+| Wait for followers in ISR | No | No | Yes |
+| Detect broker write rejection via response | No | Yes | Yes |
+| Risk of losing record if leader fails before replication | High | Yes | Lower when ISR and min ISR are configured appropriately |
+| Acknowledgement latency | Usually lowest | Usually low | Usually higher |
+| Suitable for critical business data | No | Depends on accepted risk | Usually the recommended choice |
 
-Bảng so sánh là định hướng. Độ trễ và throughput thực tế còn phụ thuộc batch size, linger.ms, compression, network, disk, kích thước record, số partition và tình trạng broker.
+This comparison table is a guideline. Actual latency and throughput also depend on batch size, linger.ms, compression, network, disk, record size, partition count, and broker state.
 
-### 7.1. Chọn acks theo yêu cầu nghiệp vụ
+### 7.1. Choosing acks by business requirement
 
-| Loại dữ liệu | Gợi ý ban đầu | Lý do |
+| Data type | Initial suggestion | Reason |
 |---|---|---|
-| Telemetry có thể tái tạo, mất một phần không nghiêm trọng | acks=0 hoặc acks=1 | Có thể ưu tiên chi phí gửi và độ trễ. |
-| Log ứng dụng cần broker xác nhận nhưng có thể chấp nhận rủi ro nhất định | acks=1 | Có xác nhận từ leader, không phải chờ ISR. |
-| Đơn hàng, thanh toán, tồn kho, sự kiện nghiệp vụ quan trọng | acks=all kết hợp min ISR phù hợp | Tăng khả năng giữ record khi một broker gặp sự cố. |
-| Luồng consume-transform-produce cần atomicity trong Kafka | acks=all và transactional producer | Kết hợp xác nhận replication với giao dịch Kafka. |
+| Regenerable telemetry where partial loss is minor | acks=0 or acks=1 | Can prioritize send cost and latency. |
+| Application logs needing broker confirmation while tolerating some risk | acks=1 | Gets confirmation from leader without waiting for ISR. |
+| Orders, payments, inventory, critical business events | acks=all combined with suitable min ISR | Increases likelihood of retaining records when a broker fails. |
+| Consume-transform-produce flows needing atomicity in Kafka | acks=all and transactional producer | Combines replication acknowledgement with Kafka transactions. |
 
-Không nên áp dụng một cấu hình acks cho mọi topic nếu các luồng có yêu cầu khác nhau. Hãy xác định hậu quả khi mất record, thời gian chấp nhận ghi gián đoạn và khả năng phục hồi của từng nghiệp vụ.
+Do not apply one acks configuration to every topic if streams have different requirements. Determine the consequences of losing a record, acceptable write downtime, and recovery capabilities for each business flow.
 
-## 8. acks, retry và idempotent producer
+## 8. acks, retries, and idempotent producer
 
-Producer có thể gặp lỗi tạm thời như leader election, network timeout hoặc broker quá tải. Thuộc tính retries cho phép client gửi lại request khi lỗi được phân loại là có thể retry.
+A producer can encounter transient errors such as leader elections, network timeouts, or overloaded brokers. The retries property allows the client to resend requests when errors are classified as retriable.
 
-Tuy nhiên, retry có thể tạo duplicate nếu producer không có cơ chế idempotence.
+However, retries can create duplicates if the producer lacks an idempotence mechanism.
 
-Ví dụ:
+Example:
 
-1. Producer gửi record R.
-2. Broker append R và trả response.
-3. Response bị mất trên mạng.
-4. Producer timeout và gửi lại R.
-5. Nếu không có idempotence, broker có thể append thêm một bản R nữa.
+1. Producer sends record R.
+2. Broker appends R and sends response.
+3. Response is lost on the network.
+4. Producer times out and resends R.
+5. Without idempotence, the broker may append another copy of R.
 
-**Idempotent producer** sử dụng producer ID, epoch và sequence number để broker nhận diện request gửi lại, giúp tránh duplicate do retry trong phạm vi bảo đảm của Kafka producer.
+An **idempotent producer** uses a producer ID, epoch, and sequence number so the broker can recognize resent requests, helping prevent duplicates caused by retries within Kafka producer's guarantee scope.
 
-Khi bật idempotence, cấu hình producer cần thỏa mãn các điều kiện tương thích, trong đó có:
+When idempotence is enabled, producer configuration must satisfy compatible conditions, including:
 
 - acks=all.
-- retries lớn hơn 0.
-- max.in.flight.requests.per.connection không vượt quá giới hạn được hỗ trợ (tối đa 5 trong các client hiện đại có idempotence).
+- retries greater than 0.
+- max.in.flight.requests.per.connection not exceeding the supported limit (at most 5 in modern clients with idempotence).
 
-Kafka client hiện đại có thể bật idempotence mặc định tùy phiên bản. Hãy kiểm tra cấu hình và phiên bản client thực tế thay vì dựa vào mặc định của môi trường khác.
+Modern Kafka clients may enable idempotence by default depending on version. Check the actual configuration and client version rather than relying on defaults from another environment.
 
-### 8.1. acks=all không đồng nghĩa exactly-once
+### 8.1. acks=all does not mean exactly-once
 
-Acks=all tăng độ tin cậy của việc ghi record vào Kafka. Nó không tự bảo đảm:
+acks=all increases the reliability of writing records to Kafka. It does not by itself guarantee:
 
-- Consumer chỉ xử lý record đúng một lần.
-- Một transaction nhiều partition luôn được commit nguyên tử.
-- Database và Kafka cùng commit hoặc rollback.
-- HTTP API bên ngoài không bị gọi lặp.
+- Consumers process a record strictly once.
+- A multi-partition transaction always commits atomically.
+- A database and Kafka commit or roll back together.
+- External HTTP APIs are not called repeatedly.
 
-Để xử lý các yêu cầu đó, cần kết hợp idempotent producer, Kafka transaction, consumer isolation phù hợp, idempotent consumer hoặc transactional outbox tùy phạm vi nghiệp vụ.
+To meet those requirements, combine idempotent producer, Kafka transactions, appropriate consumer isolation, idempotent consumers, or transactional outbox depending on business scope.
 
-## 9. Cấu hình producer bằng Java Kafka Client
+## 9. Configuring the producer with Java Kafka Client
 
-Ví dụ cấu hình producer ưu tiên độ bền dữ liệu:
+Example configuring a producer prioritizing data durability:
 
 ~~~java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -384,23 +384,23 @@ public class ReliableOrderProducer {
 }
 ~~~
 
-Các thuộc tính đáng chú ý:
+Notable properties:
 
-| Thuộc tính | Giá trị ví dụ | Vai trò |
+| Property | Example value | Role |
 |---|---|---|
-| acks | all | Chờ ISR xác nhận. |
-| enable.idempotence | true | Hạn chế duplicate do retry của producer. |
-| retries | Integer.MAX_VALUE | Cho phép retry lỗi có thể phục hồi trong giới hạn thời gian gửi. |
-| max.in.flight.requests.per.connection | 5 | Giữ mức request đồng thời tương thích với idempotence. |
-| delivery.timeout.ms | 120000 | Giới hạn tổng thời gian producer cố gắng giao record. |
+| acks | all | Wait for ISR acknowledgement. |
+| enable.idempotence | true | Reduces duplicates caused by producer retries. |
+| retries | Integer.MAX_VALUE | Allows retrying recoverable errors within the delivery timeout. |
+| max.in.flight.requests.per.connection | 5 | Keeps concurrent requests compatible with idempotence. |
+| delivery.timeout.ms | 120000 | Limits total time the producer attempts to deliver a record. |
 
-Ví dụ trên dùng callback để xử lý kết quả bất đồng bộ và flush trước khi kết thúc. Ứng dụng production cần quản lý callback, shutdown, exception và metric đầy đủ; không nên chỉ in lỗi rồi bỏ qua nếu record là dữ liệu nghiệp vụ bắt buộc.
+The example uses a callback to handle results asynchronously and flushes before exiting. Production applications must manage callbacks, shutdown, exceptions, and metrics thoroughly; do not merely print errors and ignore them if records are mandatory business data.
 
-Nếu ứng dụng cần xác nhận kết quả ngay tại luồng gọi, có thể chờ Future của send, nhưng cần cân nhắc ảnh hưởng đến throughput khi gửi đồng bộ từng record.
+If the application needs confirmation immediately on the calling thread, it can wait on the send Future, though you must consider the throughput impact of sending synchronously per record.
 
-## 10. Cấu hình Spring Kafka
+## 10. Spring Kafka configuration
 
-Với Spring Boot, có thể cấu hình producer trong application.yml:
+With Spring Boot, the producer can be configured in `application.yml`:
 
 ~~~yaml
 spring:
@@ -415,9 +415,9 @@ spring:
         delivery.timeout.ms: 120000
 ~~~
 
-Spring Kafka sử dụng các thuộc tính này để tạo producer thông qua ProducerFactory và KafkaTemplate.
+Spring Kafka uses these properties to create producers via `ProducerFactory` and `KafkaTemplate`.
 
-Ví dụ publisher:
+Publisher example:
 
 ~~~java
 import org.springframework.kafka.core.KafkaTemplate;
@@ -441,7 +441,7 @@ public class OrderEventPublisher {
             event
         ).whenComplete((result, exception) -> {
             if (exception != null) {
-                // Ghi log, metric hoặc chuyển sang cơ chế xử lý lỗi phù hợp.
+                // Log, emit metrics, or route to an appropriate error-handling mechanism.
                 return;
             }
 
@@ -458,13 +458,13 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Việc cấu hình acks=all ở producer chỉ có ý nghĩa đầy đủ khi topic và broker được cấu hình replication phù hợp. Nếu topic chỉ có một replica hoặc min ISR quá thấp, mức bảo vệ thực tế vẫn thấp.
+Configuring acks=all on the producer only has full effect when topics and brokers are configured with appropriate replication. If a topic only has one replica or min ISR is too low, actual protection remains low.
 
-## 11. Cấu hình topic và kiểm tra min ISR bằng Kafka CLI
+## 11. Configuring topics and checking min ISR with Kafka CLI
 
-Tạo topic có 6 partition và replication factor 3:
+Create a topic with 6 partitions and replication factor 3:
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -481,9 +481,9 @@ Windows PowerShell:
 .\bin\windows\kafka-topics.bat --bootstrap-server localhost:9092 --create --topic orders --partitions 6 --replication-factor 3
 ~~~
 
-Đặt min.insync.replicas bằng 2 cho topic:
+Set min.insync.replicas to 2 for the topic:
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-configs.sh \
@@ -500,31 +500,31 @@ Windows PowerShell:
 .\bin\windows\kafka-configs.bat --bootstrap-server localhost:9092 --entity-type topics --entity-name orders --alter --add-config min.insync.replicas=2
 ~~~
 
-Kiểm tra cấu hình topic:
+Inspect topic configuration:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 --entity-type topics --entity-name orders --describe
 ~~~
 
-Kiểm tra leader, replicas và ISR:
+Inspect leader, replicas, and ISR:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders
 ~~~
 
-Trong kết quả describe:
+In the describe output:
 
-- Replicas cho biết danh sách broker được gán replica.
-- Isr cho biết các replica hiện được xem là đồng bộ.
-- Leader cho biết broker đang giữ vai trò leader.
+- Replicas shows the list of brokers assigned a replica.
+- Isr shows the replicas currently considered in sync.
+- Leader shows the broker currently holding the leader role.
 
-Hãy kiểm tra ISR trước khi đánh giá một lần ghi acks=all có thể thành công hay không.
+Check ISR before evaluating whether an acks=all write can succeed.
 
-## 12. Thử nghiệm acks bằng console producer
+## 12. Testing acks with the console producer
 
-Console producer cho phép truyền thuộc tính producer qua command line. Ví dụ gửi record với acks=all:
+The console producer allows passing producer properties via the command line. Example sending records with acks=all:
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-console-producer.sh \
@@ -540,140 +540,139 @@ Windows PowerShell:
 .\bin\windows\kafka-console-producer.bat --bootstrap-server localhost:9092 --topic orders --producer-property acks=all --producer-property enable.idempotence=true
 ~~~
 
-Nhập một số record và quan sát producer. Console producer là công cụ kiểm tra đơn giản; để đánh giá durability và latency cần có consumer, metric broker và thử nghiệm lỗi trong cluster lab.
+Enter several records and observe the producer. The console producer is a simple inspection tool; evaluating durability and latency requires consumers, broker metrics, and failure testing in a lab cluster.
 
-Bạn có thể thử các giá trị acks=0 và acks=1 bằng cách thay thuộc tính producer tương ứng. Hãy ghi lại thời gian gửi và các lỗi quan sát được, nhưng không kết luận độ bền chỉ dựa trên tốc độ gửi.
+You can test acks=0 and acks=1 by changing the corresponding producer property. Record send times and observed errors, but do not conclude durability based solely on send speed.
 
-## 13. Thí nghiệm replication và min ISR
+## 13. Replication and min ISR experiment
 
-Thí nghiệm này cần cluster lab có ít nhất ba broker và topic có replication factor 3. Không thực hiện dừng broker trên môi trường production hoặc cluster dùng chung.
+This experiment requires a lab cluster with at least three brokers and a topic with replication factor 3. Do not stop brokers in production or shared clusters.
 
-Cấu hình:
+Configuration:
 
 - Topic: orders-lab.
 - Replication factor: 3.
 - min.insync.replicas: 2.
-- Producer: acks=all và idempotence bật.
+- Producer: acks=all and idempotence enabled.
 
-Các bước:
+Steps:
 
-1. Tạo topic với replication factor 3.
-2. Đặt min.insync.replicas=2.
-3. Kiểm tra replica assignment, leader và ISR.
-4. Gửi record khi cả ba replica đang trong ISR; xác nhận producer gửi thành công.
-5. Dừng một follower trong môi trường lab, chờ ISR giảm còn 2.
-6. Gửi thêm record; producer vẫn có thể thành công vì ISR bằng min ISR.
-7. Dừng follower còn lại nhưng giữ leader hoạt động, chờ ISR giảm còn 1.
-8. Gửi record với acks=all; producer sẽ nhận lỗi thiếu ISR thay vì ghi thành công theo chính sách min ISR.
-9. Khởi động follower, chờ replica bắt kịp và trở lại ISR.
-10. Gửi lại record và xác nhận producer hoạt động bình thường.
+1. Create a topic with replication factor 3.
+2. Set min.insync.replicas=2.
+3. Inspect replica assignment, leader, and ISR.
+4. Send records while all three replicas are in ISR; verify the producer succeeds.
+5. Stop one follower in the lab environment and wait for ISR to drop to 2.
+6. Send more records; the producer can still succeed because ISR equals min ISR.
+7. Stop the remaining follower while keeping the leader running, and wait for ISR to drop to 1.
+8. Send a record with acks=all; the producer will receive an insufficient ISR error instead of writing successfully under the min ISR policy.
+9. Start the followers, wait for replicas to catch up and rejoin ISR.
+10. Send records again and verify the producer operates normally.
 
-Kết quả cần ghi:
+Results to record:
 
-| Trạng thái | Số replica trong ISR | Kỳ vọng với acks=all, min ISR=2 |
+| State | Replicas in ISR | Expected with acks=all, min ISR=2 |
 |---|---:|---|
-| Cluster bình thường | 3 | Ghi thành công sau khi ISR xác nhận. |
-| Một follower dừng | 2 | Ghi vẫn có thể thành công. |
-| Hai follower dừng, leader còn hoạt động | 1 | Ghi bị từ chối do thiếu min ISR. |
-| Follower phục hồi | 2 hoặc 3 | Ghi thành công khi ISR đạt ngưỡng và leader sẵn sàng. |
+| Normal cluster | 3 | Write succeeds after ISR acknowledges. |
+| One follower stopped | 2 | Write can still succeed. |
+| Two followers stopped, leader still running | 1 | Write rejected due to insufficient min ISR. |
+| Followers recovered | 2 or 3 | Write succeeds once ISR meets threshold and leader is ready. |
 
-Khi thực hành, cần chờ ISR thực sự thay đổi trước mỗi lần gửi. Dừng broker không đồng nghĩa replica bị loại khỏi ISR ngay tức thì; Kafka cần thời gian phát hiện và cập nhật metadata.
+During the lab, wait for ISR to actually change before each send. Stopping a broker does not immediately remove the replica from ISR; Kafka needs time to detect it and update metadata.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common errors and troubleshooting
 
-| Lỗi hoặc hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Error or symptom | Possible cause | Resolution |
 |---|---|---|
-| NotEnoughReplicasException | Số replica trong ISR thấp hơn min.insync.replicas khi ghi với acks=all. | Kiểm tra ISR, broker availability và min ISR; chờ replica bắt kịp hoặc khôi phục broker. |
-| NotEnoughReplicasAfterAppendException | Record đã append nhưng không đủ replica xác nhận theo điều kiện ghi. | Kiểm tra broker/follower vừa rời ISR, replication lag và retry policy. |
-| TimeoutException | Broker chậm, network lỗi, leader election hoặc không đủ điều kiện xác nhận trước delivery timeout. | Kiểm tra broker metrics, request latency, ISR và delivery.timeout.ms. |
-| Producer gửi được với acks=1 nhưng có thể mất record sau failover | Leader đã ACK trước khi follower sao chép. | Dùng acks=all và min ISR phù hợp nếu yêu cầu durability cao. |
-| Producer không biết record có được ghi hay không khi acks=0 | Không có Produce response từ broker. | Chọn acks=1 hoặc acks=all nếu cần xác nhận kết quả. |
-| ISR liên tục giảm | Follower không bắt kịp do network, CPU hoặc disk. | Kiểm tra broker logs, fetch lag, disk I/O, network và tài nguyên. |
-| Idempotence cấu hình không hợp lệ | acks, retries hoặc max.in.flight không thỏa điều kiện của client. | Dùng acks=all, retries lớn hơn 0 và max.in.flight trong giới hạn hỗ trợ. |
+| NotEnoughReplicasException | Number of replicas in ISR is below min.insync.replicas when writing with acks=all. | Check ISR, broker availability, and min ISR; wait for replicas to catch up or restore brokers. |
+| NotEnoughReplicasAfterAppendException | Record was appended, but insufficient replicas acknowledged under the write condition. | Check which broker/follower just left ISR, replication lag, and retry policy. |
+| TimeoutException | Slow broker, network failure, leader election, or acknowledgement conditions not met before delivery timeout. | Check broker metrics, request latency, ISR, and delivery.timeout.ms. |
+| Producer succeeds with acks=1 but can lose records after failover | Leader ACKed before followers replicated. | Use acks=all and suitable min ISR if high durability is required. |
+| Producer does not know whether a record was written when acks=0 | No Produce response from broker. | Choose acks=1 or acks=all if outcome confirmation is needed. |
+| ISR shrinks continuously | Followers cannot keep up due to network, CPU, or disk. | Check broker logs, fetch lag, disk I/O, network, and resources. |
+| Invalid idempotence configuration | acks, retries, or max.in.flight do not satisfy client requirements. | Use acks=all, retries greater than 0, and max.in.flight within supported limits. |
 
-Khi producer nhận lỗi, không nên tự động tăng timeout hoặc retry vô hạn mà không tìm nguyên nhân. Nếu ISR không đủ, retry chỉ thành công khi replica phục hồi hoặc trạng thái cluster thay đổi.
+When the producer receives errors, do not automatically raise timeouts or retries indefinitely without finding the root cause. If ISR is insufficient, retries will only succeed once replicas recover or cluster state changes.
 
-## 15. Các lưu ý về durability
+## 15. Durability notes
 
-Acks=all kết hợp min ISR phù hợp giúp giảm rủi ro mất dữ liệu khi broker gặp sự cố đơn lẻ. Tuy nhiên, không có cấu hình acks nào bảo vệ khỏi mọi tình huống.
+acks=all combined with an appropriate min ISR reduces the risk of data loss when a single broker fails. However, no acks setting protects against every scenario.
 
-Cần lưu ý:
+Keep in mind:
 
-- **Replication factor:** số replica được phân công cho partition.
-- **ISR:** tập replica hiện đang theo kịp leader theo điều kiện Kafka.
-- **min.insync.replicas:** ngưỡng tối thiểu để chấp nhận ghi acks=all.
-- **Unclean leader election:** nếu bật, Kafka có thể bầu replica ngoài ISR khi không còn replica ISR khả dụng; việc này có thể làm mất dữ liệu đã được xác nhận trước đó.
-- **Failure domain:** replica nên được phân bố qua các broker, rack hoặc zone phù hợp để giảm rủi ro sự cố đồng thời.
-- **Disk durability:** ACK replication không đồng nghĩa mọi record đã được fsync đồng thời xuống thiết bị lưu trữ vật lý. Kafka dựa vào log, hệ điều hành và replication; cần thiết kế storage và vận hành phù hợp.
-- **Consumer processing:** producer nhận ACK không có nghĩa consumer đã xử lý nghiệp vụ thành công.
+- **Replication factor:** number of replicas assigned to a partition.
+- **ISR:** set of replicas currently keeping up with the leader under Kafka's rules.
+- **min.insync.replicas:** minimum threshold to accept acks=all writes.
+- **Unclean leader election:** if enabled, Kafka can elect an out-of-ISR replica when no ISR replica is available; this can lose previously acknowledged data.
+- **Failure domain:** replicas should be distributed across appropriate brokers, racks, or zones to reduce correlated failure risk.
+- **Disk durability:** replication ACK does not mean every record has been synchronously fsynced to physical storage. Kafka relies on logs, the OS, and replication; design storage and operations accordingly.
+- **Consumer processing:** the producer receiving an ACK does not mean consumers have processed the business logic successfully.
 
-Một cấu hình thường dùng cho dữ liệu quan trọng là replication factor 3, min.insync.replicas=2, producer acks=all và idempotence bật. Cần kiểm tra thêm chính sách leader election và phân bố replica để hiểu mức bảo vệ thực tế.
+A common configuration for critical data is replication factor 3, min.insync.replicas=2, producer acks=all, and idempotence enabled. Also verify leader election policies and replica placement to understand the actual level of protection.
 
-## 16. Checklist chọn acks cho production
+## 16. Checklist for choosing acks in production
 
-Trước khi đưa producer vào production, hãy trả lời:
+Before deploying a producer to production, answer:
 
-1. Nếu một record bị mất, nghiệp vụ có thể phục hồi từ nguồn khác không?
-2. Topic có replication factor phù hợp không?
-3. Replica được phân bố qua các broker và failure domain ra sao?
-4. min.insync.replicas được đặt ở mức nào?
-5. Producer có dùng acks=all cho dữ liệu quan trọng không?
-6. Idempotent producer có được bật và cấu hình hợp lệ không?
-7. Retry và delivery timeout có phù hợp với SLA không?
-8. Ứng dụng xử lý NotEnoughReplicas và timeout thế nào?
-9. Có theo dõi ISR, under-replicated partitions, producer error rate và request latency không?
-10. Có quy trình khôi phục khi cluster không đủ ISR để ghi không?
+1. If a record is lost, can the business recover it from another source?
+2. Does the topic have an appropriate replication factor?
+3. How are replicas distributed across brokers and failure domains?
+4. What is min.insync.replicas set to?
+5. Does the producer use acks=all for critical data?
+6. Is the idempotent producer enabled and validly configured?
+7. Do retries and delivery timeout match SLAs?
+8. How does the application handle NotEnoughReplicas and timeouts?
+9. Are ISR, under-replicated partitions, producer error rate, and request latency monitored?
+10. Is there a recovery procedure when the cluster lacks sufficient ISR to accept writes?
 
-Đừng coi việc producer gửi thành công trong một lần thử bình thường là bằng chứng cấu hình đã chịu lỗi đúng. Cần kiểm tra cả tình huống broker hoặc replica mất kết nối trong môi trường lab.
+Do not treat a producer succeeding in a normal test run as proof that fault tolerance is configured properly. Test broker or replica disconnection scenarios in a lab environment as well.
 
-## 17. Bài tập củng cố
+## 17. Reinforcement exercises
 
-1. Tạo topic có replication factor 3.
-2. Đặt min.insync.replicas=2.
-3. Gửi cùng một tập record với acks=0, acks=1 và acks=all.
-4. Ghi lại response, lỗi và thời gian gửi ở từng chế độ.
-5. Dừng một follower, xác nhận ISR còn 2 và gửi lại với acks=all.
-6. Dừng follower thứ hai nhưng giữ leader hoạt động, xác nhận ghi bị từ chối.
-7. Bật idempotence và cấu hình retry, sau đó thử lỗi mạng ngắn trong cluster lab.
-8. So sánh kết quả khi idempotence bật và tắt, chú ý khả năng xuất hiện duplicate khi retry.
-9. Giải thích vì sao acks=all không tự tạo exactly-once processing cho database hoặc HTTP API.
+1. Create a topic with replication factor 3.
+2. Set min.insync.replicas=2.
+3. Send the same set of records with acks=0, acks=1, and acks=all.
+4. Record responses, errors, and send times in each mode.
+5. Stop one follower, verify ISR is 2, and send again with acks=all.
+6. Stop the second follower while keeping the leader running, and verify writes are rejected.
+7. Enable idempotence and configure retries, then simulate a short network fault in the lab cluster.
+8. Compare results with idempotence enabled and disabled, noting the possibility of duplicates during retries.
+9. Explain why acks=all does not automatically create exactly-once processing for databases or HTTP APIs.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. acks=0 khác acks=1 ở điểm nào?
-2. Vì sao acks=1 có thể mất record đã ACK khi leader gặp sự cố?
-3. acks=all chờ những replica nào xác nhận?
-4. Replication factor 3 có đồng nghĩa ISR luôn bằng 3 không?
-5. min.insync.replicas có tác dụng gì khi ISR giảm?
-6. Với RF=3 và min ISR=2, producer acks=all có thể ghi khi ISR còn 2 không?
-7. Vì sao acks=all có thể bị từ chối khi ISR chỉ còn 1?
-8. NotEnoughReplicasException khác NotEnoughReplicasAfterAppendException ở tình huống nào?
-9. Idempotent producer giải quyết vấn đề gì khi retry?
-10. Vì sao acks=all không đồng nghĩa mọi broker trong cluster đã fsync record?
-11. Vì sao cần kết hợp acks, min ISR và replication factor?
-12. Nếu producer nhận ACK, consumer đã xử lý event chưa?
+1. How does acks=0 differ from acks=1?
+2. Why can acks=1 lose acknowledged records when a leader fails?
+3. Which replicas does acks=all wait on for acknowledgement?
+4. Does replication factor 3 mean ISR is always 3?
+5. What effect does min.insync.replicas have when ISR shrinks?
+6. With RF=3 and min ISR=2, can an acks=all producer write when ISR is 2?
+7. Why can acks=all be rejected when ISR drops to 1?
+8. In what situation does NotEnoughReplicasException differ from NotEnoughReplicasAfterAppendException?
+9. What problem does the idempotent producer solve during retries?
+10. Why does acks=all not mean every broker in the cluster has fsynced the record?
+11. Why must acks, min ISR, and replication factor be combined?
+12. If the producer receives an ACK, has the consumer already processed the event?
 
-## Kết luận
+## Conclusion
 
-Acks quyết định mức producer chờ broker xác nhận một lần ghi. Acks=0 không chờ response; acks=1 chờ leader append record; acks=all chờ các replica hiện thuộc ISR xác nhận. Acks càng chặt thường tăng độ trễ xác nhận, nhưng cung cấp thông tin và khả năng bảo vệ dữ liệu tốt hơn khi cluster được cấu hình đúng.
+acks determines how much broker acknowledgement a producer waits for on a write. acks=0 does not wait for a response; acks=1 waits for the leader to append the record; acks=all waits for replicas currently in ISR to acknowledge. Stricter acks generally increases acknowledgement latency, but provides better feedback and data protection when the cluster is configured properly.
 
-Để dùng acks=all hiệu quả, cần kết hợp replication factor, ISR và min.insync.replicas. Với dữ liệu quan trọng, cấu hình phổ biến là replication factor 3, min ISR 2, acks=all và idempotent producer bật. Khi ISR xuống dưới ngưỡng, Kafka từ chối ghi để tránh chấp nhận dữ liệu trong trạng thái không đủ dự phòng.
+To use acks=all effectively, combine replication factor, ISR, and min.insync.replicas. For critical data, a common setup is replication factor 3, min ISR 2, acks=all, and idempotent producer enabled. When ISR drops below the threshold, Kafka rejects writes to avoid accepting data without sufficient redundancy.
 
-Hãy xem acks như một phần của thiết kế độ bền dữ liệu. Nó cần đi cùng retry, idempotence, transaction, consumer processing và quy trình phục hồi để đáp ứng yêu cầu thực tế của hệ thống event streaming.
+Treat acks as one part of durability design. It must go hand in hand with retries, idempotence, transactions, consumer processing, and recovery procedures to meet real-world requirements of an event streaming system.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| acks | Cấu hình mức producer chờ broker xác nhận yêu cầu ghi. |
-| acks=0 | Không chờ Produce response từ broker. |
-| acks=1 | Chờ partition leader append record và xác nhận. |
-| acks=all | Chờ tất cả replica hiện thuộc ISR xác nhận ghi. |
-| Replication factor | Số replica được gán cho mỗi partition. |
-| ISR | Tập replica đang đồng bộ với leader theo điều kiện Kafka. |
-| min.insync.replicas | Số replica tối thiểu trong ISR để chấp nhận ghi acks=all. |
-| Idempotent producer | Producer dùng sequence và producer identity để hạn chế duplicate do retry. |
-| NotEnoughReplicasException | Lỗi khi không đủ ISR để đáp ứng min ISR trước khi ghi. |
-| NotEnoughReplicasAfterAppendException | Lỗi khi điều kiện replica không còn đáp ứng sau khi record đã append. |
-| Durability | Khả năng dữ liệu đã xác nhận vẫn tồn tại khi xảy ra sự cố. |
-
+| acks | Configuration for the level of broker acknowledgement the producer waits for on write requests. |
+| acks=0 | Does not wait for a Produce response from the broker. |
+| acks=1 | Waits for the partition leader to append the record and acknowledge. |
+| acks=all | Waits for all replicas currently in ISR to acknowledge the write. |
+| Replication factor | Number of replicas assigned to each partition. |
+| ISR | Set of replicas currently in sync with the leader according to Kafka rules. |
+| min.insync.replicas | Minimum number of replicas in ISR required to accept acks=all writes. |
+| Idempotent producer | Producer using sequence numbers and producer identity to prevent duplicates caused by retries. |
+| NotEnoughReplicasException | Error when ISR is insufficient to satisfy min ISR before writing. |
+| NotEnoughReplicasAfterAppendException | Error when replica conditions are no longer met after the record was appended. |
+| Durability | Ability of acknowledged data to survive failures. |

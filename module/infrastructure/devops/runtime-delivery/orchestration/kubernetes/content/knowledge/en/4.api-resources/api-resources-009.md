@@ -1,48 +1,48 @@
-# Tìm tài nguyên, schema và phiên bản API được cụm hỗ trợ
+# Discovering Cluster-Supported Resources, Schemas, and API Versions
 
-Một manifest Kubernetes chỉ có ý nghĩa khi **API server của cụm đích nhận biết loại tài nguyên, phiên bản API và cấu trúc field mà bạn khai báo**. Ví dụ, `Deployment` dùng `apiVersion: apps/v1` và `kind: Deployment`, trong khi `Service` dùng `apiVersion: v1` và `kind: Service`. Một Custom Resource của operator lại có thể sử dụng group/version khác và **chỉ tồn tại sau khi phần mở rộng tương ứng được cài vào cluster**.
+A Kubernetes manifest is meaningful only when **the target cluster's API server recognizes the resource type, API version, and field structure you declare**. For example, `Deployment` uses `apiVersion: apps/v1` and `kind: Deployment`, whereas `Service` uses `apiVersion: v1` and `kind: Service`. Meanwhile, an operator's Custom Resource may use another group/version and **exists only after the corresponding extension is installed in the cluster**.
 
-Trong chương **API và đối tượng** thuộc mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, việc tra cứu API là kỹ năng nền tảng để triển khai, cập nhật, giám sát và khắc phục sự cố Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling theo cơ chế **trạng thái mong muốn**. Thay vì lấy một YAML trên mạng rồi thử đến khi chạy được, người vận hành cần biết cách **hỏi chính cluster**: “Có những resource nào?”, “Chúng hỗ trợ API version nào?”, “Field này có đúng schema không?” và “Tôi có quyền thao tác không?”.
+In the **API and Objects** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, API discovery is a foundational skill for deploying, updating, monitoring, and troubleshooting Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling using the **desired state** model. Instead of grabbing YAML from the internet and trial-and-erroring until it runs, operators must know how to **ask the cluster itself**: "Which resources exist?", "Which API versions do they support?", "Does this field match the schema?", and "Am I authorized to perform this action?".
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Sử dụng `kubectl api-resources` và `kubectl api-versions` để khám phá resource, group, scope và version mà API server công bố.
-- Phân biệt `apiVersion`, `kind`, tên resource (thường ở dạng số nhiều), API group và phạm vi namespace/cluster.
-- Dùng `kubectl explain` và các endpoint discovery/OpenAPI để tra schema thay vì phỏng đoán field.
-- Phân biệt API có thể **được khám phá**, API **được phục vụ**, schema **hợp lệ** và **quyền/khả năng** triển khai workload thực tế.
-- Kiểm tra manifest với server-side dry-run, xử lý lỗi `no matches for kind`, unknown field, quyền RBAC và sự khác biệt giữa các cụm.
+- Use `kubectl api-resources` and `kubectl api-versions` to discover resources, groups, scopes, and versions advertised by the API server.
+- Distinguish `apiVersion`, `kind`, resource name (usually plural), API group, and namespace/cluster scope.
+- Use `kubectl explain` and discovery/OpenAPI endpoints to inspect schemas instead of guessing fields.
+- Distinguish an API that is **discoverable**, **served**, **schema-valid**, and **authorized/capable** of running an actual workload.
+- Validate manifests with server-side dry-run, and resolve `no matches for kind`, unknown field, RBAC permission, and cross-cluster differences.
 
-## 1. Cơ chế API discovery trong Kubernetes
+## 1. API Discovery Mechanism in Kubernetes
 
-Kubernetes lưu và quản lý tài nguyên qua **kube-apiserver**. Các client như `kubectl` không cần hardcode danh sách loại tài nguyên cho mọi cluster; chúng hỏi API server thông qua các endpoint *discovery*. Nhờ đó, khi cluster bổ sung CustomResourceDefinition (CRD) hoặc một extension API, client có thể nhận diện resource mới.
+Kubernetes stores and manages resources through **kube-apiserver**. Clients like `kubectl` do not need a hardcoded list of resource types for every cluster; they query the API server via *discovery* endpoints. As a result, when a cluster adds a CustomResourceDefinition (CRD) or an extension API, clients can recognize the new resource.
 
 ```mermaid
 flowchart LR
-    U["Người vận hành"] --> K["kubectl"]
-    K --> D["Discovery API: /api và /apis"]
+    U["Operator"] --> K["kubectl"]
+    K --> D["Discovery API: /api and /apis"]
     D --> G["Group / Version / Resource / Scope"]
     K --> O["OpenAPI schema"]
-    O --> F["Field, type, mô tả, ràng buộc"]
-    K --> R["Gửi manifest hoặc request"]
+    O --> F["Fields, types, descriptions, constraints"]
+    K --> R["Submit manifest or request"]
     R --> A["Authentication / Authorization / Admission / Validation"]
-    A --> S["Tài nguyên được lưu và reconcile"]
+    A --> S["Resource stored and reconciled"]
 ```
 
-Đây là các công việc **khác nhau**:
+These are **distinct** tasks:
 
-| Câu hỏi | Nguồn thông tin chính | Không nên suy luận |
+| Question | Primary Source of Truth | Do Not Infer |
 | --- | --- | --- |
-| Cluster có khai báo resource `deployments` không? | Discovery, `kubectl api-resources` | Không chứng minh bạn có quyền tạo Deployment |
-| Group/version `apps/v1` có được công bố không? | `kubectl api-versions`, `/apis/apps/v1` | Không có nghĩa mọi manifest cũ của version đó đều hợp lệ |
-| Field `spec.strategy` thuộc kiểu nào? | OpenAPI, `kubectl explain` | Không có nghĩa mọi giá trị đều vượt qua admission policy |
-| Tôi có được tạo Deployment không? | RBAC và `kubectl auth can-i` | Không có nghĩa quota, policy hoặc image pull sẽ thành công |
-| Manifest có được server chấp nhận không? | Server-side dry-run hoặc request thực | Không chứng minh Pod đã được scheduler gán node, khởi chạy và Ready |
+| Does the cluster advertise the `deployments` resource? | Discovery, `kubectl api-resources` | Does not prove you have permission to create Deployments |
+| Is group/version `apps/v1` advertised? | `kubectl api-versions`, `/apis/apps/v1` | Does not mean every old manifest for that version is valid |
+| What type is field `spec.strategy`? | OpenAPI, `kubectl explain` | Does not mean every value passes admission policies |
+| Am I allowed to create a Deployment? | RBAC and `kubectl auth can-i` | Does not mean quotas, policies, or image pulls will succeed |
+| Will the server accept the manifest? | Server-side dry-run or live request | Does not prove Pods are scheduled, running, and Ready |
 
-**Nguồn sự thật cần tra là đúng cluster/context đang triển khai.** Hai cụm khác nhau có thể khác phiên bản Kubernetes, CRD, admission policy hoặc API bị tắt. Một tài liệu trên internet hay danh sách lệnh từ môi trường thử nghiệm khác không đủ chứng minh cụm hiện tại có API đó.
+**The source of truth to query is the exact cluster/context you are deploying to.** Two clusters can differ in Kubernetes version, CRDs, admission policies, or disabled APIs. An online article or command output from another test environment is insufficient to prove the current cluster has that API.
 
-## 2. Hiểu đúng Group, Version, Kind và Resource
+## 2. Understanding Group, Version, Kind, and Resource
 
-Một đối tượng Kubernetes thường khai báo:
+A Kubernetes object typically declares:
 
 ```yaml
 apiVersion: apps/v1
@@ -65,22 +65,22 @@ spec:
           image: nginx:stable-alpine
 ```
 
-Đây là ví dụ minh họa cú pháp. Namespace `demo` phải có thật và các quyền/policy phù hợp trước khi triển khai.
+This is a syntax illustration. The `demo` namespace must genuinely exist along with appropriate permissions/policies before deployment.
 
-| Thành phần | Trong ví dụ | Ý nghĩa |
+| Component | In Example | Meaning |
 | --- | --- | --- |
-| **API group** | `apps` | Nhóm API chứa tài nguyên Deployment |
-| **Version** | `v1` | Phiên bản biểu diễn API trong group |
-| **`apiVersion`** | `apps/v1` | Tổ hợp group và version mà manifest yêu cầu |
-| **`kind`** | `Deployment` | Kiểu đối tượng trong API, viết dạng số ít, chữ hoa theo quy ước |
-| **Resource name** | `deployments` | Tên collection ở dạng số nhiều; dùng trong đường dẫn REST và thường dùng với `kubectl get` |
-| **Short name** | `deploy` | Alias tiện dùng do API công bố; không phải phần bắt buộc của manifest |
-| **Scope** | Namespaced | Deployment tồn tại trong một namespace |
-| **Object name** | `web` | Tên thực thể trong namespace, ghi ở `metadata.name` |
+| **API group** | `apps` | API group containing the Deployment resource |
+| **Version** | `v1` | API representation version within the group |
+| **`apiVersion`** | `apps/v1` | Combined group and version requested by the manifest |
+| **`kind`** | `Deployment` | Object type in the API, singular and capitalized by convention |
+| **Resource name** | `deployments` | Plural collection name; used in REST paths and typically with `kubectl get` |
+| **Short name** | `deploy` | Convenience alias advertised by the API; not a required manifest element |
+| **Scope** | Namespaced | Deployment lives inside a namespace |
+| **Object name** | `web` | Instance name in the namespace, written in `metadata.name` |
 
-### 2.1. Core API group có cách viết đặc biệt
+### 2.1. The Core API Group Has Special Notation
 
-Tài nguyên thuộc **core/legacy group** như Pod, Service, ConfigMap và Secret sử dụng **`apiVersion: v1`**, *không* phải `core/v1`:
+Resources belonging to the **core/legacy group** such as Pod, Service, ConfigMap, and Secret use **`apiVersion: v1`**, *not* `core/v1`:
 
 ```yaml
 apiVersion: v1
@@ -95,34 +95,34 @@ spec:
       targetPort: 80
 ```
 
-Đường API của core group là `/api/v1`; các API group có tên thường ở đường `/apis/<group>/<version>`, ví dụ `/apis/apps/v1`.
+The core group's API path is `/api/v1`; named API groups live at `/apis/<group>/<version>`, such as `/apis/apps/v1`.
 
-### 2.2. Những nhóm thường gặp
+### 2.2. Commonly Used Groups
 
-| Kind | `apiVersion` thường gặp | Phạm vi điển hình | Liên hệ vận hành |
+| Kind | Common `apiVersion` | Typical Scope | Operational Context |
 | --- | --- | --- | --- |
-| Pod, Service, ConfigMap, Secret, PersistentVolumeClaim | `v1` | Namespace | Workload cơ bản, mạng, cấu hình và volume claim |
-| Namespace, Node, PersistentVolume | `v1` | Cluster | Phân vùng logic, sức chứa node, volume cấp cluster |
-| Deployment, ReplicaSet, StatefulSet, DaemonSet | `apps/v1` | Namespace | Điều phối replica, cập nhật và phân phối workload |
-| Job, CronJob | `batch/v1` | Namespace | Batch và công việc định kỳ |
-| Ingress, NetworkPolicy | `networking.k8s.io/v1` | Namespace | Điều hướng HTTP/HTTPS và kiểm soát kết nối |
-| HorizontalPodAutoscaler | `autoscaling/v2` | Namespace | Điều chỉnh số replica theo metric |
-| Role, RoleBinding | `rbac.authorization.k8s.io/v1` | Namespace | Cấp quyền trong namespace |
-| ClusterRole, ClusterRoleBinding | `rbac.authorization.k8s.io/v1` | Cluster | Cấp quyền ở phạm vi cluster hoặc ràng buộc quyền |
-| StorageClass | `storage.k8s.io/v1` | Cluster | Khai báo lớp cung cấp lưu trữ |
-| CustomResourceDefinition | `apiextensions.k8s.io/v1` | Cluster | Đăng ký loại tài nguyên mở rộng |
+| Pod, Service, ConfigMap, Secret, PersistentVolumeClaim | `v1` | Namespace | Core workloads, networking, config, and volume claims |
+| Namespace, Node, PersistentVolume | `v1` | Cluster | Logical partitioning, node capacity, cluster-wide volumes |
+| Deployment, ReplicaSet, StatefulSet, DaemonSet | `apps/v1` | Namespace | Replica orchestration, updates, and workload distribution |
+| Job, CronJob | `batch/v1` | Namespace | Batch and scheduled tasks |
+| Ingress, NetworkPolicy | `networking.k8s.io/v1` | Namespace | HTTP/HTTPS routing and connection control |
+| HorizontalPodAutoscaler | `autoscaling/v2` | Namespace | Scaling replicas based on metrics |
+| Role, RoleBinding | `rbac.authorization.k8s.io/v1` | Namespace | Granting permissions within a namespace |
+| ClusterRole, ClusterRoleBinding | `rbac.authorization.k8s.io/v1` | Cluster | Granting cluster-wide permissions or bindings |
+| StorageClass | `storage.k8s.io/v1` | Cluster | Declaring storage provisioning classes |
+| CustomResourceDefinition | `apiextensions.k8s.io/v1` | Cluster | Registering extended resource types |
 
-Đây là **các ví dụ phổ biến**, không phải cam kết mọi version trên đều khả dụng ở mọi cluster. Hãy sử dụng discovery của cluster cụ thể để xác nhận.
+These are **common examples**, not a guarantee that every version above is available on every cluster. Use the target cluster's discovery to confirm.
 
-### 2.3. Namespaced và cluster-scoped
+### 2.3. Namespaced and Cluster-Scoped
 
-- Với resource **namespaced**, danh tính đối tượng được phân biệt bởi **namespace + tên**. `kubectl -n team-a get deployments` chỉ tìm Deployment trong `team-a`.
-- Resource **cluster-scoped** không thuộc một namespace, ví dụ Node và Namespace. Không đặt `metadata.namespace` vào manifest Node.
-- Một tên có thể lặp lại ở nhiều namespace khác nhau; đừng giả định `-A` áp dụng được cho mọi resource.
+- For **namespaced** resources, object identity is distinguished by **namespace + name**. `kubectl -n team-a get deployments` looks only for Deployments in `team-a`.
+- **Cluster-scoped** resources do not belong to a namespace, such as Node and Namespace. Do not place `metadata.namespace` in a Node manifest.
+- A name can repeat across different namespaces; do not assume `-A` applies to every resource.
 
-## 3. Xác nhận mình đang hỏi đúng cluster
+## 3. Verifying You Are Querying the Right Cluster
 
-Trước khi khám phá API, kiểm tra ngữ cảnh kết nối:
+Before discovering APIs, inspect your connection context:
 
 ```bash
 kubectl config current-context
@@ -131,19 +131,19 @@ kubectl cluster-info
 kubectl version
 ```
 
-`kubectl version` cung cấp thông tin client/server nếu truy cập thành công; nó **không thay thế** discovery vì cluster có thể cài CRD hoặc bật/tắt API độc lập với phiên bản Kubernetes cơ bản. Các lệnh khám phá và đọc schema sau đây mặc định là **read-only**; tuy nhiên kết quả vẫn phụ thuộc danh tính và quyền truy cập API server.
+`kubectl version` reports client/server versions if reachable; it **does not replace** discovery because a cluster may install CRDs or enable/disable APIs independently of the base Kubernetes version. The discovery and schema commands below are **read-only** by default; however, results still depend on your identity and API server access rights.
 
-Khi thực hành trên nhiều cluster (development, staging, production), nên ghi lại context trước mỗi thao tác thay đổi tài nguyên. Nếu không kết nối được API server, phải sửa kubeconfig, DNS, TLS hoặc quyền trước khi kết luận một API bị thiếu.
+When working across multiple clusters (development, staging, production), note your context before every mutating operation. If you cannot reach the API server, fix kubeconfig, DNS, TLS, or credentials before concluding an API is missing.
 
-## 4. Liệt kê resource bằng `kubectl api-resources`
+## 4. Listing Resources with `kubectl api-resources`
 
-### 4.1. Khám phá toàn bộ resource được công bố
+### 4.1. Discovering All Advertised Resources
 
 ```bash
 kubectl api-resources
 ```
 
-Một bảng đầu ra thường có những cột tương tự:
+Output tables typically contain columns like:
 
 ```text
 NAME           SHORTNAMES   APIVERSION   NAMESPACED   KIND
@@ -153,59 +153,59 @@ deployments    deploy       apps/v1      true         Deployment
 nodes          no           v1           false        Node
 ```
 
-Các dòng này **chỉ là đầu ra minh họa**; danh sách, short name và thứ tự thực tế lấy từ cluster bạn truy vấn. Ý nghĩa các cột:
+These lines are **illustrative output only**; actual lists, short names, and order come from the cluster you query. Column meanings:
 
-| Cột | Dùng để trả lời |
+| Column | Used to Answer |
 | --- | --- |
-| `NAME` | Tên resource collection dùng với `kubectl get`, ví dụ `deployments` |
-| `SHORTNAMES` | Bí danh được công bố (nếu có), như `deploy` và `po` |
-| `APIVERSION` | Group/version được discovery công bố cho resource |
-| `NAMESPACED` | `true` nếu resource có namespace, `false` nếu là cluster scope |
-| `KIND` | Giá trị `kind` cho manifest và đối tượng API |
+| `NAME` | Resource collection name used with `kubectl get`, e.g., `deployments` |
+| `SHORTNAMES` | Advertised aliases (if any), such as `deploy` and `po` |
+| `APIVERSION` | Group/version advertised by discovery for the resource |
+| `NAMESPACED` | `true` if the resource is namespaced, `false` if cluster-scoped |
+| `KIND` | `kind` value for manifests and API objects |
 
-### 4.2. Lọc theo group, scope và verb
+### 4.2. Filtering by Group, Scope, and Verb
 
 ```bash
-# Chỉ tài nguyên trong API group apps
+# Resources only in the apps API group
 kubectl api-resources --api-group=apps
 
-# Những resource namespaced
+# Namespaced resources
 kubectl api-resources --namespaced=true
 
-# Những resource cấp cluster
+# Cluster-scoped resources
 kubectl api-resources --namespaced=false
 
-# Resource công bố hỗ trợ động từ list
+# Resources advertising support for the list verb
 kubectl api-resources --verbs=list
 
-# Xem thêm verbs, categories và các thông tin từ discovery
+# View verbs, categories, and additional discovery info
 kubectl api-resources -o wide
 ```
 
-Các option này **lọc theo mô tả API**, không lọc theo quyền RBAC của người dùng. Ví dụ, `deployments` có thể xuất hiện trong danh sách nhưng `kubectl get deployments -A` vẫn trả `Forbidden` nếu tài khoản thiếu quyền `list` tương ứng.
+These flags **filter by API description**, not by the user's RBAC permissions. For example, `deployments` may appear in the list while `kubectl get deployments -A` still returns `Forbidden` if the account lacks the corresponding `list` permission.
 
-### 4.3. Chọn đúng resource khi tên dễ gây nhầm
+### 4.3. Selecting the Right Resource When Names Are Ambiguous
 
-Trong cluster có CRD, tên Kind hoặc tên viết tắt có thể giống nhau ở các API group. Nên chỉ rõ group khi cần, ví dụ:
+In clusters with CRDs, Kind names or short names may overlap across API groups. Qualify the group explicitly when needed, for instance:
 
 ```bash
 kubectl api-resources --api-group=apps
 kubectl get deployments.apps -n default
 ```
 
-`deployments.apps` chỉ định resource `deployments` của group `apps`. Cú pháp này tránh phụ thuộc vào suy đoán của alias/short name. Nếu resource thật thuộc extension khác, thay group bằng group mà discovery trả về.
+`deployments.apps` specifies the `deployments` resource of the `apps` group. This syntax avoids relying on alias/short name guesswork. If the real resource belongs to another extension, substitute the group returned by discovery.
 
-**Không có resource trong bảng** có thể vì chưa cài CRD/APIService, API version chưa được phục vụ hoặc discovery gặp lỗi. Hãy kiểm tra context, khả năng truy cập và các API endpoint trước khi sửa manifest.
+**Missing resources in the table** can happen because a CRD/APIService is not installed, the API version is not served, or discovery failed. Check context, reachability, and API endpoints before editing manifests.
 
-## 5. Tìm group/version được cluster hỗ trợ
+## 5. Finding Cluster-Supported Groups/Versions
 
-### 5.1. Dùng `kubectl api-versions`
+### 5.1. Using `kubectl api-versions`
 
 ```bash
 kubectl api-versions
 ```
 
-Đầu ra là tập các **group/version** được công bố, có thể gồm:
+Output lists advertised **group/version** pairs, which might include:
 
 ```text
 v1
@@ -215,77 +215,77 @@ networking.k8s.io/v1
 rbac.authorization.k8s.io/v1
 ```
 
-Đây là ví dụ, không phải đầu ra được bảo đảm. Kiểm tra chính xác version cần dùng trước khi áp dụng manifest, chẳng hạn `autoscaling/v2` có trong danh sách của cluster mục tiêu hay không.
+This is an example, not guaranteed output. Verify the exact version needed before applying manifests—for instance, whether `autoscaling/v2` appears in the target cluster's list.
 
-### 5.2. Đọc các endpoint discovery trực tiếp
+### 5.2. Reading Discovery Endpoints Directly
 
-`kubectl get --raw` gọi đường dẫn API bằng thông tin kết nối và xác thực từ kubeconfig hiện tại:
+`kubectl get --raw` calls an API path using connection and authentication details from your current kubeconfig:
 
 ```bash
-# Khám phá core group
+# Discover core group
 kubectl get --raw /api
 kubectl get --raw /api/v1
 
-# Khám phá các nhóm có tên
+# Discover named groups
 kubectl get --raw /apis
 kubectl get --raw /apis/apps/v1
 ```
 
-Trong phản hồi khám phá một group, bạn thường thấy thông tin phiên bản được công bố và `preferredVersion`. Trong phản hồi một group/version, trường `resources` mô tả các resource, `kind`, `namespaced` và những động từ API như `get`, `list`, `create` (tùy loại tài nguyên).
+In a group's discovery response, you typically see advertised versions and `preferredVersion`. In a group/version response, the `resources` field describes resources, `kind`, `namespaced`, and API verbs like `get`, `list`, `create` (depending on resource type).
 
-Nếu có `jq` trên máy, có thể lọc tài nguyên từ dữ liệu `/apis/apps/v1` để tránh đọc toàn bộ JSON:
+If `jq` is installed locally, you can filter resources from `/apis/apps/v1` output to avoid reading raw JSON in full:
 
 ```bash
 kubectl get --raw /apis/apps/v1 \
   | jq -r '.resources[] | [.name, .kind, (.namespaced | tostring)] | @tsv'
 ```
 
-`jq` ở đây là công cụ **tùy chọn**, không phải điều kiện của Kubernetes. Một số resource đặc biệt có đường dẫn dạng `deployments/status` hoặc `deployments/scale`, đại diện cho *subresource*, không phải Kind độc lập để khai báo như Deployment.
+`jq` here is an **optional** utility, not a Kubernetes requirement. Special entries with paths like `deployments/status` or `deployments/scale` represent *subresources*, not standalone Kinds to declare like Deployment.
 
-### 5.3. Preferred, served và storage version khác nhau
+### 5.3. Preferred, Served, and Storage Versions Differ
 
-| Khái niệm | Diễn giải |
+| Concept | Interpretation |
 | --- | --- |
-| **Preferred version** | Phiên bản group được discovery gợi ý để client lựa chọn mặc định |
-| **Served version** | Phiên bản API server **nhận và trả** request trên đường tương ứng; chỉ sử dụng khi cluster thực sự phục vụ |
-| **Storage version** | Phiên bản biểu diễn nội bộ khi lưu tài nguyên vào hệ thống lưu trữ; không nhất thiết trùng `apiVersion` người dùng gửi |
-| **Deprecated version** | Phiên bản vẫn có thể được phục vụ nhưng đã có lịch trình thay thế/xóa; cần theo dõi cảnh báo |
-| **Removed/disabled version** | Phiên bản không còn được API server phục vụ trong cluster đích; manifest sử dụng nó sẽ không ánh xạ được tới API mong muốn |
+| **Preferred version** | Group version recommended by discovery for clients to pick by default |
+| **Served version** | Version the API server **accepts and returns** requests on for that path; use only when actually served by the cluster |
+| **Storage version** | Internal representation version when persisting resources to storage; does not have to match the `apiVersion` submitted by users |
+| **Deprecated version** | Version that may still be served yet is scheduled for replacement/removal; watch for warnings |
+| **Removed/disabled version** | Version no longer served by the target cluster's API server; manifests using it will fail to map to the desired API |
 
-Với **CRD**, `spec.versions[]` có các thuộc tính `served` và `storage`; `status.storedVersions` cho biết các storage version liên quan dữ liệu đã được ghi. Khi thay đổi version và cơ chế conversion, có thể cần quy trình **storage version migration**. Không tự coi việc đổi chuỗi `apiVersion` trong YAML là đã di chuyển được dữ liệu lưu trữ.
+For **CRDs**, `spec.versions[]` contains `served` and `storage` flags; `status.storedVersions` shows storage versions associated with persisted data. When changing versions and conversion setups, a **storage version migration** procedure may be required. Never treat changing the `apiVersion` string in YAML as migrating stored data.
 
-**Quan trọng:** `v1`, `v1beta1` và `v1alpha1` trong tên version nói về cấp độ ổn định API theo quy ước Kubernetes, không phải số thứ tự phiên bản ứng dụng hay bản Kubernetes đang chạy. Đừng suy ra một API cụ thể đã được hỗ trợ chỉ từ cách đặt tên.
+**Important:** `v1`, `v1beta1`, and `v1alpha1` in version names denote API stability tiers per Kubernetes conventions, not application version numbers or the running Kubernetes release. Do not assume a specific API is supported solely from its naming pattern.
 
-## 6. Tra schema và mô tả field bằng `kubectl explain`
+## 6. Inspecting Schemas and Field Descriptions with `kubectl explain`
 
-### 6.1. Bắt đầu từ Kind rồi đi xuống từng cấp
+### 6.1. Start from Kind and Drill Down Level by Level
 
-`kubectl explain` sử dụng thông tin schema API (OpenAPI) mà kubectl lấy từ cluster:
+`kubectl explain` uses API schema metadata (OpenAPI) fetched by `kubectl` from the cluster:
 
 ```bash
-# Kind Deployment và danh sách field cấp cao
+# Deployment Kind and top-level field list
 kubectl explain deployment
 
-# Spec của Deployment
+# Deployment spec
 kubectl explain deployment.spec
 
-# Một field lồng nhau
+# A nested field
 kubectl explain deployment.spec.strategy
 
-# Pod template và containers
+# Pod template and containers
 kubectl explain deployment.spec.template.spec.containers
 ```
 
-Kết quả thường cung cấp mô tả, loại dữ liệu (string, integer, object, array...), các field con và đôi khi thông tin bắt buộc. Ví dụ, với Deployment:
+Output typically provides descriptions, data types (string, integer, object, array...), child fields, and sometimes required flags. For example, on Deployment:
 
-- `spec.replicas` là số replica mong muốn.
-- `spec.selector` chọn những Pod thuộc Deployment và phải phù hợp nhãn Pod template.
-- `spec.template` mô tả Pod được tạo.
-- `spec.strategy` mô tả cách cập nhật Pod.
+- `spec.replicas` is the desired replica count.
+- `spec.selector` selects Pods belonging to the Deployment and must match Pod template labels.
+- `spec.template` describes the Pods to be created.
+- `spec.strategy` describes how Pods are updated.
 
-**Không phải mọi giá trị/ràng buộc nghiệp vụ đều được thể hiện đầy đủ trong phần mô tả của `explain`.** Một số điều kiện phụ thuộc vào validation server, admission webhook, feature gate hoặc controller.
+**Not all business values/constraints appear completely in `explain` descriptions.** Some rules depend on server-side validation, admission webhooks, feature gates, or controllers.
 
-### 6.2. Chỉ định phiên bản API để tránh hiểu nhầm
+### 6.2. Specify API Version to Avoid Misinterpretation
 
 ```bash
 kubectl explain deployment.spec --api-version=apps/v1
@@ -293,39 +293,39 @@ kubectl explain service.spec.ports --api-version=v1
 kubectl explain horizontalpodautoscaler.spec --api-version=autoscaling/v2
 ```
 
-Nếu lệnh cuối thất bại vì không tìm thấy resource/schema, kiểm tra discovery và các phiên bản HPA được cluster thực sự phục vụ trước. **Không dùng schema của `autoscaling/v2` để xác nhận một manifest `autoscaling/v1`**: cách biểu diễn metric và các field có thể khác nhau giữa các phiên bản.
+If the last command fails because the resource/schema is not found, check discovery and which HPA versions the cluster actually serves first. **Do not use the `autoscaling/v2` schema to validate an `autoscaling/v1` manifest**: metric representations and fields differ between versions.
 
-Khi muốn xem sâu toàn bộ cấu trúc, có thể thêm `--recursive`:
+To inspect an entire nested tree deeply, add `--recursive`:
 
 ```bash
 kubectl explain deployment.spec --api-version=apps/v1 --recursive
 ```
 
-Đầu ra đệ quy có thể dài; dùng truy vấn path cụ thể để xác minh field quan trọng trong các bài thực hành. Với CRD, khả năng hiển thị field phụ thuộc việc CRD/extension có công bố schema tương thích cho công cụ hay không.
+Recursive output can be lengthy; query specific paths to verify key fields during exercises. For CRDs, field visibility depends on whether the CRD/extension publishes a tool-compatible schema.
 
-### 6.3. OpenAPI endpoint hữu ích khi cần kiểm tra sâu
+### 6.3. OpenAPI Endpoints Help When Deep Inspection Is Needed
 
-API server công bố tài liệu schema OpenAPI. Ở những cluster hỗ trợ, có thể khám phá tập tài liệu OpenAPI v3 bằng:
+The API server publishes OpenAPI schema documents. On supporting clusters, you can discover OpenAPI v3 documents via:
 
 ```bash
 kubectl get --raw /openapi/v3
 ```
 
-Phản hồi chứa đường dẫn tới các tài liệu theo group/version; client có thể tải tài liệu tương ứng để kiểm tra schema chi tiết. Một số môi trường/công cụ cũ sử dụng endpoint OpenAPI v2:
+The response lists paths to documents by group/version; clients can fetch corresponding documents to inspect detailed schemas. Some older environments/tools use the OpenAPI v2 endpoint:
 
 ```bash
 kubectl get --raw /openapi/v2
 ```
 
-Nội dung OpenAPI có thể rất lớn. Thông thường, `kubectl explain` đủ cho nhu cầu tra field; dùng OpenAPI khi cần viết công cụ sinh/kiểm tra manifest hoặc chẩn đoán thông tin schema. OpenAPI mô tả tài nguyên được công bố, **không thay thế** quá trình authorization/admission trong request thực tế.
+OpenAPI payloads can be very large. Normally, `kubectl explain` suffices for looking up fields; use OpenAPI when building manifest generation/validation tools or diagnosing schema metadata. OpenAPI describes advertised resources and **does not replace** authorization/admission in live requests.
 
-## 7. Kiểm tra manifest trên server mà không lưu tài nguyên
+## 7. Validating Manifests on the Server Without Persisting Resources
 
-Sau khi tìm được API group/version và schema, bước tiếp theo là hỏi API server có chấp nhận bản khai báo dự kiến hay không.
+After identifying the API group/version and schema, the next step is asking the API server whether it accepts your planned declaration.
 
-### 7.1. Manifest minh họa
+### 7.1. Illustrative Manifest
 
-Lưu nội dung sau thành `schema-check.yaml`:
+Save the following as `schema-check.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -354,69 +354,69 @@ spec:
               memory: 64Mi
 ```
 
-Không khai báo namespace trong file để chủ động chọn namespace qua tham số `-n`. Ví dụ sử dụng namespace `default`, nhưng nếu tổ chức cấp namespace riêng, hãy thay `default` bằng namespace mà bạn được phép dùng.
+Leave namespace out of the file so you can select it via `-n`. The example uses `default`, though if your organization assigns a dedicated namespace, replace `default` with a namespace you are allowed to use.
 
-### 7.2. Kiểm tra theo hai cấp
+### 7.2. Two-Tier Validation
 
 ```bash
-# Kiểm tra schema từ phía client; có thể cần tải thông tin OpenAPI
+# Client-side schema check; may need to fetch OpenAPI metadata
 kubectl -n default apply --dry-run=client -f schema-check.yaml
 
-# Gửi request dry-run tới API server, không lưu Deployment
+# Send dry-run request to API server without storing the Deployment
 kubectl -n default apply --dry-run=server -f schema-check.yaml
 ```
 
-| Chế độ | Tác dụng | Giới hạn |
+| Mode | Effect | Limitations |
 | --- | --- | --- |
-| `--dry-run=client` | Chuẩn bị và kiểm tra thao tác trên client, không tạo đối tượng trên server | Không kiểm tra đầy đủ admission/policy của cluster |
-| `--dry-run=server` | Yêu cầu API server xử lý validation, authentication/authorization và admission ở chế độ dry-run; **không lưu đối tượng vào cluster** | Có thể bị từ chối nếu thiếu quyền hoặc webhook không hỗ trợ dry-run; không chạy scheduler, pull image hay probe ứng dụng |
+| `--dry-run=client` | Prepares and checks operation client-side without creating server objects | Does not fully check cluster admission/policies |
+| `--dry-run=server` | Asks API server to run validation, authentication/authorization, and admission in dry-run mode; **does not persist object to cluster** | Can be denied if lacking permissions or if a webhook rejects dry-run; does not run scheduler, image pull, or app probes |
 
-Nếu bản dry-run client thành công nhưng server báo `Forbidden`, không nên kết luận manifest sai schema: có thể là người dùng thiếu `create`/`patch` hoặc bị policy chặn. Nếu server báo field không hợp lệ, hãy tra schema chính xác theo group/version rồi sửa manifest.
+If client dry-run succeeds while the server returns `Forbidden`, do not conclude the manifest schema is wrong: the user may lack `create`/`patch` or be blocked by policy. If the server reports invalid fields, check the exact schema for that group/version and fix the manifest.
 
-**Phân biệt validation với readiness:** server-side dry-run chỉ xác nhận request ở lớp API/admission. Nó không chứng minh image tồn tại, Pod có thể xếp lịch, đủ tài nguyên node, volume mount được hoặc Service có endpoint Ready.
+**Distinguish validation from readiness:** server-side dry-run only verifies the request at the API/admission layer. It does not prove the image exists, the Pod can be scheduled, nodes have enough capacity, volumes mount, or Services have Ready endpoints.
 
-### 7.3. Kiểm tra field bị viết sai
+### 7.3. Checking Misspelled Fields
 
-Giả sử bạn viết nhầm trong Deployment:
+Suppose you make a typo in a Deployment:
 
 ```yaml
 spec:
-  replica: 3   # sai: Deployment sử dụng "replicas"
+  replica: 3   # wrong: Deployment uses "replicas"
 ```
 
-Một công cụ có thể báo field `replica` không được nhận diện hoặc bị loại bỏ tùy chế độ kiểm tra và cấu hình server. Cách xử lý:
+A tool may flag `replica` as unrecognized or drop it depending on validation mode and server configuration. How to resolve:
 
-1. Xác nhận `apiVersion` và `kind` qua `kubectl api-resources`.
-2. Chạy `kubectl explain deployment.spec --api-version=apps/v1`.
-3. Đổi `replica` thành `replicas` và kiểm tra lại bằng `--dry-run=server`, ưu tiên cơ chế field validation nghiêm ngặt khi cluster/kubectl hỗ trợ.
+1. Confirm `apiVersion` and `kind` via `kubectl api-resources`.
+2. Run `kubectl explain deployment.spec --api-version=apps/v1`.
+3. Change `replica` to `replicas` and re-check with `--dry-run=server`, preferring strict field validation when supported by cluster/`kubectl`.
 
-**Không dựa vào việc không có thông báo lỗi** để khẳng định mọi field đã được áp dụng. Khi server hỗ trợ, có thể dùng `--validate=strict` để yêu cầu kiểm tra chặt chẽ các field được khai báo:
+**Do not rely on the absence of an error message** to assume every field was applied. Where supported by the server, pass `--validate=strict` to enforce strict checking of declared fields:
 
 ```bash
 kubectl -n default apply --dry-run=server \
   --validate=strict -f schema-check.yaml
 ```
 
-Độ chặt và cách báo lỗi phụ thuộc phiên bản client/server và hỗ trợ server-side field validation. Đối với CRD, hãy kiểm tra schema được CRD công bố và các policy/admission liên quan.
+Strictness and error reporting depend on client/server versions and server-side field validation support. For CRDs, inspect the schema published by the CRD and related policies/admission.
 
-## 8. Tìm hiểu CRD và API extension
+## 8. Exploring CRDs and API Extensions
 
-**CustomResourceDefinition (CRD)** cho phép đăng ký loại tài nguyên mới. Ví dụ, một operator quản lý certificate có thể định nghĩa `kind: Certificate` với `apiVersion: cert-manager.io/v1`. Kubernetes cơ bản **không mặc định** chứa mọi CRD của các operator.
+**CustomResourceDefinition (CRD)** allows registering new resource types. For example, a certificate-management operator may define `kind: Certificate` with `apiVersion: cert-manager.io/v1`. Core Kubernetes does **not include** every operator's CRDs by default.
 
-Nếu cluster đã cài extension tương ứng và bạn có quyền khám phá:
+If the cluster has that extension installed and you have discovery permissions:
 
 ```bash
-# Tìm resource thuộc group mở rộng
+# Find resources in the extension group
 kubectl api-resources --api-group=cert-manager.io
 
-# Liệt kê các group/version được phục vụ
+# List served group/versions
 kubectl api-versions
 
-# Tìm schema của Kind trong group/version thực tế có sẵn
+# Inspect schema of Kind in an available group/version
 kubectl explain certificates.spec --api-version=cert-manager.io/v1
 ```
 
-Nếu được cấp quyền đọc CRD, có thể kiểm tra metadata và các phiên bản được khai báo:
+If permitted to read CRDs, you can inspect metadata and declared versions:
 
 ```bash
 kubectl get crd
@@ -424,73 +424,73 @@ kubectl get crd certificates.cert-manager.io \
   -o jsonpath='{.spec.group}{"\n"}{range .spec.versions[*]}{.name}{" served="}{.served}{" storage="}{.storage}{"\n"}{end}'
 ```
 
-Ví dụ trên chỉ áp dụng **nếu** có CRD `certificates.cert-manager.io`. Không tự cài operator hoặc CRD lên cluster production chỉ để thử lệnh. Với một CRD thực tế khác, thay tên resource/group bằng giá trị lấy từ discovery.
+The example above applies **only if** the `certificates.cert-manager.io` CRD exists. Never install operators or CRDs on a production cluster just to test commands. For any other real CRD, substitute the resource/group names obtained from discovery.
 
-### CRD khác gì với API server tích hợp?
+### How Do CRDs Differ from Built-In API Servers?
 
-- CRD mở rộng API bằng cách đăng ký resource và schema; controller/operator độc lập thường đảm nhiệm hành vi reconcile thực tế.
-- Một extension còn có thể dùng **aggregated API server** được đăng ký qua `APIService` thay vì CRD. Discovery có thể liệt kê resource của cả hai cách.
-- Một resource xuất hiện trong discovery **không bảo đảm** operator/controller tương ứng đang hoạt động khỏe. Request có thể được API chấp nhận nhưng status không hội tụ; cần quan sát controller và sự kiện.
+- CRDs extend the API by registering resources and schemas; an independent controller/operator normally implements actual reconciliation behavior.
+- An extension can also use an **aggregated API server** registered via `APIService` instead of a CRD. Discovery can list resources from both mechanisms.
+- A resource appearing in discovery **does not guarantee** its corresponding operator/controller is healthy. Requests may be accepted by the API yet status never converges; observe controllers and events.
 
-## 9. Những lỗi thường gặp và cách khoanh vùng
+## 9. Common Errors and How to Isolate Them
 
-| Thông báo/triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Message/Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `no matches for kind "..." in version "..."` | Sai `apiVersion`/`kind`; thiếu CRD; API version không được phục vụ; lỗi discovery | `kubectl api-resources`, `kubectl api-versions`, `kubectl get --raw /apis` |
-| `the server could not find the requested resource` | Sai đường API, group/version không được phục vụ hoặc extension không khả dụng | Kiểm tra URL discovery và extension/APIService liên quan |
-| `unknown field "spec...."` | Sai tên field hoặc field không có ở version đã khai báo | `kubectl explain ... --api-version=...`, OpenAPI và server dry-run |
-| `strict decoding error` | Server không nhận một hoặc nhiều field | Xác định đường field lỗi, so với schema đúng version |
-| `Forbidden` | RBAC hoặc policy từ chối request | `kubectl auth can-i`, namespace, Events/response server |
-| `Unauthorized` | Credential hoặc xác thực API thất bại | Kubeconfig, token, certificate, thời hạn credential |
-| `resource mapping not found` | Client không ánh xạ được Kind/group/version tới resource qua discovery | Xác minh API được phục vụ, CRD đã cài và discovery không lỗi |
-| API hiện trong `api-resources` nhưng `get` bị từ chối | Discovery và quyền truy cập resource là hai lớp khác nhau | Kiểm tra `kubectl auth can-i get/list ...` và RBAC |
-| API version cũ biến mất sau nâng cấp cluster | Phiên bản bị ngừng phục vụ hoặc extension thay đổi | Đối chiếu API hiện có, lộ trình deprecated/removed, migration manifest và dữ liệu |
-| `kubectl explain` không có field của CRD | CRD không cung cấp schema chi tiết cho field đó, hoặc client/endpoint schema hạn chế | Kiểm tra CRD schema/OpenAPI và tài liệu của operator |
+| `no matches for kind "..." in version "..."` | Wrong `apiVersion`/`kind`; missing CRD; API version not served; discovery error | `kubectl api-resources`, `kubectl api-versions`, `kubectl get --raw /apis` |
+| `the server could not find the requested resource` | Wrong API path, unserved group/version, or unavailable extension | Check discovery URLs and related extension/APIService |
+| `unknown field "spec...."` | Misspelled field or field absent in declared version | `kubectl explain ... --api-version=...`, OpenAPI, and server dry-run |
+| `strict decoding error` | Server rejects one or more fields | Locate offending field path and compare with right version's schema |
+| `Forbidden` | RBAC or policy denied the request | `kubectl auth can-i`, namespace, Events/server response |
+| `Unauthorized` | Credentials or API authentication failed | Kubeconfig, token, certificate, credential expiration |
+| `resource mapping not found` | Client cannot map Kind/group/version to resource via discovery | Verify API is served, CRD is installed, and discovery works |
+| API appears in `api-resources` yet `get` is denied | Discovery and resource access permissions are separate layers | Check `kubectl auth can-i get/list ...` and RBAC |
+| Old API version vanishes after cluster upgrade | Version removed from service or extension changed | Check current APIs, deprecated/removed roadmap, migrate manifests and data |
+| `kubectl explain` lacks CRD fields | CRD does not provide detailed schema for those fields, or client/schema endpoint is limited | Check CRD schema/OpenAPI and operator docs |
 
-### 9.1. RBAC không giống hỗ trợ API
+### 9.1. RBAC Is Not the Same as API Support
 
-Giả sử `kubectl api-resources` cho thấy `secrets` là resource namespaced nhưng:
+Suppose `kubectl api-resources` shows `secrets` is a namespaced resource, yet:
 
 ```bash
 kubectl auth can-i list secrets -n default
 kubectl auth can-i create deployments.apps -n default
 ```
 
-Lệnh có thể trả `no` vì danh tính hiện tại không được phép. Việc danh sách resource được công bố không cấp thêm bất kỳ quyền truy cập dữ liệu nào. Đừng dùng quyền cluster-admin để “lách” sai sót trong quy trình thử nghiệm; hãy yêu cầu vai trò đúng phạm vi công việc.
+returns `no` because the current identity is not authorized. Having a resource listed in discovery grants zero data access permissions. Never use `cluster-admin` to "work around" mistakes in testing workflows; request roles scoped appropriately to the task.
 
-### 9.2. Lỗi version sau nâng cấp
+### 9.2. Version Errors After an Upgrade
 
-Giả sử manifest cũ dùng:
+Suppose an old manifest uses:
 
 ```yaml
 apiVersion: extensions/v1beta1
 kind: Ingress
 ```
 
-Trên cluster Kubernetes hiện đại, version đó đã bị loại bỏ. Không thể sửa bằng cách tăng số replica hay khởi động lại Pod; cần chuyển manifest sang API Ingress được cluster phục vụ (thường là `networking.k8s.io/v1`) và **kiểm tra lại cấu trúc schema**. Ví dụ, biểu diễn backend của Ingress đã thay đổi qua các thế hệ API; đổi riêng dòng `apiVersion` có thể chưa đủ.
+On modern Kubernetes clusters, that version has been removed. Scaling replicas or restarting Pods cannot fix it; migrate the manifest to the Ingress API served by the cluster (usually `networking.k8s.io/v1`) and **re-verify the schema structure**. For instance, Ingress backend representation changed across API generations; editing only the `apiVersion` line may be insufficient.
 
-Kiểm tra trước khi triển khai:
+Check before deploying:
 
 ```bash
 kubectl api-resources --api-group=networking.k8s.io
 kubectl explain ingress.spec --api-version=networking.k8s.io/v1
 ```
 
-Tương tự, khi chuyển HPA giữa các version, cần xác minh các field `metrics` và các cấu trúc tương ứng. Với hệ thống có CRD, hãy đọc quy trình nâng cấp operator, conversion webhook và lưu trữ trước khi sửa phiên bản API.
+Likewise, when migrating HPAs between versions, verify `metrics` fields and corresponding structures. For systems using CRDs, read operator upgrade guides, conversion webhooks, and storage documentation before changing API versions.
 
-## 10. Quy trình đề xuất khi làm việc với tài nguyên chưa quen
+## 10. Recommended Workflow When Working with Unfamiliar Resources
 
-Thay vì nhớ mọi Kind và field, hãy dùng một chuỗi kiểm chứng có thể lặp lại:
+Instead of memorizing every Kind and field, use a repeatable verification sequence:
 
-1. **Đúng cluster:** kiểm tra `kubectl config current-context` và kết nối API server.
-2. **Đúng resource:** chạy `kubectl api-resources` hoặc lọc theo group/scope để xác định `NAME`, `KIND` và `NAMESPACED`.
-3. **Đúng version:** chạy `kubectl api-versions`, cần thì `kubectl get --raw /apis/<group>/<version>`.
-4. **Đúng field:** chạy `kubectl explain <kind>.<field> --api-version=<group/version>` và kiểm tra schema sâu hơn khi cần.
-5. **Đúng quyền:** hỏi `kubectl auth can-i` đối với namespace/verb mục tiêu.
-6. **Đúng yêu cầu API:** chạy `kubectl apply --dry-run=server -f <manifest>` với chế độ validation phù hợp.
-7. **Đúng trạng thái thực tế sau triển khai:** chỉ sau khi được phép triển khai, kiểm tra `kubectl get`, `describe`, Events, status/conditions và luồng traffic; API hợp lệ không bảo đảm ứng dụng Ready.
+1. **Right cluster:** check `kubectl config current-context` and API server connectivity.
+2. **Right resource:** run `kubectl api-resources` or filter by group/scope to determine `NAME`, `KIND`, and `NAMESPACED`.
+3. **Right version:** run `kubectl api-versions`, and `kubectl get --raw /apis/<group>/<version>` if needed.
+4. **Right fields:** run `kubectl explain <kind>.<field> --api-version=<group/version>` and inspect deeper schema when necessary.
+5. **Right permissions:** query `kubectl auth can-i` for the target namespace/verb.
+6. **Right API request:** run `kubectl apply --dry-run=server -f <manifest>` with appropriate validation mode.
+7. **Right live state post-deploy:** only when permitted to deploy, inspect `kubectl get`, `describe`, Events, status/conditions, and traffic flows; valid API does not guarantee a Ready application.
 
-### Ví dụ truy vấn nhanh khi cần sửa một Deployment
+### Quick Query Example Before Editing a Deployment
 
 ```bash
 kubectl config current-context
@@ -502,19 +502,19 @@ kubectl -n default apply --dry-run=server \
   --validate=strict -f schema-check.yaml
 ```
 
-Lệnh `can-i update` chỉ kiểm tra verb `update`, trong khi `kubectl apply` còn có thể yêu cầu các verb khác tùy resource đã tồn tại, cách apply và quyền hiện có. Luôn kiểm tra **đúng hành động** định thực hiện.
+`can-i update` checks only the `update` verb, whereas `kubectl apply` may require other verbs depending on whether the resource already exists, apply method, and current permissions. Always check the **exact action** you plan to run.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Trong manifest `apiVersion: apps/v1`, `kind: Deployment`, đâu là group và đâu là version? Tên resource dùng khi gọi REST API thường là gì?
-2. Vì sao `kubectl api-resources` nhìn thấy `secrets` nhưng `kubectl get secrets -n team-a` vẫn có thể trả `Forbidden`?
-3. Cách nào giúp biết Service là namespaced hay cluster-scoped mà không dựa vào trí nhớ?
-4. Tại sao không thể kết luận CRD `certificates.cert-manager.io` tồn tại chỉ vì đã thấy ví dụ `Certificate` trong tài liệu?
-5. Khi API group/version được liệt kê, điều đó có bảo đảm mọi field của manifest đều hợp lệ không? Dùng lệnh nào để kiểm chứng?
-6. `--dry-run=server` thành công đã đủ chứng minh Deployment sẽ có hai Pod Ready chưa? Vì sao?
-7. Khi chuyển Ingress từ `extensions/v1beta1` sang `networking.k8s.io/v1`, tại sao sửa mỗi giá trị `apiVersion` có thể gây lỗi?
-8. Một CRD công bố hai version, trong đó một version `served: true` và `storage: false`. Client có thể dùng version đó thế nào, và vì sao cần quan tâm storage version?
+1. In a manifest with `apiVersion: apps/v1`, `kind: Deployment`, which part is the group and which is the version? What is the resource name typically used in REST API calls?
+2. Why might `kubectl api-resources` show `secrets`, yet `kubectl get secrets -n team-a` still return `Forbidden`?
+3. How can you tell whether Service is namespaced or cluster-scoped without relying on memory?
+4. Why can you not conclude the `certificates.cert-manager.io` CRD exists just because you saw a `Certificate` example in documentation?
+5. When an API group/version is listed, does that guarantee all fields in your manifest are valid? Which command verifies it?
+6. Does a successful `--dry-run=server` prove the Deployment will have two Ready Pods? Why?
+7. When migrating Ingress from `extensions/v1beta1` to `networking.k8s.io/v1`, why can editing only the `apiVersion` value fail?
+8. A CRD advertises two versions, where one is `served: true` and `storage: false`. How can clients use that version, and why does the storage version matter?
 
-**Gợi ý trả lời:** (1) `apps` là group, `v1` là version, resource là `deployments`. (2) Discovery không thay thế authorization. (3) Xem cột `NAMESPACED` từ `kubectl api-resources`. (4) CRD do extension cài đặt; phải hỏi cluster đích. (5) Không; dùng `kubectl explain`, OpenAPI và server-side dry-run. (6) Không; scheduler, image pull, runtime, probes và network còn là các chặng khác. (7) Schema backend/path đã thay đổi; phải cập nhật field phù hợp. (8) Client có thể gọi API version được phục vụ; storage version là cách đối tượng được lưu, cần chú ý conversion/migration khi nâng cấp.
+**Answer Hints:** (1) `apps` is the group, `v1` is the version, and the resource is `deployments`. (2) Discovery does not replace authorization. (3) Check the `NAMESPACED` column in `kubectl api-resources`. (4) CRDs are installed by extensions; you must query the target cluster. (5) No; use `kubectl explain`, OpenAPI, and server-side dry-run. (6) No; scheduler, image pull, runtime, probes, and networking are separate stages. (7) Backend/path schemas changed; update corresponding fields. (8) Clients can call any served API version; storage version is how objects are persisted, requiring attention to conversion/migration during upgrades.
 
-**Chuỗi cần ghi nhớ:** **Context → API discovery → group/version/Kind → schema → RBAC/admission → server dry-run → kiểm tra trạng thái thật**. Nắm chuỗi này giúp bạn lựa chọn manifest tương thích với **cụm đang vận hành**, tránh lỗi do phiên bản API, namespace hoặc field không phù hợp và xử lý sự cố có căn cứ.
+**Sequence to remember:** **Context → API discovery → group/version/Kind → schema → RBAC/admission → server dry-run → verify live state**. Mastering this sequence helps you choose manifests compatible with the **operating cluster**, avoid errors from mismatched API versions, namespaces, or fields, and troubleshoot based on evidence.

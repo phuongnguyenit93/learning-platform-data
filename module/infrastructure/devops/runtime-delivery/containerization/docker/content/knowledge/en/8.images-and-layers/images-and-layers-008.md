@@ -1,94 +1,94 @@
-# Xóa tệp ở layer sau không làm biến mất dữ liệu ở layer trước
+# Deleting a File in a Later Layer Does Not Remove Data from Earlier Layers
 
-Một Dockerfile có thể tạo một tệp trong lệnh `RUN`, rồi xóa nó bằng `RUN rm` ở lệnh tiếp theo. Khi khởi động container, tệp dường như đã biến mất. Tuy nhiên **dữ liệu của tệp vẫn có thể nằm trong layer được tạo trước đó** và vẫn là một phần của image được lưu, chuyển lên registry và tải về. Đây là đặc điểm nền tảng của mô hình **image nhiều layer, chỉ đọc** của Docker.
+A Dockerfile might create a file in one `RUN` command and delete it with `RUN rm` in the next command. When starting a container, the file appears to be gone. However, **the file's data can still reside in the previously created layer** and remains part of the image that is stored, pushed to a registry, and downloaded. This is a foundational property of Docker's **multi-layer, read-only image** model.
 
-Hiểu cơ chế này giúp bạn giải thích vì sao image vẫn lớn sau khi xóa dữ liệu, vì sao một secret đã được copy vào image có thể vẫn bị trích xuất dù đã `rm`, và cách thiết kế Dockerfile, BuildKit, multi-stage build an toàn hơn. Chủ đề thuộc phần **Image và layer** trong hành trình học Docker Engine, container, network, volume, Dockerfile, BuildKit, Compose và vận hành ứng dụng có kiểm soát.
+Understanding this mechanism explains why images remain large after deleting data, why a secret copied into an image can still be extracted even after `rm`, and how to design safer Dockerfiles, BuildKit builds, and multi-stage builds. This topic belongs to **Images and Layers** in the learning journey covering Docker Engine, containers, networking, volumes, Dockerfiles, BuildKit, Compose, and controlled application operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt image layer, container writable layer và filesystem hợp nhất mà tiến trình nhìn thấy.
-- Giải thích vì sao xóa file ở layer mới chỉ **ẩn** nội dung ở layer cũ bằng whiteout.
-- So sánh hai Dockerfile có cùng filesystem cuối nhưng khác kích thước image.
-- Dùng `docker history`, `docker image inspect` và `docker image save` để quan sát ảnh hưởng của layer.
-- Đặt việc tạo và xóa tệp tạm trong cùng một bước khi phù hợp, đồng thời sử dụng multi-stage build và BuildKit cache/secret mount đúng mục đích.
-- Nhận biết rủi ro đưa credential, khóa riêng, token hoặc dữ liệu nhạy cảm vào layer; chọn quy trình khắc phục khi đã lỡ phát hành.
+- Distinguish image layers, the container writable layer, and the merged filesystem seen by processes.
+- Explain why deleting a file in a newer layer only **hides** content in older layers using whiteouts.
+- Compare two Dockerfiles with identical final filesystems but different image sizes.
+- Use `docker history`, `docker image inspect`, and `docker image save` to observe layer effects.
+- Place creation and deletion of temporary files in the same step when appropriate, while using multi-stage builds and BuildKit cache/secret mounts for their intended purposes.
+- Recognize the risks of putting credentials, private keys, tokens, or sensitive data into layers; choose remediation steps if accidentally published.
 
-## 1. Layer của Docker image là gì?
+## 1. What Is a Docker Image Layer?
 
-Image là một tập hợp có cấu trúc gồm **metadata** và các **lớp thay đổi filesystem** (filesystem diffs). Khi build, các bước như `RUN`, `COPY` hoặc `ADD` có thể tạo layer chứa file mới, file được sửa và chỉ dấu xóa file. Những layer này được lưu và tái sử dụng theo cơ chế quản lý nội dung của Engine/registry.
+An image is a structured collection of **metadata** and **filesystem change layers** (filesystem diffs). During build, steps like `RUN`, `COPY`, or `ADD` can create layers containing new files, modified files, and file deletion markers. These layers are stored and reused via the Engine/registry's content-addressing mechanisms.
 
-Ở mức khái niệm, image có thể được hình dung như sau:
+Conceptually, an image can be visualized as follows:
 
 ~~~mermaid
 flowchart BT
-    A["Base layer: filesystem tối thiểu"] --> B["Layer: cài thư viện"]
-    B --> C["Layer: COPY ứng dụng"]
-    C --> D["Layer: sửa hoặc xóa file"]
-    D --> E["Merged filesystem mà container nhìn thấy"]
+    A["Base layer: minimal filesystem"] --> B["Layer: install libraries"]
+    B --> C["Layer: COPY application"]
+    C --> D["Layer: modify or delete files"]
+    D --> E["Merged filesystem seen by container"]
 ~~~
 
-Sơ đồ minh họa **thứ tự áp dụng thay đổi**, không có nghĩa Docker ghi đè trực tiếp nội dung vào layer cũ. Mỗi layer đã tạo về cơ bản là **bất biến**. Lớp phía trên có thể che, bổ sung hoặc thay nội dung trong giao diện filesystem cuối cùng; bản thân nội dung đã được lưu ở lớp bên dưới không bị sửa ngược.
+The diagram illustrates the **order in which changes are applied**, not that Docker overwrites content directly inside old layers. Each created layer is fundamentally **immutable**. An upper layer can obscure, add to, or replace content in the final filesystem interface; the content already saved in lower layers is never edited retroactively.
 
-| Thuật ngữ | Đặc điểm | Ví dụ |
+| Term | Characteristics | Example |
 | --- | --- | --- |
-| Base image | Điểm khởi đầu chứa filesystem và metadata nền | `alpine:3.21` |
-| Image layer | Phần thay đổi filesystem được lưu, thường chỉ đọc khi sử dụng image | Một lệnh `RUN` tạo tệp `/tmp/data.bin` |
-| Image config | Metadata như môi trường, user, command, entrypoint | `ENV`, `CMD`, `USER` |
-| Manifest/digest | Thông tin tham chiếu các thành phần image theo nội dung | `registry.example/app@sha256:...` |
-| Container writable layer | Lớp ghi riêng được tạo khi chạy container | Một file mới sinh ra ở runtime |
-| Merged filesystem | Góc nhìn filesystem sau khi hợp nhất các layer và lớp ghi | Tiến trình chạy lệnh `ls` thấy gì |
+| Base image | Starting point containing base filesystem and metadata | `alpine:3.21` |
+| Image layer | Stored filesystem change, normally read-only when using the image | A `RUN` command creating `/tmp/data.bin` |
+| Image config | Metadata such as environment, user, command, entrypoint | `ENV`, `CMD`, `USER` |
+| Manifest/digest | Content-based references to image components | `registry.example/app@sha256:...` |
+| Container writable layer | Private writable layer created when running a container | A new file created at runtime |
+| Merged filesystem | Filesystem view after merging image layers and writable layer | What a process sees with `ls` |
 
-Không phải **mọi dòng Dockerfile đều tạo một filesystem layer có dữ liệu**. Các chỉ thị như `CMD`, `ENV` hoặc `WORKDIR` có thể chỉ thay metadata/cấu hình; lịch sử build có thể hiển thị mục `0B`. Ngược lại, một bước `RUN` có thể làm thay đổi filesystem và tạo diff, tùy nội dung và cơ chế build. Trong bài này, tập trung vào các bước tạo, sửa và xóa file giữa những layer đã được lưu.
+Not **every Dockerfile line creates a data-bearing filesystem layer**. Instructions such as `CMD`, `ENV`, or `WORKDIR` may only alter metadata/configuration; build history may show `0B` entries. Conversely, a `RUN` step can modify the filesystem and create a diff depending on contents and build mechanics. This lesson focuses on steps that create, modify, and delete files across persisted layers.
 
-## 2. Vì sao xóa file ở layer sau không xóa được file gốc?
+## 2. Why Does Deleting a File in a Later Layer Not Delete the Original File?
 
-Giả sử layer A thêm tệp `/opt/data/large.bin`. Một bước sau tạo layer B với yêu cầu xóa tệp đó. Khi dựng filesystem cuối, layer B đánh dấu rằng đường dẫn này không còn xuất hiện. Nhưng **payload của large.bin trong layer A vẫn tồn tại**, vì layer A là một thành phần riêng của image.
+Suppose layer A adds `/opt/data/large.bin`. A later step creates layer B requesting deletion of that file. When assembling the final filesystem, layer B marks that the path no longer appears. However, **the payload of `large.bin` in layer A still exists**, because layer A is a separate component of the image.
 
 ~~~mermaid
 flowchart TD
     A["Layer A: ADD /opt/data/large.bin (8 MiB)"] --> B["Layer B: RUN rm /opt/data/large.bin"]
-    B --> C["Merged view: không thấy large.bin"]
-    A --> D["Layer A vẫn chứa bytes của large.bin"]
-    B --> E["Layer B chứa chỉ dấu xóa / whiteout"]
-    D --> F["Image vẫn tham chiếu layer A"]
+    B --> C["Merged view: large.bin not visible"]
+    A --> D["Layer A still holds bytes of large.bin"]
+    B --> E["Layer B holds deletion marker / whiteout"]
+    D --> F["Image still references layer A"]
     E --> F
 ~~~
 
-Trong định dạng image OCI/Docker dùng các layer diff dạng tar, việc xóa thường được biểu diễn bằng **whiteout**. Khi giải nén layer để áp dụng thay đổi, trình quản lý layer hiểu tên đặc biệt dạng `.wh.<tên-tệp>` là yêu cầu ẩn/xóa một entry từ layer bên dưới trong filesystem hợp nhất. Với cả thư mục, có cơ chế đánh dấu opaque (ví dụ `.wh..wh..opq`) để che các entry tương ứng ở lớp trước.
+In OCI/Docker image formats using tar-based layer diffs, deletions are typically represented with a **whiteout**. When unpacking layers to apply changes, the layer handler interprets special names like `.wh.<filename>` as an instruction to hide/delete an entry from lower layers in the merged filesystem. For whole directories, an opaque marker (such as `.wh..wh..opq`) obscures corresponding entries from earlier layers.
 
-Ví dụ minh họa một thư mục:
+Illustrative directory example:
 
 ~~~text
-Layer A (lưu sẵn):
+Layer A (stored):
   /opt/data/large.bin           8 MiB
-  /opt/data/config.txt          vài byte
+  /opt/data/config.txt          a few bytes
 
-Layer B (thay đổi):
-  /opt/data/.wh.large.bin       dấu hiệu ẩn file ở dưới
+Layer B (diff):
+  /opt/data/.wh.large.bin       marker hiding the lower file
 
-Góc nhìn cuối cùng của container:
-  /opt/data/config.txt          có thể đọc được
-  /opt/data/large.bin           không tồn tại
+Final container view:
+  /opt/data/config.txt          readable
+  /opt/data/large.bin           does not exist
 ~~~
 
-Whiteout là **cách biểu diễn thay đổi trong layer**, không phải lúc nào cũng là một tệp bình thường mà bạn nhìn thấy khi chạy `ls` trong container. Cách lưu trữ thực tế trên host phụ thuộc snapshotter/storage driver, ví dụ OverlayFS. Điều quan trọng là nội dung trước đó vẫn thuộc layer A.
+A whiteout is **a representation of a change inside a layer**, not necessarily a regular file you see when running `ls` inside a container. Actual host storage depends on the snapshotter/storage driver, such as OverlayFS. What matters is that the previous content still belongs to layer A.
 
-### 2.1. Từ image layer đến writable layer của container
+### 2.1. From Image Layers to Container Writable Layers
 
-Khi chạy `docker run IMAGE`, Docker tạo filesystem cho container dựa trên các layer image chỉ đọc và thêm **writable layer** ở trên. Trong nhiều môi trường Linux, OverlayFS hỗ trợ biểu diễn lower layers (chỉ đọc), upper layer (ghi) và merged view.
+When running `docker run IMAGE`, Docker creates the container's filesystem from read-only image layers and adds a **writable layer** on top. In many Linux environments, OverlayFS supports representing lower layers (read-only), the upper layer (writable), and the merged view.
 
-- Container tạo file mới: file thuộc writable layer của chính container.
-- Container sửa một file có sẵn từ image: hệ thống có thể thực hiện **copy-up** trước khi ghi phiên bản mới vào writable layer.
-- Container xóa một file từ image: filesystem hợp nhất không còn hiển thị file, nhưng layer gốc trong image vẫn còn và không bị thay đổi.
-- Xóa container: writable layer riêng thường bị xóa; image layer có thể tiếp tục được dùng bởi container khác.
+- Container creates a new file: the file belongs to that container's writable layer.
+- Container edits an existing file from the image: the system may perform **copy-up** before writing the new version to the writable layer.
+- Container deletes a file from the image: the merged filesystem no longer shows the file, yet the underlying layer in the image remains intact and unmodified.
+- Removing the container: the private writable layer is typically deleted; image layers can continue to be used by other containers.
 
-Named volume và bind mount hoạt động theo cơ chế mount riêng và có thể che đường dẫn của image. Chúng **không phải** một image layer. Khi một tệp được ghi lên volume, cách lưu và vòng đời dữ liệu khác với tệp được ghi vào writable layer của container.
+Named volumes and bind mounts operate under separate mount mechanisms and can obscure image paths. They are **not** an image layer. When a file is written to a volume, its storage and data lifecycle differ from files written into a container's writable layer.
 
-## 3. Ví dụ Dockerfile: xóa tệp ở lệnh RUN sau
+## 3. Dockerfile Example: Deleting a File in a Subsequent `RUN` Command
 
-Hãy tạo một thư mục thực hành riêng với hai Dockerfile. Ví dụ sử dụng image `alpine:3.21`, `dd` và dữ liệu ngẫu nhiên để dễ thấy chênh lệch kích thước. Tệp thử nghiệm không có dữ liệu thật hoặc secret.
+Create a dedicated lab directory with two Dockerfiles. This example uses `alpine:3.21`, `dd`, and random data to make size differences easy to observe. The test file contains no real data or secrets.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 layer-lab/
@@ -96,21 +96,21 @@ layer-lab/
 └── Dockerfile.good
 ~~~
 
-### 3.1. Dockerfile.bad: tạo rồi xóa ở hai bước khác nhau
+### 3.1. `Dockerfile.bad`: Creating and Deleting in Two Separate Steps
 
 ~~~dockerfile
 FROM alpine:3.21
 
-# Layer mới chứa khoảng 8 MiB dữ liệu ngẫu nhiên.
+# New layer containing roughly 8 MiB of random data.
 RUN dd if=/dev/urandom of=/tmp/payload.bin bs=1M count=8
 
-# Layer kế tiếp xóa đường dẫn trong góc nhìn cuối.
+# Next layer removes the path from the final view.
 RUN rm /tmp/payload.bin
 
 CMD ["sh"]
 ~~~
 
-Hai dòng `RUN` là điểm cần chú ý. Sau bước đầu, builder có một snapshot chứa `/tmp/payload.bin`. Bước `RUN rm` tiếp theo chỉ ghi thay đổi xóa vào snapshot/layer sau. Image cuối vẫn cần layer trước đó để tái dựng trạng thái filesystem.
+The two `RUN` lines are the focal point. After the first step, the builder has a snapshot containing `/tmp/payload.bin`. The next `RUN rm` step only records the deletion change into a subsequent snapshot/layer. The final image still needs the earlier layer to reconstruct the filesystem state.
 
 Build:
 
@@ -118,46 +118,46 @@ Build:
 docker build -f Dockerfile.bad -t layer-demo:bad .
 ~~~
 
-Kiểm tra tệp bên trong container:
+Check the file inside a container:
 
 ~~~bash
 docker run --rm layer-demo:bad sh -c 'if [ -e /tmp/payload.bin ]; then echo visible; else echo absent; fi'
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 absent
 ~~~
 
-Kết quả này chỉ nói **tệp đã bị ẩn khỏi filesystem hợp nhất**. Nó không chứng minh bytes của tệp không có trong image.
+This result only confirms **the file is hidden from the merged filesystem**. It does not prove the file's bytes are absent from the image.
 
-### 3.2. Dockerfile.good: tạo và xóa trong cùng một bước
+### 3.2. `Dockerfile.good`: Creating and Deleting Within the Same Step
 
 ~~~dockerfile
 FROM alpine:3.21
 
-# Tệp chỉ tồn tại trong lúc thực thi bước RUN này.
+# File exists only during execution of this RUN step.
 RUN dd if=/dev/urandom of=/tmp/payload.bin bs=1M count=8 \
     && rm /tmp/payload.bin
 
 CMD ["sh"]
 ~~~
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 docker build -f Dockerfile.good -t layer-demo:good .
 docker run --rm layer-demo:good sh -c 'if [ -e /tmp/payload.bin ]; then echo visible; else echo absent; fi'
 ~~~
 
-Kết quả nhìn từ container cũng là `absent`. Tuy nhiên vì tệp được tạo **và xóa trong cùng một bước RUN**, diff được lưu cho bước đó không cần chứa dữ liệu của tệp tạm này. Kích thước image cuối nhờ đó thường gần với image Alpine nền hơn.
+From inside the container, the result is also `absent`. However, because the file was created **and deleted within the same `RUN` step**, the diff stored for that step does not need to contain the temporary file's data. The final image size is therefore closer to the Alpine base image.
 
-> **Giới hạn bảo mật:** gộp thao tác tạo/xóa vào một `RUN` là cách tốt để giảm dữ liệu tạm không cần thiết trong layer đã commit; **không phải** cách được khuyến nghị để sử dụng secret. Dữ liệu nhạy cảm vẫn có thể đi qua build context, log, metadata, môi trường thực thi hoặc cache khác. Với secret, dùng BuildKit secret mount và cơ chế cấp quyền phù hợp.
+> **Security boundary:** combining creation/deletion into a single `RUN` is a good way to avoid unnecessary temporary data in committed layers; it is **not** a recommended way to handle secrets. Sensitive data can still pass through build context, logs, metadata, execution environment, or other caches. For secrets, use BuildKit secret mounts and proper authorization controls.
 
-### 3.3. Kiểm tra image size và lịch sử layer
+### 3.3. Inspecting Image Size and Layer History
 
-Chạy trong terminal host:
+Run in the host terminal:
 
 ~~~bash
 docker image inspect --format '{{.Size}}' layer-demo:bad
@@ -166,19 +166,19 @@ docker history layer-demo:bad
 docker history layer-demo:good
 ~~~
 
-`docker image inspect --format '{{.Size}}'` trả về kích thước image theo đơn vị byte trong metadata. Với thí nghiệm này, image `bad` thường lớn hơn image `good` khoảng dung lượng của tệp ngẫu nhiên (ngoài overhead). `docker history` cho thấy những bước image được xây dựng từ đó và kích thước ước tính của từng thay đổi.
+`docker image inspect --format '{{.Size}}'` returns the image size in bytes from metadata. In this experiment, `bad` is typically larger than `good` by roughly the size of the random file (plus overhead). `docker history` shows the steps the image was built from and estimated sizes per change.
 
-| Điều quan sát | `layer-demo:bad` | `layer-demo:good` |
+| Observation | `layer-demo:bad` | `layer-demo:good` |
 | --- | --- | --- |
-| `ls` bên trong container | Không thấy `payload.bin` | Không thấy `payload.bin` |
-| Bước lưu 8 MiB dữ liệu | Có layer chứa tệp ngẫu nhiên | Tệp bị xóa trước khi snapshot được commit |
-| Layer xóa tiếp theo | Có thao tác xóa/whiteout | Không cần layer riêng chỉ để xóa tệp |
-| Tổng kích thước image | Có thể vẫn chứa khoảng 8 MiB | Thường gần base image hơn |
-| Dữ liệu thử nghiệm trong image đã build | Có thể trích xuất từ layer trước | Không nằm trong diff cuối của bước RUN |
+| `ls` inside container | Does not see `payload.bin` | Does not see `payload.bin` |
+| Step storing 8 MiB of data | Has a layer containing the random file | File deleted before snapshot was committed |
+| Subsequent deletion layer | Has delete/whiteout operation | No separate layer needed just to delete the file |
+| Total image size | Can still contain roughly 8 MiB | Closer to the base image |
+| Test data in built image | Extractable from earlier layer | Not in the final diff of the `RUN` step |
 
-Lưu ý: số byte chính xác thay đổi theo phiên bản Docker, builder, image nền, mức nén và metadata. Dữ liệu ngẫu nhiên ít nén hơn dữ liệu toàn byte 0, nên thích hợp hơn để quan sát cả ảnh hưởng khi đóng gói. Không nên kết luận về dung lượng registry chỉ từ con số `Size` vì Docker có thể dùng layer nén và chia sẻ layer trùng.
+Note: exact byte counts vary by Docker version, builder, base image, compression, and metadata. Random data compresses less than all-zero bytes, making packaging effects easier to observe. Do not draw conclusions about registry storage from `Size` alone because Docker can use compressed layers and share duplicate layers.
 
-Kiểm tra dung lượng dùng chung/riêng ở máy:
+Inspect shared/unique space on your machine:
 
 ~~~bash
 docker image ls
@@ -186,33 +186,33 @@ docker system df
 docker system df -v
 ~~~
 
-Các layer của nhiều image có thể được **chia sẻ**. Vì vậy cộng trực tiếp cột size của mọi image chưa chắc bằng tổng dung lượng đĩa thật đang dùng. `docker system df -v` hỗ trợ phân biệt dữ liệu dùng chung, phần riêng và build cache trong môi trường hỗ trợ.
+Layers across multiple images can be **shared**. Thus directly summing the size column across all images does not necessarily equal actual physical disk usage. `docker system df -v` helps distinguish shared data, unique portions, and build cache in supported environments.
 
-## 4. Phân biệt docker history, image inspect và image save
+## 4. Distinguishing `docker history`, `image inspect`, and `image save`
 
-Các lệnh quan sát trả lời câu hỏi khác nhau:
+Observation commands answer different questions:
 
-| Lệnh | Trả lời câu hỏi | Giới hạn |
+| Command | Question Answered | Limitations |
 | --- | --- | --- |
-| `docker history IMAGE` | Image được tạo qua những bước nào, mỗi bước có kích thước khoảng bao nhiêu? | Lịch sử không tự hiển thị toàn bộ nội dung file của layer |
-| `docker image inspect IMAGE` | Image ID, tag, digest, config, size và metadata của image là gì? | Không phải công cụ liệt kê mọi file hoặc trích xuất secret |
-| `docker image save --output FILE IMAGE` | Lưu các thành phần image/layer thành archive có thể chuyển sang môi trường khác | Archive có thể chứa nội dung từ layer cũ dù file đã bị xóa ở layer mới |
-| `docker export CONTAINER` | Xuất filesystem hợp nhất của một container, không giữ đầy đủ lịch sử image layer | Không tương đương `docker save`; volume không được xuất theo cách kỳ vọng |
+| `docker history IMAGE` | Through which steps was the image built, and roughly how large was each? | History does not display full file contents of layers |
+| `docker image inspect IMAGE` | What are the image ID, tags, digests, config, size, and metadata? | Not a tool to list every file or extract secrets |
+| `docker image save --output FILE IMAGE` | Saves image/layer components into a transferable archive | Archive can contain content from old layers even if deleted in newer layers |
+| `docker export CONTAINER` | Exports a container's merged filesystem without full image layer history | Not equivalent to `docker save`; volumes are not exported as expected |
 
-Với hai image mẫu an toàn ở trên, có thể quan sát dung lượng các archive:
+With the two safe sample images above, compare archive sizes:
 
 ~~~bash
 docker image save --output bad-image.tar layer-demo:bad
 docker image save --output good-image.tar layer-demo:good
 ~~~
 
-Trên Linux/macOS, dùng `ls -lh bad-image.tar good-image.tar`; trên PowerShell, dùng `Get-Item bad-image.tar, good-image.tar | Select-Object Name, Length`. Vì `docker image save` lưu image cùng các thành phần layer, archive `bad` thường lớn hơn đáng kể. Đây là phép kiểm chứng độc lập với việc chạy `ls` bên trong container.
+On Linux/macOS, use `ls -lh bad-image.tar good-image.tar`; in PowerShell, use `Get-Item bad-image.tar, good-image.tar | Select-Object Name, Length`. Because `docker image save` stores the image along with its layer components, the `bad` archive is noticeably larger. This is an independent verification beyond running `ls` inside the container.
 
-**Không đăng tải archive của image thực tế chứa secret để minh họa.** Phép thử ở đây chỉ tạo dữ liệu ngẫu nhiên, được thiết kế an toàn để người học quan sát cơ chế. Khi làm việc với image thật, chỉ người được cấp quyền mới được truy cập và kiểm tra layer.
+**Never publish archives of real images containing secrets for demonstration.** This experiment creates only random data, safely designed for learners to observe the mechanics. When handling real images, only authorized personnel may access and inspect layers.
 
-### 4.1. Vì sao docker export lại khác?
+### 4.1. Why Does `docker export` Differ?
 
-Nếu tạo container từ image `bad` rồi xuất filesystem hợp nhất, `payload.bin` không xuất hiện vì lớp xóa đã che đường dẫn:
+If you create a container from the `bad` image and export its merged filesystem, `payload.bin` does not appear because the deletion layer obscured the path:
 
 ~~~bash
 docker create --name layer-export-demo layer-demo:bad
@@ -220,15 +220,15 @@ docker export --output merged-filesystem.tar layer-export-demo
 docker rm layer-export-demo
 ~~~
 
-`docker export` lấy góc nhìn filesystem cuối cùng của container (không kèm đầy đủ cấu trúc lịch sử image). Trong khi đó, `docker save` đóng gói image để có thể `docker load` và sử dụng lại các layer. Vì thế **không dùng kết quả `docker export` để khẳng định file nhạy cảm không còn trong image gốc**.
+`docker export` captures the container's final merged filesystem view (without complete image layer history structure). By contrast, `docker save` packages the image so it can be `docker load`-ed with reusable layers. Therefore, **never use `docker export` output to claim sensitive files are gone from the original image**.
 
-Với container có volume, export không thay thế backup volume. Trong quy trình vận hành, cần quản lý volume, image và writable layer như những loại dữ liệu khác nhau.
+For containers with volumes, `export` does not replace volume backups. In operations, manage volumes, images, and writable layers as distinct data categories.
 
-## 5. Cập nhật file ở layer sau cũng có thể làm image phình to
+## 5. Updating a File in a Later Layer Can Also Bloat an Image
 
-Vấn đề không chỉ xảy ra khi `rm`. Nếu layer A chứa một tệp 20 MiB, rồi layer B **thay hoàn toàn nội dung** của tệp bằng một phiên bản khác 20 MiB, filesystem hợp nhất chỉ hiển thị phiên bản mới, nhưng image vẫn có thể giữ cả hai bản trong các layer khác nhau.
+The issue does not occur solely with `rm`. If layer A contains a 20 MiB file and layer B **completely replaces its contents** with another 20 MiB version, the merged filesystem shows only the new version, yet the image can still retain both versions across separate layers.
 
-Ví dụ mô tả:
+Illustrative example:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -236,22 +236,22 @@ COPY large-config-v1.bin /opt/app/config.bin
 COPY large-config-v2.bin /opt/app/config.bin
 ~~~
 
-Đây là ví dụ về cơ chế, không phải bộ file cần tạo trong bài thực hành. Với các chỉ thị `COPY` riêng biệt có thay đổi nội dung thực tế, builder có thể lưu bản từ bước trước và bản từ bước sau. Ngoài tăng kích thước, cách xây dựng như vậy còn có thể giữ lại nội dung cũ mà người viết tưởng đã bị thay thế.
+This illustrates the mechanism, not a file set to create in the lab. Across separate `COPY` instructions with real content changes, the builder can store the version from the earlier step and the version from the later step. Beyond bloating size, this build style can retain old content the author assumed was replaced.
 
-Do đó nên:
+Therefore:
 
-- Đưa đúng artifact cuối cùng vào image, tránh copy toàn bộ thư mục build rồi dọn dẹp ở layer sau.
-- Hạn chế cập nhật đi cập nhật lại các file lớn qua nhiều bước tạo layer.
-- Dùng `.dockerignore` để chặn file không phục vụ runtime khỏi build context.
-- Với dữ liệu thay đổi khi ứng dụng chạy, cân nhắc dùng volume hoặc hệ thống lưu trữ ngoài image.
+- Bring only the right final artifact into the image; avoid copying an entire build directory only to clean up in a later layer.
+- Avoid repeatedly updating large files across multiple layer-creating steps.
+- Use `.dockerignore` to block non-runtime files from the build context.
+- For data that changes while the application runs, consider volumes or external storage systems outside the image.
 
-**Image** phù hợp cho ứng dụng và dependency bất biến; **volume** phù hợp cho dữ liệu cần tồn tại qua lần thay container. Nếu sử dụng image như một chỗ chứa dữ liệu nghiệp vụ thường xuyên cập nhật, chi phí build/push/pull sẽ tăng và quá trình rollback có thể gặp rủi ro dữ liệu.
+**Images** suit immutable application code and dependencies; **volumes** suit data that must survive container replacement. Using an image as a container for frequently updated business data increases build/push/pull costs and introduces data risks during rollbacks.
 
-## 6. Bài học về cache: vì sao sắp xếp Dockerfile quan trọng?
+## 6. Lessons on Caching: Why Dockerfile Ordering Matters
 
-BuildKit có thể tận dụng cache từ các bước build trước đó. Việc giữ dependency ở những layer ổn định giúp giảm thời gian build, nhưng vẫn cần đảm bảo không đưa file thừa vào image cuối.
+BuildKit can leverage cache from earlier build steps. Keeping dependencies in stable layers reduces build time, while still ensuring unneeded files do not enter the final image.
 
-Ví dụ một ứng dụng Node.js:
+Example Node.js application:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -266,12 +266,12 @@ USER node
 CMD ["node", "src/server.js"]
 ~~~
 
-Ở đây, `COPY package.json package-lock.json` được đặt trước `COPY src/` nhằm giúp thay đổi mã nguồn thông thường không làm mất cache của bước cài dependency, nếu manifest và các input khác không đổi. `--mount=type=cache` của BuildKit cấp cache npm cho bước chạy nhưng **không copy toàn bộ cache npm đó vào layer image cuối**; phần dependency cài vào `node_modules` vẫn nằm trong image nếu ứng dụng cần.
+Here, `COPY package.json package-lock.json` is placed before `COPY src/` so routine source edits do not invalidate the dependency installation cache, provided manifests and other inputs stay unchanged. BuildKit's `--mount=type=cache` supplies an npm cache during execution **without copying that entire npm cache into the final image layer**; dependencies installed in `node_modules` remain in the image if needed by the app.
 
-Không nên viết:
+Avoid writing:
 
 ~~~dockerfile
-# Ví dụ không tối ưu:
+# Suboptimal example:
 FROM node:24-alpine
 WORKDIR /app
 COPY . .
@@ -279,35 +279,35 @@ RUN npm ci
 RUN rm -rf /root/.npm
 ~~~
 
-Nếu bước `npm ci` đã tạo cache trong layer trước, `RUN rm -rf /root/.npm` ở layer sau chỉ che nội dung cache, không loại bỏ bytes đó khỏi image. Một số cache còn có thể được ghi vào đường dẫn khác; phải kiểm tra theo package manager sử dụng.
+If `npm ci` wrote cache in the previous layer, `RUN rm -rf /root/.npm` in the subsequent layer only hides the cache contents without removing those bytes from the image. Some caches may also be written to other paths; check per package manager.
 
-Các nội dung được cache bởi BuildKit và các layer thực tế của image có **vòng đời khác nhau**. Cache builder có thể chiếm dung lượng trên máy build nhưng không nhất thiết trở thành layer của image được push; đồng thời metadata hoặc intermediate build vẫn có thể nhạy cảm. `docker builder prune` ảnh hưởng build cache cục bộ và có thể làm chậm các build tiếp theo; không dùng như phương án “làm sạch secret” thay cho việc khắc phục từ nguồn.
+BuildKit-cached contents and actual image layers have **different lifecycles**. Builder cache can occupy disk on the build machine without necessarily becoming a layer of the pushed image; meanwhile, metadata or intermediate builds can still be sensitive. `docker builder prune` affects local build cache and can slow subsequent builds; never treat it as a "secret cleanup" substitute for fixing the source.
 
-## 7. Tác động bảo mật: xóa secret sau COPY là quá muộn
+## 7. Security Impact: Deleting a Secret After `COPY` Is Too Late
 
-Đây là hệ quả nghiêm trọng nhất của bài học. Giả sử Dockerfile có hai bước:
+This is the most severe consequence of the lesson. Suppose a Dockerfile has two steps:
 
 ~~~dockerfile
-# MẪU KHÔNG AN TOÀN — CHỈ MINH HỌA, KHÔNG THỰC HÀNH VỚI SECRET THẬT
+# UNSAFE PATTERN — ILLUSTRATIVE ONLY, NEVER PRACTICE WITH REAL SECRETS
 FROM alpine:3.21
 COPY .env /app/.env
 RUN rm /app/.env
 ~~~
 
-Người kiểm tra có thể chạy container và thấy `.env` không còn. Nhưng file đã được lưu vào một layer từ bước `COPY` trước đó. Nếu image bị push lên registry hoặc chuyển cho bên thứ ba, nội dung bí mật trong layer cũ **có nguy cơ bị trích xuất**.
+An inspector might run the container and see `.env` is gone. However, the file was saved into a layer from the earlier `COPY` step. If the image is pushed to a registry or shared with third parties, the secret contents in the earlier layer **risk being extracted**.
 
-Tương tự, các mẫu sau cũng nguy hiểm:
+Similarly, these patterns are dangerous:
 
-- `COPY id_rsa /root/.ssh/id_rsa` rồi `RUN rm /root/.ssh/id_rsa`.
-- `RUN echo "TOKEN=..." > /tmp/token` rồi xóa ở một lệnh `RUN` sau.
-- Dùng `ARG` hoặc `ENV` chứa mật khẩu/token cho quá trình build; dữ liệu có thể xuất hiện trong metadata, lịch sử, provenance hoặc log tùy cách sử dụng và hệ thống build.
-- `COPY . .` vô tình đưa `.env`, private key, `node_modules` hoặc thư mục chứa credentials từ host vào build context.
+- `COPY id_rsa /root/.ssh/id_rsa` followed by `RUN rm /root/.ssh/id_rsa`.
+- `RUN echo "TOKEN=..." > /tmp/token` followed by deleting it in a later `RUN`.
+- Using `ARG` or `ENV` with passwords/tokens during build; data can surface in metadata, history, provenance, or logs depending on usage and build system.
+- `COPY . .` accidentally bringing `.env`, private keys, `node_modules`, or credential directories from the host into the build context.
 
-**Nguyên tắc:** thông tin bí mật không được đi vào bất kỳ layer hay metadata build nào có thể phân phối, kể cả khi tệp không còn hiện ra trong container cuối.
+**Rule:** secret material must never enter any distributable layer or build metadata, even if the file is no longer visible in the final container.
 
-### 7.1. Chặn file nhạy cảm trước khi vào build context
+### 7.1. Blocking Sensitive Files Before Entering the Build Context
 
-Tạo `.dockerignore` tại thư mục build context:
+Create `.dockerignore` in the build context directory:
 
 ~~~dockerignore
 .git
@@ -323,11 +323,11 @@ coverage
 dist
 ~~~
 
-Đây là danh sách minh họa. Điều chỉnh theo dự án: chẳng hạn `dist` có thể là artifact cần copy nếu quy trình build thực sự dựa vào nó. `.dockerignore` giảm những file được gửi vào **build context**, nhưng không thay thế kiểm soát secret hoặc việc xác minh Dockerfile. Nếu Dockerfile sử dụng một build context khác hoặc được cấp thêm context, cần áp dụng kiểm soát tương ứng.
+This is an illustrative list. Tailor it to your project: for example, `dist` might be an artifact you need to copy if your build workflow relies on it. `.dockerignore` reduces files sent in the **build context**, yet does not replace secret management or Dockerfile verification. If a Dockerfile uses another build context or additional contexts, apply matching controls.
 
-### 7.2. BuildKit secret mount: cung cấp tạm thời khi build
+### 7.2. BuildKit Secret Mounts: Temporary Build-Time Provisioning
 
-Khi build cần credential để truy cập private dependency, dùng BuildKit secret mount. Ví dụ cú pháp:
+When a build requires credentials to access private dependencies, use a BuildKit secret mount. Syntactic example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -335,36 +335,36 @@ FROM node:24-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 
-# Chỉ cấp .npmrc trong bước RUN; không COPY vào layer.
+# Supply .npmrc only during this RUN step; never COPY into a layer.
 RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
     --mount=type=cache,target=/root/.npm npm ci --omit=dev
 ~~~
 
-Với Bash/zsh hoặc PowerShell (một dòng), có thể cấp file secret từ máy build:
+In Bash/zsh or PowerShell (single line), supply the secret file from the build machine:
 
 ~~~bash
 docker build --secret id=npmrc,src=.npmrc -t private-demo:local .
 ~~~
 
-Đây là **mẫu thay thế** cho bước cài dependency của một dự án có private registry, không phải ví dụ chạy độc lập nếu bạn chưa có `package.json`, lockfile và `.npmrc` tương ứng. Secret mount chỉ hiện diện trong quá trình thực thi bước `RUN` được cấp, không được tự động ghi vào layer đã commit. Ứng dụng trong lệnh vẫn không được cố ý copy, echo hoặc ghi nội dung secret vào artifact/log.
+This is a **replacement pattern** for the dependency installation step of a project with a private registry, not a standalone runnable example unless you have matching `package.json`, lockfile, and `.npmrc`. The secret mount is present only while the authorized `RUN` step executes and is not automatically committed into image layers. Commands inside the step must still avoid intentionally copying, echoing, or logging secret content into artifacts/logs.
 
-Trong trường hợp không cần private registry, chỉ dùng `npm ci` thông thường. Không tạo hoặc dùng secret giả rồi ghi nó vào image để “thử xóa” trong bài học.
+If no private registry is needed, just use plain `npm ci`. Never create or use dummy secrets only to write them into an image and "try deleting them" in this lesson.
 
-### 7.3. Nếu đã lỡ đưa secret vào image thì làm gì?
+### 7.3. What If a Secret Was Already Put Into an Image?
 
-Nếu nghi ngờ image từng chứa credential:
+If you suspect an image ever contained credentials:
 
-1. **Thu hồi hoặc xoay vòng secret ngay** tùy khả năng hệ thống; coi credential có thể đã bị lộ, đặc biệt khi image đã push hoặc chia sẻ.
-2. **Xác định phạm vi phát tán:** tag/digest nào có layer đó, registry, CI artifact, build cache, bản sao ở máy phát triển và các môi trường đã pull.
-3. **Sửa Dockerfile và build context** để ngăn secret đi vào image; build **artifact sạch mới** và kiểm tra trước khi phát hành.
-4. **Thay tham chiếu image trong triển khai**, tránh tiếp tục dùng digest cũ; quản lý việc gỡ tag và chính sách garbage collection của registry.
-5. **Rà soát log, cache và artifact** theo khả năng truy cập và chính sách tổ chức. Xóa tag cục bộ không bảo đảm đã xóa mọi blob ở registry hoặc mọi bản sao.
+1. **Revoke or rotate the secret immediately** per system capabilities; assume the credential may be compromised, especially if pushed or shared.
+2. **Determine exposure scope:** which tags/digests contain that layer, registries, CI artifacts, build caches, developer machine copies, and environments that pulled it.
+3. **Fix the Dockerfile and build context** to prevent secrets from entering the image; build a **new clean artifact** and verify it before release.
+4. **Update image references in deployments**, avoiding continued use of the old digest; manage tag removal and registry garbage collection policies.
+5. **Audit logs, caches, and artifacts** according to access and organizational policy. Deleting local tags does not guarantee every blob in the registry or every copy is gone.
 
-Việc chạy `docker rmi`, `docker system prune` hoặc thay tag trên một máy **không bảo đảm** loại bỏ dữ liệu đã phân phối. Image content-addressed có thể được tham chiếu bởi digest khác hoặc được giữ lại do chính sách lưu trữ. Quy trình xử lý sự cố cần ưu tiên **vô hiệu hóa credential** và xác minh bản phát hành sạch, sau đó mới dọn những bản sao theo quyền và chính sách được giao.
+Running `docker rmi`, `docker system prune`, or retagging on one machine **does not guarantee** removal of distributed data. Content-addressed images may still be referenced by another digest or retained by storage policies. Incident response must prioritize **invalidating credentials** and verifying a clean release first, then cleaning up copies per authorized policies.
 
-## 8. Multi-stage build: chỉ mang artifact cần dùng sang runtime
+## 8. Multi-Stage Builds: Carrying Only Needed Artifacts to Runtime
 
-Một cách thiết kế hiệu quả là tách giai đoạn build khỏi giai đoạn chạy và chỉ `COPY --from` những tệp thực sự cần. Ví dụ:
+An effective design separates the build stage from the runtime stage and uses `COPY --from` solely for files actually needed. Example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -379,36 +379,36 @@ COPY --from=builder /out/app.txt ./app.txt
 CMD ["cat", "/app/app.txt"]
 ~~~
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 docker build -t multi-stage-demo:1 .
 docker run --rm multi-stage-demo:1
 ~~~
 
-Image `runtime` chỉ nhận tệp `/out/app.txt` từ stage `builder` (cùng base image và metadata runtime), không cần kế thừa toàn bộ những file hoặc công cụ tạm thuộc stage builder. Điều này giúp giảm kích thước và phạm vi thành phần của image cuối so với việc cố xóa nhiều thứ sau khi cài vào cùng một stage.
+The `runtime` image receives only `/out/app.txt` from the `builder` stage (plus base image and runtime metadata), without inheriting all temporary files or build tools from the builder stage. This shrinks final image size and component surface compared to trying to delete items after installing everything into one stage.
 
-**Lưu ý quan trọng:** multi-stage build không cấp phép đưa secret vào một stage rồi mặc nhiên cho rằng đã an toàn. Stage build và cache trung gian vẫn có thể tồn tại ở builder hoặc trong cache được xuất ra ngoài. Phải dùng secret mount và tránh ghi secret vào artifact ở mọi stage.
+**Important note:** multi-stage builds do not make it safe to drop secrets into an earlier stage and assume everything is fine. Build stages and intermediate caches can still exist on the builder or inside exported caches. Always use secret mounts and avoid writing secrets into artifacts in every stage.
 
-Trong dự án thực tế, kết hợp:
+In real projects, combine:
 
-- Stage `build` cài compiler, dependency build và tạo artifact.
-- Stage `runtime` bắt đầu từ image nền phù hợp, copy binary hoặc thư mục output cần thiết.
-- Đặt `USER` không phải root, hạn chế file/mount cần ghi và cấu hình runtime qua biến môi trường hoặc secret manager.
-- Build/test và phát hành theo image digest để staging/production chạy đúng artifact đã kiểm thử.
+- A `build` stage installing compilers, build dependencies, and producing artifacts.
+- A `runtime` stage starting from an appropriate base image, copying needed binaries or output directories.
+- Setting a non-root `USER`, limiting writable files/mounts, and providing runtime configuration via environment variables or a secret manager.
+- Building/testing and releasing by image digest so staging/production run the exact tested artifact.
 
-Nếu dùng BuildKit để xuất cache lên registry, cần đánh giá quyền truy cập và phạm vi cache. Không xuất cache có thể chứa dữ liệu nhạy cảm sang nơi không được phép.
+If using BuildKit to export cache to a registry, evaluate access controls and cache scope. Never export cache potentially containing sensitive data to unauthorized locations.
 
-## 9. Xóa file trong container đang chạy có khác không?
+## 9. Is Deleting a File in a Running Container Different?
 
-Có một điểm tương đồng dễ gây nhầm lẫn. Khi vào một container đang chạy rồi gọi `rm` đối với tệp có sẵn trong image, Docker thường tạo dấu xóa trong **writable layer** của container. Container đó không còn thấy tệp, nhưng:
+There is an easily confused parallel. When entering a running container and calling `rm` on a file that came from the image, Docker normally creates a deletion marker in the container's **writable layer**. That container no longer sees the file, yet:
 
-- Image gốc vẫn không đổi, vì các image layer là bất biến.
-- Container **khác** được tạo từ cùng image vẫn có thể thấy tệp nếu image chưa có layer xóa tương ứng.
-- Xóa container không làm thay đổi các layer image, chỉ ảnh hưởng writable layer riêng và những tài nguyên được dọn theo lệnh.
-- Volume/bind mount có quy tắc lưu trữ riêng; xóa file trên mount có thể **xóa dữ liệu thật trên volume hoặc host**, cần cực kỳ thận trọng.
+- The original image remains unchanged, because image layers are immutable.
+- **Another** container created from the same image still sees the file unless the image itself has a corresponding deletion layer.
+- Removing the container does not alter image layers; it affects only the private writable layer and resources specified by cleanup flags.
+- Volumes/bind mounts follow separate storage rules; deleting a file on a mount can **delete real data on the volume or host**, so exercise extreme caution.
 
-Ví dụ chỉ đọc để so sánh:
+Read-only comparison example:
 
 ~~~bash
 docker run --rm alpine:3.21 sh -c 'ls -l /etc/alpine-release'
@@ -416,52 +416,52 @@ docker run --rm alpine:3.21 sh -c 'rm /etc/alpine-release; test ! -e /etc/alpine
 docker run --rm alpine:3.21 sh -c 'ls -l /etc/alpine-release'
 ~~~
 
-Lệnh thứ hai chỉ xóa tệp trong **một container tạm** và kết thúc với `--rm`. Container thứ ba tạo mới từ image Alpine và vẫn thấy tệp vì layer nền của image không đổi. Đây là minh họa filesystem container, **không** nên áp dụng `rm` tùy tiện lên thư mục có mount volume hoặc dữ liệu ứng dụng.
+The second command deletes the file inside **a temporary container** that exits with `--rm`. The third creates a fresh container from the Alpine image and still sees the file because the base image layer is unchanged. This illustrates container filesystems and **must not** be applied recklessly with `rm` to directories backed by volumes or application data.
 
-## 10. Quy trình tối ưu image để tránh layer thừa
+## 10. Image Optimization Workflow to Avoid Redundant Layers
 
-Trước khi phát hành image, có thể kiểm tra theo chuỗi sau:
+Before releasing an image, follow this verification sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn và Dockerfile"] --> B["Chặn file thừa bằng .dockerignore"]
-    B --> C["Thiết kế stage build/runtime"]
-    C --> D["Build bằng BuildKit; secret mount khi cần"]
-    D --> E["Kiểm thử chức năng trong container"]
-    E --> F["Kiểm tra history, size, thành phần"]
-    F --> G{"Có layer thừa hoặc secret?"}
-    G -->|Có| H["Sửa Dockerfile / cache / đầu vào"]
+    A["Source code and Dockerfile"] --> B["Block redundant files with .dockerignore"]
+    B --> C["Design build/runtime stages"]
+    C --> D["Build with BuildKit; secret mount if needed"]
+    D --> E["Test functionality in container"]
+    E --> F["Check history, size, components"]
+    F --> G{"Redundant layers or secrets?"}
+    G -->|Yes| H["Fix Dockerfile / cache / inputs"]
     H --> D
-    G -->|Không| I["Quét image và phát hành digest"]
+    G -->|No| I["Scan image and release digest"]
 ~~~
 
-Một số nguyên tắc áp dụng:
+Guiding principles:
 
-1. **Chọn base image phù hợp:** giảm dependency không cần, nhưng không hy sinh cập nhật bảo mật và khả năng debug khi cần.
-2. **Giữ layer có ích:** tổ chức `COPY` và `RUN` để tối ưu cache, không tạo rồi xóa file lớn ở các layer khác nhau.
-3. **Làm sạch đúng thời điểm:** đối với dữ liệu tạm không nhạy cảm, tạo và xóa trong cùng một `RUN` khi cần; với secret, dùng secret mount và không đưa vào image.
-4. **Tách giai đoạn:** dùng multi-stage để chỉ chuyển artifact runtime, tránh mang compiler/cache/đồ nghề build vào image chạy.
-5. **Xác minh thực tế:** so sánh `docker history`, `docker image inspect`, `docker system df` và tiến trình chạy; không chỉ dựa vào `ls` trong container.
-6. **Bảo mật chuỗi cung ứng:** kiểm soát base image/digest, dependency, SBOM, quét lỗ hổng, quyền registry và chính sách lưu build cache.
+1. **Choose an appropriate base image:** minimize unnecessary dependencies without sacrificing security updates and necessary debuggability.
+2. **Keep useful layers:** organize `COPY` and `RUN` for cache efficiency; do not create and delete large files across separate layers.
+3. **Clean up at the right time:** for non-sensitive temporary data, create and remove within the same `RUN` when needed; for secrets, use secret mounts and keep them out of the image.
+4. **Separate stages:** use multi-stage builds to transfer only runtime artifacts, avoiding compilers/caches/build tooling in the runtime image.
+5. **Verify in practice:** compare `docker history`, `docker image inspect`, `docker system df`, and running processes; never rely solely on `ls` inside a container.
+6. **Secure the supply chain:** govern base images/digests, dependencies, SBOMs, vulnerability scans, registry permissions, and build cache retention policies.
 
-Khi tối ưu layer, cũng cần cân bằng **cache** và **kích thước**. Gộp toàn bộ Dockerfile thành một `RUN` dài có thể làm cache kém hiệu quả và khiến Dockerfile khó bảo trì; nên gộp **những thao tác tạo và dọn cùng một tệp tạm**, đồng thời giữ các bước phụ thuộc ổn định để tận dụng cache.
+When optimizing layers, also balance **cache** and **size**. Collapsing an entire Dockerfile into one huge `RUN` harms caching and hurts maintainability; combine **operations that create and clean up the same temporary file**, while keeping stable dependency steps separate to leverage cache.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra và xử lý |
+| Symptom | Common Cause | Check and Remediation |
 | --- | --- | --- |
-| Đã `RUN rm` nhưng image vẫn lớn | File được tạo ở layer trước; layer sau chỉ whiteout | `docker history IMAGE`, kiểm tra Dockerfile; tạo/dọn trong cùng bước hoặc multi-stage |
-| Image nhỏ khi chạy nhưng archive `docker save` lớn | Filesystem hợp nhất che file; archive vẫn có layer cũ | So sánh `docker image save` và `docker export` theo đúng mục đích |
-| Thay file nhiều lần làm image tăng | Phiên bản cũ còn ở những layer đã lưu | Chỉ copy artifact cuối, sắp xếp lại bước build |
-| Tệp `rm` không còn thấy nhưng secret vẫn lộ | Secret từng được COPY/RUN vào layer hoặc metadata trước | Thu hồi secret, build sạch, kiểm tra registry/cache |
-| Build lặp lại không tải package nhanh hơn | Cache bị invalidated hoặc chưa thiết kế mount cache | Xem thứ tự COPY, lockfile, BuildKit cache |
-| Dùng `.dockerignore` nhưng file vẫn xuất hiện trong image | File đi qua nguồn khác, build context khác hoặc lệnh tạo file trong build | Kiểm tra context, `COPY --from`, URL/download và từng bước RUN |
-| Image build thành công nhưng runtime thiếu file | Multi-stage chỉ COPY một phần artifact cần thiết | Xem đường dẫn output của stage builder và `COPY --from` |
-| Image xóa file nhưng container khác vẫn thấy | Mỗi container có writable layer riêng hoặc image/tag khác | Kiểm tra `docker inspect` và image ID thực được dùng |
-| Chạy `docker system prune` mà registry vẫn giữ layer | Lệnh cleanup chỉ tác động dữ liệu cục bộ được phép dọn | Quản lý registry retention/GC và thu hồi secret nếu có |
-| Dung lượng đĩa không bằng tổng kích thước image | Layer có thể được chia sẻ; build cache và volume có vòng đời riêng | `docker system df -v` và công cụ giám sát lưu trữ |
+| Used `RUN rm` yet image stays large | File created in earlier layer; later layer only adds whiteout | `docker history IMAGE`, inspect Dockerfile; create/clean in same step or use multi-stage |
+| Image looks small at runtime yet `docker save` archive is large | Merged filesystem hides file; archive still holds old layers | Compare `docker image save` and `docker export` per intended purpose |
+| Replacing a file multiple times grows image | Old versions remain in stored layers | Copy only final artifact; reorder build steps |
+| Deleted file with `rm` is hidden yet secret still leaked | Secret was `COPY`/`RUN`-ed into an earlier layer or metadata | Revoke secret, build clean, check registry/cache |
+| Repeated builds do not install packages faster | Cache invalidated or cache mount not designed | Check `COPY` ordering, lockfiles, BuildKit cache |
+| `.dockerignore` used yet file appears in image | File enters from another source, different build context, or build command | Check context, `COPY --from`, URL/downloads, and every `RUN` step |
+| Image builds cleanly yet runtime misses files | Multi-stage only `COPY`-ed part of needed artifacts | Check builder stage output paths and `COPY --from` |
+| Image deletes file yet another container sees it | Each container has its own writable layer or uses a different image/tag | Check `docker inspect` and actual image ID used |
+| Ran `docker system prune` yet registry keeps layer | Cleanup only affects permitted local data | Manage registry retention/GC and revoke secrets if any |
+| Disk usage does not equal sum of image sizes | Layers can be shared; build cache and volumes have separate lifecycles | `docker system df -v` and storage monitoring tools |
 
-Một lộ trình kiểm tra ngắn:
+A short inspection sequence:
 
 ~~~bash
 docker image ls
@@ -472,21 +472,21 @@ docker image inspect --format '{{.Id}} {{.Size}}' layer-demo:good
 docker system df -v
 ~~~
 
-Nếu các image thử nghiệm đã bị xóa hoặc chưa được build thì các lệnh `history`/`inspect` sẽ báo không tìm thấy; hãy thay tên đúng với image cần phân tích. Không dùng kết quả của một máy làm đại diện cho toàn bộ registry hay mọi kiến trúc build.
+If experimental images were already deleted or not yet built, `history`/`inspect` will report not found; substitute the exact image name under analysis. Never treat one machine's results as representative of the entire registry or all build architectures.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Hands-On Labs and Completion Criteria
 
-### Bài A: Chứng minh file bị ẩn nhưng layer vẫn còn
+### Lab A: Prove the File Is Hidden While the Layer Remains
 
-1. Tạo `Dockerfile.bad` và `Dockerfile.good` như phần 3 bằng dữ liệu `/dev/urandom`, tuyệt đối không sử dụng password hoặc secret thật.
-2. Build `layer-demo:bad` và `layer-demo:good`.
-3. Chạy cả hai container, xác nhận `/tmp/payload.bin` đều **không xuất hiện** trong merged filesystem.
-4. So sánh `docker history` và `docker image inspect --format '{{.Size}}'`. Giải thích vì sao hai image có cùng góc nhìn filesystem nhưng kích thước khác nhau.
-5. Xuất `docker image save` cho hai image thử nghiệm và so sánh kích thước archive để kiểm chứng rằng layer cũ vẫn được phân phối.
+1. Create `Dockerfile.bad` and `Dockerfile.good` as in Section 3 using `/dev/urandom` data; strictly never use real passwords or secrets.
+2. Build `layer-demo:bad` and `layer-demo:good`.
+3. Run both containers and confirm `/tmp/payload.bin` **does not appear** in either merged filesystem.
+4. Compare `docker history` and `docker image inspect --format '{{.Size}}'`. Explain why both images share the same filesystem view yet differ in size.
+5. Run `docker image save` for both test images and compare archive sizes to verify the earlier layer is still distributed.
 
-### Bài B: Chọn cách sửa Dockerfile
+### Lab B: Choose How to Fix a Dockerfile
 
-Xem Dockerfile giả định:
+Examine this hypothetical Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -496,35 +496,35 @@ RUN rm -rf test/ docs/ .env
 CMD ["sh"]
 ~~~
 
-Phân tích: `COPY . .` đã có thể đưa `test/`, `docs/` và `.env` vào một layer trước khi xóa. Hãy nêu cách sửa:
+Analysis: `COPY . .` may already have placed `test/`, `docs/`, and `.env` into a layer before deletion. Propose fixes:
 
-- Đưa các đường dẫn không cần thiết vào `.dockerignore` theo đúng yêu cầu dự án, đặc biệt là `.env`.
-- Thay `COPY . .` bằng `COPY` chọn lọc các thành phần runtime.
-- Nếu cần bước build phức tạp, tách stage builder/runtime và chỉ copy artifact cuối.
-- Đối với secret thực sự cần tại lúc build, cấp bằng BuildKit secret mount; không ghi secret vào Dockerfile hoặc layer.
+- Add unnecessary paths to `.dockerignore` per project requirements, especially `.env`.
+- Replace `COPY . .` with selective `COPY` of runtime components.
+- If complex build steps are needed, separate builder/runtime stages and copy only the final artifact.
+- For secrets truly needed at build time, supply them via BuildKit secret mounts; never write secrets into the Dockerfile or layers.
 
-### Bài C: Phân biệt image, container và volume
+### Lab C: Distinguish Image, Container, and Volume
 
-1. Chạy ba lệnh ở phần 9 để xác nhận xóa file ở một container không sửa image.
-2. Giải thích vì sao xóa file **trên volume** có hậu quả khác với xóa file từ lớp image chỉ đọc.
-3. Dựa vào một Dockerfile của dự án mẫu, chỉ ra những bước nào có nguy cơ tạo layer dư và những bước nào chỉ thay metadata.
-4. Nêu ba bằng chứng cần thu thập trước khi kết luận image đã tối ưu: layer history, kích thước thực tế và kiểm tra nội dung/artifact runtime.
+1. Run the three commands in Section 9 to confirm deleting a file in one container does not modify the image.
+2. Explain why deleting a file **on a volume** has different consequences than deleting a file from read-only image layers.
+3. Based on a sample project Dockerfile, point out which steps risk creating redundant layers and which only modify metadata.
+4. List three pieces of evidence to collect before concluding an image is optimized: layer history, actual size, and runtime content/artifact verification.
 
-### Dọn dữ liệu thực hành
+### Cleaning Up Lab Data
 
-Chỉ khi chắc chắn đây là image/archive được tạo cho bài học, bạn có thể xóa tag cục bộ:
+Only after verifying these are images/archives created for the lesson, remove the local tags:
 
 ~~~bash
 docker image rm layer-demo:bad layer-demo:good
 ~~~
 
-Các archive `.tar` do `docker image save` tạo nằm trên host; xóa chúng bằng công cụ quản lý file tương ứng sau khi không còn cần. Việc xóa tag không bảo đảm tự giải phóng ngay mọi layer nếu vẫn còn reference khác. Không dọn image, volume hoặc cache của dự án khác.
+`.tar` archives produced by `docker image save` reside on the host; delete them with your file management tool when no longer needed. Deleting tags does not guarantee every layer is freed immediately if other references remain. Never clean images, volumes, or caches belonging to other projects.
 
-**Tiêu chí đạt:** bạn giải thích được cơ chế layer bất biến và whiteout, chứng minh rằng xóa file ở một layer mới không thu hồi dữ liệu đã lưu ở layer cũ, so sánh được hai Dockerfile có cùng filesystem cuối nhưng kích thước khác nhau, và biết chọn phương pháp build an toàn. Đây là kiến thức thiết yếu để tối ưu BuildKit, thiết kế multi-stage image, bảo vệ secret và phát hành image có thể kiểm tra nguồn gốc.
+**Completion criteria:** you can explain immutable layers and whiteouts, prove that deleting a file in a new layer does not reclaim data stored in an earlier layer, compare two Dockerfiles with identical final filesystems but different sizes, and select safe build methods. This is essential knowledge for optimizing BuildKit, designing multi-stage images, protecting secrets, and publishing verifiable images.
 
-### Tài liệu tham khảo
+### References
 
-- [Docker: Image layers và khái niệm image](https://docs.docker.com/get-started/docker-concepts/building-images/understanding-image-layers/)
+- [Docker: Image layers and image concepts](https://docs.docker.com/get-started/docker-concepts/building-images/understanding-image-layers/)
 - [Docker: Optimize cache usage](https://docs.docker.com/build/cache/optimize/)
 - [Docker: Multi-stage builds](https://docs.docker.com/build/building/multi-stage/)
 - [Docker: Build secrets](https://docs.docker.com/build/building/secrets/)

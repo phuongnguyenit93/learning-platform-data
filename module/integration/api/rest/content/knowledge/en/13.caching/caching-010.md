@@ -1,17 +1,17 @@
-# Must-revalidate và các chính sách phục vụ dữ liệu cũ trong REST API
+# Must-Revalidate and Stale-Data Serving Policies in REST APIs
 
-## 1. Bối cảnh: nhanh hơn nhờ cache, nhưng dữ liệu cũ có thể nguy hiểm
+## 1. Context: Faster via Caching, Yet Stale Data Can Be Dangerous
 
-Một REST API trả về danh mục sản phẩm, giá bán, trạng thái tồn kho hay hồ sơ cá nhân thường phải cân bằng **độ trễ**, **khả năng chịu tải** và **tính mới của dữ liệu**. Cache trong trình duyệt, reverse proxy, CDN hoặc gateway giúp tránh gọi về origin mỗi lần, nhưng một bản sao lưu lâu quá có thể không còn đúng.
+A REST API serving product catalogs, selling prices, stock availability, or personal profiles must balance **latency**, **throughput**, and **data freshness**. Caching in browsers, reverse proxies, CDNs, or gateways avoids hitting the origin on every request, yet a copy kept too long can become inaccurate.
 
-Giả sử client đọc:
+Suppose a client reads:
 
 ```http
 GET /api/catalog/products/p-17 HTTP/1.1
 Host: api.example.test
 ```
 
-và origin trả:
+and the origin returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -22,49 +22,49 @@ ETag: "product-p17-v42"
 {"id":"p-17","name":"Bình giữ nhiệt","displayPrice":250000}
 ```
 
-Trong 60 giây theo **tuổi bản sao** mà cache tính toán, một cache đáp ứng điều kiện có thể dùng lại response mà không gọi origin. Khi bản sao trở nên **stale** (không còn fresh), cache phải quyết định:
+For 60 seconds per the **copy age** computed by the cache, a qualifying cache can reuse the response without calling the origin. Once the copy turns **stale** (no longer fresh), the cache must decide:
 
-- **Xác thực lại** với origin trước khi dùng tiếp?
-- **Trả dữ liệu cũ ngay**, đồng thời làm mới bất đồng bộ?
-- **Trả dữ liệu cũ khi origin bị lỗi**, nhưng chỉ trong một khoảng giới hạn?
-- Hay **không được phục vụ dữ liệu cũ**, kể cả lúc origin không thể truy cập?
+- **Revalidate** with the origin before using it again?
+- **Serve the stale data immediately** while refreshing asynchronously in the background?
+- **Serve stale data when the origin errors**, within a bounded window?
+- Or **never serve stale data**, even when the origin is unreachable?
 
-Quyết định được định hướng bởi HTTP caching directives như `must-revalidate`, `proxy-revalidate`, `stale-while-revalidate`, `stale-if-error`, `max-age`, `s-maxage`, `no-cache`, `no-store` và chính sách bảo mật của ứng dụng.
+This decision is guided by HTTP caching directives such as `must-revalidate`, `proxy-revalidate`, `stale-while-revalidate`, `stale-if-error`, `max-age`, `s-maxage`, `no-cache`, `no-store`, and the application's security policies.
 
-Bài này thuộc chương **Bộ nhớ đệm** của module **INTEGRATION_API_REST**: học thiết kế REST API dựa trên resource, URI, HTTP methods, status codes và hợp đồng dữ liệu; đồng thời kết hợp cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử Java/Spring.
+This lesson belongs to the **Caching** chapter of the **INTEGRATION_API_REST** module: designing REST APIs built on resources, URIs, HTTP methods, status codes, and data contracts while integrating caching, idempotency, OpenAPI, authentication, authorization, error handling, and Java/Spring testing.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **fresh**, **stale**, **validation** và **revalidation** trong HTTP cache.
-2. Giải thích chính xác khi nào `must-revalidate` cấm tái sử dụng response stale.
-3. So sánh chính sách **phải xác thực lại** với **phục vụ stale trong khi làm mới** và **phục vụ stale khi origin lỗi**.
-4. Thiết kế header cache phù hợp dữ liệu công khai, dữ liệu riêng tư và dữ liệu nghiệp vụ cần tính mới.
-5. Kết hợp `ETag`/`If-None-Match`/`304 Not Modified`, CDN/gateway và Java/Spring.
-6. Kiểm thử trạng thái fresh/stale, mất kết nối, thay đổi tài nguyên và các ràng buộc bảo mật.
+1. Distinguish **fresh**, **stale**, **validation**, and **revalidation** in HTTP caches.
+2. Explain precisely when `must-revalidate` forbids reusing a stale response.
+3. Compare **must revalidate** against **serve stale while refreshing** and **serve stale on origin error**.
+4. Design cache headers suited to public data, private data, and business data requiring freshness.
+5. Integrate `ETag`/`If-None-Match`/`304 Not Modified`, CDNs/gateways, and Java/Spring.
+6. Test fresh/stale states, origin outages, resource updates, and security constraints.
 
-## 2. Mô hình HTTP cache: freshness khác với revalidation
+## 2. HTTP Cache Model: Freshness Differs from Revalidation
 
-### 2.1. Những thuật ngữ cần dùng đúng
+### 2.1. Terms to Use Accurately
 
-| Thuật ngữ | Diễn giải | Ví dụ |
-| --- | --- | --- |
-| **Origin server** | Server có thẩm quyền sinh representation cho resource | Order API hoặc Catalog API |
-| **Cache** | Thành phần lưu response để dùng lại | Browser, CDN, gateway, reverse proxy |
-| **Fresh response** | Bản sao còn trong khoảng freshness lifetime phù hợp | `max-age=60`, tuổi cache hiện là 25 giây |
-| **Stale response** | Bản sao không còn fresh | `max-age=60`, tuổi cache hiện là 75 giây |
-| **Validator** | Thông tin để kiểm tra representation có đổi hay chưa | `ETag`, `Last-Modified` |
-| **Revalidation** | Cache hỏi origin bằng conditional request để xác nhận hoặc nhận nội dung mới | `If-None-Match` dẫn tới `304` hoặc `200` |
-| **Shared cache** | Cache có khả năng phục vụ nhiều người dùng | CDN, reverse proxy dùng chung |
-| **Private cache** | Cache dành cho một user agent/người dùng cụ thể | Cache trình duyệt trong mô hình thông thường |
-| **Stale serving** | Dùng response đã quá thời gian fresh mà chưa xác thực lại thành công tại thời điểm phục vụ | CDN trả bản cũ trong khi đang làm mới |
+| Term | Interpretation | Example |
+|---|---|---|
+| **Origin server** | Authoritative server generating representations for a resource | Order API or Catalog API |
+| **Cache** | Component storing responses for reuse | Browser, CDN, gateway, reverse proxy |
+| **Fresh response** | Stored copy still within its applicable freshness lifetime | `max-age=60`, current cache age is 25s |
+| **Stale response** | Stored copy no longer fresh | `max-age=60`, current cache age is 75s |
+| **Validator** | Information for checking whether a representation changed | `ETag`, `Last-Modified` |
+| **Revalidation** | Cache querying origin via conditional request to confirm or fetch new content | `If-None-Match` leading to `304` or `200` |
+| **Shared cache** | Cache capable of serving multiple users | CDN, shared reverse proxy |
+| **Private cache** | Cache dedicated to a specific user agent/user | Typical browser cache |
+| **Stale serving** | Using a response past freshness lifetime without prior successful validation at serving time | CDN serving an old copy while refreshing |
 
-**Freshness** trả lời “có thể dùng bản sao mà không liên hệ origin không?”. **Revalidation** trả lời “nếu cần hỏi origin, bản đang lưu còn đúng không?”. Một response có thể được lưu nhưng không được dùng lại ngay nếu policy yêu cầu validate.
+**Freshness** answers "can the copy be used without contacting origin?". **Revalidation** answers "when asking origin, is the stored copy still valid?". A response may be storable yet barred from immediate reuse if policy demands validation.
 
-### 2.2. Tính tuổi bản sao
+### 2.2. Calculating Copy Age
 
-Theo HTTP caching, cache dựa vào các thông tin như `Date`, `Age`, thời điểm nhận và thời gian lưu để xác định **current age**. Công thức chuẩn có xét cả network delay và thời gian từ khi response được tạo. Trong ví dụ học tập đơn giản, có thể lấy `Age` như xấp xỉ tuổi:
+Under HTTP caching, caches rely on fields like `Date`, `Age`, receipt time, and storage duration to determine **current age**. The standard formula accounts for network delay and time since response generation. For simple study examples, `Age` approximates current age:
 
 ```http
 HTTP/1.1 200 OK
@@ -72,24 +72,24 @@ Cache-Control: public, max-age=60
 Age: 25
 ```
 
-Với giả định không có ràng buộc khác, bản sao này còn **fresh** trong khoảng 35 giây. Khi tuổi chạm hoặc vượt 60 giây, nó trở thành **stale**.
+Assuming no other constraints, this copy remains **fresh** for about 35 seconds. Once age reaches or exceeds 60 seconds, it becomes **stale**.
 
 ```text
-freshness_lifetime = 60 giây
-current_age = 25 giây   -> còn fresh
-current_age = 60 giây   -> stale
-current_age = 75 giây   -> stale 15 giây
+freshness_lifetime = 60 seconds
+current_age = 25 seconds   -> still fresh
+current_age = 60 seconds   -> stale
+current_age = 75 seconds   -> stale by 15 seconds
 ```
 
-Lưu ý: `Age` có thể do cache trung gian tạo/cập nhật; nó không đơn giản là số giây từ lúc client gửi GET. Phân tích chính xác phải áp dụng quy tắc tuổi hiện tại của HTTP, không chỉ so giờ hệ thống với `Date`.
+Note: `Age` may be created/updated by intermediate caches; it is not simply the seconds elapsed since the client sent GET. Exact analysis applies HTTP's current-age calculation rather than comparing system clocks to `Date` alone.
 
-### 2.3. Request, response và cache policy là những lớp khác nhau
+### 2.3. Request, Response, and Cache Policy Are Separate Layers
 
-Một response có `Cache-Control: max-age=60` đặt freshness lifetime. Client có thể gửi các request directives như `Cache-Control: no-cache` để yêu cầu validation, hoặc `max-age=0` để giới hạn tuổi response. Nhưng **request không thể tùy tiện nới lỏng hạn chế bắt buộc của response**.
+A response with `Cache-Control: max-age=60` sets freshness lifetime. Clients can send request directives like `Cache-Control: no-cache` to request validation, or `max-age=0` to cap accepted age. Yet **requests cannot arbitrarily relax mandatory response restrictions**.
 
-Ví dụ response được đánh dấu `must-revalidate` không được dùng stale chỉ vì client yêu cầu `max-stale`. Tương tự, cấu hình CDN hoặc application cache phải được đánh giá cùng semantics của header HTTP, không mặc định mọi cache đều cùng chính sách.
+For example, a response marked `must-revalidate` must not serve stale merely because a client requested `max-stale`. Likewise, CDN or application cache configs must be assessed alongside HTTP header semantics—never assume every cache shares the same policy.
 
-### 2.4. Đường đi cache trong REST API
+### 2.4. Cache Path in a REST API
 
 ```mermaid
 flowchart LR
@@ -99,15 +99,15 @@ flowchart LR
     O --> DB[(Database)]
 ```
 
-Một request có thể đi qua **nhiều lớp cache**. Mỗi lớp có tuổi lưu, key, validator, quyền lưu và cách xử lý lỗi riêng. Một CDN có thể trả bản mới đối với chính nó nhưng browser lại đang giữ bản khác; hoặc gateway tái xác thực với origin trong khi browser không hề gửi request.
+A request can pass through **multiple cache layers**. Each layer has its own stored age, key, validator, storage permission, and error handling. A CDN might serve a copy fresh to itself while a browser holds a different copy; or the gateway revalidates with origin while the browser never sends a request.
 
-Do đó, kết luận về stale phải nêu rõ **cache nào** đang xét, **resource nào** và **policy nào** áp dụng.
+Therefore, conclusions about staleness must state clearly **which cache**, **which resource**, and **which policy** apply.
 
-## 3. `must-revalidate`: bắt buộc xác thực trước khi dùng bản stale
+## 3. `must-revalidate`: Mandatory Validation Before Using Stale Copies
 
-### 3.1. Ý nghĩa chính xác
+### 3.1. Exact Meaning
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -118,22 +118,22 @@ ETag: "catalog-v42"
 {"items":[{"id":"p-17","name":"Bình giữ nhiệt"}]}
 ```
 
-`must-revalidate` là **response directive**. Sau khi response trở thành stale, cache **không được sử dụng lại bản sao** cho request tiếp theo cho đến khi đã **xác thực thành công** với origin theo ngữ nghĩa HTTP. Đây là điểm cốt lõi theo HTTP caching (RFC 9111).
+`must-revalidate` is a **response directive**. Once the response becomes stale, caches **must not reuse the copy** for subsequent requests until it has been **successfully validated** with the origin per HTTP semantics. This is the core requirement in HTTP caching (RFC 9111).
 
-Nó **không** có nghĩa “bỏ qua cache” hoặc “luôn gửi request về origin”. Khi response vẫn fresh và không có quy tắc khác yêu cầu validation, cache có thể dùng lại như bình thường.
+It **does not** mean "skip caching" or "always hit the origin". While the response remains fresh and no other rule requires validation, caches can reuse it normally.
 
-| Thời điểm giả định | Tình trạng | Hành vi với `max-age=60, must-revalidate` |
-| --- | --- | --- |
-| T + 20 giây | Fresh | Có thể trả bản sao từ cache |
-| T + 59 giây | Fresh | Có thể trả bản sao từ cache |
-| T + 60 giây | Stale | Phải validate thành công trước khi tái sử dụng |
-| T + 80 giây, origin trả `304` | Stale trước khi kiểm tra | Cập nhật metadata cache, sau đó dùng lại body đã lưu |
-| T + 80 giây, origin trả `200` mới | Stale trước khi kiểm tra | Dùng representation mới phù hợp và cập nhật cache |
-| T + 80 giây, origin không thể xác thực | Stale và không validate được | **Không được phát bản stale** chỉ để duy trì HTTP 200 |
+| Hypothetical Time | State | Behavior with `max-age=60, must-revalidate` |
+|---|---|---|
+| T + 20 seconds | Fresh | May return copy from cache |
+| T + 59 seconds | Fresh | May return copy from cache |
+| T + 60 seconds | Stale | Must validate successfully before reuse |
+| T + 80 seconds, origin returns `304` | Stale before check | Update cache metadata, then reuse stored body |
+| T + 80 seconds, origin returns `200` new | Stale before check | Use new representation and update cache |
+| T + 80 seconds, origin unreachable | Stale and cannot validate | **Must not serve stale copy** just to return HTTP 200 |
 
-Khi một cache không thể dùng bản stale theo chỉ thị này và không thể liên hệ origin, nó cần phản hồi lỗi thay vì giả vờ dữ liệu vẫn mới; một shared cache có thể trả `504 Gateway Timeout` cho tình huống không truy cập được origin.
+When a cache cannot use a stale copy under this directive and cannot reach the origin, it must return an error instead of pretending data is still valid; a shared cache may return `504 Gateway Timeout` when the origin is unreachable.
 
-### 3.2. Luồng yêu cầu có ETag
+### 3.2. Request Flow with ETag
 
 ```mermaid
 sequenceDiagram
@@ -142,109 +142,109 @@ sequenceDiagram
     participant K as HTTP Cache
     participant O as Origin
     C->>K: GET /api/catalog/products/p-17
-    K->>O: GET lần đầu
+    K->>O: Initial GET
     O-->>K: 200, max-age=60, must-revalidate, ETag v42
     K-->>C: 200, body v42
-    Note over K: Trong 60 giây: fresh
-    C->>K: GET trước khi hết hạn
-    K-->>C: 200, body v42 từ cache
-    Note over K: Sau max-age: stale
-    C->>K: GET sau khi hết hạn
+    Note over K: Within 60 seconds: fresh
+    C->>K: GET before expiration
+    K-->>C: 200, body v42 from cache
+    Note over K: After max-age: stale
+    C->>K: GET after expiration
     K->>O: GET + If-None-Match v42
     O-->>K: 304 Not Modified
-    K-->>C: 200, body v42 đã được xác thực
+    K-->>C: 200, validated body v42
 ```
 
-Trong sơ đồ, cache nhận `304` từ origin nhưng **client bình thường có thể nhận `200`** với body lưu sẵn vì cache đã tái xác thực representation. Nếu chính client gửi conditional request, response nhìn thấy có thể là `304`; không đánh đồng hai trường hợp.
+In this diagram, the cache gets `304` from the origin while **normal clients may receive `200`** with the stored body because the cache revalidated the representation. If the client itself sent a conditional request, it may see `304`; do not conflate the two cases.
 
-### 3.3. Khi origin bị lỗi: không phục vụ bản cũ
+### 3.3. When Origin Fails: Do Not Serve Stale Copies
 
 ```mermaid
 flowchart TD
-    R[GET tới HTTP cache] --> F{Response còn fresh?}
-    F -->|Có| H[Trả cached response nếu các điều kiện khác cho phép]
-    F -->|Không| V[Gửi yêu cầu xác thực hoặc lấy representation mới]
-    V --> S{Origin cho kết quả hợp lệ?}
-    S -->|304| M[Cập nhật cache metadata, trả body đã lưu]
-    S -->|200 mới| N[Trả representation mới]
-    S -->|Lỗi hoặc không thể liên lạc| E[Không phục vụ stale; trả lỗi phù hợp]
+    R[GET to HTTP cache] --> F{Response still fresh?}
+    F -->|Yes| H[Return cached response if other conditions allow]
+    F -->|No| V[Send validation or fetch new representation]
+    V --> S{Origin yields valid result?}
+    S -->|304| M[Update cache metadata, return stored body]
+    S -->|New 200| N[Return new representation]
+    S -->|Error or unreachable| E[Do not serve stale; return appropriate error]
 ```
 
-`must-revalidate` đặc biệt có ý nghĩa cho dữ liệu mà **đúng thời gian còn quan trọng hơn việc luôn có câu trả lời**. Tuy nhiên, một API yêu cầu tính mới tuyệt đối hoặc bảo mật nghiêm ngặt có thể cần `no-store`, `no-cache` hay không cho cache tùy dữ liệu; `must-revalidate` không thể thay cho kiểm soát nghiệp vụ.
+`must-revalidate` is particularly meaningful for data where **timely accuracy outweighs always getting a response**. Still, APIs needing strict freshness or high security may require `no-store`, `no-cache`, or disabling caching depending on the data; `must-revalidate` cannot replace business controls.
 
-### 3.4. `must-revalidate` không tự bảo vệ dữ liệu riêng tư
+### 3.4. `must-revalidate` Does Not Automatically Protect Private Data
 
-Một nhầm lẫn quan trọng: `must-revalidate` không có nghĩa “chỉ browser của người này được lưu”. Trong HTTP caching, một số chỉ thị—bao gồm `must-revalidate`—còn có thể ảnh hưởng điều kiện cho phép **shared cache** sử dụng response của request có `Authorization` theo quy tắc chuẩn, nếu các điều kiện còn lại đáp ứng.
+An important misconception: `must-revalidate` does not mean "only this user's browser may store it". In HTTP caching, certain directives—including `must-revalidate`—can also affect conditions permitting **shared caches** to reuse responses to requests with `Authorization` under standard rules, when other conditions are satisfied.
 
-Do đó **không dùng riêng `must-revalidate` như một cơ chế bảo mật** cho thông tin người dùng. Với đơn hàng cá nhân, số dư, mã xác thực hay phản hồi có dữ liệu nhạy cảm, cần phân loại để chọn `private` hoặc `no-store` và thực thi authorization ở origin.
+Hence, **never rely on `must-revalidate` alone as a security control** for user info. For personal orders, balances, auth tokens, or sensitive payloads, classify them to pick `private` or `no-store` and enforce authorization at the origin.
 
-## 4. Phân biệt với những chỉ thị thường bị nhầm
+## 4. Distinguishing from Commonly Confused Directives
 
-| Directive trên response | Ý nghĩa chính | Khi response stale |
-| --- | --- | --- |
-| `max-age=60` | Freshness lifetime theo giây | Cần xem quy tắc cache và khả năng phục vụ stale; không tự bảo đảm buộc revalidation trong mọi tình huống |
-| `must-revalidate` | Không tái sử dụng stale nếu chưa validate thành công | **Bắt buộc validate**; lỗi origin không cho phép tự phát stale |
-| `proxy-revalidate` | Tương tự `must-revalidate` nhưng dành cho **shared cache** | Shared cache phải validate; private cache không bị ràng buộc bởi directive này |
-| `s-maxage=30` | Freshness lifetime riêng cho **shared cache**, ưu tiên so với `max-age` tại shared cache | Shared cache phải tuân theo điều kiện revalidation tương ứng; cũng hàm ý ràng buộc kiểu `proxy-revalidate` |
-| `no-cache` | Có thể lưu response, nhưng **phải validate trước mỗi lần sử dụng lại** | Không dùng lại mà chưa validate, kể cả lúc bản sao về tuổi vẫn fresh |
-| `no-store` | Không được lưu trữ response/request trong cache theo yêu cầu của directive | Không có bản sao hợp lệ để tái sử dụng từ cache tuân thủ |
-| `private` | Shared cache không được lưu response thuộc phạm vi private; private cache có thể lưu nếu không bị cấm khác | Private cache xét các quy tắc freshness/revalidation còn lại |
-| `stale-while-revalidate=30` | Cho phép phục vụ stale trong một cửa sổ khi bắt đầu xác thực lại ở nền | Có thể trả stale trong thời gian cho phép, nếu không có directive khác cấm |
-| `stale-if-error=300` | Có thể phục vụ stale có giới hạn khi gặp lỗi phù hợp từ origin/đường kết nối | Chỉ trong cửa sổ và điều kiện lỗi; không phải cho phép stale mãi |
+| Response Directive | Primary Meaning | When Response Is Stale |
+|---|---|---|
+| `max-age=60` | Freshness lifetime in seconds | Check cache rules and stale-serving allowance; does not guarantee mandatory revalidation in all cases |
+| `must-revalidate` | Must not reuse stale without successful validation | **Must validate**; origin errors do not allow serving stale |
+| `proxy-revalidate` | Like `must-revalidate` but specifically for **shared caches** | Shared caches must validate; private caches are not bound by this directive |
+| `s-maxage=30` | Dedicated freshness lifetime for **shared caches**, overriding `max-age` at shared caches | Shared caches must follow corresponding revalidation rules; also implies a `proxy-revalidate`-like constraint |
+| `no-cache` | May store response, but **must validate before every reuse** | Never reuse without validating, even if age is still fresh |
+| `no-store` | Must not store response/request in caches per directive | No valid copy held in compliant caches to reuse |
+| `private` | Shared caches must not store private response; private caches may store if not otherwise forbidden | Private caches evaluate remaining freshness/revalidation rules |
+| `stale-while-revalidate=30` | Permits serving stale within a window while revalidating in background | May return stale during allowed window unless another directive forbids |
+| `stale-if-error=300` | Permits bounded stale reuse upon eligible origin/connection errors | Strictly within error window and eligible errors; not unlimited stale reuse |
 
-**Lưu ý:** `no-cache` nghe giống “không lưu” nhưng thực chất là **được lưu, phải xác thực trước khi tái sử dụng**. Còn `no-store` mới là chỉ thị ngăn cache lưu trữ theo giao thức. Không coi `no-store` là bảo đảm tuyệt đối dữ liệu không thể tồn tại ở browser history, log hoặc hệ thống ngoài phạm vi HTTP cache.
+**Note:** `no-cache` sounds like "do not store", yet actually means **storable, must validate before reuse**. Meanwhile, `no-store` is the directive forbidding cache storage per protocol. Never treat `no-store` as guaranteeing data cannot exist in browser history, logs, or systems outside HTTP caches.
 
-### 4.1. `must-revalidate` so với `no-cache`
+### 4.1. `must-revalidate` vs. `no-cache`
 
 ```http
 Cache-Control: public, max-age=60, must-revalidate
 ```
 
-Cho phép cache trả bản sao khi còn **fresh**. Chỉ buộc revalidation khi bản trở thành **stale**.
+Allows caches to return the copy while **fresh**. Forces revalidation only once the copy turns **stale**.
 
 ```http
 Cache-Control: private, no-cache
 ```
 
-Với response được phép lưu ở private cache, phải xác thực trước **mỗi lần dùng lại**, kể cả vừa mới được cache. `no-cache` vẫn có thể giúp tiết kiệm băng thông khi origin trả `304` thay vì full body.
+When stored in a private cache, requires validation before **every reuse**, even immediately after caching. `no-cache` can still save bandwidth when the origin returns `304` instead of a full body.
 
-### 4.2. `proxy-revalidate` và `s-maxage`
+### 4.2. `proxy-revalidate` and `s-maxage`
 
-Giả sử:
+Suppose:
 
 ```http
 Cache-Control: public, max-age=120, s-maxage=30
 ```
 
-Shared cache tính freshness theo `s-maxage=30`, trong khi private cache có thể dùng `max-age=120` nếu không có ràng buộc khác. Theo ngữ nghĩa HTTP, `s-maxage` cũng ràng buộc shared cache không dùng stale sau khi hết giới hạn khi chưa validate thành công.
+Shared caches calculate freshness via `s-maxage=30`, while private caches can use `max-age=120` unless other constraints apply. Under HTTP semantics, `s-maxage` also binds shared caches not to use stale entries after expiry without successful validation.
 
-Nếu mục tiêu là bảo vệ **chỉ tại CDN/gateway**, cần hiểu sự khác nhau giữa shared và private caches. Nếu mục tiêu là tất cả cache không được dùng stale thì `must-revalidate` là directive rộng hơn. Nếu cần cấm shared cache lưu dữ liệu cá nhân, `private` hoặc `no-store` mới là thành phần phù hợp.
+When guarding **only at CDNs/gateways**, understand the difference between shared and private caches. When forbidding all caches from serving stale, `must-revalidate` is the broader directive. When forbidding shared caches from storing personal data, `private` or `no-store` is the right tool.
 
-### 4.3. `max-stale` từ request không phá được `must-revalidate`
+### 4.3. Request `max-stale` Cannot Override `must-revalidate`
 
-Một client có thể yêu cầu:
+A client might send:
 
 ```http
 GET /api/catalog/products/p-17 HTTP/1.1
 Cache-Control: max-stale=120
 ```
 
-Request directive này thể hiện client sẵn lòng nhận response stale trong một giới hạn. Nhưng khi **response gốc** có `must-revalidate`, cache phải tuân thủ hạn chế của response: không được tái sử dụng stale khi chưa validate thành công.
+This request directive expresses willingness to accept a stale response within bounds. When the **origin response** has `must-revalidate`, caches must honor the response restriction: never reuse stale without successful validation.
 
-Tương tự, việc đặt cấu hình CDN ở UI kiểu “serve stale on error” có thể tạo hành vi khác chuẩn HTTP nếu bỏ qua hạn chế response. Nếu cần cố ý ưu tiên availability, hãy **thiết kế response policy tương thích** và kiểm tra hành vi sản phẩm/cache cụ thể.
+Similarly, enabling a CDN UI toggle like "serve stale on error" can behave outside standard HTTP if it ignores response restrictions. When deliberately prioritizing availability, **design compatible response policies** and test your specific cache product's behavior.
 
-## 5. Những chính sách chủ động cho phép phục vụ dữ liệu cũ
+## 5. Policies That Explicitly Permit Serving Stale Data
 
-Các HTTP cache extensions `stale-while-revalidate` và `stale-if-error` được mô tả trong **RFC 5861**. Đây là hai tình huống khác nhau:
+HTTP cache extensions `stale-while-revalidate` and `stale-if-error` are specified in **RFC 5861**. They address two distinct cases:
 
-- **Stale-while-revalidate (SWR):** Tăng tốc request trong khoảng stale được cho phép bằng cách **trả bản lưu ngay và làm mới ở nền**.
-- **Stale-if-error (SIE):** Ưu tiên khả dụng khi origin gặp lỗi bằng cách **dùng bản lưu cũ có giới hạn**, thay vì trả lỗi.
+- **Stale-while-revalidate (SWR):** speeds up requests during an allowed stale window by **returning the stored copy immediately and refreshing asynchronously in the background**.
+- **Stale-if-error (SIE):** prioritizes availability during origin errors by **serving a bounded stale copy** instead of returning an error.
 
-Các cơ chế này không được xem là cách “vượt” chỉ thị cấm stale như `must-revalidate`. **Tránh kết hợp chúng trong cùng một response khi yêu cầu mâu thuẫn.** Một cache tuân thủ ràng buộc `must-revalidate` sẽ không tự ý phát stale chỉ vì có extension stale; nếu có hành vi riêng ở CDN, phải kiểm chứng rõ thay vì xem đó là bảo đảm giao thức.
+These mechanisms must not be viewed as ways to "override" strict stale-prohibiting directives like `must-revalidate`. **Avoid combining them in the same response when intents conflict.** A cache honoring `must-revalidate` will not arbitrarily serve stale just because a stale extension appears; if a CDN applies vendor-specific behavior, verify it explicitly rather than assuming a protocol guarantee.
 
-### 5.1. `stale-while-revalidate`: trả ngay, làm mới ở nền
+### 5.1. `stale-while-revalidate`: Serve Immediately, Refresh in Background
 
-Ví dụ một danh mục được phép trễ ngắn:
+Example for a catalog tolerating brief staleness:
 
 ```http
 HTTP/1.1 200 OK
@@ -255,37 +255,37 @@ ETag: "catalog-v42"
 {"items":[{"id":"p-17","name":"Bình giữ nhiệt"}]}
 ```
 
-Trong điều kiện cache hỗ trợ extension và không có ràng buộc khác:
+Assuming the cache supports the extension and no conflicting restriction exists:
 
-| Tuổi cache (giả định) | Trạng thái | Có thể phục vụ cho client? |
-| --- | --- | --- |
-| 20 giây | Fresh | Trả bản cache ngay |
-| 75 giây | Stale 15 giây | Có thể trả bản v42 ngay, đồng thời kích hoạt revalidation ở nền |
-| 89 giây | Stale 29 giây | Vẫn trong cửa sổ SWR |
-| 95 giây | Stale 35 giây | **Ngoài cửa sổ SWR**; phải xử lý theo các quy tắc còn lại |
+| Hypothetical Cache Age | State | Can Serve to Client? |
+|---|---|---|
+| 20 seconds | Fresh | Serve cached copy immediately |
+| 75 seconds | Stale 15 seconds | May serve v42 immediately while triggering background revalidation |
+| 89 seconds | Stale 29 seconds | Still within SWR window |
+| 95 seconds | Stale 35 seconds | **Outside SWR window**; must follow remaining rules |
 
-SWR **không hứa mọi cache bắt buộc phục vụ stale**: nó cho phép hành vi đó, còn cache phải hỗ trợ extension, có thể có concurrency/traffic và policy triển khai riêng. Khi không có request nào tới cache trong cửa sổ stale, việc làm mới nền có thể không được khởi động.
+SWR **does not promise every cache will serve stale**: it permits that behavior, subject to extension support, concurrency/traffic, and implementation policies. When no request hits the cache during the stale window, background refresh might not trigger.
 
 ```mermaid
 sequenceDiagram
     participant U as Client
     participant K as Cache
     participant O as Origin
-    Note over K: max-age đã hết, còn trong SWR window
+    Note over K: max-age expired, inside SWR window
     U->>K: GET /api/catalog
-    K-->>U: 200 bản v42 stale ngay
+    K-->>U: 200 stale v42 immediately
     K->>O: Conditional GET (If-None-Match v42)
-    O-->>K: 200 bản v43 hoặc 304
-    Note over K: Cập nhật response/metadata
-    U->>K: GET tiếp theo
-    K-->>U: 200 bản hợp lệ sau cập nhật
+    O-->>K: 200 v43 or 304
+    Note over K: Update response/metadata
+    U->>K: Next GET
+    K-->>U: 200 valid updated copy
 ```
 
-SWR hữu ích cho danh mục hoặc nội dung đọc nhiều, nơi độ trễ ngắn quan trọng và nghiệp vụ chấp nhận một khoảng dữ liệu cũ có giới hạn. Không dùng SWR để quyết định **số dư có thể chi**, **quyền truy cập hiện hành** hoặc **xác nhận hàng cuối cùng**.
+SWR works well for catalogs or read-heavy content where low latency matters and business rules accept bounded staleness. Never use SWR to decide **spendable balance**, **current access rights**, or **final stock confirmation**.
 
-### 5.2. `stale-if-error`: fallback khi lỗi origin
+### 5.2. `stale-if-error`: Fallback During Origin Errors
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -296,61 +296,61 @@ ETag: "catalog-v42"
 {"items":[{"id":"p-17","name":"Bình giữ nhiệt"}]}
 ```
 
-Sau khi bản sao stale, cache có thể thử đến origin. Nếu gặp lỗi phù hợp như lỗi kết nối hoặc status 500/502/503/504, cache **có thể** phục vụ bản stale trong giới hạn được phép. Với ví dụ này, tổng giới hạn tuổi minh họa là khoảng **60 + 300 = 360 giây**, không phải “cache vô thời hạn trong 300 giây sau mỗi lần lỗi”.
+Once the copy becomes stale, the cache tries reaching the origin. Upon eligible errors such as connection failures or 500/502/503/504 statuses, the cache **may** serve the stale copy within the allowed bound. Here, the illustrative total age limit is roughly **60 + 300 = 360 seconds**, not "cache indefinitely for 300 seconds after every error".
 
-**Không** hiểu `stale-if-error=300` là:
+**Do not** read `stale-if-error=300` as:
 
-- Cho phép cache trả stale nếu origin trả `200` có nội dung mới.
-- Cho phép dùng stale sau khi đã vượt mọi giới hạn.
-- Cho phép vô hiệu hóa `must-revalidate`, `no-cache` hoặc chính sách bảo mật có hiệu lực.
-- Bảo đảm cache luôn có bản sao sẵn sàng (cache cold thì không có bản để fallback).
-- Chứng minh kết quả cũ vẫn an toàn cho một hành động nghiệp vụ có side effect.
+- Allowing caches to return stale if the origin returned `200` with new content.
+- Allowing stale reuse beyond all configured bounds.
+- Overriding `must-revalidate`, `no-cache`, or active security policies.
+- Guaranteeing caches always hold a fallback copy (a cold cache has nothing to fall back to).
+- Proving stale results remain safe for side-effecting business actions.
 
-Ví dụ dòng thời gian:
+Timeline example:
 
 ```text
-T0:   200 từ origin, cache giữ v42, max-age=60
-T40:  GET -> bản v42 fresh
-T80:  GET -> origin lỗi 503, cache có thể trả v42 stale (nếu hỗ trợ SIE)
-T200: GET -> origin tiếp tục lỗi, vẫn trong cửa sổ SIE
-T400: GET -> đã quá cửa sổ cho phép; không dùng v42 chỉ vì SIE
+T0:   200 from origin, cache holds v42, max-age=60
+T40:  GET -> fresh v42
+T80:  GET -> origin 503 error, cache may serve stale v42 (if SIE supported)
+T200: GET -> origin still erroring, still inside SIE window
+T400: GET -> outside allowed window; do not serve v42 via SIE
 ```
 
-Một số cache đánh dấu việc phục vụ stale bằng header/metric thích hợp; cần xem triển khai thực tế. Không dựa vào `Warning: 110` như một bảo đảm xuyên mọi hệ thống HTTP hiện đại; nếu cần nhận biết stale, dùng quan sát ở cache/CDN, `Age` và metadata do nền tảng hỗ trợ.
+Some caches flag stale responses using appropriate headers or metrics; check real implementation behavior. Never rely on `Warning: 110` as guaranteed across modern HTTP stacks; to detect stale serving, rely on cache/CDN observability, `Age`, and platform-supported metadata.
 
-### 5.3. Kết hợp SWR và SIE khi nghiệp vụ chấp nhận
+### 5.3. Combining SWR and SIE When Business Permits
 
-Với nội dung công khai ít nhạy cảm, có thể chọn:
+For low-sensitivity public content, you might choose:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=30, stale-if-error=300
 ```
 
-Nghĩa là:
+Meaning:
 
-1. Trong 60 giây: bản sao có thể được dùng như fresh.
-2. Trong 30 giây sau đó: nếu cache hỗ trợ SWR, nó có thể trả stale và làm mới bất đồng bộ.
-3. Trong cửa sổ cho phép bởi SIE: nếu origin gặp lỗi phù hợp, cache có thể dùng bản stale thay vì trả lỗi.
-4. Ngoài các cửa sổ trên, hoặc khi không thỏa điều kiện, không được suy ra có thể phục vụ stale.
+1. For 60 seconds: the copy can be served as fresh.
+2. For the next 30 seconds: if the cache supports SWR, it can serve stale while refreshing asynchronously.
+3. Within the SIE window: if the origin encounters eligible errors, the cache can serve stale rather than returning an error.
+4. Beyond those windows, or when conditions fail, stale serving cannot be assumed.
 
-**Điều kiện tiên quyết:** API phải chấp nhận sự chậm trễ; thời gian `max-age + stale-window` phải nằm trong giới hạn stale tối đa của nghiệp vụ. Không được chuyển chính sách này sang dữ liệu cá nhân chỉ vì nó giúp giảm lỗi 503.
+**Prerequisite:** the API must tolerate lag; `max-age + stale-window` must stay within the business's maximum staleness budget. Never apply this policy to personal data just to cut 503 counts.
 
-## 6. Revalidation với ETag, If-None-Match và 304
+## 6. Revalidation with ETag, If-None-Match, and 304
 
-### 6.1. Validator giúp tiết kiệm băng thông
+### 6.1. Validators Save Bandwidth
 
-`must-revalidate` chỉ nêu **nghĩa vụ xác thực trước khi dùng stale**; nó không yêu cầu cache phải tải full body ở mỗi lần xác thực. HTTP validators hỗ trợ kiểm tra nhanh:
+`must-revalidate` specifies only the **obligation to validate before reusing stale copies**; it does not require downloading full bodies on every check. HTTP validators support fast checks:
 
-| Thành phần | Vai trò |
-| --- | --- |
-| `ETag` | Validator của biểu diễn tài nguyên; có thể strong hoặc weak |
-| `If-None-Match` | Client/cache hỏi “biểu diễn có còn khớp ETag này không?” |
-| `304 Not Modified` | Server xác nhận điều kiện của conditional GET/HEAD, không truyền body representation |
-| `Last-Modified` | Dấu mốc thời gian thay đổi gần nhất, độ chính xác có giới hạn |
-| `If-Modified-Since` | Conditional GET/HEAD theo thời gian thay đổi khi phù hợp |
-| `Date`, `Cache-Control`, `Expires`, `Vary` | Metadata cần được diễn giải/cập nhật đúng khi làm mới cache |
+| Component | Role |
+|---|---|
+| `ETag` | Representation validator; can be strong or weak |
+| `If-None-Match` | Client/cache asks "does the representation still match this ETag?" |
+| `304 Not Modified` | Server confirms conditional GET/HEAD precondition without sending representation body |
+| `Last-Modified` | Last-modification timestamp with limited resolution |
+| `If-Modified-Since` | Conditional GET/HEAD by modification timestamp where applicable |
+| `Date`, `Cache-Control`, `Expires`, `Vary` | Metadata that must be interpreted/updated accurately on cache refresh |
 
-Một request tới origin:
+A request to origin:
 
 ```http
 GET /api/catalog/products/p-17 HTTP/1.1
@@ -358,7 +358,7 @@ Host: api.example.test
 If-None-Match: "product-p17-v42"
 ```
 
-Nếu biểu diễn vẫn khớp:
+If the representation still matches:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -367,160 +367,160 @@ ETag: "product-p17-v42"
 Cache-Control: public, max-age=60, must-revalidate
 ```
 
-**304 không chứa response body.** Cache kết hợp metadata phù hợp từ 304 với representation 200 đang lưu, rồi có thể đáp ứng request thông thường bằng body đã được xác thực. Khi validator không khớp, origin có thể trả `200` với body/ETag mới.
+**304 carries no response body.** The cache combines applicable metadata from 304 with its stored 200 representation, then fulfills normal requests using the validated body. When the validator mismatches, the origin returns `200` with the new body/ETag.
 
-### 6.2. Thứ tự ưu tiên và rủi ro validator không đúng
+### 6.2. Precedence and Risk of Inaccurate Validators
 
-Khi request có cả `If-None-Match` và `If-Modified-Since`, HTTP quy định ưu tiên `If-None-Match` khi áp dụng. Đừng tự triển khai rule dựa trên việc so thời gian theo mili giây vì `Last-Modified` có thể không đủ độ phân giải để phân biệt hai bản cập nhật nhanh.
+When a request carries both `If-None-Match` and `If-Modified-Since`, HTTP specifies `If-None-Match` takes precedence where applicable. Never build custom millisecond-date matching logic because `Last-Modified` may lack resolution to distinguish rapid updates.
 
-**Strong ETag** phù hợp khi cần phân biệt biểu diễn theo ngữ nghĩa byte-for-byte; **weak ETag** có thể phù hợp cho cache validation khi những khác biệt nhỏ về biểu diễn không quan trọng. Tuy nhiên, `If-Match` để bảo vệ ghi dùng **strong comparison**; không sử dụng validator yếu như một khóa optimistic locking bảo đảm cho thao tác cập nhật quan trọng.
+**Strong ETags** fit when strict byte-for-byte representation changes matter; **weak ETags** suit cache validation when minor representation differences are insignificant. However, `If-Match` guarding writes uses **strong comparison**; never use weak validators as reliable optimistic locking keys for critical updates.
 
-ETag phải đổi khi biểu diễn có thay đổi đáng kể đối với validator đã công bố. Ví dụ danh mục phụ thuộc giá và trạng thái khuyến mại: nếu version ETag chỉ dựa trên bảng tên sản phẩm, cache có thể nhận `304` sai dù giá đã đổi. Cần kiểm tra tất cả dependency làm thay đổi representation.
+ETag must change whenever the representation changes meaningfully per the advertised validator semantics. For example, if a catalog depends on prices and promotion states, deriving ETag solely from the product name table causes caches to receive false `304`s even after prices change. Audit every dependency influencing the representation.
 
-### 6.3. Trường hợp không có validator
+### 6.3. When No Validator Exists
 
-Khi response stale nhưng không có `ETag` hoặc `Last-Modified`, cache vẫn có thể liên hệ origin bằng **GET thông thường** và nhận `200` mới. `must-revalidate` không bắt buộc ETag, nhưng thiếu validator thường khiến việc làm mới tốn băng thông và CPU hơn.
+When a response turns stale without `ETag` or `Last-Modified`, the cache can still contact the origin with a **normal GET** and get a fresh `200`. `must-revalidate` does not require an ETag, though lacking validators generally increases bandwidth and CPU cost during refreshes.
 
-Đối với dữ liệu thay đổi thường xuyên, chi phí tạo validator cũng cần cân nhắc: nếu phải truy vấn toàn bộ và băm JSON rất lớn để sinh ETag, lợi ích có thể nhỏ. Có thể lấy version/updatedAt tin cậy từ dữ liệu có thẩm quyền nếu nó đại diện đầy đủ cho nội dung được cache.
+For rapidly changing data, weigh validator generation cost too: querying everything and hashing giant JSON payloads just to emit an ETag may yield little gain. Use a reliable authoritative version/`updatedAt` if it faithfully represents the cached content.
 
-## 7. Lựa chọn policy theo loại dữ liệu và tác động nghiệp vụ
+## 7. Selecting Policies by Data Type and Business Impact
 
-Không có một header Cache-Control tối ưu cho mọi resource. Trước khi chọn, hãy xác định:
+No single Cache-Control header is optimal for every resource. Before choosing, determine:
 
-1. **Ai có thể đọc nội dung?** Công khai, theo tenant hay theo từng cá nhân?
-2. **Dữ liệu cũ bao lâu vẫn có ý nghĩa?** 5 giây, 5 phút hoặc không được dùng stale?
-3. **Tác động nếu trả sai?** Hiển thị sai nội dung hay ra quyết định tài chính/quyền truy cập sai?
-4. **Origin có downtime không?** Khi lỗi, muốn trả lỗi hay trả dữ liệu cũ có thông báo?
-5. **Các lớp cache có hỗ trợ policy không?** Browser, CDN, proxy, app cache?
-6. **Khả năng invalidation?** Có thể purge chủ động sau thay đổi giá/chính sách?
+1. **Who may read the content?** Public, per-tenant, or per-individual?
+2. **How long is stale data still meaningful?** 5 seconds, 5 minutes, or never stale?
+3. **Impact of serving wrong data?** Stale display text vs. wrong financial or access-control decisions?
+4. **Can the origin experience downtime?** On error, prefer returning an error or a stale copy with awareness?
+5. **Do cache tiers support the policy?** Browser, CDN, proxy, app cache?
+6. **Invalidation capability?** Can you purge proactively after price/policy changes?
 
-### 7.1. Ma trận ví dụ
+### 7.1. Example Matrix
 
-| Dữ liệu hoặc API | Policy HTTP khởi đầu để xem xét | Đánh đổi cần xác nhận |
-| --- | --- | --- |
-| Ảnh, nội dung tĩnh có URL version/hash | `public, max-age=31536000, immutable` | Chỉ phù hợp khi URL thay đổi theo nội dung; cần chiến lược versioning |
-| Danh mục công khai, mô tả sản phẩm | `public, max-age=60, stale-while-revalidate=30, stale-if-error=300` | Chấp nhận giá/nội dung trễ trong thời gian giới hạn và kiểm soát chỗ dùng dữ liệu |
-| Bảng cấu hình công khai nhưng phải xác thực khi cũ | `public, max-age=60, must-revalidate` | Hết hạn mà origin lỗi → trả lỗi thay vì bản stale |
-| Dữ liệu riêng của user, cần cache trình duyệt có điều kiện | `private, no-cache` | Có thể lưu ở private cache; mỗi lần dùng lại cần revalidation, phải đánh giá PII |
-| Dữ liệu rất nhạy cảm như token, mã OTP, số dư có yêu cầu bảo vệ cao | `no-store` | Không lưu trong HTTP cache tuân thủ; vẫn cần bảo vệ dữ liệu ở log/client |
-| Kết quả tìm kiếm gắn phiên người dùng | Thường `private, no-store` hoặc policy có phân tách rõ | Không rò response giữa người dùng khi dùng shared cache |
-| HTTP 401/403 chứa thông tin về phiên/quyền | Thường `no-store` | Tránh cache gây lỗi cấp quyền hoặc phát thông tin nhạy cảm |
-| Nội dung tin tức công khai không yêu cầu tức thời | `public, max-age=30, stale-while-revalidate=60` | Có thể hy sinh tính mới để giảm độ trễ |
+| Data or API | Starting HTTP Policy to Evaluate | Trade-offs to Confirm |
+|---|---|---|
+| Images, static content with versioned/hashed URLs | `public, max-age=31536000, immutable` | Safe only when URLs change with content; needs versioning strategy |
+| Public catalog, product descriptions | `public, max-age=60, stale-while-revalidate=30, stale-if-error=300` | Accepts bounded price/content lag; verify authoritative data where needed |
+| Public configuration table that must validate when stale | `public, max-age=60, must-revalidate` | Expiry during origin outage → returns error instead of stale copy |
+| User-private data needing conditional browser cache | `private, no-cache` | Storable in private cache; revalidates on each reuse; assess PII |
+| Highly sensitive data: tokens, OTPs, high-protection balances | `no-store` | Never stored in compliant HTTP caches; still protect logs/clients |
+| Session-bound search results | Usually `private, no-store` or strictly partitioned policy | Prevent cross-user leaks through shared caches |
+| HTTP 401/403 carrying session/permission context | Usually `no-store` | Avoid caching permission errors or leaking sensitive info |
+| Public news content not needing real-time accuracy | `public, max-age=30, stale-while-revalidate=60` | Trades freshness for lower latency |
 
-Đây là **ví dụ ra quyết định**, không phải bộ header bắt buộc. Chẳng hạn giá sản phẩm có thể được cache để hiển thị nhưng **giá cuối cùng tại checkout phải được kiểm chứng từ nguồn có thẩm quyền**. Không dùng cache công khai như nguồn quyết định thanh toán hoặc tồn kho cuối cùng.
+These are **decision examples**, not mandatory headers. For example, product prices can be cached for display, yet **final checkout pricing must be verified from the authoritative source**. Never use public caches to finalize payment or inventory decisions.
 
-### 7.2. Chọn `must-revalidate` khi nào?
+### 7.2. When to Choose `must-revalidate`?
 
-Thích hợp khi:
+Suitable when:
 
-- Dữ liệu có thể được lưu và dùng khi fresh, nhưng **sau TTL thì không được chấp nhận thông tin chưa được xác thực**.
-- Một câu trả lời lỗi sau khi TTL hết được xem là an toàn hơn thông tin cũ.
-- Origin có validator hoặc cách lấy biểu diễn mới tương đối hiệu quả.
-- SLO đã tính đến việc cache không thể cứu request trong lúc origin lỗi.
+- Data may be stored and served while fresh, yet **once TTL expires, unvalidated information is unacceptable**.
+- An error response after TTL expiration is safer than stale information.
+- Origin has efficient validators or cheap representation generation.
+- SLOs account for caches not masking origin failures.
 
-Ví dụ một cấu hình thuế công khai chỉ được dùng trong 30 giây và **sau đó phải hỏi lại** vì thay đổi chính sách có thể ảnh hưởng hóa đơn:
+For instance, a public tax rule config usable for 30 seconds that **must check back afterward** because policy changes affect invoicing:
 
 ```http
 Cache-Control: public, max-age=30, must-revalidate
 ETag: "tax-rules-v9"
 ```
 
-Nếu nội dung phụ thuộc danh tính hoặc có quy định không cho shared cache, phải bổ sung `private` hoặc `no-store` tương ứng. `must-revalidate` không tự thực hiện việc đó.
+If content depends on identity or must avoid shared caches, add `private` or `no-store` appropriately. `must-revalidate` does not handle that itself.
 
-### 7.3. Chọn cho phép stale khi nào?
+### 7.3. When to Allow Stale Serving?
 
-Thích hợp khi:
+Suitable when:
 
-- Nội dung công khai, read-heavy, không dùng để xác nhận quyền hoặc side effect.
-- Có giới hạn **maximum staleness** do nghiệp vụ chấp nhận.
-- Cache hỗ trợ SWR/SIE, có observability cho cache age, hit rate và origin errors.
-- Đội vận hành có kế hoạch purge khi có thay đổi khẩn cấp.
+- Public, read-heavy content, never used to verify permissions or trigger side effects.
+- Business agrees on a **maximum staleness** limit.
+- Caches support SWR/SIE, with observability for cache age, hit rate, and origin errors.
+- Operations has a purge plan for urgent corrections.
 
-Ví dụ danh mục vẫn nên được xem trong 5 phút gián đoạn origin, nhưng không dùng giá từ đó để chốt giao dịch:
+For example, keeping a catalog browsable during a 5-minute origin outage without letting those cached prices finalize transactions:
 
 ```http
 Cache-Control: public, max-age=60, stale-if-error=240
 ```
 
-Nếu origin lỗi sau TTL, cache **có thể** giữ khả năng xem danh mục trong khoảng cho phép. Khi checkout, server vẫn cần tính lại giá và tồn kho bằng transaction nghiệp vụ phù hợp.
+If the origin errors after TTL, the cache **may** keep serving catalog views within bounds. At checkout, the server still recalculates prices and stock inside the appropriate business transaction.
 
-### 7.4. Có nên dùng `max-age=0, must-revalidate`?
+### 7.4. Should You Use `max-age=0, must-revalidate`?
 
-Mẫu này khiến response gần như stale ngay, từ đó cache phải revalidate khi muốn dùng lại. Nó có nét tương đồng với việc buộc validation ở mỗi lượt sử dụng, nhưng **không đồng nghĩa hoàn toàn với mọi semantics của `no-cache`** và có thể ảnh hưởng các cache khác nhau. Nếu chủ đích rõ ràng là “lưu được nhưng phải xác thực trước mỗi lần dùng”, `no-cache` thường trực tiếp hơn.
+This pattern makes responses virtually immediately stale, forcing caches to revalidate before reuse. It resembles requiring validation on every use, yet **is not strictly identical to all `no-cache` semantics** and can behave differently across caches. When the clear intent is "storable, but must validate before every reuse", `no-cache` is usually more direct.
 
-Không chọn `max-age=0` chỉ vì nghĩ nó làm cache không lưu dữ liệu. Muốn cấm lưu thì dùng `no-store`.
+Never choose `max-age=0` thinking it forbids cache storage. To forbid storage, use `no-store`.
 
-## 8. An toàn dữ liệu cá nhân và shared cache
+## 8. Personal Data Safety and Shared Caches
 
-### 8.1. Response phụ thuộc Authorization và cookie
+### 8.1. Responses Depending on Authorization and Cookies
 
-Giả sử:
+Suppose:
 
 ```http
 GET /api/orders/ord-123 HTTP/1.1
 Authorization: Bearer <synthetic-token>
 ```
 
-Origin trả số tiền, địa chỉ giao hàng và tên khách. Nếu một shared cache lưu response dưới key chỉ có URL mà bỏ qua identity/authorization, nó có nguy cơ trả dữ liệu của người này cho người khác.
+The origin returns totals, shipping address, and customer name. If a shared cache keys solely by URL while ignoring identity/authorization, it risks serving one person's data to another.
 
-**Không coi `must-revalidate` là công tắc tắt shared cache.** Cơ chế HTTP dành cho response có `Authorization` có những quy tắc đặc biệt; `public`, `s-maxage` hoặc `must-revalidate` có thể làm thay đổi khả năng shared cache được phép tái sử dụng response trong các điều kiện chuẩn. Cần xem toàn bộ hợp đồng caching và cấu hình CDN.
+**Never treat `must-revalidate` as an off-switch for shared caching.** HTTP has special rules for responses to requests carrying `Authorization`; `public`, `s-maxage`, or `must-revalidate` can affect whether a shared cache may reuse responses under standard conditions. Review the entire caching contract and CDN setup.
 
-Với dữ liệu riêng tư, lựa chọn an toàn thường là:
+For private data, safer options are usually:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-hoặc:
+or:
 
 ```http
 Cache-Control: no-store
 ```
 
-Việc dùng cả `private` và `no-store` thường chỉ nhấn mạnh ý định; `no-store` mới là chỉ thị ngăn lưu trong cache tuân thủ. Nếu muốn browser cache một số dữ liệu cá nhân, cần đánh giá rủi ro và có thể chọn `private, no-cache` thay vì cấm lưu toàn bộ.
+Combining `private` and `no-store` mostly clarifies intent; `no-store` is the directive that forbids compliant cache storage. If browser caching of certain personal data is desired, assess risks and consider `private, no-cache` instead of blocking all storage.
 
-### 8.2. `Vary` không tự giải quyết authorization
+### 8.2. `Vary` Does Not Solve Authorization by Itself
 
-`Vary` thông báo những request header nào ảnh hưởng tới representation:
+`Vary` declares which request headers influence the representation:
 
 ```http
 Vary: Accept-Language, Accept-Encoding
 ```
 
-Cache phải phân biệt các biến thể được chọn khi dùng lại response. Tuy nhiên, không dùng `Vary: Authorization` như giải pháp duy nhất cho bảo mật dữ liệu cá nhân: điều kiện lưu shared cache, hành vi CDN, quản lý token, cache key, tenant isolation và quyền truy cập vẫn phải được thiết kế/kiểm thử.
+Caches must match selected variants on reuse. However, never treat `Vary: Authorization` as a standalone solution for personal data security: shared cache storage rules, CDN behavior, token management, cache keys, tenant isolation, and access controls must all still be designed and tested.
 
-Khi representation thay đổi theo cookie, role hoặc tenant, một sai sót cache key có thể làm lộ dữ liệu ngay cả khi response vẫn **fresh**. `must-revalidate` chỉ kiểm soát tái sử dụng stale, không bảo đảm phân tách user.
+When representations vary by cookie, role, or tenant, a flawed cache key can leak data even while the response is **fresh**. `must-revalidate` only governs stale reuse, not user isolation.
 
-### 8.3. Lỗi HTTP cũng có thể cache được
+### 8.3. HTTP Errors Can Also Be Cached
 
-Không chỉ `200` mới có thể được cache. Một số response như `404`, `405`, `410` có thể được cache theo ngữ nghĩa HTTP và điều kiện cho phép; các response khác có thể cache khi có chỉ dẫn rõ. Một lỗi `404` bị cache quá lâu sau khi tài nguyên được tạo sẽ khiến client tiếp tục không nhìn thấy dữ liệu mới.
+Not only `200` can be cached. Certain statuses like `404`, `405`, and `410` are cacheable under HTTP semantics and conditions; others can be cached under explicit directives. A `404` cached too long after resource creation prevents clients from seeing the new resource.
 
-Với lỗi có thể chứa thông tin nhạy cảm hoặc phụ thuộc identity, nên cân nhắc:
+For errors carrying sensitive details or identity-dependent signals, consider:
 
 ```http
 Cache-Control: no-store
 Content-Type: application/problem+json
 ```
 
-Không áp dụng chính sách “stale on error” tùy tiện cho lỗi xác thực/phân quyền; rủi ro sai quyền nghiêm trọng hơn lợi ích duy trì một biểu diễn cũ.
+Never apply "stale on error" indiscriminately to authentication/authorization errors; permission bugs outweigh serving stale views.
 
-## 9. CDN, reverse proxy và các lớp cache thực tế
+## 9. CDNs, Reverse Proxies, and Real Cache Layers
 
-### 9.1. Cache policy từ origin chưa chắc là policy cuối
+### 9.1. Origin Cache Policy May Not Be the Final Policy
 
-HTTP cache tuân thủ chuẩn là một điểm xuất phát, nhưng CDN và reverse proxy có thể có:
+Standards-compliant HTTP caching is a baseline, yet CDNs and reverse proxies may feature:
 
-- Cache rules riêng theo URL, status, cookie, hostname, method hoặc path.
-- TTL override, forced caching, origin shield, request coalescing.
-- Cấu hình riêng về serving stale on origin error, mất kết nối hoặc deploy.
-- API purge/invalidation, surrogate keys và policy nội bộ cho cache phân tán.
-- Khả năng bỏ qua một số extension `Cache-Control` không hỗ trợ.
+- Custom cache rules by URL, status, cookie, hostname, method, or path.
+- TTL overrides, forced caching, origin shielding, request coalescing.
+- Custom settings for serving stale on origin errors, disconnects, or deployments.
+- Purge/invalidation APIs, surrogate keys, and distributed cache policies.
+- Ignoring unsupported `Cache-Control` extensions.
 
-Điều đó có nghĩa **không thể chỉ nhìn response của origin rồi khẳng định dữ liệu cũ được/không được phục vụ tại CDN**. Phải kiểm tra cả cấu hình CDN, headers quan sát ở edge và thử nghiệm khi origin xuống.
+This means **you cannot inspect origin responses alone and claim stale data will or will not be served by the CDN**. Check CDN settings, edge-observed headers, and test when origin goes down.
 
-### 9.2. Điều tra một cache hit
+### 9.2. Investigating a Cache Hit
 
-Ví dụ từ cache trung gian:
+Example from an intermediate cache:
 
 ```http
 HTTP/1.1 200 OK
@@ -530,45 +530,45 @@ Age: 17
 ETag: "catalog-v42"
 ```
 
-`Age` gợi ý thời gian tồn tại tính theo chuẩn HTTP, nhưng không cho biết chính xác cache nào phát response. Một số CDN bổ sung header chẩn đoán riêng hoặc log về HIT/MISS/BYPASS/STALE; những header này **không phải một tập chuẩn duy nhất**.
+`Age` indicates HTTP-calculated age, not precisely which cache emitted the response. Some CDNs add custom diagnostic headers or logs for HIT/MISS/BYPASS/STALE; these headers **are not a single standardized set**.
 
-Khi đánh giá, lưu:
+During audits, record:
 
 1. URL, method, response `Cache-Control`, `ETag`, `Date`, `Age`, `Vary`.
-2. Phương thức xác thực request và cookie (ghi trạng thái có/không, **không ghi giá trị token**).
-3. Các cache đang có mặt trên đường đi.
-4. Hit/miss/stale/revalidation trên dashboard và access logs của cache.
-5. Hành vi khi origin trả 304, 200 mới, 503 hoặc mất kết nối.
+2. Request auth method and cookies (log presence yes/no, **never log token values**).
+3. Caches present along the delivery path.
+4. Hit/miss/stale/revalidation counts in cache dashboards and access logs.
+5. Behavior when origin returns 304, new 200, 503, or drops connections.
 
-### 9.3. Invalidation và đổi nội dung khẩn cấp
+### 9.3. Invalidation and Urgent Content Updates
 
-Một `max-age` dài làm giảm tải origin nhưng khiến các thay đổi gấp về giá, pháp lý hoặc nội dung không còn phù hợp có thể tiếp tục hiển thị. Nếu ứng dụng cần cập nhật tức thời, cân nhắc:
+A long `max-age` reduces origin load yet can keep urgent price, legal, or content corrections visible too long. When immediate updates are needed, consider:
 
-- URL có version/hash cho tài nguyên immutable.
-- Purge theo URL hoặc surrogate key khi CDN hỗ trợ.
-- TTL ngắn hơn cho dữ liệu quan trọng.
-- Validator chính xác và conditional requests.
-- Chỉ dùng cache ở bước hiển thị, xác nhận lại nghiệp vụ ở bước commit.
+- Versioned/hashed URLs for immutable assets.
+- URL or surrogate-key purges when supported by the CDN.
+- Shorter TTLs for critical data.
+- Accurate validators and conditional requests.
+- Using caches only for display, confirming business rules at commit time.
 
-**Purge không phải một transaction nguyên tử trên mọi edge.** Cần đo thời gian lan truyền invalidation, các client offline và browser caches còn giữ representation. Nếu mức stale tối đa là yêu cầu pháp lý/nghiệp vụ, không thể chỉ dựa vào purge “thường rất nhanh”.
+**Purging is not an atomic transaction across every edge.** Measure invalidation propagation times, offline clients, and browser caches holding copies. If maximum staleness is a legal/business mandate, never rely solely on "purging is usually fast".
 
-### 9.4. Tránh cache stampede khi TTL hết
+### 9.4. Preventing Cache Stampedes on TTL Expiry
 
-Nếu hàng nghìn request đồng thời gặp response stale với `must-revalidate`, cache có thể tạo tải lớn lên origin nếu không gộp các revalidation. Kỹ thuật giảm tải:
+If thousands of concurrent requests encounter a stale `must-revalidate` response, caches can overload the origin unless revalidations are coalesced. Mitigation techniques:
 
-- Request collapsing / single-flight tại cache nếu nền tảng hỗ trợ.
-- Chọn TTL phù hợp, tránh mọi key hết hạn cùng lúc.
-- Revalidation hiệu quả bằng ETag, trả 304.
-- Tối ưu origin và khả năng chịu tải trước các đợt revalidation.
-- Với dữ liệu được phép stale, dùng SWR để giảm độ trễ và áp lực origin.
+- Request collapsing / single-flight at the cache if supported.
+- Staggered TTLs so keys do not all expire simultaneously.
+- Efficient ETag revalidation returning 304.
+- Capacity and origin tuning for revalidation bursts.
+- For stale-tolerant data, SWR to cut latency and origin pressure.
 
-Không đổi sang SWR chỉ để che lỗi quá tải nếu bất biến nghiệp vụ cấm dùng stale. Khi đó cần cải thiện cache key, coalescing, capacity và hiệu suất revalidation thay vì vi phạm yêu cầu nhất quán.
+Never switch to SWR just to hide overload bugs if business invariants forbid stale data. Fix cache keys, coalescing, capacity, and revalidation efficiency instead of breaking consistency requirements.
 
-## 10. Java/Spring MVC: trả Cache-Control và ETag chính xác
+## 10. Java/Spring MVC: Emitting Accurate Cache-Control and ETag
 
-Ví dụ sau dùng **Java 17+, Spring Boot 3 / Spring MVC 6** để trả một sản phẩm catalog công khai. Mục tiêu là minh họa **`must-revalidate` + ETag + 304**, không phải xây toàn bộ project chạy độc lập.
+This example uses **Java 17+, Spring Boot 3 / Spring MVC 6** to serve a public catalog product. The goal is illustrating **`must-revalidate` + ETag + 304**, not building a full standalone runnable project.
 
-### 10.1. Controller có conditional GET
+### 10.1. Controller with Conditional GET
 
 ```java
 package example.catalog.api;
@@ -607,8 +607,8 @@ public class CatalogController {
 
         ProductView product = service.findPublicProduct(id);
 
-        // Version phải được sinh từ nguồn có thẩm quyền và đổi khi
-        // những dữ liệu ảnh hưởng representation thực sự thay đổi.
+        // Version must come from an authoritative source and change whenever
+        // representation-affecting data actually changes.
         String etag = "\"product-" + product.id()
                 + "-v" + product.version() + "\"";
 
@@ -632,32 +632,32 @@ interface CatalogQueryService {
 }
 ```
 
-`WebRequest.checkNotModified(etag)` cho phép Spring xử lý các điều kiện GET/HEAD liên quan validator. Khi không đổi, controller trả `304` **không có body**; khi đổi, trả `200` với dữ liệu hiện hành.
+`WebRequest.checkNotModified(etag)` lets Spring handle validator-based GET/HEAD preconditions. When unchanged, the controller returns `304` **with no body**; when changed, it returns `200` with current data.
 
-**Giới hạn ví dụ:**
+**Example limitations:**
 
-- Service cần bảo đảm chỉ cung cấp dữ liệu **công khai**; response phụ thuộc user không được gắn `public` một cách máy móc.
-- `product.id()` và `version` phải đáng tin cậy để tạo ETag an toàn; nếu ID chứa ký tự lạ hoặc có nhiều biến thể (`Accept-Language`, định dạng), cần chiến lược validator tương ứng.
-- Response 404, validation/security errors cần policy riêng, không kế thừa bừa bãi cache policy `public`.
-- `checkNotModified` không biến dữ liệu trong DB thành snapshot nhất quán; cần kiểm soát tính nguyên tử của version và representation.
-- Code chỉ mô tả origin HTTP; việc một CDN thực sự lưu/trả stale phải kiểm thử ở tầng cache.
+- The service must ensure only **public** data is served; user-dependent responses must never be mechanically tagged `public`.
+- `product.id()` and `version` must be trustworthy for building safe ETags; if IDs contain unusual characters or variants (`Accept-Language`, formats) exist, adapt the validator strategy accordingly.
+- 404, validation, and security error responses need their own policies, never blindly inheriting `public` cache policies.
+- `checkNotModified` does not turn DB reads into consistent snapshots; ensure atomicity between version and representation.
+- Code covers only the HTTP origin; whether a CDN actually caches or serves stale must be tested at the cache tier.
 
-### 10.2. Policy cho phép stale là hợp đồng khác
+### 10.2. Policies Permitting Stale Use Are Different Contracts
 
-Với một endpoint danh mục công khai **đã được nghiệp vụ chấp nhận stale**, có thể dùng:
+For a public catalog endpoint **whose business rules explicitly tolerate staleness**, you can use:
 
 ```java
 private static final String CATALOG_STALE_POLICY =
     "public, max-age=60, stale-while-revalidate=30, stale-if-error=300";
 ```
 
-Gắn chuỗi này vào `Cache-Control` của **đúng endpoint**; không thay cho `CACHE_POLICY` có `must-revalidate` nếu yêu cầu không cho dùng stale. Các cache extension phải được hỗ trợ và kiểm thử bởi CDN/browser/proxy mục tiêu.
+Attach this string to `Cache-Control` on **that specific endpoint**; never swap it into `CACHE_POLICY` with `must-revalidate` when requirements forbid stale use. Extensions must be supported and tested on target CDNs/browsers/proxies.
 
-Nếu Spring version đang dùng có builder hỗ trợ những directives này, có thể sử dụng builder theo tài liệu phiên bản. Khi cần biểu đạt một extension cache mà API builder không hỗ trợ, header chuẩn là cách minh họa rõ ràng, nhưng chuỗi phải được rà soát và quản lý tập trung để tránh mỗi controller viết khác nhau.
+If your Spring version's builder supports these directives natively, use the builder per version docs. When expressing cache extensions not exposed by builder methods, explicit standard headers are clear, provided strings are centrally reviewed and managed rather than duplicated differently per controller.
 
-### 10.3. Chính sách cho endpoint riêng tư
+### 10.3. Policy for Private Endpoints
 
-Với API đọc order cá nhân:
+For personal order-read APIs:
 
 ```java
 return ResponseEntity.ok()
@@ -665,19 +665,19 @@ return ResponseEntity.ok()
     .body(orderView);
 ```
 
-Điều này **không thay cho xác thực/phân quyền**. Đối với endpoint cần dùng ETag và private cache, có thể cân nhắc `private, no-cache` với đánh giá quyền riêng tư rõ ràng; không bắt chước policy catalog `public`.
+This **does not replace authentication/authorization**. For endpoints needing ETags and private caching, consider `private, no-cache` with thorough privacy review—never copy the `public` catalog policy.
 
-## 11. Thực hành bằng curl: xác thực conditional GET
+## 11. Practice with curl: Verifying Conditional GET
 
-Giả sử origin hoặc một môi trường test chạy API catalog tại `http://localhost:8080`. Đoạn controller ở mục 10 trả version 42.
+Suppose an origin or test environment runs the catalog API at `http://localhost:8080`. The controller from Section 10 returns version 42.
 
-### 11.1. Request đầu tiên
+### 11.1. First Request
 
 ```bash
 curl -i http://localhost:8080/api/catalog/products/p-17
 ```
 
-Kỳ vọng:
+Expected:
 
 ```http
 HTTP/1.1 200 OK
@@ -688,16 +688,16 @@ Content-Type: application/json
 {"id":"p-17","name":"Bình giữ nhiệt","displayPrice":250000,"version":42}
 ```
 
-Response mẫu có thể khác về thứ tự header, tên charset hoặc format JSON tùy runtime. Điều cần xác nhận là **HTTP status, Cache-Control và validator** đúng contract.
+Sample responses may vary in header order, charset naming, or JSON formatting depending on runtime. What must be verified is **HTTP status, Cache-Control, and validator** matching the contract.
 
-### 11.2. Tái xác thực bằng If-None-Match
+### 11.2. Revalidating with If-None-Match
 
 ```bash
 curl -i http://localhost:8080/api/catalog/products/p-17 \
   -H 'If-None-Match: "product-p-17-v42"'
 ```
 
-Nếu representation chưa đổi, origin nên trả `304 Not Modified` mà không có body. Khi version đổi sang 43, request trên có thể nhận `200` và ETag mới:
+If unchanged, the origin should return `304 Not Modified` with no body. Once version bumps to 43, the same request receives `200` and the new ETag:
 
 ```http
 HTTP/1.1 200 OK
@@ -708,30 +708,30 @@ Content-Type: application/json
 {"id":"p-17","name":"Bình giữ nhiệt","displayPrice":260000,"version":43}
 ```
 
-**Quan trọng:** `curl` gọi trực tiếp vào origin **không chứng minh cache có được sử dụng**, càng không thể đo SWR/SIE. Cần test riêng qua CDN/gateway có caching thực sự, xem `Age`/cache metrics và kiểm soát clock/origin failure.
+**Important:** calling the origin directly with `curl` **does not prove caching is active**, let alone measure SWR/SIE. Test separately through a CDN/gateway with real caching, inspecting `Age`/cache metrics and controlling clocks/origin failures.
 
-### 11.3. Request buộc xác thực lại
+### 11.3. Request Forcing Revalidation
 
 ```bash
 curl -i http://localhost:8080/api/catalog/products/p-17 \
   -H 'Cache-Control: no-cache'
 ```
 
-Đây là cách client yêu cầu cache trung gian validate thay vì tự dùng bản cache cũ. Nếu chạy trực tiếp vào origin, header request này không tạo ra một phép thử đầy đủ về shared cache.
+This is how a client asks intermediate caches to validate instead of using a stale/cached copy directly. Calling the origin directly with this request header does not exercise shared-cache behavior.
 
-### 11.4. Kiểm tra header qua nhiều tầng
+### 11.4. Checking Headers Across Tiers
 
 ```bash
 curl -i https://api.example.test/api/catalog/products/p-17
 ```
 
-Địa chỉ `api.example.test` chỉ là ví dụ; trong kiểm thử thật phải thay bằng URL môi trường được cấp phép. So sánh phản hồi **qua CDN** với origin: `Cache-Control`, `ETag`, `Age`, `Vary`, status và các header chẩn đoán cache mà nền tảng công bố. Đừng gửi credential thật tới host ví dụ hoặc dịch vụ không do mình kiểm soát.
+`api.example.test` is an example only; substitute an authorized test environment URL. Compare responses **through the CDN** against the origin: `Cache-Control`, `ETag`, `Age`, `Vary`, status, and platform-published cache diagnostic headers. Never send real credentials to example hosts or unowned services.
 
-## 12. Kiểm thử Spring và kiểm thử cache theo thời gian
+## 12. Spring Testing and Time-Based Cache Testing
 
-### 12.1. Unit/integration test tại origin
+### 12.1. Origin Unit/Integration Tests
 
-Ví dụ JUnit 5 và Spring MVC Test với một `CatalogQueryService` giả lập. Đoạn này sử dụng controller ở mục 10:
+JUnit 5 and Spring MVC Test example with a mocked `CatalogQueryService`, using the controller from Section 10:
 
 ```java
 package example.catalog.api;
@@ -781,187 +781,184 @@ class CatalogCacheContractTest {
 }
 ```
 
-Test trên kiểm tra **origin contract**: controller sinh đúng validator, header và mã 304. Nó **không chứng minh** CDN đã lưu response, cache đã tôn trọng `must-revalidate` lúc origin chết, hoặc SWR/SIE hoạt động đúng. Những hành vi này thuộc kiểm thử tích hợp cache.
+This verifies the **origin contract**: the controller emits accurate validators, headers, and 304 status. It **does not prove** the CDN stored the response, respected `must-revalidate` during origin outage, or implemented SWR/SIE properly. Those belong to cache integration testing.
 
-### 12.2. Ma trận kiểm thử cho cache có đồng hồ điều khiển
+### 12.2. Test Matrix for Clock-Controlled Cache Testing
 
-Sử dụng một cache test/proxy cho phép điều khiển clock hoặc TTL, một origin giả lập có thể trả 200/304/503 và một client kiểm tra response. Nên chọn **một resource, một cache key, một bộ dữ liệu giả** để tránh nhiễu:
+Use a test cache/proxy with controllable clocks or TTLs, a mock origin capable of returning 200/304/503, and a verifying client. Stick to **one resource, one cache key, and synthetic data** to avoid noise:
 
-| Test | Response policy ban đầu | Thời điểm và origin | Kết quả cần kiểm chứng |
-| --- | --- | --- | --- |
-| Fresh hit | `max-age=60, must-revalidate` | Age 20, origin không cần gọi | Body cache có thể được dùng, số request origin không tăng |
-| Revalidation 304 | `max-age=60, must-revalidate` | Age 70, origin trả 304 | Cache validate rồi có thể trả body đã lưu; metadata được cập nhật |
-| Revalidation 200 | `max-age=60, must-revalidate` | Age 70, origin trả 200 v43 | Client nhận v43, cache không tiếp tục dùng v42 |
-| Origin unavailable | `max-age=60, must-revalidate` | Age 70, origin mất kết nối | **Không trả v42 stale**; xuất lỗi phù hợp |
-| SWR còn hiệu lực | `max-age=60, stale-while-revalidate=30` | Age 75, origin phản hồi chậm | Nếu hỗ trợ SWR, có thể trả v42 ngay và bắt đầu làm mới |
-| SWR hết hiệu lực | Cùng policy | Age 95 | Không dùng SWR làm lý do phát v42 ngay |
-| SIE còn hiệu lực | `max-age=60, stale-if-error=300` | Age 200, origin trả 503 | Cache có thể phục vụ v42 theo policy đã kiểm tra |
-| SIE hết hiệu lực | Cùng policy | Age 400, origin trả 503 | Không được dùng SIE để phát v42 |
-| `no-cache` | `private, no-cache` | Request lặp khi bản mới lưu | Cache phải validate trước khi dùng lại |
-| `no-store` | `no-store` | Request lặp | Cache tuân thủ không lưu/tái sử dụng response |
-| Không có bản sao | `stale-if-error=300` nhưng cache cold | Origin lỗi | Không có stale body để fallback |
-| Cache key theo ngôn ngữ | `Vary: Accept-Language` | Hai giá trị Accept-Language | Không dùng nhầm nội dung giữa hai biến thể |
-| Authorization | Dữ liệu riêng từng user | Hai user truy cập cùng URL | Shared cache không rò response user A sang B |
+| Test | Initial Response Policy | Timing and Origin | Outcome to Verify |
+|---|---|---|---|
+| Fresh hit | `max-age=60, must-revalidate` | Age 20, origin need not be called | Cached body usable, origin request count unchanged |
+| Revalidation 304 | `max-age=60, must-revalidate` | Age 70, origin returns 304 | Cache validates then serves stored body; metadata updated |
+| Revalidation 200 | `max-age=60, must-revalidate` | Age 70, origin returns 200 v43 | Client gets v43, cache stops serving v42 |
+| Origin unavailable | `max-age=60, must-revalidate` | Age 70, origin unreachable | **Never returns stale v42**; emits proper error |
+| Active SWR | `max-age=60, stale-while-revalidate=30` | Age 75, origin slow | If SWR supported, may return v42 immediately and trigger refresh |
+| Expired SWR | Same policy | Age 95 | Must not use SWR to serve v42 immediately |
+| Active SIE | `max-age=60, stale-if-error=300` | Age 200, origin returns 503 | Cache may serve v42 per verified policy |
+| Expired SIE | Same policy | Age 400, origin returns 503 | Must not use SIE to serve v42 |
+| `no-cache` | `private, no-cache` | Repeat request right after storing | Cache must validate before reuse |
+| `no-store` | `no-store` | Repeat request | Compliant cache neither stores nor reuses response |
+| No stored copy | `stale-if-error=300` while cache cold | Origin errors | No stale body available for fallback |
+| Language-keyed cache | `Vary: Accept-Language` | Two Accept-Language values | Never mixes content across variants |
+| Authorization | Per-user private data | Two users hit same URL | Shared cache never leaks user A's response to B |
 
-Trong các dòng “**có thể** phục vụ stale”, test phải xác định cache thực sự hỗ trợ extension và đã bật policy tương ứng. Việc cache **không** dùng stale dù header cho phép chưa đủ để kết luận sai chuẩn; còn việc phục vụ stale **trái với `must-revalidate`** là tình huống nghiêm trọng cần điều tra.
+In rows saying "**may** serve stale", tests must check whether the cache actually supports the extension and has the feature enabled. A cache choosing **not** to serve stale despite permitting headers is not necessarily non-compliant; serving stale **in violation of `must-revalidate`**, however, is a severe bug requiring investigation.
 
-### 12.3. Test kết hợp chỉ thị mâu thuẫn
+### 12.3. Testing Conflicting Directive Combinations
 
-Để phát hiện cấu hình không chủ đích, thêm test cho:
+To catch unintended configurations, add a test for:
 
 ```http
 Cache-Control: public, max-age=60, must-revalidate, stale-if-error=300
 ```
 
-Không dùng bộ header này làm contract production. Trong môi trường test, kiểm tra cache **không vi phạm ràng buộc `must-revalidate`**; nếu nền tảng có chính sách stale riêng khiến nó phát v42, phải sửa hoặc thiết kế lại cache policy cho rõ ý định.
+Never ship this header set as a production contract. In testing, confirm the cache **never violates `must-revalidate` constraints**; if platform stale policies override it and serve v42 anyway, fix or redesign the cache policy for clarity.
 
-Một hệ thống nên có **một chính sách nhất quán cho một loại resource**, thay vì dùng nhiều extension mâu thuẫn rồi trông chờ mọi browser/CDN hiểu giống nhau.
+Systems should maintain **one coherent policy per resource type** instead of mixing contradictory extensions hoping every browser/CDN interprets them identically.
 
-## 13. Vận hành và quan sát hiệu quả cache
+## 13. Operations and Cache Effectiveness Observability
 
-### 13.1. Đo hit rate cùng chất lượng dữ liệu
+### 13.1. Measuring Hit Rate Alongside Data Quality
 
-Chỉ số cache hit cao không đủ đánh giá thành công. Cần quan sát cả chất lượng:
+High cache hit rates alone do not confirm success. Monitor quality too:
 
-| Nhóm metric | Ý nghĩa | Cảnh báo điển hình |
-| --- | --- | --- |
-| Cache HIT/MISS/BYPASS | Bao nhiêu request được phục vụ tại cache | Hit giảm làm origin quá tải |
-| Revalidation count/rate | Bao nhiêu conditional requests tới origin | Tăng đột biến khi TTL hết đồng loạt |
-| 304 ratio | Tỷ lệ origin xác nhận representation chưa đổi | Quá thấp có thể cho thấy validator/version không phù hợp |
-| Origin latency, p95/p99 | Tác động khi cache bắt buộc revalidate | Revalidation làm tăng latency sau TTL |
-| Age at response | Bản cache có tuổi bao nhiêu | Tuổi vượt freshness hoặc stale window dự kiến |
-| Stale served count | Bao nhiêu request nhận stale theo SWR/SIE | Trở nên thường xuyên, che downtime origin |
-| Origin 5xx/network errors | Lỗi upstream thực tế | SIE có thể che lỗi khỏi metric HTTP 5xx của client |
-| Purge propagation | Thời gian mất hiệu lực toàn edge | Nội dung phải gỡ vẫn xuất hiện |
-| Cross-user cache anomaly | Dấu hiệu nhầm cache key giữa identity | Nguy cơ lộ dữ liệu |
+| Metric Group | Meaning | Typical Alert |
+|---|---|---|
+| Cache HIT/MISS/BYPASS | How many requests are served by caches | Hit drop overloads origin |
+| Revalidation count/rate | How many conditional requests hit origin | Spikes when TTLs expire in unison |
+| 304 ratio | Share of origin checks confirming unchanged representation | Too low may signal misaligned validators/versions |
+| Origin latency, p95/p99 | Impact when caches must revalidate | Revalidation raises post-TTL latency |
+| Age at response | How old served cached copies are | Age exceeds expected freshness or stale window |
+| Stale served count | Requests served stale via SWR/SIE | Becomes frequent, masking origin downtime |
+| Origin 5xx/network errors | Actual upstream failures | SIE can hide failures from client-side 5xx metrics |
+| Purge propagation | Time to invalidate across all edges | Removed content continues appearing |
+| Cross-user cache anomaly | Signs of cache-key collisions across identities | Data leak risk |
 
-**Đặc biệt với SIE**, API client có thể vẫn nhận `200` trong khi origin đang lỗi. Nếu chỉ theo dõi 5xx từ góc nhìn client, hệ thống sẽ **bỏ sót suy giảm của origin**. Phải giữ metric và alert ở cả cache lẫn origin.
+**Especially with SIE**, API clients can still see `200` while the origin is failing. Monitoring only client-facing 5xx metrics will **miss origin degradation**. Maintain metrics and alerts at both cache and origin tiers.
 
-### 13.2. SLO phải phản ánh nghiệp vụ
+### 13.2. SLOs Must Reflect Business Semantics
 
-Một API catalog có thể đặt mục tiêu:
+A catalog API might set targets for:
 
-- Độ trễ p95 khi cache hit.
-- Tỷ lệ response có stale age **không vượt ngưỡng được phê duyệt**.
-- Thời gian origin phục hồi sau sự cố.
-- Tỷ lệ sai lệch giá hiển thị nếu có, nhưng **không dùng cache để xác nhận giá thanh toán**.
+- p95 latency on cache hits.
+- Share of responses with stale age **within approved bounds**.
+- Origin recovery time after outages.
+- Display-price discrepancy rate if any, while **never using caches to finalize checkout pricing**.
 
-Một API số dư hoặc quyền truy cập có thể có ràng buộc mạnh hơn:
+A balance or access-control API carries stricter constraints:
 
-- Không phục vụ dữ liệu stale chưa xác thực.
-- Khi nguồn có thẩm quyền không sẵn sàng, trả lỗi/degraded mode chứ không trả giá trị cũ như thật.
-- Tất cả thao tác ghi vẫn được kiểm tra tại transaction boundary.
+- Never serve unvalidated stale data.
+- When the authoritative source is unavailable, return an error/degraded state rather than presenting old values as live.
+- All write operations still validate at transaction boundaries.
 
-Đây là quyết định nghiệp vụ và kiến trúc, không thể suy ra chỉ từ tên directive.
+These are business and architectural decisions, never derivable from directive names alone.
 
-### 13.3. Runbook khi cache trả dữ liệu lỗi thời
+### 13.3. Runbook When Caches Serve Outdated Data
 
-1. Xác định URL/resource, cache key, user segment, TTL, thời điểm thay đổi dữ liệu.
-2. Thu thập response headers `Cache-Control`, `Age`, `ETag`, `Date`, `Vary`; bỏ giá trị credential khi lưu log.
-3. Kiểm tra origin representation/ETag và đối chiếu version ở cache.
-4. Xem CDN cache rule, TTL override, purge status và chế độ stale-on-error.
-5. Nếu có rò dữ liệu hoặc lỗi nghiệp vụ nghiêm trọng, thực hiện giảm thiểu có kiểm soát: tắt caching cho route, purge, rollback cấu hình và xác minh.
-6. Thêm integration test tái hiện lỗi với clock/origin giả lập, cập nhật tài liệu policy.
+1. Identify URL/resource, cache key, user segment, TTL, data modification time, DB version, and client-observed price.
+2. Trace the mutation: did PATCH commit? What were the response status/version? Were there rollbacks, 409/412s, or later writes?
+3. Inspect the read path: did the response come from browser, CDN, gateway, local cache, Redis, or read replica; check `Age`, `ETag`, cache headers, and traces.
+4. Compare versions: primary DB v6 vs. which caches still hold v5; is a search index/materialized view lagging?
+5. Mitigate in controlled steps: disable caching for the route, purge, roll back configs, and verify.
+6. Add integration tests reproducing the bug with mocked clocks/origins and update policy documentation.
 
-Không kết luận cache “bị bug” chỉ vì thấy một bản cũ. Trước hết xác định policy có **cho phép stale** hay không và tình huống đang nằm trong cửa sổ nào.
+Never declare caching "buggy" simply upon spotting an old copy. First determine whether the policy **permits staleness** and which window the request fell into.
 
-## 14. Những phản mẫu cần tránh
+## 14. Anti-Patterns to Avoid
 
-| Phản mẫu | Hậu quả | Cách thiết kế lại |
-| --- | --- | --- |
-| Dùng `must-revalidate` như synonym của `no-store` | Dữ liệu vẫn có thể được lưu/phục vụ khi fresh | Chọn `no-store` nếu mục tiêu thật sự là cấm lưu |
-| Dùng `no-cache` để bảo đảm không lưu PII | Cache có thể giữ bản sao để validate | Đánh giá `private`/`no-store` và chính sách riêng tư |
-| Kết hợp `must-revalidate` với `stale-while-revalidate`/`stale-if-error` vô điều kiện | Policy mâu thuẫn, hành vi tùy cache | Chọn ưu tiên freshness hoặc availability rõ ràng |
-| Cho stale-if-error vô thời hạn | Trả dữ liệu rất cũ trong sự cố kéo dài | Giới hạn stale window và đo `Age` |
-| Chọn max-age dài cho giá chốt đơn | Thanh toán theo giá cũ | Cache giá hiển thị; xác nhận giá tại bước commit |
-| Dùng stale cho kết quả authorization | Duy trì quyền đã bị thu hồi | Không phục vụ stale cho quyết định nhạy cảm |
-| Cache public response phụ thuộc user | Rò dữ liệu giữa tài khoản | `private`/`no-store`, đúng cache key và auth |
-| ETag chỉ dựa trên một cột không đại diện đủ body | Origin trả 304 sai | Validator bao trùm mọi thay đổi representation |
-| Không kiểm thử lúc origin lỗi | SIE không hoạt động hoặc làm trái must-revalidate | Fault injection và kiểm thử end-to-end |
-| Chỉ kiểm tra cache hit rate | Origin lỗi vẫn bị che bởi stale 200 | Đo cache status, origin 5xx, stale served |
-| Đặt chính sách khác nhau ở origin và CDN mà không có ADR | Không biết hành vi cuối cùng | Ghi policy theo route, kiểm tra override |
-| Client suy ra POST chưa commit sau 504 | Retry gây tạo đơn/thu tiền trùng | Idempotency key, trạng thái operation và đối soát |
-| Purge được xem như tức thời toàn cầu | Một edge vẫn trả bản cũ | Kiểm tra propagation và có fallback cho nghiệp vụ nhạy cảm |
+| Anti-Pattern | Consequence | Redesign Approach |
+|---|---|---|
+| Using `must-revalidate` as a synonym for `no-store` | Data is still stored and served while fresh | Pick `no-store` if storage is truly forbidden |
+| Using `no-cache` to guarantee PII is never stored | Caches may retain copies for validation | Evaluate `private`/`no-store` and privacy rules |
+| Unconditionally mixing `must-revalidate` with `stale-while-revalidate`/`stale-if-error` | Contradictory policy, cache-dependent behavior | Pick explicit priority: freshness or availability |
+| Setting unbounded `stale-if-error` | Serves very old data during long outages | Bound stale windows and monitor `Age` |
+| Long `max-age` for checkout prices | Charges customers outdated prices | Cache display prices only; verify prices at commit |
+| Serving stale copies for authorization decisions | Honors revoked permissions | Never serve stale on sensitive decisions |
+| Publicly caching user-dependent responses | Cross-account data leaks | `private`/`no-store`, proper cache keys, and auth |
+| ETag built from a single column that fails to cover the body | Origin emits false 304s | Cover every representation dependency in validator |
+| Skipping tests during origin failure | SIE fails to trigger or violates must-revalidate | Fault injection and end-to-end tests |
+| Watching only cache hit rates | Origin errors masked by stale 200s | Track cache status, origin 5xx, and stale-served counts |
+| Setting conflicting origin and CDN policies without an ADR | Final behavior unknown | Document per-route policy and audit overrides |
+| Client assuming POST did not commit after 504 | Retries create duplicate orders/charges | Idempotency keys, operation status lookups, and reconciliation |
+| Treating purges as globally instantaneous | Some edges keep serving old copies | Measure propagation and add fallbacks for sensitive flows |
 
-## 15. Bài thực hành: thiết kế cache cho API thương mại điện tử
+## 15. Practical Exercise: Designing Caching for an E-Commerce API
 
-### 15.1. Đề bài
+### 15.1. Problem Statement
 
-Một hệ thống REST API có bốn endpoint:
+A REST API system has four endpoints:
 
-1. `GET /api/catalog/products/{id}`: mô tả và hình ảnh public, có thể chậm cập nhật tối đa vài phút.
-2. `GET /api/catalog/pricing-rules`: quy tắc giá/thuế công khai nhưng **sau 30 giây phải xác nhận mới**.
-3. `GET /api/orders/{id}`: dữ liệu cá nhân người mua, gồm địa chỉ và chi tiết đơn hàng.
-4. `POST /api/orders`: tạo đơn và đặt giữ hàng, có thể bị timeout khi backend bận.
+1. `GET /api/catalog/products/{id}`: public descriptions and images; tolerable update lag up to a few minutes.
+2. `GET /api/catalog/pricing-rules`: public pricing/tax rules, yet **after 30 seconds must re-verify freshness**.
+3. `GET /api/orders/{id}`: buyer's personal data, including shipping address and order details.
+4. `POST /api/orders`: creates order and reserves stock; can time out when backend is busy.
 
-Hệ thống dùng CDN trước origin. Origin đôi lúc trả 503 trong khoảng 2 phút. Người dùng vẫn nên xem được mô tả catalog cũ trong giới hạn đã chấp thuận, nhưng không được xác nhận giá/thuế hoặc số lượng tồn kho từ một bản stale.
+A CDN sits in front of the origin. The origin occasionally returns 503 for ~2 minutes. Users should still see slightly stale catalog descriptions within approved bounds, yet pricing/tax rules and inventory availability must never be confirmed from stale copies.
 
-**Hãy thực hiện:**
+**Tasks:**
 
-1. Chọn `Cache-Control` cho ba endpoint GET và giải thích từng directive.
-2. Viết request/reply đầu tiên cho pricing rules có `ETag`, sau đó conditional GET trả `304`.
-3. Mô tả điều gì xảy ra khi pricing rules stale và origin 503. Vì sao không nên trả bản cũ?
-4. Mô tả điều gì xảy ra khi catalog stale và origin 503, khi có `stale-if-error` phù hợp.
-5. Nêu hai phép thử để chứng minh private order response không bị CDN phục vụ nhầm user.
-6. Xác định điều kiện cho phép retry POST sau khi nhận 504, tránh tạo hai đơn.
-7. Lập một dashboard gồm các metric cho hit rate, revalidation, stale served và origin errors.
+1. Select `Cache-Control` for the three GET endpoints and explain each directive.
+2. Write the initial pricing-rules request/reply with `ETag`, followed by a conditional GET returning `304`.
+3. Describe what happens when pricing rules go stale and origin returns 503. Why must stale copies not be served?
+4. Describe what happens when catalog goes stale and origin returns 503, when `stale-if-error` is configured appropriately.
+5. State two tests proving private order responses are never mis-served across users by the CDN.
+6. Define the preconditions allowing POST retries after 504 without creating duplicate orders.
+7. Design a dashboard listing metrics for hit rate, revalidation, stale served, and origin errors.
 
-### 15.2. Gợi ý lời giải
+### 15.2. Solution Guide
 
-**Catalog công khai** (ví dụ cho phép hiển thị cũ trong vài phút):
+**Public catalog** (e.g., tolerable display staleness for a few minutes):
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=30, stale-if-error=180
 ETag: "catalog-p17-v42"
 ```
 
-Giới hạn SIE minh họa là khoảng 60 + 180 = 240 giây kể từ độ tuổi tính toán của cache. Không được dùng bản này để thực hiện quyết định bán hàng cuối cùng.
+Illustrative SIE ceiling is roughly 60 + 180 = 240 seconds of cache-computed age. Never use this copy to finalize sales decisions.
 
-**Pricing rules công khai** nhưng yêu cầu hết hạn phải tái xác thực:
+**Public pricing rules** requiring mandatory revalidation upon expiry:
 
 ```http
 Cache-Control: public, max-age=30, must-revalidate
 ETag: "pricing-rules-v9"
 ```
 
-Ở tuổi 40 giây, cache gửi `If-None-Match: "pricing-rules-v9"`. Origin trả 304 thì cache dùng lại body đã lưu và cập nhật metadata; nếu origin không thể validate vì 503, cache **không được trả bản stale** theo `must-revalidate`, mà phải trả lỗi phù hợp.
+At age 40 seconds, the cache sends `If-None-Match: "pricing-rules-v9"`. If origin returns 304, the cache reuses its stored body and updates metadata; if origin cannot validate due to 503, the cache **must not serve stale** per `must-revalidate` and must return an appropriate error.
 
-**Đơn hàng cá nhân:**
+**Personal order:**
 
 ```http
 Cache-Control: private, no-store
 ```
 
-Endpoint vẫn phải xác thực/phân quyền từng người và kiểm tra tenant/ownership; không dựa vào cache header để bảo vệ dữ liệu.
+The endpoint must still authenticate/authorize per caller and enforce tenant/ownership checks; never rely on cache headers to protect data.
 
-**Tạo đơn qua POST:** Không dùng cache GET để xác định transaction. Sau timeout/504, client có thể gửi lại **cùng `Idempotency-Key` và cùng payload** theo contract hoặc tra cứu kết quả; origin phải lưu bằng chứng xử lý bền vững để không lặp thanh toán/giữ hàng.
+**Order creation via POST:** Never use GET caching for transactions. After a timeout/504, clients can retry with **the same `Idempotency-Key` and same payload** per contract or poll status; the origin must persist durable processing records to avoid duplicate charges/reservations.
 
-**Test riêng tư:** (a) user A và user B gọi cùng URI qua CDN, B không bao giờ nhận body của A; (b) user không có quyền gọi URL đã được A truy cập, origin vẫn từ chối và cache không trả body đã lưu. Test thêm các trường hợp token thay đổi, logout và CDN rule override.
+**Privacy tests:** (a) user A and user B request the same URI through the CDN—B never sees A's body; (b) an unauthorized user calls a URL previously accessed by A—origin still denies and cache never serves the stored body. Also test token rotation, logout, and CDN rule overrides.
 
-### 15.3. Checklist tự đánh giá
+### 15.3. Self-Assessment Checklist
 
-- [ ] Phân biệt đúng fresh/stale, `Age`, freshness lifetime và revalidation.
-- [ ] `must-revalidate` không bị mô tả nhầm thành “bỏ qua cache”.
-- [ ] `no-cache`, `no-store`, `private`, `proxy-revalidate`, `s-maxage` có vai trò khác nhau.
-- [ ] SWR chỉ phục vụ stale trong cửa sổ cho phép khi cache hỗ trợ; SIE chỉ fallback khi có lỗi phù hợp.
-- [ ] Không thiết kế policy cố ý mâu thuẫn giữa `must-revalidate` và các chỉ thị cho phép stale.
-- [ ] ETag/304 có contract chính xác; validator thay đổi khi representation đổi.
-- [ ] Dữ liệu cá nhân và authorization được bảo vệ ở cả HTTP cache lẫn origin.
-- [ ] Cache CDN được kiểm thử qua đường đi thật, gồm trường hợp origin mất kết nối.
-- [ ] Có đo stale age, cache HIT/MISS, 304, 5xx origin và kết quả purge.
-- [ ] POST có side effect được bảo vệ bằng idempotency, không retry ngây thơ sau 504.
+- [ ] Accurately distinguish fresh/stale, `Age`, freshness lifetime, and revalidation.
+- [ ] `must-revalidate` is never misdescribed as "skip caching".
+- [ ] `no-cache`, `no-store`, `private`, `proxy-revalidate`, and `s-maxage` have distinct roles.
+- [ ] SWR serves stale only within its allowed window when supported; SIE falls back only on eligible errors.
+- [ ] Never design intentionally contradictory policies combining `must-revalidate` with stale-serving directives.
+- [ ] ETag/304 have clear contracts; validators update whenever representations change.
+- [ ] Personal data and authorization are protected at both HTTP cache and origin.
+- [ ] CDN caching tested over real delivery paths, including origin disconnects.
+- [ ] Metrics track stale age, cache HIT/MISS, 304, origin 5xx, and purge outcomes.
+- [ ] Side-effecting POSTs are protected by idempotency rather than naive retries after 504.
 
-## 16. Kết luận
+## 16. Conclusion
 
-`must-revalidate` có một cam kết cụ thể: **cache được dùng response khi còn fresh, nhưng không được tái sử dụng bản đã stale nếu chưa xác thực thành công với origin**. Nhờ đó, dữ liệu quá hạn không âm thầm trở thành câu trả lời có vẻ hợp lệ khi origin gặp sự cố. Ngược lại, `stale-while-revalidate` và `stale-if-error` cho phép **ưu tiên độ trễ hoặc khả năng xem nội dung trong một khoảng stale có giới hạn** khi nghiệp vụ chấp nhận.
+`must-revalidate` makes a concrete promise: **caches may serve the response while fresh, but must never reuse a stale copy without successful origin revalidation**. Thus, expired data never silently masquerades as valid answers during origin outages. Conversely, `stale-while-revalidate` and `stale-if-error` let systems **prioritize latency or content availability within bounded staleness windows** when business rules allow.
 
-Thiết kế REST API nên quyết định từ **ngưỡng cũ tối đa của dữ liệu, quyền truy cập, tác động nghiệp vụ và khả năng hỗ trợ của cache**; sau đó mới chọn `Cache-Control`, `ETag`, `Vary`, CDN rules và test strategy. Dữ liệu công khai có thể ưu tiên availability; dữ liệu quyền, tài chính và giao dịch phải được xác minh tại nơi có thẩm quyền. **Cache tăng hiệu năng và giảm tải, nhưng không được thay thế kiểm tra quyền và tính đúng đắn của nghiệp vụ.**
+REST API design should start from **maximum tolerable data staleness, access rights, business impact, and cache capabilities**—and only then pick `Cache-Control`, `ETag`, `Vary`, CDN rules, and test strategies. Public content can prioritize availability; permissions, financial data, and transactions must always be verified at the authoritative source. **Caching boosts performance and cuts load, yet must never replace permission checks and business correctness.**
 
-### Đặc tả nên đọc thêm
+### Further Specifications to Read
 
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, Age, Cache-Control, revalidation và stale.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): conditional requests, validators và 304.
-- [RFC 5861 — HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861): `stale-while-revalidate` và `stale-if-error`.
-
-
-
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, Age, Cache-Control, revalidation, and stale handling.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): conditional requests, validators, and 304.
+- [RFC 5861 — HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861): `stale-while-revalidate` and `stale-if-error`.

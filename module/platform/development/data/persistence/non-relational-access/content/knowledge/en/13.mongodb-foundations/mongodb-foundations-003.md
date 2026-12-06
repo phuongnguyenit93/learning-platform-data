@@ -1,26 +1,26 @@
-# Sử dụng Document hoặc codec ánh xạ đối tượng Java
+# Using `Document` or Codecs to Map Java Objects
 
-## 1. Hai cách đưa BSON vào ứng dụng Java
+## 1. Two Ways to Bring BSON into a Java Application
 
-MongoDB lưu dữ liệu dưới dạng **BSON document**: một tập trường có tên và giá trị, trong đó giá trị có thể là chuỗi, số, thời gian, mảng, đối tượng lồng nhau hoặc kiểu nhị phân. Khi ứng dụng Java đọc/ghi MongoDB, thường có hai cách phổ biến:
+MongoDB stores data as **BSON documents**: sets of named fields and values where values can be strings, numbers, dates/times, arrays, nested objects, or binary data. When Java applications read from and write to MongoDB, two common approaches are used:
 
-1. Dùng **`org.bson.Document`**: một đối tượng dạng map cho phép thao tác trường theo tên và tạo cấu trúc linh hoạt.
-2. Dùng **POJO cùng `CodecRegistry`**: driver tự mã hóa đối tượng Java thành BSON và giải mã BSON thành đối tượng Java theo quy tắc ánh xạ đã cấu hình.
+1. Using **`org.bson.Document`**: a map-like object that lets you manipulate fields by name and build flexible structures.
+2. Using **POJOs with `CodecRegistry`**: the driver automatically encodes Java objects into BSON and decodes BSON back into Java objects according to configured mapping rules.
 
-Hai cách không đối lập tuyệt đối. Một ứng dụng có thể dùng POJO cho cấu trúc dữ liệu ổn định, `Document` cho một tập thuộc tính động, và **DTO/domain model riêng** để không ràng buộc nghiệp vụ vào schema lưu trữ. Cả hai cách vẫn phải xử lý đúng **tên trường, kiểu BSON, trường thiếu hoặc null, các mảng, version dữ liệu và lỗi codec**.
+These two approaches are not strictly mutually exclusive. An application can use POJOs for stable data structures, `Document` for dynamic attribute sets, and **separate DTOs/domain models** so business logic is not coupled to storage schemas. Both approaches must still handle **field names, BSON types, missing or null fields, arrays, data versioning, and codec errors** accurately.
 
-Bài thuộc chương **MongoDB căn bản** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong tổng thể module, Java còn truy cập **Redis (key–value), Cassandra (wide-column) và Neo4j (graph)**; riêng bài này tập trung vào **MongoDB document access** để xây một adapter đúng nghĩa, trước khi đánh giá query/index, transaction, nhất quán và xử lý lỗi ở các chủ đề tiếp theo.
+This lesson belongs to the **MongoDB Foundations** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Across the module, Java also accesses **Redis (key–value), Cassandra (wide-column), and Neo4j (graph)**; this lesson focuses specifically on **MongoDB document access** to build a proper adapter before evaluating queries/indexes, transactions, consistency, and error handling in later topics.
 
-**Kết quả học tập**: sau bài này, bạn có thể tạo và truy vấn `MongoCollection<Document>`, cấu hình `PojoCodecProvider` để dùng `MongoCollection<OrderDoc>`, ánh xạ cấu trúc lồng nhau, kiểm tra kiểu dữ liệu, xử lý schema evolution, và lựa chọn giữa linh hoạt của `Document` với tính tường minh của POJO hoặc mapper thủ công.
+**Learning outcomes:** After this lesson, you will be able to create and query `MongoCollection<Document>`, configure `PojoCodecProvider` to use `MongoCollection<OrderDoc>`, map nested structures, validate data types, handle schema evolution, and choose cleanly between the flexibility of `Document` and the explicitness of POJOs or manual mappers.
 
-## 2. Hiểu đúng mối quan hệ BSON – Document – POJO – Codec
+## 2. Understanding the BSON – Document – POJO – Codec Relationship
 
 ~~~mermaid
 flowchart LR
     D["Domain / application model"] --> M["MongoDB adapter / mapping"]
-    M --> A["Document hoặc POJO"]
+    M --> A["Document or POJO"]
     A --> C["CodecRegistry / Codec"]
-    C --> B["BSON bytes qua MongoDB Java Driver"]
+    C --> B["BSON bytes via MongoDB Java Driver"]
     B --> S[("MongoDB collection")]
     S --> B
     B --> C
@@ -29,21 +29,21 @@ flowchart LR
     M --> D
 ~~~
 
-| Khái niệm | Nhiệm vụ | Điều cần tránh nhầm |
+| Concept | Responsibility | Misconception to Avoid |
 |---|---|---|
-| **BSON** | Định dạng nhị phân có hệ kiểu dữ liệu riêng | BSON không phải JSON thuần hoặc một Java Map |
-| **`org.bson.Document`** | Biểu diễn document động bằng các cặp key/value Java | Không có schema validation tự động chỉ vì tên là Document |
-| **POJO** | Lớp Java mô tả trường và đối tượng con | Có lớp Java không có nghĩa driver tự biết cách giải mã |
-| **`Codec<T>`** | Quy tắc encode/decode giá trị kiểu `T` từ/đến BSON | Không phải validation toàn bộ luật nghiệp vụ |
-| **`CodecRegistry`** | Định vị codec cho kiểu Java cần dùng | Codec bị thiếu/sai registry có thể gây lỗi ở runtime |
-| **`PojoCodecProvider`** | Tạo POJO codec từ mô hình lớp/conventions/annotations | Không phải bộ ORM tự xử lý mọi kiểu immutable hay quan hệ |
-| **MongoDB adapter** | Chọn query, chuyển đổi model, xử lý lỗi và giới hạn dữ liệu | Không nên để controller phụ thuộc trực tiếp vào `Document` |
+| **BSON** | Binary format with its own type system | BSON is not plain JSON or a Java Map |
+| **`org.bson.Document`** | Dynamic document representation using Java key/value pairs | Has no automatic schema validation just because it is named Document |
+| **POJO** | Java class describing fields and nested objects | Having a Java class does not mean the driver automatically knows how to decode it |
+| **`Codec<T>`** | Rules for encoding/decoding type `T` to/from BSON | Not a full business-rule validator |
+| **`CodecRegistry`** | Locates the codec for a required Java type | Missing or misordered codecs can fail at runtime |
+| **`PojoCodecProvider`** | Generates POJO codecs from class models/conventions/annotations | Not an ORM that handles every immutable type or relationship automatically |
+| **MongoDB adapter** | Selects queries, converts models, handles errors, enforces limits | Controllers should not depend directly on `Document` |
 
-**Một điểm rất quan trọng:** `Document` và POJO là hai hình thức **đại diện trong bộ nhớ Java**. Cả hai đều đi qua codec khi gửi BSON sang server. Phân biệt chính là **ai chịu trách nhiệm đặt tên/kiểm tra/truy xuất trường**: code thủ công qua `Document` hay lớp Java và bộ codec ánh xạ.
+**A critical point:** `Document` and POJOs are two **in-memory Java representations**. Both pass through codecs when sending BSON to the server. The key difference is **who is responsible for naming, validating, and extracting fields**: manual code using `Document` versus Java classes and mapping codecs.
 
-## 3. Một document đơn hàng làm ví dụ xuyên suốt
+## 3. A Running Order Document Example
 
-Giả sử dữ liệu muốn lưu:
+Suppose we want to store the following data:
 
 ~~~javascript
 {
@@ -66,29 +66,29 @@ Giả sử dữ liệu muốn lưu:
 }
 ~~~
 
-Đây là cú pháp minh họa theo **MongoDB shell**, không phải JSON nghiêm ngặt vì có `NumberLong`, `ISODate`. Nếu dùng `Document.parse` hoặc ứng dụng Java khác, phải theo cú pháp JSON/Extended JSON mà API hỗ trợ, không chép nguyên ký hiệu shell như một JSON chuẩn.
+This uses **MongoDB shell** syntax rather than strict JSON because of `NumberLong` and `ISODate`. If using `Document.parse` or other Java APIs, adhere to the JSON/Extended JSON syntax supported by that API rather than copying shell notation verbatim as standard JSON.
 
-Các bất biến nên định nghĩa trước khi chọn hình thức ánh xạ:
+Invariants to define before choosing a mapping style:
 
-| Trường | Ngữ nghĩa | Quy tắc cần xét |
+| Field | Semantics | Rules to Consider |
 |---|---|---|
-| `_id` | Danh tính đơn hàng trong collection | Duy nhất; chọn `String` hoặc `ObjectId` có chủ đích |
-| `customerId` | Khóa tham chiếu khách hàng | Không nhúng bí mật/tài khoản đầy đủ chỉ để tiện truy vấn |
-| `status` | Trạng thái nghiệp vụ | Giá trị hợp lệ và transition phải được kiểm tra |
-| `version` | Số phiên bản cho optimistic concurrency | Giữ nhất quán kiểu int64 và tăng theo quy tắc |
-| `shippingAddress` | Snapshot địa chỉ tại thời điểm đặt | Document lồng nhau, trường con có thể thiếu ở dữ liệu cũ |
-| `items` | Danh sách dòng hàng có thứ tự | Có thể trùng SKU; `lineId` mới là danh tính dòng |
-| `tags` | Nhãn đơn hàng | Nếu cần không trùng phải dùng quy tắc ghi phù hợp |
-| `createdAt` | Thời điểm tạo | Dùng kiểu date/BSON và chuẩn hóa UTC |
-| `schemaVersion` | Phiên bản schema lưu trữ | Giúp đọc dữ liệu cũ khi cấu trúc thay đổi |
+| `_id` | Order identity in the collection | Unique; intentionally choose `String` or `ObjectId` |
+| `customerId` | Customer reference key | Do not embed secrets or full account data merely for query convenience |
+| `status` | Business status | Allowed values and transitions must be validated |
+| `version` | Version number for optimistic concurrency | Keep Int64 type consistent and increment per rules |
+| `shippingAddress` | Address snapshot at order placement | Nested document; subfields may be missing in older records |
+| `items` | Ordered list of line items | May repeat SKUs; `lineId` provides line identity |
+| `tags` | Order labels | If uniqueness is required, use appropriate write operators |
+| `createdAt` | Creation timestamp | Use BSON Date type and normalize to UTC |
+| `schemaVersion` | Storage schema version | Enables reading older records when structure changes |
 
-Một document MongoDB có **giới hạn BSON khoảng 16 MiB**. Không đưa danh sách vô hạn, file PDF lớn hoặc toàn bộ lịch sử sự kiện vào một document chỉ vì MongoDB cho phép mảng lồng nhau.
+A MongoDB document has a **BSON size limit of roughly 16 MiB**. Do not store unbounded lists, large PDF files, or entire event histories in one document just because MongoDB allows nested arrays.
 
-## 4. Cách 1: thao tác trực tiếp bằng `Document`
+## 4. Approach 1: Working Directly with `Document`
 
-`Document` nằm trong package `org.bson` và hoạt động gần với một `Map<String,Object>`. Cấu trúc linh hoạt, dễ kiểm tra khi thử driver hoặc viết adapter cho dữ liệu chưa ổn định. Đổi lại, lỗi tên trường hoặc ép kiểu thường chỉ xuất hiện lúc chạy.
+`Document` lives in `org.bson` and behaves much like a `Map<String, Object>`. It is flexible and convenient for testing the driver or writing adapters for evolving data. The trade-off is that field name typos or casting issues usually surface only at runtime.
 
-### 4.1. Tạo document với các đối tượng con
+### 4.1. Building a Document with Nested Objects
 
 ~~~java
 import java.util.Date;
@@ -119,9 +119,9 @@ Document order = new Document("_id", "O-1024")
     .append("schemaVersion", 1);
 ~~~
 
-Đoạn mã tạo **một object tree trong JVM**, chưa ghi xuống MongoDB. Chọn `1L` nhằm tạo số Java `Long` cho trường version; dùng `1` thường là `Integer`. Trong code thật, `createdAt` nên lấy từ một `Clock` có thể kiểm thử và quy định độ chính xác.
+This snippet creates an **in-memory object tree in the JVM**; it has not yet written anything to MongoDB. Choosing `1L` produces a Java `Long` for `version`; using `1` would produce an `Integer`. In real code, `createdAt` should come from a testable `Clock` with defined precision.
 
-### 4.2. Ghi, đọc và giới hạn kết quả
+### 4.2. Writing, Reading, and Bounding Results
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -136,16 +136,16 @@ orders.insertOne(order);
 
 Document saved = orders.find(eq("_id", "O-1024")).first();
 if (saved == null) {
-    // Kết quả đọc hợp lệ nhưng không tìm thấy trên read path đã chọn.
+    // Valid read result, but document not found on the chosen read path.
     throw new IllegalStateException("Order not found");
 }
 ~~~
 
-Ở đây `database` là `MongoDatabase` do infrastructure cung cấp, đã cấu hình host, TLS, authentication, timeout và connection pool. Dùng **một `MongoClient` quản lý theo vòng đời ứng dụng**, không mở client mới cho từng HTTP request. Lệnh `insertOne` có thể ném lỗi trùng `_id`, lỗi dữ liệu hoặc kết nối; không biến các lỗi đó thành `saved == null`.
+Here `database` is a `MongoDatabase` provided by infrastructure already configured with hosts, TLS, authentication, timeouts, and a connection pool. Use **a single `MongoClient` managed by the application lifecycle**, rather than opening a new client per HTTP request. `insertOne` can throw duplicate `_id`, data, or connection errors; do not collapse those failures into `saved == null`.
 
-Nếu chỉ cần liệt kê dữ liệu, phải đặt bộ lọc, projection, sort và limit rõ ràng. `find()` không giới hạn không phù hợp với collection lớn.
+When listing records, always apply explicit filters, projections, sorts, and limits. Unbounded `find()` is unsuitable for large collections.
 
-### 4.3. Đọc kiểu dữ liệu: đừng ép kiểu mù quáng
+### 4.3. Reading Data Types: Never Cast Blindly
 
 ~~~java
 import java.util.List;
@@ -171,11 +171,11 @@ if (items == null) {
 }
 ~~~
 
-Mẫu dùng `instanceof` pattern matching của Java hiện đại. Nó chỉ kiểm tra `version` thuộc nhóm `Number`; ứng dụng có quy tắc tiền tệ/kiểu số chặt chẽ cần validate thêm việc **giá trị nguyên, phạm vi, BSON type và không tràn**. Không ép `BigDecimal` hoặc `Decimal128` tùy tiện qua `double`.
+This uses modern Java `instanceof` pattern matching. It only verifies that `version` is a `Number`; applications with strict monetary or numeric rules must additionally validate **integer values, bounds, exact BSON types, and overflow**. Never pass `BigDecimal` or `Decimal128` arbitrarily through `double`.
 
-`getList("items", Document.class)` giả định tất cả phần tử là `Document`. Dữ liệu hỏng hoặc schema cũ có thể khiến kiểu trả về không như mong đợi; adapter phải có cách báo **INVALID_STORED_DATA**, thay vì âm thầm tạo list rỗng.
+`getList("items", Document.class)` assumes all elements are `Document` instances. Corrupt data or legacy schemas can yield unexpected element types; the adapter should signal **INVALID_STORED_DATA** rather than silently substituting an empty list.
 
-### 4.4. Phân biệt trường vắng mặt, null và rỗng
+### 4.4. Distinguishing Absent Fields, Null, and Empty Objects
 
 ~~~java
 Document missing = new Document("_id", "A");
@@ -189,21 +189,21 @@ boolean nullHasField = explicitNull.containsKey("promotion"); // true
 boolean emptyHasField = emptyObject.containsKey("promotion"); // true
 ~~~
 
-Nếu gọi `get("promotion")`, cả **missing** lẫn **explicit null** đều có thể trả `null`. Khi domain cần phân biệt, phải dùng `containsKey` và kiểm tra kiểu. Truy vấn MongoDB `{promotion:null}` còn có thể chọn cả document không có trường; nếu chỉ muốn explicit BSON null, sử dụng điều kiện kiểu/hiện diện phù hợp.
+Calling `get("promotion")` can return `null` for both **missing** and **explicit null**. When the domain must distinguish them, use `containsKey` and check the type. A MongoDB query `{promotion: null}` also matches documents without the field; to match explicit BSON null only, use appropriate type/existence predicates.
 
-**Không tự chuẩn hóa** missing, null, `{}`, `[]` và `""` thành một giá trị khi chưa biết ý nghĩa nghiệp vụ.
+**Do not automatically normalize** missing, null, `{}`, `[]`, and `""` into a single value without knowing their business meaning.
 
-### 4.5. Điểm mạnh và yếu của `Document`
+### 4.5. Strengths and Weaknesses of `Document`
 
-**Ưu điểm:** thay đổi cấu trúc nhanh, tiện kiểm tra dữ liệu BSON động, dễ xử lý bản ghi có bộ thuộc tính chưa xác định trước hoặc cần migration từng phần.
+**Strengths:** fast structural iteration, convenient inspection of dynamic BSON data, easy handling of records with varying attribute sets or partial migrations.
 
-**Nhược điểm:** tên trường là chuỗi rải rác; dễ typo; kiểm tra kiểu chủ yếu ở runtime; khó mô tả bất biến trên compile-time; logic đọc dễ tràn vào controller; thay schema có thể làm nhiều phép `getString/getLong` bị lỗi không được dự kiến.
+**Weaknesses:** field names scattered as raw strings; typo-prone; type checks deferred to runtime; hard to express compile-time invariants; read logic easily leaks into controllers; schema changes can cause unexpected failures in `getString`/`getLong` calls.
 
-Một cách giảm rủi ro là gom mapping trong **một adapter**, dùng hằng tên trường có mục đích rõ, và dùng DTO/domain được validate khi đi qua ranh giới nghiệp vụ.
+To reduce risk, centralize mapping inside **a single adapter**, use purposefully named field constants, and convert to validated DTOs/domain objects before crossing the business boundary.
 
-## 5. `BsonDocument`, `Document` và JSON khác nhau thế nào?
+## 5. How Do `BsonDocument`, `Document`, and JSON Differ?
 
-MongoDB Java Driver còn có `org.bson.BsonDocument`, lưu giá trị bằng các lớp BSON có kiểu cụ thể như `BsonString`, `BsonInt32`, `BsonInt64`, `BsonArray` hoặc `BsonDateTime`.
+The MongoDB Java Driver also provides `org.bson.BsonDocument`, which stores values using strongly typed BSON classes like `BsonString`, `BsonInt32`, `BsonInt64`, `BsonArray`, or `BsonDateTime`.
 
 ~~~java
 import org.bson.BsonDocument;
@@ -218,24 +218,24 @@ String id = typed.getString("_id").getValue();
 long version = typed.getInt64("version").getValue();
 ~~~
 
-| Biểu diễn | Cách truy xuất | Hợp với trường hợp |
+| Representation | Access Style | Best Suited For |
 |---|---|---|
-| `Document` | Giá trị Java phổ thông, `Map`-like | CRUD thông thường, mapping động |
-| `BsonDocument` | Đối tượng `BsonValue` mang kiểu BSON cụ thể | Cần kiểm soát kiểu BSON và thao tác ở tầng protocol |
-| `RawBsonDocument` | Biểu diễn BSON thô/lazy theo API driver | Tối ưu hoặc công cụ chuyên biệt, cần hiểu ownership và decoding |
-| POJO + codec | Thuộc tính Java đã định nghĩa | Schema tương đối ổn định, muốn type-safety tại ranh giới Java |
+| `Document` | Common Java values, `Map`-like | Standard CRUD, dynamic mapping |
+| `BsonDocument` | Explicit `BsonValue` objects carrying exact BSON types | Strict BSON type control and protocol-level operations |
+| `RawBsonDocument` | Raw/lazy BSON representation per driver API | Specialized optimizations/tooling requiring understanding of ownership and decoding |
+| POJO + codec | Strongly typed Java properties | Relatively stable schemas wanting Java-boundary type safety |
 
-`Document.toJson()` có thể tạo **MongoDB Extended JSON** để biểu diễn kiểu như `ObjectId`, date hay binary. Nó **không phải** serializer JSON API mặc định cho client web, cũng không phải cơ chế che giấu PII. Không log `Document.toJson()` cho đơn hàng chứa địa chỉ, token hay tài khoản.
+`Document.toJson()` can produce **MongoDB Extended JSON** to represent types like `ObjectId`, dates, or binary data. It is **not** a default web-client REST JSON serializer, nor is it a PII-redaction tool. Never log `Document.toJson()` for orders containing addresses, tokens, or account details.
 
-`Document.parse(...)` nhận dữ liệu theo quy tắc của driver/Extended JSON, không tự kiểm chứng luật business và không mặc định nhận mọi cú pháp shell. Nếu nhận JSON từ client HTTP, nên validate schema và quyền trước khi lưu; không cho caller tự quyết định các trường như `status`, `tenantId`, `version` hoặc quyền admin.
+`Document.parse(...)` parses inputs according to driver/Extended JSON rules; it does not validate business rules and does not accept all shell syntax by default. When receiving HTTP JSON from clients, validate schema and permissions before persisting; never allow callers to set fields like `status`, `tenantId`, `version`, or admin flags directly.
 
-## 6. Cách 2: POJO codec – đưa schema thành lớp Java
+## 6. Approach 2: POJO Codecs – Turning Schema into Java Classes
 
-Khi document có cấu trúc tương đối ổn định, POJO giúp truy cập trường qua getter/setter có kiểu. Driver dùng một `Codec<T>` để chuyển `OrderDoc` sang BSON và ngược lại.
+When documents have a fairly stable structure, POJOs provide typed getter/setter access. The driver uses a `Codec<T>` to convert `OrderDoc` to BSON and back.
 
-### 6.1. Viết POJO có cấu trúc dễ giải mã
+### 6.1. Writing a POJO Structured for Easy Decoding
 
-Ví dụ một lớp storage model có **public no-argument constructor** và **public getter/setter** để phù hợp với cấu hình POJO codec thông dụng. Lớp sau là **model lưu trữ**, không nhất thiết là entity/domain model:
+For example, a storage model class with a **public no-argument constructor** and **public getters/setters** compatible with standard POJO codec conventions. Note that this class is a **storage model**, not necessarily the domain entity:
 
 ~~~java
 import java.util.Date;
@@ -318,13 +318,13 @@ public class OrderDoc {
 }
 ~~~
 
-Ví dụ cố ý dùng kiểu wrapper `Long`, `Integer` để phân biệt trường thiếu/null với số `0`; phần mapping vào domain sẽ kiểm tra null và giá trị hợp lệ. Trường `version` không tự tăng vì được khai báo là `Long`.
+This example intentionally uses wrapper types `Long` and `Integer` to distinguish missing/null fields from `0`; domain mapping checks for nulls and valid values. Declaring `version` as `Long` does not make it auto-increment.
 
-**Lưu ý annotations:** `@BsonId` chỉ định trường ánh xạ thành `_id`; `@BsonIgnore` loại getter tính toán khỏi dữ liệu lưu khi cơ chế annotation của POJO codec được bật phù hợp. `@BsonProperty("stored_name")` có thể đổi tên trường nếu muốn, nhưng ví dụ dùng tên mặc định cho `customerId` và các thuộc tính khác để tránh nhầm giữa property Java với field BSON.
+**Annotation notes:** `@BsonId` marks the property mapped to `_id`; `@BsonIgnore` excludes the computed getter from persistence when POJO codec annotation conventions are enabled appropriately. `@BsonProperty("stored_name")` can rename fields if needed, though this example keeps matching names for `customerId` and other fields to avoid confusion between Java properties and BSON fields.
 
-### 6.2. Tạo CodecRegistry và MongoClient
+### 6.2. Configuring `CodecRegistry` and `MongoClient`
 
-Một đoạn cấu hình điển hình của **MongoDB Java Sync Driver**:
+Typical configuration with the **MongoDB Java Sync Driver**:
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -361,39 +361,39 @@ try (MongoClient client = MongoClients.create(settings)) {
         database.getCollection("orders", OrderDoc.class);
 
     OrderDoc existing = orders.find().first();
-    // Sử dụng existing trong adapter, kiểm tra null trước khi truy cập.
+    // Use existing inside the adapter, checking for null before access.
 }
 ~~~
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. `PojoCodecProvider.builder().automatic(true)` cho phép tạo codec tự động cho các lớp POJO tương thích với conventions/annotations mà provider sử dụng.
-2. `MongoClientSettings.getDefaultCodecRegistry()` giữ codec đã có cho các kiểu BSON thông dụng (`Document`, `String`, `Date`, `ObjectId`...) trước khi bổ sung provider POJO.
-3. `fromRegistries` ghép registry theo thứ tự. Thứ tự quan trọng khi nhiều codec cùng có khả năng xử lý một kiểu; tránh ghi đè codec chuẩn ngoài ý muốn.
-4. `getCollection("orders", OrderDoc.class)` chọn kiểu Java cho **giải mã document khi đọc** và mã hóa POJO khi ghi.
-5. `MongoClient` nên được tạo một lần ở infrastructure rồi tái sử dụng; khối `try` này chỉ minh họa vòng đời một chương trình nhỏ.
+1. `PojoCodecProvider.builder().automatic(true)` enables automatic codec generation for POJOs compatible with the provider's conventions and annotations.
+2. `MongoClientSettings.getDefaultCodecRegistry()` preserves built-in codecs for standard BSON types (`Document`, `String`, `Date`, `ObjectId`, etc.) before adding the POJO provider.
+3. `fromRegistries` composes registries in order. Order matters when multiple codecs can handle a type; avoid unintentionally overriding standard codecs.
+4. `getCollection("orders", OrderDoc.class)` selects the Java type for **decoding documents on read** and encoding POJOs on write.
+5. `MongoClient` should be created once in infrastructure and reused; the `try` block only illustrates a small standalone program lifecycle.
 
-Các địa chỉ trong ví dụ là **giả định**, không phải endpoint thật. Không đặt username/password cố định trong mã nguồn; kết nối production cần truststore/TLS, credential, timeout, pool và read/write concern theo chính sách.
+Addresses shown here are **illustrative**, not real endpoints. Never hardcode credentials in source code; production connections require truststores/TLS, credentials, timeouts, pools, and policy-driven read/write concerns.
 
-### 6.3. Vì sao `automatic(true)` không phải phép màu?
+### 6.3. Why `automatic(true)` Is Not Magic
 
-- Lớp không có constructor/khả năng khởi tạo được provider hỗ trợ có thể **không giải mã được**.
-- Getter/setter, naming conventions, kiểu generic, field private/final, annotation và cấu trúc kế thừa ảnh hưởng kết quả.
-- Một số kiểu Java/custom value object cần **codec riêng** hoặc mapper trung gian.
-- Schema BSON cũ có thể thiếu trường mà Java đang giả định bắt buộc.
-- Tự động ánh xạ dữ liệu không tự tạo unique index, kiểm tra `status`, CAS hoặc bảo vệ phân quyền.
-- Khi dùng POJO codec, query filter/update viết bằng chuỗi như `"shippingAddress.city"` vẫn phải khớp **tên trường BSON thực**, không nhất thiết tên property Java nếu có annotation đổi tên.
+- Classes without a constructor/instantiation strategy supported by the provider may **fail to decode**.
+- Getters/setters, naming conventions, generics, private/final fields, annotations, and inheritance all affect behavior.
+- Certain Java types or custom value objects require **custom codecs** or intermediate mappers.
+- Older BSON documents may lack fields that the Java class assumes are present.
+- Automatic mapping does not create unique indexes, validate `status`, enforce CAS, or enforce authorization.
+- Even with POJO codecs, query filters/updates written with string paths like `"shippingAddress.city"` must match **actual BSON field names**, not necessarily Java property names if renamed via annotations.
 
-Đối với storage model quan trọng, nên **đăng ký lớp tường minh** hoặc xây test cho tất cả POJO dự kiến. Việc dùng `automatic(true)` giúp demo nhanh nhưng có thể làm phạm vi tự suy codec rộng hơn mong muốn; cần kiểm soát trong hệ thống phức tạp.
+For critical storage models, **register classes explicitly** or maintain round-trip tests for all expected POJOs. `automatic(true)` speeds up demos, but it can broaden automatic codec inference further than intended in complex systems.
 
-## 7. CRUD với `MongoCollection<OrderDoc>`
+## 7. CRUD with `MongoCollection<OrderDoc>`
 
-### 7.1. Insert và đọc theo ID
+### 7.1. Inserting and Reading by ID
 
 ~~~java
 import static com.mongodb.client.model.Filters.eq;
 
-// collection được khởi tạo với codec cho OrderDoc.
+// collection is initialized with codecs for OrderDoc.
 OrderDoc order = new OrderDoc();
 order.setId("O-2048");
 order.setCustomerId("C-81");
@@ -417,11 +417,11 @@ if (found == null) {
 }
 ~~~
 
-Một collection typed được khai báo `MongoCollection<OrderDoc>` không thay đổi kiểu dữ liệu trên server. MongoDB vẫn lưu BSON như trước; chỉ **driver Java** biết cách chuyển thành POJO khi đọc. Hai client có thể đọc cùng collection bằng `Document` hoặc `OrderDoc` nếu codec và schema tương thích.
+Declaring a typed `MongoCollection<OrderDoc>` does not alter types on the server. MongoDB still stores BSON as usual; only the **Java driver** converts it to POJOs on read. Two clients can access the same collection via `Document` or `OrderDoc` as long as codecs and schemas align.
 
-### 7.2. Update cục bộ thay vì ghi đè cả POJO
+### 7.2. Partial Updates Instead of Overwriting the Whole POJO
 
-Một sai lầm thường gặp:
+A common mistake:
 
 ~~~java
 OrderDoc current = orders.find(eq("_id", orderId)).first();
@@ -431,7 +431,7 @@ if (current != null) {
 }
 ~~~
 
-Nếu hai writer cùng đọc một version rồi thay các trường khác nhau, **replace toàn document** có thể ghi đè thay đổi của người khác. Đối với cập nhật một thuộc tính có tranh chấp, dùng **update operator** và điều kiện phiên bản:
+If two writers read the same version and change different fields, **replacing the entire document** can overwrite the other writer's changes. For contended single-attribute updates, use **update operators** and version predicates:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -463,11 +463,11 @@ static boolean markPaid(
 }
 ~~~
 
-Đây là một **phương thức** để đặt trong adapter/lớp. MongoDB bảo đảm update của **một document** là atomic trong phạm vi document đó. `false` có thể do không tồn tại, version thay đổi hoặc trạng thái đã khác; không tự kết luận đó là 404 hay 409 nếu chưa có thông tin đủ rõ.
+This is a **helper method** to place inside an adapter/class. MongoDB guarantees that an update to **a single document** is atomic within that document. A `false` return could mean the document is missing, its version changed, or its status changed; do not guess between 404 and 409 without sufficient evidence.
 
-**POJO codec không làm tăng phạm vi transaction**. Nếu phải commit đồng thời `orders` và `outbox`, cần transaction MongoDB được cấu hình đúng; không tự suy nó được tạo từ một method Java chứa hai `insert/update`.
+**POJO codecs do not widen transaction scope.** If you must commit changes to `orders` and `outbox` together, configure a MongoDB transaction explicitly; never assume one Java method calling two `insert`/`update` statements creates a transaction.
 
-### 7.3. Query vẫn dùng tên field BSON và toán tử MongoDB
+### 7.3. Queries Still Use BSON Field Names and MongoDB Operators
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -492,32 +492,32 @@ List<OrderDoc> result = orders.find(and(
     .into(new ArrayList<>());
 ~~~
 
-`$elemMatch` bảo đảm hai điều kiện về SKU và quantity nằm trong **cùng phần tử của array items**. Nếu viết `"items.sku"="BOOK-01"` và `"items.quantity">=2` thành hai điều kiện độc lập, MongoDB có thể khớp ở **hai dòng khác nhau**. Typed collection giúp kiểu kết quả Java, không thay đổi logic bộ lọc.
+`$elemMatch` ensures that both SKU and quantity predicates hold for **the same element of the `items` array**. Writing `"items.sku"="BOOK-01"` and `"items.quantity">=2` as two separate conditions can match across **two different array elements**. Typed collections define the Java return type; they do not change filter semantics.
 
-Khi sort nhiều bản ghi có `createdAt` trùng nhau, thêm thứ tự phụ như `_id` nếu cần pagination ổn định; chọn index theo filter, sort và limit thực tế.
+When sorting records that can share identical `createdAt` timestamps, add a tie-breaker such as `_id` for stable pagination, and design indexes for the actual filter, sort, and limit.
 
-## 8. Đặt tên field: `_id`, `@BsonId` và `@BsonProperty`
+## 8. Field Naming: `_id`, `@BsonId`, and `@BsonProperty`
 
-### 8.1. `_id` là trường đặc biệt
+### 8.1. `_id` Is a Special Field
 
-MongoDB yêu cầu mỗi document trong collection có `_id` duy nhất. Trong Java:
+MongoDB requires every document in a collection to have a unique `_id`. In Java:
 
-- Với `Document`, bạn có thể đặt `new Document("_id", "O-1024")`.
-- Với POJO, `@BsonId` đánh dấu property ánh xạ tới `_id`.
-- Nếu không đặt `_id` khi insert, hành vi tạo ID phụ thuộc driver/codec/POJO id generator và cách insert; không dựa vào mặc định này khi nghiệp vụ cần khóa xác định.
+- With `Document`, you can set `new Document("_id", "O-1024")`.
+- With POJOs, `@BsonId` marks the property mapped to `_id`.
+- If `_id` is omitted on insert, ID generation depends on the driver, codec, POJO ID generator, and insert method; do not rely on implicit defaults when business logic requires deterministic keys.
 
-**`String` ID không phải `ObjectId`.** Nếu collection cũ dùng `ObjectId`, filter `eq("_id", "507f...")` với `String` thường không khớp `ObjectId` chứa hex tương ứng. Cần thống nhất kiểu ID và conversion ngay từ API/adapter.
+**A `String` ID is not an `ObjectId`.** If an existing collection stores `ObjectId`, filtering `eq("_id", "507f...")` with a `String` will not match the `ObjectId` holding that hex value. Align ID types and conversion at the API/adapter boundary.
 
 ~~~java
 import org.bson.types.ObjectId;
 
 ObjectId id = new ObjectId("507f1f77bcf86cd799439011");
-// Filter theo ObjectId nếu _id trong BSON thực sự thuộc kiểu ObjectId.
+// Filter by ObjectId when _id in BSON is actually an ObjectId.
 ~~~
 
-Một hex string dài 24 ký tự không tự động thành `ObjectId` nếu code lưu nó như String. Cũng không đưa trực tiếp ObjectId do client gửi vào query khi chưa validate định dạng, quyền sở hữu và tenant scope.
+A 24-character hex string does not automatically become an `ObjectId` if code stores it as a String. Also never pass client-supplied ObjectIds straight into queries without validating format, ownership, and tenant scope.
 
-### 8.2. Đổi tên trường BSON có chủ đích
+### 8.2. Intentionally Renaming BSON Fields
 
 ~~~java
 import org.bson.codecs.pojo.annotations.BsonId;
@@ -538,28 +538,28 @@ public class CustomerDoc {
 }
 ~~~
 
-Khi schema lưu là `display_name`, filter phải dùng **tên BSON**:
+When the stored schema uses `display_name`, filters must use the **BSON field name**:
 
 ~~~java
 import static com.mongodb.client.model.Filters.eq;
 
-// Đúng khi BSON đã lưu field "display_name".
+// Correct when BSON stores field "display_name".
 var filter = eq("display_name", "Lan");
 ~~~
 
-**Không xem `@BsonProperty` là hệ thống tự đổi tên field ở mọi builder query**. Những filter/update viết trực tiếp bằng chuỗi đường dẫn là cấu trúc BSON và phải khớp với schema lưu.
+**Do not treat `@BsonProperty` as an automatic field-name rewriter across every query builder.** Filters and updates constructed with raw path strings operate on BSON structures and must match the stored schema.
 
-### 8.3. Chọn conventions/annotations ổn định
+### 8.3. Choosing Stable Conventions and Annotations
 
-Các annotation của POJO codec như `@BsonId`, `@BsonProperty`, `@BsonIgnore`, `@BsonCreator` chỉ hoạt động khi codec/conventions liên quan hỗ trợ. Khi tùy biến `PojoCodecProvider`, **không bỏ qua annotation convention ngoài ý muốn**.
+POJO codec annotations like `@BsonId`, `@BsonProperty`, `@BsonIgnore`, and `@BsonCreator` only work when supported by the configured conventions and codec provider. When customizing `PojoCodecProvider`, **do not accidentally drop annotation conventions**.
 
-Đổi tên property Java không phải migration tự động cho toàn bộ dữ liệu. Nếu sửa `customerId` thành `buyerId` mà không giữ mapping/migration, document cũ có thể đọc ra `null` và query/index cũ trở nên sai. Cần kiểm tra cả **đường đọc**, **đường ghi**, **index** và các consumer khác.
+Renaming a Java property is not an automatic migration of existing data. Changing `customerId` to `buyerId` without a mapping strategy or migration can cause old documents to decode as `null` and break existing queries and indexes. Check **read paths, write paths, indexes**, and other consumers.
 
-## 9. Đối tượng lồng nhau, mảng và thuộc tính động
+## 9. Nested Objects, Arrays, and Dynamic Attributes
 
-### 9.1. Nested POJO
+### 9.1. Nested POJOs
 
-Một `OrderDoc` có `ShippingAddress` và `List<OrderLine>`. Khi đọc BSON:
+`OrderDoc` contains `ShippingAddress` and `List<OrderLine>`. When decoding BSON:
 
 ~~~javascript
 {
@@ -570,28 +570,28 @@ Một `OrderDoc` có `ShippingAddress` và `List<OrderLine>`. Khi đọc BSON:
 }
 ~~~
 
-PojoCodecProvider cần biết giải mã các lớp con, kiểu collection và trường con. Với POJO conventions thông dụng, **nested types tương thích** có thể được ánh xạ tự động; nếu lớp con là kiểu custom không hỗ trợ, có thể cần đăng ký codec hoặc viết mapper.
+`PojoCodecProvider` must know how to decode child classes, collection types, and nested fields. Under common POJO conventions, **compatible nested types** map automatically; if a nested type is an unsupported custom class, register a dedicated codec or write a mapper.
 
-### 9.2. Null và missing trong POJO
+### 9.2. Null and Missing in POJOs
 
-`Document` cho phép kiểm tra `containsKey("promotion")`. Nhưng POJO với property `Promotion promotion` có thể nhận `null` trong cả hai trường hợp:
+`Document` lets you call `containsKey("promotion")`. A POJO with a `Promotion promotion` property, however, receives `null` in both cases:
 
 ~~~javascript
 { _id: "A" }
 { _id: "B", promotion: null }
 ~~~
 
-Nếu domain cần phân biệt **chưa từng có trường** với **đã có trường và explicit null**, POJO đơn giản không giữ đủ thông tin; cần:
+If the domain needs to distinguish **never had the field** from **has the field set to explicit null**, a simple POJO loses that distinction; you will need:
 
-- Thêm trạng thái trong schema (`promotionState`, `schemaVersion`) nếu là bất biến nghiệp vụ.
-- Dùng `Document`/BSON-aware mapper cho trường cụ thể và giữ presence bit.
-- Thiết kế DTO/adapter kết hợp thay vì dựa vào `Optional<T>` để suy ra đầy đủ BSON presence.
+- An explicit schema state field (`promotionState`, `schemaVersion`) if it is a business invariant.
+- `Document`/BSON-aware mapping for that field retaining presence metadata.
+- A combined DTO/adapter design rather than relying on `Optional<T>` to infer full BSON presence.
 
-Khi ghi, driver/POJO conventions và lựa chọn codec có thể bỏ qua hoặc mã hóa null theo chính sách. **Kiểm thử round-trip** với missing/null/empty thay vì giả định chúng giống nhau.
+On writes, driver/POJO conventions and codec choices may omit or encode null fields per policy. **Run round-trip tests** with missing, null, and empty values rather than assuming they behave identically.
 
-### 9.3. Map cho thuộc tính động
+### 9.3. `Map` for Dynamic Attributes
 
-Nếu đơn có `metadata` dạng tập cặp key/value có miền hạn chế, có thể dùng `Map<String,String>`:
+If an order has `metadata` as a bounded set of key/value pairs, `Map<String, String>` can work:
 
 ~~~java
 import java.util.Map;
@@ -602,32 +602,32 @@ Map<String, String> metadata = Map.of(
 );
 ~~~
 
-Nhưng đừng chấp nhận mọi key từ client rồi nhúng vào document: tên field đặc biệt, dấu chấm, ký hiệu `$`, key trùng, độ sâu và kích thước có thể gây vấn đề cho đường truy vấn, index và cập nhật. MongoDB có các khả năng/giới hạn với field names chứa các ký tự này theo phiên bản và công cụ; **quy ước key an toàn và validate** thường dễ vận hành hơn.
+However, never accept arbitrary keys from clients and embed them blindly into documents: special field names, dots, `$` prefixes, duplicate keys, nesting depth, and size can cause query, indexing, and update issues. MongoDB has version- and tool-dependent capabilities/limits for field names containing such characters; **safe key conventions and validation** are far easier to operate.
 
-Tập thuộc tính động không nên trở thành nơi chứa secret, token hoặc các flag quyền mà client có thể tự sửa. Nếu truy vấn thường xuyên theo metadata, cân nhắc schema cho các trường được phép index; một map vô hạn tạo chi phí quản trị lớn.
+Dynamic attribute maps should never hold secrets, tokens, or authorization flags editable by clients. If metadata keys are queried frequently, promote them into explicit indexed schema fields; unbounded maps carry heavy operational costs.
 
-### 9.4. Mảng vô hạn và kích thước
+### 9.4. Unbounded Arrays and Size
 
-Với `List<OrderLine>`, POJO mapping giúp đọc cả list, nhưng không ngăn một document có 100.000 phần tử. Nếu phải phân trang dòng hàng hoặc ghi độc lập ở tốc độ cao, cân nhắc **collection riêng** thay vì nhúng toàn bộ. BSON 16 MiB là giới hạn kỹ thuật, không phải mục tiêu kích thước tối ưu.
+With `List<OrderLine>`, POJO mapping reads the entire list, which does not prevent a document from accumulating 100,000 elements. If line items require pagination or high-rate independent writes, consider a **separate collection** instead of embedding everything. The 16 MiB BSON limit is a hard ceiling, not a target document size.
 
-## 10. Những kiểu BSON phải chủ động thống nhất
+## 10. BSON Types You Must Explicitly Standardize
 
-### 10.1. Ma trận kiểu quan trọng
+### 10.1. Key Type Matrix
 
-| BSON / lưu trữ | Java thường gặp | Rủi ro |
+| BSON / Storage | Typical Java Type | Risk |
 |---|---|---|
-| String | `String` | Giả định số/ngày là string làm query không nhất quán |
-| Int32 / Int64 | `Integer` / `Long` | `getLong` không xử lý mọi dạng Number; schema trộn kiểu |
-| Double | `Double` | Không thích hợp cho tiền khi cần thập phân chính xác |
-| Decimal128 | `org.bson.types.Decimal128`, hoặc mapping decimal được cấu hình | Precision/range/scale của `BigDecimal` cần kiểm chứng |
-| ObjectId | `org.bson.types.ObjectId` | String hex khác kiểu BSON ObjectId |
-| DateTime | `java.util.Date`, hoặc Java Time codec/mapper thích hợp | Timezone hiển thị và độ chính xác mili giây |
-| Binary | `org.bson.types.Binary`, `byte[]` qua codec | Subtype, kích thước payload, phòng vệ byte mutable |
-| Array | `List<T>` hoặc BSON array | Thứ tự, null, schema phần tử và kích thước |
-| Embedded document | POJO con, `Document` hoặc `BsonDocument` | Field thiếu, chuyển tên và vòng đời |
-| BSON null / missing | `null` hoặc trạng thái có chủ đích | POJO đơn giản có thể mất phân biệt |
+| String | `String` | Storing numbers/dates as strings breaks query consistency |
+| Int32 / Int64 | `Integer` / `Long` | `getLong` does not convert all `Number` types; mixed-type schemas |
+| Double | `Double` | Unsuitable for money needing exact decimal precision |
+| Decimal128 | `org.bson.types.Decimal128`, or configured decimal mapping | `BigDecimal` precision/range/scale must be verified |
+| ObjectId | `org.bson.types.ObjectId` | Hex string is not the same type as BSON ObjectId |
+| DateTime | `java.util.Date`, or appropriate Java Time codec/mapper | Display timezone and millisecond precision limits |
+| Binary | `org.bson.types.Binary`, `byte[]` via codec | Subtype, payload size, defensive copies for mutable byte arrays |
+| Array | `List<T>` or BSON array | Ordering, nulls, element schemas, and size |
+| Embedded document | Nested POJO, `Document`, or `BsonDocument` | Missing fields, renames, and lifecycle |
+| BSON null / missing | `null` or intentional status | Simple POJOs can lose the distinction |
 
-### 10.2. Số tiền: dùng decimal có chủ đích
+### 10.2. Money: Use Decimal Intentionally
 
 ~~~java
 import java.math.BigDecimal;
@@ -643,9 +643,9 @@ Decimal128 stored = payment.get("amount", Decimal128.class);
 BigDecimal decoded = stored.bigDecimalValue();
 ~~~
 
-Đây là ví dụ kiểu dữ liệu, không phải thiết kế đầy đủ cho tiền VND. Domain cần quy định đơn vị tiền, scale/rounding, giá trị không âm và giới hạn. **Không chuyển qua `double`** nếu cần bảo toàn số thập phân chính xác.
+This illustrates the data type only, not a complete VND currency design. The domain must specify currency units, scale/rounding rules, non-negative constraints, and bounds. **Never pass exact decimal values through `double`**.
 
-### 10.3. Thời gian: BSON DateTime
+### 10.3. Time: BSON DateTime
 
 ~~~java
 import java.time.Instant;
@@ -659,13 +659,13 @@ Date stored = data.getDate("createdAt");
 Instant roundTripped = stored.toInstant();
 ~~~
 
-BSON DateTime biểu diễn số mili giây từ epoch UTC. `Date`/ `Instant` không mang timezone địa phương; timezone thuộc quy tắc trình bày hoặc nghiệp vụ. Java `Instant` có độ chính xác cao hơn mili giây, nên việc chuyển sang BSON DateTime có thể **mất phần sub-millisecond**.
+BSON DateTime stores milliseconds since the UTC epoch. `Date` / `Instant` do not carry local timezones; timezones belong to presentation or business rules. Java `Instant` has sub-millisecond precision, which is **truncated** when stored as BSON DateTime.
 
-Nếu POJO dùng `Instant`, `LocalDate` hoặc `OffsetDateTime`, cần kiểm tra codec provider/driver version và quy tắc mapping thực tế. Không coi tất cả Java Time types luôn được hỗ trợ như nhau.
+If POJOs use `Instant`, `LocalDate`, or `OffsetDateTime`, verify the codec provider, driver version, and actual mapping behavior. Do not assume all Java Time types are handled uniformly.
 
-### 10.4. UUID và kiểu định danh
+### 10.4. UUIDs and Identifier Types
 
-UUID có representation/binary subtype phụ thuộc cấu hình driver và dữ liệu lịch sử. Nếu sử dụng UUID, cần định nghĩa **UUID representation**, thường ưu tiên `STANDARD` cho dữ liệu mới khi phù hợp, và có kế hoạch xử lý dữ liệu từng được ghi bằng legacy representation.
+UUIDs have binary subtypes/representations depending on driver settings and historical data. When using UUIDs, configure **UUID representation** explicitly—typically `STANDARD` for new data where appropriate—and plan for any data written with legacy representations.
 
 ~~~java
 import com.mongodb.MongoClientSettings;
@@ -677,9 +677,9 @@ MongoClientSettings settings = MongoClientSettings.builder()
     .build();
 ~~~
 
-Đây chỉ là cấu hình minh họa. Không thay UUID representation trên một hệ đang có dữ liệu legacy mà chưa kiểm thử các ID cũ; thay đổi có thể khiến truy vấn theo UUID không tìm được document dù bytes vẫn tồn tại.
+This is illustrative configuration only. Never change the UUID representation on a live system with legacy data without testing existing IDs; changing it can make UUID queries fail to match existing documents even though the bytes remain in storage.
 
-### 10.5. Binary và file
+### 10.5. Binary Data and Files
 
 ~~~java
 import org.bson.Document;
@@ -689,13 +689,13 @@ byte[] smallSignature = new byte[] {0x01, 0x02, 0x03};
 Document doc = new Document("signature", new Binary(smallSignature));
 ~~~
 
-Với ảnh/PDF lớn, tránh nhúng vào document vì giới hạn kích thước và chi phí đọc. Có thể dùng **GridFS** hoặc object storage, còn MongoDB lưu metadata/chìa khóa tham chiếu và checksum. Không dùng Base64 như một hình thức mã hóa bảo mật; Base64 chỉ là encoding.
+For large images or PDFs, avoid embedding them inside documents due to size limits and read amplification. Use **GridFS** or object storage while keeping metadata, reference keys, and checksums in MongoDB. Never treat Base64 as encryption; Base64 is only an encoding.
 
-## 11. POJO immutable, Java record và custom codec
+## 11. Immutable POJOs, Java Records, and Custom Codecs
 
-### 11.1. Một POJO có setter không đồng nghĩa với domain bất biến
+### 11.1. A Setter-Based POJO Does Not Mean the Domain Cannot Be Immutable
 
-Storage POJO có setter thuận tiện cho decoder, nhưng domain model có thể cần record, value object hoặc constructor bảo vệ bất biến. Hãy tách hai lớp:
+A storage POJO with setters is convenient for decoders, while the domain model may use records, value objects, or invariant-enforcing constructors. Separate the two layers:
 
 ~~~java
 import java.util.List;
@@ -731,27 +731,27 @@ static OrderView toOrderView(OrderDoc stored) {
 }
 ~~~
 
-`toOrderView` là một **phương thức mẫu** đặt trong mapper/lớp, không phải top-level method Java. Ví dụ sử dụng Java hiện đại hỗ trợ `record` và `Stream.toList()`.
+`toOrderView` is a **sample method** meant to live inside a mapper/class, not a top-level Java function. The example uses modern Java features (`record` and `Stream.toList()`).
 
-**Lợi ích:** mọi document đọc về đều đi qua một nơi kiểm tra bất biến, thay vì để controller dựa trực tiếp vào getters có thể trả null. Nếu phần tử `items` hỏng, mapper nên trả lỗi dữ liệu có phân loại, không tự loại bỏ dòng hàng không hợp lệ trong im lặng.
+**Benefit:** every document read passes through one invariant-checking boundary instead of letting controllers rely directly on nullable getters. If an element inside `items` is malformed, the mapper should raise a classified data error rather than silently filtering out invalid lines.
 
-### 11.2. Có dùng Java record trực tiếp làm POJO không?
+### 11.2. Can Java Records Be Used Directly as POJOs?
 
-Khả năng ánh xạ immutable classes và Java records **phụ thuộc phiên bản MongoDB Java Driver, codec provider được đăng ký và conventions**. Một số cấu hình có codec/annotation hỗ trợ constructor hoặc record; ví dụ POJO có public no-args + setter **không đại diện cho mọi chiến lược immutable**.
+Support for mapping immutable classes and Java records **depends on the MongoDB Java Driver version, registered codec providers, and conventions**. Some configurations provide constructor/record codecs or annotations; the public no-args + setter POJO pattern **is not the only strategy**.
 
-Khi muốn lưu record trực tiếp, phải kiểm chứng:
+Before persisting records directly, verify:
 
-1. Driver phiên bản thực có **codec cho record/constructor** hay không.
-2. Tên parameter/annotation có khớp trường BSON `_id`, nested fields và field đổi tên không.
-3. Giá trị null/missing/default có hoạt động như mong đợi không.
-4. Kiểu custom như Money, OrderId, Email có codec phù hợp không.
-5. Test **write → read → equal về ngữ nghĩa** cho cả dữ liệu mới và dữ liệu cũ.
+1. Whether your exact driver version includes a **record/constructor codec**.
+2. Whether parameter names/annotations map `_id`, nested fields, and renamed fields properly.
+3. Whether null, missing, and default values behave as expected.
+4. Whether custom types like `Money`, `OrderId`, or `Email` have matching codecs.
+5. **Write → read → semantic equality** tests across both new and legacy records.
 
-Nếu không thỏa, dùng storage POJO riêng hoặc **codec thủ công** thay vì ép bất biến domain phụ thuộc vào một tính năng tự động chưa kiểm chứng.
+If any requirement is unmet, use a dedicated storage POJO or **manual mapper** instead of tying domain immutability to unverified automagic behavior.
 
-### 11.3. Khi nào viết codec riêng?
+### 11.3. When Should You Write a Custom Codec?
 
-Một `Codec<T>` tùy biến có thể phù hợp nếu giá trị có biểu diễn BSON đặc biệt và cần kiểm soát chính xác encoding. Thông thường phải triển khai các phương thức theo hợp đồng của MongoDB Codec API:
+A custom `Codec<T>` makes sense when a value has a specialized BSON representation requiring exact encoding control. You implement the MongoDB Codec API contract:
 
 ~~~java
 import org.bson.BsonReader;
@@ -759,7 +759,7 @@ import org.bson.BsonWriter;
 import org.bson.codecs.DecoderContext;
 import org.bson.codecs.EncoderContext;
 
-// Khung minh họa: phải triển khai decode/encode đúng BSON format.
+// Illustrative skeleton: must decode/encode exact BSON format.
 interface IllustrativeCodecContract<T> {
     T decode(BsonReader reader, DecoderContext context);
     void encode(BsonWriter writer, T value, EncoderContext context);
@@ -767,22 +767,22 @@ interface IllustrativeCodecContract<T> {
 }
 ~~~
 
-Đây là interface **diễn giải chữ ký quan trọng**, không phải một codec hoàn chỉnh có thể đăng ký. Với codec thật, phải implement `org.bson.codecs.Codec<T>`, tuân thủ trình tự đọc/ghi BSON, trường thiếu/null, nested values, độ chính xác và version schema. Codec tùy biến khó bảo trì hơn mapper đơn giản; chỉ chọn khi có lý do rõ.
+This interface **illustrates the key signatures**, not a complete registrable codec. A real codec implements `org.bson.codecs.Codec<T>` and must strictly follow BSON read/write state transitions, missing/null handling, nested values, precision, and schema versioning. Custom codecs are harder to maintain than simple mappers; choose them only with clear justification.
 
-**Ưu tiên mapper thủ công** khi chỉ cần chuyển 5–10 trường và bảo vệ bất biến nghiệp vụ. Đừng viết codec nhị phân phức tạp để tránh vài dòng mapping dễ đọc.
+**Prefer manual mappers** when translating 5–10 fields and enforcing domain invariants. Never write complex binary codecs just to avoid a few readable lines of mapping code.
 
-## 12. Phân biệt MongoDB Java Driver và Spring Data MongoDB
+## 12. Distinguishing the MongoDB Java Driver from Spring Data MongoDB
 
-Hai cách tích hợp phổ biến **không có cùng bộ ánh xạ mặc định**:
+These two integration approaches **do not share the same default mapping layer**:
 
-| Cách tiếp cận | API chính | Bộ mapping chính | Annotation quen thuộc |
+| Approach | Core API | Primary Mapping Layer | Familiar Annotations |
 |---|---|---|---|
 | MongoDB Java Sync Driver | `MongoClient`, `MongoDatabase`, `MongoCollection<T>` | `CodecRegistry`, `PojoCodecProvider` | `@BsonId`, `@BsonProperty` |
-| Spring Data MongoDB | `MongoTemplate`, repository | `MappingMongoConverter` và mapping context của Spring Data | `@Document`, `@Id`, `@Field` |
+| Spring Data MongoDB | `MongoTemplate`, repositories | `MappingMongoConverter` and Spring Data mapping context | `@Document`, `@Id`, `@Field` |
 
-**Đừng giả định** thêm Spring `@Document` vào POJO sẽ khiến raw driver `MongoCollection<T>` dùng Spring converter. Ngược lại, `@BsonProperty` của driver không phải thay thế tự động cho mọi annotation của Spring Data.
+**Do not assume** adding Spring's `@Document` to a POJO makes a raw driver `MongoCollection<T>` use Spring's converter. Conversely, driver `@BsonProperty` annotations do not automatically substitute for all Spring Data annotations.
 
-Ví dụ Spring Data:
+Spring Data example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -805,15 +805,15 @@ public class SpringOrderEntity {
 }
 ~~~
 
-Spring Data có khả năng mapping khác raw POJO codec, bao gồm các lựa chọn constructor/record trong phiên bản thích hợp, custom converters và lifecycle callbacks. Khi chọn một stack, đọc đúng API tương ứng; trộn mã mẫu của hai stack có thể làm kết quả BSON khác kỳ vọng.
+Spring Data offers different mapping capabilities from raw POJO codecs, including constructor/record support in appropriate versions, custom converters, and lifecycle callbacks. Stick to the API docs of whichever stack you choose; mixing samples from both stacks can yield unexpected BSON output.
 
-**Lựa chọn phụ thuộc nhu cầu:** raw driver thuận tiện khi muốn quyền điều khiển trực tiếp đối với MongoDB API và codec; Spring Data hữu ích khi ứng dụng đã dùng Spring repositories/template và mapping conventions của Spring. Không thể kết luận cái nào luôn có hiệu năng tốt hơn mà không đo workload.
+**The choice depends on needs:** the raw driver works well when you want direct control over the MongoDB API and codecs; Spring Data works well when an application already uses Spring repositories/templates and Spring mapping conventions. Neither can be declared universally faster without benchmarking the actual workload.
 
-## 13. Schema evolution: khi document đời cũ khác lớp Java hiện tại
+## 13. Schema Evolution: When Legacy Documents Differ from Current Java Classes
 
-MongoDB không bắt buộc mọi document trong collection có cùng bộ trường. Đây là lợi thế khi phát triển nhanh nhưng cũng là nguồn phát sinh **lỗi ánh xạ im lặng**.
+MongoDB does not require every document in a collection to share the exact same fields. That enables rapid iteration, but it is also a source of **silent mapping failures**.
 
-### 13.1. Ví dụ thay cấu trúc
+### 13.1. Structural Change Example
 
 Schema v1:
 
@@ -840,21 +840,21 @@ Schema v2:
 }
 ~~~
 
-Nếu POJO chỉ khai báo `shippingAddress`, bản ghi v1 có thể được giải mã thành `shippingAddress = null`. Nếu mapper gọi `getShippingAddress().getCity()` mà không kiểm tra, lỗi `NullPointerException` xuất hiện ở nơi không liên quan tới migration.
+If the POJO only declares `shippingAddress`, a v1 document decodes with `shippingAddress = null`. If the mapper calls `getShippingAddress().getCity()` without checking, a `NullPointerException` triggers far away from migration logic.
 
-### 13.2. Chiến lược version hóa
+### 13.2. Versioning Strategy
 
-Một quy trình an toàn thường gồm:
+A safe rollout typically follows these steps:
 
-1. **Expand read:** triển khai reader hiểu v1 lẫn v2 hoặc mapper có thể suy dữ liệu cũ theo quy tắc rõ.
-2. **Deploy write v2:** ghi schema mới, tránh ghi hai biến thể xung đột ngoài dự kiến.
-3. **Backfill có kiểm soát:** chuyển dữ liệu v1 lên v2 với batch, limit, checkpoint và retry idempotent.
-4. **Measure:** đếm document theo schemaVersion, kiểu sai, trường thiếu và lỗi decode.
-5. **Contract:** khi tất cả writer/readers tương thích và dữ liệu đã chuyển, loại bỏ nhánh cũ.
+1. **Expand read:** deploy readers that understand both v1 and v2, or mappers that translate legacy data under explicit rules.
+2. **Deploy write v2:** write the new schema and avoid writing conflicting variants unintentionally.
+3. **Controlled backfill:** migrate v1 records to v2 in bounded batches with limits, checkpoints, and idempotent retries.
+4. **Measure:** count documents by `schemaVersion`, mismatched types, missing fields, and decode errors.
+5. **Contract:** once all readers/writers are compatible and data is migrated, retire legacy branches.
 
-Không nên đổi kiểu một trường từ string sang document mà không xem xét query/index, CDC event, cache Redis và các client trực tiếp đang đọc dữ liệu.
+Never change a field's type from string to document without checking queries/indexes, CDC events, Redis caches, and direct database consumers.
 
-### 13.3. Adapter mapping có kiểm tra version
+### 13.3. Version-Aware Adapter Mapping
 
 ~~~java
 import org.bson.Document;
@@ -889,15 +889,15 @@ static String cityFromStoredOrder(Document doc) {
 }
 ~~~
 
-Ví dụ cho thấy việc **đọc theo version** tường minh hơn là cố ép mọi BSON vào một POJO rồi sửa lỗi null rải rác. Mã dùng switch expression của Java hiện đại; trong production cần kiểm tra `schemaVersion` thực sự thuộc kiểu số nguyên hợp lệ trước khi cast.
+This shows that **version-based reading** is far more explicit than forcing all BSON shapes into one POJO and patching null errors everywhere. It uses modern Java switch expressions; in production, verify that `schemaVersion` is actually a valid integer type before casting.
 
-## 14. Validation, bảo mật và quyền sở hữu dữ liệu
+## 14. Validation, Security, and Data Ownership
 
-Codec chỉ giải mã thông tin. Nó **không chứng minh** dữ liệu do client gửi là hợp lệ hoặc caller được phép đặt mọi trường.
+A codec only decodes data. It **does not prove** that client-submitted data is valid or that the caller is authorized to set every field.
 
-### 14.1. Không bind request trực tiếp thành storage document
+### 14.1. Never Bind Requests Directly to Storage Documents
 
-Ví dụ request không đáng tin:
+Example of an untrusted request:
 
 ~~~json
 {
@@ -909,44 +909,44 @@ Ví dụ request không đáng tin:
 }
 ~~~
 
-Nếu controller biến toàn bộ request JSON thành `Document` rồi gọi `insertOne` hoặc `$set`, client có thể tự đặt các trường **thuộc quyền quyết định của server**. Với POJO tự động, việc có setter công khai cũng không có nghĩa mọi setter được phép gọi từ API.
+If a controller converts the entire request JSON into a `Document` and passes it to `insertOne` or `$set`, clients can overwrite **server-owned fields**. Likewise with automatic POJOs, having a public setter does not mean an API should expose every setter to clients.
 
-Một luồng tốt hơn:
+A safer flow:
 
 ~~~mermaid
 flowchart LR
-    HTTP["Request DTO đã validate"] --> APP["Use case + authorization"]
+    HTTP["Validated Request DTO"] --> APP["Use case + authorization"]
     APP --> DOMAIN["Domain command"]
     DOMAIN --> MAP["Storage mapper"]
     MAP --> BSON["Document / OrderDoc"]
     BSON --> DB[("MongoDB")]
 ~~~
 
-Use case quyết định `status=PENDING`, `version=1`, `tenantId` theo caller được xác thực, không tin những trường này từ payload. Query cũng phải áp **tenant filter** theo ranh giới sở hữu dữ liệu, không chỉ lọc `_id` nếu hệ thống đa tenant.
+The use case sets `status=PENDING`, `version=1`, and `tenantId` from the authenticated caller, ignoring any client-supplied values for those fields. Queries must also enforce **tenant filters** along ownership boundaries rather than filtering by `_id` alone in multi-tenant systems.
 
-### 14.2. Validator ở đúng lớp
+### 14.2. Validation at the Right Layer
 
-| Lớp | Loại kiểm tra | Ví dụ |
+| Layer | Type of Check | Examples |
 |---|---|---|
-| API boundary | Cấu trúc request, độ dài, encoding | `sku` không rỗng, `items` không quá 100 |
-| Domain/application | Invariant và authorization | Chỉ chủ đơn được xem, không chuyển CANCELLED→PAID |
-| Storage mapper | Kiểu BSON và schemaVersion | `version` là số nguyên không âm, `shippingAddress` đúng kiểu |
-| MongoDB collection validator | Ràng buộc schema document mà server hỗ trợ | JSON Schema validation cho loại trường, required fields |
-| Database index/transaction | Uniqueness, atomic conditional write | Unique `_id`, CAS theo `version` |
+| API boundary | Request shape, length, encoding | Non-empty `sku`, `items` at most 100 |
+| Domain/application | Invariants and authorization | Only owner can view; disallow CANCELLED→PAID |
+| Storage mapper | BSON types and `schemaVersion` | `version` is non-negative integer, `shippingAddress` has right type |
+| MongoDB collection validator | Server-enforced document schema constraints | JSON Schema validation for field types and required fields |
+| Database index/transaction | Uniqueness, atomic conditional writes | Unique `_id`, CAS on `version` |
 
-Một database validator có thể chặn dữ liệu sai nhưng không thay thế kiểm tra domain, vì domain cần luật trên nhiều trạng thái hoặc quyền người dùng. Cũng không phụ thuộc hoàn toàn vào Java validation, vì những client/worker khác có thể ghi trực tiếp vào MongoDB.
+A database validator rejects malformed data but cannot replace domain checks, since domain rules span states and user permissions. Conversely, never rely solely on Java validation if external clients or worker scripts can write directly to MongoDB.
 
-### 14.3. Bảo vệ dữ liệu nhạy cảm
+### 14.3. Protecting Sensitive Data
 
-- Không log toàn bộ `Document.toJson()` khi có PII, token, thông tin thanh toán hoặc dữ liệu cá nhân.
-- Cấu hình TLS và xác minh chứng chỉ, credential với quyền tối thiểu, không lưu bí mật trong connection string được commit Git.
-- Giới hạn kích thước payload và độ sâu object trước khi tạo BSON.
-- Không xây query update từ field names do client cung cấp mà không whitelist, đặc biệt các đường dẫn có thể sửa trường hệ thống.
-- Nếu dùng field-level encryption, codec/mapping phải tương thích với chính sách mã hóa và search capabilities; không tự suy rằng bất cứ field nào cũng query/index được như plaintext.
+- Never log raw `Document.toJson()` when PII, tokens, payment info, or personal data are present.
+- Enforce TLS with certificate verification, least-privilege credentials, and keep secrets out of committed connection strings.
+- Enforce payload size and object depth limits before constructing BSON.
+- Never build update queries from client-supplied field names without allowlisting, especially paths touching system fields.
+- If using field-level encryption, ensure codecs/mappings align with encryption policies and search capabilities; do not assume encrypted fields can be queried or indexed like plaintext.
 
-## 15. Index, projection và hiệu năng: codec không sửa query chậm
+## 15. Indexes, Projections, and Performance: Codecs Do Not Fix Slow Queries
 
-POJO codec cải thiện cách Java **làm việc với dữ liệu**, không tự tạo index hoặc rút ngắn quãng đường mạng. Ví dụ query:
+POJO codecs improve how Java **works with data**; they do not create indexes or shorten network round trips. Example query:
 
 ~~~javascript
 db.orders.find({
@@ -955,7 +955,7 @@ db.orders.find({
 }).sort({createdAt: -1, _id: -1}).limit(20)
 ~~~
 
-Một index có thể đánh giá:
+An index to evaluate:
 
 ~~~javascript
 db.orders.createIndex({
@@ -966,9 +966,9 @@ db.orders.createIndex({
 })
 ~~~
 
-Tuy nhiên cần `explain("executionStats")`, kiểm tra `totalKeysExamined`, `totalDocsExamined`, kế hoạch sort và số document trả về. Nếu field BSON thực tế được đổi tên qua annotation, index và query phải theo **tên lưu trên server**.
+Always run `explain("executionStats")` to inspect `totalKeysExamined`, `totalDocsExamined`, sort plans, and returned counts. If a BSON field was renamed via annotation, indexes and queries must reference the **server-side stored name**.
 
-### 15.1. Projection có thể làm POJO “không đầy đủ”
+### 15.1. Projections Can Produce "Incomplete" POJOs
 
 ~~~java
 import static com.mongodb.client.model.Filters.eq;
@@ -979,20 +979,20 @@ OrderDoc partial = orders.find(eq("_id", "O-1024"))
     .first();
 ~~~
 
-Truy vấn chỉ trả những trường được chiếu, cùng `_id` theo semantics mặc định. Nếu giải mã thành `OrderDoc` đầy đủ, các trường không được trả có thể trở thành **null/default**. Nếu sau đó gọi `replaceOne` với POJO partial, ứng dụng có nguy cơ làm mất các trường còn lại!
+This query returns only the projected fields plus `_id` by default. If decoded into a full `OrderDoc`, omitted fields become **null/defaults**. If you subsequently pass that partial POJO to `replaceOne`, you risk wiping out all remaining fields!
 
-**Khuyến nghị:** với query chỉ lấy tóm tắt, dùng DTO/projection riêng hoặc `Document` nhỏ, rồi map rõ các trường. Đừng coi POJO thiếu trường từ projection là aggregate hoàn chỉnh để ghi đè.
+**Recommendation:** for summary queries, use a dedicated summary DTO/projection or lightweight `Document` and map fields explicitly. Never pass a partially projected POJO to a full-document replacement.
 
-### 15.2. Đo hai loại chi phí
+### 15.2. Measuring Two Distinct Costs
 
-| Chi phí | Cách nhận diện |
+| Cost | How to Identify |
 |---|---|
-| **Database/query** | Index scan, document scan, sort, network round trip, read concern |
-| **Codec/mapping** | Decode BSON, tạo object, memory allocation, GC, mapping/validation |
+| **Database/query** | Index scans, document scans, sorts, network round trips, read concern |
+| **Codec/mapping** | BSON decoding, object allocation, GC pressure, mapping/validation |
 
-Nếu thấy POJO đọc chậm hơn `Document`, cần benchmark **cùng bộ dữ liệu, cùng projection, cùng driver/version, cùng pool, warm-up phù hợp**. Không quy toàn bộ latency cho codec khi query chưa dùng index hoặc payload khác nhau. Với mảng lớn, việc luôn deserialize toàn bộ object tree có thể gây áp lực bộ nhớ dù query phía server rất nhanh.
+If POJOs appear slower than `Document`, benchmark **with the same dataset, same projection, same driver/version, same pool, and proper warm-up**. Never blame codecs for latency caused by unindexed queries or mismatched payloads. With large arrays, decoding the entire object tree every time can pressure heap memory even when the server query is fast.
 
-### 15.3. Tránh tải collection vô hạn
+### 15.3. Avoiding Unbounded Collection Loads
 
 ~~~java
 import java.util.ArrayList;
@@ -1005,28 +1005,28 @@ List<OrderDoc> page = orders.find()
     .into(new ArrayList<>());
 ~~~
 
-Đây chỉ là trang đầu theo thứ tự giảm dần, chưa có **next-page cursor**. Với API phân trang thật, dùng điều kiện keyset/paging token theo sort đã chọn và đặt giới hạn tối đa; `skip` rất lớn có thể kém hiệu quả và dữ liệu đổi giữa các trang có thể gây trùng/bỏ sót.
+This only fetches the first page in descending order without a **next-page cursor**. For real paginated APIs, use keyset conditions / paging tokens aligned to the sort order and enforce a maximum page limit; large `skip` offsets perform poorly and shift under concurrent writes.
 
-## 16. Xử lý lỗi giải mã và lỗi ghi khác nhau
+## 16. Handling Decoding Errors vs. Write Errors Differently
 
-### 16.1. Các nhóm lỗi cần phân loại
+### 16.1. Error Categories to Separate
 
-| Tình huống | Ý nghĩa | Hướng xử lý |
+| Situation | Meaning | How to Handle |
 |---|---|---|
-| `find(...).first()==null` | Không có bản ghi trên read path đó | `NOT_FOUND` theo policy, không phải codec exception |
-| Thiếu codec cho `OrderDoc` | Cấu hình Java/registry chưa đáp ứng kiểu | Sửa CodecRegistry; không trả 404 |
-| BSON field sai kiểu/thiếu bắt buộc | Schema evolution hoặc dữ liệu không hợp lệ | `INVALID_STORED_DATA`, migration/reconciliation |
-| Duplicate `_id` hoặc unique index | Xung đột business key | Phân loại duplicate, đối chiếu command ID khi retry |
-| CAS `matchedCount=0` | Không thỏa filter hiện tại | Xung đột/not found/invalid transition theo hợp đồng |
-| Timeout khi insert/update | Chưa biết chắc server đã hay chưa commit | `UNKNOWN_OUTCOME` nếu không xác nhận được |
-| Permission/TLS/auth failure | Lỗi quyền/cấu hình hoặc hạ tầng | Khắc phục; không biến thành document rỗng |
+| `find(...).first()==null` | No record found on that read path | `NOT_FOUND` per policy, not a codec exception |
+| Missing codec for `OrderDoc` | Java/registry configuration lacks type mapping | Fix `CodecRegistry`; do not return 404 |
+| Wrong BSON field type / missing required field | Schema evolution or invalid stored data | `INVALID_STORED_DATA`, migration/reconciliation |
+| Duplicate `_id` or unique index | Business key collision | Classify duplicate; reconcile command ID on retry |
+| CAS `matchedCount=0` | Current filter conditions not met | Conflict / not found / invalid transition per contract |
+| Timeout during insert/update | Unknown whether server committed | `UNKNOWN_OUTCOME` if unconfirmed |
+| Permission/TLS/auth failure | Privilege, configuration, or infrastructure failure | Remediate; never translate to an empty document |
 
-Một lỗi `CodecConfigurationException` hoặc `CodecException` ở client không có nghĩa database đã mất dữ liệu; nó có thể chỉ là **client không biết giải mã** một kiểu hoặc một document hiện có. Tách nguyên nhân trước khi thực hiện các hành động nguy hiểm như delete/recreate dữ liệu.
+A client-side `CodecConfigurationException` or `CodecException` does not mean the database lost data; it often means **the client does not know how to decode** a type or existing document. Isolate the cause before taking destructive actions such as deleting or recreating records.
 
-### 16.2. Không nuốt mọi exception
+### 16.2. Never Swallow All Exceptions
 
 ~~~java
-// Sai: mất thông tin về lỗi mạng/codec.
+// Wrong: hides network and codec failures.
 try {
     return orders.find(eq("_id", id)).first();
 } catch (RuntimeException ex) {
@@ -1034,101 +1034,101 @@ try {
 }
 ~~~
 
-Khi client trả `null` hợp lệ, mới cân nhắc `NOT_FOUND`. Khi driver ném lỗi, giữ **technical failure** với correlation ID/log được bảo vệ. Retry chỉ dành cho lỗi tạm thời có khả năng xử lý; việc retry lệnh ghi có side effect cần idempotency hoặc điều kiện an toàn.
+Only consider `NOT_FOUND` when the query legitimately returns `null`. When the driver throws an exception, preserve it as a **technical failure** with correlation IDs and sanitized logs. Retry only transient eligible errors; retrying writes with side effects requires idempotency or safe preconditions.
 
-### 16.3. Bộ thử tối thiểu cho cả hai kiểu mapping
+### 16.3. Minimum Test Suite for Both Mapping Styles
 
-1. **Round-trip:** ghi một document bằng `Document`, đọc bằng POJO; rồi ghi POJO, đọc `Document`; so trường BSON và giá trị nghiệp vụ.
-2. **Nested arrays:** kiểm tra 0, 1, nhiều phần tử; phần tử có trường thiếu/sai kiểu.
-3. **Null vs absent:** đọc `promotion` thiếu, explicit null, object rỗng; quyết định chính sách mapping.
-4. **BSON types:** String ID vs ObjectId, int32 vs int64, decimal, date sub-millisecond, UUID representation.
-5. **Annotations:** kiểm tra `@BsonId`, `@BsonProperty`, `@BsonIgnore` thật sự tạo BSON như dự kiến.
-6. **Projection:** chỉ đọc một số trường và đảm bảo không `replace` cả aggregate bằng POJO partial.
-7. **Schema version:** đọc v1/v2; dữ liệu không hỗ trợ phải báo lỗi tường minh.
-8. **Concurrent writes:** hai writer cùng version, chỉ một CAS thành công.
-9. **Failure:** lỗi codec, duplicate index, timeout sau gửi, database unavailable.
-10. **Security:** request không sửa được `tenantId`, `status`, `version` ngoài đường nghiệp vụ được phép.
+1. **Round-trip:** write via `Document`, read via POJO; then write POJO, read via `Document`; compare BSON fields and domain values.
+2. **Nested arrays:** test 0, 1, and multiple elements, plus elements with missing or mistyped fields.
+3. **Null vs. absent:** read missing `promotion`, explicit null, and empty object; verify mapping policy.
+4. **BSON types:** String ID vs. ObjectId, Int32 vs. Int64, decimals, sub-millisecond dates, UUID representation.
+5. **Annotations:** verify `@BsonId`, `@BsonProperty`, and `@BsonIgnore` produce the expected BSON shapes.
+6. **Projections:** read a subset of fields and ensure partial POJOs cannot replace full aggregates.
+7. **Schema version:** read v1/v2; unsupported versions fail explicitly.
+8. **Concurrent writes:** two writers targeting the same version; only one CAS succeeds.
+9. **Failures:** codec errors, duplicate index violations, post-send timeouts, database unavailable.
+10. **Security:** client requests cannot alter `tenantId`, `status`, or `version` outside permitted business transitions.
 
-Không chạy test chỉ bằng mock `MongoCollection`; một số khác biệt BSON codec, index/validator và transaction **chỉ được phát hiện khi kết nối tới MongoDB thật** trong môi trường thử nghiệm phù hợp.
+Do not rely solely on mocked `MongoCollection` tests; BSON codec nuances, index/validator enforcement, and transactions **surface only against a real MongoDB instance** in an integration test environment.
 
-## 17. Chọn `Document`, POJO codec hay mapper thủ công?
+## 17. Choosing `Document`, POJO Codec, or Manual Mapper?
 
-| Tình huống | Gợi ý | Lý do |
+| Scenario | Recommendation | Rationale |
 |---|---|---|
-| Prototype, inspection, migration dữ liệu có cấu trúc thay đổi | `Document` | Linh hoạt và quan sát được trường BSON trực tiếp |
-| Dữ liệu tương đối ổn định, JavaBean phù hợp và có test round-trip | POJO codec | Giảm boilerplate field access, typed collection |
-| Domain bất biến nhiều quy tắc; schema cũ cần chuyển đổi | Storage DTO + mapper thủ công | Giữ ranh giới, validation và evolution tường minh |
-| Cần thao tác kiểu BSON đặc biệt hoặc protocol-level | `BsonDocument`/custom codec | Kiểm soát chi tiết kiểu và encoding |
-| Spring Data MongoDB là stack chính | Spring mapping/converter | Phù hợp repository/template và annotations của Spring |
-| Chỉ cần projection ít trường để trả API | DTO/projection/`Document` nhỏ | Tránh giải mã object đầy đủ không cần thiết |
-| Có nhiều kiểu không được driver hỗ trợ tự động | Codec riêng hoặc mapper | Kiểm soát conversion có kiểm thử |
+| Prototyping, inspection, migrations of varying shapes | `Document` | Flexible and directly exposes BSON fields |
+| Relatively stable data, JavaBean-friendly, round-trip tested | POJO codec | Cuts boilerplate field access with typed collections |
+| Immutable domain with strict rules; legacy schemas need conversion | Storage DTO + manual mapper | Keeps boundaries, validation, and evolution explicit |
+| Specialized BSON types or protocol-level manipulation | `BsonDocument`/custom codec | Fine-grained control over types and encoding |
+| Spring Data MongoDB as primary stack | Spring mapping/converters | Integrates with Spring repositories, templates, and annotations |
+| Narrow projections for API responses | Dedicated DTO/projection/small `Document` | Avoids decoding unnecessary full object trees |
+| Many types unsupported out of the box | Custom codec or mapper | Tested, explicit conversions |
 
-**Không nên chọn chỉ vì “typed POJO trông đẹp” hoặc “Document viết nhanh”.** So sánh theo yêu cầu: tần suất đổi schema, độ nghiêm ngặt của invariant, phụ thuộc framework, nhu cầu query/index, chi phí decode và khả năng đọc dữ liệu cũ.
+**Never choose merely because "typed POJOs look cleaner" or "Document is faster to write."** Evaluate against schema churn, invariant strictness, framework coupling, query/index needs, decode overhead, and legacy compatibility.
 
-### 17.1. Quy tắc chọn nhanh
+### 17.1. Quick Decision Guide
 
 ~~~mermaid
 flowchart TD
-    A["Cần đọc/ghi MongoDB BSON"] --> B{"Schema ổn định và gần JavaBean?"}
-    B -- "Có" --> C{"Domain có thể tách storage model?"}
-    C -- "Có" --> D["POJO codec + mapper validation"]
-    C -- "Không" --> E["Rà soát coupling; test trước khi dùng trực tiếp"]
-    B -- "Chưa/động" --> F{"Cần giữ thông tin field/BSON chi tiết?"}
-    F -- "Có" --> G["Document / BsonDocument"]
-    F -- "Không" --> H["DTO chuyên biệt + explicit mapping"]
+    A["Need to read/write MongoDB BSON"] --> B{"Schema stable and JavaBean-friendly?"}
+    B -- "Yes" --> C{"Can domain separate storage model?"}
+    C -- "Yes" --> D["POJO codec + mapper validation"]
+    C -- "No" --> E["Review coupling; test before direct use"]
+    B -- "No / Dynamic" --> F{"Need detailed field/BSON presence info?"}
+    F -- "Yes" --> G["Document / BsonDocument"]
+    F -- "No" --> H["Dedicated DTO + explicit mapping"]
     D --> I["Round-trip + schema migration + codec tests"]
     E --> I
     G --> I
     H --> I
 ~~~
 
-## 18. Bài tập thực hành
+## 18. Practice Lab
 
-**Bối cảnh:** ứng dụng Java có `Order` với `orderId`, `customerId`, `status`, `version`, `shippingAddress`, tối đa 100 dòng hàng và metadata tùy chọn. MongoDB là nguồn có thẩm quyền; Redis giữ cache tóm tắt, Cassandra giữ sự kiện và Neo4j có read model quan hệ. Nhiều request có thể cập nhật cùng đơn.
+**Scenario:** A Java application models `Order` with `orderId`, `customerId`, `status`, `version`, `shippingAddress`, up to 100 line items, and optional metadata. MongoDB is the authoritative source; Redis holds a summary cache, Cassandra holds events, and Neo4j holds a relational read model. Concurrent requests may update the same order.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết `Document` cho một đơn có address lồng nhau, hai item và `version=1L`. Đọc lại bằng `MongoCollection<Document>` và kiểm tra kiểu của version.
-2. Tạo lớp `OrderDoc` với no-arg constructor, getters/setters và `@BsonId`. Giải thích vì sao domain immutable có thể nên tách khỏi storage POJO.
-3. Cấu hình `PojoCodecProvider` và `CodecRegistry`; đọc cùng document bằng `MongoCollection<OrderDoc>`.
-4. Tạo ba document: thiếu `promotion`, explicit `promotion:null` và object rỗng; kiểm tra `containsKey` so với POJO property.
-5. Giải thích trường `_id` kiểu String khác `ObjectId` và điều gì xảy ra nếu filter dùng sai kiểu.
-6. Viết `updateOne` theo `_id`, `status=PENDING`, `version=3`, đặt `PAID` và tăng version. Hai writer cùng version 3 thì dự kiến điều gì?
-7. Khi `OrderDoc` được đọc bằng projection chỉ có `status` và `version`, giải thích vì sao không nên `replaceOne` cả document.
-8. Đề xuất migration khi `shippingCity` ở v1 được đổi thành `shippingAddress.city` ở v2, có kế hoạch test dữ liệu cũ.
-9. Dùng `Decimal128` lưu số tiền; giải thích vì sao tránh `double` và quy định scale.
-10. Lập ma trận test bao gồm lỗi codec, schema sai, duplicate key, timeout, đọc từ replica trễ và mapping sang Redis/Cassandra/Neo4j projection.
+1. Build a `Document` for an order with nested address, two items, and `version=1L`. Read it back with `MongoCollection<Document>` and check `version`'s type.
+2. Create an `OrderDoc` class with a no-arg constructor, getters/setters, and `@BsonId`. Explain why an immutable domain model should stay separate from the storage POJO.
+3. Configure `PojoCodecProvider` and `CodecRegistry`; read the same document using `MongoCollection<OrderDoc>`.
+4. Create three documents: missing `promotion`, explicit `promotion: null`, and empty object; compare `containsKey` behavior against POJO properties.
+5. Explain how a String `_id` differs from an `ObjectId` and what happens when filters use the wrong type.
+6. Write an `updateOne` filtering by `_id`, `status=PENDING`, `version=3`, setting `PAID` and incrementing version. What happens if two writers both submit version 3?
+7. When `OrderDoc` is read with a projection returning only `status` and `version`, explain why you must not call `replaceOne` with it.
+8. Propose a migration when v1 `shippingCity` moves to v2 `shippingAddress.city`, including tests for legacy documents.
+9. Store monetary amounts with `Decimal128`; explain why `double` is avoided and define scale rules.
+10. Design a test matrix covering codec errors, invalid schemas, duplicate keys, timeouts, stale secondary reads, and projections to Redis/Cassandra/Neo4j.
 
-### Hướng giải tham khảo
+### Reference Solutions
 
-- `Document` thích hợp để thấy trực tiếp BSON field nhưng Java phải validate kiểu; `get("version")` có thể là `Integer` hoặc `Long` tùy dữ liệu đã ghi.
-- POJO codec tiện khi cấu trúc tương đối ổn định, nhưng no-arg constructor/getter/setter chỉ là **một** kiểu convention; cần kiểm tra nested types và annotations bằng round-trip.
-- `@BsonId` giúp map `id` ↔ `_id`; query filter thường dùng **tên lưu trên MongoDB**, kể cả sau `@BsonProperty`.
-- Đọc dữ liệu thiếu `promotion` và explicit null bằng POJO có thể đều cho property null; nếu nghiệp vụ cần phân biệt, giữ presence trong adapter/schema.
-- CAS dùng filter `{_id:id,status:"PENDING",version:3}` và update `{$set:{status:"PAID"},$inc:{version:1}}`; writer thua nhận `matchedCount=0`.
-- Chỉ cập nhật các trường cần thay, tránh replace POJO partial; chuẩn hóa schemaVersion, migration và index theo field thực.
-- Redis/Cassandra/Neo4j là những kho có biểu diễn khác; không giả định các provider đó có `PojoCodecProvider` của MongoDB hoặc dữ liệu cùng mới ngay sau một MongoDB commit.
+- `Document` directly reveals BSON fields, though Java must validate types; `get("version")` may return `Integer` or `Long` depending on what was written.
+- POJO codecs help when structures are stable, yet no-arg constructors/getters/setters represent just **one** convention; verify nested types and annotations via round-trip tests.
+- `@BsonId` maps `id` ↔ `_id`; query filters still use **names stored in MongoDB**, including names overridden by `@BsonProperty`.
+- Reading missing `promotion` vs. explicit null via a POJO yields `null` in both cases; if the business needs the distinction, preserve presence in the adapter/schema.
+- CAS filters `{_id: id, status: "PENDING", version: 3}` and updates `{$set: {status: "PAID"}, $inc: {version: 1}}`; the losing writer observes `matchedCount=0`.
+- Update only the changed fields instead of replacing partial POJOs; standardize `schemaVersion`, migrations, and indexes on real stored field names.
+- Redis, Cassandra, and Neo4j use different representations; do not assume those stores share MongoDB's `PojoCodecProvider` or reflect MongoDB commits instantaneously.
 
-## 19. Checklist khi đưa mapping vào production
+## 19. Pre-Production Mapping Checklist
 
-1. **Chọn ranh giới:** `Document` và POJO nằm ở adapter hay đã rò rỉ vào domain/controller?
-2. **Codec registry:** đã có codec cho tất cả nested/custom types và giữ các codec mặc định cần thiết?
-3. **ID:** `_id` là String, ObjectId hay UUID? Có conversion/version policy ổn định?
-4. **Field names:** annotation, query strings, index và schema migration có cùng một tên BSON?
-5. **Kiểu số/ngày:** int32/int64, Decimal128, DateTime, UUID representation có được định nghĩa?
-6. **Null/missing:** có cần phân biệt; đọc/ghi POJO có giữ được thông tin cần thiết?
-7. **Nested/list:** độ sâu, giới hạn kích thước, phần tử sai kiểu và max document size được kiểm tra?
-8. **Immutable domain:** mapper có validate và sao chép phòng vệ list/byte array khi cần?
-9. **Schema evolution:** code đọc bản cũ, backfill, version, index đổi tên và monitoring đã sẵn sàng?
-10. **Write correctness:** atomic update/version/CAS và transaction có được dùng đúng phạm vi?
-11. **Projection:** typed POJO partial không bị dùng để replace document đầy đủ?
-12. **Error handling:** phân biệt NOT_FOUND, CODEC_ERROR, DUPLICATE_KEY, CONDITION_NOT_MET và UNKNOWN_OUTCOME?
-13. **Security:** không nhận field nhạy cảm tùy ý, có tenant filter, validation và log redaction?
-14. **Testing:** test round-trip cả Document/POJO, dữ liệu cũ/sai và lỗi cạnh tranh trên MongoDB thật?
-15. **Operations:** quan sát latency, pool, codec failures, schema violations, query plans và thay đổi tải?
+1. **Boundaries:** Are `Document` and POJOs confined to adapters, or leaking into domains and controllers?
+2. **Codec registry:** Are codecs registered for all nested/custom types while preserving default codecs?
+3. **IDs:** Is `_id` a String, ObjectId, or UUID? Are conversion and versioning policies consistent?
+4. **Field names:** Do annotations, query strings, indexes, and schema migrations agree on exact BSON names?
+5. **Numeric/date types:** Are Int32/Int64, Decimal128, DateTime, and UUID representations explicitly defined?
+6. **Null/missing:** Does the domain distinguish them, and do POJO reads/writes preserve what is needed?
+7. **Nested/lists:** Are nesting depth, element count limits, invalid element types, and max document size checked?
+8. **Immutable domain:** Does the mapper validate inputs and defensively copy lists/byte arrays where needed?
+9. **Schema evolution:** Are legacy-compatible readers, backfills, versioning, index updates, and monitoring ready?
+10. **Write correctness:** Are atomic updates/versions/CAS and transactions applied within appropriate scopes?
+11. **Projections:** Are partially projected POJOs prevented from replacing full documents?
+12. **Error handling:** Are `NOT_FOUND`, `CODEC_ERROR`, `DUPLICATE_KEY`, `CONDITION_NOT_MET`, and `UNKNOWN_OUTCOME` separated?
+13. **Security:** Are arbitrary sensitive fields blocked, tenant filters enforced, inputs validated, and logs redacted?
+14. **Testing:** Do real-MongoDB tests verify round-trips for Document/POJO, legacy/corrupt records, and concurrency?
+15. **Operations:** Are latency, pool usage, codec failures, schema violations, query plans, and load shifts monitored?
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-`org.bson.Document` giúp thao tác BSON theo cấu trúc **linh hoạt**, nhưng người viết Java chịu trách nhiệm kiểm tra tên trường, kiểu dữ liệu và tình huống thiếu/null. **POJO codec** cho phép `MongoCollection<T>` đọc/ghi đối tượng có kiểu, nhưng chỉ hoạt động đúng khi **CodecRegistry, POJO conventions, annotations và schema thực** tương thích.
+`org.bson.Document` provides **flexible** BSON manipulation, placing responsibility on Java code to validate field names, types, and missing/null states. **POJO codecs** let `MongoCollection<T>` read and write typed objects, but only work reliably when the **`CodecRegistry`, POJO conventions, annotations, and stored schema** agree.
 
-Đối với hệ thống Java dùng MongoDB trong kiến trúc NoSQL, hãy lựa chọn `Document`, POJO codec hoặc storage DTO + mapper theo **mức ổn định của schema và bất biến nghiệp vụ**. Kiểm thử **round-trip, BSON type, schema migration, concurrency, projection và lỗi giải mã** trước khi triển khai. Cách ánh xạ tốt không chỉ giảm code boilerplate: nó giữ cho đường truy cập dữ liệu **đúng kiểu, dễ kiểm tra, ít phụ thuộc và có thể tiến hóa an toàn**.
+For Java systems using MongoDB within a NoSQL architecture, choose `Document`, POJO codecs, or storage DTOs + manual mappers based on **schema stability and business invariants**. Test **round-trips, BSON types, schema migrations, concurrency, projections, and decode failures** before deployment. Good mapping does more than reduce boilerplate: it keeps the data access path **type-safe, testable, decoupled, and safely evolvable**.

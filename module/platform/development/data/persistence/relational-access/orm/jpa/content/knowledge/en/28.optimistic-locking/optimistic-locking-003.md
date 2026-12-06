@@ -1,50 +1,50 @@
-# Kiểu phiên bản được phép theo phiên bản đặc tả trong JPA
+# Allowed Version Types by Specification Version in JPA
 
-Trong JPA, annotation `@Version` đánh dấu một thuộc tính dùng để **kiểm soát khóa lạc quan (*optimistic locking*)**. Khi nhiều giao dịch cùng đọc và cập nhật một entity, persistence provider dùng giá trị version để phát hiện dữ liệu mà giao dịch đang giữ đã cũ, thay vì im lặng ghi đè thay đổi của giao dịch khác.
+In JPA, the `@Version` annotation marks an attribute used for **optimistic locking control**. When multiple transactions concurrently read and update an entity, the persistence provider uses the version value to detect that the data held by a transaction is stale, rather than silently overwriting another transaction's changes.
 
-Một câu hỏi tưởng đơn giản nhưng rất quan trọng khi nâng cấp ứng dụng là:
+A seemingly simple yet crucial question when upgrading applications is:
 
-> **Thuộc tính `@Version` được phép dùng những kiểu Java nào, và danh sách đó thay đổi ra sao giữa JPA 2.x, Jakarta Persistence 3.1 và Jakarta Persistence 3.2?**
+> **Which Java types are permitted for a `@Version` attribute, and how does that list change across JPA 2.x, Jakarta Persistence 3.1, and Jakarta Persistence 3.2?**
 
-Câu trả lời **phụ thuộc phiên bản đặc tả**, không chỉ phụ thuộc phiên bản Java hoặc việc Hibernate có thể ánh xạ một kiểu dữ liệu nào đó.
+The answer **depends on the specification version**, not merely on the Java version or whether Hibernate happens to map a given data type.
 
-## 1. Câu trả lời nhanh: bảng đối chiếu chính thức
+## 1. Quick answer: official comparison table
 
-| Kiểu Java dùng cho `@Version` | JPA 2.2 và các thế hệ JPA cũ | Jakarta Persistence 3.0–3.1 | Jakarta Persistence 3.2 |
+| Java type used for `@Version` | JPA 2.2 and older JPA generations | Jakarta Persistence 3.0–3.1 | Jakarta Persistence 3.2 |
 |---|:---:|:---:|:---:|
-| `int` | Có | Có | Có |
-| `java.lang.Integer` | Có | Có | Có |
-| `short` | Có | Có | Có |
-| `java.lang.Short` | Có | Có | Có |
-| `long` | Có | Có | Có |
-| `java.lang.Long` | Có | Có | Có |
-| `java.sql.Timestamp` | Có | Có | Có, dù API `java.sql` được khuyến nghị thay thế trong code mới |
-| **`java.time.Instant`** | **Không được chuẩn bảo đảm** | **Không được chuẩn bảo đảm** | **Có — bổ sung ở 3.2** |
-| **`java.time.LocalDateTime`** | **Không được chuẩn bảo đảm** | **Không được chuẩn bảo đảm** | **Có — bổ sung ở 3.2** |
-| `byte`/`Byte`, `BigInteger`, `BigDecimal` | Không | Không | Không |
-| `java.util.Date`, `Calendar`, `LocalDate` | Không | Không | Không |
-| `OffsetDateTime`, `ZonedDateTime` | Không | Không | Không |
-| `String`, `UUID`, `enum` | Không | Không | Không |
+| `int` | Yes | Yes | Yes |
+| `java.lang.Integer` | Yes | Yes | Yes |
+| `short` | Yes | Yes | Yes |
+| `java.lang.Short` | Yes | Yes | Yes |
+| `long` | Yes | Yes | Yes |
+| `java.lang.Long` | Yes | Yes | Yes |
+| `java.sql.Timestamp` | Yes | Yes | Yes, although replacing `java.sql` APIs is recommended in new code |
+| **`java.time.Instant`** | **Not guaranteed by spec** | **Not guaranteed by spec** | **Yes — added in 3.2** |
+| **`java.time.LocalDateTime`** | **Not guaranteed by spec** | **Not guaranteed by spec** | **Yes — added in 3.2** |
+| `byte`/`Byte`, `BigInteger`, `BigDecimal` | No | No | No |
+| `java.util.Date`, `Calendar`, `LocalDate` | No | No | No |
+| `OffsetDateTime`, `ZonedDateTime` | No | No | No |
+| `String`, `UUID`, `enum` | No | No | No |
 
-**“Không” ở đây có nghĩa là _không thuộc danh sách kiểu version portable do đặc tả bảo đảm_**, không khẳng định mọi nhà cung cấp JPA đều từ chối kiểu đó. Một provider có thể hỗ trợ kiểu bổ sung bằng extension; ứng dụng dựa vào extension không còn portable giữa các provider hoặc phiên bản.
+**“No” here means _not included in the portable version types guaranteed by the specification_**, not a claim that every JPA provider rejects that type. A provider may support extra types via extensions; an application relying on extensions is no longer portable across providers or versions.
 
-Đặc tả Jakarta Persistence 3.2, mục **2.5 Entity Versions**, liệt kê chính xác chín kiểu: sáu kiểu số nguyên nêu trên, `java.sql.Timestamp`, `java.time.LocalDateTime` và `java.time.Instant`. Hai kiểu `java.time` là điểm mới quan trọng của 3.2.
+The Jakarta Persistence 3.2 specification, section **2.5 Entity Versions**, lists exactly nine types: the six integer types above, `java.sql.Timestamp`, `java.time.LocalDateTime`, and `java.time.Instant`. The two `java.time` types are a major addition in 3.2.
 
-**Nguồn chuẩn chính thức:**
+**Official normative sources:**
 
-- [Java Persistence 2.2 — Javadoc của `javax.persistence.Version`](https://jakarta.ee/specifications/persistence/2.2/apidocs/javax/persistence/version)
-- [Jakarta Persistence 3.1 — Javadoc của `jakarta.persistence.Version`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/version)
-- [Jakarta Persistence 3.2 — đặc tả, mục Entity Versions](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
-- [Jakarta Persistence 3.2 — Javadoc của `jakarta.persistence.Version`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Version.html)
-- [Thông tin phát hành Jakarta Persistence 3.2](https://jakarta.ee/specifications/persistence/3.2/)
+- [Java Persistence 2.2 — Javadoc of `javax.persistence.Version`](https://jakarta.ee/specifications/persistence/2.2/apidocs/javax/persistence/version)
+- [Jakarta Persistence 3.1 — Javadoc of `jakarta.persistence.Version`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/version)
+- [Jakarta Persistence 3.2 — Specification, Entity Versions section](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
+- [Jakarta Persistence 3.2 — Javadoc of `jakarta.persistence.Version`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Version.html)
+- [Jakarta Persistence 3.2 release information](https://jakarta.ee/specifications/persistence/3.2/)
 
-Tài liệu này lấy **các bản đặc tả đã phát hành** làm mốc. Tài liệu *nightly*, milestone hoặc draft của những phiên bản kế tiếp có thể thay đổi, không nên dùng thay hợp đồng chuẩn được dự án tuyên bố hỗ trợ.
+This document uses **released specification versions** as its baseline. *Nightly*, milestone, or draft documents of subsequent versions may change and should not substitute for the official specification contract declared by a project.
 
 ---
 
-## 2. Vì sao JPA cần `@Version`?
+## 2. Why does JPA need `@Version`?
 
-Giả sử hai giao dịch đọc cùng một đơn hàng:
+Suppose two transactions read the same purchase order:
 
 ```text
 Database:
@@ -52,20 +52,20 @@ Database:
     status = NEW
     version = 7
 
-Transaction A đọc Order#100, version=7
-Transaction B đọc Order#100, version=7
+Transaction A reads Order#100, version=7
+Transaction B reads Order#100, version=7
 
-A đổi status=PAID, ghi thành công:
+A changes status=PAID, writes successfully:
     database version = 8
 
-B đổi status=CANCELLED, cố ghi với version=7
-    -> phát hiện stale version
+B changes status=CANCELLED, tries to write with version=7
+    -> stale version detected
     -> optimistic lock conflict
 ```
 
-Nếu không có biện pháp kiểm soát concurrency, lệnh của B có thể ghi đè thay đổi của A mà không nhận biết; hiện tượng đó thường được gọi là **lost update**.
+Without concurrency control, B's statement could overwrite A's change unnoticed; that phenomenon is commonly called a **lost update**.
 
-Entity với phiên bản số:
+Entity with a numeric version:
 
 ```java
 import jakarta.persistence.*;
@@ -96,9 +96,9 @@ public class PurchaseOrder {
 }
 ```
 
-Khi managed entity thay đổi, provider kiểm tra phiên bản đã đọc và cập nhật phiên bản theo hợp đồng optimistic locking.
+When a managed entity changes, the provider checks the read version and updates the version under the optimistic locking contract.
 
-SQL **minh họa**, không phải SQL bắt buộc của mọi provider:
+**Illustrative** SQL, not mandatory SQL for every provider:
 
 ```sql
 UPDATE purchase_orders
@@ -108,45 +108,45 @@ WHERE id = 100
   AND version = 7;
 ```
 
-Nếu điều kiện `version = 7` không còn đúng, câu UPDATE có thể ảnh hưởng 0 hàng. Provider dùng thông tin đó để báo **`OptimisticLockException`**, thay vì coi đây là một cập nhật thành công.
+If `version = 7` no longer holds, the UPDATE may affect 0 rows. The provider uses that information to signal **`OptimisticLockException`**, rather than treating it as a successful update.
 
-### Version không phải ID
+### Version is not an ID
 
-- `@Id` xác định **entity nào**.
-- `@Version` giúp xác định **revision nào** của entity đã được đọc.
-- Hai bản ghi khác nhau có thể cùng version=7.
-- Version không bắt buộc phải duy nhất toàn bảng.
-- Version không phải số thứ tự sự kiện toàn hệ thống.
+- `@Id` identifies **which entity**.
+- `@Version` identifies **which revision** of the entity was read.
+- Two different records can share `version=7`.
+- Versions do not have to be globally unique across a table.
+- Version is not a system-wide event sequence number.
 
-Một giá trị version phù hợp cho optimistic locking không nhất thiết phù hợp làm ID, ngày tạo hoặc mã nghiệp vụ.
+A version value suitable for optimistic locking is not necessarily suitable as an ID, creation date, or business code.
 
-## 3. Bốn lớp cần phân biệt khi nói “kiểu được hỗ trợ”
+## 3. Four layers to distinguish when saying “a type is supported”
 
-Khi thấy một ví dụ `@Version Instant` chạy được, cần phân biệt bốn cấp hỗ trợ:
+When you see a `@Version Instant` example run, distinguish four layers of support:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| **Java** | JDK có class đó không? Ví dụ `Instant` có từ Java 8 |
-| **Đặc tả JPA/Jakarta Persistence** | Phiên bản spec dự án tuân thủ có **chính thức cho phép** kiểu đó cho `@Version` không? |
-| **Persistence provider** | Hibernate/EclipseLink và phiên bản đang chạy có mapping, generation, comparison cho kiểu đó không? |
-| **Database/JDBC** | Cột SQL, timestamp precision, driver và dialect có lưu/so sánh đúng version không? |
+| **Java** | Does the JDK have that class? For example, `Instant` has existed since Java 8 |
+| **JPA/Jakarta Persistence specification** | Does the spec version the project targets **officially allow** that type for `@Version`? |
+| **Persistence provider** | Does the running Hibernate/EclipseLink version provide mapping, generation, and comparison for that type? |
+| **Database/JDBC** | Do the SQL column, timestamp precision, driver, and dialect store/compare the version accurately? |
 
-Đây là bốn điều kiện khác nhau.
+These are four separate conditions.
 
-Ví dụ:
+For example:
 
-- Java 17 biết `Instant`.
-- Jakarta Persistence 3.1 **chưa** đưa `Instant` vào danh sách kiểu version portable.
-- Một bản Hibernate có thể hỗ trợ `Instant` bằng extension.
-- Database vẫn cần kiểu cột và precision phù hợp.
+- Java 17 knows `Instant`.
+- Jakarta Persistence 3.1 **does not yet** include `Instant` in the portable version type list.
+- A Hibernate release may support `Instant` via an extension.
+- The database still requires an appropriate column type and precision.
 
-Một bài hướng dẫn portable không được suy: **“Java 17 hỗ trợ Instant ⇒ JPA 3.1 cho phép @Version Instant.”**
+A portable guide must never infer: **“Java 17 supports `Instant` ⇒ JPA 3.1 permits `@Version Instant`.”**
 
-## 4. Sự tiến hóa của danh sách kiểu version
+## 4. Evolution of the version type list
 
-### 4.1. Thế hệ Java Persistence API cũ
+### 4.1. Older Java Persistence API generations
 
-Các thế hệ JPA dùng namespace `javax.persistence`. Trong JPA 2.2, danh sách kiểu được phép trong Javadoc `@Version` là:
+JPA generations using the `javax.persistence` namespace. In JPA 2.2, the permitted list in the `@Version` Javadoc is:
 
 ```text
 int, Integer,
@@ -155,9 +155,9 @@ long, Long,
 java.sql.Timestamp
 ```
 
-JPA 2.2 đã hỗ trợ nhiều kiểu `java.time` cho **basic attributes** và truy vấn, nhưng điều đó **không tự mở rộng danh sách kiểu cho `@Version`**.
+JPA 2.2 already supported several `java.time` types for **basic attributes** and queries, yet that **did not automatically expand the permitted type list for `@Version`**.
 
-Ví dụ portable theo JPA 2.2:
+Portable example under JPA 2.2:
 
 ```java
 import javax.persistence.*;
@@ -173,18 +173,18 @@ public class Document {
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
 @Version
 private java.sql.Timestamp version;
 ```
 
-### 4.2. Jakarta Persistence 3.0 và 3.1
+### 4.2. Jakarta Persistence 3.0 and 3.1
 
-Từ Jakarta Persistence 3.0, namespace API đổi sang `jakarta.persistence`. Đây là thay đổi quan trọng khi chuyển từ Java EE sang Jakarta EE.
+Starting with Jakarta Persistence 3.0, the API namespace changed to `jakarta.persistence`. This was a major shift when migrating from Java EE to Jakarta EE.
 
-Một entity tương đương:
+An equivalent entity:
 
 ```java
 import jakarta.persistence.*;
@@ -200,7 +200,7 @@ public class Document {
 }
 ```
 
-Trong Jakarta Persistence **3.1**, danh sách kiểu version vẫn là:
+In Jakarta Persistence **3.1**, the version type list remained:
 
 ```text
 int, Integer,
@@ -209,18 +209,18 @@ long, Long,
 java.sql.Timestamp
 ```
 
-**Đổi import `javax.persistence.Version` sang `jakarta.persistence.Version` không đồng nghĩa kiểu version được phép tự động thay đổi.**
+**Changing the import from `javax.persistence.Version` to `jakarta.persistence.Version` does not automatically change the permitted version types.**
 
 ### 4.3. Jakarta Persistence 3.2
 
-Jakarta Persistence **3.2** chính thức bổ sung:
+Jakarta Persistence **3.2** officially added:
 
 ```text
 java.time.Instant
 java.time.LocalDateTime
 ```
 
-Danh sách được phép từ 3.2:
+Permitted list starting in 3.2:
 
 ```text
 int, Integer, short, Short, long, Long,
@@ -229,32 +229,32 @@ java.time.Instant,
 java.time.LocalDateTime
 ```
 
-Đây là điểm phân biệt mà bài học muốn người đọc nhận diện.
+This is the key distinction this lesson highlights.
 
-**Lưu ý:** Jakarta Persistence 3.2 không bỏ `java.sql.Timestamp` khỏi danh sách `@Version`. Tuy nhiên, nền tảng 3.2 khuyến nghị dùng `java.time` trong code mới và đánh dấu sử dụng một số kiểu thời gian JDBC cũ là không được khuyến khích/deprecated trong phạm vi API tương ứng.
+**Note:** Jakarta Persistence 3.2 did not remove `java.sql.Timestamp` from the `@Version` list. However, the 3.2 platform recommends using `java.time` in new code and marks certain legacy JDBC temporal API usages as discouraged/deprecated within the corresponding API scope.
 
-## 5. Bảng tương thích theo bộ thư viện
+## 5. Compatibility table by library stack
 
-| Tình huống dự án | Có thể dùng `@Version Long` theo chuẩn? | Có thể dùng `@Version Instant` theo chuẩn? |
+| Project scenario | Is `@Version Long` standard? | Is `@Version Instant` standard? |
 |---|:---:|:---:|
-| JPA 2.2 / `javax.persistence` | Có | Không |
-| Jakarta Persistence 3.0 | Có | Không |
-| Jakarta Persistence 3.1 | Có | Không |
-| Jakarta Persistence 3.2 | Có | Có |
-| Provider cũ với hỗ trợ riêng cho Instant | Có thể | **Có thể chạy**, nhưng không portable nếu spec target cũ |
-| Một bản Hibernate mới chỉ được dùng qua API spec cũ | Có thể | Phụ thuộc extension, không nên tự coi chuẩn là 3.2 |
+| JPA 2.2 / `javax.persistence` | Yes | No |
+| Jakarta Persistence 3.0 | Yes | No |
+| Jakarta Persistence 3.1 | Yes | No |
+| Jakarta Persistence 3.2 | Yes | Yes |
+| Older provider with proprietary `Instant` support | Possible | **May run**, but non-portable on older target specs |
+| Newer Hibernate used only through older spec API | Possible | Depends on extension; do not assume 3.2 spec compliance |
 
-**Cách xác định dự án của mình:** xem dependency Jakarta/Javax Persistence API, phiên bản provider, framework tích hợp và môi trường deploy. Không suy từ phiên bản JDK đơn lẻ.
+**How to check your project:** inspect the Jakarta/Javax Persistence API dependency, provider version, framework integration, and deployment environment. Never deduce from the JDK version alone.
 
-Ví dụ một ứng dụng Java 21 vẫn có thể đang dùng Jakarta Persistence 3.1. Điều đó không làm danh sách kiểu version của 3.1 tự chuyển thành danh sách 3.2.
+For example, a Java 21 application may still be running on Jakarta Persistence 3.1. That does not automatically turn 3.1's version type list into 3.2's list.
 
 ---
 
-## 6. Hai nhóm kiểu: bộ đếm số nguyên và dấu thời gian
+## 6. Two type groups: integer counters and timestamps
 
-Có thể chia những kiểu chuẩn thành hai nhóm.
+The standard types fall into two groups.
 
-**Nhóm số nguyên:**
+**Integer group:**
 
 ```text
 short / Short
@@ -262,37 +262,37 @@ int / Integer
 long / Long
 ```
 
-Chúng đại diện một **revision number**. Provider thường thay đổi giá trị theo cơ chế tăng số qua các lần cập nhật.
+They represent a **revision number**. Providers typically advance the value via a numeric increment across updates.
 
-**Nhóm thời gian:**
+**Temporal group:**
 
 ```text
-java.sql.Timestamp              // các bản cũ và 3.2
-java.time.LocalDateTime          // mới được chuẩn hóa từ 3.2
-java.time.Instant                // mới được chuẩn hóa từ 3.2
+java.sql.Timestamp              // older specs and 3.2
+java.time.LocalDateTime          // newly standardized in 3.2
+java.time.Instant                // newly standardized in 3.2
 ```
 
-Chúng đại diện một **revision timestamp**. Version phản ánh thời điểm hoặc giá trị thời gian mà provider sử dụng để phân biệt lần ghi.
+They represent a **revision timestamp**. The version reflects a point in time or temporal value used by the provider to distinguish writes.
 
-Cả hai đều phục vụ optimistic locking; chúng không phải hai cơ chế transaction độc lập.
+Both serve optimistic locking; they are not two independent transaction mechanisms.
 
-### So sánh thực dụng
+### Practical comparison
 
-| Tiêu chí | Numeric version | Timestamp version |
+| Criterion | Numeric version | Timestamp version |
 |---|---|---|
-| Ý nghĩa chính | Số phiên bản | Giá trị thời gian của phiên bản |
-| Tính đơn giản của so sánh | Rất trực tiếp | Phụ thuộc precision và mapping |
-| Phụ thuộc timezone | Không | Có thể phát sinh với kiểu temporal/mapping |
-| Rủi ro precision | Không ở mức thời gian; vẫn có overflow | Cần xem độ phân giải, JDBC, DB |
-| Dễ giải thích ETag/API | Thường rất rõ | Cần thống nhất serialization |
-| Portability lâu đời | Cao | Timestamp cũ portable; Java Time cần 3.2 |
-| Lựa chọn mặc định cho code mới | Thường `Long` | Dùng khi có lý do rõ ràng |
+| Primary meaning | Revision number | Temporal value of the revision |
+| Simplicity of comparison | Very direct | Depends on precision and mapping |
+| Timezone dependency | None | Can arise with temporal types/mappings |
+| Precision risk | None at time level; overflow still exists | Must check resolution, JDBC, DB |
+| Clarity for ETag/API | Usually very clear | Requires consistent serialization |
+| Long-standing portability | High | Legacy `Timestamp` portable; Java Time requires 3.2 |
+| Default choice for new code | Usually `Long` | Use when there is a clear reason |
 
-Với một hệ thống không yêu cầu version mang ý nghĩa thời gian, **`Long` là lựa chọn đơn giản, bền và portable**.
+For a system where version does not need temporal meaning, **`Long` is the simple, durable, and portable choice**.
 
-## 7. `long` và `Long`: lựa chọn phổ biến
+## 7. `long` and `Long`: the common choice
 
-Ví dụ:
+Example:
 
 ```java
 @Version
@@ -300,35 +300,35 @@ Ví dụ:
 private Long version;
 ```
 
-Hoặc:
+Or:
 
 ```java
 @Version
 private long version;
 ```
 
-Cả hai đều nằm trong danh sách chuẩn từ các thế hệ JPA cũ tới Jakarta Persistence 3.2.
+Both have been in the standard list from early JPA generations through Jakarta Persistence 3.2.
 
-**Vì sao Long phổ biến?**
+**Why is `Long` popular?**
 
-- Phạm vi giá trị rộng.
-- Không bị mất precision timestamp.
-- So sánh bằng số nguyên rõ ràng.
-- Dễ map sang SQL `BIGINT` ở nhiều databases.
-- Không gắn với timezone hay clock skew.
-- Hợp với ứng dụng có nhiều nodes và môi trường deploy khác nhau.
+- Wide value range.
+- No timestamp precision loss.
+- Clear integer equality comparison.
+- Easily mapped to SQL `BIGINT` across many databases.
+- Independent of timezones or clock skew.
+- Well suited to multi-node applications and varied deployment environments.
 
-Không cần chọn `Long` vì “tất cả DB đều hỗ trợ BIGINT y hệt” — chi tiết SQL types vẫn phụ thuộc dialect — mà vì nó là một trong các kiểu được JPA chuẩn bảo đảm.
+You do not pick `Long` because “all DBs implement `BIGINT` identically”—exact SQL types still depend on dialect—but because it is one of the types guaranteed by the JPA specification.
 
-### Primitive và wrapper khác gì?
+### How do primitive and wrapper differ?
 
-`long` không thể NULL. `Long` có thể NULL trong Java trước khi provider khởi tạo version hoặc ở trạng thái transient.
+`long` cannot be NULL. `Long` can be NULL in Java before the provider initializes the version or while transient.
 
-Không nên tùy tiện dùng giá trị NULL/0 của version để kết luận entity đang mới hay detached ở mọi provider. Một số providers sử dụng `null` version như tín hiệu unsaved object; chi tiết đó không phải phần thay thế cho lifecycle/JPA entity identity contract.
+Do not arbitrarily rely on NULL/0 version values to decide whether an entity is new or detached across all providers. Some providers use a `null` version as an unsaved-object indicator; that detail is no substitute for the JPA entity lifecycle/identity contract.
 
-**Để version do provider quản lý.** Đừng tự set `version = 1L` trên entity đang managed chỉ vì muốn “đánh dấu đã sửa”.
+**Let the provider manage the version.** Do not manually set `version = 1L` on a managed entity just to “mark it as edited.”
 
-## 8. `int` / `Integer` cũng hợp lệ
+## 8. `int` / `Integer` is also valid
 
 ```java
 @Entity
@@ -345,45 +345,45 @@ public class InventoryItem {
 }
 ```
 
-`int`/`Integer` thường đủ cho nhiều ứng dụng.
+`int`/`Integer` is sufficient for many applications.
 
-Tuy nhiên, nếu một row được cập nhật rất nhiều lần hoặc sống rất lâu, cần nghĩ tới **overflow**. Kiểu `int` của Java là signed 32-bit, giới hạn dương là 2.147.483.647.
+However, if a row is updated very frequently or lives very long, consider **overflow**. Java's `int` is a signed 32-bit integer with a positive limit of 2,147,483,647.
 
-Một ứng dụng dùng `int` có thể hoạt động nhiều năm mà không thấy vấn đề; điều đó không thay đổi yêu cầu thiết kế tính hợp lệ về giới hạn kiểu.
+An application using `int` may run for years without issue; that does not change the design requirement to check type bounds.
 
-Nếu chưa có ràng buộc legacy, `Long` thường giúp tránh thêm một nguy cơ không cần thiết.
+Without legacy constraints, `Long` usually avoids an unnecessary risk.
 
-## 9. `short` / `Short` là kiểu chuẩn nhưng ít được chọn
+## 9. `short` / `Short` is standard but rarely chosen
 
 ```java
 @Version
 private Short version;
 ```
 
-Hoàn toàn được phép theo JPA 2.2, Jakarta 3.1 và 3.2.
+Completely permitted under JPA 2.2, Jakarta 3.1, and 3.2.
 
-Nhưng `short` là signed 16-bit:
+However, `short` is signed 16-bit:
 
 ```text
 -32768 ... 32767
 ```
 
-Nếu version tăng qua nhiều lần ghi, phạm vi nhỏ tạo rủi ro **tràn số** sớm hơn.
+If the version increments across many writes, the small range brings **numeric overflow** risk much sooner.
 
-Chỉ chọn `Short` nếu có một lý do tương thích schema/legacy rõ ràng và một chính sách xử lý version rollover phù hợp. Không nên chọn chỉ vì muốn tiết kiệm vài byte trong object Java; chi phí database và persistence context thường quan trọng hơn.
+Choose `Short` only for an explicit schema/legacy compatibility reason paired with an appropriate rollover policy. Do not pick it just to save a couple of bytes in Java objects; database and persistence context overhead matter far more.
 
-## 10. Chọn số nguyên nào cho hệ thống mới?
+## 10. Which integer to choose for a new system?
 
-Một quy tắc đơn giản:
+A simple rule of thumb:
 
-- **Mặc định:** `Long`.
-- **Schema cũ đã dùng INTEGER:** `Integer` có thể phù hợp.
-- **Schema cũ đã dùng SMALLINT:** `Short` vẫn chuẩn nhưng cần đánh giá giới hạn cập nhật.
-- **Yêu cầu version dưới dạng thời gian:** cân nhắc `Instant`/`LocalDateTime` nếu spec target ≥ 3.2 và provider/DB tương thích.
+- **Default:** `Long`.
+- **Legacy schema already using INTEGER:** `Integer` can fit.
+- **Legacy schema already using SMALLINT:** `Short` is standard, though update bounds must be assessed.
+- **Requirement for a temporal version:** consider `Instant`/`LocalDateTime` if the target spec is ≥ 3.2 and provider/DB are compatible.
 
-Đừng cố “tối ưu” từ Long xuống Short khi version là dữ liệu phục vụ correctness của concurrency, không phải một cột mà kích thước object luôn là bottleneck.
+Do not try to “optimize” from `Long` down to `Short` when version exists for concurrency correctness rather than being an object-size bottleneck.
 
-### Khi dùng `@Column`
+### When using `@Column`
 
 ```java
 @Version
@@ -391,13 +391,13 @@ Một quy tắc đơn giản:
 private Long version;
 ```
 
-`@Column` mô tả tên cột/ràng buộc schema; `@Version` mới là annotation yêu cầu optimistic locking. Chỉ khai `@Column(name="revision")` mà không có `@Version` sẽ **không tự kích hoạt** optimistic locking.
+`@Column` describes column naming and schema constraints; `@Version` is what requests optimistic locking. Declaring `@Column(name="revision")` alone without `@Version` **will not automatically enable** optimistic locking.
 
 ---
 
-## 11. `java.sql.Timestamp`: kiểu phiên bản thời gian truyền thống
+## 11. `java.sql.Timestamp`: the traditional temporal version type
 
-JPA 2.x và Jakarta 3.1 cho phép:
+JPA 2.x and Jakarta 3.1 allow:
 
 ```java
 import jakarta.persistence.*;
@@ -417,24 +417,24 @@ public class LegacyDocument {
 }
 ```
 
-Trong JPA 2.2, thay import `jakarta.persistence.*` bằng `javax.persistence.*` tương ứng.
+In JPA 2.2, replace `jakarta.persistence.*` with `javax.persistence.*`.
 
-`Timestamp` là kiểu thời gian JDBC cũ, tồn tại trước bộ API `java.time`. Nó vẫn là **kiểu version chuẩn hợp lệ** trong Jakarta Persistence 3.2.
+`Timestamp` is a legacy JDBC temporal type predating the `java.time` API. It remains a **valid standard version type** in Jakarta Persistence 3.2.
 
-### Cần phân biệt với `java.util.Date`
+### Distinguish from `java.util.Date`
 
-`java.sql.Timestamp` kế thừa từ `java.util.Date`, nhưng đây là **hai kiểu Java khác nhau**.
+`java.sql.Timestamp` extends `java.util.Date`, yet they are **two distinct Java types**.
 
-- `@Version java.sql.Timestamp`: nằm trong danh sách chuẩn.
-- `@Version java.util.Date`: **không** nằm trong danh sách chuẩn, dù Date có thể là basic persistent attribute.
+- `@Version java.sql.Timestamp`: included in the standard list.
+- `@Version java.util.Date`: **not** included in the standard list, even though `Date` can be a basic persistent attribute.
 
-Không suy từ quan hệ kế thừa rằng Java Date cũng là kiểu version portable.
+Do not deduce from inheritance that `java.util.Date` is also a portable version type.
 
-## 12. Vì sao Instant được bổ sung ở Jakarta Persistence 3.2?
+## 12. Why was Instant added in Jakarta Persistence 3.2?
 
-`java.time.Instant` biểu diễn một thời điểm trên trục thời gian UTC (*timeline instant*). Nó là kiểu immutable của Java Time API.
+`java.time.Instant` represents an instantaneous point on the UTC timeline (*timeline instant*). It is an immutable type in the Java Time API.
 
-Ví dụ hợp lệ theo Jakarta Persistence 3.2:
+Valid example under Jakarta Persistence 3.2:
 
 ```java
 import jakarta.persistence.*;
@@ -461,20 +461,20 @@ public class Document {
 }
 ```
 
-JPA provider quản lý giá trị version và kiểm tra optimistic locking tương ứng.
+The JPA provider manages the version value and performs the corresponding optimistic locking checks.
 
-**Điều kiện cần:**
+**Prerequisites:**
 
-1. Dự án nhắm **Jakarta Persistence 3.2** (hoặc phiên bản chuẩn kế tiếp có cùng quy định) nếu muốn portable.
-2. Provider triển khai bản spec có hỗ trợ kiểu version này.
-3. Database/JDBC mapping cho Instant hoạt động đúng với cách lưu timestamp.
-4. Chế độ generation/precision được kiểm tra với database mục tiêu.
+1. The project targets **Jakarta Persistence 3.2** (or a later spec with the same rule) if portability is required.
+2. The provider implements the spec version supporting this version type.
+3. Database/JDBC mapping for `Instant` works accurately with timestamp storage.
+4. Generation/precision modes are verified against the target database.
 
-**Instant có từ Java 8 không đồng nghĩa đã được chuẩn hóa cho `@Version` từ JPA 2.2.** Mốc của đặc tả là 3.2.
+**`Instant` existing since Java 8 does not mean it was standardized for `@Version` since JPA 2.2.** The specification milestone is 3.2.
 
-## 13. LocalDateTime: cũng mới được chuẩn hóa ở 3.2
+## 13. LocalDateTime: also newly standardized in 3.2
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.*;
@@ -500,69 +500,69 @@ public class Article {
 }
 ```
 
-`LocalDateTime` biểu diễn một ngày-giờ **không chứa timezone hoặc offset**. Vì vậy:
+`LocalDateTime` represents a date-time **without a timezone or offset**. Therefore:
 
-- Nó có thể phù hợp với cột TIMESTAMP không lưu timezone.
-- Nó không tự cho biết đó là “UTC” hay thời gian địa phương.
-- Khi nhiều nodes/database sessions có timezone khác nhau, phải có chính sách thống nhất.
-- Khi ánh xạ/version generation, phụ thuộc cách provider xử lý thời gian.
+- It can align with a `TIMESTAMP` column without timezone storage.
+- It does not self-identify as “UTC” or local time.
+- When multiple nodes/database sessions have different timezones, a unified policy is required.
+- Mapping/version generation depends on how the provider handles time.
 
-**`Instant` và `LocalDateTime` đều được 3.2 cho phép**, nhưng không vì vậy chúng là cùng một loại giá trị thời gian.
+**Both `Instant` and `LocalDateTime` are allowed in 3.2**, yet that does not make them the same kind of temporal value.
 
-## 14. So sánh Instant và LocalDateTime
+## 14. Comparing Instant and LocalDateTime
 
-| Khía cạnh | `Instant` | `LocalDateTime` |
+| Aspect | `Instant` | `LocalDateTime` |
 |---|---|---|
-| Mô hình thời gian | Một thời điểm tuyệt đối trên timeline UTC | Một cặp ngày và giờ không mang timezone |
-| Có offset/timezone trong object? | Không lưu timezone hiển thị, nhưng có nghĩa thời điểm UTC tuyệt đối | Không |
-| Khả năng chuyển qua timezone hiển thị | Tự nhiên qua ZoneId | Cần biết timezone nguồn để diễn giải |
-| Tương thích timestamp SQL | Phụ thuộc mapping của provider/DB | Phụ thuộc mapping của provider/DB |
-| Được dùng làm @Version theo JPA 3.1? | Không portable | Không portable |
-| Được dùng làm @Version theo Jakarta 3.2? | Có | Có |
+| Time model | An absolute point on the UTC timeline | A date and time pair carrying no timezone |
+| Offset/timezone inside object? | Does not store display timezone, yet has absolute UTC meaning | None |
+| Conversion to display timezones | Natural via `ZoneId` | Requires knowing the source timezone to interpret |
+| SQL timestamp compatibility | Depends on provider/DB mapping | Depends on provider/DB mapping |
+| Usable as `@Version` under JPA 3.1? | Not portable | Not portable |
+| Usable as `@Version` under Jakarta 3.2? | Yes | Yes |
 
-Với hệ thống phân tán muốn diễn đạt một thời điểm tuyệt đối, `Instant` thường dễ hiểu hơn. Với schema legacy lưu local timestamp đã có quy ước nhất quán, `LocalDateTime` có thể phù hợp.
+For distributed systems needing an absolute instant, `Instant` is usually clearer. For legacy schemas storing local timestamps under a consistent convention, `LocalDateTime` may fit.
 
-Tuy nhiên, **kiểu version số nguyên vẫn thường là lựa chọn đơn giản nhất cho optimistic locking**, vì độ chính xác/so sánh temporal còn phụ thuộc storage và generation.
+Even so, **integer version types remain the simplest choice for optimistic locking**, since temporal precision/comparisons also depend on storage and generation.
 
-## 15. Timestamp precision ảnh hưởng đến correctness như thế nào?
+## 15. How does timestamp precision affect correctness?
 
-Giả sử database chỉ lưu timestamp với độ chính xác tới giây:
+Suppose the database only stores timestamps to whole-second precision:
 
 ```text
 10:20:30.000
 ```
 
-Nếu cùng một row được cập nhật hai lần trong cùng giây, một chiến lược generation ngây thơ có thể tạo ra timestamp như nhau. Điều này làm suy yếu khả năng phân biệt revision.
+If the same row is updated twice within the same second, a naive generation strategy can produce identical timestamps, weakening revision distinction.
 
-Đặc tả yêu cầu persistence provider thực hiện optimistic version checking đúng semantics, nhưng người triển khai vẫn cần xác minh **provider, JDBC driver, cột SQL và độ chính xác của dữ liệu thời gian** phối hợp đúng trên môi trường thật.
+The specification requires the persistence provider to perform optimistic version checking with proper semantics, yet implementers still need to verify that **the provider, JDBC driver, SQL column, and temporal precision** cooperate properly in the real environment.
 
-Ví dụ:
+Example:
 
 ```sql
--- PostgreSQL, cú pháp minh họa:
+-- PostgreSQL, illustrative syntax:
 ALTER TABLE documents
 ADD COLUMN revision_time TIMESTAMP(6);
 ```
 
-`TIMESTAMP(6)` biểu diễn fractional seconds với precision dự kiến sáu chữ số ở một số DBMS; **không phải DDL portable cho tất cả databases**.
+`TIMESTAMP(6)` represents fractional seconds with an expected six-digit precision in some DBMSs; **it is not portable DDL across all databases**.
 
-### Những điều cần kiểm tra
+### Things to check
 
-- JDBC gửi/nhận bao nhiêu chữ số fractional seconds?
-- Cột database lưu độ chính xác bao nhiêu?
-- Provider tạo timestamp ở JVM hay database?
-- Timezone session có làm đổi giá trị lúc round-trip?
-- SQL parameter comparison có cùng precision sau khi bind?
-- Hai lần cập nhật gần nhau có tạo revision distinguishable như yêu cầu optimistic locking?
-- DB generated values có được đồng bộ vào entity trong context không?
+- How many fractional-second digits does JDBC send/receive?
+- What precision does the database column store?
+- Does the provider generate the timestamp in the JVM or database?
+- Do session timezones alter values on round-trip?
+- Do SQL parameter comparisons retain the same precision after binding?
+- Do two rapid updates generate distinguishable revisions as optimistic locking requires?
+- Are DB-generated values synchronized back into the entity in context?
 
-Không tự xây version timestamp bằng `LocalDateTime.now()` trong business method; để provider quản lý. Nếu hệ thống yêu cầu absolute precision và dễ kiểm chứng, cân nhắc Long version.
+Do not construct timestamp versions manually via `LocalDateTime.now()` inside business methods; let the provider manage them. If the system requires absolute precision and straightforward verification, consider a `Long` version.
 
-## 16. `@Column(secondPrecision)` ở Jakarta Persistence 3.2
+## 16. `@Column(secondPrecision)` in Jakarta Persistence 3.2
 
-Jakarta Persistence 3.2 bổ sung thuộc tính `secondPrecision` trên `@Column` để khai báo số chữ số của phần giây cho các cột thời gian khi schema generation được áp dụng.
+Jakarta Persistence 3.2 adds the `secondPrecision` attribute on `@Column` to declare the number of fractional-second digits for temporal columns during schema generation.
 
-Ví dụ dự án dùng 3.2:
+Example for a 3.2 project:
 
 ```java
 @Version
@@ -573,23 +573,23 @@ Ví dụ dự án dùng 3.2:
 private Instant revisionInstant;
 ```
 
-Lưu ý:
+Notes:
 
-- `secondPrecision` chỉ có từ **Jakarta Persistence 3.2**; copy vào dự án 3.1 có thể không biên dịch.
-- Nó không thay đổi danh sách kiểu Java được phép của `@Version`.
-- DDL và precision thực tế vẫn phụ thuộc database/JDBC/dialect.
-- Không đảm bảo timestamp generation từ mọi nguồn sẽ tự có độ chính xác mong muốn.
-- Nếu schema được Flyway/Liquibase quản lý, migration phải phù hợp thay vì chỉ dựa annotation.
+- `secondPrecision` exists only from **Jakarta Persistence 3.2**; copying it into a 3.1 project will fail to compile.
+- It does not alter the permitted Java type list of `@Version`.
+- Actual DDL and runtime precision still depend on database/JDBC/dialect.
+- It does not guarantee that timestamp generation from every source automatically attains the desired precision.
+- If schemas are managed by Flyway/Liquibase, migrations must align rather than relying solely on annotations.
 
-Không dùng `@Column(precision=6)` để diễn đạt fractional-second precision: `precision` trong `@Column` vốn có ý nghĩa precision của các kiểu DECIMAL/NUMERIC, còn `secondPrecision` được thêm để biểu diễn precision của thời gian.
+Do not use `@Column(precision=6)` to express fractional-second precision: `precision` on `@Column` denotes precision for `DECIMAL`/`NUMERIC` types, whereas `secondPrecision` was added for temporal precision.
 
-## 17. `java.sql.Timestamp` có bị loại bỏ ở 3.2 không?
+## 17. Was `java.sql.Timestamp` removed in 3.2?
 
-**Không.**
+**No.**
 
-Đây là một nhầm lẫn quan trọng vì tài liệu Jakarta Persistence 3.2 khuyến nghị API thời gian `java.time` cho code mới và đưa nhiều API thời gian cũ vào diện deprecated/discouraged.
+This is an important misconception because Jakarta Persistence 3.2 documentation recommends `java.time` temporal APIs for new code and deprecates/discourages several older temporal APIs.
 
-Nhưng danh sách kiểu `@Version` của 3.2 vẫn ghi rõ:
+Yet 3.2's `@Version` type list explicitly retains:
 
 ```text
 java.sql.Timestamp
@@ -597,87 +597,87 @@ java.time.Instant
 java.time.LocalDateTime
 ```
 
-Cần phân biệt:
+Distinguish between:
 
-- **Được phép theo đặc tả**: một kiểu thuộc danh sách version hợp lệ.
-- **Được khuyên dùng cho code mới**: một lựa chọn thiết kế và vòng đời API.
-- **Bị deprecated ở API nào đó**: cảnh báo về việc dùng API cũ, không luôn có nghĩa kiểu bị cấm.
-- **Bị loại bỏ khỏi spec**: một thay đổi tương thích lớn, không xảy ra với `Timestamp` trong danh sách @Version 3.2.
+- **Allowed by the spec**: a type included in the valid version list.
+- **Recommended for new code**: a design and API lifecycle preference.
+- **Deprecated in some API**: a warning against legacy API usage, not always a ban on the type.
+- **Removed from the spec**: a breaking compatibility change, which did not happen to `Timestamp` in 3.2's `@Version` list.
 
-Một ứng dụng legacy đang dùng `@Version Timestamp` có thể tiếp tục phù hợp với spec 3.2; không phải chuyển sang Instant chỉ để “hết lỗi chuẩn”.
+A legacy application using `@Version Timestamp` remains compliant with the 3.2 spec; you do not need to switch to `Instant` just to “fix a spec error.”
 
 ---
 
-## 18. Những kiểu thường được nhầm là hợp lệ
+## 18. Types commonly mistaken for valid
 
-Dù nhiều kiểu dưới đây là **basic persistent attributes** trong JPA, chúng **không nằm trong whitelist version type** của Jakarta Persistence 3.2.
+Although many types below are **basic persistent attributes** in JPA, they are **not in Jakarta Persistence 3.2's version type whitelist**.
 
-| Kiểu | Có thể map thành basic attribute? | Version portable? | Ghi chú |
+| Type | Can map as basic attribute? | Portable version? | Notes |
 |---|---|:---:|---|
-| `byte` / `Byte` | Có | Không | Số nguyên nhưng không thuộc sáu kiểu được nêu |
-| `BigInteger` | Có | Không | Rộng hơn Long nhưng không được liệt kê |
-| `BigDecimal` | Có | Không | Không phải version numeric type chuẩn |
-| `String` | Có | Không | Không có version semantics được đặc tả bảo đảm |
-| `UUID` | Có, theo hỗ trợ kiểu cơ bản tương ứng | Không | Unique ID không đồng nghĩa version |
-| `boolean` / `Boolean` | Có | Không | Không thể biểu diễn revision tăng dần hữu ích |
-| `double` / `Double` | Có | Không | Floating-point không phù hợp cho so sánh revision |
-| `java.util.Date` | Có | Không | Khác `java.sql.Timestamp` |
-| `java.util.Calendar` | Có | Không | Không thuộc whitelist |
-| `java.sql.Date` / `Time` | Có | Không | Chỉ `Timestamp` trong nhóm `java.sql` được phép |
-| `LocalDate` | Có | Không | Thiếu time-of-day; không nằm trong danh sách |
-| `LocalTime` | Có | Không | Không nằm trong danh sách |
-| `OffsetDateTime` | Có | Không | Một số provider hỗ trợ extension |
-| `ZonedDateTime` | Có thể tùy version/provider | Không | Một số provider hỗ trợ extension |
-| `enum` | Có | Không | Enum không phải revision counter chuẩn |
+| `byte` / `Byte` | Yes | No | Integer type, but not among the six listed |
+| `BigInteger` | Yes | No | Wider than `Long`, yet not listed |
+| `BigDecimal` | Yes | No | Not a standard numeric version type |
+| `String` | Yes | No | No spec-guaranteed version semantics |
+| `UUID` | Yes, per basic type support | No | Unique ID does not equate to version |
+| `boolean` / `Boolean` | Yes | No | Cannot represent a useful incrementing revision |
+| `double` / `Double` | Yes | No | Floating-point is unsuitable for revision comparison |
+| `java.util.Date` | Yes | No | Distinct from `java.sql.Timestamp` |
+| `java.util.Calendar` | Yes | No | Not in the whitelist |
+| `java.sql.Date` / `Time` | Yes | No | Only `Timestamp` in `java.sql` is permitted |
+| `LocalDate` | Yes | No | Lacks time-of-day; not in the list |
+| `LocalTime` | Yes | No | Not in the list |
+| `OffsetDateTime` | Yes | No | Some providers support it as an extension |
+| `ZonedDateTime` | Possible depending on version/provider | No | Some providers support it as an extension |
+| `enum` | Yes | No | Enum is not a standard revision counter |
 
-**Quy tắc:** “JPA hiểu kiểu đó để lưu vào database” **không kéo theo** “JPA cho phép dùng nó làm `@Version`”.
+**Rule:** “JPA knows how to store that type in the database” **does not imply** “JPA permits using it as `@Version`.”
 
-## 19. Vì sao `BigInteger` không portable cho `@Version`?
+## 19. Why is `BigInteger` not portable for `@Version`?
 
-`BigInteger` biểu diễn số nguyên có độ lớn tùy ý và là một kiểu Java hữu ích. Nhưng:
+`BigInteger` represents arbitrary-precision integers and is a useful Java type. However:
 
 ```java
 @Version
 private BigInteger version;
 ```
 
-không thuộc danh sách version portable dù có thể lưu BigInteger như một basic field.
+is not in the portable version list, even though `BigInteger` can be stored as a basic field.
 
-Đặc tả liệt kê **kiểu cụ thể**, không mô tả “mọi subclass của Number” hoặc “mọi loại số nguyên”. Không tự mở rộng danh sách bằng suy luận kiểu học.
+The specification enumerates **specific types**, rather than saying “any subclass of `Number`” or “any integer type.” Do not extrapolate the list by type-hierarchy reasoning.
 
-Nếu có một requirement cần version lớn hơn Long, hãy đánh giá:
+If a requirement demands a version larger than `Long`, evaluate:
 
-- Nó có thực sự là version của một row hay là global sequence?
-- DB hỗ trợ numeric type đó thế nào?
-- Provider có extension cho kiểu này không?
-- Nếu dùng extension, có chấp nhận vendor lock-in?
-- Có thể dùng Long với thiết kế roll-over/partitioning rõ ràng không?
+- Is it truly a per-row version or a global sequence?
+- How does the DB support that numeric type?
+- Does the provider offer an extension for it?
+- If using an extension, is vendor lock-in acceptable?
+- Can `Long` work with clear rollover or partitioning design?
 
-Chọn kiểu được spec hỗ trợ trước khi tìm giải pháp riêng.
+Prefer spec-supported types before turning to proprietary solutions.
 
-## 20. Tại sao không dùng String hoặc UUID?
+## 20. Why not use String or UUID?
 
-Một giá trị UUID mới cho mỗi lần update có thể là một “revision token” theo ý tưởng ứng dụng, nhưng:
+Generating a fresh UUID per update might conceptually act as an application “revision token,” yet:
 
 ```java
 @Version
 private UUID revisionId;
 ```
 
-**không phải kiểu `@Version` portable** trong Jakarta Persistence 3.2.
+**is not a portable `@Version` type** in Jakarta Persistence 3.2.
 
-Tương tự:
+Similarly:
 
 ```java
 @Version
 private String etag;
 ```
 
-không nằm trong whitelist.
+is not in the whitelist.
 
-Nếu muốn dùng ETag cho HTTP API, có thể xây ETag từ `Long version` hoặc một token ứng dụng khác mà vẫn giữ `@Version Long` cho JPA.
+If you want an ETag for an HTTP API, derive the ETag from `Long version` or another application token while keeping `@Version Long` for JPA.
 
-Ví dụ:
+Example:
 
 ```text
 Database:
@@ -688,11 +688,11 @@ HTTP:
   ETag: "order-100-v7"
 ```
 
-ETag là giao thức API; phiên bản JPA là cơ chế concurrency ở persistence layer. Chúng có thể liên kết nhưng **không nhất thiết dùng cùng kiểu Java**.
+ETag is an API protocol; JPA version is a persistence-layer concurrency mechanism. They can be linked without **having to share the same Java type**.
 
-## 21. `AttributeConverter` không tự làm mọi type thành version portable
+## 21. `AttributeConverter` does not automatically make any type a portable version
 
-Ví dụ có một value object:
+Suppose you have a value object:
 
 ```java
 public record RevisionNumber(long value) {}
@@ -717,7 +717,7 @@ public class RevisionConverter
 }
 ```
 
-Một developer có thể thử:
+A developer might try:
 
 ```java
 @Version
@@ -725,16 +725,16 @@ Một developer có thể thử:
 private RevisionNumber version;
 ```
 
-Nhưng **converter không làm RevisionNumber xuất hiện trong whitelist version types**. Việc version conversion có được provider hỗ trợ và provider quản lý increment/comparison thế nào còn là vấn đề riêng.
+Yet **a converter does not place `RevisionNumber` into the version-type whitelist**. Whether version conversion is supported and how the provider increments/compares it are separate concerns.
 
-Để portable, dùng:
+For portability, use:
 
 ```java
 @Version
 private Long version;
 ```
 
-và nếu domain cần value object, cung cấp một phương thức read-only:
+and if the domain needs a value object, expose a read-only helper:
 
 ```java
 public RevisionNumber getRevisionNumber() {
@@ -742,38 +742,38 @@ public RevisionNumber getRevisionNumber() {
 }
 ```
 
-Không sửa trường version của managed entity bằng setter/value object chuyển ngược khi cập nhật nghiệp vụ.
+Do not modify the version field of a managed entity through a setter/reverse-converted value object during business updates.
 
-## 22. Hibernate extension không phải hợp đồng JPA chuẩn
+## 22. Hibernate extensions are not the standard JPA contract
 
-Tài liệu Hibernate ORM 7 mô tả các kiểu temporal version mở rộng, có thể bao gồm `OffsetDateTime` hoặc `ZonedDateTime` tùy phiên bản.
+Hibernate ORM 7 documentation describes extended temporal version types, which can include `OffsetDateTime` or `ZonedDateTime` depending on the version.
 
-Ví dụ:
+Example:
 
 ```java
 @Version
 private OffsetDateTime versionTime;
 ```
 
-có thể được Hibernate triển khai với hỗ trợ riêng. Nhưng danh sách **Jakarta Persistence 3.2** không bao gồm `OffsetDateTime`.
+may be implemented by Hibernate with proprietary support. Yet the **Jakarta Persistence 3.2** list does not include `OffsetDateTime`.
 
-Có hai câu hỏi khác nhau:
+There are two different questions:
 
-**“Ứng dụng của tôi chạy được trên Hibernate hiện tại không?”**
+**“Does my application run on my current Hibernate version?”**
 
-Có thể, nếu provider hỗ trợ kiểu và configuration cụ thể.
+Possibly, if the provider supports that type and configuration.
 
-**“Ứng dụng của tôi portable theo Jakarta Persistence 3.2 không?”**
+**“Is my application portable under Jakarta Persistence 3.2?”**
 
-Không, nếu kiểu không thuộc whitelist của spec.
+No, if the type is outside the spec whitelist.
 
-Khi tài liệu dự án khẳng định “JPA 3.2 hỗ trợ OffsetDateTime làm @Version”, đó là kết luận **sai ở cấp đặc tả**. Cách diễn đạt chính xác là “provider X có thể hỗ trợ OffsetDateTime làm version như một extension”.
+When project documentation states “JPA 3.2 supports `OffsetDateTime` as `@Version`,” that is **factually incorrect at the specification level**. The accurate phrasing is “provider X may support `OffsetDateTime` as a version via an extension.”
 
-Tài liệu provider tham khảo: [Hibernate ORM 7 — Introduction, Version attributes](https://docs.hibernate.org/orm/7.3/introduction/html_single/).
+Provider reference documentation: [Hibernate ORM 7 — Introduction, Version attributes](https://docs.hibernate.org/orm/7.3/introduction/html_single/).
 
-## 23. Provider và spec cần được đồng bộ
+## 23. Provider and spec must stay aligned
 
-Một dự án có dependency:
+A project declares the dependency:
 
 ```xml
 <dependency>
@@ -783,43 +783,43 @@ Một dự án có dependency:
 </dependency>
 ```
 
-Điều này **chỉ cho thấy API dependency**. Nó chưa tự chứng minh runtime provider đang dùng có đầy đủ triển khai cho các tính năng 3.2.
+This **only shows the API dependency**. It does not prove by itself that the running provider fully implements all 3.2 features.
 
-Cần kiểm tra:
+Verify:
 
 1. API version.
-2. Hibernate/EclipseLink version và compatibility của framework.
-3. Khả năng container cung cấp API/provider riêng.
-4. Metadata scanning có nhận mapping @Version mới không?
-5. JDBC driver/dialect hỗ trợ đúng SQL type không?
-6. Integration tests thực hiện được optimistic version check không?
+2. Hibernate/EclipseLink version and framework compatibility.
+3. Whether the container supplies its own API/provider.
+4. Whether metadata scanning recognizes new `@Version` mappings.
+5. Whether the JDBC driver/dialect supports the right SQL type.
+6. Whether integration tests successfully enforce optimistic version checks.
 
-Đừng giải quyết lỗi runtime “unsupported version type” chỉ bằng cách nâng JPA API jar trong khi provider vẫn cũ.
+Do not attempt to fix a runtime “unsupported version type” error merely by bumping the JPA API jar while leaving an old provider in place.
 
-### Tên package khác nhau
+### Different package names
 
-| Thế hệ | Import version annotation |
+| Generation | Version annotation import |
 |---|---|
 | JPA 2.x | `javax.persistence.Version` |
 | Jakarta Persistence 3.x | `jakarta.persistence.Version` |
 
-Sự khác biệt package **không** đồng nghĩa danh sách kiểu đã thay đổi ngay ở Jakarta 3.0. Mốc thêm Instant/LocalDateTime vẫn là 3.2.
+The package change **does not** mean the type list already changed in Jakarta 3.0. The milestone adding `Instant`/`LocalDateTime` remains 3.2.
 
 ---
 
-## 24. Quy tắc: một @Version cho entity hierarchy
+## 24. Rule: one `@Version` per entity hierarchy
 
-Đặc tả đặt ra những giới hạn ngoài Java type:
+The specification imposes constraints beyond Java types:
 
-- Một entity **nên có tối đa một version attribute**.
-- Ứng dụng portable **không được khai nhiều hơn một version field/property** cho một entity.
-- Trong inheritance hierarchy, version nên được khai ở **root entity** hoặc ở một **mapped superclass** của nó.
-- Ứng dụng portable không đặt version chỉ ở một subclass của root entity.
-- Version nên được ánh xạ tới **primary table** của entity.
+- An entity **should have at most one version attribute**.
+- Portable applications **must not declare more than one version field/property** for an entity.
+- In an inheritance hierarchy, the version should be declared on the **root entity** or one of its **mapped superclasses**.
+- Portable applications do not place the version solely on a subclass of the root entity.
+- The version should map to the entity's **primary table**.
 
-Những quy tắc này áp dụng dù dùng Long, Timestamp, Instant hay LocalDateTime.
+These rules apply whether using `Long`, `Timestamp`, `Instant`, or `LocalDateTime`.
 
-Ví dụ tốt:
+Good example:
 
 ```java
 @MappedSuperclass
@@ -847,11 +847,11 @@ public class PurchaseOrder extends VersionedEntity {
 }
 ```
 
-Version được kế thừa thông qua mapped superclass, phù hợp với ý tưởng chia sẻ optimistic locking giữa nhiều entities.
+The version is inherited via the mapped superclass, fitting the goal of sharing optimistic locking across multiple entities.
 
-## 25. Không khai hai @Version trong cùng entity
+## 25. Do not declare two `@Version`s in the same entity
 
-Sai về portability:
+Incorrect for portability:
 
 ```java
 @Entity
@@ -868,9 +868,9 @@ public class Order {
 }
 ```
 
-Không phải vì cả Long và Instant đều được 3.2 cho phép mà entity có thể đồng thời sử dụng hai version attributes.
+Just because both `Long` and `Instant` are permitted in 3.2 does not mean an entity can use two version attributes simultaneously.
 
-Nếu nghiệp vụ cần timestamp để hiển thị thời điểm sửa và số version để locking:
+If the business needs a timestamp to display modification time and a version number for locking:
 
 ```java
 @Entity
@@ -886,11 +886,11 @@ public class Order {
 }
 ```
 
-Ở đây chỉ `version` là JPA optimistic version. `updatedAt` là một audit field bình thường, có thể được cập nhật theo cơ chế riêng.
+Here only `version` is the JPA optimistic version. `updatedAt` is an ordinary audit field that can be updated by its own mechanism.
 
-## 26. MappedSuperclass so với subclass
+## 26. MappedSuperclass vs. subclass
 
-Ví dụ hierarchy:
+Hierarchy example:
 
 ```java
 @MappedSuperclass
@@ -915,9 +915,9 @@ public class CardPayment extends Payment {
 }
 ```
 
-Version xuất phát từ mapped superclass và áp vào hierarchy.
+The version originates from the mapped superclass and applies across the hierarchy.
 
-Không nên:
+Avoid:
 
 ```java
 @Entity
@@ -928,13 +928,13 @@ public class CardPayment extends Payment {
 }
 ```
 
-khi root Payment đã xác định hierarchy mà subclass mới tự khai version. Theo quy tắc portable của JPA, version phải được tổ chức ở root hoặc mapped superclass tương ứng.
+when root `Payment` already defines the hierarchy and a subclass declares its own version. Under JPA's portable rules, the version must live on the root or an appropriate mapped superclass.
 
-Nếu chỉ có một subclass cần concurrency riêng, có thể cần xem lại ranh giới entity aggregate/mapping, thay vì dùng hai version attributes trong cùng inheritance hierarchy.
+If only one subclass needs separate concurrency control, review your entity/aggregate boundaries rather than putting two version attributes in one inheritance hierarchy.
 
-## 27. Version phải thuộc primary table
+## 27. Version must belong to the primary table
 
-Giả sử entity có secondary table:
+Suppose an entity has a secondary table:
 
 ```java
 @Entity
@@ -954,9 +954,9 @@ public class Order {
 }
 ```
 
-Version được map tới primary table `orders` (mặc định nếu không khai table khác).
+The version maps to the primary table `orders` (the default when no other table is specified).
 
-Một cấu hình đưa version tới secondary table:
+A configuration routing the version to a secondary table:
 
 ```java
 @Version
@@ -964,13 +964,13 @@ Một cấu hình đưa version tới secondary table:
 private Long version;
 ```
 
-không portable theo quy tắc spec cho version attribute.
+is not portable under the specification's rules for version attributes.
 
-Đây là yêu cầu về **vị trí cột ánh xạ**, không phải vấn đề kiểu Java. Một `Long` đúng kiểu vẫn có thể là mapping không portable nếu đặt sai bảng.
+This is a requirement on **column mapping placement**, not Java type. Even a valid `Long` produces a non-portable mapping if placed in the wrong table.
 
-## 28. Field access và property access
+## 28. Field access and property access
 
-JPA có thể truy cập entity qua field hoặc getter, tùy access type.
+JPA can access entities via fields or getters, depending on access type.
 
 **Field access:**
 
@@ -1006,51 +1006,51 @@ public class Invoice {
 }
 ```
 
-Với property access, JPA cần setter/metadata đáp ứng yêu cầu của provider/spec, dù setter không nhất thiết được công khai cho business code.
+With property access, JPA requires setters/metadata matching provider/spec expectations, even if the setter is not exposed publicly to business code.
 
-Không phân tán annotations giữa field và getter tùy tiện. Khi dùng `@Access` để điều khiển đặc biệt, phải giữ metadata nhất quán.
+Do not scatter annotations arbitrarily between fields and getters. When using `@Access` for special control, keep metadata consistent.
 
-**Cả hai cách đều cần kiểu @Version nằm trong whitelist của spec.**
+**Both approaches require the `@Version` type to be in the specification whitelist.**
 
 ---
 
-## 29. Ai được phép cập nhật giá trị version?
+## 29. Who is allowed to update the version value?
 
-Theo Jakarta Persistence 3.2, sau khi entity đã trở thành persistent, application code **không được tự sửa trực tiếp version field/property**. Hành vi khi sửa trực tiếp thuộc phạm vi không được bảo đảm (*undefined behavior*), trừ ngoại lệ được spec mô tả riêng.
+Under Jakarta Persistence 3.2, once an entity becomes persistent, application code **must not modify the version field/property directly**. Direct modification results in unspecified/undefined behavior unless covered by a specific spec exception.
 
-Không nên viết:
-
-```java
-public void markPaid() {
-    this.status = "PAID";
-    this.version++; // Sai hướng thiết kế.
-}
-```
-
-Thay vào đó:
+Avoid writing:
 
 ```java
 public void markPaid() {
     this.status = "PAID";
+    this.version++; // Flawed design.
 }
 ```
 
-Provider quyết định generation/comparison/update của version trong lifecycle ORM.
+Instead:
 
-### Tại sao không tự tăng?
+```java
+public void markPaid() {
+    this.status = "PAID";
+}
+```
 
-- Provider có thể dùng numeric/timestamp generation khác.
-- Optimistic lock WHERE phải so sánh **version cũ** đã đọc.
-- Tự tăng trước khi flush có thể làm provider hiểu state khác thực tế.
-- Các provider có thể dùng version để phân biệt transient/detached instances.
-- Với timestamps, business code khó đảm bảo DB precision và timezone đúng.
-- Một setter public cho version dễ tạo lỗ hổng dữ liệu và concurrency.
+The provider controls generation/comparison/updating of the version within the ORM lifecycle.
 
-Có thể cung cấp getter read-only cho version; không cần cung cấp method nghiệp vụ để tăng version.
+### Why not increment it manually?
 
-## 30. Vòng đời một versioned entity
+- The provider may use different numeric/timestamp generation strategies.
+- Optimistic lock `WHERE` clauses must compare against the **old version** that was read.
+- Incrementing prior to flush can mislead the provider about actual state.
+- Providers may rely on version to distinguish transient/detached instances.
+- For timestamps, business code struggles to guarantee matching DB precision and timezones.
+- A public version setter creates data-integrity and concurrency holes.
 
-Một kịch bản thông dụng:
+Provide a read-only getter for version; do not provide a business method to increment version.
+
+## 30. Lifecycle of a versioned entity
+
+A typical scenario:
 
 ```mermaid
 sequenceDiagram
@@ -1069,11 +1069,11 @@ sequenceDiagram
     JPA-->>A: OptimisticLockException / rollback
 ```
 
-Đây là sơ đồ về nguyên lý. Provider có thể phát hiện xung đột tại thời điểm flush, commit hoặc lifecycle operation khác. Không nên phụ thuộc vào một thời điểm ném exception cố định mà không kiểm tra.
+This diagram illustrates the principle. The provider may detect the conflict at flush, commit, or another lifecycle operation. Do not depend on a single fixed exception-throwing point without testing.
 
-## 31. OptimisticLockException và transaction rollback
+## 31. OptimisticLockException and transaction rollback
 
-Ví dụ Spring:
+Spring example:
 
 ```java
 @Service
@@ -1096,27 +1096,27 @@ public class OrderService {
 
         order.markPaid();
 
-        // Có thể kiểm tra version khi flush
-        // hoặc lúc transaction commit.
+        // Version may be checked at flush
+        // or at transaction commit.
     }
 }
 ```
 
-Khi version verification thất bại, JPA provider phải báo optimistic locking failure và đánh dấu transaction rollback theo quy tắc đặc tả.
+When version verification fails, the JPA provider must report an optimistic locking failure and mark the transaction for rollback per specification rules.
 
-Cách xử lý ở kiến trúc service:
+Handling at the service architecture level:
 
-1. Cho phép transaction lỗi rollback.
-2. Đọc lại entity trong transaction/persistence context mới.
-3. Quyết định trả HTTP 409 Conflict, thông báo người dùng hoặc thực hiện retry theo domain.
-4. Không tái sử dụng entity instance với version đã cũ để ghi lại ngay như chưa có chuyện gì.
-5. Chỉ retry khi nghiệp vụ idempotent hoặc có chiến lược giải quyết conflict.
+1. Allow the failed transaction to roll back.
+2. Reload the entity in a new transaction/persistence context.
+3. Decide whether to return HTTP 409 Conflict, notify the user, or retry per domain rules.
+4. Do not reuse the entity instance holding the stale version to write again as if nothing happened.
+5. Retry only when the operation is idempotent or has a conflict-resolution strategy.
 
-**Không bắt OptimisticLockException rồi tiếp tục commit cùng transaction đã bị đánh dấu rollback-only.**
+**Do not catch `OptimisticLockException` and try to commit the same transaction already marked rollback-only.**
 
-## 32. Merge detached entity và version
+## 32. Merging detached entities and versions
 
-Trong web application:
+In a web application:
 
 ```text
 Request 1:
@@ -1124,18 +1124,18 @@ Request 1:
   Send data to client
 
 Request 2:
-  Client gửi thay đổi dựa trên version=7
-  Database hiện đã version=8
+  Client submits changes based on version=7
+  Database is now at version=8
 ```
 
-Nếu client gửi một detached entity hoặc command có expectedVersion=7, service cần áp dụng optimistic concurrency đúng cách.
+If the client sends a detached entity or a command with `expectedVersion=7`, the service must apply optimistic concurrency properly.
 
-Có hai cách tiếp cận phổ biến:
+Two common approaches:
 
-- Dùng entity lifecycle và `merge` với version do provider kiểm tra, nhưng không merge tùy tiện toàn bộ dữ liệu do client gửi.
-- Load managed entity theo ID, kiểm tra expectedVersion từ request, áp domain modifications rồi để JPA kiểm tra optimistic locking tại flush/commit.
+- Use entity lifecycle and `merge` with provider-checked versions, without arbitrarily merging raw client-constructed objects.
+- Load the managed entity by ID, verify `expectedVersion` from the request, apply domain mutations, and let JPA perform optimistic checking on flush/commit.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1162,19 +1162,19 @@ public void changeStatus(
 }
 ```
 
-`changeStatus` là domain method giả định cần khai trong entity thực tế. `Objects` ở `java.util.Objects`.
+`changeStatus` is an assumed domain method to declare on the actual entity. `Objects` is `java.util.Objects`.
 
-**Kiểm tra expectedVersion ở service không thay thế JPA optimistic check ở flush/commit.** Giao dịch khác vẫn có thể cập nhật giữa lúc kiểm tra và lúc flush; vì vậy entity vẫn cần `@Version` và provider phải thực hiện kiểm tra cuối.
+**Checking `expectedVersion` in the service does not replace JPA's optimistic check at flush/commit.** Another transaction can still update between the service check and flush; thus the entity still needs `@Version` and the final provider check.
 
-## 33. `LockModeType.OPTIMISTIC` có liên hệ gì tới @Version?
+## 33. How does `LockModeType.OPTIMISTIC` relate to `@Version`?
 
-JPA có các lock modes như:
+JPA provides lock modes such as:
 
 ```java
 em.lock(order, LockModeType.OPTIMISTIC);
 ```
 
-hoặc:
+or:
 
 ```java
 PurchaseOrder order = em.find(
@@ -1184,18 +1184,18 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Với entity có `@Version`, provider có đủ metadata để kiểm tra optimistic version.
+With an `@Version` entity, the provider has the metadata needed to check the optimistic version.
 
-Cần phân biệt:
+Distinguish between:
 
-- `@Version`: **thuộc tính revision** của entity.
-- `LockModeType.OPTIMISTIC`: **yêu cầu kiểm tra khóa lạc quan** của operation.
-- `LockModeType.OPTIMISTIC_FORCE_INCREMENT`: yêu cầu tăng version với semantics nhất định của lock mode.
-- Các cơ chế optimistic locking không dựa version mà một provider có thể cung cấp: có thể **không portable**.
+- `@Version`: the entity's **revision attribute**.
+- `LockModeType.OPTIMISTIC`: an operation's **request for optimistic lock checking**.
+- `LockModeType.OPTIMISTIC_FORCE_INCREMENT`: a request to advance the version with specific lock-mode semantics.
+- Versionless optimistic locking mechanisms a provider might offer: may be **non-portable**.
 
-Không suy rằng `LockModeType.OPTIMISTIC` sẽ cho phép dùng `String` làm version. Danh sách kiểu @Version vẫn là một quy tắc riêng của spec.
+Do not assume `LockModeType.OPTIMISTIC` lets you use `String` as a version. The `@Version` type whitelist remains a separate specification rule.
 
-## 34. Force increment không thay thế việc chọn đúng type
+## 34. Force increment does not replace choosing the right type
 
 ```java
 em.lock(
@@ -1204,21 +1204,21 @@ em.lock(
 );
 ```
 
-được dùng khi muốn buộc việc cập nhật version theo semantics optimistic force increment, ví dụ có nghiệp vụ cần biểu thị một revision mới của aggregate.
+is used when forcing a version update under optimistic-force-increment semantics, such as when business rules require signaling a new aggregate revision.
 
-Nhưng:
+However:
 
-- Field version vẫn cần là kiểu hợp lệ.
-- Giao dịch phải được quản lý thích hợp.
-- Cách/timing phát SQL có thể phụ thuộc provider.
-- Các entity không có @Version có quy tắc hạn chế riêng; không tự suy rằng force increment luôn làm việc.
-- Không dùng force increment như một biện pháp thay thế cho domain model khi chỉ cần cập nhật một field bình thường.
+- The version field must still be a valid type.
+- The transaction must be managed properly.
+- SQL emission timing/technique may depend on the provider.
+- Unversioned entities have restrictions; do not assume force increment always works on them.
+- Do not use force increment as a substitute for the domain model when simply updating an ordinary field.
 
 ---
 
-## 35. Bulk JPQL UPDATE không tự cập nhật version như dirty checking
+## 35. Bulk JPQL UPDATE does not automatically update versions like dirty checking
 
-Một điểm dễ bỏ sót:
+An easy-to-miss point:
 
 ```java
 int changed = em.createQuery(
@@ -1233,19 +1233,19 @@ int changed = em.createQuery(
 .executeUpdate();
 ```
 
-Đây là **bulk update**. Nó được thực thi trực tiếp lên database, không qua từng managed entity.
+This is a **bulk update**. It runs directly against the database, bypassing individual managed entities.
 
-Theo semantics của JPA bulk DML:
+Under JPA bulk DML semantics:
 
-- Không tự chạy optimistic version checking như khi cập nhật từng managed entity.
-- Không tự gọi callbacks `@PreUpdate` cho từng row.
-- Không tự cập nhật managed objects đã có trong persistence context.
-- Không tự tăng `@Version` theo lifecycle entity.
-- Affected rows count không có nghĩa đã commit.
+- Does not automatically run optimistic version checking as individual managed entity updates do.
+- Does not automatically invoke `@PreUpdate` callbacks per row.
+- Does not automatically update managed objects already in the persistence context.
+- Does not automatically increment `@Version` via entity lifecycle.
+- Affected row count does not mean committed.
 
-Nếu cần giữ version policy thống nhất, có thể phải biểu diễn version change/check **tường minh**.
+To preserve a consistent version policy, version updates/checks may need to be expressed **explicitly**.
 
-Ví dụ version numeric:
+Numeric version example:
 
 ```jpql
 UPDATE PurchaseOrder o
@@ -1255,13 +1255,13 @@ WHERE o.id = :id
   AND o.version = :expectedVersion
 ```
 
-Đây là bulk statement do ứng dụng tự thiết kế để kiểm tra expected version. Nó **không phải** provider tự thực hiện optimistic locking trên managed entity; cần kiểm tra `executeUpdate() == 1`, transaction, overflow và cache.
+This is an application-designed bulk statement checking the expected version. It is **not** provider-managed entity-level optimistic locking; you must check `executeUpdate() == 1`, transactions, overflow, and caching.
 
-**Không áp công thức cộng 1 này lên `Instant`/`LocalDateTime`/`Timestamp`.** Timestamp version cần cách cập nhật phù hợp temporal semantics và database/provider; một bulk update portable sử dụng timestamp version khó hơn numeric version.
+**Do not apply this `+ 1` formula to `Instant`/`LocalDateTime`/`Timestamp`.** Timestamp versions require updates suited to temporal semantics and the database/provider; portable bulk updates using timestamp versions are harder than numeric versions.
 
-## 36. CriteriaUpdate cũng bypass version management
+## 36. CriteriaUpdate also bypasses version management
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1278,9 +1278,9 @@ cu.where(cb.equal(root.get("id"), orderId));
 int count = em.createQuery(cu).executeUpdate();
 ```
 
-Cũng là **bulk DML**. Chọn Criteria API thay cho JPQL string không khiến provider quay lại dirty checking.
+Also **bulk DML**. Choosing Criteria API over a JPQL string does not make the provider revert to dirty checking.
 
-Nếu version là Long và use case muốn compare-and-swap theo một ID:
+If the version is `Long` and the use case requires compare-and-swap by ID:
 
 ```java
 Path<Long> version = root.<Long>get("version");
@@ -1293,13 +1293,13 @@ cu.where(
 );
 ```
 
-Khi xây Criteria, phải gộp các predicates bảo vệ trong một `where(...)`; đừng gọi `where()` nhiều lần mà vô tình ghi đè điều kiện trước.
+When building Criteria, combine guard predicates in a single `where(...)` call; do not call `where()` multiple times and accidentally overwrite previous conditions.
 
-Sau bulk, quản lý `flush/clear/refresh` để tránh managed entities stale.
+After bulk operations, manage `flush`/`clear`/`refresh` to avoid stale managed entities.
 
-## 37. Spring Data @Modifying và version
+## 37. Spring Data `@Modifying` and version
 
-Trong Spring Data JPA:
+In Spring Data JPA:
 
 ```java
 @Modifying
@@ -1314,9 +1314,9 @@ int updateStatus(
 );
 ```
 
-cũng là **JPQL bulk UPDATE**. Annotation `@Modifying` không tự bật optimistic version increments/validation cho các entity được tác động.
+is also a **JPQL bulk UPDATE**. The `@Modifying` annotation does not enable optimistic version increments/validation for affected entities.
 
-Ngược lại:
+Conversely:
 
 ```java
 @Transactional
@@ -1328,22 +1328,22 @@ public void markPaid(Long id) {
 }
 ```
 
-sử dụng managed entity + dirty checking, nên `@Version` được provider quản lý theo lifecycle.
+uses managed entities + dirty checking, so `@Version` is managed by the provider per lifecycle.
 
-Điểm mấu chốt của bài không phải “Spring Data có hỗ trợ @Version không”, mà là:
+The key takeaway here is not “Does Spring Data support `@Version`?” but rather:
 
-> **Đường ghi nào đi qua managed entity lifecycle, và đường nào là bulk/native SQL bỏ qua version management?**
+> **Which write paths go through the managed entity lifecycle, and which are bulk/native SQL bypassing version management?**
 
-## 38. Native SQL, stored procedure và triggers
+## 38. Native SQL, stored procedures, and triggers
 
-Giả sử application có:
+Suppose the application has:
 
 ```java
 @Version
 private Long version;
 ```
 
-nhưng một stored procedure chạy:
+yet a stored procedure runs:
 
 ```sql
 UPDATE purchase_orders
@@ -1351,9 +1351,9 @@ SET status = 'PAID'
 WHERE id = 100;
 ```
 
-Nếu SQL bỏ qua `version`, JPA không tự biết row đã bị thay đổi thông qua procedure. Điều này có thể phá đồng bộ với optimistic locking ở các write paths khác.
+If SQL ignores `version`, JPA will not automatically know the row changed through the procedure. This can break synchronization with optimistic locking on other write paths.
 
-Một thiết kế concurrency-aware numeric version có thể dùng SQL logic:
+A concurrency-aware numeric version design can use SQL logic:
 
 ```sql
 UPDATE purchase_orders
@@ -1363,24 +1363,24 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Phải kiểm tra affected rows và transaction. Cú pháp bind marker mang tính minh họa, không phải một procedure implementation portable giữa mọi DBMS.
+Check affected rows and transactions. Bind marker syntax is illustrative, not a portable procedure implementation across all DBMSs.
 
-Với version do database trigger phát sinh, cần cấu hình provider đồng bộ đúng giá trị mới và bảo đảm mọi writer dùng cùng concurrency policy. Các annotation/provider-specific mechanisms dành cho DB-generated version có thể khác nhau.
+For database-trigger-generated versions, configure the provider to synchronize the new value properly and ensure all writers adhere to the same concurrency policy. Provider-specific annotations/mechanisms for DB-generated versions can vary.
 
-**@Version không phải một cơ chế tự bảo vệ mọi SQL được database thực thi ngoài JPA.**
+**`@Version` is not a mechanism that automatically guards every SQL statement executed by the database outside JPA.**
 
-## 39. `@UpdateTimestamp` không đồng nghĩa `@Version`
+## 39. `@UpdateTimestamp` does not equal `@Version`
 
-Một số provider như Hibernate có:
+Some providers like Hibernate offer:
 
 ```java
 @UpdateTimestamp
 private Instant updatedAt;
 ```
 
-Nó mô tả một audit timestamp do provider cập nhật theo cơ chế riêng. Nhưng nếu field không có `@Version`, không nên coi nó tự kích hoạt optimistic lock semantics portable.
+It represents an audit timestamp updated by the provider through its own mechanism. Yet without `@Version`, it should not be assumed to activate portable optimistic locking semantics.
 
-Các lựa chọn:
+Options:
 
 **Audit time + numeric version:**
 
@@ -1391,26 +1391,26 @@ private Long version;
 private Instant updatedAt;
 ```
 
-**Temporal version theo Jakarta 3.2:**
+**Temporal version under Jakarta 3.2:**
 
 ```java
 @Version
 private Instant revisionInstant;
 ```
 
-Những thông tin này có thể có ý nghĩa thời gian khác nhau:
+These carry different temporal meanings:
 
-- `updatedAt`: cần hiển thị thời điểm thay đổi.
-- `revisionInstant`: một timestamp được provider dùng làm optimistic version.
-- `version`: số revision, không phải thời gian.
+- `updatedAt`: displays when a modification happened.
+- `revisionInstant`: a timestamp used by the provider as an optimistic version.
+- `version`: a revision number, not a time.
 
-Không thay một numeric version đang hoạt động tốt bằng `@UpdateTimestamp` đơn thuần để mong optimistic locking vẫn được bảo đảm.
+Do not replace a well-functioning numeric version solely with `@UpdateTimestamp` expecting optimistic locking to remain intact.
 
 ---
 
-## 40. Chọn kiểu để phục vụ optimistic locking, không phải UX timestamp
+## 40. Choose types for optimistic locking, not UX timestamps
 
-Một API hiển thị:
+An API displaying:
 
 ```json
 {
@@ -1421,71 +1421,71 @@ Một API hiển thị:
 }
 ```
 
-đây là một thiết kế hoàn toàn hợp lý:
+is a completely sound design:
 
-- `updatedAt` phục vụ hiển thị/audit.
-- `version` phục vụ kiểm soát ghi đồng thời.
-- Cả hai không cần cùng một giá trị hoặc cùng kiểu.
-- Client có thể gửi expectedVersion hoặc HTTP If-Match để từ chối cập nhật dữ liệu cũ.
+- `updatedAt` serves display/auditing.
+- `version` serves concurrent write control.
+- Neither needs the same value or the same type.
+- Clients can pass `expectedVersion` or HTTP `If-Match` to reject stale-data updates.
 
-Không có requirement bắt buộc version phải phản ánh thời gian thực; numeric version thường bền hơn cho concurrency.
+There is no requirement that a version reflect wall-clock time; numeric versions are usually more resilient for concurrency.
 
-## 41. Vì sao tránh dùng timestamp version nếu không có nhu cầu?
+## 41. Why avoid timestamp versions unless needed?
 
-Timestamp version hợp lệ theo spec nhưng cần nhiều yếu tố để hoạt động nhất quán:
+Timestamp versions are spec-valid, yet require many pieces to align consistently:
 
-- Tạo thời gian ở JVM hay DB.
-- UTC/timezone.
+- Whether timestamps are generated in the JVM or DB.
+- UTC/timezones.
 - Time precision.
-- SQL type và converter.
-- Driver round-trip.
-- Trình tự commit và concurrent updates.
-- Dữ liệu tồn tại trong các bản schema cũ.
-- Cách provider đồng bộ timestamp do DB tạo.
+- SQL type and converter.
+- Driver round-trip behavior.
+- Commit ordering and concurrent updates.
+- Existing data in legacy schemas.
+- How the provider syncs DB-generated timestamps.
 
-Numeric version tránh được phần lớn những vấn đề thời gian này.
+Numeric versions avoid most of these temporal complications.
 
-Không có nghĩa timestamp version “sai”. Nó phù hợp với hệ thống đã có hợp đồng DB timestamp revision hoặc use case chuyên biệt. Nhưng nếu bắt đầu từ đầu và chỉ cần optimistic concurrency, **Long là mặc định dễ bảo trì**.
+That does not mean timestamp versions are “wrong.” They fit systems with an established DB timestamp revision contract or specialized use cases. Yet starting from scratch solely for optimistic concurrency, **`Long` is the easiest default to maintain**.
 
-## 42. Không đồng nhất version với thời điểm commit
+## 42. Do not equate version with commit time
 
-Ngay cả khi dùng:
+Even when using:
 
 ```java
 @Version
 private Instant revisionInstant;
 ```
 
-không nên mặc định nó là “thời điểm transaction đã commit thành công”.
+do not assume it represents “the exact moment the transaction committed successfully.”
 
-Version timestamp có thể được tạo tại flush hoặc theo DB generated strategy. Transaction có thể tiếp tục chạy, retry hoặc rollback. Việc kiểm tra version của optimistic locking khác với việc ghi nhận chính xác commit timestamp của database.
+A version timestamp may be generated at flush or via a DB-generated strategy. The transaction may still continue running, retry, or roll back. Optimistic locking version verification differs from recording exact database commit timestamps.
 
-Nếu nghiệp vụ yêu cầu kiểm toán thời điểm commit hoặc thứ tự event trên toàn hệ thống, cần cơ chế audit/CDC/outbox/DB transaction metadata phù hợp, không chỉ đọc `@Version Instant`.
+If the business needs auditing of commit times or system-wide event ordering, use appropriate audit/CDC/outbox/DB transaction metadata mechanisms rather than simply reading `@Version Instant`.
 
-## 43. Chọn kiểu theo mức portability mong muốn
+## 43. Choosing a type by desired portability level
 
-Một guideline:
+A guideline:
 
-| Bối cảnh | Lựa chọn thường hợp lý | Lý do |
+| Context | Usually sensible choice | Reason |
 |---|---|---|
-| JPA 2.x và Jakarta 3.1 cần chung code | `Long` | Kiểu chuẩn chung |
-| Dự án mới Jakarta Persistence 3.2, không cần version timestamp | `Long` | Đơn giản, dễ test |
-| Dự án 3.2 thật sự muốn timestamp revision tuyệt đối | `Instant` | Được chuẩn hỗ trợ, Java Time immutable |
-| Dự án 3.2 có schema timestamp không timezone và chính sách time rõ | `LocalDateTime` | Được chuẩn hỗ trợ, nhưng phải hiểu semantics |
-| Ứng dụng legacy đang dùng `Timestamp` | `Timestamp` hoặc migration có kế hoạch | Vẫn hợp lệ theo 3.2 |
-| Hibernate-only dùng `OffsetDateTime` | Extension có điều kiện | Không portable theo JPA 3.2 |
-| Có custom version value object | Thường `Long` bên dưới | Tránh converter/custom generation không portable |
-| Có hàng bị update cực kỳ nhiều lần | `Long` | Phạm vi rộng hơn int/short |
+| Shared codebase across JPA 2.x and Jakarta 3.1 | `Long` | Common standard type |
+| New Jakarta Persistence 3.2 project without temporal version need | `Long` | Simple, easy to test |
+| 3.2 project genuinely needing absolute revision timestamps | `Instant` | Spec-supported, immutable Java Time |
+| 3.2 project with timezone-free timestamp schema and clear time policy | `LocalDateTime` | Spec-supported, though semantics must be understood |
+| Legacy application already using `Timestamp` | `Timestamp` or planned migration | Still valid in 3.2 |
+| Hibernate-only using `OffsetDateTime` | Conditional extension | Not portable under JPA 3.2 |
+| Custom version value object | Usually `Long` underneath | Avoids non-portable converters/custom generation |
+| Rows updated extremely frequently | `Long` | Wider range than `int`/`short` |
 
-Tránh đưa ra lời khuyên “cứ dùng Instant vì nó mới hơn” mà không cân nhắc timestamp precision và provider compatibility.
+Avoid advising “just use `Instant` because it's newer” without weighing timestamp precision and provider compatibility.
 
 ---
 
-## 44. Migrate từ JPA 2.2 sang Jakarta 3.2 có cần đổi type không?
+## 44. Migrating from JPA 2.2 to Jakarta 3.2: must you change the type?
 
-**Không bắt buộc.**
+**Not required.**
 
-Ví dụ JPA 2.2:
+JPA 2.2 example:
 
 ```java
 import javax.persistence.Version;
@@ -1494,7 +1494,7 @@ import javax.persistence.Version;
 private Long version;
 ```
 
-Sau khi nâng Jakarta Persistence 3.2:
+After upgrading to Jakarta Persistence 3.2:
 
 ```java
 import jakarta.persistence.Version;
@@ -1503,93 +1503,93 @@ import jakarta.persistence.Version;
 private Long version;
 ```
 
-Field type `Long` vẫn là kiểu version portable, không cần đổi thành `Instant`.
+Field type `Long` remains a portable version type; there is no need to switch to `Instant`.
 
-### Migrate cần những công việc gì?
+### What does migration involve?
 
-- Chuyển namespace và các dependency phù hợp.
-- Nâng persistence provider/framework tương thích.
-- Kiểm tra schema và migrations.
-- Kiểm tra entity mapping, converters và JPQL.
-- Chạy integration tests optimistic locking.
-- Xác minh JPA callback/transaction/version behavior.
-- Chỉ thay kiểu version khi có một lý do nghiệp vụ/kỹ thuật rõ.
+- Updating namespaces and corresponding dependencies.
+- Upgrading compatible persistence providers/frameworks.
+- Checking schemas and migrations.
+- Checking entity mappings, converters, and JPQL.
+- Running optimistic locking integration tests.
+- Verifying JPA callbacks/transactions/version behavior.
+- Changing version types only when there is a clear business/technical reason.
 
-Đừng gộp quá nhiều thay đổi (namespace, provider, schema, version type) vào một migration nếu không cần thiết; việc xác định lỗi sẽ khó hơn.
+Avoid bundling too many changes (namespace, provider, schema, version type) into one migration unnecessarily; isolating failures becomes harder.
 
-## 45. Nếu muốn đổi `Timestamp` sang `Long` thì sao?
+## 45. What if you want to switch `Timestamp` to `Long`?
 
-Đây **không phải** chỉ là thay dòng Java:
+This is **not** just editing a Java line:
 
 ```diff
 - @Version private Timestamp version;
 + @Version private Long version;
 ```
 
-Database đang chứa timestamps, trong khi kiểu mới mong số nguyên. Cần một migration dữ liệu có kế hoạch.
+The database stores timestamps, whereas the new type expects integers. A planned data migration is required.
 
-Các bước khái quát:
+High-level steps:
 
-1. Xác định tất cả bảng và entities đang dùng timestamp version.
-2. Xác định mọi writer: JPA, batch, triggers, stored procedures, external services.
-3. Chọn chiến lược thêm cột version numeric hoặc thay schema.
-4. Điền version ban đầu cho dữ liệu hiện tại theo policy an toàn.
-5. Triển khai theo thứ tự tương thích giữa nhiều app nodes.
-6. Bảo đảm không có hai clients cùng lúc dùng hai cơ chế conflict checking không đồng bộ.
-7. Cập nhật optimistic lock test và API ETag/expectedVersion contract.
-8. Chỉ xóa cột/version scheme cũ khi tất cả writers đã chuyển.
+1. Identify all tables and entities using timestamp versions.
+2. Identify all writers: JPA, batches, triggers, stored procedures, external services.
+3. Choose a strategy to add a numeric version column or alter the schema.
+4. Backfill initial versions for existing data under a safe policy.
+5. Roll out in a compatible order across multiple app nodes.
+6. Ensure no two clients simultaneously use incompatible conflict-checking schemes.
+7. Update optimistic lock tests and API ETag/`expectedVersion` contracts.
+8. Drop the old column/version scheme only once all writers have migrated.
 
-Một migration không bảo vệ cả giai đoạn mixed versions có thể tạo lost updates dù từng bản JPA riêng lẻ có `@Version` hợp lệ.
+A migration that fails to protect the mixed-version transition window can cause lost updates even though each individual JPA release has a valid `@Version`.
 
-## 46. Khi đổi Instant/LocalDateTime cần xem timezone
+## 46. Check timezones when converting Instant/LocalDateTime
 
-Giả sử DB cũ lưu:
+Suppose an old DB stores:
 
 ```text
 revision_time = 2026-04-10 09:00:00
 ```
 
-Nếu không biết timezone nguồn, không thể chuyển chắc chắn thành một Instant tuyệt đối.
+Without knowing the source timezone, you cannot reliably convert it into an absolute `Instant`.
 
-`LocalDateTime` không mang ZoneId. Nếu hệ thống quy ước “mọi timestamp không timezone được lưu UTC”, có thể chuyển theo UTC, nhưng đó là **quy ước dữ liệu**, không tự suy được từ tên field hoặc class.
+`LocalDateTime` carries no `ZoneId`. If the system follows a convention that “all timezone-less timestamps are stored in UTC,” you can convert via UTC, yet that is a **data convention**, not something inferable from field or class names.
 
-Khi migrate temporal version:
+When migrating temporal versions:
 
-- Viết rõ timezone nguồn.
-- Xử lý daylight-saving transitions nếu dữ liệu nằm trong timezone khu vực.
-- Bảo toàn fractional seconds.
-- Kiểm tra SQL/JDBC round-trip.
-- Tránh để app cũ và mới đọc/ghi cùng cột theo hai chính sách không tương thích.
-- Không vô tình biến một version timestamp thành một thứ tự yếu hơn do làm tròn.
+- Document the source timezone explicitly.
+- Handle daylight-saving transitions if data spans regional timezones.
+- Preserve fractional seconds.
+- Test SQL/JDBC round-trips.
+- Avoid having old and new apps read/write the same column under incompatible policies.
+- Do not inadvertently weaken version ordering through rounding.
 
-Có thể cần giữ version type cũ trong giai đoạn chuyển đổi thay vì thay nóng.
+You may need to keep the old version type during transition instead of hot-swapping.
 
-## 47. Kiểm thử mapping types bằng integration test
+## 47. Testing mapping types with integration tests
 
-Với Jakarta Persistence 3.2, một integration test nên kiểm tra:
+With Jakarta Persistence 3.2, an integration test should verify:
 
-- Entity `@Version Long` được persist.
-- Update một managed entity làm version đổi theo semantics provider.
-- Update cạnh tranh trên entity version cũ gây optimistic lock failure.
-- `@Version Instant` được provider map và vận hành.
-- `@Version LocalDateTime` được provider map và vận hành.
-- Temporal precision được giữ đủ sau round-trip.
-- Database schema và DDL cột timestamp tương thích.
-- Provider không âm thầm dùng kiểu version extension mà ứng dụng tưởng là portable.
-- Multiple version fields hoặc mapping sai được phát hiện sớm.
+- `@Version Long` entity persists properly.
+- Updating a managed entity changes the version per provider semantics.
+- Concurrent update on an entity with a stale version triggers an optimistic lock failure.
+- `@Version Instant` is mapped and operates with the provider.
+- `@Version LocalDateTime` is mapped and operates with the provider.
+- Temporal precision survives round-trips intact.
+- Database schema and timestamp column DDL are compatible.
+- The provider is not silently using a proprietary extension where the app assumes portability.
+- Multiple version fields or invalid mappings are caught early.
 
-Test không nên chỉ gọi `em.persist()` rồi coi như version mapping đúng. Conflict detection cần ít nhất hai persistence contexts/transactions.
+Tests should not merely call `em.persist()` and assume version mapping works. Conflict detection requires at least two persistence contexts/transactions.
 
-## 48. Minh họa test xung đột với hai EntityManager
+## 48. Illustrating a conflict test with two EntityManagers
 
-Một kịch bản conceptual:
+A conceptual scenario:
 
 ```java
 EntityManager em1 = emf.createEntityManager();
 EntityManager em2 = emf.createEntityManager();
 
 try {
-    // Chuẩn bị Order#100 đã persist từ trước.
+    // Prepare previously persisted Order#100.
 
     em1.getTransaction().begin();
     em2.getTransaction().begin();
@@ -1605,8 +1605,8 @@ try {
 
     b.markCancelled();
 
-    // em2 đang giữ version cũ.
-    // Khi flush/commit, kỳ vọng optimistic locking failure.
+    // em2 holds a stale version.
+    // On flush/commit, expect an optimistic locking failure.
     em2.getTransaction().commit();
 
 } finally {
@@ -1621,49 +1621,49 @@ try {
 }
 ```
 
-Đoạn này là **khung minh họa**, cần:
+This snippet is an **illustrative skeleton**, requiring:
 
 - Domain method `markCancelled()`.
-- Seed order.
-- EntityManagerFactory và transaction kiểu RESOURCE_LOCAL.
-- Thứ tự xử lý/database isolation phù hợp để tránh lock wait/deadlock giữa hai transactions mở cùng lúc.
-- Assertions JUnit về exception type/timing theo provider.
+- Seeded order.
+- `EntityManagerFactory` and `RESOURCE_LOCAL` transactions.
+- Appropriate ordering/database isolation to prevent lock waits/deadlocks between two concurrently open transactions.
+- JUnit assertions on exception type/timing per provider.
 
-Trong test thực tế, thường thuận tiện hơn nếu mỗi transaction đọc entity rồi kết thúc transaction đọc, sau đó cố cập nhật detached snapshots trong các transactions mới để tái hiện conflict, hoặc orchestration rõ bằng latch/threads.
+In real tests, it is often cleaner for each transaction to read the entity and end the read transaction, then attempt to update detached snapshots in new transactions to reproduce conflicts, or orchestrate deterministically via latches/threads.
 
-Điểm cần kiểm tra là **xung đột trên version cũ**, không phải số câu SQL chính xác.
+What must be verified is **conflict on a stale version**, not the exact SQL statement count.
 
-## 49. Đơn vị kiểm tra là behavior, không chỉ Java compile
+## 49. The unit of verification is behavior, not merely Java compilation
 
-Ví dụ:
+For example:
 
 ```java
 @Version
 private Instant version;
 ```
 
-sẽ **biên dịch trên Java 8+** vì Java có Instant. Nhưng điều đó không chứng minh:
+will **compile on Java 8+** because Java includes `Instant`. Yet that alone does not prove:
 
-- Dự án đang tuân Jakarta Persistence 3.2.
-- Provider chấp nhận Instant làm version.
-- DB column storage đã đúng.
-- Generation source tạo giá trị phù hợp.
-- Optimistic collision được phát hiện.
+- The project complies with Jakarta Persistence 3.2.
+- The provider accepts `Instant` as a version.
+- DB column storage is accurate.
+- The generation source produces suitable values.
+- Optimistic collisions are detected.
 
-Tương tự, một provider có thể chấp nhận:
+Likewise, a provider may accept:
 
 ```java
 @Version
 private OffsetDateTime version;
 ```
 
-nhưng bản này **không portable theo spec 3.2** dù chạy thành công trong test Hibernate.
+yet this is **not portable under spec 3.2** even if it passes in a Hibernate test.
 
-Hãy viết integration tests theo **runtime stack thực** và dùng spec để phân biệt cam kết portability.
+Write integration tests against the **actual runtime stack** and rely on the spec to distinguish portability guarantees.
 
-## 50. Inspect version trong runtime
+## 50. Inspecting version at runtime
 
-Cách đơn giản:
+Simple approach:
 
 ```java
 PurchaseOrder order =
@@ -1672,7 +1672,7 @@ PurchaseOrder order =
 Long currentVersion = order.getVersion();
 ```
 
-Nếu dùng Jakarta Persistence 3.2, `PersistenceUnitUtil` bổ sung API `getVersion(Object)` để truy cập version thông qua chuẩn API:
+If using Jakarta Persistence 3.2, `PersistenceUnitUtil` adds the `getVersion(Object)` API to retrieve the version through a standard API:
 
 ```java
 PersistenceUnitUtil util =
@@ -1681,18 +1681,18 @@ PersistenceUnitUtil util =
 Object version = util.getVersion(order);
 ```
 
-Đây là tính năng của 3.2; **không copy `getVersion()` này vào project JPA 2.2/Jakarta 3.1** và mặc định nó tồn tại.
+This is a 3.2 feature; **do not copy `getVersion()` into a JPA 2.2/Jakarta 3.1 project** assuming it exists.
 
-Lưu ý:
+Notes:
 
-- Getter/utility dùng để **đọc**, không sửa.
-- Dữ liệu entity có thể đã cũ nếu persistence context giữ state trước một bulk update/native SQL.
-- Không nhất thiết mọi entity đều có @Version.
-- Cần kiểm tra API contract khi entity là transient/detached hoặc provider không có version mapping.
+- Getters/utilities are for **reading**, not mutating.
+- Entity data may be stale if the persistence context holds state from before a bulk update/native SQL.
+- Not every entity necessarily has `@Version`.
+- Check the API contract when entities are transient/detached or lack version mappings.
 
-## 51. So sánh hai bản entity dùng version khác nhau
+## 51. Comparing two entity variants with different version types
 
-**Bản tương thích rộng:**
+**Broadly compatible variant:**
 
 ```java
 @Entity
@@ -1710,7 +1710,7 @@ public class Document {
 }
 ```
 
-**Bản khai thác Jakarta Persistence 3.2:**
+**Jakarta Persistence 3.2 variant:**
 
 ```java
 @Entity
@@ -1728,27 +1728,27 @@ public class Document {
 }
 ```
 
-Cả hai là ví dụ **hai thiết kế thay thế nhau**, không phải hai fields đồng thời được khai trên cùng entity.
+Both are examples of **two alternative designs**, not two fields declared simultaneously on the same entity.
 
-Mặc dù bản Instant có ý nghĩa revision timestamp, không được kỳ vọng nó tự mang thêm logic audit, timezone display hay HTTP concurrency negotiation.
+Even though the `Instant` variant carries revision-timestamp meaning, do not expect it to automatically provide audit logic, timezone display, or HTTP concurrency negotiation.
 
-## 52. Lưu ý về @Version với entities nhiều bảng
+## 52. Notes on `@Version` with multi-table entities
 
-Một entity `@SecondaryTable` hoặc inheritance strategy có thể được lưu qua nhiều bảng SQL. Optimistic locking theo JPA quản lý **entity revision**, không phải một version riêng cho mỗi bảng.
+A `@SecondaryTable` or inheritance strategy entity can be stored across multiple SQL tables. JPA optimistic locking manages **entity revision**, not a separate version per table.
 
-Vì vậy:
+Therefore:
 
-- Chọn đúng vị trí primary table.
-- Không khai thêm version trong secondary table để “bao phủ thêm”.
-- Kiểm tra provider khi update field ở secondary table và version checking được thực hiện thế nào.
-- Nếu dữ liệu aggregate gồm nhiều entities khác nhau, `@Version` của một root entity không tự version-check mọi child entity độc lập.
-- Khi child changes cần khiến root revision thay đổi, thiết kế domain/update/locking policy cụ thể.
+- Place it on the primary table.
+- Do not declare an extra version in the secondary table for “extra coverage.”
+- Test how your provider handles secondary-table field updates and version checking.
+- If an aggregate spans multiple distinct entities, `@Version` on one root entity does not automatically version-check every independent child entity.
+- When child changes must advance the root revision, design explicit domain/update/locking policies.
 
-Đặc tả danh sách kiểu được phép áp cho mỗi version attribute, nhưng **correctness của aggregate concurrency** còn phụ thuộc ranh giới entity và transaction.
+The spec's permitted type list applies to each version attribute, while **correctness of aggregate concurrency** still depends on entity and transaction boundaries.
 
-## 53. Bài toán thay đổi child collection mà root không được update
+## 53. Modifying a child collection without updating the root
 
-Giả sử:
+Suppose:
 
 ```text
 Order#100 version=7
@@ -1756,19 +1756,19 @@ Order#100 version=7
   └── Line#2
 ```
 
-Một transaction thêm `Line#3` trong khi transaction khác thay trạng thái Order. Việc thay collection có làm version Order tăng hay không phụ thuộc ownership relationship, mapping và quy tắc provider/JPA.
+One transaction adds `Line#3` while another transaction changes Order's status. Whether altering the collection increments Order's version depends on relationship ownership, mapping, and provider/JPA rules.
 
-Không nên suy: “Order có @Version Long, nên mọi thay đổi ở một row OrderLine đều làm Order.version tăng.”
+Do not assume: “Order has `@Version Long`, so every change to an OrderLine row increments `Order.version`.”
 
-Nếu nghiệp vụ yêu cầu một **aggregate version** đại diện cho cả Order và Lines, phải thiết kế cách thay đổi root/version có chủ đích, hoặc sử dụng concurrency controls phù hợp trên child entities.
+If business rules demand an **aggregate version** representing both Order and Lines, design intentional root/version updates or apply appropriate concurrency controls on child entities.
 
-Đây là câu hỏi về **lifecycle và aggregate model**, không phải lý do dùng một kiểu @Version đặc biệt.
+This is a question of **lifecycle and aggregate modeling**, not a reason to choose a special `@Version` type.
 
-## 54. Version field có cần được công khai trong DTO?
+## 54. Must version fields be exposed in DTOs?
 
-Không bắt buộc.
+Not required.
 
-**API chỉ đọc:**
+**Read-only API:**
 
 ```java
 public record OrderListItem(
@@ -1777,9 +1777,9 @@ public record OrderListItem(
 ) {}
 ```
 
-không cần expose version nếu client không cập nhật dữ liệu dựa trên list item đó.
+does not need to expose version if clients never update data from that list item.
 
-**API cập nhật có optimistic concurrency:**
+**Optimistically concurrent update API:**
 
 ```java
 public record OrderEditView(
@@ -1789,21 +1789,21 @@ public record OrderEditView(
 ) {}
 ```
 
-có thể mang version để client gửi expectedVersion.
+can carry version so clients submit `expectedVersion`.
 
-Nhưng cần kiểm tra:
+Still verify:
 
-- Client có quyền cập nhật entity không?
-- Có cần dùng If-Match header thay field body không?
-- Version có bị thay đổi bởi bulk/native write paths không?
-- Error mapping khi version không khớp trả 409/412 nào theo HTTP contract?
-- Có cần so sánh version ở service trước khi sửa managed entity không?
+- Is the client authorized to update the entity?
+- Should an `If-Match` header be used instead of a body field?
+- Can bulk/native write paths alter the version?
+- Which `409`/`412` error mapping applies on mismatch per HTTP contract?
+- Should the service compare version before mutating the managed entity?
 
-Không dựa vào việc client gửi version đúng để bỏ qua authorization; version không phải security token.
+Do not skip authorization because a client sent the matching version; version is not a security token.
 
-## 55. ETag và version trong REST API
+## 55. ETag and version in REST APIs
 
-Một thiết kế có thể trả:
+A design can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -1813,7 +1813,7 @@ Content-Type: application/json
 {"id":100,"status":"NEW"}
 ```
 
-Client gửi:
+Client sends:
 
 ```http
 PATCH /orders/100
@@ -1823,15 +1823,15 @@ Content-Type: application/json
 {"status":"PAID"}
 ```
 
-Service xác minh client đang chỉnh sửa đúng revision, sau đó cập nhật managed entity và để JPA thực hiện optimistic lock check khi flush/commit.
+The service verifies the client is editing the expected revision, then updates the managed entity and lets JPA run optimistic lock checking at flush/commit.
 
-Trong trường hợp precondition không khớp, HTTP **412 Precondition Failed** thường phù hợp với If-Match; 409 Conflict cũng có thể được API chọn cho một số xung đột ứng dụng khác.
+When the precondition mismatches, HTTP **`412 Precondition Failed`** usually fits `If-Match`; `409 Conflict` may also be chosen by APIs for other application conflicts.
 
-Kỹ thuật này hoạt động rất tự nhiên với `@Version Long`. Không yêu cầu DB version phải là một Timestamp để tạo ETag.
+This technique works very naturally with `@Version Long`. Generating an ETag does not require the DB version to be a `Timestamp`.
 
-## 56. Quan sát SQL và lỗi version
+## 56. Observing SQL and version errors
 
-Trong một ứng dụng Hibernate 6/Spring Boot, có thể bật logging SQL ở môi trường phát triển:
+In a Hibernate 6/Spring Boot application, you can enable SQL logging in development:
 
 ```yaml
 logging:
@@ -1840,133 +1840,133 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Quan sát:
+Observe:
 
-1. SQL SELECT có đọc version field không?
-2. UPDATE có kiểm tra version cũ ở WHERE không?
-3. UPDATE có set version mới theo provider không?
-4. Giá trị version bind có đúng Java/DB type không?
-5. Timestamp version có đổi sau update không?
-6. Đã có flush trước khi kiểm tra version trong test chưa?
-7. Có bulk DML bypass version không?
-8. Có stored procedure/trigger cập nhật dữ liệu mà bỏ qua version không?
-9. Database column có bị làm tròn thời gian không?
-10. Transaction có rollback đúng sau `OptimisticLockException` không?
+1. Does the SQL SELECT read the version field?
+2. Does the UPDATE check the old version in WHERE?
+3. Does the UPDATE set the new version per provider?
+4. Do bound version values match the Java/DB types?
+5. Does a timestamp version change after update?
+6. Did a flush occur before checking version in tests?
+7. Does any bulk DML bypass versioning?
+8. Do stored procedures/triggers update data while ignoring version?
+9. Does the database column round temporal values?
+10. Does the transaction roll back properly after `OptimisticLockException`?
 
-**Cẩn thận:** logging bind values có thể chứa dữ liệu nhạy cảm. Không bật TRACE trên production tùy tiện.
+**Caution:** logging bind values can expose sensitive data. Never enable `TRACE` casually in production.
 
-Một SELECT đúng cột version chưa chứng minh optimistic locking hoạt động; phải kiểm tra update conflict.
+A SELECT including the version column does not prove optimistic locking works; you must test update conflicts.
 
 ---
 
-## 57. Bảng lỗi thường gặp
+## 57. Common error table
 
-| Triệu chứng hoặc nhận định | Nguyên nhân có thể | Hướng xử lý |
+| Symptom or claim | Possible cause | Resolution |
 |---|---|---|
-| “Java 8 có Instant nên JPA 2.2 cho phép @Version Instant” | Nhầm Java type với JPA version whitelist | JPA 2.2 chưa chuẩn hóa Instant cho version |
-| “Jakarta 3.0 đã thêm Instant” | Nhầm thay package với thay danh sách kiểu | Mốc bổ sung là 3.2 |
-| “Jakarta 3.2 không còn cho Timestamp” | Nhầm deprecated/discouraged với removed | Timestamp vẫn nằm trong danh sách |
-| `@Version LocalDate` bị từ chối | Không thuộc whitelist 3.2 | Chọn Instant/LocalDateTime/Long |
-| `@Version OffsetDateTime` chạy trên Hibernate | Provider extension | Không khẳng định portable JPA 3.2 |
-| `@Version BigInteger` không hợp lệ | Numeric type không được liệt kê | Chọn Long hoặc extension có kiểm soát |
-| `@Version String` không hoạt động | Không phải kiểu version chuẩn | Dùng Long và tạo ETag riêng |
-| `@Version java.util.Date` bị từ chối | Nhầm với java.sql.Timestamp | Dùng Timestamp/Java Time theo spec |
-| Two @Version fields trong entity | Vi phạm giới hạn version | Chỉ một version attribute |
-| Version ở subclass của hierarchy | Mapping không portable | Đưa version lên root hoặc mapped superclass |
-| Version ở secondary table | Không portable | Đặt version ở primary table |
-| Setter của entity tự tăng version | Ứng dụng can thiệp provider-managed value | Bỏ logic tự tăng |
-| Timestamp version không đổi đủ tốt | Precision/generation/mapping | Kiểm tra provider/DB hoặc dùng Long |
-| `@Column(secondPrecision=6)` không biên dịch | Dự án không dùng Jakarta 3.2 API | Xác định phiên bản hoặc quản lý DDL qua migration |
-| `PersistenceUnitUtil.getVersion()` không biên dịch | API cũ hơn 3.2 | Dùng getter/version metadata phù hợp |
-| SQL UPDATE không có version trong WHERE | Bulk/native SQL hoặc mapping thiếu @Version | Xác định write path và concurrency policy |
-| Entity Java giữ version cũ sau bulk | Persistence context stale | Flush/refresh/clear đúng lúc |
-| `@UpdateTimestamp` không ngăn lost update | Audit timestamp không phải @Version | Dùng @Version hoặc concurrency strategy |
-| OptimisticLockException xuất hiện lúc commit | Conflict có thể chỉ phát hiện khi flush/commit | Xử lý ở transaction boundary |
-| Retry trong transaction lỗi tiếp tục fail | Transaction rollback-only/aborted | Rollback rồi mở transaction mới |
-| Chỉ đổi JPA API jar nhưng Instant vẫn lỗi runtime | Provider chưa tương thích | Nâng/kiểm tra provider/framework |
-| Version Long bị overflow sau lượng update lớn | Giới hạn numeric type | Đánh giá loại/tuổi thọ row và monitoring |
-| Đổi Timestamp sang Long không đọc được DB | Schema/data migration chưa có | Triển khai migration tương thích |
-| ETag khớp nhưng database update bị conflict | Có concurrent write sau precondition check | Chấp nhận JPA optimistic check cuối |
-| Test chỉ có một EntityManager không phát hiện race | Không có persistence contexts độc lập | Integration test hai transactions |
-| @Version Long nhưng child updates không làm root version tăng | Quan hệ/entity ownership khác | Thiết kế aggregate concurrency rõ |
+| “Java 8 has `Instant`, so JPA 2.2 allows `@Version Instant`” | Confusing Java type with JPA version whitelist | JPA 2.2 had not standardized `Instant` for version |
+| “Jakarta 3.0 added `Instant`” | Confusing package change with type-list change | The addition milestone is 3.2 |
+| “Jakarta 3.2 banned `Timestamp`” | Confusing deprecated/discouraged with removed | `Timestamp` remains in the list |
+| `@Version LocalDate` rejected | Not in the 3.2 whitelist | Pick `Instant`/`LocalDateTime`/`Long` |
+| `@Version OffsetDateTime` works on Hibernate | Provider extension | Do not claim portable JPA 3.2 compliance |
+| `@Version BigInteger` invalid | Numeric type not listed | Choose `Long` or a controlled extension |
+| `@Version String` fails | Not a standard version type | Use `Long` and build ETags separately |
+| `@Version java.util.Date` rejected | Confused with `java.sql.Timestamp` | Use `Timestamp`/Java Time per spec |
+| Two `@Version` fields on an entity | Violates version constraint | Keep a single version attribute |
+| Version on a hierarchy subclass | Non-portable mapping | Move version to root or mapped superclass |
+| Version on a secondary table | Not portable | Put version on the primary table |
+| Entity setter increments version | App interferes with provider-managed value | Remove manual increment logic |
+| Timestamp version fails to distinguish updates | Precision/generation/mapping issues | Check provider/DB or use `Long` |
+| `@Column(secondPrecision=6)` fails to compile | Project is not using Jakarta 3.2 API | Verify spec version or manage DDL via migrations |
+| `PersistenceUnitUtil.getVersion()` fails to compile | API older than 3.2 | Use entity getters/appropriate metadata |
+| SQL UPDATE omits version in WHERE | Bulk/native SQL or mapping missing `@Version` | Align write paths and concurrency policy |
+| Java entity holds old version after bulk | Stale persistence context | Flush/refresh/clear at the right points |
+| `@UpdateTimestamp` fails to stop lost updates | Audit timestamp is not `@Version` | Use `@Version` or concurrency strategy |
+| `OptimisticLockException` appears at commit | Conflict may surface only at flush/commit | Handle at the transaction boundary |
+| Retrying in failed transaction keeps failing | Transaction is rollback-only/aborted | Roll back and open a new transaction |
+| Updated JPA API jar only, yet `Instant` fails at runtime | Provider is still incompatible | Upgrade/verify provider and framework |
+| `Long` version overflows after massive updates | Numeric type limit | Evaluate type/row lifetime and monitoring |
+| Switching `Timestamp` to `Long` fails to read DB | Missing schema/data migration | Execute compatible migration |
+| ETag matches, yet DB update conflicts | Concurrent write after precondition check | Rely on final JPA optimistic check |
+| Single-EntityManager test misses race | No independent persistence contexts | Write two-transaction integration tests |
+| `@Version Long` does not advance on child edits | Relationship/entity ownership differs | Design aggregate concurrency explicitly |
 
-## 58. Cách đặt câu hỏi đúng khi đọc tài liệu Hibernate
+## 58. Asking the right questions when reading Hibernate docs
 
-Giả sử một tutorial ghi:
+Suppose a tutorial states:
 
-> “Hibernate hỗ trợ `OffsetDateTime` làm version.”
+> “Hibernate supports `OffsetDateTime` as a version.”
 
-Để dùng thông tin đó an toàn:
+To use that information safely:
 
-1. Nó đang nói về **Hibernate version bao nhiêu**?
-2. Kiểu đó được support như một **provider extension** hay là JPA 3.2 standard?
-3. App có phải chạy trên EclipseLink hoặc provider khác không?
-4. Có cần portability khi đổi Jakarta EE container không?
-5. SQL type/generator cần cấu hình gì?
-6. Test concurrency đã xác minh conflict detection chưa?
+1. Which **Hibernate version** is it referring to?
+2. Is that type supported as a **provider extension** or a JPA 3.2 standard?
+3. Must the app run on EclipseLink or another provider?
+4. Is portability across Jakarta EE containers required?
+5. What SQL type/generator configuration is required?
+6. Do concurrency tests verify conflict detection?
 
-Không đồng nhất tính năng Hibernate với mọi implementation của Jakarta Persistence.
+Do not equate a Hibernate feature with every Jakarta Persistence implementation.
 
-Ngược lại, nếu dùng Hibernate mà feature đã được Jakarta Persistence 3.2 chính thức chuẩn hóa, vẫn cần một **runtime Hibernate version triển khai spec phù hợp** để ứng dụng hoạt động đúng.
+Conversely, when using Hibernate with a feature officially standardized in Jakarta Persistence 3.2, you still need a **runtime Hibernate version implementing that spec** for the application to work properly.
 
-## 59. Bài tập 1: phiên bản nào cho Instant?
+## 59. Exercise 1: which spec version for Instant?
 
-Cho entity:
+Given entity:
 
 ```java
 @Version
 private Instant version;
 ```
 
-**Câu hỏi:** có portable với Jakarta Persistence 3.1 không?
+**Question:** Is this portable on Jakarta Persistence 3.1?
 
-**Đáp án:** Không. `Instant` chỉ được bổ sung vào danh sách version chuẩn từ **Jakarta Persistence 3.2**. Trên 3.1, một provider có thể hỗ trợ extension nhưng không phải cam kết của spec.
+**Answer:** No. `Instant` was officially added to the standard version list in **Jakarta Persistence 3.2**. On 3.1, a provider may offer an extension, but it is not guaranteed by the spec.
 
-## 60. Bài tập 2: lựa chọn giữa Long và BigInteger
+## 60. Exercise 2: choosing between Long and BigInteger
 
-Cho:
+Given:
 
 ```java
 @Version
 private BigInteger version;
 ```
 
-Một developer lập luận “BigInteger là số nguyên nên chắc hợp lệ”.
+A developer argues “`BigInteger` is an integer, so it must be valid.”
 
-**Đáp án:** Không đúng. Danh sách version là whitelist các kiểu cụ thể; `BigInteger` không nằm trong đó. Dùng `Long` nếu phù hợp, hoặc chấp nhận extension được ghi rõ và test provider.
+**Answer:** Incorrect. The version list is a whitelist of specific types; `BigInteger` is not included. Use `Long` where suitable, or accept a documented and tested provider extension.
 
-## 61. Bài tập 3: Timestamp còn hợp lệ không?
+## 61. Exercise 3: is Timestamp still valid?
 
-Ứng dụng nâng từ JPA 2.2 lên Jakarta Persistence 3.2 nhưng vẫn dùng:
+An application upgrades from JPA 2.2 to Jakarta Persistence 3.2 while keeping:
 
 ```java
 @Version
 private java.sql.Timestamp revision;
 ```
 
-**Đáp án:** Vẫn là kiểu version được 3.2 liệt kê. Có thể cân nhắc Java Time trong code mới nhưng không có yêu cầu chuẩn phải đổi ngay Timestamp.
+**Answer:** Still a listed valid version type in 3.2. You can consider Java Time in new code, yet there is no spec requirement to replace `Timestamp` immediately.
 
-## 62. Bài tập 4: hai trường @Version
+## 62. Exercise 4: two `@Version` fields
 
-Cho:
+Given:
 
 ```java
 @Version private Long number;
 @Version private Instant time;
 ```
 
-**Đáp án:** Không portable. Chọn một version attribute. Nếu cần audit time, giữ time là basic field bình thường (không @Version), hoặc chọn một timestamp version theo chính sách.
+**Answer:** Not portable. Choose one version attribute. If audit time is needed, keep `time` as an ordinary basic field (without `@Version`), or choose a single timestamp version per policy.
 
-## 63. Bài tập 5: bulk update
+## 63. Exercise 5: bulk update
 
-Entity có:
+Entity has:
 
 ```java
 @Version
 private Long version;
 ```
 
-Repository chạy:
+Repository runs:
 
 ```jpql
 UPDATE PurchaseOrder o
@@ -1974,143 +1974,143 @@ SET o.status = 'PAID'
 WHERE o.id = :id
 ```
 
-**Câu hỏi:** version có tự tăng như dirty checking không?
+**Question:** Does the version auto-increment like dirty checking?
 
-**Đáp án:** Không được bảo đảm; bulk JPQL UPDATE bypass version management. Cần thiết kế version check/increment tường minh hoặc cập nhật managed entity.
+**Answer:** Not guaranteed; bulk JPQL UPDATE bypasses version management. Design explicit version checking/incrementing or update a managed entity.
 
-## 64. Bài tập 6: precision
+## 64. Exercise 6: precision
 
-Entity Jakarta 3.2 dùng:
+A Jakarta 3.2 entity uses:
 
 ```java
 @Version
 private Instant revisionInstant;
 ```
 
-Database chỉ lưu giây, provider generate timestamp với fractional seconds.
+The database stores only whole seconds, while the provider generates timestamps with fractional seconds.
 
-**Câu hỏi:** có đủ cơ sở tin optimistic locking luôn đúng không?
+**Question:** Is there sufficient basis to trust optimistic locking is always accurate?
 
-**Đáp án:** Chưa. Cần integration test round-trip và conflict detection với DB/provider hiện tại, xem fractional-second precision và generation. Nếu có nguy cơ revision collision, cân nhắc Long version hoặc thay storage/generator strategy phù hợp.
+**Answer:** Not yet. Run round-trip and conflict-detection integration tests with the current DB/provider to inspect fractional-second precision and generation. If revision collisions are possible, consider a `Long` version or adjust storage/generator strategies.
 
-## 65. Bài tập 7: composite inheritance
+## 65. Exercise 7: composite inheritance
 
-Một mapped superclass đã khai `@Version Long`, subclass khai thêm `@Version Instant`.
+A mapped superclass declares `@Version Long`, and a subclass also declares `@Version Instant`.
 
-**Đáp án:** Không portable, vì một entity hierarchy chỉ nên có một version attribute, nằm ở root/mapped superclass phù hợp.
+**Answer:** Not portable, because an entity hierarchy should have only one version attribute on the appropriate root/mapped superclass.
 
-## 66. Bài tập 8: ETag
+## 66. Exercise 8: ETag
 
-Ứng dụng muốn trả:
+An application wants to return:
 
 ```http
 ETag: "order-100-rev9"
 ```
 
-Có nhất thiết phải dùng `@Version String` không?
+Must it use `@Version String`?
 
-**Đáp án:** Không. Giữ `@Version Long` và tạo ETag từ ID + version. String là định dạng giao thức HTTP, không phải kiểu version chuẩn của JPA.
+**Answer:** No. Keep `@Version Long` and construct the ETag from ID + version. String is an HTTP protocol format, not a standard JPA version type.
 
-## 67. Câu hỏi tự kiểm tra
+## 67. Self-check questions
 
-**1. Jakarta Persistence 3.1 hỗ trợ những kiểu @Version nào?**
+**1. Which `@Version` types does Jakarta Persistence 3.1 support?**
 
 `short`/`Short`, `int`/`Integer`, `long`/`Long`, `java.sql.Timestamp`.
 
-**2. Jakarta Persistence 3.2 thêm hai kiểu nào?**
+**2. Which two types did Jakarta Persistence 3.2 add?**
 
-`java.time.Instant` và `java.time.LocalDateTime`.
+`java.time.Instant` and `java.time.LocalDateTime`.
 
-**3. `java.util.Date` có tương đương `java.sql.Timestamp` về portability của @Version không?**
+**3. Is `java.util.Date` equivalent to `java.sql.Timestamp` for `@Version` portability?**
 
-Không.
+No.
 
-**4. `OffsetDateTime` có trong whitelist 3.2 không?**
+**4. Is `OffsetDateTime` in the 3.2 whitelist?**
 
-Không, dù một provider có thể hỗ trợ riêng.
+No, although a provider may support it independently.
 
-**5. Một entity có được khai hai @Version không?**
+**5. Can an entity declare two `@Version` attributes?**
 
-Không portable.
+Not portably.
 
-**6. Version nên nằm ở primary hay secondary table?**
+**6. Should the version reside in the primary or secondary table?**
 
-Primary table theo quy tắc portability.
+Primary table per portability rules.
 
-**7. Có thể đặt @Version chỉ trên subclass không?**
+**7. Can `@Version` be placed solely on a subclass?**
 
-Không portable theo nguyên tắc root/mapped superclass.
+Not portably under root/mapped superclass rules.
 
-**8. Business method có nên tự tăng version?**
+**8. Should a business method increment the version manually?**
 
-Không. Để JPA provider quản lý.
+No. Let the JPA provider manage it.
 
-**9. Bulk UPDATE có tự áp dụng @Version như managed entity dirty checking không?**
+**9. Does bulk UPDATE apply `@Version` automatically like managed entity dirty checking?**
 
-Không.
+No.
 
-**10. Khi nâng lên 3.2, có bắt buộc thay @Version Long bằng Instant không?**
+**10. When upgrading to 3.2, is replacing `@Version Long` with `Instant` mandatory?**
 
-Không.
+No.
 
-**11. Java 17 có làm Jakarta 3.1 tự hỗ trợ @Version Instant không?**
+**11. Does Java 17 make Jakarta 3.1 automatically support `@Version Instant`?**
 
-Không.
+No.
 
-**12. Nếu provider hỗ trợ một kiểu ngoài spec, ứng dụng có còn portable không?**
+**12. If a provider supports a non-spec type, is the application still portable?**
 
-Không thể coi là portable chỉ từ extension đó.
+It cannot be considered portable based on that extension.
 
 ---
 
-## 68. Lược đồ quyết định chọn kiểu @Version
+## 68. Decision flowchart for choosing a `@Version` type
 
 ```mermaid
 flowchart TD
-    A[Cần optimistic version field] --> B{Target spec là gì?}
-    B -->|JPA 2.x hoặc Jakarta 3.0/3.1| C[Long / Integer / Short hoặc java.sql.Timestamp]
-    B -->|Jakarta Persistence 3.2| D[Thêm lựa chọn Instant / LocalDateTime]
-    C --> E{Có cần temporal version thật sự?}
+    A[Need optimistic version field] --> B{What is the target spec?}
+    B -->|JPA 2.x or Jakarta 3.0/3.1| C[Long / Integer / Short or java.sql.Timestamp]
+    B -->|Jakarta Persistence 3.2| D[Also options: Instant / LocalDateTime]
+    C --> E{Is a temporal version truly needed?}
     D --> E
-    E -->|Không| F[Ưu tiên Long]
-    E -->|Có| G{Spec và provider hỗ trợ kiểu thời gian?}
-    G -->|Không| H[Dùng kiểu chuẩn sẵn có hoặc cân nhắc extension]
-    G -->|Có| I[Chọn Timestamp / Instant / LocalDateTime phù hợp]
-    F --> J[Đặt một @Version ở primary table]
+    E -->|No| F[Prefer Long]
+    E -->|Yes| G{Do spec and provider support the time type?}
+    G -->|No| H[Use an available standard type or weigh extension]
+    G -->|Yes| I[Choose matching Timestamp / Instant / LocalDateTime]
+    F --> J[Place single @Version on primary table]
     H --> J
-    I --> K[Kiểm tra timezone và precision DB/JDBC]
+    I --> K[Verify DB/JDBC timezone and precision]
     K --> J
-    J --> L[Test concurrent update và rollback]
+    J --> L[Test concurrent updates and rollback]
 ```
 
-## 69. Checklist khi review entity version mapping
+## 69. Review checklist for entity version mappings
 
-Trước khi chấp nhận một PR đổi kiểu `@Version`, hãy xác nhận:
+Before approving a PR changing a `@Version` type, verify:
 
-- Dự án nhắm JPA 2.x, Jakarta 3.1 hay 3.2?
-- Field type có trong **whitelist của đúng spec version** không?
-- Đây là kiểu JPA standard hay một Hibernate extension?
-- API dependency và runtime provider có tương thích không?
-- Version thuộc root/mapped superclass đúng chỗ không?
-- Mỗi entity hierarchy chỉ có một version field không?
-- Version được map vào primary table không?
-- Application có setter/method tự thay version sau khi persistent không?
-- DB SQL type và nullability đã đúng chưa?
-- Temporal version có thống nhất timezone và precision không?
-- Có writer khác chạy native SQL/procedure/bulk UPDATE mà bỏ version không?
-- Spring Data repository methods có dùng managed lifecycle hay bulk @Modifying?
-- Khi conflict, transaction có rollback và API trả lỗi hợp lý không?
-- Có integration test hai transactions đọc cùng revision rồi cùng cập nhật không?
-- Nếu migrate version type, data migration và mixed-version deployments đã được tính chưa?
-- Có phân biệt audit timestamp, HTTP ETag và JPA version không?
+- Does the project target JPA 2.x, Jakarta 3.1, or 3.2?
+- Is the field type in the **whitelist of that exact spec version**?
+- Is it a standard JPA type or a Hibernate extension?
+- Are the API dependency and runtime provider compatible?
+- Is the version on the proper root/mapped superclass?
+- Does each entity hierarchy have only one version field?
+- Is the version mapped to the primary table?
+- Does the application have any setter/method mutating version after persistence?
+- Are the DB SQL type and nullability correct?
+- Do temporal versions align on timezone and precision?
+- Do any other writers run native SQL/procedures/bulk UPDATEs bypassing version?
+- Do Spring Data repository methods use the managed lifecycle or bulk `@Modifying`?
+- On conflict, does the transaction roll back and does the API return a proper error?
+- Is there an integration test with two transactions reading the same revision and updating concurrently?
+- If migrating version types, are data migration and mixed-version deployments accounted for?
+- Are audit timestamps, HTTP ETags, and JPA versions clearly separated?
 
-**Một kiểu được compiler chấp nhận chưa đủ để kết luận optimistic locking đã hoạt động đúng.**
+**A type accepted by the compiler is not enough to conclude optimistic locking works properly.**
 
-## 70. Tổng kết
+## 70. Summary
 
-Danh sách kiểu `@Version` **không bất biến giữa các đời đặc tả**:
+The `@Version` type list **is not immutable across specification generations**:
 
-**JPA 2.2 và Jakarta Persistence 3.1:**
+**JPA 2.2 and Jakarta Persistence 3.1:**
 
 ```text
 short, Short,
@@ -2126,42 +2126,42 @@ short, Short,
 int, Integer,
 long, Long,
 java.sql.Timestamp,
-java.time.Instant,        // bổ sung từ 3.2
-java.time.LocalDateTime   // bổ sung từ 3.2
+java.time.Instant,        // added in 3.2
+java.time.LocalDateTime   // added in 3.2
 ```
 
-Ví dụ portable rộng:
+Broadly portable example:
 
 ```java
 @Version
 private Long version;
 ```
 
-Ví dụ bổ sung portable từ Jakarta Persistence 3.2:
+Portable examples added in Jakarta Persistence 3.2:
 
 ```java
 @Version
 private Instant revisionInstant;
 ```
 
-Hoặc:
+Or:
 
 ```java
 @Version
 private LocalDateTime revisionTime;
 ```
 
-Những điểm cần nhớ:
+Points to remember:
 
-1. **Chọn kiểu theo phiên bản đặc tả thực sự được sử dụng**, không chỉ theo JDK hoặc tutorial của một provider.
-2. **Instant và LocalDateTime chỉ chính thức được bổ sung vào whitelist @Version từ Jakarta Persistence 3.2.**
-3. **Timestamp vẫn được phép trong 3.2**, dù Java Time được khuyến nghị cho code mới.
-4. **Không suy rộng whitelist** sang BigInteger, String, UUID, java.util.Date, OffsetDateTime hoặc mọi basic type khác.
-5. **Chỉ một @Version trong entity hierarchy**, đặt ở root/mapped superclass phù hợp và map vào primary table.
-6. **Provider quản lý version**; application không nên tự tăng/đổi version của managed entity.
-7. **Bulk update, native SQL và stored procedure** không tự đi qua cơ chế optimistic locking của managed entity.
-8. **Numeric Long là mặc định thực dụng** khi chỉ cần phát hiện concurrent writes; temporal version có thêm yêu cầu precision/timezone.
-9. **Kiểm tra runtime provider và database thật** trước khi dựa vào một kiểu mới hoặc một extension.
-10. **Optimistic lock conflict cần rollback/giải quyết đúng tại transaction boundary**, không chỉ bắt exception rồi tiếp tục làm việc trên entity cũ.
+1. **Choose the type according to the specification version actually used**, not just the JDK or a single-provider tutorial.
+2. **`Instant` and `LocalDateTime` were only officially added to the `@Version` whitelist in Jakarta Persistence 3.2.**
+3. **`Timestamp` remains permitted in 3.2**, even though Java Time is recommended for new code.
+4. **Do not extrapolate the whitelist** to `BigInteger`, `String`, `UUID`, `java.util.Date`, `OffsetDateTime`, or arbitrary basic types.
+5. **Only one `@Version` per entity hierarchy**, placed on the appropriate root/mapped superclass and mapped to the primary table.
+6. **The provider manages the version**; applications should not increment/modify versions on managed entities.
+7. **Bulk updates, native SQL, and stored procedures** do not automatically pass through managed-entity optimistic locking.
+8. **Numeric `Long` is the practical default** when only concurrent-write detection is needed; temporal versions add precision/timezone requirements.
+9. **Test the real runtime provider and database** before relying on a new type or extension.
+10. **Optimistic lock conflicts require proper rollback/resolution at the transaction boundary**, not catching an exception and continuing on the stale entity.
 
-Hiểu đúng **kiểu phiên bản được phép theo phiên bản đặc tả** giúp người học viết JPA entities portable, lựa chọn chiến lược versioning bền vững và tránh nhầm giữa **hỗ trợ kiểu dữ liệu Java**, **khả năng mở rộng của provider** và **hợp đồng optimistic locking của JPA**.
+Understanding **allowed version types by specification version** helps learners write portable JPA entities, pick durable versioning strategies, and avoid confusing **Java data type support**, **provider extensions**, and **JPA's optimistic locking contract**.

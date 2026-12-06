@@ -1,138 +1,138 @@
-# Sử dụng state pull hoặc state push trong quy trình phục hồi có kiểm soát
+# Using state pull or state push in a Controlled Recovery Procedure
 
-## Vì sao cần quy trình phục hồi Terraform state?
+## Why Is a Terraform State Recovery Procedure Needed?
 
-Terraform state ánh xạ các địa chỉ resource trong cấu hình với những đối tượng thực tế do provider quản lý. State còn lưu metadata và thuộc tính cần thiết để Terraform lập kế hoạch cho lần chạy tiếp theo. Nếu state bị mất, ghi đè nhầm, hỏng hoặc không còn phản ánh đúng hạ tầng, Terraform có thể đề xuất tạo lại, thay thế hoặc xóa tài nguyên đang tồn tại.
+Terraform state maps resource addresses in configuration to real objects managed by providers. State also stores metadata and attributes needed by Terraform to plan the next run. If state is lost, accidentally overwritten, corrupted, or no longer reflects infrastructure accurately, Terraform may propose recreating, replacing, or deleting existing resources.
 
-`terraform state pull` và `terraform state push` là hai lệnh cấp thấp để đọc và ghi state. `state pull` lấy state của backend/workspace hiện tại và xuất ra stdout; `state push` gửi một state file đã có lên backend/workspace hiện tại. Chúng hữu ích trong điều tra và phục hồi, nhưng `state push` có thể thay thế toàn bộ state đích. Dùng sai backend, workspace, lineage hoặc phiên bản state có thể làm mất binding và gây ra kế hoạch hạ tầng nguy hiểm.
+`terraform state pull` and `terraform state push` are two low-level commands for reading and writing state. `state pull` retrieves the state of the current backend/workspace and outputs it to stdout; `state push` uploads an existing state file to the current backend/workspace. They are useful in investigation and recovery, but `state push` can replace the entire target state. Using the wrong backend, workspace, lineage, or state version can break bindings and generate dangerous infrastructure plans.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, cần coi state như dữ liệu vận hành nhạy cảm. Phục hồi có kiểm soát phải xác minh đúng môi trường, dừng các writer đồng thời, lưu bản state hiện tại, đánh giá nguồn backup và metadata, thực hiện thao tác ghi với locking, rồi kiểm tra state cùng plan trước khi cho phép apply.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, state must be treated as sensitive operational data. Controlled recovery must verify the right environment, stop concurrent writers, save the current state, evaluate backup sources and metadata, execute writes with locking, and inspect state and plans before allowing apply.
 
-## Phân biệt state pull và state push
+## Distinguishing state pull and state push
 
-| Lệnh | Hướng dữ liệu | Tác dụng | Rủi ro chính |
+| Command | Data direction | Effect | Main risk |
 |---|---|---|---|
-| `terraform state pull` | Backend/workspace hiện tại → stdout | Xuất state hiện hành để đọc, lưu backup hoặc so sánh | File đầu ra có thể chứa secret và thuộc tính nhạy cảm |
-| `terraform state push FILE` | File state cục bộ → backend/workspace hiện tại | Ghi state được chỉ định vào state đích | Có thể ghi đè state mới hơn hoặc state của nhầm workspace |
+| `terraform state pull` | Current backend/workspace → stdout | Exports active state for reading, backup, or comparison | Output file may contain secrets and sensitive attributes |
+| `terraform state push FILE` | Local state file → current backend/workspace | Writes the specified state to the target state | May overwrite newer state or state of the wrong workspace |
 
-`state pull` là thao tác đọc. `state push` là thao tác ghi và cần được xem như một hoạt động phục hồi có ảnh hưởng trực tiếp tới state đang dùng. Lệnh push không hợp nhất từng resource giữa hai state và cũng không tự so sánh state với toàn bộ tài nguyên cloud để quyết định phần nào an toàn. Nó gửi state file được chọn lên state đích theo các kiểm tra bảo vệ của Terraform.
+`state pull` is a read operation. `state push` is a write operation and must be treated as a recovery action directly impacting active state. The push command does not merge individual resources between two states, nor does it compare state against all cloud resources to decide what is safe. It sends the selected state file to the target state subject to Terraform's safety checks.
 
-### Khi nào nên dùng state pull?
+### When Should state pull Be Used?
 
-- Tạo bản sao state hiện tại trước khi sửa chữa hoặc phục hồi.
-- Kiểm tra metadata như `lineage`, `serial` và phiên bản định dạng.
-- Đối chiếu resource address và output trong state.
-- Lưu bằng chứng trước/sau một thao tác quản trị state.
-- Chuẩn bị state file để chuyển qua một quy trình phục hồi đã được phê duyệt.
+- Creating a copy of the current state before repair or recovery.
+- Inspecting metadata such as `lineage`, `serial`, and format version.
+- Cross-checking resource addresses and outputs in state.
+- Preserving before/after evidence for a state management operation.
+- Preparing a state file to pass through an approved recovery workflow.
 
-### Khi nào state push có thể phù hợp?
+### When Might state push Be Appropriate?
 
-- Backend state bị ghi đè nhầm và cần khôi phục một snapshot đã xác minh.
-- Một state file đã được phục hồi từ bản backup đáng tin cậy cần được đưa trở lại đúng backend/workspace.
-- Quy trình xử lý sự cố đã xác nhận state đích và state nguồn thuộc cùng một lineage, và việc thay thế toàn bộ state là cần thiết.
+- Backend state was accidentally overwritten and a verified snapshot must be restored.
+- A state file recovered from a trusted backup needs to be uploaded back to the right backend/workspace.
+- Incident response confirmed the target and source states share the same lineage, and replacing the entire state is necessary.
 
-Nếu chỉ cần sửa một binding hoặc địa chỉ resource, ưu tiên các thao tác có phạm vi hẹp hơn như `terraform state mv`, `terraform state rm`, `terraform import` hoặc import block. Không dùng `state push` để giải quyết một thay đổi nhỏ khi có thể thao tác đúng resource address.
+If only one binding or resource address needs fixing, prefer narrower operations such as `terraform state mv`, `terraform state rm`, `terraform import`, or an `import` block. Do not use `state push` to resolve a small change when targeting the specific resource address is possible.
 
-## State chứa những gì và vì sao phải bảo vệ?
+## What Does State Contain and Why Must It Be Protected?
 
-State thường chứa:
+State typically contains:
 
-- Resource address và resource type do Terraform quản lý.
-- ID/ARN hoặc định danh từ provider.
-- Thuộc tính được provider đọc hoặc trả về.
-- Quan hệ dependency và metadata của instance resource.
-- Output của root module.
-- Metadata phục vụ đồng bộ state như lineage và serial.
-- Một số giá trị nhạy cảm mà Terraform cần để quản lý resource.
+- Resource addresses and resource types managed by Terraform.
+- IDs/ARNs or identifiers from providers.
+- Attributes read or returned by providers.
+- Dependency relationships and resource instance metadata.
+- Root module outputs.
+- Metadata for state synchronization such as `lineage` and `serial`.
+- Certain sensitive values Terraform needs to manage resources.
 
-Đánh dấu một output hoặc variable là `sensitive` chỉ hạn chế cách Terraform hiển thị giá trị trong một số đầu ra; nó không đồng nghĩa state file được mã hóa ở mọi nơi. File được tạo bằng `terraform state pull` phải được coi là dữ liệu nhạy cảm tương đương state backend.
+Marking an output or variable as `sensitive` only limits how Terraform displays the value in certain outputs; it does not mean the state file is encrypted everywhere. Files generated by `terraform state pull` must be treated as sensitive data equivalent to backend state.
 
-Khi lưu backup cục bộ:
+When saving local backups:
 
-- Dùng thư mục chỉ người có thẩm quyền mới đọc được.
-- Bật encryption at rest trên volume hoặc kho backup.
-- Dùng quyền file tối thiểu; trên hệ Unix có thể đặt `umask 077` trước khi tạo file.
-- Không commit state vào Git, không đính kèm vào ticket công khai và không gửi qua chat không được bảo vệ.
-- Đặt retention và xóa an toàn khi hết thời hạn.
-- Ghi metadata kiểm toán như người tạo, thời điểm, backend/workspace và mục đích backup mà không ghi secret.
+- Use a directory readable only by authorized personnel.
+- Enable encryption at rest on the volume or backup store.
+- Use minimal file permissions; on Unix systems you can set `umask 077` before creating files.
+- Never commit state to Git, attach it to public tickets, or send it via unprotected chat.
+- Set retention and securely delete when expired.
+- Record audit metadata such as creator, timestamp, backend/workspace, and backup purpose without recording secrets.
 
-Ví dụ tạo bản sao cục bộ trong shell Bash:
+Example of creating a local copy in Bash:
 
 ```bash
 umask 077
 terraform state pull > state-before-recovery.tfstate
 ```
 
-Lệnh này ghi state của backend/workspace đang được chọn vào file. Hãy bảo đảm thư mục hiện tại nằm trong vùng lưu trữ được bảo vệ và không đồng bộ tự động tới kho công khai.
+This command writes the state of the currently selected backend/workspace to a file. Ensure the current directory is in protected storage and not automatically synced to public locations.
 
-## Xác định đúng backend và workspace trước khi đọc hoặc ghi
+## Verifying the Right Backend and Workspace Before Reading or Writing
 
-`terraform state pull` và `terraform state push` làm việc với backend đã được khởi tạo trong working directory hiện tại và workspace đang được chọn. Vì vậy, cùng một lệnh có thể đọc hoặc ghi state khác nhau tùy backend configuration, workspace, account và credentials.
+`terraform state pull` and `terraform state push` operate against the backend initialized in the current working directory and the selected workspace. Therefore, the exact same command can read or write different states depending on backend configuration, workspace, account, and credentials.
 
-Trước khi chạy lệnh state, xác minh:
+Before running state commands, verify:
 
-1. Đúng repository và working directory của root module.
-2. Đúng backend type và backend configuration.
-3. Đúng workspace hoặc state key.
-4. Đúng cloud account, subscription, project và region nếu có liên quan.
-5. Đúng danh tính credential và quyền thao tác state.
-6. Không có pipeline hoặc người vận hành khác đang plan/apply/write state.
+1. Exact repository and working directory of the root module.
+2. Exact backend type and backend configuration.
+3. Exact workspace or state key.
+4. Exact cloud account, subscription, project, and region if applicable.
+5. Exact credential identity and state operation permissions.
+6. No other pipeline or operator is running plan/apply/state writes.
 
-Có thể kiểm tra workspace hiện tại bằng:
+You can check the current workspace with:
 
 ```bash
 terraform workspace show
 ```
 
-Nếu quy trình yêu cầu workspace cụ thể, chọn rõ ràng rồi kiểm tra lại:
+If the procedure requires a specific workspace, select it explicitly and re-check:
 
 ```bash
 terraform workspace select production
 terraform workspace show
 ```
 
-Không dựa vào tên branch hoặc tên thư mục để kết luận workspace đang được chọn. Với backend dùng key, bucket, container hoặc project, hãy đối chiếu backend reference với hồ sơ môi trường đã được phê duyệt. Không in credential hoặc toàn bộ backend config ra log để chứng minh đích.
+Do not rely on branch name or directory name to infer which workspace is selected. For backends using keys, buckets, containers, or projects, verify the backend reference against approved environment records. Do not print credentials or full backend configs to logs to prove the target.
 
-Nếu chưa chắc backend/workspace là đích cần phục hồi, dừng trước `state push`. Không thử một state file trên production chỉ để xem Terraform phản hồi thế nào.
+If uncertain whether the backend/workspace is the target to recover, stop before `state push`. Do not test a state file on production just to see how Terraform responds.
 
-## Hiểu lineage và serial
+## Understanding lineage and serial
 
-State file có metadata quan trọng để Terraform bảo vệ thao tác push:
+State files contain critical metadata Terraform uses to guard push operations:
 
-| Trường | Ý nghĩa | Cách dùng khi phục hồi |
+| Field | Meaning | How to use during recovery |
 |---|---|---|
-| `lineage` | Định danh lịch sử của một state lineage | So sánh để xác nhận hai state thuộc cùng một lịch sử quản lý |
-| `serial` | Số thứ tự phiên bản state trong lineage | Phát hiện state file cũ hơn state đích |
-| `version` | Phiên bản định dạng state file | Xác định khả năng tương thích của công cụ |
-| `terraform_version` | Phiên bản Terraform ghi state | Hỗ trợ điều tra lịch sử và tương thích |
+| `lineage` | History identifier of a state lineage | Compare to confirm two states belong to the same management history |
+| `serial` | Sequential state version number within lineage | Detect a state file older than the target state |
+| `version` | State file format version | Determine tool compatibility |
+| `terraform_version` | Terraform version that wrote the state | Assist historical investigation and compatibility |
 
-Khi push, Terraform mặc định kiểm tra lineage và serial. Nếu lineage không khớp hoặc serial của file được push thấp hơn serial state đích, Terraform thường từ chối để tránh ghi đè state không liên quan hoặc state mới hơn. Những kiểm tra này là hàng rào an toàn, không phải điều phiền toái cần bỏ qua.
+On push, Terraform checks `lineage` and `serial` by default. If `lineage` mismatches or the pushed file's `serial` is lower than the target state's serial, Terraform usually rejects it to avoid overwriting unrelated or newer state. These checks are safety guardrails, not annoyances to skip.
 
-`terraform state pull` có thể nâng cấp biểu diễn state đầu ra lên định dạng mới nhất tương thích với phiên bản Terraform cục bộ. Vì vậy, khi cần phục hồi lịch sử backend chính xác, hãy giữ snapshot/version native của backend làm nguồn backup chính; file pull là một bản xuất hữu ích để kiểm tra và lưu trữ, nhưng không nhất thiết là bản byte-for-byte của object backend.
+`terraform state pull` may upgrade the output state representation to the latest format compatible with the local Terraform version. Therefore, when exact backend history restoration is needed, keep native backend snapshots/versions as the primary backup source; a pulled file is a useful export for inspection and archiving, though not necessarily a byte-for-byte copy of the backend object.
 
-Có thể xem metadata mà không sửa file:
+You can inspect metadata without modifying the file:
 
 ```bash
 jq '{version, terraform_version, lineage, serial}' state-before-recovery.tfstate
 jq '{version, terraform_version, lineage, serial}' recovered.tfstate
 ```
 
-Hai file nên được đối chiếu về lineage, serial và nguồn gốc. Nếu lineage khác nhau, hãy xác minh lại backend/workspace và nguồn backup. Không dùng `-force` để hợp thức hóa một state có thể thuộc môi trường khác.
+Both files should be compared on `lineage`, `serial`, and origin. If `lineage` differs, re-verify the backend/workspace and backup source. Do not use `-force` to force through a state that might belong to another environment.
 
-## Quy trình phục hồi an toàn
+## Safe Recovery Workflow
 
-Một quy trình phục hồi có kiểm soát nên đi qua các cổng sau:
+A controlled recovery workflow should pass through the following gates:
 
-1. **Tạm dừng writer:** khóa pipeline apply và yêu cầu người vận hành không ghi state trong thời gian phục hồi.
-2. **Xác minh đích:** kiểm tra working directory, backend, workspace, account/project và identity.
-3. **Lưu state hiện tại:** dùng `terraform state pull` và giữ file trong vùng bảo vệ.
-4. **Chọn nguồn backup:** xác định thời điểm, lineage, serial, nguồn tạo và tính toàn vẹn của file cần phục hồi.
-5. **Đối chiếu nội dung:** kiểm tra resource address, ID/ARN, output và trạng thái hạ tầng thực tế.
-6. **Quyết định thao tác:** xác định có cần thay toàn bộ state hay chỉ sửa một số binding.
-7. **Push có kiểm soát:** chỉ push file đã xác minh vào đúng backend/workspace, giữ locking mặc định.
-8. **Đọc lại state:** pull state sau phục hồi, kiểm tra metadata và resource list.
-9. **Lập plan:** chạy plan mới và review mọi create/update/delete/replace trước khi apply.
-10. **Ghi audit:** lưu người thực hiện, người phê duyệt, backup nguồn, digest, thời gian và kết quả.
+1. **Pause writers:** lock apply pipelines and instruct operators not to write state during recovery.
+2. **Verify target:** check working directory, backend, workspace, account/project, and identity.
+3. **Save current state:** use `terraform state pull` and store the file in a protected location.
+4. **Select backup source:** verify creation time, `lineage`, `serial`, origin, and integrity of the file to restore.
+5. **Reconcile contents:** inspect resource addresses, IDs/ARNs, outputs, and real infrastructure status.
+6. **Decide operation:** determine whether whole-state replacement is needed or only specific binding fixes.
+7. **Controlled push:** push only the verified file to the exact backend/workspace, keeping default locking enabled.
+8. **Read back state:** pull state after recovery, verify metadata and resource list.
+9. **Create plan:** run a fresh plan and review all create/update/delete/replace actions before applying.
+10. **Record audit:** log operator, approver, source backup, digest, timestamp, and outcome.
 
 ```mermaid
 flowchart TD
@@ -151,19 +151,19 @@ flowchart TD
   L --> M[Approve next action and record audit]
 ```
 
-Không rút ngắn quy trình bằng cách push backup ngay khi phát hiện lỗi. Nếu có một lần apply khác đã thành công sau thời điểm backup, state cũ có thể bỏ sót resource mới hoặc chứa binding đã thay đổi.
+Do not short-circuit the process by pushing a backup immediately upon spotting an error. If another apply succeeded after the backup timestamp, the older state may omit newer resources or hold changed bindings.
 
-## Bước 1: dừng các thao tác ghi state
+## Step 1: Stop State Write Operations
 
-Trước khi phục hồi, ngăn các pipeline có thể chạy `terraform apply`, `state push`, `import` hoặc các lệnh state khác trên cùng backend/key/workspace. Nếu nhiều runner cùng sử dụng state, cần xác định run nào đang hoạt động và chờ thao tác hợp lệ kết thúc.
+Before recovering, block pipelines that can run `terraform apply`, `state push`, `import`, or other state commands on the same backend/key/workspace. If multiple runners share state, identify any active run and wait for legitimate operations to finish.
 
-Backend có hỗ trợ locking sẽ dùng lock cho các thao tác ghi state theo cơ chế backend. Không tắt locking bằng `-lock=false` để làm cho lệnh push chạy nhanh hơn. Lock không thay thế điều phối pipeline: một job khác có thể chạy sau khi lock được nhả và ghi state mới, vì vậy cần đóng băng writer trong cửa sổ phục hồi.
+Backends supporting locking will lock state write operations according to backend mechanics. Do not disable locking with `-lock=false` to make a push command run faster. Locks do not replace pipeline coordination: another job can start right after a lock releases and write new state, so writers must be frozen during the recovery window.
 
-Nếu có lock bị giữ, xác minh không còn operation đang chạy trước khi xử lý. Không dùng `terraform force-unlock` theo phản xạ; mở khóa sai có thể cho phép hai thao tác cùng ghi state.
+If a lock is held, verify no operation is still running before acting. Do not run `terraform force-unlock` reflexively; unlocking prematurely can allow two operations to write state concurrently.
 
-## Bước 2: pull và bảo vệ state hiện tại
+## Step 2: Pull and Protect the Current State
 
-Trước khi ghi đè, lưu state hiện tại của đúng workspace làm điểm quay lại và bằng chứng sự cố:
+Before overwriting, save the current state of the exact workspace as a rollback point and incident evidence:
 
 ```bash
 umask 077
@@ -171,103 +171,103 @@ terraform workspace show
 terraform state pull > state-before-push.tfstate
 ```
 
-Kiểm tra file được tạo và đọc metadata:
+Verify the created file and read metadata:
 
 ```bash
 test -s state-before-push.tfstate
 jq '{version, terraform_version, lineage, serial}' state-before-push.tfstate
 ```
 
-Không đưa nội dung state vào stdout của CI nếu log được chia sẻ rộng. Có thể ghi metadata không nhạy cảm vào incident record, còn file state phải ở kho bảo mật có kiểm soát.
+Do not send state content to CI stdout if logs are broadly shared. Non-sensitive metadata can be recorded in the incident record, while the state file must remain in controlled secure storage.
 
-Nếu backend hỗ trợ version history hoặc snapshot, ghi lại version ID của bản hiện tại trước khi phục hồi. Version history của backend thường là một lớp bảo vệ quan trọng vì nó có thể giữ các phiên bản state độc lập với file pull cục bộ.
+If the backend supports version history or snapshots, record the version ID of the current object before restoring. Backend version history is often an important safeguard because it preserves state versions independently of local pulled files.
 
-## Bước 3: xác minh state backup sẽ phục hồi
+## Step 3: Verify the Backup State to Restore
 
-Nguồn backup có thể là:
+Backup sources can include:
 
-- Version/snapshot do backend quản lý.
-- File state đã được pull và lưu trong kho backup có kiểm soát.
-- Bản sao được tạo trong một quy trình recovery trước đó.
+- Versions/snapshots managed by the backend.
+- State files previously pulled and stored in a controlled backup repository.
+- Copies created during a prior recovery procedure.
 
-Với mỗi candidate, ghi nhận nguồn, thời điểm, backend/workspace gốc, người tạo, lineage, serial và digest. Nếu file được chuyển qua nhiều hệ thống, xác minh digest theo manifest đã lưu.
+For each candidate, record its source, timestamp, original backend/workspace, creator, `lineage`, `serial`, and digest. If the file moved across systems, verify its digest against stored manifests.
 
-Ví dụ tính và kiểm tra SHA-256 trên Linux:
+Example computing and checking SHA-256 on Linux:
 
 ```bash
 sha256sum recovered.tfstate > recovered.tfstate.sha256
 sha256sum --check recovered.tfstate.sha256
 ```
 
-Digest chỉ chứng minh file hiện tại khớp với digest đã tạo; nó không chứng minh file là bản backup đúng hoặc an toàn. Cần đối chiếu metadata và resource thực tế trước khi dùng.
+A digest only proves the current file matches the generated digest; it does not prove the file is the right or safe backup. Cross-check metadata and actual resources before use.
 
-Kiểm tra metadata của file candidate:
+Inspect metadata of the candidate file:
 
 ```bash
 jq '{version, terraform_version, lineage, serial}' recovered.tfstate
 ```
 
-Nếu `lineage` khác state hiện tại, dừng và điều tra. Có thể file thuộc workspace khác, state mới được tạo lại hoặc nguồn backup không đúng. Không đổi lineage bằng chỉnh sửa JSON và không dùng `-force` để vượt qua dấu hiệu này nếu chưa xác minh được nguồn gốc.
+If `lineage` differs from the current state, stop and investigate. The file may belong to another workspace, a newly recreated state, or the wrong backup source. Do not alter `lineage` via JSON editing and do not use `-force` to bypass this signal without verifying its origin.
 
-Nếu serial candidate thấp hơn serial state hiện tại, candidate có thể là snapshot cũ hơn. Điều này không tự động có nghĩa backup sai, nhưng phục hồi sẽ đưa state về một thời điểm trước đó và có thể làm mất binding được tạo sau snapshot. Cần xác định các thay đổi hạ tầng đã xảy ra kể từ thời điểm đó và có kế hoạch đối chiếu/import sau phục hồi.
+If the candidate's `serial` is lower than the current state's serial, the candidate may be an older snapshot. This does not automatically mean the backup is wrong, but restoring will roll state back to an earlier point and may lose bindings created after the snapshot. Identify infrastructure changes that occurred since then and plan post-recovery reconciliation/import.
 
-## Bước 4: chọn push toàn bộ hay sửa binding có phạm vi hẹp
+## Step 4: Choose Full Push vs. Narrowly Scoped Binding Repair
 
-`terraform state push` thay thế state của đích bằng state file được chỉ định. Không có thao tác merge tự động để giữ resource mới từ state hiện tại đồng thời lấy một số resource từ backup cũ.
+`terraform state push` replaces the target state with the specified state file. There is no automatic merge operation to retain new resources from current state while pulling certain resources from an old backup.
 
-Chỉ nên cân nhắc push toàn bộ khi:
+Consider a full push only when:
 
-- Đã xác minh đúng backend/workspace và lineage.
-- Có bản sao state hiện tại trước khi ghi.
-- Candidate là bản backup đáng tin cậy và được chọn có chủ đích.
-- Đã đánh giá thay đổi hạ tầng kể từ thời điểm backup.
-- Có người có thẩm quyền phê duyệt thao tác phục hồi.
-- Đã có kế hoạch post-recovery kiểm tra state và plan.
+- Correct backend/workspace and lineage are verified.
+- A copy of the current state was saved before writing.
+- The candidate is a trusted backup chosen intentionally.
+- Infrastructure changes since the backup timestamp have been evaluated.
+- An authorized person approves the recovery action.
+- A post-recovery plan to inspect state and run `plan` is in place.
 
-Nếu chỉ thiếu một resource binding, hãy cân nhắc `terraform import` hoặc import block. Nếu resource address đổi do refactor, cân nhắc `terraform state mv`. Nếu một binding không còn đúng và resource đã bị xóa thực tế, `terraform state rm` có thể phù hợp sau khi xác minh. Các lệnh này cũng có rủi ro, nhưng phạm vi thường hẹp hơn việc thay toàn bộ state.
+If only one resource binding is missing, consider `terraform import` or an `import` block. If a resource address changed due to refactoring, consider `terraform state mv`. If a binding is no longer valid and the resource was actually deleted, `terraform state rm` may fit after verification. These commands still carry risk, but their blast radius is narrower than replacing the whole state.
 
-## Bước 5: push state có kiểm soát
+## Step 5: Controlled State Push
 
-Khi candidate đã được xác minh và quyết định phục hồi toàn bộ state được phê duyệt, dùng `terraform state push` trên đúng working directory, backend và workspace:
+Once the candidate is verified and full-state restoration is approved, run `terraform state push` in the exact working directory, backend, and workspace:
 
 ```bash
 terraform workspace show
 terraform state push recovered.tfstate
 ```
 
-Giữ locking mặc định. Nếu backend hỗ trợ lock timeout và môi trường có thời gian chờ chuẩn, có thể đặt timeout phù hợp:
+Keep default locking enabled. If the backend supports lock timeouts and your environment has standard wait periods, set an appropriate timeout:
 
 ```bash
 terraform state push -lock-timeout=5m recovered.tfstate
 ```
 
-Nếu Terraform từ chối do lineage hoặc serial, không lặp lại với `-force` chỉ để vượt qua lỗi. Hãy đọc diagnostic, xác minh đích và candidate, rồi quyết định liệu đây có phải một tình huống rollback state thực sự hay là dấu hiệu đang chọn nhầm file/workspace.
+If Terraform rejects due to lineage or serial, do not retry with `-force` just to bypass the error. Read the diagnostic, re-verify target and candidate, and determine whether this is a genuine state rollback scenario or a sign of choosing the wrong file/workspace.
 
-### Vai trò và rủi ro của `-force`
+### Role and Risk of `-force`
 
-`-force` bỏ qua các kiểm tra bảo vệ lineage/serial khi push. Đây là tùy chọn nguy hiểm vì có thể ghi state không liên quan hoặc state cũ hơn lên backend hiện tại. Nó không sửa chữa nội dung state và không xác minh tài nguyên cloud.
+`-force` bypasses lineage/serial safety checks during push. This is a dangerous option because it can write an unrelated or older state onto the current backend. It neither repairs state contents nor verifies cloud resources.
 
-Chỉ cân nhắc `-force` trong một kế hoạch phục hồi được phê duyệt khi:
+Only consider `-force` under an approved recovery plan when:
 
-- Backend/workspace đích đã được xác minh độc lập.
-- Candidate có lineage đúng và nguồn backup đáng tin cậy.
-- Serial thấp hơn là kết quả được hiểu rõ của việc phục hồi về snapshot cũ.
-- Đã pull và lưu state hiện tại ngay trước thao tác.
-- Đã đóng băng tất cả writer và giữ locking mặc định.
-- Đã đánh giá resource được tạo/xóa sau snapshot và có kế hoạch reconcile.
-- Người chịu trách nhiệm state đã phê duyệt và ghi lại lý do override.
+- Target backend/workspace has been independently verified.
+- Candidate has the right lineage and a trusted backup source.
+- Lower serial is a clearly understood result of restoring to an older snapshot.
+- Current state was pulled and saved immediately before the operation.
+- All writers are frozen and default locking remains enabled.
+- Resources created/deleted after the snapshot have been assessed with a reconciliation plan.
+- The state owner approves and documents the override reason.
 
-Ví dụ cú pháp để tham khảo trong runbook đã được phê duyệt:
+Reference syntax for an approved runbook:
 
 ```bash
 terraform state push -force recovered.tfstate
 ```
 
-Không dùng `-force` để xử lý lineage mismatch chưa giải thích được. Nếu lineage không khớp, ưu tiên dừng và tìm đúng state. Không chỉnh tay `serial` hoặc `lineage` để làm cho push được chấp nhận; các trường này mang ý nghĩa lịch sử và đồng bộ của state.
+Never use `-force` to resolve an unexplained lineage mismatch. If lineage mismatches, prioritize stopping and locating the right state. Never manually edit `serial` or `lineage` to make a push succeed; these fields carry historical and synchronization meaning for state.
 
-## Bước 6: xác minh sau khi push
+## Step 6: Post-Push Verification
 
-Sau khi push thành công, đọc lại state từ backend và so sánh với candidate:
+After a successful push, read state back from the backend and compare with the candidate:
 
 ```bash
 umask 077
@@ -276,135 +276,135 @@ jq '{version, terraform_version, lineage, serial}' state-after-push.tfstate
 terraform state list
 ```
 
-Kiểm tra:
+Verify:
 
-- Workspace/backend vẫn là đích dự kiến.
-- Lineage và serial phù hợp với kết quả push.
-- Resource address cần quản lý có mặt trong state.
-- ID/ARN khớp với tài nguyên thực tế.
-- Output quan trọng có giá trị hợp lý.
-- Không có resource ngoài phạm vi môi trường bị đưa vào state.
+- Workspace/backend is still the intended target.
+- `lineage` and `serial` match the push result.
+- Managed resource addresses are present in state.
+- IDs/ARNs match actual resources.
+- Key outputs hold sensible values.
+- No out-of-scope environment resources entered the state.
 
-Không chỉ so sánh số lượng resource. Hai state có cùng số lượng nhưng binding tới ID khác nhau vẫn có thể dẫn tới thay đổi phá hủy. Với resource quan trọng, dùng `terraform state show ADDRESS` để xem định danh và thuộc tính không nhạy cảm cần đối chiếu; tránh in toàn bộ state vào log.
+Do not compare resource counts alone. Two states with identical counts but bindings to different IDs can still cause destructive changes. For critical resources, use `terraform state show ADDRESS` to inspect identifiers and non-sensitive attributes needing verification; avoid printing the entire state to logs.
 
-## Bước 7: lập plan mới và review trước apply
+## Step 7: Create a Fresh Plan and Review Before Apply
 
-Sau phục hồi state, chạy một plan mới để Terraform refresh và so sánh state với cấu hình cùng remote infrastructure. Plan là bước kiểm chứng, không phải bước tự động sửa mọi khác biệt.
+After restoring state, run a fresh plan so Terraform refreshes and compares state against configuration and remote infrastructure. Planning is a verification step, not an automatic fix for every difference.
 
 ```bash
 terraform plan -out=post-recovery.tfplan
 ```
 
-Review từng nhóm action:
+Review each action group:
 
-| Action trong plan | Câu hỏi cần trả lời |
+| Action in plan | Question to answer |
 |---|---|
-| Create | Resource có thật sự chưa tồn tại, hay state bị thiếu binding? Có nguy cơ tạo trùng không? |
-| Update in-place | Giá trị nào bị thay đổi? Đây có phải drift đã được chấp nhận không? |
-| Delete | Resource có còn được workload sử dụng không? Có phải do state backup không chứa binding mới? |
-| Replace | Vì sao Terraform muốn thay resource? Có thể gây downtime hoặc mất dữ liệu không? |
-| No changes | State, cấu hình và remote reality có thực sự nhất quán trong phạm vi Terraform quản lý không? |
+| Create | Does the resource truly not exist yet, or is state missing a binding? Is there a risk of creating duplicates? |
+| Update in-place | Which values changed? Is this accepted drift? |
+| Delete | Is the resource still used by workloads? Is it missing only because the backup state lacked new bindings? |
+| Replace | Why does Terraform want to replace the resource? Could this cause downtime or data loss? |
+| No changes | Are state, configuration, and remote reality truly consistent within Terraform's managed scope? |
 
-Không apply một plan có destroy/replace ngoài dự kiến chỉ để “đồng bộ state”. Nếu state phục hồi cũ hơn hạ tầng, có thể cần import các resource được tạo sau snapshot hoặc thực hiện một quy trình reconcile riêng. Nếu plan có thay đổi nguy hiểm, dừng, giữ bằng chứng và điều tra trước khi apply.
+Do not apply a plan containing unexpected destroy/replace actions just to "sync state". If the restored state is older than infrastructure, resources created after the snapshot may need importing or a separate reconciliation workflow. If the plan shows dangerous changes, stop, preserve evidence, and investigate before applying.
 
-`terraform plan -refresh-only` có thể giúp xem thay đổi remote nào sẽ được ghi nhận vào state, nhưng nó không khôi phục những binding đã mất khỏi state và không thay thế việc import resource. Dùng nó đúng mục đích: đồng bộ thông tin remote vào các resource mà state hiện tại đã biết.
+`terraform plan -refresh-only` helps show which remote changes would be recorded into state, but it does not restore bindings lost from state and does not replace resource imports. Use it for its intended purpose: synchronizing remote data into resources already known to the current state.
 
-## Các kịch bản phục hồi thường gặp
+## Common Recovery Scenarios
 
-### Kịch bản 1: state hiện tại bị ghi đè nhầm
+### Scenario 1: Current State Overwritten by Mistake
 
-Nếu backend có version history, xác định version ngay trước thao tác sai. Lưu state hiện tại bằng `state pull`, xác minh snapshot trước đó cùng lineage, đánh giá các thay đổi đã xảy ra sau snapshot và phục hồi theo quy trình được phê duyệt. Nếu serial snapshot thấp hơn state hiện tại, Terraform có thể từ chối push; chỉ xử lý override khi đã chứng minh rollback là chủ đích và có approval.
+If the backend has version history, identify the version immediately preceding the mistaken operation. Save current state with `state pull`, verify the prior snapshot has the same lineage, assess changes made after the snapshot, and restore per approved procedure. If the snapshot's serial is lower than current state, Terraform may reject the push; process an override only when rollback is proven intentional and approved.
 
-### Kịch bản 2: file local state bị mất nhưng backend remote vẫn đúng
+### Scenario 2: Local State File Lost While Remote Backend Remains Accurate
 
-Nếu backend remote còn state tốt, khởi tạo đúng working directory/backend theo quy trình chuẩn rồi dùng `terraform state pull` để xuất state phục vụ kiểm tra hoặc backup. Không cần push một file cũ lên remote chỉ vì local file bị mất. Xác minh workspace và credentials trước khi tiếp tục plan.
+If the remote backend still holds good state, initialize the right working directory/backend via standard procedures and use `terraform state pull` to export state for inspection or backup. Do not push an old file to remote just because a local file went missing. Verify workspace and credentials before continuing to plan.
 
-### Kịch bản 3: một số resource binding bị mất
+### Scenario 3: Some Resource Bindings Lost
 
-Nếu state còn lại phần lớn binding đúng nhưng thiếu một resource, ưu tiên import resource bị thiếu vào đúng address. Trước khi import, xác minh resource ID, provider alias, module address và workspace. Sau import, chạy plan để xác nhận Terraform không đề xuất tạo trùng hoặc thay resource.
+If state retains most bindings accurately but lacks one resource, prefer importing the missing resource into the exact address. Before importing, verify the resource ID, provider alias, module address, and workspace. After import, run `plan` to confirm Terraform does not propose creating duplicates or replacing the resource.
 
-### Kịch bản 4: backup thuộc workspace hoặc lineage khác
+### Scenario 4: Backup Belongs to Another Workspace or Lineage
 
-Dừng phục hồi. Kiểm tra backend key, workspace, account/project và nguồn backup. Không dùng `-force` để đẩy state của môi trường khác vào đích hiện tại. Tìm đúng snapshot hoặc khôi phục theo một kế hoạch migration state riêng nếu thực sự cần chuyển ownership.
+Stop recovery. Check backend key, workspace, account/project, and backup source. Do not use `-force` to push another environment's state into the current target. Locate the correct snapshot or recover under a separate state migration plan if ownership transfer is genuinely required.
 
-### Kịch bản 5: state cũ hơn hạ tầng hiện tại
+### Scenario 5: State Is Older Than Current Infrastructure
 
-State backup có thể không chứa các resource được tạo sau thời điểm backup hoặc chứa thuộc tính trước lần cập nhật gần nhất. So sánh inventory, audit log, deployment history và ID/ARN. Sau khi push được phê duyệt, import các resource bị thiếu hoặc reconcile binding theo từng trường hợp; review plan mới trước khi apply bất kỳ thay đổi nào.
+Backup state may lack resources created after the backup timestamp or hold attributes from before the latest update. Compare inventory, audit logs, deployment history, and IDs/ARNs. After an approved push, import missing resources or reconcile bindings case by case; review the fresh plan before applying any changes.
 
-### Kịch bản 6: backend version history có bản phục hồi tốt
+### Scenario 6: Backend Version History Holds a Good Recovery Copy
 
-Nếu backend hỗ trợ khôi phục phiên bản object/state, ưu tiên dùng cơ chế snapshot/version native theo quy trình của backend. Sau khi restore, pull lại state để xác nhận metadata và resource list. Việc restore version ở backend vẫn cần kiểm tra lineage/serial, writer concurrency và plan hậu phục hồi; không giả định thao tác rollback backend tự giải quyết toàn bộ consistency.
+If the backend supports object/state version restoration, prefer using the native snapshot/version mechanism per backend procedures. After restoring, pull state back to verify metadata and resource list. Restoring a version at the backend still requires checking `lineage`/`serial`, writer concurrency, and post-recovery plan; do not assume backend rollback alone guarantees full consistency.
 
-## Locking và phối hợp nhiều người vận hành
+## Locking and Multi-Operator Coordination
 
-State locking giúp ngăn các thao tác ghi đồng thời nếu backend hỗ trợ. Khi chạy `state push`, giữ locking mặc định và chỉ thao tác khi không có writer khác. Nếu cần `-lock-timeout`, chọn thời gian chờ phù hợp với runbook; không tắt lock để vượt qua một thao tác đang hoạt động.
+State locking prevents concurrent writes if supported by the backend. When running `state push`, keep default locking and operate only when no other writers are active. If `-lock-timeout` is needed, choose a wait duration matching your runbook; never disable locking to bypass an active operation.
 
-Lock không giải quyết được mọi vấn đề concurrency. Pipeline khác có thể bắt đầu sau khi thao tác phục hồi kết thúc, nên cần:
+Locking does not solve every concurrency problem. Another pipeline could start right after recovery completes, so you must:
 
-- Tạm dừng pipeline apply trong cửa sổ recovery.
-- Thông báo người vận hành không chạy lệnh state trên cùng backend/workspace.
-- Ghi lại incident/change ID và người chịu trách nhiệm.
-- Chỉ mở lại writer sau khi plan hậu phục hồi đã được review.
-- Theo dõi lần apply đầu tiên sau recovery và giữ audit log.
+- Pause apply pipelines during the recovery window.
+- Notify operators not to run state commands against the same backend/workspace.
+- Record the incident/change ID and responsible owner.
+- Re-enable writers only after the post-recovery plan is reviewed.
+- Monitor the first apply after recovery and retain audit logs.
 
-Nếu dùng nhiều workspace hoặc nhiều state key, phạm vi đóng băng phải bao phủ đúng state bị ảnh hưởng và các pipeline có thể ghi vào nó. Không dừng toàn bộ hệ thống không liên quan nếu không cần thiết.
+When using multiple workspaces or multiple state keys, the freeze scope must cover the exact affected state and pipelines able to write to it. Do not halt unrelated systems unnecessarily.
 
-## Bảo vệ backup và bằng chứng phục hồi
+## Protecting Backups and Recovery Evidence
 
-Một bộ bằng chứng phục hồi tối thiểu nên có:
+A minimal recovery evidence package should include:
 
-- Incident/change reference và lý do phục hồi.
-- Backend reference và workspace đã xác minh.
-- Người thực hiện, người phê duyệt và thời điểm.
-- State pull trước thao tác và digest của file.
-- Nguồn backup candidate, thời điểm, lineage và serial.
-- Kết quả `state push` và có dùng `-force` hay không.
-- State pull sau thao tác và digest.
-- Plan hậu phục hồi, review decision và các action còn lại.
-- Kết quả reconcile/import nếu có.
+- Incident/change reference and reason for recovery.
+- Verified backend reference and workspace.
+- Operator, approver, and timestamp.
+- Pre-operation state pull and file digest.
+- Candidate backup source, timestamp, `lineage`, and `serial`.
+- `state push` result and whether `-force` was used.
+- Post-operation state pull and digest.
+- Post-recovery plan, review decision, and remaining actions.
+- Reconciliation/import results if applicable.
 
-Không lưu bản state trong cùng nơi có quyền đọc rộng như log pipeline mặc định. Artifact phục hồi cần encryption, ACL, retention và audit phù hợp. Khi chia sẻ bằng chứng, ưu tiên metadata và digest; chỉ cấp quyền truy cập state file cho người thực sự cần.
+Do not store state copies in places with broad read permissions such as default pipeline logs. Recovery artifacts need appropriate encryption, ACLs, retention, and auditing. When sharing evidence, prefer metadata and digests; grant state file access only to those who genuinely need it.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Push nhầm workspace.** Cùng một file có thể được gửi vào state của môi trường khác. Kiểm tra workspace, backend reference, account và working directory ngay trước push.
+**Pushing to the wrong workspace.** The same file can be sent to another environment's state. Verify workspace, backend reference, account, and working directory immediately before pushing.
 
-**Dùng backup cũ mà không kiểm tra serial.** Backup có thể thiếu binding được tạo sau snapshot. So sánh serial và đối chiếu deployment history, không coi backup mới nhất trong thư mục cá nhân là nguồn đúng.
+**Using an old backup without checking serial.** Backups may miss bindings created after the snapshot. Compare `serial` and correlate deployment history rather than assuming the newest backup in a personal directory is the authoritative source.
 
-**Dùng `-force` để vượt qua mọi diagnostic.** Tùy chọn này bỏ qua kiểm tra lineage/serial, không sửa state và không chứng minh resource mapping đúng. Chỉ dùng cho rollback có chủ đích được phê duyệt.
+**Using `-force` to bypass every diagnostic.** This option skips lineage/serial checks, does not repair state, and does not prove resource mappings are valid. Use only for approved intentional rollbacks.
 
-**Coi state push là merge.** Push thay thế state đích bằng file nguồn; các binding không có trong file có thể biến mất. Nếu chỉ cần sửa một resource, dùng thao tác có phạm vi hẹp.
+**Treating state push as a merge.** Push replaces the target state with the source file; bindings absent from the file can disappear. If only one resource needs fixing, use a narrowly scoped operation.
 
-**Tắt locking.** `-lock=false` có thể cho phép writer khác thay đổi state trong lúc phục hồi. Giữ locking và đóng băng pipeline cùng phạm vi.
+**Disabling locking.** `-lock=false` can allow another writer to modify state during recovery. Keep locking enabled and freeze pipelines covering the same scope.
 
-**Apply ngay sau khi push.** Plan có thể đề xuất create, delete hoặc replacement do state cũ. Luôn pull lại, kiểm tra resource address/ID và review plan mới.
+**Applying immediately after push.** A plan may propose creates, deletes, or replacements due to older state. Always pull back, check resource addresses/IDs, and review the fresh plan.
 
-**Tin rằng state pull là backup duy nhất.** File pull là bản xuất hữu ích nhưng có thể được nâng cấp định dạng bởi CLI; dùng version history/snapshot backend nếu có và lưu thêm bản sao bảo vệ.
+**Believing state pull is the sole backup.** Pulled files are useful exports but can have their format upgraded by the CLI; use backend version history/snapshots where available and store additional protected copies.
 
-**Đưa state vào Git hoặc log CI.** State có thể chứa secret và dữ liệu nội bộ. Lưu ở kho backup được mã hóa, giới hạn quyền và có retention.
+**Putting state in Git or CI logs.** State can contain secrets and internal data. Store in an encrypted, access-restricted backup repository with retention.
 
-**Dùng refresh-only để khôi phục binding bị mất.** Refresh-only chỉ cập nhật thuộc tính cho resource state đã biết; resource không có binding cần được import hoặc xử lý riêng.
+**Using refresh-only to recover lost bindings.** Refresh-only only updates attributes for resources already known to state; unmapped resources must be imported or handled separately.
 
-## Checklist phục hồi state pull/push
+## state pull/push Recovery Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing criteria |
 |---|---|
-| Ownership | Có người chịu trách nhiệm và approval cho thao tác state write |
-| Writer freeze | Pipeline và operator khác đã dừng ghi state liên quan |
-| Backend/workspace | Đúng working directory, backend, key, workspace, account/project |
-| Identity | Credential có quyền tối thiểu và đúng môi trường |
-| Current backup | Đã pull và bảo vệ state hiện tại trước khi push |
-| Candidate source | Backup có nguồn, thời điểm, lineage, serial và digest được xác minh |
-| Lineage | Cùng state lineage dự kiến; mismatch được điều tra, không bypass tùy tiện |
-| Serial | Hiểu rõ quan hệ serial và tác động của việc rollback về snapshot cũ |
-| Push decision | Đã xác định cần thay toàn bộ state hay dùng thao tác targeted/import |
-| Locking | Giữ locking mặc định; không dùng `-lock=false` để né concurrency |
-| Force | Không dùng mặc định; nếu cần có approval và lý do phục hồi cụ thể |
-| Post-push readback | Đã pull lại, kiểm tra lineage/serial, resource address và ID/ARN |
-| Plan review | Plan mới đã được review; không apply destroy/replace ngoài dự kiến |
-| Audit | Có incident/change ID, actor, approver, thời gian và kết quả |
-| Backup security | State file được mã hóa, giới hạn quyền, không commit/log công khai |
+| Ownership | Responsible owner and approval obtained for state write operation |
+| Writer freeze | Pipelines and other operators have stopped writing related state |
+| Backend/workspace | Exact working directory, backend, key, workspace, account/project |
+| Identity | Credentials have least privilege and match the right environment |
+| Current backup | Current state pulled and protected before push |
+| Candidate source | Backup source, timestamp, `lineage`, `serial`, and digest verified |
+| Lineage | Matches expected state lineage; mismatches investigated, never arbitrarily bypassed |
+| Serial | Serial relationship and impact of rolling back to an older snapshot understood |
+| Push decision | Determined whether full-state replacement or targeted operation/import is needed |
+| Locking | Default locking retained; `-lock=false` not used to evade concurrency |
+| Force | Not used by default; if needed, has approval and specific recovery justification |
+| Post-push readback | Pulled back, verified `lineage`/`serial`, resource addresses, and IDs/ARNs |
+| Plan review | Fresh plan reviewed; no unexpected destroy/replace applied |
+| Audit | Incident/change ID, actor, approver, timestamp, and outcome recorded |
+| Backup security | State files encrypted, access-restricted, not committed/logged publicly |
 
-## Kết luận
+## Conclusion
 
-`terraform state pull` giúp xuất state của backend/workspace hiện tại để kiểm tra và lưu bản sao; `terraform state push` đưa một state file lên state đích và có thể thay thế toàn bộ binding đang được quản lý. Phục hồi an toàn cần dừng writer, xác minh backend/workspace, lưu state hiện tại, kiểm tra nguồn backup cùng lineage/serial, giữ locking và chỉ push khi đã xác định đúng đích. `-force` bỏ qua hàng rào lineage/serial nên chỉ được cân nhắc trong rollback có chủ đích, được phê duyệt và có bằng chứng đầy đủ. Sau push, pull lại state, kiểm tra resource ID và lập plan mới để review trước apply. Khi chỉ cần sửa một binding, ưu tiên import hoặc state operation có phạm vi hẹp. Quy trình này giảm nguy cơ ghi đè nhầm state, mất resource mapping và tạo thay đổi hạ tầng không mong muốn.
+`terraform state pull` exports the state of the current backend/workspace for inspection and backup; `terraform state push` uploads a state file to the target state and can replace all managed bindings. Safe recovery requires stopping writers, verifying backend/workspace, saving current state, checking backup origin with `lineage`/`serial`, keeping locking enabled, and pushing only after confirming the exact target. `-force` bypasses lineage/serial guardrails and must only be considered in an intentional, approved rollback backed by full evidence. After pushing, pull state back, inspect resource IDs, and generate a fresh plan to review before applying. When only a single binding needs repair, prefer `import` or narrowly scoped state operations. This workflow reduces the risk of overwriting the wrong state, losing resource mappings, and triggering unwanted infrastructure changes.

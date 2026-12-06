@@ -1,82 +1,82 @@
-# Lộ trình học từ phép toán đơn giản tới luồng xử lý có khả năng phục hồi
+# Learning roadmap from simple operations to resilient data pipelines
 
-> **Chương:** Định hướng  
+> **Chapter:** Orientation  
 > **Module:** DATA_PROCESSING  
-> **Đích học tập:** Từ thao tác trên Java Collections và Stream API, tiến tới thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join, tổng hợp; sau đó hiểu batch, streaming, xử lý phân tán, quản lý trạng thái, cửa sổ thời gian, điều tiết tải, xử lý lỗi và kiểm chứng kết quả.
+> **Learning goal:** From operations on Java Collections and the Stream API, progress to designing pipelines for normalization, filtering, transformation, grouping, joining, and aggregation; then understand batch, streaming, distributed processing, state management, time windows, backpressure, error handling, and result verification.
 
-Một pipeline xử lý dữ liệu thường bắt đầu rất đơn giản: nhận danh sách bản ghi, sửa định dạng, bỏ bản ghi không hợp lệ rồi tính một con số tổng. Khi dữ liệu lớn hơn, đến liên tục hoặc có lỗi giữa chừng, cùng bài toán ấy đòi hỏi thêm những quyết định về thời gian, trạng thái, khả năng xử lý tải và phục hồi. Bài này cung cấp **thứ tự học, bài thực hành và tiêu chí tự đánh giá** để đi từ bước đầu tới hệ thống đáng tin cậy.
+A data processing pipeline often starts very simply: take a list of records, fix formatting, discard invalid records, and compute a total. When data grows larger, arrives continuously, or fails mid-run, that same problem demands additional decisions about time, state, load capacity, and recovery. This lesson provides a **learning sequence, hands-on exercises, and self-assessment criteria** to go from initial steps to a reliable system.
 
-## 1. Nhìn thấy đích đến trước khi viết code
+## 1. See the Destination Before Writing Code
 
-Giả sử hệ thống nhận các sự kiện đơn hàng từ nhiều nguồn. Một bản ghi thô chứa mã đơn, khách hàng, mã sản phẩm, số tiền và thời điểm phát sinh. Đầu ra mong muốn là **doanh thu hợp lệ theo sản phẩm trong từng khoảng 5 phút**.
+Suppose a system receives order events from multiple sources. A raw record contains order ID, customer, product code, amount, and occurrence timestamp. The desired output is **valid revenue by product in each 5-minute interval**.
 
-Để có đầu ra ấy, pipeline phải trả lời nhiều câu hỏi:
+To produce that output, the pipeline must answer several questions:
 
-- **Chuẩn hóa:** Mã khách hàng có khoảng trắng thừa? Số tiền ở dạng chuỗi phải chuyển sang kiểu gì?
-- **Lọc:** Có loại bỏ đơn hoàn tiền, đơn chưa thanh toán, dữ liệu thiếu hoặc không hợp lệ không?
-- **Biến đổi:** Tên sản phẩm cần tra từ bảng tham chiếu nào? Quy đổi tiền tệ theo thời điểm nào?
-- **Gom nhóm và tổng hợp:** Nhóm theo mã sản phẩm, cửa sổ thời gian hay cả hai? Cộng doanh thu bằng kiểu số nào?
-- **Join:** Nếu thông tin sản phẩm đổi trong ngày, lấy thông tin hiện tại hay thông tin có hiệu lực lúc đặt hàng?
-- **Độ tin cậy:** Nếu sự kiện đến muộn, bị gửi lại hoặc ứng dụng dừng giữa chừng, kết quả có giữ đúng không?
+- **Normalization:** Do customer IDs have extra whitespace? What type should string-formatted amounts be converted into?
+- **Filtering:** Should refund orders, unpaid orders, or missing/invalid data be excluded?
+- **Transformation:** Which reference table provides product names? At what point in time is currency conversion applied?
+- **Grouping and aggregation:** Group by product code, time window, or both? Which numeric type sums revenue?
+- **Joining:** If product details change during the day, use current details or details effective at order time?
+- **Reliability:** If events arrive late, are resent, or the application stops mid-run, do results remain accurate?
 
 ~~~mermaid
 flowchart LR
-    A["Sự kiện đầu vào"] --> B["Chuẩn hóa và xác thực"]
-    B --> C["Lọc và biến đổi"]
-    C --> D["Join dữ liệu tham chiếu"]
-    D --> E["Gom nhóm theo khóa và thời gian"]
-    E --> F["Tổng hợp và ghi kết quả"]
-    B --> X["Ghi nhận bản ghi lỗi"]
-    F --> G["Kiểm chứng và giám sát"]
+    A["Input events"] --> B["Normalize and validate"]
+    B --> C["Filter and transform"]
+    C --> D["Join reference data"]
+    D --> E["Group by key and time"]
+    E --> F["Aggregate and write results"]
+    B --> X["Record error items"]
+    F --> G["Verify and monitor"]
 ~~~
 
-Sơ đồ mô tả **logic nghiệp vụ**. Khi triển khai thực tế, từng khâu còn cần cơ chế phục hồi và quan sát riêng; việc vẽ một pipeline đúng thứ tự chưa đảm bảo nó an toàn khi chạy lại.
+The diagram describes **business logic**. In real deployments, each step also needs dedicated recovery and observability mechanisms; drawing a pipeline in the right order does not yet guarantee it is safe to rerun.
 
-## 2. Bản đồ học tập theo chặng
+## 2. Staged Learning Map
 
-Học theo thứ tự dưới đây. Chỉ chuyển chặng khi giải thích được kết quả và kiểm tra được bài thực hành của chặng trước.
+Follow the sequence below. Advance to the next stage only when you can explain the results and verify the hands-on exercise of the previous stage.
 
-| Chặng | Kỹ năng trung tâm | Bài thực hành tối thiểu | Dấu hiệu sẵn sàng đi tiếp |
+| Stage | Core skill | Minimum hands-on exercise | Readiness signal to advance |
 | --- | --- | --- | --- |
-| 0. Hợp đồng dữ liệu | Xác định schema, khóa, đơn vị, thời gian, dữ liệu lỗi | Mô tả một bản ghi đơn hàng hợp lệ | Nêu được quy tắc nhận/từ chối và kỳ vọng đầu ra |
-| 1. Phép toán cơ bản | Duyệt, chuẩn hóa, lọc, biến đổi với Collections | Biến danh sách đơn thô thành đơn hợp lệ | Không làm thất lạc hoặc sửa ngầm dữ liệu |
-| 2. Stream API | map, filter, flatMap, distinct, collect | Viết lại bài trên bằng Stream API | Đọc được luồng biến đổi và tránh tác dụng phụ |
-| 3. Join và tổng hợp | Map lookup, groupingBy, reducing | Tính doanh thu theo sản phẩm | Giải thích được khóa nhóm và chính sách trùng lặp |
-| 4. Batch hoàn chỉnh | Pipeline hữu hạn, chạy lại, kiểm tra kết quả | Xử lý một tệp theo lô | Cùng dữ liệu và cấu hình cho cùng kết quả |
-| 5. Dữ liệu liên tục | Event, offset, event time, processing time | Thiết kế xử lý sự kiện đến từng đợt | Phân biệt Java Stream API với streaming dữ liệu |
-| 6. Trạng thái và cửa sổ | State, watermark, late event, TTL | Tính doanh thu mỗi 5 phút | Biết lúc nào kết quả tạm thời hay đã chốt |
-| 7. Điều tiết tải và phục hồi | Backpressure, retry, idempotency, checkpoint | Thử nghẽn và khởi động lại | Không mất sự kiện hợp lệ hoặc đếm lặp ngoài chính sách |
-| 8. Phân tán và kiểm chứng | Partition, shuffle, replay, metrics | Mô phỏng nhiều phân vùng đầu vào | Diễn giải được độ đúng, khả năng mở rộng và giới hạn |
+| 0. Data contract | Define schema, keys, units, time, error data | Describe a valid order record | Can state accept/reject rules and expected output |
+| 1. Basic operations | Iterate, normalize, filter, transform with Collections | Turn raw order list into valid orders | Neither silently drops nor mutates data |
+| 2. Stream API | map, filter, flatMap, distinct, collect | Rewrite the above with Stream API | Reads transformation flow and avoids side effects |
+| 3. Join and aggregation | Map lookup, groupingBy, reducing | Compute revenue by product | Explains grouping keys and duplicate policies |
+| 4. Complete batch | Bounded pipeline, reruns, result verification | Process a file in batch | Same inputs and config yield identical outputs |
+| 5. Continuous data | Events, offsets, event time, processing time | Design processing for arriving event batches | Distinguishes Java Stream API from data streaming |
+| 6. State and windows | State, watermarks, late events, TTL | Compute revenue every 5 minutes | Knows when results are provisional vs. finalized |
+| 7. Backpressure and recovery | Backpressure, retries, idempotency, checkpoints | Simulate overload and restart | No lost valid events or unintended double-counting |
+| 8. Distribution and verification | Partitions, shuffle, replay, metrics | Simulate multiple input partitions | Explains correctness, scalability, and limits |
 
-**Nguyên tắc xuyên suốt:** Mỗi chặng giữ một bộ dữ liệu ví dụ cố định và kết quả mong đợi. Khi thay đổi cách thực thi từ vòng lặp sang Stream API, từ batch sang streaming hoặc từ một máy sang nhiều máy, dùng bộ dữ liệu ấy làm điểm đối chiếu.
+**Guiding principle:** At every stage, keep a fixed sample dataset and expected outputs. When switching execution from loops to the Stream API, from batch to streaming, or from one machine to many, use that dataset as your baseline reference.
 
-## 3. Chặng 0–1: Hợp đồng dữ liệu và phép toán đơn giản
+## 3. Stages 0–1: Data Contract and Simple Operations
 
-Trước khi viết phép cộng, hãy quyết định một đơn hàng là gì:
+Before writing additions, decide what an order is:
 
-| Thành phần | Ví dụ | Quy tắc đề xuất |
+| Component | Example | Recommended rule |
 | --- | --- | --- |
-| Mã đơn | D01 | Không rỗng; dùng để phát hiện gửi lặp |
-| Mã khách hàng | KH01 | Bỏ khoảng trắng đầu/cuối; không rỗng |
-| Mã sản phẩm | SP1 | Phải tồn tại trong dữ liệu tham chiếu |
-| Số tiền | 120.00 | Dùng **BigDecimal**; trong ví dụ chỉ nhận số dương |
-| Thời điểm phát sinh | 2026-11-29T03:04:50Z | Lưu theo Instant/UTC; giữ ý nghĩa thời gian sự kiện |
-| Trạng thái | PAID | Xác định rõ trạng thái nào được đưa vào doanh thu |
+| Order ID | D01 | Non-empty; used to detect duplicate deliveries |
+| Customer ID | KH01 | Trim leading/trailing whitespace; non-empty |
+| Product ID | SP1 | Must exist in reference data |
+| Amount | 120.00 | Use **BigDecimal**; in this example accept positive numbers only |
+| Occurrence time | 2026-11-29T03:04:50Z | Store as Instant/UTC; preserve event-time semantics |
+| Status | PAID | Explicitly specify which statuses count toward revenue |
 
-Quy tắc số tiền dương phù hợp với **bài tập doanh thu đơn giản**. Hệ thống có hoàn tiền hoặc điều chỉnh cần một mô hình riêng, chẳng hạn sự kiện âm có loại và nguyên nhân rõ ràng; không được loại bỏ chúng một cách tùy tiện.
+The positive-amount rule fits **simple revenue exercises**. Systems with refunds or adjustments need a dedicated model, such as negative events with explicit types and reasons; they must not be arbitrarily discarded.
 
-Ở chặng đầu, dùng một vòng lặp với danh sách và Map để:
+In the initial stage, use a loop with a List and a Map to:
 
-1. Chuẩn hóa từng trường và kiểm tra kiểu dữ liệu.
-2. Đưa bản ghi hợp lệ vào danh sách kết quả; ghi nhận bản ghi lỗi kèm lý do.
-3. Loại trùng theo một chính sách có giải thích được (ví dụ giữ bản ghi hợp lệ đầu tiên cho mỗi mã đơn).
-4. Đối chiếu số bản ghi đầu vào bằng tổng số hợp lệ, lỗi và trùng, với các nhóm được định nghĩa không chồng nhau.
+1. Normalize each field and check data types.
+2. Put valid records into a result list; log invalid records with reasons.
+3. Deduplicate under an explainable policy (e.g., keep the first valid record per order ID).
+4. Reconcile input record count against the sum of valid, invalid, and duplicate counts, with non-overlapping categories.
 
-Đừng bắt đầu bằng tối ưu hóa hay chạy song song. Vòng lặp dễ quan sát giúp làm rõ ý nghĩa nghiệp vụ và là **mốc so sánh** cho các cách viết tiếp theo.
+Do not start with optimization or parallelism. An easily observable loop clarifies business semantics and serves as a **comparison baseline** for subsequent implementations.
 
-## 4. Chặng 2–3: Ghép thành pipeline với Java Stream API
+## 4. Stages 2–3: Composing a Pipeline with Java Stream API
 
-Java Stream API giúp mô tả chuỗi thao tác trên dữ liệu hữu hạn trong bộ nhớ. Ví dụ sau dùng **Java 17+** và minh họa chuẩn hóa, lọc, khử trùng lặp, join với bảng tham chiếu và cộng doanh thu theo tên sản phẩm.
+The Java Stream API expresses chains of operations on bounded in-memory data. The following example uses **Java 17+** and demonstrates normalization, filtering, deduplication, joining against a reference table, and summing revenue by product name.
 
 ~~~java
 import java.math.BigDecimal;
@@ -125,7 +125,7 @@ public class PipelineDemo {
             "SP1", "Sách", "SP2", "Bút"
         );
 
-        // Giữ đơn hợp lệ đầu tiên theo id trên luồng tuần tự.
+        // Keep the first valid order per id in sequential stream order.
         Map<String, Order> unique = input.stream()
             .map(PipelineDemo::normalize)
             .flatMap(Optional::stream)
@@ -137,7 +137,7 @@ public class PipelineDemo {
                 LinkedHashMap::new
             ));
 
-        // Lookup mã sản phẩm rồi gom nhóm và cộng tiền.
+        // Look up product name, group, and sum amounts.
         Map<String, BigDecimal> totals = unique.values().stream()
             .collect(Collectors.groupingBy(
                 o -> productNames.get(o.productId()),
@@ -154,155 +154,155 @@ public class PipelineDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Sách: 150.00
 Bút: 80.00
 ~~~
 
-Đọc ví dụ theo các bước nghiệp vụ:
+Reading the example by business steps:
 
-- **map + flatMap:** Chuẩn hóa và chỉ giữ những bản ghi tạo được Order hợp lệ; Optional.empty đại diện bản ghi không qua kiểm tra.
-- **filter:** Chỉ giữ sản phẩm có trong Map tham chiếu; đây là phép **inner join bằng tra cứu khóa** cho một bảng nhỏ đã có sẵn trong bộ nhớ.
-- **toMap:** Loại trùng theo mã đơn; phép gộp chọn giá trị đầu tiên của luồng tuần tự có thứ tự.
-- **groupingBy + reducing:** Nhóm theo tên sản phẩm, cộng tiền bằng BigDecimal thay vì double để tránh sai số nhị phân khi tính tiền.
+- **map + flatMap:** Normalizes and keeps only records producing a valid Order; Optional.empty represents records failing validation.
+- **filter:** Keeps only products present in the reference Map; this is an **inner join via key lookup** for a small table already in memory.
+- **toMap:** Deduplicates by order ID; the merge function picks the first value in an ordered sequential stream.
+- **groupingBy + reducing:** Groups by product name, summing amounts with BigDecimal instead of double to avoid binary rounding errors in currency math.
 
-**Giới hạn cố ý của ví dụ:** Bản ghi bị loại chưa được trả về cùng mã lỗi; Map sản phẩm không có lịch sử hiệu lực; việc giữ bản ghi đầu tiên chỉ xử lý lặp trong một lần chạy, không tự chống trùng khi khởi động lại. Đây là bài thực hành về **biến đổi dữ liệu**, chưa phải chương trình streaming có bảo đảm giao nhận.
+**Intentional limitations of the example:** Rejected records are not returned with error codes; the product Map has no effective-date history; keeping the first record only handles duplicates within a single run and does not automatically deduplicate across restarts. This is an exercise in **data transformation**, not a streaming program with delivery guarantees.
 
-Một số thao tác cần phân biệt khi tiến xa hơn:
+Several operations to distinguish as you advance:
 
-| Thao tác | Câu hỏi cần trả lời |
+| Operation | Questions to answer |
 | --- | --- |
-| filter | Loại bản ghi theo điều kiện nào? Có phải lưu lý do loại không? |
-| map / flatMap | Một đầu vào thành một đầu ra, không đầu ra, hay nhiều đầu ra? |
-| distinct / toMap | Thế nào là cùng một bản ghi: toàn bộ giá trị hay một khóa nghiệp vụ? |
-| groupingBy | Khóa nhóm là sản phẩm, khách hàng hay tổ hợp nhiều chiều? |
-| reducing | Tổng, đếm, min/max, trung bình có trọng số hay phép kết hợp khác? |
-| join | Khóa tra cứu có thể thiếu, trùng hoặc đổi theo thời gian không? |
+| filter | By what condition are records excluded? Must rejection reasons be saved? |
+| map / flatMap | Does one input yield one output, zero outputs, or multiple outputs? |
+| distinct / toMap | What defines the same record: full value equality or a business key? |
+| groupingBy | Is the grouping key product, customer, or a multi-dimensional tuple? |
+| reducing | Sum, count, min/max, weighted average, or another associative combiner? |
+| join | Can lookup keys be missing, duplicated, or change over time? |
 
-**Bài tập tăng dần:** Tính thêm số đơn theo sản phẩm; đổi khóa nhóm thành cặp (khách hàng, sản phẩm); tạo kết quả cho sản phẩm không phát sinh đơn; quyết định xem missing product được loại, báo lỗi hay giữ nhãn “không xác định”. So sánh đầu ra với vòng lặp ở chặng 1.
+**Incremental exercises:** Also compute order count per product; change the grouping key to `(customer, product)`; produce results for products with zero orders; decide whether missing products are dropped, flagged as errors, or kept under an "unknown" label. Compare outputs with the loop from stage 1.
 
-## 5. Chặng 4: Cố định tính đúng của một batch
+## 5. Stage 4: Locking Down Batch Correctness
 
-**Batch** là xử lý một tập dữ liệu hữu hạn, ví dụ một tệp đơn hàng của ngày hôm trước. Nó có điểm bắt đầu và điểm kết thúc rõ; có thể chạy lại cùng đầu vào.
+**Batch** means processing a bounded dataset, such as an order file from the previous day. It has clear start and end points and can be rerun over the same input.
 
-Để bài batch đáng tin cậy, thêm các điều kiện:
+To make a batch job reliable, add these conditions:
 
-- **Đầu vào cố định:** Gắn phiên bản hoặc checksum cho tệp và dữ liệu tham chiếu. Nếu join theo danh mục sản phẩm thay đổi, kết quả cũng có thể thay đổi dù tệp đơn hàng giữ nguyên.
-- **Quy tắc xác định:** Chính sách loại trùng, sắp xếp và cách làm tròn phải nhất quán. Tránh dùng giờ hệ thống hiện tại làm dữ liệu đầu vào ngầm.
-- **Đầu ra có thể xuất bản an toàn:** Ghi ra tệp tạm rồi thay thế kết quả hoàn chỉnh, hoặc upsert theo khóa batch, để chạy lại không tự cộng thêm lần nữa.
-- **Kiểm chứng đối soát:** Ghi số bản ghi nhận, hợp lệ, lỗi, trùng; kiểm tra doanh thu theo sản phẩm và tổng doanh thu từ cùng tập đầu vào.
+- **Pinned inputs:** Attach versions or checksums to files and reference data. If the joined product catalog changes, results can change even when the order file stays identical.
+- **Deterministic rules:** Deduplication, sorting, and rounding policies must be consistent. Avoid using current system clock time as an implicit input.
+- **Safely publishable outputs:** Write to a temporary file and atomically swap the finished output, or upsert by batch key, so rerunning does not add values a second time.
+- **Reconciliation checks:** Record received, valid, error, and duplicate counts; verify per-product revenue and total revenue from the same input set.
 
-Một tiêu chí quan trọng: **chạy batch hai lần với cùng đầu vào, tham chiếu và cấu hình phải cho cùng kết quả**, kể cả khi đầu ra trước đó đã tồn tại. Đây là bước chuẩn bị trực tiếp cho bài toán retry khi xử lý dữ liệu liên tục.
+An important criterion: **running a batch twice with the same inputs, reference data, and configuration must produce identical results**, even when previous outputs already exist. This directly prepares you for retry handling in continuous data processing.
 
-## 6. Chặng 5: Chuyển tư duy từ batch sang streaming
+## 6. Stage 5: Shifting Mindset from Batch to Streaming
 
-Trong **data streaming**, các sự kiện tiếp tục đến và thường không có điểm kết thúc tự nhiên. Hệ thống cần cập nhật kết quả khi dữ liệu đến mà không giữ toàn bộ lịch sử trong RAM.
+In **data streaming**, events keep arriving and typically have no natural endpoint. The system must update results as data arrives without keeping all history in RAM.
 
-**Java Stream API** ở phần trước là API duyệt và biến đổi phần tử; tên gọi “Stream” không có nghĩa chương trình tự hỗ trợ luồng sự kiện vô hạn, watermark, checkpoint hay backpressure. Các cơ chế này thường đến từ thiết kế hệ thống, hàng đợi, hoặc nền tảng xử lý streaming.
+The **Java Stream API** above is an API for iterating and transforming elements; the name "Stream" does not mean the program automatically supports unbounded event streams, watermarks, checkpoints, or backpressure. Those mechanisms come from system design, queues, or streaming platforms.
 
-| Thuộc tính | Batch | Streaming |
+| Property | Batch | Streaming |
 | --- | --- | --- |
-| Đầu vào | Tập hữu hạn có thể chốt | Luồng liên tục hoặc rất dài |
-| Kết quả | Thường hoàn tất sau khi chạy | Có thể cập nhật dần và sửa kết quả tạm |
-| Thời gian | Phạm vi tệp/lô thường rõ | Phải xác định event time, processing time và đến muộn |
-| Trạng thái | Có thể tính lại trong mỗi lần chạy | Cần duy trì giữa các sự kiện, có giới hạn và phục hồi |
-| Lỗi | Có thể chạy lại cả lô | Thường phải retry, replay hoặc khôi phục từ vị trí đọc |
+| Input | Finalizable bounded dataset | Continuous or very long-lived stream |
+| Output | Usually finalized after the run | May update incrementally and revise provisional results |
+| Time | File/batch scope is usually clear | Must define event time, processing time, and lateness |
+| State | Can be recomputed on each run | Must persist across events, bounded and recoverable |
+| Failures | Can rerun the whole batch | Usually must retry, replay, or recover from read positions |
 
-Phân biệt hai mốc thời gian:
+Distinguish two timestamps:
 
-- **Event time:** lúc giao dịch thực sự phát sinh, lấy từ sự kiện.
-- **Processing time:** lúc chương trình xử lý sự kiện; thay đổi theo độ trễ mạng, hàng đợi và tải hệ thống.
+- **Event time:** when the transaction actually occurred, taken from the event.
+- **Processing time:** when the program processes the event; varies with network delay, queues, and system load.
 
-Ví dụ đơn phát sinh 10:04:50 nhưng được nhận 10:06:00. Báo cáo theo **event time** phải gắn nó vào khoảng 10:00–10:05; báo cáo theo **processing time** có thể gắn nó vào 10:05–10:10. Không quy định rõ lựa chọn này thì hai hệ thống đều “chạy đúng code” nhưng cho kết quả khác.
+For example, an order occurs at 10:04:50 yet is received at 10:06:00. An **event-time** report must place it in 10:00–10:05; a **processing-time** report may place it in 10:05–10:10. Without clearly specifying this choice, two systems can both "run bug-free code" yet yield different answers.
 
-## 7. Chặng 6: Quản lý state, window và dữ liệu đến muộn
+## 7. Stage 6: Managing State, Windows, and Late-Arriving Data
 
-Tính doanh thu theo từng cửa sổ 5 phút đòi hỏi giữ **trạng thái** của các nhóm đang mở. Ví dụ khóa state có thể là (productId, windowStart), giá trị là tổng tiền và số đơn hợp lệ.
+Computing revenue per 5-minute window requires retaining **state** for open groups. For instance, a state key can be `(productId, windowStart)`, with value holding total amount and valid order count.
 
-Với cửa sổ cố định (*tumbling window*) 5 phút, các khoảng có biên trái bao gồm và biên phải loại trừ: [10:00, 10:05), [10:05, 10:10). Sự kiện đúng 10:05:00 thuộc cửa sổ thứ hai. Cửa sổ trượt (*sliding window*) có thể khiến một sự kiện nằm trong nhiều cửa sổ; cửa sổ phiên (*session window*) thường dựa vào quãng ngắt giữa các sự kiện.
+With fixed 5-minute windows (*tumbling windows*), intervals have an inclusive left boundary and exclusive right boundary: `[10:00, 10:05)`, `[10:05, 10:10)`. An event at exactly `10:05:00` enters the second window. Sliding windows (*sliding window*) allow one event to enter multiple windows; session windows (*session window*) typically rely on inactivity gaps between events.
 
 ~~~java
-// Minh họa tìm điểm bắt đầu cửa sổ cố định 5 phút theo UTC.
+// Illustrates finding the start of a fixed 5-minute UTC window.
 long windowSizeSeconds = 5 * 60;
 long start = Math.floorDiv(eventTime.getEpochSecond(),
                            windowSizeSeconds) * windowSizeSeconds;
 Instant windowStart = Instant.ofEpochSecond(start);
 ~~~
 
-Đây mới là cách **gắn nhãn cửa sổ**; nó không tự xử lý dữ liệu đến muộn hoặc tự giải phóng state.
+This only **labels the window**; it does not handle late data or free state automatically.
 
-- **Watermark** biểu thị ước lượng tiến độ event time của luồng: engine xem các sự kiện có thời gian trước watermark là đã muộn theo chính sách được chọn. Ví dụ minh họa, watermark được tính bằng thời điểm sự kiện lớn nhất từng thấy trừ 2 phút; cách triển khai thực tế còn phải xét từng phân vùng, sự kiện ngừng đến và cấu hình của engine.
-- **Allowed lateness** quyết định cửa sổ còn có thể nhận cập nhật trong bao lâu sau khi watermark vượt cuối cửa sổ. Cần nêu rõ trường hợp kết quả đã gửi đi được cập nhật/retract hay bỏ qua.
-- **State TTL** giới hạn thời gian giữ khóa/cửa sổ để tránh tăng bộ nhớ vô hạn. TTL quá ngắn sẽ làm mất khả năng nhận dữ liệu muộn hoặc khử trùng lặp; quá dài tăng chi phí.
-- **Join theo thời gian** phải chọn đúng phiên bản dữ liệu tham chiếu có hiệu lực tại thời điểm sự kiện nếu nghiệp vụ yêu cầu; tra Map hiện tại có thể làm thay đổi cách diễn giải đơn cũ.
+- **Watermark** represents an estimate of event-time progress in the stream: the engine treats events older than the watermark as late under the chosen policy. For illustration, a watermark might be computed as the maximum event time seen minus 2 minutes; real implementations must also consider partitions, idle sources, and engine configuration.
+- **Allowed lateness** determines how long a window can still receive updates after the watermark passes the window's end. Clarify whether previously emitted results are updated/retracted or ignored.
+- **State TTL** limits how long keys/windows are retained to prevent unbounded memory growth. Too short a TTL loses the ability to accept late data or deduplicate; too long increases cost.
+- **Temporal joins** must select the reference data version effective at the event's timestamp when business rules require it; looking up a current Map can alter the interpretation of historical orders.
 
-Bài thực hành: Gửi ba sự kiện của cùng sản phẩm với event time 10:01, 10:04:50, 10:06 nhưng đến theo thứ tự 10:06, 10:01, 10:04:50. Dự đoán kết quả theo event time với cửa sổ 5 phút, sau đó thử chính sách cho phép đến muộn khác nhau và ghi rõ đầu ra được cập nhật như thế nào.
+Hands-on exercise: Send three events for the same product with event times 10:01, 10:04:50, and 10:06 arriving in order 10:06, 10:01, 10:04:50. Predict the 5-minute event-time window outputs, then test different allowed-lateness policies and document how outputs are updated.
 
-## 8. Chặng 7: Điều tiết tải, xử lý lỗi và phục hồi
+## 8. Stage 7: Backpressure, Error Handling, and Recovery
 
-Trong thực tế, tốc độ đầu vào có thể vượt tốc độ ghi cơ sở dữ liệu hoặc tính toán. Nếu chỉ gom sự kiện vào hàng đợi vô hạn, hệ thống có thể hết bộ nhớ.
+In practice, input rates can exceed database write or compute speeds. Simply buffering events into an unbounded queue can exhaust system memory.
 
-**Backpressure** là cách truyền tín hiệu hoặc điều khiển tốc độ để nguồn/khâu trước giảm phát hoặc dừng tạm khi khâu sau chưa theo kịp. Có thể kết hợp hàng đợi hữu hạn, giới hạn số tác vụ đồng thời, yêu cầu/ack theo đợt và điều chỉnh tốc độ đọc. Chọn chính sách khi hàng đợi đầy: chờ, giảm tải có kiểm soát hay từ chối có báo cáo; không âm thầm làm mất bản ghi cần bảo toàn.
+**Backpressure** is a way to signal or regulate rates so upstream sources/stages slow down or pause briefly when downstream cannot keep up. You can combine bounded queues, concurrency limits, batched requests/acks, and read-rate adjustments. Pick a policy when queues fill: wait, shed load in a controlled way, or reject with reporting; never silently drop records that must be preserved.
 
-Tách loại lỗi vì cơ chế xử lý khác nhau:
+Separate error types because recovery mechanisms differ:
 
-| Tình huống | Cách xử lý điển hình | Điều cần kiểm tra |
+| Scenario | Typical handling | What to verify |
 | --- | --- | --- |
-| Dữ liệu sai định dạng, thiếu khóa | Ghi vào vùng cách ly/dead-letter kèm lý do | Không retry vô hạn bản ghi không thể tự sửa |
-| Kho lưu trữ tạm thời không sẵn sàng | Retry có giới hạn, tăng thời gian chờ, có jitter | Không làm bão tải hoặc ghi trùng |
-| Worker dừng đột ngột | Khôi phục từ checkpoint và vị trí nguồn đã ghi nhận | State và offset tương ứng với kết quả đã bền vững |
-| Nguồn gửi sự kiện lặp | Dùng khóa nghiệp vụ, dedup có TTL hoặc sink idempotent | Không tính doanh thu hai lần |
-| Sự kiện đến quá muộn | Chấp nhận cập nhật, chuyển nhánh xử lý riêng hoặc loại theo chính sách | Người dùng biết báo cáo là tạm/chốt |
+| Malformed format, missing keys | Write to quarantine / dead-letter with reason | Do not infinitely retry records that cannot self-heal |
+| Storage temporarily unavailable | Bounded retries, increasing backoff with jitter | Do not cause retry storms or duplicate writes |
+| Worker crashes abruptly | Recover from checkpoint and recorded source position | State and offsets match durably persisted outputs |
+| Source sends duplicate events | Business keys, TTL-bounded dedup, or idempotent sink | Never count revenue twice |
+| Events arrive too late | Accept update, route to separate branch, or drop per policy | Viewers know whether reports are provisional/final |
 
-Ba mức giao nhận thường gặp: *at-most-once* có thể mất sự kiện khi lỗi, *at-least-once* có thể phát lại và tạo trùng, còn *exactly-once* đòi hỏi cơ chế phối hợp giữa nguồn, trạng thái và đầu ra tương thích. Không thể tuyên bố “exactly-once” chỉ vì đã bật checkpoint; sink bên ngoài còn phải có giao dịch hoặc cơ chế ghi idempotent thích hợp.
+Three common delivery levels: *at-most-once* may drop events on failure, *at-least-once* may replay and create duplicates, and *exactly-once* requires coordinated mechanisms across compatible sources, state, and sinks. You cannot claim "exactly-once" merely because checkpoints are enabled; the external sink must also support transactions or appropriate idempotent writes.
 
-Hình dung kịch bản: đã cộng doanh thu vào cơ sở dữ liệu nhưng chương trình dừng trước khi xác nhận đã xử lý sự kiện. Khi chạy lại, sự kiện có thể xuất hiện lần nữa. Nếu câu lệnh là “cộng thêm 120” vô điều kiện, kết quả sai; nếu ghi/upsert theo khóa (eventId hoặc productId + windowStart, tùy thiết kế) cùng cơ chế dedup đúng, hệ thống có thể phục hồi mà không nhân đôi doanh thu.
+Picture this scenario: revenue was added to the database, yet the program crashed before acknowledging the event as processed. On restart, the event may reappear. If the statement is an unconditional "add 120", the result becomes wrong; if writing/upserting by key (`eventId` or `productId + windowStart`, depending on design) with proper deduplication, the system recovers without doubling revenue.
 
-**Bài thực hành bắt buộc:** Chạy xử lý với 100 sự kiện xác định, chủ động gây lỗi sau khi xử lý một phần, khởi động lại, gửi thêm bản ghi lặp và làm chậm nơi ghi kết quả. Kiểm tra tổng cuối cùng so với kết quả batch chuẩn và đo số lượng sự kiện còn chờ. Giải thích được cơ chế cho phép các phép thử đó vượt qua.
+**Required exercise:** Run processing with 100 deterministic events, intentionally inject a crash after partial processing, restart, resend duplicate records, and throttle the output sink. Compare final totals against the baseline batch output and measure pending event counts. Be able to explain the mechanisms that allow these tests to pass.
 
-## 9. Chặng 8: Mở rộng phân tán nhưng giữ nguyên ý nghĩa
+## 9. Stage 8: Scaling Distributed Execution While Preserving Semantics
 
-Khi một tiến trình không đủ tải, dữ liệu có thể được chia **partition** theo khóa để nhiều worker xử lý song song. Ví dụ, muốn tổng hợp doanh thu theo sản phẩm thì các sự kiện cùng productId cần được gom về đúng nơi giữ trạng thái của sản phẩm ấy, thường qua một bước phân phối lại (*shuffle*). Việc khử trùng lặp theo orderId có thể cần khóa phân vùng khác, vì vậy thiết kế nhiều bước phân tán có thể phải chuyển dữ liệu giữa các khâu.
+When one process cannot keep up with load, data can be **partitioned** by key so multiple workers process in parallel. For example, to aggregate revenue by product, events with the same `productId` must be routed to wherever that product's state lives, usually via a redistribution step (*shuffle*). Deduplicating by `orderId` may require a different partition key, so multi-step distributed designs may transfer data between stages.
 
-Các câu hỏi phải trả lời trước khi tăng số worker:
+Questions to answer before adding workers:
 
-- Có bảo toàn thứ tự **trong một partition** không? Đừng mặc định có thứ tự toàn cục giữa các partition.
-- Nếu một khóa cực kỳ phổ biến (*hot key*), một worker có trở thành điểm nghẽn không?
-- Khi rebalance hoặc worker thất bại, state và vị trí tiêu thụ được chuyển/khôi phục thế nào?
-- Các phép tính có tính kết hợp phù hợp để gộp từng phần không? Phép cộng BigDecimal thường có thể gộp tổng, nhưng phép “giữ bản ghi đầu tiên” phụ thuộc quy tắc thứ tự.
-- Nhiều worker có cùng phiên bản schema, công thức và dữ liệu tham chiếu hay không?
+- Is order preserved **within a partition**? Never assume global order across partitions.
+- If one key is overwhelmingly frequent (*hot key*), will one worker become a bottleneck?
+- On rebalance or worker failure, how are state and consumer offsets transferred/recovered?
+- Are calculations associative for partial combining? `BigDecimal` addition generally combines partials cleanly, whereas "keep the first record" depends on ordering rules.
+- Do all workers run the same schema version, formulas, and reference data?
 
-Chỉ tối ưu song song sau khi có kết quả đối chiếu đúng với bản chạy đơn tiến trình. Tăng throughput nhưng đổi âm thầm ngữ nghĩa join, thứ tự hoặc khử trùng lặp là một lỗi chất lượng dữ liệu.
+Optimize for parallelism only after reconciling outputs against a single-process baseline. Increasing throughput while silently altering join, ordering, or deduplication semantics is a data quality bug.
 
-## 10. Kiểm chứng kết quả ở từng mức
+## 10. Verifying Results at Every Level
 
-Độ tin cậy cần được chứng minh bằng kiểm tra, đối soát và khả năng quan sát, không chỉ bằng việc chương trình không ném exception.
+Reliability must be proven through checks, reconciliation, and observability, not simply by a program throwing no exceptions.
 
-| Cấp kiểm tra | Ví dụ | Tiêu chí đạt |
+| Verification level | Example | Passing criterion |
 | --- | --- | --- |
-| Phép toán đơn | Số tiền “120.00” thành BigDecimal, mã “ KH01 ” thành “KH01” | Chuẩn hóa chính xác, dữ liệu lỗi có lý do |
-| Pipeline | 5 đơn trong ví dụ, gồm đơn âm và đơn lặp | Sách = 150.00, Bút = 80.00 |
-| Tính bất biến | Tổng tiền các nhóm bằng tổng tiền của tập đơn hợp lệ đã dedup | Không thất thoát hoặc cộng hai lần |
-| Thời gian | Sự kiện 10:04:50 được nhận lúc 10:06 | Vào đúng cửa sổ theo chính sách event time |
-| Phục hồi | Dừng worker sau ghi một phần, xử lý lại | Kết quả cuối cùng vẫn đúng, không xuất bản dữ liệu dở dang |
-| Áp lực tải | Nguồn nhanh hơn sink trong khoảng ngắn | Hàng đợi và độ trễ có kiểm soát, không âm thầm rơi dữ liệu |
-| Phân tán | So sánh 1 worker và nhiều worker cùng input/config | Kết quả tương đương theo quy tắc nghiệp vụ |
+| Single operation | Amount "120.00" to BigDecimal, code " KH01 " to "KH01" | Accurate normalization, bad records have reasons |
+| Pipeline | 5 orders in example, including negative and duplicate | Sách = 150.00, Bút = 80.00 |
+| Invariants | Sum across groups equals sum of valid deduplicated orders | No data loss or double addition |
+| Time | Event at 10:04:50 received at 10:06 | Lands in the right window per event-time policy |
+| Recovery | Stop worker after partial write, reprocess | Final result remains accurate, no half-baked output published |
+| Load pressure | Source faster than sink for a short burst | Queues and latency stay controlled, no silent drops |
+| Distributed | Compare 1 worker vs. multiple workers on same input/config | Results equivalent under business rules |
 
-Các chỉ số hữu ích gồm số sự kiện nhận/loại/lặp, độ trễ xử lý, độ trễ event time so với watermark, số bản ghi đang chờ, số lần retry, kích thước state, số sự kiện trễ và độ trễ checkpoint. Đặt cảnh báo theo mức phù hợp với yêu cầu nghiệp vụ; không thể suy ra một ngưỡng đúng cho mọi hệ thống.
+Useful metrics include received/rejected/duplicate counts, processing latency, event-time lag vs. watermark, pending record count, retry count, state size, late event count, and checkpoint duration. Set alert thresholds suited to business requirements; no single threshold fits every system.
 
-## 11. Đề án xuyên suốt để hoàn thành lộ trình
+## 11. Capstone Project to Complete the Roadmap
 
-**Bài toán:** Xây dựng pipeline tính doanh thu theo sản phẩm, cho phép nâng cấp lần lượt từ danh sách trong RAM lên tệp batch, rồi luồng sự kiện liên tục và nhiều worker.
+**Problem:** Build a product-revenue pipeline designed to evolve step by step from an in-RAM list to batch files, then to a continuous event stream and multiple workers.
 
-Thực hiện theo bốn vòng nâng cấp:
+Execute in four iterative upgrades:
 
-1. **Bản nền:** Định nghĩa RawOrder/Order, bảng sản phẩm, bộ dữ liệu gồm bản ghi hợp lệ, sai và lặp. Dùng Collections và Java Stream API để chuẩn hóa, lọc, join, gom nhóm, tổng hợp. Lưu expected output.
-2. **Bản batch:** Đọc tệp theo lô, xuất kết quả cùng thống kê bản ghi lỗi, dùng chính sách khử trùng lặp xác định và kiểm tra chạy lại cùng đầu vào.
-3. **Bản streaming:** Thêm event time, cửa sổ 5 phút, watermark, chính sách dữ liệu muộn, state có TTL và đầu ra có thể cập nhật. Mô phỏng sự kiện đến lệch thứ tự.
-4. **Bản có phục hồi và phân tán:** Thêm đầu ra idempotent, checkpoint/replay, retry giới hạn, hàng đợi hữu hạn và phân vùng theo khóa. Chạy kịch bản lỗi/áp lực tải và so với expected output.
+1. **Baseline version:** Define `RawOrder`/`Order`, product table, and a dataset with valid, invalid, and duplicate records. Use Collections and the Java Stream API to normalize, filter, join, group, and aggregate. Save expected output.
+2. **Batch version:** Read files in batches, emit results with error-record statistics, apply a deterministic deduplication policy, and test rerunning on the same inputs.
+3. **Streaming version:** Add event time, 5-minute windows, watermarks, late-data policy, TTL-bounded state, and updatable outputs. Simulate out-of-order arrivals.
+4. **Resilient and distributed version:** Add idempotent outputs, checkpoints/replay, bounded retries, bounded queues, and key partitioning. Run failure/load-pressure scenarios and compare against expected outputs.
 
-**Bộ sản phẩm cuối cùng** nên có: sơ đồ pipeline, hợp đồng dữ liệu, bảng quy tắc lỗi/trùng/đến muộn, ví dụ code cho từng giai đoạn, bộ đầu vào–đầu ra cố định, hướng dẫn chạy thử lỗi, cùng bảng đối chiếu batch và streaming.
+**Final deliverables** should include: pipeline diagram, data contract, error/duplicate/late-event rules table, code samples for each stage, fixed input–output test set, failure-testing guide, and a batch vs. streaming reconciliation table.
 
-Bạn đã sẵn sàng đi tiếp trong module DATA_PROCESSING khi trả lời được: **Kết quả có nghĩa gì? Khi dữ liệu sai hoặc đến muộn thì sao? Khi lỗi và chạy lại liệu có mất/đếm lặp? Khi chia tải ra nhiều worker, vì sao kết quả vẫn đúng?** Trả lời bốn câu hỏi ấy bằng quy tắc, ví dụ và phép kiểm thử là mục tiêu thực tế của lộ trình.
+You are ready to move forward in the DATA_PROCESSING module when you can answer: **What does the result mean? What happens when data is bad or late? On failures and reruns, will data be lost or double-counted? When splitting load across workers, why do results remain accurate?** Answering those four questions with rules, examples, and tests is the practical goal of this roadmap.

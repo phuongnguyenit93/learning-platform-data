@@ -1,10 +1,10 @@
-# Xóa bản ghi có điều kiện và bảo vệ phạm vi tác động
+# Conditional Deletion and Protecting Affected Scope
 
-## 1. Xóa dữ liệu là một hợp đồng có phạm vi
+## 1. Deleting Data Is a Scoped Contract
 
-Trong module MYBATIS, lập trình viên chủ động viết SQL và MyBatis hỗ trợ ràng buộc tham số, thực thi cùng ánh xạ kết quả. Với lệnh xóa, trách nhiệm của câu SQL không dừng ở việc tìm đúng ID: ứng dụng còn có thể cần giới hạn workspace, chủ sở hữu, trạng thái được phép xóa và phiên bản mà người dùng đã nhìn thấy.
+In the MYBATIS module, developers explicitly write SQL while MyBatis handles parameter binding, execution, and result mapping. For a delete command, the SQL's responsibility does not stop at finding the right ID: the application may also need to restrict workspace, owner, deletable status, and the version the user observed.
 
-Ví dụ:
+Example:
 
 ```sql
 DELETE FROM workspace_document
@@ -15,46 +15,46 @@ WHERE workspace_id = ?
   AND version = ?
 ```
 
-Mỗi điều kiện thể hiện một phần hợp đồng. Bỏ `workspace_id` có thể làm lệnh vượt phạm vi dữ liệu; bỏ `status` có thể xóa tài liệu đã được xuất bản; bỏ `version` có thể xóa một phiên bản đã thay đổi sau khi bên gọi đọc dữ liệu.
+Each condition expresses part of the contract. Omitting `workspace_id` can cross data-scope boundaries; omitting `status` can delete published documents; omitting `version` can delete a revision modified after the caller read the data.
 
-Bài học thuộc chương **Câu lệnh CRUD**, tập trung vào lệnh `<delete>` của MyBatis, thiết kế điều kiện, số dòng tác động, giao dịch và các trường hợp SQL động có thể làm rộng phạm vi ngoài dự kiến.
+This lesson belongs to the **CRUD Statements** chapter, focusing on MyBatis `<delete>`, condition design, affected row counts, transactions, and dynamic SQL cases that can widen scope unintentionally.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Viết Mapper xóa với các điều kiện bắt buộc rõ ràng.
-- Phân biệt ID, phạm vi truy cập, điều kiện trạng thái và phiên bản.
-- Xử lý danh sách null/rỗng mà không bỏ mất điều kiện chọn bản ghi.
-- Diễn giải số dòng tác động trước khi quyết định commit.
-- Nhận biết giới hạn của truy vấn xem trước, cache, batch và cascade.
+- Write a delete Mapper with clear mandatory conditions.
+- Distinguish ID, access scope, status conditions, and version.
+- Handle null/empty lists without dropping record-selection filters.
+- Interpret affected row counts before deciding to commit.
+- Recognize the limits of preview queries, caching, batching, and cascades.
 
-## 2. Xác định phạm vi trước khi viết SQL
+## 2. Define Scope Before Writing SQL
 
-Trước khi thiết kế phương thức Mapper, cần trả lời:
+Before designing the Mapper method, answer:
 
-1. Xóa một bản ghi, một tập ID hay một tập dữ liệu theo tiêu chí?
-2. Bản ghi thuộc workspace/tenant nào và người gọi có được thao tác không?
-3. Trạng thái nào được phép xóa?
-4. Có yêu cầu phát hiện dữ liệu đã thay đổi không?
-5. Không có dòng phù hợp thì trả kết quả nào?
-6. Nếu xóa một tập ID, chấp nhận kết quả một phần hay phải đủ toàn bộ?
-7. Có dữ liệu liên quan, cascade, trigger hoặc audit cần xét không?
+1. Are you deleting one record, a set of IDs, or a dataset matching criteria?
+2. Which workspace/tenant does the record belong to, and is the caller allowed to act?
+3. Which statuses are permitted to be deleted?
+4. Is detecting concurrently modified data required?
+5. If no rows match, what result should be returned?
+6. When deleting a set of IDs, are partial results acceptable or must all succeed?
+7. Are there related records, cascades, triggers, or audits to consider?
 
-Những câu trả lời này quyết định chữ ký Mapper và mệnh đề WHERE, không nên để đến sau khi SQL đã được dùng rộng rãi mới bổ sung.
+These answers determine the Mapper signature and `WHERE` clause, and should not be deferred until the SQL is already widely used.
 
-### Bốn nhóm điều kiện thường gặp
+### Four Common Condition Groups
 
-| Nhóm | Ví dụ | Mục đích |
+| Group | Example | Purpose |
 | --- | --- | --- |
-| Định danh | `id = #{documentId}` | Chọn bản ghi hoặc tập bản ghi |
-| Phạm vi dữ liệu | `workspace_id = #{workspaceId}` | Giữ thao tác trong không gian dữ liệu đã xác định |
-| Chủ sở hữu/quyền theo dữ liệu | `owner_id = #{ownerId}` | Áp dụng điều kiện sở hữu khi hợp đồng yêu cầu |
-| Trạng thái và đồng thời | `status = 'DRAFT' AND version = #{expectedVersion}` | Chỉ xóa dữ liệu còn đáp ứng tiền điều kiện |
+| Identifier | `id = #{documentId}` | Select a record or set of records |
+| Data scope | `workspace_id = #{workspaceId}` | Keep the operation within a defined data space |
+| Owner / data-level permission | `owner_id = #{ownerId}` | Enforce ownership when required by contract |
+| Status and concurrency | `status = 'DRAFT' AND version = #{expectedVersion}` | Delete only data still meeting preconditions |
 
-Không phải ứng dụng nào cũng cần cùng tập điều kiện. Ví dụ một thao tác quản trị có phạm vi khác thao tác của chủ sở hữu, nên có thể cần phương thức riêng với hợp đồng rõ ràng.
+Not every application needs the exact same set of conditions. For instance, an administrative operation has a different scope from an owner's operation and may need a separate method with an explicit contract.
 
-Workspace ID và user ID dùng để kiểm soát truy cập cần xuất phát từ ngữ cảnh ứng dụng đã xác minh. Chỉ thêm chúng vào Mapper không đủ nếu service tin tùy ý giá trị client gửi lên mà không kiểm tra quyền.
+Workspace ID and user ID used for access control must come from a verified application context. Simply adding them to the Mapper is insufficient if the service blindly trusts client-supplied values without authorization checks.
 
-## 3. Cấu trúc cơ bản của delete trong MyBatis
+## 3. Basic Structure of `delete` in MyBatis
 
 Mapper interface:
 
@@ -79,28 +79,28 @@ Mapper XML:
 </delete>
 ```
 
-`@Param` thuộc `org.apache.ibatis.annotations.Param`, tạo tên ổn định cho XML. `#{...}` ràng buộc giá trị qua cơ chế JDBC, không ghép thẳng dữ liệu vào chuỗi SQL.
+`@Param` belongs to `org.apache.ibatis.annotations.Param`, creating stable names for XML. `#{...}` binds values via JDBC rather than concatenating data into SQL strings.
 
-Không truyền `tableName`, `whereClause` hoặc danh sách ID đã nối chuỗi từ request để chèn bằng `${...}`. Những giá trị điều kiện thông thường cần được binding; cấu trúc SQL phải do ứng dụng kiểm soát.
+Do not accept `tableName`, `whereClause`, or comma-joined ID strings from requests to inject via `${...}`. Regular filter values must be bound; SQL structure must be controlled by the application.
 
-### Số dòng trả về
+### Returned Row Count
 
-Trong chế độ thực thi cập nhật thông thường, phương thức `int` phản ánh số dòng tác động của lệnh theo JDBC:
+In normal update execution mode, the `int` method reflects the command's affected row count per JDBC:
 
-- `1`: có một dòng đáp ứng điều kiện và đã bị tác động trong giao dịch hiện tại.
-- `0`: không có dòng đáp ứng toàn bộ điều kiện.
-- Lớn hơn `1`: không phù hợp kỳ vọng xóa một dòng; cần xem lại SQL, ràng buộc và dữ liệu.
+- `1`: one row satisfied the conditions and was affected in the current transaction.
+- `0`: no row satisfied all conditions.
+- Greater than `1`: violates the single-row deletion expectation; review SQL, constraints, and data.
 
-`0` không tự cho biết nguyên nhân cụ thể. ID có thể không tồn tại, khác workspace, khác chủ sở hữu, không còn là DRAFT hoặc phiên bản đã thay đổi. Hợp đồng API cần quyết định mức thông tin sẽ công bố.
+`0` does not by itself identify the specific cause. The ID may not exist, belong to another workspace, belong to another owner, no longer be `DRAFT`, or have a changed version. The API contract must decide how much detail to expose.
 
-Giá trị `1` chưa có nghĩa toàn bộ giao dịch đã commit. Ranh giới commit/rollback vẫn thuộc session hoặc cơ chế giao dịch của framework.
+A value of `1` does not mean the transaction has committed. Commit/rollback boundaries still belong to the session or the framework's transaction manager.
 
-## 4. Vì sao where động có thể làm rộng phạm vi?
+## 4. Why Dynamic `where` Can Widen Scope
 
-### 4.1. Ví dụ cần tránh
+### 4.1. Pattern to Avoid
 
 ```xml
-<!-- Sai thiết kế cho thao tác xóa một tài liệu bắt buộc có ID. -->
+<!-- Flawed design for deleting a single document that requires an ID. -->
 <delete id="deleteDocument">
   DELETE FROM workspace_document
   <where>
@@ -111,25 +111,25 @@ Giá trị `1` chưa có nghĩa toàn bộ giao dịch đã commit. Ranh giới 
 </delete>
 ```
 
-Nếu `documentId` là null, `<where>` không tạo mệnh đề WHERE vì không có nội dung bên trong. SQL có thể trở thành:
+If `documentId` is null, `<where>` generates no `WHERE` clause because its body is empty. The SQL becomes:
 
 ```sql
 DELETE FROM workspace_document
 ```
 
-`<where>` giúp xử lý cú pháp WHERE và các từ nối; nó không tự bảo đảm còn điều kiện giới hạn dữ liệu.
+`<where>` manages `WHERE` syntax and leading connectors; it does not guarantee a limiting condition remains present.
 
-### 4.2. Điều kiện bắt buộc nên được viết cố định
+### 4.2. Mandatory Conditions Should Be Fixed
 
-Với thao tác xóa một bản ghi cụ thể, đưa workspace, chủ sở hữu và ID vào SQL như phần bắt buộc. Service từ chối đầu vào thiếu hoặc không hợp lệ trước khi gọi Mapper.
+For deleting a specific record, place workspace, owner, and ID in SQL as fixed mandatory parts. The service rejects missing or invalid inputs before calling the Mapper.
 
-Không bọc tất cả điều kiện bảo vệ trong các `<if>` tùy chọn. Đổi một ID bắt buộc thành null không được mang nghĩa xóa mọi tài liệu còn lại trong workspace.
+Do not wrap all protective conditions inside optional `<if>` blocks. Passing null for a required ID must never mean deleting all remaining documents in the workspace.
 
-Nếu hợp đồng đầu vào thật sự cho phép thiếu tiêu chí nhưng cần trả không có tác động, có thể tạo nhánh SQL không khớp dòng nào, chẳng hạn `AND 1 = 0`. Tuy nhiên, đó là thiết kế chủ động cho một trường hợp cụ thể, không thay thế validation và quyền truy cập.
+If an input contract genuinely allows missing criteria while requiring a no-op outcome, you can produce a non-matching branch such as `AND 1 = 0`. However, that is an explicit design for a specific case, not a substitute for validation and authorization.
 
-### 4.3. Parentheses cũng thuộc bảo vệ phạm vi
+### 4.3. Parentheses Are Also Part of Scope Protection
 
-Hai biểu thức dưới có nghĩa khác nhau:
+The two expressions below have different meanings:
 
 ```sql
 WHERE workspace_id = ?
@@ -141,13 +141,13 @@ WHERE workspace_id = ?
   AND id = ? OR id = ?
 ```
 
-Ở biểu thức thứ hai, độ ưu tiên AND/OR có thể làm nhánh ID sau không còn bị ràng buộc bởi workspace như ý định. Khi ghép các nhánh OR động, phải giữ nhóm điều kiện rõ ràng hoặc dùng `IN` phù hợp.
+In the second expression, `AND`/`OR` precedence leaves the second `id` branch unconstrained by `workspace_id`. When building dynamic `OR` branches, keep grouping explicit with parentheses or use `IN` properly.
 
-## 5. Ví dụ tự chứa về schema và Mapper
+## 5. Self-Contained Schema and Mapper Example
 
-Ví dụ dùng PostgreSQL và một khóa chính ghép để thể hiện ID tài liệu chỉ cần duy nhất trong một workspace. Các mã nguồn và SQL là nội dung cho ứng dụng thực hành riêng; để chạy cần MyBatis, JDBC driver cùng DataSource/factory phù hợp.
+The example uses PostgreSQL and a composite primary key showing that document IDs only need to be unique within a workspace. Source code and SQL are for a standalone practice app; running requires MyBatis, a JDBC driver, and an appropriate DataSource/factory.
 
-### 5.1. Bảng dữ liệu
+### 5.1. Data Table
 
 ```sql
 CREATE TABLE workspace_document (
@@ -171,11 +171,11 @@ VALUES
     (20, 101, 7, 'Bản nháp D', 'DRAFT', 2, TIMESTAMP '2026-01-10 09:00:00');
 ```
 
-ID `101` xuất hiện ở hai workspace. Chỉ dùng `WHERE id = 101` không thể hiện đủ định danh trong schema này và có thể tác động nhiều dòng.
+ID `101` appears in two workspaces. Using only `WHERE id = 101` does not identify a unique row in this schema and can affect multiple rows.
 
-Khóa chính ghép vừa bảo đảm tính duy nhất theo workspace vừa hỗ trợ mô hình định danh. Nếu ứng dụng dùng ID duy nhất toàn cục, điều kiện workspace vẫn có thể cần để ràng buộc phạm vi truy cập.
+The composite primary key enforces per-workspace uniqueness and supports the identification model. Even if an application uses globally unique IDs, the workspace condition may still be needed to enforce access scope.
 
-### 5.2. Mapper interface
+### 5.2. Mapper Interface
 
 ```java
 package example.mybatis;
@@ -197,13 +197,13 @@ public interface DocumentDeleteMapper {
 }
 ```
 
-Phương thức thứ nhất kiểm tra phiên bản của một tài liệu. Phương thức thứ hai có hợp đồng khác: xóa các ID được yêu cầu nếu chúng hiện là bản nháp của chủ sở hữu trong workspace, không kiểm tra từng expected version.
+The first method checks a single document's version. The second method has a different contract: it deletes the requested IDs if they are currently owned drafts in the workspace, without checking individual expected versions.
 
-Không gọi hai phương thức là tương đương chỉ vì đều dùng DELETE. Nếu nghiệp vụ yêu cầu phiên bản cho từng phần tử, cần một hợp đồng đầu vào và điều kiện SQL đáp ứng yêu cầu đó.
+Do not call the two methods equivalent simply because both use `DELETE`. If business rules require per-item versions, design an input contract and SQL condition that satisfy that requirement.
 
-### 5.3. Mapper XML đầy đủ
+### 5.3. Complete Mapper XML
 
-Đặt tài nguyên tại `mapper/DocumentDeleteMapper.xml` trên classpath:
+Place the resource at `mapper/DocumentDeleteMapper.xml` on the classpath:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -241,11 +241,11 @@ Không gọi hai phương thức là tương đương chỉ vì đều dùng DEL
 </mapper>
 ```
 
-Không dùng `parameterType="long,long,long,long"` để mô tả nhiều đối số. `@Param` tạo cấu trúc tên cho parameter object; XML tham chiếu từng tên trong placeholder.
+Do not use `parameterType="long,long,long,long"` to describe multiple arguments. `@Param` creates a named parameter structure; XML references each name in placeholders.
 
-Các điều kiện workspace, chủ sở hữu và trạng thái luôn có mặt. Với danh sách null/rỗng, SQL có thêm `AND 1 = 0`, nên không chuyển thành xóa toàn bộ bản nháp trong workspace.
+The workspace, owner, and status conditions are always present. For a null/empty list, SQL appends `AND 1 = 0`, preventing it from turning into deleting all drafts in the workspace.
 
-Trong cấu hình core đã có environment/DataSource, đăng ký tài nguyên:
+In a core configuration that already has an environment/DataSource, register the resource:
 
 ```xml
 <mappers>
@@ -253,9 +253,9 @@ Trong cấu hình core đã có environment/DataSource, đăng ký tài nguyên:
 </mappers>
 ```
 
-Namespace phải khớp interface khi gọi qua Mapper proxy, còn ID phải khớp tên phương thức. Chỉ có XML trong resources chưa có nghĩa factory hiện tại đã nạp nó.
+The namespace must match the interface when invoked via a Mapper proxy, and IDs must match method names. Merely placing XML in resources does not mean the current factory has loaded it.
 
-### 5.4. Service kiểm tra số dòng trước commit
+### 5.4. Service Checking Row Counts Before Commit
 
 ```java
 package example.mybatis;
@@ -311,106 +311,106 @@ public final class DocumentDeletionService {
 }
 ```
 
-Service này giả định workspace và owner đã được xác định qua ngữ cảnh truy cập hợp lệ trước khi gọi. Kiểm tra số dương chỉ kiểm tra hình thức, không chứng minh quyền sở hữu hoặc quyền vào workspace.
+This service assumes workspace and owner were resolved via a valid access context before calling. Positive-number checks only validate format; they do not prove ownership or workspace access rights.
 
-Ví dụ dùng executor SIMPLE và auto-commit tắt để kiểm tra số dòng trước commit. Một SQL sai đã chạy ở chế độ auto-commit không thể được hoàn tác chỉ bằng việc phát hiện số dòng sau đó và gọi rollback.
+The example uses the `SIMPLE` executor with auto-commit disabled to check row count prior to commit. Bad SQL executed under auto-commit cannot be undone simply by detecting the row count afterward and calling rollback.
 
-Với dữ liệu ban đầu, lời gọi workspace `10`, owner `7`, document `101`, version `2` khớp một dòng. Dòng ID `101` trong workspace `20` vẫn tồn tại. Nếu version truyền là `1`, không có dòng khớp và service báo không áp dụng được yêu cầu.
+With the initial data, calling with workspace `10`, owner `7`, document `101`, version `2` matches one row. Row ID `101` in workspace `20` remains intact. If version `1` is passed, no row matches and the service reports the request could not be applied.
 
-### 5.5. Không diễn giải quá mức kết quả zero
+### 5.5. Do Not Over-Interpret a Zero Result
 
-Nếu cần API có tính lặp lại, có thể chọn hợp đồng rằng bản ghi đã không còn thì cũng xem yêu cầu đã đạt trạng thái mong muốn. Tuy nhiên, `0` trong SQL nhiều điều kiện còn bao gồm sai phạm vi, sai chủ sở hữu hoặc trạng thái không cho phép xóa.
+If an idempotent API is desired, you can adopt a contract where an already-absent record is considered to have reached the desired state. However, `0` in multi-condition SQL also covers wrong scope, wrong owner, or a status prohibiting deletion.
 
-Không gộp tất cả trường hợp thành “đã xóa thành công” mà không có quyết định API rõ ràng. Ngược lại, cũng không tự trả thông tin chi tiết về dữ liệu thuộc workspace khác chỉ để giải thích lý do không xóa được.
+Do not lump all cases into "deleted successfully" without an explicit API decision. Conversely, do not disclose details about data in another workspace just to explain why deletion failed.
 
-## 6. Xóa theo danh sách và hợp đồng kết quả một phần
+## 6. Deleting by List and the Partial-Result Contract
 
-### 6.1. Chặn sớm đầu vào không có ID
+### 6.1. Reject Early When No IDs Are Provided
 
-Ở service, chọn một trong hai hợp đồng:
+In the service, choose one of two contracts:
 
-- Null/rỗng là không có việc cần làm: trả `0` trước khi gọi Mapper.
-- Null/rỗng là yêu cầu không hợp lệ: từ chối đầu vào.
+- Null/empty means no work to do: return `0` before calling the Mapper.
+- Null/empty is an invalid request: reject the input.
 
-SQL trong ví dụ còn có nhánh `AND 1 = 0` để giữ hành vi không tác động nếu đường gọi trực tiếp vẫn truyền danh sách rỗng. Đây là bổ sung cho hợp đồng service, không phải lý do bỏ validation.
+The example's SQL also includes `AND 1 = 0` to keep behavior no-op if a direct caller still passes an empty list. This complements the service contract rather than replacing validation.
 
-Cần kiểm tra phần tử null, ID không hợp lệ, kích thước danh sách và ID trùng. Một giới hạn như 100 ID mỗi yêu cầu là quy ước có thể dùng cho bài thực hành; ứng dụng thật chọn mức phù hợp với database và chức năng.
+Validate against null elements, invalid IDs, list size limits, and duplicate IDs. A limit such as 100 IDs per request is a reasonable practice convention; real applications choose a limit suited to their database and feature.
 
-### 6.2. ID trùng không tạo thêm dòng để xóa
+### 6.2. Duplicate IDs Do Not Create Extra Rows to Delete
 
-Danh sách `[101, 101]` không làm database xóa hai lần cùng một dòng. Nếu hợp đồng yêu cầu xóa đủ toàn bộ ID, so sánh với số ID phân biệt sau khi đã kiểm tra đầu vào, không so với độ dài thô của danh sách có phần tử trùng.
+A list `[101, 101]` does not make the database delete the same row twice. If the contract requires deleting all requested IDs, compare against the count of distinct validated IDs, not the raw length of a list containing duplicates.
 
-Việc loại trùng nên được thực hiện có chủ đích và giữ ý nghĩa đối với bên gọi. Không dùng số dòng nhỏ hơn số phần tử thô để tự kết luận dữ liệu bị mất hoặc SQL bỏ sót.
+Deduplication should be performed intentionally while preserving meaning for the caller. Do not treat a row count smaller than the raw list length as proof of missing data or an incomplete SQL query.
 
-### 6.3. Kết quả một phần có thể hợp lệ hoặc cần rollback
+### 6.3. Partial Results May Be Valid or Require Rollback
 
-Với dữ liệu ban đầu:
+With the initial data:
 
 ```java
 int changed = mapper.deleteOwnedDraftsByIds(
         10L, 7L, java.util.Arrays.asList(101L, 102L, 103L));
 ```
 
-Chỉ `101` đáp ứng toàn bộ điều kiện. `102` đã PUBLISHED, `103` thuộc owner khác. Hai hợp đồng có thể được chọn:
+Only `101` satisfies all conditions. `102` is `PUBLISHED`, and `103` belongs to another owner. Two contracts can be chosen:
 
-| Hợp đồng | Khi changed nhỏ hơn số ID hợp lệ phân biệt |
+| Contract | When `changed` Is Less Than Distinct Valid IDs |
 | --- | --- |
-| Xóa những bản nháp hiện đáp ứng điều kiện | Commit số dòng thực tế và trả kết quả phù hợp |
-| Phải xóa được toàn bộ tập yêu cầu | Rollback và báo yêu cầu không được áp dụng toàn bộ |
+| Delete whichever drafts currently meet conditions | Commit actual affected count and return matching result |
+| Must delete the entire requested set | Roll back and report that the full request could not be applied |
 
-Việc so sánh và quyết định phải nằm trong cùng giao dịch chứa lệnh xóa nếu muốn hoàn tác phần đã thực hiện. Không chia nhiều ID thành nhiều session tự commit rồi mới phát hiện tổng số không đạt kỳ vọng.
+The comparison and decision must happen inside the same transaction as the delete statement if partial changes need to be rolled back. Do not split IDs across separate auto-committed sessions only to discover afterward that the total fell short.
 
-Ngay cả khi số dòng bằng kỳ vọng, vẫn phải có điều kiện phạm vi đúng. Số dòng không thay thế workspace/owner trong SQL.
+Even when the row count matches expectations, proper scope filters are still required. Row counts do not replace workspace/owner conditions in SQL.
 
-### 6.4. Không nối ID thành chuỗi SQL
+### 6.4. Do Not Concatenate IDs into a SQL String
 
-Không nhận `"101,102,103"` rồi đưa vào `${ids}`. Dùng collection đã có kiểu và `<foreach>` với `#{documentId}` để tạo placeholder cho từng phần tử.
+Do not accept `"101,102,103"` and inject it via `${ids}`. Use a typed collection and `<foreach>` with `#{documentId}` to generate placeholders per element.
 
-Với danh sách rất lớn, cần xem giới hạn số tham số, kích thước SQL và thời gian giữ khóa. Chia lô là một thiết kế thực thi riêng và phải giữ nguyên điều kiện phạm vi ở từng lô.
+For very large lists, consider parameter limits, SQL size, and lock duration. Chunking into batches is a separate execution design and must retain the scope conditions on every batch.
 
-## 7. Đồng thời: xem trước không thay điều kiện lúc xóa
+## 7. Concurrency: Previewing Does Not Replace Delete-Time Conditions
 
-### 7.1. Khoảng hở giữa đọc và xóa
+### 7.1. Gap Between Read and Delete
 
-Một quy trình có thể diễn ra như sau:
+A workflow may unfold as:
 
 ```text
-A đọc tài liệu: DRAFT, version=2
-B sửa hoặc xuất bản tài liệu
-A gửi yêu cầu xóa dựa trên dữ liệu đã đọc
+A reads document: DRAFT, version=2
+B edits or publishes document
+A sends delete request based on what was read
 ```
 
-Nếu A chỉ xóa theo ID, dữ liệu hiện tại có thể không còn đáp ứng ý định ban đầu. Đưa trạng thái và phiên bản vào DELETE giúp database kiểm tra điều kiện tại thời điểm tác động.
+If A deletes by ID alone, the current data may no longer match the original intent. Putting status and version into `DELETE` lets the database check preconditions at the moment of impact.
 
-Các thao tác sửa liên quan phải cập nhật version theo cùng quy ước. Nếu một đường ghi khác thay đổi nội dung nhưng không tăng version, kiểm tra phiên bản không tự phát hiện được thay đổi đó.
+Related edit operations must increment `version` under the same convention. If another write path modifies content without incrementing `version`, version checks cannot detect that change.
 
-### 7.2. COUNT trước DELETE không phải bảo đảm nguyên tử
+### 7.2. COUNT Before DELETE Is Not an Atomic Guarantee
 
-Có thể dùng SELECT/COUNT để hiển thị trước tập dự kiến hoặc hỗ trợ người dùng hiểu tác động. Tuy nhiên, dữ liệu có thể thay đổi giữa SELECT và DELETE.
+`SELECT`/`COUNT` can be used to preview the intended set or help users understand impact. However, data can change between `SELECT` and `DELETE`.
 
-Ngay cả khi cùng giao dịch, tính nhất quán còn phụ thuộc mức cô lập và cơ chế khóa. Không mặc định hai statement ở READ COMMITTED nhìn cùng một ảnh chụp dữ liệu hoặc giữ bản ghi không thay đổi.
+Even within the same transaction, consistency depends on isolation level and locking. Do not assume two statements under `READ COMMITTED` see the same snapshot or keep the row unchanged.
 
-Nếu cần khóa trước để điều phối một quy trình phức tạp, phải thiết kế chiến lược khóa và transaction riêng. Câu DELETE cuối cùng vẫn nên mang những điều kiện nghiệp vụ và phạm vi cần thiết, không tin mù quáng vào kết quả xem trước.
+If upfront locking is needed to coordinate a complex workflow, design a dedicated locking and transaction strategy. The final `DELETE` should still carry necessary business and scope conditions rather than blindly trusting preview results.
 
-### 7.3. Retry cần có chính sách
+### 7.3. Retries Need a Policy
 
-Sau một lần xóa đã commit, lần gọi lại có thể trả zero. Nếu mất phản hồi khi commit, bên gọi cũng có thể không biết giao dịch đầu đã hoàn tất hay chưa.
+After a committed delete, a retry may return zero. If the response was lost during commit, the caller may also not know whether the first transaction completed.
 
-Hợp đồng idempotency, cách trả kết quả và audit giúp xử lý những tình huống đó. Không tự động bỏ điều kiện version hoặc owner trong lần thử lại chỉ để làm số dòng đạt một.
+Idempotency contracts, response design, and auditing help handle such situations. Do not automatically drop version or owner filters on retries just to force the row count to one.
 
-## 8. Dữ liệu liên quan, cascade và trigger
+## 8. Related Data, Cascades, and Triggers
 
-### 8.1. Khóa ngoại có thể ngăn xóa hoặc mở rộng tác động
+### 8.1. Foreign Keys Can Block Deletion or Expand Impact
 
-Nếu có bảng liên quan tham chiếu tài liệu, database có thể:
+If related tables reference the document, the database may:
 
-- Từ chối xóa khi ràng buộc không cho phép còn bản ghi con.
-- Xóa dữ liệu con theo cấu hình cascade.
-- Áp dụng một hành vi khác đã khai báo ở ràng buộc.
+- Reject deletion when constraints forbid orphaned child records.
+- Delete child data via configured cascade rules.
+- Apply another constraint-declared behavior.
 
-Với định danh ghép trong ví dụ, khóa ngoại liên quan phải giữ đủ workspace và document ID nếu đó là cách nhận diện bản ghi cha.
+With the example's composite identifier, related foreign keys must include both workspace and document ID if that is how parent records are identified.
 
-Ví dụ schema bổ sung:
+Additional schema example:
 
 ```sql
 CREATE TABLE document_revision (
@@ -425,19 +425,19 @@ CREATE TABLE document_revision (
 );
 ```
 
-Khi bật cascade, xóa một tài liệu có thể xóa nhiều revision. Không dùng `changed == 1` như bằng chứng toàn bộ database chỉ mất đúng một dòng. Giá trị JDBC của lệnh chính không phải báo cáo tổng hợp mọi bản ghi liên quan hoặc mọi tác dụng của trigger.
+When cascade is enabled, deleting one document can delete many revisions. Do not use `changed == 1` as proof that the entire database lost only one row. The primary command's JDBC return value is not an aggregate report of every related record or trigger side effect.
 
-### 8.2. Trigger và audit thuộc hành vi thực tế
+### 8.2. Triggers and Audits Are Part of Actual Behavior
 
-Trigger có thể kiểm tra điều kiện, ghi audit hoặc tác động dữ liệu khác. Cần xem các cơ chế đó khi đánh giá một thao tác xóa, thay vì chỉ đọc câu SQL trong Mapper.
+Triggers can validate conditions, write audit logs, or affect other data. Account for those mechanisms when evaluating a delete operation rather than reading only the Mapper SQL.
 
-Nếu audit bắt buộc phải nguyên tử với xóa, đặt việc ghi audit vào cùng transaction hoặc một cơ chế đảm bảo tương ứng. Thông báo ra hệ thống bên ngoài cần phối hợp với kết quả commit; gửi trước khi commit có thể công bố một thao tác sau đó bị rollback.
+If auditing must be atomic with deletion, place audit writes in the same transaction or an equivalent guaranteed mechanism. Outbound notifications to external systems must coordinate with commit results; sending before commit can publish an operation that later rolls back.
 
-Rollback cũng không biến mọi tác dụng ngoại vi thành tự động hoàn tác. Hợp đồng thực tế phải xét thành phần nào nằm trong transaction của database và thành phần nào ở ngoài nó.
+Rollback also does not automatically undo external side effects. The real contract must consider which components are inside the database transaction and which sit outside it.
 
-## 9. Xóa mềm là một hợp đồng khác
+## 9. Soft Delete Is a Different Contract
 
-Nếu cần giữ dữ liệu để phục hồi hoặc tra cứu nội bộ, có thể dùng cờ hoặc thời điểm xóa thay cho DELETE. Ví dụ biến thể sau giả định schema đã có `deleted_at`; đây không phải cột trong bảng ban đầu:
+If data must be kept for recovery or internal lookup, a flag or deletion timestamp can be used instead of `DELETE`. The variant below assumes the schema already has `deleted_at`; this column is not in the initial table:
 
 ```xml
 <update id="markOwnedDraftDeleted">
@@ -453,22 +453,22 @@ Nếu cần giữ dữ liệu để phục hồi hoặc tra cứu nội bộ, c�
 </update>
 ```
 
-Xóa mềm vẫn là thay đổi dữ liệu có điều kiện, cần kiểm tra số dòng và giao dịch. Nó còn đặt ra các yêu cầu bổ sung:
+Soft deletion is still a conditional data modification requiring row-count checks and transactions. It also introduces additional requirements:
 
-- Truy vấn thông thường phải áp dụng đúng chính sách với bản ghi đã đánh dấu.
-- Ràng buộc duy nhất và dữ liệu liên quan có thể cần thiết kế lại.
-- Chức năng phục hồi phải có hợp đồng riêng.
-- Nếu cần xóa vật lý sau đó, tác vụ vệ sinh vẫn phải giới hạn phạm vi.
+- Standard queries must consistently apply the policy for marked records.
+- Unique constraints and related data may need redesign.
+- Restoration features need their own contract.
+- If physical cleanup occurs later, cleanup jobs must still limit scope.
 
-Không tự đổi DELETE thành UPDATE trong một phương thức mà giữ tên/kết quả khiến bên gọi tưởng dữ liệu đã bị loại khỏi lưu trữ. Chọn hành vi theo yêu cầu của sản phẩm và thể hiện rõ trong hợp đồng.
+Do not silently switch `DELETE` to `UPDATE` inside a method while keeping a name/return contract that misleads callers into believing data was purged from storage. Choose behavior per product requirements and reflect it clearly in the contract.
 
-## 10. Xóa dữ liệu cũ với phạm vi và kích thước lô rõ ràng
+## 10. Deleting Old Data with Clear Scope and Batch Size
 
-Một tác vụ vệ sinh có thể có quyền và hợp đồng khác thao tác xóa của chủ sở hữu. Ví dụ xóa các bản nháp cũ trong một workspace cần ít nhất workspace, trạng thái và cutoff cố định cho lần chạy.
+A cleanup job may have different permissions and contracts from an owner's deletion. For example, deleting old drafts in a workspace needs at least the workspace, status, and a fixed cutoff for the run.
 
-Không dùng một timestamp được thay đổi tùy ý giữa các lô nếu điều đó làm phạm vi công việc khó xác định. Kiểu thời gian và múi giờ phải khớp thiết kế lưu trữ; bảng mẫu dùng TIMESTAMP không kèm múi giờ.
+Do not shift a timestamp arbitrarily between batches if doing so makes the job's scope hard to reason about. Timestamp types and time zones must match the storage design; the sample table uses `TIMESTAMP` without time zone.
 
-Với PostgreSQL, có thể tham khảo cấu trúc giới hạn tập ứng viên sau. Đây là một phương thức bổ sung minh họa, cần khai báo Mapper tương ứng và kiểm tra `batchSize` dương trước khi sử dụng:
+With PostgreSQL, you can reference the following candidate-limiting structure. This is an illustrative extra method requiring a matching Mapper declaration and positive `batchSize` validation before use:
 
 ```xml
 <delete id="purgeDraftBatch">
@@ -490,90 +490,90 @@ Với PostgreSQL, có thể tham khảo cấu trúc giới hạn tập ứng vi�
 </delete>
 ```
 
-Tập ứng viên được giới hạn, còn DELETE vẫn giữ workspace và điều kiện dữ liệu cũ. Đây là SQL theo dialect PostgreSQL, không phải cú pháp MyBatis bảo đảm chạy trên mọi database. Không thêm `LIMIT` tùy ý vào mọi DELETE mà bỏ qua cú pháp được hỗ trợ.
+Candidates are bounded, while `DELETE` still keeps the workspace and age conditions. This is PostgreSQL-dialect SQL, not MyBatis syntax guaranteed to run on every database. Do not arbitrarily add `LIMIT` to every `DELETE` while ignoring supported syntax.
 
-Chia lô làm nhỏ đơn vị tác động nhưng thay đổi ngữ nghĩa giao dịch: commit từng lô cho phép phần đã xóa được giữ lại khi lô sau thất bại. Nếu cần nguyên tử toàn bộ tập dữ liệu, phải đánh giá một thiết kế khác thay vì giả định chia lô và một transaction lớn là tương đương.
+Batching reduces the unit of impact but changes transaction semantics: committing each batch preserves already-deleted rows if a later batch fails. If full-dataset atomicity is required, evaluate another design rather than assuming chunked batches and one large transaction are equivalent.
 
-Khi có cập nhật đồng thời, số dòng của một lô và một lần xem trước không tự chứng minh toàn bộ công việc đã kết thúc. Tác vụ cần quy tắc tiến độ, dừng và thử lại phù hợp.
+Under concurrent updates, a batch's row count and an initial preview do not prove the entire cleanup is finished. Jobs need progress, stop, and retry rules.
 
-Có thể đánh giá index theo workspace, trạng thái, thời gian và khóa định danh tùy truy vấn. Chọn index bằng dữ liệu và kế hoạch thực thi thực tế; không coi một index được gợi ý là phù hợp với mọi khối lượng hoặc cách truy cập.
+Indexes on workspace, status, timestamp, and identifier keys can be evaluated depending on queries. Choose indexes using real data and execution plans; do not treat a suggested index as suitable for every volume or access pattern.
 
-## 11. Batch, cache và tích hợp Spring Boot
+## 11. Batch, Cache, and Spring Boot Integration
 
-### 11.1. Batch không bảo đảm số dòng ngay sau lời gọi
+### 11.1. Batch Does Not Guarantee Immediate Row Counts
 
-Với executor BATCH, phương thức Mapper có thể chỉ xếp lệnh vào batch. Giá trị trả ngay không được diễn giải như số dòng cuối cùng đã bị xóa ở database.
+With the `BATCH` executor, Mapper methods may only queue commands into a batch. The immediate return value must not be interpreted as the final row count deleted in the database.
 
-Ví dụ service kiểm tra `changed == 1` trong bài chọn SIMPLE để giữ hợp đồng đó. Nếu chuyển sang BATCH, cần xử lý kết quả ở thời điểm flush và vẫn nằm trong transaction có thể rollback theo yêu cầu.
+The lesson's service checking `changed == 1` chose `SIMPLE` to preserve that contract. If switching to `BATCH`, handle results at flush time while remaining inside a rollback-capable transaction as required.
 
-Không dùng phương thức trả boolean rồi mặc định mọi executor đều cung cấp kết quả xóa ngay. Kiểu trả về không thay đổi lịch thực thi của batch.
+Do not use a `boolean`-returning method and assume every executor supplies immediate delete results. The return type does not alter batch execution scheduling.
 
-### 11.2. Cache có thể ảnh hưởng kiểm tra sau xóa
+### 11.2. Caching Can Affect Post-Delete Checks
 
-Statement `<delete>` thông thường yêu cầu làm sạch cache theo cơ chế cập nhật của MyBatis. Local cache và cache cấp hai có phạm vi, thời điểm phối hợp với transaction riêng.
+A standard `<delete>` statement triggers cache clearing per MyBatis's update rules. Local cache and second-level cache have distinct scopes and transaction-coordination timing.
 
-Nếu đọc và ghi nằm ở các namespace khác nhau mà bật cache cấp hai, phải đánh giá invalidation giữa chúng. Việc gọi DELETE qua một Mapper không tự bảo đảm mọi cache của namespace khác hoặc hệ thống bên ngoài được làm mới.
+If reads and writes sit in different namespaces with second-level caching enabled, evaluate cross-namespace invalidation. Calling `DELETE` on one Mapper does not guarantee caches in other namespaces or external systems are refreshed.
 
-Khi kiểm tra dữ liệu sau commit, đọc bằng một session mới và kiểm soát cấu hình cache phù hợp giúp phân biệt dữ liệu database với kết quả có thể được phục vụ từ cache. Đừng dùng một đối tượng đã giữ trong bộ nhớ làm bằng chứng về trạng thái lưu trữ sau xóa.
+When verifying post-commit data, reading with a new session and controlling cache settings helps separate database state from cached results. Do not use an in-memory object as proof of post-delete storage state.
 
-### 11.3. Giao dịch do Spring quản lý
+### 11.3. Spring-Managed Transactions
 
-Trong Spring Boot tích hợp MyBatis, thường tiêm Mapper và đặt ranh giới giao dịch ở service bằng cơ chế Spring phù hợp. Các kiểm tra số dòng phải xảy ra trước khi transaction được commit; khi cần rollback, dùng cách phát tín hiệu lỗi được chính sách transaction xử lý.
+In Spring Boot with MyBatis, Mappers are normally injected and transaction boundaries placed on services via the appropriate Spring mechanism. Row-count checks must happen before the transaction commits; when rollback is needed, signal an error handled by the transaction policy.
 
-Mapper phải dùng đúng factory/DataSource và transaction manager. Tự mở thêm một session Java thuần trong service không đồng nghĩa session đó tham gia giao dịch Spring hiện tại.
+Mappers must use the proper factory/DataSource and transaction manager. Manually opening a standalone Java session in a service does not mean that session participates in the active Spring transaction.
 
-Với session/template được framework quản lý, không sao chép máy móc lệnh commit, rollback và close từ ví dụ Java thuần. Giữ đúng hợp đồng tài nguyên của cơ chế tích hợp đã chọn.
+With framework-managed sessions/templates, do not mechanically copy `commit`, `rollback`, and `close` calls from standalone Java examples. Follow the resource contract of the chosen integration mechanism.
 
-## 12. Kiểm thử phạm vi tác động
+## 12. Testing Affected Scope
 
-Không chỉ kiểm tra dòng mục tiêu đã mất. Cần xác minh những dòng ngoài phạm vi vẫn còn, vì đó mới là bằng chứng trực tiếp cho các điều kiện bảo vệ.
+Do not check only that the target row is gone. Verify out-of-scope rows remain intact, as that is direct evidence for the protective conditions.
 
-| Trường hợp | Kỳ vọng theo hợp đồng mẫu |
+| Scenario | Expected Behavior per Sample Contract |
 | --- | --- |
-| Đúng workspace, owner, ID, DRAFT và version | Xóa đúng một dòng |
-| Cùng ID ở workspace khác | Dòng đó vẫn còn |
-| Khác chủ sở hữu | Không xóa |
-| Trạng thái PUBLISHED | Không xóa |
-| Sai expected version | Không xóa |
-| Không tồn tại ID | Zero hoặc lỗi nghiệp vụ theo hợp đồng service |
-| Danh sách null/rỗng | Không tác động dữ liệu |
-| Danh sách có ID trùng | Không suy ra số dòng bằng số phần tử thô |
-| Tập ID có phần không hợp lệ theo điều kiện | Partial hoặc rollback đúng hợp đồng đã chọn |
-| Lỗi phát sinh sau DELETE nhưng trước commit | Giao dịch rollback theo thiết kế |
-| Có cascade/trigger | Tác động liên quan được xác minh riêng |
-| Có cập nhật đồng thời | Tiền điều kiện được kiểm tra tại thao tác xóa |
+| Valid workspace, owner, ID, DRAFT, and version | Deletes exactly one row |
+| Same ID in another workspace | That row remains intact |
+| Different owner | Not deleted |
+| `PUBLISHED` status | Not deleted |
+| Wrong expected version | Not deleted |
+| Non-existent ID | Zero or business error per service contract |
+| Null/empty list | No data affected |
+| List with duplicate IDs | Do not expect row count equal to raw element count |
+| ID set with some ineligible items | Partial or rollback per chosen contract |
+| Error after `DELETE` before commit | Transaction rolls back per design |
+| Cascades/triggers present | Related effects verified separately |
+| Concurrent updates | Preconditions checked at delete time |
 
-Thực hiện các tình huống trong database thử nghiệm có dữ liệu khởi tạo kiểm soát được. Nếu dùng rollback để cô lập kiểm thử, đồng thời cần có trường hợp xác minh hành vi commit theo đúng hợp đồng ứng dụng.
+Run scenarios against a test database with controlled initial data. If using rollback for test isolation, also include cases verifying real commit behavior per application contract.
 
-Mock Mapper có thể kiểm tra service xử lý kết quả zero/một, nhưng không chứng minh SQL giữ workspace hoặc điều kiện danh sách rỗng. Những thuộc tính đó cần kiểm tra qua metadata/SQL động và đường thực thi với database phù hợp.
+Mocking the Mapper can test how the service handles zero/one results, but it does not prove SQL retains workspace or empty-list guards. Those properties must be tested through metadata/dynamic SQL and real execution against an appropriate database.
 
-Một phép đếm trước/sau toàn bảng có thể không đủ khi có giao dịch khác thay đổi dữ liệu. Ưu tiên kiểm tra các khóa và phạm vi cụ thể của dữ liệu kiểm thử.
+Before/after full-table counts may be unreliable when other transactions modify data. Prefer checking specific keys and scopes of test data.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dùng ID không đủ định danh | Tác động nhiều workspace hoặc sai phạm vi | Giữ khóa và điều kiện phạm vi bắt buộc |
-| Mọi điều kiện đều nằm trong if | SQL có thể mất WHERE hoặc mất bộ lọc quan trọng | Viết cố định điều kiện bắt buộc |
-| Danh sách rỗng thì bỏ IN | Có thể xóa toàn bộ tập còn lại theo các điều kiện khác | Nhánh không khớp hoặc từ chối đầu vào |
-| Nối chuỗi ID/WHERE bằng thay thế chuỗi | Mất hợp đồng tham số và nguy cơ chèn SQL | Collection có kiểu, foreach, binding giá trị |
-| Không nhóm OR | Điều kiện phạm vi không áp dụng cho mọi nhánh | Dùng parentheses hoặc IN phù hợp |
-| Xem trước đúng rồi DELETE chỉ theo ID | Dữ liệu thay đổi giữa hai thao tác | Giữ tiền điều kiện trong DELETE |
-| Check số dòng sau auto-commit | Không còn cơ hội rollback lệnh đã commit | Giao dịch tường minh khi cần kiểm soát kết quả |
-| So số dòng với độ dài danh sách có trùng | Báo thiếu sai hoặc rollback không đúng ý định | Xác định tập ID phân biệt và hợp đồng |
-| Dùng kết quả tức thời của batch như số dòng cuối | Diễn giải sai thành công/thất bại | Xử lý flush result hoặc chọn executor phù hợp |
-| Coi changed=1 là chỉ mất một dòng trong hệ thống | Bỏ sót cascade, trigger và tác động liên quan | Xác minh đồ thị dữ liệu và cơ chế database |
+| Using ID alone without full identifier | Affects multiple workspaces or wrong scope | Keep full key and mandatory scope conditions |
+| Putting all conditions inside `if` | SQL can lose `WHERE` or key filters | Hardcode mandatory conditions |
+| Omitting `IN` on empty list | Can delete everything matching remaining filters | Non-matching branch or reject input |
+| Joining IDs/`WHERE` via string substitution | Loses parameter binding and risks SQL injection | Typed collection, `foreach`, value binding |
+| Not grouping `OR` | Scope filter does not apply to all branches | Use parentheses or `IN` properly |
+| Preview succeeded then `DELETE` by ID only | Data changed between the two operations | Keep preconditions in `DELETE` |
+| Checking row count after auto-commit | No chance to roll back committed statement | Explicit transaction when checking results |
+| Comparing row count to raw list length with duplicates | False missing-row error or unintended rollback | Determine distinct ID set and contract |
+| Treating batch immediate return as final row count | Misinterprets success/failure | Handle flush results or choose suitable executor |
+| Assuming `changed=1` means only one row lost system-wide | Misses cascades, triggers, and related effects | Verify data graph and database mechanisms |
 
-Các lớp bảo vệ bổ sung như quyền database hoặc interceptor chặn một số mẫu SQL cần được xem là thành phần đã cấu hình và kiểm chứng riêng. MyBatis core không tự hiểu toàn bộ phạm vi nghiệp vụ chỉ vì statement được khai báo bằng thẻ `<delete>`.
+Additional layers of defense such as database permissions or interceptors blocking certain SQL patterns must be treated as separately configured and verified components. MyBatis core does not automatically understand full business scope just because a statement uses `<delete>`.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Áp dụng schema mẫu trong ứng dụng thử nghiệm. Xóa bản nháp `101` thuộc workspace `10`, owner `7`, version `2`; xác nhận bản `101` của workspace `20` vẫn còn.
-2. Khởi tạo lại dữ liệu rồi thử sai owner, trạng thái PUBLISHED và version cũ. Phân biệt zero từ Mapper với kết quả/ngoại lệ mà service công bố.
-3. Tạo `BoundSql` cho phương thức xóa nhiều ID với danh sách rỗng và null. Xác nhận SQL luôn có điều kiện không khớp, không chỉ dựa vào suy đoán từ XML.
-4. Thử tập `[101, 102, 103]` và thiết kế hai biến thể service: chấp nhận partial hoặc yêu cầu toàn bộ. Xác định thời điểm kiểm tra số dòng và rollback.
-5. Thiết kế một cập nhật nội dung làm tăng version, sau đó kiểm tra thao tác xóa dùng version cũ. Giải thích vì sao mọi đường ghi liên quan phải giữ cùng quy ước version.
-6. Bổ sung bảng revision có cascade trong môi trường thử nghiệm. Đếm tài liệu và revision riêng để giải thích giới hạn của số dòng trả từ lệnh xóa chính.
-7. Mô tả những thay đổi cần thiết nếu dùng soft delete, chia lô vệ sinh hoặc executor BATCH. Chỉ ra hợp đồng nào không còn giống thao tác xóa một bản nháp của chủ sở hữu.
+1. Apply the sample schema in a test application. Delete draft `101` belonging to workspace `10`, owner `7`, version `2`; confirm row `101` in workspace `20` remains.
+2. Reset data and test wrong owner, `PUBLISHED` status, and stale version. Distinguish Mapper zero from the result/exception the service publishes.
+3. Generate `BoundSql` for the multi-ID delete method with empty and null lists. Confirm SQL always includes a non-matching condition rather than guessing from XML.
+4. Test `[101, 102, 103]` and implement two service variants: accepting partial results or requiring all. Identify when row counts are checked and rolled back.
+5. Implement a content update that increments version, then test a delete using the old version. Explain why all related write paths must follow the same version convention.
+6. Add the cascading revision table in a test environment. Count documents and revisions separately to explain the limits of the primary delete command's row count.
+7. Describe the changes required for soft deletion, cleanup batching, or `BATCH` executor. Point out which contracts no longer resemble deleting a single owner's draft.
 
-Bài làm đạt yêu cầu khi bạn chứng minh được cả phần đã tác động và phần bắt buộc phải giữ nguyên, đồng thời chỉ ra nơi quyết định commit/rollback. Cách thiết kế đó làm phạm vi xóa trở thành một hợp đồng có thể kiểm tra thay vì phụ thuộc vào một tập điều kiện động khó dự đoán.
+Your exercise is complete when you can demonstrate both what was affected and what had to remain untouched, while identifying where commit/rollback is decided. Designing this way turns delete scope into a testable contract instead of relying on unpredictable dynamic conditions.

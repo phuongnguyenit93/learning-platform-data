@@ -1,34 +1,34 @@
-# Kịch bản đăng ký, đặt chỗ và xác nhận trước khi lưu với Spring Web Flow
+# Registration, Booking, and Pre-Save Confirmation Scenarios with Spring Web Flow
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module **Spring Web Flow**, chúng ta học cách mô hình hóa một hành trình web có nhiều bước bằng **state**, **event**, **transition** và **subflow**, thay vì để các controller tự kiểm tra nhiều tham số rồi quyết định màn hình tiếp theo. Chương **Bản đồ Web Flow** tập trung nhận diện những tình huống nên dùng mô hình này.
+In the **Spring Web Flow** module, we learn how to model a multi-step web journey using **states**, **events**, **transitions**, and **subflows**, instead of having controllers check numerous parameters themselves and decide the next screen. The **Web Flow Map** chapter focuses on recognizing when to use this model.
 
-Ba kịch bản rất gần với ứng dụng thực tế là **đăng ký**, **đặt chỗ** và **yêu cầu người dùng xác nhận trước khi lưu**. Chúng có chung một nguyên tắc: người dùng có thể đi qua nhiều màn hình và thay đổi dữ liệu tạm, nhưng thao tác ghi dữ liệu nghiệp vụ chỉ xảy ra tại bước đã được thiết kế rõ ràng.
+Three scenarios very close to real-world applications are **registration**, **booking**, and **requiring user confirmation before saving**. They share one core principle: the user can move across multiple screens and modify temporary data, while the business data write operation only happens at a clearly designed step.
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you can:
 
-1. Phác họa các state và event cho một luồng đăng ký hoặc đặt chỗ.
-2. Phân biệt **dữ liệu bản nháp trong flow** với **bản ghi đã commit trong database**.
-3. Thiết kế bước **Review/Confirm** trước khi gọi service lưu, bao gồm quay lại sửa và hủy.
-4. Chọn `view-state`, `action-state`, `decision-state`, `end-state` và `subflow-state` đúng vai trò.
-5. Đặt form binding, validation, kiểm tra quyền, transaction và xử lý trùng lặp đúng tầng.
-6. Giải thích vì sao “còn chỗ lúc xem lại” không bảo đảm “còn chỗ lúc nhấn Đặt”.
-7. Xây dựng các kịch bản kiểm thử thành công, thất bại, hết phiên, gửi trùng và tranh chấp đồng thời.
+1. Sketch states and events for a registration or booking flow.
+2. Distinguish **draft data inside the flow** from **committed records in the database**.
+3. Design a **Review/Confirm** step before calling the save service, including going back to edit and canceling.
+4. Choose `view-state`, `action-state`, `decision-state`, `end-state`, and `subflow-state` for their proper roles.
+5. Place form binding, validation, authorization checks, transactions, and duplicate handling at the right layers.
+6. Explain why "spots available at review time" does not guarantee "spots available when clicking Book."
+7. Build test scenarios for success, failure, session expiration, duplicate submission, and concurrent contention.
 
-## 1. Nhận diện điểm chung giữa ba kịch bản
+## 1. Recognizing Common Ground Across the Three Scenarios
 
-Một trang có đúng một thao tác đơn giản thường chỉ cần Spring MVC controller và service. Nhưng với hành trình có nhiều bước, người dùng có thể gửi các event như **Next**, **Back**, **Edit**, **Confirm**, **Cancel** và cần quay lại đúng vị trí với dữ liệu đã nhập.
+A page with a single simple action usually only needs a Spring MVC controller and a service. However, in a multi-step journey, the user can emit events such as **Next**, **Back**, **Edit**, **Confirm**, and **Cancel** and needs to return to the right place with already-entered data intact.
 
-| Kịch bản | Các bước điển hình | Quyết định quan trọng | Thời điểm ghi bền vững |
+| Scenario | Typical steps | Key decisions | When durable persistence happens |
 | --- | --- | --- | --- |
-| **Đăng ký tham gia sự kiện** | Nhập thông tin → Xem lại → Xác nhận | Email hợp lệ? Đã đăng ký chưa? Sự kiện còn nhận đăng ký? | Khi service xử lý event `confirm` thành công |
-| **Đặt chỗ** | Chọn khung giờ → Nhập số người → Xem lại → Đặt | Số người hợp lệ? Còn chỗ **ở thời điểm commit**? | Khi service giữ/ghi chỗ thành công trong transaction |
-| **Xác nhận trước khi lưu** | Chỉnh sửa → Xem lại khác biệt → Xác nhận → Kết quả | Dữ liệu có đổi? Người dùng có quyền? Có xung đột phiên bản? | Khi action lưu được chạy và transaction commit |
+| **Event registration** | Enter details → Review → Confirm | Valid email? Already registered? Event still open for registration? | When the service processes `confirm` successfully |
+| **Booking** | Choose time slot → Enter guest count → Review → Book | Valid guest count? Capacity still available **at commit time**? | When the service holds/writes the booking inside a transaction |
+| **Confirmation before saving** | Edit → Review diff → Confirm → Result | Has data changed? Is user authorized? Any version conflict? | When the save action executes and the transaction commits |
 
-Mỗi kịch bản có thể có thêm bước phụ như xác minh danh tính, kiểm tra điều khoản hoặc thanh toán. Điều quyết định có dùng Web Flow hay không không phải số lượng form, mà là **độ phức tạp của hành trình, trạng thái tạm và các đường điều hướng**.
+Each scenario may include additional sub-steps such as identity verification, terms acceptance, or payment. What determines whether to use Web Flow is not the number of forms, but **the complexity of the journey, temporary state, and navigation paths**.
 
-### Mẫu chung: nhập → xem lại → lưu
+### Common Pattern: Enter → Review → Save
 
 ```mermaid
 stateDiagram-v2
@@ -47,111 +47,111 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-`edit`, `review` và `problem` thường là **`view-state`** vì người dùng cần nhìn màn hình và phát event. `persist` thường là **`action-state`** vì nó gọi service rồi chọn đường đi theo kết quả. `completed` và `cancelled` là **`end-state`** vì luồng đã kết thúc.
+`edit`, `review`, and `problem` are typically **`view-state`**s because the user needs to see a screen and emit an event. `persist` is typically an **`action-state`** because it calls a service and chooses a path based on the result. `completed` and `cancelled` are **`end-state`**s because the flow has ended.
 
-**Điểm cần khắc sâu:** transition `review → completed` chỉ là điều hướng. Nếu không có một action hoặc service ghi dữ liệu nằm trên đường đi, việc chuyển tới `end-state` có tên `completed` **không tự tạo bản ghi trong database**.
+**Key point to remember:** a `review → completed` transition is only navigation. Without an action or service writing data along the path, transitioning to an `end-state` named `completed` **does not automatically create a record in the database**.
 
-## 2. Bản đồ các khái niệm Spring Web Flow cần dùng
+## 2. Map of Spring Web Flow Concepts to Use
 
-Trước khi viết XML, hãy tách bốn loại thông tin:
+Before writing XML, separate four types of information:
 
-- **Flow definition**: bản thiết kế hành trình, mô tả các state và transition.
-- **Flow execution**: một lần chạy cụ thể cho người dùng/tab, với state hiện tại và dữ liệu bản nháp.
-- **Event**: tín hiệu như `next`, `confirm`, `back`, thường đến từ người dùng hoặc kết quả action.
-- **Transition**: quy tắc di chuyển từ state này tới state khác theo event.
+- **Flow definition**: the journey blueprint describing states and transitions.
+- **Flow execution**: a specific run for a user/tab, with a current state and draft data.
+- **Event**: a signal such as `next`, `confirm`, `back`, typically coming from the user or an action outcome.
+- **Transition**: the rule moving from one state to another upon an event.
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
-| `<view-state>` | Render màn hình và chờ event | Nhập thông tin đăng ký, xem lại đơn |
-| `<transition on="next" to="review">` | Di chuyển khi event `next` được nhận | Từ form sang Review |
-| `<action-state>` | Chạy action/service và chọn nhánh theo outcome | Ghi đăng ký, giữ chỗ |
-| `<decision-state>` | Chọn nhánh dựa trên điều kiện Boolean | Có cần bước xác minh bổ sung không? |
-| `<subflow-state>` | Gọi một flow con có input/output/outcome | Thêm khách tham dự, xác minh địa chỉ |
-| `<end-state>` | Kết thúc execution với một outcome | `registered`, `cancelled`, `soldOut` |
-| `flowScope` | Giữ dữ liệu qua các bước của cùng flow | `registrationDraft`, `bookingDraft` |
-| `viewScope` | Giữ dữ liệu thuộc màn hình hiện tại | Danh sách slot còn chỗ đang hiển thị |
-| `FlowExecutionRepository` | Lưu và khôi phục lần chạy giữa các HTTP request | Tiếp tục đúng bước Review sau khi bấm Confirm |
+| `<view-state>` | Renders a screen and waits for an event | Enter registration info, review order |
+| `<transition on="next" to="review">` | Moves when the `next` event is received | From form to Review |
+| `<action-state>` | Runs an action/service and branches by outcome | Save registration, reserve slot |
+| `<decision-state>` | Branches based on a Boolean condition | Is an extra verification step needed? |
+| `<subflow-state>` | Calls a child flow with input/output/outcome | Add attendee, verify address |
+| `<end-state>` | Ends the execution with an outcome | `registered`, `cancelled`, `soldOut` |
+| `flowScope` | Holds data across steps of the same flow | `registrationDraft`, `bookingDraft` |
+| `viewScope` | Holds data belonging to the current screen | Currently displayed list of available slots |
+| `FlowExecutionRepository` | Saves and restores the run across HTTP requests | Resume accurately at the Review step after clicking Confirm |
 
-Một lưu ý quan trọng: **HTTP request không mở liên tục trong thời gian người dùng suy nghĩ**. Khi render `view-state`, server trả response, sau đó đợi một request mới. Web Flow lưu trạng thái execution bằng repository để resume, nhưng database transaction không cần giữ mở trong thời gian chờ.
+An important note: **an HTTP request does not stay open continuously while the user thinks**. When rendering a `view-state`, the server returns a response and then waits for a new request. Web Flow saves execution state via the repository to resume later, while a database transaction does not need to stay open during the wait.
 
-### Dòng thời gian của một execution
+### Timeline of an Execution
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant W as Spring Web Flow
-    participant S as Service nghiệp vụ
+    participant S as Business Service
     participant DB as Database
-    U->>W: Mở luồng đăng ký
-    W->>W: Tạo bản nháp trong flowScope
+    U->>W: Open registration flow
+    W->>W: Create draft in flowScope
     W-->>U: Render form
-    Note over U,W: Request kết thúc; flow execution vẫn còn
-    U->>W: Gửi event next + dữ liệu form
-    W->>W: Bind, validate, tới review
-    W-->>U: Render bản xem lại
-    Note over U,W: Chưa ghi hồ sơ chính thức
-    U->>W: Gửi event confirm
+    Note over U,W: Request ends; flow execution remains
+    U->>W: Send next event + form data
+    W->>W: Bind, validate, move to review
+    W-->>U: Render review summary
+    Note over U,W: Official record not yet written
+    U->>W: Send confirm event
     W->>S: submit(draft)
-    S->>DB: Kiểm tra + INSERT/UPDATE trong transaction
-    DB-->>S: Commit thành công
+    S->>DB: Check + INSERT/UPDATE in transaction
+    DB-->>S: Commit succeeded
     S-->>W: Outcome saved
-    W-->>U: Kết thúc flow / trang kết quả
+    W-->>U: End flow / result page
 ```
 
-Đây là mô hình khái niệm. Chi tiết redirect, URL execution, view resolver và cơ chế lưu bản nháp phụ thuộc cấu hình ứng dụng.
+This is a conceptual model. Details of redirects, execution URLs, view resolvers, and draft storage mechanisms depend on application configuration.
 
-## 3. Quy tắc thiết kế: “Xem lại” chưa phải “Đã lưu”
+## 3. Design Rule: "Reviewed" Is Not Yet "Saved"
 
-Hãy phân biệt ba trạng thái nghiệp vụ:
+Distinguish three business states:
 
-| Trạng thái | Ý nghĩa | Có bản ghi nghiệp vụ bền vững? |
+| State | Meaning | Durable business record exists? |
 | --- | --- | --- |
-| **Draft trong flow** | Dữ liệu người dùng đang nhập/sửa, có thể bỏ dở | Không bắt buộc |
-| **Review** | Người dùng nhìn thấy bản tóm tắt và quyết định Confirm/Edit/Cancel | Không tự động |
-| **Committed** | Service đã xác nhận các điều kiện và commit dữ liệu | Có, theo contract nghiệp vụ |
+| **Draft in flow** | Data the user is entering/editing, may be abandoned | Not required |
+| **Review** | User sees the summary and decides Confirm/Edit/Cancel | Not automatically |
+| **Committed** | Service verified conditions and committed the data | Yes, per business contract |
 
-Ví dụ:
+For example:
 
 ```text
-Nhấn Next       → chỉ đổi state, đưa dữ liệu sang Review.
-Nhấn Edit       → quay về form, không phải rollback database.
-Nhấn Cancel     → kết thúc flow, có thể bỏ bản nháp.
-Nhấn Confirm    → bắt đầu thao tác lưu qua service.
-Service success → kết thúc ở trạng thái thành công.
-Service conflict/reject → sang màn hình giải quyết lỗi.
+Click Next       → only changes state, carries data to Review.
+Click Edit       → returns to form, not a database rollback.
+Click Cancel     → ends flow, may discard draft.
+Click Confirm    → begins save operation via service.
+Service success  → ends in success state.
+Service conflict/reject → moves to error resolution screen.
 ```
 
-Không nên kết luận rằng mọi nhấn Confirm luôn thành công. Dữ liệu có thể đã thay đổi trong khi người dùng xem lại; quyền có thể bị thu hồi; slot có thể hết chỗ. Do đó service phải kiểm tra lại **ngay thời điểm thực hiện transaction**.
+Never assume every Confirm click always succeeds. Data may have changed while the user was reviewing; permissions may have been revoked; a slot may have run out of capacity. Therefore, the service must re-verify **at the exact time the transaction executes**.
 
-Đối với ứng dụng cần **autosave bản nháp** hoặc **tạm giữ ghế trước Confirm**, đó là một yêu cầu nghiệp vụ riêng: phải có database/cache, thời gian hết hạn, chính sách giải phóng và thao tác phục hồi riêng. `flowScope` đơn thuần không tạo một lệnh giữ chỗ hay một bản nháp có thể sống qua việc hết HTTP session.
+For applications requiring **draft autosave** or **temporary seat holds before Confirm**, that is a separate business requirement: it requires a database/cache, expiration time, release policy, and dedicated recovery operations. `flowScope` alone does not create a seat hold or a draft that survives HTTP session expiration.
 
-## 4. Kịch bản A: đăng ký tham gia sự kiện
+## 4. Scenario A: Event Registration
 
-### 4.1. Yêu cầu nghiệp vụ
+### 4.1. Business Requirements
 
-Người dùng đăng ký một buổi hội thảo:
+A user registers for a workshop:
 
-1. Nhập tên, email và chọn phiên hội thảo.
-2. Hệ thống kiểm tra cú pháp form và yêu cầu trường bắt buộc.
-3. Người dùng xem lại các thông tin.
-4. Người dùng có thể quay lại sửa hoặc hủy.
-5. Chỉ khi nhấn **Xác nhận**, service mới kiểm tra còn nhận đăng ký hay không, chống đăng ký trùng và ghi dữ liệu.
+1. Enters name, email, and selects a workshop session.
+2. The system validates form syntax and required fields.
+3. The user reviews the entered details.
+4. The user can go back to edit or cancel.
+5. Only upon clicking **Confirm** does the service check whether registration is still open, prevent duplicate registrations, and write the record.
 
 ```mermaid
 flowchart TD
-    S["enterRegistration: Nhập form"] -->|"next hợp lệ"| R["reviewRegistration: Xem lại"]
-    S -->|"lỗi form"| S
+    S["enterRegistration: Enter form"] -->|"valid next"| R["reviewRegistration: Review"]
+    S -->|"form error"| S
     R -->|"edit"| S
-    R -->|"confirm"| A["submitRegistration: Gọi service"]
+    R -->|"confirm"| A["submitRegistration: Call service"]
     A -->|"created"| C(["registered"])
-    A -->|"duplicate"| D["duplicateRegistration: Báo trùng"]
+    A -->|"duplicate"| D["duplicateRegistration: Duplicate notice"]
     A -->|"closed"| E(["registrationClosed"])
     D -->|"edit"| S
     S -->|"cancel"| X(["cancelled"])
     R -->|"cancel"| X
 ```
 
-### 4.2. Flow XML mẫu
+### 4.2. Sample Flow XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -203,26 +203,26 @@ flowchart TD
 </flow>
 ```
 
-Đây là **ví dụ định hướng**, giả định có các bean `registrationDraftFactory` và `registrationFlowAction`, DTO `RegistrationDraft`, validator, view resolver và template tương ứng. `registrationFlowAction.submit(...)` được thiết kế trả về một trong ba `String` outcome: `created`, `duplicate`, `closed`. Những kết quả này phải đúng với tên event `on="..."` trong XML.
+This is a **reference example**, assuming beans `registrationDraftFactory` and `registrationFlowAction`, DTO `RegistrationDraft`, validators, a view resolver, and matching templates exist. `registrationFlowAction.submit(...)` is designed to return one of three `String` outcomes: `created`, `duplicate`, `closed`. Those outcomes must match the `on="..."` event names in XML.
 
-### 4.3. Tại sao chia thành hai view-state và một action-state?
+### 4.3. Why Split Into Two View-States and One Action-State?
 
-**`enterRegistration`** có `model="registrationDraft"`: khi event `next` được xử lý, Web Flow thực hiện binding và validation theo cấu hình trước khi chuyển state. Các `binding` giới hạn trường được nhận từ form. Trong ví dụ, service/validator vẫn cần kiểm tra định dạng email và việc `sessionId` có hợp lệ hay không.
+**`enterRegistration`** has `model="registrationDraft"`: when the `next` event is processed, Web Flow executes binding and validation per configuration before changing state. The `binding` entries restrict which fields are accepted from the form. In this example, the service/validator must still validate email format and whether `sessionId` is valid.
 
-**`reviewRegistration`** chỉ hiển thị lại DTO đã có; nó **không gọi INSERT**. Người dùng có thể đi `edit` về màn hình trước và tiếp tục sửa dữ liệu đang ở `flowScope`.
+**`reviewRegistration`** only redisplays the existing DTO; it **does not invoke INSERT**. The user can take `edit` back to the previous screen and keep editing the data in `flowScope`.
 
-**`submitRegistration`** là điểm ghi dữ liệu. Service phía server cần:
+**`submitRegistration`** is the data-writing point. The server-side service must:
 
-- Lấy người dùng đã xác thực nếu nghiệp vụ yêu cầu đăng nhập.
-- Xác định phiên hội thảo tồn tại và còn mở.
-- Kiểm tra email/đăng ký trùng theo quy tắc nghiệp vụ.
-- Ghi bản đăng ký trong một transaction.
-- Dùng unique constraint/idempotency để phòng hai request hoặc hai tab cùng tạo một bản ghi trùng.
-- Chỉ trả outcome `created` khi thao tác ghi đã thành công.
+- Retrieve the authenticated user if the business process requires login.
+- Verify that the workshop session exists and is still open.
+- Check for duplicate email/registration per business rules.
+- Write the registration record inside a transaction.
+- Use a unique constraint/idempotency to prevent two requests or two tabs from creating duplicate records.
+- Return the `created` outcome only after the write operation has succeeded.
 
-**Cảnh báo:** `@NotBlank`, `@Email` trong DTO hoặc validate ở view là hữu ích nhưng không đủ bảo vệ toàn bộ service. Client có thể tự tạo request; do đó mọi ràng buộc quan trọng cần được áp dụng ở tầng nghiệp vụ và database.
+**Warning:** `@NotBlank`, `@Email` on the DTO, or view-level validation are helpful but insufficient to protect the entire service. A client can craft raw requests; therefore every critical constraint must be enforced at the business and database layers.
 
-### 4.4. Ví dụ DTO để giữ trong flow
+### 4.4. Example DTO to Keep in the Flow
 
 ```java
 import java.io.Serializable;
@@ -243,43 +243,43 @@ public class RegistrationDraft implements Serializable {
     @NotNull
     private Long sessionId;
 
-    // Getter/setter cho các trường được phép nhập.
+    // Getters/setters for fields allowed to be entered.
 }
 ```
 
-DTO được dùng thay vì giữ `EntityManager`, kết nối database hay toàn bộ object graph JPA trong flow scope. Với repository/snapshot mặc định của Web Flow, dữ liệu lưu trong `flowScope` thường cần serializable. Không đặt thông tin bí mật không cần thiết như mật khẩu hay token thanh toán thô vào bản nháp.
+A DTO is used instead of keeping an `EntityManager`, a database connection, or an entire JPA object graph in flow scope. With Web Flow's default repository/snapshot mechanism, data stored in `flowScope` generally needs to be serializable. Do not put unnecessary secrets such as passwords or raw payment tokens into the draft.
 
-## 5. Kịch bản B: đặt chỗ với sức chứa thay đổi liên tục
+## 5. Scenario B: Booking with Continuously Changing Capacity
 
-### 5.1. Đặt chỗ không giống đăng ký chỉ có trường hợp trùng
+### 5.1. Booking Differs from Registration That Only Checks Duplicates
 
-Giả sử đặt bàn nhà hàng hoặc đặt chỗ lớp học. Người dùng cần chọn thời gian và số người. Ở thời điểm mở trang:
+Consider booking a restaurant table or a class seat. The user must select a time slot and guest count. At the moment the page opens:
 
 ```text
-10:00 — còn 3 chỗ
-11:00 — còn 5 chỗ
-14:00 — còn 1 chỗ
+10:00 — 3 spots left
+11:00 — 5 spots left
+14:00 — 1 spot left
 ```
 
-Hai người có thể cùng thấy slot 10:00 còn 3 chỗ rồi cùng đặt 2 chỗ. Nếu chỉ kiểm tra trong màn hình Review, cả hai request có thể đều nghĩ rằng hợp lệ, dẫn tới **overbooking**.
+Two people can simultaneously see 3 spots left at 10:00 and both book 2 spots. If checked only on the Review screen, both requests may think they are valid, leading to **overbooking**.
 
 ```mermaid
 sequenceDiagram
-    participant A as Người A
-    participant B as Người B
+    participant A as User A
+    participant B as User B
     participant DB as Database
-    A->>DB: Xem slot 10:00: còn 3
-    B->>DB: Xem slot 10:00: còn 3
-    Note over A,B: Mỗi người yêu cầu 2 chỗ
-    A->>DB: Confirm → giữ 2 chỗ trong transaction
-    DB-->>A: Thành công; còn 1
-    B->>DB: Confirm → kiểm tra/giữ chỗ atomically
-    DB-->>B: Không đủ chỗ; không ghi quá sức chứa
+    A->>DB: View 10:00 slot: 3 left
+    B->>DB: View 10:00 slot: 3 left
+    Note over A,B: Each requests 2 spots
+    A->>DB: Confirm → hold 2 spots in transaction
+    DB-->>A: Success; 1 left
+    B->>DB: Confirm → check/reserve capacity atomically
+    DB-->>B: Insufficient capacity; do not exceed limit
 ```
 
-**Bài học:** hiển thị số chỗ còn lại là một thông tin tại thời điểm đọc. **Việc giữ chỗ phải được bảo vệ bởi transaction và cơ chế đồng thời ở thời điểm Confirm**.
+**Lesson:** displaying remaining spots is point-in-time read information. **Reserving capacity must be protected by transactions and concurrency controls at Confirm time.**
 
-### 5.2. XML mẫu cho flow đặt chỗ
+### 5.2. Sample XML for a Booking Flow
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -336,67 +336,67 @@ sequenceDiagram
 </flow>
 ```
 
-Trong ví dụ, `bookingFlowAction.reserve(...)` trả event `reserved`, `full` hoặc `invalid`. Phần xử lý slot không hợp lệ có thể được thiết kế thành view riêng thay vì dùng chung `slotFull`; ở đây hai outcome cùng tới một view để giữ sơ đồ ngắn gọn. Điều quan trọng là ứng dụng thật phải cung cấp thông báo rõ ràng và không coi dữ liệu preview là quyết định giữ chỗ cuối.
+In this example, `bookingFlowAction.reserve(...)` returns event `reserved`, `full`, or `invalid`. Invalid-slot handling can be designed as a dedicated view instead of sharing `slotFull`; here both outcomes point to one view to keep the diagram concise. What matters is that a real application must show clear feedback and never treat preview data as the final reservation decision.
 
-### 5.3. Ba chỗ đặt logic khác nhau
+### 5.3. Three Distinct Places to Put Logic
 
-| Vị trí | Được phép làm gì? | Không nên làm gì? |
+| Location | What is allowed? | What should not be done? |
 | --- | --- | --- |
-| `selectSlot/on-render` | Đọc slot khả dụng cho màn hình | Giữ chỗ hoặc tạo reservation mỗi lần render |
-| `reviewBooking/on-render` | Tính lại tên slot, khung giờ, mức giá tham khảo | Cam kết còn chỗ đến lúc Confirm |
-| `reserveSlot/action-state` | Gọi service ghi có transaction để giữ chỗ | Dựa hoàn toàn trên giá trị `available=true` đã lưu trong flowScope |
+| `selectSlot/on-render` | Read available slots for display | Reserve capacity or create a reservation on every render |
+| `reviewBooking/on-render` | Recompute slot name, time window, reference price | Guarantee availability until Confirm |
+| `reserveSlot/action-state` | Call transactional write service to reserve | Rely solely on `available=true` previously stored in `flowScope` |
 
-`on-render` có thể chạy nhiều lần khi người dùng refresh hoặc lỗi form; vì vậy không nên chứa lệnh ghi không thể lặp. Transaction ghi thuộc service được gọi khi event `confirm` dẫn đến action-state.
+`on-render` can run multiple times when a user refreshes or hits a form error; therefore it must not contain non-idempotent write commands. The write transaction belongs to the service invoked when the `confirm` event reaches the action-state.
 
-### 5.4. Bảo vệ số chỗ trong service
+### 5.4. Protecting Capacity in the Service
 
-Một cách làm có thể sử dụng cập nhật có điều kiện trong database. Pseudocode:
+One approach uses a conditional update in the database. Pseudocode:
 
 ```java
 @Transactional
 public String reserve(BookingDraft draft, String operationKey) {
-    // 1. Xác thực người dùng và kiểm tra input ở server.
-    // 2. Nếu operationKey đã có reservation, trả cùng kết quả cũ.
-    // 3. Cập nhật sức chứa một cách nguyên tử:
+    // 1. Authenticate the user and validate input on the server.
+    // 2. If operationKey already has a reservation, return the previous result.
+    // 3. Atomically update capacity:
     //    UPDATE slot
     //       SET reserved = reserved + :guestCount
     //     WHERE id = :slotId
     //       AND capacity - reserved >= :guestCount
-    // 4. Chỉ khi có đúng 1 dòng cập nhật, tạo Reservation
-    //    với unique constraint trên operationKey.
-    // 5. Commit cả hai thay đổi trong cùng transaction.
-    // 6. Nếu không đủ sức chứa, trả "full".
+    // 4. Only when exactly 1 row is updated, create Reservation
+    //    with a unique constraint on operationKey.
+    // 5. Commit both changes in the same transaction.
+    // 6. If capacity is insufficient, return "full".
     return "reserved";
 }
 ```
 
-Đoạn trên **chỉ là thuật toán minh họa**, không phải code hoàn chỉnh chạy được: các bước kiểm tra, repository và error handling cần được triển khai. Với JPA, có thể dùng **optimistic locking `@Version`**, **pessimistic lock**, cập nhật có điều kiện hoặc cơ chế đồng thời tương ứng với database và nghiệp vụ.
+The snippet above is **only an illustrative algorithm**, not complete compilable code: validation steps, repositories, and error handling must be implemented. With JPA, you can use **optimistic locking `@Version`**, **pessimistic locks**, conditional updates, or concurrency mechanisms fitting your database and domain.
 
-Quan trọng là:
+Crucially:
 
-- Không kiểm tra `remainingSeats > 0` rồi INSERT độc lập **mà không có bảo vệ đồng thời**.
-- Thao tác điều chỉnh sức chứa và ghi reservation phải có tính nhất quán giao dịch.
-- Nếu dùng `operationKey` để chống submit trùng, nó phải được tạo/kiểm soát ở server và được ràng buộc duy nhất theo quy tắc nghiệp vụ.
-- Nếu việc đặt chỗ kéo theo gọi dịch vụ thanh toán bên ngoài, cần thêm idempotency hoặc quy trình bù trừ; rollback DB cục bộ không tự rollback thao tác ngoài hệ thống.
+- Do not check `remainingSeats > 0` and then INSERT independently **without concurrency protection**.
+- Updating capacity and inserting the reservation must share transactional consistency.
+- If using `operationKey` to prevent duplicate submissions, it must be generated/controlled on the server and uniquely constrained per business rules.
+- If booking triggers an external payment service call, add idempotency or compensation workflows; a local DB rollback does not automatically roll back external calls.
 
-### 5.5. Khi nào cần “giữ chỗ tạm” trước Confirm?
+### 5.5. When Is a "Temporary Hold" Needed Before Confirm?
 
-Một hệ thống vé có thể yêu cầu giữ chỗ 5 phút ngay khi người dùng chọn ghế. Khi đó, **giữ chỗ tạm là một thao tác nghiệp vụ thực sự**, khác với chỉ lưu `bookingDraft` trong flow:
+A ticketing system may require holding seats for 5 minutes as soon as the user picks seats. In that case, **a temporary hold is a real business operation**, different from merely keeping `bookingDraft` in the flow:
 
 ```text
-Chọn chỗ → tạo hold có expiresAt → Review/Thanh toán
-     ├── Confirm hợp lệ trước hạn → chuyển hold thành booking
-     ├── Cancel → giải phóng hold
-     └── Hết hạn → tác vụ hệ thống giải phóng hold
+Select seats → create hold with expiresAt → Review/Payment
+     ├── Valid Confirm before expiry → convert hold to booking
+     ├── Cancel → release hold
+     └── Expired → system job releases hold
 ```
 
-`FlowExecutionRepository` không tự thực thi việc giải phóng ghế khi flow hết hạn. Bạn phải thiết kế bảng hold, `expiresAt`, điều kiện chuyển trạng thái, cleanup/reconciliation và hành vi khi người dùng quay lại sau timeout.
+`FlowExecutionRepository` does not automatically release seats when a flow expires. You must design a hold table, `expiresAt`, state transition rules, cleanup/reconciliation, and behavior when the user returns after timeout.
 
-## 6. Kịch bản C: xác nhận trước khi lưu thay đổi
+## 6. Scenario C: Confirmation Before Saving Changes
 
-Không chỉ đăng ký hay booking, nhiều hệ thống quản trị cần bước **“Bạn có chắc muốn lưu?”**. Ví dụ người dùng sửa hồ sơ doanh nghiệp, cấu hình một chiến dịch hoặc thay địa chỉ giao hàng.
+Beyond registration or booking, many admin systems need an **"Are you sure you want to save?"** step. For instance, editing a business profile, configuring a campaign, or changing a shipping address.
 
-### 6.1. Mẫu luồng với màn hình xem khác biệt
+### 6.1. Flow Pattern with a Diff Review Screen
 
 ```text
 editSettings
@@ -409,17 +409,17 @@ editSettings
   └── cancel → cancelled
 ```
 
-Ở `reviewChanges`, template có thể hiển thị bảng **trước/sau**:
+On `reviewChanges`, the template can show a **before/after** table:
 
-| Trường | Giá trị hiện tại khi mở form | Giá trị người dùng muốn lưu |
+| Field | Current value when form opened | Value user wants to save |
 | --- | --- | --- |
-| Tên hiển thị | `Cửa hàng A` | `Cửa hàng A Plus` |
-| Email liên hệ | `old@example.com` | `new@example.com` |
-| Phiên bản dữ liệu | `version=7` | Bản nháp dựa trên `version=7` |
+| Display name | `Store A` | `Store A Plus` |
+| Contact email | `old@example.com` | `new@example.com` |
+| Data version | `version=7` | Draft based on `version=7` |
 
-Đây vẫn chỉ là **bản xem lại**. Nếu người khác sửa dữ liệu thành `version=8` trước khi bạn nhấn Confirm, service ghi phải phát hiện xung đột thay vì âm thầm ghi đè.
+This is still only a **review preview**. If someone else updates the record to `version=8` before you click Confirm, the write service must detect the conflict instead of silently overwriting.
 
-### 6.2. Phần XML cốt lõi
+### 6.2. Core XML Snippet
 
 ```xml
 <view-state id="reviewChanges" view="settings/review">
@@ -444,38 +444,38 @@ editSettings
 <end-state id="cancelled" />
 ```
 
-Đây là **đoạn ghép trong một flow đầy đủ**, không phải một file XML độc lập; flow phải định nghĩa thêm `editSettings`, khởi tạo `settingsDraft` và các bean/action. Khi `reload` về `editSettings`, ứng dụng cần có action tải dữ liệu mới và cách xử lý thay đổi người dùng đã nhập; chỉ chuyển state không tự giải quyết xung đột.
+This is an **excerpt within a full flow**, not a standalone XML file; the flow must additionally define `editSettings`, initialize `settingsDraft`, and provide the beans/actions. When `reload` goes back to `editSettings`, the application needs an action to load fresh data and handle the user's entered changes; transitioning state alone does not resolve the conflict.
 
-### 6.3. Tại sao cần DTO và version?
+### 6.3. Why Are DTOs and Versions Needed?
 
-Nếu flow giữ nguyên entity JPA trong `flowScope`, entity đó thường trở thành **detached** sau khi transaction đọc kết thúc. Khi xác nhận, service không nên trông chờ dirty checking của entity từ request trước.
+If a flow stores a JPA entity directly in `flowScope`, that entity usually becomes **detached** after the read transaction finishes. Upon confirmation, the service should not rely on dirty checking of an entity from an earlier request.
 
-Mô hình nên ưu tiên:
+Preferred model:
 
 ```text
-Request đầu tiên:
-  Service đọc entity → tạo SettingsDraft {id, expectedVersion, fields}
-  → lưu DTO trong flowScope
+First request:
+  Service reads entity → creates SettingsDraft {id, expectedVersion, fields}
+  → stores DTO in flowScope
 
-Request Confirm:
+Confirm request:
   Service @Transactional
-  → load lại managed entity
-  → kiểm tra quyền và expectedVersion
-  → chỉ cập nhật field cho phép
+  → reload managed entity
+  → check authorization and expectedVersion
+  → update only permitted fields
   → commit
 ```
 
-JPA `@Version` giúp phát hiện thay đổi đồng thời. Service cần xử lý xung đột có chủ đích; đừng tự `merge` một detached entity từ form mà không xem xét quyền, danh sách trường được cập nhật và dữ liệu đã bị người khác sửa.
+JPA `@Version` helps detect concurrent modifications. The service must handle conflicts intentionally; never blindly `merge` a detached entity from a form without checking permissions, allowed updatable fields, and whether someone else modified the record.
 
-## 7. Lựa chọn thành phần flow đúng với yêu cầu
+## 7. Choosing Flow Components Matching Requirements
 
-### Khi nào dùng `view-state`?
+### When to Use `view-state`?
 
-Dùng khi cần **render và chờ người dùng**. Những state như `editRegistration`, `selectSlot`, `reviewBooking`, `resolveConflict` có giao diện và nhận event.
+Use it when you need to **render and wait for the user**. States like `editRegistration`, `selectSlot`, `reviewBooking`, and `resolveConflict` have UIs and receive events.
 
-### Khi nào dùng `decision-state`?
+### When to Use `decision-state`?
 
-Dùng để chọn nhánh theo điều kiện Boolean, thường không đòi hỏi hiển thị màn hình riêng:
+Use it to branch on a Boolean condition, typically without needing to display a separate screen:
 
 ```xml
 <decision-state id="routeRegistration">
@@ -485,11 +485,11 @@ Dùng để chọn nhánh theo điều kiện Boolean, thường không đòi h�
 </decision-state>
 ```
 
-Điều kiện trên giúp điều hướng, nhưng nếu quyết định tác động tới quyền hoặc tiền bạc, service ghi vẫn phải kiểm tra lại tại thời điểm commit.
+The condition helps with routing, yet if the decision affects permissions or money, the write service must still re-verify at commit time.
 
-### Khi nào dùng `action-state`?
+### When to Use `action-state`?
 
-Dùng khi cần gọi logic nghiệp vụ và xử lý outcome:
+Use it when you need to invoke business logic and branch on outcomes:
 
 ```xml
 <action-state id="persistBooking">
@@ -499,11 +499,11 @@ Dùng khi cần gọi logic nghiệp vụ và xử lý outcome:
 </action-state>
 ```
 
-`bookingFlowAction` trả chuỗi event được định nghĩa rõ, không nhận event `reserved` do client tùy ý gửi để bỏ qua kiểm tra server.
+`bookingFlowAction` returns well-defined outcome strings, never accepting an arbitrary `reserved` event sent by a client to bypass server checks.
 
-### Khi nào dùng `subflow-state`?
+### When to Use `subflow-state`?
 
-Khi một bước là **hành trình con độc lập**, có kết quả riêng, ví dụ thêm khách vào booking hoặc xác minh người liên hệ:
+When a step is an **independent child journey** with its own outcomes, such as adding a guest to a booking or verifying a contact person:
 
 ```xml
 <subflow-state id="addGuest" subflow="guestDetails">
@@ -512,17 +512,17 @@ Khi một bước là **hành trình con độc lập**, có kết quả riêng,
 </subflow-state>
 ```
 
-Flow `guestDetails` phải tồn tại, có input/output phù hợp. `end-state id="guestAdded"` của subflow phát outcome cho flow cha; đây không phải cách kết thúc toàn bộ booking flow.
+The `guestDetails` flow must exist with appropriate inputs/outputs. The subflow's `end-state id="guestAdded"` emits an outcome to the parent flow; this is not how the entire booking flow terminates.
 
-### Khi nào dùng `end-state`?
+### When to Use `end-state`?
 
-Khi một execution đã đạt outcome cuối cùng. Ví dụ `registered`, `confirmed`, `cancelled`. Nếu nghiệp vụ đòi hỏi ghi bản đăng ký, phải **ghi thành công trước khi vào end-state thành công**.
+When an execution has reached a final outcome. For example `registered`, `confirmed`, `cancelled`. If the business process requires saving a registration, it must **succeed in writing before entering the success end-state**.
 
-## 8. Truyền dữ liệu form và tránh lưu sớm
+## 8. Passing Form Data and Avoiding Premature Saves
 
-### 8.1. `flowScope` là nơi giữ bản nháp giữa các bước
+### 8.1. `flowScope` Is Where Drafts Live Between Steps
 
-Khai báo trong `<on-start>`:
+Declared in `<on-start>`:
 
 ```xml
 <on-start>
@@ -531,13 +531,13 @@ Khai báo trong `<on-start>`:
 </on-start>
 ```
 
-`registrationDraft` có thể được truy cập trong các state cùng flow. Khi quay lại từ Review, dữ liệu có thể còn đó. Nhưng `flowScope` **không phải database** và mặc định không bảo đảm bản nháp sống qua session timeout hoặc flow execution bị loại bỏ.
+`registrationDraft` can be accessed across states of the same flow. When returning from Review, the data can still be there. However, `flowScope` **is not a database**, and by default does not guarantee drafts survive session timeouts or evicted flow executions.
 
-Với default repository/snapshot, nên dùng DTO nhỏ có thể serialize. Không đưa file upload stream, JPA connection, `EntityManager` hoặc secret không cần thiết vào flow scope.
+With the default repository/snapshot setup, prefer small serializable DTOs. Do not put upload file streams, JPA connections, `EntityManager`, or unnecessary secrets into flow scope.
 
-### 8.2. `viewScope` dành cho dữ liệu cần hiển thị riêng ở state
+### 8.2. `viewScope` Is for Data Rendered Specifically in One State
 
-Ví dụ danh sách khung giờ:
+For example, a list of time slots:
 
 ```xml
 <on-render>
@@ -546,11 +546,11 @@ Ví dụ danh sách khung giờ:
 </on-render>
 ```
 
-`viewScope.availableSlots` tồn tại khi đang ở `selectSlot`, và có thể được chuẩn bị lại mỗi lần render. Khi rời state, view scope cũ kết thúc. Điều này tốt cho danh sách tham khảo vì hệ thống nên đọc lại, không phải giữ vĩnh viễn một ảnh chụp “còn chỗ”.
+`viewScope.availableSlots` exists while inside `selectSlot` and can be re-prepared on every render. Leaving the state ends the old view scope. This works well for reference lists because the system should re-read fresh availability rather than permanently holding an "available" snapshot.
 
-### 8.3. Form binding và validation cần định nghĩa rõ
+### 8.3. Form Binding and Validation Must Be Explicitly Defined
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="enterRegistration"
@@ -566,13 +566,13 @@ Ví dụ:
 </view-state>
 ```
 
-Khi event `next` xảy ra, Web Flow có thể bind và validate model theo cơ chế đã cấu hình. Nếu binding/validation lỗi, trang được render lại để người dùng sửa. `bind="false"` ở `cancel` thể hiện việc hủy không cần bind dữ liệu form dở dang.
+When the `next` event occurs, Web Flow can bind and validate the model per the configured mechanism. If binding/validation fails, the page is re-rendered for the user to correct. `bind="false"` on `cancel` expresses that canceling does not need to bind incomplete form data.
 
-Nên dùng Bean Validation hoặc validator ứng dụng để kiểm tra định dạng, giới hạn, quy tắc liên quan nhiều trường. Những điều kiện như sự kiện đã đóng, còn ghế hay quyền ghi phải được kiểm tra lại trong service transaction.
+Use Bean Validation or application validators to check formats, limits, and cross-field rules. Conditions such as whether an event has closed, seats remain, or write permissions exist must be re-checked inside the service transaction.
 
-## 9. Tầng service là ranh giới lưu dữ liệu thực tế
+## 9. The Service Layer Is the Real Data-Persistence Boundary
 
-Một pattern đơn giản:
+A simple pattern:
 
 ```java
 @Service
@@ -585,148 +585,148 @@ public class RegistrationCommandService {
 
     @Transactional
     public RegistrationReceipt register(RegistrationDraft draft) {
-        // Kiểm tra sự kiện còn nhận đăng ký.
-        // Kiểm tra người dùng, email, dữ liệu nghiệp vụ.
-        // Chống đăng ký trùng bằng ràng buộc unique phù hợp.
-        // Tạo entity và ghi qua repository.
-        // Trả receipt sau khi lời gọi service qua transaction proxy thành công.
+        // Check that the event is still open for registration.
+        // Verify user, email, and business data.
+        // Prevent duplicate registration via appropriate unique constraint.
+        // Create entity and persist through repository.
+        // Return receipt after service call via transaction proxy succeeds.
         return receipt;
     }
 }
 ```
 
-`RegistrationRepository`, `RegistrationReceipt` và biến `receipt` là những thành phần **minh họa cần được ứng dụng triển khai**, không phải code hoàn chỉnh có thể biên dịch ngay. Trách nhiệm cốt lõi là transaction và nghiệp vụ nằm ở service, không rải lệnh SQL trong view-state hoặc template.
+`RegistrationRepository`, `RegistrationReceipt`, and the `receipt` variable are **illustrative components that the application must implement**, not complete ready-to-compile code. The core responsibility is that transactions and business rules live in the service, not scattered as SQL statements in view-states or templates.
 
-Khi `action-state` gọi bean service được quản lý bởi Spring, một method `@Transactional` chạy qua Spring transaction proxy thường có transaction ngắn cho thao tác ghi. Đừng đặt transaction kéo dài xuyên qua nhiều request giữa màn hình nhập và màn hình xác nhận.
+When an `action-state` invokes a Spring-managed service bean, a `@Transactional` method running through Spring's transaction proxy typically keeps a short transaction for the write operation. Do not span a long-running transaction across multiple requests between the input screen and the confirmation screen.
 
-### Đảm bảo chỉ báo thành công sau khi commit
+### Ensure Success Is Reported Only After Commit
 
-Nếu service ném exception do ràng buộc unique, optimistic lock hoặc lỗi database, không được âm thầm trả outcome `created`/`reserved`. Một action adapter có thể chuyển **lỗi nghiệp vụ dự kiến** thành event như `duplicate` hoặc `full`, nhưng phải để lỗi transaction được rollback đúng cách và không che các lỗi hạ tầng thành thành công.
+If the service throws an exception due to a unique constraint, optimistic lock, or database failure, never silently return `created`/`reserved`. An action adapter can translate **expected business failures** into events like `duplicate` or `full`, while letting transaction errors roll back properly and never masking infrastructure failures as success.
 
-Với thanh toán hay gọi hệ thống bên ngoài, transaction trong một database **không tự động bao phủ** mọi API remote; nếu cần, thiết kế idempotency, outbox, retry và compensation phù hợp.
+With payments or external system calls, a single-database transaction **does not automatically cover** remote APIs; where needed, design idempotency, outbox, retries, and compensation appropriately.
 
-## 10. Xử lý các tình huống mà demo thường bỏ qua
+## 10. Handling Edge Cases Demos Often Skip
 
-### 10.1. Người dùng nhấn Confirm hai lần
+### 10.1. User Clicks Confirm Twice
 
-Kể cả khi Web Flow khóa một flow execution và xóa nó khi hoàn tất, hệ thống không nên xem đó là bảo đảm **exactly-once** cho nghiệp vụ. Một request có thể bị retry, hoặc cùng thao tác được gọi qua đường API khác.
+Even when Web Flow locks a flow execution and removes it upon completion, the system should not treat that as an **exactly-once** business guarantee. A request can be retried, or the same operation can be invoked through another API path.
 
-Giải pháp: đặt idempotency key nghiệp vụ, unique constraint và transaction ở service. Nếu operation đã hoàn tất, service trả lại kết quả phù hợp thay vì tạo bản ghi thứ hai.
+Solution: enforce a business idempotency key, unique constraint, and transaction in the service. If the operation has already completed, the service returns the appropriate existing result instead of creating a second record.
 
-### 10.2. Hai người cùng đặt chỗ còn lại
+### 10.2. Two Users Book the Last Remaining Spot Simultaneously
 
-Không tin dữ liệu `availableSlots` đã render. Trong transaction ghi, sử dụng locking/cập nhật có điều kiện để tránh overbooking. Khi hết chỗ, trả outcome `full` và cho người dùng chọn lại.
+Do not trust previously rendered `availableSlots` data. Inside the write transaction, use locking or conditional updates to prevent overbooking. When out of capacity, return the `full` outcome and let the user choose again.
 
-### 10.3. Form hợp lệ nhưng dữ liệu nghiệp vụ đã lỗi thời
+### 10.3. Form Is Valid, but Business Data Has Gone Stale
 
-Ví dụ người dùng mở form khi sự kiện chưa đóng, nhưng đến lúc Confirm thì sự kiện đã đóng. Validation cú pháp trước đó không giải quyết được. Service phải đọc trạng thái mới và từ chối ghi bằng outcome `closed`.
+For example, a user opens the form while the event is still open, yet by the time they click Confirm the event has closed. Earlier syntactic validation cannot solve this. The service must read the current status and reject the write with a `closed` outcome.
 
-### 10.4. Người dùng quay lại bằng nút Back của trình duyệt
+### 10.4. User Navigates Back Using the Browser Back Button
 
-Browser history có thể chứa execution key hoặc snapshot cũ. Không mặc định rằng Back là lệnh undo dữ liệu database. Các event `edit`/`back` do flow định nghĩa dễ kiểm soát hơn. Với snapshot cũ, cần xử lý phiên hết hạn và trường hợp state không thể khôi phục.
+Browser history may contain an old execution key or snapshot. Never assume Back acts as an undo command for database records. Flow-defined `edit`/`back` events are far easier to control. For stale snapshots, handle expired sessions and unrecoverable states explicitly.
 
-### 10.5. Session hoặc flow execution hết hạn
+### 10.5. Session or Flow Execution Expires
 
-Nếu người dùng để form quá lâu, repository có thể không còn execution để resume. Ứng dụng nên thông báo hết hạn, cho khởi chạy lại hoặc khôi phục bản nháp **đã lưu riêng** nếu nghiệp vụ có chức năng đó. Không tự tạo flow execution key để “đi tiếp” từ dữ liệu không còn.
+If a user leaves a form open too long, the repository may no longer have an execution to resume. The application should show an expiration notice, allow starting over, or restore a **separately saved draft** if the business product supports it. Never fabricate a flow execution key to "continue" from lost state.
 
-### 10.6. Người dùng không còn quyền ghi
+### 10.6. User No Longer Has Write Permission
 
-Kiểm tra phân quyền lúc mở form chỉ cải thiện trải nghiệm. Khi thực hiện action lưu, service cần kiểm tra lại quyền trên bản ghi và người dùng đã xác thực. Dữ liệu form hoặc hidden field `userId`, `canConfirm` không phải nguồn quyền đáng tin cậy.
+Checking authorization when opening the form only improves UX. When executing the save action, the service must re-verify permissions on the target record and authenticated user. Form inputs or hidden fields like `userId` or `canConfirm` are not trustworthy authorization sources.
 
-### 10.7. Kết thúc flow nhưng người dùng vẫn muốn xem kết quả
+### 10.7. Flow Ends, Yet the User Still Wants to View the Result
 
-Sau khi flow đã kết thúc, không nên dựa vào `flowScope` để hiển thị hồ sơ vĩnh viễn. Service có thể trả mã đăng ký/booking ID; trang kết quả hoặc endpoint tra cứu nên đọc bản ghi đã commit theo ID với kiểm tra quyền. Với subflow, end-state có thể xuất **output** cho flow cha; với top-level flow, cách hiển thị kết quả phụ thuộc cấu hình handler/view.
+Once a flow has finished, do not rely on `flowScope` to display permanent records. The service can return a registration/booking ID; the result page or lookup endpoint should read the committed record by ID with authorization checks. For subflows, an `end-state` can expose **outputs** to the parent flow; for top-level flows, how the result is displayed depends on handler/view configuration.
 
-## 11. Checklist chọn thiết kế cho từng kịch bản
+## 11. Design Checklist per Scenario
 
-| Câu hỏi | Đăng ký sự kiện | Đặt chỗ | Cập nhật cấu hình |
+| Question | Event Registration | Booking | Settings Update |
 | --- | --- | --- | --- |
-| Form chứa dữ liệu tạm? | `RegistrationDraft` | `BookingDraft` | `SettingsDraft` |
-| Có màn hình Review? | Có, để xác nhận thông tin | Có, để xem giờ/chỗ/giá | Có, để so sánh trước–sau |
-| Cần kiểm tra lại lúc Confirm? | Sự kiện mở, không đăng ký trùng | Sức chứa/giá/slot/hold | Quyền, version dữ liệu |
-| Ghi trong `view-state`? | **Không** | **Không** | **Không** |
-| Action ghi ở đâu? | `submitRegistration` | `reserveSlot` | `persistChanges` |
-| Biến động đồng thời quan trọng? | Trùng email/suất đăng ký | **Overbooking** | **Lost update** |
-| Ràng buộc backend cần có | Unique constraint/transaction | Lock hoặc cập nhật có điều kiện | `@Version`, ACL, transaction |
-| Hủy trước Confirm | Bỏ bản nháp flow | Bỏ bản nháp; nếu có hold phải giải phóng | Không ghi các thay đổi |
-| Kết quả thành công | Registration ID | Reservation ID | ID/version mới |
+| Form holds temporary data? | `RegistrationDraft` | `BookingDraft` | `SettingsDraft` |
+| Review screen? | Yes, to confirm details | Yes, to review time/seats/price | Yes, to compare before–after |
+| Re-check at Confirm? | Event open, no duplicate registration | Capacity/price/slot/hold | Permissions, data version |
+| Write in `view-state`? | **No** | **No** | **No** |
+| Where is write action? | `submitRegistration` | `reserveSlot` | `persistChanges` |
+| Key concurrency risk? | Duplicate email/registration | **Overbooking** | **Lost update** |
+| Required backend constraint | Unique constraint/transaction | Lock or conditional update | `@Version`, ACL, transaction |
+| Cancel before Confirm | Discard flow draft | Discard draft; release hold if any | Do not save changes |
+| Success output | Registration ID | Reservation ID | New ID/version |
 
-**Kết luận của bảng:** cùng một sơ đồ Web Flow có thể tái sử dụng ý tưởng UI, nhưng **chính sách dữ liệu, transaction và concurrency khác nhau**. Không nên sao chép service đăng ký đơn giản sang booking rồi cho rằng đã có chống overbooking.
+**Table takeaway:** the same Web Flow diagram can reuse UI ideas, yet **data policies, transactions, and concurrency controls differ**. Never copy a simple registration service into booking and assume overbooking is already prevented.
 
-## 12. Thiết kế lỗi và trạng thái kết thúc
+## 12. Designing Errors and End States
 
-Các outcome nên rõ ngữ nghĩa:
+Outcomes should carry clear semantics:
 
-| Outcome | Ý nghĩa | Cách xử lý |
+| Outcome | Meaning | Handling |
 | --- | --- | --- |
-| `created` / `reserved` / `saved` | Lệnh ghi đã hoàn thành theo contract | Đi tới end-state thành công |
-| `duplicate` | Bản ghi đã tồn tại | Hiển thị lỗi/cho kiểm tra đăng ký cũ |
-| `full` | Không còn đủ sức chứa | Cho chọn khung giờ hoặc số lượng khác |
-| `closed` | Không còn nhận đăng ký | Giải thích và kết thúc theo nghiệp vụ |
-| `stale` | Dữ liệu thay đổi kể từ khi mở form | Nạp bản mới và xử lý xung đột |
-| `forbidden` | Người dùng không có quyền | Từ chối và không ghi |
-| `cancelled` | Người dùng chủ động hủy trước bước lưu | Kết thúc và giải phóng dữ liệu tạm theo chính sách |
+| `created` / `reserved` / `saved` | Write command completed per contract | Go to success end-state |
+| `duplicate` | Record already exists | Show error / allow viewing existing registration |
+| `full` | Insufficient capacity remains | Allow choosing another slot or quantity |
+| `closed` | No longer accepting registrations | Explain and finish per business rules |
+| `stale` | Data changed since form opened | Reload latest data and handle conflict |
+| `forbidden` | User lacks permission | Reject and do not write |
+| `cancelled` | User actively cancelled before saving | End and release temporary data per policy |
 
-Đừng bắt mọi lỗi kỹ thuật rồi trả `saved`: khi database không khả dụng, server cần xử lý ngoại lệ và có thể cho retry **có kiểm soát**. Nếu không chắc một giao dịch đã hoàn tất hay chưa (ví dụ mất response), cần dùng idempotency key để xác định tình trạng thực.
+Never catch every technical exception and return `saved`: when the database is unavailable, the server must handle the exception and optionally allow **controlled** retries. When uncertain whether a transaction completed (e.g., lost response), use an idempotency key to determine the actual state.
 
-Đặc biệt, `end-state` mang tên `confirmed` không chứng minh đã ghi thành công. **Đường đi vào nó phải có bằng chứng service thành công**.
+In particular, an `end-state` named `confirmed` does not prove writing succeeded. **The path entering it must have evidence of service success.**
 
-## 13. Kiểm thử theo đường đi, không chỉ theo màn hình
+## 13. Testing by Paths, Not Just by Screens
 
-Trong Web Flow có thể kiểm thử state/event bằng các công cụ kiểm thử flow và kiểm thử tích hợp Spring MVC để xem form, binding, validation và HTTP execution key hoạt động thực tế.
+In Web Flow, you can test states/events with flow testing utilities and run Spring MVC integration tests to verify forms, binding, validation, and HTTP execution keys in realistic operation.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Kịch bản | Thao tác | Kỳ vọng |
+| Scenario | Action | Expectation |
 | --- | --- | --- |
-| Đăng ký hợp lệ | Next → Review → Confirm | Service ghi **một** đăng ký; flow kết thúc `registered` |
-| Đăng ký chưa Confirm | Next → Review → Edit | Không có bản ghi mới; form giữ dữ liệu |
-| Đăng ký hủy | Cancel ở form hoặc Review | Không gọi service lưu |
-| Email sai định dạng | Submit form không hợp lệ | Ở lại `enterRegistration`, có thông báo field |
-| Đăng ký trùng | Service trả `duplicate` | Sang view thông báo trùng, không tạo bản ghi thứ hai |
-| Sự kiện đóng lúc Confirm | Service trả `closed` | Không ghi; kết thúc/hiển thị trạng thái đóng |
-| Booking còn chỗ | Select → Review → Confirm | Reservation được tạo, sức chứa cập nhật đúng |
-| Booking hết chỗ | Hai người cùng Confirm suất cuối | Chỉ số booking hợp lệ được ghi; không overbook |
-| Booking chọn lại | Service trả `full` → chooseAgain | Về chọn slot, bản nháp còn theo thiết kế |
-| Nhấn Confirm hai lần | Gửi hai request gần nhau | Không tạo hai bản ghi từ một thao tác nghiệp vụ |
-| Cập nhật dữ liệu version cũ | Người khác sửa trước Confirm | Service trả `stale`, không ghi đè |
-| Người dùng bị thu hồi quyền | Confirm sau khi quyền đổi | Service từ chối tại thời điểm ghi |
-| Flow hết hạn | Gửi key cũ | Hiển thị lỗi phiên/cho bắt đầu lại, không giả lập execution |
-| DB commit thất bại | Service ném exception | Không đi nhánh thành công; transaction rollback theo contract |
-| Trở về form bằng event Back | Review → Edit | Dữ liệu DTO còn và có thể sửa |
+| Valid registration | Next → Review → Confirm | Service writes **one** registration; flow ends at `registered` |
+| Unconfirmed registration | Next → Review → Edit | No new record; form preserves data |
+| Cancelled registration | Cancel on form or Review | Save service is not called |
+| Malformed email | Submit invalid form | Stay in `enterRegistration` with field message |
+| Duplicate registration | Service returns `duplicate` | Go to duplicate notice view, no second record created |
+| Event closed at Confirm | Service returns `closed` | No write; end/display closed status |
+| Booking with capacity | Select → Review → Confirm | Reservation created, capacity updated accurately |
+| Booking sold out | Two users confirm last spot concurrently | Only valid count recorded; no overbooking |
+| Booking re-selection | Service returns `full` → `chooseAgain` | Return to slot selection, draft intact per design |
+| Double-click Confirm | Send two requests close together | Does not create two records for one business action |
+| Update stale version | Another user edits before Confirm | Service returns `stale`, does not overwrite |
+| Revoked permission | Confirm after permissions change | Service rejects at write time |
+| Expired flow | Submit old key | Show session error/allow restart, do not fake execution |
+| DB commit failure | Service throws exception | Does not take success branch; transaction rolls back per contract |
+| Return via Back event | Review → Edit | DTO data intact and editable |
 
-### Nên kiểm tra ở những tầng nào?
+### Which Layers Should Be Tested?
 
-1. **Unit test cho policy/validator:** kiểm tra email, số người, giới hạn, rule cần xác minh.
-2. **Flow tests:** kiểm tra `state ID`, transition/event và các outcome action, không cần database thật cho mọi trường hợp.
-3. **Service integration tests:** kiểm tra transaction, unique constraint, optimistic locking hoặc atomic capacity update bằng database phù hợp.
-4. **HTTP/view tests:** kiểm tra form binding, CSRF, execution key, redirect, session timeout và xử lý lỗi trên giao diện.
-5. **Concurrency tests:** mô phỏng hai request cùng đặt suất cuối, nhiều tab, retry Confirm; không suy ra tính an toàn đồng thời chỉ từ một unit test happy path.
+1. **Unit tests for policies/validators:** verify email, guest count, limits, and rules requiring verification.
+2. **Flow tests:** verify `state ID`, transitions/events, and action outcomes without needing a real database for every case.
+3. **Service integration tests:** verify transactions, unique constraints, optimistic locking, or atomic capacity updates against an appropriate database.
+4. **HTTP/view tests:** verify form binding, CSRF, execution keys, redirects, session timeout, and UI error display.
+5. **Concurrency tests:** simulate two requests booking the last spot, multiple tabs, and Confirm retries; never infer concurrency safety from a single happy-path unit test.
 
-Một bài test chỉ khẳng định flow tới `end-state id="registered"` **chưa đủ** để chứng minh database đã được ghi, không có đăng ký trùng hay transaction không bị lỗi.
+A test asserting only that the flow reaches `end-state id="registered"` **is not enough** to prove the database was written, no duplicate registration occurred, or the transaction succeeded without error.
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercise
 
-Bạn được giao triển khai flow **đặt lịch tư vấn**. Yêu cầu:
+You are tasked with implementing a **consultation booking** flow. Requirements:
 
-- Người dùng nhập `customerName`, `email`, `slotId` và ghi chú.
-- `next` dẫn tới `reviewAppointment`, `back` trở lại form.
-- `confirm` mới được phép tạo lịch.
-- Service có thể trả `booked`, `slotTaken` hoặc `invalid`.
-- Người dùng được phép `cancel` trước Confirm.
-- Hai khách không thể cùng giữ một slot chỉ cho phép một lịch.
+- The user enters `customerName`, `email`, `slotId`, and notes.
+- `next` leads to `reviewAppointment`, `back` returns to the form.
+- Only `confirm` may create the appointment.
+- The service can return `booked`, `slotTaken`, or `invalid`.
+- The user may `cancel` before Confirm.
+- Two guests cannot simultaneously hold a slot that allows only one appointment.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Vẽ sơ đồ state, event và transition.
-2. Viết một `AppointmentDraft` (ưu tiên DTO đơn giản, `Serializable`).
-3. Khai báo form `view-state` có binder và validation.
-4. Tạo `reviewAppointment` với event `back`, `confirm`, `cancel`.
-5. Tạo `action-state` gọi `appointmentFlowAction.book(draft)`, nối đủ ba outcome.
-6. Giải thích cơ chế database nào sẽ ngăn hai người cùng đặt một slot.
-7. Xây dựng ba kiểm thử: đặt thành công, slot vừa bị người khác lấy và gửi Confirm trùng.
+1. Draw the diagram of states, events, and transitions.
+2. Write an `AppointmentDraft` (prefer a simple `Serializable` DTO).
+3. Declare the form `view-state` with binder and validation.
+4. Create `reviewAppointment` with `back`, `confirm`, and `cancel` events.
+5. Create an `action-state` calling `appointmentFlowAction.book(draft)`, wiring all three outcomes.
+6. Explain which database mechanism will prevent two people from booking the same slot.
+7. Design three tests: successful booking, slot just taken by someone else, and duplicate Confirm submission.
 
-**Gợi ý XML phần cốt lõi:**
+**Core XML hint:**
 
 ```xml
 <view-state id="reviewAppointment" view="appointment/review">
@@ -743,31 +743,31 @@ Hãy thực hiện:
 </action-state>
 ```
 
-Hãy bổ sung các state còn thiếu, model, service và một unique constraint/locking strategy ở database; đừng dùng một biến `flowScope.slotAvailable=true` để thay thế kiểm tra đồng thời.
+Fill in the missing states, model, service, and a database unique constraint/locking strategy; never use a `flowScope.slotAvailable=true` variable as a substitute for concurrency checks.
 
-## 15. Tổng kết
+## 15. Summary
 
-Đăng ký, đặt chỗ và xác nhận trước khi lưu đều có thể biểu đạt rõ bằng mẫu:
+Registration, booking, and pre-save confirmation can all be expressed clearly using the pattern:
 
 ```text
-view-state (nhập)
+view-state (enter)
    → binding/validation
-view-state (xem lại)
-   ├── back / edit → quay về nhập
-   ├── cancel → end-state hủy
-   └── confirm → action-state gọi service ghi
-                      ├── success → end-state thành công
-                      └── conflict / rejected → nhánh phục hồi
+view-state (review)
+   ├── back / edit → return to input
+   ├── cancel → cancel end-state
+   └── confirm → action-state calling write service
+                      ├── success → success end-state
+                      └── conflict / rejected → recovery branch
 ```
 
-Spring Web Flow quản lý **tiến trình điều hướng và bản nháp giữa các request**. Service và database quyết định **khi nào dữ liệu thực sự được commit**, có còn chỗ hay không, người dùng có quyền không và làm thế nào ngăn ghi trùng. Bước Review nâng chất lượng trải nghiệm, nhưng không thay thế kiểm tra nghiệp vụ ở thời điểm Confirm.
+Spring Web Flow manages **navigation progress and drafts across requests**. The service and database decide **when data actually commits**, whether capacity remains, whether the user is authorized, and how duplicate writes are prevented. The Review step improves user experience, but does not replace business checks at Confirm time.
 
-Khi hiểu được ranh giới này, bạn có thể mở rộng hành trình bằng `decision-state`, `subflow-state`, xác thực, phân quyền, kiểm thử và phục hồi lỗi mà không biến controller thành một tập hợp các câu lệnh `if/else` khó bảo trì.
+Once you understand this boundary, you can extend journeys with `decision-state`, `subflow-state`, authentication, authorization, testing, and error recovery without turning controllers into an unmaintainable tangle of `if/else` statements.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.2 Reference Guide — Essential Language Elements](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/): `flow`, `view-state`, `transition`, `end-state` và checkpoint booking.
-- [Spring Web Flow 3.0.2 Reference Guide — Variables, Scopes, Calling Sub-flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/): `flowScope`, `viewScope`, snapshot và subflow input/output.
-- [Spring Web Flow 3.0.2 Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/): model binding, validation và render action.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction ngắn ở tầng service.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): entity lifecycle, optimistic locking và giao dịch JPA.
+- [Spring Web Flow 3.0.2 Reference Guide — Essential Language Elements](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/): `flow`, `view-state`, `transition`, `end-state`, and booking checkpoints.
+- [Spring Web Flow 3.0.2 Reference Guide — Variables, Scopes, Calling Sub-flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/): `flowScope`, `viewScope`, snapshots, and subflow input/output.
+- [Spring Web Flow 3.0.2 Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/): model binding, validation, and render actions.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): short transactions at the service layer.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): entity lifecycle, optimistic locking, and JPA transactions.

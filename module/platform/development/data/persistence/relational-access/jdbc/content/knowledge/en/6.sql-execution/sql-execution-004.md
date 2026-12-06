@@ -1,67 +1,67 @@
-# Xử lý kết quả hỗn hợp gồm ResultSet và số dòng cập nhật
+# Handling Mixed Results of ResultSets and Update Counts
 
-Khi dùng **JDBC (Java Database Connectivity)** để truy cập cơ sở dữ liệu quan hệ, người học thường bắt đầu bằng hai cách thực thi SQL: gọi `executeQuery()` cho câu truy vấn trả về hàng dữ liệu và gọi `executeUpdate()` cho câu lệnh cập nhật trả về số hàng bị ảnh hưởng. Tuy nhiên, một lần thực thi có thể tạo **nhiều kết quả nối tiếp nhau**, trong đó có cả `ResultSet` và **update count** (số hàng được cập nhật hoặc chịu ảnh hưởng bởi một lệnh).
+When using **JDBC (Java Database Connectivity)** to access relational databases, learners usually start with two ways of executing SQL: calling `executeQuery()` for a query returning data rows and calling `executeUpdate()` for an update statement returning the number of affected rows. However, a single execution can produce **multiple consecutive results**, including both `ResultSet` objects and **update counts** (the number of rows updated or affected by a statement).
 
-Trường hợp này hay gặp khi gọi stored procedure, khi DBMS hỗ trợ một lần thực thi trả nhiều tập kết quả, hoặc khi một driver/DBMS cho phép chạy các lệnh có nhiều loại kết quả. Để xử lý đúng, JDBC cung cấp bộ phương thức:
+This situation commonly arises when calling stored procedures, when a DBMS supports returning multiple result sets from a single execution, or when a driver/DBMS allows running statements that yield multiple result types. To handle this properly, JDBC provides a set of methods:
 
-- `Statement.execute()`: bắt đầu thực thi và cho biết **loại kết quả đầu tiên**.
-- `Statement.getResultSet()`: lấy `ResultSet` hiện tại nếu kết quả đang xét là tập hàng.
-- `Statement.getUpdateCount()`: lấy số hàng cập nhật hiện tại nếu kết quả đang xét là update count.
-- `Statement.getMoreResults()`: chuyển sang kết quả tiếp theo.
+- `Statement.execute()`: starts execution and indicates the **type of the first result**.
+- `Statement.getResultSet()`: retrieves the current `ResultSet` if the current result is a row set.
+- `Statement.getUpdateCount()`: retrieves the current update count if the current result is an update count.
+- `Statement.getMoreResults()`: advances to the next result.
 
-Điểm dễ sai nhất là **`execute()` hoặc `getMoreResults()` trả về `false` không đồng nghĩa với “thất bại” hay “đã hết kết quả”**. Giá trị `false` có thể báo rằng kết quả hiện tại là **số dòng cập nhật**, kể cả khi số đó bằng `0`.
+The easiest mistake to make is thinking **`execute()` or `getMoreResults()` returning `false` means "failure" or "no more results"**. A `false` return value can mean the current result is an **update count**, even when that count is `0`.
 
-Bài thuộc chương **Thực thi SQL** này giải thích cơ chế từng bước, cách viết vòng lặp không bỏ sót kết quả, quản lý tài nguyên và các giới hạn cần xác minh với DBMS/driver thực tế.
+This lesson in the **SQL Execution** chapter explains the step-by-step mechanism, how to write a loop that does not miss any results, resource management, and limitations that must be verified with the actual DBMS/driver.
 
-## 1. Kết quả của một lần thực thi SQL có thể gồm những gì?
+## 1. What Can the Results of a Single SQL Execution Consist Of?
 
-Hãy hình dung một procedure xử lý đơn hàng làm các việc sau:
+Imagine an order-processing procedure performing the following steps:
 
-1. Trả về danh sách các mặt hàng cần xử lý.
-2. Cập nhật trạng thái đơn hàng.
-3. Cập nhật tồn kho.
-4. Trả về bảng tổng kết trạng thái mới.
+1. Return the list of items to process.
+2. Update the order status.
+3. Update inventory.
+4. Return a summary table of the new status.
 
-Tùy DBMS, cách định nghĩa procedure và driver, ứng dụng có thể nhận một chuỗi kết quả minh họa như sau:
+Depending on the DBMS, how the procedure is defined, and the driver, the application might receive an illustrative sequence of results like this:
 
 ~~~text
-Kết quả 1: ResultSet (3 hàng chi tiết đơn hàng)
-Kết quả 2: Update count = 1
-Kết quả 3: Update count = 0
-Kết quả 4: ResultSet (1 hàng tổng kết)
-Hết kết quả
+Result 1: ResultSet (3 order-detail rows)
+Result 2: Update count = 1
+Result 3: Update count = 0
+Result 4: ResultSet (1 summary row)
+End of results
 ~~~
 
-**Lưu ý:** đây là chuỗi giả định để diễn giải API, không phải lời hứa rằng procedure trên mọi DBMS sẽ tự động phát ra update count cho từng `UPDATE`. Một số DBMS/driver ẩn, gom, bỏ qua hoặc không hỗ trợ nhiều kết quả; những hệ quản trị khác có thể trả thêm thông báo/update count. Phải kiểm tra đúng procedure và driver.
+**Note:** This is a hypothetical sequence to explain the API, not a promise that procedures on every DBMS will automatically emit an update count for every `UPDATE`. Some DBMSs/drivers suppress, merge, skip, or do not support multiple results; other systems may return additional messages or update counts. Always test the exact procedure and driver.
 
-Hai loại kết quả cơ bản:
+Two fundamental result types:
 
-| Loại | Biểu diễn qua JDBC | Cách lấy | Ví dụ |
+| Type | JDBC Representation | How to Retrieve | Example |
 | --- | --- | --- | --- |
-| **Tập hàng** | `ResultSet` | `getResultSet()` | Hai cột `order_id`, `status` với nhiều hàng |
-| **Số hàng cập nhật** | `int` (hoặc `long` với API lớn) | `getUpdateCount()` (hoặc `getLargeUpdateCount()`) | `0`, `1`, `25` |
+| **Row set** | `ResultSet` | `getResultSet()` | Two columns `order_id`, `status` with multiple rows |
+| **Update count** | `int` (or `long` with large API) | `getUpdateCount()` (or `getLargeUpdateCount()`) | `0`, `1`, `25` |
 
-`ResultSet` có thể **rỗng** mà vẫn là một `ResultSet` hợp lệ. Tương tự, **update count bằng `0`** là một kết quả hợp lệ: câu lệnh có thể đã thực thi mà không tác động hàng nào.
+A `ResultSet` can be **empty** and still be a valid `ResultSet`. Similarly, an **update count of `0`** is a valid result: the statement may have executed without affecting any rows.
 
-Một lần thực thi cũng có thể **không tạo kết quả** nào thuộc hai loại trên. Khi đó cần xác định điểm kết thúc chuỗi bằng đúng hợp đồng JDBC.
+An execution may also **produce no results** of either type. In that case, you must detect the end of the sequence using the exact JDBC contract.
 
-## 2. Phân biệt ba phương thức `executeQuery`, `executeUpdate` và `execute`
+## 2. Distinguishing `executeQuery`, `executeUpdate`, and `execute`
 
-| Phương thức | Dùng khi nào? | Giá trị trả về | Điều không nên suy diễn |
+| Method | When to Use | Return Value | What Not to Infer |
 | --- | --- | --- | --- |
-| `executeQuery()` | Câu SQL dự kiến trả về **một `ResultSet`** | `ResultSet` | Không dùng làm vòng lặp duyệt nhiều loại kết quả |
-| `executeUpdate()` | `INSERT`/`UPDATE`/`DELETE` hoặc SQL phù hợp với update count | `int` update count hoặc `0` với một số lệnh không ảnh hưởng hàng | Không trả được chuỗi nhiều `ResultSet` |
-| `execute()` | SQL hoặc procedure có thể trả kết quả chưa biết trước hoặc nhiều kết quả | `boolean` về loại **kết quả đầu tiên** | `false` không có nghĩa có lỗi |
+| `executeQuery()` | SQL statement expected to return **a single `ResultSet`** | `ResultSet` | Not used as a loop to traverse multiple result types |
+| `executeUpdate()` | `INSERT`/`UPDATE`/`DELETE` or SQL appropriate for an update count | `int` update count or `0` for some non-row-affecting statements | Cannot return a sequence of multiple `ResultSet` objects |
+| `execute()` | SQL or procedure that may return an unknown result type or multiple results | `boolean` about the type of the **first result** | `false` does not mean an error |
 
-Đối với `execute()`:
+For `execute()`:
 
-- `true`: kết quả hiện tại là `ResultSet`; gọi `getResultSet()`.
-- `false`: kết quả hiện tại **không phải** `ResultSet`. Phải gọi `getUpdateCount()` để biết đó là update count hay không còn kết quả.
-- Nếu `getUpdateCount()` trả `-1` khi không có `ResultSet` hiện tại, chuỗi kết quả đã kết thúc.
+- `true`: the current result is a `ResultSet`; call `getResultSet()`.
+- `false`: the current result **is not** a `ResultSet`. You must call `getUpdateCount()` to find out whether it is an update count or there are no more results.
+- If `getUpdateCount()` returns `-1` when there is no current `ResultSet`, the result sequence has ended.
 
-Khi thực thi thất bại theo nghĩa JDBC, API thường **ném `SQLException`**. Vì vậy, đừng viết điều kiện `if (!statement.execute()) { throw ...; }` chỉ vì nghĩ `false` biểu thị lỗi.
+When execution fails in the JDBC sense, the API normally **throws `SQLException`**. Therefore, never write `if (!statement.execute()) { throw ...; }` thinking `false` signals failure.
 
-### Ví dụ: `execute()` trả `false` nhưng không lỗi
+### Example: `execute()` Returns `false` Without an Error
 
 ~~~java
 String sql = "UPDATE inventory SET quantity = quantity - 1 WHERE id = ?";
@@ -69,55 +69,55 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, 42L);
 
     boolean firstIsResultSet = ps.execute();
-    // Thông thường: false, vì UPDATE tạo update count.
+    // Normally: false, because UPDATE produces an update count.
 
     if (!firstIsResultSet) {
         int count = ps.getUpdateCount();
-        System.out.println("Đã tác động " + count + " hàng");
+        System.out.println("Affected " + count + " rows");
     }
 }
 ~~~
 
-Với câu lệnh `UPDATE` đơn thông thường, nên dùng `executeUpdate()` vì ý nghĩa trực tiếp hơn. Ví dụ chỉ minh họa vì sao `false` không phải lỗi.
+For a normal single `UPDATE` statement, `executeUpdate()` should be used because its intent is more direct. This example only illustrates why `false` is not an error.
 
-## 3. Cơ chế con trỏ kết quả của `Statement`
+## 3. The Result Cursor Mechanism of `Statement`
 
-Sau khi gọi `execute()`, đối tượng `Statement`/`PreparedStatement`/`CallableStatement` đang trỏ đến **kết quả đầu tiên**, nếu có. Các phương thức lấy kết quả làm việc với **kết quả hiện tại**, không trả về toàn bộ chuỗi ngay lập tức.
+After calling `execute()`, the `Statement`/`PreparedStatement`/`CallableStatement` object points to the **first result**, if any. The result-retrieval methods operate on the **current result**, rather than returning the entire sequence at once.
 
 ~~~mermaid
 flowchart TD
     A["boolean hasResultSet = statement.execute()"] --> B{"hasResultSet?"}
-    B -->|"true"| C["getResultSet(); xử lý/đóng ResultSet"]
+    B -->|"true"| C["getResultSet(); process/close ResultSet"]
     B -->|"false"| D["int count = getUpdateCount()"]
     D --> E{"count == -1?"}
-    E -->|"Có"| F["Kết thúc chuỗi"]
-    E -->|"Không"| G["Xử lý update count, kể cả 0"]
+    E -->|"Yes"| F["End of sequence"]
+    E -->|"No"| G["Process update count, including 0"]
     C --> H["hasResultSet = getMoreResults()"]
     G --> H
     H --> B
 ~~~
 
-Có hai điều kiện dừng cần kết hợp:
+Two stopping conditions must be combined:
 
-1. `getMoreResults()` (hoặc `execute()` ban đầu) trả `false`.
-2. `getUpdateCount()` trả `-1`.
+1. `getMoreResults()` (or the initial `execute()`) returns `false`.
+2. `getUpdateCount()` returns `-1`.
 
-**Chỉ khi đồng thời không có `ResultSet` hiện tại và update count là `-1` mới biết đã hết các kết quả cần duyệt.** Nếu gặp update count `0`, vẫn xử lý và tiếp tục gọi `getMoreResults()`.
+**Only when there is both no current `ResultSet` and the update count is `-1` do you know all results have been traversed.** If an update count of `0` is encountered, process it and continue calling `getMoreResults()`.
 
-Vòng lặp có thể mô tả bằng trạng thái:
+The loop can be described by state:
 
-| `hasResultSet` | `getUpdateCount()` | Diễn giải | Hành động |
+| `hasResultSet` | `getUpdateCount()` | Interpretation | Action |
 | --- | --- | --- | --- |
-| `true` | Không cần gọi | Có `ResultSet` hiện tại | Lấy và duyệt `ResultSet` |
-| `false` | `0` | Có update count bằng 0 | Ghi nhận kết quả, tiếp tục |
-| `false` | Số không âm khác | Có update count | Ghi nhận kết quả, tiếp tục |
-| `false` | `-1` | Không còn result/update count hiện tại | Dừng |
+| `true` | No need to call | Current `ResultSet` exists | Retrieve and iterate `ResultSet` |
+| `false` | `0` | Update count of 0 exists | Record result, continue |
+| `false` | Other non-negative integer | Update count exists | Record result, continue |
+| `false` | `-1` | No more current result/update count | Stop |
 
-Không dùng `getUpdateCount() == 0` để xác định kết thúc. Một câu `UPDATE ... WHERE ...` hợp lệ hoàn toàn có thể ảnh hưởng 0 hàng.
+Do not use `getUpdateCount() == 0` to detect termination. A valid `UPDATE ... WHERE ...` statement can easily affect 0 rows.
 
-## 4. Vòng lặp chuẩn để xử lý tất cả các kết quả
+## 4. Standard Loop to Process All Results
 
-Ví dụ sau sử dụng **`CallableStatement`** để gọi một procedure giả định `process_order(?)`. Cú pháp escape `{call ...}` là cú pháp JDBC dùng cho stored procedure; việc procedure có trả nhiều kết quả hay không và cách tạo procedure phụ thuộc hệ quản trị.
+The following example uses **`CallableStatement`** to invoke a hypothetical procedure `process_order(?)`. The `{call ...}` escape syntax is JDBC syntax for stored procedures; whether the procedure returns multiple results and how procedures are created depend on the DBMS.
 
 ~~~java
 import java.sql.CallableStatement;
@@ -132,7 +132,7 @@ public final class MixedResultReader {
     public static void processOrder(Connection connection, long orderId)
             throws SQLException {
 
-        // Giả định DBMS có procedure phù hợp và driver hỗ trợ kết quả hỗn hợp.
+        // Assumes the DBMS has a matching procedure and the driver supports mixed results.
         String sql = "{call process_order(?)}";
 
         try (CallableStatement cs = connection.prepareCall(sql)) {
@@ -146,7 +146,7 @@ public final class MixedResultReader {
                     try (ResultSet rs = cs.getResultSet()) {
                         ResultSetMetaData meta = rs.getMetaData();
                         int columnCount = meta.getColumnCount();
-                        System.out.println("Phần " + partNumber + ": ResultSet");
+                        System.out.println("Part " + partNumber + ": ResultSet");
 
                         while (rs.next()) {
                             for (int column = 1; column <= columnCount; column++) {
@@ -161,16 +161,16 @@ public final class MixedResultReader {
                 } else {
                     int updateCount = cs.getUpdateCount();
                     if (updateCount == -1) {
-                        break; // Không còn ResultSet hay update count.
+                        break; // No more ResultSet or update count.
                     }
 
                     partNumber++;
                     System.out.println(
-                            "Phần " + partNumber
+                            "Part " + partNumber
                             + ": update count = " + updateCount);
                 }
 
-                // Tiến sang kết quả tiếp theo; false vẫn có thể là update count.
+                // Advance to the next result; false can still be an update count.
                 hasResultSet = cs.getMoreResults();
             }
         }
@@ -178,61 +178,61 @@ public final class MixedResultReader {
 }
 ~~~
 
-Luồng của ví dụ này:
+Flow of this example:
 
-1. `cs.execute()` thực thi procedure và trả về loại kết quả đầu tiên.
-2. Nếu đó là `ResultSet`, `getResultSet()` lấy đối tượng và vòng lặp `rs.next()` đọc hết các hàng; `try-with-resources` đóng nó.
-3. Nếu không phải `ResultSet`, `getUpdateCount()` lấy số hàng tác động. `-1` nghĩa là đã hết, còn `0` vẫn là update count hợp lệ.
-4. `getMoreResults()` chuyển sang kết quả tiếp theo và vòng lặp tiếp tục.
-5. `CallableStatement` được đóng khi rời khối ngoài.
+1. `cs.execute()` runs the procedure and returns the type of the first result.
+2. If it is a `ResultSet`, `getResultSet()` retrieves it and the `rs.next()` loop reads all rows; `try-with-resources` closes it.
+3. If it is not a `ResultSet`, `getUpdateCount()` gets the affected row count. `-1` means finished, while `0` is still a valid update count.
+4. `getMoreResults()` moves to the next result and the loop continues.
+5. `CallableStatement` is closed when leaving the outer block.
 
-Ví dụ đọc cột bằng `getObject(column)` để không phụ thuộc schema của procedure minh họa; ứng dụng thực tế nên đọc theo kiểu cụ thể như `getLong`, `getString`, `getBigDecimal` và ánh xạ sang DTO. Việc in nguyên dữ liệu ra console chỉ phù hợp để học và có thể làm lộ thông tin nhạy cảm trong sản phẩm.
+The example reads columns using `getObject(column)` to stay independent of the illustrative procedure's schema; real applications should read typed methods such as `getLong`, `getString`, and `getBigDecimal`, and map to DTOs. Printing raw data to the console is suitable only for learning and could expose sensitive information in production.
 
-**Quan trọng:** vòng lặp này là thuật toán JDBC đúng về mặt điều hướng kết quả, nhưng nó không bảo đảm mọi DBMS sẽ tạo chuỗi “ResultSet, update count, ResultSet”. Cần có procedure thực tế và driver hỗ trợ; không thể chạy ví dụ nguyên trạng nếu `process_order` chưa được định nghĩa trên DB.
+**Important:** This loop is the correct JDBC algorithm for result navigation, but it does not guarantee every DBMS will emit the sequence "ResultSet, update count, ResultSet." A real procedure and a supporting driver are required; the example cannot run as-is if `process_order` is not defined in the DB.
 
-## 5. Diễn giải một chuỗi kết quả từng bước
+## 5. Tracing a Result Sequence Step by Step
 
-Giả sử một stored procedure được DBMS báo về theo trình tự:
+Suppose a stored procedure is reported by the DBMS in the following order:
 
 ~~~text
-ResultSet #1   : có 2 hàng
+ResultSet #1   : has 2 rows
 Update count #2: 1
 Update count #3: 0
-ResultSet #4   : có 1 hàng
+ResultSet #4   : has 1 row
 End
 ~~~
 
-Bảng sau mô tả vòng lặp:
+The table below traces the loop:
 
-| Lần | Giá trị `hasResultSet` | Kết quả từ API | Hành động | Kết thúc? |
+| Step | `hasResultSet` Value | API Result | Action | Done? |
 | --- | --- | --- | --- | --- |
-| Sau `execute` | `true` | `getResultSet()` có 2 hàng | Đọc và đóng tập hàng | Chưa |
-| Sau `getMoreResults` lần 1 | `false` | `getUpdateCount() = 1` | Ghi nhận 1 hàng ảnh hưởng | Chưa |
-| Sau `getMoreResults` lần 2 | `false` | `getUpdateCount() = 0` | Ghi nhận 0 hàng ảnh hưởng | Chưa |
-| Sau `getMoreResults` lần 3 | `true` | `getResultSet()` có 1 hàng | Đọc và đóng tập hàng | Chưa |
-| Sau `getMoreResults` lần 4 | `false` | `getUpdateCount() = -1` | Dừng | Có |
+| After `execute` | `true` | `getResultSet()` has 2 rows | Read and close row set | No |
+| After `getMoreResults` call 1 | `false` | `getUpdateCount() = 1` | Record 1 affected row | No |
+| After `getMoreResults` call 2 | `false` | `getUpdateCount() = 0` | Record 0 affected rows | No |
+| After `getMoreResults` call 3 | `true` | `getResultSet()` has 1 row | Read and close row set | No |
+| After `getMoreResults` call 4 | `false` | `getUpdateCount() = -1` | Stop | Yes |
 
-Đây là kiểm tra tư duy tốt: **hai lần liên tiếp nhận `false` vẫn có thể là hai update count khác nhau**. Nếu lỡ dừng ở lần `false` đầu tiên, bạn sẽ mất toàn bộ kết quả phía sau.
+This is a good mental check: **receiving `false` twice in a row can still represent two different update counts**. If you stop on the first `false`, you lose all remaining results.
 
-Một chuỗi khác có thể **bắt đầu bằng update count** hoặc **bắt đầu bằng `ResultSet` rỗng**. Thuật toán chuẩn vẫn xử lý được vì nó dựa trên loại kết quả hiện tại, không dựa trên thứ tự giả định.
+Another sequence might **start with an update count** or **start with an empty `ResultSet`**. The standard algorithm still handles it because it checks the current result type rather than assuming a fixed order.
 
-## 6. Các lỗi vòng lặp thường gặp
+## 6. Common Loop Mistakes
 
-### Lỗi A — Đọc `execute() == false` như thất bại
+### Mistake A — Treating `execute() == false` as Failure
 
 ~~~java
-// Sai về ngữ nghĩa: false có thể chỉ là update count.
+// Semantically wrong: false may simply be an update count.
 if (!statement.execute(sql)) {
     throw new IllegalStateException("SQL failed");
 }
 ~~~
 
-JDBC thông báo lỗi thực thi bằng `SQLException`. Giá trị `boolean` của `execute` liên quan đến **loại kết quả đầu tiên**.
+JDBC signals execution failures using `SQLException`. The `boolean` return value of `execute` pertains to the **type of the first result**.
 
-### Lỗi B — Dừng ngay khi `getMoreResults()` trả `false`
+### Mistake B — Stopping as Soon as `getMoreResults()` Returns `false`
 
 ~~~java
-// Sai: bỏ sót update count ở giữa chuỗi.
+// Wrong: skips update counts in the middle of the sequence.
 boolean hasResultSet = statement.execute(sql);
 while (hasResultSet) {
     try (ResultSet rs = statement.getResultSet()) {
@@ -242,89 +242,89 @@ while (hasResultSet) {
 }
 ~~~
 
-Đoạn này chỉ đọc được những `ResultSet` liên tiếp. Nếu chuỗi bắt đầu bằng update count, nó không chạy lần nào; nếu update count xuất hiện giữa chuỗi, nó dừng quá sớm.
+This snippet only reads consecutive `ResultSet` objects. If the sequence begins with an update count, the loop does not run at all; if an update count appears mid-sequence, it stops too early.
 
-### Lỗi C — Coi update count `0` là đã hết
+### Mistake C — Treating Update Count `0` as Finished
 
 ~~~java
-// Sai: 0 là một số hàng cập nhật hợp lệ.
+// Wrong: 0 is a valid affected row count.
 int count = statement.getUpdateCount();
 if (count <= 0) {
     return;
 }
 ~~~
 
-Điều kiện dừng đúng theo cơ chế duyệt kết quả là `count == -1` **trong nhánh không có `ResultSet`**.
+The correct stopping condition in the result-traversal pattern is `count == -1` **in the non-`ResultSet` branch**.
 
-### Lỗi D — Quên chuyển sang kết quả tiếp theo
+### Mistake D — Forgetting to Advance to the Next Result
 
 ~~~java
-// Sai: có thể lặp vô hạn trên cùng một result/update count.
+// Wrong: may loop infinitely on the same result/update count.
 while (true) {
     int count = statement.getUpdateCount();
     if (count == -1) {
         break;
     }
     System.out.println(count);
-    // Thiếu statement.getMoreResults().
+    // Missing statement.getMoreResults().
 }
 ~~~
 
-`getUpdateCount()` là phương thức **đọc** kết quả hiện tại. Nó không tự chuyển sang kết quả tiếp theo. `getMoreResults()` mới thực hiện bước chuyển.
+`getUpdateCount()` is a method that **reads** the current result. It does not advance to the next result. `getMoreResults()` performs the transition.
 
-### Lỗi E — Gọi `getResultSet()` sau mọi lần `getMoreResults()`
+### Mistake E — Calling `getResultSet()` After Every `getMoreResults()`
 
-Nếu `getMoreResults()` trả `false`, kết quả có thể là update count. `getResultSet()` lúc đó thường trả `null`; không được gọi `rs.next()` khi chưa xác định có tập hàng.
+If `getMoreResults()` returns `false`, the result may be an update count. `getResultSet()` usually returns `null` in that case; never call `rs.next()` without first confirming there is a row set.
 
-## 7. Vòng đời `ResultSet` khi có nhiều kết quả
+## 7. `ResultSet` Lifecycle When There Are Multiple Results
 
-`ResultSet` có thể gắn với cursor và tài nguyên trên máy chủ. Khi chuyển tới kết quả tiếp theo, cần xác định phải làm gì với tập hàng hiện tại.
+A `ResultSet` may be tied to server-side cursors and resources. When moving to the next result, you must determine what to do with the current row set.
 
-Theo hợp đồng JDBC, phương thức **`getMoreResults()` không tham số** mặc định đóng `ResultSet` hiện tại khi chuyển sang kết quả tiếp theo. Tuy nhiên, nên **đóng tường minh** bằng `try-with-resources` ngay sau khi đọc hết để mã có ranh giới tài nguyên rõ ràng.
+Per the JDBC contract, the **no-argument `getMoreResults()`** method closes the current `ResultSet` by default when moving to the next result. However, you should **close it explicitly** with `try-with-resources` immediately after finishing reading so the code has clear resource boundaries.
 
-JDBC còn có overload:
+JDBC also provides an overload:
 
 ~~~java
 boolean nextIsResultSet =
         statement.getMoreResults(Statement.CLOSE_CURRENT_RESULT);
 ~~~
 
-Các lựa chọn chuẩn:
+Standard options:
 
-| Hằng | Ý nghĩa |
+| Constant | Meaning |
 | --- | --- |
-| `Statement.CLOSE_CURRENT_RESULT` | Đóng `ResultSet` hiện tại khi chuyển tiếp |
-| `Statement.KEEP_CURRENT_RESULT` | Giữ `ResultSet` hiện tại mở nếu driver hỗ trợ |
-| `Statement.CLOSE_ALL_RESULTS` | Đóng tất cả `ResultSet` đã mở từ statement trước khi chuyển tiếp |
+| `Statement.CLOSE_CURRENT_RESULT` | Closes the current `ResultSet` when advancing |
+| `Statement.KEEP_CURRENT_RESULT` | Keeps the current `ResultSet` open if supported by the driver |
+| `Statement.CLOSE_ALL_RESULTS` | Closes all `ResultSet` objects previously opened by this statement before advancing |
 
-Nếu cần giữ nhiều `ResultSet` mở đồng thời, kiểm tra:
+If you need to keep multiple `ResultSet` objects open simultaneously, check:
 
 ~~~java
 boolean supportsMultipleOpenResults =
         connection.getMetaData().supportsMultipleOpenResults();
 ~~~
 
-Không nên giữ nhiều tập hàng mở chỉ để thuận tiện khi phần lớn ứng dụng có thể đọc, ánh xạ rồi đóng từng kết quả. **`KEEP_CURRENT_RESULT` không được bảo đảm khả dụng với mọi driver**, và các con trỏ mở lâu có thể giữ tài nguyên DBMS hoặc chặn việc tái sử dụng statement/connection.
+Do not keep multiple row sets open merely for convenience when most applications can read, map, and close each result individually. **`KEEP_CURRENT_RESULT` is not guaranteed to be available on every driver**, and long-lived open cursors can hold DBMS resources or block statement/connection reuse.
 
-### Tại sao phải đọc xong hoặc đóng `ResultSet` trước khi chuyển?
+### Why Finish Reading or Close `ResultSet` Before Advancing?
 
-Một số driver **stream dữ liệu từ mạng** thay vì tải toàn bộ hàng vào bộ nhớ. Nếu ứng dụng đang đọc dở tập kết quả đầu rồi gọi `getMoreResults()`, driver có thể cần bỏ qua/phóng thích các hàng còn lại hoặc phát sinh hành vi riêng. Với truy vấn lớn, thao tác đó có thể tốn thời gian, mạng và tài nguyên.
+Some drivers **stream data over the network** instead of loading all rows into memory. If the application is halfway through reading the first result set and calls `getMoreResults()`, the driver may have to discard/drain the remaining rows or exhibit driver-specific behavior. For large queries, that operation can waste time, network bandwidth, and resources.
 
-Thiết kế an toàn là: xác định liệu nghiệp vụ cần mọi hàng hay không; đọc/đóng tập hiện tại một cách có chủ đích; sau đó mới chuyển sang kết quả tiếp theo. Không giữ cursor sau khi đã đóng statement hoặc connection.
+The safe design is: decide whether the business logic needs all rows; intentionally read/close the current set; and only then advance to the next result. Never keep a cursor after closing the statement or connection.
 
-## 8. Có thể dùng `PreparedStatement` thay `CallableStatement` không?
+## 8. Can `PreparedStatement` Be Used Instead of `CallableStatement`?
 
-Có. Các phương thức quản lý nhiều kết quả được định nghĩa trên `Statement` và cũng áp dụng cho `PreparedStatement`/`CallableStatement` khi driver hỗ trợ:
+Yes. The methods for managing multiple results are defined on `Statement` and also apply to `PreparedStatement`/`CallableStatement` when supported by the driver:
 
 ~~~java
-String sql = "/* câu SQL cụ thể mà DBMS hỗ trợ nhiều kết quả */";
+String sql = "/* specific SQL supported by the DBMS to return multiple results */";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     boolean hasResultSet = ps.execute();
     while (true) {
         if (hasResultSet) {
             try (ResultSet rs = ps.getResultSet()) {
                 while (rs.next()) {
-                    // Đọc kết quả hiện tại.
+                    // Read current result.
                 }
             }
         } else {
@@ -332,16 +332,16 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
             if (count == -1) {
                 break;
             }
-            // Xử lý update count, kể cả 0.
+            // Handle update count, including 0.
         }
         hasResultSet = ps.getMoreResults();
     }
 }
 ~~~
 
-Ví dụ khung này chưa có SQL cụ thể vì **khả năng trả nhiều loại kết quả không giống nhau giữa các DBMS**. Với `PreparedStatement`, hãy gắn toàn bộ tham số bằng `setXxx` trước `execute()` như bình thường.
+This skeleton example has no concrete SQL because **the ability to return multiple result types varies across DBMSs**. With `PreparedStatement`, bind all parameters via `setXxx` before calling `execute()` as usual.
 
-Không nên suy ra rằng chỉ cần nối:
+Do not assume that simply concatenating:
 
 ~~~sql
 SELECT ...;
@@ -349,17 +349,17 @@ UPDATE ...;
 SELECT ...;
 ~~~
 
-thì mọi driver sẽ cho thực thi và trả ba kết quả trong một lần gọi. Một số driver **không cho phép nhiều statement trong một lệnh**, một số cần cấu hình riêng, và việc bật chế độ chạy nhiều câu lệnh có thể ảnh hưởng bảo mật. Ưu tiên API phù hợp với DBMS, stored procedure có hợp đồng rõ ràng hoặc tách các câu lệnh thành các lần gọi có quản lý transaction.
+will let every driver execute and return three results in one call. Some drivers **disallow multiple statements in one command**, some require special configuration, and enabling multi-statement execution can carry security implications. Prefer DBMS-appropriate APIs, stored procedures with clear contracts, or splitting statements into separate calls managed within a transaction.
 
-## 9. `CallableStatement`: kết quả hỗn hợp và OUT parameter
+## 9. `CallableStatement`: Mixed Results and OUT Parameters
 
-Stored procedure còn có thể trả **OUT parameter** bên cạnh `ResultSet` và update count. Đây là ba kênh thông tin khác nhau:
+Stored procedures can also return **OUT parameters** alongside `ResultSet` objects and update counts. These are three distinct information channels:
 
-- **`ResultSet`:** bảng dữ liệu có nhiều hàng/cột.
-- **Update count:** số hàng ảnh hưởng của một kết quả thuộc loại cập nhật.
-- **OUT parameter:** giá trị được procedure gán vào tham số đầu ra.
+- **`ResultSet`:** a tabular dataset with rows and columns.
+- **Update count:** the affected row count of an update-type result.
+- **OUT parameter:** a value assigned by the procedure to an output parameter.
 
-Ví dụ minh họa procedure có tham số đầu vào và đầu ra kiểu số nguyên:
+Illustrative example of a procedure with an input parameter and an integer output parameter:
 
 ~~~java
 import java.sql.CallableStatement;
@@ -370,7 +370,7 @@ import java.sql.Types;
 
 public static int executeProcedure(Connection connection, long orderId)
         throws SQLException {
-    // Chỉ chạy nếu DBMS có procedure với hợp đồng đầu vào/đầu ra tương ứng.
+    // Run only if the DBMS has a procedure with the corresponding input/output contract.
     String call = "{call process_order_with_status(?, ?)}";
     try (CallableStatement cs = connection.prepareCall(call)) {
         cs.setLong(1, orderId);
@@ -381,7 +381,7 @@ public static int executeProcedure(Connection connection, long orderId)
             if (hasResultSet) {
                 try (ResultSet rs = cs.getResultSet()) {
                     while (rs.next()) {
-                        // Xử lý từng hàng.
+                        // Process each row.
                     }
                 }
             } else {
@@ -389,47 +389,47 @@ public static int executeProcedure(Connection connection, long orderId)
                 if (updateCount == -1) {
                     break;
                 }
-                // Xử lý update count.
+                // Process update count.
             }
             hasResultSet = cs.getMoreResults();
         }
 
-        return cs.getInt(2); // OUT parameter, sau khi xử lý các result.
+        return cs.getInt(2); // OUT parameter, after processing results.
     }
 }
 ~~~
 
-Ví dụ dùng thứ tự đọc **các result/update count trước, OUT parameter sau**, phù hợp với nhiều driver/procedure. Tuy nhiên một số hệ quản trị có quy định khác, hoặc procedure không thể trả đồng thời những loại kết quả này theo cách trên. Hãy xem tài liệu driver về `CallableStatement`, OUT parameter và nhiều result set.
+The example reads **results/update counts first, OUT parameters afterward**, which suits many drivers and procedures. However, some DBMSs have different rules, or a procedure cannot simultaneously return all of these result types in this manner. Check driver documentation regarding `CallableStatement`, OUT parameters, and multiple result sets.
 
-Không xem OUT parameter như một update count. Giá trị trả bởi `cs.getInt(2)` được lấy từ tham số đã đăng ký bằng `registerOutParameter`, không phải từ `getUpdateCount()`.
+Do not treat an OUT parameter as an update count. The value returned by `cs.getInt(2)` comes from the parameter registered via `registerOutParameter`, not from `getUpdateCount()`.
 
-## 10. Số dòng cập nhật có những giới hạn nào?
+## 10. What Are the Limitations of Update Counts?
 
-`getUpdateCount()` trả về `int` cho **kết quả cập nhật hiện tại**. Trong hợp đồng JDBC, giá trị `-1` được dùng khi không có update count hiện tại (ví dụ đang ở `ResultSet` hoặc hết kết quả). Vì vậy:
+`getUpdateCount()` returns an `int` for the **current update result**. Under the JDBC contract, `-1` is used when there is no current update count (for example, when positioned at a `ResultSet` or when results are exhausted). Therefore:
 
-- `0` có thể biểu thị câu lệnh hợp lệ không ảnh hưởng hàng nào.
-- `1` có thể biểu thị một hàng bị ảnh hưởng.
-- Một số DBMS phân biệt “hàng khớp điều kiện” và “hàng thực sự đổi giá trị”; cách báo count có thể phụ thuộc driver/cấu hình.
-- Một số lệnh không phải DML có thể tạo update count `0` hoặc không trả count theo quy tắc DBMS.
-- Update count **không phải** mã trạng thái thành công/thất bại chung cho mọi nghiệp vụ.
+- `0` can indicate a valid statement that affected no rows.
+- `1` can indicate one row was affected.
+- Some DBMSs distinguish between "matched rows" and "rows whose values actually changed"; how counts are reported can depend on the driver/configuration.
+- Some non-DML statements may produce an update count of `0` or no count per DBMS rules.
+- An update count **is not** a generic success/failure status code for all business logic.
 
-Nếu hệ thống có khả năng cập nhật số hàng vượt giới hạn `int`, JDBC mới có `getLargeUpdateCount()` trả `long` và những phương thức tương ứng như `executeLargeUpdate()`. Cần kiểm tra mức hỗ trợ của driver; không thay `getUpdateCount()` bằng ép kiểu `long` rồi cho rằng đã loại bỏ giới hạn.
+If the system might update more rows than the `int` limit, newer JDBC provides `getLargeUpdateCount()` returning `long` and corresponding methods such as `executeLargeUpdate()`. Driver support must be verified; do not replace `getUpdateCount()` with a cast to `long` and assume the limit has been removed.
 
-### Không nhầm với batch update count
+### Do Not Confuse with Batch Update Counts
 
-`executeBatch()` trả một **mảng số lượng kết quả** tương ứng các lệnh trong batch:
+`executeBatch()` returns an **array of counts** corresponding to the statements in the batch:
 
 ~~~java
 int[] counts = statement.executeBatch();
 ~~~
 
-Trong batch, JDBC có thể dùng các giá trị đặc biệt như `Statement.SUCCESS_NO_INFO` (thực thi thành công nhưng không biết số hàng) và `Statement.EXECUTE_FAILED` (lệnh thất bại trong cách báo cáo batch phù hợp). Các giá trị này **không phải** quy tắc dừng `-1` của vòng lặp `getUpdateCount()`, và khi batch lỗi có thể gặp `BatchUpdateException`.
+In a batch, JDBC may use special values such as `Statement.SUCCESS_NO_INFO` (executed successfully but row count unknown) and `Statement.EXECUTE_FAILED` (statement failed in the applicable batch reporting mode). These values **are not** the `-1` stopping rule of the `getUpdateCount()` loop, and when a batch errors out, `BatchUpdateException` may occur.
 
-Đừng dùng vòng lặp `getMoreResults()` để thay thế việc xử lý mảng kết quả batch. Hai API có mô hình kết quả khác nhau.
+Do not use a `getMoreResults()` loop to replace handling the batch result array. The two APIs have different result models.
 
-### Không nhầm với khóa được sinh tự động
+### Do Not Confuse with Auto-Generated Keys
 
-Khi thực thi `INSERT` và cần đọc khóa mới, JDBC có `getGeneratedKeys()`, thường dùng cùng `Statement.RETURN_GENERATED_KEYS` theo khả năng driver:
+When executing an `INSERT` and needing to read new keys, JDBC provides `getGeneratedKeys()`, typically used together with `Statement.RETURN_GENERATED_KEYS` as supported by the driver:
 
 ~~~java
 String sql = "INSERT INTO customer (name) VALUES (?)";
@@ -446,20 +446,20 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-`getGeneratedKeys()` là một cơ chế **riêng** để lấy các giá trị khóa được sinh; không được mặc định rằng tập kết quả này sẽ xuất hiện như một phần tử trong chuỗi `getMoreResults()`. Khả năng hỗ trợ, kiểu và số cột khóa phụ thuộc DBMS/driver.
+`getGeneratedKeys()` is a **separate** mechanism for retrieving generated key values; never assume this result set will appear as an element in the `getMoreResults()` sequence. Support, types, and number of key columns depend on the DBMS/driver.
 
-## 11. Giao dịch và lỗi khi xử lý nhiều kết quả
+## 11. Transactions and Errors When Handling Multiple Results
 
-Một lần `execute()` có thể kích hoạt những thay đổi dữ liệu. Việc nhận được một `ResultSet` hoặc update count **không có nghĩa mọi thay đổi đã được commit theo yêu cầu nghiệp vụ**. Transaction cần được quản lý theo ranh giới phù hợp.
+A single `execute()` call can trigger data changes. Receiving a `ResultSet` or an update count **does not mean all changes have been committed according to business requirements**. Transactions must be managed across appropriate boundaries.
 
-Với `autoCommit=false`, nếu procedure thực hiện nhiều thay đổi, ứng dụng phải quyết định `commit()` khi toàn bộ kết quả đã được xử lý và các điều kiện nghiệp vụ đều đạt. Nếu đọc result set, update count hoặc OUT parameter bị lỗi giữa chừng, thông thường cần `rollback()` để hủy transaction trong giới hạn DBMS cho phép.
+With `autoCommit=false`, if a procedure performs multiple modifications, the application must decide to `commit()` once all results have been processed and all business conditions are met. If reading a result set, update count, or OUT parameter fails midway, `rollback()` is normally needed to abort the transaction within what the DBMS permits.
 
 ~~~java
 boolean originalAutoCommit = connection.getAutoCommit();
 connection.setAutoCommit(false);
 try {
-    // Gọi procedure và duyệt hết chuỗi kết quả.
-    // Kiểm tra các điều kiện nghiệp vụ trước khi chấp nhận.
+    // Call procedure and iterate through the entire result sequence.
+    // Check business conditions before accepting.
     connection.commit();
 } catch (SQLException | RuntimeException failure) {
     try {
@@ -469,29 +469,29 @@ try {
     }
     throw failure;
 } finally {
-    // Chỉ khôi phục sau khi transaction đã được xử lý rõ ràng.
+    // Restore only after the transaction has been explicitly handled.
     connection.setAutoCommit(originalAutoCommit);
 }
 ~~~
 
-Đây là mẫu minh họa ranh giới giao dịch, chưa phải đoạn chương trình tự chạy vì `connection` đã được khai báo ở ngoài. Nếu dùng transaction manager của framework, để framework sở hữu commit/rollback. Việc khôi phục trạng thái khi rollback/commit bị lỗi cần tuân theo cơ chế connection pool; không mặc định kết nối còn an toàn để tái sử dụng.
+This is a pattern illustrating transaction boundaries, not a self-contained runnable snippet since `connection` is declared outside. If using a framework transaction manager, let the framework own commit/rollback. Restoring state when rollback/commit fails must follow the connection pool's mechanism; never assume the connection is still safe for reuse.
 
-**Lưu ý DBMS:** stored procedure có thể có quy tắc transaction riêng, một số loại lệnh có implicit commit hoặc không được chạy trong transaction theo cách bạn dự kiến. Hãy xác minh ngữ nghĩa đó trước khi cho rằng `rollback()` luôn hủy được mọi tác động.
+**DBMS note:** stored procedures can have their own transaction rules; some statement types perform an implicit commit or do not run inside transactions the way you expect. Verify those semantics before assuming `rollback()` always cancels every effect.
 
-### Lỗi xuất hiện sau một vài kết quả
+### Errors Appearing After Several Results
 
-Một procedure có thể trả tập hàng đầu tiên rồi phát sinh lỗi khi thực hiện phần tiếp theo. Vì thế:
+A procedure may return the first row set and then raise an error while executing a subsequent part. Therefore:
 
-- Nhận thành công `ResultSet` đầu tiên **không chứng minh** các kết quả sau đều thành công.
-- `SQLException` có thể phát sinh ở `execute()`, `ResultSet.next()`, `getMoreResults()`, `getUpdateCount()` hoặc thao tác khác, tùy driver.
-- Không kết luận nghiệp vụ thành công chỉ vì đã nhận update count dương của một bước.
-- Nên duyệt/kiểm tra đầy đủ các kết quả mà hợp đồng nghiệp vụ yêu cầu, sau đó mới hoàn tất transaction.
+- Successfully receiving the first `ResultSet` **does not prove** subsequent results succeeded.
+- `SQLException` can arise in `execute()`, `ResultSet.next()`, `getMoreResults()`, `getUpdateCount()`, or other calls, depending on the driver.
+- Do not conclude business success merely because a positive update count was received from one step.
+- Thoroughly traverse and verify all results required by the business contract before completing the transaction.
 
-## 12. Kiểm tra khả năng hỗ trợ của DBMS và JDBC driver
+## 12. Checking DBMS and JDBC Driver Support
 
-JDBC định nghĩa API chung nhưng không bảo đảm mọi driver tạo và công bố mọi kiểu chuỗi kết quả.
+JDBC defines a common API, but it does not guarantee every driver produces and reports every kind of result sequence.
 
-`DatabaseMetaData` cung cấp các phương thức:
+`DatabaseMetaData` provides the following methods:
 
 ~~~java
 import java.sql.DatabaseMetaData;
@@ -504,60 +504,60 @@ System.out.println("supportsMultipleOpenResults="
         + meta.supportsMultipleOpenResults());
 ~~~
 
-Hai khả năng này khác nhau:
+These two capabilities are distinct:
 
-- `supportsMultipleResultSets()` cho biết driver có hỗ trợ trả nhiều `ResultSet` từ một lần thực thi hay không.
-- `supportsMultipleOpenResults()` cho biết có thể giữ đồng thời nhiều `ResultSet` mở từ một statement hay không.
+- `supportsMultipleResultSets()` indicates whether the driver supports returning **multiple result sets** from a single execution.
+- `supportsMultipleOpenResults()` indicates whether multiple `ResultSet` objects from one statement can be kept open simultaneously.
 
-Kể cả khi driver trả `true`, chưa chắc một procedure cụ thể tự phát ra update count theo thứ tự bạn mong muốn. Ngược lại, metadata đơn thuần không thể mô tả hết các giới hạn của stored procedure, cấu hình driver, chế độ streaming hoặc phiên bản DBMS.
+Even when the driver returns `true`, a specific procedure is not guaranteed to automatically emit update counts in the order you expect. Conversely, metadata alone cannot describe all limitations of stored procedures, driver configurations, streaming modes, or DBMS versions.
 
-Khi cần chức năng này trong sản phẩm, nên có một bài thử tích hợp **trên chính phiên bản driver và DBMS triển khai**, chạy một procedure xác định rõ:
+When this capability is needed in production, run an integration test **on the exact driver and DBMS version being deployed**, executing a well-defined procedure that:
 
-1. Trả một `ResultSet` có dữ liệu.
-2. Có một bước tạo update count (nếu DBMS/driver hỗ trợ công bố).
-3. Có một bước tác động 0 hàng.
-4. Trả `ResultSet` khác.
-5. Kết thúc chuỗi kết quả.
+1. Returns a `ResultSet` with data.
+2. Has a step producing an update count (if the DBMS/driver supports reporting it).
+3. Has a step affecting 0 rows.
+4. Returns another `ResultSet`.
+5. Ends the result sequence.
 
-Ghi lại chuỗi mà driver thực tế phát ra, kể cả trường hợp nó gộp/ẩn count. Nếu DBMS không có cách cung cấp chuỗi như vậy, hãy thiết kế hợp đồng khác (ví dụ một result set tổng hợp hoặc OUT parameters) thay vì phụ thuộc vào hành vi không được hỗ trợ.
+Record the sequence the driver actually emits, including cases where it merges or suppresses counts. If the DBMS has no way to provide such a sequence, design a different contract (such as a combined result set or OUT parameters) instead of relying on unsupported behavior.
 
-## 13. Kiểm thử vòng lặp và kết quả mong đợi
+## 13. Testing the Loop and Expected Outcomes
 
-Với một nguồn kết quả hỗn hợp có thể kiểm soát trong môi trường thử nghiệm, hãy kiểm tra ít nhất các trường hợp:
+With a controllable mixed-result source in a test environment, verify at least these cases:
 
-| Trường hợp | Chuỗi kết quả cần mô phỏng/kiểm tra | Kỳ vọng |
+| Case | Result Sequence to Simulate/Test | Expectation |
 | --- | --- | --- |
-| Chỉ một result set | `ResultSet → end` | Đọc đủ hàng, không gọi nhầm update count |
-| Chỉ một update count | `3 → end` | Ghi nhận 3 hàng ảnh hưởng |
-| Update count bằng 0 | `0 → end` | Ghi nhận 0, vẫn chuyển tới end |
-| Tập hàng rỗng | `ResultSet (0 hàng) → end` | Nhận đúng loại ResultSet, không coi là hết ngay |
-| Trộn và xen kẽ | `ResultSet → 2 → 0 → ResultSet → end` | Ghi đúng thứ tự cả bốn phần |
-| Mở đầu bằng update count | `1 → ResultSet → end` | Không bỏ qua ResultSet phía sau |
-| Procedure ném lỗi giữa chừng | `ResultSet → SQLException` | Ghi nhận lỗi, quản lý rollback/cleanup |
-| Driver không hỗ trợ nhiều result | Một kết quả hoặc lỗi tính năng | Xử lý theo hợp đồng driver, không dự đoán kết quả không có |
+| Single result set only | `ResultSet → end` | Read all rows, do not erroneously use update count |
+| Single update count only | `3 → end` | Record 3 affected rows |
+| Update count of 0 | `0 → end` | Record 0, still advance to end |
+| Empty row set | `ResultSet (0 rows) → end` | Recognize ResultSet type properly, do not treat as immediately ended |
+| Mixed and interleaved | `ResultSet → 2 → 0 → ResultSet → end` | Record all four parts in exact order |
+| Starts with update count | `1 → ResultSet → end` | Do not skip the subsequent ResultSet |
+| Procedure throws error mid-way | `ResultSet → SQLException` | Capture error, manage rollback/cleanup |
+| Driver does not support multiple results | Single result or feature error | Handle per driver contract, do not expect nonexistent results |
 
-Với vòng lặp Java, có thể ghi nhận `partNumber` và loại kết quả theo thứ tự để so sánh với hợp đồng procedure; không ghi nội dung nhạy cảm vào log. Kiểm tra chắc chắn `ResultSet`, `Statement` và `Connection` được đóng ở mọi nhánh.
+With the Java loop, you can record `partNumber` and result type in order to compare against the procedure contract; do not write sensitive content to logs. Ensure `ResultSet`, `Statement`, and `Connection` are closed across all branches.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `execute()` trả `false` không phải lỗi?
-2. Khi `getMoreResults()` trả `false`, vì sao vẫn phải gọi `getUpdateCount()`?
-3. Update count `0` khác `-1` ở điểm nào?
-4. Vì sao nên đọc hoặc đóng `ResultSet` hiện tại trước khi chuyển sang kết quả kế tiếp?
-5. `getGeneratedKeys()` và `executeBatch()` khác cơ chế `getMoreResults()` ra sao?
-6. Điều gì cần xác minh trước khi giả định stored procedure trên một DBMS sẽ trả các update count xen kẽ result set?
+1. Why is `execute()` returning `false` not an error?
+2. When `getMoreResults()` returns `false`, why must `getUpdateCount()` still be called?
+3. How does an update count of `0` differ from `-1`?
+4. Why should the current `ResultSet` be read or closed before moving to the next result?
+5. How do `getGeneratedKeys()` and `executeBatch()` differ from the `getMoreResults()` mechanism?
+6. What must be verified before assuming a stored procedure on a DBMS will return update counts interleaved with result sets?
 
-## 14. Checklist áp dụng vào mã JDBC
+## 14. Checklist for Applying to JDBC Code
 
-1. Chọn `executeQuery()` hoặc `executeUpdate()` nếu chỉ cần loại kết quả đã biết; dùng `execute()` khi cần xử lý chuỗi hỗn hợp.
-2. Đọc `boolean` của `execute()`/`getMoreResults()` như **cờ cho biết kết quả hiện tại là `ResultSet` hay không**.
-3. Nếu là `ResultSet`, gọi `getResultSet()`, đọc và đóng tập hàng.
-4. Nếu không phải `ResultSet`, gọi `getUpdateCount()`; **chỉ `-1` mới đánh dấu kết thúc**.
-5. Với update count `0` hoặc dương, xử lý kết quả và gọi `getMoreResults()` để đi tiếp.
-6. Đảm bảo mỗi kết quả hiện tại chỉ được xử lý một lần; không lặp vô hạn vì quên `getMoreResults()`.
-7. Đóng `ResultSet`/`Statement` đúng vòng đời; kiểm tra streaming và khả năng giữ nhiều result mở.
-8. Phân biệt update count, batch count, generated keys và OUT parameters.
-9. Quản lý commit/rollback theo toàn bộ nghiệp vụ; xử lý lỗi có thể xuất hiện sau một vài kết quả.
-10. Kiểm thử chính xác chuỗi kết quả trên DBMS/driver dự định triển khai.
+1. Choose `executeQuery()` or `executeUpdate()` if only a single known result type is needed; use `execute()` when a mixed sequence must be handled.
+2. Read the `boolean` from `execute()`/`getMoreResults()` as a **flag indicating whether the current result is a `ResultSet`**.
+3. If it is a `ResultSet`, call `getResultSet()`, read, and close the row set.
+4. If it is not a `ResultSet`, call `getUpdateCount()`; **only `-1` marks the end**.
+5. For `0` or positive update counts, process the result and call `getMoreResults()` to continue.
+6. Ensure each current result is processed exactly once; do not loop infinitely by forgetting `getMoreResults()`.
+7. Close `ResultSet`/`Statement` within their lifecycle; check streaming and support for multiple open results.
+8. Distinguish update counts, batch counts, generated keys, and OUT parameters.
+9. Manage commit/rollback for the entire business unit; handle errors that can occur after several results.
+10. Test the exact result sequence on the target DBMS/driver planned for deployment.
 
-**Ghi nhớ quy tắc hai bước:** sau mỗi lần `execute()` hoặc `getMoreResults()`, nếu kết quả là `true` thì đọc `ResultSet`; nếu là `false` thì đọc `getUpdateCount()`. **Chỉ dừng khi không có `ResultSet` và update count bằng `-1`.** Đây là chìa khóa để xử lý chính xác kết quả hỗn hợp trong JDBC mà không bỏ sót các cập nhật hoặc tập dữ liệu xuất hiện sau đó.
+**Remember the two-step rule:** after each `execute()` or `getMoreResults()`, if the result is `true`, read `ResultSet`; if `false`, read `getUpdateCount()`. **Stop only when there is no `ResultSet` and the update count equals `-1`.** This is the key to accurately handling mixed results in JDBC without missing subsequent updates or datasets.

@@ -1,15 +1,15 @@
-# Chọn trường trả về và mở rộng quan hệ có kiểm soát
+# Sparse Field Selection and Controlled Relationship Expansion
 
-## 1. Bài toán của truy vấn tập hợp trong REST API
+## 1. The collection-query problem in REST APIs
 
-Trong REST API, tài nguyên và tập hợp tài nguyên được định danh bằng URI; client sử dụng GET để truy vấn representation phù hợp với quyền của mình. Một endpoint như GET /api/orders có thể phục vụ nhiều giao diện: danh sách đơn gọn, bảng quản trị có tổng tiền, trang chi tiết cần thông tin khách hàng và dòng hàng. Nếu API luôn trả toàn bộ mọi trường và quan hệ, một yêu cầu xem danh sách có thể trở thành phép đọc hàng nghìn bản ghi kèm nhiều bảng phụ.
+In a REST API, resources and resource collections are identified by URIs; clients issue GET requests for representations tailored to their permissions. An endpoint like `GET /api/orders` may serve multiple UIs: a compact order list, an admin table showing totals, and a detail view needing customer info and line items. If the API always returns every field and relation, a simple list query turns into reading thousands of rows across multiple auxiliary tables.
 
-Hai khả năng thường được thêm vào hợp đồng truy vấn:
+Two capabilities are commonly added to the query contract:
 
-- **Sparse field selection (chọn trường trả về):** client yêu cầu một tập con các trường trong representation, chẳng hạn id, status và totalAmount.
-- **Controlled relationship expansion (mở rộng quan hệ có kiểm soát):** client yêu cầu server nhúng một số tài nguyên liên quan được cho phép, chẳng hạn customer hoặc items.product, thay vì chỉ nhận ID/liên kết.
+- **Sparse field selection:** the client requests a subset of fields in the representation, such as `id`, `status`, and `totalAmount`.
+- **Controlled relationship expansion:** the client asks the server to embed permitted related resources, such as `customer` or `items.product`, instead of returning only IDs or links.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 GET /api/orders?fields=id,status,totalAmount&expand=customer&limit=2 HTTP/1.1
@@ -18,7 +18,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Một response có thể trông như sau:
+A response might look like:
 
 ~~~json
 {
@@ -29,7 +29,7 @@ Một response có thể trông như sau:
       "totalAmount": 350000,
       "customer": {
         "id": "cus-8",
-        "displayName": "Khách hàng A"
+        "displayName": "Customer A"
       }
     },
     {
@@ -38,7 +38,7 @@ Một response có thể trông như sau:
       "totalAmount": 200000,
       "customer": {
         "id": "cus-9",
-        "displayName": "Khách hàng B"
+        "displayName": "Customer B"
       }
     }
   ],
@@ -49,93 +49,93 @@ Một response có thể trông như sau:
 }
 ~~~
 
-Ở đây, fields và expand **là quy ước do API trong bài định nghĩa**, không phải tham số bắt buộc của HTTP/REST. Những API khác có thể dùng select, include, fields[type], expand[] hoặc các cách mã hóa khác. Điều quan trọng là có **một hợp đồng ổn định, giới hạn rõ và được tài liệu hóa**.
+Here, `fields` and `expand` **are conventions defined by this lesson's API**, not mandatory HTTP/REST parameters. Other APIs may use `select`, `include`, `fields[type]`, `expand[]`, or different encodings. What matters is **a stable, clearly bounded, documented contract**.
 
-**Mục tiêu bài học:** thiết kế tập trường và quan hệ được phép truy vấn, giới hạn chi phí mở rộng, bảo vệ dữ liệu nhiều tenant, tối ưu truy vấn SQL/ORM, phối hợp phân trang–cache–OpenAPI, và kiểm thử hợp đồng với Java/Spring hoặc công nghệ tương đương.
+**Lesson goal:** design the set of queryable fields and relations, bound expansion costs, protect multi-tenant data, optimize SQL/ORM queries, align pagination–caching–OpenAPI, and contract-test with Java/Spring or equivalent stacks.
 
-> **Nguyên tắc cốt lõi:** Client được chọn một phần **trong phạm vi dữ liệu mà server cho phép**. Tham số fields/expand là yêu cầu định hình kết quả, không phải cơ chế trao quyền đọc dữ liệu.
+> **Core principle:** Clients may select a subset **strictly within the scope the server permits**. `fields` and `expand` shape the response; they never grant read permissions.
 
-## 2. Tại sao không luôn trả toàn bộ dữ liệu?
+## 2. Why not always return the full representation?
 
-### 2.1. Over-fetching và under-fetching
+### 2.1. Over-fetching and under-fetching
 
-- **Over-fetching:** endpoint trả nhiều trường và quan hệ không cần thiết, tăng băng thông, thời gian serialize, CPU, bộ nhớ, thời gian query và rủi ro lộ thông tin.
-- **Under-fetching:** endpoint trả quá ít dữ liệu, client phải gọi thêm nhiều request để hiển thị màn hình; có thể tạo thác request hoặc độ trễ mạng cao.
+- **Over-fetching:** returning unnecessary fields and relations inflates bandwidth, serialization time, CPU, memory, query cost, and information-exposure risk.
+- **Under-fetching:** returning too little data forces clients into multiple follow-up requests to render a screen, causing request waterfalls and high network latency.
 
-Ví dụ màn hình danh sách chỉ cần 20 đơn với id, status và totalAmount. Nếu server trả luôn notes nội bộ, địa chỉ chi tiết, tất cả dòng hàng, lịch sử thanh toán và log sự kiện, phần lớn payload không được dùng. Ngược lại, nếu chỉ trả orderId và mọi lần vẽ dòng đều cần gọi GET /orders/{id} rồi GET /customers/{id}, client có thể tạo hàng chục cuộc gọi.
+For instance, a list view needs 20 orders with only `id`, `status`, and `totalAmount`. Returning internal notes, full street addresses, all line items, payment history, and event logs wastes most of the payload. Conversely, returning only `orderId` and forcing `GET /orders/{id}` plus `GET /customers/{id}` per row creates dozens of calls.
 
-**Chọn trường** giúp giảm trường không cần thiết; **mở rộng có kiểm soát** giúp giảm số vòng gọi phía client. Nhưng cả hai có thể làm server phức tạp hơn: truy vấn tùy biến, quyền theo trường, giới hạn mối quan hệ, cache có nhiều biến thể và chi phí join.
+**Field selection** trims unused fields; **controlled expansion** cuts client round-trips. Yet both add server complexity: custom queries, field-level permissions, relation bounds, cache variants, and join costs.
 
-### 2.2. Một API linh hoạt không đồng nghĩa một truy vấn vô hạn
+### 2.2. A flexible API is not an unbounded query engine
 
-Cho phép expand mọi quan hệ tới độ sâu bất kỳ sẽ dẫn đến:
+Allowing clients to expand arbitrary relations to arbitrary depth leads to:
 
-- Nhiều bảng được join hoặc load thành một đồ thị đối tượng rất lớn.
-- Lỗi **N+1 query** khi ORM lazy-load từng quan hệ của từng phần tử.
-- **Cartesian explosion** khi JOIN nhiều quan hệ one-to-many cùng lúc.
-- Vòng lặp serializer như order → customer → orders → customer.
-- Truy vấn vượt ngưỡng CPU/memory, rò rỉ thông tin hoặc vượt quyền giữa tenant.
-- Khó cache vì vô số tổ hợp fields, expand, filter và sort.
+- Many tables joined or loaded into massive object graphs.
+- **N+1 queries** when ORMs lazy-load each relation per element.
+- **Cartesian explosions** when joining multiple one-to-many relations simultaneously.
+- Serialization cycles such as `order → customer → orders → customer`.
+- Queries blowing past CPU/memory budgets, data leaks, or cross-tenant exposure.
+- Cache explosion across infinite `fields`, `expand`, `filter`, and `sort` combinations.
 
-Giới hạn không phải sự bất tiện tùy ý; chúng là phần của hợp đồng về **hiệu năng, độ tin cậy, bảo mật và chi phí**.
+Limits are not arbitrary inconveniences; they are part of the contract for **performance, reliability, security, and cost**.
 
-## 3. Phân biệt chọn trường, mở rộng quan hệ, lọc và phân trang
+## 3. Distinguishing field selection, expansion, filtering, and pagination
 
-| Tính năng | Câu hỏi mà client đặt ra | Ví dụ | Tác động |
+| Feature | Question the client asks | Example | Effect |
 |---|---|---|---|
-| **fields** | Mỗi bản ghi trả những trường nào? | fields=id,status,totalAmount | Điều chỉnh shape/payload |
-| **expand** | Nhúng quan hệ được phép nào? | expand=customer | Thêm dữ liệu liên quan |
-| **filter** | Bản ghi nào thuộc tập kết quả? | status=CONFIRMED | Thay đổi tập bản ghi |
-| **sort** | Bản ghi được sắp xếp theo thứ tự nào? | sort=-createdAt,id | Thứ tự và keyset |
-| **limit/cursor** | Trả bao nhiêu phần tử và trang nào? | limit=20&cursor=... | Kích thước trang, điều hướng |
+| **fields** | Which fields should each item include? | `fields=id,status,totalAmount` | Shapes payload fields |
+| **expand** | Which permitted relations should be embedded? | `expand=customer` | Adds related data |
+| **filter** | Which records match the result set? | `status=CONFIRMED` | Changes matched record set |
+| **sort** | In what order are records returned? | `sort=-createdAt,id` | Ordering and keyset |
+| **limit/cursor** | How many items and which page? | `limit=20&cursor=...` | Page size and navigation |
 
-Không lẫn **fields** với câu điều kiện SQL WHERE: fields không tự lọc các bản ghi. Không lẫn **expand** với filter bằng quan hệ: expand=customer chỉ yêu cầu representation customer, không có nghĩa chỉ trả các order có customer.
+Do not confuse **fields** with SQL `WHERE` clauses: `fields` never filters rows. Do not confuse **expand** with filtering by relation: `expand=customer` requests the customer representation, not "return only orders that have a customer".
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/orders?status=CONFIRMED&fields=id,status,totalAmount&expand=customer&limit=20 HTTP/1.1
 ~~~
 
-Thứ tự xử lý logic:
+Logical processing order:
 
-1. Xác thực caller và xác định tenant/phạm vi quyền.
-2. Phân tích, validate các tham số filter/sort/fields/expand/limit.
-3. Truy vấn **tập đơn được phép thấy**, sắp xếp ổn định và phân trang.
-4. Tải dữ liệu quan hệ cho **những đơn thuộc trang hiện tại**, trong giới hạn hợp đồng và quyền.
-5. Định hình mỗi representation, tạo liên kết/cursor, áp dụng chính sách cache.
+1. Authenticate caller and resolve tenant/permission scope.
+2. Parse and validate `filter`/`sort`/`fields`/`expand`/`limit`.
+3. Query **authorized orders**, sort deterministically, and paginate.
+4. Load related data for **only the current page's orders**, within contract and permission bounds.
+5. Shape each representation, build links/cursors, and apply caching policies.
 
-Một triển khai có thể tối ưu các bước khác thứ tự mô tả, nhưng phải giữ **ngữ nghĩa quan sát được**. Đặc biệt, không lọc bản ghi chỉ dựa trên việc khách hàng có được quyền expand một quan hệ hay không, trừ khi filter nghiệp vụ quy định như vậy.
+Implementations may optimize steps out of order as long as **observable semantics stay identical**. Specifically, never drop an order merely because the caller lacks permission to expand a relation, unless business filters explicitly dictate so.
 
-## 4. Chốt hợp đồng fields và expand trước khi viết code
+## 4. Locking down the `fields` and `expand` contract before coding
 
-Để có ví dụ nhất quán, bài này chọn **quy ước của OmniOrder API** như sau:
+For consistent examples, this lesson adopts the **OmniOrder API** conventions:
 
-| Tham số | Quy ước | Khi vắng mặt |
+| Parameter | Convention | When omitted |
 |---|---|---|
-| fields | Danh sách tên trường gốc, phân tách bằng dấu phẩy | Trả tập trường mặc định |
-| expand | Danh sách đường dẫn quan hệ cho phép, phân tách bằng dấu phẩy | Không nhúng quan hệ tùy chọn |
-| limit | Số đơn tối đa trong một trang; từ 1 đến 50 | 20 |
-| cursor | Token trang opaque do server tạo | Trang đầu |
-| status | Bộ lọc trạng thái nghiệp vụ hợp lệ | Không lọc theo status |
-| sort | Thứ tự đã định nghĩa, ví dụ -createdAt,id | -createdAt,-id |
+| `fields` | Comma-separated root field names | Returns default field set |
+| `expand` | Comma-separated allowed relation paths | Embeds no optional relations |
+| `limit` | Max orders per page; 1 to 50 | 20 |
+| `cursor` | Server-issued opaque page token | First page |
+| `status` | Valid business status filter | No status filter |
+| `sort` | Defined order, e.g., `-createdAt,id` | `-createdAt,-id` |
 
-Trong ví dụ, **id luôn được trả về** để client định danh tài nguyên; nếu client bỏ id khỏi fields thì server tự bổ sung. fields chỉ lựa chọn **các trường scalar cấp order**. Trường quan hệ customer, items không được đưa vào fields; chúng được chọn qua expand. Các object được expand có **tập trường công khai mặc định riêng**; API ví dụ **chưa hỗ trợ chọn trường tùy ý của object lồng nhau**.
+In this example, **`id` is always returned** so clients can identify resources; if a client omits `id` from `fields`, the server adds it automatically. `fields` selects **only root-level scalar order fields**. Relation names `customer` and `items` are not allowed in `fields`; they are requested via `expand`. Expanded objects carry **their own fixed public default fields**; the sample API **does not yet support sparse field selection on nested objects**.
 
-Hợp đồng nên ghi rõ:
+The contract should state explicitly:
 
-- **Trường mặc định của order:** id, status, totalAmount, createdAt.
-- **Trường có thể chọn:** id, status, totalAmount, createdAt. Không công khai internalNotes, paymentToken, tenantId qua fields.
-- **Quan hệ có thể expand:** customer, items, items.product.
-- **Đường dẫn con:** expand=items.product tự yêu cầu tải items trước; không cần khai báo items đồng thời.
-- **Giới hạn:** độ sâu quan hệ tối đa 2, limit tối đa 50, cùng một request không vượt **ngân sách chi phí mở rộng** do server quy định.
-- **Chuẩn hóa:** dấu cách quanh tên bị loại bỏ, các tên trùng được gộp, tên phải phân biệt đúng chữ hoa/thường.
-- **Không hợp lệ:** fields= trống, tên không được hỗ trợ, expand không được cho phép, vượt depth/cost, limit ngoài phạm vi → **400 Bad Request** với Problem Details phù hợp.
-- **Không có quyền xem dữ liệu:** xử lý theo chính sách phân quyền trước khi trả representation; request fields/expand không được bỏ qua kiểm tra quyền.
+- **Default order fields:** `id`, `status`, `totalAmount`, `createdAt`.
+- **Selectable fields:** `id`, `status`, `totalAmount`, `createdAt`. Never expose `internalNotes`, `paymentToken`, or `tenantId` via `fields`.
+- **Expandable relations:** `customer`, `items`, `items.product`.
+- **Nested paths:** `expand=items.product` implicitly includes `items`; no need to list `items` separately.
+- **Bounds:** max relation depth 2, max limit 50, and a single request cannot exceed the server's **expansion cost budget**.
+- **Normalization:** whitespace around names is trimmed, duplicate names are deduplicated, and names are case-sensitive.
+- **Invalid inputs:** blank `fields=`, unsupported names, disallowed `expand`, exceeding depth/cost, or out-of-range `limit` → **400 Bad Request** with Problem Details.
+- **Unauthorized data:** enforce authorization policies before shaping representations; `fields`/`expand` can never bypass permission checks.
 
-Lựa chọn **tự bổ sung id** và **trả 400 khi tên không được hỗ trợ** là chính sách của ví dụ này. Một API khác có thể yêu cầu id phải được liệt kê hoặc bỏ qua tên không hỗ trợ; tuy nhiên phải công bố, kiểm thử và dùng nhất quán. Với API công khai, trả lỗi rõ ràng thường an toàn hơn việc âm thầm bỏ qua một yêu cầu làm client tưởng đã nhận dữ liệu.
+**Auto-including `id`** and **returning 400 on unsupported names** are this example's policies. Another API might require `id` explicitly or ignore unknown names; either way, publish, test, and apply it consistently. On public APIs, failing explicitly is safer than silently ignoring requests and letting clients think they got what they asked for.
 
-### 4.1. Ví dụ chọn trường
+### 4.1. Field selection example
 
 ~~~http
 GET /api/orders?fields=status,totalAmount HTTP/1.1
@@ -152,9 +152,9 @@ Authorization: Bearer <access-token>
 }
 ~~~
 
-Server bổ sung id, nhưng **không trả createdAt** vì client không yêu cầu và fields đã được chỉ định rõ. Khi client không gửi fields, order sẽ dùng bộ trường mặc định.
+The server adds `id`, yet **omits `createdAt`** because the client did not request it when `fields` was explicitly given. When `fields` is omitted, orders return the default field set.
 
-### 4.2. Ví dụ mở rộng một quan hệ
+### 4.2. Single-relation expansion example
 
 ~~~http
 GET /api/orders?fields=id,status&expand=customer&limit=1 HTTP/1.1
@@ -169,7 +169,7 @@ Authorization: Bearer <access-token>
       "status": "CONFIRMED",
       "customer": {
         "id": "cus-8",
-        "displayName": "Khách hàng A"
+        "displayName": "Customer A"
       }
     }
   ],
@@ -177,9 +177,9 @@ Authorization: Bearer <access-token>
 }
 ~~~
 
-Quan hệ xuất hiện vì expand, **không phụ thuộc vào việc customer có nằm trong fields hay không**. Nested customer có thể sở hữu dữ liệu riêng; chỉ các trường được phép của customer mới được trả. Đây là quy tắc hợp đồng cần nêu rõ, tránh mỗi endpoint diễn giải khác nhau.
+The relation appears because of `expand`, **regardless of whether `customer` is listed in `fields`**. Nested `customer` may carry sensitive attributes; expose only permitted fields. Publishing this rule clearly prevents divergent interpretations across endpoints.
 
-### 4.3. Ví dụ mở rộng quan hệ hai cấp
+### 4.3. Two-level relationship expansion example
 
 ~~~http
 GET /api/orders?fields=id,status&expand=items.product&limit=1 HTTP/1.1
@@ -198,7 +198,7 @@ Authorization: Bearer <access-token>
           "quantity": 2,
           "product": {
             "id": "prod-1",
-            "name": "Sổ tay"
+            "name": "Notebook"
           }
         },
         {
@@ -206,7 +206,7 @@ Authorization: Bearer <access-token>
           "quantity": 1,
           "product": {
             "id": "prod-2",
-            "name": "Bút mực"
+            "name": "Fountain Pen"
           }
         }
       ]
@@ -216,16 +216,16 @@ Authorization: Bearer <access-token>
 }
 ~~~
 
-Nếu một sản phẩm đã ngừng bán, API cần quy định liệu product được nhúng bằng snapshot trong order, bản ghi hiện tại hay null/link lịch sử. **Đây là quyết định nghiệp vụ**: không để expand làm đổi tổng tiền, trạng thái đơn hoặc ngữ nghĩa của dữ liệu đã chốt.
+If a product has been discontinued, the API must define whether `product` embeds an order-time snapshot, the current catalog record, or null/a historical link. **This is a business rule:** never let `expand` alter order totals, statuses, or finalized historical facts.
 
-### 4.4. Ví dụ bị từ chối
+### 4.4. Rejected request example
 
 ~~~http
 GET /api/orders?fields=id,paymentToken&expand=payments.card HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu paymentToken và payments.card nằm ngoài hợp đồng cho phép, request bị từ chối:
+Since `paymentToken` and `payments.card` lie outside the permitted contract, the request is rejected:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -236,115 +236,115 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/invalid-query-shape",
   "title": "Invalid query shape",
   "status": 400,
-  "detail": "Yêu cầu chọn trường hoặc mở rộng không được hỗ trợ",
+  "detail": "Requested field selection or expansion is not supported",
   "code": "INVALID_QUERY_SHAPE"
 }
 ~~~
 
-**Không trả danh sách bí mật các trường nội bộ** qua thông báo lỗi. Với dữ liệu có quyền đọc riêng, có thể trả 403 cho yêu cầu chọn trường đã được công bố nhưng caller thiếu quyền, hoặc trả lỗi chung theo chính sách che giấu. Không thể thay thế kiểm tra authorization bằng việc chỉ lọc danh sách fields.
+**Never disclose secret internal field lists** in error messages. For published fields requiring elevated permissions, return 403 when the caller lacks access, or return a generic error per concealment policy. Never treat `fields` filtering as a substitute for authorization.
 
-## 5. Mở rộng quan hệ: kiểm soát độ sâu, breadth và chi phí
+## 5. Relationship expansion: controlling depth, breadth, and cost
 
-### 5.1. Giới hạn depth không đủ
+### 5.1. Depth limits alone are not enough
 
-Một phép expand=items chỉ có độ sâu 1 nhưng một order có thể chứa 5.000 dòng hàng. Ngược lại, expand=customer sâu 1 nhưng chỉ thêm một object. Vì vậy không chỉ giới hạn số dấu chấm trong đường dẫn; cần xét:
+`expand=items` has depth 1, yet a single order might contain 5,000 line items. Conversely, `expand=customer` has depth 1 and adds only one object. Do not cap only dot counts in paths; consider:
 
-- **Depth:** số bước qua quan hệ, chẳng hạn items.product sâu 2.
-- **Fan-out/breadth:** số phần tử có thể được nhúng tại mỗi quan hệ.
-- **Payload bytes:** kích thước serialization và truyền mạng.
-- **Query cost:** số truy vấn, JOIN, hàng đọc, I/O và mức phân tán.
-- **Resource permissions:** quyền đọc mỗi quan hệ, kể cả dữ liệu liên tenant.
-- **Latency budget:** tổng thời gian từ client tới response và SLO endpoint.
+- **Depth:** relationship hops, e.g., `items.product` has depth 2.
+- **Fan-out/breadth:** number of embedded elements per relation.
+- **Payload bytes:** serialization and network transfer size.
+- **Query cost:** statement counts, JOINs, rows read, I/O, and scatter.
+- **Resource permissions:** access checks on every relation, including tenant boundaries.
+- **Latency budget:** end-to-end response time and endpoint SLOs.
 
-Khi một object có nhiều quan hệ one-to-many, mở đồng thời nhiều collection không có giới hạn có thể nhân số bản ghi trung gian, dù độ sâu vẫn nhỏ.
+When an entity has multiple one-to-many relations, expanding several collections at once multiplies intermediate records even at shallow depth.
 
-### 5.2. Allowlist quan hệ và ngân sách chi phí ví dụ
+### 5.2. Relation allowlist and example cost budget
 
-Giả sử API quy định điểm chi phí để **chặn những tổ hợp phổ biến quá nặng**:
+Suppose the API assigns cost points to **block overly heavy combinations**:
 
-| Đường dẫn expand | Depth | Điểm chi phí minh họa | Giới hạn/phản hồi |
+| Expand path | Depth | Illustrative cost points | Bounds / response |
 |---|---:|---:|---|
-| customer | 1 | 1 | Một khách hàng hiện hành được phép thấy |
-| items | 1 | 2 | Tối đa 100 dòng hàng mỗi đơn |
-| items.product | 2 | 4 | Bao gồm items và product công khai của mỗi dòng |
-| payments | 1 | Không hỗ trợ | Phản hồi 400 vì quan hệ bị loại khỏi public contract |
-| items.product.supplier | 3 | Không hỗ trợ | Phản hồi 400 vì depth vượt giới hạn |
+| `customer` | 1 | 1 | One authorized current customer |
+| `items` | 1 | 2 | Max 100 line items per order |
+| `items.product` | 2 | 4 | Includes `items` and public `product` per line |
+| `payments` | 1 | Unsupported | 400 because relation is excluded from public contract |
+| `items.product.supplier` | 3 | Unsupported | 400 because depth exceeds cap |
 
-**Ngân sách tối đa của ví dụ là 5 điểm.** Request expand=customer,items.product có giá trị 1+4=5 và được phép nếu không vượt giới hạn runtime khác. Request expand=items,items.product **không bị cộng cả 2 và 4**, vì items là quan hệ cha đã bao hàm trong items.product; chuẩn hóa thành cấu trúc expansion duy nhất, có giá 4.
+**This example's max budget is 5 points.** `expand=customer,items.product` costs `1 + 4 = 5` and succeeds if runtime guardrails pass. `expand=items,items.product` **does not sum 2 and 4**, since `items` is already implied by `items.product`; normalize into a unique expansion tree costing 4.
 
-Đây là mô hình heuristic của bài học, **không phải thước đo chi phí DB phổ quát**. Chi phí thực tế có thể phụ thuộc số dòng, selectivity, tenant, index, dataset và cache hit. Chạy benchmark và theo dõi p95/p99 để hiệu chỉnh các điểm.
+This is a pedagogical heuristic, **not a universal DB cost metric**. Real costs depend on row counts, selectivity, tenant skew, indexes, datasets, and cache hits. Benchmark and monitor p95/p99 to tune weights.
 
-### 5.3. Giới hạn quan hệ collection
+### 5.3. Bounding collection relationships
 
-Với orders một trang có 50 order và mỗi order có 100 items, expand=items có thể tạo tới 5.000 item trong một response. Nếu từng item được mở rộng product, payload có thể còn lớn hơn. Một API có thể lựa chọn:
+With 50 orders per page and 100 items per order, `expand=items` can emit 5,000 items in one response. Expanding `product` on each item grows payloads further. An API can choose to:
 
-1. Cho phép expand=items nhưng ràng buộc cứng **tối đa N items trên mỗi order**, có trạng thái truncation và URI lấy tiếp.
-2. Chỉ cho expand quan hệ một-một hoặc nhiều-một (customer), còn collection lớn buộc đọc endpoint con riêng, ví dụ GET /api/orders/{id}/items.
-3. Hỗ trợ **pagination riêng cho nested collection** với hợp đồng rõ, nếu nghiệp vụ thực sự cần.
+1. Allow `expand=items` with a hard cap of **at most N items per order**, returning truncation status and a continuation URI.
+2. Restrict expansion to to-one relations (`customer`), requiring large collections to use dedicated sub-endpoints like `GET /api/orders/{id}/items`.
+3. Support **dedicated pagination for nested collections** with clear contracts when business needs genuinely require it.
 
-Không được **âm thầm cắt bớt items** rồi khiến client tưởng đó là toàn bộ đơn. Nếu một quan hệ bị giới hạn, response phải cho biết hasMore, next link hoặc từ chối expansion theo hợp đồng. Trong bài này, giả định đơn hàng có tối đa 100 dòng theo luật nghiệp vụ nên toàn bộ items có thể nhúng; nếu luật thay đổi, giới hạn phải được đánh giá lại.
+Never **silently truncate items** and let clients believe they received the complete order. When a relation is bounded, return explicit `hasMore`/next links or reject the expansion per contract. In this lesson, we assume business rules cap orders at 100 lines so all items fit safely; if that rule changes, re-evaluate the bound.
 
-### 5.4. Tránh vòng tham chiếu
+### 5.4. Avoiding reference cycles
 
-Đồ thị có thể gồm:
+An object graph might form:
 
 ~~~mermaid
 flowchart LR
     O[Order] --> C[Customer]
-    C --> OL[Orders của customer]
+    C --> OL[Customer's orders]
     OL --> C
     O --> I[Order items]
     I --> P[Product]
     P --> OTHER[Supplier / Category / ...]
 ~~~
 
-Không cho client yêu cầu chuỗi customer.orders.customer.orders vô hạn. Allowlist, depth cap và schema DTO giúp tránh serializer duyệt đồ thị ORM trực tiếp. Thư viện JSON có annotation chống vòng tham chiếu chỉ là một lớp kỹ thuật, **không thay cho hợp đồng mở rộng an toàn**.
+Never let clients traverse `customer.orders.customer.orders` indefinitely. Allowlists, depth caps, and dedicated DTOs prevent serializers from walking raw ORM graphs. JSON library cycle-breaking annotations are merely a safety net—**never a substitute for a bounded expansion contract**.
 
-### 5.5. Vì sao không đơn giản "expand=*"?
+### 5.5. Why not simply allow `expand=*`?
 
-Wildcard làm phạm vi dữ liệu phụ thuộc vào các quan hệ mới được thêm ở backend. Sau một lần nâng cấp schema, cùng request có thể bất ngờ trả thêm thông tin nhạy cảm hoặc tăng tải. Nếu có wildcard, nó phải là tập cố định được version rõ ràng; với API công khai, **allowlist tường minh** thường dễ kiểm soát và dự báo hơn.
+Wildcards couple API payloads to every future backend relation. After a schema migration, the exact same request suddenly leaks sensitive info or spikes load. If any wildcard exists, it must map to an explicitly versioned fixed set; on public APIs, **explicit allowlists** are far easier to govern and predict.
 
-## 6. Phân quyền là giới hạn cứng của cả fields lẫn expand
+## 6. Authorization is a hard boundary on both `fields` and `expand`
 
-### 6.1. Quyền theo resource, field và relationship
+### 6.1. Resource-, field-, and relationship-level permissions
 
-Khi nhận GET /api/orders?fields=id,totalAmount&expand=customer, server phải bảo vệ ba lớp:
+Upon receiving `GET /api/orders?fields=id,totalAmount&expand=customer`, the server must guard three layers:
 
-1. **Resource-level:** caller có quyền xem các order nào theo user, role, tenant và trạng thái nghiệp vụ?
-2. **Field-level:** caller có được xem totalAmount hoặc các trường khác của order không?
-3. **Relationship-level:** caller có quyền xem customer tương ứng, và trong đó được thấy những trường nào?
+1. **Resource-level:** which orders may the caller see by user, role, tenant, and business state?
+2. **Field-level:** may the caller view `totalAmount` or other order fields?
+3. **Relationship-level:** may the caller view the corresponding `customer`, and which fields inside it?
 
-Một token có scope orders.read **không tự động** cấp quyền customer.pii.read. Ngay cả khi customer cùng tenant, có thể phải ẩn email, số điện thoại và địa chỉ. Trong ví dụ, expanded customer chỉ trả id và displayName. Đừng nhúng trực tiếp entity Customer chứa mật khẩu băm, internal risk score hoặc thông tin định danh nhạy cảm.
+A token carrying `orders.read` **does not automatically** grant `customer.pii.read`. Even within the same tenant, email, phone number, and address may need masking. Here, expanded `customer` exposes only `id` and `displayName`. Never embed raw `Customer` entities holding password hashes, internal risk scores, or sensitive identifiers.
 
-### 6.2. Quyền trước projection và serialization
+### 6.2. Authorization before projection and serialization
 
-Một pipeline an toàn có thể được mô tả như sau:
+A safe pipeline looks like:
 
 ~~~mermaid
 flowchart TD
-    R[GET /api/orders có fields và expand] --> A[Authentication: token / session hợp lệ]
+    R[GET /api/orders with fields and expand] --> A[Authentication: valid token / session]
     A --> B[Authorization: scope, tenant, ACL]
-    B --> C[Parse và validate query shape]
-    C --> D[Query tập orders trong phạm vi được phép]
-    D --> E[Load relationships theo allowlist và quyền]
-    E --> F[Projection / DTO chỉ gồm trường được phép]
+    B --> C[Parse and validate query shape]
+    C --> D[Query orders within authorized scope]
+    D --> E[Load relationships per allowlist and permissions]
+    E --> F[Projection / DTO with permitted fields only]
     F --> G[Serialize, cache policy, response]
-    C --> X[400 hoặc 403 có kiểm soát nếu query bị cấm]
-    B --> Y[401 / 403 / 404 theo chính sách]
+    C --> X[Controlled 400 or 403 if query disallowed]
+    B --> Y[401 / 403 / 404 per policy]
 ~~~
 
-Thứ tự cụ thể giữa parse và một số kiểm tra quyền có thể khác nhau tùy framework, nhưng **không được truy vấn và tiết lộ dữ liệu chưa được ủy quyền**. Hợp đồng cần nhất quán khi request có cả query sai lẫn credential không hợp lệ để tránh lộ thông tin qua thông báo lỗi.
+Exact ordering between parsing and certain auth checks varies by framework, yet **unauthorized data must never be queried or exposed**. Keep error handling consistent when a request has both bad query syntax and invalid credentials to prevent error-based information leaks.
 
-### 6.3. Data ownership và nhiều tenant
+### 6.3. Data ownership and multi-tenancy
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~sql
--- Không an toàn nếu truy vấn trước không giới hạn tenant
+-- Unsafe if prior query lacked tenant restriction
 SELECT * FROM orders WHERE id IN (:ids);
 ~~~
 
-Một hướng an toàn hơn cho dữ liệu nhiều tenant:
+A safer multi-tenant approach:
 
 ~~~sql
 SELECT o.id, o.status, o.total_amount
@@ -353,58 +353,58 @@ WHERE o.tenant_id = :authenticatedTenantId
   AND o.id IN (:ids);
 ~~~
 
-Với customer và items liên quan, áp dụng điều kiện quyền tương đương. Truy vấn chỉ dựa vào customerId truyền từ URL/body sẽ không thay thế kiểm tra tenant hoặc ACL. Nếu có tài nguyên liên tenant hợp pháp, cần một mô hình ủy quyền rõ và audit đúng thay vì bỏ bộ lọc tenant chung.
+Apply equivalent tenant and access predicates to related `customer` and `items`. Querying solely by a URL/body `customerId` never replaces tenant or ACL verification. When legitimate cross-tenant sharing exists, use an explicit authorization model and auditing instead of dropping tenant filters globally.
 
-**Ví dụ nguy hiểm:** trang danh sách tenant A cho phép expand=customer. Nếu backend join orders với customers chỉ theo customer_id, lỗi dữ liệu hoặc ID bị cấu hình sai có thể kéo theo customer của tenant B. Khi đó cả route danh sách lẫn serializer có thể lộ thông tin. Kiểm thử phải bao gồm quan hệ bị hỏng hoặc bị gán sai tenant, không chỉ dữ liệu bình thường.
+**Dangerous example:** a Tenant A list endpoint allows `expand=customer`. If the backend joins `orders` to `customers` solely on `customer_id`, bad data or a misconfigured ID could pull in a Tenant B customer, leaking data through both list routes and serializers. Test broken or cross-tenant foreign-key references, not just clean happy-path rows.
 
-### 6.4. Client yêu cầu trường không có quyền
+### 6.4. Client requests an unauthorized field
 
-Có hai chính sách phổ biến:
+Two common policies:
 
-- **Từ chối rõ (strict):** field đã được công bố nhưng caller không có quyền thì trả 403 Forbidden, nếu việc công khai tên field không gây rủi ro.
-- **Che giấu:** trả lỗi chung không phân biệt "field không tồn tại" với "field bị cấm" (hoặc hoàn toàn không quảng bá field nhạy cảm), để tránh enumeration.
+- **Explicit denial (strict):** published field that the caller lacks permission to read returns `403 Forbidden`, provided naming the field poses no disclosure risk.
+- **Concealment:** return a generic error indistinguishable from "field does not exist" (or never advertise restricted fields publicly) to prevent enumeration.
 
-Không âm thầm trả trường nhạy cảm chỉ vì client biết tên field. Cũng không sử dụng **fields** như cách xóa các trường bí mật sau khi đã serialize một entity đầy đủ rồi ghi ra log/cache trước đó. Quyền và projection phải được áp dụng **trước khi phát response**, cả trên đường thành công, lỗi và debug.
+Never return sensitive fields merely because a client guessed their names. Never rely on **`fields`** to strip secret attributes *after* serializing or logging/caching a full entity. Enforce authorization and projection **before emitting responses**, across success, error, and debug paths.
 
-## 7. Tránh N+1 query khi expand collection
+## 7. Avoiding N+1 queries when expanding collections
 
-### 7.1. Hiểu đúng N+1
+### 7.1. Understanding N+1 accurately
 
-Giả sử API trả 20 order. Backend chạy một query lấy danh sách 20 order, sau đó trong vòng lặp đọc order.getCustomer() với quan hệ lazy chưa tải:
+Suppose an API returns 20 orders. The backend executes one query for the 20 orders, then calls `order.getCustomer()` inside a loop over lazy relations:
 
 ~~~text
 1 query:   SELECT orders LIMIT 20
-20 query:  SELECT customers WHERE id = ? (mỗi order một lần)
+20 queries: SELECT customers WHERE id = ? (once per order)
 ---------------------------------------------------------
-21 query cho một request, chưa kể items và product
+21 queries for one request, before even counting items and product
 ~~~
 
-Nếu mỗi order lại có 10 items và mỗi item cần tải product, số query có thể tăng đáng kể. N+1 làm latency và tải DB tăng cùng kích thước trang ngay cả khi response chỉ hiển thị vài trường.
+If each order also has 10 items and each item loads a product, query count explodes. N+1 scales latency and DB load linearly with page size even when responses look small.
 
-**N+1 không phải lỗi của JSON hay của riêng JPA**. Nó là cách fetch dữ liệu không được batch phù hợp với đơn vị xử lý của request.
+**N+1 is not a JSON bug or unique to JPA.** It occurs whenever data fetching is not batched to match the request's unit of work.
 
-### 7.2. Các cách tải dữ liệu
+### 7.2. Fetching strategies
 
-| Chiến lược | Phù hợp | Điểm cần chú ý |
+| Strategy | Best for | Watch out for |
 |---|---|---|
-| **SQL projection** chỉ chọn cột cần thiết | Danh sách chỉ đọc, fieldset ít biến thể | Cần map DTO, query có thể cần nhiều hình dạng |
-| **JOIN FETCH / EntityGraph** cho quan hệ single-valued | Một vài quan hệ many-to-one/one-to-one | JOIN nhiều collection dễ nở hàng; pagination có thể sai |
-| **Batch loading** theo danh sách ID | customer, items, product trên một trang orders | Giới hạn IN list và quyền, group dữ liệu theo parent |
-| **Read model / materialized view** | Danh sách cần thống kê/phép tổng hợp phức tạp | Phải nói rõ độ trễ đồng bộ và freshness |
-| **Cache** theo khóa và scope phù hợp | Dữ liệu ít thay đổi, được truy cập nhiều | Cache invalidation, phân quyền, negative caching |
-| **Endpoint con riêng** | Quan hệ collection có kích thước lớn | Client gọi thêm nhưng kiểm soát pagination tốt hơn |
+| **SQL projection** selecting only needed columns | Read-only lists with few shape variants | DTO mapping; multiple query shapes |
+| **JOIN FETCH / EntityGraph** for single-valued relations | Small numbers of many-to-one / one-to-one relations | Joining collections multiplies rows and breaks pagination |
+| **Batch loading** by ID lists | `customer`, `items`, `product` for one page of orders | Bound `IN` list size and permissions; group by parent |
+| **Read model / materialized view** | Lists needing heavy stats/aggregations | Document sync lag and freshness guarantees |
+| **Caching** by appropriate keys and scope | Rarely changing, frequently accessed reference data | Cache invalidation, authorization, negative caching |
+| **Dedicated sub-endpoints** | Large collection relationships | Extra client request, yet cleaner pagination control |
 
-Chọn chiến lược bằng trace/benchmark ở dữ liệu thực, không mặc định eager loading toàn bộ quan hệ là tối ưu.
+Pick strategies via traces and benchmarks on real data instead of assuming eager loading everything is optimal.
 
-### 7.3. Hai giai đoạn: phân trang root rồi mới load quan hệ
+### 7.3. Two-phase loading: paginate root first, then batch-load relations
 
-Đối với endpoint danh sách có expand=items.product:
+For a list endpoint with `expand=items.product`:
 
-1. Query order ID và cột cần thiết **với filter/sort/limit/cursor**.
-2. Với tập order IDs của trang, query **tất cả items** bằng một hoặc một số batch.
-3. Với tập product IDs liên quan, query **tất cả product được phép nhúng** theo batch.
-4. Group items theo orderId và gắn product theo productId trong DTO.
-5. Serialize đúng fieldset và quan hệ cho phép.
+1. Query order IDs and needed root columns **with filters, sort, limit, and cursor**.
+2. Using that page's order IDs, batch-query **all matching items**.
+3. Using those items' product IDs, batch-query **all permitted products**.
+4. Group items by `orderId` and attach products by `productId` into DTOs.
+5. Serialize only permitted fields and relations.
 
 ~~~mermaid
 sequenceDiagram
@@ -412,24 +412,24 @@ sequenceDiagram
     participant A as Orders API
     participant D as Database
     C->>A: GET /orders?limit=20&expand=items.product
-    A->>D: Query trang 20 orders theo tenant/sort/cursor
+    A->>D: Query page of 20 orders by tenant/sort/cursor
     D-->>A: 20 orders + IDs
     A->>D: Query items WHERE order_id IN (page IDs)
-    D-->>A: Items của trang
+    D-->>A: Page items
     A->>D: Query products WHERE id IN (item product IDs)
-    D-->>A: Product được phép
-    A->>A: Ghép DTO theo parent ID, áp dụng quyền
+    D-->>A: Permitted products
+    A->>A: Assemble DTOs by parent ID, apply permissions
     A-->>C: 200 + page + relationships
 ~~~
 
-Số query có thể xấp xỉ cố định đối với trang nhỏ, dù số order trong trang tăng. Tuy nhiên, số hàng dữ liệu và kích thước response vẫn tăng. Batch loading không miễn trừ **payload cap, quyền, timeout và giới hạn fan-out**.
+Query count stays roughly constant for small pages even as orders per page grow. Data volume and response size still scale, so batch loading does not waive **payload caps, permissions, timeouts, or fan-out limits**.
 
-### 7.4. Vì sao JOIN nhiều one-to-many có thể phá phân trang?
+### 7.4. Why one-to-many JOINs break pagination
 
-Ví dụ:
+Example:
 
 ~~~sql
--- Minh họa vấn đề: LIMIT áp dụng cho hàng JOIN, không phải 20 order phân biệt
+-- Problem illustration: LIMIT applies to JOIN rows, not 20 distinct orders
 SELECT o.id, i.id, p.id
 FROM orders o
 LEFT JOIN order_items i ON i.order_id = o.id
@@ -439,26 +439,26 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 20;
 ~~~
 
-Nếu một order có 15 items, 20 hàng JOIN có thể chỉ chứa một hoặc hai order. Phân trang kết quả sau JOIN **không tương đương** phân trang 20 order gốc. Có thể phát sinh thiếu order, trùng bản ghi hoặc mất dữ liệu trong nested collection.
+If one order has 15 items, 20 joined rows may represent only one or two orders. Paginating after JOIN **is not equivalent** to paginating 20 root orders. It leads to missing orders, duplicates, or truncated nested collections.
 
-Đối với Spring Data JPA, khi fetch một collection bằng join mà đồng thời dùng pagination, một số cấu hình/provider có thể cảnh báo, phân trang trong bộ nhớ hoặc gây lỗi; cần hiểu behavior từng phiên bản. Một chiến lược phổ biến là **query trang root trước, fetch quan hệ theo IDs sau**.
+In Spring Data JPA, collection join-fetches combined with pagination often trigger warnings, in-memory pagination across the entire dataset, or errors depending on version/provider. A reliable pattern is **paginating root IDs first, then batch-fetching relations by ID**.
 
-### 7.5. Query projection và trường nội bộ phục vụ xử lý
+### 7.5. Query projections and internal processing columns
 
-Giả sử client chỉ yêu cầu fields=status,totalAmount. Backend vẫn có thể cần id để định danh, createdAt để tạo cursor, tenantId để kiểm tra quyền và version để tính ETag. **Các cột phục vụ nội bộ không nhất thiết được trả ra response**.
+Suppose a client requests only `fields=status,totalAmount`. The backend may still need `id` for identification, `createdAt` for cursor generation, `tenantId` for authorization checks, and `version` for ETags. **Internal columns do not have to be exposed in the response.**
 
-Tránh hai cực đoan:
+Avoid two extremes:
 
-- Chỉ SELECT đúng những cột client gửi, làm mất khóa phục vụ authorization/sort/cursor.
-- SELECT tất cả cột/quan hệ rồi chỉ xóa field khi serialize, tạo chi phí và rủi ro dữ liệu dư không cần thiết.
+- Selecting *strictly* client-requested columns and losing keys needed for authorization/sort/cursor.
+- Selecting *every* column and relation and stripping fields only at JSON serialization, wasting resources and risking leaks.
 
-Thiết kế query model/DTO để tách **dữ liệu cần tải và dữ liệu được phép công khai**.
+Design query models/DTOs separating **columns required to load** from **fields permitted for public output**.
 
-## 8. Phối hợp fields và expand với phân trang
+## 8. Coordinating `fields` and `expand` with pagination
 
-### 8.1. Phân trang root collection
+### 8.1. Paginating the root collection
 
-Với GET /api/orders?limit=20, server phân trang **orders**, không phân trang các row tạo ra bởi JOIN. Một response nên có metadata rõ:
+On `GET /api/orders?limit=20`, the server paginates **orders**, not joined child rows. Response metadata must reflect this:
 
 ~~~json
 {
@@ -473,13 +473,13 @@ Với GET /api/orders?limit=20, server phân trang **orders**, không phân tran
 }
 ~~~
 
-**Số phần tử trong một trang** là số orders, không phải số order items được nhúng. Nếu có nested collection, hạn mức nested là một ràng buộc riêng và cần tài liệu hóa.
+**Page item count** counts orders, not embedded order items. Nested collections have their own documented per-parent caps.
 
-### 8.2. Keyset/cursor pagination và thứ tự ổn định
+### 8.2. Keyset/cursor pagination and deterministic ordering
 
-Offset pagination có thể tốn chi phí khi offset lớn và dịch chuyển kết quả khi có dữ liệu mới. Với tập lớn, cursor/keyset dựa trên thứ tự ổn định thường phù hợp.
+Offset pagination grows expensive on deep pages and shifts under new inserts. For large sets, keyset/cursor over deterministic ordering is usually better.
 
-Ví dụ thứ tự mặc định là createdAt DESC, id DESC; để lấy trang tiếp theo sau cặp giá trị (lastCreatedAt, lastId), một query PostgreSQL minh họa:
+For default order `createdAt DESC, id DESC`, seeking past `(lastCreatedAt, lastId)` in PostgreSQL looks like:
 
 ~~~sql
 SELECT
@@ -494,87 +494,87 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :limitPlusOne;
 ~~~
 
-Trong trang đầu chưa có cursor thì bỏ điều kiện keyset. Lấy **limit + 1** bản ghi để xác định có trang tiếp theo. Kiểu dữ liệu id và phép so sánh cần phù hợp DB/schema; query là minh họa, không phải SQL cho mọi hệ quản trị.
+Omit the keyset predicate on page 1. Fetch **limit + 1** rows to detect whether a next page exists. Ensure ID types and comparisons match your DB schema; this query is illustrative, not universal SQL.
 
-**Cursor opaque không phải authorization token.** Nó có thể chứa hoặc tham chiếu đến sort key và filter context, nhưng cần được mã hóa/ký hoặc xác thực chống sửa tùy thiết kế, ràng buộc với tenant/scope/filter/sort khi phù hợp, có chính sách hết hạn và không lộ PII. Client không nên tự xây cursor bằng cách sửa JSON Base64.
+**Opaque cursors are not authorization tokens.** They carry or reference sort keys and filter context, and should be signed/encrypted or verified server-side, bound to tenant/scope/filter/sort as needed, expired via TTL, and kept free of PII. Clients must never hand-craft cursors by editing Base64 JSON.
 
-### 8.3. Khi chuyển trang, giữ query shape
+### 8.3. Preserving query shape across pages
 
-Nếu client đang xem:
+If a client begins with:
 
 ~~~http
 GET /api/orders?status=CONFIRMED&fields=id,status&expand=customer&limit=20
 ~~~
 
-thì trang tiếp theo vẫn phải áp dụng **status, fields, expand, limit, sort và quyền** tương ứng. Có hai cách:
+subsequent pages should preserve **status, fields, expand, limit, sort, and permissions**. Two approaches:
 
-1. Client tự giữ tham số cũ và chỉ thay cursor.
-2. Server trả next link đã encode đầy đủ và chính xác query context.
+1. Clients keep all prior query parameters and swap only `cursor`.
+2. The server emits a fully encoded, accurate `next` link carrying the query context.
 
-Nếu cursor được gắn với query shape, thay expand/fields/filter giữa các trang có thể cần **khởi động lại pagination**, thay vì chấp nhận token không tương thích. Cần nói rõ trong hợp đồng.
+When cursors are bound to query shape, changing `expand`/`fields`/filters mid-traversal requires **restarting pagination** rather than accepting a mismatched token. Document this clearly.
 
-### 8.4. Nhất quán qua nhiều trang
+### 8.4. Cross-page consistency
 
-Cursor giảm một số vấn đề của offset nhưng **không tự tạo snapshot transaction xuyên nhiều request**. Trong lúc client lấy các trang, order có thể được tạo, xóa hoặc đổi trạng thái, và các bản ghi có thể dịch chuyển tùy sort/filter. Nếu nghiệp vụ yêu cầu ảnh chụp nhất quán, cần cơ chế snapshot token, thời điểm chốt hoặc read model tương ứng, với chi phí và giới hạn được công bố.
+Cursors avoid offset-shifting bugs, yet **do not create a transactional snapshot across requests**. Orders can still be created, deleted, or change status mid-traversal. When business needs require a point-in-time snapshot, build snapshot tokens, cutoffs, or read models with explicit costs and bounds.
 
-## 9. Cache, ETag và tính đúng của representation
+## 9. Caching, ETags, and representation correctness
 
-### 9.1. Mỗi query shape có thể là một representation khác
+### 9.1. Each query shape can be a distinct representation
 
-Hai URI:
+Two URIs:
 
 ~~~http
 GET /api/orders?fields=id,status&limit=20
 GET /api/orders?fields=id,status,totalAmount&expand=customer&limit=20
 ~~~
 
-trả hai shape khác nhau. Một cache key không phân biệt query string có thể trả sai dữ liệu. Cần đảm bảo cache ở gateway/CDN/application **phân biệt query parameters có ảnh hưởng representation**.
+return different shapes. A cache key ignoring query parameters serves corrupt responses. Ensure gateway, CDN, and application caches **key on all representation-affecting query parameters**.
 
-Ngoài URI, kết quả có thể phụ thuộc vào Authorization, tenant, locale, feature flag hoặc các chính sách dữ liệu. Với tài nguyên cá nhân như orders, ví dụ thường dùng:
+Output also varies by `Authorization`, tenant, locale, feature flags, and data policies. For private resources like orders, use e.g.:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-Ở đây no-store yêu cầu cache không lưu response, còn private giới hạn shared cache; khi đã có no-store, private có thể dư nhưng cho biết rõ ý định. Không có header chung bắt buộc cho mọi endpoint: dữ liệu công khai có thể cache theo TTL có chủ đích.
+`no-store` forbids caches from storing responses, while `private` restricts shared caches; alongside `no-store`, `private` is redundant yet clarifies intent. No single header fits every endpoint: public catalogs can cache under intentional TTLs.
 
-### 9.2. Chuẩn hóa tham số để tránh cache fragmentation
+### 9.2. Canonicalizing parameters to reduce cache fragmentation
 
-Hai request:
+Two requests:
 
 ~~~text
 fields=id,status&expand=customer
 expand=customer&fields=status,id
 ~~~
 
-có thể có cùng ngữ nghĩa theo hợp đồng của bài. Nếu cache key dùng toàn bộ raw query string, chúng tạo hai biến thể khác nhau. Có thể chuẩn hóa/sắp xếp tập fields và expand trong pipeline cache để giảm fragmentation, **nhưng phải đảm bảo normalization tương thích hành vi API**, không tự ý loại tham số có ý nghĩa hoặc gộp các URI không tương đương.
+have identical semantics under this lesson's contract. Keying caches on raw query strings fragments them into two entries. You can sort/canonicalize `fields` and `expand` in the cache pipeline to curb fragmentation, **provided normalization strictly matches API semantics**, never dropping meaningful parameters or merging non-equivalent URIs.
 
-### 9.3. ETag phải đại diện cho đúng shape và quyền
+### 9.3. ETags must reflect exact shapes and permissions
 
-Nếu API trả ETag cho một representation, validator cần được tính theo bản thể hiện được trả (hoặc cơ chế phiên bản bảo đảm sự tương ứng), không đơn thuần dùng một version field bỏ qua những quan hệ được expand đã thay đổi.
+When issuing ETags, compute validators over the rendered representation (or equivalent versioned inputs), never solely on a root version field that ignores changes inside expanded relations.
 
-Ví dụ order không thay đổi nhưng customer.displayName vừa đổi. Khi request expand=customer, representation có thể thay đổi dù order.version giữ nguyên. Nếu ETag chỉ dựa trên order.version, server có thể trả **304 Not Modified sai** và client tiếp tục hiển thị dữ liệu cũ.
+Suppose an order is unchanged, yet `customer.displayName` changed. For `expand=customer`, the representation changed even though `order.version` did not. Relying solely on `order.version` causes a **false 304 Not Modified**, leaving stale customer names on the client.
 
-Điều kiện để trả 304:
+Before returning 304:
 
-1. Người gọi vẫn có quyền đọc representation tương ứng.
-2. Request và variant (fields/expand, locale, những yếu tố liên quan) được xác định đúng.
-3. Validator khớp theo ngữ nghĩa của representation hiện tại.
-4. Quy tắc điều kiện HTTP được đánh giá theo thứ tự thích hợp.
+1. Confirm the caller still has permission to view that representation.
+2. Identify the exact request variant (`fields`/`expand`, locale, etc.).
+3. Match the validator against current representation semantics.
+4. Evaluate HTTP preconditions in standard order.
 
-Đừng dùng ETag như đường tắt bỏ qua authorization hoặc để cache của một tenant phục vụ tenant khác.
+Never treat ETags as shortcuts around authorization or serve one tenant's cached data to another.
 
-### 9.4. Cache response có PII
+### 9.4. Caching responses with PII
 
-Với expand=customer, response có thể chứa dữ liệu cá nhân. Trước khi bật cache tại CDN, cần đánh giá phân quyền, nội dung và cache keys; nhiều trường hợp nên để **no-store** trên API orders. Nếu dùng cache riêng per-user/tenant, cần kiểm soát key, thời gian tồn tại, invalidation và chính sách xóa dữ liệu.
+With `expand=customer`, responses may contain personal data. Review permissions, content sensitivity, and cache keys before enabling CDN caching; `no-store` is often right for order APIs. If using per-user/tenant caches, control keys, TTLs, invalidation, and deletion policies carefully.
 
-## 10. Xây dựng bộ phân tích query shape bằng Java
+## 10. Building a query-shape parser in Java
 
-Một implementation an toàn không lấy trực tiếp tên field từ client để nối thành SELECT, JOIN hoặc biểu thức reflection. Trước tiên nó chuyển query string thành **một kế hoạch đã được validate** theo allowlist.
+Safe implementations never splice client field names into `SELECT`, `JOIN`, or reflection expressions. First parse the query string into **an allowlist-validated plan**.
 
-### 10.1. Kiểu dữ liệu cho yêu cầu chọn trường
+### 10.1. Data model for field selection requests
 
-Ví dụ sau phù hợp Java hiện đại (record, Stream.toList). Có thể tách code thành các source file tương ứng của dự án.
+This example targets modern Java (`record`, `Stream.toList`). Split into separate project source files as appropriate.
 
 ~~~java
 import java.util.Arrays;
@@ -613,14 +613,14 @@ record OrderReadShape(
                 ? new LinkedHashSet<>(DEFAULT_FIELDS)
                 : parseCsv(rawFields, ALLOWED_FIELDS);
 
-        // id luôn có mặt để định danh resource theo hợp đồng này.
+        // id is always present to identify resources under this contract.
         fields.add("id");
 
         Set<String> expansions = rawExpand == null
                 ? new LinkedHashSet<>()
                 : parseCsv(rawExpand, ALLOWED_EXPANSIONS);
 
-        // Quan hệ sâu ngầm yêu cầu quan hệ cha.
+        // Deep path implicitly requires parent relation.
         if (expansions.contains("items.product")) {
             expansions.add("items");
         }
@@ -680,18 +680,18 @@ final class InvalidQueryShapeException extends RuntimeException {
 }
 ~~~
 
-Các chi tiết đáng chú ý:
+Notable details:
 
-- **Allowlist:** chỉ các trường và quan hệ công bố được chấp nhận, không cho truyền tên cột/table tùy ý.
-- **Danh sách rỗng/tên trống:** fields= hoặc fields=id,,status bị từ chối; không âm thầm loại bỏ thành phần sai.
-- **Trùng tên:** fields=id,id,status được gộp nhưng vẫn hợp lệ; không tăng chi phí.
-- **Đường dẫn sâu:** items.product tự thêm items, không tính điểm cho parent hai lần.
-- **Limit:** từ 1 đến 50 theo hợp đồng minh họa.
-- **Cursor:** chưa được giải mã trong parser; tầng pagination cần xác thực nội dung, scope và thời hạn riêng.
+- **Allowlist:** accepts only published fields and relations; rejects arbitrary columns/tables.
+- **Empty lists/tokens:** `fields=` or `fields=id,,status` fail explicitly rather than silently dropping bad tokens.
+- **Duplicates:** `fields=id,id,status` deduplicates cleanly without inflating cost.
+- **Deep paths:** `items.product` auto-adds `items` without double-charging parent cost.
+- **Limit:** 1 to 50 per sample contract.
+- **Cursor:** left unparsed here; pagination layer must independently verify content, scope, and expiration.
 
-Ví dụ không giải quyết mọi ràng buộc như tổng số tham số, độ dài URL, trường có quyền theo role hoặc quan hệ trên từng resource. Những chính sách đó cần được bổ sung ở gateway/application và **không thay thế authorization**.
+This snippet does not handle every guardrail such as total param caps, URL length, role-gated fields, or per-record permissions. Enforce those at gateway/application layers; **parsing never replaces authorization**.
 
-### 10.2. Dùng parser trong Spring MVC
+### 10.2. Using the parser in Spring MVC
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -721,8 +721,8 @@ class OrdersQueryController {
         OrderReadShape shape =
                 OrderReadShape.parse(fields, expand, limit, cursor);
 
-        // CallerScope phải được tạo từ JWT đã xác thực và
-        // policy của server; không tin tenantId từ query string.
+        // CallerScope must derive from verified JWT and server policy;
+        // never trust tenantId from query strings.
         CallerScope caller = CallerScope.fromVerifiedJwt(jwt);
         OrderPageView result = query.listVisible(caller, shape);
 
@@ -733,11 +733,11 @@ class OrdersQueryController {
 }
 ~~~
 
-AuthorizedOrdersQuery, CallerScope và OrderPageView là các interface/kiểu minh họa của ứng dụng. Phần khó nhất nằm ở **listVisible**: truy vấn trong phạm vi tenant/ACL, phân trang root, batch-load quan hệ, kiểm tra field/relationship policy và tạo DTO công khai.
+`AuthorizedOrdersQuery`, `CallerScope`, and `OrderPageView` are application interfaces/types. The core work lives inside **`listVisible`**: querying within tenant/ACL bounds, paginating the root, batch-loading relations, enforcing field/relationship policies, and assembling public DTOs.
 
-Nếu client truyền limit=abc, Spring có thể phát sinh lỗi conversion trước khi parser được gọi. Cần handler cho **MethodArgumentTypeMismatchException** hoặc loại ngoại lệ tương ứng để trả 400 có hợp đồng, thay vì chỉ bắt InvalidQueryShapeException.
+If a client passes `limit=abc`, Spring throws a conversion error before calling the parser. Handle **`MethodArgumentTypeMismatchException`** (or equivalent) to return a consistent 400 contract instead of handling only `InvalidQueryShapeException`.
 
-### 10.3. Trả Problem Details cho query shape không hợp lệ
+### 10.3. Returning Problem Details for invalid query shapes
 
 ~~~java
 import java.net.URI;
@@ -761,7 +761,7 @@ class QueryErrorAdvice {
                 "https://api.example.test/problems/invalid-query-shape"));
         problem.setTitle("Invalid query shape");
         problem.setDetail(
-                "Các tham số chọn trường hoặc mở rộng không hợp lệ");
+                "Requested field selection or expansion parameters are invalid");
         problem.setProperty("code", "INVALID_QUERY_SHAPE");
 
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
@@ -772,13 +772,13 @@ class QueryErrorAdvice {
 }
 ~~~
 
-Exception nội bộ có thể ghi chi tiết để điều tra nhưng không mặc định copy exception.getMessage() ra response. Ví dụ parser cố ý dùng thông báo công khai chung, tránh để người gọi thăm dò tên quan hệ hoặc trường nhạy cảm không được công bố.
+Internal exceptions can log details for investigation without blindly echoing `exception.getMessage()` in responses. The handler intentionally emits a generic public message to prevent callers from probing unpublished relation or field names.
 
-### 10.4. Không trả JPA entity thẳng ra JSON
+### 10.4. Never serialize JPA entities directly to JSON
 
-Kiểu dữ liệu ORM thường chứa quan hệ hai chiều, proxy lazy-load và trường nội bộ; serializer có thể kích hoạt query mới hoặc xuất dữ liệu không mong muốn. Nên tạo **public response DTO** với bộ trường đã xác định và một assembler tường minh.
+ORM entities typically contain bidirectional links, lazy-loading proxies, and internal attributes; serializers can trigger extra queries or leak unintended fields. Build **public response DTOs** with curated fields and an explicit assembler.
 
-Ví dụ cấu trúc response logic:
+Logical response structure example:
 
 ~~~java
 record CustomerPreview(String id, String displayName) {}
@@ -794,12 +794,12 @@ record OrderPageView(
         PageInfo page) {}
 ~~~
 
-Map<String,Object> ở đây chỉ minh họa tập trường động. Khi có ít biến thể, **DTO typed rõ ràng hoặc các projection classes chuyên biệt** thường dễ kiểm soát schema và hiệu năng hơn. Nếu dùng map, chỉ đưa vào giá trị do assembler chọn từ allowlist, không đưa raw entity hoặc raw column map.
+`Map<String,Object>` here merely illustrates dynamic field subsets. When shape variants are few, **strongly typed DTOs or dedicated projection classes** provide cleaner schemas and better performance. When using maps, populate only assembler-approved keys from the allowlist, never raw entities or raw DB row maps.
 
-Một assembler có thể làm:
+An assembler might do:
 
 ~~~java
-// Pseudocode: cột đã tải và quan hệ đã được kiểm tra quyền
+// Pseudocode: columns loaded and relations already authorized
 for (OrderRow order : pageRows) {
     Map<String, Object> output = new LinkedHashMap<>();
     output.put("id", order.id());
@@ -823,34 +823,34 @@ for (OrderRow order : pageRows) {
 }
 ~~~
 
-Đây là **pseudocode Java**: các kiểu, biến và hàm chưa được khai báo trong fragment. Trong triển khai thật, các hàm preview phải dùng dữ liệu đã batch-load và được phân quyền, không tự query từng order làm phát sinh N+1.
+This is **Java pseudocode**: types, variables, and helper methods are omitted from the fragment. Production code must assemble previews from pre-authorized, batch-loaded data without issuing per-order N+1 queries.
 
-## 11. Thêm quan hệ phải giữ ngữ nghĩa tài nguyên
+## 11. Expanding relations must preserve resource semantics
 
-### 11.1. Đối tượng tham chiếu hay bản chụp tại thời điểm giao dịch?
+### 11.1. Live reference vs. transaction-time snapshot?
 
-Trong thương mại điện tử, một order đã chốt cần lưu tên, đơn giá và quy tắc tại thời điểm mua theo nghiệp vụ. Nếu expand=items.product đọc bảng Product hiện tại, giá/nội dung catalog có thể đã thay đổi. Do đó:
+In e-commerce, finalized orders must retain purchased names, unit prices, and business terms. If `expand=items.product` reads the live `Product` table, catalog prices or names may have changed since checkout. Therefore:
 
-- Các thuộc tính **snapshot trong order item** (ví dụ unitPriceAtPurchase) nên được sở hữu bởi Ordering.
-- Quan hệ **product hiện hành** có thể dùng cho thông tin danh mục cập nhật.
-- API phải đặt tên trường và mô tả hợp đồng để client không nhầm currentPrice với giá đã mua.
+- **Snapshot attributes on order items** (e.g., `unitPriceAtPurchase`) should be owned by Ordering.
+- Live **product relations** serve current catalog metadata.
+- Name fields and document contracts clearly so clients never confuse `currentPrice` with the historical purchase price.
 
-Không để một phép mở rộng quan hệ làm biến đổi tính bất biến của dữ liệu lịch sử.
+Never let relationship expansion corrupt the immutability of historical transaction records.
 
-### 11.2. Quan hệ optional, đã xóa hoặc không thể truy cập
+### 11.2. Optional, deleted, or inaccessible relations
 
-Giả sử customer từng tồn tại nhưng được xóa hoặc ẩn. Khi expand=customer, có nhiều cách biểu diễn:
+Suppose a customer existed previously but was deleted or restricted. When `expand=customer` runs, options include:
 
-- customer: null, nếu schema công bố rõ quan hệ có thể vắng mặt.
-- Không nhúng customer và chỉ giữ customerId/link nếu client được phép thấy ID.
-- Từ chối yêu cầu expand cụ thể với lỗi phân quyền phù hợp.
-- Trả một snapshot công khai tối thiểu nếu nghiệp vụ được phép lưu và chia sẻ.
+- `customer: null`, if the schema explicitly marks the relation nullable.
+- Omitting `customer` and retaining only `customerId`/link when the caller may see the ID.
+- Rejecting that specific expansion request with an appropriate authorization error.
+- Returning a minimal permitted public snapshot if business policy allows retaining/sharing it.
 
-Mỗi lựa chọn có hậu quả về schema và UX. **Không tự thay quan hệ bị cấm bằng dữ liệu placeholder có thể tiết lộ trạng thái**. Đặc biệt, 404 của một resource phụ không có nghĩa GET collection chính phải thất bại toàn bộ, trừ khi hợp đồng yêu cầu tính nguyên tử của expansion.
+Each choice impacts schemas and UX. **Never replace an unauthorized relation with placeholder data that leaks state.** Notably, a 404 on a child resource does not automatically fail the parent collection GET unless the contract mandates atomic expansion.
 
-### 11.3. Link-only là lựa chọn hợp lý
+### 11.3. Link-only is a valid option
 
-Không phải quan hệ nào cũng nên expand. Một response có thể chỉ trả link:
+Not every relation belongs inline. A response can simply expose links:
 
 ~~~json
 {
@@ -863,13 +863,13 @@ Không phải quan hệ nào cũng nên expand. Một response có thể chỉ t
 }
 ~~~
 
-Client chỉ cần dữ liệu dòng hàng khi mở màn hình chi tiết sẽ gọi endpoint con. Link không tự cấp quyền: request tới /api/orders/ord-101/items **vẫn phải xác thực/phân quyền lại**.
+Clients load line items only upon opening details by calling the child endpoint. Links do not grant permissions: calls to `/api/orders/ord-101/items` **must still authenticate and authorize independently**.
 
-Một API có thể dùng link và expand kết hợp: default trả link, expand nhúng một representation tối giản. Đây là cách cân bằng giữa số request và chi phí payload, không nhất thiết phải dùng một cơ chế truy vấn đồ thị tùy ý.
+An API can pair default links with optional `expand` embedding a slim preview. This balances round-trips against payload cost without building an arbitrary graph-query engine.
 
-## 12. Tài liệu hóa bằng OpenAPI
+## 12. Documenting with OpenAPI
 
-Một API tốt không bắt client đoán trường hợp lệ hoặc cú pháp của expand. Mẫu OpenAPI 3.x rút gọn dưới đây mô tả các tham số query CSV; không tuyên bố response là chuẩn JSON:API.
+Good APIs never force clients to guess valid fields or `expand` syntax. The condensed OpenAPI 3.x snippet below describes CSV query parameters without claiming JSON:API compliance.
 
 ~~~yaml
 paths:
@@ -1003,66 +1003,66 @@ components:
           type: string
 ~~~
 
-Đây là **mẫu minh họa**, chưa đủ schema cho product preview, JWT security scheme, ETag, các lỗi phân quyền phức tạp, link rel và ví dụ response đầy đủ. Với OpenAPI 3.0, cú pháp nullable: true hợp lệ; nếu dùng OpenAPI 3.1, thể hiện null bằng JSON Schema tương ứng. API thực cần nêu phiên bản và có test hợp đồng sinh client.
+This is an **illustrative snippet**, omitting `ProductPreview`, JWT security schemes, ETags, detailed auth errors, link relations, and full response examples. In OpenAPI 3.0, `nullable: true` is valid; in OpenAPI 3.1, express nullability via JSON Schema types. Production specs must state their OpenAPI version and undergo client-generation contract tests.
 
-### 12.1. Những gì OpenAPI không tự chứng minh
+### 12.1. What OpenAPI cannot enforce by itself
 
-Schema không tự thực thi:
+Schemas do not enforce:
 
-- Ngân sách expansion (ví dụ customer=1 và items.product=4).
-- Phân quyền theo tenant, từng resource và từng field.
-- Giới hạn fan-out thực tế, DB timeout và query cost.
-- Độ đúng của cursor gắn với filter/sort.
-- Cache key cho từng shape và quyền.
+- Expansion budgets (e.g., `customer=1` and `items.product=4`).
+- Tenant-, resource-, and field-level permissions.
+- Actual fan-out limits, DB timeouts, and query costs.
+- Cursor binding to filters and sorts.
+- Per-shape, per-permission cache keys.
 
-Các quy tắc này phải được **ghi thành mô tả rõ và kiểm thử trong runtime**. Không nên dựa vào enum của schema để bảo đảm an toàn truy cập dữ liệu.
+Document these rules explicitly and **verify them with runtime tests**. Never treat schema enums as data access security.
 
-### 12.2. Khả năng mở rộng cú pháp trong tương lai
+### 12.2. Future syntax extensibility
 
-Một số API hỗ trợ fieldsets theo loại resource, ví dụ fields[orders]=id,status và fields[customers]=id,displayName, hoặc dùng include thay expand. Đó là những **hợp đồng khác**, thường thấy trong hệ sinh thái JSON:API hoặc API tự thiết kế.
+Some APIs support per-resource-type fieldsets like `fields[orders]=id,status` and `fields[customers]=id,displayName`, or use `include` instead of `expand`. Those are **different contracts**, typical of JSON:API or bespoke designs.
 
-Khi bổ sung selection cho object lồng nhau, cần quy định:
+Before adding nested-object field selection, specify:
 
-1. Cách phân biệt tên resource type và tên quan hệ.
-2. Mỗi loại resource có allowlist và quyền riêng.
-3. Trường bắt buộc và ID được giữ ra sao.
-4. Nếu fields loại bỏ một relationship nhưng expand vẫn yêu cầu, bên nào có ưu tiên?
-5. Chi phí, cache và schema thay đổi thế nào?
+1. How resource types differ from relation names.
+2. Separate allowlists and permissions per resource type.
+3. How mandatory fields and IDs are preserved.
+4. Precedence if `fields` omits a relation requested in `expand`.
+5. How costs, caching, and schemas adapt.
 
-**Đừng âm thầm trộn nhiều cú pháp** vào một endpoint và để mỗi client diễn giải khác nhau. Quy tắc hiện tại của bài là fields cấp order, expand quan hệ và nested previews mặc định.
+**Never silently mix multiple syntaxes** on one endpoint where clients interpret them differently. This lesson's rules remain order-level `fields`, path-based `expand`, and fixed nested previews.
 
-## 13. Kiểm thử hợp đồng fields/expand
+## 13. Testing `fields`/`expand` contracts
 
-### 13.1. Ma trận kiểm thử hành vi
+### 13.1. Behavioral test matrix
 
-| Request / tình huống | Kỳ vọng | Điều phải xác minh thêm |
+| Request / scenario | Expected | Additional verification |
 |---|---|---|
-| GET /orders không fields, không expand | 200, tập trường mặc định, không nhúng quan hệ | id luôn có; không lộ internal fields |
-| fields=status,totalAmount | 200, thêm id, chỉ hai trường đã chọn và id | createdAt vắng mặt |
-| fields=id,id,status | 200, không nhân đôi trường | Canonicalization nhất quán |
-| fields= | 400 | Không diễn giải ngầm thành mọi trường |
-| fields=id,,status | 400 | CSV trống bị phát hiện |
-| fields=id,paymentToken | 400 hoặc chính sách che giấu tương ứng | Không công bố paymentToken |
-| expand=customer | 200 với customer preview được phép | Không trả PII không được cấp quyền |
-| expand=items.product | 200 với items và product preview | Depth và parent expansion đúng |
-| expand=customer,items.product | 200 khi chi phí = 5 | Không cộng parent items hai lần |
-| expand=items.product.supplier | 400 | Depth vượt giới hạn |
-| expand=payments.card | 400 | Quan hệ không nằm allowlist |
-| limit=0 / limit=51 | 400 | Phạm vi 1–50 |
-| limit=abc | 400 | Conversion exception map đúng lỗi query |
-| Token thiếu / hết hạn | 401 theo security contract | Không truy vấn dữ liệu nhạy cảm |
-| Caller thiếu quyền xem fields hoặc expand | 403 hoặc lỗi che giấu đã thống nhất | Không rò rỉ tên trường và dữ liệu |
-| Order thuộc tenant khác | Không được xuất hiện trong collection | Truy vấn tenant/ACL được áp dụng |
-| Cursor của tenant khác | 400/403 theo chính sách token | Không dùng token để xem data liên tenant |
-| Cursor với filter/sort không tương thích | Từ chối hoặc reset theo hợp đồng | Không trộn các trang thuộc query khác nhau |
-| Expand trên nhiều order có hàng nghìn items | Từ chối/giới hạn theo contract | Không trả dữ liệu bị cắt âm thầm |
-| Quan hệ optional không tồn tại | null/omitted theo schema | Không làm collection chính biến mất ngoài ý muốn |
+| GET `/orders` without `fields`, without `expand` | 200, default fields, no embedded relations | `id` present; internal fields omitted |
+| `fields=status,totalAmount` | 200, `id` added, only those two + `id` | `createdAt` absent |
+| `fields=id,id,status` | 200, no duplicated keys | Consistent canonicalization |
+| `fields=` | 400 | Never silently treated as "all fields" |
+| `fields=id,,status` | 400 | Empty CSV tokens caught |
+| `fields=id,paymentToken` | 400 or matching concealment error | `paymentToken` never exposed |
+| `expand=customer` | 200 with permitted customer preview | Restricted PII omitted |
+| `expand=items.product` | 200 with items and product preview | Depth and parent expansion work |
+| `expand=customer,items.product` | 200 with cost = 5 | Parent `items` not double-counted |
+| `expand=items.product.supplier` | 400 | Depth exceeds limit |
+| `expand=payments.card` | 400 | Relation outside allowlist |
+| `limit=0` / `limit=51` | 400 | Bounds 1–50 enforced |
+| `limit=abc` | 400 | Conversion exception maps cleanly |
+| Missing / expired token | 401 per security contract | No sensitive data queried |
+| Caller lacks permission for `fields` or `expand` | 403 or agreed concealment error | Leaks neither field names nor data |
+| Order belongs to another tenant | Excluded from collection | Tenant/ACL predicates enforced |
+| Another tenant's cursor | 400/403 per token policy | Token never crosses tenant boundary |
+| Cursor mismatched with filter/sort | Rejected or reset per contract | Never mixes pages across queries |
+| Expand across orders with thousands of items | Rejected/bounded per contract | Never silently truncates items |
+| Missing optional relation | `null`/omitted per schema | Does not drop root collection item accidentally |
 
-Không chỉ test status; phải so **đúng các key trong JSON**, dữ liệu của từng tenant, số dòng và logic pagination.
+Do not assert only status codes; verify **exact JSON keys**, per-tenant isolation, row counts, and pagination logic.
 
-### 13.2. Unit test bộ phân tích query
+### 13.2. Unit testing the query parser
 
-Ví dụ JUnit 5 dùng trực tiếp kiểu OrderReadShape phía trên:
+JUnit 5 example testing `OrderReadShape` directly:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1116,11 +1116,11 @@ class OrderReadShapeTest {
 }
 ~~~
 
-Các test parser chỉ chứng minh **allowlist và normalized shape**, chưa chứng minh dữ liệu trả đúng, truy vấn tối ưu hoặc quyền. Chúng cần được bổ sung bằng integration test và các phép đo query count.
+Parser tests prove **allowlisting and normalized shapes** only; they do not prove returned data accuracy, query efficiency, or permissions. Pair them with integration tests and SQL statement-count assertions.
 
-### 13.3. Kiểm thử với MockMvc
+### 13.3. Testing with MockMvc
 
-Ví dụ fragment dưới đây giả định đã cấu hình MockMvc, security và dữ liệu/AuthorizedOrdersQuery ở môi trường test:
+This fragment assumes MockMvc, security, and test data/`AuthorizedOrdersQuery` are wired:
 
 ~~~java
 import static org.springframework.test.web.servlet.request
@@ -1132,7 +1132,7 @@ import static org.springframework.test.web.servlet.result
 
 import org.junit.jupiter.api.Test;
 
-// Bên trong lớp test có trường mockMvc được inject:
+// Inside a test class with injected mockMvc:
 @Test
 void unknownExpansionReturns400() throws Exception {
     mockMvc.perform(get("/api/orders")
@@ -1145,35 +1145,35 @@ void unknownExpansionReturns400() throws Exception {
 }
 ~~~
 
-Nếu endpoint yêu cầu xác thực, test phải đưa principal/token hợp lệ bằng cơ chế test của Spring Security; nếu không, request có thể bị chặn 401 **trước** khi vào parser. Đó là hành vi hợp lệ cần test riêng, không sửa cấu hình production chỉ để test 400 thuận tiện.
+When an endpoint requires authentication, supply valid principals/tokens via Spring Security test helpers; otherwise requests fail with 401 **before** reaching the parser. Test 401 behavior explicitly rather than weakening production security to ease 400 tests.
 
-Thử nghiệm dữ liệu quan trọng hơn:
+Higher-value data assertions:
 
-- Với caller tenant A, response **không chứa order tenant B** dù client gửi fields/expand bất kỳ.
-- Với expanded customer, các trường nội bộ như riskScore, phonePrivate, passwordHash **không xuất hiện**.
-- Khi client đổi fields, representation chỉ có key đã cho phép cộng id và các key quan hệ được expand.
-- Với expand=items.product, thứ tự items và số lượng/giá snapshot đúng nghiệp vụ.
-- ETag/304 không trả representation cũ khi expanded customer thay đổi hoặc quyền bị thu hồi.
-- nextCursor giữ đúng filter/sort/query context; số order mỗi trang không bị ảnh hưởng bởi JOIN items.
+- For a Tenant A caller, responses **never include Tenant B orders** under any `fields`/`expand`.
+- In expanded `customer`, internal fields like `riskScore`, `phonePrivate`, and `passwordHash` **never appear**.
+- When changing `fields`, JSON keys contain only permitted selections plus `id` and requested expansions.
+- With `expand=items.product`, item ordering and historical snapshot quantities/prices are accurate.
+- ETag/304 never returns stale representations when expanded `customer` mutates or permissions are revoked.
+- `nextCursor` preserves filters/sorts/query context; root order counts per page stay unaffected by `items` joins.
 
-### 13.4. Kiểm thử N+1 và giới hạn chi phí
+### 13.4. Testing N+1 and cost bounds
 
-Một integration test dữ liệu thật có thể chuẩn bị 1, 10, 20 và 50 order với số item khác nhau, chạy cùng expand=items.product và đo:
+An integration test against a real DB can seed 1, 10, 20, and 50 orders with varying item counts, run `expand=items.product`, and measure:
 
-| Chỉ số | Điều cần xem |
+| Metric | What to inspect |
 |---|---|
-| SQL statement count | Có tăng tuyến tính theo từng order hoặc item không? |
-| Rows read | Có bị nhân khi JOIN nhiều collection không? |
-| DB latency | Query có bị chậm ở tenant lớn hoặc dữ liệu lệch phân bố? |
-| p95/p99 endpoint | Có đạt SLO ở limit 50 và expand nặng không? |
-| Serialized bytes | Response có vượt payload budget? |
-| CPU/memory app | Mapping/serialization có tăng bất thường không? |
-| Authorization correctness | Quan hệ ngoại tenant không bị lộ |
-| Cache behavior | Các query shape và tenant không trộn kết quả |
+| SQL statement count | Does it grow linearly per order or per item? |
+| Rows read | Do multi-collection JOINs multiply rows? |
+| DB latency | Do queries slow down on large tenants or skewed distributions? |
+| Endpoint p95/p99 | Does it meet SLO at `limit=50` with heavy expansion? |
+| Serialized bytes | Do responses stay within payload budgets? |
+| App CPU/memory | Does mapping/serialization spike abnormally? |
+| Authorization correctness | Are cross-tenant relations blocked? |
+| Cache behavior | Do shapes and tenants stay isolated? |
 
-**Tránh test kiểu “SQL count bắt buộc luôn bằng 3”** nếu hệ thống có nhiều phiên bản DB/ORM và nhu cầu query hợp lệ khác nhau. Quan trọng là query count có tăng theo N ngoài dự kiến, tổng thời gian và số hàng đọc có chấp nhận được, cùng kết quả đúng. Có thể đặt ngưỡng hồi quy theo đường cơ sở đã đo.
+**Avoid brittle tests asserting "SQL count must equal 3"** across differing DB/ORM versions and legitimate query variations. Verify instead that statement count does not scale with N, total latency and rows read stay bounded, and data is accurate. Set regression thresholds from measured baselines.
 
-### 13.5. Kiểm thử thủ công bằng curl
+### 13.5. Manual testing with curl
 
 ~~~bash
 curl -i -G 'https://api.example.test/api/orders' \
@@ -1184,157 +1184,157 @@ curl -i -G 'https://api.example.test/api/orders' \
   --data-urlencode 'limit=20'
 ~~~
 
-Dùng tùy chọn **-G** cùng **--data-urlencode** để truyền các tham số qua query string và encode phù hợp. Token, URL và dữ liệu trong ví dụ chỉ mang tính minh họa; chỉ thử trên môi trường đã được phép. Không chia sẻ log chứa Authorization hoặc dữ liệu cá nhân.
+Use **-G** with **--data-urlencode** to pass properly encoded parameters in the query string. Tokens, URLs, and data above are illustrative; test only against authorized environments. Never share logs containing `Authorization` headers or personal data.
 
-## 14. Đánh giá kỹ thuật khi mở rộng quan hệ lớn
+## 14. Engineering evaluation for large relationship expansions
 
-### 14.1. Giới hạn thời gian xử lý
+### 14.1. Bounding processing time
 
-Ngay cả request hợp lệ về mặt syntax vẫn có thể quá tốn kém ở runtime vì một tenant có nhiều orders/items. Kết hợp:
+Even syntactically valid requests can overwhelm runtime when a tenant has huge orders/items. Combine:
 
-- Quota hoặc rate limit theo caller/tenant.
-- Limit tối đa cho root collection.
-- Giới hạn số phần tử của từng quan hệ; phân trang endpoint con khi cần.
-- Timeout và ngân sách truy vấn phù hợp.
-- Query cost estimate theo shape, kết hợp kiểm soát query plan/metrics.
-- Giới hạn payload size và concurrency; backpressure khi tải vượt năng lực.
+- Per-caller/tenant quotas or rate limits.
+- Max root collection limit.
+- Per-relation item caps; paginate child endpoints when large.
+- Appropriate timeouts and query budgets.
+- Shape-based query cost estimation paired with query-plan metrics.
+- Payload size limits, concurrency caps, and backpressure under load.
 
-**Không coi HTTP 200 là thành công chất lượng** nếu request mất hàng chục giây và làm DB cạn tài nguyên. Mục tiêu là giữ response trong SLO và tránh làm ảnh hưởng caller khác.
+**Never count HTTP 200 as a quality success** if requests take tens of seconds and starve the DB. Keep responses within SLO without degrading other callers.
 
-### 14.2. Giới hạn độ dài query và số tham số
+### 14.2. Bounding query length and parameter counts
 
-Một query string quá dài với hàng trăm tên field hoặc relation có thể bị từ chối ở reverse proxy trước khi đến Spring. API nên đặt giới hạn và mô tả lỗi phù hợp, thay vì giả định mọi HTTP client/gateway hỗ trợ URI vô hạn.
+Long query strings listing hundreds of fields or relations can be rejected by reverse proxies before reaching Spring. Set and document explicit bounds rather than assuming clients/gateways support infinite URIs.
 
-Đừng sử dụng GET body để né giới hạn URI một cách tùy tiện; ngữ nghĩa và khả năng tương tác của GET content không thống nhất rộng như query parameter. Với nhu cầu truy vấn biểu đạt phức tạp, có thể cân nhắc một tài nguyên tìm kiếm hoặc endpoint chuyên dụng theo hợp đồng rõ ràng.
+Never abuse GET request bodies to dodge URI limits; GET body semantics and interoperability across intermediaries are non-standard. For rich query expressions, use a dedicated search resource or endpoint with an explicit contract.
 
-### 14.3. Khi nào nên dùng read model hoặc endpoint chuyên dụng?
+### 14.3. When to build read models or specialized endpoints?
 
-Nếu một màn hình dashboard cần tính 20 aggregate, dữ liệu nhiều nguồn và nested collection lớn, việc cố nhét mọi thứ vào expand có thể tạo API khó kiểm soát. Các lựa chọn:
+If a dashboard needs 20 aggregates, multi-source data, and huge nested collections, cramming everything into `expand` creates an unmanageable API. Alternatives:
 
-- Tạo **read model** tối ưu cho báo cáo; ghi rõ độ trễ đồng bộ.
-- Endpoint tổng hợp dành cho một use case có nhu cầu ổn định.
-- Liên kết sang endpoint con có phân trang và khả năng cache độc lập.
-- Tách query path khỏi transactional write path nếu workload và kiến trúc đòi hỏi.
+- Build a **read model** tuned for reporting, publishing sync lag explicitly.
+- Provide a dedicated composite endpoint for a stable, high-frequency use case.
+- Link to independently paginated, cacheable child endpoints.
+- Separate query paths from transactional write paths when workload and architecture justify CQRS.
 
-Không nhất thiết tạo một endpoint cho mỗi màn hình. Chọn theo tần suất dùng, độ ổn định của hợp đồng, nhu cầu performance và khả năng vận hành.
+You do not need a bespoke endpoint per UI screen. Choose based on frequency, contract stability, performance demands, and operational simplicity.
 
-### 14.4. Cân nhắc GraphQL, nhưng không dùng để né quản trị query
+### 14.4. Considering GraphQL—without dodging query governance
 
-GraphQL cho client chọn shape phong phú hơn, nhưng vẫn cần **schema authorization, query complexity limit, depth limit, batching, caching, rate limit và observability**. Một REST API có fields/expand giới hạn thường đủ cho nhu cầu quen thuộc và đơn giản hơn khi vận hành. Không dùng GraphQL chỉ vì muốn tránh thiết kế allowlist quan hệ hoặc xử lý N+1.
+GraphQL offers flexible shape selection, yet still demands **schema authorization, query complexity limits, depth caps, batching (DataLoader), caching, rate limits, and observability**. A bounded `fields`/`expand` REST API often satisfies common needs with simpler operations. Never adopt GraphQL merely to avoid designing relation allowlists or solving N+1.
 
-## 15. Quan sát và vận hành endpoint có query shape
+## 15. Observability and operating query-shape endpoints
 
-Khi triển khai production, theo dõi:
+In production, monitor:
 
-| Metric hoặc log | Mục tiêu |
+| Metric or log | Purpose |
 |---|---|
-| Request count theo route và mã lỗi | Phát hiện 400 do client dùng fields/expand sai |
-| Top query shapes đã chuẩn hóa | Biết tổ hợp phổ biến để tối ưu/caching |
-| p50/p95/p99 theo shape cost bucket | Phát hiện expand nặng làm chậm SLO |
-| SQL count, rows scanned, DB wait | Tìm N+1, Cartesian explosion và thiếu index |
-| Response bytes và serialization time | Đo ảnh hưởng của nested collection |
-| 401/403/404 và policy denials | Phát hiện truy vấn không có quyền, enumeration |
-| Cursor invalid/expired | Đo lỗi tương thích hoặc client giữ token quá lâu |
-| Cache hit/miss theo biến thể | Đánh giá fragmentation và nguy cơ cache sai |
-| Cost per request / theo tenant | Xác định shape gây tải không tương xứng |
+| Request counts by route and error code | Catch 400s from invalid client `fields`/`expand` |
+| Top canonicalized query shapes | Identify popular shapes to optimize or cache |
+| p50/p95/p99 by shape cost bucket | Detect heavy expansions threatening SLOs |
+| SQL counts, rows scanned, DB waits | Catch N+1, Cartesian explosions, missing indexes |
+| Response bytes and serialization time | Measure nested-collection payload impact |
+| 401/403/404 and policy denials | Spot unauthorized probes and enumeration |
+| Invalid/expired cursors | Detect compatibility bugs or stale client tokens |
+| Cache hit/miss by variant | Evaluate fragmentation and stale-cache risks |
+| Cost per request / per tenant | Pinpoint shapes driving disproportionate load |
 
-Nên ghi **danh sách fields/expand đã chuẩn hóa** hoặc một mã shape đã phân loại, không log nguyên query nếu chứa PII, cursor nhạy cảm hay dữ liệu bí mật. Tránh gắn user ID, raw cursor, request ID duy nhất thành label metrics có cardinality quá cao.
+Log **canonicalized `fields`/`expand` lists** or classified shape codes—never raw queries carrying PII, sensitive cursors, or secrets. Keep user IDs, raw cursors, and unique request IDs out of high-cardinality metric labels.
 
-Một chỉ số hữu ích là tỷ lệ **mở rộng nặng nhưng dữ liệu nhúng không được client tiêu thụ**; tuy nhiên server thường không nhìn thấy việc UI dùng trường nào, nên chỉ đo bằng telemetry phía client đã được phép hoặc phân tích theo hành trình nghiệp vụ.
+One useful metric is **heavy expansions whose embedded fields clients never consume**; since servers cannot observe UI rendering directly, measure that only via authorized client telemetry or business-flow analysis.
 
-### 15.1. Quy trình xử lý sự cố N+1
+### 15.1. Troubleshooting an N+1 incident
 
-1. Tìm đường gọi có p99 tăng hoặc số query tăng theo kích thước trang.
-2. Quan sát trace của một request với expand cụ thể.
-3. Đếm SQL statements, rows, duration và wait; kiểm tra query plan.
-4. Xác định nơi mapper/serializer chạm lazy relationship.
-5. Batch-load hoặc đổi projection, vẫn giữ scope/ACL và pagination root.
-6. Chạy lại cùng workload, dataset và shape; so sánh latency, DB load và đúng dữ liệu.
-7. Bổ sung regression test và metric cảnh báo.
+1. Locate routes with spiking p99 or query counts scaling with page size.
+2. Inspect distributed traces for a request using a specific `expand`.
+3. Count SQL statements, rows, durations, and waits; inspect query plans.
+4. Identify where mappers/serializers touch lazy relationships.
+5. Switch to batch loading or tuned projections while preserving scope/ACL and root pagination.
+6. Re-benchmark under identical workload, dataset, and shape; compare latency, DB load, and correctness.
+7. Add regression tests and alerting metrics.
 
-Đừng giải quyết một N+1 bằng cách chuyển mọi quan hệ sang **EAGER** không giới hạn. Điều đó có thể làm những request không expand vẫn tải toàn bộ quan hệ và tạo bottleneck mới.
+Never "fix" N+1 by flipping every relationship to unbounded **EAGER** loading. That forces non-expanding requests to load huge graphs and introduces new bottlenecks.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài 1 — Chọn fieldset
+### Exercise 1 — Selecting fieldsets
 
-API công bố trường gốc id, status, totalAmount, createdAt; id luôn trả. Hãy viết URL lấy 10 order chỉ có id và status, không mở rộng quan hệ.
+An API publishes root fields `id`, `status`, `totalAmount`, `createdAt`; `id` is always returned. Write the URL to fetch 10 orders containing only `id` and `status` with no expanded relations.
 
-**Gợi ý:** GET /api/orders?fields=id,status&limit=10. Với fields=status&limit=10, theo hợp đồng này id cũng tự có mặt. Không kỳ vọng createdAt hoặc customer xuất hiện.
+**Hint:** `GET /api/orders?fields=id,status&limit=10`. Under this contract, `fields=status&limit=10` also includes `id` automatically. Expect neither `createdAt` nor `customer`.
 
-### Bài 2 — Chuẩn hóa expand
+### Exercise 2 — Normalizing expansions
 
-Người dùng gửi expand=items,items.product,customer. Với bảng cost đã cho, yêu cầu có hợp lệ không và chi phí là bao nhiêu?
+A user sends `expand=items,items.product,customer`. Using our cost table, is the request valid and what is its cost?
 
-**Đáp án:** Hợp lệ theo ví dụ, vì items.product đã bao hàm items, tính 4 điểm cho nhánh items.product và 1 điểm cho customer → 5 điểm, không phải 2+4+1=7. Các runtime guardrail khác như fan-out/response size vẫn có hiệu lực.
+**Answer:** Valid in this example: `items.product` implies `items`, costing 4 points for `items.product` plus 1 point for `customer` → 5 points total, not `2 + 4 + 1 = 7`. Runtime guardrails like fan-out and response-size caps still apply.
 
-### Bài 3 — Phát hiện rủi ro N+1
+### Exercise 3 — Detecting N+1 risks
 
-Một trang trả 50 order. Mỗi order có 12 item. ORM chạy 1 SQL lấy order, 50 SQL lấy items theo order, và 600 SQL lấy product theo từng item.
+A page returns 50 orders, each having 12 items. The ORM executes 1 SQL for orders, 50 SQLs for items per order, and 600 SQLs for products per item.
 
-**Câu hỏi:** Nguyên nhân, hệ quả và cách cải thiện?
+**Question:** What are the cause, impact, and remediation?
 
-**Gợi ý:** Có N+1 ở hai tầng. Phân trang 50 order trước, query items theo tập order ID trong batch, query product theo tập product ID trong batch, map theo ID, kiểm tra quyền, và đo SQL count/latency trước–sau. Nếu nhiều item trùng product, cache map theo product ID sẽ giảm truy xuất trùng lặp.
+**Hint:** Two-level N+1. Paginate the 50 orders first, batch-query items by order IDs, batch-query products by product IDs, assemble by ID, enforce permissions, and benchmark SQL count and latency before/after. If many items share products, deduplicating product IDs into a lookup map eliminates redundant reads.
 
-### Bài 4 — Fields và phân quyền
+### Exercise 4 — Fields and authorization
 
-Caller thuộc tenant A có orders.read, gửi fields=id,internalNotes&expand=customer. internalNotes là trường nội bộ; customer liên quan có thông tin PII. Có nên trả nội dung đó nếu query SQL lấy được không?
+A Tenant A caller with `orders.read` sends `fields=id,internalNotes&expand=customer`. `internalNotes` is internal; `customer` holds PII. Should the server return them if the SQL query fetched them?
 
-**Đáp án:** Không. fields không trao quyền. internalNotes ngoài allowlist nên bị từ chối; customer chỉ được nhúng dưới DTO công khai và ACL/scope thích hợp. Truy vấn phải giới hạn tenant, không dùng JSON serializer trực tiếp trên entity.
+**Answer:** No. `fields` never grants permission. `internalNotes` is outside the allowlist and rejected; `customer` embeds only its public DTO under proper ACL/scope. Queries must enforce tenant filters and never serialize raw entities directly.
 
-### Bài 5 — Phân trang với one-to-many JOIN
+### Exercise 5 — Paginating with one-to-many JOINs
 
-Một SQL JOIN orders và items, rồi LIMIT 20, trả ra chỉ ba order khác nhau do mỗi order có nhiều item.
+A SQL query JOINs `orders` and `items`, then applies `LIMIT 20`, returning only three distinct orders because each has multiple items.
 
-**Câu hỏi:** API có đạt hợp đồng limit=20 orders không?
+**Question:** Does the API honor `limit=20` orders?
 
-**Đáp án:** Không. LIMIT 20 đang áp dụng cho hàng JOIN, không phải 20 root order. Cần lấy trang orders trước với sort/cursor ổn định, rồi tải items/product của các order trong trang đó.
+**Answer:** No. `LIMIT 20` capped joined rows rather than 20 root orders. Paginate root orders first under deterministic sort/cursor, then batch-load items/products for that page.
 
-### Bài 6 — ETag của expanded representation
+### Exercise 6 — ETags on expanded representations
 
-Client đã cache GET /api/orders?fields=id,status&expand=customer với ETag tính chỉ từ order.version. Customer đổi displayName nhưng order.version không đổi.
+A client cached `GET /api/orders?fields=id,status&expand=customer` with an ETag derived solely from `order.version`. The customer updates `displayName` while `order.version` stays unchanged.
 
-**Câu hỏi:** Trả 304 có chắc đúng không?
+**Question:** Is returning 304 safe?
 
-**Đáp án:** Không. Representation được expand đã đổi; validator phải bao phủ các dữ liệu chi phối representation và quyền hiện hành, hoặc server phải vô hiệu hóa cache. Một ETag chỉ dựa vào order.version có thể gây 304 sai.
+**Answer:** No. The expanded representation changed; validators must cover all data and permissions shaping the representation, or caches must invalidate properly. Relying only on `order.version` produces false 304s.
 
-### Bài 7 — Thiết kế phản hồi cho quan hệ quá lớn
+### Exercise 7 — Handling oversized relations
 
-Một order có 50.000 dòng hàng, trong khi API chỉ hỗ trợ limit=50 order và expand=items. Server dự định tự cắt items còn 100 dòng nhưng không báo gì.
+An order has 50,000 line items while the API supports `limit=50` orders and `expand=items`. The server plans to silently cap items at 100 rows without telling the client.
 
-**Câu hỏi:** Cách này đúng không và nên thay thế bằng gì?
+**Question:** Is this acceptable, and what should replace it?
 
-**Gợi ý:** Sai vì client có thể tưởng đã nhận toàn bộ items. Có thể từ chối expand, cung cấp endpoint /api/orders/{id}/items có phân trang, hoặc trả rõ hasMore/next link theo contract. Root limit=50 không giải quyết giới hạn của nested collection.
+**Hint:** Wrong, because clients may assume they got all items. Reject the expansion, expose a paginated `/api/orders/{id}/items` endpoint, or return explicit `hasMore`/`next` links per contract. Root `limit=50` does not bound nested collections safely.
 
-### Bài 8 — Thiết kế chính sách client
+### Exercise 8 — Designing client policies
 
-Hai client yêu cầu cùng route: mobile chỉ dùng id/status và web quản trị cần customer/items. Hãy chọn chiến lược cache, limit và theo dõi hiệu năng.
+Two clients hit the same route: mobile needs only `id`/`status`, while admin web needs `customer`/`items`. Propose caching, limits, and performance monitoring.
 
-**Gợi ý:** Dùng fieldset/expansion theo nhu cầu, chặn các quan hệ nhạy cảm, chọn no-store cho order private, giới hạn limit và fan-out. Đo p95/p99/DB query count theo shape cost; nếu workload quản trị thường xuyên cần dữ liệu nặng, cân nhắc endpoint/read model chuyên biệt.
+**Hint:** Use targeted fieldsets/expansions, block sensitive relations, apply `no-store` for private orders, cap limits and fan-out. Track p95/p99 and DB query counts by shape cost bucket; if admin workloads routinely pull heavy trees, consider a dedicated endpoint or read model.
 
-## 17. Checklist thiết kế trước khi phát hành
+## 17. Pre-release design checklist
 
-- [ ] Đã xác định trường scalar gốc nào được phép chọn và tập trường mặc định?
-- [ ] Đã nói rõ id có bắt buộc và được thêm tự động hay không?
-- [ ] Đã định nghĩa quan hệ allowlist, nested defaults, cú pháp expand và độ sâu tối đa?
-- [ ] Đã đặt limit, giới hạn fan-out/payload và ngân sách chi phí mở rộng?
-- [ ] Có hành vi thống nhất cho trường không hỗ trợ, tham số rỗng, trùng tên và cú pháp sai?
-- [ ] Không dùng raw field/expand trong câu SQL, reflection hoặc serialization entity không kiểm soát?
-- [ ] Đã kiểm tra quyền ở resource, field, relationship và tenant/ACL?
-- [ ] Quan hệ chứa PII hoặc dữ liệu thanh toán không được nhúng chỉ vì client yêu cầu?
-- [ ] Đã phân trang root trước khi batch-load quan hệ one-to-many?
-- [ ] Đã đo N+1, SQL count, rows read, DB latency và response bytes khi expand sâu?
-- [ ] Có phân biệt snapshot trong đơn và dữ liệu product/customer hiện tại?
-- [ ] Có quy tắc rõ khi quan hệ optional, đã xóa hoặc không có quyền đọc?
-- [ ] Cursor gắn đúng filter/sort/query context, được kiểm tra phạm vi và hết hạn?
-- [ ] Cache/ETag phân biệt representation theo fields/expand và quyền hiện tại?
-- [ ] Không âm thầm cắt nested collection; nếu giới hạn, có trạng thái và link lấy tiếp?
-- [ ] Đã ghi query parameters, giới hạn, status lỗi và schema trong OpenAPI?
-- [ ] Có unit test parser, MockMvc, integration/contract test, security test và performance regression test?
-- [ ] Metrics có giúp tìm những query shape nặng mà không ghi PII/cursor vào nhãn?
+- [ ] Defined selectable root scalar fields and the default field set?
+- [ ] Documented whether `id` is mandatory and auto-included?
+- [ ] Defined relation allowlist, nested defaults, `expand` syntax, and max depth?
+- [ ] Set `limit`, fan-out/payload caps, and expansion cost budget?
+- [ ] Enforced consistent handling for unsupported fields, blank params, duplicates, and bad syntax?
+- [ ] Prevented raw `fields`/`expand` strings from entering SQL, reflection, or unchecked entity serialization?
+- [ ] Enforced resource-, field-, relationship-, and tenant/ACL-level permissions?
+- [ ] Blocked PII or payment relations from embedding just because clients requested them?
+- [ ] Paginated root resources before batch-loading one-to-many relations?
+- [ ] Measured N+1, SQL counts, rows read, DB latency, and response bytes under deep expansion?
+- [ ] Distinguished order-time snapshots from live catalog/customer records?
+- [ ] Defined explicit behavior for optional, deleted, or unauthorized relations?
+- [ ] Bound cursors to filters/sort/query context with scope validation and expiration?
+- [ ] Partitioned caches/ETags by `fields`/`expand` and current permissions?
+- [ ] Prevented silent truncation of nested collections; exposed status and continuation links if bounded?
+- [ ] Documented query params, bounds, error codes, and schemas in OpenAPI?
+- [ ] Added parser unit tests, MockMvc, integration/contract tests, security tests, and performance regression tests?
+- [ ] Instrumented metrics spotting heavy query shapes without logging PII/cursors in labels?
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Chọn trường trả về** cho phép client nhận đúng phần dữ liệu cần thiết; **mở rộng quan hệ có kiểm soát** cho phép nhúng một số dữ liệu liên quan để giảm vòng gọi API. Cả hai chỉ có giá trị khi đi kèm hợp đồng ổn định về **trường được phép, quan hệ được phép, độ sâu, số phần tử, chi phí, phân trang và cache**.
+**Sparse field selection** lets clients retrieve only the fields they need; **controlled relationship expansion** embeds bounded related data to reduce API round-trips. Both add value only when paired with stable contracts governing **permitted fields, permitted relations, depth, item caps, cost budgets, pagination, and caching**.
 
-Trong REST API, fields và expand **không thay thế phân quyền** và không nên biến việc truy vấn tập hợp thành tải toàn bộ đồ thị ORM. Hãy bắt đầu từ tập bản ghi caller được phép thấy, phân trang root, batch-load quan hệ, tạo DTO công khai, kiểm soát cost và đo hiệu năng. Khi dùng cùng Java/Spring, OpenAPI, kiểm thử hợp đồng và telemetry, cách thiết kế này cân bằng được **tính linh hoạt của client với độ tin cậy, bảo mật và hiệu năng của hệ thống**.
+In REST APIs, `fields` and `expand` **never replace authorization** and must never turn collection queries into dumping full ORM graphs. Start from the caller's authorized record set, paginate the root, batch-load relations, map to public DTOs, enforce cost bounds, and measure performance. Paired with Java/Spring, OpenAPI, contract tests, and telemetry, this design balances **client flexibility with system reliability, security, and performance**.

@@ -1,81 +1,81 @@
-# Thực hành stop, restart và down mà không làm hỏng dữ liệu
+# Practicing `stop`, `restart`, and `down` Without Corrupting Data
 
-> **Chương:** Tiến trình và dừng an toàn  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; xây dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Processes and Graceful Shutdown  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Declaring and operating multi-container applications with services, networks, volumes, environment variables, and healthchecks; building reproducible development or integration-testing stacks; handling dependencies, secrets, persistent data, and runtime issues.
 
-Khi cần bảo trì một stack Docker Compose, chúng ta thường sử dụng `docker compose stop`, `docker compose restart` hoặc `docker compose down`. Ba lệnh này đều làm gián đoạn tiến trình đang chạy, nhưng **không có cùng ảnh hưởng tới container, mạng, volume và dữ liệu**. Dùng sai lệnh có thể khiến ứng dụng mất những file chỉ nằm trong lớp ghi container, khiến công việc đang xử lý bị ngắt giữa chừng, hoặc nghiêm trọng hơn là xóa cả named volume khi vô tình thêm `-v`.
+When maintaining a Docker Compose stack, we routinely run `docker compose stop`, `docker compose restart`, or `docker compose down`. All three commands interrupt running processes, yet **they do not have the same effect on containers, networks, volumes, and data**. Using the wrong command can wipe files stored only in the container's writable layer, cut off in-flight jobs mid-way, or even delete named volumes if `-v` is added unintentionally.
 
-Ngay cả khi named volume vẫn còn, việc “dữ liệu không bị xóa” **chưa đồng nghĩa** dữ liệu đã được ghi nhất quán hoặc có bản sao lưu để khôi phục. An toàn khi dừng cần kết hợp ba lớp:
+Even when a named volume survives, "data was not deleted" **does not mean** the data was written consistently or backed up for recovery. Safe stopping requires combining three layers:
 
-1. **Tiến trình nhận được tín hiệu dừng và có thời gian hoàn tất công việc quan trọng.**
-2. **Ứng dụng/database sử dụng transaction, cơ chế ghi bền và mount đúng đường dẫn dữ liệu.**
-3. **Người vận hành chọn đúng lệnh, kiểm tra trạng thái và có backup/restore phù hợp.**
+1. **Processes receive the stop signal and have time to complete critical work.**
+2. **Applications/databases use transactions, durable writes, and correctly mounted data paths.**
+3. **Operators pick the right command, verify state, and maintain proper backups/restores.**
 
-Bài học này diễn giải chính xác cơ chế stop/restart/down, đưa ra một bài thực hành **PostgreSQL + worker nhận SIGTERM** và một quy trình thao tác có thể áp dụng cho stack phát triển, kiểm thử tích hợp và môi trường vận hành thật.
+This lesson explains the exact mechanics of `stop`/`restart`/`down`, walks through a **PostgreSQL + `SIGTERM`-handling worker** lab, and provides an operational workflow suitable for development, integration-testing, and real runtime environments.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt `stop`, `start`, `restart`, `up`, `down`, `down -v` và `kill` về vòng đời container và dữ liệu.
-2. Mô tả trình tự **stop signal → thời gian chờ → buộc dừng** và ý nghĩa của `stop_signal`, `stop_grace_period`.
-3. Giải thích vai trò của PID 1, `exec`, shell trap và `init: true` đối với signal forwarding và thu dọn tiến trình con.
-4. Phân biệt dữ liệu trong **writable layer**, **named volume**, **bind mount**, **anonymous volume** và **tmpfs** khi dừng/recreate.
-5. Tạo giao dịch PostgreSQL mẫu, xác minh dữ liệu còn sau `stop/start`, `restart` và `down/up`.
-6. Thử dừng một worker có handler SIGTERM và đọc log để biết chương trình đã nhận tín hiệu.
-7. Lập checklist trước khi dừng database/worker, thiết kế graceful shutdown cho request và job đang xử lý.
-8. Nhận diện rủi ro mà restart policy, healthcheck và named volume **không tự giải quyết**, đặc biệt là backup và data integrity.
+1. Distinguish `stop`, `start`, `restart`, `up`, `down`, `down -v`, and `kill` with respect to container lifecycle and data.
+2. Describe the **stop signal → wait window → forced termination** sequence and the roles of `stop_signal` and `stop_grace_period`.
+3. Explain the role of PID 1, `exec`, shell traps, and `init: true` for signal forwarding and child reaping.
+4. Distinguish data in the **writable layer**, **named volumes**, **bind mounts**, **anonymous volumes**, and **tmpfs** across stops and recreations.
+5. Execute a sample PostgreSQL transaction and verify data survives `stop/start`, `restart`, and `down/up`.
+6. Practice stopping a worker with a `SIGTERM` handler and read logs to confirm signal delivery.
+7. Draft a checklist before stopping databases/workers and design graceful shutdown for active requests and jobs.
+8. Identify risks that restart policies, healthchecks, and named volumes **do not solve by themselves**, especially backups and data integrity.
 
-**Chuẩn bị:** Docker Engine hoặc Docker Desktop đang chạy, Docker Compose V2 có sẵn và hỗ trợ Linux containers:
+**Prerequisites:** Docker Engine or Docker Desktop running, Docker Compose V2 available with Linux containers enabled:
 
 ```bash
 docker compose version
 docker version
 ```
 
-Bài lab dùng image `postgres:16-alpine` và `alpine:3.20`. Lần đầu có thể cần truy cập registry để tải image. Mọi mật khẩu và dữ liệu minh họa đều **giả lập**; không chạy ví dụ này trên database production.
+The lab uses `postgres:16-alpine` and `alpine:3.20`. Initial execution may require registry access to pull images. All passwords and sample data are **synthetic**; never run these examples against a production database.
 
-## 2. Hiểu quá trình dừng an toàn từ Docker tới ứng dụng
+## 2. Understanding Safe Shutdown from Docker to the Application
 
-### 2.1. Stop không phải xóa container
+### 2.1. `stop` Does Not Remove the Container
 
-Với Linux containers, lệnh yêu cầu dừng như `docker compose stop SERVICE` thường khiến Docker gửi **stop signal** cho tiến trình chính của container, mặc định là **SIGTERM** nếu image/service không cấu hình tín hiệu khác. Docker chờ tiến trình kết thúc trong khoảng thời gian cho phép. Nếu container không dừng kịp, Docker có thể buộc kết thúc bằng **SIGKILL**.
+On Linux containers, a stop command such as `docker compose stop SERVICE` typically causes Docker to send the **stop signal** to the container's main process—`SIGTERM` by default unless configured otherwise by the image or service. Docker waits for the process to exit during the allowed window. If the container does not stop in time, Docker may force termination with **`SIGKILL`**.
 
 ```text
-Người vận hành
+Operator
    |
    +-- docker compose stop service
    |
    v
-Docker Engine gửi stop signal (thường SIGTERM)
+Docker Engine sends stop signal (usually SIGTERM)
    |
    v
-Tiến trình trong container nhận tín hiệu?
+Does the process in the container catch the signal?
    |
-   +-- Có, xử lý graceful
+   +-- Yes, handles gracefully
    |      |
-   |      +-- Ngừng nhận việc mới
-   |      +-- Hoàn tất / rollback giao dịch đang dở
-   |      +-- Ack/nack queue theo ngữ nghĩa ứng dụng
-   |      +-- Flush/đóng tài nguyên và thoát
+   |      +-- Stop taking new work
+   |      +-- Commit / roll back active transactions
+   |      +-- Ack/nack queues per app semantics
+   |      +-- Flush/close resources and exit
    |      |
    |      v
    |   Container stopped
    |
-   +-- Không hoặc dừng quá lâu
+   +-- No, or takes too long
           |
-          +-- Hết stop grace period
-          |
-          v
-       Bị buộc dừng (SIGKILL)
+          +-- Stop grace period expires
           |
           v
-       Phải dựa vào recovery, transaction và dữ liệu bền vững
+       Forced termination (SIGKILL)
+          |
+          v
+       Must rely on recovery, transactions, and durable storage
 ```
 
-**SIGKILL không thể bị process bắt để chạy cleanup.** Do đó một ứng dụng chỉ ghi dữ liệu lúc xử lý tín hiệu mà không có khả năng phục hồi khi crash vẫn chưa đủ an toàn. Phải kết hợp cơ chế giao dịch, write-ahead log nếu có, idempotency và kiểm soát dữ liệu ngoài container.
+**`SIGKILL` cannot be caught by a process to run cleanup.** Thus, an application that only writes data inside a signal handler without crash-recovery capability is still unsafe. You must combine transactions, write-ahead logs where applicable, idempotency, and externalized storage.
 
-### 2.2. Các tùy chọn Compose
+### 2.2. Compose Options
 
 ```yaml
 services:
@@ -85,26 +85,26 @@ services:
     stop_grace_period: 30s
 ```
 
-Đoạn trên chỉ minh họa vì image `example/worker:demo` không phải image lab được cung cấp. Ý nghĩa:
+This snippet is illustrative because `example/worker:demo` is not a real provided lab image. Meaning:
 
-- `stop_signal` chọn tín hiệu dừng phù hợp với ứng dụng. Mặc định thường là `SIGTERM` trên Linux; một số chương trình hoặc image có thể dùng tín hiệu khác.
-- `stop_grace_period` đặt khoảng thời gian tối đa cho shutdown trước khi Docker buộc dừng; Compose mặc định thường là **10 giây** nếu không có thiết lập khác.
-- Không đặt `stop_grace_period: 0s` chỉ để thao tác nhanh với database hoặc worker đang xử lý công việc.
-- Cấu hình thời gian cần dựa trên thời gian hoàn tất request, giao dịch và job **trong điều kiện tải thực**, nhưng vẫn phải có giới hạn rõ ràng.
+- `stop_signal` picks the right stop signal for the application. Default is typically `SIGTERM` on Linux; some programs or images use a different signal.
+- `stop_grace_period` sets the maximum shutdown window before Docker forces termination; Compose typically defaults to **10 seconds** when unspecified.
+- Never set `stop_grace_period: 0s` merely to speed up operations on databases or active workers.
+- Base wait durations on request, transaction, and job completion times **under realistic load**, while keeping a clear upper bound.
 
-Lệnh CLI như `docker compose stop -t 5` có thể yêu cầu timeout khác cho lần thao tác đó. Khi vận hành, cần kiểm tra tùy chọn trên phiên bản Compose đang dùng và tránh vô tình áp timeout ngắn hơn runbook của database.
+CLI flags like `docker compose stop -t 5` can override the timeout for that single invocation. During operations, verify the flags supported by your Compose version and avoid accidentally applying a timeout shorter than your database runbook requires.
 
-### 2.3. Graceful shutdown không bảo đảm toàn hệ thống không gián đoạn
+### 2.3. Graceful Shutdown Does Not Guarantee Zero System-Wide Disruption
 
-Compose có thể dừng container đúng thứ tự phụ thuộc và Docker có thể cho process thời gian xử lý tín hiệu, nhưng **Compose local không tự cung cấp load balancer draining, transaction coordinator hay hệ thống failover**. Ứng dụng HTTP phải biết ngừng nhận request mới; worker cần ngừng nhận message mới; client phải có timeout/retry khi backend tạm mất kết nối.
+Compose can stop containers in dependency order and Docker can grant processes time to handle signals, yet **local Compose does not automatically provide load-balancer draining, transaction coordinators, or failover**. HTTP applications must stop accepting new requests; workers must stop pulling new messages; clients need timeouts and retries when backends disconnect briefly.
 
-Một tín hiệu dừng được xử lý tốt làm giảm rủi ro, **không tạo cam kết zero downtime** cho một service đơn lẻ.
+A well-handled stop signal lowers risk; **it does not promise zero downtime** for a single-instance service.
 
-## 3. PID 1, shell và tín hiệu: tại sao chương trình không chịu dừng?
+## 3. PID 1, Shells, and Signals: Why Won't the Program Stop?
 
-### 3.1. Exec form và shell form không luôn tương đương
+### 3.1. Exec Form and Shell Form Are Not Always Equivalent
 
-Nếu chạy tiến trình ứng dụng trực tiếp:
+When launching the app process directly:
 
 ```yaml
 services:
@@ -113,7 +113,7 @@ services:
     command: ["my-api", "--config", "/etc/my-api/config.yaml"]
 ```
 
-Docker có thể gửi stop signal trực tiếp tới tiến trình chính. Ngược lại, nếu dùng shell wrapper:
+Docker can send the stop signal straight to the main process. By contrast, with a shell wrapper:
 
 ```yaml
 services:
@@ -122,9 +122,9 @@ services:
     command: ["/bin/sh", "-c", "my-api --config /etc/my-api/config.yaml"]
 ```
 
-shell có thể trở thành tiến trình quản lý ở phía trước. Tùy shell và cách khởi động, tín hiệu gửi tới shell **không bảo đảm** được chuyển đúng tới ứng dụng con. Điều này có thể khiến API không chạy cleanup trước khi bị Docker buộc dừng.
+the shell can sit in front as the managing process. Depending on the shell and invocation, signals sent to the shell are **not guaranteed** to reach the child application properly. That can prevent the API from running cleanup before Docker forces termination.
 
-Khi không cần shell để xử lý logic đặc biệt, ưu tiên command dạng danh sách chạy ứng dụng trực tiếp. Nếu phải dùng shell wrapper và chỉ có một process chính, cân nhắc:
+When no shell logic is needed, prefer list-form commands running the app directly. If you must use a shell wrapper for a single main process, consider:
 
 ```yaml
 services:
@@ -133,18 +133,18 @@ services:
     command: ["/bin/sh", "-c", "exec my-api --config /etc/my-api/config.yaml"]
 ```
 
-`exec` thay shell bằng chương trình `my-api`, giúp tránh thêm một lớp shell không cần thiết giữa Docker và ứng dụng. **Không** dùng `exec` rồi kỳ vọng chạy thêm các lệnh cleanup sau đó trong chính shell: shell đã bị thay thế.
+`exec` replaces the shell with `my-api`, eliminating an unnecessary shell layer between Docker and the application. **Never** place `exec` and expect subsequent cleanup commands in the same shell script to run afterward: the shell has already been replaced.
 
-### 3.2. Nếu thực sự cần shell quản lý nhiều process
+### 3.2. When a Shell Truly Must Manage Multiple Processes
 
-Một script PID 1 phải có handler cho stop signal, quản lý tiến trình con và chờ chúng kết thúc. Mẫu tối giản:
+A PID 1 script must handle stop signals, manage children, and wait for them to finish. Minimal template:
 
 ```sh
 #!/bin/sh
 
 shutdown() {
   echo "STOP_REQUESTED"
-  # Thông báo process con ngừng nhận việc và chờ phù hợp.
+  # Tell child processes to stop intake and wait properly.
   exit 0
 }
 
@@ -157,9 +157,9 @@ while :; do
 done
 ```
 
-Ví dụ này chỉ chứng minh **nhận tín hiệu và thoát**; ứng dụng thật phải dừng các tiến trình con đang thực thi job một cách đúng nghĩa. Đừng biến một script mẫu có `exit 0` thành khẳng định rằng các giao dịch ngoài đời đều đã được hoàn tất.
+This example demonstrates only **receiving a signal and exiting**; real applications must meaningfully stop child processes running active jobs. Never mistake a sample script calling `exit 0` for proof that real-world transactions completed.
 
-### 3.3. `init: true` giúp gì?
+### 3.3. What Does `init: true` Help With?
 
 ```yaml
 services:
@@ -168,64 +168,64 @@ services:
     init: true
 ```
 
-Khi được Docker Engine hỗ trợ, `init: true` chèn một init process nhỏ làm PID 1 để **forward signal** và thu gom (reap) các tiến trình con đã kết thúc. Nó hữu ích với một số chương trình sinh child processes nhưng **không tự biến chương trình không có shutdown handler thành graceful**. Ứng dụng vẫn phải biết dừng công việc đúng cách.
+When supported by Docker Engine, `init: true` injects a tiny init process as PID 1 to **forward signals** and reap terminated child processes. It helps programs that spawn child processes, yet **does not turn an app without a shutdown handler into a graceful one**. The app still must stop its own work cleanly.
 
-Trên Windows containers hoặc runtime đặc thù, tín hiệu và khả năng `init` có thể khác Linux. Bài lab dưới đây cố ý chọn **Linux containers**.
+On Windows containers or specialized runtimes, signals and `init` support can differ from Linux. The lab below intentionally targets **Linux containers**.
 
-## 4. Ma trận hành vi của stop, restart và down
+## 4. Behavior Matrix for `stop`, `restart`, and `down`
 
-Giả sử trong container có ba file:
+Suppose a container holds three files:
 
-- `/tmp/in-container.txt` thuộc **writable layer**, không có mount.
-- `/var/lib/postgresql/data/...` thuộc **named volume**.
-- `/app/output/result.txt` nằm trên **bind mount** trỏ tới thư mục host.
+- `/tmp/in-container.txt` inside the **writable layer** (unmounted).
+- `/var/lib/postgresql/data/...` inside a **named volume**.
+- `/app/output/result.txt` on a **bind mount** pointing to a host directory.
 
-| Lệnh | Container sau thao tác | Writable layer | Named volume | Bind mount host |
+| Command | Container After Command | Writable Layer | Named Volume | Host Bind Mount |
 |---|---|---|---|---|
-| `docker compose stop` | **Dừng nhưng còn container** | **Còn** | **Còn** | **Còn** |
-| `docker compose start` | Start lại **cùng container** | **Còn** | **Còn** | **Còn** |
-| `docker compose restart` | Stop rồi start **cùng container** | **Còn** | **Còn** | **Còn** |
-| `docker compose up -d` | Tạo/start; có thể recreate nếu cấu hình/image thay đổi | **Phụ thuộc có recreate hay không** | **Còn** nếu tái gắn cùng volume | **Còn** ở host path |
-| `docker compose up -d --force-recreate` | Xóa/thay container cũ, tạo container mới | **Mất lớp ghi cũ** | **Còn** nếu mount cùng volume | **Còn** |
-| `docker compose down` | **Dừng và xóa container**, thường xóa network project | **Mất** | **Còn theo mặc định** | **Còn** |
-| `docker compose down -v` | Như `down`, thêm xóa volumes thuộc phạm vi lệnh | **Mất** | **Có thể bị xóa** | **Không xóa file nguồn host** |
-| `docker compose kill` (mặc định SIGKILL trên Linux) | Tiến trình bị chấm dứt không qua thời gian dừng graceful thông thường | Còn nếu container chưa bị remove | Còn về mặt mount, nhưng ứng dụng có thể cần recovery | Còn về mặt file, nhưng nội dung có thể đang ghi dở |
+| `docker compose stop` | **Stopped, container kept** | **Kept** | **Kept** | **Kept** |
+| `docker compose start` | Starts **the same container** | **Kept** | **Kept** | **Kept** |
+| `docker compose restart` | Stops then starts **the same container** | **Kept** | **Kept** | **Kept** |
+| `docker compose up -d` | Creates/starts; may recreate if config/image changed | **Depends on whether recreated** | **Kept** if reattaching same volume | **Kept** at host path |
+| `docker compose up -d --force-recreate` | Removes/replaces old container with a new one | **Old writable layer lost** | **Kept** if same volume mounted | **Kept** |
+| `docker compose down` | **Stops and removes containers**, usually removes project networks | **Lost** | **Kept by default** | **Kept** |
+| `docker compose down -v` | Same as `down`, plus deletes command-scoped volumes | **Lost** | **May be deleted** | **Host source files not deleted** |
+| `docker compose kill` (default SIGKILL on Linux) | Process terminated without normal graceful stop window | Kept if container is not removed | Kept at mount level, though app may need recovery | Kept at file level, though writes may be partial |
 
-**Giới hạn cần nhớ:**
+**Key limits to remember:**
 
-1. `stop` và `restart` không tự xóa file trong writable layer vì container **vẫn là container đó**. Nhưng chúng không hứa rằng **ghi đang dở** đã hoàn tất chính xác.
-2. `down` xóa container, khiến lớp ghi cũ không còn. Named volume được khai báo vẫn tồn tại mặc định; dữ liệu ở đó **không tự thành backup**.
-3. `down -v`/`down --volumes` có thể xóa **named volumes được khai báo trong phần `volumes` của Compose project** và anonymous volumes gắn với container được xóa. Volume đánh dấu `external: true` không bị xóa bởi cơ chế này. Đừng mặc định thêm `-v` khi dọn stack có dữ liệu quan trọng.
-4. Anonymous volume có hành vi tái sử dụng và gắn lại khác named volume; một số lần recreate có thể tái sử dụng anonymous volume, nhưng `down` rồi `up` không tự lấy lại đúng một anonymous volume cũ. Không dùng anonymous volume làm nơi lưu database cần vòng đời ổn định.
-5. `tmpfs` là dữ liệu tạm, không nên kỳ vọng còn sau khi container dừng, kể cả khi container được `start` lại.
-6. `down` không xóa bind source trên host, nhưng process trong container **có thể đã sửa/xóa file host trước đó** nếu bind có quyền ghi.
+1. `stop` and `restart` do not delete writable-layer files because the container **is still the same container**. However, they do not guarantee **in-progress writes** finished cleanly.
+2. `down` deletes the container, destroying the old writable layer. Declared named volumes remain by default; data inside them **is not automatically a backup**.
+3. `down -v`/`down --volumes` can delete **named volumes declared in the Compose project's `volumes` section** and anonymous volumes attached to removed containers. Volumes marked `external: true` are excluded from this deletion. Never pass `-v` by default when tearing down stacks with valuable data.
+4. Anonymous volumes behave differently from named volumes across recreations; some recreates reuse anonymous volumes, whereas `down` followed by `up` does not automatically reattach an old anonymous volume. Never use anonymous volumes for databases needing stable lifecycles.
+5. `tmpfs` is ephemeral memory storage; do not expect contents to survive container stops, even across `start`.
+6. `down` does not delete host bind sources, though processes inside the container **could have already modified or deleted host files** if mounted writable.
 
-### 4.1. Dữ liệu bền vững không đồng nghĩa toàn vẹn hoặc có thể phục hồi
+### 4.1. Persistence Does Not Equal Integrity or Recoverability
 
-| Khái niệm | Câu hỏi đặt ra | Công cụ/chính sách liên quan |
+| Concept | Question Asked | Related Tools / Policies |
 |---|---|---|
-| **Persistence** | Dữ liệu có còn khi thay container? | Named volume/bind mount/storage backend |
-| **Consistency** | Dữ liệu có ở trạng thái hợp lệ sau dừng/crash? | Transaction, WAL, fsync, app shutdown, recovery |
-| **Durability** | Dữ liệu đã commit có được ghi bền theo cam kết hệ quản trị? | Thiết lập DB, filesystem, storage, đồng bộ ghi |
-| **Recoverability** | Có khôi phục được khi volume/host hỏng hoặc bị xóa? | Backup nhất quán, kiểm tra restore, off-host copies |
-| **Availability** | Có tiếp tục phục vụ request khi một instance dừng? | HA, rolling deploy, reconnect, load balancer |
+| **Persistence** | Does data survive replacing the container? | Named volumes / bind mounts / storage backends |
+| **Consistency** | Is data in a valid state after stop/crash? | Transactions, WAL, fsync, app shutdown, recovery |
+| **Durability** | Are committed writes persisted per DB guarantees? | DB settings, filesystem, storage, write sync |
+| **Recoverability** | Can we restore if the volume/host breaks or is deleted? | Consistent backups, tested restores, off-host copies |
+| **Availability** | Can requests keep serving when an instance stops? | HA, rolling deploys, reconnects, load balancers |
 
-**Kết luận:** Chỉ chạy `docker compose stop` đúng không chứng minh database đã có backup; chỉ có named volume đúng cũng không ngăn ứng dụng ghi sai dữ liệu nghiệp vụ.
+**Conclusion:** Running `docker compose stop` cleanly does not prove a database has backups; having the right named volume does not stop buggy apps from writing corrupt business data.
 
-## 5. Dữ liệu PostgreSQL: vì sao cần transaction và shutdown đúng?
+## 5. PostgreSQL Data: Why Transactions and Proper Shutdown Matter
 
-### 5.1. PostgreSQL và dữ liệu đang ghi
+### 5.1. PostgreSQL and Active Writes
 
-PostgreSQL sử dụng các cơ chế transaction và write-ahead log (WAL) để duy trì tính nhất quán và phục hồi khi process/host bị gián đoạn trong những điều kiện lưu trữ được hỗ trợ. Khi nhận tín hiệu shutdown có kiểm soát, database có cơ hội hoàn tất các bước dừng cần thiết. Nếu bị SIGKILL/mất điện, database có thể thực hiện crash recovery khi khởi động lại.
+PostgreSQL uses transactions and a write-ahead log (WAL) to preserve consistency and recover from process/host interruptions under supported storage conditions. On a controlled shutdown signal, the database can complete its required shutdown steps. On `SIGKILL` or power loss, it performs crash recovery at next startup.
 
-Tuy nhiên:
+However:
 
-- Không được coi WAL là bản sao lưu độc lập với cùng ổ đĩa.
-- Một giao dịch chưa commit không nên được coi là đã ghi thành công.
-- Nếu ứng dụng dùng nhiều hệ thống (DB và queue/API ngoài), transaction SQL không tự bao phủ tác động ở hệ thống khác.
-- Cơ chế khôi phục phụ thuộc cấu hình PostgreSQL, tính toàn vẹn filesystem/storage và điều kiện lỗi; không cam kết “không bao giờ mất dữ liệu” chỉ nhờ restart.
+- Never treat WAL on the same disk as an independent backup.
+- Never treat an uncommitted transaction as successfully saved.
+- When an application spans multiple systems (DB plus external queues/APIs), SQL transactions do not automatically cover external side effects.
+- Recovery depends on PostgreSQL configuration, filesystem/storage integrity, and failure modes; never claim "zero data loss ever" solely from restarts.
 
-### 5.2. Một thao tác SQL an toàn hơn phải có kết quả rõ ràng
+### 5.2. A Safer SQL Operation Needs an Explicit Outcome
 
 ```sql
 BEGIN;
@@ -243,34 +243,34 @@ DO UPDATE SET note = EXCLUDED.note;
 COMMIT;
 ```
 
-Bài lab sẽ thực thi câu lệnh trên với `psql -v ON_ERROR_STOP=1`. Nếu thao tác SQL thất bại, người học phải thấy lỗi thay vì một script cứ in “thành công” rồi kết thúc mã 0. Việc dùng cùng `id` và `ON CONFLICT` cũng giúp phép thử có thể chạy lại mà không tạo dòng trùng.
+The lab executes this SQL using `psql -v ON_ERROR_STOP=1`. If the SQL statement fails, you must see the error instead of a script printing "success" and exiting 0. Reusing the same `id` with `ON CONFLICT` also keeps the test idempotent across reruns.
 
-**Không áp dụng `CREATE TABLE IF NOT EXISTS` như chiến lược migration production hoàn chỉnh**: schema có thể tồn tại nhưng khác version mong muốn. Production cần migration history/versioning, lock và backup/restore theo quy trình.
+**Do not treat `CREATE TABLE IF NOT EXISTS` as a complete production migration strategy**: a table may exist with an outdated schema. Production requires versioned migration history, locking, and backup/restore procedures.
 
-### 5.3. Khi dừng API/worker và database, thứ tự nên ra sao?
+### 5.3. What Order Should API/Workers and Databases Stop In?
 
-Với ứng dụng đang tiếp nhận lưu lượng:
+For an application handling live traffic:
 
-1. Ngừng nhận request/job mới hoặc rút instance khỏi cân bằng tải **nếu hạ tầng hỗ trợ**.
-2. Để request/transaction đang xử lý hoàn tất hoặc rollback an toàn trong thời hạn đã định.
-3. Dừng worker/API trước khi dừng database, giảm việc một tác vụ cố ghi vào DB đang shutdown.
-4. Dừng database theo stop signal hợp lệ, với grace period đủ phù hợp.
-5. Xác minh trạng thái và log dừng, **không dùng `kill -9` như thói quen**.
+1. Stop accepting new requests/jobs or drain the instance from load balancers **if infrastructure supports it**.
+2. Allow active requests/transactions to finish or roll back cleanly within the allotted deadline.
+3. Stop workers/APIs before stopping the database to reduce tasks trying to write to a shutting-down DB.
+4. Stop the database using a valid stop signal and adequate grace period.
+5. Verify status and shutdown logs; **never use `kill -9` out of habit**.
 
-Compose có quan hệ `depends_on` và thông thường xử lý stop theo thứ tự ngược lại dependency, nhưng **không thay thế** việc thiết kế dừng nhận traffic hay xử lý job tại ứng dụng. Khi bảo trì production, dùng runbook được kiểm chứng thay vì chỉ trông vào thứ tự của Compose.
+Compose uses `depends_on` and typically stops services in reverse dependency order, yet **does not replace** stopping traffic intake or draining jobs in the application. During production maintenance, follow verified runbooks rather than relying solely on Compose ordering.
 
-## 6. Bài lab: PostgreSQL bền dữ liệu và worker nhận SIGTERM
+## 6. Lab: Persistent PostgreSQL Data and a `SIGTERM`-Handling Worker
 
-Lab có hai service:
+The lab has two services:
 
-- `db`: PostgreSQL 16, lưu data trên named volume `pg_data`, healthcheck qua TCP localhost, stop grace period 45 giây.
-- `worker`: Alpine shell chạy vòng lặp an toàn, trap SIGTERM, ghi **chỉ log minh họa** và thoát mã 0; phụ thuộc `db` healthy.
+- `db`: PostgreSQL 16 persisting data on named volume `pg_data`, localhost TCP healthcheck, 45-second stop grace period.
+- `worker`: Alpine shell running a safe loop, trapping `SIGTERM`, logging **illustrative markers only**, and exiting 0; depends on `db` being healthy.
 
-Lab **không publish cổng PostgreSQL ra host**, không dùng dữ liệu thật, không cài thêm package và không tạo job có tác động nghiệp vụ ngoài hệ thống. Mật khẩu trong YAML là một chuỗi giả để test, không được sao chép vào dự án thật.
+The lab **does not publish PostgreSQL's port to the host**, uses no real data, installs no extra packages, and executes no external side effects. The YAML password is a dummy test string—never copy it to real projects.
 
-### 6.1. Tạo dự án riêng
+### 6.1. Create a Dedicated Project
 
-Tạo thư mục `compose-graceful-data-lab` với cấu trúc:
+Create directory `compose-graceful-data-lab` with this layout:
 
 ```text
 compose-graceful-data-lab/
@@ -278,21 +278,21 @@ compose-graceful-data-lab/
   backup/
 ```
 
-Trên Bash:
+On Bash:
 
 ```bash
 mkdir -p compose-graceful-data-lab/backup
 cd compose-graceful-data-lab
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force compose-graceful-data-lab/backup
 Set-Location compose-graceful-data-lab
 ```
 
-### 6.2. Tạo `compose.yaml`
+### 6.2. Create `compose.yaml`
 
 ```yaml
 name: compose-graceful-data-lab
@@ -338,21 +338,21 @@ volumes:
   pg_data: {}
 ```
 
-**Lưu ý kỹ thuật:**
+**Technical notes:**
 
-- Image `postgres:16-alpine` lưu dữ liệu chính tại `/var/lib/postgresql/data` ở cấu hình này. Không tự chuyển mount sang một đường dẫn khác mà chưa kiểm tra version/image.
-- Không ép `stop_signal: SIGTERM` lên PostgreSQL chỉ vì SIGTERM là mặc định Docker thường gặp: official PostgreSQL image có thể khai báo stop signal riêng (thường là SIGINT để thực hiện fast shutdown có kiểm soát). Hãy kiểm tra signal hiệu dụng của image/container và hướng dẫn engine DB trước khi thay đổi.
-- `POSTGRES_PASSWORD` ở đây là **giá trị giả, công khai trong bài lab**. Môi trường thật cần cơ chế cấp secret phù hợp, không commit credential vào Compose file hoặc logs.
-- `init: true` giúp forward signal và xử lý các tiến trình con cho `worker`. Script shell vẫn cần `trap` để quyết định dừng khi nhận tín hiệu.
-- Shell vòng lặp `sleep 1 & wait` giữ `worker` sống và cho phép lệnh `wait` bị gián đoạn khi có SIGTERM; script ghi dấu trong log rồi kết thúc. Nó **không phải implementation hoàn chỉnh của queue consumer production**.
-- `restart: "no"` làm lab dễ quan sát thao tác dừng. Không có policy tự bật lại ngay khi chúng ta muốn kiểm tra trạng thái stopped.
-- `depends_on: db: condition: service_healthy` giúp worker khởi động sau khi DB đạt healthcheck ở lượt `up`. Nó **không bảo đảm** DB luôn khỏe sau đó.
+- `postgres:16-alpine` stores primary data at `/var/lib/postgresql/data` in this setup. Never change the mount path without verifying image version specifics.
+- Do not force `stop_signal: SIGTERM` on PostgreSQL merely because `SIGTERM` is Docker's usual default: the official PostgreSQL image may set its own stop signal (often `SIGINT` for fast controlled shutdown). Inspect the image/container's effective signal and DB engine docs before overriding.
+- `POSTGRES_PASSWORD` here is a **public dummy lab value**. Real environments require proper secrets management; never commit credentials to Compose files or logs.
+- `init: true` helps forward signals and reap child processes for `worker`. The shell script still needs `trap` to exit cleanly on signal receipt.
+- The `sleep 1 & wait` loop keeps `worker` alive while allowing `wait` to be interrupted by `SIGTERM`; the script logs markers and exits. It is **not a complete production queue-consumer implementation**.
+- `restart: "no"` keeps stop tests easy to observe without auto-restart policies immediately bringing containers back up while inspecting stopped states.
+- `depends_on: db: condition: service_healthy` ensures `worker` starts after `db` passes its healthcheck during `up`. It **does not guarantee** the DB stays healthy afterward.
 
-Các ví dụ CLI xuống dòng bằng dấu `\` sử dụng cú pháp **Bash/WSL**. Trên PowerShell, hãy đặt lệnh `docker compose exec ... psql ... -c "SQL"` trên một dòng hoặc dùng cú pháp nối dòng phù hợp với PowerShell; không sao chép nguyên dấu `\` cuối dòng của Bash. Tất cả các ví dụ `docker compose up/stop/start/restart/down` trên một dòng có thể dùng trực tiếp ở cả hai môi trường.
+CLI examples using trailing `\` line continuations follow **Bash/WSL** syntax. In PowerShell, put `docker compose exec ... psql ... -c "SQL"` on one line or use PowerShell's line-continuation syntax instead of copying Bash's `\`. All single-line `docker compose up/stop/start/restart/down` commands work identically in both shells.
 
-### 6.3. Kiểm tra cấu hình và khởi động
+### 6.3. Validate Configuration and Start Up
 
-Từ thư mục chứa `compose.yaml`:
+From the directory containing `compose.yaml`:
 
 ```bash
 docker compose config --quiet
@@ -361,13 +361,13 @@ docker compose ps -a
 docker compose logs --no-color --tail=30 db worker
 ```
 
-Kỳ vọng `db` đạt `healthy`, `worker` ghi `WORKER_STARTED`. Lần đầu PostgreSQL có thể cần thời gian khởi tạo data directory; Compose sẽ chờ điều kiện health của `db` trước khi start worker.
+Expect `db` to reach `healthy` and `worker` to log `WORKER_STARTED`. On first boot, PostgreSQL may take a moment to initialize its data directory; Compose waits for `db`'s health condition before starting `worker`.
 
-Nếu `db` không healthy, hãy xem `docker compose logs db` và xác minh image, host filesystem, thời gian chờ, quyền volume. Đừng thử `down -v` để “sửa” DB trước khi hiểu nguyên nhân.
+If `db` fails to turn healthy, inspect `docker compose logs db` and check the image, host filesystem, timeouts, and volume permissions. Never run `down -v` to "fix" the DB before understanding the cause.
 
-### 6.4. Ghi một transaction đã commit
+### 6.4. Write a Committed Transaction
 
-Thực hiện SQL từ chính container `db`, không cần publish cổng 5432:
+Run SQL directly inside the `db` container without publishing port 5432:
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
@@ -375,7 +375,7 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "BEGIN; CREATE TABLE IF NOT EXISTS shutdown_lab (id integer PRIMARY KEY, note text NOT NULL); INSERT INTO shutdown_lab (id, note) VALUES (1, 'committed-before-stop') ON CONFLICT (id) DO UPDATE SET note = EXCLUDED.note; COMMIT;"
 ```
 
-Kết quả mong đợi có thông báo tạo bảng, insert và `COMMIT`. Xác minh:
+Expected output reports table creation, insert, and `COMMIT`. Verify:
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
@@ -383,7 +383,7 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT id, note FROM shutdown_lab ORDER BY id;"
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
  id |         note
@@ -391,11 +391,11 @@ Kỳ vọng:
   1 | committed-before-stop
 ```
 
-Đây là marker vô hại chứng minh dữ liệu đã commit trong database. Không sử dụng kết quả của một truy vấn đơn lẻ để khẳng định đã có backup hoặc hệ thống đã chống được mất điện.
+This is a harmless marker proving the data committed inside the database. Never use a single query result to claim backups exist or the system is power-loss safe.
 
-### 6.5. Tạo bản backup lab trước khi thử thao tác vòng đời
+### 6.5. Take a Lab Backup Before Testing Lifecycle Operations
 
-Với database thật, việc có backup được xác minh là yêu cầu quan trọng trước thay đổi rủi ro. Trong lab, tạo một **custom-format dump** để minh họa cách tách bản sao khỏi named volume.
+For real databases, having a verified backup is essential before risky changes. In the lab, create a **custom-format dump** to illustrate separating a backup copy from the named volume.
 
 ```bash
 docker compose exec -T db pg_dump -U lab -d labdb \
@@ -403,29 +403,29 @@ docker compose exec -T db pg_dump -U lab -d labdb \
 docker compose cp db:/tmp/labdb-before-stop.dump ./backup/labdb-before-stop.dump
 ```
 
-Lệnh `pg_dump` ghi file vào `/tmp` của container đang chạy; `docker compose cp` sao chép file backup ra thư mục `backup/` của máy chạy CLI. Cách dùng `cp` tránh phải redirect luồng **binary dump** bằng `>` trong Windows PowerShell 5.1, nơi định dạng encoding của shell có thể làm hỏng file nhị phân.
+`pg_dump` writes the file to `/tmp` inside the running container; `docker compose cp` copies it out to `./backup/` on the CLI host. Using `cp` avoids redirecting a **binary dump** stream with `>` in Windows PowerShell 5.1, where shell encoding can corrupt binary files.
 
-**Không coi việc sao chép file thành công là đã thử restore.** Với dự án thật, phải:
+**Do not confuse copying the file with testing a restore.** In real projects, you must:
 
-- Bảo vệ file backup vì nội dung có thể chứa dữ liệu nghiệp vụ nhạy cảm.
-- Lưu bản sao trên hạ tầng có retention và quyền truy cập phù hợp, tốt nhất tách khỏi cùng điểm lỗi với dữ liệu gốc.
-- Kiểm tra tính đầy đủ của backup và **thử khôi phục vào một database cô lập**, không ghi đè database nguồn.
-- Chọn phương thức backup nhất quán với engine, version, kích thước DB và yêu cầu RPO/RTO.
+- Protect backup files since they may contain sensitive business data.
+- Store copies on storage with appropriate retention and access controls, ideally isolated from the primary data's failure domain.
+- Verify backup completeness and **test restoring into an isolated database** without overwriting the source database.
+- Choose a backup method suited to the DB engine, version, size, and RPO/RTO targets.
 
-Đường dẫn `/tmp` chỉ dùng để xuất dump lab ngắn hạn, không phải nơi lưu backup dài hạn đáng tin cậy.
+`/tmp` is only for short-lived lab exports, never reliable long-term backup storage.
 
-## 7. Thử `stop` và `start`: giữ nguyên container
+## 7. Testing `stop` and `start`: Keeping the Same Container
 
-### 7.1. Ghi nhận container ID trước khi dừng
+### 7.1. Record Container IDs Before Stopping
 
 ```bash
 docker compose ps -q db
 docker compose ps -q worker
 ```
 
-Ghi lại hai ID để so sánh. Các lệnh `stop`/`start` không tạo lại container nếu không có thao tác remove/recreate khác.
+Save both IDs for comparison. `stop`/`start` do not recreate containers unless another remove/recreate action occurs.
 
-### 7.2. Dừng worker trước, quan sát tín hiệu
+### 7.2. Stop `worker` First and Observe Signal Delivery
 
 ```bash
 docker compose stop worker
@@ -433,11 +433,11 @@ docker compose ps -a worker
 docker compose logs --no-color --tail=20 worker
 ```
 
-Kỳ vọng log có `WORKER_RECEIVED_SIGTERM` và `WORKER_EXITED_GRACEFULLY`, còn container ở trạng thái `exited` hoặc `stopped` tùy cách hiển thị.
+Expected logs show `WORKER_RECEIVED_SIGTERM` and `WORKER_EXITED_GRACEFULLY`, while the container shows `exited` or `stopped` depending on display format.
 
-**Ý nghĩa:** Worker biết có yêu cầu dừng và hoàn thành handler mẫu. Nhưng trong ứng dụng queue thật, bạn còn phải kiểm tra message đang thực thi đã hoàn tất/rollback/ack đúng, không chỉ tìm một dòng log đẹp.
+**Meaning:** The worker detected the stop request and ran its sample handler. In real queue applications, you must still verify active messages completed, rolled back, or acked properly—not merely check for a clean log line.
 
-### 7.3. Dừng database bằng stop an toàn
+### 7.3. Stop the Database with Graceful `stop`
 
 ```bash
 docker compose stop db
@@ -445,18 +445,18 @@ docker compose ps -a
 docker compose logs --no-color --tail=40 db
 ```
 
-Docker sẽ cấp cho PostgreSQL khoảng thời gian theo `stop_grace_period: 45s`, trừ khi có tham số thao tác/tình huống khác can thiệp. Kiểm tra log shutdown, không mặc định kết luận “đã dừng clean” chỉ từ việc container biến mất khỏi danh sách `docker compose ps`.
+Docker grants PostgreSQL up to `stop_grace_period: 45s`, unless overridden by command flags or external circumstances. Inspect shutdown logs rather than assuming "clean stop" solely because the container left `docker compose ps`.
 
-Với PostgreSQL chính thức, bạn thường thấy log về việc nhận yêu cầu shutdown và database system shutdown. Nội dung chính xác tùy version, workload và thời điểm. Tránh suy rằng mọi câu trong log sẽ giống hệt ví dụ.
+Official PostgreSQL logs normally show receiving the shutdown request and database system shutdown. Exact wording varies with version, workload, and timing; do not expect every log line to match verbatim.
 
-### 7.4. Start lại cùng container
+### 7.4. Start the Same Containers Again
 
 ```bash
 docker compose start db
 docker compose ps -a db
 ```
 
-Khi `db` đã healthy, kiểm tra marker:
+Once `db` is healthy, check the marker:
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
@@ -464,9 +464,9 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT id, note FROM shutdown_lab ORDER BY id;"
 ```
 
-Kỳ vọng dòng `committed-before-stop` vẫn còn. Nếu `psql` báo không kết nối được ngay sau `start`, đừng vội coi data mất: database có thể vẫn đang khởi động. Dựa vào healthcheck và log, sau đó chạy lại phép kiểm tra.
+The row `committed-before-stop` should still be present. If `psql` fails to connect right after `start`, do not jump to assuming data loss: the database may still be booting. Wait for the healthcheck and logs, then re-run the query.
 
-Start worker khi DB sẵn sàng:
+Start `worker` once DB is ready:
 
 ```bash
 docker compose start worker
@@ -475,18 +475,18 @@ docker compose ps -q db
 docker compose ps -q worker
 ```
 
-Hai container ID dự kiến giống lúc trước. Đây là bằng chứng rằng `stop/start` giữ **cùng container** và mount data volume cũ.
+Both container IDs should match the IDs recorded earlier. This proves `stop/start` keep **the exact same containers** and existing data volume mounts.
 
-## 8. Thử `restart`: dừng và khởi động lại cùng container
+## 8. Testing `restart`: Stopping and Starting the Same Container
 
-Lệnh:
+The command:
 
 ```bash
 docker compose restart db
 docker compose ps -a db
 ```
 
-sẽ yêu cầu dừng rồi start lại **container `db` đang có**, theo cơ chế dừng được cấu hình. Khi database ready, kiểm tra:
+stops and starts the **existing `db` container** using its configured stop mechanics. Once ready, verify:
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
@@ -494,59 +494,59 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT count(*) AS row_count FROM shutdown_lab;"
 ```
 
-Kỳ vọng `row_count = 1`. Container ID của `db` không đổi trong thao tác `restart` thông thường, volume `pg_data` vẫn được mount.
+Expected `row_count = 1`. The `db` container ID stays unchanged during a normal `restart`, and `pg_data` remains mounted.
 
-### 8.1. Restart không phải recreate
+### 8.1. `restart` Is Not `recreate`
 
-`docker compose restart` **không tự áp dụng** những thay đổi mới trong `compose.yaml` như `environment`, `volumes` hoặc image. Nếu bạn sửa Compose file rồi muốn cập nhật container, thường cần `docker compose up -d` để Compose kiểm tra và tạo lại container khi cần.
+`docker compose restart` **does not automatically apply** edits in `compose.yaml` such as `environment`, `volumes`, or image tags. After modifying the Compose file, run `docker compose up -d` so Compose compares configs and recreates containers when needed.
 
-Đây là lý do một ứng dụng có thể tiếp tục dùng biến môi trường/secret file mount cũ sau `restart`, tùy cách cấu hình. Với secret rotation, phải có quy trình cấp lại source/mount và reload/recreate được kiểm chứng.
+This explains why an app can continue using stale environment variables or mounted secret files after `restart`, depending on configuration. For secret rotation, establish a verified source-update and reload/recreate workflow.
 
-### 8.2. Restart database không bảo đảm mọi client tự kết nối lại
+### 8.2. Restarting the Database Does Not Guarantee Clients Reconnect Automatically
 
-Trong lab, `worker` chỉ log; nó không mở kết nối PostgreSQL. Trong ứng dụng thật, khi `db` restart:
+In the lab, `worker` only logs; it holds no PostgreSQL connections. In real apps, when `db` restarts:
 
-- Kết nối TCP đang mở có thể bị cắt.
-- API/worker cần retry/reconnect có giới hạn và kiểm soát transaction đang dở.
-- `depends_on.condition: service_healthy` chỉ hỗ trợ readiness trong luồng khởi động được Compose điều phối; nó không bảo đảm mọi kết nối mãi hoạt động.
-- Một số thao tác Compose với `depends_on.<dependency>.restart: true` có thể kích hoạt restart dependent theo cấu hình/phiên bản hỗ trợ, nhưng **không thay thế** reconnect logic.
+- Open TCP connections can break.
+- APIs/workers need bounded retry/reconnect logic and handling for interrupted transactions.
+- `depends_on.condition: service_healthy` assists readiness only during Compose-orchestrated startup; it does not keep connections healthy forever.
+- Some Compose workflows with `depends_on.<dependency>.restart: true` can restart dependent services where supported, yet **do not replace** application reconnect logic.
 
-Không dừng database một cách tùy tiện chỉ để giải quyết lỗi của một client nếu có thể sửa client riêng.
+Do not restart the database arbitrarily to fix a single client bug when the client itself can be fixed.
 
-## 9. Thử `down` rồi `up`: thay container nhưng giữ named volume
+## 9. Testing `down` Then `up`: Replacing Containers While Keeping Named Volumes
 
-### 9.1. Dừng/xóa các container project
+### 9.1. Stop and Remove Project Containers
 
 ```bash
 docker compose down
 docker compose ps -a
 ```
 
-`down` thường dừng container theo quan hệ phụ thuộc rồi **xóa** các container và network do Compose project quản lý. Đối với lab:
+`down` normally stops containers in dependency order and **removes** containers and networks managed by the Compose project. For the lab:
 
-- `db` và `worker` không còn là container cũ.
-- Named volume `pg_data` vẫn còn vì **không dùng `--volumes`**.
-- File backup `backup/labdb-before-stop.dump` trên host vẫn còn.
-- File nằm trong writable layer container (ví dụ dump tạm `/tmp/labdb-before-stop.dump`) không còn cùng container cũ.
+- The old `db` and `worker` containers are gone.
+- Named volume `pg_data` survives because **`--volumes` was not passed**.
+- Backup file `backup/labdb-before-stop.dump` on the host remains intact.
+- Any file in the container's writable layer (such as temporary `/tmp/labdb-before-stop.dump`) vanished with the old container.
 
-Có thể xem danh sách volume Docker:
+Inspect Docker volumes:
 
 ```bash
 docker volume ls
 ```
 
-Tên volume thực tế có thể có tiền tố project, thường dạng `compose-graceful-data-lab_pg_data`. Không phụ thuộc cứng vào tên physical volume nếu project name thay đổi.
+The actual volume name usually carries a project prefix like `compose-graceful-data-lab_pg_data`. Do not hard-code physical volume names if the project name changes.
 
-### 9.2. Tạo container mới
+### 9.2. Create Fresh Containers
 
 ```bash
 docker compose up -d
 docker compose ps -a
 ```
 
-Compose tạo container mới và mount lại named volume đã có. PostgreSQL nhận ra data directory hiện hữu và mở database hiện tại thay vì bootstrap một database mới từ các biến `POSTGRES_*`.
+Compose creates new containers and reattaches the existing named volume. PostgreSQL detects the existing data directory and opens the existing database rather than bootstrapping a fresh database from `POSTGRES_*` variables.
 
-Khi DB healthy:
+Once DB is healthy:
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
@@ -554,110 +554,110 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT id, note FROM shutdown_lab ORDER BY id;"
 ```
 
-Kỳ vọng dòng `committed-before-stop` vẫn tồn tại, trong khi container ID sau `down/up` **thường khác** ID trước `down`. Như vậy dữ liệu nằm trên volume, không chỉ trên writable layer của container cũ.
+`committed-before-stop` should still appear, while container IDs after `down/up` **normally differ** from IDs before `down`. This proves data lives on the volume, not merely in the old container's writable layer.
 
-### 9.3. Vì sao `down -v` nguy hiểm?
+### 9.3. Why Is `down -v` Dangerous?
 
-**Đừng chạy lệnh sau trên stack có dữ liệu cần giữ:**
+**Never run the command below on a stack holding data you need to keep:**
 
 ```bash
-# LỆNH CÓ THỂ XÓA DỮ LIỆU: chỉ cân nhắc cho lab cô lập,
-# sau khi đã kiểm tra tên project, volume và phương án khôi phục.
+# DATA-DESTRUCTIVE COMMAND: consider only for isolated labs
+# after verifying project name, volumes, and recovery plan.
 docker compose down --volumes
 ```
 
-Với lab này, `--volumes` có thể xóa named volume `pg_data` do project quản lý. Lần `up` sau, PostgreSQL có thể khởi tạo một data directory mới **không có bảng `shutdown_lab`**. Đây là kết quả do volume bị xóa, **không** phải do PostgreSQL “không lưu được dữ liệu khi down”.
+In this lab, `--volumes` deletes the project-managed named volume `pg_data`. On the next `up`, PostgreSQL initializes an empty data directory **missing the `shutdown_lab` table**. That happens because the volume was deleted, **not** because PostgreSQL "fails to persist data on `down`."
 
-Không dùng `down --volumes` để chữa lỗi healthcheck, permission hoặc SQL trên dữ liệu thật. Volume đánh dấu external có chính sách khác, nhưng tuyệt đối không giả định mọi dữ liệu đều an toàn khi thêm `-v`.
+Never use `down --volumes` to troubleshoot healthcheck, permission, or SQL errors on real data. External volumes follow separate rules, yet you should never assume all data is safe when passing `-v`.
 
-### 9.4. Kết thúc bài lab
+### 9.4. Finishing the Lab
 
-Dừng/xóa container và network nhưng **giữ** dữ liệu để có thể kiểm tra lại:
+Stop and remove containers/networks while **keeping** data for further inspection:
 
 ```bash
 docker compose down
 ```
 
-Bạn có thể giữ volume và bản backup lab hoặc dọn chúng trong quy trình riêng khi chắc chắn đó là **tài nguyên bài lab, không có dữ liệu thật**. Không chạy `docker volume prune` hoặc `docker system prune --volumes` trên Docker Engine dùng chung chỉ vì muốn dọn một bài thực hành.
+You can retain the lab volume and backup or clean them up separately once certain they are **lab-only resources with no real data**. Never run `docker volume prune` or `docker system prune --volumes` on a shared Docker Engine merely to tidy up one lab.
 
-## 10. So sánh với các cách dừng có rủi ro
+## 10. Comparing Riskier Ways to Stop
 
-### 10.1. `docker compose kill` và SIGKILL
+### 10.1. `docker compose kill` and `SIGKILL`
 
 ```bash
-# KHÔNG chạy đối với database có dữ liệu quan trọng:
+# DO NOT run against a database holding important data:
 docker compose kill db
 ```
 
-`docker compose kill` mặc định dùng tín hiệu mạnh trên Linux (thường là SIGKILL). Process không có thời gian chạy handler dừng như với `stop`. Với PostgreSQL, cơ chế WAL có thể hỗ trợ crash recovery sau lần dừng không sạch, nhưng việc cố tình kill database không phải quy trình bảo trì thường xuyên.
+`docker compose kill` defaults to a hard signal on Linux (usually `SIGKILL`). Processes get no time to run stop handlers as they do with `stop`. For PostgreSQL, WAL supports crash recovery after an unclean exit, yet intentionally killing a database is not a routine maintenance practice.
 
-Nếu một container không chịu dừng, hãy đọc logs, xác minh process/signal/timeout, kiểm tra I/O rồi mới dùng biện pháp mạnh theo runbook. Không “thử kill xem sao” trên production.
+If a container refuses to stop, check logs, verify process/signal/timeout settings, inspect I/O, and only then escalate according to your runbook. Never "try kill just to see" in production.
 
-### 10.2. Hết `stop_grace_period`
+### 10.2. Expiring `stop_grace_period`
 
-Một ứng dụng nhận được SIGTERM nhưng còn xử lý batch dài hơn khoảng chờ có thể bị Docker buộc dừng. Cách khắc phục **không chỉ** là tăng timeout:
+An app that catches `SIGTERM` yet runs a batch longer than the wait window can be forcibly terminated by Docker. The fix is **not merely** raising the timeout:
 
-- Đặt giới hạn thời gian tối đa của một đơn vị công việc.
-- Ngừng nhận job/request mới ngay khi có tín hiệu.
-- Lưu trạng thái/checkpoint/transaction để retry an toàn.
-- Cấu hình `stop_grace_period` theo thời gian cleanup được đo thực tế.
-- Thiết kế idempotency để recover khi **vẫn bị buộc dừng**.
+- Bound the max runtime of a single unit of work.
+- Stop claiming new jobs/requests immediately upon signal receipt.
+- Save state/checkpoints/transactions for safe retries.
+- Size `stop_grace_period` to measured cleanup durations.
+- Design idempotency to recover when **forced termination still occurs**.
 
-### 10.3. Không đồng nhất `restart: always` và lệnh `docker compose restart`
+### 10.3. Do Not Confuse `restart: always` with `docker compose restart`
 
-`restart: always`, `restart: unless-stopped` và `restart: on-failure` là **chính sách Engine** phản ứng khi process chính dừng trong những điều kiện nhất định. `docker compose restart` là **lệnh người vận hành chủ động gọi** để stop/start service.
+`restart: always`, `restart: unless-stopped`, and `restart: on-failure` are **Engine policies** reacting when the main process exits under defined conditions. `docker compose restart` is an **explicit operator command** to stop and start a service.
 
-Nếu người vận hành gọi `docker compose stop`, Docker không lập tức bật lại container vì có `restart: always`. Khi Docker daemon restart sau một manual stop, `always` và `unless-stopped` có thể khác nhau: `always` có thể đưa container hoạt động trở lại, còn `unless-stopped` duy trì trạng thái dừng thủ công. Khi cần bảo trì, phải biết policy hiệu dụng.
+If an operator runs `docker compose stop`, Docker does not immediately relaunch the container just because `restart: always` is set. When the Docker daemon restarts after a manual stop, `always` and `unless-stopped` can diverge: `always` can bring the container back up, whereas `unless-stopped` honors the manual stop. During maintenance, verify the active policy.
 
-### 10.4. Mất nguồn đột ngột khác stop được điều phối
+### 10.4. Sudden Power Loss Differs from Coordinated `stop`
 
-Khi host mất điện, process thường không có cơ hội nhận SIGTERM/chạy cleanup. Khi Docker Engine trở lại, một số container có restart policy có thể được bật lại, nhưng dữ liệu vẫn phải dựa vào transaction, filesystem, storage và recovery. Không thể đánh giá khả năng phục hồi khi mất điện chỉ bằng việc `docker compose stop` hoạt động tốt.
+When a host loses power, processes get no `SIGTERM` or cleanup window. When Docker Engine returns, containers with restart policies may come back up, yet data integrity still relies on transactions, filesystems, storage hardware, and crash recovery. You cannot verify power-loss resilience merely because `docker compose stop` works cleanly.
 
-Đối với môi trường có yêu cầu cao, cần thực hành khôi phục tại sandbox, giám sát WAL/checkpoint, kiểm tra backup và cân nhắc replication/HA. Không thực hiện thí nghiệm rút điện hoặc SIGKILL database production chỉ để “chứng minh”.
+For high-reliability environments, test recovery in a sandbox, monitor WAL/checkpoints, verify backups, and consider replication/HA. Never pull power or `SIGKILL` a production database just to "prove" resilience.
 
-## 11. Dừng worker/consumer mà không mất hoặc nhân đôi công việc
+## 11. Stopping Workers/Consumers Without Losing or Duplicating Work
 
-Ví dụ một queue worker xử lý đơn hàng:
+Consider an order-processing queue worker:
 
 ```text
-Nhận message M
+Receive message M
     |
-    +--> Bắt đầu transaction
+    +--> Begin transaction
     |      |
-    |      +--> Ghi DB
+    |      +--> Write DB
     |      +--> Commit
     |
     +--> Ack message
     |
-    +--> Chờ message tiếp theo
+    +--> Wait for next message
 ```
 
-Nếu worker nhận SIGTERM giữa chừng, cần xác định:
+If the worker receives `SIGTERM` mid-way, ensure:
 
-1. **Ngừng nhận message mới** để giảm khối lượng còn phải hoàn tất.
-2. **Hoàn tất hoặc rollback** transaction của message đang xử lý.
-3. **Ack chỉ sau khi đã thực hiện bền vững** hành động cần thiết theo ngữ nghĩa queue/ứng dụng.
-4. Nếu không hoàn tất kịp, để message được requeue/nack theo cơ chế broker, **không ack giả để tránh lỗi**.
-5. Tạo **idempotency key** hoặc unique constraint để một message bị phát lại không gây tác động nghiệp vụ nhân đôi.
+1. **Stop pulling new messages** to shrink remaining work.
+2. **Complete or roll back** the active message's transaction.
+3. **Ack only after durable completion** of required actions per queue/app semantics.
+4. If unable to finish in time, let the message requeue/nack per broker mechanics—**never fake an ack to silence errors**.
+5. Enforce **idempotency keys** or unique constraints so redelivered messages do not duplicate business side effects.
 
-Một shutdown handler in `WORKER_EXITED_GRACEFULLY` chỉ chứng minh **handler đã chạy**, chứ không chứng minh bất kỳ yêu cầu nào ở trên đã được xử lý. Kiểm thử thật cần mô phỏng message đang xử lý, graceful stop, replay và kiểm tra kết quả DB/queue.
+A shutdown handler logging `WORKER_EXITED_GRACEFULLY` proves only **that the handler ran**, not that any requirement above was met. Real tests must simulate in-flight messages, graceful stops, replays, and inspect DB/queue results.
 
-Đối với consumer có tác động bên ngoài DB như gọi API thanh toán, cần thiết kế transaction/outbox/idempotency của API; Docker Compose không cung cấp giao dịch phân tán chỉ bằng cách stop container có thứ tự.
+For consumers with side effects outside the DB—like calling payment APIs—design API transactions, outboxes, and idempotency; Docker Compose does not provide distributed transactions simply by stopping containers in order.
 
-## 12. Runbook dừng stack có dữ liệu thật
+## 12. Runbook for Stopping Stacks with Real Data
 
-Mỗi hệ thống có chính sách riêng, nhưng thứ tự kiểm tra dưới đây giúp tránh nhiều lỗi thường gặp.
+Each system has its own policies, yet checking in this order avoids common mistakes.
 
-### 12.1. Trước khi dừng
+### 12.1. Before Stopping
 
-1. **Xác định đúng môi trường**: Docker context, Compose project name, file `-f`/`--env-file`, service và host đích. Không dùng lệnh ở project sai.
-2. **Xác định dữ liệu nằm ở đâu**: `docker inspect` mount của database; biết named volume, bind source và đường dẫn app thật sự ghi.
-3. **Xác định thao tác định thực hiện**: bảo trì tạm thời (`stop`), nạp lại process (`restart`), thay image/config (`up` và có thể recreate), hay xóa stack (`down`).
-4. **Có backup phù hợp**: lựa chọn công cụ DB để tạo backup nhất quán, kiểm tra vị trí lưu, chính sách truy cập và khả năng restore.
-5. **Báo và kiểm soát traffic/job**: tạm ngừng ingest/dequeue hoặc drain instance theo hạ tầng; ngăn dữ liệu mới đi vào khi backend sắp dừng.
-6. **Kiểm tra timeout**: grace period cho app/worker và DB, khả năng hoàn tất transaction dài, healthcheck và signal handlers.
+1. **Confirm the right environment**: Docker context, Compose project name, `-f`/`--env-file` paths, service, and target host. Never run commands in the wrong project.
+2. **Locate where data lives**: `docker inspect` database mounts; verify named volumes, bind sources, and the exact path the app writes to.
+3. **Confirm the intended action**: temporary pause (`stop`), process reload (`restart`), image/config update (`up` with possible recreate), or stack teardown (`down`).
+4. **Ensure valid backups**: use DB-appropriate tools for consistent backups; verify storage location, access controls, and restore readiness.
+5. **Announce and drain traffic/jobs**: pause ingest/dequeue or drain instances via load balancers so no new writes enter while backends stop.
+6. **Verify timeouts**: check grace periods for apps/workers and DBs, long-transaction completion, healthchecks, and signal handlers.
 
-Ví dụ một số lệnh quan sát **không hiển thị secret**:
+Example read-only inspection commands **that avoid exposing secrets**:
 
 ```bash
 docker compose config --quiet
@@ -666,162 +666,162 @@ docker compose logs --no-color --tail=50
 docker compose ps -q db
 ```
 
-Khi kiểm tra mount/stop settings của một container, có thể chọn đúng trường:
+When checking mount/stop settings on a container, query specific fields:
 
 ```bash
 docker inspect --format '{{json .Mounts}}' CONTAINER_ID
 docker inspect --format 'stop-signal={{.Config.StopSignal}} state={{.State.Status}} exit={{.State.ExitCode}}' CONTAINER_ID
 ```
 
-`.Config.StopSignal` có thể trống khi đang dùng giá trị mặc định; đừng coi chuỗi trống là “Docker không gửi signal”. Tránh đăng nguyên output `docker inspect` hoặc `docker compose config --environment` lên ticket công khai vì có thể chứa credential/đường dẫn nhạy cảm.
+`.Config.StopSignal` can be empty when using the default; never treat an empty string as "Docker sends no signal." Avoid posting full `docker inspect` or `docker compose config --environment` outputs on public tickets since they can leak credentials or sensitive paths.
 
-### 12.2. Khi dừng
+### 12.2. During Stop
 
 ```bash
-# Ví dụ thứ tự khi app/worker phụ thuộc db:
+# Example order when app/worker depend on db:
 docker compose stop worker
 docker compose stop api
 docker compose stop db
 ```
 
-`api` ở đây là **service minh họa của một stack lớn**, không có trong lab hai service. Trong project thật, chỉ chạy lệnh trên service đã tồn tại và phù hợp với đồ thị phụ thuộc. Đôi khi một worker cần hoàn tất việc đang chờ API; thứ tự dừng phải dựa vào kiến trúc thật.
+`api` here is an **illustrative service in a larger stack**, absent from the two-service lab. In real projects, target only existing services following your dependency graph. Occasionally a worker needs an API to finish tasks; base stop order on real architecture.
 
-Không buộc mọi container cùng lúc nhận SIGKILL. Đọc log sau khi stop, kiểm tra process đã thoát trong grace period và đánh dấu trạng thái bảo trì.
+Never send `SIGKILL` to every container simultaneously. Read logs after stopping, verify processes exited within grace periods, and mark maintenance status.
 
-### 12.3. Khi khởi động lại
+### 12.3. When Starting Again
 
 ```bash
 docker compose start db
-# Chỉ start app/worker sau khi database đã sẵn sàng,
-# có thể kiểm tra bằng healthcheck và truy vấn chức năng.
+# Start apps/workers only after the database is ready,
+# verified by healthchecks and functional queries.
 ```
 
-Với Compose `up -d`, `depends_on.condition: service_healthy` giúp điều phối readiness ban đầu nếu được khai báo và hỗ trợ. Nhưng `docker compose start` trên container cũ không tự cập nhật YAML. Nếu cần đổi image/config/secret, chọn workflow triển khai **có recreate và backup** thay vì chỉ restart.
+With `docker compose up -d`, `depends_on.condition: service_healthy` coordinates initial readiness when declared and supported. However, `docker compose start` on an existing container does not apply YAML edits. When changing images, configs, or secrets, follow a deployment workflow **with recreation and backups** rather than `restart` alone.
 
-### 12.4. Sau thao tác
+### 12.4. After the Operation
 
-- Xác minh service/process đã running và healthy theo healthcheck phù hợp.
-- Thử kết nối DB, kiểm tra schema/migration version và một truy vấn đọc nghiệp vụ không nhạy cảm.
-- Kiểm tra worker tiếp tục lấy job, không có message bị bỏ sót hoặc xử lý trùng.
-- Kiểm tra log recovery, error rate, latency, queue lag và số lần restart.
-- Xác nhận dữ liệu bền vững (khi có recreate) **và** backup/restore đúng chính sách.
-- Ghi nhận thao tác, thời điểm, kết quả và phương án rollback/khôi phục.
+- Confirm services/processes are `running` and `healthy` per healthcheck.
+- Test DB connectivity, check schema/migration version, and run a non-sensitive functional read query.
+- Verify workers resume pulling jobs with no missed or duplicated messages.
+- Monitor recovery logs, error rates, latency, queue lag, and restart counts.
+- Confirm data durability (when recreated) **and** backup/restore compliance.
+- Record the action, timestamps, outcome, and rollback/recovery plan.
 
-## 13. Chẩn đoán khi stop/restart/down gây sự cố
+## 13. Troubleshooting When `stop`/`restart`/`down` Causes Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Container cần thời gian dừng rất lâu | Process chưa xử lý SIGTERM, còn child process, I/O treo hoặc transaction dài | Kiểm tra PID 1, signal, stop grace period và logs |
-| `stop` hết timeout rồi process bị buộc dừng | Cleanup dài hơn thời gian chờ hoặc app kẹt | Cải thiện shutdown handler, giới hạn job, cấu hình grace phù hợp |
-| Worker log không có SIGTERM marker | Shell không nhận/forward signal, process quá sớm kết thúc hoặc log không flush | Kiểm tra `command`, `exec`/`init`, trap và timeout |
-| `restart` không nhận env/image mới | Restart chỉ stop/start container hiện tại | Áp cấu hình bằng `up -d`, xác minh recreate |
-| `stop/start` còn file nhưng `down/up` mất file | File thuộc writable layer container cũ | Mount named volume/bind ở đúng data path |
-| `down/up` mất PostgreSQL schema | Data không nằm ở named volume đúng path, dùng anonymous volume, đổi project name/volume | Xem Compose `volumes`, Docker inspect mounts và tên volume thực |
-| `down -v` làm mất DB | Volume do project quản lý đã bị xóa | Dừng thao tác, dùng quy trình restore từ backup nếu có |
-| DB báo recovery sau restart đột ngột | Trước đó không shutdown clean hoặc host/process bị kill | Đọc log PostgreSQL, xác minh recovery và tính nhất quán |
-| API kết nối DB thất bại sau `restart db` | Connection pool cũ mất kết nối; chưa reconnect | Cài retry/timeouts và kiểm tra readiness sau phục hồi |
-| Một message được xử lý hai lần sau restart | Worker ack không nhất quán, broker redelivery | Dùng idempotency/transaction/outbox và quản lý ack đúng |
-| Named volume vẫn còn nhưng data sai | Ứng dụng ghi sai, migration lỗi hoặc transaction logic | Restore từ backup nếu cần; sửa logic, không chỉ restart |
-| Docker daemon lên nhưng service không tự chạy | Restart policy/điều kiện manual stop, container đã bị remove | Kiểm tra `restart`, `stop`/`down` và trạng thái Engine |
-| Docker Desktop host không thấy data ở một thư mục local | Dữ liệu là named volume nằm trong VM/daemon | Dùng Docker volume tooling và backup đúng cách |
-| `psql` không kết nối được ngay sau start | DB đang boot/recovery, chưa healthy | Đợi readiness và kiểm tra logs; không vội xóa volume |
+| Container takes very long to stop | Process ignores `SIGTERM`, leftover children, hung I/O, or long transactions | Check PID 1, signals, `stop_grace_period`, and logs |
+| `stop` times out and forces kill | Cleanup exceeds deadline or app hangs | Fix shutdown handler, bound jobs, tune grace period properly |
+| Worker logs lack `SIGTERM` marker | Shell missed/dropped signal, process exited early, or logs unflushed | Check `command`, `exec`/`init`, traps, and timeouts |
+| `restart` ignores new env/image | `restart` only stops/starts the existing container | Apply config with `up -d`, verify recreate |
+| Files survive `stop/start` yet vanish on `down/up` | Files lived in old container's writable layer | Mount named volume/bind at the right data path |
+| `down/up` loses PostgreSQL schema | Data missed named volume path, used anonymous volume, or changed project/volume name | Check Compose `volumes`, `inspect` mounts, and actual volume names |
+| `down -v` wiped the DB | Project-scoped volumes were deleted | Halt changes; restore from backup if available |
+| DB logs recovery after abrupt restart | Prior unclean shutdown or host/process kill | Read PostgreSQL logs, verify recovery and consistency |
+| API fails DB calls after `restart db` | Stale connection pool lost sockets without reconnecting | Implement retries/timeouts and check readiness after recovery |
+| Message processed twice after restart | Inconsistent worker ack or broker redelivery | Use idempotency/transactions/outbox and proper ack order |
+| Named volume exists yet data is corrupt | Buggy app writes, failed migration, or transaction bug | Restore from backup if needed; fix logic rather than just restarting |
+| Docker daemon boots yet service stays down | Restart policy / manual stop state, or container removed | Inspect `restart`, `stop`/`down` history, and Engine state |
+| Host folder empty on Docker Desktop | Data lives in a named volume inside VM/daemon | Use Docker volume tooling and proper backups |
+| `psql` fails to connect right after `start` | DB still booting/recovering, not yet healthy | Wait for readiness and inspect logs; never delete volume hastily |
 
-### 13.1. Quy trình điều tra nhanh
+### 13.1. Quick Investigation Flow
 
 ```text
-Sau stop/restart/down, ứng dụng thiếu dữ liệu?
+Missing data after stop/restart/down?
    |
-   +-- Container cũ còn tồn tại không?
+   +-- Does the old container still exist?
    |      |
-   |      +-- Có --> kiểm tra trạng thái process, mount, app data path
+   |      +-- Yes --> check process state, mounts, app data path
    |      |
-   |      +-- Không --> writable layer cũ đã mất
+   |      +-- No --> old writable layer is gone
    |
-   +-- File/database nằm trên mount loại nào?
+   +-- What mount type holds the file/database?
    |      |
-   |      +-- Named volume --> kiểm tra tên volume và project/daemon
-   |      +-- Bind mount  --> kiểm tra host path và quyền
-   |      +-- Anonymous   --> có được mount lại đúng volume không?
-   |      +-- Tmpfs       --> dữ liệu tạm, không lưu qua stop
+   |      +-- Named volume --> check volume name and project/daemon
+   |      +-- Bind mount   --> check host path and permissions
+   |      +-- Anonymous    --> was the exact volume reattached?
+   |      +-- Tmpfs        --> ephemeral; not preserved across stop
    |
-   +-- Có data nhưng không đọc được?
+   +-- Data exists yet cannot be read?
           |
-          +-- Kiểm tra DB startup, permissions, schema, recovery logs
-          +-- Không xóa volume hoặc chạy migration bừa để thử
-          +-- Nếu data hỏng: dùng quy trình restore được kiểm chứng
+          +-- Check DB startup, permissions, schema, recovery logs
+          +-- Do not delete volume or run ad-hoc migrations blindly
+          +-- If corrupted: execute verified restore procedure
 ```
 
-### 13.2. Những hành động nên tránh lúc chưa rõ nguyên nhân
+### 13.2. Actions to Avoid Before Identifying Root Cause
 
-- Không tự chạy `docker compose down -v` hay `docker volume prune`.
-- Không sửa trực tiếp file database trong `Mountpoint` của volume khi DB đang chạy.
-- Không lặp `kill -9` để “đẩy nhanh” việc dừng transaction.
-- Không copy sống nguyên data directory PostgreSQL rồi giả định đó là backup nhất quán.
-- Không commit credential vào YAML hoặc in `docker inspect` toàn bộ để chia sẻ công khai.
-- Không chuyển mount path/database version tùy tiện khi upgrade image.
-- Không khẳng định dữ liệu an toàn chỉ vì container hiện `running`.
+- Never reflexively run `docker compose down -v` or `docker volume prune`.
+- Never edit database files directly inside a volume `Mountpoint` while the DB is running.
+- Never repeat `kill -9` to "speed up" stopping transactions.
+- Never live-copy a running PostgreSQL data directory expecting a consistent backup.
+- Never commit credentials in YAML or share full `docker inspect` output publicly.
+- Never change mount paths or major DB versions casually during image upgrades.
+- Never assume data is safe merely because a container shows `running`.
 
-## 14. Câu hỏi thường gặp
+## 14. Frequently Asked Questions
 
-### 14.1. “`docker compose restart db` có làm mất database không?”
+### 14.1. "Does `docker compose restart db` wipe the database?"
 
-Thông thường **không**, nếu PostgreSQL lưu dữ liệu ở named volume/bind mount đúng đường dẫn và không có sự cố khác. `restart` dừng rồi start cùng container, không xóa volume. Tuy nhiên, thao tác này **có thể gián đoạn các transaction và kết nối đang hoạt động**; cần graceful shutdown, reconnect và backup phù hợp.
+Normally **no**, provided PostgreSQL stores data in a named volume or bind mount at the right path and nothing else goes wrong. `restart` stops and starts the same container without removing volumes. However, it **can interrupt active transactions and connections**; use graceful shutdown, client reconnects, and proper backups.
 
-### 14.2. “`docker compose stop` có làm mất file trong lớp ghi không?”
+### 14.2. "Does `docker compose stop` delete files in the writable layer?"
 
-Không chỉ vì lệnh stop: container vẫn tồn tại, writable layer vẫn còn. File đó có thể mất khi container bị **remove/recreate**, ví dụ sau `down`/`up`, vì lớp ghi thuộc về container cũ. Vì vậy không lưu upload/database quan trọng vào writable layer.
+Not on its own: the container remains, so its writable layer remains. Those files can be lost when the container is **removed/recreated**, such as after `down`/`up`, because the writable layer belonged to the old container. Never store important uploads or databases in the writable layer.
 
-### 14.3. “`docker compose down` có làm mất named volume không?”
+### 14.3. "Does `docker compose down` delete named volumes?"
 
-**Không theo mặc định.** `down` xóa container/network do project quản lý, còn named volume được khai báo thường tồn tại. Nhưng `down --volumes` có thể xóa named volume thuộc phạm vi project. Volume external có quy tắc quản lý riêng. Cần kiểm tra Docker context, project name và dữ liệu thật trước khi thao tác.
+**Not by default.** `down` removes project-managed containers and networks while declared named volumes normally survive. However, `down --volumes` can delete project-scoped named volumes. External volumes follow separate rules. Always check Docker context, project name, and real data before running teardown commands.
 
-### 14.4. “Có named volume thì có thể tắt DB bằng SIGKILL bất kỳ lúc nào không?”
+### 14.4. "If we have a named volume, can we kill the DB with `SIGKILL` anytime?"
 
-Không nên. Volume bảo vệ vòng đời file khi container bị thay thế, **không bảo đảm** mọi thao tác đang ghi đã commit hoặc backup đã tồn tại. PostgreSQL có WAL/crash recovery nhưng không thay thế shutdown đúng quy trình hay thiết kế phục hồi dữ liệu.
+No. Volumes preserve file lifecycles across container replacements; they **do not guarantee** active writes committed or backups exist. PostgreSQL has WAL/crash recovery, yet that does not replace proper shutdowns or data-recovery planning.
 
-### 14.5. “Cần dừng Docker daemon để thử `unless-stopped` không?”
+### 14.5. "Do we need to stop the Docker daemon to test `unless-stopped`?"
 
-Không cần trong bài lab này. Thử restart daemon trên máy dùng chung có thể ảnh hưởng nhiều project khác. Nếu cần kiểm tra hành vi `always`/`unless-stopped` qua daemon reboot, dùng máy/VM thử nghiệm riêng và làm theo runbook quản trị Docker.
+Not in this lab. Restarting the daemon on a shared host can disrupt other projects. To test `always`/`unless-stopped` across daemon restarts, use an isolated test machine/VM and follow Docker administration runbooks.
 
-### 14.6. “Tại sao `docker compose restart` không cập nhật biến môi trường?”
+### 14.6. "Why did `docker compose restart` fail to update environment variables?"
 
-Vì nó start lại **container hiện có**, với cấu hình container hiện hành. Muốn Compose áp thay đổi trong `compose.yaml` hoặc thay image, dùng quy trình `docker compose up -d` có kiểm tra model và recreate khi cần; luôn đánh giá writable layer/volume trước khi recreate.
+Because it restarts the **existing container** using its current container configuration. To apply changes from `compose.yaml` or update images, run `docker compose up -d` to inspect the model and recreate when needed; always account for writable layers and volumes before recreating.
 
-## 15. Checklist trước và sau khi dừng
+## 15. Pre- and Post-Stop Checklist
 
-- [ ] Tôi đã chọn đúng Docker context, Compose project và service đang thao tác.
-- [ ] Tôi biết mình cần **stop**, **restart**, **up/recreate** hay **down** và hiểu tác động khác nhau.
-- [ ] Tôi **không** dùng `down -v` nếu có dữ liệu cần giữ hoặc chưa có backup/restore được xác minh.
-- [ ] Dữ liệu ứng dụng/database quan trọng nằm trên volume/bind mount **đúng đường dẫn**, không phải writable layer.
-- [ ] Có bản backup nhất quán với chính sách bảo vệ, có khả năng restore, không chỉ “volume còn”.
-- [ ] Process nhận được stop signal và có handler graceful; PID 1/shell/child processes được thiết kế đúng.
-- [ ] `stop_grace_period` đủ cho cleanup quan trọng nhưng có giới hạn; không dùng SIGKILL mặc định cho bảo trì DB.
-- [ ] Worker dừng nhận job mới, xử lý ack/rollback/idempotency và ngữ nghĩa message replay.
-- [ ] API không nhận thêm traffic khi shutdown, hoặc có cơ chế drain của hạ tầng phù hợp.
-- [ ] Database và dependent services có thứ tự dừng/khởi động đã được kiểm chứng.
-- [ ] Tôi biết `restart` không tự nạp cấu hình Compose mới; recreate có thể làm mất writable layer.
-- [ ] Restart policy không tự giải quyết dữ liệu hỏng, healthcheck unhealthy hoặc lỗi logic ứng dụng.
-- [ ] Tôi đã kiểm tra logs, Docker container status, healthcheck và mã thoát thay vì chỉ xem “đang chạy”.
-- [ ] Sau khởi động, tôi xác nhận một truy vấn DB/kiểm thử chức năng không nhạy cảm thành công.
-- [ ] Tôi đã kiểm tra queue lag, retry, lỗi kết nối và trạng thái transaction sau thao tác.
-- [ ] Tôi không in secret, sửa trực tiếp volume filesystem hoặc dọn Docker volumes ngoài phạm vi dự án.
+- [ ] I selected the right Docker context, Compose project, and target service.
+- [ ] I know whether I need **`stop`**, **`restart`**, **`up`/recreate**, or **`down`** and understand their differences.
+- [ ] I **never** pass `down -v` when data must be kept or without verified backups/restores.
+- [ ] Critical application/database data lives on a volume/bind mount **at the exact right path**, not the writable layer.
+- [ ] Consistent backups exist under a retention policy and can actually be restored—not just "the volume is still there."
+- [ ] Processes receive the stop signal and run graceful handlers; PID 1, shells, and children are structured properly.
+- [ ] `stop_grace_period` covers critical cleanup within bounds; `SIGKILL` is not the default for DB maintenance.
+- [ ] Workers stop taking new jobs and handle acks/rollbacks/idempotency and message replay semantics.
+- [ ] APIs stop taking new traffic at shutdown, or use proper infrastructure draining.
+- [ ] Databases and dependent services have a verified startup and shutdown order.
+- [ ] I know `restart` does not reload updated Compose config; recreating can discard the writable layer.
+- [ ] Restart policies do not fix corrupt data, unhealthy probes, or application logic bugs.
+- [ ] I checked logs, Docker container status, healthchecks, and exit codes rather than only "is it running."
+- [ ] After startup, I verified a non-sensitive DB query or functional check succeeded.
+- [ ] I monitored queue lag, retries, connection errors, and transaction state afterward.
+- [ ] I avoided leaking secrets, editing volume filesystems directly, or pruning Docker volumes outside project scope.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao `stop/start` giữ writable layer còn `down/up` thường mất writable layer cũ?
-2. Thứ tự Docker dừng container bằng tín hiệu và timeout diễn ra thế nào? Sau grace period điều gì có thể xảy ra?
-3. Tại sao việc dùng `/bin/sh -c "my-app"` có thể khiến signal handling khác với `exec my-app`?
-4. `init: true` giúp tiến trình trong container điều gì và tại sao nó không thay thế shutdown handler?
-5. Vì sao ghi một dòng PostgreSQL bằng transaction rồi thấy nó sau `restart` không đủ chứng minh đã có backup?
-6. Nếu chạy `docker compose down -v` trên stack PostgreSQL dùng named volume, rủi ro cụ thể nào cần cảnh báo?
-7. Vì sao một worker có thể xử lý trùng một message sau khi restart, ngay cả khi có graceful shutdown?
-8. Khác biệt giữa `docker compose restart` và `docker compose up -d` khi sửa image/biến môi trường là gì?
-9. Lý do nào khiến bạn nên dừng worker/API nhận request mới trước khi dừng PostgreSQL?
-10. Sau khi database restart, vì sao API vẫn cần retry/reconnect dù ban đầu có `depends_on: condition: service_healthy`?
-11. Vì sao không nên chỉ copy trực tiếp thư mục dữ liệu PostgreSQL đang chạy để coi là backup?
-12. Khi thấy container stop không hoàn tất đúng thời gian, cần điều tra những điều gì trước khi dùng SIGKILL?
+1. Why does `stop/start` keep the writable layer while `down/up` typically loses the old writable layer?
+2. How does Docker's signal-and-timeout stop sequence proceed? What can happen after the grace period expires?
+3. Why can `/bin/sh -c "my-app"` handle signals differently from `exec my-app`?
+4. What does `init: true` help a container process with, and why does it not replace a shutdown handler?
+5. Why is inserting one PostgreSQL row in a transaction and seeing it after `restart` insufficient proof that you have a backup?
+6. If you run `docker compose down -v` on a PostgreSQL stack using a named volume, what specific risk must you warn against?
+7. Why can a worker process the same message twice after restarting even with graceful shutdown enabled?
+8. What is the difference between `docker compose restart` and `docker compose up -d` after changing an image or environment variable?
+9. Why should you stop workers/APIs from taking new requests before stopping PostgreSQL?
+10. After a database restarts, why do APIs still need retry/reconnect logic despite `depends_on: condition: service_healthy`?
+11. Why should you not directly copy a running PostgreSQL data directory and treat it as a valid backup?
+12. When a container stop hangs past its expected duration, what should you inspect before resorting to `SIGKILL`?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Docker Compose CLI — stop](https://docs.docker.com/reference/cli/docker/compose/stop/)
 - [Docker Compose CLI — start](https://docs.docker.com/reference/cli/docker/compose/start/)
@@ -839,4 +839,4 @@ Vì nó start lại **container hiện có**, với cấu hình container hiện
 - [PostgreSQL — Backup and Restore](https://www.postgresql.org/docs/current/backup.html)
 - [PostgreSQL — pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html)
 
-**Ghi nhớ:** `stop` dừng **container hiện có**, `restart` dừng rồi chạy lại **chính container đó**, còn `down` dừng **và xóa container/network** của project nhưng thường giữ named volume; `down -v` có thể xóa cả dữ liệu volume. Dừng an toàn bắt đầu từ **SIGTERM, grace period và handler đúng**, tiếp tục bằng **transaction/storage đúng**, và kết thúc ở **kiểm tra dữ liệu cùng backup/restore**. Không đánh đồng “container đã dừng”, “volume còn tồn tại” và “dữ liệu chắc chắn không hỏng”.
+**Takeaway:** `stop` stops the **existing container**, `restart` stops and starts **that same container**, and `down` stops **and removes** project containers and networks while usually keeping named volumes; `down -v` can wipe volume data as well. Safe shutdown begins with **`SIGTERM`, a grace period, and a proper handler**, continues with **proper transactions and storage**, and ends with **data verification plus backup/restore**. Never equate "the container stopped," "the volume still exists," and "the data is guaranteed uncorrupted."

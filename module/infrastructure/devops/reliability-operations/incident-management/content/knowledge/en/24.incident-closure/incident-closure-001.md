@@ -1,478 +1,478 @@
-# Xác minh đầy đủ tiêu chí đóng sự cố
+# Fully Verifying Incident Closure Criteria
 
-Một dịch vụ có thể ngừng báo lỗi sau khi rollback, failover hoặc giảm tải, nhưng **điều đó chưa đủ để đóng sự cố**. Một nhóm người dùng có thể vẫn bị ảnh hưởng bởi session cũ; giao dịch timeout có thể đã được thu tiền nhưng chưa cập nhật trạng thái; queue có thể còn hàng nghìn công việc sắp hết hạn; hoặc một feature flag tạm thời vẫn tắt chức năng mà người dùng cần. Đóng sự cố quá sớm khiến các hậu quả này mất người chịu trách nhiệm, làm sai lệch thời điểm phục hồi và khiến đội hỗ trợ thông báo không chính xác.
+A service may stop reporting errors after a rollback, failover, or load shedding, but **that is not yet enough to close an incident**. A group of users may still be affected by old sessions; timed-out transactions may have already been charged without updating their status; a queue may still hold thousands of jobs about to expire; or a temporary feature flag may still disable a feature users need. Closing an incident too early leaves these after-effects without an accountable owner, distorts the recovery timestamp, and causes support teams to communicate inaccurate information.
 
-**Xác minh đầy đủ tiêu chí đóng sự cố** là hoạt động thu thập bằng chứng, đối chiếu từng điều kiện kết thúc theo quy trình của tổ chức, xác định rủi ro còn tồn và giao trách nhiệm trước khi Incident Commander (IC) hoặc vai trò được ủy quyền ra quyết định chuyển sự cố ra khỏi trạng thái ứng cứu chủ động. Đóng sự cố là **một quyết định vận hành có căn cứ**, không phải thao tác thay đổi trạng thái ticket cho gọn hàng đợi.
+**Fully verifying incident closure criteria** is the activity of collecting evidence, checking each termination condition against the organization's process, identifying residual risks, and assigning accountability before the Incident Commander (IC) or an authorized role decides to transition the incident out of active response. Closing an incident is **an evidence-backed operational decision**, not merely changing a ticket status to tidy up a queue.
 
-Trong chương **Đóng sự cố** của module `DEVOPS_INCIDENT_MANAGEMENT`, kỹ năng này nối tiếp phát hiện, phân cấp ảnh hưởng, điều tra và giảm thiểu, tổ chức Incident Command, truyền thông khẩn cấp và xác nhận khôi phục. Một hồ sơ đóng sự cố chất lượng cũng tạo đầu vào đáng tin cậy cho postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+In the **Incident Closure** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module, this skill follows detection, impact severity classification, investigation and mitigation, Incident Command organization, emergency communications, and recovery verification. A high-quality incident closure record also provides reliable input for blameless postmortems, runbook improvements, and response drills.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt *mitigated*, *core service recovered*, *fully restored*, *resolved* và *closed* theo ý nghĩa vận hành; biết các tên trạng thái cụ thể phụ thuộc quy trình từng tổ chức.
-2. Lập ma trận tiêu chí đóng sự cố với bằng chứng cho tác động người dùng, dữ liệu, các tác vụ tồn, phụ thuộc, khả năng quan sát và truyền thông.
-3. Chọn cửa sổ xác minh, phân đoạn lưu lượng và cách tính SLI thích hợp, tránh kết luận sai từ dashboard xanh hoặc mẫu quá nhỏ.
-4. Quyết định khi nào chưa được đóng, khi nào có thể đóng kèm rủi ro còn lại đã chấp nhận và owner rõ ràng.
-5. Điều phối xác nhận với IC, technical lead, owner dữ liệu/nghiệp vụ, Communications và hỗ trợ khách hàng.
-6. Hoàn thiện nhật ký, mốc thời gian, quyết định, follow-up và thông báo kết thúc chính xác, có thể truy vết.
+1. Distinguish *mitigated*, *core service recovered*, *fully restored*, *resolved*, and *closed* by operational meaning; recognize that specific status names depend on each organization's process.
+2. Build an incident closure criteria matrix with evidence for user impact, data, pending work, dependencies, observability, and communications.
+3. Choose an appropriate verification window, traffic segmentation, and SLI calculation method, avoiding false conclusions from green dashboards or overly small samples.
+4. Decide when an incident must not be closed yet, and when it can be closed with accepted residual risk and a clear owner.
+5. Coordinate confirmation with the IC, technical lead, data/business owners, Communications, and Customer Support.
+6. Finalize logs, timelines, decisions, follow-ups, and accurate, traceable closing announcements.
 
-## 1. Đóng sự cố khác gì việc dịch vụ trông đã khỏe?
+## 1. How Is Closing an Incident Different from a Service Looking Healthy?
 
-Trong suốt vòng đời ứng cứu, các trạng thái có thể đi qua những mốc sau. **Đây là mô hình khái niệm**, không phải sơ đồ trạng thái bắt buộc của mọi công cụ quản lý sự cố.
+Throughout the response lifecycle, states may pass through the following milestones. **This is a conceptual model**, not a mandatory state diagram for every incident management tool.
 
-| Mốc | Ý nghĩa | Bằng chứng chính | Điều chưa được khẳng định |
+| Milestone | Meaning | Key Evidence | What Is Not Yet Proven |
 |---|---|---|---|
-| **Đang ứng cứu (active incident)** | Tác động đáng kể đang diễn ra hoặc chưa được kiểm soát | SLI người dùng lỗi, an toàn dữ liệu chưa rõ, phương án còn được thử | Chưa có khả năng kết thúc |
-| **Đã giảm thiểu (mitigated)** | Tác động hiện tại được hạ xuống mức chấp nhận tạm thời bằng workaround | Luồng chính cải thiện, lỗi lan truyền được chặn | Mọi chức năng đã trở lại và backlog đã giải quyết |
-| **Khôi phục luồng chính (core recovered)** | Người dùng có thể thực hiện các hành trình quan trọng đúng và đủ an toàn | Thành công đầu cuối, latency, tính đúng đắn, đủ capacity | Chức năng phụ và công việc tồn đã hoàn tất |
-| **Khôi phục đầy đủ (fully restored)** | Các chức năng và dữ liệu trong phạm vi dịch vụ được đưa về mức phục vụ đã xác định | Không còn suy giảm vượt cam kết, nợ xử lý đã kiểm soát | Root cause đã được sửa triệt để |
-| **Đã giải quyết/đóng (resolved/closed)** | Theo chính sách tổ chức, ứng cứu chủ động kết thúc, bằng chứng và trách nhiệm chuyển giao đã hoàn tất | Checklist closure, IC xác nhận, thông báo và hồ sơ | Không còn bất kỳ công việc cải tiến nào |
-| **Sửa lỗi lâu dài được kiểm chứng** | Root cause hoặc điều kiện tái diễn đã được xử lý và kiểm chứng | Fix/test/rollout, monitoring, action item đạt nghiệm thu | Không có sự cố tương tự nào sẽ xảy ra nữa |
+| **Active incident** | Significant impact is ongoing or not yet controlled | Failing user SLIs, data safety unclear, options still being tested | Not yet ready to terminate |
+| **Mitigated** | Current impact is lowered to a temporarily acceptable level via a workaround | Core flow improves, error propagation is blocked | All features are back and backlog is cleared |
+| **Core recovered** | Users can complete critical journeys correctly and safely enough | End-to-end success, latency, correctness, sufficient capacity | Secondary features and pending work are complete |
+| **Fully restored** | Features and data within the service scope are returned to the defined service level | No degradation beyond commitments, processing debt controlled | Root cause has been permanently fixed |
+| **Resolved/closed** | Per organizational policy, active response ends, evidence and ownership handoff are complete | Closure checklist, IC confirmation, communications, and record | No remaining improvement work exists |
+| **Long-term fix verified** | Root cause or recurrence condition has been addressed and verified | Fix/test/rollout, monitoring, action items passing acceptance | No similar incident will ever occur again |
 
-**Đóng sự cố không nhất thiết phải đợi hoàn thành mọi action item dài hạn** như tái thiết kế kiến trúc, bổ sung load test hoặc hoàn tất postmortem theo lịch. Tuy nhiên, các việc còn lại phải được phân loại, có owner, hạn và kênh theo dõi. Ngược lại, không được đóng chỉ vì đã tạo ticket cho một nguy cơ **vẫn đang làm dữ liệu sai hoặc làm người dùng không thể hoàn tất luồng quan trọng**.
+**Closing an incident does not necessarily have to wait for every long-term action item to finish**, such as architectural redesign, adding load tests, or completing a scheduled postmortem. However, remaining work must be triaged with an owner, due date, and tracking channel. Conversely, an incident must not be closed just because a ticket was created for a hazard **that is still corrupting data or preventing users from completing critical flows**.
 
-### Phân biệt bốn loại kết quả sau giảm thiểu
+### Distinguishing Four Types of Post-Mitigation Outcomes
 
-1. **Đã khắc phục triệu chứng:** 5xx giảm hoặc CPU hạ; chưa chứng minh kết quả người dùng.
-2. **Đã khôi phục người dùng:** hành trình nghiệp vụ được xác minh đúng; có thể còn phần tính năng phụ suy giảm.
-3. **Đã xác minh hậu quả tồn dư:** giao dịch không rõ trạng thái được đối soát, việc chờ được xử lý hoặc chuyển giao an toàn, dữ liệu đạt tiêu chí.
-4. **Đã đủ điều kiện đóng theo quy trình:** có thẩm quyền xác nhận, truyền thông, timeline và follow-up đã ghi.
+1. **Symptoms relieved:** 5xx dropped or CPU decreased; does not yet prove user outcomes.
+2. **Users recovered:** business journeys verified as working properly; partial degradation of secondary features may remain.
+3. **Residual consequences verified:** transactions with unknown status reconciled, pending work processed or safely handed off, data meets criteria.
+4. **Eligible for closure per process:** authorized confirmation, communications, timeline, and follow-ups recorded.
 
-Trong tình huống rủi ro dữ liệu lớn, thứ tự có thể không tuyến tính: dịch vụ có thể phải tạm dừng ghi sau khi tưởng đã phục hồi. Khi bằng chứng mới xuất hiện, **quay lại trạng thái ứng cứu** là hành động đúng, không phải thất bại về mặt quy trình.
+In situations with high data risk, the sequence may not be linear: a service may have to pause writes after appearing to recover. When new evidence emerges, **returning to active incident response** is the right action, not a process failure.
 
-## 2. Tiêu chí đóng sự cố phải dựa trên người dùng và mức rủi ro
+## 2. Incident Closure Criteria Must Be Based on Users and Risk Level
 
-Không tồn tại một con số như “5 phút không có alert” hoặc “mọi pod Ready” dùng được cho tất cả dịch vụ. Sự cố mất mạng ngắn, dữ liệu tài chính sai, email chậm và replication lag có các cơ chế rủi ro rất khác nhau.
+There is no single number like "5 minutes without alerts" or "all pods Ready" that works for all services. Brief network outages, corrupted financial data, delayed emails, and replication lag have very different risk mechanisms.
 
-Một bộ tiêu chí đủ mạnh thường cần xem xét **bảy cửa xác minh (closure gates)**:
+A robust set of criteria typically needs to examine **seven closure gates**:
 
-| Gate | Câu hỏi bắt buộc | Bằng chứng ví dụ |
+| Gate | Mandatory Question | Example Evidence |
 |---|---|---|
-| **G1 — Tác động người dùng** | Các hành trình cốt lõi có hoàn tất đúng trên phạm vi bị ảnh hưởng? | SLI thành công, latency, request bị từ chối/pending, kiểm tra end-to-end |
-| **G2 — Ổn định kỹ thuật** | Không còn dấu hiệu lỗi hoặc quá tải sắp tái diễn? | Error/latency theo hop, retry, queue, saturation, health theo region |
-| **G3 — Dữ liệu và an toàn** | Không còn nguy cơ ghi sai, mất/trùng giao dịch, phân quyền lỗi chưa được kiểm soát? | Reconciliation, idempotency, replication/writer status, kiểm toán |
-| **G4 — Công việc tồn và suy giảm** | Queue, workaround, tính năng tắt và nghĩa vụ bị hoãn đã xử lý hoặc có đường chuyển giao an toàn? | Backlog age, DLQ, SLA, owner, hạn và kế hoạch resume |
-| **G5 — Khả năng phát hiện tái phát** | Cảnh báo, dashboard và người trực có thể phát hiện tác động quay lại? | Monitoring hoạt động, alert route, runbook/handoff, cửa sổ watch |
-| **G6 — Truyền thông và xác nhận liên quan** | Khách hàng, hỗ trợ, các bên cần biết đã nhận trạng thái đúng? | Thông báo phục hồi, cập nhật status page, các xác nhận cần thiết |
-| **G7 — Hồ sơ và chuyển giao** | Timeline, SEV, phạm vi, quyết định, bằng chứng, rủi ro và follow-up đã được ghi? | Incident record, IC approval, ticket owner, postmortem plan |
+| **G1 — User impact** | Do core journeys complete correctly across the affected scope? | Success SLI, latency, rejected/pending requests, end-to-end checks |
+| **G2 — Technical stability** | Are there no signs of recurring errors or imminent overload? | Error/latency per hop, retries, queues, saturation, health by region |
+| **G3 — Data and safety** | Are there no uncontrolled risks of wrong writes, lost/duplicate transactions, or broken authorization? | Reconciliation, idempotency, replication/writer status, audits |
+| **G4 — Pending work and degradation** | Are queues, workarounds, disabled features, and deferred obligations handled or on a safe handoff path? | Backlog age, DLQ, SLA, owner, deadline, and resume plan |
+| **G5 — Recurrence detection** | Can alerts, dashboards, and on-call detect returning impact? | Active monitoring, alert routes, runbook/handoff, watch window |
+| **G6 — Stakeholder communications and confirmation** | Have customers, support, and required parties received accurate status? | Recovery notice, status page update, required confirmations |
+| **G7 — Record and handoff** | Have timeline, SEV, scope, decisions, evidence, risks, and follow-ups been recorded? | Incident record, IC approval, ticket owners, postmortem plan |
 
-**G1–G3 thường là những điều kiện cứng về dịch vụ, dữ liệu và an toàn.** Với G4–G7, tổ chức có thể cho phép đóng khi một số công việc dài hạn còn mở nếu đã có sự chấp thuận phù hợp và một đường quản lý hậu quả rõ ràng. Không dùng việc hoàn thiện giấy tờ để hợp thức hóa tình trạng dữ liệu nguy hiểm chưa được giải quyết.
+**G1–G3 are usually hard conditions for service, data, and safety.** For G4–G7, an organization may allow closure while some long-term work remains open if proper approval and a clear consequence-management path are in place. Do not use paperwork completion to legitimize an unresolved dangerous data state.
 
-## 3. G1 — Xác minh hành trình người dùng thực sự phục hồi
+## 3. G1 — Verifying That User Journeys Have Truly Recovered
 
-### 3.1. Đo bằng kết quả nghiệp vụ, không chỉ HTTP
+### 3.1. Measure by Business Outcomes, Not Just HTTP
 
-Các chỉ số như CPU, container readiness và HTTP 5xx giúp chẩn đoán, nhưng **không thay thế kết quả người dùng**. Một request trả HTTP 200 vẫn có thể chứa trạng thái “đơn đang chờ” hoặc dữ liệu sai; HTTP 202 thường chỉ nói yêu cầu được nhận để xử lý sau; 429/503 có thể là từ chối có chủ đích trong một chế độ giảm tải.
+Metrics like CPU, container readiness, and HTTP 5xx help diagnose issues, but **do not replace user outcomes**. A request returning HTTP 200 can still carry an "order pending" state or wrong data; HTTP 202 often only means the request was accepted for later processing; 429/503 may be intentional rejections during a load-shedding mode.
 
-Với hệ thống thương mại điện tử, cần nhìn ít nhất các hành trình: xem sản phẩm đúng giá, xác minh tồn kho, tạo đơn hợp lệ, nhận kết quả thanh toán và tra cứu trạng thái đơn. Với SaaS phân tích, xuất báo cáo có thể là luồng cốt lõi; với dịch vụ xác thực, kiểm tra quyền và đăng nhập lại là bắt buộc. **Chọn hành trình theo cam kết sản phẩm, không theo cảm nhận rằng tính năng nào “phụ” đối với kỹ sư.**
+For an e-commerce system, look at least at these journeys: viewing products with accurate prices, verifying inventory, creating valid orders, receiving payment results, and checking order status. For an analytics SaaS, exporting reports may be a core flow; for an authentication service, permission checks and re-login are mandatory. **Select journeys based on product commitments, not on an engineer's perception of which features are "secondary".**
 
-### 3.2. Mẫu số cần đại diện cho nhu cầu người dùng
+### 3.2. The Denominator Must Represent User Demand
 
-Giả sử sau rate limiting, application nhận 700/1.000 request checkout gốc và xử lý thành công 690. Tỷ lệ thành công *trên yêu cầu được nhận* khoảng 98,6%, nhưng *trên nhu cầu gốc* là 69%; 300 người dùng còn bị từ chối. Không thể chỉ dùng metric từ application để tuyên bố checkout đã phục hồi.
+Suppose after rate limiting, the application admits 700 out of 1,000 original checkout requests and successfully processes 690. The success rate *on admitted requests* is about 98.6%, but *on original demand* it is 69%; 300 users were still rejected. Application metrics alone cannot be used to declare checkout recovered.
 
-Nên phân biệt:
+You should distinguish:
 
-- **Original user attempts:** số hành động người dùng bắt đầu, khi có thể đo đáng tin.
-- **Backend attempts:** số lời gọi sau fan-out/retry; có thể nhiều hơn nhu cầu thật.
-- **Admitted / rejected:** yêu cầu được nhận và bị rate limit/load shed.
-- **Completed correctly / pending / failed:** kết quả nghiệp vụ cuối.
-- **Unknown:** trường hợp đã gửi tác dụng phụ nhưng chưa biết kết quả.
+- **Original user attempts:** number of actions initiated by users, when reliably measurable.
+- **Backend attempts:** number of calls after fan-out/retries; may exceed actual demand.
+- **Admitted / rejected:** requests admitted vs. rate-limited/load-shed.
+- **Completed correctly / pending / failed:** final business outcomes.
+- **Unknown:** cases where side effects were sent but the outcome is not yet known.
 
-Nếu không thể đo trực tiếp mẫu số ở edge hoặc client, ghi rõ phạm vi đo và nguồn sai lệch thay vì coi dữ liệu backend là toàn bộ nhu cầu.
+If you cannot directly measure the denominator at the edge or client, explicitly document the measurement scope and sources of bias instead of treating backend data as total demand.
 
-### 3.3. Đọc theo phân đoạn bị ảnh hưởng
+### 3.3. Inspect by Affected Segment
 
-Dashboard tổng thể có thể xanh trong khi 1% traffic của một tenant chiến lược hoặc region xa vẫn lỗi. Kiểm tra tối thiểu các lát cắt liên quan sự cố:
+An overall dashboard can be green while 1% of traffic for a strategic tenant or distant region is still failing. Check at least the slices relevant to the incident:
 
-- Vùng, cụm, AZ, tuyến mạng và phiên bản deploy đã bị ảnh hưởng.
-- Các endpoint/hành trình quan trọng và loại client có retry khác nhau.
-- Tenant/nhóm khách hàng, khi chính sách bảo mật và hệ thống đo cho phép.
-- Phần traffic đã chuyển khỏi phiên bản lỗi và phần kết nối dài còn tồn.
-- Chức năng đang dùng fallback hoặc chế độ suy giảm có chủ đích.
+- Affected regions, clusters, AZs, network paths, and deployed versions.
+- Critical endpoints/journeys and client types with different retry behaviors.
+- Tenants/customer segments, where security policy and telemetry allow.
+- Traffic shifted away from the faulty version and remaining long-lived connections.
+- Features operating under fallback or intentional degraded mode.
 
-**Không kết luận dựa trên nhóm không còn traffic.** Ví dụ, 5xx của region A giảm về 0 sau failover có thể đơn giản vì mọi request mới đã đi tới B; phải đo nơi nhận mới và tình trạng người dùng đang giữ kết nối cũ.
+**Do not draw conclusions from a group that no longer receives traffic.** For example, region A's 5xx dropping to 0 after failover may simply be because all new requests went to B; you must measure the new destination and the state of users still holding old connections.
 
-### 3.4. Cửa sổ xác minh cần đủ đại diện
+### 3.4. The Verification Window Must Be Representative Enough
 
-“Không thấy lỗi” trên 10 request lúc nửa đêm có độ tin cậy khác hẳn 10.000 request qua một chu kỳ cao điểm. Không có một thời lượng cố định áp dụng cho mọi dịch vụ. Technical lead cần xem:
+"Seeing no errors" across 10 requests at midnight has completely different confidence than 10,000 requests over a peak cycle. There is no fixed duration applicable to every service. The technical lead must check:
 
-1. Đã có **đủ lượng mẫu và loại request** đại diện cho tác động ban đầu chưa?
-2. Đã qua thời gian lan truyền routing/config và cold-start chưa?
-3. Lỗi có chu kỳ theo batch, cron, autoscaler, cache TTL, session expiry hoặc peak traffic không?
-4. Các tín hiệu có bị trễ, sampling hoặc mất dữ liệu sau sự cố không?
-5. Có còn request được thực hiện từ phiên bản/vùng cũ không?
+1. Is there **sufficient sample volume and request diversity** representing the initial impact?
+2. Have routing/config propagation and cold-start periods passed?
+3. Do errors recur periodically with batches, cron jobs, autoscalers, cache TTLs, session expiry, or peak traffic?
+4. Are signals delayed, sampled, or experiencing data loss after the incident?
+5. Are requests still being served from an old version or region?
 
-Khi traffic thấp, có thể bổ sung **synthetic checks** và kiểm tra nghiệp vụ có kiểm soát, nhưng không coi synthetic pass là bằng chứng tuyệt đối cho mọi luồng người dùng. Nếu cần chờ một chu kỳ hiếm gặp, tổ chức có thể chuyển trách nhiệm giám sát hậu sự cố sang một owner rõ thay vì giả định đã kiểm thử đầy đủ; điều này phải phù hợp mức rủi ro và quy trình.
+When traffic is low, **synthetic checks** and controlled business checks can be added, but do not treat a synthetic pass as absolute proof for all user flows. If waiting for an infrequent cycle is required, the organization may transfer post-incident monitoring responsibility to a clear owner rather than assuming full testing was completed; this must align with risk level and process.
 
-## 4. G2 — Xác minh hệ thống ổn định, không chỉ tạm ngừng báo lỗi
+## 4. G2 — Verifying the System Is Stable, Not Just Temporarily Silent on Errors
 
-Một dịch vụ phục hồi trong vài phút rồi lỗi lại khi backlog được giải phóng chưa đáp ứng mục tiêu ổn định. Sau khi giảm tác động, quan sát **tài nguyên đang thực sự bị nghẽn** cùng các tín hiệu dẫn tới tái diễn.
+A service that recovers for a few minutes and fails again when the backlog drains does not meet the stability goal. After reducing impact, observe the **resources actually bottlenecked** along with signals leading to recurrence.
 
-| Lớp | Chỉ số nên xem | Điều kiện chưa đủ để đóng |
+| Layer | Metrics to Inspect | Condition Not Yet Sufficient to Close |
 |---|---|---|
-| **Ứng dụng** | p95/p99 theo operation, throughput hữu ích, in-flight, error causes | Latency giảm do request timeout/từ chối bị loại khỏi mẫu |
-| **Resilience** | Retry amplification, circuit-breaker rejects, rate-limit/shedding, timeout theo hop | Upstream 5xx thấp vì breaker đang chặn mọi request |
-| **Database/cache** | Connection pool, lock waits, IOPS, read/write pressure, cache miss | Thêm replica app khiến database gần trần |
-| **Queue/worker** | Enqueue/dequeue, backlog age, DLQ, consumer lag, task completion | Queue giảm vì drop hoặc TTL, không phải job đã hoàn tất |
-| **Hạ tầng** | Ready **và Serving** replicas, node capacity, quota, storage, network | Controller báo scale thành công nhưng pods Pending hoặc cache lạnh |
-| **Phụ thuộc bên ngoài** | Vendor API quota/latency, 429/503, lỗi callback, webhook lag | Vendor còn chập chờn và retry tiếp tục tăng |
-| **Đa vùng** | Phân phối tải, region headroom, session, replication, traffic còn sót | Region đích quá tải hoặc nguồn lỗi vẫn giữ nhiều kết nối |
+| **Application** | p95/p99 by operation, useful throughput, in-flight, error causes | Latency drops because timed-out/rejected requests are excluded from the sample |
+| **Resilience** | Retry amplification, circuit-breaker rejects, rate-limit/shedding, per-hop timeouts | Upstream 5xx is low because the breaker is blocking all requests |
+| **Database/cache** | Connection pool, lock waits, IOPS, read/write pressure, cache miss | Adding app replicas pushes the database near its ceiling |
+| **Queue/worker** | Enqueue/dequeue, backlog age, DLQ, consumer lag, task completion | Queue shrinks due to drops or TTL, not completed jobs |
+| **Infrastructure** | Ready **and Serving** replicas, node capacity, quota, storage, network | Controller reports scale success while pods are Pending or cache is cold |
+| **External dependencies** | Vendor API quota/latency, 429/503, callback errors, webhook lag | Vendor remains unstable and retries continue rising |
+| **Multi-region** | Load distribution, region headroom, sessions, replication, lingering traffic | Target region is overloaded or faulty source still holds many connections |
 
-### Tránh nhầm “workaround đang bảo vệ” với “nguyên nhân đã hết”
+### Avoid Confusing "Workaround Is Protecting" with "Cause Is Gone"
 
-Nếu circuit breaker đang Open hoặc feature flag vẫn OFF, tài nguyên hạ nguồn có thể trông khỏe vì **không có yêu cầu mới**. Có thể đóng theo chính sách nếu dịch vụ còn suy giảm được chấp nhận, có owner và giới hạn rõ ràng; tuy nhiên không nên ghi “phụ thuộc đã được sửa” khi chưa kiểm chứng.
+If a circuit breaker is Open or a feature flag is still OFF, downstream resources may look healthy because **no new requests are arriving**. Closure may be allowed by policy if remaining degradation is acceptable with a clear owner and boundaries; however, do not record "dependency fixed" when it has not been verified.
 
-### Kiểm tra khả năng duy trì trạng thái sau bàn giao
+### Checking Sustainability After Handoff
 
-Một đội ca trực có thể đã theo dõi thủ công mỗi vài phút; khi đóng, việc theo dõi này dừng lại. Trước khi kết thúc Incident Command, cần xác nhận alert route, dashboard, quyền on-call và điều kiện tái mở sự cố **đủ để phát hiện lỗi nếu tái diễn**. Không đóng sự cố bằng cách tắt cảnh báo gây phiền mà chưa tạo tín hiệu thay thế phù hợp.
+An on-call shift may have been manually watching every few minutes; upon closure, this manual watching stops. Before ending Incident Command, confirm that alert routes, dashboards, on-call permissions, and incident reopen criteria are **sufficient to detect errors if they recur**. Do not close an incident by muting noisy alerts without creating suitable replacement signals.
 
-## 5. G3 — Xác minh tính đúng đắn dữ liệu và an toàn
+## 5. G3 — Verifying Data Correctness and Safety
 
-**Đây là nhóm điều kiện không thể bù bằng dashboard latency xanh.** Một tỷ lệ lỗi HTTP thấp không thể hợp thức hóa việc thu tiền trùng, mất đơn hàng, cấp sai quyền hoặc hai database writer cùng ghi.
+**This is the group of conditions that cannot be compensated for by a green latency dashboard.** A low HTTP error rate cannot justify duplicate charges, lost orders, wrong permissions, or two database writers writing simultaneously.
 
-### 5.1. Phân loại rủi ro dữ liệu sau sự cố
+### 5.1. Classifying Post-Incident Data Risks
 
-| Rủi ro | Tại sao hay xuất hiện trong ứng cứu? | Cách xác minh phù hợp |
+| Risk | Why Does It Appear During Response? | Appropriate Verification Method |
 |---|---|---|
-| **Tác dụng phụ trùng** | Client timeout rồi retry thao tác tạo đơn/thu tiền | Idempotency records, unique business keys, tra cứu vendor và đối soát |
-| **Tác vụ bị thiếu** | Worker ACK sớm, queue hết TTL, pipeline tạm dừng sai | So khớp accepted–completed–failed, DLQ, kiểm tra sự kiện nguồn |
-| **Trạng thái chưa rõ** | Thao tác bên ngoài thành công nhưng response/webhook chậm | Status lookup theo transaction ID, đối soát khi webhook đến |
-| **Dữ liệu cũ** | Failover sang replica lag, cache snapshot quá hạn | Freshness, replication lag, read-after-write theo cam kết |
-| **Ghi không nhất quán** | Failover writer không có fencing hoặc schema không tương thích | Writer ownership, log/quorum, kiểm tra dữ liệu và version |
-| **Lỗi quyền truy cập** | Bật fallback/bypass để cứu dịch vụ | Kiểm tra xác thực, phân quyền, audit records và phân tách tenant |
-| **Mất khả năng khôi phục** | Pause backup/CDC/cleanup quá lâu | RPO/RTO, backup status, log retention, nguy cơ đầy storage |
+| **Duplicate side effects** | Client timed out and retried order creation/payment capture | Idempotency records, unique business keys, vendor lookup and reconciliation |
+| **Missing tasks** | Worker ACKed early, queue hit TTL, pipeline paused improperly | Match accepted–completed–failed, DLQ, source event check |
+| **Unknown status** | External operation succeeded but response/webhook was delayed | Status lookup by transaction ID, reconcile when webhook arrives |
+| **Stale data** | Failover to lagging replica, expired cache snapshot | Freshness, replication lag, read-after-write per commitment |
+| **Inconsistent writes** | Writer failover without fencing or incompatible schema | Writer ownership, logs/quorum, data and version checks |
+| **Access control errors** | Fallback/bypass enabled to rescue service | Verify authentication, authorization, audit records, and tenant isolation |
+| **Loss of recoverability** | Backup/CDC/cleanup paused for too long | RPO/RTO, backup status, log retention, storage exhaustion risk |
 
-### 5.2. Tạm ổn định khác với đã đối soát đầy đủ
+### 5.2. Temporary Stabilization Is Different from Full Reconciliation
 
-Sau một outage Payment Gateway, người dùng có thể lại thanh toán được, nhưng hàng trăm giao dịch trước đó vẫn có trạng thái **unknown**. Không được đơn giản đổi toàn bộ chúng thành “thất bại” hoặc thử thu tiền lại. Cần:
+After a Payment Gateway outage, users may be able to pay again, yet hundreds of earlier transactions remain in **unknown** status. You must not simply flip all of them to "failed" or retry charging them. You need to:
 
-1. Tổng hợp ID giao dịch có trạng thái chưa rõ từ nguồn đáng tin.
-2. Đối chiếu với nhà cung cấp, event/webhook và sổ trạng thái nội bộ.
-3. Phân loại thành công, thất bại thật, cần điều tra hoặc hành động bù.
-4. Bảo đảm thao tác retry hoặc bù trừ có cơ chế idempotency/duyệt theo nghiệp vụ.
-5. Ghi số lượng và owner của những ngoại lệ còn mở, cùng hạn giải quyết.
+1. Compile transaction IDs in unknown status from a trusted source.
+2. Cross-check against the provider, events/webhooks, and internal state ledgers.
+3. Classify into succeeded, genuinely failed, needing investigation, or requiring compensating actions.
+4. Ensure retry or compensating operations have idempotency/business approval mechanisms.
+5. Record the count and owner of remaining open exceptions, along with resolution deadlines.
 
-Nếu rủi ro đang **tiếp tục tạo thanh toán trùng hoặc gây sai lệch mới**, chưa thể chỉ chuyển thành backlog hành chính để đóng. Nếu chỉ còn một tập ngoại lệ đã được cách ly an toàn, có thể cần quy trình chấp thuận chuyển giao riêng; quyết định phụ thuộc chính sách và mức rủi ro của tổ chức.
+If a risk is **continuing to create duplicate payments or new inconsistencies**, it cannot simply be turned into an administrative backlog item for closure. If only a safely isolated set of exceptions remains, a separate handoff approval process may be needed; the decision depends on organizational policy and risk level.
 
-### 5.3. “Không quan sát lỗi” khác “đã chứng minh không có lỗi”
+### 5.3. "No Errors Observed" Is Different from "Proven Error-Free"
 
-Kết quả “0 duplicate được phát hiện” có giới hạn bởi độ đầy đủ của log, mẫu và độ trễ webhook. Hãy ghi rõ **nguồn đối soát, phạm vi, thời điểm cắt dữ liệu và phần chưa thể xác minh**. Với dữ liệu nhạy cảm, các giao dịch cụ thể nên được xử lý trong công cụ có phân quyền; incident record chỉ lưu tổng hợp, liên kết bảo mật và quyết định cần thiết.
+A finding of "0 duplicates detected" is limited by log completeness, sampling, and webhook delay. Explicitly record **reconciliation sources, scope, data cutoff timestamp, and what could not be verified**. For sensitive data, specific transactions should be handled in access-controlled tools; the incident record only stores aggregates, restricted links, and necessary decisions.
 
-### 5.4. Hệ thống stateful cần xác nhận riêng
+### 5.4. Stateful Systems Require Dedicated Confirmation
 
-Sau failover database, không thể chỉ kiểm tra HTTP 200:
+After a database failover, checking HTTP 200 alone is insufficient:
 
-- Còn đúng **một writer** được phép ghi và có bằng chứng fencing/ownership?
-- Replica lag, RPO và các ghi đã được ACK trước outage đã được đánh giá?
-- Schema/code đang phục vụ tương thích với trạng thái dữ liệu mới?
-- Có backlog replication hoặc CDC ảnh hưởng đến DR không?
-- Kế hoạch failback có an toàn hay cần giữ vùng mới làm primary?
+- Is there strictly **one writer** permitted to write, with fencing/ownership evidence?
+- Have replica lag, RPO, and writes ACKed before the outage been evaluated?
+- Are the serving schema and code compatible with the new data state?
+- Is there replication or CDC backlog impacting DR?
+- Is the failback plan safe, or should the new region remain primary?
 
-Không đảo DNS hoặc revert writer khi chưa xác nhận tính nhất quán. **Đóng sự cố không đòi hỏi failback ngay**, nếu vùng đang phục vụ đã an toàn và việc failback được quản lý như thay đổi riêng; nhưng phải ghi rủi ro, owner và điều kiện thực hiện.
+Do not flip DNS or revert the writer without verifying consistency. **Closing the incident does not require immediate failback** if the serving region is already safe and failback is managed as a separate change; however, risks, owner, and execution conditions must be recorded.
 
-## 6. G4 — Xác minh hậu quả tồn dư, công việc bị hoãn và workaround
+## 6. G4 — Verifying Residual Consequences, Deferred Work, and Workarounds
 
-Một hệ thống có thể phục vụ request mới bình thường trong khi **nợ công việc từ thời gian sự cố** vẫn đang lớn lên. Khi đóng sự cố, phải biết việc đã nhận còn nằm ở đâu, hạn cuối nào sắp tới và ai quản lý phần bị trì hoãn.
+A system can serve new requests normally while **work debt from the incident window** continues to grow. When closing an incident, you must know where accepted work resides, which deadlines are approaching, and who manages the deferred portion.
 
-### Danh mục cần kiểm kê
+### Inventory Checklist
 
-- Queue còn message pending, in-flight hoặc nằm trong DLQ; tuổi message lâu nhất và retention/TTL.
-- Batch, scheduled jobs hoặc missed runs; có nguy cơ chạy bù đồng loạt khi resume không?
-- Email, thông báo, báo cáo, điểm thưởng, hóa đơn và đồng bộ đã được tiếp nhận nhưng chưa hoàn tất.
-- Feature flag đang OFF, rate limit đang siết, circuit breaker cưỡng bức hoặc lưu lượng đang được chuyển khỏi vùng cũ.
-- Session/connection còn gắn vào revision cũ, cache chưa ấm hoặc dữ liệu replica còn trễ.
-- Giao dịch trạng thái chưa rõ, bản ghi cần sửa/bù hoặc phản hồi khách hàng còn pending.
-- Thay đổi tạm thời đối với quota, autoscaler, retry, timeout, backup/CDC/replication.
+- Queues with pending, in-flight, or DLQ messages; oldest message age and retention/TTL.
+- Batch jobs, scheduled jobs, or missed runs; is there a risk of a thundering herd on resume?
+- Emails, notifications, reports, loyalty points, invoices, and syncs accepted but not yet completed.
+- Feature flags kept OFF, tightened rate limits, forced circuit breakers, or traffic shifted off the old region.
+- Sessions/connections still pinned to an old revision, cold caches, or lagging replica data.
+- Transactions in unknown status, records needing repair/compensation, or pending customer responses.
+- Temporary adjustments to quotas, autoscalers, retries, timeouts, or backup/CDC/replication.
 
-### Tính khả năng xử lý backlog bằng công suất ròng
+### Calculating Backlog Drain Capability Using Net Capacity
 
-Với queue có backlog \(B\), tốc độ nhận mới \(\lambda\) và tốc độ hoàn tất an toàn \(\mu\), nếu \(\mu > \lambda\), thời gian xử lý riêng backlog theo mô hình đơn giản:
+For a queue with backlog \(B\), incoming arrival rate \(\lambda\), and safe completion rate \(\mu\), if \(\mu > \lambda\), the time to drain the backlog alone under a simple model is:
 
 \[
 T_{\mathrm{drain}}\approx\frac{B}{\mu-\lambda}.
 \]
 
-Ví dụ giả định: queue còn 90.000 job, producer tiếp tục tạo 150 job/giây và worker xử lý an toàn 300 job/giây. Công suất ròng là 150 job/giây; thời gian tiêu hết số job tồn xấp xỉ 600 giây, **chưa tính retry, job nặng, lỗi, thời gian cao điểm và quota**. Nếu \(\mu\leq\lambda\), backlog không giảm trong điều kiện giả định ấy.
+Hypothetical example: a queue has 90,000 jobs remaining, producers continue creating 150 jobs/second, and workers safely process 300 jobs/second. Net capacity is 150 jobs/second; time to clear the existing backlog is approximately 600 seconds, **not accounting for retries, heavy jobs, errors, peak hours, and quotas**. If \(\mu\leq\lambda\), the backlog will not shrink under those assumed conditions.
 
-Để xác minh closure, không chỉ hỏi “queue depth đã thấp chưa”, mà còn:
+To verify closure, do not only ask "is queue depth low yet?", but also:
 
-- Oldest message age có thấp hơn hạn lưu giữ và cam kết nghiệp vụ không?
-- Job được hoàn tất **đúng tác dụng** hay chỉ bị ACK/drop/đưa vào DLQ?
-- Còn event nguồn bền vững và cơ chế replay/idempotency không?
-- Tốc độ drain có làm gián đoạn luồng chính đang hồi phục không?
-- Có owner, deadline, dashboard và điều kiện escalation cho phần tồn không?
+- Is oldest message age below retention limits and business commitments?
+- Are jobs completing **with the right effect** or merely being ACKed/dropped/sent to DLQ?
+- Do durable source events and replay/idempotency mechanisms still exist?
+- Will the drain rate disrupt the recovering core flow?
+- Are there an owner, deadline, dashboard, and escalation conditions for the backlog?
 
-### Có được đóng khi còn backlog?
+### Can You Close While Backlog Remains?
 
-**Có thể**, theo chính sách tổ chức, nếu phần còn lại được phân loại đúng, không còn gây sự cố đang diễn ra, nằm trong giới hạn an toàn/cam kết, có owner và cơ chế theo dõi đủ mạnh. **Không nên** đóng khi tuổi queue sắp vượt TTL, message bị mất hoặc quyền lợi khách hàng đang tiếp tục bị vi phạm mà chưa có biện pháp bảo vệ.
+**Yes**, depending on organizational policy, if the remainder is properly classified, no longer causes an ongoing incident, stays within safety/commitment limits, and has an owner and strong monitoring. **You should not** close when queue age is about to exceed TTL, messages are being lost, or customer entitlements continue to be violated without protection.
 
-“Chuyển sang ticket” không tự biến hậu quả thành an toàn. Ticket phải có **kết quả mong đợi, thời hạn, điều kiện cảnh báo và người được giao có khả năng thực hiện**.
+"Moving to a ticket" does not automatically make a consequence safe. The ticket must have **an expected outcome, deadline, alert conditions, and an assignee capable of executing it**.
 
-## 7. G5 — Xác nhận khả năng phát hiện tái phát và bàn giao theo dõi
+## 7. G5 — Confirming Recurrence Detection and Monitoring Handoff
 
-Sau khi giảm thiểu, đội ứng trực thường vẫn quan sát bằng kênh chat và dashboard tạm. Trước closure cần xác nhận:
+After mitigation, responders often still watch via chat channels and temporary dashboards. Before closure, verify:
 
-1. **Cảnh báo hợp lệ đã hoạt động:** alert không bị mute vô thời hạn, threshold phù hợp, có đường nhận ngoài giờ.
-2. **SLI người dùng còn được đo:** metric không mất khi tắt một pipeline phụ hoặc chuyển lưu lượng.
-3. **Phụ thuộc yếu còn được theo dõi:** retry, breaker rejects, DB pool, vendor errors, queue age và data reconciliation.
-4. **Có chế độ watch rõ ràng:** các mốc kiểm tra sau đóng, owner và tiêu chí mở lại/escalation nếu rủi ro chưa hết hoàn toàn.
-5. **Có đường ứng phó khi tái phát:** phiên bản, feature flag, routing, rollback/failback và runbook đang dùng được.
+1. **Valid alerts are active:** alerts are not muted indefinitely, thresholds are appropriate, and off-hours routing works.
+2. **User SLIs are still measured:** metrics are not lost when disabling a secondary pipeline or shifting traffic.
+3. **Weak dependencies are monitored:** retries, breaker rejects, DB pools, vendor errors, queue age, and data reconciliation.
+4. **A clear watch regime exists:** post-closure check milestones, owner, and criteria to reopen/escalate if risk is not fully gone.
+5. **A response path exists on recurrence:** versions, feature flags, routing, rollback/failback, and runbooks are usable.
 
-Một dịch vụ có thể báo hết alert vì **mọi request đã bị từ chối ở gateway** hoặc vì collector metric ngừng chạy. Vì thế, phải xác minh **tín hiệu giám sát còn đáng tin**, không coi sự im lặng của hệ thống cảnh báo là chứng nhận.
+A service can report zero alerts because **all requests were rejected at the gateway** or because the metric collector stopped running. Therefore, you must verify that **monitoring signals remain trustworthy**, rather than treating alert silence as certification.
 
-### Watch period và reopen policy
+### Watch Period and Reopen Policy
 
-Nhiều tổ chức có khoảng theo dõi tăng cường trước hoặc sau closure. **Không tự áp dụng một chuẩn thời gian chung** như “30 phút” cho mọi lỗi; thời lượng phải đủ để thấy chu kỳ lỗi có liên quan. Nếu phát hiện lỗi tái phát, quyết định *reopen incident* hay tạo incident mới và liên kết hồ sơ theo quy trình nội bộ. Điều quan trọng là **điều phối chủ động được kích hoạt trở lại**, không tranh luận nhãn ticket khi người dùng đang bị ảnh hưởng.
+Many organizations enforce an enhanced monitoring period before or after closure. **Do not blindly apply a universal duration** such as "30 minutes" to every failure; the duration must be long enough to cover the relevant failure cycle. If recurrence is detected, decide whether to *reopen the incident* or create a new incident and link the records per internal process. What matters is **re-activating coordinated response**, not arguing over ticket labels while users are impacted.
 
-## 8. G6 — Truyền thông và xác nhận với các bên liên quan
+## 8. G6 — Stakeholder Communications and Confirmation
 
-Khôi phục kỹ thuật và **kết thúc trải nghiệm sự cố của khách hàng** không luôn trùng nhau. Nếu dịch vụ phục hồi nhưng hỗ trợ khách hàng vẫn gửi thông báo “đang lỗi”, hoặc status page báo “Resolved” khi một tính năng vẫn mất, người dùng sẽ không biết trạng thái thật.
+Technical recovery and **the end of the customer's incident experience** do not always coincide. If the service recovers while Customer Support still sends "currently broken" notices, or the status page displays "Resolved" while a feature is still missing, users will not know the true state.
 
-### Tối thiểu cần thống nhất
+### Minimum Alignment Required
 
-| Bên liên quan | Thông tin cần cung cấp | Lưu ý |
+| Stakeholder | Information to Provide | Notes |
 |---|---|---|
-| **Người dùng/khách hàng** | Chức năng nào hoạt động trở lại, chức năng nào còn chậm/hạn chế, họ cần làm gì | Không tuyên bố “hoàn toàn bình thường” khi còn suy giảm đáng kể |
-| **Customer Support** | Nhóm khách hàng bị ảnh hưởng, cách tra cứu giao dịch chưa rõ, FAQ và kênh escalation | Tránh yêu cầu người dùng retry lệnh thanh toán mù quáng |
-| **Engineering/on-call** | Trạng thái hệ thống, workaround, metric watch, owner và điều kiện tái phát | Bàn giao trước khi giải tán Incident Command |
-| **Product/Business** | Tác động lên doanh thu, điểm thưởng, báo cáo, SLA và cam kết phải hoàn tất | Phân biệt tác vụ đã tiếp nhận với tác vụ thật sự hoàn tất |
-| **Security/Compliance/Data** | Sai lệch dữ liệu, khả năng lộ quyền, nghĩa vụ thông báo và đối soát | Quy trình chuyên biệt có thể yêu cầu duyệt riêng |
-| **Leadership/đơn vị phụ thuộc** | Phạm vi, thời điểm phục hồi, rủi ro còn tồn, kế hoạch phòng ngừa | Không thay kết quả chưa kiểm chứng bằng ETA lạc quan |
+| **Users/customers** | Which features work again, which remain slow/limited, what they need to do | Do not declare "completely normal" while significant degradation remains |
+| **Customer Support** | Affected customer cohorts, how to look up unknown transactions, FAQs, and escalation channel | Avoid instructing users to blindly retry payment commands |
+| **Engineering/on-call** | System state, workarounds, watch metrics, owners, and recurrence conditions | Hand off before disbanding Incident Command |
+| **Product/Business** | Impact on revenue, loyalty points, reports, SLAs, and obligations to fulfill | Distinguish accepted tasks from genuinely completed tasks |
+| **Security/Compliance/Data** | Data discrepancies, potential permission exposure, notification duties, and reconciliation | Specialized processes may require separate sign-off |
+| **Leadership/dependent units** | Scope, recovery time, residual risks, prevention plan | Do not replace unverified results with optimistic ETAs |
 
-Không phải mọi sự cố cần chữ ký của từng bộ phận. Chỉ lấy **xác nhận đúng vai trò theo chính sách và mức nghiêm trọng**, nhưng nếu một chuyên gia sở hữu dữ liệu phát hiện chưa an toàn, không thể bỏ qua ý kiến đó chỉ vì dashboard app đã xanh.
+Not every incident needs sign-off from every department. Only obtain **role-appropriate confirmation per policy and severity**, but if a data owner identifies an unsafe state, their concern cannot be overridden just because the app dashboard is green.
 
-### Mẫu thông báo kết thúc ra bên ngoài
+### Sample External Closing Announcement
 
-> “Chức năng đặt hàng và thanh toán đã được xác minh hoạt động ổn định trở lại trong phạm vi giám sát hiện tại. Một số báo cáo phát sinh trong thời gian gián đoạn có thể cập nhật chậm; chúng tôi đang tiếp tục xử lý và theo dõi các trường hợp tồn. Khách hàng có giao dịch chưa rõ kết quả vui lòng kiểm tra trạng thái qua kênh hỗ trợ chính thức trước khi gửi lại yêu cầu.”
+> "Order placement and payment functions have been verified to be operating stably again within our current monitoring scope. Some reports generated during the disruption may update slowly; we are continuing to process and monitor outstanding items. Customers with transactions of uncertain outcome should check status through official support channels before resubmitting."
 
-Chỉ dùng những khẳng định mà đội đã xác minh; phần “đang tiếp tục xử lý” phải có owner và kế hoạch thật. Không cam kết thời điểm hoàn tất cụ thể nếu chưa có cơ sở. Khi toàn bộ chức năng đã phục hồi và không còn tác động tồn dư liên quan, có thể dùng thông điệp ngắn hơn.
+Only make statements the team has verified; the "continuing to process" part must have a real owner and plan. Do not promise a specific completion time without basis. When all functionality has recovered and no relevant residual impact remains, a shorter message can be used.
 
-## 9. G7 — Hồ sơ, timeline, quyết định và công việc tiếp theo
+## 9. G7 — Record, Timeline, Decisions, and Follow-Up Work
 
-Incident record hoàn chỉnh không phải bài viết kể lại để tìm người sai. Nó là **bằng chứng có thể kiểm tra** cho mức độ sự cố, quá trình giảm thiểu, thời điểm khôi phục và các nghĩa vụ còn lại.
+A complete incident record is not a narrative written to find someone to blame. It is **auditable evidence** of incident severity, the mitigation process, recovery timing, and remaining obligations.
 
-### Các trường nên có trong hồ sơ
+### Fields That Should Be in the Record
 
-| Nội dung | Cần ghi |
+| Content | What to Record |
 |---|---|
-| **ID và phạm vi** | Incident ID, dịch vụ, môi trường, region/tenant/endpoint, SEV đã áp dụng |
-| **Mốc thời gian** | Bắt đầu tác động, phát hiện, tuyên bố sự cố, giảm thiểu, khôi phục, closure; timestamp có timezone |
-| **Tác động thực tế** | Hành trình bị ảnh hưởng, lượng người dùng/request, thời gian, mức suy giảm đã xác minh |
-| **Giả thuyết và can thiệp** | Thay đổi nào, lúc nào, người thao tác, lý do, hiệu quả và tác dụng phụ |
-| **Bằng chứng khôi phục** | Dashboard/query, SLI trước–sau, trace, kiểm tra chức năng và đối soát dữ liệu |
-| **Rủi ro và ngoại lệ** | Workaround còn bật, backlog, giao dịch chưa rõ, điều không thể xác minh |
-| **Quyết định** | IC hoặc người được ủy quyền xác nhận điều kiện nào đạt, ngoại lệ nào được chấp thuận |
-| **Truyền thông** | Bản cập nhật cuối, status page/hỗ trợ khách hàng, liên kết thông báo |
-| **Follow-up** | Action item, owner, ưu tiên, hạn và tiêu chí nghiệm thu |
-| **Đánh giá sau sự cố** | Mốc postmortem/review nếu thuộc diện yêu cầu; liên kết hồ sơ |
+| **ID and scope** | Incident ID, service, environment, region/tenant/endpoint, applied SEV |
+| **Timeline** | Impact onset, detection, incident declaration, mitigation, recovery, closure; timestamps with timezone |
+| **Actual impact** | Affected journeys, user/request volume, duration, verified degradation level |
+| **Hypotheses and interventions** | What change, when, operator, rationale, effectiveness, and side effects |
+| **Recovery evidence** | Dashboards/queries, before–after SLIs, traces, functional checks, and data reconciliation |
+| **Risks and exceptions** | Active workarounds, backlog, unknown transactions, unverifiable items |
+| **Decisions** | IC or authorized delegate confirming which conditions passed and which exceptions were accepted |
+| **Communications** | Final updates, status page/Customer Support, announcement links |
+| **Follow-up** | Action items, owner, priority, due date, and acceptance criteria |
+| **Post-incident review** | Postmortem/review milestone if required; record links |
 
-**Không sửa timeline để khiến MTTR hay số liệu báo cáo trông tốt hơn.** Thời điểm phục hồi người dùng, thời điểm root cause được sửa và thời điểm đóng điều phối có thể khác nhau; giữ dấu thời gian riêng để phản ánh thực tế. Nếu một mốc chỉ được suy ra từ metric, ghi rõ đó là **ước tính từ bằng chứng**, không trình bày thành sự kiện đã quan sát trực tiếp.
+**Do not alter the timeline to make MTTR or reporting metrics look better.** User recovery time, root-cause fix time, and coordination closure time can differ; keep separate timestamps to reflect reality. If a milestone is only inferred from metrics, mark it as **estimated from evidence**, rather than presenting it as a directly observed event.
 
-### Postmortem có phải hoàn tất trước closure?
+### Must the Postmortem Be Completed Before Closure?
 
-Phụ thuộc chính sách. Với nhiều tổ chức, có thể **đóng ứng cứu sau khi ổn định** và lên lịch postmortem sau, thay vì giữ incident “active” chờ bài phân tích hoàn thiện. Điều kiện là hồ sơ đủ để tái dựng quyết định và postmortem có owner, thời hạn, phạm vi, người tham gia thích hợp. Cách viết phải **không đổ lỗi** và hướng vào điều kiện hệ thống, công cụ, tín hiệu và quy trình.
+It depends on policy. In many organizations, you can **close active response after stabilization** and schedule the postmortem afterward, rather than keeping the incident "active" until the analysis document is finished. The condition is that the record is sufficient to reconstruct decisions and the postmortem has an owner, deadline, scope, and appropriate participants. The write-up must be **blameless** and focus on system conditions, tooling, signals, and processes.
 
-## 10. Điều phối trách nhiệm trong Incident Command
+## 10. Coordinating Responsibilities in Incident Command
 
-Trong một sự cố lớn, vai trò có thể được tách rõ:
+In a major incident, roles can be clearly separated:
 
-| Vai trò | Trách nhiệm đối với closure | Không nên mặc định |
+| Role | Responsibility for Closure | Should Not Assume |
 |---|---|---|
-| **Incident Commander** | Tổng hợp bằng chứng, kiểm tra gate, chốt hoặc ủy quyền quyết định đóng theo policy, xác nhận rủi ro tồn dư đã giao | IC tự làm mọi phép đo và đối soát dữ liệu |
-| **Technical Lead/On-call** | Chứng minh dịch vụ ổn định, change có hiệu lực, dashboard/trace đủ, có đường xử lý tái phát | “Pod Ready” đồng nghĩa phục hồi |
-| **Data/Domain Owner** | Xác minh bất biến dữ liệu, giao dịch, replication, bù trừ và điều kiện an toàn còn lại | Error rate thấp chứng minh không mất dữ liệu |
-| **Operations/SRE** | Kiểm tra capacity, cảnh báo, queue, khả năng trực tiếp ứng cứu và bàn giao | Có thể tắt alert mà không thay thế |
-| **Communications Lead** | Thông báo phục hồi, tác động còn lại, cập nhật status page và phối hợp hỗ trợ | Có thể công bố “resolved” trước khi IC xác minh |
-| **Scribe/Incident Recorder** | Hoàn thiện timeline, nguồn bằng chứng và quyết định, bảo đảm link truy vết | Tự quyết định trạng thái kỹ thuật |
-| **Business/Product/Support** | Đánh giá cam kết dịch vụ, quyền lợi khách hàng, công việc tồn và nhu cầu hỗ trợ | Một workaround ảnh hưởng khách hàng không cần owner |
+| **Incident Commander** | Synthesize evidence, check gates, approve or delegate closure decision per policy, confirm residual risks are assigned | IC personally runs every measurement and data reconciliation |
+| **Technical Lead/On-call** | Prove service stability, change effectiveness, sufficient dashboards/traces, and recurrence handling path | "Pods Ready" equals recovery |
+| **Data/Domain Owner** | Verify data invariants, transactions, replication, compensation, and remaining safety conditions | Low error rate proves no data loss |
+| **Operations/SRE** | Check capacity, alerts, queues, on-call readiness, and handoff | Alerts can be turned off without replacement |
+| **Communications Lead** | Announce recovery, remaining impact, update status page, and coordinate with support | Can publish "resolved" before IC verification |
+| **Scribe/Incident Recorder** | Finalize timeline, evidence sources, and decisions; ensure traceable links | Independently decides technical status |
+| **Business/Product/Support** | Assess service commitments, customer entitlements, backlog, and support needs | A customer-facing workaround needs no owner |
 
-Trong đội nhỏ, một người có thể kiêm nhiều vai trò nhưng vẫn cần **rõ ai cung cấp bằng chứng và ai có quyền chấp thuận closure**. Với rủi ro pháp lý, an ninh, thanh toán hoặc dữ liệu, quy trình chuyên môn có thể yêu cầu thêm đánh giá và phê duyệt.
+In small teams, one person may wear multiple hats, but it must still be **clear who provides evidence and who has authority to approve closure**. For legal, security, payment, or data risks, specialized procedures may require additional review and sign-off.
 
-### Khi có bất đồng về việc đóng
+### When There Is Disagreement About Closing
 
-Ví dụ IC thấy SLI trở lại bình thường, nhưng Data Owner chưa có kết quả đối soát giao dịch. Không nên biểu quyết theo số người ủng hộ đóng. Hãy hỏi: **bất biến nào chưa có bằng chứng, nó có thể tiếp tục gây hại không, cần kiểm tra gì, có phương án cách ly an toàn và owner không?**
+For example, the IC sees SLIs back to normal, while the Data Owner does not yet have transaction reconciliation results. Do not vote by headcount of those favoring closure. Ask: **which invariant lacks evidence, can it continue causing harm, what checks are needed, and is there a safe isolation plan with an owner?**
 
-Nếu rủi ro chưa được chứng minh kiểm soát, giữ hoạt động điều phối phù hợp hoặc escalations theo policy. Nếu chỉ còn việc hậu kiểm được cách ly, có thể chuyển sang luồng xử lý riêng với phê duyệt rõ ràng. Ghi lý do chấp nhận hoặc từ chối closure trong hồ sơ.
+If the risk has not been proven controlled, keep appropriate coordination active or escalate per policy. If only safely isolated post-verification work remains, it can transition to a separate track with explicit approval. Record the rationale for approving or rejecting closure in the incident record.
 
-## 11. Quy trình xác minh và quyết định đóng sự cố
+## 11. Verification and Closure Decision Workflow
 
 ```mermaid
 flowchart TD
-    A["Giảm thiểu tác động đã có bằng chứng"] --> B["IC chốt phạm vi và closure gates cần kiểm"]
-    B --> C["Technical Lead xác minh user SLI và ổn định"]
-    C --> D["Data/Domain Owner xác minh dữ liệu và an toàn"]
-    D --> E["Kiểm kê backlog, workaround, phụ thuộc và rủi ro tồn"]
-    E --> F["Xác nhận monitoring, handoff, thông báo và hồ sơ"]
-    F --> G{"Có gate bắt buộc chưa đạt hoặc hại đang diễn ra?"}
-    G -->|Có| H["Giữ ứng cứu, ngăn hại, tiếp tục điều tra"]
+    A["Impact mitigation has evidence"] --> B["IC locks scope and closure gates to check"]
+    B --> C["Technical Lead verifies user SLI and stability"]
+    C --> D["Data/Domain Owner verifies data and safety"]
+    D --> E["Inventory backlog, workarounds, dependencies, and residual risks"]
+    E --> F["Confirm monitoring, handoff, notices, and record"]
+    F --> G{"Is any mandatory gate unmet or harm ongoing?"}
+    G -->|Yes| H["Keep response active, contain harm, continue investigating"]
     H --> C
-    G -->|Không| I{"Rủi ro còn tồn có owner, hạn và cơ chế theo dõi hợp lệ?"}
-    I -->|Không| J["Giao owner, lập plan, kiểm tra lại"]
+    G -->|No| I{"Do residual risks have valid owner, deadline, and monitoring?"}
+    I -->|No| J["Assign owner, build plan, re-check"]
     J --> E
-    I -->|Có| K["IC hoặc người có thẩm quyền xác nhận closure"]
-    K --> L["Cập nhật trạng thái, thông báo, bàn giao"]
-    L --> M["Theo dõi tái phát, postmortem và action items"]
+    I -->|Yes| K["IC or authorized role confirms closure"]
+    K --> L["Update status, announce, hand off"]
+    L --> M["Monitor recurrence, postmortem, and action items"]
 ```
 
-### Bước 1 — Khóa phạm vi cần xác minh
+### Step 1 — Lock the Scope to Verify
 
-IC xác định sự cố ban đầu ảnh hưởng những dịch vụ, customer journeys, vùng, tenant và loại dữ liệu nào. Một sự cố đa vùng cần bằng chứng trên **cả vùng lỗi và vùng nhận chuyển tải**; một lỗi thanh toán cần tính cả giao dịch được gửi trước lúc rollback nhưng callback tới sau.
+The IC identifies which services, customer journeys, regions, tenants, and data types were initially impacted. A multi-region incident needs evidence across **both the failed region and the failover destination**; a payment outage must include transactions submitted before rollback whose callbacks arrived afterward.
 
-Không mở rộng closure thành việc kiểm tra tất cả hệ thống trong công ty, nhưng cũng không giới hạn vào dashboard của một service nếu blast radius đã vượt ra ngoài service đó.
+Do not expand closure into checking every system in the company, nor restrict it to a single service's dashboard if the blast radius extended beyond that service.
 
-### Bước 2 — Chọn chuẩn và cửa sổ xác minh
+### Step 2 — Select Standards and Verification Windows
 
-Sử dụng SLO/SLA, invariant dữ liệu và ngưỡng capacity **đã được tổ chức chấp nhận**. Chọn cửa sổ dựa trên chu kỳ tải, session, cache, queue, data replication và thời gian phát hiện của monitoring; ghi lý do nếu chưa đủ mẫu, đặc biệt với đêm/giờ thấp điểm.
+Use SLOs/SLAs, data invariants, and capacity thresholds **accepted by the organization**. Choose the window based on load cycles, sessions, caches, queues, data replication, and monitoring detection lag; record the rationale if samples are insufficient, especially during nighttime/off-peak hours.
 
-Mục tiêu là có **bằng chứng đủ đại diện**, không nhất thiết đợi mọi metric bằng 0 hoặc “100% yêu cầu thành công”. Một phần lỗi nền có thể tồn tại trong dịch vụ khỏe; cần phân biệt mức nền với triệu chứng sự cố.
+The goal is **representative evidence**, not necessarily waiting for every metric to hit 0 or "100% request success". Some baseline error rate may exist in a healthy service; distinguish baseline levels from incident symptoms.
 
-### Bước 3 — Thu bằng chứng theo từng gate
+### Step 3 — Gather Evidence Gate by Gate
 
-Phân công owner kiểm tra G1–G7, đặt liên kết tới dashboard/query, kiểm thử chức năng, đối soát và nhật ký. Mỗi gate có thể ghi:
+Assign owners to check G1–G7, linking dashboards/queries, functional tests, reconciliations, and logs. Each gate can be marked:
 
-- **PASS:** đủ bằng chứng theo tiêu chí.
-- **FAIL:** không đạt tiêu chí hoặc phát hiện tác động tiếp diễn.
-- **UNKNOWN:** thiếu bằng chứng đáng tin hoặc chưa qua cửa sổ cần thiết.
-- **ACCEPTED RESIDUAL:** phần còn tồn đã được phê duyệt chuyển giao an toàn theo chính sách; không dùng nhãn này để bỏ qua gate cứng.
+- **PASS:** sufficient evidence meeting criteria.
+- **FAIL:** fails criteria or ongoing impact detected.
+- **UNKNOWN:** lacks reliable evidence or has not passed the required window.
+- **ACCEPTED RESIDUAL:** remaining portion approved for safe handoff per policy; do not use this label to bypass a hard gate.
 
-Đừng đổi `UNKNOWN` thành `PASS` chỉ vì đội đã xem dashboard mà không thấy lỗi. Nếu thiếu một tín hiệu cốt lõi, cần bổ sung đo, thử nghiệm có kiểm soát hoặc giữ trạng thái chưa xác minh.
+Do not change `UNKNOWN` to `PASS` simply because the team looked at a dashboard and saw no errors. If a core signal is missing, add instrumentation, run controlled tests, or keep the state unverified.
 
-### Bước 4 — Đánh giá rủi ro tồn và điều kiện chuyển giao
+### Step 4 — Evaluate Residual Risks and Handoff Conditions
 
-Với mỗi vấn đề chưa đóng hoàn toàn, ghi **ảnh hưởng, mức khẩn cấp, owner, deadline, giới hạn an toàn, cách theo dõi, điều kiện escalation và đường phục hồi**. Chẳng hạn Recommendation đang OFF: có thể chấp nhận tạm nếu luồng cốt lõi vẫn đúng, người dùng được thông báo và có người chịu trách nhiệm kiểm thử bật lại. Nhưng nếu fallback tắt cả xác thực, phải ưu tiên ngăn hại chứ không đánh dấu accepted.
+For every issue not fully closed, record **impact, urgency, owner, deadline, safety limits, monitoring method, escalation criteria, and restoration path**. For example, Recommendation is OFF: this may be temporarily acceptable if the core flow works properly, users are informed, and someone owns testing re-enablement. However, if fallback disabled authentication altogether, prioritize containment rather than marking it accepted.
 
-### Bước 5 — Ra quyết định closure và công bố
+### Step 5 — Make Closure Decision and Publish
 
-IC hoặc người được quy trình chỉ định xem bảng gate và ghi quyết định: thời điểm, mức tin cậy của bằng chứng, ngoại lệ đã được chấp nhận, owner chuyển giao và thông điệp công bố. Chỉ cập nhật trạng thái ticket/status page **sau khi mức độ phục hồi tương ứng được xác minh**.
+The IC or process-designated role reviews the gate table and records the decision: timestamp, evidence confidence, approved exceptions, handoff owners, and published message. Only update ticket/status page status **after the corresponding recovery level is verified**.
 
-### Bước 6 — Theo dõi sau đóng và postmortem
+### Step 6 — Post-Closure Monitoring and Postmortem
 
-Khi closure hoàn tất, monitoring/automation/watch và owner của follow-up phải còn hiệu lực. Nếu sự cố tái phát, kích hoạt lại ứng cứu theo chính sách reopen/new incident. Postmortem không đổ lỗi dùng timeline và bằng chứng để cải tiến phương án phát hiện, điều phối, runbook, kiểm thử và phân bổ nguồn lực.
+Once closure is complete, monitoring/automation/watch checks and follow-up owners must remain active. If the incident recurs, re-activate response per the reopen/new-incident policy. The blameless postmortem uses the timeline and evidence to improve detection, coordination, runbooks, testing, and resource allocation.
 
-## 12. Ví dụ xuyên suốt: checkout phục hồi nhưng queue điểm thưởng còn chờ
+## 12. End-to-End Example: Checkout Recovers While Loyalty Queue Still Waits
 
-**Bối cảnh giả định:** Một nền tảng bán hàng bị timeout checkout trong giờ khuyến mãi. Nhóm ứng cứu rollback một bản triển khai có lỗi và giảm concurrency của worker điểm thưởng để bảo vệ database. Sau đó checkout ổn định, nhưng một phần sự kiện điểm thưởng vẫn chờ xử lý và một số thanh toán có callback đến muộn.
+**Hypothetical scenario:** An e-commerce platform experiences checkout timeouts during a promotional peak. Responders roll back a faulty deployment and reduce loyalty worker concurrency to protect the database. Afterward checkout stabilizes, but a portion of loyalty point events remain queued and some payments have delayed callbacks.
 
-Các mốc/số liệu sau chỉ dùng làm **ví dụ học tập**, không phải ngưỡng closure chuẩn.
+The following milestones and figures are **learning examples only**, not standard closure thresholds.
 
-| Thời điểm | Quan sát | Trạng thái phù hợp |
+| Time | Observation | Appropriate Status |
 |---|---|---|
-| 13:05 | Checkout 5xx tăng, tạo đơn thất bại; mở Incident Command | Active incident |
-| 13:12 | Rollback phiên bản lỗi, giảm tải worker điểm thưởng | Mitigation in progress |
-| 13:17 | 5xx giảm nhưng một số client vẫn giữ kết nối cũ; database pool còn cao | Chưa đủ bằng chứng hồi phục |
-| 13:25 | Valid checkout completion và p95 trở lại phạm vi chấp nhận, không còn retry storm | Core recovery có bằng chứng |
-| 13:30 | Tìm thấy 8.000 sự kiện điểm thưởng chờ; queue bền vững, oldest age còn dưới hạn | Hậu quả tồn có thể quản lý, cần kế hoạch |
-| 13:34 | Payment callbacks xác nhận một số giao dịch trước outage; còn 12 trạng thái chưa rõ | Data gate chưa PASS; cần đối soát |
-| 13:50 | Các trạng thái thanh toán chưa rõ đã được phân loại và cách ly an toàn; không có dấu hiệu lệnh thu tiền trùng từ những nguồn đã kiểm tra | Có thể xem xét điều kiện dữ liệu nếu owner xác nhận |
-| 14:00 | Điểm thưởng được xử lý trong quota DB, deadline dự kiến còn an toàn; owner, alert và thông báo đã ghi | Đủ cơ sở đề xuất closure **theo policy cho phép rủi ro tồn** |
-| Sau closure | Worker tiếp tục giải phóng backlog, mở lại concurrency từ từ; postmortem diễn ra theo lịch | Follow-up có owner, không còn Incident Command active |
+| 13:05 | Checkout 5xx spikes, order creation fails; Incident Command opens | Active incident |
+| 13:12 | Roll back faulty version, shed loyalty worker load | Mitigation in progress |
+| 13:17 | 5xx drops but some clients retain old connections; database pool still high | Insufficient recovery evidence |
+| 13:25 | Valid checkout completion and p95 return to acceptable range, no retry storm | Core recovery evidenced |
+| 13:30 | Found 8,000 pending loyalty events; durable queue, oldest age below limit | Manageable residual consequence, needs plan |
+| 13:34 | Payment callbacks confirm some pre-outage transactions; 12 unknown remain | Data gate not PASS; needs reconciliation |
+| 13:50 | Unknown payment states classified and safely isolated; no signs of duplicate charges from checked sources | Data condition can be evaluated if owner confirms |
+| 14:00 | Loyalty points draining within DB quota, projected deadline safe; owner, alerts, and notices recorded | Sufficient basis to propose closure **under policy allowing residual risk** |
+| Post-closure | Workers continue draining backlog, gradually re-opening concurrency; postmortem proceeds as scheduled | Follow-up has owner, no active Incident Command |
 
-### Cách lập bảng gate cho tình huống
+### Building the Gate Table for the Scenario
 
-| Gate | Bằng chứng cần ghi | Đánh giá minh họa |
+| Gate | Evidence to Record | Illustrative Assessment |
 |---|---|---|
-| G1 — Người dùng | Checkout completion đúng trên request gốc, p95 và lỗi theo region/client trong cửa sổ đại diện | PASS nếu đạt mục tiêu dịch vụ |
-| G2 — Kỹ thuật | Database pool, retries, lỗi bản cũ, session còn tồn, capacity sau rollback | PASS khi không còn rủi ro tái diễn chưa kiểm soát |
-| G3 — Dữ liệu | Đối soát 12 thanh toán chưa rõ, kiểm tra duplicate/missing, quyền lợi khách hàng | **BLOCK** cho tới khi có bằng chứng hoặc cách ly/phê duyệt thích hợp |
-| G4 — Công việc tồn | 8.000 event được lưu bền vững, oldest age, khả năng drain và deadline | ACCEPTED RESIDUAL khi được owner/phê duyệt theo policy |
-| G5 — Quan sát | Alert queue age, payment pending, checkout SLI có owner | PASS sau bàn giao |
-| G6 — Truyền thông | Khách hàng biết điểm thưởng cập nhật chậm, hỗ trợ có hướng tra cứu | PASS sau cập nhật đúng sự thật |
-| G7 — Hồ sơ | Timeline rollback, incident log, IC decision, action owner và postmortem plan | PASS sau hoàn tất |
+| G1 — User | Valid checkout completion over original requests, p95, and errors by region/client over representative window | PASS if service targets are met |
+| G2 — Technical | Database pool, retries, old-version errors, lingering sessions, post-rollback capacity | PASS when no uncontrolled recurrence risk remains |
+| G3 — Data | Reconciliation of 12 unknown payments, duplicate/missing checks, customer entitlements | **BLOCK** until evidence or proper isolation/approval exists |
+| G4 — Pending work | 8,000 durably stored events, oldest age, drain capacity, and deadline | ACCEPTED RESIDUAL when approved by owner/authority per policy |
+| G5 — Observability | Queue age alerts, pending payments, checkout SLI with owner | PASS after handoff |
+| G6 — Communications | Customers informed of delayed loyalty updates, support has lookup guidance | PASS after truthful update |
+| G7 — Record | Rollback timeline, incident log, IC decision, action owners, and postmortem plan | PASS upon completion |
 
-### Hai cách đóng khác nhau nhưng đều có thể đúng theo chính sách
+### Two Different Closure Approaches That Can Both Be Policy-Compliant
 
-**Chính sách A — Yêu cầu fully restored:** tổ chức giữ sự cố ở trạng thái khôi phục/chưa đóng cho đến khi điểm thưởng được xử lý hết và tất cả chức năng trở lại. Đội cần tiếp tục theo dõi, tránh giữ vai trò ứng cứu nặng nếu không cần nhưng phải phản ánh trạng thái hệ thống.
+**Policy A — Requires fully restored:** the organization keeps the incident in recovering/open state until loyalty points finish draining and all features return. The team continues monitoring, avoiding heavy response roles if unnecessary while accurately reflecting system state.
 
-**Chính sách B — Cho phép closure với accepted residual:** tổ chức đóng ứng cứu khi checkout/dữ liệu đã an toàn, backlog được quản lý trong deadline, owner và theo dõi rõ, đồng thời công bố phần suy giảm còn tồn. Điều này không có nghĩa báo cáo “mọi chức năng đã hoàn tất”.
+**Policy B — Allows closure with accepted residual:** the organization closes active response once checkout/data are safe, backlog is managed within deadline with clear owner and monitoring, and remaining degradation is disclosed. This does not mean reporting "all functions completed".
 
-Điều kiện chung của cả hai: **không bỏ qua dữ liệu sai hoặc rủi ro đang tiếp tục gây hại**. Sự khác biệt là ranh giới quản lý các việc tồn không còn khẩn cấp.
+The shared rule for both: **never ignore corrupted data or ongoing harm**. The difference lies in the management boundary for non-urgent backlog items.
 
-## 13. Tình huống khó: hệ thống xanh nhưng không được đóng
+## 13. Tricky Situations: System Looks Green but Must Not Close
 
-### 13.1. Circuit breaker Open làm upstream 5xx bằng 0
+### 13.1. Open Circuit Breaker Makes Upstream 5xx Equal Zero
 
-Breaker chặn 100% lời gọi Inventory; upstream không nhận request nên error rate về 0, nhưng checkout phải từ chối vì không xác minh được tồn kho.
+The breaker blocks 100% of Inventory calls; upstream receives no requests so its error rate drops to 0, but checkout must reject orders because inventory cannot be verified.
 
-**Kết luận:** G1 không đạt dù G2 trên dashboard upstream trông tốt. Cần khôi phục luồng cốt lõi hoặc có quyết định suy giảm đã được nghiệp vụ cho phép; không đóng bằng cách đổi tên lỗi thành “bảo vệ”.
+**Conclusion:** G1 fails even though G2 looks good on the upstream dashboard. Restore the core flow or obtain a business-approved degraded decision; do not close by renaming errors as "protection".
 
-### 13.2. Failover region thành công nhưng writer ownership không rõ
+### 13.2. Region Failover Succeeds but Writer Ownership Is Unclear
 
-Khách hàng đã đọc dữ liệu từ region B được, nhưng region A có thể vẫn ghi; cơ chế fencing chưa xác minh.
+Customers can read data from region B, yet region A may still be accepting writes; fencing has not been verified.
 
-**Kết luận:** G3 không đạt. Phải bảo vệ tính nhất quán, ngăn ghi không an toàn và theo runbook DR. Không để một đợt kiểm tra HTTP 200 vượt qua rủi ro split-brain.
+**Conclusion:** G3 fails. Must protect consistency, block unsafe writes, and follow the DR runbook. Do not let an HTTP 200 check override split-brain risk.
 
-### 13.3. Worker được resume nhưng nhiều message hết TTL
+### 13.3. Workers Resume but Many Messages Expire by TTL
 
-Queue depth giảm từ 50.000 xuống 0. Dashboard worker báo hoàn tất ít hơn số yêu cầu đã nhận; DLQ tăng và một phần message đã hết hạn.
+Queue depth drops from 50,000 to 0. Worker dashboard reports far fewer completions than received requests; DLQ rises and some messages expired.
 
-**Kết luận:** G4 và có thể G3 chưa đạt. Cần đối soát accepted–completed–lost, xác định tác động nghiệp vụ và cách bù/replay; queue trống **không** chứng minh công việc xong.
+**Conclusion:** G4 and possibly G3 fail. Must reconcile accepted–completed–lost, assess business impact and compensation/replay; an empty queue **does not** prove work finished.
 
-### 13.4. Rollback code ổn nhưng phiên bản cũ không tương thích schema
+### 13.4. Code Rollback Stabilizes but Old Version Is Schema-Incompatible
 
-Ứng dụng mới ghi dữ liệu theo schema mới trước khi rollback; code cũ đọc sai một số đơn nhưng chỉ lộ ra với request hiếm.
+The new app wrote records in the new schema before rollback; old code misreads some orders, surfacing only on rare request types.
 
-**Kết luận:** Không đủ kiểm chứng dựa trên smoke test ngắn. Cần kiểm tra tương thích dữ liệu, error theo loại payload và các luồng hiếm trước closure; nếu có sai lệch dữ liệu phải xử lý ngay.
+**Conclusion:** Short smoke tests are insufficient verification. Check data compatibility, errors by payload type, and rare paths before closure; if data discrepancy exists, handle it immediately.
 
-### 13.5. Một nhóm khách hàng vẫn bị giới hạn quá mức
+### 13.5. A Customer Cohort Remains Heavily Rate-Limited
 
-Toàn hệ thống có 99,9% request được phục vụ, nhưng một tenant dùng chung NAT chịu 60% HTTP 429 do policy giới hạn theo IP.
+Platform-wide 99.9% of requests succeed, yet one tenant behind a shared NAT suffers 60% HTTP 429 due to an IP-based rate-limit policy.
 
-**Kết luận:** G1 theo phân đoạn chưa đạt. Điều chỉnh policy hoặc xác định suy giảm được chấp nhận theo cam kết và có truyền thông; không để trung bình toàn hệ thống che tác động tập trung.
+**Conclusion:** Segmented G1 fails. Adjust the policy or establish acceptable degradation per commitments with communication; do not let the global average mask concentrated impact.
 
-## 14. Cách đánh giá tính đầy đủ của bằng chứng
+## 14. How to Evaluate Evidence Sufficiency
 
-Mỗi kết luận nên trả lời được **nguồn dữ liệu, thời gian quan sát, phạm vi và điều gì không thể suy ra**.
+Every conclusion should answer **data source, observation period, scope, and what cannot be inferred**.
 
-| Khẳng định | Bằng chứng tương ứng | Lỗ hổng thường gặp |
+| Claim | Corresponding Evidence | Common Pitfalls |
 |---|---|---|
-| “Traffic đã rời phiên bản lỗi” | RPS/in-flight thực tới revision, kết nối còn sống, direct routes | Chỉ nhìn routing weight, bỏ qua WebSocket/sticky session |
-| “Checkout đã phục hồi” | Completed valid orders/original attempts, p95/p99, errors theo vùng | Chỉ đo 200 trên request được nhận |
-| “Thanh toán không bị trùng” | Đối soát ID/idempotency và nhà cung cấp trong phạm vi xác định | Chỉ kiểm tra log ứng dụng khi webhook tới muộn |
-| “Queue đã xử lý xong” | Accepted vs completed, DLQ, oldest age, số job bị thiếu/trùng | Chỉ nhìn queue depth |
-| “Vùng mới đủ capacity” | Throughput, CPU/IOPS, DB, cache, quota theo peak, trend | Chỉ đo 5 phút lúc traffic thấp |
-| “Cảnh báo đã bình thường” | Metric collector hoạt động, alert rules chưa mute, notification route | Không có alert vì telemetry ngừng |
-| “Người dùng đã được thông báo” | Bản công bố cuối hoặc trạng thái hỗ trợ, thời điểm, phạm vi | Gửi nội bộ nhưng status page chưa đổi |
+| "Traffic left the faulty version" | Actual RPS/in-flight to revision, live connections, direct routes | Checking only routing weights, ignoring WebSockets/sticky sessions |
+| "Checkout recovered" | Valid completed orders/original attempts, p95/p99, errors by region | Measuring only 200s on admitted requests |
+| "Payments have no duplicates" | ID/idempotency and provider reconciliation within defined scope | Checking only app logs when webhooks arrive late |
+| "Queue finished processing" | Accepted vs. completed, DLQ, oldest age, missing/duplicate count | Looking only at queue depth |
+| "New region has sufficient capacity" | Throughput, CPU/IOPS, DB, cache, quota at peak, trends | Measuring only 5 minutes during low traffic |
+| "Alerting is back to normal" | Metric collector healthy, alert rules unmuted, notification routes | Zero alerts because telemetry stopped |
+| "Users have been notified" | Final announcement or support status, timestamp, scope | Sent internally while status page remained unchanged |
 
-### Chất lượng cửa sổ thống kê
+### Statistical Window Quality
 
-Không đặt điều kiện “p99 dưới X” khi cửa sổ chỉ có một số request rất nhỏ mà không nêu hạn chế. Có thể dùng các phép kiểm tra tổng hợp, synthetic, truy vấn trực tiếp theo giao dịch và quan sát qua một chu kỳ tải thích hợp. Với rủi ro khó quan sát ngay, kế hoạch watch sau closure phải có tiêu chí rõ để escalation hoặc tái mở.
+Do not require "p99 below X" when the window only has a handful of requests without stating the limitation. Synthetic checks, direct transaction queries, and observation across an appropriate load cycle can be used. For risks not immediately observable, the post-closure watch plan must define clear criteria for escalation or reopening.
 
-### Liên kết bằng chứng phải có khả năng truy vết
+### Evidence Links Must Be Traceable
 
-Đính kèm link dashboard có time range, query/metric name, timestamp và phiên bản cấu hình. Một link “dashboard hiện tại” không cố định thời gian có thể không còn cho thấy lúc đó hệ thống đã ra sao. Với thông tin nhạy cảm, lưu bằng chứng trong kho có phân quyền và chỉ đưa tham chiếu vào incident record.
+Attach dashboard links with fixed time ranges, query/metric names, timestamps, and config versions. A "current dashboard" link without a frozen time window may no longer show what the system looked like then. For sensitive information, store evidence in access-controlled repositories and place only references in the incident record.
 
-## 15. Mẫu tài liệu closure theo gate
+## 15. Gate-Based Closure Record Template
 
-Mẫu YAML là **khung ghi hồ sơ minh họa**, không phải cấu hình của một hệ thống incident management cụ thể. Các giá trị như threshold hoặc số giờ theo dõi cần được điền từ policy và dữ liệu thực.
+The YAML template is an **illustrative record structure**, not the configuration of a specific incident management platform. Values such as thresholds or monitoring hours must be filled from actual policy and data.
 
 ```yaml
 incident_id: "INC-EXAMPLE-2401"
 service: "checkout-platform"
-language: "vi"
+language: "en"
 phase: "closure-verification"
-severity: "Theo thang SEV nội bộ"
-incident_commander: "IC ca trực"
-technical_owner: "On-call Checkout"
-data_owner: "Owner Order/Payment"
+severity: "Per internal SEV scale"
+incident_commander: "On-duty IC"
+technical_owner: "Checkout on-call"
+data_owner: "Order/Payment owner"
 communications_owner: "Communications lead"
 scope:
   affected_journeys: ["Checkout", "Payment status", "Loyalty updates"]
   affected_regions: ["Region A"]
-  affected_period: "Ghi start/end và timezone"
+  affected_period: "Record start/end and timezone"
 timeline:
-  started: "Timestamp được xác minh hoặc ghi mức ước tính"
+  started: "Verified timestamp or mark as estimated"
   detected: "Timestamp"
   declared: "Timestamp"
   mitigated: "Timestamp"
   core_recovered: "Timestamp"
-  fully_restored: "Chỉ điền khi đã xác minh"
-  closed: "Chỉ điền sau quyết định closure"
+  fully_restored: "Fill only when verified"
+  closed: "Fill only after closure decision"
 gates:
   user_journeys:
     status: "PASS"
     evidence: "Dashboard valid checkouts/original attempts, time range, region"
-    observation_window: "Cửa sổ đủ đại diện theo SLO thực"
+    observation_window: "Representative window per actual SLO"
     owner: "Checkout on-call"
   technical_stability:
     status: "PASS"
@@ -484,7 +484,7 @@ gates:
     owner: "Order/Payment owner"
   backlog_and_workarounds:
     status: "ACCEPTED_RESIDUAL"
-    evidence: "Queue bền vững, oldest age, drain capacity và deadline"
+    evidence: "Durable queue, oldest age, drain capacity, and deadline"
     owner: "Loyalty owner"
   monitoring_and_handoff:
     status: "PASS"
@@ -499,132 +499,132 @@ gates:
     evidence: "Timeline, incident log, action items, postmortem plan"
     owner: "IC/scribe"
 residual_risks:
-  - description: "Điểm thưởng có thể cập nhật chậm"
-    impact: "Ghi nhóm khách hàng và giới hạn chấp nhận"
-    safety_boundary: "Event nguồn bền vững, không mất quyền lợi"
+  - description: "Loyalty points may update with delay"
+    impact: "Record customer cohort and acceptance limits"
+    safety_boundary: "Durable source events, no lost entitlements"
     owner: "Loyalty owner"
-    due_at: "Hạn thực tế"
-    detection: "Queue oldest age và DLQ alert"
-    escalation: "Mốc hoặc threshold để tái kích hoạt điều phối"
+    due_at: "Actual deadline"
+    detection: "Queue oldest age and DLQ alert"
+    escalation: "Milestone or threshold to reactivate coordination"
 closure_decision:
-  authorized_by: "IC/người được ủy quyền theo policy"
+  authorized_by: "IC/authorized delegate per policy"
   status: "PENDING_UNTIL_ALL_REQUIRED_GATES_VERIFIED"
-  rationale: "Bằng chứng và ngoại lệ được chấp thuận"
-  approved_at: "Timestamp sau khi xác nhận"
-  communication: "Liên kết thông báo cuối"
+  rationale: "Evidence and approved exceptions"
+  approved_at: "Timestamp after confirmation"
+  communication: "Link to final announcement"
 post_incident:
-  postmortem_owner: "Owner được phân công"
-  review_due_at: "Theo policy của tổ chức"
-  actions: "Liên kết ticket với owner/hạn/tiêu chí nghiệm thu"
+  postmortem_owner: "Assigned owner"
+  review_due_at: "Per organizational policy"
+  actions: "Ticket links with owner/deadline/acceptance criteria"
 ```
 
-Mẫu này dùng giá trị `PENDING_UNTIL_ALL_REQUIRED_GATES_VERIFIED` để nhấn mạnh **không điền “CLOSED” trước khi có người có thẩm quyền xác nhận**. Khi sử dụng thực tế, tránh trạng thái tự do gây nhầm với công cụ quản lý incident; dùng đúng enum/tên field và định nghĩa chính thức của tổ chức.
+This template uses `PENDING_UNTIL_ALL_REQUIRED_GATES_VERIFIED` to emphasize **not marking "CLOSED" before an authorized person confirms**. In real use, avoid free-text states that confuse the incident management tool; use the organization's exact enums/field names and official definitions.
 
-### Trạng thái ngoại lệ không phải giấy miễn kiểm tra
+### Exception Status Is Not a Waiver from Verification
 
-`ACCEPTED_RESIDUAL` chỉ phù hợp nếu tổ chức cho phép, rủi ro nằm trong giới hạn, owner và đường phát hiện đã rõ, và không có bất biến an toàn đang bị vi phạm. Nếu thiếu telemetry để biết job có bị mất hay không, nên đánh dấu `UNKNOWN` thay vì tự chuyển sang “residual được chấp nhận”.
+`ACCEPTED_RESIDUAL` is only valid if permitted by the organization, the risk is bounded, owner and detection paths are clear, and no safety invariant is being violated. If telemetry is missing to tell whether jobs were lost, mark `UNKNOWN` instead of promoting it to "accepted residual".
 
-## 16. Mẫu biên bản quyết định đóng sự cố
+## 16. Sample Incident Closure Decision Record
 
-Một thông điệp nội bộ súc tích, có thể sử dụng như cấu trúc khi chốt Incident Command:
+A concise internal message that can be used as a structure when wrapping up Incident Command:
 
-> **Incident:** INC-EXAMPLE-2401 — checkout timeout và báo cáo chậm.
+> **Incident:** INC-EXAMPLE-2401 — checkout timeouts and delayed reporting.
 >
-> **Phạm vi:** Region A, checkout và pipeline điểm thưởng trong khoảng thời gian đã ghi.
+> **Scope:** Region A, checkout and loyalty pipeline within the recorded time window.
 >
-> **Bằng chứng:** Checkout completion và latency đạt tiêu chí đã phê duyệt trong cửa sổ quan sát; database và retry ổn định; các giao dịch thanh toán chưa rõ đã được phân loại và đối soát; dashboard/cảnh báo đang hoạt động.
+> **Evidence:** Checkout completion and latency meet approved criteria over the observation window; database and retries are stable; unknown payment transactions have been classified and reconciled; dashboards/alerts are active.
 >
-> **Còn tồn:** Điểm thưởng cập nhật chậm cho một nhóm sự kiện đã được lưu bền vững, dưới deadline; Loyalty owner chịu trách nhiệm xử lý và theo dõi queue age, DLQ.
+> **Remaining:** Loyalty points update slowly for a durably stored batch of events, under deadline; Loyalty owner is accountable for processing and watching queue age and DLQ.
 >
-> **Truyền thông:** Customer Support có hướng dẫn tra cứu; bản cập nhật tình trạng dịch vụ phản ánh đúng chức năng còn chậm.
+> **Communications:** Customer Support has lookup instructions; service status update accurately reflects remaining slow functionality.
 >
-> **Quyết định:** IC xác nhận các gate bắt buộc đạt, residual được chấp thuận theo policy, đóng giai đoạn ứng cứu chủ động; các action item và postmortem được giao owner/hạn. **Nếu queue vượt giới hạn, giao dịch sai hoặc checkout lỗi tái diễn, kích hoạt ứng cứu theo quy trình.**
+> **Decision:** IC confirms mandatory gates pass, residual is accepted per policy, active response phase closes; action items and postmortem assigned owners/deadlines. **If queue exceeds limits, transactions misbehave, or checkout errors recur, re-activate response per procedure.**
 
-Biên bản thực phải có timestamp, bằng chứng và danh tính vai trò được phép phê duyệt, không chỉ một câu “mọi thứ đã ổn”.
+Actual decision records must include timestamps, evidence, and the identity of the authorized approver—not just "everything looks fine".
 
-## 17. Những sai lầm phổ biến trong đóng sự cố
+## 17. Common Mistakes in Closing Incidents
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| “Không còn 5xx là đóng.” | Breaker/rate limit có thể chặn người dùng hoặc kết quả trả sai | Đo hoàn tất hành trình nghiệp vụ, từ chối và pending |
-| “Không còn alert là khỏe.” | Metric pipeline chết hoặc alert bị mute | Kiểm tra chính hệ thống quan sát, nguồn metric và alert routing |
-| “Pod đều Ready nghĩa là phục hồi.” | Pod chưa phục vụ traffic hoặc downstream vẫn nghẽn | Kiểm tra Serving, completed requests và tài nguyên phụ thuộc |
-| “Rollback rồi không cần kiểm dữ liệu.” | Giao dịch đã commit, schema mới hoặc job phiên bản cũ còn ảnh hưởng | Đối soát dữ liệu, tương thích schema và tác dụng phụ |
-| “Queue rỗng là job đã xử lý xong.” | Job bị drop/hết TTL/chuyển DLQ | So khớp accepted–completed, DLQ và quyền lợi người dùng |
-| “Hành trình chính phục hồi thì mọi chức năng đã trở lại.” | Điểm thưởng, báo cáo hoặc dữ liệu đọc còn chậm | Phân biệt core recovered và fully restored, thông báo chính xác |
-| “Tạo follow-up ticket là đủ để đóng.” | Không ai theo dõi backlog hoặc rủi ro dữ liệu | Owner, deadline, khả năng phát hiện, điều kiện escalation và phê duyệt |
-| “Phải sửa xong mọi root cause mới được đóng.” | Giữ Incident Command active quá lâu dù dịch vụ an toàn | Tách ứng cứu đã hoàn tất với action item dài hạn theo policy |
-| “Chỉ cần xác minh ở region đang khỏe.” | Region/tenant lỗi ban đầu hoặc kết nối tồn dư bị bỏ sót | Kiểm tra đúng blast radius và nơi nhận traffic |
-| “Nên đóng sớm cho đẹp MTTR.” | Báo cáo sai, tái phát bị coi là sự cố mới không liên kết | Ghi mốc tác động/mitigated/recovered/closed trung thực |
-| “Đóng xong mọi người tự biết.” | Hỗ trợ và khách hàng thiếu thông tin; on-call mất context | Bản cập nhật cuối, handoff và liên kết hồ sơ |
-| “0 giao dịch trùng trong log chứng minh không có trùng.” | Webhook/sự kiện ngoài hệ thống có thể tới muộn | Ghi phạm vi đối soát và độ tin cậy; follow-up nếu còn ngoại lệ |
+| "No more 5xx means close." | Breakers/rate limits may block users or return wrong outcomes | Measure business journey completions, rejections, and pending |
+| "No more alerts means healthy." | Metric pipeline died or alerts are muted | Check the observability system itself, metric sources, and alert routing |
+| "All pods Ready means recovered." | Pods not serving traffic or downstream still bottlenecked | Check Serving state, completed requests, and dependent resources |
+| "Rolled back, no need to check data." | Committed transactions, new schema, or old-version jobs still impacted | Reconcile data, check schema compatibility and side effects |
+| "Empty queue means jobs finished." | Jobs were dropped/expired by TTL/moved to DLQ | Match accepted–completed, DLQ, and customer entitlements |
+| "Core journey recovered means all features are back." | Loyalty points, reports, or read data remain slow | Distinguish core recovered from fully restored, communicate accurately |
+| "Creating a follow-up ticket is enough to close." | Nobody tracks backlog or data risk | Owner, deadline, detectability, escalation conditions, and approval |
+| "Must fix every root cause before closing." | Keeps Incident Command active too long even when service is safe | Separate completed response from long-term action items per policy |
+| "Only verify in the healthy region." | Originally failing region/tenant or lingering connections missed | Check full blast radius and failover destinations |
+| "Close early to make MTTR look good." | Inaccurate reporting, recurrence treated as unrelated incident | Record onset/mitigated/recovered/closed timestamps honestly |
+| "Everyone will automatically know once closed." | Support and customers lack info; on-call loses context | Final update, handoff, and record links |
+| "0 duplicate transactions in logs proves no duplicates." | Webhooks/external events may arrive late | Document reconciliation scope and confidence; follow up on exceptions |
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercises
 
-**Tình huống A — Dashboard xanh vì traffic bị chặn.** Circuit breaker cho Inventory mở trong 20 phút. Upstream error về 0, nhưng 65% checkout không thể kiểm tra tồn kho và bị từ chối. Một người đề xuất đóng do “dịch vụ inventory đã hết 5xx”.
+**Scenario A — Green dashboard because traffic is blocked.** The Inventory circuit breaker stays open for 20 minutes. Upstream errors drop to 0, yet 65% of checkouts cannot check inventory and are rejected. Someone proposes closing because "inventory service has no more 5xx".
 
-*Gợi ý:* G1 chưa đạt; phải đo original checkout attempts, breaker rejections và valid completions. Không thể lấy giảm error ở upstream làm bằng chứng người dùng đã phục hồi.
+*Hint:* G1 fails; measure original checkout attempts, breaker rejections, and valid completions. Upstream error drop cannot serve as proof of user recovery.
 
-**Tình huống B — Backlog còn nhưng deadline an toàn.** Báo cáo không khẩn cấp bị pause 15 phút để bảo vệ DB. Sau đó API chính ổn định; queue còn 40.000 job, bền vững, oldest age thấp hơn hạn, owner và alert đã có. Policy cho phép accepted residual.
+**Scenario B — Backlog remains but deadline is safe.** Non-urgent reports were paused for 15 minutes to protect the DB. Core API then stabilizes; 40,000 durable jobs remain in queue with oldest age below limit, owner and alerts in place. Policy allows accepted residual.
 
-*Gợi ý:* Có thể xem xét closure sau khi xác minh luồng chính, dữ liệu, dự báo drain, thông báo suy giảm và nhận chấp thuận theo policy. Không được viết “báo cáo đã hoàn tất” khi chưa hoàn tất.
+*Hint:* Closure can be considered after verifying core flow, data, drain projection, degradation notice, and obtaining policy approval. Do not state "reports are complete" before they finish.
 
-**Tình huống C — Thanh toán chưa rõ.** Sau outage, checkout tiếp nhận request mới bình thường nhưng có 25 giao dịch cũ chưa biết nhà cung cấp đã thu tiền hay chưa. Chưa có ai sở hữu việc đối soát.
+**Scenario C — Uncertain payments.** After an outage, checkout accepts new requests normally, but 25 older transactions have unknown capture status at the provider. No one owns reconciliation yet.
 
-*Gợi ý:* G3 chưa đủ bằng chứng; không đóng dựa trên latency. Cần xác định rủi ro đang tiếp diễn, bảo vệ khỏi retry mù quáng, phân công đối soát và lấy quyết định an toàn có thẩm quyền.
+*Hint:* G3 lacks sufficient evidence; do not close on latency alone. Assess ongoing risk, guard against blind retries, assign reconciliation, and get authorized safety approval.
 
-**Tình huống D — Failover thành công nhưng replica lag.** Region B đã phục vụ tốt sau khi A mất mạng; monitoring cho thấy bản sao DR còn trễ và chưa thể dùng để failback. A đã trở lại.
+**Scenario D — Failover succeeded but replica lags.** Region B serves well after A lost network; monitoring shows the DR replica still lags and cannot be used for failback yet. A has come back online.
 
-*Gợi ý:* Không bắt buộc failback ngay để đóng nếu B đang phục vụ an toàn theo policy, có writer ownership rõ và DR risk đã chấp nhận/chuyển giao; nhưng nếu có nguy cơ split-brain hoặc mất dữ liệu chưa kiểm soát thì G3 thất bại. Cần runbook stateful riêng.
+*Hint:* Immediate failback is not mandatory to close if B serves safely per policy with clear writer ownership and accepted/handed-off DR risk; however, if uncontrolled split-brain or data loss risk exists, G3 fails. Follow dedicated stateful runbook.
 
-**Tình huống E — Lưu lượng thấp vào ban đêm.** Sau rollback lúc 02:00, chỉ 30 request hợp lệ xuất hiện và không có lỗi. Vấn đề ban đầu chỉ xảy ra khi batch chạy lúc 08:00.
+**Scenario E — Low nighttime traffic.** After a rollback at 02:00, only 30 valid requests appear with zero errors. The original issue only triggered during the 08:00 batch run.
 
-*Gợi ý:* Cửa sổ đo chưa đại diện; xem thử nghiệm kiểm soát/batch, kiểm tra nguyên nhân và plan watch qua chu kỳ liên quan. Không kết luận “hết lỗi” chỉ từ sample ban đêm.
+*Hint:* Observation window is unrepresentative; consider controlled/batch testing, cause verification, and planning a watch across the relevant cycle. Do not conclude "bug gone" from nighttime samples alone.
 
-**Tình huống F — Monitoring bị mute.** Dịch vụ đã khôi phục nhưng một số alert bị silence trong khi ứng cứu; không rõ silence hết hạn lúc nào và kênh on-call mới có nhận thông báo không.
+**Scenario F — Monitoring muted.** The service recovered, but several alerts were silenced during response; it is unclear when silences expire or whether the new on-call channel receives notifications.
 
-*Gợi ý:* G5 chưa đạt. Khôi phục hoặc thay thế alert, kiểm thử đường thông báo khi phù hợp và bàn giao trách nhiệm trước closure.
+*Hint:* G5 fails. Restore or replace alerts, test notification paths where appropriate, and complete handoff before closure.
 
-**Tình huống G — Postmortem chưa xong.** Toàn bộ gate kỹ thuật, dữ liệu, user và truyền thông đều PASS. Postmortem cho SEV cao được lên lịch hai ngày sau với owner rõ; policy cho phép closure trước postmortem.
+**Scenario G — Postmortem not done yet.** All technical, data, user, and communication gates PASS. A high-SEV postmortem is scheduled for two days later with a clear owner; policy permits closure before postmortem.
 
-*Gợi ý:* Có thể đóng giai đoạn ứng cứu sau phê duyệt; giữ owner/hạn cho postmortem và action item. Closure không đồng nghĩa mọi cải tiến đã hoàn tất.
+*Hint:* Active response can close after approval; keep owner/deadline for postmortem and action items. Closure does not mean all improvements are complete.
 
-**Tình huống H — Bản cập nhật public không khớp thực tế.** Status page ghi “Resolved”, nhưng Customer Support vẫn nhận cuộc gọi về điểm thưởng bị chậm và phần chức năng này chưa có owner.
+**Scenario H — Public update mismatches reality.** The status page says "Resolved", yet Customer Support still gets calls about delayed loyalty points and that feature has no owner.
 
-*Gợi ý:* G4/G6/G7 chưa hoàn chỉnh. Điều chỉnh thông điệp cho chính xác, xác định nghĩa vụ và owner, kiểm tra mức tác động và trạng thái được phép theo policy; không cố giữ nhãn resolved chỉ vì đã công bố.
+*Hint:* G4/G6/G7 are incomplete. Correct the messaging for accuracy, establish obligations and ownership, verify impact level and policy-permitted status; do not cling to the resolved label just because it was posted.
 
-## 19. Checklist dùng trong ca trực trước khi đóng
+## 19. Pre-Closure Shift Checklist
 
-**Người dùng và ổn định**
+**Users and Stability**
 
-- [ ] Chức năng cốt lõi có kết quả nghiệp vụ đúng, không chỉ trả HTTP 200.
-- [ ] SLI/SLO trong cửa sổ đủ đại diện; mẫu số tính cả reject, pending và retry khi phù hợp.
-- [ ] Kiểm tra đúng region/tenant/client/revision bị ảnh hưởng và nơi nhận traffic chuyển.
-- [ ] Downstream capacity, retry, circuit breaker, DB/queue và autoscaler không còn rủi ro mất ổn định chưa kiểm soát.
-- [ ] Không nhầm giảm lỗi do ngừng nhận request với phục hồi thực.
+- [ ] Core functions produce valid business outcomes, not merely HTTP 200.
+- [ ] SLIs/SLOs observed over a representative window; denominator includes rejections, pending, and retries as appropriate.
+- [ ] Checked affected regions/tenants/clients/revisions and failover traffic destinations.
+- [ ] Downstream capacity, retries, circuit breakers, DB/queues, and autoscalers carry no uncontrolled instability risk.
+- [ ] Error reduction from rejecting requests is not mistaken for real recovery.
 
-**Dữ liệu và hậu quả tồn**
+**Data and Residual Consequences**
 
-- [ ] Giao dịch chưa rõ được kiểm tra/đối soát, có bằng chứng về trùng/thiếu theo phạm vi.
-- [ ] Xác thực/phân quyền, dữ liệu khách hàng, writer ownership, backup/replication đạt tiêu chí an toàn.
-- [ ] Queue, DLQ, missed jobs, oldest age, TTL, deadline và trạng thái accepted/completed được kiểm kê.
-- [ ] Feature flags, quota, rate limit, temporary routing, worker pauses và workaround được ghi nhận.
-- [ ] Mọi việc chưa hoàn tất có owner, hạn, giới hạn an toàn, cơ chế giám sát và điều kiện escalation; rủi ro đã được phê duyệt khi policy yêu cầu.
+- [ ] Uncertain transactions checked/reconciled, with scoped evidence on duplicates/missing items.
+- [ ] Auth/authorization, customer data, writer ownership, backup/replication meet safety criteria.
+- [ ] Queues, DLQ, missed jobs, oldest age, TTL, deadlines, and accepted/completed states inventoried.
+- [ ] Feature flags, quotas, rate limits, temporary routing, worker pauses, and workarounds recorded.
+- [ ] All unfinished items have owners, deadlines, safety limits, monitoring, and escalation criteria; risks approved where policy requires.
 
-**Điều phối, thông báo và hồ sơ**
+**Coordination, Communications, and Record**
 
-- [ ] Alerting/telemetry hoạt động, watch period và cách tái mở/escalation rõ.
-- [ ] Customer Support, các bên liên quan và status page nhận thông tin đúng mức phục hồi.
-- [ ] Timeline gồm start/detect/declare/mitigate/recover/close và timezone; không chỉnh số liệu cho đẹp báo cáo.
-- [ ] Các thay đổi và bằng chứng chính được liên kết, không để dữ liệu nhạy cảm trong nhật ký công khai.
-- [ ] IC/người được ủy quyền đã xem gate FAIL/UNKNOWN/ACCEPTED RESIDUAL và chốt theo policy.
-- [ ] Follow-up, postmortem không đổ lỗi, cải tiến runbook và diễn tập có owner/hạn phù hợp.
-- [ ] Quyết định closure và thông điệp cuối đã được ghi; công việc chuyển giao không còn phụ thuộc vào một cuộc chat cá nhân.
+- [ ] Alerting/telemetry active, watch period and reopen/escalation triggers clear.
+- [ ] Customer Support, stakeholders, and status page receive accurate recovery level.
+- [ ] Timeline includes start/detect/declare/mitigate/recover/close and timezone; metrics not altered to look better.
+- [ ] Key changes and evidence linked, keeping sensitive data out of public logs.
+- [ ] IC/authorized delegate reviewed FAIL/UNKNOWN/ACCEPTED RESIDUAL gates and finalized per policy.
+- [ ] Follow-ups, blameless postmortem, runbook updates, and drills have appropriate owners/deadlines.
+- [ ] Closure decision and final notice recorded; handoff no longer depends on a private chat thread.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Sự cố chỉ nên được đóng khi có bằng chứng rằng tác động đang diễn ra đã được kiểm soát ở mức cho phép, dữ liệu và an toàn được bảo vệ, các hậu quả còn tồn được quản lý minh bạch, và trách nhiệm đã được chuyển giao.** Không dùng một biểu đồ xanh, một lệnh rollback thành công hay một ticket follow-up không có owner để thay thế việc xác minh.
+**An incident should only be closed when there is evidence that ongoing impact is controlled to an acceptable level, data and safety are protected, residual consequences are transparently managed, and accountability has been handed off.** Never substitute a green chart, a successful rollback command, or an ownerless follow-up ticket for proper verification.
 
-Một quy trình closure trưởng thành kết hợp **kết quả người dùng + ổn định kỹ thuật + tính đúng đắn dữ liệu + backlog/workaround + giám sát tái phát + truyền thông + hồ sơ quyết định**. Incident Commander tổng hợp bằng chứng và chấp thuận theo policy; technical/data/business owners xác nhận đúng phần mình sở hữu. Những rủi ro còn lại phải có giới hạn, người chịu trách nhiệm và tín hiệu escalation rõ ràng.
+A mature closure process combines **user outcomes + technical stability + data correctness + backlog/workarounds + recurrence monitoring + communications + decision records**. The Incident Commander synthesizes evidence and approves per policy; technical/data/business owners verify their respective domains. Residual risks must have clear limits, owners, and escalation signals.
 
-Sau closure, postmortem không đổ lỗi, hành động cải tiến và diễn tập vẫn tiếp tục. Đó là cách kết thúc sự cố một cách có trách nhiệm: **không kéo dài ứng cứu vô ích, nhưng cũng không bỏ lại người dùng, dữ liệu hoặc công việc chưa được bảo vệ**.
+After closure, the blameless postmortem, improvement actions, and drills continue. That is how to end an incident responsibly: **neither dragging out active response needlessly, nor abandoning unprotected users, data, or unfinished work**.

@@ -1,27 +1,27 @@
-# Nhận diện khi cần ingress, service mesh hoặc bộ điều khiển rollout bổ sung
+# Identifying When Ingress, Service Mesh, or Additional Rollout Controllers Are Needed
 
-> **Chương:** Triển khai Kubernetes  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** lựa chọn lớp định tuyến và điều phối phù hợp cho Recreate, Rolling Update, Blue-Green và Canary; xác định khi nào Kubernetes Service/Deployment native đã đủ, khi nào cần Ingress hoặc Gateway API, khi nào cần service mesh và khi nào cần progressive delivery controller.
+> **Chapter:** Kubernetes Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
+> **Scope:** Selecting the right routing and orchestration layer for Recreate, Rolling Update, Blue-Green, and Canary; determining when native Kubernetes Services/Deployments suffice, when Ingress or Gateway API is needed, when a service mesh is needed, and when a progressive delivery controller is warranted.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt vai trò của Kubernetes Service, Ingress/Gateway API, service mesh và rollout controller.
-2. Xác định yêu cầu north-south traffic, east-west traffic và progressive delivery.
-3. Nhận biết giới hạn của Deployment native khi cần traffic weight, analysis gate hoặc tự động promotion.
-4. Chọn Ingress/Gateway, service mesh hoặc rollout controller theo nhu cầu thật.
-5. Hiểu các tích hợp cần có giữa rollout controller và thành phần định tuyến.
-6. Tránh triển khai nhiều controller cùng sở hữu một resource hoặc ghi đè cấu hình của nhau.
-7. Thiết kế Recreate, Rolling Update, Blue-Green và Canary với health check, metric và rollback.
-8. Đánh giá chi phí vận hành, bảo mật, độ trễ và khả năng debug trước khi bổ sung hạ tầng.
+1. Distinguish the roles of Kubernetes Service, Ingress/Gateway API, service mesh, and rollout controllers.
+2. Identify requirements for north-south traffic, east-west traffic, and progressive delivery.
+3. Recognize the limits of native Deployment when traffic weights, analysis gates, or automated promotion are needed.
+4. Choose Ingress/Gateway, service mesh, or a rollout controller based on actual requirements.
+5. Understand required integrations between rollout controllers and routing components.
+6. Avoid having multiple controllers claim ownership of the same resource or overwrite each other's configurations.
+7. Design Recreate, Rolling Update, Blue-Green, and Canary with health checks, metrics, and rollback.
+8. Evaluate operational cost, security, latency, and debuggability before adding infrastructure layers.
 
-## 2. Bắt đầu từ yêu cầu traffic, không bắt đầu từ tên công cụ
+## 2. Start from Traffic Requirements, Not Tool Names
 
-Kubernetes có nhiều thành phần liên quan đến traffic và rollout. Chúng không thay thế hoàn toàn cho nhau vì giải quyết các lớp khác nhau.
+Kubernetes offers several traffic- and rollout-related components. They do not fully replace one another because they solve problems at different layers.
 
-Một đường truy cập HTTP từ người dùng bên ngoài thường đi qua:
+An external user HTTP request path typically traverses:
 
 ~~~text
 Client
@@ -30,7 +30,7 @@ Client
 DNS / WAF / Cloud Load Balancer
   |
   v
-Ingress Controller hoặc Gateway
+Ingress Controller or Gateway
   |
   v
 Kubernetes Service
@@ -39,13 +39,13 @@ Kubernetes Service
 Pod
 ~~~
 
-Một request giữa hai service trong cluster có thể đi qua:
+A request between two services inside the cluster may traverse:
 
 ~~~text
 Service A Pod
   |
   v
-Mesh proxy / node dataplane (nếu có)
+Mesh proxy / node dataplane (if present)
   |
   v
 Service B
@@ -54,13 +54,13 @@ Service B
 Service B Pod
 ~~~
 
-Một progressive rollout controller lại hoạt động ở lớp điều phối:
+A progressive rollout controller operates at the orchestration layer:
 
 ~~~text
 Git / Release pipeline
         |
         v
-Deployment hoặc Rollout resource
+Deployment or Rollout resource
         |
         v
 Progressive delivery controller
@@ -73,166 +73,166 @@ Progressive delivery controller
 Pause / Promote / Abort / Rollback
 ~~~
 
-Ba câu hỏi giúp chọn đúng thành phần:
+Three questions identify the right components:
 
-- Người dùng cần một điểm vào HTTP/HTTPS, TLS, host/path routing hay không?
-- Các service nội bộ có cần identity, mTLS, traffic policy và telemetry đồng nhất hay không?
-- Việc phát hành có cần chia traffic theo tỷ lệ, quan sát metric, tự động dừng hoặc promotion theo từng bước hay không?
+- Do users need an HTTP/HTTPS entry point with TLS and host/path routing?
+- Do internal services need unified identity, mTLS, traffic policies, and consistent telemetry?
+- Do releases need percentage traffic splitting, metric evaluation, automated pausing, or step-by-step promotion?
 
-Nếu chỉ cần chạy một ứng dụng với vài replica và Rolling Update cơ bản, Kubernetes Deployment cùng Service có thể đã đáp ứng. Không cần đưa thêm một mesh hoặc rollout controller chỉ vì hệ thống đang dùng Kubernetes.
+If you only need to run an application with a few replicas and basic Rolling Updates, native Kubernetes Deployment and Service may already suffice. Never introduce a mesh or rollout controller merely because the system runs on Kubernetes.
 
-## 3. Phân biệt bốn thành phần nền tảng
+## 3. Distinguishing the Four Foundational Components
 
-| Thành phần | Trách nhiệm chính | Phạm vi thường gặp | Không tự làm thay |
+| Component | Primary responsibility | Typical scope | Does not replace |
 |---|---|---|---|
-| Kubernetes Service | Cung cấp địa chỉ ổn định và phân phối traffic tới Pod endpoint | Cluster nội bộ, L4 | Host/path routing, TLS policy, progressive analysis |
-| Ingress / Gateway API | Định tuyến traffic đi vào cluster theo host, path, TLS và policy | North-south traffic | Không tự quản lý toàn bộ vòng đời rollout |
-| Service mesh | Quản lý giao tiếp service-to-service, identity, mTLS, telemetry và traffic policy | East-west traffic; có thể tích hợp ingress gateway | Không mặc định thay thế rollout controller |
-| Progressive rollout controller | Điều phối các bước deploy, phân tích metric, pause, promote và abort | Vòng đời release | Cần một traffic router/metric provider tương thích để chia traffic và đánh giá |
+| Kubernetes Service | Provides stable address and distributes traffic to Pod endpoints | In-cluster, L4 | Host/path routing, TLS policies, progressive analysis |
+| Ingress / Gateway API | Routes inbound cluster traffic by host, path, TLS, and policies | North-south traffic | Full release lifecycle orchestration |
+| Service mesh | Manages service-to-service communication, identity, mTLS, telemetry, and traffic policies | East-west traffic; may integrate ingress gateway | Does not replace rollout controllers by default |
+| Progressive rollout controller | Orchestrates deploy steps, metric analysis, pause, promote, and abort | Release lifecycle | Needs a compatible traffic router and metrics provider for splitting and evaluation |
 
 ### 3.1. Kubernetes Service
 
-Service cung cấp endpoint ổn định cho một nhóm Pod được chọn bằng label selector. Nó hữu ích cho giao tiếp nội bộ và phân phối traffic tới các endpoint đủ điều kiện.
+A Service provides a stable endpoint for a group of Pods matched by a label selector. It serves internal communication and distributes traffic to eligible endpoints.
 
-Các loại thường gặp:
+Common types:
 
-- `ClusterIP`: truy cập trong cluster.
-- `NodePort`: mở một port trên node.
-- `LoadBalancer`: yêu cầu tích hợp load balancer từ cloud/platform.
-- `ExternalName`: ánh xạ tên Service tới DNS bên ngoài.
+- `ClusterIP`: in-cluster access.
+- `NodePort`: exposes a port on nodes.
+- `LoadBalancer`: requests load balancer integration from cloud/platform.
+- `ExternalName`: maps Service name to external DNS.
 
-Service thông thường không cung cấp traffic weight giữa hai phiên bản ứng dụng theo tỷ lệ phần trăm. Nếu có hai Service trỏ tới hai Deployment khác nhau, việc chọn backend cần được thực hiện bởi một lớp routing hoặc cơ chế điều phối riêng.
+Standard Services do not provide percentage traffic weights across two app versions. If two Services point to two different Deployments, backend selection must be handled by a separate routing layer or orchestration mechanism.
 
-### 3.2. Ingress và Ingress Controller
+### 3.2. Ingress and Ingress Controller
 
-Ingress là API mô tả quy tắc HTTP/HTTPS inbound như hostname, path và backend Service. Một Ingress Controller quan sát resource và thực sự cấu hình proxy/load balancer tương ứng.
+Ingress is an API describing inbound HTTP/HTTPS rules such as hostnames, paths, and backend Services. An Ingress Controller watches Ingress resources and configures the underlying proxy/load balancer accordingly.
 
-Cần phân biệt:
+Distinguish:
 
-- **Ingress resource:** khai báo route.
-- **Ingress Controller:** thực thi route trên NGINX, cloud load balancer hoặc implementation khác.
+- **Ingress resource:** route declaration.
+- **Ingress Controller:** enforces routes on NGINX, cloud load balancers, or another implementation.
 
-Tạo Ingress resource mà cluster không có controller phù hợp sẽ không tự tạo ra đường truy cập hoạt động.
+Creating an Ingress resource without a matching controller installed will not produce a working entry path.
 
-Ingress phù hợp khi cần:
+Ingress fits when you need:
 
-- Một điểm vào HTTP/HTTPS cho nhiều service.
-- Host-based hoặc path-based routing.
+- A unified HTTP/HTTPS entry point for multiple services.
+- Host-based or path-based routing.
 - TLS termination.
-- Một số policy L7 như redirect, header hoặc authentication integration tùy controller.
-- Kết nối từ external load balancer vào Kubernetes Service.
+- Selected L7 policies like redirects, headers, or auth integration depending on controller.
+- Wiring external load balancers into Kubernetes Services.
 
-API Ingress đã ổn định nhưng tập trung vào mô hình routing cơ bản. Với nhu cầu routing nâng cao và mở rộng theo role, Gateway API là lựa chọn nên đánh giá cho thiết kế mới. Tính năng thực tế vẫn phụ thuộc Gateway controller được cài đặt và mức hỗ trợ của implementation.
+The Ingress API is stable, though focused on basic routing models. For advanced routing and role separation, Gateway API is worth evaluating for new designs. Real capabilities still depend on the installed Gateway controller and implementation support.
 
 ### 3.3. Gateway API
 
-Gateway API mô hình hóa việc tiếp nhận và định tuyến traffic bằng các resource như:
+Gateway API models traffic ingress and routing via resources such as:
 
-- `GatewayClass`: loại implementation cung cấp Gateway.
-- `Gateway`: listener, port, protocol, hostname và cấu hình điểm vào.
-- `HTTPRoute`: quy tắc match và route HTTP.
-- `GRPCRoute`, `TCPRoute` hoặc loại route khác: tùy API version và implementation hỗ trợ.
+- `GatewayClass`: class of implementation providing Gateways.
+- `Gateway`: listeners, ports, protocols, hostnames, and entry config.
+- `HTTPRoute`: HTTP matching and routing rules.
+- `GRPCRoute`, `TCPRoute`, or other route types: depending on API version and implementation support.
 
-Gateway API tách vai trò platform/network owner và application owner rõ hơn trong nhiều mô hình tổ chức. Ví dụ platform team quản lý Gateway/listener, còn application team quản lý HTTPRoute gắn với service của họ.
+Gateway API cleanly separates platform/network owners from application owners in many organizations. For instance, platform teams manage Gateways/listeners while application teams manage `HTTPRoute` resources attached to their services.
 
-Gateway API có thể biểu diễn weighted backend bằng `weight` trong `backendRefs`. Tuy vậy, cần kiểm tra controller thực tế có hỗ trợ route type, filter, cross-namespace reference và tính năng cần dùng hay không. Có API resource không đồng nghĩa mọi implementation đều hỗ trợ mọi tính năng.
+Gateway API can represent weighted backends via `weight` inside `backendRefs`. Verify whether your actual controller supports the required route types, filters, cross-namespace references, and features. Having the API CRD installed does not mean every implementation supports every capability.
 
-### 3.4. Service mesh
+### 3.4. Service Mesh
 
-Service mesh cung cấp lớp quản lý giao tiếp giữa service, thường gồm data plane proxy hoặc node-level dataplane và control plane.
+A service mesh provides a management layer for inter-service communication, typically comprising data-plane proxies or node-level dataplanes and a control plane.
 
-Các khả năng phổ biến:
+Common capabilities:
 
-- Service identity và mTLS.
-- Policy giao tiếp service-to-service.
-- Retry, timeout, circuit breaking tùy implementation.
-- Telemetry request, latency và error.
-- Traffic split/weight giữa các subset hoặc destination.
-- Fault injection và traffic mirroring cho kiểm thử có kiểm soát.
-- Egress policy và một số chức năng ingress gateway.
+- Service identity and mTLS.
+- Service-to-service communication policies.
+- Retries, timeouts, and circuit breaking depending on implementation.
+- Request, latency, and error telemetry.
+- Traffic splitting/weighting across subsets or destinations.
+- Fault injection and traffic mirroring for controlled testing.
+- Egress policies and optional ingress gateway functionality.
 
-Mesh hữu ích khi nhiều service cần chính sách giao tiếp và bảo mật đồng nhất. Mesh không tự động cần thiết cho mọi cluster. Nếu chỉ có một vài service đơn giản, chi phí proxy, certificate lifecycle, control plane, policy và debug có thể lớn hơn lợi ích.
+A mesh pays off when many services require uniform communication policies and security. Meshes are not automatically required for every cluster. With only a few simple services, proxy overhead, certificate lifecycles, control plane ops, policies, and debugging complexity can outweigh benefits.
 
-### 3.5. Progressive rollout controller
+### 3.5. Progressive Rollout Controllers
 
-Kubernetes Deployment native hỗ trợ các chiến lược `Recreate` và `RollingUpdate`. Nó quản lý ReplicaSet, số replica, readiness và tiến trình thay Pod. Nó không tự phân tích business metric để quyết định Canary promotion và không cung cấp traffic weight L7 giữa hai phiên bản.
+Native Kubernetes Deployment supports `Recreate` and `RollingUpdate`. It manages ReplicaSets, replica counts, readiness, and Pod replacement progression. It does not analyze business metrics to decide Canary promotion or provide L7 traffic weights between versions.
 
-Progressive delivery controller bổ sung vòng đời rollout có bước, ví dụ:
+Progressive delivery controllers add staged rollout lifecycles, such as:
 
-- Tạo hoặc cập nhật Candidate.
-- Chờ readiness và health check.
-- Chuyển một phần traffic.
-- Chạy Analysis/metric query.
-- Pause để người vận hành phê duyệt.
-- Tăng weight theo từng bước.
-- Abort hoặc promote khi gate đạt.
+- Creating or updating the Candidate.
+- Waiting for readiness and health checks.
+- Shifting partial traffic.
+- Running analysis/metric queries.
+- Pausing for operator approval.
+- Stepping weights up incrementally.
+- Aborting or promoting when gates pass.
 
-Ví dụ hệ sinh thái gồm Argo Rollouts và Flagger. Các controller này cần tích hợp với traffic router như Ingress Controller, Gateway API implementation hoặc service mesh, và có thể cần metrics provider như Prometheus. Chúng không tự tạo ra năng lực weighted routing nếu router bên dưới không hỗ trợ.
+Ecosystem examples include Argo Rollouts and Flagger. These controllers integrate with traffic routers such as Ingress Controllers, Gateway API implementations, or service meshes, and typically with metrics providers like Prometheus. They cannot conjure weighted routing if the underlying router lacks support.
 
-## 4. Khi nào cần Ingress hoặc Gateway?
+## 4. When Is Ingress or Gateway Needed?
 
-Cần Ingress/Gateway khi ứng dụng cần một điểm vào HTTP/HTTPS được quản lý trong cluster, với hostname, path, TLS hoặc policy tập trung.
+Use Ingress/Gateway when applications need a managed HTTP/HTTPS entry point into the cluster with centralized hostnames, paths, TLS, or policies.
 
-### 4.1. Nhu cầu north-south traffic
+### 4.1. North-South Traffic Needs
 
-Ví dụ:
+Examples:
 
-- `api.example.com` route tới API Service.
-- `shop.example.com` route tới frontend Service.
-- `/payments` route tới payment Service.
-- TLS termination và certificate management.
-- Chuyển hướng HTTP sang HTTPS.
-- Rate limit hoặc authentication integration theo policy của controller.
-- Tách public route và internal route.
+- `api.example.com` routes to API Service.
+- `shop.example.com` routes to frontend Service.
+- `/payments` routes to payment Service.
+- TLS termination and certificate management.
+- HTTP-to-HTTPS redirects.
+- Rate limiting or auth integration per controller policy.
+- Separating public routes from internal routes.
 
-Nếu ứng dụng chỉ giao tiếp nội bộ trong cluster và không cần HTTP entrypoint, Ingress có thể không cần thiết. Nếu chỉ expose TCP service, cần xem xét Service LoadBalancer, Gateway API TCPRoute hoặc giải pháp L4 phù hợp thay vì cố dùng HTTP Ingress.
+If an application communicates solely within the cluster without needing an HTTP entry point, Ingress may be unnecessary. If exposing only a raw TCP service, consider Service `LoadBalancer`, Gateway API `TCPRoute`, or an appropriate L4 solution rather than forcing HTTP Ingress.
 
-### 4.2. Ingress có làm được Canary không?
+### 4.2. Can Ingress Handle Canary?
 
-Một số Ingress Controller cung cấp tính năng Canary thông qua annotation hoặc cấu hình riêng. Khi đó có thể route một phần request tới Service Candidate.
+Some Ingress Controllers provide Canary features via annotations or custom configs, routing a fraction of requests to a Candidate Service.
 
-Tuy nhiên:
+However:
 
-- Weighted Canary không phải hành vi portable được đảm bảo bởi mọi Ingress Controller.
-- Annotation của một controller có thể không hoạt động trên controller khác.
-- Cần kiểm tra cách chia weight, cookie/header affinity và cách xử lý session.
-- Phải xác minh traffic thật đã tới Candidate trước khi đọc metric.
-- Cần xác định ai cập nhật weight và ai sở hữu Ingress resource.
+- Weighted Canary is not portable behavior guaranteed across all Ingress Controllers.
+- Annotations from one controller may be ignored by another.
+- Verify how weight splitting, cookie/header affinity, and sessions behave.
+- Confirm real traffic reaches the Candidate before trusting metrics.
+- Define who updates weights and who owns the Ingress resource.
 
-Nếu rollout controller sẽ tự thay annotation/route, cần tích hợp chính thức hoặc quy ước ownership rõ. Không để GitOps liên tục ghi đè weight do rollout controller cập nhật.
+If a rollout controller mutates annotations/routes, establish explicit ownership conventions. Never let GitOps repeatedly overwrite weights updated by the rollout controller.
 
-### 4.3. Khi nào Gateway API đáng cân nhắc?
+### 4.3. When Is Gateway API Worth Considering?
 
-Gateway API phù hợp để đánh giá khi:
+Gateway API is worth evaluating when:
 
-- Muốn mô hình route có cấu trúc rõ và tách quyền giữa platform/application team.
-- Cần nhiều loại route/protocol hơn mô hình Ingress cơ bản.
-- Cần weighted backend và muốn dùng API chuẩn hóa.
-- Muốn quản lý listener, hostname, route attachment và policy theo mô hình Gateway.
-- Đang thiết kế kiến trúc routing mới và implementation hỗ trợ đã đủ trưởng thành.
+- You want structured routing with clear ownership split between platform and app teams.
+- You need more route/protocol types than basic Ingress offers.
+- You need weighted backends through a standardized API.
+- You want structured management of listeners, hostnames, route attachments, and policies.
+- You are designing a new routing architecture and implementation maturity is adequate.
 
-Không chuyển đổi chỉ vì tên API mới hơn. Kiểm tra controller support, conformance, observability, policy integration, migration effort và năng lực vận hành trước.
+Do not migrate solely because the API name is newer. Verify controller conformance, observability, policy integrations, migration effort, and operational readiness first.
 
-## 5. Khi nào cần Service Mesh?
+## 5. When Is a Service Mesh Needed?
 
-Service mesh giải quyết chủ yếu giao tiếp giữa các workload. Một dấu hiệu cần mesh xuất hiện khi nhiều service cần chính sách đồng nhất và đội vận hành khó triển khai chúng riêng lẻ trong từng ứng dụng.
+A service mesh primarily addresses workload-to-workload communication. A clear signal arises when many services need uniform policies that are hard to implement individually in every app.
 
-### 5.1. Tín hiệu cho thấy mesh có giá trị
+### 5.1. Signals That a Mesh Adds Value
 
-- Nhiều service cần mTLS và service identity.
-- Cần policy allow/deny giữa namespace hoặc workload.
-- Cần telemetry latency/error theo service call.
-- Cần retry/timeout/circuit breaking nhất quán.
-- Cần traffic split cho service-to-service Canary.
-- Cần traffic mirroring giữa các phiên bản nội bộ.
-- Nhiều team đang tự triển khai logic network giống nhau và khó kiểm soát.
-- Có yêu cầu bảo mật east-west mà NetworkPolicy L3/L4 chưa đáp ứng.
+- Many services require mTLS and workload identity.
+- Allow/deny policies are needed across namespaces or workloads.
+- Uniform per-call latency/error telemetry is needed.
+- Consistent retries/timeouts/circuit breaking are required.
+- Service-to-service Canary traffic splitting is needed.
+- Internal traffic mirroring across versions is needed.
+- Multiple teams are duplicating custom networking logic inconsistently.
+- East-west security requirements exceed what L3/L4 `NetworkPolicy` covers.
 
-### 5.2. Mesh không tự động cần cho traffic inbound
+### 5.2. A Mesh Is Not Automatically Required for Inbound Traffic
 
-Một service mesh có thể cung cấp ingress gateway, nhưng mesh và ingress gateway vẫn cần được cấu hình. Nếu tổ chức đã có Ingress/Gateway Controller để nhận traffic ngoài cluster, có thể tiếp tục dùng nó và chỉ đưa traffic nội bộ qua mesh.
+A service mesh may include an ingress gateway, yet both mesh and ingress gateway still need configuration. If an organization already operates an Ingress/Gateway Controller for external traffic, you can keep it and route internal traffic through the mesh.
 
-Kiến trúc có thể là:
+Architecture may look like:
 
 ~~~text
 External client
@@ -253,51 +253,51 @@ Mesh dataplane
 Backend Service
 ~~~
 
-Cần tránh nhiều lớp proxy cùng thực hiện TLS termination, retry hoặc timeout mà không có chủ sở hữu rõ. Hai lớp retry có thể khuếch đại request; timeout ở gateway và mesh không khớp có thể cắt request trước khi backend hoàn thành.
+Avoid letting multiple proxy layers independently perform TLS termination, retries, or timeouts without clear ownership. Two retry layers can amplify request storms; mismatched gateway and mesh timeouts can sever requests before backends finish.
 
-### 5.3. Chi phí và rủi ro vận hành của mesh
+### 5.3. Operational Costs and Risks of a Mesh
 
-Trước khi cài mesh, đánh giá:
+Before installing a mesh, evaluate:
 
-- CPU/memory và latency do proxy/dataplane.
-- Cách sidecar injection hoặc ambient dataplane được quản lý.
-- Control plane availability và upgrade.
-- Certificate issuance, rotation và trust root.
-- Policy mặc định khi control plane lỗi.
-- Khả năng debug request qua nhiều proxy.
-- Compatibility với protocol, WebSocket, gRPC và streaming.
-- Tác động tới observability, tracing và cardinality.
-- Đường migration, rollback hoặc tắt mesh.
+- CPU/memory and latency overhead from proxies/dataplanes.
+- How sidecar injection or ambient dataplanes are managed.
+- Control plane availability and upgrades.
+- Certificate issuance, rotation, and trust roots.
+- Fail-open/fail-closed behavior if the control plane fails.
+- Complexity of debugging requests across multiple proxies.
+- Compatibility with protocols, WebSockets, gRPC, and streaming.
+- Impact on observability, tracing, and metric cardinality.
+- Migration paths, rollback, or disabling the mesh.
 
-Mesh làm tăng khả năng kiểm soát east-west traffic nhưng cũng thêm một lớp hạ tầng cần vận hành liên tục.
+A mesh boosts east-west traffic control, while adding an infrastructure layer requiring ongoing operation.
 
-## 6. Khi nào cần rollout controller bổ sung?
+## 6. When Is an Additional Rollout Controller Needed?
 
-Kubernetes Deployment native đủ cho nhiều workload. Hãy bổ sung progressive rollout controller khi yêu cầu phát hành vượt quá việc thay Pod theo số lượng và health check cơ bản.
+Native Kubernetes Deployment suffices for many workloads. Add a progressive rollout controller when release requirements exceed count-based Pod replacement and basic health checks.
 
-### 6.1. Deployment native đã đủ khi
+### 6.1. Native Deployment Suffices When
 
-- Chỉ cần Recreate hoặc Rolling Update.
-- Readiness/liveness/startup probe phản ánh chính xác sức khỏe Pod.
-- Không cần chia traffic theo tỷ lệ giữa hai version.
-- Có thể rollback bằng revision/manifest và quy trình rõ.
-- Không cần tự động phân tích SLO/business metric theo release.
-- Một pipeline đơn giản có thể kiểm tra rollout status và smoke test.
+- Only Recreate or Rolling Update is needed.
+- Readiness/liveness/startup probes accurately reflect Pod health.
+- Percentage traffic splitting between versions is unnecessary.
+- Rollback via revisions/manifests and clear runbooks is sufficient.
+- Automated SLO/business metric analysis per release is not needed.
+- Simple pipelines can verify rollout status and run smoke tests.
 
-### 6.2. Dấu hiệu cần progressive delivery
+### 6.2. Signals That Progressive Delivery Is Needed
 
-- Muốn Canary 1%, 5%, 10%, 25%, 50%, 100%.
-- Muốn pause giữa các bước để quan sát hoặc phê duyệt.
-- Muốn tự động abort khi error rate/latency/burn rate vượt ngưỡng.
-- Muốn Blue-Green với bước pre-promotion và post-promotion analysis.
-- Muốn phân biệt Stable/Candidate trong metric.
-- Muốn tích hợp analysis template, metric provider và rollback policy.
-- Nhiều service cần cùng một chuẩn progressive rollout.
-- Manual weight changes đang dễ sai hoặc khó audit.
+- You want Canary steps like 1%, 5%, 10%, 25%, 50%, 100%.
+- You want pauses between steps for observation or approval.
+- You want automated aborts when error rates/latency/burn rates breach thresholds.
+- You want Blue-Green with pre-promotion and post-promotion analysis steps.
+- You want Stable/Candidate separated in metrics.
+- You want integrated analysis templates, metric providers, and rollback policies.
+- Many services need a uniform progressive rollout standard.
+- Manual weight edits are error-prone or hard to audit.
 
-### 6.3. Rollout controller không thay router
+### 6.3. Rollout Controllers Do Not Replace Routers
 
-Controller điều phối trạng thái release. Traffic router thực hiện việc chuyển request tới backend. Metrics provider cung cấp tín hiệu phân tích.
+Controllers orchestrate release state. Traffic routers move requests to backends. Metrics providers supply analysis signals.
 
 ~~~text
 Progressive rollout controller
@@ -315,79 +315,79 @@ Stable + Candidate      Analysis result
          Pause / Promote / Abort
 ~~~
 
-Nếu thiếu router hỗ trợ weighted traffic, controller không thể tạo Canary theo phần trăm request chỉ bằng cách tăng replica. Nếu thiếu metric phân biệt version, controller có thể đánh giá nhầm cả Stable lẫn Candidate thành một nhóm.
+Without a router supporting weighted traffic, a controller cannot achieve true request-percentage Canary solely by scaling replicas. Without version-tagged metrics, the controller may lump Stable and Candidate together during evaluation.
 
-## 7. Ma trận lựa chọn nhanh
+## 7. Quick Selection Matrix
 
-| Nhu cầu | Kubernetes native | Ingress/Gateway | Service mesh | Rollout controller |
+| Requirement | Kubernetes native | Ingress/Gateway | Service mesh | Rollout controller |
 |---|---|---|---|---|
-| Service nội bộ đơn giản | Đủ | Không bắt buộc | Không bắt buộc | Không bắt buộc |
-| Expose HTTP/HTTPS bên ngoài | Service + Pod | Cần | Có thể cung cấp gateway nhưng không bắt buộc | Không |
-| Host/path/TLS routing | Một phần qua Service type phù hợp | Phù hợp | Có thể tích hợp ingress gateway | Không trực tiếp |
-| mTLS giữa nhiều service | Không có sẵn ở lớp Service | Không phải mục tiêu chính | Phù hợp | Không |
-| Retry/timeout policy east-west | Phần lớn do app/client | Một số policy inbound tùy controller | Phù hợp | Không |
-| Blue-Green với switch backend | Có thể làm thủ công bằng Service selector | Có thể route tới Blue/Green | Có thể route giữa destination | Hữu ích để điều phối |
-| Canary theo traffic weight | Không có sẵn ở Deployment | Có nếu controller hỗ trợ | Có nếu mesh hỗ trợ | Điều phối step/analysis |
-| Tự động promotion theo SLO | Pipeline tự viết | Cung cấp route, không tự đánh giá SLO | Cung cấp telemetry/traffic policy | Phù hợp |
-| Internal service traffic mirroring | Không có sẵn ở Service | Không phải mục tiêu chính | Có thể hỗ trợ | Có thể điều phối tùy tích hợp |
+| Simple internal service | Sufficient | Optional | Optional | Optional |
+| Expose external HTTP/HTTPS | Service + Pods | Needed | Can provide gateway, optional | No |
+| Host/path/TLS routing | Partial via appropriate Service type | Suitable | Can integrate ingress gateway | Not directly |
+| mTLS across many services | Not built into Services | Not primary purpose | Suitable | No |
+| East-west retry/timeout policies | Mostly app/client-side | Some inbound policies per controller | Suitable | No |
+| Blue-Green backend switching | Manual via Service selector | Routes to Blue/Green | Routes across destinations | Useful for orchestration |
+| Weighted Canary | Not native to Deployment | Yes if controller supports | Yes if mesh supports | Orchestrates steps/analysis |
+| Automated SLO-based promotion | Custom pipeline | Routes only, doesn't evaluate SLO | Provides telemetry/traffic policies | Suitable |
+| Internal traffic mirroring | Not native to Service | Not primary purpose | Can support | Can coordinate per integration |
 
-## 8. Liên hệ với bốn chiến lược triển khai
+## 8. Mapping to the Four Deployment Strategies
 
 ### 8.1. Recreate
 
-Recreate dừng Pod cũ trước khi tạo Pod mới. Deployment native đã hỗ trợ chiến lược này.
+Recreate stops old Pods before creating new Pods. Native Deployment already supports this strategy.
 
-Thường không cần rollout controller riêng nếu:
+A separate rollout controller is usually unnecessary if:
 
-- Có thể chấp nhận downtime.
-- Thời gian startup đã đo.
-- Readiness và smoke test đủ để xác nhận service trở lại.
-- Có runbook khôi phục rõ.
+- Downtime is acceptable.
+- Startup duration is measured.
+- Readiness and smoke tests suffice to confirm service recovery.
+- A clear recovery runbook exists.
 
-Ingress/Gateway vẫn cần nếu ứng dụng phải nhận traffic từ bên ngoài. Service mesh chỉ cần nếu giao tiếp nội bộ có yêu cầu riêng. Recreate không tự cần mesh hay Canary controller.
+Ingress/Gateway is still required if accepting external traffic. Service mesh is needed only for independent internal requirements. Recreate itself does not require a mesh or Canary controller.
 
 ### 8.2. Rolling Update
 
-Rolling Update thay Pod theo từng đợt và đợi replica mới Available. Deployment native hỗ trợ:
+Rolling Update replaces Pods in batches and waits for new replicas to become Available. Native Deployment supports:
 
 - `maxSurge`.
 - `maxUnavailable`.
 - `minReadySeconds`.
 - `progressDeadlineSeconds`.
-- `readinessProbe` và các probe khác.
+- `readinessProbe` and other probes.
 
-Với ứng dụng thông thường, đây thường là lựa chọn đủ dùng. Cần bổ sung rollout controller khi muốn phân tích metric theo release và tự động quyết định tiếp tục/dừng. Ingress/Gateway không bắt buộc để Rolling Update nội bộ hoạt động, nhưng thường cần cho inbound traffic.
+For typical applications, this is often sufficient. Add a rollout controller if you need per-release metric analysis and automated proceed/halt decisions. Ingress/Gateway is not required for internal Rolling Updates, though normally needed for inbound traffic.
 
 ### 8.3. Blue-Green
 
-Blue-Green chạy hai phiên bản độc lập và chuyển traffic từ Blue sang Green.
+Blue-Green runs two independent versions and shifts traffic from Blue to Green.
 
-Có thể dùng:
+Options include:
 
-- Hai Deployment và hai Service.
-- Ingress/Gateway route đổi backend.
-- Service mesh route đổi destination.
-- Rollout controller để điều phối pre-promotion analysis, cutover và rollback.
+- Two Deployments and two Services.
+- Ingress/Gateway routes switching backends.
+- Service mesh routes switching destinations.
+- A rollout controller orchestrating pre-promotion analysis, cutover, and rollback.
 
-Nếu chỉ dùng Service selector để switch, cần hiểu selector update có thể ảnh hưởng mọi traffic cùng lúc. Nếu cần test Green riêng, tạo route/host nội bộ có kiểm soát và xác nhận test thực sự chạm Green.
+If switching solely via Service selector, remember selector updates affect all matching traffic concurrently. To test Green in isolation, expose a controlled internal route/host and verify tests actually hit Green.
 
 ### 8.4. Canary
 
-Canary chuyển một phần traffic sang Candidate và tăng dần theo kết quả quan sát.
+Canary shifts partial traffic to Candidate and ramps up based on observation.
 
-Thường cần ba năng lực:
+Normally requires three capabilities:
 
-1. Backend Stable và Candidate được phân biệt.
-2. Traffic router có thể chia weight/header/cookie theo yêu cầu.
-3. Metrics/analysis có thể đánh giá Candidate riêng.
+1. Isolated Stable and Candidate backends.
+2. A traffic router capable of required weight/header/cookie splitting.
+3. Metrics/analysis able to evaluate Candidate independently.
 
-Ingress Controller có thể đáp ứng nếu có tính năng Canary tương ứng. Gateway API có thể cung cấp weighted backend nếu implementation hỗ trợ. Service mesh có thể chia traffic nội bộ hoặc ingress theo route policy. Rollout controller giúp điều phối step, analysis, pause và abort.
+An Ingress Controller may suffice if it offers matching Canary features. Gateway API can supply weighted backends if the implementation supports them. Service meshes can split internal or ingress traffic via route policies. Rollout controllers orchestrate steps, analysis, pauses, and aborts.
 
-Không có một kiến trúc duy nhất đúng cho mọi cluster. Chọn router theo vị trí traffic cần kiểm soát, rồi chọn controller nếu cần tự động hóa vòng đời progressive release.
+No single architecture fits every cluster. Choose routers based on where traffic must be controlled, then add a controller if automating progressive release lifecycles.
 
-## 9. Ví dụ: Ingress cho HTTP inbound
+## 9. Example: Ingress for Inbound HTTP
 
-Ví dụ Ingress cơ bản route hostname tới Service:
+Basic Ingress routing a hostname to a Service:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -414,13 +414,13 @@ spec:
                   number: 8080
 ~~~
 
-Manifest cần Ingress Controller tương ứng với class đã khai báo. Secret TLS phải tồn tại và chứa certificate phù hợp. Ingress này chỉ minh họa route cơ bản; không có weighted Canary.
+The manifest requires an Ingress Controller matching the declared class. The TLS secret must exist and hold a valid certificate. This Ingress illustrates basic routing only; it contains no weighted Canary.
 
-Một số controller hỗ trợ Canary qua annotation riêng. Cần đọc tài liệu implementation đang chạy và kiểm thử hành vi trước khi để rollout controller tự thay weight.
+Some controllers support Canary via custom annotations. Read your running implementation's docs and test behavior before letting a rollout controller mutate weights.
 
-## 10. Ví dụ: Gateway API weighted route
+## 10. Example: Gateway API Weighted Route
 
-Ví dụ HTTPRoute chia traffic giữa hai Service:
+Example `HTTPRoute` splitting traffic between two Services:
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -443,13 +443,13 @@ spec:
           weight: 10
 ~~~
 
-Trong ví dụ, tỷ lệ weight thể hiện ý định chia traffic 90/10. Cần xác minh Gateway controller hỗ trợ API version và weighted backend refs; hành vi thực tế còn phụ thuộc request distribution, session affinity và implementation. Với sticky session, một nhóm user có thể tiếp tục tới cùng backend nên tỷ lệ quan sát theo request không nhất thiết đúng 90/10 ở mọi cửa sổ.
+In this example, weights express an intended 90/10 traffic split. Confirm the Gateway controller supports the API version and weighted `backendRefs`; real distribution still depends on request patterns, session affinity, and implementation. With sticky sessions, user groups stay on one backend, so observed request shares need not match 90/10 over every window.
 
-Nếu rollout controller quản lý weight, không để một GitOps process khác liên tục ghi đè HTTPRoute về 100/0. Có thể quản lý các field tĩnh trong Git và giao quyền cập nhật weight cho rollout controller theo mô hình ownership được tài liệu hóa.
+If a rollout controller manages weights, prevent another GitOps process from resetting `HTTPRoute` back to 100/0. Keep static fields in Git and grant weight updates to the rollout controller under a documented ownership model.
 
-## 11. Ví dụ: service mesh traffic split
+## 11. Example: Service Mesh Traffic Split
 
-Trong mesh, routing có thể chia request nội bộ giữa hai destination hoặc subset. Ví dụ khái niệm theo Istio:
+Inside a mesh, routing can split internal requests across two destinations or subsets. Conceptual Istio example:
 
 ~~~yaml
 apiVersion: networking.istio.io/v1
@@ -472,13 +472,13 @@ spec:
           weight: 10
 ~~~
 
-Để ví dụ hoạt động, mesh cần cấu hình destination/subset tương ứng, thường qua DestinationRule và workload labels. Đây là cấu hình theo Istio, không phải API chuẩn của Kubernetes hay mọi service mesh.
+For this example to work, the mesh needs matching destination/subset definitions—typically via `DestinationRule` and workload labels. This is Istio-specific, not a standard Kubernetes API or universal across all meshes.
 
-Traffic split chỉ áp dụng với request đi qua dataplane mesh và route tương ứng. Request bypass proxy, direct Pod IP hoặc egress ngoài mesh có thể không tuân theo policy này. Cần xác minh injection/dataplane enrollment và route thực tế.
+Traffic splits apply only to requests traversing the mesh dataplane and matching routes. Requests bypassing proxies, hitting Pod IPs directly, or egressing the mesh may bypass the policy. Verify proxy injection/dataplane enrollment and active routes.
 
-## 12. Ví dụ: rollout controller điều phối Canary
+## 12. Example: Rollout Controller Orchestrating Canary
 
-Một progressive delivery controller có thể mô tả các bước tăng traffic và thời gian phân tích. Pseudocode sau mô tả ý tưởng:
+A progressive delivery controller can express traffic ramp steps and analysis windows. The following pseudocode illustrates the concept:
 
 ~~~yaml
 steps:
@@ -498,318 +498,318 @@ steps:
   - setWeight: 100
 ~~~
 
-Đây là mô tả khái niệm, không phải manifest dùng nguyên trạng cho một controller cụ thể. Argo Rollouts, Flagger và các controller khác có schema, traffic routing integration và analysis resource riêng.
+This is conceptual pseudocode, not a literal manifest for a specific controller. Argo Rollouts, Flagger, and others have their own schemas, traffic routing integrations, and analysis resources.
 
-Một policy tốt nên có:
+A solid policy should define:
 
-- Minimum sample cho từng metric.
-- Observation window đủ dài.
-- Error rate/latency hard threshold.
-- Business correctness gate.
-- Timeout và giới hạn pause.
-- Hành động khi metric provider mất dữ liệu.
-- Abort/rollback destination rõ.
-- Người có quyền resume thủ công khi policy yêu cầu.
+- Minimum sample size per metric.
+- Adequately long observation windows.
+- Hard error rate/latency thresholds.
+- Business correctness gates.
+- Timeouts and pause limits.
+- Behavior when the metrics provider loses data.
+- Clear abort/rollback targets.
+- Authorized manual approvers when policy requires human resume.
 
-## 13. Những giới hạn thường gặp khi kết hợp controller
+## 13. Common Pitfalls When Combining Controllers
 
-### 13.1. Hai controller cùng sở hữu một field
+### 13.1. Two Controllers Claiming the Same Field
 
-Ví dụ GitOps liên tục ghi weight về 100/0 trong khi rollout controller thay đổi 90/10. Kết quả là traffic dao động hoặc Canary không nhận đúng weight.
+For instance, GitOps keeps resetting weight to 100/0 while the rollout controller updates it to 90/10. Traffic oscillates or the Canary never receives its intended weight.
 
-Cách xử lý:
+Fixes:
 
-- Chỉ định owner cho từng resource/field.
-- Dùng cơ chế ignore/diff policy có phạm vi hẹp nếu phù hợp.
-- Tách manifest tĩnh và field động.
-- Kiểm tra managed fields hoặc controller status.
-- Không force ownership để che conflict.
+- Assign explicit owners per resource/field.
+- Use narrowly scoped ignore/diff policies where appropriate.
+- Separate static manifests from dynamic fields.
+- Inspect managed fields or controller statuses.
+- Never force ownership to mask conflicts.
 
-### 13.2. Readiness không đồng nghĩa traffic split đã hoạt động
+### 13.2. Readiness Does Not Mean Traffic Split Works
 
-Pod Candidate Ready chỉ chứng minh probe đã đạt. Nó không chứng minh Ingress/Gateway/Mesh đã route request tới Candidate.
+Candidate Pods being Ready only proves probes passed. It does not prove Ingress/Gateway/Mesh routes requests to the Candidate.
 
-Cần xác minh bằng:
+Verify via:
 
-- Response version/build ID ở route test được bảo vệ.
-- Metric label track/version.
-- Trace thể hiện destination thực tế.
+- Response version/build ID on a protected test route.
+- `track`/`version` metric labels.
+- Traces showing actual destination.
 - Router status/config.
-- Request count riêng của Candidate.
+- Dedicated Candidate request counts.
 
-### 13.3. Metric không phân biệt Stable và Candidate
+### 13.3. Metrics Failing to Separate Stable and Candidate
 
-Nếu Prometheus query chỉ đo tổng service, Stable chiếm 95% traffic có thể che regression ở Canary. Gắn version/track vào metric và kiểm tra denominator/traffic mix.
+If Prometheus queries only measure overall service totals, Stable carrying 95% of traffic can hide regressions in the Canary. Tag metrics with `version`/`track` and check denominators/traffic mix.
 
-### 13.4. Retry có thể khuếch đại lỗi
+### 13.4. Retries Can Amplify Failures
 
-Gateway, mesh và application đều có thể retry. Nếu mỗi lớp retry độc lập, một request lỗi có thể tạo nhiều lần gọi backend và làm tải tăng mạnh. Xác định một chiến lược retry có owner, giới hạn attempt và deadline tổng.
+Gateways, meshes, and applications can all retry. If each layer retries independently, one failing request triggers cascading backend calls and surges load. Define a single retry strategy with one owner, capped attempts, and an overall deadline.
 
-### 13.5. Session affinity làm lệch tỷ lệ Canary
+### 13.5. Session Affinity Skews Canary Ratios
 
-Cookie/header affinity có thể giữ user ở một backend trong thời gian dài. Weight 10% không nhất thiết có nghĩa 10% user hoặc 10% transaction trong mọi cohort. Phân tích theo user/tenant/transaction và cân nhắc cách router phân phối.
+Cookie/header affinity pins users to one backend long-term. A 10% weight need not yield 10% of users or 10% of transactions across cohorts. Analyze by user/tenant/transaction and verify how the router distributes load.
 
-### 13.6. Cross-region routing không tự được giải quyết
+### 13.6. Cross-Region Routing Is Not Solved Automatically
 
-Ingress/Gateway ở một cluster không tự điều phối toàn bộ traffic multi-region. Cần global load balancer/DNS/failover layer và quy tắc health/routing ở cấp vùng. Rollout controller thường quản lý phạm vi cluster/application; phải xác định rõ phạm vi promotion liên vùng.
+Ingress/Gateway inside one cluster does not orchestrate multi-region traffic. You need a global load balancer/DNS/failover layer with regional health/routing rules. Rollout controllers typically operate at cluster/application scope; define cross-region promotion scope explicitly.
 
-## 14. Cây quyết định chọn thành phần
+## 14. Component Selection Decision Tree
 
 ~~~text
-Ứng dụng cần traffic từ bên ngoài cluster?
+Does the application need traffic from outside the cluster?
   |
-  +-- Không --> Service/Deployment native có thể đủ
+  +-- No --> Native Service/Deployment may suffice
   |
-  +-- Có --> Cần HTTP/HTTPS host/path/TLS?
-               |
-               +-- Có --> Ingress hoặc Gateway API
-               |
-               +-- Không --> Service LoadBalancer / Gateway L4 phù hợp
+  +-- Yes --> Need HTTP/HTTPS host/path/TLS?
+                |
+                +-- Yes --> Ingress or Gateway API
+                |
+                +-- No --> Service LoadBalancer / appropriate L4 Gateway
 
-Nhiều service cần mTLS, identity, policy và telemetry east-west?
+Do many services need mTLS, identity, policies, and east-west telemetry?
   |
-  +-- Không --> Chưa cần service mesh chỉ vì deploy
+  +-- No --> No need for service mesh just to deploy
   |
-  +-- Có --> Đánh giá service mesh và chi phí vận hành
+  +-- Yes --> Evaluate service mesh and operational costs
 
-Cần chia traffic theo weight hoặc header giữa Stable/Candidate?
+Need weighted or header-based traffic splitting between Stable/Candidate?
   |
-  +-- Không --> Deployment RollingUpdate có thể đủ
+  +-- No --> Deployment RollingUpdate may suffice
   |
-  +-- Có --> Chọn router hỗ trợ split:
-               Ingress controller / Gateway API / Service mesh
+  +-- Yes --> Pick a router supporting splits:
+                Ingress controller / Gateway API / Service mesh
 
-Cần tự động phân tích metric, pause, promote, abort?
+Need automated metric analysis, pause, promote, abort?
   |
-  +-- Không --> Pipeline và quy trình thủ công có thể đủ
+  +-- No --> Pipelines and manual workflows may suffice
   |
-  +-- Có --> Progressive rollout controller + router + metrics
+  +-- Yes --> Progressive rollout controller + router + metrics
 ~~~
 
-## 15. Các kịch bản kiến trúc tham khảo
+## 15. Reference Architecture Scenarios
 
-### Kịch bản A — Một API nội bộ, ba replica
+### Scenario A — Internal API, Three Replicas
 
-Yêu cầu: service chỉ được gọi trong cluster, deploy theo Rolling Update, có readiness probe và rollback khi rollout fail.
+Requirements: service called only inside the cluster, deployed via Rolling Update, with readiness probes and rollback on rollout failure.
 
-Kiến trúc phù hợp:
+Suitable architecture:
 
-- Deployment native.
-- ClusterIP Service.
-- Startup/readiness/liveness probe.
-- CI pipeline kiểm tra rollout status và smoke test nội bộ.
+- Native Deployment.
+- `ClusterIP` Service.
+- Startup/readiness/liveness probes.
+- CI pipeline verifying rollout status and internal smoke tests.
 
-Chưa có lý do rõ để thêm Ingress, mesh hoặc rollout controller.
+No clear reason to add Ingress, mesh, or a rollout controller.
 
-### Kịch bản B — Public API có nhiều hostname
+### Scenario B — Public API with Multiple Hostnames
 
-Yêu cầu: public HTTPS, nhiều domain, path routing tới các Service, certificate và policy inbound tập trung.
+Requirements: public HTTPS, multiple domains, path routing to Services, centralized inbound certs and policies.
 
-Kiến trúc phù hợp:
+Suitable architecture:
 
 - Deployment + Service.
-- Ingress Controller hoặc Gateway API.
+- Ingress Controller or Gateway API.
 - TLS/certificate management.
-- Monitoring ở gateway và application.
+- Monitoring at gateway and application.
 
-Service mesh chỉ được bổ sung nếu có nhu cầu east-west độc lập.
+Service mesh is added only if independent east-west requirements exist.
 
-### Kịch bản C — Nhiều microservice cần mTLS
+### Scenario C — Many Microservices Requiring mTLS
 
-Yêu cầu: hàng chục service giao tiếp nội bộ, cần workload identity, mTLS, policy và telemetry thống nhất.
+Requirements: dozens of services communicating internally needing workload identity, mTLS, policies, and unified telemetry.
 
-Kiến trúc có thể cân nhắc:
+Architecture to consider:
 
-- Service mesh cho east-west.
-- Ingress/Gateway cho north-south nếu cần.
-- Deployment native cho rollout đơn giản.
-- Progressive rollout controller nếu cần Canary/Blue-Green tự động.
+- Service mesh for east-west traffic.
+- Ingress/Gateway for north-south if needed.
+- Native Deployment for simple rollouts.
+- Progressive rollout controller if automated Canary/Blue-Green is required.
 
-Mesh không bắt buộc phải sở hữu mọi route inbound; có thể tích hợp với Gateway/Ingress hiện có.
+The mesh does not have to own every inbound route; it can integrate behind existing Gateways/Ingress.
 
-### Kịch bản D — Checkout cần Canary theo SLO
+### Scenario D — Checkout Needing SLO-Driven Canary
 
-Yêu cầu: release pricing mới bắt đầu ở 5%, tăng dần theo error rate, p95 latency và amount mismatch; tự động abort khi vi phạm.
+Requirements: new pricing release starting at 5%, ramping incrementally based on error rate, p95 latency, and amount mismatches; auto-abort on breach.
 
-Kiến trúc cần:
+Architecture needed:
 
-- Stable và Candidate riêng.
-- Ingress/Gateway hoặc mesh có weighted routing.
-- Metric phân biệt track/version.
-- Progressive rollout controller có analysis và abort.
-- Business correctness metric độc lập với HTTP health.
-- Runbook rollback và đối soát side effect.
+- Separate Stable and Candidate.
+- Ingress/Gateway or mesh with weighted routing.
+- Metrics distinguishing `track`/`version`.
+- Progressive rollout controller with analysis and abort.
+- Business correctness metrics independent of HTTP health.
+- Rollback runbook and side-effect reconciliation.
 
-Chỉ có Ingress không đủ để tự động phân tích SLO; chỉ có rollout controller cũng không đủ nếu không có traffic router và metric provider.
+Ingress alone cannot evaluate SLOs automatically; a rollout controller alone cannot split traffic without a router and metrics provider.
 
-## 16. Đánh giá chi phí trước khi thêm một lớp hạ tầng
+## 16. Assessing Costs Before Adding an Infrastructure Layer
 
-| Tiêu chí | Ingress/Gateway | Service mesh | Rollout controller |
+| Criterion | Ingress/Gateway | Service mesh | Rollout controller |
 |---|---|---|---|
-| Mục tiêu | Entry routing | Service-to-service policy | Release orchestration |
-| Thành phần vận hành | Controller, load balancer, certificate | Control plane, dataplane, certificates | Controller, CRD, analysis provider, router integration |
-| Tác động tài nguyên | Proxy/LB và controller | Proxy/node dataplane, control plane | Thường nhẹ hơn mesh nhưng tăng control-plane/CRD |
-| Rủi ro cấu hình | Route/TLS/policy sai | mTLS/policy/timeout/retry sai | Promotion/abort/ownership sai |
-| Debug | DNS, TLS, route, backend | Nhiều hop và proxy | Phân tích trạng thái rollout và metric |
-| Giá trị nổi bật | Quản lý inbound | Bảo mật/quan sát east-west | Progressive delivery có kiểm soát |
+| Purpose | Entry routing | Service-to-service policy | Release orchestration |
+| Operational components | Controller, load balancer, certificates | Control plane, dataplane, certificates | Controller, CRDs, analysis provider, router integration |
+| Resource impact | Proxy/LB and controller | Proxy/node dataplane, control plane | Usually lighter than mesh, adds control-plane/CRDs |
+| Config risks | Misconfigured routes/TLS/policies | Misconfigured mTLS/policies/timeouts/retries | Misconfigured promotion/abort/ownership |
+| Debugging | DNS, TLS, routes, backends | Multiple hops and proxies | Rollout state and metric analysis |
+| Primary value | Inbound management | East-west security/observability | Controlled progressive delivery |
 
-Trước khi triển khai, trả lời:
+Before deploying, answer:
 
-- Ai trực và nâng cấp controller?
-- Ai sở hữu Gateway/VirtualService/HTTPRoute?
-- Ai phê duyệt policy và quyền cross-namespace?
-- Certificate được cấp/rotate ở đâu?
-- Metrics provider có sẵn và đáng tin cậy không?
-- Nếu controller down, traffic hiện tại có tiếp tục hoạt động không?
-- Nếu route config sai, có đường khôi phục độc lập không?
-- Có thể kiểm thử và rollback controller upgrade không?
+- Who is on-call for and upgrades the controller?
+- Who owns `Gateway`/`VirtualService`/`HTTPRoute`?
+- Who approves policies and cross-namespace permissions?
+- Where are certificates issued and rotated?
+- Is the metrics provider available and reliable?
+- If the controller goes down, does existing traffic keep flowing?
+- If route configs break, is there an independent recovery path?
+- Can controller upgrades be tested and rolled back?
 
-Không thêm thành phần nếu chưa có owner và runbook vận hành.
+Do not add components without owners and operational runbooks.
 
-## 17. Runbook: lựa chọn và kiểm tra traffic router cho Canary
+## 17. Runbook: Selecting and Verifying a Traffic Router for Canary
 
-**Bối cảnh:** checkout-api cần chuyển 10% request sang v2. Cluster đang có Ingress Controller; chưa có service mesh hoặc progressive rollout controller.
+**Context:** `checkout-api` needs to shift 10% of requests to v2. The cluster runs an Ingress Controller, with no service mesh or progressive rollout controller yet.
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Define Scope
 
-- Traffic cần split là inbound từ client hay east-west từ service khác?
-- Chỉ checkout-api hay nhiều service?
-- Có yêu cầu mTLS hoặc policy nội bộ không?
-- Có cần tự động pause/promote/abort không?
-- Metric nào phân biệt v1 và v2?
+- Is traffic to be split inbound from clients or east-west from other services?
+- Only `checkout-api` or multiple services?
+- Are mTLS or internal policies required?
+- Are automated pause/promote/abort required?
+- Which metric distinguishes v1 and v2?
 
-### Bước 2 — Kiểm tra router hiện có
+### Step 2 — Audit Existing Router
 
-- Xác định Ingress Controller implementation/version.
-- Kiểm tra có hỗ trợ weighted Canary và cách cấu hình.
-- Kiểm tra cookie/header affinity.
-- Xác minh route tới Service Candidate.
-- Kiểm tra cách GitOps quản lý annotation/weight.
+- Identify the Ingress Controller implementation and version.
+- Check whether weighted Canary is supported and how it is configured.
+- Check cookie/header affinity behavior.
+- Verify routes to the Candidate Service.
+- Check how GitOps manages annotations/weights.
 
-Nếu Ingress hiện tại đáp ứng split và pipeline có thể kiểm soát promotion, chưa cần mesh chỉ để làm Canary.
+If the current Ingress supports splitting and the pipeline can control promotion, you do not need a mesh merely for Canary.
 
-### Bước 3 — Tạo Candidate riêng
+### Step 3 — Create Isolated Candidate
 
-- Tạo Deployment v2 và Service Candidate.
-- Gắn label/version rõ ràng.
-- Đảm bảo readiness probe đúng.
-- Kiểm tra capacity và database compatibility.
-- Tạo route test nội bộ để xác minh Candidate.
+- Create v2 Deployment and Candidate Service.
+- Attach clear labels/versions.
+- Ensure accurate readiness probes.
+- Verify capacity and database compatibility.
+- Create an internal test route to validate Candidate.
 
-### Bước 4 — Chuyển traffic và quan sát
+### Step 4 — Shift Traffic and Observe
 
-- Chuyển weight 5% trước, không mở thẳng 10% nếu chưa có baseline.
-- Xác minh request thực sự đến Candidate.
-- So sánh error ratio, p95/p99 và business correctness với Stable.
-- Chờ đủ sample.
-- Pause nếu metric INCONCLUSIVE hoặc telemetry thiếu.
+- Start at 5% weight first; avoid jumping straight to 10% without baseline.
+- Verify requests actually hit the Candidate.
+- Compare error ratio, p95/p99, and business correctness against Stable.
+- Wait for adequate samples.
+- Pause if metrics are INCONCLUSIVE or telemetry is missing.
 
-### Bước 5 — Quyết định
+### Step 5 — Decide
 
-- PASS: tăng weight theo policy.
-- FAIL: abort và chuyển traffic về Stable.
-- INCONCLUSIVE: giữ weight, sửa telemetry hoặc thu thêm mẫu.
-- Ghi release ID, weight, metric window và người phê duyệt.
+- PASS: increment weight per policy.
+- FAIL: abort and shift traffic back to Stable.
+- INCONCLUSIVE: hold weight, fix telemetry, or collect more samples.
+- Record release ID, weight, metric window, and approver.
 
-### Bước 6 — Đánh giá có cần controller không
+### Step 6 — Evaluate Whether a Controller Is Needed
 
-Nếu quy trình cần nhiều bước, analysis lặp lại, approval, auto-abort và audit, đánh giá progressive rollout controller. Chỉ thêm mesh nếu cần kiểm soát east-west hoặc các tính năng mesh khác.
+If workflows demand multi-step automation, repeated analysis, approvals, auto-aborts, and auditing, evaluate a progressive rollout controller. Add a mesh only if east-west control or mesh-specific features are needed.
 
-## 18. Bài thực hành: chọn kiến trúc cho bốn dịch vụ
+## 18. Lab: Choosing Architectures for Four Services
 
-**Bối cảnh:** một cluster có bốn workload:
+**Context:** a cluster runs four workloads:
 
-- frontend public cần HTTPS và host routing.
-- checkout-api được gọi từ frontend và order-service.
-- payment-worker chỉ xử lý queue nội bộ.
-- pricing-api cần Canary vì thay đổi công thức giá có rủi ro cao.
+- Public `frontend` requiring HTTPS and host routing.
+- `checkout-api` called by `frontend` and `order-service`.
+- `payment-worker` processing only internal queues.
+- `pricing-api` requiring Canary because pricing formula changes carry high risk.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định workload nào cần inbound Gateway/Ingress.
-2. Xác định giao tiếp nào là north-south và east-west.
-3. Quyết định liệu toàn bộ cluster có cần service mesh hay chỉ một số workload.
-4. Thiết kế Stable/Candidate Service cho pricing-api.
-5. Chọn Ingress annotation, Gateway API weighted route hoặc mesh route phù hợp với traffic path.
-6. Xác định có cần rollout controller hay pipeline thủ công đủ.
-7. Đặt metric gate cho error ratio, p95 và amount/price correctness.
-8. Xác định controller nào sở hữu HTTPRoute/VirtualService/Ingress weight.
-9. Mô phỏng GitOps ghi đè weight do rollout controller thay đổi.
-10. Mô phỏng router hỗ trợ weight nhưng metric provider không phân biệt Candidate.
-11. Đánh giá CPU/memory/latency và vận hành nếu bổ sung mesh.
-12. Viết runbook pause, promote, abort và rollback.
+1. Identify which workloads need inbound Gateway/Ingress.
+2. Classify north-south vs. east-west traffic.
+3. Decide whether the whole cluster needs a service mesh or only specific workloads.
+4. Design Stable/Candidate Services for `pricing-api`.
+5. Choose Ingress annotations, Gateway API weighted routes, or mesh routes matching the traffic path.
+6. Decide whether a rollout controller is needed or manual pipelines suffice.
+7. Set metric gates for error ratio, p95, and amount/price correctness.
+8. Define which controller owns `HTTPRoute`/`VirtualService`/Ingress weights.
+9. Simulate GitOps overwriting weights updated by a rollout controller.
+10. Simulate a router supporting weights while the metrics provider fails to separate Candidate.
+11. Assess CPU/memory/latency and operational cost of adding a mesh.
+12. Write runbooks for pause, promote, abort, and rollback.
 
-### Ma trận quyết định mẫu
+### Sample Decision Matrix
 
-| Workload | Entry requirement | East-west requirement | Rollout requirement | Thành phần có thể chọn |
+| Workload | Entry requirement | East-west requirement | Rollout requirement | Possible component choices |
 |---|---|---|---|---|
-| frontend | Public HTTPS, host/path | Gọi checkout-api | Rolling Update | Ingress/Gateway + Deployment |
-| checkout-api | Có thể chỉ internal hoặc public qua Gateway | Gọi payment/order | Rolling Update/Blue-Green tùy rủi ro | Service + Deployment; mesh nếu có yêu cầu policy |
-| payment-worker | Không cần public ingress | Queue/database | Rolling Update, drain job | Deployment/Service nội bộ; mesh nếu cần identity/policy |
-| pricing-api | Route nội bộ hoặc qua Gateway | Nhiều caller | Canary theo metric | Weighted router + rollout controller + metrics |
+| `frontend` | Public HTTPS, host/path | Calls `checkout-api` | Rolling Update | Ingress/Gateway + Deployment |
+| `checkout-api` | Internal only or public via Gateway | Calls payment/order | Rolling Update / Blue-Green by risk | Service + Deployment; mesh if policy required |
+| `payment-worker` | No public ingress | Queue/database | Rolling Update, drain jobs | Internal Deployment/Service; mesh if identity/policy needed |
+| `pricing-api` | Internal or Gateway route | Multiple callers | Metric-driven Canary | Weighted router + rollout controller + metrics |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Tạo Ingress resource có đủ để expose ứng dụng không?**  
-   *Không. Cluster cần Ingress Controller tương ứng để thực thi resource.*
+1. **Is creating an Ingress resource enough to expose an app?**  
+   *No. The cluster needs a matching Ingress Controller to reconcile the resource.*
 
-2. **Ingress có mặc định hỗ trợ weighted Canary không?**  
-   *Không. Khả năng này phụ thuộc Ingress Controller hoặc tính năng của Gateway implementation.*
+2. **Does Ingress support weighted Canary by default?**  
+   *No. That depends on the Ingress Controller or Gateway implementation capabilities.*
 
-3. **Service mesh có thay thế rollout controller không?**  
-   *Không. Mesh có thể cung cấp traffic policy và telemetry; rollout controller điều phối các bước phát hành và quyết định promotion/abort.*
+3. **Does a service mesh replace a rollout controller?**  
+   *No. A mesh provides traffic policies and telemetry; a rollout controller orchestrates release steps and promotion/abort decisions.*
 
-4. **Kubernetes Deployment native có tự phân tích SLO để tăng Canary weight không?**  
-   *Không. Deployment hỗ trợ Recreate/RollingUpdate; progressive analysis cần pipeline/controller và metric integration.*
+4. **Does native Kubernetes Deployment analyze SLOs to raise Canary weights?**  
+   *No. Deployment supports Recreate/RollingUpdate; progressive analysis requires pipelines/controllers and metric integrations.*
 
-5. **Khi nào chưa cần service mesh?**  
-   *Khi số service ít, giao tiếp đơn giản và chưa có yêu cầu east-west về identity, mTLS, policy hoặc telemetry mà nền tảng hiện tại không đáp ứng.*
+5. **When is a service mesh unnecessary?**  
+   *When service count is small, communication is simple, and no unmet east-west requirements exist for identity, mTLS, policy, or telemetry.*
 
-6. **Nếu rollout controller và GitOps cùng sửa weight thì sao?**  
-   *Có thể xảy ra drift và ghi đè qua lại; phải xác định ownership của resource/field và cấu hình sync policy phù hợp.*
+6. **What happens if a rollout controller and GitOps both edit weights?**  
+   *Drift and mutual overwrites occur; establish explicit resource/field ownership and configure sync policies accordingly.*
 
-## 19. Checklist trước khi bổ sung Ingress, Mesh hoặc Rollout Controller
+## 19. Pre-Addition Checklist for Ingress, Mesh, or Rollout Controllers
 
 **Traffic path**
 
-- [ ] Đã phân loại north-south và east-west traffic.
-- [ ] Xác định protocol HTTP, HTTPS, gRPC, TCP hoặc streaming.
-- [ ] Xác định điểm TLS termination và certificate owner.
-- [ ] Biết request có đi qua proxy/dataplane nào.
-- [ ] Có cách xác minh backend/version nhận request.
+- [ ] North-south and east-west traffic classified.
+- [ ] Protocols identified: HTTP, HTTPS, gRPC, TCP, or streaming.
+- [ ] TLS termination points and certificate owners defined.
+- [ ] Known which proxies/dataplanes requests traverse.
+- [ ] Ability to verify which backend/version served a request.
 
 **Ingress/Gateway**
 
-- [ ] Có controller/implementation và version được hỗ trợ.
-- [ ] Host/path/listener/route ownership rõ.
-- [ ] TLS, DNS, WAF và network policy được kiểm tra.
-- [ ] Weighted routing/filters được xác minh nếu cần Canary.
-- [ ] Có quy trình review diff và rollback route.
+- [ ] Supported controller/implementation and version in place.
+- [ ] Clear ownership for hosts/paths/listeners/routes.
+- [ ] TLS, DNS, WAF, and network policies verified.
+- [ ] Weighted routing/filters verified if Canary is needed.
+- [ ] Diff review and route rollback procedures established.
 
 **Service mesh**
 
-- [ ] Có nhu cầu east-west cụ thể như mTLS, identity, policy hoặc telemetry.
-- [ ] Đánh giá tài nguyên, latency và compatibility.
-- [ ] Có owner cho control plane, dataplane và certificate lifecycle.
-- [ ] Retry/timeout không bị nhân đôi giữa các lớp.
-- [ ] Có cách debug traffic và thoát/rollback mesh.
+- [ ] Concrete east-west requirements exist (mTLS, identity, policies, or telemetry).
+- [ ] Resource, latency, and compatibility impacts evaluated.
+- [ ] Clear owners for control plane, dataplane, and certificate lifecycle.
+- [ ] Retries/timeouts do not multiply across layers.
+- [ ] Traffic debugging and mesh exit/rollback path ready.
 
 **Progressive rollout**
 
-- [ ] Stable/Candidate được phân biệt.
-- [ ] Router hỗ trợ cách split mong muốn.
-- [ ] Metric có label version/track và denominator đúng.
-- [ ] Analysis có minimum sample và observation window.
-- [ ] Có PASS/FAIL/INCONCLUSIVE và hành động tương ứng.
-- [ ] Có pause, promote, abort và rollback.
-- [ ] Ownership giữa GitOps và rollout controller không xung đột.
+- [ ] Stable and Candidate separated.
+- [ ] Router supports the desired traffic split.
+- [ ] Metrics include version/track labels and accurate denominators.
+- [ ] Analysis defines minimum samples and observation windows.
+- [ ] PASS/FAIL/INCONCLUSIVE outcomes and actions defined.
+- [ ] Pause, promote, abort, and rollback paths verified.
+- [ ] Ownership between GitOps and rollout controller free of conflicts.
 
-**Vận hành**
+**Operations**
 
-- [ ] Có người trực, runbook và quy trình nâng cấp.
-- [ ] Có kiểm tra failure mode khi controller/metrics/router lỗi.
-- [ ] Không thêm lớp hạ tầng nếu chưa có yêu cầu và owner.
-- [ ] Có staging/rehearsal để kiểm tra cutover.
-- [ ] Đo chi phí tài nguyên và độ trễ sau khi triển khai.
+- [ ] On-call owners, runbooks, and upgrade procedures ready.
+- [ ] Failure modes checked when controller/metrics/router fail.
+- [ ] No infrastructure layer added without real requirements and owners.
+- [ ] Staging/rehearsal used to test cutovers.
+- [ ] Resource cost and latency measured post-deployment.
 
-**Kết luận:** Ingress/Gateway quản lý đường traffic đi vào cluster; service mesh quản lý giao tiếp và policy giữa các service; progressive rollout controller điều phối các bước phát hành và quyết định promotion/abort dựa trên health và metric. Kubernetes Service/Deployment native vẫn là nền tảng đủ dùng cho nhiều workload có Rolling Update đơn giản. Chỉ bổ sung lớp mới khi có yêu cầu rõ về routing, east-west security/observability hoặc progressive delivery; đồng thời xác định router, metric provider và controller nào sở hữu từng resource/field để tránh xung đột reconcile.
+**Conclusion:** Ingress/Gateway manages inbound cluster traffic; service meshes manage inter-service communication and policies; progressive rollout controllers orchestrate release steps and drive promotion/abort decisions using health and metrics. Native Kubernetes Services and Deployments remain completely adequate for many workloads using simple Rolling Updates. Add extra layers only for clear routing, east-west security/observability, or progressive delivery needs—and explicitly define which router, metric provider, and controller owns each resource and field to prevent reconciliation conflicts.

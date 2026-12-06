@@ -1,58 +1,58 @@
-# Cấu hình auth provider thật và callback theo domain triển khai
+# Configuring Real Auth Providers and Callbacks for the Deployment Domain
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học thuộc chương **Triển khai** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After this lesson in the **Deployment** chapter of **DEVOPS_BACKSTAGE**, you can:
 
-1. Phân biệt đăng nhập vào Backstage với việc ủy quyền truy cập dịch vụ bên thứ ba.
-2. Chọn auth provider phù hợp với hệ thống định danh của tổ chức, ví dụ GitHub, Google, Okta hoặc identity proxy.
-3. Tạo OAuth/OIDC application với đúng Homepage URL, JavaScript origin, redirect URI và sign-out URI.
-4. Cài đặt provider module vào Auth backend và cấu hình SignInPage ở frontend.
-5. Thiết lập sign-in resolver để ánh xạ identity bên ngoài sang User entity trong Software Catalog.
-6. Cấu hình client ID, client secret, environment và session cho môi trường production.
-7. Phân biệt app.baseUrl, backend.baseUrl, backend.listen và callback URL.
-8. Cấu hình callback theo domain public khi Backstage chạy sau ingress, reverse proxy hoặc dùng frontend/backend domain riêng.
-9. Kiểm tra TLS, CORS, cookie, origin và route forwarding trong luồng OAuth.
-10. Xác minh đăng nhập end-to-end, xử lý lỗi redirect_uri_mismatch, origin mismatch và User not found.
-11. Bảo vệ credential, resolver, provider scope và production sign-in policy.
-12. Lập checklist thay domain, rotate secret và vận hành auth provider trong DEVOPS_BACKSTAGE.
+1. Distinguish signing into Backstage from delegating access to third-party services.
+2. Select an auth provider suited to the organization's identity system, such as GitHub, Google, Okta, or an identity proxy.
+3. Create an OAuth/OIDC application with the right Homepage URL, JavaScript origin, redirect URI, and sign-out URI.
+4. Install a provider module into the Auth backend and configure `SignInPage` on the frontend.
+5. Configure a sign-in resolver to map an external identity to a `User` entity in the Software Catalog.
+6. Configure client ID, client secret, environment, and sessions for production.
+7. Distinguish `app.baseUrl`, `backend.baseUrl`, `backend.listen`, and the callback URL.
+8. Configure callbacks for public domains when Backstage runs behind an ingress, reverse proxy, or uses separate frontend/backend domains.
+9. Verify TLS, CORS, cookies, origins, and route forwarding in the OAuth flow.
+10. Verify end-to-end login and troubleshoot `redirect_uri_mismatch`, origin mismatch, and `User not found`.
+11. Protect credentials, resolvers, provider scopes, and production sign-in policies.
+12. Build checklists for domain changes, secret rotation, and operating auth providers in DEVOPS_BACKSTAGE.
 
-## 1. Vì sao cần cấu hình auth provider thật?
+## 1. Why configure a real auth provider?
 
-Backstage thường bắt đầu bằng guest sign-in để developer có thể chạy portal trên máy cá nhân. Guest provider gán mọi người dùng vào cùng một identity. Cách này hữu ích khi học hoặc kiểm tra giao diện, nhưng không phù hợp với production vì hệ thống không biết chính xác ai đang đăng nhập.
+Backstage often starts with guest sign-in so developers can run the portal on their local machines. The Guest provider maps every user to the same identity. This is helpful when learning or inspecting the UI, but unsuitable for production because the system cannot identify who is actually signing in.
 
-Khi triển khai DEVOPS_BACKSTAGE cho tổ chức, cần kết nối Backstage với hệ thống định danh thật:
+When deploying DEVOPS_BACKSTAGE for an organization, connect Backstage to a real identity system:
 
-- GitHub hoặc GitHub Enterprise OAuth cho tổ chức quản lý tài khoản trên GitHub.
-- Google OAuth cho tổ chức dùng Google Workspace.
-- Okta hoặc một nhà cung cấp OpenID Connect (OIDC) cho corporate identity.
-- Microsoft Entra ID, GitLab hoặc các provider được Backstage hỗ trợ.
-- AWS ALB, Google IAP hoặc Cloudflare Access nếu tổ chức xác thực người dùng ở identity-aware proxy.
+- GitHub or GitHub Enterprise OAuth for organizations managing accounts on GitHub.
+- Google OAuth for organizations using Google Workspace.
+- Okta or an OpenID Connect (OIDC) provider for corporate identity.
+- Microsoft Entra ID, GitLab, or other providers supported by Backstage.
+- AWS ALB, Google IAP, or Cloudflare Access if the organization authenticates users at an identity-aware proxy.
 
-Cấu hình provider cần khớp với domain triển khai. Một ứng dụng chạy ở localhost có thể dùng callback localhost; khi deploy sau HTTPS ingress, Identity Provider phải chuyển trình duyệt về callback public của Auth backend. Nếu URL đăng ký không khớp với URL mà Backstage sử dụng, provider sẽ từ chối OAuth flow.
+Provider settings must match the deployment domain. An app running on localhost can use a localhost callback; when deployed behind HTTPS ingress, the Identity Provider must redirect the browser back to the Auth backend's public callback. If the registered URL does not match the URL Backstage uses, the provider will reject the OAuth flow.
 
-Một cấu hình hoàn chỉnh có ba phần:
+A complete configuration has three parts:
 
-1. Provider application trên hệ thống định danh: client ID, client secret, allowed origin và redirect URI.
-2. Backstage Auth backend: provider module, cấu hình credentials, callback endpoint và sign-in resolver.
-3. Backstage frontend: SignInPage hiển thị phương thức đăng nhập và gửi kết quả tới ứng dụng.
+1. Provider application in the identity system: client ID, client secret, allowed origin, and redirect URI.
+2. Backstage Auth backend: provider module, credentials configuration, callback endpoint, and sign-in resolver.
+3. Backstage frontend: `SignInPage` displaying the sign-in method and delivering the result to the app.
 
-Thiếu một trong ba phần có thể khiến provider đã được tạo nhưng người dùng vẫn không đăng nhập được.
+Missing any one of these three parts can leave the provider created yet users still unable to sign in.
 
-## 2. Phân biệt sign-in và access delegation
+## 2. Distinguishing sign-in and access delegation
 
-Backstage auth hỗ trợ hai mục đích khác nhau.
+Backstage auth supports two different purposes.
 
-| Mục đích | Ý nghĩa | Ví dụ |
+| Purpose | Meaning | Example |
 | --- | --- | --- |
-| Sign-in | Xác định người đang sử dụng Backstage và tạo Backstage user identity | Nhân viên đăng nhập portal bằng GitHub hoặc Okta |
-| Access delegation | Cho phép plugin gọi dịch vụ bên thứ ba thay mặt người dùng | Plugin CI/CD dùng GitHub token để xem workflow hoặc yêu cầu chạy lại build |
+| Sign-in | Identifies the person using Backstage and creates a Backstage user identity | An employee signs into the portal using GitHub or Okta |
+| Access delegation | Allows plugins to call third-party services on the user's behalf | A CI/CD plugin uses a GitHub token to view workflows or trigger a rebuild |
 
-Một provider có thể được cấu hình để phục vụ access delegation mà chưa được phép sign-in. Muốn dùng provider làm phương thức đăng nhập, cần khai báo sign-in resolver ở backend và thêm provider vào SignInPage ở frontend.
+A provider can be configured for access delegation without being permitted for sign-in. To use a provider as a login method, declare a sign-in resolver in the backend and add the provider to `SignInPage` in the frontend.
 
-Một tổ chức có thể cài nhiều provider cho các plugin khác nhau, nhưng thường chỉ cần một provider chính để sign-in. Nếu cho phép cùng một người đăng nhập bằng nhiều provider, các resolver phải ánh xạ họ về cùng một Backstage user identity. Nếu không, một người có thể nhận nhiều identity hoặc quyền sở hữu không nhất quán.
+An organization may install multiple providers for various plugins, yet typically needs only one primary provider for sign-in. If allowing the same person to sign in with multiple providers, resolvers must map them to the exact same Backstage user identity. Otherwise, one person could receive multiple identities or inconsistent ownership.
 
-### 2.1. Luồng OAuth tổng quát
+### 2.1. General OAuth flow
 
 ~~~mermaid
 sequenceDiagram
@@ -62,70 +62,70 @@ sequenceDiagram
     participant I as Identity Provider
     participant C as Software Catalog
 
-    B->>F: Mở portal và chọn Sign in
+    B->>F: Open portal and choose Sign in
     F->>A: GET /api/auth/github/start
-    A->>I: Redirect tới OAuth authorize
-    I->>B: Hiển thị trang đăng nhập và consent
-    B->>I: Người dùng xác thực
-    I->>A: Redirect về /api/auth/github/handler/frame
-    A->>I: Đổi authorization code lấy token
-    A->>C: Sign-in resolver tìm User entity
-    C-->>A: User entity và ownership
-    A-->>F: Trả auth response qua popup
-    F-->>B: Hoàn tất đăng nhập vào Backstage
+    A->>I: Redirect to OAuth authorize
+    I->>B: Display login and consent page
+    B->>I: User authenticates
+    I->>A: Redirect back to /api/auth/github/handler/frame
+    A->>I: Exchange authorization code for token
+    A->>C: Sign-in resolver looks up User entity
+    C-->>A: User entity and ownership
+    A-->>F: Return auth response via popup
+    F-->>B: Complete sign-in to Backstage
 ~~~
 
-Các endpoint thường gặp của một provider:
+Common endpoints for a provider:
 
-| Endpoint | Vai trò |
+| Endpoint | Role |
 | --- | --- |
-| /api/auth/{provider}/start | Bắt đầu luồng xác thực và redirect tới Identity Provider |
-| /api/auth/{provider}/handler/frame | Nhận callback OAuth và hoàn tất xử lý trong popup |
-| /api/auth/{provider}/refresh | Làm mới session/token khi provider hỗ trợ |
-| /api/auth/{provider}/logout | Kết thúc session của provider khi được hỗ trợ |
+| `/api/auth/{provider}/start` | Starts the authentication flow and redirects to the Identity Provider |
+| `/api/auth/{provider}/handler/frame` | Receives the OAuth callback and completes handling inside the popup |
+| `/api/auth/{provider}/refresh` | Refreshes the session/token when supported by the provider |
+| `/api/auth/{provider}/logout` | Ends the provider session when supported |
 
-Callback thường là endpoint handler/frame. Đây là địa chỉ mà Identity Provider gọi lại sau khi người dùng hoàn tất đăng nhập. Nó thuộc Auth backend, không phải trang chủ frontend.
+The callback is typically the `handler/frame` endpoint. This is the address the Identity Provider calls back after the user finishes logging in. It belongs to the Auth backend, not the frontend homepage.
 
-## 3. Hiểu đúng các URL của Backstage
+## 3. Getting Backstage URLs right
 
-Bốn cấu hình thường bị nhầm khi deploy là app.baseUrl, backend.baseUrl, backend.listen và callback URL.
+Four settings commonly confused during deployment are `app.baseUrl`, `backend.baseUrl`, `backend.listen`, and the callback URL.
 
-| Giá trị | Ý nghĩa | Ví dụ production |
+| Setting | Meaning | Production example |
 | --- | --- | --- |
-| app.baseUrl | URL public của frontend mà người dùng thấy trên browser | https://backstage.example.com |
-| backend.baseUrl | URL public mà frontend dùng để gọi backend | https://backstage.example.com |
-| backend.listen | Địa chỉ và port mà backend process bind bên trong container/host | 0.0.0.0:7007 |
-| OAuth callback URL | URL public của Auth backend để Identity Provider redirect về | https://backstage.example.com/api/auth/github/handler/frame |
+| `app.baseUrl` | Public URL of the frontend seen by users in their browser | `https://backstage.example.com` |
+| `backend.baseUrl` | Public URL used by the frontend to call the backend | `https://backstage.example.com` |
+| `backend.listen` | Address and port the backend process binds inside the container/host | `0.0.0.0:7007` |
+| OAuth callback URL | Public URL of the Auth backend for Identity Provider redirects | `https://backstage.example.com/api/auth/github/handler/frame` |
 
 ### 3.1. app.baseUrl
 
-app.baseUrl phải khớp origin người dùng nhìn thấy trên thanh địa chỉ trình duyệt, bao gồm scheme và hostname, cùng port nếu có.
+`app.baseUrl` must match the origin users see in the browser address bar, including scheme, hostname, and port if any.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 app:
   baseUrl: https://backstage.example.com
 ~~~
 
-Nếu người dùng mở portal bằng https://portal.example.com nhưng app.baseUrl lại đặt thành http://backstage.internal:3000, Auth backend có thể từ chối origin khi hoàn tất sign-in.
+If users open the portal at `https://portal.example.com` while `app.baseUrl` is set to `http://backstage.internal:3000`, the Auth backend can reject the origin when completing sign-in.
 
-Không đặt app.baseUrl thành Kubernetes service name, Docker hostname hoặc địa chỉ localhost trong production.
+Do not set `app.baseUrl` to a Kubernetes service name, Docker hostname, or `localhost` in production.
 
 ### 3.2. backend.baseUrl
 
-backend.baseUrl là URL mà frontend dùng để truy cập Backstage backend. Với triển khai cùng domain, nó thường giống app.baseUrl vì reverse proxy nhận request public rồi route các path API về backend.
+`backend.baseUrl` is the URL the frontend uses to reach the Backstage backend. For same-domain deployments, it usually matches `app.baseUrl` because the reverse proxy receives public requests and routes API paths to the backend.
 
 ~~~yaml
 backend:
   baseUrl: https://backstage.example.com
 ~~~
 
-Nếu frontend và backend được public qua hai domain khác nhau, backend.baseUrl phải là domain backend mà browser truy cập được. Không dùng internal service DNS làm backend.baseUrl nếu browser không thể phân giải hoặc kết nối tới địa chỉ đó.
+If the frontend and backend are exposed on two different domains, `backend.baseUrl` must be the backend domain reachable by browsers. Never use an internal service DNS as `backend.baseUrl` if browsers cannot resolve or connect to that address.
 
 ### 3.3. backend.listen
 
-backend.listen điều khiển nơi backend process lắng nghe. Giá trị này có thể là địa chỉ nội bộ trong container:
+`backend.listen` controls where the backend process listens. This value can be an internal address inside the container:
 
 ~~~yaml
 backend:
@@ -134,40 +134,40 @@ backend:
     port: 7007
 ~~~
 
-backend.listen không phải callback URL. Một backend có thể listen trên 0.0.0.0:7007 nhưng được reverse proxy public qua https://backstage.example.com.
+`backend.listen` is not the callback URL. A backend can listen on `0.0.0.0:7007` while being publicly exposed by a reverse proxy at `https://backstage.example.com`.
 
 ### 3.4. Callback URL
 
-Với GitHub provider, callback mặc định thường có dạng:
+With the GitHub provider, the default callback typically takes the form:
 
 ~~~text
 https://BACKEND_PUBLIC_DOMAIN/api/auth/github/handler/frame
 ~~~
 
-Nếu Auth backend được public tại https://backstage.example.com, callback tương ứng là:
+If the Auth backend is exposed at `https://backstage.example.com`, the corresponding callback is:
 
 ~~~text
 https://backstage.example.com/api/auth/github/handler/frame
 ~~~
 
-Callback cần thỏa mãn:
+The callback must satisfy:
 
-- Có scheme HTTPS trong production.
-- Có đúng hostname public mà Identity Provider có thể truy cập.
-- Có đúng provider ID trong path, ví dụ github, google hoặc okta.
-- Có đúng path /api/auth/{provider}/handler/frame.
-- Không bị reverse proxy rewrite hoặc strip path sai.
-- Được khai báo chính xác trong OAuth/OIDC application.
+- Uses HTTPS scheme in production.
+- Has the exact public hostname reachable by the Identity Provider.
+- Has the exact provider ID in the path, e.g., `github`, `google`, or `okta`.
+- Has the exact path `/api/auth/{provider}/handler/frame`.
+- Is not incorrectly rewritten or path-stripped by a reverse proxy.
+- Is declared accurately in the OAuth/OIDC application.
 
-Không đăng ký callback bằng localhost, hostname nội bộ, IP private hoặc HTTP nếu portal production chạy bằng HTTPS.
+Never register a callback with `localhost`, an internal hostname, a private IP, or HTTP when the production portal runs on HTTPS.
 
-## 4. Chọn topology domain khi triển khai
+## 4. Choosing a domain topology for deployment
 
-Có hai topology phổ biến. Hãy quyết định topology trước khi tạo OAuth application để tránh thay callback sau khi đã phát hành.
+There are two common topologies. Decide on the topology before creating the OAuth application to avoid changing callbacks after release.
 
-### 4.1. Frontend và backend cùng public domain
+### 4.1. Frontend and backend on the same public domain
 
-Đây là cấu hình đơn giản thường được khuyến nghị:
+This is the simple, commonly recommended setup:
 
 ~~~text
 Browser
@@ -183,7 +183,7 @@ Ingress / Reverse Proxy
                  Auth Backend
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~yaml
 app:
@@ -206,11 +206,11 @@ Authorization callback URL:
 https://backstage.example.com/api/auth/github/handler/frame
 ~~~
 
-Trong topology này, browser và API dùng cùng origin. Reverse proxy phải route /api/* về backend và route phần còn lại tới frontend. Callback public vẫn đi qua reverse proxy nhưng cuối cùng phải tới Auth backend.
+In this topology, browser and APIs share the same origin. The reverse proxy must route `/api/*` to the backend and everything else to the frontend. The public callback still passes through the reverse proxy and ultimately reaches the Auth backend.
 
-### 4.2. Frontend và backend dùng domain riêng
+### 4.2. Frontend and backend on separate domains
 
-Một số tổ chức public frontend và backend qua hai subdomain:
+Some organizations expose frontend and backend across two subdomains:
 
 ~~~text
 Browser
@@ -227,7 +227,7 @@ https://portal-api.example.com
 Auth Backend
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~yaml
 app:
@@ -253,42 +253,42 @@ Authorization callback URL:
 https://portal-api.example.com/api/auth/github/handler/frame
 ~~~
 
-Trong trường hợp này:
+In this case:
 
-- app.baseUrl là frontend origin.
-- backend.baseUrl là backend origin public.
-- backend.cors.origin phải cho phép chính xác frontend origin.
-- Nếu frontend cần gửi credential/cookie tới backend, CORS phải hỗ trợ credentials và không dùng wildcard origin.
-- Cả hai domain cần TLS hợp lệ.
-- Browser phải truy cập được backend API và callback endpoint.
+- `app.baseUrl` is the frontend origin.
+- `backend.baseUrl` is the public backend origin.
+- `backend.cors.origin` must permit the exact frontend origin.
+- If the frontend needs to send credentials/cookies to the backend, CORS must support credentials and not use a wildcard origin.
+- Both domains require valid TLS.
+- Browsers must be able to reach both the backend API and the callback endpoint.
 
-Không dùng CORS wildcard khi bật credentials. Chỉ cho phép origin thực sự cần thiết.
+Do not use a CORS wildcard when credentials are enabled. Allow only the origins strictly needed.
 
-### 4.3. Tránh deploy dưới path prefix chưa được kiểm chứng
+### 4.3. Avoid deploying under unverified path prefixes
 
-Một số ingress đặt portal dưới path như /developer hoặc /backstage. Cấu hình subpath có thể ảnh hưởng asset path, API route, callback URI và reverse proxy rewrite.
+Some ingresses place the portal under a subpath such as `/developer` or `/backstage`. Subpath configurations can affect asset paths, API routes, callback URIs, and reverse proxy rewrites.
 
-Nếu triển khai dạng này, cần xác minh phiên bản Backstage và ingress hỗ trợ base path theo đúng cách. Không tự thêm prefix vào callback URL rồi kỳ vọng Backstage tự nhận diện. Hãy kiểm tra public route cuối cùng mà Auth backend thực sự nhận được và đăng ký đúng URI đó với Identity Provider.
+If deploying this way, verify that your Backstage version and ingress support base paths properly. Do not prepend a prefix to the callback URL expecting Backstage to detect it automatically. Inspect the final public route the Auth backend actually receives and register that exact URI with the Identity Provider.
 
-Nếu có thể, dùng một subdomain riêng như backstage.example.com để giảm độ phức tạp của routing và OAuth callback.
+If possible, use a dedicated subdomain like `backstage.example.com` to reduce routing and OAuth callback complexity.
 
-## 5. Tạo OAuth application thật trên GitHub
+## 5. Creating a real OAuth application on GitHub
 
-Ví dụ chính của bài dùng GitHub OAuth. Các bước tương tự áp dụng cho provider khác nhưng tên trường có thể khác.
+The primary example in this lesson uses GitHub OAuth. Similar steps apply to other providers, though field names may vary.
 
-### 5.1. Tạo OAuth App
+### 5.1. Creating the OAuth App
 
-Trong GitHub Developer Settings, tạo OAuth App cho Backstage.
+In GitHub Developer Settings, create an OAuth App for Backstage.
 
-Thiết lập:
+Settings:
 
-| Trường GitHub | Giá trị |
+| GitHub field | Value |
 | --- | --- |
 | Application name | Backstage Developer Portal |
-| Homepage URL | URL frontend public |
-| Authorization callback URL | URL public của Auth backend kết thúc bằng /api/auth/github/handler/frame |
+| Homepage URL | Public frontend URL |
+| Authorization callback URL | Public Auth backend URL ending in `/api/auth/github/handler/frame` |
 
-Ví dụ nếu dùng cùng domain:
+Example when sharing a domain:
 
 ~~~text
 Homepage URL:
@@ -298,7 +298,7 @@ Authorization callback URL:
 https://backstage.example.com/api/auth/github/handler/frame
 ~~~
 
-Nếu backend ở domain riêng:
+If the backend is on a separate domain:
 
 ~~~text
 Homepage URL:
@@ -308,43 +308,43 @@ Authorization callback URL:
 https://portal-api.example.com/api/auth/github/handler/frame
 ~~~
 
-Homepage URL và callback URL có mục đích khác nhau. Homepage là trang người dùng sử dụng; callback là endpoint backend nhận authorization response.
+Homepage URL and callback URL serve different purposes. Homepage is where users go; callback is the backend endpoint receiving the authorization response.
 
-### 5.2. Lưu Client ID và Client Secret
+### 5.2. Storing Client ID and Client Secret
 
-Sau khi tạo OAuth App, GitHub cung cấp Client ID và Client Secret.
+After creating the OAuth App, GitHub provides a Client ID and Client Secret.
 
-- Client ID được dùng để nhận diện OAuth application.
-- Client Secret được dùng bởi Auth backend khi đổi authorization code lấy token.
-- Không đưa Client Secret vào frontend bundle.
-- Không commit secret vào app-config.yaml.
-- Không gửi secret qua template input, Catalog annotation hoặc log.
-- Dùng secret manager hoặc environment variables của runtime.
+- Client ID identifies the OAuth application.
+- Client Secret is used by the Auth backend when exchanging the authorization code for a token.
+- Never put the Client Secret in the frontend bundle.
+- Never commit secrets to `app-config.yaml`.
+- Never pass secrets via template inputs, Catalog annotations, or logs.
+- Use a secret manager or runtime environment variables.
 
-Không dùng một OAuth App duy nhất cho local, staging và production nếu điều đó làm callback và quyền truy cập khó kiểm soát. Tách application theo môi trường giúp quản lý redirect URI, secret và quyền rõ ràng hơn.
+Do not share a single OAuth App across local, staging, and production if that makes callbacks and access harder to control. Separating applications by environment keeps redirect URIs, secrets, and permissions clear.
 
-### 5.3. OAuth App và GitHub App
+### 5.3. OAuth App and GitHub App
 
-GitHub OAuth App và GitHub App có cách quản lý scope khác nhau.
+GitHub OAuth Apps and GitHub Apps manage scopes differently.
 
-- OAuth App dùng OAuth scopes được yêu cầu trong luồng xác thực.
-- GitHub App quản lý quyền theo cấu hình installation của app; scope yêu cầu từ frontend không thay thế quyền đã cấp cho GitHub App.
-- Kiểm tra README của các plugin GitHub đang dùng để biết quyền cần thiết.
-- Chỉ cấp quyền tối thiểu phục vụ tính năng cần thiết.
+- OAuth Apps use OAuth scopes requested during the authentication flow.
+- GitHub Apps manage permissions via the app's installation configuration; scopes requested from the frontend do not override permissions granted to the GitHub App.
+- Check the README of installed GitHub plugins to see required permissions.
+- Grant only the minimum permissions needed for required features.
 
-Không cấp quyền repository write hoặc organization administration chỉ để người dùng đăng nhập vào Backstage.
+Never grant repository write or organization administration permissions just so users can sign into Backstage.
 
-## 6. Cài GitHub provider vào Auth backend
+## 6. Installing the GitHub provider into the Auth backend
 
-Với Backstage backend system mới, provider được cài bằng backend module.
+With the new Backstage backend system, providers are installed as backend modules.
 
-Từ thư mục gốc Backstage:
+From the Backstage root directory:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-auth-backend-module-github-provider
 ~~~
 
-Trong packages/backend/src/index.ts, đăng ký Auth backend và GitHub provider module:
+In `packages/backend/src/index.ts`, register the Auth backend and the GitHub provider module:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -354,16 +354,16 @@ const backend = createBackend();
 backend.add(import('@backstage/plugin-auth-backend'));
 backend.add(import('@backstage/plugin-auth-backend-module-github-provider'));
 
-// Các plugin và module khác của ứng dụng được đăng ký tại đây.
+// Other plugins and modules of the application are registered here.
 
 backend.start();
 ~~~
 
-Nếu project đã đăng ký auth backend, không thêm trùng plugin. Chỉ xác minh module GitHub provider đã được cài và nạp trong cùng backend instance.
+If the project already registers the auth backend, do not add the plugin twice. Just confirm the GitHub provider module is installed and loaded in the same backend instance.
 
-### 6.1. Cấu hình provider ID
+### 6.1. Configuring the provider ID
 
-Trong cấu hình, provider ID là github:
+In config, the provider ID is `github`:
 
 ~~~yaml
 auth:
@@ -374,11 +374,11 @@ auth:
         clientSecret: ${AUTH_GITHUB_CLIENT_SECRET}
 ~~~
 
-Provider ID trong config phải tương ứng với module provider đã đăng ký. Nếu config dùng github nhưng backend không nạp GitHub provider module, Auth backend không thể xử lý provider đó.
+The provider ID in config must match the registered provider module. If config uses `github` but the backend does not load the GitHub provider module, the Auth backend cannot handle that provider.
 
-## 7. Cấu hình app-config cho production
+## 7. Configuring app-config for production
 
-Ví dụ sau dùng frontend và backend cùng public domain:
+The following example uses the same public domain for frontend and backend:
 
 ~~~yaml
 app:
@@ -403,13 +403,13 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Các giá trị AUTH_GITHUB_CLIENT_ID và AUTH_GITHUB_CLIENT_SECRET phải được inject vào process backend từ secret manager hoặc runtime environment.
+`AUTH_GITHUB_CLIENT_ID` and `AUTH_GITHUB_CLIENT_SECRET` must be injected into the backend process from a secret manager or runtime environment.
 
-### 7.1. Cấu hình riêng theo môi trường
+### 7.1. Environment-specific configuration
 
-Có thể giữ cấu hình chung trong app-config.yaml và cấu hình riêng trong app-config.production.yaml.
+Keep shared config in `app-config.yaml` and environment-specific config in `app-config.production.yaml`.
 
-Ví dụ file production:
+Production file example:
 
 ~~~yaml
 app:
@@ -430,7 +430,7 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Trong file development:
+In the development file:
 
 ~~~yaml
 app:
@@ -451,11 +451,11 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Backstage chọn provider configuration tương ứng với auth.environment. Nếu auth.environment là production nhưng chỉ khai báo github.development, provider sẽ không có cấu hình đúng môi trường.
+Backstage selects the provider configuration matching `auth.environment`. If `auth.environment` is `production` while only `github.development` is declared, the provider will lack configuration for the active environment.
 
-### 7.2. Biến môi trường và secret
+### 7.2. Environment variables and secrets
 
-Một số biến thường dùng:
+Commonly used variables:
 
 ~~~text
 AUTH_GITHUB_CLIENT_ID
@@ -464,22 +464,22 @@ AUTH_GITHUB_DEV_CLIENT_ID
 AUTH_GITHUB_DEV_CLIENT_SECRET
 ~~~
 
-Trong Kubernetes, các giá trị có thể được inject từ Secret qua environment variables hoặc secret manager integration. Với container platform khác, dùng cơ chế quản lý secret tương đương.
+In Kubernetes, values can be injected from Secrets via environment variables or secret manager integrations. On other container platforms, use an equivalent secret management mechanism.
 
-Lưu ý:
+Notes:
 
-- Environment variables phải có mặt trong process backend thực sự chạy.
-- Không giả định biến trong file .env sẽ được Auth backend production tự động đọc.
-- Không in toàn bộ environment ra log.
-- Không chạy lệnh config print ở môi trường production nếu output có thể chứa secret.
-- Rotate client secret theo quy trình của Identity Provider và cập nhật runtime secret.
-- Không dùng cùng client secret giữa development và production.
+- Environment variables must exist in the actual running backend process.
+- Do not assume variables in `.env` files are automatically read by a production Auth backend.
+- Never print the full environment to logs.
+- Never run `config print` in production if the output might contain secrets.
+- Rotate client secrets per your Identity Provider's procedure and update runtime secrets.
+- Never share the same client secret between development and production.
 
-## 8. Thêm GitHub vào SignInPage của frontend
+## 8. Adding GitHub to the frontend SignInPage
 
-Backend provider chỉ cung cấp endpoint xác thực. Frontend cũng cần hiển thị lựa chọn đăng nhập.
+The backend provider only supplies authentication endpoints. The frontend must also display the sign-in option.
 
-Ví dụ sau dùng new frontend system của Backstage:
+The following example uses Backstage's new frontend system:
 
 ~~~tsx
 import { githubAuthApiRef } from '@backstage/core-plugin-api';
@@ -509,45 +509,45 @@ export const authFrontendModule = createFrontendModule({
 });
 ~~~
 
-Thêm authFrontendModule vào danh sách features của createApp trong packages/app/src/App.tsx cùng các frontend plugin/module hiện có.
+Add `authFrontendModule` to the `features` list of `createApp` in `packages/app/src/App.tsx` alongside existing frontend plugins/modules.
 
-Nếu ứng dụng vẫn dùng legacy frontend system, hãy dùng cách cấu hình SignInPage của frontend version đó. Không trộn API của new frontend system với ví dụ legacy.
+If your application still uses the legacy frontend system, use the `SignInPage` configuration approach for that frontend version. Do not mix new frontend system APIs with legacy examples.
 
-### 8.1. Provider ID ở frontend và backend
+### 8.1. Provider IDs on frontend and backend
 
-Frontend dùng apiRef tương ứng để gọi auth API. Backend dùng provider ID trong app-config và module registration.
+The frontend uses the corresponding `apiRef` to call the auth API. The backend uses the provider ID in `app-config` and module registration.
 
-Với GitHub:
+For GitHub:
 
-- Backend provider config key: github.
-- Backend package: @backstage/plugin-auth-backend-module-github-provider.
-- Frontend API ref: githubAuthApiRef.
-- Frontend SignInPage provider hiển thị tên GitHub.
+- Backend provider config key: `github`.
+- Backend package: `@backstage/plugin-auth-backend-module-github-provider`.
+- Frontend API ref: `githubAuthApiRef`.
+- Frontend `SignInPage` provider displays the name GitHub.
 
-Đảm bảo frontend API ref và backend provider tương ứng cùng chỉ tới GitHub. Nếu frontend hiển thị nút nhưng backend chưa đăng ký provider, thao tác đăng nhập sẽ thất bại.
+Ensure the frontend API ref and backend provider point to GitHub together. If the frontend shows the button while the backend has not registered the provider, login will fail.
 
-### 8.2. Không đưa Guest vào production
+### 8.2. Do not leave Guest in production
 
-Mẫu development có thể giữ Guest để developer chạy local nhanh. Trong production:
+Development setups may keep Guest so developers can run locally quickly. In production:
 
-- Gỡ guest provider khỏi danh sách SignInPage.
-- Không đăng ký guest provider trong production config.
-- Chỉ hiển thị provider đã được tổ chức phê duyệt.
-- Kiểm tra route và policy để người dùng chưa xác thực không được truy cập dữ liệu nội bộ.
+- Remove the guest provider from `SignInPage`.
+- Do not register the guest provider in production config.
+- Display only providers approved by the organization.
+- Verify routes and policies so unauthenticated users cannot access internal data.
 
-Guest identity không phải phương thức dự phòng an toàn khi OAuth provider gặp sự cố.
+Guest identity is not a safe fallback when an OAuth provider experiences an outage.
 
-## 9. Cấu hình sign-in resolver và User Catalog
+## 9. Configuring sign-in resolvers and User Catalog
 
-OAuth thành công chỉ chứng minh Identity Provider đã xác thực tài khoản. Backstage còn cần xác định tài khoản đó tương ứng với User entity nào.
+Successful OAuth only proves the Identity Provider authenticated an account. Backstage also needs to determine which `User` entity that account corresponds to.
 
-Sign-in resolver thực hiện mapping giữa identity bên ngoài và Backstage identity.
+A sign-in resolver performs the mapping between external identities and Backstage identities.
 
-### 9.1. Ưu tiên GitHub user ID ổn định
+### 9.1. Prefer immutable GitHub user IDs
 
-GitHub username có thể đổi và sau đó được người khác sử dụng. Vì vậy, với GitHub, nên dùng resolver userIdMatchingUserEntityAnnotation dựa trên GitHub user ID bất biến.
+GitHub usernames can be renamed and later claimed by someone else. Therefore, for GitHub, use the `userIdMatchingUserEntityAnnotation` resolver based on the immutable GitHub user ID.
 
-Cấu hình:
+Configuration:
 
 ~~~yaml
 auth:
@@ -561,7 +561,7 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-User entity tương ứng cần có annotation:
+The corresponding `User` entity needs the annotation:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -578,11 +578,11 @@ spec:
     - platform-engineering
 ~~~
 
-Giá trị 12345678 là ID minh họa. Hãy đồng bộ đúng GitHub user ID từ nguồn tổ chức đáng tin cậy.
+`12345678` is an illustrative ID. Sync the real GitHub user ID from a trusted organizational source.
 
-### 9.2. Resolver theo email
+### 9.2. Email-based resolvers
 
-Một số provider như Google hoặc Okta có thể dùng email resolver:
+Some providers such as Google or Okta can use an email resolver:
 
 ~~~yaml
 signIn:
@@ -590,9 +590,9 @@ signIn:
     - resolver: emailMatchingUserEntityAnnotation
 ~~~
 
-Resolver phải dựa trên email đã được xác minh hoặc được cấp từ nguồn tổ chức có thẩm quyền. Một email chỉ trùng với Catalog entity không tự chứng minh người đăng nhập sở hữu địa chỉ đó.
+The resolver must rely on an email that is verified or supplied by an authoritative organizational source. An email merely matching a Catalog entity does not prove the person signing in owns that address.
 
-Nếu dùng emailLocalPartMatchingUserEntityName, nên cấu hình allowedDomains để giới hạn domain tổ chức:
+If using `emailLocalPartMatchingUserEntityName`, configure `allowedDomains` to restrict organizational domains:
 
 ~~~yaml
 signIn:
@@ -602,41 +602,41 @@ signIn:
         - example.com
 ~~~
 
-Không dùng email local-part làm định danh nếu tổ chức có thể có người trùng tên hoặc domain email không được kiểm soát.
+Do not use the email local-part as an identifier if the organization can have duplicate names or uncontrolled email domains.
 
-### 9.3. Chỉ cấu hình resolver thực sự cần
+### 9.3. Configure only the resolvers actually needed
 
-Backstage khuyến nghị chỉ dùng một sign-in resolver cho một provider trong trường hợp thông thường. Thêm nhiều resolver làm tăng độ phức tạp và có thể tạo rủi ro account hijacking nếu các resolver ánh xạ không nhất quán.
+Backstage recommends using only one sign-in resolver per provider in typical cases. Adding multiple resolvers increases complexity and can introduce account hijacking risks if resolvers map inconsistently.
 
-Nếu người dùng có thể đăng nhập bằng nhiều provider, hãy bảo đảm các provider ánh xạ cùng một người về cùng user:default/name và cùng ownership references.
+If users can sign in with multiple providers, ensure the providers map the same person to the same `user:default/name` and identical ownership references.
 
-### 9.4. Không bỏ qua Catalog user check trong production
+### 9.4. Do not bypass the Catalog user check in production
 
-Nhiều built-in resolver yêu cầu User entity tồn tại trong Catalog. Nếu identity provider xác thực thành công nhưng User không được tìm thấy, Backstage sẽ từ chối sign-in.
+Many built-in resolvers require a `User` entity to exist in the Catalog. If the identity provider authenticates successfully but no `User` is found, Backstage rejects the sign-in.
 
-Giải pháp đúng thường là đồng bộ User/Group từ HR, Entra ID, GitHub organization hoặc nguồn danh tính có thẩm quyền. Không bật dangerouslyAllowSignInWithoutUserInCatalog chỉ để bỏ qua lỗi provisioning mà chưa đánh giá quyền và onboarding.
+The right solution is usually syncing Users/Groups from HR, Entra ID, a GitHub organization, or an authoritative identity source. Do not enable `dangerouslyAllowSignInWithoutUserInCatalog` just to skip provisioning errors without reviewing permissions and onboarding.
 
-## 10. Google OAuth và Okta OIDC
+## 10. Google OAuth and Okta OIDC
 
-GitHub là ví dụ chính. Các provider khác có cấu trúc tương tự nhưng tên trường và thiết lập trên Identity Provider khác nhau.
+GitHub is the main example. Other providers follow a similar structure, though field names and Identity Provider settings differ.
 
 ### 10.1. Google OAuth
 
-Trong Google Cloud Console, tạo OAuth Client ID loại Web Application.
+In Google Cloud Console, create an OAuth Client ID of type Web Application.
 
-Thiết lập:
+Settings:
 
-| Trường Google | Giá trị production |
+| Google field | Production value |
 | --- | --- |
-| Authorized JavaScript origins | https://backstage.example.com |
-| Authorized Redirect URIs | https://backstage.example.com/api/auth/google/handler/frame |
+| Authorized JavaScript origins | `https://backstage.example.com` |
+| Authorized Redirect URIs | `https://backstage.example.com/api/auth/google/handler/frame` |
 
-Nếu frontend/backend dùng domain riêng:
+If frontend/backend use separate domains:
 
-- JavaScript origin là domain frontend.
-- Redirect URI là domain backend public kết thúc bằng /api/auth/google/handler/frame.
+- JavaScript origin is the frontend domain.
+- Redirect URI is the public backend domain ending in `/api/auth/google/handler/frame`.
 
-Cấu hình Backstage:
+Backstage configuration:
 
 ~~~yaml
 auth:
@@ -651,21 +651,21 @@ auth:
             - resolver: emailMatchingUserEntityAnnotation
 ~~~
 
-Google provider cần các scope OpenID profile/email phù hợp với luồng đăng nhập. Nếu dùng Google OAuth consent screen ở chế độ External, hãy kiểm tra publishing status và danh sách test users theo chính sách của Google Workspace.
+The Google provider requires OpenID profile/email scopes suited to the login flow. If using a Google OAuth consent screen in External mode, check publishing status and test user lists per Google Workspace policy.
 
-User entity có thể dùng annotation google.com/email nếu resolver được chọn là emailMatchingUserEntityAnnotation.
+User entities can use the `google.com/email` annotation if the chosen resolver is `emailMatchingUserEntityAnnotation`.
 
 ### 10.2. Okta OIDC
 
-Trong Okta Admin Console, tạo Application Integration với:
+In the Okta Admin Console, create an Application Integration with:
 
-- Sign-in method: OIDC - OpenID Connect.
-- Application type: Web Application.
-- Grant type: Authorization Code và Refresh Token nếu cần session refresh.
-- Sign-in redirect URI: domain public Auth backend cộng với /api/auth/okta/handler/frame.
-- Sign-out redirect URI: URL public của Backstage theo cấu hình ứng dụng.
+- Sign-in method: `OIDC - OpenID Connect`.
+- Application type: `Web Application`.
+- Grant type: `Authorization Code`, plus `Refresh Token` if session refresh is needed.
+- Sign-in redirect URI: public Auth backend domain plus `/api/auth/okta/handler/frame`.
+- Sign-out redirect URI: public Backstage URL per app config.
 
-Ví dụ:
+Example:
 
 ~~~text
 Sign-in redirect URI:
@@ -675,7 +675,7 @@ Sign-out redirect URI:
 https://backstage.example.com
 ~~~
 
-Cấu hình Backstage:
+Backstage configuration:
 
 ~~~yaml
 auth:
@@ -691,63 +691,63 @@ auth:
             - resolver: emailMatchingUserEntityAnnotation
 ~~~
 
-Giá trị audience và các tùy chọn auth server phụ thuộc Okta organization. Hãy lấy đúng domain và authorization server ID từ ứng dụng Okta đã tạo.
+The `audience` value and auth server options depend on your Okta organization. Retrieve the exact domain and authorization server ID from the created Okta application.
 
-### 10.3. Chọn provider theo identity architecture
+### 10.3. Choosing a provider by identity architecture
 
-| Tình huống | Hướng lựa chọn |
+| Scenario | Selection direction |
 | --- | --- |
-| Developer account nằm trên GitHub | GitHub OAuth hoặc GitHub Enterprise |
-| Nhân viên dùng Google Workspace | Google OAuth |
-| Doanh nghiệp quản lý SSO qua Okta | Okta OIDC |
-| Tổ chức dùng Microsoft Entra ID | Microsoft/Azure provider |
-| Đã có identity-aware proxy ở ingress | Provider tương ứng như AWS ALB, Google IAP hoặc Cloudflare Access |
-| Có OAuth/OIDC gateway riêng | OAuth 2 Custom Proxy hoặc provider phù hợp |
+| Developer accounts reside on GitHub | GitHub OAuth or GitHub Enterprise |
+| Employees use Google Workspace | Google OAuth |
+| Enterprise manages SSO via Okta | Okta OIDC |
+| Organization uses Microsoft Entra ID | Microsoft/Azure provider |
+| Identity-aware proxy already at ingress | Corresponding provider such as AWS ALB, Google IAP, or Cloudflare Access |
+| Custom OAuth/OIDC gateway | OAuth 2 Custom Proxy or suitable provider |
 
-Nếu ingress đã xác thực người dùng qua proxy, hãy quyết định rõ Backstage sẽ tin cậy identity từ proxy theo provider tương ứng hay thực hiện OAuth trực tiếp. Tránh tạo hai luồng sign-in chồng chéo mà không có identity mapping thống nhất.
+If ingress already authenticates users via a proxy, decide explicitly whether Backstage trusts identity from the proxy via the matching provider or performs OAuth directly. Avoid creating two overlapping sign-in flows without unified identity mapping.
 
-## 11. Cấu hình reverse proxy và ingress
+## 11. Configuring the reverse proxy and ingress
 
-Auth callback phải đi qua đường public giống như Identity Provider đã được cấu hình. Reverse proxy không được gửi callback về frontend static server hoặc một backend khác không có Auth plugin.
+Auth callbacks must travel over the same public path configured on the Identity Provider. The reverse proxy must not send callbacks to a static frontend server or another backend lacking the Auth plugin.
 
-### 11.1. Route callback tới Auth backend
+### 11.1. Routing callbacks to the Auth backend
 
-Với topology cùng domain, ingress cần route:
+With a single-domain topology, ingress needs to route:
 
 ~~~text
 /                  -> Backstage frontend
 /api/*             -> Backstage backend
-/api/auth/*        -> Auth backend routes trong Backstage backend
+/api/auth/*        -> Auth backend routes inside Backstage backend
 ~~~
 
-Nếu có rule cụ thể cho /api/auth/*, bảo đảm rule đó không bị route tổng quát khác ghi đè.
+If there is a specific rule for `/api/auth/*`, ensure it is not overridden by another broader route.
 
-Các điều kiện cần kiểm tra:
+Conditions to check:
 
-- Giữ nguyên path /api/auth/{provider}/handler/frame.
-- Giữ query parameters của OAuth callback.
-- Chuyển request HTTPS public tới backend đúng.
-- Không rewrite provider path thành một path khác.
-- Không redirect callback sang internal hostname.
-- Không để callback bị WAF chặn do query string hoặc method hợp lệ.
-- Giữ cấu hình host/protocol public nhất quán qua proxy.
-- Browser và Identity Provider đều truy cập được endpoint public.
+- Preserve the `/api/auth/{provider}/handler/frame` path.
+- Preserve OAuth callback query parameters.
+- Forward public HTTPS requests to the right backend.
+- Do not rewrite the provider path into another path.
+- Do not redirect callbacks to an internal hostname.
+- Ensure callbacks are not blocked by a WAF due to valid query strings or methods.
+- Keep public host/protocol configuration consistent across the proxy.
+- Both browsers and the Identity Provider must be able to reach the public endpoint.
 
-### 11.2. TLS và scheme
+### 11.2. TLS and scheme
 
-Production nên sử dụng HTTPS từ browser tới ingress và HTTPS cho callback đăng ký với Identity Provider.
+Production should use HTTPS from browsers to ingress and HTTPS for callbacks registered with the Identity Provider.
 
-Nếu TLS terminate ở load balancer:
+If TLS terminates at the load balancer:
 
-- External URL vẫn phải là HTTPS.
-- Backend cần nhận request qua proxy đúng cấu hình.
-- Không để callback được tạo thành HTTP hoặc trỏ tới port nội bộ.
-- Cookie/session cần hoạt động trong secure context.
-- Certificate của public domain phải hợp lệ và được browser tin cậy.
+- External URLs must still be HTTPS.
+- The backend must receive proxied requests properly configured.
+- Do not allow callbacks to be generated as HTTP or pointing to internal ports.
+- Cookies/sessions must operate in a secure context.
+- Certificates for public domains must be valid and trusted by browsers.
 
-### 11.3. CORS khi tách domain
+### 11.3. CORS when separating domains
 
-Nếu app và backend ở hai origin riêng, cấu hình CORS cho đúng frontend origin:
+If app and backend reside on two separate origins, configure CORS for the exact frontend origin:
 
 ~~~yaml
 backend:
@@ -756,41 +756,41 @@ backend:
     credentials: true
 ~~~
 
-Không dùng origin wildcard khi bật credentials. Nếu có nhiều frontend domain, hãy liệt kê origin được phép theo chính sách của tổ chức. Không mở CORS cho mọi domain chỉ để tránh lỗi đăng nhập.
+Do not use a wildcard origin when credentials are enabled. If multiple frontend domains exist, list permitted origins per organizational policy. Do not open CORS to all domains just to bypass login errors.
 
-### 11.4. Không nhầm callback với callbackUrl
+### 11.4. Do not confuse callback with callbackUrl
 
-Một số provider có cấu hình callbackUrl tùy chọn. Với GitHub, callbackUrl chỉ cần khi Auth backend không phải nơi nhận callback trực tiếp, ví dụ có intermediate service hoặc một OAuth app dùng chung cho nhiều Backstage instance.
+Some providers offer an optional `callbackUrl` config. With GitHub, `callbackUrl` is only needed when the Auth backend is not the direct recipient of callbacks—for example, when using an intermediate service or a shared OAuth app across multiple Backstage instances.
 
-Trong topology phổ biến:
+In common topologies:
 
-- Không cần tự đặt callbackUrl.
-- Identity Provider đăng ký callback mặc định của Auth backend.
-- Callback URI phải khớp domain public và path thực tế.
-- Không đặt callbackUrl thành URL frontend root.
+- Do not manually set `callbackUrl`.
+- The Identity Provider registers the Auth backend's default callback.
+- The callback URI must match the public domain and actual path.
+- Do not set `callbackUrl` to the frontend root URL.
 
-Nếu dùng callback intermediary, phải xác định service trung gian chịu trách nhiệm chuyển authorization response về đúng Backstage instance và bảo vệ state/nonce theo thiết kế đó.
+If using a callback intermediary, ensure the intermediary securely forwards authorization responses to the right Backstage instance and protects state/nonce per that design.
 
-## 12. Kiểm tra origin, cookie và session
+## 12. Verifying origins, cookies, and sessions
 
-Backstage Auth sử dụng popup-based flow trong đó callback handler trả kết quả về cửa sổ frontend. Luồng này có nonce check và CSRF protection. Không tự bỏ các cơ chế đó hoặc viết một callback route tùy ý để thay thế.
+Backstage Auth uses a popup-based flow where the callback handler returns results to the frontend window. This flow enforces nonce checks and CSRF protection. Do not disable these checks or write an arbitrary custom callback route to bypass them.
 
-Các điều cần xác minh:
+Items to verify:
 
-- Origin của app.baseUrl khớp origin browser đang mở.
-- Backend base URL mà frontend gọi là địa chỉ public hợp lệ.
-- Callback hoàn tất trên đúng domain.
-- Browser cho phép popup theo chính sách hiện hành.
-- Cookie của provider được tạo và gửi theo domain/scheme đúng.
-- Refresh endpoint hoạt động sau khi reload.
-- Không có proxy rewrite làm mất header hoặc cookie cần thiết.
-- Không có nhiều host alias khiến origin thay đổi giữa các bước.
+- `app.baseUrl` origin matches the origin open in the browser.
+- The backend base URL called by the frontend is a valid public address.
+- Callbacks complete on the exact expected domain.
+- Browsers permit popups under current policies.
+- Provider cookies are created and sent with the right domain/scheme.
+- The `/refresh` endpoint succeeds after a page reload.
+- No proxy rewrites strip required headers or cookies.
+- Multiple host aliases do not cause origins to change mid-flow.
 
-Nếu người dùng có thể mở portal bằng nhiều domain alias, nên chọn một canonical domain và redirect các alias về domain đó. Việc cho phép nhiều origin cùng sign-in có cấu hình experimental và cần review kỹ; không thay thế canonical URL bằng wildcard.
+If users can reach the portal via multiple domain aliases, pick one canonical domain and redirect aliases to it. Allowing multiple origins for sign-in uses experimental configuration and requires careful security review; never replace canonical URLs with wildcards.
 
 ### 12.1. Session duration
 
-Provider có thể hỗ trợ sessionDuration. Ví dụ:
+Providers may support `sessionDuration`. Example:
 
 ~~~yaml
 auth:
@@ -800,364 +800,363 @@ auth:
         sessionDuration: 24h
 ~~~
 
-Giá trị cụ thể phụ thuộc provider và định dạng thời lượng được hỗ trợ. Hãy cân bằng trải nghiệm đăng nhập với chính sách bảo mật, thời gian sống token và khả năng refresh. Không đặt session quá dài chỉ để tránh người dùng phải đăng nhập lại.
+Exact values depend on the provider and supported duration formats. Balance login experience against security policy, token lifetimes, and refresh capability. Do not set overly long sessions solely to prevent users from signing in again.
 
-## 13. Kiểm tra cấu hình trước khi deploy
+## 13. Pre-deployment configuration checks
 
-Trước khi phát hành production:
+Before releasing to production:
 
-1. Xác minh app-config production có app.baseUrl đúng.
-2. Xác minh backend.baseUrl là public URL browser truy cập được.
-3. Xác minh backend.listen chỉ dùng cho bind nội bộ.
-4. Xác minh auth.environment là production.
-5. Xác minh auth.providers.github.production có đủ client ID và secret.
-6. Xác minh provider module được cài và đăng ký.
-7. Xác minh SignInPage có GitHub provider.
-8. Xác minh sign-in resolver ánh xạ đúng Catalog User.
-9. Xác minh OAuth App callback URL khớp chính xác.
-10. Xác minh ingress route /api/auth/* tới backend.
-11. Xác minh TLS certificate và CORS nếu khác origin.
-12. Xác minh production không còn guest provider.
+1. Verify production `app-config` has the right `app.baseUrl`.
+2. Verify `backend.baseUrl` is a public URL reachable by browsers.
+3. Verify `backend.listen` is used only for internal binding.
+4. Verify `auth.environment` is `production`.
+5. Verify `auth.providers.github.production` has both client ID and secret.
+6. Verify the provider module is installed and registered.
+7. Verify `SignInPage` includes the GitHub provider.
+8. Verify the sign-in resolver maps to the right Catalog User.
+9. Verify the OAuth App callback URL matches character-for-character.
+10. Verify ingress routes `/api/auth/*` to the backend.
+11. Verify TLS certificates and CORS if using separate origins.
+12. Verify production no longer includes the guest provider.
 
-Có thể kiểm tra cấu hình bằng:
+You can validate configuration using:
 
 ~~~bash
 yarn backstage-cli config:check --strict
 ~~~
 
-Lệnh kiểm tra schema và cấu trúc config. Nếu cần chẩn đoán cấu hình runtime, dùng công cụ config print ở môi trường local/test và bảo đảm không chia sẻ output chứa client secret hoặc thông tin nhạy cảm.
+This command checks config schemas and structure. If you need to diagnose runtime config, use `config print` in a local/test environment and ensure outputs containing client secrets or sensitive data are never shared.
 
-### 13.1. Kiểm tra backend startup log
+### 13.1. Checking backend startup logs
 
-Khi provider được cấu hình đúng, Auth backend sẽ đăng ký provider. Nếu thiếu package, sai config hoặc thiếu environment variable, backend có thể bỏ qua provider trong development hoặc fail khi khởi động production.
+When a provider is configured properly, the Auth backend registers the provider. If a package is missing, config is wrong, or environment variables are absent, the backend may skip the provider in development or fail during production startup.
 
-Kiểm tra log startup để xác nhận provider được cấu hình. Không log giá trị client secret.
+Inspect startup logs to confirm the provider is configured. Never log client secret values.
 
-### 13.2. Kiểm tra route bắt đầu OAuth
+### 13.2. Testing the OAuth start route
 
-Có thể mở endpoint start trong browser để quan sát redirect:
+You can open the start endpoint in a browser to observe the redirect:
 
 ~~~text
 https://backstage.example.com/api/auth/github/start?env=production
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Auth backend nhận request.
-- Provider được chọn theo env=production.
-- Browser được redirect tới GitHub authorize endpoint.
-- Sau khi đăng nhập, GitHub redirect về callback đã đăng ký.
+- Auth backend receives the request.
+- Provider is selected per `env=production`.
+- Browser redirects to the GitHub authorize endpoint.
+- After login, GitHub redirects back to the registered callback.
 
-Không dùng lệnh gọi callback thủ công với code giả để kiểm tra. Callback cần authorization code/state do Identity Provider phát hành trong một flow hợp lệ.
+Do not manually call the callback with a fake code to test. The callback requires an authorization code/state issued by the Identity Provider in a valid flow.
 
-## 14. Kiểm thử end-to-end sau deploy
+## 14. Post-deployment end-to-end testing
 
-Thực hiện trong staging trước production, sau đó chạy smoke test production với tài khoản được phép.
+Perform in staging before production, then run a production smoke test with an authorized account.
 
-### 14.1. Kiểm tra đăng nhập
+### 14.1. Testing sign-in
 
-1. Mở URL canonical của portal.
-2. Xác nhận SignInPage hiển thị GitHub hoặc provider được chọn.
-3. Chọn đăng nhập.
-4. Xác nhận browser chuyển tới đúng Identity Provider.
-5. Đăng nhập bằng tài khoản staging được cấp quyền.
-6. Chấp thuận scope được yêu cầu.
-7. Xác nhận callback quay về public Auth backend.
-8. Xác nhận popup đóng và Backstage hiển thị user identity.
-9. Xác nhận User entity được resolve.
-10. Reload trang và xác minh session được duy trì theo chính sách.
+1. Open the portal's canonical URL.
+2. Confirm `SignInPage` displays GitHub or the selected provider.
+3. Click sign in.
+4. Confirm the browser redirects to the right Identity Provider.
+5. Sign in with an authorized staging account.
+6. Approve the requested scopes.
+7. Confirm the callback returns to the public Auth backend.
+8. Confirm the popup closes and Backstage displays the user identity.
+9. Confirm the `User` entity resolves.
+10. Reload the page and verify the session persists per policy.
 
-### 14.2. Kiểm tra identity
+### 14.2. Checking identity
 
-Sau khi sign-in:
+After sign-in:
 
-- User entity reference đúng namespace/name.
-- User được gắn ownership references phù hợp.
-- Group membership được phản ánh theo Catalog.
-- Component owner hiển thị đúng nhóm.
-- Người không nằm trong allowlist hoặc không có User entity hợp lệ bị từ chối theo policy.
+- User entity reference has the right namespace/name.
+- User has appropriate ownership references attached.
+- Group membership reflects the Catalog.
+- Component owners display the right groups.
+- Users not on allowlists or lacking a valid User entity are rejected per policy.
 
-Không chỉ kiểm tra nút Sign in biến mất. Cần xác minh identity và ownership được cấp đúng.
+Do not merely check that the Sign in button disappears. Verify identity and ownership are assigned accurately.
 
-### 14.3. Kiểm tra refresh
+### 14.3. Testing refresh
 
-Mở Developer Tools của browser, vào Network và lọc theo /refresh. Xác minh request tới:
+Open browser Developer Tools, go to Network, and filter for `/refresh`. Verify requests to:
 
 ~~~text
 https://backstage.example.com/api/auth/github/refresh
 ~~~
 
-Kiểm tra response, cookie và origin. Một số provider có thể trả trạng thái chưa có session khi người dùng chưa từng đăng nhập provider đó; tập trung vào provider đang được kiểm thử.
+Inspect responses, cookies, and origins. Some providers may report no session if the user has never logged into that provider; focus on the provider under test.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| redirect_uri_mismatch | Callback đăng ký khác callback Backstage gửi | So sánh scheme, host, port và path từng ký tự |
-| GitHub báo redirect URI không hợp lệ | Dùng localhost hoặc internal service URL trong production | Đăng ký public callback HTTPS của Auth backend |
-| Callback trả 404 | Ingress không route /api/auth/* tới backend | Kiểm tra route và rewrite rule |
-| Callback trả 502/504 | Backend không reachable hoặc timeout | Kiểm tra service, port, readiness và upstream |
-| Login failed: Origin is not allowed | app.baseUrl không khớp origin browser | Đặt app.baseUrl thành canonical public frontend URL |
-| Provider is not configured to support sign-in | Thiếu signIn.resolvers hoặc provider chỉ dùng delegation | Thêm resolver đúng provider và kiểm tra config |
-| Auth provider registered ... is misconfigured | Thiếu client ID/secret, sai environment hoặc module | Kiểm tra runtime env, provider block và backend registration |
-| User not found | Resolver không tìm thấy User entity | Kiểm tra Catalog User, annotation và identity ID |
-| User đăng nhập thành nhiều identity | Nhiều provider resolver không thống nhất | Chuẩn hóa mapping về cùng entity reference |
-| Popup mở rồi đóng với lỗi | Callback hoặc postMessage origin không đúng | Kiểm tra app.baseUrl, backend.baseUrl và browser console |
-| Login thành công nhưng reload bị logout | Refresh request/cookie không hoạt động | Kiểm tra /refresh, domain, HTTPS, CORS và cookie |
-| CORS error khi frontend/backend tách domain | backend.cors.origin sai hoặc thiếu credentials | Cho phép đúng frontend origin và cấu hình credentials |
-| Provider không có trong SignInPage | Frontend API ref hoặc module chưa được thêm | Kiểm tra SignInPage và frontend features |
-| Backend không có provider route | Auth provider module chưa được đăng ký | Kiểm tra packages/backend/src/index.ts |
-| Callback về hostname nội bộ | backend.baseUrl hoặc proxy host không đúng | Đặt backend.baseUrl thành public backend URL |
-| Login chỉ lỗi ở production | Config production khác development hoặc secret chưa inject | Kiểm tra auth.environment và runtime environment variables |
-| Google báo origin không hợp lệ | Authorized JavaScript origin sai | Khai báo đúng frontend origin trên Google Console |
-| Okta báo redirect URI không hợp lệ | Sign-in redirect URI chưa cập nhật domain | Cập nhật Okta redirect URI và sign-out URI |
-| GitHub user không match Catalog | Annotation user ID thiếu hoặc sai | Đồng bộ github.com/user-id chính xác |
-| Sign-in resolver email không tìm thấy user | Email không khớp annotation/profile | Đồng bộ email authoritative và chọn resolver phù hợp |
+| `redirect_uri_mismatch` | Registered callback differs from what Backstage sends | Compare scheme, host, port, and path character by character |
+| GitHub reports invalid redirect URI | Using `localhost` or internal service URL in production | Register the Auth backend's public HTTPS callback |
+| Callback returns 404 | Ingress does not route `/api/auth/*` to backend | Check routing and rewrite rules |
+| Callback returns 502/504 | Backend unreachable or timed out | Check service, port, readiness, and upstream |
+| `Login failed: Origin is not allowed` | `app.baseUrl` does not match browser origin | Set `app.baseUrl` to the canonical public frontend URL |
+| `Provider is not configured to support sign-in` | Missing `signIn.resolvers` or provider only for delegation | Add the right resolver for the provider and check config |
+| `Auth provider registered ... is misconfigured` | Missing client ID/secret, wrong environment, or missing module | Check runtime env, provider block, and backend registration |
+| `User not found` | Resolver cannot find `User` entity | Check Catalog User, annotations, and identity ID |
+| User gets multiple identities | Multiple provider resolvers inconsistent | Standardize mapping to the same entity reference |
+| Popup opens then closes with error | Incorrect callback or `postMessage` origin | Check `app.baseUrl`, `backend.baseUrl`, and browser console |
+| Login succeeds but reload logs out | Refresh request/cookie failing | Check `/refresh`, domain, HTTPS, CORS, and cookies |
+| CORS error when frontend/backend split | Wrong `backend.cors.origin` or missing credentials | Permit exact frontend origin and configure credentials |
+| Provider missing from `SignInPage` | Frontend API ref or module not added | Check `SignInPage` and frontend features |
+| Backend lacks provider route | Auth provider module not registered | Check `packages/backend/src/index.ts` |
+| Callback goes to internal hostname | Wrong `backend.baseUrl` or proxy host | Set `backend.baseUrl` to the public backend URL |
+| Login fails only in production | Production config differs from dev or secrets not injected | Check `auth.environment` and runtime environment variables |
+| Google reports invalid origin | Wrong Authorized JavaScript origin | Declare exact frontend origin in Google Console |
+| Okta reports invalid redirect URI | Sign-in redirect URI domain not updated | Update Okta redirect URI and sign-out URI |
+| GitHub user does not match Catalog | Missing or wrong user ID annotation | Sync accurate `github.com/user-id` |
+| Email sign-in resolver misses user | Email mismatch with annotation/profile | Sync authoritative emails and pick fitting resolver |
 
 ### 15.1. redirect_uri_mismatch
 
-Đây là lỗi phổ biến nhất khi đổi domain. Kiểm tra theo thứ tự:
+This is the most common error when changing domains. Check in order:
 
-1. Đọc callback URL đã đăng ký trên GitHub/Google/Okta.
-2. Xác định public backend URL mà Backstage đang sử dụng.
-3. Thêm đúng path /api/auth/{provider}/handler/frame.
-4. Kiểm tra HTTPS/HTTP và port.
-5. Kiểm tra reverse proxy có thêm/bớt path hay không.
-6. Cập nhật provider app và deploy config đồng bộ.
+1. Read the callback URL registered on GitHub/Google/Okta.
+2. Identify the public backend URL Backstage is using.
+3. Append `/api/auth/{provider}/handler/frame`.
+4. Verify HTTPS/HTTP and port.
+5. Check whether the reverse proxy adds or strips path segments.
+6. Update the provider app and deploy aligned config together.
 
-Không sửa callback bằng cách đổi sang URL nội bộ để làm lỗi biến mất. Identity Provider cần redirect về endpoint public có thể truy cập.
+Do not "fix" callbacks by switching to an internal URL just to make an error disappear. The Identity Provider must redirect to a reachable public endpoint.
 
-### 15.2. Origin không được phép
+### 15.2. Origin not allowed
 
-Lỗi NotAllowedError thường xảy ra khi app.baseUrl không khớp origin mà người dùng mở portal.
+`NotAllowedError` typically occurs when `app.baseUrl` does not match the origin at which the user opened the portal.
 
-Ví dụ browser mở https://portal.example.com nhưng config lại đặt app.baseUrl là https://backstage.example.com. Hãy chọn một canonical domain và điều chỉnh DNS/ingress/redirect theo domain đó.
+For instance, the browser opens `https://portal.example.com` while config sets `app.baseUrl` to `https://backstage.example.com`. Pick one canonical domain and align DNS/ingress/redirects to that domain.
 
 ### 15.3. User not found
 
-OAuth callback có thể hoàn tất nhưng resolver không tìm thấy User entity. Kiểm tra:
+The OAuth callback may succeed while the resolver fails to find a `User` entity. Check:
 
-- User entity đã được ingest vào Catalog chưa.
-- Annotation có đúng tên và giá trị không.
-- GitHub user ID có bị lấy nhầm username không.
-- Email có được provider xác minh và đồng bộ đúng không.
-- Resolver đang dùng có phù hợp với provider không.
+- Has the `User` entity been ingested into the Catalog?
+- Are the annotation name and value exact?
+- Was a GitHub username mistakenly used instead of the GitHub user ID?
+- Was the email verified by the provider and synced accurately?
+- Does the active resolver match the provider?
 
-Nếu nguồn tổ chức chưa có User/Group, hãy xây dựng ingestion hoặc entity provider phù hợp trước khi mở sign-in cho toàn tổ chức.
+If the organization's directory lacks Users/Groups yet, set up proper ingestion or entity providers before opening sign-in organization-wide.
 
-### 15.4. Session mất sau reload
+### 15.4. Session lost on reload
 
-Kiểm tra request /refresh trong browser Network:
+Inspect the `/refresh` request in browser Network:
 
-- Request có đi tới backend.baseUrl đúng không?
-- Cookie có được gửi không?
-- Có CORS credentials mismatch không?
-- Domain hoặc secure cookie có sai không?
-- Reverse proxy có strip Set-Cookie hoặc Cookie header không?
-- Backend có dùng cùng auth config/secret giữa các replica không?
+- Does the request go to the right `backend.baseUrl`?
+- Is the cookie sent?
+- Is there a CORS credentials mismatch?
+- Are the cookie domain or secure flags wrong?
+- Does the reverse proxy strip `Set-Cookie` or `Cookie` headers?
+- Do all backend replicas share the same auth config/secrets?
 
-Nếu có nhiều backend replica, xác minh cấu hình và secret đồng nhất giữa các replica để refresh không bị lỗi ngẫu nhiên.
+If running multiple backend replicas, confirm configuration and secrets are identical across replicas so refresh does not fail intermittently.
 
-## 16. Thay domain sau khi đã đưa vào production
+## 16. Changing domains after going to production
 
-Đổi domain không chỉ là cập nhật DNS. OAuth application, Backstage config và ingress cần được thay đổi đồng bộ.
+Changing domains is not just updating DNS. The OAuth application, Backstage config, and ingress must change in lockstep.
 
-Ví dụ chuyển từ backstage.old.example.com sang backstage.example.com:
+Example migration from `backstage.old.example.com` to `backstage.example.com`:
 
-1. Tạo DNS record và TLS certificate cho domain mới.
-2. Cấu hình ingress route frontend và backend.
-3. Cập nhật app.baseUrl.
-4. Cập nhật backend.baseUrl.
-5. Cập nhật backend.cors.origin nếu frontend/backend khác origin.
-6. Cập nhật Homepage URL trên OAuth application.
-7. Cập nhật callback URL theo domain mới.
-8. Cập nhật sign-out redirect URI nếu provider yêu cầu.
-9. Cập nhật redirect/canonical host để tránh hai origin chạy song song ngoài ý muốn.
-10. Deploy cấu hình và kiểm tra OAuth flow.
-11. Theo dõi log, refresh session và sign-in errors.
-12. Gỡ callback domain cũ sau khi hết thời gian chuyển tiếp.
+1. Create DNS records and TLS certificates for the new domain.
+2. Configure ingress routes for frontend and backend.
+3. Update `app.baseUrl`.
+4. Update `backend.baseUrl`.
+5. Update `backend.cors.origin` if frontend/backend use different origins.
+6. Update Homepage URL on the OAuth application.
+7. Update callback URL to the new domain.
+8. Update sign-out redirect URI if required by the provider.
+9. Configure canonical host redirects to avoid running two origins simultaneously by accident.
+10. Deploy configuration and test the OAuth flow.
+11. Monitor logs, session refresh, and sign-in errors.
+12. Remove the old domain callback after the transition window expires.
 
-Nếu Identity Provider cho phép nhiều redirect URI, có thể giữ URI cũ trong thời gian migration có kiểm soát. Xóa URI cũ khi không còn traffic và đã xác minh domain mới ổn định.
+If the Identity Provider permits multiple redirect URIs, you can temporarily retain the old URI during a controlled migration. Remove the old URI once traffic ceases and the new domain is verified stable.
 
-Không để cả domain cũ và mới có thể cấp identity khác nhau hoặc sử dụng secret không đồng bộ trong thời gian dài.
+Never leave both old and new domains issuing conflicting identities or running with out-of-sync secrets for an extended period.
 
-## 17. Bảo mật production auth
+## 17. Production auth security
 
-### 17.1. Credential và secret
+### 17.1. Credentials and secrets
 
-- Client secret chỉ tồn tại ở backend runtime.
-- Dùng secret manager hoặc Kubernetes Secret.
-- Không commit secret vào Git.
-- Không đặt secret trong frontend configuration hoặc static bundle.
-- Không log authorization code, access token, refresh token hoặc client secret.
-- Rotate secret khi nhân sự, quyền ứng dụng hoặc rủi ro thay đổi.
-- Dùng OAuth application riêng theo environment.
+- Client secrets exist only in the backend runtime.
+- Use a secret manager or Kubernetes Secrets.
+- Never commit secrets to Git.
+- Never place secrets in frontend config or static bundles.
+- Never log authorization codes, access tokens, refresh tokens, or client secrets.
+- Rotate secrets when personnel, app permissions, or risk posture change.
+- Use dedicated OAuth applications per environment.
 
-### 17.2. Redirect URI và origin
+### 17.2. Redirect URIs and origins
 
-- Chỉ đăng ký callback URI cụ thể.
-- Không dùng wildcard domain nếu provider không yêu cầu.
-- Dùng HTTPS trong production.
-- Dùng canonical frontend domain.
-- Không để callback trỏ tới internal hostname.
-- Chỉ cho phép frontend origin cần thiết trong CORS.
-- Không mở rộng allowed origins bằng wildcard để xử lý lỗi tạm thời.
+- Register only specific callback URIs.
+- Do not use wildcard domains unless explicitly required by the provider.
+- Use HTTPS in production.
+- Use a canonical frontend domain.
+- Never point callbacks to internal hostnames.
+- Permit only required frontend origins in CORS.
+- Never widen allowed origins with wildcards to work around temporary errors.
 
 ### 17.3. Identity mapping
 
-- Ưu tiên immutable provider ID nếu provider hỗ trợ.
-- Với email resolver, yêu cầu email verified hoặc authoritative.
-- Chỉ cấu hình resolver cần thiết.
-- Đồng bộ User/Group từ nguồn có thẩm quyền.
-- Không bật guest sign-in trong production.
-- Không bật dangerouslyAllowSignInWithoutUserInCatalog nếu chưa có security review.
-- Kiểm tra ownership references để tránh cấp quyền nhầm nhóm.
+- Prefer immutable provider IDs when supported by the provider.
+- With email resolvers, require verified or authoritative emails.
+- Configure only necessary resolvers.
+- Sync Users/Groups from an authoritative source.
+- Never enable guest sign-in in production.
+- Never enable `dangerouslyAllowSignInWithoutUserInCatalog` without a security review.
+- Audit ownership references to prevent unintended group privilege grants.
 
-### 17.4. Auth backend và plugin
+### 17.4. Auth backend and plugins
 
-Backstage Auth backend là thành phần nhạy cảm. Hãy:
+The Backstage Auth backend is a sensitive component. Therefore:
 
-- Chỉ cài provider module cần dùng.
-- Cập nhật package và kiểm tra dependency.
-- Không đặt backend sau public route không có kiểm soát nếu deployment yêu cầu protected environment.
-- Không bật backend.auth.dangerouslyDisableDefaultAuthPolicy trong production.
-- Dùng permission framework cho hành động nhạy cảm.
-- Theo dõi login failure, callback error và token refresh failure.
-- Hạn chế truy cập quản trị OAuth application.
+- Install only needed provider modules.
+- Keep packages updated and audit dependencies.
+- Do not leave the backend behind uncontrolled public routes if deployment requires a protected environment.
+- Never enable `backend.auth.dangerouslyDisableDefaultAuthPolicy` in production.
+- Use the permission framework for sensitive actions.
+- Monitor login failures, callback errors, and token refresh failures.
+- Restrict administrative access to the OAuth application.
 
-### 17.5. Tách trách nhiệm
+### 17.5. Separation of responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Identity administrator | Tạo OAuth/OIDC app, quản lý client ID/secret và redirect URI |
-| Platform engineer | Cấu hình Backstage, ingress, provider module và SignInPage |
-| Catalog owner | Đồng bộ User/Group và identity annotations |
-| Security team | Review resolver, scope, origin, session và policy |
-| Service owner | Kiểm tra quyền truy cập và hành vi plugin sau sign-in |
+| Identity administrator | Creates OAuth/OIDC apps, manages client IDs/secrets and redirect URIs |
+| Platform engineer | Configures Backstage, ingress, provider modules, and `SignInPage` |
+| Catalog owner | Syncs Users/Groups and identity annotations |
+| Security team | Reviews resolvers, scopes, origins, sessions, and policies |
+| Service owner | Verifies access permissions and plugin behavior post-sign-in |
 
-## 18. Bài tập thực hành cho DEVOPS_BACKSTAGE
+## 18. Hands-on exercise for DEVOPS_BACKSTAGE
 
-Platform team chuẩn bị deploy Backstage lên domain https://backstage.example.com. Tổ chức dùng GitHub Enterprise để quản lý tài khoản developer.
+The Platform team is preparing to deploy Backstage at `https://backstage.example.com`. The organization uses GitHub Enterprise to manage developer accounts.
 
-Hãy triển khai trong môi trường staging:
+Deploy in staging:
 
-1. Tạo GitHub OAuth App dành riêng cho staging.
-2. Đặt Homepage URL là domain frontend staging.
-3. Đặt callback URL là domain public Auth backend staging cộng với /api/auth/github/handler/frame.
-4. Tạo client ID và client secret.
-5. Cài @backstage/plugin-auth-backend-module-github-provider.
-6. Đăng ký auth backend và GitHub provider module trong backend.
-7. Cấu hình auth.environment là staging.
-8. Inject client ID/secret qua runtime secret.
-9. Thêm githubAuthApiRef vào SignInPage.
-10. Chọn resolver userIdMatchingUserEntityAnnotation.
-11. Đồng bộ User entity có annotation github.com/user-id.
-12. Cấu hình app.baseUrl và backend.baseUrl theo domain public.
-13. Cấu hình ingress route /api/* tới backend.
-14. Kiểm tra TLS và callback URL.
-15. Đăng nhập bằng tài khoản staging đã được cấp quyền.
-16. Xác minh User identity và ownership references.
-17. Reload portal và kiểm tra /refresh.
-18. Thử callback sai domain để nhận diện redirect_uri_mismatch.
-19. Thử resolver với User entity không tồn tại và quan sát lỗi.
-20. Xóa Guest provider khỏi production SignInPage.
-21. Viết runbook cho rotate client secret và thay domain.
-22. Ghi lại callback URL chính xác trong tài liệu vận hành TechDocs.
+1. Create a dedicated GitHub OAuth App for staging.
+2. Set Homepage URL to the staging frontend domain.
+3. Set callback URL to the public staging Auth backend domain plus `/api/auth/github/handler/frame`.
+4. Generate client ID and client secret.
+5. Install `@backstage/plugin-auth-backend-module-github-provider`.
+6. Register the auth backend and GitHub provider module in the backend.
+7. Set `auth.environment` to `staging`.
+8. Inject client ID/secret via runtime secrets.
+9. Add `githubAuthApiRef` to `SignInPage`.
+10. Choose the `userIdMatchingUserEntityAnnotation` resolver.
+11. Sync `User` entities carrying the `github.com/user-id` annotation.
+12. Set `app.baseUrl` and `backend.baseUrl` to the public domain.
+13. Configure ingress to route `/api/*` to the backend.
+14. Verify TLS and callback URLs.
+15. Sign in with an authorized staging account.
+16. Verify `User` identity and ownership references.
+17. Reload the portal and inspect `/refresh`.
+18. Test a wrong-domain callback to observe `redirect_uri_mismatch`.
+19. Test the resolver with a non-existent `User` entity and observe the error.
+20. Remove the Guest provider from production `SignInPage`.
+21. Write runbooks for client secret rotation and domain changes.
+22. Document the exact callback URL in TechDocs operations documentation.
 
-**Gợi ý đối chiếu:**
+**Verification hints:**
 
-- Homepage URL là frontend; OAuth callback là Auth backend.
-- app.baseUrl phải khớp origin browser.
-- backend.baseUrl phải là URL backend mà browser truy cập được.
-- backend.listen là địa chỉ bind nội bộ.
-- Callback GitHub mặc định có path /api/auth/github/handler/frame.
-- Provider cần được cài trong backend và thêm vào frontend SignInPage.
-- Sign-in resolver phải ánh xạ identity ngoài sang User entity.
-- GitHub user ID bất biến an toàn hơn username.
-- Không dùng Guest hoặc resolver bỏ qua Catalog User trong production.
-- Reverse proxy phải route callback tới Auth backend.
-- CORS chỉ mở cho frontend origin cần thiết.
-- Khi đổi domain, cập nhật OAuth app, Backstage config và ingress cùng lúc.
+- Homepage URL is the frontend; OAuth callback is the Auth backend.
+- `app.baseUrl` must match the browser origin.
+- `backend.baseUrl` must be the backend URL reachable by browsers.
+- `backend.listen` is the internal bind address.
+- Default GitHub callback path is `/api/auth/github/handler/frame`.
+- Provider must be installed in the backend and added to frontend `SignInPage`.
+- Sign-in resolver must map external identity to a `User` entity in the Catalog.
+- Immutable GitHub user ID is safer than username.
+- Never use Guest or resolvers bypassing Catalog User in production.
+- Reverse proxy must route callbacks to the Auth backend.
+- CORS should permit only necessary frontend origins.
+- When changing domains, update the OAuth app, Backstage config, and ingress together.
 
-## 19. Checklist production
+## 19. Production checklist
 
 ### Identity Provider
 
-- [ ] OAuth/OIDC application được tạo riêng cho production.
-- [ ] Homepage URL hoặc JavaScript origin trỏ tới frontend public.
-- [ ] Callback URL trỏ tới Auth backend public.
-- [ ] Scheme, hostname, port và path callback khớp chính xác.
-- [ ] Sign-out URI được cấu hình nếu provider yêu cầu.
-- [ ] Client ID và client secret được lưu trong secret manager.
-- [ ] Scope/permission ở mức tối thiểu.
-- [ ] Không dùng callback localhost hoặc internal hostname.
+- [ ] Dedicated OAuth/OIDC application created for production.
+- [ ] Homepage URL or JavaScript origin points to public frontend.
+- [ ] Callback URL points to public Auth backend.
+- [ ] Callback scheme, hostname, port, and path match exactly.
+- [ ] Sign-out URI configured if required by provider.
+- [ ] Client ID and client secret stored in a secret manager.
+- [ ] Scopes/permissions kept at minimum.
+- [ ] No localhost or internal hostname callbacks used.
 
 ### Backstage configuration
 
-- [ ] app.baseUrl khớp canonical browser origin.
-- [ ] backend.baseUrl là public backend URL.
-- [ ] backend.listen chỉ định bind host/port nội bộ.
-- [ ] auth.environment khớp provider config environment.
-- [ ] Provider module được cài và đăng ký.
-- [ ] SignInPage có đúng provider API reference.
-- [ ] Sign-in resolver được cấu hình rõ.
-- [ ] Không bật Guest provider trong production.
-- [ ] Không bật dangerouslyDisableDefaultAuthPolicy.
-- [ ] Cấu hình được kiểm tra bằng config:check.
+- [ ] `app.baseUrl` matches canonical browser origin.
+- [ ] `backend.baseUrl` is the public backend URL.
+- [ ] `backend.listen` specifies internal bind host/port.
+- [ ] `auth.environment` matches the provider config environment.
+- [ ] Provider module is installed and registered.
+- [ ] `SignInPage` includes the right provider API reference.
+- [ ] Sign-in resolver is explicitly configured.
+- [ ] Guest provider is not enabled in production.
+- [ ] `dangerouslyDisableDefaultAuthPolicy` is not enabled.
+- [ ] Configuration validated via `config:check`.
 
-### Network và reverse proxy
+### Network and reverse proxy
 
-- [ ] DNS và TLS certificate hợp lệ.
-- [ ] Frontend route và backend route đúng.
-- [ ] /api/auth/* được chuyển tới Auth backend.
-- [ ] Callback query string và path được giữ nguyên.
-- [ ] Không redirect về internal hostname.
-- [ ] CORS origin chính xác khi tách frontend/backend.
-- [ ] Credentials/cookie được xử lý đúng.
-- [ ] Browser truy cập được backend public URL.
+- [ ] DNS and TLS certificates are valid.
+- [ ] Frontend and backend routes are correct.
+- [ ] `/api/auth/*` forwards to the Auth backend.
+- [ ] Callback query strings and paths are preserved.
+- [ ] No redirects to internal hostnames.
+- [ ] CORS origin is exact when frontend/backend are separated.
+- [ ] Credentials/cookies are handled properly.
+- [ ] Browsers can reach the public backend URL.
 
-### Identity và vận hành
+### Identity and operations
 
-- [ ] User entity được đồng bộ từ nguồn có thẩm quyền.
-- [ ] Resolver dùng ID ổn định hoặc email authoritative.
-- [ ] Ownership references phản ánh membership đúng.
-- [ ] User không được phép đăng nhập bị từ chối.
-- [ ] Refresh/session hoạt động sau reload.
-- [ ] Có runbook rotate secret và thay domain.
-- [ ] Có monitoring callback, sign-in và refresh failures.
-- [ ] Có audit trail cho thay đổi OAuth application.
-- [ ] Có staging test trước mỗi lần đổi domain hoặc provider.
+- [ ] `User` entities are synced from an authoritative source.
+- [ ] Resolver uses immutable ID or authoritative email.
+- [ ] Ownership references reflect accurate memberships.
+- [ ] Unauthorized users are denied sign-in.
+- [ ] Refresh/session persists across reloads.
+- [ ] Runbooks exist for secret rotation and domain changes.
+- [ ] Monitoring covers callback, sign-in, and refresh failures.
+- [ ] Audit trail exists for OAuth application changes.
+- [ ] Staging tests precede every domain or provider change.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- Auth provider có thể phục vụ sign-in hoặc access delegation; hai mục đích này cần cấu hình riêng.
-- Sign-in cần cấu hình cả Auth backend và frontend SignInPage.
-- app.baseUrl là origin frontend người dùng nhìn thấy.
-- backend.baseUrl là public URL mà frontend gọi backend.
-- backend.listen là địa chỉ bind nội bộ của backend process.
-- OAuth callback luôn trỏ tới Auth backend, không trỏ tới trang frontend.
-- GitHub callback mặc định có dạng /api/auth/github/handler/frame.
-- Homepage URL của OAuth App trỏ tới frontend.
-- Identity Provider phải đăng ký callback chính xác theo domain public.
-- Sign-in resolver ánh xạ external identity tới User entity trong Catalog.
-- Với GitHub, ưu tiên userIdMatchingUserEntityAnnotation dùng GitHub user ID bất biến.
-- Guest provider không phù hợp với production.
-- Reverse proxy phải chuyển callback tới đúng Auth backend và giữ nguyên path.
-- Khi frontend/backend khác origin, CORS phải cho phép đúng frontend origin.
-- Không dùng wildcard origin hoặc callback wildcard để xử lý lỗi.
-- Khi đổi domain, cập nhật app config, ingress và OAuth application đồng bộ.
-- Secret chỉ được cấp cho backend runtime và phải có quy trình rotate.
+- Auth providers can serve sign-in or access delegation; these two purposes require separate configuration.
+- Sign-in requires configuring both the Auth backend and frontend `SignInPage`.
+- `app.baseUrl` is the frontend origin users see.
+- `backend.baseUrl` is the public URL used by the frontend to call the backend.
+- `backend.listen` is the backend process's internal bind address.
+- OAuth callbacks always point to the Auth backend, never to frontend pages.
+- The default GitHub callback takes the form `/api/auth/github/handler/frame`.
+- An OAuth App's Homepage URL points to the frontend.
+- The Identity Provider must register the exact callback matching the public domain.
+- Sign-in resolvers map external identities to `User` entities in the Catalog.
+- For GitHub, prefer `userIdMatchingUserEntityAnnotation` using the immutable GitHub user ID.
+- The Guest provider is unsuitable for production.
+- Reverse proxies must forward callbacks to the Auth backend and preserve paths.
+- When frontend/backend have different origins, CORS must allow the exact frontend origin.
+- Never use wildcard origins or wildcard callbacks to mask errors.
+- When changing domains, update app config, ingress, and the OAuth application in sync.
+- Secrets are supplied only to the backend runtime and must have a rotation process.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Authentication](https://backstage.io/docs/auth/) — các auth provider, cấu hình backend và SignInPage frontend.
-2. [Backstage — GitHub Authentication Provider](https://backstage.io/docs/auth/github/provider/) — tạo GitHub OAuth App, callback URL, cấu hình provider và cài backend module.
-3. [Backstage — Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/) — ánh xạ external identity, resolver, Catalog User và ownership references.
-4. [Backstage — Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/) — origin mismatch, provider misconfiguration, User not found và refresh troubleshooting.
-5. [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/) — app.baseUrl, backend.baseUrl và cấu hình môi trường.
-6. [Backstage — OAuth and OpenID Connect](https://backstage.io/docs/auth/oauth/) — OAuth popup flow, callback handler, token exchange, nonce và CSRF checks.
-7. [Backstage — Google Authentication Provider](https://backstage.io/docs/auth/google/provider/) — Google OAuth client, JavaScript origins và redirect URIs.
-8. [Backstage — Okta Authentication Provider](https://backstage.io/docs/auth/okta/provider/) — Okta OIDC, sign-in redirect URI và sign-out URI.
-9. [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/) — operator responsibilities, authentication và bảo vệ Backstage deployment.
-10. [Backstage — Getting Started Authentication](https://backstage.io/docs/getting-started/config/authentication/) — cài provider, cấu hình resolver và xác minh user identity.
-
+1. [Backstage — Authentication](https://backstage.io/docs/auth/) — auth providers, backend configuration, and frontend `SignInPage`.
+2. [Backstage — GitHub Authentication Provider](https://backstage.io/docs/auth/github/provider/) — creating GitHub OAuth Apps, callback URLs, provider config, and installing backend modules.
+3. [Backstage — Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/) — mapping external identities, resolvers, Catalog Users, and ownership references.
+4. [Backstage — Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/) — origin mismatches, provider misconfiguration, User not found, and refresh troubleshooting.
+5. [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/) — `app.baseUrl`, `backend.baseUrl`, and environment config.
+6. [Backstage — OAuth and OpenID Connect](https://backstage.io/docs/auth/oauth/) — OAuth popup flow, callback handler, token exchange, nonce, and CSRF checks.
+7. [Backstage — Google Authentication Provider](https://backstage.io/docs/auth/google/provider/) — Google OAuth clients, JavaScript origins, and redirect URIs.
+8. [Backstage — Okta Authentication Provider](https://backstage.io/docs/auth/okta/provider/) — Okta OIDC, sign-in redirect URIs, and sign-out URIs.
+9. [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/) — operator responsibilities, authentication, and protecting Backstage deployments.
+10. [Backstage — Getting Started Authentication](https://backstage.io/docs/getting-started/config/authentication/) — installing providers, configuring resolvers, and verifying user identities.

@@ -1,79 +1,79 @@
-# Bảo trì tài nguyên và giữ môi trường thực hành ổn định
+# Resource Maintenance and Keeping the Practice Environment Stable
 
-## Phân biệt image dangling với image không còn container tham chiếu
+## Distinguishing Dangling Images from Unused Images
 
-Khi quản lý Docker host, danh sách image thường có cả image đang được container sử dụng, image vẫn có tag nhưng chưa được container nào dùng, và image không còn tag. Ba trạng thái này không giống nhau. **Dangling image** là image không có tag và không được container nào tham chiếu. **Unused image** là image không được bất kỳ container hiện có nào tham chiếu; nó có thể vẫn có tag. Vì vậy, mọi dangling image đều thuộc nhóm không được container tham chiếu, nhưng một image không được container tham chiếu chưa chắc là dangling.
+When managing a Docker host, the image list often includes images actively used by containers, images that still have tags but are not used by any container, and images that no longer have tags. These three states are not the same. A **dangling image** is an image with no tag and no referencing container. An **unused image** is an image not referenced by any existing container; it may still have a tag. Therefore, every dangling image belongs to the group of images with no container references, but an image with no container references is not necessarily dangling.
 
-Sự khác biệt ảnh hưởng trực tiếp đến việc dọn dẹp. Lệnh **docker image prune** mặc định xóa dangling image. Lệnh **docker image prune -a** rộng hơn: xóa tất cả image không được ít nhất một container hiện có tham chiếu, bao gồm cả image còn tag. Container đã dừng vẫn là container hiện có và vẫn giữ tham chiếu tới image; chỉ nhìn danh sách container đang chạy sẽ khiến người vận hành đánh giá sai image nào có thể xóa.
+This distinction directly affects cleanup. By default, **docker image prune** removes dangling images. **docker image prune -a** is broader: it deletes all images not referenced by at least one existing container, including tagged images. Stopped containers are still existing containers and still hold references to images; looking only at running containers will cause an operator to misjudge which images can be deleted.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Phân biệt đúng dangling image với unused image giúp kiểm soát dung lượng đĩa, giữ lại artifact cần rollback và tránh xóa nhầm image mà container đã dừng vẫn cần dùng.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Properly distinguishing dangling images from unused images helps control disk usage, preserve artifacts needed for rollback, and avoid accidentally deleting images that stopped containers still need.
 
-### 1. Image, tag, image ID và container reference
+### 1. Image, Tag, Image ID, and Container Reference
 
-Trước khi dọn dẹp, cần phân biệt các định danh:
+Before cleaning up, distinguish these identifiers:
 
-- **Image:** đối tượng bất biến về nội dung filesystem/configuration được dùng làm mẫu tạo container.
-- **Tag:** tên có thể thay đổi, ví dụ team/api:1.4 hoặc team/api:stable, trỏ tới một image.
-- **Image ID:** định danh nội bộ của image content/config trong Docker Engine, thường hiển thị dạng sha256.
-- **Repo digest:** digest gắn với manifest hoặc image index trên registry, thường dùng để pin artifact chính xác.
-- **Container reference:** container lưu image ID mà nó được tạo từ đó; container cũng lưu tên image ban đầu trong cấu hình để phục vụ hiển thị/truy vết.
+- **Image:** an immutable object in terms of filesystem/configuration content used as a template to create containers.
+- **Tag:** a mutable name, such as `team/api:1.4` or `team/api:stable`, pointing to an image.
+- **Image ID:** the internal identifier of image content/config in Docker Engine, typically displayed as a `sha256` hash.
+- **Repo digest:** a digest tied to a manifest or image index in a registry, typically used to pin an exact artifact.
+- **Container reference:** a container records the image ID it was created from; it also stores the original image name in its configuration for display/traceability.
 
-Tag không phải bản sao image. Nhiều tag có thể cùng trỏ tới một image ID. Khi một tag bị xóa hoặc được cập nhật sang image khác, nội dung image có thể vẫn được giữ vì còn tag khác hoặc container đang tham chiếu.
+A tag is not a copy of an image. Multiple tags can point to the same image ID. When a tag is deleted or updated to another image, the underlying image content may still be kept because another tag or a container still references it.
 
-Kiểm tra danh sách image:
+Check the image list:
 
 ~~~bash
 docker image ls
 docker image ls --no-trunc --digests
 ~~~
 
-Kiểm tra container đang chạy và cả container đã dừng:
+Check both running and stopped containers:
 
 ~~~bash
 docker container ls
 docker container ls -a
 ~~~
 
-Lệnh thứ hai quan trọng khi xác định image có còn được tham chiếu hay không. Một container đã exited vẫn tồn tại trong Docker Engine cho tới khi bị xóa; image mà nó sử dụng vẫn được xem là đang được container tham chiếu.
+The second command is crucial when determining whether an image is still referenced. An exited container continues to exist in Docker Engine until deleted; the image it uses is still considered referenced by a container.
 
-### 2. Dangling image là gì?
+### 2. What Is a Dangling Image?
 
-Dangling image là image không có repository/tag và không được container nào tham chiếu. Trong kết quả Docker CLI, image không có tên thường xuất hiện với repository và tag là &lt;none&gt;:
+A dangling image is an image that has no repository/tag and is not referenced by any container. In Docker CLI output, untagged images usually appear with `&lt;none&gt;` for repository and tag:
 
 ~~~text
 REPOSITORY   TAG       IMAGE ID       CREATED        SIZE
 <none>       <none>    4a12bc34de56   2 hours ago    180MB
 ~~~
 
-Có thể liệt kê dangling image:
+You can list dangling images:
 
 ~~~bash
 docker image ls --filter dangling=true
 ~~~
 
-Hoặc lấy ID:
+Or get their IDs:
 
 ~~~bash
 docker image ls --filter dangling=true --quiet
 ~~~
 
-Các trường hợp thường tạo dangling image:
+Situations that commonly create dangling images:
 
-- Build lại cùng repository/tag khiến tag được chuyển sang image mới; image cũ không còn tag nào.
-- Xóa tag cuối cùng của một image bằng docker image rm.
-- Quá trình build hoặc retag để lại image trung gian không còn tag và không có container tham chiếu.
-- Một thao tác publish/build thất bại hoặc quy trình CI tạo nhiều image tạm rồi không gắn tag cuối cùng.
+- Rebuilding the same repository/tag moves the tag to the new image; the old image no longer has any tags.
+- Deleting the last tag of an image with `docker image rm`.
+- Build or retag processes leaving behind intermediate images with no tags and no referencing containers.
+- A failed publish/build operation or CI workflow creating temporary images without applying a final tag.
 
-Không phải mọi dòng &lt;none&gt;:&lt;none&gt; đều nên bị xóa ngay. Hãy kiểm tra container reference và mục đích giữ lại trước khi prune, nhất là trên host dùng chung cho nhiều môi trường.
+Not every `&lt;none&gt;:&lt;none&gt;` entry should be deleted immediately. Check container references and retention purpose before pruning, especially on hosts shared across multiple environments.
 
-### 3. Image không còn container tham chiếu là gì?
+### 3. What Is an Unused Image?
 
-Unused image là image không được container hiện có tham chiếu. Image này có thể:
+An unused image is an image not referenced by any existing container. Such an image may:
 
-- Không có tag và cũng không có container tham chiếu: dangling image.
-- Có một hoặc nhiều tag nhưng không có container tham chiếu: unused tagged image.
+- Have no tag and no referencing container: a dangling image.
+- Have one or more tags but no referencing container: an unused tagged image.
 
-Ví dụ:
+Example:
 
 ~~~text
 REPOSITORY          TAG       IMAGE ID       CREATED       SIZE
@@ -82,19 +82,19 @@ team/worker         2.1       7ab8cd90ef12   1 day ago     160MB
 <none>              <none>    9a10bc11de12   5 days ago    95MB
 ~~~
 
-Giả sử không có container nào tham chiếu tới ba image trên. Image team/api:1.4 và team/worker:2.1 là unused nhưng vẫn được tag; image &lt;none&gt;:&lt;none&gt; là dangling. Lệnh prune mặc định chỉ nhắm nhóm dangling. Lệnh prune với tùy chọn -a có thể xóa cả hai image còn tag vì không container nào đang dùng chúng.
+Suppose no container references the three images above. `team/api:1.4` and `team/worker:2.1` are unused yet still tagged; `&lt;none&gt;:&lt;none&gt;` is dangling. The default prune command only targets the dangling group. Pruning with `-a` can delete both tagged images because no container is using them.
 
-Một image có tag không đồng nghĩa nó đang được dùng. Tag chỉ giúp con người và công cụ tìm image; việc container có tham chiếu tới image hay không là quan hệ riêng.
+Having a tag does not mean an image is in use. Tags simply help humans and tools locate images; whether a container references an image is a separate relationship.
 
-### 4. Container đã dừng vẫn giữ tham chiếu image
+### 4. Stopped Containers Still Hold Image References
 
-Đây là điểm dễ gây xóa nhầm nhất. Lệnh docker container ls chỉ liệt kê container đang chạy. Muốn xem tất cả container, phải dùng:
+This is the most common source of accidental deletion. `docker container ls` only lists running containers. To see all containers, use:
 
 ~~~bash
 docker container ls -a
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 CONTAINER ID   IMAGE          STATUS
@@ -102,13 +102,13 @@ CONTAINER ID   IMAGE          STATUS
 9e3a...        team/worker:2.1 Exited (0) 2 days ago
 ~~~
 
-Image team/worker:2.1 vẫn được container đã dừng tham chiếu. Do đó, nó không thuộc nhóm unused theo quy tắc prune dựa trên container hiện có. Nếu xóa container đã dừng bằng docker container rm, image có thể trở thành unused và đủ điều kiện cho docker image prune -a.
+`team/worker:2.1` is still referenced by the stopped container. Therefore, it does not fall into the unused group under prune rules based on existing containers. If the stopped container is deleted with `docker container rm`, the image may become unused and eligible for `docker image prune -a`.
 
-Tham chiếu được giữ bởi container object, không phụ thuộc container có đang chạy hay không. Trước khi xóa container đã dừng, cần kiểm tra liệu nó có được giữ để điều tra, audit, rollback, xem log, copy file hoặc tái khởi động hay không.
+The reference is held by the container object regardless of whether the container is running. Before deleting a stopped container, check whether it is kept for investigation, auditing, rollback, log inspection, file copying, or restarting.
 
-### 5. Xem image ID mà container thực sự sử dụng
+### 5. Checking Which Image ID a Container Actually Uses
 
-Trường Image trong docker inspect là image ID mà container được tạo từ đó. Trường Config.Image là chuỗi tham chiếu ban đầu, thường là tên repository/tag:
+The `Image` field in `docker inspect` is the image ID the container was created from. `Config.Image` is the original reference string, usually the repository/tag name:
 
 ~~~bash
 docker container inspect --format \
@@ -116,47 +116,47 @@ docker container inspect --format \
   api
 ~~~
 
-Ví dụ output:
+Example output:
 
 ~~~text
 Container=/api ImageID=sha256:1ab2... ConfigImage=team/api:1.4 Status=exited
 ~~~
 
-Config.Image có thể là tag đã thay đổi hoặc không còn tồn tại như tag hiện tại. Image ID cho biết content mà container thực sự tham chiếu. Vì vậy, khi cần đối chiếu image được dùng, ưu tiên trường .Image thay vì chỉ so chuỗi .Config.Image.
+`Config.Image` may be a tag that has since changed or no longer exists as a current tag. The image ID identifies the content the container actually references. Therefore, when matching used images, prefer the `.Image` field rather than only comparing `.Config.Image` strings.
 
-Liệt kê ID image của mọi container:
+List image IDs of all containers:
 
 ~~~bash
 docker container ls -aq
 docker container inspect --format '{{.Id}} {{.Image}} {{.Config.Image}} {{.State.Status}}' $(docker container ls -aq)
 ~~~
 
-Lệnh thứ hai minh họa trên shell kiểu POSIX và giả định có ít nhất một container. Nếu danh sách container rỗng, phần thay thế lệnh sẽ không có argument; trong script tự động cần xử lý trường hợp rỗng trước khi gọi inspect. Với PowerShell, cách truyền danh sách ID cần dùng cú pháp PowerShell tương ứng.
+The second command is illustrated for a POSIX-style shell and assumes at least one container exists. If the container list is empty, command substitution produces no arguments; in automated scripts, handle the empty case before calling `inspect`. For PowerShell, pass the ID list using native PowerShell syntax.
 
-### 6. Tag và image reference thay đổi như thế nào?
+### 6. How Tags and Image References Change
 
-Giả sử tag team/api:stable ban đầu trỏ tới image ID A. Sau khi build và push bản mới, tag stable được chuyển sang image ID B:
+Suppose tag `team/api:stable` initially points to image ID A. After building and pushing a new version, the `stable` tag is moved to image ID B:
 
 ~~~text
-Trước:
+Before:
 team/api:stable  ---> image A
 
-Sau khi cập nhật tag:
+After updating tag:
 team/api:stable  ---> image B
 
-Container cũ:
+Old container:
 container-old    ---> image A
-Container mới:
+New container:
 container-new    ---> image B
 ~~~
 
-Image A không còn tag nhưng container-old vẫn tham chiếu. Vì còn container reference, image A không phải dangling theo định nghĩa Docker CLI và không thuộc nhóm unused. Khi container-old bị xóa, image A có thể trở thành dangling nếu không còn tag hoặc container nào khác tham chiếu.
+Image A no longer has a tag, yet `container-old` still references it. Because it still has a container reference, image A is not dangling under the Docker CLI definition and is not unused. Once `container-old` is deleted, image A may become dangling if no other tags or containers reference it.
 
-Nếu image A vẫn có một tag khác, ví dụ team/api:1.3, nó là tagged image. Nếu không có container nào dùng nó, nó là unused tagged image và chỉ được dọn bởi phạm vi prune rộng hơn.
+If image A still has another tag, such as `team/api:1.3`, it is a tagged image. If no container uses it, it is an unused tagged image and is only cleaned up by a broader prune scope.
 
-### 7. Nhiều tag có thể cùng trỏ tới một image
+### 7. Multiple Tags Can Point to One Image
 
-Ví dụ:
+Example:
 
 ~~~text
 team/api:1.4       \
@@ -164,27 +164,27 @@ team/api:stable    +----> image ID 1ab2...
 team/api:release   /
 ~~~
 
-Ba tag không có nghĩa là ba image độc lập. Xóa một tag không làm mất image nếu tag khác vẫn trỏ tới cùng image ID hoặc container đang tham chiếu image.
+Three tags do not mean three independent images. Deleting one tag does not remove the image if another tag still points to the same image ID or a container references the image.
 
-Kiểm tra tag và digest:
+Inspect tags and digests:
 
 ~~~bash
 docker image ls --digests team/api
 docker image inspect team/api:1.4
 ~~~
 
-Khi đánh giá dung lượng, không cộng SIZE của từng tag như thể mỗi tag chứa một bản dữ liệu riêng. Docker lưu các layer có thể được chia sẻ giữa nhiều image; dung lượng thực sự có thể thu hồi phụ thuộc layer nào còn được image khác hoặc container khác sử dụng.
+When evaluating disk space, do not sum the `SIZE` of every tag as if each tag stored a separate copy of the data. Docker stores layers that can be shared across multiple images; actual reclaimable space depends on which layers are still used by other images or containers.
 
-### 8. Dangling image khác build cache
+### 8. Dangling Images Differ from Build Cache
 
-Image và build cache là hai loại tài nguyên khác nhau:
+Images and build cache are two distinct resource types:
 
-- Image là artifact có thể được dùng để tạo container.
-- Build cache lưu kết quả trung gian để tăng tốc các lần build tiếp theo.
-- Layer có thể được chia sẻ giữa nhiều image.
-- Cache mount có thể lưu dependency hoặc dữ liệu công cụ build riêng với image cuối.
+- An image is an artifact that can be used to create containers.
+- Build cache stores intermediate results to speed up subsequent builds.
+- Layers can be shared among multiple images.
+- Cache mounts can store dependencies or build tool data separately from the final image.
 
-Lệnh docker image prune dọn image theo quy tắc dangling/unused. Nó không đồng nghĩa với việc dọn toàn bộ BuildKit cache. Các lệnh liên quan build cache gồm:
+`docker image prune` cleans up images based on dangling/unused rules. It does not equate to cleaning up all BuildKit cache. Commands related to build cache include:
 
 ~~~bash
 docker builder prune
@@ -192,89 +192,89 @@ docker buildx du
 docker buildx prune
 ~~~
 
-Phạm vi cache phụ thuộc builder/driver và lệnh được sử dụng. Không chạy builder prune chỉ vì thấy dangling image; trước tiên xác định phần dung lượng đang bị chiếm bởi image hay cache bằng docker system df -v.
+Cache scope depends on the builder/driver and the command used. Do not run `builder prune` simply because you see dangling images; first determine whether space is occupied by images or cache using `docker system df -v`.
 
-### 9. Đo dung lượng trước khi dọn
+### 9. Measuring Disk Space Before Cleanup
 
-Xem tổng quan:
+View summary:
 
 ~~~bash
 docker system df
 ~~~
 
-Xem chi tiết:
+View details:
 
 ~~~bash
 docker system df -v
 ~~~
 
-Kết quả thường phân tách Images, Containers, Local Volumes và Build Cache. Với image, Docker có thể hiển thị số image, dung lượng, số image đang được sử dụng và dung lượng có thể reclaim. Các layer dùng chung khiến tổng kích thước hiển thị không bằng dung lượng thực sự có thể giải phóng.
+The output typically separates Images, Containers, Local Volumes, and Build Cache. For images, Docker may show image count, space used, number of images in use, and reclaimable space. Shared layers cause displayed total sizes to differ from the actual space that can be freed.
 
-Nên ghi nhận trước khi dọn:
+Before cleaning up, record:
 
-- Số lượng dangling image.
-- Số lượng unused tagged image.
-- Container đang chạy và container đã dừng.
-- Dung lượng build cache.
-- Volume và dữ liệu persistent.
-- Image/digest cần giữ để rollback hoặc tái tạo môi trường.
+- Number of dangling images.
+- Number of unused tagged images.
+- Running and stopped containers.
+- Build cache usage.
+- Volumes and persistent data.
+- Images/digests needed for rollback or environment reproduction.
 
-Không dùng tổng SIZE trong docker image ls làm con số chính xác về dung lượng sẽ được giải phóng. Dùng docker system df -v để hiểu layer sharing và reclaimable space.
+Do not use the sum of `SIZE` in `docker image ls` as an exact figure for space that will be freed. Use `docker system df -v` to understand layer sharing and reclaimable space.
 
-### 10. Lệnh prune mặc định và prune -a
+### 10. Default `prune` vs. `prune -a`
 
-Lệnh:
+The command:
 
 ~~~bash
 docker image prune
 ~~~
 
-xóa dangling image. Docker thường yêu cầu xác nhận trước khi thực hiện. Đây là phạm vi hẹp hơn, phù hợp cho bảo trì định kỳ khi đã hiểu quy tắc dangling.
+deletes dangling images. Docker usually prompts for confirmation before proceeding. This is a narrower scope suitable for routine maintenance once dangling rules are understood.
 
-Lệnh:
+The command:
 
 ~~~bash
 docker image prune -a
 ~~~
 
-xóa mọi image không được ít nhất một container hiện có tham chiếu. Phạm vi này bao gồm image còn tag nhưng không được container nào sử dụng. Trước khi dùng, hãy kiểm tra image có được giữ làm artifact rollback, cache triển khai hoặc nguồn cho công việc sắp tới hay không.
+deletes all images not referenced by at least one existing container. This scope includes tagged images not used by any container. Before running it, verify whether any image is kept as a rollback artifact, deployment cache, or source for upcoming work.
 
-Trong automation có thể thêm -f để bỏ prompt:
+In automation, `-f` can skip the prompt:
 
 ~~~bash
 docker image prune -a -f
 ~~~
 
-Chỉ dùng chế độ không hỏi xác nhận khi policy dọn dẹp đã được định nghĩa, phạm vi host rõ ràng, có retention phù hợp và job có log/audit. Không đặt lệnh prune -a -f tùy tiện trong cron hoặc pipeline dùng chung.
+Only use non-interactive mode when cleanup policy is defined, host scope is clear, retention is appropriate, and jobs have logging/auditing. Do not casually place `prune -a -f` in shared cron jobs or pipelines.
 
-### 11. Bộ lọc thời gian và label
+### 11. Time and Label Filters
 
-Docker image prune hỗ trợ một số filter, tùy phiên bản Engine:
+`docker image prune` supports several filters, depending on the Engine version:
 
 ~~~bash
 docker image prune --filter "until=168h"
 docker image prune -a --filter "until=168h"
 ~~~
 
-Filter until giới hạn image theo thời điểm tạo, nhưng không thay thế việc kiểm tra reference. Với prune -a, image vẫn phải thuộc nhóm không được container tham chiếu mới đủ điều kiện. Image mới tạo nhưng không dùng có thể bị dọn nếu thỏa điều kiện filter.
+The `until` filter restricts images by creation time, but it does not replace checking references. With `prune -a`, an image still must have no container references to qualify. Newly created unused images may still be cleaned up if they match the filter condition.
 
-Có thể dùng label để quản lý image tạm:
+Labels can be used to manage temporary images:
 
 ~~~dockerfile
 LABEL cleanup.scope="ci-temporary"
 ~~~
 
-Và lọc khi prune nếu chính sách hỗ trợ:
+And filtered during pruning if supported by policy:
 
 ~~~bash
 docker image prune -a --filter "label=cleanup.scope=ci-temporary"
 ~~~
 
-Label giúp nhận diện artifact theo quy ước, không phải cơ chế bảo vệ tuyệt đối. Cần kiểm tra filter label được hỗ trợ trong phiên bản Docker Engine đang vận hành và bảo đảm label được gắn vào image cuối cùng.
+Labels help identify artifacts by convention, not as an absolute protection mechanism. Verify label filter support in the Docker Engine version in operation and ensure labels are applied to the final image.
 
-### 12. Liệt kê dangling image trước khi xóa
+### 12. Listing Dangling Images Before Deletion
 
-Quy trình xem trước:
+Preview workflow:
 
 ~~~bash
 docker image ls --filter dangling=true --no-trunc
@@ -282,57 +282,57 @@ docker image ls --filter dangling=true --quiet
 docker system df -v
 ~~~
 
-Lệnh prune không có chế độ dry-run chuẩn để liệt kê chính xác mọi đối tượng sẽ bị xóa trước khi thực thi. Vì vậy, hãy lưu danh sách image ID, tag/digest và thời điểm tạo trước khi prune. Trong môi trường production, đối chiếu với danh sách image được phép xóa và retention policy.
+Prune commands lack a standard dry-run mode that lists every object to be deleted before execution. Therefore, record image IDs, tags/digests, and creation times before pruning. In production environments, cross-reference against approved deletion lists and retention policies.
 
-Không dùng lệnh xóa theo danh sách ID đã lưu quá lâu mà không kiểm tra lại. Trong khoảng thời gian đó, image có thể được tag lại, container mới có thể được tạo hoặc quy trình deploy có thể thay đổi reference.
+Do not run deletion commands against a stale saved ID list without re-checking. In the meantime, an image might be retagged, a new container created, or a deployment might update references.
 
-### 13. Xác định image còn được container nào tham chiếu
+### 13. Determining Which Containers Reference an Image
 
-Để tìm container theo image hoặc ancestor, có thể dùng filter ancestor:
+To find containers by image or ancestor, you can use the `ancestor` filter:
 
 ~~~bash
 docker container ls -a --filter ancestor=team/api:1.4
 ~~~
 
-Filter ancestor có thể trả về container dùng image chỉ định hoặc image dẫn xuất từ nó, tùy quan hệ image. Đây là cách kiểm tra hữu ích nhưng cần hiểu phạm vi filter; để đối chiếu chính xác container với image ID, dùng docker container inspect.
+The `ancestor` filter can return containers using the specified image or images derived from it, depending on image lineage. This is a useful check, though you must understand its scope; to accurately match containers with image IDs, use `docker container inspect`.
 
-Ví dụ xem container và image ID:
+Example of listing containers and image IDs:
 
 ~~~bash
 docker container ls -aq | xargs -r docker container inspect \
   --format '{{.Name}} {{.Image}} {{.Config.Image}} {{.State.Status}}'
 ~~~
 
-Trên Linux, xargs -r tránh gọi inspect khi danh sách rỗng. Nếu chạy trên Windows PowerShell, dùng pipeline object/cú pháp native thay vì sao chép nguyên lệnh POSIX.
+On Linux, `xargs -r` avoids calling `inspect` when the list is empty. On Windows PowerShell, use native object pipelines/syntax instead of copying POSIX commands verbatim.
 
-Nếu container đã dừng nhưng vẫn được giữ lại để điều tra, image của nó vẫn đang được tham chiếu. Nếu muốn giải phóng image, cần quyết định riêng có xóa container cũ hay không; không xóa container chỉ để làm image đủ điều kiện prune.
+If a container is stopped yet retained for investigation, its image remains referenced. To free the image, decide separately whether to delete the old container; do not delete containers solely to make an image eligible for pruning.
 
-### 14. Xóa tag không đồng nghĩa xóa image content
+### 14. Deleting a Tag Does Not Always Delete Image Content
 
-Lệnh:
+The command:
 
 ~~~bash
 docker image rm team/api:1.4
 ~~~
 
-có thể chỉ gỡ tag team/api:1.4. Nếu cùng image ID còn tag khác hoặc container reference, image content vẫn được giữ.
+may only untag `team/api:1.4`. If the same image ID has other tags or container references, the image content is retained.
 
-Nếu muốn gỡ một tag cụ thể mà không ảnh hưởng tag khác, chỉ định chính xác repository:tag. Tránh dùng image ID khi mục tiêu chỉ là bỏ một alias, vì thao tác theo ID có thể tác động tới nhiều tag gắn cùng image object.
+To remove a specific tag without affecting other tags, specify the exact `repository:tag`. Avoid using the image ID when the goal is only to remove one alias, because operating by ID can affect multiple tags attached to the same image object.
 
-Kiểm tra trước và sau:
+Verify before and after:
 
 ~~~bash
 docker image ls --no-trunc
 docker image inspect team/api:1.4
 ~~~
 
-Sau khi xóa tag, inspect theo tag đó sẽ không còn tìm thấy reference nếu tag đã bị gỡ; image vẫn có thể tồn tại dưới tag khác hoặc do container tham chiếu.
+After removing the tag, inspecting by that tag will no longer find the reference if untagged; the image may still exist under another tag or via a container reference.
 
-### 15. Image dangling có thể được giữ bởi container
+### 15. A Dangling Image May Still Be Held by a Container
 
-Hãy phân biệt việc image không có tag với việc image không còn reference. Nếu một tag cuối cùng bị xóa trong khi container được tạo từ image vẫn tồn tại, container vẫn giữ image reference theo ID. Khi đó không nên kết luận image có thể bị prune chỉ dựa vào việc docker image ls hiển thị &lt;none&gt;.
+Distinguish between an untagged image and an unreferenced image. If the last tag is removed while a container created from that image still exists, the container still holds an image reference by ID. Do not conclude the image can be pruned merely because `docker image ls` shows `&lt;none&gt;`.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker container ls -a
@@ -340,78 +340,78 @@ docker container inspect --format '{{.Name}} {{.Image}} {{.State.Status}}' CONTA
 docker image ls --no-trunc
 ~~~
 
-Nếu container tham chiếu image ID đó, giữ lại container hoặc image theo mục đích vận hành. Khi container bị xóa và không còn tag/reference nào khác, image có thể trở thành dangling và được prune trong lần dọn tiếp theo.
+If a container references that image ID, keep the container or image per operational needs. Once the container is deleted and no other tags/references remain, the image can become dangling and be pruned in the next cleanup.
 
-### 16. Quan hệ với multi-stage build và image trung gian
+### 16. Relationship with Multi-Stage Builds and Intermediate Images
 
-Multi-stage build tạo nhiều stage nhưng không phải mọi stage đều trở thành image tag có thể triển khai. BuildKit có thể lưu kết quả trung gian trong build cache; một số workflow hoặc builder cũ có thể để lại image trung gian hiển thị trong danh sách image.
+Multi-stage builds create multiple stages, not all of which become deployable tagged images. BuildKit may store intermediate results in build cache; some workflows or legacy builders may leave intermediate images visible in the image list.
 
-Không nên đồng nhất:
+Do not conflate:
 
-- Image cuối cùng có tag phát hành.
-- Image trung gian không tag.
-- Layer được chia sẻ.
-- Build cache của BuildKit.
+- Final image with a release tag.
+- Untagged intermediate image.
+- Shared layers.
+- BuildKit build cache.
 
-Nếu cần giữ artifact cho debug, có thể gắn tag rõ ràng cho image debug hoặc publish artifact riêng theo retention policy. Nếu không cần, dọn cache bằng công cụ cache phù hợp thay vì giả định docker image prune sẽ giải phóng tất cả dữ liệu build.
+If artifacts are needed for debugging, tag the debug image explicitly or publish separate artifacts per retention policy. Otherwise, clean up cache with appropriate cache tools rather than assuming `docker image prune` will free all build data.
 
-### 17. Tác động của prune tới rollback và môi trường offline
+### 17. Impact of Pruning on Rollback and Offline Environments
 
-Image không được container hiện có tham chiếu vẫn có thể quan trọng:
+An image not referenced by existing containers may still be critical:
 
-- Image của bản phát hành trước dùng cho rollback nhanh.
-- Image đã pull sẵn cho môi trường offline hoặc mạng hạn chế.
-- Image debug được giữ để điều tra sự cố.
-- Image nền được dùng trong build sắp tới.
-- Image đã được kiểm thử nhưng chưa triển khai.
+- Previous release image for rapid rollback.
+- Pre-pulled image for offline or restricted-network environments.
+- Debug image retained for incident investigation.
+- Base image used in upcoming builds.
+- Tested image not yet deployed.
 
-Docker không biết ý định giữ lại của đội vận hành. Với prune -a, image có tag nhưng không có container reference vẫn có thể bị xóa. Nếu cần giữ image để rollback hoặc triển khai offline, hãy áp dụng retention policy rõ ràng, lưu image ở registry bền vững và pin bằng digest thay vì dựa vào image local trên một host.
+Docker does not know the operations team's retention intent. With `prune -a`, tagged images without container references can still be deleted. If images must be kept for rollback or offline deployment, enforce clear retention policies, store images in a durable registry, and pin by digest rather than relying on local images on a single host.
 
-Một quy trình rollback tốt nên có thể pull lại artifact theo digest từ registry. Image local chỉ là cache thuận tiện, không phải kho lưu trữ release đáng tin cậy duy nhất.
+A good rollback workflow should be able to re-pull artifacts by digest from a registry. Local images are only a convenient cache, not the sole reliable release repository.
 
-### 18. Dọn container và image theo thứ tự có kiểm soát
+### 18. Cleaning Up Containers and Images in Controlled Order
 
-Nếu mục tiêu là giải phóng cả container đã dừng và image không còn được tham chiếu, cần hiểu thứ tự:
+If the goal is to reclaim both stopped containers and unreferenced images, understand the sequence:
 
-1. Kiểm tra container đang chạy và đã dừng bằng docker container ls -a.
-2. Xác định container đã dừng nào cần giữ để audit, log, debug hoặc restart.
-3. Xóa có chủ đích các container đã dừng không còn cần thiết.
-4. Kiểm tra lại image references sau khi container được xóa.
-5. Liệt kê dangling image.
-6. Chỉ dùng prune -a nếu chính sách cho phép xóa cả unused tagged image.
-7. Đo dung lượng sau cleanup bằng docker system df -v.
+1. Check running and stopped containers with `docker container ls -a`.
+2. Identify which stopped containers must be kept for auditing, logs, debugging, or restarting.
+3. Deliberately delete unneeded stopped containers.
+4. Re-check image references after containers are deleted.
+5. List dangling images.
+6. Only use `prune -a` if policy allows deleting unused tagged images as well.
+7. Measure post-cleanup space with `docker system df -v`.
 
-Lệnh docker container prune xóa tất cả container đã dừng thỏa filter. Nó không chỉ xóa container không còn image tag; do đó phải đánh giá riêng tác động lên log và metadata container.
+`docker container prune` removes all stopped containers matching the filter. It does not only remove containers without image tags; therefore, assess its impact on container logs and metadata separately.
 
-Không gộp container prune, image prune -a, volume prune và builder prune thành một lệnh tổng quát nếu chưa có policy. Volume có thể chứa dữ liệu persistent; image cleanup không cần thiết phải xóa volume.
+Do not combine `container prune`, `image prune -a`, `volume prune`, and `builder prune` into one blanket command without a policy. Volumes may hold persistent data; image cleanup does not need to delete volumes.
 
-### 19. Phân biệt image prune và system prune
+### 19. Distinguishing `image prune` and `system prune`
 
-| Lệnh | Phạm vi chính |
+| Command | Primary Scope |
 |---|---|
-| docker image prune | Dangling image |
-| docker image prune -a | Image không được container hiện có tham chiếu |
-| docker container prune | Container đã dừng |
-| docker volume prune | Volume không được container sử dụng, theo quy tắc và filter của Engine |
-| docker network prune | Network không được container sử dụng |
-| docker builder prune | Build cache của builder |
-| docker system prune | Kết hợp dọn một số container dừng, network không dùng, dangling image và build cache |
-| docker system prune -a | Phạm vi image rộng hơn, xóa image không được container tham chiếu cùng các loại tài nguyên khác theo lệnh |
+| `docker image prune` | Dangling images |
+| `docker image prune -a` | Images not referenced by existing containers |
+| `docker container prune` | Stopped containers |
+| `docker volume prune` | Volumes not used by containers, per Engine rules and filters |
+| `docker network prune` | Networks not used by containers |
+| `docker builder prune` | Builder build cache |
+| `docker system prune` | Combined cleanup of stopped containers, unused networks, dangling images, and build cache |
+| `docker system prune -a` | Broader image scope, deleting unreferenced images along with other resource types per command |
 
-Tùy chọn --volumes có thể mở rộng system prune tới volume không dùng. Hãy đọc help của đúng phiên bản Docker trước khi dùng lệnh tổng hợp:
+The `--volumes` option can extend `system prune` to unused volumes. Always read help for the exact Docker version before using combined commands:
 
 ~~~bash
 docker system prune --help
 docker image prune --help
 ~~~
 
-Image và volume có vòng đời khác nhau. Image là artifact có thể tải lại từ registry; volume có thể chứa dữ liệu nghiệp vụ không thể tái tạo. Không dùng image cleanup làm lý do để xóa volume.
+Images and volumes have different lifecycles. Images are artifacts that can be re-pulled from registries; volumes may hold irreplaceable business data. Never use image cleanup as a pretext to delete volumes.
 
-### 20. Quy trình cleanup an toàn trên host dùng chung
+### 20. Safe Cleanup Workflow on a Shared Host
 
-Một quy trình thực tế:
+A practical workflow:
 
-**Bước 1 — Chụp trạng thái hiện tại**
+**Step 1 — Snapshot Current State**
 
 ~~~bash
 docker system df -v
@@ -419,36 +419,36 @@ docker image ls --no-trunc --digests
 docker container ls -a
 ~~~
 
-**Bước 2 — Xác định dangling image**
+**Step 2 — Identify Dangling Images**
 
 ~~~bash
 docker image ls --filter dangling=true --no-trunc
 ~~~
 
-**Bước 3 — Đối chiếu container references**
+**Step 3 — Cross-Reference Container References**
 
 ~~~bash
 docker container ls -aq | xargs -r docker container inspect \
   --format '{{.Name}} {{.Image}} {{.Config.Image}} {{.State.Status}}'
 ~~~
 
-**Bước 4 — Đánh dấu image cần giữ**
+**Step 4 — Mark Images to Retain**
 
-Giữ image được dùng cho rollback, điều tra, offline deployment hoặc công việc đã lên lịch. Đối chiếu digest với release inventory nếu có.
+Retain images used for rollback, investigation, offline deployment, or scheduled jobs. Cross-check digests with the release inventory if available.
 
-**Bước 5 — Dọn dangling image**
+**Step 5 — Clean Up Dangling Images**
 
 ~~~bash
 docker image prune
 ~~~
 
-**Bước 6 — Chỉ mở rộng sang unused tagged image khi được phép**
+**Step 6 — Expand to Unused Tagged Images Only When Authorized**
 
 ~~~bash
 docker image prune -a
 ~~~
 
-**Bước 7 — Đo lại dung lượng và xác nhận**
+**Step 7 — Re-Measure Space and Verify**
 
 ~~~bash
 docker system df -v
@@ -456,100 +456,100 @@ docker image ls
 docker container ls -a
 ~~~
 
-Trên production, thực hiện trong cửa sổ bảo trì phù hợp hoặc theo lịch cleanup có giám sát. Ghi lại số image, dung lượng reclaim, thời điểm và người/automation thực hiện.
+In production, run within an appropriate maintenance window or supervised cleanup schedule. Record image counts, reclaimed space, timestamp, and operator/automation identity.
 
-### 21. Tự động hóa cleanup có retention
+### 21. Automating Cleanup with Retention
 
-Không nên chỉ dựa vào quy tắc “xóa mọi image không có container”. Có thể cần giữ một số bản phát hành gần nhất hoặc image theo label:
+Do not rely solely on a rule to "delete every image without a container." You may need to retain recent releases or images by label:
 
-- Giữ các release tag gần nhất trong registry.
-- Giữ digest đang được deployment manifest tham chiếu.
-- Giữ image phục vụ rollback theo thời hạn được thống nhất.
-- Xóa image CI tạm sau thời gian retention.
-- Dọn local cache theo dung lượng và lịch, không thay thế registry retention.
+- Retain recent release tags in the registry.
+- Retain digests referenced by deployment manifests.
+- Retain rollback images for an agreed period.
+- Delete temporary CI images after a retention period.
+- Clean local cache by capacity and schedule without replacing registry retention.
 
-Nếu tự động chạy prune, tách giai đoạn discovery và deletion. Discovery tạo danh sách ứng viên; policy kiểm tra tag/digest, thời gian tạo, owner và trạng thái deploy; deletion mới thực hiện trên tập đã được phê duyệt.
+If automating pruning, separate discovery and deletion. Discovery generates a candidate list; policy checks tags/digests, creation time, owner, and deployment status; deletion runs only on the approved set.
 
-Với host nhiều team, không nên để một pipeline của project xóa image dùng chung mà không có quyền quản trị host. Dùng runner riêng, quota, registry retention hoặc cơ chế dọn theo label/namespace.
+On multi-team hosts, a single project's pipeline should not delete shared images without host admin privileges. Use dedicated runners, quotas, registry retention, or label/namespace-scoped cleanup.
 
-### 22. Bài thực hành: quan sát dangling và unused image
+### 22. Hands-On Exercise: Observing Dangling and Unused Images
 
-Tạo một image thử nghiệm:
+Build a test image:
 
 ~~~bash
 docker build -t lab/resource-demo:v1 .
 docker image ls lab/resource-demo
 ~~~
 
-Tạo container rồi dừng:
+Create and stop a container:
 
 ~~~bash
 docker run -d --name resource-demo lab/resource-demo:v1 sleep 300
 docker stop resource-demo
 ~~~
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker container ls -a --filter name=resource-demo
 docker image ls --filter dangling=true
 ~~~
 
-Image vẫn được container đã dừng tham chiếu nên chưa thuộc nhóm unused. Xóa container lab:
+The image is still referenced by the stopped container, so it is not yet unused. Delete the lab container:
 
 ~~~bash
 docker rm resource-demo
 ~~~
 
-Lúc này image có tag nhưng không còn container tham chiếu. Nó là unused tagged image, không phải dangling. Kiểm tra:
+Now the image has a tag but no referencing container. It is an unused tagged image, not dangling. Check:
 
 ~~~bash
 docker image ls lab/resource-demo
 docker image ls --filter dangling=true
 ~~~
 
-Thử xóa tag:
+Try removing the tag:
 
 ~~~bash
 docker image rm lab/resource-demo:v1
 docker image ls --filter dangling=true
 ~~~
 
-Nếu image không còn tag và không có container tham chiếu, nó có thể xuất hiện trong danh sách dangling. Dọn image thử nghiệm:
+If the image no longer has a tag or any container reference, it may appear in the dangling list. Clean up the test image:
 
 ~~~bash
 docker image prune
 ~~~
 
-Chỉ thực hiện bài lab trên Docker host dành cho thực hành. Nếu image dùng chung với công việc khác, không xóa tag hoặc container đó.
+Perform this lab only on a Docker host meant for practice. If an image is shared with other work, do not delete that tag or container.
 
-### 23. Các hiểu nhầm thường gặp
+### 23. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Dangling và unused là một khái niệm | Dangling là image không tag và không container tham chiếu; unused có thể vẫn có tag |
-| Container đã dừng không còn giữ image | Container exited vẫn giữ reference cho tới khi container bị xóa |
-| Image có tag thì chắc chắn đang dùng | Tag chỉ là tên; image có thể không được container nào tham chiếu |
-| Xóa một tag luôn giải phóng image | Tag khác hoặc container reference có thể giữ image content |
-| docker image prune xóa tất cả image không dùng | Mặc định chỉ xóa dangling image; -a mở rộng sang mọi image không được container hiện có dùng |
-| docker image prune dọn build cache | Build cache có lệnh prune riêng |
-| SIZE của các image cộng lại bằng dung lượng có thể giải phóng | Layer có thể được chia sẻ giữa image; dung lượng reclaim khác tổng SIZE |
-| Có thể dùng system prune mà không ảnh hưởng dữ liệu | System prune có phạm vi rộng hơn; volume cần được xem xét riêng |
-| Image local không có container reference là vô dụng | Nó có thể cần cho rollback, offline deploy hoặc công việc sắp tới |
+| Dangling and unused mean the same thing | Dangling means untagged and unreferenced by containers; unused images may still have tags |
+| Stopped containers no longer hold images | Exited containers hold references until the container is deleted |
+| A tagged image is definitely in use | A tag is just a name; the image may have no referencing container |
+| Deleting one tag always frees the image | Other tags or container references can keep image content alive |
+| `docker image prune` deletes all unused images | By default it only deletes dangling images; `-a` expands to all images not used by existing containers |
+| `docker image prune` cleans build cache | Build cache has its own prune commands |
+| Summing image `SIZE` equals reclaimable space | Layers can be shared across images; reclaimable space differs from total `SIZE` |
+| `system prune` can be used without affecting data | `system prune` has broader scope; volumes must be reviewed separately |
+| Local images without container references are useless | They may be needed for rollback, offline deploys, or upcoming tasks |
 
-### 24. Checklist trước khi xóa image
+### 24. Checklist Before Deleting Images
 
-- [ ] Đã phân biệt dangling image với unused tagged image.
-- [ ] Đã xem toàn bộ container bằng docker container ls -a, không chỉ container đang chạy.
-- [ ] Đã kiểm tra image ID thực tế trong trường .Image của container inspect.
-- [ ] Đã kiểm tra tag, digest và các alias cùng trỏ tới image.
-- [ ] Đã xác định image có cần cho rollback, debug hoặc offline deployment không.
-- [ ] Đã xem dung lượng bằng docker system df -v.
-- [ ] Đã phân biệt image với BuildKit cache và volume.
-- [ ] Đã liệt kê ứng viên trước khi chạy prune.
-- [ ] Chỉ dùng docker image prune -a khi policy cho phép xóa cả unused tagged image.
-- [ ] Không dùng -f trong automation nếu chưa có retention, audit và scope rõ ràng.
-- [ ] Đã xác nhận container dừng không còn cần giữ trước khi xóa container.
-- [ ] Đã đo lại dung lượng và lưu kết quả sau cleanup.
+- [ ] Distinguished dangling images from unused tagged images.
+- [ ] Checked all containers with `docker container ls -a`, not only running ones.
+- [ ] Verified actual image IDs in the `.Image` field of container inspect.
+- [ ] Checked tags, digests, and aliases pointing to the image.
+- [ ] Confirmed whether the image is needed for rollback, debugging, or offline deployment.
+- [ ] Checked disk usage with `docker system df -v`.
+- [ ] Distinguished images from BuildKit cache and volumes.
+- [ ] Listed candidates before running prune.
+- [ ] Used `docker image prune -a` only when policy permits deleting unused tagged images.
+- [ ] Avoided `-f` in automation without clear retention, auditing, and scope.
+- [ ] Confirmed stopped containers are no longer needed before deleting containers.
+- [ ] Re-measured space and saved post-cleanup results.
 
-Dangling image và image không còn container tham chiếu là hai khái niệm có quan hệ nhưng không đồng nhất. Dangling image vừa không có tag vừa không được container nào tham chiếu; unused image chỉ cần không có container reference và vẫn có thể mang tag. Container đã dừng vẫn giữ image reference, tag có thể thay đổi mà image ID không đổi, và layer có thể được chia sẻ giữa nhiều image. Dùng docker image prune cho dangling image, chỉ dùng docker image prune -a khi muốn dọn cả unused tagged image và đã kiểm tra retention. Đối chiếu container, image ID, digest, build cache và volume trước khi cleanup giúp giải phóng dung lượng mà vẫn giữ được artifact cần cho vận hành và rollback.
+Dangling images and unused images are related but not identical concepts. A dangling image is both untagged and unreferenced by any container; an unused image simply has no container references and may still carry tags. Stopped containers still hold image references, tags can move while image IDs remain unchanged, and layers can be shared across multiple images. Use `docker image prune` for dangling images, and use `docker image prune -a` only when you want to clean up unused tagged images after checking retention. Cross-referencing containers, image IDs, digests, build cache, and volumes before cleanup frees space while preserving artifacts required for operations and rollback.

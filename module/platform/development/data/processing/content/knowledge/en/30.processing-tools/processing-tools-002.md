@@ -1,27 +1,27 @@
-# Phân biệt `parallelStream` với một công cụ xử lý phân tán
+# Distinguishing `parallelStream` from a Distributed Processing Engine
 
-## 1. Cùng một bài toán, hai quy mô thực thi khác nhau
+## 1. Same Problem, Two Different Execution Scales
 
-Trong module **DATA_PROCESSING**, người học xây dựng pipeline **chuẩn hóa → lọc → biến đổi → join → gom nhóm → tổng hợp** bằng Java Collections và Stream API, đồng thời phân biệt xử lý **batch**, **streaming** và **phân tán**. Một câu hỏi thiết kế thường gặp là: *“Tôi đã dùng `parallelStream()` để chạy nhiều lõi CPU; vậy có cần Apache Spark khi dữ liệu tăng lớn không?”*
+In the **DATA_PROCESSING** module, learners build pipelines for **normalization → filtering → transformation → joining → grouping → aggregation** using Java Collections and the Stream API, while distinguishing between **batch**, **streaming**, and **distributed** processing. A common design question is: *"I am already using `parallelStream()` to run across multiple CPU cores; do I need Apache Spark when data grows large?"*
 
-Hai công nghệ đều có thể thực thi phép biến đổi dữ liệu song song, nhưng **phạm vi song song** và **cơ chế vận hành** khác nhau:
+Both technologies can execute data transformations in parallel, but their **parallelism scope** and **operational mechanisms** differ:
 
-- **`parallelStream()`**: API song song của Java Stream trong **một tiến trình JVM**, chủ yếu tận dụng các lõi CPU trên **một máy**.
-- **Apache Spark**: một hệ thống xử lý dữ liệu phân tán. Một ứng dụng Spark có thể được phân thành nhiều **partition**, giao cho các **executor** chạy trên **nhiều máy**; trong môi trường `local[*]`, Spark cũng có thể chạy chỉ trên một máy để phát triển và kiểm thử.
+- **`parallelStream()`**: The parallel API of Java Stream within **a single JVM process**, primarily utilizing CPU cores on **a single machine**.
+- **Apache Spark**: A distributed data processing system. A Spark application can be split into multiple **partitions**, assigned to **executors** running across **multiple machines**; in a `local[*]` environment, Spark can also run on a single machine for development and testing.
 
-Bài này lấy **Apache Spark với Java RDD API** làm công cụ xử lý phân tán đại diện, nhằm so sánh trực tiếp với Java Stream API. Đây không phải khẳng định Spark là lựa chọn bắt buộc cho mọi pipeline lớn: cơ sở dữ liệu, engine SQL, hệ thống streaming hoặc công cụ khác cũng có thể phù hợp tùy yêu cầu.
+This lesson uses **Apache Spark with the Java RDD API** as a representative distributed processing tool for direct comparison with the Java Stream API. This is not a claim that Spark is the mandatory choice for every large pipeline: databases, SQL engines, streaming systems, or other tools may also be suitable depending on requirements.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Hiểu `parallelStream` song song hóa trong JVM như thế nào và giới hạn nằm ở đâu.
-2. Hiểu các khái niệm Spark: driver, executor, partition, transformation, action, shuffle và khôi phục khi lỗi.
-3. Viết hai phiên bản tổng hợp doanh thu theo khu vực và so sánh kết quả.
-4. Phân tích chi phí I/O, bộ nhớ, truyền mạng, tính đúng đắn, xử lý lỗi và độ trễ.
-5. Chọn cách thực thi cho batch, streaming và xử lý phân tán theo bằng chứng đo đạc.
+1. Understand how `parallelStream` parallelizes inside the JVM and where its limits lie.
+2. Understand Spark concepts: driver, executor, partition, transformation, action, shuffle, and failure recovery.
+3. Write two versions of regional revenue aggregation and compare the results.
+4. Analyze I/O, memory, network transfer, correctness, error handling, and latency costs.
+5. Choose execution approaches for batch, streaming, and distributed processing based on measured evidence.
 
-## 2. `parallelStream()` hoạt động thế nào?
+## 2. How Does `parallelStream()` Work?
 
-`parallelStream()` tạo một Java Stream có chế độ xử lý song song từ một `Collection`. Tương tự, một Stream thông thường có thể gọi `parallel()`. Nguồn dữ liệu được phân chia thành các phần nhỏ nếu có thể, các thao tác được chạy song song rồi kết quả được kết hợp lại bởi terminal operation.
+`parallelStream()` creates a parallel-processing Java Stream from a `Collection`. Similarly, a regular Stream can call `parallel()`. The data source is split into smaller parts when possible, operations run in parallel, and results are combined by the terminal operation.
 
 ```java
 import java.util.Arrays;
@@ -36,83 +36,83 @@ List<String> normalized = regions.parallelStream()
         .collect(Collectors.toList());
 ```
 
-Trong đoạn trên:
+In the snippet above:
 
-- `parallelStream()` yêu cầu pipeline chạy ở chế độ song song khi có thể.
-- Các bước `map` là **intermediate operations**, thường được đánh giá lười (*lazy*).
-- `collect(...)` là **terminal operation** kích hoạt việc xử lý.
-- Mọi phần tử và thread vẫn thuộc **cùng một ứng dụng JVM**, dùng chung heap và tài nguyên tiến trình.
+- `parallelStream()` requests the pipeline to run in parallel mode when possible.
+- The `map` steps are **intermediate operations**, typically evaluated *lazily*.
+- `collect(...)` is the **terminal operation** that triggers execution.
+- All elements and threads still belong to the **same JVM application**, sharing the process heap and resources.
 
-Java Stream song song thường sử dụng các worker của `ForkJoinPool.commonPool()`; chi tiết thực thi phụ thuộc JDK, nguồn Stream và ngữ cảnh gọi. `parallelStream()` **không tự động tạo cụm máy, gửi phần tử qua mạng hay lưu checkpoint**.
+Parallel Java Streams typically use workers from `ForkJoinPool.commonPool()`; execution details depend on the JDK, Stream source, and calling context. `parallelStream()` **does not automatically form a cluster, send elements over a network, or save checkpoints**.
 
 ```mermaid
 flowchart TD
-    A["Collection / nguồn Stream trong JVM"] --> B["Spliterator chia dữ liệu"]
+    A["Collection / Stream source in JVM"] --> B["Spliterator splits data"]
     B --> W1["Worker CPU 1"]
     B --> W2["Worker CPU 2"]
     B --> W3["Worker CPU n"]
-    W1 --> R["Terminal operation / kết hợp kết quả"]
+    W1 --> R["Terminal operation / combine results"]
     W2 --> R
     W3 --> R
-    R --> O["Kết quả trong cùng JVM"]
+    R --> O["Result in the same JVM"]
 ```
 
-**Điểm mạnh:** mã ngắn, gần cách viết Stream tuần tự; hữu ích với nhiều phép biến đổi thuần CPU trên dữ liệu đã nằm trong bộ nhớ. **Giới hạn:** công việc vẫn bị ràng buộc bởi CPU, RAM và vòng đời của một tiến trình. Nhiều thread không biến một heap 4 GB thành bộ nhớ của cả cụm máy.
+**Strengths:** concise code, close to sequential Stream style; useful for CPU-bound pure transformations on data already in memory. **Limitations:** work remains bound by the CPU, RAM, and lifecycle of a single process. Multiple threads do not turn a 4 GB heap into cluster-wide memory.
 
-## 3. Apache Spark phân phối công việc như thế nào?
+## 3. How Does Apache Spark Distribute Work?
 
-Spark tổ chức một ứng dụng quanh các thành phần:
+Spark organizes an application around these components:
 
-- **Driver**: tạo ứng dụng Spark, mô tả các phép biến đổi, lập lịch và điều phối việc chạy job.
-- **Executor**: tiến trình thực thi các task trên các partition, giữ dữ liệu và kết quả trung gian theo cơ chế của Spark.
-- **Partition**: đơn vị chia dữ liệu cho xử lý song song. Một tập dữ liệu phân tán thường gồm nhiều partition.
-- **Transformation**: mô tả cách biến đổi dữ liệu như `map`, `filter`, `reduceByKey`. Với RDD, transformation thường **lazy**.
-- **Action**: yêu cầu thực thi và trả/ghi kết quả, ví dụ `count()`, `collect()`, `collectAsMap()` hoặc `saveAsTextFile(...)`.
-- **Shuffle**: sự phân phối lại dữ liệu giữa các partition, thường gồm truyền mạng, serialization và có thể đọc/ghi đĩa. Phép gộp theo khóa như `reduceByKey` thường cần shuffle.
+- **Driver**: creates the Spark application, describes transformations, schedules, and coordinates job execution.
+- **Executor**: a process that executes tasks on partitions and holds intermediate data/results according to Spark's mechanisms.
+- **Partition**: the unit of data division for parallel processing. A distributed dataset typically consists of many partitions.
+- **Transformation**: describes how to transform data, such as `map`, `filter`, `reduceByKey`. For RDDs, transformations are usually **lazy**.
+- **Action**: triggers execution and returns or writes results, e.g., `count()`, `collect()`, `collectAsMap()`, or `saveAsTextFile(...)`.
+- **Shuffle**: redistribution of data across partitions, often involving network transfer, serialization, and possibly disk reads/writes. Key-based aggregations like `reduceByKey` typically require a shuffle.
 
 ```mermaid
 flowchart TB
-    D["Driver: mô tả job và lập lịch"] --> E1["Executor máy A"]
-    D --> E2["Executor máy B"]
-    D --> E3["Executor máy C"]
-    I[("Nguồn dữ liệu phân tán")] --> P1["Partition 1"]
+    D["Driver: describes job and schedules"] --> E1["Executor machine A"]
+    D --> E2["Executor machine B"]
+    D --> E3["Executor machine C"]
+    I[("Distributed data source")] --> P1["Partition 1"]
     I --> P2["Partition 2"]
     I --> P3["Partition 3"]
     P1 --> E1
     P2 --> E2
     P3 --> E3
-    E1 --> S["Shuffle / gộp theo khóa"]
+    E1 --> S["Shuffle / aggregate by key"]
     E2 --> S
     E3 --> S
-    S --> O["Kết quả phân tán hoặc dữ liệu nhỏ về driver"]
+    S --> O["Distributed output or small data to driver"]
 ```
 
-Một ứng dụng Spark thường được triển khai qua trình quản lý cụm như Spark Standalone, YARN hoặc Kubernetes; cấu hình cụ thể phụ thuộc môi trường. Khi chạy với `--master "local[*]"`, Spark mô phỏng luồng xử lý bằng các thread trên máy cục bộ; **chạy Spark local không chứng minh rằng công việc đã phân tán qua nhiều máy**.
+A Spark application is typically deployed via a cluster manager such as Spark Standalone, YARN, or Kubernetes; specific configuration depends on the environment. When running with `--master "local[*]"`, Spark simulates the processing flow using threads on the local machine; **running Spark locally does not prove the workload is distributed across multiple machines**.
 
-Spark có khả năng **chạy lại các task bị lỗi** và với RDD có thể **tái tính toán partition từ lineage** trong nhiều trường hợp. Đây là cơ chế tăng khả năng chịu lỗi so với Java Stream đơn tiến trình, nhưng **không bảo đảm mọi job đều thành công, cũng không tự đảm bảo ghi dữ liệu chính xác một lần từ đầu đến cuối**. Hành vi thực tế còn phụ thuộc nguồn, sink, cấu hình retry, checkpoint và tác dụng phụ của task.
+Spark can **retry failed tasks** and with RDDs can **recompute partitions from lineage** in many cases. This increases fault tolerance compared to a single-process Java Stream, but **it does not guarantee every job will succeed, nor does it automatically guarantee end-to-end exactly-once writes**. Actual behavior also depends on sources, sinks, retry configurations, checkpoints, and task side effects.
 
-## 4. Bảng so sánh theo đặc tính kỹ thuật
+## 4. Technical Comparison Table
 
-| Tiêu chí | Java `parallelStream()` | Apache Spark |
+| Criterion | Java `parallelStream()` | Apache Spark |
 | --- | --- | --- |
-| **Phạm vi thực thi** | Các thread trong một JVM | Task trên nhiều executor; có thể trải trên nhiều máy |
-| **Mục tiêu điển hình** | Tăng tốc tính toán trong bộ nhớ trên một máy | Xử lý batch lớn, phân tích và tổng hợp nhiều partition |
-| **Dữ liệu đầu vào** | Collection, mảng, nguồn Java Stream | Hệ thống tệp phân tán, lưu trữ đối tượng, database, tập dữ liệu phân vùng |
-| **Bộ nhớ** | Chủ yếu heap của một JVM | Bộ nhớ của nhiều executor; vẫn có giới hạn từng executor |
-| **Lập lịch** | Cơ chế thực thi song song của Java Stream/ForkJoin | Spark driver lập lịch job, stage và task |
-| **Trao đổi dữ liệu** | Dùng chung bộ nhớ trong tiến trình | Serialization, shuffle, truyền mạng hoặc đĩa giữa các partition |
-| **Khôi phục khi lỗi** | Không có hệ thống retry/lineage phân tán tích hợp | Có retry task và lineage/checkpoint tùy API, cấu hình |
-| **Chi phí khởi động** | Thấp khi đã có JVM và Collection | Có thêm chi phí tạo SparkContext, lập lịch, executor, shuffle |
-| **Kết quả** | Thường trả về dữ liệu trong cùng JVM | Có thể lưu kết quả phân tán; thu về driver chỉ khi đủ nhỏ |
-| **Trật tự phần tử** | Có thể giữ encounter order bằng một số terminal operation, nhưng thêm chi phí | Dữ liệu phân tán không nên mặc định có thứ tự toàn cục |
-| **Xử lý liên tục/cửa sổ** | Không tự hỗ trợ watermark, state/checkpoint hay backpressure | Spark Structured Streaming có API và cơ chế cho trạng thái, window, checkpoint |
-| **Độ phức tạp triển khai** | Thấp, dùng trực tiếp trong ứng dụng Java | Cao hơn: dependency, cấu hình, cluster, monitoring, nguồn/sink |
+| **Execution scope** | Threads within a single JVM | Tasks across multiple executors; can span multiple machines |
+| **Typical goal** | Speed up in-memory computation on one machine | Large batch processing, analytics, and multi-partition aggregation |
+| **Input data** | Collection, array, Java Stream source | Distributed filesystem, object storage, database, partitioned datasets |
+| **Memory** | Mainly the heap of a single JVM | Memory across multiple executors; still bounded per executor |
+| **Scheduling** | Parallel execution mechanism of Java Stream/ForkJoin | Spark driver schedules jobs, stages, and tasks |
+| **Data exchange** | Shared in-process memory | Serialization, shuffle, network or disk transfer between partitions |
+| **Failure recovery** | No built-in distributed retry/lineage system | Task retry and lineage/checkpoint depending on API and configuration |
+| **Startup overhead** | Low when JVM and Collection already exist | Additional overhead for creating SparkContext, scheduling, executors, shuffle |
+| **Output** | Usually returned in the same JVM | Can store results distributedly; collect to driver only when small enough |
+| **Element ordering** | Can preserve encounter order with certain terminal operations, at extra cost | Distributed data should not be assumed to have a global order |
+| **Continuous / windowed processing** | Does not natively support watermarks, state/checkpoints, or backpressure | Spark Structured Streaming provides APIs and mechanisms for state, windows, and checkpoints |
+| **Deployment complexity** | Low, used directly inside a Java application | Higher: dependencies, configuration, cluster, monitoring, sources/sinks |
 
-**Hai cách đều có thể chậm** nếu chọn sai. Với vài nghìn phần tử, chi phí chia nhỏ và gom lại của `parallelStream` có thể lớn hơn lợi ích. Với dữ liệu vừa trong RAM một máy, chi phí điều phối và shuffle của Spark có thể làm tổng thời gian tăng thay vì giảm.
+**Both approaches can be slow** if chosen poorly. For a few thousand elements, the splitting and merging overhead of `parallelStream` can outweigh its benefits. For data that fits in one machine's RAM, Spark's coordination and shuffle overhead can increase total runtime rather than reduce it.
 
-## 5. Bài toán chung: tổng hợp doanh thu theo khu vực
+## 5. Common Problem: Revenue Aggregation by Region
 
-Cho dữ liệu giao dịch dạng CSV:
+Given CSV transaction data:
 
 ```csv
 region,amount
@@ -124,28 +124,28 @@ HCM,70000
 DN,5000
 ```
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-1. Bỏ dòng tiêu đề và các dòng rỗng.
-2. Chuẩn hóa khu vực: loại bỏ khoảng trắng và đổi thành chữ hoa.
-3. Biến đổi chuỗi tiền thành số nguyên `long`.
-4. Nhóm theo khu vực và cộng doanh thu.
-5. Không để sai số âm thầm khi tổng vượt giới hạn của `long`.
+1. Skip the header line and empty lines.
+2. Normalize the region: trim whitespace and convert to uppercase.
+3. Parse the money string into a `long` integer.
+4. Group by region and sum revenue.
+5. Do not allow silent errors when the sum overflows `long`.
 
-Kết quả chuẩn cần thu được:
+Expected canonical output:
 
-| Khu vực | Số bản ghi | Tổng doanh thu (VND) |
+| Region | Record Count | Total Revenue (VND) |
 | --- | ---: | ---: |
 | HN | 2 | 370.000 |
 | HCM | 2 | 150.000 |
 | DN | 2 | 50.000 |
-| **Tổng** | **6** | **570.000** |
+| **Total** | **6** | **570.000** |
 
-Phép tổng hợp chỉ đúng khi cùng quy tắc parse và cùng xử lý bản ghi lỗi; chạy song song hay phân tán **không tự cải thiện chất lượng dữ liệu đầu vào**.
+Aggregation is only correct when using the same parsing rules and the same error-record handling; running in parallel or distributed **does not automatically improve input data quality**.
 
-## 6. Lời giải A: `parallelStream()` trên một JVM
+## 6. Solution A: `parallelStream()` on a Single JVM
 
-Ví dụ Java 8+ sau dùng danh sách dòng CSV đã nằm trong bộ nhớ. Ta dùng `Collectors.groupingByConcurrent` để gộp các bản ghi từ Stream song song theo khu vực và `Collectors.reducing` cùng `Math.addExact` để cộng doanh thu có kiểm tra tràn số.
+The following Java 8+ example uses a list of CSV lines already in memory. We use `Collectors.groupingByConcurrent` to group records from the parallel Stream by region, and `Collectors.reducing` with `Math.addExact` to sum revenue with overflow checking.
 
 ```java
 import java.util.Arrays;
@@ -170,7 +170,7 @@ public final class ParallelSales {
     static Sale parse(String line) {
         String[] parts = line.split(",", -1);
         if (parts.length != 2 || parts[0].trim().isEmpty()) {
-            throw new IllegalArgumentException("Dòng CSV không hợp lệ: " + line);
+            throw new IllegalArgumentException("Invalid CSV line: " + line);
         }
         String region = parts[0].trim().toUpperCase(Locale.ROOT);
         long amount = Long.parseLong(parts[1].trim());
@@ -196,26 +196,26 @@ public final class ParallelSales {
                                 0L, sale -> sale.amount, Math::addExact)
                 ));
 
-        // TreeMap chỉ để hiển thị theo thứ tự khóa dễ kiểm tra.
+        // TreeMap is only for printing in key order for easy verification.
         System.out.println(new TreeMap<>(totalByRegion));
         // {DN=50000, HCM=150000, HN=370000}
     }
 }
 ```
 
-### Giải thích và giới hạn
+### Explanation and Limitations
 
-- Dữ liệu đầu vào đã có trong `List<String>`. Nếu lấy từ `Files.readAllLines(...)`, cả file phải được nạp vào RAM trước khi chạy phần tính toán; việc này không phù hợp với file quá lớn.
-- `map` và `filter` biểu diễn **chuẩn hóa, lọc và biến đổi**. Các phép tính ở đây độc lập, không cần sửa trạng thái bên ngoài.
-- `groupingByConcurrent(...)` dùng container tích lũy đồng thời. Kết quả là `ConcurrentMap<String, Long>`; thứ tự khóa không được bảo đảm nên dùng `TreeMap` khi in.
-- `reducing(0L, mapper, Math::addExact)` phát hiện khi một bước cộng vượt giới hạn `long`. Đây là lựa chọn minh họa cho yêu cầu kiểm chứng; `summingLong` ngắn hơn nhưng không tự kiểm tra tràn số. Với số tiền có phần thập phân, cân nhắc mô hình phù hợp như `BigDecimal`.
-- Không nên kết luận `groupingByConcurrent` luôn nhanh hơn `groupingBy`: với rất ít khóa và nhiều phần tử, việc nhiều thread tranh cùng khóa có thể trở thành nút thắt.
+- The input data is already in `List<String>`. If obtained via `Files.readAllLines(...)`, the entire file must be loaded into RAM before computation begins; this is unsuitable for very large files.
+- `map` and `filter` express **normalization, filtering, and transformation**. The computations here are independent and do not mutate external state.
+- `groupingByConcurrent(...)` uses a concurrent accumulation container. The result is a `ConcurrentMap<String, Long>`; key order is not guaranteed, so `TreeMap` is used when printing.
+- `reducing(0L, mapper, Math::addExact)` detects when an addition step exceeds `long` bounds. This is chosen to demonstrate the verification requirement; `summingLong` is shorter but does not automatically check for overflow. For monetary amounts with decimals, consider an appropriate model such as `BigDecimal`.
+- One should not conclude `groupingByConcurrent` is always faster than `groupingBy`: with very few keys and many elements, multiple threads contending on the same keys can become a bottleneck.
 
-Nếu không có yêu cầu hiệu năng rõ ràng, có thể bắt đầu bằng `lines.stream()` rồi đo trước khi chuyển sang `lines.parallelStream()`. Với ít bản ghi, bản tuần tự thường đủ và dễ theo dõi hơn.
+Without a clear performance requirement, you can start with `lines.stream()` and measure before switching to `lines.parallelStream()`. For few records, the sequential version is usually sufficient and easier to follow.
 
-## 7. Lời giải B: Apache Spark với Java RDD API
+## 7. Solution B: Apache Spark with the Java RDD API
 
-Ví dụ sau sử dụng **Spark Java API**. Mã được viết để chạy qua `spark-submit` trên môi trường đã cài đặt Spark và thư viện tương thích. Driver đọc **đường dẫn dữ liệu do người chạy cung cấp**; trong cụm nhiều máy, đường dẫn cần truy cập được từ các executor (ví dụ đường dẫn HDFS hoặc object storage được cấu hình thích hợp).
+The following example uses the **Spark Java API**. The code is written to run via `spark-submit` in an environment with Spark and compatible libraries installed. The driver reads the **data path supplied by the user**; in a multi-machine cluster, the path must be accessible from the executors (e.g., an HDFS path or properly configured object storage).
 
 ```java
 import java.util.Locale;
@@ -233,7 +233,7 @@ public final class DistributedSales {
     static Tuple2<String, Long> parse(String line) {
         String[] parts = line.split(",", -1);
         if (parts.length != 2 || parts[0].trim().isEmpty()) {
-            throw new IllegalArgumentException("Dòng CSV không hợp lệ: " + line);
+            throw new IllegalArgumentException("Invalid CSV line: " + line);
         }
         String region = parts[0].trim().toUpperCase(Locale.ROOT);
         long amount = Long.parseLong(parts[1].trim());
@@ -242,7 +242,7 @@ public final class DistributedSales {
 
     public static void main(String[] args) {
         if (args.length != 1) {
-            System.err.println("Cách dùng: DistributedSales <input-csv-uri>");
+            System.err.println("Usage: DistributedSales <input-csv-uri>");
             return;
         }
 
@@ -258,7 +258,7 @@ public final class DistributedSales {
                     .mapToPair(DistributedSales::parse)
                     .reduceByKey((a, b) -> Math.addExact(a, b));
 
-            // Chỉ thích hợp nếu số khóa khu vực đủ nhỏ để chứa trong driver.
+            // Only suitable if the number of region keys is small enough to fit in the driver.
             Map<String, Long> summary = byRegion.collectAsMap();
             System.out.println(new TreeMap<>(summary));
             // {DN=50000, HCM=150000, HN=370000}
@@ -269,166 +269,166 @@ public final class DistributedSales {
 }
 ```
 
-**Cách chạy minh họa:** đóng gói class cùng cấu hình dependency Spark tương thích rồi chạy bằng công cụ Spark:
+**Illustrative run command:** package the class with compatible Spark dependencies and run with the Spark tool:
 
 ```bash
 spark-submit --class DistributedSales --master "local[*]" \
   distributed-sales.jar data/sales.csv
 ```
 
-Chế độ `local[*]` dùng máy cục bộ để thử pipeline. Khi triển khai thật, chọn cluster manager phù hợp và sử dụng URI dữ liệu chung mà các executor đọc được. Đường dẫn `data/sales.csv` chỉ là ví dụ đối với chế độ local.
+The `local[*]` mode uses the local machine to test the pipeline. In production deployment, choose an appropriate cluster manager and use a shared data URI readable by executors. The path `data/sales.csv` is only an example for local mode.
 
-### Vì sao phiên bản Spark có thể phân tán?
+### Why Can the Spark Version Be Distributed?
 
-1. `context.textFile(...)` tạo một RDD các dòng từ nguồn dữ liệu, Spark chia chúng thành partition.
-2. `map` và `filter` chỉ mô tả các transformation, có thể thực thi trên nhiều executor.
-3. `mapToPair` tạo các cặp `(khu vực, doanh thu)`.
-4. `reduceByKey` gộp các giá trị cùng khóa. Spark có thể gộp cục bộ trên từng partition rồi thực hiện **shuffle** để đưa dữ liệu của cùng khóa về các task tổng hợp phù hợp.
-5. `collectAsMap` là action kích hoạt job và chuyển kết quả map **về driver**.
+1. `context.textFile(...)` creates an RDD of lines from the data source, which Spark splits into partitions.
+2. `map` and `filter` only describe transformations, which can execute on multiple executors.
+3. `mapToPair` creates `(region, revenue)` pairs.
+4. `reduceByKey` combines values with the same key. Spark can perform local combining on each partition and then execute a **shuffle** to bring data of the same key to the appropriate aggregation tasks.
+5. `collectAsMap` is an action that triggers the job and transfers the map result **back to the driver**.
 
-Nếu có hàng triệu khóa nhóm, `collectAsMap` có thể làm hết bộ nhớ driver. Khi đó nên **ghi kết quả theo partition ra kho dữ liệu** thay vì thu hết về một `Map` trên driver, ví dụ xây đường ghi kết quả bằng RDD/DataFrame và sink phù hợp.
+If there are millions of group keys, `collectAsMap` can exhaust driver memory. In that case, you should **write results by partition to a data store** instead of collecting everything into a single `Map` on the driver, e.g., building an output write path using RDD/DataFrame and an appropriate sink.
 
-Trong Spark, `reduceByKey` có cơ chế gộp theo khóa và shuffle. Nó không hoàn toàn tương đương với việc gọi một `HashMap.merge` trong JVM; chi phí mạng và serialization có thể lớn. Đổi lại, dữ liệu có thể được xử lý với dung lượng tổng vượt giới hạn một máy.
+In Spark, `reduceByKey` involves key-based grouping and shuffling. It is not completely equivalent to calling `HashMap.merge` in a JVM; network and serialization costs can be substantial. In return, data can be processed with a total volume exceeding the limits of a single machine.
 
-## 8. Hai pipeline đi qua những bước nào?
+## 8. What Steps Do the Two Pipelines Go Through?
 
 ```mermaid
 flowchart LR
-    subgraph JVM["parallelStream - một JVM"]
-        A1["List<Sale> trong heap"] --> A2["Chia việc giữa thread"]
+    subgraph JVM["parallelStream - single JVM"]
+        A1["List<Sale> in heap"] --> A2["Split work across threads"]
         A2 --> A3["filter / map"]
-        A3 --> A4["Collector trong JVM"]
+        A3 --> A4["Collector in JVM"]
     end
-    subgraph SPARK["Spark - nhiều partition / executor"]
-        B1["Nguồn dữ liệu chung"] --> B2["Nhiều partition"]
-        B2 --> B3["filter / map trên executor"]
+    subgraph SPARK["Spark - multiple partitions / executors"]
+        B1["Shared data source"] --> B2["Multiple partitions"]
+        B2 --> B3["filter / map on executors"]
         B3 --> B4["shuffle, reduceByKey"]
-        B4 --> B5["Lưu kết quả hoặc thu về driver"]
+        B4 --> B5["Save output or collect to driver"]
     end
 ```
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- Trong `parallelStream`, việc chia nhỏ thường dựa trên `Spliterator` của nguồn Java; dữ liệu, bộ nhớ và kết quả thuộc một JVM.
-- Trong Spark, dữ liệu đã hoặc có thể được chia thành partition; task chạy trên executor, có thể ở máy khác. Các bước **wide transformation** như `reduceByKey` có thể tạo ranh giới stage do phải shuffle.
-- Spark cần lập lịch, truyền dữ liệu và quản lý bộ nhớ ở nhiều tiến trình; các chi phí này không xuất hiện theo cùng cách trong `parallelStream`.
-- Cả hai đều cần thiết kế hàm biến đổi **thuần**, tránh phụ thuộc vào thứ tự chạy hoặc tác dụng phụ.
+- In `parallelStream`, splitting is usually based on the Java source's `Spliterator`; data, memory, and results belong to a single JVM.
+- In Spark, data is or can be split into partitions; tasks run on executors, potentially on different machines. **Wide transformation** steps like `reduceByKey` can create stage boundaries due to shuffling.
+- Spark requires scheduling, data transfer, and memory management across multiple processes; these costs do not appear in the same way in `parallelStream`.
+- Both require designing **pure** transformation functions, avoiding dependence on execution order or side effects.
 
-Đặc biệt, `parallelStream` chạy nhiều thread **không phải** là xử lý phân tán. Tương tự, chạy Spark ở chế độ `local[*]` **không phải** bằng chứng ứng dụng đang sử dụng nhiều máy.
+In particular, `parallelStream` running multiple threads is **not** distributed processing. Likewise, running Spark in `local[*]` mode is **not** proof that an application is using multiple machines.
 
-## 9. Khác biệt quan trọng về lỗi và tính nhất quán
+## 9. Important Differences in Errors and Consistency
 
-### 9.1. Lỗi trong một JVM
+### 9.1. Errors in a Single JVM
 
-Ở `parallelStream`, nếu một phần tử gây `NumberFormatException` hoặc logic biến đổi ném ngoại lệ, terminal operation có thể thất bại. Java Stream không có cơ chế checkpoint/lineage phân tán để tự chạy lại phần dữ liệu lỗi. Ứng dụng phải xác định chính sách: từ chối batch, ghi các bản ghi lỗi, tiếp tục sau khi xác thực, hay chạy lại toàn bộ.
+In `parallelStream`, if one element causes a `NumberFormatException` or transformation logic throws an exception, the terminal operation can fail. Java Stream has no distributed checkpoint/lineage mechanism to automatically re-run the failed portion of data. The application must define the policy: reject the batch, record failed records, continue after validation, or re-run everything.
 
-### 9.2. Lỗi trong Spark
+### 9.2. Errors in Spark
 
-Spark có thể thử lại task thất bại và tái dựng partition từ lineage. Tuy nhiên:
+Spark can retry failed tasks and reconstruct partitions from lineage. However:
 
-- Bản ghi hỏng một cách **xác định** vẫn có thể làm task thất bại lặp lại; retry không biến dữ liệu sai thành đúng.
-- Nếu một task gọi API bên ngoài hoặc ghi dữ liệu có **tác dụng phụ**, việc chạy lại task có thể lặp tác dụng phụ. Không mặc nhiên coi các side effect như gửi email, ghi DB hay cộng số dư là *exactly once*.
-- Trạng thái và checkpoint của **Structured Streaming** có quy tắc riêng; bảo đảm đầu cuối phụ thuộc source, sink, cấu hình và cách xử lý trùng lặp.
-- Lỗi ở driver, thiếu tài nguyên, lỗi quyền truy cập dữ liệu hoặc hỏng môi trường có thể khiến cả job thất bại.
+- A **deterministically** corrupted record can still cause repeated task failures; retrying does not turn invalid data into valid data.
+- If a task calls an external API or writes data with **side effects**, task retries can repeat side effects. Never assume side effects like sending emails, writing to a DB, or crediting balances are *exactly once* by default.
+- State and checkpoints in **Structured Streaming** have their own rules; end-to-end guarantees depend on sources, sinks, configurations, and duplicate handling.
+- Driver failures, resource exhaustion, data access permission errors, or environment corruption can fail the entire job.
 
-**Quy tắc thực hành:** hàm `map` / `filter` / `reduceByKey` nên không phụ thuộc vào trạng thái biến đổi bên ngoài. Khi ghi kết quả, cần thiết kế retry, idempotency và khóa bản ghi thích hợp theo nghiệp vụ.
+**Practical rule:** `map` / `filter` / `reduceByKey` functions should not depend on external mutable state. When writing results, design retries, idempotency, and appropriate record keys according to business semantics.
 
-### 9.3. Thứ tự và tính xác định của tổng hợp
+### 9.3. Ordering and Determinism of Aggregation
 
-Thực thi song song có thể thay đổi **thứ tự xử lý**. Trong ví dụ doanh thu, phép cộng số nguyên không tràn là kết hợp được, nên kết quả hợp lệ không phụ thuộc vào việc gộp HN trước hay sau. Với số thực dấu phẩy động, việc đổi thứ tự cộng có thể sinh sai khác làm tròn. Với phép gộp không có tính kết hợp, chẳng hạn trừ hoặc nối chuỗi theo thứ tự không xác định, kết quả có thể thay đổi.
+Parallel execution can change **processing order**. In the revenue example, non-overflowing integer addition is associative, so the valid result does not depend on whether HN is combined earlier or later. For floating-point numbers, changing addition order can introduce rounding differences. For non-associative combinations, such as subtraction or string concatenation in an indeterminate order, results can change.
 
-Không dùng kết quả `Map.toString()` mặc định để suy ra thứ tự nhóm. Nếu kết quả cuối cần thứ tự hiển thị, hãy sắp xếp ở bước xuất báo cáo; với Spark, muốn thứ tự toàn cục thì phải trả chi phí cho cơ chế sắp xếp phân tán hoặc chỉ sắp xếp sau khi đã thu một kết quả nhỏ về driver.
+Do not rely on default `Map.toString()` output to infer group ordering. If the final output requires a display order, sort at the report export step; in Spark, achieving a global order requires paying the cost of distributed sorting or sorting only after collecting a small result to the driver.
 
-## 10. Khi nào công cụ phân tán có thể chậm hơn?
+## 10. When Can a Distributed Tool Be Slower?
 
-“Phân tán” không đồng nghĩa “nhanh hơn” trong mọi tình huống. Xét các chi phí:
+"Distributed" does not mean "faster" in every situation. Consider the costs:
 
-| Tình huống | Hệ quả | Hướng cân nhắc |
+| Situation | Consequence | Consideration |
 | --- | --- | --- |
-| Dữ liệu nhỏ, tính toán đơn giản | Chi phí tạo job Spark, lập lịch và truyền dữ liệu có thể lấn át công việc | Ưu tiên Stream tuần tự hoặc `parallelStream` nếu đo được lợi ích |
-| Dữ liệu lớn hơn RAM một máy | Java Stream trên dữ liệu đã nạp hết có thể cạn heap | Cân nhắc Spark, batch từng khối hoặc công cụ ngoài bộ nhớ tùy bài toán |
-| Nhóm theo rất ít khóa nhưng cực nhiều bản ghi | Tranh chấp cập nhật trong JVM; shuffle và skew trong Spark | Đo và chọn chiến lược gộp, partition, kết hợp cục bộ |
-| Join dữ liệu lớn theo khóa | Lượng dữ liệu trao đổi qua mạng có thể rất cao | Chọn partition, broadcast join khi phù hợp, theo dõi shuffle và skew |
-| Dữ liệu lệch khóa (*data skew*) | Một vài partition xử lý lâu hơn phần còn lại | Phân tích phân bố khóa và điều chỉnh cách phân vùng/tổng hợp |
-| Dữ liệu từ API có rate limit | Nhiều worker dễ vượt giới hạn nguồn | Giới hạn số request đồng thời, retry có backoff, điều tiết tải |
-| Cần kết quả nhanh cho từng sự kiện | Batch Spark không phù hợp nếu yêu cầu độ trễ rất thấp | Xem xét Structured Streaming hoặc engine streaming chuyên dụng |
+| Small data, simple computation | Spark job creation, scheduling, and data transfer overhead can dominate work | Prefer sequential Stream or `parallelStream` if benefits are measured |
+| Data larger than one machine's RAM | Java Stream over fully loaded data can exhaust heap | Consider Spark, chunked batching, or out-of-core tools depending on the problem |
+| Grouping by very few keys with huge record counts | Update contention in JVM; shuffle and skew in Spark | Measure and choose combining strategy, partitioning, local aggregation |
+| Joining large datasets by key | Network data transfer volume can be very high | Choose partitioning, broadcast join when appropriate, monitor shuffle and skew |
+| Skewed keys (*data skew*) | A few partitions take much longer than the rest | Analyze key distribution and adjust partitioning/aggregation |
+| Data from rate-limited APIs | Multiple workers easily exceed source limits | Limit concurrent requests, retry with backoff, throttle load |
+| Fast per-event results needed | Batch Spark is unsuitable for very low latency requirements | Consider Structured Streaming or a dedicated streaming engine |
 
-**Một lưu ý về CPU và I/O:** `parallelStream` thường phù hợp hơn với thao tác tính toán trên dữ liệu sẵn trong RAM. Chạy nhiều lời gọi I/O blocking trong common pool có thể làm chiếm worker và ảnh hưởng các tác vụ khác. Với Java bất đồng bộ, dùng executor tường minh và giới hạn concurrent I/O khi cần; đối với Spark, cấu hình số partition/task song song và giới hạn nguồn dữ liệu ngoài.
+**A note on CPU and I/O:** `parallelStream` is usually better suited for computation over data already in RAM. Running many blocking I/O calls on the common pool can occupy workers and affect other tasks. For asynchronous Java, use explicit executors and bound concurrent I/O when needed; for Spark, configure partition/task parallelism and external source limits.
 
-## 11. Batch, streaming, trạng thái và cửa sổ thời gian
+## 11. Batch, Streaming, State, and Time Windows
 
-Yêu cầu xử lý quyết định nhiều hơn tên công nghệ:
+Processing requirements matter more than technology names:
 
-### Batch hữu hạn
+### Bounded Batch
 
-Nếu có danh sách vài chục nghìn giao dịch đã nạp trong bộ nhớ và mỗi giao dịch cần kiểm tra CPU nặng, Java Stream tuần tự hoặc `parallelStream` là lựa chọn dễ triển khai. Nếu nguồn là tập dữ liệu rất lớn được phân vùng trên kho dữ liệu chung, Spark batch sẽ có lợi thế về tổ chức xử lý đa máy, đọc/ghi phân tán và khôi phục task.
+If you have a list of tens of thousands of transactions already loaded in memory and each transaction requires heavy CPU checks, sequential Java Stream or `parallelStream` is easy to implement. If the source is a very large dataset partitioned on shared storage, Spark batch excels at multi-machine execution organization, distributed reads/writes, and task recovery.
 
-### Streaming liên tục
+### Continuous Streaming
 
-`parallelStream` **không tự cung cấp** event-time window, watermark, checkpoint trạng thái, chính sách xử lý sự kiện trễ hay backpressure. Để tự xây pipeline streaming trong Java, phải bổ sung hạ tầng quản lý các yếu tố đó.
+`parallelStream` **does not natively provide** event-time windows, watermarks, state checkpoints, late-event policies, or backpressure. Building a streaming pipeline in Java manually requires adding infrastructure to manage those elements.
 
-**Spark Structured Streaming** hỗ trợ xử lý dòng dữ liệu ở mức cao hơn RDD API, gồm các phép tổng hợp và window có trạng thái, checkpoint và nhiều nguồn/sink tích hợp. Các bảo đảm về độ trễ và chính xác phụ thuộc chế độ xử lý cùng cấu hình. Không nên hiểu mọi cấu hình Spark Streaming đều bảo đảm *exactly once* tới mọi đích ghi dữ liệu.
+**Spark Structured Streaming** supports stream processing at a higher level than the RDD API, including stateful aggregations and windows, checkpoints, and built-in sources/sinks. Latency and accuracy guarantees depend on processing mode and configuration. One should not assume every Spark Streaming configuration guarantees *exactly once* to every destination sink.
 
-### Join và trạng thái phân tán
+### Distributed Joins and State
 
-Một phép join lớn có thể cần đưa các bản ghi cùng khóa về chung vị trí xử lý; với Spark, điều này có thể gây shuffle. Trong streaming, khi hai nguồn tới khác thời điểm, cần quyết định **giữ trạng thái join bao lâu**, xử lý sự kiện trễ thế nào và khi nào được loại trạng thái cũ. Các nhu cầu này vượt xa khả năng cơ bản của `parallelStream`.
+A large join may need to bring records with the same key to the same processing location; in Spark, this can trigger a shuffle. In streaming, when two sources arrive at different times, you must decide **how long to retain join state**, how to handle late events, and when old state can be evicted. These needs go far beyond the basic capabilities of `parallelStream`.
 
-## 12. Kiểm chứng kết quả giữa hai cách thực thi
+## 12. Verifying Results Between the Two Execution Approaches
 
-Hai chương trình ở phần 6 và 7 phải tạo ra cùng một map logic:
+Both programs in sections 6 and 7 must produce the same logical map:
 
 ```text
 DN  ->  50000
 HCM -> 150000
 HN  -> 370000
-Tổng -> 570000
+Total -> 570000
 ```
 
-Để kiểm chứng chặt chẽ hơn, áp dụng cùng bộ dữ liệu và cùng quy tắc nghiệp vụ cho cả hai:
+For stricter verification, apply the same dataset and business rules to both:
 
-1. **Đường chuẩn tuần tự:** tính tổng bằng vòng lặp hoặc `stream()` tuần tự trên tập dữ liệu nhỏ, đối chiếu với hai cách song song.
-2. **Chuẩn hóa:** thử khóa `"hn"`, `" HN "` và `"HN"` để chắc chắn chúng thuộc cùng nhóm.
-3. **Dữ liệu lỗi:** thử số không hợp lệ, dòng thiếu cột, dòng rỗng, header xuất hiện ngoài vị trí dự kiến; thống nhất chính sách báo lỗi hoặc loại bỏ.
-4. **Ranh giới số:** kiểm tra trường hợp tổng có nguy cơ tràn `long`; dùng biểu diễn số học hoặc phép cộng đáp ứng yêu cầu.
-5. **Tính xác định:** thay đổi số thread Java, số partition Spark và thứ tự dòng, rồi kiểm tra map theo giá trị thay vì thứ tự in.
-6. **Kiểm chứng đầy đủ:** so sánh số bản ghi hợp lệ, số bản ghi bị loại, tổng số tiền và danh sách file/partition thất bại.
-7. **Chạy lại:** mô phỏng lỗi một phần và kiểm tra đầu ra có bị thiếu hoặc trùng khi retry, nhất là với tác vụ ghi hệ thống ngoài.
+1. **Sequential baseline:** compute the sum using a loop or sequential `stream()` on a small dataset and reconcile against both parallel approaches.
+2. **Normalization:** test keys `"hn"`, `" HN "`, and `"HN"` to ensure they land in the same group.
+3. **Corrupt data:** test invalid numbers, lines with missing columns, empty lines, and headers appearing in unexpected positions; align error reporting or rejection policies.
+4. **Numeric boundaries:** test cases where sums risk overflowing `long`; use numeric representations or addition meeting requirements.
+5. **Determinism:** vary Java thread counts, Spark partition counts, and line order, then verify the map by values rather than print order.
+6. **Full verification:** compare valid record counts, rejected record counts, total amounts, and lists of failed files/partitions.
+7. **Re-runs:** simulate partial failures and verify output is neither missing nor duplicated upon retry, especially for external system writes.
 
-Chỉ so sánh tốc độ khi **kết quả nghiệp vụ tương đương**. Một công cụ xử lý nhanh nhưng bỏ mất bản ghi hoặc cộng trùng sau retry không đạt mục tiêu pipeline.
+Only compare speed once **business results are equivalent**. A fast processor that drops records or double-counts after retries fails the pipeline objective.
 
-### Đo hiệu năng có ý nghĩa
+### Meaningful Performance Measurement
 
-Giữ cùng dữ liệu và tài nguyên so sánh trong từng phép thử; làm nóng JVM khi cần, đo nhiều lần và chú ý cache:
+Keep the same data and comparable resources across each test; warm up the JVM when necessary, run multiple iterations, and account for caching:
 
-| Chỉ số | `parallelStream` | Spark |
+| Metric | `parallelStream` | Spark |
 | --- | --- | --- |
-| Throughput | Bản ghi/giây trong tiến trình | Bản ghi/giây toàn job hoặc toàn cụm |
-| Thời gian | Đọc nguồn, xử lý, gom kết quả | Khởi động, đọc nguồn, stage, shuffle, ghi đích |
-| Tài nguyên | CPU, heap, GC, common pool | CPU/RAM executor, task, shuffle read/write, network |
-| Nút thắt | Cạnh tranh khóa, tác vụ blocking, GC | Skew, shuffle, partition quá lớn/nhỏ, giới hạn nguồn |
-| Chất lượng | Bản ghi lỗi, kết quả tổng hợp | Bản ghi lỗi, retry, kết quả tổng hợp, checkpoint nếu cần |
+| Throughput | Records/second within the process | Records/second across the job or cluster |
+| Duration | Source read, processing, result collection | Startup, source read, stages, shuffle, sink write |
+| Resources | CPU, heap, GC, common pool | Executor CPU/RAM, tasks, shuffle read/write, network |
+| Bottlenecks | Lock contention, blocking tasks, GC | Skew, shuffle, partitions too large/small, source limits |
+| Quality | Error records, aggregated results | Error records, retries, aggregated results, checkpoints if needed |
 
-Việc tăng partition không vô hạn: quá ít partition làm mất khả năng song song, quá nhiều partition tạo thêm task và chi phí lập lịch. Tương tự, tăng thread Java quá số lõi không tự giúp công việc thiên về CPU chạy nhanh hơn.
+Increasing partitions does not scale indefinitely: too few partitions lose parallelism, while too many partitions add task and scheduling overhead. Similarly, increasing Java threads beyond core count does not automatically make CPU-bound work run faster.
 
-## 13. Quy tắc chọn công cụ cho pipeline DATA_PROCESSING
+## 13. Tool Selection Rules for DATA_PROCESSING Pipelines
 
-| Câu hỏi quyết định | Hướng lựa chọn |
+| Decision Question | Selection Direction |
 | --- | --- |
-| Dữ liệu vừa RAM và CPU của một máy, logic đơn giản? | Ưu tiên Java Stream tuần tự, đo rồi mới dùng `parallelStream` |
-| Dữ liệu nằm trên một máy nhưng quá lớn để nạp hết? | Xem cách đọc theo khối, external aggregation, hoặc engine phân tán nếu đáng chi phí vận hành |
-| Khối lượng tính toán/bộ nhớ vượt khả năng một JVM? | Xem xét Apache Spark hoặc nền tảng phân tán tương ứng |
-| Nguồn và đích chủ yếu là DB, bài toán chỉ là SQL tổng hợp? | Kiểm tra khả năng đẩy phép tính xuống DB trước khi di chuyển dữ liệu |
-| Có nhiều phép join, nhóm theo khóa và đọc/ghi partition lớn? | Spark có hệ sinh thái xử lý phân tán; cần đánh giá shuffle, skew và cấu trúc dữ liệu |
-| Nguồn sự kiện liên tục, cần window/state/watermark? | Đánh giá Structured Streaming hoặc engine streaming chuyên dụng |
-| Có yêu cầu rất chặt về độ trễ, duplicate và ghi ngoài hệ thống? | Thiết kế SLA, retry/idempotency, giới hạn tài nguyên và chọn engine theo mô hình thực tế |
+| Data fits in one machine's RAM and CPU, simple logic? | Prefer sequential Java Stream, measure before using `parallelStream` |
+| Data resides on one machine but too large to load all at once? | Look at chunked reading, external aggregation, or a distributed engine if operational cost is justified |
+| Compute/memory volume exceeds a single JVM's capacity? | Consider Apache Spark or an equivalent distributed platform |
+| Source and sink are mostly DB, task is just SQL aggregation? | Check pushing computation down to the DB before moving data |
+| Many key-based joins, grouping, and large partition reads/writes? | Spark has a distributed processing ecosystem; evaluate shuffle, skew, and data structure |
+| Continuous event source needing windows/state/watermarks? | Evaluate Structured Streaming or a dedicated streaming engine |
+| Strict requirements on latency, duplicates, and external writes? | Design SLAs, retry/idempotency, resource limits, and choose an engine matching the actual model |
 
-Một quy trình ra quyết định có thể áp dụng:
+An applicable decision-making process:
 
-1. **Xác định nghiệp vụ:** lọc, chuẩn hóa, tổng hợp, join hay thống kê trạng thái qua thời gian?
-2. **Xác định kích thước dữ liệu:** tổng dung lượng, tốc độ đến, số khóa phân biệt, phân bố khóa và nơi lưu dữ liệu.
-3. **Xác định mục tiêu:** batch hay streaming, throughput, độ trễ, tính nhất quán và khả năng phục hồi.
-4. **Tạo baseline đơn giản:** chạy một luồng Java, đo, rồi thử `parallelStream` khi công việc thực sự thiên về CPU.
-5. **Ước lượng chi phí phân tán:** số partition, shuffle, network, yêu cầu quản trị, monitoring và dữ liệu đầu ra.
-6. **Đo trên dữ liệu đại diện:** so sánh cả thời gian và kết quả đúng trước khi chọn giải pháp.
+1. **Define business logic:** filtering, normalization, aggregation, joining, or stateful statistics over time?
+2. **Determine data scale:** total volume, arrival rate, distinct key count, key distribution, and data storage location.
+3. **Define objectives:** batch or streaming, throughput, latency, consistency, and recovery capability.
+4. **Create a simple baseline:** run single-threaded Java, measure, then test `parallelStream` when work is genuinely CPU-bound.
+5. **Estimate distributed costs:** partition count, shuffle, network, administration overhead, monitoring, and output data.
+6. **Measure on representative data:** compare both runtime and result correctness before choosing a solution.
 
-**Ghi nhớ:** `parallelStream` là **song song trong một JVM**; Apache Spark có thể **phân tán dữ liệu và công việc trên nhiều executor/máy**. Sự khác biệt nằm ở mô hình thực thi, quản lý dữ liệu, lỗi và tài nguyên — không chỉ ở số thread chạy cùng lúc. Chọn công cụ theo quy mô, loại nguồn dữ liệu, mức chấp nhận độ trễ và khả năng kiểm chứng kết quả.
+**Remember:** `parallelStream` is **parallelism within a single JVM**; Apache Spark can **distribute data and work across multiple executors/machines**. The difference lies in the execution model, data management, error handling, and resources — not merely in the number of concurrent threads. Choose tools based on scale, data source type, latency tolerance, and result verifiability.

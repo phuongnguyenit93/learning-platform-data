@@ -1,32 +1,32 @@
-# Kiểm thử thao tác lưu, chuyển và xóa đối tượng liên quan trong quan hệ một-nhiều JPA
+# Testing Persistence, Transfer, and Deletion of Related Objects in JPA One-to-Many Relationships
 
-Quan hệ **một-nhiều** (*one-to-many*) trong JPA không chỉ là việc khai báo `@OneToMany` và `@ManyToOne`. Trong thực tế, những thao tác như **lưu entity cha cùng các entity con**, **chuyển một entity con từ cha A sang cha B**, **gỡ liên kết**, hoặc **xóa entity con** phải được xác nhận bằng trạng thái dữ liệu thật trong cơ sở dữ liệu, không chỉ bằng việc kiểm tra collection trong bộ nhớ.
+A **one-to-many** relationship in JPA is more than declaring `@OneToMany` and `@ManyToOne`. In practice, operations such as **persisting a parent entity with its child entities**, **transferring a child entity from parent A to parent B**, **unlinking**, or **deleting a child entity** must be verified against actual database state, not just by inspecting in-memory collections.
 
-Một bài kiểm thử như sau chưa đủ mạnh:
+A test like the following is not strong enough:
 
 ~~~java
 department.getEmployees().add(employee);
 assertEquals(1, department.getEmployees().size());
 ~~~
 
-Assertion chỉ cho thấy một `List` Java đã chứa phần tử. Nó **không chứng minh** cột khóa ngoại `employee.department_id` đã được cập nhật, `INSERT` đã chạy, hoặc transaction đã commit.
+That assertion only proves a Java `List` contains an item. It **does not prove** the `employee.department_id` foreign key column was updated, an `INSERT` executed, or a transaction committed.
 
-Để kiểm thử đúng, cần phân biệt ba tầng:
+To test properly, distinguish three layers:
 
-1. **Đồ thị object trong Java:** các reference và collection có nhất quán hay không?
-2. **Persistence context của JPA:** entity nào đang được quản lý, thao tác nào được cascade và thời điểm nào flush?
-3. **Cơ sở dữ liệu:** FK, bản ghi cha/con, ràng buộc và kết quả transaction có đúng sau khi đọc lại từ một context khác không?
+1. **Java object graph:** are references and collections consistent?
+2. **JPA persistence context:** which entities are managed, which operations cascade, and when does flushing happen?
+3. **Database:** are FKs, parent/child records, constraints, and transaction outcomes accurate when re-read from a separate context?
 
-Bài học sử dụng hai mô hình để thể hiện hai kiểu nghiệp vụ rất khác nhau:
+This lesson uses two models representing two very different business semantics:
 
-- **Phòng ban – nhân viên (`Department` – `Employee`):** nhân viên có thể **chuyển phòng ban**; gỡ liên kết không đồng nghĩa với xóa nhân viên.
-- **Đơn hàng – dòng hàng (`SalesOrder` – `SalesOrderLine`):** dòng hàng có vòng đời phụ thuộc đơn; gỡ dòng khỏi đơn thường đồng nghĩa với **xóa dòng** qua `orphanRemoval = true`.
+- **Department – Employee (`Department` – `Employee`):** an employee can **transfer departments**; unlinking does not mean deleting the employee.
+- **Sales Order – Order Line (`SalesOrder` – `SalesOrderLine`):** an order line's lifecycle depends on the order; removing a line from an order typically means **deleting the line** via `orphanRemoval = true`.
 
-Hai mô hình này không nên trộn chính sách xóa với nhau. Hiểu được sự khác biệt giúp thiết kế test đúng bản chất nghiệp vụ thay vì chỉ kiểm tra annotation.
+These two models must not mix deletion policies. Understanding the difference helps design tests matching real business semantics rather than merely checking annotations.
 
-## 1. Xác định dữ liệu và invariant trước khi viết test
+## 1. Define Data and Invariants Before Writing Tests
 
-Giả sử phòng ban có nhiều nhân viên:
+Suppose a department has many employees:
 
 ~~~text
 department                      employee
@@ -36,46 +36,46 @@ name                             full_name
                                  department_id (FK, nullable)
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Một phòng ban có thể có từ 0 đến nhiều nhân viên.
-- Mỗi nhân viên ở tối đa một phòng ban tại một thời điểm.
-- Nhân viên có thể tạm thời chưa thuộc phòng ban nào.
-- Chuyển nhân viên từ A sang B nghĩa là **cập nhật FK** của chính bản ghi nhân viên, không phải xóa nhân viên cũ rồi tạo bản ghi mới.
-- Xóa một phòng ban không mặc nhiên xóa những nhân viên từng thuộc phòng ban đó.
-- Xóa nhân viên là một thao tác độc lập với việc gỡ nhân viên khỏi phòng ban.
+- A department can have 0 to many employees.
+- Each employee belongs to at most one department at a time.
+- An employee may temporarily belong to no department.
+- Transferring an employee from A to B means **updating the FK** of the existing employee record, not deleting the old employee and creating a new record.
+- Deleting a department does not implicitly delete employees who belonged to it.
+- Deleting an employee is an operation independent of unlinking the employee from a department.
 
-Những invariant cần kiểm thử:
+Invariants to test:
 
-| Thao tác | Kết quả object mong muốn | Kết quả database mong muốn |
+| Operation | Expected Object Outcome | Expected Database Outcome |
 |---|---|---|
-| Tạo Department kèm Employee | Cả hai phía tham chiếu đúng nhau | Có bản ghi cha/con, FK trỏ đúng cha |
-| Chuyển Employee A → B | A không còn chứa employee, B chứa employee, `employee.department == B` | Vẫn **một** bản ghi Employee, cùng PK, FK đổi từ A sang B |
-| Gỡ Employee khỏi Department | Employee không thuộc phòng ban nào | Employee vẫn tồn tại, `department_id = NULL` |
-| Xóa Employee | Collection của cha không còn employee | Dòng employee bị `DELETE`, cha vẫn tồn tại |
-| Xóa Department nhưng giữ Employee | Nhân viên được gỡ liên kết trước | Cha bị xóa, nhân viên còn tồn tại với FK `NULL` |
-| Thử gán Employee cho Department chưa được lưu | Có thể tạo object reference trong Java | Phải xử lý lifecycle đúng, không lưu FK vô hiệu |
+| Create Department with Employee | Both sides reference each other accurately | Parent/child rows exist, FK points to parent |
+| Transfer Employee A → B | A no longer holds employee, B holds employee, `employee.department == B` | Still **one** Employee row, same PK, FK changed from A to B |
+| Unlink Employee from Department | Employee belongs to no department | Employee still exists, `department_id = NULL` |
+| Delete Employee | Parent collection no longer has employee | Employee row `DELETED`, parent remains |
+| Delete Department while keeping Employee | Employees are unlinked first | Parent deleted, employees still exist with `NULL` FK |
+| Attempt assigning Employee to unsaved Department | May create Java object reference | Lifecycle must be handled properly; never save invalid FK |
 
-Trong mô hình này, cột FK cho phép `NULL` để hỗ trợ trạng thái “nhân viên chưa được gán phòng ban”. Nếu nghiệp vụ yêu cầu mọi nhân viên luôn phải thuộc một phòng ban, schema cần `NOT NULL`, và việc chuyển phải cập nhật trực tiếp từ A sang B mà không flush ở trạng thái trung gian không hợp lệ.
+In this model, the FK column allows `NULL` to support an "unassigned employee" state. If business rules require every employee to always belong to a department, the schema needs `NOT NULL`, and transfers must update directly from A to B without flushing an invalid intermediate state.
 
-## 2. Phía sở hữu quan hệ quyết định khóa ngoại
+## 2. The Relationship-Owning Side Determines the Foreign Key
 
-Với liên kết hai chiều trong JPA:
+In a bidirectional JPA link:
 
 ~~~java
-// Department (phía inverse)
+// Department (inverse side)
 @OneToMany(mappedBy = "department")
 private List<Employee> employees;
 
-// Employee (phía owning)
+// Employee (owning side)
 @ManyToOne
 @JoinColumn(name = "department_id")
 private Department department;
 ~~~
 
-`mappedBy = "department"` trỏ tới **tên field Java** `Employee.department`, không phải tên bảng hoặc cột SQL.
+`mappedBy = "department"` points to the **Java field name** `Employee.department`, not the SQL table or column name.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Department.employees
@@ -92,15 +92,15 @@ Employee.department
 employee.department_id
 ~~~
 
-Thay đổi `Employee.department` là thao tác chủ đạo để JPA cập nhật FK. Chỉ thêm Employee vào `Department.employees` có thể làm collection đúng trong bộ nhớ nhưng **không thay đổi quan hệ được lưu**.
+Changing `Employee.department` is the decisive action for JPA to update the FK. Adding an Employee only to `Department.employees` can make the in-memory collection look right while **failing to change the persisted relationship**.
 
-Vì vậy, các test luôn cần quan sát **cột FK sau `flush()` và `clear()`** hoặc đọc lại bằng transaction khác. Chỉ assert `department.getEmployees().size()` là chưa đủ.
+Therefore, tests should always observe **the FK column after `flush()` and `clear()`** or re-read in a separate transaction. Asserting only `department.getEmployees().size()` is insufficient.
 
-## 3. Mô hình thực hành: Department và Employee
+## 3. Practice Model: `Department` and `Employee`
 
-Các ví dụ dùng Jakarta Persistence API (package `jakarta.persistence`), Java 17 và JUnit 5. Với ứng dụng Spring Boot, có thể dùng `@DataJpaTest` để chạy kiểm thử tầng repository/JPA. Các class Java sau đặt trong package `com.example.hr.domain`.
+The examples use Jakarta Persistence API (`jakarta.persistence` package), Java 17, and JUnit 5. In Spring Boot applications, `@DataJpaTest` can run repository/JPA-layer tests. The following Java classes live in package `com.example.hr.domain`.
 
-### 3.1. Entity Department
+### 3.1. `Department` Entity
 
 ~~~java
 package com.example.hr.domain;
@@ -137,7 +137,7 @@ public class Department {
     private List<Employee> employees = new ArrayList<>();
 
     protected Department() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Department(String name) {
@@ -171,7 +171,7 @@ public class Department {
         }
     }
 
-    // Helper nội bộ, được Employee.transferTo(...) sử dụng.
+    // Internal helper, used by Employee.transferTo(...).
     void attachEmployee(Employee employee) {
         if (!employees.contains(employee)) {
             employees.add(employee);
@@ -184,17 +184,17 @@ public class Department {
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-- `@OneToMany(mappedBy = "department")` là phía inverse.
-- `cascade = {PERSIST, MERGE}` cho phép thao tác lưu/merge từ Department lan sang Employee phù hợp.
-- **Không có `CascadeType.REMOVE`** vì xóa phòng ban không nên xóa nhân viên.
-- **Không có `orphanRemoval = true`** vì nhân viên có thể gỡ/chuyển phòng ban mà vẫn tồn tại.
-- Collection chỉ trả ra view không thể sửa trực tiếp, để người gọi dùng helper giữ cả hai phía đồng bộ.
+- `@OneToMany(mappedBy = "department")` is the inverse side.
+- `cascade = {PERSIST, MERGE}` allows save/merge operations from Department to propagate to Employee appropriately.
+- **No `CascadeType.REMOVE`** because deleting a department must not delete employees.
+- **No `orphanRemoval = true`** because employees can unlink/transfer departments and continue existing.
+- The collection exposes only an unmodifiable view so callers use helpers that keep both sides synchronized.
 
-`CascadeType.MERGE` được khai báo để minh họa một chính sách cascade có chọn lọc. Trong nhiều hệ thống, chỉ `PERSIST` có thể đủ; đừng mặc định bật `ALL` khi vòng đời con không phụ thuộc cha.
+`CascadeType.MERGE` is included to illustrate a selective cascade policy. In many systems, `PERSIST` alone suffices; never enable `ALL` by default when child lifecycles do not depend on the parent.
 
-### 3.2. Entity Employee
+### 3.2. `Employee` Entity
 
 ~~~java
 package com.example.hr.domain;
@@ -253,15 +253,15 @@ public class Employee {
 
         Department previous = this.department;
 
-        // Xóa tham chiếu ở collection phía cũ.
+        // Remove reference from the old collection.
         if (previous != null) {
             previous.detachEmployee(this);
         }
 
-        // Sửa owning side; JPA dựa vào field này để ghi FK.
+        // Update owning side; JPA relies on this field to write the FK.
         this.department = target;
 
-        // Đồng bộ collection ở phía mới.
+        // Sync collection on the new side.
         if (target != null) {
             target.attachEmployee(this);
         }
@@ -269,21 +269,21 @@ public class Employee {
 }
 ~~~
 
-Ở đây `department_id` cho phép `NULL`, nên việc chuyển đến `null` có nghĩa nghiệp vụ “chưa được phân phòng”, không phải xóa Employee.
+Here `department_id` allows `NULL`, so transferring to `null` carries the business meaning "unassigned," not deleting the Employee.
 
-`transferTo(...)` cập nhật cả ba nơi liên quan trong object graph:
+`transferTo(...)` updates all three relevant places in the object graph:
 
-1. Collection của phòng ban cũ.
-2. Field `Employee.department` (owning side).
-3. Collection của phòng ban mới.
+1. The old department's collection.
+2. The `Employee.department` field (owning side).
+3. The new department's collection.
 
-Trong một persistence context nhất quán, phương thức này giúp tránh trạng thái A vẫn chứa employee trong khi Employee đã trỏ B.
+Within a consistent persistence context, this method avoids having A still list the employee while Employee points to B.
 
-**Giới hạn của ví dụ:** helper so sánh object bằng tham chiếu `==` để minh họa entity managed trong cùng persistence context. Trong hệ thống xử lý đối tượng detached, proxy hoặc nhiều persistence context, nên xác định rõ chiến lược identity và không trộn các instance của cùng bản ghi từ nhiều context trong cùng một thao tác domain.
+**Scope limitation of the example:** the helper compares objects by reference `==` to illustrate managed entities within the same persistence context. In systems handling detached objects, proxies, or multiple persistence contexts, establish an explicit identity strategy and avoid mixing instances of the same record from different contexts in one domain operation.
 
-### 3.3. SQL schema tham chiếu
+### 3.3. Reference SQL Schema
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE department (
@@ -304,15 +304,15 @@ CREATE INDEX idx_employee_department_id
     ON employee(department_id);
 ~~~
 
-Cột `employee.department_id` biểu diễn FK. Không có bảng nối riêng trong mô hình này.
+The `employee.department_id` column represents the FK. There is no separate join table in this model.
 
-Nếu ứng dụng dùng Hibernate schema generation, ORM có thể tạo SQL tương đương dựa vào mapping; với hệ thống production, migration được kiểm soát là cách phổ biến để đảm bảo schema thực tế khớp mô hình.
+If an application uses Hibernate schema generation, the ORM can generate equivalent SQL from the mapping; in production systems, controlled migrations are the standard way to ensure live schemas match the model.
 
-## 4. Chuẩn bị môi trường kiểm thử tích hợp JPA
+## 4. Setting Up a JPA Integration Test Environment
 
-### 4.1. Vì sao cần integration test?
+### 4.1. Why Are Integration Tests Needed?
 
-Unit test thuần gọi:
+A pure unit test calling:
 
 ~~~java
 Employee employee = new Employee("Lan");
@@ -322,22 +322,22 @@ department.addEmployee(employee);
 assertSame(department, employee.getDepartment());
 ~~~
 
-là hữu ích để kiểm tra helper và invariant trong Java. Nhưng nó **không** thực thi JPA provider, SQL, FK hay các lifecycle callback.
+is useful for verifying Java helpers and invariants. Yet it **does not** exercise the JPA provider, SQL, FKs, or lifecycle callbacks.
 
-Để xác nhận mapping và transaction, cần kiểm thử trên môi trường có:
+To verify mappings and transactions, test in an environment with:
 
-- JPA provider thực sự (Hibernate, EclipseLink...).
+- A real JPA provider (Hibernate, EclipseLink...).
 - `EntityManager`.
 - Datasource/JDBC driver.
-- Database/schema tương thích.
-- Transaction manager phù hợp.
-- Cơ chế tạo và dọn dữ liệu test.
+- Compatible database/schema.
+- Suitable transaction manager.
+- Test data setup and cleanup.
 
-Nếu ứng dụng chạy PostgreSQL/MySQL/SQL Server trong production, integration test với cùng họ DB hoặc Testcontainers thường phản ánh hành vi FK, identity, constraint và thứ tự SQL tốt hơn khi chỉ dùng H2. H2 vẫn hữu ích cho kiểm thử nhanh, nhưng không nên mặc định dialect và constraint giống hệt production.
+If the application runs PostgreSQL/MySQL/SQL Server in production, integration tests against the same DB family or Testcontainers reflect FK behavior, identity generation, constraints, and SQL ordering much better than H2 alone. H2 remains useful for fast feedback, yet never assume its dialect and constraints behave identically to production.
 
-### 4.2. Chọn `@DataJpaTest` trong Spring Boot
+### 4.2. Choosing `@DataJpaTest` in Spring Boot
 
-Một test đơn giản:
+A basic test:
 
 ~~~java
 package com.example.hr.persistence;
@@ -368,15 +368,15 @@ class DepartmentMappingTest {
 }
 ~~~
 
-`@DataJpaTest` là tính năng của Spring Boot Test, không phải annotation thuộc chuẩn JPA. Mặc định nhiều cấu hình `@DataJpaTest` tạo transaction cho mỗi test và **rollback khi test kết thúc**.
+`@DataJpaTest` is a Spring Boot Test feature, not a standard JPA annotation. By default, many `@DataJpaTest` setups open a transaction per test and **roll back when the test finishes**.
 
-Điều này tốt cho cô lập dữ liệu giữa các test. Nhưng cần nhớ: **`flush()` thành công trong test rollback không phải bằng chứng dữ liệu đã được commit**. Nếu bài test cần xác minh commit thật, phải dùng một phương pháp điều khiển transaction khác ở phần sau.
+This is good for test isolation. Remember, however: **a successful `flush()` inside a rolled-back test is not proof that data commits**. When a test must verify real commits, use an explicit transaction-control approach as shown later.
 
-Ví dụ giả định các entity nằm trong phạm vi quét của cấu hình ứng dụng và dependency JPA/JUnit đã có. Nếu package structure khác, cần cấu hình entity scanning/test bootstrap tương ứng.
+The example assumes entities lie within the application's scan scope and JPA/JUnit dependencies are present. Adjust entity scanning/test bootstrap if your package structure differs.
 
-### 4.3. Nguyên tắc `flush()` rồi `clear()`
+### 4.3. The `flush()` Then `clear()` Principle
 
-Mẫu phổ biến:
+Common pattern:
 
 ~~~java
 entityManager.persist(department);
@@ -387,19 +387,19 @@ Department reloaded =
     entityManager.find(Department.class, departmentId);
 ~~~
 
-- `flush()` buộc provider đồng bộ những SQL cần thiết tại thời điểm đó.
-- `clear()` tách các managed entity ra khỏi persistence context hiện tại, để lần `find` sau không đơn giản trả object cũ từ first-level cache.
-- `find(...)` sau `clear()` giúp quan sát mapping qua một lần nạp lại thay vì chỉ kiểm tra trạng thái object Java.
+- `flush()` forces the provider to synchronize pending SQL at that point.
+- `clear()` detaches managed entities from the current persistence context so the subsequent `find` does not simply return the cached object from the first-level cache.
+- `find(...)` after `clear()` lets you observe the mapping through a reload instead of checking only in-memory Java objects.
 
-**Lưu ý:** Sau `clear()`, những object cũ trở thành detached. Khi muốn tiếp tục sửa dữ liệu trong cùng test, hãy lấy lại entity managed bằng `find(...)`; đừng tiếp tục thao tác trên object detached rồi mong JPA tự lưu thay đổi.
+**Note:** After `clear()`, previously held objects become detached. When continuing to mutate data in the same test, fetch fresh managed entities with `find(...)`; do not keep mutating detached objects expecting JPA to save changes.
 
-`flush()` rồi `clear()` vẫn nằm trong **cùng transaction test**. Nó giúp xác nhận SQL/mapping tốt hơn, nhưng không thay thế kiểm thử commit thực tế và khả năng quan sát từ transaction độc lập.
+`flush()` followed by `clear()` still runs within the **same test transaction**. It improves verification of SQL/mappings, yet does not substitute for testing real commits and visibility from an independent transaction.
 
-## 5. Kiểm thử lưu Department cùng các Employee mới
+## 5. Testing Persisting a Department Together with New Employees
 
-### 5.1. Test cascade PERSIST
+### 5.1. Testing `PERSIST` Cascade
 
-Vì `Department.employees` có `cascade = PERSIST`, lưu Department mới có thể kéo theo lưu các Employee mới được gắn đúng quan hệ.
+Because `Department.employees` has `cascade = PERSIST`, persisting a new Department can also persist new Employees properly attached to the relationship.
 
 ~~~java
 @Test
@@ -411,7 +411,7 @@ void persistDepartmentAlsoPersistsItsEmployees() {
     department.addEmployee(lan);
     department.addEmployee(minh);
 
-    // Xác nhận object graph trước persistence.
+    // Verify object graph before persistence.
     assertSame(department, lan.getDepartment());
     assertSame(department, minh.getDepartment());
     assertEquals(2, department.getEmployees().size());
@@ -448,16 +448,16 @@ void persistDepartmentAlsoPersistsItsEmployees() {
 }
 ~~~
 
-Test có hai loại assertion:
+The test checks two categories of assertions:
 
-- **Trước lưu:** helper đã đồng bộ hai phía trong Java.
-- **Sau flush/clear:** thực sự có hai Employee trong DB với FK đến Department mong muốn.
+- **Before saving:** helpers synchronized both sides in Java.
+- **After flush/clear:** two Employees truly exist in the DB with FKs pointing to the expected Department.
 
-### 5.2. Vì sao chỉ `persist(department)` có thể đủ?
+### 5.2. Why Can `persist(department)` Alone Suffice?
 
-Ở ví dụ trên, cascade PERSIST truyền thao tác từ Department qua collection đến những Employee mới. Nếu bỏ cascade này, lời gọi `persist(department)` không mặc nhiên lưu nhân viên; test có thể thấy parent được lưu nhưng child không tồn tại hoặc provider báo lỗi tùy trường hợp.
+In the snippet above, `PERSIST` cascade propagates from Department through the collection to new Employees. If that cascade is removed, calling `persist(department)` does not implicitly save employees; tests may see the parent saved while children are missing or encounter provider errors depending on the case.
 
-Một giải pháp khác, không cần cascade, là lưu tường minh:
+An alternative without cascade is explicit persistence:
 
 ~~~java
 entityManager.persist(department);
@@ -465,11 +465,11 @@ entityManager.persist(lan);
 entityManager.persist(minh);
 ~~~
 
-Khi quyết định cascade, hãy nhìn **quy tắc vòng đời**. Trong mô hình nhân viên có thể chuyển phòng ban, việc cascade PERSIST từ Department tới Employee không nhất thiết sai, nhưng nhiều hệ thống nhân sự tạo Employee qua service riêng và chỉ dùng quan hệ tham chiếu; lúc đó không cần cascade PERSIST.
+When deciding on cascade, inspect **lifecycle rules**. In a model where employees can change departments, `PERSIST` cascade from Department to Employee isn't necessarily wrong, yet many HR systems create Employees via a dedicated service and use the relationship purely as a reference; in that case no `PERSIST` cascade is needed.
 
-### 5.3. Test dữ liệu thực bằng truy vấn JPQL
+### 5.3. Verifying Real Data via JPQL Queries
 
-Không chỉ đếm collection:
+Do not rely only on counting the collection:
 
 ~~~java
 Long count = entityManager.createQuery(
@@ -483,17 +483,17 @@ Long count = entityManager.createQuery(
 assertEquals(2L, count);
 ~~~
 
-JPQL truy vấn theo property `Employee.department`. Provider chuyển thành SQL dựa trên FK `employee.department_id`.
+JPQL queries via the `Employee.department` property. The provider translates it to SQL using the `employee.department_id` FK.
 
-Nếu tên bảng/cột và annotation lệch nhau, flush hoặc query sẽ giúp bộc lộ lỗi mà unit test List không thể phát hiện.
+If table/column names and annotations mismatch, flush or queries expose failures that `List` unit tests cannot catch.
 
-## 6. Kiểm thử chuyển Employee từ Department A sang B
+## 6. Testing Moving an Employee from Department A to B
 
-Đây là phần quan trọng nhất khi nghiệp vụ cho phép “chuyển đối tượng liên quan”.
+This is the most critical test when business rules allow "moving related objects."
 
-### 6.1. Mục tiêu của thao tác chuyển
+### 6.1. Goal of the Transfer Operation
 
-Ban đầu:
+Initially:
 
 ~~~text
 Department A (id=10)         Department B (id=20)
@@ -503,7 +503,7 @@ Employee E (id=100)               |
 department_id = 10                |
 ~~~
 
-Sau chuyển:
+After transfer:
 
 ~~~text
 Department A (id=10)         Department B (id=20)
@@ -513,17 +513,17 @@ Department A (id=10)         Department B (id=20)
                              department_id = 20
 ~~~
 
-Invariant:
+Invariants:
 
-1. Employee **giữ nguyên ID** 100.
-2. Không sinh bản ghi Employee mới.
-3. FK `department_id` đổi từ 10 sang 20.
-4. Collection phía A không còn Employee.
-5. Collection phía B chứa Employee.
-6. Đối tượng Employee có `department` trỏ tới B.
-7. Nếu transaction rollback, FK không phải giữ kết quả chuyển như một giao dịch đã commit.
+1. Employee **keeps the same ID** 100.
+2. No new Employee record is created.
+3. FK `department_id` changes from 10 to 20.
+4. Side A's collection no longer holds Employee.
+5. Side B's collection holds Employee.
+6. Employee's `department` points to B.
+7. If the transaction rolls back, the FK must not retain the move as a committed change.
 
-### 6.2. Test chuyển bằng managed entity
+### 6.2. Testing Transfer with Managed Entities
 
 ~~~java
 @Test
@@ -544,7 +544,7 @@ void transferEmployeeUpdatesOwningSideAndBothCollections() {
 
     entityManager.clear();
 
-    // Lấy các entity managed mới, tránh sửa object detached.
+    // Fetch fresh managed entities; avoid mutating detached objects.
     Department managedFrom =
         entityManager.find(Department.class, fromId);
 
@@ -556,7 +556,7 @@ void transferEmployeeUpdatesOwningSideAndBothCollections() {
 
     managedTo.addEmployee(managedEmployee);
 
-    // Test object graph trong persistence context.
+    // Test object graph in the persistence context.
     assertSame(managedTo, managedEmployee.getDepartment());
     assertFalse(managedFrom.getEmployees().contains(managedEmployee));
     assertTrue(managedTo.getEmployees().contains(managedEmployee));
@@ -571,7 +571,7 @@ void transferEmployeeUpdatesOwningSideAndBothCollections() {
     assertEquals(employeeId, reloaded.getId());
     assertEquals(toId, reloaded.getDepartment().getId());
 
-    // Đọc lại collection từ DB.
+    // Reload collections from DB.
     Department dbFrom =
         entityManager.find(Department.class, fromId);
 
@@ -587,9 +587,9 @@ void transferEmployeeUpdatesOwningSideAndBothCollections() {
 }
 ~~~
 
-Nhờ `@ManyToOne` là owning side, thay đổi `managedEmployee.department` được JPA chuyển thành việc cập nhật khóa ngoại khi flush.
+Because `@ManyToOne` is the owning side, changing `managedEmployee.department` is translated by JPA into a foreign key update on flush.
 
-SQL có thể tương tự:
+Equivalent SQL can look like:
 
 ~~~sql
 UPDATE employee
@@ -597,13 +597,13 @@ SET department_id = 20
 WHERE id = 100;
 ~~~
 
-Đây là **UPDATE một dòng** về mặt nghiệp vụ, không phải “DELETE E khỏi A rồi INSERT một Employee mới vào B”.
+This is a **single-row `UPDATE`** semantically, not "DELETE E from A then INSERT a new Employee into B."
 
-### 6.3. Kiểm thử cùng ID sau khi chuyển
+### 6.3. Asserting the Same ID After Transfer
 
-Việc xác nhận ID không đổi quan trọng, bởi nếu code chọn cách “tạo Employee mới trong phòng B, xóa Employee cũ ở A”, hệ thống có thể vô tình làm mất lịch sử tham chiếu đến employee ID cũ.
+Confirming the ID remained unchanged matters because if code took a "create new Employee in B, delete old Employee in A" shortcut, the system could accidentally break historical references to the old employee ID.
 
-Có thể kiểm tra thêm:
+You can additionally verify:
 
 ~~~java
 Long count = entityManager.createQuery(
@@ -616,62 +616,62 @@ Long count = entityManager.createQuery(
 assertEquals(1L, count);
 ~~~
 
-Cũng nên khẳng định số employee thuộc A bằng 0 và thuộc B bằng 1 bằng các truy vấn độc lập nếu use case yêu cầu.
+Also assert that A has 0 employees and B has 1 employee via independent queries if the use case calls for it.
 
-## 7. Lỗi điển hình: Chỉ sửa collection inverse
+## 7. Typical Bug: Modifying Only the Inverse Collection
 
-Giả sử một entity có setter công khai cho collection:
+Suppose an entity exposed a public mutator for its collection:
 
 ~~~java
 Department a = entityManager.find(Department.class, aId);
 Department b = entityManager.find(Department.class, bId);
 Employee e = entityManager.find(Employee.class, employeeId);
 
-// Chỉ sửa các collection phía @OneToMany:
+// Mutate only the @OneToMany collections:
 a.getMutableEmployees().remove(e);
 b.getMutableEmployees().add(e);
 
-// e.department vẫn là a!
+// e.department is still a!
 entityManager.flush();
 ~~~
 
-`getMutableEmployees()` trong đoạn giả định trên chỉ để minh họa anti-pattern; **entity của bài đã chủ động không cung cấp** API này.
+`getMutableEmployees()` in that hypothetical snippet illustrates an anti-pattern; **our lesson's entity deliberately omits this API**.
 
-Vì `Department.employees` là inverse side, sửa collection nhưng không cập nhật `Employee.department` khiến object graph mâu thuẫn. SQL FK có thể không đổi sang B.
+Because `Department.employees` is the inverse side, editing collections without updating `Employee.department` leaves the object graph contradictory. The SQL FK may fail to change to B.
 
-Cách đúng là dùng helper đặt quan hệ ở owning side:
+The right way is using a helper that sets the relationship on the owning side:
 
 ~~~java
 b.addEmployee(e);
-// hoặc:
+// or:
 e.transferTo(b);
 ~~~
 
-Một integration test nên tái hiện lỗi bằng việc đọc **FK từ database sau flush/clear** thay vì chỉ assert size của hai collection.
+An integration test should reproduce the bug by reading the **FK from the database after flush/clear** rather than asserting only the sizes of the two collections.
 
-### 7.1. `mappedBy` không phải tên cột SQL
+### 7.1. `mappedBy` Is Not an SQL Column Name
 
-Sai:
+Wrong:
 
 ~~~java
 @OneToMany(mappedBy = "department_id")
 private List<Employee> employees;
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees;
 ~~~
 
-Tên `department` là property Java trong Employee; cột SQL tương ứng đặt tại `@JoinColumn(name = "department_id")`.
+`department` is the Java property in `Employee`; the SQL column sits on `@JoinColumn(name = "department_id")`.
 
-## 8. Test gỡ liên kết nhưng không xóa Employee
+## 8. Testing Unlinking Without Deleting the Employee
 
-Trong mô hình nhân sự, một nhân viên có thể chưa thuộc phòng ban. Gỡ khỏi Department nghĩa là `employee.department_id = NULL`, không có `DELETE`.
+In the HR model, an employee can be unassigned from any department. Removing from Department means `employee.department_id = NULL`, with no `DELETE`.
 
-### 8.1. Test unlink
+### 8.1. Unlink Test
 
 ~~~java
 @Test
@@ -700,13 +700,13 @@ void unlinkEmployeeKeepsEmployeeRow() {
     Department reloadedDepartment =
         entityManager.find(Department.class, departmentId);
 
-    assertNotNull(reloaded); // Employee không bị xóa.
+    assertNotNull(reloaded); // Employee was not deleted.
     assertNull(reloaded.getDepartment());
     assertTrue(reloadedDepartment.getEmployees().isEmpty());
 }
 ~~~
 
-Vì `Employee.department` cho phép `null`, JPA có thể cập nhật:
+Because `Employee.department` allows `null`, JPA can update:
 
 ~~~sql
 UPDATE employee
@@ -714,23 +714,23 @@ SET department_id = NULL
 WHERE id = ?;
 ~~~
 
-Nếu schema dùng `department_id NOT NULL`, thao tác này không hợp lệ. Khi đó nghiệp vụ phải **chuyển trực tiếp sang phòng ban mới** hoặc xóa employee theo chính sách, không để một khoảng trạng thái “không phòng ban” được flush.
+If the schema uses `department_id NOT NULL`, this operation is invalid. In that case business logic must **transfer directly to a new department** or delete the employee per policy, never flushing an intermediate "no-department" state.
 
-### 8.2. Phân biệt ba hành động
+### 8.2. Distinguishing Three Actions
 
-| Hành động | FK Employee | Bản ghi Employee |
+| Action | Employee FK | Employee Record |
 |---|---|---|
-| Chuyển A sang B | Từ `A.id` sang `B.id` | Giữ nguyên |
-| Gỡ khỏi mọi phòng ban | Thành `NULL` nếu được phép | Giữ nguyên |
-| Xóa Employee | Dòng không còn | Bị DELETE |
+| Transfer A to B | From `A.id` to `B.id` | Kept |
+| Unassign from all departments | Becomes `NULL` if allowed | Kept |
+| Delete Employee | Row gone | `DELETED` |
 
-Tránh đặt tên method như `removeEmployee` mà không xác định rõ nghĩa “remove khỏi collection” hay “xóa bản ghi”. Trong model ở đây, `Department.removeEmployee` là **unlink**, không phải xóa nhân viên khỏi DB.
+Avoid naming methods `removeEmployee` without clarifying whether it means "remove from collection" or "delete record." In our model here, `Department.removeEmployee` is an **unlink**, not deleting the employee from the DB.
 
-## 9. Test xóa Employee nhưng vẫn giữ Department
+## 9. Testing Deleting an Employee While Keeping the Department
 
-Để xóa vĩnh viễn một employee, cần thao tác remove trên **managed entity** hoặc thực hiện delete query/repository operation thích hợp. Việc gỡ khỏi collection không tự xóa vì model này **không dùng orphanRemoval**.
+To permanently delete an employee, execute `remove` on a **managed entity** or run a suitable delete query/repository operation. Removing from the collection does not auto-delete because this model **does not use `orphanRemoval`**.
 
-### 9.1. Test xóa tường minh
+### 9.1. Explicit Deletion Test
 
 ~~~java
 @Test
@@ -745,10 +745,10 @@ void deletingEmployeeDoesNotDeleteDepartment() {
     Long departmentId = department.getId();
     Long employeeId = employee.getId();
 
-    // Giữ object graph nhất quán trước khi xóa.
+    // Keep object graph consistent before deletion.
     department.removeEmployee(employee);
 
-    // Xóa một entity đang managed.
+    // Delete a managed entity.
     entityManager.remove(employee);
 
     entityManager.flush();
@@ -764,27 +764,27 @@ void deletingEmployeeDoesNotDeleteDepartment() {
 }
 ~~~
 
-Tùy cách provider tổ chức SQL, việc chuyển FK về null trước khi xóa có thể được tối ưu hoặc không cần thiết, nhưng với mô hình FK nullable, thao tác cuối cùng vẫn là Employee bị xóa và Department còn tồn tại.
+Depending on how the provider orders SQL, nulling the FK before deletion may be optimized away or unnecessary; under a nullable-FK model, the end result remains Employee deleted and Department preserved.
 
-**Không bật `cascade = REMOVE` từ Employee sang Department.** Nhiều employee có thể tham chiếu cùng department; xóa một nhân viên không được xóa phòng ban dùng chung.
+**Do not enable `cascade = REMOVE` from Employee to Department.** Many employees can reference the same department; deleting one employee must not delete a shared department.
 
-### 9.2. Vì sao `remove` khác sửa collection?
+### 9.2. Why Does `remove` Differ from Mutating a Collection?
 
 ~~~java
 department.removeEmployee(employee);
 ~~~
 
-Đây là thay đổi association; vì `orphanRemoval = false`, bản ghi Employee vẫn tồn tại.
+This is an association change; since `orphanRemoval = false`, the Employee record still exists.
 
 ~~~java
 entityManager.remove(employee);
 ~~~
 
-Đây mới là yêu cầu JPA xóa một entity cụ thể. Test cần xác nhận bằng `find` sau `flush/clear` hoặc truy vấn độc lập.
+This is the JPA instruction to delete a specific entity. Tests should verify it with `find` after `flush/clear` or an independent query.
 
-### 9.3. `remove` trên detached entity
+### 9.3. `remove` on a Detached Entity
 
-Nếu đã gọi `entityManager.clear()`, object `employee` trước đó trở thành detached. Gọi `entityManager.remove(employee)` trực tiếp trên detached entity không phải cách sử dụng hợp lệ chung. Hãy tìm lại entity managed:
+If `entityManager.clear()` was called, the earlier `employee` object is now detached. Calling `entityManager.remove(employee)` directly on a detached entity is generally invalid usage. Re-fetch the managed entity:
 
 ~~~java
 Employee managed =
@@ -795,15 +795,15 @@ if (managed != null) {
 }
 ~~~
 
-Hoặc dùng repository delete theo ID theo hợp đồng thực tế của framework. Đừng trông đợi một object cũ tự động trở lại managed.
+Or use a repository delete-by-ID method per your framework's contract. Do not expect an old detached object to become managed automatically.
 
-## 10. Test xóa Department nhưng giữ các Employee
+## 10. Testing Deleting a Department While Keeping Employees
 
-Mô hình nhân sự chọn chính sách: xóa phòng ban thì giữ nhân viên, đồng thời gỡ FK của từng người về `NULL`.
+The HR model chooses the policy: deleting a department keeps its employees and clears each person's FK to `NULL`.
 
-Nếu xóa Department khi vẫn còn employee tham chiếu, database FK có thể ngăn xóa vì các bản ghi con còn chỉ vào Department. Vì không bật cascade REMOVE và không cấu hình DB `ON DELETE SET NULL`, service phải xử lý liên kết trước.
+If deleting a Department while employees still reference it, the database FK can block deletion because child rows still point to the Department. Because `REMOVE` cascade is off and DB `ON DELETE SET NULL` is not configured, the service must handle the links first.
 
-### 10.1. Service minh họa
+### 10.1. Illustrative Service
 
 ~~~java
 @Transactional
@@ -815,7 +815,7 @@ public void deleteDepartmentButKeepEmployees(Long departmentId) {
         return;
     }
 
-    // Lấy bản sao để tránh sửa List trong lúc đang duyệt.
+    // Take a copy to avoid mutating the List while iterating.
     List<Employee> employees =
         new ArrayList<>(department.getEmployees());
 
@@ -827,11 +827,11 @@ public void deleteDepartmentButKeepEmployees(Long departmentId) {
 }
 ~~~
 
-`@Transactional` ở đây là annotation của Spring, không phải một phần của JPA thuần. Cần import `java.util.ArrayList` và `java.util.List` cùng những dependency của service. Trong một transaction, JPA có thể flush những cập nhật FK và thao tác xóa ở thứ tự thích hợp; việc giữ FK nullable và SQL transaction giúp mô hình này khả thi.
+`@Transactional` here is Spring's annotation, not part of plain JPA. Import `java.util.ArrayList`, `java.util.List`, and service dependencies. Within one transaction, JPA can flush the FK updates and delete statements in an appropriate order; keeping the FK nullable and using a SQL transaction makes this model feasible.
 
-Nếu nghiệp vụ yêu cầu **không được xóa phòng ban đang có nhân viên**, policy lại khác: kiểm tra số nhân viên và từ chối operation, đồng thời dùng FK restrict/NO ACTION ở DB. Không có một chính sách xóa đúng cho mọi domain.
+If business rules require **forbidding deletion of a department that still has employees**, the policy differs: check employee count and reject the operation, paired with a DB restrict/`NO ACTION` FK. No single deletion policy fits every domain.
 
-### 10.2. Test kết quả
+### 10.2. Testing the Outcome
 
 ~~~java
 @Test
@@ -862,20 +862,20 @@ void deletingDepartmentKeepsEmployeesUnassigned() {
 }
 ~~~
 
-Kiểm tra cả **cha đã xóa** lẫn **con vẫn tồn tại** mới thể hiện đầy đủ chính sách.
+Verifying both that **the parent was deleted** and **the child still exists** fully validates the policy.
 
-## 11. Trường hợp khác: Aggregate cha sở hữu vòng đời con
+## 11. Contrast Case: Parent Aggregate Owning Child Lifecycles
 
-Không phải mọi quan hệ one-to-many cho phép chuyển con hoặc gỡ mà vẫn giữ con. Với **SalesOrder – SalesOrderLine**:
+Not every one-to-many relationship allows moving children or detaching them while keeping them alive. With **SalesOrder – SalesOrderLine**:
 
-- Một đơn hàng sở hữu các dòng hàng.
-- Mỗi dòng hàng chỉ có nghĩa khi thuộc một đơn.
-- Nếu người dùng xóa dòng khỏi đơn đang chỉnh sửa, dòng đó nên bị xóa khỏi database.
-- Dòng của đơn A không được tự ý chuyển sang đơn B sau khi đã persisted, theo chính sách nghiệp vụ ví dụ này.
+- An order owns its order lines.
+- Each order line only makes sense as part of an order.
+- If a user removes a line from an order being edited, that line should be deleted from the database.
+- A line from order A must not be arbitrarily moved to order B after being persisted, per this example's business policy.
 
-Trong trường hợp đó, `orphanRemoval = true` phù hợp hơn.
+In that case, `orphanRemoval = true` fits better.
 
-### 11.1. Sơ đồ
+### 11.1. Diagram
 
 ~~~text
 sales_order                      sales_order_line
@@ -886,9 +886,9 @@ code                              order_id (FK, NOT NULL)
                                   quantity
 ~~~
 
-Khác với Employee, SalesOrderLine không được tồn tại khi `order_id` là `NULL`.
+Unlike Employee, `SalesOrderLine` cannot exist when `order_id` is `NULL`.
 
-### 11.2. SalesOrder dùng cascade và orphanRemoval
+### 11.2. `SalesOrder` Using Cascade and `orphanRemoval`
 
 ~~~java
 package com.example.shop.domain;
@@ -955,7 +955,7 @@ public class SalesOrder {
 }
 ~~~
 
-### 11.3. SalesOrderLine bắt buộc có cha
+### 11.3. `SalesOrderLine` Requiring a Parent
 
 ~~~java
 package com.example.shop.domain;
@@ -1018,9 +1018,9 @@ public class SalesOrderLine {
 }
 ~~~
 
-`detachFromOrder()` chỉ được gọi khi dòng bị **loại khỏi collection chứa nó**, và mapping `orphanRemoval = true` sẽ yêu cầu xóa entity orphan trong quá trình flush. Dòng không được phép tồn tại độc lập trong DB. Đây không phải API cho phép reparent một line đã persisted.
+`detachFromOrder()` is only called when the line is **removed from its containing collection**, and the `orphanRemoval = true` mapping asks for deleting the orphaned entity on flush. The line is not permitted to exist independently in the DB. This is not an API for reparenting an already persisted line.
 
-### 11.4. Schema ràng buộc
+### 11.4. Schema Constraints
 
 ~~~sql
 CREATE TABLE sales_order (
@@ -1037,11 +1037,11 @@ CREATE TABLE sales_order_line (
 );
 ~~~
 
-Ở đây FK là `NOT NULL`, phù hợp với ý nghĩa “dòng hàng không tồn tại độc lập”.
+Here the FK is `NOT NULL`, matching the intent "an order line cannot exist independently."
 
-## 12. Test `orphanRemoval = true` khi xóa dòng khỏi đơn
+## 12. Testing `orphanRemoval = true` When Removing a Line from an Order
 
-### 12.1. Tạo trước hai dòng
+### 12.1. Creating Two Initial Lines
 
 ~~~java
 SalesOrder order = new SalesOrder("ORD-1001");
@@ -1056,9 +1056,9 @@ Long removedLineId = order.getLines().get(0).getId();
 Long keptLineId = order.getLines().get(1).getId();
 ~~~
 
-Do `cascade = ALL` bao gồm PERSIST, hai line được lưu cùng order. `SalesOrderLine.order` trỏ đúng `SalesOrder` ngay từ constructor.
+Because `cascade = ALL` includes `PERSIST`, both lines are saved together with `order`. `SalesOrderLine.order` points to the right `SalesOrder` right from the constructor.
 
-### 12.2. Xóa một dòng và đọc lại DB
+### 12.2. Removing a Line and Reloading from the DB
 
 ~~~java
 @Test
@@ -1074,7 +1074,7 @@ void removingLineFromOrderDeletesOrphanedRow() {
     Long removedLineId = order.getLines().get(0).getId();
     Long keptLineId = order.getLines().get(1).getId();
 
-    // Chỉ bỏ dòng đầu khỏi aggregate.
+    // Remove only the first line from the aggregate.
     SalesOrderLine removed = order.getLines().get(0);
     order.removeLine(removed);
 
@@ -1093,40 +1093,40 @@ void removingLineFromOrderDeletesOrphanedRow() {
         reloaded.getLines().get(0).getId()
     );
 
-    // Dòng đã orphaned bị xóa, không chỉ bỏ FK.
+    // Orphaned line was deleted, not merely unlinked.
     assertNull(
         entityManager.find(SalesOrderLine.class, removedLineId)
     );
 
-    // Dòng còn lại không bị xóa.
+    // Remaining line was not deleted.
     assertNotNull(
         entityManager.find(SalesOrderLine.class, keptLineId)
     );
 }
 ~~~
 
-Test này đánh giá đủ ba điểm:
+This test evaluates all three criteria:
 
-1. Collection trong bộ nhớ đã giảm số phần tử.
-2. Dòng bị remove **không còn trong DB** sau flush/clear.
-3. Dòng còn lại và order chính vẫn tồn tại.
+1. The in-memory collection shrank.
+2. The removed line **is gone from the DB** after flush/clear.
+3. The remaining line and main order still exist.
 
-Nếu chỉ assert `order.getLines().size() == 1`, có thể bỏ sót lỗi mapping orphanRemoval khiến row chưa bị xóa.
+If you asserted only `order.getLines().size() == 1`, you could miss a broken `orphanRemoval` mapping that left the row undeleted.
 
-### 12.3. `orphanRemoval` khác `CascadeType.REMOVE`
+### 12.3. `orphanRemoval` Differs from `CascadeType.REMOVE`
 
-| Cơ chế | Trigger thường gặp | Ví dụ |
+| Mechanism | Common Trigger | Example |
 |---|---|---|
-| `orphanRemoval = true` | Entity con bị tách khỏi quan hệ chứa nó | `order.removeLine(line)` |
-| `CascadeType.REMOVE` | Entity cha bị remove | `entityManager.remove(order)` kéo theo remove line |
-| Không có orphanRemoval | Gỡ con thường chỉ thay đổi association | `department.removeEmployee(employee)` để Employee còn sống |
-| Xóa tường minh | Gọi remove trên entity con managed | `entityManager.remove(employee)` |
+| `orphanRemoval = true` | Child entity detached from its owning relationship | `order.removeLine(line)` |
+| `CascadeType.REMOVE` | Parent entity removed | `entityManager.remove(order)` cascades to remove lines |
+| Without `orphanRemoval` | Detaching child normally only updates association | `department.removeEmployee(employee)` keeps Employee alive |
+| Explicit deletion | Calling remove on managed child entity | `entityManager.remove(employee)` |
 
-`CascadeType.ALL` bao gồm `REMOVE`, nhưng hai cơ chế vẫn có ngữ nghĩa khác nhau. Trong quan hệ cha sở hữu hoàn toàn con, thường có thể dùng cả cascade và orphanRemoval; trong quan hệ cha/con độc lập có thể chuyển cha, **không nên bật orphanRemoval chỉ vì collection có nhiều phần tử**.
+`CascadeType.ALL` includes `REMOVE`, yet the two mechanisms keep distinct semantics. When a parent fully owns children, both cascade and orphanRemoval often fit; when parent/child are independent and children can change parents, **do not enable `orphanRemoval` just because the collection has many items**.
 
-## 13. Vì sao chuyển con khi có `orphanRemoval = true` là nguy hiểm?
+## 13. Why Is Moving Children Dangerous When `orphanRemoval = true`?
 
-Một số người viết logic:
+Some write logic like:
 
 ~~~java
 orderA.getLines().remove(line);
@@ -1134,35 +1134,35 @@ orderB.getLines().add(line);
 line.setOrder(orderB);
 ~~~
 
-và nghĩ JPA sẽ luôn hiểu đó là “chuyển line từ A sang B”. Nhưng trong mô hình có `orphanRemoval = true`:
+expecting JPA to always interpret it as "move line from A to B." Yet in a model with `orphanRemoval = true`:
 
-- Tháo line khỏi collection của A có thể đánh dấu line là **orphan** và lên lịch xóa.
-- Gắn lại line sang B **không bảo đảm** hủy lệnh xóa đã lên lịch theo cách di động giữa provider.
-- JPA không định nghĩa việc “chuyển parent” của entity orphan như một thao tác an toàn chung.
-- Có thể phát sinh lỗi “deleted entity re-saved”, exception trạng thái entity hoặc SQL trái mong đợi.
+- Removing `line` from A's collection can mark `line` as an **orphan** and schedule deletion.
+- Re-attaching `line` to B **does not guarantee** cancelling the scheduled deletion portably across providers.
+- JPA does not define "reparenting" an orphaned entity as a universally safe operation.
+- It can raise "deleted entity re-saved" errors, entity state exceptions, or unexpected SQL.
 
-Nếu nghiệp vụ **cho phép chuyển Employee giữa Department**, dùng mô hình không orphanRemoval, cập nhật owning FK và giữ identity của employee.
+If business logic **permits transferring Employees between Departments**, use a non-orphanRemoval model, update the owning FK, and preserve the employee's identity.
 
-Nếu nghiệp vụ quy định SalesOrderLine là thành phần không được chuyển từ order này sang order khác, hãy **từ chối reparent** trong domain. Nếu cần nhân bản nội dung sang order mới, thường tạo **line mới với identity mới**, đồng thời thực hiện quy tắc xóa/sửa line cũ theo nghiệp vụ.
+If business rules dictate a `SalesOrderLine` cannot move from one order to another, **forbid reparenting** in the domain. If copying contents to a new order is needed, create a **new line with a new identity** while following business rules to delete/update the old line.
 
-### 13.1. Test quy tắc không cho chuyển
+### 13.1. Testing the No-Transfer Rule
 
-Thay vì tạo một bài test mong ORM tự sửa tình trạng orphan, định nghĩa API domain không cho thay đổi trường `SalesOrderLine.order` tùy ý:
+Rather than writing a test hoping the ORM fixes an orphan state, define the domain API without an arbitrary mutator for `SalesOrderLine.order`:
 
 ~~~java
-// Không cung cấp:
+// Do not expose:
 public void setOrder(SalesOrder anotherOrder);
 
-// Chỉ cho phép:
-order.removeLine(line); // line bị xóa theo orphanRemoval
-otherOrder.addLine(sku, quantity); // line mới
+// Permit only:
+order.removeLine(line); // line is deleted via orphanRemoval
+otherOrder.addLine(sku, quantity); // new line
 ~~~
 
-Kiểm thử nên xác nhận code nghiệp vụ **không có đường chuyển line đã persisted** nếu đây là invariant của mô hình. Chỉ chọn một mô hình reparent nếu yêu cầu nghiệp vụ thật sự cần và mapping được thiết kế phù hợp.
+Tests should verify that business code **provides no path to transfer a persisted line** if that is a model invariant. Pick a reparenting model only if business rules genuinely demand it and the mapping is designed accordingly.
 
-## 14. Test xóa cha khi cascade REMOVE được bật
+## 14. Testing Parent Deletion When `REMOVE` Cascade Is Enabled
 
-Trong mô hình `SalesOrder`:
+In the `SalesOrder` model:
 
 ~~~java
 @OneToMany(
@@ -1173,7 +1173,7 @@ Trong mô hình `SalesOrder`:
 private List<SalesOrderLine> lines;
 ~~~
 
-Xóa order được kỳ vọng xóa cả line phụ thuộc.
+Deleting an order is expected to delete all dependent lines too.
 
 ~~~java
 @Test
@@ -1205,13 +1205,13 @@ void deletingOrderAlsoDeletesItsLines() {
 }
 ~~~
 
-Khi có FK `sales_order_line.order_id` bắt buộc tham chiếu order, provider cần xử lý xóa các child trước khi xóa parent theo cách phù hợp constraint.
+When `sales_order_line.order_id` must reference an order via FK, the provider must delete children before deleting the parent in a constraint-compliant manner.
 
-Nếu dùng database `ON DELETE CASCADE` thay cho cascade ORM, SQL và entity callbacks có thể khác. Không mặc định rằng DB-level cascade và JPA cascade là cùng một cơ chế.
+If using database `ON DELETE CASCADE` instead of ORM cascade, SQL and entity callbacks will differ. Never assume DB-level cascade and JPA cascade are the exact same mechanism.
 
-## 15. Test rollback: Flush thành công vẫn có thể mất toàn bộ thay đổi
+## 15. Testing Rollback: A Successful Flush Can Still Lose All Changes
 
-Một test có thể gọi:
+A test might call:
 
 ~~~java
 entityManager.persist(order);
@@ -1220,31 +1220,31 @@ entityManager.flush();
 assertNotNull(order.getId());
 ~~~
 
-Điều này chỉ cho thấy thao tác đã được đồng bộ trong **transaction hiện tại**, không chứng minh đã commit.
+This only shows the operation synchronized inside the **current transaction**, not that it committed.
 
-### 15.1. `@DataJpaTest` thường rollback mặc định
+### 15.1. `@DataJpaTest` Normally Rolls Back by Default
 
-Với Spring Boot Test, các test transaction thường rollback sau test, nên dữ liệu không tồn tại ở trạng thái committed sau khi test kết thúc. Test vẫn có thể đọc lại sau `clear()` trong cùng transaction và thấy bản ghi.
+In Spring Boot Test, test transactions typically roll back after the test, so data does not persist in a committed state once the test ends. The test can still re-read after `clear()` within the same transaction and see the row.
 
-Điều cần phân biệt:
+Important distinction:
 
 ~~~text
-persist -> flush -> clear -> find (cùng transaction)
+persist -> flush -> clear -> find (same transaction)
     |
-    +-- xác nhận mapping/SQL trong giao dịch
+    +-- verifies mapping/SQL inside transaction
     |
-    +-- KHÔNG chứng minh COMMIT
+    +-- DOES NOT prove COMMIT
 
-persist -> flush -> commit thành công
+persist -> flush -> successful commit
     |
-    +-- context/transaction mới -> find
+    +-- new context/transaction -> find
         |
-        +-- xác nhận dữ liệu đã tồn tại sau COMMIT
+        +-- verifies data persists after COMMIT
 ~~~
 
-### 15.2. Kiểm thử commit thật bằng TransactionTemplate
+### 15.2. Testing Real Commits with `TransactionTemplate`
 
-Khi cần kiểm tra dữ liệu đã commit (ví dụ lỗi deferred constraint hoặc kết quả đọc ở transaction mới), có thể tạo integration test không bọc `@Transactional` ở method test và điều phối transaction tường minh.
+When you need to test committed data (such as deferred constraint errors or visibility in a new transaction), create an integration test without `@Transactional` on the test method and control transactions explicitly.
 
 ~~~java
 @SpringBootTest
@@ -1271,8 +1271,8 @@ class DepartmentCommitIntegrationTest {
 
             return employee.getId();
         });
-        // template.execute(...) đã kết thúc transaction
-        // (commit thành công nếu không có lỗi).
+        // template.execute(...) has finished the transaction
+        // (committed successfully if no errors occurred).
 
         assertNotNull(employeeId);
 
@@ -1285,13 +1285,13 @@ class DepartmentCommitIntegrationTest {
 }
 ~~~
 
-Ví dụ giả định có import Spring và JPA tương ứng, và test không chạy trong một transaction bên ngoài. Với `@SpringBootTest` thông thường, `EntityManager` được inject thường là proxy gắn với transaction hiện tại. Các callback của `TransactionTemplate` sử dụng transaction manager để tạo ranh giới hợp lệ.
+This assumes matching Spring and JPA imports, and that the test does not run inside an outer enclosing transaction. In a typical `@SpringBootTest`, the injected `EntityManager` is a proxy bound to the active transaction. `TransactionTemplate` callbacks use the transaction manager to create valid boundaries.
 
-Nếu framework/test setup đã mở một transaction khác, cần xem propagation và cấu hình thật, thay vì ngầm coi callback luôn tạo commit độc lập.
+If framework/test setup already opened an outer transaction, check propagation and actual configuration rather than blindly assuming callbacks always commit independently.
 
-### 15.3. Kiểm thử rollback đúng nghĩa
+### 15.3. Testing True Rollbacks
 
-Một hướng là dùng `TransactionTemplate` và chủ động đánh dấu rollback-only:
+One approach is using `TransactionTemplate` and explicitly marking rollback-only:
 
 ~~~java
 TransactionTemplate template =
@@ -1307,7 +1307,7 @@ Long attemptedId = template.execute(status -> {
     return id;
 });
 
-// Transaction thứ nhất đã rollback khi template trả về.
+// First transaction rolled back when template returned.
 Boolean exists = template.execute(status ->
     entityManager.find(Department.class, attemptedId) != null
 );
@@ -1315,11 +1315,11 @@ Boolean exists = template.execute(status ->
 assertEquals(Boolean.FALSE, exists);
 ~~~
 
-Bài test này minh họa ID có thể được cấp dù dòng không được commit. Hãy dùng DB test cô lập; không suy luận rằng sequence hoặc auto-increment sẽ hoàn lại giá trị đã cấp sau rollback.
+This test illustrates that an ID may be allocated even though the row was never committed. Use an isolated test DB; do not assume sequences or auto-increments rewind allocated values after rollback.
 
-## 16. Kiểm tra khóa ngoại ở tầng DB thay vì chỉ ở JPA object graph
+## 16. Verifying Foreign Keys at the DB Layer Instead of Only the JPA Object Graph
 
-Với liên kết `Employee.department`, một native SQL query có thể giúp xác nhận FK thực tế:
+For the `Employee.department` link, a native SQL query can confirm the physical FK:
 
 ~~~java
 Object fk = entityManager.createNativeQuery(
@@ -1329,7 +1329,7 @@ Object fk = entityManager.createNativeQuery(
 .getSingleResult();
 ~~~
 
-Giá trị số được JDBC/provider trả về có thể là kiểu Java khác nhau giữa database/driver. Nếu cần so sánh nhất quán, dùng một phép chuyển có kiểm soát, chẳng hạn với `Number`:
+Numeric values returned by JDBC/providers may have different Java types across databases/drivers. To compare consistently, apply a controlled conversion such as `Number`:
 
 ~~~java
 Long actualDepartmentId =
@@ -1338,7 +1338,7 @@ Long actualDepartmentId =
 assertEquals(expectedDepartmentId, actualDepartmentId);
 ~~~
 
-Phương pháp này phù hợp nếu test thực sự cần khẳng định tên cột/DB vật lý. Với bài test tính di động, JPQL:
+This technique fits when a test specifically needs to verify physical DB column names. For portable tests, JPQL:
 
 ~~~java
 Long count = entityManager.createQuery(
@@ -1350,27 +1350,27 @@ Long count = entityManager.createQuery(
 .getSingleResult();
 ~~~
 
-thường đủ để quan sát mapping.
+is usually enough to inspect the mapping.
 
-Nếu dùng native query trong cùng persistence context, cần `flush()` trước để dữ liệu SQL nhất quán với thay đổi đang chờ. Đọc lại sau `clear()` giúp tránh nhầm với managed object cũ; một transaction mới còn là bước cần thiết khi mục tiêu là xác minh commit/visibility.
+When running a native query inside the same persistence context, call `flush()` first so SQL sees pending changes. Re-reading after `clear()` avoids confusion with old managed objects; a separate transaction is also required when the goal is verifying commit/visibility.
 
-## 17. Cạnh tranh và kiểm thử nhiều transaction
+## 17. Concurrency and Multi-Transaction Testing
 
-### 17.1. Hai request đồng thời chuyển một Employee
+### 17.1. Two Concurrent Requests Moving One Employee
 
-Giả sử Employee E đang ở phòng A. Hai request:
+Suppose Employee E is in department A. Two requests:
 
 ~~~text
 Transaction T1                      Transaction T2
 -------------------------------     -------------------------------
-Đọc E.department = A               Đọc E.department = A
-Chuyển E sang B                     Chuyển E sang C
+Read E.department = A               Read E.department = A
+Move E to B                         Move E to C
 Commit                              Commit
 ~~~
 
-Nếu không có biện pháp xử lý concurrency, kết quả có thể là **last writer wins**, hoặc một transaction gặp xung đột tùy isolation/locking. Test một transaction đơn lẻ không phát hiện được những rủi ro này.
+Without concurrency handling, the outcome can be **last writer wins**, or one transaction hits a conflict depending on isolation/locking. Single-transaction tests cannot catch these risks.
 
-Khi cần ngăn cập nhật mất (*lost update*), có thể thêm optimistic locking:
+To prevent *lost updates*, add optimistic locking:
 
 ~~~java
 @Version
@@ -1378,34 +1378,34 @@ Khi cần ngăn cập nhật mất (*lost update*), có thể thêm optimistic l
 private long version;
 ~~~
 
-Đặt `@Version` ở Employee và tạo cột version tương ứng, sau đó kiểm thử hai persistence context/transaction đồng thời sửa cùng Employee. Một transaction có thể gặp `OptimisticLockException` khi flush/commit nếu version đã thay đổi.
+Place `@Version` on `Employee` with a matching `version` column, then test two persistence contexts/transactions concurrently modifying the same Employee. One transaction can throw `OptimisticLockException` at flush/commit if the version changed.
 
-Không chỉ thêm `@Version` vào code mà không cập nhật schema và xử lý exception. Hãy quyết định có retry hay báo xung đột cho người dùng theo nghiệp vụ.
+Do not add `@Version` in code without updating the schema and handling the exception. Decide whether to retry or report the conflict to the user based on business rules.
 
-### 17.2. Test race condition không được dựa vào sleep tùy ý
+### 17.2. Race-Condition Tests Must Not Rely on Arbitrary Sleeps
 
-Kiểm thử đồng thời cần ranh giới transaction xác định và cơ chế điều phối luồng phù hợp; dùng latch/barrier hoặc công cụ test chuyên biệt để đảm bảo hai transaction cùng đọc trước khi một bên commit. Kết quả còn phụ thuộc mức cô lập, khả năng khóa và phiên bản DB.
+Concurrency tests require deterministic transaction boundaries and proper thread coordination; use latches/barriers or dedicated test tools so both transactions read before either commits. Results also depend on isolation levels, locking behavior, and DB versions.
 
-Đừng chỉ `Thread.sleep(...)` rồi coi đó là phép kiểm chứng chắc chắn không xảy ra lost update. Với production DB, test concurrency cần quan sát exception/SQL và khả năng commit.
+Do not simply call `Thread.sleep(...)` and treat a passing run as proof against lost updates. Against production-like DBs, concurrency tests should observe exceptions/SQL and commit outcomes.
 
-### 17.3. FK và transaction đồng thời
+### 17.3. FKs and Concurrent Transactions
 
-Một request xóa Department trong khi request khác chuyển Employee vào đó có thể gây tranh chấp. DB foreign key và transaction isolation là lớp bảo vệ cuối. Nếu nghiệp vụ cần “phòng ban đang đóng không nhận nhân viên mới”, đó là invariant bổ sung cần được kiểm tra với trạng thái Department và cơ chế locking/concurrency phù hợp, chứ chỉ `@ManyToOne` chưa đủ.
+One request deleting a Department while another moves an Employee into it creates contention. DB foreign keys and transaction isolation form the final safeguard. If business rules state "closed departments accept no new employees," that is an additional invariant requiring checks against Department status and suitable locking/concurrency controls, not just `@ManyToOne`.
 
-## 18. Các lỗi khi test collection và dirty checking
+## 18. Pitfalls When Testing Collections and Dirty Checking
 
-### 18.1. Test thành công giả do first-level cache
+### 18.1. False Passes Caused by First-Level Cache
 
-Ví dụ:
+Example:
 
 ~~~java
 department.addEmployee(employee);
 assertTrue(department.getEmployees().contains(employee));
 ~~~
 
-Chỉ là bộ nhớ Java. Kể cả `entityManager.find(Employee.class, employee.getId())` cũng có thể trả chính managed entity từ first-level cache mà không chạy SQL.
+This is Java memory only. Even `entityManager.find(Employee.class, employee.getId())` can return the exact same managed entity from the first-level cache without issuing SQL.
 
-Cách quan sát rõ hơn:
+A clearer way to observe:
 
 ~~~java
 entityManager.flush();
@@ -1421,125 +1421,125 @@ assertEquals(
 );
 ~~~
 
-### 18.2. Quên đồng bộ owning side
+### 18.2. Forgetting to Synchronize the Owning Side
 
-Sai về mặt thiết kế hai chiều:
+Bidirectional design bug:
 
 ~~~java
 department.getEmployees().add(employee);
 ~~~
 
-Nếu owning field `Employee.department` không được đặt, FK có thể không đúng. Để ngăn lỗi, chỉ cung cấp helper `department.addEmployee(employee)` và collection read-only.
+If the owning field `Employee.department` is not set, the FK may be wrong. Prevent this by exposing only `department.addEmployee(employee)` helpers and read-only collections.
 
-### 18.3. Mở flush ở trạng thái FK bất hợp lệ
+### 18.3. Flushing in an Invalid FK State
 
-Nếu `department_id NOT NULL` nhưng code:
+If `department_id` is `NOT NULL` and code runs:
 
 ~~~java
 employee.transferTo(null);
-entityManager.flush(); // Có thể lỗi NOT NULL.
+entityManager.flush(); // May fail NOT NULL.
 employee.transferTo(otherDepartment);
 ~~~
 
-thì trạng thái trung gian bất hợp lệ đã được gửi xuống DB. Khi chuyển nhân viên giữa hai phòng ban bắt buộc, gán trực tiếp `employee.transferTo(otherDepartment)` và không flush giữa bước tạm gỡ và bước gán mới.
+an invalid intermediate state was sent to the DB. When transferring an employee between mandatory departments, assign `employee.transferTo(otherDepartment)` directly without flushing between temporary detachment and reassignment.
 
-### 18.4. Dùng `orphanRemoval = true` cho mô hình cần chuyển con
+### 18.4. Using `orphanRemoval = true` on a Transferable Child Model
 
-Nếu Department.employees có orphanRemoval true, gỡ Employee khỏi A có thể đánh dấu xóa Employee; gắn nó vào B không đảm bảo sẽ hủy việc xóa đó. Test cần bắt đầu bằng việc xác nhận **chính sách vòng đời**. Với nhân viên chuyển được, không bật orphanRemoval; với dòng hàng thuộc đơn, thường bật.
+If `Department.employees` has `orphanRemoval` true, removing an Employee from A may schedule Employee deletion; attaching it to B does not guarantee cancelling that deletion. Tests must start by verifying **lifecycle policy**. For transferable employees, disable `orphanRemoval`; for order lines bound to orders, usually enable it.
 
-### 18.5. Entity mới và detached entity bị nhầm
+### 18.5. Confusing New and Detached Entities
 
-Khi test gọi `clear()`, tất cả entity đang managed trong context đó trở thành detached. Nếu sau `clear`:
+When a test calls `clear()`, all managed entities in that context become detached. If after `clear`:
 
 ~~~java
 department.addEmployee(new Employee("Lan"));
 entityManager.flush();
 ~~~
 
-thì việc sửa `department` detached không tự được đồng bộ. Cần lấy lại managed Department rồi thao tác và persist entity mới theo cascade hoặc tường minh. Không gọi `merge` chỉ để “cho qua test” nếu chưa hiểu semantics của merge và instance trả về.
+mutating the detached `department` will not synchronize automatically. Re-fetch the managed Department, then perform the operation and persist the new entity via cascade or explicitly. Do not call `merge` just to "make the test pass" without understanding `merge` semantics and its returned instance.
 
-### 18.6. Collection đang được Hibernate quản lý bị thay bằng List mới
+### 18.6. Replacing a Hibernate-Managed Collection with a New List
 
-Ví dụ:
+Example:
 
 ~~~java
 this.employees = new ArrayList<>(newEmployees);
 ~~~
 
-Nếu entity managed, provider có thể dùng persistent collection wrapper để theo dõi thay đổi, đặc biệt khi có orphanRemoval. Thay toàn bộ reference collection có thể dẫn tới cập nhật/xóa bất ngờ hoặc lỗi ORM.
+On a managed entity, the provider may use a persistent collection wrapper to track changes, especially with `orphanRemoval`. Replacing the collection reference wholesale can cause unexpected updates/deletions or ORM errors.
 
-Ưu tiên thao tác qua helper như `addEmployee`, `removeEmployee`, `addLine`, `removeLine`; không chỉ gán lại field collection.
+Prefer operating via helpers like `addEmployee`, `removeEmployee`, `addLine`, `removeLine`; avoid reassigning the collection field directly.
 
-### 18.7. `equals()/hashCode()` làm collection hoạt động sai
+### 18.7. `equals()`/`hashCode()` Breaking Collections
 
-Một entity dùng ID tự sinh có thể chưa có ID trước persist. Nếu `hashCode()` dựa trên ID mutable và entity đang nằm trong `HashSet`, sau khi được cấp ID thì hash code thay đổi, khiến thao tác remove/contains khó dự đoán.
+An entity with a generated ID may lack an ID before persisting. If `hashCode()` relies on a mutable ID while the entity sits in a `HashSet`, once the ID is assigned the hash code changes, making `remove`/`contains` unpredictable.
 
-Các ví dụ dùng `List` và identity Java theo mặc định để tập trung vào mapping. Trong ứng dụng thật, lựa chọn equality phải phù hợp lifecycle entity, generated ID, proxy và collection semantics. Không tự động sinh `equals()/hashCode()` trên toàn bộ association hai chiều vì dễ gây recursion và lazy loading không mong muốn.
+These examples use `List` and default Java identity to focus on mapping. In real applications, equality must align with entity lifecycles, generated IDs, proxies, and collection semantics. Never auto-generate `equals()`/`hashCode()` across bidirectional associations, which risks recursion and unintended lazy loading.
 
-## 19. Kiểm thử lỗi ràng buộc và chính sách xóa
+## 19. Testing Constraint Errors and Deletion Policies
 
-### 19.1. Xóa Department còn Employee tham chiếu
+### 19.1. Deleting a Department Still Referenced by Employees
 
-Nếu chưa gỡ FK, thao tác:
+If FKs have not been cleared, calling:
 
 ~~~java
 entityManager.remove(department);
 entityManager.flush();
 ~~~
 
-có thể bị database từ chối vì FK `employee.department_id` vẫn trỏ tới Department. Đó thường là hành vi đúng của constraint nếu không có `ON DELETE SET NULL` hoặc cascade DB.
+can be rejected by the database because `employee.department_id` still points to Department. That is usually the intended constraint behavior when `ON DELETE SET NULL` or DB cascade is absent.
 
-Kiểm thử policy nên xác định kỳ vọng:
+Policy tests should verify the expected rule:
 
-- **Restrict:** phòng ban đang có nhân viên không được xóa; service trả lỗi nghiệp vụ và DB bảo vệ FK.
-- **Unassign:** gỡ các nhân viên ra khỏi phòng ban trước khi xóa; Employee vẫn sống.
-- **Cascade delete:** xóa nhân viên cùng phòng ban — ít khi đúng với nhân sự, nhưng có thể hợp lệ với aggregate phụ thuộc hoàn toàn khác.
+- **Restrict:** a department with employees cannot be deleted; the service throws a business error and the DB enforces the FK.
+- **Unassign:** unlink employees from the department before deleting; Employees survive.
+- **Cascade delete:** delete employees along with the department—rarely right for HR, though valid for tightly dependent aggregates.
 
-Không viết assertion phụ thuộc vào chuỗi message DB cụ thể nếu test có thể chạy trên nhiều dialect. Kiểm tra loại lỗi phù hợp và cuối cùng kiểm tra dữ liệu sau transaction rollback theo chính sách mong muốn.
+Do not write assertions tied to exact database error message strings if tests may run across multiple dialects. Check the appropriate exception type and verify data state after transaction rollback per desired policy.
 
-### 19.2. Lỗi FK không phải lúc nào cũng xuất hiện tại `persist()`
+### 19.2. FK Errors Do Not Always Surface at `persist()`
 
-Provider có thể trì hoãn SQL đến flush/commit. Vì vậy:
+Providers can defer SQL until flush/commit. Therefore:
 
 ~~~java
 entityManager.persist(employee);
-// Chưa chắc đã kiểm tra FK ở đây.
+// FK might not be checked here yet.
 entityManager.flush();
-// SQL và constraint thường được kiểm tra ở đây.
+// SQL and constraints are normally checked here.
 ~~~
 
-Một số DB hỗ trợ deferred constraint kiểm tra lúc commit. Nếu kiểm thử “ghi FK sai phải thất bại”, test cần biết thời điểm constraint được thực thi trong cấu hình DB thực tế.
+Some DBs support deferred constraints checked at commit. If testing "writing an invalid FK must fail," the test must know when constraints are enforced in the live DB configuration.
 
-### 19.3. Không tận dụng lỗi constraint để kiểm thử trên transaction hỏng
+### 19.3. Do Not Keep Testing on a Broken Transaction After a Constraint Error
 
-Khi flush thất bại do FK/UNIQUE, transaction có thể bị đánh dấu rollback-only hoặc context không còn đáng tin cậy. Không tiếp tục sử dụng cùng transaction để chạy một loạt assert như thể nó vẫn bình thường.
+Once a flush fails due to FK/`UNIQUE`, the transaction may be marked rollback-only and the context is no longer reliable. Do not keep running assertions on the same transaction as if it were still healthy.
 
-Một test chuyên kiểm tra lỗi nên kết thúc/rollback transaction đúng cách, sau đó đọc lại bằng context mới nếu cần. Trong Spring Test, có thể tổ chức test riêng để expected exception không làm ảnh hưởng các kiểm thử kế tiếp.
+A test checking expected failures should end/roll back the transaction cleanly, then inspect state from a fresh context if needed. In Spring Test, isolate failure tests so expected exceptions do not poison subsequent assertions.
 
-## 20. Tạo bộ test có ý nghĩa từ các use case
+## 20. Building Meaningful Test Suites from Use Cases
 
-Thay vì viết hàng chục test lặp, có thể xem coverage như một ma trận hành vi:
+Instead of writing dozens of repetitive tests, view coverage as a behavior matrix:
 
-| Nhóm test | Dữ liệu ban đầu | Thao tác | Assert tối thiểu |
+| Test Group | Initial Data | Operation | Minimum Assertions |
 |---|---|---|---|
-| Persist cha + con | Department mới, 2 Employee mới | add helper + persist parent | 2 row Employee, cùng FK Department |
-| Persist con tham chiếu cha có sẵn | Department persisted | add Employee mới + persist Employee | FK hợp lệ, ID child có |
-| Transfer | Employee thuộc A, B tồn tại | `transferTo(B)` | ID giữ nguyên, FK đổi, hai collection đúng |
-| Unlink | Employee thuộc A | `transferTo(null)` | Row Employee còn, FK NULL |
-| Delete child | Employee thuộc A | unlink + `remove(employee)` | Employee biến mất, Department còn |
-| Delete parent/keep child | A có Employee | unlink tất cả + remove A | A mất, Employee còn |
-| Cascade delete aggregate | Order có 2 line | remove Order | Order + lines đều biến mất |
-| Orphan removal | Order có 2 line | remove 1 line | Chỉ 1 line bị DELETE |
-| Rollback | Tạo A và Employee | flush rồi rollback | Không có row committed |
-| Concurrency | 2 transaction đọc cùng Employee | cùng transfer sang B/C | Xung đột/lock theo policy dự kiến |
-| Invalid reference | Child trỏ parent không hợp lệ | persist/flush/commit | FK bảo vệ dữ liệu |
-| Read visibility | Writer chưa commit | đọc từ transaction khác | Phù hợp isolation đã chọn |
+| Persist parent + children | New Department, 2 new Employees | add helper + persist parent | 2 Employee rows, same Department FK |
+| Persist child referencing existing parent | Persisted Department | add new Employee + persist Employee | Valid FK, child ID assigned |
+| Transfer | Employee in A, B exists | `transferTo(B)` | ID preserved, FK changed, both collections accurate |
+| Unlink | Employee in A | `transferTo(null)` | Employee row kept, FK `NULL` |
+| Delete child | Employee in A | unlink + `remove(employee)` | Employee gone, Department kept |
+| Delete parent/keep child | A has Employee | unlink all + remove A | A gone, Employee kept |
+| Cascade delete aggregate | Order has 2 lines | remove Order | Order + lines all gone |
+| Orphan removal | Order has 2 lines | remove 1 line | Only 1 line `DELETED` |
+| Rollback | Create A and Employee | flush then rollback | No committed rows |
+| Concurrency | 2 transactions read same Employee | both transfer to B/C | Conflict/lock per expected policy |
+| Invalid reference | Child points to invalid parent | persist/flush/commit | FK protects data |
+| Read visibility | Uncommitted writer | read from another transaction | Matches chosen isolation level |
 
-**Mỗi test nên có một lý do nghiệp vụ rõ ràng.** Các biến thể về annotation, provider và transaction nên được dùng khi chúng giúp phát hiện một failure mode thực tế.
+**Every test should have a clear business reason.** Variations across annotations, providers, and transactions belong when they uncover a real failure mode.
 
-## 21. Cách đặt test data để dễ đọc và ít phụ thuộc thứ tự
+## 21. Structuring Test Data for Readability and Order Independence
 
-Một bài test tốt cần tự tạo dữ liệu:
+A good test creates its own data:
 
 ~~~java
 Department sales = new Department("Sales");
@@ -1553,7 +1553,7 @@ entityManager.persist(support);
 entityManager.flush();
 ~~~
 
-Không dùng ID cố định như `1L`, `2L` vì database sequence/identity có thể tăng qua nhiều lần test và rollback. Lấy ID thực:
+Avoid hardcoded IDs like `1L`, `2L` because database sequences/identities increment across tests and rollbacks. Capture actual IDs:
 
 ~~~java
 Long salesId = sales.getId();
@@ -1561,13 +1561,13 @@ Long supportId = support.getId();
 Long employeeId = employee.getId();
 ~~~
 
-Sau đó `clear` và `find` theo chính các ID này.
+Then `clear` and `find` by those exact IDs.
 
-Nếu kiểm thử trên database dùng chung giữa các test, cần transaction rollback/cleanup thích hợp. Test thay đổi trạng thái schema hoặc commit thật phải dọn dữ liệu theo thứ tự FK và không giả định thứ tự thực thi các test method.
+If tests share a database across runs, apply proper transaction rollbacks or cleanup. Tests altering schema state or committing data must clean up in FK order and never assume test method execution order.
 
-### 21.1. Tránh đoán số dòng toàn bảng
+### 21.1. Avoid Guessing Whole-Table Row Counts
 
-Nếu test có thể chia sẻ DB, assertion:
+If a test may share a DB, asserting:
 
 ~~~java
 assertEquals(1L,
@@ -1577,7 +1577,7 @@ assertEquals(1L,
 );
 ~~~
 
-có thể thất bại vì dữ liệu do test khác hoặc fixture tạo. Thay vào đó, đếm theo ID Department hoặc khóa nghiệp vụ riêng của test:
+can fail due to data created by other tests or fixtures. Instead, count scoped by Department ID or a test-specific business key:
 
 ~~~java
 Long count = entityManager.createQuery(
@@ -1587,32 +1587,32 @@ Long count = entityManager.createQuery(
  .getSingleResult();
 ~~~
 
-Khi test yêu cầu toàn bảng sạch, phải đảm bảo database/schema được cô lập và khởi tạo deterministic.
+When a test requires a completely clean table, ensure the database/schema is isolated and deterministically initialized.
 
-## 22. Đọc SQL và trạng thái JPA khi test thất bại
+## 22. Reading SQL and JPA State When a Test Fails
 
-Khi assertion FK sai, trình tự điều tra hữu ích là:
+When an FK assertion fails, a useful investigation sequence is:
 
-1. **Xác nhận object graph:** `employee.getDepartment()` trỏ ai? Collection A/B chứa gì?
-2. **Kiểm tra owning side:** `Employee.department` có được cập nhật không?
-3. **Kiểm tra managed state:** object đã bị `clear`/detach chưa? Có dùng đúng EntityManager không?
-4. **Kiểm tra cascade:** Employee mới có được persist do cascade hoặc explicit persist không?
-5. **Kiểm tra transaction:** transaction đã begin chưa, có bị đánh dấu rollback-only không?
-6. **Kiểm tra flush:** SQL có thực sự được phát trước khi assert không?
-7. **Kiểm tra DDL:** FK nullable/NOT NULL, constraint và column name có đúng không?
-8. **Đọc lại sau clear:** lần đọc mới có còn gặp lỗi không?
-9. **Quan sát commit:** test mặc định rollback hay có transaction commit thật?
-10. **Kiểm tra provider/version:** hành vi orphanRemoval, lazy loading, batching và SQL ordering có phù hợp cấu hình không?
+1. **Check the object graph:** what does `employee.getDepartment()` point to? What do collections A and B hold?
+2. **Check the owning side:** was `Employee.department` updated?
+3. **Check managed state:** were objects cleared/detached? Is the right EntityManager used?
+4. **Check cascade:** was a new Employee persisted via cascade or explicit `persist`?
+5. **Check transaction:** was the transaction begun, or marked rollback-only?
+6. **Check flush:** was SQL actually emitted before the assertion?
+7. **Check DDL:** are FK nullability, constraints, and column names right?
+8. **Re-read after clear:** does a fresh read still show the error?
+9. **Check commit:** does the test roll back by default or truly commit?
+10. **Check provider/version:** do `orphanRemoval`, lazy loading, batching, and SQL ordering match configuration?
 
-Trong môi trường Spring Boot/Hibernate, có thể bật logging SQL và bind parameters trong **môi trường test** theo cấu hình/version phù hợp. Không nên log dữ liệu nhạy cảm ở production chỉ để xem câu SQL.
+In Spring Boot/Hibernate, enable SQL and bind-parameter logging in **test environments** per your version's configuration. Do not log sensitive production data just to view SQL statements.
 
-Những đoạn test ở đây nêu **ý đồ và kỳ vọng hành vi**. Tên SQL, số lượng câu lệnh và thời điểm thực thi cụ thể có thể khác giữa Hibernate/EclipseLink, version, dialect, batching và flush mode; không nên khóa test vào đúng thứ tự chuỗi SQL khi business invariant có thể được kiểm tra ổn định hơn bằng dữ liệu sau flush/clear.
+Tests here illustrate **intent and expected behavior**. Exact SQL syntax, statement counts, and execution timing may differ across Hibernate/EclipseLink, versions, dialects, batching, and flush modes; do not couple tests to exact SQL string order when business invariants can be verified more reliably via post-flush/clear state.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài 1: Phát hiện test yếu
+### Exercise 1: Spot the Weak Test
 
-Cho code:
+Given:
 
 ~~~java
 Department department = new Department("Marketing");
@@ -1623,115 +1623,115 @@ department.addEmployee(employee);
 assertEquals(1, department.getEmployees().size());
 ~~~
 
-**Câu hỏi:** Test đã chứng minh Department và Employee được lưu đúng trong database chưa?
+**Question:** Has this test proven Department and Employee were properly persisted in the database?
 
-**Đáp án:** Chưa. Chỉ kiểm tra collection Java. Cần persist trong transaction, flush/clear rồi đọc lại Employee và xác nhận FK trỏ đúng Department. Nếu cần xác nhận commit, tổ chức transaction commit thật và đọc lại ở transaction khác.
+**Answer:** No. It only checked a Java collection. You must persist inside a transaction, flush/clear, reload Employee, and verify the FK points to Department. If verifying commits, run a real committing transaction and re-read from a separate transaction.
 
-### Bài 2: Chuyển nhân viên
+### Exercise 2: Transferring an Employee
 
-Ban đầu `Employee(id=50)` thuộc Department A. Ứng dụng gọi `employee.transferTo(B)` trong transaction với A và B managed.
+Initially `Employee(id=50)` belongs to Department A. The application calls `employee.transferTo(B)` in a transaction with A and B managed.
 
-**Câu hỏi:** Sau flush/clear nên khẳng định điều gì?
+**Question:** What should you assert after flush/clear?
 
-**Đáp án:** Employee ID vẫn bằng 50, `department_id` bằng B.id, collection A không có employee, collection B có employee. Không nên kỳ vọng DELETE Employee cũ và INSERT Employee mới.
+**Answer:** Employee ID still equals 50, `department_id` equals `B.id`, collection A does not contain employee, collection B contains employee. Do not expect `DELETE` of old Employee and `INSERT` of a new Employee.
 
-### Bài 3: Gỡ nhân viên khỏi phòng ban
+### Exercise 3: Unlinking an Employee from a Department
 
-`Department.removeEmployee(e)` được gọi trong model không orphanRemoval và FK nullable.
+`Department.removeEmployee(e)` is called in a model without `orphanRemoval` and with a nullable FK.
 
-**Câu hỏi:** Employee có bị xóa khỏi DB không?
+**Question:** Is Employee deleted from the DB?
 
-**Đáp án:** Không. Đây là thao tác unlink, thường cập nhật `department_id = NULL`. Muốn xóa Employee, phải thực hiện `entityManager.remove(e)` hoặc thao tác repository delete đúng cách.
+**Answer:** No. This is an unlink operation, typically updating `department_id = NULL`. To delete Employee, call `entityManager.remove(e)` or use an appropriate repository delete method.
 
-### Bài 4: Xóa dòng hàng khỏi đơn
+### Exercise 4: Removing an Order Line from an Order
 
-`SalesOrder.lines` có `orphanRemoval = true` và `cascade = ALL`. Service gọi `order.removeLine(line)`.
+`SalesOrder.lines` has `orphanRemoval = true` and `cascade = ALL`. The service calls `order.removeLine(line)`.
 
-**Câu hỏi:** Assertion nào tốt hơn `order.getLines().size() == 1`?
+**Question:** What assertion is stronger than `order.getLines().size() == 1`?
 
-**Đáp án:** Sau `flush` và `clear`, `entityManager.find(SalesOrderLine.class, removedLineId) == null`; đồng thời order và các line còn lại vẫn tồn tại.
+**Answer:** After `flush` and `clear`, `entityManager.find(SalesOrderLine.class, removedLineId) == null`; simultaneously the order and remaining lines still exist.
 
-### Bài 5: Chuyển một dòng hàng có orphanRemoval
+### Exercise 5: Moving an Order Line with `orphanRemoval`
 
-Ứng dụng xóa line khỏi Order A rồi gắn cùng instance line vào Order B trong cùng transaction.
+The application removes a line from Order A and attaches the same line instance to Order B in the same transaction.
 
-**Câu hỏi:** Có thể coi đây là thao tác reparent an toàn theo JPA chuẩn không?
+**Question:** Can this be treated as a safe reparenting operation in standard JPA?
 
-**Đáp án:** Không. Line có thể đã bị coi là orphan và được lên lịch xóa. Nếu nghiệp vụ cần chuyển con, thiết kế association không orphanRemoval và update owning side. Nếu dòng hàng không được chuyển, tạo line mới hoặc cập nhật nội dung theo quy tắc domain.
+**Answer:** No. The line may already be considered an orphan and scheduled for deletion. If business rules require moving children, design the association without `orphanRemoval` and update the owning side. If lines cannot transfer, create a new line or update contents per domain rules.
 
-### Bài 6: Test chạy xanh nhưng không có dữ liệu sau test
+### Exercise 6: Test Passes Green Yet Database Is Empty Afterward
 
-Một `@DataJpaTest` gọi `persist`, `flush`, `clear` rồi `find` và tất cả assertion đều pass. Sau khi test kết thúc, bảng lại trống.
+A `@DataJpaTest` calls `persist`, `flush`, `clear`, and `find`, and all assertions pass. After the test finishes, tables are empty.
 
-**Câu hỏi:** Có phải lỗi JPA không?
+**Question:** Is this a JPA bug?
 
-**Đáp án:** Không nhất thiết. `@DataJpaTest` mặc định thường rollback transaction sau test. Kiểm tra mapping trong transaction và kiểm tra commit là hai loại bài test khác nhau.
+**Answer:** Not necessarily. `@DataJpaTest` normally rolls back test transactions by default. Verifying mappings inside a transaction and verifying commits are two different test categories.
 
-### Bài 7: Hai chiều không đồng bộ
+### Exercise 7: Desynchronized Bidirectional Sides
 
-Một lập trình viên sửa collection `Department.employees` nhưng quên `Employee.department`.
+A developer mutates `Department.employees` and forgets `Employee.department`.
 
-**Câu hỏi:** Tại sao tình trạng này khó phát hiện bằng unit test mà dễ lộ trong integration test?
+**Question:** Why is this hard to catch in unit tests yet easily exposed in integration tests?
 
-**Đáp án:** Collection trong Java có thể chứa đúng employee, nhưng owning side chưa đổi nên FK tại DB có thể không được cập nhật. Sau `flush/clear` và đọc lại, khác biệt sẽ lộ rõ.
+**Answer:** The Java collection may hold the right employee, yet the owning side did not change so the DB FK is not updated. After `flush/clear` and reloading, the discrepancy becomes obvious.
 
-### Bài 8: Xóa Department còn nhân viên
+### Exercise 8: Deleting a Department with Employees
 
-Business rule: “Được xóa phòng ban nhưng không xóa nhân viên.”
+Business rule: "Allow deleting a department without deleting employees."
 
-**Câu hỏi:** Có nên bật `cascade = REMOVE` trên `Department.employees` không?
+**Question:** Should you enable `cascade = REMOVE` on `Department.employees`?
 
-**Đáp án:** Không. Cần chuyển/gỡ nhân viên phù hợp rồi xóa Department, với FK/transaction hỗ trợ; hoặc thiết lập policy DB phù hợp. Cascade REMOVE sẽ có nguy cơ xóa dữ liệu nhân viên trái yêu cầu.
+**Answer:** No. Transfer or unlink employees properly before deleting Department, with supporting FK/transactions; or configure an appropriate DB policy. `REMOVE` cascade risks deleting employee records against requirements.
 
-## 24. Tổng kết: Kiểm thử phải quan sát cả quan hệ và vòng đời
+## 24. Summary: Testing Must Observe Both Relationships and Lifecycles
 
 ~~~text
-QUY TẮC NGHIỆP VỤ
+BUSINESS RULES
         |
         v
-Chọn loại quan hệ một-nhiều
+Choose one-to-many relationship style
         |
-        +-- Con có thể chuyển cha?
+        +-- Can child change parents?
         |        |
-        |        +-- Có: không orphanRemoval;
-        |        |        update owning FK, giữ ID
+        |        +-- Yes: no orphanRemoval;
+        |        |        update owning FK, preserve ID
         |        |
-        |        +-- Không, vòng đời phụ thuộc:
-        |                 có thể dùng orphanRemoval
+        |        +-- No, dependent lifecycle:
+        |                 may use orphanRemoval
         |
         v
-Thiết kế helper đồng bộ hai phía
+Design bidirectional sync helpers
         |
         v
 Persist / transfer / unlink / remove
         |
         v
-Flush (đồng bộ SQL)
+Flush (synchronize SQL)
         |
         v
-Clear (tránh first-level cache)
+Clear (bypass first-level cache)
         |
         v
 Find / JPQL / native SQL
         |
         v
-Assert ID, FK, số dòng, sự tồn tại
+Assert ID, FK, row counts, existence
         |
         v
-Nếu cần: kiểm chứng commit/rollback
+If needed: verify commit/rollback
 ~~~
 
-Những nguyên tắc quan trọng nhất:
+Key principles:
 
-1. **`@ManyToOne` thường là owning side** trong liên kết hai chiều một-nhiều; `@OneToMany(mappedBy = "...")` là phía inverse.
-2. **Chỉ sửa collection không đủ**: helper phải đồng bộ `Employee.department` và collection của cả cha cũ/cha mới.
-3. **Kiểm thử persist** cần xác nhận con thực sự được lưu và FK đúng, không chỉ `id != null` hoặc collection có phần tử.
-4. **Kiểm thử chuyển** cần xác nhận con giữ ID, FK đổi sang cha mới và không phát sinh bản ghi trùng.
-5. **Unlink và delete khác nhau**: không có orphanRemoval thì gỡ liên kết không mặc nhiên xóa entity con.
-6. **`orphanRemoval = true` thích hợp khi con phụ thuộc vòng đời vào cha**; không nên dùng nó với quan hệ mà con được chuyển qua nhiều cha.
-7. **`CascadeType.REMOVE` xóa theo vòng đời**, phải lựa chọn theo nghiệp vụ, không bật chỉ vì có `@OneToMany`.
-8. **`flush()` rồi `clear()` giúp kiểm tra dữ liệu lưu**, vì tránh nhầm object graph/first-level cache với DB; nhưng chúng không thay thế commit.
-9. **Integration test cần database và constraint thực tế** để phát hiện lỗi FK, SQL, transaction và sự khác biệt giữa provider.
-10. **Test rollback, concurrency và commit riêng khi cần**, thay vì suy diễn từ kết quả của một test `@DataJpaTest` rollback mặc định.
+1. **`@ManyToOne` is usually the owning side** in bidirectional one-to-many links; `@OneToMany(mappedBy = "...")` is the inverse side.
+2. **Modifying only the collection is insufficient**: helpers must sync `Employee.department` and both old/new parents' collections.
+3. **Persistence tests** must confirm children were actually saved with accurate FKs, not just `id != null` or collection membership.
+4. **Transfer tests** must confirm the child kept its ID, the FK switched to the new parent, and no duplicate row was created.
+5. **Unlink and delete differ**: without `orphanRemoval`, unlinking does not automatically delete the child entity.
+6. **`orphanRemoval = true` fits children whose lifecycle depends on the parent**; do not use it where children move across parents.
+7. **`CascadeType.REMOVE` deletes by lifecycle**, chosen per business rules—never enabled merely because `@OneToMany` is present.
+8. **`flush()` then `clear()` verifies persisted data** by avoiding confusion with the object graph/first-level cache, though it does not replace commit tests.
+9. **Integration tests need real databases and constraints** to catch FK, SQL, transaction, and provider differences.
+10. **Test rollbacks, concurrency, and real commits separately when needed**, rather than extrapolating from default rolled-back `@DataJpaTest` runs.
 
-Kiểm thử tốt một quan hệ một-nhiều không dừng ở câu hỏi “collection có bao nhiêu phần tử?”. Nó phải trả lời chính xác: **entity nào còn tồn tại, khóa ngoại đang trỏ tới ai, định danh có được giữ lại, bản ghi nào phải bị xóa, và kết quả đó thuộc transaction nào**.
+Well-tested one-to-many relationships do not stop at "how many items are in the collection?". They answer accurately: **which entities survive, whom the foreign key points to, whether identities are preserved, which records must be deleted, and which transaction owns the outcome**.

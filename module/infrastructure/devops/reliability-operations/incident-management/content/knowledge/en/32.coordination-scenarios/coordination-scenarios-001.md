@@ -1,293 +1,293 @@
-# Cảnh báo dồn dập nhưng chưa xác định được dịch vụ gây lỗi
+# Alert Storm Without an Identified Failing Service
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học và tình huống diễn tập, người học có thể:
+After completing this lesson and simulation scenario, learners will be able to:
 
-1. Nhận biết alert storm và phân biệt số lượng cảnh báo với mức độ tác động thực tế tới người dùng/dịch vụ.
-2. Tổ chức triage khi nhiều cảnh báo từ nhiều hệ thống xuất hiện đồng thời nhưng chưa xác định được service khởi phát.
-3. Chuẩn hóa, nhóm và tương quan alert theo thời gian, symptom, resource, dependency, region, customer journey và change.
-4. Dựng situation picture chung với các thông tin đã xác minh, giả thuyết, unknowns, phạm vi ảnh hưởng và owner.
-5. Quyết định declare incident và severity theo impact/urgency, không chờ biết root cause.
-6. Thiết lập Incident Command, phân vai, bridge, kênh phối hợp và nhịp cập nhật để nhiều team làm việc đồng bộ.
-7. Xác định service/dependency owners, yêu cầu evidence đúng người và điều phối các nhánh điều tra song song.
-8. Phân biệt symptom cascade, shared dependency failure, monitoring noise, correlated event và nguyên nhân có bằng chứng.
-9. Dùng timeline, dependency map, alert correlation và hypothesis log để tránh chẩn đoán vội.
-10. Chọn containment/mitigation có kiểm soát, giới hạn blast radius, ghi rõ preconditions, stop conditions và rollback.
-11. Truyền thông nội bộ và bên ngoài bằng facts đã xác minh, nêu rõ unknowns và thời điểm cập nhật tiếp theo.
-12. Xác nhận recovery theo critical user journeys, region/tenant/client scope và evidence độc lập.
-13. Ghi decision log, handoff, action owners và follow-up để duy trì continuity khi incident kéo dài.
-14. Điều phối debrief, xác định gap trong alerting/service mapping/ownership/runbook và chuyển thành cải tiến có thể kiểm chứng.
+1. Recognize an alert storm and distinguish alert count from actual impact on users and services.
+2. Organize triage when multiple alerts from multiple systems fire simultaneously without an identified originating service.
+3. Normalize, group, and correlate alerts by time, symptom, resource, dependency, region, customer journey, and change.
+4. Build a shared situation picture with verified information, hypotheses, unknowns, impact scope, and owners.
+5. Decide to declare an incident and assign severity based on impact and urgency, without waiting to know the root cause.
+6. Establish Incident Command, assign roles, set up a bridge, coordination channels, and an update cadence so multiple teams work synchronously.
+7. Identify service/dependency owners, request evidence from the right people, and coordinate parallel investigation tracks.
+8. Distinguish symptom cascade, shared dependency failure, monitoring noise, correlated events, and evidence-backed causes.
+9. Use a timeline, dependency map, alert correlation, and hypothesis log to avoid premature diagnosis.
+10. Select controlled containment/mitigation, limit blast radius, and document preconditions, stop conditions, and rollback.
+11. Communicate internally and externally using verified facts, explicitly stating unknowns and the next update time.
+12. Verify recovery by critical user journeys, region/tenant/client scope, and independent evidence.
+13. Maintain a decision log, handoff, action owners, and follow-ups to preserve continuity during prolonged incidents.
+14. Facilitate a debrief, identify gaps in alerting/service mapping/ownership/runbooks, and convert them into verifiable improvements.
 
-Bài thuộc chương **Tình huống phối hợp** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này dùng tình huống **cảnh báo dồn dập nhưng chưa xác định được dịch vụ gây lỗi** để thực hành điều phối dưới điều kiện chưa chắc chắn.
+This lesson belongs to the **Coordination Scenarios** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification; it also develops emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson uses the scenario of **an alert storm without an identified failing service** to practice coordination under uncertainty.
 
-> **Nguyên tắc:** Không cần biết root cause mới có thể declare incident, tổ chức command và bảo vệ người dùng. Hãy quản lý impact trước, tạo một bức tranh chung bằng evidence, phân nhánh điều tra và chỉ thực hiện mitigation khi hiểu target, phạm vi và rủi ro. Alert count là tín hiệu để triage, không phải severity.
+> **Principle:** You do not need to know the root cause to declare an incident, organize command, and protect users. Manage impact first, create a shared picture using evidence, split investigation tracks, and only execute mitigation when you understand the target, scope, and risks. Alert count is a signal for triage, not severity.
 
-Tất cả service, alert, thời gian, metric, customer segment, dependency, role và incident ID trong bài là **giả định phục vụ đào tạo**. Các con số không phải threshold/SLO/severity policy mặc định. Trong môi trường thật, áp dụng incident policy, authority matrix, service catalog, escalation path và communication policy của tổ chức.
+All services, alerts, timestamps, metrics, customer segments, dependencies, roles, and incident IDs in this lesson are **fictional for training purposes**. These numbers are not default thresholds, SLOs, or severity policies. In a real environment, apply your organization's incident policy, authority matrix, service catalog, escalation path, and communication policy.
 
 ---
 
-## 1. Bối cảnh tình huống
+## 1. Scenario Context
 
-Một ngày làm việc bình thường, monitoring platform bắt đầu gửi nhiều cảnh báo trong vài phút. Các cảnh báo đến từ Gateway, Checkout, Customer API, Identity, Queue Platform và Database Observability. Một số alert báo latency, một số báo timeout, queue backlog, connection saturation và elevated 5xx.
+On a normal business day, the monitoring platform begins firing multiple alerts within a few minutes. Alerts arrive from Gateway, Checkout, Customer API, Identity, Queue Platform, and Database Observability. Some alerts report latency, while others report timeouts, queue backlog, connection saturation, and elevated 5xx errors.
 
-On-call engineer nhận nhiều page liên tiếp. Các team bắt đầu mở dashboard riêng. Chat channel có nhiều giả thuyết trái ngược:
-- Gateway cho rằng upstream chậm.
-- Checkout cho rằng Identity đang lỗi.
-- Database team thấy connection count tăng nhưng chưa thấy database down.
-- Queue team thấy backlog nhưng consumer vẫn chạy.
-- Customer Support nhận một số phản ánh login và checkout chậm.
-- Change calendar có một deployment gần thời điểm alert đầu tiên, nhưng chưa có bằng chứng liên hệ.
+The on-call engineer receives multiple consecutive pages. Teams begin opening their own dashboards. The chat channel fills with conflicting hypotheses:
+- Gateway believes upstream is slow.
+- Checkout believes Identity is failing.
+- The Database team sees rising connection counts but does not see the database down.
+- The Queue team sees a backlog, though consumers are still running.
+- Customer Support receives several reports of slow login and checkout.
+- The change calendar shows a deployment near the time of the first alert, but there is no evidence linking it yet.
 
-Tại thời điểm bắt đầu, chưa xác định được service nào là nguồn gây lỗi. Có thể có một dependency chung, nhiều failure độc lập, một monitoring change tạo noise hoặc một incident lan truyền qua nhiều tầng.
+At the outset, it is unclear which service is the source of the failure. There could be a shared dependency, multiple independent failures, a monitoring change generating noise, or an incident cascading across multiple layers.
 
-### 1.1. Dữ kiện ban đầu giả định
+### 1.1. Fictional Initial Data
 
-| Thời điểm UTC | Tín hiệu | Nguồn | Trạng thái ban đầu |
+| Time UTC | Signal | Source | Initial State |
 | --- | --- | --- | --- |
-| 09:02 | Gateway p95 latency tăng | Gateway monitoring | Alert firing |
-| 09:03 | Checkout timeout tăng | Checkout SLI | Alert firing |
-| 09:04 | Identity request latency tăng | Identity dashboard | Alert firing |
-| 09:05 | Queue backlog tăng | Queue monitoring | Alert firing |
-| 09:06 | Database connection utilization tăng | Database monitoring | Warning |
-| 09:07 | Customer Support nhận report login chậm | Support queue | Reports đang được xác minh |
-| 09:08 | Một deployment hoàn tất | Change system | Correlation chưa rõ |
+| 09:02 | Gateway p95 latency increases | Gateway monitoring | Alert firing |
+| 09:03 | Checkout timeouts increase | Checkout SLI | Alert firing |
+| 09:04 | Identity request latency increases | Identity dashboard | Alert firing |
+| 09:05 | Queue backlog increases | Queue monitoring | Alert firing |
+| 09:06 | Database connection utilization increases | Database monitoring | Warning |
+| 09:07 | Customer Support receives slow login reports | Support queue | Reports under verification |
+| 09:08 | A deployment completes | Change system | Correlation unclear |
 
-Các mốc thời gian chỉ minh họa cách dựng timeline. Chúng chưa chứng minh deployment hoặc một service cụ thể gây ra sự cố.
+These timestamps only illustrate how to construct a timeline. They do not prove that the deployment or any specific service caused the incident.
 
-### 1.2. Điều đã biết và chưa biết
+### 1.2. Knowns and Unknowns
 
-**Đã biết:**
-- Nhiều hệ thống có tín hiệu bất thường gần nhau về thời gian.
-- Có một số customer reports về login/checkout.
-- Alert đến từ nhiều lớp của hệ thống.
-- Một change gần thời điểm bắt đầu.
+**Known:**
+- Multiple systems show anomalous signals close together in time.
+- There are several customer reports regarding login/checkout.
+- Alerts originate from multiple layers of the system.
+- A change occurred near the start time.
 
-**Chưa biết:**
-- Impact thực tế theo user journey, region và tenant.
-- Alert nào là symptom, alert nào là failure độc lập.
-- Service/dependency khởi phát.
-- Có bao nhiêu customer bị ảnh hưởng.
-- Deployment có liên quan hay chỉ trùng thời điểm.
-- Các recovery/mitigation options an toàn.
+**Unknown:**
+- Actual impact by user journey, region, and tenant.
+- Which alerts are symptoms and which are independent failures.
+- The originating service or dependency.
+- How many customers are affected.
+- Whether the deployment is related or merely coincidental in timing.
+- Safe recovery/mitigation options.
 
-### 1.3. Nhiệm vụ của nhóm
+### 1.3. Team Mission
 
-Nhóm phải:
-- Xác định có cần declare incident không.
-- Thiết lập command structure và shared channel.
-- Tạo alert correlation map.
-- Phân công các nhánh điều tra.
-- Xác định impact và severity theo policy.
-- Chọn bước containment an toàn nếu đủ evidence.
-- Cập nhật SITREP và stakeholder.
-- Xác minh recovery.
-- Ghi lại lessons và remediation.
+The team must:
+- Determine whether an incident needs to be declared.
+- Establish a command structure and shared channel.
+- Create an alert correlation map.
+- Assign investigation tracks.
+- Determine impact and severity per policy.
+- Select a safe containment step if sufficient evidence exists.
+- Update the SITREP and stakeholders.
+- Verify recovery.
+- Document lessons and remediation.
 
-## 2. Vì sao alert storm khó điều phối?
+## 2. Why Is an Alert Storm Hard to Coordinate?
 
-Alert storm có thể làm mất khả năng nhìn thấy tín hiệu quan trọng. Khi hàng trăm alert xuất hiện, người trực dễ chuyển từ điều tra impact sang xử lý từng notification.
+An alert storm can obscure visibility into critical signals. When hundreds of alerts appear, responders easily shift from investigating impact to processing individual notifications.
 
-### 2.1. Alert count không phải incident count
+### 2.1. Alert Count Is Not Incident Count
 
-Một service failure có thể tạo:
-- Alert từ gateway.
-- Alert từ từng downstream service.
-- Alert theo từng region.
-- Alert theo từng instance/pod.
+A single service failure can generate:
+- Alerts from the gateway.
+- Alerts from each downstream service.
+- Alerts per region.
+- Alerts per instance/pod.
 - Queue/DB saturation alerts.
 - Synthetic test failures.
 - Customer tickets.
 
-Một incident có thể tạo nhiều alert. Ngược lại, một alert tổng hợp có thể che nhiều failure độc lập.
+One incident can generate many alerts. Conversely, a single aggregated alert can mask multiple independent failures.
 
-### 2.2. Symptom cascade
+### 2.2. Symptom Cascade
 
-Khi một dependency chậm:
-1. Request ở upstream giữ tài nguyên lâu hơn.
-2. Connection pool hoặc worker concurrency giảm headroom.
-3. Timeout/retry tăng.
-4. Queue backlog tăng.
-5. Gateway latency và error rate tăng.
-6. Nhiều alert đồng thời xuất hiện.
+When a dependency slows down:
+1. Upstream requests hold resources longer.
+2. Connection pools or worker concurrency lose headroom.
+3. Timeouts/retries increase.
+4. Queue backlog grows.
+5. Gateway latency and error rates rise.
+6. Multiple alerts fire simultaneously.
 
-Service phát alert nhiều nhất không nhất thiết là service khởi phát. Nó có thể là service chịu impact lớn nhất.
+The service firing the most alerts is not necessarily the originating service. It may simply be the service experiencing the largest impact.
 
-### 2.3. Monitoring noise hoặc instrumentation change
+### 2.3. Monitoring Noise or Instrumentation Change
 
-Alert storm cũng có thể do:
-- Threshold vừa thay đổi.
-- Label/cardinality sai.
-- Duplicate rule.
+An alert storm can also be caused by:
+- A recently changed threshold.
+- Incorrect labels/cardinality.
+- Duplicate rules.
 - Monitoring pipeline replay.
 - Clock skew.
-- Missing suppression/dedup.
-- Deployment thay metric name.
-- Synthetic test cấu hình sai.
+- Missing suppression/deduplication.
+- A deployment changing metric names.
+- Misconfigured synthetic tests.
 
-Không mặc định mọi alert đều phản ánh customer impact; cũng không bỏ qua alert chỉ vì có thể là noise.
+Do not assume every alert reflects customer impact; neither should you ignore alerts merely because they might be noise.
 
-### 2.4. Nhiều failure độc lập
+### 2.4. Multiple Independent Failures
 
-Cũng có khả năng nhiều sự cố xảy ra cùng lúc, nhất là khi:
-- Có thay đổi diện rộng.
-- Shared infrastructure gặp vấn đề.
-- Một external event ảnh hưởng nhiều dependency.
-- Monitoring system có lỗi đồng thời với service failure.
+It is also possible for multiple incidents to occur simultaneously, especially when:
+- There is a broad change.
+- Shared infrastructure encounters an issue.
+- An external event affects multiple dependencies.
+- The monitoring system fails concurrently with a service failure.
 
-Triage phải giữ khả năng nhiều incident cho tới khi evidence cho phép nhóm hoặc tách.
+Triage must preserve the possibility of multiple incidents until evidence justifies grouping or separating them.
 
-## 3. Nguyên tắc điều phối khi chưa biết service gây lỗi
+## 3. Coordination Principles When the Failing Service Is Unknown
 
-### 3.1. Quản lý impact trước khi tìm root cause
+### 3.1. Manage Impact Before Finding Root Cause
 
-Incident declaration dựa trên impact/urgency theo policy, không phụ thuộc đã biết nguyên nhân hay chưa. Nếu critical user journey đang suy giảm, tổ chức response ngay cả khi chưa xác định component.
+Incident declaration is based on impact/urgency per policy, regardless of whether the cause is known. If a critical user journey is degrading, organize a response even before the component is identified.
 
-### 3.2. Một shared situation picture
+### 3.2. One Shared Situation Picture
 
-Mọi team cần cùng sử dụng:
-- Một incident ID hoặc incident record chính.
-- Một timeline có timezone.
-- Một decision log.
-- Một impact statement.
-- Một danh sách hypotheses.
-- Một danh sách owners và open actions.
-- Một kênh command/bridge chính thức.
+Every team needs to use:
+- One primary incident ID or incident record.
+- One timeline with timezone.
+- One decision log.
+- One impact statement.
+- One list of hypotheses.
+- One list of owners and open actions.
+- One official command channel/bridge.
 
-Các team có thể giữ dashboard và workstream riêng, nhưng phải đồng bộ kết luận vào incident record.
+Teams may keep their own dashboards and workstreams, but they must synchronize conclusions into the incident record.
 
-### 3.3. Phân biệt facts, hypotheses và actions
+### 3.3. Distinguish Facts, Hypotheses, and Actions
 
-- Fact: metric/log/customer report đã được xác minh.
-- Hypothesis: giải thích đang được kiểm tra.
-- Unknown: dữ liệu chưa có.
-- Decision: lựa chọn được người có authority chấp thuận.
-- Action: việc cần làm, owner và deadline.
-- Result: outcome quan sát sau action.
+- Fact: verified metric/log/customer report.
+- Hypothesis: explanation currently under test.
+- Unknown: data not yet available.
+- Decision: choice approved by an authorized person.
+- Action: task to be performed, with owner and deadline.
+- Result: observed outcome after an action.
 
-Không biến giả thuyết trong chat thành kết luận chỉ vì được nhắc lại nhiều lần.
+Do not turn a hypothesis in chat into a conclusion just because it is repeated multiple times.
 
-### 3.4. Tách command khỏi điều tra chi tiết
+### 3.4. Separate Command from Detailed Investigation
 
-Incident Commander quản lý priorities, roles, communication và decisions. Technical Leads điều tra cơ chế kỹ thuật. Không để IC tự chạy mọi dashboard hoặc một kỹ sư vừa điều tra vừa điều phối toàn bộ incident.
+The Incident Commander manages priorities, roles, communication, and decisions. Technical Leads investigate technical mechanisms. Do not let the IC personally operate every dashboard or let a single engineer simultaneously investigate and coordinate the entire incident.
 
-## 4. 10 phút đầu: tạo cấu trúc trước khi alert storm lan rộng
+## 4. The First 10 Minutes: Creating Structure Before the Alert Storm Spreads
 
-### 4.1. Acknowledge và xác minh tín hiệu
+### 4.1. Acknowledge and Verify Signals
 
 On-call:
-1. Acknowledge page theo quy trình.
-2. Kiểm tra nguồn, timestamp và service label.
-3. Tìm customer-facing signals hoặc SLO burn.
-4. Xác định alert có duplicate hay không.
-5. Thông báo IC/on-call lead khi impact hoặc scope chưa rõ.
-6. Không chạy thao tác production chỉ vì alert count cao.
+1. Acknowledge the page per procedure.
+2. Check the source, timestamp, and service label.
+3. Look for customer-facing signals or SLO burn.
+4. Determine whether alerts are duplicates.
+5. Notify the IC/on-call lead when impact or scope is unclear.
+6. Do not run production changes solely because alert count is high.
 
-### 4.2. Declare incident theo impact
+### 4.2. Declare Incident Based on Impact
 
-Nếu evidence cho thấy critical journey hoặc nhiều service bị ảnh hưởng, declare theo policy ngay cả khi root cause unknown. Ghi:
+If evidence shows a critical journey or multiple services are affected, declare per policy even when the root cause is unknown. Record:
 - Incident ID.
-- Initial severity và rationale.
+- Initial severity and rationale.
 - Known impact.
 - Affected/possibly affected services.
-- First detection/impact time và uncertainty.
+- First detection/impact time and uncertainty.
 - Incident Commander.
 - Bridge/channel.
 - Next update time.
 
-Nếu impact chưa được xác minh, có thể mở incident investigation hoặc coordination event theo policy; không hạ thấp tín hiệu chỉ vì nguyên nhân chưa rõ.
+If impact has not yet been verified, you may open an incident investigation or coordination event per policy; do not downplay signals simply because the cause is unclear.
 
-### 4.3. Thiết lập command channel
+### 4.3. Establish the Command Channel
 
-- Tạo bridge/channel theo quy trình.
-- Đưa incident ID vào topic/title.
-- Ghim SITREP, timeline, decision log và service map.
-- Quy định ai được phát lệnh, ai cập nhật facts.
-- Chuyển các cuộc trao đổi kỹ thuật sang workstream khi cần.
-- Giữ kênh command tập trung vào status, decisions, blockers và asks.
+- Create a bridge/channel per procedure.
+- Put the incident ID in the topic/title.
+- Pin the SITREP, timeline, decision log, and service map.
+- Define who may issue commands and who updates facts.
+- Move deep technical discussions into workstreams when needed.
+- Keep the command channel focused on status, decisions, blockers, and asks.
 
-### 4.4. Thông điệp khởi tạo
+### 4.4. Initial Message
 
-Mẫu thông báo nội bộ:
+Internal notification template:
 
 ```text
 INCIDENT: INC-EXAMPLE-042
 Status: Investigating
-Initial severity: Theo đánh giá impact hiện tại và policy
-Known impact: Login/Checkout có dấu hiệu chậm hoặc timeout ở một số request.
-Scope: Chưa xác định đầy đủ service/region/tenant.
+Initial severity: Per current impact assessment and policy
+Known impact: Login/Checkout showing signs of slowness or timeouts on some requests.
+Scope: Affected services/regions/tenants not yet fully determined.
 Root cause: Unknown.
 IC: <role/person>
 Technical workstreams: Gateway, Checkout, Identity, Queue, Database.
 Command channel: <link>
 Next SITREP: <time UTC>
-Yêu cầu: Gửi facts, dashboard/log references và hypothesis vào incident record;
-không thực hiện production change ngoài authority/approval hiện hành.
+Request: Post facts, dashboard/log references, and hypotheses into the incident record;
+do not perform production changes outside current authority/approval.
 ```
 
-Thông điệp cần được điều chỉnh theo dữ kiện thực tế. Không đưa tên service vào mục root cause khi chưa xác minh.
+The message must be tailored to actual facts. Do not name a service under root cause until verified.
 
-## 5. Phân vai Incident Command
+## 5. Incident Command Role Assignment
 
-Khi nhiều team tham gia, role clarity quan trọng hơn số lượng người có mặt.
+When multiple teams participate, role clarity matters more than headcount.
 
-### 5.1. Vai trò cốt lõi
+### 5.1. Core Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Incident Commander (IC) | Chịu trách nhiệm điều phối tổng thể, severity, priorities, decisions và escalation. |
-| Operations/Response Lead | Theo dõi các workstream, phân bổ người và giữ nhịp thực thi. Có thể kết hợp IC trong incident nhỏ nếu policy cho phép. |
-| Technical Lead | Tổng hợp technical picture, điều phối giả thuyết và đề xuất mitigation. |
-| Service/Dependency Owners | Cung cấp evidence, dependency behavior, change history và recovery criteria. |
-| Communications Lead | Chuẩn bị SITREP, stakeholder/customer updates theo authority. |
-| Scribe | Ghi timeline, decisions, actions, owners và timestamps. |
-| Liaison/Support Lead | Điều phối Support, partner, vendor và stakeholder requests. |
-| Security/Data specialist | Đánh giá security, privacy, integrity hoặc data impact khi liên quan. |
+| Incident Commander (IC) | Accountable for overall coordination, severity, priorities, decisions, and escalation. |
+| Operations/Response Lead | Tracks workstreams, allocates responders, and maintains execution cadence. May be combined with IC in small incidents if policy allows. |
+| Technical Lead | Synthesizes the technical picture, coordinates hypotheses, and proposes mitigations. |
+| Service/Dependency Owners | Provide evidence, dependency behavior, change history, and recovery criteria. |
+| Communications Lead | Prepares SITREPs, stakeholder/customer updates per authority. |
+| Scribe | Records timeline, decisions, actions, owners, and timestamps. |
+| Liaison/Support Lead | Coordinates Support, partner, vendor, and stakeholder requests. |
+| Security/Data Specialist | Assesses security, privacy, integrity, or data impact when relevant. |
 
-Một người có thể kiêm nhiều role ở incident nhỏ, nhưng phải nêu rõ và bảo đảm không tạo xung đột.
+One person may cover multiple roles in a small incident, but this must be stated explicitly and must not create conflicts of interest.
 
-### 5.2. Role assignment rõ ràng
+### 5.2. Clear Role Assignment
 
-IC nên xác nhận:
-- Tên/role.
-- Phạm vi trách nhiệm.
-- Kênh liên lạc.
-- Quyền quyết định.
-- Người backup.
-- Điều kiện escalation/handoff.
+The IC should confirm:
+- Name/role.
+- Scope of responsibility.
+- Communication channel.
+- Decision authority.
+- Backup person.
+- Escalation/handoff conditions.
 
-Không chỉ tag một team chung rồi giả định họ đã nhận trách nhiệm.
+Do not merely tag a generic team and assume they have accepted responsibility.
 
-### 5.3. Không để tất cả cùng chỉ huy
+### 5.3. Do Not Let Everyone Command at Once
 
-Nhiều người có thể đưa ra chuyên môn và đề xuất. Quyền quyết định cần theo authority matrix. Khi cần chuyển IC, phải có handoff rõ và ghi timestamp.
+Multiple people may contribute expertise and proposals. Decision rights must follow the authority matrix. When transferring IC, perform a clear handoff and record the timestamp.
 
-## 6. Triage alert storm: chuẩn hóa trước khi nhóm
+## 6. Triaging an Alert Storm: Normalize Before Grouping
 
-Không thể correlate alert tốt nếu các nguồn dùng tên, timestamp, label và semantics khác nhau.
+You cannot correlate alerts effectively if sources use different names, timestamps, labels, and semantics.
 
-### 6.1. Chuẩn hóa fields
+### 6.1. Normalize Fields
 
-Mỗi alert nên có:
+Each alert should include:
 - Alert ID/fingerprint.
 - Source/monitoring rule.
-- Event time và received time.
+- Event time and received time.
 - Service/component/resource.
-- Region/cluster/tenant nếu có.
+- Region/cluster/tenant if applicable.
 - Signal/metric.
-- Observed value và threshold.
-- Severity/priority của alert.
+- Observed value and threshold.
+- Alert severity/priority.
 - State: firing/resolved/flapping.
 - Related change/dependency.
 - Dashboard/log/trace reference.
 
 ### 6.2. Deduplicate
 
-Nhóm duplicate dựa trên fingerprint và semantics, không chỉ message text. Ghi số lượng suppressed và tiêu chí dedup để không làm mất tín hiệu khác biệt.
+Group duplicates based on fingerprint and semantics, not just message text. Record the suppressed count and deduplication criteria so distinct signals are not lost.
 
-### 6.3. Group theo symptom
+### 6.3. Group by Symptom
 
-Các nhóm ban đầu có thể gồm:
+Initial groups may include:
 - Latency.
 - Timeout.
 - Error rate.
@@ -297,25 +297,25 @@ Các nhóm ban đầu có thể gồm:
 - Synthetic/customer journey.
 - Data integrity.
 
-Nhóm theo symptom giúp giảm nhiễu nhưng chưa cho biết causal relationship.
+Grouping by symptom reduces noise but does not establish causal relationships.
 
-### 6.4. Group theo service/resource
+### 6.4. Group by Service/Resource
 
-Tách:
-- Một service nhiều instance.
-- Một dependency nhiều consumer.
-- Một region nhiều service.
-- Một tenant/client segment.
-- Một alert rule phát ở nhiều nơi.
+Separate:
+- One service across multiple instances.
+- One dependency across multiple consumers.
+- One region across multiple services.
+- One tenant/client segment.
+- One alert rule firing in multiple locations.
 
-Đừng gộp toàn bộ thành “platform issue” nếu scope chưa được chứng minh.
+Do not lump everything into a "platform issue" before scope is proven.
 
-## 7. Correlate alert theo thời gian và dependency
+## 7. Correlating Alerts by Time and Dependency
 
-### 7.1. Timeline correlation
+### 7.1. Timeline Correlation
 
-Đặt các alert trên một timeline thống nhất:
-- Impact start ước tính.
+Place alerts on a unified timeline:
+- Estimated impact start.
 - First alert.
 - Change/deployment.
 - Dependency degradation.
@@ -324,21 +324,21 @@ Tách:
 - Mitigation.
 - Recovery.
 
-Kiểm tra clock skew và khác biệt giữa event time/ingest time. Không suy ra causal link chỉ từ event xảy ra trước.
+Check for clock skew and differences between event time and ingest time. Do not infer a causal link solely because one event preceded another.
 
-### 7.2. Dependency correlation
+### 7.2. Dependency Correlation
 
-Hỏi:
-- Các service có gọi chung dependency không?
-- Có shared database, identity, network, queue hoặc control plane?
-- Các consumer bị ảnh hưởng theo cùng pattern?
-- Service không dùng dependency đó có khỏe không?
-- Có fallback hoặc cache path không?
-- Có một failure domain chung?
+Ask:
+- Do the services call a shared dependency?
+- Is there a shared database, identity service, network, queue, or control plane?
+- Are consumers affected in the same pattern?
+- Are services that do not use that dependency healthy?
+- Is there a fallback or cache path?
+- Is there a common failure domain?
 
-### 7.3. Correlation matrix
+### 7.3. Correlation Matrix
 
-| Alert family | Gateway | Checkout | Identity | Queue | Database |
+| Alert Family | Gateway | Checkout | Identity | Queue | Database |
 | --- | --- | --- | --- | --- | --- |
 | Latency | High | High | High | Medium | Warning |
 | Timeout | High | High | Medium | Low | Unknown |
@@ -346,25 +346,25 @@ Hỏi:
 | Customer reports | Some | Some | Some | None confirmed | None confirmed |
 | Change near event | Shared time window | Shared time window | Shared time window | Unknown | Unknown |
 
-Bảng này là ví dụ cách tổng hợp. Không dùng High/Medium làm severity chính thức nếu chưa map theo policy.
+This table is an example synthesis format. Do not use High/Medium as official severity without mapping to policy.
 
-### 7.4. Phân biệt common cause với coincidence
+### 7.4. Distinguish Common Cause from Coincidence
 
-Một shared dependency có thể giải thích nhiều alert, nhưng cần:
+A shared dependency may explain multiple alerts, but requires:
 - Trace evidence.
 - Dependency metrics.
 - Affected/unaffected comparison.
 - Configuration/change history.
-- Mechanism phù hợp.
-- Evidence phản bác.
+- A plausible mechanism.
+- Counter-evidence.
 
-Nếu không, giữ giả thuyết ở trạng thái unconfirmed.
+Otherwise, keep the hypothesis marked unconfirmed.
 
-## 8. Dựng service map và xác định owner
+## 8. Building a Service Map and Identifying Owners
 
-### 8.1. Service map tối thiểu
+### 8.1. Minimum Service Map
 
-| Thành phần | Owner | Consumer/Upstream | Health signal | Fallback |
+| Component | Owner | Consumer/Upstream | Health Signal | Fallback |
 | --- | --- | --- | --- | --- |
 | API Gateway | Platform Edge | Mobile/Web APIs | p95, 5xx, connection | Regional route |
 | Checkout | Commerce | Gateway, Identity, Payment | journey success, timeout | Degraded checkout path |
@@ -372,23 +372,23 @@ Nếu không, giữ giả thuyết ở trạng thái unconfirmed.
 | Queue | Messaging Platform | Async workflows | backlog, age, consumer lag | Pause/replay policy |
 | Database | Data Platform | Multiple services | saturation, latency, replication | Failover/restore policy |
 
-Owner, consumer và fallback trong bảng là ví dụ. Service catalog thực tế là source of truth.
+Owners, consumers, and fallbacks in the table are examples. The actual service catalog is the source of truth.
 
-### 8.2. Owner lookup
+### 8.2. Owner Lookup
 
-Khi chưa biết service:
-- Tra service catalog/ownership registry.
-- Xác nhận primary và backup on-call.
-- Xác nhận dependency owner.
-- Dùng escalation path đã phê duyệt.
-- Ghi owner chưa xác định như một gap.
-- Không suy owner từ tên repo hoặc người gần nhất trong chat.
+When a service is unknown:
+- Check the service catalog/ownership registry.
+- Confirm primary and backup on-call.
+- Confirm dependency owner.
+- Use the approved escalation path.
+- Record an unidentified owner as a gap.
+- Do not guess an owner from a repo name or the nearest person in chat.
 
-### 8.3. Không chờ service map hoàn chỉnh
+### 8.3. Do Not Wait for a Perfect Service Map
 
-Trong incident, lập map tạm thời với nhãn Confirmed/Unverified. Bổ sung khi có evidence. Service mapping không được làm trì hoãn containment cần thiết để bảo vệ người dùng.
+During an incident, build a temporary map labeled Confirmed/Unverified. Supplement it as evidence arrives. Service mapping must not delay containment needed to protect users.
 
-### 8.4. Visual dependency map
+### 8.4. Visual Dependency Map
 
 ```mermaid
 flowchart TD
@@ -404,13 +404,13 @@ flowchart TD
     I --> K["Key / Certificate Service"]
 ```
 
-Sơ đồ giả định để thảo luận. Trên thực tế cần xác minh runtime dependencies, optional paths, caching và failure domains.
+This diagram is hypothetical for discussion. In practice, verify runtime dependencies, optional paths, caching, and failure domains.
 
-## 9. Xây dựng situation picture: impact, scope và uncertainty
+## 9. Building the Situation Picture: Impact, Scope, and Uncertainty
 
-IC cần biết điều gì đang xảy ra với người dùng, không chỉ xem dashboard đỏ.
+The IC needs to know what is happening to users, not just look at red dashboards.
 
-### 9.1. Impact dimensions
+### 9.1. Impact Dimensions
 
 - Critical user journeys.
 - Affected customer/tenant cohorts.
@@ -423,121 +423,121 @@ IC cần biết điều gì đang xảy ra với người dùng, không chỉ xe
 - Workaround availability.
 - Support volume.
 
-### 9.2. Impact statement
+### 9.2. Impact Statement
 
-Một impact statement tốt trả lời:
-- Ai/điều gì bị ảnh hưởng?
-- Hành vi nào thất bại hoặc suy giảm?
-- Ở đâu?
-- Từ khi nào?
-- Mức độ/tỷ lệ nào đã xác minh?
-- Điều gì chưa biết?
-- Workaround nào đã được xác nhận?
+A good impact statement answers:
+- Who/what is affected?
+- What behavior is failing or degrading?
+- Where?
+- Since when?
+- What magnitude/rate is verified?
+- What is unknown?
+- What workaround has been verified?
 
-### 9.3. Dùng confidence labels
+### 9.3. Use Confidence Labels
 
-Có thể dùng:
+You may use:
 - Confirmed.
 - Strongly supported.
 - Under investigation.
 - Unknown.
 - Disproved.
 
-Gắn confidence cho impact và hypothesis. Không viết “toàn bộ APAC bị outage” nếu chỉ có một số synthetic checks lỗi.
+Attach confidence to impact and hypotheses. Do not write "all of APAC is in outage" if only a few synthetic checks are failing.
 
-### 9.4. Phân biệt service health và customer impact
+### 9.4. Distinguish Service Health from Customer Impact
 
-Một service có CPU bình thường nhưng user journey vẫn thất bại do business error. Một service có CPU cao nhưng customer impact chưa xuất hiện. Dùng end-to-end signal cùng telemetry component.
+A service can show normal CPU while user journeys fail due to business errors. A service can show high CPU while customer impact has not yet appeared. Use end-to-end signals alongside component telemetry.
 
-## 10. Quyết định severity khi chưa có root cause
+## 10. Deciding Severity Without a Root Cause
 
-### 10.1. Severity dựa trên impact và urgency
+### 10.1. Severity Based on Impact and Urgency
 
-Xem:
-- Criticality của journey.
-- Số lượng/loại customer bị ảnh hưởng.
-- Mức độ lỗi.
+Examine:
+- Criticality of the journey.
+- Number/type of affected customers.
+- Error severity.
 - Data/security risk.
 - Business deadline.
-- Khả năng workaround.
-- Blast radius và tốc độ lan rộng.
-- Khả năng phục hồi.
+- Workaround availability.
+- Blast radius and spread rate.
+- Recoverability.
 
-Áp dụng severity policy của tổ chức. Không dùng số alert để tự động chọn severity.
+Apply your organization's severity policy. Do not use alert count to automatically select severity.
 
-### 10.2. Declare sớm khi có đủ trigger
+### 10.2. Declare Early When Triggers Are Met
 
-Không cần xác định service gây lỗi để:
-- Mở incident.
-- Gọi IC.
-- Thiết lập bridge.
-- Phân vai.
-- Yêu cầu evidence.
-- Phát SITREP.
-- Escalate owner.
+You do not need to identify the failing service to:
+- Open an incident.
+- Page the IC.
+- Establish a bridge.
+- Assign roles.
+- Request evidence.
+- Issue a SITREP.
+- Escalate to owners.
 
-### 10.3. Reassess severity
+### 10.3. Reassess Severity
 
-Severity có thể tăng/giảm khi impact evidence thay đổi. Mỗi thay đổi cần:
+Severity may be upgraded/downgraded as impact evidence changes. Every change requires:
 - Timestamp.
-- Người quyết định.
+- Decision maker.
 - Rationale.
 - Evidence.
-- Stakeholders cần thông báo.
+- Stakeholders to notify.
 
-Không hạ severity chỉ vì alert đã resolve nếu customer journey chưa phục hồi.
+Do not downgrade severity merely because alerts resolved if customer journeys have not recovered.
 
-### 10.4. Khi chưa rõ impact
+### 10.4. When Impact Is Unclear
 
-Tập trung nhanh vào critical journeys và independent signals. Nếu policy có trạng thái investigation/major incident pending, sử dụng đúng trạng thái. Ghi uncertainty thay vì tự hạ severity để tránh escalation.
+Focus quickly on critical journeys and independent signals. If policy includes an investigation or major-incident-pending state, use the appropriate state. Record uncertainty rather than lowering severity to avoid escalation.
 
-## 11. Điều tra song song bằng hypotheses
+## 11. Parallel Investigation Using Hypotheses
 
-Không để cả nhóm cùng điều tra một giả thuyết. Chia nhánh có owner và câu hỏi cụ thể.
+Do not let the entire group investigate the same hypothesis. Split tracks with dedicated owners and specific questions.
 
-### 11.1. Hypothesis board
+### 11.1. Hypothesis Board
 
-| ID | Hypothesis | Owner | Evidence cần | Counter-evidence | Status |
+| ID | Hypothesis | Owner | Evidence Needed | Counter-Evidence | Status |
 | --- | --- | --- | --- | --- | --- |
-| H1 | Identity dependency latency tạo symptom cascade | Identity Lead | Trace, latency, consumer impact | Consumer không gọi Identity vẫn lỗi? | Investigating |
-| H2 | Deployment gây regression ở Checkout | Checkout Lead | Diff, rollout timeline, canary | Instance chưa deploy có cùng lỗi? | Investigating |
-| H3 | Alert storm do monitoring rule duplication | Observability Lead | Rule config, fingerprints, event ingest | Customer journey cũng lỗi? | Investigating |
-| H4 | Shared database saturation là trigger | Data Lead | DB waits, connections, query/lock | DB saturation xảy ra sau upstream retry? | Investigating |
-| H5 | Nhiều failure độc lập cùng lúc | Operations Lead | Per-service timeline and mechanism | Shared dependency explains correlation? | Open |
+| H1 | Identity dependency latency causes symptom cascade | Identity Lead | Trace, latency, consumer impact | Are consumers that do not call Identity still failing? | Investigating |
+| H2 | Deployment caused regression in Checkout | Checkout Lead | Diff, rollout timeline, canary | Do undeployed instances show the same error? | Investigating |
+| H3 | Alert storm caused by monitoring rule duplication | Observability Lead | Rule config, fingerprints, event ingest | Are customer journeys also failing? | Investigating |
+| H4 | Shared database saturation is the trigger | Data Lead | DB waits, connections, queries/locks | Did DB saturation occur after upstream retries? | Investigating |
+| H5 | Multiple independent failures simultaneously | Operations Lead | Per-service timeline and mechanism | Does a shared dependency explain the correlation? | Open |
 
-### 11.2. Hypothesis cần có test
+### 11.2. Hypotheses Must Have a Test
 
-Mỗi giả thuyết phải nêu:
-- Claim cụ thể.
-- Evidence ủng hộ.
-- Evidence phản bác.
-- Dữ liệu cần lấy.
+Each hypothesis must state:
+- Specific claim.
+- Supporting evidence.
+- Counter-evidence.
+- Data to collect.
 - Owner.
 - Timebox.
-- Decision impact nếu đúng/sai.
+- Decision impact if true/false.
 
-Không để hypothesis board thành danh sách ý kiến không có next step.
+Do not let the hypothesis board turn into a list of opinions without next steps.
 
-### 11.3. So sánh affected và unaffected
+### 11.3. Compare Affected and Unaffected
 
-Hỏi:
-- Region nào không bị ảnh hưởng?
-- Client/version nào vẫn khỏe?
-- Service nào không phụ thuộc component nghi vấn?
-- Instance nào nhận change và instance nào chưa?
-- Có traffic cohort khác biệt?
+Ask:
+- Which regions are unaffected?
+- Which clients/versions remain healthy?
+- Which services do not depend on the suspected component?
+- Which instances received the change and which have not?
+- Is there a differing traffic cohort?
 
-Comparison có thể giúp loại trừ giả thuyết, nhưng cần kiểm tra khác biệt về workload/config.
+Comparison can help rule out hypotheses, but differences in workload/config must be checked.
 
-### 11.4. Tránh thay đổi nhiều biến cùng lúc
+### 11.4. Avoid Changing Multiple Variables at Once
 
-Nếu rollback, traffic shift và thay retry config cùng lúc, sẽ khó biết điều gì tạo hiệu quả. Khi incident cần hành động nhanh, có thể phải chọn biện pháp; ghi decision và evidence trước/sau để giữ khả năng phân tích.
+If you roll back, shift traffic, and change retry config simultaneously, it becomes hard to tell what produced the effect. When an incident demands rapid action, combined measures may be necessary; document the decision and before/after evidence to preserve analytical clarity.
 
-## 12. Phối hợp workstream và nhịp cập nhật
+## 12. Coordinating Workstreams and Update Cadence
 
-### 12.1. Chia workstream
+### 12.1. Split Workstreams
 
-Ví dụ:
+Examples:
 - Impact/customer journey.
 - Gateway/edge.
 - Checkout/commerce.
@@ -547,11 +547,11 @@ Ví dụ:
 - Observability/alert quality.
 - Support/communications.
 
-Mỗi workstream có lead, question, next action và update time.
+Each workstream has a lead, question, next action, and update time.
 
-### 12.2. Workstream update format
+### 12.2. Workstream Update Format
 
-Mỗi update nên có:
+Each update should include:
 - Current finding.
 - Evidence link.
 - Hypothesis status.
@@ -562,31 +562,31 @@ Mỗi update nên có:
 - Next step/ETA.
 - Help needed.
 
-Không gửi một câu “đang investigate” lặp lại mà không có nội dung mới.
+Do not repeatedly post "still investigating" without new substance.
 
-### 12.3. Command cadence
+### 12.3. Command Cadence
 
-IC đặt nhịp SITREP phù hợp với severity và tốc độ thay đổi. Mỗi checkpoint:
-- Impact có đổi không?
-- Severity có cần reassess?
-- Hypotheses nào được hỗ trợ/bác bỏ?
-- Action nào đang chạy?
-- Có decision cần approver?
-- Customer/stakeholder update tiếp theo khi nào?
-- Có owner hoặc resource gap?
+The IC sets a SITREP cadence suited to severity and rate of change. At each checkpoint:
+- Has impact changed?
+- Does severity need reassessment?
+- Which hypotheses were supported/disproved?
+- Which actions are running?
+- Is there a decision needing an approver?
+- When is the next customer/stakeholder update?
+- Are there owner or resource gaps?
 
-### 12.4. Quản lý thông tin vào bridge
+### 12.4. Managing Bridge Communication
 
-- Một người điều phối phát biểu/decision.
-- Workstream lead báo cáo ngắn theo format.
-- Scribe ghi facts/decisions.
-- Câu hỏi sâu chuyển sang breakout.
-- Chỉ đưa kết luận đã xác minh vào SITREP.
-- Không để nhiều người đồng thời chỉ đạo cùng một action.
+- One coordinator moderates speaking/decisions.
+- Workstream leads give brief updates following the format.
+- Scribe records facts/decisions.
+- Deep-dive questions move to breakouts.
+- Only put verified conclusions into the SITREP.
+- Do not let multiple people direct the same action simultaneously.
 
-## 13. Communication khi chưa biết nguyên nhân
+## 13. Communicating When the Cause Is Unknown
 
-Thông điệp phải trung thực, không tạo certainty giả hoặc suy đoán service culprit.
+Messages must be honest, avoiding false certainty or guessing a culprit service.
 
 ### 13.1. Internal SITREP
 
@@ -594,13 +594,13 @@ Thông điệp phải trung thực, không tạo certainty giả hoặc suy đo�
 INCIDENT: INC-EXAMPLE-042
 Status: Investigating
 Severity: <current policy level>
-Impact: Một số request Login/Checkout có latency/timeout tăng ở scope đang xác minh.
+Impact: Some Login/Checkout requests show elevated latency/timeouts; scope under verification.
 Known facts:
-- Alert xuất hiện ở nhiều lớp trong khoảng thời gian gần nhau.
-- Customer reports đang được đối chiếu với telemetry.
+- Alerts appeared across multiple layers within a narrow time window.
+- Customer reports are being cross-checked against telemetry.
 Unknowns:
-- Service/dependency khởi phát.
-- Phạm vi đầy đủ theo region/tenant/client.
+- Originating service/dependency.
+- Full scope by region/tenant/client.
 Workstreams:
 - Edge/Gateway: <owner/status>
 - Checkout: <owner/status>
@@ -611,28 +611,28 @@ Actions/decisions: <reference>
 Next update: <time UTC>
 ```
 
-### 13.2. External/customer update
+### 13.2. External/Customer Update
 
-Chỉ công bố thông tin đã được Comms/authority phê duyệt:
-- Service hoặc journey bị ảnh hưởng.
-- Hành vi người dùng có thể gặp.
-- Workaround đã được xác minh.
-- Trạng thái investigation/mitigation.
-- Thời điểm cập nhật tiếp theo.
+Only publish information approved by Comms/authority:
+- Affected service or journey.
+- Behavior users may experience.
+- Verified workaround.
+- Investigation/mitigation status.
+- Next update time.
 
-Không nêu tên dependency hoặc vendor như nguyên nhân khi chưa xác minh. Không hứa thời gian phục hồi nếu chưa có cơ sở.
+Do not name a dependency or vendor as the cause before verification. Do not promise a recovery time without basis.
 
-### 13.3. Khi có thông tin mới trái với update trước
+### 13.3. When New Information Contradicts a Previous Update
 
-- Nêu điều gì đã thay đổi.
-- Sửa statement rõ ràng.
-- Giữ lịch sử update.
-- Ghi nguồn và thời điểm.
-- Không âm thầm xóa thông tin cũ.
+- State what changed.
+- Correct the statement explicitly.
+- Preserve update history.
+- Record source and timestamp.
+- Do not silently delete prior information.
 
-### 13.4. Một nguồn sự thật cho Support
+### 13.4. One Source of Truth for Support
 
-Support cần nhận:
+Support needs to receive:
 - Impact scope.
 - Approved customer wording.
 - Workaround/status.
@@ -641,18 +641,18 @@ Support cần nhận:
 - Escalation path.
 - Owner.
 
-Khi scope chưa rõ, ghi chính xác “đang xác minh” và hướng dẫn Support không suy đoán.
+When scope is unclear, write accurately "under verification" and instruct Support not to speculate.
 
-## 14. Chọn containment và mitigation an toàn
+## 14. Selecting Safe Containment and Mitigation
 
-Alert storm tạo áp lực phải làm gì đó ngay. Nhưng thay đổi không có target rõ có thể làm blast radius lớn hơn.
+An alert storm creates pressure to do something immediately. However, changes without a clear target can expand the blast radius.
 
-### 14.1. Trước action
+### 14.1. Before Action
 
-Xác định:
-- Mục tiêu giảm impact.
+Identify:
+- Impact reduction goal.
 - Target service/resource.
-- Evidence cho thấy target liên quan.
+- Evidence showing the target is involved.
 - Preconditions.
 - Expected outcome.
 - Risks/side effects.
@@ -662,92 +662,92 @@ Xác định:
 - Rollback/fallback.
 - Verification signals.
 
-### 14.2. Các lựa chọn có thể cân nhắc
+### 14.2. Options to Consider
 
-Tùy evidence và policy:
-- Pause một rollout có liên quan.
-- Giảm traffic vào một dependency đã xác định.
-- Giới hạn retry hoặc concurrency.
-- Enable safe degraded mode.
-- Shift traffic theo từng phần.
-- Isolate một failure domain.
-- Tạm ngừng non-critical background work.
-- Kích hoạt fallback đã được kiểm thử.
+Depending on evidence and policy:
+- Pause a related rollout.
+- Reduce traffic to an identified dependency.
+- Limit retries or concurrency.
+- Enable a safe degraded mode.
+- Shift traffic incrementally.
+- Isolate a failure domain.
+- Pause non-critical background work.
+- Activate a tested fallback.
 
-Không áp dụng các biện pháp này theo checklist máy móc; cần service owner/IC authority và đánh giá tác động.
+Do not apply these measures mechanically off a checklist; require service owner/IC authority and an impact assessment.
 
-### 14.3. Không restart hàng loạt để giảm alert
+### 14.3. Do Not Mass-Restart to Clear Alerts
 
-Restart có thể:
-- Xóa evidence tạm thời.
-- Tăng load khi tất cả instance khởi động.
-- Làm mất request đang xử lý.
-- Tạo retry storm.
-- Che nguyên nhân.
-- Kéo dài recovery.
+Restarts can:
+- Wipe transient evidence.
+- Increase load when all instances boot up.
+- Drop in-flight requests.
+- Trigger a retry storm.
+- Mask the cause.
+- Prolong recovery.
 
-Nếu restart là mitigation đã được xác minh, thực hiện theo runbook, batch/guardrails và verification.
+If restart is a verified mitigation, execute it per runbook with batching/guardrails and verification.
 
-### 14.4. Mitigation thử nghiệm có kiểm soát
+### 14.4. Controlled Experimental Mitigation
 
-Nếu chưa chắc chắn:
-- Thử trên scope nhỏ nhất an toàn.
-- Đặt timebox.
-- Quan sát signal liên quan và side effects.
-- Có stop threshold.
-- Ghi trước/sau.
-- Dừng nếu impact xấu đi.
-- Không mở rộng nếu chưa thấy evidence.
+If uncertain:
+- Test on the smallest safe scope.
+- Set a timebox.
+- Observe relevant signals and side effects.
+- Have a stop threshold.
+- Record before/after state.
+- Stop if impact worsens.
+- Do not expand without evidence.
 
-### 14.5. Decision log
+### 14.5. Decision Log
 
-Ghi cả quyết định không hành động nếu có ý nghĩa:
-- Vì sao chưa rollback?
-- Vì sao chưa failover?
-- Vì sao chưa suppress alert?
-- Điều kiện nào cần có trước khi thực hiện?
+Also record decisions not to act when meaningful:
+- Why not roll back yet?
+- Why not fail over yet?
+- Why not suppress alerts yet?
+- What conditions are required before executing?
 
-Không hành động có chủ đích cũng là một decision cần rationale.
+Deliberate inaction is also a decision requiring rationale.
 
-## 15. Recovery và xác nhận dịch vụ
+## 15. Recovery and Service Verification
 
-Khi alert giảm, không vội tuyên bố incident resolved.
+When alerts subside, do not rush to declare the incident resolved.
 
-### 15.1. Recovery criteria
+### 15.1. Recovery Criteria
 
-- Critical user journeys hoạt động.
-- Error/latency theo scope trở về trạng thái chấp nhận được.
-- Region/tenant/client bị ảnh hưởng đã được kiểm tra.
-- Queue backlog và age có xu hướng an toàn.
-- Database/dependency saturation ổn định.
-- Transaction/data integrity được xác nhận hoặc follow-up có owner theo policy.
-- Support/customer signals được kiểm tra.
-- Không có side effect mới từ mitigation.
-- Service owner xác nhận.
+- Critical user journeys are functioning.
+- Error/latency across affected scope have returned to acceptable levels.
+- Affected regions/tenants/clients have been verified.
+- Queue backlog and age are trending safely.
+- Database/dependency saturation has stabilized.
+- Transaction/data integrity is confirmed or follow-up has an owner per policy.
+- Support/customer signals have been checked.
+- No new side effects from mitigation.
+- Service owner confirms.
 
-### 15.2. Phân biệt alert recovery và service recovery
+### 15.2. Distinguish Alert Recovery from Service Recovery
 
-Alert có thể tự resolve do threshold/monitoring issue trong khi user impact vẫn còn. Service có thể phục hồi trước khi alert pipeline ổn định. Dùng independent checks và end-to-end journeys.
+Alerts can auto-resolve due to threshold/monitoring issues while user impact persists. Services can recover before the alert pipeline stabilizes. Use independent checks and end-to-end journeys.
 
-### 15.3. Partial recovery
+### 15.3. Partial Recovery
 
-Nếu Checkout phục hồi nhưng Identity/Portal còn degraded:
-- Ghi scope đã phục hồi.
-- Ghi scope còn impact.
-- Duy trì incident theo policy.
-- Giao owner cho từng segment.
-- Cập nhật customer communication.
-- Không đóng toàn incident khi scope critical còn ảnh hưởng.
+If Checkout recovers while Identity/Portal remain degraded:
+- Record the recovered scope.
+- Record the still-impacted scope.
+- Keep the incident open per policy.
+- Assign an owner to each segment.
+- Update customer communication.
+- Do not close the entire incident while critical scope remains affected.
 
-### 15.4. Monitoring window
+### 15.4. Monitoring Window
 
-Chọn cửa sổ theo traffic pattern, queue cycle, business process và risk. Không dùng một khoảng thời gian cố định cho mọi service. Ghi evidence của cửa sổ đã quan sát.
+Choose the window based on traffic patterns, queue cycles, business processes, and risk. Do not apply a single fixed duration to every service. Record evidence from the observed window.
 
-## 16. Handoff và continuity
+## 16. Handoff and Continuity
 
-Incident có thể kéo dài qua nhiều ca trực hoặc nhiều team.
+Incidents can span multiple shifts or multiple teams.
 
-### 16.1. Handoff package
+### 16.1. Handoff Package
 
 - Incident ID/severity/status.
 - Current impact/scope.
@@ -763,20 +763,20 @@ Incident có thể kéo dài qua nhiều ca trực hoặc nhiều team.
 - Approvals pending.
 - Recovery criteria and verification status.
 
-### 16.2. Handoff acknowledgement
+### 16.2. Handoff Acknowledgement
 
-Người nhận phải:
-- Xác nhận đã hiểu impact.
-- Nêu lại decisions/active actions.
-- Xác nhận ownership.
-- Nêu câu hỏi hoặc gap.
-- Ghi timestamp.
+The recipient must:
+- Confirm understanding of the impact.
+- Read back decisions/active actions.
+- Confirm ownership.
+- Raise questions or gaps.
+- Record the timestamp.
 
-Không xem việc thêm người vào channel là handoff hoàn tất.
+Do not treat adding someone to a channel as a completed handoff.
 
-### 16.3. Chuyển IC
+### 16.3. IC Transfer
 
-Outgoing IC brief incoming IC:
+Outgoing IC briefs incoming IC on:
 - Current situation.
 - Severity rationale.
 - Decisions.
@@ -785,9 +785,9 @@ Outgoing IC brief incoming IC:
 - Next actions.
 - Authority constraints.
 
-Incoming IC xác nhận nhận quyền; Scribe ghi lại thời điểm chuyển giao.
+Incoming IC confirms taking command; Scribe records the transfer timestamp.
 
-## 17. Decision log và timeline mẫu
+## 17. Sample Decision Log and Timeline
 
 ### 17.1. Timeline
 
@@ -801,223 +801,223 @@ Incoming IC xác nhận nhận quyền; Scribe ghi lại thời điểm chuyển
 | 09:12 | Incident declared | Incident record | Confirmed | IC |
 | 09:18 | Shared dependency hypothesis opened | Trace review | Hypothesis | Technical Lead |
 
-Timeline phải giữ event time và detection time riêng nếu khác nhau. Confidence/notes ngăn người đọc nhầm giả thuyết thành fact.
+The timeline must keep event time and detection time separate if they differ. Confidence/notes prevent readers from mistaking hypotheses for facts.
 
-### 17.2. Decision log
+### 17.2. Decision Log
 
 | ID | Decision | Rationale/evidence | Approver | Owner | Review/stop condition |
 | --- | --- | --- | --- | --- | --- |
-| D1 | Tạo incident bridge | Nhiều critical journeys có tín hiệu impact | IC theo policy | Scribe | Reassess khi scope rõ |
-| D2 | Chưa rollback deployment | Chưa có evidence liên hệ và rollback risk chưa rõ | Authorized owner | Release Lead | Review sau canary comparison |
-| D3 | Tạm dừng rollout tiếp theo | Giữ blast radius trong lúc kiểm tra | Change authority | Release Lead | Resume khi evidence đủ |
-| D4 | Mở nhánh Identity investigation | Trace cho thấy latency ở dependency path | IC/Tech Lead | Identity Lead | Review tại checkpoint |
+| D1 | Create incident bridge | Multiple critical journeys show impact signals | IC per policy | Scribe | Reassess when scope is clear |
+| D2 | Do not roll back deployment yet | No linking evidence yet and rollback risk unclear | Authorized owner | Release Lead | Review after canary comparison |
+| D3 | Pause further rollout | Contain blast radius while investigating | Change authority | Release Lead | Resume when evidence suffices |
+| D4 | Open Identity investigation track | Traces show latency in dependency path | IC/Tech Lead | Identity Lead | Review at checkpoint |
 
-### 17.3. Action log
+### 17.3. Action Log
 
 | Action | Owner | Due/next update | Expected evidence | Status |
 | --- | --- | --- | --- | --- |
-| Xác minh journey impact | Product/SRE | <time> | Synthetic/RUM by segment | In progress |
-| So sánh dependency traces | Identity Lead | <time> | Trace references | In progress |
-| Kiểm tra change diff | Release Lead | <time> | Change and canary evidence | In progress |
+| Verify journey impact | Product/SRE | <time> | Synthetic/RUM by segment | In progress |
+| Compare dependency traces | Identity Lead | <time> | Trace references | In progress |
+| Inspect change diff | Release Lead | <time> | Change and canary evidence | In progress |
 | Deduplicate alert family | Observability Lead | <time> | Fingerprints/rule config | In progress |
-| Chuẩn bị Support update | Support/Comms | <time> | Approved wording | In progress |
+| Prepare Support update | Support/Comms | <time> | Approved wording | In progress |
 
-## 18. Kịch bản diễn tập theo từng inject
+## 18. Inject-Based Drill Script
 
-Phần này dùng cho facilitator. Có thể chạy tabletop 45–75 phút hoặc điều chỉnh theo nhóm.
+This section is for the facilitator. It can be run as a 45–75 minute tabletop or adapted to the group.
 
-### Inject 1 — Alert burst
+### Inject 1 — Alert Burst
 
-**Thông tin đưa cho người học:** Trong 3 phút có 40 alerts từ Gateway, Checkout, Identity và Queue. Một số firing/resolved liên tục.
+**Information given to learners:** Within 3 minutes, 40 alerts arrive from Gateway, Checkout, Identity, and Queue. Some are flapping between firing and resolved.
 
-**Mong đợi:**
-- Acknowledge và deduplicate.
-- Tìm customer impact.
-- Gọi IC/declare theo policy.
-- Tạo incident record và bridge.
-- Không xử lý từng alert riêng lẻ.
+**Expected:**
+- Acknowledge and deduplicate.
+- Look for customer impact.
+- Page IC/declare per policy.
+- Create incident record and bridge.
+- Do not handle each alert individually.
 
-**Quan sát viên ghi:**
-- Ai điều phối?
-- Có shared situation picture?
-- Có owner và next update?
-- Có phân biệt alert với incident?
+**Observer notes:**
+- Who is coordinating?
+- Is there a shared situation picture?
+- Are there owners and a next update?
+- Are alerts distinguished from the incident?
 
-### Inject 2 — Customer impact chưa rõ
+### Inject 2 — Customer Impact Unclear
 
-**Thông tin:** Support có 6 report về login chậm; synthetic checkout thất bại ở một region; dashboard aggregate vẫn xanh.
+**Information:** Support has 6 reports of slow login; synthetic checkout fails in one region; the aggregate dashboard remains green.
 
-**Mong đợi:**
-- Xác định cohort/region/client.
-- Tách aggregate khỏi segment signal.
-- Ghi impact và unknowns.
-- Không tuyên bố toàn hệ thống hoặc không ảnh hưởng.
+**Expected:**
+- Identify cohort/region/client.
+- Separate aggregate from segment signals.
+- Record impact and unknowns.
+- Do not claim the entire system is affected or unaffected.
 
-### Inject 3 — Giả thuyết dependency
+### Inject 3 — Dependency Hypothesis
 
-**Thông tin:** Trace mẫu cho thấy một phần request Checkout và Portal cùng chờ Identity. Một service khác không dùng Identity vẫn có latency.
+**Information:** Sample traces show some Checkout and Portal requests both waiting on Identity. Another service that does not use Identity also shows latency.
 
-**Mong đợi:**
-- Mở hypothesis shared Identity.
-- Giữ giả thuyết khác cho service độc lập.
-- Giao owner kiểm tra trace và dependency.
-- Không gộp mọi alert vào một root cause.
+**Expected:**
+- Open shared Identity hypothesis.
+- Keep a separate hypothesis for the independent service.
+- Assign an owner to inspect traces and dependencies.
+- Do not force all alerts into a single root cause.
 
-### Inject 4 — Deployment xuất hiện trong timeline
+### Inject 4 — Deployment Appears in Timeline
 
-**Thông tin:** Một deployment Gateway hoàn tất 6 phút trước alert đầu tiên. Một canary instance có metric tương tự instance chưa deploy.
+**Information:** A Gateway deployment completed 6 minutes before the first alert. A canary instance shows metrics similar to undeployed instances.
 
-**Mong đợi:**
-- Kiểm tra diff/canary/rollout.
-- Ghi temporal correlation.
-- Chưa kết luận causation.
-- Cân nhắc pause rollout theo change authority.
+**Expected:**
+- Check diff/canary/rollout.
+- Record temporal correlation.
+- Do not conclude causation yet.
+- Consider pausing rollout per change authority.
 
-### Inject 5 — Nhiều team đề xuất mitigation khác nhau
+### Inject 5 — Teams Propose Different Mitigations
 
-**Thông tin:** Một team đề nghị restart Gateway; team khác đề nghị tăng consumer concurrency; Database owner cảnh báo connection headroom thấp.
+**Information:** One team proposes restarting Gateway; another proposes increasing consumer concurrency; the Database owner warns of low connection headroom.
 
-**Mong đợi:**
-- Đánh giá side effects và shared dependency.
-- Không thực hiện cả hai cùng lúc.
-- Yêu cầu target/evidence/preconditions.
-- IC chọn một thử nghiệm có kiểm soát hoặc quyết định chưa hành động.
-- Ghi stop conditions.
+**Expected:**
+- Assess side effects and shared dependencies.
+- Do not execute both simultaneously.
+- Require target/evidence/preconditions.
+- IC selects one controlled test or decides not to act yet.
+- Record stop conditions.
 
-### Inject 6 — Alert storm có một phần do rule duplication
+### Inject 6 — Alert Storm Partially Caused by Rule Duplication
 
-**Thông tin:** Observability team xác nhận 18 alert là duplicate do rule mới; customer journey vẫn degraded.
+**Information:** The Observability team confirms 18 alerts are duplicates from a new rule; customer journeys remain degraded.
 
-**Mong đợi:**
-- Giảm noise theo policy, giữ signal chính.
-- Không kết luận incident đã hết.
-- Tách monitoring issue khỏi service impact.
-- Ghi change vào monitoring rule.
+**Expected:**
+- Reduce noise per policy while keeping primary signals.
+- Do not conclude the incident is over.
+- Separate the monitoring issue from service impact.
+- Log the monitoring rule change.
 
-### Inject 7 — Severity cần reassess
+### Inject 7 — Severity Needs Reassessment
 
-**Thông tin:** Customer reports tăng ở hai tenant quan trọng; một workflow xử lý đơn hàng bị gián đoạn.
+**Information:** Customer reports increase across two critical tenants; an order-processing workflow is disrupted.
 
-**Mong đợi:**
-- Đánh giá lại severity theo policy.
-- Ghi rationale và evidence.
-- Escalate stakeholder.
-- Không chờ root cause.
+**Expected:**
+- Reassess severity per policy.
+- Document rationale and evidence.
+- Escalate to stakeholders.
+- Do not wait for root cause.
 
-### Inject 8 — Recovery signal không đồng nhất
+### Inject 8 — Uneven Recovery Signals
 
-**Thông tin:** Gateway error rate trở lại bình thường; Mobile Checkout vẫn timeout; queue age còn cao.
+**Information:** Gateway error rate returns to normal; Mobile Checkout still times out; queue age remains high.
 
-**Mong đợi:**
-- Ghi partial recovery.
-- Giữ incident active theo policy.
-- Giao owner cho Mobile và Queue.
-- Cập nhật Support/Comms.
+**Expected:**
+- Record partial recovery.
+- Keep the incident active per policy.
+- Assign owners to Mobile and Queue.
+- Update Support/Comms.
 
-### Inject 9 — Shift handoff
+### Inject 9 — Shift Handoff
 
-**Thông tin:** IC và một số on-call chuẩn bị kết thúc ca; hypothesis và mitigation đang mở.
+**Information:** The IC and several on-call engineers are ending their shift; hypotheses and mitigations remain open.
 
-**Mong đợi:**
-- Tạo handoff package.
-- Incoming IC đọc lại decisions, active risks và owners.
-- Ghi transfer timestamp.
-- Không mất commitment với stakeholder.
+**Expected:**
+- Create a handoff package.
+- Incoming IC reads back decisions, active risks, and owners.
+- Record transfer timestamp.
+- Do not lose stakeholder commitments.
 
-### Inject 10 — Final verification
+### Inject 10 — Final Verification
 
-**Thông tin:** Critical journeys pass qua hai chu kỳ traffic; queue drain; transaction reconciliation có owner và trạng thái xác định; Support không nhận report mới trong monitoring window đã chọn.
+**Information:** Critical journeys pass across two traffic cycles; queues drain; transaction reconciliation has an owner and defined state; Support receives no new reports within the chosen monitoring window.
 
-**Mong đợi:**
-- Kiểm tra recovery criteria.
-- Service owners xác nhận.
+**Expected:**
+- Verify recovery criteria.
+- Service owners confirm.
 - Comms update.
-- Chuyển follow-up/postmortem.
-- Ghi evidence và closure decision.
+- Transition to follow-up/postmortem.
+- Record evidence and closure decision.
 
-## 19. Các nhánh kết quả có thể xảy ra
+## 19. Possible Outcome Branches
 
-Không có một đáp án duy nhất. Nhóm phải cập nhật chiến lược khi evidence thay đổi.
+There is no single answer. The team must update its strategy as evidence changes.
 
-### Nhánh A — Shared dependency là điểm lỗi chính
-
-Evidence:
-- Trace nhiều consumer cùng chờ Identity.
-- Identity latency tăng trước consumer symptoms.
-- Consumer không dùng Identity ít bị ảnh hưởng.
-- Mitigation/fallback cho Identity làm journey cải thiện.
-
-Hành động:
-- Identity owner điều tra.
-- IC điều phối consumer teams.
-- Xem xét fallback/traffic control theo policy.
-- Đánh giá blast radius và key/certificate/connection dependencies.
-- Xác minh từng journey sau mitigation.
-
-### Nhánh B — Deployment gây regression
+### Branch A — Shared Dependency Is the Primary Failure Point
 
 Evidence:
-- Change diff liên quan path lỗi.
-- Canary/instance comparison cho thấy khác biệt.
-- Rollback test hoặc controlled rollback cải thiện signal.
-- Dependency metrics độc lập ổn định.
+- Traces show multiple consumers waiting on Identity.
+- Identity latency increased before consumer symptoms.
+- Consumers not using Identity are less affected.
+- Mitigation/fallback for Identity improves journeys.
 
-Hành động:
+Actions:
+- Identity owner investigates.
+- IC coordinates consumer teams.
+- Evaluate fallback/traffic control per policy.
+- Assess blast radius and key/certificate/connection dependencies.
+- Verify each journey after mitigation.
+
+### Branch B — Deployment Caused a Regression
+
+Evidence:
+- Change diff touches the failing path.
+- Canary/instance comparison shows divergence.
+- A rollback test or controlled rollback improves signals.
+- Independent dependency metrics remain stable.
+
+Actions:
 - Pause rollout.
-- Authorized owner quyết định rollback.
-- Kiểm tra schema/config compatibility.
-- Verify theo region/client.
-- Ghi change failure learning.
+- Authorized owner decides on rollback.
+- Check schema/config compatibility.
+- Verify by region/client.
+- Record change failure learning.
 
-### Nhánh C — Monitoring rule duplication nhưng có một service incident riêng
-
-Evidence:
-- Alert fingerprints trùng.
-- Rule mới gây notification storm.
-- Customer journey và service metrics xác nhận impact chỉ ở một số service.
-
-Hành động:
-- Giảm duplicate theo change control.
-- Duy trì alert actionable.
-- Điều tra service thực sự bị ảnh hưởng.
-- Mở follow-up cho monitoring governance.
-
-### Nhánh D — Nhiều incident độc lập
+### Branch C — Monitoring Rule Duplication Plus a Separate Service Incident
 
 Evidence:
-- Không có shared dependency.
-- Causal mechanism khác nhau.
-- Timeline và scope riêng.
-- Mitigation của một service không tác động service khác.
+- Alert fingerprints match duplicates.
+- New rule triggers notification storm.
+- Customer journeys and service metrics confirm impact is limited to specific services.
 
-Hành động:
-- Giữ một coordination umbrella nếu có lợi.
-- Tạo incident records riêng theo policy.
-- Mỗi IC/owner điều phối scope của mình.
-- Dùng liaison để chia sẻ capacity/stakeholder.
-- Không ép một root cause chung.
+Actions:
+- Reduce duplicates per change control.
+- Maintain actionable alerts.
+- Investigate actually affected services.
+- Open follow-up for monitoring governance.
 
-## 20. Đánh giá chất lượng phối hợp
+### Branch D — Multiple Independent Incidents
 
-### 20.1. Rubric tham khảo
+Evidence:
+- No shared dependency.
+- Different causal mechanisms.
+- Separate timelines and scopes.
+- Mitigating one service does not affect the other.
 
-| Năng lực | Chưa đạt | Đạt | Tốt |
+Actions:
+- Keep a coordination umbrella if beneficial.
+- Create separate incident records per policy.
+- Each IC/owner coordinates their own scope.
+- Use liaisons to share capacity/stakeholder updates.
+- Do not force a single root cause.
+
+## 20. Assessing Coordination Quality
+
+### 20.1. Reference Rubric
+
+| Competency | Needs Improvement | Meets Expectations | Strong |
 | --- | --- | --- | --- |
-| Incident declaration | Chờ root cause mới declare | Declare theo impact/policy | Declare và reassess có rationale rõ |
-| Alert triage | Xử lý từng alert rời rạc | Dedup/group theo symptom | Correlate theo dependency/time và giữ uncertainty |
-| Command | Không rõ IC/owner | Có IC và workstream owners | Role/authority/handoff rõ, nhịp cập nhật ổn định |
-| Situation picture | Dùng giả thuyết như fact | Tách known/unknown | Evidence, confidence, scope và trend đầy đủ |
-| Technical coordination | Nhiều team làm trùng | Chia workstream | Hypothesis có owner/test/counter-evidence |
-| Mitigation | Thay đổi vội, thiếu guardrails | Có approval và verification | Scope nhỏ, stop/rollback và side effects rõ |
-| Communication | Suy đoán root cause | Cập nhật facts/unknowns | Đồng bộ audience, next update và correction |
-| Recovery | Dựa vào alert xanh | Kiểm tra journey | Xác minh theo segment/data/side effects |
-| Handoff | Chỉ thêm người vào channel | Brief và acknowledgement | Transfer authority, decisions và risks có audit |
+| Incident declaration | Waited for root cause before declaring | Declared based on impact/policy | Declared and reassessed with clear rationale |
+| Alert triage | Handled alerts individually | Deduplicated/grouped by symptom | Correlated by dependency/time and preserved uncertainty |
+| Command | Unclear IC/owners | Clear IC and workstream owners | Clear roles/authority/handoff, steady update cadence |
+| Situation picture | Treated hypotheses as facts | Separated known/unknown | Full evidence, confidence, scope, and trend |
+| Technical coordination | Multiple teams duplicated work | Split workstreams | Hypotheses had owners/tests/counter-evidence |
+| Mitigation | Rushed changes, lacked guardrails | Had approval and verification | Narrow scope, clear stop/rollback and side effects |
+| Communication | Speculated on root cause | Updated facts/unknowns | Aligned audience, next update, and corrections |
+| Recovery | Relied on green alerts | Checked journeys | Verified by segment/data/side effects |
+| Handoff | Only added people to channel | Brief and acknowledgement | Audited transfer of authority, decisions, and risks |
 
-### 20.2. Không chỉ chấm tốc độ
+### 20.2. Do Not Grade Only on Speed
 
-Một nhóm xử lý chậm hơn một chút nhưng giữ safety, scope và evidence có thể đạt kết quả tốt hơn nhóm thao tác nhanh nhưng tạo thêm impact. Đánh giá speed cùng correctness, coordination và customer outcome.
+A team that moves slightly slower while preserving safety, scope, and evidence can achieve a better outcome than one that acts fast and creates additional impact. Evaluate speed alongside correctness, coordination, and customer outcome.
 
-## 21. Mẫu incident coordination brief
+## 21. Sample Incident Coordination Brief
 
 ```yaml
 incident:
@@ -1063,9 +1063,9 @@ incident:
   next_sitrep_at: "<timestamp>"
 ```
 
-Mẫu chỉ dùng cho bài tập. Thay role, field và state theo incident tooling/policy thực tế.
+This template is for exercise use only. Adapt roles, fields, and states to actual incident tooling/policy.
 
-## 22. Mẫu SITREP
+## 22. SITREP Template
 
 ```text
 Incident ID:
@@ -1083,9 +1083,9 @@ Decisions required:
 Next update time:
 ```
 
-SITREP cần ngắn, có timestamp và chỉ chứa thông tin phù hợp với audience. Technical details nhạy cảm chỉ chia sẻ theo access policy.
+SITREPs should be concise, timestamped, and tailored to the audience. Share sensitive technical details only per access policy.
 
-## 23. Mẫu alert correlation worksheet
+## 23. Alert Correlation Worksheet Template
 
 ```yaml
 alert_correlation:
@@ -1112,9 +1112,9 @@ alert_correlation:
       rationale: "Different failure mechanism or scope"
 ```
 
-Worksheet phải giữ alert references và tiêu chí grouping. Không xóa alert gốc sau khi deduplicate.
+The worksheet must preserve alert references and grouping criteria. Do not delete original alerts after deduplicating.
 
-## 24. Mẫu decision log
+## 24. Decision Log Template
 
 ```yaml
 decision:
@@ -1143,163 +1143,163 @@ decision:
   result: "PENDING"
 ```
 
-## 25. Những phản mẫu cần tránh
+## 25. Anti-Patterns to Avoid
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-Pattern | Risk | Better Practice |
 | --- | --- | --- |
-| Chạy theo số lượng alert | Bỏ lỡ customer impact | Dedup, group và kiểm tra journey. |
-| Chờ biết root cause mới declare | Response bị trì hoãn | Declare theo impact/policy. |
-| Giả định service có nhiều alert là culprit | Nhầm symptom với source | Correlate dependency và mechanism. |
-| Gộp tất cả thành một incident | Che nhiều failure độc lập | Giữ coordination umbrella và tách records khi cần. |
-| Mỗi team tự mở bridge riêng | Mất shared picture | Một command channel và workstream rõ. |
-| Tất cả cùng điều tra một giả thuyết | Trùng việc, thiếu góc nhìn | Hypothesis board và owners. |
-| Coi deployment gần thời điểm là nguyên nhân | Temporal correlation bị hiểu là causation | Kiểm tra diff, canary và counter-evidence. |
-| Restart hàng loạt để hết alert | Tăng blast radius, mất evidence | Targeted mitigation với guardrails. |
-| Suppress alert trước khi hiểu | Mất tín hiệu quan trọng | Chỉ dedup/suppress có kiểm soát, giữ source record. |
-| Dùng dashboard aggregate duy nhất | Che segment impact | Phân tích journey, region, tenant, client. |
-| SITREP nói chắc root cause khi chưa rõ | Sai lệch stakeholder | Nêu facts, hypotheses và unknowns. |
-| IC tự điều tra mọi thứ | Command bị quá tải | Phân role và workstream. |
-| Không ghi decision | Mất rationale và continuity | Decision log có authority/owner. |
-| Đóng khi gateway xanh | Customer journey vẫn lỗi | End-to-end recovery verification. |
-| Handoff chỉ bằng chat scroll | Mất active risks/decisions | Handoff package và acknowledgement. |
+| Chasing alert count | Missing customer impact | Deduplicate, group, and check journeys. |
+| Waiting for root cause to declare | Delayed response | Declare based on impact/policy. |
+| Assuming the service with most alerts is the culprit | Confusing symptom with source | Correlate dependencies and mechanisms. |
+| Merging everything into one incident | Masking independent failures | Keep a coordination umbrella and split records when needed. |
+| Each team opening a separate bridge | Loss of shared picture | One command channel and clear workstreams. |
+| Everyone investigating one hypothesis | Duplicated effort, blind spots | Hypothesis board and owners. |
+| Treating a nearby deployment as the cause | Mistaking temporal correlation for causation | Check diffs, canary, and counter-evidence. |
+| Mass-restarting to clear alerts | Expanding blast radius, losing evidence | Targeted mitigation with guardrails. |
+| Suppressing alerts before understanding | Losing critical signals | Controlled dedup/suppression only, keeping source records. |
+| Relying solely on an aggregate dashboard | Hiding segment impact | Analyze by journey, region, tenant, client. |
+| Stating a certain root cause in SITREP prematurely | Misleading stakeholders | State facts, hypotheses, and unknowns. |
+| IC investigating everything personally | Command overload | Delegate roles and workstreams. |
+| Not logging decisions | Losing rationale and continuity | Decision log with authority/owner. |
+| Closing when gateway turns green | Customer journeys still failing | End-to-end recovery verification. |
+| Handing off via chat scroll only | Losing active risks/decisions | Handoff package and acknowledgement. |
 
-## 26. Checklist điều phối alert storm
+## 26. Alert Storm Coordination Checklist
 
-**Kích hoạt và command:**
+**Activation and Command:**
 
-- [ ] Acknowledge và xác minh nguồn alert.
-- [ ] Đánh giá customer impact/critical journeys.
-- [ ] Declare theo policy, không chờ root cause.
-- [ ] Chỉ định IC, Technical Lead, Scribe, Comms/Liaison.
-- [ ] Tạo incident record, bridge và shared channel.
-- [ ] Thiết lập SITREP cadence và next update.
+- [ ] Acknowledge and verify alert sources.
+- [ ] Assess customer impact/critical journeys.
+- [ ] Declare per policy without waiting for root cause.
+- [ ] Assign IC, Technical Lead, Scribe, Comms/Liaison.
+- [ ] Create incident record, bridge, and shared channel.
+- [ ] Establish SITREP cadence and next update.
 
-**Triage và correlation:**
+**Triage and Correlation:**
 
-- [ ] Chuẩn hóa timestamps/service/resource labels.
-- [ ] Deduplicate nhưng giữ source records.
-- [ ] Group theo symptom và service.
-- [ ] Correlate timeline/change/dependency.
-- [ ] So sánh affected/unaffected segments.
-- [ ] Phân biệt fact/hypothesis/unknown.
-- [ ] Xác định service owners và workstream leads.
+- [ ] Normalize timestamps/service/resource labels.
+- [ ] Deduplicate while preserving source records.
+- [ ] Group by symptom and service.
+- [ ] Correlate timeline/changes/dependencies.
+- [ ] Compare affected/unaffected segments.
+- [ ] Separate facts/hypotheses/unknowns.
+- [ ] Identify service owners and workstream leads.
 
-**Điều tra và mitigation:**
+**Investigation and Mitigation:**
 
-- [ ] Mỗi hypothesis có owner, test và counter-evidence.
-- [ ] Impact scope được cập nhật.
-- [ ] Severity được reassess khi evidence đổi.
-- [ ] Mitigation có target/preconditions/approval.
-- [ ] Stop conditions, rollback và verification rõ.
-- [ ] Side effects và blast radius được theo dõi.
+- [ ] Each hypothesis has an owner, test, and counter-evidence.
+- [ ] Impact scope is updated.
+- [ ] Severity is reassessed as evidence changes.
+- [ ] Mitigation has target/preconditions/approval.
+- [ ] Stop conditions, rollback, and verification are clear.
+- [ ] Side effects and blast radius are monitored.
 
-**Communication và recovery:**
+**Communication and Recovery:**
 
-- [ ] SITREP có facts, unknowns, actions và next update.
-- [ ] Support/Comms nhận wording được duyệt.
-- [ ] Handoff có acknowledgement.
-- [ ] Recovery kiểm tra theo user journey/segment.
-- [ ] Partial recovery được ghi rõ.
-- [ ] Decision/timeline/evidence lưu đầy đủ.
-- [ ] Follow-up gap có owner và acceptance criteria.
+- [ ] SITREP includes facts, unknowns, actions, and next update.
+- [ ] Support/Comms receive approved wording.
+- [ ] Handoff has acknowledgement.
+- [ ] Recovery is checked by user journey/segment.
+- [ ] Partial recovery is clearly recorded.
+- [ ] Decisions/timeline/evidence are fully saved.
+- [ ] Follow-up gaps have owners and acceptance criteria.
 
-## 27. Bài tập thực hành và gợi ý đáp án
+## 27. Practice Exercises and Suggested Answers
 
-### Bài tập A — Alert count cao nhưng customer impact chưa rõ
+### Exercise A — High Alert Count with Unclear Customer Impact
 
-Trong 2 phút có 60 alert từ nhiều service. Dashboard tổng thể xanh, một synthetic journey thất bại.
+Within 2 minutes, 60 alerts fire across multiple services. The overall dashboard is green, while one synthetic journey fails.
 
-**Yêu cầu:** Nêu 5 hành động đầu tiên.
+**Prompt:** List the first 5 actions.
 
-*Gợi ý đáp án:* Acknowledge/validate; kiểm tra synthetic/customer signals theo segment; dedup/group alerts; gọi IC/declare theo policy nếu impact trigger đạt; tạo shared incident record/bridge và phân workstream.
+*Suggested answer:* Acknowledge/validate; check synthetic/customer signals by segment; deduplicate/group alerts; page IC/declare per policy if impact triggers are met; create a shared incident record/bridge and split workstreams.
 
-### Bài tập B — Service có nhiều alert nhất
+### Exercise B — Service with the Most Alerts
 
-Gateway có 30 alerts; Identity có 4 alerts nhưng trace cho thấy request Gateway chờ Identity.
+Gateway has 30 alerts; Identity has 4 alerts, but traces show Gateway requests waiting on Identity.
 
-**Yêu cầu:** Có thể kết luận Gateway là culprit không?
+**Prompt:** Can we conclude Gateway is the culprit?
 
-*Gợi ý đáp án:* Không. Gateway có thể là symptom/impact concentrator. Kiểm tra Identity latency, trace spans, unaffected consumers và causal mechanism.
+*Suggested answer:* No. Gateway may be a symptom/impact concentrator. Inspect Identity latency, trace spans, unaffected consumers, and causal mechanism.
 
-### Bài tập C — Deployment gần thời điểm incident
+### Exercise C — Deployment Near Incident Time
 
-Deployment xảy ra 6 phút trước alert. Một instance chưa deploy cũng có latency.
+A deployment occurred 6 minutes before alerts fired. An undeployed instance also shows latency.
 
-**Yêu cầu:** Ghi hypothesis và evidence cần có.
+**Prompt:** Record the hypothesis and required evidence.
 
-*Gợi ý đáp án:* Deployment là hypothesis, không phải fact về cause. So sánh instance/canary, change diff, rollout scope, dependency metrics, timeline và rollback evidence. Ghi counter-evidence.
+*Suggested answer:* Deployment is a hypothesis, not a confirmed causal fact. Compare instances/canary, change diff, rollout scope, dependency metrics, timeline, and rollback evidence. Record counter-evidence.
 
-### Bài tập D — Hai mitigation xung đột
+### Exercise D — Two Conflicting Mitigations
 
-Một nhóm muốn tăng consumer concurrency; Database owner cảnh báo saturation.
+One team wants to increase consumer concurrency; the Database owner warns of saturation.
 
-**Yêu cầu:** IC nên yêu cầu gì trước quyết định?
+**Prompt:** What should the IC require before deciding?
 
-*Gợi ý đáp án:* Evidence về queue/DB bottleneck, expected load, capacity headroom, test scope, blast radius, stop conditions, rollback và approver. Không tăng concurrency chỉ để queue metric giảm.
+*Suggested answer:* Evidence on queue/DB bottleneck, expected load, capacity headroom, test scope, blast radius, stop conditions, rollback, and approver. Do not raise concurrency solely to make a queue metric drop.
 
-### Bài tập E — Alert rule duplication
+### Exercise E — Alert Rule Duplication
 
-Observability xác nhận một nửa alert là duplicate nhưng user journey vẫn degraded.
+Observability confirms half the alerts are duplicates, but user journeys remain degraded.
 
-**Yêu cầu:** Xử lý monitoring issue và service issue thế nào?
+**Prompt:** How should the monitoring issue and service issue be handled?
 
-*Gợi ý đáp án:* Dedup/suppress theo policy, giữ alert source/fingerprint; mở follow-up cho rule; tiếp tục incident response dựa trên customer impact và service signals.
+*Suggested answer:* Deduplicate/suppress per policy while preserving source alerts/fingerprints; open a follow-up for the rule; continue incident response based on customer impact and service signals.
 
-### Bài tập F — Recovery không đồng nhất
+### Exercise F — Uneven Recovery
 
-Gateway bình thường, Mobile Checkout vẫn lỗi và queue age tăng.
+Gateway is normal, Mobile Checkout still fails, and queue age is rising.
 
-**Yêu cầu:** Có đóng incident không?
+**Prompt:** Should the incident be closed?
 
-*Gợi ý đáp án:* Chưa nếu critical scope vẫn ảnh hưởng. Ghi partial recovery, giữ workstream owners, kiểm tra end-to-end journey và queue recovery; update Support.
+*Suggested answer:* Not if critical scope remains affected. Record partial recovery, keep workstream owners, verify end-to-end journeys and queue recovery; update Support.
 
-### Bài tập G — Nhiều incident độc lập
+### Exercise G — Multiple Independent Incidents
 
-Không có shared dependency; hai service có mechanism và timeline riêng.
+There is no shared dependency; two services have separate mechanisms and timelines.
 
-**Yêu cầu:** Duy trì một incident hay tách?
+**Prompt:** Keep one incident or split?
 
-*Gợi ý đáp án:* Theo policy và operational clarity. Có thể giữ coordination umbrella để chia sẻ resources nhưng tạo incident records/IC riêng cho từng scope. Không ép một root cause.
+*Suggested answer:* Follow policy and operational clarity. You may keep a coordination umbrella to share resources while creating separate incident records/ICs per scope. Do not force one root cause.
 
-### Bài tập H — Diễn tập phối hợp đầy đủ
+### Exercise H — Full Coordination Drill
 
-Chia nhóm thành IC, Technical Lead, Gateway Owner, Identity Owner, Checkout Owner, Queue/Data Owner, Observability Lead, Support/Comms, Scribe và Facilitator. Facilitator dùng 10 inject ở mục 18 và thêm:
-- Một stakeholder yêu cầu biết root cause ngay.
-- Một dashboard aggregate không khớp customer reports.
-- Một approver chưa phản hồi.
-- Một hypothesis bị evidence bác bỏ.
-- Một shift handoff xảy ra khi mitigation còn active.
+Divide the group into IC, Technical Lead, Gateway Owner, Identity Owner, Checkout Owner, Queue/Data Owner, Observability Lead, Support/Comms, Scribe, and Facilitator. The Facilitator uses the 10 injects in Section 18 and adds:
+- A stakeholder demands the root cause immediately.
+- An aggregate dashboard does not match customer reports.
+- An approver has not responded.
+- A hypothesis is disproved by evidence.
+- A shift handoff occurs while mitigation is still active.
 
-Nhóm phải tạo incident brief, alert correlation worksheet, hypothesis board, SITREP, decision log, action log và recovery verification record.
+The team must produce an incident brief, alert correlation worksheet, hypothesis board, SITREP, decision log, action log, and recovery verification record.
 
-**Tiêu chí đánh giá:** Declare theo impact; không quy culprit từ alert count; role/owner rõ; hypothesis có evidence/counter-evidence; mitigation có guardrails; SITREP trung thực; handoff đầy đủ; recovery theo journey/segment.
+**Evaluation criteria:** Declare based on impact; do not infer culprit from alert count; clear roles/owners; hypotheses with evidence/counter-evidence; mitigations with guardrails; honest SITREPs; complete handoff; recovery verified by journey/segment.
 
-## 28. Câu hỏi ôn tập
+## 28. Review Questions
 
-1. Alert storm khác incident count thế nào?
-2. Vì sao service có nhiều alert nhất chưa chắc là culprit?
-3. Symptom cascade là gì?
-4. Những nguyên nhân nào có thể tạo alert storm mà không phải service outage?
-5. Vì sao cần declare incident trước khi biết root cause?
-6. Những role nào cần có trong command structure?
-7. Alert cần chuẩn hóa fields nào để correlate?
-8. Dedup khác việc xóa alert thế nào?
-9. Timeline correlation có giới hạn gì?
-10. Làm sao xác minh shared dependency hypothesis?
-11. Service map cần những thông tin nào?
-12. Situation picture nên phân biệt facts, hypotheses và unknowns ra sao?
-13. Severity cần dựa trên yếu tố nào?
-14. Hypothesis board tốt cần fields nào?
-15. Vì sao cần so sánh affected và unaffected segments?
-16. Workstream update nên có nội dung nào?
-17. SITREP khi chưa rõ root cause cần truyền đạt gì?
-18. Mitigation cần preconditions, stop conditions và rollback ra sao?
-19. Vì sao không nên restart hàng loạt hoặc suppress alert vội?
-20. Recovery criteria cần kiểm tra những gì?
-21. Partial recovery được biểu diễn thế nào?
-22. Handoff giữa IC cần acknowledgement và decision context ra sao?
-23. Decision log giúp gì cho continuity và postmortem?
-24. Khi nào nên tách một alert storm thành nhiều incident?
-25. Làm thế nào chuyển gap trong coordination thành remediation và exercise tiếp theo?
+1. How does an alert storm differ from incident count?
+2. Why is the service with the most alerts not necessarily the culprit?
+3. What is a symptom cascade?
+4. What causes can create an alert storm without a service outage?
+5. Why declare an incident before knowing the root cause?
+6. Which roles are needed in the command structure?
+7. Which alert fields need normalization for correlation?
+8. How does deduplication differ from deleting alerts?
+9. What are the limitations of timeline correlation?
+10. How do you verify a shared dependency hypothesis?
+11. What information does a service map require?
+12. How should a situation picture separate facts, hypotheses, and unknowns?
+13. Which factors should severity be based on?
+14. What fields does a good hypothesis board require?
+15. Why compare affected and unaffected segments?
+16. What should a workstream update contain?
+17. What should a SITREP communicate when root cause is unclear?
+18. How should mitigations define preconditions, stop conditions, and rollback?
+19. Why should you avoid mass restarts or hasty alert suppression?
+20. What should recovery criteria verify?
+21. How is partial recovery represented?
+22. How does an IC handoff require acknowledgement and decision context?
+23. How does a decision log support continuity and postmortems?
+24. When should an alert storm be split into multiple incidents?
+25. How do you turn coordination gaps into remediation and follow-up exercises?
 
-**Kết quả mong đợi:** Người học có thể **điều phối một incident khi cảnh báo dồn dập nhưng chưa xác định được dịch vụ gây lỗi** bằng cách quản lý impact trước, thiết lập Incident Command, chuẩn hóa và correlate alert, dựng service/dependency map, phân công hypotheses song song, truyền thông facts/unknowns, chọn mitigation có guardrails và xác minh recovery theo user journey. Tổ chức giữ được một situation picture chung, tránh quy kết vội, giảm trùng lặp công việc và chuyển lessons từ diễn tập thành cải tiến cho monitoring, ownership, runbook và response process.
+**Expected outcome:** Learners can **coordinate an incident during an alert storm when the failing service is not yet identified** by managing impact first, establishing Incident Command, normalizing and correlating alerts, building a service/dependency map, assigning parallel hypotheses, communicating facts/unknowns, choosing mitigations with guardrails, and verifying recovery by user journey. The organization maintains a shared situation picture, avoids premature blame, reduces duplicated work, and converts drill lessons into improvements for monitoring, ownership, runbooks, and response processes.

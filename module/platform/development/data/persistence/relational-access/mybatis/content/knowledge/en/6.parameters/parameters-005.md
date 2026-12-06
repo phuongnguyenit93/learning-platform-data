@@ -1,46 +1,46 @@
-# Tên tham số thực, tùy chọn biên dịch và useActualParamName
+# Actual Parameter Names, Compiler Options, and useActualParamName
 
-## 1. Vì sao tên trong mã Java có thể không dùng được trong XML?
+## 1. Why Might Names in Java Source Not Work in XML?
 
-Giả sử Mapper khai báo:
+Suppose a Mapper declares:
 
 ```java
 List<Invoice> findByTenantAndStatus(long tenantId, String status);
 ```
 
-Người viết thường muốn dùng `#{tenantId}` và `#{status}` trong SQL. Tuy nhiên, tên nhìn thấy trong mã nguồn Java không mặc nhiên được lưu trong file `.class` theo cách Java reflection có thể đọc.
+Developers often want to write `#{tenantId}` and `#{status}` in SQL. However, names visible in Java source code are not automatically stored in `.class` files in a way Java reflection can read.
 
-Trong chương **Tham số** của module **MYBATIS**, ba yếu tố cần phân biệt là:
+In the **Parameters** chapter of the **MYBATIS** module, three elements must be distinguished:
 
-- **Tên thực của tham số:** tên khai báo trong mã nguồn, chẳng hạn `tenantId`.
-- **Metadata biên dịch:** thông tin tên được giữ trong bytecode, thường thông qua tùy chọn `-parameters` của Java compiler.
-- **Quy tắc đặt tên của MyBatis:** cấu hình `useActualParamName`, annotation `@Param` và các tên bổ sung mà MyBatis cung cấp.
+- **Actual parameter name:** the name declared in source code, such as `tenantId`.
+- **Compiler metadata:** name information preserved in bytecode, typically via the Java compiler's `-parameters` option.
+- **MyBatis naming rules:** the `useActualParamName` setting, the `@Param` annotation, and fallback/generic names provided by MyBatis.
 
-MyBatis giúp ứng dụng Java chủ động viết SQL rồi ánh xạ tham số, kết quả nhất quán. Muốn liên kết tham số ổn định, cần xác định tên nào thực sự có trong đối tượng tham số khi SQL được xử lý, thay vì chỉ đối chiếu với dòng mã nguồn đang mở trong IDE.
+MyBatis helps Java applications write SQL directly and map parameters and results consistently. For stable parameter binding, you need to identify which names actually exist on the parameter object when SQL is processed, rather than looking only at the source file open in your IDE.
 
-## 2. Mô hình liên kết tên tham số
+## 2. Parameter Name Resolution Model
 
 ```mermaid
 flowchart TD
-    A[Đối số của lời gọi Mapper] --> B{Có annotation Param?}
-    B -->|Có| C[Dùng tên được khai báo bằng Param]
-    B -->|Không| D{Có sử dụng tên reflection?}
-    D -->|Có| E[Đọc tên mà bytecode cung cấp]
-    D -->|Không| F[Dùng cơ chế tên dự phòng]
-    C --> G[Đối tượng tham số đưa tới SQL]
+    A[Mapper call arguments] --> B{Has Param annotation?}
+    B -->|Yes| C[Use name declared by Param]
+    B -->|No| D{Use reflection names?}
+    D -->|Yes| E[Read name provided by bytecode]
+    D -->|No| F[Use fallback naming mechanism]
+    C --> G[Parameter object passed to SQL]
     E --> G
     F --> G
-    G --> H[Biểu thức trong XML và parameter mapping]
-    H --> I[Gán giá trị vào JDBC statement]
+    G --> H[XML expressions and parameter mappings]
+    H --> I[Assign values to JDBC statement]
 ```
 
-Sơ đồ mô tả việc chọn tên. Hình dạng cuối cùng của đối tượng tham số còn phụ thuộc có một hay nhiều đối số, đối số là scalar, DTO hay collection và có `@Param` hay không.
+The diagram outlines how names are chosen. The final shape of the parameter object also depends on whether there is one or multiple arguments, whether an argument is a scalar, DTO, or collection, and whether `@Param` is used.
 
-Một điểm quan trọng: **không phải mọi lời gọi đều được MyBatis bọc thành map chứa tên biến Java**. Một DTO duy nhất không có `@Param` thường được truyền trực tiếp, còn nhiều đối số thường được tổ chức thành cấu trúc có tên.
+An important point: **not every call is wrapped by MyBatis into a map containing Java variable names**. A single DTO without `@Param` is usually passed directly, whereas multiple arguments are typically organized into a named structure.
 
-## 3. useActualParamName điều khiển điều gì?
+## 3. What Does useActualParamName Control?
 
-Trong `mybatis-config.xml`:
+In `mybatis-config.xml`:
 
 ```xml
 <settings>
@@ -48,59 +48,59 @@ Trong `mybatis-config.xml`:
 </settings>
 ```
 
-Thiết lập này cho phép MyBatis sử dụng tên tham số mà reflection cung cấp khi nó cần xác định tên cho đối số không có `@Param`. Trong MyBatis 3 có hỗ trợ thiết lập này, giá trị mặc định là `true`.
+This setting allows MyBatis to use parameter names provided by reflection when it needs to resolve names for arguments without `@Param`. In MyBatis 3 versions supporting this setting, the default value is `true`.
 
-Nó không thực hiện các việc sau:
+It does not do any of the following:
 
-- Không đọc ngược file mã nguồn để lấy tên biến.
-- Không tạo lại metadata đã mất ở bước biên dịch hoặc làm rối mã.
-- Không sửa tên property của DTO.
-- Không đổi các key mà ứng dụng chủ động đặt trong một Map.
-- Không làm XML tự cập nhật khi người viết đổi tên biến Java.
+- Does not read source files backwards to recover variable names.
+- Does not recreate metadata lost at compile time or during obfuscation.
+- Does not change DTO property names.
+- Does not rename keys that the application explicitly placed in a `Map`.
+- Does not automatically update XML when a developer renames a Java variable.
 
-Để dùng tên nguồn như `tenantId` cho Mapper Java theo cơ chế reflection, cần bytecode chứa metadata tên tương ứng. `useActualParamName=true` và tùy chọn biên dịch giữ tên phải phối hợp với nhau.
+To use source names like `tenantId` for a Java Mapper via reflection, the bytecode must contain the corresponding name metadata. `useActualParamName=true` and the compiler flag that preserves names must work together.
 
-Có thể cấu hình bằng Java trong giai đoạn bootstrap:
+You can configure it in Java during bootstrap:
 
 ```java
 configuration.setUseActualParamName(true);
 ```
 
-Không thay setter này qua lại theo từng request. Đây là thiết lập của cấu hình dùng chung, không phải cách đặt tên riêng cho một lời gọi đang chạy.
+Do not toggle this setter back and forth per request. It is a shared configuration setting, not a way to name a single in-flight call.
 
-## 4. -parameters khác với thông tin debug
+## 4. -parameters vs. Debug Information
 
-### 4.1. Metadata phục vụ reflection
+### 4.1. Metadata for Reflection
 
-Tùy chọn Java compiler:
+The Java compiler option:
 
 ```text
 -parameters
 ```
 
-lưu tên tham số vào metadata phù hợp của file `.class`. Reflection có thể kiểm tra tên và việc tên thực có hiện diện hay không bằng `java.lang.reflect.Parameter`.
+stores parameter names in the appropriate `.class` file metadata. Reflection can inspect the name and check whether the actual name is present via `java.lang.reflect.Parameter`.
 
-Nếu không có metadata đó, reflection thường cung cấp tên tổng hợp như `arg0`, `arg1`. Việc IDE hiển thị `tenantId` từ mã nguồn không chứng minh runtime cũng đọc được tên đó.
+Without that metadata, reflection typically supplies synthetic names such as `arg0` and `arg1`. Seeing `tenantId` in an IDE from source code does not prove the runtime can read that name.
 
-### 4.2. -g không thay thế -parameters
+### 4.2. -g Does Not Replace -parameters
 
-Thông tin debug như `LocalVariableTable` không phải cùng hợp đồng với metadata `MethodParameters` mà reflection sử dụng để cung cấp tên tham số.
+Debug information such as `LocalVariableTable` does not follow the same contract as the `MethodParameters` metadata that reflection uses to expose parameter names.
 
-Vì vậy, bật debug hoặc biên dịch “có đủ thông tin cho debugger” không tự bảo đảm MyBatis đọc được tên thực của Mapper interface. Đặc biệt, phương thức abstract của interface không có thân phương thức như một method Java thông thường để dựa vào bảng biến cục bộ.
+Therefore, enabling debug symbols or compiling "with enough info for the debugger" does not guarantee MyBatis can read actual names from a Mapper interface. In particular, abstract interface methods have no method body to supply a local variable table.
 
-### 4.3. Tùy chọn phải áp dụng ở module biên dịch interface
+### 4.3. The Flag Must Be Applied in the Module Compiling the Interface
 
-Nếu Mapper nằm trong module thư viện, cần áp dụng tùy chọn giữ tên tại nơi module đó được biên dịch. Bật tùy chọn ở ứng dụng sử dụng thư viện không thay đổi bytecode đã được đóng gói sẵn trong JAR của thư viện.
+If the Mapper lives in a library module, the name-retention option must be applied where that module is compiled. Enabling the flag in the consuming application does not alter bytecode already packaged inside the library JAR.
 
-Tương tự, một dependency bên ngoài không có metadata tên sẽ không tự có tên thực chỉ vì ứng dụng chính dùng `useActualParamName=true`.
+Likewise, an external dependency without parameter-name metadata will not magically acquire actual names just because the main application sets `useActualParamName=true`.
 
-## 5. Cấu hình compiler trong dự án Java
+## 5. Compiler Configuration in Java Projects
 
-Các đoạn sau minh họa cấu hình build; chọn cách phù hợp với dự án, không ghép các hệ build vào nhau.
+The following snippets illustrate build configurations; choose the one matching your project rather than mixing build systems.
 
 ### 5.1. Maven Compiler Plugin
 
-Một cấu hình thường dùng:
+A commonly used configuration:
 
 ```xml
 <build>
@@ -116,9 +116,9 @@ Một cấu hình thường dùng:
 </build>
 ```
 
-Phiên bản plugin được dự án quản lý. Cần dùng phiên bản hỗ trợ tùy chọn tương ứng và xác nhận cấu hình thực sự áp dụng cho module chứa Mapper.
+The plugin version is managed by the project. Use a version that supports the option and verify the configuration actually applies to the module containing the Mappers.
 
-### 5.2. Gradle với Groovy DSL
+### 5.2. Gradle with Groovy DSL
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -126,44 +126,44 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Đây là cấu hình compiler cho các task JavaCompile được áp dụng trong dự án. Nếu build nhiều module, cần bảo đảm module chứa interface nhận cấu hình đó.
+This configures compiler options for the project's `JavaCompile` tasks. In a multi-module build, verify that the module holding the Mapper interfaces receives this configuration.
 
-### 5.3. Biên dịch trực tiếp
+### 5.3. Direct Compilation
 
-Với một ví dụ Java đơn giản, tùy chọn được truyền trực tiếp cho `javac`:
+For a simple Java example, pass the option directly to `javac`:
 
 ```text
 javac -parameters ...
 ```
 
-Dấu `...` đại diện classpath và các file đầu vào của dự án, không phải một lệnh hoàn chỉnh để sao chép chạy nguyên trạng.
+The `...` represents the project's classpath and input files, not a complete command to copy and run verbatim.
 
-Sau khi thay cấu hình, cần biên dịch lại artifact chứa Mapper và triển khai đúng artifact mới. Khởi động lại trên cùng JAR cũ không làm metadata xuất hiện.
+After changing the configuration, recompile the artifact containing the Mapper and deploy the updated artifact. Restarting with the same old JAR will not make the metadata appear.
 
-## 6. Bảng hành vi cho nhiều tham số thông thường
+## 6. Behavior Table for Multiple Ordinary Parameters
 
-Xét phương thức không có tham số điều khiển đặc biệt:
+Consider a method with no special control parameters:
 
 ```java
 List<Invoice> findByTenantAndStatus(long tenantId, String status);
 ```
 
-Bảng dưới đây mô tả cách đặt tên thường gặp của MyBatis 3 sử dụng reflection hiện đại:
+The table below describes typical naming behavior in MyBatis 3 using modern reflection:
 
-| Khai báo/cấu hình | Metadata tên nguồn | Những tên tiêu biểu có thể dùng |
+| Declaration / Configuration | Source Name Metadata | Typical Available Names |
 | --- | --- | --- |
-| Không `@Param`, `useActualParamName=true` | Có `-parameters` | `tenantId`, `status`, cùng alias tổng quát `param1`, `param2` |
-| Không `@Param`, `useActualParamName=true` | Không có tên nguồn | Thường là `arg0`, `arg1`, cùng `param1`, `param2` |
-| Không `@Param`, `useActualParamName=false` | Có hoặc không | Tên dự phòng dạng `0`, `1`, cùng `param1`, `param2` |
-| Có `@Param("tenantId")`, `@Param("status")` | Có hoặc không | `tenantId`, `status`, cùng alias tổng quát khi không có xung đột tên |
+| No `@Param`, `useActualParamName=true` | `-parameters` present | `tenantId`, `status`, plus generic aliases `param1`, `param2` |
+| No `@Param`, `useActualParamName=true` | No source names | Typically `arg0`, `arg1`, plus `param1`, `param2` |
+| No `@Param`, `useActualParamName=false` | Present or absent | Fallback names such as `0`, `1`, plus `param1`, `param2` |
+| With `@Param("tenantId")`, `@Param("status")` | Present or absent | `tenantId`, `status`, plus generic aliases when there are no name conflicts |
 
-Bảng chỉ dùng hai đối số thông thường để dễ quan sát. Không suy rộng chỉ số `arg0`, `arg1` theo cùng cách khi có thêm `RowBounds` hoặc `ResultHandler`, vì các tham số đặc biệt có cách tham gia quá trình đặt tên riêng.
+The table uses two ordinary arguments for clarity. Do not extrapolate indices like `arg0` and `arg1` in the same way when `RowBounds` or `ResultHandler` are also present, because special parameters participate differently in naming.
 
-Các alias như `param1` có thể tiện cho chẩn đoán, nhưng thường làm SQL kém rõ nghĩa hơn tên nghiệp vụ. Tên dự phòng dạng số hoặc `arg0` còn phụ thuộc cách khai báo và môi trường biên dịch; không chọn chúng làm quy ước chính cho Mapper có nhiều điều kiện.
+Aliases such as `param1` can be handy for diagnostics, but they usually make SQL less readable than business names. Numeric fallback names or `arg0` also depend on declaration details and build environments; do not choose them as the primary convention for Mappers with multiple conditions.
 
-## 7. @Param thiết lập tên SQL tường minh
+## 7. @Param Establishes Explicit SQL Names
 
-Cách khai báo ổn định cho ví dụ:
+Stable declaration for the example:
 
 ```java
 package com.example.persistence;
@@ -180,27 +180,27 @@ public interface InvoiceMapper {
 }
 ```
 
-XML dùng:
+XML uses:
 
 ```xml
 WHERE tenant_id = #{tenantId}
   AND status = #{status}
 ```
 
-Tên trong `@Param` là hợp đồng tường minh với SQL. Có thể đổi tên biến Java để cải thiện mã nguồn mà giữ nguyên tên annotation nếu chưa muốn đổi hợp đồng SQL.
+The name in `@Param` is an explicit contract with SQL. You can rename Java variables to improve source readability while keeping annotation names unchanged if you do not want to alter the SQL contract.
 
-Những lưu ý quan trọng:
+Key reminders:
 
-- Import đúng `org.apache.ibatis.annotations.Param`.
-- Không đặt hai đối số cùng một tên annotation.
-- Tránh dùng các tên dễ xung đột với alias tổng quát như `param1` cho mục đích khác.
-- Nếu chỉ annotate một phần các đối số, phần còn lại vẫn cần cơ chế suy ra tên; nên nhất quán cho các đối số nghiệp vụ được SQL sử dụng.
+- Import the right `org.apache.ibatis.annotations.Param`.
+- Do not assign the same annotation name to two arguments.
+- Avoid names that clash easily with generic aliases like `param1` for unrelated purposes.
+- If you annotate only some arguments, the rest still depend on name inference; be consistent across business arguments used by SQL.
 
-`useActualParamName=false` không vô hiệu hóa tên do `@Param` cung cấp. Annotation vẫn là nguồn tên tường minh, không phụ thuộc metadata tên nguồn.
+`useActualParamName=false` does not disable names supplied by `@Param`. The annotation remains an explicit source of names regardless of source-name metadata.
 
-## 8. Ví dụ truy vấn hóa đơn có thể kiểm tra được
+## 8. Testable Invoice Query Example
 
-### 8.1. Dữ liệu mẫu
+### 8.1. Sample Data
 
 ```sql
 CREATE TABLE invoice (
@@ -220,9 +220,9 @@ INSERT INTO invoice (id, tenant_id, status, total_amount)
 VALUES (103, 9, 'OPEN', 250.00);
 ```
 
-Lời gọi `(7L, "OPEN")` phải chỉ trả hóa đơn `101`. Dữ liệu có cả tenant khác và trạng thái khác để phát hiện việc một tham số bị bỏ qua.
+Calling `(7L, "OPEN")` must return only invoice `101`. The data includes another tenant and another status so a dropped parameter can be detected.
 
-### 8.2. Đối tượng kết quả
+### 8.2. Result Object
 
 ```java
 package com.example.domain;
@@ -250,7 +250,7 @@ public class Invoice {
 
 ### 8.3. Mapper XML
 
-Tài nguyên `mapper/InvoiceMapper.xml` dùng interface có `@Param` ở phần trước:
+Resource `mapper/InvoiceMapper.xml` using the interface with `@Param` from the previous section:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -275,19 +275,19 @@ Tài nguyên `mapper/InvoiceMapper.xml` dùng interface có `@Param` ở phần 
 </mapper>
 ```
 
-Với nhiều đối số, không cần khai báo một `parameterType` giả định rằng đối tượng đầu vào là Invoice. MyBatis tổ chức các đối số thành cấu trúc tham số thích hợp; `parameterType` trong XML không tạo tên `tenantId` và cũng không thay cho `@Param`.
+With multiple arguments, do not declare a `parameterType` assuming the input object is `Invoice`. MyBatis organizes the arguments into an appropriate parameter structure; `parameterType` in XML does not create the name `tenantId` and does not replace `@Param`.
 
-### 8.4. Hai phương án cấu hình cần hiểu
+### 8.4. Two Configuration Options to Understand
 
-**Phương án có tên tường minh:** giữ `@Param` như ví dụ; SQL không phụ thuộc việc compiler giữ tên biến nguồn.
+**Explicitly named option:** keep `@Param` as shown; SQL does not depend on the compiler retaining source variable names.
 
-**Phương án dựa vào tên thực:** bỏ `@Param`, giữ tên phương thức `tenantId` và `status`, bật `useActualParamName=true` và biên dịch Mapper với `-parameters`. XML có thể giữ nguyên, nhưng việc đổi tên biến Java lúc này cũng có thể làm đổi hợp đồng với XML.
+**Actual-name option:** remove `@Param`, keep method parameter names `tenantId` and `status`, enable `useActualParamName=true`, and compile the Mapper with `-parameters`. The XML can remain unchanged, though renaming the Java variables now changes the contract with XML.
 
-Hai phương án là các lựa chọn thay thế để so sánh. Không khai báo hai phương thức cùng chữ ký trong một interface để thử cả hai.
+These two options are alternatives to compare. Do not declare two methods with the same signature in one interface to try both at once.
 
-### 8.5. Kiểm tra đầu vào và kết quả
+### 8.5. Verifying Input and Result
 
-Với factory đã nạp Mapper và dữ liệu mẫu:
+With a factory that has loaded the Mapper and sample data:
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -296,25 +296,25 @@ try (SqlSession session = factory.openSession()) {
 
     if (invoices.size() != 1
             || !Long.valueOf(101L).equals(invoices.get(0).getId())) {
-        throw new IllegalStateException("Sai liên kết tenantId hoặc status");
+        throw new IllegalStateException("Incorrect tenantId or status binding");
     }
 }
 ```
 
-Log JDBC mong đợi có cấu trúc tương tự:
+Expected JDBC log structure looks like:
 
 ```text
 Preparing: SELECT id, tenant_id, status, total_amount FROM invoice WHERE tenant_id = ? AND status = ? ORDER BY id
 Parameters: 7(Long), OPEN(String)
 ```
 
-Định dạng log tùy backend. SQL và thứ tự giá trị gán cần khớp hai biểu thức tham số, không chỉ dừng ở việc Mapper không ném ngoại lệ.
+Log formatting depends on the logging backend. The SQL and order of bound values must match both parameter expressions, going beyond merely checking that the Mapper throws no exception.
 
-Tham số tenant trong ứng dụng thật phải được lấy từ ngữ cảnh đã kiểm tra quyền phù hợp. Đặt tên tham số đúng không tự thay thế kiểm soát quyền truy cập dữ liệu.
+In a real application, the tenant parameter must come from an appropriately authorized context. Naming parameters correctly does not replace data access control.
 
-## 9. Một DTO duy nhất: tên property khác tên biến phương thức
+## 9. A Single DTO: Property Names Differ from Method Variable Names
 
-Giả sử có lớp điều kiện:
+Suppose we have a criteria class:
 
 ```java
 package com.example.query;
@@ -330,79 +330,79 @@ public class InvoiceFilter {
 }
 ```
 
-### 9.1. Không có @Param
+### 9.1. Without @Param
 
 ```java
 List<Invoice> findByFilter(InvoiceFilter filter);
 ```
 
-Với một DTO không có annotation, MyBatis thông thường truyền chính DTO làm đối tượng tham số. XML truy cập property trực tiếp:
+With a single unannotated DTO, MyBatis normally passes the DTO itself as the parameter object. XML accesses properties directly:
 
 ```xml
 WHERE tenant_id = #{tenantId}
   AND status = #{status}
 ```
 
-Không tự dùng `#{filter.tenantId}` chỉ vì biến Java có tên `filter`. Bật `-parameters` và `useActualParamName=true` cũng không tự bọc DTO duy nhất thành một map có key filter theo cách đó.
+Do not write `#{filter.tenantId}` just because the Java variable is named `filter`. Enabling `-parameters` and `useActualParamName=true` does not automatically wrap a single DTO in a map keyed by `filter` that way.
 
-### 9.2. Có tên bọc bằng @Param
+### 9.2. Wrapped with @Param
 
 ```java
 List<Invoice> findByNamedFilter(@Param("filter") InvoiceFilter filter);
 ```
 
-Lúc này XML truy cập qua tên đã đặt:
+Now XML accesses properties through the assigned name:
 
 ```xml
 WHERE tenant_id = #{filter.tenantId}
   AND status = #{filter.status}
 ```
 
-Đây là thay đổi hình dạng tham số, không chỉ thêm tài liệu cho người đọc. Khi thêm `@Param` vào một DTO duy nhất, cần đối chiếu lại các đường dẫn property trong XML và điều kiện SQL động.
+This is a change in parameter shape, not merely documentation for the reader. When adding `@Param` to a single DTO, review all property paths in XML and dynamic SQL conditions.
 
-### 9.3. Map duy nhất dùng key do ứng dụng cung cấp
+### 9.3. A Single Map Uses Keys Supplied by the Application
 
-Nếu phương thức nhận một Map duy nhất không có tên bọc, các biểu thức thường truy cập key trong map. Đổi `useActualParamName` không tự đổi key `tenantId` thành tên biến `filters` của phương thức.
+If a method accepts a single `Map` without a wrapper name, expressions normally access keys inside the map. Changing `useActualParamName` does not automatically turn the key `tenantId` into the method's `filters` variable name.
 
-Khi dùng Map, ứng dụng vẫn phải giữ đúng chính tả và kiểu value. DTO phù hợp hơn khi tập điều kiện có cấu trúc ổn định và cần kiểm tra kiểu rõ ràng.
+When using a `Map`, the application must maintain exact key spelling and value types. A DTO is more appropriate when the filter set has a stable structure and requires clear type checking.
 
-## 10. Một scalar duy nhất có quy tắc riêng
+## 10. A Single Scalar Has Its Own Rule
 
 ```java
 Invoice findById(long id);
 ```
 
-Với một giá trị đơn giản mà MyBatis có TypeHandler phù hợp, đối tượng tham số có thể là chính giá trị đó. Cơ chế gán tham số có thể sử dụng trực tiếp giá trị scalar mà không cần tra một property id trên một bean.
+For a simple value that MyBatis has a suitable `TypeHandler` for, the parameter object can be that value itself. The parameter assignment mechanism can use the scalar value directly without looking up an `id` property on a bean.
 
-Vì vậy, một placeholder chạy được trong trường hợp scalar duy nhất không chứng minh metadata tên thực đã được lưu. Không dùng việc `#{id}` tình cờ chạy ở method này để kết luận method nhiều tham số cũng sẽ dùng được tên nguồn.
+Thus, a placeholder working in a single-scalar method does not prove that actual-name metadata was preserved. Do not take `#{id}` working here as proof that a multi-argument method will also resolve source names.
 
-Nếu muốn hợp đồng tên tường minh, có thể viết:
+If you want an explicit name contract, you can write:
 
 ```java
 Invoice findById(@Param("id") long id);
 ```
 
-Sau đó dùng `#{id}` nhất quán. Khi viết điều kiện SQL động, `_parameter` cũng là khái niệm khác với một tên Java bất kỳ: nó đại diện đối tượng tham số trong ngữ cảnh động, không phải bằng chứng rằng có một key tên id.
+Then use `#{id}` consistently. In dynamic SQL conditions, `_parameter` is also a distinct concept from an arbitrary Java name: it represents the parameter object in the dynamic context, not evidence that a key named `id` exists.
 
-## 11. Collection và array: đừng suy từ quy tắc DTO
+## 11. Collections and Arrays: Do Not Extrapolate from DTO Rules
 
-Một collection hoặc array duy nhất không có `@Param` có thể được MyBatis bọc bằng các tên quy ước. Trong các bản MyBatis 3 hỗ trợ cơ chế hiện đại:
+A single unannotated collection or array may be wrapped by MyBatis under conventional names. In MyBatis 3 versions supporting modern resolution:
 
-| Đối số duy nhất, không có @Param | Tên quy ước thường gặp |
+| Single Argument, No @Param | Typical Conventional Names |
 | --- | --- |
 | `List<Long>` | `collection`, `list` |
-| Một `Collection` khác như Set | `collection` |
-| Mảng như `Long[]` | `array` |
+| Another `Collection` such as `Set` | `collection` |
+| Array such as `Long[]` | `array` |
 
-Tùy phiên bản và cấu hình dùng tên thực, tên tham số do reflection cung cấp còn có thể được bổ sung. Không lấy đặc điểm này của collection để suy ra DTO cũng luôn có tên bọc theo biến Java.
+Depending on the version and actual-name settings, the parameter name supplied by reflection may also be added. Do not take this collection behavior to infer that DTOs also always get wrapped by their Java variable name.
 
-Cách tường minh:
+The explicit way:
 
 ```java
 List<Invoice> findByIds(@Param("ids") List<Long> ids);
 ```
 
-XML dùng `collection="ids"`:
+XML uses `collection="ids"`:
 
 ```xml
 <select id="findByIds" resultMap="invoiceResult">
@@ -425,15 +425,15 @@ XML dùng `collection="ids"`:
 </select>
 ```
 
-Ví dụ định nghĩa danh sách null hoặc rỗng là không trả kết quả, tránh để một điều kiện IN biến mất rồi vô tình lấy toàn bộ bảng.
+The example defines a `null` or empty list as returning no results, preventing an `IN` clause from disappearing and accidentally scanning the whole table.
 
-Khi đã annotate `@Param("ids")`, không giả định các alias tự bọc `list` hoặc `collection` vẫn được cung cấp như trường hợp một collection không annotate. Dùng tên đã khai báo trong annotation làm hợp đồng XML.
+Once annotated with `@Param("ids")`, do not assume auto-wrapped aliases `list` or `collection` are still provided as in the unannotated single-collection case. Use the name declared in the annotation as the XML contract.
 
-## 12. RowBounds và ResultHandler không phải tham số nghiệp vụ thông thường
+## 12. RowBounds and ResultHandler Are Not Ordinary Business Parameters
 
-MyBatis nhận diện một số kiểu đặc biệt để điều khiển thực thi, như `RowBounds` và `ResultHandler`. Chúng không được đặt tên và đưa vào SQL giống mọi đối số nghiệp vụ.
+MyBatis recognizes certain special types to control execution, such as `RowBounds` and `ResultHandler`. They are not named and placed into SQL like ordinary business arguments.
 
-Ví dụ:
+For example:
 
 ```java
 List<Invoice> findByStatus(
@@ -442,15 +442,15 @@ List<Invoice> findByStatus(
 );
 ```
 
-`status` là giá trị lọc. `rowBounds` điều khiển phạm vi xử lý kết quả theo cơ chế MyBatis, không phải một điều kiện `#{rowBounds}` tự xuất hiện trong WHERE.
+`status` is the filter value. `rowBounds` controls result-handling bounds via MyBatis's mechanism, not a `#{rowBounds}` condition appearing in `WHERE`.
 
-Nếu dùng alias tổng quát hoặc chỉ số dự phòng cho một phương thức có tham số đặc biệt xen giữa, cần hiểu MyBatis bỏ qua các tham số đặc biệt khi xác định các đối số SQL thông thường. Tên explicit bằng `@Param` giảm sự phụ thuộc vào các chỉ số này.
+If using generic aliases or fallback indices on a method with special parameters mixed in, note that MyBatis skips special parameters when indexing normal SQL arguments. Explicit names with `@Param` reduce reliance on these indices.
 
-`RowBounds` cũng không mặc nhiên có nghĩa SQL đã được viết lại thành phân trang vật lý ở cơ sở dữ liệu. Đó là vấn đề thực thi khác với cách đặt tên tham số.
+Nor does `RowBounds` automatically mean SQL is rewritten for physical database pagination. That is an execution concern distinct from parameter naming.
 
-## 13. Kiểm tra metadata ngay trên lớp đang chạy
+## 13. Inspecting Metadata on the Running Class
 
-Đoạn mã sau dùng reflection để quan sát Mapper thực tế:
+The following snippet uses reflection to inspect the actual Mapper:
 
 ```java
 import java.lang.reflect.Method;
@@ -468,122 +468,122 @@ for (Parameter parameter : method.getParameters()) {
 }
 ```
 
-Kết quả mong đợi nếu Mapper được biên dịch giữ tên:
+Expected output if the Mapper was compiled retaining names:
 
 ```text
 tenantId, isNamePresent=true
 status, isNamePresent=true
 ```
 
-Nếu metadata nguồn không hiện diện, kết quả Java thông thường có dạng:
+If source metadata is absent, normal Java output looks like:
 
 ```text
 arg0, isNamePresent=false
 arg1, isNamePresent=false
 ```
 
-Phép quan sát này kiểm tra bytecode đang được runtime nạp, không chỉ cấu hình compiler được viết trong một file build. Nếu kết quả khác kỳ vọng, xác định module đã biên dịch, artifact đang triển khai và các bước xử lý bytecode sau biên dịch.
+This observation inspects the bytecode loaded at runtime, not just compiler settings written in a build file. If the output differs from expectations, check which module compiled it, which artifact is deployed, and any post-compile bytecode processing steps.
 
-Có thể dùng công cụ `javap` để quan sát thuộc tính `MethodParameters` trong `.class` khi cần kiểm tra artifact. Điều quan trọng là xem đúng file lớp mà ứng dụng sử dụng, không phải một bản build khác cùng tên.
+You can use `javap` to inspect the `MethodParameters` attribute in `.class` files when examining an artifact. Make sure you inspect the actual class file used by the application, not a different build with the same name.
 
-Nếu dùng obfuscation hoặc công cụ biến đổi bytecode, cần giữ cả metadata tên lẫn annotation mà hợp đồng Mapper dựa vào. `-parameters` ở compiler ban đầu không bảo đảm mọi bước đóng gói sau đó đều giữ nguyên thông tin.
+If using obfuscation or bytecode transformation tools, preserve both name metadata and the annotations the Mapper contract relies on. `-parameters` in the initial compiler does not guarantee subsequent packaging steps leave that information intact.
 
-## 14. Đọc lỗi binding theo tên thực sự có sẵn
+## 14. Reading Binding Errors by Actually Available Names
 
-Một lỗi điển hình có dạng minh họa:
+An illustrative error looks like:
 
 ```text
 Parameter 'tenantId' not found.
 Available parameters are [arg0, arg1, param1, param2]
 ```
 
-Danh sách và thứ tự in có thể khác. Thông tin quan trọng là XML muốn một tên không có trong cấu trúc tham số mà MyBatis đang sử dụng.
+The exact list and print order may vary. The important fact is that XML asked for a name not present in the parameter structure MyBatis is using.
 
-Quy trình chẩn đoán:
+Diagnostic steps:
 
-1. Đọc tên không tìm thấy, giữ nguyên chữ hoa/thường.
-2. Kiểm tra đây là nhiều đối số, một DTO, một Map hay collection.
-3. Kiểm tra annotation đúng package và đúng chuỗi tên.
-4. Nếu dựa vào tên thực, quan sát `isNamePresent()` và `useActualParamName` trên factory hiệu lực.
-5. Kiểm tra artifact/module thực sự được triển khai.
-6. Đối chiếu cả placeholder `#{...}` và biểu thức SQL động như `<if test="...">`.
+1. Read the missing name, preserving exact casing.
+2. Check whether this is multiple arguments, a DTO, a `Map`, or a collection.
+3. Verify the annotation's package and exact string name.
+4. If relying on actual names, inspect `isNamePresent()` and `useActualParamName` on the active factory.
+5. Check the actual deployed artifact/module.
+6. Check both `#{...}` placeholders and dynamic SQL expressions like `<if test="...">`.
 
-Không chỉ sửa placeholder mà quên điều kiện động. Ví dụ đã đổi sang `@Param("filter")` nhưng `<if test="status != null">` vẫn dùng đường dẫn cũ thì SQL động có thể lỗi hoặc không phản ánh hợp đồng mới.
+Do not fix only placeholders and forget dynamic conditions. For example, if you switched to `@Param("filter")` while `<if test="status != null">` still uses the old path, dynamic SQL may fail or stop reflecting the new contract.
 
-Cũng không thay `#{tenantId}` thành `${tenantId}` để tránh lỗi binding. Chèn chuỗi trực tiếp không sửa hợp đồng tên, đồng thời làm thay đổi cơ chế xử lý đầu vào của SQL.
+And do not replace `#{tenantId}` with `${tenantId}` to bypass a binding error. Direct string substitution does not fix the naming contract and changes how SQL processes the input.
 
-## 15. Bảng quyết định cho thiết kế Mapper
+## 15. Decision Table for Mapper Design
 
-| Tình huống | Lựa chọn thường dễ kiểm soát |
+| Situation | Usually Easiest Option to Control |
 | --- | --- |
-| Hai hoặc nhiều điều kiện độc lập | Đặt `@Param` cho các đối số SQL |
-| Một DTO điều kiện ổn định | Dùng property trực tiếp hoặc đặt một tên bọc và dùng nhất quán |
-| Một collection cho foreach | Dùng `@Param` với tên có ý nghĩa |
-| Nhóm Mapper muốn dựa vào tên nguồn | Bật `useActualParamName`, giữ metadata tại mọi module liên quan và kiểm tra artifact |
-| Interface từ thư viện không kiểm soát tùy chọn compiler | Không giả định tên nguồn tồn tại; chọn hợp đồng được thư viện hỗ trợ |
-| Đổi tên biến Java mà không muốn đổi SQL | Giữ tên `@Param` ổn định |
-| Cần chẩn đoán lỗi sau triển khai | Đọc metadata lớp đang chạy và Configuration của đúng factory |
+| Two or more independent conditions | Put `@Param` on the SQL arguments |
+| One stable criteria DTO | Use properties directly, or assign a wrapper name and use it consistently |
+| A collection for `foreach` | Use `@Param` with a meaningful name |
+| Team wants to rely on source names | Enable `useActualParamName`, retain metadata in all relevant modules, and verify artifacts |
+| Interface from a library whose compiler options you don't control | Do not assume source names exist; use a contract the library supports |
+| Want to rename Java variables without changing SQL | Keep `@Param` names stable |
+| Need to diagnose post-deployment failures | Inspect runtime class metadata and the exact factory's `Configuration` |
 
-Dựa vào tên thực là một lựa chọn hợp lệ khi dự án kiểm soát được chuỗi build. `@Param` có ích khi muốn hợp đồng tên ở ranh giới SQL rõ ràng và ít phụ thuộc cấu hình compiler. Dù chọn cách nào, vẫn phải giữ hợp đồng nhất quán khi refactor.
+Relying on actual names is valid when a project controls its build pipeline. `@Param` helps when you want an explicit naming contract at the SQL boundary with less dependence on compiler settings. Either way, keep the contract consistent during refactoring.
 
-Trong Spring Boot, cấu hình tích hợp có thể truyền setting vào Configuration, nhưng không tự tạo metadata tên đã thiếu trong JAR. Quét Mapper thành công cũng không chứng minh các tên tham số sẽ liên kết đúng khi method được gọi.
+In Spring Boot, integration properties can pass settings into `Configuration`, but they cannot fabricate missing name metadata inside a JAR. Successful Mapper scanning likewise does not prove parameter names will bind properly when methods are invoked.
 
-## 16. Các kiểm tra có giá trị
+## 16. Valuable Checks
 
-Với fixture hóa đơn ở trên, cần kiểm tra ít nhất:
+With the invoice fixture above, verify at least:
 
-- `(7, OPEN)` chỉ trả hóa đơn `101`.
-- `(7, PAID)` chỉ trả hóa đơn `102`.
-- `(9, OPEN)` chỉ trả hóa đơn `103`.
-- Một status không tồn tại trả danh sách rỗng.
-- Nếu dựa vào tên nguồn, artifact kiểm thử có `isNamePresent=true` cho các đối số cần dùng.
-- Nếu dùng DTO có tên bọc, placeholder và biểu thức động đều truy cập cùng đường dẫn.
-- Nếu dùng danh sách ID, kiểm tra danh sách có phần tử, rỗng và null theo hợp đồng đã chọn.
+- `(7, OPEN)` returns only invoice `101`.
+- `(7, PAID)` returns only invoice `102`.
+- `(9, OPEN)` returns only invoice `103`.
+- A non-existent status returns an empty list.
+- If relying on source names, the test artifact has `isNamePresent=true` for the required arguments.
+- If using a wrapped DTO name, placeholders and dynamic expressions access the same path.
+- If using an ID list, test populated, empty, and `null` lists per the chosen contract.
 
-Các phép kiểm tra kết quả giúp phát hiện cả trường hợp binding không ném ngoại lệ nhưng điều kiện bị bỏ hoặc gán nhầm. Log SQL hỗ trợ quan sát; dữ liệu kết quả mới cho thấy truy vấn đã sử dụng điều kiện như kỳ vọng hay chưa.
+Result-level checks catch cases where binding throws no exception yet conditions are dropped or swapped. SQL logs aid observation; actual result data shows whether the query applied conditions as intended.
 
-Không thay cấu hình dùng chung trong khi nhiều kiểm tra chạy đồng thời để so sánh hai chế độ. Nếu cần so sánh `useActualParamName=true/false`, dựng các cấu hình kiểm tra riêng và làm rõ bytecode Mapper được dùng trong từng trường hợp.
+Do not mutate shared configuration across concurrent tests to compare the two modes. If you need to compare `useActualParamName=true/false`, build separate test configurations and verify which Mapper bytecode each case uses.
 
-## 17. Bài tập củng cố
+## 17. Reinforcement Exercises
 
-### Bài tập 1: Đọc bảng tên
+### Exercise 1: Reading the Name Table
 
-Method có hai đối số không annotate, `useActualParamName=true`, nhưng reflection báo `arg0` và `arg1` với `isNamePresent=false`. Vì sao `#{tenantId}` không được bảo đảm dùng được?
+A method has two unannotated arguments, `useActualParamName=true`, but reflection reports `arg0` and `arg1` with `isNamePresent=false`. Why is `#{tenantId}` not guaranteed to work?
 
-**Gợi ý:** bytecode không cung cấp tên nguồn. Bật setting chỉ cho phép sử dụng tên reflection, không tự tái tạo tenantId từ mã nguồn.
+**Hint:** The bytecode does not supply source names. Enabling the setting only permits using reflection names; it does not reconstruct `tenantId` from source code.
 
-### Bài tập 2: Thêm @Param vào DTO
+### Exercise 2: Adding @Param to a DTO
 
-Method ban đầu nhận `InvoiceFilter filter`, XML dùng `#{status}`. Sau khi thêm `@Param("filter")`, đường dẫn nào nên dùng?
+The method originally accepts `InvoiceFilter filter`, and XML uses `#{status}`. After adding `@Param("filter")`, which path should be used?
 
-**Gợi ý:** dùng `#{filter.status}` và đổi các biểu thức động liên quan sang cùng cấu trúc bọc.
+**Hint:** Use `#{filter.status}` and update related dynamic expressions to the same wrapped structure.
 
-### Bài tập 3: Phân biệt compiler và MyBatis
+### Exercise 3: Distinguishing Compiler from MyBatis
 
-Dự án có `-parameters`, nhưng đặt `useActualParamName=false` và không có annotation. Có nên kỳ vọng `tenantId` trở thành tên SQL nhờ metadata không?
+A project compiles with `-parameters`, but sets `useActualParamName=false` and uses no annotations. Should you expect `tenantId` to become the SQL name via metadata?
 
-**Gợi ý:** không. Metadata tồn tại nhưng cấu hình không yêu cầu dùng tên thực cho cơ chế đặt tên đó. Có thể dùng tên tường minh bằng @Param hoặc chọn lại cấu hình phù hợp.
+**Hint:** No. The metadata exists, but the configuration tells MyBatis not to use actual names for that resolution mechanism. Use explicit `@Param` names or adjust the configuration.
 
-### Bài tập 4: Module thư viện
+### Exercise 4: Library Module
 
-Mapper nằm trong một JAR được biên dịch trước, ứng dụng chính vừa bật tùy chọn giữ tên. Điều này có tự sửa metadata trong JAR không?
+The Mapper resides in a precompiled JAR, and the main application just enabled name retention. Does this fix metadata in the JAR?
 
-**Gợi ý:** không. Cần biên dịch hoặc cung cấp lại đúng artifact chứa Mapper, hoặc sử dụng hợp đồng tên khác mà interface hỗ trợ.
+**Hint:** No. You must recompile or supply the updated artifact containing the Mapper, or use another naming contract supported by the interface.
 
-### Bài tập 5: Scalar duy nhất
+### Exercise 5: Single Scalar
 
-`findById(long id)` chạy được với `#{id}` dù không có metadata tên. Có thể suy ra method hai đối số cũng sẽ dùng tên nguồn được không?
+`findById(long id)` works with `#{id}` even without name metadata. Can you infer that a two-argument method will also resolve source names?
 
-**Gợi ý:** không. Một scalar duy nhất có thể được xử lý trực tiếp bằng TypeHandler, khác với cấu trúc tên cho nhiều đối số.
+**Hint:** No. A single scalar can be handled directly by a `TypeHandler`, unlike the named structure used for multiple arguments.
 
-### Bài tập 6: Collection đã annotate
+### Exercise 6: Annotated Collection
 
-Method nhận `@Param("ids") List<Long> ids`. Foreach nên dùng `collection="ids"` hay mặc định cho rằng `collection="list"` luôn còn tồn tại?
+A method accepts `@Param("ids") List<Long> ids`. Should `foreach` use `collection="ids"` or assume `collection="list"` always still exists?
 
-**Gợi ý:** dùng ids theo hợp đồng annotation, không suy từ alias của một List duy nhất không annotate.
+**Hint:** Use `ids` per the annotation contract, rather than extrapolating from aliases of a single unannotated `List`.
 
-## 18. Các điểm cần ghi nhớ
+## 18. Key Takeaways
 
-Tên biến trong mã nguồn, metadata tên trong bytecode và tên mà MyBatis đưa vào SQL là ba lớp khác nhau. `-parameters` giữ metadata; `useActualParamName` cho phép dùng tên reflection; `@Param` đặt tên tường minh ở ranh giới Mapper.
+Source variable names, bytecode name metadata, and the names MyBatis exposes to SQL are three distinct layers. `-parameters` preserves metadata; `useActualParamName` allows using reflection names; `@Param` sets explicit names at the Mapper boundary.
 
-Xét cả hình dạng đối số: nhiều tham số, một DTO, một scalar và một collection không có cùng cơ chế bọc. Giữ placeholder và biểu thức SQL động đồng bộ với hợp đồng đã chọn, rồi kiểm tra trên artifact thực sự chạy và dữ liệu fixture có khả năng phát hiện gán nhầm.
+Consider argument shape as well: multiple parameters, a single DTO, a single scalar, and a collection do not share the same wrapping rules. Keep placeholders and dynamic SQL expressions synchronized with your chosen contract, and verify against the actual running artifact and fixture data capable of exposing misbinding.

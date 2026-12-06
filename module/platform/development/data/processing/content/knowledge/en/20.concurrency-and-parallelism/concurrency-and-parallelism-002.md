@@ -1,81 +1,81 @@
-# Chia công việc theo bản ghi, lô hoặc khóa
+# Partitioning Work by Record, Batch, or Key
 
-Một pipeline doanh thu đang nhận 100.000 sự kiện thanh toán mỗi giây. Ta có thể **chia việc xử lý từng bản ghi cho nhiều worker**, gom **các bản ghi thành lô** rồi xử lý song song, hoặc **chia theo khóa nghiệp vụ** để mọi sự kiện của cùng khách hàng/nhóm được đưa đến đúng một worker phụ trách. Cả ba cách đều có thể tăng throughput, nhưng không tương đương về **thứ tự, trạng thái, khả năng mở rộng, độ trễ và tính đúng khi retry**.
+A revenue pipeline is receiving 100,000 payment events per second. We can **distribute processing per record across multiple workers**, group **records into batches** and process them in parallel, or **partition by business key** so that all events for the same customer/group are routed to a single responsible worker. All three approaches can increase throughput, yet they are not equivalent in terms of **ordering, state, scalability, latency, and correctness under retries**.
 
-Giả sử có hai thay đổi của cùng đơn hàng: bản `revision=1` ghi 100 VND và bản `revision=2` sửa thành 150 VND. Nếu hai worker nhận hai bản đó và đồng thời cập nhật một `HashMap` dùng chung, giá trị cuối có thể phụ thuộc lịch thực thi, bị ghi đè sai hoặc mất cập nhật. Ngược lại, việc chuẩn hóa 10.000 dòng CSV độc lập thường có thể chia tùy ý theo dòng vì mỗi kết quả không phụ thuộc dòng khác.
+Suppose there are two changes to the same order: `revision=1` records 100 VND and `revision=2` updates it to 150 VND. If two workers pick up those two records and concurrently update a shared `HashMap`, the final value can depend on execution scheduling, be overwritten incorrectly, or suffer a lost update. By contrast, normalizing 10,000 independent CSV lines can usually be split arbitrarily per line because each result does not depend on any other line.
 
-Bài thuộc chương **Đồng thời và song song** trong module **DATA_PROCESSING**. Ta sẽ thiết kế cách chia việc cho pipeline **chuẩn hóa, lọc, biến đổi, nhóm, join và tổng hợp** bằng **Java 17, Collections và Stream API**; đồng thời phân biệt **batch, streaming và xử lý phân tán**, kiểm soát state, cửa sổ thời gian, backpressure, lỗi, checkpoint và đối soát kết quả.
+This lesson belongs to the **Concurrency and Parallelism** chapter in the **DATA_PROCESSING** module. We will design work partitioning for pipelines that **normalize, filter, transform, group, join, and aggregate** using **Java 17, Collections, and the Stream API**; while distinguishing **batch, streaming, and distributed processing**, and controlling state, time windows, backpressure, errors, checkpoints, and result reconciliation.
 
-## 1. Đồng thời, song song và đơn vị công việc
+## 1. Concurrency, Parallelism, and the Unit of Work
 
-- **Đồng thời** (*concurrency*) là nhiều công việc có thời gian thực thi chồng lấn hoặc luân phiên; không nhất thiết chạy cùng lúc trên nhiều lõi CPU.
-- **Song song** (*parallelism*) là nhiều phép tính thực sự chạy đồng thời trên các tài nguyên thực thi khác nhau, ví dụ nhiều lõi CPU.
-- **Đơn vị công việc** (*granularity*) là lượng dữ liệu và thao tác được giao cho một task: một bản ghi, một lô, hoặc một partition theo khóa.
-- **Ranh giới trạng thái** là phạm vi dữ liệu mà một task được phép đọc/ghi, quyết định có cần khóa, điều phối, chuyển state hoặc hợp nhất partial hay không.
+- **Concurrency** means multiple tasks have overlapping or interleaved execution timeframes; they do not necessarily run simultaneously on multiple CPU cores.
+- **Parallelism** means multiple computations actually run at the exact same time on different execution resources, such as multiple CPU cores.
+- **Granularity** (unit of work) is the amount of data and operations assigned to one task: a single record, a batch, or a key-based partition.
+- **State boundary** is the scope of data a task is allowed to read/write, which determines whether locks, coordination, state transfers, or partial merges are required.
 
-Ba cách chia chủ đạo:
+Three primary partitioning approaches:
 
-| Cách chia | Đơn vị được giao | Phù hợp nhất | Rủi ro nếu dùng sai |
+| Partitioning approach | Unit assigned | Best suited for | Risk if misused |
 | --- | --- | --- | --- |
-| **Theo bản ghi** (*per-record*) | Một sự kiện độc lập | Parse, validate, normalize, stateless map/filter | Race khi cập nhật shared state; quá nhiều task/overhead |
-| **Theo lô** (*batch/chunk*) | Một tập bản ghi hữu hạn | Parse hàng loạt, partial aggregate, I/O theo batch | Batch chậm cản tiến độ; nhóm có thể nằm ở nhiều lô |
-| **Theo khóa** (*key partitioning*) | Toàn bộ hoặc một chuỗi sự kiện của cùng khóa | Dedup, trạng thái đơn, join theo khóa, cửa sổ và aggregate stateful | Hot key, mất thứ tự khi chuyển owner, state skew |
+| **Per-record** | One independent event | Parsing, validation, normalization, stateless map/filter | Races on shared state updates; excessive task/scheduling overhead |
+| **Per-batch / chunk** | A finite set of records | Bulk parsing, partial aggregation, batched I/O | A slow batch delays progress; groups can span multiple batches |
+| **Per-key** (*key partitioning*) | All or a sequence of events sharing the same key | Dedup, order state, keyed joins, stateful windows and aggregations | Hot keys, ordering loss during owner handoff, state skew |
 
-**“Song song hơn” không đồng nghĩa “đúng hơn”.** Chọn đơn vị phù hợp với tính độc lập của phép toán và hợp đồng nghiệp vụ trước, rồi mới xác định số thread/worker.
+**"More parallel" does not mean "more correct."** Choose the unit that matches the independence of the operation and the business contract first, and only then determine thread/worker counts.
 
-### 1.1. Ví dụ một pipeline dùng nhiều cách chia
+### 1.1. Example of a pipeline combining multiple partitioning strategies
 
 ```mermaid
 flowchart LR
-    A["Nguồn / broker"] --> B["Chuẩn hóa độc lập từng bản ghi"]
-    B --> C["Validate + định danh + chọn dữ liệu hợp lệ"]
-    C --> D["Lô nhỏ / batch partial"]
-    D --> E["Repartition theo business key"]
+    A["Source / broker"] --> B["Independent per-record normalization"]
+    B --> C["Validate + identify + select valid records"]
+    C --> D["Small batches / partial batches"]
+    D --> E["Repartition by business key"]
     E --> F["Keyed state: dedup, revision, join"]
-    F --> G["Repartition/partial theo GroupKey"]
-    G --> H["Merge count/sum theo cửa sổ"]
-    H --> I["Sink idempotent + checkpoint"]
+    F --> G["Repartition/partial by GroupKey"]
+    G --> H["Merge count/sum by window"]
+    H --> I["Idempotent sink + checkpoint"]
 ```
 
-Sơ đồ là **một phương án**, không phải thứ tự bắt buộc trong mọi ứng dụng. Nếu các lô chứa các revision cùng business key, không được cộng tiền trước khi quyết định revision nào có hiệu lực. Nếu join dimension có nhiều bản ghi trên một khóa, phải giải quyết cardinality trước khi coi mỗi fact tạo đúng một đóng góp.
+The diagram shows **one design option**, not a mandatory order for every application. If batches contain multiple revisions of the same business key, do not sum money before determining which revision takes effect. If a dimension join has multiple records per key, cardinality must be resolved before assuming each fact contributes exactly once.
 
-## 2. Chia theo bản ghi: khi mỗi bản ghi xử lý độc lập
+## 2. Partitioning by Record: When Each Record Is Processed Independently
 
-Ví dụ các phép biến đổi có thể thực hiện riêng:
+Examples of transformations that can be performed individually:
 
-1. Parse timestamp ISO-8601 có offset thành `Instant`.
-2. Kiểm tra `amountVnd` có phải số nguyên không âm.
-3. Chuẩn hóa `status` thành enum chuẩn.
-4. Tính trường suy ra chỉ từ chính bản ghi, như `businessDay` theo `Asia/Ho_Chi_Minh`.
-5. Lọc `PAID` sau khi ghi quyết định hợp lệ/không hợp lệ.
+1. Parse an ISO-8601 timestamp with offset into an `Instant`.
+2. Check whether `amountVnd` is a non-negative integer.
+3. Normalize `status` into a canonical enum.
+4. Compute derived fields from the record alone, such as `businessDay` in `Asia/Ho_Chi_Minh`.
+5. Filter `PAID` after recording the valid/invalid decision.
 
-Về mặt hàm, ta hướng tới:
+Functionally, we aim for:
 
 ```text
-transform(record) -> normalizedRecord hoặc ValidationError
+transform(record) -> normalizedRecord or ValidationError
 
-transform(E1) không phụ thuộc transform(E2)
+transform(E1) does not depend on transform(E2)
 ```
 
-**Ưu điểm:** dễ chia cho nhiều worker, mức độ song song cao khi có nhiều bản ghi, việc xử lý một bản ghi lỗi không nhất thiết dừng cả lô, dễ xác định reason code theo `sourceRef`.
+**Advantages:** easy to distribute across workers, high parallelism when records are plentiful, failing a single invalid record does not necessarily halt the entire batch, and easy to pinpoint reason codes by `sourceRef`.
 
-**Giới hạn:** tạo một `Future` cho từng sự kiện ở tốc độ hàng trăm nghìn/giây có thể tạo áp lực scheduler, allocation, completion queue, GC và overhead. Với tập lớn nên dùng **chunk**, pipeline stage có buffer giới hạn hoặc worker nhận luồng liên tục, thay vì tạo vô hạn task.
+**Limitations:** creating a `Future` per event at hundreds of thousands of events per second creates heavy scheduler, allocation, completion queue, GC, and overhead pressure. At large scale, use **chunks**, bounded-buffer pipeline stages, or workers pulling continuously from a stream rather than spawning unbounded tasks.
 
-### 2.1. Stateless và stateful không giống nhau
+### 2.1. Stateless and stateful are not the same
 
 ```java
-// Ví dụ trên tập hữu hạn vừa RAM, phép biến đổi không mutate state chung.
+// Example over a finite in-RAM set; transformation mutates no shared state.
 List<Event> normalized = rawEvents.parallelStream()
     .map(raw -> normalize(raw, segments))
     .toList();
 ```
 
-Đoạn trên chỉ an toàn về tính độc lập khi `normalize` không ghi state dùng chung không đồng bộ và không phụ thuộc thứ tự xử lý. `parallelStream()` **không tự bảo đảm chạy nhanh hơn**; nó sử dụng cơ chế thực thi của parallel stream và có overhead. Tùy nguồn và collector, việc bảo toàn encounter order ở đầu ra cũng có chi phí.
+The snippet above is only independent-safe when `normalize` writes no unsynchronized shared state and does not depend on processing order. `parallelStream()` **does not automatically guarantee faster execution**; it uses parallel stream machinery and incurs overhead. Depending on the source and collector, preserving encounter order in the output also carries a cost.
 
-Ngược lại:
+Conversely:
 
 ```java
-// Không an toàn: HashMap không bảo đảm cập nhật đồng thời từ nhiều thread.
+// Unsafe: HashMap does not guarantee safe concurrent updates across threads.
 Map<String, BigDecimal> totals = new HashMap<>();
 events.parallelStream().forEach(event -> {
     BigDecimal old = totals.getOrDefault(
@@ -84,19 +84,19 @@ events.parallelStream().forEach(event -> {
 });
 ```
 
-Hai worker có thể cùng đọc `old=100`, lần lượt cộng 20 và 30 rồi ghi `120`, `130`; kết quả đúng phải là `150` nhưng một cập nhật đã bị mất. **Thay `HashMap` bằng `ConcurrentHashMap` không tự làm cho cặp thao tác `get` rồi `put` trở thành atomic.**
+Two workers can both read `old=100`, add 20 and 30 respectively, and write `120` and `130`; the correct total is `150`, yet one update was lost. **Replacing `HashMap` with `ConcurrentHashMap` does not automatically make a `get` followed by `put` atomic.**
 
-Với phép tổng hợp trên tập hữu hạn, ưu tiên collector tạo **partial riêng** rồi merge, hoặc dùng `ConcurrentHashMap.merge` / `compute` với các yêu cầu đúng về hàm update. Không đặt side effect ghi tiền thật vào hàm merge có thể bị gọi lại/khác thứ tự khi xử lý song song.
+For aggregations over finite sets, prefer collectors that build **separate partials** and merge them, or use `ConcurrentHashMap.merge` / `compute` with proper update-function requirements. Never place real money-writing side effects inside a merge function that may be retried or invoked out of order during parallel execution.
 
-### 2.2. Kết quả theo bản ghi và thứ tự
+### 2.2. Per-record results and ordering
 
-Thứ tự **bắt đầu/chạy xong task** không bảo đảm theo thứ tự nhận. Nếu source có E1, E2, E3 và E2 xử lý lâu hơn, E3 có thể hoàn tất trước E2. Một phép biến đổi độc lập không cần order có thể chấp nhận điều này.
+The order in which **tasks start or finish** does not guarantee arrival order. If the source has E1, E2, E3 and E2 takes longer, E3 may finish before E2. An independent transformation that needs no ordering can tolerate this.
 
-Nhưng nếu hai message là **revision của cùng order**, việc áp state theo thứ tự task hoàn tất là sai. Cần quy tắc chọn revision, hoặc đưa toàn bộ thay đổi của một business key về một luồng xử lý có thứ tự phù hợp.
+However, if two messages are **revisions of the same order**, applying state in task-completion order is wrong. You need a revision-selection rule, or to route all changes for a business key to a properly ordered processing stream.
 
-## 3. Chia theo lô: xử lý nhiều bản ghi trong một task
+## 3. Partitioning by Batch: Processing Multiple Records in One Task
 
-Thay vì tạo một task cho mỗi event, có thể gom `B` bản ghi thành một lô:
+Instead of creating one task per event, we can group `B` records into a batch:
 
 ```text
 Input: [E1 E2 E3 E4 E5 E6 E7 E8 E9 E10 E11]
@@ -107,14 +107,14 @@ Batch 2: [E5 E6 E7 E8]
 Batch 3: [E9 E10 E11]
 ```
 
-Mỗi worker có thể:
+Each worker can:
 
-1. Parse/validate các dòng của lô;
-2. Tính **partial `count/sum`** cho các `GroupKey` trong lô;
-3. Trả kết quả tạm cho bước merge;
-4. Chỉ xác nhận phạm vi đầu vào khi partial và việc ghi/commit đã thỏa hợp đồng.
+1. Parse/validate the rows in the batch;
+2. Compute **partial `count/sum`** for `GroupKey`s within the batch;
+3. Return the intermediate result to the merge step;
+4. Confirm the input range only once partials and write/commit satisfy the contract.
 
-Nếu phép gộp là `count` hoặc `sum` tiền chính xác, partial của nhiều batch có thể hợp nhất mà không phụ thuộc cách chia:
+If the aggregation is `count` or exact monetary `sum`, partials from multiple batches can be merged regardless of how they were split:
 
 ```text
 batchA(group) = (count=2, sum=250)
@@ -123,83 +123,83 @@ batchB(group) = (count=3, sum=300)
 merged(group) = (count=5, sum=550)
 ```
 
-**Trung bình** cần giữ `(sum,count)` và chia sau merge. Không lấy trung bình đơn giản của các trung bình từng lô nếu các lô có số bản ghi khác nhau. **Distinct chính xác** cần hợp tập ID hoặc cơ chế tương đương; cộng `distinctCount` của từng lô có thể đếm cùng một khách nhiều lần.
+**Average** must retain `(sum,count)` and divide after merging. Do not take a simple average of per-batch averages if batches differ in record count. **Exact distinct** requires unioning ID sets or an equivalent mechanism; summing per-batch `distinctCount` values can count the same customer multiple times.
 
-### 3.1. Vì sao batch thường hiệu quả?
+### 3.1. Why is batching often effective?
 
-- Giảm số task và số lần chuyển ngữ cảnh so với per-record.
-- Tận dụng đọc/ghi theo trang, giảm round-trip tới sink.
-- Cho phép partial aggregation giảm khối lượng shuffle.
-- Có thể giới hạn RAM bằng **số batch đang in-flight × kích thước batch**.
-- Phù hợp với nguồn log/poll, file chunk, micro-batch và phép chuẩn hóa vectorized.
+- Reduces task count and context switches compared to per-record processing.
+- Leverages paged reads/writes, reducing round-trips to the sink.
+- Enables partial aggregation to cut shuffle volume.
+- Bounds RAM usage via **in-flight batches × batch size**.
+- Fits log/poll sources, file chunks, micro-batches, and vectorized normalization.
 
-### 3.2. Vấn đề của batch
+### 3.2. Problems with batching
 
-- Batch quá lớn làm tăng **latency cuối** và cần nhiều RAM; batch quá nhỏ lại tăng overhead.
-- Một bản ghi lỗi không nhất thiết có nghĩa phải loại cả batch: cần chính sách **partial success, quarantine hoặc atomic batch reject** rõ ràng.
-- Không có nghĩa nhóm nghiệp vụ kết thúc tại ranh giới batch: cùng `GroupKey` có thể xuất hiện lại trong nhiều lô.
-- Với dữ liệu lệch kích thước, batch “1000 bản ghi” có thể chứa 1000 payload vài KB hoặc một số payload nhiều MB; cần giới hạn **byte** ngoài count.
-- Nếu partial được ghi xuống sink rồi crash trước checkpoint, retry có thể làm cộng cùng partial hai lần. Cần `batchId`/`runId`, nguồn offset và idempotent commit.
+- Overly large batches increase **tail latency** and require lots of RAM; overly small batches raise overhead.
+- One invalid record does not necessarily require discarding the whole batch: establish clear **partial success, quarantine, or atomic batch reject** policies.
+- Business groups do not end at batch boundaries: the same `GroupKey` can reappear across multiple batches.
+- With skewed payload sizes, a "1,000-record" batch might hold 1,000 payloads of a few KB or some payloads of many MB; enforce **byte** limits alongside record counts.
+- If a partial is written to the sink and the job crashes before checkpointing, a retry can add the same partial twice. You need `batchId`/`runId`, source offsets, and idempotent commits.
 
-### 3.3. Lô song song và bất biến gộp
+### 3.3. Parallel batches and the merge invariant
 
-Một bộ tổng hợp phù hợp để chia/merge cần phép kết hợp tuân thủ điều kiện mà cách thực thi dựa vào:
+An aggregator suitable for split/merge requires a combining operation that satisfies the condition relied upon by execution:
 
 ```text
 merge(merge(A,B),C) = merge(A,merge(B,C))
 ```
 
-Đó là tính **kết hợp** (*associativity*). Phép cộng chính xác trên `BigDecimal` không cắt precision tùy tiện thỏa tính chất này. Ngược lại, làm tròn từng partial trước merge có thể cho tổng **khác** làm tròn cuối nhóm; `double` có sai số thứ tự cộng; phép cộng chuỗi thì không có tính giao hoán.
+This is **associativity**. Exact `BigDecimal` addition without arbitrary precision truncation satisfies this property. Conversely, rounding each partial before merging can produce a sum **different** from rounding at the group end; `double` suffers from summation-order rounding error; string concatenation is not commutative.
 
-Khi không bảo đảm tính kết hợp hoặc thứ tự quan trọng, không được tùy tiện thay đổi thứ tự reduction để “song song hóa”. Một ví dụ khác là `min/max` có thể merge tốt trong luồng chỉ thêm, nhưng khi có correction rút cực trị, state cần hỗ trợ xóa hoặc tính lại.
+When associativity is not guaranteed or order matters, do not arbitrarily reorder reductions to "parallelize." Another example is `min/max`, which merges cleanly in append-only streams, yet when corrections retract the extremum, state must support deletion or recomputation.
 
-## 4. Chia theo khóa: một chủ sở hữu logic cho trạng thái
+## 4. Partitioning by Key: One Logical Owner for State
 
-Với các phép **stateful**, khóa đúng quan trọng hơn batch size:
+For **stateful** operations, the right key matters more than batch size:
 
-| Phép xử lý | Khóa điều phối phù hợp | Vì sao? |
+| Processing operation | Suitable routing key | Why? |
 | --- | --- | --- |
-| Dedup event theo tenant | `(tenantId,eventId)` | Các delivery cùng logical event cần gặp cùng state dedup |
-| Latest revision của đơn | `(tenantId,orderId)` | Quyết định revision và rút/cộng đóng góp cũ |
-| Enrichment bằng khách | `(tenantId,customerId)` hoặc lookup đồng bộ | Dữ liệu fact/dimension liên quan cùng khóa |
-| Tổng doanh thu ngày/phân khúc | `(businessDay,tenantId,segment)` | Mọi partial của nhóm phải được hợp đúng |
-| Sliding window | `(windowStart,tenantId,segment)` | Một event có thể thuộc nhiều cửa sổ |
-| Phiên làm việc (*session*) | `(tenantId,userId)` | Các event cùng người có thể mở rộng/hợp session |
+| Event dedup per tenant | `(tenantId,eventId)` | Deliveries of the same logical event must meet the same dedup state |
+| Latest revision of an order | `(tenantId,orderId)` | Decide winning revision and retract/add old contributions |
+| Customer enrichment | `(tenantId,customerId)` or synchronous lookup | Related fact/dimension data share the key |
+| Daily/segment revenue total | `(businessDay,tenantId,segment)` | All partials of a group must merge properly |
+| Sliding window | `(windowStart,tenantId,segment)` | One event can belong to multiple windows |
+| Session processing | `(tenantId,userId)` | Events for the same user can extend/merge sessions |
 
-**Một pipeline có thể phải repartition hơn một lần.** Khóa dedup `(tenant,eventId)` không nhất thiết là khóa group `(date,tenant,segment)`. Giữ nguyên một partitioner cho mọi bước chỉ vì đỡ shuffle có thể làm sai state hoặc tạo điểm nghẽn.
+**A pipeline may need to repartition more than once.** The dedup key `(tenant,eventId)` is not necessarily the grouping key `(date,tenant,segment)`. Keeping one partitioner across every step just to avoid a shuffle can corrupt state or create bottlenecks.
 
-### 4.1. Khái niệm key ownership
+### 4.1. The key ownership concept
 
-Đặt `worker = hash(key) mod P` với `P` là số partition/worker logic. Mọi event cùng khóa (theo cùng thuật toán hash, schema và cấu hình `P`) được đưa về cùng owner:
+Let `worker = hash(key) mod P`, where `P` is the number of logical partitions/workers. All events with the same key (under the same hash algorithm, schema, and `P` configuration) are routed to the same owner:
 
 ```text
 Event E1 key=(2026-11-29,T1,VIP) --> lane 2
 Event E3 key=(2026-11-29,T1,VIP) --> lane 2
 Event E6 key=(2026-11-29,T1,VIP) --> lane 2
 
-Event E2 key=(2026-11-29,T1,NEW) --> lane 0 (ví dụ minh họa)
+Event E2 key=(2026-11-29,T1,NEW) --> lane 0 (illustrative example)
 ```
 
-Các số lane trong sơ đồ chỉ minh họa; mã Java dưới đây tính bằng hash thực tế. **Không được cam kết lane 2/0 là kết quả chính xác của một hệ hash khác.** Với hệ phân tán, cần quy định hash function và partition mapping ổn định; không tự dùng `Object.hashCode()` của một chương trình như giao thức định tuyến đa ngôn ngữ bền vững.
+The lane numbers in the diagram are illustrative only; the Java code below computes using actual hashes. **Never promise that lane 2/0 matches the exact output of another hash implementation.** In distributed systems, standardize a stable hash function and partition mapping; do not rely on a single program's `Object.hashCode()` as a durable cross-language routing protocol.
 
-Nếu mỗi lane được một task sở hữu và duyệt `List<Event>` của lane tuần tự, map trạng thái **cục bộ theo lane** không cần nhiều thread cùng sửa. Khi có rescale/rebalance, phải **chuyển state và quyền sở hữu** nhất quán trước khi hai worker mới cùng cập nhật một khóa.
+If each lane is owned by one task that iterates sequentially through its `List<Event>`, the **lane-local** state map does not suffer concurrent multi-thread writes. During a rescale/rebalance, **transfer state and ownership** consistently before two new workers update the same key simultaneously.
 
-### 4.2. Keyed processing không tự tạo thứ tự từ hư không
+### 4.2. Keyed processing does not conjure order out of thin air
 
-Chỉ đưa hai event về cùng worker **không đủ** nếu producer có thể phát revision 2 trước revision 1, hoặc nhiều upstream worker chuyển dữ liệu theo thứ tự khác nhau. Cần thêm:
+Routing two events to the same worker is **not enough** if the producer can emit revision 2 before revision 1, or multiple upstream workers forward data in different orders. You also need:
 
-- Thứ tự trong partition nguồn, nếu broker cung cấp và key partitioning tương thích;
-- `revision`/`sequenceNumber` và quy tắc xử lý đến lệch;
-- Buffer reorder có giới hạn hoặc state chọn revision lớn nhất;
-- Chính sách cho gaps, retry và conflict cùng revision.
+- Source partition ordering, if the broker provides it and key partitioning is compatible;
+- `revision`/`sequenceNumber` and out-of-order handling rules;
+- A bounded reorder buffer or state picking the highest revision;
+- Policies for gaps, retries, and same-revision conflicts.
 
-Với bài toán chỉ cộng các `PAID` độc lập, order có thể ít quan trọng nếu đã dedup và các phép toán kết hợp đúng. Với **cập nhật trạng thái đơn hàng**, order và identity là phần bắt buộc của hợp đồng.
+For simply summing independent `PAID` events, order may matter less once deduplicated and combined properly. For **order status updates**, order and identity are mandatory parts of the contract.
 
-### 4.3. Hot key và độ lệch tải
+### 4.3. Hot keys and load skew
 
-Một khóa nhận **70% toàn bộ sự kiện** có thể khiến một lane bị quá tải dù các lane khác nhàn rỗi. Tăng số worker từ 4 lên 8 không tự làm một khóa được xử lý nhanh gấp đôi nếu hợp đồng yêu cầu một owner tuần tự cho khóa đó.
+A key receiving **70% of all events** can overload one lane while others sit idle. Increasing workers from 4 to 8 will not make that single key run twice as fast if the contract requires one sequential owner for that key.
 
-Với `count/sum` có tính kết hợp, có thể tách khóa nóng thành **subkey kỹ thuật** để partial aggregate và merge:
+For associative `count/sum`, a hot key can be split into **technical subkeys** for partial aggregation and merging:
 
 ```text
 T1/VIP --+--> (T1/VIP, shard0) --> partial count/sum --+
@@ -207,59 +207,59 @@ T1/VIP --+--> (T1/VIP, shard0) --> partial count/sum --+
          +--> (T1/VIP, shard2) --> partial count/sum --+
 ```
 
-Điều này chỉ an toàn nếu mỗi logical event đóng góp đúng một lần, các partial được merge đúng, và mọi correction/retraction có thể tìm lại đóng góp cũ. **Không tự salt** chuỗi revision của một đơn khi cần thứ tự theo đơn. Nếu metric là distinct, không cộng distinct count từng shard; phải hợp tập hoặc dùng cấu trúc có quy tắc hợp nhất đúng.
+This is only safe if each logical event contributes exactly once, partials are merged properly, and any correction/retraction can locate old contributions. **Do not arbitrarily salt** an order's revision stream when per-order sequencing is required. If the metric is distinct, never sum shard distinct counts; union sets or use a structure with valid merge rules.
 
-## 5. Bảng chọn đơn vị chia theo tính chất phép toán
+## 5. Choosing Partitioning Units by Operation Characteristics
 
-| Tầng pipeline | Theo bản ghi | Theo lô | Theo khóa |
+| Pipeline stage | Per-record | Per-batch | Per-key |
 | --- | --- | --- | --- |
-| Parse, kiểm tra schema | Rất phù hợp | Phù hợp để giảm overhead | Thường chưa cần |
-| Normalize timezone/currency có quy tắc cố định | Phù hợp nếu nguồn độc lập | Phù hợp | Chỉ cần khi có state theo key |
-| Filter `PAID` sau validation | Phù hợp | Phù hợp | Không bắt buộc |
-| Dedup theo `eventId` | Chỉ nếu có đồng bộ state an toàn | Lô cục bộ chưa dedup được xuyên batch | **Phù hợp** hoặc external dedup store |
-| Theo dõi revision/order state | Không giao tùy ý cho nhiều writer | Cần đồng bộ xuyên lô | **Ưu tiên** key theo business entity |
-| Join fact/dimension | Stateless lookup nếu snapshot bất biến | Hash/sort join theo partition/lô | Theo join key khi stateful/distributed |
-| `count/sum` chính xác | Có thể map từng event vào partial | **Rất phù hợp** để partial merge | Phù hợp cho state nhóm |
-| Average, variance | Cần accumulator đúng | Merge sufficient statistics | State theo group/window |
-| Cửa sổ event time | Membership từng event độc lập | Partial theo batch, rồi merge | **WindowKey state** để chốt/cập nhật |
-| Session join hoặc sequence pattern | Thường cần state | Chỉ batch khi có phạm vi chốt | **Cần state/ordering theo key** |
-| Sink idempotent | Record output có khóa ổn định | Batch transaction/output version | Partition/order có thể quan trọng |
+| Parse, schema validation | Very suitable | Suitable to reduce overhead | Usually unnecessary yet |
+| Normalize timezone/currency with fixed rules | Suitable if records are independent | Suitable | Only needed if keyed state is involved |
+| Filter `PAID` after validation | Suitable | Suitable | Not required |
+| Dedup by `eventId` | Only with safe synchronized state | Local batch cannot dedup cross-batch | **Suitable** or external dedup store |
+| Track revision/order state | Never assign arbitrarily to multiple writers | Needs cross-batch synchronization | **Preferred** keyed by business entity |
+| Join fact/dimension | Stateless lookup if snapshot is immutable | Hash/sort join per partition/batch | By join key when stateful/distributed |
+| Exact `count/sum` | Can map each event into a partial | **Very suitable** for partial merge | Suitable for group state |
+| Average, variance | Needs proper accumulator | Merge sufficient statistics | State by group/window |
+| Event-time windows | Per-event membership is independent | Partial per batch, then merge | **WindowKey state** to finalize/update |
+| Session join or sequence pattern | Usually requires state | Batch only when closure bounds exist | **Requires per-key state/ordering** |
+| Idempotent sink | Output record has stable key | Batch transaction/output version | Partition/order may matter |
 
-### 5.1. Chọn nhiều cấp cùng lúc
+### 5.1. Combining multiple levels at once
 
-Một thiết kế thường hợp lý là **record-level normalization → bounded batches để amortize overhead → keyed state để đảm bảo đúng thứ tự/trạng thái → partial aggregation → global merge**. Không phải chọn một trong ba cho cả pipeline.
+A sound design typically combines **record-level normalization → bounded batches to amortize overhead → keyed state for ordering/state correctness → partial aggregation → global merge**. You do not pick just one of the three for the whole pipeline.
 
-Điều cần cố định khi tối ưu:
+What must remain invariant while optimizing:
 
-1. **Logical identity** của event và business entity;
-2. **Thứ tự cần bảo toàn** ở nơi có revision, session hoặc join temporal;
-3. **Những phép toán có thể merge** và state cần giữ;
-4. **Giới hạn RAM/in-flight** và ranh giới bền vững;
-5. **Nội dung output và invariant** bất kể số worker hay batch size.
+1. **Logical identity** of events and business entities;
+2. **Ordering to preserve** wherever revisions, sessions, or temporal joins exist;
+3. **Mergeable operations** and required state;
+4. **RAM/in-flight bounds** and durability boundaries;
+5. **Output content and invariants** regardless of worker count or batch size.
 
-## 6. Bộ dữ liệu ví dụ và bất biến đối soát
+## 6. Sample Dataset and Reconciliation Invariants
 
-Ta có một snapshot nhỏ gồm **15 lượt nhận** thanh toán từ hai tenant. Khách hàng được tra qua dimension bất biến, có khóa `(tenantId,customerId)` duy nhất. Trạng thái `PAID` đóng góp doanh thu; `CANCELLED` hợp lệ nhưng không nằm trong tổng. Số tiền là **VND nguyên không âm**. Ngày nghiệp vụ lấy theo `Asia/Ho_Chi_Minh` từ timestamp có offset.
+Consider a small snapshot of **15 payment deliveries** from two tenants. Customers are looked up via an immutable dimension uniquely keyed by `(tenantId,customerId)`. `PAID` status contributes to revenue; `CANCELLED` is valid but excluded from totals. Amounts are **non-negative integer VND**. Business days follow `Asia/Ho_Chi_Minh` derived from offset timestamps.
 
-| Lượt nhận | Sự kiện | Ngày VN | Tenant / segment | Amount VND | Xử lý |
+| Delivery | Event | VN Date | Tenant / segment | Amount VND | Handling |
 | ---: | --- | --- | --- | ---: | --- |
 | 1 | E1 | 29/11 | T1 / VIP | 100 | PAID |
 | 2 | E2 | 29/11 | T1 / NEW | 200 | PAID |
 | 3 | E3 | 29/11 | T1 / VIP | 50 | PAID |
 | 4 | E4 | 29/11 | T2 / TRIAL | 300 | PAID |
-| 5 | E5 | 29/11 | T1 / NEW | 500 | CANCELLED, hợp lệ nhưng excluded |
+| 5 | E5 | 29/11 | T1 / NEW | 500 | CANCELLED, valid but excluded |
 | 6 | E6 | 29/11 | T1 / VIP | 150 | PAID |
 | 7 | E7 | **28/11** | T1 / NEW | 75 | PAID |
 | 8 | E8 | 29/11 | T2 / TRIAL | 40 | PAID |
 | 9 | E9 | 29/11 | T1 / NEW | 80 | PAID |
 | 10 | E10 | 29/11 | T1 / VIP | 120 | PAID |
-| 11 | E2 (gửi lại) | 29/11 | T1 / NEW | 200 | Duplicate cùng `Instant`, không cộng |
-| 12 | E11 | 29/11 | T1 / VIP | -20 | Rejected: tiền âm |
-| 13 | E1 (xung đột) | 29/11 | T1 / VIP | 101 | Rejected: cùng event key, amount khác |
+| 11 | E2 (re-sent) | 29/11 | T1 / NEW | 200 | Duplicate with same `Instant`, not added |
+| 12 | E11 | 29/11 | T1 / VIP | -20 | Rejected: negative amount |
+| 13 | E1 (conflict) | 29/11 | T1 / VIP | 101 | Rejected: same event key, different amount |
 | 14 | E14 | 29/11 | T2 / NEW | 25 | PAID |
 | 15 | E15 | **28/11** | T1 / NEW | 25 | PAID |
 
-Đầu vào đã chốt có:
+Finalized input breakdown:
 
 ```text
 receivedDeliveries = 15
@@ -273,7 +273,7 @@ excludedCancelled = 1
 12 = 11 + 1
 ```
 
-Bảng kết quả nghiệp vụ đúng, bất kể cách chia:
+Correct business result table regardless of partitioning strategy:
 
 | GroupKey `(businessDay,tenant,segment)` | Count | Sum (VND) |
 | --- | ---: | ---: |
@@ -282,25 +282,25 @@ Bảng kết quả nghiệp vụ đúng, bất kể cách chia:
 | 2026-11-29 / T1 / VIP | 4 | 420 |
 | 2026-11-29 / T2 / NEW | 1 | 25 |
 | 2026-11-29 / T2 / TRIAL | 2 | 340 |
-| **Tổng** | **11** | **1.165** |
+| **Total** | **11** | **1,165** |
 
-Mọi cách chia **theo bản ghi, lô hoặc khóa** đều phải ra đúng **5 nhóm**, **11 đóng góp**, **1.165 VND**, không sinh thêm tiền do nhiều thread/batch/partition. Việc chia khác nhau là **chiến lược thực thi**, không được đổi định nghĩa chỉ số.
+Every partitioning strategy—**per-record, per-batch, or per-key**—must produce **5 groups**, **11 contributions**, and **1,165 VND**, without creating extra money from multiple threads/batches/partitions. Varying partitioning is an **execution strategy** and must never alter metric definitions.
 
-## 7. Java 17: ba cách chia, cùng một kết quả
+## 7. Java 17: Three Partitioning Strategies, One Identical Result
 
-Ví dụ độc lập triển khai ba chiến lược trên **cùng một danh sách sự kiện đã chuẩn hóa và chống trùng**:
+This standalone example implements three strategies on **the same normalized and deduplicated event list**:
 
-1. **Per-record:** mỗi `Event` được đưa vào một task `CompletableFuture` trả về **Contribution bất biến**. Thread gọi kết hợp kết quả, không có ghi `HashMap` chung từ worker.
-2. **Per-batch:** chia danh sách thành các đoạn tối đa **3 sự kiện**, mỗi task tính một `Map<GroupKey,Stats>` riêng, sau đó merge các partial.
-3. **Per-key:** định tuyến mọi `Event` có cùng `GroupKey` vào cùng một trong **3 lane**, mỗi lane được một task duyệt **tuần tự** và dùng map riêng. Cuối cùng hợp nhất kết quả các lane.
+1. **Per-record:** each `Event` is submitted to a `CompletableFuture` task returning an immutable **Contribution**. The calling thread combines results; no worker writes to a shared `HashMap`.
+2. **Per-batch:** splits the list into slices of at most **3 events**; each task computes a separate `Map<GroupKey,Stats>`, then partials are merged.
+3. **Per-key:** routes every `Event` with the same `GroupKey` to the same one of **3 lanes**; each lane is iterated **sequentially** by one task using its own map. Finally, lane results are merged.
 
-Chương trình còn có nhánh tham chiếu dùng `Collectors.groupingBy` trên tập hữu hạn để đối soát. Các phương án có thể thực thi song song trên một `ExecutorService` nhưng không dựa vào thứ tự hoàn tất của future để tính đúng.
+The program also includes a reference branch using `Collectors.groupingBy` over the finite set for reconciliation. Approaches may run in parallel on an `ExecutorService` without relying on future completion order for correctness.
 
-**Giả định quan trọng:** tất cả record `PAID` được dùng để tổng hợp là **append-only logical events**, mỗi `eventId` chỉ đóng góp một lần. Đây **không phải** ví dụ xử lý sửa revision theo order. Với revision, cần đặt bước **keyed state theo `(tenantId,orderId)`** trước khi biến bản mới thành đóng góp doanh thu; không gán độc lập từng revision vào sum.
+**Important assumption:** all `PAID` records aggregated here are **append-only logical events**, where each `eventId` contributes once. This is **not** an example of handling per-order revision updates. With revisions, place a **keyed state step by `(tenantId,orderId)`** before turning the latest version into a revenue contribution; never add each revision independently into the sum.
 
-### 7.1. Mã nguồn
+### 7.1. Source code
 
-Lưu thành `WorkPartitioningDemo.java` khi thực hành trên Java 17:
+Save as `WorkPartitioningDemo.java` when practicing on Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -352,7 +352,7 @@ public class WorkPartitioningDemo {
 
     record Contribution(GroupKey group, BigDecimal amountVnd) {}
 
-    // Giá trị bất biến, merge không sửa đối tượng dùng chung.
+    // Immutable value; merging does not mutate shared objects.
     record Stats(long count, BigDecimal sum) {
         static Stats zero() {
             return new Stats(0, BigDecimal.ZERO);
@@ -468,8 +468,8 @@ public class WorkPartitioningDemo {
                             duplicate, rejected, excluded);
     }
 
-    // 1. Per-record: task chỉ trả một contribution bất biến.
-    // Không có worker nào được sửa map kết quả dùng chung.
+    // 1. Per-record: task only returns an immutable contribution.
+    // No worker is allowed to mutate a shared result map.
     static Map<GroupKey, Stats> byRecord(
             List<Event> events, Executor pool) {
         List<CompletableFuture<Contribution>> futures =
@@ -492,7 +492,7 @@ public class WorkPartitioningDemo {
             ));
     }
 
-    // Local map chỉ thuộc sở hữu task đang xử lý batch/lane đó.
+    // Local map is owned exclusively by the task processing that batch/lane.
     static Map<GroupKey, Stats> aggregateLocal(
             List<Event> events) {
         Map<GroupKey, Stats> result = new HashMap<>();
@@ -506,7 +506,7 @@ public class WorkPartitioningDemo {
         return result;
     }
 
-    // Chỉ thread tổng hợp kết quả futures mới sửa map merged.
+    // Only the thread aggregating future results mutates the merged map.
     static Map<GroupKey, Stats> mergePartials(
             List<CompletableFuture<Map<GroupKey, Stats>>> futures) {
         Map<GroupKey, Stats> merged = new TreeMap<>();
@@ -518,7 +518,7 @@ public class WorkPartitioningDemo {
         return merged;
     }
 
-    // 2. Per-batch: chia đoạn liên tiếp, mỗi đoạn có một map riêng.
+    // 2. Per-batch: contiguous slices, each slice gets its own map.
     static Map<GroupKey, Stats> byBatch(
             List<Event> events, int batchSize, Executor pool) {
         if (batchSize < 1) {
@@ -535,8 +535,8 @@ public class WorkPartitioningDemo {
         return mergePartials(tasks);
     }
 
-    // 3. Per-key: tất cả event cùng GroupKey đi cùng lane.
-    // Duyệt từng lane theo thứ tự list; state không bị nhiều writer sửa.
+    // 3. Per-key: all events with the same GroupKey go to the same lane.
+    // Iterates each lane in list order; state is not mutated by multiple writers.
     static Map<GroupKey, Stats> byKey(
             List<Event> events, int laneCount, Executor pool) {
         if (laneCount < 1) {
@@ -561,7 +561,7 @@ public class WorkPartitioningDemo {
         return mergePartials(tasks);
     }
 
-    // Reference trên tập demo nhỏ: gom tuần tự, không đọc state worker.
+    // Reference on small demo set: sequential grouping without reading worker state.
     static Map<GroupKey, Stats> recompute(List<Event> events) {
         return events.stream()
             .collect(Collectors.groupingBy(
@@ -646,7 +646,7 @@ public class WorkPartitioningDemo {
                 "2026-11-29T00:45:00+07:00"),
             raw("orders#10", "T1", "E10", "C1", "PAID", "120",
                 "2026-11-29T00:50:00+07:00"),
-            // Cùng eventId/tenant, cùng Instant nhưng biểu diễn khác.
+            // Same eventId/tenant, same Instant but different representation.
             raw("orders#11", "T1", "E2", "C2", " paid ", "200",
                 "2026-11-28T17:10:00Z"),
             raw("orders#12", "T1", "E11", "C1", "PAID", "-20",
@@ -720,9 +720,9 @@ public class WorkPartitioningDemo {
 }
 ```
 
-### 7.2. Kết quả dự kiến
+### 7.2. Expected output
 
-Biên dịch/chạy khi thực hành Java 17:
+Compile/run when practicing with Java 17:
 
 ```text
 javac WorkPartitioningDemo.java
@@ -742,66 +742,66 @@ KEY groups=5 count=11 sum=1165
 RECONCILIATION=PASS
 ```
 
-**Diễn giải:** 15 delivery có 12 event hợp lệ duy nhất, một bản ghi gửi lại E2 và hai bản bị từ chối (số tiền âm, xung đột E1). Trong 12 event hợp lệ, một `CANCELLED` không tính vào doanh thu. Ba chiến lược cùng giữ **11 logical PAID** và sinh đúng **5 nhóm / 1.165 VND**. E7 và E15 có event time thuộc **28/11 ở Việt Nam** dù chạy cùng snapshot ngày 29; bước phân nhóm phải dùng `eventTime`, không dùng lúc worker xử lý.
+**Interpretation:** Out of 15 deliveries, there are 12 unique valid events, one re-sent E2 record, and two rejected records (negative amount, conflicting E1). Among the 12 valid events, one `CANCELLED` is excluded from revenue. All three strategies preserve **11 logical PAID events** and produce the exact **5 groups / 1,165 VND**. E7 and E15 have event times on **28/11 in Vietnam** despite arriving in the 29/11 snapshot; grouping must use `eventTime`, not worker processing time.
 
-### 7.3. Điều chương trình chứng minh và điều nó chưa chứng minh
+### 7.3. What the program proves and what it does not prove
 
-**Đã minh họa về logic:**
+**Demonstrated logically:**
 
-- Per-record task tạo output **bất biến**, không ghi map dùng chung.
-- Per-batch mỗi task có map **cục bộ**, kết quả merge theo khóa.
-- Per-key đưa **cùng GroupKey** đến cùng lane và duyệt lane **tuần tự**.
-- `CompletableFuture::join` chỉ lấy kết quả đã hoàn thành; không phụ thuộc thứ tự task chạy xong vì phép cộng `Stats` có tính kết hợp và giao hoán cho dữ liệu mẫu.
-- Ba map cùng được đối chiếu với `recompute` qua **hợp khóa**, không chỉ tổng toàn cục.
+- Per-record tasks return **immutable** outputs and do not mutate a shared map.
+- Per-batch, each task owns a **local** map and results merge by key.
+- Per-key routes **the same GroupKey** to the same lane and processes each lane **sequentially**.
+- `CompletableFuture::join` only reads completed results; it does not depend on task completion order because `Stats` addition is associative and commutative for the sample data.
+- All three maps are reconciled against `recompute` over the **union of keys**, not merely the global total.
 
-**Chưa có bảo đảm sản xuất:**
+**Missing production guarantees:**
 
-- Cả `List` nguồn, `List<Future>`, batch sublist, lane list, reference map và kết quả đều nằm trong RAM. Nếu phát một task cho mỗi event vô hạn, sẽ tăng số future không kiểm soát. Production cần **bounded in-flight**, đọc theo dòng/chunk và state backend.
-- `ExecutorService` chỉ quản lý CPU/thread; không có kết nối thật tới broker, database, webhook hay giao thức checkpoint/offset. `RECONCILIATION=PASS` là đối soát **một lần chạy demo**, không bảo đảm exactly-once effect qua crash.
-- Phần dedup được thực hiện **tuần tự trong RAM trước khi chia việc**. Production có thể xử lý validation song song trước, nhưng bước chống trùng/revision phải có state được đồng bộ hoặc phân vùng theo **định danh nghiệp vụ**, không coi `GroupKey` đủ thay thế `EventKey`.
-- Ví dụ dùng `GroupKey.hashCode()` để chia lane cục bộ. Một hệ thật phải chọn partitioner và mapping ổn định, có version, state migration và ownership protocol khi thay đổi số partition/worker.
-- Không có lỗi thời gian chạy được tiêm vào giữa task; khi `CompletableFuture` hoàn tất lỗi, `join()` ném ngoại lệ dạng completion, và cần chiến lược retry/quarantine/rollback phù hợp.
-- Việc so với `recompute` trong cùng chương trình giúp phát hiện sai khác giữa cách thực thi nhưng **không thay thế golden dataset/đối chiếu độc lập**: lỗi chung ở `normalize` hoặc định nghĩa doanh thu có thể khiến cả bốn nhánh cùng sai.
+- The source `List`, `List<Future>`, batch sublists, lane lists, reference map, and results all reside in RAM. Spawning one task per event unboundedly will grow futures uncontrollably. Production requires **bounded in-flight**, streaming/chunked reads, and a state backend.
+- `ExecutorService` only manages CPU/threads; there is no real broker, database, webhook, or checkpoint/offset protocol. `RECONCILIATION=PASS` verifies **one demo run** and does not guarantee exactly-once effects across crashes.
+- Deduplication is performed **sequentially in RAM before partitioning work**. Production can parallelize validation first, but dedup/revision tracking must use synchronized state or partition by **business identity**—never treat `GroupKey` as a substitute for `EventKey`.
+- The example uses `GroupKey.hashCode()` for local lane routing. A real system must pick a stable partitioner and mapping with versioning, state migration, and an ownership protocol when changing partition/worker counts.
+- No runtime faults are injected mid-task; when a `CompletableFuture` completes exceptionally, `join()` throws a completion exception, requiring an appropriate retry/quarantine/rollback strategy.
+- Comparing against `recompute` in the same program detects discrepancies across execution strategies but **does not replace a golden dataset or independent verification**: a shared bug in `normalize` or the revenue definition would make all four branches wrong together.
 
-## 8. Race condition, shared state và thiết kế accumulator
+## 8. Race Conditions, Shared State, and Accumulator Design
 
-Khi nhiều task cùng chạm vào một trạng thái, tính đúng phụ thuộc **quy tắc ownership và tính nguyên tử của phép cập nhật**, không chỉ tên collection.
+When multiple tasks touch the same state, correctness depends on **ownership rules and update atomicity**, not just the collection's class name.
 
-### 8.1. Ba mức cách ly trạng thái
+### 8.1. Three levels of state isolation
 
-| Kiểu trạng thái | Ví dụ | Chiến lược |
+| State type | Example | Strategy |
 | --- | --- | --- |
-| **Không có state dùng chung** | Parse/normalize bản ghi thành object bất biến | Task độc lập; thu kết quả có kiểm soát |
-| **State cục bộ theo task/batch** | `HashMap<GroupKey,Stats>` trong một task | Partial aggregation rồi merge trên thread/step khác |
-| **State theo khóa có owner** | `latestOrder`, `windowStats` | Repartition theo key, một writer logic, checkpoint |
-| **State đồng thời được đồng bộ** | `ConcurrentHashMap.merge`, atomic accumulator | Chỉ khi update, thứ tự và failure semantics tương thích |
-| **State có transaction** | Ledger, sink, checkpoint | Phối hợp commit/version để bảo vệ hiệu ứng bền vững |
+| **No shared state** | Parse/normalize records into immutable objects | Independent tasks; controlled result collection |
+| **Task/batch-local state** | `HashMap<GroupKey,Stats>` inside a task | Partial aggregation then merge on another thread/step |
+| **Keyed state with owner** | `latestOrder`, `windowStats` | Repartition by key, one logical writer, checkpointing |
+| **Synchronized concurrent state** | `ConcurrentHashMap.merge`, atomic accumulator | Only when updates, ordering, and failure semantics are compatible |
+| **Transactional state** | Ledger, sink, checkpoint | Coordinate commit/version to protect durable effects |
 
-Một `ConcurrentHashMap` cho phép truy cập đồng thời, nhưng:
+A `ConcurrentHashMap` allows concurrent access, yet:
 
-- Một chuỗi hành động `get→kiểm tra→put` **không tự atomic**.
-- Gộp theo một key có thể đồng bộ nội bộ nhưng hàm merge phải **thuần, ngắn, không side effect** và không trông đợi chạy đúng một lần trong mọi tình huống retry.
-- Với state liên quan **hai khóa nhóm** (rút đóng góp cũ ở nhóm A, cộng vào nhóm B), atomic update của **một khóa** chưa đủ bảo đảm hai nhóm chuyển trạng thái cùng nhau.
-- `LongAdder` hữu ích cho một số metric concurrent nhưng không tự cung cấp snapshot nhất quán với những field khác như `sumAmount`, `revision` và `checkpoint`.
+- A `get→check→put` sequence is **not automatically atomic**.
+- Merging by one key may be internally synchronized, but the merge function must be **pure, short, side-effect-free**, and cannot assume single execution across retries.
+- For state spanning **two group keys** (retracting an old contribution from group A and adding to group B), single-key atomic updates do not guarantee the two groups transition together.
+- `LongAdder` is useful for some concurrent metrics, but does not automatically yield a consistent snapshot alongside fields such as `sumAmount`, `revision`, and `checkpoint`.
 
-Do đó, khi cập nhật phiên bản đơn hoặc join cần nhiều thay đổi liên quan, hãy chọn **keyed owner + state transaction/checkpoint** hoặc cơ chế lưu trữ hỗ trợ transaction rõ ràng, thay vì thêm synchronized rải rác mà không xác định ranh giới atomic.
+Therefore, when order-version updates or joins span multiple related mutations, choose **keyed owner + state transaction/checkpoint** or a storage engine with explicit transactions, rather than scattering `synchronized` blocks without defining atomic boundaries.
 
-### 8.2. Đừng dựa vào `forEach` song song có side effect
+### 8.2. Do not rely on parallel `forEach` with side effects
 
 ```java
-// Vấn đề: ArrayList không thread-safe cho việc add đồng thời.
+// Problem: ArrayList is not thread-safe for concurrent add calls.
 List<String> errors = new ArrayList<>();
 records.parallelStream().forEach(record -> {
     if (!valid(record)) {
-        errors.add(record.id());  // Có thể race, mất dữ liệu hoặc hỏng state.
+        errors.add(record.id());  // Can race, lose elements, or corrupt state.
     }
 });
 ```
 
-Một lựa chọn an toàn hơn là **biến kết quả validation thành dữ liệu** rồi collect:
+A safer option is to **turn validation results into data** and collect them:
 
 ```java
-// Ví dụ ý tưởng: ValidationResult là immutable record.
+// Conceptual example: ValidationResult is an immutable record.
 List<ValidationResult> decisions = records.parallelStream()
     .map(this::validate)
     .toList();
@@ -811,63 +811,63 @@ List<ValidationResult> rejected = decisions.stream()
     .toList();
 ```
 
-Trong workload lớn, `toList()` cũng giữ toàn bộ kết quả trong RAM; cần phân đoạn/buffer bounded và đường lưu audit bền vững. **Thread-safe không đồng nghĩa memory-bounded**.
+In large workloads, `toList()` also holds all results in RAM; use bounded chunking/buffering and durable audit storage. **Thread-safe does not mean memory-bounded.**
 
-### 8.3. Thứ tự của collector và số học
+### 8.3. Collector ordering and arithmetic
 
-Các phép cộng số nguyên/`BigDecimal` exact và việc merge `(count,sum)` tương đối thuận lợi cho parallel reduction. Nhưng:
+Exact integer/`BigDecimal` addition and `(count,sum)` merging are relatively friendly to parallel reduction. However:
 
-- Với `double`, thứ tự cộng khác nhau có thể làm sai số dấu phẩy động khác nhau.
-- Với phí phải **làm tròn theo nhóm**, không round từng partial rồi cộng; giữ exact sum và round ở điểm chốt.
-- Với phép nối chuỗi, “chọn bản mới nhất”, first/last, hoặc cập nhật trạng thái theo chuỗi sự kiện, **thứ tự thường ảnh hưởng nghĩa**.
-- Với `Collectors.toMap(...)` có trùng khóa, phải chọn merge function đúng hợp đồng, không để mặc định ném lỗi hoặc chọn “bản nào đến cuối” nếu dữ liệu cần revision.
+- With `double`, different summation orders yield different floating-point rounding errors.
+- For fees, **round per group**, not per partial before adding; retain exact sums and round at finalization.
+- For string concatenation, "pick the latest," first/last, or sequence-based state updates, **order usually affects meaning**.
+- With `Collectors.toMap(...)` when duplicate keys exist, choose a merge function matching the contract rather than letting it throw by default or picking "whichever arrived last" when revisions matter.
 
-`Collectors.groupingByConcurrent` có thể giúp một số bài toán group song song, nhưng không bảo đảm encounter order như nhu cầu của một thuật toán theo sequence, và chi phí tranh chấp/hot key có thể làm chậm hơn. Chỉ dùng khi các ràng buộc collector và ngữ nghĩa dữ liệu cho phép.
+`Collectors.groupingByConcurrent` can help certain parallel grouping problems, but it does not preserve encounter order needed by sequence-based algorithms, and contention/hot keys can make it slower. Use it only when collector constraints and data semantics allow.
 
-## 9. Giới hạn in-flight, backpressure và chọn kích thước lô
+## 9. Bounded In-Flight, Backpressure, and Choosing Batch Size
 
-**Số task được tạo**, **số task đang chạy**, **số bản ghi/batch đang chờ**, **dung lượng state** và **số yêu cầu sink chưa được xác nhận** là các đại lượng khác nhau. `Executors.newFixedThreadPool(4)` chỉ giới hạn **số thread chạy cùng lúc**; queue nội bộ mặc định của fixed thread pool có thể tiếp tục nhận task không giới hạn theo cấu hình, gây tăng RAM nếu producer nộp nhanh hơn consumer.
+**Tasks created**, **tasks currently running**, **records/batches waiting**, **state volume**, and **unacknowledged sink requests** are distinct quantities. `Executors.newFixedThreadPool(4)` only bounds **the number of simultaneously executing threads**; the default internal queue of a fixed thread pool can continue accepting unbounded tasks, inflating RAM if producers submit faster than consumers process.
 
-### 9.1. Định lượng backlog
+### 9.1. Quantifying backlog
 
-Nếu nguồn gửi `λ=12.000 sự kiện/giây`, hệ xử lý ổn định ở `μ=9.000 sự kiện/giây`, backlog có thể tăng khoảng:
+If the source emits `λ=12,000 events/second` and the system processes steadily at `μ=9,000 events/second`, backlog grows roughly at:
 
 ```text
-growthRate ≈ max(0, λ - μ) = 3.000 event/s
-after 60 seconds ≈ 180.000 event chưa xử lý
+growthRate ≈ max(0, λ - μ) = 3,000 events/s
+after 60 seconds ≈ 180,000 unprocessed events
 ```
 
-Ngay cả khi giới hạn executor ở 8 thread, nếu mỗi task chứa một event, 180.000 task chờ có thể tiêu tốn rất nhiều heap và GC. Nếu mỗi event trung bình 500 byte (giả định đơn giản đã tính phần lưu đối tượng), lượng dữ liệu chờ riêng có thể tương đương khoảng **90 MB**, chưa tính future, queue node, serialization, state và headroom.
+Even when limiting the executor to 8 threads, if each task holds one event, 180,000 queued tasks consume significant heap and GC effort. If each event averages 500 bytes (a simple assumption including object storage), queued payload data alone equates to roughly **90 MB**, excluding futures, queue nodes, serialization, state, and headroom.
 
-### 9.2. Giới hạn cần có
+### 9.2. Required limits
 
-| Hạn mức | Chức năng |
+| Limit | Purpose |
 | --- | --- |
-| `maxConcurrentTasks` | Giới hạn số worker/task đang thực thi |
-| `maxQueuedTasks` | Không cho executor giữ vô hạn đơn vị công việc |
-| `maxInFlightRecords` | Giới hạn tổng event đã nhận nhưng chưa được xử lý/xác nhận |
-| `maxInFlightBytes` | Chặn trường hợp payload lớn dù số bản ghi ít |
-| `batchMaxRecords / batchMaxBytes` | Giới hạn kích thước mỗi chunk |
-| `batchMaxWait` | Tránh chờ lô đủ lớn khi lưu lượng thấp |
-| `stateKeys / stateBytes` | Bound trạng thái theo khóa, join và cửa sổ |
-| `maxRetryAttempts / retryAge` | Ngăn retry vô hạn tiêu tốn mọi worker |
+| `maxConcurrentTasks` | Bounds actively executing workers/tasks |
+| `maxQueuedTasks` | Prevents the executor from holding unbounded work units |
+| `maxInFlightRecords` | Bounds total admitted events not yet processed/acknowledged |
+| `maxInFlightBytes` | Guards against large payloads even when record count is small |
+| `batchMaxRecords / batchMaxBytes` | Bounds each chunk's size |
+| `batchMaxWait` | Avoids waiting indefinitely to fill a batch during low traffic |
+| `stateKeys / stateBytes` | Bounds keyed, join, and window state |
+| `maxRetryAttempts / retryAge` | Prevents infinite retries from consuming all workers |
 
-Một kiến trúc phù hợp thường là **bounded queue + tín hiệu backpressure đến nguồn có khả năng giữ backlog**, hoặc durable inbox/log rồi consumer chủ động điều tiết. Queue đầy phải đưa ra lựa chọn **chờ có thời hạn, giảm tốc, retry theo hợp đồng, hoặc lưu bền vững**, không được im lặng làm mất giao dịch.
+A proper architecture typically uses **bounded queues + backpressure signals to a source capable of retaining backlog**, or a durable inbox/log from which consumers pull at a controlled pace. When a queue is full, choose **bounded waiting, throttling, contract-based retries, or durable persistence**—never silently drop transactions.
 
-Đặc biệt, `ThreadPoolExecutor.CallerRunsPolicy` có thể khiến thread nộp task trực tiếp chạy công việc, giảm tốc producer trong một số trường hợp, nhưng **không là giải pháp toàn diện**: phải kiểm tra hành vi khi executor shutdown, timeout, lỗi nhiệm vụ và ranh giới ACK. Không xem việc chỉ thay rejected-execution policy là bằng chứng “không mất sự kiện”.
+In particular, `ThreadPoolExecutor.CallerRunsPolicy` makes the submitting thread execute the task directly, slowing down the producer in some cases, yet it **is not a complete solution**: inspect behavior during executor shutdown, timeouts, task failures, and ACK boundaries. Never treat swapping the rejected-execution policy alone as proof of "zero event loss."
 
-### 9.3. Batch size không có con số tối ưu cố định
+### 9.3. There is no fixed optimal batch size
 
-Chọn `batchSize` theo:
+Choose `batchSize` based on:
 
-- Overhead tạo task và giao tiếp với source/sink;
-- Phân bố kích thước bản ghi, tỷ lệ lỗi và chi phí mỗi event;
-- Latency mục tiêu, cả p95/p99 thay vì chỉ throughput;
-- RAM và số batch đồng thời;
-- Khả năng rollback/retry một batch;
-- Đặc điểm hot key và việc batch có hỗ trợ partial aggregate trước shuffle không.
+- Task creation overhead and source/sink communication overhead;
+- Record size distribution, error rate, and per-event processing cost;
+- Target latency, including p95/p99 rather than throughput alone;
+- RAM and concurrent batch count;
+- Rollback/retry granularity for a batch;
+- Hot-key characteristics and whether batching enables partial aggregation before shuffle.
 
-Một mô hình định hướng:
+A guiding model:
 
 ```text
 batchMemory ≈ sum(payloadAndObjectBytes)
@@ -877,34 +877,34 @@ inFlightMemory ≈ concurrentBatches × batchMemory
                  + queueBytes + stateCache + headroom
 ```
 
-Không chia lô theo `subList` trên một `List` khổng lồ rồi coi đã tiết kiệm RAM; `subList` là view lên danh sách gốc. Ví dụ Java ở mục 7 **cố ý dùng List nhỏ**; production nên đọc theo chunk từ nguồn bền vững và giải phóng/commit từng chunk đúng thứ tự.
+Do not slice batches via `subList` over a gigantic `List` and assume RAM is saved; `subList` is a view over the underlying list. The Java example in Section 7 **intentionally uses a small List**; production should stream chunks from durable storage and release/commit each chunk in order.
 
-## 10. Khi dữ liệu có correction và thứ tự theo khóa
+## 10. When Data Has Corrections and Per-Key Ordering
 
-Giả sử một đơn `T1/O9` tạo ra ba thay đổi:
+Suppose order `T1/O9` produces three changes:
 
-| Revision | Trạng thái | Tiền VND | Đóng góp hiện hành |
+| Revision | Status | Amount VND | Current contribution |
 | ---: | --- | ---: | --- |
 | 1 | PAID | 100 | 100 |
-| 2 | PAID | 150 | Rút 100, cộng 150 |
-| 3 | CANCELLED | 150 | Rút 150, đóng góp cuối 0 |
+| 2 | PAID | 150 | Retract 100, add 150 |
+| 3 | CANCELLED | 150 | Retract 150, final contribution 0 |
 
-Nếu chia tùy ý ba revision vào ba worker rồi cộng tiền từ cả ba lần nhận, tổng có thể thành **400 VND** dù đơn cuối đã bị hủy. Cũng không được dedup tất cả revision theo `orderId` như sự kiện trùng: revision là **thay đổi hợp lệ**, không phải bản giao trùng.
+If you arbitrarily distribute the three revisions to three workers and add amounts from all three deliveries, the total becomes **400 VND** even though the order was ultimately cancelled. Nor can all revisions be deduplicated by `orderId` as duplicates: revisions are **valid updates**, not duplicate deliveries.
 
-### 10.1. Hai tầng khóa
+### 10.1. Two layers of keys
 
-Một thiết kế thường cần:
+A design typically requires:
 
 ```text
 Changelog (tenantId, orderId, revision)
-    -> route theo (tenantId, orderId)
-    -> kiểm tra revision, chọn latest state
+    -> route by (tenantId, orderId)
+    -> check revision, select latest state
     -> retract old contribution, add new contribution
-    -> route delta theo (businessDay, tenantId, segment)
+    -> route delta by (businessDay, tenantId, segment)
     -> aggregate group/window
 ```
 
-State theo `(tenantId,orderId)` có thể chứa:
+Per-`(tenantId,orderId)` state may store:
 
 ```text
 lastAcceptedRevision
@@ -913,110 +913,110 @@ lastAppliedSourcePosition
 sourceRef / ruleVersion
 ```
 
-Các chuyển trạng thái liên quan cần **checkpoint/transaction hoặc giao thức idempotent nhất quán**. Nếu source bảo đảm thứ tự theo order, single-key owner giúp đơn giản hóa; nếu không, thêm buffer/revision conflict policy và giới hạn dữ liệu chờ.
+Related state transitions require **consistent checkpoints/transactions or idempotent protocols**. If the source guarantees per-order ordering, a single-key owner simplifies this; otherwise, add a bounded wait buffer and revision-conflict policy.
 
-### 10.2. Chuyển nhóm không phải cộng delta một chỗ
+### 10.2. Switching groups is not a single-place delta addition
 
-Đơn `O9` đổi `businessDay` từ 28/11 sang 29/11, cùng 150 VND:
+Order `O9` changes `businessDay` from 28/11 to 29/11, with the same 150 VND:
 
 ```text
 old group: (2026-11-28,T1,VIP) -> count -1, sum -150
 new group: (2026-11-29,T1,VIP) -> count +1, sum +150
 ```
 
-Nếu worker owner order phát hai update nhưng sink chỉ nhận một, có thể xuất hiện lỗi đối soát **thiếu ở nhóm cũ hoặc thừa ở nhóm mới**. Cần xác định hiệu ứng chung bằng transaction, changelog bền vững và cơ chế xử lý lại an toàn.
+If the order owner emits two updates yet the sink only receives one, reconciliation discrepancies occur (**missing from old group or extra in new group**). Capture the combined effect using transactions, durable changelogs, and safe reprocessing mechanisms.
 
-### 10.3. Cửa sổ trượt có chồng lấn
+### 10.3. Overlapping sliding windows
 
-Một logical event có thể thuộc nhiều cửa sổ event-time, ví dụ `W=10 phút, slide=5 phút`. Khi route theo `WindowKey`:
+A single logical event can belong to multiple event-time windows, e.g., `W=10 minutes, slide=5 minutes`. When routing by `WindowKey`:
 
 ```text
-E1 lúc 10:07 -> window [10:00,10:10) + window [10:05,10:15)
+E1 at 10:07 -> window [10:00,10:10) + window [10:05,10:15)
 ```
 
-Đây là **hai đóng góp có chủ đích**, khác với duplicate delivery. Khi đối soát phải so `sum(window.count)` với **số membership hợp lệ**, không đơn giản với số event duy nhất. Nếu có correction đổi timestamp, rút sự kiện khỏi **toàn bộ cửa sổ cũ**, rồi thêm vào những cửa sổ mới. Khi state window đã dọn, cần quy tắc late correction/backfill.
+These are **two intentional contributions**, unlike a duplicate delivery. When reconciling, compare `sum(window.count)` against **valid window memberships**, not simply unique event count. If a correction shifts the timestamp, retract the event from **all old windows**, then add it to the new windows. Once window state has been evicted, apply late-correction/backfill rules.
 
-## 11. Batch, streaming và phân tán: khác ranh giới công việc
+## 11. Batch, Streaming, and Distributed: Different Work Boundaries
 
-### 11.1. Batch hữu hạn
+### 11.1. Finite batch
 
-Batch có một input snapshot và điểm kết thúc. Có thể:
+Batch jobs have an input snapshot and an end point. You can:
 
-- Tách file thành chunk theo số byte/dòng và xử lý parse song song;
-- Sort hoặc partition theo `GroupKey`, tính partial rồi merge;
-- Chạy các pipeline con theo tenant khi không có join xuyên tenant;
-- Chốt kết quả cuối sau khi xác nhận **mọi chunk** trong phạm vi nguồn đã xử lý;
-- Chạy full recompute từ cùng snapshot để đối soát với incremental output.
+- Split files into chunks by bytes/lines and parse in parallel;
+- Sort or partition by `GroupKey`, compute partials, and merge;
+- Run sub-pipelines per tenant when there are no cross-tenant joins;
+- Finalize results after confirming **every chunk** within the source scope has been processed;
+- Run a full recompute on the same snapshot to reconcile against incremental output.
 
-Nếu batch thất bại giữa chừng, cần phân biệt **partial đã commit** và kết quả tạm. Chạy lại không được cộng cả output của attempt cũ và attempt mới. Khi dữ liệu lớn hơn RAM, nên dùng external sort, spill, state store hoặc engine có phân phối thay vì `collect(toList())` toàn bộ file.
+If a batch fails midway, distinguish **committed partials** from temporary results. Re-running must never add outputs from both old and new attempts. When data exceeds RAM, use external sort, spilling, a state store, or a distributed engine rather than `collect(toList())` over the entire file.
 
-### 11.2. Streaming liên tục
+### 11.2. Continuous streaming
 
-Stream không có kết thúc tự nhiên, nên cần:
+Streams have no natural end, so they require:
 
-- **Consumer progress:** partition/offset hoặc cursor, giới hạn tốc độ nhận;
-- **Keyed state:** đúng business key và window key ở đúng owner;
-- **Event time và watermark:** quyết định window membership/chốt kết quả dù dữ liệu đến muộn;
-- **Bounded queues và state retention:** chống OOM, không bỏ dữ liệu tài chính khi quá tải;
-- **Checkpoint + sink commit:** phục hồi state và tiến độ nguồn nhất quán;
-- **Output semantics:** upsert theo khóa/version hoặc delta, không tự cộng snapshot cập nhật vào tổng cũ;
-- **Side output/quarantine:** phân biệt bản lỗi hợp đồng với retry do hạ tầng.
+- **Consumer progress:** partition/offset or cursor, plus intake throttling;
+- **Keyed state:** right business key and window key at the right owner;
+- **Event time and watermarks:** decide window membership/closure even with late data;
+- **Bounded queues and state retention:** prevent OOM without dropping financial data under overload;
+- **Checkpoint + sink commit:** recover state and source progress consistently;
+- **Output semantics:** keyed/versioned upsert or deltas, never blindly adding update snapshots onto old totals;
+- **Side output/quarantine:** separate contract-violating records from infrastructure retries.
 
-Một micro-batch gồm offsets `[100,200)` có thể đóng góp vào nhiều cửa sổ, và một cửa sổ có thể nhận sự kiện từ nhiều micro-batch. **Ranh giới batch không mặc nhiên là ranh giới cửa sổ hoặc ranh giới hoàn tất một GroupKey.**
+A micro-batch covering offsets `[100,200)` can contribute to multiple windows, and one window can receive events from multiple micro-batches. **Batch boundaries are not automatically window boundaries or completion boundaries for a `GroupKey`.**
 
-### 11.3. Phân tán, shuffle và ownership
+### 11.3. Distributed processing, shuffle, and ownership
 
-Trong cluster, hash partition theo `customerId` ở bước join không tự đúng cho aggregate theo `(businessDay,segment)`. Thường cần **shuffle/repartition** giữa các bước.
+In a cluster, hash partitioning by `customerId` at a join step is not automatically right for aggregating by `(businessDay,segment)`. **Shuffle/repartition** between steps is usually necessary.
 
-| Giai đoạn | Partition phù hợp | Cần kiểm tra |
+| Stage | Appropriate partition | What to verify |
 | --- | --- | --- |
-| Source log | Topic partition theo key nguồn | Thứ tự nào được broker bảo đảm? |
-| Dedup/revision | Business event/order key | Delivery trùng/cũ/xung đột có cùng owner? |
-| Join tham chiếu | Join key hoặc broadcast dimension | Bội số join, snapshot version, tham chiếu đến chậm |
-| Aggregate | Group/window key | Partial merge, skew/hot key, không nhân đóng góp |
-| Sink | Output key/version | Idempotent write, transaction, commit tiến độ |
+| Source log | Topic partition by source key | Which ordering does the broker guarantee? |
+| Dedup/revision | Business event/order key | Do duplicate/stale/conflicting deliveries share the same owner? |
+| Reference join | Join key or broadcast dimension | Join multiplicity, snapshot version, slow reference arrivals |
+| Aggregate | Group/window key | Partial merge, skew/hot keys, no double contributions |
+| Sink | Output key/version | Idempotent writes, transactions, progress commit |
 
-Khi tăng số worker hoặc đổi số partition, phép `hash(key) mod P` có thể chuyển **rất nhiều khóa sang owner mới**. Không được vận hành hai owner đều tưởng mình là chủ chính thức. Cần checkpoint, state migration, fencing/version và nhất quán nguồn–state–sink theo khả năng engine.
+When scaling workers up or changing partition counts, `hash(key) mod P` can reassign **many keys to new owners**. Two owners must never simultaneously believe they are the authoritative writer. Enforce checkpoints, state migration, fencing/versioning, and source–state–sink consistency according to engine capabilities.
 
-Nếu một worker xử lý keys A và B, worker khác xử lý C, **không được kết luận** “thiếu reference” hoặc “không có event muộn” chỉ từ dữ liệu cục bộ khi các bản liên quan có thể ở partition khác.
+If one worker handles keys A and B while another handles C, **never conclude** "missing reference" or "no late events" from local data alone when related records may live in another partition.
 
-## 12. Lỗi, retry và checkpoint: nơi chia việc dễ gây sai
+## 12. Errors, Retries, and Checkpoints: Where Partitioning Can Go Wrong
 
-Một tình huống với batch/lane:
+A batch/lane failure scenario:
 
 ```text
-1. Worker-1 xử lý 100 sự kiện, tính partial P1.
-2. Worker-1 ghi P1 vào output staging.
-3. Worker crash trước khi chốt tiến độ nguồn.
-4. Scheduler chạy lại cùng phạm vi và sinh P2.
-5. Nếu merge cả P1 và P2, doanh thu bị nhân đôi.
+1. Worker-1 processes 100 events, computes partial P1.
+2. Worker-1 writes P1 to staging output.
+3. Worker crashes before committing source progress.
+4. Scheduler retries the same range and produces P2.
+5. If both P1 and P2 are merged, revenue is doubled.
 ```
 
-Để tránh:
+To prevent this:
 
-1. Gắn **`sourceSnapshot` / `partition` / `[startOffset,endOffset)` / `runId` / `attemptId`** cho partial.
-2. Chỉ tính **partial của attempt được commit** theo giao thức được định nghĩa.
-3. Lưu **state checkpoint và tiến độ nguồn** nhất quán; không commit offset sớm hơn hiệu ứng bền vững.
-4. Sink dùng **idempotent upsert hoặc transaction** theo khóa output/version; khi retry không phát sinh khoản cộng mới ngoài hợp đồng.
-5. Khi một task lỗi do bản ghi không hợp lệ, ghi **sourceRef + reason code** vào tuyến cách ly bền, tránh retry vô hạn một bản dữ liệu luôn sai.
-6. Khi sink, broker, state backend hoặc mạng lỗi, **retry/dừng theo chính sách hạ tầng**; không chuyển lỗi kỹ thuật thành `INVALID_DATA`.
+1. Tag partials with **`sourceSnapshot` / `partition` / `[startOffset,endOffset)` / `runId` / `attemptId`**.
+2. Count only **the partial from the committed attempt** per the defined protocol.
+3. Persist **state checkpoints and source progress** consistently; never commit offsets ahead of durable effects.
+4. Sink uses **idempotent upserts or transactions** keyed by output key/version; retries never create extra additions outside the contract.
+5. When a task fails due to an invalid record, write **`sourceRef + reason code`** to a durable quarantine path, avoiding infinite retries on permanently invalid data.
+6. When the sink, broker, state backend, or network fails, **retry/halt per infrastructure policy**; never misclassify technical failures as `INVALID_DATA`.
 
-**Exactly-once effect** không đồng nghĩa message chỉ được truyền một lần. Một broker có thể phát lại, một task có thể chạy hai attempt; mục tiêu là **hiệu ứng cuối có đúng một đóng góp logic** với trạng thái được lưu bền vững.
+**Exactly-once effect** does not mean a message is transmitted only once. A broker may redeliver and a task may run two attempts; the goal is **an end effect with exactly one logical contribution** backed by durable state.
 
-### 12.1. Một lỗi giữa hai nhóm khác nhau
+### 12.1. A failure between two different groups
 
-Khi áp correction từ nhóm A sang B, có thể cần hai cập nhật:
+When applying a correction from group A to B, two updates may be needed:
 
 ```text
 A -= oldContribution
 B += newContribution
 ```
 
-Nếu task A thành công và task B thất bại, report tạm bị thiếu; nếu task B retry hai lần, B bị thừa. Để giữ tính đúng, cần **transaction trên hai nhóm**, hoặc một **changelog delta bền vững có event/version ID** mà mỗi consumer áp idempotent; khi kết quả chưa nhất quán, tránh công bố là cuối cùng.
+If task A succeeds and task B fails, the interim report is short; if task B retries twice, B has excess. To preserve correctness, use **multi-group transactions** where supported, an **idempotent durable changelog delta with event/version IDs** applied idempotently by consumers, or **output revisions** published only after all groups for that revision are computed and reconciled. Ensure consumers **never** treat interim states as complete snapshots.
 
-### 12.2. Thứ tự giữa checkpoint và publication
+### 12.2. Ordering between checkpoint and publication
 
-Một thứ tự khái niệm:
+A conceptual sequence:
 
 ```text
 Poll/receive data -> validate -> update state
@@ -1025,116 +1025,116 @@ Poll/receive data -> validate -> update state
     -> expose output as committed
 ```
 
-Thứ tự và cơ chế thực tế phụ thuộc engine/sink. Không phải chỉ di chuyển dòng `commit()` xuống cuối một phương thức Java là giải quyết được tính nguyên tử khi crash giữa các hệ thống.
+Actual ordering and mechanisms depend on the engine/sink. Simply moving a `commit()` call to the end of a Java method does not solve cross-system crash atomicity.
 
-## 13. Đo hiệu quả trước khi tăng concurrency
+## 13. Measure Performance Before Increasing Concurrency
 
-Chọn per-record, batch hay keyed partitioning bằng **số liệu thực**, không chỉ lý thuyết.
+Choose per-record, batch, or keyed partitioning using **real metrics**, not theory alone.
 
-### 13.1. Metric nên quan sát
+### 13.1. Metrics to monitor
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 | --- | --- |
-| `input_records_per_second` | Nguồn đang tạo bao nhiêu dữ liệu? |
-| `completed_tasks_per_second` | Số task hoàn tất có theo kịp nguồn? |
-| `records_per_task`, `task_queue_depth` | Task có quá nhỏ/quá nhiều không? |
-| `inflight_records`, `inflight_bytes` | Bộ nhớ chờ có gần giới hạn không? |
-| `batch_size_p50/p99`, `batch_processing_latency` | Batch quá lớn gây tail latency? |
-| `worker_utilization`, `cpu_usage`, `gc_pause` | Tăng thread còn có ích hay chỉ tăng tranh chấp? |
-| `active_keys`, `state_bytes` | Key state có tăng vượt ngân sách không? |
-| `top_key_share`, `partition_skew_ratio` | Có hot key gây nghẽn không? |
-| `source_lag`, `watermark_lag` | Chậm ở đầu nhận hay chậm event-time progress? |
-| `checkpoint_duration`, `checkpoint_failures` | Rescale/restart còn phục hồi được không? |
-| `duplicate_delivery_count`, `retry_count` | Tăng concurrency có làm duplicate nhiều hơn không? |
-| `rejected_by_reason`, `quarantine_write_failures` | Bản lỗi được xử lý đầy đủ và bền vững không? |
-| `reconciliation_diff_count/sum` | Số liệu phân tán có khớp nguồn/tham chiếu không? |
+| `input_records_per_second` | How much data is the source producing? |
+| `completed_tasks_per_second` | Is task completion keeping up with the source? |
+| `records_per_task`, `task_queue_depth` | Are tasks too small or too numerous? |
+| `inflight_records`, `inflight_bytes` | Is pending memory approaching limits? |
+| `batch_size_p50/p99`, `batch_processing_latency` | Are overly large batches causing tail latency? |
+| `worker_utilization`, `cpu_usage`, `gc_pause` | Will adding threads help or only increase contention? |
+| `active_keys`, `state_bytes` | Is keyed state exceeding budget? |
+| `top_key_share`, `partition_skew_ratio` | Is a hot key causing bottlenecks? |
+| `source_lag`, `watermark_lag` | Is delay at ingestion or in event-time progress? |
+| `checkpoint_duration`, `checkpoint_failures` | Can rescale/restart still recover? |
+| `duplicate_delivery_count`, `retry_count` | Does raising concurrency increase duplicates? |
+| `rejected_by_reason`, `quarantine_write_failures` | Are invalid records handled completely and durably? |
+| `reconciliation_diff_count/sum` | Do distributed numbers match the source/reference? |
 
-### 13.2. Benchmark theo ít khóa, nhiều khóa và hot key
+### 13.2. Benchmarking across low-cardinality, high-cardinality, and hot keys
 
-| Workload | Cách chia đáng cân nhắc | Điều phải đo |
+| Workload | Partitioning to consider | What to measure |
 | --- | --- | --- |
-| 1 triệu record độc lập, parse CPU-bound | Per-batch hoặc record worker pool | Task overhead, CPU saturation, allocation |
-| Nhiều record nhỏ, sink hỗ trợ bulk write | Batch có size/time limit | Throughput, p99 latency, timeout/retry |
-| 1 triệu event, chỉ 10 group keys | Keyed/partial aggregate | Hot key CPU, contention, shuffle bytes |
-| 1 triệu event, gần 1 triệu keys | Partition/external state | RAM/state bytes, skew, checkpoint |
-| Một tenant chiếm 80% | Hot-key partial/salting nếu đúng ngữ nghĩa | Lag của partition nóng, khả năng merge |
-| Revision đến lệch | Keyed state theo order + version | Stale/conflict policy, correctness |
-| Sliding window W/S lớn | Pane/partial/window keyed | Membership fan-out, update rate, late corrections |
-| Nhiều event có payload p99 rất lớn | Batch theo byte + bounded queue | Peak RSS, OOM và thời gian parse |
+| 1M independent records, CPU-bound parsing | Per-batch or record worker pool | Task overhead, CPU saturation, allocation |
+| Many small records, sink supports bulk writes | Size/time-bounded batches | Throughput, p99 latency, timeouts/retries |
+| 1M events, only 10 group keys | Keyed/partial aggregation | Hot-key CPU, contention, shuffle bytes |
+| 1M events, nearly 1M keys | Partitioned/external state | RAM/state bytes, skew, checkpoints |
+| One tenant accounts for 80% | Hot-key partial/salting if semantically valid | Hot partition lag, merge overhead |
+| Out-of-order revisions | Order-keyed state + versioning | Stale/conflict policy, correctness |
+| Large W/S sliding windows | Pane/partial/window-keyed | Membership fan-out, update rate, late corrections |
+| Many events with very large p99 payloads | Byte-bounded batches + bounded queue | Peak RSS, OOM, and parse time |
 
-**Chỉ tăng số thread không làm throughput tăng vô hạn.** Với CPU-bound, số lõi và chi phí phối hợp là giới hạn; với I/O-bound, latency nguồn/sink, connection pool và quota thường quan trọng hơn. Các thuật toán `parallelStream`, executor pool, keyed stream runtime và virtual-thread server phục vụ nhu cầu khác nhau; không đồng nhất chúng thành một loại “song song”.
+**Adding threads alone does not scale throughput infinitely.** For CPU-bound work, core count and coordination cost are the limits; for I/O-bound work, source/sink latency, connection pools, and quotas usually matter more. `parallelStream`, executor pools, keyed stream runtimes, and virtual-thread servers serve different needs; do not lump them into a single notion of "parallel."
 
-### 13.3. Đối soát là điều kiện để tối ưu được đưa vào vận hành
+### 13.3. Reconciliation is a prerequisite for shipping optimizations
 
-Khi thay `batchSize`, `workerCount` hoặc partitioner, chạy cùng dataset nguồn đã chốt và so:
+When changing `batchSize`, `workerCount`, or the partitioner, run against the same frozen source dataset and check:
 
 ```text
 received = acceptedUnique + duplicate + rejected
 acceptedUnique = included + excluded
 
 sum(group.count) = included
-sum(group.sum) = sum(amount của included logical events)
+sum(group.sum) = sum(amount of included logical events)
 
 for each groupKey in union(baseline.keys, candidate.keys):
     baseline.count == candidate.count
     baseline.sum   == candidate.sum
 ```
 
-Với correction/revision, cần thêm so sánh **latest entity state** và toàn bộ retraction; với window chồng lấn, `sum(group.count)` là **số membership hợp lệ**, không nhất thiết bằng số event. Chỉ so một tổng tiền toàn cục có thể bỏ sót sai lệch `+100` ở nhóm này và `-100` ở nhóm khác.
+With corrections/revisions, also compare **latest entity state** and all retractions; with overlapping windows, `sum(group.count)` is **valid membership count**, not necessarily event count. Checking only one global monetary total can miss offsetting discrepancies like `+100` in one group and `-100` in another.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Giải pháp |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo một `Future` cho mỗi event vô hạn | Queue/future object tăng, OOM | Bounded in-flight, chunk hoặc streaming stage |
-| Dùng `parallelStream().forEach` ghi `HashMap` chung | Race, mất cập nhật | Immutable result, collector/partial hoặc keyed owner |
-| Nghĩ `ConcurrentHashMap` làm mọi logic atomic | `get→put` và cập nhật nhiều khóa vẫn không atomic | `merge/compute` đúng hợp đồng hoặc transaction |
-| Dedup riêng trong từng batch không có state chung | Duplicate ở lô khác vẫn được tính | Dedup theo event key bền vững/xuyên batch |
-| Chia sửa revision của cùng order vào nhiều worker | Có thể ghi đè lùi hoặc double count | Keyed state theo order, kiểm tra revision |
-| Cộng các partial `average` trực tiếp | Sai trọng số | Merge `(sum,count)` |
-| Cộng distinct count theo shard | Đếm một khách nhiều lần | Hợp ID/merge sketch đúng hợp đồng |
-| Batch quá lớn, không có ngưỡng byte | Latency lớn và có thể OOM | Giới hạn record, byte, thời gian chờ |
-| Batch quá nhỏ cho mọi workload | Task/scheduling overhead cao | Benchmark throughput và p99 latency |
-| Tăng worker mà không xử lý hot key | Một partition vẫn nghẽn | Partial aggregation/salting có merge |
-| Rebalance mà không chuyển state an toàn | Hai owner hoặc mất state cùng key | Checkpoint, migration, fencing/version |
-| Phát partial trước commit rồi merge cả attempt retry | Nhân đôi tiền | Chỉ đọc committed partial, idempotency |
-| Ghi checkpoint trước khi sink bền vững | Crash có thể làm mất đóng góp | Phối hợp progress–state–sink |
-| Round mỗi batch rồi cộng | Tổng phí lệch hợp đồng round nhóm | Giữ exact partial, round ở điểm chốt |
-| Dùng processing time vì thread xử lý đến trễ | Event sang sai cửa sổ | Dùng event time, watermark/lateness |
-| Chỉ đối soát tổng toàn cục | Không thấy nhóm sai bù trừ | So hợp GroupKey, count và sum |
+| Creating a `Future` per event unboundedly | Queue/future objects grow, OOM | Bounded in-flight, chunks, or streaming stages |
+| Using `parallelStream().forEach` to write a shared `HashMap` | Races, lost updates | Immutable results, collectors/partials, or keyed owner |
+| Thinking `ConcurrentHashMap` makes all logic atomic | `get→put` and multi-key updates remain non-atomic | Contract-compliant `merge/compute` or transactions |
+| Deduplicating only inside each batch with no shared state | Duplicates in other batches still count | Durable/cross-batch dedup by event key |
+| Splitting revisions of one order across multiple workers | Stale overwrites or double counting | Keyed state per order with revision checks |
+| Adding partial `average` values directly | Wrong weighting | Merge `(sum,count)` |
+| Adding distinct counts across shards | Counts one customer multiple times | Union IDs or merge valid sketches |
+| Overly large batches with no byte threshold | High latency and potential OOM | Bound records, bytes, and wait time |
+| Overly small batches for every workload | High task/scheduling overhead | Benchmark throughput and p99 latency |
+| Adding workers without addressing hot keys | One partition stays bottlenecked | Partial aggregation/salting with valid merge |
+| Rebalancing without safe state handoff | Two owners or lost state for a key | Checkpoints, migration, fencing/versioning |
+| Emitting partials before commit and merging retry attempts | Doubles money | Read only committed partials; enforce idempotency |
+| Checkpointing before durable sink commit | Crash can lose contributions | Coordinate progress–state–sink |
+| Rounding per batch before summing | Fee total diverges from group-rounding contract | Keep exact partials; round at finalization |
+| Using processing time when worker threads lag | Events land in wrong windows | Use event time, watermarks, and lateness policies |
+| Reconciling only the global total | Hides offsetting group errors | Compare union of `GroupKey`, count, and sum |
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Chọn đơn vị công việc.** Với các thao tác (a) parse một dòng CSV, (b) ghi latest revision của đơn, (c) tính count/sum theo phân khúc, (d) gửi batch INSERT tới database, hãy chọn per-record, per-batch hoặc per-key. Nêu một trường hợp cần phối hợp hai cách.
+**Exercise 1 — Choosing the unit of work.** For (a) parsing a CSV line, (b) recording an order's latest revision, (c) computing count/sum by segment, and (d) sending a batch INSERT to a database, choose per-record, per-batch, or per-key. Give one case requiring two strategies together.
 
-**Bài 2 — Race condition.** Hai task cùng đọc doanh thu T1 đang là 100 VND, task A cộng 20, task B cộng 30 bằng `get→put` trên một map dùng chung. Những kết quả sai nào có thể xuất hiện? Tại sao chuyển sang `ConcurrentHashMap` nhưng giữ nguyên chuỗi thao tác không đảm bảo kết quả 150?
+**Exercise 2 — Race condition.** Two tasks both read T1's revenue as 100 VND; task A adds 20 and task B adds 30 via `get→put` on a shared map. Which wrong outcomes can appear? Why does switching to `ConcurrentHashMap` while keeping the same sequence fail to guarantee 150?
 
-**Bài 3 — Batch partial.** Batch A có `count=2,sum=300`, batch B có `count=3,sum=175` cho cùng nhóm. Hãy tính kết quả merge. Nếu A được chạy lại sau lỗi và cả partial A cũ lẫn mới được merge, kết quả có gì sai và sửa ở ranh giới nào?
+**Exercise 3 — Batch partials.** Batch A has `count=2,sum=300` and batch B has `count=3,sum=175` for the same group. Compute the merged result. If A retries after failure and both old and new partials of A are merged, what is wrong and at which boundary is it fixed?
 
-**Bài 4 — Keyed revision.** Một đơn O9 có các revision `PAID 100`, `PAID 150`, `CANCELLED 150`. Vì sao ba task độc lập chỉ cộng amount là sai? Hãy mô tả `latestState` và phép rút/cộng chính xác.
+**Exercise 4 — Keyed revisions.** Order O9 has revisions `PAID 100`, `PAID 150`, `CANCELLED 150`. Why is having three independent tasks add amounts wrong? Describe `latestState` and exact retraction/addition steps.
 
-**Bài 5 — Chuyển khóa nhóm.** Một đơn PAID 200 VND được chuyển từ ngày 28 sang ngày 29, cùng tenant/segment. Hãy nêu delta cho `count/sum` ở hai nhóm. Vì sao một phép cộng `+0` vào tổng toàn cục chưa đủ để cập nhật dashboard?
+**Exercise 5 — Group key migration.** A PAID 200 VND order moves from day 28 to day 29 within the same tenant/segment. State the deltas for `count/sum` in both groups. Why is applying `+0` to the global total insufficient for updating a dashboard?
 
-**Bài 6 — Backpressure.** Nguồn gửi 12.000 sự kiện/giây, xử lý được 9.000 sự kiện/giây. Sau 60 giây backlog thêm bao nhiêu? `newFixedThreadPool(8)` có chắc giữ số task chờ nhỏ hơn 100 không? Đề xuất hai giới hạn vận hành thiết yếu.
+**Exercise 6 — Backpressure.** Source emits 12,000 events/s while processing handles 9,000 events/s. After 60 seconds, how big is the backlog? Will `newFixedThreadPool(8)` keep waiting tasks under 100? Propose two essential operational limits.
 
-**Bài 7 — Hot key.** 70% giao dịch vào `T1/VIP`; hệ có 8 partition theo `GroupKey`. Vì sao một partition có thể nghẽn dù nhiều worker nhàn? Trong trường hợp chỉ có `sum/count`, hãy đề xuất partial split và merge an toàn.
+**Exercise 7 — Hot keys.** 70% of transactions go to `T1/VIP`; the system has 8 partitions by `GroupKey`. Why can one partition bottleneck while several workers stay idle? In the `sum/count`-only case, propose safe partial splitting and merging.
 
-**Bài 8 — Chọn khóa partition.** Tại sao dedup theo `(tenantId,eventId)` không thể thay thế keyed revision theo `(tenantId,orderId)`? Một pipeline chuyển sang aggregate theo `(businessDay,tenantId,segment)` phải làm gì nếu dữ liệu đang partition theo order?
+**Exercise 8 — Partition key selection.** Why can dedup by `(tenantId,eventId)` not replace keyed revisions by `(tenantId,orderId)`? What must a pipeline switching to aggregate by `(businessDay,tenantId,segment)` do if data is currently partitioned by order?
 
-**Bài 9 — Số học.** Hai worker lần lượt có `sum=100,count=2` và `sum=800,count=8`. Average toàn cục là bao nhiêu? Nếu làm tròn average từng lô trước khi merge, vì sao dễ sai?
+**Exercise 9 — Arithmetic.** Two workers have `sum=100,count=2` and `sum=800,count=8`. What is the global average? Why is rounding per-batch averages before merging prone to error?
 
-**Bài 10 — Streaming và cửa sổ.** Với sliding window 10 phút trượt 5 phút, E1 lúc 10:07 đóng góp vào những cửa sổ nào? Nếu E1 bị gửi lại, số đóng góp mới hợp lệ là bao nhiêu? Nếu E1 được correction sang 10:16 thì phải cập nhật những nhóm nào?
+**Exercise 10 — Streaming and windows.** With a 10-minute sliding window sliding every 5 minutes, which windows does E1 at 10:07 contribute to? If E1 is re-delivered, how many new valid contributions does it make? If E1 is corrected to 10:16, which groups must update?
 
-**Bài 11 — Checkpoint.** Worker A đã ghi partial P1 cho `[offset 100,150)` nhưng crash trước commit; worker B retry cùng khoảng và ghi P2. Thiết kế khóa partial và commit status thế nào để không merge cả hai lần? Nếu kết quả đã công bố cho downstream, nên xử lý version output ra sao?
+**Exercise 11 — Checkpointing.** Worker A wrote partial P1 for `[offset 100,150)` and crashed before commit; worker B retried the same range and wrote P2. Design partial keys and commit status so both are not merged. If results were already published downstream, how should output versions be handled?
 
-**Bài 12 — Đối soát Java.** Dựa trên 15 lượt nhận trong ví dụ, hãy xác nhận số accepted, duplicate, rejected, included và tổng tiền. Nếu phương án per-batch làm thiếu nhóm `2026-11-28/T1/NEW` nhưng tổng toàn cục vẫn bằng cách khác, phải đối soát thế nào?
+**Exercise 12 — Java reconciliation.** Using the 15 deliveries in the example, verify accepted, duplicate, rejected, included counts, and total revenue. If the per-batch branch misses group `2026-11-28/T1/NEW` while the global total still matches another approach, how should reconciliation catch it?
 
-**Gợi ý đối chiếu:** Bài 1 parse per-record; latest order per-key; aggregate per-batch partial rồi group/per-key merge; database write per-batch. Bài 2 có thể mất một cập nhật, ra 120 hoặc 130 thay vì 150. Bài 3 merge đúng `count=5,sum=475`; nếu cộng A hai lần có `count=7,sum=775`. Bài 4 phải giữ revision cuối, rút 100 rồi cộng 150, sau đó rút 150 khi hủy; đóng góp cuối bằng 0. Bài 5 nhóm 28 `(-1,-200)`, nhóm 29 `(+1,+200)`. Bài 6 `(12.000−9.000)×60=180.000`; fixed pool không đủ giới hạn queue. Bài 7 dùng subkey kỹ thuật và merge đúng một lần. Bài 8 cần route theo order cho revision và shuffle/repartition theo group cho aggregate. Bài 9 `(100+800)/(2+8)=90`, không phải trung bình đơn giản của 50 và 100 là 75. Bài 10 E1 thuộc `[10:00,10:10)` và `[10:05,10:15)`; delivery trùng thêm **0 đóng góp**; khi đổi sang 10:16, rút hai cửa sổ cũ rồi thêm `[10:10,10:20)` và `[10:15,10:25)`. Bài 11 chỉ một attempt/partial được commit, giữ source progress và sink version nhất quán. Bài 12 `15=12+1+2`, `12=11+1`, số nhóm đúng là **5**, tổng đúng **1.165 VND**; phải so **hợp GroupKey, count, sum** chứ không chỉ tổng.
+**Answer hints:** Ex. 1: parse per-record; latest order per-key; aggregate per-batch partials then group/per-key merge; database write per-batch. Ex. 2: lost update yielding 120 or 130 instead of 150. Ex. 3: correct merge `count=5,sum=475`; double-adding A gives `count=7,sum=775`. Ex. 4: keep final revision, retract 100 then add 150, then retract 150 upon cancellation; final contribution is 0. Ex. 5: day 28 `(-1,-200)`, day 29 `(+1,+200)`. Ex. 6: `(12,000−9,000)×60=180,000`; a fixed pool does not bound its queue. Ex. 7: technical subkeys merged exactly once. Ex. 8: route by order for revisions, then shuffle/repartition by group for aggregation. Ex. 9: `(100+800)/(2+8)=90`, not the simple average of 50 and 100 which is 75. Ex. 10: E1 belongs to `[10:00,10:10)` and `[10:05,10:15)`; duplicate delivery adds **0 contributions**; when corrected to 10:16, retract from the two old windows and add to `[10:10,10:20)` and `[10:15,10:25)`. Ex. 11: only one committed attempt/partial counts, keeping source progress and sink versions consistent. Ex. 12: `15=12+1+2`, `12=11+1`, valid group count is **5**, correct sum is **1,165 VND**; compare the **union of GroupKeys, counts, and sums**, not just the total.
 
-### Ghi nhớ
+### Summary
 
-- **Theo bản ghi** phù hợp các phép biến đổi độc lập; **theo lô** giảm overhead và hỗ trợ partial aggregation; **theo khóa** cần thiết cho trạng thái, revision, join/cửa sổ và các điều kiện thứ tự nghiệp vụ.
-- Chọn **khóa sở hữu đúng cho từng tầng**: `eventId` để dedup, `orderId` để xử lý revision, `GroupKey` để tổng hợp. Có thể cần repartition giữa các tầng.
-- **Shared mutable state không an toàn chỉ vì có nhiều thread.** Ưu tiên object bất biến, map cục bộ cho task, merge đúng tính chất toán học hoặc single-owner keyed state với giao thức commit.
-- Số thread, batch size và partition count phải đi cùng **giới hạn queue/bytes, backpressure, khả năng replay, checkpoint và sink idempotent**; đừng dùng parallelism để che tình trạng quá tải kéo dài.
-- Trong batch, streaming và phân tán, **đổi cách chia việc không được đổi kết quả nghiệp vụ**. Kiểm chứng cùng snapshot qua logical identity, count/sum theo từng khóa, revision/correction và trạng thái công bố.
+- **Per-record** suits independent transformations; **per-batch** reduces overhead and supports partial aggregation; **per-key** is required for state, revisions, joins/windows, and business ordering constraints.
+- Pick **the right ownership key per stage**: `eventId` for dedup, `orderId` for revisions, `GroupKey` for aggregation. Repartitioning between stages may be necessary.
+- **Shared mutable state is not safe merely because threads exist.** Prefer immutable objects, task-local maps, mathematically valid merges, or single-owner keyed state with a commit protocol.
+- Thread counts, batch sizes, and partition counts must be paired with **queue/byte limits, backpressure, replay safety, checkpoints, and idempotent sinks**; never use parallelism to mask chronic overload.
+- Across batch, streaming, and distributed pipelines, **changing how work is partitioned must never change business results**. Verify on the same snapshot via logical identity, per-key count/sum, revisions/corrections, and publication status.

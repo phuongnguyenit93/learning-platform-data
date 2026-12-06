@@ -1,22 +1,22 @@
-# JWKS, xoay khóa và xử lý lỗi lấy khóa
+# JWKS, Key Rotation, and Handling Key Fetch Failures
 
-Khi một REST API nhận `Authorization: Bearer <access_token>` dưới dạng JWT có chữ ký số, API cần xác minh chữ ký trước khi tin vào danh tính, quyền và các claim bên trong token. **JSON Web Key Set (JWKS)** giúp resource server lấy **khóa công khai** của bên phát hành (issuer), còn **xoay khóa (key rotation)** cho phép issuer thay khóa ký mà hệ thống vẫn xác minh được các token chưa hết hạn. Hai bài toán phải được thiết kế cùng nhau: nếu cache hoặc lịch xoay khóa sai, API có thể từ chối hàng loạt người dùng hợp lệ; nếu xử lý lỗi lấy khóa sai, API có thể vô tình bỏ qua xác minh hoặc tạo cơ hội tấn công từ chối dịch vụ.
+When a REST API receives `Authorization: Bearer <access_token>` as a digitally signed JWT, it must verify the signature before trusting the identity, permissions, and claims inside the token. **JSON Web Key Set (JWKS)** enables the resource server to obtain the issuer's **public keys**, while **key rotation** lets the issuer replace signing keys while the system continues verifying unexpired tokens. Both concerns must be designed together: if caching or rotation schedules are wrong, the API can reject masses of valid users; if key-fetch failures are mishandled, the API may inadvertently bypass verification or open a denial-of-service vector.
 
-Ví dụ xuyên suốt: `orders-api` là REST API Java/Spring Boot, nhận JWT access token do `https://id.example.com/realms/shop` phát hành. Ứng dụng chỉ chấp nhận token có `iss` đúng issuer này, `aud` chứa `orders-api`, chữ ký RS256 hợp lệ và thời gian hiệu lực hợp lệ. Đây là xác thực JWT tại **resource server**; API không giữ khóa bí mật để ký token.
+Running example: `orders-api` is a Java/Spring Boot REST API receiving JWT access tokens issued by `https://id.example.com/realms/shop`. The application accepts only tokens whose `iss` matches this issuer, whose `aud` contains `orders-api`, with a valid RS256 signature and valid lifetime. This is JWT validation at a **resource server**; the API does not hold the private key used to sign tokens.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích quan hệ giữa JWT/JWS, `kid`, JWK, JWKS và URL `jwks_uri`; phân biệt khóa công khai dùng để xác minh với khóa riêng dùng để ký.
-2. Thiết kế cache, làm mới khóa và xử lý trường hợp `kid` chưa có trong cache mà không để mỗi request gây ra một lượt tải JWKS.
-3. Lập lịch xoay khóa có thời gian chồng lấn để token ký bằng khóa cũ và khóa mới cùng được xác minh an toàn.
-4. Xử lý timeout, lỗi TLS, HTTP 5xx, JWKS sai định dạng và cache quá hạn theo nguyên tắc **không bỏ qua xác minh chữ ký**.
-5. Cấu hình resource server Spring Security, xác minh cả chữ ký lẫn các claim quan trọng và viết kiểm thử cho tình huống thay khóa/mất kết nối.
+1. Explain the relationship among JWT/JWS, `kid`, JWK, JWKS, and `jwks_uri`; distinguish public verification keys from private signing keys.
+2. Design key caching, refreshing, and handling of an unseen `kid` without triggering a JWKS fetch on every request.
+3. Plan key rotation with an overlap window so tokens signed by both old and new keys are verified safely.
+4. Handle timeouts, TLS errors, HTTP 5xx, malformed JWKS, and expired caches under the principle of **never skipping signature verification**.
+5. Configure a Spring Security resource server to verify both signatures and critical claims, and write tests for key rotation and connection loss.
 
-## 2. Mô hình tin cậy: token chứa chỉ dẫn, không chứa quyền quyết định
+## 2. Trust Model: Tokens Carry Hints, Not Authority to Decide
 
-Một JWT đã ký thường có ba phần `BASE64URL(header).BASE64URL(payload).BASE64URL(signature)`. Header và payload **chỉ là dữ liệu do client chuyển tới** cho đến khi chữ ký được xác minh. Một header minh họa:
+A signed JWT typically has three parts `BASE64URL(header).BASE64URL(payload).BASE64URL(signature)`. The header and payload are **merely client-supplied data** until the signature is verified. An illustrative header:
 
 ```json
 {
@@ -26,11 +26,11 @@ Một JWT đã ký thường có ba phần `BASE64URL(header).BASE64URL(payload)
 }
 ```
 
-- `alg` nói thuật toán mà token **tự khai báo**; resource server phải có danh sách thuật toán được phép, chẳng hạn chỉ `RS256`, rồi kiểm tra tính tương thích giữa thuật toán và loại khóa. Không được chọn chấp nhận thuật toán chỉ vì header yêu cầu; `alg: none` không phải lựa chọn thay thế khi tải khóa thất bại.
-- `kid` (key ID) là **gợi ý chọn khóa** trong JWKS của issuer đã tin cậy. Nó không chứng minh ai ký token. Chuỗi `kid` phải được coi là dữ liệu không tin cậy, giới hạn độ dài và không đưa trực tiếp vào đường dẫn file, câu SQL, URL, log hoặc truy vấn mạng tùy ý.
-- `typ` có thể hỗ trợ phân biệt loại token theo hợp đồng với issuer (ví dụ hồ sơ JWT access token quy định `at+jwt`). Không dựa duy nhất vào `typ` để xác thực token; mọi claim và chữ ký vẫn phải được kiểm tra.
+- `alg` states the algorithm the token **self-declares**; the resource server must enforce an allowed algorithm list, such as `RS256` only, and verify compatibility between the algorithm and key type. Never accept an algorithm just because the header asks for it; `alg: none` is never a fallback when key fetching fails.
+- `kid` (key ID) is a **key selection hint** within the trusted issuer's JWKS. It does not prove who signed the token. Treat `kid` as untrusted data: bound its length and never pass it directly into file paths, SQL queries, URLs, logs, or arbitrary network lookups.
+- `typ` can help distinguish token types under an issuer contract (for instance, the JWT access token profile specifies `at+jwt`). Never rely solely on `typ` to validate a token; all claims and signatures must still be verified.
 
-Một JWK biểu diễn một khóa bằng JSON. Một JWKS chứa tập các JWK và thường được công bố qua HTTPS:
+A JWK represents one key in JSON. A JWKS holds a set of JWKs and is typically published over HTTPS:
 
 ```http
 GET /realms/shop/protocol/openid-connect/certs HTTP/1.1
@@ -51,7 +51,7 @@ ETag: "shop-jwks-v8"
       "kid": "shop-rsa-2026-10",
       "use": "sig",
       "alg": "RS256",
-      "n": "<modulus-base64url-cua-khoa-A>",
+      "n": "<modulus-base64url-of-key-A>",
       "e": "AQAB"
     },
     {
@@ -59,16 +59,16 @@ ETag: "shop-jwks-v8"
       "kid": "shop-rsa-2026-11",
       "use": "sig",
       "alg": "RS256",
-      "n": "<modulus-base64url-cua-khoa-B>",
+      "n": "<modulus-base64url-of-key-B>",
       "e": "AQAB"
     }
   ]
 }
 ```
 
-Các giá trị `n` trong ví dụ là **placeholder**, không phải khóa RSA hợp lệ để chạy thật. Trong RSA, `n` và `e` mô tả khóa công khai; thành phần bí mật như `d`, `p`, `q` **không được** xuất hiện trong JWKS công khai. Đối với EC, trường khóa công khai tương ứng là `crv`, `x`, `y`. `use: sig` cho biết khóa dành cho chữ ký; một JWK có thể còn dùng `key_ops` để giới hạn thao tác. Đừng dùng một khóa mã hóa (`enc`) để xác minh JWS.
+The `n` values in the example are **placeholders**, not real usable RSA keys. For RSA, `n` and `e` describe the public key; private components such as `d`, `p`, and `q` **must never** appear in a public JWKS. For EC, the public fields are `crv`, `x`, and `y`. `use: sig` indicates a signing key; a JWK may also use `key_ops` to restrict operations. Never use an encryption (`enc`) key to verify a JWS.
 
-**Nguồn tin cậy phải đi từ cấu hình hệ thống:** API tin cậy issuer được cấu hình, nhận URL `jwks_uri` qua cấu hình hoặc discovery metadata của issuer được xác thực, tải JWKS bằng kết nối HTTPS hợp lệ, rồi chọn khóa trong tập đó. Tuyệt đối không làm theo `jku`, `x5u` hay URL bất kỳ được gửi bên trong JWT chưa xác minh: cách làm ấy mở đường cho SSRF hoặc đưa khóa do kẻ tấn công điều khiển vào quá trình kiểm tra.
+**The source of trust must come from system configuration:** the API trusts a configured issuer, obtains `jwks_uri` from configuration or validated issuer discovery metadata, fetches the JWKS over valid HTTPS, and selects a key from that set. Never follow `jku`, `x5u`, or any URL embedded in an unverified JWT: doing so opens SSRF or lets an attacker supply their own verification key.
 
 ```mermaid
 sequenceDiagram
@@ -77,56 +77,56 @@ sequenceDiagram
     participant A as orders-api
     participant I as Issuer / JWKS
     C->>A: GET /v1/orders (Bearer JWT)
-    A->>A: Đọc header có giới hạn, kiểm tra alg/kid
-    alt Chưa có khóa phù hợp trong cache
+    A->>A: Bounded header read, check alg/kid
+    alt Matching key not in cache
         A->>I: GET jwks_uri (HTTPS, timeout)
-        I-->>A: JWKS chứa khóa công khai
+        I-->>A: JWKS containing public keys
     end
-    A->>A: Chọn JWK đúng kid + alg + kty
-    A->>A: Kiểm chữ ký và iss/aud/exp/nbf
-    alt Token hợp lệ và đủ quyền
+    A->>A: Select JWK matching kid + alg + kty
+    A->>A: Verify signature and iss/aud/exp/nbf
+    alt Token valid and authorized
         A-->>C: 200 OK
-    else Không hợp lệ
-        A-->>C: 401 Unauthorized hoặc 403 Forbidden
+    else Invalid
+        A-->>C: 401 Unauthorized or 403 Forbidden
     end
 ```
 
-## 3. Quy trình xác minh JWT tại REST API
+## 3. JWT Verification Pipeline in a REST API
 
-Hãy phân biệt hai câu hỏi: **“Ai ký và token có bị sửa không?”** là xác minh chữ ký; **“Token có dành cho API này, còn hạn và đủ quyền không?”** là xác minh claim và phân quyền. Cả hai đều bắt buộc.
+Separate two questions: **"Who signed it, and was the token tampered with?"** is signature verification; **"Is the token meant for this API, still valid, and sufficiently privileged?"** is claim validation and authorization. Both are mandatory.
 
-1. **Nhận token đúng ngữ cảnh.** Chỉ đọc bearer token từ nguồn được chấp nhận (`Authorization` header theo hợp đồng), giới hạn kích thước header/token, định dạng JWS và số lượng phần. Token opaque cần introspection hoặc cơ chế riêng; không cố diễn giải mọi bearer token là JWT.
-2. **Ràng buộc issuer và thuật toán.** Chỉ chấp nhận issuer đã cấu hình; cấu hình thuật toán ký hợp lệ. Không trộn khóa của nhiều issuer vào một kho chọn theo `kid` đơn thuần: hai issuer có thể dùng trùng `kid`.
-3. **Chọn khóa công khai.** Tìm JWK trong cache JWKS của issuer đó theo `kid`; kiểm tra `kty`, `use`/`key_ops`, độ dài khóa/đường cong và thuật toán tương thích. Nếu nhiều khóa cùng `kid` gây mơ hồ, từ chối cấu hình/bộ khóa ấy và cảnh báo vận hành; không chọn ngẫu nhiên.
-4. **Xác minh chữ ký bằng thư viện chuẩn.** Với RS256, dùng RSA và SHA-256 theo JWS; với ES256, dùng EC P-256 đúng định dạng chữ ký JWS. Không tự viết phép toán kiểm chữ ký hoặc tự giải mã bằng các hàm RSA thô.
-5. **Xác minh claim.** `iss` phải khớp chính xác issuer mong đợi; `aud` phải chứa định danh API; `exp` phải còn hiệu lực; `nbf` (nếu có) không nằm trong tương lai vượt mức lệch đồng hồ cho phép; áp dụng các yêu cầu `iat`, loại token, tenant, client hoặc scope theo hệ thống. Độ lệch đồng hồ nên nhỏ và được cấu hình có chủ đích.
-6. **Phân quyền theo resource và hành động.** Ví dụ `GET /v1/orders/{id}` cần `orders:read` và còn phải kiểm tra người gọi được phép xem **đúng order đó**. Chữ ký hợp lệ không tự động cho phép truy cập dữ liệu của người khác.
+1. **Accept the token in the right context.** Read the bearer token only from the accepted source (`Authorization` header per contract), bound header/token size, JWS format, and segment count. Opaque tokens require introspection or a separate mechanism; never assume every bearer token is a JWT.
+2. **Bind issuer and algorithm.** Accept only configured issuers; configure valid signing algorithms. Never mix keys from multiple issuers into one store keyed solely by `kid`: two issuers can share the same `kid`.
+3. **Select the public key.** Look up the JWK in that issuer's JWKS cache by `kid`; validate `kty`, `use`/`key_ops`, key length/curve, and compatible algorithm. If multiple keys share a `kid` ambiguously, reject that keyset/config and alert operations—never pick one at random.
+4. **Verify the signature with a standard library.** For RS256, use RSA and SHA-256 per JWS; for ES256, use EC P-256 in the exact JWS signature format. Never hand-roll signature math or decrypt with raw RSA primitives.
+5. **Validate claims.** `iss` must match the expected issuer exactly; `aud` must contain the API identifier; `exp` must still be valid; `nbf` (if present) must not be in the future beyond allowed clock skew; enforce `iat`, token type, tenant, client, or scope requirements per system policy. Clock skew should be small and intentionally configured.
+6. **Authorize by resource and action.** For instance, `GET /v1/orders/{id}` needs `orders:read` and must still verify the caller is allowed to view **that specific order**. A valid signature never automatically grants access to someone else's data.
 
-Sai lầm điển hình: chỉ `Base64URL.decode(payload)` rồi tin trường `sub`; chấp nhận `aud` không đúng; bỏ qua `exp`; cho phép `HS256` đồng thời với `RS256` mà không có chính sách chặt; hoặc thử mọi khóa có sẵn khi `kid` lạ. Các lỗi này phá vỡ ranh giới tin cậy ngay cả khi endpoint JWKS hoạt động hoàn hảo.
+Typical mistakes: only calling `Base64URL.decode(payload)` and trusting `sub`; accepting the wrong `aud`; ignoring `exp`; allowing `HS256` alongside `RS256` without strict separation; or trying every available key on an unknown `kid`. These flaws break trust boundaries even when the JWKS endpoint works flawlessly.
 
-## 4. Cache JWKS và làm mới khóa
+## 4. JWKS Caching and Key Refreshing
 
-JWKS thường được truy cập qua HTTP và có thể được cache để giảm độ trễ, chi phí và phụ thuộc vào availability của issuer. Nhưng cache cũng làm chậm thời điểm resource server biết đến khóa vừa được công bố hoặc khóa vừa bị thu hồi. Thiết kế cần thống nhất giữa **issuer, edge/cache/CDN và mọi resource server**.
+JWKS is typically fetched over HTTP and can be cached to reduce latency, cost, and dependence on issuer availability. Yet caching also delays when a resource server learns of newly published or revoked keys. The design must align across **the issuer, edge/cache/CDN, and all resource servers**.
 
-| Tình huống | Hành vi khuyến nghị | Lý do |
+| Situation | Recommended Behavior | Rationale |
 |---|---|---|
-| Cache có khóa phù hợp, bản JWKS còn tươi | Xác minh ngay, không gọi mạng cho mỗi request | Độ trễ thấp; tránh biến issuer thành điểm nghẽn |
-| Cache đến thời hạn làm mới | Tải lại JWKS một lần cho mỗi nhóm request, giới hạn đồng thời; có thể revalidate bằng ETag | Hạn chế thác request khi hết TTL |
-| Có token với `kid` mới | Có thể kích hoạt refresh sớm nếu đã qua khoảng tối thiểu; vẫn giới hạn tần suất | Hỗ trợ xoay khóa, chống flood bằng `kid` ngẫu nhiên |
-| `kid` không tồn tại sau refresh hợp lệ | Không xác minh được token, từ chối | `kid` không phải lời hứa rằng khóa chắc chắn tồn tại |
-| Nhận HTTP `304 Not Modified` cho `If-None-Match` | Giữ bộ khóa trước đó và cập nhật độ tươi theo HTTP policy | 304 không chứa bộ khóa mới |
-| Nhận JWKS lỗi cú pháp, trùng `kid` bất thường hoặc khóa yếu | Không thay cache đang hợp lệ bằng dữ liệu lỗi, ghi cảnh báo | Tránh hỏng hàng loạt do bản xuất bản sai |
+| Cache holds matching key, JWKS is fresh | Verify immediately, no network call per request | Low latency; avoids turning the issuer into a bottleneck |
+| Cache reaches refresh threshold | Reload JWKS once per request group with bounded concurrency; may revalidate via ETag | Prevents request thundering herds on TTL expiry |
+| Token arrives with a new `kid` | May trigger an early refresh if minimum cooldown has passed; still rate-limited | Supports key rotation while blocking random-`kid` floods |
+| `kid` absent even after valid refresh | Cannot verify token, reject | `kid` is not a guarantee that a key exists |
+| Receive HTTP `304 Not Modified` for `If-None-Match` | Retain existing keyset and refresh freshness per HTTP policy | 304 carries no new keyset body |
+| Receive malformed JWKS, anomalous duplicate `kid`, or weak key | Do not overwrite valid cache with broken data, raise alert | Prevents widespread outages from bad publications |
 
-### Các lớp trạng thái cache
+### Cache State Tiers
 
-Một thiết kế dễ vận hành định nghĩa tối thiểu:
+An operationally sound design defines at least:
 
-- **Fresh:** bộ khóa đã tải và còn trong `max-age`/TTL nội bộ; dùng theo chính sách xác minh thông thường.
-- **Refresh due:** tới hạn làm mới, chỉ một tác vụ tải JWKS (single-flight) làm việc tại một thời điểm; các request đồng thời có thể dùng cache còn hợp lệ theo chính sách đã đặt.
-- **Stale:** cache vượt TTL thông thường. Có cho phép tạm dùng *khóa đã biết* trong khoảng ngắn khi issuer lỗi hay không là một quyết định bảo mật có giới hạn rõ, không phải hành vi mặc định chung cho mọi SDK.
-- **Empty/unusable:** chưa từng lấy được khóa đáng tin cậy, hoặc hết thời gian sử dụng an toàn; không thể xác minh chữ ký bằng khóa phù hợp.
+- **Fresh:** keyset fetched and within `max-age`/internal TTL; used under normal verification policy.
+- **Refresh due:** refresh threshold reached; only one JWKS fetch task (single-flight) runs at a time; concurrent requests may use the valid cache per configured policy.
+- **Stale:** cache exceeded normal TTL. Whether to temporarily use *known keys* for a short window during an issuer outage is an explicitly bounded security decision, not a universal default across SDKs.
+- **Empty/unusable:** no trusted keys ever fetched, or safe usage window elapsed; signatures cannot be verified with a matching key.
 
-Ví dụ issuer trả `Cache-Control: public, max-age=300` thì mỗi instance có thể giữ JWKS **tối đa khoảng năm phút theo chính sách đó**, trừ khi cơ chế refresh sớm được cấu hình. ETag cho phép tiết kiệm băng thông:
+For example, if the issuer returns `Cache-Control: public, max-age=300`, each instance can keep the JWKS for **up to roughly five minutes under that policy**, unless early refresh is configured. ETags save bandwidth:
 
 ```http
 GET /realms/shop/protocol/openid-connect/certs HTTP/1.1
@@ -140,19 +140,19 @@ ETag: "shop-jwks-v8"
 Cache-Control: public, max-age=300
 ```
 
-**TTL thực tế phụ thuộc thư viện.** Một số trình xác minh JWKS có cache riêng, không tự tuân theo mọi HTTP cache header hoặc chỉ refresh khi gặp `kid` không biết. Đọc tài liệu phiên bản đang chạy; kiểm chứng bằng mock JWKS server, thay vì giả định mọi hành vi trong bảng đều được Spring/Nimbus kích hoạt tự động.
+**Actual TTL behavior depends on the library.** Some JWKS verifiers have their own internal cache, do not honor every HTTP cache header automatically, or refresh only on an unknown `kid`. Read the documentation for your exact running version and verify with a mock JWKS server rather than assuming Spring/Nimbus enables every behavior in the table automatically.
 
-### Chống bão refresh và tấn công `kid` ngẫu nhiên
+### Preventing Refresh Storms and Random-`kid` Attacks
 
-Nếu mỗi bearer token chứa `kid` không biết đều lập tức gây một HTTP GET đến issuer, kẻ tấn công có thể gửi hàng nghìn JWT rác để tạo **JWKS fetch amplification**. Cơ chế đề xuất:
+If every bearer token with an unknown `kid` immediately triggers an HTTP GET to the issuer, an attacker can send thousands of junk JWTs to cause **JWKS fetch amplification**. Recommended safeguards:
 
-1. Đặt timeout kết nối/đọc, giới hạn response body, số redirect (tốt nhất không đi theo redirect ngoài miền đã cho phép), số key trong JWKS và độ dài `kid`.
-2. Dùng single-flight: nhiều request cùng cần JWKS chỉ chờ **một** lượt refresh; giới hạn số request đang đợi và concurrency HTTP.
-3. Giới hạn refresh do unknown `kid` bằng cooldown, ví dụ vài chục giây tùy SLA; có backoff và jitter khi endpoint lỗi. Nếu cache mới vừa được cập nhật và vẫn không có `kid`, từ chối ngay.
-4. Negative cache có thời hạn ngắn cho một số `kid` không tồn tại, kèm giới hạn số phần tử/độ dài khóa để không bị tấn công bộ nhớ. Không ghi toàn bộ giá trị `kid` do client gửi vào log không giới hạn.
-5. Giữ kết quả JWKS được xác thực gần nhất khi lần tải mới thất bại, nhưng chỉ sử dụng trong phạm vi **stale policy** đã được phê duyệt. Không bao giờ coi “fetch failed” là tín hiệu để chấp nhận token chưa xác minh.
+1. Set connect/read timeouts, bound response body size, restrict redirects (ideally never follow redirects outside the allowed domain), limit key count in JWKS, and bound `kid` length.
+2. Use single-flight: multiple requests needing the JWKS wait on **one** refresh; bound waiting requests and HTTP concurrency.
+3. Rate-limit unknown-`kid` refreshes with a cooldown (e.g., tens of seconds per SLA); apply backoff and jitter on endpoint errors. If the cache was just refreshed and still lacks the `kid`, reject immediately.
+4. Keep a short-lived negative cache for nonexistent `kid`s, bounded in entry count and key length to prevent memory exhaustion. Never log unbounded client-supplied `kid` values.
+5. Retain the last verified JWKS when a new fetch fails, but only use it within an approved **stale policy**. Never treat "fetch failed" as a reason to accept an unverified token.
 
-Ví dụ pseudocode mô tả **chính sách cần triển khai/kiểm chứng**, không phải mã sẵn có trong Spring:
+Example pseudocode describing the **policy to implement/verify**, not built-in Spring code:
 
 ```text
 verify(jwt):
@@ -166,7 +166,7 @@ verify(jwt):
         key = jwks_cache.find(issuer, header.kid, header.alg)
 
     if key == NONE:
-        reject_as_unverifiable()  # không được bỏ qua chữ ký
+        reject_as_unverifiable()  # never skip signature check
 
     require key_allowed_for_signature(key, header.alg)
     require valid_jws_signature(jwt, key)
@@ -174,32 +174,32 @@ verify(jwt):
     return authenticated_principal_with_scopes(jwt)
 ```
 
-Đoạn trên giả định `issuer`/`jwks_uri` đã được cấu hình tin cậy, cache chỉ chứa bộ khóa được tải từ URL đó, và việc dùng khóa cũ tuân thủ chính sách freshness/staleness. Khi chuyển pseudocode thành mã thật phải phân biệt riêng lỗi token và lỗi phụ thuộc JWKS để tạo phản hồi HTTP/metric phù hợp.
+This assumes `issuer`/`jwks_uri` are trusted from configuration, the cache stores only keys fetched from that URL, and using older keys honors freshness/staleness policy. When translating pseudocode into real code, distinguish token errors from JWKS dependency errors so HTTP responses and metrics are accurate.
 
-## 5. Xoay khóa có chồng lấn (planned rotation)
+## 5. Planned Overlapping Key Rotation
 
-Trình ký token và trình xác minh token có nhịp cập nhật khác nhau. Việc issuer bắt đầu ký bằng khóa B **trước** khi resource server biết khóa B gây ra 401 hàng loạt. Việc issuer xóa khóa A **trước** khi token cuối cùng ký bằng A hết hạn cũng gây ra lỗi tương tự. Cần tách **công bố khóa mới**, **bắt đầu ký bằng khóa mới**, **ngừng ký bằng khóa cũ** và **gỡ khóa cũ** thành các thời điểm riêng.
+Token signers and token verifiers update on different cadences. If the issuer starts signing with key B **before** resource servers know key B, widespread 401s occur. If the issuer removes key A **before** the last token signed with A expires, the same outage happens. Separate **publishing the new key**, **starting to sign with the new key**, **stopping signing with the old key**, and **removing the old key** into distinct milestones.
 
 ```mermaid
 flowchart LR
-    P[1. JWKS công bố A + B] --> W[2. Đợi cache của verifier cập nhật]
-    W --> S[3. Bắt đầu ký token bằng B]
-    S --> O[4. Giữ A để xác minh token cũ]
-    O --> R[5. Gỡ A sau khi token A hết hạn]
+    P[1. JWKS publishes A + B] --> W[2. Wait for verifier caches to update]
+    W --> S[3. Start signing tokens with B]
+    S --> O[4. Keep A to verify old tokens]
+    O --> R[5. Remove A after token A expiration]
 ```
 
-Giả sử thời gian cache lớn nhất của verifier là 5 phút, JWT sống tối đa 30 phút, clock skew chấp nhận là 1 phút. Ví dụ lịch **mang tính minh họa**:
+Suppose the maximum verifier cache time is 5 minutes, maximum JWT lifetime is 30 minutes, and accepted clock skew is 1 minute. **Illustrative schedule**:
 
-| Mốc | Issuer ký bằng | JWKS công bố | Kỳ vọng ở resource server |
+| Milestone | Issuer Signs With | JWKS Publishes | Expected at Resource Server |
 |---|---|---|---|
-| 09:00 | A | A + B | Cache bắt đầu học khóa B |
-| Từ 09:06 | B | A + B | Các instance đã có B trước khi nhận token mới |
-| 09:06–09:37 | B | A + B | Vẫn xác minh được token A chưa hết hạn |
-| Sau 09:37, khi xác nhận hết token A hợp lệ | B | B | Có thể bỏ khóa A theo lịch vận hành |
+| 09:00 | A | A + B | Caches begin learning key B |
+| From 09:06 | B | A + B | Instances already have B before seeing new tokens |
+| 09:06–09:37 | B | A + B | Unexpired A tokens still verify cleanly |
+| After 09:37, once all valid A tokens expire | B | B | Key A can be removed per operational schedule |
 
-Thời gian 09:37 dựa trên giả định **token A cuối cùng được ký không muộn hơn 09:06**, sống tối đa 30 phút và clock skew 1 phút. Nếu có nhiều instance ký chưa chuyển đồng bộ, token sống lâu hơn, refresh token ký JWT riêng hoặc cache CDN chậm cập nhật, lịch phải tính theo trường hợp chậm nhất. Trong thực tế, đặt thêm biên an toàn và xác minh bằng telemetry trước khi gỡ A.
+09:37 assumes the **last A token was signed no later than 09:06**, lives at most 30 minutes, plus 1 minute clock skew. If multiple signing instances switch asynchronously, tokens live longer, JWT refresh tokens exist, or CDN caches lag, calculate from the worst case. In practice, add a safety margin and confirm via telemetry before removing A.
 
-Công thức thiết kế:
+Design formulas:
 
 ```text
 publish(B) <= first_sign(B) - max_key_propagation_delay
@@ -208,32 +208,32 @@ remove(A) >= last_sign(A) + max_access_token_lifetime
              + accepted_clock_skew + operational_margin
 ```
 
-`max_key_propagation_delay` gồm TTL JWKS, thời gian proxy/CDN, polling interval và độ trễ triển khai. `last_sign(A)` phải xét mọi instance của issuer, không chỉ thời điểm một node được chuyển cấu hình. Không tái sử dụng cùng một `kid` cho vật liệu khóa khác: cache theo `kid` có thể tiếp tục chọn khóa cũ và tạo lỗi khó truy vết.
+`max_key_propagation_delay` covers JWKS TTL, proxy/CDN delays, polling intervals, and rollout lag. `last_sign(A)` must account for every issuer instance, not just when one node changed config. Never reuse the same `kid` for different key material: caches keyed by `kid` may keep picking the old key and produce hard-to-trace failures.
 
-### Nhiều issuer, nhiều vùng và các hình thức xoay khóa
+### Multiple Issuers, Multiple Regions, and Rotation Modes
 
-Nếu API chấp nhận token từ nhiều issuer, cấu hình **một tập nguồn tin cậy cho mỗi issuer** và ràng buộc quá trình chọn khóa vào issuer tương ứng. Với hệ thống nhiều region, kiểm chứng độ trễ cập nhật JWKS giữa region, tải lại trên từng node và hành vi của CDN. Một issuer dùng khóa RSA, issuer khác dùng EC cần một danh sách thuật toán/quy tắc key type tương ứng riêng; đừng nới toàn cục chỉ để vượt qua một lần rotate.
+If the API accepts tokens from multiple issuers, configure **one trust source set per issuer** and scope key lookup to the corresponding issuer. Across multi-region deployments, verify JWKS propagation lag across regions, per-node reloads, and CDN behavior. One issuer using RSA and another using EC need separate algorithm/key-type rules; never loosen rules globally just to get through a rotation.
 
-**Xoay định kỳ** có thể chồng lấn khóa. **Thu hồi khẩn cấp do lộ khóa riêng** có ràng buộc khác: giữ A để hỗ trợ token cũ cũng đồng nghĩa vẫn có thể chấp nhận token giả mạo bằng khóa bị lộ. Khi nghi ngờ compromise, phải ưu tiên loại bỏ khả năng dùng A, cập nhật hoặc chủ động làm hết hiệu lực cache verifier, thu hồi session/token nếu kiến trúc hỗ trợ, đánh giá phạm vi ảnh hưởng và chấp nhận gián đoạn có kiểm soát. JWT tự chứa không tự có khả năng thu hồi tức thời: việc xóa A khỏi JWKS **không đủ** nếu API còn giữ A trong cache hoặc chấp nhận stale key.
+**Scheduled rotation** can overlap keys. **Emergency revocation due to private-key compromise** has different constraints: keeping A around to support old tokens also allows tokens forged with the compromised key. When compromise is suspected, prioritize blocking A, actively updating or invalidating verifier caches, revoking sessions/tokens if supported by the architecture, assessing impact, and accepting controlled disruption. Self-contained JWTs lack built-in instant revocation: deleting A from JWKS **is not enough** if the API keeps A cached or accepts stale keys.
 
-## 6. Khi lấy JWKS thất bại: chọn phản hồi rõ ràng và an toàn
+## 6. When Fetching JWKS Fails: Choose Clear and Safe Responses
 
-Lấy khóa là một phụ thuộc hạ tầng của việc xác thực. Cần phân biệt **token thực sự không hợp lệ** với **API tạm thời không đủ dữ liệu để xác minh token**. Dù chọn status nào, không được cho request đi vào handler nghiệp vụ khi chữ ký chưa được xác minh.
+Key fetching is an infrastructure dependency of authentication. Distinguish a **genuinely invalid token** from an **API temporarily lacking the data to verify a token**. Regardless of status code, never allow a request into business handlers when the signature has not been verified.
 
-| Sự kiện | Có thể xác minh bằng khóa tin cậy đã có? | Hành động ở API |
+| Event | Verifiable with Existing Trusted Keys? | API Action |
 |---|---|---|
-| JWKS trả 200 hợp lệ; chữ ký, claim đều hợp lệ | Có | Tiếp tục kiểm tra quyền; có thể trả 2xx |
-| Token hết hạn, sai chữ ký, sai `iss`/`aud` | Không hợp lệ | `401 Unauthorized`, có thể `WWW-Authenticate: Bearer error="invalid_token"` |
-| Token hợp lệ nhưng không có quyền đối với resource | Có, nhưng thiếu quyền | `403 Forbidden` |
-| JWKS HTTP 500 hoặc timeout; cache **fresh** có đúng khóa | Có | Xác minh bình thường bằng cache; ghi metric lỗi refresh |
-| JWKS lỗi; chỉ còn khóa **stale** | Tùy chính sách stale có giới hạn | Chỉ chấp nhận khóa đã biết trong thời hạn rõ ràng nếu mô hình rủi ro cho phép; hết hạn thì từ chối |
-| Cold start: cache rỗng, không thể tải JWKS | Chưa có | Không cho truy cập nghiệp vụ; có thể trả `503 Service Unavailable` khi xác định phụ thuộc xác thực đang lỗi |
-| Token có `kid` lạ; JWKS vừa làm mới vẫn không có khóa | Không | Từ chối, thường `401`; không thử khóa khác hoặc fetch theo URL trong token |
-| JWKS trả JSON lỗi, thiếu `keys`, khóa không hợp lệ hoặc TLS sai | Không có bộ khóa mới đáng tin | Giữ cache hợp lệ trước đó theo policy, cảnh báo; nếu không xác minh được thì chặn request |
+| JWKS returns valid 200; signature and claims valid | Yes | Proceed to authorization; may return 2xx |
+| Token expired, invalid signature, wrong `iss`/`aud` | Invalid | `401 Unauthorized`, optionally `WWW-Authenticate: Bearer error="invalid_token"` |
+| Valid token lacking permission on resource | Yes, but lacks permission | `403 Forbidden` |
+| JWKS HTTP 500 or timeout; **fresh** cache has the key | Yes | Verify normally from cache; record refresh failure metric |
+| JWKS fails; only **stale** key remains | Depends on bounded stale policy | Accept known keys only within an explicit limit if risk model permits; reject once expired |
+| Cold start: empty cache, cannot fetch JWKS | None available | Block business access; may return `503 Service Unavailable` when auth dependency is confirmed down |
+| Token with unknown `kid`; freshly refreshed JWKS still lacks key | No | Reject, typically `401`; never try other keys or fetch URLs from token |
+| JWKS returns bad JSON, missing `keys`, invalid key, or bad TLS | No trustworthy new keyset | Retain prior valid cache per policy, alert; block requests if unverifiable |
 
-**Quy ước HTTP cần được công bố nhất quán:** `401` dành cho thông tin xác thực thiếu/không hợp lệ, `403` dành cho người dùng đã xác thực nhưng thiếu quyền, còn `503` có thể dùng khi hệ thống không thể hoàn tất xác thực do dịch vụ khóa tạm thời lỗi (ví dụ cold start không có khóa). Đừng hứa rằng mọi lỗi JWKS đều trả `503`: SDK/Spring có thể chuyển lỗi fetch thành lỗi xác thực `401` theo handler mặc định, và `kid` lạ còn có thể là token rác do kẻ tấn công cố ý tạo. Nếu muốn phân biệt `503` ở lớp vận hành, phải xử lý **đúng loại lỗi có thể chứng minh là do phụ thuộc**, tránh biến trạng thái HTTP thành oracle cho attacker, tránh rò rỉ khóa/endpoint/stack trace và kiểm thử cả khi không có kết nối.
+**HTTP conventions must be published consistently:** `401` is for missing/invalid credentials, `403` is for authenticated users lacking permission, and `503` may be used when the system cannot complete authentication due to a temporary key-service outage (such as a cold start with no keys). Do not promise that every JWKS error returns `503`: SDKs/Spring may map fetch failures to `401` by default, and an unknown `kid` can also be junk traffic crafted by an attacker. To expose `503` operationally, map **only errors provably caused by the dependency**, avoid turning HTTP statuses into an attacker oracle, avoid leaking keys/endpoints/stack traces, and test offline behavior.
 
-Ví dụ phản hồi cho token không hợp lệ:
+Example response for an invalid token:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -249,7 +249,7 @@ Content-Type: application/problem+json
 }
 ```
 
-Ví dụ khi **phụ thuộc xác minh thực sự đang không khả dụng** và API chủ động ánh xạ lỗi này thành 503:
+Example when the **verification dependency is genuinely unavailable** and the API explicitly maps it to 503:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -265,22 +265,22 @@ Content-Type: application/problem+json
 }
 ```
 
-`Retry-After` chỉ nên dùng khi có một khoảng retry hợp lý; client không nên retry vô hạn hay đồng thời. Gateway/backend cần timeout hữu hạn, circuit breaker phù hợp, exponential backoff có jitter cho truy vấn JWKS và readiness được đánh giá theo khả năng xác thực thực tế. Không gắn liveness vào việc issuer phải hoạt động tại mọi thời điểm: việc ấy có thể khiến tất cả pod tự khởi động lại khi issuer gặp sự cố, khuếch đại sự cố.
+Use `Retry-After` only with a sensible retry interval; clients must not retry infinitely or all at once. Gateways/backends need bounded timeouts, proper circuit breakers, exponential backoff with jitter for JWKS calls, and readiness reflecting real verification capability. Never tie liveness probes to the issuer always being reachable: that can cause every pod to restart simultaneously during an issuer outage, amplifying the incident.
 
-### Stale key: đánh đổi giữa availability và thu hồi khóa
+### Stale Keys: Balancing Availability Against Key Revocation
 
-Có hệ thống cho phép **stale-if-error** đối với khóa *đã từng được tải tin cậy và vẫn khớp `kid`*, ví dụ thêm 2 phút trong trường hợp issuer mất kết nối. Chính sách này có thể giúp token hiện hữu tiếp tục hoạt động, nhưng tạo cửa sổ chấp nhận khóa đã bị thu hồi. Để triển khai có kiểm soát:
+Some systems permit **stale-if-error** for keys *previously fetched safely and still matching `kid`*, e.g., an extra 2 minutes during an issuer outage. This keeps existing tokens working while creating a window where revoked keys could still be accepted. To deploy safely:
 
-- Đặt giới hạn tuyệt đối `max-stale` và đo thời gian khóa đã được tải; không kéo dài vô hạn sau mỗi lần timeout.
-- Không dùng stale để chấp nhận `kid` chưa từng thấy, chữ ký sai, token quá hạn hoặc `iss`/`aud` sai.
-- Với tài nguyên nhạy cảm hoặc lúc nghi ngờ lộ khóa, có thể buộc **fail closed ngay khi cache hết fresh**; quyền lợi availability không vượt yêu cầu bảo mật.
-- Khi issuer thông báo compromise, chủ động invalidation cache/denylist và đẩy cấu hình tới mọi region; chính sách stale định kỳ phải có cách tắt khẩn cấp.
+- Enforce an absolute `max-stale` limit measured from when the key was fetched; never extend indefinitely on repeated timeouts.
+- Never use stale mode to accept unseen `kid`s, invalid signatures, expired tokens, or wrong `iss`/`aud`.
+- For sensitive resources or suspected key compromise, force **fail closed immediately once fresh cache expires**; availability must not override security requirements.
+- When the issuer announces a compromise, actively invalidate caches/denylists and push config to all regions; any scheduled stale policy must have an emergency kill switch.
 
-Khác biệt cần nhớ: **fail closed** nghĩa là request không được thực thi khi chưa xác minh thành công, chứ không nhất thiết mọi lỗi mạng đều chuyển thành `401`. Việc mã lỗi nào được chọn là hợp đồng API và cách ánh xạ exception của hệ thống.
+Remember the distinction: **fail closed** means requests do not execute without successful verification, not necessarily that every network error becomes `401`. Which status code is returned is part of the API contract and exception mapping.
 
-## 7. Cấu hình Java/Spring Security Resource Server
+## 7. Configuring a Java/Spring Security Resource Server
 
-Spring Security OAuth2 Resource Server cung cấp đường xác thực JWT bằng thư viện có sẵn. Ví dụ dưới đây minh họa cấu hình **một issuer tin cậy** và URL JWKS cố định; thay hostname, audience và scope theo môi trường thật. Dependency Maven thường cần `spring-boot-starter-security` và `spring-boot-starter-oauth2-resource-server` (cùng module JOSE tương ứng theo bộ dependency Spring đang dùng).
+Spring Security OAuth2 Resource Server provides built-in library-backed JWT validation. The example below illustrates configuring **one trusted issuer** and a fixed JWKS URL; replace hostnames, audiences, and scopes per environment. Maven dependencies typically require `spring-boot-starter-security` and `spring-boot-starter-oauth2-resource-server` (plus the corresponding JOSE module for your Spring dependency set).
 
 ```yaml
 # application.yml
@@ -293,7 +293,7 @@ spring:
           jwk-set-uri: https://id.example.com/realms/shop/protocol/openid-connect/certs
 ```
 
-Cấu hình cả `issuer-uri` và `jwk-set-uri` giúp ứng dụng xác minh issuer đã định và biết trực tiếp địa chỉ khóa; việc thiết lập này có thể tránh phụ thuộc vào discovery metadata khi khởi động trong các phiên bản Spring Boot/Security hỗ trợ tổ hợp thuộc tính đó. Nếu tự khai báo `JwtDecoder` như dưới đây, **bean tự khai báo quyết định cấu hình thực tế**. Chỉ dùng `jwk-set-uri` của issuer đã xác minh, không nhận từ request.
+Configuring both `issuer-uri` and `jwk-set-uri` lets the application validate the configured issuer and know the key URL directly; this can avoid startup dependency on discovery metadata in Spring Boot/Security versions supporting that combination. If you define a custom `JwtDecoder` bean as below, **your bean controls the actual runtime behavior**. Use only the verified issuer's `jwk-set-uri`, never one from a request.
 
 ```java
 package com.example.orders.security;
@@ -360,26 +360,26 @@ public class ApiSecurityConfig {
 }
 ```
 
-Các điểm cần tự kiểm tra khi dùng đoạn mã:
+Items to verify when using this code:
 
-- `SignatureAlgorithm.RS256` là **allowlist có chủ đích**; nếu issuer dùng ES256, hãy thỏa thuận và đổi cấu hình đúng loại khóa, không mở rộng thuật toán vô điều kiện. Thư viện phải xác minh chữ ký JWS trước khi trả về principal.
-- `JwtValidators.createDefaultWithIssuer(issuer)` kiểm tra issuer và các điều kiện thời gian chuẩn theo phiên bản Spring; validator `audienceValidator` là phần bổ sung để token dành cho một dịch vụ khác không được dùng vào `orders-api`.
-- Spring Security thường ánh xạ authority từ claim `scope`/`scp` thành `SCOPE_...`; cách ánh xạ phụ thuộc dạng token và converter. Nếu issuer dùng claim quyền riêng, cấu hình converter rõ ràng, và vẫn kiểm tra quyền trên từng tài nguyên ở service layer.
-- Đoạn mã tập trung vào JWT. Cấu hình session/CSRF/CORS tùy kiểu client và API (nhất là ứng dụng có cookie), không được vô hiệu hóa các bảo vệ khác một cách máy móc.
-- Cache, HTTP timeout, tự động refresh unknown `kid`, HTTP response mapping và stale policy **không được định nghĩa bởi đoạn bean này**. Hãy đọc khả năng của đúng phiên bản Spring Security/Nimbus, bổ sung client/cache hoặc lớp vận hành nếu SLA yêu cầu, và kiểm thử với JWKS endpoint giả lập.
+- `SignatureAlgorithm.RS256` is an **intentional allowlist**; if the issuer uses ES256, agree on it and switch the configuration to the matching key type rather than widening algorithms unconditionally. The library must verify the JWS signature before returning a principal.
+- `JwtValidators.createDefaultWithIssuer(issuer)` checks the issuer and standard timing conditions for your Spring version; `audienceValidator` is added so tokens intended for another service cannot be used on `orders-api`.
+- Spring Security normally maps authorities from `scope`/`scp` claims to `SCOPE_...`; the exact mapping depends on token format and converter. If the issuer uses a custom permission claim, configure the converter explicitly and still enforce per-resource permissions in the service layer.
+- This snippet focuses on JWTs. Session/CSRF/CORS settings depend on client and API type (especially cookie-using apps); never disable other protections mechanically.
+- Caching, HTTP timeouts, automatic unknown-`kid` refresh behavior, HTTP error mapping, and stale policies **are not defined by this bean**. Check the capabilities of your exact Spring Security/Nimbus version, add client/cache or operational layers if your SLA requires them, and test against a mock JWKS endpoint.
 
-### Kiểm soát thời gian kết nối và JWKS endpoint
+### Controlling Connection Timeouts and the JWKS Endpoint
 
-Trong vận hành, phải chọn HTTP client có connect/read timeout hữu hạn, bảo vệ TLS, giới hạn redirect/body và có thể instrument số lần fetch. Với `NimbusJwtDecoder`, việc tùy biến HTTP client/cache có API khác nhau giữa các phiên bản Spring Security; kiểm tra phiên bản của dự án trước khi viết cấu hình bổ sung. Ví dụ, một số phiên bản cung cấp builder `restOperations(...)` hoặc `cache(...)`, nhưng chúng không tự triển khai mọi quy tắc negative cache, single-flight và stale-if-error đã nêu ở trên.
+In production, pick an HTTP client with bounded connect/read timeouts, TLS protection, redirect/body limits, and fetch-count instrumentation. With `NimbusJwtDecoder`, customizing the HTTP client/cache uses different APIs across Spring Security versions; verify your project version before writing extra configuration. For example, some versions expose `restOperations(...)` or `cache(...)` builders, yet these do not automatically implement all the negative-caching, single-flight, and stale-if-error rules above.
 
-Ở phía issuer, nên đảm bảo `jwks_uri` công khai và có HA, trả `Content-Type` phù hợp, không đưa khóa riêng vào JSON, có cache header hợp lý, TLS hợp lệ và phát hành A+B đủ sớm. Việc JWKS là public **không** đồng nghĩa ai cũng được phép cập nhật nó; đường xuất bản khóa phải được kiểm soát và audit.
+On the issuer side, ensure `jwks_uri` is publicly reachable and highly available, returns the proper `Content-Type`, never leaks private keys into JSON, sets sensible cache headers, uses valid TLS, and publishes A+B early enough. Making JWKS public **does not** mean anyone can update it; the key-publishing pipeline must be strictly access-controlled and audited.
 
-## 8. Kiểm thử đúng tầng: controller test chưa đủ
+## 8. Testing at the Right Layer: Controller Tests Alone Are Insufficient
 
-Kiểm thử `MockMvc` với `spring-security-test` có thể xác nhận request matcher và scope mà không cần issuer đang chạy:
+`MockMvc` tests with `spring-security-test` can verify request matchers and scopes without a running issuer:
 
 ```java
-// Minh họa trong một bài kiểm thử MockMvc đã có controller /v1/orders/{id}.
+// Illustrative inside a MockMvc test with a /v1/orders/{id} controller.
 mockMvc.perform(get("/v1/orders/123")
         .with(jwt().authorities(
                 new SimpleGrantedAuthority("SCOPE_orders:read"))))
@@ -391,110 +391,110 @@ mockMvc.perform(get("/v1/orders/123")
     .andExpect(status().isForbidden());
 ```
 
-Những request dùng `jwt()` ở đây **chèn Authentication giả lập**, nên không chứng minh rằng endpoint JWKS, chữ ký hay `aud` được kiểm tra thật. Test phải có controller và dữ liệu quyền tương ứng; nếu service còn kiểm tra owner của order, fixture cần thỏa điều kiện owner để đạt 200.
+Requests using `jwt()` here **inject a mock `Authentication`**, so they do not prove that the JWKS endpoint, signature, or `aud` is truly verified. Tests need the controller and matching permission data; if the service also checks order ownership, the fixture must satisfy ownership to get 200.
 
-Để kiểm thử quá trình xác minh mật mã và xoay khóa, tạo **integration test** chạy `JwtDecoder` thật với mock HTTP server (WireMock/MockWebServer) và cặp khóa RSA sinh trong test; ký JWS bằng private key A/B. Trong test, trỏ `jwk-set-uri` đến localhost của mock server **qua cấu hình test đáng tin cậy**, tuyệt đối không nhận từ JWT. Đặt đồng hồ giả/fixed clock nếu cần điều khiển `exp`, `nbf`, TTL chính xác.
+To test cryptographic verification and key rotation, write an **integration test** running the real `JwtDecoder` against a mock HTTP server (WireMock/MockWebServer) and test-generated RSA keypairs, signing JWSs with private keys A/B. In tests, point `jwk-set-uri` to the mock server's localhost **via trusted test configuration**, never from the JWT. Use a controllable/fixed clock when testing `exp`, `nbf`, and TTL boundaries precisely.
 
-| Kịch bản test | Dữ liệu và điều kiện | Kết quả cần xác minh |
+| Test Scenario | Data and Conditions | Expected Outcome to Verify |
 |---|---|---|
-| A hợp lệ | JWKS có A; JWT do private key A ký, đúng iss/aud, còn hạn | Xác thực thành công và đúng scope |
-| Chặn giả mạo | JWT khai báo `kid=A` nhưng ký bằng private key X | Chữ ký sai, bị từ chối |
-| Unknown kid sau rotate | Cache chỉ có A, sau đó endpoint công bố A+B và token ký bằng B | Sau refresh hợp lệ, token B xác minh được theo chính sách retry/cooldown |
-| Chồng lấn | JWKS chứa A+B; token A và B còn hạn | Cả hai xác minh được |
-| Gỡ khóa A | JWKS chỉ còn B và cache đã được cập nhật | Token A không còn được xác minh bằng A; xử lý stale theo policy |
-| Sai claim | Chữ ký hợp lệ nhưng `aud` của API khác, `iss` lạ, `exp` quá khứ, `nbf` tương lai | Bị từ chối trước khi vào controller |
-| JWKS trả 500/timeout | Cache fresh có A hoặc cache rỗng | Cache fresh vẫn có thể xác minh A; cache rỗng không cho request qua |
-| JWKS trả 304 | Cache trước đó có A; server trả 304 cho ETag đã biết | Vẫn dùng A; không cố parse body 304 như JSON |
-| JWKS sai dữ liệu | Trả JSON lỗi, `keys` rỗng, `kid` trùng mơ hồ, khóa không tương thích | Không chấp nhận khóa lỗi; giữ cache hợp lệ trước đó trong policy |
-| Unknown-kid flood | Hàng trăm token có `kid` ngẫu nhiên | Số lần gọi JWKS được giới hạn, không cạn thread/memory |
-| Header URL độc hại | JWT có `jku: http://169.254.169.254/...` | Không phát sinh request đến URL do token cung cấp |
-| Lỗi TLS/redirect | Chứng chỉ hết hạn, redirect sang host lạ | Không âm thầm tắt TLS hoặc tin host mới |
+| Valid A | JWKS has A; JWT signed by private key A, right iss/aud, unexpired | Authentication succeeds with expected scopes |
+| Forgery blocked | JWT declares `kid=A` but is signed by private key X | Invalid signature, rejected |
+| Unknown kid after rotation | Cache has only A, endpoint then publishes A+B and token is signed with B | After valid refresh, token B verifies per retry/cooldown policy |
+| Overlap | JWKS has A+B; both tokens A and B are unexpired | Both verify |
+| Key A removed | JWKS has only B and cache has updated | Token A no longer verifies with A; stale handled per policy |
+| Invalid claims | Valid signature but another API's `aud`, unknown `iss`, past `exp`, future `nbf` | Rejected before reaching controller |
+| JWKS returns 500/timeout | Fresh cache with A vs. empty cache | Fresh cache can still verify A; empty cache blocks requests |
+| JWKS returns 304 | Cache previously held A; server returns 304 for known ETag | Keeps using A; does not try to parse 304 body as JSON |
+| Malformed JWKS data | Invalid JSON, empty `keys`, ambiguous duplicate `kid`, incompatible key | Rejects broken keys; keeps prior valid cache per policy |
+| Unknown-kid flood | Hundreds of tokens with random `kid`s | JWKS fetch count is bounded, no thread/memory exhaustion |
+| Malicious header URL | JWT has `jku: http://169.254.169.254/...` | Zero outbound requests to the token-supplied URL |
+| TLS/redirect error | Expired certificate or redirect to unknown host | Never silently disables TLS or trusts new host |
 
-Kiểm thử nên dùng metric/counter của mock server để kiểm **số lần fetch** và timestamp, không chỉ kiểm status API. Nếu phiên bản thư viện không có hành vi refresh/stale như kỳ vọng, thay cấu hình hoặc điều chỉnh cơ chế tương ứng, không sửa test để che mất khác biệt.
+Tests should assert **fetch counts** and timestamps via mock-server metrics/counters, not just API status codes. If a library version lacks the expected refresh/stale behavior, adjust the configuration or mechanism rather than altering the test to hide the discrepancy.
 
-### Kiểm thử HTTP thủ công (khi đã có token ký hợp lệ)
+### Manual HTTP Testing (With a Valid Signed Test Token)
 
 ```bash
-# 1) Token hợp lệ, có orders:read
+# 1) Valid token with orders:read
 curl -i -H "Authorization: Bearer $VALID_ACCESS_TOKEN" \
   https://api.example.com/v1/orders/123
 
-# 2) Token hết hạn hoặc bị sửa chữ ký: kỳ vọng 401
+# 2) Expired or tampered-signature token: expect 401
 curl -i -H "Authorization: Bearer $INVALID_ACCESS_TOKEN" \
   https://api.example.com/v1/orders/123
 
-# 3) Không có token: kỳ vọng 401 nếu endpoint yêu cầu xác thực
+# 3) No token: expect 401 if endpoint requires authentication
 curl -i https://api.example.com/v1/orders/123
 ```
 
-Đừng đưa access token thật vào log, issue công khai hoặc lịch sử shell chia sẻ. Đối với `403`, dùng token **xác thực hợp lệ** nhưng thiếu `orders:read` hoặc không được phép xem order; token sai chữ ký không thể dùng để kiểm thử phân quyền.
+Never put real access tokens in logs, public issues, or shared shell history. For `403`, use a **validly authenticated** token missing `orders:read` or lacking permission on the order; an invalid-signature token cannot test authorization.
 
-## 9. Quan sát, cảnh báo và runbook khi rotation lỗi
+## 9. Observability, Alerting, and Runbook for Rotation Failures
 
-Những metric tối thiểu nên tách theo `issuer` đã cấu hình (nhãn hữu hạn, tránh label từ `kid` tùy ý):
+Minimum metrics should partition by configured `issuer` (bounded label, avoid arbitrary `kid` labels):
 
-- `jwks_fetch_total{outcome=success|not_modified|timeout|http_error|invalid_body|tls_error}`; latency theo histogram, số retry và thời điểm fetch thành công gần nhất.
-- Tuổi bộ khóa trong cache, số instance dùng bộ khóa cũ, số refresh do unknown `kid` và số lần bị giới hạn bởi cooldown/rate limit.
-- `jwt_validation_total{reason=signature|issuer|audience|expired|nbf|unknown_kid|jwks_unavailable|success}` dưới dạng nhóm lý do hữu hạn.
-- Tỷ lệ 401/403/503, phân bố theo endpoint/region; quan sát spike ngay sau lúc issuer đổi khóa.
+- `jwks_fetch_total{outcome=success|not_modified|timeout|http_error|invalid_body|tls_error}`; latency histogram, retry count, and last successful fetch timestamp.
+- Cached keyset age, count of instances on older keysets, unknown-`kid` refresh count, and cooldown/rate-limit rejections.
+- `jwt_validation_total{reason=signature|issuer|audience|expired|nbf|unknown_kid|jwks_unavailable|success}` using bounded reason categories.
+- 401/403/503 rates by endpoint/region; watch for spikes immediately after issuer key changes.
 
-Không gắn token đầy đủ, payload nhạy cảm, giá trị `kid` chưa được kiểm soát hay JWK private material vào log/trace. Có thể log `kid` đã chuẩn hóa/được cắt ngắn trong môi trường kiểm soát, hoặc hash để đối chiếu giữa các instance; luôn giới hạn cardinality của metric.
+Never attach full tokens, sensitive payloads, unsanitized `kid` values, or JWK private material to logs/traces. You may log normalized/truncated `kid`s in controlled environments or hashes to correlate across instances; always bound metric cardinality.
 
-**Runbook nhanh** khi 401 tăng đột biến ngay sau rotation:
+**Quick runbook** when 401s spike right after rotation:
 
-1. Xác nhận `iss`, `aud`, `kid` của token mẫu qua kênh an toàn; đối chiếu issuer và `jwks_uri` cấu hình. Không chia sẻ raw token.
-2. Kiểm tra endpoint JWKS qua HTTPS từ từng region, status/cache header, có khóa B chưa, `kid` có duy nhất và `alg/kty` có đúng không.
-3. Kiểm tra lần refresh JWKS gần nhất ở verifier, TTL thực tế và nhóm lỗi fetch; phân biệt cache chưa cập nhật với token sai chữ ký/claim.
-4. Nếu issuer đã ký B quá sớm, khôi phục xuất bản A+B và đồng bộ cache/refresh có kiểm soát; tránh xóa A khi token cũ còn hạn. Không mở bỏ qua chữ ký để “chữa cháy”.
-5. Nếu là sự cố lộ khóa, kích hoạt quy trình thu hồi khẩn cấp, vô hiệu cache chứa khóa bị lộ, đánh giá token đã phát hành và theo dõi dấu hiệu giả mạo.
-6. Sau phục hồi, kiểm thử cả token A/B, ghi nhận thời gian công bố và chuyển khóa thực tế; điều chỉnh lịch rotation, TTL, cooldown và cảnh báo.
+1. Confirm `iss`, `aud`, and `kid` of a sample token via a secure channel; compare against configured issuer and `jwks_uri`. Never share raw tokens.
+2. Inspect the JWKS endpoint over HTTPS from each region: status/cache headers, whether key B is present, whether `kid` is unique, and whether `alg/kty` match.
+3. Check the verifier's last JWKS refresh time, effective TTL, and fetch error categories; distinguish stale caches from bad signatures/claims.
+4. If the issuer started signing with B too early, restore A+B publication and synchronize controlled cache refreshes; avoid deleting A while old tokens remain valid. Never disable signature verification as a "hotfix."
+5. If it is a key compromise, trigger emergency revocation, invalidate caches holding the compromised key, evaluate issued tokens, and monitor for forgery.
+6. After recovery, test both A and B tokens, record actual propagation and switchover times, and tune rotation schedules, TTLs, cooldowns, and alerts.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài 1 — Lập lịch thay khóa
+### Exercise 1 — Planning a Key Rotation Schedule
 
-`payments-api` có JWKS cache tối đa 8 phút, JWT access token sống tối đa 20 phút, clock skew 2 phút. Issuer có hai cụm ký ở hai region, cụm chậm nhất ngừng ký A lúc 11:15. Hãy đề xuất mốc **muộn nhất** cần công bố B trước khi bắt đầu ký B lúc 11:00 và mốc **sớm nhất** được gỡ A. Nêu thêm biến số nếu CDN có thể trả JWKS cũ lâu hơn TTL dự kiến.
+`payments-api` has a maximum JWKS cache of 8 minutes, maximum JWT access-token lifetime of 20 minutes, and 2 minutes of clock skew. The issuer runs two signing clusters across two regions; the slower cluster stops signing with A at 11:15. Propose the **latest** time to publish B before signing with B begins at 11:00, and the **earliest** time A may be removed. Add considerations if a CDN can serve stale JWKS beyond the expected TTL.
 
-*Gợi ý kiểm tra:* nếu propagation thật sự không quá 8 phút, cần công bố B không muộn hơn **10:52**; A chỉ nên bị gỡ **sau 11:37** (11:15 + 20 + 2 phút), cộng biên an toàn và thời gian truyền cache nếu cần. Vì region chậm vẫn ký A tới 11:15, không thể tính theo mốc 11:00 của region nhanh. Nếu CDN làm propagation lâu hơn, mốc công bố B phải sớm hơn tương ứng.
+*Check hint:* if propagation truly takes at most 8 minutes, publish B no later than **10:52**; A should only be removed **after 11:37** (11:15 + 20 + 2 minutes), plus safety margin and cache propagation time if needed. Because the slower region still signs with A until 11:15, you cannot calculate from the faster region's 11:00 cutoff. If a CDN extends propagation, publish B correspondingly earlier.
 
-### Bài 2 — Thiết kế chính sách khi JWKS lỗi
+### Exercise 2 — Designing a Policy for JWKS Failures
 
-Viết bảng quyết định cho bốn trường hợp: `(a)` cache fresh có A + token ký A; `(b)` cache rỗng + issuer timeout; `(c)` cache stale 15 phút + token `kid=B` mới; `(d)` cache fresh có A + token khai báo `kid=A` nhưng chữ ký không hợp lệ. Chọn status HTTP phù hợp, nêu metric cần ghi và chỉ rõ trường hợp nào có thể dùng stale-if-error.
+Write a decision table for four cases: `(a)` fresh cache has A + token signed with A; `(b)` empty cache + issuer timeout; `(c)` cache stale for 15 minutes + new `kid=B` token; `(d)` fresh cache has A + token claims `kid=A` with an invalid signature. Pick appropriate HTTP status codes, metrics to record, and specify which case may use stale-if-error.
 
-*Gợi ý kiểm tra:* `(a)` xác minh như thường; `(b)` fail closed, cân nhắc 503 cho phụ thuộc hỏng; `(c)` không được dùng A để xác minh B, từ chối và refresh theo cooldown; `(d)` 401 do chữ ký sai. Stale-if-error chỉ xét khóa **đã biết**, trong giới hạn chính sách và khi không có cảnh báo compromise.
+*Check hint:* `(a)` verify normally; `(b)` fail closed, consider 503 for broken dependency; `(c)` cannot use A to verify B, reject and refresh per cooldown; `(d)` 401 due to invalid signature. Stale-if-error only applies to **known** keys, within policy bounds, and when no compromise alert is active.
 
-### Bài 3 — Cấu hình và integration test
+### Exercise 3 — Configuration and Integration Tests
 
-Xây `orders-api` bằng Spring Security theo ví dụ, bổ sung mock JWKS server hỗ trợ 200, 304, 500 và timeout. Sinh RSA keypair A/B trong test, ký token đúng/sai `aud`, quan sát refresh khi `kid=B` xuất hiện. Kiểm tra rằng `jwt()` trong `MockMvc` test quyền **không** thay cho integration test giải mã chữ ký thật.
+Build `orders-api` with Spring Security per the example, adding a mock JWKS server supporting 200, 304, 500, and timeouts. Generate RSA keypairs A/B in tests, sign tokens with valid/wrong `aud`, and observe refreshes when `kid=B` appears. Verify that `jwt()` in `MockMvc` authorization tests **does not** replace real signature-decoding integration tests.
 
-*Tiêu chí đạt:* có ít nhất một phép thử chữ ký sai, một phép thử `aud` sai, một phép thử A+B cùng hợp lệ, một phép thử cache rỗng lúc JWKS lỗi, một phép đo số lần tải JWKS trước cơn bão unknown `kid`, và một phép thử URL `jku` độc hại không gây outbound request.
+*Passing criteria:* at least one wrong-signature test, one wrong-`aud` test, one A+B overlap validity test, one empty-cache-during-JWKS-failure test, one JWKS fetch-count measurement under an unknown-`kid` storm, and one malicious `jku` URL test producing zero outbound requests.
 
-### Bài 4 — Phân tích sự cố bảo mật
+### Exercise 4 — Security Incident Analysis
 
-Nhóm vận hành phát hiện private key A có thể bị lộ; issuer đã chuyển sang B nhưng API dùng stale cache A thêm 60 phút. Hãy phân tích rủi ro của token được ký giả bằng A và đưa ra thứ tự hành động với issuer, API, gateway, giám sát và người dùng bị ảnh hưởng. Giải thích vì sao “xóa A khỏi JWKS” chưa lập tức vô hiệu hóa mọi token A.
+Operations discovers that private key A may have been exposed; the issuer already switched to B, yet the API uses a stale cache of A for 60 more minutes. Analyze the risk of forged tokens signed with A and provide an ordered response across issuer, API, gateway, monitoring, and affected users. Explain why "deleting A from JWKS" does not immediately invalidate all A tokens.
 
-*Gợi ý kiểm tra:* cần có biện pháp vô hiệu cache/khóa A ở verifier, giới hạn hoặc thu hồi token/session, tạm thắt chính sách stale, theo dõi 401/503 và đánh giá phạm vi token bị giả mạo. Khóa A còn trong cache vẫn có thể được dùng để xác minh token cho đến khi cache bị thay/thanh lọc.
+*Check hint:* verifiers need active cache/key-A invalidation, token/session restriction or revocation, temporary tightening of stale policy, monitoring of 401/503s, and impact assessment of forged tokens. Key A remaining in caches can still verify tokens until caches are replaced or purged.
 
-## 11. Checklist đưa vào production
+## 11. Production Readiness Checklist
 
-| Nhóm | Câu hỏi tự kiểm tra |
+| Group | Self-Check Question |
 |---|---|
-| Trust | `issuer` và `jwks_uri` được cấu hình từ nguồn tin cậy, dùng HTTPS/TLS hợp lệ? Không làm theo `jku`/`x5u` từ JWT? |
-| Crypto | Có allowlist thuật toán, kiểm `kty`, `kid`, use/key_ops và từ chối chữ ký/claim sai? |
-| Claim | Có kiểm tra chính xác `iss`, `aud`, `exp`, `nbf`, loại token, scope và quyền truy cập trên resource cụ thể? |
-| Rotation | Đã công bố khóa mới trước lúc ký bằng nó đủ lâu? Giữ khóa cũ đủ đến khi token cuối cùng hết hạn? Có kế hoạch thu hồi khẩn cấp? |
-| Availability | Cache/TTL có đo được? Có timeout, cooldown, single-flight, backoff/jitter, giới hạn body và số lượng key? |
-| Failure | Cold start, unknown `kid`, timeout, TLS lỗi, JWKS lỗi cú pháp đều fail closed? Chính sách stale có giới hạn và chế độ vô hiệu khẩn cấp? |
-| Operations | Có metric theo issuer/region, alert sau rotate, test chữ ký thật và runbook ứng phó sự cố? |
+| Trust | Are `issuer` and `jwks_uri` configured from trusted sources using valid HTTPS/TLS? Are `jku`/`x5u` from JWTs ignored? |
+| Crypto | Is there an algorithm allowlist, validation of `kty`, `kid`, use/key_ops, and rejection of invalid signatures/claims? |
+| Claims | Are `iss`, `aud`, `exp`, `nbf`, token type, scopes, and per-resource permissions verified accurately? |
+| Rotation | Is the new key published early enough before signing? Is the old key kept until the last token expires? Is there an emergency revocation plan? |
+| Availability | Are cache/TTL measured? Are timeouts, cooldowns, single-flight, backoff/jitter, body limits, and key-count limits in place? |
+| Failure | Do cold starts, unknown `kid`s, timeouts, TLS errors, and malformed JWKS fail closed? Are stale policies bounded with an emergency kill switch? |
+| Operations | Are there per-issuer/region metrics, post-rotation alerts, real signature tests, and an incident runbook? |
 
-## 12. Tài liệu chuẩn nên đọc thêm
+## 12. Recommended Standards Reading
 
-- **RFC 7517 — JSON Web Key (JWK):** cấu trúc JWK/JWKS và trường `keys`.
-- **RFC 7515 — JSON Web Signature (JWS):** chữ ký và header trong compact serialization.
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc JWT và các claim đăng ký như `iss`, `aud`, `exp`, `nbf`.
-- **RFC 8725 — JWT Best Current Practices:** khuyến nghị chống algorithm confusion, cross-JWT confusion và các lỗi xác minh.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** cách công bố metadata (bao gồm `jwks_uri`) từ authorization server.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** cách dùng bearer token và thông điệp `WWW-Authenticate`.
-- **Spring Security Reference — OAuth 2.0 Resource Server JWT:** hành vi decoder, validator, cấu hình issuer/JWK Set và khả năng tùy biến theo phiên bản thư viện.
+- **RFC 7517 — JSON Web Key (JWK):** structure of JWK/JWKS and the `keys` field.
+- **RFC 7515 — JSON Web Signature (JWS):** signatures and headers in compact serialization.
+- **RFC 7519 — JSON Web Token (JWT):** JWT structure and registered claims such as `iss`, `aud`, `exp`, and `nbf`.
+- **RFC 8725 — JWT Best Current Practices:** guidance against algorithm confusion, cross-JWT confusion, and verification flaws.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** how authorization servers publish metadata (including `jwks_uri`).
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer token usage and `WWW-Authenticate` messages.
+- **Spring Security Reference — OAuth 2.0 Resource Server JWT:** decoder behavior, validators, issuer/JWK Set configuration, and version-specific customization.
 
-Điểm cốt lõi của kiến trúc là **issuer giữ private key để ký, REST API chỉ tin khóa công khai từ JWKS của issuer đã cấu hình, và mọi request phải đi qua kiểm chữ ký + claim + quyền**. Xoay khóa thành công cần chồng lấn thời gian phát hành/xác minh; xử lý lỗi lấy khóa thành công cần cache có giới hạn, khả năng phục hồi đã được kiểm thử và không mở lối đi vòng qua xác thực.
+The core principle of the architecture is that **the issuer holds private keys to sign, the REST API trusts only public keys from the configured issuer's JWKS, and every request passes signature + claim + permission checks**. Successful key rotation requires overlapping issuance and verification windows; resilient key-fetch handling requires bounded caching, tested recovery, and zero authentication bypasses.

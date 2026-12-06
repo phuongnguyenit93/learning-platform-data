@@ -1,119 +1,119 @@
-# Phân biệt cấu hình node, cấu hình virtual host và cấu hình tài nguyên trong RabbitMQ
+# Distinguishing Node Configuration, Virtual Host Configuration, and Resource Configuration in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong RabbitMQ, cùng một yêu cầu vận hành có thể được xử lý bằng nhiều cơ chế cấu hình: chỉnh tham số của tiến trình broker, thiết lập phạm vi của **virtual host (vhost)**, hoặc gán thuộc tính cho một **queue/exchange** cụ thể. Chọn sai phạm vi có thể khiến một thay đổi ảnh hưởng đến nhiều ứng dụng ngoài dự kiến, hoặc không có tác dụng vì một giá trị đã được ấn định khi khai báo tài nguyên.
+In RabbitMQ, the same operational requirement can be handled through multiple configuration mechanisms: tuning broker process parameters, configuring a **virtual host (vhost)** scope, or assigning attributes to a specific **queue/exchange**. Choosing the wrong scope can cause a change to affect many applications unexpectedly, or have no effect because a value was fixed when the resource was declared.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại một yêu cầu cấu hình theo **node**, **vhost** hoặc **tài nguyên**; xác định thành phần nào chịu ảnh hưởng.
-2. Chọn đúng cơ chế thực thi: `rabbitmq.conf`, lệnh quản trị vhost, khai báo queue/exchange, **policy** hoặc **operator policy**.
-3. Giải thích điểm khác nhau giữa phạm vi lưu trữ cấu hình, phạm vi áp dụng và nơi thực sự tiêu thụ CPU/RAM/đĩa.
-4. Thực hành thiết lập một ứng dụng nhắn tin bất đồng bộ sử dụng RabbitMQ với các giới hạn và quy tắc hợp lý, sau đó kiểm tra kết quả.
+1. Classify a configuration requirement under **node**, **vhost**, or **resource**; identify which components are affected.
+2. Choose the right enforcement mechanism: `rabbitmq.conf`, vhost administration commands, queue/exchange declarations, **policies**, or **operator policies**.
+3. Explain the difference between configuration storage scope, application scope, and where CPU/RAM/disk are actually consumed.
+4. Practice setting up an asynchronous messaging application using RabbitMQ with sensible limits and rules, then verify the results.
 
-> **Bối cảnh:** Các ví dụ dùng ứng dụng xử lý đơn hàng qua exchange, queue và consumer. Kiến thức áp dụng khi kết nối bằng RabbitMQ Java client hoặc Spring AMQP, cũng như khi vận hành cluster, quorum queue, retry và dead-letter. Cú pháp CLI bên dưới dành cho shell Bash; cách trích dẫn JSON trên PowerShell/CMD có thể khác.
+> **Context:** Examples use an order-processing application with exchanges, queues, and consumers. The knowledge applies when connecting via the RabbitMQ Java client or Spring AMQP, as well as when operating clusters, quorum queues, retries, and dead-lettering. CLI syntax below is for Bash; JSON quoting in PowerShell/CMD may differ.
 
-## 1. Ba lớp cấu hình giải quyết ba loại câu hỏi
+## 1. Three Configuration Layers Answer Three Kinds of Questions
 
-| Lớp | Câu hỏi cần trả lời | Đối tượng và phạm vi | Cơ chế điển hình | Ví dụ |
+| Layer | Question to Answer | Target and Scope | Typical Mechanism | Examples |
 | --- | --- | --- | --- | --- |
-| **Node** | *Broker này chạy và sử dụng tài nguyên máy chủ như thế nào?* | Một tiến trình RabbitMQ node; một số khóa có ý nghĩa ở cấp cluster | `rabbitmq.conf`, biến môi trường, `advanced.config`, cấu hình Erlang VM, plugin | Cổng AMQP, TLS listener, ngưỡng cảnh báo bộ nhớ/đĩa |
-| **Virtual host** | *Ứng dụng/nhóm nào được truy cập namespace nào, với hạn mức nào?* | Một vhost trong cluster, gồm metadata, quyền truy cập và giới hạn theo vhost | `rabbitmqctl`, HTTP API, Management UI, definitions | Vhost `orders-prod`, quyền của `orders_app`, `max-connections`, `max-queues`, default queue type |
-| **Tài nguyên** | *Queue hoặc exchange này hoạt động ra sao?* | Queue, stream, exchange, binding hoặc nhóm tài nguyên khớp policy trong một vhost | Khai báo AMQP, `x-arguments`, policy/operator policy, Management UI/API | Queue durable/quorum, message TTL, dead-letter exchange, queue length limit |
+| **Node** | *How does this broker run and use host resources?* | A RabbitMQ node process; some keys have cluster-wide meaning | `rabbitmq.conf`, environment variables, `advanced.config`, Erlang VM config, plugins | AMQP port, TLS listener, memory/disk alarm thresholds |
+| **Virtual host** | *Which application/team can access which namespace, with what quotas?* | One vhost in the cluster, including metadata, permissions, and per-vhost limits | `rabbitmqctl`, HTTP API, Management UI, definitions | Vhost `orders-prod`, permissions for `orders_app`, `max-connections`, `max-queues`, default queue type |
+| **Resource** | *How does this queue or exchange behave?* | A queue, stream, exchange, binding, or group of resources matching a policy in a vhost | AMQP declarations, `x-arguments`, policy/operator policy, Management UI/API | Durable/quorum queue, message TTL, dead-letter exchange, queue length limit |
 
-Sơ đồ sau minh họa sự khác nhau giữa **tổ chức logic** và **hạ tầng thực thi**:
+The following diagram illustrates the difference between **logical organization** and **execution infrastructure**:
 
 ```text
 RabbitMQ cluster
 │
-├── Các node vật lý/tiến trình
-│   ├── rabbit@node-a  ← listener, cảnh báo RAM/đĩa, TLS ...
-│   ├── rabbit@node-b  ← listener, cảnh báo RAM/đĩa, TLS ...
-│   └── rabbit@node-c  ← listener, cảnh báo RAM/đĩa, TLS ...
+├── Physical/process nodes
+│   ├── rabbit@node-a  ← listeners, RAM/disk alarms, TLS ...
+│   ├── rabbit@node-b  ← listeners, RAM/disk alarms, TLS ...
+│   └── rabbit@node-c  ← listeners, RAM/disk alarms, TLS ...
 │
-└── Metadata logic được chia sẻ trong cluster
+└── Shared logical metadata in the cluster
     ├── vhost: orders-prod
-    │   ├── Quyền truy cập, hạn mức, default queue type
+    │   ├── Permissions, limits, default queue type
     │   ├── exchange: orders.events
     │   ├── queue: orders.created
     │   ├── binding: orders.events → orders.created
-    │   └── policy: áp dụng theo tên và loại tài nguyên
+    │   └── policy: applied by resource name and type
     └── vhost: billing-prod
-        ├── Quyền và hạn mức riêng
-        └── queue: orders.created  ← cùng tên vẫn là tài nguyên khác
+        ├── Separate permissions and limits
+        └── queue: orders.created  ← same name, still a different resource
 ```
 
-Đừng hiểu sơ đồ trên là queue “chạy bên trong” vhost theo nghĩa có RAM/CPU riêng. **Vhost tạo sự tách biệt logic và phân quyền; các queue vẫn sử dụng tài nguyên của những node thực tế.** Một queue quorum có các replica nằm trên các node; vhost không tự cung cấp hạ tầng cô lập về tài nguyên.
+Do not interpret this diagram as meaning queues "run inside" a vhost with isolated RAM/CPU. **Vhosts provide logical separation and authorization; queues still use the resources of physical nodes.** A quorum queue has replicas placed on nodes; a vhost does not provide hardware resource isolation by itself.
 
-## 2. Cấu hình node: tiến trình broker và môi trường chạy
+## 2. Node Configuration: Broker Process and Runtime Environment
 
-Node là một phiên bản RabbitMQ đang chạy, thường được định danh bằng tên như `rabbit@node-a`. Cấu hình node bao gồm cách broker khởi động, lắng nghe mạng, thiết lập TLS, giám sát giới hạn tài nguyên và kết nối với môi trường vận hành.
+A node is a running RabbitMQ instance, typically identified by a name like `rabbit@node-a`. Node configuration covers how the broker boots, listens on the network, configures TLS, monitors resource thresholds, and integrates with the operating environment.
 
-### 2.1. Cấu hình thường đặt ở đâu?
+### 2.1. Where Is Configuration Typically Placed?
 
-- **`rabbitmq.conf`:** file cấu hình chính cho server và plugin, dùng cú pháp `key = value`.
-- **Biến môi trường / `rabbitmq-env.conf`:** tên node, đường dẫn, cờ khởi động và các thiết lập môi trường.
-- **`advanced.config`:** một số thiết lập đặc biệt cần cấu trúc Erlang term, chỉ dùng khi cơ chế cấu hình thông thường không đủ.
-- **`enabled_plugins` / công cụ plugin:** kích hoạt các plugin như Management; cấu hình plugin tiếp tục được đặt qua cơ chế tương ứng.
+- **`rabbitmq.conf`:** primary configuration file for the server and plugins, using `key = value` syntax.
+- **Environment variables / `rabbitmq-env.conf`:** node name, paths, startup flags, and environment settings.
+- **`advanced.config`:** special settings requiring Erlang term syntax, used only when standard configuration mechanisms are insufficient.
+- **`enabled_plugins` / plugin tools:** enables plugins such as Management; plugin configuration is placed in the corresponding config mechanism.
 
-Ví dụ minh họa `rabbitmq.conf` trên một node:
+Illustrative `rabbitmq.conf` on a node:
 
 ```ini
-# TCP listener của node
+# TCP listener for the node
 listeners.tcp.default = 5672
 
-# Ngưỡng cảnh báo tài nguyên của node; giá trị minh họa,
-# cần hiệu chỉnh theo RAM, đĩa và tải thực tế
+# Node resource alarm thresholds; illustrative values,
+# tune according to actual RAM, disk, and workload
 vm_memory_high_watermark.relative = 0.4
 disk_free_limit.absolute = 2GB
 
-# Chỉ có tác dụng khi plugin rabbitmq_management được bật
+# Effective only when the rabbitmq_management plugin is enabled
 management.tcp.port = 15672
 ```
 
-`listeners.tcp.default` quyết định cổng kết nối AMQP mà node lắng nghe. `vm_memory_high_watermark` và `disk_free_limit` là các **ngưỡng cảnh báo/điều tiết lưu lượng**, không phải hạn mức RAM hoặc dung lượng đĩa cấp riêng cho mỗi queue. Khi một node gặp cảnh báo tài nguyên, các ứng dụng ở nhiều vhost có thể cùng bị ảnh hưởng.
+`listeners.tcp.default` determines the AMQP connection port the node listens on. `vm_memory_high_watermark` and `disk_free_limit` are **resource alarm/flow-control thresholds**, not per-queue RAM or disk quotas. When a node hits a resource alarm, applications across multiple vhosts can be affected together.
 
-Trong cluster, không nên suy luận rằng mọi thiết lập trong `rabbitmq.conf` đều chỉ có ảnh hưởng cục bộ. Một số giới hạn, ví dụ số lượng vhost/queue/exchange cấp cluster, **được khai báo ở mỗi node nhưng mang ý nghĩa cluster-wide**; cần đặt nhất quán giữa các node. Ngược lại, listener và ngưỡng đĩa/bộ nhớ là ví dụ gần với từng node. Việc sửa một file cấu hình cũng không tự động đồng bộ file đó sang các máy còn lại.
+In a cluster, do not assume every setting in `rabbitmq.conf` has purely local impact. Some limits, such as cluster-level vhost/queue/exchange counts, **are declared per node but carry cluster-wide semantics** and must be set consistently across nodes. Conversely, listeners and disk/memory thresholds are closer to per-node settings. Editing a config file on one machine does not automatically synchronize it to the remaining nodes.
 
-### 2.2. Khi nào chọn lớp node?
+### 2.2. When to Choose the Node Layer?
 
-Chọn cấu hình node khi yêu cầu nói đến **đặc tính vận hành của broker**: mở cổng TLS, cấu hình xác thực backend, thay đổi ngưỡng cảnh báo bộ nhớ, nhật ký, hoặc tham số mạng. Nhiều thay đổi file cần khởi động lại node theo phương án triển khai được kiểm soát; kiểm tra tài liệu của từng khóa vì không phải mọi thiết lập đều có cùng cơ chế cập nhật.
+Choose node configuration when the requirement concerns **operational characteristics of the broker**: opening a TLS port, configuring an auth backend, changing memory alarm thresholds, logging, or network parameters. Many file changes require restarting nodes via a controlled deployment process; check documentation for each key because not all settings share the same update mechanism.
 
-Hai lệnh thường dùng để kiểm tra trước và sau khi thay đổi:
+Two commands commonly used to inspect before and after changes:
 
 ```bash
-rabbitmq-diagnostics status       # Tình trạng node và các file cấu hình đang dùng
-rabbitmq-diagnostics environment  # Cấu hình hiệu lực của node
+rabbitmq-diagnostics status       # Node status and active configuration files
+rabbitmq-diagnostics environment  # Effective configuration of the node
 ```
 
-**Sai lầm thường gặp:** muốn TTL riêng cho `orders.created` nhưng lại tìm một khóa TTL toàn node trong `rabbitmq.conf`. Nếu hành vi chỉ áp dụng cho một queue hoặc một nhóm queue, cần chuyển sang lớp cấu hình tài nguyên.
+**Common mistake:** wanting a specific TTL for `orders.created` and looking for a node-wide TTL key in `rabbitmq.conf`. If the behavior applies only to one queue or a group of queues, move to the resource configuration layer.
 
-## 3. Cấu hình virtual host: namespace, quyền và hạn mức
+## 3. Virtual Host Configuration: Namespace, Permissions, and Quotas
 
-Một **vhost** là miền logic chứa exchange, queue, binding, consumer connection, quyền truy cập và policy. Khi tạo vhost mới, RabbitMQ tạo namespace riêng với những exchange mặc định, nhưng **chưa cấp quyền sử dụng cho application user**. Vhost thường được tạo bằng lệnh quản trị, Management UI hoặc API; không phải bằng cách thêm mục tương ứng vào file `rabbitmq.conf`.
+A **vhost** is a logical domain containing exchanges, queues, bindings, consumer connections, permissions, and policies. When a new vhost is created, RabbitMQ initializes a separate namespace with default exchanges, but **does not grant access to application users automatically**. Vhosts are created via admin commands, the Management UI, or the API—not by adding entries to `rabbitmq.conf`.
 
-### 3.1. Tạo vhost và gán quyền
+### 3.1. Creating a Vhost and Assigning Permissions
 
-Ví dụ dành cho môi trường đơn hàng; giả sử tài khoản `orders_app` đã được cấp phát an toàn trước đó:
+Example for an orders environment; assume the `orders_app` account has already been securely provisioned:
 
 ```bash
-# Tạo miền logic và đặt kiểu queue mặc định cho khai báo mới
+# Create a logical domain and set the default queue type for new declarations
 rabbitmqctl add_vhost orders-prod \
   --description "Order processing in production" \
   --default-queue-type quorum
 
-# Cấp quyền configure / write / read cho tên bắt đầu bằng orders.
+# Grant configure / write / read permissions for names starting with orders.
 rabbitmqctl set_permissions -p orders-prod orders_app \
   '^orders\.' '^orders\.' '^orders\.'
 
-# Xem thông tin và quyền của vhost
+# Inspect vhost info and permissions
 rabbitmqctl list_vhosts name description default_queue_type
 rabbitmqctl list_permissions -p orders-prod
 ```
 
-Ba biểu thức chính quy trong `set_permissions` tương ứng với quyền `configure`, `write`, `read` đối với tài nguyên ở **đúng vhost được chỉ định**. Đây chỉ là ví dụ; thực tế cần kiểm tra tên exchange/queue và cấp đúng các quyền cần thiết. Không cấp quyền cho toàn bộ vhost chỉ vì một consumer cần đọc từ một queue.
+The three regular expressions in `set_permissions` correspond to `configure`, `write`, and `read` permissions on resources in **that specified vhost**. This is only an example; in practice, verify exact exchange/queue names and grant only needed permissions. Never grant full-vhost permissions just because a consumer needs to read from one queue.
 
-Ứng dụng Java kết nối trực tiếp vào vhost bằng cấu hình connection:
+A Java application connects directly to a vhost via connection configuration:
 
 ```java
 ConnectionFactory factory = new ConnectionFactory();
@@ -123,11 +123,11 @@ factory.setVirtualHost("orders-prod");
 factory.setUsername("orders_app");
 factory.setPassword(System.getenv("RABBITMQ_PASSWORD"));
 
-// Dùng factory.newConnection() để tạo connection.
-// Đối với production, cấu hình TLS, timeout và recovery phù hợp.
+// Use factory.newConnection() to create a connection.
+// For production, configure TLS, timeouts, and recovery appropriately.
 ```
 
-Với Spring Boot/Spring AMQP, ý tưởng tương đương:
+With Spring Boot/Spring AMQP, the equivalent configuration is:
 
 ```yaml
 spring:
@@ -139,171 +139,171 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Ứng dụng chỉ có thể thao tác với các queue/exchange trong vhost đã kết nối. Queue `orders.created` trong `orders-prod` và queue cùng tên trong `billing-prod` là hai đối tượng khác nhau. Nếu cần chuyển message giữa hai vhost, phải dùng một thành phần cầu nối có quyền truy cập phù hợp, ví dụ application hoặc Shovel.
+An application can only interact with queues/exchanges within the connected vhost. A queue named `orders.created` in `orders-prod` and one with the same name in `billing-prod` are two distinct objects. Moving messages between two vhosts requires a bridge component with appropriate permissions, such as an application or Shovel.
 
-### 3.2. Giới hạn theo vhost
+### 3.2. Per-Vhost Limits
 
-RabbitMQ hỗ trợ giới hạn số **connection đồng thời** và số **queue/stream** trong từng vhost:
+RabbitMQ supports limiting **concurrent connections** and **queues/streams** per vhost:
 
 ```bash
 rabbitmqctl set_vhost_limits -p orders-prod \
   '{"max-connections":200,"max-queues":500}'
 
-# Xem hạn mức hiện tại
+# Inspect current limits
 rabbitmqctl list_vhost_limits -p orders-prod
 ```
 
-Giới hạn này hữu ích khi nhiều ứng dụng chia sẻ cluster. Có thể định nghĩa **hạn mức mặc định cho những vhost khớp mẫu tên** qua `rabbitmq.conf`, nhưng giá trị hạn mức được áp cho từng vhost. Tuy nhiên, nó không bảo đảm mỗi vhost chỉ dùng một lượng CPU, RAM hay I/O cố định. `max-queues` cũng không thay thế các hạn mức **độ dài/dung lượng từng queue**; đó là trách nhiệm của cấu hình tài nguyên và operator policy.
+These limits are useful when multiple applications share a cluster. **Default limits for vhosts matching a name pattern** can be defined in `rabbitmq.conf`, though the limit values apply per vhost. However, this does not guarantee each vhost gets a fixed slice of CPU, RAM, or I/O. `max-queues` also does not replace **per-queue length/size limits**; those belong to resource configuration and operator policies.
 
-### 3.3. Default queue type thuộc vhost, kiểu queue thuộc tài nguyên
+### 3.3. Default Queue Type Belongs to the Vhost, Queue Type Belongs to the Resource
 
-Tham số `--default-queue-type quorum` được đặt trong metadata của vhost. Nó chỉ quyết định **kiểu mặc định khi client khai báo queue mới mà không truyền `x-queue-type`**. Một client có thể khai báo queue với kiểu cụ thể nếu được RabbitMQ hỗ trợ; default queue type không tự cưỡng chế mọi queue phải là quorum.
+The `--default-queue-type quorum` option is stored in vhost metadata. It only determines **the default type when a client declares a new queue without passing `x-queue-type`**. A client can still declare a specific supported queue type; default queue type does not force every queue to be quorum.
 
-Nếu thay đổi default queue type sau này, queue đã tồn tại **không đổi kiểu**. Kiểu queue là thuộc tính tại thời điểm khai báo và không thể chuyển trực tiếp bằng policy.
+If you change the default queue type later, existing queues **do not change type**. Queue type is fixed at declaration time and cannot be converted directly via a policy.
 
-## 4. Cấu hình tài nguyên: queue, exchange, binding và policy
+## 4. Resource Configuration: Queues, Exchanges, Bindings, and Policies
 
-Đây là lớp quyết định hành vi của đối tượng nhắn tin: exchange định tuyến ra sao, queue có bền vững không, message sống bao lâu, khi nào dead-letter, giới hạn số message, và loại queue nào được sử dụng.
+This layer governs messaging object behavior: how exchanges route, whether queues are durable, how long messages live, when dead-lettering occurs, message count limits, and which queue type is used.
 
-### 4.1. Khai báo tài nguyên bằng client
+### 4.1. Declaring Resources from a Client
 
-Ví dụ Java client tạo exchange, queue và binding trong vhost đã kết nối:
+Example Java client creating an exchange, queue, and binding in the connected vhost:
 
 ```java
 try (Connection connection = factory.newConnection();
      Channel channel = connection.createChannel()) {
 
-    // Exchange loại direct, durable
+    // Direct exchange, durable
     channel.exchangeDeclare("orders.events", "direct", true);
 
-    // Queue durable; kiểu queue lấy từ default của vhost
-    // khi không khai báo x-queue-type.
+    // Durable queue; queue type comes from vhost default
+    // when x-queue-type is not specified.
     channel.queueDeclare("orders.created", true, false, false, null);
 
-    // Chỉ message có routing key phù hợp mới được định tuyến tới queue.
+    // Only messages with matching routing key are routed to the queue.
     channel.queueBind("orders.created", "orders.events", "orders.created");
 }
 ```
 
-Ở đây, `durable`, `exclusive`, `autoDelete`, kiểu exchange và binding đều là đặc tính **của tài nguyên**. Chúng không trở thành giá trị mặc định cho tất cả vhost hay tất cả node. Với `queueDeclare`, khai báo lại một queue đang tồn tại bằng thuộc tính không tương thích có thể gây lỗi `PRECONDITION_FAILED`; không nên dùng khai báo lại như một cơ chế đổi loại queue.
+Here, `durable`, `exclusive`, `autoDelete`, exchange type, and bindings are **resource properties**. They do not become defaults for all vhosts or all nodes. With `queueDeclare`, redeclaring an existing queue with incompatible properties can trigger `PRECONDITION_FAILED`; redeclaration must not be used as a mechanism to change queue types.
 
-Một số thuộc tính queue có thể truyền qua `x-arguments` khi khai báo:
+Some queue properties can be passed via `x-arguments` at declaration time:
 
 ```java
 Map<String, Object> arguments = new HashMap<>();
-arguments.put("x-message-ttl", 60_000); // TTL từng message, đơn vị ms
+arguments.put("x-message-ttl", 60_000); // Per-message TTL in the queue, in ms
 
 channel.queueDeclare("orders.temporary.inbox", true, false, false, arguments);
 ```
 
-Phần mã trên minh họa cơ chế, nhưng trong vận hành thực tế, các giá trị có khả năng thay đổi (như TTL hoặc giới hạn độ dài queue) thường nên được đặt qua **policy**. Như vậy người vận hành có thể chỉnh mà không phải sửa, triển khai lại application chỉ để thay đổi một tham số.
+The snippet above illustrates the mechanism, but in real operations, values likely to change (such as TTL or queue length limits) should generally be set via **policies**. That lets operators adjust them without modifying and redeploying the application just to change a parameter.
 
-### 4.2. Policy: lưu theo vhost, tác động lên nhóm tài nguyên
+### 4.2. Policy: Stored per Vhost, Acting on Groups of Resources
 
-Một policy là quy tắc thuộc **một vhost**, khớp tài nguyên theo biểu thức chính quy và áp dụng một tập tham số hỗ trợ cập nhật tại runtime. Policy cho phép chỉnh đồng thời nhiều queue/exchange phù hợp.
+A policy is a rule belonging to **one vhost**, matching resources via a regular expression and applying a set of runtime-updatable parameters. Policies allow updating multiple matching queues/exchanges at once.
 
 ```bash
-# Chỉ áp dụng lên các queue bắt đầu bằng orders.temporary.
-# message-ttl: 60.000 ms = 60 giây
+# Applies only to queues starting with orders.temporary.
+# message-ttl: 60,000 ms = 60 seconds
 rabbitmqctl set_policy -p orders-prod temporary_ttl \
   '^orders\.temporary\.' '{"message-ttl":60000}' \
   --priority 10 --apply-to queues
 
-# Kiểm tra policy và tài nguyên thuộc đúng vhost
+# Verify policies and resources in the exact vhost
 rabbitmqctl list_policies -p orders-prod
 rabbitmqctl list_queues -p orders-prod name durable arguments
 ```
 
-Điểm cần nhớ: policy **được quản lý trong phạm vi vhost** nhưng **điều chỉnh hành vi tài nguyên**. Policy `temporary_ttl` ở `orders-prod` không ảnh hưởng queue trùng tên trong `billing-prod`. Trong RabbitMQ, các policy được lưu trong metadata/runtime parameters, không có nghĩa người dùng phải tự chỉnh file `rabbitmq.conf` trên từng node.
+Key point: a policy is **managed at the vhost scope** but **governs resource behavior**. The `temporary_ttl` policy in `orders-prod` does not affect a queue with the same name in `billing-prod`. In RabbitMQ, policies are stored in metadata/runtime parameters—users do not manually edit `rabbitmq.conf` on each node for them.
 
-Policy thường phù hợp với message TTL, dead-letter routing, queue length limit hoặc alternate exchange (tùy loại tài nguyên và phiên bản RabbitMQ). Một số thuộc tính cố định tại lúc khai báo, chẳng hạn **`x-queue-type`** và **`x-max-priority`**, không thể cấu hình bằng policy để đổi kiểu/cấu trúc queue đã tạo.
+Policies are typically suited for message TTL, dead-letter routing, queue length limits, or alternate exchanges (depending on resource type and RabbitMQ version). Certain properties fixed at declaration time, such as **`x-queue-type`** and **`x-max-priority`**, cannot be changed via policies on already-created queues.
 
-### 4.3. Operator policy: rào chắn vận hành
+### 4.3. Operator Policy: Operational Guardrails
 
-**Operator policy** cũng có phạm vi vhost, nhưng do người vận hành đặt ra để giới hạn tham số do ứng dụng hoặc user policy yêu cầu. Ví dụ, có thể giới hạn `max-length` đối với các queue nhạy cảm về tài nguyên, nhằm tránh một publisher tạo backlog không kiểm soát.
+An **operator policy** is also vhost-scoped, set by operators to cap parameters requested by applications or user policies. For example, `max-length` can be capped on resource-sensitive queues to prevent a publisher from creating an unbounded backlog.
 
-Khi có nhiều nguồn đặt cùng một thuộc tính, cần xét **cơ chế ưu tiên theo loại thuộc tính**, không cộng tất cả giá trị lại:
+When multiple sources specify the same attribute, **per-attribute precedence rules** apply—values are not summed:
 
-| Nguồn | Phạm vi/ý nghĩa | Quy tắc cần nhớ |
+| Source | Scope/Meaning | Rule to Remember |
 | --- | --- | --- |
-| `x-arguments` trong queue declaration | Queue cụ thể | Thường ưu tiên so với **user policy** khi cùng khóa; ngoại lệ có thể áp dụng với stream hoặc thuộc tính đặc biệt |
-| **User policy** (`set_policy`) | Nhóm tài nguyên khớp regex trong một vhost | Nếu nhiều user policy cùng khớp thì policy **priority cao nhất** được chọn; tránh trùng priority |
-| **Operator policy** (`set_operator_policy`) | Rào chắn do operator đặt cho tài nguyên khớp regex | Có thể giới hạn/ghi đè cả giá trị client và user policy; với nhiều giới hạn số như TTL hoặc max-length, giá trị hiệu lực thường là **giá trị thấp hơn** |
+| `x-arguments` in queue declaration | Specific queue | Usually takes precedence over **user policy** for the same key; exceptions may apply to streams or special attributes |
+| **User policy** (`set_policy`) | Resources matching regex in a vhost | If multiple user policies match, the one with the **highest priority** wins; avoid duplicate priorities |
+| **Operator policy** (`set_operator_policy`) | Guardrails set by operators on matching resources | Can cap/override both client values and user policies; for many numeric limits like TTL or max-length, the effective value is usually the **lower value** |
 
-Ví dụ: user policy yêu cầu `max-length = 10.000`, trong khi operator policy giới hạn `max-length = 5.000`, thì giới hạn hiệu lực là `5.000`. Nếu application tự khai báo `x-max-length = 2.000`, mức `2.000` vẫn phù hợp với rào chắn của operator policy. Quy tắc cụ thể có thể khác theo loại tham số; kiểm tra bảng precedence trong tài liệu chính thức khi cấu hình các thuộc tính đặc biệt.
+For example: if a user policy requests `max-length = 10,000` while an operator policy caps `max-length = 5,000`, the effective limit is `5,000`. If an application declares `x-max-length = 2,000`, `2,000` stays within the operator policy guardrail. Specific rules can vary by parameter type; check the precedence table in the official documentation when configuring special attributes.
 
-## 5. Tình huống thực hành: hai ứng dụng dùng chung cluster
+## 5. Practical Scenario: Two Applications Sharing a Cluster
 
-Giả sử một cluster RabbitMQ có ba node `rabbit@node-a`, `rabbit@node-b` và `rabbit@node-c`. Hai hệ thống `orders` và `billing` cần exchange/queue có thể trùng tên, nhưng tách quyền truy cập; các message tạm của đơn hàng tự hết hạn sau 60 giây.
+Suppose a RabbitMQ cluster has three nodes `rabbit@node-a`, `rabbit@node-b`, and `rabbit@node-c`. Two systems `orders` and `billing` may share identical queue/exchange names, require separate access control, and need temporary order messages to expire after 60 seconds.
 
-**Bước 1 — Node:** thiết lập listener/TLS và ngưỡng cảnh báo tài nguyên phù hợp trên từng node. Kiểm tra cấu hình hiệu lực của mỗi node bằng `rabbitmq-diagnostics`. Việc này bảo vệ và vận hành broker trên hạ tầng chung.
+**Step 1 — Node:** configure listeners/TLS and appropriate resource alarm thresholds on each node. Verify each node's effective configuration with `rabbitmq-diagnostics`. This protects and runs the broker on shared infrastructure.
 
-**Bước 2 — Vhost:** tạo `orders-prod` và `billing-prod`, gán quyền tối thiểu cho từng tài khoản ứng dụng và giới hạn connection/queue theo nhu cầu. Điều này cô lập namespace và giảm khả năng ứng dụng tạo quá nhiều đối tượng.
+**Step 2 — Vhost:** create `orders-prod` and `billing-prod`, assign least-privilege permissions to each application account, and set connection/queue limits as needed. This isolates namespaces and reduces the risk of an application creating excessive objects.
 
-**Bước 3 — Tài nguyên:** trong `orders-prod`, khai báo `orders.events`, `orders.created` và các binding; gắn policy TTL cho những queue `orders.temporary.*`. Trong `billing-prod`, có thể khai báo `orders.created` khác hoàn toàn mà không bị policy của `orders-prod` tác động.
+**Step 3 — Resources:** in `orders-prod`, declare `orders.events`, `orders.created`, and bindings; attach a TTL policy to `orders.temporary.*` queues. In `billing-prod`, a completely different `orders.created` queue can be declared without being affected by `orders-prod` policies.
 
-**Bước 4 — Kiểm chứng:**
+**Step 4 — Verification:**
 
 ```bash
-# Kiểm tra trạng thái và cấu hình broker
+# Check broker status and configuration
 rabbitmq-diagnostics status
 rabbitmq-diagnostics environment
 
-# Kiểm tra các vhost, quyền và hạn mức
+# Check vhosts, permissions, and limits
 rabbitmqctl list_vhosts name default_queue_type
 rabbitmqctl list_permissions -p orders-prod
 rabbitmqctl list_vhost_limits -p orders-prod
 
-# Kiểm tra đối tượng và policy trong vhost đã chọn
+# Check objects and policies in the selected vhost
 rabbitmqctl list_exchanges -p orders-prod name type durable
 rabbitmqctl list_queues -p orders-prod name durable arguments
 rabbitmqctl list_bindings -p orders-prod
 rabbitmqctl list_policies -p orders-prod
 ```
 
-Trong Management UI, luôn chọn/kiểm tra đúng vhost trước khi kết luận rằng một queue, exchange hoặc policy không tồn tại. Khi quan sát policy, cần phân biệt **giá trị truyền trực tiếp trong `arguments`** với **policy hiệu lực**; chúng có thể hiển thị ở những trường hoặc màn hình riêng.
+In the Management UI, always select and check the right vhost before concluding that a queue, exchange, or policy does not exist. When inspecting policies, distinguish between **values passed directly in `arguments`** and the **effective policy**; they may appear in separate fields or sections.
 
-### Bảng chọn nhanh khi nhận yêu cầu thay đổi
+### Quick Selection Table for Change Requests
 
-| Yêu cầu | Lớp ưu tiên | Lý do |
+| Requirement | Preferred Layer | Reason |
 | --- | --- | --- |
-| Đổi cổng AMQP hoặc cấu hình TLS listener | Node | Listener được tiến trình RabbitMQ node mở |
-| Điều chỉnh cảnh báo RAM/đĩa của broker | Node | Điều tiết việc sử dụng tài nguyên máy chủ |
-| Chỉ cho phép `orders_app` thao tác với exchange/queue của đơn hàng | Vhost + quyền | User permission có phạm vi theo vhost và regex tài nguyên |
-| Giới hạn ứng dụng đơn hàng tối đa 200 connection | Vhost | `max-connections` gắn với vhost |
-| Đặt kiểu queue mặc định của `orders-prod` là quorum | Metadata của vhost | Chỉ dùng khi queue mới không chỉ định `x-queue-type` |
-| Bắt một queue cụ thể có kiểu quorum | Tài nguyên lúc khai báo | Kiểu queue là thuộc tính cố định của queue |
-| Áp TTL 60 giây cho nhiều queue có tên `orders.temporary.*` | Policy trong vhost | Runtime policy chọn nhóm queue bằng regex |
-| Giới hạn backlog để các ứng dụng không vượt mức cho phép | Operator policy / cấu hình queue | Điều chỉnh trực tiếp hành vi và giới hạn của queue |
+| Change AMQP port or configure TLS listener | Node | Listeners are opened by the RabbitMQ node process |
+| Adjust broker RAM/disk alarms | Node | Throttles host resource usage |
+| Allow `orders_app` to access only order exchanges/queues | Vhost + permissions | User permissions are scoped by vhost and resource regex |
+| Cap orders app to max 200 connections | Vhost | `max-connections` is attached to the vhost |
+| Set default queue type of `orders-prod` to quorum | Vhost metadata | Used only when new queues omit `x-queue-type` |
+| Force a specific queue to be quorum | Resource at declaration | Queue type is a fixed property of the queue |
+| Apply 60-second TTL to multiple `orders.temporary.*` queues | Policy in vhost | Runtime policy selects queue group via regex |
+| Cap backlog so apps cannot exceed safe thresholds | Operator policy / queue config | Directly governs queue behavior and limits |
 
-## 6. Lỗi thường gặp và cách phân tích
+## 6. Common Mistakes and How to Analyze Them
 
-**Lỗi 1 — “Đã tạo queue rồi nhưng application không nhìn thấy.”** Kiểm tra `virtual-host` trong connection string, quyền của username và vhost đang chọn trong Management UI. Cùng tên queue ở hai vhost không phải cùng đối tượng.
+**Mistake 1 — "Created the queue, but the application cannot see it."** Check `virtual-host` in the connection string, username permissions, and the selected vhost in the Management UI. Same-named queues in two vhosts are not the same object.
 
-**Lỗi 2 — “Tạo vhost mới nhưng application vẫn bị access refused.”** Tạo vhost không tự động cấp quyền cho application user. Cần kiểm tra quyền `configure`, `write`, `read` theo đúng tên exchange/queue mà client sử dụng.
+**Mistake 2 — "Created a new vhost, but the application still gets access refused."** Creating a vhost does not automatically grant permissions to application users. Check `configure`, `write`, and `read` permissions against the exact exchange/queue names the client uses.
 
-**Lỗi 3 — “Đổi default queue type sang quorum nhưng queue cũ vẫn là classic.”** Default queue type chỉ áp dụng cho queue được khai báo mới và không chỉ định kiểu. Muốn chuyển loại queue đã tồn tại cần thiết kế quy trình migration dữ liệu/consumer/publisher, không thể chỉ đổi metadata vhost.
+**Mistake 3 — "Changed default queue type to quorum, but old queues are still classic."** Default queue type applies only to newly declared queues that do not specify a type. Converting an existing queue requires designing a data/consumer/publisher migration, not just changing vhost metadata.
 
-**Lỗi 4 — “Đổi policy TTL nhưng queue vẫn dùng giá trị khác.”** Kiểm tra vhost, regex và priority; xem có `x-message-ttl` ở declaration hoặc operator policy can thiệp không. Ngoài ra, các đặc tính không hỗ trợ policy sẽ không đổi qua policy.
+**Mistake 4 — "Changed the TTL policy, but the queue still uses a different value."** Check the vhost, regex, and priority; inspect whether `x-message-ttl` in the declaration or an operator policy is intervening. Also, attributes not supported by policies will not change via policies.
 
-**Lỗi 5 — “Đã chia vhost, sao ứng dụng khác vẫn chậm khi đĩa đầy?”** Vhost chỉ cô lập logic. Các node vẫn chia sẻ CPU/RAM/đĩa cho workload của nhiều vhost; cần theo dõi cảnh báo tài nguyên node, back-pressure, queue growth và áp dụng giới hạn phù hợp.
+**Mistake 5 — "Separated into vhosts, why does another app slow down when disk fills up?"** Vhosts only isolate logically. Nodes still share CPU/RAM/disk across workloads from multiple vhosts; monitor node resource alarms, back-pressure, queue growth, and apply appropriate limits.
 
-**Lỗi 6 — “Đổi rabbitmq.conf trên một node nhưng kết quả giữa các node khác nhau.”** Xác minh file được nạp, trạng thái khởi động lại và cấu hình hiệu lực từng node. Đối với những khóa có ý nghĩa cấp cluster nhưng khai báo theo node, cần kiểm tra tính nhất quán trên toàn cluster.
+**Mistake 6 — "Edited `rabbitmq.conf` on one node, but results differ across nodes."** Verify which file was loaded, restart status, and effective configuration on each node. For keys with cluster-wide semantics declared per node, verify consistency across the entire cluster.
 
-## 7. Tự kiểm tra
+## 7. Self-Check
 
-1. Bạn cần đổi cổng AMQP từ `5672` sang một cổng khác cho node `rabbit@node-a`. Chọn lớp nào? **Node**, vì listener thuộc tiến trình broker.
-2. Bạn cần ngăn `billing_app` đọc queue trong `orders-prod`. Chọn lớp nào? **Quyền trong vhost**, vì authorization gắn với vhost và tên tài nguyên.
-3. Bạn cần TTL 5 phút cho mọi queue có tiền tố `audit.temp.` trong vhost `audit`. Chọn lớp nào? **Policy của vhost `audit`**, tác động lên các queue khớp biểu thức; giá trị `message-ttl` là `300000` ms.
-4. Bạn muốn mọi queue **đã tồn tại** trở thành quorum chỉ bằng cách đổi `default_queue_type`. Có được không? **Không**; kiểu queue là thuộc tính cố định khi khai báo.
-5. Hai vhost có cùng queue tên `events`. Hai queue có cùng dữ liệu và tài nguyên xử lý không? **Không**; chúng là hai tài nguyên logic độc lập, dù có thể chia sẻ tài nguyên máy chủ ở cấp node.
+1. You need to change the AMQP port from `5672` to another port for node `rabbit@node-a`. Which layer? **Node**, because listeners belong to the broker process.
+2. You need to prevent `billing_app` from reading queues in `orders-prod`. Which layer? **Permissions in the vhost**, because authorization is scoped to vhost and resource names.
+3. You need a 5-minute TTL for all queues prefixed with `audit.temp.` in vhost `audit`. Which layer? **Policy in vhost `audit`**, acting on queues matching the regex; `message-ttl` is `300000` ms.
+4. You want all **existing** queues to become quorum just by changing `default_queue_type`. Is that possible? **No**; queue type is fixed at declaration time.
+5. Two vhosts both have a queue named `events`. Do the two queues share data and processing resources? **No**; they are two independent logical resources, though they may share host hardware resources at the node level.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Configuration](https://www.rabbitmq.com/docs/configure): các file, biến môi trường và cách kiểm tra cấu hình hiệu lực của node.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): cô lập logic, cấp quyền, metadata, default queue type và giới hạn theo vhost.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): user policy, operator policy, priority, các tham số hỗ trợ và quy tắc ưu tiên.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): khai báo queue, optional arguments và ràng buộc về loại queue.
-- [RabbitMQ — Limits and Timeouts](https://www.rabbitmq.com/docs/limits): giới hạn theo node, vhost, user và cluster.
+- [RabbitMQ — Configuration](https://www.rabbitmq.com/docs/configure): files, environment variables, and checking effective node configuration.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): logical isolation, permissions, metadata, default queue type, and per-vhost limits.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): user policies, operator policies, priority, supported parameters, and precedence rules.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue declaration, optional arguments, and queue type constraints.
+- [RabbitMQ — Limits and Timeouts](https://www.rabbitmq.com/docs/limits): per-node, per-vhost, per-user, and per-cluster limits.
 
-**Ghi nhớ:** xác định *đối tượng cần kiểm soát* trước, rồi chọn cấu hình. Node giải quyết cách broker chạy; vhost giải quyết namespace, quyền và hạn mức logic; queue/exchange cùng các policy giải quyết hành vi message. Một policy có thể được **lưu trong phạm vi vhost** nhưng **áp dụng vào tài nguyên** — hai khái niệm này bổ sung cho nhau.
+**Key takeaway:** identify the *target to control* first, then select the configuration layer. Nodes govern how the broker runs; vhosts govern namespaces, permissions, and logical quotas; queues/exchanges and policies govern message behavior. A policy can be **stored at vhost scope** while **applying to resources**—these two concepts complement each other.

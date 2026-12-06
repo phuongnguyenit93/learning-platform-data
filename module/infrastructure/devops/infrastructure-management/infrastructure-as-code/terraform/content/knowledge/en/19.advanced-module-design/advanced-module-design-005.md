@@ -1,25 +1,25 @@
-# Thiết kế đầu ra ổn định và giới hạn phụ thuộc vào chi tiết nội bộ
+# Designing Stable Outputs and Limiting Dependencies on Internal Details
 
-Module Terraform là một đơn vị cấu hình có giao diện đầu vào và đầu ra. Module gọi chỉ nên cần biết những giá trị phục vụ công việc của nó, chẳng hạn network ID, subnet IDs, endpoint hoặc identity ARN. Khi module xuất toàn bộ đối tượng resource hoặc để consumer dựa vào cấu trúc nội bộ, một thay đổi triển khai nhỏ có thể buộc nhiều module khác sửa theo.
+A Terraform module is a configuration unit with an input and output interface. A calling module should only need to know values that serve its work, such as a network ID, subnet IDs, an endpoint, or an identity ARN. When a module exports entire resource objects or lets consumers rely on internal structures, a small implementation change can force many other modules to update.
 
-Thiết kế đầu ra ổn định giúp module thay đổi cách triển khai bên trong mà không làm vỡ consumer. Giao diện tốt đặt tên theo ý nghĩa nghiệp vụ, có kiểu dữ liệu rõ ràng, chỉ xuất thông tin cần thiết và giữ dependency graph đi theo luồng dữ liệu thực tế. Đây là nền tảng để tái sử dụng module, nâng cấp phiên bản và tổ chức nhiều stack Terraform mà không tạo liên kết chặt giữa các chi tiết triển khai.
+Designing stable outputs lets a module change its internal implementation without breaking consumers. A good interface uses domain-meaningful names, defines clear data types, exports only necessary information, and ensures the dependency graph follows actual data flows. This is the foundation for reusing modules, upgrading versions, and organizing multiple Terraform stacks without tightly coupling implementation details.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định input/output là hợp đồng công khai của một module Terraform.
-- Thiết kế output có tên, kiểu và ý nghĩa ổn định theo nhu cầu của consumer.
-- Giới hạn dữ liệu xuất ra, tránh để module khác phụ thuộc vào resource object hoặc thuộc tính nội bộ.
-- Tổ chức input thành kiểu dữ liệu rõ ràng và xác thực hợp đồng bằng validation.
-- Hiểu cách tham chiếu module output tạo dependency trong Terraform graph.
-- Đánh giá thay đổi output theo mức độ tương thích và chiến lược versioning.
-- Refactor resource nội bộ mà vẫn giữ giao diện module và state mapping có kiểm soát.
-- Kiểm thử giao diện module bằng ví dụ consumer và các kiểm tra Terraform phù hợp.
+- Identify inputs/outputs as the public contract of a Terraform module.
+- Design outputs with stable names, types, and meanings tailored to consumer needs.
+- Limit exported data, avoiding coupling other modules to resource objects or internal attributes.
+- Organize inputs into clear data types and enforce contracts with validations.
+- Understand how referencing module outputs creates dependencies in the Terraform graph.
+- Evaluate output changes by compatibility impact and versioning strategy.
+- Refactor internal resources while keeping module interfaces and state mappings controlled.
+- Test module interfaces using consumer examples and appropriate Terraform checks.
 
-## 1. Module có giao diện công khai
+## 1. Modules have a public interface
 
-Một module Terraform có thể chứa nhiều resource, data source, local value và module con. Consumer sử dụng module qua các input variables và outputs được khai báo. Các file, tên resource và cách bố trí nội bộ thuộc quyền triển khai của module, trừ khi module chủ động đưa một phần thông tin đó ra thành output.
+A Terraform module may contain many resources, data sources, local values, and child modules. Consumers interact with the module through its declared input variables and outputs. File layout, resource names, and internal organization belong to the module's implementation, unless the module explicitly exposes part of that information via outputs.
 
-Ví dụ root module gọi module mạng:
+Example root module calling a network module:
 
 ```hcl
 module "network" {
@@ -36,11 +36,11 @@ module "application" {
 }
 ```
 
-Module application chỉ cần network ID và danh sách subnet ID. Nó không cần biết module network dùng resource tên `aws_vpc.this`, `aws_subnet.private` hay một module con nào để tạo chúng.
+The `application` module only needs the network ID and subnet ID list. It does not need to know whether the `network` module uses resources named `aws_vpc.this`, `aws_subnet.private`, or a child module to create them.
 
 ```mermaid
 flowchart LR
-    subgraph NetworkModule[Module network]
+    subgraph NetworkModule[Network module]
         VPC[aws_vpc.this]
         SUB[aws_subnet.private]
         O1[output network_id]
@@ -51,46 +51,46 @@ flowchart LR
     end
     O1 --> I1[Input network_id]
     O2 --> I2[Input subnet_ids]
-    subgraph AppModule[Module application]
+    subgraph AppModule[Application module]
         I1 --> SG[Security group]
         I2 --> EC2[Application instances]
         SG --> EC2
     end
 ```
 
-Giao diện công khai đóng vai trò ranh giới giữa hai module. Consumer phụ thuộc vào ý nghĩa của output; module sở hữu quyền thay đổi cách tạo resource bên trong miễn là vẫn đáp ứng hợp đồng đó.
+The public interface acts as a boundary between the two modules. The consumer depends on the meaning of the outputs; the module owns the right to change how internal resources are created as long as it continues to satisfy that contract.
 
-## 2. Thiết kế output theo ý nghĩa, không theo cấu trúc nội bộ
+## 2. Designing outputs by meaning, not internal structure
 
-Tên output nên mô tả giá trị mà consumer cần, chẳng hạn:
+Output names should describe the values consumers need, for example:
 
-- `network_id`: định danh mạng mà workload cần tham gia.
-- `private_subnet_ids`: các subnet riêng tư theo khóa ổn định.
-- `service_endpoint`: địa chỉ kết nối tới dịch vụ.
-- `service_identity_arn`: định danh role hoặc identity dành cho workload.
-- `database_connection_secret_arn`: định danh secret trong secret manager, không phải mật khẩu thô.
+- `network_id`: identifier of the network the workload joins.
+- `private_subnet_ids`: private subnets keyed by stable identifiers.
+- `service_endpoint`: connection address for the service.
+- `service_identity_arn`: role or identity identifier for the workload.
+- `database_connection_secret_arn`: secret identifier in a secret manager, rather than a raw password.
 
-Các tên này diễn tả hợp đồng và mục đích sử dụng. Chúng không yêu cầu consumer biết resource bên trong có tên gì hoặc module dùng bao nhiêu resource.
+These names convey the contract and intended use. They do not require consumers to know internal resource names or how many resources the module creates.
 
-### Ví dụ output ổn định
+### Stable output example
 
-Trong `modules/network/outputs.tf`:
+In `modules/network/outputs.tf`:
 
 ```hcl
 output "network_id" {
-  description = "ID của mạng mà workload có thể sử dụng"
+  description = "ID of the network available for workloads"
   value       = aws_vpc.this.id
 }
 
 output "private_subnet_ids" {
-  description = "Subnet riêng tư, ánh xạ theo khóa logic ổn định"
+  description = "Private subnets mapped by stable logical key"
   value = {
     for key, subnet in aws_subnet.private : key => subnet.id
   }
 }
 ```
 
-Consumer chỉ sử dụng các giá trị cần thiết:
+The consumer only uses the values it needs:
 
 ```hcl
 module "application" {
@@ -101,34 +101,34 @@ module "application" {
 }
 ```
 
-Nếu module network thay resource `aws_vpc.this` bằng một cách triển khai khác nhưng vẫn xuất cùng network ID, consumer không cần sửa. Tương tự, subnet có thể được tạo bằng resource khác hoặc được cung cấp từ một nguồn đã tồn tại, miễn là module vẫn đáp ứng ý nghĩa của output.
+If the `network` module replaces `aws_vpc.this` with another implementation while still outputting the same network ID, consumers require no changes. Similarly, subnets could be created with a different resource or provided from an existing source, provided the module continues fulfilling the output's meaning.
 
-### Tránh xuất toàn bộ resource object
+### Avoid exporting entire resource objects
 
-Một output như sau có thể tạo giao diện quá rộng:
+An output like the following can create an overly broad interface:
 
 ```hcl
-# Ví dụ không nên dùng làm giao diện mặc định
+# Example not recommended as a default interface
 output "vpc" {
   value = aws_vpc.this
 }
 ```
 
-Consumer có thể bắt đầu tham chiếu nhiều thuộc tính provider-specific:
+Consumers might start referencing multiple provider-specific attributes:
 
 ```hcl
 module "application" {
   source = "./modules/application"
 
-  network_id = module.network.vpc.id
+  network_id  = module.network.vpc.id
   dns_support = module.network.vpc.enable_dns_support
   owner_id    = module.network.vpc.owner_id
 }
 ```
 
-Khi consumer dựa vào nhiều thuộc tính của object, module network khó thay đổi provider, resource type hoặc cách cấu hình mà không ảnh hưởng consumer. Một thuộc tính có thể bị loại bỏ, đổi kiểu hoặc có ý nghĩa khác khi provider nâng cấp.
+When consumers rely on multiple object attributes, the `network` module struggles to change providers, resource types, or configuration approaches without breaking consumers. An attribute could be removed, change type, or change meaning during a provider upgrade.
 
-Hãy xuất các thuộc tính có chủ đích:
+Export attributes intentionally:
 
 ```hcl
 output "network_id" {
@@ -140,22 +140,22 @@ output "network_owner_id" {
 }
 ```
 
-Chỉ thêm `network_owner_id` nếu consumer thực sự cần nó. Không tạo output cho mọi thuộc tính chỉ vì provider có cung cấp.
+Only add `network_owner_id` if consumers genuinely need it. Do not create outputs for every attribute simply because the provider supplies them.
 
-## 3. Chọn kiểu dữ liệu đầu ra phù hợp
+## 3. Choosing suitable output data types
 
-Kiểu output ảnh hưởng đến cách consumer sử dụng module. Giá trị đơn giản như `string`, `number` hoặc `bool` phù hợp khi module chỉ cần công bố một thuộc tính. Collection hoặc object phù hợp khi các giá trị có quan hệ và cần được truyền cùng nhau.
+Output types affect how consumers use a module. Simple values such as `string`, `number`, or `bool` work well when a module only needs to publish a single attribute. Collections or objects fit when values are related and need to be passed together.
 
-| Dạng output | Ví dụ | Khi phù hợp |
+| Output shape | Example | When appropriate |
 | --- | --- | --- |
-| Scalar | `network_id = "vpc-..."` | Một định danh hoặc giá trị đơn. |
-| List | `private_subnet_ids = ["subnet-a", "subnet-b"]` | Danh sách có thứ tự và consumer không cần tên logic cho từng phần tử. |
-| Map | `{ app_a = "subnet-a", app_b = "subnet-b" }` | Consumer cần khóa ổn định để chọn phần tử. |
-| Object | `{ id = "...", private_subnet_ids = {...} }` | Một nhóm dữ liệu có quan hệ tạo thành hợp đồng chung. |
+| Scalar | `network_id = "vpc-..."` | A single identifier or value. |
+| List | `private_subnet_ids = ["subnet-a", "subnet-b"]` | Ordered list where consumers do not need logical names per element. |
+| Map | `{ app_a = "subnet-a", app_b = "subnet-b" }` | Consumers need stable keys to select elements. |
+| Object | `{ id = "...", private_subnet_ids = {...} }` | A group of related values forming a shared contract. |
 
-### Map với khóa logic ổn định
+### Maps with stable logical keys
 
-Khi tạo resource bằng `for_each`, nên dùng khóa có ý nghĩa như `app_a`, `app_b` hoặc `private_data`. Output map giữ các khóa đó để consumer không phụ thuộc vào vị trí phần tử.
+When creating resources with `for_each`, use meaningful keys such as `app_a`, `app_b`, or `private_data`. Map outputs preserve those keys so consumers do not depend on element position.
 
 ```hcl
 resource "aws_subnet" "private" {
@@ -173,21 +173,21 @@ output "private_subnet_ids" {
 }
 ```
 
-Consumer có thể chọn subnet theo khóa:
+Consumers can pick a subnet by key:
 
 ```hcl
 subnet_id = module.network.private_subnet_ids["app_a"]
 ```
 
-Khóa map trở thành một phần hợp đồng công khai. Nếu đổi `app_a` thành `application_a`, consumer đang tham chiếu khóa cũ có thể lỗi. Hãy chọn khóa theo vai trò ổn định, không dùng tên resource nội bộ hoặc chỉ số có thể thay đổi ngoài ý muốn.
+Map keys become part of the public contract. Renaming `app_a` to `application_a` can break consumers referencing the old key. Choose keys based on stable roles rather than internal resource names or indices that could shift unexpectedly.
 
-### Object để nhóm dữ liệu liên quan
+### Objects for grouping related data
 
-Khi consumer cần nhiều giá trị cùng mô tả một capability, có thể xuất object:
+When consumers need multiple values describing a single capability, you can output an object:
 
 ```hcl
 output "network_contract" {
-  description = "Thông tin mạng cần thiết cho workload"
+  description = "Network details required for workloads"
   value = {
     id = aws_vpc.this.id
     private_subnet_ids = {
@@ -197,11 +197,11 @@ output "network_contract" {
 }
 ```
 
-Module application khai báo input có kiểu dữ liệu tương ứng:
+The `application` module declares an input with the matching type:
 
 ```hcl
 variable "network" {
-  description = "Mạng và subnet dành cho workload"
+  description = "Network and subnets for the workload"
   type = object({
     id                 = string
     private_subnet_ids = map(string)
@@ -209,7 +209,7 @@ variable "network" {
 }
 ```
 
-Root module truyền contract:
+The root module passes the contract:
 
 ```hcl
 module "application" {
@@ -219,45 +219,45 @@ module "application" {
 }
 ```
 
-Object gom các giá trị liên quan và giúp input của consumer thể hiện rõ cấu trúc cần thiết. Không nên gom mọi output không liên quan vào một object lớn; object cũng là hợp đồng công khai và cần được giữ ổn định.
+Objects bundle related values and let consumer inputs clearly express their required structure. Do not pack all unrelated outputs into one giant object; objects are also public contracts and must be kept stable.
 
-## 4. Thiết kế input để giới hạn phụ thuộc ngược
+## 4. Designing inputs to limit reverse dependencies
 
-Một module không nên yêu cầu consumer cung cấp toàn bộ object resource mà module khác xuất ra nếu chỉ cần vài thuộc tính. Input nên mô tả chính xác dữ liệu module cần để thực hiện trách nhiệm của nó.
+A module should not ask consumers to pass an entire resource object exported by another module if it only needs a few attributes. Inputs should precisely describe the data the module needs to perform its responsibility.
 
-Ví dụ module application cần network ID và subnet IDs:
+For example, the `application` module needs a network ID and subnet IDs:
 
 ```hcl
 variable "network_id" {
-  description = "ID mạng mà ứng dụng sẽ sử dụng"
+  description = "Network ID the application will use"
   type        = string
 }
 
 variable "subnet_ids" {
-  description = "Các subnet được phép triển khai workload"
+  description = "Subnets allowed for workload deployment"
   type        = map(string)
 }
 ```
 
-Không nên yêu cầu một object provider-specific như `aws_vpc` chỉ để truy cập `.id`, `.owner_id` và `.enable_dns_support`. Input kiểu `string` hoặc object nhỏ giúp module có thể được sử dụng với nhiều nguồn mạng khác nhau.
+Avoid requiring a provider-specific object like `aws_vpc` just to access `.id`, `.owner_id`, and `.enable_dns_support`. `string` inputs or small objects enable the module to work with multiple network sources.
 
-### Dùng validation cho hợp đồng đầu vào
+### Using validations for input contracts
 
-Validation giúp phát hiện dữ liệu không hợp lệ gần nơi khai báo module:
+Validations catch invalid data close to the module declaration:
 
 ```hcl
 variable "subnet_ids" {
-  description = "Map subnet ID theo khóa logic"
+  description = "Map of subnet IDs by logical key"
   type        = map(string)
 
   validation {
     condition     = length(var.subnet_ids) > 0
-    error_message = "Phải cung cấp ít nhất một subnet ID."
+    error_message = "At least one subnet ID must be provided."
   }
 }
 ```
 
-Nếu module cần các khóa cụ thể, có thể xác thực tập khóa đầu vào:
+If the module requires specific keys, you can validate the input key set:
 
 ```hcl
 variable "subnet_ids" {
@@ -268,16 +268,16 @@ variable "subnet_ids" {
       contains(keys(var.subnet_ids), "app_a"),
       contains(keys(var.subnet_ids), "app_b")
     ])
-    error_message = "Cần có subnet cho app_a và app_b."
+    error_message = "Subnets for app_a and app_b are required."
   }
 }
 ```
 
-Validation nên kiểm tra điều kiện thuộc hợp đồng module, không lặp lại toàn bộ quy tắc của provider. Nếu provider là nơi có thẩm quyền xác nhận một ID thực sự tồn tại, để provider/API thực hiện kiểm tra đó.
+Validations should verify conditions belonging to the module contract, not duplicate every provider rule. If the provider is the authority on whether an ID actually exists, let the provider/API perform that check.
 
-## 5. Giới hạn dependency vào những giá trị consumer thực sự dùng
+## 5. Limiting dependencies to values consumers actually use
 
-Khi consumer tham chiếu output của module, Terraform suy ra dependency qua biểu thức. Ví dụ:
+When a consumer references a module's output, Terraform infers dependencies from the expressions. Example:
 
 ```hcl
 module "application" {
@@ -288,9 +288,9 @@ module "application" {
 }
 ```
 
-Các giá trị này tạo dependency từ module application đến module network. Terraform biết application cần output của network và sắp xếp thao tác phù hợp.
+These values establish a dependency from the `application` module to the `network` module. Terraform knows `application` needs outputs from `network` and orders operations accordingly.
 
-Không cần thêm dependency tường minh chỉ để lặp lại quan hệ dữ liệu:
+Avoid adding explicit dependencies solely to repeat data relationships:
 
 ```hcl
 module "application" {
@@ -299,16 +299,16 @@ module "application" {
   network_id = module.network.network_id
   subnet_ids = module.network.private_subnet_ids
 
-  # Thường dư thừa vì các input đã tham chiếu output của network
+  # Usually redundant because inputs already reference network outputs
   depends_on = [module.network]
 }
 ```
 
-Dependency dư thừa ở phạm vi module có thể khiến Terraform phải chờ các thao tác rộng hơn cần thiết, trì hoãn data source hoặc làm nhiều giá trị trở thành unknown trong plan. Hãy dùng tham chiếu dữ liệu để thể hiện quan hệ thực sự.
+Redundant module-scoped dependencies can force Terraform to wait on broader operations than needed, delay data source reads, or turn more values into unknown during plan. Use data references to express real relationships.
 
-### Khi nào cần dependency tường minh?
+### When are explicit dependencies needed?
 
-Chỉ dùng `depends_on` khi có quan hệ thứ tự thật sự nhưng không thể biểu diễn bằng dữ liệu. Ví dụ module ứng dụng phải chờ một baseline IAM hoàn tất dù không nhận output nào từ module đó:
+Only use `depends_on` when a genuine ordering requirement exists that cannot be expressed through data. For example, an application module must wait for an IAM baseline to finish even though it receives no output from that module:
 
 ```hcl
 module "application" {
@@ -321,36 +321,36 @@ module "application" {
 }
 ```
 
-Quan hệ ẩn cần có lý do vận hành rõ ràng và nên được ghi chú. Nếu dependency chỉ phục vụ một resource hoặc data source, hãy giới hạn phạm vi ở đúng đối tượng thay vì khóa cả module.
+Hidden relationships need a clear operational reason and should be commented. If a dependency applies only to a single resource or data source, scope it to that specific object rather than blocking the entire module.
 
-### Output không nên tạo dependency rộng ngoài ý muốn
+### Outputs should not create unintended broad dependencies
 
-Output có thể có `depends_on` khi giá trị công bố cần chờ một thao tác không được biểu diễn bằng dữ liệu. Tuy nhiên, việc thêm dependency vào output ảnh hưởng đến consumer sử dụng output đó. Chỉ dùng khi điều kiện readiness là một phần hợp đồng công khai.
+Outputs can include `depends_on` when the published value must wait for an operation not represented by data. However, adding dependencies to an output affects consumers using that output. Only use this when readiness is part of the public contract.
 
 ```hcl
 output "service_role_name" {
-  description = "Tên role đã được gắn policy truy cập cấu hình"
+  description = "Role name with configuration-read policy attached"
   value       = aws_iam_role.application.name
 
   depends_on = [aws_iam_role_policy_attachment.read_config]
 }
 ```
 
-Output trên có ý nghĩa mạnh hơn “role đã được tạo”: nó cam kết policy attachment liên quan đã hoàn tất theo thứ tự Terraform. Nếu module chỉ cần xuất role name và consumer không cần chờ policy, không thêm dependency này.
+The output above asserts more than "the role was created": it promises that the related policy attachment has completed in Terraform ordering. If the module only needs to export the role name and consumers do not need to wait on the policy, do not add this dependency.
 
-## 6. Giữ consumer không phụ thuộc vào tên resource nội bộ
+## 6. Keeping consumers independent of internal resource names
 
-Tên resource như `aws_vpc.this` hoặc `aws_subnet.private` là chi tiết triển khai bên trong module. Consumer không nên phải biết tên đó. Khi consumer chỉ sử dụng `module.network.network_id`, module network có thể đổi tên resource mà không đổi giao diện công khai.
+Resource names such as `aws_vpc.this` or `aws_subnet.private` are internal implementation details of the module. Consumers should not need to know those names. When consumers only use `module.network.network_id`, the `network` module can rename resources without altering its public interface.
 
-Ví dụ refactor nội bộ:
+Internal refactoring example:
 
 ```hcl
-# Trước refactor
+# Before refactoring
 resource "aws_vpc" "this" {
   cidr_block = var.vpc_cidr
 }
 
-# Sau refactor
+# After refactoring
 resource "aws_vpc" "primary" {
   cidr_block = var.vpc_cidr
 }
@@ -365,35 +365,35 @@ output "network_id" {
 }
 ```
 
-`moved` block khai báo việc đổi địa chỉ state từ `aws_vpc.this` sang `aws_vpc.primary`, giúp Terraform nhận biết cùng một resource được đổi địa chỉ thay vì mặc định hủy và tạo lại. Cần xác minh việc di chuyển phù hợp với resource type và phiên bản Terraform, đồng thời review plan sau refactor.
+The `moved` block declares a state address change from `aws_vpc.this` to `aws_vpc.primary`, telling Terraform it is the same resource under a new address rather than defaulting to destroy and recreate. Verify that the move suits the resource type and Terraform version, and review the plan after refactoring.
 
-Consumer vẫn tham chiếu `module.network.network_id`; không cần thay đổi theo tên resource mới. Nếu thay đổi làm khác loại resource hoặc thay đổi remote object, cần quy trình migration riêng; `moved` không biến mọi thay đổi triển khai thành một lần đổi tên an toàn.
+Consumers continue referencing `module.network.network_id`; they do not need to update for the new resource name. If a change alters the resource type or modifies the remote object, a separate migration workflow is needed; `moved` does not make every implementation change a safe rename.
 
-### Không biến output thành bản sao của cấu trúc state
+### Do not turn outputs into copies of the state structure
 
-State là dữ liệu nội bộ phục vụ Terraform quản lý resource. Không nên xuất nguyên state hoặc một object lớn chứa mọi resource chỉ để consumer tự chọn thuộc tính. Cách đó khiến consumer phụ thuộc vào schema provider, địa chỉ resource và các chi tiết có thể thay đổi.
+State is internal data used by Terraform to manage resources. Do not export raw state or a huge object holding every resource just so consumers can pick attributes themselves. Doing so couples consumers to provider schemas, resource addresses, and details subject to change.
 
-Nếu một stack khác cần dữ liệu, hãy công bố output tối thiểu ở root module hoặc dùng data source phù hợp. Khi dùng `terraform_remote_state`, cần nhớ quyền đọc output thông qua backend thường đồng nghĩa với quyền đọc snapshot state tương ứng; không dùng nó như cơ chế chia sẻ dữ liệu công khai cho bên không được phép đọc state.
+If another stack needs data, publish minimal outputs at the root module or use appropriate data sources. When using `terraform_remote_state`, keep in mind that read access to outputs via a backend generally equals read access to the corresponding state snapshot; do not treat it as a public sharing mechanism for parties unauthorized to read state.
 
-## 7. Giữ ý nghĩa output ổn định qua các lần nâng cấp
+## 7. Keeping output meaning stable across upgrades
 
-Một output là hợp đồng công khai. Khi module được sử dụng bởi nhiều stack, thay đổi output có thể ảnh hưởng đến nhiều consumer dù resource nội bộ không thay đổi.
+An output is a public contract. When a module is used by multiple stacks, output changes can affect many consumers even when internal resources do not change.
 
-Các thay đổi thường gặp:
+Common changes:
 
-| Thay đổi output | Mức độ tương thích thường gặp | Hướng xử lý |
+| Output change | Typical compatibility impact | Handling approach |
 | --- | --- | --- |
-| Thêm output mới | Tương thích nếu không làm thay đổi output cũ. | Có thể phát hành trong minor version theo quy ước module. |
-| Thêm phần tử vào object output | Có thể tương thích với consumer chỉ đọc trường cũ, nhưng cần xem kiểu và cách sử dụng. | Kiểm tra consumer và tài liệu trước khi phát hành. |
-| Đổi tên output | Breaking change với consumer đang tham chiếu tên cũ. | Giữ output cũ trong giai đoạn deprecation và thêm output mới. |
-| Xóa output | Breaking change. | Thông báo trước, chuyển consumer và chỉ xóa ở major version. |
-| Đổi kiểu `string` thành `object` | Thường là breaking change. | Thêm output mới hoặc phát hành major version. |
-| Giữ kiểu nhưng đổi ý nghĩa | Có thể gây lỗi logic khó phát hiện. | Không thay đổi ngữ nghĩa âm thầm; định nghĩa contract mới. |
-| Đổi thứ tự phần tử list | Có thể làm consumer chọn nhầm phần tử. | Dùng map với khóa logic nếu thứ tự không mang ý nghĩa. |
+| Adding a new output | Compatible if existing outputs remain unchanged. | Can be released in a minor version per module conventions. |
+| Adding fields to an object output | May be compatible for consumers reading only old fields, though types and usage must be checked. | Check consumers and documentation before release. |
+| Renaming an output | Breaking change for consumers referencing the old name. | Keep the old output during a deprecation period and add the new output. |
+| Removing an output | Breaking change. | Announce ahead of time, migrate consumers, and remove only in a major version. |
+| Changing type `string` to `object` | Usually a breaking change. | Add a new output or release a major version. |
+| Keeping type but changing meaning | Can cause hard-to-detect logic bugs. | Never silently change semantics; define a new contract. |
+| Changing list element order | Can cause consumers to pick the wrong element. | Use a map with logical keys if order is not meaningful. |
 
-### Thêm output mới thay vì đổi output đang dùng
+### Adding a new output instead of mutating one in use
 
-Giả sử module cũ có:
+Suppose an older module has:
 
 ```hcl
 output "subnet_ids" {
@@ -401,24 +401,24 @@ output "subnet_ids" {
 }
 ```
 
-Nhóm muốn chuyển sang map để consumer chọn subnet theo khóa. Có thể thêm output mới:
+The team wants to switch to a map so consumers select subnets by key. A new output can be added:
 
 ```hcl
 output "private_subnet_ids" {
-  description = "Subnet ID theo khóa logic"
+  description = "Subnet IDs by logical key"
   value = {
     for key, subnet in aws_subnet.private : key => subnet.id
   }
 }
 ```
 
-Giữ `subnet_ids` trong giai đoạn chuyển đổi, cập nhật consumer sang `private_subnet_ids`, kiểm tra tất cả nơi sử dụng rồi mới lên kế hoạch loại bỏ output cũ ở phiên bản major tiếp theo. Không đổi kiểu output cũ tại chỗ khi consumer chưa được chuyển.
+Retain `subnet_ids` during the transition period, migrate consumers to `private_subnet_ids`, verify all usages, and only then plan to remove the old output in the next major version. Do not change the type of an existing output in place while consumers have not migrated.
 
-### Versioning module
+### Module versioning
 
-Với module Registry hoặc kho Git, dùng version/tag rõ ràng và ghi release note về thay đổi giao diện. Consumer nên đặt version constraint có chủ đích thay vì luôn theo nhánh thay đổi liên tục.
+For Registry modules or Git repositories, use clear versions/tags and document interface changes in release notes. Consumers should set intentional version constraints rather than always tracking a continuously changing branch.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "network" {
@@ -429,66 +429,66 @@ module "network" {
 }
 ```
 
-Constraint trên giới hạn việc nâng cấp trong dải minor/patch phù hợp với quy tắc semantic versioning của module được phát hành. Cần review release note và plan khi nâng cấp; version constraint không thay thế kiểm thử tương thích.
+The constraint above limits upgrades to a minor/patch range consistent with the published module's semantic versioning rules. Review release notes and plans when upgrading; version constraints do not replace compatibility testing.
 
-## 8. Output nhạy cảm và dữ liệu tối thiểu
+## 8. Sensitive outputs and minimal data
 
-Module chỉ nên xuất secret khi consumer thực sự cần giá trị đó. Trong nhiều trường hợp, output định danh secret trong secret manager tốt hơn output mật khẩu thô.
+Modules should only export secrets when consumers genuinely need those values. In many cases, outputting a secret identifier in a secret manager is better than outputting a raw password.
 
-Ví dụ:
+Example:
 
 ```hcl
 output "database_secret_arn" {
-  description = "ARN của secret chứa thông tin kết nối database"
+  description = "ARN of the secret containing database connection details"
   value       = aws_secretsmanager_secret.database.arn
 }
 ```
 
-Consumer dùng ARN để cấp quyền đọc secret hoặc cấu hình ứng dụng lấy secret khi runtime. Module không cần xuất password trực tiếp.
+Consumers use the ARN to grant read permissions or configure the application to fetch the secret at runtime. The module does not need to export the password directly.
 
-Nếu bắt buộc xuất một giá trị nhạy cảm:
+If exporting a sensitive value is unavoidable:
 
 ```hcl
 output "bootstrap_token" {
-  description = "Token bootstrap tạm thời"
+  description = "Temporary bootstrap token"
   value       = var.bootstrap_token
   sensitive   = true
 }
 ```
 
-`sensitive = true` giúp Terraform che giá trị trong các đầu ra hỗ trợ; nó không loại bỏ giá trị khỏi state hoặc saved plan. Cần bảo vệ backend, plan artifact và quyền đọc output. Chỉ xuất dữ liệu consumer cần và ưu tiên cơ chế secret manager hoặc ephemeral/write-only khi phù hợp với phiên bản Terraform và provider.
+`sensitive = true` instructs Terraform to mask the value in supported outputs; it does not remove the value from state or saved plans. Backends, plan artifacts, and output read permissions must still be protected. Only export data consumers need, and prefer secret managers or ephemeral/write-only mechanisms where supported by your Terraform and provider versions.
 
-## 9. Tránh phụ thuộc vào output không ổn định
+## 9. Avoiding dependencies on unstable outputs
 
-Một output có thể hợp lệ về cú pháp nhưng không ổn định về ý nghĩa. Ví dụ:
+An output can be syntactically valid yet semantically unstable. For example:
 
-- Output `first_subnet_id` được tính bằng `values(aws_subnet.private)[0].id` trong khi thứ tự map không phải hợp đồng mà consumer nên dựa vào.
-- Output trả về tên resource được ghép từ `count.index`, khiến việc đổi số lượng hoặc thứ tự làm thay đổi ý nghĩa.
-- Output công bố ARN của resource nội bộ mà consumer chỉ cần một capability như “role cho ứng dụng”.
-- Output chứa danh sách tất cả resource con, buộc consumer phải tự chọn phần tử theo quy tắc triển khai.
+- A `first_subnet_id` output computed as `values(aws_subnet.private)[0].id` where map order is not a contract consumers should rely upon.
+- An output returning resource names assembled from `count.index`, causing count or order changes to alter meanings.
+- An output exposing an internal resource's ARN when the consumer only needs a capability like "role for the application".
+- An output containing a list of all child resources, forcing consumers to pick elements using deployment rules.
 
-Ưu tiên map với khóa ổn định, output có ý nghĩa rõ và dữ liệu tối thiểu. Nếu consumer cần chọn một capability, hãy xuất đúng capability đó thay vì bắt consumer tái hiện logic nội bộ.
+Prefer maps with stable keys, outputs with clear meanings, and minimal data. If a consumer needs to select a capability, expose that exact capability rather than forcing the consumer to replicate internal logic.
 
-### Không để consumer tự suy luận từ tên
+### Do not make consumers infer values from names
 
-Không nên yêu cầu consumer tự dựng ARN, URL hoặc tên resource từ prefix, account ID và region nếu module sở hữu resource có thể xuất giá trị chính xác. Tự ghép chuỗi ở consumer có thể làm lộ cấu trúc nội bộ và sai khi provider thay đổi quy tắc định danh.
+Avoid asking consumers to construct ARNs, URLs, or resource names from prefixes, account IDs, and regions when the owning module can output the exact value. String concatenation in consumers exposes internal structure and breaks if the provider changes naming rules.
 
-Thay vào đó, xuất giá trị cần thiết:
+Instead, export the required value:
 
 ```hcl
 output "service_endpoint" {
-  description = "Endpoint kết nối tới service"
+  description = "Connection endpoint for the service"
   value       = aws_lb.application.dns_name
 }
 ```
 
-Consumer sử dụng endpoint như một giá trị hợp đồng, không cần biết load balancer có tên resource nào hoặc cách provider tạo DNS name.
+Consumers treat the endpoint as a contract value without needing to know the load balancer's resource name or how the provider generates DNS names.
 
-## 10. Kiểm thử hợp đồng module
+## 10. Testing module contracts
 
-Một module nên có ví dụ consumer thể hiện cách sử dụng output và input được hỗ trợ. Khi refactor nội bộ, chạy các kiểm tra để bảo đảm giao diện công khai không bị thay đổi ngoài ý muốn.
+A module should include a consumer example demonstrating supported usage of its outputs and inputs. During internal refactoring, run checks to ensure the public interface has not changed unexpectedly.
 
-### Kiểm tra cấu hình và kiểu dữ liệu
+### Configuration and type checking
 
 ```bash
 terraform fmt -check -recursive
@@ -496,11 +496,11 @@ terraform init -backend=false
 terraform validate
 ```
 
-`init -backend=false` phù hợp cho kiểm tra cấu hình không cần kết nối backend state; provider và module vẫn cần được khởi tạo theo yêu cầu. Trong pipeline thực tế, dùng quy trình init phù hợp với lock file và nguồn module của dự án.
+`init -backend=false` works well for configuration checks that do not need a state backend connection; providers and modules still need to be initialized as required. In real pipelines, use an init workflow matching the project's lock file and module sources.
 
-### Dùng module consumer fixture
+### Using a consumer fixture module
 
-Tạo một root module nhỏ gọi module được kiểm tra:
+Create a small root module that calls the module under test:
 
 ```hcl
 module "network_under_test" {
@@ -518,35 +518,35 @@ output "consumer_private_subnets" {
 }
 ```
 
-Fixture giúp phát hiện việc đổi tên hoặc xóa output mà consumer đang sử dụng. Có thể kết hợp `terraform test` (Terraform 1.6 trở lên) để kiểm thử module và mock provider nếu phù hợp, nhưng test cần xác nhận hành vi contract chứ không chỉ lặp lại chính biểu thức output.
+Fixtures catch renames or removals of outputs in use by consumers. You can combine `terraform test` (Terraform 1.6 and later) for module testing and mock providers where appropriate, though tests must validate contract behavior rather than merely repeating the output expression.
 
-### Kiểm tra tương thích khi nâng cấp
+### Testing upgrade compatibility
 
-Với module được nhiều stack sử dụng, nên có danh sách consumer hoặc ví dụ đại diện. Khi thay đổi output:
+For modules used by multiple stacks, maintain a list of consumers or representative examples. When changing outputs:
 
-1. Tìm các consumer đang sử dụng output cũ.
-2. Xác định thay đổi là additive hay breaking.
-3. Thêm output mới nếu cần chuyển đổi dần.
-4. Chạy validate/test cho module và fixture consumer.
-5. Tạo plan cho các consumer đại diện.
-6. Ghi release note và hướng dẫn migration.
+1. Find consumers using old outputs.
+2. Determine whether the change is additive or breaking.
+3. Add new outputs if a gradual transition is needed.
+4. Run validate/tests for the module and consumer fixtures.
+5. Generate plans for representative consumers.
+6. Document release notes and migration guides.
 
-Không thể chỉ kiểm tra module nội bộ rồi kết luận mọi consumer đều tương thích. Hợp đồng chỉ thực sự ổn định khi được kiểm tra từ góc nhìn người sử dụng module.
+You cannot test only inside the module and conclude all consumers remain compatible. A contract is only truly stable when tested from the module user's perspective.
 
-## 11. Ví dụ tổng hợp: module mạng có thể thay đổi implementation
+## 11. End-to-end example: a network module free to change implementation
 
-Giả sử nhóm có module network cung cấp VPC và private subnets. Consumer chỉ cần network ID và subnet IDs.
+Suppose a team has a `network` module providing a VPC and private subnets. Consumers only need the network ID and subnet IDs.
 
 **modules/network/main.tf**
 
 ```hcl
 variable "vpc_cidr" {
-  description = "CIDR block của mạng"
+  description = "CIDR block of the network"
   type        = string
 }
 
 variable "private_subnets" {
-  description = "Subnet riêng tư theo khóa logic"
+  description = "Private subnets by logical key"
   type = map(object({
     cidr_block        = string
     availability_zone = string
@@ -571,12 +571,12 @@ resource "aws_subnet" "private" {
 
 ```hcl
 output "network_id" {
-  description = "ID mạng dành cho các workload"
+  description = "Network ID for workloads"
   value       = aws_vpc.this.id
 }
 
 output "private_subnet_ids" {
-  description = "Subnet ID theo khóa logic"
+  description = "Subnet IDs by logical key"
   value = {
     for key, subnet in aws_subnet.private : key => subnet.id
   }
@@ -623,72 +623,72 @@ module "application" {
 }
 ```
 
-Nếu module network đổi tên resource `aws_vpc.this` thành `aws_vpc.primary`, chỉ cần cập nhật output bên trong module và khai báo `moved` block phù hợp cho state. Root module và application module tiếp tục sử dụng `network_id` cùng `private_subnet_ids` như trước.
+If the `network` module renames `aws_vpc.this` to `aws_vpc.primary`, only the output inside the module needs updating along with an appropriate `moved` block for state. The root module and application module continue using `network_id` and `private_subnet_ids` unchanged.
 
-Nếu nhóm thay implementation bằng một VPC có sẵn được truy vấn qua data source, module vẫn có thể giữ output `network_id` và `private_subnet_ids`. Consumer không cần biết nguồn ID là resource do module tạo hay data source đọc được. Module cần xác minh các điều kiện đầu vào và quyền truy cập tương ứng.
+If the team switches the implementation to an existing VPC queried via a data source, the module can still keep the `network_id` and `private_subnet_ids` outputs. Consumers do not need to know whether the IDs come from a module-created resource or a data source lookup. The module must validate corresponding input conditions and access permissions.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common design errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Consumer đọc toàn bộ resource object | Output công bố schema provider quá rộng. | Xuất các thuộc tính cần thiết với tên có ý nghĩa. |
-| Đổi tên resource nội bộ làm consumer phải sửa | Consumer phụ thuộc vào chi tiết triển khai hoặc module không có output ổn định. | Tạo output contract và dùng state migration khi refactor địa chỉ. |
-| Output list thay đổi thứ tự | Consumer dựa vào index thay vì khóa logic. | Dùng map với key ổn định. |
-| Xóa output làm nhiều stack lỗi | Output đã là API công khai nhưng bị loại bỏ đột ngột. | Deprecate, thêm output mới, chuyển consumer và phát hành breaking change có kiểm soát. |
-| Output đổi kiểu nhưng không có migration | Thay đổi contract không tương thích. | Thêm output mới hoặc major version. |
-| Output có tên đúng nhưng ý nghĩa đổi | Semantic contract không được ghi rõ. | Giữ ý nghĩa cũ hoặc công bố contract mới. |
-| Module có nhiều `depends_on` ở root | Quan hệ dữ liệu chưa được thể hiện qua input/output hoặc dependency quá rộng. | Truyền dữ liệu cần thiết và chỉ giữ dependency ẩn có lý do. |
-| Consumer tự dựng ARN/endpoint | Module không xuất capability cần thiết. | Xuất giá trị đã được module xác định. |
-| Output chứa secret thô | Giao diện xuất nhiều dữ liệu hơn consumer cần. | Ưu tiên secret ARN/reference; nếu cần giá trị nhạy cảm thì đánh dấu sensitive và bảo vệ state/plan. |
-| Refactor làm resource bị destroy/create | State address thay đổi nhưng không có migration phù hợp. | Dùng `moved` block hoặc quy trình state migration đã review. |
+| Consumers read whole resource objects | Outputs expose an overly broad provider schema. | Export only required attributes with meaningful names. |
+| Renaming an internal resource breaks consumers | Consumers rely on implementation details or the module lacks stable outputs. | Define an output contract and use state migration when refactoring addresses. |
+| Output list order changes | Consumers rely on indices rather than logical keys. | Use maps with stable keys. |
+| Deleting an output breaks multiple stacks | An output already part of the public API was removed abruptly. | Deprecate, add a new output, migrate consumers, and release breaking changes deliberately. |
+| Output type changed without migration | Incompatible contract change. | Add a new output or release a major version. |
+| Output keeps name while meaning changes | Semantic contract was not clearly documented. | Preserve old semantics or publish a new contract. |
+| Root module has many `depends_on` declarations | Data relationships are not expressed via inputs/outputs or dependencies are overly broad. | Pass required data and keep only justified hidden dependencies. |
+| Consumers construct ARNs/endpoints themselves | Module failed to export the needed capability. | Export the value determined by the module. |
+| Outputs contain raw secrets | Interface exposes more data than consumers need. | Prefer secret ARNs/references; if sensitive values are required, mark `sensitive` and protect state/plans. |
+| Refactoring causes resource destroy/create | State addresses changed without appropriate migration. | Use `moved` blocks or a reviewed state migration procedure. |
 
-## 13. Quy trình thiết kế và nâng cấp module
+## 13. Module design and upgrade process
 
-1. **Xác định consumer:** module sẽ được gọi bởi ai và cần cung cấp capability nào?
-2. **Liệt kê input tối thiểu:** chỉ nhận dữ liệu cần thiết để thực hiện trách nhiệm của module.
-3. **Thiết kế output có ngữ nghĩa:** tên theo mục đích, kiểu rõ ràng và giá trị ổn định.
-4. **Ẩn implementation:** không xuất toàn bộ resource object, local hoặc cấu trúc state nếu consumer không cần.
-5. **Xác định dependency:** dùng tham chiếu output/input để Terraform suy ra quan hệ dữ liệu.
-6. **Giới hạn dependency ẩn:** chỉ dùng `depends_on` khi có yêu cầu thứ tự không thể biểu diễn bằng dữ liệu.
-7. **Phân loại dữ liệu:** đánh dấu sensitive, tránh xuất secret và bảo vệ state/plan.
-8. **Định nghĩa tương thích:** xác định thay đổi nào additive, deprecation hoặc breaking.
-9. **Kiểm thử consumer:** dùng fixture, test và plan cho các trường hợp đại diện.
-10. **Migration state:** nếu refactor resource address, chuẩn bị `moved` block hoặc quy trình migration phù hợp.
-11. **Phát hành có tài liệu:** ghi version, release note, ví dụ và hướng dẫn chuyển đổi.
-12. **Theo dõi consumer:** kiểm tra việc nâng cấp và loại bỏ output cũ theo lộ trình đã công bố.
+1. **Identify consumers:** who will call the module and which capabilities must it provide?
+2. **List minimal inputs:** accept only data needed to fulfill the module's responsibility.
+3. **Design semantic outputs:** name by purpose, enforce clear types, and provide stable values.
+4. **Hide implementation:** avoid exporting whole resource objects, locals, or state structures unless consumers need them.
+5. **Define dependencies:** use output/input references so Terraform infers data relationships.
+6. **Limit hidden dependencies:** use `depends_on` only for ordering requirements that cannot be expressed via data.
+7. **Classify data:** mark `sensitive`, avoid exporting secrets, and protect state/plans.
+8. **Define compatibility:** determine which changes are additive, deprecated, or breaking.
+9. **Test consumers:** run fixtures, tests, and plans for representative scenarios.
+10. **Migrate state:** when refactoring resource addresses, prepare `moved` blocks or an appropriate migration procedure.
+11. **Publish with documentation:** document versions, release notes, examples, and upgrade instructions.
+12. **Track consumers:** monitor upgrades and retire old outputs per the announced schedule.
 
-## 14. Checklist review giao diện module
+## 14. Module interface review checklist
 
-**Input**
+**Inputs**
 
-- Input có mô tả rõ dữ liệu module cần không?
-- Kiểu dữ liệu có đơn giản và ổn định không?
-- Có validation cho các điều kiện thuộc hợp đồng không?
-- Consumer có phải truyền cả resource object chỉ để lấy một thuộc tính không?
+- Do inputs clearly describe the data the module needs?
+- Are data types simple and stable?
+- Are validations present for contract conditions?
+- Do consumers avoid having to pass an entire resource object just to supply one attribute?
 
-**Output**
+**Outputs**
 
-- Tên output có mô tả ý nghĩa công khai không?
-- Output chỉ chứa dữ liệu consumer thực sự cần không?
-- Có tránh xuất toàn bộ resource object hoặc state không?
-- Map có khóa logic ổn định khi consumer cần định danh phần tử không?
-- Secret có được hạn chế xuất và đánh dấu sensitive khi cần không?
+- Do output names describe public meanings?
+- Do outputs contain only the data consumers actually need?
+- Have full resource objects and state exports been avoided?
+- Do maps use stable logical keys when consumers need to identify elements?
+- Are secrets minimized and marked `sensitive` when required?
 
-**Dependency**
+**Dependencies**
 
-- Consumer có nhận giá trị qua output/input rõ ràng không?
-- Có `depends_on` dư thừa ở phạm vi module không?
-- Dependency ẩn có lý do nghiệp vụ và phạm vi nhỏ không?
-- Output có bị trì hoãn rộng hơn mức cần thiết không?
+- Do consumers receive values through clear output/input wiring?
+- Are module-level `depends_on` declarations free of redundancy?
+- Do hidden dependencies have a valid operational reason and narrow scope?
+- Are outputs delayed no more broadly than necessary?
 
-**Tương thích và refactor**
+**Compatibility and refactoring**
 
-- Thay đổi output có làm vỡ consumer hiện tại không?
-- Có thể thêm output mới trước khi loại output cũ không?
-- Version và release note có phản ánh mức độ breaking không?
-- Refactor resource address có `moved` block hoặc kế hoạch migration phù hợp không?
-- Fixture consumer và plan đại diện đã được kiểm tra chưa?
+- Will output changes break current consumers?
+- Can new outputs be added before removing old ones?
+- Do version numbers and release notes reflect breaking impact?
+- Do refactored resource addresses have `moved` blocks or an appropriate migration plan?
+- Have consumer fixtures and representative plans been tested?
 
-## Kết luận
+## Conclusion
 
-Đầu ra ổn định là hợp đồng công khai giúp module Terraform thay đổi implementation mà không buộc consumer thay đổi theo. Hãy xuất các giá trị có ý nghĩa, kiểu dữ liệu rõ và phạm vi tối thiểu; giữ tên resource, cấu trúc state và thuộc tính provider-specific bên trong module. Tham chiếu output/input thể hiện dependency cần thiết cho Terraform, còn `depends_on` chỉ dành cho quan hệ thứ tự ẩn. Khi nâng cấp, cần đánh giá tương thích, versioning, state migration và kiểm thử từ góc nhìn consumer để giữ module dễ tái sử dụng và an toàn khi refactor.
+Stable outputs form the public contract that lets a Terraform module evolve its implementation without forcing consumers to change alongside it. Export meaningful values with clear data types and minimal scope; keep resource names, state structures, and provider-specific attributes internal to the module. Output/input references convey needed dependencies to Terraform, while `depends_on` is reserved for hidden ordering relationships. During upgrades, evaluate compatibility, versioning, state migration, and testing from the consumer's perspective to keep modules reusable and safe to refactor.

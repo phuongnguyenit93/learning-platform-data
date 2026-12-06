@@ -1,41 +1,41 @@
-# Khai báo chủ động, khai báo thụ động và lỗi khác biệt thuộc tính
+# Active Declaration, Passive Declaration, and Attribute Mismatch Errors
 
-Trong RabbitMQ, **queue** là nơi tiếp nhận message được định tuyến từ **exchange** qua **binding**, sau đó giao cho consumer. Ứng dụng Java hoặc Spring AMQP thường cần kiểm tra hoặc khai báo queue trước khi publish/consume. Hai cách thao tác với queue dễ bị nhầm là **khai báo chủ động (active declaration)** và **khai báo thụ động (passive declaration)**. Sự nhầm lẫn này có thể khiến ứng dụng tự tạo tài nguyên ngoài ý muốn, hoặc liên tục gặp lỗi đóng AMQP channel khi queue đã tồn tại với thuộc tính khác.
+In RabbitMQ, a **queue** receives messages routed from an **exchange** through a **binding**, then delivers them to consumers. Java or Spring AMQP applications often need to check or declare a queue before publishing/consuming. Two queue operations easily confused are **active declaration** and **passive declaration**. Confusing them can cause applications to create resources unintentionally, or repeatedly hit AMQP channel closures when a queue already exists with different attributes.
 
-Bài học nằm trong chương **Hàng đợi** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, phục vụ mục tiêu xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ. Ngoài cách khai báo queue, bài sẽ nối chủ đề này với routing, publisher confirms, consumer acknowledgements, retry/dead-letter, quorum queue, phân quyền và vận hành cluster.
+This lesson belongs to the **Queues** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, supporting the goal of building asynchronous messaging systems with RabbitMQ. Alongside queue declarations, it connects this topic to routing, publisher confirms, consumer acknowledgements, retries/dead-lettering, quorum queues, permissions, and cluster operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `queue.declare` chủ động với `queue.declare(passive=true)` trong AMQP 0-9-1.
-- Giải thích khi nào việc khai báo lại queue là hợp lệ, khi nào phát sinh `406 PRECONDITION_FAILED`.
-- Nhận diện `404 NOT_FOUND` và `405 RESOURCE_LOCKED`, cũng như hậu quả đóng channel.
-- Xác định các thuộc tính phải thống nhất giữa producer, consumer, Spring AMQP và hạ tầng.
-- Thực hiện kiểm tra queue trong Java Client và Spring AMQP mà không thay đổi tài nguyên ngoài ý muốn.
-- Lập kế hoạch thay đổi queue type/arguments an toàn khi hệ thống đang có message.
+- Distinguish active `queue.declare` from `queue.declare(passive=true)` in AMQP 0-9-1.
+- Explain when redeclaring a queue is valid and when `406 PRECONDITION_FAILED` occurs.
+- Identify `404 NOT_FOUND` and `405 RESOURCE_LOCKED`, along with their channel-closing consequences.
+- Determine which attributes must match across producers, consumers, Spring AMQP, and infrastructure.
+- Check queues safely in Java Client and Spring AMQP without altering resources unintentionally.
+- Plan safe changes to queue type/arguments when the system already holds messages.
 
-## 1. Queue và vai trò của thao tác khai báo
+## 1. Queues and the Role of Declaration
 
-Trong AMQP 0-9-1, queue nằm trong **virtual host (vhost)**. Publisher không cần gửi thẳng vào queue: thông thường nó publish vào exchange với routing key; exchange áp dụng bindings để quyết định queue nào nhận message. Consumer đăng ký nhận từ queue bằng `basic.consume`.
+In AMQP 0-9-1, queues reside inside a **virtual host (vhost)**. Publishers do not need to send directly to a queue: normally they publish to an exchange with a routing key; the exchange applies bindings to decide which queues receive the message. Consumers subscribe to a queue using `basic.consume`.
 
 ```mermaid
 flowchart LR
     P["Publisher / RabbitTemplate"] -->|"basic.publish"| E["Exchange"]
     E -->|"Binding + routing key"| Q["Queue"]
     Q -->|"basic.deliver"| C["Consumer / @RabbitListener"]
-    ADMIN["Ứng dụng khởi tạo / vận hành"] -.->|"queue.declare hoặc passive check"| Q
+    ADMIN["Startup app / operations"] -.->|"queue.declare or passive check"| Q
 ```
 
-**Khai báo queue** là thao tác với **topology**, khác với publish message. Nó không đồng nghĩa queue đã có binding đúng, consumer đã hoạt động, hay publisher confirm đã được bật. Cũng không đồng nghĩa queue đang có quorum, backlog bằng 0 hoặc dữ liệu đã bền vững trên đĩa.
+**Declaring a queue** is a **topology** operation, distinct from publishing messages. It does not mean the queue has valid bindings, active consumers, or publisher confirms enabled. Nor does it mean the queue has quorum, zero backlog, or data persisted to disk.
 
-Một queue được xác định bởi tên trong vhost, loại queue và các thuộc tính/arguments liên quan. Hai service cùng sử dụng tên `billing.orders` nhưng nối tới **hai vhost khác nhau** là đang truy cập hai tài nguyên logic khác nhau.
+A queue is identified by its name within a vhost, queue type, and associated attributes/arguments. Two services using the same name `billing.orders` while connecting to **two different vhosts** are accessing two separate logical resources.
 
-## 2. Khai báo chủ động (active queue declaration)
+## 2. Active Queue Declaration
 
-Khai báo chủ động là yêu cầu broker **tạo queue nếu chưa tồn tại**, hoặc **xác nhận tính tương đương** nếu queue đã tồn tại. Trong RabbitMQ Java Client, thao tác phổ biến là:
+Active declaration asks the broker to **create the queue if it does not exist**, or **verify equivalence** if it already exists. In RabbitMQ Java Client, the standard call is:
 
 ```java
 AMQP.Queue.DeclareOk result = channel.queueDeclare(
-    "billing.orders", // Tên queue
+    "billing.orders", // Queue name
     true,             // durable
     false,            // exclusive
     false,            // autoDelete
@@ -43,36 +43,36 @@ AMQP.Queue.DeclareOk result = channel.queueDeclare(
 );
 ```
 
-Lời gọi trên tương ứng với `queue.declare` ở chế độ `passive=false` (mặc định trong API minh họa). Nếu khai báo hợp lệ, broker phản hồi `queue.declare-ok`. Client có thể đọc tên queue và các bộ đếm message/consumer tại thời điểm trả lời. Các bộ đếm chỉ là **ảnh chụp trạng thái**, có thể thay đổi ngay vì publisher và consumer chạy đồng thời.
+This call corresponds to `queue.declare` in `passive=false` mode (default in the API shown). If the declaration is valid, the broker replies with `queue.declare-ok`. The client can inspect the queue name and message/consumer counters at reply time. Those counters are only a **point-in-time snapshot** and can change immediately due to concurrent publishers and consumers.
 
-### Khi queue chưa tồn tại
+### When the Queue Does Not Exist Yet
 
-Nếu không có queue `billing.orders` trong vhost hiện tại và tài khoản có đủ quyền, broker tạo queue với các thuộc tính được yêu cầu. Điều này thích hợp cho **bước provisioning topology** hoặc ứng dụng được giao quyền sở hữu vòng đời tài nguyên.
+If `billing.orders` does not exist in the current vhost and the account has sufficient permissions, the broker creates the queue with the requested attributes. This suits **topology provisioning** steps or applications granted ownership of the resource lifecycle.
 
-### Khi queue đã tồn tại
+### When the Queue Already Exists
 
-Một yêu cầu khai báo chủ động với các thuộc tính tương đương thường hoàn tất thành công mà **không xóa queue, làm trống message hoặc tạo queue thứ hai**. Đây là tính chất giúp khai báo topology có thể lặp lại khi các thành phần khởi động lại.
+An active declaration with equivalent attributes normally succeeds without **deleting the queue, clearing messages, or creating a second queue**. This property allows topology declarations to be repeated safely when components restart.
 
-Nhưng **idempotent không có nghĩa broker tùy ý chấp nhận mọi cấu hình**. Nếu một service khai báo `billing.orders` là durable còn service khác khai báo cùng tên là non-durable, RabbitMQ thường từ chối yêu cầu thứ hai bằng lỗi `406 PRECONDITION_FAILED` và đóng channel thực hiện lệnh.
+However, **idempotent does not mean the broker accepts arbitrary configurations**. If one service declares `billing.orders` as durable while another declares the same name as non-durable, RabbitMQ typically rejects the second request with `406 PRECONDITION_FAILED` and closes the channel executing the command.
 
 ```text
-Lần 1: queue.declare(name=billing.orders, durable=true)
-        → queue.declare-ok
+Attempt 1: queue.declare(name=billing.orders, durable=true)
+           → queue.declare-ok
 
-Lần 2: queue.declare(name=billing.orders, durable=true)
-        → queue.declare-ok
+Attempt 2: queue.declare(name=billing.orders, durable=true)
+           → queue.declare-ok
 
-Lần 3: queue.declare(name=billing.orders, durable=false)
-        → channel.close(406 PRECONDITION_FAILED)
+Attempt 3: queue.declare(name=billing.orders, durable=false)
+           → channel.close(406 PRECONDITION_FAILED)
 ```
 
-Đặc biệt, **khai báo lại queue không phải cách sửa thuộc tính của queue đang tồn tại**. Muốn đổi những đặc tính bất biến, thường phải tạo queue mới và thực hiện migration có kiểm soát.
+In particular, **redeclaring a queue is not a way to modify properties of an existing queue**. To change immutable characteristics, you generally must create a new queue and perform a controlled migration.
 
-## 3. Khai báo thụ động (passive queue declaration)
+## 3. Passive Queue Declaration
 
-Khai báo thụ động đặt `passive=true` và có mục đích **kiểm tra queue đã tồn tại**, thay vì yêu cầu tạo mới.
+Passive declaration sets `passive=true` to **check whether a queue already exists**, rather than requesting creation.
 
-Trong RabbitMQ Java Client:
+In RabbitMQ Java Client:
 
 ```java
 AMQP.Queue.DeclareOk result =
@@ -83,144 +83,144 @@ System.out.println("Messages at check time: " + result.getMessageCount());
 System.out.println("Consumers at check time: " + result.getConsumerCount());
 ```
 
-**Nếu queue tồn tại và caller được phép thao tác**, broker trả `queue.declare-ok`. **Nếu queue không tồn tại**, RabbitMQ thường trả lỗi `404 NOT_FOUND` và **đóng channel dùng để kiểm tra**. Lệnh passive **không tự tạo queue** khi thiếu.
+**If the queue exists and the caller is authorized**, the broker returns `queue.declare-ok`. **If the queue does not exist**, RabbitMQ typically returns `404 NOT_FOUND` and **closes the channel used for the check**. A passive command **never creates a missing queue**.
 
-Khai báo thụ động hữu ích cho:
+Passive declaration is useful for:
 
-- Consumer hoặc công cụ vận hành muốn **xác nhận queue bắt buộc đã được provision** bởi thành phần khác.
-- Kiểm tra readiness của một dependency trước khi bắt đầu một luồng xử lý, khi chính sách vận hành không cho ứng dụng tự tạo tài nguyên.
-- Chẩn đoán queue bị xóa hoặc nhầm vhost/tên queue mà không làm thay đổi topology.
+- Consumers or operational tools wanting to **confirm a required queue was already provisioned** by another component.
+- Checking dependency readiness before starting a processing flow when operational policy forbids apps from auto-creating resources.
+- Diagnosing a deleted queue or wrong vhost/queue name without mutating topology.
 
-### Kiểm tra được gì, không kiểm tra được gì?
+### What Does It Check, and What Does It Not Check?
 
-Passive declaration xác nhận **sự tồn tại và khả năng thực hiện thao tác trong ngữ cảnh hiện tại**. Nó không xác nhận toàn bộ thuộc tính mong muốn như `durable`, `x-queue-type`, TTL hay giới hạn chiều dài, bởi lời gọi `queueDeclarePassive(name)` không cung cấp bộ thuộc tính để so sánh.
+Passive declaration confirms **existence and ability to operate in the current context**. It does not verify all desired attributes like `durable`, `x-queue-type`, TTL, or length limits, because `queueDeclarePassive(name)` supplies no attribute set to compare against.
 
-| Câu hỏi | Active `queueDeclare(...)` | Passive `queueDeclarePassive(name)` |
+| Question | Active `queueDeclare(...)` | Passive `queueDeclarePassive(name)` |
 | --- | --- | --- |
-| Queue chưa có, broker có thể tạo không? | **Có**, nếu hợp lệ và đủ quyền | **Không**; thường lỗi `404` |
-| Queue đã có, broker có phản hồi thành công không? | Có nếu khai báo tương đương và được phép | Có nếu queue tồn tại và được phép |
-| Có kiểm tra `durable/exclusive/autoDelete` mà caller yêu cầu không? | Có, theo các quy tắc equivalence của broker | **Không**; caller không gửi các thuộc tính đó |
-| Có tạo binding tới exchange không? | Không | Không |
-| Có đọc body message không? | Không | Không |
-| Có cung cấp số message và consumer? | Có trong phản hồi declare-ok | Có trong phản hồi declare-ok |
-| Khi broker từ chối, channel có thể bị đóng không? | Có, ví dụ `406` | Có, ví dụ `404` |
+| If queue is missing, can broker create it? | **Yes**, if valid and permitted | **No**; typically errors with `404` |
+| If queue exists, does broker succeed? | Yes if declaration is equivalent and permitted | Yes if queue exists and is permitted |
+| Checks caller-requested `durable/exclusive/autoDelete`? | Yes, per broker equivalence rules | **No**; caller does not pass those attributes |
+| Creates binding to an exchange? | No | No |
+| Reads message bodies? | No | No |
+| Returns message and consumer counts? | Yes in declare-ok reply | Yes in declare-ok reply |
+| When broker rejects, can the channel close? | Yes, e.g. `406` | Yes, e.g. `404` |
 
-**Đừng dùng passive declaration làm bước “xác thực schema queue”**. Nếu cần kiểm tra queue type, durable hoặc arguments khi chuẩn bị triển khai, hãy đối chiếu topology qua công cụ quản trị/API phù hợp, definitions, policies và cấu hình đã được phê duyệt.
+**Do not use passive declaration as a "queue schema validation" step.** To verify queue type, durability, or arguments before deployment, inspect topology through proper admin tools/APIs, definitions, policies, and approved configuration.
 
-## 4. Các thuộc tính dễ gây lỗi khác biệt
+## 4. Attributes Commonly Causing Mismatch Errors
 
-Khi khai báo chủ động, các thuộc tính sau cần được thống nhất giữa các service và hạ tầng:
+During active declarations, the following attributes must be aligned across services and infrastructure:
 
-| Thuộc tính / argument | Ý nghĩa | Ví dụ sai khác có thể gây lỗi |
+| Attribute / Argument | Meaning | Example Mismatch Causing Errors |
 | --- | --- | --- |
-| `durable` | Queue tồn tại qua broker restart theo ngữ nghĩa của loại queue | Bên A khai báo `true`, bên B khai báo `false` |
-| `exclusive` | Queue dành cho connection sở hữu, có giới hạn truy cập/lifecycle riêng | Bên A khai báo queue exclusive, bên B thao tác từ connection khác |
-| `autoDelete` | Queue có thể tự xóa sau khi consumer cuối rời đi, theo điều kiện của lifecycle | Bên A khai báo `true`, bên B khai báo `false` |
-| `x-queue-type` | Loại queue như `classic` hoặc `quorum` | Một bên yêu cầu classic, bên kia yêu cầu quorum |
-| `x-max-priority` | Cấu hình mức độ ưu tiên của queue loại phù hợp | Một bên khai báo priority queue, bên khác khai báo arguments không tương đương |
-| `x-message-ttl` | Thời gian tồn tại tối đa của message trong queue, nếu được cấu hình và hỗ trợ | Có bên đặt TTL bằng client arguments, bên khác khai báo giá trị khác |
-| `x-dead-letter-exchange` | Exchange xử lý dead-letter theo cấu hình queue | Các bên đưa ra giá trị khác hoặc thay bằng policy không nhất quán |
-| `x-max-length` / `x-max-length-bytes` | Giới hạn backlog theo số message hoặc byte | Khai báo giá trị cố định trái với yêu cầu đã provision |
+| `durable` | Queue survives broker restart per queue type semantics | Side A declares `true`, side B declares `false` |
+| `exclusive` | Queue reserved for owning connection with private access/lifecycle | Side A declares exclusive queue; side B accesses from another connection |
+| `autoDelete` | Queue can self-delete after last consumer leaves per lifecycle rules | Side A declares `true`, side B declares `false` |
+| `x-queue-type` | Queue type such as `classic` or `quorum` | One side requests classic, the other requests quorum |
+| `x-max-priority` | Priority levels for a supporting queue type | One side declares a priority queue, the other declares inequivalent arguments |
+| `x-message-ttl` | Max message lifetime in queue if configured and supported | One side sets TTL via client arguments, another declares a different value |
+| `x-dead-letter-exchange` | Exchange handling dead-lettered messages per queue config | Sides pass different values or clash with inconsistent policies |
+| `x-max-length` / `x-max-length-bytes` | Backlog limit by message count or bytes | Hardcoded values conflict with provisioned settings |
 
-**Không phải mọi optional argument được xử lý giống nhau ở mọi phiên bản.** RabbitMQ hỗ trợ **policies** và **operator policies** cho nhiều giới hạn/hành vi queue; một số thuộc tính có thể được quản lý bởi policy mà không cần redeclare. Kiểm tra quy tắc tương đương cụ thể, mức ưu tiên giữa client-provided arguments và policy, cùng tài liệu của **phiên bản RabbitMQ đang dùng**.
+**Not every optional argument behaves identically across all versions.** RabbitMQ supports **policies** and **operator policies** for many limits/queue behaviors; some properties can be managed by policy without redeclaring. Check specific equivalence rules, precedence between client arguments and policies, and docs for **your running RabbitMQ version**.
 
-### 4.1. Durable, persistent message và quorum queue là các khái niệm khác nhau
+### 4.1. Durable, Persistent Messages, and Quorum Queues Are Distinct Concepts
 
-- `durable=true` nói về vòng đời khai báo của queue; nó **không tự bảo đảm từng message bền vững** trong classic queue.
-- Với classic queue, tính bền vững của message còn liên quan đến `deliveryMode`, cơ chế lưu trữ và publisher confirms.
-- **Quorum queue** là loại queue replicated dựa trên Raft, có tính chất durable và các yêu cầu cấu hình riêng; không thể biến một classic queue đang tồn tại thành quorum queue chỉ bằng cách khai báo lại cùng tên với `x-queue-type=quorum`.
-- Một cluster có nhiều node **không** tự sao chép mọi classic queue lên toàn bộ node; quorum queue cần đa số thành viên hoạt động để tiếp tục các thao tác yêu cầu đồng thuận.
+- `durable=true` concerns the queue's declaration lifecycle; it **does not automatically guarantee individual message durability** in classic queues.
+- In classic queues, message durability also involves `deliveryMode`, storage mechanics, and publisher confirms.
+- **Quorum queues** are Raft-based replicated queues with built-in durable traits and specific config requirements; you cannot convert an existing classic queue into a quorum queue simply by redeclaring the same name with `x-queue-type=quorum`.
+- A multi-node cluster **does not** automatically replicate every classic queue across all nodes; quorum queues require a majority of members online to continue consensus operations.
 
-Ví dụ khai báo quorum queue mới:
+Example declaring a new quorum queue:
 
 ```java
 Map<String, Object> arguments = Map.of("x-queue-type", "quorum");
 channel.queueDeclare("billing.quorum", true, false, false, arguments);
 ```
 
-Đây là một queue **mới** với loại được yêu cầu. Không chạy trực tiếp với tên queue production đang tồn tại mà chưa đối chiếu loại và kế hoạch chuyển đổi. Một số triển khai có **default queue type** và cơ chế nới lỏng kiểm tra tương đương loại queue; vì vậy cần kiểm tra cách broker thực sự xử lý `x-queue-type` theo release/cấu hình, thay vì mặc định mọi trường hợp sai khác đều có cùng kết quả lỗi.
+This declares a **new** queue with the requested type. Do not run this directly against an existing production queue name without checking its type and migration plan. Some deployments use a **default queue type** and relaxed type equivalence checks; verify how your broker release/config handles `x-queue-type` rather than assuming every mismatch produces the same error.
 
-### 4.2. Exclusive và auto-delete không phải “tự dọn sạch mọi lúc”
+### 4.2. Exclusive and Auto-Delete Do Not Mean "Always Clean Up Immediately"
 
-**Exclusive queue** gắn với connection khai báo nó và bị giới hạn quyền truy cập từ các connection khác; khi connection sở hữu đóng, queue được dọn theo vòng đời tương ứng. Một connection khác cố thao tác với queue exclusive có thể gặp `405 RESOURCE_LOCKED`, không nhất thiết là `406`.
+**Exclusive queues** bind to their declaring connection and restrict access from other connections; when the owning connection closes, the queue is cleaned up under its lifecycle. Another connection attempting to touch an exclusive queue may hit `405 RESOURCE_LOCKED`, not necessarily `406`.
 
-**Auto-delete queue** thường tự xóa sau khi đã có consumer và consumer cuối cùng biến mất, theo điều kiện loại queue/phiên bản; không đồng nghĩa queue chắc chắn bị xóa ngay khi được khai báo mà chưa ai consume. Với reply queue tạm thời, nên dùng queue không durable và phù hợp với lifecycle của connection/consumer.
+**Auto-delete queues** typically self-delete after having had consumers and the last consumer disappears, per queue type/version rules; this does not mean a queue deletes right upon creation before anyone consumes. For temporary reply queues, use non-durable queues matched to connection/consumer lifecycle.
 
-RabbitMQ Java Client có API rút gọn để xin **server-named temporary queue**:
+RabbitMQ Java Client provides a shorthand API to request a **server-named temporary queue**:
 
 ```java
 AMQP.Queue.DeclareOk result = channel.queueDeclare();
 String temporaryQueue = result.getQueue();
-// Dùng tên broker cấp; đừng tự đoán tên hoặc dùng chung với queue nghiệp vụ.
+// Use the broker-assigned name; never guess it or share it with business queues.
 ```
 
-Không dùng server-named/exclusive/auto-delete queue như một cơ chế lưu sự kiện kinh doanh cần tồn tại bền vững khi client offline. Với quorum queue, cần tuân thủ các ràng buộc về durable, non-exclusive và lifecycle của loại queue này.
+Do not use server-named/exclusive/auto-delete queues to store business events that must survive while clients are offline. With quorum queues, follow their durable, non-exclusive, and lifecycle constraints.
 
-## 5. Các lỗi điển hình và phạm vi ảnh hưởng
+## 5. Typical Errors and Blast Radius
 
-### `404 NOT_FOUND`: passive declare queue không tồn tại
+### `404 NOT_FOUND`: Passive Declare on a Nonexistent Queue
 
 ```text
 channel.queueDeclarePassive("billing.orders")
 → broker: channel.close(reply-code=404, reply-text=NOT_FOUND ...)
 ```
 
-Nguyên nhân thường gặp: tên queue sai, vhost khác với dự kiến, topology chưa được deploy, queue tạm thời đã bị xóa, hoặc queue từng tồn tại nhưng đã bị xóa bởi quy trình khác. Không nên xử lý bằng cách **lặp passive declare trên channel đã đóng**; cần xác minh nguyên nhân, rồi kiểm tra lại bằng **channel mới**.
+Common causes: typo in queue name, wrong vhost, topology not yet deployed, temporary queue already deleted, or queue deleted by another process. Do not handle this by **retrying passive declare on the closed channel**; verify the cause, then recheck on a **new channel**.
 
-### `406 PRECONDITION_FAILED`: active declare không tương đương
+### `406 PRECONDITION_FAILED`: Inequivalent Active Declare
 
 ```text
-queue đang có:  name=billing.orders, durable=true, autoDelete=false
-client yêu cầu: name=billing.orders, durable=false, autoDelete=false
+existing queue:  name=billing.orders, durable=true, autoDelete=false
+client requests: name=billing.orders, durable=false, autoDelete=false
 
 broker: channel.close(
     reply-code=406,
     reply-text="PRECONDITION_FAILED - inequivalent arg 'durable' ...")
 ```
 
-Đây là lỗi **hợp đồng topology**. Khởi động lại pod, mở channel mới hoặc tăng số lần retry chỉ tạo lại lỗi nếu code vẫn khai báo sai. Cách xử lý là **thống nhất cấu hình hoặc thực hiện migration**, không xóa queue đang có message để “làm hết lỗi” một cách vội vàng.
+This is a **topology contract error**. Restarting pods, opening new channels, or increasing retry counts just reproduces the error while code keeps declaring mismatched settings. The fix is to **align configurations or run a migration**, not to delete a queue holding messages just to "make the error go away."
 
-### `405 RESOURCE_LOCKED`: queue exclusive do connection khác sở hữu
+### `405 RESOURCE_LOCKED`: Exclusive Queue Owned by Another Connection
 
 ```text
-Connection A khai báo queue exclusive
-Connection B cố truy cập/khai báo queue đó
-→ broker có thể đóng channel B với 405 RESOURCE_LOCKED
+Connection A declares exclusive queue
+Connection B tries to access/declare that queue
+→ broker can close channel B with 405 RESOURCE_LOCKED
 ```
 
-Cần kiểm tra queue đang có owner nào, có phải queue tạm thời của một connection khác, và liệu thiết kế có đang dùng nhầm tên cố định cho exclusive queue hay không. Thay vì giành quyền sở hữu bằng cách xóa tài nguyên, hãy dùng queue riêng có lifecycle phù hợp.
+Inspect which connection owns the queue, whether it is another service's temporary queue, and whether the design mistakenly assigned a fixed name to an exclusive queue. Instead of trying to steal ownership by deleting the resource, use separate queues with appropriate lifecycles.
 
-### Vì sao đóng channel là chi tiết quan trọng?
+### Why Is Channel Closure an Important Detail?
 
-AMQP 0-9-1 cho phép **nhiều channel logic chia sẻ một TCP connection**. Broker có thể đóng **channel phát lệnh lỗi** trong khi các channel khác vẫn hoạt động. Sau `channel.close`, channel cũ không dùng được cho declare/publish/ACK tiếp.
+AMQP 0-9-1 allows **multiple logical channels sharing one TCP connection**. The broker can close **only the channel issuing the invalid command** while other channels keep running. After `channel.close`, the closed channel cannot be used for further declare/publish/ACK operations.
 
 ```mermaid
 flowchart TB
     CONN["AMQP connection / TCP"] --> A["Channel A: queue.declare"]
     CONN --> B["Channel B: publish"]
     CONN --> C["Channel C: consumer"]
-    ERR["404 / 406 / 405 theo tình huống"] -->|"channel.close"| A
-    A --> CLOSED["A đã đóng; phải tạo channel mới"]
-    B --> OK["B vẫn có thể hoạt động"]
+    ERR["404 / 406 / 405 per scenario"] -->|"channel.close"| A
+    A --> CLOSED["A is closed; must create a new channel"]
+    B --> OK["B can still operate"]
     C --> OK
 ```
 
-**Không nhầm với mất connection.** Nếu TCP connection bị đóng/đứt, mọi channel phụ thuộc connection đều không sử dụng được; cần reconnect và khôi phục consumer theo cơ chế của client/framework. Lỗi queue declaration chỉ là một trong nhiều nguyên nhân có thể làm channel đóng.
+**Do not confuse this with connection loss.** If the TCP connection drops/closes, all channels on that connection become unusable, requiring reconnect and consumer recovery via client/framework mechanics. A queue declaration failure is just one of several reasons a channel can close.
 
-| Tình huống | Thường có phản ứng gì? | Cách khôi phục đúng |
+| Scenario | Typical Response | Correct Recovery |
 | --- | --- | --- |
-| Passive queue không tồn tại | `404` và đóng channel | Kiểm tra vhost/tên/provisioning; dùng channel mới |
-| Active queue khác `durable` | `406` và đóng channel | Sửa code/config hoặc migration queue |
-| Queue exclusive từ connection khác | `405` và đóng channel | Kiểm tra ownership/lifecycle; dùng queue riêng |
-| Sai credentials hoặc không được vào vhost | Lỗi khi thiết lập connection | Sửa authentication, TLS, vhost access |
-| Quyền `configure`/`read` không phù hợp với thao tác | Có thể bị từ chối ở cấp channel/connection tùy thao tác | Kiểm tra permission cụ thể và log broker |
-| Broker resource alarm làm chặn publisher | `connection.blocked` / flow control | Xử lý tài nguyên; không mặc định là queue.declare lỗi |
+| Passive queue missing | `404` and closes channel | Check vhost/name/provisioning; use a new channel |
+| Active queue differs on `durable` | `406` and closes channel | Fix code/config or migrate queue |
+| Exclusive queue from another connection | `405` and closes channel | Inspect ownership/lifecycle; use a separate queue |
+| Wrong credentials or denied vhost | Connection establishment error | Fix authentication, TLS, vhost access |
+| Insufficient `configure`/`read` permission | Rejected at channel/connection level per operation | Check exact permissions and broker logs |
+| Broker resource alarm blocks publisher | `connection.blocked` / flow control | Address resource pressure; do not blame `queue.declare` |
 
-**Mã lỗi và thông báo thực tế** có thể chịu ảnh hưởng của phiên bản RabbitMQ và giao thức/client. Khi chẩn đoán, đọc đầy đủ `reply-code`, `reply-text`, loại thao tác, vhost và thời điểm xảy ra lỗi; không suy nguyên nhân chỉ từ một dòng exception rút gọn.
+**Exact error codes and texts** can depend on RabbitMQ version and protocol/client. When diagnosing, read the full `reply-code`, `reply-text`, operation type, vhost, and timestamp rather than guessing from a truncated exception line.
 
-## 6. Ví dụ Java Client: kiểm tra thụ động, rồi tái tạo lỗi một cách an toàn
+## 6. Java Client Example: Passive Check, Then Safely Reproduce a Mismatch
 
-Ví dụ dùng một queue tên ngẫu nhiên trên **môi trường thử nghiệm**, tránh đụng queue nghiệp vụ đang có. Nó minh họa khai báo chủ động thành công, khai báo không tương đương phát sinh `406` và passive kiểm tra queue vẫn tồn tại qua channel khác.
+This example uses a randomly named queue in a **test environment**, avoiding collisions with live business queues. It demonstrates a successful active declaration, an inequivalent declaration producing `406`, and a passive check verifying the queue remains intact via another channel.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -234,7 +234,7 @@ import java.util.UUID;
 public class QueueDeclarationDemo {
     public static void main(String[] args) throws Exception {
         ConnectionFactory factory = new ConnectionFactory();
-        factory.setHost("localhost"); // Cấu hình vhost, TLS và credential thích hợp.
+        factory.setHost("localhost"); // Configure appropriate vhost, TLS, and credentials.
 
         String queueName = "demo.queue-declare." + UUID.randomUUID();
 
@@ -245,7 +245,7 @@ public class QueueDeclarationDemo {
             }
 
             try {
-                // Dùng channel riêng vì 406 sẽ đóng channel này.
+                // Use a separate channel because 406 will close it.
                 try (Channel conflicting = connection.createChannel()) {
                     conflicting.queueDeclare(queueName, true, false, false, null);
                 }
@@ -254,14 +254,14 @@ public class QueueDeclarationDemo {
             }
 
             try {
-                // Channel mới để xác nhận queue chưa bị xóa bởi lỗi 406.
+                // New channel confirms the queue was not deleted by the 406 error.
                 try (Channel probe = connection.createChannel()) {
                     AMQP.Queue.DeclareOk result =
                             probe.queueDeclarePassive(queueName);
                     System.out.println("Still exists: " + result.getQueue());
                 }
             } finally {
-                // Chủ động dọn queue DEMO đã tạo.
+                // Explicitly clean up the DEMO queue created.
                 try (Channel cleanup = connection.createChannel()) {
                     cleanup.queueDelete(queueName);
                 }
@@ -271,30 +271,30 @@ public class QueueDeclarationDemo {
 }
 ```
 
-Trong ví dụ, `queueName` không cố định nên tránh va chạm với tài nguyên đang có. Với queue `durable=false` và `exclusive=false`, việc đóng channel setup **không tự xóa queue**. Nếu khai báo conflict tạo `406`, broker đóng **channel conflicting**, nhưng connection có thể vẫn mở để tạo `probe`. Đoạn `finally` xóa queue thử nghiệm; trong hệ thống production, tuyệt đối không sao chép logic xóa này sang queue có message thực.
+In this example, `queueName` is non-static to prevent colliding with existing resources. Since the queue is `durable=false` and `exclusive=false`, closing the `setup` channel **does not delete the queue**. When the conflicting declare triggers `406`, the broker closes the `conflicting` channel, yet the connection remains open to create `probe`. The `finally` block deletes the test queue; in production code, never copy such deletion logic onto queues holding real messages.
 
-### Passive kiểm tra queue không tồn tại
+### Passive Check on a Missing Queue
 
-Nếu muốn mô phỏng `404`, cần dùng **channel riêng** và xử lý exception, rồi không dùng lại channel ấy:
+To simulate `404`, use a **dedicated channel**, handle the exception, and do not reuse that channel:
 
 ```java
 try (Channel probe = connection.createChannel()) {
     probe.queueDeclarePassive("demo.queue-definitely-missing");
 } catch (IOException ex) {
-    // Tình huống dự kiến khi queue không tồn tại.
-    // Đọc reply-code/reply-text trong shutdown cause và log.
+    // Expected when the queue does not exist.
+    // Inspect reply-code/reply-text in shutdown cause and log it.
 }
 
-// Một lần kiểm tra tiếp theo cần channel khác nếu broker đã đóng probe.
+// Subsequent checks need a new channel if the broker closed probe.
 ```
 
-Không dùng tên “chắc chắn không tồn tại” như một giả định production. Có thể một service khác đã tạo queue đó; nên tạo namespace thử nghiệm cô lập và dùng broker riêng khi làm lab.
+Never treat a name as "definitely nonexistent" as a production assumption. Another service might have created it; use isolated test namespaces and a dedicated lab broker.
 
-## 7. Spring AMQP: khai báo tự động và xung đột giữa các service
+## 7. Spring AMQP: Auto-Declaration and Cross-Service Conflicts
 
-Spring AMQP thường sử dụng các bean `Queue`, `Exchange`, `Binding` và `RabbitAdmin` để khai báo topology. Đây là tiện ích quan trọng, nhưng khi nhiều service cùng khai báo **một tên queue**, chúng phải thống nhất thuộc tính và chủ sở hữu.
+Spring AMQP commonly uses `Queue`, `Exchange`, `Binding` beans and `RabbitAdmin` to declare topology. This is convenient, yet when multiple services declare **the same queue name**, they must agree on attributes and ownership.
 
-### Khai báo queue chủ động bằng Spring
+### Active Queue Declaration in Spring
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -327,13 +327,13 @@ public class BillingTopology {
 }
 ```
 
-Khi Spring có `RabbitAdmin` được cấu hình để tự khai báo các bean trên connection thích hợp, nó sẽ khai báo queue/exchange/binding với broker. Nếu queue `billing.orders` đã tồn tại là `durable=false`, việc ứng dụng tự khai báo bằng `QueueBuilder.durable(...)` có thể gây `406 PRECONDITION_FAILED` trong giai đoạn khởi tạo. **Chỉnh `missingQueuesFatal` hoặc retry không tự sửa queue attribute mismatch.**
+When Spring has `RabbitAdmin` configured to auto-declare beans on the appropriate connection, it declares the queue/exchange/binding on the broker. If `billing.orders` already exists with `durable=false`, the app declaring `QueueBuilder.durable(...)` can trigger `406 PRECONDITION_FAILED` during initialization. **Tweaking `missingQueuesFatal` or adding retries does not fix queue attribute mismatches.**
 
-Khi triển khai có nhiều service cùng chia sẻ topology, nên xác định một nơi sở hữu định nghĩa chính thức: triển khai bằng hạ tầng/definitions, module contract thống nhất, hoặc một dịch vụ chuyên trách provisioning. Publisher và consumer có thể kiểm tra/consume các queue đã provision thay vì mỗi bên tự đưa ra những thuộc tính khác nhau.
+When multiple services share topology, designate one source of truth: provision via infrastructure/definitions, a shared contract module, or a dedicated provisioning service. Publishers and consumers can then verify/consume pre-provisioned queues instead of each declaring conflicting attributes.
 
-### Kiểm tra thụ động trong Spring AMQP
+### Passive Checking in Spring AMQP
 
-Khi muốn dùng RabbitTemplate để kiểm tra queue mà **không tự tạo**, có thể thực hiện operation trên channel:
+To use `RabbitTemplate` to check a queue **without creating it**, execute a channel callback:
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -353,13 +353,13 @@ public class QueueProbe {
 }
 ```
 
-`RabbitTemplate.execute(...)` đưa callback vào channel do framework quản lý. Nếu broker đóng channel do queue không tồn tại, exception có thể được Spring chuyển thành một ngoại lệ AMQP tương ứng. Cần xử lý theo **phiên bản Spring** đang dùng, không bắt buộc nó là `IOException` trực tiếp như ở Java Client. Với Spring listener container, việc kiểm tra queue và quy trình tự khôi phục/redeclare có thể được container/RabbitAdmin thực hiện theo các cấu hình như kiểm tra missing queues, retry, auto-declare; **không giả định mọi lỗi passive đều có nghĩa dữ liệu queue đã mất vĩnh viễn**.
+`RabbitTemplate.execute(...)` runs the callback on a framework-managed channel. If the broker closes the channel because the queue is missing, Spring may translate the exception into a corresponding AMQP exception. Handle it according to your **Spring version** rather than assuming a raw Java Client `IOException`. With Spring listener containers, checking missing queues and recovery/redeclaration can be managed by the container/`RabbitAdmin` according to settings like missing-queue checks, retries, and auto-declare; **do not assume every passive failure means queue data is permanently lost**.
 
-Trong các cấu hình kết nối có channel cache, **channel đã bị broker đóng không được tái sử dụng**. Channel mới chỉ giúp tiếp tục sau khi nguyên nhân đã giải quyết. Đặc biệt, người dùng không nên tự triển khai thêm automatic recovery của Java Client theo cách xung đột với cơ chế hồi phục của Spring.
+In cached connection setups with channel caching, **channels closed by the broker are not reused**. A fresh channel only succeeds once the root cause is resolved. In particular, avoid enabling Java Client automatic recovery in a way that conflicts with Spring's own recovery mechanisms.
 
-### Spring AMQP và quorum queue
+### Spring AMQP and Quorum Queues
 
-Với phiên bản Spring AMQP hỗ trợ builder phù hợp, queue mới có thể được khai báo với loại quorum:
+With a Spring AMQP version supporting the corresponding builder, a new queue can be declared as quorum:
 
 ```java
 @Bean
@@ -370,129 +370,129 @@ Queue billingQuorumQueue() {
 }
 ```
 
-Đây là ví dụ **tạo queue mới có tên khác**. Không sửa bean queue cũ sang `quorum()` và mong RabbitMQ đổi ngay loại của queue đang tồn tại. Hãy kiểm tra khả năng chịu lỗi, chi phí replication và yêu cầu quorum trên cluster trước khi chọn loại queue.
+This example **creates a new queue with a different name**. Do not switch an existing queue bean to `quorum()` expecting RabbitMQ to convert the live queue in place. Evaluate fault tolerance, replication overhead, and cluster quorum requirements before picking a queue type.
 
-## 8. Khi nào nên dùng active, khi nào nên dùng passive?
+## 8. When to Use Active vs. Passive?
 
-| Kịch bản | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable Choice | Reason |
 | --- | --- | --- |
-| Bước bootstrap của một service **sở hữu queue** | Active | Tạo queue nếu thiếu và kiểm tra tương đương thuộc tính |
-| Một ứng dụng chỉ **tiêu thụ queue do hạ tầng cấp** | Passive hoặc cơ chế kiểm tra tồn tại của framework | Tránh tự tạo queue với giá trị mặc định ngoài contract |
-| Kiểm tra health/readiness | Passive với cơ chế xử lý lỗi an toàn | Biết queue tồn tại; kết hợp thêm kiểm tra type/permissions khi yêu cầu cao |
-| Đổi loại classic sang quorum | Tạo queue mới và migration | Các thuộc tính quan trọng không nên đổi bằng redeclare |
-| Đổi TTL/limit theo môi trường | Xem policy phù hợp | Tránh hard-code optional arguments xung đột giữa service |
-| Mô hình RPC tạm thời với reply queue | Server-named/exclusive/auto-delete theo contract | Không chiếm tên queue nghiệp vụ và dễ quản lý lifecycle |
+| Bootstrap step of a service that **owns the queue** | Active | Creates queue if missing and verifies attribute equivalence |
+| Application only **consumes an infra-provisioned queue** | Passive or framework existence check | Prevents auto-creating queues with non-contract defaults |
+| Health/readiness check | Passive with safe error handling | Confirms queue exists; pair with type/permission checks if strict |
+| Switching classic to quorum | Create new queue and migrate | Critical attributes should not be altered via redeclare |
+| Changing TTL/limits per environment | Consider appropriate policies | Avoids hardcoded conflicting optional arguments across services |
+| Temporary RPC pattern with reply queue | Server-named/exclusive/auto-delete per contract | Avoids occupying business queue names and simplifies cleanup |
 
-**Quy tắc vận hành:** active phù hợp khi ứng dụng có quyền sở hữu định nghĩa; passive phù hợp khi ứng dụng chỉ muốn dựa vào tài nguyên đã được provision. Nhưng passive chỉ là kiểm tra tồn tại. Nếu hệ thống yêu cầu kiểm soát chặt **type, durable, arguments, dead-letter, policy**, phải có cơ chế đối soát topology và kiểm thử triển khai tương ứng.
+**Operational rule:** active suits when the application owns the definition; passive suits when relying on pre-provisioned resources. Yet passive only checks existence. When strict control over **type, durable, arguments, dead-lettering, and policies** is required, enforce topology reconciliation and deployment verification tests.
 
-## 9. Runbook chẩn đoán lỗi `404`, `405`, `406`
+## 9. Troubleshooting Runbook for `404`, `405`, `406`
 
-### Bước 1 — Thu thập lỗi gốc và phạm vi đóng
+### Step 1 — Capture the Original Error and Closure Scope
 
-Ghi nhận `reply-code`, `reply-text`, connection, channel, vhost, resource name, thao tác đang thực hiện và thời điểm xảy ra lỗi. Log thường chứa những cụm như `NOT_FOUND`, `inequivalent arg` hoặc `RESOURCE_LOCKED`. Phân biệt lỗi **channel-level** với mất TCP/TLS hoặc lỗi authentication khi connection chưa hoàn tất handshake.
+Record `reply-code`, `reply-text`, connection, channel, vhost, resource name, attempted operation, and timestamp. Logs often contain phrases like `NOT_FOUND`, `inequivalent arg`, or `RESOURCE_LOCKED`. Distinguish **channel-level** errors from TCP/TLS drops or authentication failures before handshake completion.
 
-### Bước 2 — Kiểm tra đúng vhost và trạng thái tài nguyên
+### Step 2 — Inspect the Exact Vhost and Resource State
 
-Nếu có CLI và quyền trên broker:
+If you have CLI access and broker permissions:
 
 ```bash
-# Danh sách queue cùng những thuộc tính thường cần kiểm tra.
+# List queues and key properties to inspect.
 rabbitmqctl list_queues -p / name durable auto_delete arguments policy consumers
 
-# Chính sách quản lý TTL, giới hạn và dead-letter.
+# Policies governing TTL, limits, and dead-lettering.
 rabbitmqctl list_policies -p /
 
-# Exchange/binding để đối chiếu routing sau khi queue khai báo thành công.
+# Exchanges/bindings to verify routing once queue declaration succeeds.
 rabbitmqctl list_exchanges -p / name type
 rabbitmqctl list_bindings -p / source_name destination_name routing_key
 
-# Kiểm tra sức khỏe node/cluster khi lỗi xảy ra đồng thời với failover.
+# Check node/cluster health when errors coincide with failover.
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Tên cột và chi tiết CLI có thể khác nhau theo phiên bản RabbitMQ. Lệnh `list_queues` hiện thực cần quyền broker/CLI phù hợp và chỉ quan sát **queue có mặt trong phạm vi có thể truy cập**, không tự tạo queue thiếu. Kiểm tra queue type và số thành viên quorum bằng các công cụ hỗ trợ trên **đúng release**; đừng suy type từ việc queue có `durable=true`.
+Column names and CLI details can vary by RabbitMQ release. `list_queues` requires proper broker/CLI permissions and only reports **queues existing within the accessible scope**—it never creates missing queues. Inspect queue type and quorum members using tools matching your **exact release**; never infer type simply from `durable=true`.
 
-### Bước 3 — So sánh thuộc tính giữa ba nơi
+### Step 3 — Compare Attributes Across Three Places
 
-Đặt cạnh nhau:
+Place side by side:
 
-1. **Khai báo code:** Java `queueDeclare(...)`, Spring `QueueBuilder`, queue arguments.
-2. **Broker hiện tại:** queue đang tồn tại, type, durable, auto-delete, optional arguments, policy đang áp dụng.
-3. **Contract/hạ tầng mong muốn:** quyền sở hữu queue, vhost, cấu hình của mọi publisher/consumer, kế hoạch deploy.
+1. **Code declaration:** Java `queueDeclare(...)`, Spring `QueueBuilder`, queue arguments.
+2. **Current broker state:** existing queue, type, durable, auto-delete, optional arguments, active policies.
+3. **Desired contract/infrastructure:** queue ownership, vhost, every publisher/consumer's config, deployment plan.
 
-Nếu có `406`, phân biệt **khác khai báo client** với **khác chính sách broker**. Nên quản lý những optional arguments có thể thay đổi bằng policy khi phù hợp thay vì nhiều service cùng gắn giá trị cố định trái nhau.
+On `406`, distinguish **client declaration mismatch** from **broker policy difference**. Manage changeable optional arguments via policies where appropriate rather than letting multiple services hardcode conflicting values.
 
-### Bước 4 — Sửa đúng nguyên nhân
+### Step 4 — Fix the Root Cause
 
-- **`404`:** xác nhận có lỗi gõ tên, nhầm vhost, provisioning chưa hoàn tất hay queue tạm thời đã bị xóa. Tạo queue bằng quy trình sở hữu topology nếu đó thực sự là tài nguyên phải có.
-- **`405`:** xem queue có `exclusive` không, connection nào sở hữu, và thiết kế consumer có dùng nhầm queue tạm thời của service khác không.
-- **`406`:** thống nhất thuộc tính hoặc triển khai migration. Không “chữa” bằng cách mở liên tục channel mới trong vòng lặp.
+- **`404`:** check for typos, wrong vhost, incomplete provisioning, or deleted temporary queues. Create the queue via the topology owner if it must exist.
+- **`405`:** check if the queue is `exclusive`, which connection owns it, and whether consumers accidentally pointed at another service's temporary queue.
+- **`406`:** align attributes or run a migration. Never "fix" it by reopening channels in a tight loop.
 
-### Bước 5 — Xác minh đường xử lý end-to-end
+### Step 5 — Verify the End-to-End Processing Path
 
-Khi queue đã được provision đúng, kiểm tra **exchange**, **binding**, **routing key**, trạng thái publisher confirm/return, số consumer, `messages_ready` và `messages_unacknowledged`. Queue tồn tại chưa chứng minh message đã được route vào queue; còn một queue không có message chưa chứng minh publish thất bại, vì consumer có thể đã ACK ngay.
+Once the queue is properly provisioned, check **exchange**, **binding**, **routing key**, publisher confirm/return status, consumer count, `messages_ready`, and `messages_unacknowledged`. Queue existence alone does not prove messages routed into it; nor does an empty queue prove publishes failed, since consumers may have already ACKed them.
 
-## 10. Migration khi phải đổi thuộc tính hoặc loại queue
+## 10. Migrating When Queue Attributes or Type Must Change
 
-Ví dụ: hệ thống đang có classic queue `billing.orders`, muốn chuyển sang quorum queue để cải thiện khả năng chịu lỗi node. Đổi declaration hiện tại thành `x-queue-type=quorum` cho **cùng tên** không phải phương án migration an toàn.
+Example: the system has classic queue `billing.orders` and wants to move to a quorum queue for better node fault tolerance. Changing the current declaration to `x-queue-type=quorum` on the **same name** is not a safe migration strategy.
 
-Một quy trình triển khai điển hình:
+A typical rollout process:
 
-1. **Kiểm kê:** snapshot định nghĩa queue hiện tại, policy, bindings, consumers, backlog, routing và quyền. Kiểm tra yêu cầu downtime và thứ tự xử lý.
-2. **Tạo queue mới:** ví dụ `billing.orders.v2` với quorum type, durable, DLX, TTL và các arguments được phiên bản RabbitMQ hỗ trợ.
-3. **Chuẩn bị consumer:** triển khai phiên bản hiểu cả message cũ/mới, có event ID ổn định và xử lý idempotent. Đo throughput, retry, consumer acknowledgements.
-4. **Chuyển tuyến có chủ đích:** cập nhật bindings/publisher theo kế hoạch. Nếu cả hai queue cùng được bind vào một luồng publish, một event có thể xuất hiện ở **cả hai queue**; phải tính đến xử lý trùng hoặc điểm cắt rõ ràng.
-5. **Xử lý backlog:** có kế hoạch drain, di chuyển message hoặc tiếp tục phục vụ queue cũ cho tới khi hết. Không xóa queue cũ khi còn message chưa xử lý hoặc chưa xác định kết quả.
-6. **Giám sát và đối soát:** theo dõi publish confirm, returns khi unroutable, số message ready/unacked, consumer lag, DLQ, quorum health và kết quả nghiệp vụ.
-7. **Hoàn tất/rollback:** chỉ bỏ queue/binding cũ sau khi xác minh không còn client phụ thuộc và dữ liệu đã được xử lý. Chuẩn bị phương án rollback **không giả định tự động đổi ngược queue type**.
+1. **Inventory:** snapshot current queue definition, policies, bindings, consumers, backlog, routing, and permissions. Review downtime tolerances and ordering requirements.
+2. **Create the new queue:** e.g., `billing.orders.v2` with quorum type, durable, DLX, TTL, and arguments supported by your RabbitMQ version.
+3. **Prepare consumers:** deploy a version understanding both old/new messages, with stable event IDs and idempotent handling. Benchmark throughput, retries, and consumer acknowledgements.
+4. **Shift routing intentionally:** update bindings/publishers as planned. If both queues are simultaneously bound to the same publish stream, one event can land in **both queues**, requiring duplicate handling or a clean cutover point.
+5. **Drain backlog:** plan to drain, move messages, or continue serving the old queue until empty. Never delete the old queue while unprocessed messages or uncertain outcomes remain.
+6. **Monitor and reconcile:** watch publish confirms, unroutable returns, ready/unacked counts, consumer lag, DLQ, quorum health, and business outcomes.
+7. **Finalize/rollback:** remove old bindings and queues only after confirming no dependent clients remain and data is processed. Prepare a rollback plan **without assuming you can convert queue types backward in place**.
 
-### Vì sao cần idempotency khi migration?
+### Why Is Idempotency Required During Migration?
 
-Một publish đã vào queue cũ có thể được chuyển/republish sang queue mới; hoặc producer có thể retry khi mất connection trước khi nhận publisher confirm. Nếu consumer xử lý xong business transaction nhưng ACK chưa tới broker, message có thể được giao lại. Những tình huống đó có thể gây duplicate **ngay cả khi queue đã khai báo hoàn toàn đúng**.
+A message published to the old queue might be forwarded/republished to the new queue; or a producer might retry after losing connection before getting a publisher confirm. If a consumer commits a business transaction but its ACK fails to reach the broker, the message can be redelivered. These cases can create duplicates **even when queues are declared flawlessly**.
 
-Hãy truyền `eventId` ổn định, ghi nhận kết quả xử lý theo một transaction phù hợp và tách xử lý lỗi tạm thời (DB/KMS/API) khỏi lỗi message không hợp lệ. Dùng retry có giới hạn, backoff và dead-letter theo chính sách; quorum queue không tự bảo đảm exactly-once ở cấp nghiệp vụ.
+Pass a stable `eventId`, record processing outcomes within an appropriate transaction, and separate transient errors (DB/KMS/API) from malformed messages. Use bounded retries, backoff, and dead-lettering per policy; quorum queues do not automatically guarantee business-level exactly-once execution.
 
-## 11. Lỗi thường gặp trong hệ thống Java/Spring AMQP
+## 11. Common Pitfalls in Java / Spring AMQP Systems
 
-| Biểu hiện | Nguyên nhân hay gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Investigate |
 | --- | --- | --- |
-| `PRECONDITION_FAILED - inequivalent arg 'durable'` | Hai service khai báo cùng queue khác `durable` | So sánh code, Spring bean và queue hiện hữu |
-| `inequivalent arg 'x-queue-type'` hoặc type không như mong đợi | Có khác biệt giữa classic/quorum hoặc default queue type | Kiểm tra type hiện tại, policy/cấu hình, release, tạo queue mới nếu cần |
-| `NOT_FOUND - no queue ...` ở passive | Sai vhost/tên hoặc queue chưa được provision | Kiểm tra connection factory, vhost, tên queue, deployment order |
-| `RESOURCE_LOCKED` | Queue exclusive đang thuộc connection khác | Xem lifecycle và tên queue, tránh chia sẻ exclusive queue |
-| Ứng dụng khởi động được nhưng consumer không nhận | Queue tồn tại nhưng binding/routing key không đúng hoặc consumer chưa chạy | Kiểm tra exchanges/bindings/consumers và listener status |
-| App restart liên tục khi khai báo queue | Lỗi cấu hình topology cố định bị retry nhiều lần | Dừng vòng lặp, đọc exception đầu tiên, sửa contract |
-| Consumer rời đi thì queue biến mất | Queue auto-delete/exclusive theo lifecycle | Chọn durable named queue nếu cần giữ backlog khi offline |
-| Queue durable vẫn mất message khi sự cố | Nhầm lifecycle queue với độ bền message | Xem delivery mode, confirms, queue type, storage và cluster |
-| Queue thụ động kiểm tra OK nhưng thiếu DLX | Passive chỉ xác nhận tồn tại | Đối chiếu arguments/policy và kiểm thử redelivery/DLQ |
-| Cùng topology nhưng staging và production khác | Default queue type, policies hoặc phiên bản RabbitMQ khác | Ghi rõ version/contract, quản lý definitions và tests triển khai |
+| `PRECONDITION_FAILED - inequivalent arg 'durable'` | Two services declare the same queue with different `durable` | Compare code, Spring beans, and existing queue |
+| `inequivalent arg 'x-queue-type'` or unexpected type | Classic/quorum mismatch or default queue type difference | Check current type, policies/config, release; create new queue if needed |
+| `NOT_FOUND - no queue ...` on passive | Wrong vhost/name or queue not yet provisioned | Check connection factory, vhost, queue name, deployment order |
+| `RESOURCE_LOCKED` | Exclusive queue owned by another connection | Check lifecycle and queue names; avoid sharing exclusive queues |
+| App starts fine yet consumers receive nothing | Queue exists but binding/routing key wrong or consumer not running | Check exchanges/bindings/consumers and listener status |
+| App crash-loops on queue declaration | Fixed topology conflict retried repeatedly | Stop the loop, inspect first exception, fix contract |
+| Queue vanishes when consumer leaves | Auto-delete/exclusive lifecycle triggered | Choose durable named queue to retain offline backlog |
+| Durable queue still loses messages on failure | Confused queue lifecycle with message durability | Check delivery mode, confirms, queue type, storage, and cluster |
+| Passive check passes yet DLX is missing | Passive only confirms existence | Cross-check arguments/policies and test redelivery/DLQ |
+| Same topology behaves differently in staging vs. prod | Different default queue type, policies, or RabbitMQ version | Document version/contract, manage definitions, and run deploy tests |
 
-## 12. Bài tập thực hành và tự kiểm tra
+## 12. Practice Scenarios and Self-Check
 
-**Tình huống A — Hai service cùng khai báo queue:** Billing Service khai báo `billing.orders` là durable, Payment Service khai báo cùng tên non-durable. Lỗi gì có thể xảy ra? Channel nào bị đóng? Vì sao đổi tên tạm hoặc restart pod không giải quyết ownership topology?
+**Scenario A — Two services declaring the same queue:** Billing Service declares `billing.orders` as durable; Payment Service declares the same name as non-durable. What error can happen? Which channel closes? Why won't renaming temporarily or restarting pods solve topology ownership?
 
-**Tình huống B — Passive kiểm tra queue thiếu:** Một health check gọi `queueDeclarePassive("billing.orders")` và nhận `404 NOT_FOUND`. Nó có tạo queue để service tiếp tục chạy không? Vì sao kiểm tra lại trên channel vừa bị đóng là không hợp lệ?
+**Scenario B — Passive check for a missing queue:** A health check calls `queueDeclarePassive("billing.orders")` and gets `404 NOT_FOUND`. Does it create the queue so the service can proceed? Why is retrying on the newly closed channel invalid?
 
-**Tình huống C — Cùng tên nhưng khác vhost:** Publisher dùng vhost `/production`, consumer dùng `/staging`, cả hai thấy queue `billing.orders`. Hai service có nhận chung message không? Làm sao tìm đúng vhost từ connection config?
+**Scenario C — Same name, different vhosts:** Publisher uses vhost `/production`, consumer uses `/staging`, both see a queue named `billing.orders`. Will the two services exchange messages? How do you locate the exact vhost from connection config?
 
-**Tình huống D — Đổi loại queue:** Ops muốn thay classic queue sang quorum queue với cùng tên, trong khi vẫn còn backlog 50.000 messages. Vì sao redeclare không phải bước migration? Những biện pháp nào giảm mất/trùng message?
+**Scenario D — Changing queue type:** Ops wants to replace a classic queue with a quorum queue under the same name while 50,000 messages sit in backlog. Why is redeclaring not a migration step? Which measures reduce message loss/duplication?
 
-**Tình huống E — Không có lỗi declare nhưng dữ liệu không tới:** `queueDeclarePassive` thành công, `queueDeclare` tương đương cũng thành công, nhưng publisher gửi `orders.created` mà queue không tăng. Bạn cần kiểm tra các thành phần nào ngoài queue, và publisher nên xử lý `basic.return` ra sao?
+**Scenario E — No declare errors yet data never arrives:** `queueDeclarePassive` succeeds and equivalent `queueDeclare` succeeds, yet the publisher sends `orders.created` and queue depth stays zero. What components beyond the queue must you inspect, and how should the publisher handle `basic.return`?
 
-**Tình huống F — Queue exclusive bị khóa:** Hai instance của cùng ứng dụng dùng một queue exclusive tên cố định. Instance đầu hoạt động, instance sau gặp `RESOURCE_LOCKED`. Bạn thay đổi thiết kế queue như thế nào nếu muốn cả hai instance cùng làm worker?
+**Scenario F — Locked exclusive queue:** Two instances of the same application use a fixed-name exclusive queue. The first instance runs; the second hits `RESOURCE_LOCKED`. How would you redesign the queue so both instances act as workers?
 
-**Câu hỏi nhanh:**
+**Quick Questions:**
 
-1. Active queue declaration có thể tạo tài nguyên trong trường hợp nào?
-2. Passive queue declaration có kiểm tra `durable`, `x-queue-type` và `x-dead-letter-exchange` như kỳ vọng không?
-3. `404 NOT_FOUND`, `405 RESOURCE_LOCKED` và `406 PRECONDITION_FAILED` thường gợi ý ba nguyên nhân nào?
-4. Vì sao channel đóng do `406` không đồng nghĩa toàn bộ AMQP connection đã mất?
-5. Khi nào dùng queue/server-generated exclusive tạm thời? Khi nào cần durable named queue?
-6. Sự khác nhau giữa queue durable, persistent message, publisher confirm và quorum replication là gì?
-7. Trong Spring AMQP, Bean `Queue`, `RabbitAdmin` và listener container có vai trò gì khi khởi động/reconnect?
-8. Những bước nào bắt buộc trước khi xóa queue cũ trong migration sang quorum?
+1. Under what condition can an active queue declaration create a resource?
+2. Does passive queue declaration check `durable`, `x-queue-type`, and `x-dead-letter-exchange` as expected?
+3. Which three root causes do `404 NOT_FOUND`, `405 RESOURCE_LOCKED`, and `406 PRECONDITION_FAILED` typically suggest?
+4. Why does a channel closed by `406` not mean the entire AMQP connection is lost?
+5. When should you use temporary server-generated/exclusive queues? When do you need durable named queues?
+6. What is the difference between a durable queue, a persistent message, a publisher confirm, and quorum replication?
+7. In Spring AMQP, what roles do `Queue` beans, `RabbitAdmin`, and listener containers play on startup/reconnect?
+8. Which mandatory steps come before deleting the old queue during a migration to quorum?
 
-## 13. Ghi nhớ
+## 13. Key Takeaway
 
-**Khai báo chủ động (`queue.declare` với `passive=false`) có thể tạo queue hoặc đối chiếu thuộc tính với queue đã tồn tại; khai báo thụ động (`passive=true`) chỉ xác nhận tài nguyên tồn tại và không tự tạo queue.** Khi active declaration khác các thuộc tính bắt buộc tương đương, RabbitMQ thường đóng channel bằng `406 PRECONDITION_FAILED`; passive declaration với queue không tồn tại thường dẫn đến `404 NOT_FOUND`; queue exclusive do connection khác sở hữu có thể dẫn đến `405 RESOURCE_LOCKED`. Không khắc phục các lỗi này bằng retry vô hạn hay xóa queue production một cách tùy tiện. Hãy thống nhất ownership topology, version, policy và contract của mọi service; tạo queue mới khi cần thay đổi đặc tính bất biến; rồi kiểm tra toàn bộ exchange, binding, routing, publisher confirm, consumer ACK, retry/dead-letter và khả năng chịu lỗi của queue để bảo vệ dữ liệu nghiệp vụ.
+**Active declaration (`queue.declare` with `passive=false`) can create a queue or verify attribute equivalence against an existing queue; passive declaration (`passive=true`) only confirms existence and never creates a queue.** When an active declaration differs on required equivalent attributes, RabbitMQ typically closes the channel with `406 PRECONDITION_FAILED`; passive declaration on a missing queue typically produces `404 NOT_FOUND`; accessing an exclusive queue owned by another connection can cause `405 RESOURCE_LOCKED`. Do not fix these errors with infinite retries or by arbitrarily deleting production queues. Align topology ownership, versions, policies, and contracts across all services; create a new queue when immutable properties must change; and verify the entire exchange, binding, routing, publisher confirm, consumer ACK, retry/dead-letter, and queue fault-tolerance chain to protect business data.

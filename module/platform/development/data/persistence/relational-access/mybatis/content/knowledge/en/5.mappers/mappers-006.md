@@ -1,23 +1,23 @@
-# Kiểu trả về của thao tác insert, update và delete
+# Return Types for Insert, Update, and Delete Operations
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một phương thức Mapper ghi dữ liệu có thể trả về `int`, `long`, `boolean` hoặc `void`, nhưng các kiểu này không có nghĩa giống nhau. Đặc biệt, giá trị trả về của một `INSERT` thông thường không tự trở thành khóa chính của bản ghi mới, và số dòng ảnh hưởng không chứng minh giao dịch đã commit.
+A write Mapper method can return `int`, `long`, `boolean`, or `void`, yet these types do not mean the same thing. In particular, the return value of a standard `INSERT` does not automatically become the primary key of the new record, and an affected row count does not prove that a transaction has committed.
 
-Bài thuộc chương **Mapper** của module **MYBATIS**, tập trung vào hợp đồng trả về của thao tác ghi khi lập trình viên chủ động viết SQL. Nội dung liên hệ với ánh xạ tham số, `SqlSession`, khóa sinh tự động, giao dịch, batch, kiểm thử và cách đưa kết quả dữ liệu lên tầng nghiệp vụ.
+This lesson belongs to the **Mapper** chapter of the **MYBATIS** module and focuses on the return contract of write operations when developers actively write SQL. It connects with parameter mapping, `SqlSession`, auto-generated keys, transactions, batching, testing, and passing data results up to the business layer.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn kiểu trả về phù hợp cho `insert`, `update`, `delete` thông thường.
-- Phân biệt số dòng ảnh hưởng, khóa được sinh và đối tượng dữ liệu trả về từ SQL.
-- Diễn giải đúng các trường hợp 0, 1 và nhiều dòng ảnh hưởng.
-- Dùng số dòng ảnh hưởng để kiểm tra cập nhật có điều kiện và khóa lạc quan.
-- Tránh áp dụng quy tắc trả về của executor thông thường cho batch.
-- Thiết kế kiểm thử xác nhận cả giá trị trả về lẫn trạng thái dữ liệu.
+- Choose appropriate return types for standard `insert`, `update`, and `delete`.
+- Distinguish affected row counts, generated keys, and data objects returned from SQL.
+- Correctly interpret 0, 1, and multi-row affected counts.
+- Use affected row counts to verify conditional updates and optimistic locking.
+- Avoid applying normal executor return rules to batch execution.
+- Design tests verifying both return values and persisted data state.
 
-## 1. Kết quả cơ bản của thao tác ghi là số dòng ảnh hưởng
+## 1. The Basic Result of a Write Operation Is the Affected Row Count
 
-Xét Mapper:
+Consider the Mapper:
 
 ```java
 public interface CustomerMapper {
@@ -27,99 +27,99 @@ public interface CustomerMapper {
 }
 ```
 
-Trong đường thực thi DML thông thường, MyBatis nhận update count từ JDBC rồi chuyển nó sang kiểu trả về mà phương thức Mapper hỗ trợ.
+In the standard DML execution path, MyBatis receives the update count from JDBC and converts it to the supported return type on the Mapper method.
 
 ```mermaid
 flowchart TD
-    A[Gọi phương thức Mapper] --> B[MappedStatement INSERT / UPDATE / DELETE]
-    B --> C[Thực thi qua JDBC]
+    A[Invoke Mapper method] --> B[MappedStatement INSERT / UPDATE / DELETE]
+    B --> C[Execute via JDBC]
     C --> D[Update count]
-    D --> E[int hoặc Integer]
-    D --> F[long hoặc Long]
-    D --> G[boolean hoặc Boolean: count lớn hơn 0]
-    D --> H[void: bỏ giá trị trả về]
-    C --> K[Cơ chế lấy khóa sinh nếu được cấu hình]
-    K --> P[Gán khóa vào đối tượng tham số]
+    D --> E[int or Integer]
+    D --> F[long or Long]
+    D --> G[boolean or Boolean: count greater than 0]
+    D --> H[void: discard return value]
+    C --> K[Generated key retrieval if configured]
+    K --> P[Assign key onto parameter object]
 ```
 
-Sơ đồ áp dụng cho thao tác ghi thông thường, chẳng hạn dùng `ExecutorType.SIMPLE`. Batch và SQL có result set cần được xem riêng ở các mục sau.
+This diagram applies to normal write operations, such as using `ExecutorType.SIMPLE`. Batching and SQL statements that return a result set are covered separately in later sections.
 
-Ba câu hỏi cần tách biệt:
+Three questions must be kept separate:
 
-1. Câu lệnh đã tác động bao nhiêu dòng theo cách JDBC/hệ quản trị báo cáo?
-2. Nếu có khóa sinh, khóa đó được lấy và đưa vào đâu?
-3. Giao dịch chứa câu lệnh đã được commit hay chưa?
+1. How many rows did the statement affect as reported by JDBC/DBMS?
+2. If there is a generated key, how is it retrieved and where is it placed?
+3. Has the transaction containing the statement been committed yet?
 
-Không dùng một giá trị trả về để trả lời thay cho cả ba câu hỏi.
+Do not use a single return value to answer all three questions.
 
-## 2. Các kiểu trả về được hỗ trợ cho DML thông thường
+## 2. Supported Return Types for Standard DML
 
-| Kiểu phương thức | Ý nghĩa trong đường trả về DML thông thường | Ví dụ |
+| Method Type | Meaning in Standard DML Return Path | Example |
 |---|---|---|
-| `int`, `Integer` | Số dòng ảnh hưởng | 0, 1, 5 |
-| `long`, `Long` | Số đếm được chuyển sang kiểu long | 0L, 1L, 5L |
-| `boolean`, `Boolean` | `true` khi số đếm lớn hơn 0; ngược lại `false` | Có ít nhất một dòng ảnh hưởng |
-| `void` | Vẫn thực thi câu lệnh nhưng bỏ số đếm | Bên gọi không nhận count |
+| `int`, `Integer` | Affected row count | 0, 1, 5 |
+| `long`, `Long` | Count converted to long | 0L, 1L, 5L |
+| `boolean`, `Boolean` | `true` when count > 0; otherwise `false` | At least one row affected |
+| `void` | Still executes statement, discards count | Caller receives no count |
 
-Đối với Mapper DML thông thường, đây là tập kiểu cần nhớ. Không tự thay bằng `short`, `double`, `String`, `Customer`, `Optional<Customer>` hoặc `Optional<Integer>` rồi kỳ vọng MyBatis chuyển đổi số đếm tùy ý.
+For standard DML Mappers, this is the set of types to remember. Do not arbitrarily replace them with `short`, `double`, `String`, `Customer`, `Optional<Customer>`, or `Optional<Integer>` expecting MyBatis to convert the count freely.
 
-### 2.1. `int` và `Integer`
+### 2.1. `int` and `Integer`
 
 ```java
 int deleteById(@Param("id") long id);
 ```
 
-hoặc:
+or:
 
 ```java
 Integer deleteById(@Param("id") long id);
 ```
 
-Ở đường thực thi thành công thông thường, cả hai biểu diễn số đếm. Wrapper `Integer` không làm cho “không xóa được dòng nào” trở thành `null`: số đếm 0 vẫn được đóng hộp thành `Integer` có giá trị 0.
+On a normal successful execution path, both represent the count. Wrapper `Integer` does not turn "zero rows deleted" into `null`: a count of 0 is boxed into an `Integer` with value 0.
 
-Nếu driver hoặc hệ quản trị báo lỗi, phương thức có thể ném ngoại lệ. Không coi `null` hoặc 0 là cơ chế thay thế mọi lỗi SQL.
+If the driver or DBMS reports an error, the method can throw an exception. Do not treat `null` or 0 as a replacement for all SQL errors.
 
-### 2.2. `long` không phải một API đếm lớn khác
+### 2.2. `long` Is Not a Different Large-Update API
 
 ```java
 long deleteExpired(@Param("cutoff") java.time.LocalDateTime cutoff);
 ```
 
-MyBatis hỗ trợ kiểu trả về này bằng cách chuyển số đếm trong đường thực thi Mapper sang `long`. Chỉ đổi chữ ký từ `int` sang `long` không có nghĩa MyBatis tự chuyển sang API JDBC large update hoặc bảo đảm đếm được vượt giới hạn của đường số đếm gốc.
+MyBatis supports this return type by converting the count in the Mapper execution path to `long`. Simply changing the signature from `int` to `long` does not mean MyBatis automatically switches to JDBC large-update APIs or guarantees counting beyond the underlying count path's limits.
 
-Chọn `long` có thể phù hợp với hợp đồng của ứng dụng, nhưng không dùng nó làm bằng chứng đã có cơ chế xử lý số dòng cực lớn.
+Choosing `long` may match an application contract, but do not treat it as proof that extreme row counts are handled differently.
 
-### 2.3. `boolean` làm mất thông tin
+### 2.3. `boolean` Loses Information
 
 ```java
 boolean deleteById(@Param("id") long id);
 ```
 
-Với số đếm 0, kết quả là `false`; với 1 hoặc nhiều hơn, kết quả là `true`.
+With count 0, the result is `false`; with 1 or more, the result is `true`.
 
-Điều này thuận tiện nếu bên gọi chỉ quan tâm có dòng nào bị tác động. Nó không phân biệt:
+This is convenient when the caller only cares whether any row was affected. It does not distinguish:
 
 ```text
-1 dòng bị xóa
-10 dòng bị xóa
-10.000 dòng bị xóa
+1 row deleted
+10 rows deleted
+10,000 rows deleted
 ```
 
-Nếu nghiệp vụ yêu cầu đúng một dòng, nên trả số đếm và kiểm tra `affected == 1`. `boolean` không phát hiện trường hợp SQL vô tình tác động nhiều dòng theo cách đó.
+If business logic requires exactly one row, return the count and assert `affected == 1`. `boolean` cannot detect when SQL accidentally affects multiple rows that way.
 
-### 2.4. `void` không có nghĩa bỏ qua lỗi
+### 2.4. `void` Does Not Mean Ignoring Errors
 
 ```java
 void insertAudit(AuditEntry entry);
 ```
 
-Câu lệnh vẫn được thực thi. Lỗi kết nối, lỗi cú pháp hoặc vi phạm ràng buộc vẫn có thể truyền ra dưới dạng ngoại lệ. `void` chỉ bỏ giá trị count, không tự commit, không tự rollback và không làm thao tác trở thành bất đồng bộ.
+The statement still executes. Connection failures, syntax errors, or constraint violations still propagate as exceptions. `void` only discards the count; it does not auto-commit, auto-rollback, or make the operation asynchronous.
 
-Khi cần kiểm tra “đã ghi đúng một bản ghi kiểm toán”, `int` thường thể hiện hợp đồng rõ hơn `void`.
+When verifying "exactly one audit record was written," `int` usually expresses the contract more clearly than `void`.
 
-## 3. Chữ ký Java phải khớp loại statement thực tế
+## 3. Java Signature Must Match the Actual Statement Type
 
-Tên phương thức không quyết định loại thao tác. Với XML:
+Method names do not decide the operation type. With XML:
 
 ```xml
 <update id="changeEmail">
@@ -129,65 +129,65 @@ Tên phương thức không quyết định loại thao tác. Với XML:
 </update>
 ```
 
-MyBatis nhận diện đây là statement UPDATE vì cấu hình, không vì tên có chữ `update` hay `change`.
+MyBatis recognizes this as an UPDATE statement from configuration, not because the name contains `update` or `change`.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 int changeEmail(Customer customer);
 ```
 
-Ví dụ không phù hợp với hợp đồng DML thông thường:
+Unsuitable for standard DML contract:
 
 ```java
 Customer changeEmail(Customer customer);
 ```
 
-Không thêm `resultType="example.Customer"` vào `<update>` hoặc `<insert>` để cố đổi update count thành đối tượng. Những phần tử ghi thông thường không được dùng như một `<select>` ánh xạ result set theo cách đó.
+Do not add `resultType="example.Customer"` to `<update>` or `<insert>` trying to turn an update count into an object. Standard write elements are not used like a `<select>` mapping a result set in that manner.
 
-Muốn có đối tượng sau khi ghi, ứng dụng có thể:
+To obtain an object after writing, the application can:
 
-- Đọc lại dữ liệu bằng một truy vấn riêng.
-- Trả đối tượng đã được tầng service quản lý, với phạm vi dữ liệu được xác định rõ.
-- Dùng một câu SQL ghi có trả result set và cấu hình phù hợp, nếu hệ quản trị cùng phiên bản MyBatis hỗ trợ.
+- Re-read the data with a separate query.
+- Return the object managed by the service layer, with clear data scope.
+- Use a write SQL statement that returns a result set with appropriate configuration, if supported by the DBMS and MyBatis version.
 
-Ba cách có hợp đồng và số lần truy cập dữ liệu khác nhau.
+These three approaches have different contracts and numbers of database round trips.
 
-## 4. Hiểu đúng số đếm 0, 1 và nhiều dòng
+## 4. Interpreting Counts of 0, 1, and Many Rows
 
-### 4.1. Giá trị 1
+### 4.1. Value 1
 
-Với một câu `INSERT` một dòng hoặc `UPDATE` theo khóa chính, số đếm 1 thường là điều bên gọi mong đợi.
+For a single-row `INSERT` or primary-key `UPDATE`, a count of 1 is usually what the caller expects.
 
 ```java
 int affected = mapper.updateEmail(customer);
 if (affected != 1) {
-    throw new IllegalStateException("Không cập nhật được đúng một khách hàng");
+    throw new IllegalStateException("Failed to update exactly one customer");
 }
 ```
 
-Tuy nhiên, 1 chỉ mô tả số đếm của câu lệnh. Nó không tự chứng minh:
+However, 1 only describes the statement's count. It does not by itself prove:
 
-- Cập nhật đúng khách hàng theo quyền của người dùng.
-- Mọi trường dữ liệu đã được lưu đúng.
-- Các thao tác khác trong cùng nghiệp vụ thành công.
-- Commit đã hoàn tất.
+- The right customer was updated under user authorization rules.
+- Every field was saved properly.
+- Other operations in the same business workflow succeeded.
+- The commit completed.
 
-Một câu SQL thiếu điều kiện tenant vẫn có thể tác động đúng một dòng và vi phạm yêu cầu phân quyền.
+An SQL statement missing a tenant condition can still affect exactly one row while violating authorization requirements.
 
-### 4.2. Giá trị 0
+### 4.2. Value 0
 
-Số đếm 0 có thể xuất hiện vì:
+A count of 0 can occur because:
 
-- Không có bản ghi khớp điều kiện.
-- Bản ghi đã bị xóa trước đó.
-- Trạng thái hiện tại không thỏa điều kiện cập nhật.
-- Phiên bản khóa lạc quan đã thay đổi.
-- Cách hệ quản trị/driver báo cáo update count phân biệt dòng khớp với dòng thực sự thay đổi.
+- No record matched the condition.
+- The record was already deleted earlier.
+- The current status does not satisfy the update condition.
+- The optimistic locking version changed.
+- The DBMS/driver's update-count reporting distinguishes matched rows from actually modified rows.
 
-Do đó, “0 luôn có nghĩa bản ghi không tồn tại” là kết luận quá mạnh.
+Hence, "0 always means the record does not exist" is too strong a conclusion.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE orders
@@ -196,26 +196,26 @@ WHERE id = ?
   AND status = 'NEW'
 ```
 
-Số đếm 0 chưa phân biệt được đơn không tồn tại với đơn đã chuyển trạng thái. Tầng nghiệp vụ cần quyết định có thật sự cần phân biệt hay chỉ trả thông báo “không thể hủy trong trạng thái hiện tại”.
+Count 0 does not distinguish a non-existent order from an order whose status already changed. The business layer must decide whether distinguishing them is genuinely needed or simply reporting "cannot cancel in current status."
 
-### 4.3. Giá trị lớn hơn 1
+### 4.3. Value Greater Than 1
 
-Với một thao tác theo tập hợp, nhiều dòng có thể hoàn toàn hợp lệ:
+For a set-based operation, multiple rows can be completely valid:
 
 ```sql
 DELETE FROM login_tokens
 WHERE expires_at < ?
 ```
 
-Với thao tác đáng lẽ chỉ sửa một đối tượng, count lớn hơn 1 là tín hiệu cần kiểm tra điều kiện SQL, khóa và thiết kế schema.
+For an operation meant to modify only one entity, a count greater than 1 is a signal to inspect SQL conditions, keys, and schema design.
 
-Trong giao dịch không auto-commit, ứng dụng có thể phát hiện điều kiện count không đạt rồi rollback toàn bộ đơn vị công việc. Nếu đã auto-commit từng lệnh, kiểm tra count sau đó không tự hoàn tác các thay đổi đã commit.
+In a non-auto-commit transaction, the application can detect an invalid count and roll back the entire unit of work. If statements auto-commit individually, checking the count afterward does not undo already-committed changes.
 
-## 5. Ví dụ xuyên suốt: tạo và sửa khách hàng
+## 5. End-to-End Example: Creating and Updating a Customer
 
-Ví dụ dùng PostgreSQL, MyBatis thuần và executor thông thường. Giả sử `SqlSessionFactory` đã được cấu hình, Mapper đã được đăng ký, driver tương thích có trên runtime classpath.
+This example uses PostgreSQL, plain MyBatis, and the standard executor. Assume `SqlSessionFactory` is configured, the Mapper is registered, and a compatible driver is on the runtime classpath.
 
-### 5.1. Bảng dữ liệu
+### 5.1. Data Table
 
 ```sql
 CREATE TABLE customers (
@@ -225,7 +225,7 @@ CREATE TABLE customers (
 );
 ```
 
-Đây là SQL cho PostgreSQL của ví dụ. Với hệ quản trị khác, cú pháp sinh khóa và khả năng trả khóa cần được cấu hình tương ứng.
+This is PostgreSQL SQL for the example. For other DBMSs, key-generation syntax and key-return capabilities must be configured accordingly.
 
 ### 5.2. JavaBean
 
@@ -248,7 +248,7 @@ public class Customer {
 }
 ```
 
-### 5.3. Mapper interface
+### 5.3. Mapper Interface
 
 ```java
 package example;
@@ -313,16 +313,16 @@ public interface CustomerMapper {
 </mapper>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `insert` trả count và đồng thời có thể gán khóa sinh vào `customer.id`.
-- `updateEmail` trả count để bên gọi kiểm tra điều kiện phiên bản.
-- `deleteById` trả count để phân biệt có dòng khớp hay không.
-- `findById` là SELECT nên trả đối tượng được ánh xạ, có hợp đồng khác với ba thao tác ghi.
+- `insert` returns the count while populating the generated key into `customer.id`.
+- `updateEmail` returns the count so the caller can check the version condition.
+- `deleteById` returns the count to distinguish whether a row matched.
+- `findById` is a SELECT, so it returns a mapped object, having a different contract from the three write operations.
 
-## 6. Khóa sinh tự động không phải giá trị count
+## 6. Auto-Generated Keys Are Not the Count Value
 
-### 6.1. Hai đường kết quả tách biệt
+### 6.1. Two Separate Result Channels
 
 ```java
 Customer customer = new Customer();
@@ -332,34 +332,34 @@ int affected = mapper.insert(customer);
 Long generatedId = customer.getId();
 ```
 
-Có thể nhận:
+You might observe:
 
 ```text
 affected = 1
 generatedId = 847
 ```
 
-Không có mâu thuẫn: một bản ghi được thêm và khóa của nó là 847.
+There is no contradiction: one record was inserted and its key is 847.
 
-Nếu đổi chữ ký thành:
+If the signature is changed to:
 
 ```java
 Long insert(Customer customer);
 ```
 
-thì trong đường DML thông thường, kết quả vẫn là số đếm được chuyển thành `Long`, chẳng hạn `1L`; không tự trở thành `847L`.
+then in the standard DML path, the result is still the count converted to `Long`, such as `1L`; it does not become `847L`.
 
-`keyProperty` chỉ nơi MyBatis gán khóa trong đối tượng tham số. `useGeneratedKeys` yêu cầu dùng khả năng lấy khóa của JDBC, còn cách sinh khóa thực tế thuộc schema và hệ quản trị.
+`keyProperty` tells MyBatis where to assign the key on the parameter object. `useGeneratedKeys` requests JDBC key-retrieval capability, while actual key generation belongs to the schema and DBMS.
 
-### 6.2. Khi tham số được đặt tên bằng @Param
+### 6.2. When the Parameter Is Named with @Param
 
-Nếu chữ ký đổi thành:
+If the signature changes to:
 
 ```java
 int insert(@Param("customer") Customer customer);
 ```
 
-thì XML cần tham chiếu theo cấu trúc tham số tương ứng:
+then XML must reference it according to that parameter structure:
 
 ```xml
 <insert id="insert"
@@ -371,31 +371,31 @@ thì XML cần tham chiếu theo cấu trúc tham số tương ứng:
 </insert>
 ```
 
-Đây là một biến thể thay cho phương thức `insert(Customer customer)` ban đầu. Không khai báo hai phương thức overload cùng tên chỉ để dùng cả hai mẫu.
+This is an alternative replacing the original `insert(Customer customer)` method. Do not declare two overloaded methods with the same name just to support both styles.
 
-### 6.3. selectKey cũng là cơ chế gán khóa
+### 6.3. selectKey Is Also a Key-Assignment Mechanism
 
-`selectKey` có thể dùng để lấy hoặc chuẩn bị khóa theo cách phù hợp hệ quản trị. Nó không đổi ý nghĩa count trả về của phương thức DML thông thường.
+`selectKey` can be used to fetch or prepare a key in a DBMS-appropriate way. It does not change the count return semantics of a standard DML method.
 
-Nếu khóa được gán trước khi câu INSERT chạy, đối tượng có thể đã mang ID dù INSERT về sau thất bại. Nếu khóa được trả sau khi thực thi, đối tượng cũng có thể giữ ID dù giao dịch sau đó rollback.
+If the key is assigned before the INSERT runs, the object may already carry an ID even if the INSERT subsequently fails. If the key is returned after execution, the object can also retain the ID even if the transaction later rolls back.
 
-Do vậy:
-
-```text
-customer.id khác null
-```
-
-không chứng minh:
+Therefore:
 
 ```text
-bản ghi đã tồn tại bền vững sau commit
+customer.id is not null
 ```
 
-Rollback cơ sở dữ liệu không tự xóa giá trị ID đã được gán vào đối tượng Java.
+does not prove:
 
-## 7. Để service trả ID, Mapper vẫn có thể trả count
+```text
+the record exists durably after commit
+```
 
-Tầng service có thể tạo một hợp đồng khác phù hợp ứng dụng:
+A database rollback does not automatically clear an ID value already assigned to a Java object.
+
+## 7. To Let the Service Return the ID, the Mapper Can Still Return Count
+
+The service layer can expose a different contract suited to the application:
 
 ```java
 package example;
@@ -412,7 +412,7 @@ public class CustomerService {
 
     public long create(String email) {
         if (email == null || email.trim().isEmpty()) {
-            throw new IllegalArgumentException("Email không được rỗng");
+            throw new IllegalArgumentException("Email cannot be empty");
         }
 
         Customer customer = new Customer();
@@ -423,10 +423,10 @@ public class CustomerService {
                 CustomerMapper mapper = session.getMapper(CustomerMapper.class);
                 int affected = mapper.insert(customer);
                 if (affected != 1) {
-                    throw new IllegalStateException("Không thêm được đúng một dòng");
+                    throw new IllegalStateException("Failed to insert exactly one row");
                 }
                 if (customer.getId() == null) {
-                    throw new IllegalStateException("Không nhận được khóa sinh");
+                    throw new IllegalStateException("Did not receive generated key");
                 }
                 session.commit();
                 return customer.getId();
@@ -443,17 +443,17 @@ public class CustomerService {
 }
 ```
 
-Service trả ID sau khi commit thành công; Mapper vẫn trả count. Hai hợp đồng tồn tại ở hai tầng khác nhau.
+The service returns the ID after a successful commit; the Mapper still returns the count. Two contracts exist at two different layers.
 
-Ví dụ chỉ kiểm tra đầu vào bắt buộc. Ứng dụng thực tế cần bổ sung quyền truy cập, quy tắc email và xử lý lỗi ràng buộc. Nếu email trùng, không mặc định Mapper trả 0; hệ quản trị thường báo vi phạm ràng buộc và MyBatis truyền lỗi qua ngoại lệ thích hợp.
+The example checks only required input. Real applications must add access control, email validation rules, and constraint-violation handling. If the email is duplicated, do not assume the Mapper returns 0; the DBMS normally reports a constraint violation and MyBatis propagates the error via an appropriate exception.
 
-Nếu commit bị lỗi do mất kết nối, kết quả phía máy chủ có thể chưa xác định đối với ứng dụng. Việc gọi rollback tiếp theo không đủ để bảo đảm lần ghi chưa được commit. Chính sách thử lại phải xét tính lặp an toàn của nghiệp vụ.
+If commit fails due to a lost connection, the server-side outcome may be indeterminate to the application. Calling rollback afterward is not sufficient to guarantee the write was not committed. Retry policies must account for business idempotency.
 
-Khi tích hợp Spring, transaction manager thường điều phối commit/rollback theo cấu hình. Không sao chép nguyên cách tự mở session và commit trên vào một phương thức đang dùng Mapper do Spring quản lý mà chưa xác định quyền sở hữu giao dịch.
+When integrating with Spring, a transaction manager usually coordinates commit/rollback per configuration. Do not copy-paste this manual session-opening and commit pattern into a method using Spring-managed Mappers without knowing who owns the transaction.
 
-## 8. Khóa lạc quan: count thể hiện điều kiện cập nhật
+## 8. Optimistic Locking: Count Reflects the Update Condition
 
-Câu SQL trong ví dụ:
+The SQL in the example:
 
 ```sql
 UPDATE customers
@@ -461,66 +461,66 @@ SET email = ?, version = version + 1
 WHERE id = ? AND version = ?
 ```
 
-Mục tiêu là chỉ cập nhật khi phiên bản hiện tại vẫn bằng phiên bản mà người gọi đã đọc.
+The goal is to update only when the current version still equals the version the caller read.
 
 ```java
 int affected = mapper.updateEmail(customerId, expectedVersion, newEmail);
 if (affected == 0) {
-    throw new IllegalStateException("Dữ liệu không còn ở phiên bản mong đợi");
+    throw new IllegalStateException("Data is no longer at the expected version");
 }
 if (affected != 1) {
-    throw new IllegalStateException("Số dòng cập nhật ngoài dự kiến");
+    throw new IllegalStateException("Unexpected updated row count");
 }
 ```
 
-Giả sử hai yêu cầu cùng đọc `version = 3`:
+Suppose two requests both read `version = 3`:
 
 ```text
-Yêu cầu A: UPDATE ... WHERE version = 3 → count 1, version thành 4
-Yêu cầu B: UPDATE ... WHERE version = 3 → count 0
+Request A: UPDATE ... WHERE version = 3 → count 1, version becomes 4
+Request B: UPDATE ... WHERE version = 3 → count 0
 ```
 
-B phải xử lý xung đột, chẳng hạn yêu cầu tải lại dữ liệu hoặc thực hiện chính sách nghiệp vụ thích hợp. Không tự thử lại bằng cách bỏ điều kiện version, vì điều đó loại bỏ cơ chế phát hiện thay đổi cạnh tranh.
+B must handle the conflict, such as asking to reload data or applying an appropriate business policy. Do not automatically retry by dropping the version condition, as that removes concurrent-modification detection.
 
-Count 0 cũng có thể do bản ghi không còn tồn tại. Nếu nghiệp vụ cần phân biệt, có thể cần đọc lại với điều kiện truy cập phù hợp, đồng thời hiểu dữ liệu vẫn có thể thay đổi giữa các thao tác.
+Count 0 can also mean the record no longer exists. If business logic must tell them apart, re-reading with appropriate access conditions may be necessary, while recognizing data can still change between operations.
 
-Việc tăng version trong cùng câu UPDATE giúp diễn đạt rõ rằng một bản ghi thỏa điều kiện phải được thay đổi. Không dựa vào việc gán lại cùng một email để suy ra ngữ nghĩa update count giống nhau trên mọi driver và hệ quản trị.
+Incrementing `version` in the same UPDATE statement makes it explicit that a matching record must be modified. Do not rely on assigning the same email value again to assume uniform update-count semantics across every driver and DBMS.
 
-## 9. DELETE, tính lặp và kết quả nghiệp vụ
+## 9. DELETE, Idempotency, and Business Results
 
 ```java
 int affected = mapper.deleteById(id);
 ```
 
-Lần đầu có thể trả 1, lần sau trả 0 vì không còn bản ghi. Một API nghiệp vụ vẫn có thể coi cả hai lần là đạt mục tiêu “bản ghi không còn tồn tại”, tùy hợp đồng.
+The first call may return 1, and a subsequent call returns 0 because the record is gone. A business API might still treat both calls as achieving "the record no longer exists," depending on the contract.
 
-| Hợp đồng nghiệp vụ | Cách có thể diễn giải count |
+| Business Contract | How Count Can Be Interpreted |
 |---|---|
-| Phải xóa một bản ghi đang tồn tại | Yêu cầu count bằng 1 |
-| Bảo đảm bản ghi không còn tồn tại | Count 0 hoặc 1 có thể đều chấp nhận được |
-| Xóa một nhóm theo điều kiện | Trả hoặc ghi nhận tổng số dòng để báo cáo |
-| Xóa có điều kiện trạng thái | Count 0 báo điều kiện không được thỏa, cần xử lý theo nghiệp vụ |
+| Must delete an existing record | Require count equal to 1 |
+| Ensure record no longer exists | Count 0 or 1 may both be acceptable |
+| Delete a group by condition | Return or log total rows for reporting |
+| Conditional delete by status | Count 0 indicates condition unmet; handle per business rules |
 
-Không để Mapper quyết định toàn bộ ý nghĩa HTTP hoặc thông báo nghiệp vụ chỉ dựa trên kiểu `boolean`. Tầng service/API cần giữ hợp đồng rõ ràng, bao gồm quyền truy cập và cách xử lý các lần gọi lặp.
+Do not let the Mapper dictate HTTP semantics or business messages based solely on a `boolean` return type. The service/API layer must maintain clear contracts, including authorization and repeated-call handling.
 
-Count của câu DELETE cũng không nên được coi là số lượng tất cả thay đổi gián tiếp do trigger hoặc cascade trên mọi hệ quản trị. Phạm vi báo cáo update count phải được hiểu theo JDBC, driver và cơ sở dữ liệu đang dùng.
+A DELETE statement's count should also not be treated as the sum of all indirect changes from triggers or cascades across all DBMSs. Update-count reporting scope must be understood per the JDBC driver and database in use.
 
-## 10. Batch: giá trị trả về ngay không phải count cuối cùng
+## 10. Batch: Immediate Return Values Are Not Final Counts
 
-Khi mở session với `ExecutorType.BATCH`, lệnh ghi có thể được xếp vào batch và chỉ gửi/thực hiện theo các thời điểm flush thích hợp. MyBatis sử dụng giá trị đánh dấu trong đường trả về tức thời của thao tác batch.
+When opening a session with `ExecutorType.BATCH`, write statements can be queued into a batch and sent/executed only at appropriate flush points. MyBatis uses a sentinel value on the immediate return path of batch operations.
 
-Vì vậy, đoạn sau không còn là cách kiểm tra đúng:
+Therefore, the following check is no longer valid:
 
 ```java
 int affected = mapper.insert(customer);
 if (affected != 1) {
-    throw new IllegalStateException("INSERT thất bại");
+    throw new IllegalStateException("INSERT failed");
 }
 ```
 
-Nó có thể hoạt động theo mong đợi ở executor thông thường nhưng kết luận sai khi Mapper đang chạy trong batch.
+It works as expected under a normal executor, yet draws the wrong conclusion when the Mapper runs in batch mode.
 
-### 10.1. Đọc kết quả sau flush
+### 10.1. Reading Results After Flush
 
 ```java
 import java.sql.Statement;
@@ -532,9 +532,9 @@ List<BatchResult> results = session.flushStatements();
 for (BatchResult result : results) {
     for (int count : result.getUpdateCounts()) {
         if (count == Statement.SUCCESS_NO_INFO) {
-            System.out.println("Thành công nhưng không có số đếm cụ thể");
+            System.out.println("Succeeded, no specific count available");
         } else if (count == Statement.EXECUTE_FAILED) {
-            System.out.println("Driver báo phần tử thực thi thất bại");
+            System.out.println("Driver reported item execution failed");
         } else {
             System.out.println("Update count: " + count);
         }
@@ -542,29 +542,29 @@ for (BatchResult result : results) {
 }
 ```
 
-Đoạn này minh họa cách diễn giải các giá trị JDBC trong kết quả batch khi có kết quả trả về. Batch cũng có thể ném ngoại lệ ở lúc flush; không giả định mọi lỗi đều xuất hiện dưới dạng một phần tử `EXECUTE_FAILED` trong vòng lặp bình thường.
+This snippet illustrates interpreting JDBC values in batch results when counts are returned. Batching can also throw exceptions during flush; do not assume every failure surfaces as an `EXECUTE_FAILED` entry in a normal loop.
 
-`SUCCESS_NO_INFO` không phải số âm để cộng trực tiếp vào tổng số dòng. Không phải driver nào cũng cung cấp số đếm chính xác cho từng câu lệnh trong mọi chế độ batch.
+`SUCCESS_NO_INFO` is a negative sentinel, not a negative count to add directly into a row total. Not every driver provides exact per-statement counts in all batch modes.
 
-### 10.2. Flush không phải commit
+### 10.2. Flush Is Not Commit
 
-`flushStatements()` thực hiện các lệnh đang chờ theo cơ chế batch, nhưng không tự đồng nghĩa giao dịch đã commit. Ứng dụng vẫn phải commit hoặc rollback theo cơ chế quản lý giao dịch đã chọn.
+`flushStatements()` executes pending statements per the batch mechanism, but does not automatically mean the transaction is committed. The application must still commit or roll back per the chosen transaction management mechanism.
 
-Khóa sinh trong batch có thể chỉ được gán sau khi các lệnh thực sự được thực hiện, tùy hỗ trợ driver và cấu hình. Không giả định mỗi lời gọi `insert` trong vòng lặp đã có ID ngay lập tức như executor thông thường.
+Generated keys in batch mode may be assigned only after statements actually execute, depending on driver support and configuration. Do not assume each `insert` call inside a loop immediately populates an ID as in the normal executor.
 
-### 10.3. Boolean cũng không giải quyết batch
+### 10.3. Boolean Does Not Solve Batch Either
 
-Đổi kiểu Mapper từ `int` thành `boolean` không biến giá trị đánh dấu batch thành kết quả cuối của cơ sở dữ liệu. Tương tự, `void` chỉ che đi giá trị trả về, không chứng minh từng bản ghi đã được ghi thành công.
+Changing the Mapper return type from `int` to `boolean` does not turn batch sentinel values into final database results. Likewise, `void` merely hides the return value and does not prove each record was written successfully.
 
-Khi thiết kế API dùng batch, hợp đồng phải chỉ rõ kết quả được xác nhận sau flush hay sau commit, và xử lý lỗi theo đơn vị nào.
+When designing a batch-enabled API, the contract must specify whether results are confirmed after flush or after commit, and at what granularity errors are handled.
 
-## 11. SQL ghi có trả result set: trường hợp khác với DML count
+## 11. Write SQL Returning a Result Set: Different from DML Counts
 
-Một số hệ quản trị hỗ trợ câu ghi trả dữ liệu, chẳng hạn PostgreSQL có `RETURNING`.
+Some DBMSs support write statements that return data, such as PostgreSQL's `RETURNING`.
 
-Nếu mục tiêu là nhận một `Customer` từ result set của câu INSERT, cần dùng cách cấu hình dành cho câu lệnh trả dữ liệu, thay vì mong `<insert>` tự ánh xạ count thành đối tượng.
+If the goal is to receive a `Customer` from an INSERT's result set, use configuration designed for statements returning data rather than expecting `<insert>` to map a count into an object.
 
-Ví dụ với MyBatis có hỗ trợ thuộc tính `affectData` trên SELECT:
+Example with MyBatis supporting the `affectData` attribute on SELECT:
 
 ```java
 Customer insertReturning(Customer customer);
@@ -582,102 +582,102 @@ Customer insertReturning(Customer customer);
 </select>
 ```
 
-Đặt statement này trong namespace `example.CustomerMapper` của ví dụ, đồng thời thêm đúng phương thức vào interface. `customerResultMap` đã được định nghĩa ở mục 5.
+Place this statement in the `example.CustomerMapper` namespace from the example, and add the matching method to the interface. `customerResultMap` was defined in section 5.
 
-Ở đây:
+Here:
 
-- SQL thực hiện ghi và trả result set.
-- Statement được khai báo theo đường xử lý kết quả để ánh xạ thành `Customer`.
-- `affectData="true"` thông báo đây là một câu lệnh có ảnh hưởng dữ liệu cho cơ chế theo dõi giao dịch phù hợp.
-- Cấu hình cache thể hiện việc đây là thao tác ghi, không phải một truy vấn đọc thông thường.
+- SQL performs a write and returns a result set.
+- The statement is declared on the result-processing path to map into `Customer`.
+- `affectData="true"` notifies the appropriate transaction tracking mechanism that this statement modifies data.
+- Cache settings indicate this is a write operation, not an ordinary read query.
 
-Cần xác nhận phiên bản MyBatis đang dùng hỗ trợ cú pháp cấu hình này và kiểm thử với driver/hệ quản trị mục tiêu. Không sao chép `RETURNING` sang mọi cơ sở dữ liệu.
+Verify that your MyBatis version supports this configuration syntax and test against your target driver/DBMS. Do not copy `RETURNING` blindly to every database.
 
-Phương thức `insertReturning` trả đối tượng nhận từ result set, không áp quy tắc “Customer là kiểu trả về hợp lệ cho mọi `@Insert`”. Nó cũng không tự commit chỉ vì đã trả dữ liệu.
+The `insertReturning` method returns the object read from the result set; do not extrapolate that "`Customer` is a valid return type for every `@Insert`." Nor does it auto-commit merely because it returned data.
 
-Tương tự, một số hệ quản trị có cơ chế khác để trả kết quả từ thao tác ghi. Cần thiết kế Mapper theo loại kết quả thực tế và khả năng tích hợp, không chỉ theo tên động từ SQL.
+Similarly, some DBMSs have other mechanisms to return results from write operations. Design Mappers according to actual result types and integration capabilities, not just the SQL verb name.
 
-## 12. Những trường hợp cần đọc ngữ nghĩa của hệ quản trị
+## 12. Cases Requiring DBMS-Specific Semantics Inspection
 
-Không phải mọi câu ghi đều có một quy tắc count phổ quát như “mỗi đối tượng đầu vào luôn bằng một dòng”.
+Not every write statement follows a universal rule like "each input object always equals one row."
 
-| Trường hợp | Điều phải xác định |
+| Case | What Must Be Determined |
 |---|---|
-| UPDATE gán lại cùng giá trị | Driver/server báo số dòng khớp hay thực sự thay đổi |
-| INSERT nhiều dòng | Số đếm của câu lệnh khác số lần gọi Mapper; generated keys cần kiểm tra riêng |
-| Upsert | Nhánh thêm, sửa hoặc không thay đổi có thể có quy tắc count riêng |
-| Bỏ qua xung đột khi thêm | Count 0 có thể là kết quả hợp lệ theo cú pháp, không phải lỗi kết nối |
-| Trigger hoặc cascade | Count trực tiếp không mặc nhiên là tổng tất cả thay đổi gián tiếp |
-| Stored procedure | Update count, result set và tham số OUT có thể là các kênh kết quả riêng |
-| Batch | Kết quả cuối đến từ flush và quy tắc JDBC batch, có thể không có số đếm cụ thể |
+| UPDATE assigning the same value | Does driver/server report matched rows or actually changed rows? |
+| Multi-row INSERT | Statement count differs from Mapper call count; generated keys require separate verification |
+| Upsert | Insert, update, or no-change branches may have specific count rules |
+| Ignore conflict on insert | Count 0 may be a valid syntax result, not a connection error |
+| Trigger or cascade | Direct count does not automatically include all indirect changes |
+| Stored procedure | Update counts, result sets, and OUT parameters may be separate result channels |
+| Batch | Final results come from flush and JDBC batch rules, possibly without exact counts |
 
-Ví dụ, không thiết kế báo cáo “đã tạo thành công N khách hàng mới” bằng cách cộng count của một upsert nếu chưa hiểu count báo cáo điều gì trong hệ quản trị đang sử dụng.
+For example, do not build a report saying "successfully created N new customers" by summing counts of an upsert without knowing what the count reports in your DBMS.
 
-Với stored procedure, đừng suy rằng số nguyên trả về từ một Mapper DML tự động là mã nghiệp vụ của procedure. Mã nghiệp vụ có thể được trả qua tham số OUT hoặc result set cần được cấu hình riêng.
+With stored procedures, do not assume an integer returned from a DML Mapper is automatically the procedure's business code. Business codes may come via OUT parameters or result sets that must be configured separately.
 
-## 13. Lỗi không được chuyển hết thành 0 hoặc false
+## 13. Errors Must Not All Be Converted to 0 or false
 
-Một số tình huống có thể làm phương thức ném ngoại lệ:
+Certain situations cause the method to throw an exception:
 
-- Vi phạm khóa chính, khóa ngoại, NOT NULL hoặc UNIQUE.
-- SQL không hợp lệ hoặc sai tên cột.
-- Không tìm thấy statement hay tham số Mapper.
-- Kết nối bị lỗi, chờ khóa hoặc timeout.
-- Kiểu trả về không được hỗ trợ cho đường thực thi.
+- Violations of primary key, foreign key, NOT NULL, or UNIQUE constraints.
+- Invalid SQL or wrong column names.
+- Missing Mapper statement or parameter.
+- Connection failure, lock wait, or timeout.
+- Unsupported return type for the execution path.
 
-Không bắt mọi ngoại lệ rồi trả `false` nếu điều đó làm mất thông tin cần thiết để xử lý giao dịch hoặc phân biệt sự cố vận hành với kết quả nghiệp vụ hợp lệ.
+Do not catch every exception and return `false` if doing so discards information needed to handle transactions or distinguish operational failures from valid business outcomes.
 
-Ví dụ:
+Example:
 
 ```text
-Không có bản ghi khớp điều kiện → count 0 có thể là kết quả hợp lệ
+No record matched condition → count 0 may be a valid outcome
 
-Không kết nối được database → thao tác chưa có kết quả count đáng tin cậy
+Cannot connect to database → operation has no reliable count result
 ```
 
-Hai trường hợp này cần cách phản hồi và theo dõi khác nhau.
+These two cases require different responses and monitoring.
 
-Nếu tầng service chuyển ngoại lệ thành kết quả nghiệp vụ, phải bảo đảm giao dịch được rollback theo chính sách đã chọn và không làm lộ chi tiết nhạy cảm của cơ sở dữ liệu.
+If the service layer translates exceptions into business outcomes, ensure the transaction is rolled back per the chosen policy and avoid exposing sensitive database details.
 
-## 14. Kiểm thử hợp đồng trả về
+## 14. Testing Return Contracts
 
-Kiểm thử nên đối chiếu cả count lẫn dữ liệu, với đúng executor, driver và hệ quản trị mục tiêu.
+Tests should verify both counts and persisted data, using the right executor, driver, and target DBMS.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| INSERT một dòng | Count đúng dự kiến, dữ liệu được lưu sau commit |
-| INSERT có generated keys | Count và thuộc tính ID được kiểm tra riêng |
-| UPDATE bản ghi khớp | Giá trị mới và count phù hợp |
-| UPDATE không khớp | Count 0, không có thay đổi ngoài dự kiến |
-| Khóa lạc quan | Hai lần dùng cùng expected version không cùng thành công |
-| DELETE lặp lại | Lần sau có count phù hợp và hợp đồng service đúng |
-| SQL đáng lẽ tác động một dòng | Kiểm tra không tác động các dòng khác, không chỉ kiểm tra boolean |
-| Rollback | Dữ liệu không còn thay đổi ngoài dự kiến khi đọc lại ở phiên mới |
-| Batch | Kiểm tra sau flush, xử lý số đếm đặc biệt và ngoại lệ |
-| DML trả result set | Đối tượng được ánh xạ đúng và giao dịch vẫn hoàn tất đúng |
+| Single-row INSERT | Expected count, data saved after commit |
+| INSERT with generated keys | Count and ID property checked separately |
+| Matching UPDATE | New value and appropriate count |
+| Non-matching UPDATE | Count 0, no unintended changes |
+| Optimistic locking | Two attempts with the same expected version do not both succeed |
+| Repeated DELETE | Subsequent call has appropriate count and correct service contract |
+| SQL meant to affect one row | Verify other rows were untouched, not just boolean true |
+| Rollback | No unintended changes remain when reading from a fresh session |
+| Batch | Check after flush, handle special counts and exceptions |
+| DML returning result set | Object mapped accurately and transaction still completes properly |
 
-Khi kiểm tra commit hoặc rollback, đọc lại bằng một session mới sau khi giao dịch ghi đã kết thúc. Không dùng dữ liệu nhìn thấy trong cùng session làm bằng chứng duy nhất cho trạng thái đã commit.
+When verifying commit or rollback, read back using a new session after the write transaction ends. Do not treat data visible inside the same session as sole proof of committed state.
 
-Mock Mapper có thể kiểm tra nhánh service khi nhận 0 hoặc 1, nhưng không chứng minh driver báo count như dự kiến, generated keys được gán đúng hay câu UPDATE có điều kiện khóa lạc quan đúng.
+Mocking a Mapper can verify service branches for 0 or 1, but it does not prove the driver reports counts as expected, generated keys are populated properly, or an optimistic-locking UPDATE condition is correct.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Mapper khai báo `Long insert(Customer customer)` và bảng sinh ID bằng 900. Vì sao kết quả vẫn có thể là `1L`?
-2. `boolean update(...)` trả true có chứng minh chỉ một dòng bị cập nhật không?
-3. Một UPDATE trả 0 có luôn chứng minh bản ghi không tồn tại không?
-4. Đối tượng đã có ID nhưng giao dịch rollback. ID trong Java có tự trở thành null không?
-5. Vì sao không kiểm tra `insert(...) == 1` ngay trong từng vòng lặp khi dùng executor BATCH?
-6. `flushStatements()` thành công có đồng nghĩa commit thành công không?
-7. Khi cần trả đối tượng từ PostgreSQL `INSERT ... RETURNING`, vì sao phải thiết kế Mapper khác với DML count thông thường?
+1. A Mapper declares `Long insert(Customer customer)` and the table generates ID 900. Why might the return value still be `1L`?
+2. Does `boolean update(...)` returning true prove only one row was updated?
+3. Does an UPDATE returning 0 always prove the record does not exist?
+4. An object received an ID, then the transaction rolled back. Does the ID in Java automatically become null?
+5. Why should you not assert `insert(...) == 1` inside each loop iteration when using the BATCH executor?
+6. Does `flushStatements()` succeeding mean commit succeeded?
+7. When returning an object from PostgreSQL `INSERT ... RETURNING`, why must the Mapper be designed differently from standard DML counts?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. `Long` ở đường DML thông thường là count được chuyển kiểu; generated ID được gán qua cơ chế khóa riêng.
-2. Không. True chỉ thể hiện count lớn hơn 0 trong đường trả về thông thường.
-3. Không. Có thể điều kiện trạng thái/phiên bản không khớp hoặc ngữ nghĩa count phụ thuộc driver/hệ quản trị.
-4. Không. Rollback dữ liệu không tự hoàn tác giá trị đã gán trong đối tượng Java.
-5. Lời gọi batch có thể trả giá trị đánh dấu; kết quả JDBC thực tế cần xem khi flush và có thể không có count cụ thể.
-6. Không. Flush và commit là hai bước khác nhau.
-7. Câu lệnh trả result set cần đường ánh xạ kết quả và cấu hình ảnh hưởng dữ liệu phù hợp; count không tự được chuyển thành entity.
+1. `Long` on the standard DML path is the converted count; generated IDs are populated via a separate key mechanism.
+2. No. True only indicates a count greater than 0 on the standard return path.
+3. No. Status/version conditions may not match, or count semantics may depend on the driver/DBMS.
+4. No. Database rollback does not automatically revert values already assigned on Java objects.
+5. Batch calls may return sentinel values; actual JDBC outcomes must be checked at flush and may lack per-row counts.
+6. No. Flush and commit are two distinct steps.
+7. A statement returning a result set requires a result-mapping path and appropriate data-affecting configuration; counts do not turn into entities automatically.
 
-Khi chọn kiểu trả về cho Mapper ghi dữ liệu, trước tiên hãy xác định bạn cần số dòng ảnh hưởng, khóa sinh hay dữ liệu từ result set. Sau đó kiểm tra executor, giao dịch và ngữ nghĩa của driver/hệ quản trị để hợp đồng Java phản ánh đúng điều ứng dụng thực sự biết sau thao tác.
+When choosing return types for write Mappers, first determine whether you need the affected row count, a generated key, or data from a result set. Then verify the executor, transaction, and driver/DBMS semantics so the Java contract reflects what the application actually knows after the operation.

@@ -1,155 +1,155 @@
-# Phân biệt proxy cache với bản sao đầy đủ của kho nguồn
+# Distinguishing a Proxy Cache from a Full Upstream Mirror
 
-> **Chương:** Proxy và cache. **Học phần:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` — học cách vận hành Sonatype Nexus Repository để phân phối artifact Maven, npm và Docker bằng hosted/proxy/group repository, quản lý CI/CD, lưu trữ, quyền, sao lưu và sự cố.
+> **Chapter:** Proxy and Cache. **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` — learn to operate Sonatype Nexus Repository to distribute Maven, npm, and Docker artifacts using hosted/proxy/group repositories, CI/CD integration, storage, permissions, backups, and incident handling.
 
-## 1. Tại sao phân biệt này quan trọng?
+## 1. Why Does This Distinction Matter?
 
-Một nhóm triển khai Nexus Repository nội bộ, tạo `maven-central-proxy` hướng tới Maven Central rồi nói: “Từ giờ công ty đã có **bản sao Maven Central**. Khi Internet mất, mọi dependency Java vẫn tải được.” Đây là một **giả định sai** và có thể dẫn đến sự cố lớn khi build hoặc cần khôi phục môi trường.
+A team deploys Sonatype Nexus Repository internally, creates `maven-central-proxy` pointing to Maven Central, and announces: “From now on the company has a **full copy of Maven Central**. Even if the Internet goes down, every Java dependency will still download.” That is a **false assumption** that can cause major build or environment-recovery failures.
 
-**Proxy repository trong Nexus về cơ bản là cache theo nhu cầu (on-demand):** khi client yêu cầu một artifact, Nexus tìm trong cache; nếu chưa có, Nexus hỏi kho nguồn (upstream), nhận dữ liệu, lưu cục bộ và trả cho client. Nó **không tự tải toàn bộ mọi package/version** trong kho nguồn chỉ vì được cấu hình URL proxy. Nội dung chưa từng được yêu cầu có thể hoàn toàn không tồn tại trên máy chủ Nexus.
+**A Nexus proxy repository is fundamentally an on-demand cache:** when a client requests an artifact, Nexus checks its cache; if absent, Nexus queries the upstream repository, receives the data, stores it locally, and returns it to the client. It **does not automatically download every package and version** in the upstream merely because a proxy URL was configured. Content never requested yet may be completely absent from the Nexus server.
 
-Ví dụ, nếu nhóm chỉ tải `org.slf4j:slf4j-api:2.0.16`, Nexus có thể cache các file tương ứng, nhưng điều đó không chứng minh nó đã cache `org.slf4j:slf4j-api` ở mọi version, tất cả dependency khác của Maven Central hay các metadata cần thiết cho mọi kiểu truy vấn.
+For example, if a team only downloaded `org.slf4j:slf4j-api:2.0.16`, Nexus caches those corresponding files—which does not prove it cached every version of `org.slf4j:slf4j-api`, all other Maven Central dependencies, or the metadata needed for every query type.
 
-**Mục tiêu bài học:** người học tự chứng minh “đã cache cái gì”, hiểu khi nào phải liên hệ upstream, và lựa chọn giải pháp phù hợp nếu nghiệp vụ yêu cầu offline, phân phối đa vùng hoặc phục hồi thảm họa.
+**Lesson goal:** learners verify “what is actually cached,” understand when upstream access is required, and select the right solution when business requirements demand offline builds, multi-region distribution, or disaster recovery.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. So sánh proxy cache, hosted, group repository, mirror đầy đủ, content replication và backup.
-2. Giải thích cache miss, cache hit, metadata TTL, component TTL và negative cache (404).
-3. Kiểm chứng bằng Maven, npm và Docker rằng “đã từng tải” **khác** “đã có toàn bộ kho nguồn”.
-4. Đánh giá tác động khi upstream chậm/mất kết nối, khi một version mới vừa xuất hiện hoặc khi nguồn gốc thay đổi nội dung.
-5. Thiết kế phương án cache warming theo tập dependency cố định, theo dõi hiệu quả cache và lập runbook cho CI/CD.
+1. Compare proxy caches, hosted repos, group repositories, full mirrors, content replication, and backups.
+2. Explain cache misses, cache hits, metadata TTL, component TTL, and negative cache (404).
+3. Verify with Maven, npm, and Docker that “downloaded once” **is not** “holds the entire upstream repository.”
+4. Evaluate impact when upstream slows down or disconnects, when a new version appears, or when upstream content changes.
+5. Design cache warming around fixed dependency sets, monitor cache effectiveness, and write CI/CD runbooks.
 
-## 2. Mô hình truy xuất thực tế: on-demand
+## 2. Actual Retrieval Model: On-Demand
 
 ```mermaid
 flowchart TD
     C["Maven / npm / Docker client"] --> G["Nexus group repository"]
     G --> P["Nexus proxy repository"]
-    P --> Q{"Nội dung đã cache và hợp lệ?"}
-    Q -- "Có" --> H["Trả dữ liệu từ local cache"]
-    Q -- "Chưa có / cần kiểm tra upstream" --> U["Remote registry (upstream)"]
-    U --> E{"Upstream có nội dung?"}
-    E -- "Có" --> S["Nexus tải, cache rồi trả cho client"]
-    E -- "Không (404)" --> N["Negative cache: nhớ kết quả Not Found theo TTL"]
+    P --> Q{"Content cached and valid?"}
+    Q -- "Yes" --> H["Serve from local cache"]
+    Q -- "Absent / needs upstream check" --> U["Remote registry (upstream)"]
+    U --> E{"Upstream has content?"}
+    E -- "Yes" --> S["Nexus fetches, caches, and returns to client"]
+    E -- "No (404)" --> N["Negative cache: remember Not Found per TTL"]
     S --> C
     H --> C
     N --> C
 ```
 
-Trong hệ thống thực tế còn có kiểm tra authentication, authorization, format-specific metadata, cache validation và chính sách chặn upstream. Sơ đồ này chỉ diễn tả **ý chính**: nội dung được đưa vào cache **khi có yêu cầu phù hợp**, chứ không phải một tác vụ tự đồng bộ toàn bộ upstream.
+Production systems also enforce authentication, authorization, format-specific metadata rules, cache validation, and upstream blocking policies. This diagram illustrates the **core idea**: content enters the cache **upon an eligible request**, not via a job that automatically syncs the whole upstream.
 
-### 2.1. Những lớp cache cần phân biệt
+### 2.1. Cache Layers to Distinguish
 
-| Tầng | Ai quản lý? | Cache gì? | Một hạn chế cần nhớ |
+| Layer | Managed By | What Is Cached? | Key Limitation to Remember |
 | --- | --- | --- | --- |
-| Cache cục bộ Maven/Gradle | Client hoặc CI runner | Artifact, POM, module metadata đã resolve | Build từ cache này có thể thành công dù Nexus đang lỗi |
-| Cache cục bộ npm | npm client/runner | Tarball và metadata theo cơ chế npm | Không chứng minh tarball tương ứng đã nằm trên Nexus |
-| Cache image Docker | Docker Engine/container runtime | Image layers/manifests đã pull | Node khác hoặc architecture khác có thể thiếu layer |
-| **Nexus proxy cache** | Nexus Repository | Artifact và metadata đã được yêu cầu từ một upstream | Không bao phủ mọi artifact/version của upstream |
-| Cache của upstream/CDN | Nhà cung cấp registry | Nội dung đã được CDN edge lưu | Không thuộc quyền sở hữu hay chính sách backup của tổ chức |
+| Maven/Gradle local cache | Client or CI runner | Resolved artifacts, POMs, module metadata | Builds from this cache can pass even when Nexus is down |
+| npm local cache | npm client/runner | Tarballs and metadata per npm mechanics | Does not prove the matching tarball resides on Nexus |
+| Docker image cache | Docker Engine/container runtime | Pulled image layers/manifests | Another node or CPU architecture may lack layers |
+| **Nexus proxy cache** | Nexus Repository | Artifacts and metadata previously requested from an upstream | Does not cover every upstream artifact or version |
+| Upstream/CDN cache | Registry provider | Content cached at CDN edges | Outside your organization's ownership or backup policy |
 
-Nếu chạy một Maven build trong máy phát triển đã có `~/.m2/repository` đầy đủ, yêu cầu có thể **không đến Nexus**. Muốn đo cache server, cần runner có local cache riêng mới, đối chiếu Nexus request log hoặc metrics upstream.
+Running a Maven build on a developer machine with a full `~/.m2/repository` might send **zero requests to Nexus**. To measure server caching, use a runner with a clean isolated local cache and inspect Nexus request logs or upstream metrics.
 
-### 2.2. Vòng đời một artifact đi qua proxy
+### 2.2. Lifecycle of an Artifact Passing Through a Proxy
 
-1. **Chưa truy cập:** `maven-central-proxy` đã được tạo nhưng chưa có `com.google.guava:guava:33.2.1-jre`. Nó là một **cache miss**.
-2. **Client hỏi:** Maven gửi request tới `maven-public`; Nexus chuyển qua `maven-central-proxy` khi các thành viên khác không đáp ứng.
-3. **Upstream trả dữ liệu:** proxy tải các asset cần thiết, ghi chúng vào blob store/metadata và chuyển kết quả cho client.
-4. **Client khác hỏi cùng nội dung:** nếu dữ liệu cache còn hợp lệ theo chính sách, Nexus có thể phục vụ từ bộ nhớ lưu trữ cục bộ, tiết kiệm lưu lượng và giảm phụ thuộc network.
-5. **TTL hết hạn:** Nexus có thể kiểm tra lại upstream để xác định có phiên bản/metadata thay đổi. Hết TTL **không đồng nghĩa tự xóa binary đã cache**.
-6. **Cleanup:** artifact không còn được dùng có thể bị cleanup theo chính sách, làm cache nhỏ hơn; lần truy cập tiếp theo có thể cần tải lại.
+1. **Unrequested:** `maven-central-proxy` exists, yet does not hold `com.google.guava:guava:33.2.1-jre`. That is a **cache miss**.
+2. **Client queries:** Maven requests from `maven-public`; Nexus routes through `maven-central-proxy` when prior members do not match.
+3. **Upstream returns data:** the proxy fetches required assets, writes them to the blob store and metadata, and serves the client.
+4. **Another client requests the same content:** if cache policy still considers it valid, Nexus serves from local storage, saving bandwidth and network reliance.
+5. **TTL expires:** Nexus may recheck upstream to detect version or metadata updates. TTL expiration **does not delete cached binaries**.
+6. **Cleanup:** unused artifacts may be purged per retention rules, shrinking the cache; the next access may need to re-fetch them.
 
-Một repository proxy **không phải nguồn chân lý** (system of record) cho nội dung do upstream sở hữu. Nếu tổ chức trực tiếp xây và phát hành một gói nội bộ, **hosted** mới là nơi nhận xuất bản chính thức; proxy là cổng/cache cho nội dung từ bên khác.
+A proxy repository is **not the system of record** for upstream-owned content. If your organization builds and publishes an internal package, **hosted** is the authoritative target; proxies are gateways/caches for external content.
 
-## 3. So sánh proxy cache và bản sao đầy đủ
+## 3. Comparing Proxy Cache vs. Full Mirror
 
-Trong công việc, từ “mirror” đôi khi được dùng không chặt chẽ: **Maven mirror** là quy tắc đổi URL client; **Nexus proxy** là cache có tính năng proxy; **full mirror** là một bản sao được duy trì theo mục tiêu bao phủ rõ ràng. Không dùng các thuật ngữ này như thể đồng nghĩa.
+In daily work, the word “mirror” is sometimes used loosely: a **Maven mirror** is a client URL rewrite rule; a **Nexus proxy** is an on-demand caching proxy; a **full mirror** is a replica maintained against an explicit coverage target. Do not treat these terms as synonyms.
 
-| Tiêu chí | Nexus proxy cache thông thường | Bản sao đầy đủ của upstream (full mirror) |
+| Criterion | Typical Nexus Proxy Cache | Full Upstream Mirror |
 | --- | --- | --- |
-| Cách nạp nội dung | Theo yêu cầu của client | Theo quy trình bulk sync/replication phù hợp với phạm vi toàn bộ nguồn |
-| Nội dung lúc khởi tạo | Thường rỗng hoặc rất ít | Phải có bước sao chép toàn bộ phạm vi được cam kết |
-| Bảo đảm mọi version có sẵn? | **Không**; chỉ những phần đã được tải/cache và chưa bị dọn | Chỉ có thể cam kết sau khi định nghĩa phạm vi, đồng bộ và kiểm tra completeness |
-| Upstream có version mới | Thường chỉ được phát hiện khi client truy vấn hoặc metadata được làm mới | Cần cơ chế đồng bộ thay đổi và đánh giá độ trễ |
-| Upstream mất kết nối | Một số nội dung đã cache có thể còn phục vụ được; nội dung mới chưa cache sẽ thiếu | Có thể đáp ứng toàn bộ phạm vi đã đồng bộ, nếu hệ thống bản sao và metadata vẫn hoạt động |
-| Dung lượng và băng thông | Tăng theo nội dung thực tế được truy cập | Có thể rất lớn, gồm nhiều nội dung chưa bao giờ được dùng |
-| Bản quyền và chính sách upstream | Tuân thủ điều khoản truy cập, rate limit, phân phối | Cần kiểm tra riêng quyền sao chép hàng loạt/redistribution |
-| Vai trò trong DR | Cache có thể giảm tác động outage **giới hạn** | Bản sao toàn diện vẫn **không tự đồng nghĩa backup cấu hình/database và DR** |
-| Đo sự đầy đủ | Kiểm tra từng tập artifact cần dùng | So manifest/số lượng/digest và xác định phạm vi version/snapshot/architecture |
+| How content enters | On client demand | Via bulk sync/replication covering the entire source scope |
+| Initial contents | Usually empty or minimal | Requires copying the full committed scope upfront |
+| Guarantees every version available? | **No**; only items downloaded/cached and not yet cleaned up | Only after defining scope, syncing, and verifying completeness |
+| Upstream releases new version | Typically noticed only upon client query or metadata refresh | Requires change-sync pipeline and latency bounds |
+| Upstream loses connectivity | Some cached items remain servable; uncached items fail | Can serve the entire synced scope if mirror and metadata stay up |
+| Storage and bandwidth | Grows only with accessed content | Can be huge, storing many never-used items |
+| Licensing and upstream policy | Follows access terms, rate limits, and distribution rules | Must verify bulk-copying and redistribution rights separately |
+| Role in DR | Cache cushions outages to a **limited** extent | Even a full content copy **is not equivalent to config/DB backups and DR** |
+| Measuring completeness | Test each required artifact set | Compare manifests/counts/digests across versions/snapshots/architectures |
 
-Ví dụ: upstream có một triệu package, trong khi 30 pipeline của công ty chỉ dùng 850 package/version. Nexus proxy có thể lưu phần lớn **tập 850 mục đã truy cập**, không phải một triệu mục. Ngay cả trong 850 mục đó, metadata, classifier, kiến trúc hoặc layer chưa từng được client hỏi vẫn có thể thiếu. Các số lượng chỉ minh họa, **không phải giới hạn kỹ thuật Nexus**.
+Example: an upstream holds one million packages, while 30 company pipelines use only 850 package versions. The Nexus proxy holds roughly **those 850 accessed items**, not one million. Even within those 850, unrequested metadata, classifiers, architectures, or layers may still be absent. Counts are illustrative, **not technical limits of Nexus**.
 
-### 3.1. Hosted, group và proxy không thay thế nhau
+### 3.1. Hosted, Group, and Proxy Do Not Replace One Another
 
-| Loại repository | Ý nghĩa | Cách dùng phù hợp |
+| Repository Type | Meaning | Proper Usage |
 | --- | --- | --- |
-| **Hosted** | Nexus là nơi tổ chức xuất bản/lưu artifact trực tiếp | `maven-releases`, `npm-hosted`, `docker-hosted` |
-| **Proxy** | Nexus truy cập registry bên ngoài và cache khi được hỏi | `maven-central-proxy`, `npmjs-proxy`, `dockerhub-proxy` |
-| **Group** | Endpoint đọc hợp nhất nhiều repository cùng format | `maven-public`, `npm-group`, `docker-group` |
+| **Hosted** | Nexus directly stores artifacts published by the organization | `maven-releases`, `npm-hosted`, `docker-hosted` |
+| **Proxy** | Nexus queries external registries and caches on demand | `maven-central-proxy`, `npmjs-proxy`, `dockerhub-proxy` |
+| **Group** | Unified read endpoint combining multiple same-format repositories | `maven-public`, `npm-group`, `docker-group` |
 
-Một group có proxy và hosted **không làm proxy thành full mirror**. Nếu một artifact chưa có ở cả hosted lẫn proxy cache, Nexus vẫn có thể phải liên lạc upstream. Group cũng không được coi là nơi sao lưu nội dung của các member.
+A group combining proxy and hosted **does not turn the proxy into a full mirror**. If an artifact is absent from both hosted and proxy cache, Nexus must still contact upstream. Groups are also not backups of their members' contents.
 
-## 4. TTL: nội dung có trong cache vẫn có thể cần upstream
+## 4. TTL: Even Cached Items May Need Upstream Checks
 
-Các trường cache trong cấu hình **proxy repository** ảnh hưởng tới thời điểm Nexus kiểm tra lại nguồn. Sonatype diễn giải theo **phút**, và thông số phải được xem trong đúng version/format đang dùng.
+Cache settings on a **proxy repository** affect when Nexus rechecks the source. Sonatype defines them in **minutes**, and values must be interpreted in your exact version and format.
 
-| Cấu hình | Cơ chế | Giá trị minh họa/giá trị mặc định được tài liệu nêu |
+| Configuration | Mechanism | Illustrative / Documented Default |
 | --- | --- | --- |
-| **Maximum Component Age** | Thời gian trước khi Nexus xem xét kiểm tra component đã cache có thay đổi trên remote hay không | Mặc định thường là **1440 phút (24 giờ)** |
-| **Maximum Metadata Age** | Thời gian Nexus giữ metadata như danh sách phiên bản, chỉ mục trước khi kiểm tra cập nhật | Theo chính sách; thông số tính theo **phút** |
-| **Negative Cache / Not Found Cache TTL** | Thời gian Nexus nhớ kết quả upstream nói “không có artifact” | Mặc định thường là **1440 phút (24 giờ)** |
-| **Blocked** | Ngăn proxy gửi request outbound tới remote | Cache cũ có thể vẫn được đọc theo tình trạng/chính sách |
-| **Auto Blocking Enabled** | Khi remote không sẵn sàng, Nexus tạm chặn request mới tới remote và định kỳ thử lại | Cache có sẵn vẫn có thể phục vụ; nội dung chưa có không tự xuất hiện |
+| **Maximum Component Age** | Minutes before Nexus checks whether a cached component changed remotely | Commonly **1440 minutes (24 hours)** |
+| **Maximum Metadata Age** | Minutes Nexus retains metadata (version lists, indexes) before checking updates | Per policy; specified in **minutes** |
+| **Negative Cache / Not Found Cache TTL** | Minutes Nexus remembers an upstream “artifact absent” result | Commonly **1440 minutes (24 hours)** |
+| **Blocked** | Prevents the proxy from sending outbound requests to remote | Existing cache may still be readable per state/policy |
+| **Auto Blocking Enabled** | When remote is unhealthy, Nexus pauses new remote calls and probes periodically | Cached content remains servable; missing items do not magically appear |
 
-Lưu ý đặc biệt: theo tài liệu Sonatype, với **component metadata**, Nexus xét giá trị **lớn hơn** giữa Maximum Component Age và Maximum Metadata Age khi quyết định kiểm tra lại. Do đó giảm một tham số đơn lẻ không luôn làm metadata được cập nhật ngay nếu tham số kia vẫn lớn.
+Special note: per Sonatype docs, for **component metadata**, Nexus uses the **greater** of Maximum Component Age and Maximum Metadata Age when deciding to recheck. Thus lowering one parameter alone may not refresh metadata immediately if the other remains large.
 
-### 4.1. Các giá trị 0 và -1 có nghĩa gì?
+### 4.1. What Do `0` and `-1` Mean?
 
-- Với **Maximum Component Age = 0**, Nexus kiểm tra khả năng thay đổi ở upstream cho mỗi request tương ứng. Cách này tăng lưu lượng và phụ thuộc upstream; **không** có nghĩa nó tự tải toàn bộ kho.
-- Với **Maximum Component Age = -1**, tắt việc kiểm tra lại đối với component đã cache theo cơ chế này. Có thể hữu ích khi upstream thật sự bất biến, nhưng dễ giữ nội dung cũ nếu nguồn cho phép redeploy.
-- Với **Maximum Metadata Age**, điều chỉnh cần theo hành vi định dạng và hướng dẫn version; không mặc định giá trị `-1` có cùng ý nghĩa ở mọi trường.
-- Với **Negative Cache**, đặt TTL quá dài khiến version mới xuất hiện nhưng proxy tiếp tục trả 404 trong khoảng thời gian nhớ lỗi; tắt hoặc giảm quá sâu làm tăng request không cần thiết, dễ bị upstream rate-limit.
+- **Maximum Component Age = 0**: Nexus checks for upstream changes on every applicable request. This increases traffic and upstream dependence; it does **not** download the entire upstream repo.
+- **Maximum Component Age = -1**: disables rechecking already-cached components under this mechanism. Useful when upstream is truly immutable, though it keeps stale copies if the source allows redeployments.
+- **Maximum Metadata Age**: tune according to format behavior and version guidance; do not assume `-1` means the exact same thing across all fields.
+- **Negative Cache**: setting TTL too long keeps returning 404 after a new version publishes; disabling or cutting it too low spikes futile requests and risks upstream rate limits.
 
-**TTL không đồng nghĩa retention.** TTL là thời điểm kiểm tra lại **độ mới**; cleanup/retention là chính sách **xóa nội dung**. Một file có tuổi cache vượt TTL có thể vẫn chiếm dung lượng. Ngược lại, một file vừa bị cleanup sẽ cần tải lại dù metadata cache chưa quá hạn.
+**TTL is not retention.** TTL governs **freshness** revalidation; cleanup/retention governs **content deletion**. A file past its TTL still consumes disk. Conversely, a file deleted by cleanup must be re-fetched even if metadata cache hasn't expired.
 
-### 4.2. Ví dụ negative cache dẫn đến lỗi 404 “đã publish mà chưa thấy”
+### 4.2. Example: Negative Cache Causing “Published Yet Still 404”
 
-1. 09:00, client hỏi `com.acme:pricing-core:2.0.0` qua một proxy trỏ tới upstream nội bộ; upstream chưa có, trả 404.
-2. Proxy nhớ kết quả “Not Found” theo TTL 24 giờ.
-3. 09:10, pipeline publish phiên bản `2.0.0` vào upstream hosted.
-4. 09:15, client hỏi lại **qua proxy**, nhưng có thể vẫn nhận 404 từ negative cache, dù truy cập trực tiếp hosted đã thấy artifact.
-5. Sau TTL hoặc thao tác **Invalidate Cache** hợp lệ, lần truy vấn sau mới kiểm tra lại upstream và lấy artifact.
+1. At 09:00, a client requests `com.acme:pricing-core:2.0.0` via a proxy pointing to an internal upstream; upstream lacks it and returns 404.
+2. The proxy caches “Not Found” for a 24-hour TTL.
+3. At 09:10, a pipeline publishes `2.0.0` to the hosted upstream.
+4. At 09:15, the client retries **through the proxy** and may still receive 404 from negative cache, even though querying the hosted repo directly shows the artifact.
+5. Only after TTL expiration or an approved **Invalidate Cache** does the next query recheck upstream and retrieve the artifact.
 
-Trong lab có thể giảm TTL từ trước để quan sát nhanh. Trên production, không nên giảm mọi negative cache xuống 0 chỉ để “sửa” một package: cần đánh giá tần suất publish, rate limit và hành vi upstream.
+In a lab, you can pre-configure a short TTL for quick observation. In production, never drop all negative caches to 0 just to “fix” one package: evaluate publish cadence, rate limits, and upstream behavior.
 
-## 5. Invalidate Cache không phải tải lại toàn bộ hay xóa cache
+## 5. Invalidate Cache Is Neither Full Re-Download Nor Cache Deletion
 
-Trong Nexus, thao tác **Invalidate Cache** của repository có chức năng hết hạn các giá trị cache age và xóa **negative cache**; trên lần yêu cầu tiếp theo, Nexus sẽ kiểm tra lại remote theo policy. Theo tài liệu Sonatype, thao tác này **không tự re-download mọi component và cũng không xóa toàn bộ dữ liệu component cache**.
+In Nexus, a repository's **Invalidate Cache** action expires cache-age timers and clears **negative cache**; on subsequent requests, Nexus rechecks the remote per policy. Per Sonatype documentation, this action **does not re-download all components and does not delete cached component data**.
 
-| Thao tác | Làm gì? | Không làm gì? |
+| Action | What It Does | What It Does Not Do |
 | --- | --- | --- |
-| **Invalidate Cache** | Hết hạn metadata/component cache age, xóa Not Found cache; yêu cầu sau sẽ làm mới khi cần | Không tải trước toàn bộ upstream; không tự xóa binary đã cache |
-| **Rebuild Index** | Đồng bộ nội dung repository với **search index** | Không tải toàn bộ artifact từ upstream; không phải khôi phục blob store |
-| **Cleanup policy** | Chọn xóa component/asset theo điều kiện | Không bảo đảm cache đã bao phủ toàn bộ upstream |
-| **Compact blob store** | Thu hồi một phần dung lượng đã soft delete theo backend/task hỗ trợ | Không tạo mirror hoặc cập nhật nội dung mới từ remote |
-| **Content replication** | Với điều kiện bản quyền/kiến trúc, pre-fetch nội dung mới giữa các instance được cấu hình | Không sao chép mọi cấu hình/database hoặc tự tạo DR đầy đủ |
+| **Invalidate Cache** | Expires metadata/component cache age, clears Not Found cache; next requests refresh as needed | Does not prefetch the whole upstream; does not delete cached binaries |
+| **Rebuild Index** | Synchronizes repository contents with the **search index** | Does not download upstream artifacts; does not restore the blob store |
+| **Cleanup policy** | Selects and deletes components/assets matching rules | Does not ensure cache covers the entire upstream |
+| **Compact blob store** | Reclaims soft-deleted space per backend/task support | Does not build mirrors or fetch new remote content |
+| **Content replication** | Subject to licensing/architecture, pre-fetches newly published content across configured instances | Does not replicate all config/databases or provide full DR |
 
-**Thứ tự xử lý lỗi metadata cũ:** xác minh artifact thực sự có trên upstream → kiểm tra proxy URL/negative cache và TTL → dùng Invalidate Cache ở đúng repo nếu có căn cứ → truy vấn lại qua client sạch → đối chiếu log. Không bấm **Rebuild Index** hoặc xóa component chỉ vì một client nhận `404`.
+**Correct order for stale metadata errors:** verify the artifact exists upstream → inspect proxy URL/negative cache and TTL → run Invalidate Cache on the exact repo if justified → re-query via a clean client → inspect logs. Never click **Rebuild Index** or delete components merely because one client gets `404`.
 
-Lưu ý thao tác invalidate trên **group repository** có thể ảnh hưởng các repository thành viên; kiểm tra phạm vi trong tài liệu version và change policy. Nên chỉ thực hiện trên repository liên quan nếu có thể để tránh tạo lưu lượng outbound tăng đột biến.
+Note that invalidating a **group repository** can cascade to member repositories; check exact blast radius in your version's docs and change policy. Prefer targeting only the relevant repository when possible to avoid outbound traffic spikes.
 
-## 6. Ví dụ Maven: dependency đã cache và dependency chưa từng yêu cầu
+## 6. Maven Example: Cached vs. Never-Requested Dependencies
 
-Giả sử Nexus có:
+Suppose Nexus has:
 
 ```text
 maven-public           (group)
-  |- maven-releases     (hosted, nội bộ)
+  |- maven-releases     (hosted, internal)
   |- maven-central-proxy (proxy -> https://repo.maven.apache.org/maven2/)
 ```
 
-Maven user/CI dùng `settings.xml` mirror tới `maven-public`:
+Maven users/CI configure `settings.xml` to mirror to `maven-public`:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -165,11 +165,11 @@ Maven user/CI dùng `settings.xml` mirror tới `maven-public`:
 </settings>
 ```
 
-Nếu Nexus yêu cầu login, thêm `<server><id>nexus-maven-public</id>` và credential **chỉ đọc** vào `<servers>` theo đúng mirror ID; dùng secret manager, không commit token vào mã nguồn.
+If Nexus requires login, add `<server><id>nexus-maven-public</id>` with a **read-only** credential under `<servers>` matching the mirror ID; use a secret manager and never commit tokens to source control.
 
-### 6.1. Warm cache một dependency đã chọn
+### 6.1. Warming One Chosen Dependency
 
-Trong lab có mạng tới upstream và đã cấu hình Maven/Nexus, dùng local cache **riêng** để ép Maven thực sự gửi request:
+In a lab with upstream connectivity and configured Maven/Nexus, use a **dedicated** local cache to force Maven to send actual requests:
 
 ```bash
 mvn -B -s ./ci-settings.xml \
@@ -179,9 +179,9 @@ mvn -B -s ./ci-settings.xml \
   -Dtransitive=false
 ```
 
-Kết quả kỳ vọng: Maven tải POM/JAR phù hợp qua Nexus; proxy `maven-central-proxy` có thể lưu những asset đã được yêu cầu. Đối chiếu **Nexus Browse/Repository** và request log hoặc metrics, không chỉ dựa vào build thành công.
+Expected outcome: Maven downloads the matching POM/JAR through Nexus; `maven-central-proxy` caches the requested assets. Confirm in **Nexus Browse/Repository** and request logs or metrics rather than relying solely on build exit code.
 
-Sau đó tạo một local cache khác và lặp lại để quan sát cache hit:
+Next, create a second clean local cache and repeat to observe a cache hit:
 
 ```bash
 mvn -B -s ./ci-settings.xml \
@@ -191,276 +191,276 @@ mvn -B -s ./ci-settings.xml \
   -Dtransitive=false
 ```
 
-Trong trường hợp điều kiện cache cho phép, Nexus trả từ local cache; có thể vẫn phát sinh kiểm tra metadata/remote theo TTL. Lần thứ hai sử dụng **client cache khác** để tránh nhầm cache Maven trên runner với cache Nexus.
+When cache conditions permit, Nexus serves from its local cache; metadata/remote conditional checks may still occur per TTL. The second run uses a **different client cache** to avoid mistaking runner Maven cache for Nexus cache.
 
-### 6.2. Kiểm tra nội dung chưa từng truy cập
+### 6.2. Testing Never-Accessed Content
 
-Chọn một tọa độ Maven **thực sự tồn tại trên upstream nhưng chưa được tải qua proxy** trong môi trường lab (phải xác nhận trước trong kho nguồn bằng phương pháp phù hợp). Khi **ngắt kết nối upstream chỉ ở lab** hoặc bật `Blocked` cho proxy lab, thử tải tọa độ đó với cache Maven mới. Dù Nexus chứa rất nhiều artifact khác, tọa độ **chưa cache** sẽ không được bảo đảm tải thành công.
+Pick Maven coordinates that **truly exist upstream yet have never been pulled through the proxy** in the lab (confirm on the source first by an appropriate method). When **disconnecting upstream in the lab only** or setting `Blocked` on the lab proxy, try fetching those coordinates with a clean Maven cache. Even if Nexus already holds thousands of other artifacts, the **uncached** coordinates cannot be guaranteed to download.
 
-Đừng kết luận chỉ dựa vào lỗi bất kỳ: `401/403` có thể là RBAC; `404` có thể do tọa độ sai hoặc negative cache; `5xx` có thể do unavailable upstream/storage. Muốn chứng minh không phải full mirror, trước tiên phải xác nhận artifact thật sự tồn tại ở nguồn, đúng format, cùng version và endpoint.
+Do not jump to conclusions from arbitrary errors: `401/403` may be RBAC; `404` may be bad coordinates or negative cache; `5xx` may be an unavailable upstream/storage fault. To prove a proxy is not a full mirror, first prove the artifact genuinely exists at the origin with matching format, version, and endpoint.
 
-### 6.3. Dynamic versions và SNAPSHOT càng phụ thuộc metadata
+### 6.3. Dynamic Versions and SNAPSHOTs Depend Even More on Metadata
 
-Đối với Maven `1.5.0-SNAPSHOT` hoặc version ranges, client cần metadata mới để biết snapshot build/version khả dụng. Proxy có thể cache POM/JAR cũ nhưng **không biết** snapshot mới nếu metadata chưa được làm mới hoặc upstream đang unavailable. Hãy pin release version khi phát hành production và ghi đầy đủ dependency manifest/lockfile; đừng dùng `LATEST`, version range rộng hoặc SNAPSHOT động rồi coi proxy cache là bảo đảm build tái lập.
+For Maven `1.5.0-SNAPSHOT` or version ranges, clients need fresh metadata to know which snapshot build/version is current. A proxy may cache an old POM/JAR while remaining **unaware** of newer snapshots if metadata has not refreshed or upstream is unreachable. Pin release versions for production builds and record full dependency manifests/lockfiles; never use `LATEST`, broad version ranges, or floating SNAPSHOTs assuming proxy cache guarantees reproducible builds.
 
-## 7. npm: metadata, tarball và lockfile là ba điểm cần kiểm tra
+## 7. npm: Metadata, Tarballs, and Lockfiles Are Three Checkpoints
 
-Nexus npm proxy không nhất thiết có “mọi version của một package” chỉ vì một client đã chạy `npm view <package>`. Package metadata có thể được tải/cached, trong khi tarball của từng version chỉ được yêu cầu khi cài/đóng gói đúng phiên bản.
+A Nexus npm proxy does not automatically hold “every version of a package” just because a client ran `npm view <package>`. Package metadata may be cached while individual version tarballs are fetched only when that exact version is installed or packed.
 
-Ví dụ:
+Example:
 
 ```bash
-# Cần có npm group: npm-hosted + npmjs-proxy.
+# Requires an npm group: npm-hosted + npmjs-proxy.
 npm view lodash version \
   --registry=https://nexus.example.internal/repository/npm-group/
 
-# Tải tarball phiên bản xác định qua Nexus.
+# Download a specific version tarball via Nexus.
 npm pack lodash@4.17.21 \
   --registry=https://nexus.example.internal/repository/npm-group/ \
   --pack-destination /tmp
 ```
 
-`npm view` thường kiểm tra metadata. `npm pack` tải tarball và nhờ đó có thể warm asset cần thiết, nhưng chỉ cho đúng gói/version được chỉ định. Nếu nhiều package transitives chưa từng được cài, `npm pack` một gói **không có nghĩa** đã tải đủ graph dependency để `npm ci` offline.
+`npm view` typically checks metadata. `npm pack` downloads the tarball and thereby warms that asset—yet only for that exact package/version. If transitive dependencies were never installed, running `npm pack` on one package **does not mean** the full dependency graph is cached for offline `npm ci`.
 
-### Những điểm dễ sai
+### Common Pitfalls
 
-1. `package-lock.json` có trường `resolved` và `integrity`; URL `resolved` có thể trỏ registry cũ. Chỉ đổi `--registry` không luôn bảo đảm mọi tarball đều đến Nexus. Rà lockfile và client configuration.
-2. npm metadata có thể được cache với TTL riêng; vừa publish một version mới vào upstream nhưng proxy chưa phản ánh có thể liên quan metadata/negative cache.
-3. Một npm build thành công nhờ **npm client cache** không chứng minh Nexus đã cache tarball.
-4. Phân biệt `npm-hosted` là nơi tổ chức publish package nội bộ và `npmjs-proxy` cache npm registry công cộng; `npm-group` chỉ hợp nhất truy vấn.
-5. Nếu kho yêu cầu xác thực, cấp credential đúng endpoint của group/proxy; không in auth token từ `.npmrc` ra log.
+1. `package-lock.json` contains `resolved` and `integrity` fields; `resolved` URLs may point to an older registry. Passing `--registry` alone does not always route every tarball through Nexus. Audit lockfiles and client settings.
+2. npm metadata caches under its own TTL; a newly published upstream version missing from proxy responses may involve metadata/negative caching.
+3. An npm build passing via **npm client cache** does not prove Nexus cached the tarballs.
+4. Distinguish `npm-hosted` (where the org publishes internal packages) from `npmjs-proxy` (caching the public npm registry); `npm-group` only aggregates queries.
+5. If authentication is required, issue credentials scoped to the group/proxy endpoint; never print auth tokens from `.npmrc` into logs.
 
-**Kiểm tra offline có ý nghĩa:** tạo runner sạch, warm toàn bộ dependency tree từ một `package-lock.json` cố định qua Nexus, thử cài lại trên máy sạch khi chỉ **upstream** bị ngắt. Nếu pipeline vẫn cần một package/tarball chưa warm, thất bại là đúng giới hạn của cache, không phải hành vi bất thường.
+**A meaningful offline test:** on a clean runner, warm the entire dependency tree from a locked `package-lock.json` via Nexus, then re-install on another clean host while **only upstream** is disconnected. If the pipeline fails on an unwarmed package/tarball, that demonstrates cache boundaries rather than abnormal behavior.
 
-## 8. Docker: cache một tag không có nghĩa đã mirror mọi image
+## 8. Docker: Caching One Tag Does Not Mirror All Images
 
-Nexus Docker proxy có thể cache manifest và layer được truy cập qua Docker Registry API. Một tag như `busybox:1.36` có thể trỏ manifest list/image index và nhiều manifest/layer theo kiến trúc. Việc một node `amd64` pull thành công **không bảo đảm** đầy đủ các layer phục vụ `arm64` hoặc mọi tag/version khác.
+A Nexus Docker proxy caches manifests and layers accessed via the Docker Registry API. A tag like `busybox:1.36` can reference a manifest list/image index pointing to multiple architecture-specific manifests and layers. An `amd64` node pulling cleanly **does not guarantee** layers for `arm64` or other tags/versions are cached.
 
 ```mermaid
 flowchart TD
-    CL["docker pull theo tag"] --> DP["Nexus Docker proxy"]
+    CL["docker pull by tag"] --> DP["Nexus Docker proxy"]
     DP --> IM["Manifest / image index"]
-    IM --> AR["Manifest cho từng architecture"]
-    AR --> L["Layer blobs được yêu cầu"]
-    L --> C["Chỉ những bytes liên quan được cache"]
+    IM --> AR["Per-architecture manifests"]
+    AR --> L["Requested layer blobs"]
+    L --> C["Only requested bytes are cached"]
 ```
 
-Đối với Nexus 3.83+ có **path-based routing** được cấu hình và chứng chỉ hợp lệ, ví dụ image reference có thể là:
+On Nexus 3.83+ with **path-based routing** configured and valid certificates, an image reference might look like:
 
 ```bash
 docker login nexus.example.internal
 docker pull nexus.example.internal/dockerhub-proxy/library/busybox:1.36
 
-# Kiểm tra digest của image đã pull.
+# Inspect digest of the pulled image.
 docker image inspect \
   nexus.example.internal/dockerhub-proxy/library/busybox:1.36 \
   --format '{{json .RepoDigests}}'
 ```
 
-Ví dụ này **không tự hoạt động chỉ vì tạo Docker proxy**: cần cấu hình routing/TLS và mapping Docker Hub phù hợp. Ở mô hình connector port/subdomain, tên image có cú pháp khác. Không dùng path chuẩn Maven/npm `/repository/dockerhub-proxy/` làm Docker registry URL nếu chưa có cơ chế rewrite/routing phù hợp.
+This example **does not work automatically merely by creating a Docker proxy**: proper routing/TLS and Docker Hub mapping must be configured. With port/subdomain connectors, image syntax differs. Never pass Maven/npm-style `/repository/dockerhub-proxy/` paths as a Docker registry URL unless dedicated rewrite/routing rules are configured.
 
-### Tag, digest và cache
+### Tags, Digests, and Caching
 
-| Đối tượng | Tính chất | Rủi ro khi chỉ dựa vào proxy |
+| Entity | Nature | Risk If Relying Only on Proxy |
 | --- | --- | --- |
-| Tag `busybox:1.36` | Tên tham chiếu có thể bị upstream cập nhật tùy policy | Tag cùng tên có thể trỏ digest khác theo thời gian |
-| Manifest/image index digest | Định danh nội dung manifest/index bằng hash | Nếu chưa cache manifest/architecture cần dùng, offline pull có thể lỗi |
-| Layer digest | Định danh một blob layer | Nexus chỉ lưu các layer thực sự được yêu cầu/tải |
-| Multi-platform image | Tập manifest/layer theo kiến trúc | Warm `amd64` không đồng nghĩa warm `arm64` |
+| Tag `busybox:1.36` | Reference name upstream can reassign per policy | Same tag name can resolve to different digests over time |
+| Manifest/image index digest | Content-addressed hash identifier | If target architecture manifest is uncached, offline pulls fail |
+| Layer digest | Identifies one layer blob | Nexus stores only layers actually requested/downloaded |
+| Multi-platform image | Collection of per-arch manifests/layers | Warming `amd64` does not warm `arm64` |
 
-Với production, ghi digest đã được phê duyệt và ưu tiên deploy bằng `image@sha256:<digest>` khi policy cho phép. Khi test cache, kiểm tra các architecture cần dùng, không chỉ một tag ở một máy phát triển. Dọn artifact/image phải lưu ý các manifest/layer còn được runtime tham chiếu bằng digest.
+For production, record approved digests and prefer deploying via `image@sha256:<digest>` where policy permits. When testing cache coverage, test every required architecture, not just one tag on one workstation. Artifact/image cleanup must account for manifests/layers still referenced by digests at runtime.
 
-## 9. Điều gì xảy ra nếu kho nguồn bị mất kết nối?
+## 9. What Happens If the Upstream Loses Connectivity?
 
-Đây là bài toán quan trọng nhất để phân biệt **cache** với **đồng bộ đầy đủ**.
+This is the clearest test separating **caching** from **full replication**.
 
-| Tình huống | Proxy cache thông thường có thể làm gì? | Điều không được cam kết |
+| Scenario | What Can a Typical Proxy Cache Do? | What Is Not Guaranteed |
 | --- | --- | --- |
-| Upstream sẵn sàng; artifact chưa cache | Lấy từ remote, cache và trả cho client | Không bảo đảm độ trễ thấp như cache hit |
-| Upstream sẵn sàng; artifact cache còn hợp lệ | Trả từ cache theo policy | Không bảo đảm đã cache toàn bộ dependency tree |
-| Upstream down; artifact đã cache | Trong các điều kiện Nexus cho phép, vẫn có thể phục vụ bytes cache (đặc biệt khi auto-block/blocked) | Metadata hoặc yêu cầu kiểm tra mới không phải lúc nào cũng thành công |
-| Upstream down; artifact chưa cache | Không thể lấy bytes từ remote | Không thể biến dữ liệu chưa tồn tại thành artifact |
-| Upstream down; client cần snapshot/version mới | Có thể dùng bản đã cache nếu metadata/URL và policy cho phép | Không thể biết/tải các bản chưa từng nhận từ remote |
-| Proxy vừa chạy cleanup hoặc restore thiếu dữ liệu | Có thể phải fetch lại | Không bảo đảm offline dù trước đây đã từng tải |
-| Nexus/DB/blob store của chính công ty down | Client có thể còn local Maven/npm/Docker cache | Proxy không thể phục vụ nếu instance/endpoint bản thân không sẵn sàng |
+| Upstream reachable; artifact uncached | Fetches from remote, caches, and returns to client | Low latency like a cache hit |
+| Upstream reachable; cache valid | Serves from cache per policy | Entire dependency tree already cached |
+| Upstream down; artifact cached | Under Nexus-permitted conditions, can still serve cached bytes (especially with auto-block/blocked) | Metadata or fresh validation checks may not always succeed |
+| Upstream down; artifact uncached | Cannot retrieve bytes from remote | Cannot conjure nonexistent data into an artifact |
+| Upstream down; client needs new snapshot/version | May serve previously cached copy if metadata/URL/policy permit | Cannot discover or download unretrieved remote builds |
+| Proxy ran cleanup or incomplete restore | May need to re-fetch | Offline availability even if previously downloaded once |
+| Company's own Nexus/DB/blob store down | Clients may retain local Maven/npm/Docker caches | Proxy cannot serve while the instance/endpoint is unavailable |
 
-**Auto Blocking Enabled** trong Nexus cho phép tạm ngừng gọi upstream khi remote không sẵn sàng; Sonatype mô tả rằng nội dung đã cache vẫn được phục vụ. Đây là tối ưu chống gọi lặp vào nguồn lỗi, **không phải công cụ biến proxy thành full replica**. Tính sẵn sàng của binary còn tùy state thực tế, backend storage, metadata và yêu cầu của client. Phải kiểm chứng bằng bài test outage trong lab với artifact cụ thể.
+**Auto Blocking Enabled** in Nexus pauses upstream calls when a remote is unavailable; Sonatype documents that cached content continues to be served. This optimizes away repeated calls to a failing source—**it is not a tool that converts a proxy into a full replica**. Binary availability still depends on actual state, backend storage, metadata, and client queries. Validate with lab outage tests on specific artifacts.
 
-Nếu mục tiêu là “toàn bộ bộ dependency cần thiết cho 15 dịch vụ vẫn build được trong outage”, hãy phát biểu như vậy và kiểm thử **đúng danh sách dependency, plugin, runtime architecture và lockfiles**, thay vì nói “Maven Central được mirror đầy đủ”.
+If the goal is “all dependencies needed by 15 services must still build during an outage,” state that requirement explicitly and test the **exact dependency list, plugins, runtime architectures, and lockfiles**, rather than claiming “Maven Central is fully mirrored.”
 
-## 10. Content replication: chủ động làm ấm cache, vẫn khác full mirror và DR
+## 10. Content Replication: Proactive Cache Warming, Still Neither Full Mirror Nor DR
 
-Sonatype có tính năng **Content Replication** cho các Nexus Repository entitlement được cấp phép. Nó có thể yêu cầu **target proxy repository** chủ động tải nội dung **mới được publish** vào **source hosted repository** ở một Nexus instance khác, thay vì chờ client lần đầu yêu cầu. Thiết kế giúp phân phối artifact giữa các vùng địa lý có độ trễ thấp hơn.
+Sonatype offers **Content Replication** for eligible licensed Nexus Repository entitlements. It instructs a **target proxy repository** to proactively download content **newly published** to a **source hosted repository** on another Nexus instance, instead of waiting for the first client request. This reduces latency when distributing artifacts across geographic regions.
 
-Các điều kiện quan trọng Sonatype nêu:
+Important prerequisites highlighted by Sonatype:
 
-- **Nguồn là hosted**, **đích là proxy**, đều ở các instance Nexus có license/phạm vi tính năng hỗ trợ.
-- Hai instance cần chạy **cùng version Nexus Repository** và dùng **PostgreSQL**, theo hướng dẫn replication.
-- Cần mạng đủ tốt, role/credential và hỗ trợ format, không chỉ bật một checkbox ở mọi proxy.
-- Tính năng có thể giới hạn một phần nội dung bằng **Asset Name Matcher** và quản lý lịch tác vụ pre-fetch.
-- **Nội dung đã tồn tại trước khi bật replication không tự được tải toàn bộ**, trừ khi có yêu cầu proxy thông thường.
-- **Không thay thế disaster recovery:** replication chuyển nội dung phù hợp, không đồng bộ đầy đủ cấu hình và metadata nội bộ của Nexus; cần backup/restore hoặc kiến trúc DR riêng.
+- **Source is hosted** and **target is proxy**, both on Nexus instances with supported licensing/features.
+- Both instances must run the **same Nexus Repository version** and use **PostgreSQL**, per replication documentation.
+- Requires sufficient networking, roles/credentials, and supported formats—not just checking a box on any proxy.
+- Scope can be filtered via **Asset Name Matcher** and managed via pre-fetch task schedules.
+- **Content existing before replication was enabled is not automatically synced in full**, unless requested through normal proxy pulls.
+- **Does not replace disaster recovery:** replication transfers eligible content, not full Nexus internal databases or configuration; dedicated backup/restore or DR architecture is still required.
 
 ```mermaid
 flowchart LR
-    CI["CI publish release"] --> SH["Nexus A: hosted (source)"]
-    SH --> RT["Replication task: liệt kê asset mới"]
-    RT --> TP["Nexus B: proxy target"]
-    TP --> C["Team ở vùng B"]
+    CI["CI publishes release"] --> SH["Nexus A: hosted (source)"]
+    SH --> RT["Replication task: list new assets"]
+    RT --> TP["Nexus B: target proxy"]
+    TP --> C["Team in region B"]
     C --> TP
 ```
 
-**Phân biệt ba điều thường bị nhập làm một:**
+**Distinguish three things often conflated:**
 
-1. **Nexus proxy thông thường:** client hỏi trước → target tải sau (lazy/on-demand).
-2. **Content Replication:** source có nội dung mới → target pre-fetch theo task/điều kiện; không tự bảo đảm tất cả lịch sử hay đồng bộ cấu hình.
-3. **Full mirror/DR:** phải có **định nghĩa phạm vi**, đồng bộ và đối chiếu dữ liệu, phương án phục hồi database/configuration/secrets, kiểm tra RPO/RTO, quyền truy cập và tính hợp pháp của dữ liệu.
+1. **Standard Nexus proxy:** client requests first → target downloads afterward (lazy/on-demand).
+2. **Content Replication:** source gets new content → target pre-fetches per tasks/rules; does not automatically guarantee full history or config sync.
+3. **Full mirror/DR:** requires **explicit scope definition**, full data sync/reconciliation, database/config/secret recovery, RPO/RTO testing, access controls, and legal redistribution rights.
 
-Ngay cả Content Replication cũng cần dung lượng ở target, giám sát task và cleanup riêng; xóa ở source không nhất thiết được truyền như một thao tác xóa tương ứng ở proxy target. Không dùng Content Replication để khẳng định “có bản sao nguyên trạng” của nguồn.
+Even Content Replication requires storage capacity at the target, task monitoring, and separate cleanup; deletions on the source do not necessarily propagate as matching deletions on the target proxy. Never cite Content Replication as proof of an “identical full copy” of the origin.
 
-## 11. Nếu cần chủ động bảo đảm dependency sẵn có, làm thế nào?
+## 11. How to Proactively Ensure Dependency Availability
 
-Nhiều tổ chức thực ra **không cần full mirror** của Maven Central/npmjs/Docker Hub; họ cần **tập artifact đã được phê duyệt và dùng trong build** luôn sẵn sàng. Thiết kế thực tế nên xuất phát từ manifest và SLO:
+Most organizations **do not actually need a full mirror** of Maven Central/npmjs/Docker Hub; they need **the approved set of artifacts used by their builds** to remain available. Sound design starts from manifests and SLOs:
 
-### 11.1. Quy trình cache warming theo tập phụ thuộc đã kiểm soát
+### 11.1. Controlled Dependency-Set Cache Warming Workflow
 
-1. **Xác định phạm vi:** lấy danh sách dịch vụ và version release, `pom.xml`/`settings.xml`, Gradle lockfiles, `package-lock.json` và Docker image digest cần cho deploy. Tính cả Maven plugins, build-time tools, npm transitive tarballs và các image architecture.
-2. **Pin inputs:** dùng version cố định/checksum/digest và lưu build manifest. Tránh dynamic dependencies khiến lần warm hôm nay không bảo đảm build ngày mai.
-3. **Đi qua Nexus:** tạo runner/container sạch, dùng **đúng endpoint group/proxy**, chạy build/download đầy đủ để cache server nhận các asset.
-4. **Quan sát:** đo yêu cầu upstream và asset cache, ghi tình trạng warm từng module/image; đối chiếu checksum/digest với build record.
-5. **Test không có upstream:** trong lab, ngắt kết nối **chỉ upstream**, giữ Nexus và blob store hoạt động, chạy lại từ client cache mới với cùng inputs. Bài kiểm thử thất bại ở artifact nào thì bổ sung phạm vi/cơ chế phù hợp.
-6. **Vận hành định kỳ:** chạy warm sau khi đổi lockfile, phát hành mới hoặc thêm platform; giám sát cleanup để không vô tình loại bỏ những artifact cần offline.
+1. **Define scope:** gather service lists and release versions, `pom.xml`/`settings.xml`, Gradle lockfiles, `package-lock.json`, and Docker image digests required for deployment. Include Maven plugins, build tools, npm transitive tarballs, and target architectures.
+2. **Pin inputs:** use fixed versions/checksums/digests and store build manifests. Avoid dynamic dependencies where warming today fails to guarantee tomorrow's build.
+3. **Route through Nexus:** on clean runners/containers using the **exact group/proxy endpoints**, run full builds/downloads so the server caches all assets.
+4. **Observe:** track upstream requests and cached assets, logging warm state per module/image; verify checksums/digests against build records.
+5. **Test without upstream:** in a lab, disconnect **only the upstream** while keeping Nexus and its blob store running, and rerun with fresh client caches using the exact inputs. Expand scope/mechanisms for anything that fails.
+6. **Operate continuously:** re-warm after lockfile updates, new releases, or new platforms; monitor cleanup so offline-critical items are not purged.
 
-**Cache warming có phạm vi hẹp** giúp sẵn sàng cho những pipeline đã định nghĩa, nhưng **không phải bản sao đầy đủ upstream**. Muốn cam kết mirror toàn kho, còn cần phương pháp bulk sync/replication chính thức, quyền hợp pháp, xác minh completeness và vận hành cập nhật thường xuyên.
+**Narrowly scoped cache warming** ensures readiness for defined pipelines, yet **is not a full upstream copy**. Guaranteeing a full mirror requires formal bulk sync/replication, legal rights, completeness checks, and ongoing synchronization.
 
-### 11.2. Ước lượng kinh tế lưu trữ
+### 11.2. Storage Economics Estimate
 
-Giả sử upstream có 5 TB dữ liệu nhưng công ty chỉ sử dụng 60 GB trong các bản release đang triển khai. Tạo full mirror có thể tốn nhiều không gian lưu trữ/băng thông hơn hẳn cache warm theo demand. Tuy nhiên 60 GB đó vẫn cần cộng metadata, Docker architecture/layer, checksum, bản rollback và mức tăng trưởng.
+Suppose an upstream hosts 5 TB of data while the company uses 60 GB across active releases. Building a full mirror consumes far more storage and bandwidth than on-demand cache warming. Still, that 60 GB needs room for metadata, Docker architectures/layers, checksums, rollback versions, and growth.
 
-Hai số 5 TB và 60 GB ở đây **hoàn toàn là giả định minh họa**, không phải số liệu chính thức của một registry. Quyết định dựa trên inventory và kiểm tra dung lượng thực tế, không đánh giá bằng một số duy nhất.
+Both 5 TB and 60 GB here are **purely illustrative placeholders**, not official registry sizes. Base decisions on real inventories and usage measurements, not a single estimated figure.
 
-## 12. Bảo mật và tính toàn vẹn không tự xuất hiện vì đã cache
+## 12. Security and Integrity Do Not Automatically Come from Caching
 
-Proxy giúp tập trung traffic, nhưng không tự bảo đảm các dependency upstream là an toàn, được cấp phép hoặc bất biến.
+A proxy centralizes traffic, yet does not automatically ensure upstream dependencies are safe, licensed, or immutable.
 
-- **Nguồn có thể bị thay đổi:** nếu upstream cho phép ghi đè một tag/package và policy refresh, bytes nhận sau đó có thể khác. Pin digest/checksum và giữ release manifest nếu tính nguyên vẹn quan trọng.
-- **Metadata thay đổi:** version lists, npm dist-tags hoặc Docker tags có thể cập nhật; TTL làm chậm việc nhìn thấy thay đổi, không bảo đảm thay đổi đó an toàn.
-- **Dependency confusion:** nếu group chứa cả hosted nội bộ và proxy public, cần quy tắc namespace/scope/group ordering/role phù hợp để tránh lấy nhầm package cùng tên từ nguồn không tin cậy.
-- **Malicious package:** cache có thể lưu cả package độc hại nếu được tải từ upstream. Phân tích lỗ hổng, chính sách license, quarantine và Repository Firewall (khi có edition/entitlement/tích hợp tương ứng) phải được thiết kế riêng.
-- **TLS và upstream authentication:** cấu hình đúng truststore, token outbound và đường network; không bỏ kiểm tra SSL để chữa lỗi proxy `PKIX`.
-- **Quyền:** consumer thường chỉ cần read qua group; CI publisher ghi vào hosted. Không cấp quyền quản trị proxy/blob hoặc dùng credential outbound của Nexus làm token download trên client.
-- **Chính sách nguồn:** không tự bulk mirror một registry công cộng hoặc dữ liệu vendor nếu điều khoản dùng, rate limit và quyền phân phối không cho phép.
+- **Upstream mutability:** if an upstream permits overwriting a tag/package and cache policies refresh, later bytes can differ. Pin digests/checksums and retain release manifests where integrity matters.
+- **Metadata drift:** version lists, npm dist-tags, and Docker tags can change; TTLs only delay visibility, without verifying safety of changes.
+- **Dependency confusion:** when a group mixes internal hosted repos and public proxies, enforce namespace/scope/group ordering/role controls so identically named packages are never pulled from untrusted external sources.
+- **Malicious packages:** a cache happily stores malicious packages fetched from upstream. Vulnerability scanning, license checks, quarantine, and Repository Firewall (where licensed/integrated) must be designed separately.
+- **TLS and upstream auth:** configure truststores, outbound tokens, and network routes properly; never disable SSL checks to silence `PKIX` proxy errors.
+- **Permissions:** consumers typically need only read access through groups; CI publishers write to hosted. Never grant proxy/blob admin rights broadly or reuse Nexus outbound tokens as client download tokens.
+- **Source terms:** never bulk-mirror public registries or vendor repositories if terms of service, rate limits, and redistribution rights forbid it.
 
-**Đừng nhầm cache với backup:** cần sao lưu nhất quán database và blob stores, kiểm tra restore, vì Nexus có thể chứa cả hosted nội bộ không thể lấy lại từ upstream. High availability và content replication cũng không thay thế bản backup được kiểm thử.
+**Never confuse cache with backup:** take consistent database and blob store backups and test restores, since Nexus holds internal hosted data that cannot be re-fetched upstream. High availability and content replication never replace tested backups.
 
-## 13. Quan sát và vận hành proxy cache
+## 13. Observing and Operating a Proxy Cache
 
-Để biết cache có đang hữu ích và có đáp ứng giới hạn nghiệp vụ hay không, theo dõi:
+To verify caching helps and stays within operational bounds, track:
 
-| Nhóm metric | Ý nghĩa vận hành | Dấu hiệu cần điều tra |
+| Metric Group | Operational Meaning | Signals to Investigate |
 | --- | --- | --- |
-| Cache hit/miss theo endpoint và format | Tỷ lệ yêu cầu có thể phục vụ không cần tải mới | Miss tăng đột biến sau cleanup, đổi client URL hoặc khởi tạo node mới |
-| Outbound request và băng thông | Sự phụ thuộc upstream | Spike sau invalidate cache; bị rate limit `429` |
-| Latency client/build | Ảnh hưởng của network và cache | Build chậm với artifact mới hoặc metadata refresh |
-| `404`/Negative Cache | Artifact chưa tồn tại hoặc 404 đang được nhớ | Version vừa publish nhưng proxy còn trả Not Found |
-| `502/503/504`/Auto Block | Upstream, gateway hoặc Nexus không sẵn sàng | Remote Unavailable, retry liên tục, outage |
-| Disk/blob store usage | Dung lượng binary và metadata cache | Tăng nhanh, soft quota warning hoặc gần hết filesystem |
-| Cleanup/compact task | Vòng đời artifact và thu hồi dung lượng | Cached release quan trọng bị dọn, disk không giảm sau soft delete |
-| Build reproducibility | Mức độ sẵn sàng thực tế của tập dependency | Build không vượt qua bài test upstream-offline |
+| Cache hit/miss by endpoint and format | Share of requests served without re-fetching | Sudden miss spike after cleanup, URL changes, or new nodes |
+| Outbound requests and bandwidth | Upstream dependency level | Spike after invalidation; `429` rate limits |
+| Client/build latency | Network and cache impact | Slow builds on new artifacts or metadata refreshes |
+| `404`/Negative Cache | Missing items or remembered 404s | Newly published version still returning Not Found |
+| `502/503/504`/Auto Block | Upstream, gateway, or Nexus unavailability | Remote Unavailable, retry loops, outages |
+| Disk/blob store usage | Cached binary and metadata footprint | Rapid growth, soft-quota warnings, near-full disk |
+| Cleanup/compact tasks | Artifact lifecycle and space reclamation | Critical cached releases deleted; disk not dropping after soft delete |
+| Build reproducibility | Real readiness of dependency set | Builds failing upstream-offline tests |
 
-Sonatype cung cấp thông tin metrics ở `/service/metrics/data` và request logs, nhưng cách tính tỷ lệ hit/miss có thể cần suy ra từ traffic incoming/outgoing và endpoint cụ thể. Không tự công bố tỷ lệ 100% cache hit chỉ từ số lượng component có trong UI.
+Sonatype exposes metrics at `/service/metrics/data` and via request logs, though exact hit/miss ratios may need derivation from incoming vs. outgoing traffic per endpoint. Never claim a 100% cache hit ratio just from component counts visible in the UI.
 
-### 13.1. Checklist giám sát cho production
+### 13.1. Production Monitoring Checklist
 
-- Xác nhận remote URL, trạng thái `Online/Auto Blocked/Blocked` và cách mạng kết nối upstream.
-- Cảnh báo khi upstream error tăng, negative cache bất thường, cache miss tăng, dung lượng thấp và cleanup thất bại.
-- Ghi thời điểm/tham số thay đổi `Maximum Component Age`, `Maximum Metadata Age` và `Not Found Cache TTL`.
-- Khi cần invalidate, ghi rõ **repo nào, vì sao, thời điểm nào**, và kiểm tra áp lực upstream sau đó.
-- Bảo vệ các binary/metadata thực sự cần rollback, lưu release manifest và thiết kế backup/restore có kiểm chứng.
+- Confirm remote URLs, `Online/Auto Blocked/Blocked` state, and upstream network paths.
+- Alert on rising upstream errors, anomalous negative caches, rising cache misses, low disk space, and failed cleanups.
+- Log timestamps/parameters whenever changing `Maximum Component Age`, `Maximum Metadata Age`, or `Not Found Cache TTL`.
+- Whenever invalidating, document **which repo, why, and when**, and watch upstream load afterward.
+- Protect binaries/metadata required for rollbacks, retain release manifests, and verify backup/restore procedures.
 
-## 14. Bảng xử lý sự cố điển hình
+## 14. Typical Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng điều tra an toàn |
+| Symptom | Likely Cause | Safe Investigation Step |
 | --- | --- | --- |
-| Vừa tạo proxy nhưng nhiều dependency tải chậm | Cache lạnh; mỗi yêu cầu đầu cần upstream | Warm tập cần dùng bằng runner sạch, đo outbound/latency |
-| Upstream down, một dependency vẫn tải được nhưng dependency khác lỗi | Một mục đã cache, mục còn lại chưa có hoặc cần metadata mới | Xem Browse/log cho từng artifact và trạng thái proxy; không coi cache là full mirror |
-| Version vừa publish upstream nhưng Nexus trả `404` | Negative cache đang nhớ Not Found; metadata chưa refresh | Xác minh upstream có version, kiểm tra TTL, invalidate đúng proxy nếu cần |
-| Client liên tục nhận version cũ | TTL metadata/component quá dài hoặc tag mutable | So upstream, kiểm tra Maximum Metadata/Component Age và content digest |
-| Search không hiện artifact dù tải được | Search index chưa cập nhật hoặc endpoint khác | Xem Browse/direct download, đừng nhầm Rebuild Index với fetch |
-| `401` hoặc `403` khi tải | Client không có quyền read group hoặc proxy outbound credential sai | Phân biệt client→Nexus và Nexus→upstream, kiểm tra realm/role/secret |
-| `5xx` hoặc timeout khi cache miss | Upstream unavailable, gateway/TLS/proxy hoặc blob store lỗi | Kiểm tra trạng thái auto-block, logs, upstream health và dung lượng |
-| Proxy Docker có tag nhưng không pull trên một architecture | Chưa cache manifest/layer đúng platform hoặc routing sai | Kiểm tra digest/index/architecture và Docker routing |
-| `npm ci` vẫn truy cập registry trực tiếp | Lockfile `resolved` trỏ upstream hoặc registry config không nhất quán | Rà lockfile/.npmrc, trace request từ runner và npm group |
-| Sau cleanup, build offline thất bại | Cached asset đã bị dọn | Đánh giá cleanup policy, warm lại đúng version và cập nhật runbook |
-| Invalidate Cache không làm disk giảm | Invalidate không xóa binary cache | Dùng cleanup/compact đúng quy trình nếu thật sự cần thu hồi |
-| Vừa bật Content Replication nhưng thiếu lịch sử | Replication chủ yếu xử lý asset mới | Warm/prefetch lịch sử theo phương án có kiểm soát, không gọi là full sync |
+| Newly created proxy downloads slowly | Cold cache; every first request hits upstream | Warm needed set via clean runner, measure outbound/latency |
+| Upstream down; one dependency works while another fails | One was cached, the other missing or needs fresh metadata | Check Browse/logs per artifact and proxy status; do not treat cache as full mirror |
+| Version just published upstream yet Nexus returns `404` | Negative cache holding Not Found; stale metadata | Verify version upstream, check TTL, invalidate exact proxy if needed |
+| Client keeps getting old version | Metadata/component TTL too long or mutable tag | Compare upstream, check Maximum Metadata/Component Age and content digest |
+| Search misses artifact even though downloads succeed | Search index lag or different endpoint | Check Browse/direct download; do not confuse Rebuild Index with fetching |
+| `401` or `403` on download | Client lacks group read rights or wrong proxy outbound credentials | Separate client→Nexus vs. Nexus→upstream; check realm/roles/secrets |
+| `5xx` or timeouts on cache miss | Upstream unavailable, gateway/TLS/proxy or blob store fault | Check auto-block state, logs, upstream health, and disk |
+| Docker proxy has tag yet fails pull on one architecture | Missing manifest/layers for that platform or routing error | Check digest/index/architecture and Docker routing |
+| `npm ci` still contacts registry directly | Lockfile `resolved` points upstream or inconsistent registry config | Audit lockfile/.npmrc, trace runner requests and npm group |
+| Offline build fails after cleanup | Cached assets were purged | Review cleanup policy, re-warm exact versions, update runbook |
+| Invalidate Cache did not shrink disk | Invalidation does not delete cached binaries | Use proper cleanup/compaction if space must be reclaimed |
+| Enabled Content Replication yet history missing | Replication mainly processes new assets | Warm/prefetch historical items intentionally; do not call it full sync |
 
-**Thứ tự điều tra:** client cache/settings → group membership/privileges → proxy cache state/TTL → upstream URL/auth/network → blob store/cleanup → manifest/checksum. Không xóa cache hàng loạt, không vô hiệu hóa TLS và không cho phép anonymous read toàn bộ repository chỉ để “làm test chạy”.
+**Investigation order:** client cache/settings → group membership/privileges → proxy cache state/TTL → upstream URL/auth/network → blob store/cleanup → manifests/checksums. Never wipe caches indiscriminately, disable TLS, or grant global anonymous read just to “make tests pass.”
 
-## 15. Bài thực hành: chứng minh proxy cache không phải bản sao đầy đủ
+## 15. Hands-On Exercise: Proving a Proxy Cache Is Not a Full Mirror
 
-**Môi trường lab:** Nexus Repository 3 đang hoạt động, một Maven proxy tới Maven Central và group chứa proxy, quyền quản trị lab, một runner có Maven, hai thư mục Maven cache khác nhau. Để kiểm thử **negative cache có tính quyết định**, có thể dùng một Nexus upstream *riêng trong lab* với hosted Maven mà bạn kiểm soát; không cần đụng vào các repository production.
+**Lab environment:** a running Nexus Repository 3 instance, a Maven proxy to Maven Central and a group containing it, lab admin access, a runner with Maven, and two separate Maven cache directories. To test **deterministic negative caching**, use a **separate lab upstream** running a hosted Maven repo under your control—never touch production repositories.
 
-### Thử nghiệm A — Cold cache và warm cache
+### Experiment A — Cold Cache and Warm Cache
 
-1. Tạo proxy `maven-central-proxy-lab` và group `maven-public-lab` nếu chưa có; xác nhận Remote Storage URL và blob store.
-2. Tạo `ci-settings.xml` mirror đến `maven-public-lab` và cấp quyền đọc nếu cần.
-3. Dùng một tọa độ tồn tại trên Maven Central mà proxy **chưa cache**, chạy `mvn dependency:get` với local Maven cache A mới; ghi log và thời gian.
-4. Chạy lại cùng tọa độ với local cache B mới; xem Nexus Browse, request log/metrics, outbound request. Kết quả mong đợi: server cache có thể phục vụ nội dung đã từng tải; nếu TTL yêu cầu kiểm tra lại, vẫn có thể có request điều kiện tới upstream.
-5. Trong **lab**, chặn outbound chỉ từ proxy tới upstream (hoặc dùng `Blocked` trên repo lab), rồi thử tọa độ đã warm với local cache C mới.
-6. Chọn tọa độ khác **tồn tại ở upstream nhưng chưa warm** và thử với local cache D mới khi upstream còn bị chặn. Không có lý do để kỳ vọng mục chưa cache có thể tải thành công.
-7. Khôi phục upstream, xác minh một lần nữa. **Không dùng kết quả 401/403/404 do tọa độ sai** làm bằng chứng cache miss.
+1. Create `maven-central-proxy-lab` and `maven-public-lab` if absent; verify Remote Storage URL and blob store.
+2. Create `ci-settings.xml` mirroring to `maven-public-lab` with read permissions as needed.
+3. Pick coordinates existing on Maven Central that the proxy **has not cached**, run `mvn dependency:get` with fresh local Maven cache A; record logs and duration.
+4. Repeat with fresh local cache B; inspect Nexus Browse, request logs/metrics, and outbound calls. Expected: server cache serves already-fetched content; conditional upstream checks may still occur if TTL requires.
+5. In the **lab**, block outbound traffic strictly from proxy to upstream (or set `Blocked` on the lab repo), then test the warmed coordinates with fresh local cache C.
+6. Pick different coordinates **existing upstream yet unwarmed** and test with fresh local cache D while upstream remains blocked. There is no reason an uncached entry should download cleanly.
+7. Restore upstream and retest. **Never use 401/403/404 from invalid coordinates** as evidence of a cache miss.
 
-### Thử nghiệm B — Negative cache có TTL
+### Experiment B — Negative Cache with TTL
 
-1. Trên **upstream hosted Maven riêng của lab**, chọn GAV chưa tồn tại, ví dụ `com.acme.lab:cache-probe:0.1.0`.
-2. Cho proxy lab trỏ upstream hosted đó; request GAV từ client, ghi nhận 404 và thời điểm. Kiểm tra negative cache bật và TTL (tạm đặt ngắn cho lab).
-3. Publish chính GAV này vào upstream hosted bằng tài khoản publisher của lab.
-4. Xác minh URL trực tiếp upstream trả artifact. Sau đó truy vấn lại qua proxy; nó **có thể tiếp tục trả 404** cho tới khi TTL hết hoặc cache được invalidate.
-5. Dùng **Invalidate Cache đúng proxy lab** rồi truy vấn lại; xác minh artifact và checksum.
-6. Ghi kết luận: “404 cache có thể cản việc nhìn thấy bản mới; invalidate không đồng nghĩa full mirror”.
+1. On your **dedicated lab hosted Maven upstream**, choose nonexistent coordinates, e.g., `com.acme.lab:cache-probe:0.1.0`.
+2. Point the lab proxy to that hosted upstream; request the GAV from a client, recording the 404 and timestamp. Confirm negative cache is enabled and check its TTL (temporarily set short for lab use).
+3. Publish that exact GAV to the hosted upstream using the lab publisher account.
+4. Confirm direct upstream URL serves the artifact. Then re-query through the proxy; it **may continue returning 404** until TTL expires or cache is invalidated.
+5. Run **Invalidate Cache on that exact lab proxy**, then re-query and verify the artifact and checksum.
+6. Record conclusion: “404 caching can hide new versions; invalidation does not equal a full mirror.”
 
-### Thử nghiệm C — Đánh giá tính đầy đủ của một release
+### Experiment C — Evaluating Completeness for a Release
 
-1. Lấy manifest dependency cố định của một ứng dụng Java, npm package lock và Docker image digests cần cho deploy trong lab.
-2. Chạy build/pull qua Nexus với **client caches mới**, ghi những module và asset thực sự đi qua proxy.
-3. Ngắt upstream chỉ ở lab, giữ Nexus hoạt động. Dùng các runner/node sạch để build/download lại đúng tập đầu vào.
-4. Với Docker multi-arch, thử những architecture được yêu cầu; với Maven kiểm tra cả plugin; với npm kiểm tra toàn bộ transitive tarballs.
-5. Ghi artifact nào không đủ và nguyên nhân, rồi lập kế hoạch cache warming hoặc lưu trong hosted có kiểm soát nếu nghiệp vụ/giấy phép cho phép.
+1. Gather locked dependency manifests for a Java app, an npm package lockfile, and Docker image digests needed for a lab deployment.
+2. Run build/pulls through Nexus with **fresh client caches**, recording which modules and assets actually pass through the proxy.
+3. Disconnect upstream in the lab only while keeping Nexus running. Use clean runners/nodes to rebuild/download the exact same inputs.
+4. For multi-arch Docker, test required architectures; for Maven, include plugins; for npm, check all transitive tarballs.
+5. Record every missing item and why, then design cache warming or controlled hosted storage if business/licensing rules allow.
 
-### Phiếu nghiệm thu
+### Acceptance Form
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | PASS Condition | Evidence |
 | --- | --- | --- |
-| `PRX-01` | Giải thích đúng hosted/proxy/group/full mirror | Sơ đồ và bảng so sánh |
-| `PRX-02` | Xác minh cold vs warm server cache | Hai client caches mới và Nexus log/metrics |
-| `PRX-03` | Chứng minh artifact chưa warm không được bảo đảm offline | Kết quả lab chặn upstream, tọa độ đã kiểm chứng |
-| `PRX-04` | Đọc đúng TTL, negative cache, auto-block | Screenshot/cấu hình lab và dòng thời gian |
-| `PRX-05` | Invalidate Cache được dùng đúng mục đích | 404 trước/sau và truy vấn lại upstream; không xóa binary |
-| `PRX-06` | Nhận biết hạn chế Maven/npm/Docker | Dependency/plugin, tarball/lockfile, manifest/layers |
-| `PRX-07` | Nêu đúng giới hạn content replication và DR | Báo cáo phạm vi source/target, dữ liệu không được chép |
-| `PRX-08` | Có kế hoạch lưu giữ/backup và theo dõi | Manifest, alert, cleanup policy và kết quả test offline |
+| `PRX-01` | Accurately explains hosted/proxy/group/full mirror | Diagram and comparison table |
+| `PRX-02` | Verifies cold vs. warm server cache | Two clean client caches and Nexus logs/metrics |
+| `PRX-03` | Proves unwarmed artifacts are not guaranteed offline | Upstream-blocked lab results with verified coordinates |
+| `PRX-04` | Interprets TTL, negative cache, auto-block correctly | Lab config/screenshots and timeline |
+| `PRX-05` | Uses Invalidate Cache purposefully | Before/after 404 and upstream re-query; no binary deletion |
+| `PRX-06` | Identifies Maven/npm/Docker limitations | Dependencies/plugins, tarballs/lockfiles, manifests/layers |
+| `PRX-07` | States limits of content replication and DR | Source/target scope report, uncopied data noted |
+| `PRX-08` | Has retention/backup and monitoring plan | Manifests, alerts, cleanup policy, and offline test results |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao tạo `maven-central-proxy` chưa làm công ty có một bản sao đầy đủ của Maven Central?
-2. Vì sao build Maven thành công với `~/.m2/repository` cũ không chứng minh Nexus cache đã warm?
-3. `Maximum Component Age`, `Maximum Metadata Age` và `Not Found Cache TTL` tác động khác nhau như thế nào?
-4. Một GAV vừa được publish lên hosted upstream, vì sao proxy vẫn có thể trả 404?
-5. `Invalidate Cache` có xóa mọi binary cache hoặc tải lại toàn bộ upstream không?
-6. Tại sao Docker image đã pull trên `amd64` chưa bảo đảm pull offline trên `arm64`?
-7. Content Replication của Sonatype khác proxy on-demand ở điểm nào, và tại sao vẫn chưa phải DR?
-8. Nếu công ty chỉ cần 120 artifact để build 10 dịch vụ offline, cần kiểm chứng gì thay vì cố mirror toàn bộ registry công cộng?
+1. Why does creating `maven-central-proxy` not give the company a full copy of Maven Central?
+2. Why does a Maven build succeeding with an existing `~/.m2/repository` fail to prove Nexus cache is warm?
+3. How do `Maximum Component Age`, `Maximum Metadata Age`, and `Not Found Cache TTL` affect things differently?
+4. When a GAV was just published to a hosted upstream, why might the proxy still return 404?
+5. Does `Invalidate Cache` delete all cached binaries or re-download the entire upstream?
+6. Why does pulling a Docker image on `amd64` not guarantee offline pulls work on `arm64`?
+7. How does Sonatype Content Replication differ from an on-demand proxy, and why is it still not DR?
+8. If a company needs only 120 artifacts to build 10 services offline, what should be verified instead of mirroring the entire public registry?
 
-**Tiêu chí hoàn thành:** người học có thể diễn giải giới hạn của proxy cache bằng bằng chứng lab, xác định chính xác tập artifact sẵn có khi upstream outage, và đề xuất cơ chế warm/cache/replication/backup phù hợp với mục tiêu vận hành.
+**Completion criteria:** the learner can explain proxy cache boundaries using lab evidence, determine the exact artifact set available during an upstream outage, and propose warming/caching/replication/backup mechanisms aligned with operational goals.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): định nghĩa proxy, hosted, group và hành vi cache on-demand.
-- [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Maximum Component Age, Maximum Metadata Age, negative cache TTL, auto-blocking và remote configuration.
-- [Sonatype — Repository Actions](https://help.sonatype.com/en/repository-actions.html): Invalidate Cache, Rebuild Index và phạm vi tác động lên group/member.
-- [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html): trạng thái remote proxy và quyền quản trị.
-- [Sonatype — Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html): cache warming, proxy node cloning, request metrics và kiến trúc proxy.
-- [Sonatype — Content Replication](https://help.sonatype.com/en/content-replication.html) và [Content Replication Pattern](https://help.sonatype.com/en/content-replication-pattern.html): pre-fetch nội dung mới, prerequisites, giới hạn history và DR.
-- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html), [Blob Stores](https://help.sonatype.com/en/blob-stores.html), [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): retention, compact và bảo vệ dữ liệu.
-- [Apache Maven — Using Mirrors](https://maven.apache.org/guides/mini/guide-mirror-settings.html): Maven mirror là lựa chọn endpoint, không phải cơ chế sao chép toàn bộ kho nguồn.
+- [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): definitions of proxy, hosted, group, and on-demand caching behavior.
+- [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Maximum Component Age, Maximum Metadata Age, negative cache TTL, auto-blocking, and remote configuration.
+- [Sonatype — Repository Actions](https://help.sonatype.com/en/repository-actions.html): Invalidate Cache, Rebuild Index, and scope across groups/members.
+- [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html): remote proxy statuses and administrative permissions.
+- [Sonatype — Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html): cache warming, proxy node cloning, request metrics, and proxy architecture.
+- [Sonatype — Content Replication](https://help.sonatype.com/en/content-replication.html) and [Content Replication Pattern](https://help.sonatype.com/en/content-replication-pattern.html): pre-fetching new content, prerequisites, history limits, and DR.
+- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html), [Blob Stores](https://help.sonatype.com/en/blob-stores.html), [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): retention, compaction, and data protection.
+- [Apache Maven — Using Mirrors](https://maven.apache.org/guides/mini/guide-mirror-settings.html): a Maven mirror is an endpoint selector, not a mechanism to replicate an entire repository.

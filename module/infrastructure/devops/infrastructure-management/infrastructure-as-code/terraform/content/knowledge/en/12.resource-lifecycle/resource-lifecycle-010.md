@@ -1,40 +1,40 @@
-# Thiết kế quy trình phê duyệt riêng cho thay đổi có tính phá hủy
+# Designing a Dedicated Approval Workflow for Destructive Changes
 
-**Chương: Vòng đời tài nguyên**
+**Chapter: Resource Lifecycle**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Một thay đổi cấu hình có thể chỉ cập nhật tag, nhưng cũng có thể xóa database, thay thế load balancer, thu hẹp cluster hoặc làm mất volume đang chứa dữ liệu. Những thay đổi có tính phá hủy cần được nhận diện, đánh giá và phê duyệt theo quy trình riêng trước khi apply.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL—from providers, resources, and modules to `plan`/`apply` workflows and dependency graphs. A configuration change might simply update a tag, or it might delete a database, replace a load balancer, shrink a cluster, or destroy a volume holding data. Destructive changes must be identified, assessed, and approved through a dedicated workflow before applying.
 
-Terraform tạo execution plan để mô tả các thao tác dự kiến. Plan là cơ sở kỹ thuật quan trọng cho việc review, nhưng quy trình an toàn còn cần phân loại rủi ro, xác định người phê duyệt, bảo vệ artifact, kiểm tra điều kiện khôi phục và bảo đảm lệnh apply thực hiện đúng plan đã được duyệt. Bài học này trình bày cách thiết kế các cổng kiểm soát đó trong môi trường làm việc cá nhân và CI/CD.
+Terraform generates an execution plan to describe intended operations. The plan is the technical foundation for review, yet a safe process also requires risk classification, designated approvers, artifact protection, recovery readiness checks, and ensuring the `apply` command executes the exact approved plan. This lesson explains how to design those control gates for individual workflows and CI/CD pipelines.
 
-## 1. Thế nào là thay đổi có tính phá hủy?
+## 1. What Is a Destructive Change?
 
-Một thay đổi có tính phá hủy là thay đổi có thể xóa một đối tượng đang tồn tại, thay thế đối tượng bằng một đối tượng mới hoặc làm mất dữ liệu, khả năng truy cập hay dịch vụ đang được sử dụng.
+A destructive change is any change that can delete an existing object, replace an object with a new one, or cause loss of data, accessibility, or active services.
 
-Trong Terraform, những trường hợp thường gặp gồm:
+In Terraform, common scenarios include:
 
-- Xóa resource khỏi cấu hình trong khi resource vẫn tồn tại trong state.
-- Giảm **count** hoặc bỏ một khóa khỏi tập **for_each**, khiến một hay nhiều instance không còn thuộc cấu hình mong muốn.
-- Thay đổi thuộc tính mà provider yêu cầu thay thế resource thay vì cập nhật tại chỗ.
-- Chạy **terraform destroy** hoặc **terraform plan -destroy**.
-- Dùng tùy chọn **-replace** để buộc Terraform thay thế một resource.
-- Thay đổi module hoặc địa chỉ resource khiến Terraform hiểu nhầm đối tượng cũ cần xóa và đối tượng mới cần tạo.
-- Thay đổi cấu hình storage, database, network hoặc IAM có thể gây mất dữ liệu, gián đoạn hoặc khóa quyền truy cập.
+- Removing a resource from configuration while it still exists in state.
+- Decreasing **count** or removing a key from **for_each**, leaving one or more instances out of the desired configuration.
+- Changing an attribute where the provider requires replacing the resource rather than updating it in-place.
+- Running **terraform destroy** or **terraform plan -destroy**.
+- Using the **-replace** option to force Terraform to replace a resource.
+- Changing module or resource addresses so Terraform misinterprets the old object as needing deletion and the new object as needing creation.
+- Modifying storage, database, network, or IAM configurations in ways that risk data loss, service disruption, or access lockouts.
 
-Không phải mọi replacement đều làm mất dữ liệu, nhưng replacement có thể tạo khoảng gián đoạn, đổi endpoint, thay đổi địa chỉ IP hoặc xóa đối tượng cũ sau khi tạo đối tượng mới. Vì vậy, cần đánh giá tác động thực tế theo loại resource và hành vi của provider.
+Not every replacement causes data loss, yet replacement can create downtime windows, alter endpoints, change IP addresses, or delete the old object after creating the new one. Therefore, assess actual impact by resource type and provider behavior.
 
-## 2. Nhận diện thao tác trong Terraform plan
+## 2. Identifying Operations in a Terraform Plan
 
-Plan hiển thị hành động Terraform dự kiến thực hiện trên từng resource. Các ký hiệu phổ biến:
+A plan displays the actions Terraform intends to execute on each resource. Common symbols:
 
-| Ký hiệu | Ý nghĩa | Mức cần chú ý |
+| Symbol | Meaning | Attention Level |
 |---|---|---|
-| **+** | Tạo resource mới | Thường thấp hơn, nhưng có thể tạo chi phí hoặc mở quyền |
-| **~** | Cập nhật tại chỗ | Kiểm tra thuộc tính và tác động vận hành |
-| **-** | Xóa resource | Có tính phá hủy |
-| **-/+** | Xóa resource cũ rồi tạo resource thay thế | Có thể gây gián đoạn hoặc mất dữ liệu |
-| **+/-** | Tạo resource thay thế trước rồi xóa resource cũ | Vẫn là replacement, cần kiểm tra khả năng cùng tồn tại |
+| **+** | Create new resource | Generally lower, though it may incur cost or open access |
+| **~** | Update in-place | Inspect attributes and operational impact |
+| **-** | Delete resource | Destructive |
+| **-/+** | Delete old resource, then create replacement | May cause disruption or data loss |
+| **+/-** | Create replacement resource first, then delete old one | Still a replacement; verify coexistence support |
 
-Ví dụ plan có thể cho thấy:
+For example, a plan may show:
 
 ~~~text
 # aws_db_instance.application must be replaced
@@ -44,17 +44,17 @@ Ví dụ plan có thể cho thấy:
     }
 ~~~
 
-Ký hiệu **-/+** cho biết Terraform dự kiến hủy đối tượng hiện tại rồi tạo đối tượng thay thế. Nếu resource chứa dữ liệu, cần xem xét snapshot, backup, chính sách lưu trữ, thời gian phục hồi và khả năng chuyển dữ liệu trước khi phê duyệt.
+The **-/+** symbol shows Terraform intends to destroy the existing object and create a replacement. If the resource holds data, review snapshots, backups, retention policies, recovery time, and data migration options before approving.
 
-Không chỉ đọc phần tổng kết cuối plan. Hãy xem từng resource có hành động delete hoặc replacement, thuộc tính nào gây thay thế, những tài nguyên phụ thuộc nào cũng bị thay đổi và có thuộc tính nhạy cảm nào đang bị che.
+Do not read only the final summary counts. Inspect every resource with a delete or replacement action, which attribute triggered replacement, which dependent resources also change, and whether any sensitive attributes are masked.
 
-## 3. Những nguyên nhân thường dẫn đến xóa hoặc replacement
+## 3. Common Causes of Deletion or Replacement
 
-### 3.1. Xóa khỏi cấu hình hoặc thay đổi số lượng
+### 3.1. Removal from Configuration or Count Changes
 
-Nếu resource block bị xóa khỏi cấu hình nhưng đối tượng vẫn nằm trong state, Terraform thường lập kế hoạch xóa đối tượng đó. Tương tự, nếu giảm count hoặc bỏ khóa khỏi for_each, instance tương ứng sẽ không còn trong cấu hình mong muốn.
+If a resource block is removed from configuration while the object remains in state, Terraform typically plans to delete that object. Similarly, lowering `count` or removing a `for_each` key drops the corresponding instance from desired configuration.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "worker_count" {
@@ -69,35 +69,35 @@ resource "aws_instance" "worker" {
 }
 ~~~
 
-Khi worker_count giảm từ 2 xuống 1, Terraform sẽ loại instance có index không còn nằm trong phạm vi count. Người review cần xác định instance cụ thể nào bị xóa và workload có đang chạy trên instance đó hay không.
+When `worker_count` drops from 2 to 1, Terraform removes the instance whose index falls outside `count`. Reviewers must identify which specific instance is being deleted and whether active workloads run on it.
 
-Với for_each, bỏ một khóa khỏi map cũng có thể dẫn tới xóa instance tương ứng. Hãy review địa chỉ resource theo khóa thay vì chỉ nhìn số lượng tổng.
+With `for_each`, removing a map key also deletes the corresponding instance. Review resource addresses by key rather than looking solely at total counts.
 
-### 3.2. Thay đổi thuộc tính yêu cầu thay thế
+### 3.2. Attribute Changes Requiring Replacement
 
-Một số thuộc tính của provider không thể thay đổi tại chỗ. Khi giá trị thay đổi, provider đánh dấu resource cần replacement. Quy tắc phụ thuộc loại resource và phiên bản provider.
+Some provider attributes cannot be modified in-place. When their value changes, the provider marks the resource for replacement. Rules depend on the resource type and provider version.
 
-Ví dụ, thay đổi một trường định danh hoặc thuộc tính network có thể yêu cầu tạo đối tượng mới. Không nên suy luận chỉ từ tên thuộc tính; hãy xem dấu hiệu replacement trong plan và tài liệu schema của provider.
+For example, changing an identifier field or network attribute may require creating a new object. Do not guess solely from attribute names; check replacement markers in the plan and provider schema documentation.
 
-### 3.3. Thay đổi địa chỉ resource hoặc module
+### 3.3. Changing Resource or Module Addresses
 
-Di chuyển resource sang module khác, đổi tên local name hoặc đổi khóa for_each có thể làm địa chỉ state thay đổi. Nếu Terraform không nhận ra đó là cùng một đối tượng, plan có thể đề xuất xóa địa chỉ cũ và tạo địa chỉ mới.
+Moving a resource to another module, renaming its local name, or changing a `for_each` key alters the state address. If Terraform does not recognize it as the same object, the plan may propose deleting the old address and creating the new address.
 
-Khi chỉ thay đổi địa chỉ mà muốn giữ nguyên đối tượng, cân nhắc dùng **moved block** hoặc lệnh state phù hợp theo quy trình được kiểm soát. Luôn review plan để xác nhận Terraform nhận diện đúng việc di chuyển.
+When only the address changes and the underlying object should remain intact, consider using a **moved block** or appropriate state commands under a controlled workflow. Always review the plan to verify Terraform recognizes the move properly.
 
-### 3.4. Yêu cầu thay thế chủ động
+### 3.4. Proactive Replacement Requests
 
-Tùy chọn **-replace=ADDRESS** yêu cầu Terraform thay thế một resource ngay cả khi không có thuộc tính nào buộc phải thay thế:
+The **-replace=ADDRESS** option asks Terraform to replace a resource even when no attribute forces replacement:
 
 ~~~bash
 terraform plan -replace="aws_instance.application"
 ~~~
 
-Đây là thao tác có chủ đích và cần được review như một thay đổi phá hủy. Hãy ghi rõ lý do, mục tiêu, tác động downtime và cách xác nhận instance mới hoạt động trước khi instance cũ bị loại bỏ.
+This is an intentional operation and must be reviewed as a destructive change. Document the rationale, goal, downtime impact, and how the new instance will be verified before the old one is removed.
 
-## 4. Thiết lập hàng rào prevent_destroy
+## 4. Setting Up the prevent_destroy Guardrail
 
-Lifecycle meta-argument **prevent_destroy** có thể chặn các thao tác destroy khi resource block còn khai báo lifecycle này:
+The **prevent_destroy** lifecycle meta-argument blocks destroy operations as long as the resource block still declares this lifecycle rule:
 
 ~~~hcl
 resource "aws_db_instance" "production" {
@@ -112,31 +112,31 @@ resource "aws_db_instance" "production" {
 }
 ~~~
 
-Nếu plan cần xóa hoặc thay thế resource này, Terraform sẽ báo lỗi thay vì thực hiện hành động phá hủy. Đây là một hàng rào hữu ích cho tài nguyên quan trọng như database hoặc storage.
+If a plan needs to delete or replace this resource, Terraform returns an error rather than performing the destructive action. This is a useful guardrail for critical resources such as databases or storage.
 
-Tuy nhiên, **prevent_destroy** có giới hạn:
+However, **prevent_destroy** has limitations:
 
-- Nó chỉ có tác dụng khi resource block còn tồn tại trong cấu hình với lifecycle rule đó.
-- Nếu xóa hẳn resource block khỏi cấu hình, lifecycle rule cũng không còn để chặn thao tác xóa.
-- Nó không thay thế backup, deletion protection của dịch vụ, quyền IAM hoặc quy trình phê duyệt.
-- Nó không ngăn thao tác xóa được thực hiện trực tiếp ngoài Terraform.
+- It is only effective while the resource block remains in configuration with that lifecycle rule.
+- If the entire resource block is removed from configuration, the lifecycle rule is no longer present to block deletion.
+- It does not replace backups, service-level deletion protection, IAM permissions, or approval workflows.
+- It does not prevent deletions performed directly outside Terraform.
 
-Vì vậy, hãy dùng prevent_destroy như một lớp bảo vệ trong cấu hình. Đối với database production, có thể kết hợp với deletion protection do dịch vụ cung cấp, chính sách IAM hạn chế quyền xóa và quy trình phê duyệt độc lập.
+Use `prevent_destroy` as a configuration-level safeguard. For production databases, combine it with provider deletion protection, IAM policies restricting delete permissions, and independent approval workflows.
 
-Không nên bật prevent_destroy đại trà cho mọi resource. Khi cần thay thế có kiểm soát, người vận hành phải hiểu rõ cách tháo hàng rào, kế hoạch thay đổi và điều kiện phê duyệt trước khi sửa lifecycle rule.
+Do not enable `prevent_destroy` indiscriminately on every resource. When controlled replacement is required, operators must understand how to remove the guardrail, plan the change, and meet approval conditions before editing the lifecycle rule.
 
-## 5. Các lifecycle rule khác không phải cơ chế phê duyệt
+## 5. Other Lifecycle Rules Are Not Approval Mechanisms
 
-Một số lifecycle meta-argument điều chỉnh cách Terraform xử lý thay đổi, nhưng không thay thế cổng phê duyệt:
+Several lifecycle meta-arguments alter how Terraform handles changes, but they do not replace an approval gate:
 
-| Meta-argument | Tác dụng | Giới hạn |
+| Meta-argument | Effect | Limitations |
 |---|---|---|
-| **prevent_destroy** | Chặn destroy khi resource block còn rule này | Có thể mất tác dụng khi xóa block khỏi cấu hình |
-| **create_before_destroy** | Tạo đối tượng mới trước khi xóa đối tượng cũ khi replacement | Cần khả năng coexist và quota; vẫn là thay đổi phá hủy |
-| **ignore_changes** | Bỏ qua một số thay đổi thuộc tính khi lập kế hoạch | Không bảo vệ resource khỏi destroy hoặc replacement do nguyên nhân khác |
-| **replace_triggered_by** | Yêu cầu replacement khi đối tượng được tham chiếu thay đổi | Có thể tạo thêm replacement cần review |
+| **prevent_destroy** | Blocks destroy while the resource block retains this rule | Loses effect if the block is removed from configuration |
+| **create_before_destroy** | Creates the new object before deleting the old one during replacement | Requires coexistence support and quotas; still a destructive change |
+| **ignore_changes** | Ignores specified attribute changes during planning | Does not protect the resource from destroy or replacement from other causes |
+| **replace_triggered_by** | Requests replacement when a referenced object changes | Can trigger additional replacements needing review |
 
-Ví dụ create_before_destroy:
+Example of `create_before_destroy`:
 
 ~~~hcl
 resource "aws_launch_template" "application" {
@@ -150,62 +150,62 @@ resource "aws_launch_template" "application" {
 }
 ~~~
 
-Tạo mới trước có thể giảm gián đoạn, nhưng không có nghĩa thay đổi đã an toàn để tự động phê duyệt. Hãy xác minh quota, tên tài nguyên, kết nối, health check và cách chuyển traffic.
+Creating first can reduce downtime, yet it does not mean the change is safe for auto-approval. Verify quotas, resource names, connectivity, health checks, and traffic shifting.
 
-## 6. Phân loại mức rủi ro trước khi phê duyệt
+## 6. Classifying Risk Levels Before Approval
 
-Không nên yêu cầu cùng một cấp phê duyệt cho mọi thay đổi. Có thể xây dựng ma trận rủi ro dựa trên loại hành động, môi trường, dữ liệu và phạm vi ảnh hưởng.
+Do not require the same approval level for every change. Build a risk matrix based on action type, environment, data sensitivity, and blast radius.
 
-| Mức | Ví dụ | Kiểm soát đề xuất |
+| Level | Example | Recommended Controls |
 |---|---|---|
-| Thấp | Xóa resource thử nghiệm không chứa dữ liệu, trong workspace sandbox | Review bởi người phụ trách môi trường |
-| Trung bình | Replacement instance không lưu trạng thái, có thể khôi phục từ image | Review plan và xác nhận health check |
-| Cao | Thay đổi network, IAM, load balancer hoặc storage dùng chung | Reviewer độc lập, kiểm tra phụ thuộc và thời gian triển khai |
-| Rất cao | Xóa database production, volume dữ liệu hoặc thay đổi ảnh hưởng nhiều hệ thống | Phê duyệt nhiều bên, backup/restore đã xác minh, maintenance window và kế hoạch rollback |
+| Low | Deleting stateless test resources in a sandbox workspace | Review by environment owner |
+| Medium | Replacing stateless instances recoverable from an image | Plan review and health check verification |
+| High | Changing networking, IAM, load balancers, or shared storage | Independent reviewer, dependency check, and scheduled deployment window |
+| Critical | Deleting production databases, data volumes, or multi-system changes | Multi-party approval, verified backup/restore, maintenance window, and rollback plan |
 
-Các tiêu chí phân loại nên bao gồm:
+Classification criteria should include:
 
-- Môi trường: development, staging hay production.
-- Hành động: delete, replacement, update tại chỗ hay thay đổi quyền.
-- Loại dữ liệu: dữ liệu có thể tái tạo hay dữ liệu nghiệp vụ quan trọng.
-- Phạm vi: một instance, một module, một vùng hay nhiều tài khoản.
-- Tác động: downtime, mất dữ liệu, gián đoạn kết nối hoặc ảnh hưởng bảo mật.
-- Khả năng khôi phục: backup có sẵn, RTO/RPO và người chịu trách nhiệm phục hồi.
+- Environment: development, staging, or production.
+- Action: delete, replacement, in-place update, or permission change.
+- Data type: ephemeral/recreatable data vs. critical business data.
+- Scope: single instance, module, region, or multi-account.
+- Impact: downtime, data loss, connectivity disruption, or security impact.
+- Recoverability: available backups, RTO/RPO, and designated recovery owner.
 
-Ngưỡng rủi ro và cấp phê duyệt phải được tổ chức xác định rõ, lưu thành chính sách và áp dụng nhất quán trong CI/CD.
+Risk thresholds and approval tiers should be clearly defined by the organization, codified as policy, and enforced consistently in CI/CD.
 
-## 7. Quy trình phê duyệt riêng cho thay đổi phá hủy
+## 7. Dedicated Approval Workflow for Destructive Changes
 
-Một quy trình thực tế có thể chia thành các cổng sau:
+A practical workflow can be structured into the following gates:
 
-1. **Tạo thay đổi:** người thực hiện cập nhật cấu hình và mô tả mục đích, phạm vi, lý do thay đổi.
-2. **Tạo plan:** chạy plan với đúng workspace, backend, phiên bản provider và bộ biến của môi trường đích.
-3. **Phân tích destructive actions:** xác định mọi resource có delete hoặc replacement, bao gồm thay đổi gián tiếp ở module phụ thuộc.
-4. **Đánh giá rủi ro:** xác định dữ liệu, downtime, quota, phụ thuộc và khả năng phục hồi.
-5. **Kiểm tra tự động:** áp dụng policy để chặn hoặc yêu cầu review khi có hành động vượt ngưỡng.
-6. **Phê duyệt độc lập:** người có quyền phù hợp review plan, bằng chứng backup và kế hoạch vận hành.
-7. **Apply đúng plan:** dùng chính saved plan đã được phê duyệt, trong đúng môi trường và trong thời hạn cho phép.
-8. **Xác minh sau apply:** kiểm tra trạng thái resource, health check, kết nối, dữ liệu và log.
-9. **Lưu bằng chứng:** lưu commit, plan artifact, kết quả policy, danh tính approver và kết quả apply theo chính sách audit.
+1. **Author change:** the contributor updates configuration and documents purpose, scope, and rationale.
+2. **Generate plan:** run plan with the exact target workspace, backend, provider versions, and environment variables.
+3. **Analyze destructive actions:** identify every resource with delete or replacement actions, including indirect changes in dependent modules.
+4. **Assess risk:** evaluate data, downtime, quotas, dependencies, and recoverability.
+5. **Automated checks:** run policies to block or require review when actions exceed thresholds.
+6. **Independent approval:** an authorized reviewer inspects the plan, backup evidence, and operational runbook.
+7. **Apply exact plan:** execute the exact approved saved plan, in the right environment and within its validity window.
+8. **Post-apply verification:** verify resource state, health checks, connectivity, data integrity, and logs.
+9. **Retain audit evidence:** store the commit, plan artifact, policy output, approver identity, and apply results per audit policy.
 
 ~~~mermaid
 flowchart TD
-    A[Commit cấu hình] --> B[Terraform plan đã lưu]
-    B --> C{Có delete hoặc replacement?}
-    C -->|Không| D[Review thông thường]
-    C -->|Có| E[Phân loại rủi ro và kiểm tra backup]
-    E --> F{Policy và approver chấp thuận?}
-    F -->|Không| G[Chặn hoặc yêu cầu sửa]
-    F -->|Có| H[Apply đúng saved plan]
+    A[Commit configuration] --> B[Saved Terraform plan]
+    B --> C{Any delete or replacement?}
+    C -->|No| D[Standard review]
+    C -->|Yes| E[Classify risk and verify backups]
+    E --> F{Policy and approver pass?}
+    F -->|No| G[Block or request changes]
+    F -->|Yes| H[Apply exact saved plan]
     D --> H
-    H --> I[Kiểm tra sau triển khai và lưu audit]
+    H --> I[Post-deploy checks and store audit]
 ~~~
 
-Nếu plan thay đổi sau khi review, quy trình phải quay lại bước tạo plan và phê duyệt. Không sử dụng phê duyệt cũ cho một plan khác.
+If the plan changes after review, the workflow must return to plan generation and approval. Never reuse an old approval for a different plan.
 
-## 8. Tạo và bảo vệ saved plan
+## 8. Generating and Protecting a Saved Plan
 
-Để review một thay đổi cụ thể rồi apply chính thay đổi đó, có thể lưu plan ra file:
+To review a specific change and apply that exact change, save the plan to a file:
 
 ~~~bash
 terraform init
@@ -213,35 +213,35 @@ terraform plan -out="production.tfplan"
 terraform show "production.tfplan"
 ~~~
 
-**terraform plan -out** tạo một saved plan chứa kế hoạch Terraform đã tính toán. **terraform show** hiển thị nội dung để người review kiểm tra. Khi đã được duyệt, có thể apply chính file đó:
+**terraform plan -out** produces a saved plan holding Terraform's computed plan. **terraform show** renders its contents for reviewers to inspect. Once approved, apply that exact file:
 
 ~~~bash
 terraform apply "production.tfplan"
 ~~~
 
-Apply saved plan sẽ thực hiện kế hoạch đã lưu và không hỏi lại xác nhận tương tác. Vì vậy, cổng phê duyệt phải diễn ra trước lệnh apply. Không để job apply tự chạy ngay sau plan nếu quy trình yêu cầu người có thẩm quyền xem xét destructive actions.
+Applying a saved plan executes the stored plan without prompting for interactive confirmation. Therefore, the approval gate must occur prior to the apply command. Do not let an apply job run automatically right after plan if policy requires authorized review of destructive actions.
 
-Saved plan có thể chứa dữ liệu nhạy cảm, kể cả khi CLI che các giá trị sensitive. Hãy bảo vệ artifact như state:
+Saved plans can contain sensitive data, even when CLI output masks sensitive values. Protect the artifact like state:
 
-- Lưu trong kho artifact riêng tư với quyền truy cập tối thiểu.
-- Gắn plan với commit, workspace, backend và bộ biến đã dùng để tạo nó.
-- Giới hạn thời hạn lưu và xóa artifact theo chính sách.
-- Không commit plan vào repository hoặc gửi qua kênh chia sẻ công khai.
-- Không in nội dung JSON của plan vào log rộng quyền truy cập.
+- Store in a private artifact store with least-privilege access.
+- Bind the plan to the commit, workspace, backend, and variable set used to generate it.
+- Enforce retention limits and expire artifacts per policy.
+- Never commit plans to repositories or send them over public channels.
+- Do not print full JSON plan contents to broadly readable logs.
 
-Nếu state đã thay đổi sau khi tạo plan, Terraform có thể từ chối apply vì saved plan đã stale. Khi đó cần tạo plan mới, review và phê duyệt lại; không tìm cách bỏ qua kiểm tra tính hợp lệ.
+If state changes after creating the plan, Terraform may refuse apply because the saved plan is stale. In that case, create a new plan, re-review, and re-approve; do not attempt to bypass staleness validation.
 
-## 9. Đọc plan bằng công cụ tự động
+## 9. Inspecting Plans with Automated Tools
 
-Terraform có thể xuất plan sang JSON để công cụ CI/CD hoặc policy engine phân tích:
+Terraform can export plans to JSON for CI/CD tools or policy engines to analyze:
 
 ~~~bash
 terraform show -json "production.tfplan" > "production-plan.json"
 ~~~
 
-Trong JSON plan, mỗi resource change có trường **change.actions** mô tả hành động dự kiến. Các giá trị có thể gồm **create**, **read**, **update**, **delete**; replacement thường được biểu diễn bằng một chuỗi hành động có cả **delete** và **create**.
+In a JSON plan, each resource change has a **change.actions** field describing planned operations. Possible values include **create**, **read**, **update**, and **delete**; replacement is typically represented by a sequence containing both **delete** and **create**.
 
-Ví dụ minh họa cấu trúc:
+Illustrative structure:
 
 ~~~json
 {
@@ -252,169 +252,169 @@ Ví dụ minh họa cấu trúc:
 }
 ~~~
 
-Một policy có thể tìm các resource có hành động delete hoặc replacement, sau đó áp dụng quy tắc dựa trên môi trường, loại resource hoặc tag. Cần phân tích cấu trúc JSON theo schema của Terraform version đang dùng; không nên chỉ tìm chuỗi ký tự delete trong toàn bộ file vì có thể bỏ sót ngữ cảnh hoặc phân loại sai.
+A policy can detect resources with delete or replacement actions and apply rules based on environment, resource type, or tags. Parse the JSON structure according to the Terraform version schema in use; do not simply grep for the string `delete` across the file, as that lacks context and misclassifies changes.
 
-JSON plan có thể chứa giá trị nhạy cảm. Nếu dùng trong pipeline, hãy xử lý trong job có quyền tối thiểu, không ghi toàn bộ JSON ra log và chỉ lưu kết quả kiểm tra đã được làm sạch.
+JSON plans may contain sensitive values. When used in pipelines, process them in least-privilege jobs, avoid dumping raw JSON to logs, and store only sanitized evaluation summaries.
 
-## 10. Xây dựng policy gate cho hành động phá hủy
+## 10. Building Policy Gates for Destructive Actions
 
-Policy gate là lớp kiểm soát tự động để đánh giá plan trước khi cho phép apply. Có thể triển khai bằng:
+A policy gate is an automated control layer evaluating plans before permitting apply. It can be implemented with:
 
-- **Sentinel** trong HCP Terraform/Terraform Enterprise để kiểm tra policy theo workspace và quy trình run.
-- **Open Policy Agent (OPA)** hoặc công cụ tương thích để đánh giá JSON plan trong pipeline.
-- Quy tắc nội bộ của CI/CD để phân loại destructive actions và yêu cầu manual approval.
+- **Sentinel** in HCP Terraform/Terraform Enterprise to enforce policies per workspace and run workflow.
+- **Open Policy Agent (OPA)** or compatible tools to evaluate JSON plans in CI/CD pipelines.
+- Native CI/CD rules to classify destructive actions and require manual approval.
 
-Một số chính sách có thể áp dụng:
+Example policies to enforce:
 
-1. Không cho phép xóa database production nếu thiếu phê duyệt của chủ sở hữu dữ liệu.
-2. Không cho phép destroy storage có tag **DataClass=critical** nếu chưa xác nhận backup.
-3. Yêu cầu hai approver độc lập cho thay đổi ảnh hưởng nhiều vùng.
-4. Chặn replacement của resource có deletion protection khi chưa có change request được phê duyệt.
-5. Yêu cầu maintenance window khi thay đổi có downtime dự kiến.
-6. Chặn apply nếu plan artifact không thuộc commit hoặc workspace đã được review.
+1. Forbid deleting production databases without data owner approval.
+2. Forbid destroying storage tagged **DataClass=critical** unless backups are verified.
+3. Require two independent approvers for changes impacting multiple regions.
+4. Block replacing resources with deletion protection without an approved change request.
+5. Require a maintenance window when expected downtime exists.
+6. Block apply if the plan artifact does not match the reviewed commit or workspace.
 
-Policy gate cần có cả kết quả pass, fail và lý do dễ hiểu. Nếu policy chỉ chặn mà không chỉ ra resource và điều kiện vi phạm, người thực hiện khó sửa cấu hình đúng cách.
+Policy gates should provide clear pass/fail outcomes and actionable violation messages. If a policy blocks execution without naming the offending resource and violated condition, authors cannot fix configuration cleanly.
 
-## 11. Thiết kế manual approval trong CI/CD
+## 11. Designing Manual Approval in CI/CD
 
-Một pipeline có thể chia thành các job:
+A pipeline can be split into stages/jobs:
 
-| Job | Nhiệm vụ | Điều kiện chạy |
+| Job | Responsibility | Run Condition |
 |---|---|---|
-| Validate | Format, validate và kiểm tra đầu vào | Sau khi commit hoặc pull request |
-| Plan | Tạo saved plan và báo cáo thay đổi | Validate thành công |
-| Policy | Phân tích delete/replacement, kiểm tra quy tắc | Có plan artifact |
-| Approval | Yêu cầu reviewer xác nhận destructive actions | Policy cho phép tiếp tục |
-| Apply | Apply đúng saved plan đã duyệt | Có phê duyệt hợp lệ |
-| Verify | Kiểm tra health, trạng thái và kết quả triển khai | Apply thành công |
+| Validate | Format, validate, and check inputs | On commit or pull request |
+| Plan | Create saved plan and summarize changes | After Validate passes |
+| Policy | Inspect delete/replacement actions and enforce rules | Plan artifact exists |
+| Approval | Require reviewer sign-off on destructive actions | Policy permits proceeding |
+| Apply | Apply the exact approved saved plan | Valid approval granted |
+| Verify | Check health, resource status, and deployment outcome | Apply succeeded |
 
-Nên tách quyền tạo plan và quyền apply production. Người viết thay đổi không nhất thiết là người phê duyệt cuối cùng. Cổng phê duyệt có thể dựa trên protected environment, required reviewers hoặc cơ chế approval của nền tảng CI/CD.
+Separate permissions for creating plans from permissions for applying to production. The change author should not necessarily be the final approver. Approval gates can leverage protected environments, required reviewers, or native CI/CD approval features.
 
-Không coi việc chạy **terraform apply -auto-approve** là một cơ chế phê duyệt. Tùy chọn này bỏ qua xác nhận tương tác của Terraform. Nếu tổ chức dùng tự động hóa, cổng approval phải được thực thi độc lập trước job apply và job chỉ được nhận plan artifact đã được duyệt.
+Do not treat running **terraform apply -auto-approve** as an approval mechanism. That flag simply skips Terraform's interactive prompt. In automated pipelines, the approval gate must run independently before the apply job, and the apply job must only accept an approved plan artifact.
 
-## 12. Nội dung reviewer cần kiểm tra
+## 12. What Reviewers Must Check
 
-Reviewer cần xem cả tác động kỹ thuật và khả năng vận hành:
+Reviewers must examine both technical impact and operational readiness:
 
-**Phạm vi thay đổi**
+**Change scope**
 
-- Resource nào bị xóa hoặc thay thế?
-- Có resource nào bị ảnh hưởng gián tiếp do dependency hoặc module?
-- Có thay đổi nào ở tài khoản, region, workspace hoặc backend ngoài dự kiến?
+- Which resources are being deleted or replaced?
+- Are any resources indirectly affected via dependencies or modules?
+- Are there unexpected changes to account, region, workspace, or backend?
 
-**Dữ liệu và dịch vụ**
+**Data and services**
 
-- Resource có chứa dữ liệu quan trọng không?
-- Backup/snapshot gần nhất có thành công và có thể khôi phục không?
-- Có downtime, đổi endpoint, IP hoặc DNS không?
-- Dịch vụ phụ thuộc có cần cập nhật cấu hình hoặc chuyển traffic không?
+- Do the resources contain critical data?
+- Did the latest backup/snapshot succeed, and is it restorable?
+- Is there downtime, or do endpoints, IPs, or DNS change?
+- Do dependent services need configuration updates or traffic shifting?
 
-**Khả năng khôi phục**
+**Recoverability**
 
-- Có kế hoạch rollback hoặc forward-fix?
-- Ai chịu trách nhiệm thực hiện?
-- RTO/RPO có đáp ứng yêu cầu nghiệp vụ?
-- Có maintenance window và thông báo cho bên liên quan?
+- Is there a rollback or forward-fix plan?
+- Who is accountable for executing recovery?
+- Do RTO/RPO meet business requirements?
+- Is there a scheduled maintenance window and stakeholder notice?
 
-**Tính toàn vẹn của plan**
+**Plan integrity**
 
-- Plan được tạo từ commit nào?
-- Đúng workspace, backend và bộ biến môi trường chưa?
-- Artifact có còn hợp lệ và chưa bị thay thế?
-- Có thay đổi nào xảy ra sau khi plan được phê duyệt?
+- Which commit generated the plan?
+- Are the workspace, backend, and environment variables correct?
+- Is the artifact still valid and unaltered?
+- Did any changes occur after the plan was approved?
 
-## 13. Backup và kế hoạch khôi phục
+## 13. Backups and Recovery Planning
 
-Phê duyệt destructive change cần bằng chứng rằng dữ liệu hoặc dịch vụ có thể khôi phục khi cần. Chỉ thấy một snapshot tồn tại không đủ để chứng minh backup dùng được.
+Approving destructive changes requires evidence that data or services can be restored if needed. Seeing that a snapshot exists is not enough to prove a backup is usable.
 
-Trước khi xóa hoặc thay thế tài nguyên có dữ liệu, cần xác nhận:
+Before deleting or replacing resources holding data, verify:
 
-- Backup hoặc snapshot được tạo trước thời điểm thay đổi.
-- Backup thuộc đúng tài khoản, region, database hoặc volume.
-- Chính sách retention giữ backup đủ lâu.
-- Quyền truy cập backup được bảo vệ độc lập với resource sắp xóa.
-- Quy trình restore đã được thử nghiệm và có người chịu trách nhiệm.
-- Thời gian khôi phục phù hợp với RTO và điểm dữ liệu khôi phục phù hợp với RPO.
+- A backup or snapshot was taken right before the change.
+- The backup belongs to the right account, region, database, or volume.
+- Retention policies keep the backup long enough.
+- Access to backups is protected independently from the resource being deleted.
+- The restore procedure has been tested with an assigned owner.
+- Recovery time fits RTO and recovery point fits RPO.
 
-Đối với dịch vụ stateful, có thể cần kế hoạch chuyển dữ liệu, đồng bộ cuối, kiểm tra tính toàn vẹn và chuyển traffic. **create_before_destroy** chỉ sắp xếp thứ tự tạo/xóa; nó không tự sao chép dữ liệu hay bảo đảm ứng dụng chuyển sang đối tượng mới an toàn.
+For stateful services, you may need a data migration plan, final synchronization, integrity checks, and traffic cutover. **create_before_destroy** only sequences creation and deletion; it does not copy data or guarantee applications transition safely to the new object.
 
-## 14. Các cơ chế bảo vệ bổ sung và giới hạn
+## 14. Additional Safeguards and Their Limits
 
-Không có một lifecycle rule đơn lẻ nào thay thế được quy trình phê duyệt:
+No single lifecycle rule replaces an approval workflow:
 
-| Cơ chế | Vai trò | Điều cần nhớ |
+| Mechanism | Role | Key Consideration |
 |---|---|---|
-| **prevent_destroy** | Chặn destroy từ cấu hình Terraform khi rule còn hiện diện | Không phải hàng rào tuyệt đối nếu resource block bị xóa |
-| Deletion protection của dịch vụ | Ngăn một số thao tác xóa ở lớp dịch vụ | Cần biết cách bật/tắt và quyền nào được phép thay đổi |
-| IAM/RBAC | Giới hạn ai có quyền xóa hoặc thay đổi tài nguyên | Phải áp dụng cả cho console, API và pipeline |
-| State locking | Tránh nhiều lần ghi đồng thời lên cùng state khi backend hỗ trợ | Không thay thế phê duyệt hoặc giới hạn API |
-| Backup và snapshot | Hỗ trợ phục hồi dữ liệu | Cần kiểm tra khả năng restore |
-| Manual approval và policy | Kiểm soát ai và điều kiện nào được phép apply | Phải gắn với đúng saved plan |
+| **prevent_destroy** | Blocks destroy from Terraform config while the rule remains present | Not absolute protection if the resource block is deleted |
+| Service deletion protection | Blocks certain deletions at the service layer | Must know how to toggle it and who holds permission |
+| IAM/RBAC | Restricts who can delete or modify resources | Must apply across console, API, and pipelines |
+| State locking | Prevents concurrent state writes when supported by backend | Does not replace approvals or API limits |
+| Backups and snapshots | Supports data recovery | Restore capability must be tested |
+| Manual approval and policy | Controls who and what conditions permit apply | Must bind to the exact saved plan |
 
-**ignore_changes** không phải cách bảo vệ tài nguyên khỏi bị xóa. Nó chỉ bỏ qua thay đổi ở các thuộc tính được chỉ định trong quá trình lập kế hoạch. Tương tự, **terraform state rm** không xóa đối tượng ở nền tảng; lệnh này loại địa chỉ khỏi state và khiến Terraform ngừng quản lý đối tượng đó. Đây không phải giải pháp thay thế cho phê duyệt destroy.
+**ignore_changes** is not a way to protect resources from deletion. It only ignores changes on specified attributes during planning. Similarly, **terraform state rm** does not delete objects on the platform; it removes the address from state so Terraform stops managing it. Neither is a substitute for destroy approval.
 
-Một số provider có thuộc tính như **force_destroy** hoặc deletion protection riêng. Đây là hành vi theo schema provider/dịch vụ; cần kiểm tra tài liệu chính thức và plan trước khi thay đổi.
+Some providers offer attributes like **force_destroy** or custom deletion protection settings. These behaviors are defined by the provider/service schema; consult official docs and plans before modifying them.
 
-## 15. Xử lý khi plan thay đổi sau phê duyệt
+## 15. Handling Plan Changes After Approval
 
-Plan đã duyệt chỉ có ý nghĩa đối với nội dung cụ thể được tạo ra tại thời điểm plan. Nếu có một trong các thay đổi sau, cần xem xét tạo plan mới và phê duyệt lại:
+An approved plan applies only to the exact contents generated at planning time. If any of the following occur, generate a new plan and re-approve:
 
-- Có commit mới làm thay đổi HCL hoặc module source.
-- Input variable, workspace hoặc provider configuration thay đổi.
-- State bị cập nhật bởi một lần apply khác.
-- Artifact plan bị thay thế, hết hạn hoặc không còn liên kết được với commit gốc.
-- Policy hoặc ngưỡng rủi ro thay đổi.
-- Có thay đổi ngoài băng trong tài nguyên cloud làm ảnh hưởng kết quả.
+- A new commit alters HCL or module sources.
+- Input variables, workspace, or provider configuration change.
+- State is updated by another apply run.
+- The plan artifact is replaced, expired, or no longer linked to the original commit.
+- Policies or risk thresholds change.
+- Out-of-band cloud changes affect the outcome.
 
-Không chạy một lệnh plan mới rồi apply kết quả mới mà giữ nguyên approval cũ. Plan mới có thể chứa thêm resource bị xóa, replacement hoặc thay đổi quyền mà reviewer chưa từng xem.
+Never run a new plan and apply the new result under an old approval. The new plan may include additional deletions, replacements, or permission changes that reviewers never saw.
 
-Nếu saved plan bị stale, tạo plan mới và quay lại các bước policy/review/approval. Không bỏ qua lỗi stale plan để cố tiếp tục triển khai.
+If a saved plan becomes stale, generate a fresh plan and repeat policy/review/approval gates. Never bypass stale-plan errors to force a deployment through.
 
-## 16. Quy trình khẩn cấp
+## 16. Emergency Procedures
 
-Đôi khi cần thay đổi phá hủy để xử lý sự cố, thu hồi credential bị lộ hoặc ngăn sự cố bảo mật lan rộng. Quy trình khẩn cấp nên được thiết kế trước:
+Sometimes destructive changes are urgent—to mitigate an incident, revoke exposed credentials, or contain a security breach. Emergency workflows should be designed ahead of time:
 
-1. Xác định người có quyền tuyên bố emergency change.
-2. Ghi rõ sự cố, tài nguyên bị ảnh hưởng và lý do không thể chờ quy trình thông thường.
-3. Yêu cầu tối thiểu một reviewer độc lập nếu tình huống cho phép.
-4. Tạo và review plan trong phạm vi khả thi; tránh thao tác ngoài phạm vi sự cố.
-5. Apply theo quyền khẩn cấp đã định nghĩa.
-6. Kiểm tra trạng thái sau thay đổi và khôi phục dịch vụ.
-7. Hoàn thiện hồ sơ, audit log và review hậu kiểm sau sự cố.
+1. Define who is authorized to declare an emergency change.
+2. Record the incident, affected resources, and why normal approval lead time cannot wait.
+3. Require at least one independent reviewer if circumstances permit.
+4. Generate and review a plan to the extent feasible; avoid out-of-scope edits.
+5. Apply using pre-defined emergency privileges.
+6. Verify post-change state and restore service.
+7. Complete records, audit logs, and a post-incident review.
 
-Emergency path không nên trở thành lối tắt thường xuyên để bỏ qua approval. Mọi ngoại lệ cần có người chịu trách nhiệm, lý do và thời hạn rõ ràng.
+The emergency path must never become a routine shortcut to skip approvals. Every exception requires an accountable owner, documented justification, and a clear time bound.
 
-## 17. Lỗi thường gặp khi phê duyệt destructive change
+## 17. Common Mistakes When Approving Destructive Changes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Chỉ review số lượng resource thay đổi | Bỏ sót database hoặc resource quan trọng bị xóa | Đọc từng action delete/replacement và địa chỉ resource |
-| Cho rằng replacement luôn an toàn | Có thể mất dữ liệu hoặc downtime | Kiểm tra hành vi provider, backup và khả năng coexist |
-| Chỉ dựa vào **prevent_destroy** | Resource block bị xóa thì rule không còn tác dụng | Kết hợp IAM, deletion protection và approval gate |
-| Approve một plan rồi tạo plan khác để apply | Nội dung apply không còn khớp nội dung được duyệt | Apply đúng saved plan hoặc re-approve plan mới |
-| Lưu plan artifact công khai | Có thể lộ dữ liệu nhạy cảm | Giới hạn quyền và thời hạn lưu artifact |
-| Dùng **-auto-approve** mà không có gate ngoài | Bỏ qua xác nhận tương tác | Thực thi manual approval/policy gate độc lập |
-| Cho cùng người tạo và duyệt thay đổi production | Thiếu kiểm soát độc lập | Tách vai trò requester, reviewer và approver |
-| Xem snapshot là đủ điều kiện xóa | Backup có thể không restore được | Kiểm tra bằng chứng và thử nghiệm restore |
-| Dùng **ignore_changes** để né plan | Che drift hoặc thay đổi thuộc tính | Xác định nguyên nhân và xử lý theo chính sách |
-| Dùng **state rm** để tránh destroy | Terraform ngừng theo dõi nhưng đối tượng vẫn tồn tại | Chỉ dùng state rm trong quy trình chuyển ownership có kiểm soát |
+| Reviewing only changed resource counts | Missing a deleted database or critical resource | Inspect every delete/replacement action and resource address |
+| Assuming replacement is always safe | Potential data loss or downtime | Check provider behavior, backups, and coexistence support |
+| Relying solely on **prevent_destroy** | Deleting the resource block nullifies the rule | Combine IAM, deletion protection, and approval gates |
+| Approving one plan then generating another to apply | Applied actions no longer match approved actions | Apply the exact saved plan or re-approve the new plan |
+| Storing plan artifacts publicly | Potential exposure of sensitive data | Restrict artifact permissions and retention |
+| Using **-auto-approve** without an external gate | Skips interactive confirmation | Enforce independent manual approval/policy gates |
+| Allowing the same person to author and approve production changes | Lack of independent oversight | Separate requester, reviewer, and approver roles |
+| Treating snapshot existence as sufficient to delete | Backup might not be restorable | Verify evidence and test restores |
+| Using **ignore_changes** to hide plan diffs | Masks drift or attribute changes | Investigate root causes and handle per policy |
+| Using **state rm** to avoid destroy | Terraform stops tracking while the object still exists | Use `state rm` only in controlled ownership handoff workflows |
 
-## 18. Checklist trước khi duyệt thay đổi có tính phá hủy
+## 18. Checklist Before Approving a Destructive Change
 
-- [ ] Đã xác định mọi resource có action delete hoặc replacement.
-- [ ] Đã xác nhận đúng workspace, backend, account và region.
-- [ ] Đã hiểu nguyên nhân khiến Terraform yêu cầu xóa hoặc thay thế.
-- [ ] Đã đánh giá dependency và tác động đến dịch vụ liên quan.
-- [ ] Đã xác định dữ liệu có thể mất và kiểm tra backup/restore.
-- [ ] Đã có kế hoạch downtime, chuyển traffic hoặc bảo trì nếu cần.
-- [ ] Đã chạy policy gate và xử lý mọi vi phạm.
-- [ ] Người phê duyệt độc lập đã review đúng saved plan.
-- [ ] Plan artifact được bảo vệ và gắn với commit cụ thể.
-- [ ] Job apply sẽ dùng chính plan đã duyệt.
-- [ ] Có người chịu trách nhiệm xác minh sau apply và xử lý sự cố.
+- [ ] Identified all resources with delete or replacement actions.
+- [ ] Confirmed correct workspace, backend, account, and region.
+- [ ] Understood why Terraform requests deletion or replacement.
+- [ ] Assessed dependencies and impact on related services.
+- [ ] Identified data at risk and verified backup/restore readiness.
+- [ ] Planned downtime, traffic cutover, or maintenance windows if needed.
+- [ ] Ran policy gates and resolved any violations.
+- [ ] Independent approver reviewed the exact saved plan.
+- [ ] Plan artifact is protected and tied to the specific commit.
+- [ ] Apply job will execute the exact approved plan.
+- [ ] Designated owner assigned for post-apply verification and incident response.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Thay đổi có tính phá hủy cần được xem là một nhóm thay đổi có kiểm soát riêng. Terraform plan giúp nhận diện delete và replacement, còn lifecycle rule như **prevent_destroy** chỉ là một lớp bảo vệ trong cấu hình. Quy trình phê duyệt cần phân loại rủi ro, kiểm tra dữ liệu và dependency, xác minh backup, đánh giá policy, yêu cầu reviewer độc lập và áp dụng đúng saved plan đã được duyệt.
+Destructive changes must be treated as a distinct, tightly controlled change category. Terraform plans help surface deletions and replacements, while lifecycle rules like **prevent_destroy** act as one configuration-level guardrail. An effective approval workflow classifies risk, verifies data and dependencies, confirms backups, evaluates policies, requires independent review, and executes the exact approved saved plan.
 
-Khi tích hợp các cổng kiểm soát vào CI/CD, tổ chức có thể giảm nguy cơ xóa nhầm tài nguyên production, mất dữ liệu hoặc triển khai một plan khác với plan đã review. Việc lưu bằng chứng, xác minh sau apply và có quy trình khẩn cấp rõ ràng giúp thay đổi hạ tầng vừa có thể tự động hóa vừa có trách nhiệm giải trình.
+Integrating these control gates into CI/CD reduces the chance of accidentally deleting production resources, losing data, or applying a different plan than what was reviewed. Retaining audit evidence, verifying post-apply state, and maintaining an explicit emergency workflow keep infrastructure changes both automatable and accountable.

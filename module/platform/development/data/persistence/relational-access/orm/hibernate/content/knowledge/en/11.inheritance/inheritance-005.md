@@ -1,14 +1,14 @@
-# Cột phân loại và giá trị phân loại kiểu con
+# Discriminator Columns and Subtype Discriminator Values
 
-Khi ánh xạ **kế thừa (inheritance)** trong JPA/Hibernate, một lớp Java có thể là lớp cha của nhiều kiểu thực thể cụ thể. Ví dụ, ứng dụng quản lý nội dung có lớp cơ sở `ContentItem` và hai kiểu con `ArticleContent` (bài viết) và `VideoContent` (video). Ở phía Java, ta dùng `extends` và tính đa hình; ở phía cơ sở dữ liệu quan hệ, Hibernate phải biết một hàng tương ứng với **kiểu Java cụ thể nào** khi đọc dữ liệu.
+When mapping **inheritance** in JPA/Hibernate, a Java class can be the parent of multiple concrete entity types. For instance, a content management application has a base class `ContentItem` and two subclasses `ArticleContent` (articles) and `VideoContent` (videos). On the Java side, we use `extends` and polymorphism; on the relational database side, Hibernate must know **which specific Java class** a row corresponds to when reading data.
 
-Với chiến lược kế thừa **một bảng cho cả hệ phân cấp** (`InheritanceType.SINGLE_TABLE`), thông tin đó thường nằm trong một **cột phân loại** (*discriminator column*). Mỗi kiểu con gắn với một **giá trị phân loại** (*discriminator value*). Hai annotation chuẩn Jakarta Persistence thể hiện cơ chế này là **`@DiscriminatorColumn`** và **`@DiscriminatorValue`**.
+With the **single table per hierarchy** inheritance strategy (`InheritanceType.SINGLE_TABLE`), that information typically resides in a **discriminator column**. Each subclass is associated with a **discriminator value**. The two standard Jakarta Persistence annotations expressing this mechanism are **`@DiscriminatorColumn`** and **`@DiscriminatorValue`**.
 
-Bài học giải thích cách discriminator hoạt động, cách khai báo ở lớp cha và lớp con, ảnh hưởng tới cấu trúc bảng, truy vấn đa hình, những điểm khác biệt giữa `SINGLE_TABLE`, `JOINED` và `TABLE_PER_CLASS`, cùng các vấn đề bảo trì dữ liệu khi thay đổi hệ phân cấp. Ví dụ sử dụng Jakarta Persistence (`jakarta.persistence.*`) và Hibernate ORM; SQL minh họa theo PostgreSQL.
+This lesson explains how discriminators work, how to declare them on parent and child classes, their impact on table structure, polymorphic queries, differences across `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS`, and data maintenance issues when evolving the hierarchy. Examples use Jakarta Persistence (`jakarta.persistence.*`) and Hibernate ORM; SQL illustrations follow PostgreSQL.
 
-## 1. Vì sao Hibernate cần phân biệt kiểu con?
+## 1. Why Does Hibernate Need to Distinguish Subtypes?
 
-Giả sử ta có mô hình:
+Suppose we have the model:
 
 ~~~text
                       ContentItem
@@ -20,7 +20,7 @@ Giả sử ta có mô hình:
          (wordCount)              (durationSeconds)
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 ContentItem item = ...;
@@ -32,36 +32,36 @@ if (item instanceof ArticleContent article) {
 }
 ~~~
 
-Đoạn mã trên cần đối tượng runtime thực sự thuộc `ArticleContent` hoặc `VideoContent`. Nếu database lưu tất cả vào một bảng, các cột `id`, `title` và `status` không đủ cho Hibernate biết phải tạo lớp nào. Một hàng với `word_count = NULL` cũng chưa chắc là video, vì giá trị có thể thiếu do dữ liệu cũ hoặc quy tắc nghiệp vụ.
+The code above requires the runtime object to actually be an `ArticleContent` or `VideoContent`. If the database stores everything in a single table, the `id`, `title`, and `status` columns are insufficient for Hibernate to know which class to instantiate. Even a row with `word_count = NULL` is not guaranteed to be a video, because the value might be missing due to legacy data or business rules.
 
-Cột phân loại giải quyết bằng cách ghi rõ loại hàng:
+A discriminator column solves this by explicitly recording the row type:
 
 | id | content_kind | title | status | word_count | duration_seconds |
 | ---: | --- | --- | --- | ---: | ---: |
-| 1 | ARTICLE | JPA cơ bản | PUBLISHED | 1250 | `NULL` |
-| 2 | VIDEO | Hibernate trong 10 phút | DRAFT | `NULL` | 600 |
-| 3 | ARTICLE | Ánh xạ entity | DRAFT | 2100 | `NULL` |
+| 1 | ARTICLE | JPA basics | PUBLISHED | 1250 | `NULL` |
+| 2 | VIDEO | Hibernate in 10 minutes | DRAFT | `NULL` | 600 |
+| 3 | ARTICLE | Entity mapping | DRAFT | 2100 | `NULL` |
 
-Trong ví dụ:
+In this example:
 
-- Hàng có `content_kind = 'ARTICLE'` được ánh xạ thành `ArticleContent`.
-- Hàng có `content_kind = 'VIDEO'` được ánh xạ thành `VideoContent`.
-- Những cột chung cho cả hệ phân cấp nằm cùng một bảng `content_items`.
-- Những cột dành riêng cho từng subtype cũng nằm ở bảng đó, thường có `NULL` đối với hàng thuộc subtype khác.
+- Rows with `content_kind = 'ARTICLE'` are mapped to `ArticleContent`.
+- Rows with `content_kind = 'VIDEO'` are mapped to `VideoContent`.
+- Columns shared across the entire hierarchy reside in the same `content_items` table.
+- Columns dedicated to each subtype also reside in that table, typically holding `NULL` for rows belonging to other subtypes.
 
-**`content_kind` là metadata định danh loại thực thể**, không phải ID của hàng. ID vẫn là `id`. Một bảng có thể có hàng `id=1` là `ArticleContent` và hàng `id=2` là `VideoContent` mà cả hai cùng thuộc hệ phân cấp `ContentItem`.
+**`content_kind` is entity-type identification metadata**, not the row's ID. The ID remains `id`. A single table can contain row `id=1` as `ArticleContent` and row `id=2` as `VideoContent`, both belonging to the `ContentItem` hierarchy.
 
-## 2. `@Inheritance` xác định chiến lược lưu kế thừa
+## 2. `@Inheritance` Determines the Inheritance Storage Strategy
 
-JPA định nghĩa ba chiến lược kế thừa entity chính:
+JPA defines three primary entity inheritance strategies:
 
-| Chiến lược | Cấu trúc bảng cơ bản | Discriminator đóng vai trò gì? |
+| Strategy | Basic Table Structure | What Role Does the Discriminator Play? |
 | --- | --- | --- |
-| `InheritanceType.SINGLE_TABLE` | Một bảng chứa mọi entity trong hệ phân cấp | **Thường là cơ chế chính** để Hibernate nhận biết subtype của từng hàng |
-| `InheritanceType.JOINED` | Bảng cha chứa field chung, bảng con chứa field riêng, cùng khóa chính | Có thể khai báo discriminator; **không phải lúc nào cũng bắt buộc** vì subtype có thể được xác định từ các bảng con |
-| `InheritanceType.TABLE_PER_CLASS` | Mỗi entity cụ thể có bảng chứa các cột cần thiết | Không có một bảng chung chứa discriminator cho mọi subtype; truy vấn đa hình thường cần kết hợp kết quả các bảng |
+| `InheritanceType.SINGLE_TABLE` | One table holding all entities in the hierarchy | **Usually the primary mechanism** for Hibernate to identify each row's subtype |
+| `InheritanceType.JOINED` | Parent table for shared fields, child tables for specific fields, sharing primary keys | A discriminator can be declared; **not always mandatory** because subtypes can be inferred from child tables |
+| `InheritanceType.TABLE_PER_CLASS` | Each concrete entity has a table containing all needed columns | No shared table holding a discriminator for all subtypes; polymorphic queries usually combine table results |
 
-Ví dụ chọn chiến lược một bảng:
+Example choosing the single-table strategy:
 
 ~~~java
 @Entity
@@ -71,15 +71,15 @@ public abstract class ContentItem {
 }
 ~~~
 
-`@Inheritance` đặt trên **lớp entity gốc của hệ phân cấp**, không đặt trên mỗi lớp con. Nếu không khai báo chiến lược, JPA dùng mặc định `SINGLE_TABLE` cho hệ phân cấp entity, nhưng **khai báo tường minh** thường giúp người đọc hiểu đúng thiết kế.
+`@Inheritance` is placed on the **root entity class of the hierarchy**, not on each child class. If no strategy is declared, JPA defaults to `SINGLE_TABLE` for entity hierarchies, though **explicit declaration** generally helps readers understand the intended design.
 
-Cần nhớ: `@DiscriminatorColumn` và `@DiscriminatorValue` không quyết định chiến lược thay cho `@Inheritance`. Chúng bổ sung thông tin phân loại theo chiến lược mà hệ phân cấp đang sử dụng.
+Keep in mind: `@DiscriminatorColumn` and `@DiscriminatorValue` do not choose the strategy in place of `@Inheritance`. They supply classification details according to the strategy the hierarchy uses.
 
-## 3. Ví dụ hoàn chỉnh với `SINGLE_TABLE`
+## 3. Complete Example with `SINGLE_TABLE`
 
-Ta xây dựng hệ phân cấp gồm lớp cha trừu tượng `ContentItem` và hai lớp con `ArticleContent`, `VideoContent`.
+We build a hierarchy with an abstract parent class `ContentItem` and two child classes `ArticleContent` and `VideoContent`.
 
-Các lớp nằm trong package:
+The classes are in package:
 
 ~~~text
 com.example.content.domain
@@ -88,7 +88,7 @@ com.example.content.domain
   VideoContent.java
 ~~~
 
-### 3.1. Lớp cha khai báo cột phân loại
+### 3.1. Parent Class Declaring the Discriminator Column
 
 **`ContentItem.java`:**
 
@@ -127,7 +127,7 @@ public abstract class ContentItem {
     private String status;
 
     protected ContentItem() {
-        // Constructor cho JPA/Hibernate.
+        // Constructor for JPA/Hibernate.
     }
 
     protected ContentItem(String title) {
@@ -157,18 +157,18 @@ public abstract class ContentItem {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `@Entity`: lớp cha là entity type trong mô hình JPA, dù được khai báo `abstract`.
-- `@Inheritance(SINGLE_TABLE)`: toàn bộ hệ phân cấp dùng bảng `content_items`.
-- `@DiscriminatorColumn(name = "content_kind")`: chọn tên cột phân loại trong bảng.
-- `discriminatorType = DiscriminatorType.STRING`: lưu giá trị loại thực thể bằng chuỗi.
-- `length = 16`: mô tả chiều dài cột discriminator kiểu chuỗi khi provider tạo DDL.
-- `id`, `title` và `status`: thuộc tính chung được kế thừa bởi hai lớp con.
+- `@Entity`: the parent class is an entity type in the JPA model, even though declared `abstract`.
+- `@Inheritance(SINGLE_TABLE)`: the entire hierarchy uses the `content_items` table.
+- `@DiscriminatorColumn(name = "content_kind")`: selects the discriminator column name in the table.
+- `discriminatorType = DiscriminatorType.STRING`: stores entity type values as strings.
+- `length = 16`: specifies the length of the string discriminator column when the provider generates DDL.
+- `id`, `title`, and `status`: shared attributes inherited by both child classes.
 
-Lớp cha `abstract` có nghĩa ứng dụng không tạo `new ContentItem(...)`; nó vẫn có thể xuất hiện trong **truy vấn đa hình** như `SELECT c FROM ContentItem c`. Nếu lớp cha là entity cụ thể (không `abstract`), nó cũng có thể có hàng dữ liệu của riêng mình và có thể cần `@DiscriminatorValue`.
+An `abstract` parent class means the application does not invoke `new ContentItem(...)`; it can still appear in **polymorphic queries** such as `SELECT c FROM ContentItem c`. If the parent class is a concrete entity (non-`abstract`), it can also have its own data rows and may require `@DiscriminatorValue`.
 
-### 3.2. Lớp con khai báo giá trị phân loại
+### 3.2. Child Classes Declaring Discriminator Values
 
 **`ArticleContent.java`:**
 
@@ -192,7 +192,7 @@ public class ArticleContent extends ContentItem {
         super(title);
         if (wordCount < 0) {
             throw new IllegalArgumentException(
-                "Số từ phải không âm"
+                "Word count must be non-negative"
             );
         }
         this.wordCount = wordCount;
@@ -205,7 +205,7 @@ public class ArticleContent extends ContentItem {
     public void updateWordCount(int value) {
         if (value < 0) {
             throw new IllegalArgumentException(
-                "Số từ phải không âm"
+                "Word count must be non-negative"
             );
         }
         this.wordCount = value;
@@ -235,7 +235,7 @@ public class VideoContent extends ContentItem {
         super(title);
         if (durationSeconds < 0) {
             throw new IllegalArgumentException(
-                "Thời lượng phải không âm"
+                "Duration must be non-negative"
             );
         }
         this.durationSeconds = durationSeconds;
@@ -248,7 +248,7 @@ public class VideoContent extends ContentItem {
     public void updateDuration(int seconds) {
         if (seconds < 0) {
             throw new IllegalArgumentException(
-                "Thời lượng phải không âm"
+                "Duration must be non-negative"
             );
         }
         this.durationSeconds = seconds;
@@ -256,18 +256,18 @@ public class VideoContent extends ContentItem {
 }
 ~~~
 
-Hai annotation `@DiscriminatorValue` chỉ định giá trị được lưu trong cột `content_kind` cho mỗi kiểu con:
+The two `@DiscriminatorValue` annotations specify the value stored in `content_kind` for each subtype:
 
 ~~~text
 ArticleContent   →  content_kind = 'ARTICLE'
 VideoContent     →  content_kind = 'VIDEO'
 ~~~
 
-Các lớp con **không khai báo `@Table` riêng** trong chiến lược `SINGLE_TABLE`, vì chúng cùng dùng bảng `content_items` của lớp cha. Nếu muốn mỗi subtype có bảng riêng thì phải đánh giá chiến lược kế thừa khác.
+Child classes **do not declare a separate `@Table`** in `SINGLE_TABLE`, because they share the parent class's `content_items` table. If each subtype needs its own table, evaluate a different inheritance strategy.
 
-### 3.3. Bảng cơ sở dữ liệu tương ứng
+### 3.3. Corresponding Database Table
 
-Một schema PostgreSQL minh họa:
+An illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE content_items (
@@ -291,25 +291,25 @@ CREATE TABLE content_items (
 );
 ~~~
 
-Những điểm đáng chú ý:
+Notable points:
 
-1. **Chỉ một bảng** lưu cả hai lớp con.
-2. **Một cột discriminator** `content_kind` có giá trị `ARTICLE` hoặc `VIDEO`.
-3. **Một khóa chính** `id` dùng chung trên toàn hệ phân cấp, vì tất cả hàng nằm trong cùng bảng.
-4. `word_count` chỉ có ý nghĩa cho `ArticleContent`.
-5. `duration_seconds` chỉ có ý nghĩa cho `VideoContent`.
+1. **Only one table** stores both child classes.
+2. **One discriminator column** `content_kind` holds `ARTICLE` or `VIDEO`.
+3. **One primary key** `id` is shared across the whole hierarchy, since all rows reside in the same table.
+4. `word_count` is meaningful only for `ArticleContent`.
+5. `duration_seconds` is meaningful only for `VideoContent`.
 
-Trong ví dụ schema này, hai cột riêng của subtype có thể `NULL` ở cấp bảng, kể cả khi nghiệp vụ muốn chúng bắt buộc trong subtype tương ứng. Phần tiếp theo sẽ hướng dẫn bảo vệ điều kiện đó bằng ràng buộc theo discriminator.
+In this schema example, both subtype-specific columns can be `NULL` at the table level, even if business rules require them on their respective subtypes. The next sections show how to protect that requirement with discriminator-based constraints.
 
-## 4. Hibernate đọc một hàng thành kiểu Java nào?
+## 4. Which Java Class Does Hibernate Instantiate from a Row?
 
-Khi thực hiện:
+When executing:
 
 ~~~java
 ContentItem item = em.find(ContentItem.class, 1L);
 ~~~
 
-Hibernate tra cứu entity trong persistence context hoặc nạp từ database. Nếu row `id = 1` có `content_kind = 'ARTICLE'`, Hibernate phải tạo (hoặc lấy) một managed instance tương ứng với `ArticleContent`, nên:
+Hibernate looks up the entity in the persistence context or loads it from the database. If row `id = 1` has `content_kind = 'ARTICLE'`, Hibernate creates (or retrieves) a managed instance corresponding to `ArticleContent`, so:
 
 ~~~java
 if (item instanceof ArticleContent article) {
@@ -317,28 +317,28 @@ if (item instanceof ArticleContent article) {
 }
 ~~~
 
-có thể truy cập thuộc tính `wordCount`. Với row có discriminator `VIDEO`, kiểu thực tế tương ứng là `VideoContent`.
+can access the `wordCount` attribute. For a row with discriminator `VIDEO`, the corresponding concrete type is `VideoContent`.
 
-**Discriminator là thông tin Hibernate dùng để phân loại kiểu thực thể khi materialize hàng.** Ứng dụng không phải tự đọc chuỗi rồi gọi `new ArticleContent(...)` để dựng entity; provider dùng metadata của hệ phân cấp.
+**The discriminator is the information Hibernate uses to classify the entity type when materializing a row.** The application does not manually read the string and invoke `new ArticleContent(...)` to construct the entity; the provider uses hierarchy metadata.
 
-Do Hibernate có thể dùng proxy và các cơ chế lazy loading, không nên thiết kế logic dựa hoàn toàn vào `item.getClass() == ArticleContent.class` trong mọi tình huống. Khi cần xử lý kiểu, có thể dùng truy vấn `TYPE`, cơ chế polymorphism của Java phù hợp, hoặc API Hibernate chuyên biệt nếu thực sự cần hiểu proxy.
+Because Hibernate may use proxies and lazy loading mechanisms, do not design logic that relies strictly on `item.getClass() == ArticleContent.class` in every situation. When type-specific handling is needed, use `TYPE` queries, appropriate Java polymorphism, or Hibernate-specific APIs if you truly need to inspect proxies.
 
-### Định danh không bị tách riêng theo subtype
+### Identifiers Are Not Partitioned by Subtype
 
-Giả sử có hai hàng:
+Suppose there are two rows:
 
 ~~~text
 (id=1, content_kind='ARTICLE')
 (id=2, content_kind='VIDEO')
 ~~~
 
-Không phải `ArticleContent` có một dải ID riêng và `VideoContent` có dải ID riêng. Với `SINGLE_TABLE`, mọi entity trong hệ phân cấp được lưu ở một bảng với **một namespace khóa chính**.
+`ArticleContent` does not have a separate ID range from `VideoContent`. With `SINGLE_TABLE`, all entities in the hierarchy are stored in one table with **a single primary key namespace**.
 
-Không thể có hai hàng cùng `id=1` nhưng khác `content_kind` trong cùng bảng nếu `id` là primary key.
+Two rows cannot share `id=1` with different `content_kind` values in the same table when `id` is the primary key.
 
-## 5. `@DiscriminatorColumn` khai báo ở đâu và có những thuộc tính gì?
+## 5. Where Is `@DiscriminatorColumn` Declared and What Attributes Does It Have?
 
-Cú pháp chuẩn:
+Standard syntax:
 
 ~~~java
 @DiscriminatorColumn(
@@ -348,46 +348,46 @@ Cú pháp chuẩn:
 )
 ~~~
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `name` | Tên cột phân loại trong bảng | `content_kind` |
-| `discriminatorType` | Kiểu giá trị discriminator do JPA hỗ trợ | `STRING`, `CHAR`, `INTEGER` |
-| `length` | Độ dài cho discriminator dạng chuỗi khi sinh DDL | `16` |
-| `columnDefinition` | Định nghĩa SQL cụ thể của cột nếu cần tùy biến | Phụ thuộc database, nên hạn chế khi muốn portable |
+| `name` | Name of the discriminator column in the table | `content_kind` |
+| `discriminatorType` | JPA-supported discriminator value type | `STRING`, `CHAR`, `INTEGER` |
+| `length` | Length for string discriminators during DDL generation | `16` |
+| `columnDefinition` | Specific SQL column definition if customization is needed | Database-dependent; limit use when portability is desired |
 
-Annotation này thường được đặt trên **root entity** của hệ phân cấp dùng `SINGLE_TABLE` hoặc `JOINED`. Đặt một `@DiscriminatorColumn` khác ở mỗi subtype không có ý nghĩa “mỗi lớp con có cột loại riêng” trong cùng một cây kế thừa.
+This annotation is typically placed on the **root entity** of a hierarchy using `SINGLE_TABLE` or `JOINED`. Placing a different `@DiscriminatorColumn` on each subtype does not mean “each child class gets its own type column” within the same inheritance tree.
 
-Nếu không chỉ định `@DiscriminatorColumn` trong một hệ phân cấp `SINGLE_TABLE`, provider thường dùng cột phân loại mặc định theo JPA:
+If `@DiscriminatorColumn` is not specified in a `SINGLE_TABLE` hierarchy, the provider typically uses the JPA default discriminator column:
 
 ~~~text
-Tên cột: DTYPE
-Kiểu discriminator: STRING
+Column name: DTYPE
+Discriminator type: STRING
 ~~~
 
-Tuy nhiên, chiến lược đặt tên vật lý hoặc schema có sẵn có thể khiến tên SQL cuối cùng khác cách viết hiển thị trong annotation. Với hệ thống dùng migration, nên **khai báo cột rõ ràng** nếu tên và kiểu là một phần hợp đồng dữ liệu.
+However, physical naming strategies or pre-existing schemas may cause the final SQL name to differ from what appears in annotations. For migration-managed systems, **declare the column explicitly** when its name and type form part of the data contract.
 
-### `@DiscriminatorColumn` không phải `@Column` thông thường
+### `@DiscriminatorColumn` Is Not a Regular `@Column`
 
-Để ánh xạ giá trị phân loại, khai báo:
+To map the discriminator value, declare:
 
 ~~~java
 @DiscriminatorColumn(name = "content_kind")
 ~~~
 
-Không cần thêm field như:
+Do not add a field such as:
 
 ~~~java
 @Column(name = "content_kind")
-private String kind; // Không nên lặp mapping của cột discriminator.
+private String kind; // Do not duplicate the discriminator column mapping.
 ~~~
 
-Bởi vì Hibernate đã quản lý cột này như một phần của metadata kế thừa. Một mapping thứ hai ghi vào cùng cột có thể gây xung đột ánh xạ, ví dụ lỗi cột được mapping nhiều lần. Nếu ứng dụng cần *đọc* discriminator như dữ liệu để hiển thị, ưu tiên truy vấn kiểu entity bằng `TYPE` hoặc ánh xạ đọc-only riêng theo khả năng provider, có chủ đích; tránh cho ứng dụng tùy tiện sửa giá trị phân loại bằng setter.
+Because Hibernate already manages this column as part of inheritance metadata. A second mapping writing to the same column can cause mapping conflicts, such as duplicate column mapping errors. If the application needs to *read* the discriminator as data for display, prefer querying the entity type with `TYPE` or a dedicated intentional read-only mapping as supported by the provider; avoid letting application code arbitrarily mutate the discriminator value via a setter.
 
-**Discriminator khác một cột enum nghiệp vụ.** Đổi trạng thái từ `DRAFT` sang `PUBLISHED` có thể là thao tác hợp lệ trên entity; đổi `content_kind` từ `ARTICLE` sang `VIDEO` sẽ đổi **kiểu thực thể** mà hàng đó đại diện.
+**A discriminator differs from a business enum column.** Changing status from `DRAFT` to `PUBLISHED` can be a valid operation on an entity; changing `content_kind` from `ARTICLE` to `VIDEO` changes the **entity type** the row represents.
 
-## 6. `@DiscriminatorValue` gắn kiểu con với giá trị lưu trữ
+## 6. `@DiscriminatorValue` Binds a Subtype to a Stored Value
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -403,9 +403,9 @@ public class VideoContent extends ContentItem {
 }
 ~~~
 
-`@DiscriminatorValue` được đặt trên một **entity class trong hệ phân cấp** để quy định giá trị phân loại của chính entity đó. Giá trị phải **phân biệt** giữa các entity types được lưu chung bảng, phù hợp với kiểu và độ dài discriminator column.
+`@DiscriminatorValue` is placed on an **entity class in the hierarchy** to specify the discriminator value for that entity. The value must be **distinct** across entity types stored in the shared table, matching the discriminator column's type and length.
 
-Dù annotation khai báo `value` bằng Java `String`, giá trị vật lý của cột có thể là chuỗi, ký tự hoặc số nguyên tùy `DiscriminatorType`. Ví dụ với phân loại dạng số:
+Although the annotation declares `value` as a Java `String`, the physical column value can be a string, character, or integer depending on `DiscriminatorType`. For example, with numeric classification:
 
 ~~~java
 @DiscriminatorColumn(
@@ -414,7 +414,7 @@ Dù annotation khai báo `value` bằng Java `String`, giá trị vật lý củ
 )
 ~~~
 
-thì:
+then:
 
 ~~~java
 @DiscriminatorValue("1")
@@ -424,24 +424,24 @@ public class ArticleContent extends ContentItem { /* ... */ }
 public class VideoContent extends ContentItem { /* ... */ }
 ~~~
 
-Giá trị `"1"` và `"2"` trong annotation được diễn giải là giá trị phân loại kiểu số; cột SQL tương ứng nên có kiểu số nguyên được provider/database hỗ trợ.
+The values `"1"` and `"2"` in the annotations are interpreted as numeric discriminator values; the corresponding SQL column should have an integer type supported by the provider/database.
 
-### Nếu không ghi `@DiscriminatorValue` thì sao?
+### What Happens If `@DiscriminatorValue` Is Omitted?
 
-Với discriminator dạng `STRING`, giá trị mặc định theo JPA thường là **tên entity** (entity name). Điều này có thể làm những hàng mới lưu giá trị như:
+For `STRING` discriminators, the JPA default value is typically the **entity name**. This can cause new rows to store values such as:
 
 ~~~text
 ArticleContent
 VideoContent
 ~~~
 
-Nếu refactor tên lớp hoặc đổi `@Entity(name = "...")`, giá trị mặc định có thể thay đổi và dữ liệu cũ trở nên không khớp mapping mới. Với discriminator dạng số, giá trị implicit có thể phụ thuộc provider.
+If you refactor class names or change `@Entity(name = "...")`, the default value may change and legacy data will no longer match the new mapping. For numeric discriminators, implicit values may be provider-dependent.
 
-Vì thế, nếu dữ liệu cần tồn tại qua các lần triển khai và các tên class có thể thay đổi, nên **khai báo `@DiscriminatorValue` tường minh, ổn định**, đặc biệt khi schema được migration quản lý.
+Therefore, if data must survive deployments and potential class renames, **declare an explicit, stable `@DiscriminatorValue`**, especially when the schema is managed by migrations.
 
-### Giá trị phân loại phải phù hợp cột
+### Discriminator Values Must Fit the Column
 
-Ví dụ sau không phù hợp nếu schema chỉ cho phép một ký tự:
+The following example is invalid if the schema allows only one character:
 
 ~~~java
 @DiscriminatorColumn(
@@ -449,33 +449,33 @@ Ví dụ sau không phù hợp nếu schema chỉ cho phép một ký tự:
     discriminatorType = DiscriminatorType.CHAR
 )
 
-@DiscriminatorValue("ARTICLE") // Không phù hợp dạng CHAR một ký tự.
+@DiscriminatorValue("ARTICLE") // Does not fit a single-character CHAR.
 public class ArticleContent extends ContentItem { /* ... */ }
 ~~~
 
-Với `CHAR`, hãy chọn mã ngắn có một ký tự, chẳng hạn `"A"` và `"V"`. Với `STRING`, kiểm tra độ dài `@DiscriminatorColumn(length = ...)` và `VARCHAR` thực tế đủ chứa tất cả giá trị. Đừng dùng một tên dài hơn độ dài cột rồi chờ database tự xử lý an toàn.
+With `CHAR`, choose short single-character codes such as `"A"` and `"V"`. With `STRING`, verify that `@DiscriminatorColumn(length = ...)` and the actual `VARCHAR` length accommodate every value. Never use a name longer than the column length expecting the database to handle it safely.
 
-## 7. Một bảng, nhiều subtype và ràng buộc `NOT NULL`
+## 7. One Table, Multiple Subtypes, and `NOT NULL` Constraints
 
-`SINGLE_TABLE` tiện cho truy vấn đa hình, nhưng các cột dành riêng cho subtype thường **không thể khai báo `NOT NULL` vô điều kiện** trên toàn bảng.
+`SINGLE_TABLE` is convenient for polymorphic queries, but subtype-specific columns typically **cannot be declared unconditionally `NOT NULL`** across the whole table.
 
-Xét:
+Consider:
 
 ~~~text
-ARTICLE cần word_count
-VIDEO cần duration_seconds
+ARTICLE requires word_count
+VIDEO requires duration_seconds
 ~~~
 
-Nếu schema yêu cầu cả hai cột `NOT NULL`:
+If the schema marks both columns `NOT NULL`:
 
 ~~~sql
 word_count INTEGER NOT NULL,
 duration_seconds INTEGER NOT NULL
 ~~~
 
-thì hàng `ARTICLE` thiếu `duration_seconds` sẽ không hợp lệ, và hàng `VIDEO` thiếu `word_count` cũng không hợp lệ. Đây là một xung đột giữa ràng buộc theo **toàn bảng** và quy tắc bắt buộc theo **kiểu con**.
+then an `ARTICLE` row missing `duration_seconds` is invalid, and a `VIDEO` row missing `word_count` is also invalid. This is a conflict between a **table-wide** constraint and **subtype-specific** required rules.
 
-Giải pháp là để cột subtype có thể `NULL` ở cấp SQL, rồi kiểm tra tùy discriminator:
+The solution is to allow subtype columns to be `NULL` at the SQL column level, then enforce conditions based on the discriminator:
 
 ~~~sql
 ALTER TABLE content_items
@@ -490,17 +490,17 @@ CHECK (
 );
 ~~~
 
-Ràng buộc trên giả định:
+The constraint above assumes:
 
-- Mỗi hàng chỉ thuộc một trong hai subtype.
-- `ARTICLE` luôn có `word_count` và không dùng `duration_seconds`.
-- `VIDEO` luôn có `duration_seconds` và không dùng `word_count`.
+- Every row belongs to one of the two subtypes.
+- `ARTICLE` always has `word_count` and does not use `duration_seconds`.
+- `VIDEO` always has `duration_seconds` and does not use `word_count`.
 
-Nếu nghiệp vụ cho phép hàng thiếu số từ/thời lượng khi mới tạo, ràng buộc phải nới lỏng cho đúng yêu cầu. Không nên sao chép `CHECK` này vào ứng dụng thật mà chưa xem vòng đời dữ liệu.
+If business rules allow rows to lack word count/duration upon initial creation, the constraint must be relaxed to match the requirement. Do not copy this `CHECK` into a real application without reviewing the data lifecycle.
 
-### `@Column(nullable = false)` trên field subtype
+### `@Column(nullable = false)` on a Subtype Field
 
-Trong chiến lược `SINGLE_TABLE`, chú ý khi viết:
+In `SINGLE_TABLE`, be careful when writing:
 
 ~~~java
 @Entity
@@ -511,15 +511,15 @@ public class ArticleContent extends ContentItem {
 }
 ~~~
 
-Nếu công cụ tạo DDL sinh ràng buộc `NOT NULL` trực tiếp cho cột `word_count` ở bảng chung, các hàng `VIDEO` có thể không lưu được. Hành vi DDL cụ thể phụ thuộc provider, phiên bản và cách schema được quản lý; cần xem schema **thực tế** chứ không chỉ nhìn annotation.
+If DDL generation emits a direct `NOT NULL` constraint on `word_count` in the shared table, `VIDEO` rows may fail to save. Exact DDL behavior depends on provider, version, and how the schema is managed; inspect the **actual** schema rather than looking solely at annotations.
 
-Nguyên tắc: dùng validation/domain logic để bảo vệ trường bắt buộc của subtype, kết hợp **CHECK có điều kiện tại database** nếu cần bảo đảm qua mọi đường ghi, và tránh ràng buộc chung làm subtype khác không hợp lệ.
+Rule of thumb: use validation/domain logic to protect subtype-required fields, combined with **discriminator-conditional CHECK constraints in the database** if enforcement across all write paths is needed, and avoid table-wide constraints that invalidate other subtypes.
 
-## 8. Ghi entity: Hibernate chọn giá trị discriminator
+## 8. Persisting Entities: Hibernate Selects the Discriminator Value
 
-Giả sử ứng dụng đã cấu hình `EntityManagerFactory emf` với ba entity class được đăng ký và schema tương ứng.
+Assume the application has configured an `EntityManagerFactory emf` with the three entity classes registered and a matching schema.
 
-Ví dụ dùng JPA resource-local transaction:
+Example using JPA resource-local transactions:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -532,10 +532,10 @@ try {
     tx.begin();
 
     ArticleContent article =
-        new ArticleContent("JPA cơ bản", 1250);
+        new ArticleContent("JPA basics", 1250);
 
     VideoContent video =
-        new VideoContent("Hibernate trong 10 phút", 600);
+        new VideoContent("Hibernate in 10 minutes", 600);
 
     em.persist(article);
     em.persist(video);
@@ -551,44 +551,44 @@ try {
 }
 ~~~
 
-Hibernate dùng metadata để chèn các hàng với giá trị phân loại phù hợp. SQL minh họa, lược bỏ chi tiết generator/binding:
+Hibernate uses metadata to insert rows with the appropriate discriminator values. Illustrative SQL, omitting generator/binding details:
 
 ~~~sql
 INSERT INTO content_items (
     content_kind, title, status, word_count, duration_seconds
 )
 VALUES (
-    'ARTICLE', 'JPA cơ bản', 'DRAFT', 1250, NULL
+    'ARTICLE', 'JPA basics', 'DRAFT', 1250, NULL
 );
 
 INSERT INTO content_items (
     content_kind, title, status, word_count, duration_seconds
 )
 VALUES (
-    'VIDEO', 'Hibernate trong 10 phút', 'DRAFT', NULL, 600
+    'VIDEO', 'Hibernate in 10 minutes', 'DRAFT', NULL, 600
 );
 ~~~
 
-Giá trị `ARTICLE` và `VIDEO` xuất phát từ **kiểu Java được persist** cùng metadata `@DiscriminatorValue`. Trong cách ánh xạ thông thường, ứng dụng **không tự gọi** `article.setContentKind("ARTICLE")` và cũng không cần setter cho discriminator.
+The values `ARTICLE` and `VIDEO` come from the **Java type being persisted** together with `@DiscriminatorValue` metadata. In standard mappings, the application **does not call** `article.setContentKind("ARTICLE")` and needs no setter for the discriminator.
 
-Thời điểm chạy `INSERT` thực tế có thể thay đổi theo `GenerationType.IDENTITY`, `SEQUENCE`, flush mode và transaction. `persist` đưa object vào trạng thái managed; `commit` thành công mới xác nhận dữ liệu transaction.
+Actual `INSERT` execution timing may vary by `GenerationType.IDENTITY`, `SEQUENCE`, flush mode, and transaction. `persist` puts an object into the managed state; successful `commit` confirms the transaction's data.
 
-### Sửa thuộc tính mà không đổi subtype
+### Modifying Attributes Without Changing Subtype
 
-Trong một transaction:
+Inside a transaction:
 
 ~~~java
 ContentItem content = em.find(ContentItem.class, 1L);
 content.publish();
 ~~~
 
-Hibernate có thể cập nhật `status` của row `id = 1` mà giữ nguyên `content_kind = 'ARTICLE'`. Không có chuyện chuyển hàng đó sang `VideoContent` chỉ vì `status` thay đổi.
+Hibernate can update `status` on row `id = 1` while leaving `content_kind = 'ARTICLE'` intact. Changing `status` never turns that row into a `VideoContent`.
 
-## 9. Truy vấn đa hình và truy vấn từng subtype
+## 9. Polymorphic Queries and Per-Subtype Queries
 
-Một ưu điểm lớn của inheritance mapping là có thể truy vấn lớp cha và nhận về các kiểu con.
+A major advantage of inheritance mapping is querying the parent class and receiving child types.
 
-### 9.1. Truy vấn lớp cha
+### 9.1. Querying the Parent Class
 
 ~~~java
 List<ContentItem> allContent = em.createQuery(
@@ -597,11 +597,11 @@ List<ContentItem> allContent = em.createQuery(
 ).getResultList();
 ~~~
 
-Với `SINGLE_TABLE`, Hibernate có thể truy vấn bảng `content_items` để lấy mọi loại nội dung. Các phần tử trong danh sách là những instance có kiểu tương ứng `ArticleContent` hoặc `VideoContent`.
+With `SINGLE_TABLE`, Hibernate can query the `content_items` table to fetch all content types. Elements in the list are instances of `ArticleContent` or `VideoContent` as appropriate.
 
-Đây là **truy vấn đa hình (polymorphic query)**: `ContentItem` là kiểu kết quả chung, nhưng mỗi hàng chứa thông tin subtype được xác định bằng discriminator.
+This is a **polymorphic query**: `ContentItem` is the shared result type, while each row carries subtype information identified by the discriminator.
 
-### 9.2. Truy vấn riêng một lớp con
+### 9.2. Querying a Single Child Class
 
 ~~~java
 List<ArticleContent> articles = em.createQuery(
@@ -610,7 +610,7 @@ List<ArticleContent> articles = em.createQuery(
 ).getResultList();
 ~~~
 
-Hibernate có thể sử dụng điều kiện trên discriminator:
+Hibernate can apply a predicate on the discriminator:
 
 ~~~sql
 SELECT *
@@ -618,11 +618,11 @@ FROM content_items
 WHERE content_kind = 'ARTICLE';
 ~~~
 
-Câu SQL là ví dụ khái niệm. Hibernate có thể chọn danh sách cột, điều kiện và alias khác, nhưng vẫn cần loại trừ những hàng không thuộc subtype được yêu cầu.
+This SQL is a conceptual example. Hibernate may choose different column lists, conditions, and aliases, while still excluding rows not belonging to the requested subtype.
 
-### 9.3. Toán tử `TYPE` trong JPQL
+### 9.3. The `TYPE` Operator in JPQL
 
-JPQL cho phép kiểm tra kiểu thực thể:
+JPQL allows checking entity types:
 
 ~~~java
 List<ContentItem> articles = em.createQuery(
@@ -632,13 +632,13 @@ List<ContentItem> articles = em.createQuery(
 ).getResultList();
 ~~~
 
-`TYPE(c)` là **entity type expression**. Nó kiểm tra loại entity theo metadata JPA, không phải so sánh trực tiếp chuỗi `"ARTICLE"` trong mã JPQL.
+`TYPE(c)` is an **entity type expression**. It checks the entity type according to JPA metadata, rather than directly comparing the string `"ARTICLE"` in JPQL code.
 
-Cách này có lợi vì query thể hiện tên kiểu Java/JPA, còn mapping phụ trách chuyển sang biểu diễn discriminator trong database. Khi đổi mã discriminator, truy vấn dùng `TYPE` vẫn diễn đạt điều kiện theo entity type thay vì hardcode một chuỗi SQL.
+This is advantageous because the query expresses the Java/JPA type name, while the mapping handles translating it to the database discriminator representation. If the discriminator code changes, queries using `TYPE` continue expressing the condition by entity type rather than hardcoding an SQL string.
 
-### 9.4. `TREAT` để truy cập thuộc tính của lớp con
+### 9.4. `TREAT` to Access Child Class Attributes
 
-Khi chỉ có biến kiểu lớp cha `ContentItem` nhưng cần lọc theo thuộc tính của `ArticleContent`, có thể sử dụng cú pháp `TREAT` trong JPQL:
+When you only have a variable of parent type `ContentItem` yet need to filter by an attribute of `ArticleContent`, you can use `TREAT` syntax in JPQL:
 
 ~~~java
 List<ContentItem> longArticles = em.createQuery(
@@ -650,9 +650,9 @@ List<ContentItem> longArticles = em.createQuery(
 .getResultList();
 ~~~
 
-`TREAT(c AS ArticleContent)` cho phép truy cập thuộc tính đặc thù `wordCount` theo kiểu con. Đây là tính năng truy vấn đa hình của JPA, không yêu cầu biến `wordCount` thành field của lớp cha.
+`TREAT(c AS ArticleContent)` enables accessing the subtype-specific `wordCount` attribute. This is a JPA polymorphic query feature and does not require making `wordCount` a field on the parent class.
 
-Nếu chỉ cần bài viết, truy vấn trực tiếp `ArticleContent` thường ngắn hơn:
+If you only need articles, querying `ArticleContent` directly is usually shorter:
 
 ~~~java
 List<ArticleContent> longArticles = em.createQuery(
@@ -664,13 +664,13 @@ List<ArticleContent> longArticles = em.createQuery(
 .getResultList();
 ~~~
 
-Thời điểm nào Hibernate dùng điều kiện discriminator, join hoặc các biểu thức SQL phụ thuộc chiến lược kế thừa và phiên bản provider.
+When Hibernate uses discriminator conditions, joins, or SQL expressions depends on the inheritance strategy and provider version.
 
-## 10. Tại sao không dùng một trường `type` nghiệp vụ thay cho kế thừa?
+## 10. Why Not Use a Business `type` Field Instead of Inheritance?
 
-Không phải ứng dụng nào có loại sản phẩm, loại thông báo hoặc trạng thái đều cần kế thừa entity.
+Not every application with product types, notification types, or statuses needs entity inheritance.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Entity
@@ -683,25 +683,25 @@ public class Task {
 }
 ~~~
 
-Nếu mọi `Task` có cùng tập thuộc tính và hành vi, `type` chỉ là **giá trị nghiệp vụ**, không nhất thiết tương ứng với một lớp Java con. Trong trường hợp đó, dùng enum có thể đơn giản, rõ ràng và linh hoạt hơn mô hình kế thừa.
+If every `Task` shares the same set of attributes and behaviors, `type` is simply a **business value**, not necessarily corresponding to a Java subclass. In that case, an enum can be simpler, clearer, and more flexible than an inheritance model.
 
-So sánh:
+Comparison:
 
-| Discriminator của entity inheritance | Enum/cột nghiệp vụ |
+| Entity Inheritance Discriminator | Business Enum / Column |
 | --- | --- |
-| Xác định **lớp entity runtime** mà Hibernate tạo | Chứa **giá trị thuộc tính** của cùng một lớp entity |
-| Do metadata inheritance điều khiển | Do thuộc tính được ứng dụng đọc/ghi |
-| Thường không được cập nhật độc lập như field bình thường | Có thể thay đổi theo quy tắc nghiệp vụ |
-| Dùng với `@Inheritance`/`@DiscriminatorValue` | Có thể dùng `@Enumerated` hoặc converter |
-| Khi đổi giá trị có thể đổi loại entity và mapping | Khi đổi giá trị thường vẫn là cùng entity class |
+| Determines the **runtime entity class** Hibernate instantiates | Holds an **attribute value** of the same entity class |
+| Controlled by inheritance metadata | Read and written as a regular attribute by the application |
+| Normally not updated independently like a regular field | Can change according to business rules |
+| Used with `@Inheritance`/`@DiscriminatorValue` | Can use `@Enumerated` or a converter |
+| Changing the value can change entity type and mapping | Changing the value usually keeps the same entity class |
 
-**Chọn entity inheritance** khi subtype thực sự có khác biệt rõ về cấu trúc, hành vi, quan hệ hoặc quy tắc cần quản lý theo kiểu Java. **Chọn thuộc tính trạng thái/loại** nếu chỉ cần một cờ nghiệp vụ có thể thay đổi mà không nên biến bản ghi thành lớp Java khác.
+**Choose entity inheritance** when subtypes genuinely differ in structure, behavior, relationships, or rules that need Java type management. **Choose a status/type attribute** if only a mutable business flag is needed without turning the record into a different Java class.
 
-## 11. `JOINED`: có thể có discriminator nhưng không giống `SINGLE_TABLE`
+## 11. `JOINED`: Can Have a Discriminator, but Differs from `SINGLE_TABLE`
 
-Với chiến lược `JOINED`, mỗi subtype có bảng riêng cho thuộc tính đặc thù, còn bảng cha giữ các thuộc tính chung.
+With the `JOINED` strategy, each subtype has its own table for specific attributes, while the parent table holds shared attributes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @Entity
@@ -732,9 +732,9 @@ public class VideoContent extends ContentItem {
 }
 ~~~
 
-Đây là các đoạn **minh họa ánh xạ**: nếu đưa vào mã nguồn cần bổ sung constructor, import và định nghĩa trường hoàn chỉnh phù hợp như ví dụ `SINGLE_TABLE`.
+These are **mapping illustration snippets**: if placed in source code, complete constructors, imports, and field definitions must be added as in the `SINGLE_TABLE` example.
 
-Lược đồ có thể là:
+The schema could be:
 
 ~~~sql
 CREATE TABLE content_items (
@@ -755,21 +755,21 @@ CREATE TABLE video_contents (
 );
 ~~~
 
-Ở đây:
+Here:
 
-- Bảng cha chứa `id` và các field chung.
-- Bảng con `article_contents` chứa thêm `word_count`, cùng `id` làm PK và FK tới bảng cha.
-- Bảng con `video_contents` chứa thêm `duration_seconds`, cũng dùng `id` làm PK/FK.
-- Nếu có cột `content_kind` ở bảng cha, nó có thể giúp xác định subtype.
-- Không phải mọi cấu hình `JOINED` đều cần một cột discriminator vật lý; provider cũng có thể suy ra subtype bằng thông tin bảng con/joins.
+- The parent table holds `id` and shared fields.
+- The child table `article_contents` adds `word_count`, with `id` as PK and FK to the parent table.
+- The child table `video_contents` adds `duration_seconds`, also using `id` as PK/FK.
+- If a `content_kind` column exists in the parent table, it can help identify the subtype.
+- Not every `JOINED` configuration requires a physical discriminator column; the provider can also infer the subtype from child table presence/joins.
 
-**Một điểm khác biệt:** ở `JOINED`, cột bắt buộc `word_count` có thể khai báo `NOT NULL` trong bảng `article_contents` mà không ảnh hưởng tới hàng video, vì video không có hàng tương ứng trong bảng article. Điều này làm ràng buộc cấu trúc subtype tự nhiên hơn so với `SINGLE_TABLE`.
+**One key difference:** in `JOINED`, the required column `word_count` can be declared `NOT NULL` in `article_contents` without affecting video rows, because videos have no corresponding row in the article table. This makes subtype structural constraints more natural than in `SINGLE_TABLE`.
 
-Nếu quyết định dùng discriminator trong `JOINED`, schema và dữ liệu phải bảo đảm nó nhất quán với các hàng bảng con. Một row gắn `content_kind='ARTICLE'` nhưng chỉ có dữ liệu ở bảng `video_contents` là dữ liệu sai mô hình. Hibernate có thể phát hiện lỗi hoặc không dựng được object đúng khi đọc.
+If you decide to use a discriminator in `JOINED`, the schema and data must guarantee it stays consistent with child table rows. A row tagged `content_kind='ARTICLE'` that only has data in `video_contents` is malformed data. Hibernate may raise an error or fail to instantiate the right object when reading.
 
-## 12. `TABLE_PER_CLASS` không có một discriminator vật lý dùng chung
+## 12. `TABLE_PER_CLASS` Has No Shared Physical Discriminator
 
-Với `TABLE_PER_CLASS`, mỗi entity cụ thể được lưu vào bảng riêng mang cả các field được kế thừa:
+With `TABLE_PER_CLASS`, each concrete entity is stored in its own table carrying inherited fields as well:
 
 ~~~text
 article_contents
@@ -785,7 +785,7 @@ video_contents
   duration_seconds
 ~~~
 
-Mô hình:
+Model:
 
 ~~~java
 @Entity
@@ -797,9 +797,9 @@ public abstract class ContentItem {
 }
 ~~~
 
-Bảng của mỗi subtype đã cho biết hàng thuộc kiểu nào. Truy vấn `ContentItem` đa hình có thể phải kết hợp dữ liệu từ nhiều bảng, chẳng hạn bằng `UNION ALL` hoặc cách tương đương.
+Each subtype's table already tells which type the row belongs to. A polymorphic `ContentItem` query may have to combine data across multiple tables, such as via `UNION ALL` or an equivalent approach.
 
-Một truy vấn SQL minh họa ý tưởng:
+An SQL query illustrating the idea:
 
 ~~~sql
 SELECT id, title, status, 'ARTICLE' AS result_kind
@@ -809,13 +809,13 @@ SELECT id, title, status, 'VIDEO' AS result_kind
 FROM video_contents;
 ~~~
 
-Cột `result_kind` trong ví dụ là **giá trị do truy vấn tổng hợp**, không phải một cột discriminator vật lý chung được lưu ở mọi hàng. Hibernate có thể tạo một cột/biểu thức phân loại nội bộ khi thực hiện truy vấn đa hình, nhưng đó không đồng nghĩa ta phải khai báo `@DiscriminatorColumn` như trong `SINGLE_TABLE`.
+The `result_kind` column in the example is a **value synthesized by the query**, not a shared physical discriminator column stored in every row. Hibernate may generate an internal classification column/expression when running polymorphic queries, but that does not mean you declare `@DiscriminatorColumn` as in `SINGLE_TABLE`.
 
-**Đừng nhầm dữ liệu phân loại trong kết quả truy vấn với cột phân loại được lưu trong bảng**. Hai cơ chế giải quyết cùng nhu cầu xác định kiểu kết quả nhưng có cấu trúc lưu trữ khác nhau.
+**Do not confuse synthetic classification data in query results with a discriminator column stored in a table.** Both mechanisms solve the need to determine result types, yet they have different storage structures.
 
-## 13. `@MappedSuperclass` không tạo một hệ phân cấp entity đa hình
+## 13. `@MappedSuperclass` Does Not Create a Polymorphic Entity Hierarchy
 
-Một lớp Java cha có thể dùng:
+A Java parent class can use:
 
 ~~~java
 @MappedSuperclass
@@ -825,28 +825,28 @@ public abstract class Auditable {
 }
 ~~~
 
-Các entity con kế thừa field `createdBy`, nhưng `Auditable` **không phải một entity type độc lập** để JPA truy vấn đa hình qua `FROM Auditable`. Vì vậy cũng không có ý nghĩa khai báo discriminator cho `Auditable` như root entity của một cây `SINGLE_TABLE`.
+Child entities inherit the `createdBy` field, yet `Auditable` **is not an independent entity type** that JPA can query polymorphically via `FROM Auditable`. Consequently, declaring a discriminator on `Auditable` as the root entity of a `SINGLE_TABLE` tree makes no sense.
 
-So sánh:
+Comparison:
 
-| Lớp cha | Entity type? | Có truy vấn JPQL từ kiểu cha? | Có discriminator hệ phân cấp? |
+| Parent Class | Entity Type? | JPQL Queries from Parent Type? | Has Hierarchy Discriminator? |
 | --- | --- | --- | --- |
-| `@Entity abstract ContentItem` với `@Inheritance` | Có | Có, trả về subtype | Có thể cần/khai báo tùy strategy |
-| `@MappedSuperclass abstract Auditable` | Không | Không, vì không phải entity | Không tạo hierarchy discriminator riêng |
-| Lớp Java thường làm superclass | Không tự động | Không | Không |
+| `@Entity abstract ContentItem` with `@Inheritance` | Yes | Yes, returns subtypes | Can be needed/declared depending on strategy |
+| `@MappedSuperclass abstract Auditable` | No | No, not an entity | Does not create a separate hierarchy discriminator |
+| Plain Java class as superclass | Not automatically | No | No |
 
-Một hệ thống có thể có cả hai tầng, ví dụ `Auditable` là mapped superclass của `ContentItem`, còn `ArticleContent`/`VideoContent` thuộc entity inheritance. Khi đó discriminator áp dụng **tại root entity `ContentItem`**, không áp dụng tại mapped superclass `Auditable`.
+A system can combine both layers—for example, `Auditable` as a mapped superclass of `ContentItem`, while `ArticleContent`/`VideoContent` belong to entity inheritance. In that setup, the discriminator applies **at the root entity `ContentItem`**, not at the mapped superclass `Auditable`.
 
-## 14. Đổi kiểu con bằng cách sửa discriminator có hợp lệ không?
+## 14. Is Changing a Subtype by Updating the Discriminator Valid?
 
-Giả sử hàng:
+Suppose a row is:
 
 ~~~text
 id=1, content_kind='ARTICLE',
-title='JPA cơ bản', word_count=1250
+title='JPA basics', word_count=1250
 ~~~
 
-Có người muốn chuyển nó thành video bằng SQL:
+Someone wants to turn it into a video via SQL:
 
 ~~~sql
 UPDATE content_items
@@ -854,19 +854,19 @@ SET content_kind = 'VIDEO'
 WHERE id = 1;
 ~~~
 
-Thao tác này **không tương đương** việc chuyển object Java `ArticleContent` thành `VideoContent` trong JPA. Java không cho phép một instance đổi runtime class sau khi được tạo; Hibernate cũng quản lý entity identity cùng kiểu đã được xác định khi nạp.
+This operation **is not equivalent** to converting a Java `ArticleContent` object into a `VideoContent` in JPA. Java does not allow an instance to change its runtime class after creation; Hibernate likewise manages entity identity together with the type determined on load.
 
-Hơn nữa, hàng mới có `content_kind='VIDEO'` nhưng `duration_seconds=NULL` có thể vi phạm điều kiện nghiệp vụ hoặc `CHECK`. Persistence context đang mở vẫn có thể giữ managed instance kiểu `ArticleContent`. Cache cũng có thể giữ trạng thái phân loại cũ.
+Moreover, the updated row has `content_kind='VIDEO'` while `duration_seconds=NULL`, potentially violating business rules or `CHECK` constraints. An open persistence context may still hold a managed `ArticleContent` instance. Caches may also retain the old classification state.
 
-**Đừng dùng setter hoặc SQL cập nhật discriminator như thao tác nghiệp vụ thông thường để “đổi subclass”.** Nếu loại nội dung cần đổi thường xuyên, nên xem lại mô hình:
+**Do not use a setter or SQL discriminator update as a regular business operation to “switch subclasses.”** If content type must change frequently, revisit the model:
 
-- Nếu đó là trạng thái có thể thay đổi, có thể dùng enum/thuộc tính nghiệp vụ trên một entity.
-- Nếu thật sự phải chuyển sang kiểu entity khác, cần quy trình migration hoặc thao tác tạo entity mới/xử lý dữ liệu liên quan có kiểm soát.
-- Nếu giữ cùng ID khi chuyển cấu trúc, cần thiết kế thay đổi schema và dữ liệu một cách riêng biệt, đảm bảo toàn bộ thuộc tính, khóa ngoại, cache và context nhất quán.
+- If it is a mutable state, use a business enum/attribute on a single entity.
+- If converting to another entity type is genuinely necessary, implement a controlled migration or new-entity creation / related-data handling workflow.
+- If keeping the same ID across a structural conversion, design the schema and data transition separately, ensuring all attributes, foreign keys, caches, and contexts remain consistent.
 
-## 15. Thêm một subtype mới đòi hỏi thay đổi những gì?
+## 15. What Changes Are Required to Add a New Subtype?
 
-Giả sử muốn bổ sung `PodcastContent` với `episodeCount` và discriminator `PODCAST`.
+Suppose you want to add `PodcastContent` with `episodeCount` and discriminator `PODCAST`.
 
 ~~~java
 @Entity
@@ -885,45 +885,45 @@ public class PodcastContent extends ContentItem {
 }
 ~~~
 
-Với `SINGLE_TABLE`, các việc cần xem xét khi phát triển tính năng:
+With `SINGLE_TABLE`, items to consider during feature development:
 
-1. Đăng ký lớp entity con trong persistence unit hoặc bảo đảm cơ chế quét entity nhận diện được nó.
-2. Thêm cột `episode_count` vào `content_items` bằng migration nếu schema chưa có.
-3. Mở rộng `CHECK(content_kind IN (...))` để chấp nhận `PODCAST`.
-4. Nếu có ràng buộc theo subtype, bổ sung điều kiện cho loại mới.
-5. Bảo đảm độ dài cột `content_kind` đủ chứa `PODCAST`.
-6. Cập nhật các service, API, serialization, truy vấn/report và giao diện cần nhận biết loại mới.
-7. Lưu ý tương thích khi hệ thống chạy **nhiều phiên bản ứng dụng** trong lúc triển khai.
+1. Register the child entity class in the persistence unit or ensure entity scanning discovers it.
+2. Add the `episode_count` column to `content_items` via migration if not already present.
+3. Expand `CHECK(content_kind IN (...))` to accept `PODCAST`.
+4. If subtype-specific constraints exist, add conditions for the new type.
+5. Verify the `content_kind` column length accommodates `PODCAST`.
+6. Update services, APIs, serialization, queries/reports, and UI that need to recognize the new type.
+7. Consider compatibility when the system runs **multiple application versions** during deployment.
 
-Mỗi subtype mới là một **thay đổi hợp đồng dữ liệu** khi bảng đã có discriminator và được nhiều phiên bản ứng dụng đọc.
+Every new subtype is a **data contract change** when the table already has a discriminator and is read by multiple application versions.
 
-### Trình tự triển khai an toàn khi có nhiều instance chạy song song
+### Safe Deployment Sequence with Concurrent Instances
 
-Nếu ứng dụng phiên bản cũ chưa biết `PODCAST`, mà dữ liệu mới có hàng `content_kind='PODCAST'`, phiên bản cũ có thể báo lỗi khi cố materialize hàng đó trong truy vấn đa hình. Vì vậy không nên chỉ deploy một instance mới rồi cho nó ghi discriminator mới trong khi các instance cũ vẫn phải đọc toàn bộ bảng.
+If an older application version does not yet know `PODCAST`, and new data contains rows with `content_kind='PODCAST'`, the older version may error when attempting to materialize that row in a polymorphic query. Therefore, do not deploy one new instance and let it write the new discriminator while old instances still read the entire table.
 
-Một quy trình triển khai thường cần:
+A deployment sequence typically requires:
 
 ~~~text
-1. Migration mở rộng schema và constraint
+1. Migration expanding schema and constraints
           ↓
-2. Đảm bảo các phiên bản reader liên quan hiểu subtype mới
+2. Ensure relevant reader versions understand the new subtype
           ↓
-3. Bật đường ghi tạo subtype mới
+3. Enable write paths creating the new subtype
           ↓
-4. Giám sát lỗi đọc/ghi và dọn nhánh tương thích cũ khi thích hợp
+4. Monitor read/write errors and clean up old compatibility branches as appropriate
 ~~~
 
-Đây là nguyên tắc tương thích dữ liệu nói chung; cách rollout cụ thể phụ thuộc hệ thống. Đối với ứng dụng nhỏ không có nhiều phiên bản chạy đồng thời, quy trình có thể đơn giản hơn.
+This is a general data compatibility principle; exact rollout steps depend on the system. For small applications without concurrent versions, the process can be simpler.
 
-## 16. Đổi tên lớp hoặc đổi `@DiscriminatorValue` có rủi ro gì?
+## 16. What Are the Risks of Renaming Classes or Changing `@DiscriminatorValue`?
 
-Giả sử dữ liệu cũ có:
+Suppose legacy data contains:
 
 ~~~text
 content_kind = 'ARTICLE'
 ~~~
 
-Sau đó lập trình viên đổi annotation thành:
+Later, a developer changes the annotation to:
 
 ~~~java
 @DiscriminatorValue("BLOG_POST")
@@ -931,9 +931,9 @@ public class ArticleContent extends ContentItem {
 }
 ~~~
 
-Nếu **không migration dữ liệu cũ**, Hibernate có thể không tìm thấy entity mapping tương ứng khi gặp `'ARTICLE'`. Trong một hệ phân cấp, giá trị discriminator phải khớp metadata đang chạy.
+Without **migrating legacy data**, Hibernate may fail to find a matching entity mapping when encountering `'ARTICLE'`. Within a hierarchy, discriminator values must match the running metadata.
 
-Một migration dữ liệu minh họa:
+An illustrative data migration:
 
 ~~~sql
 UPDATE content_items
@@ -941,51 +941,51 @@ SET content_kind = 'BLOG_POST'
 WHERE content_kind = 'ARTICLE';
 ~~~
 
-Tuy nhiên, trước khi chạy phải chỉnh lại ràng buộc `CHECK` và cân nhắc mọi phiên bản ứng dụng đang đọc bảng. Một thay đổi như vậy cần được quản lý như migration, có chiến lược sao lưu/rollback và thứ tự triển khai rõ ràng; SQL trên chỉ để diễn đạt mục tiêu.
+However, before executing it, adjust `CHECK` constraints and account for every application version reading the table. Such a change must be managed as a migration with backup/rollback strategy and clear deployment ordering; the SQL above merely states the target transformation.
 
-### Tại sao nên dùng giá trị tường minh ổn định?
+### Why Use Explicit Stable Values?
 
-So sánh:
+Compare:
 
 ~~~java
-// Dùng mặc định theo entity name:
+// Relying on default entity name:
 @Entity
 public class ArticleContent extends ContentItem { }
 
-// Chọn mã lưu ổn định:
+// Choosing a stable storage code:
 @Entity
 @DiscriminatorValue("ARTICLE")
 public class ArticleContent extends ContentItem { }
 ~~~
 
-Ở cách đầu, việc refactor tên entity có thể làm thay đổi giá trị discriminator mặc định và ảnh hưởng hàng cũ. Ở cách sau, có thể đổi tên Java class mà **giữ mã `ARTICLE`** nếu ý nghĩa dữ liệu không thay đổi.
+In the first approach, refactoring the entity name can change the default discriminator value and break legacy rows. In the second approach, you can rename the Java class while **retaining the `ARTICLE` code** if the data meaning has not changed.
 
-Điều này đặc biệt quan trọng khi dữ liệu được sao lưu lâu dài, phục vụ báo cáo SQL, hoặc có hệ thống khác đọc trực tiếp bảng.
+This is especially important when data is archived long-term, used in SQL reporting, or read directly by other systems.
 
-## 17. Dữ liệu không hợp lệ trong cột phân loại
+## 17. Invalid Data in the Discriminator Column
 
-Giả sử người quản trị chèn:
+Suppose an administrator inserts:
 
 ~~~sql
 INSERT INTO content_items (
     content_kind, title, status
 )
 VALUES (
-    'UNKNOWN', 'Bản ghi lạ', 'DRAFT'
+    'UNKNOWN', 'Odd record', 'DRAFT'
 );
 ~~~
 
-Nếu schema có:
+If the schema has:
 
 ~~~sql
 CHECK (content_kind IN ('ARTICLE', 'VIDEO'))
 ~~~
 
-database sẽ từ chối giá trị không hợp lệ. Nếu schema không có constraint, hàng có thể được lưu nhưng Hibernate **không có mapping subtype tương ứng** khi truy vấn hệ phân cấp.
+the database will reject the invalid value. If the schema lacks that constraint, the row may be stored yet Hibernate **will have no matching subtype mapping** when querying the hierarchy.
 
-Một số kết quả có thể gặp tùy provider/phiên bản: lỗi không nhận diện discriminator value, lỗi materialization hoặc kết quả không đúng mong đợi. **Không nên giả định Hibernate sẽ tự động bỏ qua hàng lạ hoặc coi nó là lớp cha**.
+Possible outcomes depending on provider/version include: unrecognized discriminator value errors, materialization failures, or unexpected results. **Do not assume Hibernate will automatically skip unknown rows or treat them as the parent class.**
 
-Có thể kiểm tra dữ liệu bất thường trước khi thay đổi mã:
+You can audit anomalous data before changing code:
 
 ~~~sql
 SELECT content_kind, COUNT(*) AS row_count
@@ -994,25 +994,25 @@ GROUP BY content_kind
 ORDER BY content_kind;
 ~~~
 
-Với mô hình hiện tại, các giá trị hợp lệ chỉ gồm `ARTICLE` và `VIDEO`. Nếu xuất hiện giá trị khác, cần làm rõ chúng thuộc phiên bản schema nào, có phải dữ liệu legacy không và lớp tương ứng còn tồn tại không trước khi sửa.
+In the current model, valid values are only `ARTICLE` and `VIDEO`. If other values appear, clarify which schema version they belong to, whether they are legacy data, and whether the corresponding class still exists before fixing them.
 
-### Dữ liệu sai subtype còn có thể nằm ở cột phụ
+### Subtype-Mismatched Data Can Also Reside in Secondary Columns
 
-Ngay cả khi `content_kind='ARTICLE'` hợp lệ, hàng có `duration_seconds=600` và `word_count=NULL` cũng có thể không phù hợp quy tắc nghiệp vụ. Discriminator xác định **lớp Java**, không tự bảo đảm tất cả giá trị cột subtype đúng.
+Even when `content_kind='ARTICLE'` is valid, a row with `duration_seconds=600` and `word_count=NULL` may still violate business rules. The discriminator determines the **Java class**; it does not by itself guarantee all subtype column values are valid.
 
-Vì vậy cần kết hợp metadata ORM, validation ở phía Java và các constraint ở database khi nghiệp vụ đòi hỏi.
+Therefore, combine ORM metadata, Java-side validation, and database constraints where the business requires it.
 
-## 18. Discriminator có liên quan gì tới `@Id` và `@Version`?
+## 18. How Does a Discriminator Relate to `@Id` and `@Version`?
 
-Ba loại thông tin này giải quyết ba vấn đề riêng:
+These three pieces solve three distinct problems:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `@Id` | Xác định **hàng/entity identity**; không được đổi sau khi entity đã persistent |
-| `@DiscriminatorColumn` / `@DiscriminatorValue` | Xác định **entity subtype** của hàng trong hierarchy |
-| `@Version` | Giúp phát hiện **xung đột cập nhật đồng thời** bằng optimistic locking |
+| `@Id` | Identifies the **row/entity identity**; must not change after the entity is persistent |
+| `@DiscriminatorColumn` / `@DiscriminatorValue` | Identifies the **entity subtype** of a row in the hierarchy |
+| `@Version` | Detects **concurrent update conflicts** via optimistic locking |
 
-Ví dụ entity cha có:
+Suppose the parent entity has:
 
 ~~~java
 @Id
@@ -1022,30 +1022,30 @@ private Long id;
 private Long version;
 ~~~
 
-và hệ phân cấp có `content_kind`. Một hàng có thể mang:
+and the hierarchy has `content_kind`. A row might carry:
 
 ~~~text
 id=1, version=3, content_kind='ARTICLE'
 ~~~
 
-- `id=1` cho biết đó là entity nào.
-- `content_kind='ARTICLE'` cho biết Hibernate dùng mapping của lớp `ArticleContent`.
-- `version=3` cho biết phiên bản dùng để kiểm tra cập nhật đồng thời.
+- `id=1` tells which entity it is.
+- `content_kind='ARTICLE'` tells Hibernate to use the `ArticleContent` class mapping.
+- `version=3` provides the version used to check concurrent updates.
 
-**Discriminator không thay ID, và version không thay discriminator.** Một entity có thể tăng version nhiều lần trong khi giữ nguyên ID và subtype.
+**The discriminator does not replace ID, and version does not replace the discriminator.** An entity can increment its version many times while keeping the same ID and subtype.
 
-## 19. Chỉ mục và hiệu năng truy vấn theo subtype
+## 19. Indexes and Query Performance by Subtype
 
-Với `SINGLE_TABLE`, truy vấn từ lớp con thường lọc theo discriminator. Nếu bảng có hàng triệu bản ghi và ứng dụng thường chỉ truy vấn bài viết, có thể cân nhắc một index trên `content_kind` hoặc index kết hợp các cột lọc thường dùng.
+With `SINGLE_TABLE`, queries on a child class typically filter by discriminator. If the table holds millions of records and the application frequently queries only articles, consider an index on `content_kind` or a composite index with frequently filtered columns.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE INDEX ix_content_items_kind_status
 ON content_items(content_kind, status);
 ~~~
 
-Index này có thể hữu ích cho truy vấn kiểu:
+This index can help queries such as:
 
 ~~~sql
 SELECT id, title
@@ -1054,38 +1054,38 @@ WHERE content_kind = 'ARTICLE'
   AND status = 'PUBLISHED';
 ~~~
 
-Nhưng **không phải mọi cột discriminator đều nên được đánh index**. Nếu cột chỉ có hai giá trị với phân bố tương đối đều và query thường lấy phần lớn bảng, index đơn cột có thể không mang lại lợi ích đáng kể. Cần xem kế hoạch truy vấn, lượng dữ liệu và tần suất ghi trước khi quyết định.
+However, **not every discriminator column should be indexed**. If the column has only two evenly distributed values and queries typically scan most of the table, a single-column index may offer little benefit. Inspect query plans, data volume, and write frequency before deciding.
 
-So sánh ở mức tổng quát:
+High-level comparison:
 
-| Chiến lược | Truy vấn riêng subtype | Truy vấn đa hình | Đặc điểm schema |
+| Strategy | Single-Subtype Query | Polymorphic Query | Schema Characteristics |
 | --- | --- | --- | --- |
-| `SINGLE_TABLE` | Thường lọc một bảng theo discriminator | Thường đơn giản, một bảng | Nhiều cột riêng subtype có thể `NULL` |
-| `JOINED` | Có thể cần join bảng cha và bảng con | Có thể cần nhiều join | Bảng subtype tách riêng, ràng buộc field rõ hơn |
-| `TABLE_PER_CLASS` | Đọc bảng riêng của subtype | Thường kết hợp kết quả từ nhiều bảng | Lặp field cha trong các bảng cụ thể |
+| `SINGLE_TABLE` | Usually filters one table by discriminator | Usually simple, single table | Many subtype-specific columns may be `NULL` |
+| `JOINED` | May need to join parent and child tables | May require multiple joins | Subtype tables separated, clearer field constraints |
+| `TABLE_PER_CLASS` | Reads the subtype's dedicated table | Usually combines results from multiple tables | Parent fields duplicated in concrete tables |
 
-Đây là đặc điểm kiến trúc, không phải cam kết mọi truy vấn Hibernate đều có một mẫu SQL cố định. Hiệu năng phụ thuộc truy vấn thực tế, cơ sở dữ liệu, số bảng/subtype, chỉ mục và kích thước dữ liệu.
+These are architectural traits, not a guarantee that every Hibernate query follows one fixed SQL template. Performance depends on actual queries, database engine, table/subtype counts, indexes, and data size.
 
-## 20. Những lỗi cấu hình discriminator thường gặp
+## 20. Common Discriminator Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Hibernate đọc hàng nhưng không xác định được subtype | Giá trị cột phân loại không khớp entity mapping | Kiểm tra `@DiscriminatorValue`, dữ liệu legacy và các lớp đã đăng ký |
-| Hai subtype cùng dùng `@DiscriminatorValue("ARTICLE")` | Giá trị phân loại bị trùng trong cùng hierarchy | Dùng mã riêng biệt cho từng entity type |
-| Cột discriminator quá ngắn | Giá trị dài hơn `VARCHAR`/`length` | Chọn độ dài đủ và cập nhật migration |
-| Dữ liệu cũ lỗi sau khi đổi tên entity | Đã dùng discriminator mặc định theo tên entity | Giữ mã tường minh ổn định hoặc migration đồng bộ |
-| Bảng không có `content_kind` như mapping | Mapping và schema thực tế không khớp | Kiểm tra `@DiscriminatorColumn`, naming strategy, migration |
-| Lưu `VIDEO` nhưng DB báo `word_count NOT NULL` | Ràng buộc cột subtype áp dụng cho cả bảng `SINGLE_TABLE` | Dùng ràng buộc có điều kiện theo discriminator |
-| Có field `@Column(name="content_kind")` cùng cột discriminator | Ánh xạ trùng cột hoặc cố ghi cột do ORM quản lý | Bỏ field ghi trùng; dùng cơ chế đọc-only nếu thực sự cần |
-| Dùng `@DiscriminatorColumn` trên `@MappedSuperclass` | Nhầm mapped superclass với root entity inheritance | Đặt metadata trên root `@Entity` |
-| Nghĩ `@Table` trên mỗi subtype luôn được dùng với `SINGLE_TABLE` | Hiểu sai chiến lược lưu | Dùng một bảng chung hoặc đổi strategy có migration |
-| Chỉ đổi cột discriminator để “biến” Article thành Video | Entity runtime type không thể thay bằng sửa field | Thiết kế migration/chuyển đổi dữ liệu riêng hoặc mô hình khác |
-| Phiên bản cũ lỗi khi subtype mới được ghi | Reader cũ không có mapping cho giá trị mới | Triển khai tương thích trước khi bật đường ghi mới |
-| Truy vấn `ContentItem` thiếu subtype | Class con chưa đăng ký hoặc mapping hierarchy sai | Kiểm tra persistence unit, entity scan và metadata |
+| Hibernate reads row but fails to identify subtype | Discriminator value does not match entity mapping | Check `@DiscriminatorValue`, legacy data, and registered classes |
+| Two subtypes both use `@DiscriminatorValue("ARTICLE")` | Duplicate discriminator value within the same hierarchy | Use distinct codes per entity type |
+| Discriminator column too short | Value exceeds `VARCHAR`/`length` | Choose sufficient length and update migration |
+| Legacy data errors after renaming entity | Relied on default entity-name discriminator | Keep explicit stable codes or run synchronized migration |
+| Table lacks `content_kind` as mapped | Mapping and actual schema mismatch | Check `@DiscriminatorColumn`, naming strategy, and migrations |
+| Saving `VIDEO` fails with `word_count NOT NULL` | Subtype column constraint applied table-wide in `SINGLE_TABLE` | Use discriminator-conditional constraints |
+| Field `@Column(name="content_kind")` coexists with discriminator | Duplicate column mapping or attempting to write ORM-managed column | Remove duplicate writable field; use intentional read-only mechanism if truly needed |
+| Using `@DiscriminatorColumn` on `@MappedSuperclass` | Confused mapped superclass with root entity inheritance | Place metadata on the root `@Entity` |
+| Assuming `@Table` on each subtype is always used with `SINGLE_TABLE` | Misunderstood storage strategy | Use one shared table or switch strategy with migration |
+| Updating discriminator column to “turn” Article into Video | Entity runtime type cannot be changed by editing a field | Design dedicated migration/conversion or a different model |
+| Old version errors when new subtype is written | Old readers lack mapping for the new value | Deploy compatible readers before enabling new write path |
+| Querying `ContentItem` misses a subtype | Child class unregistered or broken hierarchy mapping | Check persistence unit, entity scan, and metadata |
 
-### Tương tác với `@Entity(name = ...)`
+### Interaction with `@Entity(name = ...)`
 
-Tên entity trong JPQL và mã discriminator là hai khái niệm khác nhau:
+Entity name in JPQL and discriminator code are two distinct concepts:
 
 ~~~java
 @Entity(name = "BlogArticle")
@@ -1094,50 +1094,50 @@ public class ArticleContent extends ContentItem {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `ArticleContent`: tên class Java.
-- `BlogArticle`: tên entity dùng trong JPQL, ví dụ `FROM BlogArticle`.
-- `ARTICLE`: giá trị lưu trong cột discriminator.
-- `content_items`: bảng SQL chung.
+- `ArticleContent`: Java class name.
+- `BlogArticle`: entity name used in JPQL, e.g., `FROM BlogArticle`.
+- `ARTICLE`: value stored in the discriminator column.
+- `content_items`: shared SQL table.
 
-Đừng nhầm tên bảng, tên entity và discriminator khi đọc lỗi hoặc viết truy vấn.
+Do not confuse table name, entity name, and discriminator when reading error logs or writing queries.
 
-## 21. Minh họa đầy đủ vòng đời một hàng trong hệ phân cấp
+## 21. Full Lifecycle Illustration of a Row in the Hierarchy
 
-Xem chuỗi:
+Examine the sequence:
 
 ~~~mermaid
 flowchart TD
     A["new ArticleContent(title, wordCount)"] --> B["em.persist(article)"]
-    B --> C["Hibernate nhận mapping ArticleContent"]
-    C --> D["Dùng discriminator value ARTICLE"]
-    D --> E["INSERT vào content_items"]
+    B --> C["Hibernate resolves ArticleContent mapping"]
+    C --> D["Uses discriminator value ARTICLE"]
+    D --> E["INSERT into content_items"]
     E --> F["Transaction commit"]
-    F --> G["Hàng DB: id=1, content_kind=ARTICLE"]
+    F --> G["DB row: id=1, content_kind=ARTICLE"]
     G --> H["em.find(ContentItem.class, 1L)"]
-    H --> I["Đọc discriminator và dựng ArticleContent"]
+    H --> I["Reads discriminator and instantiates ArticleContent"]
     I --> J["JPQL TYPE(c) = ArticleContent"]
-    I --> K["Gọi phương thức thuộc ArticleContent"]
+    I --> K["Invoke methods belonging to ArticleContent"]
 ~~~
 
-Đọc sơ đồ theo hai hướng:
+Read the diagram in two directions:
 
-**Chiều ghi:** từ kiểu Java thực thể con sang giá trị `ARTICLE` và hàng SQL.
+**Write path:** from child entity Java type to the `ARTICLE` value and SQL row.
 
-**Chiều đọc:** từ hàng SQL có `content_kind='ARTICLE'` sang instance của lớp `ArticleContent`.
+**Read path:** from the SQL row with `content_kind='ARTICLE'` to an instance of the `ArticleContent` class.
 
-Đây là cơ chế để tính đa hình hoạt động nhất quán giữa mã Java và cơ sở dữ liệu. Nếu metadata và giá trị trong bảng không thống nhất, chiều đọc có thể thất bại.
+This is the mechanism enabling polymorphism to work consistently between Java code and the database. If metadata and table values are out of sync, the read path can fail.
 
-## 22. Thực hành: bổ sung một kiểu con và dự đoán kết quả
+## 22. Practice: Adding a Subtype and Predicting Outcomes
 
-Giả sử dự án đang có `ArticleContent` và `VideoContent` như ví dụ. Yêu cầu thêm nội dung âm thanh với thời lượng `durationSeconds`.
+Suppose the project already has `ArticleContent` and `VideoContent` as in the example. The requirement is to add audio content with duration `durationSeconds`.
 
-### Bài tập A — Khai báo subtype mới
+### Exercise A — Declare a New Subtype
 
-Hãy viết entity `AudioContent` với discriminator `AUDIO`.
+Write an `AudioContent` entity with discriminator `AUDIO`.
 
-Một cách triển khai:
+One possible implementation:
 
 ~~~java
 @Entity
@@ -1152,7 +1152,7 @@ public class AudioContent extends ContentItem {
     public AudioContent(String title, int durationSeconds) {
         super(title);
         if (durationSeconds < 0) {
-            throw new IllegalArgumentException("Thời lượng không hợp lệ");
+            throw new IllegalArgumentException("Invalid duration");
         }
         this.durationSeconds = durationSeconds;
     }
@@ -1163,11 +1163,11 @@ public class AudioContent extends ContentItem {
 }
 ~~~
 
-Ở chiến lược `SINGLE_TABLE`, entity này **không cần bảng audio riêng**. Cần mở rộng bảng `content_items` bằng cột `audio_duration_seconds` và cập nhật các constraint cho `content_kind='AUDIO'`.
+In `SINGLE_TABLE`, this entity **does not need a separate audio table**. Extend `content_items` with an `audio_duration_seconds` column and update constraints for `content_kind='AUDIO'`.
 
-### Bài tập B — Giải thích truy vấn
+### Exercise B — Explain the Query
 
-Giả sử bảng có:
+Suppose the table contains:
 
 | id | content_kind | title |
 | ---: | --- | --- |
@@ -1175,7 +1175,7 @@ Giả sử bảng có:
 | 2 | VIDEO | B |
 | 3 | AUDIO | C |
 
-Truy vấn:
+Query:
 
 ~~~java
 List<ContentItem> items = em.createQuery(
@@ -1184,9 +1184,9 @@ List<ContentItem> items = em.createQuery(
 ).getResultList();
 ~~~
 
-**Đáp án:** nếu cả ba subtype đã được đăng ký và dữ liệu hợp lệ, danh sách có ba phần tử mang kiểu runtime tương ứng `ArticleContent`, `VideoContent`, `AudioContent`. Truy vấn được khai báo bằng kiểu lớp cha nhưng kết quả vẫn giữ tính đa hình.
+**Answer:** if all three subtypes are registered and data is valid, the list has three elements whose runtime types are `ArticleContent`, `VideoContent`, and `AudioContent`, respectively. The query is declared using the parent class type, yet the results retain polymorphism.
 
-### Bài tập C — Mã discriminator không khớp
+### Exercise C — Mismatched Discriminator Code
 
 Entity:
 
@@ -1198,25 +1198,25 @@ public class AudioContent extends ContentItem {
 }
 ~~~
 
-Nhưng có hàng SQL `content_kind='PODCAST'`. Hibernate có tự mặc định coi hàng là `AudioContent` không?
+However, there is an SQL row with `content_kind='PODCAST'`. Will Hibernate automatically default to treating that row as `AudioContent`?
 
-**Đáp án:** Không. Giá trị discriminator phải có mapping phù hợp; nếu không được nhận diện, việc nạp có thể báo lỗi. Cần sửa dữ liệu, annotation hoặc có migration rõ ràng.
+**Answer:** No. The discriminator value must have a matching mapping; if unrecognized, loading may throw an error. Either fix the data, update annotations, or run an explicit migration.
 
-### Bài tập D — So sánh hai cơ chế
+### Exercise D — Comparing Two Mechanisms
 
-Có yêu cầu “bản nháp có thể chuyển thành đã xuất bản”. Có nên tạo hai subtype `DraftArticle` và `PublishedArticle` chỉ để đổi discriminator mỗi khi xuất bản không?
+There is a requirement that “a draft can transition to published.” Should you create two subtypes `DraftArticle` and `PublishedArticle` just to change the discriminator on publication?
 
-**Đáp án gợi ý:** Thường không. `status` là thuộc tính có thể thay đổi của cùng article, nên một field trạng thái sẽ phù hợp hơn. Đổi trạng thái nghiệp vụ không cần đổi runtime entity class.
+**Suggested Answer:** Usually no. `status` is a mutable attribute of the same article, so a status field is more appropriate. Changing business status should not require changing the runtime entity class.
 
-### Bài tập E — Bảo vệ field bắt buộc
+### Exercise E — Protecting Required Fields
 
-`ArticleContent` phải có `wordCount`, `VideoContent` phải có `durationSeconds`. Có nên khai báo cả hai cột `NOT NULL` ở bảng chung không?
+`ArticleContent` must have `wordCount`; `VideoContent` must have `durationSeconds`. Should both columns be declared `NOT NULL` in the shared table?
 
-**Đáp án:** Không, vì hàng của subtype này không có giá trị field của subtype kia. Dùng validation theo class và các ràng buộc `CHECK` phụ thuộc `content_kind` nếu muốn bảo vệ dữ liệu ở database.
+**Answer:** No, because rows of one subtype lack values for the other subtype's field. Use class-level validation and `CHECK` constraints conditioned on `content_kind` if database-level protection is desired.
 
-### Bài tập F — Hiểu cú pháp JPA
+### Exercise F — Understanding JPA Syntax
 
-Xét:
+Consider:
 
 ~~~java
 @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
@@ -1227,18 +1227,18 @@ public abstract class ContentItem { /* ... */ }
 public class ArticleContent extends ContentItem { /* ... */ }
 ~~~
 
-Cần bổ sung gì để đây là một hệ phân cấp entity JPA?
+What must be added for this to form a valid JPA entity hierarchy?
 
-**Đáp án:** Lớp cha và lớp con cần được khai báo/đăng ký là **entity** (ví dụ thêm `@Entity` trên mỗi lớp), có định danh ánh xạ hợp lệ ở lớp cha hoặc kế thừa phù hợp, constructor không tham số và các yêu cầu entity còn lại. Hai annotation discriminator **không tự biến lớp Java thường thành entity**.
+**Answer:** Both parent and child classes must be declared/registered as **entities** (e.g., adding `@Entity` to each class), have a valid mapped identifier on the parent class or via proper inheritance, a no-arg constructor, and satisfy remaining entity requirements. The two discriminator annotations **do not automatically turn plain Java classes into entities**.
 
-## 23. Ghi nhớ các nguyên tắc thiết kế
+## 23. Design Principles to Remember
 
-1. **Cột phân loại nói một hàng thuộc subtype nào.** Trong `SINGLE_TABLE`, nó giúp Hibernate dựng đúng class khi đọc và ghi đúng mã khi persist.
-2. **`@DiscriminatorColumn` nằm ở root entity**, xác định cột và kiểu lưu. **`@DiscriminatorValue` nằm trên entity type**, xác định mã cụ thể của từng subtype.
-3. **ID, discriminator và version khác nhiệm vụ.** ID xác định hàng; discriminator xác định loại entity; version kiểm soát cập nhật đồng thời.
-4. **Giá trị discriminator nên tường minh và ổn định.** Đổi mã hoặc thêm subtype cần xem là thay đổi hợp đồng dữ liệu, có migration và kế hoạch tương thích.
-5. **`SINGLE_TABLE`, `JOINED` và `TABLE_PER_CLASS` có cấu trúc lưu khác nhau.** `SINGLE_TABLE` dùng một bảng và thường cần discriminator; `JOINED` có thể dùng discriminator; `TABLE_PER_CLASS` không có một cột discriminator vật lý chung.
-6. **Field subtype trong `SINGLE_TABLE` cần ràng buộc có điều kiện nếu bắt buộc theo loại.** `NOT NULL` vô điều kiện trên mọi cột riêng subtype thường không phù hợp.
-7. **Không dùng sửa discriminator để đổi loại entity đang managed.** Nếu loại thực thể phải thay đổi thường xuyên, hãy xem đó có thật sự là subtype hay chỉ là trạng thái nghiệp vụ.
+1. **The discriminator column tells which subtype a row belongs to.** In `SINGLE_TABLE`, it lets Hibernate instantiate the right class on read and write the right code on persist.
+2. **`@DiscriminatorColumn` sits on the root entity**, defining the column and storage type. **`@DiscriminatorValue` sits on an entity type**, defining each subtype's specific code.
+3. **ID, discriminator, and version have distinct roles.** ID identifies the row; discriminator identifies the entity type; version controls concurrent updates.
+4. **Discriminator values should be explicit and stable.** Changing codes or adding subtypes must be treated as data contract changes with migrations and compatibility plans.
+5. **`SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS` have different storage structures.** `SINGLE_TABLE` uses one table and typically requires a discriminator; `JOINED` may use a discriminator; `TABLE_PER_CLASS` has no shared physical discriminator column.
+6. **Subtype fields in `SINGLE_TABLE` require conditional constraints if mandatory per type.** Unconditional `NOT NULL` on every subtype-specific column is usually inappropriate.
+7. **Do not mutate the discriminator to switch the type of a managed entity.** If the entity type must change frequently, evaluate whether it is truly a subtype or simply a business status.
 
-Khi nhìn một hệ phân cấp entity, hãy luôn đọc cùng lúc **`@Inheritance`, `@DiscriminatorColumn`, `@DiscriminatorValue`, cấu trúc bảng và truy vấn đa hình**. Năm yếu tố này cho biết Hibernate ánh xạ cây lớp Java lên dữ liệu SQL như thế nào, tránh nhầm lẫn giữa kiểu con, cột trạng thái và định danh bản ghi.
+When inspecting an entity hierarchy, always read **`@Inheritance`, `@DiscriminatorColumn`, `@DiscriminatorValue`, table structure, and polymorphic queries** together. These five elements reveal how Hibernate maps the Java class tree onto SQL data, preventing confusion between subtypes, status columns, and record identifiers.

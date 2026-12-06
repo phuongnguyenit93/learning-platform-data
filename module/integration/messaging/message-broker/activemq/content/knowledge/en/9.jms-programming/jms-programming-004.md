@@ -1,56 +1,56 @@
-# Tạo Session theo chế độ giao dịch và xác nhận
+# Creating a Session by Transaction and Acknowledgment Mode
 
-> **Chương:** Lập trình JMS  
-> **Mô-đun:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — thực hành Apache ActiveMQ Classic và Artemis qua JMS/Jakarta Messaging, đặt trọng tâm vào xác nhận message, giao dịch, redelivery và xử lý lỗi tin cậy.  
-> **Mục tiêu:** Tạo đúng `Session` hoặc `JMSContext` theo nhu cầu, phân biệt `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, `DUPS_OK_ACKNOWLEDGE` và `SESSION_TRANSACTED`; hiểu chính xác thời điểm message được ACK, cách `commit()/rollback()/recover()` vận hành, rồi tự kiểm chứng với broker Artemis.
+> **Chapter:** JMS Programming  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — hands-on Apache ActiveMQ Classic and Artemis via JMS/Jakarta Messaging, emphasizing message acknowledgment, transactions, redelivery, and reliable error handling.  
+> **Goal:** Create the right `Session` or `JMSContext` for your needs, distinguish `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, `DUPS_OK_ACKNOWLEDGE`, and `SESSION_TRANSACTED`; understand exactly when messages are ACKed, how `commit()/rollback()/recover()` operate, and verify them yourself against an Artemis broker.
 
-## 1. Session quyết định ranh giới xử lý message
+## 1. Session defines the message-processing boundary
 
-Trong JMS, `Connection` quản lý kết nối tới broker, còn **`Session` là ngữ cảnh dùng để tạo producer/consumer, gửi, nhận, xác nhận message và thực hiện giao dịch cục bộ**. Cùng một queue có thể được tiêu thụ bởi nhiều Session độc lập; việc ACK một message thuộc Session nào phụ thuộc vào cách chính Session đó được tạo.
+In JMS, `Connection` manages the connection to the broker, while **`Session` is the context used to create producers/consumers, send, receive, acknowledge messages, and execute local transactions**. The same queue can be consumed by multiple independent Sessions; how a message is ACKed in a given Session depends on how that Session itself was created.
 
-Giả sử worker thanh toán nhận thông điệp `PaymentRequested(eventId=evt-101)`:
+Suppose a payment worker receives `PaymentRequested(eventId=evt-101)`:
 
 ```text
-Broker queue                   Worker Java
+Broker queue                   Java Worker
     |                             |
     |-------- message ----------->| receive()
-    |                             | ghi DB / gọi dịch vụ
-    |<------- ACK / COMMIT -------| xác nhận xử lý
+    |                             | write DB / call service
+    |<------- ACK / COMMIT -------| confirm processing
     |                             |
 ```
 
-Câu hỏi quyết định là **khi nào** mũi tên ACK quay về broker. Nếu xác nhận trước khi xử lý nghiệp vụ, worker crash có thể khiến message **không được giao lại** dù tác vụ chưa hoàn tất. Nếu xác nhận sau khi xử lý, crash giữa hai bước lại có thể khiến message được giao **lần thứ hai**; khi đó cần idempotency.
+The decisive question is **when** the ACK arrow returns to the broker. If acknowledged before business processing, a worker crash can prevent the message from **being redelivered** even though the task did not finish. If acknowledged after processing, a crash between the two steps can cause the message to be delivered **a second time**; in that case, idempotency is required.
 
-Có hai API cần biết:
+There are two APIs to know:
 
-- **JMS classic API:** `Connection` → `Session` → `MessageProducer` / `MessageConsumer`. Ví dụ `connection.createSession(...)`; thao tác có thể ném `JMSException`.
-- **Simplified API (JMS 2.0 / Jakarta Messaging):** `ConnectionFactory.createContext(...)` tạo `JMSContext` gộp kết nối và session; dùng `JMSProducer` / `JMSConsumer`, thuận tiện `try-with-resources` và thường sử dụng các ngoại lệ runtime.
+- **JMS classic API:** `Connection` → `Session` → `MessageProducer` / `MessageConsumer`. For example `connection.createSession(...)`; operations can throw `JMSException`.
+- **Simplified API (JMS 2.0 / Jakarta Messaging):** `ConnectionFactory.createContext(...)` creates a `JMSContext` combining connection and session; uses `JMSProducer` / `JMSConsumer`, fits `try-with-resources`, and typically throws runtime exceptions.
 
-Cả hai triển khai cùng **ngữ nghĩa session mode**. Đừng hiểu `JMSContext` là một loại broker hoặc một transaction manager mới.
+Both implement the same **session mode semantics**. Do not mistake `JMSContext` for a different broker type or a new transaction manager.
 
-## 2. Ma trận các chế độ: chọn chính xác trước khi lập trình
+## 2. Mode matrix: choose accurately before coding
 
-| Session mode | Tạo session/context | ACK xảy ra lúc nào? | Hoàn tác sau lỗi | Sử dụng khi |
+| Session mode | Creating session/context | When does ACK occur? | Reverting after error | When to use |
 | --- | --- | --- | --- | --- |
-| `AUTO_ACKNOWLEDGE` | `createSession(false, Session.AUTO_ACKNOWLEDGE)` | Tự ACK khi `receive()` trả về thành công hoặc `onMessage()` trả về bình thường | Không có nút rollback của JMS transaction; không kiểm soát ACK riêng sau xử lý đồng bộ | Tác vụ nhận nhẹ, chấp nhận ranh giới auto-ACK |
-| `CLIENT_ACKNOWLEDGE` | `createSession(false, Session.CLIENT_ACKNOWLEDGE)` | Gọi `message.acknowledge()` hoặc `context.acknowledge()` | `session.recover()` / `context.recover()` để yêu cầu phát lại các message chưa ACK | Chủ động ACK sau bước xử lý |
-| `DUPS_OK_ACKNOWLEDGE` | `createSession(false, Session.DUPS_OK_ACKNOWLEDGE)` | Provider ACK *trễ/gom lô* | `recover()` trong non-transacted session; có thể giao trùng khi lỗi | Khối lượng lớn, chấp nhận duplicate |
-| `SESSION_TRANSACTED` | `createSession(true, …)` hoặc `createSession(Session.SESSION_TRANSACTED)` | ACK của các message nhận được xảy ra cùng `commit()`; send trong cùng giao dịch cũng commit ở đây | `rollback()` để hủy gửi chưa commit và phục hồi message nhận chưa commit | Xử lý và forward message theo một JMS local transaction |
+| `AUTO_ACKNOWLEDGE` | `createSession(false, Session.AUTO_ACKNOWLEDGE)` | Auto-ACKs when `receive()` returns successfully or `onMessage()` returns normally | No JMS transaction rollback button; no separate ACK control after synchronous receive | Lightweight receiving tasks where auto-ACK boundaries are acceptable |
+| `CLIENT_ACKNOWLEDGE` | `createSession(false, Session.CLIENT_ACKNOWLEDGE)` | Calling `message.acknowledge()` or `context.acknowledge()` | `session.recover()` / `context.recover()` to request redelivery of un-ACKed messages | Explicit ACK after processing step |
+| `DUPS_OK_ACKNOWLEDGE` | `createSession(false, Session.DUPS_OK_ACKNOWLEDGE)` | Provider ACKs *lazily/in batches* | `recover()` in non-transacted session; may redeliver duplicates on failure | High volume, duplicates acceptable |
+| `SESSION_TRANSACTED` | `createSession(true, …)` or `createSession(Session.SESSION_TRANSACTED)` | ACK of received messages occurs at `commit()`; sends in the same transaction also commit here | `rollback()` to cancel uncommitted sends and recover uncommitted receives | Processing and forwarding messages within a single JMS local transaction |
 
-**Lưu ý:** `SESSION_TRANSACTED` là **chế độ giao dịch**, không phải một ACK mode thứ tư để dùng song song với `CLIENT_ACKNOWLEDGE`. Khi `transacted=true`, tham số `acknowledgeMode` **bị bỏ qua**. Mặt khác, `commit()/rollback()` chỉ hợp lệ với transacted Session; `recover()` dành cho non-transacted Session.
+**Note:** `SESSION_TRANSACTED` is a **transactional mode**, not a fourth ACK mode to combine alongside `CLIENT_ACKNOWLEDGE`. When `transacted=true`, the `acknowledgeMode` parameter **is ignored**. Furthermore, `commit()/rollback()` are valid only on transacted Sessions; `recover()` is for non-transacted Sessions.
 
-## 3. Tạo Session bằng API truyền thống
+## 3. Creating a Session with the traditional API
 
 ### 3.1. `createSession(boolean transacted, int acknowledgeMode)`
 
-Ví dụ Java SE với Jakarta Messaging và một `ConnectionFactory` đã có:
+Java SE example with Jakarta Messaging and an existing `ConnectionFactory`:
 
 ```java
 import jakarta.jms.Connection;
 import jakarta.jms.ConnectionFactory;
 import jakarta.jms.Session;
 
-// Một Connection có thể có nhiều Session (trong Java SE).
+// One Connection can have multiple Sessions (in Java SE).
 Connection connection = factory.createConnection(user, password);
 try {
     Session autoSession = connection.createSession(
@@ -60,11 +60,11 @@ try {
     Session dupsSession = connection.createSession(
             false, Session.DUPS_OK_ACKNOWLEDGE);
     Session txSession = connection.createSession(
-            true, Session.AUTO_ACKNOWLEDGE); // ACK mode bị bỏ qua vì transacted=true
+            true, Session.AUTO_ACKNOWLEDGE); // ACK mode ignored because transacted=true
 
     try {
-        // Tạo producer/consumer trên đúng Session phù hợp workload.
-        // connection.start() trước khi gọi receive() hoặc dùng listener.
+        // Create producer/consumer on the Session matching the workload.
+        // Call connection.start() before receive() or using a listener.
     } finally {
         txSession.close();
         dupsSession.close();
@@ -76,22 +76,22 @@ try {
 }
 ```
 
-**Ý nghĩa hai tham số:**
+**Meaning of the two parameters:**
 
-- `false`: Session **không** dùng local JMS transaction; tham số thứ hai quyết định cách ACK.
-- `true`: Session **có** local transaction; tham số thứ hai bị bỏ qua. Toàn bộ input/output trong transaction được commit/rollback cùng nhau theo semantics JMS.
-- Để viết tường minh hơn trong API JMS 2.0/Jakarta: `connection.createSession(Session.SESSION_TRANSACTED)`, `connection.createSession(Session.CLIENT_ACKNOWLEDGE)`. Overload một tham số thể hiện rõ chỉ có **một session mode**.
+- `false`: Session does **not** use a local JMS transaction; the second parameter governs ACK behavior.
+- `true`: Session **has** a local transaction; the second parameter is ignored. All input/output within the transaction is committed/rolled back together per JMS semantics.
+- To write more explicitly in JMS 2.0/Jakarta: `connection.createSession(Session.SESSION_TRANSACTED)`, `connection.createSession(Session.CLIENT_ACKNOWLEDGE)`. The single-parameter overload makes clear there is only **one session mode**.
 
-Các method hữu ích để xác minh cấu hình:
+Useful methods to verify configuration:
 
 ```java
 System.out.println(txSession.getTransacted());      // true
 System.out.println(autoSession.getAcknowledgeMode()); // AUTO_ACKNOWLEDGE
 ```
 
-**Đừng nhầm `Connection.start()` với `Session.commit()`.** `start()` cho phép delivery tới consumer; nó **không** commit gửi message. Producer thường có thể gửi khi connection chưa được start, nhưng consumer `receive()` sẽ chờ cho đến khi delivery được bật hoặc timeout.
+**Do not confuse `Connection.start()` with `Session.commit()`.** `start()` enables delivery to consumers; it does **not** commit sent messages. Producers can usually send while the connection is unstarted, whereas consumer `receive()` waits until delivery is enabled or times out.
 
-### 3.2. API `JMSContext` rút gọn
+### 3.2. Simplified `JMSContext` API
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -99,31 +99,31 @@ import jakarta.jms.JMSContext;
 
 try (JMSContext autoContext = factory.createContext(
         user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
-    // Tạo consumer/producer; JMSContext thường auto-start khi cần nhận.
+    // Create consumer/producer; JMSContext typically auto-starts when receiving.
 }
 
 try (JMSContext transactionContext = factory.createContext(
         user, password, JMSContext.SESSION_TRANSACTED)) {
-    // send/receive trong cùng một local transaction
-    transactionContext.commit(); // ranh giới xác nhận của JMS transaction
+    // send/receive in the same local transaction
+    transactionContext.commit(); // confirmation boundary of the JMS transaction
 }
 ```
 
-`JMSContext` mặc định **auto-start** khi tạo consumer, trừ khi gọi `setAutoStart(false)`. Khi tắt auto-start, phải gọi `start()` trước khi mong nhận message. `JMSContext.close()` sẽ giải phóng resource; đóng một transacted context có giao dịch chưa commit khiến giao dịch đó **rollback**, không tự commit ngầm.
+`JMSContext` by default **auto-starts** when creating a consumer, unless `setAutoStart(false)` is called. When auto-start is disabled, you must call `start()` before expecting messages. `JMSContext.close()` releases resources; closing a transacted context with an uncommitted transaction causes that transaction to **roll back**, not implicitly auto-commit.
 
-Ví dụ chạy trong bài sử dụng `JMSContext`; trước đó giải thích `Session` để có thể làm việc với hệ thống legacy, Spring hoặc các API tích hợp có trả về Session.
+The runnable examples in this guide use `JMSContext`; `Session` is explained beforehand so you can work with legacy systems, Spring, or integration APIs that expose `Session`.
 
-### 3.3. Quan trọng khi dùng container và nhiều thread
+### 3.3. Important considerations for containers and multiple threads
 
-Các ví dụ `createSession(...)` và `commit()` trực tiếp dưới đây dành cho **Java SE/standalone application**.
+The direct `createSession(...)` and `commit()` examples below target **Java SE/standalone applications**.
 
-- Trong Jakarta EE web/EJB container có JTA transaction đang hoạt động, tham số transacted/acknowledge mode có thể bị **container bỏ qua**; commit/rollback phải do transaction manager phù hợp thực hiện. Không copy local transaction code vào môi trường JTA mà chưa xác định ranh giới quản lý.
-- Trong Spring `DefaultMessageListenerContainer` hoặc `@JmsListener`, framework có thể quản lý Session, transaction và acknowledgment. Xem `sessionTransacted` hoặc transaction manager thực tế; đừng tự commit một Session do container đang quản lý.
-- Một JMS `Session` là **ngữ cảnh thực thi tuần tự**, không dùng đồng thời từ nhiều worker thread. Nếu xử lý song song, tạo Session/JMSContext riêng cho mỗi luồng hoặc dùng listener container/pool cấu hình đúng. Một Session có thể tạo nhiều consumer nhưng các thao tác trong Session không được xử lý song song tùy ý.
+- Inside a Jakarta EE web/EJB container with an active JTA transaction, the transacted/acknowledge mode arguments may be **ignored by the container**; commit/rollback must be driven by the appropriate transaction manager. Do not copy local transaction code into a JTA environment without knowing the management boundary.
+- In Spring `DefaultMessageListenerContainer` or `@JmsListener`, the framework may manage Sessions, transactions, and acknowledgment. Check `sessionTransacted` or the actual transaction manager; do not manually commit a container-managed Session.
+- A JMS `Session` is a **sequential execution context** and must not be used concurrently by multiple worker threads. For parallel processing, create a separate Session/JMSContext per thread or use a properly configured listener container/pool. One Session can create multiple consumers, but operations within that Session must not run concurrently at random.
 
-## 4. `AUTO_ACKNOWLEDGE`: tưởng đã xử lý vì receive trả về
+## 4. `AUTO_ACKNOWLEDGE`: assuming processed just because receive returned
 
-Trong chế độ `AUTO_ACKNOWLEDGE` với **synchronous receive**, provider tự ACK khi `receive()` trả về thành công:
+In `AUTO_ACKNOWLEDGE` mode with **synchronous receive**, the provider automatically ACKs when `receive()` returns successfully:
 
 ```java
 Session session = connection.createSession(
@@ -131,30 +131,30 @@ Session session = connection.createSession(
 MessageConsumer consumer = session.createConsumer(queue);
 connection.start();
 
-Message message = consumer.receive(5000); // khi trả về message, ACK đã diễn ra
+Message message = consumer.receive(5000); // upon returning message, ACK has happened
 if (message != null) {
-    updateDatabase(message); // có thể lỗi SAU khi broker đã ACK
+    updateDatabase(message); // can fail AFTER broker already ACKed
 }
 ```
 
-Nếu `updateDatabase()` ném lỗi hoặc JVM chết **sau** `receive()`, message có thể đã được broker xem là hoàn tất. Chạy lại ứng dụng không bảo đảm nhận lại message ấy.
+If `updateDatabase()` throws an error or the JVM dies **after** `receive()`, the broker may already consider the message finished. Restarting the application does not guarantee receiving that message again.
 
-Với **asynchronous message listener**, ACK theo tiêu chuẩn xảy ra sau khi `onMessage()` **trả về bình thường**:
+With an **asynchronous message listener**, ACK by specification happens after `onMessage()` **returns normally**:
 
 ```java
 consumer.setMessageListener(message -> {
     process(message);
-    // Trả về bình thường => provider có thể hoàn tất auto-ACK.
+    // Normal return => provider can complete auto-ACK.
 });
 ```
 
-Điểm khác biệt này khiến việc “đổi code từ `receive()` sang listener” có thể làm thay đổi vị trí ACK tương đối với business logic. Nếu listener có lỗi, cách provider phản ứng còn phụ thuộc loại lỗi và quy tắc của session; tránh suy diễn một exception bất kỳ luôn có tác dụng rollback.
+This difference means "switching code from `receive()` to a listener" shifts where ACK occurs relative to business logic. If a listener throws an error, how the provider reacts also depends on exception type and session rules; avoid assuming any arbitrary exception always behaves like a rollback.
 
-**Dùng AUTO_ACK khi**: công việc sau nhận rất nhẹ, mất khả năng retry ở ranh giới trên là chấp nhận được hoặc nghiệp vụ có cơ chế khôi phục riêng. Với thanh toán, giữ chỗ, trừ kho, thường nên chọn transaction/ack sau xử lý và có idempotency.
+**Use AUTO_ACK when:** post-receive work is very lightweight, losing retry at that boundary is acceptable, or the business domain has its own recovery mechanism. For payments, reservations, or inventory deductions, prefer post-processing transactions/acks paired with idempotency.
 
-## 5. `CLIENT_ACKNOWLEDGE`: xác nhận thủ công nhưng phạm vi là toàn Session
+## 5. `CLIENT_ACKNOWLEDGE`: manual acknowledgment, yet Session-wide in scope
 
-Trong chế độ `CLIENT_ACKNOWLEDGE`, ứng dụng quyết định khi nào gọi ACK:
+In `CLIENT_ACKNOWLEDGE` mode, the application decides when to call ACK:
 
 ```java
 Session session = connection.createSession(
@@ -165,48 +165,48 @@ connection.start();
 Message message = consumer.receive(5000);
 if (message != null) {
     updateDatabase(message);
-    message.acknowledge(); // xác nhận sau khi xử lý thành công
+    message.acknowledge(); // acknowledge after processing succeeds
 }
 ```
 
-**Bẫy quan trọng:** `message.acknowledge()` **không phải ACK riêng một message** theo chuẩn JMS. Nó xác nhận **mọi message đã được delivered/consumed trong cùng Session** kể từ lần ACK thích hợp, kể cả khi bạn gọi trên message nhận sau cùng.
+**Important pitfall:** `message.acknowledge()` is **not a per-message ACK** under the JMS standard. It acknowledges **all messages delivered/consumed in the same Session** since the last relevant ACK, even if called on the latest message received.
 
-Ví dụ có hai message được nhận trong cùng Session:
+Suppose two messages are received in the same Session:
 
 ```java
 Message first = consumer.receive(5000);  // evt-101
 Message second = consumer.receive(5000); // evt-102
 
-// Chỉ evt-102 xử lý thành công; evt-101 vẫn đang lỗi.
+// Only evt-102 succeeded; evt-101 is still failing.
 process(second);
-second.acknowledge(); // ACK luôn cả first trong cùng Session!
+second.acknowledge(); // ACKs first as well in the same Session!
 ```
 
-Vì vậy, nếu logic muốn ACK độc lập, đừng gom nhiều task bất đồng bộ đang chờ hoàn thành trong một Session `CLIENT_ACKNOWLEDGE`. Hãy **xử lý rồi ACK từng message trước khi receive thêm**, hoặc dùng mỗi worker một Session, hoặc lựa chọn cơ chế acknowledgment riêng của provider với hiểu biết về tính tương thích.
+Therefore, if your logic requires independent ACKs, do not pile up multiple pending asynchronous tasks in one `CLIENT_ACKNOWLEDGE` Session. Either **process and ACK each message before receiving the next**, use one Session per worker, or opt for a provider-specific acknowledgment mechanism while understanding portability trade-offs.
 
-### 5.1. `recover()` trong non-transacted Session
+### 5.1. `recover()` in a non-transacted Session
 
-Nếu đang dùng `CLIENT_ACKNOWLEDGE` mà lỗi xảy ra trước ACK, gọi `session.recover()`:
+When using `CLIENT_ACKNOWLEDGE` and an error happens before ACK, call `session.recover()`:
 
 ```java
 try {
     process(message);
     message.acknowledge();
 } catch (Exception error) {
-    session.recover(); // yêu cầu Session bắt đầu giao lại message chưa ACK
+    session.recover(); // ask Session to restart delivery of un-ACKed messages
     throw error;
 }
 ```
 
-`recover()` khiến Session khởi động lại chuỗi delivery từ các message chưa ACK, theo chính sách provider. Redelivery có thể không giữ nguyên thứ tự tuyệt đối vì TTL, priority, delay hoặc message mới. Message phát lại sẽ có `JMSRedelivered=true` và `JMSXDeliveryCount` được tăng theo quy tắc JMS.
+`recover()` causes the Session to restart its delivery sequence from un-ACKed messages, per provider policy. Redelivery may not preserve strict original ordering due to TTL, priority, delays, or newer messages. Redelivered messages will have `JMSRedelivered=true` and `JMSXDeliveryCount` incremented per JMS rules.
 
-Với `JMSContext`, API tương ứng là `context.acknowledge()` và `context.recover()`. `context.acknowledge()` cũng ACK ở phạm vi Session ẩn trong context.
+With `JMSContext`, the corresponding methods are `context.acknowledge()` and `context.recover()`. `context.acknowledge()` likewise ACKs at the scope of the context's underlying Session.
 
-**Không gọi `recover()` trên transacted Session** để mô phỏng rollback: phải dùng `rollback()`. Nếu đóng Session/client connection khi còn message chưa ACK, việc đóng **không tự tạo ACK**. Broker có thể redeliver khi ứng dụng kết nối lại.
+**Do not call `recover()` on a transacted Session** to mimic rollback: you must use `rollback()`. Closing a Session/client connection while messages remain un-ACKed **does not implicitly ACK them**. The broker may redeliver them when the application reconnects.
 
-## 6. `DUPS_OK_ACKNOWLEDGE`: giảm overhead, chấp nhận giao trùng
+## 6. `DUPS_OK_ACKNOWLEDGE`: lower overhead, duplicates accepted
 
-`DUPS_OK_ACKNOWLEDGE` cho phép provider **gom ACK** thay vì xác nhận ngay mỗi message. Cơ chế thường giúp giảm traffic ACK trên đường mạng nhưng tăng khả năng một message đã được xử lý ở client vẫn **giao lại** khi xảy ra lỗi trước khi ACK batch được broker ghi nhận.
+`DUPS_OK_ACKNOWLEDGE` allows the provider to **batch ACKs** rather than acknowledging every message immediately. This typically reduces network ACK traffic, at the cost of higher chance that a message already processed on the client gets **redelivered** if a failure occurs before the batched ACK reaches the broker.
 
 ```java
 Session batchSession = connection.createSession(
@@ -220,13 +220,13 @@ if (message != null) {
 }
 ```
 
-Không dùng mode này nếu xử lý trùng gây hậu quả không thể chấp nhận mà chưa có idempotency. Ở Artemis có cấu hình client dành cho ACK batching như `dupsOkBatchSize`; kích thước batch, prefetch/consumer window và hành vi reconnect cần được đo trên version thực tế, không coi mode này như “exactly once”.
+Do not use this mode if duplicate processing causes unacceptable side effects without idempotency. Artemis has client settings for ACK batching such as `dupsOkBatchSize`; batch sizes, prefetch/consumer windows, and reconnect behavior should be measured on your exact version rather than treating this mode as "exactly once."
 
-**Nhớ:** `DUPS_OK` là một mode **non-transacted**. Nó không tạo transaction, cũng không làm thay công việc xác nhận nghiệp vụ sau khi DB commit.
+**Remember:** `DUPS_OK` is a **non-transacted** mode. It creates no transaction, nor does it replace business confirmation after a DB commit.
 
-## 7. `SESSION_TRANSACTED`: commit/rollback gắn gửi và nhận trong cùng Session
+## 7. `SESSION_TRANSACTED`: commit/rollback binds sends and receives in one Session
 
-### 7.1. Khi chỉ có consumer
+### 7.1. Consumer only
 
 ```java
 Session session = connection.createSession(
@@ -237,34 +237,34 @@ connection.start();
 Message message = consumer.receive(5000);
 if (message != null) {
     try {
-        process(message);   // công việc cần hoàn thành trước commit JMS
-        session.commit();   // ACK toàn bộ input đã consume trong transaction
+        process(message);   // work that must complete before JMS commit
+        session.commit();   // ACKs all consumed inputs in the transaction
     } catch (Exception error) {
-        session.rollback(); // input chưa commit trở lại trạng thái có thể redeliver
+        session.rollback(); // uncommitted inputs return to redeliverable state
         throw error;
     }
 }
 ```
 
-Session transacted bắt đầu transaction mới theo cơ chế implicit; sau `commit()` hoặc `rollback()`, các thao tác gửi/nhận tiếp theo thuộc transaction tiếp theo. Ứng dụng **không gọi `begin()` thủ công** trên local JMS Session.
+A transacted Session starts a new transaction implicitly; after `commit()` or `rollback()`, subsequent send/receive operations belong to the next transaction. Applications **do not manually call `begin()`** on a local JMS Session.
 
-### 7.2. Consume một message rồi produce message khác: một JMS transaction
+### 7.2. Consuming one message and producing another: a single JMS transaction
 
-Tình huống `orders.incoming` → validate → `orders.validated`, đều thuộc cùng broker/session:
+Scenario `orders.incoming` → validate → `orders.validated`, both on the same broker/session:
 
 ```mermaid
 sequenceDiagram
     participant B as Artemis broker
     participant W as Worker transacted Session
     B-->>W: receive orders.incoming
-    W->>W: kiểm tra nghiệp vụ
-    W->>B: send orders.validated (chưa commit)
+    W->>W: business validation
+    W->>B: send orders.validated (uncommitted)
     W->>B: session.commit()
-    Note over B,W: ACK incoming + publish outgoing trong cùng JMS transaction
-    B-->>W: commit thành công
+    Note over B,W: Input ACK + outgoing publish in same JMS transaction
+    B-->>W: commit succeeded
 ```
 
-Đoạn code cốt lõi:
+Core code snippet:
 
 ```java
 Session tx = connection.createSession(true, Session.SESSION_TRANSACTED);
@@ -281,18 +281,18 @@ if (in != null) {
         TextMessage result = tx.createTextMessage("validated");
         result.setStringProperty("eventId",
                 in.getStringProperty("eventId"));
-        output.send(result); // chưa làm output visible như message đã commit
-        tx.commit();        // ACK input + xác nhận các send của transaction
+        output.send(result); // does not make output visible as committed yet
+        tx.commit();        // ACKs input + confirms transaction sends
     } catch (Exception e) {
-        tx.rollback();      // input được redeliver; output chưa commit bị hủy
+        tx.rollback();      // input redelivered; uncommitted output discarded
         throw e;
     }
 }
 ```
 
-Đây là **atomicity ở phạm vi local JMS Session/provider**. Nó **không** tự gộp một lệnh ghi PostgreSQL, gọi HTTP thanh toán hoặc email vào cùng transaction. Nếu DB commit thành công nhưng JMS commit bị mất kết nối, xử lý lại vẫn có thể xảy ra và cần **inbox/idempotency**, hoặc kiến trúc outbox và transaction coordination tương ứng.
+This provides **atomicity scoped to the local JMS Session/provider**. It does **not** automatically wrap a PostgreSQL write, payment HTTP call, or email into the same transaction. If the DB commits successfully while JMS commit disconnects, reprocessing can still happen and requires **inbox/idempotency**, or outbox and appropriate transaction coordination patterns.
 
-### 7.3. Producer transacted phải commit
+### 7.3. Transacted producer must commit
 
 ```java
 Session tx = connection.createSession(true, Session.SESSION_TRANSACTED);
@@ -300,24 +300,24 @@ MessageProducer producer = tx.createProducer(
         tx.createQueue("orders.incoming"));
 
 producer.send(tx.createTextMessage("OrderCreated"));
-tx.commit(); // thiếu dòng này: message gửi trong transaction chưa được commit
+tx.commit(); // without this line: sent message remains uncommitted in transaction
 ```
 
-Một `send()` trả về không phải bằng chứng transaction JMS đã commit. Nếu đóng transacted Session khi transaction còn mở, transaction chưa commit phải được rollback. Nếu producer bị timeout ngay lúc `commit()`, trạng thái có thể **không rõ ràng**: broker đã commit nhưng reply mất trên mạng. Retry phải tái sử dụng **business event ID ổn định** để chống tạo hiệu ứng nghiệp vụ hai lần.
+Returning from `send()` is not proof that the JMS transaction committed. Closing a transacted Session with an open transaction must roll back the uncommitted transaction. If a producer times out right at `commit()`, the state can be **ambiguous**: the broker committed, yet the reply was lost on the network. Retries must reuse a **stable business event ID** to prevent duplicating business side effects.
 
-### 7.4. ACK và transaction của nhiều message trong cùng Session
+### 7.4. ACK and transaction across multiple messages in the same Session
 
-Trong một transaction, bạn có thể nhận hai message và gửi ba message. `commit()` xử lý **đơn vị công việc của transaction**, không từng message độc lập. Nếu một message xử lý lỗi, `rollback()` có thể khiến **toàn bộ input đã consume trong transaction** được redeliver, và mọi output chưa commit bị hủy.
+Within one transaction, you can receive two messages and send three messages. `commit()` acts on the **transaction's unit of work**, not per individual message. If one message fails processing, `rollback()` can cause **all inputs consumed in that transaction** to be redelivered, and all uncommitted outputs to be discarded.
 
-Nếu muốn tách failure domain từng đơn hàng, thực hành thông dụng là một message/nhóm công việc nhỏ cho mỗi transaction, commit thường xuyên theo mức throughput và chi phí chấp nhận được. Đừng gộp hàng nghìn giao dịch nghiệp vụ độc lập vào một JMS transaction rồi kỳ vọng rollback chỉ ảnh hưởng message cuối.
+If you want per-order failure domains, standard practice is one message or a small work unit per transaction, committing frequently at a rate aligned with throughput and cost. Never bundle thousands of unrelated business operations into one JMS transaction expecting a rollback to affect only the last message.
 
-## 8. Thực hành đầy đủ trên ActiveMQ Artemis: kiểm chứng ba ranh giới ACK
+## 8. Complete hands-on lab on ActiveMQ Artemis: verifying three ACK boundaries
 
-Ví dụ sau chạy trong **Java SE/JDK 17** với broker Artemis đã hoạt động. Ta sẽ chủ động tạo lỗi sau `receive()`, quan sát sự khác nhau giữa `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE` và `SESSION_TRANSACTED`, rồi kiểm tra việc nhận và forward trong một transaction.
+The following example runs on **Java SE/JDK 17** against a running Artemis broker. We will intentionally inject failures after `receive()`, observe differences among `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, and `SESSION_TRANSACTED`, and test receiving and forwarding in one transaction.
 
-### 8.1. Cấu hình broker tối thiểu
+### 8.1. Minimal broker configuration
 
-Đảm bảo broker Artemis có acceptor nhận Artemis Core tại `tcp://127.0.0.1:61616` và tài khoản được phép SEND/CONSUME. Nếu không sử dụng auto-create queue cho môi trường học, tạo sẵn hai queue trong **`<addresses>` hiện có của `broker.xml`**:
+Ensure the Artemis broker has an Artemis Core acceptor at `tcp://127.0.0.1:61616` and an account permitted to SEND/CONSUME. If not relying on auto-create queues for learning, predefine two queues inside the **existing `<addresses>` of `broker.xml`**:
 
 ```xml
 <addresses>
@@ -334,9 +334,9 @@ Ví dụ sau chạy trong **Java SE/JDK 17** với broker Artemis đã hoạt đ
 </addresses>
 ```
 
-Đây là **trích đoạn**. Nếu `<addresses>` đã tồn tại, thêm các phần tử `<address>` tương ứng, không tạo trùng cả section. Với queue dùng để quan sát recovery, bật broker persistence và sử dụng message persistent. Không nên dùng queue production có dữ liệu thật để thử lỗi chủ động.
+This is an **excerpt**. If `<addresses>` already exists, add the corresponding `<address>` elements rather than duplicating the entire section. For queues used to observe recovery, enable broker persistence and use persistent messages. Never use a production queue holding real data to inject failures intentionally.
 
-Maven `pom.xml` cho Jakarta Messaging:
+Maven `pom.xml` for Jakarta Messaging:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -374,11 +374,11 @@ Maven `pom.xml` cho Jakarta Messaging:
 </project>
 ```
 
-`2.38.0` là một version minh họa nhất quán, **không phải khẳng định bản mới nhất**. Java code dùng `jakarta.jms`, phù hợp dependency trên; với ActiveMQ Classic 5.x dùng API `javax.jms` và client tương ứng, còn Classic 6.x cần chọn stack Jakarta thích hợp. Các nguyên tắc ACK/transaction theo JMS vẫn áp dụng nhưng URI và cấu hình provider có thể khác.
+`2.38.0` is a consistent illustrative version, **not a claim of being the latest release**. The Java code uses `jakarta.jms`, matching the dependency above; for ActiveMQ Classic 5.x use the `javax.jms` API and corresponding client, while Classic 6.x requires selecting the appropriate Jakarta stack. The JMS ACK/transaction principles still apply, though provider URIs and configurations may differ.
 
-### 8.2. Một chương trình Java gồm send, receive, fail, forward
+### 8.2. Single Java program covering send, receive, fail, and forward
 
-Tạo `src/main/java/example/messaging/SessionModesDemo.java`:
+Create `src/main/java/example/messaging/SessionModesDemo.java`:
 
 ```java
 package example.messaging;
@@ -451,7 +451,7 @@ public final class SessionModesDemo {
             context.createProducer()
                     .setDeliveryMode(DeliveryMode.PERSISTENT)
                     .send(queue, event);
-            context.commit(); // đây mới là mốc JMS transaction hoàn tất
+            context.commit(); // this is the JMS transaction completion point
             System.out.println("seed commit: " + eventId);
         }
     }
@@ -503,12 +503,12 @@ public final class SessionModesDemo {
 
             inspect("client", message);
             if (fail) {
-                context.recover(); // yêu cầu phát lại các message chưa ACK
+                context.recover(); // request redelivery of un-ACKed messages
                 System.out.println("CLIENT recover() invoked");
                 return;
             }
 
-            // ACK các message đã delivered trong CÙNG JMSContext/Session.
+            // ACK delivered messages in the SAME JMSContext/Session.
             context.acknowledge();
             System.out.println("CLIENT ACK completed");
         }
@@ -528,7 +528,7 @@ public final class SessionModesDemo {
                 return;
             }
 
-            // AUTO_ACK của synchronous receive đã xảy ra khi receive trả về.
+            // AUTO_ACK for synchronous receive already occurred when receive returned.
             inspect("auto", message);
             if (fail) {
                 throw new IllegalStateException(
@@ -562,7 +562,7 @@ public final class SessionModesDemo {
                         .setDeliveryMode(DeliveryMode.PERSISTENT)
                         .send(context.createQueue(OUT), output);
 
-                // Một JMS transaction: ACK nguồn + commit output.
+                // Single JMS transaction: ACK source + commit output.
                 context.commit();
                 System.out.println("FORWARD COMMIT: " + eventId);
             } catch (JMSException | RuntimeException error) {
@@ -590,22 +590,22 @@ public final class SessionModesDemo {
 }
 ```
 
-Một số quyết định có chủ đích trong mã:
+Several intentional design choices in the code:
 
-- `seed` dùng `PERSISTENT` + Session có giao dịch để thông điệp được commit rồi mới in “seed commit”.
-- `tx-fail` chủ động lỗi **trước** commit; `rollback()` cho phép broker phát lại.
-- `client-fail` gọi `recover()` thay vì `rollback()` vì đây là Session non-transacted.
-- `auto-fail` cố ý lỗi **sau** `receive()`; nhờ vậy quan sát rủi ro auto-ACK nếu đặt công việc nghiệp vụ sau receive.
-- `forward` dùng **chính một JMSContext transacted** cho cả receive và send; `commit()` xác nhận input và output trong cùng transaction JMS.
-- `JMSXDeliveryCount` được kiểm tra `propertyExists` trước khi đọc. Giá trị `-1` trong log minh họa nghĩa là provider chưa cung cấp property tại thời điểm đọc, không phải một lần delivery hợp lệ.
+- `seed` uses `PERSISTENT` + transacted Session so the message is committed before printing "seed commit."
+- `tx-fail` intentionally fails **before** commit; `rollback()` allows the broker to redeliver.
+- `client-fail` calls `recover()` instead of `rollback()` because it is a non-transacted Session.
+- `auto-fail` intentionally fails **after** `receive()`; thus observing the risk of auto-ACK when business work sits after receive.
+- `forward` uses the **same single transacted JMSContext** for both receive and send; `commit()` confirms input and output in the same JMS transaction.
+- `JMSXDeliveryCount` is checked with `propertyExists` before reading. A value of `-1` in the illustrative log means the provider has not supplied the property at read time, not a valid delivery count.
 
-Đoạn code dùng cú pháp Java 17 (switch arrow, instanceof pattern matching) và `jakarta.jms`. Java SE JMSContext tự khởi động delivery khi tạo consumer theo cấu hình mặc định.
+The code uses Java 17 syntax (switch arrows, instanceof pattern matching) and `jakarta.jms`. Java SE `JMSContext` automatically starts delivery on consumer creation under default configuration.
 
-### 8.3. Kiểm chứng bằng các chuỗi lệnh
+### 8.3. Verifying with command sequences
 
-Giả sử đã cấp `BROKER_USER`, `BROKER_PASSWORD` và broker chạy ở URL mặc định. Mỗi lệnh chạy trong thư mục Maven của ví dụ:
+Assume `BROKER_USER`, `BROKER_PASSWORD` are set and the broker is running at the default URL. Run each command inside the example's Maven directory:
 
-**Thử nghiệm A — rollback tạo redelivery:**
+**Experiment A — rollback causes redelivery:**
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -Dexec.args=seed
@@ -614,9 +614,9 @@ mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -De
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -Dexec.args=tx
 ```
 
-Lệnh `tx-fail` **dự kiến kết thúc với mã lỗi khác 0** vì exception mô phỏng sau rollback. Lần gọi `tx` kế tiếp nhận lại message cùng `eventId` (theo redelivery policy; có thể phải chờ nếu broker đặt delay), thường có `JMSRedelivered=true` và `JMSXDeliveryCount` tăng. Sau khi `tx` commit, lần `tx` tiếp theo không còn message đó nếu không có backlog cũ hay producer khác.
+The `tx-fail` command **is expected to exit with a non-zero exit code** due to the simulated exception after rollback. The next `tx` invocation receives the same `eventId` message again (subject to redelivery policy; you may have to wait if the broker configures a delay), typically with `JMSRedelivered=true` and incremented `JMSXDeliveryCount`. After `tx` commits, the subsequent `tx` invocation finds no remaining message if there is no old backlog or other producer.
 
-**Thử nghiệm B — client ACK và recover:**
+**Experiment B — client ACK and recover:**
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -Dexec.args=seed
@@ -624,9 +624,9 @@ mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -De
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -Dexec.args=client
 ```
 
-`client-fail` không ACK; `recover()` yêu cầu phát lại message chưa ACK. `client` nhận rồi gọi `context.acknowledge()`. Nếu queue có backlog, hãy so sánh `eventId` chứ không suy từ vị trí message đầu tiên.
+`client-fail` does not ACK; `recover()` requests redelivery of un-ACKed messages. `client` receives it and calls `context.acknowledge()`. If the queue has a backlog, compare `eventId` rather than assuming the first message position.
 
-**Thử nghiệm C — auto-ACK sau synchronous receive:**
+**Experiment C — auto-ACK after synchronous receive:**
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -Dexec.args=seed
@@ -634,9 +634,9 @@ mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -De
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -Dexec.args=tx
 ```
 
-`auto-fail` cũng kết thúc lỗi **có chủ đích**. Vì synchronous `receive()` đã auto-ACK, `tx` thường không nhận lại message vừa tiêu thụ trong thử nghiệm này. Điều đó minh họa tại sao auto-ACK không bảo đảm hoàn tất nghiệp vụ sau `receive()`. Nếu có backlog từ các lần thử khác thì `tx` có thể lấy message khác; phải đối chiếu `eventId`.
+`auto-fail` also **intentionally** fails. Because synchronous `receive()` already auto-ACKed, `tx` typically does not receive the consumed message again in this test. That illustrates why auto-ACK does not guarantee completion of business work after `receive()`. If a backlog exists from prior runs, `tx` may pick up another message; always compare `eventId`.
 
-**Thử nghiệm D — consume và forward cùng một transaction:**
+**Experiment D — consume and forward in a single transaction:**
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -Dexec.args=seed
@@ -644,14 +644,14 @@ mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -De
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.SessionModesDemo -Dexec.args=out
 ```
 
-`forward` commit thành công khiến input không còn pending ở `demo.session.orders` và output có mặt ở `demo.session.completed`. Chạy `out` để consume output và ACK. Với thử nghiệm production-grade, thêm failure injection **trước `context.commit()`** và xác nhận output chưa được commit đồng thời input vẫn có thể redeliver.
+A successful `forward` commit removes the input from pending in `demo.session.orders` and places the output in `demo.session.completed`. Run `out` to consume and ACK the output. For a production-grade test, add failure injection **before `context.commit()`** and verify the output was not committed while the input remains eligible for redelivery.
 
-## 9. Redelivery, DLQ và độ bền: điều ACK mode không giải quyết
+## 9. Redelivery, DLQ, and durability: what ACK modes do not solve
 
-Một Session được tạo đúng mode vẫn cần chính sách khi consumer xử lý lỗi liên tục. Trên Artemis, có thể cấu hình cho queue thử nghiệm:
+Even a Session created with the right mode still needs policies when a consumer repeatedly fails. On Artemis, you can configure the test queue:
 
 ```xml
-<!-- Đặt trong các section address-settings/addresses hiện có của broker.xml -->
+<!-- Place inside existing address-settings/addresses sections of broker.xml -->
 <address-settings>
     <address-setting match="demo.session.orders">
         <dead-letter-address>DLQ</dead-letter-address>
@@ -669,74 +669,74 @@ Một Session được tạo đúng mode vẫn cần chính sách khi consumer x
 </addresses>
 ```
 
-Không chép đè hoặc tạo trùng các section `<addresses>`, `<address-settings>`, queue `DLQ` đang có; đây chỉ là **phần cần ghép** vào cấu hình hợp lệ. Trong vận hành cần kiểm tra quy tắc wildcard address settings khác có thể match, storage bền và ACL của DLQ.
+Do not overwrite or duplicate existing `<addresses>`, `<address-settings>`, or `DLQ` queue sections; these are only **snippets to merge** into a valid configuration. In operations, verify other wildcard address settings that might match, durable storage, and DLQ ACLs.
 
-- `redelivery-delay` trì hoãn thử lại sau khi message bị cancel/rollback theo cơ chế broker. Ví dụ trên đặt 1 giây, nên nhận lại **không nhất thiết tức thì**.
-- `max-delivery-attempts` giới hạn số lần giao không thành công trước khi chuyển message sang `dead-letter-address` theo hành vi Artemis. Điều kiện cụ thể phải được quan sát bằng delivery count trên queue.
-- `DLQ` giữ thông điệp poison để điều tra hoặc replay có kiểm soát; không giải quyết lỗi logic nếu chỉ lấy message từ DLQ rồi đẩy lại vô hạn.
-- Dù có transaction và persistence, lỗi mạng khi `commit()` xảy ra có thể khiến ứng dụng **không biết kết quả đã commit hay chưa**. Retry nghiệp vụ cần event ID bền vững, không phát sinh ID hoàn toàn mới cho cùng sự kiện gốc.
+- `redelivery-delay` delays retries after a message is canceled/rolled back per broker mechanics. The example sets 1 second, so redelivery **is not necessarily immediate**.
+- `max-delivery-attempts` caps unsuccessful delivery attempts before moving the message to `dead-letter-address` per Artemis behavior. Specific thresholds should be observed via delivery count on the queue.
+- `DLQ` retains poison messages for investigation or controlled replay; simply pulling messages from the DLQ and pushing them back endlessly does not fix logic bugs.
+- Even with transactions and persistence, a network error during `commit()` can leave the application **unsure whether the commit succeeded**. Business retries need a durable event ID rather than generating a brand-new ID for the same root event.
 
-### 9.1. Tại sao ACK sau khi ghi DB vẫn có thể bị xử lý trùng?
+### 9.1. Why can ACK after DB write still produce duplicate processing?
 
 ```text
-1. Worker nhận evt-101 từ broker
-2. Database COMMIT thanh toán thành công
-3. JVM chết trước JMS ACK/COMMIT
-4. Broker redeliver evt-101
-5. Worker chạy lại -> nguy cơ thanh toán hai lần
+1. Worker receives evt-101 from broker
+2. Database COMMIT for payment succeeds
+3. JVM dies before JMS ACK/COMMIT
+4. Broker redelivers evt-101
+5. Worker runs again -> risk of charging twice
 ```
 
-`SESSION_TRANSACTED` chỉ gộp những thao tác **JMS trong cùng Session**. Để làm an toàn với database, lưu `eventId` vào một bảng inbox có unique constraint **trong cùng DB transaction với thay đổi nghiệp vụ**. Nếu lần xử lý sau thấy eventId đã tồn tại, bỏ qua side effect và ACK/commit JMS tương ứng. Outbox được dùng ở phía producer để tránh mất sự kiện giữa DB commit và gửi message.
+`SESSION_TRANSACTED` only groups **JMS operations within the same Session**. To make it safe with a database, store `eventId` in an inbox table with a unique constraint **inside the same DB transaction as the business update**. If a subsequent run finds the eventId already exists, skip the side effect and ACK/commit JMS accordingly. Outbox is used on the producer side to avoid losing events between a DB commit and sending a message.
 
-Đây là ranh giới giữa **message delivery semantics** và **exactly-once business effect**: cùng một message có thể redeliver, nhưng tác động nghiệp vụ phải được thiết kế idempotent.
+This is the boundary between **message delivery semantics** and **exactly-once business effects**: the same message may be redelivered, while business effects must be designed to be idempotent.
 
-## 10. Bảng quyết định và lỗi thường gặp
+## 10. Decision table and common errors
 
-| Triệu chứng / yêu cầu | Chế độ hoặc nguyên nhân | Hướng xử lý |
+| Symptom / requirement | Mode or cause | How to handle |
 | --- | --- | --- |
-| Cần nhận một message rồi xử lý đơn giản, chấp nhận auto-ACK | `AUTO_ACKNOWLEDGE` | Nhớ synchronous receive có thể ACK trước logic sau receive |
-| Cần ACK thủ công sau xử lý nhưng không gửi output trong cùng JMS transaction | `CLIENT_ACKNOWLEDGE` | ACK sau thành công, `recover()` khi lỗi, tránh nhận nhiều message chưa hoàn tất trong một Session |
-| Throughput cao, có thể xử lý trùng | `DUPS_OK_ACKNOWLEDGE` | Idempotency và giám sát redelivery; đo hiệu quả batching |
-| Cần receive + send output atomically trong cùng JMS provider/session | `SESSION_TRANSACTED` | Một Session, `commit()/rollback()` rõ ràng |
-| `commit()` trên non-transacted Session | Gọi sai phương thức theo mode | Dùng transacted mode hoặc bỏ thao tác commit |
-| `recover()` trên transacted Session | Nhầm recovery với transaction rollback | Dùng `rollback()` |
-| Message biến mất sau `AUTO_ACK receive()` rồi code lỗi | ACK đã xảy ra | Chuyển sang CLIENT_ACK/transaction và thiết kế retry |
-| `second.acknowledge()` khiến message đầu cũng mất | CLIENT_ACK là session-wide | Xử lý/ACK tuần tự hoặc tách Session |
-| Message cứ nhận lại sau rollback | Chưa commit hoặc lỗi xử lý lặp | Sửa nghiệp vụ, cấu hình retry/backoff/DLQ |
-| Broker còn message nhưng `receive()` timeout | Connection chưa `start()`, sai queue, chưa redelivery delay, hoặc thiếu quyền | Kiểm tra start/autoStart, đích, ACL, broker state |
-| Ứng dụng Jakarta EE dùng JTA nhưng tự gọi `session.commit()` | Session do container quản lý | Để container/transaction manager điều phối; kiểm tra cấu hình framework |
+| Need to receive one message and perform simple processing, auto-ACK acceptable | `AUTO_ACKNOWLEDGE` | Remember synchronous receive may ACK before post-receive logic |
+| Need manual ACK after processing without sending output in the same JMS transaction | `CLIENT_ACKNOWLEDGE` | ACK after success, `recover()` on error, avoid holding multiple unfinished messages in one Session |
+| High throughput, duplicates tolerable | `DUPS_OK_ACKNOWLEDGE` | Idempotency and redelivery monitoring; measure batching effectiveness |
+| Need atomic receive + output send within the same JMS provider/session | `SESSION_TRANSACTED` | Single Session, explicit `commit()/rollback()` |
+| `commit()` on a non-transacted Session | Calling wrong method for the mode | Use transacted mode or remove commit call |
+| `recover()` on a transacted Session | Confusing recovery with transaction rollback | Use `rollback()` |
+| Message disappears after `AUTO_ACK receive()` then code fails | ACK already happened | Switch to CLIENT_ACK/transacted and design retries |
+| `second.acknowledge()` makes the first message disappear too | CLIENT_ACK is session-wide | Process/ACK sequentially or separate Sessions |
+| Message keeps returning after rollback | Not committed or recurring processing error | Fix business logic, configure retry/backoff/DLQ |
+| Broker still has messages yet `receive()` times out | Connection not `start()`ed, wrong queue, redelivery delay pending, or missing permissions | Check start/autoStart, destination, ACL, broker state |
+| Jakarta EE app using JTA manually calls `session.commit()` | Session is container-managed | Let container/transaction manager coordinate; check framework config |
 
-**Khi debug**, nên log `eventId`, `JMSMessageID`, `JMSRedelivered`, `JMSXDeliveryCount`, session mode, điểm gọi commit/ACK, lỗi xử lý và kết quả DB. Không log credential hoặc payload bí mật. Với timeout khi commit, không suy từ việc method ném lỗi rằng broker **chắc chắn** chưa xử lý.
+**When debugging**, log `eventId`, `JMSMessageID`, `JMSRedelivered`, `JMSXDeliveryCount`, session mode, commit/ACK call site, processing error, and DB outcome. Never log credentials or secret payloads. On commit timeouts, never conclude from a thrown exception that the broker **definitely** did not process the commit.
 
-## 11. Bài tập tự đánh giá
+## 11. Self-assessment exercises
 
-**Bài tập A — xác định thời điểm ACK:** Đoạn code tạo `AUTO_ACKNOWLEDGE`, gọi `receive()` rồi cập nhật DB nhưng DB lỗi. Hỏi message có chắc sẽ redeliver không? Đổi mode và thứ tự gọi như thế nào nếu muốn có cơ hội xử lý lại?
+**Exercise A — determining ACK timing:** Code creates `AUTO_ACKNOWLEDGE`, calls `receive()`, and then updates the DB, which fails. Is the message guaranteed to be redelivered? How should you change the mode and call order if you want a chance to reprocess?
 
-*Hướng giải:* Không chắc, vì ACK đã diễn ra sau receive thành công. Chọn CLIENT_ACK hoặc transacted Session, ACK/commit JMS sau khi cập nhật DB thành công; vẫn cần idempotency do cửa sổ crash sau DB commit.
+*Solution guide:* Not guaranteed, because ACK occurred after `receive` returned successfully. Choose CLIENT_ACK or a transacted Session, and ACK/commit JMS after the DB update succeeds; idempotency is still needed due to the crash window after DB commit.
 
-**Bài tập B — session-wide CLIENT_ACK:** Một Session nhận lần lượt `evt-101` và `evt-102`; xử lý `evt-102` thành công nên gọi `acknowledge()` trên message thứ hai, còn `evt-101` thất bại. Hỏi queue có còn giữ `evt-101` để redeliver?
+**Exercise B — session-wide CLIENT_ACK:** One Session receives `evt-101` and then `evt-102`; processing `evt-102` succeeds so it calls `acknowledge()` on the second message, while `evt-101` failed. Will the queue still hold `evt-101` for redelivery?
 
-*Hướng giải:* Không theo giả định thường gặp: ACK trên message thứ hai đã xác nhận mọi message consumed trong Session. Thiết kế một Session cho mỗi worker với xử lý rồi ACK tuần tự, hoặc dùng transaction phù hợp.
+*Solution guide:* Not under standard semantics: ACKing the second message acknowledged all consumed messages in that Session. Design one Session per worker with sequential process-then-ACK, or use an appropriate transaction.
 
-**Bài tập C — forward atomic:** Worker nhận từ `orders.incoming` và gửi sang `orders.validated`. Viết phần Session init, `send` và `commit/rollback` sao cho input ACK và output send trong cùng JMS local transaction.
+**Exercise C — atomic forward:** A worker receives from `orders.incoming` and sends to `orders.validated`. Write the Session initialization, `send`, and `commit/rollback` logic so input ACK and output send belong to the same JMS local transaction.
 
-*Hướng giải:* Tạo Session `SESSION_TRANSACTED`, tạo cả consumer và producer từ **cùng Session**, `send()` output trước `commit()`; nếu xử lý lỗi thì `rollback()`, output chưa commit không được công bố.
+*Solution guide:* Create a `SESSION_TRANSACTED` Session, create both consumer and producer from **the same Session**, `send()` output before `commit()`; if processing fails, call `rollback()`, so uncommitted output is not published.
 
-**Bài tập D — lỗi mạng lúc commit:** Producer gọi `commit()` nhưng timeout. Có được tạo `eventId` mới rồi gửi lại ngay không? Làm sao bảo đảm consumer không thực hiện nghiệp vụ hai lần?
+**Exercise D — network error at commit:** A producer calls `commit()` and times out. May it generate a new `eventId` and resend immediately? How do you prevent the consumer from executing business effects twice?
 
-*Hướng giải:* Không tự khẳng định transaction chưa commit. Retry với business eventId ổn định; consumer dùng inbox/unique key, producer có outbox nếu sự kiện phát sinh từ DB.
+*Solution guide:* Do not assume the transaction failed to commit. Retry with a stable business eventId; the consumer uses an inbox/unique key, and the producer uses an outbox if events originate from the DB.
 
-**Bài tập E — kiểm chứng trên Artemis:** Chạy lần lượt các chuỗi lệnh thử nghiệm A, B, C, D. Chụp log `eventId` / `JMSXDeliveryCount` và queue pending count trước/sau; giải thích mỗi sự khác biệt bằng đúng ACK mode.
+**Exercise E — verifying on Artemis:** Run command sequences A, B, C, and D in order. Capture logs of `eventId` / `JMSXDeliveryCount` and queue pending counts before/after; explain each difference using the exact ACK mode.
 
-*Hướng giải:* Với transaction rollback và CLIENT_ACK recover, message chưa ACK có thể redeliver. Với AUTO synchronous receive, message có thể đã được ACK trước khi lỗi nghiệp vụ. Với forward transaction, input ACK và output send commit cùng đơn vị JMS.
+*Solution guide:* With transaction rollback and CLIENT_ACK recover, un-ACKed messages can redeliver. With AUTO synchronous receive, the message may already be ACKed before the business error. With forward transactions, input ACK and output send commit in the same JMS unit.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-1. Jakarta EE — [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html), các mục **Session**, **Transactions**, **Message acknowledgment**, **Session recovery**.
-2. Jakarta EE — [`jakarta.jms.Connection` API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/connection): overload `createSession(...)`, khác biệt Java SE và JTA-managed container.
-3. Jakarta EE — [`jakarta.jms.Session` API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session): `commit()`, `rollback()`, `recover()`, `acknowledgeMode` và quy tắc một Session thực thi tuần tự.
-4. Apache ActiveMQ Artemis — [Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms): kết nối và client JMS, cấu hình batching cho DUPS_OK.
-5. Apache ActiveMQ Artemis — [Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages): backoff, `redelivery-delay`, `max-delivery-attempts` và DLQ.
-6. Apache ActiveMQ Artemis — [High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha): ảnh hưởng của failover tới transaction và kết quả commit.
+1. Jakarta EE — [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html), sections on **Session**, **Transactions**, **Message acknowledgment**, and **Session recovery**.
+2. Jakarta EE — [`jakarta.jms.Connection` API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/connection): `createSession(...)` overloads, differences between Java SE and JTA-managed containers.
+3. Jakarta EE — [`jakarta.jms.Session` API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session): `commit()`, `rollback()`, `recover()`, `acknowledgeMode`, and single-threaded Session execution rules.
+4. Apache ActiveMQ Artemis — [Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms): connecting and JMS clients, batching configuration for DUPS_OK.
+5. Apache ActiveMQ Artemis — [Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages): backoff, `redelivery-delay`, `max-delivery-attempts`, and DLQ.
+6. Apache ActiveMQ Artemis — [High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha): impact of failover on transactions and commit outcomes.
 
-> **Ghi nhớ để lập trình đúng:** Chọn session mode ngay lúc tạo Session/JMSContext. `AUTO_ACKNOWLEDGE` có thể xác nhận trước logic nghiệp vụ sau synchronous receive; `CLIENT_ACKNOWLEDGE` xác nhận **toàn Session**, không riêng từng message; `DUPS_OK_ACKNOWLEDGE` có thể giao trùng; còn `SESSION_TRANSACTED` dùng `commit()/rollback()` để xác nhận/hủy **đơn vị công việc JMS**. Các thay đổi DB/hệ thống ngoài JMS vẫn cần idempotency và thiết kế recovery riêng.
+> **Remember for correct coding:** Choose the session mode when creating the Session/JMSContext. `AUTO_ACKNOWLEDGE` can acknowledge before business logic after synchronous receive; `CLIENT_ACKNOWLEDGE` acknowledges **the entire Session**, not just one individual message; `DUPS_OK_ACKNOWLEDGE` can deliver duplicates; and `SESSION_TRANSACTED` uses `commit()/rollback()` to confirm/cancel **a JMS unit of work**. External DB/system changes still require idempotency and separate recovery design.

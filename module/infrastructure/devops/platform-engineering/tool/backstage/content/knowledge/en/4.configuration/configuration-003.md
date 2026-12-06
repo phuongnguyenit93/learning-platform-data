@@ -1,32 +1,32 @@
-# Truyền giá trị từ biến môi trường hoặc tệp bí mật trong Backstage
+# Passing Values from Environment Variables or Secret Files in Backstage
 
-## 1. Vì sao phải tách cấu hình và bí mật?
+## 1. Why Separate Configuration and Secrets?
 
-Một Backstage developer portal cần nhiều giá trị thay đổi theo môi trường: địa chỉ portal, URL backend, thông tin database, token truy cập Git provider, cấu hình xác thực và endpoint của các công cụ DevOps. Nếu đặt tất cả giá trị trực tiếp trong mã nguồn hoặc tệp cấu hình được commit, việc chuyển môi trường sẽ khó kiểm soát và credential có thể bị lộ trong Git, log hoặc bản build.
+A Backstage developer portal requires many values that vary by environment: the portal address, backend URL, database details, Git provider access tokens, authentication settings, and endpoints of DevOps tools. If all values are placed directly into source code or committed configuration files, switching environments becomes hard to manage and credentials may leak into Git, logs, or build artifacts.
 
-Trong module **DEVOPS_BACKSTAGE**, portal kết hợp **Software Catalog**, metadata sở hữu, **Software Templates**, **TechDocs**, plugin tích hợp DevOps và quản lý danh tính. Những thành phần này cần cấu hình nhất quán giữa local, CI và production. Đặc biệt, token cho Git provider hoặc credential database cần được cung cấp cho backend theo quyền hạn tối thiểu; chúng không được đóng gói vào JavaScript chạy trên trình duyệt.
+In the **DEVOPS_BACKSTAGE** module, the portal brings together the **Software Catalog**, ownership metadata, **Software Templates**, **TechDocs**, DevOps integration plugins, and identity management. These components need consistent configuration across local, CI, and production. In particular, tokens for Git providers or database credentials must be supplied to the backend under least privilege; they must never be bundled into JavaScript running in the browser.
 
-Có ba khái niệm cần phân biệt:
+There are three concepts to distinguish:
 
-- **Cấu hình ứng dụng** mô tả cách ứng dụng hoạt động, ví dụ `app.baseUrl`, `backend.baseUrl`, database client hoặc danh sách tích hợp.
-- **Biến môi trường** chuyển giá trị vào tiến trình khi khởi động. Backstage có thể thay thế placeholder `${TEN_BIEN}` trong tệp cấu hình bằng giá trị của biến tương ứng.
-- **Secret** là dữ liệu nhạy cảm như mật khẩu, token, private key hoặc client secret. Secret phải được lưu và phân phối bằng cơ chế quản lý bí mật phù hợp; biến môi trường chỉ là một cách đưa giá trị đó tới tiến trình.
+- **Application configuration** describes how the application behaves, such as `app.baseUrl`, `backend.baseUrl`, database client, or integration lists.
+- **Environment variables** pass values into the process at startup. Backstage can replace `${VAR_NAME}` placeholders in configuration files with the corresponding variable values.
+- **Secrets** are sensitive data such as passwords, tokens, private keys, or client secrets. Secrets must be stored and distributed via an appropriate secret management mechanism; environment variables are only one way to deliver those values to the process.
 
-Tách cấu hình khỏi mã nguồn giúp cùng một artifact chạy ở nhiều môi trường. Tách secret khỏi cấu hình công khai giúp giới hạn người và tiến trình có thể đọc credential.
+Separating configuration from source code lets the same artifact run in multiple environments. Separating secrets from public configuration limits which people and processes can read credentials.
 
-## 2. Các nguồn cấu hình của Backstage
+## 2. Backstage Configuration Sources
 
-Backstage thường sử dụng `app-config.yaml` làm cấu hình cơ sở. Có thể ghép nhiều tệp cấu hình bằng các tham số `--config`; các tệp được nạp sau có thể ghi đè những giá trị tương ứng từ tệp trước. Điều này cho phép giữ giá trị chung trong cấu hình cơ sở và bổ sung giá trị theo môi trường.
+Backstage typically uses `app-config.yaml` as its base configuration. Multiple configuration files can be combined using `--config` parameters; files loaded later can override corresponding values from earlier files. This allows keeping shared values in the base configuration and adding environment-specific values.
 
-Ví dụ:
+Example:
 
 ```bash
 yarn backstage-cli config:check --config app-config.yaml
 ```
 
-Lệnh trên minh họa một cách gọi kiểm tra cấu hình khi phiên bản Backstage CLI của repository hỗ trợ command và tham số đó. Hãy xem script và CLI thực tế trước khi sử dụng trong dự án.
+The command above illustrates one way to invoke configuration validation when the repository's Backstage CLI version supports that command and flag. Check the repository's actual scripts and CLI before using it in a project.
 
-Một lệnh khởi chạy có thể truyền nhiều tệp cấu hình như sau:
+A startup command can pass multiple configuration files as follows:
 
 ```bash
 backstage-cli backend:dev \
@@ -34,21 +34,21 @@ backstage-cli backend:dev \
   --config app-config.production.yaml
 ```
 
-Đây là ví dụ về ý tưởng nạp cấu hình theo lớp; command khởi chạy thực tế có thể là script khác được khai báo trong `package.json` hoặc pipeline của repository. Thứ tự tệp rất quan trọng: lớp nạp sau được dùng để override lớp trước theo quy tắc merge của Backstage.
+This is an example of the layered configuration loading concept; the actual startup command may be another script declared in `package.json` or the repository pipeline. File order matters: later layers override earlier layers according to Backstage's merge rules.
 
-| Nguồn | Mục đích | Ví dụ |
+| Source | Purpose | Example |
 | --- | --- | --- |
-| `app-config.yaml` | Giá trị cấu hình cơ sở và mặc định không nhạy cảm | Cấu hình Catalog, route, loại database |
-| Tệp cấu hình theo môi trường | Giá trị riêng cho local, staging hoặc production | URL production, endpoint tích hợp |
-| Biến môi trường | Giá trị do shell, container hoặc pipeline cấp lúc chạy | `APP_BASE_URL`, `POSTGRES_HOST` |
-| Secret manager / secret store | Lưu trữ và phân phối credential | Mật khẩu DB, Git token, OAuth client secret |
-| Secret file được mount | Cấp secret dưới dạng tệp chỉ tiến trình được phép đọc | `/run/secrets/postgres-password` |
+| `app-config.yaml` | Base configuration and non-sensitive defaults | Catalog settings, routes, database type |
+| Environment-specific configuration files | Values specific to local, staging, or production | Production URLs, integration endpoints |
+| Environment variables | Values provided by the shell, container, or pipeline at runtime | `APP_BASE_URL`, `POSTGRES_HOST` |
+| Secret manager / secret store | Storing and distributing credentials | DB passwords, Git tokens, OAuth client secrets |
+| Mounted secret files | Supplying secrets as files readable only by the process | `/run/secrets/postgres-password` |
 
-Tệp cấu hình chứa placeholder vẫn có thể được commit vì placeholder không phải credential thực. Tệp cấu hình chứa giá trị bí mật thực không nên được commit vào repository, kể cả khi tệp có tên `app-config.local.yaml`.
+Configuration files containing placeholders can still be committed because placeholders are not real credentials. Configuration files containing real secret values should never be committed to the repository, even if the file is named `app-config.local.yaml`.
 
-## 3. Thay thế biến môi trường trong app-config.yaml
+## 3. Environment Variable Substitution in app-config.yaml
 
-Backstage hỗ trợ cú pháp `${TEN_BIEN}` để lấy giá trị từ môi trường của tiến trình khi đọc cấu hình. Ví dụ:
+Backstage supports `${VAR_NAME}` syntax to read values from the process environment when loading configuration. Example:
 
 ```yaml
 app:
@@ -71,23 +71,23 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Đây là cấu hình minh họa cho một backend dùng PostgreSQL và tích hợp GitHub. Repository có thể dùng database hoặc provider khác. `APP_BASE_URL`, `BACKEND_BASE_URL`, các biến `POSTGRES_*` và `GITHUB_TOKEN` phải được cấp trong môi trường trước khi tiến trình Backstage đọc cấu hình.
+This is an illustrative configuration for a backend using PostgreSQL and GitHub integration. A repository may use a different database or provider. `APP_BASE_URL`, `BACKEND_BASE_URL`, the `POSTGRES_*` variables, and `GITHUB_TOKEN` must be supplied in the environment before the Backstage process reads the configuration.
 
-Một số nguyên tắc khi sử dụng placeholder:
+Guidelines when using placeholders:
 
-1. Dùng tên biến có ý nghĩa, nhất quán giữa `app-config.yaml`, container manifest và pipeline.
-2. Với biến bắt buộc như `POSTGRES_PASSWORD` hoặc `GITHUB_TOKEN`, hãy để tiến trình báo lỗi rõ ràng nếu thiếu; không tạo giá trị giả hoặc mặc định yếu để ứng dụng tiếp tục chạy.
-3. Không đặt credential thực vào YAML. Placeholder chỉ xác định tên biến sẽ được cung cấp ở runtime.
-4. Đảm bảo giá trị có kiểu phù hợp với schema cấu hình. Ví dụ, cổng database là số; không biến một trường số thành chuỗi tùy tiện khi schema yêu cầu number.
-5. Không in giá trị biến ra log để kiểm tra. Chỉ kiểm tra biến đã được cấp hay chưa và kiểm tra kết nối bằng cách không tiết lộ credential.
+1. Use meaningful, consistent variable names across `app-config.yaml`, container manifests, and pipelines.
+2. For required variables like `POSTGRES_PASSWORD` or `GITHUB_TOKEN`, let the process fail with a clear error if missing; do not create dummy values or weak defaults just to keep the app running.
+3. Never put real credentials into YAML. Placeholders only specify the variable names to be provided at runtime.
+4. Ensure values have types matching the configuration schema. For example, a database port is a number; do not turn a numeric field into an arbitrary string when the schema expects a number.
+5. Never print variable values to logs to check them. Only verify whether a variable is set and test connectivity without exposing credentials.
 
-Việc thay thế `${TEN_BIEN}` là thao tác nạp cấu hình. Nó không tự tạo secret, không tự kết nối secret manager và cũng không đảm bảo biến môi trường đã được cấp đúng. Trách nhiệm cấp giá trị thuộc shell, nền tảng container, hệ thống CI/CD hoặc công cụ quản lý secret.
+`${VAR_NAME}` substitution is a configuration-loading operation. It does not generate secrets, connect to a secret manager on its own, or guarantee that environment variables were supplied correctly. Providing values is the responsibility of the shell, container platform, CI/CD system, or secret management tool.
 
-## 4. Cấp biến môi trường khi phát triển local
+## 4. Supplying Environment Variables in Local Development
 
-Biến môi trường được truyền vào tiến trình con từ shell hoặc công cụ khởi chạy. Cách khai báo phụ thuộc hệ điều hành và shell đang sử dụng.
+Environment variables are passed into child processes from the shell or launch tool. Declaration syntax depends on the operating system and shell in use.
 
-**PowerShell trên Windows:**
+**PowerShell on Windows:**
 
 ```powershell
 $env:APP_BASE_URL = "http://localhost:3000"
@@ -96,13 +96,13 @@ $env:POSTGRES_HOST = "127.0.0.1"
 $env:POSTGRES_USER = "backstage"
 $env:POSTGRES_DB = "backstage"
 
-# POSTGRES_PASSWORD và GITHUB_TOKEN được cấp qua secret store
-# hoặc quy trình nhập bí mật an toàn của môi trường phát triển.
+# POSTGRES_PASSWORD and GITHUB_TOKEN are provided via a secret store
+# or the development environment's secure secret entry workflow.
 
 yarn start
 ```
 
-**Bash hoặc shell tương thích:**
+**Bash or compatible shell:**
 
 ```bash
 export APP_BASE_URL="http://localhost:3000"
@@ -111,31 +111,31 @@ export POSTGRES_HOST="127.0.0.1"
 export POSTGRES_USER="backstage"
 export POSTGRES_DB="backstage"
 
-# POSTGRES_PASSWORD và GITHUB_TOKEN được cấp qua secret store.
+# POSTGRES_PASSWORD and GITHUB_TOKEN are provided via a secret store.
 yarn start
 ```
 
-Các lệnh `yarn start` ở đây là ví dụ; hãy dùng script thực tế của repository để khởi động app/backend. Biến được khai báo trong một cửa sổ shell thường chỉ có hiệu lực trong shell đó và các tiến trình con được tạo từ nó. Mở một terminal mới có thể cần cấp lại biến.
+The `yarn start` commands here are examples; use your repository's actual script to start the app/backend. Variables declared in a shell window typically apply only to that shell and child processes spawned from it. Opening a new terminal may require supplying the variables again.
 
-Không nhập mật khẩu hoặc token thật trực tiếp vào câu lệnh được lưu trong shell history, không commit script chứa credential và không bật chế độ trace như `set -x` khi chạy bước có secret. Có thể dùng công cụ secret manager của tổ chức hoặc quy trình nhập bí mật được kiểm soát để cấp giá trị cho tiến trình.
+Do not enter real passwords or tokens directly into commands saved in shell history, do not commit scripts containing credentials, and do not enable trace mode such as `set -x` when running steps with secrets. Use your organization's secret manager tool or a controlled secret-injection workflow to supply values to the process.
 
-### Có nên dùng tệp .env?
+### Should You Use `.env` Files?
 
-Tệp `.env` là một quy ước phổ biến trong nhiều ứng dụng Node.js, nhưng **không nên mặc định rằng Backstage tự đọc mọi tệp `.env`**. Biến chỉ có trong tệp đó khi công cụ khởi chạy hoặc thư viện được cấu hình để nạp nó vào môi trường. Nếu repository có script dùng `dotenv` hoặc một công cụ tương đương, hãy kiểm tra chính xác script đó.
+`.env` files are a common convention in many Node.js applications, but **do not assume Backstage automatically reads every `.env` file**. Variables in that file are only available when the startup tool or a library is configured to load them into the environment. If the repository has a script using `dotenv` or an equivalent tool, inspect that exact script.
 
-Nếu dùng tệp chứa giá trị local:
+If using a file containing local values:
 
-- Đưa tệp vào `.gitignore` và xác nhận Git không theo dõi nó.
-- Giới hạn quyền đọc trên máy phát triển.
-- Chỉ dùng secret thử nghiệm có phạm vi và quyền hạn thấp.
-- Không chia sẻ tệp qua chat, issue hoặc log CI.
-- Xóa hoặc xoay vòng credential nếu tệp bị lộ.
+- Add the file to `.gitignore` and confirm Git is not tracking it.
+- Restrict read permissions on the developer machine.
+- Use only low-scope, low-privilege test secrets.
+- Never share the file in chat, issues, or CI logs.
+- Delete or rotate credentials if the file is exposed.
 
-Tốt hơn hết, dùng secret manager hoặc cơ chế cấp credential riêng của môi trường phát triển khi tổ chức đã cung cấp.
+Even better, use a secret manager or dedicated credential-provisioning mechanism for the development environment if your organization provides one.
 
-## 5. Đưa secret từ tệp được mount vào tiến trình
+## 5. Passing Secrets from Mounted Files into the Process
 
-Một số nền tảng triển khai cấp secret dưới dạng **tệp** thay vì biến môi trường. Ví dụ Kubernetes có thể mount Secret vào một thư mục chỉ đọc trong container:
+Some deployment platforms provide secrets as **files** rather than environment variables. For example, Kubernetes can mount a Secret into a read-only directory inside a container:
 
 ```yaml
 spec:
@@ -152,11 +152,11 @@ spec:
         secretName: backstage-database
 ```
 
-Đây là một đoạn trích manifest minh họa. Kubernetes tạo tệp key tương ứng trong thư mục mount theo nội dung Secret. Cần cấu hình quyền truy cập, service account và chính sách lưu trữ secret phù hợp với cụm thực tế.
+This is an illustrative manifest snippet. Kubernetes creates key files inside the mount directory corresponding to the Secret's contents. Configure access permissions, service accounts, and secret storage policies appropriate for your actual cluster.
 
-**Điểm quan trọng:** cú pháp `${POSTGRES_PASSWORD}` của Backstage đọc giá trị biến môi trường. Nó không tự hiểu rằng phải mở `/run/secrets/database/password` để đọc nội dung tệp. Nếu secret được mount dưới dạng file, cần một bước khởi chạy có chủ đích để đưa giá trị vào tiến trình, hoặc phần mã backend sở hữu secret phải đọc tệp theo cơ chế được thiết kế.
+**Key point:** Backstage's `${POSTGRES_PASSWORD}` syntax reads an environment variable's value. It does not automatically know to open `/run/secrets/database/password` to read file contents. If a secret is mounted as a file, an intentional startup step is needed to pass the value into the process, or the backend code owning the secret must read the file using a designed mechanism.
 
-Ví dụ entrypoint shell cho một secret dạng một dòng:
+Example shell entrypoint for a single-line secret:
 
 ```sh
 #!/bin/sh
@@ -175,62 +175,62 @@ export POSTGRES_PASSWORD
 exec yarn start
 ```
 
-Entrypoint chỉ kiểm tra khả năng đọc tệp, lấy giá trị và chuyển cho tiến trình Backstage. Thông báo lỗi không chứa nội dung secret. Thay `yarn start` bằng command production thật của backend image; đảm bảo image có shell và `cat` hoặc dùng entrypoint tương đương phù hợp với image.
+The entrypoint only checks file readability, retrieves the value, and passes it to the Backstage process. The error message contains no secret contents. Replace `yarn start` with the actual production command of the backend image; ensure the image has a shell and `cat` or use an equivalent entrypoint suited to the image.
 
-Khi dùng cách này:
+When using this approach:
 
-- Không bật `set -x`, không echo biến và không ghi nội dung tệp ra log.
-- Tệp phải được mount read-only, chỉ user chạy backend được đọc nếu nền tảng hỗ trợ.
-- Không tạo bản sao secret trong thư mục source hoặc image layer.
-- Xác định cách cập nhật secret và khởi động lại workload để ứng dụng nhận giá trị mới.
-- Nếu secret nhiều dòng hoặc chứa ký tự đặc biệt, kiểm tra cách đọc, newline và encoding; ví dụ trên dành cho credential một dòng.
+- Do not enable `set -x`, do not echo variables, and do not write file contents to logs.
+- Files must be mounted read-only, readable only by the user running the backend if supported by the platform.
+- Never copy secrets into source directories or image layers.
+- Define how secrets are updated and workloads restarted so the app receives new values.
+- If a secret is multiline or contains special characters, verify reading behavior, newlines, and encoding; the example above is for single-line credentials.
 
-Một lựa chọn khác là để nền tảng inject Secret trực tiếp thành environment variable. Với Kubernetes, cấu hình `env[].valueFrom.secretKeyRef` có thể cấp một key Secret cho biến như `POSTGRES_PASSWORD`. Khi đó Backstage đọc `${POSTGRES_PASSWORD}` mà không cần script đọc file. Chọn cơ chế phù hợp với chính sách bảo mật và vận hành của môi trường.
+Another option is to have the platform inject the Secret directly as an environment variable. In Kubernetes, configuring `env[].valueFrom.secretKeyRef` can supply a Secret key to a variable such as `POSTGRES_PASSWORD`. Backstage then reads `${POSTGRES_PASSWORD}` without needing a file-reading script. Choose the mechanism that aligns with your environment's security and operational policies.
 
-## 6. Dùng secret manager và pipeline CI/CD
+## 6. Using Secret Managers and CI/CD Pipelines
 
-Trong production, secret nên được lưu tại nơi chuyên trách như secret store của nền tảng cloud, Vault hoặc hệ thống quản lý credential do tổ chức vận hành. Pipeline lấy secret theo quyền được cấp và chuyển chúng vào container/runtime khi deploy.
+In production, secrets should be stored in a dedicated system such as a cloud platform's secret store, Vault, or an organization-operated credential management system. Pipelines fetch secrets according to granted permissions and pass them into containers/runtimes during deployment.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A[Secret manager] -->|Cấp credential theo quyền| B[CI/CD hoặc orchestrator]
-    B -->|Environment variable hoặc secret file| C[Backstage backend runtime]
-    D[app-config.yaml có placeholder] --> C
-    C -->|Đọc cấu hình và khởi tạo| E[Database / Git provider / DevOps APIs]
-    F[Frontend browser] -->|Request đã xác thực| C
+    A[Secret manager] -->|Provisions credentials per permissions| B[CI/CD or orchestrator]
+    B -->|Environment variable or secret file| C[Backstage backend runtime]
+    D[app-config.yaml with placeholders] --> C
+    C -->|Reads configuration and initializes| E[Database / Git provider / DevOps APIs]
+    F[Frontend browser] -->|Authenticated request| C
 ```
 
-Ví dụ pipeline có thể khai báo một biến secret được bảo vệ trong phần cấu hình của nền tảng CI, sau đó chuyển nó vào môi trường container. Không đặt giá trị bí mật trực tiếp trong YAML pipeline hoặc command line được lưu trong log.
+For example, a pipeline can declare a protected secret variable in the CI platform's settings and then pass it into the container environment. Never put secret values directly inside pipeline YAML or command lines captured in logs.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-1. **Least privilege:** token chỉ có scope cần thiết cho chức năng của plugin; không dùng một token quản trị chung cho Catalog, Scaffolder và mọi tích hợp.
-2. **Environment separation:** local, test, staging và production dùng credential riêng; secret production không được dùng trong test thông thường.
-3. **Rotation:** có lịch xoay vòng và quy trình cập nhật secret. Nếu ứng dụng đọc cấu hình lúc khởi động, cần rollout/restart phù hợp để tiến trình nhận giá trị mới.
-4. **Audit:** theo dõi ai hoặc workload nào truy cập secret, thời điểm truy cập và thao tác cấp quyền, nhưng không ghi giá trị secret vào audit log.
-5. **Failure handling:** nếu secret thiếu, hết hạn hoặc bị thu hồi, backend cần báo lỗi có kiểm soát và không trả thông tin credential trong HTTP response.
+1. **Least privilege:** tokens only have scopes needed for the plugin's functionality; do not use a single admin token across Catalog, Scaffolder, and all integrations.
+2. **Environment separation:** local, test, staging, and production use separate credentials; production secrets must not be used in routine testing.
+3. **Rotation:** maintain a rotation schedule and secret update procedure. If the app reads configuration at startup, perform an appropriate rollout/restart so the process picks up new values.
+4. **Audit:** track who or which workload accessed a secret, when it was accessed, and permission-granting actions, without writing secret values into audit logs.
+5. **Failure handling:** if a secret is missing, expired, or revoked, the backend must fail in a controlled manner and never return credential details in HTTP responses.
 
-## 7. Phân biệt cấu hình frontend, backend và secret
+## 7. Distinguishing Frontend, Backend, and Secret Configuration
 
-Backstage có cả mã chạy trên trình duyệt lẫn mã chạy trong Node.js backend. Giá trị cấu hình cần được phân loại theo nơi sử dụng và mức độ nhạy cảm.
+Backstage has both code running in the browser and code running in the Node.js backend. Configuration values must be classified by where they are used and their sensitivity level.
 
-| Loại giá trị | Ví dụ | Nơi được phép sử dụng |
+| Value Type | Examples | Where Allowed |
 | --- | --- | --- |
-| Cấu hình công khai | `app.baseUrl`, tên hiển thị portal, public API URL | Frontend và backend khi cần |
-| Cấu hình backend | Host nội bộ, tên database, chế độ kết nối | Backend |
-| Secret | DB password, Git token, OAuth client secret, private key | Backend hoặc tiến trình chuyên trách được cấp quyền |
+| Public configuration | `app.baseUrl`, portal display name, public API URL | Frontend and backend when needed |
+| Backend configuration | Internal host, database name, connection mode | Backend |
+| Secret | DB password, Git token, OAuth client secret, private key | Backend or authorized dedicated process |
 
-Không đưa secret vào biến build-time của frontend, file JavaScript tĩnh, source map, URL query, HTML hoặc response API mà trình duyệt có thể đọc. Một giá trị được đặt trong `app-config.yaml` không tự động trở thành an toàn; cách schema và frontend config được công bố có thể quyết định giá trị nào được gửi xuống browser.
+Never put secrets into frontend build-time variables, static JavaScript files, source maps, URL queries, HTML, or API responses readable by the browser. Placing a value in `app-config.yaml` does not automatically make it safe; how schemas and frontend config are published determines which values get sent to the browser.
 
-Với config schema của plugin Backstage, cần khai báo **visibility** đúng cho từng trường theo cơ chế schema được phiên bản đó hỗ trợ. `frontend` dành cho giá trị được phép công khai cho frontend, `backend` dành cho backend và `secret` đánh dấu giá trị nhạy cảm chỉ được backend sử dụng. Kiểm tra schema của plugin và cơ chế config validation khi thêm trường mới; không dựa vào tên trường như `password` để mặc định rằng nó đã được che hoặc giữ kín.
+With Backstage plugin config schemas, declare the right **visibility** for each field according to the schema mechanism supported by that version: `frontend` for values allowed to be exposed to the frontend, `backend` for backend-only, and `secret` to mark sensitive values usable only by the backend. Check plugin schemas and config validation mechanisms when adding new fields; do not rely on a field name like `password` to assume it is automatically masked or kept private.
 
-Backend plugin nên đọc cấu hình thông qua config/service được Backstage cung cấp và giới hạn nơi sử dụng secret. Không truyền token vào props React hoặc trả token từ endpoint chỉ để frontend gọi trực tiếp Git provider. Frontend nên gọi backend plugin; backend thực hiện request đặc quyền và trả về dữ liệu đã lọc.
+Backend plugins should read configuration through the config/services provided by Backstage and limit where secrets are used. Never pass tokens into React props or return tokens from endpoints just so the frontend can call a Git provider directly. The frontend should call a backend plugin; the backend makes privileged requests and returns filtered data.
 
-## 8. Ví dụ cấu hình một portal theo môi trường
+## 8. Example Environment-Specific Portal Configuration
 
-Giả sử portal có hai môi trường: local và production. Cấu hình cơ sở chứa các giá trị dùng chung và placeholder cho những giá trị do runtime cấp:
+Suppose a portal has two environments: local and production. The base configuration holds shared values and placeholders for runtime-supplied values:
 
 ```yaml
 # app-config.yaml
@@ -261,31 +261,31 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Giá trị URL trong local có thể trỏ tới `localhost`; production dùng domain portal và backend đã cấu hình DNS/TLS. Cấu hình database và token được cấp riêng ở từng môi trường. Không nên để cùng một Git token hoặc database password dùng cho mọi môi trường.
+Local URL values can point to `localhost`; production uses the portal and backend domains configured with DNS/TLS. Database settings and tokens are provisioned separately per environment. Do not reuse the same Git token or database password across every environment.
 
-Tệp production có thể chỉ ghi đè những giá trị không nhạy cảm hoặc khác biệt theo môi trường, chẳng hạn URL công khai hoặc chế độ triển khai. Credential vẫn được đưa vào bằng secret manager/environment thay vì ghi trực tiếp trong tệp override.
+The production file can override only non-sensitive or environment-specific values, such as public URLs or deployment modes. Credentials are still injected via a secret manager/environment instead of being written directly in the override file.
 
-Khi ghép nhiều cấu hình, xác minh rằng các giá trị liên quan khớp nhau: `app.baseUrl` phải là địa chỉ frontend thực tế; `backend.baseUrl` phải là địa chỉ backend mà app sử dụng; `backend.cors.origin` phải cho phép đúng origin của frontend. CORS không thay thế authentication hoặc authorization.
+When combining multiple configurations, verify that related values align: `app.baseUrl` must be the actual frontend address; `backend.baseUrl` must be the backend address used by the app; `backend.cors.origin` must allow the exact frontend origin. CORS does not replace authentication or authorization.
 
-## 9. Kiểm tra cấu hình mà không làm lộ secret
+## 9. Validating Configuration Without Exposing Secrets
 
-Trước khi khởi động production, kiểm tra cấu hình và sự hiện diện của biến bắt buộc. Có thể dùng command kiểm tra config của Backstage CLI nếu repository có hỗ trợ:
+Before starting production, validate configuration and the presence of required variables. You can use the Backstage CLI config check command if supported by the repository:
 
 ```bash
 yarn backstage-cli config:check
 ```
 
-Lệnh và phạm vi validation phụ thuộc phiên bản CLI, package và schema được cài đặt. Ngoài validation, hãy kiểm tra tiến trình có thể kết nối database/provider bằng health check hoặc smoke test không tiết lộ credential.
+Commands and validation scope depend on the installed CLI version, packages, and schemas. Beyond validation, verify that the process can connect to databases/providers via health checks or smoke tests that do not expose credentials.
 
-**Cách kiểm tra an toàn:**
+**Safe verification practices:**
 
-- Kiểm tra một biến bắt buộc có được đặt hay không bằng điều kiện shell, không in giá trị của nó.
-- Xác nhận file secret tồn tại và tiến trình có quyền đọc, chỉ log tên file hoặc trạng thái lỗi.
-- Kiểm tra lỗi xác thực từ provider bằng status/mã lỗi và correlation ID, không log request header hoặc body chứa token.
-- Giữ log cấu hình ở mức đã lọc; không dump toàn bộ `process.env`, `ConfigReader` hoặc đối tượng connection.
-- Kiểm tra `git status` và `.gitignore` để tránh vô tình đưa `.env`, tệp secret hoặc file override nhạy cảm vào commit.
+- Check whether a required variable is set using a shell conditional, without printing its value.
+- Confirm secret files exist and the process has read permission, logging only the filename or error state.
+- Check provider authentication errors using status/error codes and correlation IDs, without logging request headers or bodies containing tokens.
+- Keep configuration logs filtered; never dump all of `process.env`, `ConfigReader`, or connection objects.
+- Check `git status` and `.gitignore` to avoid accidentally committing `.env`, secret files, or sensitive override files.
 
-Ví dụ kiểm tra sự hiện diện của biến trong Bash:
+Example checking variable presence in Bash:
 
 ```bash
 if [ -z "${POSTGRES_PASSWORD:-}" ]; then
@@ -294,73 +294,73 @@ if [ -z "${POSTGRES_PASSWORD:-}" ]; then
 fi
 ```
 
-Đoạn kiểm tra chỉ đưa ra trạng thái thiếu biến. Không dùng `echo "$POSTGRES_PASSWORD"`, `printenv` hoặc lệnh dump environment trong log CI.
+This check only reports the missing-variable state. Never use `echo "$POSTGRES_PASSWORD"`, `printenv`, or environment-dump commands in CI logs.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Backstage báo thiếu biến cấu hình | Shell/container chưa cấp biến hoặc tên placeholder sai | So sánh tên biến trong YAML với cấu hình runtime; kiểm tra sự hiện diện mà không in giá trị |
-| Secret file tồn tại nhưng config vẫn báo thiếu biến | Backstage không tự đọc file thành biến môi trường | Dùng `secretKeyRef`, entrypoint đọc file hoặc code đọc file có kiểm soát |
-| Chạy local được nhưng container lỗi | Biến chỉ tồn tại trong shell local, chưa được truyền vào container | Kiểm tra environment của container và manifest deployment |
-| Cấu hình production bị ghi đè ngoài dự kiến | Thứ tự nạp các tệp `--config` không đúng hoặc giá trị bị override | Kiểm tra danh sách và thứ tự config source |
-| Database từ chối kết nối | Host/user/password/database sai, network policy hoặc DB chưa sẵn sàng | Kiểm tra kết nối, secret version, firewall và trạng thái DB; không in password |
-| Git provider trả `401` hoặc `403` | Token sai, hết hạn hoặc thiếu scope | Xoay vòng/cấp token đúng quyền và xác nhận backend nhận secret mới |
-| Secret vừa cập nhật nhưng ứng dụng vẫn dùng giá trị cũ | Tiến trình giữ config đã nạp lúc khởi động hoặc secret mount chưa cập nhật | Thực hiện rollout/restart theo cơ chế triển khai và xác minh version secret |
-| Secret xuất hiện trong log | Debug log hoặc script đã in biến/request header | Loại bỏ log, hạn chế truy cập log, xoay vòng credential đã lộ và kiểm tra lịch sử lưu trữ |
-| Giá trị secret bị sai khi đọc từ file | Newline, encoding hoặc nội dung nhiều dòng không được xử lý đúng | Xác nhận định dạng file và cách đọc; kiểm thử bằng secret thử nghiệm |
-| Frontend có thể đọc token | Secret bị khai báo/đánh dấu sai visibility hoặc được trả qua API | Chuyển xử lý sang backend, sửa config schema và thu hồi token đã lộ |
+| Backstage reports missing config variable | Shell/container did not supply variable or placeholder name is wrong | Compare variable names in YAML with runtime settings; check presence without printing values |
+| Secret file exists but config still reports missing variable | Backstage does not automatically read files into environment variables | Use `secretKeyRef`, a file-reading entrypoint, or controlled file-reading code |
+| Works locally but container fails | Variables exist only in the local shell, not passed into the container | Check container environment and deployment manifest |
+| Production config gets overridden unexpectedly | Incorrect order of `--config` files or overridden values | Check list and order of config sources |
+| Database refuses connection | Wrong host/user/password/database, network policy, or DB not ready | Check connectivity, secret version, firewall, and DB status; never print passwords |
+| Git provider returns `401` or `403` | Invalid, expired, or under-scoped token | Rotate/issue properly scoped token and verify backend receives new secret |
+| Secret just updated but app still uses old value | Process keeps config loaded at startup or secret mount has not updated | Perform rollout/restart per deployment mechanism and verify secret version |
+| Secret appears in logs | Debug logging or script printed variables/request headers | Remove logs, restrict log access, rotate exposed credential, and check retention history |
+| Secret value corrupted when read from file | Newlines, encoding, or multiline content mishandled | Verify file format and reading method; test with a dummy secret |
+| Frontend can read token | Secret declared/marked with wrong visibility or returned via API | Move handling to backend, fix config schema, and revoke exposed token |
 
-### Phân tích một tình huống
+### Case Analysis
 
-Backend chạy local kết nối PostgreSQL thành công, nhưng sau khi deploy lên Kubernetes lại báo thiếu `POSTGRES_PASSWORD`. `app-config.yaml` đã chứa `${POSTGRES_PASSWORD}`, còn Secret đã được tạo trong cluster.
+The backend connects to PostgreSQL successfully when run locally, but after deploying to Kubernetes it reports `POSTGRES_PASSWORD` is missing. `app-config.yaml` already contains `${POSTGRES_PASSWORD}`, and the Secret has been created in the cluster.
 
-Hãy xác minh từng ranh giới:
+Verify each boundary:
 
-1. Secret có đúng namespace với workload không?
-2. Pod spec đã khai báo `env.valueFrom.secretKeyRef` hoặc mount Secret volume chưa?
-3. Nếu mount file, entrypoint có đọc đúng đường dẫn và export biến trước khi chạy Backstage không?
-4. Container chạy bằng user nào và user đó có quyền đọc file không?
-5. Tên key Secret và tên biến môi trường có khớp với cách ánh xạ không?
+1. Is the Secret in the same namespace as the workload?
+2. Does the Pod spec declare `env.valueFrom.secretKeyRef` or mount the Secret volume?
+3. If mounting a file, does the entrypoint read the exact path and export the variable before running Backstage?
+4. Which user does the container run as, and does that user have permission to read the file?
+5. Do the Secret key name and environment variable name match the mapping?
 
-Không cần đọc hoặc in giá trị mật khẩu để trả lời những câu hỏi này. Khi biến đã được cấp, kiểm tra kết nối database bằng health check và log lỗi đã loại bỏ thông tin nhạy cảm.
+You do not need to read or print the password value to answer these questions. Once the variable is supplied, verify database connectivity using health checks and sanitized error logs.
 
-## 11. Bài thực hành
+## 11. Hands-On Exercise
 
-Thực hành trên môi trường local hoặc staging được phép sử dụng, với credential thử nghiệm có quyền hạn tối thiểu:
+Practice in an authorized local or staging environment using least-privilege test credentials:
 
-1. Mở `app-config.yaml` và xác định các giá trị phụ thuộc môi trường như base URL, database host và Git provider token.
-2. Thay giá trị nhạy cảm đang ghi trực tiếp (nếu có trong môi trường thử nghiệm) bằng placeholder `${TEN_BIEN}`; không chỉnh sửa credential production.
-3. Cấp các biến không nhạy cảm từ shell và cấp credential qua secret manager hoặc cơ chế secret của môi trường.
-4. Khởi chạy Backstage bằng script thực tế của repository; xác nhận backend đọc cấu hình và kết nối được dịch vụ cần thiết.
-5. Tạo một secret file thử nghiệm, mount read-only vào container hoặc môi trường mô phỏng, rồi kiểm tra cách entrypoint cấp biến cho tiến trình. Không log nội dung file.
-6. Xác nhận secret không xuất hiện trong frontend bundle, HTTP response, Git diff hoặc log.
-7. Thay đổi một biến môi trường không nhạy cảm để kiểm tra cấu hình theo môi trường và xác nhận tiến trình nhận đúng giá trị.
-8. Xoay vòng credential thử nghiệm, thực hiện restart/rollout cần thiết và xác minh tích hợp hoạt động bằng health check.
+1. Open `app-config.yaml` and identify environment-dependent values such as base URL, database host, and Git provider token.
+2. Replace any hardcoded sensitive values (if present in the test environment) with `${VAR_NAME}` placeholders; never modify production credentials.
+3. Supply non-sensitive variables from the shell and supply credentials via a secret manager or the environment's secret mechanism.
+4. Start Backstage using the repository's actual script; confirm the backend reads configuration and connects to required services.
+5. Create a test secret file, mount it read-only into a container or simulated environment, and verify how the entrypoint provides the variable to the process. Do not log file contents.
+6. Verify that secrets do not appear in the frontend bundle, HTTP responses, Git diffs, or logs.
+7. Change a non-sensitive environment variable to test environment-specific configuration and verify the process receives the expected value.
+8. Rotate the test credential, perform the necessary restart/rollout, and verify the integration works via health checks.
 
-Ghi nhận kết quả theo bảng:
+Record results in the table:
 
-| Hạng mục | Nguồn cung cấp | Cách xác minh | Kết quả |
+| Item | Provisioning Source | Verification Method | Result |
 | --- | --- | --- | --- |
-| Frontend base URL | Biến môi trường | Kiểm tra URL được cấu hình và truy cập đúng | ... |
-| Database password | Secret manager hoặc secret file | Kiểm tra kết nối, không hiển thị password | ... |
-| Git provider token | Secret manager / environment | Smoke test tích hợp backend | ... |
-| Secret visibility | Backend config schema | Kiểm tra frontend bundle và response | ... |
-| Secret rotation | Secret store + rollout | Xác minh backend dùng credential mới | ... |
+| Frontend base URL | Environment variable | Verify configured URL and proper access | ... |
+| Database password | Secret manager or secret file | Check connectivity without displaying password | ... |
+| Git provider token | Secret manager / environment | Backend integration smoke test | ... |
+| Secret visibility | Backend config schema | Inspect frontend bundle and responses | ... |
+| Secret rotation | Secret store + rollout | Verify backend uses new credential | ... |
 
-## 12. Checklist và tiêu chí hoàn thành
+## 12. Checklist and Completion Criteria
 
-Trước khi đưa cấu hình Backstage vào production, hãy xác nhận:
+Before promoting Backstage configuration to production, confirm:
 
-- [ ] `app-config.yaml` chỉ chứa cấu hình cơ sở và placeholder, không chứa secret thực.
-- [ ] Tên placeholder khớp với biến được cấp trong local, container và pipeline.
-- [ ] Các tệp config được nạp theo đúng thứ tự; giá trị theo môi trường đã được xác minh.
-- [ ] Secret được lấy từ secret manager hoặc cơ chế lưu trữ phù hợp, với quyền truy cập tối thiểu.
-- [ ] Nếu dùng secret file, entrypoint hoặc code sở hữu secret đọc đúng file; không giả định Backstage tự đọc nội dung file qua `${VAR}`.
-- [ ] Secret không được công bố xuống frontend, bundle, source map hoặc endpoint công khai.
-- [ ] Config schema khai báo visibility phù hợp và backend plugin chỉ sử dụng secret ở nơi cần thiết.
-- [ ] Log, CI output và lỗi HTTP không tiết lộ credential.
-- [ ] Có quy trình xoay vòng và restart/rollout để tiến trình nhận secret mới.
-- [ ] `.env`, tệp secret và cấu hình local nhạy cảm không bị Git theo dõi.
+- [ ] `app-config.yaml` contains only base configuration and placeholders, never real secrets.
+- [ ] Placeholder names match variables provided locally, in containers, and in pipelines.
+- [ ] Config files load in the right order; environment-specific values are verified.
+- [ ] Secrets are retrieved from a secret manager or appropriate storage with least-privilege access.
+- [ ] If using secret files, the entrypoint or secret-owning code reads the right file; do not assume Backstage reads file contents automatically via `${VAR}`.
+- [ ] Secrets are not exposed to the frontend, bundles, source maps, or public endpoints.
+- [ ] Config schemas declare appropriate visibility, and backend plugins use secrets only where needed.
+- [ ] Logs, CI output, and HTTP errors do not disclose credentials.
+- [ ] A rotation and restart/rollout procedure exists so processes pick up new secrets.
+- [ ] `.env`, secret files, and sensitive local configuration are not tracked by Git.
 
-Người học hoàn thành chủ đề **Cấu hình — Truyền giá trị từ biến môi trường hoặc tệp bí mật** khi có thể giải thích cách Backstage thay thế `${TEN_BIEN}`, tự cấu hình được biến theo môi trường, phân biệt biến môi trường với secret file, và chứng minh credential chỉ đến đúng backend runtime. Đây là nền tảng để tích hợp an toàn Software Catalog, Software Templates, TechDocs, Git provider và các công cụ DevOps trong **DEVOPS_BACKSTAGE**.
+Learners complete the topic **Configuration — Passing Values from Environment Variables or Secret Files** when they can explain how Backstage substitutes `${VAR_NAME}`, configure environment-specific variables themselves, distinguish environment variables from secret files, and demonstrate that credentials reach only the backend runtime. This is the foundation for safely integrating the Software Catalog, Software Templates, TechDocs, Git providers, and DevOps tools in **DEVOPS_BACKSTAGE**.

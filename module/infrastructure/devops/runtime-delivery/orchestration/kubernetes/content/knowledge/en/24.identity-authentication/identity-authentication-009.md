@@ -1,89 +1,89 @@
-# Phân biệt xác thực Kubernetes API với xác thực người dùng của ứng dụng
+# Distinguishing Kubernetes API Authentication from Application User Authentication
 
-Một nhân viên dùng `kubectl get pods -n orders` và nhận được danh sách Pod trong cluster. Sau đó, họ mở ứng dụng `https://orders.example.invalid` nhưng nhận HTTP `401 Unauthorized` khi gọi API đọc đơn hàng. Một trường hợp khác: người dùng đăng nhập vào ứng dụng thành công, có quyền xem đơn hàng của mình, nhưng ứng dụng bị lỗi `403 Forbidden` khi cố tạo ConfigMap trên Kubernetes.
+An employee runs `kubectl get pods -n orders` and gets the list of Pods in the cluster. Next, they open the application `https://orders.example.invalid` and receive HTTP `401 Unauthorized` when calling the API to read orders. Another case: a user logs into the app successfully and is permitted to view their own orders, yet the app fails with `403 Forbidden` when attempting to create a ConfigMap in Kubernetes.
 
-Đây không nhất thiết là lỗi cấu hình. **Kubernetes API và API nghiệp vụ của ứng dụng là hai ranh giới tin cậy và hai hệ thống xác thực/phân quyền khác nhau.** Cùng một người có thể được cấp quyền ở một hệ thống nhưng không có quyền ở hệ thống còn lại. Ngay cả khi cả hai dùng chung một Identity Provider (IdP) như hệ thống OIDC của doanh nghiệp, **token, audience, client, scope, group/role và nơi thực thi chính sách** vẫn có thể khác nhau.
+This is not necessarily a misconfiguration. **The Kubernetes API and the application's business API are two separate trust boundaries and two distinct authentication/authorization systems.** The same person may hold permissions in one system while lacking them in the other. Even when both share one Identity Provider (IdP) such as a corporate OIDC system, **tokens, audiences, clients, scopes, groups/roles, and enforcement points** can still differ.
 
-> **Xác thực Kubernetes API trả lời “principal nào đang gọi kube-apiserver?”. Xác thực ứng dụng trả lời “người dùng hoặc service client nào đang gọi API nghiệp vụ?”. Kubernetes RBAC kiểm soát thao tác trên tài nguyên Kubernetes; quyền nghiệp vụ như xem đơn hàng, duyệt thanh toán hoặc quản lý dữ liệu khách hàng phải được kiểm soát ở ứng dụng hoặc hệ thống authorization được ủy quyền rõ ràng.**
+> **Kubernetes API authentication answers "which principal is calling kube-apiserver?". Application authentication answers "which end user or service client is calling the business API?". Kubernetes RBAC governs actions on Kubernetes resources; business permissions like viewing orders, approving payments, or managing customer records must be enforced inside the application or an explicitly delegated authorization system.**
 
-Bài thuộc chương **Danh tính và xác thực** của mô-đun Kubernetes, gắn với cơ chế điều phối Pod, Deployment, Service, networking, storage, RBAC và autoscaling. Mục tiêu là vận hành workload theo trạng thái mong muốn mà vẫn **tách biệt danh tính quản trị cluster, danh tính workload và danh tính người dùng cuối**, tránh nhầm Kubernetes ServiceAccount với tài khoản người dùng ứng dụng.
+This lesson belongs to the **Identity and Authentication** chapter of the Kubernetes module, connecting with orchestration across Pods, Deployments, Services, networking, storage, RBAC, and autoscaling. The objective is operating workloads by desired state while **keeping cluster admin identities, workload identities, and end-user identities cleanly separated**, avoiding confusing Kubernetes ServiceAccounts with application user accounts.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Phân biệt **authentication (AuthN)**, **authorization (AuthZ)** và **admission** tại Kubernetes API với AuthN/AuthZ tại ứng dụng.
-- Mô tả luồng `kubectl → kube-apiserver` qua kubeconfig, chứng chỉ client, bearer token hoặc exec credential plugin, sau đó qua authorizer và admission.
-- Hiểu vai trò của **ServiceAccount**, projected bound token, `audience`, `expiration` và vì sao workload identity **không phải** end-user identity.
-- Phân biệt **OAuth 2.0**, **OpenID Connect (OIDC)**, access token, ID token, session cookie và JWT validation ở ứng dụng.
-- Nhận diện nơi đặt chính sách: RBAC Kubernetes, Gateway/Ingress authentication, ứng dụng hoặc policy engine nghiệp vụ.
-- Giải thích đúng `401`/`403` trong từng lớp, tránh quy sai lỗi ứng dụng cho Kubernetes RBAC và ngược lại.
-- Thiết kế quyền tối thiểu cho Pod chỉ gọi ứng dụng nội bộ hoặc cần gọi Kubernetes API.
-- Thực hành trong namespace thử nghiệm: quan sát quyền Kubernetes bằng `kubectl auth can-i` và kiểm tra độc lập một HTTP endpoint **mô phỏng** AuthN ứng dụng, không dùng token thật.
-- Xử lý rủi ro token reuse, token audience confusion, identity spoofing, proxy headers, audit và credential leakage.
+- Distinguish Kubernetes API **authentication (AuthN)**, **authorization (AuthZ)**, and **admission** from application AuthN/AuthZ.
+- Trace the `kubectl → kube-apiserver` flow via kubeconfig, client certificates, bearer tokens, or exec credential plugins, followed by authorizers and admission.
+- Understand **ServiceAccounts**, projected bound tokens, `audience`, `expiration`, and why workload identity **is not** end-user identity.
+- Distinguish **OAuth 2.0**, **OpenID Connect (OIDC)**, access tokens, ID tokens, session cookies, and JWT validation inside applications.
+- Identify where policies belong: Kubernetes RBAC, Gateway/Ingress authentication, application code, or business policy engines.
+- Interpret `401`/`403` accurately per layer, avoiding blaming Kubernetes RBAC for application errors and vice versa.
+- Design least privilege for Pods calling only internal apps vs. Pods needing to call the Kubernetes API.
+- Practice in a test namespace: inspect Kubernetes permissions with `kubectl auth can-i` and independently test an HTTP endpoint **simulating** app AuthN using zero real tokens.
+- Mitigate risks of token reuse, token audience confusion, identity spoofing, proxy headers, auditing, and credential leakage.
 
-## 1. Hai ranh giới tin cậy trên cùng một cluster
+## 1. Two Trust Boundaries on the Same Cluster
 
 ~~~mermaid
 flowchart LR
-    H["Nhân viên / kubectl"] -->|"kubeconfig + credentials"| K["Kubernetes API server"]
+    H["Employee / kubectl"] -->|"kubeconfig + credentials"| K["Kubernetes API server"]
     K --> KA["K8s AuthN → AuthZ/RBAC → Admission"]
     KA --> OBJ["Pods, Deployments, Secrets, RBAC..."]
-    U["Người dùng trình duyệt"] -->|"OIDC login / session / app access token"| EDGE["Ingress / Gateway / LB"]
+    U["Browser user"] -->|"OIDC login / session / app access token"| EDGE["Ingress / Gateway / LB"]
     EDGE --> APP["Orders application API"]
-    APP --> AA["App AuthN + AuthZ<br/>đơn hàng, tài khoản, tenant"]
+    APP --> AA["App AuthN + AuthZ<br/>orders, accounts, tenant"]
     AA --> DB["Business database"]
-    APP -.->|"Nếu cần Kubernetes API:<br/>workload identity riêng"| K
+    APP -.->|"If Kubernetes API needed:<br/>separate workload identity"| K
 ~~~
 
-Có thể cả người quản trị Kubernetes và người dùng ứng dụng đều đăng nhập qua **cùng một IdP doanh nghiệp**. Điều đó **không tự nối quyền** giữa hai hệ thống: API server cần cấu hình trình xác thực phù hợp; ứng dụng cũng cần tự cấu hình OIDC/token/session validation và kiểm tra quyền nghiệp vụ.
+Both Kubernetes administrators and application end users may log in via the **same corporate IdP**. That **does not automatically bridge permissions** between the two systems: the API server requires its own configured authenticators; the application likewise needs its own OIDC/token/session validation and business permission checks.
 
-### 1.1. So sánh theo câu hỏi thực tế
+### 1.1. Comparison by Practical Questions
 
-| Câu hỏi | Kubernetes API | API ứng dụng |
+| Question | Kubernetes API | Application API |
 | --- | --- | --- |
-| Endpoint được gọi | `https://kube-apiserver:6443` hoặc endpoint quản lý cluster | `https://orders.example.invalid/api/orders` |
-| Ai là principal? | Người dùng/nhóm, ServiceAccount hoặc danh tính được API server công nhận | End user, mobile client, backend service, machine identity của ứng dụng |
-| Credential | Client certificate, bearer token, kubeconfig exec plugin, webhook/OIDC theo cấu hình | Session cookie, OAuth/OIDC token, mTLS service identity hoặc cơ chế app được thiết kế |
-| Ai xác thực? | **kube-apiserver authentication chain** | App, auth middleware, API gateway/IdP integration theo kiến trúc |
-| Ai quyết định quyền? | RBAC hoặc authorizer khác do cluster cấu hình | Quyền nghiệp vụ, scopes/roles/ownership/tenant policy |
-| Quyền ví dụ | `get pods`, `create deployments`, `get secrets` | `orders.read`, `orders.approve`, chỉ xem đơn của mình |
-| Tài nguyên kiểm soát | API objects và các Kubernetes subresources | Business resources, records, functions và domain operations |
-| Audit | Kubernetes API audit logs và controller logs theo cấu hình | Application/auth gateway/IdP audit theo chính sách |
-| 401/403 | Token/identity không hợp lệ hoặc API principal thiếu quyền; còn tùy anonymous/authenticator/admission | Chưa đăng nhập/token không hợp lệ hoặc user thiếu quyền nghiệp vụ |
+| Endpoint called | `https://kube-apiserver:6443` or cluster management endpoint | `https://orders.example.invalid/api/orders` |
+| Who is the principal? | User/group, ServiceAccount, or identity recognized by API server | End user, mobile client, backend service, app machine identity |
+| Credential | Client certificate, bearer token, kubeconfig exec plugin, webhook/OIDC per config | Session cookie, OAuth/OIDC token, mTLS service identity, or app-designed auth |
+| Who authenticates? | **kube-apiserver authentication chain** | App, auth middleware, API gateway/IdP integration per architecture |
+| Who decides permissions? | RBAC or another cluster-configured authorizer | Business permissions, scopes/roles/ownership/tenant policy |
+| Example permissions | `get pods`, `create deployments`, `get secrets` | `orders.read`, `orders.approve`, view only own orders |
+| Controlled resources | API objects and Kubernetes subresources | Business resources, records, functions, and domain operations |
+| Audit | Kubernetes API audit logs and controller logs per config | Application/auth gateway/IdP audit per policy |
+| 401/403 | Invalid token/identity or API principal lacks rights; varies by anonymous/authenticator/admission | Unauthenticated/invalid token or user lacks business permission |
 
-**Kubernetes RBAC không tự chặn HTTP request tới một Service ClusterIP**, còn đăng nhập ứng dụng thành công không tự cấp quyền gọi `kubectl`.
+**Kubernetes RBAC does not block HTTP requests to a ClusterIP Service**, and logging into an app does not grant permission to run `kubectl`.
 
-### 1.2. Ba loại danh tính nên ghi riêng trong sơ đồ
+### 1.2. Three Identities to Track Separately in Diagrams
 
-| Danh tính | Ví dụ | Phạm vi |
+| Identity | Example | Scope |
 | --- | --- | --- |
-| **Cluster administrator/operator identity** | User trong kubeconfig dùng exec plugin SSO | Kubernetes API verbs/resources theo authorizer |
-| **Workload identity** | `system:serviceaccount:orders:orders-reader` | Quyền Pod/app gọi Kubernetes API hoặc external service qua federation tương ứng |
-| **Application end-user identity** | `sub=customer-42` của IdP riêng cho ứng dụng | Quyền xem/sửa dữ liệu nghiệp vụ sau AuthN/AuthZ |
+| **Cluster administrator/operator identity** | User in kubeconfig using SSO exec plugin | Kubernetes API verbs/resources per authorizer |
+| **Workload identity** | `system:serviceaccount:orders:orders-reader` | Pod/app rights calling the Kubernetes API or external services via matching federation |
+| **Application end-user identity** | `sub=customer-42` from app-specific IdP | Rights to read/modify business data after AuthN/AuthZ |
 
-Nếu một backend cần **vừa** xử lý user request **vừa** gọi Kubernetes API, nó có **hai bối cảnh danh tính** cần quản lý: user identity cho nghiệp vụ và workload/service identity cho hạ tầng. Không gộp chúng thành “token của Pod”.
+If a backend must **both** handle user requests **and** call the Kubernetes API, it manages **two distinct identity contexts**: end-user identity for business logic and workload/service identity for infrastructure. Never merge them into "the Pod's token."
 
-## 2. Xác thực (AuthN) khác phân quyền (AuthZ)
+## 2. Authentication (AuthN) Differs from Authorization (AuthZ)
 
-**Authentication** xác định principal đang gọi là ai; **authorization** xác định principal ấy có được phép thực hiện một thao tác cụ thể hay không.
+**Authentication** determines who the calling principal is; **authorization** determines whether that principal is allowed to perform a specific operation.
 
 ~~~text
 Authentication (AuthN):
-  "Token/chứng chỉ này thuộc principal nào?"
+  "Which principal does this token/certificate belong to?"
 
 Authorization (AuthZ):
-  "Principal đó có được làm hành động X trên tài nguyên Y
-   trong namespace/tenant Z hay không?"
+  "Is that principal allowed to perform action X on resource Y
+   within namespace/tenant Z?"
 ~~~
 
-Ví dụ:
+Examples:
 
-- Người dùng `alice` được API server xác thực nhưng không có RBAC `delete pods` trong namespace `production` → **AuthN thành công, AuthZ từ chối**.
-- Người dùng `customer-42` có session ứng dụng hợp lệ nhưng truy cập đơn hàng của `customer-99` → **AuthN thành công, AuthZ nghiệp vụ phải từ chối**.
-- Một request không có token được app chấp nhận ở `/health` nhưng bị từ chối ở `/orders` → route công khai không đồng nghĩa toàn app bỏ xác thực.
+- User `alice` authenticates to the API server yet lacks RBAC `delete pods` in `production` → **AuthN succeeds, AuthZ denies**.
+- User `customer-42` holds a valid app session yet tries to read `customer-99`'s order → **AuthN succeeds, business AuthZ must deny**.
+- A tokenless request succeeds on `/health` yet is rejected on `/orders` → a public route does not mean the entire app skips authentication.
 
-### 2.1. Thêm một lớp riêng ở Kubernetes: admission
+### 2.1. An Extra Layer in Kubernetes: Admission
 
-Kubernetes API có thêm **admission control** sau các bước xác thực/phân quyền phù hợp, áp dụng cho các thao tác API được hỗ trợ. Admission có thể **mutate** hoặc **validate/reject** object, chẳng hạn yêu cầu Pod dùng image được duyệt hoặc cấm privileged containers.
+The Kubernetes API adds **admission control** after relevant authentication/authorization steps for supported API operations. Admission can **mutate** or **validate/reject** objects, such as requiring approved image registries or forbidding privileged containers.
 
 ~~~mermaid
 flowchart LR
@@ -96,29 +96,29 @@ flowchart LR
     A -.->|"Validation failed"| DENY
 ~~~
 
-**Admission không thay authentication của ứng dụng.** Một Pod thỏa Pod Security Admission không có nghĩa business endpoint của Pod đã bảo vệ user data. Tương tự, một HTTP 403 do app phát ra không nói gì về Kubernetes admission.
+**Admission does not replace application authentication.** A Pod passing Pod Security Admission does not mean the Pod's business endpoints protect user data. Similarly, an HTTP 403 emitted by an app says nothing about Kubernetes admission.
 
-### 2.2. Không đoán lỗi chỉ từ status code
+### 2.2. Never Guess Failure Causes from Status Codes Alone
 
-| Biểu hiện | Gợi ý | Không nên kết luận vội |
+| Symptom | Clue | Do Not Jump to Conclusions |
 | --- | --- | --- |
-| `kubectl` báo `Unauthorized` | Credential API server không hợp lệ/hết hạn hoặc authentication không thành công | Không phải “người dùng ứng dụng chưa đăng nhập” |
-| `kubectl` báo `Forbidden` | Kubernetes authorizer không cho thao tác hoặc cơ chế từ chối khác | Không tự đồng nghĩa token chưa hợp lệ |
-| HTTP `401` trên `/api/orders` | App/gateway yêu cầu đăng nhập hoặc token không hợp lệ | Không tự nghĩa Kubernetes RBAC thiếu |
-| HTTP `403` trên `/api/orders/123` | App/gateway từ chối quyền trên resource | Không tự nghĩa API server từ chối `get pods` |
-| HTTP `503` từ Gateway | Upstream/service/readiness/networking có thể lỗi | Không nhất thiết liên quan AuthN |
-| `kubectl port-forward` bị `Forbidden` | Quyền Kubernetes API/subresource portforward thiếu | Không chứng minh ứng dụng đã xác thực đúng |
+| `kubectl` reports `Unauthorized` | API server credential invalid/expired or authentication failed | Not "the app user isn't logged in" |
+| `kubectl` reports `Forbidden` | Kubernetes authorizer or other mechanism denied the action | Does not mean the token is invalid |
+| HTTP `401` on `/api/orders` | App/gateway requires login or token is invalid | Does not mean Kubernetes RBAC is missing |
+| HTTP `403` on `/api/orders/123` | App/gateway denied access to the resource | Does not mean API server denied `get pods` |
+| HTTP `503` from Gateway | Upstream/service/readiness/networking may be failing | Not necessarily related to AuthN |
+| `kubectl port-forward` returns `Forbidden` | Missing Kubernetes API/`portforward` subresource permission | Does not prove the app authenticated properly |
 
-Một số API server bật/giới hạn **anonymous authentication**. Request không có credential có thể bị từ chối ở bước AuthN hoặc được nhận là `system:anonymous` rồi bị từ chối ở AuthZ; vì vậy `401`/`403` còn tùy cấu hình. Khi debug phải biết **lớp nào trả status** và ai là principal.
+Some API servers enable/limit **anonymous authentication**. Requests without credentials may fail at AuthN or resolve to `system:anonymous` and fail at AuthZ; thus `401`/`403` depends on configuration. When debugging, identify **which layer returned the status** and who the principal is.
 
-## 3. Luồng người dùng/operator gọi Kubernetes API
+## 3. Flow of a Human/Operator Calling the Kubernetes API
 
-### 3.1. kubeconfig không phải tài khoản ứng dụng
+### 3.1. `kubeconfig` Is Not an Application Account
 
-`kubeconfig` mô tả các mục **cluster**, **user**, **context**:
+`kubeconfig` defines **clusters**, **users**, and **contexts**:
 
 ~~~yaml
-# CẤU TRÚC MINH HỌA; không phải credential thật
+# ILLUSTRATIVE STRUCTURE; not real credentials
 apiVersion: v1
 kind: Config
 clusters:
@@ -142,11 +142,11 @@ contexts:
 current-context: sandbox-operator
 ~~~
 
-**Đây là dữ liệu giả**, không chạy được nếu thiếu helper và CA hợp lệ. `users[].name` trong kubeconfig là **tên tham chiếu nội bộ của kubeconfig**, không tự là username mà API server sẽ xác thực. Principal thực tế được xác định từ credential/chứng chỉ/token sau khi được API server xác thực.
+**This is mock data**, non-functional without a valid helper and CA. `users[].name` in kubeconfig is an **internal kubeconfig reference name**, not guaranteed to be the username authenticated by the API server. The actual principal comes from the certificate/token once validated by the API server.
 
-Một exec credential plugin có thể giúp người dùng lấy token ngắn hạn qua SSO/OIDC, nhưng lệnh plugin phải đến từ nguồn tin cậy; kubeconfig có thể chứa **thông tin đăng nhập hoặc lệnh sẽ được thực thi trên máy người dùng**. Không mở kubeconfig không rõ nguồn và không đưa token vào ticket/log.
+An exec credential plugin can fetch short-lived tokens via SSO/OIDC, yet the plugin command must come from a trusted source; kubeconfigs can contain **credentials or commands executed on the user's machine**. Never open untrusted kubeconfigs and never paste tokens into tickets/logs.
 
-### 3.2. Quy trình request thường gặp
+### 3.2. Typical Request Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -157,38 +157,38 @@ sequenceDiagram
     participant Authz as Kubernetes authorizer
     participant Store as API resource
     Dev->>K: kubectl get pods -n team-a
-    K-->>IdP: exec auth helper / login nếu cần
-    IdP-->>K: Credential phù hợp cho cluster
+    K-->>IdP: exec auth helper / login if needed
+    IdP-->>K: Cluster-appropriate credential
     K->>API: HTTPS request + credential
     API->>API: TLS + authentication
     API->>Authz: Principal, verb=get, resource=pods, namespace
     Authz-->>API: Allow / Deny / NoOpinion
     alt Allowed
-      API->>Store: Thực hiện thao tác API
+      API->>Store: Perform API operation
       API-->>K: Response
     else Denied
-      API-->>K: Forbidden/Unauthorized phù hợp
+      API-->>K: Appropriate Forbidden/Unauthorized
     end
 ~~~
 
-TLS xác thực **server endpoint** qua CA/hostname và bảo vệ đường truyền. Client authentication với kube-apiserver có thể dùng **client certificate**, **bearer token** hay **webhook/identity provider integration** tùy cluster. Đừng gộp việc tin TLS server certificate với việc cấp quyền Kubernetes API.
+TLS authenticates the **server endpoint** via CA/hostname and encrypts transit. Client authentication to kube-apiserver uses **client certificates**, **bearer tokens**, or **webhook/identity provider integrations** depending on the cluster. Never equate trusting the TLS server certificate with granting Kubernetes API permissions.
 
-### 3.3. Các phương thức xác thực Kubernetes API thường gặp
+### 3.3. Common Kubernetes API Authentication Methods
 
-| Cách xác thực | Chủ thể điển hình | Điều cần nhớ |
+| Auth Method | Typical Principal | Key Consideration |
 | --- | --- | --- |
-| X.509 client certificate | Một số admin/operator hoặc thành phần hệ thống | Subject/common name/groups được mapping theo cấu hình; rotation và CA trust quan trọng |
-| Bearer token hợp lệ | Người dùng qua IdP hoặc workload | Token cần đúng trình xác thực, audience và thời hạn tương ứng |
-| OIDC/JWT qua API server authentication configuration | Người dùng/SSO | API server xác thực issuer/signature/claims theo cấu hình, map username/groups |
-| Authentication webhook | Tích hợp hệ thống nhận dạng bên ngoài | API server ủy quyền quyết định xác thực cho endpoint được cấu hình |
-| ServiceAccount projected token | Pod gọi API server | Principal dạng `system:serviceaccount:<ns>:<name>`, dùng TokenRequest/audience/expiration |
-| Anonymous access nếu được bật | Request không có credential hợp lệ theo điều kiện | Có thể map thành `system:anonymous` và `system:unauthenticated`, cần AuthZ/anonymous config |
+| X.509 client certificate | Some admins/operators or system components | Subject/CN/groups mapped per config; rotation and CA trust matter |
+| Valid bearer token | Users via IdP or workloads | Token needs matching authenticator, audience, and lifetime |
+| OIDC/JWT via API server auth config | Users/SSO | API server validates issuer/signature/claims per config, mapping username/groups |
+| Authentication webhook | External identity system integration | API server delegates auth decisions to a configured endpoint |
+| ServiceAccount projected token | Pods calling API server | Principal `system:serviceaccount:<ns>:<name>`, using TokenRequest/audience/expiration |
+| Anonymous access if enabled | Requests lacking valid credentials | May map to `system:anonymous` and `system:unauthenticated`; requires strict AuthZ/anonymous config |
 
-**Không phải mọi token JWT từ một IdP đều được Kubernetes API chấp nhận.** API server phải được cấu hình để tin issuer, audience và cơ chế xác thực tương ứng. Một access token dành cho ứng dụng có `aud=orders-api` không tự trở thành token `kubectl`.
+**Not every JWT from an IdP is accepted by the Kubernetes API.** The API server must be configured to trust that issuer, audience, and authenticator. An app access token with `aud=orders-api` does not automatically work as a `kubectl` token.
 
-### 3.4. Principal và groups của Kubernetes không phải role nghiệp vụ
+### 3.4. Kubernetes Principals and Groups Are Not Business Roles
 
-Sau khi xác thực, API server có thể có danh tính như:
+After authentication, the API server may resolve an identity like:
 
 ~~~text
 username: alice@company.example
@@ -197,16 +197,16 @@ groups:
   - system:authenticated
 ~~~
 
-Những giá trị này dùng cho **Kubernetes authorizer**, ví dụ RoleBinding/ClusterRoleBinding. Việc principal thuộc group `platform-readers` không tự cho phép họ đọc mọi đơn hàng trong ứng dụng; chỉ nếu ứng dụng có **quy trình federation và mapping riêng được thiết kế**.
+These values feed **Kubernetes authorizers** such as RoleBindings/ClusterRoleBindings. Being in `platform-readers` does not automatically let Alice read all orders in the app—unless the app itself implements an **explicitly designed federation and mapping workflow**.
 
-## 4. Kubernetes RBAC quyết định hành động nào?
+## 4. What Actions Does Kubernetes RBAC Govern?
 
-RBAC làm việc trên **verbs**, **resources/subresources**, **apiGroups**, **namespaces** và **RoleBindings/ClusterRoleBindings**. Nó không phân tích business order ID hoặc hóa đơn.
+RBAC operates on **verbs**, **resources/subresources**, **apiGroups**, **namespaces**, and **RoleBindings/ClusterRoleBindings**. It has no awareness of business order IDs or invoices.
 
-### 4.1. Role và RoleBinding
+### 4.1. Role and RoleBinding
 
 ~~~yaml
-# Ví dụ cấp quyền chỉ đọc Pod trong namespace lab
+# Example granting Pod read-only access in a lab namespace
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -232,21 +232,21 @@ roleRef:
   name: pod-viewer
 ~~~
 
-**Chỉ là ví dụ**, không áp tự động trong lab cơ sở. Tạo RoleBinding tăng quyền Kubernetes API cho ServiceAccount được chọn; phải có approval, threat model và quyền RBAC phù hợp. Role này **không cấp HTTP `/orders/read`**, chỉ cấp các thao tác `get/list/watch pods` trong namespace `auth-lab`.
+**Example only**, not auto-applied in the baseline lab. Creating a RoleBinding elevates Kubernetes API permissions for that ServiceAccount; it requires approval, threat modeling, and appropriate RBAC. This Role **does not grant HTTP `/orders/read`**—only `get/list/watch pods` in `auth-lab`.
 
-### 4.2. Namespace scope và tài nguyên cluster-scoped
+### 4.2. Namespace Scope vs. Cluster-Scoped Resources
 
-Một RoleBinding ở namespace `auth-lab` không cấp quyền `get nodes` cluster-wide chỉ vì Role chứa một resource name giống vậy. Với tài nguyên cluster-scoped như Nodes, PersistentVolumes hay ClusterRoles, cần loại binding và quyền phù hợp. Dùng quyền tối thiểu, tránh `cluster-admin` cho ứng dụng.
+A RoleBinding in namespace `auth-lab` cannot grant cluster-wide `get nodes` merely because a Role mentions that resource name. Cluster-scoped resources like Nodes, PersistentVolumes, or ClusterRoles require matching binding types and rules. Follow least privilege and avoid `cluster-admin` for applications.
 
-### 4.3. RoleBinding không tạo danh tính
+### 4.3. RoleBindings Do Not Create Identities
 
-Để principal được kiểm tra quyền, API server phải **xác thực được danh tính của request** trước. Nếu token không hợp lệ, cấp RoleBinding cho username tưởng tượng **không sửa được lỗi authentication**.
+For a principal to be authorized, the API server must **authenticate the request's identity** first. If a token is invalid, creating a RoleBinding for an imagined username **cannot fix authentication failures**.
 
-Ngược lại, tạo ServiceAccount object không tự cấp quyền đọc Secrets/Pods. Nó tạo một principal tiềm năng; authorizer vẫn cần policy cho phép thao tác cụ thể.
+Conversely, creating a ServiceAccount object grants zero permissions to read Secrets/Pods. It establishes a potential principal; authorizers still require policies allowing specific operations.
 
-### 4.4. RBAC có ảnh hưởng tới truy cập ứng dụng qua kubectl?
+### 4.4. Does RBAC Affect App Access via `kubectl`?
 
-Một số thao tác giúp operator tiếp cận Pod/app qua Kubernetes API:
+Certain operations let operators reach Pods/apps through the Kubernetes API:
 
 ~~~text
 kubectl exec <pod> -- ...
@@ -255,17 +255,17 @@ kubectl logs <pod>
 kubectl get secrets
 ~~~
 
-Chúng sử dụng Kubernetes API và **các subresources/quyền riêng**, chẳng hạn `pods/exec`, `pods/portforward` hoặc `pods/log`. Một người có quyền exec/port-forward có thể tiếp cận runtime hoặc đường mạng ứng dụng theo cách không tương đương một Internet client bình thường. Vì vậy quyền này nhạy cảm và phải được cấp/audit cẩn thận.
+These use the Kubernetes API and **separate subresources/permissions** such as `pods/exec`, `pods/portforward`, or `pods/log`. Someone holding exec/port-forward permissions can access runtime state or application network paths unlike normal Internet clients. Thus these permissions are sensitive and require strict governance and auditing.
 
-**Ngay cả khi operator được phép port-forward tới ứng dụng, endpoint `/private` vẫn phải xác thực user/token theo thiết kế ứng dụng.** Kubernetes RBAC cho phép tạo đường kết nối không tự tạo session/permission nghiệp vụ.
+**Even when an operator is permitted to port-forward to an app, its `/private` endpoint must still authenticate users/tokens per application design.** Kubernetes RBAC allowing a tunnel does not create business sessions or privileges.
 
-## 5. ServiceAccount: danh tính workload khi gọi Kubernetes API
+## 5. ServiceAccount: Workload Identity Calling the Kubernetes API
 
-Một Pod có thể liên hệ Kubernetes API bằng **ServiceAccount**. Ví dụ, controller nội bộ muốn list ConfigMap trong một namespace; nó không cần dùng token của người quản trị hay danh tính người dùng web.
+A Pod can contact the Kubernetes API using a **ServiceAccount**. For example, an internal controller listing ConfigMaps in a namespace does not need an administrator's token or a web user's identity.
 
-### 5.1. Danh tính service account theo namespace
+### 5.1. Namespaced Service Account Identity
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -275,13 +275,13 @@ metadata:
   namespace: orders
 ~~~
 
-Principal khi được API server xác thực thường có username:
+When authenticated by the API server, its principal normally has username:
 
 ~~~text
 system:serviceaccount:orders:orders-controller
 ~~~
 
-và có thể thuộc groups:
+and groups:
 
 ~~~text
 system:serviceaccounts
@@ -289,11 +289,11 @@ system:serviceaccounts:orders
 system:authenticated
 ~~~
 
-Đây là **danh tính gọi Kubernetes API của workload**, không phải user `customer-42` đang gọi `GET /orders/123`. ServiceAccount mặc định của namespace là `default`, nhưng **không nên dùng default ServiceAccount với quyền rộng cho mọi ứng dụng**.
+This is the **workload's Kubernetes API identity**, not customer `customer-42` calling `GET /orders/123`. Every namespace has a default ServiceAccount named `default`, yet **never share `default` with broad permissions across all applications**.
 
-### 5.2. Chỉ gắn token khi thực sự cần
+### 5.2. Mount Tokens Only When Genuinely Needed
 
-Pod không cần gọi Kubernetes API:
+A Pod that does not need to call the Kubernetes API:
 
 ~~~yaml
 spec:
@@ -303,9 +303,9 @@ spec:
       image: example.invalid/company/orders-api:v1
 ~~~
 
-Image `example.invalid` chỉ là placeholder, không áp trực tiếp. Đặt `automountServiceAccountToken: false` giảm bề mặt lộ token API khi ứng dụng bị khai thác. Nó **không vô hiệu hóa ứng dụng dùng access token nghiệp vụ** từ HTTP client, và **không phải cơ chế chặn mọi đường gọi Kubernetes API**: Pod vẫn có network path/credentials khác nếu được cấp.
+Image `example.invalid` is a placeholder—do not apply directly. Setting `automountServiceAccountToken: false` shrinks API token exposure if the app is compromised. It **does not stop the app from using business access tokens** from HTTP clients, nor is it **a universal block against calling the Kubernetes API**: Pods may still have network paths or other credentials if supplied.
 
-Với workload có lý do chính đáng gọi Kubernetes API:
+For workloads with legitimate reasons to call the Kubernetes API:
 
 ~~~yaml
 spec:
@@ -313,21 +313,21 @@ spec:
   automountServiceAccountToken: true
 ~~~
 
-Sau đó cấp **Role/RoleBinding tối thiểu** theo verbs/resources/namespace thực sự cần. Không trao quyền `list secrets`, `create pods`, `impersonate` hay `cluster-admin` nếu workflow không đòi hỏi.
+Pair this with **least-privilege Roles/RoleBindings** for exact needed verbs/resources/namespaces. Never grant `list secrets`, `create pods`, `impersonate`, or `cluster-admin` unless strictly required.
 
-### 5.3. TokenServiceAccount hiện đại thường có hạn dùng và audience
+### 5.3. Modern ServiceAccount Tokens Typically Carry Expiration and Audience
 
-Nhiều cluster Kubernetes hiện đại cung cấp ServiceAccount token thông qua **projected volume**, dùng TokenRequest API hoặc cơ chế tương ứng. Token có thể:
+Modern Kubernetes clusters supply ServiceAccount tokens via **projected volumes** using the TokenRequest API or equivalent mechanisms. These tokens typically:
 
-- Được cấp **thời hạn ngắn** và kubelet có cơ chế làm mới.
-- Có `aud` xác định API/service dự kiến nhận token.
-- Có các claims liên kết với ServiceAccount/Pod tùy cách cấp.
-- Bị giới hạn bởi issuer/signature và cấu hình validation của API server.
-- Không tồn tại như Secret token dài hạn được tạo tự động theo cách cũ ở mọi phiên bản.
+- Have **short lifetimes** refreshed by kubelet.
+- Carry an `aud` specifying the intended recipient API/service.
+- Include claims binding them to the ServiceAccount/Pod as issued.
+- Are constrained by API server issuer/signature/validation settings.
+- No longer exist as auto-created long-lived Secret tokens across all modern versions.
 
-Lịch sử Kubernetes có cơ chế legacy ServiceAccount token Secret khác. **Không sao chép token trong `/var/run/secrets/kubernetes.io/serviceaccount/token` vào tài liệu, logs hoặc ticket**, kể cả trên cluster thử nghiệm.
+Historically, Kubernetes used legacy ServiceAccount token Secrets. **Never copy tokens from `/var/run/secrets/kubernetes.io/serviceaccount/token` into documentation, logs, or tickets**, even on test clusters.
 
-### 5.4. Mỗi audience có mục đích riêng
+### 5.4. Every Audience Serves a Distinct Purpose
 
 ~~~text
 ServiceAccount token:
@@ -338,43 +338,43 @@ Application access token:
   sub = customer-42
   aud = orders-api
 
-Hai credential phục vụ hai verifier và hai quyền khác nhau.
+Two credentials serving two distinct verifiers and permission sets.
 ~~~
 
-Nếu external service định dùng Kubernetes ServiceAccount token làm workload identity, cần token với **audience phù hợp external verifier** và trust/federation đúng cấu hình. Không tái dùng mặc định token dành cho kube-apiserver để vượt qua xác thực người dùng ở backend.
+If an external service accepts Kubernetes ServiceAccount tokens as workload identity, it needs a token with the **external verifier's audience** and matching trust/federation config. Never reuse a kube-apiserver token to bypass end-user authentication on a backend.
 
-**Kubernetes ServiceAccount token không tự là access token hợp lệ cho mọi ứng dụng**, và token của end user ứng dụng cũng không tự là bearer token hợp lệ cho kube-apiserver.
+**A Kubernetes ServiceAccount token is not automatically a valid access token for every app**, nor is an end-user app token automatically a valid bearer token for kube-apiserver.
 
-### 5.5. Khi Pod gọi Kubernetes API thì làm gì?
+### 5.5. What Happens When a Pod Calls the Kubernetes API?
 
-Ví dụ một ứng dụng Java trong Pod cần đọc ConfigMap để cập nhật runtime:
+Suppose a Java app inside a Pod needs to read a ConfigMap to update runtime behavior:
 
-1. Pod gắn ServiceAccount riêng.
-2. Token projected được client Kubernetes SDK dùng qua in-cluster config nếu được cấp.
-3. API server xác thực token và nhận principal `system:serviceaccount:...`.
-4. Kubernetes authorizer kiểm tra quyền `get configmaps` tại namespace xác định.
-5. API server trả dữ liệu hoặc `Forbidden`; token không tự cấp quyền.
-6. Ứng dụng vẫn phải xác thực HTTP end users ở **một lớp khác** nếu có endpoint nghiệp vụ.
+1. Pod uses a dedicated ServiceAccount.
+2. Projected token is read by the Kubernetes client SDK via in-cluster config if enabled.
+3. API server authenticates the token and resolves `system:serviceaccount:...`.
+4. Kubernetes authorizer checks `get configmaps` in that namespace.
+5. API server returns data or `Forbidden`; the token alone grants no permissions.
+6. The app must still authenticate HTTP end users at **a separate layer** for business endpoints.
 
-Nếu app chỉ cần đọc cấu hình tĩnh, **ConfigMap volume** hoặc cơ chế configuration delivery phù hợp có thể tránh yêu cầu API permissions trực tiếp. Không tạo token mount và RBAC dư thừa chỉ để ứng dụng biết một cổng/URL.
+If the app only needs static config, **ConfigMap volumes** or standard config delivery avoid needing API permissions altogether. Avoid unnecessary token mounts and RBAC just to read a port or URL.
 
-## 6. Xác thực người dùng ứng dụng: IdP, token, session và nghiệp vụ
+## 6. Application User Authentication: IdP, Tokens, Sessions, and Business Logic
 
-Ứng dụng bên trong Kubernetes vẫn là một ứng dụng web/API thông thường: nó cần xác thực và phân quyền người dùng theo **kiến trúc ứng dụng**. Kubernetes không tự thêm trang đăng nhập, hệ thống user/password, OIDC flow hoặc quyền đọc bản ghi chỉ vì container được Deployment điều phối.
+An application inside Kubernetes remains a standard web/API application: it must authenticate and authorize users per **application architecture**. Kubernetes does not add login pages, user/password stores, OIDC flows, or record-level authorization merely because containers run in Deployments.
 
-### 6.1. Các pattern phổ biến
+### 6.1. Common Patterns
 
-| Pattern | Credential giữa client và app | Điểm kiểm tra |
+| Pattern | Client–App Credential | Enforcement Point |
 | --- | --- | --- |
-| Browser + server-side session | Cookie session ngắn hạn, Secure/HttpOnly/SameSite, CSRF protection | App/backend session store + authorization |
-| Browser/mobile + OIDC Authorization Code + PKCE | OAuth/OIDC tokens hoặc session sau login | IdP, token validation và app AuthZ |
-| API client dùng OAuth 2.0 access token | Bearer token đúng audience/scope, thời hạn | API gateway và/hoặc resource server |
-| Backend service-to-service | OAuth client credentials/mTLS/workload federation | Identity của service, scopes/policy |
-| Ứng dụng nhỏ nội bộ dùng basic auth | Header Authorization qua HTTPS nếu thực sự được thiết kế | App/proxy và credential store; không dùng cho hệ thống lớn tùy tiện |
+| Browser + server-side session | Short-lived session cookie (`Secure`/`HttpOnly`/`SameSite`, CSRF protection) | App/backend session store + authorization |
+| Browser/mobile + OIDC Authorization Code + PKCE | OAuth/OIDC tokens or post-login session | IdP, token validation, and app AuthZ |
+| API client using OAuth 2.0 access token | Bearer token with proper audience/scope and lifetime | API gateway and/or resource server |
+| Backend service-to-service | OAuth client credentials/mTLS/workload federation | Service identity, scopes/policy |
+| Small internal tool using basic auth | Authorization header over HTTPS if intentionally designed | App/proxy and credential store; avoid casually on large systems |
 
-**OIDC (OpenID Connect)** là lớp danh tính xây trên OAuth 2.0; **OAuth 2.0** là framework cấp quyền delegated access. Một **ID token** thường hướng tới client OIDC cần biết user đã đăng nhập, còn **access token** hướng tới resource server/API được bảo vệ. Không dùng ID token dành cho web client thay thế access token nếu API không được thiết kế để nhận nó.
+**OIDC (OpenID Connect)** is an identity layer atop OAuth 2.0; **OAuth 2.0** is a delegated authorization framework. An **ID token** informs an OIDC client that a user logged in, while an **access token** targets protected resource servers/APIs. Never substitute a web client's ID token for an access token unless the API is explicitly designed for it.
 
-### 6.2. Luồng đăng nhập ứng dụng với OIDC
+### 6.2. Application Login Flow with OIDC
 
 ~~~mermaid
 sequenceDiagram
@@ -383,59 +383,59 @@ sequenceDiagram
     participant IdP as OIDC Identity Provider
     participant Gateway as Ingress/Gateway
     participant API as Orders API
-    User->>Browser: Mở ứng dụng
+    User->>Browser: Open application
     Browser->>IdP: Authorization Code + PKCE
     IdP-->>Browser: Authorization code
-    Browser->>IdP: Đổi code/token theo flow an toàn
-    IdP-->>Browser: Token/session theo kiến trúc
+    Browser->>IdP: Exchange code for tokens via secure flow
+    IdP-->>Browser: Token/session per architecture
     Browser->>Gateway: HTTPS GET /api/orders + app credential
-    Gateway->>API: Request qua routing đã cấu hình
+    Gateway->>API: Route request per configuration
     API->>API: Validate auth credential + business authorization
-    API-->>Browser: 200/401/403 theo quyền nghiệp vụ
+    API-->>Browser: 200/401/403 per business permissions
 ~~~
 
-Sơ đồ minh họa flow logic; trong kiến trúc **Backend for Frontend (BFF)**, token exchange và session có thể do server thực hiện thay vì JavaScript frontend nắm token. **Không đưa access/refresh tokens vào URL, query string, logs hoặc browser localStorage theo mặc định**; chọn flow và storage theo threat model, XSS/CSRF considerations và hướng dẫn IdP.
+This diagram illustrates logical flow; in a **Backend for Frontend (BFF)** architecture, the server handles token exchange and sessions so frontend JavaScript never holds raw tokens. **Never put access/refresh tokens in URLs, query strings, logs, or browser `localStorage` by default**; choose flows and storage based on threat modeling, XSS/CSRF risks, and IdP guidance.
 
-### 6.3. Kiểm tra JWT đúng nghĩa, không chỉ decode
+### 6.3. Validating JWTs Properly, Not Merely Decoding
 
-Nếu access token là **JWT**, resource server nên kiểm tra phù hợp:
+When an access token is a **JWT**, the resource server should validate appropriately:
 
-1. **Chữ ký** với thuật toán được cho phép và key từ issuer tin cậy; không chấp nhận `alg=none` hoặc token tự ký tùy ý.
-2. **`iss`** khớp identity provider/tenant được cho phép.
-3. **`aud`** đúng API đích (ví dụ `orders-api`); không nhận token dành cho Kubernetes API hoặc một app khác.
-4. **`exp`**, `nbf` và quy tắc thời gian phù hợp, clock skew được giới hạn.
-5. **`scope`/roles/permissions`** đúng thao tác nghiệp vụ; không mặc nhiên tin mọi claim là quyền.
-6. **Tenant/resource ownership** tại từng record, ví dụ user chỉ đọc đơn hàng của mình.
-7. Chính sách revoke/session freshness, token replay, key rotation và error handling khi cần.
+1. **Signature** using allowed algorithms and keys from a trusted issuer; never accept `alg=none` or arbitrary self-signed tokens.
+2. **`iss`** matching an allowed identity provider/tenant.
+3. **`aud`** matching the target API (e.g., `orders-api`); reject tokens issued for the Kubernetes API or another app.
+4. **`exp`**, `nbf`, and timing rules with bounded clock skew.
+5. **`scope`/roles/permissions** matching the business operation; never treat arbitrary claims as permissions.
+6. **Tenant/resource ownership** per record—e.g., users read only their own orders.
+7. Revocation/session freshness, replay protection, key rotation, and error handling as needed.
 
-**Base64-decode JWT payload không phải xác thực.** Bất kỳ ai cũng có thể tạo một chuỗi trông giống JWT; chỉ tin claims sau khi signature, issuer, audience và các điều kiện ngữ cảnh được kiểm tra đầy đủ.
+**Base64-decoding a JWT payload is not authentication.** Anyone can forge a string shaped like a JWT; trust claims only after signature, issuer, audience, and contextual checks pass completely.
 
-Không phải mọi access token là JWT; có thể là **opaque token** cần introspection bởi authorization server. Đừng cố decode opaque token hoặc dùng `id_token` thay vì access token cho resource server.
+Not every access token is a JWT; some are **opaque tokens** requiring introspection with the authorization server. Never try to decode opaque tokens or pass `id_token` instead of an access token to a resource server.
 
-### 6.4. Quyền nghiệp vụ không dừng ở vai trò
+### 6.4. Business Authorization Does Not Stop at Roles
 
-Giả sử token app có scope `orders.read`. Điều đó có thể cho phép gọi API đọc đơn, nhưng không nhất thiết được đọc **mọi đơn hàng của mọi khách**:
+Suppose an app token carries scope `orders.read`. That may allow calling the order-reading API, yet not reading **every customer's orders**:
 
 ~~~text
 User: customer-42
 Scope: orders.read
 Request: GET /api/orders/123
 
-AuthN: token hợp lệ?             → có
-Coarse AuthZ: orders.read?       → có
+AuthN: valid token?               → yes
+Coarse AuthZ: orders.read?        → yes
 Resource-level AuthZ:
-  order 123.owner == customer-42? → phải kiểm tra
+  order 123.owner == customer-42? → must verify
 ~~~
 
-Thiếu bước cuối dễ dẫn tới **Broken Object Level Authorization (BOLA/IDOR)**. Kubernetes RBAC không làm thay việc kiểm tra `order.owner` hoặc tenant boundary trong database.
+Skipping that final check introduces **Broken Object Level Authorization (BOLA/IDOR)**. Kubernetes RBAC cannot enforce `order.owner` or tenant boundaries inside your database.
 
-## 7. Token audience: cùng chuỗi JWT không có nghĩa cùng mục đích
+## 7. Token Audience: Identical JWT Format Does Not Mean Identical Purpose
 
-Một trong những nhầm lẫn nguy hiểm nhất là **token audience confusion**: hệ thống A chấp nhận token vốn được cấp cho hệ thống B. Khi nhiều dịch vụ sử dụng cùng IdP, điều này có thể xảy ra nếu API chỉ kiểm tra chữ ký/issuer mà **bỏ qua audience**.
+One of the most dangerous mistakes is **token audience confusion**: system A accepts a token minted for system B. When multiple services share one IdP, this happens whenever an API validates signature/issuer while **ignoring audience**.
 
-### 7.1. Hai JWT do cùng IdP phát hành
+### 7.1. Two JWTs Issued by the Same IdP
 
-Ví dụ claims **đã lược bỏ và hoàn toàn giả định**:
+**Redacted and completely hypothetical** claim examples:
 
 ~~~json
 {
@@ -446,7 +446,7 @@ Ví dụ claims **đã lược bỏ và hoàn toàn giả định**:
 }
 ~~~
 
-Một token ứng dụng khác:
+Another application token:
 
 ~~~json
 {
@@ -458,11 +458,11 @@ Một token ứng dụng khác:
 }
 ~~~
 
-Hai payload trông khá giống nhau, thậm chí có cùng `iss` và `sub`, nhưng **mỗi verifier phải kiểm tra token có được cấp cho chính nó không**. Kube-apiserver không tự nhận token `aud=orders-api`; Orders API không nên nhận token `aud=kubernetes-api-client` chỉ vì signature được cùng issuer ký.
+Both payloads look similar—even sharing `iss` and `sub`—yet **each verifier must check that the token was issued for itself**. Kube-apiserver must not accept `aud=orders-api`; Orders API must not accept `aud=kubernetes-api-client` just because the same issuer signed it.
 
-**Chú ý:** tên client, audience và format claims thay đổi theo IdP/API server configuration. Các giá trị trong hai ví dụ là **dữ liệu minh họa**, không đại diện cho một cấu hình Kubernetes OIDC có thật; audience không phải lúc nào cũng là một chuỗi đơn.
+**Note:** client names, audiences, and claim formats vary by IdP and API server config. Values above are **illustrative only**, not a real Kubernetes OIDC setup; `aud` is also not always a single string.
 
-### 7.2. Không dùng “IdP chung” để bỏ kiểm tra audience
+### 7.2. Never Skip Audience Checks Because of a "Shared IdP"
 
 Anti-pattern:
 
@@ -471,7 +471,7 @@ if jwt.signature_valid and jwt.issuer_is_trusted:
     allow_request()
 ~~~
 
-Chưa đủ, vì còn:
+Insufficient—also verify:
 
 ~~~text
 jwt.audience_contains_this_api?
@@ -480,99 +480,99 @@ jwt.token_type_and_scope_appropriate?
 request.principal_can_access_this_resource?
 ~~~
 
-Nếu một API chấp nhận mọi token do IdP công ty ký, token được cấp cho ứng dụng ít quan trọng có thể bị đem tới API nhạy cảm hơn. Đây là rủi ro **cross-service token replay/confused deputy**.
+If an API accepts any token signed by the corporate IdP, a token minted for a low-sensitivity app can be replayed against a high-sensitivity API. That creates **cross-service token replay / confused deputy** risks.
 
-### 7.3. “Identity” và “permission” không tương đương
+### 7.3. "Identity" and "Permission" Are Not Equivalent
 
-Một token OIDC có thể chứng minh người dùng đã đăng nhập, nhưng để thực hiện giao dịch, ứng dụng còn phải hỏi:
+An OIDC token proves a user logged in, yet before executing a transaction the app must still check:
 
-- User có scope/role hợp lệ cho action?
-- User có thuộc tenant đúng không?
-- Tài nguyên có thuộc sở hữu hoặc được share với user?
-- Tài khoản có bị khóa, bị yêu cầu MFA nâng cao hoặc nằm ngoài điều kiện policy?
-- Đối với máy, client có quyền service-to-service cụ thể không?
+- Does the user hold valid scopes/roles for the action?
+- Does the user belong to the right tenant?
+- Does the resource belong to or share with the user?
+- Is the account locked, needing step-up MFA, or outside policy conditions?
+- For machine callers, does the client hold specific service-to-service rights?
 
-**`sub` chỉ là một danh tính**, không mặc định có `orders.approve`. Tương tự, ServiceAccount `system:serviceaccount:orders:api` không mặc định có `get secrets`.
+**`sub` is strictly an identity**, never implicitly granting `orders.approve`. Likewise, ServiceAccount `system:serviceaccount:orders:api` never implicitly holds `get secrets`.
 
-## 8. Service, Ingress và Gateway định tuyến, không tự đăng nhập thay ứng dụng
+## 8. Services, Ingress, and Gateways Route Traffic—They Do Not Log Users In
 
-Kubernetes có các đối tượng:
+Kubernetes networking objects:
 
-- **Service** tạo địa chỉ logic và ánh xạ tới backend Pod.
-- **Ingress/Gateway** dùng controller/implementation để công bố traffic HTTP/TCP/TLS, route theo hostname/path và các tính năng liên quan.
-- **NetworkPolicy** mô tả các kết nối L3/L4 giữa Pod/namespace/IP trong phạm vi CNI thực thi.
+- **Service** creates a logical address mapping to backend Pods.
+- **Ingress/Gateway** uses controllers/implementations to expose HTTP/TCP/TLS traffic, route by hostname/path, and apply traffic features.
+- **NetworkPolicy** defines L3/L4 connection rules across Pods/namespaces/IPs where enforced by the CNI.
 
-**Không có cơ chế nào trong các đối tượng này mặc nhiên cấp quyền xem dữ liệu nghiệp vụ.**
+**None of these objects inherently grant permissions to read business data.**
 
 ~~~mermaid
 flowchart LR
     B["Browser / API client"] -->|"HTTPS + app credential"| GW["Ingress/Gateway"]
-    GW -->|"Route tới Service"| S["ClusterIP Service"]
+    GW -->|"Route to Service"| S["ClusterIP Service"]
     S --> POD["App Pod"]
     POD --> AUTH["Validate token/session"]
     AUTH --> AZ["Business authorization"]
     AZ --> DATA["Data store"]
-    SA["ServiceAccount"] -.->|"Chỉ nếu Pod gọi K8s API"| K8S["kube-apiserver"]
+    SA["ServiceAccount"] -.->|"Only if Pod calls K8s API"| K8S["kube-apiserver"]
     RBAC["K8s RBAC"] --> K8S
 ~~~
 
-### 8.1. TLS termination khác authentication
+### 8.1. TLS Termination Differs from Authentication
 
-Ingress có TLS certificate hợp lệ cho `orders.example.invalid` chỉ chứng minh kết nối HTTPS tới endpoint được cấu hình, giúp mã hóa traffic ở đoạn tương ứng. Nó **không tự chứng minh người dùng đã đăng nhập** hay có quyền đọc đơn hàng.
+An Ingress holding a valid TLS certificate for `orders.example.invalid` only proves the HTTPS endpoint identity and encrypts that transport segment. It **does not prove a user logged in** or is allowed to read orders.
 
-Trong mô hình TLS termination tại gateway, đoạn gateway → backend có thể dùng HTTP hoặc HTTPS/mTLS tùy kiến trúc. Đội platform phải đánh giá mức tin cậy mạng, TLS end-to-end, certificate rotation và hạn chế truy cập Service.
+With TLS termination at the gateway, the gateway → backend hop may run HTTP or HTTPS/mTLS depending on architecture. Platform teams must evaluate network trust, end-to-end TLS, cert rotation, and Service access controls.
 
-### 8.2. Gateway có thể thực hiện external authorization, nhưng phải cấu hình
+### 8.2. Gateways Can Perform External Authorization, When Configured
 
-Một số Ingress controller/Gateway implementation hỗ trợ:
+Some Ingress controllers / Gateway implementations support:
 
-- OAuth/OIDC login proxy.
-- External authorization filter/service.
+- OAuth/OIDC login proxies.
+- External authorization filters/services.
 - JWT signature/issuer/audience validation.
 - mTLS client identities.
 - WAF/rate limiting/request policies.
 
-Các chức năng này **phụ thuộc controller, Gateway API extension và cấu hình thực tế**; chỉ khai báo một `kind: HTTPRoute` không tự khiến app nhận danh tính người dùng đã xác thực.
+These capabilities **depend on the controller, Gateway API extensions, and live configuration**; declaring `kind: HTTPRoute` alone never sends authenticated user identities to the app.
 
-### 8.3. Header `X-User-Id` không phải chứng cứ xác thực
+### 8.3. Header `X-User-Id` Is Not Authentication Proof
 
-Sai lầm:
+Mistake:
 
 ~~~text
-Client gửi:
+Client sends:
   X-User-Id: admin
 
 App:
-  đọc X-User-Id → coi là user admin
+  reads X-User-Id → treats caller as admin
 ~~~
 
-Một client có thể tự gửi header giả. Nếu dùng authentication proxy truyền user identity qua headers, cần:
+Any client can forge headers. If an authentication proxy forwards user identities via headers, ensure:
 
-1. Proxy có nguồn danh tính đáng tin và thực hiện AuthN thật.
-2. Proxy **xóa/ghi đè** headers danh tính do client tự gửi.
-3. App backend **chỉ nhận requests từ proxy đáng tin**, có NetworkPolicy/mTLS hoặc cơ chế xác thực proxy.
-4. Đường truy cập trực tiếp Pod/Service bị hạn chế hoặc app tự validate credential.
-5. Có quy tắc xử lý multi-proxy, forwarded headers và audit.
+1. The proxy uses a trusted identity source and performs real AuthN.
+2. The proxy **strips/overwrites** client-supplied identity headers.
+3. The backend **accepts requests strictly from the trusted proxy**, enforced via NetworkPolicy/mTLS or proxy authentication.
+4. Direct Pod/Service access is blocked or the app validates credentials itself.
+5. Multi-proxy forwarding headers and auditing are properly governed.
 
-Ngay cả khi nhận user identity đã xác thực từ gateway, **app vẫn phải kiểm tra quyền nghiệp vụ theo resource/tenant** nếu gateway không có đủ dữ liệu đưa ra quyết định đó.
+Even when receiving a verified user identity from a gateway, **the app must still enforce business permissions per resource/tenant** if the gateway lacks domain context.
 
-### 8.4. Kubernetes NetworkPolicy và app authorization bổ sung nhau
+### 8.4. Kubernetes NetworkPolicy and App Authorization Complement Each Other
 
 ~~~text
 NetworkPolicy:
-  "Chỉ Pod gateway ở namespace ingress-system
-   được kết nối tới app Pod qua TCP 8080."
+  "Only gateway Pods in namespace ingress-system
+   may connect to app Pods on TCP 8080."
 
 Application AuthN/AuthZ:
-  "Chỉ user có session/token hợp lệ, scope orders.read
-   và đúng tenant/owner mới đọc được đơn hàng."
+  "Only users with a valid session/token, scope orders.read,
+   and matching tenant/owner may read orders."
 ~~~
 
-NetworkPolicy không xem JWT claims hay cookie; application auth không tự ngăn mọi Pod khác trong cluster thử kết nối nếu không có mạng policy phù hợp. Cần cả hai lớp ở những hệ thống có dữ liệu nhạy cảm.
+NetworkPolicy does not inspect JWT claims or cookies; application auth does not stop other cluster Pods from attempting TCP connections without network policies. Sensitive systems require both layers.
 
-## 9. Một request business có thể dùng hai danh tính khác nhau
+## 9. One Business Request Can Involve Two Different Identities
 
-Giả sử `orders-api` có endpoint `POST /orders/{id}/dispatch`. Khi user gọi endpoint, backend cần cập nhật trạng thái đơn hàng và điều khiển một Kubernetes Job để xử lý tác vụ.
+Suppose `orders-api` exposes `POST /orders/{id}/dispatch`. When a user calls it, the backend updates order state and launches a Kubernetes Job to run processing.
 
 ~~~mermaid
 sequenceDiagram
@@ -583,62 +583,62 @@ sequenceDiagram
     participant K as kube-apiserver
     participant R as K8s RBAC
     User->>Edge: POST /orders/123/dispatch + app access token
-    Edge->>App: HTTPS request theo trust boundary
+    Edge->>App: HTTPS request across trust boundary
     App->>Auth: AuthN user + check order ownership/policy
     Auth-->>App: Allow orders.dispatch for order 123
-    App->>K: Create Job bằng ServiceAccount của Pod
+    App->>K: Create Job using Pod's ServiceAccount
     K->>R: Can this ServiceAccount create jobs?
     R-->>K: Allow / Deny
     K-->>App: Created / Forbidden
-    App-->>User: Kết quả nghiệp vụ phù hợp
+    App-->>User: Appropriate business response
 ~~~
 
-**Hai authorization decisions độc lập:**
+**Two independent authorization decisions:**
 
-1. **App layer:** `customer-42` có quyền dispatch order 123 hay không?
-2. **Kubernetes layer:** `system:serviceaccount:orders:orders-dispatcher` có quyền `create jobs.batch` trong namespace liên quan hay không?
+1. **App layer:** Is `customer-42` allowed to dispatch order 123?
+2. **Kubernetes layer:** Is `system:serviceaccount:orders:orders-dispatcher` allowed to `create jobs.batch` in that namespace?
 
-Nếu chỉ có bước 2, bất kỳ người gọi được app endpoint cũng có thể lợi dụng ServiceAccount có quyền tạo Job. Đó là dạng **confused deputy**: ứng dụng thực hiện thao tác quyền cao thay mặt caller chưa được kiểm tra đúng.
+With only step 2, anyone able to hit the app endpoint could abuse the ServiceAccount's Job-creation privilege. That is a **confused deputy**: an application performing privileged actions for an unverified/unauthorized caller.
 
-### 9.1. Không chuyển nguyên access token user sang kube-apiserver như mặc định
+### 9.1. Do Not Forward Raw User Access Tokens to `kube-apiserver` by Default
 
-Một app access token thường dành cho chính API ứng dụng. Gửi nó tới kube-apiserver:
+An app access token targets the app API. Sending it to kube-apiserver:
 
-- Có thể bị từ chối do issuer/audience không phù hợp.
-- Nếu API server chấp nhận trong cấu hình federation đặc biệt, phải có thiết kế AuthN/AuthZ tường minh.
-- Có nguy cơ token lộ qua logs/proxy hoặc được dùng sai mục đích.
+- Will usually fail due to mismatched issuer/audience.
+- Even if accepted under special federation configs, requires explicit AuthN/AuthZ design.
+- Risks leaking user tokens in logs/proxies or misusing scopes.
 
-Với backend automation bình thường, **dùng ServiceAccount có quyền tối thiểu** để gọi Kubernetes API, và **kiểm tra quyền nghiệp vụ của end user trước khi gọi**.
+For standard backend automation, **use a least-privilege ServiceAccount** to call the Kubernetes API, and **authorize the end user's business permissions beforehand**.
 
-### 9.2. Tách ServiceAccount theo chức năng
+### 9.2. Separate ServiceAccounts by Function
 
-Ví dụ:
+Examples:
 
-| Workload | Cần gọi Kubernetes API? | Thiết kế ServiceAccount |
+| Workload | Needs Kubernetes API? | ServiceAccount Design |
 | --- | --- | --- |
-| Web frontend chỉ trả HTML/JS | Không | `automountServiceAccountToken: false` |
-| Orders API chỉ truy vấn database | Không | Không mount API token nếu không cần |
-| Controller cập nhật ConfigMap cụ thể | Có | SA riêng, Role cho `get/patch configmaps` hẹp |
-| Operator quản lý Jobs trong namespace | Có | SA riêng, Role cho `create/get/watch jobs` phù hợp |
-| Backup agent đọc Secrets | Chỉ nếu bài toán thực sự cần | SA/quyền đặc biệt theo audit và threat model |
+| Web frontend serving HTML/JS | No | `automountServiceAccountToken: false` |
+| Orders API querying database only | No | Do not mount API token if unneeded |
+| Controller updating specific ConfigMaps | Yes | Dedicated SA, narrow Role for `get/patch configmaps` |
+| Operator managing Jobs in namespace | Yes | Dedicated SA, matching Role for `create/get/watch jobs` |
+| Backup agent reading Secrets | Only if genuinely needed | Dedicated SA/permissions under strict audit and threat model |
 
-Không cấp `cluster-admin` để “đỡ phải cấu hình RBAC” và không tái dùng một SA quá rộng cho mọi ứng dụng cùng namespace.
+Never grant `cluster-admin` to "skip RBAC setup," and never share one broad SA across all apps in a namespace.
 
-### 9.3. Service-to-service identity cũng không tự là end-user identity
+### 9.3. Service-to-Service Identity Is Not End-User Identity Either
 
-Một service A gọi service B qua mTLS hoặc OAuth client credentials, B có thể biết **service A** đang gọi. Nhưng nếu request thực chất được user U khởi tạo, B có thể cần biết **user context được ủy quyền** để kiểm tra nghiệp vụ.
+When service A calls service B over mTLS or OAuth client credentials, B knows **service A** is calling. Yet if the call originated from end user U, B may still need an **authorized user context** to enforce business rules.
 
-Không tự suy rằng “service A trusted” nghĩa mọi user phía sau service A đều được quyền làm mọi việc. Đánh giá token exchange/on-behalf-of, delegation, audience và scope theo IdP/architecture. Tránh forward raw user token qua nhiều service không kiểm soát.
+Never assume "service A is trusted, so every user behind service A can do anything." Design token exchange/on-behalf-of, delegation, audiences, and scopes per IdP/architecture. Avoid blindly forwarding raw user tokens across hops.
 
-## 10. Kubernetes TokenReview và SubjectAccessReview có tác dụng gì?
+## 10. What Do Kubernetes `TokenReview` and `SubjectAccessReview` Do?
 
-Kubernetes cung cấp các API để **xem xét danh tính token Kubernetes** và **kiểm tra quyền Kubernetes API**. Chúng thường gây hiểu nhầm là có thể thay toàn bộ authentication/authorization cho ứng dụng web.
+Kubernetes provides APIs to **check Kubernetes token identities** and **check Kubernetes API permissions**. They are often mistakenly assumed capable of replacing web-app authentication/authorization entirely.
 
-### 10.1. TokenReview xác minh credential mà Kubernetes nhận biết
+### 10.1. `TokenReview` Validates Credentials Known to Kubernetes
 
-TokenReview API có thể giúp một thành phần đáng tin **ủy quyền cho kube-apiserver xác thực token** mà API server hỗ trợ, ví dụ ServiceAccount token có audience được khai báo phù hợp.
+The TokenReview API lets a trusted component **ask kube-apiserver to validate a token** supported by the API server, such as a ServiceAccount token carrying a declared audience.
 
-Manifest cấu trúc **minh họa, không apply với token thật**:
+Illustrative manifest structure (**do not apply with real tokens**):
 
 ~~~yaml
 apiVersion: authentication.k8s.io/v1
@@ -649,13 +649,13 @@ spec:
     - example-audience
 ~~~
 
-Đầu ra TokenReview có thể chứa `status.authenticated`, `status.user.username/groups/uid/extra` và `status.audiences` nếu phù hợp. **TokenReview không tự trả lời người dùng có được đọc order 123 không**, và không đảm bảo mọi app JWT từ mọi issuer có thể được Kubernetes xác minh.
+TokenReview output includes `status.authenticated`, `status.user.username/groups/uid/extra`, and `status.audiences` where applicable. **TokenReview cannot answer whether a user may read order 123**, nor can Kubernetes validate arbitrary app JWTs from every external issuer.
 
-Để gọi TokenReview, client cần quyền Kubernetes API tương ứng; đây là quyền nhạy cảm, thường cluster-scoped, không cấp đại trà. Không nhúng bearer tokens thật trong YAML commit Git hoặc dùng lệnh shell in token ra terminal/lịch sử chat.
+Calling TokenReview requires matching Kubernetes API permissions; this is sensitive, typically cluster-scoped, and never granted broadly. Never commit real bearer tokens in Git YAML or print tokens into terminal/chat history.
 
-### 10.2. SubjectAccessReview kiểm tra quyền Kubernetes
+### 10.2. `SubjectAccessReview` Checks Kubernetes Permissions
 
-Một SubjectAccessReview có thể hỏi:
+A SubjectAccessReview can ask:
 
 ~~~text
 Principal: system:serviceaccount:orders:orders-controller
@@ -663,14 +663,14 @@ Verb: get
 Resource: configmaps
 Namespace: orders
 
-→ Kubernetes authorizer cho phép hay không?
+→ Does the Kubernetes authorizer allow this?
 ~~~
 
-Nhưng nó **không biết** business order ownership, API role `orders.approve` hoặc tenant policy. Một ứng dụng chuyên quản lý tài nguyên Kubernetes có thể dùng delegated authn/authz với TokenReview và SubjectAccessReview theo kiến trúc, nhưng điều đó không biến Kubernetes RBAC thành bảng phân quyền nghiệp vụ của mọi ứng dụng.
+It **knows nothing** about business order ownership, app roles like `orders.approve`, or tenant policies. A cluster-management application may delegate authn/authz using TokenReview and SubjectAccessReview by design, yet that does not turn Kubernetes RBAC into a universal business authorization engine.
 
-### 10.3. SelfSubjectAccessReview và kubectl auth can-i
+### 10.3. `SelfSubjectAccessReview` and `kubectl auth can-i`
 
-`kubectl auth can-i` thường dùng SelfSubjectAccessReview để hỏi **chính credential hiện tại** có quyền gì trên Kubernetes API:
+`kubectl auth can-i` typically uses SelfSubjectAccessReview to ask what **the current credential** is allowed to do on the Kubernetes API:
 
 ~~~bash
 kubectl auth can-i get pods -n auth-lab
@@ -679,21 +679,21 @@ kubectl auth can-i get secrets -n auth-lab
 kubectl auth can-i create pods/portforward -n auth-lab
 ~~~
 
-Các lệnh kiểm tra này **không yêu cầu xóa/sửa tài nguyên** và không có nghĩa người dùng ứng dụng có quyền tương ứng. Kết quả còn phụ thuộc context/current-user/namespace và authorizer đang hoạt động.
+These checks **neither delete nor modify resources**, and tell nothing about app end-user rights. Outcomes depend on current context/user/namespace and active authorizers.
 
-Một số `kubectl` phiên bản hỗ trợ `kubectl auth whoami` để xem current authenticated principal; nếu command không có trên phiên bản cũ, dùng metadata/token inspection an toàn qua đội platform thay vì in credentials.
+Compatible `kubectl` versions support `kubectl auth whoami` to print the current authenticated principal; on older versions, inspect safely via platform metadata rather than printing credentials.
 
-### 10.4. Không tùy tiện dùng impersonation
+### 10.4. Never Use Impersonation Casually
 
-`kubectl auth can-i --as=<user> ...` hoặc API impersonation có thể dùng để đánh giá quyền của một danh tính khác, nhưng **cần quyền impersonate** tương ứng. Không xem impersonation là cơ chế kiểm thử ai cũng có thể dùng, và không cấp quyền `impersonate users/groups/serviceaccounts` rộng chỉ để làm lab.
+`kubectl auth can-i --as=<user> ...` or API impersonation evaluates another identity's permissions, yet **requires `impersonate` permissions**. Never assume anyone can run impersonation, and never grant broad `impersonate users/groups/serviceaccounts` just for labs.
 
-Nếu cluster admin có quyền impersonate, phải ghi rõ danh tính, namespace và mục đích thử nghiệm; kết quả chỉ là quyền Kubernetes tại thời điểm kiểm tra, không chứng minh quyền business API.
+If a cluster admin holds impersonate permissions, log the target identity, namespace, and test purpose; results reflect Kubernetes permissions at check time, not business API rights.
 
-## 11. Thiết kế Spring Boot API: authentication và authorization đúng lớp
+## 11. Designing a Spring Boot API: AuthN and AuthZ at the Right Layer
 
-Với một ứng dụng Java Spring Boot triển khai trong Deployment, bảo vệ HTTP API **ở lớp Spring Security/resource server**, không trông chờ Kubernetes RBAC chặn business routes.
+For a Java Spring Boot app deployed in a Deployment, protect HTTP APIs **at the Spring Security/resource server layer**, rather than expecting Kubernetes RBAC to enforce user checks.
 
-### 11.1. Mẫu kiến trúc dùng OAuth 2.0 Resource Server
+### 11.1. Architecture Pattern Using OAuth 2.0 Resource Server
 
 ~~~mermaid
 flowchart TD
@@ -704,10 +704,10 @@ flowchart TD
     SEC --> PERM["Business policy:<br/>role/scope + tenant/owner"]
     PERM --> HANDLER["OrdersController"]
     HANDLER --> DB["Orders database"]
-    SA["ServiceAccount của Pod"] -.->|"Chỉ nếu app phải gọi kube-apiserver"| K["Kubernetes API"]
+    SA["Pod's ServiceAccount"] -.->|"Only if app must call kube-apiserver"| K["Kubernetes API"]
 ~~~
 
-Ví dụ **mã Java theo Spring Security 6.x** minh họa một phần cấu hình (không phải project đầy đủ):
+Partial **Spring Security 6.x Java code** illustration (not a complete project):
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -732,20 +732,20 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Cần dependency **Spring Security OAuth2 Resource Server/Jose** và cấu hình issuer/JWKs/introspection phù hợp.
-- Cấu hình JWT verifier phải kiểm tra **issuer, signature, expiration, audience đúng API**; **không mặc định giả định mọi cấu hình/framework version tự validate audience mong muốn**. Tùy phiên bản, cần JWT validator/audience setting riêng.
-- Mapping `scope` → `SCOPE_orders.read` phụ thuộc conventions và claim format của IdP.
-- `/health` công khai là lựa chọn minh họa cho health check; endpoint health production không nên tiết lộ chi tiết nhạy cảm.
-- Route `/api/orders/**` có scope thôi **chưa đủ** để kiểm tra order owner/tenant; business service phải enforce ownership.
-- Mã trên không định nghĩa toàn bộ CSRF/CORS/session/security headers; cần thiết kế theo loại client và threat model thực.
+- Requires **Spring Security OAuth2 Resource Server/Jose** dependencies and matching issuer/JWKs/introspection settings.
+- JWT verifier setup must validate **issuer, signature, expiration, and exact API audience**; **never assume every framework version/config validates audience automatically**. Depending on version, configure dedicated JWT validators/audience checks.
+- Mapping `scope` → `SCOPE_orders.read` depends on IdP conventions and claim formatting.
+- Public `/health` is illustrative for probes; production health endpoints should avoid leaking sensitive details.
+- Scope checks on `/api/orders/**` **are not enough** to enforce order ownership/tenancy; business services must enforce ownership.
+- The snippet omits full CSRF/CORS/session/security headers; design those per client type and threat model.
 
-Một request từ user không có `orders.read` nhận 401/403 ở **lớp ứng dụng**, dù ServiceAccount của Pod có quyền Kubernetes API rộng hay hẹp.
+A request from a user lacking `orders.read` receives 401/403 at the **application layer**, regardless of how broad or narrow the Pod's ServiceAccount permissions are on the Kubernetes API.
 
-### 11.2. Cấu hình issuer và audience là hai việc
+### 11.2. Issuer and Audience Are Two Separate Configurations
 
-Ví dụ **configuration placeholder**, không phải IdP có thật:
+**Placeholder configuration** example, not a live IdP:
 
 ~~~yaml
 spring:
@@ -756,13 +756,13 @@ spring:
           issuer-uri: https://login.example.invalid/tenant-one
 ~~~
 
-Issuer URI giúp resource server xác minh issuer và khám phá JWKs ở nhiều setup, nhưng **phải bổ sung audience validation cho `orders-api` theo framework version**. Đừng kiểm tra chỉ `iss` rồi nhận mọi token cùng issuer.
+Issuer URI lets the resource server validate the issuer and discover JWKs in standard setups, yet **you must add audience validation for `orders-api` per framework version**. Never check only `iss` and accept every token from that issuer.
 
-Đối với backend sử dụng opaque token, cấu hình introspection với quyền IdP phù hợp thay vì coi token nào cũng JWT. Không commit client secret hoặc private key trong source code/ConfigMap không bảo vệ.
+For opaque tokens, configure introspection with matching IdP credentials rather than assuming every token is a JWT. Never commit client secrets or private keys into source code or unprotected ConfigMaps.
 
-### 11.3. Business authorization gắn với owner và tenant
+### 11.3. Business Authorization Tied to Owner and Tenant
 
-Pseudocode Java minh họa:
+Illustrative Java pseudocode:
 
 ~~~java
 public Order readOrder(String orderId, AuthenticatedUser user) {
@@ -783,30 +783,30 @@ public Order readOrder(String orderId, AuthenticatedUser user) {
 }
 ~~~
 
-Đây là **pseudocode mô tả ý định**, không phải Java program compile độc lập. Nếu use case khác cần policies phức tạp hơn, dùng policy engine/authorization service và versioned decisions. Điều cốt lõi là **không chuyển quyền Kubernetes `get pods` thành quyền đọc bất kỳ order nào**.
+This is **intent pseudocode**, not standalone compilable Java. For complex rules, consider policy engines/authorization services with versioned policies. The takeaway: **never turn Kubernetes `get pods` permission into permission to read arbitrary orders**.
 
-## 12. Vấn đề đặc biệt: quyền Kubernetes rất rộng trong Pod bị xâm nhập
+## 12. Special Hazard: Broad Kubernetes Permissions Inside a Compromised Pod
 
-Nếu app có lỗ hổng RCE/SSRF/arbitrary file read và container có ServiceAccount token, kẻ tấn công có thể cố lấy token đó và gọi kube-apiserver với **quyền của workload**.
+If an app suffers RCE/SSRF/arbitrary file read and its container holds a ServiceAccount token, an attacker can steal that token and call `kube-apiserver` with **the workload's permissions**.
 
-### 12.1. Hai lớp phòng vệ khác nhau
+### 12.1. Two Separate Lines of Defense
 
 ~~~text
-App user token bị lấy cắp:
-  → ảnh hưởng business API theo token scopes, audience, TTL,
-    session revocation và app authorization.
+App user token stolen:
+  → impacts business APIs per token scopes, audience, TTL,
+    session revocation, and app authorization.
 
-ServiceAccount token bị lấy cắp:
-  → ảnh hưởng Kubernetes API theo RBAC, audience, TTL,
-    token bound claims và network/API access.
+ServiceAccount token stolen:
+  → impacts Kubernetes API per RBAC, audience, TTL,
+    token bound claims, and network/API access.
 ~~~
 
-Cả hai đều nghiêm trọng nhưng **phạm vi ảnh hưởng khác nhau**. Một token API server có quyền `create pods` hoặc `read secrets` có thể mở đường lạm dụng cluster ngay cả khi business endpoints được auth đúng.
+Both are serious, yet **blast radii differ**. An API server token holding `create pods` or `read secrets` enables cluster abuse even if business endpoints are thoroughly authenticated.
 
-### 12.2. Hardening tối thiểu cho Pod không cần API token
+### 12.2. Minimal Hardening for Pods Not Needing API Tokens
 
 ~~~yaml
-# Đoạn Pod template minh họa cho app chỉ phục vụ HTTP
+# Illustrative Pod template snippet for an HTTP-only app
 spec:
   automountServiceAccountToken: false
   securityContext:
@@ -823,11 +823,11 @@ spec:
           drop: ["ALL"]
 ~~~
 
-Đây chỉ là một phần Pod spec; phải xét ứng dụng cần writable volume, UID, network, probes và Pod Security policy. `automountServiceAccountToken: false` không tự ngăn app gọi API bằng credential khác, nhưng giảm khả năng lộ token mặc định.
+This is only part of a Pod spec; account for writable volumes, UIDs, networking, probes, and Pod Security policies. `automountServiceAccountToken: false` does not stop apps from using other credentials to call the API, yet removes default token exposure.
 
-### 12.3. Quyền Kubernetes API của ServiceAccount phải hẹp
+### 12.3. ServiceAccount Kubernetes API Permissions Must Stay Narrow
 
-Ví dụ một controller thực sự cần đọc ConfigMap riêng:
+Example of a controller genuinely needing to read one ConfigMap:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -842,11 +842,11 @@ rules:
     verbs: ["get"]
 ~~~
 
-Nếu cần, gắn Role này tới **ServiceAccount đúng tên** qua RoleBinding với quyền thay đổi được phê duyệt. Một số verbs như `list/watch` với `resourceNames` có điều kiện field selector khi sử dụng; ví dụ chỉ dùng `get` để tránh nhầm.
+When needed, bind this Role to the **exact ServiceAccount** via an approved RoleBinding. Verbs like `list/watch` with `resourceNames` carry field-selector nuances; this example uses strictly `get` to avoid confusion.
 
-Điều này không làm app auth nghiệp vụ “thêm một role”: Role chỉ kiểm soát **API call `get configmaps/orders-runtime`**.
+This adds zero roles to application business auth: the Role governs solely **Kubernetes API `get configmaps/orders-runtime`**.
 
-### 12.4. Không đưa credential của con người vào image
+### 12.4. Never Put Human Credentials in Images
 
 Anti-pattern:
 
@@ -854,18 +854,18 @@ Anti-pattern:
 Dockerfile:
   COPY ~/.kube/config /root/.kube/config
 
-ENV KUBERNETES_TOKEN=<token của admin>
+ENV KUBERNETES_TOKEN=<admin token>
 ~~~
 
-Không thực hiện. Kubeconfig admin, long-lived token, private keys và client secrets không được bake vào image, commit Git, in trong logs hoặc truyền qua URL/query string. Dùng ServiceAccount/workload identity/short-lived credentials và secret management được phê duyệt.
+Never do this. Admin kubeconfigs, long-lived tokens, private keys, and client secrets must never be baked into images, committed to Git, printed in logs, or passed via URLs/query strings. Use ServiceAccounts/workload identity/short-lived credentials and approved secrets management.
 
-## 13. API server AuthenticationConfiguration và IdP: chỗ nào thực sự nối SSO?
+## 13. API Server `AuthenticationConfiguration` and IdP: Where SSO Actually Connects
 
-Một cụm Kubernetes có thể cấu hình xác thực người dùng với một hoặc nhiều authentication mechanisms, ví dụ **X.509 client certificates**, **OIDC/JWT authenticators**, **webhook token authentication** hoặc managed identity provider integration. Đội platform là bên quản lý sự tin cậy giữa kube-apiserver và issuer/user directory.
+A cluster can authenticate users via one or more mechanisms—**X.509 client certificates**, **OIDC/JWT authenticators**, **webhook token authentication**, or managed identity provider integrations. The platform team owns the trust between `kube-apiserver` and the issuer/user directory.
 
-### 13.1. Không thể tự thêm “OIDC” trong app YAML để login kubectl
+### 13.1. Adding "OIDC" in App YAML Does Not Enable `kubectl` Login
 
-Khi ứng dụng khai báo:
+When an app declares:
 
 ~~~yaml
 spring:
@@ -876,37 +876,37 @@ spring:
           issuer-uri: https://login.example.invalid/tenant-one
 ~~~
 
-điều này **chỉ ảnh hưởng ứng dụng Spring**, không tự cập nhật kube-apiserver authentication configuration. Muốn API server tin cùng issuer, đội platform phải cấu hình **API server authenticator**, token audience, claim mapping/group prefixes và các điều kiện liên quan theo phiên bản/distribution.
+that affects **strictly the Spring app**, never updating kube-apiserver authentication config. For the API server to trust the same issuer, the platform team must configure the **API server authenticator**, token audience, claim mappings/group prefixes, and version/distribution-specific settings.
 
-Không có quyền cấp namespace nào tự sửa được hệ thống AuthN cluster-wide.
+No namespace-level permission can modify cluster-wide API server AuthN.
 
-### 13.2. Cùng IdP, hai app registrations/audiences
+### 13.2. Same IdP, Two App Registrations / Audiences
 
-Một thiết kế thường gặp:
+Typical architecture:
 
-| Thuộc tính | kubectl / Kubernetes API | Orders app |
+| Attribute | `kubectl` / Kubernetes API | Orders App |
 | --- | --- | --- |
 | IdP | Corporate SSO | Corporate SSO |
 | Client registration | Kubernetes CLI/cluster client | Orders web/API client |
-| Audience | API server theo cấu hình | `orders-api` |
-| User/group claims | Mapping thành Kubernetes username/groups | Mapping thành app user/roles/scopes |
+| Audience | API server per config | `orders-api` |
+| User/group claims | Mapped to Kubernetes username/groups | Mapped to app user/roles/scopes |
 | Authorization | RBAC/other authorizers | App permissions/tenant policy |
-| Session/refresh | Plugin CLI và IdP token handling | Browser session/BFF/token flow |
+| Session/refresh | CLI plugin and IdP token handling | Browser session/BFF/token flow |
 | Audit | Kube API audit | IdP/app API audit |
 
-**Một user được SSO công nhận không đồng nghĩa mọi app registration có cùng scopes/roles**, và tên nhóm IdP cũng không mặc nhiên trùng Kubernetes GroupBinding lẫn business roles.
+**An SSO-recognized user does not receive identical scopes/roles across every app registration**, and IdP group names do not automatically align with Kubernetes GroupBindings or business roles.
 
-### 13.3. Trust boundary của authentication webhook
+### 13.3. Trust Boundary of Authentication Webhooks
 
-Kube-apiserver có thể dùng webhook để xác thực bearer token. Authentication webhook ở đây là **thành phần được API server tin dùng để nhận diện Kubernetes principal**, không phải HTTP login middleware tự động trên mọi Service trong cluster.
+Kube-apiserver can use a webhook to validate bearer tokens. Here, an authentication webhook is a **component trusted by the API server to resolve Kubernetes principals**, not automatic HTTP login middleware on every Service inside the cluster.
 
-Tương tự, một **mutating/validating admission webhook** để kiểm tra Pod YAML **không phải authentication webhook**. Các webhook có tên gần nhau nhưng nằm ở **những bước khác nhau** của API server request processing.
+Likewise, a **mutating/validating admission webhook** checking Pod YAML **is not an authentication webhook**. Similar naming hides the fact they run at **completely different stages** of API server request handling.
 
-## 14. Thực hành A: kiểm tra Kubernetes API identity mà không đọc credential
+## 14. Practice A: Inspecting Kubernetes API Identity Without Reading Credentials
 
-Phần này **chỉ đọc API hoặc gửi SelfSubjectAccessReview**, không xóa/sửa Pod, Role, RoleBinding hay Secrets. Nó trả lời câu hỏi: **kube-apiserver biết principal nào và cho phép thao tác Kubernetes nào?**
+This section uses **read-only API calls or SelfSubjectAccessReview**, never deleting/modifying Pods, Roles, RoleBindings, or Secrets. It answers: **which principal does kube-apiserver see, and which Kubernetes operations are allowed?**
 
-### 14.1. Kiểm tra context an toàn
+### 14.1. Safe Context Inspection
 
 ~~~bash
 kubectl config current-context
@@ -914,17 +914,17 @@ kubectl config get-contexts
 kubectl config view --minify
 ~~~
 
-`kubectl config view --minify` thường che dữ liệu xác thực nhạy cảm mặc định, nhưng output vẫn có thể chứa endpoint/namespace/user-alias. **Không thêm `--raw` để in token/certificate private key ra báo cáo.**
+`kubectl config view --minify` redacts sensitive auth data by default, though output still contains endpoints/namespaces/user aliases. **Never pass `--raw` to print tokens or certificate private keys in reports.**
 
-Nếu cluster có `kubectl auth whoami` tương thích:
+If the cluster supports `kubectl auth whoami`:
 
 ~~~bash
 kubectl auth whoami
 ~~~
 
-Lệnh này giúp thấy Kubernetes principal được API server xác thực, **không phải tên user web đang đăng nhập vào Orders API**. Nếu lệnh không được hỗ trợ, ghi rõ hạn chế của phiên bản `kubectl`, không tự suy principal từ kubeconfig users[].name.
+This reveals the Kubernetes principal authenticated by the API server—**not the web user logged into Orders API**. If unsupported on older `kubectl`, document the CLI version limit rather than guessing principal names from `users[].name`.
 
-### 14.2. Hỏi quyền RBAC hiện tại, không thử tạo tài nguyên production
+### 14.2. Querying Current RBAC Without Touching Production Resources
 
 ~~~bash
 kubectl auth can-i get pods -n default
@@ -934,48 +934,48 @@ kubectl auth can-i delete pods -n default
 kubectl auth can-i create pods/portforward -n default
 ~~~
 
-Kết quả thường là `yes` hoặc `no` theo authorizer. **Không có đáp án đúng sẵn** vì mỗi kubeconfig/principal có quyền khác nhau. Với operator admin, cả `get secrets` có thể là yes; với viewer, có thể là no. Mục tiêu là **quan sát và giải thích**, không phải cố sửa cho tất cả yes.
+Outputs are `yes` or `no` per authorizer. **There is no single "correct" output**, as every kubeconfig/principal holds different rights. For an admin, `get secrets` may return `yes`; for a viewer, `no`. The goal is **observing and explaining**, not trying to turn everything into `yes`.
 
-Nếu môi trường có namespace thử nghiệm riêng, đổi `-n default` thành namespace được phép. Không chạy lệnh `delete pods` thật trong production để “chứng minh can-i”; câu hỏi SelfSubjectAccessReview đã đủ cho bài.
+If an isolated test namespace exists, swap `-n default` for your permitted namespace. Never run an actual `delete pods` in production just to "prove `can-i`"; SelfSubjectAccessReview queries suffice.
 
-### 14.3. Phân biệt “được phép Kubernetes” với “đăng nhập ứng dụng”
+### 14.3. Separating "Kubernetes Permitted" from "App Logged In"
 
-Ghi bảng kết quả thật:
+Record actual results:
 
-| Kiểm tra | Dữ liệu/Kết quả | Thuộc lớp |
+| Check | Result / Data | Layer |
 | --- | --- | --- |
-| `kubectl auth whoami` | User/groups Kubernetes nếu được hỗ trợ | Kubernetes AuthN |
+| `kubectl auth whoami` | Kubernetes user/groups if supported | Kubernetes AuthN |
 | `can-i get pods` | yes/no | Kubernetes AuthZ |
 | `can-i get secrets` | yes/no | Kubernetes AuthZ |
 | `can-i create pods/portforward` | yes/no | Kubernetes AuthZ |
-| `GET /api/orders` khi chưa có app token | Cần test riêng, không suy từ can-i | Application AuthN/AuthZ |
+| `GET /api/orders` without app token | Requires separate test; cannot infer from `can-i` | Application AuthN/AuthZ |
 
-**PASS phần A:** người học giải thích được principal, Kubernetes resource verbs và namespace mà **không nhầm chúng với quyền người dùng của ứng dụng**. Nếu bị `Forbidden` ngay khi thực hiện SelfSubjectAccessReview do chính sách cluster, ghi `BLOCKED: cannot query authorization review` và hỏi đội platform, không tự cấp RBAC.
+**Part A PASS:** you can explain principal, Kubernetes resource verbs, and namespace **without confusing them with application user permissions**. If SelfSubjectAccessReview itself returns `Forbidden` due to cluster policy, record `BLOCKED: cannot query authorization review` and consult the platform team rather than granting RBAC yourself.
 
-## 15. Thực hành B: ứng dụng HTTP giả lập xác thực riêng trong namespace lab
+## 15. Practice B: Mock HTTP App Authentication in a Lab Namespace
 
-Lab minh họa:
+This lab demonstrates:
 
-1. Tạo ServiceAccount cho Pod **nhưng không tự mount Kubernetes API token**.
-2. Chạy một HTTP API giả lập với hai endpoints:
-   - `GET /health` trả HTTP 200 cho mọi HTTP client tới được service.
-   - `GET /private` trả **401** nếu thiếu/sai một **chuỗi demo công khai** trong Authorization header; trả **200** khi có chuỗi demo đúng.
-3. Dùng `kubectl port-forward` để kết nối tới Service; riêng lệnh port-forward yêu cầu **Kubernetes API auth/RBAC**, nhưng HTTP API vẫn có **quy tắc riêng**.
-4. Kiểm tra rằng **Role/RoleBinding/Kubernetes token không cần thiết cho việc app trả 200/401 theo header demo**.
+1. Creating a ServiceAccount for a Pod **without auto-mounting a Kubernetes API token**.
+2. Running a mock HTTP API with two endpoints:
+   - `GET /health` returning HTTP 200 to any HTTP client reaching the Service.
+   - `GET /private` returning **401** if a **public demo string** is missing/wrong in the Authorization header; returning **200** when that demo string matches.
+3. Using `kubectl port-forward` to reach the Service; `port-forward` itself requires **Kubernetes API auth/RBAC**, while the HTTP API enforces its **own rules**.
+4. Proving **Kubernetes Roles/RoleBindings/tokens are unnecessary for the app to return 200/401 based on the demo header**.
 
-**Cảnh báo:** Chuỗi `demo-public-only-not-a-credential` trong lab **được công khai và cố ý không phải credential bảo mật**. Phép so sánh header chỉ **mô phỏng** bước kiểm tra authentication nhằm minh họa ranh giới, **không phải triển khai OIDC/JWT/session thật**, không có chống replay, khóa bí mật hay authorization theo user. **Không triển khai server mẫu này lên production/Internet hoặc dùng nó để bảo vệ dữ liệu thật.**
+**Warning:** The string `demo-public-only-not-a-credential` in this lab **is intentionally public and is not a security credential**. Header comparison strictly **simulates** an authentication check to illustrate boundaries—it is **not a real OIDC/JWT/session implementation**, lacking replay protection, secret keys, or per-user authorization. **Never deploy this sample server to production/the Internet or use it to protect real data.**
 
-### 15.1. Điều kiện và nguyên tắc an toàn
+### 15.1. Prerequisites and Safety Rules
 
-- Chỉ dùng **cluster thử nghiệm** hoặc namespace được cấp riêng; không sửa Ingress/Gateway/NetworkPolicy production.
-- Có quyền tạo namespace hoặc namespace lab riêng, tạo ConfigMap, ServiceAccount, Deployment, Service và thực hiện port-forward.
-- Image `python:3.12-alpine` được cho phép qua image policy/registry, hoặc có mirror nội bộ tương đương.
-- Tài nguyên test nhỏ, hai GET endpoints, không cần database/Secret/PVC.
-- Không dùng token thật, client certificates, tài khoản đăng nhập thật hay password của công ty.
-- Chỉ `ClusterIP`, **không tạo LoadBalancer/NodePort/Ingress** để công bố lab.
-- Nếu namespace `auth-lab` đã tồn tại và không thuộc quyền sở hữu của bạn, **không dùng lại hoặc xóa nó**; chọn tên khác và sửa nhất quán manifest/lệnh.
+- Use only a **test cluster** or dedicated assigned namespace; never alter production Ingress/Gateway/NetworkPolicy.
+- Ensure rights to create the namespace (or use an isolated lab namespace), ConfigMap, ServiceAccount, Deployment, Service, and port-forward.
+- Image `python:3.12-alpine` must be allowed by image policy/registry (or substitute an approved internal mirror).
+- Tiny test footprint: two GET endpoints, zero databases/Secrets/PVCs.
+- Zero real tokens, client certificates, employee logins, or corporate passwords.
+- `ClusterIP` only—**never create LoadBalancer/NodePort/Ingress** exposing the lab.
+- If namespace `auth-lab` already exists and is not owned by you, **never reuse or delete it**; pick another name and update manifests/commands consistently.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 kubectl config current-context
@@ -984,7 +984,7 @@ kubectl get namespace auth-lab
 kubectl auth can-i create namespaces
 ~~~
 
-Nếu được phê duyệt và namespace chưa tồn tại:
+If approved and the namespace does not exist yet:
 
 ~~~bash
 kubectl create namespace auth-lab
@@ -995,11 +995,11 @@ kubectl auth can-i create services -n auth-lab
 kubectl auth can-i create pods/portforward -n auth-lab
 ~~~
 
-Nếu thiếu quyền, ghi `BLOCKED: insufficient lab RBAC`. Không tạo ClusterRoleBinding cho chính mình, không copy kubeconfig admin và không dùng `--as` để cố bypass policy.
+If permissions are missing, record `BLOCKED: insufficient lab RBAC`. Never create ClusterRoleBindings for yourself, copy admin kubeconfigs, or use `--as` to bypass policies.
 
-### 15.2. Script Python giả lập HTTP authentication
+### 15.2. Python Script Simulating HTTP Authentication
 
-Lưu file `auth-demo.yaml` gồm bốn đối tượng: ConfigMap chứa script, ServiceAccount, Deployment và Service.
+Save `auth-demo.yaml` containing four objects: ConfigMap with script, ServiceAccount, Deployment, and Service.
 
 ~~~yaml
 apiVersion: v1
@@ -1013,7 +1013,7 @@ data:
     import json
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    # PUBLIC TOY VALUE: không phải password/token bảo mật thật.
+    # PUBLIC TOY VALUE: not a real security password/token.
     DEMO_HEADER = "Bearer demo-public-only-not-a-credential"
 
     class DemoHandler(BaseHTTPRequestHandler):
@@ -1039,7 +1039,7 @@ data:
             return self.respond(404, "not found")
 
         def log_message(self, format, *args):
-            # Không log Authorization header hoặc cookies.
+            # Never log Authorization headers or cookies.
             return
 
     ThreadingHTTPServer(("0.0.0.0", 8080), DemoHandler).serve_forever()
@@ -1126,18 +1126,18 @@ spec:
       targetPort: http
 ~~~
 
-**Giải thích từng ranh giới:**
+**Boundary breakdown:**
 
-- ConfigMap chứa mã HTTP **và chuỗi demo công khai**, không chứa Secret hay token thật.
-- `automountServiceAccountToken: false` được khai ở ServiceAccount và Pod; Pod không tự có projected Kubernetes API token.
-- `ServiceAccount` vẫn là object danh tính workload, nhưng HTTP handler **không tra Kubernetes RBAC** để xác thực người dùng ứng dụng.
-- `readOnlyRootFilesystem: true` và `python -B` tránh ghi root filesystem/pycache; script được mount **read-only** từ ConfigMap.
-- App chạy UID non-root trên port 8080, không cần privileged, hostPath hoặc cấp API privileges.
-- `Service.type: ClusterIP` giữ endpoint ở mạng cluster; người học chỉ dùng port-forward khi được cấp phép.
-- `/health` công khai chỉ trả trạng thái giả, không chứa credentials hoặc thông tin hệ thống.
-- `/private` chỉ để phân biệt phản hồi 401/200. So sánh với một chuỗi **cố ý public** không phải authentication dùng được ngoài lab.
+- The ConfigMap holds HTTP code **and a public demo string**, containing no real Secrets or tokens.
+- `automountServiceAccountToken: false` is set on both ServiceAccount and Pod; the Pod gets no auto-mounted projected Kubernetes API token.
+- `ServiceAccount` remains a workload identity object, yet the HTTP handler **never queries Kubernetes RBAC** to authenticate app users.
+- `readOnlyRootFilesystem: true` and `python -B` prevent root filesystem/`__pycache__` writes; the script mounts **read-only** from ConfigMap.
+- The app runs non-root on port 8080 without privileged mode, hostPath, or API privileges.
+- `Service.type: ClusterIP` keeps the endpoint inside the cluster network; learners use port-forward only when authorized.
+- Public `/health` returns mock status containing no credentials or system internals.
+- `/private` only distinguishes 401 vs. 200 responses. Checking an **intentionally public** string is not usable authentication outside the lab.
 
-### 15.3. Triển khai và chờ app Ready
+### 15.3. Deploy and Wait for the App to Become Ready
 
 ~~~bash
 kubectl apply -f auth-demo.yaml
@@ -1147,7 +1147,7 @@ kubectl -n auth-lab get deployment,pods,services -o wide
 kubectl -n auth-lab describe service auth-demo-api
 ~~~
 
-Nếu Pod không Ready, kiểm tra:
+If the Pod is not Ready, check:
 
 ~~~bash
 kubectl -n auth-lab describe deployment auth-demo-api
@@ -1156,11 +1156,11 @@ kubectl -n auth-lab get events --sort-by=.lastTimestamp
 kubectl -n auth-lab logs deployment/auth-demo-api -c api
 ~~~
 
-Các lỗi có thể là registry không cho pull image, Pod Security Admission từ chối, Python image khác phiên bản, ConfigMap script mount thất bại hoặc Pod không thể schedule. **Không tắt bảo mật cluster hay sửa image production chỉ để lab xanh.**
+Issues may stem from registry pull policies, Pod Security Admission denial, Python image differences, ConfigMap mount errors, or scheduling failures. **Never disable cluster security or modify production images just to make the lab green.**
 
-### 15.4. Xác nhận Pod không tự mount token Kubernetes
+### 15.4. Confirm the Pod Does Not Auto-Mount a Kubernetes Token
 
-Đọc Pod spec và ServiceAccount:
+Inspect the Pod spec and ServiceAccount:
 
 ~~~bash
 kubectl -n auth-lab get serviceaccount auth-demo-no-api-token -o yaml
@@ -1170,9 +1170,9 @@ kubectl -n auth-lab get deployment auth-demo-api \
   -o jsonpath='{.spec.template.spec.automountServiceAccountToken}{"\n"}'
 ~~~
 
-Kỳ vọng ServiceAccount tên `auth-demo-no-api-token`, Deployment khai `automountServiceAccountToken: false`. **Không dùng `kubectl exec ... cat /var/run/secrets/.../token` trong lab**, vì nguyên tắc là không đọc/in bất kỳ bearer token nào.
+Expect ServiceAccount `auth-demo-no-api-token` and `automountServiceAccountToken: false` on the Deployment. **Never run `kubectl exec ... cat /var/run/secrets/.../token` in the lab**, honoring the rule against reading or printing bearer tokens.
 
-### 15.5. Kiểm tra quyền port-forward trước khi thử HTTP
+### 15.5. Verify Port-Forward Permission Before Testing HTTP
 
 ~~~bash
 kubectl auth can-i create pods/portforward -n auth-lab
@@ -1180,70 +1180,70 @@ kubectl auth can-i get services -n auth-lab
 kubectl auth can-i list pods -n auth-lab
 ~~~
 
-Nếu không có quyền `pods/portforward`, dừng phần truy cập từ máy local hoặc dùng cách truy cập thử nghiệm được đội platform cho phép. **Đừng cấp quyền port-forward toàn cluster** hoặc tạo LoadBalancer công khai để tránh RBAC.
+If lacking `pods/portforward` permission, stop local access testing or use a platform-approved testing path. **Never grant cluster-wide port-forward rights** or create a public LoadBalancer to evade RBAC.
 
-Mở **terminal thứ nhất**, giữ lệnh chạy trong suốt phép thử:
+Open **terminal one** and keep this running throughout the test:
 
 ~~~bash
 kubectl -n auth-lab port-forward service/auth-demo-api 18080:80
 ~~~
 
-Port-forward dùng Kubernetes API stream để nối tới backend Pod được Service chọn. Đây là một **quyền Kubernetes API** và có thể cung cấp đường đi trực tiếp khác với một Internet client qua Ingress; vì vậy quyền port-forward/exec cần quản trị kỹ. **Nó không tự tạo app session hay user privileges.**
+Port-forward uses a Kubernetes API stream to reach a Service-backed Pod. It is a **Kubernetes API permission** providing a direct path distinct from Internet traffic through Ingress; therefore, port-forward/exec permissions require tight governance. **It does not create app sessions or user privileges.**
 
-### 15.6. Gọi ứng dụng bằng HTTP client ở terminal thứ hai
+### 15.6. Call the Application with an HTTP Client in Terminal Two
 
-Trên Linux/macOS hoặc môi trường có binary `curl`:
+On Linux/macOS or environments with `curl`:
 
 ~~~bash
-# 1. Endpoint health của app, không cần app credential
+# 1. App health endpoint, requires no app credential
 curl -i http://127.0.0.1:18080/health
 
-# 2. Endpoint private, không gửi app credential → HTTP 401
+# 2. Private endpoint, no app credential → HTTP 401
 curl -i http://127.0.0.1:18080/private
 
-# 3. Chuỗi public sai → HTTP 401
+# 3. Wrong public string → HTTP 401
 curl -i -H "Authorization: Bearer wrong-public-demo-value" \
   http://127.0.0.1:18080/private
 
-# 4. Chuỗi public đúng của bài lab → HTTP 200
+# 4. Matching lab public string → HTTP 200
 curl -i -H "Authorization: Bearer demo-public-only-not-a-credential" \
   http://127.0.0.1:18080/private
 ~~~
 
-Trên Windows PowerShell có thể dùng `curl.exe` nếu `curl` là alias của `Invoke-WebRequest`; cách gọi và escaping dấu quote khác nhau theo shell. **Chỉ dùng giá trị demo công khai trong terminal**. Với token thật, không đặt credential trong lệnh command-line dễ ghi vào shell history/process list hoặc terminal logs; dùng cơ chế bảo mật mà tổ chức hỗ trợ.
+On Windows PowerShell, use `curl.exe` if `curl` is aliased to `Invoke-WebRequest`; quoting/escaping rules vary by shell. **Use strictly the public demo string in terminals.** With real tokens, never put credentials in command-line arguments logged to shell history, process lists, or terminal outputs; use secret-safe input mechanisms supported by your organization.
 
-Kết quả dự kiến:
+Expected results:
 
-| Request | App-level credential | HTTP response |
+| Request | App-Level Credential | HTTP Response |
 | --- | --- | --- |
-| `GET /health` | Không có | **200** với thông điệp `healthy` |
-| `GET /private` | Không có | **401**, có `WWW-Authenticate: Bearer` |
-| `GET /private` | Chuỗi demo sai | **401** |
-| `GET /private` | Chuỗi demo đúng | **200** với dữ liệu giả |
+| `GET /health` | None | **200** with message `healthy` |
+| `GET /private` | None | **401**, with `WWW-Authenticate: Bearer` |
+| `GET /private` | Wrong demo string | **401** |
+| `GET /private` | Matching demo string | **200** with mock data |
 
-**Điểm chứng minh:** bạn đã được **Kubernetes API** cho phép tạo tunnel port-forward, nhưng app vẫn trả 401 khi không có **credential ở lớp app**. Khi dùng chuỗi demo, app trả 200 **mà không hề tạo RoleBinding hoặc lấy ServiceAccount token**. Hai kiểm tra độc lập.
+**What this proves:** the **Kubernetes API** allowed you to open a port-forward tunnel, yet the app still returned 401 without an **app-layer credential**. With the demo string, the app returned 200 **without creating any RoleBindings or fetching a ServiceAccount token**. The two checks are independent.
 
-### 15.7. Diễn giải chính xác hai kiểu thất bại
+### 15.7. Accurately Interpreting Two Failure Modes
 
-**Tình huống A:**
+**Case A:**
 
 ~~~text
 kubectl port-forward:
   Error from server (Forbidden): pods/portforward ...
 ~~~
 
-Đây là vấn đề Kubernetes API authorization cho principal hiện tại. Bạn **chưa có tunnel** để kiểm tra HTTP app qua cách này. Không kết luận app `/private` đúng hay sai từ lỗi port-forward.
+This is a Kubernetes API authorization issue for the current principal. You **have no tunnel** to test the HTTP app this way. Do not judge `/private` behavior from a port-forward failure.
 
-**Tình huống B:**
+**Case B:**
 
 ~~~text
 kubectl port-forward: forwarding established
 curl GET /private: HTTP 401
 ~~~
 
-Kubernetes đã cho phép tunnel; **app** từ chối request do không có giá trị demo trên Authorization header. Tăng RoleBinding Kubernetes không phải giải pháp cho 401 của app.
+Kubernetes permitted the tunnel; **the app** rejected the request for lacking the demo value in the Authorization header. Adding Kubernetes RoleBindings cannot fix an app 401.
 
-**Tình huống C:**
+**Case C:**
 
 ~~~text
 kubectl port-forward: forwarding established
@@ -1251,131 +1251,131 @@ curl GET /health: HTTP 200
 curl GET /private + demo header: HTTP 200
 ~~~
 
-Đây là **PASS của phép mô phỏng**, không chứng minh app đã triển khai OAuth2/OIDC thật. Lab cố ý dùng một chuỗi đã công khai và không có quyền dữ liệu nhạy cảm.
+This is a **PASS for the simulation**, not proof that the app implements real OAuth2/OIDC. The lab intentionally uses a public string protecting zero sensitive data.
 
-### 15.8. Không nhầm với xác thực của kube-proxy hay kubelet
+### 15.8. Do Not Confuse with `kube-proxy` or `kubelet` Authentication
 
-Service routing qua ClusterIP và hoạt động port-forward có liên quan networking/kubelet/API stream, nhưng **không biến kubelet hoặc kube-proxy thành hệ thống đăng nhập người dùng ứng dụng**. Chúng là thành phần điều phối/transport ở hạ tầng, không thay AuthN/AuthZ nghiệp vụ.
+Service routing via ClusterIP and port-forward involve networking/kubelet/API streams, yet **they do not turn kubelet or kube-proxy into application user login systems**. They are infrastructure transport/orchestration components, not replacements for business AuthN/AuthZ.
 
-### 15.9. Bảng bằng chứng cần ghi
+### 15.9. Evidence Table to Record
 
-| Phép thử | Dấu hiệu PASS | Lớp |
+| Test | PASS Signal | Layer |
 | --- | --- | --- |
-| `kubectl auth can-i create pods/portforward` | Kết quả được ghi đúng, yes nếu được cấp quyền | Kubernetes RBAC/AuthZ |
-| ServiceAccount tồn tại | `auth-demo-no-api-token` | Workload identity object |
-| Deployment không auto-mount token | `automountServiceAccountToken: false` | Credential exposure control |
-| Deployment và Pod Ready | Web app chạy, không có crash | Kubernetes workload |
-| GET `/health` | HTTP 200 | App route public |
-| GET `/private` không token | HTTP 401 | App auth simulation |
-| GET `/private` token demo sai | HTTP 401 | App auth simulation |
-| GET `/private` token demo công khai đúng | HTTP 200 | App auth simulation |
-| Không tạo RBAC binding cho app user | Vẫn có HTTP response theo script | Chứng minh RBAC K8s độc lập |
+| `kubectl auth can-i create pods/portforward` | Recorded accurately; `yes` if permitted | Kubernetes RBAC/AuthZ |
+| ServiceAccount exists | `auth-demo-no-api-token` | Workload identity object |
+| Deployment disables token automount | `automountServiceAccountToken: false` | Credential exposure control |
+| Deployment and Pod Ready | Web app runs with zero crashes | Kubernetes workload |
+| GET `/health` | HTTP 200 | Public app route |
+| GET `/private` without token | HTTP 401 | App auth simulation |
+| GET `/private` with wrong demo token | HTTP 401 | App auth simulation |
+| GET `/private` with matching public demo token | HTTP 200 | App auth simulation |
+| No RBAC binding created for app users | Script still returns expected HTTP statuses | Proves K8s RBAC independence |
 
-**Không báo PASS nếu chỉ tạo Pod/Service thành công mà chưa kiểm chứng được các HTTP response.** Nếu thiếu quyền port-forward, báo `BLOCKED: no pods/portforward` thay vì tự tạo đường truy cập khác trái policy.
+**Do not report PASS merely because the Pod/Service started without verifying HTTP responses.** If lacking port-forward rights, report `BLOCKED: no pods/portforward` rather than opening unauthorized access paths.
 
-## 16. Thực hành C — Trả lời các câu hỏi phân quyền mà không tạo token mới
+## 16. Practice C — Answering Authorization Questions Without Minting New Tokens
 
-Phần này là **diễn tập trên giấy và quan sát read-only**, không gọi TokenRequest, không trích xuất ServiceAccount bearer token và không cấp thêm RBAC để thí nghiệm.
+This section is a **paper walkthrough and read-only inspection**—never invoking TokenRequest, extracting ServiceAccount bearer tokens, or granting extra RBAC to experiment.
 
-### 16.1. Phân tích bốn request độc lập
+### 16.1. Analyzing Four Independent Requests
 
-| Request | Principal cần xác thực | Hệ thống nhận credential | Chính sách quyết định |
+| Request | Principal to Authenticate | Credential Receiver | Policy Deciding Access |
 | --- | --- | --- | --- |
-| `kubectl get pods -n auth-lab` | Người dùng trong kubeconfig hiện tại | Kube-apiserver | Kubernetes AuthN + RBAC/authorizer |
-| `GET http://127.0.0.1:18080/private` sau khi port-forward | HTTP client của lab | Python demo app | HTTP demo Authorization header |
-| `orders-api` Pod gọi `GET /api/v1/namespaces/orders/configmaps` | ServiceAccount (nếu có token được cấp) | Kube-apiserver | Kubernetes AuthN + RBAC |
-| Browser gọi `GET /api/orders/123` | End user ứng dụng | App/Gateway + IdP | App AuthN + scope/tenant/owner |
+| `kubectl get pods -n auth-lab` | User in current kubeconfig | Kube-apiserver | Kubernetes AuthN + RBAC/authorizer |
+| `GET http://127.0.0.1:18080/private` after port-forward | Lab HTTP client | Python demo app | HTTP demo Authorization header |
+| `orders-api` Pod calling `GET /api/v1/namespaces/orders/configmaps` | ServiceAccount (if issued a token) | Kube-apiserver | Kubernetes AuthN + RBAC |
+| Browser calling `GET /api/orders/123` | Application end user | App/Gateway + IdP | App AuthN + scope/tenant/owner |
 
-Một user có quyền cluster-admin **không tự được bypass `/private` của lab** khi chỉ gửi HTTP, vì lab không tích hợp Kubernetes identity vào HTTP handler. Một browser có token app hợp lệ **không tự có kubeconfig** hay quyền Kubernetes API.
+A user with `cluster-admin` **does not automatically bypass `/private` in the lab** over HTTP, because the lab does not integrate Kubernetes identities into the HTTP handler. A browser holding a valid app token **does not automatically get a kubeconfig** or Kubernetes API permissions.
 
-### 16.2. Hai trường hợp giả định để tránh nhầm “người dùng của Pod”
+### 16.2. Two Hypothetical Cases to Avoid Confusing "Pod Users"
 
-**Trường hợp 1:** Pod dùng ServiceAccount `orders-reader` có quyền `get pods` trong namespace `orders`; client gửi token app có scope `orders.read`.
+**Case 1:** Pod uses ServiceAccount `orders-reader` permitted to `get pods` in namespace `orders`; client sends an app token with scope `orders.read`.
 
 ~~~text
 User app token:
-  Có thể xem đơn hàng theo app authz?  → phải kiểm tra.
+  Can they view orders per app authz?  → must check.
 
 Pod ServiceAccount:
-  Có thể get Pods qua K8s API?         → có nếu RoleBinding cho phép.
+  Can it get Pods via K8s API?         → yes if RoleBinding permits.
 
-Hai câu trả lời không suy ra nhau.
+Neither answer implies the other.
 ~~~
 
-**Trường hợp 2:** Pod app không mount ServiceAccount token, nhưng user đã đăng nhập qua OIDC hợp lệ.
+**Case 2:** App Pod mounts no ServiceAccount token, yet a user logged in via valid OIDC.
 
 ~~~text
 User → Orders API:
-  App có thể xác thực token → vẫn phục vụ nghiệp vụ.
+  App validates token → still serves business requests.
 
 Orders API → Kubernetes API:
-  Không có credential tự động từ Pod → không thể mặc định gọi K8s API
-  bằng ServiceAccount chỉ vì ServiceAccount object tồn tại.
+  No auto-mounted Pod credential → cannot call K8s API
+  as the ServiceAccount merely because the ServiceAccount object exists.
 ~~~
 
-### 16.3. Nếu có backend Kubernetes controller thật
+### 16.3. When Running a Real Kubernetes-Interacting Backend Controller
 
-Đội platform nên thiết kế:
+Platform teams should design:
 
-1. Dedicated ServiceAccount cho controller.
-2. Projected token hoặc workload federation phù hợp với **audience và expiry**.
-3. Chỉ các RBAC verbs/resources/namespaces cần dùng; dùng `resourceNames` khi phù hợp.
-4. Phân quyền riêng business caller trước khi controller thực thi tác vụ.
-5. Audit Kubernetes API principal; audit app user và correlation ID **không lộ token**.
-6. Monitoring cho 401/403, expired tokens, RBAC denied và retry behavior.
-7. Phương án thu hồi quyền/rotate token, xử lý long-running clients và error budgets.
+1. Dedicated ServiceAccount for the controller.
+2. Projected token or workload federation with proper **audience and expiry**.
+3. Strictly required RBAC verbs/resources/namespaces; use `resourceNames` where appropriate.
+4. Separate authorization of business callers before the controller executes cluster actions.
+5. Auditing Kubernetes API principals alongside app users and correlation IDs **without leaking tokens**.
+6. Monitoring for 401/403s, expired tokens, RBAC denials, and retry behavior.
+7. Procedures for revoking permissions/rotating tokens, handling long-running clients, and error budgets.
 
-Không copy token từ một Pod sang Pod khác để “dùng chung quyền”, không tạo Secret ServiceAccount token legacy dài hạn nếu không có lý do đặc biệt và quy trình bảo mật được chấp thuận.
+Never copy tokens from one Pod to another to "share permissions," and never create legacy long-lived ServiceAccount Secret tokens without special justification and security sign-off.
 
-## 17. Phân biệt lỗi: 401/403 đến từ lớp nào?
+## 17. Separating Errors: Which Layer Produced 401 or 403?
 
-Một request end-to-end có thể đi qua nhiều hệ thống:
+An end-to-end request can traverse multiple systems:
 
 ~~~mermaid
 flowchart TD
-    Q["Một request thất bại"] --> A{"Lệnh kubectl hay HTTP app?"}
+    Q["A request fails"] --> A{"kubectl command or app HTTP call?"}
     A -->|kubectl| B{"401/Unauthorized?"}
-    B -->|Có| C["Kube API AuthN: token/cert/issuer/audience<br/>expiry, exec plugin, API endpoint"]
-    B -->|Không, 403| D["K8s RBAC/authorizer:<br/>principal, verb, resource, namespace"]
-    A -->|HTTP app| E{"Response đến từ LB/Gateway hay app?"}
-    E -->|Gateway| F["Gateway auth filters, TLS, routing,<br/>external auth service và logs"]
-    E -->|App| G{"401 hay 403?"}
+    B -->|Yes| C["Kube API AuthN: token/cert/issuer/audience<br/>expiry, exec plugin, API endpoint"]
+    B -->|No, 403| D["K8s RBAC/authorizer:<br/>principal, verb, resource, namespace"]
+    A -->|App HTTP| E{"Response from LB/Gateway or app?"}
+    E -->|Gateway| F["Gateway auth filters, TLS, routing,<br/>external auth service, and logs"]
+    E -->|App| G{"401 or 403?"}
     G -->|401| H["App authentication:<br/>cookie/token/issuer/audience/expiry"]
     G -->|403| I["App authorization:<br/>scope, role, tenant, ownership"]
 ~~~
 
-Sơ đồ tập trung vào các tình huống phổ biến; trong thực tế:
+This diagram covers common scenarios; in practice:
 
-- Admission cũng có thể reject Kubernetes operations sau khi AuthZ cho phép.
-- Gateway/Proxy có thể trả 401/403 thay app nếu đã cấu hình auth.
-- Một app có thể cố tình trả 404 thay vì 403 để không tiết lộ tài nguyên tồn tại.
-- WAF/rate limit/backend/network có thể trả mã 429/5xx.
+- Admission can also reject Kubernetes operations after AuthZ allows them.
+- Gateways/proxies can return 401/403 on an app's behalf when auth filters are configured.
+- An app may intentionally return 404 instead of 403 to avoid leaking resource existence.
+- WAFs/rate limiters/backends/networks can return 429/5xx.
 
-**Không dùng status code đơn lẻ để xác định nơi phải cấp quyền.** Cần request path, thời điểm, response headers, logs và identity context.
+**Never rely on status code alone to decide where to add permissions.** Inspect request path, timestamp, response headers, logs, and identity context.
 
-### 17.1. Lệnh kubectl báo Unauthorized
+### 17.1. `kubectl` Reports Unauthorized
 
-Ví dụ:
+Example:
 
 ~~~text
 error: You must be logged in to the server (Unauthorized)
 ~~~
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. `kubectl config current-context` có đúng cluster không?
-2. kubeconfig đang dùng user reference nào, server endpoint và CA nào?
-3. Exec plugin OIDC/SSO có hết phiên/hết hạn không? Có cần login lại theo quy trình tổ chức?
-4. Token có đúng issuer/audience cho API server không?
-5. Client certificate có hết hạn hoặc CA mismatch không?
-6. API server authentication webhook/IdP integration có bị lỗi không?
-7. Có vô tình dùng **access token của ứng dụng** làm token kubeconfig không?
+1. Does `kubectl config current-context` point to the right cluster?
+2. Which kubeconfig user reference, server endpoint, and CA are active?
+3. Did the OIDC/SSO exec plugin session expire? Do you need to log in again per org workflow?
+4. Does the token carry the right issuer/audience for the API server?
+5. Has the client certificate expired or does CA trust mismatch?
+6. Is the API server's authentication webhook/IdP integration failing?
+7. Did someone accidentally use an **app access token** inside kubeconfig?
 
-**Không sửa bằng cách lấy token từ ServiceAccount privileged hoặc đặt `insecure-skip-tls-verify: true`.** Phải giải quyết đúng credential/CA/issuer.
+**Never fix this by grabbing a privileged ServiceAccount token or setting `insecure-skip-tls-verify: true`.** Fix the underlying credential/CA/issuer properly.
 
-### 17.2. kubectl báo Forbidden
+### 17.2. `kubectl` Reports Forbidden
 
-Ví dụ:
+Example:
 
 ~~~text
 pods is forbidden: User "alice@example.invalid"
@@ -1383,7 +1383,7 @@ cannot list resource "pods" in API group ""
 in the namespace "team-a"
 ~~~
 
-Principal có thể đã được API server xác thực, nhưng **authorizer không cấp quyền list pods** ở namespace đó. Kiểm tra:
+The principal likely authenticated to the API server, yet the **authorizer denied `list pods`** in that namespace. Check:
 
 ~~~bash
 kubectl auth can-i list pods -n team-a
@@ -1391,39 +1391,39 @@ kubectl auth can-i get pods -n team-a
 kubectl config current-context
 ~~~
 
-`get` và `list` là **hai verbs khác nhau**; có quyền get một Pod không có nghĩa có quyền list cả namespace. Nếu cần quyền, tạo change request cho RoleBinding/ClusterRoleBinding tối thiểu qua owner, không xin `cluster-admin` như phản xạ.
+`get` and `list` are **two different verbs**; permission to `get` one Pod does not grant listing the namespace. If access is needed, submit a change request for a minimal RoleBinding/ClusterRoleBinding through the owner rather than asking for `cluster-admin` reflexively.
 
-### 17.3. Browser được SSO login nhưng API ứng dụng vẫn 401
+### 17.3. Browser SSO Login Succeeds, Yet the App API Still Returns 401
 
-Hướng điều tra:
+Investigation steps:
 
-- Client có thật sự gửi session cookie hoặc access token tới API không?
-- Browser cookie có `Secure`, `SameSite`, `Domain`, `Path`, TTL và CSRF considerations đúng không?
-- Frontend và API có ở cùng origin không? Có vấn đề CORS/credentials hoặc redirect không?
-- Có dùng nhầm ID token cho API yêu cầu access token không?
-- Access token có `aud` đúng API, `iss` đúng IdP, signature và expiry hợp lệ không?
-- IdP key rotation/JWKS caching có hoạt động không?
-- Gateway có xóa Authorization header hoặc forward sai không?
-- Đồng hồ node/ứng dụng có lệch quá mức cho `exp/nbf` không?
+- Did the client actually attach the session cookie or access token to the API call?
+- Do browser cookies have valid `Secure`, `SameSite`, `Domain`, `Path`, TTL, and CSRF protections?
+- Do frontend and API share an origin, or are CORS/credentials/redirects interfering?
+- Was an ID token mistakenly sent where an access token is required?
+- Does the access token carry the API's `aud`, the IdP's `iss`, valid signature, and unexpired timing?
+- Are IdP key rotation/JWKS caches updating properly?
+- Did the gateway strip or alter the Authorization header?
+- Are node/application clocks skewed relative to `exp/nbf`?
 
-Không xử lý bằng cách cấp thêm quyền `get secrets` cho Pod hoặc tắt Spring Security. Một token không hợp lệ cần được **làm mới hoặc cấp lại đúng flow**, không bypass validation.
+Never resolve this by granting `get secrets` to Pods or disabling Spring Security. Invalid tokens must be **refreshed or re-issued via the proper flow**, never accepted by bypassing validation.
 
-### 17.4. App trả 403 khi user đã authenticated
+### 17.4. App Returns 403 When User Is Already Authenticated
 
-Hướng điều tra:
+Investigation steps:
 
-- Scope/role/permission trong access token có đúng action không?
-- User có thuộc tenant và owner của object không?
-- Chức năng có yêu cầu MFA step-up hoặc policy bổ sung không?
-- App mapping IdP groups/roles có thay đổi không?
-- Có denial từ gateway external authorization/policy engine không?
-- Có nhầm quyền `RoleBinding` của Kubernetes với role ứng dụng không?
+- Does the access token hold the required scope/role/permission for the action?
+- Does the user belong to the right tenant and own the target object?
+- Does the feature require step-up MFA or additional policies?
+- Did app mappings from IdP groups/roles change?
+- Is a gateway external-authorization or policy engine denying it?
+- Did someone confuse a Kubernetes `RoleBinding` with an application role?
 
-Không “sửa” app 403 bằng `kubectl create clusterrolebinding ... --clusterrole=cluster-admin`. Điều đó chỉ tăng quyền cluster và tạo lỗ hổng nghiêm trọng.
+Never "fix" an app 403 by running `kubectl create clusterrolebinding ... --clusterrole=cluster-admin`. That only escalates cluster privileges and introduces a major vulnerability.
 
-### 17.5. App gọi Kubernetes API bị 403
+### 17.5. App Calling the Kubernetes API Returns 403
 
-Ví dụ log có:
+Example log entry:
 
 ~~~text
 Forbidden: User "system:serviceaccount:orders:orders-api"
@@ -1431,27 +1431,27 @@ cannot create resource "jobs" in API group "batch"
 in the namespace "orders"
 ~~~
 
-Lỗi này đến từ **Kubernetes RBAC cho ServiceAccount**. Phải hỏi:
+This failure comes from **Kubernetes RBAC for the ServiceAccount**. Ask:
 
-1. App có thật sự cần tạo Jobs không, hay architecture nên dùng queue/controller tách biệt?
-2. Pod đang dùng ServiceAccount nào, namespace nào?
-3. Role/RoleBinding có đúng `apiGroups: ["batch"]`, `resources: ["jobs"]`, `verbs: ["create"]` không?
-4. Quyền có quá rộng hơn nghiệp vụ cần không?
-5. End user gọi tính năng đã được **app authorize** trước chưa?
+1. Does the app genuinely need to create Jobs, or should the architecture use a queue/separate controller?
+2. Which ServiceAccount and namespace is the Pod running under?
+3. Does the Role/RoleBinding specify exact `apiGroups: ["batch"]`, `resources: ["jobs"]`, `verbs: ["create"]`?
+4. Are requested permissions broader than business logic requires?
+5. Was the triggering end user **authorized at the app layer** first?
 
-Chỉ đội sở hữu quyền và resource mới thay RBAC sau review. **Đừng giải quyết bằng cách forward token user ứng dụng tới kube-apiserver**.
+Only the permission/resource owner should adjust RBAC after review. **Never solve this by forwarding the end user's app token to `kube-apiserver`.**
 
-### 17.6. App gọi Kubernetes API bị 401
+### 17.6. App Calling the Kubernetes API Returns 401
 
-Khác với 403, lỗi 401 có thể do:
+Unlike 403, a 401 can mean:
 
-- Workload không có token hợp lệ hoặc `automountServiceAccountToken: false` nhưng code vẫn giả định path token tồn tại.
-- Token đã hết hạn và SDK không refresh/reload đúng projected token.
-- Token được cấp cho audience external service, không phải API server.
-- Token issuer/signer/certificate validation sai.
-- API server endpoint/CA/trust config không khớp.
+- The workload lacks a valid token, or `automountServiceAccountToken: false` is set while code assumes the default path exists.
+- The token expired and the SDK failed to refresh/reload the projected token.
+- The token was issued for an external service audience, not the API server.
+- Token issuer/signer/certificate validation mismatch.
+- API server endpoint/CA/trust config mismatch.
 
-Điều tra **metadata/policy**, không dump bearer token:
+Inspect **metadata/policies**, without dumping bearer tokens:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get pod TEN_POD \
@@ -1462,60 +1462,60 @@ kubectl -n TEN_NAMESPACE get serviceaccounts
 kubectl -n TEN_NAMESPACE describe pod TEN_POD
 ~~~
 
-Lưu ý `automountServiceAccountToken` ở Pod có thể bỏ trống để kế thừa ServiceAccount/default behavior. Không coi output rỗng luôn đồng nghĩa false; kiểm tra ServiceAccount và policy admission thực tế.
+Note that `automountServiceAccountToken` on the Pod may be omitted to inherit ServiceAccount/default behavior. Never interpret blank output as `false`; inspect the ServiceAccount and live admission policy.
 
-## 18. Bảo mật token, session và headers trong môi trường Kubernetes
+## 18. Securing Tokens, Sessions, and Headers in Kubernetes
 
-### 18.1. Không dùng Secret/Kubernetes token sai mục đích
+### 18.1. Never Misuse Secrets or Kubernetes Tokens
 
-| Điều không nên làm | Vì sao nguy hiểm | Thay thế |
+| Anti-Pattern | Why Dangerous | Alternative |
 | --- | --- | --- |
-| Copy kubeconfig admin vào container image | Pod bị xâm nhập có quyền cao lâu dài | Workload SA tối thiểu, token ngắn hạn |
-| Log Authorization bearer token đầy đủ | Token có thể bị replay từ log systems | Redact token, log request ID/subject an toàn |
-| Chấp nhận app JWT chỉ vì signature hợp lệ | Cross-audience/issuer confusion | Validate issuer, audience, expiry, scopes, tenant |
-| Dùng Kubernetes ServiceAccount token làm user session cookie | Sai principal và vòng đời | OIDC/session của ứng dụng |
-| Nhét client secret vào ConfigMap công khai | RBAC đọc ConfigMap thường rộng hơn Secret policy | Secret manager/Secrets với ACL, rotation và encryption |
-| Chuyển raw user token qua nhiều backend tùy tiện | Token replay/lộ credential, audience mismatch | OBO/token exchange/mTLS theo thiết kế |
-| Tin X-User-Id từ client | Client spoof identity | Auth gateway xóa/ghi đè + mTLS/network trust hoặc app validate |
-| Dùng `--insecure-skip-tls-verify` để tránh lỗi CA | Có thể kết nối tới server giả | Sửa CA/cert chain và endpoint |
-| Cấp `cluster-admin` cho service web | RCE có thể chiếm cluster | RBAC hẹp, chia controller khỏi app |
-| Để refresh token trong localStorage mặc định | XSS có thể trộm token | BFF/session cookies và flow phù hợp threat model |
+| Copy admin kubeconfig into container images | Compromised Pods gain long-term high privileges | Least-privilege workload SA, short-lived tokens |
+| Log full Authorization bearer tokens | Tokens can be replayed from log systems | Redact tokens; log safe request IDs/subjects |
+| Accept app JWTs solely on valid signature | Cross-audience/issuer confusion | Validate issuer, audience, expiry, scopes, tenant |
+| Use Kubernetes ServiceAccount tokens as user session cookies | Wrong principal and lifecycle | App-managed OIDC/sessions |
+| Put client secrets inside public ConfigMaps | ConfigMap read RBAC is often wider than Secret policy | Secret managers/Secrets with tight ACLs, rotation, and encryption |
+| Forward raw user tokens indiscriminately across backends | Replay/leakage risk, audience mismatch | Designed OBO/token exchange/mTLS |
+| Trust client-supplied `X-User-Id` | Client identity spoofing | Auth gateway strip/overwrite + mTLS/network trust or app validation |
+| Use `--insecure-skip-tls-verify` to bypass CA errors | Risk connecting to spoofed servers | Fix CA/cert chain and endpoint |
+| Grant `cluster-admin` to web services | RCE compromises the whole cluster | Narrow RBAC; separate controllers from web apps |
+| Store refresh tokens in `localStorage` by default | XSS can steal tokens | BFF/session cookies and threat-model-appropriate flows |
 
-### 18.2. Cookie security khi dùng session
+### 18.2. Session Cookie Security
 
-Với browser apps, session cookie thường cần:
+For browser apps, session cookies typically require:
 
-- `Secure`: chỉ gửi qua HTTPS.
-- `HttpOnly`: giảm việc JavaScript đọc cookie.
-- `SameSite` phù hợp flow login/redirect; không phải CSRF defense duy nhất.
-- Path/domain scope tối thiểu; TTL, rotation và logout/session invalidation.
-- CSRF protection cho hành động thay đổi state khi dùng cookie tự động đính kèm.
-- XSS prevention, CSP/escaping và dependency security.
+- `Secure`: sent over HTTPS only.
+- `HttpOnly`: blocks JavaScript cookie access.
+- `SameSite`: matched to login/redirect flows; not a sole CSRF defense.
+- Minimal path/domain scope; TTL, rotation, and logout/session invalidation.
+- CSRF protection for state-changing requests when cookies attach automatically.
+- XSS prevention, CSP/output escaping, and dependency hygiene.
 
-**Kubernetes Ingress TLS không tự cấu hình cookies theo cách này.** App/BFF và IdP cần thiết kế phiên đúng.
+**Kubernetes Ingress TLS does not configure cookies this way automatically.** Apps/BFFs and IdPs must manage session security explicitly.
 
-### 18.3. Access token và refresh token khác nhau
+### 18.3. Access Tokens and Refresh Tokens Differ
 
-- **Access token** thường gửi tới resource server trong phạm vi audience/scope nhất định, có thời hạn ngắn.
-- **Refresh token** dùng để xin access token mới theo chính sách IdP, thường nhạy cảm và bị hạn chế cấp/lưu.
-- **ID token** hướng tới client OIDC để biết danh tính đăng nhập; không nên dùng làm resource server authorization mặc định.
-- **Kubernetes ServiceAccount token** là workload credential có audience/expiry riêng, không thay cả ba loại trên.
+- **Access tokens** go to resource servers within scoped audiences/scopes and short lifetimes.
+- **Refresh tokens** obtain fresh access tokens per IdP policy, making them highly sensitive and tightly restricted.
+- **ID tokens** inform OIDC clients of login identity; never use them as default resource-server authorization.
+- **Kubernetes ServiceAccount tokens** are workload credentials with their own audiences/expirations, replacing none of the three above.
 
-Một app có thể dùng BFF/session và không đưa OAuth access token trực tiếp vào browser JavaScript. Chọn flow dựa threat model, không ép mọi hệ thống cùng một cách.
+Apps can use BFF/sessions to keep OAuth access tokens out of browser JavaScript entirely. Choose flows by threat model rather than forcing every system into one pattern.
 
-### 18.4. TLS giữa các thành phần không tự xác thực end-user
+### 18.4. TLS Between Components Does Not Authenticate End Users
 
 ~~~text
 Browser --HTTPS--> Gateway --mTLS--> Orders API
 ~~~
 
-mTLS ở đoạn Gateway→Orders API chứng minh **kết nối từ một workload/proxy hợp lệ** nếu certificate validation đúng, nhưng app vẫn phải biết user được đăng nhập và có quyền nghiệp vụ qua session/token/delegated identity tin cậy.
+mTLS between Gateway and Orders API proves the **connection came from a valid workload/proxy** if certificate validation is proper, yet the app still needs trusted sessions/tokens/delegated identities to know which user logged in and what business actions they are allowed to do.
 
-**Service identity ≠ end-user identity.** Đây là khác biệt quan trọng nhất khi dùng service mesh, API gateway hoặc zero-trust service-to-service policy.
+**Service identity ≠ end-user identity.** This is the single most important distinction in service meshes, API gateways, and zero-trust service-to-service architectures.
 
-### 18.5. Cần audit ở cả hai miền
+### 18.5. Audit Across Both Domains
 
-Kubernetes API audit nên trả lời:
+Kubernetes API audits should answer:
 
 ~~~text
 Principal: system:serviceaccount:orders:orders-controller
@@ -1525,144 +1525,144 @@ Time: ...
 Result: allow/deny
 ~~~
 
-Application audit nên trả lời:
+Application audits should answer:
 
 ~~~text
-End user: customer-42 (hoặc app subject ID đã được xác thực)
+End user: customer-42 (or authenticated app subject ID)
 Business action: dispatch order 123
 Tenant: tenant-a
 Time/correlation: ...
 Result: success/denied
 ~~~
 
-Nếu một request app dẫn đến một Kubernetes Job, có thể nối các audit records bằng **correlation ID** được kiểm soát, nhưng không cần log bearer token/refresh token hay PII không cần thiết. Lưu ý Kubernetes audit policy có thể ghi request/response payload tùy level; chọn mức thu phù hợp để không lộ Secrets/tokens.
+When an app request triggers a Kubernetes Job, link audit trails with a controlled **correlation ID**—without logging bearer tokens, refresh tokens, or unneeded PII. Remember Kubernetes audit policies can capture request/response payloads depending on level; choose levels carefully to avoid logging Secrets/tokens.
 
-## 19. Thẩm định ranh giới và lựa chọn kiểm soát
+## 19. Reviewing Boundaries and Selecting Controls
 
-Một ứng dụng production thường có các đường vào:
+A production application commonly has five entry/exit paths:
 
 ~~~text
-A. End user Internet / VPN → Gateway → Service → API Pod
+A. Internet / VPN end user → Gateway → Service → API Pod
 B. Internal service / batch job → Service → API Pod
 C. Operator → Kubernetes API → kubectl exec/port-forward/logs
-D. API Pod → Kubernetes API bằng ServiceAccount
-E. API Pod → external cloud/database bằng workload identity/credential
+D. API Pod → Kubernetes API via ServiceAccount
+E. API Pod → external cloud/database via workload identity/credentials
 ~~~
 
-Mỗi đường cần quyền phù hợp:
+Each path needs matching controls:
 
-| Đường | Authentication | Authorization | Kiểm soát phụ trợ |
+| Path | Authentication | Authorization | Supporting Controls |
 | --- | --- | --- | --- |
-| **A** | User login/session/OIDC | Business roles/scopes/tenant ownership | TLS, Gateway auth, rate limit, logging |
-| **B** | Service identity/mTLS/OAuth token | Service scopes, caller policy, user delegation nếu cần | NetworkPolicy, workload federation, short TTL |
-| **C** | Kubeconfig/SSO/client cert | Kubernetes RBAC `pods/exec`, `pods/portforward`, `pods/log` | API audit, approval, least privilege |
-| **D** | Bound ServiceAccount token | Kubernetes RBAC theo verbs/resources | Token audience, API access, rotation, Pod hardening |
-| **E** | External IAM/workload identity/client credential | Cloud/database IAM hoặc app policy | Egress policy, mTLS/TLS, secrets management |
+| **A** | User login/session/OIDC | Business roles/scopes/tenant ownership | TLS, Gateway auth, rate limits, logging |
+| **B** | Service identity/mTLS/OAuth token | Service scopes, caller policy, user delegation if needed | NetworkPolicy, workload federation, short TTL |
+| **C** | Kubeconfig/SSO/client cert | Kubernetes RBAC `pods/exec`, `pods/portforward`, `pods/log` | API audit, approvals, least privilege |
+| **D** | Bound ServiceAccount token | Kubernetes RBAC by verbs/resources | Token audience, API access, rotation, Pod hardening |
+| **E** | External IAM/workload identity/client credentials | Cloud/database IAM or app policy | Egress policies, mTLS/TLS, secrets management |
 
-### 19.1. “Có đường mạng” không đồng nghĩa “có quyền”
+### 19.1. "Network Reachability" Does Not Mean "Permission"
 
-- Service DNS resolve và TCP connect thành công chỉ chứng minh **reachability**.
-- Ingress/Gateway route hoạt động chỉ chứng minh **routing**.
-- TLS server certificate hợp lệ chỉ chứng minh **server identity và kênh mã hóa** theo trust config.
-- App token hợp lệ chứng minh **authentication** ở app verifier.
-- Scope/tenant/record ownership mới quyết định **authorization nghiệp vụ**.
-- Kubernetes RoleBinding chỉ áp cho **Kubernetes API actions**, không thay những quyết định trên.
+- Service DNS resolution and TCP connection prove **reachability** only.
+- Working Ingress/Gateway routes prove **routing** only.
+- Valid TLS server certs prove **server identity and encryption** per trust config.
+- Valid app tokens prove **authentication** at the app verifier.
+- Scopes/tenants/record ownership govern **business authorization**.
+- Kubernetes RoleBindings apply strictly to **Kubernetes API actions**, replacing none of the above.
 
-### 19.2. “Có quyền” không đồng nghĩa đường mạng hoạt động
+### 19.2. "Permission" Does Not Mean Working Network Paths
 
-Một ServiceAccount có quyền `get configmaps` vẫn có thể không reach kube-apiserver do network policy, DNS, TLS CA hoặc API endpoint lỗi. Một user có session app hợp lệ vẫn có thể nhận 503 nếu backend không Ready.
+A ServiceAccount permitted to `get configmaps` may still fail to reach kube-apiserver due to network policies, DNS, TLS CAs, or broken API endpoints. A user with a valid app session can still receive 503 if backends are unready.
 
-**Không giải quyết mọi lỗi API bằng cấp thêm quyền.** Phải phân loại AuthN, AuthZ, admission, networking, TLS, availability và application errors.
+**Never respond to every API failure by granting more permissions.** Separate AuthN, AuthZ, admission, networking, TLS, availability, and application errors.
 
-### 19.3. Thứ tự kiểm tra cho luồng user đến ứng dụng
+### 19.3. Ordered Checklist for User-to-Application Flows
 
-1. DNS/TLS/Gateway route tới đúng app?
-2. Identity provider/login/session hoạt động?
-3. API có nhận đúng cookie/access token?
-4. Token được validate signature/issuer/audience/time/token type?
-5. App có check scopes/roles **và resource ownership/tenant**?
-6. Pod→database/other services còn network/credentials/quyền không?
-7. Nếu app còn gọi Kubernetes API, ServiceAccount có credential và RBAC đúng không?
-8. Logs/metrics/audit của **lớp trả lỗi** chỉ rõ nguyên nhân chưa?
+1. Do DNS/TLS/Gateway routes reach the right app?
+2. Are identity provider/login/session flows working?
+3. Is the API receiving the expected cookie/access token?
+4. Is the token passing signature/issuer/audience/time/token-type validation?
+5. Is the app checking scopes/roles **and resource ownership/tenancy**?
+6. Do Pod→database/downstream service paths, credentials, and permissions work?
+7. If the app also calls the Kubernetes API, do ServiceAccount credentials and RBAC align?
+8. Do logs/metrics/audits from **the layer returning the error** identify the root cause?
 
-Đây là cách điều tra bền vững hơn câu “user không vào được thì thêm RoleBinding”.
+This beats blindly reacting with "user can't access, so add a RoleBinding."
 
-## 20. Ma trận chẩn đoán nhanh
+## 20. Quick Diagnostic Matrix
 
-| Hiện tượng | Lớp cần kiểm tra | Hành động ưu tiên |
+| Symptom | Layer to Inspect | Priority Action |
 | --- | --- | --- |
-| `kubectl` không kết nối được API server | Context, DNS, TLS, network | Kiểm tra endpoint/CA/route, không tắt TLS |
-| `kubectl` báo Unauthorized | Kubernetes authentication | Exec plugin, token expiry, x509, issuer/audience |
-| `kubectl` báo Forbidden | Kubernetes authorization | `kubectl auth can-i`, RBAC verbs/resources/namespace |
-| Apply Pod bị webhook reject | Kubernetes admission | Pod Security/validation webhook và Events |
-| `kubectl port-forward` Forbidden | Kubernetes RBAC subresource | Quyền `pods/portforward`; không suy app 401 |
-| Port-forward OK, `/private` 401 | Application authentication | Cookie/Authorization header, verifier/token |
-| App token hợp lệ nhưng `/orders/123` 403 | Application authorization | Scope, tenant, ownership, policy |
-| Browser SSO OK nhưng API 401 | App token/session forwarding | Audience/issuer, cookie scope, proxy headers |
-| Gateway trả 401 trước khi tới app | Gateway/external auth | Gateway controller logs và auth integration |
-| HTTP 200 ở `/health`, private 401 | Route public riêng, auth riêng | Đúng pattern nếu health được phép public |
-| SA Pod không gọi được API: 401 | Workload credential/AuthN | automount, TokenRequest/audience/expiry/rotation |
-| SA Pod gọi API: 403 | Kubernetes RBAC | SA principal, Role/RoleBinding, verb, namespace |
-| App đọc được ConfigMap nhưng user vẫn 403 | Hai lớp quyền độc lập | Business roles/tenant/owner |
-| Có ServiceAccount token nhưng app API public | App không enforce AuthN | Bổ sung Spring Security/Gateway auth phù hợp |
-| App JWT của API A dùng được ở API B | Token audience confusion | Kiểm tra đúng aud, iss, token type và scopes |
-| App tin `X-User-Id` do client gửi | Header spoofing | Proxy trust/mTLS + strip/overwrite hoặc app validate |
-| RCE trên app Pod dùng cluster-admin SA | Cluster privilege escalation | Thu hồi quyền, incident response, least privilege |
-| API server audit có SA nhưng không biết user nào kích hoạt | Thiếu app audit/correlation | Ghi end-user context riêng, không log tokens |
-| Response 503 khi user đã login | Availability/routing | EndpointSlice, readiness, ingress logs, network |
-| Token có chữ ký hợp lệ nhưng API vẫn 401 | Audience/issuer/time/claims mismatch | Kiểm tra verifier và IdP config |
-| Kube API token bị đưa vào app Bearer header | Credential type confusion | Token riêng theo audience, từ chối nhầm lẫn |
-| ID token được gửi làm access token | OAuth/OIDC token misuse | Dùng access token đúng resource server |
-| Kubernetes RBAC chỉ cho get Pod nhưng list thất bại | Verb khác nhau | Phân biệt `get`, `list`, `watch` |
-| RoleBinding tạo rồi nhưng vẫn Unauthorized | AuthN chưa thành công | Kiểm tra credential trước AuthZ |
-| Namespace lab bị PodSecurity reject | Admission/pod spec | Sửa securityContext/image theo policy, không bypass |
-| HTTP auth demo 200 với chuỗi public | Đúng phép mô phỏng, **không phải bảo mật** | Không đưa demo server vào production |
+| `kubectl` cannot reach API server | Context, DNS, TLS, network | Check endpoint/CA/routes; never disable TLS |
+| `kubectl` reports Unauthorized | Kubernetes authentication | Exec plugin, token expiry, x509, issuer/audience |
+| `kubectl` reports Forbidden | Kubernetes authorization | `kubectl auth can-i`, RBAC verbs/resources/namespace |
+| Pod apply rejected by webhook | Kubernetes admission | Pod Security/validating webhook and Events |
+| `kubectl port-forward` Forbidden | Kubernetes RBAC subresource | `pods/portforward` permission; do not blame app 401 |
+| Port-forward OK, `/private` returns 401 | Application authentication | Cookie/Authorization header, verifier/token |
+| Valid app token, yet `/orders/123` returns 403 | Application authorization | Scope, tenant, ownership, policy |
+| Browser SSO OK, yet API returns 401 | App token/session forwarding | Audience/issuer, cookie scope, proxy headers |
+| Gateway returns 401 before reaching app | Gateway/external auth | Gateway controller logs and auth integration |
+| HTTP 200 on `/health`, `/private` returns 401 | Public vs. protected routes | Intended pattern if health is public |
+| SA Pod cannot call API: 401 | Workload credential/AuthN | Automount, TokenRequest/audience/expiry/rotation |
+| SA Pod calling API returns 403 | Kubernetes RBAC | SA principal, Role/RoleBinding, verb, namespace |
+| App reads ConfigMap, yet users still get 403 | Two independent permission layers | Business roles/tenant/owner |
+| ServiceAccount token exists, yet app API is public | App fails to enforce AuthN | Add Spring Security/Gateway auth appropriately |
+| App JWT for API A works on API B | Token audience confusion | Enforce exact aud, iss, token type, and scopes |
+| App trusts client-sent `X-User-Id` | Header spoofing | Proxy trust/mTLS + strip/overwrite or app validation |
+| RCE on app Pod running `cluster-admin` SA | Cluster privilege escalation | Revoke rights, incident response, least privilege |
+| API audit shows SA, yet triggering user unknown | Missing app audit/correlation | Log end-user context separately without tokens |
+| Response 503 after user logged in | Availability/routing | EndpointSlices, readiness, ingress logs, networking |
+| Valid token signature, yet API still returns 401 | Audience/issuer/time/claims mismatch | Check verifier and IdP configuration |
+| Kube API token placed in app Bearer header | Credential type confusion | Use audience-specific tokens; reject mismatches |
+| ID token sent as access token | OAuth/OIDC token misuse | Send access token meant for resource server |
+| Kubernetes RBAC grants `get` Pod, yet `list` fails | Different verbs | Separate `get`, `list`, `watch` |
+| RoleBinding created, yet still Unauthorized | AuthN still failing | Fix credentials before AuthZ |
+| Lab namespace Pod rejected by PodSecurity | Admission/pod spec | Fix securityContext/image per policy; do not bypass |
+| HTTP auth demo returns 200 with public string | Expected simulation, **not security** | Never deploy demo server to production |
 
-## 21. Quy trình áp dụng vào hệ thống thực tế
+## 21. Applying This to Production Systems
 
-Việc triển khai ứng dụng có authentication trong Kubernetes nên chia thành **hai workstream**: nền tảng Kubernetes và bảo mật nghiệp vụ. Hai nhóm phối hợp nhưng không thay phần việc của nhau.
+Deploying an authenticated application on Kubernetes should split cleanly into **two workstreams**: Kubernetes platform and application security. Both teams collaborate without doing each other's jobs.
 
-### 21.1. Workstream Kubernetes/platform
+### 21.1. Kubernetes / Platform Workstream
 
-1. Xác định kube-apiserver endpoint, CA, API authentication providers và cơ chế SSO/exec plugin.
-2. Xác minh mapping **username/groups** tới Kubernetes RBAC/other authorizers.
-3. Cấp namespace, Role/RoleBinding/ClusterRoleBinding theo nguyên tắc tối thiểu.
-4. Tạo **ServiceAccount riêng** cho workload thật sự cần Kubernetes API; không dùng admin kubeconfig trong Pod.
-5. Cấu hình Pod Security, projected token handling, workload identity federation và network segmentation phù hợp.
-6. Giới hạn quyền `pods/exec`, `pods/portforward`, `secrets` và `impersonate` vì tác động bảo mật.
-7. Bật audit phù hợp và monitoring cho API 401/403, admission failures, denied actions.
-8. Có quy trình credential rotation, revocation, cert expiry và incident response.
+1. Define kube-apiserver endpoints, CAs, API authentication providers, and SSO/exec plugin mechanisms.
+2. Verify **username/group** mappings into Kubernetes RBAC/authorizers.
+3. Provision namespaces, Roles/RoleBindings/ClusterRoleBindings under least privilege.
+4. Create **dedicated ServiceAccounts** for workloads genuinely needing the Kubernetes API; never put admin kubeconfigs in Pods.
+5. Configure Pod Security, projected token handling, workload identity federation, and network segmentation.
+6. Restrict `pods/exec`, `pods/portforward`, `secrets`, and `impersonate` due to high security sensitivity.
+7. Enable appropriate auditing and alerts on API 401/403s, admission failures, and denied actions.
+8. Maintain credential rotation, revocation, cert expiry tracking, and incident response workflows.
 
-### 21.2. Workstream ứng dụng
+### 21.2. Application Workstream
 
-1. Chọn **OIDC/OAuth2/session** phù hợp browser, mobile, SPA, BFF và machine clients.
-2. Đăng ký đúng IdP clients/resource servers, issuer, audiences, redirect URIs và PKCE.
-3. Xác thực app credential ở **một ranh giới tin cậy**: app hoặc gateway được tích hợp an toàn; không chỉ route.
-4. Validate token signature/iss/aud/exp/nbf, token type, key rotation hoặc opaque introspection.
-5. Xây authorization theo **scope/role + resource ownership/tenant**, không chỉ route wildcard.
-6. Bảo vệ cookies/sessions, CSRF/XSS, CORS, rate limits, refresh/revocation.
-7. Dùng TLS/HTTPS và proxy header trust đúng kiến trúc.
-8. Ghi audit có business actor, action, resource, result và correlation ID; redact secrets.
-9. Thử 401/403/200, token sai audience, token hết hạn, cross-tenant access, logout và service-to-service calls.
+1. Pick **OIDC/OAuth2/sessions** tailored to browsers, mobile apps, SPAs, BFFs, and machine clients.
+2. Register exact IdP clients/resource servers, issuers, audiences, redirect URIs, and PKCE.
+3. Enforce app credential validation at a **clear trust boundary**: app or tightly integrated gateway—never mere routing.
+4. Validate token signatures/iss/aud/exp/nbf, token types, key rotations, or opaque introspection.
+5. Implement authorization combining **scopes/roles + resource ownership/tenancy**, not wildcard routes alone.
+6. Secure cookies/sessions, CSRF/XSS, CORS, rate limits, refresh, and revocation.
+7. Enforce TLS/HTTPS and strict proxy header trust per architecture.
+8. Audit business actor, action, resource, result, and correlation ID; redact secrets.
+9. Test 401/403/200, wrong-audience tokens, expired tokens, cross-tenant attempts, logout, and service-to-service calls.
 
-### 21.3. Chỗ giao nhau của hai workstream
+### 21.3. Intersection of Both Workstreams
 
-| Điểm giao | Quyết định chung |
+| Intersection | Shared Decision |
 | --- | --- |
-| Ingress/Gateway auth | Ai validate user credential; app có tự validate lại không? |
-| Header forwarding | Proxy nào đáng tin; có strip/overwrite identity headers không? |
-| Application Pod gọi kube-apiserver | Business authz trước; ServiceAccount và RBAC hẹp sau |
-| Workload identity federation | Token audience, issuer trust và permissions phía external service |
-| Secret storage | App secrets/IdP client credentials được cấp và rotate ra sao? |
-| NetworkPolicy | Chỉ client/gateway Pod nào được connect backend; không bỏ app auth |
-| Audit | Nối end-user action với SA action khi ứng dụng thực hiện API request |
-| Incident response | Lộ app token hay SA token; phải revoke/cắt quyền ở đâu? |
+| Ingress/Gateway auth | Who validates user credentials; does the app re-validate? |
+| Header forwarding | Which proxies are trusted; are identity headers stripped/overwritten? |
+| App Pod calling `kube-apiserver` | Business authz first; dedicated ServiceAccount and narrow RBAC second |
+| Workload identity federation | Token audience, issuer trust, and external service permissions |
+| Secret storage | How app secrets/IdP client credentials are provisioned and rotated |
+| NetworkPolicy | Which client/gateway Pods can reach backends; never skip app auth |
+| Auditing | Linking end-user actions to SA actions when apps call Kube API |
+| Incident response | Leaked app token vs. SA token: where to revoke/cut permissions |
 
-**Không nên có bước “kết nối Kubernetes RBAC với app role” mặc định** chỉ vì đơn giản hóa triển khai. Nếu tổ chức chọn dùng Kubernetes là nền tảng identity/authorization cho một ứng dụng quản trị cluster, đó là **một thiết kế đặc biệt** cần TokenReview/SubjectAccessReview, user delegation, audience, RBAC và threat model riêng.
+**Avoid "linking Kubernetes RBAC to app roles" by default** just to simplify setup. If an organization builds a cluster-management app deliberately delegating identity/authz to Kubernetes, that is a **specialized architecture** requiring TokenReview/SubjectAccessReview, user delegation, audiences, RBAC, and dedicated threat modeling.
 
-### 21.4. Một ví dụ phân quyền đúng cho quy trình tạo Job
+### 21.4. Example Proper Authorization for a Job-Launching Flow
 
-Giả sử app có chức năng khởi động một Job xử lý báo cáo:
+Suppose an app includes a feature launching a report-processing Job:
 
 ~~~text
 HTTP:
@@ -1676,259 +1676,259 @@ App identity:
 Kubernetes:
   Pod ServiceAccount = report-launcher
   allowed K8s resource = jobs.batch
-  allowed verb = create, get/watch theo nhu cầu
+  allowed verbs = create, get/watch as needed
   namespace = reports
 
 Decision:
-  [App] user có reports.execute và có quyền tenant này không?
-  [Kube API] SA report-launcher có create jobs.batch ở reports không?
+  [App] Does user hold reports.execute and access to this tenant?
+  [Kube API] Can SA report-launcher create jobs.batch in reports?
 ~~~
 
-Nếu App kiểm tra business role đúng nhưng SA không có create jobs, request có thể thất bại ở lớp Kubernetes; log riêng lý do để debug. Nếu SA có quyền nhưng user không có reports.execute, app phải trả 403 **trước khi tạo Job**. Hai chính sách là **điều kiện bổ sung**, không thay thế nhau.
+If the app confirms business roles yet the SA lacks `create jobs`, the call fails at the Kubernetes layer; log the distinction for debugging. If the SA holds permission yet the user lacks `reports.execute`, the app must return 403 **before creating any Job**. Both policies are **additive gates**, never replacements for one another.
 
-### 21.5. Khi nào dùng Kubernetes API trực tiếp từ app?
+### 21.5. When Should an App Call the Kubernetes API Directly?
 
-Không phải mọi ứng dụng chạy trên Kubernetes nên có quyền quản trị Kubernetes API. Cân nhắc:
+Not every app running on Kubernetes should touch Kubernetes APIs. Consider:
 
-- **Không cần API access** nếu app chỉ serve HTTP, đọc ConfigMap/Secret được mount theo thiết kế hoặc gọi các services.
-- **Có thể cần API access hẹp** cho operator/controller, job launcher, dynamic resource discovery hoặc ứng dụng quản trị cluster.
-- **Nên tách controller** nếu quyền cần rất cao nhưng web app exposure lớn: web app ghi task vào queue; controller riêng dùng SA hẹp tạo Kubernetes resources; cả hai có authz, audit và giới hạn input.
+- **No API access needed** if the app just serves HTTP, reads mounted ConfigMaps/Secrets, or calls other services.
+- **Narrow API access may be needed** for operators/controllers, job launchers, dynamic discovery, or cluster-management tools.
+- **Split controllers** when cluster rights are sensitive while web exposure is high: the web app enqueues tasks; a separate controller with a narrow SA creates Kubernetes resources—both enforcing authz, auditing, and input validation.
 
-Một endpoint public gắn trực tiếp với `create pods` hoặc `create secrets` là bề mặt tấn công nhạy cảm. Không cho business user điều khiển arbitrary YAML/Pod spec chỉ vì họ có role `admin` ở ứng dụng.
+A public endpoint wired straight to `create pods` or `create secrets` is a high-risk attack surface. Never let business users submit arbitrary YAML/Pod specs merely because they hold an `admin` role in the application.
 
-## 22. Các hiểu lầm phổ biến
+## 22. Common Misconceptions
 
-**“Đã login vào Kubernetes thì vào mọi ứng dụng trong cluster được.”** Sai. Kube API login không tự cấp app session/token.
+**"Once logged into Kubernetes, you can access every app inside the cluster."** False. Kube API login does not mint app sessions or tokens.
 
-**“Đã login ứng dụng qua corporate SSO thì chạy kubectl được.”** Sai. Kube-apiserver cần trust/credential và RBAC riêng.
+**"Once logged into an app via corporate SSO, you can run `kubectl`."** False. `kube-apiserver` needs its own trust/credentials and RBAC.
 
-**“Cùng IdP nghĩa là token dùng ở đâu cũng được.”** Sai. Issuer chung chưa đủ; audience, token type và scopes khác nhau.
+**"Sharing an IdP means tokens work everywhere."** False. Same issuer is insufficient; audience, token type, and scopes differ.
 
-**“Kubernetes RBAC quyết định ai xem được đơn hàng.”** Không mặc định; RBAC kiểm soát Kubernetes API operations, còn app quyết định quyền trên business resources.
+**"Kubernetes RBAC decides who can view orders."** Not by default; RBAC governs Kubernetes API operations, while apps govern business resources.
 
-**“Một RoleBinding cấp quyền get pods cũng mở GET /orders.”** Sai. Đó là hai HTTP endpoints/hệ thống authorization khác nhau.
+**"A RoleBinding granting `get pods` also opens `GET /orders`."** False. Those are completely separate HTTP endpoints and authorization systems.
 
-**“ServiceAccount chính là end user đang gọi ứng dụng.”** Sai. ServiceAccount đại diện workload khi gọi Kubernetes API hoặc các verifier tin workload identity.
+**"ServiceAccount is the end user calling the app."** False. ServiceAccount represents the workload calling the Kubernetes API or verifiers trusting workload identity.
 
-**“Pod có ServiceAccount nên Pod được phép gọi mọi Kubernetes API.”** Sai. AuthN ServiceAccount không tự cấp RBAC quyền rộng.
+**"A Pod has a ServiceAccount, so it can call any Kubernetes API."** False. ServiceAccount AuthN does not grant broad RBAC.
 
-**“ServiceAccount token luôn tồn tại ở secret dài hạn trong Pod.”** Sai. Projected bounded tokens và expiration/audience phổ biến trong Kubernetes hiện đại; behavior tùy cluster/version.
+**"ServiceAccount tokens always live in long-lived Secret objects inside Pods."** False. Projected bound tokens with expiration/audience dominate modern Kubernetes; exact behavior depends on cluster/version.
 
-**“automountServiceAccountToken: false khiến user không thể đăng nhập ứng dụng.”** Sai. App user authentication là một hệ thống khác.
+**"`automountServiceAccountToken: false` prevents users from logging into the app."** False. App user authentication is a separate system.
 
-**“Không mount SA token nghĩa là Pod chắc chắn không thể gọi Kubernetes API bằng bất kỳ cách nào.”** Không đủ; workload vẫn có thể nhận credential khác hoặc có đường mạng tới API server.
+**"Disabling SA token automount guarantees the Pod cannot call the Kubernetes API in any way."** Insufficient; workloads could obtain other credentials or still have network paths to the API server.
 
-**“Kubernetes API 401 và app 401 cùng một nguyên nhân.”** Sai. Phải xác định nơi trả status và credential nào bị kiểm tra.
+**"Kubernetes API 401 and app 401 share one root cause."** False. Determine which layer returned the status and which credential was checked.
 
-**“Kubernetes 403 luôn có nghĩa token không hợp lệ.”** Không. AuthN có thể thành công nhưng RBAC/authorizer từ chối.
+**"Kubernetes 403 always means the token is invalid."** False. AuthN may have passed while RBAC/authorizers denied the verb/resource.
 
-**“App trả 403 thì sửa ClusterRoleBinding.”** Sai trong hầu hết business API cases; cần xem app roles/scopes/ownership.
+**"When the app returns 403, fix the ClusterRoleBinding."** Wrong in virtually all business API cases; inspect app roles/scopes/ownership.
 
-**“RoleBinding có thể sửa lỗi app JWT sai audience.”** Sai. RoleBinding không thay signature/iss/aud validation của app.
+**"A RoleBinding can fix an app JWT audience mismatch."** False. RoleBindings do not replace app signature/iss/aud validation.
 
-**“Một JWT decode được thì đã xác thực.”** Sai. Cần xác minh chữ ký, issuer, audience, thời hạn và chính sách.
+**"A decodable JWT is authenticated."** False. Signature, issuer, audience, expiration, and policy must all be verified.
 
-**“Access token và ID token là một.”** Sai. Chúng có mục đích/người nhận khác nhau theo OAuth2/OIDC.
+**"Access tokens and ID tokens are identical."** False. They serve different purposes and recipients in OAuth2/OIDC.
 
-**“Mọi access token đều là JWT.”** Sai. Có thể là opaque token cần introspection.
+**"Every access token is a JWT."** False. Some are opaque tokens requiring introspection.
 
-**“Chỉ có scope orders.read là có thể xem mọi đơn hàng.”** Không. Cần kiểm tra owner/tenant và policy nghiệp vụ.
+**"Having scope `orders.read` lets you read every customer's orders."** False. Always enforce ownership/tenant and business policy.
 
-**“Ingress có TLS thì user đã authenticated.”** Sai. TLS server authentication không thay login/authorization.
+**"Ingress TLS means the user is authenticated."** False. Server TLS does not replace user login or authorization.
 
-**“Khai báo Gateway HTTPRoute tự tạo OAuth login.”** Sai. Cần auth integration/controller configuration tường minh.
+**"Creating a Gateway HTTPRoute automatically adds OAuth login."** False. Explicit auth integration/controller config is required.
 
-**“NetworkPolicy dùng JWT để chặn user.”** Không theo Kubernetes NetworkPolicy chuẩn; đây là cơ chế L3/L4.
+**"NetworkPolicy blocks users using JWT claims."** Not in standard Kubernetes NetworkPolicy; it operates at L3/L4.
 
-**“HTTP header X-User-Id luôn đáng tin.”** Sai. Client có thể giả mạo nếu proxy không strip/overwrite và backend không xác thực proxy.
+**"HTTP header `X-User-Id` is always trustworthy."** False. Clients can spoof it unless a trusted proxy strips/overwrites it and the backend authenticates the proxy.
 
-**“mTLS giữa hai service chứng minh end user là ai.”** Không; nó thường chứng minh service/client identity, không tự chứng minh human user.
+**"mTLS between two services proves which end user is calling."** False; it usually authenticates service/client identity, not the human user.
 
-**“Có quyền port-forward thì app /private tự trả 200.”** Sai. Port-forward cho phép đường kết nối, app auth vẫn độc lập.
+**"Having `port-forward` rights makes `/private` return 200 automatically."** False. Port-forward opens a network tunnel; app auth remains independent.
 
-**“Có quyền kubectl exec nghĩa là một user business có quyền admin.”** Không. Đó là quyền Kubernetes subresource rất nhạy cảm, khác app role.
+**"Having `kubectl exec` rights means an admin business role."** False. That is a sensitive Kubernetes subresource permission, unrelated to app roles.
 
-**“Admission webhook là nơi đăng nhập user app.”** Không. Kubernetes admission xử lý API resource changes, không tự xử lý HTTP app login.
+**"Admission webhooks handle app user logins."** False. Kubernetes admission governs API resource mutations/validations, not app HTTP logins.
 
-**“TokenReview xác thực mọi token từ mọi OIDC provider.”** Không; chỉ token được kube-apiserver hỗ trợ theo cấu hình và audience phù hợp.
+**"TokenReview validates arbitrary tokens from any OIDC provider."** False; only tokens supported by `kube-apiserver` per its config and matching audiences.
 
-**“SubjectAccessReview biết user có quyền đọc order 123.”** Không. Nó kiểm tra quyền Kubernetes API, không có ngữ nghĩa business order.
+**"SubjectAccessReview knows whether a user can read order 123."** False. It evaluates Kubernetes API permissions, knowing nothing about business orders.
 
-**“ServiceAccount có quyền tạo Job là user nào cũng được nhờ app tạo Job.”** Không; app phải authorize caller trước, tránh confused deputy.
+**"If a ServiceAccount can create Jobs, any app user can trigger Job creation."** False; the app must authorize callers beforehand to prevent confused-deputy attacks.
 
-**“Log bearer token giúp debug nên được in đầy đủ.”** Không. Credential có thể bị replay; log metadata an toàn và correlation IDs.
+**"Logging full bearer tokens helps debugging."** False. Credentials can be replayed; log redacted metadata and correlation IDs.
 
-**“Đặt client secret trong ConfigMap là an toàn vì app chạy private namespace.”** Không nên. Cần secret management, RBAC/ACL và rotation phù hợp.
+**"Putting client secrets in a ConfigMap is safe in a private namespace."** Avoid. Use secret management with tight ACLs/RBAC and rotation.
 
-**“Để mọi namespace dùng default ServiceAccount có cluster-admin sẽ tiện hơn.”** Rất nguy hiểm; làm tăng blast radius khi Pod bị xâm nhập.
+**"Running all namespaces on `default` ServiceAccount with `cluster-admin` is convenient."** Extremely dangerous; maximizes blast radius upon Pod compromise.
 
-**“HTTP app demo dùng public header là hệ thống xác thực an toàn.”** Hoàn toàn không. Nó chỉ giúp học cách phân biệt hai lớp; không dùng ngoài lab.
+**"An HTTP demo app using a public header is a real authentication system."** Absolutely not. It strictly teaches layer separation and must never leave the lab.
 
-## 23. Bài tập tự đánh giá
+## 23. Self-Assessment Exercises
 
-1. Một operator chạy `kubectl get pods` thành công nhưng HTTP `GET /api/orders` trả 401. Điều này có mâu thuẫn không? Vì sao?
-2. Người dùng đã login Orders API qua OIDC; họ có mặc định quyền `delete pods` trong namespace production không?
-3. Phân biệt AuthN, AuthZ và admission của Kubernetes API.
-4. Sự khác nhau giữa Kubernetes RoleBinding và application role `orders.approve` là gì?
-5. `users[].name` trong kubeconfig có phải username mà kube-apiserver chắc chắn xác thực không?
-6. Vì sao cùng một IdP có thể cấp hai tokens có issuer giống nhưng audience khác?
-7. Kube-apiserver có tự chấp nhận mọi JWT do corporate IdP ký không?
-8. Điều gì xảy ra khi application resource server nhận JWT đúng signature nhưng `aud` dành cho Kubernetes API?
-9. Nếu JWT được Base64-decode ra `role=admin`, có thể tin nó ngay không? Cần những điều kiện nào?
-10. Vì sao app phải kiểm tra tenant và order owner ngay cả khi token có scope `orders.read`?
-11. ServiceAccount `system:serviceaccount:orders:api` đại diện ai? Có phải user đang bấm “Mua hàng” không?
-12. Pod có `automountServiceAccountToken: false` vẫn có thể phục vụ browser user được không?
-13. Workload dùng ServiceAccount nhưng API server trả 403 khi `create jobs.batch`. Hệ thống nào đang từ chối?
-14. Workload dùng ServiceAccount nhưng API server trả 401. Nêu ít nhất bốn nguyên nhân liên quan credential.
-15. Nếu app public endpoint không có AuthN nhưng Pod chỉ dùng ServiceAccount ít quyền, dữ liệu nghiệp vụ đã an toàn chưa?
-16. `kubectl auth can-i get secrets -n team-a` kiểm tra điều gì? Nó có kiểm tra user có quyền đọc API `/orders/123` không?
-17. Vì sao quyền `pods/exec` và `pods/portforward` nhạy cảm, dù chúng không phải RoleBinding cho end user?
-18. Một user có quyền port-forward nhưng `GET /private` trả 401. Nên sửa Kubernetes RBAC hay app authentication?
-19. Ingress TLS và app user authentication bảo vệ những khía cạnh nào khác nhau?
-20. Một gateway dùng header `X-Authenticated-User`. Phải làm gì để app không bị client spoof header?
-21. mTLS giữa service A và B có đủ chứng minh user U có quyền đọc dữ liệu của tenant T không?
-22. TokenReview kiểm tra điều gì, và vì sao nó không thay ứng dụng kiểm tra business authorization?
-23. SubjectAccessReview có thể trả lời câu hỏi `can create jobs.batch in namespace reports` không? Có thể trả lời `can approve payment 123` không?
-24. Application endpoint `POST /jobs` nhận request của user U. Những kiểm tra nào phải diễn ra trước khi app dùng SA tạo Kubernetes Job?
-25. Khi app 403 nhưng `kubectl auth can-i get pods` là yes, tại sao không thể kết luận RBAC hoạt động sai?
-26. SSO client token dành cho mobile app được gửi tới admin service và vẫn được chấp nhận. Thiếu kiểm tra quan trọng nào?
-27. Vì sao access token không nên được ghi vào URL hoặc logs và không nên lưu refresh token trong localStorage như mặc định?
-28. `automountServiceAccountToken: false` có phải thay NetworkPolicy hoặc application AuthZ không? Giải thích.
-29. Trong lab Python, vì sao chuỗi `demo-public-only-not-a-credential` chỉ được dùng làm mô phỏng, không phải auth production?
-30. Hãy vẽ hai đường riêng: `kubectl → kube-apiserver → RBAC` và `browser → Gateway → Orders API → business AuthZ`.
-31. Một app có quyền đọc ConfigMap qua SA nhưng chưa kiểm tra app access token. Kẻ tấn công có thể lợi dụng kiểu lỗi gì?
-32. Nêu ba điểm khác nhau giữa ID token, OAuth access token và Kubernetes ServiceAccount token.
-33. Vì sao HTTP 503 khi login không thể tự động quy cho token expiry hoặc RBAC?
-34. Làm sao nối audit user request với Kubernetes Job creation mà không log bearer tokens?
-35. Đề xuất checklist tối thiểu cho việc đưa một Spring Boot API mới có OIDC lên Kubernetes an toàn.
+1. An operator runs `kubectl get pods` successfully yet receives HTTP 401 on `GET /api/orders`. Is this a contradiction? Why or why not?
+2. A user logged into Orders API via OIDC; do they automatically get `delete pods` in `production`?
+3. Distinguish Kubernetes API AuthN, AuthZ, and admission.
+4. How does a Kubernetes RoleBinding differ from an application role `orders.approve`?
+5. Is `users[].name` in kubeconfig guaranteed to be the username authenticated by `kube-apiserver`?
+6. Why might the same IdP issue two tokens with identical issuers yet different audiences?
+7. Does `kube-apiserver` automatically accept any JWT signed by the corporate IdP?
+8. What should happen when an application resource server receives a valid-signature JWT whose `aud` belongs to the Kubernetes API?
+9. If decoding a JWT reveals `role=admin`, can you trust it right away? What conditions must pass?
+10. Why must an app check tenant and order owner even when the token contains scope `orders.read`?
+11. Who does ServiceAccount `system:serviceaccount:orders:api` represent? Is it the customer clicking "Buy"?
+12. Can a Pod with `automountServiceAccountToken: false` still authenticate and serve browser users?
+13. A workload uses a ServiceAccount yet receives 403 on `create jobs.batch`. Which system denied it?
+14. A workload uses a ServiceAccount yet receives 401 from the API server. Name at least four credential-related causes.
+15. If an app leaves endpoints public without AuthN while its Pod uses a low-privilege ServiceAccount, is business data safe?
+16. What does `kubectl auth can-i get secrets -n team-a` test? Does it check whether a user can read `/orders/123`?
+17. Why are `pods/exec` and `pods/portforward` sensitive even though they are not end-user RoleBindings?
+18. A user has `port-forward` permission yet receives 401 on `GET /private`. Should you edit Kubernetes RBAC or app authentication?
+19. Which different aspects do Ingress TLS and app user authentication protect?
+20. A gateway passes `X-Authenticated-User`. What is required so clients cannot spoof that header?
+21. Is mTLS between service A and B sufficient to prove user U can read tenant T's data?
+22. What does TokenReview verify, and why does it not replace app business authorization?
+23. Can SubjectAccessReview answer `can create jobs.batch in namespace reports`? Can it answer `can approve payment 123`?
+24. App endpoint `POST /jobs` receives a request from user U. Which checks must happen before the app uses its SA to create a Kubernetes Job?
+25. When the app returns 403 while `kubectl auth can-i get pods` says `yes`, why can't you conclude RBAC is malfunctioning?
+26. An SSO token meant for a mobile app is sent to an admin service and accepted. Which critical check was skipped?
+27. Why should access tokens never go into URLs or logs, and refresh tokens not sit in `localStorage` by default?
+28. Does `automountServiceAccountToken: false` replace NetworkPolicy or app AuthZ? Explain.
+29. In the Python lab, why is `demo-public-only-not-a-credential` strictly a simulation and unsuitable for production auth?
+30. Draw the two separate paths: `kubectl → kube-apiserver → RBAC` and `browser → Gateway → Orders API → business AuthZ`.
+31. An app holds SA permission to read ConfigMaps yet fails to verify app access tokens. Which flaw can attackers exploit?
+32. State three differences among an ID token, an OAuth access token, and a Kubernetes ServiceAccount token.
+33. Why shouldn't an HTTP 503 during login automatically be blamed on token expiry or RBAC?
+34. How do you correlate user audit events with Kubernetes Job creations without logging bearer tokens?
+35. Propose a minimum checklist for safely deploying a new Spring Boot API with OIDC onto Kubernetes.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **Câu 1:** không; kubectl AuthN/AuthZ và app AuthN/AuthZ độc lập.
-- **Câu 2:** không; Kubernetes principal và RBAC riêng.
-- **Câu 3:** AuthN nhận diện caller, AuthZ quyết định API operation, admission validate/mutate các resource changes phù hợp sau đó.
-- **Câu 4:** RoleBinding cấp Kubernetes verbs/resources; app role cấp quyền nghiệp vụ theo hệ thống app.
-- **Câu 5:** không; đó là alias kubeconfig, principal thực tế do credential/authenticator quyết định.
-- **Câu 6:** hai verifier/resource servers có mục đích khác nhau nên cần audience riêng.
-- **Câu 7:** không; cần cấu hình trust, issuer, audience, claim mapping/validity.
-- **Câu 8:** từ chối theo audience mismatch, không “tin” chỉ vì chữ ký đúng.
-- **Câu 9:** không; cần signature/key/alg, iss, aud, exp/nbf, token type và AuthZ.
-- **Câu 10:** tránh BOLA/IDOR và cross-tenant data access.
-- **Câu 11:** danh tính workload gọi Kube API, không phải end-user.
-- **Câu 12:** có; business API auth dùng token/session riêng, không bắt buộc SA token.
-- **Câu 13:** Kubernetes authorizer/RBAC ở kube-apiserver (hoặc policy liên quan).
-- **Câu 14:** token thiếu/hết hạn, audience sai, SDK không refresh, issuer/trust sai, API endpoint/CA config sai.
-- **Câu 15:** chưa; SA ít quyền không bảo vệ dữ liệu app khỏi caller không được AuthN/AuthZ.
-- **Câu 16:** Kubernetes permission `get secrets` trong namespace; không xét business endpoint.
-- **Câu 17:** cho truy cập runtime/stream/đường network đặc biệt, có thể lộ dữ liệu hoặc bypass lớp kết nối thông thường.
-- **Câu 18:** app authentication; port-forward permission đã đủ để tạo tunnel.
-- **Câu 19:** TLS bảo mật kênh/server endpoint; app AuthN nhận diện user và AuthZ kiểm soát nghiệp vụ.
-- **Câu 20:** proxy thực hiện AuthN thật, xóa/ghi đè header client, backend chỉ tin proxy đã xác thực và vẫn check app AuthZ.
-- **Câu 21:** không; service identity khác end-user identity, cần quyền tenant/user riêng.
-- **Câu 22:** xác thực token Kubernetes nhận biết theo audience; không có khái niệm order owner/tenant.
-- **Câu 23:** có với Kubernetes API operation; không với business payment action.
-- **Câu 24:** validate app user token/session, scopes, tenant/permission, input, rate limit; sau đó SA tối thiểu gọi Kube API và audit correlation.
-- **Câu 25:** hai authorizers độc lập; app 403 không liên quan permission get pods.
-- **Câu 26:** kiểm tra audience đúng resource server, có thể còn token type/scope validation.
-- **Câu 27:** nguy cơ replay qua logs/history/XSS, cần credential storage/flow an toàn.
-- **Câu 28:** không; chỉ giảm token exposure, NetworkPolicy và app AuthZ bảo vệ điều khác.
-- **Câu 29:** token demo công khai, không có issuer/signature/expiry/identity hoặc real permission checks.
-- **Câu 30:** một đường xác thực/principal Kube API rồi RBAC; một đường end-user session/token rồi business AuthZ.
-- **Câu 31:** confused deputy hoặc business authorization bypass; SA rights có thể bị lạm dụng qua app endpoint.
-- **Câu 32:** ID token dành OIDC client identity, access token cho API resource server, SA token cho workload verifier/Kube API audience tương ứng.
-- **Câu 33:** 503 có thể do Service/EndpointSlice/upstream/reachability/readiness; xem nơi trả status.
-- **Câu 34:** correlation ID, safe subject/action/namespace/time, không ghi bearer tokens hoặc secrets.
-- **Câu 35:** OIDC/token validation (iss/aud/exp/JWKS), scope + owner/tenant policy, TLS, SA least privilege/automount false nếu không cần, Pod Security/NetworkPolicy, RBAC, audit, 401/403 tests và rollback.
+- **Q1:** No; kubectl AuthN/AuthZ and app AuthN/AuthZ are independent.
+- **Q2:** No; Kubernetes principals and RBAC are separate.
+- **Q3:** AuthN identifies the caller, AuthZ decides API operations, admission validates/mutates eligible resource changes afterward.
+- **Q4:** RoleBinding grants Kubernetes verbs/resources; app roles grant business permissions inside the app system.
+- **Q5:** No; that is a kubeconfig alias; actual principal comes from the credential/authenticator.
+- **Q6:** Two verifiers/resource servers serve different purposes and require distinct audiences.
+- **Q7:** No; requires configured trust, issuer, audience, claim mappings, and validity checks.
+- **Q8:** Reject on audience mismatch; never trust merely because the signature checks out.
+- **Q9:** No; must validate signature/key/alg, iss, aud, exp/nbf, token type, and AuthZ.
+- **Q10:** Prevent BOLA/IDOR and cross-tenant data access.
+- **Q11:** Workload identity calling the Kube API, not an end user.
+- **Q12:** Yes; business API auth uses separate tokens/sessions and does not require an SA token.
+- **Q13:** Kubernetes authorizer/RBAC on kube-apiserver (or related policy).
+- **Q14:** Missing/expired token, wrong audience, SDK not refreshing, issuer/trust mismatch, wrong API endpoint/CA config.
+- **Q15:** No; low SA rights do not protect app data from unauthenticated/unauthorized HTTP callers.
+- **Q16:** Kubernetes `get secrets` permission in the namespace; says nothing about business endpoints.
+- **Q17:** Grants direct runtime/stream/network access bypassing normal ingress paths and potentially exposing data.
+- **Q18:** App authentication; port-forward permission already opened the tunnel.
+- **Q19:** TLS secures transport/server identity; app AuthN identifies users and AuthZ enforces business rights.
+- **Q20:** Proxy must run real AuthN, strip/overwrite client headers, backend must trust only the authenticated proxy and still enforce app AuthZ.
+- **Q21:** No; service identity differs from end-user identity, requiring tenant/user checks.
+- **Q22:** Validates Kubernetes-recognized tokens by audience; has no concept of order owners/tenants.
+- **Q23:** Yes for Kubernetes API operations; no for business payment actions.
+- **Q24:** Validate app user token/session, scopes, tenant/permission, inputs, rate limits; then use least-privilege SA for Kube API + audit correlation.
+- **Q25:** Two independent authorizers; app 403 is unrelated to `get pods` rights.
+- **Q26:** Audience validation for the specific resource server, plus potentially token type/scope checks.
+- **Q27:** Replay risk via logs/history/XSS; use secure credential storage and flows.
+- **Q28:** No; only trims SA token exposure—NetworkPolicy and app AuthZ protect completely different layers.
+- **Q29:** Public demo string with no issuer/signature/expiry/identity or real permission checks.
+- **Q30:** One path authenticates/authorizes Kube API principals via RBAC; the other checks end-user sessions/tokens via business AuthZ.
+- **Q31:** Confused deputy or business authorization bypass; SA privileges can be abused through app endpoints.
+- **Q32:** ID tokens serve OIDC client identity, access tokens target resource server APIs, SA tokens target workload verifiers/Kube API audiences.
+- **Q33:** 503 can stem from Service/EndpointSlice/upstream/reachability/readiness; inspect which layer returned it.
+- **Q34:** Correlation ID, safe subject/action/namespace/timestamp, zero bearer tokens or secrets logged.
+- **Q35:** OIDC/token validation (iss/aud/exp/JWKS), scopes + owner/tenant checks, TLS, least-privilege SA / `automount: false` if unneeded, Pod Security/NetworkPolicy, RBAC, auditing, 401/403 tests, and rollback.
 
-## 24. Checklist triển khai và vận hành an toàn
+## 24. Safe Deployment and Operations Checklist
 
-| Nhóm | Cần kiểm tra | Dấu hiệu/biện pháp |
+| Category | What to Verify | Signals / Controls |
 | --- | --- | --- |
-| Phân định hệ thống | Kubernetes API và application API được ghi rõ endpoint/trust boundary | Hai đường riêng trong kiến trúc |
-| Principal | Human operator, ServiceAccount và app end user khác nhau | Không dùng một khái niệm “user” cho cả ba |
-| Kubeconfig | Đúng context, API endpoint và CA | Không dùng `--raw` hoặc `insecure-skip-tls-verify` khi báo cáo |
-| Kubernetes API AuthN | Client cert, OIDC/SSO exec plugin, webhook hoặc SA token hợp lệ | Issuer/audience/expiry/trust phù hợp |
-| Kubernetes API AuthZ | Role/RoleBinding/ClusterRoleBinding tối thiểu | `kubectl auth can-i` theo verb/resource/namespace |
-| Quyền nhạy cảm | `secrets`, `pods/exec`, `pods/portforward` và `impersonate` | Có approval và audit |
-| Admission | Pod Security, validating/mutating policies đúng | Không nhầm admission với app login |
-| ServiceAccount | Workload nào cần Kubernetes API access? | SA riêng và Role hẹp |
-| SA token mount | Token chỉ mount khi cần | `automountServiceAccountToken: false` nếu phù hợp |
-| SA token lifetime | Projected/short-lived, correct audience, SDK refresh | Không gắn long-lived admin token |
-| App AuthN | Browser/API clients dùng flow hợp lệ | OIDC code+PKCE, session/BFF, mTLS theo threat model |
-| App token verifier | Signature/JWKS hoặc introspection đáng tin | Không chỉ decode claims |
-| App token issuer | `iss` thuộc IdP/tenant được phép | Không tin issuer tùy ý |
-| App token audience | `aud` đúng resource server | Chặn token dành cho Kubernetes/API khác |
-| App token expiry | `exp`/`nbf`/rotation và clock skew | Không chấp nhận token quá hạn |
-| Token type | ID token, access token, refresh token được dùng đúng chức năng | Không dùng ID token để authorize API mặc định |
-| App AuthZ | Scope/role **và** tenant/resource ownership | Test BOLA/IDOR, không chỉ route role |
-| Gateway auth | AuthN gateway có thật sự cấu hình không? | Không chỉ dựa HTTPRoute/Ingress TLS |
-| Proxy header trust | Strip/overwrite identity headers, authenticate proxy | Không tin `X-User-Id` từ client |
-| NetworkPolicy | Chỉ đường mạng cần thiết; CNI enforcement được xác minh | Không dùng để thay user auth |
-| TLS | TLS ở client edge và internal hops theo yêu cầu | Cert validity, chain, termination, mTLS khi cần |
-| Cookies/session | Secure, HttpOnly, SameSite, CSRF, expiry | Không leak session tokens vào JS/logs |
-| Secret management | IdP client secret/keys được bảo vệ và rotate | Không đặt vào image/ConfigMap công khai |
-| Workload-to-K8s | App authz trước khi dùng quyền SA làm hành động cluster | Chống confused deputy |
-| Auth error source | 401/403 được ghi kèm lớp trả lỗi | Không sửa app 403 bằng Kubernetes RBAC |
-| Audit | Có API audit và app business audit | Correlation ID, không log bearer token |
-| Tests | Test missing/invalid/wrong-audience/expired tokens | Kết quả 401; đúng token + thiếu quyền 403 |
-| Tenant tests | Cùng role nhưng khác tenant/owner phải bị từ chối | Không cross-tenant data leak |
-| SSO failure | IdP outage, refresh/rotation, key rollover | Có degraded mode/rollback được phê duyệt |
-| Incident response | Lộ SA token vs app token xử lý theo hai miền | Revoke/rotate quyền, audit, containment |
-| Ownership | Platform quản lý cluster AuthN/RBAC; app team quản lý business AuthZ | RACI và change control rõ |
+| System separation | Kubernetes API and app API endpoints/trust boundaries clearly documented | Two distinct flows in architecture |
+| Principals | Human operator, ServiceAccount, and app end user kept separate | Never conflate all three as one "user" |
+| Kubeconfig | Right context, API endpoint, and CA | Never use `--raw` or `insecure-skip-tls-verify` in reports |
+| Kubernetes API AuthN | Valid client cert, OIDC/SSO exec plugin, webhook, or SA token | Proper issuer/audience/expiry/trust |
+| Kubernetes API AuthZ | Minimal Role/RoleBinding/ClusterRoleBinding | `kubectl auth can-i` by verb/resource/namespace |
+| Sensitive rights | `secrets`, `pods/exec`, `pods/portforward`, and `impersonate` | Governed with approvals and auditing |
+| Admission | Proper Pod Security, validating/mutating policies | Never confuse admission with app login |
+| ServiceAccount | Which workloads actually need Kubernetes API access? | Dedicated SAs and narrow Roles |
+| SA token mounts | Tokens mounted only when needed | `automountServiceAccountToken: false` where applicable |
+| SA token lifetime | Projected/short-lived, right audience, SDK refresh | Never embed long-lived admin tokens |
+| App AuthN | Browser/API clients use valid flows | OIDC code+PKCE, sessions/BFF, mTLS per threat model |
+| App token verifier | Trusted signature/JWKS verification or introspection | Never decode claims without verifying |
+| App token issuer | `iss` belongs to allowed IdP/tenant | Never trust arbitrary issuers |
+| App token audience | `aud` matches this exact resource server | Reject tokens meant for Kubernetes or other APIs |
+| App token expiry | `exp`/`nbf`/rotation and bounded clock skew | Reject expired tokens |
+| Token types | ID, access, and refresh tokens used strictly as intended | Never use ID tokens as default API authz |
+| App AuthZ | Scopes/roles **and** tenant/resource ownership | Test BOLA/IDOR, not just route roles |
+| Gateway auth | Is gateway AuthN actually configured? | Never rely on HTTPRoute/Ingress TLS alone |
+| Proxy header trust | Strip/overwrite identity headers; authenticate proxy | Never trust client-sent `X-User-Id` |
+| NetworkPolicy | Strictly needed network paths; CNI enforcement verified | Never replace user auth with NetworkPolicy |
+| TLS | TLS at client edge and internal hops as required | Valid certs, chains, termination, mTLS where needed |
+| Cookies/sessions | `Secure`, `HttpOnly`, `SameSite`, CSRF, expiry | Keep session tokens out of JS/logs |
+| Secret management | IdP client secrets/keys protected and rotated | Never bake into images or public ConfigMaps |
+| Workload-to-K8s | App authz runs before SA triggers cluster actions | Prevent confused-deputy abuse |
+| Auth error source | 401/403 logged with exact emitting layer | Never fix app 403s via Kubernetes RBAC |
+| Auditing | Both Kube API audit and app business audit active | Correlation IDs; zero bearer tokens logged |
+| Tests | Test missing/invalid/wrong-audience/expired tokens | Expect 401; valid token lacking permission returns 403 |
+| Tenant tests | Same role in wrong tenant/owner must be rejected | Prevent cross-tenant data leaks |
+| SSO failures | IdP outage, refresh/rotation, key rollover | Approved degraded modes/rollbacks |
+| Incident response | Leaked SA token vs. app token handled in respective domain | Revoke/rotate rights, audit, containment |
+| Ownership | Platform owns cluster AuthN/RBAC; app team owns business AuthZ | Clear RACI and change control |
 
-### 24.1. Test tối thiểu trước khi phát hành ứng dụng
+### 24.1. Minimum Pre-Release Application Acceptance Tests
 
-Một bộ acceptance tests an toàn cho app:
+A safe acceptance test suite for an application:
 
 ~~~text
 GET /health
-  → 200 nếu endpoint được thiết kế công khai cho health
+  → 200 if endpoint is intentionally public for health checks
 
-GET /api/orders không credential
-  → 401 theo app authentication policy
+GET /api/orders without credentials
+  → 401 per app authentication policy
 
-GET /api/orders với invalid signature hoặc wrong audience
+GET /api/orders with invalid signature or wrong audience
   → 401
 
-GET /api/orders với token hợp lệ nhưng thiếu scope
-  → 403 (hoặc policy-specific denial không lộ thông tin)
+GET /api/orders with valid token lacking scope
+  → 403 (or policy-specific denial leaking zero info)
 
-GET /api/orders/123 với token hợp lệ, scope đúng, sai owner/tenant
-  → 403/404 theo chính sách bảo mật và chống enumeration
+GET /api/orders/123 with valid token, right scope, wrong owner/tenant
+  → 403/404 per security and anti-enumeration policy
 
-GET /api/orders/123 với token hợp lệ, scope đúng, đúng owner/tenant
-  → 200 nếu tài nguyên tồn tại
+GET /api/orders/123 with valid token, right scope, matching owner/tenant
+  → 200 if resource exists
 
 kubectl auth can-i get pods -n <namespace>
-  → yes/no theo Kubernetes principal, độc lập với sáu phép thử HTTP
+  → yes/no per Kubernetes principal, independent of the six HTTP tests
 ~~~
 
-Không có điều kiện nào trong các HTTP tests yêu cầu cấp `cluster-admin` cho application Pod. Với ứng dụng thật, có thể bổ sung MFA step-up, refresh token/logout, token revocation, rate limiting, CSRF, XSS và session fixation tests.
+Nothing in these HTTP tests requires granting `cluster-admin` to the application Pod. Real applications may add step-up MFA, refresh/logout, token revocation, rate limiting, CSRF, XSS, and session fixation tests.
 
-### 24.2. Một bộ test dành cho workload thật sự gọi kube-apiserver
+### 24.2. Test Suite for Workloads That Genuinely Call `kube-apiserver`
 
 ~~~text
 Kubernetes API principal:
   system:serviceaccount:orders:orders-controller
 
-Test:
-  - get configmap orders-runtime → allow theo Role hẹp
-  - list secrets                → deny nếu không cần
-  - create clusterrolebindings  → deny
-  - impersonate users           → deny
-  - delete namespaces           → deny
+Tests:
+  - get configmap orders-runtime → allowed per narrow Role
+  - list secrets                → denied if unneeded
+  - create clusterrolebindings  → denied
+  - impersonate users           → denied
+  - delete namespaces           → denied
 
 Application:
-  - user không có reports.execute → app chặn trước khi controller chạy
-  - user hợp lệ                   → app tạo request có kiểm soát
-  - controller chỉ thao tác namespace/tài nguyên được cho phép
+  - user without reports.execute → app blocks before controller runs
+  - authorized user              → app submits controlled request
+  - controller touches only permitted namespaces/resources
 ~~~
 
-Đây là **ma trận thiết kế và kiểm tra có điều kiện**, không phải yêu cầu cấp quyền để người học chạy thử các thao tác nguy hiểm. Dùng SelfSubjectAccessReview/SubjectAccessReview phù hợp và môi trường lab được phê duyệt để xác minh deny, không thử xóa tài nguyên thật.
+This is a **conditional design and test matrix**, not an instruction to grant dangerous permissions just to try destructive actions. Use SelfSubjectAccessReview/SubjectAccessReview appropriately in approved lab environments to verify denies rather than attempting real deletions.
 
-## 25. Dọn dẹp lab theo đúng quyền sở hữu
+## 25. Lab Cleanup According to Ownership
 
-Nếu bạn chỉ làm **phần A/C**, không có tài nguyên mới nào cần xóa. Nếu đã làm **phần B**, hãy dừng tiến trình `kubectl port-forward` ở terminal riêng rồi kiểm tra namespace:
+If you completed only **Parts A/C**, no new resources need deletion. If you completed **Part B**, stop the `kubectl port-forward` process in its terminal first, then inspect the namespace:
 
 ~~~bash
 kubectl config current-context
@@ -1937,7 +1937,7 @@ kubectl -n auth-lab get configmaps,serviceaccounts
 kubectl -n auth-lab get pvc
 ~~~
 
-Nếu `auth-lab` là **namespace dùng chung** do nền tảng cấp, **chỉ xóa những tài nguyên chính bạn tạo**:
+If `auth-lab` is a **shared platform-provided namespace**, **delete only the resources you created**:
 
 ~~~bash
 kubectl -n auth-lab delete deployment auth-demo-api --ignore-not-found
@@ -1946,41 +1946,41 @@ kubectl -n auth-lab delete configmap auth-demo-code --ignore-not-found
 kubectl -n auth-lab delete serviceaccount auth-demo-no-api-token --ignore-not-found
 ~~~
 
-Nếu namespace `auth-lab` **do chính bạn tạo chỉ cho bài này**, đã xác minh không có PVC, Secret, CustomResource, workload hoặc tài nguyên nào của người khác và được phép dọn, có thể xóa namespace:
+If namespace `auth-lab` **was created by you solely for this lesson**, confirmed free of anyone else's PVCs, Secrets, CustomResources, or workloads, and you are authorized to delete it:
 
 ~~~bash
 kubectl delete namespace auth-lab
 ~~~
 
-**Không xóa namespace dùng chung**, không xóa ClusterRoles/ClusterRoleBindings, authentication webhooks, IdP configuration, Kubernetes API credentials hoặc Gateway/Ingress tài nguyên production. `kubectl get all` **không liệt kê tất cả loại tài nguyên namespaced**; kiểm tra owner và phạm vi trước khi xóa.
+**Never delete shared namespaces**, ClusterRoles/ClusterRoleBindings, authentication webhooks, IdP configs, Kubernetes API credentials, or production Gateway/Ingress resources. `kubectl get all` **does not list every namespaced resource kind**; verify owners and scope before deleting.
 
-### 25.1. Báo cáo kết quả lab có phân loại bằng chứng
+### 25.1. Evidence-Classified Lab Report Template
 
 ~~~text
-CLUSTER_CONTEXT:            <context thực đã được phép>
+CLUSTER_CONTEXT:            <real authorized context>
 NAMESPACE:                  auth-lab
-KUBE_PRINCIPAL:             <auth whoami, nếu có>
+KUBE_PRINCIPAL:             <auth whoami, if supported>
 KUBE_AUTHZ_GET_PODS:        yes / no / blocked
 KUBE_AUTHZ_PORTFORWARD:     yes / no / blocked
 APP_DEPLOYMENT_READY:       yes / no
 SERVICE_TYPE:               ClusterIP
 SA_TOKEN_AUTOMOUNT:         false
-APP_GET_HEALTH:             HTTP 200 / lỗi + lý do
-APP_GET_PRIVATE_NO_HEADER:  HTTP 401 / lỗi + lý do
-APP_GET_PRIVATE_WRONG_TOY:  HTTP 401 / lỗi + lý do
-APP_GET_PRIVATE_TOY:        HTTP 200 / lỗi + lý do
+APP_GET_HEALTH:             HTTP 200 / error + reason
+APP_GET_PRIVATE_NO_HEADER:  HTTP 401 / error + reason
+APP_GET_PRIVATE_WRONG_TOY:  HTTP 401 / error + reason
+APP_GET_PRIVATE_TOY:        HTTP 200 / error + reason
 LAB_CREDENTIALS:            public toy only; no real tokens
 RUNTIME_ASSESSMENT:         two independent auth boundaries understood
 CLEANUP:                    complete / follow-up owner
-RESULT:                     PASS / BLOCKED / FAILED + bằng chứng
+RESULT:                     PASS / BLOCKED / FAILED + evidence
 ~~~
 
-Đừng điền kết quả giả hoặc in token thật vào báo cáo. Với STEP 4, đây là **nội dung hướng dẫn được biên soạn**, không tuyên bố các lệnh lab đã được thực thi trên cluster.
+Never fabricate results or paste real tokens into reports. Note that this text represents **authored instructional material**, not a claim that these lab commands have been executed against a live cluster.
 
-## 26. Tổng kết — giữ hai lớp danh tính và quyền tách biệt
+## 26. Summary — Keep Both Identity and Permission Layers Separate
 
-**Kubernetes API authentication** nhận diện principal gọi kube-apiserver qua kubeconfig/certificate/SSO bearer token/ServiceAccount token hoặc cơ chế khác mà API server được cấu hình tin; **Kubernetes authorization** như RBAC sau đó quyết định principal được làm thao tác nào trên Pods, Deployments, Secrets, Jobs và các Kubernetes resources. Admission tiếp tục kiểm tra/mutate các API operations phù hợp. Như vậy, `kubectl get pods` thành công **không tự xác thực người dùng đối với ứng dụng chạy trong Pod**.
+**Kubernetes API authentication** resolves which principal is calling `kube-apiserver` via kubeconfig/certificates/SSO bearer tokens/ServiceAccount tokens or other trusted mechanisms; **Kubernetes authorization** such as RBAC then determines which operations that principal may perform on Pods, Deployments, Secrets, Jobs, and Kubernetes resources. Admission further validates/mutates eligible API writes. Thus, `kubectl get pods` succeeding **does not authenticate users to applications running inside Pods**.
 
-**Application authentication** thuộc chính ứng dụng hoặc auth gateway được thiết kế, thường dựa vào OIDC/OAuth 2.0, session cookie, JWT access token, introspection hoặc service identity. **Business authorization** phải kiểm tra scopes/roles, tenant, owner và chính sách trên tài nguyên thực. Service, Ingress, Gateway, TLS và NetworkPolicy hỗ trợ routing, transport hoặc ranh giới mạng, nhưng **không tự thay việc đăng nhập và kiểm tra quyền nghiệp vụ**.
+**Application authentication** belongs to the application or a purposefully designed auth gateway, usually built on OIDC/OAuth 2.0, session cookies, JWT access tokens, introspection, or service identities. **Business authorization** must check scopes/roles, tenants, owners, and policies against real business data. Services, Ingresses, Gateways, TLS, and NetworkPolicies provide routing, transport encryption, or network boundaries, yet **never replace user login and business permission checks**.
 
-**ServiceAccount là danh tính của workload**, không phải tài khoản end user. Nếu ứng dụng dùng quyền ServiceAccount để gọi Kubernetes API, cần **hai quyết định độc lập**: trước tiên ứng dụng phải authorize hành động của caller, sau đó kube-apiserver authorize thao tác của ServiceAccount theo quyền tối thiểu. Token phải có issuer, audience, expiry và bảo vệ phù hợp; không chuyển token Kubernetes thành app session, không tin JWT chỉ vì decode được, và không cấp cluster-admin để chữa lỗi 401/403 của ứng dụng. Với production, hãy kiểm chứng từng lớp bằng bằng chứng riêng, audit an toàn, quản lý credentials và có quy trình rollback. **Phân biệt chính xác ai gọi Kubernetes API và ai gọi API nghiệp vụ là nền tảng thiết kế xác thực, phân quyền và vận hành Kubernetes an toàn.**
+**A ServiceAccount is a workload identity**, not an end-user account. When an application uses a ServiceAccount to call the Kubernetes API, **two independent decisions** are required: first the app must authorize the caller's business request, and second `kube-apiserver` must authorize the ServiceAccount's operation under least privilege. Tokens require proper issuers, audiences, expirations, and protection; never turn Kubernetes tokens into app sessions, never trust JWTs merely because they decode, and never grant `cluster-admin` to fix application 401/403s. In production, verify each layer with independent evidence, maintain safe auditing, govern credentials, and keep rollbacks ready. **Accurately distinguishing who calls the Kubernetes API from who calls business APIs is the foundation of secure Kubernetes authentication, authorization, and operations.**

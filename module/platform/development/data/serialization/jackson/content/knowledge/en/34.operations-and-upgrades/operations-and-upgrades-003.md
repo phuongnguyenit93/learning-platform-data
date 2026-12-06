@@ -1,118 +1,118 @@
-# Theo dõi kích thước đầu vào, độ trễ và mức sử dụng bộ nhớ
+# Monitoring Input Size, Latency, and Memory Usage
 
-Jackson thường nằm trên đường xử lý request, message, event hoặc file dữ liệu. Một thay đổi nhỏ trong payload, DTO, custom serializer hay cấu hình mapper có thể làm thời gian đọc/ghi tăng lên, số object được cấp phát nhiều hơn hoặc heap tăng mạnh khi nhiều request chạy đồng thời. Vì vậy, vận hành Jackson cần theo dõi ba nhóm tín hiệu gắn trực tiếp với serialization: kích thước dữ liệu, độ trễ và mức sử dụng bộ nhớ.
+Jackson frequently sits on the processing path for requests, messages, events, or data files. A small change in payload, DTO, custom serializer, or mapper configuration can increase read/write time, allocate far more objects, or spike heap usage under concurrent requests. Therefore, operating Jackson requires monitoring three signal groups directly tied to serialization: data size, latency, and memory usage.
 
-Ba nhóm này liên hệ với nhau nhưng không thay thế nhau. Payload lớn thường tốn nhiều CPU và bộ nhớ hơn, nhưng một payload nhỏ vẫn có thể gây chậm nếu chứa cấu trúc lồng sâu, nhiều token, custom deserializer đắt hoặc truy cập tài nguyên bên ngoài. Heap tăng có thể do giữ nhiều request đồng thời, giữ object sau deserialize, buffering toàn bộ output hoặc do một cây JsonNode lớn. Một timer đơn lẻ không chỉ ra được nguyên nhân.
+These three groups are interrelated but do not replace one another. Large payloads generally consume more CPU and memory, yet a small payload can still cause slowdowns if it contains deep nesting, many tokens, expensive custom deserializers, or external resource calls. Heap growth can stem from high concurrency, retaining objects after deserialization, buffering full outputs, or building a large `JsonNode` tree. A single timer cannot identify the root cause.
 
-Mục tiêu quan sát là đo được chi phí tại đúng ranh giới đọc/ghi, phân biệt chi phí Jackson với thời gian mạng và nghiệp vụ, nhận biết xu hướng trước khi hệ thống quá tải, đồng thời cung cấp đủ thông tin để điều tra mà không ghi nội dung payload nhạy cảm vào log.
+The goal of observability is to measure cost at the exact read/write boundary, separate Jackson cost from network and business logic time, detect trends before system overload, and provide enough diagnostic data without logging sensitive payload contents.
 
-## 1. Ba tín hiệu vận hành cốt lõi
+## 1. The Three Core Operational Signals
 
-Khi theo dõi một luồng Jackson, nên bắt đầu từ ba câu hỏi:
+When monitoring a Jackson pipeline, start with three questions:
 
-| Tín hiệu | Câu hỏi | Ví dụ metric |
+| Signal | Question | Example Metric |
 |---|---|---|
-| Kích thước đầu vào/đầu ra | Mỗi lần đọc hoặc ghi xử lý bao nhiêu byte? | **serialization.payload.bytes** |
-| Độ trễ | Jackson mất bao lâu để parse, bind hoặc ghi dữ liệu? | **serialization.duration** |
-| Bộ nhớ | JVM đang dùng bao nhiêu heap, cấp phát bao nhiêu object và GC ra sao? | **jvm.memory.used**, allocation rate, GC pause |
+| Input/output size | How many bytes does each read or write process? | **serialization.payload.bytes** |
+| Latency | How long does Jackson take to parse, bind, or write data? | **serialization.duration** |
+| Memory | How much heap is the JVM using, how many objects are allocated, and how is GC behaving? | **jvm.memory.used**, allocation rate, GC pause |
 
-Nên tách riêng chiều đọc và chiều ghi:
+Separate the read and write directions:
 
-- Deserialize: wire bytes hoặc text được parse và bind thành Java object.
-- Serialize: Java object được chuyển thành wire bytes hoặc text.
+- Deserialize: wire bytes or text parsed and bound into Java objects.
+- Serialize: Java objects converted into wire bytes or text.
 
-Hai chiều có profile chi phí khác nhau. Deserialize có thể tốn thời gian tạo object graph và convert kiểu. Serialize có thể tốn CPU cho getter, custom serializer, format ngày giờ, escape string và ghi output.
+The two directions have different cost profiles. Deserialization can spend time creating object graphs and converting types. Serialization can spend CPU on getters, custom serializers, date/time formatting, string escaping, and writing output.
 
-Ngoài ba tín hiệu chính, nên quan sát số lần thành công/thất bại, số request đang xử lý, hàng đợi và tỷ lệ payload bị từ chối bởi giới hạn kích thước.
+Beyond the three primary signals, observe success/failure counts, in-flight request counts, queue depths, and the rate of payloads rejected by size limits.
 
-## 2. Đặt ranh giới đo đúng chỗ
+## 2. Placing Measurement Boundaries in the Right Spot
 
-Một request HTTP có thể bao gồm nhiều giai đoạn:
+An HTTP request can include multiple stages:
 
 ~~~text
 Client
   |
   v
-Nhận byte từ mạng
+Receive bytes from network
   |
   v
-Giải nén / giải mã transport
+Decompress / decode transport
   |
   v
-Đọc JSON/XML/binary bằng Jackson
+Read JSON/XML/binary with Jackson
   |
   v
-Validate và xử lý nghiệp vụ
+Validate and run business logic
   |
   v
-Serialize response bằng Jackson
+Serialize response with Jackson
   |
   v
-Nén / ghi byte ra mạng
+Compress / write bytes to network
   |
   v
 Client
 ~~~
 
-Nếu chỉ đo thời gian từ lúc nhận request đến lúc gửi response, metric đó là end-to-end latency. Nó không cho biết Jackson chiếm bao nhiêu thời gian.
+If you only measure time from request arrival to response dispatch, that metric is end-to-end latency. It does not show how much time Jackson spent.
 
-Hãy đo riêng:
+Measure separately:
 
-1. Thời gian nhận body hoặc đọc message từ broker.
-2. Thời gian giải nén nếu có.
-3. Thời gian Jackson deserialize.
-4. Thời gian validation và nghiệp vụ.
-5. Thời gian Jackson serialize.
-6. Thời gian nén và ghi output.
+1. Time to receive the body or read a message from the broker.
+2. Decompression time if applicable.
+3. Jackson deserialization time.
+4. Validation and business processing time.
+5. Jackson serialization time.
+6. Compression and output write time.
 
-Đo tại ranh giới thực tế mà ứng dụng gọi ObjectMapper, ObjectReader, ObjectWriter, XmlMapper hoặc parser/generator. Không đặt timer chỉ quanh toàn bộ controller rồi gắn nhãn đó là thời gian Jackson.
+Measure at the actual boundary where the application invokes `ObjectMapper`, `ObjectReader`, `ObjectWriter`, `XmlMapper`, or parser/generator. Do not wrap an entire controller in a timer and label it Jackson time.
 
-## 3. Phân biệt thời gian parse với thời gian bind
+## 3. Distinguishing Parse Time from Bind Time
 
-Một lần gọi:
+A single call:
 
 ~~~java
 Order order = mapper.readValue(inputStream, Order.class);
 ~~~
 
-thường thực hiện cả parsing và databinding trong cùng một thao tác. Parser đọc token, còn databind tạo object, gọi constructor/setter, chuyển đổi scalar và xử lý collection.
+usually performs both parsing and databinding in one operation. The parser reads tokens, while databind instantiates objects, invokes constructors/setters, converts scalars, and populates collections.
 
-Nếu cần phân tích sâu, có thể dùng JsonParser để đo từng phần:
+For deeper analysis, `JsonParser` can measure parts individually:
 
 ~~~java
 try (JsonParser parser = factory.createParser(inputStream)) {
     while (parser.nextToken() != null) {
-        // Đọc hoặc xử lý token theo cấu trúc ứng dụng.
+        // Read or process tokens according to application structure.
     }
 }
 ~~~
 
-Tuy nhiên, streaming parser tự viết có thể thay đổi semantics so với databinding, nên không nên thay code production chỉ để có một timer tách parse/bind. Thường nên đo tổng thời gian deserialize ở production, rồi dùng profiler hoặc benchmark chuyên biệt để phân tích parser và binding.
+However, a hand-written streaming parser can change semantics compared to databinding, so do not alter production code just to split parse/bind timers. Typically, measure total deserialization time in production, then use a profiler or dedicated benchmark to dissect parser vs. binding cost.
 
-## 4. Đo kích thước theo byte, không chỉ theo số ký tự
+## 4. Measuring Size in Bytes, Not Just Character Count
 
-Kích thước payload trên mạng và trong bộ nhớ có thể khác nhau:
+Payload size on the wire and in memory can differ:
 
-- UTF-8 dùng số byte khác nhau tùy ký tự.
-- Java String lưu theo representation nội bộ của JVM, không phải luôn bằng số byte UTF-8.
-- JSON có thể được nén gzip hoặc brotli khi truyền.
-- Một InputStream có thể là dữ liệu đã giải nén.
-- Binary format như Smile/CBOR không có độ dài ký tự tương đương.
+- UTF-8 uses variable byte counts per character.
+- Java `String` stores data in the JVM's internal representation, which does not always equal UTF-8 byte count.
+- JSON may be compressed with gzip or brotli in transit.
+- An `InputStream` may already carry decompressed data.
+- Binary formats like Smile/CBOR have no equivalent character length.
 
-Nên ghi rõ metric đang đo loại kích thước nào:
+Clearly label which size type a metric measures:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Compressed bytes | Số byte nhận từ mạng trước giải nén |
-| Decompressed bytes | Số byte sau giải nén, đưa vào parser |
-| Text characters | Số ký tự nếu ứng dụng thực sự cần đo text |
-| Serialized bytes | Số byte Jackson ghi ra trước hoặc sau compression tùy vị trí đo |
+| Compressed bytes | Bytes received from the network before decompression |
+| Decompressed bytes | Bytes after decompression, fed into the parser |
+| Text characters | Character count if the application specifically needs text length |
+| Serialized bytes | Bytes written by Jackson before or after compression depending on measurement point |
 
-Không đặt tên chung là payload size nếu không nói rõ đó là byte nén hay byte parser nhìn thấy.
+Do not use a generic name like `payload size` without specifying whether it is compressed bytes or bytes seen by the parser.
 
-## 5. Đo kích thước của byte array
+## 5. Measuring Byte Array Size
 
-Nếu ứng dụng đã có body dưới dạng byte array:
+If the application already holds the body as a byte array:
 
 ~~~java
 byte[] payload = requestBody;
@@ -121,13 +121,13 @@ int payloadBytes = payload.length;
 Order order = mapper.readValue(payload, Order.class);
 ~~~
 
-Có thể ghi kích thước trước khi deserialize. Không cần tạo thêm bản sao chỉ để đo.
+Record the size before deserializing. No extra copy is needed just to measure.
 
-Nếu payload có thể lớn hơn giới hạn int của Java array thì bản thân cách giữ toàn bộ dữ liệu trong byte[] đã không phù hợp. Với dữ liệu lớn, dùng InputStream và giới hạn kích thước ở tầng transport/parser.
+If a payload could exceed Java array `int` limits, holding the entire payload in a `byte[]` is already unsuitable. For large data, use `InputStream` and enforce size limits at the transport/parser layer.
 
-## 6. Đo kích thước của String
+## 6. Measuring String Size
 
-String.length() trả số UTF-16 code units, không phải số byte UTF-8. Ví dụ:
+`String.length()` returns UTF-16 code units, not UTF-8 bytes. For example:
 
 ~~~java
 String json = "{\"name\":\"Nguyễn\"}";
@@ -136,15 +136,15 @@ int utf16Units = json.length();
 int utf8Bytes = json.getBytes(StandardCharsets.UTF_8).length;
 ~~~
 
-Nếu metric cần phản ánh kích thước text được truyền theo UTF-8, đo byte ở tầng encode hoặc từ byte body thực tế. Không gọi getBytes() trên mọi request chỉ để đo nếu việc tạo byte array mới làm tăng allocation và CPU.
+If the metric needs to reflect UTF-8 wire size, measure bytes at the encoding layer or from the actual byte body. Do not call `getBytes()` on every request just to measure if creating new byte arrays increases allocation and CPU.
 
-Nếu ứng dụng chỉ có String mà không còn byte gốc, có thể ước lượng UTF-8 bằng encoder hoặc tính khi serialize vào một counting stream. Ghi rõ metric là kích thước UTF-8 được tính lại, không phải số byte mạng đã nhận.
+If the application only has a `String` without the original bytes, estimate UTF-8 via an encoder or count during serialization into a counting stream. Document clearly that the metric is recalculated UTF-8 size, not received network bytes.
 
-## 7. Đo kích thước InputStream
+## 7. Measuring `InputStream` Size
 
-InputStream không có length tổng quát. Không gọi available() để suy ra kích thước toàn bộ payload; available() chỉ cho biết số byte có thể đọc ngay mà không bị block theo contract của stream.
+`InputStream` has no general total length. Do not call `available()` to infer total payload size; per the stream contract, `available()` only reports bytes readable immediately without blocking.
 
-Có thể đếm byte khi parser đọc qua một counting stream:
+You can count bytes as the parser reads through a counting stream:
 
 ~~~java
 final class CountingInputStream extends FilterInputStream {
@@ -179,7 +179,7 @@ final class CountingInputStream extends FilterInputStream {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 CountingInputStream counted = new CountingInputStream(input);
@@ -189,17 +189,17 @@ try {
     return order;
 }
 finally {
-    // Xử lý đóng stream theo ownership của tầng gọi.
+    // Handle stream closing per caller ownership.
 }
 ~~~
 
-Ví dụ minh họa cách đếm byte parser đã tiêu thụ. Cần kiểm tra Jackson có đọc trước một phần dữ liệu ngoài document hay không và ai chịu trách nhiệm đóng stream. Nếu stream có thể chứa nhiều message liên tiếp, số byte parser tiêu thụ có thể không bằng tổng kích thước transport frame.
+This example illustrates counting bytes consumed by the parser. Verify whether Jackson reads ahead past the document boundary and who owns closing the stream. If the stream may contain multiple sequential messages, bytes consumed by the parser may not equal the total transport frame size.
 
-Trong production, có thể dùng counting wrapper đã được thư viện chuẩn hóa hoặc bộ đếm ở tầng HTTP/message broker. Tránh tạo wrapper chồng nhiều lớp nếu framework đã cung cấp byte count chính xác.
+In production, use a standardized library counting wrapper or counters at the HTTP/message broker layer. Avoid stacking multiple wrappers if the framework already provides accurate byte counts.
 
-## 8. Đo output bằng counting OutputStream
+## 8. Measuring Output with a Counting `OutputStream`
 
-Khi Jackson ghi trực tiếp ra OutputStream, có thể đếm số byte đã phát:
+When Jackson writes directly to an `OutputStream`, you can count emitted bytes:
 
 ~~~java
 final class CountingOutputStream extends FilterOutputStream {
@@ -228,7 +228,7 @@ final class CountingOutputStream extends FilterOutputStream {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 CountingOutputStream counted = new CountingOutputStream(output);
@@ -236,16 +236,16 @@ mapper.writeValue(counted, response);
 recordSerializedSize(counted.getCount());
 ~~~
 
-Counting stream minh họa việc đo byte Jackson ghi vào stream. Nếu stream phía dưới là compressor, vị trí wrapper quyết định metric:
+Counting streams illustrate measuring bytes Jackson writes into a stream. If the underlying stream is a compressor, wrapper placement determines the metric:
 
-- Wrapper bên trong compressor đo byte trước nén.
-- Wrapper bên ngoài compressor đo byte sau nén.
+- Wrapper inside the compressor measures pre-compression bytes.
+- Wrapper outside the compressor measures post-compression bytes.
 
-Đặt tên metric theo đúng vị trí để tránh so sánh hai đại lượng khác nhau.
+Name metrics according to placement to avoid comparing two different quantities.
 
-## 9. Không buffer toàn bộ chỉ để biết kích thước
+## 9. Do Not Buffer Everything Just to Know the Size
 
-Một cách đơn giản nhưng tốn bộ nhớ:
+A simple but memory-expensive approach:
 
 ~~~java
 byte[] bytes = mapper.writeValueAsBytes(response);
@@ -253,38 +253,38 @@ int size = bytes.length;
 output.write(bytes);
 ~~~
 
-Nó giữ toàn bộ output trong byte array rồi mới ghi tiếp. Với payload lớn và nhiều request đồng thời, các byte array này có thể tạo áp lực heap đáng kể.
+This holds the entire output in a byte array before writing further. With large payloads and high concurrency, those byte arrays can create significant heap pressure.
 
-Nếu tầng tiếp theo nhận stream, ghi trực tiếp:
+If the next layer accepts a stream, write directly:
 
 ~~~java
 CountingOutputStream counted = new CountingOutputStream(output);
 mapper.writeValue(counted, response);
 ~~~
 
-Chỉ buffer khi cần replay, tính chữ ký trên toàn bộ payload, retry hoặc truyền cho API chỉ nhận byte array. Nếu cần buffer, hãy đặt giới hạn kích thước và đo bộ nhớ/latency thực tế.
+Buffer only when you need replay, whole-payload signatures, retries, or to pass to an API that only accepts a byte array. If buffering is required, set size limits and measure actual memory/latency impact.
 
-## 10. Phân biệt kích thước payload với kích thước object graph
+## 10. Distinguishing Payload Size from Object Graph Size
 
-Payload JSON 1 MB không có nghĩa Java object sau deserialize cũng chiếm 1 MB. Object graph thường có overhead:
+A 1 MB JSON payload does not mean the deserialized Java object graph takes 1 MB. Object graphs carry overhead:
 
-- Header và alignment của object.
-- Reference giữa object.
+- Object headers and alignment.
+- Object references.
 - Array/list backing storage.
-- String object và character/byte storage.
-- HashMap table và entry/node.
-- Wrapper object cho primitive.
-- Object lồng nhau và collection element.
+- `String` objects and character/byte storage.
+- `HashMap` tables and entries/nodes.
+- Wrapper objects for primitives.
+- Nested objects and collection elements.
 
-Một payload chứa nhiều property nhỏ có thể tạo rất nhiều object. Một payload có một chuỗi dài có thể tạo ít object hơn nhưng chiếm nhiều bộ nhớ cho string/array.
+A payload with many small properties can allocate vast numbers of objects. A payload with one long string may allocate fewer objects while consuming large memory for the string/array.
 
-Do đó, payload bytes là tín hiệu đầu vào hữu ích, nhưng không phải phép đo heap size. Muốn biết object graph tiêu thụ bao nhiêu bộ nhớ, cần profiling hoặc phép đo chuyên biệt trên representative objects.
+Thus, payload bytes are a useful input signal, not a measure of heap size. To know how much memory an object graph consumes, use profiling or dedicated measurements on representative objects.
 
-## 11. Đo độ trễ bằng Timer
+## 11. Measuring Latency with `Timer`
 
-Không nên tự ghi timestamp ở nhiều chỗ bằng System.currentTimeMillis() nếu cần độ chính xác và tích hợp metric. Micrometer Timer là một lựa chọn phổ biến trong ứng dụng Spring và JVM.
+Avoid manually recording timestamps in multiple places with `System.currentTimeMillis()` when accuracy and metric integration are needed. Micrometer `Timer` is a common choice in Spring and JVM applications.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -308,13 +308,13 @@ finally {
 }
 ~~~
 
-Timer thu thập số lần đo và tổng thời gian; tùy cấu hình registry có thể xuất histogram/percentiles. Đặt timer quanh đúng thao tác Jackson, không bao gồm việc nhận request hoặc xử lý nghiệp vụ nếu muốn đo riêng serialization.
+`Timer` collects sample counts and total duration; depending on registry configuration, it can export histograms/percentiles. Place the timer around the exact Jackson operation, excluding request ingestion or business processing if you want to isolate serialization.
 
-Tên metric và tag cần ổn định. Không tạo tên metric mới theo từng class name tùy ý hoặc theo URL/request id.
+Metric names and tags must be stable. Do not generate new metric names per arbitrary class name or per URL/request ID.
 
-## 12. Đo riêng serialize và deserialize
+## 12. Measure Serialize and Deserialize Separately
 
-Không gộp cả hai chiều vào một timer:
+Do not combine both directions into a single timer:
 
 ~~~text
 serialization.duration
@@ -326,39 +326,39 @@ serialization.duration
   operation=serialize
 ~~~
 
-Hai chiều có thể có xu hướng khác nhau. Ví dụ:
+The two directions can trend differently. For example:
 
-- Deserialize chậm sau khi thêm nhiều nested DTO.
-- Serialize chậm sau khi custom serializer format một trường lớn.
-- Một endpoint đọc payload nhỏ nhưng trả response rất lớn.
+- Deserialization slows down after adding many nested DTOs.
+- Serialization slows down after a custom serializer formats a large field.
+- An endpoint reads a small payload but returns a huge response.
 
-Metric riêng giúp xác định chiều nào gây ra độ trễ và nhóm message type nào có vấn đề.
+Separate metrics reveal which direction causes latency and which message type has issues.
 
-## 13. Đo latency theo phân vị
+## 13. Measuring Latency by Percentiles
 
-Average latency có thể che giấu tail latency. Ví dụ:
+Average latency can hide tail latency. For example:
 
-| Chỉ số | Thời gian |
+| Metric | Duration |
 |---|---:|
 | p50 | 4 ms |
 | p90 | 9 ms |
 | p95 | 18 ms |
 | p99 | 240 ms |
 
-Phần lớn request nhanh, nhưng 1% request chậm hơn rất nhiều. Với hệ thống có nhiều request, tail latency có thể ảnh hưởng đáng kể đến trải nghiệm và thời gian chờ của các service phía sau.
+Most requests are fast, but 1% are drastically slower. At high request volumes, tail latency can significantly impact user experience and downstream timeouts.
 
-Nên theo dõi:
+Track:
 
-- p50 để hiểu trải nghiệm điển hình.
-- p90/p95 để thấy nhóm request chậm.
-- p99 để thấy tail latency.
-- Max để điều tra spike, nhưng không dùng max đơn lẻ làm SLO.
+- p50 for typical experience.
+- p90/p95 to spot the slow request cohort.
+- p99 for tail latency.
+- Max to investigate spikes, but do not use raw max alone as an SLO.
 
-Histogram thường phù hợp khi cần tổng hợp percentile giữa nhiều instance. Percentile tính riêng ở từng instance không thể luôn được gộp chính xác thành percentile toàn cụm.
+Histograms are generally appropriate when aggregating percentiles across multiple instances. Client-side percentiles computed per instance cannot always be accurately aggregated into a cluster-wide percentile.
 
-## 14. Histogram và bucket
+## 14. Histograms and Buckets
 
-Với Micrometer, có thể bật percentile histogram cho Timer:
+With Micrometer, percentile histograms can be enabled on a `Timer`:
 
 ~~~java
 Timer.builder("serialization.duration")
@@ -373,13 +373,13 @@ Timer.builder("serialization.duration")
     .register(registry);
 ~~~
 
-Các bucket nên dựa trên SLO và phân phối thực tế. Không đặt quá nhiều bucket hoặc histogram cho hàng trăm metric không cần thiết vì sẽ tăng số time series và chi phí monitoring.
+Buckets should reflect SLOs and actual distributions. Avoid defining excessive buckets or enabling histograms on hundreds of unnecessary metrics, as that increases time series count and monitoring costs.
 
-Hãy thống nhất bucket cho cùng metric giữa các instance. Nếu mỗi instance có cấu hình khác nhau, việc tổng hợp histogram sẽ khó diễn giải.
+Keep bucket definitions consistent across instances for the same metric. If instances have different configurations, aggregated histograms are hard to interpret.
 
-## 15. Đo kích thước bằng DistributionSummary
+## 15. Measuring Size with `DistributionSummary`
 
-Kích thước payload là phân phối số, không phải thời gian. Micrometer DistributionSummary phù hợp hơn Timer:
+Payload size is a numeric distribution, not a duration. Micrometer `DistributionSummary` is a better fit than `Timer`:
 
 ~~~java
 DistributionSummary.builder("serialization.payload.bytes")
@@ -389,7 +389,7 @@ DistributionSummary.builder("serialization.payload.bytes")
     .record(payloadBytes);
 ~~~
 
-Có thể tag theo format và operation:
+You can tag by format and operation:
 
 ~~~java
 DistributionSummary.builder("serialization.payload.bytes")
@@ -400,11 +400,11 @@ DistributionSummary.builder("serialization.payload.bytes")
     .record(payloadBytes);
 ~~~
 
-Theo dõi p50/p95/p99 kích thước giúp thấy payload đang lớn dần. Một giá trị trung bình có thể che giấu một số ít payload cực lớn gây áp lực bộ nhớ.
+Tracking size p50/p95/p99 reveals growing payloads. An average can conceal a handful of huge payloads causing memory pressure.
 
-## 16. Đo số lần thành công và thất bại
+## 16. Measuring Success and Failure Counts
 
-Timer có thể đếm số lần dừng, nhưng một Counter riêng có thể giúp biểu diễn outcome rõ ràng:
+While a `Timer` records count on stop, a dedicated `Counter` can represent outcomes clearly:
 
 ~~~java
 Counter.builder("serialization.operations")
@@ -415,23 +415,23 @@ Counter.builder("serialization.operations")
     .increment();
 ~~~
 
-Có thể ghi outcome error khi parser hoặc databind thất bại. Không nên dùng exception message làm tag vì message có thể chứa tên property động, giá trị đầu vào hoặc chuỗi khác nhau, tạo cardinality rất lớn.
+Record an error outcome when the parser or databind fails. Do not use the exception message as a tag because messages may contain dynamic property names, input values, or varying strings, creating very high cardinality.
 
-Phân nhóm lỗi bằng một tập hữu hạn:
+Group errors using a finite set:
 
-- syntax_error
-- mapping_error
-- input_too_large
-- timeout
-- unsupported_type
-- validation_error
-- other_error
+- `syntax_error`
+- `mapping_error`
+- `input_too_large`
+- `timeout`
+- `unsupported_type`
+- `validation_error`
+- `other_error`
 
-Giữ loại lỗi có thể được xác định ổn định. Đừng cố parse mọi exception thành nhãn quá chi tiết nếu điều đó làm metric khó quản lý.
+Keep error categories stably identifiable. Do not try to parse every exception into overly granular labels if it makes metrics unwieldy.
 
-## 17. Một wrapper đo read/write có thể tái sử dụng
+## 17. A Reusable Read/Write Measurement Wrapper
 
-Có thể gom instrumentation vào một component để các service không tự viết timer khác nhau:
+Instrumentation can be centralized in one component so services do not write inconsistent timers:
 
 ~~~java
 public final class InstrumentedJackson {
@@ -494,59 +494,59 @@ public final class InstrumentedJackson {
 }
 ~~~
 
-Đây là ví dụ minh họa cho byte[] và JSON. Trong ứng dụng thực tế, nên cache Timer/DistributionSummary hoặc dùng registry cache theo bộ tag hữu hạn thay vì dựng builder ở mỗi request nếu profiling cho thấy chi phí lookup đáng kể. Cũng cần thêm phương thức write và xử lý InputStream/OutputStream theo ownership của caller.
+This is an illustrative example for `byte[]` and JSON. In real applications, cache `Timer`/`DistributionSummary` instances or use a registry cache over finite tag sets instead of constructing builders on every request if profiling shows significant lookup overhead. Also add `write` methods and handle `InputStream`/`OutputStream` according to caller ownership.
 
-## 18. Không tạo metric tag có cardinality cao
+## 18. Do Not Create High-Cardinality Metric Tags
 
-Tag tốt là tập giá trị nhỏ và ổn định:
+Good tags have small, stable value sets:
 
-- format: json, xml, cbor, smile.
-- operation: serialize, deserialize.
-- message_type: order, user, payment.
-- outcome: success, error.
+- `format`: `json`, `xml`, `cbor`, `smile`.
+- `operation`: `serialize`, `deserialize`.
+- `message_type`: `order`, `user`, `payment`.
+- `outcome`: `success`, `error`.
 
-Tag không tốt:
+Bad tags:
 
-- request_id.
-- user_id.
-- email.
-- raw URL có path id.
-- exception message.
-- payload hash nếu mỗi request khác nhau.
-- tên tenant không giới hạn nếu hệ thống có hàng trăm nghìn tenant.
+- `request_id`.
+- `user_id`.
+- `email`.
+- raw URLs containing path IDs.
+- exception messages.
+- payload hashes if every request differs.
+- unbounded tenant names if the system has hundreds of thousands of tenants.
 
-Mỗi tổ hợp tag tạo một time series. Cardinality cao làm tăng bộ nhớ, CPU và chi phí lưu trữ của hệ thống monitoring, đôi khi chính hệ thống metrics trở thành nguồn tải lớn.
+Every tag combination creates a time series. High cardinality increases memory, CPU, and storage costs in the monitoring system, sometimes turning the metrics pipeline itself into a major load source.
 
-Nếu cần truy vết một request cụ thể, dùng trace/span id trong tracing hoặc log có kiểm soát, không đưa nó vào metric label.
+If you need to trace a specific request, use a trace/span ID in tracing or controlled logs—do not put it in metric labels.
 
-## 19. Theo dõi bộ nhớ ở cấp JVM
+## 19. Monitoring Memory at the JVM Level
 
-Jackson chạy trong JVM nên cần quan sát:
+Jackson runs inside the JVM, so observe:
 
 - Heap used.
 - Heap committed.
 - Heap max.
 - Non-heap memory.
-- Garbage collection count và pause duration.
+- Garbage collection count and pause duration.
 - Allocation rate.
 - Thread count.
-- Direct buffer/native memory nếu dùng NIO hoặc transport có buffer ngoài heap.
+- Direct buffer/native memory if using NIO or transports with off-heap buffers.
 
-Micrometer thường tích hợp các JVM metrics như:
+Micrometer commonly integrates JVM metrics such as:
 
-- jvm.memory.used
-- jvm.memory.committed
-- jvm.memory.max
-- jvm.gc.pause
-- jvm.threads.live
+- `jvm.memory.used`
+- `jvm.memory.committed`
+- `jvm.memory.max`
+- `jvm.gc.pause`
+- `jvm.threads.live`
 
-Các tên và tag chính xác phụ thuộc Micrometer version/registry. Cần kiểm tra dashboard đang nhận metric gì thay vì giả định mọi runtime có cùng bộ metric.
+Exact names and tags depend on Micrometer version/registry. Check what metrics your dashboard actually receives rather than assuming every runtime exposes the exact same set.
 
-Heap used là số liệu toàn JVM. Nó không cho biết một lần deserialize cụ thể đã tạo ra bao nhiêu byte object.
+`Heap used` is a JVM-wide metric. It does not indicate how many bytes of objects a specific deserialization call created.
 
-## 20. Đừng đo heap trước và sau mỗi request rồi quy toàn bộ chênh lệch cho Jackson
+## 20. Do Not Measure Heap Before and After Each Request and Blame Jackson for the Delta
 
-Một cách đo không đáng tin:
+An unreliable measurement pattern:
 
 ~~~java
 long before = runtime.totalMemory() - runtime.freeMemory();
@@ -555,58 +555,58 @@ long after = runtime.totalMemory() - runtime.freeMemory();
 long difference = after - before;
 ~~~
 
-Chênh lệch có thể bị ảnh hưởng bởi:
+The delta can be affected by:
 
-- Thread khác đang cấp phát object.
-- GC chạy giữa hai lần đọc.
-- JIT compiler và class loading.
-- Buffer hoặc cache được tạo lần đầu.
-- Object được giữ lại hoặc giải phóng ngay sau thao tác.
-- JVM mở rộng hoặc co heap.
+- Other threads allocating objects.
+- GC running between the two reads.
+- JIT compilation and class loading.
+- Buffers or caches initialized for the first time.
+- Objects retained or immediately reclaimed after the operation.
+- JVM expanding or shrinking the heap.
 
-Số chênh lệch này không phải memory allocation của Jackson và không nên được ghi như một metric chính xác theo request.
+This delta is not Jackson's memory allocation and must not be recorded as an accurate per-request metric.
 
-Để đo allocation, dùng JFR, profiler hoặc benchmark chuyên dụng. Để vận hành, theo dõi heap/GC ở cấp JVM và liên hệ với throughput, payload size, concurrency.
+To measure allocation, use JFR, a profiler, or dedicated benchmarks. For operations, monitor JVM-level heap/GC and correlate with throughput, payload size, and concurrency.
 
-## 21. Allocation rate và garbage collection
+## 21. Allocation Rate and Garbage Collection
 
-Jackson có thể tạo nhiều object trong quá trình bind:
+Jackson can allocate many objects during binding:
 
-- DTO và nested DTO.
-- String.
-- ArrayList, HashMap và backing array.
-- Wrapper cho scalar.
-- BigDecimal/BigInteger.
-- JsonNode tree.
-- Token buffer hoặc intermediate representation.
+- DTOs and nested DTOs.
+- `String`s.
+- `ArrayList`, `HashMap`, and backing arrays.
+- Scalar wrappers.
+- `BigDecimal`/`BigInteger`.
+- `JsonNode` trees.
+- Token buffers or intermediate representations.
 
-Nếu throughput tăng, allocation rate có thể tăng ngay cả khi heap used trung bình không đổi vì GC thu gom nhanh. Khi GC phải chạy thường xuyên hơn, CPU dành cho application giảm và tail latency có thể tăng.
+If throughput rises, allocation rate can increase even if average heap used stays flat because GC collects quickly. When GC must run more often, CPU available to the application shrinks and tail latency can climb.
 
-Theo dõi cùng nhau:
+Watch these signals together:
 
-| Tín hiệu | Điều có thể cho biết |
+| Signal | What It May Indicate |
 |---|---|
-| Allocation rate tăng | Nhiều object được tạo hơn mỗi giây |
-| Young GC tăng | Tạo nhiều object sống ngắn |
-| Old generation tăng liên tục | Object được giữ lâu, cache hoặc leak có thể xảy ra |
-| GC pause p99 tăng | Request có thể bị dừng lâu hơn |
-| Heap occupancy sau GC tăng | Live set đang tăng |
+| Increasing allocation rate | More objects allocated per second |
+| Increasing Young GC | Many short-lived objects created |
+| Continuously rising Old generation | Long-lived objects retained; possible cache or leak |
+| Increasing GC pause p99 | Requests may experience longer pauses |
+| Rising post-GC heap occupancy | Live set is growing |
 
-Không kết luận memory leak chỉ từ heap used tăng trong một khoảng ngắn. Cần xem xu hướng sau GC và live set qua thời gian.
+Do not conclude there is a memory leak solely from short-term heap used growth. Inspect post-GC trends and live set over time.
 
-## 22. Đo allocation bằng Java Flight Recorder
+## 22. Measuring Allocations with Java Flight Recorder
 
-JFR có thể thu thập thông tin allocation, GC, thread và CPU với overhead thường phù hợp cho điều tra production nếu cấu hình hợp lý.
+JFR can collect allocation, GC, thread, and CPU data with overhead generally suitable for production investigation when configured appropriately.
 
-Ví dụ bắt đầu recording bằng JDK tooling:
+Example starting a recording with JDK tooling:
 
 ~~~text
 jcmd <pid> JFR.start name=jackson-profile settings=profile duration=60s filename=jackson-profile.jfr
 ~~~
 
-Tên option và khả năng ghi file phụ thuộc JDK/runtime. Có thể dùng JFR recording liên tục với cấu hình phù hợp hoặc bắt đầu recording khi phát hiện spike.
+Exact option names and file-writing capabilities depend on the JDK/runtime. You can run continuous JFR recordings with suitable settings or start a recording when a spike is detected.
 
-Trong JDK Mission Control, xem:
+In JDK Mission Control, inspect:
 
 - Allocation in new TLAB.
 - Allocation outside TLAB.
@@ -615,92 +615,92 @@ Trong JDK Mission Control, xem:
 - Thread contention.
 - CPU samples.
 
-Tìm stack trace có Jackson parser, databind, serializer hoặc custom converter. Đối chiếu với message type và thời điểm tải cao.
+Look for stack traces involving Jackson parsers, databind, serializers, or custom converters. Correlate with message types and peak-load timestamps.
 
-JFR giúp xác định nơi cấp phát; nó không tự cho biết mọi allocation thuộc một request cụ thể nếu ứng dụng không có trace/context phù hợp.
+JFR identifies where allocations happen; it does not automatically attribute every allocation to a specific request unless the application attaches suitable trace/context events.
 
-## 23. Profiling allocation bằng công cụ chuyên dụng
+## 23. Profiling Allocations with Dedicated Tools
 
-Khi cần phân tích sâu, có thể dùng:
+When deeper analysis is needed, use:
 
-- Java Flight Recorder/JDK Mission Control.
+- Java Flight Recorder / JDK Mission Control.
 - Async-profiler.
-- YourKit hoặc JProfiler.
-- VisualVM trong môi trường phù hợp.
-- Heap dump và dominator tree.
+- YourKit or JProfiler.
+- VisualVM in appropriate environments.
+- Heap dumps and dominator trees.
 
-Một quy trình điều tra:
+An investigation workflow:
 
-1. Tái hiện với payload đại diện.
-2. Ghi CPU/allocation profile.
-3. Tìm hot path trong Jackson và custom serializer.
-4. Xem loại object chiếm allocation lớn.
-5. Kiểm tra object nào còn được giữ lại sau request.
-6. So sánh trước/sau khi thay đổi DTO hoặc cấu hình.
+1. Reproduce with a representative payload.
+2. Record a CPU/allocation profile.
+3. Find hot paths inside Jackson and custom serializers.
+4. Check which object types dominate allocations.
+5. Inspect which objects remain retained after the request.
+6. Compare before and after DTO or configuration changes.
 
-Đừng tối ưu chỉ dựa trên số lượng object trong một snapshot. Allocation rate, object lifetime và retained heap là ba khái niệm khác nhau.
+Do not optimize based solely on object counts in a single snapshot. Allocation rate, object lifetime, and retained heap are three distinct concepts.
 
-## 24. Kích thước payload ảnh hưởng memory thế nào?
+## 24. How Does Payload Size Affect Memory?
 
-Một lần deserialize từ byte[] có thể đồng thời giữ:
+A single deserialization from `byte[]` can simultaneously hold:
 
-- Byte array gốc.
-- Buffer nội bộ của parser.
-- String/number token tạm thời.
-- Java object graph được tạo.
-- Một số buffer hoặc cache khác.
+- The original byte array.
+- The parser's internal buffers.
+- Temporary string/number tokens.
+- The constructed Java object graph.
+- Additional buffers or caches.
 
-Nếu body đã được copy qua nhiều wrapper, có thể tồn tại nhiều bản sao byte. Nếu đọc vào JsonNode, toàn bộ cây JSON cũng được giữ trong heap.
+If the body was copied through multiple wrappers, multiple byte copies may exist. If read into a `JsonNode`, the entire JSON tree is also kept on the heap.
 
-Với một số luồng, peak memory có thể lớn hơn nhiều lần kích thước payload. Tỷ lệ này không cố định; nó phụ thuộc nội dung, encoding, target class, collection, String và parser.
+In some flows, peak memory can be several times the payload size. This multiplier is not fixed; it depends on content, encoding, target classes, collections, `String`s, and the parser.
 
-Hãy đo với payload đại diện thay vì dùng một hệ số chung như JSON luôn tốn gấp ba lần.
+Measure with representative payloads rather than relying on a rule of thumb such as "JSON always takes 3x memory".
 
-## 25. ObjectMapper.readValue không đồng nghĩa với streaming object graph
+## 25. `ObjectMapper.readValue` Does Not Mean Streaming the Object Graph
 
-Gọi:
+Calling:
 
 ~~~java
 Order order = mapper.readValue(inputStream, Order.class);
 ~~~
 
-giúp parser đọc từ stream mà không bắt buộc ứng dụng phải giữ một byte[] toàn bộ payload. Nhưng Databind vẫn tạo object graph hoàn chỉnh theo kiểu Order trước khi trả kết quả.
+lets the parser read from a stream without forcing the application to hold a `byte[]` of the entire payload. However, Databind still constructs the complete `Order` object graph before returning.
 
-Nếu Order có hàng triệu dòng item, danh sách đó vẫn chiếm bộ nhớ dù input được đọc từ InputStream.
+If `Order` has millions of line items, that list still consumes memory even though the input came from an `InputStream`.
 
-Streaming parser:
+A streaming parser:
 
 ~~~java
 try (JsonParser parser = factory.createParser(inputStream)) {
-    // Xử lý từng token và chỉ giữ dữ liệu cần thiết.
+    // Process each token and retain only necessary data.
 }
 ~~~
 
-có thể giảm lượng object trung gian và tránh materialize toàn bộ collection, nhưng yêu cầu code xử lý token. Chỉ chuyển byte[] thành InputStream không tự động biến việc bind một collection lớn thành streaming processing.
+can reduce intermediate objects and avoid materializing entire collections, but requires token-handling code. Merely switching `byte[]` to `InputStream` does not automatically turn binding a large collection into streaming processing.
 
-## 26. JsonNode tree thường giữ nhiều dữ liệu trong bộ nhớ
+## 26. `JsonNode` Trees Often Retain More Data in Memory
 
-Đọc:
+Reading:
 
 ~~~java
 JsonNode root = mapper.readTree(inputStream);
 ~~~
 
-thường tạo một cây node đại diện cho document. Sau đó, nếu convert tree thành POJO:
+usually builds a node tree representing the document. Then, if the tree is converted to a POJO:
 
 ~~~java
 Order order = mapper.treeToValue(root, Order.class);
 ~~~
 
-ứng dụng có thể giữ cả cây JsonNode và object graph trong cùng thời gian. Với payload lớn, peak heap có thể tăng đáng kể.
+the application may hold both the `JsonNode` tree and the object graph simultaneously. With large payloads, peak heap can rise substantially.
 
-Tree model hữu ích khi cần truy cập field động hoặc chỉnh sửa cấu trúc. Nếu chỉ cần bind một DTO đã biết, đọc trực tiếp vào DTO thường tránh một cây trung gian.
+The Tree Model is useful when dynamic field access or structural manipulation is required. If you only need to bind a known DTO, reading directly into the DTO typically avoids an intermediate tree.
 
-Nếu phải giữ JsonNode để forward hoặc inspect, hãy xác định thời điểm giải phóng reference và tránh lưu cả tree trong cache lâu hơn cần thiết.
+If you must retain a `JsonNode` to forward or inspect, define when references are released and avoid caching entire trees longer than needed.
 
-## 27. Streaming từng phần tử của collection lớn
+## 27. Streaming Elements of a Large Collection
 
-Giả sử JSON có một array lớn:
+Suppose JSON contains a large array:
 
 ~~~json
 {
@@ -711,53 +711,53 @@ Giả sử JSON có một array lớn:
 }
 ~~~
 
-Nếu bind vào:
+If bound into:
 
 ~~~java
 OrderBatch batch = mapper.readValue(input, OrderBatch.class);
 ~~~
 
-toàn bộ List item sẽ được tạo.
+the entire `List` of items is instantiated.
 
-Nếu nghiệp vụ có thể xử lý từng item độc lập, dùng streaming parser để đọc từng object, xử lý rồi loại reference trước khi đọc phần tiếp theo. Cần đảm bảo logic giao dịch, lỗi giữa chừng, thứ tự và retry được thiết kế phù hợp.
+If business logic can process each item independently, use a streaming parser to read each object, process it, and drop its reference before reading the next. Ensure transaction logic, mid-stream failures, ordering, and retries are designed accordingly.
 
-Streaming giúp giảm peak memory khi không cần giữ tất cả phần tử. Nó không miễn phí: code phức tạp hơn, khó random access và có thể làm thay đổi cách validation toàn document.
+Streaming lowers peak memory when you do not need all elements in memory at once. It is not free: code is more complex, random access is hard, and whole-document validation may change.
 
-## 28. Ghi output lớn theo stream
+## 28. Streaming Large Output
 
-Serialize thành String:
+Serializing to a `String`:
 
 ~~~java
 String json = mapper.writeValueAsString(largeResponse);
 response.getWriter().write(json);
 ~~~
 
-có thể giữ đồng thời String lớn và buffer của HTTP response.
+can simultaneously hold a huge `String` and HTTP response buffers.
 
-Nếu framework cho phép, ghi trực tiếp:
+If the framework permits, write directly:
 
 ~~~java
 mapper.writeValue(responseOutputStream, largeResponse);
 ~~~
 
-Điều này tránh tạo String trung gian. Tuy nhiên, object graph largeResponse vẫn nằm trong heap; streaming output chỉ giảm buffering của serialized bytes.
+This avoids allocating an intermediate `String`. However, the `largeResponse` object graph still sits on the heap; streaming output only reduces buffering of serialized bytes.
 
-Nếu response được nén, theo dõi cả byte trước nén và sau nén. Một output nhỏ sau gzip có thể cần nhiều bộ nhớ/CPU để tạo và nén dữ liệu.
+If the response is compressed, monitor both pre-compression and post-compression bytes. Output that looks small after gzip may still require substantial memory/CPU to generate and compress.
 
-## 29. Đo concurrency và số thao tác đang chạy
+## 29. Measuring Concurrency and In-Flight Operations
 
-Một request deserialize 5 MB có thể chấp nhận được khi chỉ có một request. Cùng payload đó có thể gây áp lực khi 100 request chạy đồng thời.
+A single 5 MB deserialization request may be acceptable on its own. That same payload can overwhelm the system when 100 requests run concurrently.
 
-Theo dõi:
+Monitor:
 
-- Số thao tác Jackson đang chạy.
-- Số request đang chờ đọc body.
-- Số request đang chờ slot xử lý.
-- Thread pool active/queue size.
-- Throughput theo format/message type.
+- Number of Jackson operations currently running.
+- Requests waiting to read body.
+- Requests waiting for a processing slot.
+- Thread pool active/queue sizes.
+- Throughput by format/message type.
 - Payload size p95/p99.
 
-Một gauge đơn giản có thể dùng AtomicInteger:
+A simple gauge can use `AtomicInteger`:
 
 ~~~java
 AtomicInteger inFlight = new AtomicInteger();
@@ -769,7 +769,7 @@ Gauge.builder(
 ).register(registry);
 ~~~
 
-Bao quanh thao tác:
+Wrap the operation:
 
 ~~~java
 inFlight.incrementAndGet();
@@ -781,54 +781,54 @@ finally {
 }
 ~~~
 
-Gauge chỉ phản ánh số thao tác đồng thời trong vùng code được instrument. Nếu cần queue wait hoặc concurrency toàn request, đo riêng ở tầng executor/server.
+The gauge reflects only concurrent operations inside the instrumented block. If you need queue wait or full-request concurrency, measure separately at the executor/server layer.
 
-## 30. Giới hạn kích thước đầu vào ở tầng transport
+## 30. Enforcing Input Size Limits at the Transport Layer
 
-Không nên chờ Jackson parse xong mới phát hiện body quá lớn. Đặt giới hạn tại tầng nhận dữ liệu:
+Do not wait until Jackson finishes parsing to discover a body is too large. Place limits at ingress:
 
 - HTTP server request body limit.
-- API gateway hoặc reverse proxy.
+- API gateway or reverse proxy.
 - Message broker max message size.
 - File upload limit.
 - Application-level bounded stream.
 
-Nếu ứng dụng đọc body vào byte[] trước khi kiểm tra length, nó đã phải cấp phát bộ nhớ cho toàn bộ payload. Giới hạn nên được thực thi trong lúc đọc hoặc trước khi buffer toàn bộ.
+If the application reads the body into a `byte[]` before checking length, it has already allocated memory for the entire payload. Enforce limits while reading or before buffering the whole body.
 
-Hãy xác định giới hạn theo use case và theo message type nếu chúng có kích thước khác nhau. Một endpoint upload file có thể cần giới hạn khác endpoint nhận event nhỏ.
+Set limits per use case and per message type if their sizes differ. A file-upload endpoint may need a different limit than a small-event endpoint.
 
-## 31. Phân biệt giới hạn compressed và decompressed
+## 31. Distinguishing Compressed and Decompressed Limits
 
-Một payload nén có thể rất nhỏ nhưng giải nén thành dữ liệu rất lớn. Vì vậy, giới hạn byte trên mạng chưa đủ.
+A compressed payload can be very small yet decompress into huge data. Therefore, wire byte limits alone are insufficient.
 
-Ví dụ:
+For example:
 
 ~~~text
 Compressed body:   200 KB
 Decompressed body: 80 MB
 ~~~
 
-Theo dõi:
+Monitor:
 
 - compressed bytes.
 - decompressed bytes.
 - decompression ratio.
-- thời gian giải nén.
-- thời gian Jackson parse sau giải nén.
+- decompression time.
+- Jackson parse time after decompression.
 
-Đặt giới hạn cho cả hai kích thước và tỷ lệ nén khi phù hợp. Đừng chỉ đo body sau giải nén rồi không biết network đã nhận bao nhiêu byte.
+Enforce limits on both sizes and the compression ratio where appropriate. Do not measure only the post-decompression body without knowing how many bytes arrived over the network.
 
-## 32. Giới hạn parser cho cấu trúc quá sâu hoặc token quá lớn
+## 32. Parser Limits for Deep Structures or Oversized Tokens
 
-Ngoài tổng kích thước, một payload có thể gây tốn tài nguyên do:
+Beyond total size, a payload can consume excessive resources through:
 
-- Object/array lồng nhau quá sâu.
-- String token rất dài.
-- Number token rất dài.
-- Nhiều field hoặc phần tử nhỏ.
-- Cấu trúc khó parse hoặc khó bind.
+- Deeply nested objects/arrays.
+- Very long string tokens.
+- Very long number tokens.
+- Many small fields or elements.
+- Structures expensive to parse or bind.
 
-Các phiên bản Jackson Core hiện đại cung cấp StreamReadConstraints để giới hạn một số đặc điểm của input. Ví dụ:
+Modern Jackson Core versions provide `StreamReadConstraints` to cap several input characteristics. Example:
 
 ~~~java
 StreamReadConstraints constraints =
@@ -845,24 +845,24 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-API và giới hạn có thể khác theo Jackson version. Kiểm tra Javadoc của phiên bản đang dùng; không copy cấu hình từ phiên bản khác mà không xác nhận method có tồn tại.
+APIs and defaults can vary by Jackson version. Check the Javadoc for the version in use; do not copy settings from another version without verifying method availability.
 
-Các giới hạn này bổ sung cho body size limit. Chúng không thay thế giới hạn request, timeout hoặc giới hạn số phần tử theo nghiệp vụ.
+These limits complement body size limits. They do not replace request limits, timeouts, or business-level element limits.
 
-## 33. Đo số token hoặc số phần tử khi cần
+## 33. Measuring Token or Element Counts When Needed
 
-Byte size không thể diễn tả đầy đủ độ phức tạp cấu trúc. Hai payload cùng 1 MB có thể rất khác:
+Byte size cannot fully capture structural complexity. Two 1 MB payloads can behave very differently:
 
-- Một payload có một field string dài.
-- Một payload có hàng chục nghìn object nhỏ.
+- One payload has a single long string field.
+- One payload has tens of thousands of tiny objects.
 
-Nếu cần điều tra, có thể đo số token hoặc số phần tử bằng parser instrumentation trong benchmark/diagnostic path. Tuy nhiên, không nên thêm một vòng parse thứ hai vào mọi request chỉ để đếm token; việc đó có thể gần như nhân đôi CPU.
+When investigation is needed, measure token or element counts via parser instrumentation in benchmark/diagnostic paths. However, do not add a second parsing pass to every request just to count tokens; that can nearly double CPU usage.
 
-Có thể lấy số lượng từ nghiệp vụ sau khi bind, ví dụ số item trong List. Nếu cần token count chính xác, thực hiện trong cùng một lượt streaming parser hoặc lấy từ profile/sample.
+You can obtain counts from business objects after binding, such as the number of items in a `List`. If exact token counts are needed, collect them during the single streaming parser pass or from profiles/samples.
 
-## 34. Theo dõi cấu trúc lồng nhau và kích thước collection
+## 34. Monitoring Nested Structures and Collection Sizes
 
-Một DTO có thể có collection lớn:
+A DTO can contain a large collection:
 
 ~~~java
 public class Order {
@@ -870,59 +870,59 @@ public class Order {
 }
 ~~~
 
-Theo dõi số item có thể giúp giải thích latency:
+Tracking item counts can help explain latency:
 
-- payload bytes tăng.
-- số lines tăng.
-- deserialize duration tăng.
-- allocation/GC tăng.
+- payload bytes increase.
+- line counts increase.
+- deserialization duration increases.
+- allocation/GC increases.
 
-Metric số item nên được đo bằng DistributionSummary hoặc histogram riêng nếu thực sự cần. Không gắn giá trị item count vào tag vì mỗi giá trị tạo time series mới.
+Item counts should be recorded via a `DistributionSummary` or separate histogram if actually needed. Do not put item count values into tags because each value creates a new time series.
 
-Nếu có nhiều collection, chỉ theo dõi các collection quan trọng với hiệu năng. Đừng instrument mọi field trong DTO nếu không có câu hỏi vận hành cụ thể.
+If there are multiple collections, monitor only those relevant to performance. Do not instrument every field in a DTO without a concrete operational question.
 
-## 35. Phân biệt latency do Jackson và latency do I/O
+## 35. Separating Jackson Latency from I/O Latency
 
-Khi gọi:
+When calling:
 
 ~~~java
 mapper.readValue(inputStream, Order.class);
 ~~~
 
-thời gian đo bao gồm việc parser đọc stream. Nếu stream lấy từ network hoặc storage, timer có thể chứa thời gian chờ I/O.
+the measured duration includes the parser reading the stream. If the stream comes from the network or storage, the timer may include I/O wait time.
 
-Nếu mục tiêu là đo CPU/binding của Jackson:
+If your goal is to measure Jackson CPU/binding cost:
 
-- Dùng payload đã có trong memory ở benchmark.
-- Hoặc đo thời gian đọc body riêng trước khi deserialize.
-- Hoặc dùng profiler để tách CPU time khỏi wall-clock time.
+- Use an in-memory payload in benchmarks.
+- Or measure body read time separately before deserializing.
+- Or use a profiler to separate CPU time from wall-clock time.
 
-Trong production, vẫn nên có timer bao quanh thao tác end-to-end với InputStream vì đó là latency mà service trải nghiệm. Nhưng đặt tên và diễn giải đúng: đây là thời gian đọc và bind từ stream, có thể bao gồm I/O.
+In production, keep a timer around the end-to-end `InputStream` operation because that is the latency the service experiences. Just name and interpret it accurately: it is read-and-bind time from the stream, which may include I/O.
 
-## 36. Phân biệt wall-clock latency và CPU time
+## 36. Distinguishing Wall-Clock Latency from CPU Time
 
-Wall-clock time đo thời gian trôi qua:
+Wall-clock time measures elapsed time:
 
-- Có thể bao gồm I/O wait.
-- Có thể bị ảnh hưởng bởi thread scheduling.
-- Có thể tăng khi GC pause.
-- Có thể tăng khi CPU bị tranh chấp.
+- May include I/O wait.
+- May be affected by thread scheduling.
+- May spike during GC pauses.
+- May increase under CPU contention.
 
-CPU time đo lượng thời gian CPU thực sự dùng cho thread/process. Nó giúp xác định thao tác compute-bound hay chờ tài nguyên, nhưng không thay thế latency mà client quan sát.
+CPU time measures actual CPU time consumed by the thread/process. It helps tell whether an operation is compute-bound or waiting on resources, though it does not replace client-observed latency.
 
-Micrometer Timer thường đo wall-clock duration. Để phân tích CPU, dùng JFR, profiler hoặc ThreadMXBean phù hợp.
+Micrometer `Timer` normally measures wall-clock duration. To analyze CPU time, use JFR, a profiler, or `ThreadMXBean` as appropriate.
 
-## 37. Không ghi payload vào log để điều tra latency
+## 37. Do Not Log Payloads to Investigate Latency
 
-Ghi toàn bộ JSON/XML giúp tái hiện lỗi nhưng có thể:
+Logging full JSON/XML helps reproduce bugs, yet it can:
 
-- Làm lộ dữ liệu cá nhân hoặc bí mật.
-- Tăng I/O log và chi phí lưu trữ.
-- Tạo thêm String allocation.
-- Làm request chậm hơn.
-- Tạo log event rất lớn.
+- Expose personal data or secrets.
+- Increase log I/O and storage cost.
+- Create extra `String` allocations.
+- Slow down requests.
+- Produce huge log events.
 
-Thay vào đó, log metadata có giới hạn:
+Instead, log bounded metadata:
 
 - format.
 - operation.
@@ -930,14 +930,14 @@ Thay vào đó, log metadata có giới hạn:
 - payload size.
 - duration.
 - outcome/error category.
-- trace id.
-- schema version nếu có.
+- trace ID.
+- schema version if available.
 
-Không ghi raw payload, token, password, email hoặc giá trị field nhạy cảm. Nếu cần sample để debug, dùng cơ chế sampling có redaction và retention được kiểm soát.
+Do not log raw payloads, tokens, passwords, emails, or sensitive field values. If samples are required for debugging, use sampling with controlled redaction and retention.
 
-## 38. Log lỗi có cấu trúc và giới hạn kích thước
+## 38. Structured Error Logs with Size Bounds
 
-Một log event hữu ích:
+A useful log event:
 
 ~~~text
 event=serialization_failed
@@ -950,15 +950,15 @@ error_category=mapping_error
 trace_id=...
 ~~~
 
-Không nối toàn bộ exception message vào metric tag. Log stack trace theo policy và tránh để parser exception in nguyên payload nếu thư viện/cấu hình có thể chứa input snippet.
+Do not concatenate full exception messages into metric tags. Log stack traces according to policy and prevent parser exceptions from printing entire payloads if library/configuration behavior might include input snippets.
 
-Với lỗi do payload quá lớn, log size và giới hạn đã áp dụng. Không cần log toàn bộ nội dung bị từ chối.
+For errors due to oversized payloads, log the observed size and the enforced limit. There is no need to log the rejected content.
 
-## 39. Dùng tracing để nối latency với request
+## 39. Using Tracing to Correlate Latency with Requests
 
-Metrics cho xu hướng tổng thể; tracing giúp điều tra một request cụ thể.
+Metrics show overall trends; tracing helps investigate a specific request.
 
-Có thể tạo span:
+You can structure spans as:
 
 ~~~text
 HTTP request
@@ -970,81 +970,81 @@ HTTP request
   └── response write
 ~~~
 
-Span attributes có thể gồm:
+Span attributes may include:
 
-- serialization.format.
-- serialization.operation.
-- serialization.message_type.
-- serialization.payload_bytes.
-- serialization.outcome.
+- `serialization.format`.
+- `serialization.operation`.
+- `serialization.message_type`.
+- `serialization.payload_bytes`.
+- `serialization.outcome`.
 
-Chỉ thêm attribute có giá trị hữu hạn hoặc số liệu cần thiết. Không đưa payload, customer identifier hoặc giá trị field nhạy cảm vào span.
+Add only attributes with bounded values or necessary figures. Do not put payloads, customer identifiers, or sensitive field values into spans.
 
-Sampling tracing phải được cấu hình để giữ đủ request lỗi/chậm nếu hệ thống hỗ trợ tail-based sampling. Không tạo span riêng cho mọi field hoặc mọi token.
+Configure tracing sampling to retain enough slow/error requests if the system supports tail-based sampling. Do not create separate spans for every field or token.
 
-## 40. Dashboard nên đặt các tín hiệu cạnh nhau
+## 40. Dashboards Should Place Signals Side by Side
 
-Một dashboard vận hành Jackson có thể có:
+A Jackson operations dashboard can include:
 
-| Panel | Metric | Cách đọc |
+| Panel | Metric | How to Read |
 |---|---|---|
-| Payload input | p50/p95/p99 bytes | Payload đang lớn lên hay xuất hiện outlier |
-| Payload output | p50/p95/p99 bytes | Response/event có đang phình to |
-| Deserialize latency | p50/p95/p99 | Chi phí đọc/bind |
-| Serialize latency | p50/p95/p99 | Chi phí ghi |
-| Error rate | success/error counters | Mapping/parser failure |
-| In-flight | gauge | Mức concurrency |
-| JVM heap | used/committed/max | Áp lực heap tổng thể |
-| GC pause | count/time/percentiles | Tác động dọn rác |
-| Allocation rate | bytes per second | Áp lực object creation |
-| Throughput | operations per second | Tải thực tế |
+| Input payload | p50/p95/p99 bytes | Are payloads growing or showing outliers? |
+| Output payload | p50/p95/p99 bytes | Are responses/events bloating? |
+| Deserialize latency | p50/p95/p99 | Cost of reading/binding |
+| Serialize latency | p50/p95/p99 | Cost of writing |
+| Error rate | success/error counters | Mapping/parser failures |
+| In-flight | gauge | Concurrency level |
+| JVM heap | used/committed/max | Overall heap pressure |
+| GC pause | count/time/percentiles | Garbage collection impact |
+| Allocation rate | bytes per second | Object creation pressure |
+| Throughput | operations per second | Actual load |
 
-Một panel đơn lẻ hiếm khi đủ. Ví dụ latency tăng cùng payload size tăng có thể là tải dữ liệu lớn hơn; latency tăng trong khi payload ổn định và GC pause tăng có thể liên quan memory pressure hoặc allocation.
+A single panel is rarely enough. For instance, latency rising alongside payload size may indicate larger data loads; latency rising while payloads remain flat and GC pauses grow may point to memory pressure or allocation.
 
-## 41. Đọc tương quan giữa payload, latency và memory
+## 41. Reading Correlations Among Payload, Latency, and Memory
 
-Một số mẫu hình thường gặp:
+Common patterns:
 
-| Quan sát | Khả năng cần điều tra |
+| Observation | What to Investigate |
 |---|---|
-| Payload p95 tăng, latency p95 tăng | Payload lớn hơn hoặc cấu trúc phức tạp hơn |
-| Payload ổn định, latency tăng | Mapper config, custom serializer, CPU contention hoặc GC |
-| Throughput tăng, allocation rate tăng | Nhiều object được tạo theo tải |
-| Heap sau GC tăng dần | Live object set tăng, cache hoặc object retention |
-| Latency p99 tăng cùng GC pause | GC có thể góp phần vào tail latency |
-| Output bytes tăng sau release | Serializer thêm field, format hoặc dữ liệu lồng nhau |
-| Chỉ một message type chậm | DTO/custom handler hoặc payload riêng của loại đó |
-| Chỉ deserialize chậm | Parser, conversion hoặc object creation |
-| Chỉ serialize chậm | Getter, custom serializer, output buffering hoặc escaping |
+| Payload p95 up, latency p95 up | Larger payloads or more complex structure |
+| Payload flat, latency up | Mapper config, custom serializer, CPU contention, or GC |
+| Throughput up, allocation rate up | More objects allocated proportional to load |
+| Post-GC heap steadily rising | Growing live object set, cache, or object retention |
+| Latency p99 up with GC pauses | GC may be contributing to tail latency |
+| Output bytes up after release | Serializer added fields, format changed, or nested data grew |
+| Only one message type slow | That type's DTO/custom handler or payload profile |
+| Only deserialize slow | Parser, conversion, or object instantiation |
+| Only serialize slow | Getters, custom serializer, output buffering, or escaping |
 
-Đây là giả thuyết để điều tra, không phải kết luận tự động. Dùng trace/profile và dữ liệu đại diện để xác nhận.
+These are hypotheses for investigation, not automatic conclusions. Confirm with traces/profiles and representative data.
 
-## 42. Đo baseline trước khi tối ưu
+## 42. Measure a Baseline Before Optimizing
 
-Trước một thay đổi:
+Before making a change:
 
-1. Chọn payload đại diện cho p50, p95 và trường hợp lớn.
-2. Đo deserialize latency.
-3. Đo serialize latency.
-4. Đo throughput.
-5. Ghi allocation rate và GC.
-6. Ghi kích thước output.
-7. Ghi phiên bản JDK, Jackson và module.
-8. Cố định cấu hình mapper và phần cứng benchmark.
+1. Select representative payloads for p50, p95, and large cases.
+2. Measure deserialization latency.
+3. Measure serialization latency.
+4. Measure throughput.
+5. Record allocation rate and GC.
+6. Record output size.
+7. Record JDK, Jackson, and module versions.
+8. Fix mapper configuration and benchmark hardware.
 
-Không so sánh hai kết quả nếu một bên dùng payload nhỏ hơn, JDK khác, GC khác hoặc mapper config khác.
+Do not compare two runs if one used a smaller payload, different JDK, different GC, or different mapper configuration.
 
-## 43. Benchmark Jackson bằng JMH
+## 43. Benchmarking Jackson with JMH
 
-JMH phù hợp để benchmark micro-level:
+JMH is well-suited for micro-level benchmarks:
 
-- Deserialize payload vào DTO.
-- Serialize DTO ra bytes.
-- Đọc JsonNode so với POJO.
-- Streaming parser so với databind.
-- Custom serializer A so với B.
+- Deserializing a payload into a DTO.
+- Serializing a DTO to bytes.
+- Reading `JsonNode` vs. POJO.
+- Streaming parser vs. databind.
+- Custom serializer A vs. B.
 
-Ví dụ khung:
+Example skeleton:
 
 ~~~java
 @State(Scope.Thread)
@@ -1077,108 +1077,108 @@ public class JacksonBenchmark {
 }
 ~~~
 
-Đây là skeleton; cần cấu hình JMH dependencies, fork, warmup, measurement iterations và profiler phù hợp. Không dùng một lần chạy trong IDE để kết luận hiệu năng.
+This is a skeleton; configure JMH dependencies, forks, warmup, measurement iterations, and appropriate profilers. Do not draw performance conclusions from a single IDE run.
 
-## 44. Tránh benchmark sai do warmup và dead-code elimination
+## 44. Avoiding Faulty Benchmarks from Warmup and Dead-Code Elimination
 
-Benchmark JVM cần:
+JVM benchmarks require:
 
-- Warmup để JIT compile code nóng.
-- Nhiều measurement iterations.
-- Fork JVM để giảm ảnh hưởng trạng thái trước đó.
-- Consume kết quả để tránh dead-code elimination.
-- Không tạo fixture hoặc mapper ngoài mục tiêu đo trong benchmark method.
+- Warmup so JIT compiles hot code.
+- Multiple measurement iterations.
+- JVM forks to reduce interference from prior state.
+- Consuming results to avoid dead-code elimination.
+- Not creating fixtures or mappers outside the measured target inside the benchmark method.
 
-JMH xử lý nhiều vấn đề này nếu dùng đúng annotation/runner. Đừng viết vòng lặp nanoTime thủ công rồi so sánh hai phương án bằng một lần chạy.
+JMH handles many of these when annotations and runners are used properly. Do not write manual `nanoTime` loops and compare two approaches from a single run.
 
-## 45. Đo allocation trong JMH
+## 45. Measuring Allocation in JMH
 
-JMH có thể kết hợp profiler để quan sát allocation. Ví dụ dùng GC profiler của JMH:
+JMH can attach profilers to observe allocations. For example, using JMH's GC profiler:
 
 ~~~text
 java -jar benchmarks.jar JacksonBenchmark -prof gc
 ~~~
 
-Các kết quả như allocation rate hoặc bytes/op giúp so sánh hai cách xử lý. Chú ý benchmark có thể bị ảnh hưởng bởi payload, object reuse và mapper warmup.
+Results such as allocation rate or bytes/op help compare two implementations. Note that benchmarks can be affected by payload shape, object reuse, and mapper warmup.
 
-Nếu benchmark serialize cùng một object immutable, nó không đại diện cho trường hợp mỗi request tạo object mới. Hãy tạo state phù hợp với workload thật.
+If a benchmark serializes the same immutable object repeatedly, it does not represent cases where each request constructs new objects. Set up state matching real workloads.
 
-## 46. Benchmark phải dùng payload đại diện
+## 46. Benchmarks Must Use Representative Payloads
 
-Tạo nhiều profile dữ liệu:
+Create multiple data profiles:
 
-- Payload nhỏ, phổ biến.
-- Payload trung bình.
-- Payload gần giới hạn.
-- Payload có nhiều nested object.
-- Payload có collection lớn.
-- Payload có String dài/Unicode.
-- Payload có BigDecimal hoặc date/time conversion.
-- Payload có polymorphic subtype.
+- Small, common payloads.
+- Medium payloads.
+- Payloads near size limits.
+- Payloads with many nested objects.
+- Payloads with large collections.
+- Payloads with long/Unicode strings.
+- Payloads with `BigDecimal` or date/time conversions.
+- Payloads with polymorphic subtypes.
 
-Một payload synthetic chỉ chứa vài field scalar có thể khiến benchmark quá lạc quan. Hãy dùng cấu trúc tương tự production nhưng không chứa dữ liệu nhạy cảm.
+A synthetic payload with only a few scalar fields can make benchmarks overly optimistic. Use structures similar to production without sensitive data.
 
-## 47. Load test để thấy ảnh hưởng concurrency
+## 47. Load Testing to Observe Concurrency Effects
 
-JMH đo thao tác cô lập. Load test kiểm tra service trong tải đồng thời:
+JMH measures isolated operations. Load tests evaluate the service under concurrent load:
 
-- Nhiều request deserialize cùng lúc.
-- Nhiều response serialize cùng lúc.
-- Payload size có phân phối gần production.
-- Compression bật/tắt như production.
-- Thread pool và connection pool tương tự.
-- GC/JVM flags tương tự môi trường triển khai.
+- Many requests deserializing simultaneously.
+- Many responses serializing simultaneously.
+- Payload sizes matching production distributions.
+- Compression enabled/disabled like production.
+- Similar thread pools and connection pools.
+- Similar GC/JVM flags as the deployment environment.
 
-Theo dõi throughput, p95/p99, heap, allocation, GC pause và error rate. Một cách serialize nhanh hơn ở một thread có thể tạo allocation cao hơn và giảm throughput khi concurrency tăng.
+Monitor throughput, p95/p99, heap, allocation, GC pauses, and error rate. A serialization technique that is faster on one thread may allocate more and reduce throughput as concurrency scales.
 
-## 48. Không benchmark bằng dữ liệu hoàn toàn nằm trong cache nếu production khác
+## 48. Do Not Benchmark Only with Fully Cached Data If Production Differs
 
-Payload byte[] được giữ sẵn trong heap có thể cho kết quả khác so với:
+A `byte[]` payload sitting in heap can behave differently from:
 
-- Đọc từ network.
-- Đọc từ file.
-- Đọc từ message broker.
-- Giải nén trước khi parse.
-- Dữ liệu được copy qua nhiều buffer.
+- Reading from the network.
+- Reading from a file.
+- Reading from a message broker.
+- Decompressing before parsing.
+- Data copied across multiple buffers.
 
-Tách benchmark mapper thuần với integration/load test của đường đi thực tế. Hai loại trả lời hai câu hỏi khác nhau.
+Separate pure mapper microbenchmarks from integration/load tests of the actual path. The two answer different questions.
 
-## 49. Theo dõi sau khi nâng cấp Jackson
+## 49. Monitoring After Upgrading Jackson
 
-Khi nâng Jackson Core, Databind hoặc dataformat module:
+When upgrading Jackson Core, Databind, or dataformat modules:
 
-- Ghi lại version cũ/mới.
-- Giữ cùng tập fixture.
-- Chạy read/write contract tests.
-- Chạy benchmark cùng JDK và payload.
-- So sánh payload bytes, latency và allocation.
-- Kiểm tra error rate và log exception mới.
-- Theo dõi production canary sau rollout.
+- Record old and new versions.
+- Keep the same fixture set.
+- Run read/write contract tests.
+- Run benchmarks on the same JDK and payloads.
+- Compare payload bytes, latency, and allocations.
+- Check error rates and new exception logs.
+- Monitor the production canary after rollout.
 
-Một bản nâng cấp có thể thay đổi parser behavior, buffer strategy, coercion, serializer hoặc binary encoding. Không nên kết luận chỉ từ release notes; hãy đo trên workload ứng dụng.
+An upgrade can change parser behavior, buffer strategy, coercion, serializers, or binary encoding. Do not conclude safety from release notes alone; measure on your application's workload.
 
-## 50. So sánh cấu hình mapper như một biến hiệu năng
+## 50. Comparing Mapper Configuration as a Performance Variable
 
-Một số lựa chọn có thể ảnh hưởng chi phí:
+Several choices can affect cost:
 
-- Đọc vào POJO hay JsonNode.
-- Sử dụng Afterburner/Blackbird nếu phù hợp phiên bản và runtime.
-- Custom serializer/deserializer.
-- Naming strategy và annotation introspection.
-- Date/time module.
+- Reading into POJO vs. `JsonNode`.
+- Using Afterburner/Blackbird if suitable for the version and runtime.
+- Custom serializers/deserializers.
+- Naming strategies and annotation introspection.
+- Date/time modules.
 - Pretty printing.
-- Buffering output.
-- Streaming so với databinding.
+- Output buffering.
+- Streaming vs. databinding.
 
-Không bật module tối ưu chỉ vì tên gọi. Benchmark và contract tests phải chứng minh cả hiệu năng lẫn wire compatibility.
+Do not enable an optimization module based solely on its name. Benchmarks and contract tests must verify both performance and wire compatibility.
 
-Pretty printing tăng kích thước output và có thể tăng chi phí encode. Với payload gửi qua mạng, thường chỉ bật cho debug hoặc file người dùng cần đọc, không bật mặc định cho message throughput cao nếu không có lý do.
+Pretty printing increases output size and can increase encoding cost. For payloads sent over the network, usually enable it only for debugging or human-readable files, not by default on high-throughput message paths without reason.
 
-## 51. Tái sử dụng ObjectMapper
+## 51. Reusing `ObjectMapper`
 
-ObjectMapper được thiết kế để cấu hình rồi tái sử dụng. Tạo mapper mới cho mỗi request có thể gây chi phí cấu hình, cache introspection và module registration.
+`ObjectMapper` is designed to be configured once and reused. Creating a new mapper per request incurs configuration, introspection cache, and module registration overhead.
 
-Mô hình thường dùng:
+Common pattern:
 
 ~~~java
 @Bean
@@ -1189,61 +1189,61 @@ ObjectMapper objectMapper() {
 }
 ~~~
 
-Sau khi đã dùng mapper, tránh thay đổi cấu hình toàn cục. Nếu cần nhiều profile, tạo nhiều mapper được cấu hình riêng từ đầu hoặc dùng ObjectReader/ObjectWriter cho tùy chọn theo thao tác.
+Once the mapper is in use, avoid mutating global configuration. If multiple profiles are needed, create separate pre-configured mappers or use `ObjectReader`/`ObjectWriter` for per-operation options.
 
-Không tạo một ObjectMapper mới trong mỗi lần gọi service nếu không có yêu cầu isolation cụ thể.
+Do not create a new `ObjectMapper` on every service call without a specific isolation requirement.
 
-## 52. Tái sử dụng JsonFactory và buffer recycler
+## 52. Reusing `JsonFactory` and Buffer Recyclers
 
-Jackson Core có cơ chế quản lý buffer để giảm allocation trong quá trình parse/generate. Cách recycler hoạt động phụ thuộc version và cấu hình factory.
+Jackson Core manages buffers to reduce allocations during parsing and generation. How recyclers behave depends on version and factory configuration.
 
-Nên:
+Recommended practices:
 
-- Tái sử dụng factory/mapper theo hướng dẫn của Jackson.
-- Không tự giữ buffer nội bộ ngoài API công khai.
-- Không chia sẻ JsonParser hoặc JsonGenerator đang hoạt động giữa thread.
-- Đóng parser/generator đúng ownership.
-- Kiểm tra cấu hình recycler nếu ứng dụng có nhiều classloader hoặc môi trường container đặc thù.
+- Reuse factories/mappers per Jackson guidance.
+- Do not retain internal buffers outside public APIs.
+- Do not share an active `JsonParser` or `JsonGenerator` across threads.
+- Close parsers/generators according to ownership.
+- Check recycler configuration if the application uses multiple classloaders or specialized container environments.
 
-Đừng viết code phụ thuộc vào implementation detail của buffer recycler chỉ để giảm vài allocation mà chưa có profile chứng minh.
+Do not write code depending on buffer recycler implementation details just to shave a few allocations without profiler evidence.
 
-## 53. Parser và generator không nên được chia sẻ đồng thời
+## 53. Parsers and Generators Must Not Be Shared Concurrently
 
-ObjectMapper có thể được chia sẻ giữa nhiều thread sau khi cấu hình hoàn tất. Nhưng JsonParser và JsonGenerator đại diện cho một luồng đọc/ghi cụ thể, không nên dùng chung đồng thời giữa request.
+`ObjectMapper` can be shared across threads after configuration is complete. However, `JsonParser` and `JsonGenerator` represent a single read/write stream and must not be shared concurrently across requests.
 
-Mỗi thao tác tạo parser/generator riêng từ factory hoặc để ObjectMapper quản lý parser/generator trong API read/write. Đóng tài nguyên theo ownership.
+Create a dedicated parser/generator per operation from the factory, or let `ObjectMapper` manage them inside read/write APIs. Close resources according to ownership.
 
-Một lỗi chia sẻ parser có thể gây dữ liệu lẫn nhau, lỗi token hoặc race condition khó tái hiện.
+Sharing a parser causes interleaved data, token corruption, or hard-to-reproduce race conditions.
 
-## 54. Backpressure và giới hạn concurrency
+## 54. Backpressure and Concurrency Limits
 
-Nếu payload lớn khiến deserialize tiêu tốn nhiều CPU/heap, tăng thread pool vô hạn không làm hệ thống khỏe hơn. Nhiều thao tác cùng lúc có thể tạo peak memory:
+If large payloads cause deserialization to consume heavy CPU/heap, expanding thread pools indefinitely will not make the system healthier. Concurrent operations can create peak memory pressure:
 
 ~~~text
-Peak memory xấp xỉ
-  số thao tác đồng thời
+Peak memory approx.
+  concurrent operations
   x payload memory amplification
   + live application state
-  + buffer và runtime overhead
+  + buffers and runtime overhead
 ~~~
 
-Đây chỉ là mô hình tư duy, không phải công thức dự đoán chính xác. Hãy đo mức tiêu thụ ở tải thực tế.
+This is a mental model, not an exact prediction formula. Measure consumption under realistic load.
 
-Các biện pháp:
+Mitigations:
 
-- Giới hạn request/message size.
-- Giới hạn số thao tác parse nặng đồng thời.
-- Dùng bounded queue.
-- Áp dụng backpressure ở broker/reactive pipeline.
-- Timeout cho việc đọc stream.
-- Từ chối payload quá lớn sớm.
-- Tách luồng xử lý file lớn khỏi request latency-sensitive.
+- Limit request/message sizes.
+- Cap concurrent heavy parse operations.
+- Use bounded queues.
+- Apply backpressure in brokers/reactive pipelines.
+- Set stream read timeouts.
+- Reject oversized payloads early.
+- Separate large-file processing from latency-sensitive request paths.
 
-Không tăng concurrency chỉ để cải thiện throughput nếu heap/GC đang là bottleneck.
+Do not raise concurrency to improve throughput if heap/GC is the bottleneck.
 
-## 55. Theo dõi queue wait và execution time riêng
+## 55. Tracking Queue Wait and Execution Time Separately
 
-Một thao tác có thể chậm vì chờ slot executor chứ không phải Jackson:
+An operation can be slow because it waited for an executor slot rather than because of Jackson:
 
 ~~~text
 Request arrives
@@ -1258,66 +1258,66 @@ Jackson deserialize
 Business processing
 ~~~
 
-Đo:
+Measure:
 
 - Queue wait duration.
 - Jackson duration.
 - Business duration.
 - End-to-end duration.
 
-Nếu queue wait tăng nhưng Jackson duration ổn định, tăng worker hoặc tối ưu mapper có thể không giải quyết đúng nguyên nhân. Hãy xem CPU saturation, thread pool và downstream dependency.
+If queue wait rises while Jackson duration stays stable, adding workers or tuning the mapper may not address the root cause. Check CPU saturation, thread pools, and downstream dependencies.
 
-## 56. Timeout cho stream và xử lý payload
+## 56. Timeouts for Streams and Payload Processing
 
-Một payload không lớn vẫn có thể đến rất chậm nếu stream bị chậm hoặc producer gửi dữ liệu nhỏ giọt. Đo wall-clock time quanh InputStream có thể bao gồm thời gian chờ.
+A small payload can still arrive very slowly if the stream stalls or a producer trickles bytes. Wall-clock timers around an `InputStream` may include that wait time.
 
-Đặt timeout ở tầng transport/stream, không dựa vào Jackson parser để tự quản lý mọi timeout mạng.
+Set timeouts at the transport/stream layer; do not rely on the Jackson parser to manage all network timeouts.
 
-Nếu parser đọc file local, timeout có thể ít quan trọng hơn nhưng vẫn cần giới hạn tổng thời gian cho job lớn. Phân biệt:
+If the parser reads local files, network timeouts may matter less, yet large jobs still need total time bounds. Distinguish:
 
 - Read timeout.
 - Decompression timeout.
-- Deserialize execution time.
+- Deserialization execution time.
 - Overall request deadline.
 
-## 57. Cảnh báo theo SLO thay vì một ngưỡng tùy ý
+## 57. Alerting by SLO Rather Than Arbitrary Thresholds
 
-Một số cảnh báo hữu ích:
+Useful alerts:
 
-- p95/p99 deserialize latency vượt SLO trong một khoảng thời gian.
-- Error rate tăng đột biến.
-- p99 payload bytes vượt baseline hoặc hard limit.
-- Heap sau GC tiến gần ngưỡng nguy hiểm.
-- GC pause p99 tăng.
-- Allocation rate tăng kéo dài cùng throughput ổn định.
-- In-flight serialization vượt concurrency budget.
+- p95/p99 deserialization latency exceeding SLO for a sustained window.
+- Sudden spike in error rate.
+- p99 payload bytes exceeding baseline or approaching hard limit.
+- Post-GC heap approaching critical threshold.
+- Increasing p99 GC pause.
+- Sustained allocation rate increase at constant throughput.
+- In-flight serialization exceeding concurrency budget.
 
-Đặt ngưỡng dựa trên baseline, capacity và SLO. Một payload lớn đơn lẻ có thể là bình thường; cảnh báo nên phân biệt spike ngắn với xu hướng kéo dài.
+Base thresholds on baselines, capacity, and SLOs. A single large payload may be normal; alerts should distinguish brief spikes from sustained trends.
 
-Không cảnh báo chỉ dựa trên heap used cao tức thời nếu GC chưa có cơ hội chạy. Quan sát heap sau GC và xu hướng live set hữu ích hơn.
+Do not alert solely on momentary high `heap used` if GC has not had a chance to run. Observing post-GC heap and live-set trends is more informative.
 
-## 58. Tách hard limit khỏi performance alert
+## 58. Separating Hard Limits from Performance Alerts
 
-Hard limit bảo vệ tài nguyên:
+Hard limits protect resources:
 
-- Body vượt kích thước tối đa.
-- Nesting depth vượt giới hạn.
-- String/number token vượt giới hạn.
-- Số phần tử vượt giới hạn nghiệp vụ.
-- Stream vượt deadline.
+- Body exceeds maximum size.
+- Nesting depth exceeds limit.
+- String/number token exceeds limit.
+- Element count exceeds business limit.
+- Stream exceeds deadline.
 
-Performance alert phát hiện hệ thống đang chậm hơn baseline:
+Performance alerts detect when the system is running slower than baseline:
 
-- p95 latency tăng.
-- GC pause tăng.
-- Throughput giảm.
-- Queue wait tăng.
+- p95 latency rising.
+- GC pauses rising.
+- Throughput dropping.
+- Queue wait rising.
 
-Hard limit thường phải từ chối request ngay theo policy. Performance alert thường kích hoạt điều tra hoặc scale/rollback tùy tình hình.
+Hard limits should normally reject requests immediately per policy. Performance alerts trigger investigation, scaling, or rollback as appropriate.
 
-## 59. Metric theo message type cần danh sách hữu hạn
+## 59. Message Type Metrics Need a Finite List
 
-Nếu hệ thống có nhiều loại message, tag message_type có thể hữu ích:
+If the system handles multiple message types, a `message_type` tag can help:
 
 ~~~text
 serialization.duration{message_type="order"}
@@ -1325,120 +1325,120 @@ serialization.duration{message_type="payment"}
 serialization.duration{message_type="user"}
 ~~~
 
-Chỉ dùng type name đã được kiểm soát. Không dùng class name từ input hoặc header tùy ý nếu client có thể tạo vô hạn loại.
+Use only controlled type names. Do not use class names from input or arbitrary headers if clients can generate unbounded types.
 
-Với generic event envelope, có thể map event type bên ngoài vào một tập nhóm metric hữu hạn, còn tên event chi tiết nằm trong log/tracing có kiểm soát.
+With a generic event envelope, map external event types to a finite set of metric groups while keeping detailed event names in controlled logs/traces.
 
-## 60. Theo dõi format và content encoding riêng
+## 60. Monitoring Format and Content Encoding Separately
 
-Nếu service nhận JSON, XML, Smile hoặc CBOR, tách format:
+If a service accepts JSON, XML, Smile, or CBOR, separate the format:
 
-- json.
-- xml.
-- smile.
-- cbor.
-- avro.
-- protobuf.
+- `json`.
+- `xml`.
+- `smile`.
+- `cbor`.
+- `avro`.
+- `protobuf`.
 
-Content encoding là chiều khác:
+Content encoding is a separate dimension:
 
-- identity.
-- gzip.
-- br.
+- `identity`.
+- `gzip`.
+- `br`.
 
-Không gộp content encoding vào format. Một payload JSON gzip vẫn là JSON ở tầng serialization và gzip ở tầng transport.
+Do not merge content encoding into format. A gzipped JSON payload is still `json` at the serialization layer and `gzip` at the transport layer.
 
-Có thể theo dõi:
+You can monitor:
 
 ~~~text
 serialization.payload.bytes{format="json", operation="deserialize"}
 transport.body.bytes{content_encoding="gzip"}
 ~~~
 
-Điều này giúp phát hiện payload tăng do schema hay do compression ratio thay đổi.
+This clarifies whether payload growth comes from schema changes or shifting compression ratios.
 
-## 61. Theo dõi lỗi kích thước và parser constraints
+## 61. Monitoring Size Limit and Parser Constraint Rejections
 
-Khi từ chối input:
+When rejecting input:
 
-- Ghi error category như input_too_large hoặc nesting_limit.
-- Ghi byte count nếu biết.
-- Ghi giới hạn áp dụng.
-- Ghi format và message type.
-- Ghi trace id.
+- Record an error category such as `input_too_large` or `nesting_limit`.
+- Record byte count if known.
+- Record the enforced limit.
+- Record format and message type.
+- Record trace ID.
 
-Không ghi toàn bộ payload. Nếu body vượt giới hạn, có thể dừng đọc sớm; không cố đọc hết chỉ để có kích thước chính xác nếu việc đó làm tăng tải.
+Do not log the entire payload. If a body exceeds the limit, stop reading early; do not read to completion just to get an exact total size if doing so adds load.
 
-Đối với stream bị dừng sớm, metric byte count là số byte đã đọc đến thời điểm từ chối, không phải tổng kích thước message. Đặt tên/description metric cho đúng semantics.
+For early-terminated streams, the byte count metric represents bytes read up to rejection, not total message size. Name and describe the metric accurately for those semantics.
 
-## 62. Kích thước đầu vào và output cần được so sánh theo cùng điều kiện
+## 62. Comparing Input and Output Sizes Under Matching Conditions
 
-Nếu đo input sau gzip nhưng output trước gzip, tỷ lệ input/output không có ý nghĩa trực tiếp.
+If you measure input after gzip and output before gzip, the input/output ratio is not directly meaningful.
 
-Hãy ghi:
+Record:
 
 - Input compressed bytes.
 - Input decompressed bytes.
 - Jackson output bytes.
 - Output compressed bytes.
 
-Nếu cần tính compression ratio:
+If computing a compression ratio:
 
 ~~~text
 compression_ratio =
     compressed_bytes / decompressed_bytes
 ~~~
 
-Xác định rõ tỷ lệ đang dùng chiều nào. Một số dashboard thường dùng decompressed/compressed để biểu diễn mức nở; hãy đặt tên metric rõ ràng.
+Specify which direction the ratio uses. Some dashboards use `decompressed / compressed` to express expansion factor; name metrics clearly.
 
-## 63. Theo dõi output size để phát hiện schema phình to
+## 63. Monitoring Output Size to Detect Schema Bloat
 
-Output bytes có thể tăng sau khi:
+Output bytes can grow after:
 
-- Thêm field response.
-- Thêm metadata hoặc trace context.
-- Chuyển enum thành object.
-- Bật pretty printing.
-- Ghi null/default field.
-- Thay đổi date format.
-- Thêm collection hoặc nested object.
+- Adding response fields.
+- Adding metadata or trace context.
+- Changing enums to objects.
+- Enabling pretty printing.
+- Writing null/default fields.
+- Changing date formats.
+- Adding collections or nested objects.
 
-Theo dõi p95/p99 output bytes theo message type giúp phát hiện thay đổi wire contract trước khi client hoặc broker bị ảnh hưởng.
+Monitoring p95/p99 output bytes by message type spots wire contract changes before clients or brokers are impacted.
 
-Nếu output size tăng mạnh sau một release, so sánh fixture/golden output và trace để tìm field mới hoặc cấu trúc bị lặp.
+If output size jumps after a release, compare fixtures/golden outputs and traces to locate new fields or duplicated structures.
 
-## 64. Đo hiệu năng custom serializer và deserializer
+## 64. Measuring Performance of Custom Serializers and Deserializers
 
-Custom handler có thể gọi:
+Custom handlers may invoke:
 
-- Formatter theo locale.
-- Database hoặc service bên ngoài.
+- Locale-dependent formatters.
+- External databases or services.
 - Reflection.
-- Regex.
-- Crypto/hash.
-- Parser phụ.
-- Chuyển đổi BigDecimal hoặc date/time.
+- Regular expressions.
+- Crypto/hashing.
+- Secondary parsers.
+- `BigDecimal` or date/time conversions.
 
-Không nên thực hiện I/O mạng hoặc database query bên trong serializer/deserializer. Jackson mapping nên là chuyển đổi dữ liệu thuần và có thời gian thực thi dự đoán được.
+Do not perform network I/O or database queries inside serializers/deserializers. Jackson mapping should be pure data conversion with predictable execution time.
 
-Nếu custom handler có chi phí đáng kể, benchmark riêng và profile stack trace. Có thể thêm span hoặc timer riêng cho handler quan trọng nhưng tránh instrument từng property nhỏ.
+If a custom handler has notable cost, benchmark it separately and profile stack traces. You can add a dedicated span or timer for critical handlers, while avoiding per-property instrumentation on tiny fields.
 
-## 65. Đừng đặt metric cho từng field
+## 65. Do Not Add Metrics per Field
 
-Một DTO có hàng trăm field. Metric riêng cho mỗi property thường:
+A DTO can have hundreds of fields. Per-property metrics typically:
 
-- Tạo quá nhiều time series.
-- Tăng overhead instrumentation.
-- Khó duy trì khi schema thay đổi.
-- Không trả lời câu hỏi vận hành tổng thể.
+- Create too many time series.
+- Increase instrumentation overhead.
+- Become hard to maintain as schemas evolve.
+- Fail to answer overall operational questions.
 
-Theo dõi theo message type, operation, format và outcome trước. Nếu một field cụ thể là bottleneck, dùng profiler hoặc diagnostic benchmark tập trung thay vì metric luôn bật cho mọi request.
+Monitor by message type, operation, format, and outcome first. If a specific field becomes a bottleneck, use a profiler or targeted diagnostic benchmark instead of always-on per-request metrics.
 
-## 66. Quan sát cache và mapper initialization
+## 66. Observing Caches and Mapper Initialization
 
-ObjectMapper có thể cache metadata về serializer/deserializer và introspection. Tạo mapper mới liên tục có thể làm mất lợi ích cache và tăng CPU/allocation.
+`ObjectMapper` caches serializer/deserializer and introspection metadata. Repeatedly creating new mappers discards cache benefits and increases CPU/allocation.
 
-Nếu latency chỉ cao ở request đầu tiên sau startup hoặc sau khi gặp một kiểu mới, hãy kiểm tra:
+If latency is high only on the first request after startup or upon encountering a new type, inspect:
 
 - Class loading.
 - Serializer/deserializer resolution.
@@ -1446,243 +1446,243 @@ Nếu latency chỉ cao ở request đầu tiên sau startup hoặc sau khi gặ
 - Cache warmup.
 - JIT warmup.
 
-Đừng warm up toàn bộ DTO bằng cách phát request giả vào production nếu có side effect. Nếu cần warmup, gọi đường đi serialization an toàn với object mẫu không gây ghi dữ liệu ra ngoài.
+Do not warm up every DTO by sending fake requests into production if side effects exist. When warmup is needed, invoke safe serialization paths with sample objects that produce no external writes.
 
-## 67. Đo startup và thời gian khởi tạo mapper
+## 67. Measuring Startup and Mapper Initialization Time
 
-Trong service có nhiều mapper/module, startup có thể tăng do:
+In services with many mappers/modules, startup time can grow due to:
 
 - Module scanning/registration.
-- Reflection và annotation introspection.
+- Reflection and annotation introspection.
 - Schema loading.
 - Custom serializer construction.
 - Class initialization.
 
-Đo startup riêng với request latency. Không cộng startup time vào p95 deserialize.
+Measure startup separately from request latency. Do not fold startup time into p95 deserialization.
 
-Nếu Avro schema hoặc Protobuf descriptor được nạp theo request, hãy xem xét cache/load một lần nếu lifecycle cho phép. Không tải schema từ network ở mỗi lần serialize.
+If Avro schemas or Protobuf descriptors are loaded per request, consider caching/loading them once if lifecycle permits. Never fetch schemas over the network on each serialization call.
 
-## 68. Tách thời gian compile schema khỏi thời gian encode/decode
+## 68. Separating Schema Compilation Time from Encode/Decode Time
 
-Một số định dạng có schema hoặc serializer được sinh:
+Some formats use schemas or generated serializers:
 
 - Avro schema parsing.
 - Protobuf descriptor loading.
-- SpecificRecord generated code.
+- `SpecificRecord` generated code.
 - XML schema validation.
 
-Nếu schema được parse hoặc validator được tạo mỗi request, chi phí có thể rất lớn. Tạo/cached object dùng chung theo lifecycle phù hợp, đồng thời không mutate object không thread-safe.
+If a schema is parsed or a validator created on every request, cost can be very high. Create/cache shared objects per an appropriate lifecycle while ensuring non-thread-safe objects are not mutated.
 
-Benchmark encode/decode phải dùng schema đã được chuẩn bị nếu mục tiêu là đo serialization thuần. Nếu muốn đo cold start/schema load, tạo benchmark riêng.
+Encode/decode benchmarks should use pre-prepared schemas when measuring pure serialization. If you want to measure cold start/schema loading, write a separate benchmark.
 
-## 69. Theo dõi file và batch processing
+## 69. Monitoring File and Batch Processing
 
-Với batch/file:
+For batch/file workloads:
 
-- Tổng file bytes.
-- Số record/item.
-- Thời gian parse.
-- Thời gian xử lý từng batch.
+- Total file bytes.
+- Record/item count.
+- Parse time.
+- Per-batch processing time.
 - Peak heap.
-- Số lỗi/record bị bỏ qua.
-- Số byte đọc được trước lỗi.
+- Error/skipped record count.
+- Bytes read before failure.
 
-Một file lớn có thể khiến heap tăng nếu đọc toàn bộ thành String/byte[] hoặc JsonNode. Với file nhiều record, cân nhắc streaming và commit theo batch.
+A large file can inflate heap if read entirely into a `String`, `byte[]`, or `JsonNode`. For multi-record files, consider streaming and batch commits.
 
-Nếu cần retry, xác định checkpoint và semantics khi lỗi giữa file. Không chỉ tối ưu memory mà bỏ qua khả năng khôi phục.
+If retries are required, define checkpoints and semantics for mid-file failures. Do not optimize memory at the expense of recoverability.
 
-## 70. Theo dõi queue consumer và message broker
+## 70. Monitoring Queue Consumers and Message Brokers
 
-Trong consumer:
+In consumers:
 
 - Message bytes.
-- Deserialize duration.
+- Deserialization duration.
 - Processing duration.
-- Serialize duration nếu có output event.
+- Serialization duration if emitting output events.
 - Consumer lag.
 - In-flight messages.
-- Retry/DLQ count.
+- Retry/DLQ counts.
 
-Nếu deserialize chậm, lag tăng dù business logic nhanh. Nếu payload lớn, broker fetch batch có thể làm tăng memory vì nhiều message được giữ cùng lúc.
+If deserialization is slow, lag grows even when business logic is fast. With large payloads, broker fetch batches can increase memory because multiple messages are held simultaneously.
 
-Điều chỉnh fetch size, batch size và concurrency dựa trên memory budget, không chỉ throughput. Một batch quá lớn có thể tạo peak heap dù mỗi message riêng lẻ nằm trong giới hạn.
+Tune fetch size, batch size, and concurrency based on memory budget, not throughput alone. An oversized batch can spike peak heap even when every individual message is within limits.
 
-## 71. Theo dõi buffer và direct memory
+## 71. Monitoring Buffers and Direct Memory
 
-Một số transport/client dùng direct ByteBuffer ngoài heap. Heap dashboard không hiển thị toàn bộ native/direct memory.
+Some transports/clients use off-heap direct `ByteBuffer`s. Heap dashboards do not show all native/direct memory.
 
-Nếu process RSS tăng nhưng heap used ổn định, xem:
+If process RSS grows while `heap used` remains stable, inspect:
 
-- Direct buffer pool.
+- Direct buffer pools.
 - Native memory tracking.
-- Thread stack.
+- Thread stacks.
 - Metaspace.
-- Mapped file.
+- Mapped files.
 - TLS/compression buffers.
 
-Jackson chủ yếu tạo object Java và buffer qua parser/generator, nhưng đường đi transport có thể giữ direct buffer. Đừng quy mọi memory growth cho Jackson chỉ vì xảy ra cùng lúc với deserialize.
+Jackson primarily allocates Java objects and buffers via parsers/generators, while transport paths may retain direct buffers. Do not attribute all memory growth to Jackson merely because it occurs alongside deserialization.
 
-## 72. Phân biệt heap leak với cache tăng có chủ đích
+## 72. Distinguishing a Heap Leak from Intentional Cache Growth
 
-Nếu heap sau GC tăng:
+If post-GC heap grows:
 
-- Xem heap histogram.
-- Chụp heap dump khi an toàn.
-- Dùng dominator tree tìm retained objects.
-- Xem Map/cache/list nào giữ reference.
-- Kiểm tra request/DTO có bị lưu vào static collection, session hoặc queue.
+- Inspect the heap histogram.
+- Capture a heap dump when safe.
+- Use the dominator tree to locate retained objects.
+- Check which `Map`/cache/list holds references.
+- Verify whether requests/DTOs are being stored in static collections, sessions, or queues.
 
-Jackson object graph có thể bị giữ lại bởi ứng dụng sau khi deserialize. Thường nguyên nhân nằm ở lifecycle của object, không phải parser.
+Jackson object graphs can be retained by the application after deserialization. The cause is usually object lifecycle in application code, not the parser.
 
-Không bật heap dump tự động với mọi lỗi trong môi trường có dữ liệu nhạy cảm nếu chưa đánh giá nơi lưu, quyền truy cập và retention. Heap dump có thể chứa payload và thông tin cá nhân.
+Do not enable automatic heap dumps on every error in environments with sensitive data without evaluating storage location, access control, and retention. Heap dumps can contain payloads and personal data.
 
-## 73. Alert và runbook khi latency tăng
+## 73. Alerts and Runbook When Latency Spikes
 
-Khi p95/p99 deserialize tăng:
+When p95/p99 deserialization rises:
 
-1. Kiểm tra payload size distribution.
-2. Kiểm tra message type/format bị ảnh hưởng.
-3. Kiểm tra throughput và in-flight.
-4. Kiểm tra CPU saturation và queue wait.
-5. Kiểm tra GC pause/allocation.
-6. So sánh release/configuration gần nhất.
-7. Dùng trace để tìm request chậm đại diện.
-8. Profile một payload synthetic tương đương.
-9. Kiểm tra custom deserializer và nested collection.
-10. Chọn rollback hoặc tối ưu sau khi xác định nguyên nhân.
+1. Check payload size distribution.
+2. Identify affected message types/formats.
+3. Check throughput and in-flight counts.
+4. Check CPU saturation and queue wait.
+5. Check GC pauses and allocation rate.
+6. Compare recent releases and configuration changes.
+7. Use traces to locate representative slow requests.
+8. Profile an equivalent synthetic payload.
+9. Inspect custom deserializers and nested collections.
+10. Roll back or optimize once root cause is identified.
 
-Không tăng thread pool hoặc heap ngay lập tức nếu chưa biết bottleneck. Tăng heap có thể giảm GC tạm thời nhưng cũng che giấu object retention hoặc payload không giới hạn.
+Do not immediately scale thread pools or heap before knowing the bottleneck. Increasing heap may temporarily reduce GC while masking object retention or unbounded payloads.
 
-## 74. Runbook khi heap và GC tăng
+## 74. Runbook When Heap and GC Rise
 
-Khi heap occupancy hoặc GC pause tăng:
+When heap occupancy or GC pauses rise:
 
-1. Xem heap used, committed, max và sau-GC occupancy.
-2. So sánh throughput và số thao tác in-flight.
-3. Xem payload size p95/p99.
-4. Kiểm tra allocation rate.
-5. Kiểm tra batch size và queue depth.
-6. Xác định có JsonNode/tree hoặc byte[] buffer lớn không.
-7. Dùng JFR hoặc profiler để xem allocation hot spots.
-8. Nếu cần, chụp heap dump và tìm retained object.
-9. Kiểm tra release gần đây có thêm field/list/copy không.
-10. Áp dụng limit/backpressure hoặc rollback khi cần.
+1. Inspect heap used, committed, max, and post-GC occupancy.
+2. Compare throughput and in-flight operation counts.
+3. Inspect payload size p95/p99.
+4. Check allocation rate.
+5. Check batch sizes and queue depths.
+6. Check for large `JsonNode` trees or `byte[]` buffers.
+7. Use JFR or a profiler to inspect allocation hot spots.
+8. If needed, capture a heap dump and inspect retained objects.
+9. Check recent releases for newly added fields, lists, or copies.
+10. Apply limits/backpressure or roll back if necessary.
 
-Đừng dùng System.gc() như một cách chữa memory pressure. Nó không giải quyết nguyên nhân và có thể gây pause.
+Do not call `System.gc()` as a remedy for memory pressure. It does not address the root cause and can introduce pauses.
 
-## 75. Runbook khi payload tăng bất thường
+## 75. Runbook When Payload Size Spikes Unexpectedly
 
-Khi p99 payload bytes tăng:
+When p99 payload bytes increase:
 
-- So sánh input với output.
-- So sánh compressed/decompressed bytes.
-- Xem schema version và message type.
-- Kiểm tra field mới hoặc nested collection.
-- Kiểm tra client có gửi field lặp/metadata bất thường không.
-- Kiểm tra có bật pretty printing hoặc ghi null/default không.
-- Kiểm tra compression ratio.
-- Kiểm tra hard body limit và parser constraints.
+- Compare input vs. output.
+- Compare compressed vs. decompressed bytes.
+- Check schema version and message type.
+- Check for new fields or nested collections.
+- Check whether clients are sending repeated fields or unusual metadata.
+- Check whether pretty printing or null/default writing is enabled.
+- Check compression ratios.
+- Verify hard body limits and parser constraints.
 
-Nếu payload tăng từ một client hoặc message type cụ thể, phân nhóm theo metadata hữu hạn. Không log payload nguyên bản để tìm thủ phạm.
+If payload size increases from a specific client or message type, group by bounded metadata. Do not log raw payloads to find the culprit.
 
-## 76. Runbook khi output size tăng sau release
+## 76. Runbook When Output Size Increases After a Release
 
-So sánh:
+Compare:
 
-- Golden fixture trước và sau.
-- Số property được serialize.
+- Before and after golden fixtures.
+- Number of serialized properties.
 - Null inclusion.
 - Collection cardinality.
 - Naming strategy/root wrapping.
-- Date/number format.
+- Date/number formatting.
 - Pretty printing.
 - Compression ratio.
 
-Nếu thay đổi output là có chủ đích, đánh giá tác động tới bandwidth, broker limits và client parsing. Nếu không chủ đích, rollback hoặc sửa serializer.
+If the output change is intentional, assess impact on bandwidth, broker limits, and client parsing. If unintended, roll back or fix the serializer.
 
-## 77. Đặt ngưỡng vận hành theo message type
+## 77. Setting Operational Thresholds per Message Type
 
-Không phải mọi message có cùng kích thước và latency budget. Ví dụ:
+Not every message shares the same size and latency budget. Example:
 
-| Message type | Giới hạn đầu vào minh họa | Mục tiêu latency minh họa |
+| Message type | Illustrative Input Limit | Illustrative Latency Target |
 |---|---:|---:|
-| UserUpdated | 64 KB | p95 dưới 10 ms |
-| OrderCreated | 256 KB | p95 dưới 20 ms |
-| BulkImportRowBatch | 5 MB | Đo theo batch, không dùng SLO request nhỏ |
+| `UserUpdated` | 64 KB | p95 under 10 ms |
+| `OrderCreated` | 256 KB | p95 under 20 ms |
+| `BulkImportRowBatch` | 5 MB | Measure by batch, do not use small-request SLO |
 
-Đây chỉ là ví dụ cách phân loại, không phải giá trị khuyến nghị chung. Ngưỡng thật phải được xác định từ schema, tải, hạ tầng, SLO và kiểm thử capacity.
+These are examples of categorization, not universal recommended values. Actual thresholds must be derived from schemas, load, infrastructure, SLOs, and capacity testing.
 
-Một endpoint xử lý file lớn không nên bị so với endpoint JSON nhỏ. Dùng metric và alert theo workload phù hợp.
+A large-file endpoint should not be compared against a small-JSON endpoint. Use workload-appropriate metrics and alerts.
 
-## 78. Định nghĩa SLO cho serialization
+## 78. Defining SLOs for Serialization
 
-SLO có thể mô tả:
+SLOs can express:
 
-- Tỷ lệ thao tác deserialize thành công dưới một ngưỡng latency.
-- Tỷ lệ thao tác serialize thành công dưới một ngưỡng latency.
-- Tỷ lệ payload hợp lệ được xử lý trong giới hạn tài nguyên.
-- Tỷ lệ lỗi mapping do hệ thống, tách khỏi input invalid của client.
+- Percentage of deserialization operations completing under a latency threshold.
+- Percentage of serialization operations completing under a latency threshold.
+- Percentage of valid payloads processed within resource limits.
+- System-caused mapping error rate, separated from invalid client input.
 
-Phân biệt lỗi input của client với lỗi nội bộ:
+Distinguish client input errors from internal errors:
 
-- JSON malformed từ client có thể là 4xx.
-- Schema mismatch do producer nội bộ có thể là lỗi contract.
-- OOM hoặc timeout do service quá tải là lỗi vận hành.
+- Malformed JSON from a client may be a `4xx`.
+- Schema mismatch from an internal producer may be a contract error.
+- OOM or timeout from an overloaded service is an operational error.
 
-Không gộp mọi exception thành một error rate nếu muốn hiểu độ tin cậy của mapper.
+Do not lump all exceptions into a single error rate if you want to understand mapper reliability.
 
-## 79. Không dùng percentile từ từng instance để suy ra percentile toàn cụm
+## 79. Do Not Derive Cluster-Wide Percentiles from Per-Instance Percentiles
 
-Giả sử instance A xử lý 10 request và instance B xử lý 10. p99 riêng từng instance không thể cộng hoặc lấy trung bình để có p99 của cụm.
+Suppose instance A serves 10 requests and instance B serves 10. Per-instance p99 values cannot be summed or averaged to produce the cluster p99.
 
-Nếu cần percentile toàn hệ thống, dùng histogram bucket có thể tổng hợp hoặc hệ thống telemetry hỗ trợ aggregation đúng. Cấu hình histogram nhất quán giữa các instance.
+If you need system-wide percentiles, use aggregatable histogram buckets or a telemetry system supporting proper aggregation. Keep histogram configurations consistent across instances.
 
-Percentile client-side của từng instance vẫn hữu ích để tìm node nóng, nhưng cần phân biệt với fleet-wide percentile.
+Per-instance client-side percentiles are still useful for spotting hot nodes, but distinguish them from fleet-wide percentiles.
 
-## 80. Giữ overhead instrumentation thấp
+## 80. Keep Instrumentation Overhead Low
 
-Instrumentation cũng tiêu tốn CPU và memory:
+Instrumentation also consumes CPU and memory:
 
-- Timer lookup và tag allocation.
-- DistributionSummary record.
+- Timer lookups and tag allocations.
+- `DistributionSummary` recording.
 - Trace span creation.
-- Counting stream wrapper.
-- Payload hash hoặc checksum.
+- Counting stream wrappers.
+- Payload hashes or checksums.
 - Logging.
 
-Đo overhead bằng benchmark/load test. Cache meter theo tag set hữu hạn, tránh tạo object tag mới không cần thiết, không parse payload thêm một lần chỉ để đo.
+Measure overhead with benchmarks/load tests. Cache meters over finite tag sets, avoid allocating unnecessary tag objects, and never parse a payload a second time just to measure it.
 
-Sampling có thể phù hợp với trace hoặc profiling nặng. Các counter/timer cơ bản thường nên được ghi đầy đủ nếu overhead thấp và metric cardinality được kiểm soát.
+Sampling can suit heavy tracing or profiling. Basic counters and timers should generally be recorded for all requests as long as overhead is low and metric cardinality is controlled.
 
-## 81. Kiểm tra metrics có thực sự được xuất
+## 81. Verify Metrics Are Actually Exported
 
-Sau khi thêm instrumentation:
+After adding instrumentation:
 
-- Xác nhận meter được đăng ký đúng registry.
-- Xác nhận scrape endpoint có metric.
-- Kiểm tra tag values.
-- Kiểm tra histogram bucket/percentile.
-- Kiểm tra đơn vị ms/seconds/bytes.
-- Kiểm tra dashboard không nhân đôi series.
-- Kiểm tra metric khi lỗi và khi success.
+- Confirm meters are registered in the right registry.
+- Confirm the scrape endpoint exposes the metrics.
+- Check tag values.
+- Check histogram buckets/percentiles.
+- Check units (`ms`/`seconds`/`bytes`).
+- Confirm dashboards do not double-count series.
+- Verify metrics on both failure and success paths.
 
-Một timer chỉ xuất count mà không có histogram có thể không đáp ứng nhu cầu p95/p99. Một DistributionSummary ghi byte nhưng dashboard hiển thị như kilobyte có thể gây hiểu nhầm nếu unit conversion không rõ.
+A timer that exports only counts without histograms may fail to support p95/p99 queries. A `DistributionSummary` recording bytes whose dashboard renders kilobytes can mislead if unit conversion is unclear.
 
-## 82. Tài liệu hóa metric contract
+## 82. Documenting the Metric Contract
 
-Mỗi metric nên có:
+Every metric should document:
 
-- Tên.
+- Name.
 - Unit.
-- Loại meter (counter/timer/summary/gauge).
-- Ý nghĩa chính xác.
-- Vị trí bắt đầu/kết thúc đo.
-- Tags và miền giá trị hợp lệ.
-- Có đo compressed hay decompressed bytes không.
-- Có bao gồm I/O không.
-- Owner hoặc dashboard liên quan.
+- Meter type (`counter`/`timer`/`summary`/`gauge`).
+- Exact semantics.
+- Start/end measurement boundaries.
+- Tags and allowed value domains.
+- Whether it measures compressed or decompressed bytes.
+- Whether it includes I/O.
+- Owner or related dashboard.
 
-Ví dụ:
+Example:
 
 ~~~text
 Name: serialization.payload.bytes
@@ -1693,69 +1693,69 @@ Tags: format, operation, message_type
 Excludes: compressed network bytes, unless parser reads compressed stream
 ~~~
 
-Tài liệu này ngăn các service dùng cùng metric name nhưng đo những đại lượng khác nhau.
+This documentation prevents services from reusing the same metric name while measuring different quantities.
 
-## 83. Kết hợp metrics với version và deployment metadata
+## 83. Combining Metrics with Version and Deployment Metadata
 
-Khi hiệu năng thay đổi, cần biết bản nào đang chạy:
+When performance shifts, know what is running:
 
 - application version.
 - Jackson Core/Databind version.
 - dataformat module version.
 - JDK version.
-- container/resource limit.
+- container/resource limits.
 - mapper profile/config revision.
 
-Thông tin version thường nên được gắn vào deployment metadata hoặc dashboard variable, không nhất thiết trở thành tag trên mọi metric nếu làm tăng cardinality.
+Version info should usually live in deployment metadata or dashboard variables rather than becoming a tag on every metric if doing so inflates cardinality.
 
-Sau upgrade, so sánh canary với stable ở cùng payload distribution và traffic profile.
+After an upgrade, compare canary against stable under matching payload distributions and traffic profiles.
 
-## 84. Checklist vận hành
+## 84. Operational Checklist
 
-Khi đưa một luồng Jackson vào production:
+When promoting a Jackson flow to production:
 
-- Đo riêng deserialize và serialize.
-- Đo input/output bytes tại ranh giới rõ ràng.
-- Phân biệt compressed và decompressed bytes.
-- Theo dõi p50/p95/p99 latency.
-- Theo dõi success/error count.
-- Theo dõi in-flight, queue wait và throughput.
-- Theo dõi heap, allocation và GC pause ở cấp JVM.
-- Đặt body size limit ở tầng transport.
-- Đặt parser constraints phù hợp version.
-- Dùng streaming cho collection/file lớn khi nghiệp vụ cho phép.
-- Tránh buffering/copy toàn payload không cần thiết.
-- Không đo heap delta từng request như allocation chính xác.
-- Không ghi payload nhạy cảm vào log/metric/trace.
-- Tránh high-cardinality tags.
-- Benchmark bằng JMH và load test theo payload thật.
-- Đo lại sau mỗi lần nâng cấp Jackson/JDK.
-- Có runbook cho latency, memory và payload growth.
+- Measure deserialize and serialize separately.
+- Measure input/output bytes at clear boundaries.
+- Distinguish compressed and decompressed bytes.
+- Track p50/p95/p99 latency.
+- Track success/error counts.
+- Track in-flight, queue wait, and throughput.
+- Track heap, allocation, and GC pauses at the JVM level.
+- Enforce body size limits at the transport layer.
+- Configure version-appropriate parser constraints.
+- Use streaming for large collections/files when business logic allows.
+- Avoid unnecessary whole-payload buffering/copying.
+- Do not measure per-request heap deltas as exact allocation.
+- Do not put sensitive payloads in logs/metrics/traces.
+- Avoid high-cardinality tags.
+- Benchmark with JMH and load test with realistic payloads.
+- Re-measure after every Jackson/JDK upgrade.
+- Maintain runbooks for latency, memory, and payload growth.
 
-## 85. Quy trình điều tra một lần tăng latency
+## 85. Workflow for Investigating a Latency Increase
 
-Một quy trình ngắn gọn nhưng có thể lặp lại:
+A concise, repeatable workflow:
 
-1. Xác định metric nào tăng: deserialize, serialize hay end-to-end.
-2. Xem payload size p50/p95/p99 có đổi không.
-3. Phân nhóm theo format và message type.
-4. Kiểm tra concurrency, queue wait và CPU.
-5. Kiểm tra GC pause, heap sau GC và allocation rate.
-6. Dùng trace tìm một số request chậm đại diện.
-7. Profile payload synthetic tương đương bằng JFR/JMH.
-8. Xác định nguyên nhân thuộc I/O, parser, databind, custom handler hay object retention.
-9. Thử thay đổi trên benchmark/load test.
-10. Rollout canary và so sánh metrics trước/sau.
+1. Identify which metric increased: deserialize, serialize, or end-to-end.
+2. Check whether payload size p50/p95/p99 changed.
+3. Group by format and message type.
+4. Check concurrency, queue wait, and CPU.
+5. Check GC pauses, post-GC heap, and allocation rate.
+6. Use traces to find a few representative slow requests.
+7. Profile an equivalent synthetic payload using JFR/JMH.
+8. Determine whether the cause lies in I/O, parser, databind, custom handlers, or object retention.
+9. Test changes in benchmarks/load tests.
+10. Roll out a canary and compare before/after metrics.
 
 ~~~text
-Latency tăng
+Latency increased
     |
     v
-Payload size có tăng?
+Did payload size increase?
     | yes                    | no
     v                        v
-Kiểm tra schema,        Kiểm tra CPU, GC,
-collection, limit       queue và mapper config
+Check schema,           Check CPU, GC,
+collections, limits     queue, and mapper config
     |                        |
     +-----------+------------+
                 |
@@ -1763,33 +1763,33 @@ collection, limit       queue và mapper config
           Profile/JFR
                 |
                 v
-       Xác nhận nguyên nhân
+        Confirm root cause
                 |
                 v
-       Benchmark và canary
+       Benchmark and canary
 ~~~
 
-## 86. Nguyên tắc thực hành
+## 86. Practical Principles
 
-- Đo đúng ranh giới Jackson thay vì gắn nhãn toàn request là serialization latency.
-- Tách deserialize và serialize.
-- Ghi rõ kích thước là compressed bytes, decompressed bytes hay UTF-8 bytes.
-- Không dùng String.length() thay cho byte count.
-- Không dùng InputStream.available() để đo tổng kích thước.
-- Dùng counting stream hoặc byte count từ transport khi phù hợp.
-- Tránh buffer toàn output chỉ để lấy length.
-- Nhớ payload bytes không bằng object graph size.
-- Theo dõi p50/p95/p99 thay vì chỉ average.
-- Dùng histogram có bucket theo SLO.
-- Theo dõi heap, allocation rate, GC và concurrency cùng nhau.
-- Không đo heap delta trước/sau request như memory allocation chính xác.
-- Dùng JFR/profiler để tìm allocation và retained objects.
-- Phân biệt readValue(InputStream) với streaming từng object.
-- Giới hạn request size, decompressed size và parser constraints.
-- Áp dụng backpressure cho workload nặng.
-- Không ghi payload nhạy cảm hoặc tag có cardinality cao.
-- Dùng JMH cho microbenchmark và load test cho concurrency.
-- Theo dõi thay đổi sau upgrade bằng fixture, benchmark và canary.
-- Tài liệu hóa metric unit, semantics và vị trí đo.
+- Measure at the exact Jackson boundary instead of labeling the whole request as serialization latency.
+- Separate deserialization and serialization.
+- Label sizes explicitly as compressed bytes, decompressed bytes, or UTF-8 bytes.
+- Do not use `String.length()` in place of byte counts.
+- Do not use `InputStream.available()` to measure total size.
+- Use counting streams or transport byte counts where appropriate.
+- Avoid buffering entire outputs just to get length.
+- Remember payload bytes do not equal object graph size.
+- Monitor p50/p95/p99 instead of averages alone.
+- Use histograms with SLO-aligned buckets.
+- Track heap, allocation rate, GC, and concurrency together.
+- Do not measure before/after request heap deltas as exact memory allocation.
+- Use JFR/profilers to find allocations and retained objects.
+- Distinguish `readValue(InputStream)` from per-object streaming.
+- Enforce limits on request size, decompressed size, and parser constraints.
+- Apply backpressure to heavy workloads.
+- Do not log sensitive payloads or emit high-cardinality tags.
+- Use JMH for microbenchmarks and load tests for concurrency.
+- Verify changes after upgrades using fixtures, benchmarks, and canaries.
+- Document metric units, semantics, and measurement points.
 
-Theo dõi kích thước đầu vào, độ trễ và mức sử dụng bộ nhớ giúp nhìn thấy cả chi phí của từng thao tác Jackson lẫn áp lực tổng thể lên JVM. Kích thước cho biết lượng dữ liệu đi qua, timer cho biết thời gian xử lý, còn heap/allocation/GC cho biết tác động lên runtime. Khi đo đúng ranh giới, dùng percentile và histogram, giới hạn payload, phân biệt buffering với streaming và kết hợp profiling khi cần, nhóm vận hành có thể xác định nguyên nhân thay vì chỉ phản ứng với một con số latency hoặc heap đơn lẻ.
+Monitoring input size, latency, and memory usage reveals both the cost of individual Jackson operations and overall JVM pressure. Size indicates data volume flowing through, timers indicate processing duration, and heap/allocation/GC show runtime impact. By measuring at the right boundaries, using percentiles and histograms, capping payloads, distinguishing buffering from streaming, and profiling when needed, operations teams can pinpoint root causes rather than reacting blindly to an isolated latency or heap number.

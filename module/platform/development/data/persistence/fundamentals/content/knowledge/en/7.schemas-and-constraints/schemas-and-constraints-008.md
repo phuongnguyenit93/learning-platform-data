@@ -1,62 +1,62 @@
-# Chuẩn hóa và giảm lặp dữ liệu ở mức nền tảng
+# Foundational Normalization and Reducing Data Redundancy
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao lặp cùng một **sự thật nghiệp vụ** tại nhiều hàng làm phát sinh lỗi cập nhật, thêm và xóa dữ liệu.
-2. Đọc một bảng dữ liệu, nhận diện **phụ thuộc hàm**, **khóa ứng viên** và ranh giới giữa các thực thể.
-3. Vận dụng **dạng chuẩn thứ nhất (1NF), thứ hai (2NF), thứ ba (3NF)** trong tình huống thực tế; nhận biết khi nào cần cân nhắc dạng chuẩn Boyce–Codd (BCNF).
-4. Tách bảng thành những quan hệ có thể ghép lại đúng, bảo vệ tính toàn vẹn bằng **PRIMARY KEY, UNIQUE, FOREIGN KEY, NOT NULL, CHECK**.
-5. Thiết kế repository Java truy vấn dữ liệu đã chuẩn hóa bằng phép JOIN, tránh cả lỗi dữ liệu và truy vấn N+1 không cần thiết.
-6. Phân biệt **lặp dữ liệu có hại** với **bản chụp lịch sử hoặc bản đọc được nhân bản có chủ đích**, và biết cách kiểm soát mỗi lựa chọn.
-7. Lập kế hoạch chuyển đổi schema với dữ liệu đang tồn tại, giao dịch, chỉ mục, giám sát và khả năng phục hồi.
+1. Explain why repeating the same **business fact** across multiple rows causes update, insertion, and deletion anomalies.
+2. Read a data table and identify **functional dependencies**, **candidate keys**, and entity boundaries.
+3. Apply **First Normal Form (1NF), Second Normal Form (2NF), and Third Normal Form (3NF)** in practical scenarios; recognize when to consider Boyce–Codd Normal Form (BCNF).
+4. Decompose tables into relations that join back accurately, protecting integrity with **PRIMARY KEY, UNIQUE, FOREIGN KEY, NOT NULL, and CHECK**.
+5. Design Java repositories querying normalized data via JOINs, avoiding both data bugs and unnecessary N+1 queries.
+6. Distinguish **harmful data duplication** from **historical snapshots or intentional read projections**, and know how to govern each choice.
+7. Plan schema migrations with live data, transactions, indexes, monitoring, and recoverability.
 
-Đây là bài thuộc chương **Lược đồ và ràng buộc** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Trọng tâm là nền tảng thiết kế lưu trữ bền vững cho ứng dụng Java: chọn mô hình dữ liệu, xác định ranh giới persistence, tổ chức bảng, tối ưu truy vấn, bảo đảm giao dịch và tính đúng đắn khi schema thay đổi. Các ví dụ dùng PostgreSQL để minh họa SQL; khái niệm chuẩn hóa là của mô hình quan hệ và cần được vận dụng theo khả năng hệ quản trị thực tế.
+This lesson belongs to the **Schemas and Constraints** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The focus is foundational persistent storage design for Java applications: choosing data models, defining persistence boundaries, organizing tables, optimizing queries, and ensuring transactional and schema-change correctness. Examples use PostgreSQL for SQL illustration; normalization concepts belong to the relational model and should be applied in line with actual DBMS capabilities.
 
-## 1. Vì sao cần chuẩn hóa?
+## 1. Why Normalize?
 
-Giả sử mỗi dòng sản phẩm trong đơn hàng được lưu chung trong một bảng lớn:
+Suppose every product line in an order is stored together in one large table:
 
 | tenant_id | order_no | line_no | ordered_at | customer_code | customer_name | product_sku | product_name | quantity | sold_unit_price |
 | --- | --- | ---: | --- | --- | --- | --- | --- | ---: | ---: |
-| T1 | SO-100 | 1 | 2026-11-20 | C01 | An Phát | P10 | Bàn làm việc | 1 | 1500000 |
-| T1 | SO-100 | 2 | 2026-11-20 | C01 | An Phát | P20 | Ghế văn phòng | 2 | 650000 |
-| T1 | SO-101 | 1 | 2026-11-21 | C01 | An Phát | P10 | Bàn làm việc | 1 | 1500000 |
-| T2 | SO-100 | 1 | 2026-11-21 | C01 | Minh Đức | P10 | Bàn họp | 1 | 2400000 |
+| T1 | SO-100 | 1 | 2026-11-20 | C01 | An Phat | P10 | Office Desk | 1 | 1500000 |
+| T1 | SO-100 | 2 | 2026-11-20 | C01 | An Phat | P20 | Office Chair | 2 | 650000 |
+| T1 | SO-101 | 1 | 2026-11-21 | C01 | An Phat | P10 | Office Desk | 1 | 1500000 |
+| T2 | SO-100 | 1 | 2026-11-21 | C01 | Minh Duc | P10 | Meeting Table | 1 | 2400000 |
 
-Bảng này vẫn có thể hữu ích làm dữ liệu xuất báo cáo, nhưng là lựa chọn rủi ro nếu nó trở thành nơi **duy nhất giữ mọi thông tin gốc**.
+This table can still be useful as a report export, yet it is risky as the **sole source holding all master information**.
 
-- **Bất thường cập nhật (update anomaly):** khách `C01` của tenant `T1` đổi tên. Nếu tên khách nằm ở nhiều dòng đơn, sửa thiếu một dòng khiến một khách có nhiều tên hiện tại khác nhau.
-- **Bất thường thêm (insert anomaly):** muốn thêm sản phẩm `P30` vào danh mục nhưng chưa có đơn hàng. Nếu mọi thông tin phải nằm trong dòng đơn, việc thêm sản phẩm bị phụ thuộc vào một đơn không tồn tại.
-- **Bất thường xóa (delete anomaly):** xóa dòng đơn cuối cùng dùng `P20` có thể đồng thời làm mất thông tin duy nhất về sản phẩm ấy.
-- **Lãng phí lưu trữ và truyền tải:** tên khách, tên sản phẩm, thời điểm đặt đơn bị lặp theo số dòng đơn. Tải ghi và công sức kiểm tra tính đúng đắn tăng theo số bản sao.
+- **Update anomaly:** customer `C01` in tenant `T1` changes their name. Because the customer name lives on many order lines, missing even one row leaves a single customer with multiple conflicting current names.
+- **Insert anomaly:** you want to add product `P30` to the catalog before any order exists. If all information lives only inside order lines, adding a product depends on a non-existent order.
+- **Delete anomaly:** deleting the last order line referencing `P20` can simultaneously erase the only record of that product.
+- **Storage and transfer waste:** customer name, product name, and order timestamp repeat across every order line. Write load and validation effort scale with the number of copies.
 
-**Chuẩn hóa (normalization)** là cách tổ chức các quan hệ dựa trên ý nghĩa và phụ thuộc dữ liệu nhằm giảm những bất thường này. Mục tiêu quan trọng hơn “cắt nhỏ bảng” là **một sự thật được quản lý nhất quán tại nơi có trách nhiệm sở hữu nó**.
+**Normalization** organizes relations around data meaning and dependencies to curb these anomalies. A more important goal than "splitting tables into small pieces" is ensuring **each fact is managed consistently at the place responsible for owning it**.
 
-Không phải mọi giá trị giống nhau ở nhiều bảng đều là trùng lặp có hại. Ví dụ `sold_unit_price` của dòng đơn là **đơn giá lúc bán**, còn giá trong danh mục là **giá hiện hành**: hai thông tin mang ý nghĩa thời gian khác nhau và có thể đều cần được lưu.
+Not every identical value across tables is harmful duplication. For example, an order line's `sold_unit_price` is the **unit price at the time of sale**, whereas the catalog price is the **current price**: two pieces of information with different temporal meanings that may both need to be stored.
 
-## 2. Khái niệm cốt lõi: khóa và phụ thuộc hàm
+## 2. Core Concepts: Keys and Functional Dependencies
 
-### 2.1. Khóa nhận diện một hàng
+### 2.1. Keys Identifying a Row
 
-Một **superkey** là tập thuộc tính có thể phân biệt mọi hàng trong quan hệ. **Khóa ứng viên (candidate key)** là superkey tối thiểu: bỏ bất kỳ thuộc tính nào cũng không còn bảo đảm duy nhất. Một khóa ứng viên được chọn làm **PRIMARY KEY**, các khóa ứng viên khác có thể được bảo vệ bằng `UNIQUE`.
+A **superkey** is a set of attributes that distinguishes every row in a relation. A **candidate key** is a minimal superkey: removing any attribute breaks uniqueness. One candidate key is chosen as the **PRIMARY KEY**, and remaining candidate keys can be protected with `UNIQUE`.
 
-Trong bảng dòng đơn thô, nếu quy tắc nghiệp vụ là “mỗi dòng được đánh số duy nhất bên trong một đơn của một tenant” thì:
+In the raw order-lines table, if the business rule is "each line is uniquely numbered within an order of a tenant," then:
 
 ```text
-(tenant_id, order_no, line_no) -> đúng một dòng đơn
+(tenant_id, order_no, line_no) -> exact order line
 ```
 
-Đó là một khóa ghép có ý nghĩa. Riêng `order_no` không duy nhất toàn hệ thống vì tenant `T1` và `T2` đều có thể đặt mã `SO-100`.
+That is a meaningful composite key. `order_no` alone is not globally unique because both tenants `T1` and `T2` can issue `SO-100`.
 
-Nếu sau này thêm `order_id` toàn cục làm khóa kỹ thuật, **quy tắc duy nhất của `(tenant_id, order_no)` vẫn cần ràng buộc riêng**. Thêm một ID không tự bảo vệ các khóa nghiệp vụ.
+If a global surrogate `order_id` is added later, **the uniqueness rule for `(tenant_id, order_no)` still needs its own constraint**. Adding an ID does not automatically protect business keys.
 
-### 2.2. Phụ thuộc hàm (functional dependency)
+### 2.2. Functional Dependencies
 
-Ký hiệu `X → Y` nghĩa là: theo quy tắc dữ liệu, **hai hàng có cùng giá trị X phải có cùng giá trị Y**. Đây là một ràng buộc ngữ nghĩa của dữ liệu, không chỉ là tương quan tình cờ trong vài bản ghi hiện tại.
+The notation `X → Y` means: under the data rules, **two rows sharing the same X value must share the same Y value**. This is a semantic constraint on the data, not merely an accidental correlation across a few current sample rows.
 
-Các phụ thuộc giả định trong ví dụ:
+Assumed dependencies in our example:
 
 ```text
 (tenant_id, order_no)          -> ordered_at, customer_code
@@ -65,19 +65,19 @@ Các phụ thuộc giả định trong ví dụ:
 (tenant_id, order_no, line_no) -> product_sku, quantity, sold_unit_price
 ```
 
-Chúng chỉ đúng nếu nghiệp vụ xác nhận: mã khách không bị tái sử dụng cho khách khác trong cùng tenant, mã sản phẩm là duy nhất trong tenant, thời điểm đặt hàng là thuộc tính của **đơn**, và mỗi dòng có đúng một đơn giá lúc bán.
+These hold only if the business confirms: customer codes are never reused for another customer in the same tenant, product SKUs are unique per tenant, order time is an attribute of the **order**, and each line has one selling unit price.
 
-Nếu mã khách có thể đổi, hoặc cùng mã sản phẩm được tái sử dụng qua các thời kỳ, cần xem xét ID ổn định hơn và mô hình hiệu lực theo thời gian. Không nên áp một phụ thuộc hàm chỉ vì dữ liệu mẫu “trông có vẻ” khớp.
+If customer codes can change, or the same SKU is reused across eras, consider more stable IDs and effective-dated models. Never force a functional dependency just because sample rows "seem to line up."
 
-### 2.3. Sự phụ thuộc không tự biến mất nhờ đổi tên cột
+### 2.3. Dependencies Do Not Disappear by Renaming Columns
 
-Đổi `customer_name` thành `display_name`, thêm một `id` tăng dần hoặc đưa tất cả cột vào JSON vẫn không giải quyết vấn đề nếu nhiều hàng tiếp tục giữ bản sao độc lập của **tên khách hiện tại**. Phải điều chỉnh **nơi dữ liệu được quản lý, ràng buộc và cập nhật**.
+Renaming `customer_name` to `display_name`, adding an auto-increment `id`, or stuffing all columns into JSON solves nothing if many rows still keep independent copies of the **current customer name**. You must adjust **where data is owned, constrained, and updated**.
 
-## 3. Dạng chuẩn thứ nhất (1NF): mỗi thuộc tính có miền giá trị xác định
+## 3. First Normal Form (1NF): Every Attribute Has a Defined Domain
 
-Ở mức nền tảng, 1NF yêu cầu một quan hệ gồm các hàng và các thuộc tính có giá trị theo miền xác định, không coi “nhóm cột lặp” hay “danh sách tùy ý trong một ô” là các cột con độc lập của cùng quan hệ.
+At a foundational level, 1NF requires a relation to consist of rows whose attributes hold values from defined domains, rather than treating "repeating column groups" or "arbitrary lists inside one cell" as independent sub-columns of the same relation.
 
-Ví dụ thiết kế khó truy vấn:
+Example hard-to-query design:
 
 ```text
 orders:
@@ -85,36 +85,36 @@ order_no | product_1 | qty_1 | product_2 | qty_2 | product_3 | qty_3
 SO-100   | P10       | 1     | P20       | 2     | NULL      | NULL
 ```
 
-Những câu hỏi xuất hiện ngay: nếu một đơn có 4 dòng thì làm thế nào? Tìm mọi đơn chứa `P10` cần tìm ở bao nhiêu cột? Ràng buộc FK tới sản phẩm đặt ở đâu? Dạng hợp lý hơn là quan hệ một đơn có nhiều dòng:
+Questions arise immediately: what if an order has 4 lines? How many columns must we search to find every order containing `P10`? Where does the FK to products go? A cleaner shape is a one-to-many relation:
 
 ```text
 orders(order_id, order_no, ...)
 order_lines(order_id, line_no, product_id, quantity, ...)
 ```
 
-Một dòng sản phẩm trở thành một hàng có khóa rõ ràng, không cần tự thêm `product_4`, `qty_4` cho đơn tiếp theo.
+Each product line becomes a row with an explicit key, eliminating the need to keep adding `product_4`, `qty_4` for future orders.
 
-**Lưu ý về tính “nguyên tử”:** khái niệm nguyên tử phụ thuộc vào **miền dữ liệu và phép toán cần hỗ trợ**. Một chuỗi địa chỉ, một số điện thoại hay một giá trị JSON không tự động làm bảng vi phạm 1NF chỉ vì có thể tách nó thành nhiều phần. Tuy nhiên, nếu ứng dụng thường xuyên lọc, nối, ràng buộc và cập nhật độc lập các thành phần bên trong, thiết kế các cột/bảng có cấu trúc sẽ giúp kiểm soát tốt hơn. Tránh dùng câu “1NF cấm hoàn toàn JSON/array” như một luật máy móc áp cho mọi hệ quản trị.
+**Note on "atomicity":** atomicity depends on the **data domain and required operations**. An address string, phone number, or JSON value does not automatically violate 1NF simply because it can be split into parts. However, if the application frequently filters, joins, constrains, and updates internal components independently, structured columns/tables offer far better control. Avoid treating "1NF bans JSON/arrays everywhere" as a mechanical rule across all DBMSs.
 
-## 4. Dạng chuẩn thứ hai (2NF): không phụ thuộc vào một phần khóa ứng viên
+## 4. Second Normal Form (2NF): No Dependency on Part of a Candidate Key
 
-**2NF** yêu cầu đã đạt 1NF và mọi thuộc tính không thuộc khóa ứng viên phải phụ thuộc **đầy đủ vào toàn bộ mỗi khóa ứng viên**, thay vì chỉ vào một tập con thực sự của khóa ứng viên ghép.
+**2NF** requires being in 1NF and having every non-prime attribute depend **fully on every complete candidate key**, rather than on a proper subset of a composite candidate key.
 
-Với khóa ứng viên của bảng thô:
+Given the raw table's candidate key:
 
 ```text
 (tenant_id, order_no, line_no)
 ```
 
-thời điểm đặt đơn `ordered_at` và mã khách `customer_code` lại chỉ cần:
+order timestamp `ordered_at` and `customer_code` depend only on:
 
 ```text
 (tenant_id, order_no)
 ```
 
-Tức là một **phần** của khóa ghép đã xác định được thông tin đầu đơn. Vì vậy đặt các thuộc tính ấy lặp trong từng dòng sản phẩm tạo phụ thuộc bộ phận (*partial dependency*) và bất thường cập nhật.
+In other words, a **portion** of the composite key already determines the order header fields. Storing them repeatedly in every product line creates a *partial dependency* and update anomalies.
 
-Tách dữ liệu thành:
+Decompose into:
 
 ```text
 orders:
@@ -124,32 +124,32 @@ order_lines:
   (tenant_id, order_no, line_no) -> product_sku, quantity, sold_unit_price
 ```
 
-Khi một đơn có mười dòng, `ordered_at` được lưu một lần ở bảng đầu đơn, không phải mười lần. Dòng đơn chỉ giữ dữ liệu riêng của dòng và khóa tham chiếu đến đơn.
+When an order has ten lines, `ordered_at` is stored once in the header table, not ten times. Order lines retain only line-specific data and the referencing order key.
 
-**Một điểm dễ nhầm:** nếu bảng có khóa ứng viên gồm đúng một cột, nó không thể vi phạm 2NF vì phụ thuộc vào *một phần không rỗng của khóa đơn*; nhưng vẫn có thể vi phạm 3NF. Thêm cột `row_id` làm PK đơn vì thế không tự động chuẩn hóa các phụ thuộc nghiệp vụ vốn có. Khi phân tích dạng chuẩn, phải xét **các khóa ứng viên thực sự**, không chỉ PK kỹ thuật được thêm sau.
+**A subtle misconception:** if a table has a single-column candidate key, it cannot violate 2NF by depending on *a non-empty proper part of a single key*, yet it can still violate 3NF. Adding a `row_id` surrogate PK therefore does not automatically normalize inherent business dependencies. When analyzing normal forms, examine **all true candidate keys**, not just a later-added technical PK.
 
-## 5. Dạng chuẩn thứ ba (3NF): loại phụ thuộc bắc cầu gây lặp
+## 5. Third Normal Form (3NF): Eliminating Transitive Dependencies That Cause Redundancy
 
-**3NF** đi xa hơn: thông tin về một thực thể không nên được nhân bản qua thực thể khác chỉ vì hai thực thể có liên hệ.
+**3NF** goes further: facts about one entity should not be duplicated inside another entity merely because the two are linked.
 
-Sau khi tách `orders` và `order_lines`, giả sử bảng `orders` vẫn chứa:
+After separating `orders` and `order_lines`, suppose `orders` still holds:
 
 ```text
 tenant_id | order_no | customer_code | customer_name
 ```
 
-Quy tắc:
+The rules:
 
 ```text
 (tenant_id, order_no)      -> customer_code
 (tenant_id, customer_code) -> customer_name
 ```
 
-cho thấy tên khách được xác định **gián tiếp qua khách hàng**. Nếu tên khách là thông tin hiện hành của một khách, hãy để bảng `customers` quản lý nó và bảng đơn giữ khóa tham chiếu tới khách.
+show that customer name is determined **transitively through the customer**. If customer name represents a customer's current information, let `customers` manage it and keep only the customer reference key in `orders`.
 
-Tương tự, `product_name` thuộc danh mục `products` khi nó biểu diễn **tên sản phẩm hiện hành**; `order_lines` chỉ lưu tham chiếu `product_id`.
+Similarly, `product_name` belongs in the `products` catalog when it represents the **current product name**; `order_lines` stores only `product_id`.
 
-Mô hình sau bước này:
+The resulting model:
 
 ```mermaid
 erDiagram
@@ -193,13 +193,13 @@ erDiagram
     }
 ```
 
-**Phát biểu chính xác hơn:** một quan hệ ở 3NF nếu với mọi phụ thuộc hàm không tầm thường `X → A`, ít nhất một điều kiện đúng: `X` là superkey, hoặc `A` là **thuộc tính khóa** (*prime attribute*, xuất hiện trong một khóa ứng viên). Quy tắc thực hành “thuộc tính không khóa phụ thuộc vào khóa, toàn bộ khóa, và không bắc cầu” là cách nhớ tiện lợi cho tình huống đơn giản, nhưng không thay cho định nghĩa khi có nhiều khóa ứng viên chồng lấn.
+**More precisely:** a relation is in 3NF if for every non-trivial functional dependency `X → A`, at least one holds: `X` is a superkey, or `A` is a **prime attribute** (appearing in at least one candidate key). The mnemonic "the key, the whole key, and nothing but the key" is handy for simple schemas, yet cannot replace the formal definition when candidate keys overlap.
 
-**BCNF** chặt hơn: trong mọi phụ thuộc hàm không tầm thường `X → Y`, `X` phải là superkey. BCNF hữu ích khi 3NF vẫn để lại bất thường do các khóa ứng viên chồng lấn. Một số phép tách thành BCNF có thể làm khó việc bảo toàn trực tiếp mọi phụ thuộc hàm bằng ràng buộc trong từng bảng; vì vậy ở mức nền tảng cần ưu tiên nhận diện đúng quy tắc, kết quả ghép dữ liệu và khả năng bảo vệ ràng buộc trước khi đẩy tối đa dạng chuẩn.
+**BCNF** is stricter: for every non-trivial functional dependency `X → Y`, `X` must be a superkey. BCNF helps when 3NF leaves anomalies across overlapping candidate keys. Some BCNF decompositions make it harder to preserve all functional dependencies directly with per-table constraints; at the foundational level, prioritize identifying rules, clean join reconstruction, and enforceable constraints before pushing normalization to extremes.
 
-## 6. Lược đồ PostgreSQL đã chuẩn hóa
+## 6. Normalized PostgreSQL Schema
 
-Sau đây là lược đồ minh họa có khóa kỹ thuật ổn định, ràng buộc mã nghiệp vụ trong phạm vi tenant và các khóa ngoại ghép để chặn liên kết chéo tenant.
+Below is an illustrative schema featuring stable technical keys, tenant-scoped business key uniqueness, and composite foreign keys blocking cross-tenant links.
 
 ```sql
 CREATE TABLE tenants (
@@ -273,33 +273,33 @@ CREATE INDEX idx_lines_tenant_product
     ON order_lines (tenant_id, product_id);
 ```
 
-Lược đồ minh họa một phương án cụ thể, **không phải công thức duy nhất**.
+This schema illustrates one concrete approach, **not the only formula**.
 
-- `orders.order_id` là PK đơn cho đường tham chiếu nội bộ. `UNIQUE (tenant_id, order_no)` giữ đúng phạm vi duy nhất của số đơn nghiệp vụ.
-- `customers` và `products` giữ tên hiện hành tại một nơi. `orders` chỉ giữ `customer_id`; `order_lines` chỉ giữ `product_id`.
-- `order_lines.quantity` và `order_lines.sold_unit_price` thuộc riêng giao dịch đã xảy ra, không được suy ra từ trạng thái danh mục hôm nay.
-- `order_lines.tenant_id` có vẻ lặp với `orders.tenant_id` nhưng được giữ để **ràng buộc trực tiếp** rằng cả đơn và sản phẩm đều thuộc tenant của dòng đơn. Hai `UNIQUE (tenant_id, id)` trong bảng cha tuy dư về tính duy nhất do ID đã là PK, vẫn cần thiết cho các FK ghép trong PostgreSQL.
-- Khóa `PRIMARY KEY (order_id, line_no)` đảm bảo một đơn không có hai dòng mang cùng thứ tự. Những đơn của tenant khác có thể có cùng `line_no` mà không xung đột.
-- PostgreSQL tạo chỉ mục hỗ trợ PK và UNIQUE, nhưng **không tự tạo mọi chỉ mục trên cột ở phía tham chiếu FK**. Các index được bổ sung theo mẫu truy vấn/kiểm tra FK cần đo thực tế; thêm index cũng làm tăng chi phí ghi.
+- `orders.order_id` is a single-column PK for internal references. `UNIQUE (tenant_id, order_no)` preserves the uniqueness scope of business order numbers.
+- `customers` and `products` hold current names in one place. `orders` holds only `customer_id`; `order_lines` holds only `product_id`.
+- `order_lines.quantity` and `order_lines.sold_unit_price` belong exclusively to the transaction that occurred, rather than being derived from today's catalog state.
+- `order_lines.tenant_id` appears redundant alongside `orders.tenant_id`, yet is retained to **directly constrain** that both the order and the product belong to the line's tenant. The `UNIQUE (tenant_id, id)` constraints on parent tables, though redundant for uniqueness since `id` is already PK, are required by PostgreSQL for composite foreign keys.
+- `PRIMARY KEY (order_id, line_no)` ensures one order cannot have two lines with the same sequence number. Orders from other tenants can reuse the same `line_no` without conflict.
+- PostgreSQL creates indexes backing PK and UNIQUE constraints, yet **does not automatically create all indexes on child FK referencing columns**. Indexes added for query patterns or FK checks should be measured; extra indexes also add write overhead.
 
-Với dữ liệu nhiều tenant, ngay cả khi khóa ngoại đã bảo đảm không gắn nhầm khách hoặc sản phẩm, lớp Java/API vẫn phải **xác thực người dùng và kiểm tra quyền truy cập** trên tenant/bản ghi. Ràng buộc toàn vẹn không thay thế kiểm soát quyền.
+With multi-tenant data, even after foreign keys prevent cross-tenant customer or product links, the Java/API layer must still **authenticate users and verify authorization** on the tenant and record. Integrity constraints do not replace access control.
 
-### 6.1. So sánh trách nhiệm của các ràng buộc
+### 6.1. Comparing Constraint Responsibilities
 
-| Ràng buộc | Bảo vệ điều gì? | Không tự bảo vệ điều gì? |
+| Constraint | What Does It Protect? | What Does It Not Automatically Protect? |
 | --- | --- | --- |
-| `PRIMARY KEY (order_id, line_no)` | Duy nhất và khác NULL cho cặp khóa dòng | Khách hàng nào được phép xem đơn |
-| `UNIQUE (tenant_id, order_no)` | Một số đơn không trùng trong một tenant | Mọi tenant phải dùng cùng quy tắc số đơn |
-| `FOREIGN KEY (tenant_id, customer_id)` | Khách được gắn vào đơn tồn tại trong đúng tenant | Đơn đã thanh toán hay chưa |
-| `NOT NULL` | Trường bắt buộc phải có giá trị | Giá trị có đúng nội dung nghiệp vụ hay không |
-| `CHECK (quantity > 0)` | Số lượng là số nguyên dương | Tồn kho còn đủ để bán hay không |
-| Transaction | Nhóm thay đổi có ranh giới commit/rollback của database | Tự động đảm bảo nhất quán giữa các database độc lập |
+| `PRIMARY KEY (order_id, line_no)` | Uniqueness and non-NULL for line key pairs | Which customer may view the order |
+| `UNIQUE (tenant_id, order_no)` | No duplicate order numbers within a tenant | That all tenants follow the same order-number format |
+| `FOREIGN KEY (tenant_id, customer_id)` | Attached customer exists in the exact same tenant | Whether the order has been paid |
+| `NOT NULL` | Required field carries a value | Whether the value is business-accurate |
+| `CHECK (quantity > 0)` | Quantity is a positive integer | Whether inventory has enough stock to sell |
+| Transaction | Group of changes with DB commit/rollback boundary | Automatic consistency across independent databases |
 
-Để giữ tồn kho không âm khi nhiều giao dịch cùng mua, phải bổ sung cơ chế kiểm soát đồng thời thích hợp (ví dụ cập nhật có điều kiện, khóa hàng, giao dịch và xử lý xung đột). Chuẩn hóa lược đồ tự nó không giải quyết mọi race condition.
+To keep inventory non-negative when multiple transactions buy concurrently, add appropriate concurrency controls (conditional updates, row locks, transactions, and conflict handling). Schema normalization alone does not solve race conditions.
 
-## 7. Ghép dữ liệu đúng bằng JOIN
+## 7. Reassembling Data Properly with JOINs
 
-Sau khi tách bảng, màn hình chi tiết đơn hàng cần kết hợp những sự thật liên quan:
+After splitting tables, an order-details screen combines related facts:
 
 ```sql
 SELECT
@@ -327,9 +327,9 @@ WHERE o.tenant_id = ?
 ORDER BY l.line_no;
 ```
 
-Dấu `?` ở đây là placeholder của **JDBC**, phải gắn tham số bằng prepared statement. Các điều kiện JOIN bao gồm tenant để đường truy vấn cũng phản ánh phạm vi dữ liệu. `JOIN` loại đơn không có dòng; nếu giao diện phải hiển thị cả đơn rỗng thì cân nhắc `LEFT JOIN` và logic đọc kết quả phù hợp.
+The `?` placeholders belong to **JDBC** and must be bound via prepared statements. JOIN conditions include `tenant_id` so query paths reflect tenant scope too. `JOIN` excludes orders with zero lines; if the UI must display empty orders, consider `LEFT JOIN` and matching read-mapping logic.
 
-Repository Java minh họa (Java 17+, PostgreSQL JDBC driver, `Connection` được truyền từ tầng quản lý vòng đời):
+Illustrative Java repository (Java 17+, PostgreSQL JDBC driver, `Connection` passed from a lifecycle-managing layer):
 
 ```java
 import java.math.BigDecimal;
@@ -398,72 +398,72 @@ public final class OrderDetailsRepository {
 }
 ```
 
-Đây là **đọc dữ liệu đã chuẩn hóa** bằng một câu SQL, thay vì:
+This **reads normalized data** in a single SQL query instead of:
 
-1. Lấy đơn.
-2. Lặp qua từng dòng để hỏi sản phẩm.
-3. Lặp thêm để hỏi tên khách hoặc dữ liệu liên quan.
+1. Fetching the order.
+2. Looping over lines to query each product.
+3. Looping again to fetch customer names or related fields.
 
-Cách thứ hai dễ tạo hiện tượng **N+1 queries**: một truy vấn ban đầu kéo theo rất nhiều truy vấn nhỏ, mỗi truy vấn chịu độ trễ mạng. ORM như JPA/Hibernate cũng có thể gặp N+1 nếu cấu hình lazy loading và các màn hình đọc không được xem xét. Có thể giải quyết bằng JOIN thích hợp, batch fetch, projection hoặc các truy vấn chuyên biệt; không phải vì đã chuẩn hóa thì phải gọi database một lần cho mỗi thực thể.
+The second pattern causes **N+1 queries**: one initial query triggers many tiny follow-up queries, each paying network latency. ORMs like JPA/Hibernate can also suffer N+1 issues if lazy loading and read screens are overlooked. Solve them with proper JOINs, batch fetching, projections, or dedicated queries; normalization does not mean issuing one database round-trip per entity.
 
-Cần theo dõi kế hoạch truy vấn bằng `EXPLAIN (ANALYZE, BUFFERS)` trên môi trường thử nghiệm và dữ liệu đại diện. Index phục vụ tra cứu số đơn và dòng theo đơn giúp truy vấn này, nhưng không phải mọi JOIN nhiều bảng đều chậm; chi phí phụ thuộc số hàng, độ chọn lọc, thống kê và kế hoạch của database.
+Inspect execution plans with `EXPLAIN (ANALYZE, BUFFERS)` in test environments using representative data. Indexes for order-number lookup and order lines help this query, and not all multi-table JOINs are slow; cost depends on row counts, selectivity, statistics, and the database planner.
 
-## 8. Chuẩn hóa không có nghĩa “không bao giờ lặp dữ liệu”
+## 8. Normalization Does Not Mean "Never Duplicate Data"
 
-Một nguyên tắc thực tế: **nếu dữ liệu được sao chép, phải xác định bản sao phản ánh cùng một sự thật hay một sự thật khác về thời gian/trạng thái**.
+A practical principle: **whenever data is copied, clarify whether the copy represents the exact same fact or a distinct fact in time or state**.
 
-### 8.1. Bản chụp lịch sử là thông tin nghiệp vụ độc lập
+### 8.1. Historical Snapshots Are Independent Business Facts
 
-Danh mục sản phẩm có thể đổi giá từ 1.500.000 lên 1.700.000. Một đơn đã thanh toán ở giá 1.500.000 không thể tính lại theo giá mới.
+A product catalog may raise a price from 1,500,000 to 1,700,000. An order already paid at 1,500,000 cannot be recalculated at the new price.
 
 ```text
-products.catalog_unit_price  = 1.700.000  (giá hiện hành)
-order_lines.sold_unit_price  = 1.500.000  (giá của giao dịch)
+products.catalog_unit_price  = 1.700.000  (current price)
+order_lines.sold_unit_price  = 1.500.000  (transaction price)
 ```
 
-Đây là **hai sự thật khác nhau**, không phải lỗi chuẩn hóa phải xóa đi. Tương tự, hóa đơn có thể cần giữ địa chỉ giao hàng, tên người mua hoặc thuế suất *tại thời điểm phát hành*. Nếu ứng dụng cần giữ lịch sử chính xác, hãy mô hình hóa snapshot hoặc bảng phiên bản với thời điểm hiệu lực, thay vì dựa hoàn toàn vào thông tin hiện hành.
+These are **two distinct facts**, not a normalization mistake to remove. Likewise, an invoice may need to retain the shipping address, buyer name, or tax rate *at issuance time*. When accurate history is required, model snapshots or effective-dated version tables rather than relying solely on current state.
 
-### 8.2. Dữ liệu tổng hợp hoặc bảng đọc được nhân bản có chủ đích
+### 8.2. Aggregated Data or Intentionally Replicated Read Tables
 
-Một trang quản trị truy vấn thống kê hàng triệu đơn thường xuyên có thể cần:
+An admin dashboard querying statistics across millions of orders frequently may need:
 
-- Bảng tổng hợp số lượng/giá trị bán theo ngày và tenant.
-- Materialized view hoặc bảng projection được cập nhật từ luồng sự kiện.
-- Cache cho thông tin ít thay đổi.
-- Kho phân tích riêng cho truy vấn tổng hợp hoặc báo cáo phức tạp.
+- Daily summary tables of sales counts/amounts per tenant.
+- Materialized views or projection tables updated from an event stream.
+- Caches for infrequently changing reference data.
+- A separate analytics store for heavy aggregations or complex reporting.
 
-Khi đó, quan trọng là quy ước rõ **nguồn dữ liệu có thẩm quyền**, độ trễ chấp nhận được, cách cập nhật bản sao, retry, idempotency và tác vụ sửa lệch (*reconciliation*). Cần biết bản sao là nhất quán ngay trong transaction hay chỉ **nhất quán sau một khoảng trễ**.
+When doing so, establish the **authoritative source**, acceptable staleness, update strategy, retries, idempotency, and *reconciliation* jobs. Know whether copies are transactionally consistent immediately or **eventually consistent**.
 
-### 8.3. Quyết định dựa trên số đo
+### 8.3. Deciding Based on Measurements
 
-| Ưu tiên | Thiết kế nền tảng nên chọn | Khi nào xem xét nhân bản? |
+| Priority | Default Foundational Design | When to Consider Replication? |
 | --- | --- | --- |
-| Tính đúng đắn và dễ bảo trì | Chuẩn hóa dữ liệu gốc, ràng buộc ở database | Khi đường đọc đã có vấn đề hiệu năng đo được |
-| Màn hình tra cứu một đơn | JOIN các bảng chủ và dòng đơn | Khi SLA không đáp ứng dù truy vấn/index đã tối ưu |
-| Báo cáo theo tháng trên dữ liệu lớn | Có thể sử dụng nhóm truy vấn hoặc hệ phân tích | Bảng tổng hợp/materialized view thường phù hợp |
-| Thông tin cần đóng băng lịch sử | Lưu snapshot có ý nghĩa riêng | Không coi snapshot là dữ liệu trùng cần xóa |
-| Tải ghi rất cao, dữ liệu phân tán | Xem xét mô hình lưu trữ và ranh giới transaction | Projection theo truy vấn, chấp nhận trade-off nhất quán |
+| Correctness and maintainability | Normalize source data, enforce DB constraints | When read paths exhibit measured performance issues |
+| Single-order detail screen | JOIN master and line tables | When SLAs miss even after query/index tuning |
+| Monthly reports over large datasets | May use summary queries or analytics store | Summary tables / materialized views often fit |
+| Data requiring frozen history | Store snapshots with independent meaning | Do not treat snapshots as redundant duplicates to purge |
+| Very high write load, distributed data | Evaluate storage model and transaction boundaries | Query-tailored projections, accepting consistency trade-offs |
 
-**Ngược lại, quá chuẩn hóa cũng có chi phí.** Chia mỗi thuộc tính nhỏ thành một bảng làm tăng JOIN, khó đọc schema và tăng công sức vận hành mà không hẳn loại bỏ một bất thường thực tế. Mức chuẩn hóa phù hợp phải gắn với **phụ thuộc dữ liệu và nhu cầu sử dụng**, không phải số bảng càng nhiều càng tốt.
+**Conversely, over-normalization also has costs.** Splitting every minor attribute into its own table multiplies JOINs, complicates schemas, and increases operational overhead without eliminating real anomalies. Choose normalization depth based on **data dependencies and usage patterns**, not table count.
 
-## 9. Tính đúng đắn của phép tách bảng
+## 9. Correctness of Table Decomposition
 
-Sau khi tách một bảng thành nhiều quan hệ, cần kiểm tra hai tiêu chí:
+After splitting a table into multiple relations, check two criteria:
 
-1. **Ghép không mất mát (lossless join):** việc nối lại theo khóa đúng phải khôi phục được các bộ dữ liệu có ý nghĩa ban đầu, không sinh bản ghi “ảo” hoặc làm mất tổ hợp hợp lệ.
-2. **Bảo toàn phụ thuộc (dependency preservation):** các quy tắc quan trọng có thể được kiểm tra bằng ràng buộc trên những quan hệ đã tách, nếu có thể, tránh phải JOIN nhiều bảng mỗi lần kiểm tra.
+1. **Lossless join:** joining back on the proper keys must reconstruct the original meaningful tuples without generating spurious "phantom" rows or losing valid combinations.
+2. **Dependency preservation:** important rules can be enforced via constraints on the decomposed relations where possible, avoiding multi-table JOINs on every check.
 
-Ví dụ tách `orders` ra khỏi `order_lines` dựa vào phụ thuộc `(tenant_id, order_no) → ordered_at, customer_code`. Khi lưu khóa liên kết chính xác và đặt FK, dữ liệu dòng đơn vẫn tìm lại đúng thông tin đầu đơn.
+For example, separating `orders` from `order_lines` relies on `(tenant_id, order_no) → ordered_at, customer_code`. Storing proper linking keys and FKs lets line items accurately trace back to header information.
 
-Một cách tách **sai** là chỉ giữ `customer_name` ở dòng đơn rồi ghép lại theo tên để tìm khách hàng. Hai khách có thể trùng tên, nên phép JOIN có thể tạo nhiều kết quả giả. Hãy dùng khóa ổn định `customer_id` và ràng buộc tham chiếu.
+A **wrong** split stores only `customer_name` on order lines and joins by name to locate the customer. Two customers can share a name, causing the JOIN to fabricate false matches. Always use stable keys like `customer_id` and referential constraints.
 
-Một lỗi khác là bỏ `tenant_id` khi mã chỉ duy nhất trong tenant: JOIN theo `order_no` có thể ghép đơn của tenant `T1` với dòng đơn tenant `T2`. Điều kiện JOIN phải dựa trên khóa và phạm vi duy nhất đã thiết kế.
+Another mistake is omitting `tenant_id` when codes are only unique per tenant: joining on `order_no` alone could match tenant `T1`'s order with tenant `T2`'s order lines. Join predicates must align with the designed keys and uniqueness scopes.
 
-**Các ràng buộc không tạo ra quy tắc nghiệp vụ từ hư không.** Ví dụ `FOREIGN KEY` bảo đảm tham chiếu tồn tại nhưng không tự chứng minh giá bán lịch sử hợp lệ, số lượng hàng thực có trong kho, hoặc mỗi đơn được thanh toán đúng một lần.
+**Constraints do not invent business rules out of thin air.** For instance, `FOREIGN KEY` guarantees a referenced row exists, yet does not prove historical sale prices are valid, warehouse stock is sufficient, or each order is paid exactly once.
 
-## 10. Quan hệ nhiều-nhiều và chuẩn hóa
+## 10. Many-to-Many Relationships and Normalization
 
-Một mối quan hệ nhiều-nhiều, ví dụ sinh viên và khóa học, thường cần **bảng kết hợp**:
+A many-to-many relationship, such as students and courses, typically uses a **junction table**:
 
 ```sql
 CREATE TABLE students (
@@ -484,15 +484,15 @@ CREATE TABLE enrollments (
 );
 ```
 
-Bảng `enrollments` biểu diễn **sự thật “học viên này ghi danh khóa học này”**; `enrolled_at` thuộc về quan hệ đó. Không nên tạo các cột `course_1`, `course_2` trong `students` hay nhét chuỗi danh sách mã khóa học vào một cột rồi mất khả năng đặt FK trực tiếp.
+`enrollments` represents the **fact "this student enrolled in this course"**; `enrolled_at` belongs to that relationship. Never create `course_1`, `course_2` columns in `students` or pack comma-separated course IDs into a single column, forfeiting direct FKs.
 
-Nếu người học được phép ghi danh nhiều lần cho cùng khóa trong các kỳ học khác nhau, `(student_id, course_id)` **không còn đủ** làm khóa. Thêm một `term_id` hoặc `enrollment_id`, tùy quy tắc, và bổ sung unique constraint để chặn trường hợp trùng trong cùng kỳ.
+If students can enroll in the same course multiple times across different terms, `(student_id, course_id)` is **no longer sufficient** as the key. Add `term_id` or `enrollment_id` per business rules, and add a unique constraint to block duplicates within the same term.
 
-Thiết kế khóa phụ thuộc vào ý nghĩa của dữ liệu; không chọn khóa chỉ từ một vài bản ghi mẫu.
+Key design depends on data semantics; never pick keys from a few sample records alone.
 
-## 11. Chuẩn hóa, giao dịch và kiểm soát đồng thời
+## 11. Normalization, Transactions, and Concurrency Control
 
-Tách bảng làm phát sinh trường hợp một thao tác nghiệp vụ cần ghi vào **nhiều bảng**. Ví dụ tạo một đơn gồm đầu đơn và ba dòng hàng:
+Splitting tables means a single business operation must write to **multiple tables**. For example, creating an order header and three lines:
 
 ```text
 BEGIN
@@ -503,54 +503,54 @@ BEGIN
 COMMIT
 ```
 
-Trong PostgreSQL, các câu ghi này nên nằm trong **một transaction** nếu nghiệp vụ không cho phép đơn chỉ tồn tại với một phần dòng sản phẩm. Nếu xảy ra lỗi trước commit, thực hiện rollback thay vì để một nửa thay đổi được ghi bền vững.
+In PostgreSQL, these writes belong in **one transaction** whenever the business forbids persisting a partial order missing some lines. If an error occurs before commit, roll back rather than persisting half an operation.
 
-Với JDBC, cần có lớp điều phối transaction kiểm soát `Connection`, `setAutoCommit(false)`, `commit()`, `rollback()` và đóng tài nguyên đúng cách; repository chỉ thực hiện phần truy cập dữ liệu được giao. Một phương thức riêng lẻ trả `order_id` không đồng nghĩa transaction đã commit.
+In JDBC, a transaction coordinator should manage `Connection`, `setAutoCommit(false)`, `commit()`, `rollback()`, and proper resource closing; repositories simply run assigned data-access statements. A standalone method returning `order_id` does not mean the transaction committed.
 
-Những ràng buộc sau vẫn cần cho tính đúng đắn dưới ghi đồng thời:
+These constraints remain vital for correctness under concurrent writes:
 
-- `UNIQUE (tenant_id, order_no)` chặn hai request tạo cùng mã đơn trong một tenant ngay cả khi cả hai đều đã đọc thấy “chưa có”.
-- `FOREIGN KEY` chặn tham chiếu đến khách hoặc sản phẩm không tồn tại trong phạm vi đã khai báo.
-- `CHECK` chặn những giá trị không hợp lệ ở mức từng hàng, chẳng hạn số lượng âm.
-- Các bất biến liên quan **nhiều hàng**, chẳng hạn “tồn kho không được âm” hoặc “chỉ một chỗ ngồi được bán”, cần thiết kế khóa/giao dịch/cập nhật có điều kiện hoặc ràng buộc phù hợp. Chuẩn hóa không giải quyết thay.
+- `UNIQUE (tenant_id, order_no)` blocks two requests creating the same order number in a tenant even when both read "not found."
+- `FOREIGN KEY` prevents references to non-existent customers or products within the declared scope.
+- `CHECK` rejects invalid row-level values, such as negative quantities.
+- Invariants involving **multiple rows**, such as "stock cannot go negative" or "only one seat sold," still need locking/transactions/conditional updates or specialized constraints. Normalization does not replace them.
 
-Nếu client bị timeout sau khi gửi thao tác tạo, có thể giao dịch đã commit hoặc chưa; không nên tạo bản ghi mới vô hạn khi retry. Dùng **idempotency key** ổn định, unique constraint và chiến lược trả kết quả thống nhất để ngăn lặp ý định nghiệp vụ. Đây là trách nhiệm của thiết kế đường ghi, không phụ thuộc số lượng bảng.
+If a client times out after sending a create request, the transaction may or may not have committed; never spawn endless new records on retry. Use a stable **idempotency key**, unique constraints, and a consistent response strategy to prevent duplicating business intent. This is write-path design responsibility regardless of table count.
 
-## 12. Chuyển từ bảng thô sang schema chuẩn hóa
+## 12. Migrating from a Raw Table to a Normalized Schema
 
-Một hệ thống đang vận hành không thể chỉ xóa bảng cũ rồi tạo bảng mới. Có thể tiến hành theo các giai đoạn:
+A live system cannot simply drop the old table and build new ones. Proceed in phases:
 
-1. **Xác định phụ thuộc thực sự:** làm rõ phạm vi tenant, khóa sản phẩm, mã khách, mã đơn, dữ liệu lịch sử và trường nào được phép thay đổi.
-2. **Kiểm kê chất lượng dữ liệu:** tìm cùng mã khách nhưng nhiều tên, dòng đơn trùng số, sản phẩm có SKU mâu thuẫn hoặc khóa ngoại thiếu.
-3. **Tạo bảng và ràng buộc mới:** triển khai schema với PK/UNIQUE/FK/CHECK; xây dựng kế hoạch index và thời điểm kiểm tra dữ liệu.
-4. **Backfill có đối soát:** nạp tenant, khách, sản phẩm trước; ánh xạ sang ID ổn định; sau đó nạp đơn và dòng đơn. Không tự gộp hai thực thể khác nhau chỉ vì trùng tên hiển thị.
-5. **Chuyển đường ghi:** có thể cần giai đoạn tương thích/dual-write hoặc phát sự kiện thay đổi để đồng bộ dữ liệu mới; xác định rõ nguồn chân lý, thứ tự và cách phục hồi.
-6. **Chuyển đường đọc:** đổi repository/API sang JOIN từ bảng mới; đo độ trễ và số lượng truy vấn; kiểm tra những đơn có nhiều dòng và có bản ghi lịch sử.
-7. **Kiểm tra trước khi loại bỏ đường cũ:** so sánh số đơn, số dòng, tổng giá trị theo đơn, bản ghi thiếu khóa và sai tenant. Hoàn tất backup, rollback plan và cutover trước khi bỏ bảng cũ.
+1. **Confirm true dependencies:** clarify tenant scope, product keys, customer codes, order numbers, historical snapshots, and which fields may mutate.
+2. **Audit data quality:** look for one customer code with multiple names, duplicate line numbers, conflicting product SKUs, or missing foreign keys.
+3. **Create new tables and constraints:** deploy schemas with PK/UNIQUE/FK/CHECK; plan indexes and validation timing.
+4. **Backfill with reconciliation:** load tenants, customers, and products first; map to stable IDs; then load orders and lines. Never blindly merge two distinct entities just because display names match.
+5. **Switch write paths:** you may need a compatibility/dual-write period or change-event stream; define the source of truth, ordering, and recovery rules clearly.
+6. **Switch read paths:** move repositories/APIs to JOIN the new tables; measure latency and query counts; test orders with many lines and historical records.
+7. **Verify before retiring legacy paths:** compare order counts, line counts, order totals, missing keys, and tenant mismatches. Complete backups, rollback plans, and cutover before dropping legacy tables.
 
-**Không chỉ so sánh số lượng hàng.** Hai lược đồ có thể có cùng tổng số đơn nhưng sai ánh xạ khách, sai giá bán hoặc thiếu dòng của một đơn. Cần kiểm tra các bất biến nghiệp vụ qua nhiều mức, có ngưỡng sai lệch rõ ràng và cách điều tra.
+**Do not compare row counts alone.** Two schemas can share identical order counts while having wrong customer mappings, wrong prices, or missing order lines. Verify business invariants at multiple levels with explicit discrepancy thresholds and investigation procedures.
 
-Thêm `UNIQUE` có thể thất bại nếu dữ liệu cũ có trùng. Thêm `FOREIGN KEY` có thể thất bại nếu có dữ liệu mồ côi. Trên bảng lớn, tạo index hay xác minh ràng buộc có thể ảnh hưởng đến truy vấn/khóa tùy hệ quản trị. Cần dùng khả năng DDL trực tuyến của database khi thích hợp, chạy thử với tải đại diện và theo dõi hiệu năng sau chuyển đổi.
+Adding `UNIQUE` can fail on legacy duplicates. Adding `FOREIGN KEY` can fail on orphan records. On large tables, building indexes or validating constraints can affect queries/locks depending on the DBMS. Use online DDL capabilities where supported, test under representative load, and monitor performance post-cutover.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Quan niệm | Vấn đề | Cách hiểu đúng |
+| Misconception | Problem | Accurate Understanding |
 | --- | --- | --- |
-| “Càng ít bảng càng nhanh” | Bảng rộng lặp dữ liệu và tăng bất thường cập nhật | Xem mẫu truy vấn, dung lượng và ràng buộc trước |
-| “Chuẩn hóa là tách mọi cột thành bảng riêng” | Tạo JOIN phức tạp mà không giải quyết phụ thuộc nào | Tách theo khóa, phụ thuộc và ý nghĩa thực thể |
-| “Có primary key là đủ toàn vẹn” | Không bảo vệ mã nghiệp vụ hoặc tham chiếu chéo tenant | Bổ sung UNIQUE, FK, CHECK, NOT NULL thích hợp |
-| “Giá hiện hành nên thay thế giá lúc bán” | Làm sai lịch sử đơn hàng | Lưu snapshot giao dịch hoặc phiên bản giá |
-| “JOIN luôn gây chậm” | Phụ thuộc index, chọn lọc và kế hoạch thực thi | Benchmark, tối ưu đường đọc trước khi nhân bản |
-| “Unique constraint thay được idempotency” | ID/mã mới vẫn có thể biểu diễn yêu cầu lặp | Thiết kế idempotency key và hợp đồng retry |
-| “Chỉ cần kiểm tra trùng ở Java” | Hai transaction có thể cùng vượt kiểm tra | Ràng buộc unique tại database và xử lý lỗi |
-| “1NF cấm JSON trong mọi trường hợp” | Nhầm thuộc tính có miền giá trị với nhu cầu truy vấn | Chọn kiểu theo mô hình và quy tắc cần bảo vệ |
-| “Mọi bản sao dữ liệu đều sai” | Bỏ mất bản chụp lịch sử hoặc bảng đọc cần thiết | Phân biệt snapshot độc lập và dữ liệu nhân bản |
+| "Fewer tables are always faster" | Wide tables duplicate facts and invite update anomalies | Check query patterns, sizes, and constraints first |
+| "Normalization means putting every column in its own table" | Creates complex JOINs without solving real dependencies | Split by keys, dependencies, and entity semantics |
+| "A primary key provides full integrity" | Leaves business codes and cross-tenant links unprotected | Add appropriate UNIQUE, FK, CHECK, NOT NULL |
+| "Current price should replace sold price" | Corrupts order history | Store transaction snapshots or price versions |
+| "JOINs are always slow" | Depends on indexes, selectivity, and execution plans | Benchmark and tune reads before replicating data |
+| "Unique constraints replace idempotency" | Newly generated IDs/codes can still represent retried requests | Design idempotency keys and retry contracts |
+| "Checking duplicates in Java is enough" | Two transactions can both pass the check | Enforce unique constraints at the DB and handle errors |
+| "1NF forbids JSON in all cases" | Confuses domain attributes with query requirements | Pick types based on data model and rules to enforce |
+| "All data duplication is wrong" | Loses essential historical snapshots or read projections | Distinguish independent snapshots from replicated views |
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercises
 
-### Bài 1 — Nhận diện phụ thuộc
+### Exercise 1 — Identifying Dependencies
 
-Một bảng chứa:
+A table contains:
 
 ```text
 school_id, class_code, class_name,
@@ -558,61 +558,61 @@ student_id, student_name, enrollment_year,
 teacher_id, teacher_name
 ```
 
-Giả sử:
+Assume:
 
-- `(school_id, class_code)` xác định một lớp trong một trường.
-- `student_id` định danh học viên toàn hệ thống.
-- Một học viên có thể học nhiều lớp qua các năm.
-- Giáo viên được phân công cho lớp có thể thay đổi theo năm.
+- `(school_id, class_code)` identifies a class within a school.
+- `student_id` identifies a student system-wide.
+- A student can attend multiple classes across years.
+- The teacher assigned to a class can change from year to year.
 
-Hãy trả lời:
+Answer:
 
-1. Những phụ thuộc hàm nào phải được xác nhận trước khi tách bảng?
-2. Những thuộc tính nào thuộc về học viên, lớp, giáo viên và **quan hệ ghi danh/phân công**?
-3. Nếu mỗi học viên chỉ được ghi danh một lần trong mỗi lớp mỗi năm, ràng buộc duy nhất nào phù hợp?
-4. Vì sao chỉ lưu `teacher_name` trong bảng lớp làm thay đổi giáo viên khó kiểm soát?
-5. Nếu cần biết giáo viên của lớp ở **năm trước**, nên dùng snapshot hay bảng phân công có thời điểm hiệu lực?
+1. Which functional dependencies must be confirmed before decomposing tables?
+2. Which attributes belong to student, class, teacher, and the **enrollment/assignment relationship**?
+3. If each student can enroll at most once per class per year, what unique constraint fits?
+4. Why does storing only `teacher_name` in the class table make teacher changes hard to manage?
+5. If you must know who taught a class **last year**, should you use a snapshot or an effective-dated assignment table?
 
-**Gợi ý:** xem `students(student_id, student_name)`, `classes(class_id, school_id, class_code, class_name)`, `teachers(teacher_id, teacher_name)`, `enrollments(student_id, class_id, enrollment_year)` và một quan hệ phân công giáo viên theo lớp/năm. Nếu quy tắc cho phép, đặt `UNIQUE (student_id, class_id, enrollment_year)`. Các quy tắc lịch sử cần mô hình hóa theo thời gian, thay vì ghi đè tên hoặc ID giáo viên và mất thông tin cũ.
+**Hint:** consider `students(student_id, student_name)`, `classes(class_id, school_id, class_code, class_name)`, `teachers(teacher_id, teacher_name)`, `enrollments(student_id, class_id, enrollment_year)`, and a class/year teacher-assignment relation. If rules allow, add `UNIQUE (student_id, class_id, enrollment_year)`. Historical rules should be modeled over time instead of overwriting teacher names or IDs and losing past records.
 
-### Bài 2 — Sửa thiết kế bảng đơn hàng
+### Exercise 2 — Fixing an Order Table Design
 
-Bảng đầu vào:
+Input table:
 
 ```text
 order_no | customer_email | customer_name | sku_list | qty_list | current_price_list
 ```
 
-Yêu cầu:
+Requirements:
 
-- Một khách có thể đặt nhiều đơn.
-- Cùng email có thể xuất hiện trong nhiều tenant.
-- Giá hiện hành của sản phẩm có thể thay đổi sau khi bán.
-- Đơn có thể chứa nhiều sản phẩm; mỗi sản phẩm có thể xuất hiện trong nhiều đơn.
+- A customer can place many orders.
+- The same email can appear across multiple tenants.
+- A product's current price can change after purchase.
+- An order can contain many products; each product can appear in many orders.
 
-Hãy đề xuất các bảng và khóa. Sau đó giải thích cách tránh bốn lỗi: email trùng giữa tenant, giá lịch sử thay đổi, xóa đơn làm mất khách và hai request tạo cùng số đơn.
+Propose tables and keys. Then explain how to prevent four bugs: cross-tenant email collisions, historical price drift, deleting an order erasing a customer, and two requests creating the same order number.
 
-**Đáp án gợi ý:** tách `customers`, `products`, `orders`, `order_lines` và `tenants` khi cần. Dùng `UNIQUE (tenant_id, email)` nếu email là bắt buộc và được chuẩn hóa theo chính sách, `UNIQUE (tenant_id, order_no)` cho số đơn và FK cho các quan hệ. Dòng đơn giữ `sold_unit_price`; cơ chế transaction và kiểm tra unique ngăn ghi sai khi đồng thời. Nếu email có thể trùng hoặc thay đổi theo quy tắc thực tế, chọn customer ID ổn định làm khóa tham chiếu thay vì khóa theo email.
+**Suggested answer:** separate `customers`, `products`, `orders`, `order_lines`, and `tenants` as needed. Use `UNIQUE (tenant_id, email)` if email is required and normalized per policy, `UNIQUE (tenant_id, order_no)` for order numbers, and FKs for relationships. Order lines preserve `sold_unit_price`; transactions and uniqueness checks stop concurrent bad writes. If emails can collide or change in practice, choose a stable customer ID as the referencing key rather than keying on email.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một bảng có PK đơn nhưng chứa cả `customer_id` và `customer_name` hiện hành có chắc đã chuẩn hóa tới 3NF chưa? Vì sao?
-2. Với PK `(order_id, line_no)`, `ordered_at` chỉ phụ thuộc `order_id`. Dấu hiệu này liên quan trực tiếp đến dạng chuẩn nào?
-3. Vì sao phép ghép hai bảng theo một tên hiển thị không đảm bảo khôi phục đúng dữ liệu gốc?
-4. Vì sao `UNIQUE (tenant_id, order_no)` khác với `UNIQUE (order_no)`?
-5. Tại sao lưu `sold_unit_price` trên dòng đơn không nhất thiết là dữ liệu lặp sai?
-6. Khi nào bạn nên xem xét bảng tổng hợp thay vì thêm nhiều JOIN vào báo cáo toàn hệ thống?
+1. Is a table with a single-column PK holding both `customer_id` and current `customer_name` automatically in 3NF? Why or why not?
+2. Given PK `(order_id, line_no)`, `ordered_at` depends only on `order_id`. Which normal form does that directly relate to?
+3. Why does joining two tables by display name fail to guarantee faithful reconstruction of source data?
+4. Why does `UNIQUE (tenant_id, order_no)` differ from `UNIQUE (order_no)`?
+5. Why is storing `sold_unit_price` on an order line not necessarily harmful duplication?
+6. When should you consider a summary table instead of adding more JOINs to a system-wide report?
 
-## 15. Checklist trước khi chốt schema
+## 15. Pre-Freeze Schema Checklist
 
-- Các phụ thuộc hàm xuất phát từ **quy tắc nghiệp vụ được xác nhận**, không suy đoán từ vài dòng dữ liệu mẫu.
-- Mỗi bảng có khóa phù hợp; quan hệ một-nhiều và nhiều-nhiều được biểu diễn rõ.
-- Cột nào thuộc thông tin hiện hành, cột nào là snapshot lịch sử hoặc phiên bản đã được phân biệt.
-- PK, UNIQUE, FK, NOT NULL và CHECK bảo vệ được các bất biến có thể kiểm tra ở database.
-- Phạm vi tenant, giá trị NULL, chính sách xóa và cập nhật khóa tham chiếu được định nghĩa rõ.
-- Đường đọc phổ biến có kế hoạch JOIN, index và phân trang phù hợp; đã cân nhắc tránh N+1 ở Java/ORM.
-- Đường ghi nhiều bảng nằm trong transaction đúng ranh giới nghiệp vụ, có xử lý lỗi và retry/idempotency khi cần.
-- Bản dữ liệu nhân bản có nguồn thẩm quyền, quy tắc cập nhật, giám sát độ trễ và đối soát.
-- Chuyển đổi schema có kế hoạch backfill, kiểm tra dữ liệu lịch sử, triển khai tương thích và rollback.
+- Functional dependencies come from **confirmed business rules**, not guesses from a handful of sample rows.
+- Every table has appropriate keys; one-to-many and many-to-many relationships are modeled cleanly.
+- Columns holding current state are clearly separated from historical snapshots or versions.
+- PK, UNIQUE, FK, NOT NULL, and CHECK protect invariants enforceable in the database.
+- Tenant scope, NULL semantics, and referential delete/update policies are explicitly defined.
+- Common read paths have suitable JOINs, indexes, and pagination; Java/ORM N+1 pitfalls are addressed.
+- Multi-table write paths run in transactions with proper business boundaries, error handling, and retry/idempotency where needed.
+- Replicated read data has an authoritative source, update rules, lag monitoring, and reconciliation.
+- Schema changes include backfill plans, historical data validation, compatible rollout, and rollback plans.
 
-**Điểm cốt lõi:** chuẩn hóa giúp tách các sự thật theo đúng nơi chúng thuộc về, để thay đổi một khách hàng, sản phẩm hay đơn hàng không buộc sửa nhiều bản sao không kiểm soát. Khi đi cùng ràng buộc, transaction và truy vấn được thiết kế tốt, nó là nền tảng để ứng dụng Java duy trì dữ liệu bền vững, nhất quán và dễ phát triển.
+**Core takeaway:** normalization places each fact in its rightful home so updating a customer, product, or order does not require chasing uncontrolled copies. Paired with well-designed constraints, transactions, and queries, it forms the foundation for Java applications to keep persistent data consistent and maintainable.

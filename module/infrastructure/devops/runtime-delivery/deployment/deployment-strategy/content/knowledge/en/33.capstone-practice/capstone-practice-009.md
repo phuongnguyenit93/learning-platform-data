@@ -1,76 +1,76 @@
-# Triển khai theo vòng trên nhiều nhóm và dừng chiến dịch khi một nhóm lỗi
+# Rolling Out in Rings Across Multiple Groups and Halting the Campaign When One Group Fails
 
-**Chương: Thực hành tổng hợp**
+**Chapter: Capstone Practice**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. Capstone này kết hợp việc lựa chọn Recreate, Rolling Update, Blue-Green và Canary với điều phối một chiến dịch phát hành qua nhiều nhóm workload, cluster, region hoặc cohort người dùng. Người học phải chuẩn bị release, xác định thứ tự rollout, triển khai từng vòng, kiểm tra sức khỏe và business signal, rồi dừng toàn chiến dịch ngay khi một nhóm không đạt gate.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module. This capstone combines selecting among Recreate, Rolling Update, Blue-Green, and Canary with orchestrating a release campaign across multiple workload groups, clusters, regions, or user cohorts. Learners prepare a release, define rollout order, deploy ring by ring, validate health and business signals, and halt the entire campaign immediately when any group fails a gate.
 
-Một chiến dịch nhiều nhóm không chỉ là chạy cùng một lệnh nhiều lần. Các nhóm có thể khác nhau về tải, capacity, dependency, traffic routing, data locality và khả năng phục hồi. Nếu một nhóm phát hiện lỗi, hệ thống điều phối phải ngăn nhóm tiếp theo bắt đầu, chặn việc tăng exposure ở các nhóm đang triển khai, thu thập trạng thái thực tế và áp dụng quyết định containment phù hợp.
+A multi-group campaign is more than running the same command multiple times. Groups may differ in load, capacity, dependencies, traffic routing, data locality, and recoverability. When one group detects a fault, the orchestration system must block the next group from starting, freeze exposure increases in active groups, collect actual state, and apply an appropriate containment decision.
 
-**Dừng chiến dịch** có nghĩa là ngừng mọi tiến triển mới của release campaign và đưa các nhóm đang chạy về trạng thái an toàn đã định nghĩa. Nó không tự động có nghĩa là rollback mọi nhóm đã triển khai. Rollback phạm vi nào phải dựa trên phạm vi lỗi, tính tương thích dữ liệu và trạng thái thực tế của từng nhóm.
+**Halting the campaign** means stopping all further progression of the release campaign and bringing active groups to a defined safe state. It does not automatically mean rolling back every already-deployed group. Rollback scope must follow failure scope, data compatibility, and the actual state of each group.
 
-## 1. Mục tiêu capstone
+## 1. Capstone Objectives
 
-Sau bài thực hành, người học có thể:
+After this exercise, learners can:
 
-- Lập kế hoạch phát hành một artifact tới nhiều nhóm theo thứ tự và giới hạn concurrency.
-- Chọn deployment strategy phù hợp cho từng nhóm theo downtime, risk, capacity và recovery.
-- Xây dựng campaign state machine với checkpoint và trạng thái có thể truy vết.
-- Định nghĩa health gate, business gate, sample size và observation window cho từng nhóm.
-- Dừng toàn chiến dịch khi một nhóm lỗi, kể cả khi pipeline runner hoặc một controller bị gián đoạn.
-- Ngăn nhóm mới bắt đầu và ngăn wave tiếp theo tăng traffic sau lệnh halt.
-- Xử lý request, connection, worker, queue và migration đang chạy tại thời điểm dừng.
-- Quyết định rollback một nhóm hay toàn bộ các nhóm đã triển khai.
-- Bảo đảm image, config, schema và event compatibility trong toàn bộ campaign.
-- Đối chiếu kết quả, thời gian dừng, thời gian phục hồi và evidence sau diễn tập.
+- Plan a single artifact release across multiple groups with ordering and concurrency limits.
+- Select an appropriate deployment strategy per group based on downtime, risk, capacity, and recovery.
+- Build a campaign state machine with checkpoints and traceable states.
+- Define health gates, business gates, sample sizes, and observation windows per group.
+- Halt the entire campaign when one group fails, even if a pipeline runner or controller is interrupted.
+- Prevent new groups from starting and block subsequent waves from increasing traffic after a halt command.
+- Handle in-flight requests, connections, workers, queues, and migrations at halt time.
+- Decide whether to roll back one group or all deployed groups.
+- Maintain image, config, schema, and event compatibility across the entire campaign.
+- Reconcile results, halt duration, recovery duration, and evidence after drills.
 
-## 2. Bối cảnh bài tập
+## 2. Exercise Context
 
-Một dịch vụ `catalog-api` chuẩn bị phát hành phiên bản `4.9.0` tới nhiều môi trường và nhóm người dùng. Release thay đổi logic tìm kiếm, cache key và một phần API response. Có worker nền cập nhật search index. Các nhóm production nằm ở nhiều cluster/region; một số dùng chung database và message broker.
+A `catalog-api` service is preparing to release version `4.9.0` across multiple environments and user groups. The release modifies search logic, cache keys, and parts of API responses. Background workers update the search index. Production groups span multiple clusters/regions; some share databases and message brokers.
 
-Release team cần triển khai theo vòng để giới hạn blast radius. Campaign có các nhóm:
+The release team must roll out in rings to bound blast radius. Campaign groups:
 
-| Nhóm | Phạm vi | Mục tiêu | Strategy minh họa |
+| Group | Scope | Goal | Illustrative Strategy |
 |---|---|---|---|
-| G0 | Staging và internal users | Xác minh artifact, config, smoke test | Blue-Green |
-| G1 | Nhóm tenant thử nghiệm nhỏ | Quan sát traffic thật ở tỷ lệ thấp | Canary |
-| G2 | Production cluster A | Kiểm chứng rollout trên một cluster | Rolling Update |
-| G3 | Production cluster B | Cutover có pool dự phòng | Blue-Green |
-| G4 | Các cluster/tenant còn lại | Mở rộng sau khi các vòng trước đạt | Rolling Update theo wave |
+| G0 | Staging and internal users | Verify artifact, config, smoke tests | Blue-Green |
+| G1 | Small pilot tenant group | Observe live traffic at low share | Canary |
+| G2 | Production cluster A | Validate rollout on one cluster | Rolling Update |
+| G3 | Production cluster B | Cutover with standby pool | Blue-Green |
+| G4 | Remaining clusters/tenants | Expand after prior rings pass | Waved Rolling Update |
 
-Các tên nhóm và tỷ lệ traffic là dữ liệu lab. Trong môi trường thật, owner phải xác định cohort, region, tenant, cluster và data residency chính xác. Không đưa dữ liệu cá nhân vào campaign manifest.
+Group names and traffic percentages are lab data. In real environments, owners must define exact cohorts, regions, tenants, clusters, and data residency. Never put personal data into campaign manifests.
 
-## 3. Phân biệt campaign, ring, group và wave
+## 3. Distinguishing Campaign, Ring, Group, and Wave
 
-Các khái niệm cần thống nhất trước khi thiết kế orchestration:
+Standardize these concepts before designing orchestration:
 
-- **Campaign:** toàn bộ chiến dịch phát hành của một release ID tới một tập nhóm.
-- **Ring:** tầng rollout theo mức độ rủi ro, thường đi từ internal/test tới production rộng hơn.
-- **Group:** một đơn vị có thể triển khai và đánh giá độc lập, ví dụ cluster, region, tenant cohort hoặc node pool.
-- **Wave:** một đợt triển khai hoặc tăng traffic bên trong một group.
-- **Checkpoint:** trạng thái đã được ghi nhận bằng evidence, cho phép quyết định tiếp tục, giữ hoặc rollback.
-- **Promotion:** quyết định cho phép chuyển sang wave/group kế tiếp.
-- **Global halt:** trạng thái dừng tiến triển toàn campaign khi có lỗi hoặc tín hiệu không đủ tin cậy.
+- **Campaign:** the complete release effort for one release ID across a set of groups.
+- **Ring:** a risk-tiered rollout stage, typically moving from internal/test toward broader production.
+- **Group:** an independently deployable and evaluable unit, such as a cluster, region, tenant cohort, or node pool.
+- **Wave:** a batch deployment or traffic-ramp step inside a group.
+- **Checkpoint:** a state backed by recorded evidence allowing a proceed, hold, or rollback decision.
+- **Promotion:** the decision authorizing transition to the next wave/group.
+- **Global halt:** stopping progression across the entire campaign when failures or untrustworthy signals occur.
 
-Không trộn ring với group. Một ring có thể chứa nhiều group, nhưng phải đặt giới hạn số group chạy đồng thời. Nếu campaign cần dừng khi bất kỳ group nào lỗi, policy phải áp dụng ở cấp campaign chứ không chỉ ở từng pipeline riêng lẻ.
+Do not conflate rings with groups. A ring can contain multiple groups, yet concurrency limits must cap how many groups run simultaneously. If a campaign must stop when any group fails, enforce that policy at the campaign level rather than inside isolated per-group pipelines.
 
-## 4. Nguyên tắc điều phối chiến dịch
+## 4. Campaign Orchestration Principles
 
-Một campaign đáng tin cậy cần các nguyên tắc sau:
+A reliable campaign follows these principles:
 
-1. **One release identity:** tất cả group triển khai cùng artifact digest và release metadata đã phê duyệt.
-2. **Ordered progression:** group chỉ bắt đầu khi prerequisite và promotion gate của vòng trước đạt.
-3. **Bounded concurrency:** giới hạn số group/wave chạy đồng thời để không vượt capacity và khả năng giám sát.
-4. **Fail-fast:** một group có hard failure sẽ kích hoạt global halt.
-5. **No implicit rollback:** halt không tự động xóa hoặc rollback mọi workload; quyết định recovery được thực hiện theo policy.
-6. **Idempotent control:** gửi lại halt/pause không tạo trạng thái sai hoặc thao tác lặp nguy hiểm.
-7. **Observed state wins:** trước resume/rollback phải đọc trạng thái thực từ cluster, routing và dependency, không chỉ tin pipeline log.
-8. **Evidence before promotion:** không promote khi health, business hoặc telemetry gate là UNKNOWN/STALE.
+1. **One release identity:** all groups deploy the exact same approved artifact digest and release metadata.
+2. **Ordered progression:** a group starts only once prerequisites and prior ring promotion gates pass.
+3. **Bounded concurrency:** limit concurrent groups/waves to stay within capacity and monitoring bandwidth.
+4. **Fail-fast:** a hard failure in one group triggers a global halt.
+5. **No implicit rollback:** halting does not auto-delete or roll back every workload; recovery decisions follow policy.
+6. **Idempotent control:** resending halt/pause creates no invalid states or dangerous duplicate actions.
+7. **Observed state wins:** before resuming or rolling back, read live cluster, routing, and dependency states rather than trusting pipeline logs alone.
+8. **Evidence before promotion:** never promote when health, business, or telemetry gates are UNKNOWN/STALE.
 
-Campaign controller cần có một nguồn trạng thái authoritative. Pipeline, Kubernetes controller, GitOps controller và routing controller có thể cập nhật trạng thái riêng; campaign coordinator phải đối chiếu chúng trước khi tiến triển.
+The campaign controller needs a single authoritative state store. Pipelines, Kubernetes controllers, GitOps controllers, and routing controllers may report separate statuses; the campaign coordinator must reconcile them before advancing.
 
-## 5. Campaign state machine
+## 5. Campaign State Machine
 
-State machine mẫu:
+Sample state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -97,74 +97,74 @@ stateDiagram-v2
     REJECTED --> [*]
 ~~~
 
-Các trạng thái có ý nghĩa:
+State meanings:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| DRAFT | Kế hoạch đang được chuẩn bị |
-| VALIDATING | Kiểm tra artifact, config, group, capacity và policy |
-| READY | Đủ điều kiện bắt đầu |
-| RUNNING | Campaign đang tiến triển |
-| PROMOTING | Đánh giá gate và quyết định mở group/wave kế tiếp |
-| HALTING | Đã phát lệnh halt, đang chặn dispatch và đối soát workload đang chạy |
-| HALTED | Không còn tiến triển mới; trạng thái active đã được xác minh hoặc đánh dấu UNKNOWN |
-| RECOVERY_DECISION | Owner chọn resume, rollback hoặc abort |
-| RESUMING | Tiếp tục từ checkpoint sau khi gate được chạy lại |
-| ROLLING_BACK | Thực hiện recovery đã được phê duyệt |
-| VERIFYING_RECOVERY | Xác minh traffic, workload, data và business state |
-| COMPLETED | Tất cả group đã đạt promotion/final gate |
-| ABORTED | Campaign kết thúc mà không tiếp tục rollout |
+| DRAFT | Plan under preparation |
+| VALIDATING | Checking artifacts, configs, groups, capacity, and policy |
+| READY | Eligible to start |
+| RUNNING | Campaign progressing |
+| PROMOTING | Evaluating gates and authorizing the next group/wave |
+| HALTING | Halt issued; blocking new dispatches and reconciling active workloads |
+| HALTED | Zero new progression; active states verified or marked UNKNOWN |
+| RECOVERY_DECISION | Owner chooses resume, roll back, or abort |
+| RESUMING | Continuing from checkpoint after re-running gates |
+| ROLLING_BACK | Executing approved recovery |
+| VERIFYING_RECOVERY | Verifying traffic, workloads, data, and business state |
+| COMPLETED | All groups passed promotion/final gates |
+| ABORTED | Campaign terminated without further rollout |
 
-Không chuyển từ HALTING sang HALTED chỉ vì pipeline trả về thành công. Phải xác nhận không có group mới được dispatch, controller không tự tăng wave và các workload đang chạy đã được xử lý hoặc đánh dấu rõ trạng thái chưa xác định.
+Never transition from HALTING to HALTED merely because a pipeline returned success. Confirm zero new groups were dispatched, controllers are not auto-advancing waves, and active workloads have been handled or explicitly marked undetermined.
 
-## 6. Thiết kế group và thứ tự rollout
+## 6. Group Design and Rollout Ordering
 
-Group nên được chia theo ranh giới có thể quan sát và kiểm soát:
+Groups should align with observable, controllable boundaries:
 
-- Cluster hoặc region có health signal độc lập.
-- Tenant cohort có thể định tuyến riêng.
-- Node pool hoặc workload pool có capacity riêng.
-- Business domain có blast radius và owner rõ ràng.
+- Clusters or regions with independent health signals.
+- Separately routable tenant cohorts.
+- Node pools or workload pools with dedicated capacity.
+- Business domains with clear blast radius and owners.
 
-Tiêu chí chọn thứ tự:
+Ordering criteria:
 
-- Bắt đầu từ group ít rủi ro và dễ phục hồi.
-- Chọn group có traffic đủ đại diện để kiểm chứng.
-- Không đặt tất cả group phụ thuộc cùng một database vào một wave nếu có thể tránh.
-- Giới hạn số region/cluster bị thay đổi đồng thời.
-- Đưa group có dependency đặc biệt hoặc data residency riêng vào wave có owner phù hợp.
-- Có thể dừng giữa các ring mà không để dependency ở trạng thái không tương thích.
+- Start with low-risk, easily recoverable groups.
+- Include groups with representative enough traffic for validation.
+- Avoid putting all groups sharing one database into the same wave where possible.
+- Limit how many regions/clusters change simultaneously.
+- Place groups with special dependencies or data residency into waves with matching owners.
+- Allow stopping between rings without leaving dependencies in an incompatible state.
 
-Ví dụ thứ tự:
+Example ordering:
 
-| Ring | Group | Exposure mục tiêu | Điều kiện để bắt đầu |
+| Ring | Group | Target Exposure | Start Condition |
 |---|---|---:|---|
-| 0 | G0 staging/internal | Synthetic và internal | Artifact/config/security gates |
-| 1 | G1 tenant thử nghiệm | 1–5% | G0 đạt smoke và data checks |
-| 2 | G2 cluster A | Theo traffic của cluster | G1 đạt observation window |
-| 3 | G3 cluster B | Cutover sau warm-up | G2 đạt và capacity đủ |
-| 4 | G4 các group còn lại | Tăng theo wave | G3 đạt và campaign owner promote |
+| 0 | G0 staging/internal | Synthetic and internal | Artifact/config/security gates |
+| 1 | G1 pilot tenants | 1–5% | G0 passes smoke and data checks |
+| 2 | G2 cluster A | Cluster traffic | G1 passes observation window |
+| 3 | G3 cluster B | Cutover after warm-up | G2 passes and capacity suffices |
+| 4 | G4 remaining groups | Wave ramp-up | G3 passes and campaign owner promotes |
 
-Tỷ lệ exposure phải được định nghĩa theo cách routing thực sự hoạt động. 5% request ở gateway không đồng nghĩa 5% job queue, database write hoặc internal service traffic.
+Exposure ratios must reflect how routing actually behaves. 5% of requests at the gateway does not equal 5% of background queue jobs, database writes, or internal service-to-service traffic.
 
-## 7. Chọn strategy riêng cho từng group
+## 7. Selecting Strategies per Group
 
-Không bắt buộc mọi group dùng cùng một strategy. Cần thống nhất artifact và release objective, nhưng strategy có thể thay đổi theo điều kiện group.
+Not every group must use the same strategy. Unify the artifact and release objective, while adapting the strategy to each group's constraints.
 
-| Điều kiện group | Strategy có thể chọn | Lý do |
+| Group Condition | Candidate Strategy | Rationale |
 |---|---|---|
-| Staging có thể dừng và dựng lại | Recreate | Đơn giản, phù hợp kiểm thử có maintenance |
-| Stateless service, readiness tốt, có surge | Rolling Update | Thay Pod theo đợt và giới hạn unavailable |
-| Có spare capacity và cần cutover nhanh | Blue-Green | Chuẩn bị pool mới trước khi chuyển traffic |
-| Cần quan sát Candidate trên traffic thật | Canary | Giới hạn exposure và tăng theo wave |
-| Worker có ordering/lease phức tạp | Staged consumer rollout | Điều khiển group/partition ownership riêng |
-| Schema chưa tương thích mixed-version | Chưa promote | Phải xử lý expand-contract trước |
+| Staging can stop and rebuild | Recreate | Simple, suits test environments with maintenance |
+| Stateless service, solid readiness, surge headroom | Rolling Update | Replaces Pods in batches with bounded unavailability |
+| Spare capacity available and fast cutover needed | Blue-Green | Prepares new pool before switching traffic |
+| Need to observe Candidate under live traffic | Canary | Limits exposure and ramps by waves |
+| Workers with complex ordering/leases | Staged consumer rollout | Controls group/partition ownership explicitly |
+| Schema lacks mixed-version compatibility | Do not promote | Must resolve expand-contract first |
 
-Mỗi group phải ghi strategy, routing mechanism, rollback target, capacity reserve và owner. Không đổi strategy giữa campaign mà không tạo checkpoint và cập nhật plan đã phê duyệt.
+Each group must document its strategy, routing mechanism, rollback target, capacity reserve, and owner. Never switch a group's strategy mid-campaign without creating a checkpoint and updating the approved plan.
 
-## 8. Campaign manifest và release metadata
+## 8. Campaign Manifest and Release Metadata
 
-Ví dụ cấu hình campaign minh họa:
+Illustrative campaign configuration:
 
 ~~~yaml
 apiVersion: delivery.example.io/v1
@@ -207,75 +207,75 @@ spec:
       strategy: blue-green
 ~~~
 
-Đây là schema giả định để minh họa khái niệm, không phải CRD Kubernetes chuẩn. Khi triển khai thật, chuyển các field thành cấu hình được hệ thống orchestration hỗ trợ.
+This is a hypothetical schema illustrating concepts, not a standard Kubernetes CRD. In real implementations, translate fields into configs supported by your orchestration platform.
 
-Manifest cần lưu:
+The manifest must store:
 
-- Release ID và image digest bất biến.
-- Config/Secret reference version, không chứa secret plaintext.
-- Database schema và event schema version.
-- Danh sách group, ring, thứ tự và owner.
-- Strategy và traffic/routing policy theo group.
-- Health/business gates và observation window.
-- Max concurrency và failure policy.
-- Rollback target và data recovery reference.
-- Campaign timeout, halt reason và approval record.
+- Release ID and immutable image digest.
+- Config/Secret reference versions (no plaintext secrets).
+- Database schema and event schema versions.
+- Group list, rings, ordering, and owners.
+- Strategy and per-group traffic/routing policies.
+- Health/business gates and observation windows.
+- Max concurrency and failure policy.
+- Rollback targets and data recovery references.
+- Campaign timeout, halt reason, and approval records.
 
-## 9. Promotion gate cho từng group
+## 9. Per-Group Promotion Gates
 
-Một group chỉ được promote khi tất cả gate bắt buộc đạt:
+A group promotes only when all mandatory gates pass:
 
-| Gate | Evidence | Điều kiện |
+| Gate | Evidence | Condition |
 |---|---|---|
-| Artifact | Image digest, signature/provenance | Đúng release đã duyệt |
-| Config | Config revision và secret reference | Đúng version, không lộ secret |
-| Capacity | Ready replicas, node headroom, dependency quota | Đủ cho tải và rollback |
-| Health | Startup/readiness/restart | Trong ngưỡng |
-| Traffic | Actual route weight/request share | Đúng kế hoạch |
-| SLI | Availability, error, p95/p99 | Đạt ngưỡng trong observation window |
-| Business | Synthetic transaction và business invariant | Thành công |
-| Async | Queue lag, oldest age, in-flight, DLQ | Trong SLA |
-| Data | Schema/event compatibility và reconciliation | Không có sai lệch |
-| Telemetry | Freshness, coverage, sample count | Đủ tin cậy |
-| Recovery | Rollback target và RTO | Có thể thực hiện |
+| Artifact | Image digest, signature/provenance | Matches approved release |
+| Config | Config revision and secret references | Correct version, zero leaked secrets |
+| Capacity | Ready replicas, node headroom, dependency quotas | Sufficient for load and rollback |
+| Health | Startup/readiness/restarts | Within thresholds |
+| Traffic | Actual route weights/request share | Matches plan |
+| SLI | Availability, errors, p95/p99 | Within thresholds across observation window |
+| Business | Synthetic transactions and business invariants | Succeeding |
+| Async | Queue lag, oldest age, in-flight, DLQ | Within SLA |
+| Data | Schema/event compatibility and reconciliation | Zero divergence |
+| Telemetry | Freshness, coverage, sample count | Sufficiently trustworthy |
+| Recovery | Rollback target and RTO | Executable |
 
-Gate có các trạng thái PASS, FAIL, UNKNOWN, STALE hoặc INCONCLUSIVE. Chỉ PASS mới cho phép promotion. UNKNOWN/STALE không được coi là lỗi đã khắc phục; phải giữ campaign ở trạng thái hold cho đến khi có evidence mới.
+Gates carry states PASS, FAIL, UNKNOWN, STALE, or INCONCLUSIVE. Only PASS authorizes promotion. UNKNOWN/STALE must never be treated as cleared errors; keep the campaign on hold until fresh evidence arrives.
 
-## 10. Định nghĩa failure policy và ngưỡng dừng
+## 10. Defining Failure Policies and Halt Thresholds
 
-Campaign cần phân biệt hard failure, soft warning và tín hiệu không đủ tin cậy.
+Campaigns must distinguish hard failures, soft warnings, and untrustworthy signals.
 
-| Loại | Ví dụ | Hành động |
+| Type | Examples | Action |
 |---|---|---|
-| Hard failure | Data corruption, duplicate charge, security incident, business invariant fail | Kích hoạt global halt ngay |
-| SLO failure | Error/latency vượt hard threshold trong số cửa sổ liên tiếp đã định | Global halt |
-| Capacity failure | Pod Pending, OOM/restart hoặc dependency saturation vượt ngưỡng | Halt group/campaign theo policy |
-| Async failure | Oldest message age vượt SLA, DLQ tăng bất thường | Halt promotion và điều tra |
-| Soft warning | Metric xấu hơn baseline nhưng chưa vượt hard limit | Giữ wave, tăng quan sát |
-| Unknown/stale | Metrics mất, sample quá ít hoặc telemetry collector stale | Không promote; hold và khôi phục evidence |
+| Hard failure | Data corruption, duplicate charges, security incident, business invariant fail | Trigger global halt immediately |
+| SLO failure | Errors/latency exceed hard threshold across consecutive defined windows | Global halt |
+| Capacity failure | Pending Pods, OOM/restarts, or dependency saturation above threshold | Halt group/campaign per policy |
+| Async failure | Oldest message age breaches SLA, DLQ spikes abnormally | Halt promotion and investigate |
+| Soft warning | Metrics worse than baseline yet below hard limit | Hold wave, increase observation |
+| Unknown/stale | Missing metrics, low samples, or stale telemetry collectors | Do not promote; hold and restore evidence |
 
-Ví dụ ngưỡng lab: error rate Candidate cao hơn 2% trong hai cửa sổ 5 phút, p95 vượt 300 ms trong hai cửa sổ, hoặc synthetic transaction thất bại liên tiếp. Các giá trị phải được hiệu chỉnh theo SLO, traffic và business criticality của service.
+Illustrative lab thresholds: Candidate error rate above 2% across two 5-minute windows, p95 above 300 ms across two windows, or consecutive synthetic transaction failures. Values must be calibrated to each service's SLO, traffic, and business criticality.
 
-Một hard failure như dữ liệu sai hoặc side effect trùng lặp có thể kích hoạt halt ngay, không chờ hết metric window. Không dùng một threshold chung cho mọi service.
+Hard failures like bad data or duplicate side effects can trigger an immediate halt without waiting for a metric window to finish. Never apply one generic threshold across all services.
 
-## 11. Global halt: dừng chiến dịch ở tất cả nhóm
+## 11. Global Halt: Stopping the Campaign Across All Groups
 
-Khi một group lỗi:
+When one group fails:
 
-1. Ghi nhận failure event với campaign ID, group ID, release ID và timestamp.
-2. Chuyển campaign sang HALTING bằng thao tác nguyên tử hoặc cơ chế compare-and-set.
-3. Ngăn scheduler dispatch group/wave mới.
-4. Gửi halt signal đến các pipeline/controller đang hoạt động.
-5. Ngăn promotion và tăng traffic ở mọi group.
-6. Đưa Candidate exposure của group lỗi về trạng thái an toàn theo policy.
-7. Xử lý request/connection/job đang in-flight.
-8. Đọc trạng thái thực tế từ từng group và routing controller.
-9. Ghi group nào đã halt, group nào còn đang reconcile hoặc UNKNOWN.
-10. Chỉ chuyển HALTED khi không còn tiến triển mới và trạng thái active đã được đối soát.
+1. Log a failure event with campaign ID, group ID, release ID, and timestamp.
+2. Transition the campaign to HALTING atomically or via compare-and-set.
+3. Block the scheduler from dispatching new groups/waves.
+4. Send halt signals to active pipelines/controllers.
+5. Freeze promotions and traffic ramps across all groups.
+6. Bring the failing group's Candidate exposure to a safe state per policy.
+7. Handle in-flight requests, connections, and jobs.
+8. Read actual state from each group and routing controller.
+9. Record which groups halted, which are reconciling, and which are UNKNOWN.
+10. Transition to HALTED only once zero new progression exists and active states are reconciled.
 
-Nếu có nhiều group cùng báo lỗi gần như đồng thời, chỉ một transition đầu tiên cần thắng để ghi halt reason chính; các failure event còn lại vẫn được lưu làm evidence. Không được bỏ mất lỗi thứ hai vì nó có thể cho thấy blast radius rộng hơn.
+If multiple groups report failures nearly simultaneously, only the first transition wins to set the primary halt reason; subsequent failure events are still saved as evidence. Never discard the second failure because it may reveal a wider blast radius.
 
-Pseudocode minh họa cho coordinator:
+Illustrative coordinator pseudocode:
 
 ~~~text
 on_group_failure(event):
@@ -302,336 +302,336 @@ on_group_failure(event):
     reconcile_actual_state(event.campaign_id, generation)
 ~~~
 
-Đây là logic minh họa, không phải API của một sản phẩm cụ thể. Việc gửi halt signal có thể thất bại hoặc timeout; coordinator phải retry idempotently, đọc actual state và giữ group ở UNKNOWN cho đến khi có xác nhận. Không chuyển sang HALTED chỉ vì đã gửi hết lệnh.
+This is illustrative logic, not a product API. Sending halt signals can fail or time out; the coordinator must retry idempotently, read actual state, and keep groups in UNKNOWN until confirmed. Never enter HALTED merely because dispatch calls finished sending.
 
-## 12. Halt campaign không đồng nghĩa rollback toàn bộ
+## 12. Halting a Campaign Does Not Mean Rolling Back Everything
 
-Sau global halt, nhóm cần phân loại trạng thái từng group:
+After a global halt, classify each group's state:
 
-| Trạng thái group khi halt | Xử lý ban đầu |
+| Group State at Halt | Initial Action |
 |---|---|
-| Chưa bắt đầu | Giữ PLANNED, không dispatch |
-| Đang preflight | Dừng trước khi tạo workload nếu an toàn |
-| Candidate đã tạo, traffic 0% | Giữ hoặc cleanup theo policy, không promote |
-| Đang rollout/traffic shift | Dừng wave tiếp theo, reconcile route và workload |
-| Đã promote và healthy | Giữ trạng thái hiện tại, không tiếp tục campaign |
-| Đã promote nhưng cùng dependency với group lỗi | Đánh giá blast radius và có thể cần global containment |
-| Trạng thái không xác định | Cô lập progression, thu thập state; không tự resume |
+| Not started | Keep PLANNED, do not dispatch |
+| In preflight | Stop before creating workloads if safe |
+| Candidate created, 0% traffic | Hold or clean up per policy, do not promote |
+| Mid-rollout/traffic shift | Halt next wave, reconcile routes and workloads |
+| Already promoted and healthy | Hold current state, do not advance campaign |
+| Already promoted, shares dependency with failing group | Assess blast radius; may require global containment |
+| Unknown state | Block progression, gather state; never auto-resume |
 
-Rollback từng group có thể đủ nếu lỗi chỉ nằm ở một cohort và dữ liệu/dependency được cô lập. Nếu lỗi nằm trong artifact chung, schema chung hoặc dependency dùng chung, nhiều group đã promote có thể bị ảnh hưởng và cần rollback/roll-forward toàn campaign.
+Per-group rollback may suffice when the bug is isolated to one cohort with isolated data/dependencies. If the fault lies in a shared artifact, shared schema, or shared dependency, multiple promoted groups may be impacted and require campaign-wide rollback or roll-forward.
 
-Không tự động rollback mọi group chỉ vì một group fail. Nhưng cũng không giữ nguyên các group đã promote nếu đã có bằng chứng lỗi ảnh hưởng toàn hệ thống. Quyết định phải có incident/release owner và evidence.
+Never auto-roll back every group just because one group failed. Equally, never leave promoted groups untouched if evidence shows system-wide impact. Decisions require an incident/release owner and evidence.
 
-## 13. Điều khiển workload đang chạy và tránh race condition
+## 13. Controlling In-Flight Workloads and Avoiding Race Conditions
 
-Lệnh halt có thể đến khi pipeline đang tạo resource, controller đang tăng replica hoặc routing đang cập nhật. Cần xử lý các race condition:
+A halt signal may arrive while a pipeline is creating resources, a controller is scaling replicas, or routing is updating. Handle these race conditions:
 
-- Group được dispatch ngay trước thời điểm campaign đổi sang HALTING.
-- Pipeline retry sau timeout và tạo lại resource.
-- Controller tự động tiếp tục vì desired state vẫn là Candidate.
-- GitOps reconcile ghi Candidate trở lại sau rollback thủ công.
-- Traffic weight đã được gửi nhưng response từ routing API bị mất.
-- Worker đang giữ lease tiếp tục ghi sau khi campaign halt.
-- Một group báo PASS trễ sau khi campaign đã HALTED.
+- A group is dispatched right before the campaign flips to HALTING.
+- A pipeline retries after a timeout and recreates resources.
+- A controller auto-continues because desired state still specifies Candidate.
+- GitOps reconciliation re-applies Candidate after a manual rollback.
+- A traffic weight update was sent, yet the routing API response was lost.
+- A worker holding a lease keeps writing after the campaign halts.
+- A group reports a delayed PASS after the campaign is already HALTED.
 
-Thiết kế an toàn:
+Safe design:
 
-- Mỗi campaign có generation/epoch tăng khi halt hoặc resume.
-- Mỗi action mang campaign ID, group ID, generation và idempotency key.
-- Controller từ chối action có generation cũ.
-- Scheduler kiểm tra campaign state ngay trước dispatch.
-- Mỗi group ghi actual state và last acknowledged action.
-- Reconcile loop đưa resource về desired state phù hợp với HALTED.
-- Event đến trễ được lưu nhưng không tự kích hoạt promotion.
+- Each campaign carries a generation/epoch that increments on halt or resume.
+- Every action carries campaign ID, group ID, generation, and an idempotency key.
+- Controllers reject actions carrying stale generations.
+- Schedulers re-check campaign state right before dispatch.
+- Each group persists actual state and last acknowledged action.
+- Reconciliation loops converge resources to a HALTED-safe desired state.
+- Late-arriving events are logged but never auto-trigger promotion.
 
-Nếu trạng thái routing chưa rõ vì timeout, đọc lại route thực tế trước khi gửi action tiếp theo. Không gửi lặp thao tác tăng/giảm weight một cách mù quáng.
+If routing state is uncertain after a timeout, read back the live route before issuing the next command. Never blindly resend weight increments or decrements.
 
-## 14. Xử lý traffic, session và connection khi halt
+## 14. Handling Traffic, Sessions, and Connections During a Halt
 
-Dừng campaign không nhất thiết làm traffic dừng. Tách rõ các thao tác:
+Halting a campaign does not necessarily halt traffic. Separate these actions:
 
-- Stop promotion: không tăng wave/group tiếp theo.
-- Freeze routing: giữ nguyên weight hiện tại.
-- Remove exposure: đặt Candidate weight về 0 nếu Candidate không an toàn.
-- Drain: ngừng nhận request mới và chờ connection đang xử lý.
-- Rollback route: chuyển traffic về Stable/Blue đã xác minh.
-- Isolate: chặn Candidate khỏi dependency hoặc egress nguy hiểm.
+- Stop promotion: do not advance to the next wave/group.
+- Freeze routing: keep current weights unchanged.
+- Remove exposure: set Candidate weight to 0 if Candidate is unsafe.
+- Drain: stop accepting new requests and wait for active connections.
+- Roll back route: switch traffic back to verified Stable/Blue.
+- Isolate: block Candidate from dangerous dependencies or egress.
 
-Với HTTP, kiểm tra keep-alive, HTTP/2, gRPC, WebSocket và sticky session. Với internal service-to-service, kiểm tra routing giữa các service. Với worker, kiểm soát consumer ownership riêng; route HTTP về 0 không dừng queue consumer.
+For HTTP, inspect keep-alives, HTTP/2, gRPC, WebSockets, and sticky sessions. For internal service-to-service traffic, verify inter-service routing. For workers, manage consumer ownership separately; zeroing HTTP weight does not stop queue consumers.
 
-Không đặt Candidate weight về 0 nếu thao tác đó làm mất khả năng hoàn tất một transaction quan trọng mà chưa có cơ chế drain. Chọn graceful shutdown, timeout và retry phù hợp.
+Never drop Candidate weight to 0 if doing so aborts critical in-flight transactions without a drain path. Align graceful shutdown, timeouts, and retries.
 
-## 15. Data compatibility, migration và shared dependency
+## 15. Data Compatibility, Migrations, and Shared Dependencies
 
-Campaign nhiều group thường dùng chung database, broker, cache hoặc event schema. Một group có thể ghi dữ liệu mà group khác đọc.
+Multi-group campaigns often share databases, brokers, caches, or event schemas. One group can write data that another group reads.
 
-Trước campaign:
+Before the campaign:
 
-- Áp dụng Expand-Contract để code cũ/mới cùng hoạt động.
-- Kiểm tra producer/consumer schema compatibility.
-- Xác định migration chạy một lần toàn hệ thống hay theo group.
-- Có lock/leader để không chạy migration trùng.
-- Backfill có checkpoint và idempotency.
-- Ghi rõ dữ liệu đã được ghi bởi version nào.
-- Kiểm tra rollback code cũ đọc được dữ liệu mới.
-- Có compensation/roll-forward/restore plan nếu không thể đảo ngược.
+- Apply Expand-Contract so old and new code work together.
+- Verify producer/consumer schema compatibility.
+- Decide whether migrations run once globally or per group.
+- Use locks/leader election so migrations never run twice.
+- Make backfills checkpointed and idempotent.
+- Track which version wrote which records.
+- Verify rollback compatibility so old code reads new data.
+- Maintain compensation, roll-forward, or restore plans for irreversible steps.
 
-Nếu một migration destructive đã chạy trên shared database, rollback riêng group có thể không an toàn dù traffic của group đó đã được chuyển về Stable. Cần đánh giá schema/data state toàn hệ thống trước khi chọn recovery.
+If a destructive migration ran on a shared database, rolling back a single group may be unsafe even after routing that group back to Stable. Assess system-wide schema/data state before picking a recovery path.
 
-Không nhân bản message production sang Candidate worker có side effect. Dùng sandbox stream, read-only consumer hoặc synthetic job khi thử.
+Never mirror production messages to Candidate workers with side effects. Use sandbox streams, read-only consumers, or synthetic jobs for testing.
 
-## 16. Capacity và concurrency giữa các group
+## 16. Capacity and Concurrency Across Groups
 
-Triển khai nhiều group đồng thời có thể làm peak resource tăng vượt mức tính cho một group:
+Running multiple groups concurrently can push peak resources beyond single-group estimates:
 
-- Node/VM capacity và quota theo region.
-- Database connection và query rate tổng.
-- Cache warm-up và memory.
-- Broker consumer, partition và lag.
-- Network egress/cross-zone.
-- Load balancer target và connection.
-- Telemetry ingestion và cardinality.
-- License và external API quota.
+- Per-region node/VM capacity and quotas.
+- Total database connections and query rates.
+- Cache warm-up and memory.
+- Broker consumers, partitions, and lag.
+- Network egress and cross-zone bandwidth.
+- Load balancer targets and connections.
+- Telemetry ingestion and cardinality.
+- Licensing and external API quotas.
 
-Một campaign nên định nghĩa:
+A campaign should define:
 
 - `maxConcurrentGroups`.
 - `maxConcurrentWavesPerGroup`.
 - Global resource budget.
-- Per-region/per-cluster capacity reserve.
-- Dependency concurrency limit.
-- Rollback reserve.
-- Thời gian warm-up và observation window.
+- Per-region/per-cluster capacity reserves.
+- Dependency concurrency limits.
+- Rollback reserves.
+- Warm-up and observation windows.
 
-Nếu tất cả group dùng chung database, giới hạn concurrency phải xét tổng connection và write load, không chỉ CPU từng cluster. Khi global halt, không tự scale tất cả Candidate về 0 nếu điều đó làm job in-flight bị mất; xử lý theo workload shutdown semantics.
+If all groups share one database, concurrency caps must account for aggregate connections and write load rather than just per-cluster CPU. During a global halt, do not blindly scale all Candidates to 0 if doing so drops in-flight jobs; follow workload shutdown semantics.
 
-## 17. Observability ở cấp group và campaign
+## 17. Observability at Group and Campaign Levels
 
-Dashboard cần drill-down từ campaign đến ring, group và version.
+Dashboards must drill down from campaign to ring, group, and version.
 
-| Cấp | Metrics/evidence |
+| Level | Metrics/Evidence |
 |---|---|
 | Campaign | State, halt reason, active groups, dispatch queue, elapsed time |
-| Ring | Group promoted/held/failed, ring observation duration |
-| Group | Desired/ready/available replicas, Pod condition, route weight |
-| Version | RPS/job rate, error, p95/p99, CPU/memory, restart |
-| Dependency | DB pool/latency, cache, broker lag, external API |
-| Business | Synthetic transaction, invariant, order/payment/search success |
-| Data | Schema version, migration state, reconciliation result |
-| Recovery | Rollback target, RTO, drain, in-flight work |
-| Telemetry | Freshness, coverage, sample count, alert delivery |
+| Ring | Groups promoted/held/failed, ring observation duration |
+| Group | Desired/ready/available replicas, Pod conditions, route weights |
+| Version | RPS/job rate, errors, p95/p99, CPU/memory, restarts |
+| Dependency | DB pool/latency, cache, broker lag, external APIs |
+| Business | Synthetic transactions, invariants, order/payment/search success |
+| Data | Schema version, migration state, reconciliation results |
+| Recovery | Rollback targets, RTO, drain, in-flight work |
+| Telemetry | Freshness, coverage, sample counts, alert delivery |
 
-Mọi metric quan trọng phải có dimension group và release/version nhưng cần kiểm soát cardinality. Không gắn user ID hoặc dữ liệu cá nhân vào label.
+Include group and release/version dimensions on key metrics while controlling cardinality. Never put user IDs or personal data into labels.
 
-Một dashboard tổng hợp có thể che một group lỗi. Promotion phải dựa trên gate riêng của group và campaign-wide gate, không chỉ nhìn average toàn campaign.
+An aggregate dashboard can hide a failing group. Promotion must rely on both group-level gates and campaign-wide gates, never solely on campaign averages.
 
-## 18. Ví dụ diễn tiến: G2 lỗi và toàn campaign phải dừng
+## 18. Example Walkthrough: G2 Fails and the Whole Campaign Halts
 
-Giả sử campaign chạy tuần tự:
+Suppose the campaign runs sequentially:
 
-| Thời điểm | Group | Trạng thái | Kết quả |
+| Time | Group | State | Outcome |
 |---|---|---|---|
-| T0 | G0 | Completed | Smoke test và synthetic pass |
-| T1 | G1 | Promoted | Canary 1% rồi 5%, đủ sample |
-| T2 | G2 | Deploying | Rolling Update cluster A |
-| T3 | G2 | Verifying | p95 vượt hard limit và error rate tăng |
-| T4 | Campaign | HALTING | Không dispatch G3/G4, freeze promotion |
-| T5 | G1 | Held | Không tăng exposure; đánh giá có cùng dependency bị ảnh hưởng không |
-| T6 | G2 | Recovery | Route/rollout được xử lý theo rollback decision |
-| T7 | Campaign | HALTED | Tất cả group đã được reconcile hoặc đánh dấu UNKNOWN |
+| T0 | G0 | Completed | Smoke tests and synthetics pass |
+| T1 | G1 | Promoted | Canary 1% then 5%, sufficient samples |
+| T2 | G2 | Deploying | Rolling Update on cluster A |
+| T3 | G2 | Verifying | p95 breaches hard limit and error rate rises |
+| T4 | Campaign | HALTING | Blocks G3/G4 dispatch, freezes promotions |
+| T5 | G1 | Held | Exposure capped; assess shared dependency impact |
+| T6 | G2 | Recovery | Route/rollout handled per rollback decision |
+| T7 | Campaign | HALTED | All groups reconciled or marked UNKNOWN |
 
-Hành động cụ thể:
+Concrete actions:
 
-1. G2 phát hiện hard SLO failure trong gate.
-2. Campaign coordinator ghi halt event và đổi state sang HALTING.
-3. Scheduler từ chối dispatch G3.
-4. G1 đang ở 5% không tự tăng lên wave tiếp theo; route được giữ hoặc giảm theo policy.
-5. G2 dừng rollout progression, Candidate exposure được freeze/withdraw nếu cần.
-6. Kiểm tra G0/G1 có dùng chung database/cache/API đang bị Candidate gây tải không.
-7. Incident owner quyết định rollback G2 hay toàn bộ group bị ảnh hưởng.
-8. Chạy recovery gate và ghi RTO.
-9. Campaign chỉ resume sau approval mới và gate fresh.
+1. G2 detects a hard SLO failure in its gate.
+2. Campaign coordinator logs the halt event and moves state to HALTING.
+3. Scheduler rejects dispatching G3.
+4. G1 at 5% does not advance to the next wave; route is held or reduced per policy.
+5. G2 halts rollout progression, freezing/withdrawing Candidate exposure if required.
+6. Check whether G0/G1 share the database/cache/API overloaded by Candidate.
+7. Incident owner decides whether to roll back G2 alone or all affected groups.
+8. Run recovery gates and record RTO.
+9. Campaign resumes only after fresh approvals and fresh gates.
 
-Nếu G2 lỗi do bug chỉ xảy ra ở cluster A nhưng G1 healthy và isolated, có thể rollback G2 rồi giữ G1 ở trạng thái đã biết an toàn. Nếu lỗi do schema migration chung hoặc shared dependency, phải xem xét tất cả group đã promote.
+If G2 failed due to a cluster-A-specific bug while G1 stays healthy and isolated, G2 can roll back while G1 remains in a known-safe state. If the failure stems from a shared schema migration or shared dependency, all promoted groups must be evaluated.
 
-## 19. Ma trận quyết định rollback theo phạm vi
+## 19. Scope-Based Rollback Decision Matrix
 
-| Nguyên nhân | Phạm vi có thể xử lý | Điều kiện |
+| Root Cause | Possible Scope | Condition |
 |---|---|---|
-| Candidate config sai riêng một group | Rollback group | Config/secret scope riêng, không ảnh hưởng group khác |
-| Node/zone failure riêng một group | Failover hoặc rollback group | Shared service và data còn healthy |
-| Bug trong artifact chung | Có thể rollback mọi group đã nhận artifact | Version cũ tương thích dữ liệu hiện tại |
-| Schema migration destructive | Không rollback code mù quáng | Chọn roll-forward, compensation hoặc restore |
-| Shared database overload do Candidate | Global containment, có thể rollback nhiều group | Kiểm tra connection/query load và data state |
-| Security issue trong image/dependency | Halt toàn campaign và cô lập các group | Phạm vi exposure và credential cần đánh giá |
-| Telemetry của một group stale | Hold campaign | Khôi phục evidence trước promotion |
-| Duplicate/lost job ở worker group | Dừng consumer và reconcile dữ liệu | Ack/lease/idempotency/side effect đã được kiểm tra |
+| Bad Candidate config in one group | Group rollback | Scoped config/secret, zero cross-group impact |
+| Single-group node/zone failure | Group failover or rollback | Shared services and data remain healthy |
+| Bug in shared artifact | May roll back all groups running artifact | Old version compatible with current data |
+| Destructive schema migration | Never roll back code blindly | Choose roll-forward, compensation, or restore |
+| Shared DB overload from Candidate | Global containment; may roll back multiple groups | Inspect connection/query load and data state |
+| Security issue in image/dependency | Halt entire campaign and isolate groups | Assess exposure and credential scope |
+| Stale telemetry in one group | Hold campaign | Restore evidence before promotion |
+| Duplicate/lost jobs in worker group | Stop consumers and reconcile data | Verify ack/lease/idempotency/side effects |
 
-Phạm vi rollback là quyết định dựa trên dependency graph và data compatibility. “Một group fail” luôn kích hoạt halt theo fail-fast policy, nhưng không tự động xác định phạm vi rollback.
+Rollback scope is a decision driven by the dependency graph and data compatibility. "One group fails" always triggers a global halt under fail-fast policy, yet does not automatically dictate rollback scope.
 
-## 20. Runbook global halt khi một group lỗi
+## 20. Global Halt Runbook When One Group Fails
 
-**Bước 1 – Xác nhận failure**
+**Step 1 – Confirm Failure**
 
-- Ghi campaign ID, release ID, group ID và timestamp.
-- Xác định hard failure, SLO failure hay telemetry UNKNOWN.
-- Lưu dashboard, alert, log và event có liên quan.
+- Record campaign ID, release ID, group ID, and timestamp.
+- Determine hard failure, SLO failure, or telemetry UNKNOWN.
+- Capture relevant dashboards, alerts, logs, and events.
 
-**Bước 2 – Kích hoạt global halt**
+**Step 2 – Trigger Global Halt**
 
-- Chuyển campaign state sang HALTING.
-- Ngăn dispatch group/wave mới.
-- Gửi halt signal đến pipeline và rollout controller.
-- Ngăn promotion/traffic increase ở các group khác.
-- Ghi nhận action ID và generation.
+- Transition campaign state to HALTING.
+- Block dispatch of new groups/waves.
+- Send halt signals to pipelines and rollout controllers.
+- Block promotions/traffic increases in other groups.
+- Record action ID and generation.
 
-**Bước 3 – Reconcile từng group**
+**Step 3 – Reconcile Each Group**
 
-- Group chưa chạy: giữ PLANNED.
-- Group đang chạy: dừng progression và kiểm tra workload.
-- Group đang exposure: freeze hoặc remove Candidate traffic theo policy.
-- Group đã promote: giữ nguyên và đánh giá dependency impact.
-- Group không trả lời: đánh dấu UNKNOWN, không tự coi là halted.
+- Unstarted groups: remain PLANNED.
+- Active groups: halt progression and inspect workloads.
+- Exposed groups: freeze or withdraw Candidate traffic per policy.
+- Promoted groups: hold and evaluate dependency impact.
+- Unresponsive groups: mark UNKNOWN, never assume halted.
 
-**Bước 4 – Bảo vệ dữ liệu và side effect**
+**Step 4 – Protect Data and Side Effects**
 
-- Kiểm tra request/job in-flight.
-- Drain connection và consumer theo semantics.
-- Xác minh migration, schema, event và checkpoint.
-- Kiểm tra duplicate/missing side effect.
-- Không reset offset hoặc xóa queue để làm sạch dashboard.
+- Inspect in-flight requests/jobs.
+- Drain connections and consumers per semantics.
+- Verify migrations, schemas, events, and checkpoints.
+- Check for duplicate or missing side effects.
+- Never reset offsets or purge queues merely to clear dashboards.
 
-**Bước 5 – Chọn recovery scope**
+**Step 5 – Choose Recovery Scope**
 
-- Rollback group lỗi nếu phạm vi được cô lập.
-- Rollback các group bị ảnh hưởng bởi shared dependency/artifact.
-- Roll-forward hoặc compensation nếu dữ liệu không tương thích với code cũ.
-- Abort campaign nếu không thể tiếp tục an toàn.
+- Roll back the failing group if blast radius is isolated.
+- Roll back groups affected by a shared dependency/artifact.
+- Roll forward or compensate if data is incompatible with old code.
+- Abort the campaign if safe continuation is impossible.
 
-**Bước 6 – Xác minh recovery**
+**Step 6 – Verify Recovery**
 
-- Health/readiness và synthetic transaction.
-- Traffic share và version thực tế.
-- Queue lag, oldest age, retry và DLQ.
-- Data invariant và reconciliation.
-- Capacity, SLO và observation window.
-- RTO thực tế và approval.
+- Health/readiness and synthetic transactions.
+- Actual traffic share and serving version.
+- Queue lag, oldest age, retries, and DLQ.
+- Data invariants and reconciliation.
+- Capacity, SLOs, and observation windows.
+- Actual RTO and approvals.
 
-**Bước 7 – Đóng hoặc resume campaign**
+**Step 7 – Close or Resume Campaign**
 
-- Chỉ resume với generation mới và approval mới.
-- Chạy lại các gate stale.
-- Ghi checkpoint group đã hoàn thành và group còn lại.
-- Chỉ đánh dấu ABORTED/COMPLETED khi evidence đầy đủ.
+- Resume only with a new generation and fresh approval.
+- Re-run stale gates.
+- Record completed vs. remaining group checkpoints.
+- Mark ABORTED/COMPLETED only with full evidence.
 
-## 21. Bài thực hành capstone: triển khai 5 group và halt khi G2 lỗi
+## 21. Capstone Exercise: Deploying 5 Groups and Halting When G2 Fails
 
-Thực hiện trong staging/lab với service giả lập, dữ liệu giả và dependency sandbox. Không chạy fault injection trên production.
+Execute in staging/lab using simulated services, synthetic data, and sandbox dependencies. Never run fault injection on production.
 
-### Phần A – Chuẩn bị campaign
+### Part A — Prepare Campaign
 
-1. Tạo Stable `4.8.2` và Candidate `4.9.0` với image digest khác nhau.
-2. Ghi config revision, schema version và event version.
-3. Tạo campaign G0–G4 theo bảng ở phần 2.
-4. Chọn strategy cho từng group và ghi rollback target.
-5. Đặt maxConcurrentGroups = 1 để dễ quan sát.
-6. Cấu hình fail-fast: một group hard fail sẽ halt toàn campaign.
-7. Tạo dashboard theo campaign/group/version.
-8. Xác minh Candidate không có quyền tạo side effect production.
+1. Build Stable `4.8.2` and Candidate `4.9.0` with distinct image digests.
+2. Record config revision, schema version, and event version.
+3. Define campaign G0–G4 per the table in Section 2.
+4. Select a strategy per group and record rollback targets.
+5. Set `maxConcurrentGroups = 1` for clear observation.
+6. Configure fail-fast: a hard failure in one group halts the entire campaign.
+7. Build dashboards broken down by campaign/group/version.
+8. Verify Candidate lacks permissions to trigger production side effects.
 
-### Phần B – Chạy các vòng đầu
+### Part B — Run Initial Rings
 
-1. Deploy G0 bằng Blue-Green trong staging.
-2. Chạy health, smoke và synthetic transaction.
+1. Deploy G0 via Blue-Green in staging.
+2. Run health, smoke, and synthetic transactions.
 3. Promote G0.
-4. Deploy G1 bằng Canary ở 1%, sau đó 5%.
-5. Đợi đủ sample và observation window.
-6. Promote G1 nhưng giữ campaign chưa hoàn tất.
-7. Bắt đầu G2 bằng Rolling Update.
-8. Ghi ReplicaSet mix, surge, ready Pod và traffic.
+4. Deploy G1 via Canary at 1%, then 5%.
+5. Wait for sufficient samples and observation window.
+6. Promote G1 while keeping the campaign open.
+7. Start G2 via Rolling Update.
+8. Record ReplicaSet mix, surge, ready Pods, and traffic.
 
-### Phần C – Tạo lỗi tại G2
+### Part C — Inject Fault at G2
 
-1. Trong sandbox, tạo Candidate latency tăng hoặc readiness failure.
-2. Xác minh hard gate phát hiện lỗi.
-3. Gửi global halt.
-4. Xác minh campaign chuyển HALTING rồi HALTED.
-5. Xác minh G3 và G4 chưa được dispatch.
-6. Xác minh G1 không tăng traffic/wave.
-7. Xác minh G2 không tiếp tục rollout hoặc nhận thêm exposure.
-8. Đối soát trạng thái actual của tất cả group.
+1. In the sandbox, inject elevated Candidate latency or readiness failure.
+2. Verify hard gates catch the fault.
+3. Trigger global halt.
+4. Verify campaign moves from HALTING to HALTED.
+5. Verify G3 and G4 were never dispatched.
+6. Verify G1 did not ramp traffic/waves.
+7. Verify G2 stopped advancing rollout or gaining exposure.
+8. Reconcile actual state across all groups.
 
-### Phần D – Chọn và thực hiện recovery
+### Part D — Choose and Execute Recovery
 
-1. Kiểm tra lỗi chỉ thuộc G2 hay ảnh hưởng shared dependency.
-2. Kiểm tra schema, event, worker và side effect.
-3. Quyết định rollback G2 hoặc phạm vi rộng hơn.
-4. Thực hiện route/workload recovery theo strategy của G2.
-5. Chạy health, business và data gates.
-6. Ghi RTO và recovery evidence.
-7. Chọn resume campaign với generation mới hoặc abort.
+1. Determine whether the fault is local to G2 or hits a shared dependency.
+2. Check schemas, events, workers, and side effects.
+3. Decide whether to roll back G2 or a wider scope.
+4. Execute route/workload recovery matching G2's strategy.
+5. Run health, business, and data gates.
+6. Record RTO and recovery evidence.
+7. Choose to resume the campaign under a new generation or abort.
 
-### Phần E – Diễn tập lại với lỗi shared dependency
+### Part E — Repeat Drill with Shared Dependency Fault
 
-1. Khôi phục lab về baseline.
-2. Chạy campaign lại đến G1.
-3. Tạo lỗi shared database latency khi G2 bắt đầu.
-4. Xác minh các group đã promote có bị ảnh hưởng hay không.
-5. Global halt ngay khi gate xác nhận.
-6. Quyết định phạm vi rollback/containment dựa trên dependency graph.
-7. So sánh với lần lỗi riêng một group.
+1. Reset the lab to baseline.
+2. Run the campaign again through G1.
+3. Inject shared database latency as G2 begins.
+4. Check whether already-promoted groups are impacted.
+5. Trigger global halt as soon as gates confirm.
+6. Determine rollback/containment scope from the dependency graph.
+7. Compare against the single-group failure run.
 
-### Phiếu ghi nhận
+### Recording Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Evidence to Record |
 |---|---|
 | Campaign | ID, generation, release digest |
-| Group plan | G0–G4, ring, target, owner, strategy |
-| Concurrency | Max active group/wave |
-| Gates | Threshold, sample, observation window |
+| Group plan | G0–G4, rings, targets, owners, strategies |
+| Concurrency | Max active groups/waves |
+| Gates | Thresholds, samples, observation windows |
 | Failure | Group, signal, severity, timestamp |
-| Halt | State transition, generation, action ID |
-| Dispatch | Group/wave đã chạy và bị chặn |
-| In-flight | Request, connection, worker, job |
-| Routing | Weight/target trước và sau halt |
-| Data | Schema/event version, migration, invariant |
+| Halt | State transitions, generation, action ID |
+| Dispatch | Groups/waves executed vs. blocked |
+| In-flight | Requests, connections, workers, jobs |
+| Routing | Weights/targets before and after halt |
+| Data | Schema/event versions, migrations, invariants |
 | Recovery | Group/global scope, rollback/roll-forward |
 | Timing | Detection, halt, reconcile, RTO |
-| Result | PASS / FAIL / INCONCLUSIVE và action item |
+| Result | PASS / FAIL / INCONCLUSIVE and action items |
 
-## 22. Rubric đánh giá capstone
+## 22. Capstone Evaluation Rubric
 
-| Năng lực | Trọng số | Bằng chứng đạt |
+| Competency | Weight | Passing Evidence |
 |---|---:|---|
-| Campaign/group model | 10% | Phân biệt campaign, ring, group, wave và checkpoint |
-| Strategy selection | 10% | Chọn đúng strategy theo điều kiện từng group |
-| Promotion gates | 15% | Gate có threshold, sample, freshness và business signal |
-| Global halt | 20% | Ngăn dispatch/promotion và đối soát mọi group |
-| In-flight handling | 10% | Xử lý traffic, connection, worker và job an toàn |
-| Data compatibility | 10% | Schema/event/migration và idempotency được kiểm tra |
-| Recovery decision | 10% | Chọn rollback scope dựa trên dependency và evidence |
-| Observability/audit | 5% | Có timeline, action ID, generation và evidence |
-| Runbook/communication | 10% | Vai trò, quyết định, RTO và sign-off rõ ràng |
+| Campaign/group model | 10% | Distinguishes campaign, ring, group, wave, and checkpoint |
+| Strategy selection | 10% | Picks appropriate strategy for each group's constraints |
+| Promotion gates | 15% | Gates enforce thresholds, samples, freshness, and business signals |
+| Global halt | 20% | Blocks dispatches/promotions and reconciles all groups |
+| In-flight handling | 10% | Safely handles traffic, connections, workers, and jobs |
+| Data compatibility | 10% | Schemas/events/migrations and idempotency checked |
+| Recovery decision | 10% | Rollback scope grounded in dependencies and evidence |
+| Observability/audit | 5% | Timeline, action IDs, generation, and evidence present |
+| Runbook/communication | 10% | Roles, decisions, RTO, and sign-offs clear |
 
-Điểm số là công cụ đánh giá lab. Các hard gate như mất dữ liệu, duplicate side effect không kiểm soát, không dừng được group mới hoặc không xác minh được routing state là lỗi nghiêm trọng và cần khắc phục trước khi công nhận capstone đạt.
+Scores evaluate lab mastery. Hard-gate breaches such as data loss, uncontrolled duplicate side effects, failure to halt new groups, or unverified routing states are serious defects that must be remediated before passing.
 
-## 23. Tiêu chí hoàn thành
+## 23. Completion Criteria
 
-Capstone đạt yêu cầu khi người học chứng minh được:
+The capstone passes when learners demonstrate:
 
-- Campaign có release identity, danh sách group, thứ tự, concurrency và owner.
-- Recreate, Rolling Update, Blue-Green và Canary được áp dụng đúng điều kiện từng group.
-- Mỗi group có health, SLI, business, data và recovery gate riêng.
-- Một group hard fail kích hoạt global halt theo fail-fast policy.
-- Không group/wave mới nào được dispatch sau khi campaign vào HALTING.
-- Group đang chạy không tự tăng traffic hoặc tiếp tục promotion.
-- Traffic, session, connection và worker được xử lý theo trạng thái thực tế.
-- Group đã promote được đánh giá theo dependency impact, không rollback mù quáng.
-- Schema, event, queue, migration và side effect được bảo vệ.
-- Campaign controller xử lý idempotency, stale generation và race condition.
-- Telemetry UNKNOWN/STALE không được coi là PASS.
-- Có quyết định rollback group hay global kèm evidence và approval.
-- Recovery gate, RTO, data reconciliation và observation window được xác minh.
-- Có runbook, timeline, audit record và action item sau diễn tập.
+- Campaign records release identity, group list, order, concurrency, and owners.
+- Recreate, Rolling Update, Blue-Green, and Canary are applied appropriately per group.
+- Each group has dedicated health, SLI, business, data, and recovery gates.
+- One group hard failure triggers global halt under fail-fast policy.
+- Zero new groups/waves dispatch once the campaign enters HALTING.
+- Running groups neither increase traffic nor continue promotions.
+- Traffic, sessions, connections, and workers are handled according to actual state.
+- Promoted groups are evaluated for dependency impact rather than rolled back blindly.
+- Schemas, events, queues, migrations, and side effects are protected.
+- Campaign controller handles idempotency, stale generations, and race conditions.
+- UNKNOWN/STALE telemetry is never treated as PASS.
+- Group vs. global rollback decisions include evidence and approvals.
+- Recovery gates, RTO, data reconciliation, and observation windows are verified.
+- Post-drill runbooks, timelines, audit records, and action items exist.
 
-Một chiến dịch rollout nhiều nhóm chỉ an toàn khi việc mở rộng được điều khiển bằng checkpoint và bằng chứng ở cả cấp group lẫn campaign. Khi một nhóm lỗi, fail-fast phải ngăn mọi tiến triển mới, nhưng recovery vẫn cần hiểu trạng thái từng workload, traffic, dependency và dữ liệu. Tách global halt khỏi rollback scope giúp đội vận hành dừng chiến dịch nhanh, bảo toàn trạng thái cần thiết và chọn cách phục hồi phù hợp thay vì tạo thêm thay đổi ngoài kiểm soát.
+A multi-group rollout campaign is safe only when progression is governed by checkpoints and evidence at both group and campaign levels. When one group fails, fail-fast must halt all new progression, while recovery still requires understanding each workload's traffic, dependencies, and data state. Separating global halt from rollback scope lets operations stop the campaign quickly, preserve critical state, and select targeted recovery instead of introducing uncontrolled changes.

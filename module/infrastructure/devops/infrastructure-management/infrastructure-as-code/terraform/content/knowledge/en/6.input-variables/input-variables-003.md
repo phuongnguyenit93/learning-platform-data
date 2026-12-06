@@ -1,52 +1,52 @@
-# Truyền giá trị qua -var, -var-file và biến môi trường TF_VAR
+# Passing Values via -var, -var-file, and TF_VAR Environment Variables
 
-## 1. Vì sao cần nhiều cách truyền biến đầu vào?
+## 1. Why Are Multiple Ways to Pass Input Variables Needed?
 
-Terraform dùng input variable để nhận những giá trị có thể thay đổi giữa các lần triển khai hoặc giữa các môi trường. Ví dụ, cùng một module có thể tạo mạng cho môi trường phát triển, kiểm thử và sản xuất, nhưng mỗi môi trường dùng region, CIDR, loại máy chủ, số lượng subnet và thẻ quản lý khác nhau.
+Terraform uses input variables to accept values that can change between deployments or across environments. For example, the same module can create networking for development, testing, and production environments, while each environment uses a different region, CIDR, server type, subnet count, and management tags.
 
-Khai báo biến giúp tách cấu hình có thể tái sử dụng khỏi giá trị cụ thể của từng lần chạy. Terraform cung cấp nhiều cách truyền các giá trị đó:
+Declaring variables separates reusable configuration from run-specific values. Terraform provides several ways to pass those values:
 
-- `-var` truyền một giá trị trực tiếp trên dòng lệnh.
-- `-var-file` nạp nhiều giá trị từ một tệp biến.
-- Biến môi trường có tiền tố `TF_VAR_` cung cấp giá trị từ shell, hệ thống CI/CD hoặc môi trường chạy.
+- `-var` passes a single value directly on the command line.
+- `-var-file` loads multiple values from a variable file.
+- Environment variables prefixed with `TF_VAR_` provide values from the shell, CI/CD system, or runtime environment.
 
-Ba cách này đều cung cấp giá trị cho các biến đã khai báo trong cấu hình Terraform. Chúng khác nhau ở cách lưu trữ, khả năng tái sử dụng, mức độ thuận tiện khi tự động hóa và thứ tự ưu tiên khi cùng một biến được gán ở nhiều nơi.
+All three methods supply values to variables declared in the Terraform configuration. They differ in how they are stored, reusability, convenience in automation, and precedence order when the same variable is assigned in multiple places.
 
-## 2. Khai báo input variable
+## 2. Declaring Input Variables
 
-Trước khi truyền giá trị, module cần khai báo biến bằng khối `variable`. Có thể chỉ định kiểu, mô tả, giá trị mặc định, tính nhạy cảm và các điều kiện validation.
+Before passing values, a module needs to declare variables using a `variable` block. You can specify the type, description, default value, sensitivity, and validation rules.
 
 ```hcl
 variable "aws_region" {
-  description = "Region triển khai hạ tầng"
+  description = "Region where infrastructure is deployed"
   type        = string
   default     = "ap-southeast-1"
 }
 
 variable "instance_type" {
-  description = "Loại máy chủ cho workload"
+  description = "Server type for the workload"
   type        = string
   default     = "t3.small"
 }
 
 variable "environment" {
-  description = "Tên môi trường triển khai"
+  description = "Deployment environment name"
   type        = string
 
   validation {
     condition     = contains(["dev", "test", "prod"], var.environment)
-    error_message = "environment chỉ được là dev, test hoặc prod."
+    error_message = "environment must be dev, test, or prod."
   }
 }
 ```
 
-`aws_region` và `instance_type` có giá trị mặc định nên người dùng có thể bỏ qua nếu chấp nhận mặc định. `environment` không có default, vì vậy Terraform cần nhận giá trị từ một nguồn khác hoặc hỏi người dùng khi chạy tương tác. Trong CI/CD, nên truyền rõ mọi biến bắt buộc để pipeline không bị dừng chờ nhập dữ liệu.
+`aws_region` and `instance_type` have default values, so users can omit them if the defaults are acceptable. `environment` has no default, so Terraform needs to receive a value from another source or prompt the user when running interactively. In CI/CD, explicitly pass all required variables so pipelines do not pause waiting for input.
 
-Tên biến trong cấu hình được tham chiếu bằng `var.<ten_bien>`, ví dụ `var.aws_region`. Tên biến trong lệnh `-var`, trong tệp `.tfvars` và phần sau tiền tố `TF_VAR_` phải khớp chính xác với tên khai báo.
+Variables in the configuration are referenced via `var.<variable_name>`, such as `var.aws_region`. The variable name in the `-var` flag, in `.tfvars` files, and after the `TF_VAR_` prefix must match the declared name exactly.
 
-## 3. Truyền một giá trị bằng `-var`
+## 3. Passing a Single Value with `-var`
 
-Tùy chọn `-var` truyền một cặp `tên_biến=giá_trị` trực tiếp cho lệnh Terraform. Có thể truyền nhiều tùy chọn `-var` trong cùng một lệnh:
+The `-var` flag passes a `variable_name=value` pair directly to the Terraform command. Multiple `-var` flags can be passed in the same command:
 
 ```bash
 terraform plan \
@@ -55,13 +55,13 @@ terraform plan \
   -var='environment="test"'
 ```
 
-Trong ví dụ, ba biến được gán cho lần lập kế hoạch hiện tại. Giá trị sau dấu `=` được Terraform phân tích như biểu thức HCL; với chuỗi, đặt giá trị trong dấu nháy kép bên trong đối số để biểu diễn rõ kiểu chuỗi. Với số và boolean, có thể truyền biểu thức tương ứng như `-var='replicas=3'` hoặc `-var='enable_monitoring=true'`.
+In this example, three variables are assigned for the current planning run. The value after `=` is parsed by Terraform as an HCL expression; for strings, wrap the value in double quotes inside the argument to explicitly represent a string type. For numbers and booleans, pass the corresponding expression such as `-var='replicas=3'` or `-var='enable_monitoring=true'`.
 
-Có thể dùng `-var` với `terraform plan`, `terraform apply` và các lệnh Terraform khác có hỗ trợ input variable. Cách này phù hợp khi thử nhanh một giá trị hoặc ghi đè một vài biến trong lần chạy cụ thể.
+You can use `-var` with `terraform plan`, `terraform apply`, and other Terraform commands that support input variables. This approach is suited for quickly testing a value or overriding a few variables in a specific run.
 
-### 3.1. Truyền kiểu phức hợp bằng `-var`
+### 3.1. Passing Complex Types with `-var`
 
-Giá trị của list, map và object được viết dưới dạng biểu thức HCL:
+List, map, and object values are written as HCL expressions:
 
 ```bash
 terraform plan \
@@ -69,11 +69,11 @@ terraform plan \
   -var='tags={Environment="test",ManagedBy="Terraform"}'
 ```
 
-Đối với object lồng nhau, biểu thức có thể trở nên dài và khó đọc. Khi giá trị gồm nhiều thuộc tính, dùng `-var-file` thường dễ bảo trì hơn.
+For nested objects, expressions can become long and hard to read. When a value has many attributes, using `-var-file` is usually easier to maintain.
 
-### 3.2. Lưu ý khi dùng trên PowerShell
+### 3.2. Notes When Using PowerShell
 
-Trên Windows PowerShell, có thể viết lệnh trên một dòng hoặc dùng dấu backtick để xuống dòng:
+On Windows PowerShell, you can write the command on one line or use a backtick for line continuation:
 
 ```powershell
 terraform plan `
@@ -82,13 +82,13 @@ terraform plan `
   -var 'environment="test"'
 ```
 
-PowerShell dùng dấu backtick để nối dòng. Khi sao chép lệnh, không để khoảng trắng sau backtick vì ký tự đó phải là ký tự cuối cùng trên dòng. Cần chú ý quy tắc trích dẫn của shell để giá trị được chuyển nguyên vẹn tới Terraform.
+PowerShell uses the backtick for line continuation. When copying the command, do not leave whitespace after the backtick because it must be the last character on the line. Pay attention to shell quoting rules so values are passed intact to Terraform.
 
-## 4. Truyền nhiều biến bằng `-var-file`
+## 4. Passing Multiple Variables with `-var-file`
 
-`-var-file` yêu cầu Terraform đọc các giá trị biến từ một tệp. Tệp có phần mở rộng `.tfvars` hoặc `.tfvars.json` và chứa các giá trị theo tên biến đã khai báo.
+`-var-file` instructs Terraform to read variable values from a file. The file has a `.tfvars` or `.tfvars.json` extension and contains values keyed by declared variable names.
 
-Ví dụ tệp `environments/test.tfvars`:
+Example `environments/test.tfvars` file:
 
 ```hcl
 aws_region    = "ap-southeast-1"
@@ -103,17 +103,17 @@ tags = {
 }
 ```
 
-Chạy Terraform với tệp đó:
+Run Terraform with that file:
 
 ```bash
 terraform plan -var-file="environments/test.tfvars"
 ```
 
-Tệp `.tfvars` dùng cú pháp gán giá trị HCL, không phải một tệp cấu hình Terraform đầy đủ. Không đặt khối `variable`, `resource` hoặc `provider` trong tệp này. Tệp chỉ chứa các phép gán như `aws_region = "..."`.
+A `.tfvars` file uses HCL assignment syntax, not a full Terraform configuration file. Do not place `variable`, `resource`, or `provider` blocks in this file. The file only contains assignments such as `aws_region = "..."`.
 
-### 4.1. Dùng tệp JSON
+### 4.1. Using JSON Files
 
-Terraform cũng đọc tệp biến JSON có phần mở rộng `.tfvars.json`. Ví dụ `environments/test.tfvars.json`:
+Terraform also reads JSON variable files with the `.tfvars.json` extension. Example `environments/test.tfvars.json`:
 
 ```json
 {
@@ -129,11 +129,11 @@ Terraform cũng đọc tệp biến JSON có phần mở rộng `.tfvars.json`. 
 }
 ```
 
-Tệp JSON hữu ích khi giá trị được sinh tự động bởi công cụ khác hoặc được quản lý trong pipeline. JSON phải hợp lệ, dùng dấu nháy kép cho tên thuộc tính và chuỗi, đồng thời không hỗ trợ comment như HCL.
+JSON files are useful when values are generated automatically by another tool or managed in a pipeline. The JSON must be valid, use double quotes for property names and strings, and does not support comments like HCL.
 
-### 4.2. Truyền nhiều tệp biến
+### 4.2. Passing Multiple Variable Files
 
-Có thể chỉ định nhiều `-var-file` trong cùng một lệnh:
+You can specify multiple `-var-file` flags in the same command:
 
 ```bash
 terraform plan \
@@ -141,13 +141,13 @@ terraform plan \
   -var-file="environments/test.tfvars"
 ```
 
-Terraform đọc các tệp theo thứ tự xuất hiện trên dòng lệnh. Nếu một biến được gán nhiều lần, giá trị từ nguồn có độ ưu tiên cao hơn sẽ được sử dụng; giữa các tùy chọn cùng loại, giá trị được cung cấp sau cùng ghi đè giá trị trước đó. Vì vậy, có thể đặt cấu hình chung trong tệp đầu tiên và ghi đè một số biến theo môi trường trong tệp tiếp theo.
+Terraform reads the files in the order they appear on the command line. If a variable is assigned multiple times, the value from the higher-precedence source is used; among flags of the same kind, the value provided later overrides earlier ones. Therefore, you can put shared configuration in the first file and override certain environment-specific variables in the subsequent file.
 
-## 5. Truyền giá trị qua biến môi trường `TF_VAR_`
+## 5. Passing Values via `TF_VAR_` Environment Variables
 
-Terraform nhận giá trị đầu vào từ biến môi trường có tên theo mẫu `TF_VAR_<tên_biến>`. Ví dụ, biến Terraform `aws_region` có thể được cung cấp bằng biến môi trường `TF_VAR_aws_region`.
+Terraform accepts input values from environment variables named according to the pattern `TF_VAR_<variable_name>`. For example, the Terraform variable `aws_region` can be supplied using the `TF_VAR_aws_region` environment variable.
 
-Trên Bash hoặc shell tương thích:
+In Bash or compatible shells:
 
 ```bash
 export TF_VAR_aws_region="ap-southeast-1"
@@ -157,7 +157,7 @@ export TF_VAR_environment="test"
 terraform plan
 ```
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 $env:TF_VAR_aws_region = "ap-southeast-1"
@@ -167,11 +167,11 @@ $env:TF_VAR_environment = "test"
 terraform plan
 ```
 
-Các biến môi trường này tồn tại trong môi trường shell hiện tại và thường được truyền cho tiến trình Terraform được chạy từ shell đó. Khi mở một terminal mới, các giá trị được gán tạm trong terminal cũ có thể không còn. Điều này hữu ích khi script hoặc pipeline cần truyền giá trị mà không phải ghi chúng vào dòng lệnh.
+These environment variables exist in the current shell environment and are typically passed to the Terraform process launched from that shell. When opening a new terminal, values temporarily set in the old terminal may no longer be present. This is useful when scripts or pipelines need to pass values without writing them on the command line.
 
-### 5.1. Truyền kiểu phức hợp qua TF_VAR
+### 5.1. Passing Complex Types via TF_VAR
 
-Với biến kiểu list, map hoặc object, giá trị môi trường cần được biểu diễn dưới dạng cú pháp tương thích với HCL. JSON là một tập con phù hợp cho nhiều cấu trúc đơn giản.
+For list, map, or object variables, the environment value must be represented in syntax compatible with HCL. JSON is a suitable subset for many simple structures.
 
 Bash:
 
@@ -187,11 +187,11 @@ $env:TF_VAR_tags = '{"Environment":"test","ManagedBy":"Terraform"}'
 $env:TF_VAR_availability_zones = '["ap-southeast-1a","ap-southeast-1b"]'
 ```
 
-Với object lồng nhau, cần giữ đúng cấu trúc thuộc tính và kiểu mà biến khai báo yêu cầu. Nếu giá trị đến từ JSON, có thể tạo JSON bằng công cụ phù hợp rồi truyền chuỗi JSON đó vào biến môi trường. Khi cấu trúc phức tạp hoặc cần lưu cấu hình có thể review, tệp `.tfvars` thường dễ đọc hơn.
+For nested objects, maintain the exact attribute structure and types required by the variable declaration. If the value originates from JSON, you can generate the JSON with an appropriate tool and pass that JSON string into the environment variable. When structures are complex or configurations need to be stored for review, `.tfvars` files are usually easier to read.
 
-### 5.2. Xóa biến môi trường sau khi sử dụng
+### 5.2. Removing Environment Variables After Use
 
-Để tránh giá trị của lần chạy trước vô tình ảnh hưởng đến lần chạy sau, xóa biến môi trường tạm khi không còn cần:
+To prevent values from a previous run from accidentally affecting subsequent runs, remove temporary environment variables when no longer needed:
 
 Bash:
 
@@ -209,40 +209,40 @@ Remove-Item Env:TF_VAR_instance_type
 Remove-Item Env:TF_VAR_environment
 ```
 
-Nếu biến đã được đặt ở cấp người dùng hoặc hệ thống, cách xóa cần phù hợp với nơi đã tạo biến. Các lệnh trên chỉ xóa giá trị trong phiên shell hiện tại.
+If variables were set at the user or system level, remove them according to where they were created. The commands above only clear values in the current shell session.
 
-## 6. Thứ tự ưu tiên khi một biến được truyền từ nhiều nguồn
+## 6. Precedence Order When a Variable Is Passed from Multiple Sources
 
-Terraform có quy tắc ưu tiên để quyết định giá trị cuối cùng khi cùng một biến được gán từ nhiều nguồn. Theo thứ tự từ thấp đến cao:
+Terraform follows precedence rules to determine the final value when the same variable is assigned from multiple sources. From lowest to highest:
 
-1. Biến môi trường `TF_VAR_<name>`.
-2. Tệp `terraform.tfvars`, nếu tồn tại.
-3. Tệp `terraform.tfvars.json`, nếu tồn tại.
-4. Các tệp `*.auto.tfvars` và `*.auto.tfvars.json`, được xử lý theo thứ tự tên từ điển.
-5. Các tùy chọn `-var` và `-var-file` trên dòng lệnh, theo thứ tự xuất hiện.
+1. `TF_VAR_<name>` environment variables.
+2. The `terraform.tfvars` file, if present.
+3. The `terraform.tfvars.json` file, if present.
+4. `*.auto.tfvars` and `*.auto.tfvars.json` files, processed in lexical order.
+5. `-var` and `-var-file` flags on the command line, in the order they appear.
 
-Nếu một biến được khai báo nhiều lần trong cùng một nhóm nguồn, giá trị xuất hiện sau cùng theo thứ tự xử lý sẽ ghi đè giá trị trước đó. Các tùy chọn `-var` và `-var-file` được xử lý theo thứ tự mà chúng xuất hiện trên dòng lệnh.
+If a variable is assigned multiple times within the same source group, the value appearing later in processing order overrides the earlier value. `-var` and `-var-file` options are processed in the order they appear on the command line.
 
-Giá trị `default` trong khai báo `variable` được dùng khi không có giá trị nào được cung cấp từ các nguồn trên. Khi biến không có default và không được gán, Terraform có thể yêu cầu nhập tương tác; trong pipeline không tương tác, thiếu biến bắt buộc sẽ làm lệnh thất bại.
+The `default` value in the `variable` declaration is used when no value is provided from the sources above. When a variable has no default and is unassigned, Terraform may prompt for interactive input; in non-interactive pipelines, missing required variables cause the command to fail.
 
-Ví dụ, giả sử cùng biến `aws_region` có các giá trị:
+For example, suppose the variable `aws_region` has the following values:
 
-| Nguồn | Giá trị |
+| Source | Value |
 | --- | --- |
-| `default` trong `variable` | `us-east-1` |
+| `default` in `variable` | `us-east-1` |
 | `TF_VAR_aws_region` | `ap-southeast-1` |
 | `terraform.tfvars` | `ap-southeast-2` |
 | `test.auto.tfvars` | `ap-southeast-3` |
 | `-var-file="environments/test.tfvars"` | `ap-southeast-4` |
 | `-var='aws_region="ap-southeast-5"'` | `ap-southeast-5` |
 
-Khi tất cả các nguồn cùng được áp dụng, giá trị cuối cùng là `ap-southeast-5` vì `-var` trên dòng lệnh có độ ưu tiên cao nhất. Trong thực tế, không nên cố tình đặt cùng một biến ở quá nhiều nguồn vì sẽ khó truy vết giá trị đang được dùng.
+When all sources are applied together, the final value is `ap-southeast-5` because `-var` on the command line has the highest precedence. In practice, avoid intentionally setting the same variable in too many sources because it makes tracing the active value difficult.
 
-## 7. Kết hợp các cách truyền biến theo môi trường
+## 7. Combining Variable Passing Methods by Environment
 
-Một cách tổ chức thường gặp là lưu các giá trị không nhạy cảm, ít thay đổi trong tệp biến theo môi trường; dùng `TF_VAR_` để truyền giá trị từ môi trường chạy; và dùng `-var` để ghi đè có chủ đích một giá trị khi thử nghiệm hoặc trong bước triển khai.
+A common pattern is storing non-sensitive, infrequently changing values in per-environment variable files; using `TF_VAR_` to pass values from the runtime environment; and using `-var` to intentionally override a value during testing or deployment steps.
 
-Ví dụ cấu trúc thư mục:
+Example directory structure:
 
 ```text
 terraform/
@@ -255,14 +255,14 @@ terraform/
     prod.tfvars
 ```
 
-Một lần lập kế hoạch cho môi trường kiểm thử:
+A planning run for the test environment:
 
 ```bash
 terraform init
 terraform plan -var-file="environments/test.tfvars"
 ```
 
-Nếu cần thay một giá trị cho lần chạy cụ thể, có thể bổ sung `-var`:
+If you need to change a value for a specific run, you can append `-var`:
 
 ```bash
 terraform plan \
@@ -270,20 +270,20 @@ terraform plan \
   -var='instance_type="t3.large"'
 ```
 
-Trong ví dụ này, `instance_type` lấy giá trị từ `-var`, còn các biến khác lấy từ tệp test hoặc các nguồn có độ ưu tiên thấp hơn. Hãy xem lại `terraform plan` để xác nhận region, loại máy chủ, số lượng bản sao và các giá trị quan trọng trước khi apply.
+In this example, `instance_type` takes its value from `-var`, while other variables come from the test file or lower-precedence sources. Review `terraform plan` to confirm the region, server type, replica count, and critical values before applying.
 
-## 8. Dùng cùng giá trị đầu vào cho plan và apply
+## 8. Using the Same Input Values for plan and apply
 
-Kế hoạch cần được áp dụng với cùng bộ giá trị đã dùng để tạo kế hoạch. Nếu chạy plan với một tệp biến rồi apply bằng một tệp khác, hạ tầng có thể được triển khai theo ý định khác với điều đã được xem xét.
+A plan should be applied with the exact set of values used to generate it. If you run plan with one variable file and apply with another, infrastructure may be deployed differently from what was reviewed.
 
-Với quy trình tương tác đơn giản, có thể chỉ định cùng tệp biến ở cả hai lệnh:
+For simple interactive workflows, you can specify the same variable file in both commands:
 
 ```bash
 terraform plan -var-file="environments/test.tfvars"
 terraform apply -var-file="environments/test.tfvars"
 ```
 
-Với quy trình có phê duyệt, nên lưu kế hoạch:
+For workflows with approval gates, save the plan:
 
 ```bash
 terraform plan \
@@ -294,48 +294,48 @@ terraform show "test.tfplan"
 terraform apply "test.tfplan"
 ```
 
-Tệp saved plan lưu lại các giá trị đầu vào và kế hoạch đã tính toán. Khi áp dụng saved plan, không truyền lại các tùy chọn `-var` hoặc `-var-file`; Terraform sử dụng thông tin đã lưu trong tệp kế hoạch. Cần bảo vệ tệp plan vì nó có thể chứa dữ liệu nhạy cảm và thông tin về hạ tầng.
+The saved plan file stores the input values and the computed plan. When applying a saved plan, do not pass `-var` or `-var-file` flags again; Terraform uses the information stored in the plan file. Protect the plan file because it may contain sensitive data and infrastructure details.
 
-Nếu cấu hình, state hoặc môi trường thay đổi làm saved plan không còn hợp lệ, Terraform có thể từ chối áp dụng. Khi đó cần lập kế hoạch mới với đúng bộ biến hiện tại, xem xét lại thay đổi và xin phê duyệt theo quy trình.
+If the configuration, state, or environment changes such that the saved plan is no longer valid, Terraform may refuse to apply it. In that case, generate a new plan with the current variable set, review the changes again, and obtain approval per the workflow.
 
-## 9. Bảo vệ dữ liệu nhạy cảm khi truyền biến
+## 9. Protecting Sensitive Data When Passing Variables
 
-Không phải mọi input variable đều là dữ liệu công khai. Mật khẩu, token, khóa API, thông tin kết nối và các giá trị bí mật cần được xử lý theo chính sách bảo mật của hệ thống.
+Not all input variables are public data. Passwords, tokens, API keys, connection strings, and secret values must be handled according to the system's security policy.
 
-Có thể đánh dấu biến là `sensitive`:
+You can mark a variable as `sensitive`:
 
 ```hcl
 variable "database_password" {
-  description = "Mật khẩu quản trị cơ sở dữ liệu"
+  description = "Database administrator password"
   type        = string
   sensitive   = true
 }
 ```
 
-Terraform sẽ hạn chế hiển thị giá trị nhạy cảm trong một số đầu ra CLI. Tuy nhiên, `sensitive = true` không tự mã hóa giá trị trong state hoặc tệp kế hoạch và không ngăn giá trị bị ghi vào log bởi công cụ bên ngoài. Người có quyền đọc state hoặc plan có thể tiếp cận dữ liệu nhạy cảm.
+Terraform will restrict displaying sensitive values in certain CLI outputs. However, `sensitive = true` does not encrypt values in state or plan files and does not prevent values from being logged by external tools. Anyone with read access to state or plans can access sensitive data.
 
-Tránh truyền bí mật bằng `-var` trên dòng lệnh vì lệnh có thể lưu trong lịch sử shell, log CI/CD hoặc xuất hiện trong danh sách tiến trình tùy hệ điều hành. Tệp `.tfvars` chứa bí mật không nên commit vào kho mã nguồn. Nếu dùng `TF_VAR_` cho bí mật, hãy lấy giá trị từ secret manager hoặc cơ chế bảo mật của CI/CD, giới hạn quyền truy cập và xóa biến khỏi môi trường sau khi chạy.
+Avoid passing secrets via `-var` on the command line because commands may be saved in shell history, CI/CD logs, or appear in process lists depending on the operating system. `.tfvars` files containing secrets should not be committed to the source repository. If using `TF_VAR_` for secrets, fetch values from a secret manager or CI/CD secrets mechanism, restrict access permissions, and unset variables from the environment after running.
 
-Với dữ liệu bí mật, cần bảo vệ cả backend state, bản sao lưu state, tệp plan và artifact. Cấu hình Terraform có thể che giá trị trên màn hình nhưng không thay thế hệ thống quản lý bí mật.
+For secret data, protect the state backend, state backups, plan files, and artifacts. Terraform configuration can mask values on screen, but it does not replace a secret management system.
 
-## 10. Những lỗi thường gặp và cách khắc phục
+## 10. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Terraform yêu cầu nhập biến khi chạy | Biến không có default và chưa được truyền từ nguồn nào | Truyền `-var`, `-var-file` hoặc `TF_VAR_` trước khi chạy |
-| Giá trị không thay đổi dù đã sửa tệp biến | Một nguồn có độ ưu tiên cao hơn đang ghi đè | Kiểm tra biến môi trường và các tùy chọn dòng lệnh |
-| Tệp `dev.tfvars` không được tự nạp | Tên tệp không thuộc nhóm tự động nạp | Dùng `-var-file="dev.tfvars"` hoặc đổi tên thành `dev.auto.tfvars` nếu muốn tự nạp |
-| Biến môi trường không được nhận | Sai tiền tố hoặc sai tên biến | Dùng đúng mẫu `TF_VAR_<tên_biến>` và kiểm tra môi trường của tiến trình Terraform |
-| Giá trị list hoặc object báo lỗi kiểu | Cú pháp biểu thức hoặc cấu trúc không khớp type constraint | Kiểm tra dấu ngoặc, dấu nháy và kiểu khai báo |
-| Giá trị có vẻ bị ghi đè | Cùng biến được gán ở nhiều nguồn | Áp dụng quy tắc ưu tiên và loại bỏ nguồn không cần thiết |
-| Apply không dùng cùng giá trị đã plan | Giá trị đầu vào thay đổi giữa hai lần chạy | Dùng cùng tệp biến hoặc áp dụng saved plan đã được xem xét |
-| Bí mật xuất hiện trong log | Giá trị được truyền qua dòng lệnh hoặc công cụ in môi trường | Chuyển sang secret manager, hạn chế log và bảo vệ state/plan |
+| Terraform prompts for variable input when running | Variable has no default and was not passed from any source | Pass `-var`, `-var-file`, or `TF_VAR_` before running |
+| Value does not change despite editing variable file | A higher-precedence source is overriding it | Check environment variables and command-line flags |
+| `dev.tfvars` is not auto-loaded | Filename is not in the auto-loaded group | Use `-var-file="dev.tfvars"` or rename to `dev.auto.tfvars` if auto-loading is desired |
+| Environment variable is not picked up | Wrong prefix or wrong variable name | Use the exact `TF_VAR_<variable_name>` pattern and check the Terraform process environment |
+| List or object value reports type error | Expression syntax or structure does not match type constraint | Check brackets, quotes, and declared types |
+| Value appears to be overridden | Same variable is assigned in multiple sources | Apply precedence rules and remove unnecessary sources |
+| Apply does not use the same values as plan | Input values changed between runs | Use the same variable file or apply the reviewed saved plan |
+| Secrets appear in logs | Values were passed via command line or a tool printed environment variables | Switch to a secret manager, restrict logs, and protect state/plans |
 
-Một lỗi quan trọng là cho rằng Terraform tự nạp mọi tệp có phần mở rộng `.tfvars`. Terraform chỉ tự nạp các tên tệp đặc biệt như `terraform.tfvars`, `terraform.tfvars.json` và các tệp `*.auto.tfvars` hoặc `*.auto.tfvars.json`. Tệp mang tên tùy ý như `dev.tfvars` cần được chỉ định bằng `-var-file`.
+A common mistake is assuming Terraform auto-loads every file with a `.tfvars` extension. Terraform only auto-loads special filenames such as `terraform.tfvars`, `terraform.tfvars.json`, and `*.auto.tfvars` or `*.auto.tfvars.json`. Files with arbitrary names such as `dev.tfvars` must be specified with `-var-file`.
 
-## 11. Quy trình kiểm tra và thực hành
+## 11. Verification and Practice Workflow
 
-Có thể thực hành bằng một biến region, loại máy chủ và một map thẻ. Trước tiên khai báo biến trong `variables.tf`, sau đó tạo `environments/test.tfvars` với giá trị của môi trường kiểm thử.
+You can practice with a region variable, a server type, and a tag map. First declare the variables in `variables.tf`, then create `environments/test.tfvars` with test environment values.
 
 ```hcl
 # variables.tf
@@ -370,20 +370,20 @@ tags = {
 }
 ```
 
-Thực hiện các bước:
+Follow these steps:
 
-1. Chạy `terraform fmt -check` để kiểm tra định dạng.
-2. Chạy `terraform init` để khởi tạo thư mục và tải provider/module.
-3. Chạy `terraform validate` để kiểm tra cú pháp và cấu trúc cấu hình.
-4. Chạy `terraform plan -var-file="environments/test.tfvars"` và kiểm tra các giá trị được sử dụng.
-5. Đặt `TF_VAR_environment="dev"`, chạy plan với cùng tệp biến, rồi quan sát giá trị nào được chọn theo thứ tự ưu tiên.
-6. Thêm `-var='environment="prod"'` vào lệnh plan và quan sát rằng giá trị trên dòng lệnh ghi đè nguồn có độ ưu tiên thấp hơn.
-7. Xóa biến môi trường tạm và bỏ tùy chọn `-var`, chạy lại plan để xác nhận kết quả trở về theo tệp biến.
+1. Run `terraform fmt -check` to check formatting.
+2. Run `terraform init` to initialize the directory and download providers/modules.
+3. Run `terraform validate` to validate configuration syntax and structure.
+4. Run `terraform plan -var-file="environments/test.tfvars"` and inspect the values used.
+5. Set `TF_VAR_environment="dev"`, run plan with the same variable file, and observe which value is chosen according to precedence.
+6. Add `-var='environment="prod"'` to the plan command and observe that the command-line value overrides lower-precedence sources.
+7. Remove the temporary environment variable and omit `-var`, then re-run plan to confirm the result returns to the variable file.
 
-Ví dụ này chỉ cần lập kế hoạch; không cần apply tài nguyên thật để quan sát cách Terraform nhận giá trị đầu vào. Nếu mở rộng thành thực hành triển khai, hãy kiểm tra chi phí và quyền truy cập trước khi apply.
+This exercise only needs planning; there is no need to apply real resources to observe how Terraform receives input values. If expanding to a live deployment exercise, check costs and access permissions before applying.
 
-## 12. Kết luận
+## 12. Conclusion
 
-`-var`, `-var-file` và biến môi trường `TF_VAR_` là ba cách phổ biến để truyền input variable cho Terraform. `-var` phù hợp với giá trị đơn lẻ hoặc ghi đè nhanh; `-var-file` phù hợp với bộ cấu hình có thể lưu và review theo môi trường; `TF_VAR_` thuận tiện cho script và CI/CD khi giá trị đến từ môi trường chạy hoặc secret manager.
+`-var`, `-var-file`, and `TF_VAR_` environment variables are three common ways to pass input variables to Terraform. `-var` fits single values or quick overrides; `-var-file` fits per-environment configuration sets that can be stored and reviewed; `TF_VAR_` is convenient for scripts and CI/CD when values come from the runtime environment or a secret manager.
 
-Hiểu đúng thứ tự ưu tiên giúp xác định giá trị thực sự được sử dụng, còn việc dùng cùng bộ biến cho plan và apply giúp triển khai đúng kế hoạch đã được xem xét. Khi kết hợp với type constraint, validation và bảo vệ state, quy trình truyền biến trở nên rõ ràng, có thể lặp lại và an toàn hơn.
+Understanding precedence accurately helps determine the value actually used, while using the same variable set for plan and apply ensures deployment matches the reviewed plan. Combined with type constraints, validation, and state protection, variable passing becomes clear, repeatable, and safer.

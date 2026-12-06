@@ -1,38 +1,38 @@
-# Chi phí topic nhỏ, partition nhiều và kết nối nhiều
+# Costs of Small Topics, Excessive Partitions, and High Connection Counts
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này phân tích chi phí vận hành khi hệ thống tạo nhiều topic nhỏ, chia quá nhiều partition hoặc mở quá nhiều kết nối client. Mục tiêu là biết phần overhead nào tăng theo topic, phần nào tăng theo partition, phần nào tăng theo connection, sau đó ước lượng capacity và chọn cách giảm chi phí mà vẫn giữ ordering, isolation, durability và availability.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka; understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows handling retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, tune, and recover clusters. This lesson analyzes the operational costs incurred when systems create many small topics, over-partition topics, or open excessive client connections. The goal is to distinguish which overheads grow with topics, which grow with partitions, and which grow with connections—then estimate capacity and reduce waste while preserving ordering, isolation, durability, and availability.
 
-Kafka không chỉ lưu payload. Mỗi topic và partition còn cần metadata, trạng thái replication, log segment, index, file descriptor, leader/ISR tracking và công việc quản trị. Mỗi client connection tiêu thụ socket, network buffer, TLS/SASL processing và request handling. Một workload có lưu lượng dữ liệu thấp vẫn có thể gây áp lực đáng kể nếu số topic, partition, consumer group hoặc connection tăng quá nhanh.
+Kafka does not store payloads alone. Every topic and partition requires metadata, replication state, log segments, indexes, file descriptors, leader/ISR tracking, and administrative operations. Every client connection consumes sockets, network buffers, TLS/SASL processing, and request handling. Even a low-volume workload can place significant pressure on a cluster if topic, partition, consumer group, or connection counts grow unchecked.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt overhead theo topic, partition, replica, consumer group và connection.
-- Giải thích vì sao nhiều topic nhỏ vẫn tạo chi phí quản trị và metadata.
-- Mô tả chi phí log segment, index, file handle, leader, ISR và recovery khi partition tăng.
-- Phân tích chi phí socket, TLS handshake, authentication, buffer và request queue khi connection tăng.
-- Phân biệt số client process với số socket thực tế trên từng broker.
-- Ước lượng replica count, disk capacity, replication traffic và connection load.
-- Xác định khi nào topic riêng là cần thiết và khi nào nên dùng shared topic.
-- Chọn partition count theo throughput, ordering và consumer parallelism.
-- Nhận diện consumer instance dư thừa và consumer group tạo thêm traffic.
-- Tái sử dụng Kafka client đúng cách trong Java/Spring.
-- Đo các metric quan trọng trước khi thay đổi cấu hình.
-- Lập kế hoạch giảm topic/partition/connection có kiểm soát.
-- Kiểm tra tác động của thay đổi lên latency, throughput, durability và chi phí vận hành.
+- Distinguish overhead driven by topics, partitions, replicas, consumer groups, and connections.
+- Explain why many small topics still incur administrative and metadata overhead.
+- Describe log segment, index, file handle, leader, ISR, and recovery costs as partitions scale.
+- Analyze socket, TLS handshake, authentication, buffer, and request queue costs as connections scale.
+- Distinguish client process counts from actual per-broker socket counts.
+- Estimate replica counts, disk capacity, replication traffic, and connection load.
+- Determine when dedicated topics are justified versus shared topics.
+- Choose partition counts from throughput, ordering, and consumer parallelism.
+- Identify idle consumer instances and consumer groups generating extra fetch traffic.
+- Reuse Kafka clients properly in Java/Spring.
+- Measure key metrics before making configuration changes.
+- Plan controlled reductions of topics, partitions, and connections.
+- Verify the impact of changes on latency, throughput, durability, and operational cost.
 
-## 2. Ba nguồn overhead cần tách riêng
+## 2. Three Sources of Overhead to Separate
 
-Khi capacity planning, không gom mọi chi phí vào một con số “Kafka tải cao”. Hãy tách thành ba nhóm:
+When capacity planning, do not lump every cost under "high Kafka load." Separate costs into three groups:
 
-| Đối tượng | Overhead chính | Tăng theo |
+| Target | Primary overhead | Scales with |
 |---|---|---|
-| Topic | Metadata, config, ACL, naming/ownership, dashboard và thao tác quản trị | Số topic |
-| Partition/replica | Log/index/segment, file handle, leader/ISR, replication, recovery, rebalance và metadata | Số partition và replication factor |
-| Connection | Socket, file descriptor, network buffer, TLS/SASL, request queue, heartbeat và idle state | Số connection đồng thời và tốc độ tạo connection |
+| Topic | Metadata, configs, ACLs, naming/ownership, dashboards, and administrative actions | Topic count |
+| Partition/replica | Logs/indexes/segments, file handles, leader/ISR, replication, recovery, rebalances, and metadata | Partition count and replication factor |
+| Connection | Sockets, file descriptors, network buffers, TLS/SASL, request queues, heartbeats, and idle state | Concurrent connections and connection creation rate |
 
-Ngoài ra, consumer group, Kafka Streams application, Connect task và monitoring series có thể tạo thêm overhead riêng. Một partition có nhiều consumer group đọc độc lập sẽ tạo thêm fetch traffic; một topic có nhiều partition sẽ tạo nhiều replica; một client kết nối đến nhiều broker sẽ tạo nhiều socket.
+In addition, consumer groups, Kafka Streams applications, Connect tasks, and monitoring series introduce their own overhead. A partition read by multiple independent consumer groups generates extra fetch traffic; a topic with many partitions generates many replicas; a client connecting to multiple brokers opens multiple sockets.
 
 ~~~mermaid
 flowchart TD
@@ -48,454 +48,454 @@ flowchart TD
     H --> I[CPU, RAM, disk, network, operations]
 ~~~
 
-Điểm quan trọng là các đại lượng có quan hệ với nhau nhưng không thay thế nhau. Giảm số topic không nhất thiết giảm partition count nếu giữ nguyên tổng số partition. Giảm connection không tự giảm replica bytes. Giảm partition có thể làm giảm metadata và file overhead nhưng cũng giảm parallelism.
+Crucially, these quantities are related but not interchangeable. Reducing topics does not necessarily reduce partitions if total partitions stay the same. Reducing connections does not reduce replica bytes. Reducing partitions lowers metadata and file overhead, but also reduces parallelism.
 
-## 3. Chi phí của nhiều topic nhỏ
+## 3. Costs of Many Small Topics
 
-Topic là đơn vị đặt tên, cấu hình và quản trị luồng dữ liệu. Một topic có thể chỉ chứa ít record mỗi ngày nhưng vẫn cần được quản lý trong cluster metadata.
+A topic is the unit of naming, configuration, and stream governance. A topic might carry only a few records per day yet still require management in cluster metadata.
 
-### 3.1. Metadata và cấu hình
+### 3.1. Metadata and Configuration
 
-Mỗi topic có metadata như:
+Each topic carries metadata including:
 
-- Tên topic và topic ID.
-- Số partition.
-- Replica assignment cho từng partition.
+- Topic name and topic ID.
+- Partition count.
+- Replica assignments per partition.
 - Topic-level configuration.
-- Trạng thái partition leader và ISR.
-- ACL hoặc policy liên quan.
-- Thông tin được các client lấy qua metadata request.
+- Partition leader and ISR state.
+- Associated ACLs or policies.
+- Information retrieved by clients via metadata requests.
 
-Nhiều topic làm tăng số lượng resource cần controller quản lý và client cần khám phá. Việc tạo/xóa topic, thay config, kiểm tra ACL và giám sát cũng trở nên phức tạp hơn.
+Many topics increase the number of resources controllers must manage and clients must discover. Creating/deleting topics, updating configs, auditing ACLs, and monitoring also grow more complex.
 
-Topic nhỏ không đồng nghĩa chi phí bằng không. Ngay cả khi không có record mới, topic vẫn tồn tại trong metadata và có thể có partition replica, log directory và metric series.
+Small topics do not have zero cost. Even without incoming records, a topic still exists in metadata and holds partition replicas, log directories, and metric series.
 
-### 3.2. Topic nhỏ và partition tối thiểu
+### 3.2. Small Topics and Minimum Partitions
 
-Mỗi topic phải có ít nhất một partition. Vì vậy, nếu tạo 5.000 topic, mỗi topic một partition và RF=3, cluster có 5.000 partition logic và 15.000 replica placement.
+Every topic must have at least one partition. Consequently, creating 5,000 topics with one partition each and RF=3 yields 5,000 logical partitions and 15,000 replica placements.
 
-Một thiết kế khác có 500 topic, mỗi topic 10 partition, RF=3 cũng có 5.000 partition logic và 15.000 replica placement. Hai thiết kế có số replica bằng nhau nhưng thiết kế 5.000 topic tạo nhiều topic metadata, config object, ACL target và thao tác quản trị hơn.
+An alternative design with 500 topics, 10 partitions each, and RF=3 also yields 5,000 logical partitions and 15,000 replica placements. Both designs have the same replica count, yet the 5,000-topic design creates far more topic metadata, config objects, ACL targets, and administrative tasks.
 
-| Thiết kế | Topic | Partition/topic | Tổng partition | RF | Replica placement |
+| Design | Topics | Partitions/topic | Total partitions | RF | Replica placements |
 |---|---:|---:|---:|---:|---:|
-| A: rất nhiều topic nhỏ | 5.000 | 1 | 5.000 | 3 | 15.000 |
-| B: ít topic hơn | 500 | 10 | 5.000 | 3 | 15.000 |
+| A: very many small topics | 5,000 | 1 | 5,000 | 3 | 15,000 |
+| B: fewer topics | 500 | 10 | 5,000 | 3 | 15,000 |
 
-Đây là ví dụ so sánh overhead, không phải khuyến nghị gom tất cả topic vào một topic. Hai luồng chỉ nên dùng chung topic nếu retention, cleanup policy, schema, security, ownership và lifecycle tương thích.
+This is an overhead comparison, not a recommendation to merge all topics into one. Two streams should share a topic only if retention, cleanup policy, schema, security, ownership, and lifecycle are compatible.
 
-### 3.3. Chi phí vận hành topic
+### 3.3. Operational Cost of Topics
 
-Nhiều topic nhỏ làm tăng số việc mà đội vận hành phải quản lý:
+Many small topics increase operational workload across:
 
-- Provisioning, naming convention và ownership.
-- ACL và service account mapping.
-- Retention, cleanup policy và quota.
-- Dashboard, alert và log search.
-- Backup, migration và decommission.
-- Topic creation/deletion audit.
-- Consumer subscription và schema compatibility.
-- Quy trình xử lý topic không còn owner.
+- Provisioning, naming conventions, and ownership tracking.
+- ACL and service account mappings.
+- Retention, cleanup policies, and quotas.
+- Dashboards, alerts, and log searches.
+- Backups, migrations, and decommissioning.
+- Topic creation/deletion auditing.
+- Consumer subscriptions and schema compatibility.
+- Procedures for handling orphaned topics with no owner.
 
-Một hệ thống có hàng nghìn topic được tạo tự động theo tenant hoặc request có thể khiến việc kiểm soát vòng đời trở nên khó khăn. Topic không còn sử dụng vẫn chiếm metadata và có thể còn replica/log file cho đến khi được xóa theo quy trình.
+A system auto-creating thousands of topics per tenant or per request can make lifecycle control unmanageable. Unused topics still occupy metadata and may retain replicas/log files until explicitly deleted by policy.
 
-### 3.4. Khi nào topic riêng là hợp lý?
+### 3.4. When Are Separate Topics Justified?
 
-Topic riêng có ích khi cần một hoặc nhiều điều kiện sau:
+Separate topics are worthwhile when one or more of these apply:
 
-- Retention hoặc cleanup policy khác biệt đáng kể.
-- Security boundary và ACL cần tách biệt.
-- Schema/event contract có lifecycle riêng.
-- Consumer ownership và quota khác nhau.
-- Cần xóa hoặc archive dữ liệu theo một domain độc lập.
-- Throughput hoặc priority cần cô lập.
+- Significantly different retention or cleanup policies.
+- Security boundaries and ACLs must be isolated.
+- Schemas/event contracts have independent lifecycles.
+- Different consumer ownership and quotas.
+- Need to delete or archive data for an independent domain.
+- Throughput or priority needs isolation.
 
-Nếu các tenant có cùng schema, retention, security và lifecycle, shared topic với key chứa tenant identifier có thể giảm topic count. Tuy nhiên, phải đánh giá partitioning, noisy-neighbor, data isolation và quyền truy cập ở tầng ứng dụng.
+If tenants share schemas, retention, security, and lifecycle, a shared topic keyed with a tenant identifier can reduce topic count. However, you must evaluate partitioning, noisy neighbors, data isolation, and application-level access controls.
 
-Không gom các topic có yêu cầu bảo mật hoặc retention khác nhau chỉ để giảm số lượng topic.
+Do not merge topics with differing security or retention requirements solely to lower topic count.
 
-## 4. Chi phí của nhiều partition
+## 4. Costs of Many Partitions
 
-Partition là đơn vị song song hóa và lưu trữ log. Khi partition count tăng, Kafka có thêm khả năng phân phối tải, nhưng mỗi partition cũng tạo một lượng trạng thái và công việc cố định.
+Partitions are the unit of parallelism and log storage. As partition count grows, Kafka gains load-distribution flexibility, but each partition also adds fixed state and operational work.
 
-### 4.1. Replica count tăng theo partition
+### 4.1. Replica Count Grows with Partitions
 
-Nếu có P partition và replication factor RF:
+With P partitions and replication factor RF:
 
 \[
 R_{total} = P \times RF
 \]
 
-Nếu cluster có B broker, số replica trung bình trên một broker xấp xỉ:
+With B brokers in the cluster, average replicas per broker is roughly:
 
 \[
 R_{broker,avg} = \frac{P \times RF}{B}
 \]
 
-Ví dụ:
+Example:
 
-- 2.400 partition.
+- 2,400 partitions.
 - RF=3.
-- 12 broker.
+- 12 brokers.
 
-Tổng replica placement là 7.200, trung bình khoảng 600 replica trên mỗi broker. Phân bố thực tế có thể lệch do partition size, rack awareness, leader placement và assignment.
+Total replica placements are 7,200, averaging about 600 replicas per broker. Actual placement can skew due to partition sizes, rack awareness, leader placement, and assignment.
 
-Khi partition count tăng gấp đôi mà RF và broker count giữ nguyên, tổng replica placement cũng tăng gấp đôi. Điều đó làm tăng metadata, log/index state, replication work và số đối tượng cần phục hồi.
+Doubling partition count while keeping RF and broker count fixed doubles total replica placements. That doubles metadata, log/index state, replication overhead, and objects requiring recovery.
 
-### 4.2. Log segment và index
+### 4.2. Log Segments and Indexes
 
-Mỗi partition có log directory riêng trên broker đang giữ replica. Log được chia thành segment; segment đi kèm index phục vụ tìm kiếm offset và timestamp.
+Each partition has its own log directory on each broker holding a replica. Logs are split into segments; segments include indexes for offset and timestamp lookups.
 
-Số file không đơn giản bằng số partition vì còn phụ thuộc segment.bytes, retention, compaction, active segment và cách Kafka mở file. Tuy vậy, nhiều partition thường làm tăng:
+File count is not simply equal to partition count because it also depends on `segment.bytes`, retention, compaction, active segments, and how Kafka opens files. Still, more partitions generally increase:
 
-- Số log directory.
-- Số active segment.
-- Offset/time index file.
-- File descriptor và file metadata.
-- Công việc segment rolling và deletion.
-- Filesystem inode usage.
-- Công việc log cleaner đối với compacted topic.
+- Number of log directories.
+- Number of active segments.
+- Offset/time index files.
+- File descriptors and file metadata.
+- Segment rolling and deletion work.
+- Filesystem inode consumption.
+- Log cleaner work for compacted topics.
 
-Các file và index cần được tính vào filesystem capacity. Không chỉ đo payload bytes.
+Files and indexes must be accounted for in filesystem capacity. Do not measure payload bytes alone.
 
-### 4.3. RAM, page cache và heap
+### 4.3. RAM, Page Cache, and Heap
 
-Partition metadata và trạng thái replication tiêu thụ bộ nhớ. Kafka còn dựa nhiều vào OS page cache để phục vụ đọc log; vì vậy không nên xem toàn bộ RAM trống là heap JVM.
+Partition metadata and replication state consume memory. Kafka also relies heavily on OS page cache to serve log reads; therefore, do not treat all free RAM as JVM heap.
 
-Khi partition tăng:
+As partitions increase:
 
-- Broker giữ thêm metadata và replica state.
-- Controller phải quản lý thêm partition/replica metadata.
-- Replica fetcher và request processing có thêm work.
-- Nhiều log/index file làm tăng hoạt động filesystem.
-- Page cache bị phân tán trên nhiều log segment.
-- Heap pressure hoặc GC có thể tăng nếu metadata/state lớn so với cấu hình.
+- Brokers hold more metadata and replica state.
+- Controllers manage more partition/replica metadata.
+- Replica fetchers and request processing handle more work.
+- More log/index files increase filesystem activity.
+- Page cache fragments across more log segments.
+- Heap pressure or GC can climb if metadata/state is large relative to heap size.
 
-Không có một số byte cố định cho mỗi partition áp dụng cho mọi phiên bản, workload và cấu hình. Hãy đo heap, page cache, GC, partition count và controller metadata trên cluster thực tế.
+There is no fixed byte-per-partition number valid across all versions, workloads, and configs. Measure heap, page cache, GC, partition counts, and controller metadata on an actual cluster.
 
-### 4.4. Leader, ISR và recovery
+### 4.4. Leaders, ISRs, and Recovery
 
-Mỗi partition có leader và tập ISR. Nhiều partition làm tăng số leader/follower relationship mà broker phải quản lý.
+Each partition has a leader and an ISR set. More partitions increase the number of leader/follower relationships brokers must track.
 
-Khi broker restart hoặc failure:
+During broker restarts or failures:
 
-- Partition leader có thể cần election.
-- Follower replica cần catch up.
-- Controller xử lý metadata thay đổi.
-- Client nhận metadata update và có thể retry.
-- Partition có thể tạm thời under-replicated.
-- Reassignment hoặc recovery phải xử lý nhiều replica hơn.
+- Partition leaders may require election.
+- Follower replicas must catch up.
+- Controllers process metadata updates.
+- Clients receive metadata updates and may retry.
+- Partitions may temporarily become under-replicated.
+- Reassignment or recovery must process more replicas.
 
-Số partition quá lớn có thể kéo dài thời gian recovery và làm tăng áp lực lên controller, broker và client trong các tình huống sự cố.
+Excessive partition counts can lengthen recovery times and place heavy pressure on controllers, brokers, and clients during incidents.
 
-### 4.5. Consumer group và rebalance
+### 4.5. Consumer Groups and Rebalances
 
-Consumer group chia partition cho các consumer member. Trong một group, một partition tại một thời điểm chỉ được assign cho một consumer member.
+Consumer groups distribute partitions across consumer members. Within a group, a partition is assigned to at most one consumer member at a time.
 
-Nếu group có 24 partition và 40 consumer instance, tối đa 24 instance có thể nhận partition; phần còn lại không xử lý partition nhưng vẫn có thể tham gia group, heartbeat và tạo connection.
+If a group has 24 partitions and 40 consumer instances, at most 24 instances receive partitions; the rest process zero partitions yet still hold group membership, send heartbeats, and maintain connections.
 
-Nhiều partition cũng làm assignment/rebalance phức tạp hơn. Khi consumer member thay đổi, group coordinator và các consumer phải xử lý nhiều assignment hơn.
+More partitions also complicate assignment and rebalancing. When group membership changes, the group coordinator and consumers must compute and exchange larger assignments.
 
-### 4.6. Producer batching và compression
+### 4.6. Producer Batching and Compression
 
-Producer gom record thành batch theo topic-partition. Khi có quá nhiều partition với lưu lượng nhỏ, record bị phân tán trên nhiều batch.
+Producers accumulate records into batches per topic-partition. With too many low-traffic partitions, records scatter across many small batches.
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-- Batch nhỏ hơn và compression kém hiệu quả.
-- Nhiều request nhỏ.
-- Buffer memory bị phân mảnh theo partition.
-- Thêm overhead metadata và callback.
-- Throughput thấp hơn dù tổng byte rate không đổi.
+- Smaller batches and poorer compression ratios.
+- More frequent small requests.
+- Buffer memory fragmented across partitions.
+- Extra metadata and callback overhead.
+- Lower throughput even at constant total byte rate.
 
-Không phải cứ tăng partition là throughput tăng tuyến tính. Partition count phải đủ cho parallelism nhưng không quá nhiều so với volume và batch behavior.
+Adding partitions does not scale throughput linearly. Partition counts must match needed parallelism without fragmenting volume and batching.
 
-## 5. Chi phí của nhiều connection
+## 5. Costs of Many Connections
 
-Một Kafka client process không nhất thiết chỉ có một TCP connection. Producer và consumer có thể mở connection đến nhiều broker tùy partition leader, fetch assignment, metadata và hoạt động quản trị.
+A single Kafka client process does not necessarily open only one TCP connection. Producers and consumers may open connections to multiple brokers depending on partition leaders, fetch assignments, metadata queries, and administrative operations.
 
-Ngược lại, không được mặc định mọi client luôn kết nối đến mọi broker. Số socket thực tế phụ thuộc cách partition được phân bố, client activity, connection idle timeout và phiên bản client.
+Conversely, do not assume every client always connects to every broker. Actual socket counts depend on partition placement, client activity, connection idle timeouts, and client version.
 
-### 5.1. Tài nguyên cho mỗi connection
+### 5.1. Resources Per Connection
 
-Mỗi connection có thể tiêu thụ:
+Each connection can consume:
 
-- TCP socket và file descriptor.
-- Kernel socket buffer.
+- TCP socket and file descriptor.
+- Kernel socket buffers.
 - Kafka network connection state.
-- Network processor work.
-- TLS session và encryption/decryption CPU nếu dùng TLS.
-- SASL authentication state và handshake khi kết nối.
-- Request/response buffer khi có traffic.
-- Heartbeat hoặc metadata traffic tùy client.
-- Monitoring state và connection metric.
+- Network processor cycles.
+- TLS session state and encryption/decryption CPU if TLS is enabled.
+- SASL authentication state and handshake work on connect.
+- Request/response buffers during active traffic.
+- Heartbeat or metadata traffic depending on client type.
+- Monitoring state and connection metrics.
 
-Một connection idle vẫn giữ socket và một phần state. Một connection liên tục tạo/hủy có thể gây TLS handshake, authentication và CPU churn.
+An idle connection still holds a socket and state. Connections created and torn down repeatedly cause TLS handshake, authentication, and CPU churn.
 
-### 5.2. Client count không bằng connection count
+### 5.2. Client Count Does Not Equal Connection Count
 
-Ước lượng connection theo broker nên dùng số đo thực tế:
+Per-broker connection estimates should use real measurements:
 
 \[
 C_b = \sum_{i=1}^{N} c_{i,b}
 \]
 
-Trong đó:
+Where:
 
-- \(N\) là số client instance.
-- \(c_{i,b}\) là số connection mà client i đang mở tới broker b.
-- \(C_b\) là tổng connection tại broker b.
+- \(N\) is the number of client instances.
+- \(c_{i,b}\) is the number of connections client i holds open to broker b.
+- \(C_b\) is total connections on broker b.
 
-Không dùng công thức N client × B broker như một sự thật mặc định. Đó chỉ có thể là một upper-bound thô trong trường hợp mỗi client thực sự mở kết nối tới tất cả broker.
+Do not treat `N clients × B brokers` as a universal truth. That is at best a rough upper bound when every client actually connects to every broker.
 
-Ví dụ minh họa: 400 client instance có trung bình 3 connection tới một broker thì broker đó có khoảng 1.200 socket từ nhóm client này. Broker khác có thể có số khác tùy leader placement và fetch pattern.
+Illustrative example: if 400 client instances average 3 connections to a specific broker, that broker holds about 1,200 sockets from this client group. Other brokers may hold different counts depending on leader placement and fetch patterns.
 
-### 5.3. Connection churn
+### 5.3. Connection Churn
 
-Connection churn là tốc độ tạo và đóng connection. Nó khác với số connection đồng thời.
+Connection churn is the rate at which connections are opened and closed. It differs from concurrent active connections.
 
-Hai hệ thống có cùng 1.000 socket đang mở nhưng một hệ thống tạo/hủy vài connection mỗi phút, hệ thống kia tạo/hủy hàng nghìn connection mỗi phút sẽ có chi phí TLS/SASL và CPU rất khác nhau.
+Two systems both holding 1,000 open sockets—one opening/closing a few connections per minute, the other thousands per minute—have vastly different TLS/SASL and CPU costs.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Tạo KafkaProducer/KafkaConsumer mới cho mỗi request.
-- Container autoscaling quá nhạy.
-- Health check tạo client liên tục.
-- Client restart loop do authentication hoặc DNS.
-- Connection idle timeout quá thấp.
-- Network proxy/load balancer đóng socket không phù hợp.
-- Consumer group rebalance hoặc app deploy liên tục.
+- Creating a new `KafkaProducer`/`KafkaConsumer` per request.
+- Overly aggressive container autoscaling.
+- Health checks repeatedly instantiating clients.
+- Client restart loops from authentication or DNS errors.
+- Connection idle timeouts set too low.
+- Network proxies/load balancers prematurely closing sockets.
+- Frequent consumer group rebalances or continuous app deployments.
 
-### 5.4. TLS và SASL
+### 5.4. TLS and SASL
 
-TLS và SASL tăng chi phí CPU và handshake, nhưng không nên tắt bảo mật để giảm connection cost. Cách đúng là giảm client churn, tái sử dụng client, cấu hình connection lifecycle phù hợp và theo dõi handshake failure.
+TLS and SASL add CPU and handshake costs, yet security must not be disabled to cut connection costs. The proper fix is reducing client churn, reusing clients, tuning connection lifecycles, and monitoring handshake failures.
 
-Connection pool hoặc client reuse phải tuân theo thread-safety của API. KafkaProducer thread-safe và thường được dùng lâu dài; KafkaConsumer không thread-safe và cần được sở hữu bởi một thread theo đúng contract.
+Connection pooling or client reuse must respect API thread safety. `KafkaProducer` is thread-safe and typically long-lived; `KafkaConsumer` is not thread-safe and must be owned by a single thread per its contract.
 
-## 6. Consumer group làm tăng fetch traffic
+## 6. Consumer Groups Increase Fetch Traffic
 
-Một consumer group là một đơn vị đọc độc lập. Nếu nhiều group cùng subscribe một topic, mỗi group sẽ đọc lại dữ liệu theo offset riêng.
+A consumer group is an independent reading unit. If multiple groups subscribe to the same topic, each group reads the data at its own offset.
 
-Ví dụ topic orders có 10 MiB/s ingress và có 8 consumer group độc lập cùng đọc toàn bộ topic. Broker có thể phải phục vụ lượng fetch egress lớn hơn nhiều so với một group, gần với tổng nhu cầu của 8 nhóm trước khi tính cache, compression, filtering và traffic pattern thực tế.
+For example, an `orders` topic has 10 MiB/s ingress and 8 independent consumer groups reading the entire topic. Brokers may need to serve far higher fetch egress than for a single group, approaching the combined demand of 8 groups before accounting for page cache, compression, filtering, and actual traffic patterns.
 
-Đây là chi phí khác với partition count:
+This cost differs from partition count:
 
-- Thêm partition tăng replica và metadata.
-- Thêm consumer group có thể tăng fetch traffic và group state.
-- Thêm consumer instance trong cùng group có thể tăng connection/member count nhưng không tăng parallelism vượt partition count.
+- Adding partitions increases replicas and metadata.
+- Adding consumer groups can increase fetch traffic and group state.
+- Adding consumer instances within one group can raise connection/member counts without increasing parallelism beyond partition count.
 
-Trước khi tạo group mới, hãy xác định đó là một consumer độc lập thật sự hay chỉ là nhiều instance cần scale trong cùng group.
+Before creating a new group, verify whether it is truly an independent consumer or simply additional instances meant to scale inside an existing group.
 
-## 7. Công thức capacity cơ bản
+## 7. Basic Capacity Formulas
 
-Công thức chỉ là mô hình ước lượng. Sizing cuối cùng phải dựa trên benchmark với payload, compression, RF, retention, consumer group và network tương tự production.
+Formulas provide an initial model. Final sizing must rely on benchmarks with production-like payloads, compression, RF, retention, consumer groups, and networking.
 
-### 7.1. Số partition theo throughput
+### 7.1. Partitions by Throughput
 
-Gọi:
+Let:
 
-- \(T\): throughput mục tiêu của topic, tính bằng MiB/s.
-- \(t_p\): throughput an toàn đã benchmark cho một partition, tính bằng MiB/s.
-- \(P_t\): partition count theo throughput.
+- \(T\): target topic throughput, in MiB/s.
+- \(t_p\): benchmarked safe throughput per partition, in MiB/s.
+- \(P_t\): throughput-based partition count.
 
 \[
 P_t = \left\lceil \frac{T}{t_p} \right\rceil
 \]
 
-Nếu một partition chịu được 4 MiB/s trong benchmark có headroom và topic cần 20 MiB/s, mô hình throughput cho ra ít nhất 5 partition. Con số 4 MiB/s phải đến từ benchmark của workload thật, không phải một giới hạn chung của Kafka.
+If one partition sustains 4 MiB/s with headroom in benchmarks and the topic needs 20 MiB/s, the throughput model requires at least 5 partitions. That 4 MiB/s figure must come from benchmarking the real workload, not a generic Kafka constant.
 
-### 7.2. Partition theo parallelism
+### 7.2. Partitions by Parallelism
 
-Nếu muốn tối đa Q consumer có thể xử lý đồng thời trong một group:
+If up to Q consumers should process concurrently in one group:
 
 \[
 P_q \ge Q
 \]
 
-Điều kiện này chỉ có ý nghĩa nếu mỗi partition có đủ work và key distribution không tạo skew. Nếu có 20 consumer nhưng chỉ 8 partition, tối đa 8 consumer có assignment trong group tại cùng thời điểm.
+This condition only helps if each partition has enough work and key distribution avoids heavy skew. With 20 consumers and only 8 partitions, at most 8 consumers hold assignments in the group at once.
 
-### 7.3. Chọn partition count cuối cùng
+### 7.3. Choosing Final Partition Count
 
-Một ước lượng ban đầu:
+Initial estimate:
 
 \[
 P = \max(P_t, P_q)
 \]
 
-Sau đó kiểm tra ordering key, partition skew, storage per partition, broker capacity, controller overhead và recovery time. Không chọn partition count chỉ bằng một công thức.
+Then verify key ordering, partition skew, storage per partition, broker capacity, controller overhead, and recovery time. Never pick partition count using one formula alone.
 
-### 7.4. Ước lượng storage
+### 7.4. Estimating Storage
 
-Giả sử:
+Suppose:
 
-- \(I_u\): ingress bytes/s trước compression.
-- \(D\): retention duration theo giây.
-- \(K\): compression ratio, bằng uncompressed bytes chia compressed bytes.
+- \(I_u\): uncompressed ingress bytes/s.
+- \(D\): retention duration in seconds.
+- \(K\): compression ratio, defined as uncompressed bytes divided by compressed bytes.
 - \(RF\): replication factor.
 
-Dung lượng dữ liệu replica gần đúng:
+Approximate replica data capacity:
 
 \[
 S_{replica} \approx \frac{I_u \times D}{K} \times RF
 \]
 
-Ví dụ:
+Example:
 
-- Ingress chưa nén: 8 MiB/s.
-- Retention: 3 ngày = 259.200 giây.
-- Compression ratio đo được: 2,5.
+- Uncompressed ingress: 8 MiB/s.
+- Retention: 3 days = 259,200 seconds.
+- Measured compression ratio: 2.5.
 - RF=3.
 
-Dữ liệu chưa nén trong retention:
+Uncompressed data over retention:
 
 \[
-8 \times 259.200 = 2.073.600\ MiB
+8 \times 259,200 = 2,073,600\ MiB
 \]
 
-Dung lượng compressed cho một replica:
+Compressed capacity for one replica:
 
 \[
-2.073.600 / 2,5 = 829.440\ MiB
+2,073,600 / 2.5 = 829,440\ MiB
 \]
 
-Tổng dung lượng replica:
+Total replica capacity:
 
 \[
-829.440 \times 3 = 2.488.320\ MiB
+829,440 \times 3 = 2,488,320\ MiB
 \]
 
-Tương đương khoảng 2.430 GiB trước index, segment, filesystem overhead và headroom. Nếu dự phòng 25% capacity cho vận hành, cần khoảng 3.038 GiB dung lượng provisioned theo mô hình đơn giản này; vẫn phải cộng hoặc xác minh overhead log/index và tính phân bố theo broker.
+Equivalent to roughly 2,430 GiB before indexes, segments, filesystem overhead, and headroom. With 25% operational headroom, this simple model calls for about 3,038 GiB provisioned; still add or verify log/index overhead and per-broker distribution.
 
-Nếu ingress rate đã đo sau compression thì không chia thêm cho K. Dùng đúng đơn vị và vị trí đo để tránh tính compression hai lần.
+If ingress rate was already measured after compression, do not divide by K again. Match units and measurement points consistently to avoid double-applying compression.
 
-Đây là ước lượng dung lượng trung bình, chưa phản ánh thời điểm xóa segment. Retention theo thời gian thường xóa segment khi segment đủ điều kiện, nên dung lượng thực tế có thể vượt đường tính đơn giản trong một khoảng thời gian. Với topic compacted, dung lượng phụ thuộc số key còn sống, tốc độ cập nhật key, tombstone và cleaner; không nên áp dụng trực tiếp công thức retention dạng append-only mà không điều chỉnh mô hình.
+This estimates average volume and does not reflect segment deletion timing. Time-based retention deletes segments once eligible, so actual disk usage can exceed the smooth curve temporarily. For compacted topics, size depends on live keys, key update rate, tombstones, and cleaner speed; do not apply append-only retention formulas directly without adjusting the model.
 
-### 7.5. Ước lượng replication traffic
+### 7.5. Estimating Replication Traffic
 
-Với leader nhận dữ liệu và follower replica fetch từ leader, lượng inter-broker replication traffic thường tăng theo RF-1, nhưng thực tế phụ thuộc leader placement, rack, compression, batching, fetch protocol và traffic locality.
+With leaders receiving data and follower replicas fetching from leaders, inter-broker replication traffic roughly scales with `RF - 1`, though actual traffic depends on leader placement, racks, compression, batching, fetch protocol, and traffic locality.
 
-Một mô hình thô:
+A rough model:
 
 \[
 N_{replication} \approx I_c \times (RF - 1)
 \]
 
-Trong đó \(I_c\) là ingress bytes/s đã nén được leader nhận. Đây là ước lượng tổng byte follower cần nhận, không phải công thức chính xác cho từng NIC hoặc từng rack. Cần đo network ingress/egress trên từng broker.
+Where \(I_c\) is compressed ingress bytes/s received by leaders. This estimates total bytes followers must receive, not exact per-NIC or per-rack traffic. Measure network ingress/egress per broker.
 
-### 7.6. Ước lượng replica trên broker
+### 7.6. Estimating Replicas Per Broker
 
 \[
 R_{broker,avg} = \frac{P \times RF}{B}
 \]
 
-Dùng giá trị trung bình để kiểm tra quy mô, sau đó đánh giá phân bố thực tế theo dung lượng partition, leader bytes, rack và broker role.
+Use the average as a scale check, then inspect actual distribution by partition size, leader bytes, racks, and broker roles.
 
-## 8. Ví dụ sizing kết hợp topic, partition và connection
+## 8. Combined Sizing Example: Topics, Partitions, and Connections
 
-Giả sử một hệ thống event có:
+Suppose an event system has:
 
-- 600 domain/tenant.
-- Mỗi domain phát khoảng 10 KiB/s.
-- Tổng ingress xấp xỉ 6.000 KiB/s, khoảng 5,86 MiB/s.
-- Retention 7 ngày.
+- 600 domains/tenants.
+- Each domain emits roughly 10 KiB/s.
+- Total ingress roughly 6,000 KiB/s, about 5.86 MiB/s.
+- 7-day retention.
 - RF=3.
-- 12 broker.
-- 8 consumer group đọc cùng dữ liệu.
-- Ban đầu mỗi tenant có một topic, mỗi topic một partition.
+- 12 brokers.
+- 8 consumer groups reading the same data.
+- Initially, each tenant has one topic with one partition.
 
-Thiết kế ban đầu có:
+The initial design has:
 
-- 600 topic.
-- 600 partition logic.
-- 1.800 replica placement.
-- Trung bình 150 replica placement trên mỗi broker nếu phân bố đều.
+- 600 topics.
+- 600 logical partitions.
+- 1,800 replica placements.
+- Average 150 replica placements per broker if evenly distributed.
 
-Nếu đổi thành 60 topic domain, mỗi topic 10 partition:
+If consolidated to 60 domain topics with 10 partitions each:
 
-- 60 topic.
-- 600 partition logic.
-- 1.800 replica placement.
-- Topic metadata giảm, nhưng partition overhead gần như giữ nguyên.
+- 60 topics.
+- 600 logical partitions.
+- 1,800 replica placements.
+- Topic metadata drops, while partition overhead remains nearly identical.
 
-Nếu giảm tiếp xuống 60 topic × 4 partition:
+If reduced further to 60 topics × 4 partitions:
 
-- 240 partition logic.
-- 720 replica placement.
-- Ít replica hơn nhưng cần benchmark để bảo đảm throughput và consumer parallelism vẫn đủ.
+- 240 logical partitions.
+- 720 replica placements.
+- Fewer replicas, though benchmarks must verify throughput and consumer parallelism remain adequate.
 
-Tuy nhiên, 8 consumer group độc lập vẫn có thể đọc cùng dữ liệu. Giảm partition không tự giảm số lần dữ liệu được fetch bởi các group. Cần xem xét liệu có thể hợp nhất consumer workload hoặc dùng một downstream fan-out phù hợp không.
+However, 8 independent consumer groups still read the same data. Reducing partitions does not reduce how many times groups fetch data. Evaluate whether consumer workloads can be consolidated or served via an appropriate downstream fan-out.
 
-Kết nối cũng cần được đo riêng. Nếu 300 consumer instance có trung bình 4 socket tới một broker cụ thể, broker đó có khoảng 1.200 connection từ nhóm này. Broker khác có thể có số khác. Đừng suy ra socket count chỉ từ số process hoặc số partition.
+Connections must also be measured separately. If 300 consumer instances average 4 sockets to a given broker, that broker holds roughly 1,200 connections from that group. Other brokers may vary. Do not infer socket count from process count or partition count alone.
 
-## 9. Thiết kế topic để tránh proliferation
+## 9. Topic Design to Avoid Proliferation
 
-### 9.1. Dùng topic theo domain hoặc event stream
+### 9.1. Organize Topics by Domain or Event Stream
 
-Một topic có thể chứa nhiều event của cùng domain nếu chúng có:
+One topic can carry multiple events from the same domain when they share:
 
-- Security classification tương thích.
-- Retention và cleanup policy tương thích.
-- Schema evolution được quản lý.
-- Consumer ownership rõ ràng.
-- Partitioning strategy chung.
-- Lifecycle và operational SLA tương thích.
+- Compatible security classification.
+- Compatible retention and cleanup policy.
+- Managed schema evolution.
+- Clear consumer ownership.
+- Shared partitioning strategy.
+- Compatible lifecycle and operational SLAs.
 
-Ví dụ có thể dùng topic orders-events với event type trong envelope/header thay vì tạo một topic cho mỗi event type nếu không cần policy riêng.
+For example, you can use an `orders-events` topic carrying `eventType` in an envelope or header instead of creating a separate topic per event type when no separate policy is needed.
 
-### 9.2. Khi nào không nên gom?
+### 9.2. When Not to Consolidate
 
-Không gom nếu:
+Do not consolidate if:
 
-- Một tenant cần retention khác theo hợp đồng.
-- Một nhóm dữ liệu có quyền truy cập tách biệt nghiêm ngặt.
-- Có yêu cầu xóa hoặc lưu trữ riêng.
-- Một event stream có throughput cực lớn và cần cô lập.
-- Consumer contract hoặc schema lifecycle khác nhau đáng kể.
-- Topic cần quota hoặc priority độc lập.
+- A tenant requires a distinct contractual retention period.
+- A dataset requires strict isolated access permissions.
+- Separate deletion or archival policies apply.
+- One event stream has massive throughput needing isolation.
+- Consumer contracts or schema lifecycles differ substantially.
+- Topics need independent quotas or priorities.
 
-### 9.3. Topic per tenant
+### 9.3. Topic Per Tenant
 
-Topic per tenant có thể phù hợp khi cần isolation mạnh, retention riêng hoặc lifecycle riêng. Nhưng hàng nghìn tenant sẽ làm tăng topic metadata, ACL, dashboards, provisioning và thao tác vận hành.
+Topic-per-tenant fits when strong isolation, custom retention, or independent lifecycles are required. However, thousands of tenants multiply topic metadata, ACLs, dashboards, provisioning, and operational work.
 
-Nếu chọn topic per tenant:
+If adopting topic-per-tenant:
 
-- Tự động hóa create/delete và ownership.
-- Có quota và giới hạn số topic.
-- Có lifecycle cleanup cho tenant ngừng hoạt động.
-- Đặt naming convention.
-- Theo dõi topic không có producer/consumer.
-- Tính partition × RF trên toàn cluster, không chỉ topic count.
+- Automate creation, deletion, and ownership tracking.
+- Enforce quotas and caps on topic counts.
+- Run lifecycle cleanup for inactive tenants.
+- Enforce naming conventions.
+- Monitor topics lacking producers/consumers.
+- Track `partitions × RF` cluster-wide, not just topic count.
 
-## 10. Thiết kế partition count hợp lý
+## 10. Designing Practical Partition Counts
 
-### 10.1. Đừng cấp partition theo số tenant một cách máy móc
+### 10.1. Do Not Mechanically Allocate One Partition Per Tenant
 
-Nếu 1.000 tenant đều có lưu lượng nhỏ, tạo một partition cho mỗi tenant có thể gây nhiều overhead. Shared topic có thể dùng tenantId làm một phần key để phân phối, nếu yêu cầu ordering và isolation cho phép.
+If 1,000 tenants each generate tiny traffic, creating a partition per tenant introduces high overhead. A shared topic can use `tenantId` as part of the key for distribution if ordering and isolation requirements permit.
 
-### 10.2. Ordering và key distribution
+### 10.2. Ordering and Key Distribution
 
-Kafka chỉ đảm bảo thứ tự trong một partition. Chọn key theo entity cần ordering, ví dụ orderId hoặc accountId.
+Kafka only guarantees order within a single partition. Pick keys matching the entity requiring ordering, such as `orderId` or `accountId`.
 
-Nếu một key quá nóng, một partition có thể chịu phần lớn traffic dù tổng partition count cao. Tăng partition count không giải quyết được hot key nếu tất cả record vẫn có cùng key.
+If one key is very hot, one partition absorbs most traffic regardless of high total partitions. Increasing partition count will not fix a hot key if all records still share that key.
 
-### 10.3. Consumer parallelism
+### 10.3. Consumer Parallelism
 
-Partition count quyết định mức parallelism tối đa của một consumer group. Nhưng số consumer không cần phải bằng partition count trong mọi trường hợp.
+Partition count caps maximum parallelism for a consumer group. However, consumer count does not always need to match partition count.
 
-Một cách triển khai hợp lý là bắt đầu với số consumer vừa đủ xử lý throughput, sau đó scale theo lag và processing capacity. Không tạo hàng chục consumer idle chỉ để “sẵn sàng” nếu chi phí group membership và connection đáng kể.
+A sensible rollout starts with just enough consumers to handle throughput, scaling out based on lag and processing capacity. Do not leave dozens of idle consumers running "just in case" if group membership and connection costs are significant.
 
-### 10.4. Không thể giảm partition count trực tiếp
+### 10.4. Partitions Cannot Be Decreased Directly
 
-Kafka không hỗ trợ giảm số partition của một topic hiện có theo thao tác thông thường. Nếu đã tạo quá nhiều partition, phương án thường là tạo topic mới với partition count phù hợp, chuyển dữ liệu/producer/consumer theo cutover plan và xử lý offset migration.
+Kafka does not support reducing the partition count of an existing topic via normal operations. If over-partitioned, the usual path is creating a new topic with the target partition count, migrating data/producers/consumers via a cutover plan, and handling offset migration.
 
-Cutover cần đánh giá ordering, duplicate, consumer offset, retention và khả năng replay. Không xóa topic cũ ngay khi producer đã đổi đích; giữ lại trong thời gian quan sát và theo chính sách dữ liệu.
+Cutovers must address ordering, duplicates, consumer offsets, retention, and replayability. Do not delete the old topic immediately after producers switch; retain it during an observation window and per data policy.
 
-## 11. Giảm connection bằng quản lý client
+## 11. Reducing Connections Through Client Management
 
-### 11.1. Tái sử dụng producer
+### 11.1. Reuse Producers
 
-KafkaProducer thread-safe. Tạo một producer dùng lâu dài cho application hoặc dùng producer factory của Spring Kafka. Không tạo producer mới cho mỗi HTTP request hoặc mỗi event.
+`KafkaProducer` is thread-safe. Create one long-lived producer per application or use Spring Kafka's producer factory. Never instantiate a new producer per HTTP request or per event.
 
-Ví dụ cấu hình Spring:
+Spring configuration example:
 
 ~~~java
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
@@ -524,76 +524,76 @@ public class KafkaProducerConfiguration {
 }
 ~~~
 
-Đây là ví dụ khung; cấu hình security, serializer, transaction và version API cần khớp Spring Boot của ứng dụng.
+This is a skeleton example; security, serializers, transactions, and API versions must match your application's Spring Boot version.
 
-### 11.2. Quản lý consumer đúng cách
+### 11.2. Manage Consumers Properly
 
-KafkaConsumer không thread-safe. Không chia sẻ một consumer tùy tiện giữa nhiều thread. Dùng một consumer cho một thread xử lý poll hoặc dùng listener container của Spring Kafka để quản lý lifecycle.
+`KafkaConsumer` is not thread-safe. Do not share one consumer casually across threads. Dedicate one thread per consumer poll loop or use Spring Kafka's listener containers to manage lifecycles.
 
-Tránh tạo consumer instance nhiều hơn mức cần thiết. Nếu consumer instance vượt partition count trong một group, các instance dư không tăng khả năng xử lý nhưng vẫn tạo member/connection overhead.
+Avoid running more consumer instances than needed. When consumer instances outnumber partitions in a group, excess instances add no processing capacity while still generating group membership and connection overhead.
 
-### 11.3. Spring Kafka concurrency
+### 11.3. Spring Kafka Concurrency
 
-Listener container concurrency tạo consumer instance tương ứng theo cấu hình. Chọn concurrency theo partition count, processing time, downstream capacity và lag. Không đặt concurrency cao hơn partition count mà không có lý do riêng.
+Listener container concurrency spawns corresponding consumer instances as configured. Size concurrency from partition counts, processing time, downstream capacity, and lag. Do not set concurrency above partition count without a specific reason.
 
-### 11.4. Kafka Streams và Connect
+### 11.4. Kafka Streams and Connect
 
-Kafka Streams threads/tasks và Connect tasks cũng là client workload. Tăng số thread/task có thể tăng connection, fetch request, producer request và internal topic traffic.
+Kafka Streams threads/tasks and Connect tasks are also client workloads. Raising thread/task counts can increase connections, fetch requests, produce requests, and internal topic traffic.
 
-Tính cả chúng vào client inventory. Không chỉ đếm service producer/consumer nghiệp vụ.
+Include them in your client inventory rather than counting only business producer/consumer services.
 
-### 11.5. Connection idle timeout
+### 11.5. Connection Idle Timeouts
 
-Broker/client có các cấu hình quản lý connection idle. Điều chỉnh timeout có thể giải phóng socket không hoạt động, nhưng timeout quá thấp có thể làm tăng connection churn và TLS handshake.
+Brokers and clients provide settings to manage idle connections. Tuning timeouts can reclaim inactive sockets, though setting timeouts too low increases connection churn and TLS handshakes.
 
-Chỉ thay đổi sau khi đo:
-- Số connection idle.
-- Connection creation/close rate.
+Only tune after measuring:
+- Idle connection counts.
+- Connection creation/close rates.
 - Authentication/handshake CPU.
-- Network proxy idle timeout.
+- Network proxy idle timeouts.
 - Client reconnect behavior.
 
-Không dùng timeout thấp để che vấn đề tạo quá nhiều client process.
+Do not use aggressive timeouts to mask spawning too many client processes.
 
-## 12. Các metric cần theo dõi
+## 12. Metrics to Monitor
 
-| Nhóm | Metric hoặc tín hiệu | Dùng để phát hiện |
+| Group | Metric or signal | Used to detect |
 |---|---|---|
 | Topic | Topic count, topic creation/deletion rate | Topic proliferation |
-| Partition | Partition count, partition count per broker | Partition overhead và imbalance |
-| Replica | Replica count, UnderReplicatedPartitions | Replication health |
+| Partition | Partition count, partition count per broker | Partition overhead and imbalance |
+| Replica | Replica count, `UnderReplicatedPartitions` | Replication health |
 | Leader | Leader count/bytes per broker | Leader skew |
-| Storage | Log bytes, disk utilization, inode, file descriptor | Disk/file overhead |
-| JVM | Heap used, GC pause, allocation rate | Metadata/state pressure |
+| Storage | Log bytes, disk utilization, inodes, file descriptors | Disk/file overhead |
+| JVM | Heap used, GC pauses, allocation rate | Metadata/state pressure |
 | Controller | Metadata operation latency, quorum health | Control-plane pressure |
 | Connection | Active connection count per broker/listener | Socket overhead |
-| Connection churn | Connection creation/close rate | Client lifecycle problem |
-| Network | Bytes in/out, packet drop, retransmission | Network saturation |
+| Connection churn | Connection creation/close rate | Client lifecycle issues |
+| Network | Bytes in/out, packet drops, retransmissions | Network saturation |
 | Request | Request queue time, handler idle percent | Request processing pressure |
 | Consumer | Group count, member count, rebalance rate, lag | Group and consumer overhead |
-| Producer | Batch size, compression rate, request rate | Small batch and request overhead |
+| Producer | Batch size, compression rate, request rate | Small batches and request overhead |
 | Monitoring | Metric series/cardinality, log ingestion rate | Observability cost |
 
-Metric name cụ thể phụ thuộc Kafka version, JMX exporter và monitoring stack. Chuẩn hóa dashboard theo exporter thực tế và phân biệt metric broker-wide với metric theo topic/client.
+Exact metric names depend on Kafka version, JMX exporter, and monitoring stack. Standardize dashboards around your actual exporter and distinguish broker-wide metrics from per-topic/per-client metrics.
 
-### 12.1. Dashboard theo broker
+### 12.1. Per-Broker Dashboard
 
-Nên có bảng so sánh broker:
+Include a broker comparison view:
 
 - Active connections.
 - Connection creation rate.
 - Bytes in/out.
-- CPU và request handler idle.
+- CPU and request handler idle.
 - Network processor idle.
-- Disk used/latency.
-- Partition/replica/leader count.
+- Disk usage/latency.
+- Partition/replica/leader counts.
 - Under-replicated partitions.
-- JVM heap và GC.
-- Request p95/p99.
+- JVM heap and GC.
+- Request p95/p99 latency.
 
-### 12.2. Dashboard theo topic
+### 12.2. Per-Topic Dashboard
 
-Theo dõi:
+Monitor:
 
 - Topic count.
 - Partition count.
@@ -601,260 +601,259 @@ Theo dõi:
 - Bytes in/out.
 - Message rate.
 - Consumer group count.
-- Retention và cleanup policy.
+- Retention and cleanup policy.
 - Partition size skew.
-- Topic không có traffic trong khoảng thời gian dài.
+- Topics with zero traffic over extended periods.
 
-Topic không có traffic chưa chắc là topic bỏ đi; có thể là event stream theo mùa hoặc chỉ phát khi có nghiệp vụ. Cần owner xác nhận trước khi xóa.
+Zero-traffic topics are not necessarily abandoned; they may carry seasonal streams or trigger only on rare business events. Confirm with owners before deleting.
 
-## 13. Quy trình giảm chi phí có kiểm soát
+## 13. Controlled Cost-Reduction Process
 
-Không xóa topic hoặc giảm concurrency chỉ dựa trên một snapshot metrics. Thực hiện theo thứ tự:
+Never delete topics or cut concurrency based on a single metric snapshot. Follow a structured sequence:
 
-1. Inventory topic, partition, group, client và owner.
-2. Đo traffic theo ngày/tuần và nhận diện seasonal workload.
-3. Phân loại topic theo retention, security, schema và lifecycle.
-4. Xác định topic không dùng hoặc có thể hợp nhất.
-5. Xác định partition dư so với throughput và parallelism.
-6. Đo connection count và connection churn theo broker.
-7. Đề xuất thay đổi nhỏ, có owner và rollback plan.
-8. Thử trên staging hoặc workload canary.
-9. Theo dõi throughput, p95/p99, lag, ISR và error rate.
-10. Chỉ áp dụng rộng sau khi kết quả đạt SLO.
-11. Cập nhật quota, dashboard, alert và runbook.
+1. Inventory topics, partitions, groups, clients, and owners.
+2. Measure daily/weekly traffic and identify seasonal workloads.
+3. Classify topics by retention, security, schema, and lifecycle.
+4. Identify unused topics or candidates for consolidation.
+5. Identify excess partitions relative to throughput and parallelism.
+6. Measure connection counts and churn per broker.
+7. Propose small, incremental changes with owners and rollback plans.
+8. Test in staging or on a canary workload.
+9. Monitor throughput, p95/p99 latency, lag, ISR, and error rates.
+10. Roll out broadly only after meeting SLOs.
+11. Update quotas, dashboards, alerts, and runbooks.
 
-### 13.1. Hợp nhất topic
+### 13.1. Consolidating Topics
 
-Nếu hợp nhất topic:
+When consolidating topics:
 
-- Định nghĩa event envelope có eventType và schema version.
-- Chọn key hỗ trợ ordering.
-- Xác định retention chung.
-- Thiết kế ACL và data isolation.
-- Cập nhật consumer subscription.
-- Xử lý migration và replay.
-- Theo dõi noisy tenant hoặc hot key.
+- Define an event envelope carrying `eventType` and schema version.
+- Choose keys that preserve required ordering.
+- Establish shared retention.
+- Design ACLs and data isolation.
+- Update consumer subscriptions.
+- Plan migration and replay.
+- Monitor for noisy tenants or hot keys.
 
-### 13.2. Giảm partition qua topic mới
+### 13.2. Reducing Partitions via a New Topic
 
-Nếu topic cũ có quá nhiều partition:
+When an existing topic is over-partitioned:
 
-1. Chọn partition count mới từ benchmark và parallelism.
-2. Tạo topic mới với RF, retention và security đúng.
-3. Chọn cutover strategy: dual-write, mirror/replay hoặc pause-and-switch.
-4. Bảo đảm eventId/idempotency khi có dual-write.
-5. Xác định mapping key/partition và ordering.
-6. Migrate consumer offset hoặc xử lý replay theo business checkpoint.
-7. So sánh output và lag.
-8. Chuyển producer/consumer.
-9. Giữ topic cũ theo thời gian rollback.
-10. Xóa topic cũ chỉ sau approval và retention review.
+1. Select the new partition count from benchmarks and parallelism needs.
+2. Create the new topic with proper RF, retention, and security.
+3. Choose a cutover strategy: dual-write, mirror/replay, or pause-and-switch.
+4. Ensure `eventId`/idempotency if dual-writing.
+5. Verify key/partition mappings and ordering.
+6. Migrate consumer offsets or replay from a business checkpoint.
+7. Compare outputs and lag.
+8. Switch producers and consumers.
+9. Retain the old topic for the rollback window.
+10. Delete the old topic only after approval and retention review.
 
-### 13.3. Giảm connection
+### 13.3. Reducing Connections
 
-- Tái sử dụng KafkaProducer.
-- Dùng singleton KafkaTemplate/ProducerFactory theo Spring lifecycle.
-- Giảm consumer instance idle.
-- Hợp nhất consumer group chỉ khi semantics cho phép.
-- Tránh health check tạo Kafka client mới liên tục.
-- Ổn định autoscaling để tránh churn.
-- Điều chỉnh idle timeout sau khi đo.
-- Dùng quota và network policy phù hợp để kiểm soát workload.
+- Reuse `KafkaProducer`.
+- Use singleton `KafkaTemplate`/`ProducerFactory` aligned with Spring lifecycle.
+- Scale down idle consumer instances.
+- Consolidate consumer groups only when semantics permit.
+- Prevent health checks from repeatedly creating new Kafka clients.
+- Stabilize autoscaling to avoid churn.
+- Tune idle timeouts only after measuring.
+- Apply appropriate quotas and network policies to control workloads.
 
-## 14. Anti-pattern thường gặp
+## 14. Common Anti-Patterns
 
-| Anti-pattern | Hệ quả | Hướng sửa |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Một topic cho mỗi request | Topic metadata tăng liên tục | Dùng domain topic và event ID |
-| Một topic cho mỗi event type dù policy giống nhau | Quá nhiều resource quản trị | Xem xét event envelope và shared topic |
-| Một partition cho mỗi tenant nhỏ | Partition/replica overhead cao | Chia sẻ topic và partition theo key nếu phù hợp |
-| Tăng partition để chữa hot key | Hot key vẫn dồn vào một partition | Sửa key distribution hoặc xử lý hot entity |
-| Tạo producer cho mỗi request | Connection churn và handshake | Reuse producer |
-| Tạo consumer cho mỗi task nhỏ | Group/member/connection overhead | Dùng listener container hoặc worker lifecycle dài |
-| Consumer instance nhiều hơn partition | Instance idle, không tăng parallelism | Sizing concurrency theo partition và throughput |
-| Nhiều group đọc cùng topic không có mục đích | Fetch egress tăng | Review downstream fan-out |
-| Hạ TLS để giảm CPU | Mất bảo mật | Tối ưu client reuse, hardware và TLS config |
-| Đặt retention cực dài cho topic nhỏ không còn owner | Disk và metadata lifecycle kéo dài | Owner review và retention policy |
-| Xóa topic ngay khi không thấy traffic | Mất dữ liệu hoặc phá consumer chậm | Xác minh owner, replay và retention trước |
-| Chọn partition count theo con số truyền miệng | Không phù hợp broker/workload | Benchmark và theo dõi recovery |
+| One topic per request | Topic metadata grows endlessly | Use domain topics and event IDs |
+| One topic per event type despite identical policies | Too many administrative resources | Consider event envelopes and shared topics |
+| One partition per small tenant | High partition/replica overhead | Share topics and partition by key where appropriate |
+| Adding partitions to fix a hot key | Hot key still routes to one partition | Fix key distribution or isolate hot entities |
+| Creating a producer per request | Connection churn and handshakes | Reuse producers |
+| Spawning a consumer per small task | Group/member/connection overhead | Use listener containers or long-lived workers |
+| More consumer instances than partitions | Idle instances without extra parallelism | Size concurrency to partitions and throughput |
+| Unnecessary redundant consumer groups | Higher fetch egress | Review downstream fan-out |
+| Disabling TLS to save CPU | Loss of security | Optimize client reuse, hardware, and TLS config |
+| Very long retention on unowned small topics | Prolonged disk and metadata lifecycle | Owner reviews and retention policies |
+| Deleting topics immediately when traffic drops | Data loss or broken slow consumers | Verify owner, replay, and retention first |
+| Picking partition counts by word of mouth | Mismatch with brokers/workload | Benchmark and verify recovery times |
 
 ## 15. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Controller metadata tăng nhanh | Topic/partition tạo liên tục | Kiểm tra topic provisioning và partition count |
-| Broker heap/GC tăng khi traffic thấp | Quá nhiều partition/metadata hoặc client state | Đo heap, GC, partition/replica count |
-| Disk inode hoặc file descriptor cao | Nhiều log/index/segment hoặc connection | Phân tích theo log directory và process |
-| Broker có nhiều socket idle | Nhiều client hoặc idle lifecycle không phù hợp | Inventory client và đo connection per broker |
-| Connection churn cao | Client tạo lại liên tục hoặc timeout quá thấp | Reuse client và xem reconnect reason |
-| TLS CPU tăng | Nhiều handshake hoặc traffic mã hóa cao | Giảm churn, kiểm tra session reuse và CPU headroom |
-| Request queue tăng | Connection/request burst hoặc broker saturation | Đo network processor và request handler |
-| Producer batch nhỏ | Nhiều partition ít traffic | Xem batch size, linger và partition design |
-| Compression ratio giảm | Batch bị phân tán hoặc payload khó nén | Đo theo topic/partition và codec |
-| Consumer group rebalance thường xuyên | Nhiều member hoặc instance restart | Ổn định lifecycle và kiểm tra group protocol |
-| Consumer lag cao dù nhiều consumer | Partition ít hơn consumer hoặc downstream chậm | Kiểm tra assignment và processing time |
-| Một broker quá tải | Replica/leader/connection skew | Xem partition placement và leader bytes |
-| Topic không traffic nhưng vẫn tốn tài nguyên | Topic còn metadata, replica và retention | Xác minh owner và lifecycle |
-| Hợp nhất topic gây noisy neighbor | Workload khác nhau chia sẻ cùng resource | Tách lại theo SLA hoặc quota phù hợp |
+| Controller metadata growing rapidly | Continuous topic/partition creation | Audit topic provisioning and partition counts |
+| Broker heap/GC rising despite low traffic | Too many partitions/metadata or client state | Measure heap, GC, and partition/replica counts |
+| High disk inodes or file descriptors | Many log/index/segments or connections | Break down by log directory and process |
+| Many idle sockets on brokers | Excessive clients or mismatched idle lifecycles | Inventory clients and measure connections per broker |
+| High connection churn | Clients constantly recreated or timeouts too short | Reuse clients and inspect reconnect reasons |
+| Elevated TLS CPU | Frequent handshakes or high encrypted traffic | Reduce churn, check session reuse, verify CPU headroom |
+| Growing request queues | Connection/request bursts or broker saturation | Inspect network processor and request handler metrics |
+| Small producer batches | Many low-traffic partitions | Review batch size, linger, and partition design |
+| Lower compression ratio | Fragmented batches or incompressible payloads | Measure per topic/partition and codec |
+| Frequent consumer group rebalances | Too many members or instance restarts | Stabilize lifecycles and check group protocol |
+| High consumer lag despite many consumers | Fewer partitions than consumers or slow downstream | Inspect assignments and processing times |
+| Single overloaded broker | Replica/leader/connection skew | Check partition placement and leader bytes |
+| Zero-traffic topic still consuming resources | Metadata, replicas, and retention remain active | Verify owner and lifecycle |
+| Topic consolidation causes noisy neighbors | Differing workloads sharing resources | Split again by SLA or apply quotas |
 
-## 16. Checklist production
+## 16. Production Checklist
 
-Trước khi tạo topic:
+Before creating a topic:
 
-1. Có owner và business purpose không?
-2. Topic có cần retention, security hoặc lifecycle riêng không?
-3. Có thể dùng shared topic mà vẫn giữ isolation không?
-4. Partition count dựa trên throughput và parallelism benchmark chưa?
-5. RF và min ISR phù hợp durability chưa?
-6. Có quota và naming convention không?
-7. Topic có được tự động provision và decommission không?
+1. Is there an owner and clear business purpose?
+2. Does the topic need separate retention, security, or lifecycle?
+3. Can a shared topic be used while preserving isolation?
+4. Is partition count grounded in throughput and parallelism benchmarks?
+5. Do RF and min ISR match durability needs?
+6. Are quotas and naming conventions in place?
+7. Are topic provisioning and decommissioning automated?
 
-Trước khi tăng partition:
+Before increasing partitions:
 
-8. Bottleneck thực sự là partition throughput hay client/downstream?
-9. Key distribution có hot key không?
-10. Consumer group có cần parallelism cao hơn không?
-11. Replica count và recovery time sẽ tăng bao nhiêu?
-12. Broker/controller còn headroom không?
-13. Đã đánh giá ordering và key remapping chưa?
-14. Có kế hoạch migration nếu phải giảm partition về sau không?
+8. Is the bottleneck actually partition throughput rather than clients/downstream?
+9. Does key distribution have hot keys?
+10. Does the consumer group actually need higher parallelism?
+11. How much will replica count and recovery time grow?
+12. Do brokers and controllers have headroom?
+13. Have ordering and key remapping been evaluated?
+14. Is there a migration plan if partitions ever need reduction?
 
-Trước khi tăng client/connection:
+Before adding clients/connections:
 
-15. Client instance có được reuse đúng cách không?
-16. Consumer instance có vượt partition count không?
-17. Có group độc lập trùng chức năng không?
-18. Connection count và churn theo broker đã được đo chưa?
-19. TLS/SASL handshake có gây CPU pressure không?
-20. Timeout có làm tăng reconnect churn không?
-21. File descriptor và socket buffer còn headroom không?
+15. Are client instances reused properly?
+16. Do consumer instances exceed partition counts?
+17. Are there redundant independent groups doing duplicate work?
+18. Have per-broker connection counts and churn been measured?
+19. Are TLS/SASL handshakes causing CPU pressure?
+20. Are timeouts triggering reconnect churn?
+21. Do file descriptors and socket buffers have headroom?
 
-Sau thay đổi:
+After changes:
 
-22. Topic/partition/replica count có đúng mục tiêu không?
-23. Connection count và churn có giảm không?
-24. Throughput và p95/p99 có đạt SLO không?
-25. Consumer lag, ISR và under-replicated partition ổn định không?
-26. Disk, heap, GC, network và request queue có headroom không?
-27. Dashboard, quota, owner và runbook đã cập nhật chưa?
+22. Do topic/partition/replica counts match targets?
+23. Did connection counts and churn decrease?
+24. Do throughput and p95/p99 meet SLOs?
+25. Are consumer lag, ISR, and under-replicated partitions stable?
+26. Do disk, heap, GC, network, and request queues retain headroom?
+27. Have dashboards, quotas, owners, and runbooks been updated?
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1: So sánh topic proliferation
+### Exercise 1: Compare Topic Proliferation
 
-1. Thiết kế A gồm 1.000 topic, mỗi topic 1 partition, RF=3.
-2. Thiết kế B gồm 100 topic, mỗi topic 10 partition, RF=3.
-3. Tính tổng partition và replica placement.
-4. Liệt kê overhead khác nhau ngoài replica count.
-5. Nêu điều kiện dữ liệu có thể hợp nhất vào shared topic.
-6. Đề xuất naming, ACL và retention policy.
+1. Design A has 1,000 topics, 1 partition each, RF=3.
+2. Design B has 100 topics, 10 partitions each, RF=3.
+3. Calculate total partitions and replica placements.
+4. List overheads that differ aside from replica counts.
+5. State conditions allowing streams to merge into a shared topic.
+6. Propose naming, ACL, and retention policies.
 
-### Bài 2: Tính partition count theo benchmark
+### Exercise 2: Size Partitions from Benchmarks
 
-1. Tạo topic lab với nhiều partition.
-2. Đo throughput an toàn trên một partition.
-3. Đặt throughput mục tiêu.
-4. Tính partition count theo throughput.
-5. Đặt consumer parallelism mục tiêu.
-6. Chọn partition count cuối cùng.
-7. Kiểm tra hot key và phân bố tải.
+1. Create a lab topic with multiple partitions.
+2. Measure safe throughput on a single partition.
+3. Set a target throughput.
+4. Calculate partition count from throughput.
+5. Set a target consumer parallelism.
+6. Choose the final partition count.
+7. Check hot keys and load distribution.
 
-### Bài 3: Ước lượng storage và replication
+### Exercise 3: Estimate Storage and Replication
 
-1. Đo ingress bytes/s trước compression.
-2. Đo compression ratio thực tế.
-3. Chọn retention duration và RF.
-4. Tính compressed replica storage.
-5. Cộng headroom và index/segment allowance.
-6. Phân bố dung lượng lên broker.
-7. So sánh với disk capacity và failure headroom.
+1. Measure uncompressed ingress bytes/s.
+2. Measure actual compression ratio.
+3. Choose retention duration and RF.
+4. Calculate compressed replica storage.
+5. Add headroom and index/segment allowances.
+6. Distribute storage across brokers.
+7. Compare against disk capacity and failure headroom.
 
-### Bài 4: Đo connection overhead
+### Exercise 4: Measure Connection Overhead
 
-1. Chạy một producer và một consumer lâu dài.
-2. Ghi connection count theo broker.
-3. Tạo nhiều client instance trong lab.
-4. Quan sát socket, file descriptor, TLS handshake và CPU.
-5. Tạo client liên tục để mô phỏng connection churn.
-6. So sánh với mô hình reuse client.
-7. Kiểm tra tác động của idle timeout.
+1. Run one long-lived producer and one long-lived consumer.
+2. Record per-broker connection counts.
+3. Spawn multiple client instances in the lab.
+4. Observe sockets, file descriptors, TLS handshakes, and CPU.
+5. Continuously recreate clients to simulate connection churn.
+6. Compare against the client-reuse model.
+7. Test the impact of idle timeouts.
 
-### Bài 5: Đánh giá consumer group
+### Exercise 5: Evaluate Consumer Groups
 
-1. Tạo topic có 12 partition.
-2. Chạy một consumer group với 6 member.
-3. Tăng lên 18 member.
-4. Quan sát assignment, idle member, connection và rebalance.
-5. Tạo thêm group độc lập đọc cùng topic.
-6. Đo broker egress và consumer lag.
-7. Đề xuất số group/member phù hợp.
+1. Create a topic with 12 partitions.
+2. Run a consumer group with 6 members.
+3. Scale up to 18 members.
+4. Observe assignments, idle members, connections, and rebalances.
+5. Add another independent group reading the same topic.
+6. Measure broker egress and consumer lag.
+7. Recommend suitable group/member counts.
 
-### Bài 6: Giảm chi phí qua migration
+### Exercise 6: Reduce Costs Through Migration
 
-1. Chọn topic lab có partition count dư.
-2. Thiết kế topic mới với partition count thấp hơn.
-3. Xác định cutover và replay strategy.
-4. Giữ eventId để chống duplicate.
-5. Chuyển producer/consumer trong lab.
-6. So sánh throughput, latency và connection.
-7. Xóa topic cũ sau khi xác minh dữ liệu và offset.
+1. Pick a lab topic with excess partitions.
+2. Design a new topic with fewer partitions.
+3. Define a cutover and replay strategy.
+4. Preserve `eventId` for deduplication.
+5. Migrate producers/consumers in the lab.
+6. Compare throughput, latency, and connections.
+7. Delete the old topic after verifying data and offsets.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Topic overhead khác partition overhead như thế nào?
-2. Vì sao topic không có traffic vẫn có thể tiêu thụ tài nguyên?
-3. Hai thiết kế 5.000 topic × 1 partition và 500 topic × 10 partition có cùng replica placement khi RF=3 không?
-4. Tổng replica count được tính như thế nào?
-5. Vì sao số file log không đơn giản bằng số partition?
-6. Partition tăng ảnh hưởng RAM, page cache và controller ra sao?
-7. Vì sao nhiều partition có thể kéo dài recovery và rebalance?
-8. Vì sao nhiều partition ít traffic có thể làm batch nhỏ và compression kém?
-9. Consumer instance vượt partition count gây ra vấn đề gì?
-10. Consumer group mới có thể làm tăng broker egress ra sao?
-11. Client count có bằng connection count không?
-12. Vì sao không giả định mỗi client kết nối mọi broker?
-13. Connection churn khác active connection count như thế nào?
-14. Vì sao không nên tạo KafkaProducer cho mỗi request?
-15. KafkaProducer và KafkaConsumer khác nhau về thread-safety thế nào?
-16. Công thức partition count theo throughput cần dữ liệu benchmark nào?
-17. Khi tính storage, vì sao phải xác định ingress rate trước hay sau compression?
-18. Replication traffic thay đổi theo RF ra sao?
-19. Khi nào nên dùng topic riêng cho tenant?
-20. Vì sao Kafka không thể giảm partition count trực tiếp trong thao tác thông thường?
-21. Metric nào giúp phát hiện topic/partition/connection overhead?
-22. Vì sao không nên tắt TLS để giảm chi phí connection?
-23. Khi nào nên hợp nhất consumer group?
-24. Những bước nào cần có trước khi xóa topic không còn traffic?
+1. How does topic overhead differ from partition overhead?
+2. Why can a topic with zero traffic still consume resources?
+3. Do 5,000 topics × 1 partition and 500 topics × 10 partitions have the same replica placements at RF=3?
+4. How is total replica count calculated?
+5. Why is log file count not simply equal to partition count?
+6. How does adding partitions affect RAM, page cache, and controllers?
+7. Why can many partitions lengthen recovery and rebalances?
+8. Why can many low-traffic partitions shrink batches and hurt compression?
+9. What happens when consumer instances exceed partition counts?
+10. How can new consumer groups increase broker egress?
+11. Does client count equal connection count?
+12. Why should you not assume every client connects to every broker?
+13. How does connection churn differ from active connection count?
+14. Why should you never instantiate a `KafkaProducer` per request?
+15. How do `KafkaProducer` and `KafkaConsumer` differ in thread safety?
+16. What benchmark data does the throughput-based partition formula require?
+17. When estimating storage, why must you clarify whether ingress rate is pre- or post-compression?
+18. How does replication traffic scale with RF?
+19. When should you use separate topics per tenant?
+20. Why cannot Kafka decrease partition counts directly via standard operations?
+21. Which metrics expose topic, partition, and connection overhead?
+22. Why should TLS not be disabled to cut connection costs?
+23. When should consumer groups be consolidated?
+24. What steps are required before deleting an inactive topic?
 
-## Kết luận
+## Conclusion
 
-Topic, partition và connection tạo ra ba loại overhead khác nhau. Nhiều topic làm tăng metadata, config, ACL và công việc quản trị. Nhiều partition làm tăng replica placement, log/index, file descriptor, leader/ISR state, recovery và rebalance work. Nhiều connection làm tăng socket, buffer, TLS/SASL processing, request handling và connection churn. Consumer group độc lập còn có thể nhân lượng fetch traffic từ cùng một topic.
+Topics, partitions, and connections generate three distinct forms of overhead. Many topics increase metadata, configurations, ACLs, and administrative work. Many partitions increase replica placements, logs/indexes, file descriptors, leader/ISR state, recovery, and rebalance overhead. Many connections increase sockets, buffers, TLS/SASL processing, request handling, and connection churn. Independent consumer groups can also multiply fetch traffic from the same topic.
 
-Capacity planning cần kết hợp throughput benchmark, consumer parallelism, RF, retention, compression, broker count, rack placement và connection measurements. Không có một ngưỡng topic/partition/connection cố định phù hợp mọi cluster. Hãy đo trên workload thật, dùng công thức để ước lượng ban đầu, sau đó kiểm chứng bằng metrics và failure/recovery test.
+Capacity planning must combine throughput benchmarks, consumer parallelism, RF, retention, compression, broker counts, rack placement, and connection measurements. No single topic/partition/connection threshold fits every cluster. Measure on real workloads, use formulas for initial estimates, and validate with metrics and failure/recovery testing.
 
-Giảm chi phí bằng cách thiết kế topic theo domain và policy, chọn partition theo throughput/ordering, tái sử dụng Kafka client, tránh consumer instance dư thừa và quản lý lifecycle rõ ràng. Mọi thay đổi cần có migration, rollback và kiểm tra SLO để tiết kiệm tài nguyên mà không đánh đổi durability hoặc isolation.
+Reduce waste by organizing topics around domains and policies, sizing partitions for throughput/ordering, reusing Kafka clients, eliminating idle consumer instances, and enforcing clear lifecycles. Every change needs a migration plan, rollback plan, and SLO checks to save resources without sacrificing durability or isolation.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Topic overhead | Chi phí metadata, config, ACL và quản trị theo số topic. |
-| Partition overhead | Chi phí log/index, replica state, leader/ISR và recovery theo partition. |
-| Connection overhead | Chi phí socket, file descriptor, buffer, TLS/SASL và request processing. |
-| Replica placement | Số bản sao partition được đặt trên các broker. |
-| Consumer group | Nhóm consumer cùng chia partition assignment và offset namespace. |
-| Connection churn | Tốc độ tạo và đóng connection trong một khoảng thời gian. |
-| Client reuse | Tái sử dụng client lâu dài thay vì tạo mới liên tục. |
-| Compression ratio | Tỷ lệ dữ liệu chưa nén so với dữ liệu sau nén. |
-| Headroom | Capacity dự phòng cho tăng trưởng, reassignment và failure recovery. |
-| Hot key | Key có lưu lượng cao làm một partition chịu tải lệch. |
-| Rack awareness | Phân phối replica qua các fault domain. |
-| Rebalance | Quá trình phân phối lại partition giữa consumer group members. |
-| File descriptor | Handle hệ điều hành dùng để truy cập socket, file và resource. |
-| Page cache | Cache của hệ điều hành dùng để tăng tốc truy cập file log. |
-| Throughput benchmark | Đo lưu lượng xử lý dưới workload và cấu hình xác định. |
-| Noisy neighbor | Workload dùng chung resource gây ảnh hưởng workload khác. |
-| Topic proliferation | Tăng topic count không kiểm soát theo tenant, request hoặc event type. |
-| Retention | Thời gian hoặc dung lượng dữ liệu Kafka giữ lại trước khi xóa theo policy. |
-| Consumer lag | Khoảng cách giữa vị trí record mới nhất và vị trí consumer đã xử lý/commit. |
-
+| Topic overhead | Metadata, config, ACL, and administrative cost scaling with topic count. |
+| Partition overhead | Log/index, replica state, leader/ISR, and recovery cost scaling with partitions. |
+| Connection overhead | Socket, file descriptor, buffer, TLS/SASL, and request processing cost. |
+| Replica placement | Partition copies placed across brokers. |
+| Consumer group | Group of consumers sharing partition assignments and an offset namespace. |
+| Connection churn | Rate of opening and closing connections over a time interval. |
+| Client reuse | Reusing long-lived clients instead of recreating them repeatedly. |
+| Compression ratio | Ratio of uncompressed data to compressed data. |
+| Headroom | Reserve capacity for growth, reassignment, and failure recovery. |
+| Hot key | High-traffic key causing uneven load on a single partition. |
+| Rack awareness | Distributing replicas across fault domains. |
+| Rebalance | Process of redistributing partitions among consumer group members. |
+| File descriptor | OS handle used to access sockets, files, and resources. |
+| Page cache | OS cache used to accelerate log file reads. |
+| Throughput benchmark | Measuring processing throughput under a defined workload and configuration. |
+| Noisy neighbor | Shared-resource workload impacting other workloads. |
+| Topic proliferation | Uncontrolled growth of topic count per tenant, request, or event type. |
+| Retention | Duration or byte size Kafka keeps data before deleting per policy. |
+| Consumer lag | Distance between the latest record position and the position processed/committed by consumers. |

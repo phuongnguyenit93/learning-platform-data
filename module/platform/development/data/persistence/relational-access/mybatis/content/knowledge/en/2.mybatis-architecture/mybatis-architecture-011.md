@@ -1,80 +1,80 @@
-# Phân biệt cấu hình dùng chung với trạng thái theo phiên
+# Distinguishing Shared Configuration from Per-Session State
 
-## 1. Hai nhóm dữ liệu cùng xuất hiện khi MyBatis chạy
+## 1. Two Data Groups Coexisting When MyBatis Runs
 
-Một ứng dụng Java dùng MyBatis cần giữ hai nhóm thông tin rất khác nhau:
+A Java application using MyBatis needs to hold two very different groups of information:
 
-- **Thông tin mô tả cách truy cập dữ liệu:** có những Mapper nào, SQL nào được đăng ký, ánh xạ cột ra sao, dùng TypeHandler nào, tạo executor theo thiết lập nào.
-- **Thông tin của công việc đang thực hiện:** tham số hiện tại, phiên đang mở, giao dịch, local cache, các lệnh batch đang chờ và kết quả đang được đọc.
+- **Information describing how to access data:** which Mappers exist, which SQL is registered, how columns are mapped, which TypeHandlers are used, and under which settings executors are created.
+- **Information for work currently in progress:** current parameters, open sessions, transactions, local cache, pending batch statements, and results being read.
 
-Nhóm thứ nhất thường được xây dựng khi ứng dụng khởi động rồi dùng chung. Nhóm thứ hai phát sinh trong lúc xử lý từng đơn vị công việc và phải kết thúc theo vòng đời tương ứng.
+The first group is typically built at application startup and then shared. The second group arises while processing each unit of work and must terminate according to its corresponding lifecycle.
 
-Trong chương **Kiến trúc** của module **MYBATIS**, sự phân biệt này giúp trả lời một câu hỏi thực tế: thành phần nào có thể đặt trong service dùng chung, còn thành phần nào phải tạo hoặc lấy riêng cho một lần truy cập dữ liệu?
+In the **Architecture** chapter of the **MYBATIS** module, this distinction helps answer a practical question: which components can live in a shared service, and which must be created or obtained separately for a single data access task?
 
-MyBatis cho phép ứng dụng chủ động viết SQL và ánh xạ tham số, kết quả về đối tượng Java nhất quán. Muốn cơ chế đó hoạt động đúng khi nhiều request chạy đồng thời, cần giữ cấu hình ở đúng phạm vi và tránh đưa trạng thái riêng vào các thành phần dùng chung.
+MyBatis lets the application write SQL explicitly and map parameters and results to Java objects consistently. For that mechanism to work reliably when many requests run concurrently, configuration must stay in its proper scope while keeping request-specific state out of shared components.
 
-## 2. Bản đồ vòng đời trong một ứng dụng
+## 2. Lifecycle Map in an Application
 
 ```mermaid
 flowchart TD
-    A[Khởi tạo ứng dụng] --> B[Configuration của factory A]
+    A[Application initialization] --> B[Configuration of factory A]
     B --> C[SqlSessionFactory A]
-    C --> D[SqlSession cho công việc 1]
-    C --> E[SqlSession cho công việc 2]
-    D --> F[Executor, local cache, giao dịch 1]
-    E --> G[Executor, local cache, giao dịch 2]
-    D --> H[Tham số và kết quả lời gọi 1]
-    E --> I[Tham số và kết quả lời gọi 2]
-    B -. siêu dữ liệu dùng chung .-> D
-    B -. siêu dữ liệu dùng chung .-> E
+    C --> D[SqlSession for task 1]
+    C --> E[SqlSession for task 2]
+    D --> F[Executor, local cache, transaction 1]
+    E --> G[Executor, local cache, transaction 2]
+    D --> H[Parameters and results of call 1]
+    E --> I[Parameters and results of call 2]
+    B -. shared metadata .-> D
+    B -. shared metadata .-> E
 ```
 
-Trong cách dùng MyBatis thuần thông thường:
+In typical standalone MyBatis usage:
 
-1. Ứng dụng dựng `Configuration` và `SqlSessionFactory`.
-2. Nhiều đơn vị công việc cùng dùng factory đó để mở các phiên riêng.
-3. Các phiên tra cứu siêu dữ liệu trong cùng cấu hình.
-4. Mỗi phiên giữ trạng thái thực thi của nó và được đóng khi công việc kết thúc.
+1. The application builds `Configuration` and `SqlSessionFactory`.
+2. Multiple units of work use that same factory to open separate sessions.
+3. Sessions look up metadata in the same configuration.
+4. Each session holds its own execution state and is closed when work finishes.
 
-“Dùng chung” ở đây thường có nghĩa **dùng chung trong phạm vi một factory**. Một ứng dụng có thể có nhiều factory cho các cơ sở dữ liệu hoặc nhóm Mapper khác nhau. Không nên gọi mọi cấu hình là một biến toàn cục duy nhất của toàn bộ tiến trình.
+"Shared" here usually means **shared within the scope of one factory**. An application can have multiple factories for different databases or Mapper groups. Do not call every configuration a single global variable for the entire process.
 
-## 3. Bảng phân loại các thành phần quan trọng
+## 3. Classification Table of Key Components
 
-| Thành phần hoặc dữ liệu | Phạm vi điển hình | Điều cần chú ý |
+| Component or Data | Typical Scope | What to Watch Out For |
 | --- | --- | --- |
-| `Configuration` | Dùng chung cùng factory | Hoàn tất cấu hình trước khi phục vụ đồng thời |
-| `SqlSessionFactory` | Dùng chung, tồn tại lâu dài | Tạo phiên; không giữ giao dịch nghiệp vụ hiện tại |
-| `MappedStatement` | Siêu dữ liệu dùng chung trong cấu hình | Mô tả câu lệnh, không phải nơi giữ tham số request |
-| `ResultMap` | Siêu dữ liệu dùng chung trong cấu hình | Mô tả ánh xạ, không phải đối tượng kết quả vừa đọc |
-| `TypeHandlerRegistry` | Dùng chung trong cấu hình | Handler được đăng ký có thể được nhiều phiên sử dụng |
-| Interceptor đã đăng ký | Thường được tái sử dụng giữa nhiều phiên | Không giữ trạng thái request trong trường mutable dùng chung |
-| `SqlSession` thuần | Một đơn vị công việc | Không chia sẻ đồng thời giữa các luồng |
-| Mapper lấy từ `session.getMapper` | Gắn với phiên tạo ra nó | Không dùng sau khi phiên đã đóng |
-| Executor của phiên | Gắn với phiên trong cách dùng thông thường | Giữ trạng thái local cache và batch liên quan |
-| Local cache | Thuộc executor/phiên | Phạm vi chịu ảnh hưởng của `localCacheScope` |
-| Giao dịch đang hoạt động | Theo đơn vị công việc và cơ chế tích hợp | Không lưu vào cấu hình như một giao dịch chung |
-| Tham số lời gọi | Một lần gọi hoặc công việc hiện tại | Tránh sửa cùng một object tham số từ nhiều luồng |
-| `BoundSql` | Ngữ cảnh chuẩn bị/thực thi cụ thể | SQL động và thông tin gán tham số có thể khác giữa các lần gọi |
-| Cursor và tài nguyên đọc kết quả | Trong vòng đời xử lý kết quả | Cần phiên và tài nguyên JDBC thích hợp còn sống |
-| Cache cấp hai đã cấu hình | Dùng chung theo namespace/cache liên quan | Dữ liệu cache có thể vượt qua phạm vi một phiên |
+| `Configuration` | Shared alongside the factory | Finalize configuration before serving concurrent work |
+| `SqlSessionFactory` | Shared, long-lived | Creates sessions; does not hold the active business transaction |
+| `MappedStatement` | Shared metadata in configuration | Describes the statement, not a place to keep request parameters |
+| `ResultMap` | Shared metadata in configuration | Describes mapping, not the result object just read |
+| `TypeHandlerRegistry` | Shared in configuration | Registered handlers may be used by multiple sessions |
+| Registered Interceptor | Usually reused across many sessions | Do not keep request state in shared mutable fields |
+| Standalone `SqlSession` | One unit of work | Do not share concurrently across threads |
+| Mapper obtained from `session.getMapper` | Bound to the session that created it | Do not use after the session has closed |
+| Session's Executor | Bound to the session in typical usage | Holds local cache and related batch state |
+| Local cache | Belongs to executor/session | Scope affected by `localCacheScope` |
+| Active transaction | Per unit of work and integration mechanism | Do not store in configuration as a shared transaction |
+| Call parameters | One call or current work | Avoid mutating the same parameter object from multiple threads |
+| `BoundSql` | Specific preparation/execution context | Dynamic SQL and parameter binding info can differ across calls |
+| Cursor and result-reading resources | Within result-processing lifecycle | Requires session and appropriate JDBC resources to stay alive |
+| Configured second-level cache | Shared per namespace/related cache | Cached data can outlive a single session's scope |
 
-Bảng này cũng cho thấy không thể chia mọi đối tượng thành đúng hai hộp “cấu hình” và “phiên”. Có trạng thái theo lời gọi, theo giao dịch, theo luồng hoặc trong cache dùng chung. Khi phân tích lỗi, phải xác định vòng đời thực sự của từng đối tượng.
+This table also shows that you cannot divide every object neatly into two boxes, "configuration" and "session." There is per-call state, per-transaction state, per-thread state, and shared cache state. When analyzing bugs, identify each object's true lifecycle.
 
-## 4. Cấu hình dùng chung mô tả điều gì?
+## 4. What Does Shared Configuration Describe?
 
-### 4.1. Những quy tắc được thiết lập từ đầu
+### 4.1. Rules Established Upfront
 
-`Configuration` quản lý những thiết lập như:
+`Configuration` manages settings such as:
 
-- Cách ánh xạ tự động tên cột và tên thuộc tính.
-- Timeout statement mặc định.
-- Loại executor mặc định.
-- Phạm vi local cache.
-- Các Mapper và statement đã nạp.
-- Alias, TypeHandler và các thành phần mở rộng.
-- Environment, data source và cách tạo giao dịch trong mô hình MyBatis thuần.
+- Automatic mapping between column names and property names.
+- Default statement timeout.
+- Default executor type.
+- Local cache scope.
+- Loaded Mappers and statements.
+- Aliases, TypeHandlers, and extension components.
+- Environment, data source, and transaction creation in the standalone MyBatis model.
 
-Ví dụ cấu hình bằng Java, với `dataSource` đã được ứng dụng quản lý:
+Java configuration example, with `dataSource` already managed by the application:
 
 ```java
 Environment environment = new Environment(
@@ -93,23 +93,23 @@ SqlSessionFactory factory =
     new SqlSessionFactoryBuilder().build(configuration);
 ```
 
-Các kiểu MyBatis trong ví dụ thuộc `org.apache.ibatis.mapping.Environment`, `org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory` và `org.apache.ibatis.session.*`.
+The MyBatis types in the example belong to `org.apache.ibatis.mapping.Environment`, `org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory`, and `org.apache.ibatis.session.*`.
 
-Đây là công việc bootstrap. Sau khi factory được công bố cho nhiều luồng sử dụng, ứng dụng thông thường giữ cấu hình ổn định.
+This is bootstrap work. After the factory is published for use by multiple threads, the application normally keeps the configuration stable.
 
-### 4.2. Dùng chung không đồng nghĩa bất biến về mặt API
+### 4.2. Being Shared Does Not Mean API Immutability
 
-`Configuration` có setter và các phương thức đăng ký. Điều đó cho phép xây dựng hoặc tùy chỉnh cấu hình, nhưng không biến mọi thao tác sửa cấu hình lúc chạy thành an toàn.
+`Configuration` has setters and registration methods. That allows building or customizing configuration, but does not make arbitrary runtime mutations safe.
 
-Một số thay đổi chỉ ảnh hưởng thành phần được tạo về sau; thành phần đã tồn tại có thể giữ lựa chọn trước đó. Chẳng hạn, đổi `defaultExecutorType` không biến một executor đã tạo thành loại khác.
+Some changes only affect components created later; already-existing components can retain prior choices. For instance, changing `defaultExecutorType` does not convert an already-created executor to another type.
 
-Các registry, statement và ánh xạ còn liên hệ với nhau. Thay đổi chúng khi phiên khác đang tra cứu có thể tạo ra trạng thái không đồng bộ về vòng đời. Vì vậy, quy ước thực hành là xây xong cấu hình trước, sau đó dùng nó như một cấu hình ổn định.
+Registries, statements, and mappings also depend on one another. Modifying them while other sessions are performing lookups can create lifecycle desynchronization. Therefore, standard practice is to finish building configuration first, then treat it as stable.
 
-`factory.getConfiguration()` trả về đối tượng cấu hình mà factory sử dụng. Không coi đây là bản sao riêng để mỗi request tự chỉnh theo nhu cầu của nó.
+`factory.getConfiguration()` returns the configuration object used by the factory. Do not treat it as a private copy for each request to tweak according to its own needs.
 
-### 4.3. Siêu dữ liệu dùng chung khác dữ liệu đang chạy
+### 4.3. Shared Metadata Differs from Runtime Data
 
-Với statement:
+With the statement:
 
 ```xml
 <select id="findName" resultType="java.lang.String">
@@ -120,23 +120,23 @@ Với statement:
 </select>
 ```
 
-MyBatis nạp mô tả câu lệnh vào cấu hình. Khi hai lời gọi lần lượt truyền `(tenantId=10, projectId=7)` và `(tenantId=20, projectId=7)`, chúng sử dụng cùng định nghĩa statement nhưng có ngữ cảnh tham số khác nhau.
+MyBatis loads the statement description into configuration. When two calls pass `(tenantId=10, projectId=7)` and `(tenantId=20, projectId=7)` respectively, they use the same statement definition yet have distinct parameter contexts.
 
-Không cần tạo một `Configuration` mới cho từng bộ tham số. Cũng không được sửa một trường `currentTenantId` trong cấu hình dùng chung để statement “biết” request hiện tại.
+There is no need to create a new `Configuration` per parameter set. Nor may you mutate a `currentTenantId` field in shared configuration so the statement "knows" the current request.
 
-## 5. Trạng thái theo phiên bao gồm những gì?
+## 5. What Does Per-Session State Include?
 
-Một `SqlSession` thuần là đối tượng làm việc, không phải bản mô tả ứng dụng. Trong luồng MyBatis thông thường, phiên liên hệ với:
+A standalone `SqlSession` is a working object, not an application blueprint. In the standard MyBatis flow, a session associates with:
 
-- Executor phục vụ các thao tác của phiên.
-- Giao dịch và kết nối được lấy theo cơ chế quản lý tài nguyên.
-- Local cache của executor.
-- Các statement hoặc công việc batch được giữ lại tùy loại executor.
-- Cursor đang mở và trạng thái thực thi cần được kết thúc.
+- The Executor serving the session's operations.
+- The transaction and connection acquired per resource management.
+- The executor's local cache.
+- Retained statements or batch work depending on executor type.
+- Open Cursors and execution state requiring closure.
 
-Một phiên có thể chạy nhiều Mapper khác nhau. Các Mapper được lấy từ cùng phiên có thể cùng tham gia đơn vị công việc đó; chúng không tự tạo giao dịch riêng chỉ vì có interface khác nhau.
+One session can run multiple different Mappers. Mappers obtained from the same session can participate together in that unit of work; they do not automatically create separate transactions just because they have different interfaces.
 
-Ví dụ:
+Example:
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
@@ -144,7 +144,7 @@ try (SqlSession session = factory.openSession(false)) {
         ProjectMapper projectMapper = session.getMapper(ProjectMapper.class);
         AuditMapper auditMapper = session.getMapper(AuditMapper.class);
 
-        projectMapper.rename(10L, 7L, "Tên mới");
+        projectMapper.rename(10L, 7L, "New name");
         auditMapper.recordProjectRename(10L, 7L);
 
         session.commit();
@@ -155,17 +155,17 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-`AuditMapper` trong ví dụ biểu diễn Mapper ghi lịch sử đã được đăng ký. Tầng sở hữu công việc quyết định commit/rollback cho cả hai thao tác.
+`AuditMapper` in the example represents a registered history-recording Mapper. The layer owning the task decides commit/rollback for both operations.
 
-Không nên đưa `session` vào trường của service singleton để nhiều request cùng sử dụng. Dù cấu hình bên dưới được dùng chung, phiên phía trên vẫn chứa trạng thái cần tách biệt.
+Do not place `session` in a field of a singleton service for multiple requests to share. Even though configuration underneath is shared, the session on top holds state that must remain isolated.
 
-## 6. Ba cặp khái niệm rất dễ nhầm
+## 6. Three Pairs of Concepts Very Easy to Confuse
 
-### 6.1. MappedStatement và BoundSql
+### 6.1. MappedStatement and BoundSql
 
-`MappedStatement` mô tả statement đã đăng ký: định danh, loại lệnh, nguồn SQL, ánh xạ kết quả và các thuộc tính thực thi.
+`MappedStatement` describes a registered statement: identifier, command type, SQL source, result mappings, and execution attributes.
 
-`BoundSql` biểu diễn SQL sau khi nguồn SQL được xử lý cho ngữ cảnh tương ứng, cùng thông tin parameter mapping và các tham số bổ sung cần thiết. Với SQL động, hai bộ tham số có thể tạo hai chuỗi SQL hoặc số lượng placeholder khác nhau.
+`BoundSql` represents SQL after the SQL source is processed for the corresponding context, along with parameter mapping info and necessary additional parameters. With dynamic SQL, two parameter sets can yield different SQL strings or placeholder counts.
 
 ```xml
 <select id="searchNames" resultType="java.lang.String">
@@ -178,31 +178,31 @@ Không nên đưa `session` vào trường của service singleton để nhiều
 </select>
 ```
 
-Statement vẫn là một định nghĩa dùng chung. Lời gọi không có `prefix` và lời gọi có `prefix` cần được xử lý với ngữ cảnh riêng. Không lưu một `BoundSql` đang được sửa để tái sử dụng tùy ý giữa các request.
+The statement remains one shared definition. A call without `prefix` and a call with `prefix` must be processed with separate contexts. Do not store a mutated `BoundSql` to reuse arbitrarily across requests.
 
-### 6.2. ResultMap và đối tượng kết quả
+### 6.2. ResultMap and Result Objects
 
-`ResultMap` mô tả cách tạo đối tượng và gán dữ liệu. Một đối tượng `Project` trả về là dữ liệu của lần đọc thực tế.
+`ResultMap` describes how to instantiate objects and populate data. A returned `Project` object is the data from an actual read.
 
-Hai đối tượng này có vòng đời khác nhau. Thay đổi thuộc tính của `Project` không sửa `ResultMap`; ngược lại, sửa khai báo ánh xạ không tự cập nhật mọi object đã được trả về trước đó.
+These two objects have different lifecycles. Mutating a property of `Project` does not alter `ResultMap`; conversely, editing a mapping declaration does not automatically update objects returned earlier.
 
-Cũng không nên khẳng định mỗi lần gọi Mapper luôn trả về một instance Java mới: local cache có thể tái sử dụng kết quả trong phiên, và cache cấp hai có thể đưa dữ liệu qua nhiều phiên theo cấu hình cache.
+Nor should you assert every Mapper call always returns a fresh Java instance: local cache can reuse results within a session, and second-level cache can serve data across sessions depending on cache settings.
 
-### 6.3. Thiết lập cache và nội dung cache
+### 6.3. Cache Settings and Cache Contents
 
-`localCacheScope=SESSION` là một thiết lập dùng chung trong cấu hình. Các entry local cache lại thuộc từng executor/phiên.
+`localCacheScope=SESSION` is a shared setting in configuration. Local cache entries, however, belong to each executor/session.
 
-Tương tự, cấu hình cache cấp hai mô tả cách cache hoạt động; nội dung cache là trạng thái dữ liệu có thể thay đổi khi ứng dụng chạy.
+Similarly, second-level cache configuration describes how caching operates; cache contents are data state that can change while the application runs.
 
-Vì vậy, “đối tượng được giữ trong Configuration” không có nghĩa mọi thứ liên quan đến đối tượng đó đều là dữ liệu chỉ đọc. Cache dùng chung là ví dụ cần được xét riêng về đồng thời, cập nhật và tính mới của dữ liệu.
+Therefore, "an object held in `Configuration`" does not mean everything associated with that object is read-only data. Shared caching is an example that requires separate analysis for concurrency, updates, and data freshness.
 
-## 7. Ví dụ thực tế: tách tenant bằng tham số lời gọi
+## 7. Practical Example: Isolating Tenants via Call Parameters
 
-### 7.1. Bài toán
+### 7.1. Problem Statement
 
-Ứng dụng có nhiều tenant. Mỗi lần truy cập phải chỉ rõ tenant để không lẫn dữ liệu của các khách hàng.
+The application has multiple tenants. Every access must specify the tenant so customers' data does not mix.
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE project (
@@ -213,15 +213,15 @@ CREATE TABLE project (
 );
 
 INSERT INTO project (tenant_id, id, name)
-VALUES (10, 7, 'Dự án của tenant 10'),
-       (20, 7, 'Dự án của tenant 20');
+VALUES (10, 7, 'Project of tenant 10'),
+       (20, 7, 'Project of tenant 20');
 ```
 
-Khóa chính gồm hai cột, nên `projectId=7` không đủ để xác định một dự án nếu chưa biết tenant.
+The primary key has two columns, so `projectId=7` is insufficient to identify a project without knowing the tenant.
 
-### 7.2. Mapper nhận dữ liệu riêng qua tham số
+### 7.2. Mapper Receiving Isolated Data via Parameters
 
-Để ví dụ đăng ký bằng Java ở phần trước có nguồn SQL rõ ràng, Mapper dưới đây dùng annotation:
+To give the earlier Java registration example an explicit SQL source, the Mapper below uses annotations:
 
 ```java
 package com.example.persistence;
@@ -248,11 +248,11 @@ public interface ProjectMapper {
 }
 ```
 
-Đây là cách triển khai bằng annotation cho định nghĩa SQL đã minh họa bằng XML trước đó. Khi xây dựng ứng dụng, chọn nguồn đăng ký phù hợp; không đăng ký trùng cùng một statement bằng cả hai cách.
+This is an annotation-based implementation of the SQL definitions illustrated earlier with XML. When building an application, choose an appropriate registration source; do not register the same statement redundantly via both approaches.
 
-Các giá trị dùng `#{...}` để được gán dưới dạng tham số JDBC. Tham số tenant vẫn phải đến từ ngữ cảnh đã được xác thực và kiểm tra quyền ở tầng ứng dụng; việc có điều kiện SQL không tự chứng minh người gọi được phép truy cập tenant đó.
+Values use `#{...}` to be bound as JDBC parameters. The tenant parameter must still originate from a verified and authorized context at the application layer; having a SQL condition does not by itself prove the caller is authorized to access that tenant.
 
-### 7.3. Service dùng chung factory nhưng mở phiên riêng
+### 7.3. Service Sharing Factory While Opening Separate Sessions
 
 ```java
 package com.example.service;
@@ -278,80 +278,80 @@ public final class ProjectReader {
 }
 ```
 
-`ProjectReader` chỉ giữ factory đã dựng, nên không lưu tenant hiện tại hoặc phiên hiện tại vào trường dùng chung. Mỗi lời gọi có biến cục bộ và phiên riêng.
+`ProjectReader` only retains the built factory, so it does not store the current tenant or current session in shared fields. Each call has local variables and its own session.
 
-Với dữ liệu mẫu:
+With sample data:
 
 ```java
 String first = reader.findName(10L, 7L);
 String second = reader.findName(20L, 7L);
 ```
 
-Kết quả lần lượt là `Dự án của tenant 10` và `Dự án của tenant 20`. Hai lời gọi dùng chung định nghĩa Mapper nhưng truyền tenant qua ngữ cảnh tham số tương ứng.
+The results are `Project of tenant 10` and `Project of tenant 20` respectively. Both calls share the Mapper definition while passing the tenant through their respective parameter contexts.
 
-### 7.4. Vì sao sửa Configuration theo request là sai hướng?
+### 7.4. Why Mutating Configuration per Request Is the Wrong Direction
 
-Giả sử mã xử lý mỗi request thực hiện:
+Suppose request-handling code runs:
 
 ```java
-// Không dùng cách này để biểu diễn tenant hiện tại.
+// Do not use this approach to represent the current tenant.
 factory.getConfiguration().getVariables()
     .setProperty("tenantId", Long.toString(tenantId));
 ```
 
-Mẫu này có nhiều vấn đề:
+This pattern has several problems:
 
-- `getVariables()` có thể chưa có giá trị nếu không được khởi tạo theo cách tương ứng.
-- Các biến cấu hình không phải kho lưu ngữ cảnh request.
-- Việc thay property sau bootstrap không có nghĩa mọi SQL đã nạp sẽ được dựng lại theo tenant mới.
-- Nhiều luồng cùng sửa một thuộc tính có thể khiến các thành phần đọc giá trị của request khác.
+- `getVariables()` may not be initialized if not configured accordingly.
+- Configuration variables are not a storage slot for request context.
+- Changing a property after bootstrap does not mean all already-loaded SQL will be rebuilt for the new tenant.
+- Multiple threads concurrently updating one property can cause components to read another request's value.
 
-Ngay cả khi một cấu trúc chứa property có đồng bộ ở mức từng phương thức, chuỗi thao tác “đặt tenant, rồi thực thi SQL” vẫn không tự trở thành một đơn vị nguyên tử cho từng request.
+Even if a property container has method-level synchronization, the sequence "set tenant, then execute SQL" still does not automatically become an atomic unit per request.
 
-Trong bài toán đơn giản trên, truyền tenant tường minh là cách thể hiện phạm vi dễ kiểm tra. Nếu dùng plugin tự bổ sung tenant trong một thiết kế khác, plugin vẫn phải lấy ngữ cảnh an toàn tại mỗi lần thực thi và không giữ tenant hiện tại trong trường mutable dùng chung.
+In the simple problem above, passing the tenant explicitly expresses scope cleanly and is easy to test. If using a plugin to inject tenant filters automatically in another design, the plugin must still retrieve context safely per execution and never hold the current tenant in a shared mutable field.
 
-## 8. Plugin và TypeHandler: dùng chung instance nhưng xử lý dữ liệu riêng
+## 8. Plugins and TypeHandlers: Shared Instances Processing Separate Data
 
-### 8.1. Một interceptor có thể phục vụ nhiều phiên
+### 8.1. One Interceptor Can Serve Many Sessions
 
-Plugin được đăng ký trong cấu hình có thể được nhiều luồng gọi. Một interceptor có trường như sau là dấu hiệu cần xem xét:
+A plugin registered in configuration can be invoked by multiple threads. An interceptor with fields like the following is a warning sign:
 
 ```java
-// Mẫu trạng thái không phù hợp cho interceptor dùng chung.
+// Inappropriate state pattern for a shared interceptor.
 private long currentTenantId;
 private Object currentParameter;
 ```
 
-Một lịch thực thi có thể xảy ra:
+A possible execution schedule:
 
-| Thời điểm | Luồng A | Luồng B |
+| Time | Thread A | Thread B |
 | --- | --- | --- |
-| 1 | Ghi `currentTenantId=10` | |
-| 2 | | Ghi `currentTenantId=20` |
-| 3 | Đọc trường để chuẩn bị SQL và nhận `20` | |
+| 1 | Writes `currentTenantId=10` | |
+| 2 | | Writes `currentTenantId=20` |
+| 3 | Reads field to prepare SQL and gets `20` | |
 
-Chỉ một biến request trong thành phần dùng chung cũng đủ làm sai dữ liệu, dù mỗi luồng mở `SqlSession` riêng.
+Just one request variable inside a shared component is enough to corrupt data, even when each thread opens its own `SqlSession`.
 
-Cách thiết kế phù hợp thường gồm:
+Appropriate design typically includes:
 
-- Giữ tùy chọn plugin ổn định trong trường cấu hình.
-- Dùng biến cục bộ cho dữ liệu của invocation.
-- Lấy tham số từ invocation hoặc một cơ chế ngữ cảnh đã quản lý vòng đời rõ ràng.
-- Nếu thật sự cần số liệu dùng chung như bộ đếm, dùng cấu trúc đồng thời thích hợp và không coi bộ đếm là dữ liệu riêng của request.
+- Keeping stable plugin options in configuration fields.
+- Using local variables for per-invocation data.
+- Retrieving parameters from the invocation or a context mechanism with well-managed lifecycles.
+- If shared metrics such as counters are genuinely needed, using appropriate concurrent structures and not treating counters as request-specific data.
 
-### 8.2. TypeHandler không phải kho giữ giá trị đang chuyển đổi
+### 8.2. TypeHandler Is Not a Store for Values Being Converted
 
-Một TypeHandler tùy chỉnh có thể được tái sử dụng để gán tham số và đọc kết quả cho nhiều phiên. Handler nên xử lý giá trị được truyền vào bằng biến cục bộ, không giữ `lastValue`, `lastStatement` hoặc `lastResultSet` trong trường instance để dùng cho lời gọi sau.
+A custom TypeHandler can be reused to bind parameters and read results across many sessions. The handler should process passed-in values using local variables, not keeping `lastValue`, `lastStatement`, or `lastResultSet` in instance fields for subsequent calls.
 
-Một ví dụ khác là giữ một formatter có trạng thái nội bộ không an toàn cho đồng thời. Việc handler được MyBatis đăng ký thành công không làm formatter đó trở nên an toàn. Khi chọn thành phần hỗ trợ, cần xét hợp đồng đồng thời và vòng đời của chính thành phần ấy.
+Another example is holding a formatter with internal state that is not thread-safe. The fact that MyBatis successfully registered the handler does not make that formatter thread-safe. When choosing supporting helpers, inspect their concurrency contract and lifecycle.
 
-Tùy chọn chuyển đổi ổn định có thể là trạng thái của handler. Giá trị dữ liệu hiện tại phải đi qua tham số phương thức xử lý.
+Stable conversion options can be handler state. Current data values must flow through handler method parameters.
 
-## 9. Cache là nơi cần phân biệt thêm một tầng
+## 9. Caching Is Where Another Layer Needs Distinction
 
-### 9.1. Local cache theo phiên
+### 9.1. Per-Session Local Cache
 
-Hai phiên cùng mở từ một factory không vì thế dùng chung một local cache:
+Two sessions opened from the same factory do not thereby share a local cache:
 
 ```java
 try (SqlSession first = factory.openSession();
@@ -363,156 +363,156 @@ try (SqlSession first = factory.openSession();
 }
 ```
 
-Trong cách dùng factory MyBatis mặc định, biểu thức trên thường cho `true`. Điều đó chỉ thể hiện cấu hình dùng chung; không chứng minh executor, giao dịch hoặc local cache của hai phiên là cùng một đối tượng.
+In default MyBatis factory usage, the expression above normally prints `true`. That only reflects shared configuration; it does not prove the two sessions' executors, transactions, or local caches are the same object.
 
-Trong một phiên, gọi lại cùng statement với các thông tin tạo khóa cache phù hợp có thể nhận lại kết quả từ local cache. Mở phiên quá lâu làm phạm vi tái sử dụng dữ liệu lớn hơn dự kiến và kéo dài thời gian giữ các trạng thái khác.
+Within one session, repeating the same statement with matching cache-key criteria can return results from local cache. Keeping a session open too long widens data reuse beyond expectations and prolongs retention of other state.
 
-### 9.2. Cache cấp hai có thể vượt qua ranh giới phiên
+### 9.2. Second-Level Cache Can Cross Session Boundaries
 
-Khi Mapper có cache cấp hai được cấu hình, kết quả có thể được chia sẻ theo cơ chế cache và namespace liên quan. Việc công bố hoặc xóa dữ liệu cache còn gắn với vòng đời giao dịch của MyBatis.
+When a Mapper has a configured second-level cache, results can be shared per the cache mechanism and related namespace. Publishing or evicting cached data is also tied to MyBatis's transaction lifecycle.
 
-Vì vậy, cần tránh cả hai kết luận cực đoan:
+Therefore, avoid both extreme conclusions:
 
-- “Mọi dữ liệu kết quả đều chỉ thuộc một phiên.”
-- “Cùng factory nghĩa là mọi phiên nhìn cùng một bản dữ liệu mới nhất.”
+- "Every result object belongs exclusively to one session."
+- "Same factory means every session sees the exact same latest data."
 
-Cấu hình cache, cách sao chép hoặc dùng lại object và điều kiện của statement đều ảnh hưởng hành vi. Khi nhận một object mutable từ cache, không suy ra có thể sửa nó mà không ảnh hưởng nơi khác nếu chưa hiểu chế độ cache.
+Cache configuration, how objects are copied or reused, and statement conditions all influence behavior. When receiving a mutable object from cache, do not assume you can mutate it without affecting other callers unless you understand the cache mode.
 
-### 9.3. clearCache không thay đổi isolation
+### 9.3. clearCache Does Not Change Isolation
 
-`session.clearCache()` xóa local cache của phiên. Nó không xóa mọi cache trong hệ thống, không kết thúc giao dịch và không thay đổi snapshot mà cơ sở dữ liệu đang áp dụng.
+`session.clearCache()` clears the session's local cache. It does not clear every cache in the system, does not end the transaction, and does not alter the snapshot applied by the database.
 
-Nếu một giao dịch dùng mức cô lập có snapshot ổn định, truy vấn lại sau khi xóa cache vẫn có thể thấy dữ liệu theo snapshot đó. Chẩn đoán dữ liệu cũ phải xét riêng local cache, cache cấp hai và cơ chế cô lập giao dịch.
+If a transaction uses an isolation level with a stable snapshot, re-querying after clearing cache can still see data per that snapshot. Diagnosing stale data requires examining local cache, second-level cache, and database transaction isolation separately.
 
-## 10. Giao dịch, batch và kết nối là trạng thái làm việc
+## 10. Transactions, Batching, and Connections Are Working State
 
-### 10.1. Giao dịch không nằm trong cấu hình như một công việc chung
+### 10.1. Transactions Do Not Live in Configuration as a Shared Task
 
-Cấu hình có thể giữ `TransactionFactory` và `DataSource`, nhưng giao dịch đang hoạt động thuộc phạm vi công việc và cách tích hợp. Hai phiên cùng dùng data source không có nghĩa mọi thao tác của chúng được commit hoặc rollback cùng nhau.
+Configuration can hold `TransactionFactory` and `DataSource`, yet active transactions belong to task scope and integration style. Two sessions sharing a data source does not mean their operations commit or roll back together.
 
-Một data source có pool cũng không phải một kết nối duy nhất. Kết nối vật lý có thể được trả về pool rồi tái sử dụng cho phiên khác. Vì vậy, cần xác định phạm vi logic của phiên/giao dịch, thay vì lấy sự tái sử dụng kết nối vật lý làm bằng chứng hai công việc chung trạng thái.
+Nor is a pooled data source a single connection. Physical connections can be returned to the pool and reused by another session. Therefore, define the logical scope of sessions/transactions rather than taking physical connection reuse as evidence that two tasks share state.
 
-### 10.2. Batch đang chờ thuộc executor thực thi
+### 10.2. Pending Batches Belong to the Execution Executor
 
-`defaultExecutorType=BATCH` là lựa chọn cấu hình. Các lệnh cập nhật đã được gom chờ thực thi là trạng thái của executor đang phục vụ công việc.
+`defaultExecutorType=BATCH` is a configuration choice. Update commands queued and awaiting execution are state of the executor serving the active task.
 
-Không chia sẻ một phiên batch giữa các tác vụ nhập độc lập. Nếu làm vậy, một tác vụ có thể flush, commit hoặc rollback các lệnh mà tác vụ khác vừa thêm vào.
+Do not share one batch session across independent import jobs. If you do, one job may flush, commit, or roll back statements just added by another job.
 
-`flushStatements()` đẩy các lệnh đang chờ xuống JDBC; nó không đồng nghĩa commit. Khi chia một tệp nhập thành nhiều phiên hoặc nhiều lần commit, phải xác định rõ mức nguyên tử và cách phục hồi của từng phần.
+`flushStatements()` pushes pending commands down to JDBC; it does not mean commit. When splitting an import file across multiple sessions or multiple commits, explicitly define atomicity and recovery for each chunk.
 
-### 10.3. Cursor không phải tài nguyên dùng chung như Mapper definition
+### 10.3. Cursors Are Not Shared Resources Like Mapper Definitions
 
-Định nghĩa truy vấn dùng chung được, nhưng cursor đang đọc kết quả gắn với tài nguyên thực thi. Không giữ cursor trong singleton để request khác đọc tiếp và không trả cursor ra ngoài phạm vi đã đóng phiên.
+Query definitions can be shared, whereas a cursor actively reading results is bound to execution resources. Do not retain a cursor in a singleton for other requests to keep reading, and do not return a cursor outside the scope where the session has already closed.
 
-Tương tự, một `ResultSet` hoặc `PreparedStatement` đang hoạt động không nên được lưu trong `Configuration`, plugin hoặc handler để request sau tái sử dụng thủ công.
+Similarly, an active `ResultSet` or `PreparedStatement` must not be stored in `Configuration`, plugins, or handlers for later requests to reuse manually.
 
-## 11. Khi có Spring: phân biệt proxy dùng chung và phiên thực tế
+## 11. With Spring: Distinguishing Shared Proxies from Actual Sessions
 
-Trong MyBatis–Spring, service thường inject Mapper do framework tạo. Mapper này sử dụng cơ chế `SqlSessionTemplate`, thay vì gắn cố định với một phiên thuần do service tự mở một lần từ lúc khởi tạo.
+In MyBatis–Spring, services typically inject framework-created Mappers. These Mappers operate via `SqlSessionTemplate`, rather than being pinned to a single standalone session manually opened once at startup.
 
-`SqlSessionTemplate` được thiết kế để sử dụng chung an toàn và điều phối truy cập phiên theo tích hợp Spring. Nó khác với `DefaultSqlSession` chứa trạng thái mà ứng dụng tự mở.
+`SqlSessionTemplate` is designed for safe shared use and coordinates session access per Spring integration. It differs from a stateful `DefaultSqlSession` opened manually by the application.
 
-| Thành phần | Có thể inject dùng chung theo cách thông thường? | Lý do |
+| Component | Safe to Inject and Share Normally? | Reason |
 | --- | --- | --- |
-| `SqlSessionFactory` | Có | Factory tạo phiên theo cấu hình |
-| `SqlSessionTemplate` | Có | Lớp tích hợp điều phối truy cập phiên |
-| Mapper do MyBatis–Spring quản lý | Có | Dùng cơ chế phiên của lớp tích hợp |
-| `SqlSession` thuần tự mở và giữ trong field | Không nên | Chứa trạng thái làm việc và không an toàn cho truy cập đồng thời |
-| Mapper lấy một lần từ phiên thuần tự mở | Không nên | Vẫn gắn với phiên thuần đó |
+| `SqlSessionFactory` | Yes | Factory creates sessions per configuration |
+| `SqlSessionTemplate` | Yes | Integration class coordinating session access |
+| Mapper managed by MyBatis–Spring | Yes | Uses the integration layer's session mechanism |
+| Manually opened standalone `SqlSession` kept in a field | No | Holds working state and is unsafe for concurrent access |
+| Mapper obtained once from a manually opened standalone session | No | Remains bound to that standalone session |
 
-Trong phạm vi giao dịch Spring thích hợp, các lời gọi Mapper có thể sử dụng phiên gắn với giao dịch tương ứng. Muốn điều này hoạt động đúng cần cấu hình factory, data source và transaction manager phù hợp.
+Within an appropriate Spring transaction scope, Mapper calls can use the session bound to that corresponding transaction. For this to work properly, configure matching factory, data source, and transaction manager beans.
 
-Không tự gọi commit, rollback hoặc close trên `SqlSessionTemplate`. Khi framework sở hữu vòng đời phiên/giao dịch, ứng dụng thể hiện ranh giới nghiệp vụ qua cơ chế transaction của framework.
+Do not manually invoke commit, rollback, or close on `SqlSessionTemplate`. When the framework owns session/transaction lifecycles, the application expresses business boundaries via the framework's transaction mechanism.
 
-Một công việc chuyển sang luồng khác không tự kế thừa toàn bộ giao dịch đang chạy chỉ vì vẫn dùng cùng Mapper được inject. Cần xác định phạm vi giao dịch của công việc bất đồng bộ theo cách tích hợp thực tế.
+Work dispatched to another thread does not automatically inherit the active transaction simply by reusing the same injected Mapper. Transaction scope for asynchronous work must be established according to the actual integration approach.
 
-## 12. ThreadLocal không tự giải quyết vòng đời
+## 12. ThreadLocal Does Not Solve Lifecycles Automatically
 
-Đặt phiên hoặc tenant vào `ThreadLocal` có thể khiến dữ liệu gắn với một luồng, nhưng không tự làm nó gắn đúng với một request, một giao dịch hoặc một tác vụ bất đồng bộ.
+Placing a session or tenant into a `ThreadLocal` binds data to a thread, yet does not automatically bind it properly to a request, a transaction, or an asynchronous task.
 
-Trong ứng dụng có thread pool, một luồng có thể lần lượt phục vụ nhiều request. Nếu ngữ cảnh không được dọn dẹp, request sau có thể nhận dữ liệu của request trước. Khi công việc chuyển luồng, ngữ cảnh cũng có thể không tồn tại ở nơi thực thi mới.
+In applications using thread pools, one thread can serve multiple requests sequentially. If context is not cleaned up, a later request can pick up the previous request's data. When work hops threads, context may also be missing on the new execution thread.
 
-Nếu thiết kế có dùng ngữ cảnh theo luồng, phải xác định rõ:
+If a design uses thread-bound context, clearly establish:
 
-1. Ai tạo và gán ngữ cảnh.
-2. Ai sử dụng và trong khoảng thời gian nào.
-3. Ai dọn dẹp trong `finally`, kể cả đường lỗi.
-4. Công việc lồng nhau hoặc bất đồng bộ được xử lý thế nào.
+1. Who creates and sets the context.
+2. Who consumes it and over what duration.
+3. Who cleans it up in `finally`, including on error paths.
+4. How nested or asynchronous tasks are handled.
 
-Trong MyBatis thuần, truyền tham số tường minh và quản lý phiên trong một phạm vi rõ ràng thường dễ kiểm tra hơn tự tạo một cơ chế ngầm. Trong môi trường Spring, ưu tiên cơ chế vòng đời đã được tích hợp thay vì tự giữ một phiên thuần trong ThreadLocal riêng mà không phối hợp với transaction manager.
+In standalone MyBatis, passing parameters explicitly and managing sessions in a clear scope is usually easier to verify than inventing an implicit mechanism. In Spring environments, prefer integrated lifecycle mechanisms instead of holding a standalone session in a custom ThreadLocal uncoordinated with the transaction manager.
 
-## 13. Quy trình chẩn đoán khi nghi có lẫn trạng thái
+## 13. Diagnostic Workflow When State Mixing Is Suspected
 
-### Bước 1: Xác định đối tượng đang giữ giá trị
+### Step 1: Identify Which Object Holds the Value
 
-Tìm nơi đang lưu tenant, user ID, tham số, kết quả tạm hoặc phiên hiện tại. Phân biệt biến cục bộ, field instance, field static và ngữ cảnh theo luồng.
+Locate where the current tenant, user ID, parameters, temporary results, or session are stored. Distinguish local variables, instance fields, static fields, and thread-local context.
 
-### Bước 2: Xác định ai dùng chung đối tượng đó
+### Step 2: Identify Who Shares That Object
 
-Một interceptor đăng ký một lần có thể nhận invocation từ nhiều phiên. Một service singleton có thể phục vụ nhiều request. Một object tham số cũng có thể bị dùng chung do mã ứng dụng, dù MyBatis không yêu cầu điều đó.
+An interceptor registered once can receive invocations from many sessions. A singleton service can serve many requests. A parameter object can also be shared by application code, even though MyBatis does not require it.
 
-### Bước 3: Xác định vòng đời mong muốn của giá trị
+### Step 3: Identify the Desired Lifecycle of the Value
 
-Tenant hiện tại thuộc lời gọi; timeout mặc định thuộc cấu hình; các lệnh batch thuộc executor; một bộ đếm tổng số truy vấn thuộc số liệu dùng chung. Mỗi loại cần cách lưu khác nhau.
+The current tenant belongs to the call; default timeout belongs to configuration; pending batch commands belong to the executor; a total-query counter belongs to shared metrics. Each category needs a different storage scope.
 
-### Bước 4: Kiểm tra cache và giao dịch riêng biệt
+### Step 4: Inspect Caching and Transactions Separately
 
-Nếu giá trị cũ xuất hiện, xác định có SQL thật được gửi không, truy vấn đi qua cache nào và mức isolation hiện tại là gì. Không coi mọi dữ liệu cũ là do một registry cấu hình bị sai.
+If stale values appear, check whether real SQL was sent, which cache the query hit, and what the current isolation level is. Do not assume every stale read comes from a misconfigured registry.
 
-### Bước 5: Kiểm tra kết thúc tài nguyên
+### Step 5: Verify Resource Termination
 
-Xác nhận phiên tự mở luôn được đóng, các cursor được xử lý trong phạm vi hợp lệ và ngoại lệ không làm bỏ qua rollback hoặc dọn ngữ cảnh.
+Confirm manually opened sessions are always closed, cursors are consumed within valid scopes, and exceptions never bypass rollback or context cleanup.
 
-Khi ghi log, dùng định danh công việc, statement ID hoặc thông tin vòng đời cần thiết. Không dump toàn bộ cấu hình kết nối, token hoặc dữ liệu đầu vào nhạy cảm chỉ để phân biệt hai phiên.
+When logging, include task identifiers, statement IDs, or needed lifecycle metadata. Do not dump full connection configs, tokens, or sensitive inputs just to distinguish two sessions.
 
-## 14. Những kiểm tra có giá trị cho thiết kế phạm vi
+## 14. Valuable Checks for Scope Design
 
-Các tình huống dưới đây là định hướng kiểm thử tích hợp, không chỉ kiểm tra có gọi một setter hay không:
+The scenarios below guide integration testing rather than merely verifying whether a setter was called:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Hai request đồng thời của hai tenant có cùng project ID | Mỗi request chỉ nhận dữ liệu tenant tương ứng |
-| Hai phiên từ cùng factory | Có thể chung cấu hình nhưng không trộn giao dịch và local cache |
-| Một phiên cập nhật rồi rollback | Phiên mới đọc dữ liệu không thấy thay đổi chưa được commit |
-| Plugin chạy đồng thời | Dữ liệu invocation không bị ghi đè bởi invocation khác |
-| TypeHandler xử lý nhiều giá trị song song | Kết quả chuyển đổi không phụ thuộc giá trị được xử lý trước đó |
-| Cursor được duyệt trong và ngoài phạm vi tài nguyên | Thiết kế giữ tài nguyên đúng lúc cần đọc |
-| Request lỗi giữa chừng | Không rò phiên, kết nối hoặc ngữ cảnh tenant cho công việc sau |
+| Two concurrent requests for two tenants with the same project ID | Each request receives only its corresponding tenant's data |
+| Two sessions from the same factory | Can share configuration without mixing transactions and local caches |
+| One session updates and then rolls back | A fresh session reading data does not see uncommitted changes |
+| Plugin running concurrently | One invocation's data is not overwritten by another invocation |
+| TypeHandler converting multiple values in parallel | Conversion outcome does not depend on previously processed values |
+| Cursor iterated inside and outside resource scope | Design keeps resources alive while reading is needed |
+| Request fails mid-way | No leaked session, connection, or tenant context for subsequent tasks |
 
-Nếu dùng kiểm thử song song để tìm lỗi lẫn tenant, cần bảo đảm hai tác vụ thực sự có thời điểm thực thi chồng lấn. Chỉ gọi tuần tự hai Mapper method không kiểm tra được một cuộc đua giữa các luồng.
+When using concurrent tests to catch tenant-mixing bugs, ensure the two tasks actually overlap in execution time. Calling two Mapper methods sequentially cannot expose a race condition between threads.
 
-Một kiểm tra identity của `Configuration` cũng không đủ chứng minh tính an toàn đồng thời. Nó chỉ xác nhận việc dùng chung cấu hình; còn plugin, handler và mã ứng dụng có tuân thủ phạm vi hay không phải được xem xét riêng.
+An identity check on `Configuration` is also insufficient to prove concurrency safety. It only confirms configuration sharing; whether plugins, handlers, and application code respect scopes must be examined separately.
 
-## 15. Bài tập củng cố
+## 15. Reinforcement Exercises
 
-### Bài tập 1: Phân loại trạng thái
+### Exercise 1: Classifying State
 
-Phân loại các mục: timeout mặc định, số tiền đang chuyển, TypeHandler đã đăng ký, các lệnh batch đang chờ, Mapper definition và cursor đang duyệt.
+Classify the items: default timeout, transfer amount, registered TypeHandler, pending batch commands, Mapper definition, and an actively iterating cursor.
 
-**Gợi ý:** timeout, đăng ký TypeHandler và Mapper definition thuộc cấu hình dùng chung. Số tiền thuộc lời gọi/nghiệp vụ; batch đang chờ thuộc executor; cursor thuộc quá trình đọc kết quả với tài nguyên đang sống.
+**Hint:** timeout, TypeHandler registration, and Mapper definition belong to shared configuration. Transfer amount belongs to the call/business operation; pending batches belong to the executor; cursor belongs to result reading with live resources.
 
-### Bài tập 2: Tìm lỗi trong service singleton
+### Exercise 2: Finding Bugs in a Singleton Service
 
-Một service có hai trường `SqlSession session` và `long tenantId`. Mỗi request gán tenant mới rồi gọi Mapper từ session đó. Hãy chỉ ra hai nhóm lỗi độc lập.
+A service has two fields `SqlSession session` and `long tenantId`. Each request assigns the new tenant and then invokes a Mapper from that session. Point out two independent bug groups.
 
-**Gợi ý:** phiên thuần bị chia sẻ giữa nhiều công việc; tenant hiện tại cũng bị ghi đè giữa các request. Chỉ sửa một trong hai trường chưa giải quyết hết vấn đề.
+**Hint:** the standalone session is shared across multiple tasks; the current tenant is also overwritten across requests. Fixing only one of the two fields does not resolve the full issue.
 
-### Bài tập 3: Giải thích kết quả cache
+### Exercise 3: Explaining Cache Results
 
-Hai lần gọi trong cùng phiên trả về cùng một object Java. Có thể kết luận `ResultMap` đang lưu object của request không?
+Two calls in the same session return the exact same Java object. Can we conclude `ResultMap` is caching the request's object?
 
-**Gợi ý:** không. `ResultMap` là siêu dữ liệu ánh xạ; local cache có thể giữ và trả lại kết quả. Phải phân biệt định nghĩa ánh xạ với nơi lưu kết quả thực tế.
+**Hint:** no. `ResultMap` is mapping metadata; local cache can retain and return results. Distinguish mapping definitions from where actual results are cached.
 
-### Bài tập 4: Đánh giá một thay đổi runtime
+### Exercise 4: Evaluating a Runtime Mutation
 
-Một request cần timeout dài hơn nên gọi `factory.getConfiguration().setDefaultStatementTimeout(60)` rồi định đặt lại thành `5` sau khi xong. Thiết kế này có giữ timeout riêng cho request không?
+One request needs a longer timeout, so it calls `factory.getConfiguration().setDefaultStatementTimeout(60)` and intends to set it back to `5` afterward. Does this design keep the timeout isolated per request?
 
-**Gợi ý:** không. Request đang sửa cấu hình dùng chung, có thể ảnh hưởng thành phần tạo hoặc đọc cấu hình trong lúc đó. Nên biểu diễn khác biệt ở phạm vi được MyBatis hoặc lớp tích hợp hỗ trợ rõ ràng, chẳng hạn cấu hình timeout cho statement phù hợp, thay vì dùng cặp setter để giả lập ngữ cảnh riêng.
+**Hint:** no. The request is mutating shared configuration, potentially affecting components being created or reading configuration concurrently. Express differences at a scope explicitly supported by MyBatis or the integration layer, such as setting timeout on the appropriate statement, instead of using setter pairs to simulate per-request context.
 
-## 16. Các nguyên tắc cần giữ
+## 16. Principles to Uphold
 
-Hoàn tất cấu hình và các registry trước khi phục vụ công việc đồng thời. Dùng chung factory trong phạm vi đã thiết kế, đồng thời giữ phiên thuần ngắn hạn và gắn với đơn vị công việc.
+Finalize configuration and registries before serving concurrent work. Share the factory within its designed scope while keeping standalone sessions short-lived and bound to a unit of work.
 
-Truyền tham số theo lời gọi; giữ plugin và TypeHandler không mang dữ liệu tạm của request trong field dùng chung. Xác định rõ ai sở hữu commit, rollback, cursor và việc đóng tài nguyên.
+Pass parameters per call; keep plugins and TypeHandlers free of temporary request data in shared fields. Establish clearly who owns commit, rollback, cursors, and closing resources.
 
-Khi gặp dữ liệu lẫn hoặc dữ liệu cũ, kiểm tra riêng siêu dữ liệu cấu hình, trạng thái phiên, trạng thái lời gọi, cache dùng chung và isolation của cơ sở dữ liệu. Nhìn đúng vòng đời của từng đối tượng là nền tảng để triển khai Mapper, SQL động, cache, batch và tích hợp Spring Boot nhất quán.
+When encountering mixed data or stale data, check configuration metadata, session state, call state, shared caches, and database isolation separately. Understanding each object's true lifecycle is the foundation for implementing Mappers, dynamic SQL, caching, batching, and Spring Boot integration consistently.

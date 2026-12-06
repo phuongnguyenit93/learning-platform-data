@@ -1,86 +1,86 @@
-# transaction.timeout.ms và khôi phục sau khi ứng dụng lỗi
+# `transaction.timeout.ms` and Recovery After Application Failure
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka transaction có thể kết hợp ghi output record và commit input offset trong một thao tác nguyên tử. Nhưng transaction có thể bị bỏ dở nếu ứng dụng crash, mất mạng hoặc không gọi commit/abort đúng hạn. `transaction.timeout.ms` giới hạn thời gian một transaction được phép mở; transaction coordinator theo dõi trạng thái và xử lý transaction hết hạn. Khi ứng dụng khởi động lại, `transactional.id` giúp producer mới tiếp quản đúng danh tính, fence producer cũ và khôi phục trạng thái transaction trước đó.
+Kafka transactions can combine writing output records and committing input offsets into a single atomic operation. However, a transaction can be left abandoned if the application crashes, loses network connectivity, or fails to call commit/abort on time. `transaction.timeout.ms` limits how long a transaction is allowed to stay open; the transaction coordinator tracks state and handles expired transactions. When the application restarts, `transactional.id` lets the new producer take over the exact identity, fence the old producer, and recover the previous transaction state.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích `transaction.timeout.ms` và giới hạn `transaction.max.timeout.ms` ở broker.
-- Phân biệt transaction timeout với request timeout và delivery timeout.
-- Mô tả vai trò của transaction coordinator và internal topic `__transaction_state`.
-- Phân tích điều gì xảy ra khi ứng dụng crash trước, trong hoặc sau `commitTransaction()`.
-- Dùng `transactional.id` ổn định để producer mới tiếp quản sau restart.
-- Hiểu producer fencing và lỗi `ProducerFencedException`.
-- Giải thích ảnh hưởng của transaction đang mở đến consumer `read_committed` và Last Stable Offset.
-- Thiết kế timeout, shutdown, retry và recovery runbook phù hợp.
+- Explain `transaction.timeout.ms` and the broker's `transaction.max.timeout.ms` limit.
+- Distinguish transaction timeout from request timeout and delivery timeout.
+- Describe the role of the transaction coordinator and the internal topic `__transaction_state`.
+- Analyze what happens when an application crashes before, during, or after `commitTransaction()`.
+- Use a stable `transactional.id` so a new producer takes over after a restart.
+- Understand producer fencing and `ProducerFencedException`.
+- Explain the impact of open transactions on `read_committed` consumers and the Last Stable Offset.
+- Design suitable timeouts, shutdown, retries, and recovery runbooks.
 
-## 1. Vì sao transaction cần timeout?
+## 1. Why do transactions need a timeout?
 
-Kafka transaction có thể ghi record vào nhiều partition/topic và cập nhật offset của consumer group. Coordinator cần biết transaction nào đang mở, transaction nào đã commit và transaction nào đã abort.
+A Kafka transaction can write records to multiple partitions/topics and update consumer group offsets. The coordinator must track which transactions are open, which have committed, and which have aborted.
 
-Nếu ứng dụng bắt đầu transaction rồi crash trước khi kết thúc, transaction có thể ở trạng thái đang mở. Nếu không có cơ chế hết hạn, consumer đọc theo `read_committed` có thể phải chờ mãi ở partition có transaction chưa được giải quyết.
+If an application begins a transaction and then crashes before finishing it, the transaction can remain in an open state. Without an expiration mechanism, consumers reading with `read_committed` might wait indefinitely on a partition with an unresolved transaction.
 
-`transaction.timeout.ms` đặt thời gian tối đa transaction được phép tồn tại trước khi broker xem nó là hết hạn và bắt đầu abort. Nó giúp dọn các transaction bị bỏ dở khi producer không còn hoạt động.
+`transaction.timeout.ms` sets the maximum duration a transaction is allowed to remain open before the broker considers it expired and initiates an abort. It helps clean up abandoned transactions when a producer is no longer active.
 
-Luồng tổng quát:
+General flow:
 
 ```text
 Application
     |
     | beginTransaction()
     v
-Transaction coordinator ghi nhận transaction
+Transaction coordinator records transaction
     |
     | send records / send offsets
     v
-Transaction đang mở
+Transaction open
     |
     +---- commitTransaction() ----> COMMITTED
     |
     +---- abortTransaction() -----> ABORTED
     |
-    +---- ứng dụng crash / quá hạn
+    +---- application crashes / expires
                                   |
                                   v
-                         Coordinator abort transaction
+                         Coordinator aborts transaction
 ```
 
-Timeout là cơ chế phục hồi khi transaction không được kết thúc đúng hạn. Trong ứng dụng bình thường, vẫn nên chủ động commit hoặc abort mỗi transaction.
+Timeout is a recovery mechanism when a transaction is not ended on time. In normal operation, applications should still actively commit or abort every transaction.
 
-## 2. `transaction.timeout.ms` hoạt động như thế nào?
+## 2. How does `transaction.timeout.ms` work?
 
-### 2.1. Timeout của một transaction
+### 2.1. Timeout of a single transaction
 
-`transaction.timeout.ms` là cấu hình producer, tính bằng mili giây, cho biết thời gian tối đa producer muốn transaction được mở trước khi coordinator xem transaction là hết hạn.
+`transaction.timeout.ms` is a producer configuration, in milliseconds, specifying the maximum time the producer requests for a transaction to stay open before the coordinator treats it as expired.
 
-Ví dụ:
+Example:
 
 ```java
 props.put(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG, 120_000);
 ```
 
-Giá trị trên là ví dụ 120 giây. Nó cần đủ cho toàn bộ công việc trong transaction: xử lý record, gửi output, gửi input offset và hoàn tất commit. Không nên đặt quá ngắn khiến transaction hợp lệ bị abort; cũng không nên đặt quá dài vì transaction bị bỏ dở sẽ giữ trạng thái mở lâu hơn.
+The value above is an example of 120 seconds. It must cover all work inside the transaction: processing records, sending output, sending input offsets, and completing the commit. Do not set it too short, which causes valid transactions to abort; nor too long, because abandoned transactions remain open longer.
 
-### 2.2. Broker giới hạn timeout tối đa
+### 2.2. Broker limits the maximum timeout
 
-Broker có cấu hình `transaction.max.timeout.ms` để giới hạn timeout lớn nhất mà producer được phép yêu cầu. `transaction.timeout.ms` của producer phải nhỏ hơn hoặc bằng giới hạn broker.
+Brokers have the `transaction.max.timeout.ms` configuration to cap the largest timeout a producer is allowed to request. The producer's `transaction.timeout.ms` must be less than or equal to the broker limit.
 
-Ví dụ cấu hình broker:
+Broker configuration example:
 
 ```properties
 transaction.max.timeout.ms=900000
 ```
 
-Con số 900.000 ms (15 phút) là ví dụ cấu hình; giá trị mặc định và quy tắc triển khai cần được kiểm tra theo phiên bản Kafka đang chạy. Nếu producer yêu cầu timeout lớn hơn giới hạn broker, việc khởi tạo transaction có thể thất bại với lỗi cấu hình timeout, chẳng hạn `InvalidTxnTimeoutException`.
+The figure 900,000 ms (15 minutes) is an example configuration; default values and deployment rules should be checked for the exact Kafka version running. If a producer requests a timeout larger than the broker limit, transaction initialization may fail with a timeout configuration error such as `InvalidTxnTimeoutException`.
 
-Không nên tăng `transaction.max.timeout.ms` chỉ để làm lỗi biến mất. Timeout lớn ảnh hưởng đến thời gian coordinator phải chờ transaction bị bỏ dở và có thể kéo dài thời gian consumer `read_committed` bị chặn ở partition liên quan.
+Do not raise `transaction.max.timeout.ms` merely to make the error disappear. A large timeout affects how long the coordinator must wait on abandoned transactions and can prolong how long `read_committed` consumers are blocked on affected partitions.
 
-### 2.3. Timeout không phải thời gian sống của producer
+### 2.3. Timeout is not producer lifetime
 
-Producer có thể tồn tại nhiều ngày hoặc nhiều tháng, mở và kết thúc nhiều transaction. `transaction.timeout.ms` áp dụng cho từng transaction đang mở, không giới hạn tuổi thọ của đối tượng `KafkaProducer` hay thời gian ứng dụng được chạy.
+A producer can live for days or months, opening and closing many transactions. `transaction.timeout.ms` applies to each open transaction, not the lifetime of the `KafkaProducer` object or how long the application runs.
 
-Một producer có thể thực hiện hàng nghìn transaction nối tiếp:
+One producer can execute thousands of transactions sequentially:
 
 ```text
 Producer lifetime
@@ -91,98 +91,98 @@ Transaction 2:                   [begin ---- abort]
 Transaction 3:                                  [begin --- commit]
 ```
 
-Mỗi transaction có vòng đời riêng và cần được hoàn tất trong timeout đã thương lượng với broker.
+Each transaction has its own lifecycle and must finish within the timeout negotiated with the broker.
 
-## 3. Phân biệt các timeout liên quan
+## 3. Distinguishing related timeouts
 
-Các timeout sau bảo vệ những giai đoạn khác nhau:
+The following timeouts protect different stages:
 
-| Cấu hình | Phạm vi | Ý nghĩa |
+| Configuration | Scope | Meaning |
 |---|---|---|
-| `transaction.timeout.ms` | Một Kafka transaction | Thời gian tối đa transaction được phép mở |
-| `transaction.max.timeout.ms` | Broker | Giới hạn lớn nhất broker chấp nhận từ producer |
-| `request.timeout.ms` | Một request mạng | Thời gian chờ response cho request đó |
-| `delivery.timeout.ms` | Một record gửi | Tổng thời gian producer cố gắng giao record, gồm batching và retry |
-| `max.block.ms` | Lời gọi ứng dụng | Giới hạn chờ metadata hoặc buffer trong các thao tác như `send()` |
-| `transaction.state.log.*` | Broker | Cấu hình lưu trữ/replication trạng thái transaction nội bộ |
+| `transaction.timeout.ms` | One Kafka transaction | Maximum duration a transaction is allowed to stay open |
+| `transaction.max.timeout.ms` | Broker | Upper bound accepted by the broker from producers |
+| `request.timeout.ms` | One network request | Time to wait for a response to that request |
+| `delivery.timeout.ms` | One sent record | Total time the producer attempts to deliver a record, including batching and retries |
+| `max.block.ms` | Application call | Wait limit for metadata or buffer in operations like `send()` |
+| `transaction.state.log.*` | Broker | Internal transaction state storage/replication settings |
 
-Ví dụ: một record có thể được gửi thành công trong `delivery.timeout.ms`, nhưng transaction tổng thể vẫn chưa commit vì ứng dụng còn xử lý record khác. Ngược lại, request có thể timeout và được retry trong khi transaction vẫn còn thời gian.
+For example, a record may be delivered successfully within `delivery.timeout.ms`, yet the overall transaction has not committed because the application is still processing other records. Conversely, a request may time out and be retried while the transaction still has time remaining.
 
-Không tăng `request.timeout.ms` hoặc `delivery.timeout.ms` để xử lý transaction bị bỏ dở. Cần xác định transaction kéo dài do xử lý nghiệp vụ, broker chậm hay ứng dụng không gọi commit/abort.
+Do not increase `request.timeout.ms` or `delivery.timeout.ms` to fix abandoned transactions. Determine whether transactions run long due to business processing, slow brokers, or the application failing to call commit/abort.
 
-## 4. Transaction coordinator và `__transaction_state`
+## 4. Transaction coordinator and `__transaction_state`
 
-### 4.1. Vai trò của transaction coordinator
+### 4.1. Role of the transaction coordinator
 
-Kafka chọn một broker làm transaction coordinator cho mỗi `transactional.id`. Coordinator quản lý trạng thái transaction, producer ID/epoch và quá trình commit/abort.
+Kafka selects a broker as the transaction coordinator for each `transactional.id`. The coordinator manages transaction state, producer ID/epoch, and the commit/abort process.
 
-Producer gửi các request transaction đến coordinator, ví dụ đăng ký partition tham gia transaction, gửi offset consumer group và kết thúc transaction. Coordinator phối hợp với các partition leader để ghi transaction marker commit hoặc abort.
+The producer sends transaction requests to the coordinator, such as registering participating partitions, sending consumer group offsets, and ending the transaction. The coordinator coordinates with partition leaders to write commit or abort transaction markers.
 
 ### 4.2. Internal topic `__transaction_state`
 
-Kafka lưu trạng thái transaction trong internal topic `__transaction_state`. Topic này được partition hóa và replication để coordinator có thể phục hồi trạng thái khi broker giữ vai trò coordinator gặp sự cố hoặc một partition chuyển leader.
+Kafka stores transaction state in the internal topic `__transaction_state`. This topic is partitioned and replicated so the coordinator can recover state when the coordinating broker fails or a partition changes leader.
 
-Một số cấu hình broker liên quan:
+Relevant broker configurations:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `transaction.state.log.replication.factor` | Replication factor của transaction state topic |
-| `transaction.state.log.min.isr` | Số replica đồng bộ tối thiểu cho thao tác ghi transaction state theo cấu hình broker |
-| `transaction.max.timeout.ms` | Timeout transaction lớn nhất producer được yêu cầu |
+| `transaction.state.log.replication.factor` | Replication factor of the transaction state topic |
+| `transaction.state.log.min.isr` | Minimum in-sync replicas required for transaction state writes per broker configuration |
+| `transaction.max.timeout.ms` | Maximum transaction timeout a producer may request |
 
-Trong production, transaction state log cần replication và min ISR phù hợp với yêu cầu khả dụng. Nếu cluster có ít broker hơn replication factor cấu hình, internal topic có thể không khởi tạo được hoặc transaction không hoạt động như mong đợi. Kiểm tra các cấu hình này khi triển khai cluster nhỏ/lab và cluster production.
+In production, the transaction state log needs replication and min ISR matching availability requirements. If a cluster has fewer brokers than the configured replication factor, the internal topic may fail to initialize or transactions may not behave as expected. Check these settings when deploying small/lab clusters and production clusters.
 
 ### 4.3. Coordinator failover
 
-Nếu broker đang làm transaction coordinator dừng hoặc mất kết nối, coordinator mới được bầu cho partition tương ứng của `__transaction_state` có thể phục hồi trạng thái từ log đã replicate. Producer có thể gặp lỗi coordinator unavailable/not coordinator và cần retry theo cơ chế client.
+If the broker serving as transaction coordinator stops or disconnects, the new coordinator elected for the corresponding `__transaction_state` partition can recover state from the replicated log. Producers may encounter coordinator unavailable / not coordinator errors and need to retry per client policy.
 
-Transaction state log giúp coordinator tiếp tục điều phối commit/abort sau failover. Nó không có nghĩa ứng dụng có thể bỏ qua việc xử lý exception hoặc không cần `transaction.timeout.ms`.
+The transaction state log lets the coordinator resume orchestrating commits/aborts after failover. It does not mean applications can ignore exception handling or skip `transaction.timeout.ms`.
 
-## 5. Điều gì xảy ra khi ứng dụng crash?
+## 5. What happens when an application crashes?
 
-### 5.1. Crash trước `beginTransaction()`
+### 5.1. Crash before `beginTransaction()`
 
-Nếu ứng dụng crash trước khi mở transaction, không có transaction mới nào được tạo. Consumer có thể đã poll record nhưng nếu input offset chưa commit thì group sẽ đọc lại record sau khi consumer tham gia lại.
+If the application crashes before opening a transaction, no new transaction has been created. The consumer may have polled records, yet if input offsets have not committed, the group will re-read records after the consumer rejoins.
 
-### 5.2. Crash sau `beginTransaction()` nhưng trước khi gửi record
+### 5.2. Crash after `beginTransaction()` but before sending records
 
-Transaction đã bắt đầu nhưng chưa có output hoàn chỉnh. Nếu ứng dụng không thể gọi `abortTransaction()`, coordinator sẽ giải quyết transaction bị bỏ dở theo trạng thái và timeout. Ứng dụng khởi động lại với cùng `transactional.id` có thể kích hoạt quá trình fencing/recovery sớm hơn việc chỉ chờ timeout.
+The transaction has started without complete output. If the application cannot call `abortTransaction()`, the coordinator resolves the abandoned transaction according to state and timeout. Restarting the application with the same `transactional.id` can trigger fencing/recovery sooner than simply waiting for timeout.
 
-### 5.3. Crash sau khi gửi output nhưng trước commit
+### 5.3. Crash after sending output but before commit
 
-Output record đã được gửi vào transaction nhưng transaction chưa commit. Consumer dùng `read_committed` không coi output đó là dữ liệu đã commit. Khi transaction bị abort, các output record bị đánh dấu aborted và không được trả về cho consumer `read_committed`.
+Output records were sent into the transaction, yet the transaction has not committed. Consumers using `read_committed` do not treat that output as committed data. Once the transaction aborts, those output records are marked aborted and not returned to `read_committed` consumers.
 
-Nếu input offset cũng được gửi bằng `sendOffsetsToTransaction()`, offset đó nằm trong cùng transaction. Khi transaction abort, input offset không tiến lên; consumer group sẽ đọc lại input sau khi khôi phục.
+If input offsets were also sent via `sendOffsetsToTransaction()`, those offsets reside in the same transaction. When the transaction aborts, input offsets do not advance; the consumer group re-reads input after recovery.
 
-### 5.4. Crash trong lúc `commitTransaction()`
+### 5.4. Crash during `commitTransaction()`
 
-Đây là trường hợp cần chú ý nhất. Ứng dụng có thể gửi yêu cầu commit đến coordinator, coordinator có thể đã ghi quyết định commit, nhưng process mất kết nối trước khi nhận response.
+This is the case requiring the closest attention. The application may have sent the commit request to the coordinator, and the coordinator may have recorded the commit decision, yet the process disconnects before receiving the response.
 
-Ứng dụng cũ không thể suy ra kết quả chỉ từ việc không nhận được response. Transaction có thể đã commit hoặc chưa commit. Khi producer mới khởi động với cùng `transactional.id` và gọi `initTransactions()`, Kafka sẽ xử lý trạng thái transaction trước đó trước khi cho phép transaction mới bắt đầu.
+The old application cannot deduce the outcome solely from missing the response. The transaction may have committed or not committed. When a new producer starts with the same `transactional.id` and calls `initTransactions()`, Kafka resolves the previous transaction state before allowing new transactions to begin.
 
-- Nếu transaction trước đã commit, output và input offset vẫn được commit cùng nhau.
-- Nếu transaction trước chưa commit và được abort, output transaction không được thấy bởi consumer `read_committed`, input offset không được tiến lên và input có thể được đọc lại.
+- If the previous transaction committed, output and input offsets remain committed together.
+- If the previous transaction did not commit and is aborted, transactional output is not seen by `read_committed` consumers, input offsets do not advance, and input can be re-read.
 
-Không tự tạo một producer khác với ID mới rồi giả định transaction cũ đã kết thúc. Cần dùng đúng danh tính producer để coordinator fencing và recovery.
+Do not create another producer with a new ID and assume the old transaction already ended. Use the exact producer identity so the coordinator performs fencing and recovery.
 
-### 5.5. Crash sau khi `commitTransaction()` trả về thành công
+### 5.5. Crash after `commitTransaction()` returns successfully
 
-Khi `commitTransaction()` trả về thành công, transaction đã được commit theo giao thức Kafka. Nếu ứng dụng crash ngay sau đó, transaction không cần được thực hiện lại; consumer group đã có offset trong transaction và tiếp tục từ vị trí mới.
+When `commitTransaction()` returns successfully, the transaction has been committed according to the Kafka protocol. If the application crashes right afterward, the transaction does not need to be rerun; the consumer group already has the offsets in the transaction and resumes from the new position.
 
-## 6. Vai trò của `transactional.id`
+## 6. Role of `transactional.id`
 
-### 6.1. Định danh ổn định của logical producer
+### 6.1. Stable identifier of a logical producer
 
-`transactional.id` định danh producer có khả năng dùng transaction. Kafka dùng ID này để liên kết producer ID, epoch và trạng thái transaction. ID cần duy nhất giữa các producer đang hoạt động đồng thời, nhưng nên ổn định qua lần restart của cùng một logical producer nếu muốn producer mới tiếp quản transaction cũ.
+`transactional.id` identifies a producer capable of using transactions. Kafka uses this ID to link producer ID, epoch, and transaction state. The ID must be unique among concurrently active producers, yet stable across restarts of the same logical producer if the new producer should take over old transactions.
 
-Ví dụ:
+Example:
 
 ```java
 props.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG,
     "order-transformer-shard-0");
 ```
 
-Nếu service chạy nhiều shard, mỗi shard cần một ID khác nhau:
+If a service runs multiple shards, each shard needs a different ID:
 
 ```text
 order-transformer-shard-0
@@ -190,72 +190,72 @@ order-transformer-shard-1
 order-transformer-shard-2
 ```
 
-Khi shard 1 restart, nó dùng lại `order-transformer-shard-1`. Không để hai process đang hoạt động cùng dùng ID đó.
+When shard 1 restarts, it reuses `order-transformer-shard-1`. Do not let two active processes share that ID.
 
 ### 6.2. Producer fencing
 
-Khi producer mới khởi tạo với cùng `transactional.id`, coordinator tăng epoch và fence producer cũ. Producer cũ không còn quyền tiếp tục ghi hoặc commit transaction bằng epoch đã hết hiệu lực.
+When a new producer initializes with the same `transactional.id`, the coordinator increments the epoch and fences the old producer. The old producer no longer has permission to continue writing or committing transactions with the expired epoch.
 
-Điều này bảo vệ hệ thống khi process cũ thực tế chưa chết hoàn toàn nhưng ứng dụng đã khởi chạy instance thay thế. Nếu không fencing, hai process có thể cùng ghi dữ liệu với một danh tính transaction và làm sai tính nhất quán.
+This protects the system when the old process has not actually died completely while the application has already started a replacement instance. Without fencing, two processes could write data under one transactional identity and break consistency.
 
-Producer cũ có thể nhận `ProducerFencedException`. Khi gặp lỗi này, ứng dụng phải dừng producer cũ và giải phóng tài nguyên; không retry transaction trên producer đã bị fence.
+The old producer may receive `ProducerFencedException`. Upon encountering this error, the application must stop the old producer and release resources; do not retry transactions on a fenced producer.
 
-### 6.3. ID mới mỗi lần restart làm mất lợi ích tiếp quản
+### 6.3. A new ID on every restart loses takeover benefits
 
-Nếu mỗi lần khởi động ứng dụng tạo một `transactional.id` ngẫu nhiên, producer mới không fence producer cũ bằng danh tính đó. Transaction cũ vẫn phải được coordinator xử lý theo timeout và có thể giữ partition ở trạng thái chờ lâu hơn.
+If the application generates a random `transactional.id` on every startup, the new producer does not fence the old producer via that identity. The old transaction still has to be resolved by the coordinator via timeout and may hold partitions waiting longer.
 
-Dùng ID ngẫu nhiên có thể phù hợp khi mỗi producer instance là một producer độc lập, không có yêu cầu tiếp quản transaction của instance cũ. Nhưng với một logical shard cần recovery sau restart, nên dùng ID ổn định và bảo đảm tính duy nhất giữa các instance đang hoạt động.
+Using a random ID can fit cases where each producer instance is independent with no requirement to take over a prior instance's transactions. However, for a logical shard needing recovery after restarts, use a stable ID and enforce uniqueness across active instances.
 
-### 6.4. `transactional.id` khác `group.id`
+### 6.4. `transactional.id` vs. `group.id`
 
-| ID | Định danh | Phạm vi |
+| ID | Identifies | Scope |
 |---|---|---|
-| `group.id` | Consumer group và tiến độ đọc | Nhiều consumer chia partition, lưu committed offset |
-| `transactional.id` | Logical transactional producer | Producer ID/epoch, transaction state và fencing |
+| `group.id` | Consumer group and reading progress | Multiple consumers sharing partitions, storing committed offsets |
+| `transactional.id` | Logical transactional producer | Producer ID/epoch, transaction state, and fencing |
 
-Trong consume-transform-produce, consumer và producer có cả hai ID. `group.id` được dùng khi gửi offset vào transaction; `transactional.id` được dùng để coordinator nhận diện producer transaction.
+In consume-transform-produce, the consumer and producer have both IDs. `group.id` is used when sending offsets into the transaction; `transactional.id` is used by the coordinator to identify the transactional producer.
 
-## 7. `initTransactions()` và recovery khi restart
+## 7. `initTransactions()` and recovery on restart
 
-### 7.1. Khởi tạo producer transactional
+### 7.1. Initializing the transactional producer
 
-Producer transactional cần gọi `initTransactions()` trước khi bắt đầu transaction:
+A transactional producer must call `initTransactions()` before starting transactions:
 
 ```java
 KafkaProducer<String, String> producer = new KafkaProducer<>(props);
 producer.initTransactions();
 ```
 
-Lời gọi này đăng ký producer với coordinator, nhận producer ID/epoch và bảo đảm các transaction còn dang dở từ instance trước có cùng `transactional.id` được xử lý trước khi instance mới bắt đầu transaction mới.
+This call registers the producer with the coordinator, obtains producer ID/epoch, and ensures any unfinished transactions from a previous instance with the same `transactional.id` are resolved before the new instance starts new transactions.
 
-`initTransactions()` có thể chờ coordinator phục hồi trạng thái và hoàn tất việc fencing/recovery. Không gọi nó cho mỗi batch; gọi một lần trong vòng đời khởi tạo producer.
+`initTransactions()` may wait for the coordinator to recover state and finish fencing/recovery. Do not call it per batch; call it once during producer initialization.
 
-### 7.2. Trình tự recovery chuẩn
+### 7.2. Standard recovery sequence
 
-Khi ứng dụng khởi động lại:
+When the application restarts:
 
-1. Tạo producer với `transactional.id` ổn định của logical instance.
-2. Gọi `initTransactions()` và chờ quá trình recovery/fencing hoàn tất.
-3. Tạo hoặc khôi phục consumer với đúng `group.id`, tắt auto commit.
-4. Đăng ký topic và poll để nhận partition assignment.
-5. Với mỗi batch, bắt đầu transaction mới.
-6. Gửi output record và input offset vào cùng transaction.
-7. Commit transaction; nếu lỗi thuộc loại có thể abort, abort trước khi tiếp tục theo chính sách ứng dụng.
-8. Nếu producer bị fence hoặc transaction ở trạng thái không thể phục hồi trong instance hiện tại, dừng instance và để supervisor khởi tạo logical instance hợp lệ.
+1. Create the producer with the logical instance's stable `transactional.id`.
+2. Call `initTransactions()` and wait for recovery/fencing to finish.
+3. Create or restore the consumer with the right `group.id` and auto commit disabled.
+4. Subscribe to topics and poll to receive partition assignments.
+5. For each batch, begin a new transaction.
+6. Send output records and input offsets into the same transaction.
+7. Commit the transaction; if an abortable error occurs, abort before continuing per application policy.
+8. If the producer is fenced or the transaction is in an unrecoverable state for the current instance, stop the instance and let the supervisor start the valid logical instance.
 
-### 7.3. Transaction trước có được tiếp tục từ giữa chừng không?
+### 7.3. Does a previous transaction resume mid-way?
 
-Không. Producer mới không tiếp tục thực thi business code từ đúng câu lệnh nơi process cũ bị crash. Kafka chỉ phục hồi trạng thái transaction ở phía broker: transaction trước đã commit thì giữ kết quả; transaction chưa commit sẽ được abort/resolve. Nếu input offset chưa được commit, consumer đọc lại input và ứng dụng chạy logic từ đầu cho batch tương ứng.
+No. The new producer does not resume executing business code from the exact statement where the old process crashed. Kafka only recovers transaction state on the broker side: if the previous transaction committed, results remain; if uncommitted, it is aborted/resolved. If input offsets were not committed, the consumer re-reads input and the application runs the logic from the start for that batch.
 
-Vì vậy, business logic vẫn phải có khả năng chạy lại. Với side effect ngoài Kafka, dùng inbox/idempotency hoặc outbox; Kafka transaction không rollback database hay HTTP service.
+Therefore, business logic must still tolerate re-execution. For side effects outside Kafka, use inbox/idempotency or outbox; Kafka transactions do not roll back databases or HTTP services.
 
-## 8. Ảnh hưởng của transaction đang mở đến `read_committed`
+## 8. Impact of open transactions on `read_committed`
 
 ### 8.1. Last Stable Offset (LSO)
 
-Consumer đặt `isolation.level=read_committed` chỉ nhận các record thuộc transaction đã commit và các record không transactional phù hợp. Với mỗi partition, Last Stable Offset (LSO) là ranh giới mà consumer `read_committed` có thể đọc đến; LSO không vượt qua transaction đang mở sớm nhất trên partition và cũng bị giới hạn bởi high watermark.
+Consumers setting `isolation.level=read_committed` receive only records from committed transactions and eligible non-transactional records. For each partition, the Last Stable Offset (LSO) is the boundary up to which `read_committed` consumers can read; LSO never advances past the earliest open transaction on the partition and is also bounded by the high watermark.
 
-Ví dụ:
+Example:
 
 ```text
 Partition orders-0
@@ -264,67 +264,67 @@ offset:  100 101 102 103 104 105 106 107 108
          |   |   |   |   |   |   |   |   |
          C   C   O   O   O   ?   ?   N   N
 
-C = record đã commit
-O = record thuộc transaction đang mở
-? = chưa thể đọc committed vượt qua transaction mở
-N = record được ghi sau transaction đang mở
+C = committed record
+O = record belonging to open transaction
+? = cannot read committed past open transaction
+N = record written after open transaction
 
-read_committed chỉ đọc đến trước LSO
+read_committed reads only before LSO
 ```
 
-Nếu transaction mở lâu, consumer `read_committed` có thể không đọc được các record mới hơn trên cùng partition dù chúng đã được append. Đây là một lý do cần giới hạn thời gian transaction và tránh thực hiện công việc bên ngoài quá lâu trong khi transaction đang mở.
+If a transaction stays open long, `read_committed` consumers cannot read newer records on the same partition even after they are appended. This is one reason to limit transaction duration and avoid slow external work while a transaction is open.
 
-### 8.2. Transaction hết hạn và LSO tiến lên
+### 8.2. Expired transactions and LSO advancement
 
-Khi transaction coordinator quyết định abort transaction hết hạn và transaction marker được ghi vào các partition liên quan, LSO có thể tiến lên. Consumer `read_committed` sau đó có thể tiếp tục đọc các record hợp lệ phía sau.
+Once the transaction coordinator decides to abort an expired transaction and transaction markers are written to participating partitions, LSO can advance. `read_committed` consumers can then resume reading valid subsequent records.
 
-Do đó, transaction timeout quá dài có thể kéo dài thời gian consumer chờ khi ứng dụng đã crash. Timeout quá ngắn lại có thể abort một transaction hợp lệ đang xử lý chậm. Cần cân bằng giữa thời gian xử lý bình thường và thời gian phục hồi mong muốn.
+Therefore, a transaction timeout that is too long can extend consumer wait times when an application crashes. Conversely, a timeout that is too short can abort valid slow-processing transactions. Balance normal processing duration against desired recovery time.
 
-### 8.3. `read_uncommitted` có hành vi khác
+### 8.3. `read_uncommitted` behaves differently
 
-Consumer `read_uncommitted` có thể nhìn thấy record thuộc transaction chưa commit hoặc đã abort. Cách đọc này không phù hợp nếu downstream cần chỉ quan sát kết quả transaction đã commit.
+`read_uncommitted` consumers can see records belonging to uncommitted or aborted transactions. This read mode is unsuitable if downstream systems must observe only committed transaction outcomes.
 
-Với pipeline transactional, cấu hình downstream:
+For transactional pipelines, configure downstream:
 
 ```java
 consumerProps.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
 ```
 
-## 9. Thiết kế giá trị timeout
+## 9. Designing timeout values
 
-### 9.1. Đo thời gian transaction thực tế
+### 9.1. Measure actual transaction duration
 
-Đo từ lúc `beginTransaction()` đến khi `commitTransaction()` hoặc `abortTransaction()` hoàn tất. Bao gồm:
+Measure from `beginTransaction()` until `commitTransaction()` or `abortTransaction()` completes. Include:
 
-- Thời gian transform và xử lý nghiệp vụ.
-- Thời gian gửi record và chờ broker.
-- Thời gian gửi input offsets.
-- Thời gian coordinator hoàn tất transaction.
-- Các khoảng chờ do thread scheduling, GC hoặc network.
+- Transform and business processing time.
+- Record send time and broker wait time.
+- Time to send input offsets.
+- Time for the coordinator to finish the transaction.
+- Delays from thread scheduling, GC, or network.
 
-Đặt timeout cao hơn đáng kể so với transaction duration bình thường và percentile cao trong tải đỉnh, nhưng vẫn giữ giới hạn phục hồi phù hợp với SLA.
+Set the timeout significantly higher than normal transaction duration and peak-load high percentiles, while maintaining a recovery bound matching your SLA.
 
-### 9.2. Chọn timeout theo batch size
+### 9.2. Choose timeout by batch size
 
-Nếu transaction chứa nhiều record hoặc gọi nhiều service bên ngoài, thời gian hoàn tất có thể tăng. Không nên mở transaction rồi thực hiện một công việc dài như gọi API đồng bộ nhiều lần, upload file hoặc chờ người dùng.
+If a transaction contains many records or calls external services, completion time can grow. Do not open a transaction and perform lengthy tasks such as repeated synchronous API calls, file uploads, or waiting on users.
 
-Các cách giảm transaction duration:
+Ways to reduce transaction duration:
 
-- Giảm số record trong mỗi transaction nếu batch quá lớn.
-- Tối ưu transform và serialization.
-- Tránh gọi database/HTTP bên ngoài trong khi transaction Kafka đang mở nếu có thể tách công việc.
-- Dùng timeout hữu hạn cho các thao tác mạng.
-- Không giữ transaction mở khi ứng dụng đang chờ queue hoặc chờ tương tác người dùng.
+- Reduce the number of records per transaction if batches are too large.
+- Optimize transforms and serialization.
+- Avoid external database/HTTP calls while a Kafka transaction is open if work can be separated.
+- Use bounded timeouts for network operations.
+- Do not keep transactions open while waiting on queues or user interaction.
 
-### 9.3. Đánh đổi khi timeout quá ngắn hoặc quá dài
+### 9.3. Trade-offs when timeout is too short or too long
 
-| Cấu hình | Lợi ích | Rủi ro |
+| Configuration | Benefit | Risk |
 |---|---|---|
-| Timeout quá ngắn | Transaction bỏ dở được dọn nhanh | Transaction hợp lệ bị abort khi tải cao hoặc GC/network chậm |
-| Timeout quá dài | Chịu được batch xử lý lâu hơn | Transaction mồ côi giữ trạng thái mở lâu, LSO và consumer `read_committed` có thể bị chặn lâu |
-| Timeout phù hợp với percentile xử lý | Cân bằng xử lý bình thường và recovery | Cần đo lại khi workload thay đổi |
+| Timeout too short | Abandoned transactions are cleaned up quickly | Valid transactions get aborted during traffic spikes or slow GC/network |
+| Timeout too long | Tolerates slower batch processing | Orphaned transactions stay open long, blocking LSO and `read_committed` consumers longer |
+| Timeout aligned to processing percentiles | Balances normal processing and recovery | Needs re-measurement when workload changes |
 
-### 9.4. Ví dụ cấu hình producer
+### 9.4. Producer configuration example
 
 ```java
 Properties props = new Properties();
@@ -341,11 +341,11 @@ KafkaProducer<String, String> producer = new KafkaProducer<>(props);
 producer.initTransactions();
 ```
 
-120 giây chỉ là giá trị minh họa. Cần kiểm tra `transaction.max.timeout.ms` trên broker và đo transaction duration thực tế trước khi chọn giá trị production.
+120 seconds is only an illustrative value. Check `transaction.max.timeout.ms` on the broker and measure actual transaction duration before choosing a production value.
 
-## 10. Mẫu consume-transform-produce có recovery
+## 10. Consume-transform-produce pattern with recovery
 
-Ví dụ sau cho thấy cấu trúc xử lý. Producer được tạo với transactional ID ổn định, consumer tắt auto commit và input offset được gửi trong transaction.
+The following example shows the processing structure. The producer is created with a stable transactional ID, the consumer disables auto commit, and input offsets are sent inside the transaction.
 
 ```java
 Properties consumerProps = new Properties();
@@ -371,7 +371,7 @@ producerProps.put(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG, 120_000);
 try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps);
      KafkaProducer<String, String> producer = new KafkaProducer<>(producerProps)) {
 
-    // Chạy một lần khi khởi động, trước beginTransaction().
+    // Run once at startup, before beginTransaction().
     producer.initTransactions();
     consumer.subscribe(List.of("orders"));
 
@@ -404,18 +404,18 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps)
             producer.sendOffsetsToTransaction(offsets, consumer.groupMetadata());
             producer.commitTransaction();
         } catch (org.apache.kafka.common.errors.TimeoutException outcomeUnknown) {
-            // Không đoán transaction đã commit hay abort. Đóng producer và
-            // khởi động lại logical instance với cùng transactional.id để recovery.
+            // Do not guess whether the transaction committed or aborted. Close producer and
+            // restart the logical instance with the same transactional.id for recovery.
             throw new IllegalStateException(
                 "Transaction outcome is unknown; restart with the same transactional.id",
                 outcomeUnknown
             );
         } catch (ProducerFencedException fenced) {
-            // Instance khác đang sở hữu transactional.id này.
-            // Dừng instance hiện tại; không retry trên producer đã bị fence.
+            // Another instance owns this transactional.id.
+            // Stop the current instance; do not retry on a fenced producer.
             throw new IllegalStateException("Transactional producer was fenced", fenced);
         } catch (KafkaException transactionError) {
-            // Chỉ abort nếu loại exception này được Kafka client xem là abortable.
+            // Only abort if this exception type is considered abortable by the Kafka client.
             if (isAbortable(transactionError)) {
                 try {
                     producer.abortTransaction();
@@ -432,113 +432,113 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps)
 }
 ```
 
-Đây là cấu trúc minh họa, cần hoàn thiện theo phiên bản client và exception taxonomy đang dùng. `isAbortable()` đại diện cho logic phân loại exception theo tài liệu client; không phải mọi `KafkaException` đều có thể xử lý bằng cách gọi `abortTransaction()`. Với lỗi fatal/fencing hoặc kết quả commit không rõ ràng do timeout/network, nên đóng producer và khởi động lại logical instance với cùng `transactional.id` để `initTransactions()` đồng bộ trạng thái trước khi xử lý tiếp.
+This is an illustrative structure and must be completed according to the client version and exception taxonomy in use. `isAbortable()` represents classification logic per client documentation; not every `KafkaException` can be handled by calling `abortTransaction()`. For fatal/fencing errors or unknown commit outcomes from timeouts/networking, close the producer and restart the logical instance with the same `transactional.id` so `initTransactions()` synchronizes state before continuing.
 
-Trong production, cần thêm:
+In production, also add:
 
-- Phân loại exception retriable, abortable và fatal theo API Kafka client.
-- Shutdown hook để ngừng nhận việc mới và hoàn tất/abort transaction đang mở.
-- Đảm bảo `transactional.id` ổn định theo shard và duy nhất giữa các instance đang hoạt động.
-- Theo dõi thời gian transaction và cảnh báo khi gần timeout.
-- Bảo đảm offset map chỉ chứa vị trí liên tục đã xử lý thành công của mỗi partition.
-- Không thực hiện side effect database/HTTP ngoài transaction Kafka rồi giả định abort Kafka sẽ rollback side effect đó.
+- Classification of retriable, abortable, and fatal exceptions per Kafka client API.
+- A shutdown hook to stop accepting new work and finish/abort any open transaction.
+- Guaranteeing `transactional.id` is stable per shard and unique among active instances.
+- Monitoring transaction duration and alerting when approaching timeout.
+- Ensuring the offset map contains only contiguously succeeded positions per partition.
+- Avoiding database/HTTP side effects outside the Kafka transaction under the assumption that a Kafka abort will roll them back.
 
-## 11. Phục hồi theo từng tình huống
+## 11. Recovery by scenario
 
-| Tình huống | Hành vi Kafka | Việc ứng dụng cần làm |
+| Scenario | Kafka behavior | What the application needs to do |
 |---|---|---|
-| Crash trước khi bắt đầu transaction | Không có transaction mới cần resolve | Consumer tiếp tục từ committed offset |
-| Crash giữa transaction, chưa commit | Transaction chưa hoàn tất; coordinator sẽ abort/recover | Restart cùng `transactional.id`, gọi `initTransactions()`, đọc lại input nếu offset chưa commit |
-| Transaction hết `transaction.timeout.ms` | Coordinator đánh dấu abort và hoàn tất transaction markers | Kiểm tra transaction duration và giảm nguyên nhân kéo dài |
-| Crash sau khi commit đã được coordinator ghi nhưng trước response | Kết quả phía ứng dụng có thể chưa rõ | Khởi tạo producer mới cùng ID để resolve; không publish mù bằng ID mới |
-| Producer cũ vẫn chạy khi instance mới dùng cùng ID | Producer cũ bị fence | Dừng producer cũ khi nhận `ProducerFencedException` |
-| Coordinator broker restart | Coordinator mới phục hồi state từ `__transaction_state` | Cho client retry theo chính sách; kiểm tra broker và internal topic |
-| Consumer `read_committed` bị chặn lâu | Có transaction mở sớm trên partition làm LSO chưa tiến | Kiểm tra transaction duration, producer health và timeout |
-| Database commit xong nhưng Kafka offset chưa commit | Input có thể được giao lại | Inbox/idempotency ngăn database side effect lặp |
+| Crash before starting transaction | No new transaction to resolve | Consumer resumes from committed offset |
+| Crash mid-transaction, before commit | Unfinished transaction; coordinator will abort/recover | Restart with same `transactional.id`, call `initTransactions()`, re-read input if offsets did not commit |
+| Transaction exceeds `transaction.timeout.ms` | Coordinator marks aborted and completes transaction markers | Check transaction duration and reduce causes of delay |
+| Crash after commit recorded by coordinator but before response | Application-side outcome may be unknown | Initialize a new producer with the same ID to resolve; do not blindly publish with a new ID |
+| Old producer still running when new instance uses same ID | Old producer gets fenced | Stop old producer upon receiving `ProducerFencedException` |
+| Coordinator broker restarts | New coordinator recovers state from `__transaction_state` | Let client retry per policy; check broker and internal topic |
+| `read_committed` consumer blocked long | An early open transaction on the partition prevents LSO from advancing | Check transaction duration, producer health, and timeout |
+| Database committed while Kafka offset did not | Input may be redelivered | Inbox/idempotency prevents duplicate database side effects |
 
-## 12. Quan sát và giám sát transaction
+## 12. Observing and monitoring transactions
 
-Theo dõi cả producer, broker coordinator và consumer downstream:
+Monitor the producer, broker coordinator, and downstream consumers:
 
-- Transaction duration trung bình, p95/p99 và max.
-- Số transaction commit/abort mỗi giây.
-- Transaction timeout và lỗi `InvalidTxnTimeoutException`.
-- Lỗi fencing như `ProducerFencedException` hoặc epoch không hợp lệ.
-- Request latency và lỗi coordinator như `NOT_COORDINATOR` hoặc coordinator unavailable.
-- Consumer lag và khoảng cách giữa log end offset với Last Stable Offset nếu hệ thống monitoring cung cấp.
-- Thời gian consumer `read_committed` không tiến triển.
-- Trạng thái/replication của `__transaction_state`.
-- Số lần ứng dụng restart và số lần `initTransactions()` mất nhiều thời gian.
+- Average, p95/p99, and max transaction duration.
+- Transactions committed/aborted per second.
+- Transaction timeouts and `InvalidTxnTimeoutException` errors.
+- Fencing errors such as `ProducerFencedException` or invalid epoch.
+- Request latency and coordinator errors such as `NOT_COORDINATOR` or coordinator unavailable.
+- Consumer lag and distance between log end offset and Last Stable Offset if your monitoring exposes it.
+- Duration `read_committed` consumers make no progress.
+- Status/replication of `__transaction_state`.
+- Application restart counts and instances where `initTransactions()` takes long.
 
-Tên metric cụ thể thay đổi theo phiên bản Kafka, client và exporter. Kiểm tra JMX/metric thực tế trước khi tạo dashboard hoặc alert. Khi transaction timeout, đối chiếu log ứng dụng với broker coordinator theo cùng timestamp và transactional ID.
+Exact metric names vary by Kafka version, client, and exporter. Inspect actual JMX/metrics before creating dashboards or alerts. When transactions time out, correlate application logs with broker coordinator logs using timestamps and transactional IDs.
 
-## 13. Quy trình điều tra transaction bị treo hoặc timeout
+## 13. Procedure for investigating hung or timed-out transactions
 
-1. **Xác định transactional ID:** producer nào mở transaction và instance nào sở hữu ID đó?
-2. **Xác định thời điểm:** transaction bắt đầu lúc nào, đã vượt `transaction.timeout.ms` chưa?
-3. **Kiểm tra ứng dụng:** process còn sống, thread có bị block, GC pause hoặc chờ API/database không?
-4. **Kiểm tra coordinator:** broker nào đang làm coordinator, có lỗi NOT_COORDINATOR hoặc coordinator unavailable không?
-5. **Kiểm tra broker config:** producer timeout có vượt `transaction.max.timeout.ms` không?
-6. **Kiểm tra internal topic:** `__transaction_state` có đủ ISR, leader ổn định và không có lỗi replication không?
-7. **Kiểm tra LSO:** partition nào có transaction mở lâu làm consumer `read_committed` dừng tiến độ?
-8. **Recovery:** khởi động đúng logical producer với cùng `transactional.id`, gọi `initTransactions()` và chờ recovery hoàn tất.
-9. **Xác minh:** output đã commit hay bị abort, input offset có tiến lên không, consumer downstream có tiếp tục đọc không?
-10. **Ngăn tái diễn:** điều chỉnh transaction scope, batch size, timeout hoặc thời gian xử lý theo số liệu đo được.
+1. **Identify the transactional ID:** which producer opened the transaction and which instance owns that ID?
+2. **Determine timing:** when did the transaction start, and has it exceeded `transaction.timeout.ms`?
+3. **Check the application:** is the process alive, is a thread blocked, experiencing GC pauses, or waiting on an API/database?
+4. **Check the coordinator:** which broker is acting as coordinator, and are there `NOT_COORDINATOR` or coordinator unavailable errors?
+5. **Check broker config:** does producer timeout exceed `transaction.max.timeout.ms`?
+6. **Check the internal topic:** does `__transaction_state` have sufficient ISR, stable leadership, and no replication errors?
+7. **Check LSO:** which partition has a long-open transaction stalling `read_committed` consumer progress?
+8. **Recovery:** start the right logical producer with the same `transactional.id`, call `initTransactions()`, and wait for recovery to finish.
+9. **Verify:** did output commit or abort, did input offsets advance, and did downstream consumers resume reading?
+10. **Prevent recurrence:** tune transaction scope, batch size, timeout, or processing duration based on measured metrics.
 
-Không xóa hoặc chỉnh sửa trực tiếp `__transaction_state` để giải quyết một transaction bị treo. Dùng API producer và cơ chế coordinator để xử lý trạng thái transaction.
+Do not delete or directly edit `__transaction_state` to resolve a hung transaction. Use producer APIs and coordinator mechanisms to handle transaction state.
 
-## 14. Các lỗi và anti-pattern thường gặp
+## 14. Common mistakes and anti-patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-pattern | Consequence | Proper practice |
 |---|---|---|
-| Đặt `transaction.timeout.ms` lớn hơn broker max | Producer không khởi tạo transaction được | Kiểm tra `transaction.max.timeout.ms` trước khi triển khai |
-| Timeout quá ngắn | Transaction hợp lệ bị coordinator abort | Đo duration p99 và thời gian xử lý batch |
-| Timeout quá dài | Transaction bỏ dở giữ LSO lâu | Giữ transaction ngắn và đặt timeout theo SLA recovery |
-| Dùng `transaction.timeout.ms` để thay `delivery.timeout.ms` | Không giải quyết đúng giai đoạn timeout | Phân biệt transaction lifetime với delivery của từng record |
-| Tạo `transactional.id` ngẫu nhiên mỗi lần restart | Producer mới không tiếp quản/fence producer cũ bằng cùng ID | Dùng ID ổn định theo logical shard khi cần recovery |
-| Nhiều instance đồng thời dùng cùng `transactional.id` | Producer fence lẫn nhau | Bảo đảm ID duy nhất giữa các instance đang hoạt động |
-| Bỏ qua `initTransactions()` | Producer transactional không được khởi tạo đúng vòng đời | Gọi một lần trước transaction đầu tiên |
-| Retry trên producer đã bị fence | Mọi thao tác transaction tiếp theo tiếp tục thất bại | Dừng producer cũ và để instance hợp lệ tiếp quản |
-| Cho rằng timeout commit đồng nghĩa transaction chắc chắn abort | Có thể gửi lại output đã commit | Recovery bằng cùng ID để coordinator xác định kết quả |
-| Giữ transaction mở khi gọi API ngoài lâu | LSO bị chặn và transaction dễ timeout | Rút ngắn transaction, dùng timeout hữu hạn và tách side effect ngoài Kafka |
-| Dùng `read_uncommitted` cho pipeline cần transaction isolation | Consumer có thể thấy output chưa commit/đã abort | Dùng `read_committed` |
+| Setting `transaction.timeout.ms` higher than broker max | Producer fails to initialize transactions | Check `transaction.max.timeout.ms` before deploying |
+| Timeout too short | Valid transactions get aborted by coordinator | Measure p99 duration and batch processing time |
+| Timeout too long | Abandoned transactions keep LSO held long | Keep transactions short and set timeout per recovery SLA |
+| Using `transaction.timeout.ms` in place of `delivery.timeout.ms` | Fails to address the right timeout stage | Distinguish transaction lifetime from individual record delivery |
+| Generating a random `transactional.id` on each restart | New producer does not take over/fence old producer under same ID | Use a stable ID per logical shard when recovery is needed |
+| Multiple concurrent instances using the same `transactional.id` | Producers fence each other | Ensure unique IDs across active instances |
+| Skipping `initTransactions()` | Transactional producer is not initialized properly | Call once before the first transaction |
+| Retrying on an already fenced producer | Every subsequent transaction operation continues failing | Stop the old producer and let the valid instance take over |
+| Assuming commit timeout means transaction definitely aborted | May resend already committed output | Recover with the same ID so the coordinator resolves the outcome |
+| Keeping transactions open during slow external API calls | LSO is blocked and transactions easily time out | Shorten transactions, use bounded timeouts, and separate external side effects |
+| Using `read_uncommitted` for pipelines needing transaction isolation | Consumers may see uncommitted/aborted output | Use `read_committed` |
 
-## 15. Checklist thiết kế timeout và recovery
+## 15. Timeout and recovery design checklist
 
-Trước khi đưa transactional producer vào production, hãy xác nhận:
+Before deploying a transactional producer to production, confirm:
 
-- `transaction.timeout.ms` phù hợp với transaction duration p99 và SLA phục hồi.
-- Giá trị producer không vượt `transaction.max.timeout.ms` của broker.
-- `request.timeout.ms` và `delivery.timeout.ms` được cấu hình theo mục tiêu riêng, không nhầm với transaction timeout.
-- `transactional.id` ổn định theo logical shard và duy nhất giữa producer đang hoạt động.
-- Producer gọi `initTransactions()` một lần khi khởi động.
-- Có quy trình xử lý `ProducerFencedException` và lỗi fatal.
-- Kết quả commit không rõ được recovery bằng cùng `transactional.id`.
-- Input offsets được gửi qua `sendOffsetsToTransaction()`.
-- Downstream dùng `read_committed` khi cần chỉ đọc transaction đã commit.
-- `__transaction_state` có replication/min ISR phù hợp.
-- Transaction không bao trùm các thao tác ngoài Kafka kéo dài không cần thiết.
-- Có metric transaction duration, abort, timeout, fencing, LSO và consumer lag.
-- Đã thử crash trước commit, trong commit và sau commit.
-- Database/HTTP side effect có inbox/outbox hoặc idempotency riêng nếu nằm ngoài Kafka transaction.
+- `transaction.timeout.ms` fits p99 transaction duration and recovery SLA.
+- Producer value does not exceed the broker's `transaction.max.timeout.ms`.
+- `request.timeout.ms` and `delivery.timeout.ms` are configured for their own purposes, not confused with transaction timeout.
+- `transactional.id` is stable per logical shard and unique across active producers.
+- Producer calls `initTransactions()` once at startup.
+- Procedures exist to handle `ProducerFencedException` and fatal errors.
+- Unknown commit outcomes are recovered using the same `transactional.id`.
+- Input offsets are sent via `sendOffsetsToTransaction()`.
+- Downstream consumers use `read_committed` when needing to read only committed transactions.
+- `__transaction_state` has suitable replication/min ISR.
+- Transactions do not wrap unnecessarily long non-Kafka operations.
+- Metrics exist for transaction duration, aborts, timeouts, fencing, LSO, and consumer lag.
+- Tested crashes before commit, during commit, and after commit.
+- Database/HTTP side effects have separate inbox/outbox or idempotency if outside the Kafka transaction.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. `transaction.timeout.ms` giới hạn điều gì và không giới hạn điều gì?
-2. Vì sao producer timeout phải nhỏ hơn hoặc bằng `transaction.max.timeout.ms` của broker?
-3. `transaction.timeout.ms` khác `request.timeout.ms` và `delivery.timeout.ms` như thế nào?
-4. Transaction coordinator lưu trạng thái transaction ở đâu?
-5. Điều gì xảy ra nếu ứng dụng crash sau khi gửi output nhưng trước commit?
-6. Nếu ứng dụng crash sau khi gửi yêu cầu commit nhưng trước khi nhận response, có thể kết luận transaction đã abort không?
-7. `transactional.id` giúp producer mới tiếp quản như thế nào?
-8. Vì sao hai producer đang hoạt động không được dùng cùng một `transactional.id`?
-9. `ProducerFencedException` báo hiệu điều gì và ứng dụng nên phản ứng ra sao?
-10. `initTransactions()` thực hiện vai trò gì khi producer restart?
-11. Vì sao transaction mở lâu có thể làm consumer `read_committed` bị chặn ở LSO?
-12. Transaction timeout quá ngắn và quá dài có những rủi ro gì?
-13. Coordinator failover phục hồi trạng thái transaction dựa vào cơ chế nào?
-14. Vì sao Kafka transaction không rollback được database hoặc HTTP side effect?
+1. What does `transaction.timeout.ms` limit and what does it not limit?
+2. Why must the producer timeout be less than or equal to the broker's `transaction.max.timeout.ms`?
+3. How does `transaction.timeout.ms` differ from `request.timeout.ms` and `delivery.timeout.ms`?
+4. Where does the transaction coordinator store transaction state?
+5. What happens if the application crashes after sending output but before commit?
+6. If the application crashes after sending a commit request but before receiving the response, can you conclude the transaction aborted?
+7. How does `transactional.id` help a new producer take over?
+8. Why must two active producers not share the same `transactional.id`?
+9. What does `ProducerFencedException` signal and how should the application react?
+10. What role does `initTransactions()` play when a producer restarts?
+11. Why can a long-open transaction block `read_committed` consumers at LSO?
+12. What are the risks of transaction timeouts that are too short vs. too long?
+13. Which mechanism does coordinator failover rely on to recover transaction state?
+14. Why can a Kafka transaction not roll back database or HTTP side effects?
 
-## Kết luận
+## Conclusion
 
-`transaction.timeout.ms` giới hạn thời gian transaction Kafka được phép mở; broker áp dụng trần `transaction.max.timeout.ms` để bảo vệ coordinator và consumer downstream. Khi ứng dụng crash giữa transaction, coordinator có thể abort transaction bị bỏ dở; khi producer khởi động lại với cùng `transactional.id`, `initTransactions()` thực hiện fencing và recovery trước khi cho phép transaction mới. Cơ chế này giữ output Kafka và input offset nhất quán, còn consumer `read_committed` chỉ đọc dữ liệu đã commit sau LSO. Thiết kế tốt cần transaction ngắn, timeout dựa trên số liệu, ID ổn định theo logical producer và quy trình phục hồi rõ ràng.
+`transaction.timeout.ms` limits how long a Kafka transaction is allowed to remain open; brokers enforce the `transaction.max.timeout.ms` ceiling to protect coordinators and downstream consumers. When an application crashes mid-transaction, the coordinator can abort the abandoned transaction; when a producer restarts with the same `transactional.id`, `initTransactions()` performs fencing and recovery before allowing new transactions. This mechanism keeps Kafka output and input offsets consistent, while `read_committed` consumers read only committed data behind LSO. Good design requires short transactions, metric-driven timeouts, stable IDs per logical producer, and clear recovery procedures.

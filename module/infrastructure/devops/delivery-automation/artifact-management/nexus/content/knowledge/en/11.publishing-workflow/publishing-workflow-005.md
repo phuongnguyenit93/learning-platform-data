@@ -1,112 +1,112 @@
-# Kiểm tra checksum, chữ ký và nội dung theo yêu cầu dự án
+# Verifying Checksums, Signatures, and Content Against Project Requirements
 
-> **Chương:** Quy trình xuất bản
-> **Học phần:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`
-> **Bối cảnh:** Sonatype Nexus Repository quản lý, lưu trữ và phân phối artifact Maven, npm, Docker trong CI/CD. Bài này tập trung vào **cổng kiểm tra chất lượng và tính toàn vẹn trước/sau khi publish**, kết hợp checksum, chữ ký số, phân tích nội dung, quyền truy cập và bằng chứng phát hành.
+> **Chapter:** Publishing Workflow  
+> **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
+> **Context:** Sonatype Nexus Repository manages, stores, and distributes Maven, npm, and Docker artifacts in CI/CD. This lesson focuses on **pre- and post-publish quality and integrity gates**, combining checksums, digital signatures, content inspection, access control, and release evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Kết thúc bài, người học có thể:
+Upon completing this lesson, learners will be able to:
 
-1. Phân biệt ba khía cạnh **toàn vẹn bytes (integrity)**, **xác thực nguồn gốc (authenticity)** và **phù hợp chính sách dự án (policy compliance)**.
-2. Tính và kiểm tra SHA-256/SHA-512, hiểu tại sao checksum đơn lẻ không chứng minh người phát hành là ai.
-3. Ký/xác minh artifact bằng chữ ký số như OpenPGP/GPG; giải thích quản lý khóa, khóa tin cậy và tác hại của việc kiểm tra chữ ký không có trust policy.
-4. Đánh giá Maven JAR/POM, npm tarball/metadata và Docker image/tag/digest theo yêu cầu của dự án.
-5. Xây dựng quy trình **build → kiểm tra → ký → publish vào Nexus hosted → tải lại → xác minh → phê duyệt release**.
-6. Chọn vị trí áp dụng SBOM, SCA, license policy, secret scanning, malware scanning và kiểm soát provenance.
-7. Chẩn đoán lỗi checksum mismatch, signature invalid, thiếu SBOM, vi phạm chính sách và sai metadata mà không xóa hoặc sửa trực tiếp dữ liệu Nexus.
+1. Distinguish **byte integrity**, **origin authenticity**, and **project policy compliance**.
+2. Compute and verify SHA-256/SHA-512, and understand why a checksum alone does not prove who published an artifact.
+3. Sign and verify artifacts with digital signatures such as OpenPGP/GPG; explain key management, trusted keys, and the danger of verifying signatures without a trust policy.
+4. Evaluate Maven JAR/POM, npm tarball/metadata, and Docker image/tag/digest against project requirements.
+5. Build a **build → inspect → sign → publish to Nexus hosted → re-download → verify → approve release** workflow.
+6. Identify where to apply SBOMs, SCA, license policies, secret scanning, malware scanning, and provenance controls.
+7. Diagnose checksum mismatches, invalid signatures, missing SBOMs, policy violations, and metadata errors without directly deleting or editing Nexus data.
 
-> **Phạm vi quan trọng:** Nexus Repository là hệ thống lưu trữ/phân phối artifact. Khả năng **tự động quét, chặn chính sách, ký, quarantine hoặc kiểm chứng chữ ký** phụ thuộc sản phẩm, phiên bản, edition, giấy phép và tích hợp bên ngoài. Không giả định chỉ cần tạo hosted repository là các kiểm tra bảo mật trong bài đã được bật sẵn.
+> **Important scope:** Nexus Repository is an artifact storage and distribution system. Capabilities for **automated scanning, policy blocking, signing, quarantine, or signature verification** depend on the product, version, edition, license, and external integrations. Do not assume merely creating a hosted repository enables all security checks discussed here.
 
-## 2. Ba câu hỏi khác nhau phải được trả lời
+## 2. Three Distinct Questions That Must Be Answered
 
-Một file `orders-api-1.7.3.jar` có thể có checksum đúng nhưng vẫn chứa mã độc. Một chữ ký có thể hợp lệ về mặt toán học nhưng thuộc khóa của người không được cấp quyền phát hành. Một package sạch lỗ hổng đã biết vẫn có thể thiếu license được chấp nhận hoặc sai tọa độ release.
+An `orders-api-1.7.3.jar` file can have a valid checksum while still containing malware. A signature can be mathematically valid while belonging to a key of someone unauthorized to release. A package free of known vulnerabilities can still lack an approved license or have wrong release coordinates.
 
-| Câu hỏi | Cơ chế tiêu biểu | Chứng minh được | Không tự chứng minh được |
+| Question | Typical mechanism | What it proves | What it does not prove on its own |
 | --- | --- | --- | --- |
-| **Bytes có đúng như kỳ vọng không?** | SHA-256/SHA-512, registry digest, npm integrity | Nội dung được so sánh trùng với giá trị digest tham chiếu | Ai là tác giả, file có an toàn hay không |
-| **Ai phát hành và có bị sửa từ lúc ký không?** | Chữ ký OpenPGP, Sigstore/cosign, PKI phù hợp | Người giữ khóa/định danh ký đã ký nội dung và nội dung khớp chữ ký | Người ký được tổ chức cho phép; mã không có lỗ hổng |
-| **Nội dung có đạt yêu cầu phát hành không?** | Policy gate: SBOM, SCA/CVE, license, secret scan, malware scan, kiểm tra cấu trúc/metadata | Điều kiện kiểm tra đã được thực thi theo chính sách và bằng chứng tại thời điểm đó | Không còn rủi ro mới; dependency/transitive luôn an toàn |
-| **Có thể triển khai lại chính xác bản đã duyệt không?** | Version bất biến, image digest, checksum baseline, lưu artifact + provenance | CD có căn cứ pin bản phát hành cụ thể | Pipeline sẽ luôn có quyền tải/registry luôn sẵn sàng |
+| **Are the bytes exactly as expected?** | SHA-256/SHA-512, registry digest, npm integrity | Content matches the reference digest value | Who authored it, or whether the file is safe |
+| **Who released it, and was it altered since signing?** | OpenPGP signature, Sigstore/cosign, appropriate PKI | Holder of the signing key/identity signed the content and bytes match the signature | That the signer is authorized by the org, or that code has no flaws |
+| **Does the content meet release criteria?** | Policy gates: SBOM, SCA/CVE, license, secret scan, malware scan, structure/metadata checks | Checks ran per policy with evidence at that point in time | Zero future risk; transitive dependencies will stay safe forever |
+| **Can the exact approved build be redeployed?** | Immutable versions, image digests, checksum baselines, stored artifacts + provenance | CD has a concrete basis to pin the release | That pipelines will always have read access or registry availability |
 
-Quy trình xuất bản an toàn cần **kết hợp nhiều lớp**, không chọn một trong ba.
+A secure publishing workflow needs **multiple combined layers**, not choosing just one of the three.
 
-### Hai ví dụ phản chứng
+### Two Counterexamples
 
-- Kẻ tấn công có thể thay cả file JAR **và file `.sha256`** trên cùng máy chủ. Sau khi tải, hai file vẫn nhất quán nhưng không có bằng chứng nguồn độc lập. Vì vậy checksum phải được đối chiếu với **baseline đáng tin cậy** như digest lưu ở hệ thống CI/attestation được bảo vệ.
-- Đội CI ký bằng khóa PGP do họ tự tạo, nhưng người kiểm tra cũng chỉ tải public key từ cùng máy chủ không tin cậy. Chữ ký có thể xác minh thành công trong khi chưa biết khóa có thuộc release team được phép hay không. Cần trust anchor và chính sách định danh/khóa đã phê duyệt từ trước.
+- An attacker can replace both the JAR file **and the `.sha256` file** on the same server. Upon download, the two files still match each other yet provide no independent origin proof. Checksums must therefore be verified against a **trusted baseline**, such as a digest stored in a protected CI/attestation system.
+- A CI team signs with a self-generated PGP key, while the verifier fetches the public key from the same untrusted server. The signature verifies successfully while giving no assurance the key belongs to an authorized release team. A pre-approved trust anchor and key/identity policy are required.
 
-## 3. Nexus nằm ở đâu trong chuỗi phát hành?
+## 3. Where Does Nexus Sit in the Release Chain?
 
 ```mermaid
 flowchart LR
-    SRC["Git commit + review"] --> BUILD["Build trong CI"]
-    BUILD --> TEST["Test + cấu trúc artifact"]
+    SRC["Git commit + review"] --> BUILD["Build in CI"]
+    BUILD --> TEST["Tests + artifact structure"]
     TEST --> SCAN["SBOM + SCA + license + secret/policy"]
-    SCAN --> HASH["Tính SHA-256 + ghi baseline"]
-    HASH --> SIGN["Ký artifact / tạo provenance"]
-    SIGN --> GATE{"Release gate đạt?"}
-    GATE -->|"Không"| REJ["Block, báo lỗi, lưu bằng chứng"]
-    GATE -->|"Có"| PUB["Publish lên Nexus hosted"]
-    PUB --> GET["Tải bản đã publish qua Nexus"]
-    GET --> VERIFY["So sánh digest + chữ ký + tọa độ"]
-    VERIFY --> APP{"Đúng bản đã duyệt?"}
-    APP -->|"Có"| CD["Deploy bằng version/digest đã khóa"]
-    APP -->|"Không"| HOLD["Dừng phát hành, điều tra"]
+    SCAN --> HASH["Compute SHA-256 + record baseline"]
+    HASH --> SIGN["Sign artifact / generate provenance"]
+    SIGN --> GATE{"Release gate passes?"}
+    GATE -->|"No"| REJ["Block, fail build, save evidence"]
+    GATE -->|"Yes"| PUB["Publish to Nexus hosted"]
+    PUB --> GET["Download published build via Nexus"]
+    GET --> VERIFY["Compare digest + signature + coordinates"]
+    VERIFY --> APP{"Exact approved artifact?"}
+    APP -->|"Yes"| CD["Deploy using pinned version/digest"]
+    APP -->|"No"| HOLD["Halt release, investigate"]
 ```
 
-Một số tổ chức cần **publish vào khu vực staging/quarantine trước khi quét**, rồi mới promotion sang release repository. Điều này hợp lệ nếu pipeline rõ ràng, có kiểm soát quyền, không cho CD production đọc bản chưa duyệt và cách promotion được phiên bản/edition Nexus hỗ trợ. Không được suy diễn rằng mọi Nexus đều có nút promotion/copy blob nguyên trạng; quy trình có thể phải thực hiện bằng công cụ release hoặc API tương ứng.
+Some organizations prefer to **publish to a staging/quarantine area before scanning**, and only then promote to a release repository. That is valid provided the pipeline is explicit, permissions are enforced, production CD cannot read unapproved artifacts, and promotion is supported by your Nexus version/edition. Never assume every Nexus edition provides an in-place promotion/blob-copy button; workflows may require release tools or appropriate APIs.
 
-### 3.1. Vai trò của các repository
+### 3.1. Roles of Repositories
 
-| Loại Nexus repository | Vai trò trong bài | Hành động thích hợp |
+| Nexus repository type | Role in this lesson | Appropriate action |
 | --- | --- | --- |
-| **Maven/npm/Docker hosted** | Nơi nhận và giữ artifact do tổ chức phát hành | CI có quyền publish; runtime/CD có quyền read |
-| **Proxy** | Cache dependency hoặc base image của upstream | CI tải dependency qua proxy; không dùng làm đích publish nội bộ |
-| **Group** | Endpoint đọc hợp nhất hosted/proxy cùng format | Dev/CI/CD download; thường không phải endpoint upload |
-| **Kho staging (nếu được thiết kế)** | Giữ bản chờ phê duyệt ở phạm vi read hạn chế | Không cho production deploy trước khi gate đạt |
-| **Kho release** | Giữ version đã duyệt, phục vụ rollback và audit | Hạn chế redeploy/overwrite và cleanup theo retention |
+| **Maven/npm/Docker hosted** | Receives and retains org-published artifacts | CI holds publish rights; runtime/CD holds read rights |
+| **Proxy** | Caches upstream dependencies or base images | CI fetches dependencies via proxy; never use as internal publish target |
+| **Group** | Unified read endpoint across format-compatible hosted/proxy repos | Dev/CI/CD downloads; normally not an upload endpoint |
+| **Staging repo (if designed)** | Holds candidates awaiting approval with restricted read access | Block production deploys until gates pass |
+| **Release repo** | Retains approved versions for rollback and auditing | Restrict redeploy/overwrites and govern cleanup via retention |
 
-**Không coi tên repository là bằng chứng bảo mật:** một hosted tên `maven-releases` vẫn có thể nhận artifact sai nếu quyền upload, version policy hoặc CI gate cấu hình sai.
+**Never treat a repository name as security proof:** a hosted repo named `maven-releases` can still accept invalid artifacts if upload permissions, version policies, or CI gates are misconfigured.
 
-## 4. Checksum: xác nhận byte-level integrity
+## 4. Checksums: Confirming Byte-Level Integrity
 
-### 4.1. Hash mật mã được dùng như thế nào?
+### 4.1. How Are Cryptographic Hashes Used?
 
-Hàm băm như SHA-256 nhận dữ liệu kích thước bất kỳ và tạo digest cố định. Với cùng bytes, digest phải trùng; chỉ cần một thay đổi rất nhỏ thường làm digest khác đáng kể.
+Hash functions such as SHA-256 take arbitrary-sized data and produce a fixed-length digest. Identical bytes yield identical digests; even a tiny change drastically alters the digest.
 
 ```text
-artifact bytes ──SHA-256──> digest 256-bit (64 ký tự hex)
-artifact bytes ──SHA-512──> digest 512-bit (128 ký tự hex)
+artifact bytes ──SHA-256──> 256-bit digest (64 hex characters)
+artifact bytes ──SHA-512──> 512-bit digest (128 hex characters)
 ```
 
-**Khuyến nghị:** dùng SHA-256 hoặc SHA-512 cho kiểm tra mới. Maven ecosystem từng sử dụng SHA-1/MD5 sidecar files vì tương thích lịch sử; không coi MD5/SHA-1 là bằng chứng mật mã mạnh chống đối thủ chủ động tạo collision. Việc Nexus có tự tạo/hiển thị checksum nào còn phụ thuộc định dạng repository, phiên bản và API.
+**Recommendation:** use SHA-256 or SHA-512 for new checks. The Maven ecosystem historically used SHA-1/MD5 sidecar files for legacy compatibility; do not rely on MD5/SHA-1 as strong cryptographic proof against an active collision adversary. Which checksums Nexus generates or exposes depends on repository format, version, and API.
 
-### 4.2. Tính checksum trên Linux
+### 4.2. Computing Checksums on Linux
 
-Giả sử CI đã build file trong thư mục `target`:
+Suppose CI built files under `target`:
 
 ```bash
 sha256sum target/orders-api-1.7.3.jar
 sha512sum target/orders-api-1.7.3.jar
 
-# Tạo file danh sách digest cho artifact vừa build:
+# Generate a digest list file for the newly built artifact:
 cd target
 sha256sum orders-api-1.7.3.jar > orders-api-1.7.3.jar.sha256
 sha256sum -c orders-api-1.7.3.jar.sha256
 ```
 
-Kết quả `sha256sum -c` thành công thường có dòng:
+A successful `sha256sum -c` typically prints:
 
 ```text
 orders-api-1.7.3.jar: OK
 ```
 
-**Cảnh báo:** file `.sha256` ở trên được tạo bằng artifact **đang nằm trên chính máy kiểm tra**. Nó giúp phát hiện thay đổi so với thời điểm tạo file, nhưng không tạo trust anchor. Sau publish, cần so sánh với digest được **lưu trước khi upload** ở vị trí bằng chứng đáng tin (ví dụ hệ thống CI chỉ đọc, bản ghi release có chữ ký).
+**Warning:** the `.sha256` file above was generated from the artifact **on the same build/check machine**. It detects modifications since file creation, but does not establish a trust anchor. Post-publish, compare against a digest **recorded prior to upload** in a trusted evidence store (e.g., read-only CI system, signed release record).
 
-### 4.3. Một cách xác minh sau publish
+### 4.3. One Way to Verify Post-Publish
 
-Giả sử CI đã lưu digest SHA-256 đáng tin trong biến `EXPECTED_SHA256` lấy từ bản ghi release được bảo vệ. Tải artifact từ Nexus **hosted** qua TLS:
+Suppose CI stored the trusted SHA-256 digest in `EXPECTED_SHA256` from a protected release record. Download the artifact from Nexus **hosted** over TLS:
 
 ```bash
 set -euo pipefail
@@ -115,69 +115,69 @@ curl -fSL \
   --output orders-api-1.7.3.jar \
   "https://nexus.example.internal/repository/maven-releases/com/acme/orders/orders-api/1.7.3/orders-api-1.7.3.jar"
 
-# EXPECTED_SHA256 phải tới từ bản ghi CI đáng tin, không tự sinh từ file vừa tải.
+# EXPECTED_SHA256 must come from a trusted CI record, not generated from the downloaded file.
 printf '%s  %s\n' "$EXPECTED_SHA256" "orders-api-1.7.3.jar" \
   | sha256sum -c -
 ```
 
-Đoạn lệnh giả định máy client đã cấu hình quyền read phù hợp (ví dụ token lấy từ credential manager qua file cấu hình curl có quyền hạn chế). **Không đưa username/password vào URL**, và không dùng `curl -k` để bỏ kiểm tra TLS. Path Maven là ví dụ theo tọa độ `com.acme.orders:orders-api:1.7.3`; thay tọa độ thực tế.
+This snippet assumes the client has read permissions configured securely (e.g., token from a credential manager via a restricted curl config file). **Never embed usernames/passwords in URLs**, and never pass `curl -k` to bypass TLS verification. The Maven path is an example for `com.acme.orders:orders-api:1.7.3`; substitute real coordinates.
 
-Nếu exit code khác 0, **không deploy**. Phân biệt download lỗi với checksum mismatch; không “sửa” giá trị `EXPECTED_SHA256` chỉ để khớp file vừa tải.
+If the exit code is non-zero, **do not deploy**. Distinguish download failures from checksum mismatches; never "update" `EXPECTED_SHA256` just to match a newly downloaded file.
 
-### 4.4. Khi checksum có thể thay đổi hợp lệ?
+### 4.4. When Can a Checksum Legitimately Change?
 
-- Bạn build lại cùng source nhưng khác JDK/plugin, timestamp ZIP/JAR, thứ tự entry hoặc môi trường.
-- Pipeline sửa bytes sau khi tính checksum (repack, normalize, inject config, ký trực tiếp vào file hoặc nén lại).
-- Tên/tag/version bị overwrite ở repository cho phép redeploy.
-- Image Docker được xây lại và tạo manifest/layer khác dù Dockerfile không đổi.
+- Rebuilding the same source with a different JDK/plugin, ZIP/JAR timestamps, entry ordering, or environment.
+- Pipeline steps mutating bytes after hashing (repacking, normalizing, injecting configs, signing inside the file, or recompressing).
+- Names/tags/versions overwritten in a repository permitting redeploys.
+- Rebuilding a Docker image producing different manifests/layers despite an unchanged Dockerfile.
 
-Vì vậy **tính checksum trên bytes cuối cùng sẽ phát hành**, sau tất cả thao tác làm thay đổi file, rồi ghi lại digest và publish **chính file đó**. Không dùng build lại sau khi phê duyệt để tạo bản production rồi kỳ vọng checksum vẫn giống hệt nếu build chưa được thiết kế reproducible.
+Therefore, **compute checksums on the final publishable bytes**, after all file-modifying steps, record the digest, and publish **that exact file**. Never rebuild post-approval to produce production artifacts expecting identical checksums unless builds are designed to be reproducible.
 
-## 5. Chữ ký số: xác thực người hoặc hệ thống phát hành
+## 5. Digital Signatures: Authenticating the Publishing Person or System
 
-### 5.1. Chữ ký số khác checksum như thế nào?
+### 5.1. How Do Digital Signatures Differ from Checksums?
 
-Checksum là phép tính công khai trên dữ liệu, ai cũng làm được. Chữ ký dùng **private key** hoặc danh tính ký được cấp phép để chứng minh một thực thể cụ thể đã ký một nội dung; người kiểm tra dùng public key hoặc cơ chế xác minh danh tính tương ứng.
+A checksum is a public calculation over data—anyone can compute it. A signature uses a **private key** or authorized signing identity to prove a specific entity signed specific content; verifiers use the corresponding public key or identity verification mechanism.
 
 ```mermaid
 sequenceDiagram
     participant CI as Release pipeline
-    participant K as HSM / ký bằng private key
+    participant K as HSM / private key signing
     participant NX as Nexus hosted
     participant CD as Consumer / deployment
-    CI->>CI: Tính hash artifact cuối
-    CI->>K: Yêu cầu ký artifact/provenance
+    CI->>CI: Compute final artifact hash
+    CI->>K: Request signature for artifact/provenance
     K-->>CI: Detached signature
-    CI->>NX: Publish artifact + signature/bằng chứng tương ứng
+    CI->>NX: Publish artifact + signature/evidence
     CD->>NX: Download artifact + signature
-    CD->>CD: Xác minh bytes khớp signature
-    CD->>CD: Kiểm tra public key/identity được tin cậy
-    CD-->>CD: Chỉ chấp nhận khi cả hai đạt
+    CD->>CD: Verify bytes match signature
+    CD->>CD: Verify public key/identity is trusted
+    CD-->>CD: Accept only if both pass
 ```
 
-**Không thể chỉ nhìn thấy file `.asc` hay trạng thái `Good signature` là đủ:** chương trình phải xác minh khóa ký được trust policy cho phép, key còn hiệu lực/không bị thu hồi theo quy trình, artifact và tọa độ đúng với release dự định.
+**Simply seeing a `.asc` file or `Good signature` is not enough:** tooling must verify the signing key is allowed by trust policy, is valid/unrevoked per process, and the artifact and coordinates match the intended release.
 
-### 5.2. Detached OpenPGP signature bằng GPG
+### 5.2. Detached OpenPGP Signatures with GPG
 
-Ví dụ ký JAR hoàn chỉnh trong môi trường release kiểm soát khóa:
+Example signing a finished JAR in a key-controlled release environment:
 
 ```bash
-# CI phải đã có khả năng ký an toàn; không tạo/commit private key vào source.
+# CI must already have secure signing capability; never commit private keys to source.
 gpg --batch --armor --detach-sign \
   --output orders-api-1.7.3.jar.asc \
   orders-api-1.7.3.jar
 
-# Xác minh file chữ ký với đúng file được ký.
+# Verify signature file against the exact signed file.
 gpg --verify orders-api-1.7.3.jar.asc orders-api-1.7.3.jar
 ```
 
-Chữ ký detached không thay đổi bytes của JAR. Public key cần được lấy từ **nguồn định danh độc lập đã duyệt**. Với CI production, ưu tiên signing service/HSM hoặc cơ chế giữ khóa riêng được hỗ trợ thay vì để private key bản rõ trong workspace.
+A detached signature does not alter the JAR's bytes. Public keys must be fetched from an **approved independent identity source**. For production CI, prefer a signing service/HSM or supported key-vault mechanism over leaving plaintext private keys in workspaces.
 
-Maven artifact có thể bao gồm **POM và JAR**, nên chính sách có thể yêu cầu ký cả file POM đã publish, JAR và các artifact bổ sung như sources/javadoc. **Chữ ký của JAR không chứng minh POM chưa bị thay đổi** nếu POM không được kiểm tra riêng.
+Maven artifacts may include **POM and JAR**, so policy may require signing the published POM, JAR, and supplementary artifacts like sources/javadoc. **A JAR signature does not prove the POM was untouched** unless the POM is checked separately.
 
-### 5.3. Tích hợp Maven GPG Plugin
+### 5.3. Integrating Maven GPG Plugin
 
-Dự án Maven có thể sử dụng `maven-gpg-plugin` để tạo chữ ký cho các artifact được gắn vào project tại giai đoạn `verify`:
+Maven projects can use `maven-gpg-plugin` to sign attached project artifacts during the `verify` phase:
 
 ```xml
 <build>
@@ -200,182 +200,182 @@ Dự án Maven có thể sử dụng `maven-gpg-plugin` để tạo chữ ký ch
 </build>
 ```
 
-Trên runner release, `mvn -B clean deploy` (hoặc chạy các lifecycle phase phù hợp) sẽ thực hiện test/package/verify rồi deploy; khi `maven-gpg-plugin` được cấu hình đúng, các signature được gắn vào quá trình deploy. Cần kiểm tra phiên bản plugin/JDK và cơ chế ký non-interactive được tổ chức hỗ trợ. Không hardcode passphrase/private key trong `pom.xml` hoặc `settings.xml` có commit.
+On a release runner, `mvn -B clean deploy` (or running appropriate lifecycle phases) executes test/package/verify then deploy; when `maven-gpg-plugin` is properly configured, signatures attach to the deploy. Verify plugin/JDK compatibility and the organization's supported non-interactive signing setup. Never hardcode passphrases/private keys in committed `pom.xml` or `settings.xml`.
 
-**Quan trọng:** việc Maven deploy file `.asc` không tự có nghĩa Nexus đã **bắt buộc xác minh chữ ký khi nhận upload**. Nếu yêu cầu “chỉ được publish bản có chữ ký hợp lệ”, cần gate ở CI và/hoặc sản phẩm/tích hợp thực sự cung cấp cơ chế kiểm định và chặn.
+**Important:** Maven deploying `.asc` files does not automatically mean Nexus **enforces signature verification upon upload**. To require "only validly signed builds may be published," implement CI gates and/or products/integrations that actually inspect and block.
 
-### 5.4. Xử lý khóa ký và luồng xác thực
+### 5.4. Managing Signing Keys and Verification Flows
 
-| Hạng mục | Chính sách tối thiểu |
+| Item | Minimum policy |
 | --- | --- |
-| Tạo/cấp khóa | Có owner, mục đích sử dụng, định danh và phê duyệt |
-| Private key | Không commit Git, không đưa vào container image, không log; ưu tiên HSM/KMS/signing service khi phù hợp |
-| Public key | Phát hành qua kênh độc lập; kiểm chứng fingerprint với nguồn đã duyệt |
-| Định danh người/bot ký | Ánh xạ key hoặc identity sang vai trò release được phép |
-| Rotate/revoke | Có quy trình đổi khóa, thông báo, đánh giá ảnh hưởng bản cũ và kiểm tra revocation |
-| Audit | Lưu kết quả verify, thời điểm, digest, key fingerprint, commit/build ID |
-| Phát hành ngoài tổ chức | Thống nhất public key trust model và yêu cầu của hệ sinh thái đích |
+| Key creation/issuance | Defined owner, purpose, identity, and approval |
+| Private key | Never in Git, container images, or logs; prefer HSM/KMS/signing service when suitable |
+| Public key | Distributed via independent channel; verify fingerprint against approved source |
+| Signer identity | Map key or identity to authorized release role |
+| Rotation/revocation | Process to rotate keys, notify, assess old releases, and check revocations |
+| Audit | Log verification outcome, timestamp, digest, key fingerprint, commit/build ID |
+| External publishing | Align on public key trust model and target ecosystem requirements |
 
-**Lưu ý:** khóa đã hết hạn hiện tại không nhất thiết có nghĩa mọi chữ ký lịch sử đều vô hiệu; cách xác minh phụ thuộc thời điểm ký và chính sách tin cậy. Mỗi tổ chức phải xác định cách chấp nhận chữ ký lịch sử, timestamp và revocation theo hệ thống xác thực mình sử dụng.
+**Note:** a currently expired key does not automatically invalidate all historical signatures; verification depends on signing time and trust policy. Each organization must define how historical signatures, timestamps, and revocations are evaluated in its verification tooling.
 
-## 6. Chữ ký và digest đối với Docker/OCI image
+## 6. Signatures and Digests for Docker/OCI Images
 
-### 6.1. Tag không phải bằng chứng toàn vẹn
+### 6.1. Tags Are Not Integrity Proof
 
-`orders-api:1.7.3` là tên/tag có thể trỏ đến một manifest khác sau khi push mới. Một **OCI digest** dạng `sha256:...` tham chiếu nội dung manifest hoặc index cụ thể do registry cung cấp.
+`orders-api:1.7.3` is a name/tag that can point to a different manifest after a subsequent push. An **OCI digest** like `sha256:...` references a specific manifest or index content returned by the registry.
 
 ```text
 nexus.example.internal:5001/orders-api:1.7.3
-                       └────────── tag có thể bị thay đổi
+                       └────────── tag can be changed
 nexus.example.internal:5001/orders-api@sha256:<digest>
-                       └────────── tham chiếu bằng digest
+                       └────────── content-addressed digest reference
 ```
 
-Registry digest giúp kiểm tra **nội dung được định danh**, nhưng không tự xác nhận ai được phép xây dựng hoặc ký image. Với multi-architecture image, cần phân biệt digest của **image index** và digest của **manifest** từng nền tảng.
+Registry digests verify **identified content**, though they do not inherently prove who was authorized to build or sign the image. For multi-architecture images, distinguish the **image index** digest from each platform's **manifest** digest.
 
-### 6.2. Build một lần, ghi lại digest sau push
+### 6.2. Build Once, Record Digest After Push
 
-Ví dụ khi đã cấu hình Docker hosted connector đúng và có quyền push:
+Example when the Docker hosted connector is properly configured with push access:
 
 ```bash
 docker build -t nexus.example.internal:5001/orders-api:1.7.3 .
 docker push nexus.example.internal:5001/orders-api:1.7.3
 
-# Đọc manifest/index từ registry, xác minh digest được publish.
+# Read manifest/index from registry to verify published digest.
 docker buildx imagetools inspect \
   nexus.example.internal:5001/orders-api:1.7.3
 ```
 
-Lệnh `imagetools inspect` phụ thuộc Docker Buildx đã cài, khả năng kết nối/auth và registry support. Khi pipeline sử dụng `docker buildx build --push`, digest cũng có thể được thu qua metadata file của Buildx. **Lưu digest do registry xác nhận**; đừng giả định local image ID, config digest và pushed manifest digest luôn trùng.
+`imagetools inspect` depends on Docker Buildx being installed, network/auth connectivity, and registry support. When pipelines use `docker buildx build --push`, digests can also be captured via Buildx metadata files. **Store the registry-confirmed digest**; never assume local image ID, config digest, and pushed manifest digest are identical.
 
-### 6.3. Ký và xác minh image bằng cosign (minh họa)
+### 6.3. Signing and Verifying Images with cosign (Illustrative)
 
-Khi registry, phiên bản Nexus và công cụ ký hỗ trợ lưu/truy xuất chữ ký OCI theo mô hình đã kiểm chứng:
+When the registry, Nexus version, and signing tool support storing/retrieving OCI signatures under a verified model:
 
 ```bash
-# Registry digest đã được pipeline lấy từ kết quả push và xác minh.
+# Registry digest captured by pipeline from push output and verified.
 IMAGE="nexus.example.internal:5001/orders-api@sha256:<digest-thuc-te>"
 
-# Ví dụ khóa cosign dùng riêng trong môi trường ký được bảo vệ.
+# Example private cosign key in a protected signing environment.
 cosign sign --key /secure/signing/cosign.key "$IMAGE"
 
-# Consumer xác minh bằng public key do tổ chức phân phối đáng tin cậy.
+# Consumer verifies using a public key distributed via a trusted channel.
 cosign verify --key /secure/trust/cosign.pub "$IMAGE"
 ```
 
-`<digest-thuc-te>` là placeholder; các lệnh không thể chạy nguyên trạng. Ở production có thể dùng **keyless OIDC signing** với chính sách xác minh identity/issuer, hoặc signing service khác; cú pháp và yêu cầu identity thay đổi theo phiên bản cosign. **Nexus Repository không mặc nhiên ký hoặc xác minh image cho bạn.**
+`<digest-thuc-te>` is a placeholder; these commands cannot run verbatim. Production setups may use **keyless OIDC signing** with identity/issuer policies or another signing service; syntax and identity flags vary by cosign version. **Nexus Repository does not sign or verify images for you by default.**
 
-**Tính tương thích quan trọng:** cách cosign lưu signature/attestation (OCI referrers, tag-based fallback hoặc mô hình cũ) cần tương thích với registry/Nexus edition/version đang dùng. Trước khi áp dụng, kiểm chứng thực tế **push → sign → pull/verify** trên registry staging, bao gồm các thao tác backup, cleanup và promotion; đừng cho phép cleanup xóa signature/attestation đang gắn với digest production.
+**Compatibility warning:** how cosign stores signatures/attestations (OCI referrers, tag-based fallback, or legacy schemes) must match your registry/Nexus edition and version. Before adopting, test **push → sign → pull/verify** end-to-end on a staging registry, including backup, cleanup, and promotion; never let cleanup purge signatures/attestations attached to production digests.
 
-### 6.4. Bằng chứng bổ sung
+### 6.4. Supplementary Evidence
 
-- **Provenance/attestation:** build từ commit nào, pipeline nào, builder/runner nào và vật liệu đầu vào nào.
-- **SBOM:** danh sách các package/component bên trong image; không chứng minh file an toàn chỉ vì SBOM tồn tại.
-- **Vulnerability scan:** tìm lỗ hổng được biết tại thời điểm scan và kết hợp ngưỡng chấp nhận.
-- **Signature verification:** xác định bản manifest/digest đã được thực thể đáng tin cậy ký.
+- **Provenance/attestation:** which commit, pipeline, builder/runner, and input materials produced it.
+- **SBOM:** inventory of packages/components inside the image; an SBOM alone does not prove the file is safe.
+- **Vulnerability scan:** detects known CVEs at scan time against acceptance thresholds.
+- **Signature verification:** confirms the manifest/digest was signed by a trusted entity.
 
-CD nên tham chiếu digest đã duyệt, xác minh chữ ký/attestation theo chính sách và ghi lại kết quả; không tự động pull `latest` chỉ vì một image tên đúng dự án.
+CD should reference approved digests, verify signatures/attestations per policy, and record results; never automatically pull `latest` simply because the image name matches the project.
 
-## 7. Maven: checksum, POM và cấu trúc phát hành
+## 7. Maven: Checksums, POM, and Release Structure
 
-### 7.1. Kiểm tra tọa độ trước publish
+### 7.1. Validating Coordinates Before Publish
 
-Một artifact Maven được xác định bởi:
+A Maven artifact is identified by:
 
 ```text
 groupId:artifactId:version[:classifier][:type]
-Ví dụ: com.acme.orders:orders-api:1.7.3
-Đường dẫn Maven:
+Example: com.acme.orders:orders-api:1.7.3
+Maven path:
 com/acme/orders/orders-api/1.7.3/orders-api-1.7.3.jar
 ```
 
-Trước deploy, kiểm tra POM và output cuối:
+Before deploying, inspect the POM and final outputs:
 
-- `groupId`, `artifactId`, `version` đúng theo release plan.
-- `packaging` phù hợp: `jar`, `pom`, `war` hoặc dạng dự án sử dụng.
-- Tọa độ và dependency graph không chứa version không mong muốn.
-- `-SNAPSHOT` chỉ vào hosted snapshot; release không dùng chính sách có thể ghi đè tự do.
-- File JAR/ZIP mở được và chứa những nội dung cần thiết; không có secret, test fixtures, binary nội bộ không được phép phân phối.
+- `groupId`, `artifactId`, and `version` match the release plan.
+- `packaging` is appropriate: `jar`, `pom`, `war`, or project format.
+- Coordinates and dependency graph contain no unwanted versions.
+- `-SNAPSHOT` goes only to snapshot hosted; releases never use policies permitting free overwrites.
+- JAR/ZIP opens cleanly and contains required files; no secrets, test fixtures, or non-distributable internal binaries.
 
-Lệnh kiểm tra ví dụ:
+Example verification commands:
 
 ```bash
 mvn -B -s settings-ci.xml clean verify
 
-# Kiểm tra archive có thể giải nén và entry không bị lỗi.
+# Verify archive extracts cleanly without corrupt entries.
 unzip -t target/orders-api-1.7.3.jar
 
-# Xem danh sách entry nếu cần rà soát nội dung.
+# List archive entries to audit contents if needed.
 jar tf target/orders-api-1.7.3.jar
 ```
 
-`unzip` và `jar` là công cụ sẵn có tùy môi trường; `unzip -t` chỉ kiểm tra tính toàn vẹn cấu trúc ZIP/CRC, **không chứng minh JAR được phép phát hành**. Nếu pipeline có multi-module hoặc classifier/sources, cần kiểm tra đúng artifact file thực sự được deploy.
+`unzip` and `jar` availability depends on environment; `unzip -t` only checks ZIP/CRC structural integrity, **not that the JAR is authorized for release**. In multi-module builds or builds with classifiers/sources, verify the exact artifact files actually being deployed.
 
-### 7.2. Nexus có thể xuất checksum cho Maven
+### 7.2. Nexus Checksum Exposure for Maven
 
-Trong một số format/version, Nexus cung cấp checksum dưới dạng thuộc tính asset/API hoặc các sidecar `.sha1`/`.md5`/`.sha256`/... theo khả năng của hệ thống. **Không dựa vào sự tồn tại của một extension cụ thể** để kết luận rằng mọi repository đều tự phát hành SHA-256 sidecar.
+Depending on format and version, Nexus exposes checksums via asset attributes/API or sidecar files (`.sha1`/`.md5`/`.sha256`/...). **Do not rely on the presence of a specific sidecar extension** to assume all repositories auto-publish SHA-256 sidecars.
 
-Quy trình đáng tin:
+Reliable workflow:
 
-1. CI tính SHA-256 trên file cuối, ghi digest vào release manifest độc lập.
-2. CI ký file (và POM nếu policy yêu cầu), publish bản đầy đủ vào Maven hosted.
-3. Client riêng tải lại chính file từ hosted bằng quyền read.
-4. So SHA-256 byte-by-byte với manifest CI; xác minh detached signature từ public key được duyệt.
-5. Kiểm tra tọa độ, version và metadata thực tế phù hợp release record.
-6. Nếu lệch, giữ bản ở trạng thái không được deploy và điều tra.
+1. CI computes SHA-256 on the final file and records the digest in an independent release manifest.
+2. CI signs the file (and POM if policy requires), publishing the complete set to Maven hosted.
+3. A separate client re-downloads the exact file from hosted using read credentials.
+4. Compare SHA-256 byte-by-byte against the CI baseline; verify detached signatures against approved public keys.
+5. Verify actual coordinates, version, and metadata match the release record.
+6. On mismatch, hold the build from deployment and investigate.
 
-### 7.3. Parent POM, BOM và dependency nội bộ
+### 7.3. Parent POM, BOM, and Internal Dependencies
 
-Một JAR đúng checksum nhưng POM sai phiên bản dependency có thể làm downstream build sai. Đối với Java, cần kiểm tra:
+A JAR with a valid checksum whose POM specifies wrong dependency versions can still break downstream builds. For Java, verify:
 
-- `mvn help:effective-pom` hoặc `dependency:tree` cho đúng commit và active profiles.
-- Dependency không thuộc nhóm bị cấm (bản chứa lỗ hổng vượt ngưỡng, license không được dùng, snapshot trong release).
-- Parent POM/BOM đã khóa version, tải từ nguồn cho phép qua Nexus proxy/group.
-- Plugins Maven của build được pin version và tải qua policy endpoint.
+- `mvn help:effective-pom` or `dependency:tree` for the exact commit and active profiles.
+- Dependencies comply with bans (CVEs over threshold, forbidden licenses, snapshots in a release).
+- Parent POM/BOM versions are pinned and fetched from authorized Nexus proxy/group sources.
+- Maven build plugins have pinned versions and come from policy-approved endpoints.
 
-**Tính toàn vẹn bản thân JAR không thay thế tính nhất quán của metadata và dependency graph.**
+**Integrity of the JAR alone does not replace metadata and dependency-graph consistency.**
 
-## 8. npm: gói phát hành khác repository cache
+## 8. npm: Published Packages Differ from Cache Repositories
 
-### 8.1. Những dữ liệu phải kiểm tra
+### 8.1. Data That Must Be Verified
 
-Với npm hosted, artifact thường là tarball `.tgz` và metadata package/version. Đối với `@acme/ui-kit@2.3.0`, gate nên kiểm tra:
+With npm hosted, artifacts typically consist of a `.tgz` tarball and package/version metadata. For `@acme/ui-kit@2.3.0`, gates should check:
 
-- `package.json` có `name`, `version`, `files`, `main`/`exports`/`types` đúng hợp đồng.
-- Tarball chứa đúng file build, README, license, declaration và assets cần xuất bản; **không chứa `.env`, khóa, test secrets hoặc private source không được phép**.
-- Dependencies và peerDependencies đáp ứng chính sách; không khai báo version `*` hoặc dist-tag không kiểm soát cho release quan trọng nếu team cấm.
-- Tarball có thể cài vào project sạch qua Nexus npm group.
-- `integrity` trong lockfile/metadata phù hợp artifact tải về và cấu hình registry của client.
+- `package.json` has `name`, `version`, `files`, `main`/`exports`/`types` matching the contract.
+- The tarball contains built files, README, license, declarations, and required assets; **never `.env`, keys, test secrets, or unauthorized private sources**.
+- `dependencies` and `peerDependencies` satisfy policy; forbid `*` ranges or uncontrolled dist-tags on critical releases if disallowed by the team.
+- Tarball installs cleanly in a fresh project via the Nexus npm group.
+- `integrity` in lockfile/metadata matches the downloaded artifact and client registry settings.
 
-### 8.2. Kiểm tra trước publish
+### 8.2. Pre-Publish Checks
 
 ```bash
 npm ci
 npm test
 npm run build
 
-# Xem nội dung sẽ đóng gói; kiểm tra scripts có thể chạy khi pack/publish.
+# Preview packed contents; inspect scripts that may execute during pack/publish.
 npm pack --dry-run --json
 ```
 
-**Không giả định `npm pack --dry-run` là thao tác vô hại tuyệt đối:** lifecycle scripts có thể chạy tùy npm/package; CI cần môi trường cô lập, secret scope tối thiểu và review scripts khi xử lý package không tin cậy.
+**Do not assume `npm pack --dry-run` is completely side-effect-free:** lifecycle scripts may run depending on npm/package setup; CI needs isolated runners, minimal secret scope, and script review for untrusted packages.
 
-Có thể tạo tarball thử để phân tích checksum:
+You can generate a candidate tarball to compute checksums:
 
 ```bash
-# Chạy trong workspace test/lab có quyền ghi.
+# Run in a writable test/lab workspace.
 mkdir -p ./release-candidates
 npm pack --pack-destination ./release-candidates
 sha256sum ./release-candidates/*.tgz
 ```
 
-Chỉ dùng wildcard khi thư mục có đúng package đang kiểm tra. Nếu đóng gói lại sau khi ký/xét duyệt, tarball mới có thể thay đổi bytes; **dùng chính candidate đã duyệt** hoặc có bằng chứng tương đương để publish.
+Only use wildcards when the directory holds exclusively the package under test. Repacking after signing/approval can change tarball bytes; **publish the exact approved candidate** or maintain equivalent proof.
 
-### 8.3. npm integrity là gì?
+### 8.3. What Is npm `integrity`?
 
-`package-lock.json` có thể chứa trường `integrity` dạng Subresource Integrity, thường thấy `sha512-...` (digest mã hóa base64). Khi `npm ci`/`npm install` lấy tarball, npm có thể so dữ liệu với checksum được ghi nhận và báo lỗi như `EINTEGRITY` nếu khác.
+`package-lock.json` can include a Subresource Integrity `integrity` field, commonly `sha512-...` (base64-encoded digest). During `npm ci`/`npm install`, npm compares downloaded tarballs against recorded integrity and fails with errors like `EINTEGRITY` on mismatch.
 
-Ví dụ định dạng rút gọn:
+Abbreviated format example:
 
 ```json
 {
@@ -389,45 +389,45 @@ Ví dụ định dạng rút gọn:
 }
 ```
 
-Đây là **mẫu minh họa**, không phải lockfile có checksum hợp lệ. `integrity` giúp phát hiện thay đổi bytes so với lockfile, nhưng lockfile hoặc đường tham chiếu bị sửa bởi đối thủ cũng có thể phá trust. Cần review/protect lockfile và xác định registry nguồn; package metadata/tarball có thể có yêu cầu rewrite URL qua Nexus.
+This is an **illustrative example**, not a lockfile with a valid checksum. `integrity` detects byte drift relative to the lockfile, though an attacker modifying the lockfile or resolved paths could still undermine trust. Review/protect lockfiles and verify source registries; Nexus may require metadata/tarball URL rewriting depending on config.
 
-**npm provenance/signature** phụ thuộc registry, CLI và dịch vụ publishing. Không mặc định npm hosted của mọi phiên bản Nexus chấp nhận hoặc xác minh provenance theo cơ chế của npmjs.com. Nếu dự án yêu cầu attestation, hãy kiểm thử khả năng lưu/khôi phục của registry được chọn và áp gate ngoài phù hợp.
+**npm provenance/signatures** depend on the registry, CLI, and publishing service. Do not assume npm hosted in every Nexus version accepts or verifies provenance identically to `npmjs.com`. If attestations are required, test storage/retrieval on your target registry and enforce appropriate external gates.
 
-### 8.4. Publish và xác minh lại
+### 8.4. Publishing and Re-Verifying
 
-Trong CI, cấu hình `publishConfig.registry` hoặc lệnh `npm publish --registry` để **publish đến npm hosted**, với token scope chỉ có quyền publish. Sau publish:
+In CI, configure `publishConfig.registry` or pass `npm publish --registry` to **publish to npm hosted** with a publish-scoped token. Post-publish:
 
-1. Kiểm tra đúng `name@version` hiện trên npm hosted.
-2. Tải từ Nexus npm group/hosted ở consumer độc lập, cài bằng lockfile được duyệt.
-3. Xác minh package nội dung cần thiết, integration test, digest/integrity và metadata.
-4. Giữ version đã phát hành bất biến theo policy; không sửa cùng `version` để che lỗi đã xuất bản.
+1. Verify exact `name@version` appears on npm hosted.
+2. Fetch from Nexus npm group/hosted in an independent consumer, installing with an approved lockfile.
+3. Verify required package contents, integration tests, digest/integrity, and metadata.
+4. Keep published versions immutable per policy; never modify the same `version` to hide a defective release.
 
-## 9. Kiểm tra nội dung theo yêu cầu dự án
+## 9. Checking Content Against Project Requirements
 
-### 9.1. Yêu cầu dự án là gì?
+### 9.1. What Are Project Requirements?
 
-“Một artifact đã được build” không đồng nghĩa “đủ điều kiện phát hành”. Nên có **release acceptance criteria** được ghi thành policy có version, owner và cách kiểm chứng.
+"An artifact built" does not mean "eligible for release." Maintain versioned, owned, and verifiable **release acceptance criteria** documented as policy.
 
-| Nhóm | Câu hỏi cần trả lời | Bằng chứng tối thiểu | Độ nghiêm trọng ví dụ |
+| Category | Questions to answer | Minimum evidence | Example severity |
 | --- | --- | --- | --- |
-| **Metadata** | Tọa độ/version/namespace/format đúng? | POM, package.json, image config, release manifest | Chặn |
-| **Tính toàn vẹn** | Bytes cuối khớp baseline? | SHA-256 hoặc digest từ CI, download từ Nexus và so khớp | Chặn |
-| **Chữ ký/nguồn gốc** | Người/bot ký được ủy quyền? | Verify result, key fingerprint hoặc OIDC identity | Chặn |
-| **Kiểm thử** | Unit/integration/contract tests đạt? | CI test reports gắn commit/build | Chặn |
-| **SBOM** | Thành phần và phụ thuộc được liệt kê? | CycloneDX hoặc SPDX được sinh từ build/image thực | Chặn hoặc cảnh báo theo policy |
-| **Lỗ hổng** | Có CVE vượt mức chấp nhận không? | SCA scan, severity, exploitability, exception có hạn | Chặn theo policy |
-| **Giấy phép** | Các dependency có license bị cấm/hạn chế không? | License report, danh sách allow/deny, review | Chặn theo policy |
-| **Bí mật** | Có token/key/password bị đóng gói nhầm không? | Secret scan, quy tắc chặn và kiểm tra file contents | Chặn |
-| **Nội dung** | Có file bắt buộc/bị cấm? | JAR entries, npm tarball list, image paths/layers | Chặn hoặc cảnh báo |
-| **Provenance** | Có căn cứ code/commit, builder và pipeline? | Attestation, artifact digest, workflow identity | Chặn cho môi trường nghiêm ngặt |
-| **Khả năng rollback** | Có thể tải lại bản release? | Immutable version/digest, retention, restore/test pull | Chặn release nếu thiếu |
+| **Metadata** | Are coordinates/version/namespace/format valid? | POM, `package.json`, image config, release manifest | Blocking |
+| **Integrity** | Do final bytes match the baseline? | SHA-256 or digest from CI, downloaded from Nexus and matched | Blocking |
+| **Signature/origin** | Is the signing person/bot authorized? | Verification output, key fingerprint, or OIDC identity | Blocking |
+| **Testing** | Did unit/integration/contract tests pass? | CI test reports bound to commit/build | Blocking |
+| **SBOM** | Are components and dependencies inventoried? | CycloneDX or SPDX generated from actual build/image | Blocking or warn per policy |
+| **Vulnerabilities** | Are there CVEs exceeding thresholds? | SCA scan, severity, exploitability, time-bound exceptions | Blocking per policy |
+| **Licenses** | Do dependencies use banned/restricted licenses? | License report, allow/deny lists, review | Blocking per policy |
+| **Secrets** | Were tokens/keys/passwords accidentally packaged? | Secret scan, blocking rules, file content inspection | Blocking |
+| **Contents** | Are required files present and forbidden files absent? | JAR entries, npm tarball list, image paths/layers | Blocking or warn |
+| **Provenance** | Is there evidence of code/commit, builder, and pipeline? | Attestation, artifact digest, workflow identity | Blocking for strict environments |
+| **Rollback readiness** | Can the release be re-downloaded? | Immutable version/digest, retention, restore/pull test | Block release if missing |
 
-Một số tổ chức còn yêu cầu tiêu chuẩn nội bộ: API compatibility, schema migration, size budget, performance baseline, FIPS/compliance, dữ liệu được phép nhúng, container chạy non-root, runtime EOL và danh sách base image được duyệt.
+Organizations may add internal standards: API compatibility, schema migrations, size budgets, performance baselines, FIPS/compliance, permitted embedded data, non-root containers, non-EOL runtimes, and approved base image lists.
 
-### 9.2. Ví dụ chính sách phát hành có thể kiểm toán
+### 9.2. Example Auditable Release Policy
 
 ```yaml
-# Ví dụ khái niệm: release-policy.yml, không phải config Nexus mặc định.
+# Conceptual example: release-policy.yml, not a default Nexus config.
 policyVersion: 1
 owner: team-platform-security
 scope:
@@ -461,48 +461,48 @@ release:
   retainForRollback: true
 ```
 
-Đây là **định dạng minh họa cho acceptance criteria**, không phải file mà Nexus đọc trực tiếp. Muốn thực thi phải có CI job, policy engine hoặc dịch vụ phù hợp thực hiện kiểm tra rồi trả **pass/fail với bằng chứng**. Tránh biến YAML thành “tài liệu tượng trưng” không được pipeline chạy.
+This is an **illustrative format for acceptance criteria**, not a file Nexus reads directly. Enforcement requires a CI job, policy engine, or service executing checks and returning **pass/fail with evidence**. Avoid turning YAML into "window-dressing documentation" never executed by pipelines.
 
-### 9.3. Kiểm tra cấu trúc không thay thế kiểm tra bảo mật
+### 9.3. Structural Checks Do Not Replace Security Checks
 
-- `unzip -t` cho JAR hoặc kiểm tra mở được `.tgz` chỉ phát hiện lỗi cấu trúc/CRC, không xác nhận source code an toàn.
-- Secret scanning có thể bỏ sót secret encode hoặc mới phát sinh; bổ sung code review và quản lý secret.
-- SCA phụ thuộc dữ liệu CVE, SBOM và phiên bản database tại thời điểm scan; cần cơ chế re-scan sau phát hành khi có CVE mới.
-- Chữ ký xác minh chủ thể ký, không khẳng định tất cả nội dung do chủ thể đó tạo ra đã được review.
-- Kiểm tra license cần chính sách phân loại phù hợp mục đích thương mại/distribution, không dựa hoàn toàn vào metadata tự khai báo của package.
+- `unzip -t` on a JAR or testing that a `.tgz` opens detects only structural/CRC errors, not safe source code.
+- Secret scanning can miss encoded or novel secrets; pair with code review and secret management.
+- SCA depends on CVE feeds, SBOM quality, and database freshness at scan time; implement post-release re-scanning when new CVEs emerge.
+- Signatures verify the signer, not that everything produced by that entity was reviewed.
+- License checks need classification rules aligned with commercial/distribution intent, not blind trust in self-declared package metadata.
 
-## 10. SBOM và provenance trong quy trình xuất bản
+## 10. SBOM and Provenance in the Publishing Workflow
 
-### 10.1. SBOM là gì?
+### 10.1. What Is an SBOM?
 
-**Software Bill of Materials** mô tả các thành phần phần mềm và dependency có trong sản phẩm, thường theo CycloneDX hoặc SPDX. Có thể sinh SBOM từ Maven/Gradle/npm dependency graph và/hoặc từ container image cuối.
+A **Software Bill of Materials** inventories software components and dependencies inside a product, typically in CycloneDX or SPDX format. SBOMs can be generated from Maven/Gradle/npm dependency graphs and/or from the final container image.
 
-Với dịch vụ Java được đóng gói trong Docker image:
+For a Java service packaged in a Docker image:
 
-1. Sinh SBOM cho ứng dụng từ dependency graph.
-2. Sinh hoặc kiểm tra SBOM cho **image cuối**, bao gồm cả OS packages/runtime bên trong base image.
-3. Liên kết SBOM tới **artifact digest/commit/release version**.
-4. Lưu hoặc công bố SBOM theo chính sách (artifact riêng, attestation hoặc hệ thống governance).
-5. Đảm bảo consumer/CD lấy đúng SBOM của digest được deploy.
+1. Generate an application SBOM from the dependency graph.
+2. Generate or inspect an SBOM for the **final image**, including OS packages/runtime inside the base image.
+3. Link the SBOM to the **artifact digest/commit/release version**.
+4. Store or publish the SBOM per policy (separate artifact, attestation, or governance system).
+5. Ensure consumers/CD fetch the SBOM matching the deployed digest.
 
-SBOM chỉ hữu ích khi đúng artifact. Một `sbom.json` không có liên kết tới digest có thể bị nhầm với build khác.
+An SBOM is only useful when tied to the exact artifact. An unlinked `sbom.json` can be confused with another build.
 
-### 10.2. Provenance khác SBOM thế nào?
+### 10.2. How Does Provenance Differ from an SBOM?
 
-| Bằng chứng | Trả lời | Ví dụ |
+| Evidence | Answers | Example |
 | --- | --- | --- |
-| SHA-256/digest | Bytes nào? | Digest file JAR hoặc OCI manifest |
-| Chữ ký | Chủ thể ký nào? | Key fingerprint/cosign identity |
-| SBOM | Bao gồm những component nào? | Danh sách package + versions |
-| Provenance | Được tạo như thế nào, từ đâu? | Git commit, builder ID, workflow, materials |
-| Kết quả kiểm thử/scan | Đã qua những kiểm tra gì? | CI run ID, SCA report, timestamp |
-| Approval record | Ai phê duyệt release và phạm vi nào? | Release ticket/owner, thời gian, ngoại lệ |
+| SHA-256/digest | Which bytes? | JAR file digest or OCI manifest digest |
+| Signature | Which signing entity? | Key fingerprint/cosign identity |
+| SBOM | Which components are inside? | List of packages + versions |
+| Provenance | How and where was it built? | Git commit, builder ID, workflow, materials |
+| Test/scan results | Which checks did it pass? | CI run ID, SCA report, timestamp |
+| Approval record | Who approved the release and for what scope? | Release ticket/owner, timestamp, exceptions |
 
-Provenance theo các tiêu chuẩn như SLSA hoặc in-toto có thể giúp xây dựng chuỗi bằng chứng ký từ source đến artifact. Nhưng **provenance do pipeline tự khai báo mà không có cơ chế xác thực nguồn phát sinh** không đủ chống một pipeline hoặc runner bị chiếm quyền. Trust model và bảo vệ builder/CI là một phần của thiết kế.
+Provenance standards like SLSA or in-toto help establish a signed chain of evidence from source to artifact. However, **self-asserted pipeline provenance without source authentication** cannot withstand a compromised pipeline or runner. Trust models and hardening builders/CI are integral to the design.
 
-### 10.3. Gắn bằng chứng với artifact
+### 10.3. Binding Evidence to Artifacts
 
-Một release manifest mẫu:
+A sample release manifest:
 
 ```json
 {
@@ -527,62 +527,62 @@ Một release manifest mẫu:
 }
 ```
 
-Placeholder trong mẫu không phải checksum/digest/commit thật. Bản release manifest cần được bảo vệ khỏi sửa trái phép; có thể ký manifest hoặc gắn vào attestation tùy kiến trúc. **Không nên phát hành chỉ vì file manifest tự khai là `passed`**; gate phải đối chiếu bằng chứng kiểm tra thực tế.
+Placeholders in the sample are not real checksums/digests/commits. Release manifests must be protected from tampering; depending on architecture, sign the manifest or attach it as an attestation. **Do not release solely because a manifest self-reports `passed`**; gates must verify real check evidence.
 
-## 11. Nơi thực thi các gate trong CI/CD
+## 11. Where to Enforce Gates in CI/CD
 
-### 11.1. Cổng trước khi publish
+### 11.1. Pre-Publish Gates
 
-Được dùng để tránh ghi artifact không được phép vào hosted release:
+Used to keep unauthorized artifacts out of hosted release repositories:
 
-1. Checkout commit đã được review và xác thực nguồn.
-2. Build trong môi trường có version JDK/Node/Docker/Gradle được pin.
-3. Chạy test và tạo artifact ứng viên duy nhất.
-4. Kiểm tra cấu trúc, metadata, secret và nội dung.
-5. Sinh SBOM và chạy SCA/license/malware scan theo chính sách.
-6. Tính SHA-256/digest của **bytes cuối** và lưu baseline vào hệ thống release record được bảo vệ.
-7. Ký artifact/manifest bằng identity được cấp quyền; xác minh chữ ký ngay trên ứng viên.
-8. Nếu bất kỳ điều kiện bắt buộc nào thất bại, **không publish vào release hosted**.
+1. Check out a reviewed, source-verified commit.
+2. Build in an environment with pinned JDK/Node/Docker/Gradle versions.
+3. Run tests and produce a single candidate artifact.
+4. Check structure, metadata, secrets, and contents.
+5. Generate SBOM and run SCA/license/malware scans per policy.
+6. Compute SHA-256/digest of the **final bytes** and save the baseline to a protected release record system.
+7. Sign the artifact/manifest with an authorized identity; immediately verify the signature against the candidate.
+8. If any mandatory check fails, **do not publish to release hosted**.
 
-**Tránh lỗi thứ tự:** nếu tạo JAR, tính checksum, sau đó chạy một bước thêm file vào JAR, checksum cũ không còn là baseline của file được publish. Nếu dùng detached signature, ký và verify trên file cuối, không tạo lại artifact từ đầu sau khi ký.
+**Avoid ordering bugs:** if you build a JAR, compute its checksum, and then run a step appending files into the JAR, the old checksum is no longer the baseline of the published file. With detached signatures, sign and verify the final file—never regenerate the artifact after signing.
 
-### 11.2. Cổng sau publish
+### 11.2. Post-Publish Gates
 
-Dù gate trước publish thành công, cần kiểm tra **bytes thực sự mà consumer tải được từ Nexus**:
+Even when pre-publish gates succeed, verify the **actual bytes consumers download from Nexus**:
 
-1. CI publish tới hosted (hoặc staging có quyền read hạn chế).
-2. Tải lại bằng **đường dẫn/read identity của consumer**, không chỉ kiểm tra lệnh upload exit code 0.
-3. So SHA-256 với baseline CI đã lưu; xác minh signature và trust policy nếu policy yêu cầu.
-4. Kiểm tra tọa độ package/version, metadata và hình thức artifact (POM/JAR, npm tarball, OCI manifest).
-5. Nếu đạt, phát hành bản ghi approval và CD chỉ dùng tọa độ/digest đã duyệt.
-6. Nếu lệch, **dừng rollout**, đặt release vào trạng thái điều tra; không overwrite âm thầm cùng version.
+1. CI publishes to hosted (or staging with restricted read access).
+2. Re-download using a **consumer read path/identity**, not just checking upload exit code 0.
+3. Compare SHA-256 against the stored CI baseline; verify signatures and trust policy if required.
+4. Verify package/version coordinates, metadata, and artifact form (POM/JAR, npm tarball, OCI manifest).
+5. If passing, issue the approval record so CD consumes only approved coordinates/digests.
+6. On mismatch, **halt rollout** and place the release under investigation; never silently overwrite the same version.
 
-Khi download từ **group** thay vì hosted, lưu ý nhóm repository có thể gồm nhiều member. Nếu cùng tọa độ xuất hiện ở hai member, content trả về có thể không phải artifact bạn vừa publish. Cần xác minh **đúng hosted/nguồn** trong kiểm tra post-publish hoặc thiết kế group không mơ hồ.
+When downloading from a **group** instead of hosted, remember groups can span multiple members. If identical coordinates exist in two members, returned content may not be the artifact you just published. Verify against **the exact hosted repo/source** in post-publish checks or design unambiguous groups.
 
-### 11.3. Cổng ở phía consumer/CD
+### 11.3. Consumer/CD Gates
 
-Mức kiểm soát cao hơn yêu cầu CD xác minh lại digest/signature thay vì chỉ tin trạng thái `approved` từ CI. Với Docker, deploy theo OCI digest; với Maven/npm, khóa version và integrity/hash. Tổ chức có thể dùng admission policy, signature verification ở deploy job hoặc software supply-chain controller tùy nền tảng.
+Higher-assurance controls require CD to re-verify digests/signatures rather than blindly trusting an `approved` flag from CI. For Docker, deploy by OCI digest; for Maven/npm, pin versions and integrity/hashes. Organizations can apply admission policies, deploy-job signature verification, or software supply-chain controllers depending on platform.
 
-**Điểm phân trách nhiệm:** CI “được phép publish” khác CD “được phép deploy production”. Nên tách identity, quyền Nexus và bằng chứng phê duyệt giữa hai hành động.
+**Separation of duties:** CI "authorized to publish" differs from CD "authorized to deploy to production." Separate identities, Nexus permissions, and approval evidence between the two actions.
 
-## 12. Ví dụ pipeline Maven kiểm tra trước/sau publish
+## 12. Example Maven Pipeline with Pre/Post-Publish Checks
 
-Đây là **pseudo pipeline ở mức shell** để diễn giải trình tự; các lệnh quét/ký có thể thay bằng công cụ chính thức của tổ chức. Các biến bí mật được CI truyền vào process từ secret manager.
+This is a **shell-level pseudo-pipeline** illustrating order; scan/sign commands can be replaced by official organizational tools. Secrets are injected by CI from a secret manager.
 
-### 12.1. Các bước tiền đề
+### 12.1. Prerequisite Steps
 
 ```bash
-# Ví dụ chạy trong source checkout của release 1.7.3.
+# Example running in source checkout of release 1.7.3.
 mvn -B -s settings-ci.xml clean verify
 
-# Kiểm tra chính file được build.
+# Inspect the exact built file.
 unzip -t target/orders-api-1.7.3.jar
 
-# Ghi checksum ứng viên; lưu record này bên ngoài workspace.
+# Record candidate checksum; store this record outside the workspace.
 sha256sum target/orders-api-1.7.3.jar
 ```
 
-Một gate thực tế còn cần scan và SBOM, ví dụ qua công cụ của tổ chức:
+A real gate also needs scans and SBOM via organizational tooling, e.g.:
 
 ```text
 [quality-gate] test-report: PASS
@@ -594,11 +594,11 @@ Một gate thực tế còn cần scan và SBOM, ví dụ qua công cụ của t
 [quality-gate] release policy: APPROVED
 ```
 
-Đây là **ví dụ output mong đợi**, không phải output của Nexus hay một công cụ cụ thể. Mỗi PASS phải được tạo từ công cụ/kiểm tra thực tế, lưu report và liên kết tới build run/digest.
+This is an **example expected output**, not output from Nexus or a specific tool. Every PASS must come from real checks/tools, with reports stored and linked to the build run/digest.
 
 ### 12.2. Publish
 
-Trong `pom.xml`:
+In `pom.xml`:
 
 ```xml
 <distributionManagement>
@@ -613,237 +613,237 @@ Trong `pom.xml`:
 </distributionManagement>
 ```
 
-Trong `settings-ci.xml` của CI, account `nexus-releases` phải có quyền deploy; credential lấy từ secrets. Bật `maven-gpg-plugin` như mục 5.3 nếu chính sách yêu cầu ký Maven artifacts.
+In CI's `settings-ci.xml`, the `nexus-releases` account must have deploy rights; credentials come from secrets. Enable `maven-gpg-plugin` as in Section 5.3 if policy requires signing Maven artifacts.
 
 ```bash
 mvn -B -s settings-ci.xml deploy
 ```
 
-Nếu Maven project và plugin config đã ràng buộc đầy đủ vào lifecycle, lệnh `deploy` có thể chạy các phase cần thiết theo thứ tự. **Tránh build lại hai lần không kiểm soát**: với pipeline dùng các job tách biệt, truyền cùng một immutable build output và bằng chứng từ job build sang job publish, hoặc thiết kế reproducible build/attestation có kiểm tra digest. Đừng ngầm cho rằng file JAR được tạo ở lần `verify` trước chắc chắn giống artifact sinh lại trong lần `deploy` sau.
+If the Maven project and plugin configs are fully bound to the lifecycle, `deploy` runs needed phases in sequence. **Avoid uncontrolled double builds**: in multi-job pipelines, pass the exact immutable build output and evidence from the build job to the publish job, or implement reproducible builds/attestations with digest checks. Never assume a JAR generated in an earlier `verify` run matches an artifact rebuilt in a later `deploy` run.
 
-### 12.3. Đọc lại và verify
+### 12.3. Readback and Verify
 
 ```bash
-# Job kiểm định sau publish nên dùng read-only credential riêng.
+# Post-publish verification job should use a separate read-only credential.
 curl -fSL --output released.jar \
   "https://nexus.example.internal/repository/maven-releases/com/acme/orders/orders-api/1.7.3/orders-api-1.7.3.jar"
 
-# Biến này phải được CI cung cấp từ artifact record đáng tin.
+# This variable must be supplied by CI from a trusted artifact record.
 printf '%s  %s\n' "$EXPECTED_SHA256" "released.jar" | sha256sum -c -
 ```
 
-Nếu cần GPG verification, tải file chữ ký `.asc` tương ứng từ hosted với URL chính xác rồi thực hiện `gpg --verify <signature> released.jar`. Public key của signer phải được kiểm chứng qua nguồn độc lập. Sau đó mới đánh dấu `release approved` cho CD.
+If GPG verification is required, download the corresponding `.asc` signature file from hosted using its exact URL and run `gpg --verify <signature> released.jar`. Verify the signer's public key through an independent source. Only then mark `release approved` for CD.
 
-### 12.4. Tại sao không chỉ dựa vào HTTP 201?
+### 12.4. Why Not Rely Solely on HTTP 201?
 
-Upload trả `201`/`204` hay build báo `BUILD SUCCESS` chủ yếu cho biết giao dịch đã thành công theo giao thức; nó không chứng minh:
+An upload returning `201`/`204` or a build printing `BUILD SUCCESS` mainly indicates the protocol transaction succeeded; it does not prove:
 
-- Content có đúng bản đã test;
-- Metadata/POM chính xác;
-- Signature/key được tổ chức tin cậy;
-- Có thể tải lại artifact qua endpoint production;
-- Dependencies, license, SBOM và vulnerability gate đã đạt.
+- Content matches the exact tested build;
+- Metadata/POM is accurate;
+- Signature/key is trusted by the organization;
+- Artifact can be re-downloaded via production endpoints;
+- Dependencies, licenses, SBOM, and vulnerability gates passed.
 
-Cổng hậu kiểm là một cách giảm rủi ro lỗi đường publish, nhầm repository, ghi lại nội dung hoặc lỗi cache/quyền và hỗ trợ audit.
+Post-publish verification reduces risks from publish-path bugs, wrong repositories, content rewrites, or cache/permission errors, and supports auditing.
 
-## 13. Bảo mật thông tin và quyền trong quy trình
+## 13. Information Security and Access Control in the Workflow
 
-Một quy trình có checksum/chữ ký tốt vẫn có thể bị tấn công nếu CI dùng quyền quá rộng hoặc khóa ký bị lộ.
+Even a workflow with solid checksums/signatures can be compromised if CI holds overly broad permissions or signing keys leak.
 
-| Vai trò | Quyền nên có | Không nên có nếu không cần |
+| Role | Recommended permissions | Permissions to avoid unless necessary |
 | --- | --- | --- |
-| **Builder CI** | Đọc dependency qua Nexus group/proxy, ghi output vào workspace/bucket build | Quyền sửa hosted release hoặc quản trị Nexus |
-| **Scanner/policy job** | Đọc artifact/SBOM, ghi scan report, đề xuất pass/fail | Quyền ghi đè artifact release |
-| **Signing job** | Đọc đúng digest ứng viên, gọi signing service | Export private key hoặc dùng account admin Nexus |
-| **Publisher CI** | Deploy vào một hosted cụ thể sau approval | Upload vào mọi hosted, sửa role/blob/cleanup |
-| **Verifier job** | Read-only từ hosted/group cần kiểm tra, truy cập public key/trust policy | Xóa/redeploy artifact |
-| **CD consumer** | Chỉ đọc artifact/digest đã duyệt | Publish/redeploy hoặc approve tự động |
-| **Admin Nexus** | Quản lý repository/roles/retention theo change process | Trực tiếp sửa bytes/blob hoặc bypass audit |
+| **Builder CI** | Read dependencies via Nexus group/proxy; write outputs to build workspace/bucket | Modify release hosted or administer Nexus |
+| **Scanner/policy job** | Read artifacts/SBOMs, write scan reports, emit pass/fail | Overwrite release artifacts |
+| **Signing job** | Read exact candidate digest, invoke signing service | Export private keys or use Nexus admin account |
+| **Publisher CI** | Deploy to one specific hosted repo after approval | Upload to all hosted repos, edit roles/blobs/cleanup |
+| **Verifier job** | Read-only from target hosted/group, access public keys/trust policy | Delete/redeploy artifacts |
+| **CD consumer** | Read approved artifacts/digests only | Publish/redeploy or auto-approve |
+| **Nexus Admin** | Manage repositories/roles/retention via change process | Edit bytes/blobs directly or bypass audits |
 
-**Secret không được đưa vào URL query, code sample thật, log debug hoặc release manifest công khai.** Không tạo private key trong image build dùng chung với jobs không tin cậy. Khi dùng cloud signing/KMS hoặc OIDC, cần kiểm tra audience/issuer/subject policy, lifetime và quyền của identity.
+**Never place secrets in URL queries, real code samples, debug logs, or public release manifests.** Never create private keys inside build images shared with untrusted jobs. When using cloud signing/KMS or OIDC, validate audience/issuer/subject policies, token lifetimes, and identity permissions.
 
-### Nếu có ngoại lệ bảo mật
+### Handling Security Exceptions
 
-Trường hợp một dependency có CVE nhưng được phê duyệt tạm thời:
+When a dependency has a CVE that receives temporary approval:
 
-1. Lưu rõ CVE/component/version và lý do business/technical.
-2. Chỉ định owner phê duyệt và ngày hết hạn.
-3. Áp dụng phạm vi ngoại lệ nhỏ nhất; không tắt toàn bộ scanner.
-4. Tạo ticket remediation và re-scan khi dữ liệu CVE/giải pháp thay đổi.
-5. Gắn ngoại lệ vào đúng release manifest và policy version.
+1. Record the exact CVE/component/version and business/technical rationale.
+2. Assign an approving owner and an expiration date.
+3. Scope the exception as narrowly as possible; never disable the entire scanner.
+4. Create a remediation ticket and re-scan when CVE feeds/fixes update.
+5. Tie the exception to the exact release manifest and policy version.
 
-**Exception không làm artifact “sạch”**; nó chỉ phản ánh quyết định chấp nhận rủi ro có kiểm soát.
+**An exception does not make an artifact "clean"**; it only documents a controlled risk acceptance decision.
 
-## 14. Lỗi thường gặp và hướng điều tra
+## 14. Common Errors and Investigation Guide
 
-| Triệu chứng | Lớp có thể sai | Kiểm tra đầu tiên | Hành động phù hợp |
+| Symptom | Potentially faulty layer | First check | Appropriate action |
 | --- | --- | --- | --- |
-| SHA-256 tải từ Nexus khác baseline CI | Nội dung thay đổi, nhầm repo/version, build lại, lỗi truyền tải | Tọa độ, URL, digest trước upload, file tải lại | Dừng deploy; không cập nhật baseline theo file sai |
-| `sha256sum -c` báo `FAILED` nhưng HTTP 200 | Bytes không khớp | So file size, expected baseline, URL, caching/group | Kiểm tra host & group, artifact gốc; không overwrite |
-| `gpg: BAD signature` | File/signature không khớp | Có ký đúng file cuối không, POM vs JAR, encoding | Quay lại ứng viên đã ký, điều tra mutation |
-| `gpg: Good signature` nhưng key không được tin | Trust anchor thiếu | Fingerprint, cấp quyền ký, revocation/expiry policy | Không approve tới khi xác minh identity |
-| GPG không tìm public key | Keyring/trust distribution | Key ID/fingerprint, nơi lấy khóa đáng tin | Import từ kênh đã duyệt, xác minh fingerprint |
-| Maven có JAR nhưng thiếu `.asc` | Chưa chạy GPG plugin đúng lifecycle hoặc signature chưa deploy | POM execution/config, job ký, hosted browse | Bổ sung ký và publish đúng artifact set |
-| npm báo `EINTEGRITY` | Tarball khác lockfile integrity | Lockfile/resolved, registry metadata, artifact bị repack | Dừng phát hành, kiểm tra nguồn, lockfile protection |
-| Docker tag đổi digest sau publish | Tag bị overwrite, manifest/index thay đổi | Registry digest, permission policy, multi-arch | Pin digest và điều tra quyền/redeployment |
-| `cosign verify` báo không thấy signature | Registry không lưu/referrer không tương thích, sign nhầm digest | Digest chính xác, cosign version, Nexus support | Kiểm thử sign/pull/verify ở staging |
-| SBOM thiếu gói OS trong image | Scan chỉ source/Java dependency graph | Scan thực tế final image, OS layer, runtime | Sinh SBOM cho phạm vi phù hợp |
-| Scanner báo CVE mới sau release | Vulnerability DB cập nhật | Ngày scan, policy, artifact digest | Re-scan, tạo incident/remediation |
-| `403 Forbidden` khi upload hosted | Credential/quyền publish, redeploy policy, policy gate | CI principal, repository format/version, logs | Cấp quyền tối thiểu đúng đích; không disable bảo mật |
-| `401 Unauthorized` khi tải lại | Verifier thiếu read privilege | URL, token scope, auth realm | Dùng read identity đúng, không cho verifier quyền admin |
-| Upload thành công nhưng không tải qua group | Group thiếu hosted member, thứ tự trùng tọa độ, cache | Browse hosted/group, member order | Sửa kiến trúc group, verify đúng hosted |
-| Build package chứa `.env` | Packaging allowlist, secret scan thiếu | `npm pack --dry-run`, JAR contents, image layers | Dừng publish, rotate secret đã lộ và làm bản mới |
-| Artifact không còn khi rollback | Cleanup quá ngắn, snapshot retention, hosted bị xóa | Release manifest, Nexus task log, backup | Điều chỉnh retention và restore theo quy trình |
-| CI `PASS` nhưng report không khớp release | Scan nhầm candidate/build run | CI artifact ID, digest trong report | Gắn tất cả report với digest và build identity |
+| SHA-256 downloaded from Nexus differs from CI baseline | Altered content, wrong repo/version, rebuild, transfer error | Coordinates, URL, pre-upload digest, re-downloaded file | Halt deploy; never update baseline to match wrong file |
+| `sha256sum -c` reports `FAILED` despite HTTP 200 | Byte mismatch | Compare file size, expected baseline, URL, caching/group | Check host & group, original artifact; do not overwrite |
+| `gpg: BAD signature` | File/signature mismatch | Was final file signed? POM vs. JAR? Encoding? | Return to signed candidate, investigate mutation |
+| `gpg: Good signature` but untrusted key | Missing trust anchor | Fingerprint, signing authorization, revocation/expiry policy | Hold approval until identity verified |
+| GPG cannot find public key | Keyring/trust distribution | Key ID/fingerprint, trusted key source | Import from approved channel, verify fingerprint |
+| Maven has JAR but lacks `.asc` | GPG plugin missed lifecycle or signatures not deployed | POM execution/config, signing job, hosted browse | Add signing and publish full artifact set |
+| npm reports `EINTEGRITY` | Tarball differs from lockfile integrity | Lockfile/resolved URL, registry metadata, repacked artifact | Halt release, verify source, protect lockfiles |
+| Docker tag changes digest after publish | Tag overwritten, manifest/index changed | Registry digest, permission policy, multi-arch | Pin digest and audit permissions/redeployments |
+| `cosign verify` finds no signature | Registry storage/referrer incompatible, signed wrong digest | Exact digest, cosign version, Nexus support | Test sign/pull/verify in staging |
+| SBOM lacks OS packages in image | Scanned only source/Java dependency graph | Actually scan final image, OS layers, runtime | Generate SBOM for appropriate scope |
+| Scanner reports new CVE post-release | Vulnerability DB updated | Scan date, policy, artifact digest | Re-scan, open incident/remediation |
+| `403 Forbidden` uploading to hosted | Publish credentials/role, redeploy policy, policy gate | CI principal, repo format/version, logs | Grant least privilege to target; never disable security |
+| `401 Unauthorized` on readback | Verifier lacks read privilege | URL, token scope, auth realm | Use proper read identity; never grant verifier admin |
+| Upload succeeded, unreadable via group | Group missing hosted member, collision order, cache | Browse hosted/group, member order | Fix group design; verify exact hosted repo |
+| Built package contains `.env` | Packaging allowlist, missing secret scan | `npm pack --dry-run`, JAR contents, image layers | Halt publish, rotate exposed secrets, build new version |
+| Artifact missing at rollback time | Retention too short, snapshot retention, hosted deleted | Release manifest, Nexus task logs, backup | Adjust retention and restore per procedure |
+| CI `PASS` yet report mismatches release | Scanned wrong candidate/build run | CI artifact ID, digest in report | Bind all reports to digest and build identity |
 
-### Khi điều tra, tránh các thao tác sau
+### During Investigation, Avoid These Actions
 
-- **Không xóa/sửa trực tiếp thư mục `blobs`, database hoặc checksum metadata** trong Nexus để làm file khớp.
-- **Không dùng `curl -k` hoặc tắt GPG verify** vì báo lỗi; đây là cơ chế bảo vệ chủ động.
-- **Không ghi đè cùng version release** chỉ vì cần sửa một file; phát hành version mới hoặc sử dụng quy trình sửa sai có audit.
-- **Không import khóa public bất kỳ rồi tự động coi là tin cậy**.
-- **Không xóa cache của mọi CI runner** khi chỉ một artifact bị lỗi; kiểm tra theo tọa độ và digest.
-- **Không công bố SBOM/scan report nhạy cảm ra ngoài** nếu chứa thông tin nội bộ không được phép; giới hạn quyền đọc đúng nhóm.
+- **Never delete/edit `blobs`, database, or checksum metadata directly** inside Nexus to force files to match.
+- **Never use `curl -k` or disable GPG verification** because of errors; those are active safeguards.
+- **Never overwrite the same release version** just to fix one file; cut a new version or follow an audited remediation process.
+- **Never import an arbitrary public key and automatically mark it trusted.**
+- **Never wipe caches across all CI runners** when a single artifact fails; check by coordinates and digest.
+- **Never publish sensitive SBOM/scan reports externally** if they reveal restricted internal details; restrict read access appropriately.
 
-## 15. Bài thực hành: kiểm tra phát hành Maven vào Nexus
+## 15. Hands-On Exercise: Verifying a Maven Release to Nexus
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Có Nexus Repository 3 với Maven hosted `maven-releases` và Maven group `maven-public`; có một tài khoản publish và một tài khoản read riêng.
-- Có một project Maven thử nghiệm tạo JAR `com.acme.lab:checksum-demo:1.0.0`, không dùng dữ liệu sản xuất.
-- Có JDK, Maven, `sha256sum`, `gpg`, `curl` trong môi trường lab.
-- Có public key đã đối chiếu fingerprint của nhóm release, và private key chỉ trong signing environment được phép.
-- Các URL `nexus.example.internal` là placeholder; phải thay bằng hostname thật có TLS hợp lệ.
+- Nexus Repository 3 with Maven hosted `maven-releases` and Maven group `maven-public`; one publish account and one separate read account.
+- A test Maven project building JAR `com.acme.lab:checksum-demo:1.0.0`, using no production data.
+- JDK, Maven, `sha256sum`, `gpg`, and `curl` in the lab environment.
+- An approved public key with verified release-team fingerprint, and the private key restricted to an authorized signing environment.
+- `nexus.example.internal` URLs are placeholders; replace with real hostnames having valid TLS.
 
-### Phần A — Build và xác minh cấu trúc
+### Part A — Build and Structural Verification
 
-1. Chạy `mvn -B clean verify` với settings và repository nội bộ.
-2. Kiểm tra JAR/ZIP bằng `unzip -t` hoặc `jar tf`.
-3. Kiểm tra POM đã được build: groupId, artifactId, version, dependencies, không nhầm `-SNAPSHOT`.
-4. Ghi CI run ID, Git commit và toolchain; kiểm tra không còn secret trong package.
-5. Tạo SHA-256 trên JAR cuối cùng, lưu vào release record ngoài workspace kiểm tra.
+1. Run `mvn -B clean verify` using internal settings and repositories.
+2. Inspect the JAR/ZIP using `unzip -t` or `jar tf`.
+3. Inspect the built POM: `groupId`, `artifactId`, `version`, dependencies, no accidental `-SNAPSHOT`.
+4. Record CI run ID, Git commit, and toolchain; confirm no secrets remain in the package.
+5. Compute SHA-256 on the final JAR and save it to a release record outside the test workspace.
 
-### Phần B — Ký và kiểm tra trust
+### Part B — Signing and Trust Verification
 
-1. Dùng signing identity lab để tạo detached `.asc` trên JAR.
-2. Xác minh `gpg --verify` với đúng JAR trước upload.
-3. Kiểm tra fingerprint public key với danh sách signer được phê duyệt.
-4. Cố ý thay một byte của **bản sao JAR trong thư mục test** rồi thử verify lại; quan sát BAD signature/checksum mismatch. Không chỉnh bản chuẩn đã được duyệt.
-5. Trả lời: Vì sao người kiểm tra phải kiểm chứng fingerprint trước khi chấp nhận kết quả `Good signature`?
+1. Use the lab signing identity to create a detached `.asc` for the JAR.
+2. Verify `gpg --verify` against the exact JAR before upload.
+3. Cross-check the public key fingerprint against the approved signers list.
+4. Intentionally alter one byte of **a copy of the JAR in a test folder** and re-verify; observe BAD signature/checksum mismatch. Never alter the approved baseline copy.
+5. Answer: Why must verifiers validate the fingerprint before accepting a `Good signature` result?
 
-### Phần C — Gate nội dung
+### Part C — Content Gates
 
-Thiết kế bản ghi kiểm tra:
+Design a verification record:
 
-| Gate | Bằng chứng phải có | Kết quả |
+| Gate | Required evidence | Result |
 | --- | --- | --- |
-| Tên và version đúng | POM, build metadata | Điền khi thực hành |
-| JAR hợp lệ | `unzip -t` và kiểm tra entry | Điền |
-| SHA-256 baseline | Digest từ build cuối | Điền |
-| Chữ ký | Verify + trusted signer fingerprint | Điền |
-| Unit/integration tests | Test report gắn commit/run ID | Điền |
-| SBOM | File CycloneDX/SPDX cho artifact | Điền |
-| Policy CVE/license/secret | Scanner report hoặc phương thức được lab chọn | Điền |
-| Artifact không bị viết lại | So checksum trước/sau publish | Điền |
+| Valid name and version | POM, build metadata | Fill during lab |
+| Valid JAR | `unzip -t` and entry inspection | Fill in |
+| SHA-256 baseline | Digest from final build | Fill in |
+| Signature | Verify + trusted signer fingerprint | Fill in |
+| Unit/integration tests | Test report bound to commit/run ID | Fill in |
+| SBOM | CycloneDX/SPDX file for artifact | Fill in |
+| CVE/license/secret policy | Scanner report or lab-selected method | Fill in |
+| Artifact not rewritten | Pre/post-publish checksum comparison | Fill in |
 
-Nếu chưa có scanner/SBOM tooling trong lab, ghi **NOT CONFIGURED** và giải thích gate production cần công cụ nào; không tự đánh dấu `PASS` khi chưa chạy.
+If scanner/SBOM tooling is not yet installed in the lab, mark **NOT CONFIGURED** and explain which tool production gates require; never mark `PASS` without running it.
 
-### Phần D — Publish và readback
+### Part D — Publish and Readback
 
-1. Publish qua Maven `distributionManagement` vào `maven-releases` với account deploy lab.
-2. Tải lại JAR bằng account read qua hosted URL.
-3. Tải lại chữ ký nếu publish qua Maven GPG plugin đã gắn vào release.
-4. So digest của file tải về với release record **trước upload**.
-5. Xác minh GPG signature và fingerprint; kiểm tra tọa độ/version và thử resolve từ `maven-public`.
-6. Nếu mọi điều kiện đạt, tạo bản ghi `approved`; nếu không, dừng và điều tra theo bảng lỗi.
+1. Publish via Maven `distributionManagement` to `maven-releases` using the lab deploy account.
+2. Re-download the JAR using the read account via the hosted URL.
+3. Re-download the signature if published via Maven GPG plugin attached to the release.
+4. Compare the downloaded file's digest against the **pre-upload** release record.
+5. Verify GPG signature and fingerprint; check coordinates/version and test resolving from `maven-public`.
+6. If all checks pass, create an `approved` record; otherwise halt and troubleshoot using the error table.
 
-### Phần E — Mô phỏng sai lệch an toàn
+### Part E — Safe Tamper Simulation
 
-Tạo bản sao local khác bytes hoặc bản ký bằng key lab không nằm trong trust policy; thực hiện verify trên **bản sao**, không upload đè hosted release. Quan sát sự khác biệt giữa:
+Create a local copy with modified bytes or signed by a lab key outside the trust policy; run verification on **the copy**, never overwriting the hosted release. Observe the differences among:
 
-- **Checksum mismatch**: bytes đổi.
-- **Signature mismatch**: chữ ký không khớp bytes.
-- **Signature đúng nhưng untrusted**: signer không được chính sách cho phép.
-- **Checksum/signature đạt nhưng policy fail**: nội dung có file cấm hoặc thiếu SBOM.
+- **Checksum mismatch**: bytes changed.
+- **Signature mismatch**: signature does not match bytes.
+- **Valid signature but untrusted**: signer is not permitted by policy.
+- **Checksum/signature pass but policy fail**: content contains a banned file or lacks an SBOM.
 
-Mô tả cách CI phải dừng ở mỗi gate và nơi lưu bằng chứng.
+Describe how CI must halt at each gate and where evidence is stored.
 
-## 16. Tình huống áp dụng
+## 16. Applied Scenarios
 
-### Tình huống 1: Maven deploy thành công nhưng bản sản xuất khác bản đã kiểm thử
+### Scenario 1: Maven Deploy Succeeds, Yet Production Differs from Tested Build
 
-Pipeline chạy test trên JAR của build A, sau đó job publish xây lại JAR build B cùng version. Do timestamp và build environment khác, SHA-256 của A và B khác nhau.
+A pipeline tests JAR build A, then the publish job rebuilds JAR build B with the same version. Due to timestamps and build environment differences, A and B have different SHA-256 hashes.
 
-**Cách xử lý:** gate phải gắn kết quả kiểm thử với **artifact digest cụ thể**. Truyền immutable output từ job A sang job publish thay vì rebuild, hoặc áp reproducible builds + verify digest có căn cứ. Nếu digest post-publish không khớp baseline đã duyệt, dừng phát hành dù cả hai JAR có cùng tọa độ Maven.
+**Remediation:** gates must bind test results to a **specific artifact digest**. Pass immutable outputs from job A to the publish job instead of rebuilding, or implement reproducible builds + verified digest checks. If post-publish digest mismatches the approved baseline, halt release even though both JARs share the same Maven coordinates.
 
-### Tình huống 2: Chữ ký GPG đúng nhưng signer không được cấp quyền
+### Scenario 2: Valid GPG Signature, Unauthorized Signer
 
-Một nhà thầu ký `payments-sdk.jar` bằng khóa riêng và gửi kèm public key. CI chạy `gpg --verify` báo signature hợp lệ nhưng key fingerprint chưa nằm trong danh sách release signers.
+A contractor signs `payments-sdk.jar` with a private key and attaches the public key. CI runs `gpg --verify`, reporting a valid signature, yet the key fingerprint is absent from the approved release signers list.
 
-**Cách xử lý:** không approve. Yêu cầu bằng chứng danh tính và quyền ký được xác minh qua kênh độc lập. Ký hợp lệ về toán học không tự chứng minh tổ chức đã phê duyệt chủ thể.
+**Remediation:** do not approve. Require identity proof and signing authorization verified via an independent channel. A mathematically valid signature does not prove the organization authorized the signer.
 
-### Tình huống 3: npm lockfile báo EINTEGRITY sau khi publish
+### Scenario 3: npm Lockfile Reports `EINTEGRITY` After Publish
 
-Team UI phát hành `@acme/ui-kit@2.3.0`, sau đó đóng gói lại cùng version, vô tình bổ sung file build timestamp và publish/rewrite ở môi trường cho phép. Consumer cài bằng lockfile cũ báo `EINTEGRITY`.
+The UI team releases `@acme/ui-kit@2.3.0`, then repacks the same version, inadvertently adding a build-timestamp file, and publishes/rewrites in a permissive environment. Consumers installing with old lockfiles hit `EINTEGRITY`.
 
-**Cách xử lý:** kiểm tra tarball bytes với integrity của release đã duyệt, xác định registry nào đang trả dữ liệu, không làm lại lockfile để che mismatch. Phát hành version mới và bảo vệ immutable release; cần làm rõ release nào được quyền sử dụng.
+**Remediation:** verify tarball bytes against the approved release integrity, identify which registry is serving the data, and never regenerate lockfiles to hide a mismatch. Release a new version and enforce immutable releases; clarify which release is authorized for use.
 
-### Tình huống 4: Docker image đã ký nhưng CD deploy theo tag `latest`
+### Scenario 4: Docker Image Signed, Yet CD Deploys by `latest` Tag
 
-CI ký digest A của `orders-api:1.7.3`. Sau đó tag `latest` chuyển sang digest B chưa được duyệt. CD chỉ pull `latest` và tin rằng “project có signature” là đủ.
+CI signs digest A of `orders-api:1.7.3`. Later, tag `latest` moves to unapproved digest B. CD simply pulls `latest`, assuming "the project has a signature" suffices.
 
-**Cách xử lý:** CD phải pin và xác minh digest **đúng bản sẽ triển khai**, kiểm tra chữ ký cho digest đó với policy signer/identity phù hợp. Sự tồn tại của chữ ký cho A không chấp thuận B.
+**Remediation:** CD must pin and verify the digest **of the exact artifact being deployed**, checking signatures for that digest against signer/identity policies. A signature on A never authorizes B.
 
-### Tình huống 5: SBOM hợp lệ nhưng không bao gồm base image
+### Scenario 5: Valid SBOM Omitting the Base Image
 
-Release Java dịch vụ kèm SBOM từ Maven dependency tree. Image cuối xây trên base image có gói hệ điều hành chứa CVE critical, nhưng SBOM không liệt kê.
+A Java service release includes an SBOM from the Maven dependency tree. The final image builds on a base image whose OS packages contain a critical CVE missing from the SBOM.
 
-**Cách xử lý:** định nghĩa phạm vi scan rõ: application artifact và **final container image**, sinh SBOM/scan phù hợp từng phạm vi, gắn cả hai với digest release. SBOM đầy đủ cấu trúc không đồng nghĩa đầy đủ thành phần của sản phẩm triển khai.
+**Remediation:** define explicit scan scopes: application artifact and **final container image**, generating SBOMs/scans per scope and binding both to the release digest. A structurally valid SBOM does not guarantee complete coverage of the deployed product.
 
-### Tình huống 6: Blob cleanup xóa bản release cần rollback
+### Scenario 6: Blob Cleanup Deletes a Release Needed for Rollback
 
-Team định retention cho hosted release chỉ 14 ngày vì muốn tiết kiệm disk. Một bản production 30 ngày tuổi bị xóa khỏi Nexus; CD không tải lại được sau khi phát hiện lỗi mới.
+A team sets hosted release retention to just 14 days to save disk space. A 30-day-old production release is purged from Nexus; CD cannot re-download it after discovering a regression.
 
-**Cách xử lý:** retention release phải căn cứ thời gian rollback, compliance và hoạt động thực tế, không theo tối ưu disk đơn lẻ. Backup/restore và phân loại release được bảo vệ phải là một phần chính sách, cùng kiểm tra khả năng tải lại bằng digest/version.
+**Remediation:** release retention must reflect rollback windows, compliance, and real operations—not disk savings alone. Backups/restores and protected release classification must be part of policy, alongside verifying re-downloadability by digest/version.
 
-## 17. Checklist để phát hành artifact an toàn
+## 17. Checklist for Secure Artifact Publishing
 
-- [ ] Đã xác định artifact cuối chính xác: Maven coordinates, npm name/version hoặc OCI digest.
-- [ ] Đã chạy unit/integration/contract tests và gắn kết quả với commit, toolchain và build run.
-- [ ] Artifact/JAR/npm tarball/image kiểm tra cấu trúc và file nội dung; không chứa secret hoặc asset bị cấm.
-- [ ] SHA-256/SHA-512 được tính từ **bytes cuối** và lưu trong release record độc lập được bảo vệ.
-- [ ] Có chữ ký/attestation theo chính sách; verification gồm **bytes đúng** và **signer/key/identity đáng tin**.
-- [ ] Với Maven, các artifact cần ký (JAR/POM và artifact bổ sung) có đủ signature; không giả định Nexus tự enforce.
-- [ ] Với npm, xem pack contents, package metadata, lockfile/integrity; kiểm chứng registry support nếu cần provenance.
-- [ ] Với Docker, ghi digest registry, kiểm tra cosign/OCI signature compatibility và pin bản được deploy.
-- [ ] SBOM và SCA/license/secret/malware scan đã chạy theo phạm vi và version policy được duyệt.
-- [ ] Nếu có waiver/exception, ghi owner, phạm vi, lý do và expiry.
-- [ ] Tài khoản build, scanner, signer, publisher, verifier, CD có quyền tối thiểu tách biệt.
-- [ ] Artifact publish vào **hosted đúng format**, không nhầm proxy hoặc group.
-- [ ] Đã tải lại từ Nexus với read-only identity và **so digest/chữ ký** với baseline trước upload.
-- [ ] Có bằng chứng release, commit/build, policy version, scan, signer fingerprint và approval có thể audit.
-- [ ] Release version/digest được bảo vệ khỏi overwrite/redeploy trái chính sách.
-- [ ] Có retention và backup/restore cho bản cần rollback; CD chỉ dùng artifact được phê duyệt.
-- [ ] Khi gate fail, pipeline **dừng** và giữ bằng chứng; không tự sửa checksum hay vô hiệu hóa TLS/signature.
-- [ ] Các tác vụ kiểm tra có lịch re-scan sau khi CVE/giấy phép/policy thay đổi.
+- [ ] Final artifact clearly identified: Maven coordinates, npm name/version, or OCI digest.
+- [ ] Unit/integration/contract tests run and bound to commit, toolchain, and build run.
+- [ ] Artifact/JAR/npm tarball/image inspected for structure and file contents; no secrets or banned assets.
+- [ ] SHA-256/SHA-512 computed from **final bytes** and saved in a protected independent release record.
+- [ ] Signature/attestation present per policy; verification checks both **exact bytes** and **trusted signer/key/identity**.
+- [ ] For Maven, required signed artifacts (JAR/POM and extras) have valid signatures; never assume Nexus enforces this automatically.
+- [ ] For npm, inspected pack contents, package metadata, lockfile/integrity; verified registry support if provenance is required.
+- [ ] For Docker, recorded registry digest, tested cosign/OCI signature compatibility, and pinned deployed references.
+- [ ] SBOM and SCA/license/secret/malware scans executed within approved scope and policy version.
+- [ ] Any waivers/exceptions record owner, scope, rationale, and expiration.
+- [ ] Builder, scanner, signer, publisher, verifier, and CD accounts hold separated least-privilege permissions.
+- [ ] Artifacts published to **format-appropriate hosted**, never mistakenly to proxy or group.
+- [ ] Re-downloaded from Nexus with a read-only identity and **compared digest/signature** against pre-upload baseline.
+- [ ] Auditable evidence exists for release, commit/build, policy version, scans, signer fingerprint, and approval.
+- [ ] Release version/digest protected against unauthorized overwrites/redeploys.
+- [ ] Retention and backup/restore cover rollback needs; CD consumes approved artifacts only.
+- [ ] When any gate fails, pipeline **halts** and preserves evidence; never alters checksums or disables TLS/signatures.
+- [ ] Inspection jobs schedule re-scans when CVEs/licenses/policies change.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Nên đối chiếu với phiên bản Nexus, Maven, npm, Docker/OCI và công cụ signing đang dùng:
+Always verify against your active Nexus, Maven, npm, Docker/OCI, and signing tool versions:
 
-1. [Sonatype Nexus Repository — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): hosted/proxy/group Maven và publishing.
-2. [Sonatype Nexus Repository — Repository Management](https://help.sonatype.com/en/repository-management.html): repository, quyền, trạng thái và quản lý artifact.
-3. [Sonatype Nexus Repository — Security](https://help.sonatype.com/en/security.html): quyền truy cập, cấu hình an ninh và các cơ chế quản trị.
-4. [Apache Maven GPG Plugin](https://maven.apache.org/plugins/maven-gpg-plugin/): tạo detached signature cho Maven publications.
-5. [GNU Privacy Guard Manual](https://www.gnupg.org/documentation/manuals/gnupg/): tạo, xác minh và quản lý khóa OpenPGP.
-6. [npm CLI — npm pack](https://docs.npmjs.com/cli/v10/commands/npm-pack) và [npm ci](https://docs.npmjs.com/cli/v10/commands/npm-ci): nội dung tarball, lockfile và integrity.
-7. [OCI Image Specification](https://github.com/opencontainers/image-spec): image manifest, digest và nội dung image.
-8. [Sigstore cosign](https://docs.sigstore.dev/cosign/): ký và xác minh OCI artifact/image theo key/keyless workflows.
-9. [CycloneDX Specification](https://cyclonedx.org/specification/), [SPDX](https://spdx.dev/): định dạng SBOM.
-10. [SLSA](https://slsa.dev/), [in-toto](https://in-toto.io/): provenance và supply-chain attestations.
+1. [Sonatype Nexus Repository — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven hosted/proxy/group and publishing.
+2. [Sonatype Nexus Repository — Repository Management](https://help.sonatype.com/en/repository-management.html): repositories, permissions, status, and artifact management.
+3. [Sonatype Nexus Repository — Security](https://help.sonatype.com/en/security.html): access control, security configuration, and administrative controls.
+4. [Apache Maven GPG Plugin](https://maven.apache.org/plugins/maven-gpg-plugin/): creating detached signatures for Maven publications.
+5. [GNU Privacy Guard Manual](https://www.gnupg.org/documentation/manuals/gnupg/): generating, verifying, and managing OpenPGP keys.
+6. [npm CLI — npm pack](https://docs.npmjs.com/cli/v10/commands/npm-pack) and [npm ci](https://docs.npmjs.com/cli/v10/commands/npm-ci): tarball contents, lockfiles, and integrity.
+7. [OCI Image Specification](https://github.com/opencontainers/image-spec): image manifests, digests, and image content.
+8. [Sigstore cosign](https://docs.sigstore.dev/cosign/): signing and verifying OCI artifacts/images via key/keyless workflows.
+9. [CycloneDX Specification](https://cyclonedx.org/specification/), [SPDX](https://spdx.dev/): SBOM formats.
+10. [SLSA](https://slsa.dev/), [in-toto](https://in-toto.io/): provenance and supply-chain attestations.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Kiểm tra một artifact trước phát hành không dừng ở việc có file `.sha256` hoặc `.asc`. **Checksum** xác nhận bytes so với một baseline; **chữ ký** gắn dữ liệu với signer/identity đáng tin; **kiểm tra nội dung và chính sách** xác định bản đó có được phép đi tiếp hay không. Những điều kiện này cần cùng áp dụng trên **đúng artifact digest**, kèm kết quả kiểm thử, SBOM, scanning và bằng chứng phê duyệt.
+Verifying an artifact before release does not end with having a `.sha256` or `.asc` file. **Checksums** verify bytes against a baseline; **signatures** bind data to a trusted signer/identity; **content and policy checks** determine whether the build is authorized to proceed. These controls must all apply to the **exact artifact digest**, paired with test results, SBOMs, scanning, and approval evidence.
 
-Trong chuỗi build và release sử dụng Nexus Repository, quy tắc vận hành là: **build once, verify, sign, publish to hosted, download again, verify again, then deploy the approved version/digest**. Nhờ vậy đội DevOps có thể phát hiện sai lệch bytes, lỗi publish, artifact không đáp ứng yêu cầu dự án và các rủi ro cung ứng phần mềm trước khi chúng đi vào production.
+In build and release pipelines using Nexus Repository, the operational rule is: **build once, verify, sign, publish to hosted, download again, verify again, then deploy the approved version/digest**. This enables DevOps teams to catch byte drift, publish errors, non-compliant artifacts, and software supply-chain risks before they reach production.

@@ -1,29 +1,29 @@
-# Truy vấn toàn văn, bộ lọc chính xác và sắp xếp
+# Full-Text Queries, Exact Filters, and Sorting
 
-Một người học nhập **“java bao mat”** vào ô tìm kiếm, chọn **trình độ trung cấp**, chỉ muốn nhìn những khóa học **đã xuất bản** của tổ chức được phép truy cập, và ưu tiên kết quả **phù hợp nhất**. Người khác dùng đúng bộ lọc ấy nhưng muốn **khóa học mới xuất bản trước**. Hai yêu cầu tưởng đơn giản này cần ba cơ chế có ngữ nghĩa khác nhau:
+A learner types **"java bao mat"** into a search box, picks **intermediate level**, wants only **published** courses belonging to an authorized organization, and prefers the **most relevant** results first. Another user applies those exact filters but wants **newest courses first**. These two seemingly simple requirements rely on three mechanisms with distinct semantics:
 
-1. **Truy vấn toàn văn (full-text search)**: phân tích văn bản thành token, so khớp và xếp hạng mức độ liên quan.
-2. **Bộ lọc chính xác (exact filtering)**: chọn document có tenant, trạng thái, nhãn, thời gian hoặc giá trị bắt buộc; không cần đóng góp điểm liên quan.
-3. **Sắp xếp (sorting)**: quyết định thứ tự kết quả theo điểm relevance, ngày, giá, mức phổ biến hoặc tổ hợp nhiều khóa, có xử lý giá trị trùng và phân trang.
+1. **Full-text search**: analyzes text into tokens, matches them, and ranks relevance.
+2. **Exact filtering**: selects documents matching required tenant, status, tags, dates, or numeric values without influencing relevance scores.
+3. **Sorting**: orders results by relevance score, date, price, popularity, or a composite of keys, handling missing values, ties, and pagination.
 
-Trong **Elasticsearch/OpenSearch**, cấu trúc phổ biến là **bool query** kết hợp **must** cho tìm kiếm toàn văn và **filter** cho điều kiện bắt buộc, rồi áp **sort**. Nhưng dùng đúng tên API chưa đủ: mapping sai, analyzer không phù hợp tiếng Việt, sort thiếu tie-breaker hoặc phân trang sai có thể tạo kết quả thiếu, không ổn định hay tốn tài nguyên.
+In **Elasticsearch/OpenSearch**, the standard pattern is a **bool query** combining **must** for full-text search with **filter** for mandatory conditions, paired with **sort**. Simply calling the right API names is not enough: wrong mappings, unsuitable Vietnamese analyzers, missing sort tie-breakers, or bad pagination can produce incomplete, unstable, or overly expensive queries.
 
-Bài thuộc chương **Kho tìm kiếm** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát ứng dụng Java truy cập các mô hình NoSQL document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra và Neo4j, đồng thời xem xét index, nhất quán, giao dịch, mở rộng và xử lý lỗi. Elasticsearch/OpenSearch được sử dụng ở đây chủ yếu như **chỉ mục tìm kiếm** được tạo từ nguồn dữ liệu có thẩm quyền, không mặc nhiên thay thế nơi quyết định giao dịch hoặc quyền truy cập hiện hành.
+This lesson belongs to the **Search Stores** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module explores Java access to NoSQL document, key-value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j, evaluating indexing, consistency, transactions, scaling, and error handling. Here Elasticsearch/OpenSearch acts primarily as a **search index** built from an authoritative data source rather than replacing transactional decision stores or current access control.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng **text/keyword/date/numeric** mapping cho full-text, exact filter và sort.
-- Giải thích analyzer, tokenization, lowercase, folding dấu và sự khác nhau giữa **match**, **match_phrase**, **multi_match** và **term**.
-- Viết **bool.must/filter/should/must_not**, biết thành phần nào ảnh hưởng **_score** và ý nghĩa **minimum_should_match**.
-- Kết hợp tenant/status/level/tags/time range với tìm kiếm nhiều trường và sort phù hợp.
-- Xử lý **missing**, cùng sort key, giá trị nhiều phần tử, score và thứ tự ổn định.
-- Phân biệt **from/size** với **search_after** và lúc nào cân nhắc **point in time (PIT)**.
-- Dùng Java tạo Query DSL từ DTO/enum được phép, không nhận raw DSL hoặc sort expression không kiểm soát.
-- Kiểm tra tính đúng, relevance và hiệu năng bằng dữ liệu tiếng Việt, nhiều tenant và integration test.
+- Select proper **text/keyword/date/numeric** mappings for full-text, exact filters, and sorting.
+- Explain analyzers, tokenization, lowercasing, accent folding, and differences among **match**, **match_phrase**, **multi_match**, and **term**.
+- Write **bool.must/filter/should/must_not**, identify which clauses affect **_score**, and understand **minimum_should_match**.
+- Combine tenant/status/level/tags/time-range filters with multi-field search and sorting.
+- Handle **missing** values, tied sort keys, multi-valued fields, scores, and deterministic ordering.
+- Distinguish **from/size** from **search_after** and recognize when **point in time (PIT)** applies.
+- Build Query DSL in Java from validated DTOs/enums without accepting raw DSL or arbitrary sort expressions.
+- Verify correctness, relevance, and performance using Vietnamese data, multiple tenants, and integration tests.
 
-## 1. Ba câu hỏi trong một search request
+## 1. Three Questions Inside One Search Request
 
-Giả sử API catalogue:
+Suppose a catalog API receives:
 
 ~~~text
 GET /courses/search
@@ -34,34 +34,34 @@ GET /courses/search
   &size=20
 ~~~
 
-Ứng dụng phải trả lời:
+The application must answer:
 
-| Câu hỏi | Cơ chế | Ví dụ |
+| Question | Mechanism | Example |
 | --- | --- | --- |
-| **Văn bản nào liên quan đến “java bao mat”?** | Full-text query trên text fields | title, description |
-| **Document nào được phép xuất hiện?** | Exact filters trên keyword/date/numeric | tenantId, status, level, language |
-| **Document nào đứng trước?** | Relevance score hoặc field sort | _score DESC, publishedAt DESC, courseId ASC |
+| **Which texts relate to "java bao mat"?** | Full-text query on `text` fields | `title`, `description` |
+| **Which documents are allowed to appear?** | Exact filters on `keyword`/`date`/`numeric` | `tenantId`, `status`, `level`, `language` |
+| **Which documents come first?** | Relevance score or field sorting | `_score DESC, publishedAt DESC, courseId ASC` |
 
 ~~~mermaid
 flowchart LR
     A["Search request"] --> B["Authorization + validate DTO"]
     B --> C["Full-text query"]
     B --> D["Exact filters"]
-    C --> E["Tập ứng viên + điểm liên quan"]
+    C --> E["Candidate set + relevance score"]
     D --> E
-    E --> F["Sắp xếp"]
-    F --> G["Phân trang + field projection"]
+    E --> F["Sorting"]
+    F --> G["Pagination + field projection"]
 ~~~
 
-Sơ đồ mô tả **ngữ nghĩa API**, không phải bảo đảm engine thực thi từng bước theo đúng thứ tự này. Bộ lập kế hoạch có thể dùng các cấu trúc index và tối ưu khác nhau.
+This diagram illustrates **API semantics**, not a guarantee that the search engine executes steps in strict sequential order. Query planners apply various index structures and optimizations.
 
-### 1.1. Search hit không phải bản ghi nguồn luôn mới nhất
+### 1.1. A Search Hit Is Not Always the Latest Source Record
 
-Khóa học có thể được sửa ở MongoDB/Cassandra, rồi đồng bộ sang search index qua event/outbox/CDC. **Search document có thể trễ**. Một hit không đủ làm bằng chứng cấp quyền tải video, ghi danh hoặc thanh toán. Với hành động nhạy cảm, application phải kiểm tra quyền và trạng thái hiện tại tại hệ có thẩm quyền.
+A course may be modified in MongoDB/Cassandra and synced asynchronously via events/outbox/CDC. **Search documents can lag.** A search hit is never proof of authorization to download videos, enroll, or pay. For sensitive actions, the application must verify current permissions and state against the authoritative store.
 
-## 2. Mapping: chọn kiểu field trước khi truy vấn
+## 2. Mapping: Choosing Field Types Before Querying
 
-Một document tìm kiếm:
+A search document:
 
 ~~~json
 {
@@ -80,20 +80,20 @@ Một document tìm kiếm:
 }
 ~~~
 
-Document tìm kiếm chỉ nên chứa dữ liệu cần search/hiển thị, không tự sao chép email học viên, ghi chú nội bộ hoặc dữ liệu thanh toán. ID search document nên ổn định theo **tenantId + courseId**, không chỉ courseId khi courseId có thể trùng giữa hai tenant.
+Search documents should contain only data needed for searching and display—never blindly copying student emails, internal notes, or payment tokens. Derive search document IDs deterministically from **tenantId + courseId**, not `courseId` alone when `courseId` can collide across tenants.
 
-| Field | Kiểu mapping | Truy vấn phù hợp |
+| Field | Mapping Type | Suitable Queries |
 | --- | --- | --- |
-| tenantId, courseId | keyword | Exact filter, lookup, tie-breaker |
-| title, description | text | Full-text match, relevance |
-| title.raw | keyword | Alphabetical sort/aggregation |
-| tags | keyword | term/terms filter, facets |
-| status, level, language | keyword | Exact filter |
-| publishedAt | date | Range, chronological sort |
-| priceCents, popularity | long | Numeric range/sort |
-| revision | long | Đồng bộ và đối soát |
+| `tenantId`, `courseId` | `keyword` | Exact filter, lookup, tie-breaker |
+| `title`, `description` | `text` | Full-text match, relevance |
+| `title.raw` | `keyword` | Alphabetical sort/aggregation |
+| `tags` | `keyword` | `term`/`terms` filter, facets |
+| `status`, `level`, `language` | `keyword` | Exact filter |
+| `publishedAt` | `date` | Range queries, chronological sort |
+| `priceCents`, `popularity` | `long` | Numeric range/sort |
+| `revision` | `long` | Synchronization and reconciliation |
 
-### 2.1. Tạo index có analyzer và mapping
+### 2.1. Creating an Index with Analyzer and Mapping
 
 ~~~http
 PUT /courses_v1
@@ -139,23 +139,23 @@ Content-Type: application/json
 }
 ~~~
 
-**Hai khối trên là một HTTP request với JSON body.** Kiểm tra tính tương thích với đúng phiên bản Elasticsearch/OpenSearch trước khi dùng production. **dynamic=strict** từ chối field lạ thay vì tạo mapping tùy ý. Khi cần metadata linh hoạt, phải thiết kế schema/giới hạn riêng.
+**The two blocks above form a single HTTP request with a JSON body.** Verify compatibility with your exact Elasticsearch/OpenSearch version before production use. **dynamic=strict** rejects unknown fields instead of silently generating mappings. If flexible metadata is required, design explicit bounded schemas.
 
-Analyzer ví dụ dùng standard tokenizer, lowercase và asciifolding. Nó hỗ trợ một phần search không dấu, **không phải tokenizer tiếng Việt chuyên biệt**. Các trường hợp từ ghép, chữ **đ**, Unicode và lỗi gõ phải được đo bằng **_analyze** trên server thật.
+This sample analyzer combines standard tokenizer, lowercase, and asciifolding. It handles partial unaccented matching, yet is **not a specialized Vietnamese tokenizer**. Compound words, the character **đ**, Unicode variants, and typos must be verified with **_analyze** against a real server.
 
-### 2.2. Mapping sai gây hậu quả gì?
+### 2.2. Consequences of Wrong Mappings
 
-- **status:text** thay vì keyword làm exact term filter có thể không khớp theo ý định.
-- **publishedAt:keyword** có thể sắp chuỗi thay vì sắp thời gian; sai khi format không nhất quán.
-- **priceCents:keyword** sắp từ điển, không phải thứ tự số học.
-- **title chỉ có text** không thích hợp sort exact trực tiếp; dùng **title.raw** khi cần.
-- **description:keyword** không mang lại tìm kiếm toàn văn có ích cho cả đoạn mô tả.
+- **`status: text`** instead of `keyword` causes exact `term` filters to miss unexpectedly.
+- **`publishedAt: keyword`** sorts as strings instead of timestamps, breaking on inconsistent formats.
+- **`priceCents: keyword`** sorts lexicographically rather than numerically.
+- **`title` as `text` only** cannot support direct exact sorting; use **`title.raw`** when needed.
+- **`description: keyword`** fails to support useful full-text search across paragraphs.
 
-Đổi analyzer/kiểu field đã tồn tại thường cần **index version mới và reindex**, không chỉ sửa query.
+Changing an existing field's analyzer or type generally requires **creating a new index version and reindexing**, not merely editing the query.
 
-## 3. Full-text search: analyzer, tokens, relevance
+## 3. Full-Text Search: Analyzers, Tokens, and Relevance
 
-Khi ghi document, **index analyzer** chuyển title/description thành tokens và xây inverted index. Khi tìm kiếm, **search analyzer** xử lý query text để so khớp tokens. Cấu hình hai phía cần tương thích.
+At index time, the **index analyzer** breaks `title`/`description` into tokens inside the inverted index. At query time, the **search analyzer** processes query text to match tokens. Both sides must remain compatible.
 
 ~~~mermaid
 flowchart LR
@@ -167,7 +167,7 @@ flowchart LR
     F --> G
 ~~~
 
-### 3.1. Quan sát token bằng _analyze
+### 3.1. Inspecting Tokens with `_analyze`
 
 ~~~http
 POST /courses_v1/_analyze
@@ -185,9 +185,9 @@ Content-Type: application/json
 }
 ~~~
 
-Kiểm tra danh sách **token và position** thật trong response. Không đoán rằng asciifolding xử lý mọi ký tự tiếng Việt như mong muốn. Bộ test cần có dấu/không dấu, Unicode combining marks, chữ **đ**, tên riêng và từ ghép.
+Inspect actual **tokens and positions** in the response rather than assuming asciifolding handles all Vietnamese characters as intended. Test accented/unaccented variants, Unicode combining marks, **đ**, proper names, and compound words.
 
-### 3.2. match: full-text trên một field
+### 3.2. `match`: Full-Text Search on a Single Field
 
 ~~~json
 {
@@ -202,9 +202,9 @@ Kiểm tra danh sách **token và position** thật trong response. Không đoá
 }
 ~~~
 
-**match** phân tích query thành tokens; **operator=and** yêu cầu các tokens sau phân tích thỏa semantics AND, **không** yêu cầu chúng đứng cạnh nhau. **operator=or** thường cho nhiều kết quả hơn; lựa chọn cần đánh giá precision/recall theo nhu cầu thật.
+`match` analyzes the query into tokens; `operator=and` requires every analyzed token to match under AND semantics, **without requiring them to be adjacent**. `operator=or` typically broadens recall; balance precision and recall for real requirements.
 
-### 3.3. match_phrase: quan tâm thứ tự và khoảng cách
+### 3.3. `match_phrase`: Caring About Order and Proximity
 
 ~~~json
 {
@@ -219,9 +219,9 @@ Kiểm tra danh sách **token và position** thật trong response. Không đoá
 }
 ~~~
 
-**match_phrase** dùng vị trí/thứ tự các tokens đã phân tích; **không phải so khớp raw byte string**. **slop** quy định mức chênh lệch vị trí được phép theo semantics query. Nếu người dùng gõ từ khóa tự do, dùng phrase cứng cho mọi trường hợp có thể làm mất nhiều kết quả đúng.
+`match_phrase` checks analyzed token positions and order, **not raw byte-string matching**. `slop` permits positional gaps per query semantics. For free-form user keywords, enforcing strict phrases everywhere can exclude valid matches.
 
-### 3.4. multi_match: nhiều field, nhiều trọng số
+### 3.4. `multi_match`: Multiple Fields with Weights
 
 ~~~json
 {
@@ -236,27 +236,27 @@ Kiểm tra danh sách **token và position** thật trong response. Không đoá
 }
 ~~~
 
-**title^4** tăng trọng số tiêu đề trong cơ chế relevance; **description** thường đóng góp ít hơn. Không cho client tự gửi tên field hay mức boost bất kỳ; code Java nên chọn các fields đã được duyệt. Các kiểu **best_fields, most_fields, cross_fields, phrase** có semantics khác nhau, không chỉ là các cách viết để “thêm điểm” giống nhau.
+`title^4` boosts title relevance relative to `description`. Never let clients supply arbitrary field names or boosts; Java code selects approved fields. Types such as **best_fields, most_fields, cross_fields, and phrase** behave differently, not merely as identical ways to "sum scores."
 
-### 3.5. _score không phải xác suất
+### 3.5. `_score` Is Not a Probability
 
-Engine có thể dùng thuật toán như **BM25**. Điểm **_score=7.8 không có nghĩa 78% liên quan**; nó phụ thuộc query, field, thống kê token và cấu hình index. Không so sánh score từ các query khác nhau như đại lượng cố định, cũng không chọn một ngưỡng score cho mọi request khi chưa đo. Nếu hai documents cùng score, cần tie-breaker khi phân trang.
+Engines commonly use algorithms like **BM25**. `_score=7.8` **does not mean 78% relevant**; it depends on query, fields, corpus token statistics, and index settings. Never compare raw scores across distinct queries as fixed scales, nor set universal score cutoffs without measurement. When documents tie on score, supply a deterministic tie-breaker for pagination.
 
-## 4. Exact filter: term, terms, range và exists
+## 4. Exact Filters: term, terms, range, and exists
 
-Full-text match xác định document liên quan đến câu hỏi, còn **tenant, trạng thái xuất bản và các lựa chọn bắt buộc** phải được thể hiện dưới dạng bộ lọc chính xác. **bool.filter** không đóng góp relevance score, phù hợp với điều kiện “phải đúng, không cần tăng điểm”.
+Full-text matching scores content relevance, whereas **tenant, publication status, and mandatory selections** belong in exact filters. **bool.filter** contributes nothing to relevance score, fitting "must match, no scoring needed."
 
-| Điều kiện | Query phù hợp | Ví dụ |
+| Condition | Appropriate Query | Example |
 | --- | --- | --- |
-| Tenant đã được cấp quyền | term trên keyword | tenantId=org-42 |
-| Chỉ khóa học đã công bố | term trên keyword | status=PUBLISHED |
-| Một trong nhiều trình độ | terms trên keyword | BEGINNER hoặc INTERMEDIATE |
-| Tag cụ thể | term trên keyword array | tags=java |
-| Khoảng giá | range trên long | priceCents từ 100000 tới 300000 |
-| Khoảng ngày | range trên date | publishedAt trong tháng 11 |
-| Có ngày công bố | exists | publishedAt |
+| Authorized tenant | `term` on `keyword` | `tenantId=org-42` |
+| Published courses only | `term` on `keyword` | `status=PUBLISHED` |
+| One of several levels | `terms` on `keyword` | `BEGINNER` or `INTERMEDIATE` |
+| Specific tag | `term` on `keyword` array | `tags=java` |
+| Price range | `range` on `long` | `priceCents` 100,000 to 300,000 |
+| Date range | `range` on `date` | `publishedAt` in November |
+| Has publish date | `exists` | `publishedAt` |
 
-### 4.1. term và terms: không giống match
+### 4.1. `term` and `terms` Differ from `match`
 
 ~~~json
 {
@@ -274,9 +274,9 @@ Full-text match xác định document liên quan đến câu hỏi, còn **tenan
 }
 ~~~
 
-**term** tìm giá trị chính xác theo semantics đã index, thường dùng cho keyword, numeric hoặc boolean. **terms** diễn tả một trong nhiều giá trị; backend phải kiểm tra danh sách có số lượng và nội dung cho phép. Không dùng term trên **title:text** rồi kỳ vọng nó tự tokenize giống match. Với keyword thường **phân biệt hoa/thường** nếu không có normalizer hoặc cơ chế chuẩn hóa phù hợp; hãy thống nhất enum code ở writer/query.
+`term` matches exact indexed values, suited to `keyword`, numeric, or boolean fields. `terms` expresses set membership; the backend must bound list size and contents. Never run `term` on `title: text` expecting `match`-style tokenization. Keywords are normally **case-sensitive** unless normalized; standardize enum codes across writers and queries.
 
-### 4.2. range: ngày và số có quy tắc
+### 4.2. `range`: Date and Numeric Rules
 
 ~~~json
 {
@@ -289,7 +289,7 @@ Full-text match xác định document liên quan đến câu hỏi, còn **tenan
 }
 ~~~
 
-**gte** là cận dưới gồm điểm đầu, **lt** là cận trên không gồm điểm cuối, phù hợp biểu diễn **[start, end)** qua ranh giới ngày/tháng. Nếu UI nhập ngày theo **Asia/Ho_Chi_Minh**, service cần tính đầu ngày và đầu ngày kế tiếp trong timezone đó rồi chuyển thành Instant để query; không biến một date địa phương thành timestamp UTC cùng số giờ mà không chuyển timezone.
+`gte` is an inclusive lower bound and `lt` an exclusive upper bound, cleanly representing **[start, end)** across day/month boundaries. If the UI picks dates in **Asia/Ho_Chi_Minh**, compute start-of-day and start-of-next-day in that timezone before converting to UTC `Instant`—never strip timezone offsets and label local midnight as UTC.
 
 ~~~json
 {
@@ -302,9 +302,9 @@ Full-text match xác định document liên quan đến câu hỏi, còn **tenan
 }
 ~~~
 
-Với giá tiền, lưu ở đơn vị nhỏ nguyên, ví dụ **priceCents**, để tránh sort/lọc bằng chuỗi hoặc floating-point khi nghiệp vụ cần độ chính xác. Giá trong search index chỉ là bản sao phục vụ UI; tại bước thanh toán phải kiểm tra nguồn có thẩm quyền.
+Store prices as minor integer units (`priceCents`) to avoid string sorting or floating-point rounding bugs. Index prices are only display copies; checkout must validate against the authoritative source.
 
-### 4.3. exists, null và missing
+### 4.3. `exists`, Nulls, and Missing Fields
 
 ~~~json
 {
@@ -314,15 +314,15 @@ Với giá tiền, lưu ở đơn vị nhỏ nguyên, ví dụ **priceCents**, �
 }
 ~~~
 
-**exists** trả document có giá trị đã được index theo mapping/semantics của engine, không nhất thiết đồng nghĩa source JSON có chứa một key. Null, chuỗi bị ignore_above, ignore_malformed, index:false hoặc cấu hình riêng có thể ảnh hưởng. Không suy rằng exists tự xác định “đã xuất bản”; **status=PUBLISHED** và các điều kiện quyền vẫn bắt buộc.
+`exists` returns documents holding an indexed value per mapping semantics, which does not automatically mean the source JSON lacked a key. Nulls, `ignore_above`, `ignore_malformed`, `index: false`, and engine settings all influence it. Never treat `exists(publishedAt)` as proof a course is published—`status=PUBLISHED` and authorization checks remain mandatory.
 
-### 4.4. Filter context có luôn nhanh hơn query context?
+### 4.4. Is Filter Context Always Faster Than Query Context?
 
-Điều kiện trong **filter context** không tính relevance và có thể được engine tối ưu/caching trong một số tình huống. Tuy nhiên, nó không bảo đảm mọi filter được cache hoặc luôn rẻ. Một filter **terms** khổng lồ hay **range** ít chọn lọc vẫn có thể đắt. Chọn filter trước hết vì **ngữ nghĩa bắt buộc không tính điểm**, rồi kiểm chứng bằng profiling và load tests.
+Clauses in **filter context** skip scoring and are eligible for engine bitset caching in many scenarios. However, caching is not guaranteed for every filter, and huge `terms` lists or low-selectivity `range` filters can still be costly. Choose `filter` first for **non-scoring mandatory semantics**, then verify performance with profiling and load tests.
 
-## 5. Bool query: ghép full-text và exact filters đúng cách
+## 5. Bool Query: Combining Full-Text and Exact Filters Properly
 
-Đây là cấu trúc trung tâm cho một API search nhiều tiêu chí:
+Core query shape for a multi-criteria search API:
 
 ~~~http
 POST /courses_v1/_search
@@ -378,36 +378,36 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là một **request hoàn chỉnh**. Nếu search API sử dụng alias như **courses_read**, đổi path sang alias đã tạo và kiểm chứng nó trỏ tới đúng index mapping. Số lượng và thứ tự sort có ý nghĩa: relevance trước, ngày công bố dùng khi điểm tương đương, courseId làm tie-breaker.
+This is a **complete search request**. When querying via an alias like `courses_read`, point the path at that alias and confirm it resolves to the intended mapping. Sort ordering matters: relevance first, publication date for equal scores, and `courseId` as tie-breaker.
 
-**Giải nghĩa từng thành phần:**
+**Breakdown of each component:**
 
-| Thành phần | Tác dụng | Không nên hiểu thành |
+| Component | Effect | Must Not Be Mistaken For |
 | --- | --- | --- |
-| **must: multi_match** | Điều kiện full-text và điểm relevance | Một so sánh chuỗi exact |
-| **filter: tenantId** | Ranh giới dữ liệu đã được cấp quyền | Cơ chế xác thực người dùng |
-| **filter: status** | Chỉ document PUBLISHED | Bằng chứng source vẫn PUBLISHED ngay hiện tại |
-| **filter: level/language/date** | Lọc đúng facet/range | Tăng điểm relevance |
-| **sort: _score DESC** | Sắp theo độ liên quan | Một phần trăm chất lượng |
-| **sort: publishedAt DESC** | Ưu tiên mới hơn khi _score bằng nhau | Luôn ưu tiên mới hơn bất kể relevance |
-| **sort: courseId ASC** | Tie-breaker trong một tenant | Global uniqueness không phụ thuộc tenant |
-| **size: 20** | Số hit trả ở response | Giới hạn toàn bộ công việc nội bộ là 20 docs |
-| **_source** | Chỉ lấy các trường hiển thị | Chính sách quyền field đầy đủ |
+| **must: multi_match** | Full-text criteria and relevance scoring | Exact string equality |
+| **filter: tenantId** | Authorized tenant boundary | User authentication |
+| **filter: status** | Only PUBLISHED documents in index | Proof source is still PUBLISHED right now |
+| **filter: level/language/date** | Exact facet/range filters | Relevance score boosts |
+| **sort: _score DESC** | Order by relevance | Quality percentage |
+| **sort: publishedAt DESC** | Prefer newer when `_score` ties | Always newest regardless of relevance |
+| **sort: courseId ASC** | Deterministic tie-breaker within tenant | Global uniqueness across tenants |
+| **size: 20** | Response hit cap | Total internal work bounded to 20 docs |
+| **_source** | Restricts returned fields | Full field-level security policy |
 
-### 5.1. bool.must, filter, should và must_not
+### 5.1. `bool.must`, `filter`, `should`, and `must_not`
 
-| Clause | Cần match? | Đóng góp score? | Trường hợp thường gặp |
+| Clause | Must Match? | Affects Score? | Typical Use |
 | --- | --- | --- | --- |
-| **must** | Có | Có trong query context | Full-text match |
-| **filter** | Có | Không | Tenant/status/level/date |
-| **should** | Phụ thuộc minimum_should_match | Có khi ở query context | Ưu tiên khóa học có tag khớp |
-| **must_not** | Document không được match clause đó | Không | Loại bản ghi bị cấm/ẩn theo quy tắc đã duyệt |
+| **must** | Yes | Yes (query context) | Full-text match |
+| **filter** | Yes | No | Tenant/status/level/date |
+| **should** | Depends on `minimum_should_match` | Yes when in query context | Prefer courses with matching tag |
+| **must_not** | Document must not match clause | No | Exclude approved banned/hidden entries |
 
-Một chi tiết dễ sai: khi bool query **có must hoặc filter**, những **should** đơn lẻ thường có **minimum_should_match mặc định bằng 0**; nghĩa là chúng chỉ tăng điểm, không nhất thiết bắt buộc. Với bool query **chỉ có should** và không có must/filter, mặc định thường yêu cầu ít nhất một should. Nếu nghiệp vụ bắt buộc một trong hai điều kiện, hãy đặt **minimum_should_match** rõ ràng.
+A subtle rule: when a `bool` query **contains `must` or `filter`**, `should` clauses default to **`minimum_should_match = 0`**—meaning they only boost score and are not required. When a `bool` query has **only `should`** and no `must`/`filter`, at least one `should` is normally required. Always set `minimum_should_match` explicitly if business logic demands it.
 
-### 5.2. should để boost kết quả chứ không mở rộng quyền
+### 5.2. Using `should` to Boost Without Widening Permissions
 
-Ví dụ ưu tiên document có tag **security**, vẫn chỉ tìm trong tenant và trạng thái công khai:
+Boosting documents tagged `security` while keeping tenant and public status strict:
 
 ~~~json
 {
@@ -436,9 +436,9 @@ Ví dụ ưu tiên document có tag **security**, vẫn chỉ tìm trong tenant 
 }
 ~~~
 
-**tags** là keyword array; term boost tăng điểm khi tag khớp nhưng không tự cho phép PRIVATE course xuất hiện vì hai filters vẫn bắt buộc. Không đặt tenantId vào **should** nếu tenant là ranh giới phải luôn giữ: điều đó có thể làm lộ document khác tenant khi minimum_should_match không ép đủ.
+`tags` is a `keyword` array; the `should` boost raises matching items without ever letting PRIVATE courses leak through, because both `filter` clauses stay mandatory. Never put `tenantId` inside `should` when tenant isolation is mandatory—if `minimum_should_match` fails to require it, cross-tenant data leaks.
 
-### 5.3. must_not không thay authorization
+### 5.3. `must_not` Does Not Replace Authorization
 
 ~~~json
 {
@@ -454,11 +454,11 @@ Ví dụ ưu tiên document có tag **security**, vẫn chỉ tìm trong tenant 
 }
 ~~~
 
-Đây là **một object bool query** dùng trong field query, không phải request độc lập. Nếu một tag bảo mật chưa được index hoặc một event PRIVATE chưa được đồng bộ, must_not không thể bảo vệ tuyệt đối quyền nội dung. Business authorization phải được xác nhận ở entrypoint và tại nguồn có thẩm quyền cho các hành động nhạy cảm.
+This is **a `bool` query object** placed inside `query`, not a standalone request. If a restriction tag has not been indexed yet or a PRIVATE update is still lagging, `must_not` alone cannot enforce security. Verify business authorization at entrypoints and at the authoritative source for sensitive actions.
 
-### 5.4. Khi query text rỗng, đừng tạo match mơ hồ
+### 5.4. When Search Text Is Empty, Avoid Ambiguous `match` Queries
 
-Nếu UI không gửi q hoặc q chỉ toàn khoảng trắng, adapter nên chọn query **match_all trong phạm vi filters** và sắp theo ngày hoặc cấu hình khám phá mặc định. Không nhận q rỗng rồi kỳ vọng multi_match luôn trả hành vi người dùng mong muốn.
+If the UI sends no `q` or only whitespace, switch to **`match_all` within filters** sorted by date or default discovery order—never feed blank strings into `multi_match` expecting intuitive behavior.
 
 ~~~json
 {
@@ -481,21 +481,21 @@ Nếu UI không gửi q hoặc q chỉ toàn khoảng trắng, adapter nên ch�
 }
 ~~~
 
-Với truy vấn không có text, xếp theo **_score** không mang nhiều ý nghĩa; thay bằng ngày/mức phổ biến theo contract của UI.
+Without query text, sorting by `_score` is meaningless; use date or popularity per UI contract.
 
-## 6. Chọn sort theo mục tiêu sản phẩm
+## 6. Choosing Sorting Based on Product Goals
 
-Cùng một tập filters nhưng ba cách sort sẽ tạo trải nghiệm khác nhau:
+With identical filters, different sort orders serve different user goals:
 
-| UI sort | DSL sort | Khi phù hợp |
+| UI Sort | DSL Sort | When Suitable |
 | --- | --- | --- |
-| **RELEVANCE** | _score DESC, publishedAt DESC, courseId ASC | Có query text thực |
-| **NEWEST** | publishedAt DESC, courseId ASC | Khám phá nội dung mới |
-| **PRICE_LOW_TO_HIGH** | priceCents ASC, courseId ASC | Người mua so giá |
-| **POPULARITY** | popularity DESC, courseId ASC | Gợi ý phổ biến |
-| **TITLE_A_TO_Z** | title.raw ASC, courseId ASC | Danh sách chữ cái theo exact keyword |
+| **RELEVANCE** | `_score DESC, publishedAt DESC, courseId ASC` | Real text query present |
+| **NEWEST** | `publishedAt DESC, courseId ASC` | Browsing latest releases |
+| **PRICE_LOW_TO_HIGH** | `priceCents ASC, courseId ASC` | Price comparison |
+| **POPULARITY** | `popularity DESC, courseId ASC` | Trending discovery |
+| **TITLE_A_TO_Z** | `title.raw ASC, courseId ASC` | Alphabetical list by exact keyword |
 
-### 6.1. Sort theo relevance
+### 6.1. Relevance Sort
 
 ~~~json
 {
@@ -507,9 +507,9 @@ Cùng một tập filters nhưng ba cách sort sẽ tạo trải nghiệm khác 
 }
 ~~~
 
-Khi sort bằng _score, bạn đang chọn thứ tự theo mức liên quan của query. **_score có thể khác giữa index versions hoặc sau thay đổi analyzer**, nên không lưu nó làm một dữ liệu nghiệp vụ lâu dài. Để quan sát cải thiện relevance, nên đánh giá trên cùng bộ truy vấn và tập documents có nhãn đánh giá.
+Sorting by `_score` orders hits by query relevance. **`_score` shifts across index versions and analyzer changes**, so never persist it as durable business data. Measure ranking improvements against fixed query sets and labeled ground truth.
 
-### 6.2. Sort ngày, giá và field keyword
+### 6.2. Date, Price, and Keyword Field Sorting
 
 ~~~json
 {
@@ -538,21 +538,21 @@ Khi sort bằng _score, bạn đang chọn thứ tự theo mức liên quan củ
 }
 ~~~
 
-**title.raw** sắp theo giá trị keyword đã index, **không mặc nhiên là thứ tự từ điển đúng ngôn ngữ Việt**. Nếu UI cần thứ tự chữ cái theo locale (dấu, hoa/thường, đ), hãy thiết kế normalization/collation riêng hoặc một sort key đã tính theo quy tắc sản phẩm, sau đó kiểm thử kỹ; không suy rằng lowercase/asciifolding trên text field thay thế collation.
+`title.raw` sorts by indexed keyword values, **not Vietnamese linguistic collation**. If the UI expects locale-accurate alphabetical sorting (diacritics, case, `đ`), build a dedicated normalization/collation sort key per product rules and test it thoroughly—do not assume `lowercase`/`asciifolding` on `text` provides collation.
 
-### 6.3. Nếu sort theo field khác, điểm _score còn được tính không?
+### 6.3. When Sorting by Another Field, Is `_score` Still Computed?
 
-Khi sort chỉ theo field, engine có thể không tính/không trả _score giống khi sort relevance, tùy query và cấu hình như **track_scores**. API không nên suy rằng mọi hit đều có score số hợp lệ; **_score có thể null**. Nếu UI muốn vừa sort theo giá, vừa hiển thị điểm relevance, cần đánh giá **track_scores** và chi phí.
+When sorting purely by fields, the engine may skip computing `_score` unless options like `track_scores` are enabled. API code must never assume every hit has a numeric score; **`_score` may be `null`**. If the UI sorts by price yet also displays relevance scores, evaluate `track_scores` and its overhead.
 
-### 6.4. Không dùng raw sort expression từ HTTP
+### 6.4. Never Accept Raw Sort Expressions Over HTTP
 
-Một request như **sort=PRICE_LOW_TO_HIGH** nên được parse thành enum rồi chọn field/hướng sort **do backend khai báo**. Không chèn chuỗi sortField từ người dùng vào JSON DSL hay cho client tự gửi script sort. Nếu field không được index/không có doc values phù hợp, phải sửa schema/query contract, không bật fielddata hoặc runtime script không kiểm soát chỉ để tránh lỗi.
+A query parameter such as `sort=PRICE_LOW_TO_HIGH` should parse into a backend enum selecting **server-declared sort fields and directions**. Never splice client-provided `sortField` strings or scripts into JSON DSL. If a field lacks `doc_values` or proper mapping, fix the schema/query contract rather than enabling `fielddata` or unguarded runtime scripts.
 
-## 7. Missing fields, giá trị đa trị và thứ tự xác định
+## 7. Missing Fields, Multi-Valued Fields, and Deterministic Ordering
 
-### 7.1. Missing giá trị
+### 7.1. Missing Values
 
-Một số khóa học cũ chưa có **publishedAt**. Nếu sort không định nghĩa missing, vị trí của chúng có thể gây ngạc nhiên hoặc khác với contract UI. Chọn tường minh:
+Older courses may lack `publishedAt`. Without an explicit `missing` policy, their placement can surprise users or break UI expectations. Specify explicitly:
 
 ~~~json
 {
@@ -563,11 +563,11 @@ Một số khóa học cũ chưa có **publishedAt**. Nếu sort không định 
 }
 ~~~
 
-**_last** đưa giá trị thiếu về cuối theo lựa chọn trên. Nếu nghiệp vụ yêu cầu những khóa học chưa published **không bao giờ được xuất hiện**, phải dùng filter **status=PUBLISHED** và bảo đảm projection đúng, không dùng sort missing để che lỗi visibility.
+`_last` places missing values at the end. If unpublished courses must **never appear at all**, enforce `status=PUBLISHED` filtering and clean projections rather than hiding visibility bugs via `missing`.
 
-### 7.2. Giá trị nhiều phần tử
+### 7.2. Multi-Valued Fields
 
-Nếu document có **pricesByRegion** dạng mảng số hoặc **ratings** nhiều giá trị và bạn sort trực tiếp theo field multi-valued, engine cần một **sort mode** như min/max/avg theo kiểu field và khả năng version. Ví dụ:
+If a document holds numeric arrays like `pricesByRegion` or `ratings`, sorting directly requires a **sort mode** (`min`, `max`, `avg`) compatible with the field type and engine version:
 
 ~~~json
 {
@@ -583,28 +583,28 @@ Nếu document có **pricesByRegion** dạng mảng số hoặc **ratings** nhi�
 }
 ~~~
 
-Đây là **fragment minh họa** chỉ phù hợp nếu field ratings có mapping kiểu số tương ứng; không áp cho document ví dụ đầu bài nếu nó chưa có field. **mode=max** lấy giá trị lớn nhất trong mảng cho sorting, không đồng nghĩa rating tổng hợp do domain định nghĩa. Trong một số trường hợp nên tính và index sẵn **ratingSummary** thay vì dựa vào mảng lớn và sort mode.
+This **illustrative fragment** assumes `ratings` is mapped numerically; it does not apply to the earlier document lacking `ratings`. `mode=max` picks the highest array element for sorting, not a domain-computed aggregate rating. Often precomputing and indexing `ratingSummary` is cleaner than sorting over large arrays.
 
-### 7.3. Nested sort không giống sort trên object array
+### 7.3. Nested Sorting Differs from Object Array Sorting
 
-Với mảng objects lồng nhau, nếu cần sort dựa trên điểm của instructor thuộc đúng role/tenant, phải xác định mapping **nested** và cấu hình nested sort/filter tương ứng; không chỉ viết **instructors.rating** như một field phẳng rồi kỳ vọng quan hệ giữa các object còn nguyên.
+For arrays of instructor objects, sorting by an instructor's rating matching a specific role/tenant requires **`nested` mapping** plus nested sort/filter clauses—never write flat `instructors.rating` expecting element coupling to hold.
 
-### 7.4. Vì sao cần tie-breaker?
+### 7.4. Why Tie-Breakers Are Essential
 
-Giả sử hai course đều:
+Suppose two courses share:
 
 ~~~text
 _score      = 4.87
 publishedAt = 2026-11-29T09:00:00Z
 ~~~
 
-Nếu chỉ sort theo hai trường trên, thứ tự giữa chúng có thể phụ thuộc shard/segment và thay đổi giữa các request. Thêm **courseId:keyword** làm khóa cuối cho thứ tự xác định trong một tenant. Nếu tìm qua nhiều tenant được cấp quyền và courseId có thể trùng, cần một **global sortable document key** riêng đã được index (ví dụ tenantCourseKey:keyword) làm tie-breaker.
+Sorting solely on those two fields leaves their relative order dependent on shard/segment internals and subject to flipping between requests. Append `courseId: keyword` for deterministic ordering within one tenant. When querying across multiple authorized tenants where `courseId` can collide, use an indexed **globally unique sortable key** (e.g., `tenantCourseKey: keyword`) as the tie-breaker.
 
-**Tie-breaker không tạo snapshot bất biến.** Khi document được thêm, xóa hoặc điểm relevance thay đổi giữa các trang, kết quả vẫn có thể dịch chuyển. Pagination cần một chiến lược riêng.
+**Tie-breakers do not freeze a live index.** Added, deleted, or re-scored documents can still shift pages—pagination stability needs its own mechanism.
 
-## 8. Phân trang: from/size, search_after và PIT
+## 8. Pagination: `from/size`, `search_after`, and PIT
 
-Khi UI chỉ đọc vài trang đầu, có thể dùng **from + size**:
+When users browse only the first few pages, `from + size` works well:
 
 ~~~json
 {
@@ -625,11 +625,11 @@ Khi UI chỉ đọc vài trang đầu, có thể dùng **from + size**:
 }
 ~~~
 
-Đây là trang có offset 20, kích thước 20. Engine thường phải xử lý các kết quả trước vị trí offset, nên **deep pagination có thể tốn CPU/heap**. Elasticsearch/OpenSearch có giới hạn cửa sổ kết quả như **index.max_result_window** theo cấu hình; không mặc định UI nhảy trang thứ 1000 bằng from+size sẽ chạy nhanh hoặc được phép.
+This requests offset 20, size 20. Because the engine must track prior hits up to the offset across shards, **deep pagination costs CPU and heap**. Elasticsearch/OpenSearch enforce configurable limits like `index.max_result_window`; never assume jumping to page 1,000 with `from+size` is fast or permitted.
 
-### 8.1. search_after dựa trên sort của hit cuối
+### 8.1. `search_after` Resumes from the Last Hit's Sort Values
 
-Giả sử response hit cuối có:
+Suppose the last hit in a response is:
 
 ~~~json
 {
@@ -646,9 +646,9 @@ Giả sử response hit cuối có:
 }
 ~~~
 
-**Mảng sort trong response chỉ là minh họa kiểu số và chuỗi**; mỗi server/format có thể trả giá trị sort ngày khác nhau. Không tự dựng sort array từ _source bằng cách đoán milliseconds, timezone hoặc normalizer.
+**This `sort` array merely illustrates numeric and string representations**; servers/formats return date sort values in various encodings. Never fabricate `search_after` arrays by guessing epochs, timezones, or normalizers from `_source`.
 
-Request trang sau:
+Next-page request:
 
 ~~~json
 {
@@ -672,49 +672,49 @@ Request trang sau:
 }
 ~~~
 
-**search_after** phải được gửi kèm cùng query/filter/sort, với đúng số phần tử, thứ tự và kiểu giá trị như response sort của hit cuối. Không cho client thay giá trị để nhảy sang tenant khác hoặc lấy tài liệu bị ẩn. Nếu request ban đầu sort theo **_score, publishedAt, courseId**, continuation cũng phải chứa **cả ba** giá trị sort do engine trả về.
+Send `search_after` with the **exact same query, filters, and sort**, matching the count, order, and types returned in `hit.sort`. Never let clients tamper with values to cross tenants or expose hidden items. If the first page sorted by `_score, publishedAt, courseId`, continuation must pass **all three** returned sort values.
 
-### 8.2. Vì sao cần Point in Time (PIT)?
+### 8.2. Why Point in Time (PIT) Matters
 
-Khi index đang cập nhật liên tục, hai request search có thể quan sát những trạng thái khác nhau. Một document đổi title có thể thay score; một course mới được xuất bản có thể chen vào đầu danh sách. **Tie-breaker và search_after không tự bảo đảm snapshot**.
+On an actively updated index, consecutive search requests see different index states: a title edit changes `_score`, or a new course inserts ahead of page 1. **Tie-breakers and `search_after` alone do not guarantee snapshot stability.**
 
-PIT, khi sản phẩm/phiên bản hỗ trợ, giúp các trang search tham chiếu một góc nhìn index nhất quán trong **thời hạn keep_alive**. Cách dùng khái niệm:
+PIT, where supported, lets paginated searches read one consistent index view for its **`keep_alive` duration**. Conceptual flow:
 
 ~~~text
-1. Mở PIT cho index/alias được phép.
-2. Query trang đầu với PIT + sort đã duyệt.
-3. Lấy sort values từ hit cuối.
-4. Query trang tiếp cùng PIT (hoặc PIT ID mới nhất nếu API trả lại).
-5. Gia hạn/đóng PIT theo hợp đồng; hết hạn thì token không dùng được.
+1. Open PIT on permitted index/alias.
+2. Query first page with PIT + approved sort.
+3. Extract sort values from the last hit.
+4. Query next page using the same PIT (or updated PIT ID returned by API).
+5. Extend/close PIT per contract; expired tokens fail explicitly.
 ~~~
 
-**PIT không phải transaction snapshot liên cơ sở dữ liệu** với MongoDB/Cassandra. Trong search engine, PIT tiêu thụ tài nguyên nên không giữ vô hạn. Cú pháp endpoint, PIT ID và cách dùng tie-breaker như **_shard_doc** tùy Elasticsearch/OpenSearch và phiên bản; khi dùng thật phải kiểm tra tài liệu/API tương thích. Nếu PIT không được hỗ trợ hoặc không đủ hiệu năng, cần một chiến lược consistency/pagination khác có giới hạn rõ.
+**PIT is not a cross-database transactional snapshot** with MongoDB or Cassandra. It consumes cluster resources and must not stay open indefinitely. Exact endpoints, PIT IDs, and implicit tie-breakers like `_shard_doc` depend on Elasticsearch/OpenSearch versions—verify against target documentation. Where PIT is unavailable or too costly, define bounded pagination consistency contracts.
 
-### 8.3. Continuation token HTTP cần gắn với query contract
+### 8.3. HTTP Continuation Tokens Must Bind to the Query Contract
 
-Một token cho ứng dụng thường chứa hoặc tham chiếu:
+An application cursor token typically encodes or references:
 
-- Tenant đã qua authorization, visibility scope và user/group constraints.
-- Query text đã chuẩn hóa cùng level/language/range/tags.
-- **Sort mode**, pageSize và mảng sort values.
-- Alias/index version và PIT identifier nếu sử dụng.
-- Hạn dùng, chữ ký chống sửa hoặc state lưu server-side.
+- Authorized tenant, visibility scope, and user/group constraints.
+- Normalized query text plus level/language/range/tags.
+- **Sort mode**, `pageSize`, and sort values array.
+- Alias/index version and PIT ID if used.
+- Expiration, tamper-proof signature, or server-side stored state.
 
-Không coi raw sort values hay PIT ID là chứng chỉ cấp quyền. Mỗi request trang tiếp vẫn phải kiểm tra user/tenant. Khi token bị thay đổi, hết hạn hoặc không khớp query, trả validation error thích hợp; không lặng lẽ bỏ token rồi trả trang đầu khiến client hiểu sai.
+Never treat raw sort arrays or PIT IDs as authorization proofs. Re-verify user/tenant permissions on every page request. Reject tampered, expired, or mismatched tokens with a clear validation error—never silently drop the token and return page 1.
 
-### 8.4. Total hits không phải lúc nào là con số chính xác
+### 8.4. Total Hits Are Not Always Exact
 
-Trong response, **hits.total** có thể có trường **value** và **relation** như **eq** hoặc **gte** tùy cấu hình/phiên bản. Không hiển thị “chính xác 10.000 khóa học” nếu response biểu diễn một ngưỡng tối thiểu. Nếu UI cần tổng số chính xác, xem **track_total_hits=true** và chi phí; nếu chỉ cần biết còn trang sau thì có thể thiết kế cách trả khác phù hợp.
+In responses, `hits.total` may include `value` and `relation` (`eq` or `gte`) depending on config/version. Never display "Exactly 10,000 courses" when `relation` is `gte`. When exact counts are mandatory, evaluate `track_total_hits=true` and its cost; when only "next page available" is needed, adjust API semantics accordingly.
 
-## 9. Facet và post_filter: cùng một query có thể có hai tập kết quả
+## 9. Facets and `post_filter`: Two Result Sets in One Query
 
-UI vừa hiển thị danh sách sau lọc tag, vừa muốn đếm số course theo mọi tag để người dùng chuyển lựa chọn. Cần phân biệt:
+A UI may show products filtered by a selected tag while still displaying facet counts across all tags so users can switch selections. Distinguish:
 
-- **query.filter**: những ràng buộc ảnh hưởng cả hits và aggregations, ví dụ tenant, status, text query, quyền.
-- **post_filter**: lọc hits sau giai đoạn aggregations theo semantics của engine; dùng có chủ ý khi facet counts cần tính trước một lựa chọn UI cụ thể.
-- **aggregation filter**: chủ động xác định tập documents được đếm cho từng facet.
+- **`query.filter`**: constraints governing **both hits and aggregations**, such as tenant, status, text query, and permissions.
+- **`post_filter`**: filters hits **after aggregations run** per engine semantics, useful when facet counts intentionally exclude a UI-selected facet filter.
+- **aggregation filters**: explicitly scope which documents each facet counts.
 
-### 9.1. Ví dụ facets theo level, có chọn tag cho hits
+### 9.1. Example Level Facets with Tag `post_filter` on Hits
 
 ~~~json
 {
@@ -748,28 +748,28 @@ UI vừa hiển thị danh sách sau lọc tag, vừa muốn đếm số course 
 }
 ~~~
 
-Trong ví dụ này, **hits** chỉ gồm tag security sau post_filter; **aggregation levels** được tính trong tập match query và tenant/status, không chỉ các hits cuối đã chọn tag. Đây có thể là điều UI cần để hiển thị các lựa chọn facet rộng hơn, nhưng nếu UI kỳ vọng counts của chính tập hits đã lọc security, phải đặt điều kiện tags vào **query.filter** hoặc aggregation tương ứng.
+Here `hits` contain only items tagged `security`, while `levels` counts across all items matching `java`, tenant, and status. If the UI expects facet counts reflecting only the `security`-filtered hits, put the `tags` filter inside **`query.filter`** instead.
 
-**Tuyệt đối không đưa tenant/visibility chỉ vào post_filter khi muốn bảo vệ aggregations.** Facets/counts có thể tiết lộ sự tồn tại dữ liệu tenant khác ngay cả khi hits đã được lọc. Quy tắc quyền phải nằm trong tập dữ liệu áp cho **toàn bộ search và mọi aggregation**.
+**Never place tenant or visibility filters only in `post_filter`.** Aggregations would leak existence and counts of restricted/cross-tenant data even though hits were filtered. Security boundaries must govern **both hits and every aggregation**.
 
-### 9.2. Aggregation không phải một database GROUP BY không giới hạn
+### 9.2. Aggregations Are Not Unbounded `GROUP BY`
 
-terms aggregation trên một field keyword cardinality cao có thể tiêu tốn memory/CPU; **size=10** giới hạn số buckets trả theo cấu hình, không biến một aggregation phức tạp thành miễn phí. Nếu muốn phân trang qua nhiều unique values, cân nhắc **composite aggregation** khi được hỗ trợ và biết continuation semantics. Với thống kê kế toán/chính xác cao từ nguồn giao dịch, index tìm kiếm không tự là authority khi có indexing lag.
+`terms` aggregations on high-cardinality keyword fields consume significant memory and CPU; `size=10` caps returned buckets rather than making complex aggregations free. To paginate across many unique buckets, use **`composite` aggregations** where supported. For high-precision accounting aggregates, a lagging search index is not authoritative.
 
-### 9.3. Nested aggregation phải phản ánh mapping
+### 9.3. Nested Aggregations Must Match Mappings
 
-Nếu một course chứa mảng objects instructor và query cần đếm instructor thuộc cùng role/tenant, dùng mapping **nested** với nested query/aggregation phù hợp. Với object array thông thường, điều kiện từ các object khác nhau có thể bị trộn; đây là lỗi semantics không thể sửa chỉ bằng thêm filter.
+To count instructors per role/tenant within nested course arrays, use **`nested` mapping** with nested queries/aggregations. Regular object arrays cross-contaminate fields across elements—a semantic bug filters alone cannot fix.
 
-## 10. Điều chỉnh ranking mà không phá exact filters
+## 10. Tuning Ranking Without Breaking Exact Filters
 
-Không phải mọi khóa học chứa “Java” đều hữu ích như nhau. UI có thể ưu tiên:
+Not every course mentioning "Java" is equally helpful. UIs often prioritize:
 
-- Tiêu đề khớp chính xác/tốt hơn mô tả.
-- Cụm từ nằm cạnh nhau (phrase).
-- Khóa học mới được xuất bản.
-- Khóa học có rating/popularity tốt nhưng không cho phép tín hiệu này lấn hoàn toàn relevance.
+- Title matches over description matches.
+- Exact phrases appearing adjacently.
+- Newly published courses.
+- Higher popularity/ratings, without letting popularity overwhelm text relevance.
 
-### 10.1. Boost phrase như một điều kiện should
+### 10.1. Boosting Phrases as a `should` Clause
 
 ~~~json
 {
@@ -802,55 +802,55 @@ Không phải mọi khóa học chứa “Java” đều hữu ích như nhau. U
 }
 ~~~
 
-**match_phrase trong should chỉ là một tín hiệu tăng điểm** khi bool vẫn có must/filter và không ép minimum_should_match > 0. Nếu sản phẩm yêu cầu chính xác cụm từ, phải đặt điều kiện phrase trong must hoặc một query shape khác, không chỉ tăng boost.
+`match_phrase` inside `should` acts strictly as a **score boost** when `must`/`filter` are present and `minimum_should_match` is 0. If the product requires the exact phrase, put the phrase condition in `must` rather than boosting it in `should`.
 
-### 10.2. Function score và tín hiệu business
+### 10.2. Function Score and Business Signals
 
-Một số triển khai sử dụng **function_score**, field_value_factor, decay theo ngày hoặc boosting khác để thêm popularity/freshness. Đó là một quyết định ranking product có thể hợp lý, nhưng:
+Deployments sometimes use `function_score`, `field_value_factor`, date decay, or custom boosts to fold in popularity or freshness. Handle carefully:
 
-- Phải xét scale/normalization của popularity và ngày.
-- Không để popularity rất lớn khiến nội dung không liên quan chiếm vị trí đầu.
-- Không cho user tự nhập script hoặc hệ số vô hạn.
-- **Tenant/status/visibility filters luôn bắt buộc**, dù ranking đổi.
-- Kiểm thử bằng tập đánh giá relevance có nhãn; theo dõi nDCG@k, precision@k, mức đa dạng và trải nghiệm người học.
+- Normalize and scale popularity and age signals properly.
+- Prevent high popularity from promoting irrelevant courses to rank 1.
+- Never allow user-supplied scripts or unbounded multipliers.
+- **Tenant/status/visibility filters stay mandatory** regardless of ranking tweaks.
+- Validate on labeled relevance evaluation sets, tracking nDCG@k, precision@k, diversity, and learner experience.
 
-Trong hệ thống quy mô nhỏ, bắt đầu bằng **multi_match + boost title + sort** đơn giản thường dễ giải thích và điều chỉnh hơn một công thức xếp hạng phức tạp.
+At smaller scale, simple **`multi_match` + title boosts + sorting** is far easier to reason about and debug than elaborate scoring formulas.
 
-## 11. Hiệu năng: cần đúng mapping, query shape và dữ liệu
+## 11. Performance: Proper Mappings, Query Shapes, and Data
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Investigate |
 | --- | --- |
-| Query trả quá nhiều tài liệu không liên quan | operator=or, analyzer/fuzziness quá rộng, boost chưa phù hợp |
-| Không tìm được câu có dấu/không dấu | Index/search analyzer, mapping, Unicode, chưa reindex |
-| Sort theo title lỗi | Dùng text thay vì keyword sort field, doc values |
-| Query rất chậm khi offset lớn | from/size deep pagination |
-| Facet mất nhiều CPU | Cardinality cao, nhiều buckets, nested aggregation |
-| Range ngày sai | Mapping date, timezone/format và ranh giới [start,end) |
-| Kết quả trang trước/sau trùng | Sort thiếu tie-breaker, index thay đổi không có PIT |
-| Cùng q mà ranking đổi sau deploy | Mapping/analyzer, index stats, boost/query shape thay đổi |
-| Lọc tenant xong vẫn thấy dữ liệu khác | Query builder thiếu filter hoặc source/projection sai, quyền không được kiểm tra |
-| API trả hit stale | CDC/outbox lag, refresh NRT, reindex chưa bắt kịp |
-| Trả payload quá lớn | _source không giới hạn, description dài, pageSize lớn |
+| Too many irrelevant results | `operator=or`, overly broad analyzer/fuzziness, unbalanced boosts |
+| Accented/unaccented mismatch | Index vs. search analyzer mismatch, mapping, Unicode, missing reindex |
+| Title sort fails | Sorting on `text` instead of `keyword` subfield with `doc_values` |
+| Very slow high-offset queries | Deep `from/size` pagination |
+| High-CPU facets | High cardinality, large bucket counts, nested aggregations |
+| Wrong date ranges | `date` mapping, timezone/format mismatch, `[start, end)` bounds |
+| Duplicates across pages | Missing sort tie-breaker, live updates without PIT |
+| Same `q` changes ranking post-deploy | Mapping/analyzer, index stats, or boost/query shape changes |
+| Tenant filter still shows wrong data | Query builder omitted filter, wrong source projection, missing auth check |
+| API returns stale hits | CDC/outbox lag, NRT refresh, incomplete reindex catch-up |
+| Oversized response payloads | Missing `_source` filter, long descriptions, high `pageSize` |
 
-Tính năng **profile/explain** của search engine có thể giúp tìm nguyên nhân kế hoạch và điểm. Dùng trên môi trường kiểm thử hoặc với kiểm soát chặt vì profiling có chi phí. Không suy rằng một query nhanh trên index 30 documents sẽ nhanh trên hàng triệu documents và nhiều shard.
+Engine **profile/explain** APIs pinpoint query execution costs and scoring breakdowns—run them in testing or strictly controlled debugging since profiling adds overhead. Never assume a query fast on 30 local documents scales to millions of documents across multiple shards.
 
-### 11.1. Không dùng wildcard/regex/fuzzy vô hạn để “tăng chất lượng”
+### 11.1. Avoid Unbounded Wildcards, Regexes, and Fuzziness to "Improve Recall"
 
-Wildcard leading, regex phức tạp, fuzziness trên từ rất ngắn và quá nhiều must/should clauses có thể làm tăng query expansion và chi phí. Hãy có query budget: giới hạn độ dài q, số tokens, pageSize, range, loại operator và deadline. Nếu cần autocomplete, cân nhắc schema dành cho search-as-you-type/edge n-gram/suggester tương thích server, không bật wildcard cho mọi request.
+Leading wildcards, complex regexes, fuzziness on short words, and massive `must`/`should` expansions blow up query cost. Enforce query budgets: max `q` length, token count, `pageSize`, date ranges, operators, and deadlines. For autocomplete, use `search_as_you_type`, edge n-grams, or suggesters tailored to your server rather than wildcards on every request.
 
-### 11.2. Filter có làm kết quả luôn chính xác theo source?
+### 11.2. Do Filters Guarantee Source-Accurate Results?
 
-**Không.** Exact filter trên index chỉ chính xác **đối với trạng thái tài liệu đã được index**. Nếu khóa học vừa chuyển từ PUBLISHED sang PRIVATE ở source nhưng event chưa đến search index, bool.filter status=PUBLISHED vẫn có thể trả hit cũ. Tại API cấp quyền truy cập nội dung, phải kiểm tra source hiện hành; với catalogue công khai cần đánh giá SLO indexing lag, projection scope và chính sách fail-closed cho dữ liệu nhạy cảm.
+**No.** Exact filters on the index are accurate **only relative to indexed document state**. If a course changed from PUBLISHED to PRIVATE in the primary source while the event lags, `bool.filter` `status=PUBLISHED` still returns the stale hit. Content-access APIs must verify live source state; public catalogs must set indexing-lag SLOs, limit projection exposure, and fail closed for sensitive data.
 
-## 12. Java: xây Query DSL từ DTO và enum an toàn
+## 12. Java: Building Query DSL Safely from DTOs and Enums
 
-Một API Java không nên nhận nguyên **Query DSL**, **tên index**, **field sort**, **script**, **query_string expression** hoặc một danh sách clauses tùy ý từ HTTP user. Thay vào đó, khai báo hợp đồng:
+A Java API should never accept raw **Query DSL**, **index names**, **sort fields**, **scripts**, **`query_string` expressions**, or arbitrary clauses from HTTP callers. Declare a strict contract:
 
 ~~~text
 GET /courses/search?q=java&level=INTERMEDIATE&sort=RELEVANCE&size=20
 
 User identity:
-  -> kiểm tra quyền
+  -> verify permissions
   -> authorizedTenantId = "org-42"
 
 Allowed sort:
@@ -860,13 +860,13 @@ Allowed level:
 Allowed language:
   vi | en
 Required filter:
-  tenantId đã được cấp quyền
+  authorized tenantId
   status = PUBLISHED
 ~~~
 
-### 12.1. Jackson builder: field và cấu trúc do server kiểm soát
+### 12.1. Jackson Builder: Server Controls Structure and Fields
 
-Ví dụ Java 17+ dùng Jackson để tạo JSON AST, không nối raw text của người dùng vào chuỗi Query DSL:
+Java 17+ example building a Jackson JSON AST rather than concatenating raw user strings into Query DSL:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -907,7 +907,7 @@ public final class CourseSearchQueryBuilder {
                 || authorizedTenantId.isBlank()
                 || input == null || input.sort() == null) {
             throw new IllegalArgumentException(
-                "Thiếu tenant hoặc query contract");
+                "Missing tenant or query contract");
         }
         if (input.pageSize() < 1 || input.pageSize() > 50) {
             throw new IllegalArgumentException("pageSize 1..50");
@@ -917,19 +917,19 @@ public final class CourseSearchQueryBuilder {
             ? ""
             : input.queryText().trim();
         if (text.length() > 200) {
-            throw new IllegalArgumentException("Query quá dài");
+            throw new IllegalArgumentException("Query too long");
         }
         if (input.sort() == Sort.RELEVANCE
                 && text.isBlank()) {
             throw new IllegalArgumentException(
-                "Sort relevance cần từ khóa");
+                "Relevance sort requires keywords");
         }
 
         if (input.language() != null
                 && !input.language().equals("vi")
                 && !input.language().equals("en")) {
             throw new IllegalArgumentException(
-                "Ngôn ngữ không hỗ trợ");
+                "Unsupported language");
         }
 
         Instant from = input.publishedFrom();
@@ -937,7 +937,7 @@ public final class CourseSearchQueryBuilder {
         if (from != null && to != null
                 && !from.isBefore(to)) {
             throw new IllegalArgumentException(
-                "Khoảng thời gian không hợp lệ");
+                "Invalid date range");
         }
 
         ObjectNode root = mapper.createObjectNode();
@@ -1019,19 +1019,19 @@ public final class CourseSearchQueryBuilder {
 }
 ~~~
 
-**Đây là một class minh họa có thể đặt vào adapter Java**, với Jackson đã có trong dependencies. Những gì nó bảo vệ:
+**What this illustrative Java adapter protects:**
 
-- **tenantId** lấy từ tham số có hợp đồng **authorizedTenantId** và luôn được thêm vào bool.filter; entrypoint phải thực hiện authorization thực tế.
-- **status=PUBLISHED** luôn có trong query; không cho HTTP client sửa.
-- **level** là enum; **language** bị giới hạn; **pageSize** từ 1 đến 50; **q** có trần độ dài.
-- **publishedFrom/To** là Instant; kiểm tra ranh giới hợp lệ.
-- Chỉ **năm sort shapes** do backend định nghĩa; không có raw sort field.
-- **Query text** được Jackson encode thành JSON value, không thể tự tạo field DSL mới.
-- Với query text rỗng, query chỉ có filters và phải chọn sort khác RELEVANCE.
+- `tenantId` comes from the `authorizedTenantId` contract and is always placed in `bool.filter`; the entrypoint must perform actual authorization.
+- `status=PUBLISHED` is always enforced, unmodifiable by HTTP clients.
+- `level` is an enum; `language` is allowlisted; `pageSize` is 1..50; `q` has a max length.
+- `publishedFrom`/`To` are `Instant`s checked for valid order.
+- Only **five backend-defined sort shapes** exist; no raw sort fields.
+- **Query text** is serialized by Jackson as a JSON value, preventing DSL field injection.
+- Blank query text drops `must` (matching all within filters) and rejects `RELEVANCE` sort.
 
-**Những gì nó chưa làm:** không xác thực quyền tenant (caller có thể giả truyền một tenant khác nếu không có lớp security), không áp rate limit/timeout, không hỗ trợ continuation, không map response, không dự đoán ranking, không bảo đảm server/client/API tương thích. Ngoài ra, số ký tự **200** không bằng số token hay độ phức tạp query; hệ thống lớn có thể cần giới hạn thêm lượng tokens/clauses.
+**What it does not do alone:** verify caller authorization (a caller bypassing security could still pass any string), enforce rate limits or timeouts, handle continuation cursors, decode responses, predict ranking quality, or check client/server API compatibility. Furthermore, 200 characters does not equal token count or query cost; large systems may add token/clause limits.
 
-### 12.2. Ví dụ gọi builder
+### 12.2. Calling the Builder
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1054,22 +1054,22 @@ var body = builder.firstPage("org-42", request);
 System.out.println(body.toPrettyString());
 ~~~
 
-Đây là fragment đặt trong ứng dụng/test có dependencies Java/Jackson. **“org-42”** là giá trị ví dụ; trong API thật phải được cấp quyền trước khi builder nhận. Với người dùng chọn NEWEST, cùng filters và q có thể giữ nguyên nhưng sort không còn phụ thuộc score.
+This snippet assumes Java/Jackson dependencies in an app or test. `"org-42"` is an example; real APIs must authorize the tenant before passing it to the builder. Choosing `NEWEST` keeps identical filters and `q` while sorting purely by date and `courseId`.
 
-### 12.3. HTTP request tới index alias
+### 12.3. HTTP Request to the Index Alias
 
-JSON từ builder được gửi qua official **Elasticsearch Java API Client**, **OpenSearch Java Client** tương thích version, hoặc một HTTP adapter có TLS/auth/timeout. Wire request:
+Send the builder's JSON via the official **Elasticsearch Java API Client**, **OpenSearch Java Client**, or an HTTP adapter with TLS, auth, and timeouts. Wire request:
 
 ~~~http
 POST /courses_read/_search
 Content-Type: application/json
 ~~~
 
-Body là JSON từ **builder.firstPage**. Alias **courses_read** phải do deployment/configuration xác định và chỉ vào index có mapping phù hợp. Không nhận host, index name hay raw URL từ query parameter người dùng; nếu làm vậy có thể gây truy cập sai index, sai quyền hoặc SSRF.
+The body is the JSON from `builder.firstPage`. The `courses_read` alias must be deployment-configured and point to an index with the right mapping. Never take hosts, index names, or raw URLs from user query parameters, risking wrong-index access, privilege bypass, or SSRF.
 
-**Client Elasticsearch và client OpenSearch không phải lúc nào hoán đổi được**. Cần pin versions, kiểm tra DSL features (PIT, analyzers, query options), TLS/auth và integration test với server phiên bản đang triển khai. Ví dụ ở đây dùng Jackson để phơi bày DSL độc lập SDK.
+**Elasticsearch and OpenSearch clients are not always interchangeable.** Pin versions, verify DSL features (PIT, analyzers, query options), TLS/auth, and integration-test against your deployed server version. Jackson is used here to show the DSL independent of SDK.
 
-### 12.4. Ví dụ HTTP transport Java ở mức minh họa
+### 12.4. Illustrative Java HTTP Transport
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1093,7 +1093,7 @@ public final class SearchGateway {
             URI trustedSearchEndpoint) {
         this.http = http;
         this.mapper = mapper;
-        // Ví dụ: https://search.example/courses_read/_search
+        // Example: https://search.example/courses_read/_search
         this.endpoint = trustedSearchEndpoint;
     }
 
@@ -1127,13 +1127,13 @@ public final class SearchGateway {
 }
 ~~~
 
-**Đây chưa phải production-grade transport**: chưa có auth (basic/API key/OIDC/SigV4 tùy môi trường), bảo đảm TLS certificate, connect timeout, pool/retry budget, typed errors, response size limit, async control, logging scrub và circuit breaker. URL phải đến từ cấu hình tin cậy, không nhận input HTTP tùy ý. Đối với managed service yêu cầu AWS SigV4, HttpClient bình thường **không tự ký request**.
+**Not yet production-grade transport**: lacks auth (basic/API key/OIDC/SigV4), explicit TLS verification, connect timeout, pooling/retry budgets, typed exceptions, response size caps, async handling, log redaction, and circuit breakers. URLs must come from trusted config, never HTTP inputs. Managed services requiring AWS SigV4 are not signed automatically by plain `HttpClient`.
 
-**Không bắt tất cả exception rồi trả danh sách rỗng**: response hợp lệ 0 hits là kết quả nghiệp vụ; timeout/429/503/403/mapping error là những trạng thái khác nhau cần phân loại.
+**Never catch all exceptions and return an empty list**: a valid 0-hit response is a normal business result, whereas timeouts, 429s, 503s, 403s, and mapping failures must be distinctly reported.
 
-## 13. Map response và lưu sort continuation chính xác
+## 13. Mapping Responses and Preserving Sort Continuation Accurately
 
-Một search hit có thể có:
+A sample search hit:
 
 ~~~json
 {
@@ -1155,9 +1155,9 @@ Một search hit có thể có:
 }
 ~~~
 
-Đây là **response hit minh họa**, trong đó sort fields có ba giá trị. Không tự suy rằng ngày luôn được trả dưới dạng epoch millis, hoặc _score luôn có số khi sort theo một field khác.
+This **illustrative hit** carries three sort values. Never assume dates always return as epoch millis or `_score` is always numeric when sorting by other fields.
 
-Một DTO Java phù hợp:
+Suitable Java DTOs and decoder:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -1233,124 +1233,124 @@ public final class CourseHitDecoder {
 }
 ~~~
 
-**Điểm quan trọng:** decoder giữ nguyên **JsonNode sort values** từ response, không tự chuyển chúng thành timestamp text hoặc một giá trị double đã làm tròn. Cấu trúc response và mapping phải được validate theo contract; ví dụ này còn đơn giản hóa cách xử lý thiếu title/courseId và chưa thiết kế cursor mã hóa/ký.
+**Key point:** the decoder preserves the raw **`JsonNode` sort values** from the response instead of reconstructing timestamp strings or rounding doubles. Validate response shapes and mappings per contract; this sketch simplifies missing title/courseId checks and omits signed cursor encoding.
 
-Trong API hoàn chỉnh, chỉ trả continuation token nếu còn khả năng trang sau theo hợp đồng; một mảng sort của hit cuối chưa tự chứng minh chắc chắn còn kết quả. Có thể lấy **pageSize+1** hits rồi chỉ trả pageSize, hoặc thiết kế phương án next-page đúng với search_after/PIT và giới hạn cửa sổ.
+In a complete API, return a continuation token only when a next page may exist per contract; a `sort` array on the last hit alone does not prove more hits follow. You can fetch `pageSize + 1` hits and return `pageSize`, or manage `search_after`/PIT windows appropriately.
 
-**Decoder check tenant là hàng rào phát hiện sai contract**, không phải thay thế authorization và query filter. Một server thiếu filter có thể đã thực hiện search ngoài phạm vi trước khi decoder phát hiện.
+**The decoder's tenant check is a contract-violation safety net**, not a substitute for pre-query authorization and query filters—an un-filtered query has already scanned unauthorized documents before the decoder catches it.
 
-## 14. Tenant, quyền truy cập và dữ liệu nhạy cảm
+## 14. Tenants, Access Control, and Sensitive Data
 
-Một ứng dụng đa tổ chức lưu courses của nhiều tenant trong cùng search index. Bộ lọc **tenantId** là bắt buộc, nhưng không tự biết user HTTP thuộc tổ chức nào.
+Multi-organization applications store multiple tenants' courses in one search index. A `tenantId` filter is mandatory, yet does not establish which organization an HTTP caller belongs to.
 
 ~~~text
 Request: /orgs/org-B/courses/search?q=java
-Authenticated user: thành viên org-A
+Authenticated user: member of org-A
 
-SAI:
-  tenantId = route org-B
+WRONG:
+  tenantId = route param org-B
   -> query filter tenantId=org-B
-  -> search trả dữ liệu org-B.
+  -> search returns org-B data.
 
-ĐÚNG:
+RIGHT:
   authenticate user
-  -> authorize quyền xem catalogue org-B
-  -> khi có quyền mới build query tenantId=org-B
-  -> thêm status/visibility filters
+  -> authorize permission to view org-B catalog
+  -> only if permitted, build query with tenantId=org-B
+  -> add status/visibility filters
   -> search + map DTO.
 ~~~
 
-Không chỉ kết quả chính cần ràng buộc tenant: **autocomplete, suggest, related courses, facets, total hits, aggregations, export, multi-search, pagination token, PIT và vector/hybrid search** cũng cần đúng phạm vi. Nếu tenant chỉ nằm trong **post_filter**, hits có thể đã lọc nhưng **aggregations vẫn tính trên dữ liệu khác tenant**.
+Tenant scoping applies not only to main hits: **autocomplete, suggest, related courses, facets, total hits, aggregations, exports, multi-search, pagination tokens, PIT, and vector/hybrid search** all need identical boundaries. Putting `tenantId` only in `post_filter` filters hits while still **aggregating across other tenants**.
 
-### 14.1. Đừng gửi raw document khi không cần
+### 14.1. Never Return Raw Documents Unnecessarily
 
-Giới hạn danh sách fields trong **_source** là cần thiết cho payload, nhưng nó **không tự tạo quyền truy cập** nếu credential có thể đọc index chứa dữ liệu nhạy cảm. Search projection nên tránh lưu PII không cần thiết. Với field/document-level security, kiểm tra tính năng, license/edition và version của Elasticsearch/OpenSearch thực tế; không mặc định chúng luôn có sẵn.
+Restricting `_source` fields trims payloads, yet **does not create access control** if credentials can read an index holding sensitive records. Keep unnecessary PII out of search projections. For field/document-level security, check license/edition/version support in your Elasticsearch/OpenSearch deployment rather than assuming it exists by default.
 
-### 14.2. Indexing lag và quyền hiện hành
+### 14.2. Indexing Lag and Current Permissions
 
-Khóa học chuyển từ PUBLISHED sang PRIVATE tại nguồn lúc 10:00; event tới index muộn. Vào 10:00:02, filter status=PUBLISHED vẫn có thể thấy hit cũ. Vì thế:
+Suppose a course flips from PUBLISHED to PRIVATE at 10:00 while events lag. At 10:00:02, `status=PUBLISHED` filtering still returns the stale hit. Therefore:
 
-1. Search API chỉ trả metadata phù hợp với quyền/visibility policy.
-2. Endpoint tải video, ghi danh hoặc thanh toán phải kiểm tra **source-of-truth và authorization hiện hành**.
-3. Indexer xử lý delete/private events, revision, event đến sai thứ tự để không hồi sinh tài liệu đã ẩn.
-4. Với metadata nhạy cảm, cân nhắc public index chỉ có document công khai và fail-closed khi cần freshness mạnh.
+1. Search APIs return only metadata allowed under visibility policies.
+2. Endpoints for video streaming, enrollment, or payment must check **authoritative state and current authorization**.
+3. Indexers must handle delete/private events, revisions, and out-of-order delivery to avoid resurrecting hidden records.
+4. For sensitive content, keep a public index containing solely public items and fail closed when strong freshness is needed.
 
-**Exact filter đúng về cú pháp không giải quyết indexing lag.** Tính nhất quán và quyền là hai yêu cầu độc lập.
+**Syntactically valid exact filters do not eliminate indexing lag.** Consistency and authorization are independent requirements.
 
-## 15. Phân loại lỗi và tối ưu vận hành
+## 15. Troubleshooting and Operational Optimization
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| “bao mat” không thấy “bảo mật” | Index/search analyzer khác nhau | Kiểm tra _analyze, reindex nếu mapping đổi |
-| Term title không khớp | title là text đã analyze | Dùng match hoặc keyword subfield |
-| Filter status sai case | keyword thiếu chuẩn hóa | Chuẩn hóa enum ở writer/query |
-| Sort theo title lỗi | Sort text không có mapping phù hợp | Dùng title.raw hoặc sort key riêng |
-| Giá sắp sai | Trường giá là keyword | Map thành numeric |
-| PRIVATE còn trong results | Event lag hoặc thiếu filter | Kiểm tra quyền/source, pipeline |
-| Hits trùng giữa các trang | Sort thiếu tie-breaker/dữ liệu thay | Sort ổn định, search_after/PIT |
-| publishedAt null bị xếp đầu | Chưa có missing policy | missing=_last, backfill khi cần |
-| Facets lộ dữ liệu tenant khác | Tenant chỉ ở post_filter/agg sai | Áp tenant filter vào phạm vi aggregations |
-| Score null khi sort theo giá | Không tính score trong field sorting | Xử lý null, cân nhắc track_scores |
-| Search rất chậm | Wildcard/fuzziness, deep offset, facets rộng | Giới hạn query budget, benchmark |
-| Query q rỗng gây lỗi | Query builder thiếu browse mode | Filter-only và sort NEWEST |
-| Dữ liệu cũ tìm không dấu sai | Đổi analyzer nhưng chưa reindex | Index v2, backfill, alias swap |
+| "bao mat" misses "bảo mật" | Index vs. search analyzer mismatch | Check `_analyze`; reindex if mapping changed |
+| `term` on `title` misses | `title` is analyzed `text` | Use `match` or a `keyword` subfield |
+| Status filter case mismatch | Unnormalized `keyword` | Standardize enum casing across writers and queries |
+| Title sort fails | Sorting on `text` without sortable subfield | Use `title.raw` or dedicated sort key |
+| Prices sort wrong | Price mapped as `keyword` | Map as numeric (`long`) |
+| PRIVATE appears in results | Event lag or missing filter | Verify source/permissions and pipeline |
+| Duplicate hits across pages | Missing tie-breaker / live mutations | Add deterministic sort tie-breaker, `search_after`/PIT |
+| Null `publishedAt` sorts first | Missing `missing` policy | Set `missing=_last`; backfill data where needed |
+| Facets leak other tenants | Tenant placed only in `post_filter`/agg scope | Move tenant filter into shared query context |
+| Score is `null` when sorting by price | Engine skips scoring on field sorts | Handle nulls or evaluate `track_scores` |
+| Very slow search | Wildcards/fuzziness, deep offsets, wide facets | Enforce query budgets and benchmark |
+| Blank `q` errors | Query builder lacks browse mode | Switch to filter-only + NEWEST sort |
+| Old docs fail unaccented search | Changed analyzer without reindex | Build v2 index, backfill, swap alias |
 
-### 15.1. Không coi mọi lỗi search là 0 hits
+### 15.1. Do Not Treat All Search Errors as 0 Hits
 
-| Kết quả/lỗi | Đường xử lý |
+| Outcome / Error | Handling Path |
 | --- | --- |
-| **0 hits với response hợp lệ** | Danh sách rỗng theo hợp đồng |
-| **400 query DSL/mapping** | Sửa code/validation/index, không retry vô hạn |
-| **401/403** | Điều tra credential/authorization, không fallback admin |
-| **404 index/alias** | Lỗi deploy hoặc cấu hình |
-| **429/503 tạm thời** | Retry có giới hạn, backoff/jitter và giới hạn concurrency |
-| **Timeout** | Retry đọc nếu phù hợp budget; không che lỗi |
-| **Response mapping error** | Báo schema contract drift; không giả là 0 hits |
-| **Indexing lag** | Freshness SLO/đối soát nguồn, không tự khẳng định quyền |
+| **0 hits with valid response** | Empty list per contract |
+| **400 query DSL/mapping** | Fix code/validation/index; never retry infinitely |
+| **401/403** | Fix credentials/authorization; never fall back to admin |
+| **404 index/alias** | Deployment or configuration bug |
+| **429/503 transient** | Bounded retries with backoff/jitter and concurrency caps |
+| **Timeout** | Retry reads only within budget; never mask error |
+| **Response mapping error** | Alert on schema contract drift; never fake 0 hits |
+| **Indexing lag** | Track freshness SLO/reconcile source; never infer auth |
 
-Nếu SDK, service và gateway cùng tự retry, số attempts có thể nhân lên khi search cluster bị overload. Cần **deadline tổng, retry budget, backpressure** và circuit breaker khi phù hợp. Không log nguyên raw query hoặc response chứa email/PII; dùng query-shape ID, duration, status và traceId phù hợp.
+If SDK, service, and gateway each retry independently, attempts multiply during cluster overload. Enforce **end-to-end deadlines, retry budgets, backpressure**, and circuit breakers. Never log raw queries or responses holding emails/PII; log query-shape IDs, duration, status, and `traceId`.
 
-## 16. Kiểm thử từng semantics trên search server thật
+## 16. Testing Every Semantic Against a Real Search Server
 
-Mock Java chỉ chứng minh code xây JSON mong đợi, **không chứng minh analyzer, scoring, sort/doc values, PIT hoặc nested mapping hoạt động đúng**. Cần integration test Elasticsearch/OpenSearch đúng phiên bản sản phẩm và cấu hình cần dùng.
+Java mocks prove only that code emits expected JSON—**never proving analyzers, scoring, `doc_values` sorts, PIT, or nested mappings behave properly**. Run integration tests against Elasticsearch/OpenSearch matching production's version and config.
 
-### 16.1. Bộ dữ liệu thử có chủ đích
+### 16.1. Purposeful Test Dataset
 
 | ID | Tenant | Title | Status | Level | Date | Price |
 | --- | --- | --- | --- | --- | --- | --- |
-| C1 | org-A | Java và bảo mật ứng dụng | PUBLISHED | INTERMEDIATE | 29/11/2026 | 250000 |
-| C2 | org-A | Kỹ thuật Java căn bản | PUBLISHED | BEGINNER | 28/11/2026 | 100000 |
-| C3 | org-A | Bảo mật hạ tầng | PRIVATE | INTERMEDIATE | 27/11/2026 | 200000 |
-| C4 | org-B | Java và bảo mật chuyên sâu | PUBLISHED | INTERMEDIATE | 29/11/2026 | 90000 |
-| C5 | org-A | Thiết kế hệ thống Java | PUBLISHED | INTERMEDIATE | *missing* | 300000 |
-| C6 | org-A | Java và bảo mật ứng dụng | PUBLISHED | INTERMEDIATE | 29/11/2026 | 180000 |
+| C1 | `org-A` | Java và bảo mật ứng dụng | PUBLISHED | INTERMEDIATE | 29/11/2026 | 250000 |
+| C2 | `org-A` | Kỹ thuật Java căn bản | PUBLISHED | BEGINNER | 28/11/2026 | 100000 |
+| C3 | `org-A` | Bảo mật hạ tầng | PRIVATE | INTERMEDIATE | 27/11/2026 | 200000 |
+| C4 | `org-B` | Java và bảo mật chuyên sâu | PUBLISHED | INTERMEDIATE | 29/11/2026 | 90000 |
+| C5 | `org-A` | Thiết kế hệ thống Java | PUBLISHED | INTERMEDIATE | *missing* | 300000 |
+| C6 | `org-A` | Java và bảo mật ứng dụng | PUBLISHED | INTERMEDIATE | 29/11/2026 | 180000 |
 
-Các ngày trên là ký hiệu để đọc bảng; khi tạo document phải lưu đúng timestamp ISO với mapping date. **C1/C6** gần như cùng score và ngày, vì vậy kiểm tra tie-breaker courseId. **C4** phải bị loại nếu user chỉ được vào org-A; **C3** không được xuất hiện trong kết quả public dù khớp text.
+Dates above are shorthand for readability; store valid ISO timestamps when indexing against `date` mappings. **C1/C6** share nearly identical score and date, exercising the `courseId` tie-breaker. **C4** must be excluded for `org-A` users; **C3** must never appear in public results despite matching text.
 
-### 16.2. Test matrix
+### 16.2. Test Matrix
 
-| Kiểm thử | Kỳ vọng |
+| Test Case | Expected Behavior |
 | --- | --- |
-| q=java, tenant=org-A | Không có C4/C3 |
-| q=bao mat | Match theo analyzer thực; kiểm tra dấu/không dấu |
-| level=INTERMEDIATE | Loại C2 |
-| NEWEST | Sort date DESC, courseId phá hòa; missing cuối |
-| PRICE_ASC | Sort số, không sort lexical |
-| RELEVANCE | Score trước, tie-breaker sau |
-| q rỗng + NEWEST | Browse mode hợp lệ |
-| q rỗng + RELEVANCE | Builder từ chối theo contract |
-| sort field lạ | Từ chối ở enum/DTO trước DB |
-| HTTP tenant khác quyền | Authorization từ chối trước query |
-| title dài vượt ignore_above | title.raw có thể thiếu |
-| publishedAt null | Sort missing theo contract |
-| term trên title:text | Không giống match đã analyze |
-| term trên status:keyword | Exact theo case/normalization |
-| Facet level với post_filter tags | Counts đúng scope, không lộ tenant |
-| Nhiều trang search_after | Không trùng/thiếu khi dataset tĩnh |
-| PIT hết hạn | Token bị từ chối hoặc restart theo hợp đồng |
-| Backend 503 | Không trả 200 + [] |
+| `q=java, tenant=org-A` | Excludes C4 and C3 |
+| `q=bao mat` | Matches per real analyzer; tests accented/unaccented |
+| `level=INTERMEDIATE` | Excludes C2 |
+| `NEWEST` | Sorts date DESC, `courseId` tie-breaker; missing last |
+| `PRICE_ASC` | Numeric sort, not lexicographic |
+| `RELEVANCE` | Score first, tie-breaker second |
+| Empty `q` + `NEWEST` | Valid browse mode |
+| Empty `q` + `RELEVANCE` | Builder rejects per contract |
+| Unknown sort field | Rejected at enum/DTO before hitting DB |
+| HTTP tenant unauthorized | Authorization rejects before query |
+| Title longer than `ignore_above` | `title.raw` omitted from index |
+| Null `publishedAt` | Missing placement per contract |
+| `term` on `title: text` | Differs from analyzed `match` |
+| `term` on `status: keyword` | Exact per case/normalization |
+| Level facet with tag `post_filter` | Counts stay tenant/status-scoped without leakage |
+| Multi-page `search_after` | Zero duplicates/gaps on static dataset |
+| Expired PIT | Token rejected or restarted per contract |
+| Backend 503 | Never returns HTTP 200 + `[]` |
 
-### 16.3. Unit test Java builder
+### 16.3. Java Builder Unit Tests
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -1424,158 +1424,158 @@ class CourseSearchQueryBuilderTest {
 }
 ~~~
 
-Các unit tests chỉ kiểm tra JSON/validation. Để test thật, tạo index với đúng mapping, ghi dữ liệu, **chờ refresh có giới hạn** hoặc dùng refresh phù hợp, query trực tiếp, kiểm tra analyzer, filters, sort values và response. Không dùng sleep vô hạn. Thử PIT/search_after theo API version hiện có. Không dùng tài khoản admin trên cluster production để chạy fault/load test.
+These unit tests check only JSON generation and validation. Integration tests must create an index with real mappings, ingest records, perform controlled refresh, execute queries, and inspect analyzers, filters, sort arrays, and responses. Never use unbounded sleeps. Test PIT/`search_after` on your target API version, and never run fault/load tests as admin against production clusters.
 
-## 17. Đo relevance thay vì tối ưu bằng cảm giác
+## 17. Measuring Relevance Instead of Tuning by Gut Feel
 
-Query có thể **hợp lệ về cú pháp** mà chất lượng rất thấp:
+Queries can be **syntactically valid** yet perform poorly:
 
-- Người dùng nhập “bảo mật Java” nhưng kết quả không liên quan đứng đầu vì popularity quá cao.
-- Query không dấu tìm thiếu khóa học dùng dấu.
-- Title khớp tốt hơn nhưng description khớp nhiều token lặp nên được điểm cao hơn.
-- Match OR quá rộng trả nhiều tài liệu không liên quan; match AND quá chặt làm bỏ lỡ tài liệu hữu ích.
-- Boost phrase quá mạnh làm một cụm từ ngắn lấn át ý nghĩa tổng thể.
+- Users search `"bảo mật Java"` and an unrelated course ranks first due to excessive popularity boost.
+- Unaccented queries miss accented courses.
+- Title matches well, yet description repeats tokens and outscores title.
+- OR matching returns noisy clutter while AND matching drops useful results.
+- Overly high phrase boosts let one short phrase eclipse overall match quality.
 
-Để đánh giá:
+Evaluation workflow:
 
-1. Lấy mẫu truy vấn thực tế đã **ẩn danh**, có phân loại độ dài/ngôn ngữ/nhóm người dùng.
-2. Chuẩn bị corpus có nhãn mức độ liên quan do người hiểu nghiệp vụ đánh giá.
-3. Đo **precision@k**, **recall@k**, **nDCG@k**, search-success rate hoặc click satisfaction theo mục tiêu.
-4. So sánh các query variants trên **cùng tập documents và index version** để tránh nhầm biến động dữ liệu với cải thiện thuật toán.
-5. Đánh giá riêng search tiếng Việt có dấu/không dấu, từ ghép, tên riêng, mã khóa học.
-6. Đo latency, CPU/heap và chi phí của fuzziness/boost/aggregation đi kèm.
-7. Khi thay analyzer, xây index version mới, reindex và kiểm tra rollback/alias cutover phù hợp.
+1. Collect **anonymized** real query samples stratified by length, language, and user group.
+2. Build a relevance-labeled corpus reviewed by domain experts.
+3. Measure **precision@k**, **recall@k**, **nDCG@k**, search success rate, or click satisfaction.
+4. Compare query variants against the **exact same document snapshot and index version** so corpus churn does not masquerade as ranking gains.
+5. Evaluate accented/unaccented Vietnamese, compound words, proper names, and course codes separately.
+6. Track latency, CPU/heap, and overhead from fuzziness, boosts, and aggregations.
+7. When changing analyzers, create a new index version, reindex, and validate alias cutover/rollback.
 
-**_score chỉ là một tín hiệu kỹ thuật**, không thay đánh giá kết quả của người học. Một câu truy vấn thử cho ra kết quả mong đợi cũng không chứng minh ranking tốt trên mọi tenant và hàng triệu documents.
+**`_score` is only a technical signal**, not a substitute for learner outcomes. One hand-tested query returning good hits proves nothing across all tenants and millions of documents.
 
-## 18. Checklist cho một endpoint search
+## 18. Checklist for a Search Endpoint
 
-- Có xác định rõ **source-of-truth**, projection và freshness SLO?
-- Mapping **text/keyword/date/numeric** đúng theo access patterns?
-- Analyzer tiếng Việt đã test bằng _analyze cho dấu/không dấu và Unicode?
-- Chỉ fields/boosts do server cho phép tham gia full-text?
-- **tenantId** đã được authorize và luôn ở **query.filter**?
-- **status/visibility** ở filters bắt buộc, không chỉ là sort hoặc post_filter?
-- Bộ lọc exact dùng **term/terms/range** trên đúng mapping?
-- Range ngày dùng timezone và khoảng **[start,end)** rõ?
-- Query rỗng/không có q được chuyển thành browse mode hợp lệ?
-- Sort mode được parse từ enum, không nhận raw field/direction/script?
-- Sort có một **tie-breaker ổn định và unique trong phạm vi query**?
-- Missing fields, keyword ignore_above, score null và multi-valued sort có contract?
-- Page size và from/size có trần; search_after dùng đúng sort response?
-- PIT nếu dùng có TTL, token validation, giới hạn tài nguyên và server compatibility?
-- Facets, suggest, total hits và post_filter có bảo vệ cùng quyền truy cập?
-- _source chỉ trả những field cần thiết; không nhầm projection với authorization?
-- Search backend 0 hits được phân biệt với lỗi 400/403/429/5xx?
-- Có timeout, bounded retry, rate limit và metrics theo query shape?
-- Có unit test Java query builder và integration test trên server đúng phiên bản?
-- Có relevance benchmark/load test trước khi thay analyzer/ranking?
+- Are **source of truth**, projection, and freshness SLO clearly defined?
+- Do **text/keyword/date/numeric** mappings match access patterns?
+- Has the Vietnamese analyzer been checked via `_analyze` on accented/unaccented text and Unicode?
+- Do only server-approved fields and boosts participate in full-text scoring?
+- Is `tenantId` authorized and always placed inside **`query.filter`**?
+- Are `status`/`visibility` mandatory filters, never merely sort keys or `post_filter`?
+- Do exact filters use **`term`/`terms`/`range`** on the right field types?
+- Do date ranges convert local timezones properly using `[start, end)` bounds?
+- Do empty queries switch cleanly to a valid browse mode?
+- Are sort modes parsed from enums without raw fields, directions, or scripts?
+- Does sorting include a **unique, deterministic tie-breaker** within query scope?
+- Are missing fields, `ignore_above`, null scores, and multi-valued sorts contracted?
+- Are `pageSize` and `from/size` capped, and does `search_after` reuse exact response sort values?
+- If PIT is used, are TTL, token verification, resource caps, and server compatibility handled?
+- Do facets, suggestions, total hits, and `post_filter` enforce identical access scopes?
+- Does `_source` project only needed display fields without confusing projection with authorization?
+- Are 0-hit responses separated from 400/403/429/5xx backend errors?
+- Are timeouts, bounded retries, rate limits, and query-shape metrics implemented?
+- Are both Java query-builder unit tests and version-matched server integration tests present?
+- Are relevance benchmarks and load tests executed prior to analyzer/ranking changes?
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common Misconceptions
 
-**“Full-text match và exact term là cùng một phép so sánh String.”** Không. Match phân tích tokens, còn term tìm giá trị đã index theo semantics field; mapping quyết định kết quả.
+**"Full-text `match` and exact `term` are the same string comparison."** No. `match` runs token analysis whereas `term` looks up exact indexed values per field mapping.
 
-**“Cho title kiểu keyword là đủ để tìm toàn văn.”** Không. Keyword phục vụ giá trị exact; title dạng text với analyzer phù hợp phục vụ full-text.
+**"Mapping `title` as `keyword` is enough for full-text search."** No. `keyword` handles intact values; `title` needs `text` with a suitable analyzer for full-text.
 
-**“Term filter status luôn không phân biệt hoa/thường.”** Không. Keyword thường phân biệt case nếu không có normalizer/chuẩn hóa cụ thể.
+**"A `status` `term` filter is always case-insensitive."** No. `keyword` is case-sensitive unless normalized explicitly.
 
-**“Match với operator=and là tìm cụm từ chính xác.”** Không. AND yêu cầu tokens thỏa query, không ràng buộc đứng cạnh nhau như match_phrase.
+**"`match` with `operator=and` searches for an exact phrase."** No. AND requires all tokens to appear anywhere; adjacency requires `match_phrase`.
 
-**“bool.should luôn là điều kiện bắt buộc.”** Không. Khi bool có must/filter, should thường có minimum_should_match mặc định 0.
+**"`bool.should` is always mandatory."** No. When `must` or `filter` is present, `should` defaults to `minimum_should_match=0`.
 
-**“Đưa tenantId vào should là đủ bảo vệ tenant.”** Sai. Tenant là ranh giới bắt buộc phải áp bằng filter/authorization.
+**"Putting `tenantId` in `should` protects tenant isolation."** False. Tenant isolation is a hard boundary requiring `filter` and authorization.
 
-**“Chỉ cần sort theo _score là đủ phân trang ổn định.”** Sai. Hai hits có thể cùng score; thêm tie-breaker và xét snapshot/PIT.
+**"Sorting by `_score` alone is enough for stable pagination."** False. Tied scores cause unstable order; add a tie-breaker and consider PIT snapshots.
 
-**“Sort theo publishedAt bảo đảm kết quả không lặp khi dữ liệu thay đổi.”** Không. Sort ổn định khác với snapshot nhất quán.
+**"Sorting by `publishedAt` prevents duplicates while data changes."** No. Deterministic sorting does not freeze a mutating dataset.
 
-**“title.raw sắp đúng quy tắc từ điển tiếng Việt.”** Không mặc định. Keyword sort theo giá trị đã index; locale-aware sorting cần chiến lược riêng.
+**"`title.raw` sorts in Vietnamese dictionary order."** Not by default. Keyword sorting follows indexed byte/code-point order; locale collation needs dedicated design.
 
-**“Giá/điểm popularity lưu String vẫn có thể sort như số.”** Không. Mapping numeric cần cho numeric ordering.
+**"Prices or popularity stored as String still sort numerically."** No. Numeric ordering requires numeric mappings.
 
-**“Giới hạn size=20 khiến engine chỉ phải xét 20 documents.”** Không. Matching/sorting/aggregations có thể xét nhiều dữ liệu.
+**"`size=20` means the engine inspects only 20 documents."** No. Matching, sorting, and aggregations evaluate larger candidate sets.
 
-**“_source filtering làm field khác không thể bị truy cập.”** Không. Nó chỉ giới hạn payload trả trong query đó, không thay thế quyền trên index.
+**"`_source` filtering prevents unauthorized access to other fields."** No. It only trims the returned payload, not index permissions.
 
-**“Facets không cần tenant filter vì hits đã có.”** Sai. Aggregations có thể rò thông tin ngoài phạm vi.
+**"Facets don't need tenant filters because hits already filter them."** False. Unscoped aggregations leak cross-tenant counts.
 
-**“Search hit status=PUBLISHED chứng minh khóa học vẫn công khai ở nguồn.”** Sai khi pipeline indexing chưa bắt kịp.
+**"A hit with `status=PUBLISHED` proves the course is still public at the source."** False whenever indexing lags.
 
-**“Dùng Jackson JSON builder thì mọi truy vấn đều an toàn.”** Không đủ. Builder còn cần field/operator allowlist, authorization và resource budget.
+**"Using Jackson JSON builder guarantees every query is safe."** Insufficient. You also need field/operator allowlists, authorization, and resource budgets.
 
-**“Một backend 503 cũng nên trả danh sách rỗng để giao diện không lỗi.”** Sai. Cần phân biệt outage với kết quả rỗng hợp lệ.
+**"A 503 backend failure should return an empty list so the UI stays clean."** False. Distinguish outages from valid zero-match responses.
 
-## 20. Bài tập tình huống
+## 20. Scenario Exercises
 
-**Câu 1 — Mapping.** Màn hình cần search title theo từ khóa và sort title A-Z. Chỉ nên có title:text hay title:keyword? Đề xuất mapping.
+**Question 1 — Mapping.** A screen needs keyword search on `title` plus A–Z title sorting. Should `title` be `text` only or `keyword` only? Propose a mapping.
 
-**Câu 2 — Match vs term.** Người dùng nhập “bảo mật”, code tạo term query trên title:text. Vì sao kết quả có thể khác mong đợi?
+**Question 2 — `match` vs. `term`.** A user types `"bảo mật"`, and code builds a `term` query on `title: text`. Why can results fail to match expectations?
 
-**Câu 3 — AND vs phrase.** Query title với operator=and cho “java bảo mật” khớp document có hai từ xa nhau. Vì sao? Thay bằng gì nếu cần đứng cạnh nhau?
+**Question 3 — AND vs. Phrase.** Querying `title` with `operator=and` for `"java bảo mật"` matches a document where the two words sit far apart. Why, and what replaces it when adjacency is needed?
 
-**Câu 4 — Analyzer tiếng Việt.** Index chứa “Lập trình Java”, q="lap trinh java" không match. Cần kiểm tra gì trước khi đổi query?
+**Question 4 — Vietnamese Analyzer.** Index contains `"Lập trình Java"`, yet `q="lap trinh java"` misses. What should be checked before changing the query?
 
-**Câu 5 — Exact state.** Field status được map text nhưng team dùng term status=PUBLISHED. Hãy mô tả lỗi và cách sửa.
+**Question 5 — Exact State.** `status` was mapped as `text`, and the team runs `term status=PUBLISHED`. Describe the failure and the fix.
 
-**Câu 6 — Tenant.** API lấy tenantId từ route mà không kiểm tra quyền, vẫn đưa vào bool.filter. Đã an toàn chưa?
+**Question 6 — Tenant.** An API takes `tenantId` from the route without checking permissions, putting it inside `bool.filter`. Is it secure?
 
-**Câu 7 — Should.** Bool query có must match title và should term tag=security. Có phải mọi hit đều có tag security không?
+**Question 7 — `should`.** A `bool` query has `must match title` and `should term tag=security`. Will every hit carry the `security` tag?
 
-**Câu 8 — Must_not.** Document PRIVATE không có tag restricted nhưng must_not chỉ loại restricted. Làm sao bảo đảm private không xuất hiện?
+**Question 8 — `must_not`.** A PRIVATE document lacks the `restricted` tag while `must_not` excludes only `restricted`. How do you ensure private items never appear?
 
-**Câu 9 — Ranking.** Hai course có cùng _score, cùng publishedAt. Nếu sort chỉ theo hai field, điều gì xảy ra khi đọc nhiều trang?
+**Question 9 — Ranking.** Two courses share identical `_score` and `publishedAt`. What happens during multi-page reads if sorting uses only those two fields?
 
-**Câu 10 — Keyword sort.** Sắp title.raw theo ASC có bảo đảm đúng thứ tự chữ cái tiếng Việt có dấu và chữ đ không? Cần làm gì nếu sản phẩm yêu cầu?
+**Question 10 — Keyword Sort.** Does sorting `title.raw ASC` guarantee Vietnamese alphabetical order for accented letters and `đ`? What is needed if the product requires it?
 
-**Câu 11 — Date range.** UI yêu cầu mọi khóa học xuất bản ngày 29/11 theo Asia/Ho_Chi_Minh. Có thể dùng khoảng 2026-11-29T00:00Z đến 2026-11-30T00:00Z luôn không?
+**Question 11 — Date Range.** The UI filters courses published on Nov 29 in `Asia/Ho_Chi_Minh`. Can the backend simply query `2026-11-29T00:00Z` to `2026-11-30T00:00Z`?
 
-**Câu 12 — Missing.** Một course thiếu publishedAt được hiển thị đầu danh sách mới nhất. Query nên quy định gì?
+**Question 12 — Missing.** A course lacking `publishedAt` appears at the top of the newest-first list. What should the query specify?
 
-**Câu 13 — Numeric sort.** Giá 100, 20, 3 được lưu keyword. Vì sao kết quả có thể không theo thứ tự 3, 20, 100?
+**Question 13 — Numeric Sort.** Prices `100`, `20`, and `3` were stored as `keyword`. Why might results fail to sort `3, 20, 100`?
 
-**Câu 14 — Deep pagination.** Frontend muốn đọc trang 1200 bằng from/size. Rủi ro và giải pháp?
+**Question 14 — Deep Pagination.** Frontend wants page 1200 via `from/size`. What are the risks and solutions?
 
-**Câu 15 — search_after.** Client tự tạo sort values từ _source thay vì dùng hit.sort. Có thể lỗi gì?
+**Question 15 — `search_after`.** The client reconstructs sort values from `_source` rather than reusing `hit.sort`. What can break?
 
-**Câu 16 — PIT.** Search_after có tie-breaker nhưng dữ liệu index được sửa liên tục. Có thể bảo đảm không trùng/thiếu nếu không có snapshot không?
+**Question 16 — PIT.** `search_after` has a tie-breaker while the index updates continuously. Can no-duplicate/no-skip paging be promised without a snapshot?
 
-**Câu 17 — Facets.** Hệ chỉ lọc tenantId trong post_filter nhưng hiển thị terms aggregation theo level. Có thể lộ dữ liệu gì?
+**Question 17 — Facets.** Filters place `tenantId` only in `post_filter` while running a `terms` aggregation on `level`. What data can leak?
 
-**Câu 18 — Query q rỗng.** Java builder vẫn chọn sort RELEVANCE và tạo multi_match với text rỗng. Hướng xử lý?
+**Question 18 — Empty `q`.** Java builder still picks `RELEVANCE` sort and builds `multi_match` with an empty string. How should this be handled?
 
-**Câu 19 — Stale visibility.** Khóa học đã chuyển PRIVATE ở primary DB nhưng index chưa nhận event. Dùng hit để cấp quyền xem video có đúng không?
+**Question 19 — Stale Visibility.** A course flipped to PRIVATE in the primary DB before the event reached the index. Is using the search hit to grant video playback valid?
 
-**Câu 20 — Java DTO.** Client được phép gửi trực tiếp sortField, sortDirection và raw Query DSL vào backend. Những kiểm soát nào còn thiếu?
+**Question 20 — Java DTO.** Clients are allowed to submit `sortField`, `sortDirection`, and raw Query DSL directly. Which controls are missing?
 
-**Câu 21 — Lỗi backend.** Search server trả 503. Adapter bắt exception rồi trả []. Vấn đề vận hành và UX nào xuất hiện?
+**Question 21 — Backend Failure.** The search server returns 503. The adapter catches the exception and returns `[]`. What operational and UX issues arise?
 
-**Câu 22 — Quality.** Team tăng boost title từ 4 lên 100 vì một câu query trúng kết quả hơn. Cần đo và kiểm thử gì trước deploy?
+**Question 22 — Quality.** The team bumps `title` boost from 4 to 100 because one query looked better. What must be measured and tested before deployment?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Dùng **title:text** cho full-text và **title.raw:keyword** cho sort exact, hoặc sort key có collation đã thiết kế nếu cần locale.
-2. **term** không phân tích query như **match**; field text đã được token hóa/folded, nên term trên raw phrase không có semantics tìm từ tự nhiên.
-3. AND chỉ yêu cầu tokens phù hợp; dùng **match_phrase** và cấu hình slop khi cần vị trí/thứ tự.
-4. Kiểm tra mapping, index/search analyzer, tokens bằng **_analyze**, Unicode, folding, từ ghép và tình trạng reindex.
-5. Status nên **keyword**; chuẩn hóa PUBLISHED theo enum, reindex/migrate mapping nếu cần.
-6. Chưa. Phải xác thực user và authorize quyền vào tenant trước khi bind tenantId; filter không cấp quyền.
-7. Không nhất thiết. Khi có must/filter, should có thể chỉ boost; muốn bắt buộc đặt minimum_should_match phù hợp.
-8. Đặt **filter status=PUBLISHED** rõ ràng, kèm tenant/visibility và authorization; không dựa vào mỗi must_not tag.
-9. Thứ tự giữa hai hits có thể không xác định/khác giữa requests, gây lặp/thiếu; thêm courseId hoặc global stable tie-breaker.
-10. Không mặc định. Keyword ordering chưa chắc là locale collation; cần normalization/collation key theo quy tắc sản phẩm và test.
-11. Không. Chuyển **đầu ngày địa phương** và **đầu ngày kế tiếp** sang UTC Instant chính xác, dùng [start,end).
-12. Dùng **missing=_last** hoặc lọc exists theo contract; đồng thời sửa dữ liệu projection nếu thiếu bất thường.
-13. Keyword sort dùng thứ tự chuỗi, không phải số học; map **priceCents:long**.
-14. Deep from/size có chi phí lớn và giới hạn cửa sổ; dùng **search_after** với sort ổn định và PIT khi cần/được hỗ trợ.
-15. Kiểu và format sort có thể khác _source (date epoch, numeric mode, score), dẫn đến sai vị trí hoặc bị từ chối; dùng chính xác hit.sort.
-16. Không. Dữ liệu/score có thể thay giữa trang; cân nhắc PIT hoặc workflow snapshot/checkpoint có giới hạn.
-17. Aggregations có thể tính dữ liệu nhiều tenant dù hits đã lọc, rò counts. Tenant filter phải ở query context chung cho aggregation.
-18. Chọn browse mode **filter-only + NEWEST** hoặc trả validation error khi sort relevance yêu cầu text; thống nhất hợp đồng.
-19. Không. Source-of-truth/authorization hiện hành mới quyết định quyền nội dung; search hit chỉ là dữ liệu tham khảo.
-20. Cần enum/allowlist field+sort, validation size/query, auth tenant, query templates, loại bỏ raw DSL/script và deadline/rate limit.
-21. Che outage thành “không có khóa học”, làm sai quyết định và mất alert; trả dependency error/degraded mode đúng contract.
-22. Đánh giá trên tập queries gán nhãn (precision/nDCG/recall), nhiều ngôn ngữ/tenant, theo dõi latency/cost và thử A/B hoặc canary có rollback.
+1. Map `title: text` for full-text search and `title.raw: keyword` for exact sorting, or add a collation sort key if locale ordering is needed.
+2. `term` does not analyze queries like `match`; the `text` field was tokenized/folded, so exact phrase matching via `term` lacks natural search semantics.
+3. AND requires only that tokens appear anywhere; use `match_phrase` with `slop` when position and order matter.
+4. Inspect mapping, index/search analyzers, `_analyze` tokens, Unicode, folding, compound words, and whether reindexing occurred.
+5. `status` should be `keyword`; standardize `PUBLISHED` enums and reindex/migrate mappings if needed.
+6. No. Authenticate the user and authorize tenant access before binding `tenantId`; filters are not authorization.
+7. Not necessarily. Alongside `must`/`filter`, `should` only boosts unless `minimum_should_match` requires it.
+8. Add an explicit `filter status=PUBLISHED`, tenant/visibility checks, and authorization rather than relying on `must_not` tags alone.
+9. Relative order between tied hits is nondeterministic across requests, risking duplicates or skips; add `courseId` or a global unique tie-breaker.
+10. Not by default. Keyword ordering is not locale collation; build and test product-defined normalization/collation keys.
+11. No. Convert **local start-of-day** and **local start-of-next-day** into UTC `Instant`s using `[start, end)`.
+12. Set `missing=_last` or filter via `exists` per contract, and repair missing projection data if unexpected.
+13. Keyword sorting is lexicographic string order, not numeric; map `priceCents: long`.
+14. Deep `from/size` incurs high CPU/heap cost and hits window limits; switch to `search_after` with deterministic sorting and PIT when needed/supported.
+15. Formats and types in `sort` can differ from `_source` (epoch millis, numeric mode, score); always pass back exact `hit.sort` values.
+16. No. Document edits or score shifts between pages can duplicate or skip hits; use PIT or a bounded snapshot/checkpoint workflow.
+17. Aggregations evaluate across multiple tenants even when hits are post-filtered, leaking counts. Keep tenant filters in the shared query context.
+18. Switch to browse mode (**filter-only + NEWEST**) or reject with a validation error if `RELEVANCE` requires query text, per contract.
+19. No. Live source of truth and authorization decide content access; search hits are only candidates.
+20. Missing field/sort allowlist enums, size/query bounds, tenant authorization, query templates, removal of raw DSL/scripts, deadlines, and rate limits.
+21. Masks an outage as "no courses found," breaking alerts and misleading users; return a dependency error or documented degraded mode.
+22. Evaluate across labeled query sets (precision/nDCG/recall), multiple languages/tenants, track latency/cost, and run A/B or canary tests with rollback.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Truy vấn toàn văn, bộ lọc chính xác và sắp xếp là ba quyết định khác nhau cần phối hợp trong cùng search API.** Với Elasticsearch/OpenSearch, dùng **text + match/multi_match** cho nội dung, **keyword/date/numeric + bool.filter** cho điều kiện bắt buộc và **sort trên _score hoặc field phù hợp** để định nghĩa thứ tự. Mapping, analyzer tiếng Việt, boost, missing values và tie-breaker quyết định chất lượng/độ ổn định của kết quả. Với nhiều trang, dùng **search_after** (và PIT khi cần/được hỗ trợ) theo đúng sort values thay vì nhảy offset sâu vô hạn. Ở Java, xây Query DSL từ **DTO/enum đã validate**, luôn kiểm tra **tenant/visibility**, đặt ngân sách tài nguyên và phân biệt 0 hits với lỗi backend. Cuối cùng, xác minh bằng integration test, relevance benchmark và kiểm tra source-of-truth trước các hành động cần quyền hay trạng thái hiện hành.
+**Full-text search, exact filtering, and sorting are three distinct decisions coordinating inside one search API.** In Elasticsearch/OpenSearch, use **`text` + `match`/`multi_match`** for content, **`keyword`/`date`/`numeric` + `bool.filter`** for mandatory criteria, and **`sort` on `_score` or suitable fields** for ordering. Mappings, Vietnamese analyzers, boosts, `missing` rules, and tie-breakers determine result quality and stability. For multi-page reads, prefer **`search_after`** (with PIT when needed/supported) carrying exact response sort values rather than deep offsets. In Java, build Query DSL from **validated DTOs/enums**, enforce **tenant/visibility**, bound resource budgets, and separate 0 hits from backend failures. Finally, verify with integration tests, relevance benchmarks, and authoritative checks before actions needing current state or permissions.

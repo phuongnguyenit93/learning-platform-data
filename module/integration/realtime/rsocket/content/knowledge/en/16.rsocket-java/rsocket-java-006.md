@@ -1,60 +1,60 @@
-# Tạo và đọc Payload bằng DefaultPayload hoặc ByteBufPayload
+# Creating and Reading Payloads with DefaultPayload or ByteBufPayload
 
-Trong RSocket Java, `Payload` là đối tượng mang nội dung của một thông điệp. Một payload có hai phần: **data** chứa dữ liệu chính của ứng dụng và **metadata** chứa thông tin bổ sung như route, xác thực hoặc ngữ cảnh tracing. Metadata có thể vắng mặt; nó không bắt buộc phải có trong mọi request.
+In RSocket Java, `Payload` is the object carrying the content of a message. A payload has two parts: **data**, which holds the primary application data, and **metadata**, which holds auxiliary information such as routing, authentication, or tracing context. Metadata may be absent; it is not mandatory on every request.
 
-RSocket Java cung cấp hai implementation thường dùng là `DefaultPayload` và `ByteBufPayload`. Cả hai đều tạo ra đối tượng có kiểu giao diện `io.rsocket.Payload`, nhưng khác nhau ở cách lưu dữ liệu và quản lý bộ nhớ. Chọn đúng implementation giúp mã dễ đọc ở luồng thông thường và kiểm soát tài nguyên tốt hơn ở luồng dùng Netty `ByteBuf`.
+RSocket Java provides two commonly used implementations: `DefaultPayload` and `ByteBufPayload`. Both create objects implementing the `io.rsocket.Payload` interface, but they differ in how data is stored and how memory is managed. Choosing the right implementation keeps code readable in typical flows and gives finer resource control in flows using Netty `ByteBuf`.
 
-## 1. Cấu trúc Payload
+## 1. Payload Structure
 
-Một payload có thể hình dung như sau:
+A payload can be visualized as follows:
 
 ```text
 Payload
 ├── data      : byte[] / ByteBuffer / ByteBuf
-└── metadata  : byte[] / ByteBuffer / ByteBuf (tùy chọn)
+└── metadata  : byte[] / ByteBuffer / ByteBuf (optional)
 ```
 
-Hai phần được truyền dưới dạng byte. Ứng dụng quyết định cách mã hóa và diễn giải chúng. Ví dụ, data có thể là JSON UTF-8, protobuf hoặc nội dung nhị phân; metadata có thể là composite metadata chứa route và thông tin xác thực. Tên MIME type được khai báo trong bước `SETUP` để hai peer biết cách giải mã data và metadata.
+Both parts are transmitted as bytes. The application decides how to encode and interpret them. For example, data might be UTF-8 JSON, protobuf, or binary content; metadata might be composite metadata containing a route and authentication credentials. MIME type names are declared during `SETUP` so both peers know how to decode data and metadata.
 
-Các phương thức quan trọng của `Payload`:
+Key methods of `Payload`:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `getDataUtf8()` | Đọc data thành chuỗi UTF-8 |
-| `getMetadataUtf8()` | Đọc metadata thành chuỗi UTF-8 |
-| `hasMetadata()` | Kiểm tra metadata có được cung cấp hay không |
-| `sliceData()` | Lấy một `ByteBuf` view của data |
-| `sliceMetadata()` | Lấy một `ByteBuf` view của metadata |
-| `data()` / `metadata()` | Truy cập trực tiếp `ByteBuf` bên trong nếu có thể |
-| `retain()` / `release()` | Quản lý vòng đời tham chiếu của payload |
+| `getDataUtf8()` | Reads data as a UTF-8 string |
+| `getMetadataUtf8()` | Reads metadata as a UTF-8 string |
+| `hasMetadata()` | Checks whether metadata was provided |
+| `sliceData()` | Gets a `ByteBuf` view of data |
+| `sliceMetadata()` | Gets a `ByteBuf` view of metadata |
+| `data()` / `metadata()` | Accesses the underlying `ByteBuf` directly if available |
+| `retain()` / `release()` | Manages the reference-counting lifecycle of the payload |
 
-`sliceData()` và `sliceMetadata()` luôn trả về một buffer, kể cả khi phần tương ứng rỗng. Dùng `hasMetadata()` để phân biệt metadata không tồn tại với metadata có tồn tại nhưng rỗng. Không nên chỉnh sửa trực tiếp buffer trả về từ `data()` hoặc `metadata()` vì có thể làm thay đổi nội dung mà payload đang quản lý.
+`sliceData()` and `sliceMetadata()` always return a buffer, even when the corresponding part is empty. Use `hasMetadata()` to distinguish absent metadata from metadata that is present but empty. Do not directly mutate buffers returned from `data()` or `metadata()`, as doing so may alter content managed by the payload.
 
-## 2. Tạo Payload đơn giản bằng DefaultPayload
+## 2. Creating Simple Payloads with DefaultPayload
 
-`DefaultPayload` phù hợp với mã ứng dụng cần tạo payload từ chuỗi, mảng byte hoặc `ByteBuffer` mà không phải thao tác trực tiếp với Netty. Các factory method trả về kiểu `Payload`, vì vậy phần còn lại của chương trình không cần phụ thuộc implementation cụ thể.
+`DefaultPayload` fits application code that needs to construct payloads from strings, byte arrays, or `ByteBuffer` without manipulating Netty directly. Its factory methods return the `Payload` interface type, so the rest of the program does not depend on a concrete implementation.
 
-### Tạo data dạng chuỗi
+### Creating String Data
 
 ```java
 import io.rsocket.Payload;
 import io.rsocket.util.DefaultPayload;
 
-Payload payload = DefaultPayload.create("Xin chào RSocket");
+Payload payload = DefaultPayload.create("Hello RSocket");
 ```
 
-Factory method nhận `CharSequence` mã hóa nội dung thành UTF-8. Nếu cần data và metadata dạng chuỗi:
+Factory methods accepting `CharSequence` encode content as UTF-8. If you need both data and metadata as strings:
 
 ```java
 Payload payload = DefaultPayload.create(
-    "Tìm đơn hàng ORD-1001",
+    "Find order ORD-1001",
     "route=orders.find"
 );
 ```
 
-Ví dụ trên chỉ minh họa hai vùng byte. Chuỗi `route=orders.find` chưa tự động trở thành routing metadata chuẩn của RSocket. Nếu muốn dùng routing extension, metadata phải được mã hóa đúng định dạng và MIME type tương ứng, chẳng hạn composite metadata.
+This example only illustrates two byte regions. The string `route=orders.find` does not automatically become standard RSocket routing metadata. If you want to use the routing extension, metadata must be encoded in the proper format and corresponding MIME type, such as composite metadata.
 
-### Tạo Payload từ dữ liệu nhị phân
+### Creating Payloads from Binary Data
 
 ```java
 byte[] data = new byte[] { 0x01, 0x02, 0x03, 0x04 };
@@ -63,26 +63,26 @@ byte[] metadata = new byte[] { 0x10, 0x20 };
 Payload payload = DefaultPayload.create(data, metadata);
 ```
 
-`DefaultPayload.create(byte[])` và overload `ByteBuffer` giữ view của vùng dữ liệu đầu vào. Hãy xem mảng byte hoặc `ByteBuffer` đã đưa vào là bất biến trong thời gian payload được sử dụng; không sửa nội dung từ nơi khác sau khi tạo payload.
+`DefaultPayload.create(byte[])` and the `ByteBuffer` overloads retain a view of the input data region. Treat the supplied byte array or `ByteBuffer` as immutable while the payload is in use; do not modify its contents elsewhere after creating the payload.
 
-### Chỉ định charset
+### Specifying a Charset
 
-Nếu nội dung không dùng UTF-8, có thể chỉ định charset rõ ràng:
+If the content does not use UTF-8, you can specify the charset explicitly:
 
 ```java
 Payload payload = DefaultPayload.create(
-    "Xin chào",
+    "Hello",
     StandardCharsets.UTF_16LE,
-    "ngôn-ngữ=vi",
+    "lang=en",
     StandardCharsets.UTF_8
 );
 ```
 
-Hai phần data và metadata có thể dùng charset khác nhau. Hai peer phải thống nhất MIME type và quy ước mã hóa tương ứng; nếu không, byte vẫn truyền được nhưng bên nhận có thể giải mã sai ký tự.
+Data and metadata can use different charsets. Both peers must agree on the MIME types and corresponding encoding conventions; otherwise, bytes still transfer, but the receiver may decode characters incorrectly.
 
-## 3. Tạo Payload từ Netty ByteBuf bằng DefaultPayload
+## 3. Creating Payloads from Netty ByteBuf with DefaultPayload
 
-`DefaultPayload` cũng có overload nhận `ByteBuf`:
+`DefaultPayload` also provides overloads accepting `ByteBuf`:
 
 ```java
 ByteBuf data = Unpooled.buffer();
@@ -91,9 +91,9 @@ data.writeInt(42).writeCharSequence("RSocket", StandardCharsets.UTF_8);
 Payload payload = DefaultPayload.create(data);
 ```
 
-Điểm quan trọng: overload `DefaultPayload.create(ByteBuf)` sao chép phần byte có thể đọc sang vùng lưu trữ của `DefaultPayload`, rồi giải phóng `ByteBuf` đầu vào. Sau khi gọi factory, không tiếp tục dùng hoặc giải phóng `data` lần nữa. Nếu cần giữ buffer gốc để dùng ở nơi khác, hãy tạo một bản sao riêng trước khi chuyển nó vào factory.
+Important point: the `DefaultPayload.create(ByteBuf)` overload copies the readable bytes into `DefaultPayload`'s backing storage and then releases the input `ByteBuf`. After calling the factory, do not continue using or releasing `data` again. If you need to keep the original buffer for use elsewhere, make a separate copy before passing it to the factory.
 
-Với metadata:
+With metadata:
 
 ```java
 ByteBuf data = Unpooled.copiedBuffer("hello", StandardCharsets.UTF_8);
@@ -102,30 +102,30 @@ ByteBuf metadata = Unpooled.copiedBuffer("trace=abc-123", StandardCharsets.UTF_8
 Payload payload = DefaultPayload.create(data, metadata);
 ```
 
-Factory sẽ sao chép nội dung của cả hai buffer và giải phóng cả hai buffer đầu vào. Đây là lựa chọn đơn giản khi muốn có payload không phụ thuộc vòng đời của các `ByteBuf` ban đầu.
+The factory copies the contents of both buffers and releases both input buffers. This is a straightforward option when you want a payload independent of the original `ByteBuf` lifecycles.
 
-## 4. Tạo Payload bằng ByteBufPayload
+## 4. Creating Payloads with ByteBufPayload
 
-`ByteBufPayload` lưu data và metadata dưới dạng Netty `ByteBuf`. Implementation này hữu ích khi ứng dụng đã làm việc với Netty buffer và muốn tránh bước sao chép không cần thiết. Nó dùng reference counting thực sự; khi số tham chiếu về 0, payload giải phóng các buffer bên trong.
+`ByteBufPayload` stores data and metadata as Netty `ByteBuf` instances. This implementation is useful when the application already works with Netty buffers and wants to avoid unnecessary copying. It uses true reference counting; when the reference count drops to 0, the payload releases its underlying buffers.
 
-Tạo payload từ chuỗi cũng rất ngắn:
+Creating a payload from strings is also concise:
 
 ```java
 import io.rsocket.Payload;
 import io.rsocket.util.ByteBufPayload;
 
-Payload payload = ByteBufPayload.create("Xin chào RSocket");
+Payload payload = ByteBufPayload.create("Hello RSocket");
 Payload withMetadata = ByteBufPayload.create(
-    "Tìm đơn hàng ORD-1001",
+    "Find order ORD-1001",
     "route=orders.find"
 );
 ```
 
-`ByteBufPayload` có các overload nhận `String`, `CharSequence` kèm charset, `byte[]`, `ByteBuffer` và `ByteBuf`. Với dữ liệu chuỗi, factory mặc định dùng UTF-8. Với `ByteBuf`, payload giữ trực tiếp buffer được truyền vào thay vì sao chép nội dung.
+`ByteBufPayload` has overloads for `String`, `CharSequence` with charset, `byte[]`, `ByteBuffer`, and `ByteBuf`. For string data, the factory defaults to UTF-8. For `ByteBuf`, the payload retains the passed-in buffer directly instead of copying its contents.
 
-### Chuyển quyền sở hữu ByteBuf
+### Transferring ByteBuf Ownership
 
-Khi gọi `ByteBufPayload.create(data, metadata)`, quyền sở hữu hai buffer được chuyển cho payload. Payload sẽ gọi `release()` trên chúng khi chính payload được giải phóng. Vì vậy, sau khi tạo payload, không dùng hoặc giải phóng hai buffer gốc thêm lần nữa.
+When calling `ByteBufPayload.create(data, metadata)`, ownership of both buffers is transferred to the payload. The payload will call `release()` on them when the payload itself is released. Therefore, after creating the payload, do not use or release the two original buffers again.
 
 ```java
 ByteBuf data = Unpooled.buffer();
@@ -135,41 +135,41 @@ ByteBuf metadata = Unpooled.buffer();
 metadata.writeCharSequence("application=orders", StandardCharsets.UTF_8);
 
 Payload payload = ByteBufPayload.create(data, metadata);
-// Từ đây payload sở hữu data và metadata.
-// Không gọi data.release() hoặc metadata.release() ở đây.
+// From here on, payload owns data and metadata.
+// Do not call data.release() or metadata.release() here.
 ```
 
-Nếu cần giữ một tham chiếu độc lập tới buffer sau khi chuyển quyền sở hữu, hãy tăng reference count trước khi tạo payload:
+If you need to keep an independent reference to a buffer after transferring ownership, increment the reference count before creating the payload:
 
 ```java
 ByteBuf data = Unpooled.copiedBuffer("shared", StandardCharsets.UTF_8);
-data.retain(); // Giữ thêm một tham chiếu cho phía gọi.
+data.retain(); // Keep an extra reference for the caller.
 
 Payload payload = ByteBufPayload.create(data);
 
-// Khi payload được release, một tham chiếu được giải phóng.
-// Phía gọi vẫn phải release tham chiếu mà mình giữ sau khi dùng xong.
+// When payload is released, one reference is released.
+// The caller must still release the reference it holds when finished.
 ```
 
-Chỉ dùng `retain()` khi thực sự có hai chủ sở hữu với vòng đời độc lập. Giữ tham chiếu không cần thiết sẽ làm bộ nhớ không được thu hồi.
+Only use `retain()` when there truly are two owners with independent lifecycles. Holding unnecessary references prevents memory from being reclaimed.
 
-## 5. So sánh DefaultPayload và ByteBufPayload
+## 5. Comparing DefaultPayload and ByteBufPayload
 
-| Tiêu chí | `DefaultPayload` | `ByteBufPayload` |
+| Criterion | `DefaultPayload` | `ByteBufPayload` |
 |---|---|---|
-| Lưu trữ nội bộ | `ByteBuffer` | Netty `ByteBuf` |
-| Tạo từ chuỗi | UTF-8 mặc định | UTF-8 mặc định |
-| Tạo từ `byte[]` / `ByteBuffer` | Giữ view của vùng đầu vào | Bọc dữ liệu bằng `ByteBuf` |
-| Tạo từ `ByteBuf` | Sao chép byte và giải phóng buffer đầu vào | Giữ trực tiếp buffer và nhận quyền sở hữu |
-| Reference counting | `retain()` / `release()` không quản lý vòng đời thực; `refCnt()` luôn là 1 | Reference count thực, `release()` giải phóng buffer khi về 0 |
-| Thread safety | Không thread-safe | `ByteBuf` bên trong cũng không nên được truy cập đồng thời nếu chưa đồng bộ |
-| Phù hợp | Ví dụ, payload nhỏ, thao tác đơn giản | Luồng Netty, dữ liệu nhị phân và trường hợp cần kiểm soát buffer |
+| Internal storage | `ByteBuffer` | Netty `ByteBuf` |
+| Creation from string | UTF-8 default | UTF-8 default |
+| Creation from `byte[]` / `ByteBuffer` | Holds a view of the input region | Wraps data in a `ByteBuf` |
+| Creation from `ByteBuf` | Copies bytes and releases input buffer | Holds buffer directly and takes ownership |
+| Reference counting | `retain()` / `release()` do not manage real lifecycle; `refCnt()` is always 1 | True reference counting; `release()` frees buffers when 0 |
+| Thread safety | Not thread-safe | Underlying `ByteBuf` should also not be accessed concurrently without synchronization |
+| Best suited for | Examples, small payloads, simple operations | Netty pipelines, binary data, and cases requiring buffer control |
 
-Không nên chọn `ByteBufPayload` chỉ vì tên gọi có vẻ tối ưu hơn. Lợi ích về sao chép và quản lý bộ nhớ chỉ có ý nghĩa khi ứng dụng quản lý đúng quyền sở hữu và reference count. Nếu chưa có nhu cầu thao tác trực tiếp với Netty buffer, `DefaultPayload` thường giúp mã dễ đọc hơn.
+Do not choose `ByteBufPayload` simply because its name sounds more optimal. The copying and memory management benefits only matter when the application properly manages ownership and reference counts. If you have no need to interact directly with Netty buffers, `DefaultPayload` usually keeps code easier to read.
 
-## 6. Đọc data và metadata dưới dạng chuỗi
+## 6. Reading Data and Metadata as Strings
 
-Khi data và metadata là UTF-8, các phương thức tiện ích giúp đọc trực tiếp:
+When data and metadata are UTF-8, convenience methods allow reading them directly:
 
 ```java
 void printPayload(Payload payload) {
@@ -177,27 +177,27 @@ void printPayload(Payload payload) {
 
     String metadata = payload.hasMetadata()
         ? payload.getMetadataUtf8()
-        : "<không có metadata>";
+        : "<no metadata>";
 
     System.out.println("data = " + data);
     System.out.println("metadata = " + metadata);
 }
 ```
 
-`hasMetadata()` phân biệt metadata không được gửi với metadata được gửi nhưng có độ dài bằng 0. Nếu metadata dùng composite metadata, không thể chuyển toàn bộ vùng byte thành một chuỗi UTF-8 rồi mong đợi nhận được route hoặc token đã tách riêng. Khi đó phải dùng decoder tương ứng với định dạng metadata.
+`hasMetadata()` distinguishes metadata that was not sent from metadata that was sent with length 0. If metadata uses composite metadata, you cannot convert the entire byte region into a single UTF-8 string and expect to retrieve separated routes or tokens. In that case, use a decoder matching the metadata format.
 
-Đọc chuỗi không làm thay đổi reader index của `ByteBuf` gốc thông qua thao tác đọc thủ công. Với dữ liệu nhị phân, hãy kiểm soát rõ vị trí đọc và kích thước trước khi giải mã.
+Reading strings does not advance the reader index of the underlying `ByteBuf` used for manual reads. For binary data, explicitly check read positions and sizes before decoding.
 
-## 7. Đọc data nhị phân bằng ByteBuf
+## 7. Reading Binary Data with ByteBuf
 
-`sliceData()` trả về một view của phần data có thể đọc. View có reader index và writer index riêng nhưng chia sẻ vùng nhớ với buffer gốc. Đoạn mã sau đọc một số nguyên và phần byte còn lại:
+`sliceData()` returns a view of the readable data portion. The view has its own reader index and writer index while sharing memory with the underlying buffer. The snippet below reads an integer and the remaining bytes:
 
 ```java
 void readBinaryPayload(Payload payload) {
     ByteBuf data = payload.sliceData();
 
     if (data.readableBytes() < Integer.BYTES) {
-        throw new IllegalArgumentException("Payload thiếu trường integer");
+        throw new IllegalArgumentException("Payload missing integer field");
     }
 
     int orderId = data.readInt();
@@ -209,9 +209,9 @@ void readBinaryPayload(Payload payload) {
 }
 ```
 
-`sliceData()` không tự tăng reference count. Vì vậy, chỉ sử dụng view trong khi payload gốc còn hợp lệ. Nếu cần chuyển dữ liệu sang một luồng bất đồng bộ hoặc lưu lại sau khi payload đã được giải phóng, hãy tạo bản sao bằng `copy()` hoặc lấy một retained slice và chịu trách nhiệm release nó sau khi hoàn tất.
+`sliceData()` does not increment the reference count. Therefore, only use the view while the original payload remains valid. If you need to pass data to an asynchronous flow or retain it after the payload is released, make a copy with `copy()` or take a retained slice and ensure you release it upon completion.
 
-Ví dụ giữ dữ liệu độc lập bằng bản sao:
+Example of keeping independent data by copying:
 
 ```java
 byte[] copyData(Payload payload) {
@@ -222,11 +222,11 @@ byte[] copyData(Payload payload) {
 }
 ```
 
-`getBytes(index, destination)` không thay đổi reader index của view. Nếu dùng `readBytes(...)`, reader index của view sẽ tiến lên. Dùng `copy()` khi cần một `ByteBuf` độc lập thay vì một mảng byte.
+`getBytes(index, destination)` does not advance the view's reader index. If you use `readBytes(...)`, the view's reader index will advance. Use `copy()` when you need an independent `ByteBuf` instead of a byte array.
 
-## 8. Vòng đời và reference counting
+## 8. Lifecycle and Reference Counting
 
-`ByteBuf` của Netty và `ByteBufPayload` dùng reference count để xác định khi nào bộ nhớ có thể được thu hồi. Khi tạo một `ByteBuf` mới, reference count thường bắt đầu ở 1. `retain()` tăng số tham chiếu; `release()` giảm số tham chiếu. Khi về 0, buffer được giải phóng hoặc trả lại allocator/pool.
+Netty's `ByteBuf` and `ByteBufPayload` use reference counts to determine when memory can be reclaimed. When a new `ByteBuf` is created, its reference count normally starts at 1. `retain()` increments the reference count; `release()` decrements it. When it reaches 0, the buffer is freed or returned to its allocator/pool.
 
 ```java
 ByteBuf buffer = Unpooled.buffer();
@@ -243,22 +243,22 @@ buffer.release();
 assert buffer.refCnt() == 0;
 ```
 
-Với `ByteBufPayload`, payload quản lý buffer data và metadata. `payload.release()` giảm reference count của payload; khi về 0, `ByteBufPayload` giải phóng hai buffer bên trong. Không release cùng một tham chiếu hai lần. Truy cập buffer sau khi reference count về 0 có thể gây `IllegalReferenceCountException`.
+With `ByteBufPayload`, the payload manages the data and metadata buffers. `payload.release()` decrements the payload's reference count; when it reaches 0, `ByteBufPayload` releases both internal buffers. Do not release the same reference twice. Accessing a buffer after its reference count reaches 0 can throw `IllegalReferenceCountException`.
 
-`DefaultPayload` khác ở chỗ `refCnt()` trả về 1 và `retain()`/`release()` không thay đổi vòng đời bộ nhớ. Nội dung của nó được lưu bằng `ByteBuffer` và được thu hồi theo cơ chế garbage collection. Vì vậy, việc gọi `release()` trên `DefaultPayload` không thay thế cho việc quản lý `ByteBuf` mà bạn tự tạo bên ngoài.
+`DefaultPayload` differs in that `refCnt()` returns 1 and `retain()`/`release()` do not alter memory lifecycle. Its content is stored in `ByteBuffer` and reclaimed via garbage collection. Therefore, calling `release()` on a `DefaultPayload` is no substitute for managing `ByteBuf` instances you allocated externally.
 
-## 9. PayloadDecoder.DEFAULT và ZERO_COPY khi đọc Payload nhận vào
+## 9. PayloadDecoder.DEFAULT and ZERO_COPY When Reading Incoming Payloads
 
-RSocket Java cho phép cấu hình cách tạo `Payload` từ frame nhận được:
+RSocket Java lets you configure how incoming frames are turned into `Payload` instances:
 
-| Decoder | Cách xử lý | Trách nhiệm của ứng dụng |
+| Decoder | Behavior | Application responsibility |
 |---|---|---|
-| `PayloadDecoder.DEFAULT` | Sao chép data và metadata khỏi buffer frame | Không cần theo dõi/release buffer frame của payload nhận vào |
-| `PayloadDecoder.ZERO_COPY` | Data và metadata là các retained slice của buffer frame | Phải release payload khi xử lý xong |
+| `PayloadDecoder.DEFAULT` | Copies data and metadata out of the frame buffer | No need to track/release the frame buffer of incoming payloads |
+| `PayloadDecoder.ZERO_COPY` | Data and metadata are retained slices of the frame buffer | Must release payloads once processing finishes |
 
-`DEFAULT` là mặc định của `RSocketConnector` và `RSocketServer` trong RSocket Java. `ZERO_COPY` có thể giảm sao chép và độ trễ, nhưng đổi lại ứng dụng phải kiểm soát chính xác vòng đời payload. Nếu giữ payload trong cache, đưa vào queue hoặc chuyển qua scheduler khác, cần retain/copy phù hợp và release đúng một lần.
+`DEFAULT` is the default on `RSocketConnector` and `RSocketServer` in RSocket Java. `ZERO_COPY` can reduce copying and latency, but in exchange the application must precisely manage payload lifecycles. If you hold a payload in a cache, put it in a queue, or pass it to another scheduler, retain/copy appropriately and release exactly once.
 
-Cấu hình decoder ở client và server:
+Configuring the decoder on client and server:
 
 ```java
 RSocketConnector connector = RSocketConnector.create()
@@ -268,9 +268,9 @@ RSocketServer server = RSocketServer.create(acceptor)
     .payloadDecoder(PayloadDecoder.ZERO_COPY);
 ```
 
-Chỉ bật `ZERO_COPY` khi tất cả đường xử lý payload nhận vào đã được rà soát ownership. Nếu một handler giữ `Payload` sau khi callback kết thúc mà không retain/copy, buffer có thể đã được giải phóng khi handler truy cập lại.
+Enable `ZERO_COPY` only after all incoming payload processing paths have been audited for ownership. If a handler retains a `Payload` after its callback finishes without retaining or copying it, the buffer may already be freed when the handler accesses it later.
 
-Ví dụ xử lý một response trong chế độ zero-copy:
+Example handling a response in zero-copy mode:
 
 ```java
 Mono<String> readResponse(RSocket socket) {
@@ -288,9 +288,9 @@ Mono<String> readResponse(RSocket socket) {
 }
 ```
 
-Khi dùng `PayloadDecoder.DEFAULT`, `release()` trên payload nhận vào không cần thiết cho việc thu hồi buffer của frame vì dữ liệu đã được sao chép. Đoạn mã vẫn có thể gọi `release()` an toàn với `DefaultPayload`, bởi `release()` của implementation này không làm giảm reference count. Khi dùng `ZERO_COPY`, `finally` đảm bảo payload được giải phóng cả khi đọc data phát sinh exception.
+When using `PayloadDecoder.DEFAULT`, calling `release()` on the received payload is unnecessary for reclaiming the frame buffer because data was already copied. Code can still safely call `release()` on `DefaultPayload`, since its `release()` does not decrement any reference count. When using `ZERO_COPY`, `finally` ensures the payload is released even if reading data throws an exception.
 
-Với `Flux<Payload>`, cần giải phóng từng payload sau khi xử lý:
+With `Flux<Payload>`, release each payload after processing:
 
 ```java
 Flux<String> messages = socket.requestStream(
@@ -305,14 +305,14 @@ Flux<String> messages = socket.requestStream(
     });
 ```
 
-Không giữ đối tượng `Payload` hoặc `ByteBuf` nhận vào trong biến dùng sau khi callback đã kết thúc nếu không retain/copy. Nếu chỉ cần chuỗi hoặc mảng byte, hãy chuyển đổi sang kiểu dữ liệu độc lập ngay trong thời gian payload còn hợp lệ.
+Do not store a received `Payload` or `ByteBuf` in a variable used after the callback returns unless you retain or copy it. If you only need a string or byte array, convert to an independent type immediately while the payload is still valid.
 
-## 10. Dùng Payload trong request-response
+## 10. Using Payload in Request-Response
 
-Ở mức API thấp của RSocket Java, `RSocket` nhận `Payload` và trả về `Mono<Payload>` cho request-response. Ví dụ phía client:
+At RSocket Java's low-level API, `RSocket` takes a `Payload` and returns `Mono<Payload>` for request-response. Client-side example:
 
 ```java
-RSocket client = /* RSocket đã kết nối */;
+RSocket client = /* connected RSocket */;
 
 Mono<String> response = client
     .requestResponse(DefaultPayload.create(
@@ -329,7 +329,7 @@ Mono<String> response = client
     });
 ```
 
-Phía responder có thể đọc request và tạo response:
+On the responder side, you can read the request and build a response:
 
 ```java
 RSocket responder = new AbstractRSocket() {
@@ -344,48 +344,48 @@ RSocket responder = new AbstractRSocket() {
         }
 
         return Mono.just(ByteBufPayload.create(
-            "Đã nhận yêu cầu cho đơn " + orderId
+            "Received request for order " + orderId
         ));
     }
 };
 ```
 
-Trong ví dụ, payload đầu vào được đọc và release trong `finally`, phù hợp cả khi server bật `ZERO_COPY`. Response được tạo mới và trả cho RSocket runtime để gửi. Khi truyền payload vào API tương tác hoặc trả payload từ responder, hãy tuân theo ownership contract của RSocket API; không tiếp tục đọc hoặc release một payload đã chuyển quyền sở hữu cho runtime.
+In this example, the input payload is read and released in `finally`, which works even when the server enables `ZERO_COPY`. A new response is created and returned to the RSocket runtime to send. When passing a payload into an interaction API or returning a payload from a responder, adhere to the RSocket API's ownership contract; do not continue reading or releasing a payload whose ownership has been transferred to the runtime.
 
-## 11. Các lỗi thường gặp khi tạo và đọc Payload
+## 11. Common Mistakes When Creating and Reading Payloads
 
-| Vấn đề | Nguyên nhân | Cách khắc phục |
+| Issue | Cause | Fix |
 |---|---|---|
-| Bên nhận đọc ra ký tự sai | Hai phía không thống nhất charset hoặc MIME type | Dùng UTF-8 nhất quán hoặc khai báo charset rõ ràng |
-| Không đọc được route từ metadata | Metadata chỉ là chuỗi tùy ý, chưa mã hóa theo routing/composite metadata | Dùng encoder và MIME type metadata tương ứng |
-| `IllegalReferenceCountException` | Dùng `ByteBuf`/payload sau khi đã release | Kiểm tra ownership, không dùng buffer sau khi release |
-| Memory leak khi dùng ZERO_COPY | Quên release payload nhận vào | Release trong `finally` hoặc operator phù hợp |
-| Buffer bị giải phóng quá sớm | Chuyển slice không retain sang xử lý bất đồng bộ | Dùng `retainedSlice()`/`retain()` hoặc copy độc lập |
-| Double release | Cả bên tạo và bên nhận đều nghĩ mình sở hữu cùng một tham chiếu | Quy định rõ nơi chuyển quyền sở hữu và nơi release |
-| Payload thay đổi ngoài ý muốn | Chia sẻ mảng byte hoặc buffer rồi sửa từ nơi khác | Coi vùng dữ liệu đầu vào là immutable hoặc tạo bản sao |
+| Receiver reads garbled characters | Peers disagree on charset or MIME type | Use UTF-8 consistently or declare charset explicitly |
+| Cannot read route from metadata | Metadata is only an arbitrary string, not encoded as routing/composite metadata | Use the corresponding metadata encoder and MIME type |
+| `IllegalReferenceCountException` | Using `ByteBuf`/payload after release | Check ownership; never use buffers after release |
+| Memory leak when using ZERO_COPY | Forgetting to release incoming payloads | Release in `finally` or an appropriate operator |
+| Buffer freed prematurely | Passing an unretained slice to asynchronous processing | Use `retainedSlice()`/`retain()` or make an independent copy |
+| Double release | Both creator and receiver think they own the same reference | Define clear ownership transfer and release points |
+| Payload mutates unexpectedly | Sharing a byte array or buffer and modifying it elsewhere | Treat input data regions as immutable or make a copy |
 
-Một lưu ý riêng: `DefaultPayload.create(ByteBuf)` copy dữ liệu rồi release buffer đầu vào; `ByteBufPayload.create(ByteBuf)` giữ trực tiếp buffer và chuyển quyền sở hữu cho payload. Nhầm hai hành vi này dễ dẫn đến double release hoặc truy cập buffer đã bị giải phóng.
+One special note: `DefaultPayload.create(ByteBuf)` copies data and releases the input buffer; `ByteBufPayload.create(ByteBuf)` holds the buffer directly and transfers ownership to the payload. Confusing these two behaviors easily leads to double releases or accessing freed buffers.
 
-## 12. Checklist trước khi dùng Payload trong production
+## 12. Checklist Before Using Payload in Production
 
-- [ ] Data và metadata có schema, charset và MIME type thống nhất giữa hai peer.
-- [ ] Dùng `hasMetadata()` để phân biệt metadata vắng mặt và metadata rỗng.
-- [ ] Dùng `getDataUtf8()`/`getMetadataUtf8()` cho nội dung UTF-8; dùng `ByteBuf` cho dữ liệu nhị phân.
-- [ ] Không sửa trực tiếp vùng byte do payload sở hữu nếu không có chủ đích.
-- [ ] Biết factory method đang copy, wrap hay nhận quyền sở hữu buffer.
-- [ ] Với `ByteBufPayload`, mỗi `retain()` phải có một lần `release()` tương ứng.
-- [ ] Không chuyển `sliceData()` hoặc `sliceMetadata()` sang xử lý bất đồng bộ khi chưa retain/copy.
-- [ ] Với `PayloadDecoder.ZERO_COPY`, release payload nhận vào sau khi xử lý xong.
-- [ ] Không release payload sau khi đã chuyển quyền sở hữu cho RSocket runtime.
-- [ ] Kiểm tra bằng test dữ liệu rỗng, metadata không có, metadata rỗng, payload lớn và lỗi giải mã.
+- [ ] Data and metadata have schemas, charsets, and MIME types agreed upon between both peers.
+- [ ] Use `hasMetadata()` to distinguish absent metadata from empty metadata.
+- [ ] Use `getDataUtf8()`/`getMetadataUtf8()` for UTF-8 content; use `ByteBuf` for binary data.
+- [ ] Do not directly modify byte regions owned by a payload unless intentional.
+- [ ] Know whether a factory method copies, wraps, or takes ownership of buffers.
+- [ ] With `ByteBufPayload`, every `retain()` must have a matching `release()`.
+- [ ] Do not pass `sliceData()` or `sliceMetadata()` to asynchronous processing without retaining or copying.
+- [ ] With `PayloadDecoder.ZERO_COPY`, release incoming payloads after processing completes.
+- [ ] Do not release a payload after transferring ownership to the RSocket runtime.
+- [ ] Write tests covering empty data, absent metadata, empty metadata, large payloads, and decoding errors.
 
-`DefaultPayload` giúp tạo payload nhanh từ các kiểu dữ liệu Java phổ biến. `ByteBufPayload` phù hợp khi làm việc trực tiếp với Netty và cần kiểm soát bộ nhớ ở mức thấp hơn. Dù chọn implementation nào, điều quan trọng là đọc đúng hai vùng data/metadata, thống nhất cách mã hóa và xác định rõ ai đang sở hữu từng buffer tại mỗi thời điểm.
+`DefaultPayload` makes it fast to build payloads from common Java data types. `ByteBufPayload` fits direct Netty work where lower-level memory control is required. Whichever implementation you choose, what matters is reading the data/metadata regions accurately, agreeing on encoding, and knowing clearly who owns each buffer at every point in time.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Java 1.1.5 — DefaultPayload API](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/util/DefaultPayload.html)
 - [RSocket Java 1.1.5 — ByteBufPayload API](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/util/ByteBufPayload.html)
 - [RSocket Java — DefaultPayload source](https://github.com/rsocket/rsocket-java/blob/master/rsocket-core/src/main/java/io/rsocket/util/DefaultPayload.java)
 - [RSocket Java — ByteBufPayload source](https://github.com/rsocket/rsocket-java/blob/master/rsocket-core/src/main/java/io/rsocket/util/ByteBufPayload.java)
-- [RSocket Java — PayloadDecoder và RSocketConnector](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
+- [RSocket Java — PayloadDecoder and RSocketConnector](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
 - [Netty — Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html)

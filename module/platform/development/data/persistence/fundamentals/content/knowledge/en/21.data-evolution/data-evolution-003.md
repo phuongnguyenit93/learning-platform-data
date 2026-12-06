@@ -1,22 +1,22 @@
-# Thêm trường với giá trị mặc định và dữ liệu đã tồn tại
+# Adding Fields with Default Values and Existing Data
 
-> **Chương:** Tiến hóa dữ liệu  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — từ mô hình dữ liệu, schema, truy vấn và chỉ mục đến giao dịch, kiểm soát đồng thời, ranh giới persistence cho Java, xử lý lỗi, bảo mật, sao lưu và vận hành.
+> **Chapter:** Data Evolution  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — from data modeling, schemas, queries, and indexes to transactions, concurrency control, persistence boundaries for Java, error handling, security, backups, and operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích giá trị của một cột mới trên **các hàng đã tồn tại** khi dùng `ADD COLUMN` có hoặc không có `DEFAULT`.
-2. Phân biệt **default của database**, default trong Java/JPA, giá trị `NULL`, thao tác `backfill` và ràng buộc `NOT NULL`.
-3. Chọn giá trị mặc định đúng **ngữ nghĩa nghiệp vụ**, tránh biến dữ liệu lịch sử chưa rõ thành thông tin sai.
-4. Thiết kế migration theo chiến lược **expand → backfill → validate → contract** để phiên bản Java cũ và mới có thể cùng hoạt động trong thời gian rollout.
-5. Nhận diện tác động của PostgreSQL `ALTER TABLE`, khóa DDL, cơ chế **fast default** (từ PostgreSQL 11 đối với biểu thức default không volatile) và nguy cơ viết lại bảng.
-6. Lập kế hoạch kiểm thử, đối soát và rollback/forward-fix với dữ liệu lớn mà không làm mất dữ liệu lịch sử.
+1. Explain the value of a new column on **existing rows** when using `ADD COLUMN` with or without `DEFAULT`.
+2. Distinguish **database defaults**, defaults in Java/JPA, `NULL` values, `backfill` operations, and `NOT NULL` constraints.
+3. Choose default values with accurate **business semantics**, avoiding turning unknown historical data into false information.
+4. Design migrations using the **expand → backfill → validate → contract** strategy so old and new Java versions can coexist during rollout.
+5. Identify the impact of PostgreSQL `ALTER TABLE`, DDL locks, the **fast default** mechanism (from PostgreSQL 11 for non-volatile default expressions), and table rewrite risks.
+6. Plan testing, reconciliation, and rollback/forward-fix for large datasets without losing historical data.
 
-## 1. Thêm cột mới tưởng đơn giản nhưng là thay đổi hợp đồng dữ liệu
+## 1. Adding a New Column Looks Simple, Yet Changes the Data Contract
 
-Giả sử một hệ thống quản lý tài liệu có bảng:
+Suppose a document management system has the table:
 
 ```sql
 CREATE TABLE document_record (
@@ -26,103 +26,103 @@ CREATE TABLE document_record (
 );
 
 INSERT INTO document_record(id, title)
-VALUES (1, 'Hướng dẫn'), (2, 'Biên bản');
+VALUES (1, 'Guide'), (2, 'Minutes');
 ```
 
-Phiên bản ứng dụng mới muốn có cột `is_archived` để đánh dấu tài liệu đã lưu trữ. Trước khi thêm cột, phải trả lời:
+A new application version wants an `is_archived` column to mark archived documents. Before adding the column, answer:
 
-- Hai tài liệu đã tồn tại sẽ có giá trị nào ở cột `is_archived`?
-- Tạo tài liệu mới mà không truyền cột này sẽ nhận giá trị gì?
-- Một phiên bản Java cũ, chưa biết cột mới, có còn `INSERT` được không?
-- Có chấp nhận `NULL` không? Nếu có, nó nghĩa là “chưa xác định”, hay “chưa lưu trữ”?
-- Khi nào có thể thêm `NOT NULL` mà không chặn luồng ghi đang chạy?
-- Thao tác DDL có khóa bảng hoặc buộc PostgreSQL viết lại toàn bộ dữ liệu không?
+- What value will the two existing documents have in `is_archived`?
+- What value will a newly created document receive if this column is omitted?
+- Can an old Java version, unaware of the new column, still perform `INSERT`?
+- Is `NULL` acceptable? If so, does it mean "undetermined" or "not archived"?
+- When can `NOT NULL` be added without blocking ongoing write traffic?
+- Will the DDL operation lock the table or force PostgreSQL to rewrite all data?
 
-Đây là thay đổi **schema**, **hợp đồng API/persistence** và có thể cả **ngữ nghĩa dữ liệu**. Migration SQL hoàn thành không bảo đảm mọi phiên bản ứng dụng và dữ liệu lịch sử đều đúng.
+This is a change to the **schema**, the **API/persistence contract**, and potentially **data semantics**. Completing a SQL migration does not guarantee all application versions and historical data are correct.
 
-## 2. Quy tắc cơ bản của `DEFAULT` và dữ liệu cũ trong PostgreSQL
+## 2. Basic Rules of `DEFAULT` and Old Data in PostgreSQL
 
-### 2.1. Các trường hợp quan trọng
+### 2.1. Key Cases
 
-| Câu lệnh | Giá trị nhìn thấy trên hàng đã tồn tại | Hành vi `INSERT` mới khi **bỏ qua cột** | Lưu ý |
+| Statement | Value Seen on Existing Rows | New `INSERT` Behavior When **Omitting Column** | Notes |
 | --- | --- | --- | --- |
-| `ADD COLUMN is_archived BOOLEAN` | `NULL` | `NULL` | Cột nullable, chưa có default. |
-| `ADD COLUMN is_archived BOOLEAN DEFAULT FALSE` | `FALSE` theo ngữ nghĩa SQL | `FALSE` | Vẫn có thể ghi `NULL` tường minh nếu không có `NOT NULL`. |
-| `ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT FALSE` | `FALSE` | `FALSE` | Dùng khi chắc chắn mọi hàng lịch sử đều mang ý nghĩa `FALSE`. |
-| `ALTER COLUMN is_archived SET DEFAULT FALSE` **sau khi cột đã tồn tại** | **Không tự sửa** các giá trị cũ, kể cả `NULL` | `FALSE` | Muốn đổi hàng cũ phải có `UPDATE`/backfill phù hợp. |
-| `ALTER COLUMN is_archived DROP DEFAULT` | Không đổi các giá trị đã lưu hoặc giá trị logic của các hàng cũ | Nếu không cung cấp cột: `NULL` hoặc lỗi `NOT NULL` | Bỏ quy tắc mặc định cho thao tác ghi mới; không phải thao tác xóa dữ liệu. |
+| `ADD COLUMN is_archived BOOLEAN` | `NULL` | `NULL` | Nullable column, no default yet. |
+| `ADD COLUMN is_archived BOOLEAN DEFAULT FALSE` | `FALSE` per SQL semantics | `FALSE` | Can still write explicit `NULL` if there is no `NOT NULL`. |
+| `ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT FALSE` | `FALSE` | `FALSE` | Use when certain all historical rows carry meaning `FALSE`. |
+| `ALTER COLUMN is_archived SET DEFAULT FALSE` **after column exists** | **Does not auto-update** old values, including `NULL` | `FALSE` | Changing old rows requires appropriate `UPDATE`/backfill. |
+| `ALTER COLUMN is_archived DROP DEFAULT` | Does not change stored values or logical values of old rows | If column omitted: `NULL` or `NOT NULL` error | Drops default rule for new writes; not a data deletion operation. |
 
-Trong PostgreSQL, khi thêm cột với `DEFAULT`, hàng cũ phải **đọc ra giá trị default theo ngữ nghĩa SQL**. Từ PostgreSQL 11, default không volatile thường được tối ưu để tránh cập nhật vật lý từng hàng ngay lúc `ALTER TABLE`; vì vậy không nên suy từ việc “không rewrite bảng” rằng các hàng lịch sử sẽ trả `NULL`.
+In PostgreSQL, when adding a column with `DEFAULT`, old rows must **read back the default value under SQL semantics**. Starting in PostgreSQL 11, non-volatile defaults are typically optimized to avoid physically updating every row during `ALTER TABLE`; therefore, do not infer from "no table rewrite" that historical rows will return `NULL`.
 
-Nếu câu `INSERT` **truyền rõ `NULL`**, database không thay `NULL` bằng `DEFAULT`. Khi cần default, phải **bỏ cột khỏi danh sách INSERT** hoặc viết từ khóa `DEFAULT`:
+If an `INSERT` statement **passes `NULL` explicitly**, the database does not replace `NULL` with `DEFAULT`. To use the default, **omit the column from the INSERT column list** or write the keyword `DEFAULT`:
 
 ```sql
--- Giả định đã thêm cột NOT NULL DEFAULT FALSE.
+-- Assuming NOT NULL DEFAULT FALSE has been added.
 INSERT INTO document_record(id, title)
-VALUES (3, 'Tài liệu mới');
--- is_archived = FALSE vì cột bị bỏ qua.
+VALUES (3, 'New document');
+-- is_archived = FALSE because the column is omitted.
 
 INSERT INTO document_record(id, title, is_archived)
-VALUES (4, 'Tài liệu khác', DEFAULT);
+VALUES (4, 'Another document', DEFAULT);
 -- is_archived = FALSE.
 
--- Câu này bị từ chối do NOT NULL, không tự thành FALSE:
+-- This statement is rejected by NOT NULL, not converted to FALSE:
 -- INSERT INTO document_record(id, title, is_archived)
--- VALUES (5, 'Tài liệu lỗi', NULL);
+-- VALUES (5, 'Invalid document', NULL);
 ```
 
-### 2.2. Không nhầm `NULL` với giá trị mặc định
+### 2.2. Do Not Confuse `NULL` with a Default Value
 
-`NULL` biểu diễn **không có giá trị được biết/ghi nhận** trong mô hình quan hệ, không đồng nghĩa với `FALSE`, `0` hoặc chuỗi rỗng.
+`NULL` represents **no known/recorded value** in the relational model; it is not synonymous with `FALSE`, `0`, or an empty string.
 
-Trong Java:
+In Java:
 
-- `boolean` chỉ biểu diễn `true/false`, không biểu diễn `NULL`.
-- `Boolean` có thể biểu diễn `true/false/null`; khi dùng làm input cần xử lý null theo quy tắc.
-- `ResultSet.getBoolean(...)` trả `false` cả khi cột SQL là `NULL`; phải gọi `rs.wasNull()` nếu cần phân biệt.
+- `boolean` can only represent `true/false`, not `NULL`.
+- `Boolean` can represent `true/false/null`; handle null according to rules when used as input.
+- `ResultSet.getBoolean(...)` returns `false` even when the SQL column is `NULL`; call `rs.wasNull()` if you need to distinguish them.
 
-Nếu mọi tài liệu cũ **chắc chắn chưa từng được lưu trữ** vì tính năng archive chưa tồn tại, `DEFAULT FALSE` cho cột mới có thể hợp lý. Nhưng nếu một nguồn lịch sử khác từng thực hiện archive mà chưa đồng bộ, mặc định `FALSE` cho tất cả dữ liệu cũ sẽ che giấu sự thật.
+If all old documents **were definitely never archived** because the archiving feature did not exist, `DEFAULT FALSE` for the new column may make sense. However, if another historical source performed archiving without syncing, defaulting all old data to `FALSE` conceals the truth.
 
-**Nguyên tắc:** chọn default vì có bằng chứng nghiệp vụ rằng giá trị đó đúng, không phải vì muốn câu `ALTER TABLE` ngắn hoặc tránh xử lý `NULL`.
+**Principle:** choose a default because business evidence confirms that value is accurate, not to keep `ALTER TABLE` short or avoid handling `NULL`.
 
-## 3. Trường hợp đơn giản: tất cả dữ liệu cũ thực sự cùng một mặc định
+## 3. Simple Case: All Old Data Actually Shares One Default
 
-Với bảng `document_record` của phần 1, giả định trước đây **không có nghiệp vụ lưu trữ tài liệu**, nên hai tài liệu cũ đều hợp lệ ở trạng thái chưa lưu trữ.
+With `document_record` from section 1, assume **no document archiving feature previously existed**, so both old documents are validly unarchived.
 
-Migration PostgreSQL có thể viết:
+The PostgreSQL migration can be written as:
 
 ```sql
 ALTER TABLE document_record
 ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT FALSE;
 ```
 
-Sau migration:
+After migration:
 
 ```sql
 SELECT id, title, is_archived
 FROM document_record
 ORDER BY id;
--- id=1, id=2 đều có is_archived = FALSE.
+-- id=1, id=2 both have is_archived = FALSE.
 
 INSERT INTO document_record(id, title)
-VALUES (3, 'Tài liệu do ứng dụng cũ ghi');
--- Dù INSERT cũ không biết is_archived, DB áp DEFAULT FALSE.
+VALUES (3, 'Document written by old app');
+-- Even though the old INSERT omits is_archived, DB applies DEFAULT FALSE.
 ```
 
-**Vì sao phù hợp cho rollout?** Phiên bản Java cũ thường không đưa cột mới vào `INSERT`, nên database tự điền `FALSE`. Phiên bản Java mới có thể đọc và ghi cột đó. Ràng buộc `NOT NULL` giúp các writer có ý định gửi `NULL` nhận lỗi thay vì làm hỏng mô hình dữ liệu.
+**Why does this fit rollouts?** Old Java versions typically omit the new column from `INSERT`, so the database fills `FALSE`. New Java versions can read and write that column. The `NOT NULL` constraint ensures writers attempting to send `NULL` get an error instead of corrupting the data model.
 
-Tuy nhiên, có ít nhất bốn điều kiện cần kiểm tra:
+However, at least four conditions must be checked:
 
-1. Giá trị `FALSE` thực sự đúng cho mọi hàng lịch sử theo yêu cầu nghiệp vụ.
-2. Các câu `INSERT` cũ có **danh sách cột rõ ràng**; code dùng `INSERT ... VALUES (...)` không nêu cột có thể bị ảnh hưởng khi schema đổi.
-3. Các truy vấn/mapper không phụ thuộc vào số cột hoặc thứ tự của `SELECT *`.
-4. Chưa có reader cũ thực hiện thao tác `UPDATE` toàn hàng theo cách vô tình ghi giá trị default của object trở lại cột mới.
+1. `FALSE` is genuinely true for every historical row per business requirements.
+2. Old `INSERT` statements specify an **explicit column list**; code using `INSERT ... VALUES (...)` without listing columns can break when the schema changes.
+3. Queries/mappers do not depend on the column count or order of `SELECT *`.
+4. No old reader performs whole-row `UPDATE` operations that accidentally write an object's default value back into the new column.
 
-Mặc dù trên PostgreSQL 11+ thao tác thêm cột với default không volatile có thể rất nhanh, `ALTER TABLE` vẫn phải lấy **khóa DDL**, thường là `ACCESS EXCLUSIVE` trong trường hợp này. Nó có thể đợi transaction dài và chặn các thao tác khác trong lúc chờ/thi hành. “Fast default” **không có nghĩa không có lock**.
+Even though adding a column with a non-volatile default on PostgreSQL 11+ can be very fast, `ALTER TABLE` still acquires a **DDL lock**, typically `ACCESS EXCLUSIVE` in this case. It can wait behind long transactions and block other operations while waiting/executing. "Fast default" **does not mean lock-free**.
 
-### 3.1. Đặt giới hạn chờ lock
+### 3.1. Setting Lock Wait Limits
 
-Đối với môi trường có tải, có thể chạy migration trong một phiên có giới hạn chờ:
+For environments under load, run the migration in a session with wait limits:
 
 ```sql
 BEGIN;
@@ -135,42 +135,42 @@ ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT FALSE;
 COMMIT;
 ```
 
-Các con số chỉ minh họa: cần chọn theo SLO, độ lớn bảng, traffic và công cụ migration. Nếu timeout, migration thất bại và rollback, không nên retry liên tục không giới hạn trong giờ cao điểm. Cần quan sát lock wait, transaction dài và thử trên bản staging có cấu trúc/tải gần thực tế.
+These numbers are illustrative: choose based on SLOs, table size, traffic, and migration tools. If timed out, the migration fails and rolls back; do not retry indefinitely in a loop during peak hours. Monitor lock waits, long transactions, and test on a staging copy with near-production structure/load.
 
-## 4. Khi nào PostgreSQL phải viết lại bảng?
+## 4. When Does PostgreSQL Have to Rewrite the Table?
 
-Tối ưu **fast default** của PostgreSQL từ phiên bản 11 áp dụng cho biểu thức default **không volatile** khi thêm cột; giá trị default có thể được lưu trong metadata và trình bày như giá trị của những hàng cũ. Khi bảng được viết lại sau đó vì một lý do khác, giá trị logic đó có thể được materialize vào hàng.
+PostgreSQL's **fast default** optimization from version 11 applies to **non-volatile** default expressions when adding a column; the default value can be stored in metadata and presented as the value of old rows. When the table is later rewritten for another reason, that logical value can be materialized into rows.
 
-Trường hợp biểu thức default **volatile**, ví dụ `clock_timestamp()`, yêu cầu có thể phải được đánh giá riêng cho từng hàng và dẫn đến rewrite:
+A **volatile** default expression, such as `clock_timestamp()`, may require per-row evaluation and cause a rewrite:
 
 ```sql
--- KHÔNG nên chạy tùy tiện trên bảng lớn.
+-- Should NOT be run casually on large tables.
 ALTER TABLE audit_record
 ADD COLUMN observed_at TIMESTAMPTZ
 DEFAULT clock_timestamp();
 ```
 
-Điều này còn có vấn đề **ngữ nghĩa**: mọi hàng cũ có thực sự được tạo ở thời điểm migration không? Nếu muốn lưu thời điểm phát sinh gốc, phải backfill từ dữ liệu/audit đáng tin, không lấy thời điểm chạy DDL làm sự kiện lịch sử.
+This also raises a **semantic** problem: were all old rows really created at the moment of migration? If you want the original creation timestamp, backfill from reliable data/audit sources rather than using DDL execution time as historical event time.
 
-| Yếu tố | Nguy cơ |
+| Factor | Risk |
 | --- | --- |
-| Phiên bản PostgreSQL trước 11 | Các tối ưu mặc định của phiên bản mới không thể giả định tồn tại. |
-| Default volatile hoặc thay đổi kiểu có rewrite | I/O lớn, WAL tăng, lock giữ lâu, ảnh hưởng replication và dung lượng. |
-| Bảng có nhiều tỷ hàng | Ngay cả quét xác minh `NOT NULL` hoặc backfill cũng có chi phí lớn. |
-| Transaction đang chạy lâu | DDL có thể bị kẹt chờ lock; request sau tiếp tục xếp hàng. |
-| Giá trị default không đúng nghiệp vụ | DDL nhanh nhưng dữ liệu sau migration sai về mặt ý nghĩa. |
+| PostgreSQL prior to 11 | Modern default optimizations cannot be assumed to exist. |
+| Volatile default or type change causing rewrite | High I/O, WAL spike, long locks, replication and storage impact. |
+| Tables with billions of rows | Even scanning to verify `NOT NULL` or backfilling has significant cost. |
+| Long-running transactions | DDL can get stuck waiting for a lock; subsequent requests queue behind it. |
+| Business-incorrect default value | Fast DDL, yet post-migration data is semantically wrong. |
 
-**Không dùng “fast default” như lý do bỏ qua kế hoạch triển khai.** Cần đọc hành vi của đúng phiên bản PostgreSQL và kiểm tra khóa, chi phí WAL/replica, kế hoạch rollback và tính tương thích ứng dụng.
+**Do not use "fast default" as an excuse to skip deployment planning.** Check the behavior of the exact PostgreSQL version and inspect locks, WAL/replica costs, rollback plans, and application compatibility.
 
-## 5. Trường hợp khó: cột mới phải được tính từ dữ liệu lịch sử
+## 5. Hard Case: The New Column Must Be Computed from Historical Data
 
-Giả sử hệ thống hỗ trợ có bảng `support_ticket` với mức nghiêm trọng `severity` (1 đến 5), và phiên bản mới muốn thêm `priority_band`:
+Suppose a support system has a `support_ticket` table with `severity` (1 to 5), and the new version wants to add `priority_band`:
 
-- `severity = 1` hoặc `2` → `HIGH`.
+- `severity = 1` or `2` → `HIGH`.
 - `severity = 3` → `MEDIUM`.
-- `severity = 4` hoặc `5` → `LOW`.
+- `severity = 4` or `5` → `LOW`.
 
-Đây là **quy tắc nghiệp vụ được giả định là đã phê duyệt** cho ví dụ. Nếu dữ liệu cũ có `severity` không hợp lệ, phải phân loại và sửa theo nguồn chuẩn trước, không suy đoán.
+This is **assumed to be an approved business rule** for the example. If old data contains invalid `severity`, classify and fix it against an authoritative source first; do not guess.
 
 ```sql
 CREATE TABLE support_ticket (
@@ -181,18 +181,18 @@ CREATE TABLE support_ticket (
 
 INSERT INTO support_ticket(id, severity, summary)
 VALUES
-    (1001, 2, 'Sự cố đăng nhập'),
-    (1002, 3, 'Không thấy báo cáo'),
-    (1003, 5, 'Yêu cầu cập nhật nhãn');
+    (1001, 2, 'Login incident'),
+    (1002, 3, 'Report not visible'),
+    (1003, 5, 'Label update request');
 ```
 
-Ở đây không thể chọn `DEFAULT 'MEDIUM'` cho mọi hàng cũ: ticket 1001 phải là `HIGH`, ticket 1003 phải là `LOW`. Nếu chỉ muốn thêm cột với một trạng thái `UNKNOWN` có ý nghĩa riêng, cần thiết kế quy tắc xử lý `UNKNOWN`; không được đồng nhất nó với kết quả phân loại đã xác minh.
+Here you cannot pick `DEFAULT 'MEDIUM'` for all old rows: ticket 1001 must be `HIGH`, ticket 1003 must be `LOW`. If you only want to add the column with an `UNKNOWN` status carrying its own meaning, design handling rules for `UNKNOWN`; do not equate it with verified classification results.
 
-Giải pháp là triển khai theo các giai đoạn, thay vì thêm ngay `NOT NULL DEFAULT 'MEDIUM'`.
+The solution is phased rollout instead of immediately adding `NOT NULL DEFAULT 'MEDIUM'`.
 
-## 6. Mô hình expand → backfill → validate → contract
+## 6. The Expand → Backfill → Validate → Contract Pattern
 
-### 6.1. Expand: thêm cột tương thích ngược
+### 6.1. Expand: Add a Backward-Compatible Column
 
 ```sql
 ALTER TABLE support_ticket
@@ -204,17 +204,17 @@ CHECK (priority_band IN ('HIGH', 'MEDIUM', 'LOW'))
 NOT VALID;
 ```
 
-`priority_band` ban đầu nullable: các hàng cũ đọc ra `NULL`, và phiên bản ứng dụng cũ chưa biết cột mới vẫn có thể tạo ticket nếu chưa đến giai đoạn thắt chặt. `CHECK` chấp nhận `NULL` theo ngữ nghĩa SQL; còn những giá trị **khác null** ngoài ba lựa chọn bị từ chối. Tùy phiên bản/cấu hình PostgreSQL, việc thêm `NOT VALID` có thể giúp tránh quét xác minh toàn bộ dữ liệu ngay lúc tạo constraint, nhưng DDL vẫn có lock và phải được đo.
+`priority_band` starts nullable: old rows read `NULL`, and old application versions unaware of the new column can still create tickets before the tightening phase. `CHECK` allows `NULL` under SQL semantics, while **non-null** values outside the three options are rejected. Depending on PostgreSQL version/config, adding `NOT VALID` can avoid scanning all existing data when creating the constraint, though DDL still acquires locks and must be measured.
 
-**Không đặt `NOT NULL` quá sớm.** Khi còn writer cũ chỉ gửi `severity`, nó sẽ tạo hàng có `priority_band = NULL` và thất bại nếu cột đã bắt buộc ngay từ đầu.
+**Do not set `NOT NULL` too early.** While old writers still send only `severity`, they will produce rows with `priority_band = NULL` and fail if the column is required upfront.
 
-### 6.2. Nâng cấp ứng dụng: ghi cả trường cũ và mới
+### 6.2. Upgrade Application: Write Both Old and New Fields
 
-Trong giai đoạn chuyển tiếp, **mọi luồng ghi mới** cần tạo giá trị `priority_band` từ `severity` cùng một transaction. Cách đơn giản là tính trên server và truyền cả hai cột trong cùng `INSERT`/`UPDATE`.
+During transition, **all new write paths** should compute `priority_band` from `severity` in the same transaction. A straightforward approach is computing on the server and passing both columns in the same `INSERT`/`UPDATE`.
 
 ```sql
 INSERT INTO support_ticket(id, severity, priority_band, summary)
-VALUES (1004, 1, 'HIGH', 'Lỗi không truy cập được hệ thống');
+VALUES (1004, 1, 'HIGH', 'System inaccessible error');
 
 UPDATE support_ticket
 SET severity = 4,
@@ -222,22 +222,22 @@ SET severity = 4,
 WHERE id = 1001;
 ```
 
-Trước khi cho phép đổi `severity` từ API/worker, hãy đảm bảo mọi phiên bản ứng dụng còn hoạt động đều **duy trì cùng quy tắc**. Nếu một instance cũ sửa `severity` mà không sửa `priority_band` đã backfill, dữ liệu có thể bị lệch dù cả hai trường đều `NOT NULL`.
+Before allowing `severity` updates from APIs/workers, ensure all active application versions **enforce the same rule**. If an old instance modifies `severity` without updating a backfilled `priority_band`, data can drift even though both fields are `NOT NULL`.
 
-Trong môi trường rollout dài, một số lựa chọn là:
+In long-lived rollout environments, options include:
 
-- Đưa việc tính `priority_band` vào **cơ chế chung tại DB** (ví dụ generated column khi quy tắc thực sự thuần theo `severity`, hoặc trigger được thiết kế/kiểm thử cẩn thận), nếu muốn mọi writer kể cả writer cũ luôn nhất quán.
-- Tạm không cho writer cũ cập nhật `severity` sau khi cutover, hoặc triển khai phiên bản tương thích trước rồi mới backfill.
-- Với giao thức dual-write ở ứng dụng, đảm bảo mỗi update có điều kiện/optimistic version trong cùng transaction và có truy vấn đối soát dữ liệu lệch.
+- Moving `priority_band` computation into a **shared DB mechanism** (such as a generated column when the rule strictly depends on `severity`, or a carefully designed/tested trigger), if all writers including legacy ones must stay consistent.
+- Temporarily disallowing old writers from updating `severity` after cutover, or deploying the compatible version first before backfilling.
+- With application-level dual-write, ensuring each update uses conditional/optimistic versioning in the same transaction and having drift reconciliation queries.
 
-Nếu `priority_band` luôn có thể suy ra hoàn toàn từ `severity`, hãy cân nhắc **không lưu hai trường độc lập** mà dùng biểu thức tính, view hoặc generated column thích hợp. Việc lưu dư dữ liệu làm tăng rủi ro drift và chi phí migration.
+If `priority_band` can always be derived strictly from `severity`, consider **not storing two independent fields** and instead using a computed expression, view, or appropriate generated column. Storing redundant data increases drift risk and migration cost.
 
-### 6.3. Backfill: bổ sung dữ liệu cũ thành từng lô
+### 6.3. Backfill: Populate Legacy Data in Batches
 
-Nếu bảng lớn và lưu hai trường là yêu cầu đã quyết định, tránh một `UPDATE` khổng lồ giữ khóa rất lâu. PostgreSQL cho phép chọn các hàng chưa backfill thành batch:
+If the table is large and storing both fields is a settled requirement, avoid a giant `UPDATE` holding locks for a long time. PostgreSQL allows selecting unbackfilled rows in batches:
 
 ```sql
--- Chạy từng transaction ngắn, lặp cho đến khi 0 hàng được cập nhật.
+-- Run in short transactions, looping until 0 rows are updated.
 BEGIN;
 
 WITH batch AS (
@@ -263,23 +263,23 @@ RETURNING t.id, t.priority_band;
 COMMIT;
 ```
 
-Đoạn SQL trên minh họa **một batch**, không phải một lệnh chạy mãi. Bộ điều phối (Java/job migration) lặp với giới hạn tải, commit giữa các batch, ghi số hàng thành công, lỗi và checkpoint. `SKIP LOCKED` có thể giúp nhiều worker bỏ qua hàng đang bị khóa, nhưng các hàng bận liên tục có thể chưa được xử lý; cần lượt quét cuối **không bỏ sót** khi traffic đã ổn định hoặc đã kiểm soát writer.
+The SQL above illustrates **one batch**, not a forever-running single statement. An orchestrator (Java/migration job) loops with load limits, commits between batches, and records succeeded row counts, errors, and checkpoints. `SKIP LOCKED` helps multiple workers skip locked rows, yet persistently busy rows may remain unprocessed; a final **no-miss** sweep is needed once traffic stabilizes or writers are controlled.
 
-Ưu điểm của điều kiện `WHERE priority_band IS NULL` là không ghi đè một giá trị mà writer mới đã cập nhật. Nhưng nó **không giải quyết triệt để** chuyện writer cũ sửa `severity` sau khi backfill, vì lúc ấy `priority_band` không còn null. Phải giải quyết giao thức ghi ở phần 6.2 và đối soát bất biến sau đó.
+The advantage of `WHERE priority_band IS NULL` is not overwriting a value updated by a new writer. However, it **does not completely solve** old writers changing `severity` after backfill, because `priority_band` is no longer null then. The write protocol in section 6.2 and subsequent invariant reconciliation must address that.
 
-Với dữ liệu có hàng `severity` không thuộc 1–5 (do import cũ chưa validate), biểu thức `ELSE NULL` cố tình không bịa một phân loại. Job cần ghi nhận những hàng không thể backfill để xử lý riêng. Trong lược đồ minh họa, `CHECK` đã ngăn trường hợp ấy khi dữ liệu hợp lệ; tình huống được nêu để nhắc kiểm tra nguồn thực tế.
+For datasets with `severity` outside 1–5 (from unvalidated legacy imports), `ELSE NULL` intentionally avoids fabricating a classification. The job should log unbackfillable rows for separate handling. In the illustrative schema, `CHECK` prevents that when data is valid; the scenario is noted as a reminder to inspect real sources.
 
-### 6.4. Validate: đo sự đầy đủ và đúng ngữ nghĩa
+### 6.4. Validate: Measure Completeness and Semantic Correctness
 
-Sau khi các writer đã tuân thủ quy tắc mới và các batch đã hoàn thành:
+Once writers follow the new rule and batches finish:
 
 ```sql
--- Số hàng còn thiếu phân loại:
+-- Rows still missing classification:
 SELECT COUNT(*) AS missing_priority_band
 FROM support_ticket
 WHERE priority_band IS NULL;
 
--- Số hàng không khớp quy tắc nguồn chuẩn:
+-- Rows inconsistent with the authoritative source rule:
 SELECT COUNT(*) AS inconsistent_priority_band
 FROM support_ticket
 WHERE priority_band IS DISTINCT FROM
@@ -290,22 +290,22 @@ WHERE priority_band IS DISTINCT FROM
         ELSE NULL
     END;
 
--- Chỉ validate constraint đã được bổ sung ở bước expand:
+-- Validate only the constraint added during the expand phase:
 ALTER TABLE support_ticket
 VALIDATE CONSTRAINT ck_ticket_priority_band_values;
 ```
 
-**Các số đếm phải bằng 0** trước khi tuyên bố đủ dữ liệu theo mô hình này. Phải giải thích cách đo trong hệ thống vẫn ghi liên tục: nhiều truy vấn `READ COMMITTED` có thể nhìn các snapshot khác nhau; nếu cần cùng một ảnh chụp để chứng minh, dùng transaction với mức cô lập phù hợp, hoặc tổ chức cutover có kiểm soát.
+**Both counts must be 0** before declaring data complete under this model. Explain how measurements work in a continuously writing system: separate `READ COMMITTED` queries can see different snapshots; if the same snapshot is needed as proof, use a transaction with an appropriate isolation level or a controlled cutover.
 
-Việc `CHECK` đã validate chỉ chứng minh giá trị khác null nằm trong tập cho phép; nó **không chứng minh** phân loại đúng theo `severity`. Truy vấn đối soát quan hệ giữa hai cột vẫn cần thiết.
+A validated `CHECK` only proves non-null values fall within the allowed set; it **does not prove** classification matches `severity`. Reconciliation queries comparing both columns remain necessary.
 
-### 6.5. Contract: chỉ thắt chặt khi writer cũ đã dừng
+### 6.5. Contract: Tighten Only After Old Writers Stop
 
-Sau khi không còn ứng dụng/job phiên bản cũ ghi thiếu `priority_band` và các bước đối soát đạt:
+Once no old applications/jobs write without `priority_band` and reconciliation checks pass:
 
 ```sql
--- Tùy phiên bản PostgreSQL và kế hoạch lock,
--- có thể dùng CHECK đã validate để hỗ trợ SET NOT NULL.
+-- Depending on PostgreSQL version and lock plan,
+-- a validated CHECK can be used to assist SET NOT NULL.
 ALTER TABLE support_ticket
 ADD CONSTRAINT ck_ticket_priority_band_present
 CHECK (priority_band IS NOT NULL) NOT VALID;
@@ -316,15 +316,15 @@ VALIDATE CONSTRAINT ck_ticket_priority_band_present;
 ALTER TABLE support_ticket
 ALTER COLUMN priority_band SET NOT NULL;
 
--- Chỉ sau khi xác nhận NOT NULL đã có hiệu lực,
--- constraint tạm có thể được loại bỏ nếu không còn cần:
+-- Only after confirming NOT NULL is in effect,
+-- the temporary constraint can be dropped if no longer needed:
 ALTER TABLE support_ticket
 DROP CONSTRAINT ck_ticket_priority_band_present;
 ```
 
-Ở các phiên bản PostgreSQL hỗ trợ tối ưu tương ứng, một `CHECK` đã validate chứng minh cột không null có thể giúp `SET NOT NULL` tránh quét lại toàn bộ bảng. Nhưng **mỗi lệnh DDL vẫn có yêu cầu lock** và có thể chờ/ảnh hưởng traffic. Không mặc định tối ưu áp dụng như nhau ở mọi phiên bản; kiểm tra trên đúng môi trường.
+In PostgreSQL versions supporting the optimization, a validated `CHECK` proving a column is non-null can allow `SET NOT NULL` to avoid rescanning the whole table. However, **each DDL statement still has lock requirements** and can wait on or impact traffic. Do not assume the optimization applies identically across all versions; test in the target environment.
 
-Nếu `priority_band` là trường bắt buộc do **ứng dụng mới phải tính và gửi**, không nhất thiết thêm `DEFAULT` tại DB. Việc để cột `NOT NULL` **không có default** giúp phát hiện code mới quên gửi dữ liệu, thay vì âm thầm gán một nhãn không chính xác.
+If `priority_band` is a required field that **new applications must compute and send**, adding a DB `DEFAULT` is not strictly necessary. Keeping a `NOT NULL` column **without a default** helps catch new code that forgets to send data, rather than silently assigning an inaccurate label.
 
 ```mermaid
 flowchart LR
@@ -335,27 +335,27 @@ flowchart LR
     E --> F["MONITOR<br/>Drift + query latency"]
 ```
 
-## 7. Vì sao `SET DEFAULT` không phải backfill?
+## 7. Why Is `SET DEFAULT` Not a Backfill?
 
-Giả sử giai đoạn đầu đã thêm một cột không có default:
+Suppose initially a column was added without a default:
 
 ```sql
 ALTER TABLE document_record
 ADD COLUMN review_state TEXT;
 
--- Hàng cũ có review_state = NULL.
+-- Old rows have review_state = NULL.
 ```
 
-Sau đó đội vận hành quyết định đặt default cho bản ghi mới:
+Later the operations team decides to set a default for new records:
 
 ```sql
 ALTER TABLE document_record
 ALTER COLUMN review_state SET DEFAULT 'PENDING';
 ```
 
-**Hàng đã tồn tại không được tự sửa** từ `NULL` thành `PENDING` chỉ vì câu `SET DEFAULT`. Các câu `INSERT` mới **bỏ qua cột** sẽ dùng `PENDING`, nhưng dữ liệu lịch sử vẫn giữ `NULL` cho đến khi có thao tác backfill.
+**Existing rows are not automatically changed** from `NULL` to `PENDING` just because of `SET DEFAULT`. New `INSERT` statements **omitting the column** will use `PENDING`, but historical data stays `NULL` until a backfill runs.
 
-Nếu quy tắc nghiệp vụ xác nhận mọi hàng lịch sử phải là `PENDING`, mới thực hiện một backfill có kiểm soát:
+If business rules confirm all historical rows should be `PENDING`, perform a controlled backfill:
 
 ```sql
 UPDATE document_record
@@ -363,39 +363,39 @@ SET review_state = 'PENDING'
 WHERE review_state IS NULL;
 ```
 
-Với bảng lớn, chia batch như phần 6 thay vì chạy `UPDATE` toàn bảng mà không đo chi phí. Còn nếu các hàng cũ đã qua quy trình duyệt ở hệ thống khác, `PENDING` sẽ là **thông tin giả**: phải đối soát từ hệ thống nguồn hoặc giữ `UNKNOWN`/`NULL` theo mô hình đã phê duyệt.
+On large tables, split into batches as in section 6 rather than running an unmeasured full-table `UPDATE`. If old rows already went through review in another system, `PENDING` would be **false information**: reconcile from the source system or keep `UNKNOWN`/`NULL` per the approved model.
 
-**Lưu ý về thay đổi default sau này:** default là quy tắc **cho thao tác ghi mới**, không phải một đường dẫn tự động chỉnh sửa dữ liệu lịch sử. Cần phân biệt thời điểm cấu hình default, thời điểm backfill và thời điểm thắt chặt `NOT NULL`.
+**Note on changing defaults later:** a default is a rule **for new writes**, not an automatic pipeline that edits historical data. Distinguish when defaults are configured, when backfills run, and when `NOT NULL` is enforced.
 
-## 8. Java, JDBC và JPA: đừng để default ở hai nơi mâu thuẫn
+## 8. Java, JDBC, and JPA: Do Not Let Defaults Conflict in Two Places
 
-### 8.1. JDBC: bỏ cột khác truyền `NULL`
+### 8.1. JDBC: Omitting a Column Differs from Passing `NULL`
 
-Ứng dụng Java cũ có thể tiếp tục viết:
+Old Java code may continue writing:
 
 ```java
 jdbc.update("""
     INSERT INTO document_record (id, title)
     VALUES (?, ?)
     """, id, title);
-// DB tự áp DEFAULT FALSE cho is_archived.
+// DB automatically applies DEFAULT FALSE for is_archived.
 ```
 
-Nhưng code mới truyền `NULL` tường minh sẽ **không kích hoạt default**:
+However, new code explicitly passing `NULL` **will not trigger the default**:
 
 ```java
-// Ví dụ lỗi với cột NOT NULL:
+// Example error with a NOT NULL column:
 jdbc.update("""
     INSERT INTO document_record (id, title, is_archived)
     VALUES (?, ?, ?)
     """, id, title, null);
 ```
 
-Với `PreparedStatement`, phải chọn một trong các cách rõ ràng: bỏ cột để DB default, truyền giá trị nghiệp vụ đã xác định, hoặc dùng biểu thức SQL `DEFAULT` khi cần. Không kỳ vọng driver tự thay `NULL` thành default.
+With `PreparedStatement`, pick one clear approach: omit the column to use the DB default, pass a determined business value, or use the SQL keyword `DEFAULT` when appropriate. Do not expect the driver to convert `NULL` into the default.
 
-### 8.2. JPA: field initializer khác default ở DB
+### 8.2. JPA: Field Initializer Differs from DB Default
 
-Ví dụ entity Hibernate/JPA cho tài liệu:
+Example Hibernate/JPA entity for documents:
 
 ```java
 import jakarta.persistence.Column;
@@ -432,80 +432,80 @@ public class DocumentRecord {
 }
 ```
 
-Trong mã này, `boolean archived = false` là **default trong object Java**. Provider có thể sinh `INSERT` với giá trị `false` rõ ràng, không cần sử dụng SQL `DEFAULT`. Database default vẫn cần thiết cho writer khác bỏ qua cột, còn field initializer không tự cập nhật hàng cũ nếu schema chưa migration.
+Here, `boolean archived = false` is a **Java object default**. The provider may generate an `INSERT` with an explicit `false` value without using SQL `DEFAULT`. A database default is still needed for other writers omitting the column, and a field initializer does not update old rows if the schema has not migrated.
 
-Ngược lại, nếu khai báo `Boolean archived` và để `null`, một số mapping JPA có thể sinh SQL truyền `NULL` tường minh, làm câu `INSERT` bị `NOT NULL` từ chối dù cột DB có default. Không suy ra `@Column(nullable = false)` hoặc `@Column(columnDefinition = "... DEFAULT ...")` tự biến đổi giá trị object lúc chạy; annotation/DDL generation không thay thế schema migration.
+Conversely, if `Boolean archived` is declared and left `null`, some JPA mappings may generate SQL passing explicit `NULL`, causing the `INSERT` to be rejected by `NOT NULL` even if the DB column has a default. Do not assume `@Column(nullable = false)` or `@Column(columnDefinition = "... DEFAULT ...")` automatically transforms object values at runtime; annotations/DDL generation do not replace schema migrations.
 
-Nếu cấu hình ORM chủ động bỏ cột khỏi `INSERT` để DB điền default, cần hiểu cách **đồng bộ lại giá trị generated** vào entity managed (`refresh`/mapping phù hợp) và phải thử nghiệm với provider/phiên bản thật. Tránh phụ thuộc vào một annotation đặc thù Hibernate mà chưa xác minh SQL được tạo.
+If configuring the ORM to intentionally omit the column from `INSERT` so the DB fills the default, understand how **generated values are synced back** into the managed entity (`refresh`/appropriate mapping) and test with the actual provider/version. Avoid relying on Hibernate-specific annotations without verifying the generated SQL.
 
-### 8.3. Rollout có cả entity cũ và entity mới
+### 8.3. Rollout with Both Old and New Entities
 
-Ở chiến lược expand/backfill/contract, ứng dụng Java bản mới phải **đọc được cả hàng chưa backfill**. Với cột nullable:
+In an expand/backfill/contract strategy, the new Java app must **be able to read unbackfilled rows**. With a nullable column:
 
 ```java
-// Java/JPA mapping giai đoạn quá độ:
+// Transitional Java/JPA mapping:
 @Column(name = "priority_band")
-private String priorityBand; // Cho phép null trong giai đoạn expand.
+private String priorityBand; // Nullable during the expand phase.
 
 public String effectiveBand() {
     if (priorityBand != null) {
         return priorityBand;
     }
-    // Chỉ áp phép suy ra này khi quy tắc nghiệp vụ đã được phê duyệt
-    // và dữ liệu severity lịch sử đủ tin cậy.
+    // Only apply this derivation when business rules are approved
+    // and historical severity data is sufficiently reliable.
     return classify(severity);
 }
 ```
 
-Sau khi backfill và `NOT NULL` đã đạt, có thể chuyển mapping/validation sang dạng bắt buộc trong một release tương thích tiếp theo. Cần tránh việc Java tự ghi một placeholder vào DB khi chưa chứng minh dữ liệu cũ thực sự thuộc nhóm đó.
+Once backfill and `NOT NULL` are complete, mapping/validation can be switched to required in a subsequent compatible release. Avoid having Java automatically write a placeholder back into the DB before proving the old data actually belongs to that group.
 
-**Đọc không đồng nghĩa ghi:** ứng dụng có thể tạm chấp nhận dữ liệu thiếu khi đọc để giữ tính tương thích, nhưng mọi đường ghi mới cần áp quy tắc nguồn chuẩn. Nếu dùng Spring Data JPA, dirty checking có thể ghi cả những field khác đã thay đổi; hãy kiểm tra SQL thực tế và optimistic locking khi nhiều phiên bản ứng dụng cùng thao tác một hàng.
+**Reading does not imply writing:** the app may temporarily tolerate missing data when reading for compatibility, yet every new write path must enforce the authoritative source rules. With Spring Data JPA, dirty checking may write other changed fields too; inspect actual SQL and optimistic locking when multiple app versions operate on the same row.
 
-## 9. Dữ liệu lớn, khóa và giao dịch trong migration
+## 9. Large Datasets, Locks, and Transactions in Migrations
 
-Một migration dùng `UPDATE` toàn bảng có thể tạo nhiều WAL, áp lực I/O, bloat, replication lag và transaction dài. Thời gian hoàn tất vì vậy không chỉ phụ thuộc số hàng mà còn phụ thuộc index, trigger, FK, tốc độ lưu trữ và truy vấn đồng thời.
+A migration using a full-table `UPDATE` can generate heavy WAL, I/O pressure, bloat, replication lag, and long transactions. Completion time therefore depends not only on row count, but also on indexes, triggers, FKs, storage speed, and concurrent queries.
 
-| Cách thực hiện | Lợi ích | Rủi ro / điều kiện |
+| Approach | Benefits | Risks / Conditions |
 | --- | --- | --- |
-| `ADD COLUMN ... DEFAULT constant NOT NULL` ở PostgreSQL 11+ | Thường tránh rewrite toàn bảng nếu default không volatile, phù hợp dữ liệu lịch sử cùng một giá trị | Vẫn cần khóa DDL; default phải đúng nghiệp vụ. |
-| `ADD COLUMN` nullable rồi backfill theo batch | Tránh giao dịch cập nhật khổng lồ; dễ giới hạn tải và kiểm tra tiến độ | Phải quản lý giai đoạn coexistence và giá trị null. |
-| `UPDATE` một lần trên toàn bảng | SQL đơn giản, có thể phù hợp bảng nhỏ | Transaction/lock/WAL lớn, khó tạm dừng hoặc rollback với bảng lớn. |
-| `CHECK ... NOT VALID` rồi `VALIDATE CONSTRAINT` | Có thể tách xác minh dữ liệu cũ khỏi DDL ban đầu | Ràng buộc vẫn tác động đến ghi mới; lock/quét của validate cần kế hoạch. |
-| Generated column cho dữ liệu suy ra thuần túy | Giảm nguy cơ dual-write lệch | Tùy tính năng/phiên bản DB và chi phí lưu/ghi; cần xem tác động schema. |
+| `ADD COLUMN ... DEFAULT constant NOT NULL` on PostgreSQL 11+ | Usually avoids full-table rewrite if default is non-volatile; fits historical data sharing one value | Still needs DDL lock; default must be business-accurate. |
+| Nullable `ADD COLUMN` then batched backfill | Avoids massive update transaction; easier to throttle load and track progress | Must manage coexistence period and null values. |
+| Single full-table `UPDATE` | Simple SQL; may suit small tables | Large transaction/lock/WAL; hard to pause or roll back on large tables. |
+| `CHECK ... NOT VALID` then `VALIDATE CONSTRAINT` | Separates old-data verification from initial DDL | Constraint still affects new writes; validation lock/scan requires planning. |
+| Generated column for purely derived data | Reduces dual-write drift risk | Depends on DB features/versions and storage/write cost; assess schema impact. |
 
-**Mỗi batch cần transaction ngắn** và cơ chế retry cho deadlock/serialization failure nếu dùng cùng workload. Không retry mù quáng một migration gặp timeout ở thời điểm commit mà không biết đã commit hay chưa: cần kiểm tra tiến độ theo khóa/trạng thái và thiết kế thao tác backfill idempotent.
+**Each batch needs short transactions** and retry mechanisms for deadlocks/serialization failures when running alongside live workloads. Do not blindly retry a migration that timed out at commit without knowing whether it committed: check progress by keys/state and design idempotent backfill operations.
 
-Thời gian chờ lock và tổng thời gian chạy DDL khác nhau: `lock_timeout` giới hạn chờ lấy khóa; `statement_timeout` giới hạn câu SQL theo quy tắc PostgreSQL. Cả hai phải tương thích chính sách vận hành, không mặc định cùng giá trị cho mọi bảng.
+Lock wait timeouts and total DDL execution limits differ: `lock_timeout` bounds waiting to acquire a lock; `statement_timeout` bounds SQL statement execution under PostgreSQL rules. Both must fit operational policies rather than defaulting to the same value for every table.
 
-## 10. Kiểm thử tương thích và xác minh sau triển khai
+## 10. Compatibility Testing and Post-Deployment Verification
 
-### 10.1. Bộ kiểm tra tối thiểu
+### 10.1. Minimum Test Suite
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Hàng lịch sử trước `ADD COLUMN ... DEFAULT FALSE` | Đọc ra `FALSE` nếu default hợp lệ cho hàng cũ. |
-| Writer cũ `INSERT` bỏ cột mới | Hoạt động với default DB nếu đã thiết kế như vậy. |
-| Writer truyền `NULL` tường minh vào cột `NOT NULL` | Bị từ chối, không được DB tự chuyển thành default. |
-| `SET DEFAULT` trên cột đã có hàng `NULL` | Các hàng `NULL` cũ **vẫn null**. |
-| Backfill batch chạy lặp | Lần chạy lại không sửa hàng đã được backfill đúng và không tạo dữ liệu giả. |
-| Writer mới ghi trong khi backfill | Không bị backfill ghi đè field đã được writer cập nhật; không tạo drift với cột nguồn. |
-| Có writer cũ thay đổi `severity` | Phải có chiến lược giữ cặp `severity`/`priority_band` nhất quán. |
-| Tắt bản ứng dụng cũ rồi thêm `NOT NULL` | Mọi writer còn chạy đã cung cấp dữ liệu hợp lệ; validation và constraint đạt. |
-| Migration timeout khi chờ lock | Rollback không để lại trạng thái schema nửa chừng; pipeline báo lỗi rõ. |
-| Khôi phục backup từ trước migration | Ứng dụng/schema tương thích với mốc restore; có kế hoạch chạy lại migration đúng thứ tự. |
+| Historical rows before `ADD COLUMN ... DEFAULT FALSE` | Read as `FALSE` if the default is valid for old rows. |
+| Old writer `INSERT` omitting new column | Works with DB default if designed that way. |
+| Writer passing explicit `NULL` to `NOT NULL` column | Rejected; not auto-converted to default by DB. |
+| `SET DEFAULT` on column with existing `NULL` rows | Existing `NULL` rows **stay null**. |
+| Repeated backfill batch | Reruns do not alter properly backfilled rows or create fake data. |
+| New writer writes during backfill | Not overwritten by backfill; no drift against source column. |
+| Old writer changes `severity` | Strategy must keep `severity`/`priority_band` pair consistent. |
+| Shut down old app then add `NOT NULL` | All remaining writers supply valid data; validation and constraint pass. |
+| Migration times out waiting for lock | Rollback leaves no half-applied schema state; pipeline reports clearly. |
+| Restore backup from pre-migration | App/schema compatible with restore point; plan exists to replay migrations in order. |
 
-### 10.2. Kiểm tra dữ liệu có nguồn chuẩn
+### 10.2. Authoritative Source Data Checks
 
-Với bảng tài liệu, khi giả định dữ liệu cũ đều chưa archive:
+For the document table, assuming old data was all unarchived:
 
 ```sql
 SELECT COUNT(*) AS invalid_archived_flag
 FROM document_record
 WHERE is_archived IS NULL;
--- Phải là 0 khi đã áp NOT NULL.
+-- Must be 0 once NOT NULL is enforced.
 ```
 
-Với ticket:
+For tickets:
 
 ```sql
 SELECT
@@ -523,70 +523,70 @@ SELECT
 FROM support_ticket;
 ```
 
-Số `0` trong một lần kiểm tra không đủ chứng minh các writer tương lai đều tuân thủ nếu chưa kiểm soát tất cả đường ghi. Nên có giám sát sau rollout: số hàng null, tỷ lệ lệch, lock wait, thời lượng migration, replication lag, lỗi constraint và tần suất retry.
+A `0` in a single check does not prove future writers comply unless all write paths are controlled. Monitor post-rollout: null row counts, drift rates, lock waits, migration duration, replication lag, constraint errors, and retry frequency.
 
-### 10.3. Kiểm tra ứng dụng Java theo phiên bản
+### 10.3. Testing Java Applications Across Versions
 
-Chạy thử:
+Test:
 
-1. **Schema cũ + ứng dụng cũ**: baseline trước thay đổi.
-2. **Schema expand + ứng dụng cũ**: writer cũ không hỏng khi cột mới xuất hiện.
-3. **Schema expand + ứng dụng mới**: đọc được hàng chưa backfill, ghi cặp cột đúng.
-4. **Schema đã backfill + hai phiên bản cùng chạy**: xác minh không drift qua thao tác cập nhật cạnh tranh.
-5. **Schema contract + chỉ ứng dụng mới**: `NOT NULL` không làm fail các luồng ghi hợp lệ.
+1. **Old schema + old app**: pre-change baseline.
+2. **Expanded schema + old app**: old writers do not break when new columns appear.
+3. **Expanded schema + new app**: reads unbackfilled rows, writes column pairs properly.
+4. **Backfilled schema + both versions running**: verify no drift under concurrent updates.
+5. **Contracted schema + new app only**: `NOT NULL` does not break valid write flows.
 
-Không cần/không nên yêu cầu ứng dụng mới chạy trên **schema cũ chưa expand** nếu kế hoạch deploy quy định DDL expand luôn phải chạy trước. Nhưng cần thể hiện ràng buộc thứ tự đó rõ trong pipeline và runbook rollback.
+You do not need/should not require the new app to run on **unexpanded old schema** if the deployment plan mandates expand DDL always runs first. However, state that ordering constraint explicitly in the pipeline and rollback runbook.
 
-## 11. Rollback, forward-fix và an toàn dữ liệu
+## 11. Rollback, Forward-Fix, and Data Safety
 
-**Rollback ứng dụng** không giống **rollback schema**. Trong một triển khai theo bước:
+**Application rollback** is not the same as **schema rollback**. In a phased deployment:
 
-- Sau **expand**, schema thường vẫn tương thích với ứng dụng cũ, nên có thể rollback code mà không cần `DROP COLUMN`.
-- Sau khi **contract** yêu cầu trường mới bắt buộc mà writer cũ không cung cấp, rollback code về bản cũ có thể gây lỗi ghi. Cần kế hoạch rollback rõ, ví dụ giữ cửa sổ tương thích trước khi thắt chặt schema.
-- Sau khi cột mới đã chứa dữ liệu nghiệp vụ quan trọng, `DROP COLUMN` có thể phá hủy dữ liệu thật, không nên dùng như bước rollback “tự động”.
-- Nếu backfill tạo giá trị sai, cần xác định nguồn dữ liệu chính xác và viết **forward-fix**/migration sửa có kiểm chứng. Không lấy giá trị mặc định để xóa nhòa các lịch sử khác nhau.
-- Backup và restore phải được thử nghiệm: snapshot trước migration không có cột mới, ứng dụng sau migration cần đúng phiên bản schema hoặc quy trình replay migration tương ứng.
+- After **expand**, the schema usually stays compatible with the old app, so code can roll back without `DROP COLUMN`.
+- After **contract** requires the new field that old writers omit, rolling back code to the old release can cause write errors. Keep a clear rollback plan, such as maintaining a compatibility window before tightening the schema.
+- Once the new column holds important business data, `DROP COLUMN` can destroy real data and should not be treated as an "automatic" rollback step.
+- If a backfill produced wrong values, identify the accurate data source and write a verified **forward-fix**/corrective migration. Do not use defaults to blur distinct historical truths.
+- Backups and restores must be tested: pre-migration snapshots lack the new column, and post-migration apps need matching schema versions or corresponding migration replay procedures.
 
-Giới hạn quyền DDL và migration runner theo nguyên tắc tối thiểu, lưu lịch sử thay đổi schema qua công cụ migration (ví dụ Flyway/Liquibase nếu dự án sử dụng), review script và xác định rollback plan **trước khi phát hành**. Không dùng tính năng ORM tự động cập nhật schema ở production để thay một migration đã được kiểm soát.
+Restrict DDL permissions and migration runners under least privilege, track schema change history with migration tools (such as Flyway/Liquibase if used by the project), review scripts, and define rollback plans **before release**. Do not use ORM auto-update in production to replace controlled migrations.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-**Bài A — Default đúng nghĩa**
+**Exercise A — Meaningful Default**
 
-Hệ thống `document_record` có 100.000 hàng lịch sử, trước đây chưa có chức năng archive. Hãy:
+The `document_record` table has 100,000 historical rows, and archiving did not previously exist. Do the following:
 
-1. Viết `ALTER TABLE` bổ sung `is_archived BOOLEAN NOT NULL DEFAULT FALSE` trên PostgreSQL phù hợp.
-2. Giải thích giá trị đọc được của hàng cũ và hành vi của writer Java cũ khi bỏ qua cột.
-3. Thử insert với `is_archived = NULL` và giải thích vì sao default không thay thế `NULL`.
-4. Đo thời gian chờ lock và thời gian DDL; nêu vì sao fast default vẫn cần kế hoạch triển khai.
-5. Viết kiểm tra số hàng null và bài thử sau khi restore từ backup.
+1. Write an appropriate PostgreSQL `ALTER TABLE` adding `is_archived BOOLEAN NOT NULL DEFAULT FALSE`.
+2. Explain the readable value on old rows and the behavior of old Java writers omitting the column.
+3. Test inserting with `is_archived = NULL` and explain why the default does not replace `NULL`.
+4. Measure lock wait and DDL duration; explain why fast default still needs a deployment plan.
+5. Write a null-row check and a post-backup-restore test.
 
-**Bài B — Không được bịa dữ liệu lịch sử**
+**Exercise B — Never Fabricate Historical Data**
 
-Hệ thống ticket có `severity` 1–5. Cần thêm `priority_band` đúng theo quy tắc ở phần 5. Hãy:
+The ticket system has `severity` 1–5. Add `priority_band` per the rules in section 5. Do the following:
 
-1. Thêm cột nullable và ràng buộc giá trị hợp lệ theo giai đoạn expand.
-2. Thiết kế app version mới ghi đồng thời `severity` và `priority_band`; chỉ ra rủi ro khi instance cũ vẫn thay `severity`.
-3. Viết backfill theo batch 1.000 hàng/transaction, có thể chạy lại, đo tiến độ và xử lý hàng bị khóa.
-4. Viết truy vấn đếm null và truy vấn phát hiện `priority_band` không khớp `severity`.
-5. Chỉ khi mọi writer còn chạy tương thích và dữ liệu đã được xác minh, thêm `NOT NULL` theo quy trình contract.
-6. Chuẩn bị phương án nếu DDL bị lock timeout, backfill bị ngắt, hoặc cần rollback phiên bản ứng dụng.
+1. Add the nullable column and valid-value constraint in the expand phase.
+2. Design the new app version to write both `severity` and `priority_band`; point out the risk if old instances still alter `severity`.
+3. Write a rerunnable backfill in batches of 1,000 rows/transaction, tracking progress and handling locked rows.
+4. Write queries to count nulls and detect `priority_band` mismatches against `severity`.
+5. Only when all remaining writers are compatible and data is verified, add `NOT NULL` via the contract process.
+6. Prepare recovery actions if DDL hits lock timeout, backfill is interrupted, or application rollback is needed.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. `ALTER TABLE ... ADD COLUMN x BOOLEAN DEFAULT FALSE` và `ALTER TABLE ... ALTER COLUMN x SET DEFAULT FALSE` khác nhau thế nào đối với **hàng đã tồn tại**?
-2. Vì sao `INSERT` truyền `NULL` tường minh không dùng default của cột?
-3. Khi nào `DEFAULT FALSE` cho cột mới trên dữ liệu lịch sử là sai về mặt nghiệp vụ dù SQL chạy thành công?
-4. Tại sao trên PostgreSQL 11+ thêm default không volatile thường nhanh hơn default volatile với bảng lớn?
-5. Fast default có loại bỏ yêu cầu lock DDL không?
-6. Trong rollout nhiều phiên bản, tại sao `NOT NULL` cần được trì hoãn tới sau khi writer cũ đã được nâng cấp?
-7. Vì sao backfill chỉ những hàng `priority_band IS NULL` vẫn chưa đủ nếu writer cũ tiếp tục sửa `severity`?
-8. `@Column(nullable = false)` có tự cập nhật schema và dữ liệu cũ trên production không?
-9. Việc `flush`/`commit` của JPA liên quan thế nào đến default DB và lỗi constraint?
-10. Nếu đã ghi dữ liệu có ý nghĩa vào cột mới, vì sao `DROP COLUMN` không phải chiến lược rollback an toàn?
+1. How do `ALTER TABLE ... ADD COLUMN x BOOLEAN DEFAULT FALSE` and `ALTER TABLE ... ALTER COLUMN x SET DEFAULT FALSE` differ for **existing rows**?
+2. Why does an `INSERT` explicitly passing `NULL` not use the column's default?
+3. When is `DEFAULT FALSE` on a new column for historical data business-incorrect even though SQL succeeds?
+4. Why is adding a non-volatile default on PostgreSQL 11+ usually faster than a volatile default on large tables?
+5. Does fast default eliminate DDL lock requirements?
+6. In multi-version rollouts, why must `NOT NULL` be delayed until old writers are upgraded?
+7. Why is backfilling only `priority_band IS NULL` insufficient if old writers still update `severity`?
+8. Does `@Column(nullable = false)` automatically update production schemas and old data?
+9. How do JPA `flush`/`commit` relate to DB defaults and constraint errors?
+10. Once meaningful data has been written to the new column, why is `DROP COLUMN` not a safe rollback strategy?
 
-## Ghi nhớ
+## Takeaways
 
-**Default không chỉ là cú pháp SQL mà là một cam kết về ý nghĩa dữ liệu.** Khi thêm cột có `DEFAULT`, PostgreSQL cho các hàng đã tồn tại một giá trị logic tương ứng; khi chỉ `SET DEFAULT` trên cột đã có, dữ liệu lịch sử **không tự được backfill**. Mọi lệnh `INSERT` bỏ qua cột có thể dùng default, còn `NULL` tường minh không được tự thay bằng default.
+**A default is not merely SQL syntax; it is a commitment to data meaning.** When adding a column with `DEFAULT`, PostgreSQL gives existing rows a corresponding logical value; when only calling `SET DEFAULT` on an existing column, historical data **is not automatically backfilled**. Any `INSERT` omitting the column can use the default, whereas explicit `NULL` is not automatically replaced by the default.
 
-Với cột mới không thể gán cùng một giá trị đúng cho tất cả dữ liệu lịch sử, hãy **expand → nâng cấp writer → backfill từng lô → validate → contract**. Thiết kế transaction, kiểm soát writer cũ/mới, kiểm tra khóa và hiệu năng PostgreSQL, ánh xạ JDBC/JPA, đối soát bất biến và lộ trình rollback trước khi triển khai. Mục tiêu cuối cùng không phải chỉ là thêm một cột thành công, mà là **giữ được dữ liệu cũ đúng nghĩa và để mọi phiên bản Java hoạt động an toàn trong quá trình tiến hóa schema**.
+For new columns where one shared value is not accurate for all historical data, use **expand → upgrade writers → batched backfill → validate → contract**. Design transactions, control old/new writers, inspect PostgreSQL locks and performance, align JDBC/JPA mappings, reconcile invariants, and plan rollback paths before deploying. The ultimate goal is not just adding a column successfully, but **keeping old data accurate in meaning and allowing all Java versions to operate safely during schema evolution**.

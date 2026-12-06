@@ -1,52 +1,52 @@
-# Thử lại toàn giao dịch khi xung đột có thể phục hồi
+# Retrying the Entire Transaction on Recoverable Conflicts
 
-Một số xung đột đồng thời có thể được giải quyết bằng cách chạy lại công việc: deadlock, serialization failure hoặc một kiểm tra version cho biết dữ liệu đã thay đổi trước khi cập nhật. Nhưng thao tác cần thử lại thường là **toàn bộ giao dịch**, gồm đọc dữ liệu, đánh giá điều kiện và ghi thay đổi, chứ không chỉ câu SQL cuối cùng bị lỗi.
+Some concurrency conflicts can be resolved by re-running the work: deadlocks, serialization failures, or a version check indicating data changed before updating. However, what usually needs retrying is the **entire transaction**—including reading data, evaluating conditions, and writing changes—not merely the final SQL statement that failed.
 
-Vòng retry phải nằm ngoài ranh giới transaction của mỗi lần thử. Khi một attempt thất bại, transaction đó cần được kết thúc và tài nguyên được giải phóng trước khi attempt mới bắt đầu. Việc bắt lỗi rồi lặp lại trong cùng session/transaction có thể tiếp tục dùng trạng thái đã hỏng hoặc dữ liệu đã cũ.
+The retry loop must sit outside each attempt's transaction boundary. When an attempt fails, that transaction must be closed and its resources released before a new attempt starts. Catching an error and looping inside the same session/transaction risks reusing corrupted state or stale data.
 
-## 1. Phân biệt lỗi có thể thử lại và lỗi nghiệp vụ
+## 1. Distinguishing retryable errors from business failures
 
-| Loại thất bại | Cách xử lý thường phù hợp |
+| Failure type | Typical appropriate handling |
 |---|---|
-| Deadlock mà DB hủy một transaction | Có thể retry toàn transaction với giới hạn |
-| Serialization failure | Có thể retry toàn transaction theo semantics của DB |
-| Optimistic conflict của một phép tính có thể đánh giá lại | Có thể đọc lại và retry nếu nghiệp vụ cho phép |
-| Không đủ tồn kho theo trạng thái mới | Trả lỗi nghiệp vụ; không retry mù |
-| Dữ liệu không hợp lệ, SQL sai, thiếu quyền | Sửa đầu vào/cấu hình/mã; retry không giải quyết |
-| Unique key đã thuộc một yêu cầu khác | Xử lý conflict/idempotency theo hợp đồng |
-| Mất kết nối quanh commit, kết quả chưa rõ | Đối chiếu hoặc dùng idempotency; không tự coi là chắc chắn rollback |
+| Deadlock where the DB aborts one transaction | Can retry the whole transaction with a limit |
+| Serialization failure | Can retry the whole transaction per DB semantics |
+| Optimistic conflict on a recomputable operation | Can re-read and retry if business rules permit |
+| Insufficient stock per latest state | Return a business error; do not blindly retry |
+| Invalid input, bad SQL, missing permissions | Fix input/configuration/code; retrying will not help |
+| Unique key already belongs to another request | Handle conflict/idempotency per contract |
+| Connection lost around commit, outcome unknown | Reconcile or rely on idempotency; do not assume rollback |
 
-Không bắt mọi `RuntimeException`, `DataAccessException` hoặc lỗi có tên “transient” rồi chạy lại vô điều kiện. Cần phân loại dựa trên cơ chế DB/driver và ý nghĩa nghiệp vụ.
+Do not catch every `RuntimeException`, `DataAccessException`, or exception with "transient" in its name and retry unconditionally. Classify based on DB/driver mechanics and business semantics.
 
-Một lỗi optimistic khi người dùng gửi một phiên bản form cũ có thể phải trả conflict để họ xem lại, thay vì tự ghi đè sau khi đọc version mới. Khả năng retry là một quyết định nghiệp vụ, không chỉ là đặc điểm kỹ thuật của exception.
+An optimistic conflict when a user submits an old form version may need to return a conflict for review rather than overwriting after reading the new version. Retryability is a business decision, not purely a technical trait of an exception.
 
-## 2. Vì sao phải đọc lại dữ liệu?
+## 2. Why must data be re-read?
 
-Ví dụ một giao dịch muốn giữ 3 sản phẩm:
+Example of a transaction wanting to reserve 3 items:
 
 ```text
 Attempt 1:
-  Đọc tồn kho = 5, version = 10
-  Giao dịch khác thay đổi tồn kho
-  UPDATE ... WHERE version = 10 -> không cập nhật
+  Reads stock = 5, version = 10
+  Another transaction changes stock
+  UPDATE ... WHERE version = 10 -> no update
 ```
 
-Nếu chỉ lặp lại cùng UPDATE với version 10, điều kiện vẫn cũ. Nếu thay version nhưng giữ nguyên mọi quyết định đã tính, ứng dụng có thể bỏ qua sự thay đổi nghiệp vụ.
+Simply repeating the same UPDATE with version 10 keeps the stale condition. Updating the version while keeping all pre-computed decisions can ignore a valid business change.
 
-Attempt mới cần:
+A fresh attempt needs:
 
 ```text
-Transaction mới
-  -> đọc tồn kho/version mới
-  -> kiểm tra còn đủ 3 không
-  -> tính quyết định phù hợp
-  -> cập nhật có kiểm soát
+New transaction
+  -> read latest stock/version
+  -> verify 3 are still available
+  -> compute appropriate decision
+  -> perform controlled update
   -> commit
 ```
 
-Nếu tồn kho mới chỉ còn 1, kết quả đúng là thất bại nghiệp vụ, không phải tiếp tục retry cho đến khi được phép trừ âm.
+If latest stock is now only 1, the right result is a business failure, not retrying until negative deduction becomes possible.
 
-## 3. Mẫu sai: vòng retry nằm trong @Transactional
+## 3. Wrong pattern: retry loop inside @Transactional
 
 ```java
 @Transactional
@@ -64,44 +64,44 @@ public void reserve(Command command) {
 }
 ```
 
-Các lần lặp trong thân phương thức này thường vẫn ở cùng transaction do proxy ngoài tạo. Sau lỗi:
+Loop iterations inside this method body usually remain inside the same transaction created by the outer proxy. After an error:
 
-- DB có thể yêu cầu rollback trước khi cho chạy tiếp.
-- Transaction có thể đã rollback-only.
-- Local cache hoặc trạng thái executor có thể không phù hợp để tái sử dụng.
-- Những thay đổi trước câu lệnh lỗi có thể vẫn đang thuộc transaction cũ.
+- The DB may require a rollback before allowing further work.
+- The transaction may already be marked rollback-only.
+- Local cache or executor state may be unsuitable for reuse.
+- Changes made prior to the failing statement may still belong to the old transaction.
 
-Ngay cả khi một DB cho tiếp tục sau một loại lỗi cụ thể, đây không phải cấu trúc retry transaction dùng chung đúng đắn.
+Even if a specific DB permits continuing after a particular error type, this is not a sound general-purpose transaction retry structure.
 
-## 4. Cấu trúc phù hợp: coordinator ngoài, worker transaction bên trong
+## 4. Proper structure: outer coordinator, inner worker transaction
 
 ```mermaid
 flowchart TD
-    C[Coordinator không có transaction] --> A[Bắt đầu attempt qua bean worker]
-    A --> T[Transaction mới]
-    T --> R[Đọc, kiểm tra, ghi]
-    R --> Q{Hoàn tất thành công?}
-    Q -->|Có| S[Commit và trả thành công]
-    Q -->|Không| B[Rollback và giải phóng tài nguyên]
-    B --> E{Lỗi được phép retry và còn ngân sách?}
-    E -->|Không| F[Trả thất bại]
-    E -->|Có| W[Chờ backoff ngoài transaction]
+    C[Non-transactional coordinator] --> A[Start attempt via worker bean]
+    A --> T[New transaction]
+    T --> R[Read, check, write]
+    R --> Q{Completed successfully?}
+    Q -->|Yes| S[Commit and return success]
+    Q -->|No| B[Rollback and release resources]
+    B --> E{Retryable error and budget remaining?}
+    E -->|No| F[Return failure]
+    E -->|Yes| W[Wait backoff outside transaction]
     W --> A
 ```
 
-Worker phải được gọi qua bean proxy Spring. Gọi `this.executeOnce()` trong cùng một bean không tự tạo ranh giới transaction mới trong mô hình proxy thông thường.
+The worker must be invoked through the Spring bean proxy. Calling `this.executeOnce()` inside the same bean does not create a new transaction boundary in the standard proxy model.
 
-Phần catch của coordinator phải bao phủ cả lời gọi proxy, vì lỗi có thể xuất hiện khi commit sau khi thân worker đã trả về.
+The coordinator's catch block must cover the proxy call itself, because errors can surface at commit time after the worker method body has returned.
 
-## 5. Một mapper optimistic phù hợp với ví dụ retry
+## 5. An optimistic mapper suited for the retry example
 
-Schema giả định có:
+Schema assumed to have:
 
 ```text
 stock(
-  product_id: khóa chính,
-  available_quantity: số lượng không âm,
-  version: số phiên bản không null
+  product_id: primary key,
+  available_quantity: non-negative quantity,
+  version: non-null version number
 )
 ```
 
@@ -148,25 +148,25 @@ XML:
 </mapper>
 ```
 
-`StockRow` có accessor phù hợp cho các thuộc tính trên. Statement đọc không dùng cache cấp hai để attempt mới đọc dữ liệu theo transaction của chính nó. Session mới cũng tránh mang local cache của attempt trước sang.
+`StockRow` has matching accessors for the properties above. The read statement disables second-level cache so a fresh attempt reads data in its own transaction. A new session also prevents carrying over local cache from the previous attempt.
 
-Ví dụ giả định executor thực thi DML ngay, chẳng hạn SIMPLE. Với BATCH, giá trị trả về từ phương thức update chưa chắc là số dòng ảnh hưởng cuối cùng; cần thiết kế điểm flush và phát hiện lỗi khác.
+The example assumes an executor that executes DML immediately, such as SIMPLE. With BATCH, the return value from an update method is not necessarily the final affected row count; flush points and error detection must be designed differently.
 
-## 6. Worker thực thi đúng một attempt
+## 6. Worker executes exactly one attempt
 
-Command có thể dùng record bất biến trong Java hỗ trợ record:
+The command can use an immutable record on Java versions that support records:
 
 ```java
 public record ReserveCommand(long productId, int quantity) {
 }
 ```
 
-Exception phân loại conflict kỹ thuật của ví dụ:
+Exception classifying technical conflicts in this example:
 
 ```java
 public class RetryableStockConflict extends RuntimeException {
     public RetryableStockConflict(long productId) {
-        super("Tồn kho thay đổi trong lúc xử lý sản phẩm " + productId);
+        super("Stock changed while processing product " + productId);
     }
 }
 ```
@@ -187,15 +187,15 @@ public class StockAttemptService {
     )
     public void reserveOnce(ReserveCommand command) {
         if (command.quantity() <= 0) {
-            throw new IllegalArgumentException("quantity phải lớn hơn 0");
+            throw new IllegalArgumentException("quantity must be greater than 0");
         }
 
         StockRow current = mapper.findForAttempt(command.productId());
         if (current == null) {
-            throw new IllegalStateException("Không có hàng tồn kho");
+            throw new IllegalStateException("No stock record found");
         }
         if (current.getAvailableQuantity() < command.quantity()) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
         int changed = mapper.decreaseWithVersion(
@@ -208,13 +208,13 @@ public class StockAttemptService {
 }
 ```
 
-Trong ví dụ, conflict sau bước đọc có thể được thử lại để đánh giá điều kiện từ đầu. Nếu attempt sau nhận biết không đủ tồn kho, nó trả lỗi nghiệp vụ và không thuộc nhóm retry.
+In this example, a conflict after the read step can be retried to evaluate conditions from scratch. If a later attempt observes insufficient stock, it throws a business error that does not belong to the retryable set.
 
-Worker không chứa vòng lặp và không tự gọi `commit()`/`rollback()` trên `SqlSessionTemplate`. Exception truyền ra để Spring hoàn tất transaction trước khi coordinator quyết định lần tiếp theo.
+The worker contains no loop and never calls `commit()`/`rollback()` on `SqlSessionTemplate`. Exceptions propagate out so Spring completes the transaction before the coordinator decides on the next attempt.
 
-## 7. Phân loại lỗi theo một chính sách cụ thể
+## 7. Classifying errors per a specific policy
 
-Không có một danh sách SQLState chung đủ cho mọi DB và mọi loại nghiệp vụ. Ví dụ dưới đây chỉ minh họa một chính sách cho PostgreSQL cùng conflict ứng dụng đã định nghĩa:
+There is no single universal SQLState list sufficient for all DBs and business domains. The example below illustrates only one policy for PostgreSQL along with the application-defined conflict:
 
 ```java
 @org.springframework.stereotype.Component
@@ -252,11 +252,11 @@ public class RetryClassifier {
 }
 ```
 
-Với PostgreSQL, các mã trong ví dụ biểu đạt serialization failure và deadlock. Việc xem chuỗi nguyên nhân/exception JDBC giúp không phụ thuộc hoàn toàn tên exception ngoài cùng sau khi MyBatis-Spring dịch lỗi.
+For PostgreSQL, the codes in the example represent serialization failure and deadlock. Inspecting the cause chain / JDBC exceptions avoids relying entirely on the outermost exception class name after MyBatis-Spring exception translation.
 
-Đây là chính sách hẹp, không tự retry mọi lỗi mạng, timeout hoặc integrity violation. Dự án dùng DB khác cần một bộ phân loại phù hợp và kiểm thử bằng các lỗi thật của driver mục tiêu.
+This is a narrow policy; it does not automatically retry all network errors, timeouts, or integrity violations. Projects using other DBs need an appropriate classifier tested against real errors from the target driver.
 
-## 8. Coordinator đặt vòng lặp ngoài transaction
+## 8. Coordinator places the loop outside the transaction
 
 ```java
 @org.springframework.stereotype.Service
@@ -277,7 +277,7 @@ public class StockRetryService {
                 .TransactionSynchronizationManager
                 .isActualTransactionActive()) {
             throw new IllegalStateException(
-                "Retry coordinator phải được gọi ngoài transaction đang hoạt động"
+                "Retry coordinator must be called outside an active transaction"
             );
         }
 
@@ -304,121 +304,121 @@ public class StockRetryService {
             Thread.sleep(delayMillis);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Tác vụ retry đã bị hủy", ex);
+            throw new IllegalStateException("Retry task was interrupted", ex);
         }
     }
 }
 ```
 
-Ba attempt nghĩa là một lần đầu và tối đa hai lần thử lại. Hằng số và backoff chỉ là ví dụ có giới hạn nhỏ; cần chọn theo yêu cầu latency/tải của hệ thống.
+Three attempts means one initial try and up to two retries. The constants and backoff are small illustrative bounds; choose values matching the system's latency and load requirements.
 
-Coordinator không có transaction bao ngoài và kiểm tra hợp đồng này ngay đầu phương thức. Mỗi lời gọi worker qua proxy dùng `REQUIRED` sẽ tạo transaction riêng khi chưa có transaction, và hoàn tất trước khi trả về hoặc ném lỗi.
+The coordinator has no enclosing transaction and verifies this contract right at the start of the method. Each call to the worker through its proxy with `REQUIRED` creates a fresh transaction when none is active, and completes it before returning or throwing.
 
-Khoảng chờ backoff diễn ra sau khi attempt đã thất bại qua proxy, không nằm trong một transaction đang giữ khóa.
+The backoff wait occurs after the attempt has failed through the proxy, not inside an open transaction holding locks.
 
-## 9. Vì sao không chỉ đặt REQUIRES_NEW ở mọi chỗ?
+## 9. Why not just put REQUIRES_NEW everywhere?
 
-`REQUIRES_NEW` có thể buộc mỗi lần gọi worker chạy transaction độc lập, nhưng nếu coordinator được gọi giữa một transaction nghiệp vụ lớn hơn, commit bên trong sẽ không rollback theo transaction ngoài.
+`REQUIRES_NEW` can force each worker call into an independent transaction, yet if the coordinator is called in the middle of a larger business transaction, inner commits will not roll back with the outer transaction.
 
-Điều đó có thể phá hợp đồng “toàn bộ ca sử dụng thành công hoặc thất bại cùng nhau”. Transaction ngoài cũng có thể còn giữ connection/khóa trong lúc transaction trong cần tài nguyên.
+That can violate the contract that "the whole use case succeeds or fails together." The outer transaction may also still be holding connections/locks while the inner transaction needs resources.
 
-Ví dụ trên từ chối ambient transaction để cấu trúc dễ đánh giá. Nếu kiến trúc cần retry một ca sử dụng lớn, hãy đưa **toàn bộ ca sử dụng đó** vào worker transaction và đặt coordinator bên ngoài nó, thay vì tách một câu lệnh ra để commit độc lập.
+The example above rejects ambient transactions so the structure remains easy to reason about. If an architecture needs to retry a larger use case, put **that entire use case** inside the worker transaction and place the coordinator outside it, rather than splitting one statement out to commit independently.
 
-`TransactionTemplate` cũng là một cách biểu đạt từng attempt. Nhưng nếu template tham gia một transaction đã tồn tại, vòng lặp ngoài callback vẫn chưa chắc tạo transaction mới. Phải kiểm soát cả propagation và đường gọi bên ngoài.
+`TransactionTemplate` is another way to express individual attempts. Still, if the template joins an existing transaction, an outer loop around the callback does not necessarily create new transactions. Both propagation and external invocation paths must be controlled.
 
-## 10. Nếu dùng annotation retry, kiểm tra thứ tự interceptor
+## 10. If using retry annotations, check interceptor ordering
 
-Một thư viện retry có thể rút gọn vòng lặp, nhưng yêu cầu cấu trúc vẫn giữ nguyên:
+A retry library can condense the loop, yet the structural requirement stays the same:
 
 ```text
 Retry advice
     -> Transaction advice
-        -> Thân một attempt
+        -> Body of one attempt
 ```
 
-Mỗi lần retry phải đi qua cơ chế tạo/hoàn tất transaction mới. Nếu transaction advice bao ngoài retry advice, các lần thử có thể mắc lại trong một transaction chung.
+Each retry must pass through the mechanism that creates and completes a new transaction. If transaction advice wraps outside retry advice, attempts can end up trapped inside one shared transaction.
 
-Không suy ra thứ tự chỉ từ vị trí annotation trên source. Cần kiểm tra cấu hình advice, proxy và thử nghiệm lỗi thực tế. Tách coordinator và worker thành hai bean thường làm ranh giới dễ nhìn và ít phụ thuộc suy đoán hơn.
+Do not deduce ordering solely from annotation placement in source code. Inspect advice configuration, proxies, and test actual failures. Separating coordinator and worker into two beans generally keeps boundaries clearer and less reliant on guesswork.
 
-Self-invocation cũng có thể làm cả retry hoặc transaction annotation không được áp dụng như kỳ vọng trong mô hình proxy.
+Self-invocation can also prevent retry or transaction annotations from being applied as expected in a proxy model.
 
-## 11. Không mang trạng thái thất bại sang attempt sau
+## 11. Do not carry failed state into the next attempt
 
-Mỗi attempt cần dùng trạng thái mới:
+Each attempt must use fresh state:
 
-- Đọc lại dữ liệu cần cho quyết định.
-- Dùng session/transaction mới.
-- Không giữ version cũ trong một entity đã bị sửa.
-- Không tái sử dụng hàng đợi BATCH chưa được hoàn tất.
-- Không cộng dồn các thay đổi vào một command mutable qua từng lần lặp.
+- Re-read data needed for decisions.
+- Use a fresh session/transaction.
+- Do not retain an old version inside a mutated entity.
+- Do not reuse an unfinished BATCH queue.
+- Do not accumulate changes into a mutable command across iterations.
 
-Command có thể giữ ý định bất biến, như “giữ 3 sản phẩm”, còn dữ liệu DB để thực hiện ý định phải được đọc trong attempt hiện tại.
+A command can hold immutable intent, such as "reserve 3 items," while the DB data used to fulfill that intent must be read within the current attempt.
 
-Nếu có một mã yêu cầu hoặc idempotency key, thường cần giữ ổn định qua các lần thử của cùng một yêu cầu. Tạo mã mới mỗi attempt có thể làm mất khả năng nhận diện cùng một công việc khi xảy ra lỗi quanh commit.
+If there is a request ID or idempotency key, it usually must remain stable across retry attempts of the same request. Generating a new key per attempt can destroy the ability to recognize the same work if an error happens around commit.
 
-## 12. Retry không hoàn tác tác dụng phụ ngoài transaction
+## 12. Retries do not undo side effects outside the transaction
 
-Trong worker:
+Inside the worker:
 
 ```java
 mapper.update(...);
 externalClient.send(...);
-// Sau đó transaction gặp serialization failure hoặc deadlock.
+// Then the transaction hits a serialization failure or deadlock.
 ```
 
-Rollback JDBC không thu hồi lời gọi bên ngoài. Retry toàn worker có thể gửi lại thông điệp hoặc lặp tác dụng phụ.
+JDBC rollback does not retract the external call. Retrying the entire worker may resend the message or duplicate the side effect.
 
-Các chiến lược cần xem xét theo yêu cầu:
+Strategies to consider based on requirements:
 
-- Chỉ để thao tác giao dịch có thể phát lại bên trong worker.
-- Ghi một outbox record cùng transaction để xử lý sau.
-- Dùng idempotency key mà bên nhận thực sự hỗ trợ.
-- Công bố kết quả sau khi ranh giới commit cần thiết đã hoàn tất.
+- Keep only replayable transactional operations inside the worker.
+- Write an outbox record in the same transaction for later processing.
+- Use idempotency keys that the recipient genuinely supports.
+- Publish results only after the required commit boundary has completed.
 
-Không hứa exactly-once chỉ vì mỗi attempt có transaction. Ranh giới JDBC không bao trùm mọi hệ thống bên ngoài.
+Do not promise exactly-once behavior merely because each attempt has a transaction. JDBC boundaries do not span external systems.
 
-## 13. Kết quả commit chưa rõ cần một chính sách khác
+## 13. Ambiguous commit outcomes require a different policy
 
-Deadlock/serialization failure được xác định là transaction không thể hoàn tất có thể phù hợp để chạy lại. Nhưng lỗi mất kết nối sau khi DB đã nhận commit có thể làm bên gọi không biết dữ liệu đã lưu hay chưa.
+Deadlocks and serialization failures where the transaction is known not to have completed may be suitable for retry. However, a connection drop after the DB already accepted a commit can leave the caller uncertain whether data was saved.
 
-Nếu tự động chạy lại một thao tác không idempotent, có thể tạo hiệu ứng lặp. Cần dùng khóa yêu cầu, constraint, đối chiếu trạng thái hoặc cơ chế của nghiệp vụ để xác định kết quả.
+Automatically re-running a non-idempotent operation can produce duplicate effects. Use request keys, constraints, state reconciliation, or business mechanisms to determine the outcome.
 
-Do đó, không gom mọi lỗi `SQLException` hoặc mọi lỗi connection vào cùng nhóm retry của ví dụ. Chính sách phân loại nên nói rõ bằng chứng nào cho phép coi attempt trước đã bị hủy hoặc có thể phát lại an toàn.
+Therefore, do not lump every `SQLException` or every connection error into the example's retry group. The classification policy should state clearly what evidence permits treating the previous attempt as aborted or safely replayable.
 
-## 14. Giới hạn tổng ngân sách và tránh khuếch đại tải
+## 14. Bound total time budget and avoid load amplification
 
-Ngoài số attempt, hệ thống có thể cần giới hạn thời gian tổng, gồm:
+Beyond attempt counts, a system may need a total time limit covering:
 
 ```text
-Thời gian chờ connection
-+ thời gian thực thi transaction
-+ thời gian chờ khóa
-+ backoff giữa các lần
+Connection wait time
++ transaction execution time
++ lock wait time
++ backoff between attempts
 ```
 
-Nếu mỗi attempt có timeout dài, ba attempt có thể vượt rất xa deadline mà bên gọi chấp nhận. Khi hết ngân sách hoặc bị hủy, không bắt đầu attempt mới.
+If each attempt has a long timeout, three attempts can far exceed the deadline acceptable to the caller. Once the budget expires or the task is cancelled, do not start a new attempt.
 
-Backoff có jitter giúp các request cạnh tranh không lặp lại cùng lúc, nhưng không tạo thêm năng lực xử lý cho DB. Khi có overload kéo dài, retry có thể làm tải nặng hơn.
+Jittered backoff prevents contending requests from retrying in lockstep, yet does not add processing capacity to the DB. Under sustained overload, retries can worsen load.
 
-Tránh nhiều tầng cùng retry mà không phối hợp. Ba lần ở client kết hợp ba lần ở service có thể tạo nhiều giao dịch hơn người vận hành dự kiến.
+Avoid uncoordinated multi-layer retries. Three retries in the client combined with three retries in the service can generate far more transactions than operators expect.
 
-## 15. Kiểm thử cả cấu trúc transaction và chính sách lỗi
+## 15. Testing both transaction structure and error policy
 
-Các test nên phân biệt:
+Tests should distinguish:
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Attempt đầu conflict, attempt sau thành công | Đọc lại dữ liệu và hoàn tất bằng transaction mới |
-| Không đủ tồn kho | Không retry vì đây là kết quả nghiệp vụ |
-| Lỗi không nằm trong classifier | Truyền lỗi ngay |
-| Conflict liên tục | Dừng đúng số attempt/ngân sách |
-| Bị interrupt trong backoff | Giữ trạng thái interrupt và hủy tác vụ |
-| Lỗi khi commit qua proxy | Coordinator quan sát được và áp dụng chính sách phù hợp |
-| Coordinator bị gọi trong transaction ngoài | Từ chối hoặc xử lý đúng hợp đồng kiến trúc đã chọn |
-| Tác dụng phụ được phát lại | Không tạo trùng ngoài chính sách |
+| First attempt conflicts, second succeeds | Re-reads data and completes in a new transaction |
+| Insufficient stock | Does not retry since it is a business outcome |
+| Error outside classifier | Propagates error immediately |
+| Persistent conflicts | Stops at exact attempt/budget limit |
+| Interrupted during backoff | Preserves interrupt status and cancels task |
+| Error during commit via proxy | Coordinator observes it and applies the right policy |
+| Coordinator called inside an outer transaction | Rejects or handles per chosen architectural contract |
+| Replayed side effects | Does not create duplicates outside policy |
 
-Unit test có thể kiểm tra classifier, số lần gọi worker và quyết định dừng mà không cần chờ thật; phần chờ có thể được trừu tượng hóa khi dự án cần test sâu. Kiểm thử tích hợp cần tạo xung đột thật trên DB mục tiêu để xác nhận exception, rollback và session mới.
+Unit tests can verify the classifier, worker invocation counts, and stop decisions without real sleeping; waits can be abstracted when deeper testing is needed. Integration tests should trigger real conflicts on the target DB to verify exceptions, rollbacks, and fresh sessions.
 
-Không chỉ assert worker được gọi nhiều lần. Cần chứng minh dữ liệu của attempt thất bại không còn, dữ liệu được đọc lại và trạng thái cuối đáp ứng bất biến.
+Do not merely assert that the worker was called multiple times. Prove that changes from failed attempts are gone, data was re-read, and the final state satisfies invariants.
 
-Thử lại giao dịch là một công cụ phục hồi có điều kiện. Nó hiệu quả khi mỗi attempt là một đơn vị độc lập đã được hoàn tất, lỗi được phân loại hẹp, ý định nghiệp vụ có thể đánh giá lại và mọi tác dụng phụ đều có hợp đồng phát lại rõ ràng.
+Transaction retry is a conditional recovery tool. It works effectively when each attempt is an isolated completed unit, errors are narrowly classified, business intent can be re-evaluated, and all side effects have an explicit replay contract.

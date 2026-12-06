@@ -1,53 +1,53 @@
-# CLI không kết nối được daemon hoặc bị từ chối quyền socket
+# CLI Cannot Connect to Daemon or Gets Socket Permission Denied
 
-Bạn vừa cài Docker, mở terminal và chạy:
+You just installed Docker, opened a terminal, and ran:
 
 ~~~bash
 docker ps
 ~~~
 
-Nhưng thay vì danh sách container, Docker CLI trả lỗi tương tự:
+Instead of a container list, Docker CLI returns an error like:
 
 ~~~text
 Cannot connect to the Docker daemon at unix:///var/run/docker.sock.
 Is the docker daemon running?
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 permission denied while trying to connect to the Docker daemon socket
 at unix:///var/run/docker.sock
 ~~~
 
-Hai lỗi này **không có cùng cách khắc phục**. Trường hợp thứ nhất có thể là daemon chưa chạy, Docker CLI đang trỏ sai endpoint hoặc không thể truy cập transport. Trường hợp thứ hai thường liên quan tới **quyền truy cập Unix socket**, nhưng vẫn cần xem đường dẫn, user/group, ACL, SELinux/AppArmor và phiên làm việc.
+These two errors **do not have the same fix**. The first case may mean the daemon is not running, the Docker CLI is pointing to the wrong endpoint, or the transport is unreachable. The second case usually relates to **Unix socket permissions**, though you still need to check the path, user/group, ACLs, SELinux/AppArmor, and active session.
 
-Trong mô hình Docker, **`docker` là client** gửi yêu cầu tới **`dockerd` (Docker Engine daemon)**. Client và daemon không nhất thiết ở cùng một máy: endpoint có thể là Unix socket, Windows named pipe, SSH hoặc TCP/TLS. Vì vậy, một lệnh Docker lỗi **không tự chứng minh daemon đã chết**.
+In Docker's architecture, **`docker` is a client** sending requests to **`dockerd` (the Docker Engine daemon)**. Client and daemon do not have to live on the same machine: the endpoint can be a Unix socket, Windows named pipe, SSH, or TCP/TLS. Therefore, a failing Docker command **does not by itself prove the daemon is dead**.
 
-Bài thuộc chương **Sự cố và chẩn đoán**, module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Cách tiếp cận dùng bằng chứng, từ cấu hình client đến hệ điều hành host, giúp vận hành Docker Engine, Docker Compose/Buildx và CI/CD mà không vì muốn chạy một lệnh thành công rồi vô tình cấp quyền root hoặc mở Docker API ra mạng.
+This lesson belongs to the **Troubleshooting and Diagnostics** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. An evidence-based approach—tracing from client config down to the host OS—helps you operate Docker Engine, Docker Compose/Buildx, and CI/CD without accidentally granting root-equivalent privileges or exposing the Docker API to the network just to make one command succeed.
 
-## 1. Mục tiêu và nguyên tắc an toàn
+## 1. Objectives and Safety Principles
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi **không cài CLI**, **CLI trỏ sai daemon**, **daemon không chạy**, **transport không đến được**, **socket permission denied** và **lỗi phía daemon**.
-2. Dùng `docker context show/ls/inspect`, `docker version`, `docker info`, `docker ps` để khoanh vùng vấn đề.
-3. Hiểu vai trò `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, TLS variables và `--context`/`-H`.
-4. Đọc Unix socket permissions, owner/group, session groups và các ACL/LSM controls có thể ảnh hưởng.
-5. Kiểm tra `docker.service` và `docker.socket` trên hệ thống dùng systemd mà không restart dịch vụ theo phản xạ.
-6. Phân biệt **rootful Docker Engine** và **rootless Docker**, đặc biệt đường dẫn socket và user systemd service.
-7. Chẩn đoán Docker Desktop, WSL integration, Windows named pipes và remote SSH/TLS endpoint.
-8. Tôn trọng mức đặc quyền của Docker socket và nhận ra vì sao `chmod 666`, `--privileged` hoặc mở TCP `2375` là những cách sửa không an toàn.
-9. Xây dựng quy trình xử lý sự cố có **bằng chứng trước/sau**, mức tác động tối thiểu và điều kiện escalation rõ ràng.
+1. Distinguish **missing CLI**, **CLI pointing to the wrong daemon**, **daemon not running**, **unreachable transport**, **socket permission denied**, and **daemon-side errors**.
+2. Use `docker context show/ls/inspect`, `docker version`, `docker info`, and `docker ps` to isolate the fault.
+3. Understand the roles of `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, TLS variables, and `--context`/`-H`.
+4. Read Unix socket permissions, owner/group, session groups, and ACL/LSM controls that can interfere.
+5. Inspect `docker.service` and `docker.socket` on systemd systems without reflexively restarting services.
+6. Distinguish **rootful Docker Engine** from **rootless Docker**, especially socket paths and user systemd services.
+7. Diagnose Docker Desktop, WSL integration, Windows named pipes, and remote SSH/TLS endpoints.
+8. Respect the privilege level of the Docker socket and recognize why `chmod 666`, `--privileged`, or exposing TCP `2375` are unsafe fixes.
+9. Build a troubleshooting workflow with **before/after evidence**, minimal blast radius, and clear escalation criteria.
 
-**Ràng buộc thực hành:** phần lớn lệnh dưới đây là **read-only**. Lệnh thay group membership, khởi động/restart daemon, sửa cấu hình hoặc nâng quyền được tách riêng và chỉ dùng khi được quản trị viên cho phép. **Không thử đổi quyền Docker socket trên host production/shared**.
+**Lab constraint:** most commands below are **read-only**. Commands that alter group membership, start/restart the daemon, edit configs, or escalate privileges are separated and used only with administrator approval. **Never experiment with Docker socket permissions on a production/shared host.**
 
-## 2. Hiểu đường đi của một lệnh Docker
+## 2. Understanding the Path of a Docker Command
 
 ~~~mermaid
 flowchart LR
     TERM["Terminal / CI / IDE"] --> CLI["Docker CLI<br/>docker ps"]
-    CLI --> CONFIG["Context + env + flags<br/>chọn endpoint"]
+    CLI --> CONFIG["Context + env + flags<br/>select endpoint"]
     CONFIG --> TRANSPORT{"Transport"}
     TRANSPORT --> UNIX["Unix socket<br/>/var/run/docker.sock"]
     TRANSPORT --> PIPE["Windows named pipe"]
@@ -61,68 +61,68 @@ flowchart LR
     DOCKERD --> OBJECTS["Images, containers,<br/>networks, volumes"]
 ~~~
 
-Một request có thể thất bại tại từng bước:
+A request can fail at any step:
 
-| Tầng | Ví dụ lỗi | Nơi xác minh |
+| Layer | Example error | Where to verify |
 | --- | --- | --- |
 | Shell/CLI | `docker: command not found` | PATH, binary, client installation |
-| Cấu hình client | Context không tồn tại; `DOCKER_HOST` cũ | Context list, environment, flags |
-| Transport | Unix socket không tồn tại; SSH timeout; pipe missing | Endpoint thực tế, network/service |
-| Authorization | `connect: permission denied` trên socket | UID/GID, socket mode, ACL, LSM |
+| Client config | Nonexistent context; stale `DOCKER_HOST` | Context list, environment, flags |
+| Transport | Missing Unix socket; SSH timeout; missing pipe | Actual endpoint, network/service |
+| Authorization | `connect: permission denied` on socket | UID/GID, socket mode, ACL, LSM |
 | Daemon lifecycle | `dockerd` stopped/failed | systemd/Docker Desktop diagnostics, logs |
-| Daemon API | Server phản hồi lỗi HTTP/giao thức | `docker version`, daemon logs, API compatibility |
-| Workload | `docker ps` được nhưng container exited | `docker ps -a`, container logs |
+| Daemon API | Server returns HTTP/protocol error | `docker version`, daemon logs, API compatibility |
+| Workload | `docker ps` works but container exited | `docker ps -a`, container logs |
 
-**Quy tắc chẩn đoán:** tìm **tầng đầu tiên không hoạt động**, rồi khắc phục ở đúng tầng đó. Nếu client còn chưa kết nối daemon, không nên khởi đầu bằng lệnh `docker restart` container; daemon chưa sẵn sàng để nhận lệnh.
+**Diagnostic rule:** find the **first layer that is not working**, then fix it at that exact layer. If the client cannot even reach the daemon, do not start by running `docker restart` on containers; the daemon is not yet ready to accept commands.
 
-## 3. Nhận diện lỗi qua thông báo nhưng đừng suy đoán quá mức
+## 3. Recognize Clues from Error Messages Without Over-Inferring
 
-| Thông báo hoặc biểu hiện | Ý nghĩa khả dĩ | Bước kế tiếp |
+| Message or symptom | Likely meaning | Next step |
 | --- | --- | --- |
-| `docker: command not found` | Chưa cài CLI hoặc PATH sai | Kiểm tra `command -v docker`, đường dẫn binary |
-| `Cannot connect ... unix:///var/run/docker.sock` | Socket/daemon local không đến được hoặc endpoint sai | `docker context`, socket, systemd |
-| `dial unix ... no such file or directory` | Socket path không tồn tại trong namespace hiện tại | Kiểm tra daemon/rootless/WSL/context |
-| `dial unix ... connect: permission denied` | OS không cho process mở socket | Xem owner/mode/group/ACL/LSM |
-| `dial unix ... connection refused` | Path có thể tồn tại nhưng không có listener phù hợp | Status daemon/socket activation, logs |
-| `Cannot connect ... tcp://... ` | Remote endpoint unreachable, sai address/port | Route, firewall, daemon listener, TLS |
-| `context deadline exceeded` / timeout | Không nhận phản hồi đúng hạn | Network, host state, proxy, hung daemon |
-| `error during connect ... //./pipe/docker_engine ... file not found` | Windows pipe/engine chưa sẵn sàng hoặc context sai | Docker Desktop/backend/Windows service |
-| `open //./pipe/...: Access is denied` | Quyền pipe hoặc chế độ cài đặt Windows | Docker Desktop identity/permissions |
-| `ssh: connect ... timed out` | Kênh SSH không kết nối được | SSH reachability/identity/port |
-| `Permission denied (publickey)` | SSH auth thất bại | Key/agent, SSH config và remote user |
-| `x509: certificate ...` | TLS trust/name/expiry chưa phù hợp | CA, SAN, hostname, client/server cert |
-| `docker compose: command not found` / unknown command | Compose plugin vắng mặt, khác lỗi daemon | CLI/plugin installation |
-| `docker buildx ...` thiếu | Buildx plugin không có/không được load | Plugin install, CLI version |
-| `docker version` có Client nhưng Server lỗi | CLI chạy; daemon/API chưa truy cập được | Tập trung context/transport/daemon |
+| `docker: command not found` | CLI not installed or wrong PATH | Check `command -v docker`, binary path |
+| `Cannot connect ... unix:///var/run/docker.sock` | Local socket/daemon unreachable or wrong endpoint | `docker context`, socket, systemd |
+| `dial unix ... no such file or directory` | Socket path does not exist in current namespace | Check daemon/rootless/WSL/context |
+| `dial unix ... connect: permission denied` | OS denies the process opening the socket | Check owner/mode/group/ACL/LSM |
+| `dial unix ... connection refused` | Path may exist but no listener is active | Daemon/socket activation status, logs |
+| `Cannot connect ... tcp://... ` | Remote endpoint unreachable, wrong address/port | Route, firewall, daemon listener, TLS |
+| `context deadline exceeded` / timeout | No response within deadline | Network, host state, proxy, hung daemon |
+| `error during connect ... //./pipe/docker_engine ... file not found` | Windows pipe/engine not ready or wrong context | Docker Desktop/backend/Windows service |
+| `open //./pipe/...: Access is denied` | Pipe permissions or Windows install mode | Docker Desktop identity/permissions |
+| `ssh: connect ... timed out` | SSH channel cannot connect | SSH reachability/identity/port |
+| `Permission denied (publickey)` | SSH auth failed | Key/agent, SSH config, and remote user |
+| `x509: certificate ...` | TLS trust/name/expiry mismatch | CA, SAN, hostname, client/server cert |
+| `docker compose: command not found` / unknown command | Compose plugin missing, distinct from daemon error | CLI/plugin installation |
+| `docker buildx ...` missing | Buildx plugin absent/not loaded | Plugin install, CLI version |
+| `docker version` shows Client but Server errors | CLI works; daemon/API unreachable | Focus on context/transport/daemon |
 
-**Thông báo lỗi chỉ là dấu hiệu.** Một `EPERM`/`EACCES` cũng có thể đến từ ACL hoặc LSM; một `connection refused` có thể liên quan rootless socket cũ. Phải xem endpoint và trạng thái host trước khi chốt nguyên nhân.
+**Error messages are only clues.** An `EPERM`/`EACCES` can also come from ACLs or an LSM; a `connection refused` can involve a stale rootless socket. Inspect the endpoint and host state before finalizing the cause.
 
-## 4. Quy trình 60 giây: bốn lệnh read-only
+## 4. 60-Second Triage: Four Read-Only Commands
 
-Bắt đầu **ngay trong terminal bị lỗi**, không mở terminal khác với biến môi trường/identity khác:
+Start **in the exact terminal where the error occurred**, rather than opening a different terminal with different environment variables or identity:
 
 ~~~bash
-# 1. Đang chọn context nào?
+# 1. Which context is currently selected?
 docker context show
 
-# 2. Có những endpoint cấu hình sẵn nào?
+# 2. Which configured endpoints exist?
 docker context ls
 
-# 3. Client có gọi được Server API không?
+# 3. Can the client reach the Server API?
 docker version
 
-# 4. Daemon có phản hồi thông tin không?
+# 4. Does the daemon return system info?
 docker info
 ~~~
 
-**Thứ tự có ý nghĩa:**
+**The order matters:**
 
-- `docker context show` và `docker context ls` thường đọc cấu hình client **không cần daemon chạy**.
-- `docker version` có thể in thông tin **Client** rồi lỗi ở phần **Server**.
-- `docker info` gọi daemon; nếu thất bại, tập trung vào endpoint và khả năng truy cập.
-- Không cần `docker run hello-world` ở vòng đầu: lệnh đó có thể pull image và tạo container, không còn là kiểm tra read-only.
+- `docker context show` and `docker context ls` usually read client config **without requiring a running daemon**.
+- `docker version` can print **Client** info and then error on the **Server** section.
+- `docker info` calls the daemon; if it fails, focus on the endpoint and reachability.
+- Do not run `docker run hello-world` in the first pass: that can pull an image and create a container, making it no longer read-only.
 
-Tiếp theo ghi nhận environment ảnh hưởng tới CLI:
+Next, record environment variables affecting the CLI:
 
 ~~~bash
 # Bash/Linux/macOS/WSL
@@ -133,27 +133,27 @@ printf 'DOCKER_TLS_VERIFY=%s\n' "$DOCKER_TLS_VERIFY"
 printf 'DOCKER_CERT_PATH=%s\n' "$DOCKER_CERT_PATH"
 ~~~
 
-Các biến này có thể tiết lộ hostnames hoặc đường dẫn nội bộ. **Không đăng raw output lên diễn đàn/issue công khai khi chưa rà soát thông tin nhạy cảm**. Không dùng `env` để dump toàn bộ secrets của môi trường CI.
+These variables can reveal internal hostnames or paths. **Never post raw output to public forums/issues without checking for sensitive data.** Do not use `env` to dump all CI environment secrets.
 
-### 4.1. Ghi đủ bối cảnh của một lần lỗi
+### 4.1. Capture Full Failure Context
 
-Khi bàn giao sự cố, ghi:
+When handing off an incident, record:
 
-- Docker context name và **endpoint protocol** (`unix`, `npipe`, `ssh`, `tcp`) đã được rút gọn thông tin nhạy cảm.
-- Docker CLI version, OS/shell/WSL distribution nếu có.
-- Lệnh lỗi và thông báo đã loại bỏ thông tin bí mật.
-- Thời điểm xảy ra; user/session thực thi; local hay remote daemon.
-- Trạng thái service/socket hoặc Docker Desktop, cùng những thay đổi gần đây.
-- Bằng chứng từ `docker version`/`docker info` trước và sau khắc phục.
-- Đã có workload nào bị ảnh hưởng và ai duyệt việc restart/sửa quyền.
+- Docker context name and **endpoint protocol** (`unix`, `npipe`, `ssh`, `tcp`) with sensitive details redacted.
+- Docker CLI version, OS/shell/WSL distribution if applicable.
+- Failing command and sanitized error message.
+- Timestamp; executing user/session; local vs. remote daemon.
+- Service/socket or Docker Desktop state, plus recent changes.
+- `docker version`/`docker info` evidence before and after remediation.
+- Any affected workloads and who approved service restarts or permission edits.
 
-**Tái hiện dưới cùng user + shell + context**. Nếu chạy từ VS Code integrated terminal lỗi nhưng terminal khác không lỗi, chính sự khác biệt environment/group/WSL context có thể là manh mối quan trọng.
+**Reproduce under the same user + shell + context.** If a VS Code integrated terminal fails while another terminal succeeds, that difference in environment/groups/WSL context can be the key clue.
 
-## 5. Docker context và các biến môi trường chọn endpoint
+## 5. Docker Contexts and Environment Variables That Select the Endpoint
 
-CLI không tự “tìm một daemon Docker bất kỳ”. Nó tạo kết nối tới endpoint theo **flags, environment và cấu hình context**.
+The CLI does not automatically "hunt for any available Docker daemon." It connects to an endpoint determined by **flags, environment variables, and context configuration**.
 
-Ví dụ context:
+Example contexts:
 
 ~~~text
 NAME            DESCRIPTION           DOCKER ENDPOINT
@@ -162,18 +162,18 @@ desktop-linux                         unix:///home/.../.docker/desktop/docker.so
 staging                               ssh://deploy@staging.example.net
 ~~~
 
-Đây là **output minh họa**, không phải các endpoint mặc định bắt buộc trên mọi máy.
+This is **illustrative output**, not mandatory default endpoints on every machine.
 
-### 5.1. Các ưu tiên cần biết
+### 5.1. Precedence Rules to Know
 
-- `docker --context TEN_CONTEXT ...` chọn context **cho một lệnh**, tránh đổi cấu hình toàn phiên.
-- `docker -H unix:///duong-dan/docker.sock ...` chỉ định endpoint **cho một lệnh**.
-- `DOCKER_CONTEXT` chọn context từ environment; theo Docker CLI, nó **ưu tiên hơn `DOCKER_HOST`** khi cả hai cùng được đặt.
-- `DOCKER_HOST` chỉ định endpoint và có thể khiến bạn bỏ qua daemon local.
-- `docker context use TEN_CONTEXT` **ghi cấu hình CLI mặc định**, ảnh hưởng các phiên khác dùng cùng Docker config; không nên thử bừa trên máy đang vận hành.
-- `--context` và `--host` là hai cơ chế chọn endpoint thay thế; không phối hợp tùy tiện trong cùng command.
+- `docker --context CONTEXT_NAME ...` selects a context **for one command**, avoiding global session changes.
+- `docker -H unix:///path/to/docker.sock ...` specifies an endpoint **for one command**.
+- `DOCKER_CONTEXT` selects a context from the environment; per Docker CLI behavior, it **takes precedence over `DOCKER_HOST`** when both are set.
+- `DOCKER_HOST` specifies an endpoint and can cause you to bypass the local daemon.
+- `docker context use CONTEXT_NAME` **writes the default CLI configuration**, affecting other sessions sharing the same Docker config; do not change it haphazardly on an operational machine.
+- `--context` and `--host` are alternative endpoint selection mechanisms; do not combine them arbitrarily in one command.
 
-Ví dụ so sánh **không thay context mặc định**:
+Example comparing **without changing the default context**:
 
 ~~~bash
 docker context ls
@@ -181,250 +181,250 @@ docker --context default version
 docker --context default info
 ~~~
 
-Nếu context `default` không đại diện cho daemon mong muốn (ví dụ Docker Desktop/rootless), lệnh vẫn có thể lỗi. Mục đích là **kiểm tra khác biệt**, không mặc định `default` luôn là đáp án.
+If `default` does not represent the intended daemon (e.g., Docker Desktop/rootless), commands can still fail. The goal is to **check differences**, not assume `default` is always the answer.
 
-### 5.2. Đọc endpoint nhưng không xuất toàn bộ thông tin xác thực
+### 5.2. Inspect Endpoints Without Exporting Credentials
 
 ~~~bash
 docker context inspect
 docker context inspect default
 ~~~
 
-`docker context inspect` cho biết endpoint và một số metadata; một context có thể chứa/có liên kết tới tài liệu TLS/SSH cấu hình. **Không chạy `docker context export` rồi gửi file context lên mạng**: exported context có thể chứa thông tin xác thực hoặc đường dẫn nhạy cảm.
+`docker context inspect` shows the endpoint and metadata; a context can contain or link to TLS/SSH configuration material. **Never run `docker context export` and send the exported file over the network**: an exported context may include credentials or sensitive paths.
 
-### 5.3. Thử loại bỏ override chỉ trong một command
+### 5.3. Temporarily Clear Overrides for One Command
 
-Trên Bash với hệ thống có `env -u`:
+On Bash systems with `env -u`:
 
 ~~~bash
-# Không sửa profile hoặc context lưu trên disk
+# Does not modify profiles or contexts saved on disk
 env -u DOCKER_CONTEXT -u DOCKER_HOST docker context show
 
-# Kiểm tra default context trong môi trường đã bỏ hai override
+# Check default context without those two overrides
 env -u DOCKER_CONTEXT -u DOCKER_HOST docker version
 ~~~
 
-Nếu kết quả khác hẳn trước đó, environment là hướng điều tra. **Không tự xóa các biến trong pipeline** nếu chúng được dùng có chủ đích để chọn remote daemon; điều đó có thể khiến CI thao tác nhầm local host.
+If the result differs sharply from before, environment variables are the investigative lead. **Do not delete those variables in a pipeline** if they are intentionally used to target a remote daemon; doing so could make CI operate on the wrong local host.
 
-### 5.4. Biến khác cũng quan trọng
+### 5.4. Other Important Variables
 
-| Biến | Vai trò | Lỗi thường gặp |
+| Variable | Role | Common mistakes |
 | --- | --- | --- |
-| `DOCKER_HOST` | Endpoint daemon | Trỏ socket/SSH/TCP đã cũ |
-| `DOCKER_CONTEXT` | Context đang override | Trỏ tới remote daemon hoặc context đã xóa |
-| `DOCKER_CONFIG` | Thư mục config CLI | Một terminal/CI đọc context khác |
-| `DOCKER_TLS_VERIFY` | Bật xác minh TLS ở client theo thiết lập phù hợp | Lệch với endpoint/certs |
-| `DOCKER_CERT_PATH` | Vị trí chứng chỉ/khóa client | File không có quyền đọc, cert sai |
-| `XDG_RUNTIME_DIR` | Đường runtime directory của user, thường dùng trong rootless | Trỏ sai user/session; socket rootless không tìm thấy |
+| `DOCKER_HOST` | Daemon endpoint | Points to a stale socket/SSH/TCP endpoint |
+| `DOCKER_CONTEXT` | Context override | Points to a remote daemon or deleted context |
+| `DOCKER_CONFIG` | CLI config directory | A terminal/CI job reads a different context |
+| `DOCKER_TLS_VERIFY` | Enables client TLS verification per matching setup | Mismatch with endpoint/certs |
+| `DOCKER_CERT_PATH` | Location of client cert/key | Unreadable files, wrong certs |
+| `XDG_RUNTIME_DIR` | User runtime directory, commonly used in rootless | Wrong user/session; rootless socket not found |
 
-Một lệnh `docker context show` thành công **chỉ nói CLI đọc được cấu hình context**, không chứng minh daemon phía sau endpoint đã sống.
+A successful `docker context show` **only tells you the CLI can read context configuration**; it does not prove the daemon behind that endpoint is alive.
 
-## 6. Linux rootful Docker: kiểm tra daemon và systemd
+## 6. Linux Rootful Docker: Inspecting Daemon and systemd
 
-Phần này dành cho host Linux dùng Docker Engine **rootful** và systemd. Nếu bạn ở Docker Desktop trên macOS/Windows, **không** áp máy móc `systemctl` của Linux host vào máy desktop.
+This section applies to Linux hosts running **rootful** Docker Engine with systemd. If you are using Docker Desktop on macOS/Windows, **do not** blindly apply Linux host `systemctl` commands to your desktop OS.
 
-### 6.1. Kiểm tra service mà chưa làm thay đổi host
+### 6.1. Check Services Without Altering the Host
 
 ~~~bash
-# Các lệnh chỉ đọc
+# Read-only commands
 systemctl is-active docker.service
 systemctl status docker.service --no-pager
 systemctl status docker.socket --no-pager
 
-# Một số hệ thống có containerd.service riêng
+# Some systems run containerd.service separately
 systemctl status containerd.service --no-pager
 
-# Tiến trình/daemon logs
+# Process/daemon logs
 journalctl -u docker.service -b --no-pager -n 100
 ~~~
 
-Nếu không dùng systemd, xem hệ thống init thực (`service docker status`, process supervisor, distro docs); **không giả định `systemctl` tồn tại**.
+If not using systemd, check the actual init system (`service docker status`, process supervisor, distro docs); **do not assume `systemctl` exists**.
 
-### 6.2. Phân biệt service inactive và socket activation
+### 6.2. Distinguish Inactive Service from Socket Activation
 
-Trên một số hệ thống, `docker.socket` có thể active và dùng **systemd socket activation** để khởi động daemon khi client kết nối. Vì thế `docker.service` chưa active trong một thời điểm **không tự kết luận Docker hoàn toàn không hoạt động**.
+On some systems, `docker.socket` can be active and use **systemd socket activation** to start the daemon when a client connects. Thus `docker.service` being inactive at a given moment **does not prove Docker is completely non-functional**.
 
-Kiểm tra **cả service và socket**, sau đó thử `docker version` và xem logs. Ngược lại, một socket file còn tồn tại **không đảm bảo** có tiến trình đang listen hoặc daemon có thể phục vụ API.
+Check **both the service and the socket**, then try `docker version` and check logs. Conversely, an existing socket file **does not guarantee** a process is listening or able to serve the API.
 
-### 6.3. Khi Docker service failed
+### 6.3. When the Docker Service Failed
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- `/etc/docker/daemon.json` có JSON không hợp lệ.
-- Một daemon option được khai báo **đồng thời trong startup flags/systemd unit và daemon.json** (ví dụ `hosts`/ `-H`).
-- Disk, inode hoặc filesystem metadata bị đầy/hỏng.
-- Container runtime/storage backend không khởi động được.
-- Socket path, quyền mount hoặc `/run` không khả dụng.
-- Containerd service/storage dependency gặp lỗi.
-- TLS certificates, network listener hoặc proxy configuration sai.
-- Nâng cấp Engine, kernel hoặc migration dữ liệu chưa tương thích.
+- `/etc/docker/daemon.json` contains invalid JSON.
+- A daemon option is declared **in both startup flags/systemd unit and `daemon.json`** (e.g., `hosts` / `-H`).
+- Disk, inodes, or filesystem metadata are full or corrupted.
+- Container runtime/storage backend failed to initialize.
+- Socket path, mount permissions, or `/run` are unavailable.
+- `containerd` service/storage dependency failed.
+- Invalid TLS certificates, network listener, or proxy configuration.
+- Incompatible Engine upgrade, kernel, or data migration.
 
-Chỉ chỉnh daemon config **sau khi có bằng chứng cụ thể trong logs** và có kế hoạch backup/rollback. Không xóa `/var/lib/docker`, `/var/lib/containerd` hoặc socket metadata tùy tiện.
+Only edit daemon config **after finding specific evidence in logs** and having a backup/rollback plan. Never delete `/var/lib/docker`, `/var/lib/containerd`, or socket metadata arbitrarily.
 
-### 6.4. Khi nào mới được start/restart daemon?
+### 6.4. When Should You Start/Restart the Daemon?
 
-Chỉ người có quyền quản trị host và chấp nhận tác động workload mới nên dùng:
+Only administrators with host privileges and approval for workload impact should run:
 
 ~~~bash
-# CHỈ MINH HỌA: không thực hiện trong lab read-only
+# ILLUSTRATIVE ONLY: do not run in a read-only lab
 sudo systemctl start docker.service
 
-# CHỈ sau đánh giá tác động, maintenance/rollback plan
+# ONLY after impact assessment and maintenance/rollback plan
 sudo systemctl restart docker.service
 ~~~
 
-**Restart dockerd trên host đang chạy workload có thể làm gián đoạn kết nối, builds, container management và thậm chí workloads tùy cấu hình/live-restore/runtime**. Không restart một daemon production chỉ vì một CLI user thiếu quyền truy cập socket.
+**Restarting `dockerd` on a host running workloads can disrupt connections, builds, container management, and even workloads depending on live-restore/runtime configuration.** Do not restart a production daemon just because one CLI user lacks socket permissions.
 
-Nếu `systemctl start` thất bại, kiểm tra `journalctl` và config; đừng lặp restart vô hạn.
+If `systemctl start` fails, inspect `journalctl` and configuration; do not loop restarts indefinitely.
 
-## 7. Linux Unix socket: owner, group, mode và quyền hiện tại
+## 7. Linux Unix Socket: Owner, Group, Mode, and Current Permissions
 
-Trong rootful Docker Engine điển hình, Docker daemon lắng nghe ở:
+In a typical rootful Docker Engine setup, the Docker daemon listens on:
 
 ~~~text
 unix:///var/run/docker.sock
 ~~~
 
-Trên nhiều distro, `/var/run` liên kết tới `/run`. Socket thường là một Unix-domain socket được sở hữu bởi `root` và có quyền đọc/ghi cho group `docker`, ví dụ:
+On many distros, `/var/run` symlinks to `/run`. The socket is typically a Unix-domain socket owned by `root` with read/write access for the `docker` group, for example:
 
 ~~~text
 srw-rw---- 1 root docker ... /var/run/docker.sock
 ~~~
 
-Nhưng **không được giả định owner/group/mode này là cố định**. Daemon flags, systemd socket unit, distro packaging, ACL và rootless mode có thể tạo socket khác.
+However, **do not assume this owner/group/mode is fixed**. Daemon flags, systemd socket units, distro packaging, ACLs, and rootless mode can create different sockets.
 
-### 7.1. Lệnh read-only kiểm tra socket
+### 7.1. Read-Only Commands to Inspect the Socket
 
 ~~~bash
-# Socket có tồn tại và thuộc loại socket không?
+# Does the socket exist and is it a socket type?
 ls -l /var/run/docker.sock
 test -S /var/run/docker.sock && echo "socket exists"
 
-# Quyền và owner/group (GNU/Linux)
+# Permissions and owner/group (GNU/Linux)
 stat -c '%F %A %a %U:%G %n' /var/run/docker.sock
 
-# User/group của terminal hiện tại
+# Current terminal user/groups
 id
 id -un
 id -nG
 
-# Group docker trên hệ thống có NSS/getent
+# Docker group on systems with NSS/getent
 getent group docker
 ~~~
 
-Nếu socket path không tồn tại, **đừng vội tạo file `docker.sock` bằng `touch`**: một file thường không trở thành Unix socket có listener. Cần quay lại endpoint/context và daemon lifecycle.
+If the socket path does not exist, **do not run `touch docker.sock`**: a regular file will never become a listening Unix socket. Return to checking endpoint/context and daemon lifecycle.
 
-### 7.2. Một ví dụ permission denied
+### 7.2. Example of Permission Denied
 
-Giả sử output:
+Suppose output shows:
 
 ~~~text
 srw-rw---- 1 root docker ... /var/run/docker.sock
 uid=1001(learner) gid=1001(learner) groups=1001(learner)
 ~~~
 
-User `learner` không phải owner root và không thuộc group docker; file mode không cấp quyền “others”, nên connect thường bị từ chối.
+User `learner` is neither owner `root` nor in group `docker`; the mode bits grant no access to "others," so connecting is denied.
 
-Điểm quan trọng: **`getent group docker` cho biết group database, còn `id -nG` cho biết nhóm hiệu lực của phiên/user**. Sau khi được admin thêm vào group, phiên login/terminal hiện tại có thể chưa nhận group mới.
+Key distinction: **`getent group docker` shows the group database, while `id -nG` shows the effective groups of the current session/user**. After an admin adds you to a group, an existing login/terminal session may not yet reflect the new group.
 
-### 7.3. Quyền trên đường dẫn cha cũng quan trọng
+### 7.3. Parent Directory Permissions Also Matter
 
-Nếu socket nằm trong một thư mục mà user không được phép traverse, quyền của chính socket có thể đúng nhưng kết nối vẫn lỗi. Khi khả dụng:
+If the socket resides inside a directory the user cannot traverse, the socket's own permissions can look right while connection still fails. Where available:
 
 ~~~bash
 namei -l /var/run/docker.sock
 
-# Nếu có ACL tools và có quyền đọc
+# If ACL tools are installed and readable
 getfacl -p /var/run/docker.sock
 ~~~
 
-LSM như SELinux/AppArmor cũng có thể từ chối mặc dù mode bits nhìn có vẻ cho phép. Chỉ rà soát audit logs và policy khi có bằng chứng/host support; đừng chuyển toàn host sang permissive để “test”.
+LSMs like SELinux/AppArmor can also deny access even when mode bits appear permissive. Inspect audit logs and policies only with proper evidence/host support; never switch the whole host to permissive mode just to "test."
 
-### 7.4. Test có được phép mở socket không?
+### 7.4. Testing Whether Opening the Socket Is Allowed
 
 ~~~bash
-# Những test shell này chỉ gợi ý quyền DAC,
-# không chứng minh daemon thật sự đang listen.
+# These shell tests only hint at DAC permissions;
+# they do not prove the daemon is actually listening.
 test -r /var/run/docker.sock && echo "readable"
 test -w /var/run/docker.sock && echo "writable"
 
-# Kiểm tra thực tế bằng API qua Docker CLI:
+# Actual API test via Docker CLI:
 docker version
 ~~~
 
-`test -w` có thể cho tín hiệu nhưng không thay thế một kết nối thật, đặc biệt với ACL/LSM và namespace. Cần kết hợp service logs nếu `version` vẫn lỗi.
+`test -w` can provide a signal, but it does not replace an actual connection, especially with ACLs/LSMs and namespaces. Combine with service logs if `version` still errors.
 
-## 8. Group docker: giải pháp vận hành có rủi ro quyền cao
+## 8. The `docker` Group: High-Privilege Operational Solution
 
-Docker Docs cảnh báo rõ: **thành viên group `docker` có quyền gần tương đương root trên host** khi được phép điều khiển rootful Docker daemon. Người dùng có thể yêu cầu daemon tạo container với host bind mounts và quyền tác động mạnh lên host.
+Docker Docs explicitly warns: **members of the `docker` group have privileges equivalent to root on the host** when allowed to control a rootful Docker daemon. Users can ask the daemon to create containers with host bind mounts and high-impact host access.
 
-Do đó câu “thêm user vào docker group cho hết lỗi” là một **quyết định phân quyền đặc quyền**, không phải mẹo sửa CLI vô hại.
+Therefore, "add the user to the docker group to clear the error" is a **privileged access decision**, not a harmless CLI trick.
 
-### 8.1. Cách thường dùng khi được tổ chức cho phép
+### 8.1. Standard Practice When Authorized by the Organization
 
-Trên máy phát triển Linux cá nhân, sau khi quản trị viên **đã phê duyệt** quyền Docker cho user:
+On a personal Linux development machine, once the administrator **has approved** Docker access for the user:
 
 ~~~bash
-# LỆNH THAY ĐỔI QUYỀN: chỉ chạy khi admin cho phép
+# PRIVILEGE-CHANGING COMMAND: run only with admin authorization
 sudo usermod -aG docker "$USER"
 ~~~
 
-Phải giữ `-aG`, tránh thao tác thay thế danh sách nhóm phụ hiện có. Sau khi thay group membership:
+Keep `-aG` so you do not overwrite existing supplementary groups. After changing group membership:
 
-- Đăng xuất/đăng nhập lại để nhận nhóm hiệu lực mới.
-- Trong một số VM/SSH/desktop sessions, cần đóng session hoàn toàn.
-- Có thể dùng `newgrp docker` cho **một shell mới** khi được phép; chương trình con của shell đó được hưởng group access.
-- Kiểm tra `id -nG` trong **chính shell chạy Docker** rồi gọi `docker version`.
+- Log out and log back in to pick up the new effective group.
+- In some VM/SSH/desktop sessions, close the session completely.
+- You can use `newgrp docker` for **a new subshell** when permitted; child processes of that shell inherit group access.
+- Verify `id -nG` in the **exact shell running Docker**, then run `docker version`.
 
-**Không tự thêm service account/CI user vào docker group chỉ vì build cần Docker**. Phải xem nó được phép điều khiển daemon ở mức nào và dùng giải pháp cô lập phù hợp.
+**Never add a service account or CI user to the `docker` group solely because a build needs Docker.** Determine what level of daemon control it should have and choose an appropriately isolated solution.
 
-### 8.2. Một shell mới chưa chắc nhận group mới
+### 8.2. A New Shell May Still Lack the New Group
 
-Nếu `getent group docker` đã hiển thị tên user nhưng `id -nG` trong terminal lỗi **chưa có `docker`**, nhóm hiệu lực của phiên chưa được cập nhật.
+If `getent group docker` already lists the username yet `id -nG` in the failing terminal **lacks `docker`**, the session's effective groups have not updated.
 
-Đặc biệt với IDE/terminal chạy lâu, systemd user services, CI runner agent, SSH multiplexing hoặc container process đã khởi động, group membership **không tự thay đổi** chỉ vì hệ thống đã sửa database. Cần restart **đúng session/process được cấp quyền** theo quy trình an toàn, không nhất thiết restart Docker daemon.
+Especially for long-lived IDEs/terminals, systemd user services, CI runner agents, SSH multiplexing, or already-started container processes, group membership **does not update automatically** just because the system database changed. Restart **only the authorized session/process** safely, without necessarily restarting the Docker daemon.
 
-### 8.3. Không chmod 666 hoặc thay owner socket bừa bãi
+### 8.3. Never Arbitrarily `chmod 666` or Change Socket Ownership
 
 ~~~bash
-# CÁC LỆNH KHÔNG NÊN DÙNG ĐỂ CHỮA LỖI
+# UNSAFE COMMANDS - DO NOT USE TO FIX ERRORS
 sudo chmod 666 /var/run/docker.sock
 sudo chown "$USER" /var/run/docker.sock
 sudo chmod -R 777 /var/run/docker
 ~~~
 
-Vì sao?
+Why?
 
-- `chmod 666` cho phép nhiều user local truy cập Docker API rootful.
-- Thay owner/mode trên socket có thể bị daemon/systemd tạo lại, làm “fix” biến mất sau restart.
-- Mở quyền theo cách này vượt qua security policy của tổ chức và có thể dẫn đến kiểm soát host.
-- `chmod -R` hoặc `chown -R` trên Docker data-root có nguy cơ phá storage metadata và gây mất dữ liệu.
+- `chmod 666` allows many local users to access the rootful Docker API.
+- Changing owner/mode on the socket can be overwritten when the daemon/systemd recreates it, making the "fix" vanish after a restart.
+- Opening access this way bypasses organizational security policies and can lead to host compromise.
+- `chmod -R` or `chown -R` on the Docker data-root risks corrupting storage metadata and causing data loss.
 
-**Không áp dụng các lệnh minh họa nguy hiểm bên trên trong lab.** Nếu file mode sai do service packaging/config, sửa **nguồn cấu hình tạo socket** thông qua admin/change control, không chỉnh socket thủ công trong lúc daemon đang chạy.
+**Do not apply these dangerous illustrative commands in the lab.** If file modes are wrong due to service packaging/config, fix the **source configuration creating the socket** via admin/change control—never manually edit the running socket.
 
-### 8.4. sudo docker không phải giải pháp dài hạn
+### 8.4. `sudo docker` Is Not a Long-Term Solution
 
-Chạy một lệnh `sudo docker info` **chỉ khi bạn được phép nâng quyền và hiểu daemon context** có thể phân biệt lỗi thiếu quyền user với lỗi daemon không chạy, nhưng:
+Running a single `sudo docker info` **only when authorized to escalate and aware of daemon context** can distinguish user permission errors from a stopped daemon, but:
 
-- Nó không giải quyết user/group permissions thật.
-- Nó có thể dùng **Docker config/context khác** do `sudo` thay HOME/environment.
-- Nó có thể tạo file thuộc root trong `~/.docker`, dẫn tới lỗi đọc config về sau.
-- Trên rootless Docker, dùng sudo có thể làm CLI **không** truy cập daemon của user thường.
+- It does not solve actual user/group permissions.
+- It may use a **different Docker config/context** because `sudo` alters `HOME`/environment.
+- It can create root-owned files inside `~/.docker`, causing config-read errors later.
+- On rootless Docker, `sudo` can actually prevent the CLI from reaching the regular user's daemon.
 
-Không đưa `sudo docker` vào CI/default scripts chỉ vì một permission error.
+Do not put `sudo docker` into CI/default scripts just to paper over a permission error.
 
-### 8.5. Trường hợp ~/.docker/config.json bị permission denied
+### 8.5. When `~/.docker/config.json` Gets Permission Denied
 
-Nếu từng chạy Docker bằng `sudo`, Docker Docs ghi nhận lỗi:
+If you previously ran Docker with `sudo`, Docker Docs notes the error:
 
 ~~~text
 WARNING: Error loading config file: /home/user/.docker/config.json:
 stat /home/user/.docker/config.json: permission denied
 ~~~
 
-Đây là **lỗi quyền file cấu hình CLI ở home**, không nhất thiết là quyền của `/var/run/docker.sock`.
+This is a **CLI config file permission error in home**, not necessarily a `/var/run/docker.sock` permission error.
 
-Chẩn đoán trước:
+Diagnose first:
 
 ~~~bash
 id -un
@@ -432,31 +432,31 @@ ls -ld "$HOME/.docker"
 ls -l "$HOME/.docker/config.json"
 ~~~
 
-Nếu xác nhận ownership sai và người dùng có quyền sửa trong **chính home của mình**, nhờ admin điều chỉnh owner/perms **tối thiểu đúng path**. Không xóa thư mục `~/.docker` hoặc dùng `chmod -R 777`: nó có thể chứa Docker contexts, credential helper configuration và thông tin nhạy cảm.
+If wrong ownership is confirmed and the user is authorized to fix files in **their own home**, ask an admin (or adjust within policy) for **minimal owner/perms on that exact path**. Do not delete `~/.docker` or run `chmod -R 777`: it may hold Docker contexts, credential helper config, and sensitive metadata.
 
-## 9. Rootless Docker: socket thuộc người dùng chứ không phải rootful daemon
+## 9. Rootless Docker: User-Owned Socket Rather Than Rootful Daemon
 
-**Rootless mode** chạy Docker daemon và container trong user namespaces dưới một tài khoản không phải root. Nó khác với **userns-remap**, trong đó daemon rootful vẫn có thể chạy bằng root.
+**Rootless mode** runs the Docker daemon and containers inside user namespaces under a non-root account. It differs from **userns-remap**, where the rootful daemon can still run as root.
 
-Rootless socket phổ biến:
+Common rootless socket:
 
 ~~~text
 unix:///run/user/1001/docker.sock
 ~~~
 
-Số `1001` chỉ là **UID minh họa**; đường thực tế thường lấy từ `$XDG_RUNTIME_DIR/docker.sock`.
+`1001` is only an **illustrative UID**; the actual path typically comes from `$XDG_RUNTIME_DIR/docker.sock`.
 
-### 9.1. Vì sao docker ps vẫn cố kết nối /var/run/docker.sock?
+### 9.1. Why Does `docker ps` Still Try `/var/run/docker.sock`?
 
-Nếu bạn đã cài rootless daemon nhưng CLI vẫn chọn context `default` (rootful) hoặc `DOCKER_HOST` sai, nó có thể báo:
+If you installed a rootless daemon yet the CLI still uses the `default` (rootful) context or a wrong `DOCKER_HOST`, it may report:
 
 ~~~text
 Cannot connect to the Docker daemon at unix:///var/run/docker.sock
 ~~~
 
-**Daemon rootless có thể đang chạy tốt**; chỉ client trỏ sai socket.
+**The rootless daemon may be running fine**; only the client is pointing to the wrong socket.
 
-### 9.2. Đọc trạng thái rootless theo user
+### 9.2. Check Rootless Status for the User
 
 ~~~bash
 id -u
@@ -465,71 +465,71 @@ printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR"
 docker context ls
 docker context show
 
-# Chỉ có ý nghĩa nếu rootless daemon được chạy qua user systemd
+# Only meaningful if rootless daemon runs via user systemd
 systemctl --user status docker.service --no-pager
 
-# Tránh đoán path, xem thực tế
+# Avoid guessing paths; inspect the actual socket
 ls -l "$XDG_RUNTIME_DIR/docker.sock"
 ~~~
 
-Nếu `XDG_RUNTIME_DIR` rỗng hoặc user systemd manager không chạy trong session hiện tại, lệnh đọc socket path có thể thất bại. Đây là tín hiệu để kiểm tra login session/rootless setup, **không tự tạo socket hoặc đổi ownership**.
+If `XDG_RUNTIME_DIR` is empty or the user systemd manager is not running in the current session, checking the socket path may fail. That is a signal to check the login session/rootless setup—**never manually create the socket or change ownership**.
 
-### 9.3. Chọn rootless context cho một lệnh
+### 9.3. Select the Rootless Context for One Command
 
-Nếu `docker context ls` có context tên `rootless`:
+If `docker context ls` has a context named `rootless`:
 
 ~~~bash
 docker --context rootless version
 docker --context rootless info
 ~~~
 
-Hoặc dùng host socket rõ ràng trong một lệnh, sau khi đã xác minh path:
+Or specify the socket explicitly for one command after verifying the path:
 
 ~~~bash
 docker -H "unix://$XDG_RUNTIME_DIR/docker.sock" version
 ~~~
 
-Hai cách chỉ minh họa **cùng một endpoint được lựa chọn**, không nên kết hợp `-H` và `--context` trong một lệnh.
+Both illustrate selecting **the same endpoint**; do not combine `-H` and `--context` in one command.
 
-### 9.4. Không sửa rootless bằng docker group
+### 9.4. Do Not Fix Rootless via the `docker` Group
 
-Rootless daemon không dùng `/var/run/docker.sock` rootful để phục vụ user của nó, nên thêm user vào group `docker` **không phải cách sửa đúng**. Có thể nó còn vô tình cấp quyền truy cập rootful daemon khác trên cùng host.
+A rootless daemon does not use the rootful `/var/run/docker.sock` to serve its user, so adding the user to the `docker` group **is not the right fix**. It could even inadvertently grant access to another rootful daemon on the same host.
 
-Nếu rootless daemon không chạy, phải kiểm tra **user service**, `XDG_RUNTIME_DIR`, linger/session, `dockerd-rootless` logs, filesystem permissions và prerequisite phù hợp. Không tự bật `loginctl enable-linger` trên máy do người khác quản trị: đó là thay đổi lifecycle user services cần cân nhắc.
+If the rootless daemon is not running, inspect the **user service**, `XDG_RUNTIME_DIR`, linger/session, `dockerd-rootless` logs, filesystem permissions, and prerequisites. Never enable `loginctl enable-linger` unapproved on a machine managed by others: it changes user service lifecycle and requires review.
 
-## 10. Docker Desktop trên Windows và macOS
+## 10. Docker Desktop on Windows and macOS
 
-Docker Desktop quản lý một Docker Engine (thường Linux backend trong VM/WSL hoặc hệ thống ảo hóa). Vì vậy các câu lệnh Linux `systemctl status docker` trên **Windows/macOS host** thường không mô tả trạng thái của Engine bên trong Desktop.
+Docker Desktop manages a Docker Engine (typically a Linux backend inside a VM/WSL or virtualization layer). Therefore Linux `systemctl status docker` commands on a **Windows/macOS host** do not describe the Engine inside Desktop.
 
-### 10.1. Windows: named pipe và Docker Desktop
+### 10.1. Windows: Named Pipe and Docker Desktop
 
-Windows Docker CLI có thể kết nối qua named pipe:
+Windows Docker CLI can connect via a named pipe:
 
 ~~~text
 npipe:////./pipe/docker_engine
 ~~~
 
-Các lỗi như:
+Errors like:
 
 ~~~text
 open //./pipe/docker_engine: The system cannot find the file specified
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 open //./pipe/docker_engine: Access is denied
 ~~~
 
-cần phân biệt:
+must be distinguished across:
 
-- Docker Desktop chưa chạy/chưa khởi động xong backend.
-- Đang chọn **sai context** hoặc chế độ Linux/Windows containers.
-- Named pipe tương ứng không tồn tại trong cấu hình hiện tại.
-- Quyền Windows user hoặc privileged helper không phù hợp.
-- Desktop engine/backend thực sự gặp lỗi; cần xem Desktop diagnostics.
+- Docker Desktop is not running or has not finished starting its backend.
+- The **wrong context** or Linux/Windows containers mode is selected.
+- The corresponding named pipe does not exist under the current configuration.
+- Windows user permissions or privileged helper mismatch.
+- Desktop engine/backend actually errored; check Desktop diagnostics.
 
-### 10.2. Các lệnh chỉ đọc trong PowerShell
+### 10.2. Read-Only Commands in PowerShell
 
 ~~~powershell
 Get-Command docker
@@ -538,23 +538,23 @@ docker context ls
 docker version
 docker info
 
-# Kiểm tra WSL distributions và versions khi dùng WSL backend
+# Check WSL distributions and versions when using WSL backend
 wsl.exe --list --verbose
 ~~~
 
-Nếu Docker Desktop không chạy, mở ứng dụng theo cách bình thường rồi kiểm tra trạng thái UI và `docker version`. Nếu Docker Desktop không start được, xem diagnostic/troubleshooting chính thức. **Không xóa VM disk hoặc “Reset to factory defaults” trên máy có image/volume dữ liệu cần giữ**.
+If Docker Desktop is not running, launch the app normally and check UI status and `docker version`. If Docker Desktop fails to start, consult official diagnostics/troubleshooting. **Never delete VM disks or run "Reset to factory defaults" on a machine with images/volumes you need to keep.**
 
-### 10.3. Không mặc định mọi user Windows cần docker-users
+### 10.3. Do Not Assume Every Windows User Needs `docker-users`
 
-Docker Desktop có nhiều chế độ cài đặt/backends. Theo Docker Docs, **per-user installation** khác **all-users installation** và privileged helper; với Linux containers dùng WSL 2, **docker-users group không mặc nhiên cần thiết**. Group có vai trò cho một số tính năng đặc quyền, Windows containers hoặc Hyper-V theo chế độ cài.
+Docker Desktop supports multiple install modes and backends. Per Docker Docs, **per-user installation** differs from **all-users installation** and the privileged helper; with Linux containers using WSL 2, the **`docker-users` group is not unconditionally required**. That group plays a role for certain privileged features, Windows containers, or Hyper-V depending on install mode.
 
-**Không thêm mọi user vào `docker-users` như phản xạ để sửa mọi named-pipe error.** Xác định installation mode, backend, owner Desktop session và quyền yêu cầu trước. Thành viên nhóm liên quan có thể được cấp quyền truy cập hệ thống nhạy cảm.
+**Do not add every user to `docker-users` reflexively to fix every named-pipe error.** Identify the installation mode, backend, Desktop session owner, and required permissions first. Group membership can grant sensitive system access.
 
-### 10.4. macOS: socket/context của Desktop
+### 10.4. macOS: Desktop Socket and Context
 
-Trên macOS, Docker Desktop có endpoint/VM và context được quản lý bởi Desktop, thường là `desktop-linux`. Một `DOCKER_HOST` cũ trỏ `/var/run/docker.sock` không tồn tại, hoặc context `default` không trỏ Desktop, có thể làm CLI lỗi dù Desktop engine chạy tốt.
+On macOS, Docker Desktop runs an endpoint/VM and a Desktop-managed context, commonly `desktop-linux`. A stale `DOCKER_HOST` pointing to a nonexistent `/var/run/docker.sock`, or a `default` context not pointing to Desktop, can break CLI commands even while the Desktop engine is healthy.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker context ls
@@ -562,22 +562,22 @@ docker context inspect
 docker --context desktop-linux version
 ~~~
 
-Lệnh cuối chỉ chạy khi context `desktop-linux` thực sự tồn tại. Tránh `sudo docker` trên macOS; nó thường tạo ra một cấu hình khác và không sửa Desktop backend.
+Only run the last command if the `desktop-linux` context actually exists. Avoid `sudo docker` on macOS; it typically creates a separate configuration and does not fix the Desktop backend.
 
-## 11. WSL 2: Docker Desktop integration và xung đột nhiều Docker Engine
+## 11. WSL 2: Docker Desktop Integration and Multiple-Engine Conflicts
 
-WSL 2 là môi trường Linux riêng với Windows host. Có thể có:
+WSL 2 is a separate Linux environment from the Windows host. You might have:
 
-- Windows Docker CLI do Docker Desktop cài.
-- Docker CLI bên trong WSL distro.
-- Docker Engine do bạn tự cài trong WSL.
-- Docker Desktop Engine tích hợp vào WSL qua Settings.
+- Windows Docker CLI installed by Docker Desktop.
+- Docker CLI inside the WSL distro.
+- A standalone Docker Engine you installed inside WSL.
+- Docker Desktop Engine integrated into WSL via Settings.
 
-Nếu hai daemon tồn tại song song hoặc biến `DOCKER_HOST` bị override, cùng lệnh có thể cho kết quả khác ở Windows PowerShell và Ubuntu/WSL terminal.
+If two daemons coexist or `DOCKER_HOST` is overridden, the exact same command can yield different results in Windows PowerShell vs. an Ubuntu/WSL terminal.
 
-### 11.1. Lệnh kiểm tra từ Windows và WSL
+### 11.1. Inspection Commands from Windows and WSL
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 wsl.exe --list --verbose
@@ -585,7 +585,7 @@ docker context ls
 docker version
 ~~~
 
-Bên trong WSL distribution:
+Inside the WSL distribution:
 
 ~~~bash
 command -v docker
@@ -595,102 +595,102 @@ docker version
 printf 'DOCKER_HOST=%s\n' "$DOCKER_HOST"
 ~~~
 
-Docker Docs hướng dẫn bật **Docker Desktop → Settings → Resources → WSL Integration** cho đúng distro khi dùng WSL 2 backend. Nếu cấu hình khác (như Docker VMM), cơ chế integration/socket có thể khác.
+Docker Docs instructs enabling **Docker Desktop → Settings → Resources → WSL Integration** for the target distro when using the WSL 2 backend. Under other configurations (such as Docker VMM), integration/socket behavior can differ.
 
-### 11.2. WSL 2 và Docker VMM có trường hợp đặc biệt
+### 11.2. WSL 2 and Docker VMM Special Case
 
-Docker Desktop hiện có nhiều backends. Với **Docker VMM**, tài liệu Docker mô tả khả năng gọi Windows `docker.exe` từ WSL thông qua interop trong một số cấu hình, **không cung cấp Unix socket bên trong distro như WSL 2 full integration**. Vì vậy:
+Docker Desktop now offers multiple backends. With **Docker VMM**, Docker documentation describes interop invoking Windows `docker.exe` from WSL in certain setups, **without exposing a Unix socket inside the distro as full WSL 2 integration does**. Consequently:
 
-- Một Linux SDK/Testcontainers trong WSL có thể không tìm thấy `/var/run/docker.sock` dù lệnh `docker.exe` hoạt động.
-- Cách truyền biến môi trường từ WSL sang Windows CLI có thể khác.
-- Không tự thêm `/var/run/docker.sock` symlink giả hoặc chạy một daemon thứ hai để “chữa” khi chưa hiểu backend.
+- A Linux SDK or Testcontainers inside WSL might fail to find `/var/run/docker.sock` even when `docker.exe` works.
+- Passing environment variables from WSL to the Windows CLI can behave differently.
+- Do not create fake `/var/run/docker.sock` symlinks or spin up a second daemon to "fix" it before understanding the backend.
 
-**Phải xác định Docker Desktop backend trước khi áp runbook WSL cũ.**
+**Identify the Docker Desktop backend before applying old WSL runbooks.**
 
-### 11.3. Tránh cài hai Docker Engines không có kế hoạch
+### 11.3. Avoid Unplanned Dual Docker Engines
 
-Nếu bạn đã cài Docker Engine độc lập trong WSL nhưng đồng thời dùng Docker Desktop integration, có thể có xung đột endpoint, service, port hoặc data store. Docker khuyến nghị làm rõ mô hình sử dụng; không dừng/xóa engine nào khi chưa sao lưu và kiểm kê workloads/volumes.
+If you installed an independent Docker Engine inside WSL while also enabling Docker Desktop integration, you can hit endpoint, service, port, or data-store conflicts. Docker recommends clarifying which model you use; do not stop or remove either engine before backing up and inventorying workloads/volumes.
 
-Một lệnh `docker ps` cho ra danh sách khác ở Windows so với WSL thường là dấu hiệu **đang nói chuyện với hai daemons**, không phải Docker tự xóa containers.
+`docker ps` returning a different container list in Windows than in WSL usually means **you are talking to two different daemons**, not that Docker deleted your containers.
 
-## 12. Remote daemon: SSH, TLS và network
+## 12. Remote Daemon: SSH, TLS, and Network
 
-Nếu context hiển thị:
+If your context shows:
 
 ~~~text
 ssh://deploy@build.example.net
 tcp://engine.example.net:2376
 ~~~
 
-thì `docker ps` gửi yêu cầu tới daemon ở máy **remote**. Kiểm tra `/var/run/docker.sock` trên laptop sẽ không giải thích socket remote trừ khi remote access đi qua socket đó.
+then `docker ps` sends requests to a **remote** daemon. Checking `/var/run/docker.sock` on your laptop will not explain a remote socket unless remote access tunnels through that socket.
 
-### 12.1. SSH context
+### 12.1. SSH Context
 
-Docker CLI hỗ trợ SSH transport:
+Docker CLI supports SSH transport:
 
 ~~~bash
 docker context ls
-docker context inspect TEN_REMOTE_CONTEXT
+docker context inspect REMOTE_CONTEXT_NAME
 
-# Chọn context có sẵn cho một lệnh:
-docker --context TEN_REMOTE_CONTEXT version
+# Select an existing context for a single command:
+docker --context REMOTE_CONTEXT_NAME version
 ~~~
 
-`TEN_REMOTE_CONTEXT` là placeholder cho context đã được tổ chức cấp. Với SSH, cần:
+`REMOTE_CONTEXT_NAME` is a placeholder for an organization-provisioned context. Over SSH, you need:
 
-1. Network/DNS tới SSH server và đúng host key.
-2. Identity/SSH key/agent được quyền đăng nhập.
-3. SSH user được quyền truy cập **Docker socket trên host remote**.
-4. Daemon remote đang chạy và có listener đúng.
-5. Remote shell/path có Docker CLI hoặc cơ chế forwarding theo cấu hình hỗ trợ.
+1. Network/DNS reachability to the SSH server and the right host key.
+2. Identity/SSH key/agent authorized to log in.
+3. The SSH user authorized to access the **Docker socket on the remote host**.
+4. The remote daemon running with the proper listener.
+5. Remote shell/PATH having Docker CLI or supported forwarding mechanism.
 
-Kiểm tra host SSH bằng command read-only:
+Test the SSH host with a read-only command:
 
 ~~~bash
-# Chỉ với host được cấp quyền và key đã tin cậy
+# Only against an authorized host with a trusted host key
 ssh -T deploy@build.example.net docker version
 ~~~
 
-Lệnh này chỉ minh họa; không chạy với hostname mẫu. Nếu SSH thành công nhưng output Docker báo `permission denied` ở remote Unix socket, **lỗi thuộc user/socket trên remote host**; thay group của tài khoản local không giúp.
+This command is illustrative only; do not run it against the sample hostname. If SSH succeeds yet Docker output reports `permission denied` on the remote Unix socket, **the fault lies with the user/socket on the remote host**; changing local groups on your laptop will not help.
 
-Không dùng `StrictHostKeyChecking=no` hoặc đưa private key vào command line để “vượt” SSH lỗi.
+Never use `StrictHostKeyChecking=no` or pass private keys on the command line to "bypass" SSH errors.
 
-### 12.2. TCP/TLS context
+### 12.2. TCP/TLS Context
 
-Docker hỗ trợ TCP/TLS endpoint, thường theo convention:
+Docker supports TCP/TLS endpoints, commonly by convention:
 
 ~~~text
-tcp://engine.example.net:2376   # TLS theo cấu hình daemon/client
-tcp://engine.example.net:2375   # convention cho insecure/non-TLS
+tcp://engine.example.net:2376   # TLS per daemon/client configuration
+tcp://engine.example.net:2375   # convention for insecure/non-TLS
 ~~~
 
-Để kết nối an toàn qua TCP, cần TLS và kiểm tra **server certificate/CA**; khi daemon yêu cầu, cần client certificate. Docker Docs cảnh báo **client TLS key có thể tương đương quyền quản trị Docker daemon**, nên phải bảo vệ như credential đặc quyền.
+To connect securely over TCP, TLS and **server certificate/CA** verification are required; when configured on the daemon, a client certificate is also required. Docker Docs warns that **a client TLS key can be equivalent to administrative control over the Docker daemon**, so protect it like a privileged credential.
 
-Khi lỗi:
+When failing:
 
-- `connection refused`: sai host/port, daemon không listen, firewall trả reject.
-- `timeout`: DNS/routing/security group/firewall drop, host unresponsive.
-- `x509`: CA/hostname/SAN/expiry hoặc clock không phù hợp.
-- `remote error: tls ...`: client/server TLS settings hoặc auth khác nhau.
+- `connection refused`: wrong host/port, daemon not listening, firewall rejecting.
+- `timeout`: DNS/routing/security group/firewall dropping packets, unresponsive host.
+- `x509`: CA/hostname/SAN/expiry or clock mismatch.
+- `remote error: tls ...`: client/server TLS settings or authentication mismatch.
 
-Không tắt verify TLS để “xem có chạy được không” rồi để nguyên. Không copy private key vào ticket/chat log.
+Never disable TLS verification "just to see if it works" and leave it disabled. Never paste private keys into tickets or chat logs.
 
-### 12.3. Không mở Docker TCP API 2375 ra mạng
+### 12.3. Never Expose Docker TCP API 2375 to the Network
 
-Các lệnh dạng:
+Commands like:
 
 ~~~bash
-# CẤU HÌNH NGUY HIỂM - KHÔNG TRIỂN KHAI
+# DANGEROUS CONFIGURATION - DO NOT DEPLOY
 dockerd -H tcp://0.0.0.0:2375
 ~~~
 
-có thể cho phép truy cập Docker API qua mạng **không có TLS/client auth**. Với daemon rootful, điều này có thể tạo đường chiếm quyền host.
+can expose Docker API access over the network **without TLS or client authentication**. On a rootful daemon, this creates an immediate path to host takeover.
 
-Ưu tiên **SSH context hoặc mTLS** với access policy. Nếu cần listener TCP, phải có network isolation, firewall và authentication đầy đủ theo yêu cầu tổ chức. Không cài một port proxy công khai tới Unix Docker socket như cách chữa lỗi CLI.
+Prefer **SSH contexts or mTLS** with access policies. If a TCP listener is required, enforce network isolation, firewalls, and full authentication per organizational policy. Never set up an unauthenticated port proxy to the Unix Docker socket as a CLI workaround.
 
-## 13. Docker Compose và Buildx cũng dùng cùng Docker endpoint
+## 13. Docker Compose and Buildx Use the Same Docker Endpoint
 
-Khi CLI không truy cập Engine:
+When the CLI cannot reach the Engine:
 
 ~~~bash
 docker compose ps
@@ -698,28 +698,28 @@ docker compose up -d
 docker buildx build .
 ~~~
 
-cũng có thể lỗi kết nối, vì Compose hoặc builder phải truy cập Docker API, tùy driver/exporter.
+these can also fail to connect, because Compose or the builder must call the Docker API depending on driver/exporter.
 
-Tuy vậy, cần phân biệt:
+Still, distinguish:
 
-| Lệnh | Có cần daemon không? | Ý nghĩa |
+| Command | Requires daemon? | Meaning |
 | --- | --- | --- |
-| `docker context ls` | Thường không | Đọc cấu hình client |
-| `docker compose config` | Thường không cần daemon khi chỉ resolve YAML/env | Kiểm tra effective Compose model |
-| `docker compose ps` | Có | Liệt kê containers của project |
-| `docker compose up` | Có | Tạo/start/update workloads |
-| `docker buildx ls` | Có thể hiển thị cấu hình builders, một số trạng thái cần backend | Kiểm tra builder context/driver |
-| `docker buildx build` | Cần builder/backend tương ứng | Build workload |
-| `docker images` | Có | Truy vấn image store qua daemon |
+| `docker context ls` | Usually no | Reads client config |
+| `docker compose config` | Usually no when only resolving YAML/env | Checks effective Compose model |
+| `docker compose ps` | Yes | Lists project containers |
+| `docker compose up` | Yes | Creates/starts/updates workloads |
+| `docker buildx ls` | May list configured builders; some states require backend | Checks builder context/driver |
+| `docker buildx build` | Requires corresponding builder/backend | Builds workload |
+| `docker images` | Yes | Queries image store via daemon |
 
-Nếu `docker compose config` thành công nhưng `docker compose ps` thất bại, **YAML parser có thể đang hoạt động trong khi daemon vẫn unreachable**. Đừng kết luận Compose bị hỏng chỉ vì `up` không chạy.
+If `docker compose config` succeeds while `docker compose ps` fails, **the YAML parser is working while the daemon remains unreachable**. Do not conclude Compose itself is broken just because `up` fails.
 
-### 13.1. CI containers và Docker socket mount
+### 13.1. CI Containers and Docker Socket Mounts
 
-Một runner/container có thể mount:
+A runner/container might mount:
 
 ~~~yaml
-# CHỈ LÀ CÚ PHÁP MINH HỌA; KHÔNG DÙNG CHO WORKLOAD KHÔNG TIN CẬY
+# SYNTAX ILLUSTRATION ONLY; DO NOT USE FOR UNTRUSTED WORKLOADS
 services:
   ci-job:
     image: example/ci-image:latest
@@ -727,31 +727,31 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ~~~
 
-Mount socket cho container có thể cấp khả năng **điều khiển rootful Docker daemon của host**. UID/GID trong container, socket mode và user namespaces còn ảnh hưởng việc kết nối; một container không chạy root có thể bị `permission denied` vì GID không khớp. Nhưng sửa bằng `privileged`, `chmod 666` hoặc mount rộng hơn không phải giải pháp.
+Mounting the socket into a container can grant **control over the host's rootful Docker daemon**. Container UID/GID, socket mode, and user namespaces also affect connectivity; a non-root container can get `permission denied` due to a GID mismatch. However, fixing it with `privileged`, `chmod 666`, or broader mounts is not the right solution.
 
-Ưu tiên cô lập builders/runners, rootless BuildKit hoặc dịch vụ xây dựng có policy khi phù hợp; chỉ mount Docker socket cho workload được tin cậy và quản trị với kiểm soát đặc quyền tương xứng.
+Prefer isolated builders/runners, rootless BuildKit, or policy-controlled build services where appropriate; only mount the Docker socket for trusted, governed workloads with matching privilege controls.
 
-### 13.2. Docker-in-Docker khác Docker-outside-of-Docker
+### 13.2. Docker-in-Docker vs. Docker-outside-of-Docker
 
-- **Docker-in-Docker (DinD):** một daemon riêng chạy trong môi trường dành cho job, có lifecycle, TLS/cert và isolation riêng.
-- **Docker-outside-of-Docker (DooD):** CLI trong container kết nối Docker daemon của host qua mounted socket/remote endpoint.
+- **Docker-in-Docker (DinD):** a dedicated daemon running inside a job environment with its own lifecycle, TLS/certs, and isolation.
+- **Docker-outside-of-Docker (DooD):** CLI inside a container connects to the host's Docker daemon via a mounted socket or remote endpoint.
 
-Lỗi `Cannot connect` trong DinD có thể do daemon job chưa sẵn sàng, `DOCKER_HOST` sai, service DNS/cert chưa đúng. Trong DooD có thể do host socket không mount, mode/GID mismatch hoặc daemon không chạy.
+`Cannot connect` in DinD can stem from the job daemon not yet being ready, wrong `DOCKER_HOST`, or wrong service DNS/certs. In DooD, it can stem from missing host socket mount, mode/GID mismatch, or a stopped daemon.
 
-**Không chữa bằng việc bật `privileged` toàn runner nếu policy không cho phép**. Xác định bạn cần loại builder nào và risk model trước.
+**Do not "fix" it by enabling `privileged` across the entire runner if policy forbids it.** Determine which builder model and risk profile you need first.
 
-## 14. Lab an toàn: phân biệt một endpoint cố ý không tồn tại với daemon thật
+## 14. Safe Lab: Distinguish an Intentionally Nonexistent Endpoint from a Real Daemon
 
-Lab này **không restart Docker**, **không chmod/chown socket**, **không đổi Docker context mặc định** và **không tạo container hoặc volume**. Mục tiêu là quan sát cách CLI báo lỗi endpoint mà không làm thay đổi host.
+This lab **does not restart Docker**, **does not chmod/chown sockets**, **does not change the default Docker context**, and **does not create containers or volumes**. The goal is to observe how the CLI reports an endpoint error without modifying the host.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Linux/macOS/WSL terminal có Docker CLI.
-- Hiểu sự khác biệt Docker CLI và daemon.
-- Không chạy trong CI job không được phép đọc thông tin context.
-- Dùng Bash/`env -u`; Windows PowerShell có cú pháp riêng và không áp nguyên lệnh Unix socket.
+- A Linux/macOS/WSL terminal with Docker CLI.
+- Understanding of the difference between Docker CLI and daemon.
+- Do not run inside a CI job unauthorized to read context info.
+- Uses Bash/`env -u`; Windows PowerShell has different syntax and does not apply Unix socket commands verbatim.
 
-### 14.1. Baseline: xác định endpoint hiện tại
+### 14.1. Baseline: Identify Current Endpoint
 
 ~~~bash
 docker context show
@@ -759,14 +759,14 @@ docker context ls
 docker version
 ~~~
 
-Nếu daemon thực sự đang chạy và có quyền, `docker version` có Client/Server. Nếu thất bại, ghi nguyên dòng lỗi sau khi loại thông tin nhạy cảm; lab vẫn có thể tiếp tục quan sát cách đổi endpoint.
+If the daemon is running and accessible, `docker version` shows both Client and Server. If it fails, record the exact error line after removing sensitive details; the lab can still proceed to observe endpoint switching.
 
-### 14.2. Chọn Unix socket cố ý không tồn tại, chỉ cho một command
+### 14.2. Target an Intentionally Nonexistent Unix Socket for One Command
 
 ~~~bash
 SOCKET="/tmp/docker-lesson-unreachable-002.sock"
 
-# Chỉ chạy nếu path chưa tồn tại; tránh nhầm một socket thật.
+# Run only if path does not exist; avoid touching a real socket.
 if test -e "$SOCKET"; then
   printf 'Path already exists; choose another unique lab path.\n'
 else
@@ -775,36 +775,36 @@ else
 fi
 ~~~
 
-**Kết quả kỳ vọng:** CLI in Client thông tin rồi Server error tương tự `no such file or directory` / `Cannot connect`. Lệnh cố ý thất bại; đó là mục tiêu học tập.
+**Expected result:** CLI prints Client info followed by a Server error such as `no such file or directory` / `Cannot connect`. The command fails intentionally; that is the learning objective.
 
-**Tại sao an toàn?** Không sửa endpoint cấu hình mặc định, không tạo daemon, không đổi quyền hoặc file. Nếu path đã tồn tại, script không kết nối tới nó.
+**Why is this safe?** It does not modify the default configured endpoint, create a daemon, or alter permissions/files. If the path already exists, the script refuses to connect to it.
 
-### 14.3. Kiểm tra context đã được giữ nguyên
+### 14.3. Verify the Context Remained Unchanged
 
 ~~~bash
 docker context show
 docker context ls
 ~~~
 
-Context hiện tại không bị đổi vì `-H` chỉ áp cho một command. **Không dùng `docker context use` để tạo lỗi minh họa**, vì lệnh đó thay cấu hình persistent.
+The current context did not change because `-H` applies to a single command. **Do not use `docker context use` to induce a demo error**, as that persistently modifies config.
 
-### 14.4. Không mô phỏng permission denied bằng cách phá socket thật
+### 14.4. Do Not Simulate Permission Denied by Breaking a Real Socket
 
-Để “test” lỗi permission, **không**:
+To "test" a permission error, **never**:
 
-- Xóa/sửa group `docker` của user trên host thật.
-- `chmod 000` hoặc `chmod 666` lên `docker.sock`.
-- Thay ownership của `/var/run/docker.sock`.
-- Stop/restart Docker service trên máy có workload.
-- Gắn Docker socket vào container lạ chỉ để quan sát lỗi.
+- Remove/edit the user's `docker` group on a real host.
+- Run `chmod 000` or `chmod 666` on `docker.sock`.
+- Change ownership of `/var/run/docker.sock`.
+- Stop/restart the Docker service on a machine with active workloads.
+- Mount the Docker socket into an arbitrary container just to observe an error.
 
-Dùng **log ví dụ, file mode đọc qua `ls -l`/`stat` và mô hình quyền Unix** để giải thích permission-denied branch; test kết nối thực phải có quyền và bảo đảm không ảnh hưởng host.
+Use **example logs, file modes read via `ls -l`/`stat`, and the Unix permission model** to explain the permission-denied branch; live connection tests require authorization and zero host impact.
 
-## 15. Các tình huống thực tế và hướng giải quyết
+## 15. Real-World Scenarios and Remediation Paths
 
-### 15.1. Tình huống A: daemon stopped trên Ubuntu server
+### 15.1. Scenario A: Daemon Stopped on an Ubuntu Server
 
-**Dấu hiệu:**
+**Signs:**
 
 ~~~text
 docker version:
@@ -815,20 +815,20 @@ systemctl is-active docker.service:
   inactive
 ~~~
 
-Hướng điều tra:
+Investigation steps:
 
-1. Xem `docker context ls`, `DOCKER_HOST`, đảm bảo client trỏ tới local daemon **thực sự mong muốn**.
-2. Xem `systemctl status docker.service docker.socket`.
-3. Xem `journalctl -u docker.service -b`.
-4. Nếu daemon stopped vì cấu hình sai hoặc disk đầy, giải quyết root cause.
-5. Chỉ khi admin cho phép mới start service; không restart toàn daemon trong giờ hoạt động chỉ vì một user chưa có quyền.
-6. Xác minh `docker version`, `docker info`, `docker ps` theo đúng user/context.
+1. Check `docker context ls` and `DOCKER_HOST` to confirm the client targets the **intended local daemon**.
+2. Check `systemctl status docker.service docker.socket`.
+3. Check `journalctl -u docker.service -b`.
+4. If the daemon stopped due to bad config or full disk, fix the root cause first.
+5. Only when an admin authorizes it, start the service; do not restart the whole daemon during business hours just because one user lacks permissions.
+6. Verify `docker version`, `docker info`, and `docker ps` under the right user/context.
 
-**Không dùng `sudo docker` để thay việc khởi động một daemon thực sự không chạy**.
+**Never use `sudo docker` to work around a daemon that is genuinely not running.**
 
-### 15.2. Tình huống B: daemon active, user không thuộc docker group
+### 15.2. Scenario B: Daemon Active, User Not in `docker` Group
 
-**Dấu hiệu:**
+**Signs:**
 
 ~~~text
 systemctl is-active docker.service:
@@ -841,116 +841,116 @@ id -nG:
   learner sudo
 ~~~
 
-Hướng xử lý:
+Resolution path:
 
-- Xác nhận đó là rootful daemon local và quyền socket phù hợp.
-- Nếu chính sách tổ chức **không cho user quyền root-level Docker**, dùng controlled runner/rootless alternative, không thêm group.
-- Nếu được duyệt, admin thêm user vào `docker` bằng quy trình quản lý group; đăng nhập lại để cập nhật nhóm hiệu lực.
-- Kiểm tra `id -nG`, `docker version`.
-- Không mở world-write socket.
+- Confirm it is the local rootful daemon and socket permissions are standard.
+- If organizational policy **does not allow root-level Docker privileges for the user**, use a controlled runner or rootless alternative rather than adding the group.
+- If approved, an admin adds the user to `docker` via group management; log in again to update effective groups.
+- Verify `id -nG` and `docker version`.
+- Never make the socket world-writable.
 
-### 15.3. Tình huống C: user đã trong docker group nhưng vẫn denied
+### 15.3. Scenario C: User Already in `docker` Group, Yet Still Denied
 
-Khả năng:
+Possibilities:
 
-- Shell/IDE/SSH process chưa nhận group membership mới.
-- Socket thuộc group khác hoặc có ACL/LSM deny.
-- CLI trỏ tới **một socket khác** qua `DOCKER_HOST`.
-- Container CI chạy user có GID khác với GID của host socket.
-- Rootless/Desktop dùng endpoint không liên quan tới rootful docker group.
+- Shell/IDE/SSH process has not picked up the new group membership.
+- Socket belongs to a different group or has an ACL/LSM denial.
+- CLI points to **another socket** via `DOCKER_HOST`.
+- CI container user has a GID different from the host socket's GID.
+- Rootless/Desktop uses an endpoint unrelated to the rootful `docker` group.
 
-Kiểm tra `id`, `ls -l`, `stat`, `namei`, `getfacl`, context/env và audit logs thay vì chạy `chmod 666`.
+Inspect `id`, `ls -l`, `stat`, `namei`, `getfacl`, context/env, and audit logs instead of running `chmod 666`.
 
-### 15.4. Tình huống D: Docker Desktop chạy, WSL terminal báo no such file
+### 15.4. Scenario D: Docker Desktop Running, WSL Terminal Reports No Such File
 
-Khả năng:
+Possibilities:
 
-- Distro chưa được bật WSL Integration.
-- Engine đang dùng backend khác (Docker VMM, Windows containers mode).
-- WSL distro cài một Docker CLI/daemon riêng và chọn nhầm context.
-- `DOCKER_HOST` của WSL bị đặt tới socket cũ.
-- Terminal đang dùng Docker Linux CLI không được hỗ trợ với backend hiện tại.
+- WSL Integration is not enabled for that distro.
+- Engine is using a different backend (Docker VMM, Windows containers mode).
+- The WSL distro has a separate Docker CLI/daemon installed and selected the wrong context.
+- WSL's `DOCKER_HOST` is set to a stale socket.
+- The terminal is invoking an unsupported Linux Docker CLI against the current backend.
 
-Kiểm tra `wsl.exe --list --verbose`, Docker Desktop Settings → WSL Integration, Docker Desktop backend và `docker context ls` trong từng môi trường. **Không tạo symlink giả đến socket hoặc thay shell profile bừa bãi**.
+Check `wsl.exe --list --verbose`, Docker Desktop Settings → WSL Integration, Docker Desktop backend, and `docker context ls` in each environment. **Do not create fake socket symlinks or edit shell profiles haphazardly.**
 
-### 15.5. Tình huống E: kết nối SSH thành công nhưng docker ps remote denied
+### 15.5. Scenario E: SSH Connection Succeeds, Yet Remote `docker ps` Is Denied
 
-Nếu `ssh user@host` hoạt động nhưng `docker --context remote ps` bị từ chối Unix socket, **không phải lỗi key SSH local** nữa. Docker CLI remote/forwarder đã tới host; user trên host đó thiếu quyền daemon hoặc daemon socket khác.
+If `ssh user@host` works but `docker --context remote ps` gets Unix socket permission denied, **it is no longer a local SSH key problem**. Docker CLI/forwarder reached the remote host; the remote user lacks access to the daemon or the daemon socket differs.
 
-Điều tra **user/group/socket trên remote host** theo chính sách, không thêm group local hoặc mở `2375`.
+Investigate **the user/group/socket on the remote host** per policy; do not add local groups or open `2375`.
 
-### 15.6. Tình huống F: chỉ CI job bị lỗi còn laptop được
+### 15.6. Scenario F: Only the CI Job Fails While Laptop Works
 
-Khả năng:
+Possibilities:
 
-- CI runner không có daemon hoặc socket mount.
-- `DOCKER_HOST`/TLS certs trong CI khác laptop.
-- Runner container user thiếu quyền với socket GID.
-- Docker-in-Docker sidecar chưa healthy.
-- Service alias/cert rotation không khớp.
-- CI platform intentionally không cấp Docker socket vì security boundary.
+- CI runner lacks a daemon or socket mount.
+- `DOCKER_HOST`/TLS certs in CI differ from the laptop.
+- Runner container user lacks permission for the socket GID.
+- Docker-in-Docker sidecar is not yet healthy.
+- Service alias/cert rotation mismatch.
+- CI platform intentionally withholds the Docker socket as a security boundary.
 
-Lưu lại Docker context, endpoint, runner identity, builder driver và TLS/setup metadata **đã redacted**. Thiết kế builder đúng privilege/identity thay vì thêm `--privileged` hoặc world-writable socket.
+Record **redacted** Docker context, endpoint, runner identity, builder driver, and TLS/setup metadata. Design the builder with appropriate privilege/identity rather than adding `--privileged` or a world-writable socket.
 
-## 16. Cây quyết định tổng hợp
+## 16. Consolidated Decision Tree
 
 ~~~mermaid
 flowchart TD
-    START["docker ps thất bại"] --> CLI{"docker CLI có tồn tại?"}
-    CLI -->|Không| INSTALL["Kiểm tra PATH, đúng Docker CLI installation"]
-    CLI -->|Có| CTX["docker context ls<br/>DOCKER_HOST/CONTEXT + version"]
+    START["docker ps fails"] --> CLI{"Does docker CLI exist?"}
+    CLI -->|No| INSTALL["Check PATH, right Docker CLI installation"]
+    CLI -->|Yes| CTX["docker context ls<br/>DOCKER_HOST/CONTEXT + version"]
     CTX --> TYPE{"Endpoint protocol?"}
-    TYPE -->|unix| SOCKET{"Socket tồn tại đúng path?"}
+    TYPE -->|unix| SOCKET{"Does socket exist at right path?"}
     TYPE -->|npipe| DESKTOP["Docker Desktop/backend<br/>Windows permissions"]
     TYPE -->|ssh/tcp| REMOTE["Remote reachability,<br/>SSH/TLS/cert/daemon"]
-    SOCKET -->|Không| HOST["Rootless vs rootful?<br/>daemon/service/context"]
-    SOCKET -->|Có| PERM{"User được connect?"}
-    PERM -->|Không| ACL["Owner/group/session/ACL/LSM<br/>KHÔNG chmod 666"]
-    PERM -->|Có| LIVE["dockerd listener + logs<br/>socket activation"]
-    HOST --> FIX["Sửa đúng nguyên nhân có phê duyệt"]
+    SOCKET -->|No| HOST["Rootless vs rootful?<br/>daemon/service/context"]
+    SOCKET -->|Yes| PERM{"Is user allowed to connect?"}
+    PERM -->|No| ACL["Owner/group/session/ACL/LSM<br/>NO chmod 666"]
+    PERM -->|Yes| LIVE["dockerd listener + logs<br/>socket activation"]
+    HOST --> FIX["Fix verified cause with approval"]
     ACL --> FIX
     LIVE --> FIX
     DESKTOP --> FIX
     REMOTE --> FIX
-    FIX --> VERIFY["docker version + info + ps<br/>với đúng user/context"]
+    FIX --> VERIFY["docker version + info + ps<br/>with right user/context"]
 ~~~
 
-**Một lỗi không nhất thiết chỉ có một nguyên nhân.** Ví dụ Docker daemon vừa stopped, vừa có `DOCKER_CONTEXT` trỏ remote. Hãy giải quyết theo tầng và xác minh từng nhánh, không thay nhiều biến cùng lúc đến mức không biết điều gì đã sửa được lỗi.
+**A failure may have more than one cause.** For example, the local Docker daemon might be stopped *and* `DOCKER_CONTEXT` might point remotely. Resolve layer by layer and verify each branch rather than changing multiple variables at once until you can no longer tell what fixed it.
 
-## 17. Bảng troubleshooting chi tiết
+## 17. Detailed Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra đọc trước | Tránh làm |
+| Symptom | Possible cause | Read-only checks first | Avoid doing |
 | --- | --- | --- | --- |
-| CLI không tồn tại | PATH/chưa cài Docker CLI | `command -v docker`, `docker --version` | Cài daemon lại khi chỉ thiếu CLI |
-| CLI có Client, Server lỗi | Endpoint/daemon/transport | `docker context ls`, `docker version` | Kết luận image/container bị hỏng |
-| Context đang ở staging thay vì local | Default context hoặc env override | `context show`, `DOCKER_CONTEXT` | `context use default` không kiểm tra |
-| `DOCKER_HOST` là remote endpoint cũ | Shell profile/CI config | Đọc env + context | Mở port Docker API công khai |
-| Unix socket path không tồn tại | Daemon stopped/rootless/WSL | `ls`, systemd, XDG_RUNTIME_DIR | `touch docker.sock` |
-| Socket tồn tại nhưng connection refused | No listener/stale socket | service/socket status và logs | Xóa socket/data dir bừa bãi |
+| CLI missing | PATH / Docker CLI not installed | `command -v docker`, `docker --version` | Reinstalling daemon when only CLI is missing |
+| CLI prints Client, Server errors | Endpoint/daemon/transport | `docker context ls`, `docker version` | Concluding images/containers are corrupt |
+| Context on staging instead of local | Default context or env override | `context show`, `DOCKER_CONTEXT` | Running `context use default` blindly |
+| `DOCKER_HOST` is a stale remote endpoint | Shell profile/CI config | Read env + context | Exposing public Docker API port |
+| Unix socket path missing | Daemon stopped/rootless/WSL | `ls`, systemd, `XDG_RUNTIME_DIR` | `touch docker.sock` |
+| Socket exists but connection refused | No listener/stale socket | service/socket status and logs | Deleting socket/data dir blindly |
 | Unix socket permission denied | Group/mode/ACL/LSM | `id`, `stat`, `namei`, `getfacl` | `chmod 666 docker.sock` |
-| `id -nG` thiếu docker sau được thêm | Session group chưa cập nhật | Login/session, NSS groups | Restart daemon để sửa group |
-| `getent group docker` đã có user nhưng CLI denied | Nhóm hiệu lực khác, socket group khác | `id -nG`, `stat` | Chmod toàn Docker data-root |
-| Rootless daemon chạy nhưng CLI tìm `/var/run` | Context/DOCKER_HOST sai | `XDG_RUNTIME_DIR`, rootless context | Thêm group docker không cần |
-| `systemctl --user` thất bại | Không có user systemd session | login session/rootless docs | Start rootful dockerd thay |
-| Docker service failed sau sửa daemon.json | JSON/flag conflict | journalctl, change diff | Xóa `/var/lib/docker` |
-| Windows pipe missing | Desktop/backend/context chưa chạy | Desktop UI, context, version | Xóa Docker Desktop VM disk |
-| Windows pipe Access denied | User/installer/backend permission | Docs Desktop permission requirements | Thêm docker-users cho mọi user |
-| WSL thấy Docker CLI nhưng không socket | Integration/backend hoặc CLI interop | Desktop backend, WSL integration | Symlink socket giả |
-| Mac Desktop GUI khỏe, CLI lỗi | Context/env sai | `context ls`, `DOCKER_HOST` | `sudo docker` mặc định |
-| SSH remote auth failed | Key/agent/host access | SSH test, host key, identity | Disable SSH host key checking |
-| SSH được nhưng remote socket denied | Remote user không có quyền daemon | Remote `id`/socket/daemon | Thêm group ở laptop local |
-| TLS x509 error | CA/SAN/expiry/time mismatch | Host, CA, cert metadata | Bỏ verify TLS |
-| TCP 2375 chỉ chạy khi bỏ TLS | Insecure Docker API | Bảo vệ daemon, SSH/mTLS | Public `0.0.0.0:2375` |
-| Compose config OK, up lỗi | YAML OK, daemon unreachable | `docker compose config`, `docker version` | Thay Compose YAML bừa |
-| CI DooD permission denied | Socket mount/GID mismatch | inspect mount, user/group | Privileged runner / chmod 666 |
-| CI DinD cannot connect | Sidecar daemon/endpoint/TLS chưa ready | Service logs, Docker vars | Tắt TLS toàn pipeline |
-| `~/.docker/config.json` permission denied | CLI config owner sai | `ls -ld ~/.docker` | Xóa config/credential không backup |
-| Đổi context thì container “mất” | Đang xem daemon khác | `context show`, `docker info` | Prune hoặc recreate không đối chiếu |
+| `id -nG` lacks `docker` after being added | Session groups not refreshed | Login/session, NSS groups | Restarting daemon to fix group |
+| `getent group docker` shows user yet CLI denied | Effective groups or socket group differs | `id -nG`, `stat` | Chmodding entire Docker data-root |
+| Rootless daemon running yet CLI tries `/var/run` | Wrong context/`DOCKER_HOST` | `XDG_RUNTIME_DIR`, rootless context | Adding `docker` group unnecessarily |
+| `systemctl --user` fails | No user systemd session | login session/rootless docs | Starting rootful `dockerd` instead |
+| Docker service failed after editing `daemon.json` | JSON/flag conflict | `journalctl`, change diff | Deleting `/var/lib/docker` |
+| Windows pipe missing | Desktop/backend/context not running | Desktop UI, context, version | Deleting Docker Desktop VM disk |
+| Windows pipe Access denied | User/installer/backend permissions | Desktop permission requirement docs | Adding every user to `docker-users` |
+| WSL sees Docker CLI but no socket | Integration/backend or CLI interop | Desktop backend, WSL integration | Creating fake socket symlinks |
+| Mac Desktop GUI healthy, CLI fails | Wrong context/env | `context ls`, `DOCKER_HOST` | Using `sudo docker` by default |
+| SSH remote auth failed | Key/agent/host access | SSH test, host key, identity | Disabling SSH host key checking |
+| SSH works yet remote socket denied | Remote user lacks daemon access | Remote `id`/socket/daemon | Adding group on local laptop |
+| TLS x509 error | CA/SAN/expiry/time mismatch | Host, CA, cert metadata | Disabling TLS verification |
+| TCP 2375 only works without TLS | Insecure Docker API | Protect daemon, SSH/mTLS | Public `0.0.0.0:2375` |
+| Compose config OK, `up` fails | YAML valid, daemon unreachable | `docker compose config`, `docker version` | Editing Compose YAML blindly |
+| CI DooD permission denied | Socket mount/GID mismatch | inspect mount, user/group | Privileged runner / `chmod 666` |
+| CI DinD cannot connect | Sidecar daemon/endpoint/TLS not ready | Service logs, Docker vars | Disabling TLS pipeline-wide |
+| `~/.docker/config.json` permission denied | Wrong CLI config owner | `ls -ld ~/.docker` | Deleting config/credentials without backup |
+| Switching context "loses" containers | Viewing a different daemon | `context show`, `docker info` | Pruning or recreating without checking |
 
-### 17.1. Checklist tối thiểu có thể copy vào runbook
+### 17.1. Minimal Checklist to Copy into a Runbook
 
 ~~~bash
-# Chạy trên Linux/macOS/WSL; tập lệnh chỉ đọc.
+# Run on Linux/macOS/WSL; read-only command set.
 docker --version
 docker context show
 docker context ls
@@ -960,103 +960,103 @@ docker info
 printf 'DOCKER_HOST=%s\n' "$DOCKER_HOST"
 printf 'DOCKER_CONTEXT=%s\n' "$DOCKER_CONTEXT"
 
-# Chỉ khi endpoint thật là Unix socket này:
+# Only when the actual endpoint is this Unix socket:
 ls -l /var/run/docker.sock
 id
 id -nG
 
-# Chỉ trên Linux host rootful dùng systemd:
+# Only on a rootful Linux host using systemd:
 systemctl status docker.service --no-pager
 systemctl status docker.socket --no-pager
 journalctl -u docker.service -b --no-pager -n 100
 ~~~
 
-**Không thực hiện toàn bộ một cách máy móc trên mọi platform.** Nếu endpoint là `ssh://`, `tcp://`, `npipe://` hay rootless user socket, chọn nhánh tương ứng.
+**Do not run the whole list mechanically on every platform.** If the endpoint is `ssh://`, `tcp://`, `npipe://`, or a rootless user socket, pick the corresponding branch.
 
-### 17.2. Tiêu chí khôi phục thành công
+### 17.2. Recovery Verification Criteria
 
-Không chỉ nhìn thấy lệnh `docker ps` trả exit code 0 một lần. Xác nhận:
+Do not just look for `docker ps` returning exit code 0 once. Confirm:
 
-- Client và daemon đang dùng **đúng endpoint/context** được cấp phép.
-- Server version/API hiển thị trong `docker version`/`docker info`.
-- User/session/CI runner có **đúng quyền cần thiết**, không được cấp rộng hơn.
-- Service health/daemon logs ổn định; không có restart loops.
-- Chạy được read-only `docker ps`; nếu Compose/Buildx cần, thử đúng đường làm việc đó.
-- Các containers/images/volumes trong **đúng daemon/project** vẫn hiện diện và hoạt động.
-- Không phát sinh public TCP Docker API, world-writable Unix socket hoặc private key bị lộ.
-- Lưu lại root cause, thay đổi đã làm và phương án rollback/security review.
+- Client and daemon use the **right authorized endpoint/context**.
+- Server version/API displays in `docker version`/`docker info`.
+- User/session/CI runner has **only the required permissions**, no broader.
+- Service health/daemon logs are stable; no restart loops.
+- Read-only `docker ps` succeeds; if Compose/Buildx is needed, verify those exact workflows.
+- Containers/images/volumes in the **right daemon/project** remain present and operational.
+- No public TCP Docker API, world-writable Unix socket, or exposed private keys were introduced.
+- Root cause, changes made, and rollback/security review are documented.
 
-## 18. Chỉ dẫn cho quản trị viên khi phải thay đổi cấu hình
+## 18. Administrator Guidance When Configuration Changes Are Required
 
-Phần này **không phải bước chạy lab tự động**. Đây là những quyết định có tác động lớn cần người sở hữu host duyệt.
+This section is **not an automatic lab step**. These are high-impact decisions requiring approval from the host owner.
 
-| Hành động | Tác động | Điều kiện trước khi làm |
+| Action | Impact | Prerequisites before acting |
 | --- | --- | --- |
-| `systemctl start docker` | Khởi động daemon nếu đang dừng | Xác nhận đúng host, logs, workloads và ownership |
-| `systemctl restart docker` | Có thể gián đoạn daemon/workloads | Maintenance/incident plan, live-restore/runtime semantics |
-| Thêm user vào docker group | Cấp quyền root-level Docker API rootful | Phê duyệt access control, audit |
-| Đổi daemon `hosts`/`-H` | Thay kênh Docker API, có thể gây conflict/start failure | TLS/network policy và rollback |
-| Thay quyền/ACL socket | Ảnh hưởng mọi client có thể kết nối | Nguồn tạo socket, least privilege, audit |
-| Sửa rootless session/linger | Đổi lifecycle user daemon | Owner của user service, security policy |
-| Đổi Docker Desktop backend/WSL integration | Có thể đổi VM/daemon đang nhìn thấy | Backup images/volumes, biết backend |
-| Import/export context | Có thể mang theo TLS materials | Quản lý secrets và phân quyền file |
-| Gắn Docker socket vào CI | Cho job điều khiển daemon host | Isolation, trust level, runtime policy |
+| `systemctl start docker` | Starts daemon if stopped | Confirm right host, logs, workloads, and ownership |
+| `systemctl restart docker` | Can disrupt daemon/workloads | Maintenance/incident plan, live-restore/runtime semantics |
+| Add user to `docker` group | Grants root-level rootful Docker API access | Access control approval, audit |
+| Change daemon `hosts`/`-H` | Alters Docker API channel, risks conflicts/start failure | TLS/network policy and rollback |
+| Change socket permissions/ACL | Affects all clients that can connect | Socket source unit, least privilege, audit |
+| Modify rootless session/linger | Changes user daemon lifecycle | User service owner, security policy |
+| Change Docker Desktop backend/WSL integration | May switch visible VM/daemon | Image/volume backup, backend awareness |
+| Import/export context | May carry TLS materials | Secrets management and file permissions |
+| Mount Docker socket into CI | Grants job control over host daemon | Isolation, trust level, runtime policy |
 
-**Đừng gộp tất cả thay đổi trong một lần**. Chữa được lỗi nhờ mở mọi quyền là dấu hiệu giảm bảo mật, không phải một root cause analysis thành công.
+**Never bundle multiple changes at once.** Fixing an error by opening all permissions is a security regression, not a successful root cause analysis.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. **Docker CLI có phải daemon không?** Không; CLI là client gửi yêu cầu tới Docker daemon.
-2. **`docker context ls` có thường cần daemon chạy không?** Không; nó chủ yếu đọc cấu hình client.
-3. **`docker version` có Client nhưng Server lỗi nói điều gì?** CLI chạy được, endpoint/daemon chưa truy cập được.
-4. **Lỗi `permission denied` ở Unix socket có tự chứng minh daemon stopped không?** Không.
-5. **`no such file or directory` tại socket cần kiểm tra gì?** Endpoint path, daemon state, rootless/WSL/context.
-6. **`docker context use` có tác động gì?** Đổi default context persistent của CLI config.
-7. **Cách chọn context chỉ cho một command?** `docker --context TEN_CONTEXT ...`.
-8. **`DOCKER_CONTEXT` và `DOCKER_HOST` khi cùng đặt thì cần hiểu gì?** `DOCKER_CONTEXT` ưu tiên trong quy tắc Docker CLI.
-9. **Tại sao cùng laptop có thể thấy danh sách container khác nhau?** CLI đang kết nối các Docker daemons khác nhau.
-10. **`srw-rw---- root docker` cho ai kết nối?** Owner root và group docker theo DAC, nếu các ràng buộc khác cho phép.
-11. **Vì sao `id -nG` quan trọng hơn việc chỉ nhìn `getent group`?** Nó phản ánh group hiệu lực của user/session được kiểm tra.
-12. **Vì sao sau `usermod -aG docker` vẫn có thể denied?** Phiên login/process chưa nhận group mới.
-13. **Nhóm docker rootful có đặc quyền gì?** Quyền quản lý Docker daemon gần tương đương root trên host.
-14. **Vì sao không `chmod 666 /var/run/docker.sock`?** Nó có thể cấp Docker API rootful cho nhiều user local không được duyệt.
-15. **Vì sao `touch docker.sock` không giải quyết socket missing?** File thường không phải listening Unix socket của daemon.
-16. **`sudo docker info` có thể che vấn đề gì?** User permission và CLI HOME/context khác.
-17. **`~/.docker/config.json` permission denied có giống docker.sock denied không?** Không; một bên CLI config file, bên kia daemon socket.
-18. **Daemon `docker.service` inactive có đủ kết luận daemon không sẵn sàng không?** Chưa; xem socket activation/daemon context.
-19. **Đọc logs daemon qua systemd bằng lệnh gì?** `journalctl -u docker.service -b`.
-20. **Rootless Docker thường dùng socket ở đâu?** `$XDG_RUNTIME_DIR/docker.sock`, không mặc định `/var/run/docker.sock`.
-21. **Thêm group docker có phải cách sửa rootless daemon endpoint sai không?** Không.
-22. **Windows Docker CLI thường dùng transport gì?** Named pipe `npipe://...` hoặc endpoint theo context.
-23. **docker-users có bắt buộc cho mọi Docker Desktop Linux-WSL user không?** Không; tùy backend/installation mode.
-24. **Docker Desktop backend/WSL integration có thể làm gì?** Quyết định CLI/SDK dùng endpoint/socket nào.
-25. **SSH context đã login được nhưng remote socket denied cần sửa ở đâu?** User/daemon/socket trên host remote.
-26. **Port TCP 2375 có an toàn để public không?** Không khi Docker API không được bảo vệ.
-27. **TLS private key dùng để điều khiển Docker daemon cần bảo vệ ra sao?** Như credential quản trị đặc quyền.
-28. **`docker compose config` OK có nghĩa `docker compose up` sẽ được không?** Không; `up` cần daemon accessible.
-29. **Docker-in-Docker và Docker-outside-of-Docker khác nhau?** Một bên có daemon riêng, bên kia dùng daemon host/remote.
-30. **Tại sao không mount socket cho CI job untrusted?** Có thể cấp quyền điều khiển host Docker daemon.
-31. **Một `connection refused` có giống `permission denied` không?** Không; cần kiểm tra listener/transport và ACL tương ứng.
-32. **Một restart dockerd có thể ảnh hưởng containers không?** Có thể; tùy runtime/live-restore và cấu hình host.
-33. **Khi Docker CLI lỗi, có nên chạy `docker system prune` không?** Không; không giải quyết kết nối và có thể mất artifact/dữ liệu.
-34. **Điều gì cần ghi trong incident report?** Endpoint/context, user/session, error, host logs, root cause, thay đổi và kiểm chứng.
-35. **Tiêu chí sửa lỗi tốt là gì?** CLI kết nối đúng daemon với đúng quyền tối thiểu, không đánh đổi an toàn của host.
+1. **Is the Docker CLI the daemon?** No; the CLI is a client sending requests to the Docker daemon.
+2. **Does `docker context ls` usually require a running daemon?** No; it primarily reads client configuration.
+3. **What does `docker version` showing Client but failing on Server tell you?** The CLI works, but the endpoint/daemon is unreachable.
+4. **Does `permission denied` on the Unix socket prove the daemon is stopped?** No.
+5. **What should you check for `no such file or directory` at the socket?** Endpoint path, daemon state, rootless/WSL/context.
+6. **What does `docker context use` do?** Changes the persistent default context in CLI config.
+7. **How do you select a context for just one command?** `docker --context CONTEXT_NAME ...`.
+8. **What happens when both `DOCKER_CONTEXT` and `DOCKER_HOST` are set?** `DOCKER_CONTEXT` takes precedence under Docker CLI rules.
+9. **Why can the same laptop show different container lists?** The CLI is connecting to different Docker daemons.
+10. **Who can connect to `srw-rw---- root docker`?** Owner `root` and group `docker` under DAC, assuming other controls allow it.
+11. **Why is `id -nG` more important than only checking `getent group`?** It reflects the effective groups of the checked user/session.
+12. **Why can access still be denied right after `usermod -aG docker`?** The login session/process has not refreshed its group list.
+13. **What privilege level does the rootful `docker` group carry?** Control over the Docker daemon nearly equivalent to root on the host.
+14. **Why shouldn't you `chmod 666 /var/run/docker.sock`?** It can grant rootful Docker API access to unauthorized local users.
+15. **Why doesn't `touch docker.sock` fix a missing socket?** A regular file is not a daemon's listening Unix socket.
+16. **What can `sudo docker info` mask?** User permissions and a different CLI `HOME`/context.
+17. **Is `~/.docker/config.json` permission denied the same as `docker.sock` denied?** No; one is the CLI config file, the other is the daemon socket.
+18. **Is an inactive `docker.service` enough to conclude the daemon is unavailable?** Not yet; check socket activation and daemon context.
+19. **What command reads systemd daemon logs?** `journalctl -u docker.service -b`.
+20. **Where does rootless Docker typically place its socket?** `$XDG_RUNTIME_DIR/docker.sock`, not `/var/run/docker.sock` by default.
+21. **Is adding the user to the `docker` group the right fix for a wrong rootless daemon endpoint?** No.
+22. **What transport does Windows Docker CLI commonly use?** Named pipe `npipe://...` or configured context endpoint.
+23. **Is `docker-users` mandatory for every Docker Desktop Linux-WSL user?** No; it depends on backend and installation mode.
+24. **What can Docker Desktop backend/WSL integration determine?** Which endpoint/socket the CLI and SDKs use.
+25. **If an SSH context authenticates yet the remote socket is denied, where must the fix happen?** User/daemon/socket on the remote host.
+26. **Is TCP port 2375 safe to expose publicly?** No, when the Docker API is unprotected.
+27. **How must a TLS private key controlling a Docker daemon be protected?** Like a privileged administrative credential.
+28. **If `docker compose config` passes, does `docker compose up` necessarily work?** No; `up` requires an accessible daemon.
+29. **How do Docker-in-Docker and Docker-outside-of-Docker differ?** One runs an isolated daemon; the other uses a host/remote daemon.
+30. **Why shouldn't you mount the socket into untrusted CI jobs?** It can grant control over the host Docker daemon.
+31. **Is `connection refused` the same as `permission denied`?** No; check the listener/transport vs. ACLs respectively.
+32. **Can restarting `dockerd` affect containers?** Potentially yes, depending on runtime/live-restore and host setup.
+33. **Should you run `docker system prune` when the Docker CLI errors?** No; it does not fix connectivity and can delete artifacts/data.
+34. **What should go into an incident report?** Endpoint/context, user/session, error, host logs, root cause, changes, and verification.
+35. **What defines a good fix?** The CLI connects to the right daemon with least privilege, without compromising host security.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Docker Docs – Troubleshoot the Docker daemon](https://docs.docker.com/engine/daemon/troubleshoot/): daemon status, `DOCKER_HOST`, startup failures và logs.
-- [Docker Docs – Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): context list/inspect, endpoint và overrides.
-- [Docker Docs – docker context use](https://docs.docker.com/reference/cli/docker/context/use/): default context persistent vs one-off command.
+- [Docker Docs – Troubleshoot the Docker daemon](https://docs.docker.com/engine/daemon/troubleshoot/): daemon status, `DOCKER_HOST`, startup failures, and logs.
+- [Docker Docs – Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): context list/inspect, endpoints, and overrides.
+- [Docker Docs – docker context use](https://docs.docker.com/reference/cli/docker/context/use/): persistent default context vs. one-off commands.
 - [Docker Docs – Docker CLI reference](https://docs.docker.com/reference/cli/docker/): `--host`, `--context`, Unix/SSH/TCP/npipe endpoints.
-- [Docker Docs – Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): daemon socket, group docker và rủi ro root-level privileges.
-- [Docker Docs – Rootless mode](https://docs.docker.com/engine/security/rootless/): rootless daemon, user namespaces và rootless socket.
-- [Docker Docs – Rootless troubleshooting](https://docs.docker.com/engine/security/rootless/troubleshoot/): user services, environment và rootless diagnostics.
-- [Docker Docs – Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/): SSH/mTLS, TLS certificates và security boundaries.
-- [Docker Docs – Docker daemon configuration overview](https://docs.docker.com/engine/daemon/): daemon.json, CLI flags và conflicts.
-- [Docker Docs – Docker Desktop WSL 2](https://docs.docker.com/desktop/features/wsl/): WSL integration, Docker VMM và daemon socket khác biệt.
-- [Docker Docs – Docker Desktop Windows permissions](https://docs.docker.com/desktop/setup/install/windows-permission-requirements/): installer mode, docker-users và privileged helpers.
-- [Docker Docs – Docker Desktop troubleshooting](https://docs.docker.com/desktop/troubleshoot-and-support/troubleshoot/topics/): những lỗi Desktop, Windows access và diagnostics.
-- [Docker Docs – Compose CLI](https://docs.docker.com/reference/cli/docker/compose/): Compose dùng Docker contexts và daemon API.
-- [Docker Docs – Docker Engine API](https://docs.docker.com/reference/api/engine/): API mà Docker CLI gửi tới daemon.
+- [Docker Docs – Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): daemon socket, `docker` group, and root-level privilege risks.
+- [Docker Docs – Rootless mode](https://docs.docker.com/engine/security/rootless/): rootless daemon, user namespaces, and rootless socket.
+- [Docker Docs – Rootless troubleshooting](https://docs.docker.com/engine/security/rootless/troubleshoot/): user services, environment, and rootless diagnostics.
+- [Docker Docs – Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/): SSH/mTLS, TLS certificates, and security boundaries.
+- [Docker Docs – Docker daemon configuration overview](https://docs.docker.com/engine/daemon/): `daemon.json`, CLI flags, and conflicts.
+- [Docker Docs – Docker Desktop WSL 2](https://docs.docker.com/desktop/features/wsl/): WSL integration, Docker VMM, and daemon socket differences.
+- [Docker Docs – Docker Desktop Windows permissions](https://docs.docker.com/desktop/setup/install/windows-permission-requirements/): installer mode, `docker-users`, and privileged helpers.
+- [Docker Docs – Docker Desktop troubleshooting](https://docs.docker.com/desktop/troubleshoot-and-support/troubleshoot/topics/): Desktop issues, Windows access, and diagnostics.
+- [Docker Docs – Compose CLI](https://docs.docker.com/reference/cli/docker/compose/): Compose using Docker contexts and daemon API.
+- [Docker Docs – Docker Engine API](https://docs.docker.com/reference/api/engine/): the API that Docker CLI sends to the daemon.
 
-**Mô hình ghi nhớ:** Lỗi Docker CLI trước hết phải phân loại **CLI → context/environment → endpoint/transport → quyền socket → daemon service/API**. `docker context ls` cho biết **client định kết nối đâu**, `docker version`/`docker info` kiểm tra **daemon có phản hồi không**, `stat`/`id`/systemd logs phân biệt **socket permissions** với **daemon chưa chạy**. Rootless Docker, Docker Desktop/WSL và remote SSH/TLS **không dùng cùng socket mặc định**. Giải pháp an toàn là **chỉnh đúng nguyên nhân với quyền tối thiểu**, không `chmod 666 docker.sock`, không public Docker TCP API 2375, không dùng `--privileged` để chữa sự cố truy cập.
+**Mental model:** Docker CLI failures must first be classified along **CLI → context/environment → endpoint/transport → socket permissions → daemon service/API**. `docker context ls` tells you **where the client intends to connect**, `docker version`/`docker info` tests **whether the daemon responds**, and `stat`/`id`/systemd logs distinguish **socket permissions** from a **stopped daemon**. Rootless Docker, Docker Desktop/WSL, and remote SSH/TLS **do not share the same default socket**. The safe remediation is **fixing the verified cause with least privilege**—no `chmod 666 docker.sock`, no public Docker TCP API 2375, and no `--privileged` to work around access failures.

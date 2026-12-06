@@ -1,31 +1,31 @@
-# Thực hiện nghiệp vụ tạo đơn hàng trong một giao dịch
+# Implementing the Order Creation Use Case in a Single Transaction
 
-Một khách hàng bấm **Đặt hàng**. Server phải kiểm tra quyền và giỏ hàng, xác minh sản phẩm đang bán, giữ đủ tồn kho, chốt đơn giá, tạo đơn hàng cùng từng dòng hàng rồi trả mã đơn. Dù người dùng chỉ thấy một nút bấm, cơ sở dữ liệu phải thực hiện **nhiều thay đổi nhất quán**.
+A customer clicks **Place Order**. The server must check permissions and the cart, verify that products are on sale, reserve sufficient stock, lock in unit prices, create the order along with each order line, and return the order ID. Even though the user sees only a single button, the database must execute **multiple consistent changes**.
 
-Nếu Order được lưu nhưng OrderLines không được lưu, đơn hàng không có hàng. Nếu OrderLines thành công nhưng giữ tồn kho thất bại, hệ thống có thể bán hàng không còn. Nếu hai người cùng mua sản phẩm chỉ còn một đơn vị, thao tác kiểm tra tồn kho phải được bảo vệ khỏi race condition. Nếu response HTTP thất lạc sau commit, lần retry không được vô tình tạo đơn thứ hai.
+If the Order is saved without its OrderLines, the order has no items. If OrderLines succeed while reserving inventory fails, the system might sell out-of-stock goods. If two buyers simultaneously purchase a product with only one unit left, the stock check must be protected against race conditions. If the HTTP response is lost after commit, a retry must not accidentally create a second order.
 
-Bài **“Thực hiện nghiệp vụ tạo đơn hàng trong một giao dịch”** thuộc chương **Thực hành tổng hợp**, module **Data Persistence Relational Access ORM JPA**. Chúng ta triển khai một luồng từ API tới entity, repository, transaction, database và integration tests bằng **Java, Spring Boot, Jakarta Persistence, Spring Data JPA và PostgreSQL**.
+The lesson **"Implementing the Order Creation Use Case in a Single Transaction"** belongs to the **Integrated Practice** chapter of the **Data Persistence Relational Access ORM JPA** module. We implement a flow from API to entity, repository, transaction, database, and integration tests using **Java, Spring Boot, Jakarta Persistence, Spring Data JPA, and PostgreSQL**.
 
-Mục tiêu cuối bài:
+End goals of this lesson:
 
-- Tạo một Order cùng những OrderLines hợp lệ.
-- Trừ số lượng hàng khả dụng của từng Product trong **cùng database transaction**.
-- Bảo vệ giá, tenant, state và stock invariants.
-- Ngăn bán vượt tồn kho khi nhiều requests chạy đồng thời.
-- Rollback **toàn bộ** nếu bất kỳ bước bắt buộc nào lỗi.
-- Phân biệt database transaction với thanh toán, email và message broker.
-- Kiểm chứng bằng integration tests trên database thật, kể cả lỗi và concurrency.
-- Xử lý hợp lý khi HTTP timeout sau commit và client retry.
+- Create an Order along with valid OrderLines.
+- Deduct available quantity from each Product in the **same database transaction**.
+- Protect price, tenant, state, and stock invariants.
+- Prevent overselling when multiple requests run concurrently.
+- Roll back **everything** if any mandatory step fails.
+- Distinguish database transactions from payments, emails, and message brokers.
+- Verify with integration tests against a real database, including failures and concurrency.
+- Handle HTTP timeouts after commit and client retries appropriately.
 
-> **Nguyên tắc trung tâm:** Một nghiệp vụ tạo Order phải có **một transaction boundary ở application service** bao trùm tất cả thay đổi cần atomic trong cùng database. Annotation `@Transactional` chỉ quản lý ranh giới giao dịch; domain invariants, concurrency control, quyền tenant và idempotency vẫn cần được thiết kế chủ động.
+> **Core Principle:** An Order creation use case must have **one transaction boundary in the application service** encompassing all changes that need to be atomic in the same database. The `@Transactional` annotation only manages the transaction boundary; domain invariants, concurrency control, tenant permissions, and idempotency still require deliberate design.
 
 ---
 
-# Phần I — Phân tích yêu cầu trước khi viết code
+# Part I — Analyzing Requirements Before Writing Code
 
-## 1. Kịch bản tạo đơn hàng
+## 1. Order Creation Scenario
 
-Client gửi:
+Client sends:
 
 ```http
 POST /api/orders
@@ -46,7 +46,7 @@ Content-Type: application/json
 }
 ```
 
-Giả sử:
+Suppose:
 
 ```text
 Customer C1: active=true, tenant=ACME
@@ -54,7 +54,7 @@ Product P1: stock=5, price=125000.00, currency=VND
 Product P2: stock=4, price=125000.00, currency=VND
 ```
 
-Kết quả mong đợi sau commit:
+Expected result after commit:
 
 ```text
 Order:
@@ -71,13 +71,13 @@ Product P2:
     availableStock = 3
 ```
 
-Không có payment charge hoặc email tự động trong transaction tạo Order này.
+There is no payment charge or automatic email inside this Order creation transaction.
 
-## 2. Vì sao Order ban đầu là PENDING_PAYMENT?
+## 2. Why Does Order Start as PENDING_PAYMENT?
 
-Đặt hàng và thu tiền là **hai trách nhiệm khác nhau**.
+Placing an order and collecting payment are **two distinct responsibilities**.
 
-Ở bước tạo:
+At creation:
 
 ```text
 Order PENDING_PAYMENT
@@ -85,7 +85,7 @@ Stock reserved
 Database COMMIT
 ```
 
-Sau đó mới có thể:
+Only afterward can the flow proceed to:
 
 ```text
 PaymentAttempt CREATED
@@ -94,31 +94,31 @@ Gateway confirms success
 Order → PAID
 ```
 
-JPA `@Transactional` không thể rollback một giao dịch thanh toán của nhà cung cấp qua HTTP khi transaction database lỗi. Vì vậy ta không gọi payment gateway trong transaction tạo đơn.
+JPA `@Transactional` cannot roll back an external payment provider transaction over HTTP if the database transaction fails. Therefore, we do not call a payment gateway inside the order creation transaction.
 
-## 3. Những điều kiện đúng sau khi commit
+## 3. Conditions That Must Hold After Commit
 
-| Bất biến | Cách bảo vệ |
+| Invariant | How It Is Protected |
 |---|---|
-| Đơn có ít nhất một dòng hàng | Domain validation |
-| Mỗi dòng có quantity dương | Input/domain validation + DB CHECK |
-| Customer thuộc tenant đã xác thực | Tenant-scoped query + FK tenant-aware |
-| Product thuộc tenant | Tenant-scoped locked query + FK |
-| Product đang active | Business validation trong transaction |
-| Tồn kho không âm | Pessimistic row locks + domain check + DB CHECK |
-| Giá của OrderLine là giá đã chốt | Snapshot từ Product đang được khóa |
-| Tổng đơn bằng tổng các dòng | Tính trong domain từ Line snapshots |
-| Không trộn currency | Currency check |
-| Order/Lines/Stock cùng commit hoặc rollback | Một DB transaction |
-| Không tự đánh dấu PAID | Trạng thái khởi tạo PENDING_PAYMENT |
+| Order has at least one order line | Domain validation |
+| Each line has a positive quantity | Input/domain validation + DB CHECK |
+| Customer belongs to authenticated tenant | Tenant-scoped query + tenant-aware FK |
+| Product belongs to tenant | Tenant-scoped locked query + FK |
+| Product is active | Business validation inside transaction |
+| Non-negative stock | Pessimistic row locks + domain check + DB CHECK |
+| OrderLine price is locked in | Snapshot from locked Product |
+| Order total equals sum of lines | Computed in domain from Line snapshots |
+| No mixed currencies | Currency check |
+| Order/Lines/Stock commit or roll back together | Single DB transaction |
+| Not prematurely marked PAID | Initial status PENDING_PAYMENT |
 
-Không có một annotation JPA duy nhất bảo vệ tất cả những điều trên.
+No single JPA annotation protects all of these.
 
-## 4. Invariants và database transaction khác nhau
+## 4. Invariants and Database Transactions Differ
 
-**Transaction atomicity** đảm bảo các thay đổi trong transaction được commit hoặc rollback cùng nhau. Nhưng một transaction vẫn có thể commit dữ liệu sai nếu code cho quantity âm hoặc giá client gửi làm giá chính thức.
+**Transaction atomicity** ensures changes inside a transaction commit or roll back together. Yet a transaction can still commit invalid data if the code allows negative quantities or trusts client-sent prices as authoritative.
 
-Do đó:
+Therefore:
 
 ```text
 Authorization
@@ -127,43 +127,43 @@ Authorization
 + Database constraints
 + Concurrency control
 + Transaction boundary
-= Quy trình tạo đơn an toàn
+= Safe order creation process
 ```
 
-## 5. Giới hạn của một local transaction
+## 5. Limits of a Local Transaction
 
-Những thao tác có thể cùng local transaction khi chung một database/transaction manager:
+Operations that can share a local transaction within the same database/transaction manager:
 
 - UPDATE Product stock.
 - INSERT PurchaseOrder.
 - INSERT OrderLine.
 - INSERT OutboxEvent.
 
-Những thao tác **không tự được rollback** theo database:
+Operations that **cannot automatically roll back** with the database:
 
-- Payment gateway.
+- Payment gateways.
 - Email, SMS.
-- HTTP microservice khác.
+- Another HTTP microservice.
 - Object storage.
-- Kafka/RabbitMQ publish.
-- Search index.
+- Kafka/RabbitMQ publishing.
+- Search indexes.
 
-Đừng dùng cụm “tất cả trong một transaction” cho cả HTTP và SQL nếu không có distributed protocol được thiết kế riêng.
+Do not use the phrase "all in one transaction" for both HTTP and SQL without a specifically designed distributed protocol.
 
-## 6. ACID trong kịch bản này
+## 6. ACID in This Scenario
 
-| ACID | Ví dụ |
+| ACID | Example |
 |---|---|
-| Atomicity | Không có Order committed nếu giữ một Product thất bại |
-| Consistency | Không có stock âm, OrderLine thiếu parent, hoặc total sai |
-| Isolation | Hai buyers cùng Product phải được kiểm stock trên state được bảo vệ |
-| Durability | Sau commit thành công, Order/Lines/stock tồn tại theo bảo đảm DB |
+| Atomicity | No committed Order if reserving any Product fails |
+| Consistency | No negative stock, orphaned OrderLine, or wrong total |
+| Isolation | Two buyers on the same Product check stock under protected state |
+| Durability | After successful commit, Order/Lines/stock persist per DB guarantees |
 
-Isolation là chỗ dễ sai nhất khi implement nghiệp vụ thương mại điện tử.
+Isolation is where e-commerce implementations most commonly go wrong.
 
-## 7. Race condition cổ điển
+## 7. Classic Race Condition
 
-Product chỉ còn một đơn vị.
+Only one unit of a Product remains.
 
 ```text
 Transaction T1                    Transaction T2
@@ -180,75 +180,75 @@ COMMIT
                                   COMMIT
 ```
 
-Nếu không có row lock, optimistic concurrency hoặc atomic conditional UPDATE thích hợp, cả hai có thể tưởng mình mua được hàng.
+Without row locks, optimistic concurrency, or an appropriate atomic conditional UPDATE, both transactions can think they bought the item.
 
-**Mở hai transactions** không tự biến check-then-update thành an toàn ở mọi isolation level.
+**Opening two transactions** does not automatically make check-then-update safe at every isolation level.
 
-## 8. Chiến lược thực hành được chọn
+## 8. Chosen Practice Strategy
 
-Bài dùng **pessimistic row locking**:
+This lesson uses **pessimistic row locking**:
 
 ```java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
 ```
 
-Luồng:
+Flow:
 
-1. Mở transaction.
-2. Lấy Product bằng truy vấn có `PESSIMISTIC_WRITE`.
-3. Kiểm `availableStock >= quantity` khi Product đã được khóa.
-4. Trừ stock trên managed entity.
-5. Tạo Order/Lines.
+1. Open a transaction.
+2. Fetch Products using a query with `PESSIMISTIC_WRITE`.
+3. Check `availableStock >= quantity` while the Product is locked.
+4. Deduct stock on the managed entity.
+5. Build Order/Lines.
 6. Commit.
 
-Các buyers tranh cùng Product sẽ phải đợi/timeout tùy DB và lock settings.
+Buyers competing for the same Product will wait or time out depending on the DB and lock settings.
 
-## 9. Khóa Product theo thứ tự cố định
+## 9. Locking Products in a Fixed Order
 
-Hai carts:
-
-```text
-Cart A: Product X rồi Y
-Cart B: Product Y rồi X
-```
-
-Nếu mỗi transaction khóa theo input order, nguy cơ deadlock tăng.
-
-Chuẩn hóa thành:
+Two carts:
 
 ```text
-Cart A: lock X rồi Y
-Cart B: lock X rồi Y
+Cart A: Product X then Y
+Cart B: Product Y then X
 ```
 
-Sắp xếp Product IDs trước khi lấy lock giúp thống nhất thứ tự. Đây là biện pháp **giảm** deadlock, không bảo đảm mọi deadlock biến mất vì triggers, foreign keys và writers khác vẫn có thể ảnh hưởng.
+If each transaction locks in input order, deadlock risk increases.
 
-## 10. Sơ đồ giao dịch
+Normalize to:
+
+```text
+Cart A: lock X then Y
+Cart B: lock X then Y
+```
+
+Sorting Product IDs before acquiring locks establishes a consistent order. This **reduces** deadlocks, though it does not guarantee eliminating every deadlock because triggers, foreign keys, and other writers can still interact.
+
+## 10. Transaction Flow Diagram
 
 ```mermaid
 flowchart TD
-    A[Client tạo Order] --> B[Auth tenant + validate request]
+    A[Client creates Order] --> B[Auth tenant + validate request]
     B --> C[BEGIN transaction]
-    C --> D[Load Customer đúng tenant]
+    C --> D[Load Customer in tenant]
     D --> E{Customer usable?}
-    E -->|Không| R[Throw → rollback]
-    E -->|Có| F[Sort Product IDs]
+    E -->|No| R[Throw → rollback]
+    E -->|Yes| F[Sort Product IDs]
     F --> G[Lock Product, validate stock/price/currency]
-    G --> H{Tất cả hợp lệ?}
-    H -->|Không| R
-    H -->|Có| I[Reserve stock]
+    G --> H{All valid?}
+    H -->|No| R
+    H -->|Yes| I[Reserve stock]
     I --> J[Build Order + Lines + total]
     J --> K[Persist aggregate]
     K --> L[Flush / commit]
-    L -->|Thành công| M[201 Created]
-    L -->|Lỗi| R
+    L -->|Success| M[201 Created]
+    L -->|Failure| R
 ```
 
 ---
 
-# Phần II — Thiết kế database và các mối quan hệ
+# Part II — Database Design and Relationships
 
-## 11. Data model
+## 11. Data Model
 
 ```mermaid
 erDiagram
@@ -287,9 +287,9 @@ erDiagram
     }
 ```
 
-OrderLine giữ Product ID và snapshot giá bán. Không tính lại giá lịch sử từ Product.currentPrice.
+OrderLine keeps the Product ID and a snapshot of the selling price. Never recalculate historical prices from `Product.currentPrice`.
 
-## 12. DDL PostgreSQL — Customer
+## 12. PostgreSQL DDL — Customer
 
 ```sql
 CREATE TABLE customers (
@@ -302,9 +302,9 @@ CREATE TABLE customers (
 );
 ```
 
-Khóa `UNIQUE(tenant_id,id)` phục vụ composite FK từ Order để bảo vệ tenant alignment.
+The `UNIQUE(tenant_id,id)` key supports composite FKs from Order to enforce tenant alignment.
 
-## 13. DDL PostgreSQL — Product
+## 13. PostgreSQL DDL — Product
 
 ```sql
 CREATE TABLE products (
@@ -327,9 +327,9 @@ CREATE TABLE products (
 );
 ```
 
-Database CHECK là lớp bảo vệ cuối cùng chống stock âm; domain logic cung cấp error có ý nghĩa cho người dùng.
+Database CHECK is the last line of defense against negative stock; domain logic provides meaningful errors to users.
 
-## 14. DDL PostgreSQL — Order
+## 14. PostgreSQL DDL — Order
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -355,9 +355,9 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Order ban đầu `PENDING_PAYMENT`. Ràng buộc Customer thuộc tenant Order không chỉ dựa vào Java check.
+Order starts as `PENDING_PAYMENT`. Ensuring the Customer belongs to the Order's tenant does not rely solely on a Java check.
 
-## 15. DDL PostgreSQL — OrderLine
+## 15. PostgreSQL DDL — OrderLine
 
 ```sql
 CREATE TABLE order_lines (
@@ -384,9 +384,9 @@ CREATE TABLE order_lines (
 );
 ```
 
-Composite FK bảo đảm OrderLine không được tham chiếu Order hoặc Product của tenant khác.
+Composite FKs ensure OrderLine cannot reference an Order or Product from another tenant.
 
-## 16. Indexes cần cân nhắc
+## 16. Indexes to Consider
 
 ```sql
 CREATE INDEX idx_orders_tenant_customer_created
@@ -398,19 +398,19 @@ CREATE INDEX idx_lines_tenant_order
 ON order_lines (tenant_id,order_id);
 ```
 
-Một unique constraint có thể đã tạo index cho `(tenant_id,id)`; không thêm index duplicate nếu không có query plan chứng minh cần.
+A unique constraint may already create an index on `(tenant_id,id)`; do not add duplicate indexes unless query plans prove they are needed.
 
-Indexes giúp truy vấn nhưng không thay mandatory tenant filter, lock và integrity constraints.
+Indexes help queries but do not replace mandatory tenant filters, locks, and integrity constraints.
 
-## 17. Tại sao phải snapshot đơn giá?
+## 17. Why Must Unit Price Be Snapshotted?
 
-Product hiện tại:
+Current Product:
 
 ```text
 P1 price=125000.00
 ```
 
-Tạo OrderLine:
+Create OrderLine:
 
 ```text
 productId=P1
@@ -419,11 +419,11 @@ unitPriceSnapshot=125000.00
 lineTotal=250000.00
 ```
 
-Một tuần sau Product đổi giá thành 149000.00. Lịch sử Order vẫn phải hiển thị đúng 250000.00 cho dòng mua cũ.
+A week later, Product changes price to 149000.00. Order history must still show 250000.00 for the old line.
 
-Vì vậy lưu `unitPriceSnapshot`, `skuSnapshot` và `lineTotal`. Không lấy `price` từ JSON client.
+Therefore store `unitPriceSnapshot`, `skuSnapshot`, and `lineTotal`. Never take `price` from client JSON.
 
-## 18. BigDecimal và tiền
+## 18. BigDecimal and Money
 
 ```java
 BigDecimal lineTotal = unitPrice.multiply(
@@ -431,31 +431,31 @@ BigDecimal lineTotal = unitPrice.multiply(
 );
 ```
 
-Tránh dùng `double` cho phép tính tiền cần độ chính xác decimal. Tùy currency/business rule, phải xác định precision, scale, rounding và maximum total. Không cộng USD và VND trực tiếp khi chưa có conversion policy.
+Avoid `double` for monetary calculations needing decimal precision. Depending on currency/business rules, define precision, scale, rounding, and maximum total. Never add USD and VND directly without a conversion policy.
 
-## 19. Một Order là một aggregate root
+## 19. An Order Is an Aggregate Root
 
-Order giữ những OrderLines của mình. Ở domain layer, thay vì để controller tạo tùy tiện Lines, dùng:
+Order holds its OrderLines. In the domain layer, rather than letting controllers construct Lines arbitrarily, use:
 
 ```java
 order.addLine(productId,sku,quantity,price);
 ```
 
-Order tự:
+Order itself:
 
-- Kiểm trạng thái cho phép thêm dòng.
-- Tạo Line.
-- Liên kết Line với Order.
-- Cộng vào tổng đơn.
-- Bảo đảm số lượng dòng > 0 trước khi persist.
+- Checks that status permits adding a line.
+- Creates the Line.
+- Links the Line to the Order.
+- Adds to the order total.
+- Ensures line count > 0 before persisting.
 
-Cách này giúp tránh các dòng hàng không thuộc aggregate hợp lệ.
+This prevents lines that do not belong to a valid aggregate.
 
 ---
 
-# Phần III — Entity mapping
+# Part III — Entity Mapping
 
-## 20. Customer entity
+## 20. Customer Entity
 
 ```java
 package com.example.shop.domain;
@@ -486,9 +486,9 @@ public class Customer {
 }
 ```
 
-Trong thực tế, Customer có thể thêm customer-level permissions: thuộc đúng tenant không tự có nghĩa mọi user trong tenant được đặt hàng thay mọi Customer.
+In practice, Customer may also carry customer-level permissions: belonging to the right tenant does not automatically mean every user in the tenant can place orders on behalf of every Customer.
 
-## 21. Product entity và reserve()
+## 21. Product Entity and reserve()
 
 ```java
 package com.example.shop.domain;
@@ -555,9 +555,9 @@ public class Product {
 }
 ```
 
-Không cho caller tùy ý `setAvailableStock(-100)`. Product giữ invariant riêng của inventory row.
+Do not let callers arbitrarily invoke `setAvailableStock(-100)`. Product guards its own inventory row invariants.
 
-## 22. OrderStatus và PurchaseOrder
+## 22. OrderStatus and PurchaseOrder
 
 ```java
 public enum OrderStatus {
@@ -684,9 +684,9 @@ public class PurchaseOrder {
 }
 ```
 
-Kết quả đã tính từ dòng hàng là nguồn truth trong entity. Nếu có coupon, tax, shipping, hãy đặt những thành phần đó vào domain pricing policy thay vì để controller sửa `totalAmount`.
+The calculated result from order lines is the source of truth inside the entity. If coupons, taxes, or shipping exist, place those components into a domain pricing policy rather than letting a controller mutate `totalAmount`.
 
-## 23. OrderLine entity
+## 23. OrderLine Entity
 
 ```java
 package com.example.shop.domain;
@@ -751,49 +751,49 @@ public class OrderLine {
 }
 ```
 
-Mapping JPA ở đây dùng `order_id` cho association. **Composite tenant-aware FK** từ migration là lớp đảm bảo tenant alignment ở database; `@JoinColumn` đơn lẻ không thay constraint này.
+The JPA mapping here uses `order_id` for the association. **Composite tenant-aware FKs** from migrations are the layer enforcing tenant alignment in the database; a single `@JoinColumn` does not replace this constraint.
 
-## 24. Cascade PERSIST và aggregate lifecycle
+## 24. Cascade PERSIST and Aggregate Lifecycle
 
-Khi:
+When:
 
 ```java
 order.addLine(...);
 em.persist(order);
 ```
 
-và `@OneToMany(cascade=PERSIST)` đã được mapping đúng, JPA sẽ persist OrderLines mới.
+and `@OneToMany(cascade=PERSIST)` is mapped properly, JPA will persist the new OrderLines.
 
-Lưu ý:
+Notes:
 
-- Parent reference của Line phải được set đúng.
-- Không gọi `persist(line)` nhiều lần không cần thiết.
-- Không gộp các transaction của Order và Lines thành những commit riêng.
-- `orphanRemoval` có lifecycle semantics riêng; không dùng để xóa tùy tiện các dòng của đơn đã hoàn thành.
-- UUID của Order/Line được gán tại application, không phụ thuộc INSERT trả generated ID.
+- The Line's parent reference must be set properly.
+- Do not call `persist(line)` multiple times unnecessarily.
+- Do not split Order and Lines into separate committed transactions.
+- `orphanRemoval` has specific lifecycle semantics; do not use it to arbitrarily delete lines from completed orders.
+- Order/Line UUIDs are assigned in the application, not dependent on INSERT returning generated IDs.
 
-## 25. @Version có tác dụng gì?
+## 25. What Does @Version Do?
 
-Trên Product và Order:
+On Product and Order:
 
 ```java
 @Version
 private Long version;
 ```
 
-JPA có thể phát hiện stale write khi có writers cập nhật cùng entity theo version protocol.
+JPA can detect stale writes when writers update the same entity under the version protocol.
 
-Tuy nhiên:
+However:
 
-- Ở bài thực hành, `PESSIMISTIC_WRITE` là cơ chế bảo vệ tồn kho chính.
-- `@Version` không thay row lock khi code chọn locking strategy.
-- Native SQL/bulk JPQL phải tuân version protocol nếu có writers đi qua đường đó.
-- Version không bảo vệ Customer/Product tenant scope.
-- Version không ngăn duplicate CREATE Orders có IDs khác nhau.
+- In this practice, `PESSIMISTIC_WRITE` is the primary stock protection mechanism.
+- `@Version` does not replace row locks when the code chooses a locking strategy.
+- Native SQL/bulk JPQL must obey the version protocol if any writers go through those paths.
+- Version does not protect Customer/Product tenant scope.
+- Version does not prevent duplicate CREATE Orders with different IDs.
 
 ---
 
-# Phần IV — Input contract và normalize cart
+# Part IV — Input Contract and Cart Normalization
 
 ## 26. Request DTO
 
@@ -817,9 +817,9 @@ public record CreateOrderItemRequest(
 ) {}
 ```
 
-Bean Validation là tuyến đầu. Service vẫn cần validate vì có thể được gọi từ CLI, job hoặc message consumer mà không qua REST controller.
+Bean Validation is the front line. The service must still validate because it can be called from a CLI, job, or message consumer without going through a REST controller.
 
-## 27. Application command DTO
+## 27. Application Command DTO
 
 ```java
 public record CreateOrderCommand(
@@ -833,13 +833,13 @@ public record CreateOrderCommand(
 }
 ```
 
-Tách HTTP DTO khỏi application command giúp domain/application layer không phụ thuộc transport.
+Separating the HTTP DTO from the application command keeps the domain/application layer independent of transport.
 
-Không có field `tenantId` từ client như một nguồn quyền. Server resolve tenant từ authenticated principal/membership.
+There is no client-supplied `tenantId` field as a source of authority. The server resolves tenant from the authenticated principal/membership.
 
-## 28. Duplicate Product IDs trong cart
+## 28. Duplicate Product IDs in Cart
 
-Một request có thể gửi:
+A request may send:
 
 ```text
 Product X × 1
@@ -847,14 +847,14 @@ Product X × 2
 Product Y × 1
 ```
 
-Có hai contract hợp lệ:
+There are two valid contracts:
 
-- Từ chối duplicate Product ID.
-- Gộp duplicate thành X×3.
+- Reject duplicate Product IDs.
+- Merge duplicates into X×3.
 
-Bài chọn **gộp** rồi khóa mỗi Product đúng một lần.
+This lesson chooses to **merge** and then lock each Product exactly once.
 
-## 29. Normalize vừa validate vừa sort
+## 29. Normalize to Both Validate and Sort
 
 ```java
 package com.example.shop.application;
@@ -929,11 +929,11 @@ public final class CartNormalizer {
 }
 ```
 
-`TreeMap<UUID,...>` tạo thứ tự cố định trước khi lấy Product locks. Vì đã gộp duplicate lines, service không trừ cùng Product hai lần do dữ liệu đầu vào lặp.
+`TreeMap<UUID,...>` establishes a fixed order before acquiring Product locks. Because duplicate lines are merged, the service never deducts the same Product twice due to repeated input data.
 
-## 30. Không lấy giá từ client
+## 30. Never Take Price from Client
 
-Một request có thể giả tạo:
+A request may spoof:
 
 ```json
 {
@@ -944,28 +944,28 @@ Một request có thể giả tạo:
 }
 ```
 
-Server không được dùng `unitPrice`/`status` để tính Order. Có thể reject unknown fields theo strict request schema; nếu framework mặc định ignore, business service vẫn chỉ dùng trusted fields đã định nghĩa.
+The server must not use `unitPrice`/`status` to calculate the Order. Unknown fields can be rejected via a strict request schema; if the framework ignores them by default, the business service still relies exclusively on defined trusted fields.
 
-## 31. Giới hạn cart để bảo vệ tài nguyên
+## 31. Cart Limits to Protect Resources
 
-Một request tạo Order với 500.000 dòng sẽ giữ rất nhiều row locks và memory, có thể gây từ chối dịch vụ.
+A request creating an Order with 500,000 lines would hold vast row locks and memory, risking denial of service.
 
-Giới hạn nên xét:
+Limits to consider:
 
 - Number of items.
 - Distinct Products.
-- Quantity per line và sau merge.
+- Quantity per line and after merge.
 - Total units.
 - Total amount.
 - Request body bytes.
 - Tenant-specific quotas/rate limits.
 - Transaction timeout.
 
-Các giá trị 50/1000 là ví dụ; production chọn theo domain và SLA.
+The values 50/1000 are examples; production picks limits based on domain and SLA.
 
 ---
 
-# Phần V — Repository và locking
+# Part V — Repositories and Locking
 
 ## 32. CustomerRepository
 
@@ -984,7 +984,7 @@ public interface CustomerRepository
 }
 ```
 
-Không dùng `findById(id)` như một authorization check trên shared database nếu chưa có DB/provider enforcement phù hợp.
+Do not use `findById(id)` as an authorization check on a shared database without proper DB/provider enforcement.
 
 ## 33. ProductRepository
 
@@ -1015,13 +1015,13 @@ public interface ProductRepository
 }
 ```
 
-Phải gọi method trong transaction active. Nếu Product không tồn tại hoặc thuộc tenant khác, không trả entity.
+This method must be called inside an active transaction. If the Product does not exist or belongs to another tenant, no entity is returned.
 
-## 34. Điều gì xảy ra khi có PESSIMISTIC_WRITE?
+## 34. What Happens with PESSIMISTIC_WRITE?
 
-Trên PostgreSQL với Hibernate/JPA provider phù hợp, locking query thường dẫn tới row-level lock như `SELECT ... FOR UPDATE`.
+On PostgreSQL with a compatible Hibernate/JPA provider, a locking query typically translates to a row-level lock such as `SELECT ... FOR UPDATE`.
 
-Hai transactions tranh cùng Product:
+Two transactions competing for the same Product:
 
 ```text
 T1: lock Product X
@@ -1030,13 +1030,13 @@ T1: reserve → COMMIT
 T2: continue → read/check state → reserve or fail
 ```
 
-Exact SQL và lock timeout semantics phụ thuộc provider/DB. Vì vậy concurrency test phải chạy trên DB mục tiêu.
+Exact SQL and lock timeout semantics depend on the provider/DB. Therefore, concurrency tests must run against the target DB.
 
-## 35. Tránh khóa theo thứ tự request
+## 35. Avoiding Request-Order Locking
 
-Nếu client gửi X,Y hoặc Y,X khác nhau, hai transactions có thể acquire locks theo thứ tự ngược. `CartNormalizer` đã sort UUID và service sẽ đọc từng Product theo thứ tự đó.
+If clients send X,Y versus Y,X, two transactions could acquire locks in opposite orders. `CartNormalizer` sorts UUIDs and the service reads each Product in that order.
 
-Với nhiều Product IDs, có thể batch locking để giảm round-trips, nhưng `ORDER BY` trong một SQL query không luôn là bảo đảm về thứ tự **acquire locks** trên mọi DBMS. Khi tối ưu, phải test deadlock behavior thật.
+For many Product IDs, locking can be batched to cut round trips, yet `ORDER BY` in a single SQL query does not guarantee **lock acquisition** order across all DBMSs. When optimizing, test real deadlock behavior.
 
 ## 36. OrderRepository
 
@@ -1055,11 +1055,11 @@ public interface OrderRepository
 }
 ```
 
-Bài sử dụng `EntityManager.persist(order)` để minh họa tạo entity mới với UUID được cấp trước. `JpaRepository.save()` cũng có thể dùng, nhưng với assigned IDs Spring Data có logic `isNew`/persist-or-merge cần hiểu theo mapping.
+This lesson uses `EntityManager.persist(order)` to demonstrate creating a new entity with a pre-assigned UUID. `JpaRepository.save()` can also be used, though with assigned IDs Spring Data has `isNew`/persist-or-merge logic that must match the mapping.
 
-## 37. Có cần gọi save(product) khi giảm stock?
+## 37. Is save(product) Needed When Reducing Stock?
 
-Nếu Product đang **managed** trong cùng persistence context:
+If Product is **managed** in the same persistence context:
 
 ```java
 Product product = products
@@ -1069,25 +1069,25 @@ Product product = products
 product.reserve(quantity);
 ```
 
-Dirty checking của JPA có thể tạo UPDATE tại flush/commit. Không cần gọi `save(product)` chỉ để thay đổi managed entity được ghi.
+JPA dirty checking generates the UPDATE at flush/commit. You do not need to call `save(product)` just for a managed entity change to be written.
 
-Điều này khác với detached entity hoặc native/bulk SQL update.
+This differs from detached entities or native/bulk SQL updates.
 
-## 38. Cẩn thận với REQUIRES_NEW
+## 38. Beware of REQUIRES_NEW
 
-Nếu `reserveStock()` dùng `REQUIRES_NEW` để commit stock trong transaction độc lập, trong khi Order transaction phía ngoài rollback, stock có thể đã giảm vĩnh viễn.
+If `reserveStock()` uses `REQUIRES_NEW` to commit stock in an independent transaction while the outer Order transaction rolls back, stock may remain permanently reduced.
 
 ```text
 T_stock: reserve + COMMIT
 T_order: persist Order + ERROR + ROLLBACK
-→ stock giảm nhưng Order không có
+→ stock reduced yet Order does not exist
 ```
 
-Những thay đổi phải thành công/thất bại cùng nhau **không được commit tách rời**.
+Changes that must succeed/fail together **must not commit separately**.
 
 ---
 
-# Phần VI — Application service thực thi toàn bộ nghiệp vụ
+# Part VI — Application Service Executing the Entire Use Case
 
 ## 39. Result DTO
 
@@ -1106,9 +1106,9 @@ public record OrderCreatedResult(
 ) {}
 ```
 
-Trả DTO nhỏ giúp API không lộ managed entity graph.
+Returning a small DTO prevents the API from leaking the managed entity graph.
 
-## 40. Các domain exceptions
+## 40. Domain Exceptions
 
 ```java
 public class InvalidOrderRequestException
@@ -1152,9 +1152,9 @@ public class InsufficientStockException
 }
 ```
 
-Các classes là minh họa riêng; package/import cần được điều chỉnh khi đưa vào dự án. Không trả internal SQL stack trace hoặc nhạy cảm inventory details cho mọi caller.
+These classes are standalone illustrations; adjust packages/imports when integrating into a project. Never return internal SQL stack traces or sensitive inventory details to arbitrary callers.
 
-## 41. Clock bean
+## 41. Clock Bean
 
 ```java
 @Configuration
@@ -1166,7 +1166,7 @@ public class ClockConfig {
 }
 ```
 
-Tiêm `Clock` giúp test dùng fixed time:
+Injecting `Clock` lets tests use a fixed time:
 
 ```java
 Clock.fixed(
@@ -1175,7 +1175,7 @@ Clock.fixed(
 );
 ```
 
-## 42. Service code chính
+## 42. Main Service Code
 
 ```java
 package com.example.shop.application;
@@ -1293,77 +1293,77 @@ public class CreateOrderService {
 }
 ```
 
-Các repositories và classes đã được định nghĩa ở các phần trước. Đây là cấu trúc tham khảo cho Spring Boot/Jakarta JPA; project thực cần imports/dependencies và migrations.
+The repositories and classes were defined in earlier sections. This is a reference structure for Spring Boot/Jakarta JPA; a real project needs imports/dependencies and migrations.
 
-## 43. Từng bước service có ý nghĩa gì?
+## 43. What Does Each Service Step Mean?
 
-| Bước | Mục đích |
+| Step | Purpose |
 |---|---|
-| Normalize | Chặn input xấu và thống nhất thứ tự khóa |
-| Lookup Customer | Không tạo đơn cho Customer ngoài tenant/inactive |
-| Start Order | Khởi tạo aggregate ở PENDING_PAYMENT |
-| Lock Product | Bảo vệ stock read/decision |
-| Check currency | Không cộng tiền khác đơn vị |
-| Reserve stock | Áp domain invariant khi đang có lock |
-| AddLine | Lưu snapshot giá, SKU, quantity, line total |
-| Persist Order | Cascade persist OrderLines trong cùng transaction |
-| Commit | Hoàn tất tất cả local DB writes |
-| Return DTO | Không trả managed entity |
+| Normalize | Reject bad input and standardize lock order |
+| Lookup Customer | Do not create orders for out-of-tenant/inactive Customers |
+| Start Order | Initialize aggregate in PENDING_PAYMENT |
+| Lock Product | Protect stock read/decision |
+| Check currency | Do not add amounts of different currencies |
+| Reserve stock | Apply domain invariant while holding lock |
+| AddLine | Store snapshots of price, SKU, quantity, line total |
+| Persist Order | Cascade persist OrderLines in the same transaction |
+| Commit | Finalize all local DB writes |
+| Return DTO | Do not return managed entity |
 
-## 44. Vì sao persist Order ở cuối?
+## 44. Why Persist Order at the End?
 
-Bài trước hết giữ hàng và dựng Order trong memory, rồi persist.
+This lesson reserves stock and builds the Order in memory first, then persists it.
 
-Nếu Product thứ hai thiếu hàng:
+If the second Product lacks stock:
 
 ```text
-Product X đã reserve trong managed state
-Product Y không đủ
+Product X reserved in managed state
+Product Y insufficient
 Throw runtime exception
 Transaction ROLLBACK
 ```
 
-Thay đổi Product X chưa commit và sẽ rollback.
+Product X's change is uncommitted and rolls back.
 
-Thứ tự `persist()` không phải điều quyết định atomicity: nếu đã INSERT Order ở đầu nhưng transaction rollback, Order INSERT cũng phải bị rollback.
+The order of `persist()` is not what determines atomicity: even if Order were inserted at the start and the transaction rolled back, the Order INSERT would still have to roll back.
 
-## 45. Return DTO không có nghĩa đã commit ngay tại dòng return
+## 45. Returning a DTO Does Not Mean Commit Happened on the Return Line
 
-Spring transaction interceptor thường:
+The Spring transaction interceptor normally:
 
-1. Mở hoặc tham gia transaction.
-2. Chạy method body.
-3. Method body tạo return value.
-4. Interceptor flush/commit transaction.
-5. Nếu commit thành công, caller nhận result.
-6. Nếu commit lỗi, exception được propagate.
+1. Opens or joins a transaction.
+2. Runs the method body.
+3. Method body creates the return value.
+4. Interceptor flushes/commits the transaction.
+5. If commit succeeds, the caller receives the result.
+6. If commit fails, the exception propagates.
 
-Vì vậy controller nhận result thành công từ proxied service sau khi transaction interceptor kết thúc thành công.
+Thus, the controller receives a successful result from the proxied service after the transaction interceptor finishes successfully.
 
-## 46. Có nên em.flush()?
+## 46. Should You Call em.flush()?
 
-Có thể chủ động:
+You can explicitly call:
 
 ```java
 em.persist(order);
 em.flush();
 ```
 
-để phát hiện sớm nhiều FK/NOT NULL/UNIQUE violations.
+to surface many FK/NOT NULL/UNIQUE violations early.
 
-Tuy nhiên:
+However:
 
-- Flush **không phải commit**.
-- Transaction vẫn có thể rollback.
-- Một số lỗi xuất hiện ở commit.
-- Gọi flush nhiều lần có thể giảm batching.
-- Assigned UUID Order ID không yêu cầu flush để lấy ID.
+- Flush **is not commit**.
+- The transaction can still roll back.
+- Some errors surface only at commit.
+- Calling flush repeatedly can reduce batching.
+- Assigned UUID Order IDs do not require flush to obtain the ID.
 
-Với bài thực hành, để transaction interceptor flush/commit cũng hợp lý.
+For this practice, letting the transaction interceptor flush/commit is also reasonable.
 
-## 47. Spring AOP self-invocation
+## 47. Spring AOP Self-Invocation
 
-Sai:
+Wrong:
 
 ```java
 @Service
@@ -1379,25 +1379,25 @@ public class OrderService {
 }
 ```
 
-Trong proxy-based Spring transaction management, gọi `this.createInTransaction()` có thể bypass proxy nên annotation không có tác dụng.
+In proxy-based Spring transaction management, calling `this.createInTransaction()` can bypass the proxy, rendering the annotation ineffective.
 
-Đặt `@Transactional` trên public method được gọi qua Spring-managed bean như ví dụ `CreateOrderService.create()`.
+Place `@Transactional` on a public method invoked via a Spring-managed bean, as in `CreateOrderService.create()`.
 
-## 48. Runtime vs checked exceptions
+## 48. Runtime vs. Checked Exceptions
 
-Spring `@Transactional` mặc định rollback với `RuntimeException` hoặc `Error` trong cấu hình phổ biến.
+Spring `@Transactional` rolls back by default on `RuntimeException` or `Error` in common setups.
 
-Checked exceptions cần `rollbackFor` nếu muốn rollback theo kiểu đó:
+Checked exceptions need `rollbackFor` if rollback is desired:
 
 ```java
 @Transactional(rollbackFor = OrderCheckedException.class)
 ```
 
-Ở bài, domain failures được mô hình hóa bằng RuntimeException. Không nuốt exceptions để cố tiếp tục commit.
+In this lesson, domain failures are modeled with RuntimeException. Never swallow exceptions to force a commit to proceed.
 
-## 49. Không catch lỗi để bỏ qua
+## 49. Do Not Catch Errors to Ignore Them
 
-Sai:
+Wrong:
 
 ```java
 @Transactional
@@ -1407,19 +1407,19 @@ void create() {
     } catch (InsufficientStockException ex) {
         log.warn("Not enough stock",ex);
     }
-    em.persist(order); // Có thể tạo order không hợp lệ.
+    em.persist(order); // Could create an invalid order.
 }
 ```
 
-Đúng: lỗi bắt buộc rollback phải propagate hoặc đánh dấu rollback rồi kết thúc flow theo business contract.
+Right: mandatory rollback failures must propagate or mark rollback-only and terminate the flow per the business contract.
 
-Nếu persistence/flush failure khiến transaction rollback-only, `em.clear()` không cứu được transaction đó.
+If a persistence/flush failure marks the transaction rollback-only, `em.clear()` cannot rescue that transaction.
 
 ---
 
-# Phần VII — REST controller và xử lý lỗi
+# Part VII — REST Controller and Error Handling
 
-## 50. Controller tạo command và gọi service
+## 50. Controller Creates Command and Calls Service
 
 ```java
 @RestController
@@ -1466,9 +1466,9 @@ public class OrderController {
 }
 ```
 
-`TenantAuthorization` là abstraction do ứng dụng triển khai để kiểm identity, tenant membership và quyền thao tác. Không dùng raw `X-Tenant-Id` header như bằng chứng quyền.
+`TenantAuthorization` is an application-implemented abstraction that checks identity, tenant membership, and operation permissions. Do not treat a raw `X-Tenant-Id` header as proof of permission.
 
-## 51. Response thành công
+## 51. Successful Response
 
 ```http
 HTTP/1.1 201 Created
@@ -1483,25 +1483,25 @@ Content-Type: application/json
 }
 ```
 
-Không trả managed Order entity; DTO đã đủ thông tin mà UI cần.
+Do not return a managed Order entity; the DTO already carries everything the UI needs.
 
-## 52. Error mapping gợi ý
+## 52. Suggested Error Mapping
 
-| Tình huống | HTTP |
+| Situation | HTTP |
 |---|---|
 | Invalid request/quantity | 400 Bad Request |
-| Customer/Product không có trong tenant scope | 404 hoặc 403 theo policy |
-| Customer inactive | 409/422 tùy API contract |
+| Customer/Product not in tenant scope | 404 or 403 per policy |
+| Customer inactive | 409/422 per API contract |
 | Product inactive | 409/422 |
 | Stock insufficient | 409 Conflict |
-| Mixed currencies | 422 hoặc 400 |
-| Lock timeout/deadlock sau retry exhaustion | Controlled error, có thể 503 |
+| Mixed currencies | 422 or 400 |
+| Lock timeout/deadlock after retry exhaustion | Controlled error, possibly 503 |
 | Database unavailable | 503 Service Unavailable |
-| Unexpected server failure | 500, không lộ DB stack trace |
+| Unexpected server failure | 500, no DB stack trace exposed |
 
-Các codes có thể điều chỉnh theo API contract; JPA không áp một mã HTTP duy nhất.
+Codes can be adjusted per API contract; JPA does not mandate a single HTTP code.
 
-## 53. Exception handler
+## 53. Exception Handler
 
 ```java
 @RestControllerAdvice
@@ -1533,22 +1533,22 @@ public class OrderApiErrors {
 }
 ```
 
-Production cần thêm handlers cho validation, missing/inactive product/customer, persistence infrastructure và lock errors. Log thông tin đủ điều tra nhưng không trả SQL hoặc private data cho client.
+Production needs additional handlers for validation, missing/inactive product/customer, persistence infrastructure, and lock errors. Log enough details for investigation without returning SQL or private data to clients.
 
 ---
 
-# Phần VIII — Phân tích các đường rollback
+# Part VIII — Analyzing Rollback Paths
 
-## 54. Case A: tất cả hợp lệ
+## 54. Case A: All Valid
 
-Ban đầu:
+Initially:
 
 ```text
 P1 stock=5, price=125000.00
 P2 stock=4, price=125000.00
 ```
 
-Client mua P1×2 và P2×1. Sau commit:
+Client buys P1×2 and P2×1. After commit:
 
 ```text
 P1 stock=3
@@ -1558,16 +1558,16 @@ Order total=375000.00
 OrderLines count=2
 ```
 
-Đây là happy path, nhưng không phải test duy nhất cần có.
+This is the happy path, but it must not be the only test.
 
-## 55. Case B: sản phẩm thứ hai thiếu hàng
+## 55. Case B: Second Product Lacks Stock
 
 ```text
 P1 stock=5
 P2 stock=0
 ```
 
-Trong transaction:
+Inside transaction:
 
 ```text
 BEGIN
@@ -1578,26 +1578,26 @@ BEGIN
 ROLLBACK
 ```
 
-Sau rollback:
+After rollback:
 
 ```text
 P1 stock=5
 P2 stock=0
-Order chưa tạo
-OrderLines chưa tạo
+Order not created
+OrderLines not created
 ```
 
-Đây là case quyết định để chứng minh **atomic rollback**, vì một Product đã bị thay đổi trong memory trước khi failure.
+This is the decisive case proving **atomic rollback**, because one Product was already mutated in memory before the failure.
 
-## 56. Case C: Customer inactive
+## 56. Case C: Inactive Customer
 
-Service đọc Customer theo tenant và thấy `active=false`.
+The service reads Customer by tenant and finds `active=false`.
 
-Exception xảy ra trước khi lock/giảm stock. Không có Order nào được tạo. Nếu tồn tại Customer BETA nhưng request đến từ tenant ACME, repository phải xem như không có Customer hợp lệ trong scope.
+The exception occurs before locking/deducting stock. No Order is created. If Customer BETA exists while the request comes from tenant ACME, the repository must treat it as no valid Customer in scope.
 
-## 57. Case D: FK constraint lỗi ở flush
+## 57. Case D: FK Constraint Fails at Flush
 
-Một lỗi programming/migration khiến OrderLine trỏ Product/Order không cùng tenant. DB composite FK từ chối.
+A programming/migration bug makes an OrderLine point to a Product/Order of a different tenant. The DB composite FK rejects it.
 
 ```text
 BEGIN
@@ -1608,9 +1608,9 @@ BEGIN
 ROLLBACK
 ```
 
-Tất cả DB writes thuộc transaction phải rollback. JPA có thể ném exception tại flush/commit, không nhất thiết ngay tại `persist()`.
+All DB writes in the transaction must roll back. JPA may throw the exception at flush/commit, not necessarily right at `persist()`.
 
-## 58. Case E: failure sau em.persist()
+## 58. Case E: Failure After em.persist()
 
 ```java
 em.persist(order);
@@ -1619,56 +1619,56 @@ throw new IllegalStateException(
 );
 ```
 
-Nếu exception propagate qua transactional boundary và transaction rollback, Order/Lines/stock đều không được commit, dù entity instances đã có IDs trong memory.
+If the exception propagates past the transactional boundary and the transaction rolls back, Order/Lines/stock are all uncommitted, even if entity instances already had IDs in memory.
 
-Có object Java không chứng minh database row tồn tại sau rollback.
+Having a Java object does not prove a database row exists after rollback.
 
-## 59. Case F: lỗi khi COMMIT
+## 59. Case F: Error at COMMIT
 
-Transaction có thể fail tại commit do deferred constraint, deadlock/serialization hoặc hạ tầng.
+A transaction can fail at commit due to deferred constraints, deadlocks/serialization, or infrastructure failure.
 
-Phân biệt hai tình huống:
+Distinguish two situations:
 
-- **Rõ ràng rollback:** DB từ chối và transaction được rollback.
-- **Kết quả chưa xác định:** connection mất trong lúc gửi COMMIT hoặc ACK mất; DB có thể đã commit nhưng client không biết.
+- **Clear rollback:** DB rejects and the transaction is rolled back.
+- **Indeterminate outcome:** connection drops while sending COMMIT or ACK is lost; DB may have committed without the client knowing.
 
-Tình huống thứ hai cần idempotency/reconciliation trước khi retry command tạo đơn.
+The second case requires idempotency/reconciliation before retrying the order creation command.
 
-## 60. Case G: response HTTP bị mất sau commit
+## 60. Case G: HTTP Response Lost After Commit
 
 ```text
-Order COMMIT thành công
-Server gửi HTTP 201
-Network mất response
-Client retry
+Order COMMIT succeeds
+Server sends HTTP 201
+Network loses response
+Client retries
 ```
 
-Nếu retry tạo UUID Order mới và không có idempotency key, có thể tạo hai Orders hợp lệ về transaction nhưng trùng business intent.
+If the retry generates a new Order UUID without an idempotency key, two transactionally valid Orders can be created for the same business intent.
 
-**Atomicity không thay idempotency.**
+**Atomicity does not replace idempotency.**
 
 ---
 
-# Phần IX — Kiểm thử tích hợp đúng transaction boundary
+# Part IX — Integration Testing at the Right Transaction Boundary
 
-## 61. Vì sao không chỉ mock repository?
+## 61. Why Not Just Mock Repositories?
 
-Mock test có thể xác nhận service gọi `reserve()` và `persist()`, nhưng không chứng minh:
+Mock tests can confirm the service calls `reserve()` and `persist()`, yet fail to prove:
 
-- Hibernate cascade PERSIST đúng.
-- Foreign keys/checks đúng.
-- Lock thực sự serialize tranh stock.
-- Dirty checking UPDATE Product.
-- Rollback stock sau failure.
-- Commit-time exception.
-- @Version conflict.
+- Hibernate cascade PERSIST works properly.
+- Foreign keys/checks work properly.
+- Locks actually serialize stock contention.
+- Dirty checking updates Product.
+- Stock rolls back after failure.
+- Commit-time exceptions.
+- `@Version` conflicts.
 - PostgreSQL lock behavior.
 
-Cần integration tests chạy JPA provider và database.
+Integration tests running a real JPA provider and database are required.
 
-## 62. Môi trường PostgreSQL/Testcontainers
+## 62. PostgreSQL/Testcontainers Environment
 
-Ví dụ skeleton:
+Skeleton example:
 
 ```java
 @Testcontainers
@@ -1709,11 +1709,11 @@ class CreateOrderIT {
 }
 ```
 
-Cần dependencies/imports và migrations tương ứng. Pin PostgreSQL version theo production. Không coi H2 là bằng chứng đầy đủ cho row locks/deadlocks/foreign keys của DB khác.
+Appropriate dependencies/imports and migrations are needed. Pin the PostgreSQL version to match production. Do not treat H2 as sufficient proof of another DB's row locks, deadlocks, or foreign keys.
 
-## 63. Không bọc test trong outer transaction nếu cần assert commit
+## 63. Do Not Wrap Tests in an Outer Transaction When Asserting Commit
 
-Với test:
+With a test:
 
 ```java
 @Transactional
@@ -1723,18 +1723,18 @@ void createsOrder() {
 }
 ```
 
-service có thể **join test transaction** rồi test framework rollback cuối test. Khi đó chưa thực sự kiểm service commit boundary như production.
+the service can **join the test transaction**, and the test framework rolls it back at the end. That fails to test the service commit boundary as in production.
 
-Khi muốn kiểm state sau commit:
+When verifying post-commit state:
 
-- Không dùng outer test `@Transactional`.
-- Seed fixture ở transaction đã committed.
-- Gọi service qua Spring-managed proxy.
-- Đọc lại DB state sau lời gọi.
-- Cleanup fixtures độc lập.
-- Với concurrent tests, mỗi thread có transaction riêng.
+- Do not put outer `@Transactional` on the test.
+- Seed fixtures in a committed transaction.
+- Call the service via the Spring-managed proxy.
+- Re-read DB state after the call.
+- Clean up fixtures independently.
+- For concurrent tests, each thread has its own transaction.
 
-## 64. Fixture có chủ đích
+## 64. Purposeful Fixtures
 
 ```text
 Tenant ACME:
@@ -1749,9 +1749,9 @@ Tenant BETA:
   Product P5 stock=100
 ```
 
-Dataset cần đủ phản ví dụ để phát hiện sai tenant, thiếu stock, inactive product, duplicate lines và total calculation.
+The dataset needs enough counterexamples to catch wrong tenant, insufficient stock, inactive product, duplicate lines, and total calculation bugs.
 
-## 65. Test tạo Order thành công
+## 65. Testing Successful Order Creation
 
 Pseudo-test:
 
@@ -1784,9 +1784,9 @@ void createsOrderLinesAndReservesStock() {
 }
 ```
 
-Các helpers là fixtures minh họa. Assert tất cả DB effects, không chỉ non-null Order ID.
+Helpers represent fixture utilities. Assert all DB effects, not just a non-null Order ID.
 
-## 66. Test rollback khi Product thứ hai thiếu
+## 66. Testing Rollback When the Second Product Lacks Stock
 
 ```java
 @Test
@@ -1816,31 +1816,31 @@ void rollsBackFirstReservationWhenSecondFails() {
 }
 ```
 
-Chú ý: UUID Product IDs quyết định thứ tự lock. Để thật sự thử “Product thứ hai thất bại”, fixtures phải bảo đảm P1 được sort trước P2.
+Note: UUID Product IDs determine lock order. To truly test "second Product fails", fixtures must ensure P1 sorts before P2.
 
-## 67. Test Customer/Product sai tenant
+## 67. Testing Cross-Tenant Customer/Product
 
-Cho client ACME gửi Customer ID hoặc Product ID thuộc BETA.
+Have an ACME client send a Customer ID or Product ID belonging to BETA.
 
 Expected:
 
-- Không Order mới.
-- Không OrderLine mới.
-- BETA stock không đổi.
-- Response không leak thông tin của tenant khác.
-- Query scoped theo authenticated tenant.
+- No new Order.
+- No new OrderLine.
+- BETA stock unchanged.
+- Response leaks no information from the other tenant.
+- Query is scoped to the authenticated tenant.
 
-Không dựa vào UUID khó đoán như một access-control mechanism.
+Do not rely on hard-to-guess UUIDs as an access-control mechanism.
 
-## 68. Test product inactive
+## 68. Testing Inactive Product
 
-Seed P4 `active=false`, stock đủ.
+Seed P4 `active=false` with sufficient stock.
 
-Expected: `ProductUnavailableException`, toàn transaction rollback.
+Expected: `ProductUnavailableException`, entire transaction rolls back.
 
-Product.reserve() kiểm active bên trong domain, sau khi locked Product được load.
+`Product.reserve()` checks active inside the domain after the locked Product is loaded.
 
-## 69. Test duplicate Product ID
+## 69. Testing Duplicate Product ID
 
 Command:
 
@@ -1851,39 +1851,39 @@ P1 × 2
 
 Expected:
 
-- Một OrderLine P1 quantity=3.
-- P1 stock giảm 3.
+- One OrderLine P1 quantity=3.
+- P1 stock decreased by 3.
 - Total = 3 × authoritative Product price.
-- Không có duplicate OrderLine ngoài contract.
+- No out-of-contract duplicate OrderLine.
 
-Đây là kiểm thử `CartNormalizer` và transaction kết hợp.
+This tests `CartNormalizer` and transaction handling together.
 
-## 70. Test price snapshot
+## 70. Testing Price Snapshot
 
-Sau khi Order được commit với P1 price=125000:
+After committing an Order with P1 price=125000:
 
-1. Đổi Product.price thành 140000 bằng một transaction khác.
-2. Query OrderLine cũ.
+1. Change `Product.price` to 140000 in another transaction.
+2. Query the old OrderLine.
 3. Assert `unitPriceSnapshot=125000`.
-4. Assert `lineTotal` không đổi.
-5. Assert Order total không đổi.
+4. Assert `lineTotal` is unchanged.
+5. Assert Order total is unchanged.
 
-Giá lịch sử không phải derived field từ Product.currentPrice.
+Historical prices are not derived fields from `Product.currentPrice`.
 
-## 71. Test cạnh tranh: stock còn một
+## 71. Concurrency Test: Stock Equals One
 
-Hai threads cùng tạo đơn P1×1 khi stock=1.
+Two threads simultaneously create an order for P1×1 when stock=1.
 
 Expected:
 
-- Một attempt tạo Order thành công.
-- Attempt còn lại không tạo Order do stock conflict hoặc nhận lock timeout theo policy.
+- One attempt creates an Order successfully.
+- The other attempt fails to create an Order due to stock conflict or receives a lock timeout per policy.
 - Final stock=0.
-- Một Order committed.
-- Không có stock âm.
-- Không có OrderLine của failed attempt.
+- Exactly one Order committed.
+- No negative stock.
+- No OrderLine from the failed attempt.
 
-## 72. Điều phối concurrency test
+## 72. Coordinating the Concurrency Test
 
 ```java
 ExecutorService pool =
@@ -1914,30 +1914,30 @@ Object r2=b.get(10,TimeUnit.SECONDS);
 pool.shutdown();
 ```
 
-Đây là skeleton, không phải test hoàn chỉnh:
+This is a skeleton, not a complete test:
 
-- Seed stock=1 đã commit.
-- Gọi service qua Spring proxy.
-- Mỗi thread dùng transaction/persistence context riêng.
-- Thêm `try/finally` cleanup, timeout và assertions.
-- Nếu lock timeout thay vì InsufficientStock, xử lý theo documented policy.
-- Không share một EntityManager giữa threads.
+- Seed stock=1 already committed.
+- Call the service via the Spring proxy.
+- Each thread uses its own transaction/persistence context.
+- Add `try/finally` cleanup, timeouts, and assertions.
+- If a lock timeout occurs instead of InsufficientStock, handle it per documented policy.
+- Never share one EntityManager across threads.
 
-## 73. Vì sao Thread.sleep() không đủ?
+## 73. Why Is Thread.sleep() Not Enough?
 
-Một concurrency test dùng:
+A concurrency test using:
 
 ```java
 Thread.sleep(100);
 ```
 
-để hy vọng hai operations giao nhau thường phụ thuộc scheduler/CPU.
+hoping two operations overlap depends heavily on the scheduler/CPU.
 
-Nên dùng barriers/latches, test hooks khi cần và assert committed invariants. Khi muốn chứng minh thứ tự khóa, có thể dùng DB instrumentation/traces trên môi trường test.
+Use barriers/latches, test hooks when needed, and assert committed invariants. When proving lock ordering, use DB instrumentation/traces in a test environment.
 
-## 74. Test DB constraints bằng SQL trực tiếp
+## 74. Testing DB Constraints with Direct SQL
 
-Để chứng minh DB bảo vệ integrity, thử INSERT invalid:
+To prove the DB protects integrity, attempt an invalid INSERT:
 
 ```sql
 INSERT INTO order_lines (
@@ -1950,31 +1950,31 @@ VALUES (
 );
 ```
 
-Composite FK phải chặn OrderLine ACME tham chiếu Order BETA.
+The composite FK must block an ACME OrderLine referencing a BETA Order.
 
-Tương tự thử stock<0 và quantity<=0. Test với schema migrations thật, không chỉ JPA annotations.
+Similarly test `stock<0` and `quantity<=0`. Test against real schema migrations, not just JPA annotations.
 
-## 75. Test commit-time failure
+## 75. Testing Commit-Time Failures
 
-Một số lỗi xuất hiện ở `flush()/commit()`, không ngay tại `em.persist()`.
+Some errors appear at `flush()/commit()`, not immediately at `em.persist()`.
 
-Cần test transaction boundary thật khi yêu cầu:
+You must test the real transaction boundary when verifying:
 
 - Deferred constraints.
-- Rollback-only marker.
+- Rollback-only markers.
 - After-commit outbox/event semantics.
-- Lỗi outer transaction interceptor.
-- Đọc state bằng transaction mới.
+- Outer transaction interceptor errors.
+- Reading state in a new transaction.
 
-`@DataJpaTest` mặc định rollback sau mỗi test có thể không phát hiện hết commit-time behavior của service.
+`@DataJpaTest` rolling back after every test by default may miss service commit-time behaviors.
 
 ---
 
-# Phần X — Alternative concurrency strategies
+# Part X — Alternative Concurrency Strategies
 
-## 76. Atomic conditional UPDATE
+## 76. Atomic Conditional UPDATE
 
-Một chiến lược thay thế cho pessimistic load:
+An alternative to pessimistic loading:
 
 ```sql
 UPDATE products
@@ -1986,102 +1986,102 @@ WHERE id = :product_id
   AND available_stock >= :qty;
 ```
 
-Kiểm affected row count:
+Check affected row count:
 
-- 1: đã reserve trong transaction.
-- 0: không tìm thấy/không hợp lệ/stock thiếu.
+- 1: reserved within the transaction.
+- 0: not found/invalid/insufficient stock.
 
-Câu UPDATE dùng điều kiện stock>=quantity giúp DB bảo vệ stock atomically.
+Using the condition `stock >= quantity` inside the UPDATE lets the DB protect stock atomically.
 
-## 77. Vì sao không trộn hai chiến lược một cách tùy tiện?
+## 77. Why Not Mix Two Strategies Arbitrarily?
 
-Nếu đã:
+If you already called:
 
 ```java
 product.reserve(qty);
 ```
 
-rồi còn gọi:
+and also executed:
 
 ```sql
 UPDATE products SET available_stock = available_stock - :qty
 ```
 
-thì có thể trừ stock **hai lần**.
+stock could be deducted **twice**.
 
-Phải chọn một authoritative write path và tài liệu hóa quy tắc dùng cho mọi writers.
+Choose one authoritative write path and document the convention for all writers.
 
-## 78. Atomic UPDATE và giá chốt
+## 78. Atomic UPDATE and Locked-In Price
 
-Nếu dùng atomic decrement rồi lấy giá Product trong query riêng, giá có thể đổi giữa những thời điểm đó.
+If you use an atomic decrement and then fetch Product price in a separate query, the price could change in between.
 
-Cần design rõ:
+Design explicitly:
 
-- Khóa/đọc cùng authoritative price version.
-- Dùng vendor feature như `UPDATE ... RETURNING` nếu phù hợp.
-- Chốt price từ price-list version/effective time.
-- Hoặc giữ pessimistic Product lock như bài thực hành.
+- Lock/read with the authoritative price version.
+- Use vendor features like `UPDATE ... RETURNING` if appropriate.
+- Lock in price from a price-list version/effective time.
+- Or keep the pessimistic Product lock as in this practice.
 
-Stock an toàn **không tự làm price snapshot nhất quán**.
+Safe stock deduction **does not automatically make price snapshots consistent**.
 
-## 79. Optimistic locking
+## 79. Optimistic Locking
 
-Một lựa chọn khác:
+Another option:
 
-1. Load Product có `@Version`.
+1. Load Product with `@Version`.
 2. Check stock.
 3. Reserve.
-4. Flush UPDATE với version predicate.
-5. Nếu conflict, rollback toàn transaction.
-6. Retry bằng transaction mới nếu business state vẫn hợp lệ.
+4. Flush UPDATE with version predicate.
+5. On conflict, roll back the entire transaction.
+6. Retry in a new transaction if business state remains valid.
 
-Không retry trong transaction đã rollback-only. Under high contention, nhiều retries có thể làm tăng latency; row lock/atomic UPDATE có thể hợp lý hơn.
+Never retry inside a transaction marked rollback-only. Under high contention, many retries can raise latency; row locks or atomic UPDATEs may be more suitable.
 
-## 80. Lock timeout và deadlock
+## 80. Lock Timeouts and Deadlocks
 
-Có thể gặp lock wait, lock timeout, deadlock trong production.
+Lock waits, lock timeouts, and deadlocks can occur in production.
 
-Policy cần:
+Policies need:
 
-- Timeout rõ.
+- Explicit timeouts.
 - Bounded attempts.
-- Exponential backoff/jitter nếu retry safe.
-- New transaction per attempt.
-- Re-read Product/Customer/business state.
-- Không sleep trong transaction đang giữ locks.
-- Metrics về lock waits/deadlocks.
+- Exponential backoff/jitter if retrying is safe.
+- A new transaction per attempt.
+- Re-reading Product/Customer/business state.
+- Never sleeping inside a transaction holding locks.
+- Metrics for lock waits/deadlocks.
 
-Không biến mọi exception thành retryable; invalid request hoặc stock thiếu không giải quyết bằng backoff vô hạn.
+Do not make every exception retryable; invalid requests or insufficient stock are not fixed by endless backoff.
 
 ---
 
-# Phần XI — Idempotency cho HTTP retries
+# Part XI — Idempotency for HTTP Retries
 
-## 81. Transaction atomic không chống duplicate intent
+## 81. Atomic Transactions Do Not Prevent Duplicate Intent
 
-Hai transactions tạo hai UUID Orders khác nhau có thể đều hợp lệ về database và business state nếu stock đủ.
+Two transactions creating two different Order UUIDs can both be database-valid and business-valid if stock suffices.
 
-Nếu cùng một thao tác client gửi lại do timeout, vẫn có thể tạo hai Orders ngoài ý định.
+If the client resends the same action due to a timeout, two Orders can still be created unintentionally.
 
 ## 82. Idempotency-Key
 
-API có thể nhận:
+The API can accept:
 
 ```http
 POST /api/orders
 Idempotency-Key: 8956b0b2-a6cc-42c4-b1dd-6b707f4d8bcb
 ```
 
-Quy tắc:
+Rules:
 
-- Cùng logical intent → giữ nguyên key khi retry.
-- Intent mua mới → key mới.
-- Scope key theo tenant/operation.
+- Same logical intent → keep the same key on retry.
+- New purchase intent → new key.
+- Scope keys by tenant/operation.
 - Same key + different request hash → reject.
-- Key không thay authentication/authorization.
-- Retention đủ dài cho retry policy.
+- Keys do not replace authentication/authorization.
+- Retention long enough for the retry policy.
 
-## 83. Dùng unique operation record
+## 83. Using a Unique Operation Record
 
 ```sql
 CREATE TABLE idempotency_operations (
@@ -2099,11 +2099,11 @@ CREATE TABLE idempotency_operations (
 );
 ```
 
-Không dùng check-then-insert ở Java như cơ chế dedupe duy nhất vì hai requests concurrent cùng thấy key chưa tồn tại. DB UNIQUE/atomic claim là cần thiết.
+Do not use check-then-insert in Java as the sole deduplication mechanism because two concurrent requests can both see the key as absent. DB UNIQUE/atomic claim is required.
 
-## 84. Ghi operation cùng transaction
+## 84. Recording the Operation in the Same Transaction
 
-Với effect chỉ trong cùng database:
+When effects are all inside the same database:
 
 ```text
 BEGIN
@@ -2115,17 +2115,17 @@ BEGIN
 COMMIT
 ```
 
-Nếu HTTP response mất sau commit, request cùng K có thể replay committed result thay vì tạo Order mới.
+If the HTTP response is lost after commit, a retry with the same K can replay the committed result instead of creating a new Order.
 
-## 85. Duplicate unique key phải xử lý sau rollback
+## 85. Duplicate Unique Key Must Be Handled After Rollback
 
-Nếu duplicate INSERT gây constraint violation, transaction PostgreSQL có thể ở trạng thái aborted. Không catch exception rồi query tiếp bằng EntityManager/transaction đó.
+If a duplicate INSERT triggers a constraint violation, a PostgreSQL transaction may enter an aborted state. Do not catch the exception and continue querying with that EntityManager/transaction.
 
-Rollback transaction lỗi, sau đó đọc existing operation ở transaction mới hoặc dùng database-specific atomic upsert có contract rõ.
+Roll back the failed transaction, then read the existing operation in a new transaction or use a database-specific atomic upsert with a clear contract.
 
-## 86. Pending không đồng nghĩa succeeded
+## 86. Pending Does Not Mean Succeeded
 
-Các trạng thái idempotency có thể gồm:
+Idempotency states can include:
 
 ```text
 RECEIVED
@@ -2135,23 +2135,23 @@ FAILED_FINAL
 NEEDS_RECONCILIATION
 ```
 
-Duplicate request:
+On a duplicate request:
 
 - SUCCEEDED → replay result.
-- IN_PROGRESS → pending/202 hoặc wait có giới hạn.
+- IN_PROGRESS → pending/202 or bounded wait.
 - Same key/different payload → conflict.
-- Unknown commit outcome → tra cứu authoritative operation state.
-- FAILED_FINAL → replay terminal outcome theo policy.
+- Unknown commit outcome → query authoritative operation state.
+- FAILED_FINAL → replay terminal outcome per policy.
 
-Không suy “key tồn tại nghĩa là Order đã tạo xong”.
+Never assume "key exists means the Order finished creating".
 
 ---
 
-# Phần XII — Thanh toán và outbox
+# Part XII — Payments and Outbox
 
-## 87. Không gọi payment gateway trong transaction tạo Order
+## 87. Do Not Call the Payment Gateway Inside the Order Creation Transaction
 
-Sai:
+Wrong:
 
 ```java
 @Transactional
@@ -2162,11 +2162,11 @@ public void createAndCharge(...) {
 }
 ```
 
-Nếu gateway charge thành công nhưng DB commit thất bại, tiền đã thu trong khi Order không tồn tại.
+If the gateway charge succeeds yet DB commit fails, money has been collected while no Order exists.
 
-HTTP call không rollback cùng JPA transaction.
+HTTP calls do not roll back with JPA transactions.
 
-## 88. Hai transactions và worker
+## 88. Two Transactions and a Worker
 
 ```text
 T1:
@@ -2186,9 +2186,9 @@ T2:
     COMMIT
 ```
 
-T1 và T2 là **hai local transactions**, được phối hợp bằng state machine/saga, không phải một distributed ACID transaction giả định.
+T1 and T2 are **two local transactions** coordinated by a state machine/saga, not an assumed distributed ACID transaction.
 
-## 89. Outbox schema
+## 89. Outbox Schema
 
 ```sql
 CREATE TABLE outbox_events (
@@ -2202,7 +2202,7 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Trong T1:
+In T1:
 
 ```java
 em.persist(order);
@@ -2213,33 +2213,33 @@ em.persist(
 );
 ```
 
-`OutboxEvent.orderCreated` là factory minh họa. Cần mapping/payload serialization tương ứng.
+`OutboxEvent.orderCreated` is an illustrative factory. Appropriate mapping and payload serialization are required.
 
-Order + Stock + Outbox cùng commit/rollback. Publisher chỉ đọc committed outbox rows.
+Order + Stock + Outbox commit or roll back together. The publisher only reads committed outbox rows.
 
-## 90. Outbox không bảo đảm gửi một lần tuyệt đối
+## 90. Outbox Does Not Guarantee Exactly-Once Delivery
 
-Một publisher có thể:
+A publisher may:
 
 ```text
-Publish event thành công
-Crash trước khi mark published
-Restart và publish lại
+Publish event successfully
+Crash before marking published
+Restart and publish again
 ```
 
-Consumer phải dedupe theo event ID/business operation và áp state transition guards. At-least-once delivery là mô hình thực dụng.
+Consumers must deduplicate by event ID/business operation and apply state transition guards. At-least-once delivery is the pragmatic model.
 
-## 91. Email after commit vẫn có failure window
+## 91. Email After Commit Still Has a Failure Window
 
-Một after-commit callback không gửi email trước rollback, nhưng process có thể crash sau commit trước callback.
+An after-commit callback will not send an email before rollback, yet the process can crash after commit and before the callback runs.
 
-Nếu email/notification cần durable retries, dùng outbox/queue. Nếu notification có thể mất theo product policy, đơn giản hơn có thể chấp nhận after-commit hook, nhưng phải công khai trade-off.
+If email/notifications require durable retries, use an outbox/queue. If occasional notification loss is acceptable per product policy, an after-commit hook is simpler, but the trade-off must be explicit.
 
-## 92. Hủy Order là compensation mới
+## 92. Cancelling an Order Is a New Compensation
 
-Một Order đã commit nhưng không thanh toán và hết hạn. Không thể rollback transaction tạo Order trong quá khứ.
+An Order already committed goes unpaid and expires. You cannot roll back the past transaction that created the Order.
 
-Tạo command mới:
+Create a new command:
 
 ```text
 BEGIN
@@ -2250,41 +2250,41 @@ BEGIN
 COMMIT
 ```
 
-Cần idempotency/locking cho compensation để hai workers không hoàn stock hai lần.
+Compensation needs idempotency/locking so two workers do not restore stock twice.
 
 ---
 
-# Phần XIII — Bảo mật và vận hành
+# Part XIII — Security and Operations
 
-## 93. Tenant phải được resolve từ identity
+## 93. Tenant Must Be Resolved from Identity
 
-Một header/body `tenantId` là input chưa đáng tin.
+A `tenantId` header/body is untrusted input.
 
-Server cần:
+The server must:
 
-1. Authenticate principal.
-2. Validate tenant membership và role.
-3. Resolve selected tenant đã được phép.
-4. Truyền trusted tenant tới application service.
-5. Scope mọi Customer/Product/Order queries theo tenant.
+1. Authenticate the principal.
+2. Validate tenant membership and role.
+3. Resolve the allowed selected tenant.
+4. Pass the trusted tenant to the application service.
+5. Scope all Customer/Product/Order queries by tenant.
 
-Tenant equality chưa chắc đủ quyền mua thay một Customer cụ thể; khi cần, thêm object-level policy.
+Tenant equality alone may not suffice to authorize buying on behalf of a specific Customer; add object-level policies when needed.
 
-## 94. Không leak dữ liệu tenant khác qua lỗi
+## 94. Do Not Leak Cross-Tenant Data via Errors
 
-Khi Product ID thuộc tenant BETA nhưng caller ACME, API có thể trả not-found theo policy thay vì tiết lộ tên/giá/tồn kho của Product BETA.
+When a Product ID belongs to tenant BETA yet the caller is ACME, the API can return not-found per policy instead of revealing the BETA Product's name, price, or stock.
 
-Không return database constraint details, SQL, account data hoặc stack traces cho client.
+Never return database constraint details, SQL, account data, or stack traces to clients.
 
-## 95. Cache không phải authoritative stock
+## 95. Cache Is Not Authoritative Stock
 
-UI có thể đọc cached stock=5 nhưng khi tạo Order, stock có thể còn 0.
+The UI may read cached stock=5, yet by the time the Order is created, stock may be 0.
 
-Transaction phải kiểm authoritative DB state với chosen concurrency strategy. Cache chỉ cung cấp hint/availability snapshot trừ khi có reservation contract được thiết kế riêng.
+The transaction must check authoritative DB state using the chosen concurrency strategy. Caches only provide availability hints/snapshots unless a dedicated reservation contract exists.
 
-## 96. Structured logs
+## 96. Structured Logs
 
-Nên log:
+Recommended log fields:
 
 ```json
 {
@@ -2296,9 +2296,9 @@ Nên log:
 }
 ```
 
-Không log “COMMITTED” ngay khi gọi `persist()` chưa hoàn tất transaction. Tránh log card tokens, full PII và raw sensitive payloads.
+Never log "COMMITTED" right upon calling `persist()` before the transaction completes. Avoid logging card tokens, full PII, or raw sensitive payloads.
 
-## 97. Các metrics hữu ích
+## 97. Useful Metrics
 
 - Order creation success/failure counts.
 - Business rejections: stock, inactive product, invalid customer.
@@ -2311,21 +2311,21 @@ Không log “COMMITTED” ngay khi gọi `persist()` chưa hoàn tất transact
 - PENDING_PAYMENT Order age.
 - Compensation stock restoration failures.
 
-Phân biệt thiếu hàng (domain conflict) với database outage (system incident).
+Distinguish out-of-stock (domain conflict) from database outage (system incident).
 
 ---
 
-# Phần XIV — Tình huống nâng cao
+# Part XIV — Advanced Scenarios
 
-## 98. Reservation model thay vì giảm stock ngay
+## 98. Reservation Model Instead of Deducting Stock Immediately
 
-Bài dùng:
+This lesson uses:
 
 ```text
 Product.availableStock -= quantity
 ```
 
-Một dự án khác có thể dùng:
+Another project may use:
 
 ```text
 InventoryOnHand
@@ -2334,283 +2334,283 @@ InventoryAvailable = OnHand - Reserved
 Reservation(orderId,productId,qty,expiresAt)
 ```
 
-Khi Order PENDING_PAYMENT quá hạn, một worker hủy reservation idempotently. Model này dễ theo dõi holds/expiry hơn nhưng phức tạp hơn. Nếu Order và Reservations cùng một database, vẫn có thể commit atomically trong T1.
+When a PENDING_PAYMENT Order expires, a worker idempotently cancels the reservation. This model tracks holds/expirations better, though it is more complex. If Order and Reservations share the same database, they can still commit atomically in T1.
 
-## 99. Discount/coupon
+## 99. Discounts/Coupons
 
-Nếu áp mã giảm giá:
+When applying discount codes:
 
-- Validate coupon thuộc tenant/campaign đúng.
-- Kiểm remaining uses bằng lock/atomic update.
-- Tính discount trên authoritative prices.
-- Lưu discount snapshot.
-- Commit coupon redemption cùng Order.
-- Rollback coupon usage nếu Order creation fail.
+- Validate the coupon belongs to the right tenant/campaign.
+- Check remaining uses via lock/atomic update.
+- Compute discount against authoritative prices.
+- Store a discount snapshot.
+- Commit coupon redemption along with the Order.
+- Roll back coupon usage if Order creation fails.
 
-Một coupon service khác database đòi saga/reservation contract.
+A coupon service in a separate database requires a saga/reservation contract.
 
-## 100. Shipping/tax từ external provider
+## 100. Shipping/Tax from an External Provider
 
-Không giữ Product locks trong khi chờ external shipping quote hàng chục giây.
+Do not hold Product locks while waiting tens of seconds for an external shipping quote.
 
-Có thể lấy quote trước, nhận quote token/expiry, rồi validate quote còn hợp lệ khi tạo Order. Nếu external provider là nguồn giá cuối cùng, cần explicit consistency/compensation strategy.
+You can fetch a quote beforehand, receive a quote token/expiry, and validate the quote is still valid when creating the Order. If the external provider is the final pricing source, an explicit consistency/compensation strategy is needed.
 
-## 101. Multi-warehouse inventory
+## 101. Multi-Warehouse Inventory
 
-Stock có thể nằm tại `InventoryStock(productId,warehouseId)` thay vì Product.
+Stock may live in `InventoryStock(productId,warehouseId)` rather than on Product.
 
-Phải lock/reserve **inventory rows authoritative**, không chỉ Product header. Nếu nhiều warehouses, lock theo composite key cố định và quyết định allocation trước/đúng trong transaction.
+Lock/reserve **authoritative inventory rows**, not just the Product header. Across multiple warehouses, lock by fixed composite key order and decide allocation ahead of or cleanly inside the transaction.
 
-## 102. Bundles và sản phẩm con
+## 102. Bundles and Child Products
 
-Một bundle có nhiều components dùng chung tồn kho với các Products độc lập. Normalize thành một tập stock requirements theo Product ID trước khi lock, tránh bán cùng unit hai lần qua bundle và direct SKU.
+A bundle contains multiple components sharing inventory with standalone Products. Normalize into a single set of stock requirements per Product ID before locking to avoid selling the same unit twice via bundle and direct SKU.
 
-## 103. Price changes during checkout
+## 103. Price Changes During Checkout
 
-Trong demo, Product row lock bảo vệ price/stock state nằm cùng Product row khi các writers tuân DB lock semantics.
+In the demo, the Product row lock protects price/stock sitting on the same Product row when all writers obey DB lock semantics.
 
-Nếu price ở price-list table/service khác, chỉ lock Product **không bảo vệ giá bên ngoài**. Cần pricing version/effective-date policy hoặc lock nguồn giá tương ứng.
+If prices live in a separate price-list table/service, locking only Product **does not protect external prices**. You need a pricing version/effective-date policy or locks on the pricing source.
 
-## 104. Read replicas và quyết định giữ stock
+## 104. Read Replicas and Stock Decisions
 
-Catalog/search có thể đọc từ replica. Nhưng khi reserve stock, phải kiểm authoritative write database (hoặc inventory service) theo transaction contract.
+Catalog/search can read from replicas. When reserving stock, however, always check the authoritative write database (or inventory service) per the transaction contract.
 
-Không dùng stale replica stock để quyết định chắc chắn đủ hàng.
+Never rely on stale replica stock to guarantee availability.
 
-## 105. Khi cần long-running checkout
+## 105. When Long-Running Checkout Is Needed
 
-Nếu checkout yêu cầu OTP, payment redirects hoặc user xác nhận nhiều bước, không giữ database transaction mở suốt workflow.
+If checkout involves OTP, payment redirects, or multi-step user confirmation, do not keep a database transaction open across the workflow.
 
-Chuyển sang Order/Reservation state machine, transaction ngắn cho mỗi state transition, expiry/compensation và idempotency.
+Switch to an Order/Reservation state machine, short transactions per state transition, expiration/compensation, and idempotency.
 
 ---
 
-# Phần XV — Câu hỏi thực hành
+# Part XV — Practice Questions
 
-## 106. Bài tập 1: tạo Order thành công
+## 106. Exercise 1: Successful Order Creation
 
-P1 stock=5, giá 100; P2 stock=3, giá 50. Cart P1×2, P2×1.
+P1 stock=5, price 100; P2 stock=3, price 50. Cart P1×2, P2×1.
 
-**Kết quả:** P1 stock=3, P2 stock=2, Order total=250, hai Lines, PENDING_PAYMENT. Tất cả commit trong một transaction.
+**Result:** P1 stock=3, P2 stock=2, Order total=250, two Lines, PENDING_PAYMENT. All commit in a single transaction.
 
-## 107. Bài tập 2: Product thứ hai thiếu
+## 107. Exercise 2: Second Product Lacks Stock
 
-P1 đủ, P2 stock=0; service đã reserve P1.
+P1 sufficient, P2 stock=0; service already reserved P1.
 
-**Kết quả:** Rollback toàn transaction; P1 stock không giảm committed; Order/Lines không tồn tại.
+**Result:** Entire transaction rolls back; P1 stock is not reduced on commit; Order/Lines do not exist.
 
-## 108. Bài tập 3: hai requests stock=1
+## 108. Exercise 3: Two Requests with stock=1
 
-Hai buyers cùng mua một đơn vị.
+Two buyers simultaneously purchase one unit.
 
-**Kết quả:** Chỉ một Order thành công; attempt còn lại gặp thiếu hàng/timeout theo contract. Không stock âm.
+**Result:** Only one Order succeeds; the other attempt receives out-of-stock or lock timeout per contract. No negative stock.
 
-## 109. Bài tập 4: duplicate lines
+## 109. Exercise 4: Duplicate Lines
 
-Cart gửi P1×1 và P1×3.
+Cart sends P1×1 and P1×3.
 
-**Kết quả:** Theo contract merge, tạo P1×4, stock giảm 4 và một Line. Validate max quantity sau gộp.
+**Result:** Under the merge contract, creates P1×4, stock drops by 4, and one Line is created. Validate max quantity after merging.
 
-## 110. Bài tập 5: self-invocation
+## 110. Exercise 5: Self-Invocation
 
-Một bean gọi `this.createTransactional()` có `@Transactional`.
+A bean calls `this.createTransactional()` annotated with `@Transactional`.
 
-**Kết quả:** Có thể bypass Spring proxy. Gọi public method qua Spring-managed bean boundary.
+**Result:** Can bypass the Spring proxy. Call the public method across a Spring-managed bean boundary.
 
-## 111. Bài tập 6: REQUIRES_NEW cho stock
+## 111. Exercise 6: REQUIRES_NEW for Stock
 
-Stock commit bằng REQUIRES_NEW, Order outer transaction fail.
+Stock commits via REQUIRES_NEW, while the outer Order transaction fails.
 
-**Kết quả:** Partial commit. Chuyển stock update về cùng transaction nếu cần atomic.
+**Result:** Partial commit. Move the stock update back into the same transaction when atomicity is required.
 
-## 112. Bài tập 7: em.flush() rồi exception
+## 112. Exercise 7: em.flush() Followed by Exception
 
-Order đã flush INSERT nhưng transaction chưa commit, sau đó throw RuntimeException.
+Order INSERT already flushed, yet transaction has not committed, then throws RuntimeException.
 
-**Kết quả:** Rollback; DB không giữ Order committed. Flush không phải commit.
+**Result:** Rollback; DB keeps no committed Order. Flush is not commit.
 
-## 113. Bài tập 8: client gửi price=1
+## 113. Exercise 8: Client Sends price=1
 
 Product database price=125000.
 
-**Kết quả:** Chỉ tin authoritative price trong transaction, lưu snapshot. Reject/ignore untrusted price input.
+**Result:** Trust only authoritative price inside the transaction and store a snapshot. Reject/ignore untrusted price input.
 
-## 114. Bài tập 9: Product sai tenant
+## 114. Exercise 9: Wrong-Tenant Product
 
 Customer ACME, Product BETA.
 
-**Kết quả:** Tenant-scoped query không trả Product; không reserve; DB FK tenant-aware chặn cross-tenant Line nếu code có bug.
+**Result:** Tenant-scoped query returns no Product; nothing is reserved; tenant-aware DB FK blocks cross-tenant Lines if code has a bug.
 
-## 115. Bài tập 10: gửi email trước commit
+## 115. Exercise 10: Sending Email Before Commit
 
-Email thành công, DB rollback.
+Email succeeds, DB rolls back.
 
-**Kết quả:** Email không thể tự rollback theo JPA. Dùng transactional outbox/after-commit theo durability requirement.
+**Result:** Email cannot automatically roll back with JPA. Use transactional outbox/after-commit based on durability requirements.
 
-## 116. Bài tập 11: timeout sau commit
+## 116. Exercise 11: Timeout After Commit
 
-Order commit nhưng HTTP response mất, client retry.
+Order commits, yet HTTP response is lost and client retries.
 
-**Kết quả:** Reuse idempotency key, replay existing Order; không tạo Order mới mù quáng.
+**Result:** Reuse idempotency key and replay the existing Order; never blindly create a new Order.
 
-## 117. Bài tập 12: hai currencies
+## 117. Exercise 12: Two Currencies
 
-Cart có USD và VND.
+Cart has USD and VND.
 
-**Kết quả:** Reject mixed currency hoặc dùng conversion policy có tỷ giá/currency snapshot rõ; không cộng BigDecimal trực tiếp.
+**Result:** Reject mixed currencies or use a conversion policy with explicit exchange-rate/currency snapshots; never add BigDecimals directly.
 
-## 118. Bài tập 13: hoàn hàng sau timeout thanh toán
+## 118. Exercise 13: Returning Stock After Payment Timeout
 
-Order PENDING_PAYMENT hết hạn.
+PENDING_PAYMENT Order expires.
 
-**Kết quả:** Một compensation transaction mới đổi state và khôi phục stock đúng một lần, không rollback transaction tạo Order đã commit.
+**Result:** A new compensation transaction changes state and restores stock exactly once, rather than rolling back the already committed Order creation transaction.
 
-## 119. Bài tập 14: native SQL sửa stock
+## 119. Exercise 14: Native SQL Modifying Stock
 
-External writer update stock trực tiếp nhưng không cập nhật @Version.
+An external writer updates stock directly without updating `@Version`.
 
-**Kết quả:** Có thể phá version protocol của JPA. Cần atomic predicate/version update và cache handling thống nhất.
+**Result:** Can break JPA's version protocol. Keep atomic predicates/version updates and cache handling consistent.
 
-## 120. Bài tập 15: test chỉ assert Order ID
+## 120. Exercise 15: Test Asserts Only Order ID
 
-Test pass khi service return UUID nhưng không kiểm stock/Lines.
+Test passes when service returns UUID without checking stock/Lines.
 
-**Kết quả:** Chưa chứng minh transaction đúng. Assert Order, Lines, snapshots, stock và rollback cases trong committed database state.
+**Result:** Does not prove the transaction is right. Assert Order, Lines, snapshots, stock, and rollback cases against committed database state.
 
 ---
 
-# Phần XVI — Bảng xử lý sự cố
+# Part XVI — Troubleshooting Table
 
 ## 121. Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Hướng khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Order tồn tại nhưng không có Lines | Cascade/mapping/transaction lỗi | Aggregate persist + FK + integration test |
-| Stock giảm dù Order fail | Partial transaction/REQUIRES_NEW | Chung transaction |
-| Hai Orders bán đơn vị cuối | Read/check không khóa | Pessimistic lock/atomic update |
-| Stock âm | Không domain guard hoặc DB CHECK | Kiểm stock + lock + DB CHECK |
-| OrderLine price thay khi Product price đổi | Không snapshot | Lưu unitPriceSnapshot |
-| Client đặt được giá 1 | Tin request price | Server-side pricing |
-| Currency tổng sai | Cộng currency khác nhau | Currency policy |
-| Duplicate Product trừ hai lần | Không normalize cart | Merge/reject duplicate IDs |
-| Deadlock | Lock order không nhất quán | Sort Product IDs, retry an toàn |
-| Lock timeout | Transaction giữ lock quá lâu | Ngắn transaction, không HTTP trong tx |
-| Product không cùng tenant được dùng | Query theo ID đơn lẻ | Tenant predicate + composite FK |
-| `@Transactional` không chạy | Self-invocation/proxy bypass | Service proxy public boundary |
-| Stock commit sớm | REQUIRES_NEW | Không tách atomic writes |
-| `flush()` thành công nhưng Order mất | Rollback sau flush | Phân biệt flush/commit |
-| Exception bị nuốt, Order vẫn commit | Catch/continue | Propagate rollback-worthy failures |
-| Commit lỗi nhưng client được success | Bỏ transaction interceptor boundary | Gọi service proxied và xử lý commit errors |
-| Test không thấy rollback | Đọc stale managed entity | Đọc state bằng context mới |
-| Test service luôn rollback | Outer test @Transactional | Integration test commit boundary |
-| Native stock update bỏ version | Concurrency protocol không đồng nhất | Duy trì version/CAS |
-| Email gửi khi DB rollback | External effect trong tx | Outbox/after-commit |
-| Duplicate Orders khi retry | Không idempotency key | UNIQUE operation record + replay |
-| Payment charge trùng | Retry gateway dùng key mới | Stable provider key + reconciliation |
-| Outbox gửi duplicate | At-least-once delivery | Inbox/idempotent consumer |
-| Hủy Order restore stock hai lần | Compensation không idempotent | State/lock/version guards |
-| Order bị gán PAID sớm | Gộp tạo đơn và thanh toán | PENDING_PAYMENT + payment workflow |
-| Product cache hiển thị stock sai | Cache stale | Reserve trên authoritative DB |
-| Timeout lúc COMMIT không rõ effect | Ambiguous commit outcome | Query operation identity trước retry |
+| Order exists without Lines | Cascade/mapping/transaction error | Aggregate persist + FK + integration test |
+| Stock drops even though Order fails | Partial transaction/REQUIRES_NEW | Share the same transaction |
+| Two Orders sell the last unit | Un-locked read/check | Pessimistic lock/atomic update |
+| Negative stock | Missing domain guard or DB CHECK | Stock check + lock + DB CHECK |
+| OrderLine price changes when Product price changes | No snapshot | Store unitPriceSnapshot |
+| Client can order at price 1 | Trusting request price | Server-side pricing |
+| Wrong currency total | Adding different currencies | Currency policy |
+| Duplicate Product deducted twice | Un-normalized cart | Merge/reject duplicate IDs |
+| Deadlock | Inconsistent lock order | Sort Product IDs, safe retries |
+| Lock timeout | Transaction holds locks too long | Short transactions, no HTTP inside tx |
+| Cross-tenant Product used | Query by ID alone | Tenant predicate + composite FK |
+| `@Transactional` does not run | Self-invocation/proxy bypass | Public service proxy boundary |
+| Stock commits early | REQUIRES_NEW | Do not split atomic writes |
+| `flush()` succeeds yet Order disappears | Rollback after flush | Distinguish flush/commit |
+| Exception swallowed, Order still commits | Catch/continue | Propagate rollback-worthy failures |
+| Commit fails yet client gets success | Bypassed transaction interceptor boundary | Call proxied service and handle commit errors |
+| Test misses rollback | Reading stale managed entity | Read state via fresh context |
+| Service test always rolls back | Outer test `@Transactional` | Integration test at commit boundary |
+| Native stock update skips version | Inconsistent concurrency protocol | Maintain version/CAS |
+| Email sent despite DB rollback | External effect inside tx | Outbox/after-commit |
+| Duplicate Orders on retry | No idempotency key | UNIQUE operation record + replay |
+| Duplicate payment charges | Gateway retry with new key | Stable provider key + reconciliation |
+| Outbox delivers duplicates | At-least-once delivery | Inbox/idempotent consumer |
+| Order cancel restores stock twice | Non-idempotent compensation | State/lock/version guards |
+| Order marked PAID early | Mixing order creation and payment | PENDING_PAYMENT + payment workflow |
+| Product cache shows wrong stock | Stale cache | Reserve on authoritative DB |
+| Timeout at COMMIT with unknown effect | Ambiguous commit outcome | Query operation identity before retrying |
 
 ---
 
-# Phần XVII — Checklist trước khi bàn giao
+# Part XVII — Pre-Handoff Checklist
 
-## 122. Kiểm đầu vào và nghiệp vụ
+## 122. Input and Business Checks
 
-- Request DTO không có untrusted price/status/tenant authority?
-- Customer ID và Product IDs hợp lệ?
-- Cart không rỗng?
-- Quantities dương và có limits?
-- Duplicate Product IDs được xử lý có chủ đích?
-- Arithmetic overflow khi merge bị chặn?
-- Product active và đúng tenant?
-- Customer active và đúng tenant?
-- Currency đồng nhất?
-- Giá lấy từ authoritative Product?
-- OrderLines lưu snapshot?
-- Order total từ các line totals?
-- Trạng thái ban đầu là PENDING_PAYMENT?
+- Request DTO contains no untrusted price/status/tenant authority?
+- Customer ID and Product IDs valid?
+- Cart non-empty?
+- Quantities positive and bounded?
+- Duplicate Product IDs handled intentionally?
+- Arithmetic overflow on merge prevented?
+- Product active and in right tenant?
+- Customer active and in right tenant?
+- Currency uniform?
+- Prices fetched from authoritative Products?
+- OrderLines store snapshots?
+- Order total derived from line totals?
+- Initial status is PENDING_PAYMENT?
 
-## 123. Kiểm transaction
+## 123. Transaction Checks
 
-- Public service method có `@Transactional` hoạt động qua Spring proxy?
-- Customer/Product/Order/Line nằm cùng database/transaction manager?
-- Không có accidental REQUIRES_NEW?
-- Product được lock trước stock check?
-- Multiple Products được lock theo thứ tự cố định?
-- Managed Product được dirty-checked/flush?
-- Order cascade persist Lines?
-- Runtime domain errors rollback?
-- Không nuốt persistence exceptions?
-- Không nhầm flush với commit?
-- Không gọi payment/email trong local DB transaction?
-- Không share EntityManager giữa threads?
+- Public service method has `@Transactional` active via Spring proxy?
+- Customer/Product/Order/Line in the same database/transaction manager?
+- No accidental REQUIRES_NEW?
+- Products locked before stock check?
+- Multiple Products locked in fixed order?
+- Managed Products dirty-checked/flushed?
+- Order cascades persist to Lines?
+- Runtime domain errors roll back?
+- Persistence exceptions not swallowed?
+- Flush not confused with commit?
+- No payment/email calls inside local DB transaction?
+- EntityManager not shared across threads?
 
-## 124. Kiểm schema và integrity
+## 124. Schema and Integrity Checks
 
-- Product stock >=0 DB CHECK?
-- OrderLine quantity >0 DB CHECK?
+- Product stock >= 0 DB CHECK?
+- OrderLine quantity > 0 DB CHECK?
 - Tenant IDs NOT NULL?
 - Tenant-aware FK Order→Customer?
-- Tenant-aware FK Line→Order và Line→Product?
-- Price/line total không âm?
-- @Version columns/migrations phù hợp?
-- Physical schema được tạo bằng migrations đã test?
-- Indexes phù hợp query/lock patterns?
-- Application DB role/tenant RLS phù hợp security model?
+- Tenant-aware FK Line→Order and Line→Product?
+- Price/line total non-negative?
+- `@Version` columns/migrations aligned?
+- Physical schema built by tested migrations?
+- Indexes matched to query/lock patterns?
+- Application DB role/tenant RLS aligned with security model?
 
-## 125. Kiểm concurrency
+## 125. Concurrency Checks
 
-- Hai requests stock=1 không oversell?
-- Deadlock không phổ biến do lock order khác nhau?
-- Có timeout/metrics?
-- Retry dùng transaction mới?
-- Có bounded retry budget?
-- @Version/native writer protocol nhất quán?
-- Price snapshot nhất quán với source?
-- Không tính lại total từ stale cache?
-- Lock failures được chuyển thành controlled errors?
+- Two requests at stock=1 do not oversell?
+- Deadlocks not caused by differing lock orders?
+- Timeouts/metrics in place?
+- Retries use new transactions?
+- Bounded retry budget in place?
+- `@Version`/native writer protocol consistent?
+- Price snapshots consistent with source?
+- Totals not recomputed from stale cache?
+- Lock failures translated into controlled errors?
 
-## 126. Kiểm API và reliability
+## 126. API and Reliability Checks
 
-- Tenant được authorized trước service?
-- Không trả JPA entity trực tiếp?
-- 201 chỉ sau commit?
-- Error responses không lộ SQL/PII?
-- Idempotency key cho retryable CreateOrder?
-- Duplicate key có UNIQUE constraint?
-- Same key/different body bị reject?
-- Commit outcome unknown được reconcile?
-- Payment workflow tách biệt?
-- Outbox/consumer idempotency nếu publish event?
-- Expire/cancel restore stock đúng một lần?
+- Tenant authorized before service?
+- JPA entities not returned directly?
+- 201 returned only after commit?
+- Error responses do not leak SQL/PII?
+- Idempotency key for retryable CreateOrder?
+- Duplicate key backed by UNIQUE constraint?
+- Same key/different body rejected?
+- Unknown commit outcomes reconciled?
+- Payment workflow separated?
+- Outbox/consumer idempotency if publishing events?
+- Expire/cancel restores stock exactly once?
 
-## 127. Kiểm thử
+## 127. Testing Checks
 
 - Success: Order + Lines + Stock?
-- Product thứ hai fail: rollback Product đầu tiên?
-- Customer/Product inactive?
+- Second product failure: first Product rolled back?
+- Inactive Customer/Product?
 - Cross-tenant negative cases?
 - Duplicate cart items?
-- Stock=1 concurrent requests?
-- Price snapshot sau price change?
-- Foreign key/check constraints thật?
+- Concurrent requests at stock=1?
+- Price snapshot after price change?
+- Real foreign key/check constraints?
 - Flush/commit distinction?
-- Service test không nằm trong outer test transaction?
-- Outbox không committed khi rollback?
+- Service test not wrapped in an outer test transaction?
+- Outbox not committed on rollback?
 - HTTP lost-response idempotency?
-- DB target/Testcontainers?
-- Test data độc lập, không phụ thuộc execution order?
+- Target DB/Testcontainers?
+- Test data independent, not execution-order dependent?
 
 ---
 
-## 128. Sơ đồ tổng kết toàn bộ thao tác
+## 128. End-to-End Sequence Diagram
 
 ```mermaid
 sequenceDiagram
-    actor Buyer as Người mua
+    actor Buyer as Buyer
     participant API as REST API
     participant Auth as Tenant Authorization
     participant S as CreateOrderService
@@ -2647,28 +2647,28 @@ sequenceDiagram
     end
 ```
 
-Trong Spring, transaction interceptor hoàn tất commit **sau method body return nhưng trước khi caller nhận return value thành công**. Diagram gom hai giai đoạn đó để dễ theo dõi.
+In Spring, the transaction interceptor finishes committing **after the method body returns but before the caller receives the normal return value**. The diagram merges those two phases for readability.
 
-## 129. Kết luận
+## 129. Conclusion
 
-Thực hành tạo Order minh họa cách đưa một **use case nghiệp vụ** vào một transaction JPA đúng nghĩa.
+The Order creation practice shows how to wrap a **business use case** inside a genuine JPA transaction.
 
-Những điểm cần nhớ:
+Key takeaways:
 
-1. **Một transaction bao toàn bộ local DB effects cần atomic**: stock, Order, OrderLines và outbox record nếu có.
-2. **Validation của request không thay validation của database state**; kiểm stock sau khi được bảo vệ bởi lock/version/atomic update.
-3. **Pessimistic row lock giúp tránh overselling** khi những writers tuân cùng contract và DB provider thực thi đúng.
-4. **Khóa nhiều Product theo thứ tự cố định** để giảm nguy cơ deadlock.
-5. **Không tin tenant, price, total hoặc status do client tự khai**; chốt giá và quyền từ authoritative sources.
-6. **Order là aggregate root**, Lines được tạo bằng domain method và persist cùng transaction.
-7. **BigDecimal và line price snapshots** giúp số tiền và lịch sử không bị sai sau khi Product đổi giá.
-8. **@Transactional phải được gọi qua transaction-aware Spring proxy**; self-invocation và REQUIRES_NEW không phù hợp có thể phá atomicity.
-9. **Dirty checking cập nhật Product managed**, còn `flush()` không tương đương COMMIT.
-10. **Business/persistence errors phải rollback đầy đủ**, kể cả stock đã bị sửa trước khi Product thứ hai thất bại.
-11. **HTTP timeout sau commit không chứng minh rollback**; cần idempotency/reconciliation nếu client retry.
-12. **Payment/email/broker không nằm trong local JPA transaction**; dùng outbox, state machine, idempotency và compensation cho workflow ngoài DB.
-13. **Kiểm thử phải quan sát committed state trên DB thật**, cả happy path, rollback, FK constraints, tenant isolation và concurrency stock=1.
-14. **Không giữ transaction mở qua những bước checkout kéo dài**; mỗi state transition có transaction ngắn và guard rõ.
-15. **Tính đúng của nghiệp vụ quan trọng hơn việc repository.save() chạy thành công**; một Order hợp lệ phải đúng cả quan hệ, số tiền, tồn kho và quyền truy cập.
+1. **One transaction covers all local DB effects needing atomicity**: stock, Order, OrderLines, and any outbox record.
+2. **Request validation does not replace database-state validation**; check stock after protection by locks, versions, or atomic updates.
+3. **Pessimistic row locks help prevent overselling** when writers obey the same contract and the DB provider enforces it properly.
+4. **Lock multiple Products in a fixed order** to reduce deadlock risk.
+5. **Never trust client-declared tenant, price, total, or status**; resolve prices and permissions from authoritative sources.
+6. **Order is the aggregate root**; Lines are created via domain methods and persisted in the same transaction.
+7. **BigDecimal and line price snapshots** keep amounts and history accurate after Product price changes.
+8. **`@Transactional` must be invoked through a transaction-aware Spring proxy**; self-invocation and misplaced REQUIRES_NEW can break atomicity.
+9. **Dirty checking updates managed Products**, and `flush()` does not equal COMMIT.
+10. **Business/persistence errors must roll back completely**, including stock already mutated before a second Product fails.
+11. **HTTP timeouts after commit do not prove rollback**; use idempotency and reconciliation when clients retry.
+12. **Payment/email/brokers do not belong in local JPA transactions**; use outbox, state machines, idempotency, and compensation for off-DB workflows.
+13. **Tests must observe committed state on a real DB**, covering happy paths, rollbacks, FK constraints, tenant isolation, and stock=1 concurrency.
+14. **Never hold transactions open across long-running checkout steps**; each state transition gets a short transaction and clear guards.
+15. **Business correctness matters more than `repository.save()` running without errors**; a valid Order must be right across relationships, money, inventory, and access control.
 
-Khi thiết kế đúng, một yêu cầu tạo đơn hàng sẽ tạo ra **toàn bộ Order hợp lệ cùng thay đổi tồn kho đã được bảo vệ**, hoặc **không để lại thay đổi database đã commit nào**. Đó là nền tảng chắc chắn để triển khai tiếp thanh toán, vận chuyển, báo cáo và các quy trình thương mại điện tử phân tán.
+When designed properly, an order creation request yields either **a complete valid Order with protected inventory updates**, or **zero committed database changes**. That is the solid foundation needed before building payments, shipping, reporting, and distributed e-commerce workflows.

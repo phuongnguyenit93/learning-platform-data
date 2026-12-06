@@ -1,37 +1,37 @@
-# Dashboard, cảnh báo và liên kết tới runbook
+# Dashboards, Alerts, and Linking to Runbooks
 
-Lúc 09:15, tỷ lệ lỗi **POST /v1/orders** tăng sau một lần triển khai. Dashboard hiển thị CPU vẫn thấp; nhân viên trực vận hành nhận 50 thông báo “5xx > 1%” từ từng pod nhưng không biết khách hàng bị ảnh hưởng đến đâu, nguyên nhân nằm ở API hay database, và phải làm gì trước. Một dashboard nhiều biểu đồ nhưng **không dẫn đến quyết định** chưa phải hệ thống quan sát hữu ích. Ngược lại, cảnh báo có **mức độ ảnh hưởng, người phụ trách, bằng chứng và liên kết runbook** giúp nhóm xác nhận sự cố, giảm thiệt hại và kiểm tra phục hồi.
+At 09:15, the error rate for **`POST /v1/orders`** climbs right after a deployment. The dashboard still shows low CPU; on-call engineers receive 50 notifications saying "5xx > 1%" from individual pods without knowing how many customers are affected, whether the fault lies in the API or the database, or what to do first. A dashboard packed with charts that **leads to no decision** is not useful observability. Conversely, alerts carrying **user impact, an accountable owner, corroborating evidence, and a runbook link** help teams confirm incidents, mitigate damage, and verify recovery.
 
-Bài thuộc chương **Quan sát hệ thống** của module **INTEGRATION_API_REST**: REST API theo resource/URI, HTTP method và status rõ ràng, kết hợp phân trang, cache, idempotency, xác thực, phân quyền, lỗi và kiểm thử với Java/Spring. Chúng ta thiết kế dashboard theo hành trình một yêu cầu REST, đặt alert theo **SLI/SLO**, liên kết từ cảnh báo đến **runbook có thể thực thi**, đồng thời bảo vệ telemetry khỏi lộ thông tin nhạy cảm.
+This lesson belongs to the **Observability** chapter of module `INTEGRATION_API_REST`: REST APIs built on clear resources/URIs, HTTP methods, and status codes, combined with pagination, caching, idempotency, authentication, authorization, error handling, and Java/Spring testing. We design dashboards around a REST request journey, configure **SLI/SLO**-based alerts, link alerts directly to **actionable runbooks**, and protect telemetry from leaking sensitive data.
 
-## 1. Mục tiêu và các thành phần cần phân biệt
+## 1. Objectives and Key Concepts to Distinguish
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Chọn **SLI** đo trải nghiệm người dùng và **SLO** phù hợp với API, tránh chỉ dựa vào CPU hoặc số lượng request.
-2. Thiết kế dashboard có tầng **tổng quan → route/dependency → bằng chứng trace/log → runbook**, kiểm soát time range và label cardinality.
-3. Viết truy vấn PromQL cho **RPS, tỷ lệ 5xx, p95/p99 latency, 429, queue và connection pool**, biết rủi ro khi thiếu traffic.
-4. Tính **error budget** và cấu hình alert **multi-window burn rate**, phân biệt cảnh báo cần đánh thức trực với thông báo cần điều tra giờ làm.
-5. Thêm instrumentation bằng **Spring Boot Actuator/Micrometer** và liên kết metric với trace/span/log an toàn.
-6. Tạo runbook cho sự cố API: bước xác nhận, phân luồng, giảm tác động, khôi phục và đóng sự cố.
-7. Kiểm thử metric, HTTP status, Prometheus rule, đường link runbook và diễn tập sự cố; đảm bảo quyền truy cập và dữ liệu cá nhân.
+1. Select user-facing **SLIs** and API **SLOs** rather than relying solely on CPU or raw request counts.
+2. Structure dashboards into **overview → route/dependency drill-down → trace/log evidence → runbook**, controlling time ranges and label cardinality.
+3. Write PromQL queries for **RPS, 5xx ratio, p95/p99 latency, 429s, queues, and connection pools**, accounting for low-traffic edge cases.
+4. Compute **error budgets** and configure **multi-window burn-rate** alerts, separating immediate pages from business-hours triage.
+5. Instrument **Spring Boot Actuator/Micrometer** and safely correlate metrics with traces, spans, and logs.
+6. Write incident runbooks covering confirmation, triage branching, safe mitigation, recovery verification, and closure.
+7. Test metrics, HTTP statuses, Prometheus rules, runbook links, and game-day drills while enforcing access control and privacy.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ với API đặt hàng |
+| Term | Meaning | Example for Orders API |
 |---|---|---|
-| **Metric** | Chuỗi thời gian số đo tổng hợp | Số request, histogram duration, pool pending |
-| **Log** | Bản ghi sự kiện cụ thể | Operation ID bị trùng, lỗi kết nối DB |
-| **Trace** | Hành trình các span qua service | Gateway → Orders API → DB → Payment |
-| **SLI** | Tỷ lệ/độ trễ phản ánh mức dịch vụ | 99,95% request hợp lệ không gặp 5xx |
-| **SLO** | Mục tiêu chất lượng trên khoảng thời gian | ≥ 99,9% request hợp lệ thành công trong 30 ngày |
-| **Error budget** | Phần sai số còn được chấp nhận theo SLO | 0,1% request đủ điều kiện trong cửa sổ |
-| **Alert** | Điều kiện cần con người hoặc hệ thống phản ứng | Budget bị tiêu quá nhanh trong hai cửa sổ |
-| **Runbook** | Quy trình vận hành gắn với điều kiện cảnh báo | Xác định lỗi, rollback/giảm tải, xác nhận ổn định |
+| **Metric** | Aggregated time-series measurement | Request counts, duration histograms, pool pending waiters |
+| **Log** | Discrete event record | Duplicate operation ID, DB connection failure |
+| **Trace** | Request span tree across services | Gateway → Orders API → DB → Payment |
+| **SLI** | Ratio or latency reflecting service level | 99.95% of valid requests do not hit 5xx |
+| **SLO** | Quality target over a time window | ≥ 99.9% valid requests succeed over 30 days |
+| **Error budget** | Permissible failure margin under the SLO | 0.1% of eligible requests in the window |
+| **Alert** | Condition requiring human or automated action | Budget burning too quickly across two windows |
+| **Runbook** | Operational procedure tied to an alert | Verify fault, roll back / shed load, confirm recovery |
 
-**Dashboard không phải nguồn sự thật của nghiệp vụ**: một request trả 202 là đã tiếp nhận xử lý, không bảo đảm job hoàn tất; 201 có thể phản ánh resource đã commit nhưng email/thanh toán sau đó còn chờ. Vì vậy cần theo dõi **cả HTTP request lẫn outcome của workflow** thay vì suy success kinh doanh từ mọi status 2xx.
+**Dashboards are not the business source of truth**: a `202` response confirms intake, not job completion; a `201` may commit the order row while downstream email or payment still sits pending. Track **both HTTP requests and workflow outcomes** rather than equating every `2xx` with commercial success.
 
-## 2. Bắt đầu từ hành trình người dùng và ranh giới quan sát
+## 2. Starting from User Journeys and Observation Boundaries
 
-Xét **POST /v1/orders** tạo đơn rồi kích hoạt payment bất đồng bộ. Người dùng quan tâm: **có tạo được đơn không?**, **mất bao lâu?**, **có bị tạo trùng khi retry?**. Operator quan tâm: **đâu là tầng đầu tiên khác thường?**, **thay đổi gần nhất là gì?**, **khả năng khôi phục ra sao?**
+Consider **`POST /v1/orders`** creating an order and triggering asynchronous payment. Users care about: **Did my order succeed?**, **How long did it take?**, **Will retrying create a duplicate?** Operators care about: **Which layer broke first?**, **What changed recently?**, **How do we recover safely?**
 
 ~~~mermaid
 flowchart LR
@@ -51,21 +51,21 @@ flowchart LR
     D --> E["Alert → Runbook → Owner"]
 ~~~
 
-Một **request ID** giúp hỗ trợ tra cứu một HTTP request; **trace ID** nối các span được instrument; **operation ID/idempotency key** xác định *logical operation* qua nhiều lần retry. Chúng phục vụ các mục đích khác nhau. Không dùng raw idempotency key, JWT hoặc user ID làm metric label; khi cần liên kết dữ liệu, dùng ID ngẫu nhiên trong log có giới hạn truy cập và retention.
+A **request ID** helps support look up one HTTP exchange; a **trace ID** connects instrumented spans; an **operation ID / idempotency key** identifies a *logical operation* across retries. Each serves a distinct purpose. Never turn raw idempotency keys, JWTs, or user IDs into metric labels; keep lookup keys in access-controlled, retention-bounded logs.
 
-### 2.1. Chọn điểm đo theo nhóm
+### 2.1. Choosing Signals by Layer
 
-| Cấp quan sát | Tín hiệu tối thiểu | Câu hỏi |
+| Observation Layer | Minimum Signals | Question Answered |
 |---|---|---|
-| **Người dùng/API** | RPS, 5xx, p95/p99, timeouts, 429, synthetic probes | Người dùng thật có gọi API thành công không? |
-| **Nghiệp vụ** | Orders committed, failed, idempotency replay, payment pending, outbox age | HTTP 2xx có dẫn đến kết quả như mong đợi không? |
-| **Dependency** | DB pool active/pending, query errors, broker backlog, external API errors | Nút thắt nằm ở đâu? |
-| **Tài nguyên (USE)** | Utilization, saturation, errors: CPU, heap, threads, connection/queue | Hết capacity, nghẽn hay lỗi phần cứng/hạ tầng? |
-| **Thay đổi** | Release version, rollout/canary, config/feature flag, deploy timestamp | Bất thường có trùng với thay đổi nào? |
+| **User / API** | RPS, 5xx, p95/p99, timeouts, 429, synthetic probes | Are real users calling the API successfully? |
+| **Business** | Orders committed, failed, idempotency replays, payment pending, outbox age | Do HTTP `2xx`s yield expected outcomes? |
+| **Dependencies** | DB pool active/pending, query errors, broker backlog, external API errors | Where is the bottleneck? |
+| **Resources (USE)** | Utilization, saturation, errors: CPU, heap, threads, connections/queues | Out of capacity, queueing, or infra errors? |
+| **Changes** | Release version, rollout/canary, config/feature flags, deploy timestamps | Did anomalies coincide with a change? |
 
-Hai bộ khung bổ sung cho nhau: **RED** (Rate, Errors, Duration) tập trung service HTTP; **USE** (Utilization, Saturation, Errors) tập trung tài nguyên. Chỉ đo RPS và CPU sẽ bỏ lỡ các tình huống **DB lock, connection pool chờ, idempotency backlog hoặc lỗi thu hồi quyền**.
+Two complementary frameworks apply: **RED** (Rate, Errors, Duration) for HTTP services, and **USE** (Utilization, Saturation, Errors) for resources. Tracking only RPS and CPU misses **DB locks, connection-pool waits, idempotency backlogs, and broken auth policies**.
 
-### 2.2. Gắn tín hiệu quan sát với HTTP contract
+### 2.2. Tying Observability Signals to the HTTP Contract
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -77,7 +77,7 @@ Content-Type: application/json
 {"cartId":"cart-19"}
 ~~~
 
-Khi downstream đang quá tải, một response có thể là:
+When a downstream saturates, the API may respond:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -88,87 +88,87 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Service unavailable","status":503}
 ~~~
 
-Metrics HTTP ghi một **attempt có status 503**, còn trace/log cho biết đang chờ pool, dependency hay lỗi deploy. Nhưng nếu DB đã commit trước khi response thất lạc, **503/timeout không chứng minh operation thất bại**: monitoring phải liên kết được **operation record/idempotency replay** thay vì đếm một HTTP attempt thành một đơn bị mất. **401/403** là tín hiệu xác thực/phân quyền và có thể là lỗi cấu hình IdP; **429** do quota hợp lệ khác **503** do hệ thống quá tải. Mỗi loại cần dashboard và runbook phù hợp.
+HTTP metrics record one **503 attempt**, while traces/logs pinpoint pool waits, dependency stalls, or bad deploys. Yet if the DB committed before the response was lost, **`503`/timeout does not prove the operation failed**: monitoring must link **operation records / idempotency replays** rather than counting every failed HTTP attempt as a lost order. **`401/403`** signal authN/authZ failures or IdP misconfigurations; **`429`** quota throttling differs from **`503`** system overload. Each needs its own dashboard slice and runbook.
 
-## 3. Định nghĩa SLI/SLO trước khi viết biểu đồ
+## 3. Defining SLIs and SLOs Before Building Charts
 
-Một SLI về **availability của API** cần có tử số và mẫu số minh bạch. Ví dụ với nhóm route đặt hàng, xét các request hợp lệ nhận **2xx/3xx/5xx** và coi **5xx là lỗi dịch vụ**:
+An **API availability SLI** needs an explicit numerator and denominator. For order routes, consider eligible requests returning **2xx/3xx/5xx** with **5xx** treated as service failures:
 
 \[
-\mathrm{errorRate} = \frac{\text{số request 5xx đủ điều kiện}}{\text{số request 2xx + 3xx + 5xx đủ điều kiện}}
+\mathrm{errorRate} = \frac{\text{eligible 5xx requests}}{\text{eligible 2xx + 3xx + 5xx requests}}
 \]
 
-SLO availability **99,9% trên 30 ngày** tương đương error budget **0,1% số request đủ điều kiện**, không mặc nhiên tương đương đúng 43 phút downtime nếu traffic không đều. **401/403/400/404 do client** có thể loại khỏi SLI availability này, nhưng vẫn phải quan sát riêng. **429** cần có chính sách: rate limit hợp lệ do user vượt quota có thể không là lỗi service; 429 do hệ thống áp limit quá chặt khiến khách hợp lệ không mua được thì là tín hiệu tổn hại khách hàng, không được lờ đi.
+A **99.9% availability SLO over 30 days** equals a **0.1% eligible-request error budget**, which does not automatically mean 43 minutes of downtime under uneven traffic. Client-caused **`401/403/400/404`** may be excluded from this availability SLI while still tracked separately. **`429`** needs explicit policy: legitimate per-user quota throttling is not a service outage, whereas overly tight limits blocking valid buyers harm customers and must not be ignored.
 
-**Không tính cả metrics scraping, health probe hoặc route nội bộ** vào mẫu số của SLO người dùng, và tránh đưa response 202 vào “payment successful” nếu payment là công việc sau. Một **client timeout** có thể xảy ra dù API cuối cùng trả 200; cần cả tín hiệu client/gateway hoặc synthetic SLI, không coi metric chỉ có 5xx phía server là toàn bộ trải nghiệm.
+**Exclude metrics scrapes, health probes, and internal routes** from user-SLO denominators, and never count `202` responses as "payment successful" when payment runs asynchronously afterward. A **client timeout** can occur even if the app eventually logs 200; add gateway/client telemetry or synthetic SLIs rather than treating server-only 5xx as the full user experience.
 
-### 3.1. Availability, latency và kết quả nghiệp vụ
+### 3.1. Availability, Latency, and Business Outcomes
 
-| SLI | Ví dụ định nghĩa | Tránh nhầm |
+| SLI | Sample Definition | Common Pitfall |
 |---|---|---|
-| **Request availability** | 1 − (5xx / eligible requests), trong 30 ngày | 4xx bị loại phải có lý do |
-| **Latency** | Tỷ lệ POST đủ điều kiện hoàn thành trong 500 ms | p95 không nói gì về mọi request |
-| **Checkout correctness** | Đơn committed không duplicate / tổng logical order được xác nhận | Một POST retry có thể nhiều HTTP request |
-| **Async completion** | Job được xử lý thành công trong 2 phút / job đã nhận hợp lệ | 202 không phải completed |
-| **Data freshness** | P99 outbox age hoặc replica lag theo giới hạn | Trễ không nhất thiết là HTTP 5xx |
+| **Request availability** | `1 - (5xx / eligible requests)` over 30 days | Any excluded 4xx needs documented rationale |
+| **Latency** | Share of eligible POSTs finishing within 500 ms | p95 ignores the remaining 5% tail |
+| **Checkout correctness** | Non-duplicate committed orders / confirmed logical orders | One retried POST creates multiple HTTP requests |
+| **Async completion** | Jobs succeeding within 2 minutes / valid accepted jobs | `202` does not mean completed |
+| **Data freshness** | p99 outbox age or replica lag within bound | Staleness rarely triggers HTTP 5xx |
 
-Với histograms, tỷ lệ latency dưới ngưỡng có thể tính từ **bucket <= 500 ms** chia tổng count. Đừng lấy trung bình của p95 từ từng pod để tạo “p95 toàn service”: **percentile không cộng/trung bình được như counter**. Cần gộp **bucket counters** rồi tính histogram_quantile, hoặc dùng một phương pháp sketch/distribution phù hợp để tổng hợp đúng.
+With histograms, compute latency ratio under threshold as **bucket `<= 500 ms` divided by total count**. Never average per-pod p95s to claim a "service-wide p95": **percentiles do not average like counters**. Aggregate **bucket counters** first and then compute `histogram_quantile`, or use another mergeable distribution sketch.
 
-### 3.2. Error budget và burn rate
+### 3.2. Error Budgets and Burn Rate
 
-Cho SLO 99,9%, phần lỗi cho phép **e = 1 − 0,999 = 0,001**. Nếu error rate trong cửa sổ là **1,44%**, tốc độ tiêu budget (burn rate) bằng **0,0144 / 0,001 = 14,4 lần**. Với lượng request đủ lớn và phân bố đủ đại diện, mức 14,4 trong một giờ xấp xỉ tiêu **2% budget của cửa sổ 30 ngày** nếu xét theo thời gian với lưu lượng tương đương. Khi traffic biến động, hãy kiểm tra cả **tỷ lệ lỗi và số request đủ điều kiện**.
+For a 99.9% SLO, the allowable error fraction is **e = 1 − 0.999 = 0.001**. If a window sees a **1.44%** error rate, the burn rate is **0.0144 / 0.001 = 14.4×**. Given sufficient, representative volume, one hour at 14.4× spends roughly **2% of a 30-day budget** on a time-uniform traffic assumption. When traffic varies, inspect both **error ratio and eligible request volume**.
 
-**Alert theo burn rate** tốt hơn một ngưỡng 5xx cố định cho mọi route: nó phản ánh mức đe dọa đối với SLO. Tuy nhiên burn rate không tự xác định nguyên nhân; một alert tốt còn cần route/service/region liên quan, dashboard, trace và runbook.
+**Burn-rate alerting** beats fixed 5xx thresholds across all routes because it directly reflects SLO threat. However, burn rate alone does not diagnose root cause; good alerts also attach route/service/region context, dashboards, traces, and runbooks.
 
-## 4. Thiết kế dashboard: từ triệu chứng đến hành động
+## 4. Designing Dashboards: From Symptoms to Action
 
-Dashboard tốt cần một **độc giả và một quyết định**. Dashboard trực vận hành trả lời “Có đang ảnh hưởng khách không, ở đâu, cần làm gì?”; dashboard nhóm phát triển trả lời “Thành phần nào đang chậm/lỗi?”; dashboard sản phẩm trả lời “Bao nhiêu logical order hoàn tất?”. Đừng ghép 100 biểu đồ không có phân cấp vào một trang.
+Every dashboard needs an **audience and a decision**. On-call dashboards answer "Are users impacted, where, and what do we do?"; developer dashboards answer "Which component is slow or failing?"; product dashboards answer "How many logical orders completed?". Never cram 100 flat charts onto a single unorganized page.
 
-### 4.1. Tầng 1: Service overview dành cho người trực
+### 4.1. Tier 1: On-Call Service Overview
 
-| Vị trí | Panel | Cách đọc/điều hướng |
+| Placement | Panel | Purpose / Navigation |
 |---|---|---|
-| Trên cùng | **SLO 30 ngày, budget còn, trạng thái alert đang mở** | Tác động hiện tại và mức ưu tiên |
-| Hàng 1 | **Request rate; tỷ lệ lỗi 5xx; p50/p95/p99 latency** | So sánh cùng time range, xem deployment annotations |
-| Hàng 2 | **Error rate theo URI template và method; 429/503** | Xác định nhóm route bị ảnh hưởng, drill down |
-| Hàng 3 | **DB pool pending, outbox age, queue backlog, external service latency** | Tìm nguyên nhân trước mắt |
-| Hàng 4 | **Committed orders, duplicate suppressed, payment pending/failed** | Tách lỗi HTTP khỏi kết quả nghiệp vụ |
-| Cạnh panel | **Owner/on-call, liên kết runbook, thời gian deploy gần nhất** | Operator không phải đi tìm tài liệu |
+| Top bar | **30-day SLO, remaining budget, active alerts** | Immediate impact and priority |
+| Row 1 | **Request rate; 5xx error ratio; p50/p95/p99 latency** | Aligned time range with deploy annotations |
+| Row 2 | **Error rate by URI template & method; 429/503** | Pinpoint affected routes, drill down |
+| Row 3 | **DB pool pending, outbox age, queue backlog, dependency latency** | Surface immediate bottlenecks |
+| Row 4 | **Committed orders, duplicates suppressed, payment pending/failed** | Separate HTTP errors from business outcomes |
+| Sidebar | **Owner/on-call, runbook links, recent deploys** | Zero hunting for docs during incidents |
 
-Trên từng panel, thống nhất **UTC hoặc timezone được hiển thị rõ, độ dài cửa sổ, đơn vị** (request/s, ms/s, %, byte, count) và nhãn **service, environment, region, route template**. Cho phép lọc bằng biến chọn tenant/region **chỉ khi quyền truy cập và cardinality cho phép**. Panel overview nên ưu tiên **tổng hợp theo service/region**, không hiện từng user, UUID resource, path thô hoặc token.
+Keep every panel consistent on **UTC (or clearly labeled timezone), window length, units** (req/s, ms/s, %, bytes, count), and labels (**service, environment, region, route template**). Provide tenant/region filters **only when access controls and cardinality allow**. Overview panels should aggregate by **service/region**, never displaying individual users, resource UUIDs, raw paths, or tokens.
 
-### 4.2. Tầng 2: Drill-down từ route đến bằng chứng
+### 4.2. Tier 2: Drilling Down from Route to Evidence
 
-Khi dashboard cho thấy POST /v1/orders có p99 cao, click đến trang chi tiết của route với: **latency histogram**, số request theo status, deployment version, pool chờ, DB slow query, downstream timeout, retry, idempotency replay và tỷ lệ commit. Tiếp tục từ metric **exemplar (nếu exporter/tracing hỗ trợ)** tới một trace, rồi từ trace ID tới log đã được lọc.
+When `POST /v1/orders` shows high p99, click into the route detail view containing: **latency histogram**, status breakdown, release version, pool waits, slow DB queries, downstream timeouts, retries, idempotency replays, and commit rates. From metric **exemplars (where supported by exporter/tracing)** jump straight to a sample trace, then from trace ID to filtered logs.
 
-**Link phải giữ time range, service, region và route** khi điều hướng. Nếu alert phát hiện sự cố lúc 09:15 mà dashboard mở “Last 5 minutes” vào 10:00, người nhận sẽ không thấy vấn đề ban đầu. Alert payload nên mang **startsAt, labels có cardinality thấp và deep link đã dùng time range phù hợp**; một runbook không nên bắt người trực nhập lại tất cả thông tin.
+**Links must preserve time range, service, region, and route.** If an alert fired at 09:15 and the dashboard opens "Last 5 minutes" at 10:00, responders miss the onset entirely. Alert payloads should carry **`startsAt`, low-cardinality labels, and pre-scoped deep links** so responders never waste time re-entering filters.
 
-### 4.3. Ba anti-pattern thường gặp
+### 4.3. Three Common Anti-Patterns
 
-1. **Dashboard theo pod nhưng không có view toàn service:** pod bị restart làm counter reset và tổng số liệu sai; người trực không thấy tác động chung.
-2. **Biểu đồ “API latency trung bình” duy nhất:** tail latency có thể gấp hàng chục lần p50; p99 và bucket distribution giúp phát hiện nhóm bị kẹt.
-3. **Đồ thị error rate không có request volume:** 1 lỗi/1 request có thể tạo 100% error rate lúc traffic cực nhỏ, cần hiển thị numerator/denominator và kết hợp chính sách alert ít traffic.
+1. **Per-pod dashboards with no service aggregate:** pod restarts reset counters and break totals, hiding overall customer impact.
+2. **A lone "average API latency" chart:** tail latency can run tens of times higher than p50; p99 and bucket distributions expose stalled cohorts.
+3. **Error-rate graphs without request volume:** 1 error out of 1 request displays 100% error rate during tiny traffic; show numerator/denominator and pair with low-traffic alert gates.
 
-## 5. Truy vấn PromQL cho REST API
+## 5. PromQL Queries for REST APIs
 
-Ví dụ giả định metric **http.server.requests** do Micrometer xuất sang Prometheus thành **http_server_requests_seconds_count**, **_sum** và (khi bật histogram phù hợp) **_bucket**. Các label thường có **application, uri, method, status, outcome** nhưng có thể khác giữa version/registry/filter và cấu hình. **Phải kiểm tra tên và label thực tế ở endpoint metrics** thay vì copy query và mặc định nó sẽ có dữ liệu.
+Examples assume Micrometer exports `http.server.requests` to Prometheus as `http_server_requests_seconds_count`, `_sum`, and (with histograms enabled) `_bucket`, with common tags `application`, `uri`, `method`, `status`, and `outcome`. Actual names/tags vary by version, registry, filter, and config—**verify real metric and label names on your metrics endpoint** before trusting copied queries.
 
-### 5.1. Request rate và lỗi HTTP
+### 5.1. Request Rate and HTTP Errors
 
 ~~~promql
-# Tổng request/giây cho orders API, bỏ qua health/metrics.
+# Total requests/s for orders API, excluding health/metrics.
 sum(rate(http_server_requests_seconds_count{
   application="orders-api",uri=~"/v1/orders.*"
 }[5m]))
 
-# 5xx request/giây theo route template.
+# 5xx requests/s by route template.
 sum by (uri,method) (
   rate(http_server_requests_seconds_count{
     application="orders-api",uri=~"/v1/orders.*",status=~"5.."
   }[5m])
 )
 
-# 429 request/giây; xem riêng để phân biệt quota với service overload.
+# 429 requests/s; kept separate to distinguish quotas from service overload.
 sum by (uri) (
   rate(http_server_requests_seconds_count{
     application="orders-api",status="429"
@@ -176,7 +176,7 @@ sum by (uri) (
 )
 ~~~
 
-Một SLI availability theo định nghĩa ở mục 3:
+Availability error ratio per Section 3:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{
@@ -192,12 +192,12 @@ clamp_min(
 )
 ~~~
 
-Đây là **tỷ lệ lỗi**, không phải availability; availability = **1 − tỷ lệ đó**. **clamp_min** chỉ chống chia cho 0, không biến cửa sổ không có request thành bằng chứng hệ thống khỏe. Với no traffic, cần panel/tín hiệu **no-data** riêng, probe hoặc điều kiện request volume. Không loại **5xx** khỏi mẫu số và không chỉ dùng **200** cho mẫu số nếu API có 201/202/204 thành công.
+This yields **error ratio**, not availability (`availability = 1 - error_ratio`). **`clamp_min`** only prevents division by zero—it does not turn an empty traffic window into proof of health. Handle zero traffic with explicit **no-data** indicators, probes, or volume thresholds. Never drop **`5xx`** from the denominator, and never restrict the denominator to **`200`** when valid APIs return `201/202/204`.
 
-### 5.2. Latency toàn service và theo route
+### 5.2. Service-Wide and Per-Route Latency
 
 ~~~promql
-# p95 latency tính từ histogram bucket đã gộp qua replica.
+# p95 latency computed from histogram buckets merged across replicas.
 histogram_quantile(
   0.95,
   sum by (le, uri) (
@@ -207,7 +207,7 @@ histogram_quantile(
   )
 )
 
-# p99 cho một route cụ thể.
+# p99 for one specific route.
 histogram_quantile(
   0.99,
   sum by (le) (
@@ -219,25 +219,25 @@ histogram_quantile(
 )
 ~~~
 
-Đơn vị ở đây là **giây**, giao diện có thể chuyển sang ms. Query histogram_quantile yêu cầu histogram buckets thực sự được phát; nếu chỉ có **count/sum**, không thể tính p95/p99 chính xác từ trung bình. Histograms có sai số xấp xỉ tùy ranh giới bucket. Chọn bucket quanh mục tiêu SLO (ví dụ **100 ms, 300 ms, 500 ms, 1 s, 2 s**) thay vì giả định các bucket mặc định đủ chi tiết.
+Units are **seconds** (UI panels can format as ms). `histogram_quantile` requires real exported buckets; `count/sum` alone cannot reconstruct p95/p99 from averages. Histograms approximate quantiles based on bucket edges, so configure buckets around SLO targets (e.g., **100 ms, 300 ms, 500 ms, 1 s, 2 s**) rather than assuming defaults have enough resolution.
 
-Nếu cần SLI “tỷ lệ request dưới 500 ms”, dùng bucket **le="0.5"** khi tồn tại và so với tổng count của đúng cùng tập route/status. Các metric client-side/gateway cũng cần so với latency server-side để tìm khoảng thời gian mất ở mạng, TLS, queue hoặc proxy.
+For an SLI like "ratio of requests under 500 ms," divide bucket `le="0.5"` (when exported) by total count over the exact same route/status set. Also compare client-side/gateway latency against server-side latency to spot time lost in networks, TLS, queues, or proxies.
 
-### 5.3. Cách chọn label, rate và phép tổng hợp
+### 5.3. Label Selection, Rates, and Aggregation Rules
 
-- Counter phải dùng **rate()/increase()**, không lấy counter tăng mãi làm “RPS”. Rate của từng series nên được tính **trước khi sum**, để xử lý reset khi pod restart.
-- **uri** phải là **route template** như /v1/orders/{id}; không dùng path thực /v1/orders/8bf... làm label, gây cardinality cao.
-- Khi tính tổng toàn service, không bình quân tỷ lệ 5xx của các pod: dùng **tổng số 5xx / tổng eligible requests** để cân đúng traffic.
-- Không trộn staging và production; chọn **application, environment, cluster/region** rõ ràng.
-- Khi có **scrape gaps**, backend metric và dashboard phải có alert về thiếu telemetry; không coi chuỗi bằng 0 là tình trạng khỏe.
+- Always wrap counters in **`rate()` / `increase()`**—never plot raw cumulative counters as "RPS." Apply `rate()` per series **before `sum()`** so pod restarts reset cleanly.
+- **`uri`** must be a **route template** like `/v1/orders/{id}`, never a raw path like `/v1/orders/8bf...` that explodes cardinality.
+- For service-wide error rates, never average per-pod 5xx ratios: divide **total 5xx by total eligible requests** so pods are weighted by traffic.
+- Never mix staging and production: filter **`application`, `environment`, `cluster/region`** explicitly.
+- Alert on **scrape gaps / missing telemetry** separately so missing data never looks like 0 errors.
 
-Các counter như **orders committed, idempotency replay, outbox pending** nên đặt tên rõ nghĩa với unit, có owner và nguồn commit. Đừng tăng counter “committed” ngay khi DTO qua validation hay JPA save: metric business phải khớp **mốc transaction commit**.
+Business counters like **orders committed, idempotency replays, and outbox pending** need clear units, owners, and commit boundaries. Never increment "committed" right after DTO validation or JPA `save`: business metrics must align with **transaction commit**.
 
-## 6. Instrumentation với Java, Spring Boot và Micrometer
+## 6. Instrumentation with Java, Spring Boot, and Micrometer
 
-**Spring Boot 3 / Spring Framework 6** hỗ trợ Micrometer Observation và Actuator cho HTTP server observations; exporter Prometheus cần dependency tương ứng. Ví dụ Maven/Gradle project có **spring-boot-starter-web, spring-boot-starter-actuator, micrometer-registry-prometheus** (và Spring Security nếu là API được bảo vệ). Nếu dùng trace xuất ra OTLP, bổ sung Micrometer Tracing bridge và exporter tương thích với phiên bản Spring Boot.
+**Spring Boot 3 / Spring Framework 6** integrates Micrometer Observation and Actuator for HTTP server metrics; Prometheus export requires the matching registry dependency (e.g., `spring-boot-starter-web`, `spring-boot-starter-actuator`, `micrometer-registry-prometheus`, plus Spring Security if protected). Add the Micrometer Tracing bridge and OTLP exporter compatible with your Boot version when shipping traces.
 
-### 6.1. Cấu hình endpoint và histogram
+### 6.1. Endpoint and Histogram Configuration
 
 ~~~properties
 spring.application.name=orders-api
@@ -248,13 +248,13 @@ management.metrics.distribution.percentiles-histogram.http.server.requests=true
 management.metrics.distribution.slo.http.server.requests=100ms,300ms,500ms,1s,2s
 ~~~
 
-**Endpoint /actuator/prometheus phải được bảo vệ**: dùng listener/network nội bộ, mTLS hoặc cơ chế xác thực scraper, network policy và rule Spring Security phù hợp; **không xuất public internet** chỉ vì cần Grafana. Kiểm tra endpoint thực tế sau startup vì port/base path có thể được cấu hình khác. Bật histogram gây tăng số series/bucket; giữ những SLI quan trọng, đo chi phí Prometheus trước khi bật mọi metric.
+**Protect `/actuator/prometheus`**: serve it over an internal listener/network with mTLS or scraper authentication, network policies, and Spring Security rules—**never expose it to the public Internet** just for Grafana. Verify actual endpoints after startup since management ports and base paths may differ. Enabling histograms multiplies bucket series; enable selectively on key SLIs and measure Prometheus cost before enabling globally.
 
-Đối với API JWT, **SecurityFilterChain** phải xác thực token và kiểm tra issuer/audience/scope; metrics không thể thay xác thực/phân quyền. Nếu ứng dụng có liveness/readiness, test chính sách expose của actuator riêng, không cho endpoint quản trị nhạy cảm truy cập chung với route khách hàng.
+For JWT-protected APIs, `SecurityFilterChain` must validate signatures, issuer, audience, and scopes—metrics never replace access control. Test liveness/readiness and Prometheus exposure rules separately so sensitive management endpoints never share public customer routes.
 
-### 6.2. Đo kết quả nghiệp vụ sau ranh giới commit
+### 6.2. Recording Business Outcomes Past the Commit Boundary
 
-HTTP auto-instrumentation ghi nhận thời gian và status, nhưng **không biết transaction business nào đã commit**. Một lớp facade bên ngoài transactional service có thể đếm kết quả sau khi service proxy đã trả về:
+HTTP auto-instrumentation records duration and status, yet **cannot tell whether a business transaction committed**. A facade outside the transactional service can record outcomes once the transactional proxy returns:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -266,7 +266,7 @@ record VerifiedActor(String tenantId, String userId) {}
 record CreateOrderRequest(String cartId) {}
 
 interface TransactionalOrderService {
-    // Bean thực thi @Transactional qua Spring proxy; chỉ trả sau commit.
+    // Bean runs @Transactional via Spring proxy; returns only after commit.
     OrderReceipt create(VerifiedActor actor, CreateOrderRequest request);
 }
 
@@ -301,13 +301,13 @@ class OrderCreationTelemetry {
 }
 ~~~
 
-**Điều kiện quan trọng:** interface được implement bằng một **Spring-managed @Transactional bean** và gọi qua proxy; nếu là self-invocation không qua proxy, giả định “trả về sau commit” có thể sai. **returned_after_commit** chỉ nghĩa local service method đã trả sau commit được xác nhận, **không** có nghĩa HTTP response đã tới client hoặc payment đã hoàn thành. **exception** cũng không chứng minh rollback, vì có thể mất kết nối khi commit hoặc lỗi ở callback sau commit; muốn kết luận bền vững cần **operation ID và database reconciliation**.
+**Critical precondition:** the interface must be backed by a **Spring-managed `@Transactional` bean** invoked through its proxy; self-invocation bypassing the proxy breaks the post-commit assumption. **`returned_after_commit`** only proves the local method returned after commit—**not** that the HTTP response reached the client or that downstream payment finished. Likewise, **`exception`** does not guarantee rollback (connections can drop mid-commit or callbacks can fail post-commit); durable conclusions require **operation IDs and database reconciliation**.
 
-Không đặt **tenantId, userId, cartId, raw URI hoặc token** làm tag cho counter/timer: số series sẽ tăng theo số khách hàng, đồng thời tạo rủi ro rò thông tin. Thay bằng các giá trị **operation, outcome, service, region** thuộc tập hữu hạn. Với metrics nghiệp vụ quan trọng, xác định rõ ai tăng counter sau replay idempotent: một lần **logical commit** nên có cách đếm riêng với nhiều **HTTP attempts**.
+Never use **`tenantId`, `userId`, `cartId`, raw URIs, or tokens** as counter/timer tags: series grow per customer and leak data. Stick to bounded **`operation`, `outcome`, `service`, `region`** values. For key business metrics, define how idempotent replays behave so one **logical commit** stays distinct from multiple **HTTP attempts**.
 
-### 6.3. Tracing và logs tương quan đúng cách
+### 6.3. Correlating Traces and Logs Safely
 
-**W3C Trace Context** dùng header **traceparent** để kết nối trace qua gateway và Java HTTP client khi instrumentation được bật. Một trace có thể chỉ ra span DB chậm, queue delay hoặc upstream 503; logging có thể tra theo trace ID/span ID nếu cấu hình correlation. Ví dụ log an toàn:
+**W3C Trace Context** propagates **`traceparent`** across gateways and instrumented Java HTTP clients. Traces expose slow DB spans, queue waits, and upstream 503s; logs correlate via trace/span IDs when wired. Safe log example:
 
 ~~~json
 {
@@ -323,31 +323,31 @@ Không đặt **tenantId, userId, cartId, raw URI hoặc token** làm tag cho co
 }
 ~~~
 
-Đây là ví dụ schema log, **không** tự sinh ra từ ứng dụng nếu chưa cấu hình structured logging và tracing exporter. Không log JSON body chứa thông tin giao hàng/thẻ, mật khẩu, Authorization, Cookie, API key hoặc idempotency key thô. Một **X-Request-Id từ client** có thể giả mạo; nếu dùng, kiểm soát độ dài/ký tự và không coi nó là danh tính đáng tin. Sampling tracing cần có chính sách: request hiếm, lỗi quan trọng và tỷ lệ traffic cao có thể cần chiến lược khác nhau, nhưng **không xem trace sampled là số liệu thống kê đầy đủ** thay metric counter.
+This is a sample log schema—it is **not** emitted automatically without configuring structured logging and tracing exporters. Never log JSON bodies with shipping/card details, passwords, `Authorization`, `Cookie`, API keys, or raw idempotency keys. Client-supplied **`X-Request-Id`** headers can be spoofed; validate length/characters and never treat them as trusted identity. Trace sampling needs explicit policy across rare requests, critical errors, and high traffic—and **never treat sampled traces as complete statistical counts** replacing metric counters.
 
-## 7. Thiết kế cảnh báo: tín hiệu hành động, không phải “biểu đồ đỏ”
+## 7. Designing Alerts: Actionable Signals, Not "Red Charts"
 
-Một cảnh báo phục vụ **người trực** phải thỏa ba điều kiện: có tác động đủ nghiêm trọng để cần hành động **ngay**, có **hướng chẩn đoán/giảm ảnh hưởng** và có **owner chịu trách nhiệm**. Nếu chỉ là dấu hiệu nên điều tra khi rảnh, tạo ticket hoặc ghi dashboard, không đánh thức cả đội lúc nửa đêm.
+An alert that **pages on-call** must satisfy three rules: user impact severe enough to require **immediate** action, **diagnostic/mitigation guidance**, and an **accountable owner**. Issues better investigated later belong in tickets or dashboards rather than waking people at night.
 
-### 7.1. Phân loại cảnh báo và mức ưu tiên
+### 7.1. Alert Classification and Priority
 
-| Điều kiện | Mức phù hợp | Hành động |
+| Condition | Appropriate Tier | Action |
 |---|---|---|
-| Multi-window SLO burn rate rất cao, traffic đủ | **Page** | Xác nhận impact, kích hoạt runbook, giảm ảnh hưởng |
-| Burn rate tăng vừa phải trong nhiều giờ | **Ticket/working hours** hoặc page theo policy | Điều tra dependency/capacity trước khi budget cạn |
-| Synthetic checkout fail ở nhiều vùng | **Page** nếu user journey quan trọng | Kiểm tra gateway, auth, DNS/TLS và backend |
-| p99 tăng trên một route nhưng không vượt SLO | Warning/quan sát | Đo tail latency, tối ưu trước khi ảnh hưởng lớn |
-| Redis/DB pool saturation gần ngưỡng | Warning hoặc page khi có user impact | Admission/retry/capacity; tránh alert flood |
-| Một pod restart đơn lẻ | Thường **không page** nếu HA ổn | Theo dõi, xử lý khi replica mất HA/impact |
-| Quota 429 tăng do chiến dịch hợp lệ | Business/security review | Phân biệt limit policy với capacity overload |
+| High multi-window SLO burn with sufficient traffic | **Page** | Confirm impact, run runbook, mitigate |
+| Moderate sustained burn over several hours | **Ticket / business hours** or page per policy | Investigate dependency/capacity before budget exhausts |
+| Multi-region synthetic checkout failures | **Page** on critical journeys | Check gateway, auth, DNS/TLS, and backends |
+| Rising route p99 without breaching SLO | Warning / observe | Profile tail latency and optimize before user impact |
+| Redis/DB pool approaching saturation | Warning, or page once user-impacting | Tune admission/retries/capacity; avoid alert storms |
+| Single pod restart | Usually **no page** if HA holds | Monitor; act if replicas lose HA or impact users |
+| 429 surge during valid campaign | Business / security review | Separate quota policy from capacity overload |
 
-**Pager fatigue** là lỗi thiết kế: một incident làm 100 pod cùng phát alert không thêm 100 nguyên nhân. Nên **group by service, region, alertname**, deduplicate và route đến owner chính; pod/instance là thông tin chẩn đoán, không nên làm mỗi instance thành một page độc lập. Có policy maintenance/silence có thời hạn và audit, không để silence vô hạn che sự cố thật.
+**Pager fatigue** is a design flaw: one outage across 100 pods must not fire 100 separate pages. **Group by `service`, `region`, and `alertname`**, deduplicate, and route to the primary owner; treat pod/instance names as diagnostic metadata rather than independent pages. Use time-bounded, audited maintenance silences rather than permanent silences that mask real outages.
 
-### 7.2. Multi-window, multi-burn-rate theo SLO
+### 7.2. Multi-Window, Multi-Burn-Rate SLO Alerting
 
-Với SLO 99,9% trên 30 ngày, một cách thiết kế cảnh báo phổ biến là đồng thời nhìn **1 giờ và 5 phút** với burn rate **14,4** để page khi lỗi kéo dài đủ, và **6 giờ + 30 phút** với burn **6** cho tình huống nghiêm trọng nhưng chậm hơn. Các cửa sổ/threshold này là **mẫu khởi đầu cần hiệu chỉnh** theo lưu lượng, tính mùa vụ và chính sách trực, không thay đo tác động thật.
+For a 30-day 99.9% SLO, a common pattern checks both **1-hour and 5-minute** windows at a **14.4×** burn rate to page on sustained fast burns, paired with **6-hour + 30-minute** windows at **6×** burn for slower yet serious degradation. These windows and thresholds are **starting templates to calibrate** against traffic volume, seasonality, and on-call policies—never substitutes for observing real impact.
 
-Ví dụ quy tắc recording và alert trong Prometheus. Chọn cùng nhóm route và status như SLI mục 3; ở production nên quản lý các biểu thức dài bằng rule templates và kiểm tra label consistency:
+Example Prometheus recording and alert rules matching Section 3's route/status population (in production, manage expressions via rule templates and verify label alignment):
 
 ~~~yaml
 groups:
@@ -383,95 +383,95 @@ groups:
           dashboard_url: "https://observability.example.test/d/orders-overview"
 ~~~
 
-**0,0144 = 14,4 × 0,001**, tức ngưỡng error rate **1,44%** theo SLO 99,9%. Điều kiện **0,1 request/s trên cửa sổ 1 giờ** minh họa cổng volume, không phải giá trị mặc định đúng cho mọi hệ thống; nếu traffic thấp nhưng API critical, thêm **synthetic check** và alert no-data thay vì che lỗi. Rule này chỉ tạo **một alert tổng orders-api**; muốn phân theo region, thay tổng hợp thành **sum by(region)** nhất quán cho tất cả recording rule và alert, rồi test hoạt động ghép nhãn.
+**0.0144 = 14.4 × 0.001**, a **1.44%** error rate threshold for a 99.9% SLO. The **0.1 req/s over 1 hour** volume gate is illustrative rather than universal; for critical low-traffic APIs, pair with **synthetic checks** and no-data alerts instead of hiding failures. This rule produces **one service-wide `orders-api` alert**; to alert per region, change aggregations consistently to **`sum by (region)`** across every recording rule and alert and test label matching.
 
-**Vấn đề kỹ thuật cần nhớ:** nếu service chưa có 5xx, series chọn status=5xx có thể chưa tồn tại. Quy tắc minh họa dùng **or vector(0)** cho **numerator tổng không có nhãn**, nhưng denominator vẫn cần eligible traffic. Với rule phân nhóm theo region/route, phải tạo zero theo cùng tập nhãn; đồng thời kiểm tra **scrape gaps/no traffic** riêng. **Không gán mọi scrape gap thành healthy**. Bổ sung selector environment/cluster để không trộn staging vào production.
+**Technical caveat:** if the service has never emitted a 5xx, `status=~"5.."` series do not exist yet. The example uses **`or vector(0)`** for an **unlabeled aggregate numerator**, while still requiring non-zero eligible denominator traffic. When grouping by region or route, zero-fill with **matching denominator labels** rather than an unlabeled vector—and maintain separate **scrape-gap / no-traffic** alerts so missing telemetry is never mislabeled healthy. Add `environment`/`cluster` selectors so staging never mixes with production.
 
-### 7.3. Alert payload và Alertmanager routing
+### 7.3. Alert Payloads and Alertmanager Routing
 
-Alert phải có **severity, owner/team, service, region khi cần, SLO/threshold, thời điểm bắt đầu**, và các annotation **summary, dashboard_url, runbook_url**. Công cụ quản lý sự cố cần có người trực dự phòng/escalation. Cấu hình Alertmanager nên **group, deduplicate, inhibit warning khi critical cùng nguyên nhân và đặt repeat interval hợp lý**; đồng thời không đè mute cho sự cố độc lập. Nếu phân quyền dashboard/runbook yêu cầu SSO, thử liên kết bằng **tài khoản trực thật**, không chỉ trên máy người tạo dashboard.
+Every alert needs **`severity`, `owner`/`team`, `service`, `region` (if applicable), SLO/threshold, `startsAt`**, plus **`summary`, `dashboard_url`, and `runbook_url`** annotations. Incident tooling needs backup escalation. Configure Alertmanager to **group, deduplicate, inhibit warnings when a matching critical fires, and set sensible repeat intervals** without silencing unrelated incidents. If dashboards/runbooks require SSO, test links using a **real on-call account** rather than only the dashboard author's session.
 
-Không nhét **trace ID của một khách hàng, JWT, email hoặc raw URL có token** vào alert gửi qua các hệ thống chat/pager có retention khác nhau. Đặt các link tới trang nội bộ truy cập theo least privilege; mọi link trong ví dụ trên dùng domain **example.test để minh họa**, không phải hệ thống đang được triển khai.
+Never embed **customer trace IDs, JWTs, emails, or token-bearing URLs** inside alerts routed to chat or paging tools with differing retention. Link only to least-privilege internal pages; `example.test` links above are illustrative placeholders.
 
-## 8. Runbook liên kết từ cảnh báo: người trực làm gì?
+## 8. Runbooks Linked from Alerts: What Does On-Call Do?
 
-**Runbook khác tài liệu kiến trúc**: kiến trúc giải thích hệ thống hoạt động thế nào; runbook phải trả lời **khi nào dùng, xác nhận bằng gì, làm gì an toàn và khi nào dừng/escalate**. Nội dung phải tồn tại ở nơi người trực có quyền truy cập ngay khi xảy ra sự cố; liên kết hỏng, trang yêu cầu VPN không dùng được hoặc nội dung chỉ gồm “check logs” làm mất ý nghĩa của alert.
+**Runbooks are not architecture docs**: architecture docs explain how systems work; runbooks answer **when to use this, how to confirm, what safe actions to take, and when to stop or escalate**. Host runbooks where on-call engineers have immediate access during outages—broken links, unreachable VPN-only wikis, or vague advice saying "check logs" defeat the entire alert.
 
-### 8.1. Mẫu runbook cho OrdersHighErrorBudgetBurn
+### 8.1. Sample Runbook for `OrdersHighErrorBudgetBurn`
 
-Tên: **RB-ORDERS-AVAILABILITY** (bản 1.0, owner: đội Orders Platform).
+Title: **RB-ORDERS-AVAILABILITY** (v1.0, owner: Orders Platform team).
 
-Kích hoạt: alert **OrdersHighErrorBudgetBurn** hoặc synthetic order journey thất bại; vùng ảnh hưởng có trong alert. Mục tiêu: **giảm ngay lỗi đối với người dùng, bảo toàn đơn hàng/tiền và kiểm chứng phục hồi**. Liên kết: orders overview dashboard, route drill-down, trace search, deployment history và on-call escalation (được cấu hình trong hệ thống thực, ví dụ domain example.test ở trên).
+Trigger: **`OrdersHighErrorBudgetBurn`** alert or failing synthetic order journey; affected region appears in the alert. Objective: **cut user-facing errors immediately, safeguard orders and funds, and verify recovery**. Links: orders overview dashboard, route drill-down, trace search, deploy history, and on-call escalation (configured in your real environment, illustrated by `example.test` above).
 
-**Bước 1 — Xác minh trong vài phút đầu**
+**Step 1 — Verify in the first few minutes**
 
-- Mở dashboard đúng **time range từ startsAt**, kiểm tra request eligible, số lỗi 5xx, p95/p99 và synthetic probe. Nếu không có traffic hoặc metrics missing, phân biệt **no-data** với outage thật.
-- Xác định **route, region, phiên bản deploy và nhóm khách hàng** bị ảnh hưởng; kiểm tra 401/403, 429 và 503 riêng để tránh gộp chính sách xác thực/limit vào lỗi DB.
-- Lấy **một vài trace mẫu** có quyền truy cập phù hợp; nối với log bằng trace ID, không chụp token hoặc payload khách hàng vào incident channel.
+- Open the dashboard scoped to **`startsAt`**, checking eligible requests, 5xx count, p95/p99, and synthetic probes. If traffic or metrics are absent, separate **no-data** from a live outage.
+- Identify affected **routes, regions, deploy versions, and customer cohorts**; inspect 401/403, 429, and 503 independently so auth or rate-limit policies aren't mistaken for DB faults.
+- Pull **a few sample traces** under authorized access; pivot to logs via trace ID without pasting tokens or customer payloads into incident channels.
 
-**Bước 2 — Chọn nhánh điều tra theo bằng chứng**
+**Step 2 — Pick the investigation branch from evidence**
 
-| Bằng chứng | Nhánh kiểm tra |
+| Evidence | Investigation Branch |
 |---|---|
-| 5xx tăng ngay sau deploy | So canary/previous release, config/feature flag, migration compatibility |
-| DB pool pending tăng, query latency cao | Connection saturation, lock contention, slow query, DB health |
-| Upstream payment 5xx/timeout tăng | Circuit breaker, retry storm, dependency SLA, outbox state |
-| Queue/outbox age tăng nhưng HTTP POST vẫn 201/202 | Job/workflow chưa hoàn tất, consumer lag, poison messages |
-| 429 tăng chỉ ở tenant/route cụ thể | Rate-limit policy, traffic thực, abuse, false positive |
-| Chỉ một region lỗi | Ingress, DNS/TLS, regional dependency, traffic routing |
+| 5xx jumped right after deploy | Compare canary/previous release, config/feature flags, schema compatibility |
+| Rising DB pool pending + high query latency | Connection saturation, lock contention, slow queries, DB health |
+| Rising upstream payment 5xx/timeouts | Circuit breaker, retry storm, dependency SLA, outbox state |
+| Growing queue/outbox age while HTTP POST stays 201/202 | Stalled jobs/workflows, consumer lag, poison messages |
+| 429 surge confined to specific tenant/route | Rate-limit policy, real traffic spike, abuse, false positives |
+| Failures isolated to one region | Ingress, DNS/TLS, regional dependency, traffic routing |
 
-**Bước 3 — Giảm tác động có kiểm soát**
+**Step 3 — Mitigate safely**
 
-- Nếu rollout mới là thủ phạm, **rollback hoặc tắt feature flag** theo quy trình đã được phê duyệt và kiểm tra tương thích schema/traffic; rollback code khi migration không tương thích có thể làm sự cố nặng hơn.
-- Khi downstream quá tải, cân nhắc **admission control, giới hạn retries, bulkhead/circuit breaker** hoặc tạm giảm workload nền; theo dõi độ đầy queue và tránh nhân đôi request tài chính.
-- Nếu thiếu capacity, tăng replica/connections **chỉ sau khi xác định bottleneck thật**; tăng replica API không giúp khi DB đã cạn connection.
-- **Không tắt authorization, idempotency, audit hoặc xóa queue/DB để “xanh biểu đồ”**. Với payment outcome chưa rõ, giữ trạng thái PENDING/UNKNOWN và đối soát thay vì retry cùng lệnh với operation key mới.
+- If a recent rollout caused it, **roll back or toggle the feature flag** via approved procedures after checking schema/traffic compatibility—rolling back code onto an incompatible migration can worsen the outage.
+- When downstreams saturate, apply **admission control, retry caps, bulkheads/circuit breakers**, or pause non-critical background jobs; watch queue limits and avoid duplicating financial requests.
+- For capacity shortfalls, scale replicas or connections **only after identifying the true bottleneck**: adding API replicas worsens a DB connection shortage.
+- **Never turn off authorization, idempotency, or audits, or purge queues/DBs just to "make charts green."** For uncertain payment outcomes, hold `PENDING`/`UNKNOWN` and reconcile rather than retrying the charge under a fresh operation key.
 
-**Bước 4 — Xác nhận phục hồi và đóng incident**
+**Step 4 — Verify recovery and close the incident**
 
-- Quan sát tỷ lệ lỗi, p95/p99, synthetic probe và số request đủ điều kiện **trong nhiều cửa sổ**, không đóng ngay sau một phút 0 lỗi.
-- Kiểm tra **orders committed, idempotency replay, payment pending và outbox backlog** đã về mức chấp nhận được; có thể HTTP khỏe lại trong khi backlog đang mất dữ liệu.
-- Ghi timeline, tác động khách hàng, mitigation, liên kết trace/dashboard và follow-up owner; **postmortem** phải cập nhật alert/runbook khi phát hiện thiếu bước.
+- Observe error rates, p95/p99, synthetic probes, and eligible request volume **across multiple windows**—never close after a single 1-minute clean reading.
+- Verify **orders committed, idempotency replays, payment pending counts, and outbox backlogs** returned to acceptable bounds; HTTP can look healthy while backlogs drop data.
+- Document timeline, customer impact, mitigation, trace/dashboard links, and follow-up owners; **postmortems** must update alerts and runbooks wherever gaps appeared.
 
-Nội dung trên là **mẫu**: khi triển khai thật, cần người trực cụ thể, môi trường, quyền truy cập, dashboard ID và **lệnh rollback được kiểm chứng, có điều kiện an toàn**. Không đưa shell command mang tính phá hủy vào runbook chung nếu chưa có cơ chế review/approval; mọi thao tác thay đổi dữ liệu production phải đi theo runbook chuyên biệt được phê duyệt.
+This is a **template**: production runbooks need named on-call contacts, environments, permissions, dashboard IDs, and **verified rollback commands with safety guards**. Keep destructive shell commands out of general runbooks unless reviewed/approved; production data mutations belong in specialized, approved procedures.
 
-### 8.2. Các runbook cần thiết khác cho REST API
+### 8.2. Other Essential Runbooks for a REST API
 
-| Alert | Runbook nên giải thích | Tại sao không thể dùng chung một kịch bản |
+| Alert | What the Runbook Should Cover | Why One Playbook Cannot Fit All |
 |---|---|---|
-| **OrdersAvailabilityBurn** | 5xx, dependency, rollback, khách bị ảnh hưởng | Ưu tiên HTTP success và correctness |
-| **OrdersLatencyBurn** | Tail latency, DB/pool, queue, SLO threshold | Có thể chậm nhưng vẫn 200; cần phân tích p99 |
-| **OrdersHigh429** | Rate policy, retry storm, fair tenant handling | 429 có thể là giới hạn hợp lệ, không phải lỗi server |
-| **OrdersOutboxLagHigh** | Dispatcher/consumer, DLQ, operation reconciliation | 201/202 không chứng minh completion |
-| **OrdersNoTelemetry** | Scrape target, exporter, network policy, missing metrics | Không có metric không có nghĩa không có lỗi |
-| **OrdersAuthAnomaly** | 401/403 bất thường, IdP/JWKS, abuse và rotation | Không được tắt xác thực để thử sửa latency |
+| **OrdersAvailabilityBurn** | 5xx, dependencies, rollback, affected customers | Prioritizes HTTP success and correctness |
+| **OrdersLatencyBurn** | Tail latency, DB/pools, queues, SLO thresholds | Can stay HTTP 200 while stalling; needs p99 analysis |
+| **OrdersHigh429** | Rate policies, retry storms, fair tenant isolation | 429 may reflect valid limits rather than server faults |
+| **OrdersOutboxLagHigh** | Dispatchers/consumers, DLQs, operation reconciliation | 201/202 does not prove workflow completion |
+| **OrdersNoTelemetry** | Scrape targets, exporters, network policies, missing metrics | Missing metrics do not mean zero errors |
+| **OrdersAuthAnomaly** | Unusual 401/403s, IdP/JWKS, abuse, key rotation | Never disable auth to "fix" errors or latency |
 
-Runbook cho **429** cần nêu cách nhận biết user thực bị chặn nhầm, xác minh quota theo actor/tenant và điều kiện Retry-After; không tự tăng limit toàn cục vì một đối tác gây traffic lớn. Runbook cho **idempotency replay hoặc payment** cần luôn tách **HTTP attempts** khỏi **logical operation**, và không biến việc giảm error-rate thành double charge.
+A **429** runbook must explain how to detect valid users blocked mistakenly, check per-actor/tenant quotas, and inspect `Retry-After`—never blindly raising global limits for one noisy partner. Runbooks for **idempotency replays or payments** must always separate **HTTP attempts** from **logical operations**, ensuring error-rate fixes never cause double charges.
 
-### 8.3. Phiên bản và vòng đời runbook
+### 8.3. Runbook Versioning and Lifecycle
 
-Mỗi runbook có **owner, ngày review, trigger/alert name, phạm vi service, prerequisite, rollback/fallback, escalation, tiêu chí đóng, link dashboard/query**. Khi đổi route, PromQL metric name, deployment hoặc đội trực, cập nhật **dashboard, alert và runbook trong cùng quy trình thay đổi**. Link nên là đường dẫn ổn định có thể redirect khi đổi cấu trúc tài liệu. Kiểm thử quyền truy cập, link nội bộ và tính đúng của panel bằng tài khoản có quyền giống người trực.
+Give each runbook an **owner, review date, trigger/alert name, service scope, prerequisites, rollback/fallback steps, escalation path, closure criteria, and dashboard/query links**. Whenever routes, PromQL metric names, deployments, or on-call rotations change, update **dashboards, alerts, and runbooks in the same change**. Keep URLs stable with redirects if docs move, and verify internal links, access rights, and panel rendering using an on-call role account.
 
-## 9. An toàn, bảo mật và tính đúng của telemetry
+## 9. Telemetry Safety, Security, and Integrity
 
-**Observability pipeline là hệ thống chứa dữ liệu vận hành nhạy cảm**. Mặc dù log/trace không phải response API, chúng có thể để lộ địa chỉ, access token, tài khoản, query parameter, header và thông tin đối tác. Bảo vệ gồm:
+**The observability pipeline stores sensitive operational data.** Even though logs and traces aren't API responses, they can leak addresses, access tokens, accounts, query params, headers, and partner data. Safeguards:
 
-- **Least privilege và retention:** phân quyền theo team/region/tenant, audit truy cập, mã hóa truyền/lưu, TTL và quy trình xóa phù hợp chính sách.
-- **Redaction theo allowlist:** chỉ ghi route template, mã lỗi, duration, trace ID; không log **Authorization, Cookie, Set-Cookie, mật khẩu, PII, signed URL hoặc nội dung body** mặc định.
-- **Cardinality/cost budget:** tránh label theo orderId, tenantId thô, email, requestId, traceId; các giá trị này làm bùng số series, tốn bộ nhớ và có rủi ro rò thông tin.
-- **Trace propagation tin cậy:** không nhận baggage của client làm tenant/role đã xác thực; không gửi trace headers/baggage nhạy cảm sang host không tin cậy.
-- **Telemetry failure:** collector chậm hoặc backend gián đoạn không được chặn luồng checkout do ghi log đồng bộ vô hạn; dùng buffer có giới hạn, backpressure hoặc dropping có đo đếm riêng.
-- **Monitoring authentication:** chênh lệch 401/403 theo release có thể báo bug hoặc tấn công; quan sát tập trung và hạn chế dữ liệu để không xây lại bảng theo dõi người dùng từ telemetry.
+- **Least privilege and retention:** scope access by team/region/tenant, audit reads, encrypt in transit and at rest, and enforce TTLs and deletion rules per policy.
+- **Allowlist redaction:** record route templates, error codes, durations, and trace IDs; never log **`Authorization`, `Cookie`, `Set-Cookie`, passwords, PII, signed URLs, or full bodies** by default.
+- **Cardinality and cost budgets:** keep `orderId`, raw `tenantId`, emails, `requestId`, and `traceId` out of metric labels to prevent series explosion, memory exhaustion, and leaks.
+- **Trusted trace propagation:** never treat client-supplied baggage as verified tenant/role claims; never forward sensitive trace headers or baggage to untrusted hosts.
+- **Telemetry resilience:** slow collectors or backend outages must never stall checkout via unbounded synchronous log writes; use bounded buffers, backpressure, or metered drops.
+- **Monitoring authentication:** release-correlated 401/403 shifts can indicate bugs or attacks; monitor centrally while minimizing data so telemetry does not become a shadow user-tracking database.
 
-**Một alert sai cũng tạo rủi ro vận hành:** dashboard quá đẹp nhưng dữ liệu thiếu exporter, query gộp staging vào production, hay tỷ lệ lỗi bị kéo xuống do scrape health check có thể dẫn tới quyết định “hệ thống ổn” sai. Cần test tính toàn vẹn của **định nghĩa SLI**, kiểm tra no-data và đối chiếu với synthetic probes, không chỉ test rằng Prometheus trả HTTP 200.
+**Broken alerts create operational risk too:** clean dashboards missing an exporter, queries mixing staging into production, or error ratios diluted by health-check scrapes falsely report "system healthy." Test **SLI definition integrity**, no-data handling, and alignment against synthetic probes—not merely that Prometheus returns HTTP 200.
 
-## 10. Kiểm thử metrics, alerts và runbook
+## 10. Testing Metrics, Alerts, and Runbooks
 
-Dashboard/alert cũng là **phần mềm có hợp đồng** và cần test. Không nên đợi outage production đầu tiên mới phát hiện quy tắc PromQL chọn nhầm label, burn threshold sai, đường dẫn runbook lỗi hoặc người trực không có quyền đọc log.
+Dashboards and alerts are **contract-backed software** requiring tests. Do not wait for the first production outage to discover a PromQL label mismatch, wrong burn threshold, broken runbook URL, or missing on-call log permissions.
 
-### 10.1. Test metric ở ranh giới Java/Spring
+### 10.1. Testing Metrics at the Java/Spring Boundary
 
-Ví dụ JUnit 5 + **SimpleMeterRegistry** kiểm tra facade ở mục 6 phát bộ đếm đúng khi service trả về. Test dùng fake synchronous service, không cần database:
+JUnit 5 + **`SimpleMeterRegistry`** test confirming Section 6's facade emits the right counters when the service returns (using a fake synchronous service, no DB required):
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -500,26 +500,26 @@ class OrderCreationTelemetryTest {
 }
 ~~~
 
-**Giới hạn test này:** fake không thật sự commit, nên nó chỉ chứng minh **cách tăng metric khi service trả bình thường**. Test tích hợp cần một **Spring proxied @Transactional service + PostgreSQL/Testcontainers**: ghi thành công thì metric commit tăng sau khi transaction hoàn tất; cố tình làm unique constraint fail ở commit thì không tăng metric đó. Kiểm tra lỗi trong lúc commit bất định không bị gắn nhầm **rollback chắc chắn**; có operation record/reconciliation riêng. Test HTTP với **MockMvc** kiểm tra GET/POST/401/403/409/429/500 thực tế, và scraper lấy được metric có đúng route template/status.
+**Test limitation:** the fake never commits, so this proves only **metric increments on normal service return**. Integration tests need a **Spring-proxied `@Transactional` service + PostgreSQL/Testcontainers**: successful writes increment the commit counter post-commit, while forced unique-constraint failures at commit do not. Verify indeterminate commit failures aren't falsely marked **definite rollback**, backed by operation records/reconciliation. Run **`MockMvc`** HTTP tests over real `GET/POST/401/403/409/429/500` flows and confirm the scraper receives accurate route templates and statuses.
 
-### 10.2. Test Prometheus rule và điều kiện không có dữ liệu
+### 10.2. Testing Prometheus Rules and Missing-Data Conditions
 
-Đặt Prometheus alerting/recording rules trong version control cùng dashboard/runbook; dùng **promtool check rules** để bắt syntax/schema và **promtool test rules** với synthetic time series để kiểm tra logic. Cần bao phủ:
+Version-control Prometheus alerting and recording rules alongside dashboards and runbooks; run **`promtool check rules`** for syntax/schema checks and **`promtool test rules`** with synthetic series for logic checks. Cover:
 
-| Dữ liệu giả lập | Mong đợi |
+| Synthetic Input | Expected Behavior |
 |---|---|
-| Lưu lượng ổn định, 5xx thấp hơn SLO | Không page |
-| 5xx cao liên tục quá 1 giờ và 5 phút | Alert burn rate được kích hoạt theo evaluation/for |
-| Một spike 30 giây rồi hồi phục | Không page do đã áp cửa sổ/for |
-| 1 request và 1 lỗi trong 1 giờ | Không bắn page do cổng volume; probe bảo vệ low traffic |
-| 429 tăng nhưng 5xx không tăng | Alert **rate limiting riêng**, không page availability một cách sai |
-| Không có 5xx series nhưng 2xx vẫn đều | Error-rate panel phải hiển thị 0 hoặc trạng thái được định nghĩa, không mất một cách khó hiểu |
-| Scrape target biến mất | Alert **missing telemetry/no-data**, không báo healthy giả |
-| Pod restart / counter reset | Rate không có spike giả do trừ counter thủ công |
-| Nhiều region có traffic khác nhau | Tỷ lệ tổng hợp tính từ sum counters, không bình quân tỷ lệ |
-| Có lỗi sau deploy, link mở sai time range | Test deep link, time range và rollout annotation |
+| Steady traffic, 5xx below SLO | No page |
+| Sustained high 5xx past 1 hour and 5 minutes | Burn-rate alert fires per evaluation/`for` |
+| 30-second spike that recovers | No page thanks to multi-window / `for` |
+| 1 request with 1 error in 1 hour | Volume gate prevents page; probes guard low traffic |
+| Rising 429 with flat 5xx | **Dedicated rate-limit** alert fires, not availability page |
+| Missing 5xx series while 2xx remains steady | Error-rate panel shows 0 or defined state rather than disappearing |
+| Scrape target vanishes | **Missing-telemetry / no-data** alert fires instead of fake green |
+| Pod restart / counter reset | Rate shows no artificial spike from manual counter subtraction |
+| Uneven traffic across regions | Aggregate ratio sums counters rather than averaging ratios |
+| Post-deploy error with wrong link time range | Deep-link, time-range, and rollout-annotation tests catch it |
 
-Để xử lý trường hợp **5xx counter hoàn toàn chưa tồn tại**, recording rule có thể dùng biểu thức numerator tạo zero-valued series khi thiếu, với điều kiện vẫn yêu cầu **eligible traffic denominator hiện hữu**. Ví dụ với **một series tổng hợp không có labels**:
+When **no 5xx counter exists yet**, recording rules can zero-fill missing numerators while still requiring **existing eligible traffic in the denominator**. For a **single unlabeled service aggregate**:
 
 ~~~promql
 (sum(rate(http_server_requests_seconds_count{
@@ -534,48 +534,48 @@ clamp_min(
 )
 ~~~
 
-**or vector(0)** ở đây chỉ phù hợp cho aggregate toàn service không có labels. Khi group theo region/route, phải tạo zero series với **nhãn giống denominator** (thay vì vector không nhãn); đồng thời có alert về target down để tránh che thiếu dữ liệu thật. Tránh viết một PromQL “có số 0” rồi cho rằng toàn hệ thống chắc chắn khỏe khi exporter mất.
+**`or vector(0)`** here works only for an unlabeled aggregate. When grouping by region or route, zero-fill with **labels matching the denominator** instead of an unlabeled vector—and pair with target-down alerts so missing exporters aren't masked. Never assume a PromQL query returning `0` proves health when the exporter is down.
 
-### 10.3. Drill game day và xác minh runbook_url
+### 10.3. Game-Day Drills and Verifying `runbook_url`
 
-Trong môi trường test/staging, thử **inject 5xx hoặc latency có kiểm soát**, tăng DB pool wait qua mock dependency và ngừng exporter. Quy trình:
+In test/staging, **inject controlled 5xx or latency**, induce DB pool waits via a mock dependency, and shut down an exporter:
 
-1. Ghi thời gian bắt đầu fault, lượng traffic test và phiên bản deploy.
-2. Xác nhận alert đúng severity/owner, grouping và thời gian kỳ vọng; **không gửi page production** từ thử nghiệm staging.
-3. Mở runbook từ **runbook_url trong alert thực tế** bằng tài khoản có quyền giống on-call; kiểm tra dashboard đúng thời gian/route.
-4. Theo các bước runbook, chọn nhánh từ metric tới trace/log, xác nhận mitigation có thể thực hiện và có cơ chế rollback/reversal.
-5. Gỡ fault, đo alert resolve, SLO phục hồi, backlog được xử lý và ghi lại runbook gaps.
+1. Record fault start time, test traffic rate, and deploy version.
+2. Verify alerts fire with the right severity, owner, grouping, and timing—**never send staging drills to production pagers**.
+3. Open the runbook directly via **`runbook_url` in the fired alert** using an on-call-equivalent account; verify the dashboard opens to the right time range and route.
+4. Follow runbook branches from metrics to traces/logs, verifying mitigation and rollback/reversal paths work.
+5. Clear the fault, confirm alerts resolve, SLOs recover, and backlogs drain, then record any runbook gaps.
 
-**Synthetic probe** phải có dữ liệu test riêng, tài khoản ít quyền, request có idempotency/cleanup và chi phí giới hạn. Không tạo đơn mua hàng/thanh toán thật theo chu kỳ chỉ để lấy synthetic success. Nếu job/report được dùng làm probe, kiểm tra **cả create + poll completion**, thay vì coi 202 là thành công cuối cùng.
+**Synthetic probes** must use dedicated test data, least-privilege accounts, idempotency/cleanup, and bounded cost—never place real live purchases/payments on a cron just for probe checks. For async job/report probes, test **both creation and polling completion** rather than equating `202` with success.
 
-## 11. Bài tập: dashboard và cảnh báo cho API đặt hàng
+## 11. Exercise: Dashboards and Alerts for the Orders API
 
-Một hệ thống có **Orders API** chạy bốn replica, PostgreSQL, Redis và Payment API. SLO request availability **99,9% trong 30 ngày**, SLO latency là **95% request POST /v1/orders dưới 500 ms**, và outbox event phải được dispatch trong **2 phút**. Tại thời điểm triển khai mới, tỷ lệ 5xx của POST tăng, đồng thời job payment bắt đầu chậm dù GET /v1/orders vẫn hoạt động.
+An **Orders API** runs four replicas with PostgreSQL, Redis, and Payment API. Request availability SLO is **99.9% over 30 days**, latency SLO is **95% of `POST /v1/orders` under 500 ms**, and outbox events must dispatch within **2 minutes**. During a new deployment, POST 5xx spikes while payment jobs stall—yet `GET /v1/orders` keeps working.
 
-Hãy xây dựng một thiết kế có thể review được:
+Produce a reviewable design covering:
 
-1. **Định nghĩa SLI**: numerator/denominator cho availability, latency và async completion; xử lý 401/403/429 và low traffic.
-2. **Dashboard 2 tầng**: chọn ít nhất sáu panel overview và bốn panel drill-down, ghi unit, window, route/status dimensions, owner và deep link.
-3. **PromQL**: RPS theo route, 5xx ratio, p95 từ histogram, 429 riêng, pool pending và backlog/oldest outbox age theo metric có sẵn trong hệ thống.
-4. **Alert**: multi-window burn rate dựa trên 99,9% SLO, no-telemetry và outbox lag; chỉ rõ severity, grouping và cách tránh page storm.
-5. **Runbook**: trigger, xác minh ảnh hưởng, kiểm tra thay đổi gần nhất, hướng mitigation an toàn, tiêu chí đóng và escalation.
-6. **Java/Spring**: chỉ rõ vị trí tăng metric order commit và trạng thái payment, không log credential/PII hoặc dùng orderId làm metric label.
-7. **Test**: rule testing, HTTP integration, một game day 5xx, một lần scrape outage, cùng test mở dashboard/runbook bằng vai trò trực.
+1. **SLI definitions:** numerator/denominator for availability, latency, and async completion; handling 401/403/429 and low traffic.
+2. **Two-tier dashboard:** at least six overview panels and four drill-down panels with units, windows, route/status dimensions, owner, and deep links.
+3. **PromQL:** RPS by route, 5xx ratio, p95 from histograms, isolated 429s, pool pending, and outbox backlog/oldest age using system metrics.
+4. **Alerts:** multi-window burn rate for the 99.9% SLO, no-telemetry, and outbox lag—specifying severity, grouping, and page-storm prevention.
+5. **Runbook:** trigger, impact check, recent-change check, safe mitigation, closure criteria, and escalation.
+6. **Java/Spring:** where to record order-commit and payment-state metrics without logging credentials/PII or putting `orderId` into metric tags.
+7. **Testing:** rule tests, HTTP integration, a 5xx game day, a scrape outage drill, plus verifying dashboard/runbook links under on-call permissions.
 
-**Gợi ý:** một HTTP **201** chỉ xác nhận resource order được tạo theo contract, không có nghĩa payment hoàn tất. Alert về outbox lag phải phân biệt với API 5xx. Nếu tỷ lệ lỗi cao trong 5 phút nhưng 1 giờ chưa đủ burn, cảnh báo multi-window có thể chưa page; synthetic check cho checkout critical có thể phát hiện sớm tình huống traffic thấp. Mọi mitigation cần giữ idempotency, quyền truy cập và khả năng đối soát payment.
+*Hints:* HTTP **`201`** only confirms the order resource was created per contract, not that payment finished. Outbox lag alerts must stay distinct from API 5xx. If 5-minute errors spike while 1-hour burn is still low, multi-window alerts may intentionally hold off paging; critical checkout synthetics catch low-traffic issues sooner. Every mitigation must preserve idempotency, access control, and payment reconciliation.
 
-## 12. Checklist và tham khảo
+## 12. Checklist and References
 
-- [ ] Mỗi SLI có **numerator/denominator/window**, loại trừ status có lý do và owner rõ ràng.
-- [ ] Dashboard cho thấy **traffic, 5xx, latency, budget, 429, business outcome và dependency saturation**.
-- [ ] Metric dùng **route template**, label cardinality có hạn; histogram bucket đủ cho latency SLO.
-- [ ] PromQL dùng rate trước sum, gộp bucket đúng, không bình quân per-pod p95/tỷ lệ lỗi.
-- [ ] Alert có **severity, owner, low-volume/no-data policy, grouping, runbook_url, dashboard_url**.
-- [ ] Runbook có trigger, kiểm chứng, nhánh nguyên nhân, mitigation an toàn, điều kiện đóng/escalate.
-- [ ] Trace/log liên kết được nhưng **không lộ JWT, Cookie, PII hoặc idempotency key**.
-- [ ] Scrape endpoint bảo mật, telemetry có retention, least privilege và cost/cardinality budget.
-- [ ] Có rule tests, HTTP/DB integration tests, game day và định kỳ kiểm tra deep link/quyền người trực.
+- [ ] Every SLI defines **numerator, denominator, window**, justified status exclusions, and an explicit owner.
+- [ ] Dashboards show **traffic, 5xx, latency, budget, 429s, business outcomes, and dependency saturation**.
+- [ ] Metrics use **route templates** with bounded label cardinality and histogram buckets aligned to latency SLOs.
+- [ ] PromQL applies `rate()` before `sum()`, sums buckets properly, and never averages per-pod p95s or error ratios.
+- [ ] Alerts include **severity, owner, low-volume/no-data handling, grouping, `runbook_url`, and `dashboard_url`**.
+- [ ] Runbooks document triggers, verification, causal branches, safe mitigations, closure criteria, and escalation.
+- [ ] Traces and logs correlate cleanly while **excluding JWTs, Cookies, PII, and raw idempotency keys**.
+- [ ] Scrape endpoints are secured; telemetry has retention, least privilege, and cost/cardinality budgets.
+- [ ] Rule tests, HTTP/DB integration tests, game days, and periodic link/permission checks for on-call roles are in place.
 
-Tham khảo: **Spring Boot Actuator và Metrics**, https://docs.spring.io/spring-boot/reference/actuator/metrics.html; **Spring Boot Tracing**, https://docs.spring.io/spring-boot/reference/actuator/tracing.html; **Micrometer**, https://docs.micrometer.io/micrometer/reference/; **Prometheus Querying**, https://prometheus.io/docs/prometheus/latest/querying/basics/; **Prometheus Alerting Rules**, https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/; **Prometheus promtool**, https://prometheus.io/docs/prometheus/latest/command-line/promtool/; **Google SRE Workbook – Alerting on SLOs**, https://sre.google/workbook/alerting-on-slos/; **OpenTelemetry Trace Context**, https://www.w3.org/TR/trace-context/; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html.
+References: **Spring Boot Actuator & Metrics**, https://docs.spring.io/spring-boot/reference/actuator/metrics.html; **Spring Boot Tracing**, https://docs.spring.io/spring-boot/reference/actuator/tracing.html; **Micrometer**, https://docs.micrometer.io/micrometer/reference/; **Prometheus Querying**, https://prometheus.io/docs/prometheus/latest/querying/basics/; **Prometheus Alerting Rules**, https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/; **Prometheus promtool**, https://prometheus.io/docs/prometheus/latest/command-line/promtool/; **Google SRE Workbook – Alerting on SLOs**, https://sre.google/workbook/alerting-on-slos/; **OpenTelemetry Trace Context**, https://www.w3.org/TR/trace-context/; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html.
 
-**Kết luận:** Một hệ quan sát REST API hiệu quả nối chuỗi **tác động người dùng → SLI/SLO → dashboard → alert đúng mức → runbook → bằng chứng phục hồi**. Dashboard chỉ có giá trị khi giúp đưa ra quyết định; alert chỉ đáng đánh thức người trực khi có việc họ có thể làm. Metrics, logs và traces cần phản ánh đúng **HTTP semantics, trạng thái commit, tác động nghiệp vụ và quyền riêng tư**, đồng thời phải được kiểm thử như chính API.
+**Conclusion:** Effective REST API observability links the chain **user impact → SLI/SLO → dashboard → proportionate alert → runbook → verified recovery**. Dashboards matter only when they inform decisions; alerts warrant paging only when responders can take action. Metrics, logs, and traces must faithfully reflect **HTTP semantics, commit state, business impact, and privacy**—and be tested just like the API itself.

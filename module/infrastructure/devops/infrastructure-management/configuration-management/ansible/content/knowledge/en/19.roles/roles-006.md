@@ -1,21 +1,21 @@
-# Quản lý phạm vi biến và tùy chọn `public` theo phiên bản
+# Managing Variable Scope and the `public` Option by Version
 
-## 1. Vì sao cần kiểm soát phạm vi biến của role?
+## 1. Why Control Role Variable Scope?
 
-Trong lộ trình `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, Ansible được dùng để tự động hóa cấu hình hạ tầng qua inventory, kết nối đến máy đích, playbook, module, biến và biểu thức Jinja2. Khi hệ thống lớn lên, ta đóng gói tác vụ thành **roles** để áp dụng cùng quy trình cho nhiều máy. Vấn đề xuất hiện khi một role định nghĩa biến trùng tên với play hoặc role khác: cấu hình có thể bị ghi đè, thay đổi theo thứ tự nạp role, hoặc hoạt động khác sau khi nâng cấp `ansible-core`.
+In the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` track, Ansible is used to automate infrastructure configuration through inventory, target host connections, playbooks, modules, variables, and Jinja2 expressions. As systems grow, tasks are packaged into **roles** to apply the same workflow across many hosts. Problems arise when a role defines a variable name that collides with a play or another role: configuration may be silently overridden, change depending on role load order, or behave differently after upgrading `ansible-core`.
 
-Ví dụ, hai roles `web_server` và `reverse_proxy` đều đặt biến `listen_port`. Nếu giá trị trong `vars/main.yml` của một role được đưa ra phạm vi play, tác vụ ở nơi khác có thể đọc giá trị ngoài dự kiến. Việc tách biến theo phạm vi, chọn cách nạp role và hiểu tùy chọn `public` giúp playbook dễ dự đoán, tái sử dụng và kiểm tra trước khi triển khai lên nhiều máy.
+For example, two roles `web_server` and `reverse_proxy` both define a `listen_port` variable. If the value in one role's `vars/main.yml` is exposed to play scope, tasks elsewhere may read an unexpected value. Separating variables by scope, choosing the right role-loading mechanism, and understanding the `public` option make playbooks predictable, reusable, and testable before rolling out across multiple hosts.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt biến mặc định của role, biến nội bộ, biến truyền vào role và biến thuộc play/host.
-- Giải thích cách `roles:`, `ansible.builtin.import_role` và `ansible.builtin.include_role` công bố biến, kể cả khác biệt **thời điểm** biến bắt đầu khả dụng.
-- Chọn `public: true` hoặc `public: false` đúng với phiên bản `ansible-core`, đồng thời kiểm tra ảnh hưởng của `private_role_vars`.
-- Thiết kế giao diện biến rõ ràng giữa các roles, phát hiện xung đột biến và xác minh thay đổi bằng `--syntax-check`, `--check`, `--diff`.
+- Distinguish role default variables, internal role variables, variables passed into a role, and play/host variables.
+- Explain how `roles:`, `ansible.builtin.import_role`, and `ansible.builtin.include_role` expose variables, including differences in **when** variables become available.
+- Choose `public: true` or `public: false` appropriately for your `ansible-core` version, and verify the impact of `private_role_vars`.
+- Design clear variable interfaces between roles, detect variable conflicts, and verify changes using `--syntax-check`, `--check`, and `--diff`.
 
-## 2. Biến trong role nằm ở đâu?
+## 2. Where Do Variables Live Inside a Role?
 
-Một role minh họa có cấu trúc:
+Consider an illustrative role with the following structure:
 
 ```text
 roles/
@@ -55,47 +55,47 @@ demo_config_path: /etc/demo-web/app.conf
       config={{ demo_config_path }}
 ```
 
-Trong role trên:
+In this role:
 
-| Nguồn biến | Ý nghĩa | Cách sử dụng nên ưu tiên |
+| Variable Source | Meaning | Recommended Usage |
 | --- | --- | --- |
-| `defaults/main.yml` | Giá trị mặc định của role, có độ ưu tiên thấp | Đặt các tham số để inventory, play hoặc lời gọi role dễ ghi đè, như cổng dịch vụ |
-| `vars/main.yml` | Biến của role có độ ưu tiên cao hơn phần lớn biến inventory/play | Đặt giá trị ít thay đổi và mang tính triển khai nội bộ; tránh đặt tham số cần được tùy chỉnh thường xuyên |
-| `vars:` tại play hoặc lời gọi role | Giá trị do nơi sử dụng role cung cấp | Truyền đầu vào có chủ đích, ví dụ `demo_http_port: 9090` |
-| `group_vars/`, `host_vars/`, inventory | Biến gắn với nhóm máy hoặc máy cụ thể | Chứa cấu hình khác nhau giữa môi trường, cụm máy và host |
-| `register`, `set_fact` | Giá trị được tạo khi thực thi tác vụ, gắn với host | Dùng cho kết quả thực thi; **không** coi đây là biến được cách ly bởi `public: false` |
+| `defaults/main.yml` | Role default values, with low precedence | Place parameters meant to be easily overridden by inventory, play, or role calls, such as service ports |
+| `vars/main.yml` | Role variables with higher precedence than most inventory/play variables | Place internal implementation values that rarely change; avoid putting regularly customized parameters here |
+| `vars:` on a play or role invocation | Values supplied by the role consumer | Pass explicit inputs, such as `demo_http_port: 9090` |
+| `group_vars/`, `host_vars/`, inventory | Variables bound to host groups or specific hosts | Hold configurations that vary by environment, cluster, or host |
+| `register`, `set_fact` | Values produced during task execution, bound to the host | Use for execution results; do **not** assume these are isolated by `public: false` |
 
-**Hai câu hỏi khác nhau cần được tách biệt:**
+**Two separate questions must be kept distinct:**
 
-1. *Role có đọc được biến không?* Các tác vụ bên trong `demo_scope` đọc được `demo_http_port` và `demo_config_path` của chính role, kể cả khi role được nạp với `public: false`.
-2. *Tác vụ bên ngoài role có đọc được các biến đó không?* Điều này phụ thuộc cách gọi role, `public`, cấu hình Ansible, phiên bản và các nguồn biến khác trong play.
+1. *Can the role read the variables?* Tasks inside `demo_scope` can read `demo_http_port` and `demo_config_path` from the role itself, even when the role is loaded with `public: false`.
+2. *Can tasks outside the role read those variables?* That depends on how the role is called, `public`, Ansible configuration, version, and other variable sources in the play.
 
-`public` điều khiển **việc công bố biến từ `defaults/` và `vars/` của role ra phạm vi play**. Nó không tạo một sandbox và cũng không thay đổi thứ tự ưu tiên biến của Ansible.
+`public` controls **whether variables from the role's `defaults/` and `vars/` are exposed to play scope**. It does not create a sandbox, nor does it alter Ansible's variable precedence order.
 
-## 3. Ba cách gọi role và thời điểm công bố biến
+## 3. Three Ways to Call a Role and When Variables Are Exposed
 
-| Cách gọi | Cách tải role | Thời điểm có thể công bố `defaults/` và `vars/` ra play | Hành vi mặc định cần nhớ |
+| Invocation Method | How the Role Is Loaded | When `defaults/` and `vars/` Can Be Exposed to the Play | Default Behavior to Remember |
 | --- | --- | --- | --- |
-| `roles:` ở cấp play | Tĩnh, xử lý khi phân tích playbook | Ngay khi phân tích playbook nếu cấu hình cho phép công bố | Chịu ảnh hưởng của `DEFAULT_PRIVATE_ROLE_VARS`; thứ tự chạy của role đứng trước phần `tasks:` |
-| `ansible.builtin.import_role` | Tĩnh, được mở rộng khi phân tích playbook | Khi phân tích playbook; có thể thấy **trước cả vị trí câu lệnh import** | Từ `ansible-core 2.17` có thể đặt `public`; mặc định phụ thuộc `DEFAULT_PRIVATE_ROLE_VARS` |
-| `ansible.builtin.include_role` | Động, được nạp khi đến tác vụ | **Sau khi** tác vụ include thực sự chạy, nếu `public: true` | `public: false` theo mặc định; chỉ các tác vụ phía sau mới hưởng biến vừa được công bố |
+| `roles:` at play level | Static, processed during playbook parsing | Immediately during playbook parsing if configuration permits exposure | Governed by `DEFAULT_PRIVATE_ROLE_VARS`; role tasks run before the play's `tasks:` section |
+| `ansible.builtin.import_role` | Static, expanded during playbook parsing | During playbook parsing; may be visible **even before the import statement's position** | Since `ansible-core 2.17`, `public` can be set; default depends on `DEFAULT_PRIVATE_ROLE_VARS` |
+| `ansible.builtin.include_role` | Dynamic, loaded when execution reaches the task | **After** the include task actually executes, if `public: true` | `public: false` by default; only subsequent tasks see the newly exposed variables |
 
-Điểm dễ nhầm: **thứ tự thực thi không đồng nghĩa thời điểm biến được nạp**. Với `import_role`, các tác vụ role vẫn chạy tại vị trí import, nhưng biến công bố của role có thể được nhìn thấy từ những tác vụ xuất hiện trước import trong cùng play. Với `include_role`, chỉ khi tác vụ include chạy thì biến được công bố mới xuất hiện ở các tác vụ sau.
+A common point of confusion: **execution order is not the same as when variables are loaded**. With `import_role`, the role's tasks still run at the import position, yet exposed role variables can be visible to tasks appearing before the import in the same play. With `include_role`, exposed variables appear for subsequent tasks only after the include task executes.
 
-### Các mốc phiên bản cần ghi nhớ
+### Version Milestones to Remember
 
-| Phiên bản | Thay đổi quan trọng | Hệ quả khi bảo trì |
+| Version | Key Change | Maintenance Impact |
 | --- | --- | --- |
-| Ansible 2.7 | `include_role` có tùy chọn `public`, mặc định `false` | Có thể công bố `defaults/` và `vars/` cho những tác vụ phía sau một lời gọi động |
-| Trước `ansible-core 2.15` | `vars:` truyền trực tiếp cho một mục trong danh sách `roles:` có thể bị đưa vào phạm vi play, kể cả trước và sau role, tùy cấu hình | Playbook cũ có thể vô tình dựa vào biến truyền cho role như một biến dùng chung |
-| Từ `ansible-core 2.15` | `vars:` của từng mục `roles:` không còn tự rò rỉ ra play theo cách cũ | Khi nâng cấp, các tác vụ bên ngoài role không nên phụ thuộc vào tham số chỉ truyền cho role đó |
-| Từ `ansible-core 2.17` | `import_role` bổ sung tùy chọn `public`; mặc định theo `DEFAULT_PRIVATE_ROLE_VARS` | Có thể đặt `public: true/false` ngay tại mỗi lần import, độc lập với cấu hình mặc định |
+| Ansible 2.7 | `include_role` added the `public` option, defaulting to `false` | Allows exposing `defaults/` and `vars/` to tasks following a dynamic call |
+| Prior to `ansible-core 2.15` | `vars:` passed directly to an item in `roles:` could be promoted to play scope, both before and after the role depending on configuration | Older playbooks may have inadvertently relied on role-level parameters as shared play variables |
+| From `ansible-core 2.15` | `vars:` on individual `roles:` items no longer leaks into the play in the legacy manner | When upgrading, tasks outside a role should not rely on parameters passed solely to that role |
+| From `ansible-core 2.17` | `import_role` added the `public` option; defaults to `DEFAULT_PRIVATE_ROLE_VARS` | Allows setting `public: true/false` per import, independent of the global default |
 
-**Lưu ý:** Mốc 2.15 nói về **`vars:` gắn với một mục `roles:`**, không có nghĩa tất cả giá trị trong `defaults/main.yml` và `vars/main.yml` đều trở thành riêng tư. Đó là hai cơ chế khác nhau. Ở phiên bản cũ hơn 2.17, không thêm `public` vào `import_role` vì tham số này chưa được hỗ trợ; hãy dùng cấu hình `private_role_vars` hoặc thay đổi cách tổ chức biến sau khi kiểm tra phiên bản.
+**Note:** The 2.15 milestone refers to **`vars:` attached to an entry under `roles:`**; it does not mean all values in `defaults/main.yml` and `vars/main.yml` became private. Those are two separate mechanisms. On versions older than 2.17, do not add `public` to `import_role` as that parameter is unsupported; use `private_role_vars` configuration or reorganize variables after checking your version.
 
-## 4. Thí nghiệm 1: `include_role` với `public: false` và `public: true`
+## 4. Experiment 1: `include_role` with `public: false` and `public: true`
 
-Giữ nguyên role `demo_scope` ở mục 2. Tạo playbook thử nghiệm `probe_include.yml`:
+Keep the `demo_scope` role from section 2. Create a test playbook `probe_include.yml`:
 
 ```yaml
 ---
@@ -127,27 +127,27 @@ Giữ nguyên role `demo_scope` ở mục 2. Tạo playbook thử nghiệm `prob
         msg: "{{ demo_config_path | default('CHUA_CO') }}"
 ```
 
-Chạy trên máy điều khiển đã cài Ansible (không cần SSH đến máy khác):
+Run on a control node with Ansible installed (no SSH to another host required):
 
 ```bash
 ansible-playbook -i 'localhost,' -c local probe_include.yml
 ```
 
-**Kết quả kỳ vọng** khi không có nguồn nào khác định nghĩa `demo_config_path`:
+**Expected output** when no other source defines `demo_config_path`:
 
-| Tác vụ `debug` | Nội dung nhận được | Giải thích |
+| `debug` Task | Output Received | Explanation |
 | --- | --- | --- |
-| Trước include | `CHUA_CO` | Role chưa được nạp động |
-| Sau `public: false` | `CHUA_CO` | Role vẫn dùng được biến bên trong nhưng không công bố ra play |
-| Sau `public: true` | `/etc/demo-web/app.conf` | Biến từ `vars/main.yml` được công bố kể từ lúc include chạy |
+| Before include | `CHUA_CO` | Role has not been dynamically loaded yet |
+| After private include (`public: false`) | `CHUA_CO` | Role can still use its own variables internally without exposing them to the play |
+| After public include (`public: true`) | `/etc/demo-web/app.conf` | Variables from `vars/main.yml` are exposed starting when the include runs |
 
-Nếu bỏ `public` khỏi `include_role`, mặc định của tham số này là `false`. Nếu thêm `when: false` làm tác vụ include bị bỏ qua, `public: true` cũng không khiến biến xuất hiện: role chưa thực sự được include.
+If `public` is omitted from `include_role`, its default value is `false`. If `when: false` skips the include task, even `public: true` will not make the variables appear because the role was never actually included.
 
-Thí nghiệm cố ý dùng bộ lọc Jinja2 `default('CHUA_CO')` để quan sát biến chưa xác định mà không làm playbook thất bại với lỗi “undefined variable”.
+This experiment intentionally uses the Jinja2 `default('CHUA_CO')` filter to observe undefined variables without failing the playbook with an "undefined variable" error.
 
-## 5. Thí nghiệm 2: `import_role` công bố biến từ lúc phân tích playbook
+## 5. Experiment 2: `import_role` Exposes Variables at Playbook Parse Time
 
-Trên **`ansible-core 2.17` trở lên**, tạo `probe_import.yml`:
+On **`ansible-core 2.17` or later**, create `probe_import.yml`:
 
 ```yaml
 ---
@@ -170,17 +170,17 @@ Trên **`ansible-core 2.17` trở lên**, tạo `probe_import.yml`:
         msg: "{{ demo_config_path | default('CHUA_CO') }}"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i 'localhost,' -c local probe_import.yml
 ```
 
-Khi role được công bố và không có biến trùng tên từ nơi khác, **cả tác vụ trước và sau import** đều đọc được `/etc/demo-web/app.conf`. Role được nạp tĩnh ở bước phân tích playbook, dù các task trong role vẫn chạy tại vị trí import. Đây là khác biệt về phạm vi rất quan trọng so với `include_role`.
+When the role is exposed and no colliding variable exists elsewhere, **both tasks before and after the import** read `/etc/demo-web/app.conf`. The role is loaded statically during playbook parsing, even though its tasks still run at the import position. This is a critical scoping difference compared to `include_role`.
 
-Đổi `public: true` thành `public: false` rồi chạy lại trong một play độc lập: hai tác vụ `debug` sẽ nhận `CHUA_CO`, còn task bên trong role vẫn đọc được `demo_config_path`. Không nên đặt hai lần import có giá trị `public` khác nhau trong cùng một play để kiểm tra phạm vi: một import công khai có thể làm biến hiện diện trong toàn play và che khuất kết quả của import riêng tư.
+Change `public: true` to `public: false` and re-run in a standalone play: both `debug` tasks receive `CHUA_CO`, while the task inside the role still reads `demo_config_path`. Do not put two imports with different `public` values in the same play to test scope: a public import can place the variable in play scope and mask the result of the private import.
 
-### `roles:` ở cấp play thì sao?
+### What About `roles:` at Play Level?
 
 ```yaml
 ---
@@ -199,20 +199,20 @@ Khi role được công bố và không có biến trùng tên từ nơi khác, 
         msg: "{{ demo_http_port }}"
 ```
 
-Với `private_role_vars = false` (mặc định của cấu hình Ansible hiện đại), các biến từ `defaults/` và `vars/` của role tĩnh thường được công bố ngay ở giai đoạn phân tích playbook, nên `pre_tasks` có thể nhìn thấy chúng. Nếu bật `private_role_vars = true`, không được dựa vào việc biến của role tự xuất hiện bên ngoài.
+With `private_role_vars = false` (the default in modern Ansible configurations), variables from `defaults/` and `vars/` of static roles are typically exposed during playbook parsing, so `pre_tasks` can see them. If `private_role_vars = true` is enabled, do not rely on role variables automatically appearing outside the role.
 
-## 6. Cấu hình `DEFAULT_PRIVATE_ROLE_VARS` và quan hệ với `public`
+## 6. `DEFAULT_PRIVATE_ROLE_VARS` Configuration and Its Relationship to `public`
 
-Ansible có tùy chọn cấu hình `DEFAULT_PRIVATE_ROLE_VARS`, được khai báo trong `ansible.cfg` dưới tên `private_role_vars`:
+Ansible provides the `DEFAULT_PRIVATE_ROLE_VARS` setting, declared in `ansible.cfg` as `private_role_vars`:
 
 ```ini
 [defaults]
 private_role_vars = True
 ```
 
-Cũng có thể dùng biến môi trường `ANSIBLE_PRIVATE_ROLE_VARS`. Mặc định của thiết lập này là `False`. Khi đặt `True`, bạn yêu cầu Ansible hạn chế việc các roles tĩnh đưa biến của chúng ra play. Từ `ansible-core 2.17`, tham số `public` của `import_role` cho phép ghi đè hành vi mặc định tại từng lần import. Với `include_role`, hãy chỉ rõ `public` khi muốn thay đổi mặc định `false`.
+You can also use the `ANSIBLE_PRIVATE_ROLE_VARS` environment variable. Its default is `False`. Setting it to `True` instructs Ansible to restrict static roles from exposing their variables to the play. Starting in `ansible-core 2.17`, the `public` parameter on `import_role` allows overriding this default per import. For `include_role`, specify `public` explicitly whenever you want to change the `false` default.
 
-Các lệnh kiểm tra thiết lập đang có hiệu lực:
+Commands to inspect the active configuration:
 
 ```bash
 ansible --version
@@ -220,24 +220,24 @@ ansible-config dump | grep DEFAULT_PRIVATE_ROLE_VARS
 ansible-config dump --only-changed
 ```
 
-`ansible --version` xác nhận phiên bản `ansible-core` và vị trí tệp cấu hình được sử dụng. `ansible-config dump` giúp kiểm tra giá trị thực tế, thay vì chỉ nhìn vào một bản `ansible.cfg` có thể không được nạp. Đối với môi trường nhiều máy, cần thống nhất phiên bản và cấu hình trên các máy điều khiển Ansible hoặc trong execution environment của pipeline.
+`ansible --version` confirms the `ansible-core` version and active config file path. `ansible-config dump` verifies effective values rather than assuming an `ansible.cfg` file was loaded. In multi-host environments, align Ansible versions and configurations across control nodes or inside pipeline execution environments.
 
-| Tình huống | Cách diễn giải đúng |
+| Scenario | Correct Interpretation |
 | --- | --- |
-| `include_role` không ghi `public` | Biến `defaults/vars` của role không được công bố ra play theo mặc định |
-| `include_role: {name: demo_scope, public: true}` | Biến có thể dùng ở các tác vụ phía sau **sau khi include chạy** |
-| `import_role` trên `ansible-core >= 2.17` với `public: false` | Giữ `defaults/vars` trong phạm vi role, không công bố qua lần import đó |
-| `import_role` trên `ansible-core >= 2.17` với `public: true` | Công bố biến khi phân tích playbook, kể cả đối với tác vụ ở phía trước |
-| `import_role` không ghi `public` | Theo `DEFAULT_PRIVATE_ROLE_VARS`; không giả định giống `include_role` |
-| `roles:` ở cấp play | Cơ chế tĩnh; chịu ảnh hưởng của `DEFAULT_PRIVATE_ROLE_VARS` và quy tắc riêng của `vars:` theo phiên bản |
+| `include_role` without `public` | Role's `defaults/vars` are not exposed to the play by default |
+| `include_role: {name: demo_scope, public: true}` | Variables are available to subsequent tasks **after the include runs** |
+| `import_role` on `ansible-core >= 2.17` with `public: false` | Keeps `defaults/vars` scoped to the role; does not expose them from this import |
+| `import_role` on `ansible-core >= 2.17` with `public: true` | Exposes variables during playbook parsing, even to preceding tasks |
+| `import_role` without `public` | Follows `DEFAULT_PRIVATE_ROLE_VARS`; do not assume it behaves like `include_role` |
+| `roles:` at play level | Static mechanism; governed by `DEFAULT_PRIVATE_ROLE_VARS` and version-specific `vars:` rules |
 
-**Phạm vi và độ ưu tiên là hai trục độc lập.** `public: true` quyết định liệu một biến role có được nhìn thấy ngoài role hay không; khi có nhiều giá trị cùng tên, quy tắc variable precedence vẫn quyết định giá trị cuối cùng được sử dụng. Giá trị trong `defaults/` có ưu tiên thấp, còn giá trị trong `vars/` của role có ưu tiên cao hơn nhiều biến ở inventory và play. Chẳng hạn, nếu `demo_http_port` chỉ nằm trong `defaults/main.yml`, bạn có thể cấu hình lại bằng `host_vars`. Nếu đặt cùng tên trong `vars/main.yml`, tùy chỉnh từ `host_vars` thường không thể ghi đè giá trị đó.
+**Scope and precedence are two independent axes.** `public: true` determines whether a role variable is visible outside the role; when multiple sources define the same name, variable precedence still decides which value wins. Values in `defaults/` have low precedence, whereas values in role `vars/` have higher precedence than many inventory and play variables. For instance, if `demo_http_port` is only in `defaults/main.yml`, you can override it via `host_vars`. If the same name is placed in `vars/main.yml`, customization from `host_vars` normally cannot override it.
 
-## 7. Tránh phụ thuộc ngầm giữa các roles
+## 7. Avoiding Implicit Dependencies Between Roles
 
-Giả sử playbook cấu hình ứng dụng và health check trên cùng tập máy. Cách dễ gây lỗi là để role `configure_healthcheck` ngầm đọc biến `app_http_port` do role `deploy_app` tình cờ công bố. Khi đổi từ `import_role` sang `include_role` (mặc định `public: false`), hoặc bật `private_role_vars`, health check có thể mất biến.
+Suppose a playbook configures an application and a health check on the same set of hosts. An error-prone pattern is letting `configure_healthcheck` implicitly read `app_http_port` accidentally exposed by `deploy_app`. Switching from `import_role` to `include_role` (which defaults to `public: false`) or enabling `private_role_vars` can suddenly break the health check.
 
-Hãy đưa giá trị dùng chung vào một nguồn có chủ đích và truyền rõ cho từng role:
+Put shared values in an intentional source and pass them explicitly to each role:
 
 ```yaml
 ---
@@ -262,18 +262,18 @@ Hãy đưa giá trị dùng chung vào một nguồn có chủ đích và truy�
         healthcheck_port: "{{ service_listen_port }}"
 ```
 
-Ở đây `service_listen_port` là **hợp đồng cấu hình tại play**, còn `app_http_port` và `healthcheck_port` là đầu vào của hai roles. Đổi cách nạp một role sẽ không làm role kia mất đầu vào. Trong dự án thực tế, có thể đặt `service_listen_port` ở `group_vars/app_servers.yml` để cấu hình theo nhóm máy trong inventory.
+Here `service_listen_port` is the **play-level configuration contract**, while `app_http_port` and `healthcheck_port` are inputs to the two roles. Changing how one role is loaded will not break the other role's input. In real projects, `service_listen_port` can be placed in `group_vars/app_servers.yml` to configure per inventory group.
 
-Nên quy ước:
+Recommended conventions:
 
-- Đặt tiền tố theo role hoặc ứng dụng, ví dụ `nginx_listen_port`, `postgres_data_dir`, thay vì tên chung chung như `port` hoặc `path`.
-- Đặt tham số cho người dùng role tùy chỉnh trong `defaults/main.yml`; dành `vars/main.yml` cho giá trị nội bộ ít cần thay đổi.
-- Truyền các tham số cần thiết ngay tại `roles:`/`include_role`/`import_role` hoặc qua biến ở play và inventory, thay vì dựa vào biến vô tình được công bố.
-- Chỉ dùng `public: true` khi có nhu cầu chia sẻ `defaults/vars` ra play một cách có chủ ý và có tài liệu về giao diện đó.
+- Prefix variable names by role or application, e.g., `nginx_listen_port`, `postgres_data_dir`, instead of generic names like `port` or `path`.
+- Place user-customizable parameters in `defaults/main.yml`; reserve `vars/main.yml` for internal values that rarely need overriding.
+- Pass required parameters directly at `roles:`/`include_role`/`import_role` or via play and inventory variables, rather than relying on accidentally exposed variables.
+- Only use `public: true` when there is a deliberate need to share `defaults/vars` into the play and that interface is documented.
 
-### `public: false` không cô lập mọi dữ liệu
+### `public: false` Does Not Isolate All Data
 
-`public` chỉ điều khiển việc công bố các biến trong `defaults/` và `vars/` của role. Ví dụ, nếu bên trong role có:
+`public` only controls exposing variables in the role's `defaults/` and `vars/`. For example, if inside a role you have:
 
 ```yaml
 - name: Lưu địa chỉ dịch vụ cho host
@@ -281,34 +281,34 @@ Nên quy ước:
     demo_service_endpoint: "{{ inventory_hostname }}:{{ demo_http_port }}"
 ```
 
-thì `demo_service_endpoint` là một biến kết quả gắn với host và vẫn có thể được đọc bởi tác vụ ngoài role sau khi `set_fact` chạy, kể cả khi gọi role bằng `public: false`. Tương tự, các kết quả `register` và facts không tự động trở thành riêng tư nhờ `public`. Hãy coi chúng là dữ liệu có tác động tới phạm vi host; chọn tên đủ đặc trưng để tránh đụng nhau.
+then `demo_service_endpoint` is a host-bound result variable and can still be read by tasks outside the role after `set_fact` executes, even when the role was called with `public: false`. Likewise, `register` results and facts do not automatically become private via `public`. Treat them as data affecting host scope; choose sufficiently distinctive names to prevent collisions.
 
-**Bảo mật:** `public: false` không phải cơ chế bảo vệ bí mật. Mật khẩu hoặc token vẫn cần Ansible Vault hay nguồn quản lý bí mật phù hợp; dùng `no_log: true` cho tác vụ có nguy cơ ghi bí mật vào log và quản lý quyền truy cập inventory, CI/CD. Không nên xem biến bị ẩn khỏi play là đã được mã hóa.
+**Security:** `public: false` is not a secret-protection mechanism. Passwords or tokens still require Ansible Vault or an appropriate secrets manager; use `no_log: true` for tasks at risk of logging secrets, and manage access controls on inventory and CI/CD. Never treat a variable hidden from play scope as encrypted.
 
-## 8. Những lỗi hay gặp khi nâng cấp Ansible
+## 8. Common Issues When Upgrading Ansible
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Tác vụ sau `include_role` báo undefined variable | `include_role` mặc định `public: false`, hoặc include bị bỏ qua do `when` | Khai báo đầu vào ở play/inventory; chỉ dùng `public: true` nếu thực sự cần biến role được công bố sau include |
-| Tác vụ **trước** `import_role` vẫn thấy biến của role | Import tĩnh công bố `defaults/vars` ngay lúc phân tích playbook | Đổi sang `public: false` (nếu >= 2.17), hoặc điều chỉnh `private_role_vars`; tránh phụ thuộc vào trình tự đọc biến ngầm |
-| `ERROR! Invalid options for import_role: public` | Máy điều khiển dùng `ansible-core` trước 2.17 | Kiểm tra phiên bản; bỏ tham số không được hỗ trợ hoặc nâng cấp theo kế hoạch |
-| Playbook sau nâng cấp 2.15 không còn đọc được biến truyền cho một mục `roles:` | Quy tắc không rò rỉ `vars:` của mục role được áp dụng từ 2.15 | Di chuyển giá trị chia sẻ thành biến play/inventory và truyền riêng cho nơi cần dùng |
-| Giá trị trong inventory không ghi đè được cấu hình role | Role đặt giá trị tại `vars/main.yml`, ưu tiên cao hơn biến inventory | Đưa tham số có thể cấu hình xuống `defaults/main.yml` và kiểm tra các nguồn biến trùng tên |
-| Vai trò chạy tốt khi đứng riêng nhưng sai khi ghép với role khác | Tên biến không có namespace, role tĩnh công bố biến chung | Đặt tiền tố tên biến, khai báo rõ đầu vào, cân nhắc `public: false` |
+| Task after `include_role` reports undefined variable | `include_role` defaults to `public: false`, or include was skipped by `when` | Declare inputs at play/inventory level; only use `public: true` if role variables truly must be exposed after the include |
+| Task **before** `import_role` sees role variables | Static import exposes `defaults/vars` at playbook parse time | Switch to `public: false` (if >= 2.17), or adjust `private_role_vars`; avoid relying on implicit variable ordering |
+| `ERROR! Invalid options for import_role: public` | Control node runs `ansible-core` older than 2.17 | Check version; remove unsupported parameter or plan an upgrade |
+| After upgrading to 2.15, playbook no longer reads a variable passed to a `roles:` item | Non-leaking `vars:` behavior for role items enforced since 2.15 | Promote shared values to play/inventory variables and pass them explicitly where needed |
+| Inventory values fail to override role configuration | Role defines the value in `vars/main.yml`, outranking inventory variables | Move configurable parameters down to `defaults/main.yml` and check colliding variable sources |
+| Role works standalone but breaks when combined with other roles | Un-namespaced variable names; static role exposes generic variables | Prefix variable names, declare inputs explicitly, consider `public: false` |
 
-Khi chẩn đoán, nên hỏi lần lượt: **Biến được khai báo ở đâu? Role được tải tĩnh hay động? `public` và `private_role_vars` là gì? Biến được đọc trước hay sau thời điểm role chạy? Có nguồn biến nào khác cùng tên hoặc có độ ưu tiên cao hơn không?**
+When diagnosing, ask in order: **Where is the variable declared? Is the role loaded statically or dynamically? What are `public` and `private_role_vars`? Is the variable read before or after the role runs? Is there another variable source with the same name or higher precedence?**
 
-## 9. Bài thực hành tự kiểm tra
+## 9. Self-Check Exercises
 
-Làm trên thư mục chứa role `demo_scope` và các playbook ví dụ:
+Work inside the directory containing the `demo_scope` role and the example playbooks:
 
-1. Chạy `ansible --version` và ghi lại phiên bản `ansible-core`. Chạy `ansible-config dump | grep DEFAULT_PRIVATE_ROLE_VARS` và xác định thiết lập đang dùng.
-2. Chạy `probe_include.yml`. Giải thích tại sao lần gọi với `public: false` vẫn đọc được biến **trong role** nhưng tác vụ `debug` bên ngoài không thấy `demo_config_path`.
-3. Nếu `ansible-core >= 2.17`, chạy `probe_import.yml` với `public: true`, sau đó đổi thành `public: false`. Kiểm tra tác vụ debug **trước vị trí import**. Giải thích tại sao kết quả có thể thay đổi dù thứ tự chạy tác vụ không đổi.
-4. Đặt `demo_http_port: 9090` trong biến play, chạy lại role và so sánh với mặc định 8080. Sau đó thử di chuyển `demo_http_port` từ `defaults/main.yml` sang `vars/main.yml` để quan sát tác động của ưu tiên biến; hoàn nguyên về `defaults/` sau thí nghiệm.
-5. Mở rộng ví dụ `deploy_app` và `configure_healthcheck` để đọc cùng `service_listen_port` từ inventory. Bảo đảm kết quả không phụ thuộc vào việc role khác có `public` hay không.
+1. Run `ansible --version` and note the `ansible-core` version. Run `ansible-config dump | grep DEFAULT_PRIVATE_ROLE_VARS` and identify the active setting.
+2. Run `probe_include.yml`. Explain why the `public: false` call can still read variables **inside the role** while the `debug` task outside does not see `demo_config_path`.
+3. If using `ansible-core >= 2.17`, run `probe_import.yml` with `public: true`, then switch to `public: false`. Inspect the `debug` task **before the import position**. Explain why the output can change even though task execution order did not change.
+4. Set `demo_http_port: 9090` in play vars, re-run the role, and compare with the default 8080. Then move `demo_http_port` from `defaults/main.yml` to `vars/main.yml` to observe the impact of variable precedence; revert it to `defaults/` afterward.
+5. Extend the `deploy_app` and `configure_healthcheck` example to read the same `service_listen_port` from inventory. Ensure results do not depend on whether the other role uses `public`.
 
-Các lệnh kiểm tra playbook trước khi áp dụng vào hạ tầng thật:
+Playbook verification commands before applying to real infrastructure:
 
 ```bash
 ansible-playbook -i 'localhost,' -c local probe_include.yml --syntax-check
@@ -316,22 +316,22 @@ ansible-playbook -i 'localhost,' -c local probe_include.yml --check --diff
 ansible-playbook -i 'localhost,' -c local probe_import.yml --syntax-check
 ```
 
-`--syntax-check` kiểm tra cú pháp và khả năng phân tích playbook, **không** chứng minh toàn bộ giá trị biến sẽ đúng khi chạy. `--check` mô phỏng thay đổi ở những module hỗ trợ check mode; `--diff` hiển thị khác biệt ở những module hỗ trợ diff mode. Với ví dụ chỉ dùng `debug`, bạn có thể chạy trực tiếp trên `localhost` để quan sát kết quả mà không thay đổi cấu hình máy đích. Khi áp dụng vào máy thật, kết hợp giới hạn máy bằng `--limit` và kiểm tra kết quả chạy lại để bảo đảm tính nhất quán.
+`--syntax-check` validates syntax and playbook parseability; it does **not** prove all variable values will be valid at runtime. `--check` simulates changes on modules supporting check mode; `--diff` shows diffs on modules supporting diff mode. For examples using only `debug`, you can run directly against `localhost` to observe outputs without altering target configuration. When applying to real hosts, combine host targeting via `--limit` and verify rerun results to ensure consistency.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Tại sao `include_role.public: true` chỉ giúp tác vụ phía sau đọc biến, còn `import_role.public: true` có thể khiến cả tác vụ phía trước đọc được biến?
-- Việc nâng cấp từ `ansible-core 2.14` lên `2.15` có thể tác động tới biến truyền bằng `vars:` dưới `roles:` như thế nào?
-- Vì sao `public: false` không thể thay thế Vault, và vì sao `set_fact` vẫn có thể đưa dữ liệu ra ngoài role?
+- Why does `include_role.public: true` only let subsequent tasks read variables, whereas `import_role.public: true` can let preceding tasks read them as well?
+- How can upgrading from `ansible-core 2.14` to `2.15` affect variables passed via `vars:` under `roles:`?
+- Why can `public: false` not replace Vault, and why can `set_fact` still expose data outside a role?
 
-## 10. Ghi nhớ khi vận hành
+## 10. Operational Takeaways
 
-Nên dùng biến role để cấu hình công việc **bên trong role**, dùng biến play/inventory và các tham số truyền tường minh cho hợp đồng giữa roles, đồng thời đặt `public` có chủ đích khi muốn công bố `defaults/vars`. Luôn kiểm tra phiên bản `ansible-core`: `include_role.public` có từ 2.7, `import_role.public` có từ 2.17, và quy tắc về `vars:` dưới `roles:` thay đổi từ 2.15. Đó là các điểm kiểm tra quan trọng khi nâng cấp Ansible, tái sử dụng collections/roles hoặc chạy cùng playbook ở nhiều môi trường.
+Use role variables to configure work **inside the role**, use play/inventory variables and explicit parameters for contracts between roles, and set `public` deliberately when exposing `defaults/vars`. Always check your `ansible-core` version: `include_role.public` arrived in 2.7, `import_role.public` arrived in 2.17, and `vars:` scoping under `roles:` changed in 2.15. These are key checkpoints when upgrading Ansible, reusing collections/roles, or running the same playbook across multiple environments.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Ansible: Roles và cách tái sử dụng role](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html)
-- [`ansible.builtin.include_role`: tùy chọn `public`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/include_role_module.html)
-- [`ansible.builtin.import_role`: tùy chọn `public` từ ansible-core 2.17](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/import_role_module.html)
+- [Ansible: Roles and role reuse](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html)
+- [`ansible.builtin.include_role`: `public` option](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/include_role_module.html)
+- [`ansible.builtin.import_role`: `public` option from ansible-core 2.17](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/import_role_module.html)
 - [Ansible configuration: `DEFAULT_PRIVATE_ROLE_VARS`](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html)
-- [Ansible: Variable precedence và phạm vi biến](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
+- [Ansible: Variable precedence and variable scoping](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)

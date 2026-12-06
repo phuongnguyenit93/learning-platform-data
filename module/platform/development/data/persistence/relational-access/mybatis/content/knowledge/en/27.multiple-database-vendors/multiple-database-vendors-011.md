@@ -1,25 +1,25 @@
-# Ánh xạ câu lệnh ghi trả dữ liệu và vai trò của affectData
+# Mapping Data-Returning Write Statements and the Role of affectData
 
-Một số hệ quản trị cho phép `INSERT`, `UPDATE` hoặc `DELETE` trả trực tiếp các hàng dữ liệu, chẳng hạn PostgreSQL với `RETURNING` và SQL Server với `OUTPUT`. MyBatis cần ánh xạ result set của các lệnh này, đồng thời vẫn nhận biết rằng chúng đã thay đổi dữ liệu.
+Some database engines allow `INSERT`, `UPDATE`, or `DELETE` to return data rows directly, such as PostgreSQL with `RETURNING` and SQL Server with `OUTPUT`. MyBatis needs to map the result set of these commands while still recognizing that they modified data.
 
-Cách khai báo phù hợp trong MyBatis là dùng dạng `<select>` để nhận kết quả, kết hợp `affectData="true"` để mô tả tác động ghi. Các thuộc tính cache và ranh giới giao dịch cũng phải được thiết lập riêng; tên thẻ `<select>` không biến câu SQL bên trong thành thao tác chỉ đọc.
+The right declaration in MyBatis is using `<select>` to receive results, combined with `affectData="true"` to describe the write effect. Cache attributes and transaction boundaries must also be configured separately; the `<select>` tag name does not turn the SQL inside into a read-only operation.
 
-## 1. Vì sao không chỉ dùng update trả int?
+## 1. Why Not Just Use an Update Returning int?
 
-Với mapped statement ghi thông thường:
+With an ordinary write mapped statement:
 
 ```java
 int updatePrice(...);
 ```
 
-kết quả thường là số hàng bị tác động. Nhưng ứng dụng có thể cần nhận thêm:
+the result is typically the affected row count. However, the application may also need to receive:
 
-- ID do cơ sở dữ liệu sinh.
-- Giá trị mặc định hoặc cột được tính ở database.
-- Phiên bản mới sau cập nhật.
-- Những hàng thực sự đã được cập nhật/xóa.
+- Database-generated IDs.
+- Default values or database-computed columns.
+- The new version after update.
+- Which rows were actually updated/deleted.
 
-PostgreSQL có thể thực hiện trong một statement:
+PostgreSQL can perform this in one statement:
 
 ```sql
 UPDATE product
@@ -30,29 +30,29 @@ WHERE id = #{id}
 RETURNING id, sku, name, price, version;
 ```
 
-SQL vừa ghi dữ liệu vừa có result set. Việc mapper cần trả một đối tượng Java thay vì một số hàng là lý do dùng cơ chế result mapping của `<select>`.
+The SQL both writes data and produces a result set. Needing the mapper to return a Java object instead of a row count is why `<select>`'s result mapping mechanism is used.
 
-Không thêm tùy tiện `resultType` vào `<update>` rồi kỳ vọng nó hoạt động giống `<select>`. Hai loại mapped statement có hợp đồng xử lý khác nhau.
+Do not arbitrarily add `resultType` to `<update>` expecting it to work like `<select>`. The two mapped statement types have different execution contracts.
 
-## 2. affectData mô tả điều gì?
+## 2. What Does affectData Describe?
 
-`affectData` trên `<select>` được hỗ trợ từ MyBatis 3.5.12. Giá trị mặc định là false. Khi true, mapped statement được đánh dấu là một select có tác động thay đổi dữ liệu, thường được gọi là dirty select trong hạ tầng MyBatis.
+`affectData` on `<select>` is supported starting in MyBatis 3.5.12. The default value is false. When true, the mapped statement is marked as a select that has a data-modifying effect, often called a dirty select in MyBatis internals.
 
-Điều đó giúp `SqlSession` theo dõi trạng thái đã có tác động ghi và quyết định đường hoàn tất giao dịch phù hợp. Đặc biệt với session MyBatis thuần, việc biết session đã thay đổi dữ liệu có ảnh hưởng tới xử lý commit/rollback và đóng session.
+This lets `SqlSession` track that a write occurred and decide the right transaction completion path. Especially with plain MyBatis sessions, knowing the session modified data affects commit/rollback handling and session closing.
 
-`affectData=true` không tự làm các việc sau:
+`affectData=true` does not automatically do the following:
 
-- Đổi SQL thành câu lệnh read-only hoặc write-only khác.
-- Chọn datasource ghi thay cho datasource đọc.
-- Gỡ `readOnly=true` của giao dịch Spring.
-- Tự tắt mọi cache.
-- Tự commit ngay sau khi statement trả kết quả.
+- Change SQL into a different read-only or write-only command.
+- Pick a write data source instead of a read data source.
+- Override `readOnly=true` on a Spring transaction.
+- Disable all caching automatically.
+- Auto-commit right after the statement returns results.
 
-Nó là một phần metadata cần có để mô tả đúng statement, không thay thế thiết kế giao dịch và cache.
+It is necessary metadata to describe the statement accurately, not a replacement for transaction and cache design.
 
-## 3. Ba thuộc tính cần phân biệt
+## 3. Three Attributes to Distinguish
 
-Một khai báo thường phù hợp cho DML trả dữ liệu:
+A typical declaration suitable for data-returning DML:
 
 ```xml
 <select id="changeAndReturn"
@@ -60,24 +60,24 @@ Một khai báo thường phù hợp cho DML trả dữ liệu:
         affectData="true"
         flushCache="true"
         useCache="false">
-    <!-- DML có result set -->
+    <!-- DML with result set -->
 </select>
 ```
 
-| Thuộc tính | Trách nhiệm |
+| Attribute | Responsibility |
 |---|---|
-| `affectData=true` | Đánh dấu select có tác động thay đổi dữ liệu |
-| `flushCache=true` | Yêu cầu làm sạch cache liên quan khi statement thực thi theo cơ chế tương ứng |
-| `useCache=false` | Không dùng cache cấp hai để thay thế việc thực hiện statement |
-| `resultMap` hoặc `resultType` | Ánh xạ các cột trả về thành kết quả Java |
+| `affectData=true` | Marks the select as having a data-modifying effect |
+| `flushCache=true` | Requests clearing related caches when the statement executes per the corresponding mechanism |
+| `useCache=false` | Prevents using second-level cache instead of executing the statement |
+| `resultMap` or `resultType` | Maps returned columns into Java results |
 
-Vì statement được khai báo bằng `<select>`, mặc định cache của select không tự trở thành mặc định của update chỉ do thêm `affectData`.
+Because the statement is declared with `<select>`, select cache defaults do not automatically become update defaults merely by adding `affectData`.
 
-Đặc biệt, `useCache=false` không tắt cache cục bộ. `flushCache=true` giúp tránh việc một lời gọi ghi lặp cùng khóa bị trả lại từ kết quả cục bộ thay vì thực hiện SQL theo ý định.
+In particular, `useCache=false` does not turn off local cache. `flushCache=true` prevents a repeated write call with the same keys from returning a locally cached result instead of executing the intended SQL.
 
-## 4. Ví dụ PostgreSQL: insert trả lại hàng mới
+## 4. PostgreSQL Example: Insert Returning the New Row
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE product (
@@ -89,7 +89,7 @@ CREATE TABLE product (
 );
 ```
 
-Đối tượng kết quả:
+Result object:
 
 ```java
 package example.product;
@@ -207,13 +207,13 @@ Mapper XML:
 </mapper>
 ```
 
-Ví dụ yêu cầu database ID của factory là `postgresql`. Có thể dùng `DatabaseIdProvider` ánh xạ tên sản phẩm PostgreSQL sang chuỗi đó. Nếu không có bản chung và database ID không khớp, statement sẽ không được chọn.
+The example requires the factory's database ID to be `postgresql`. A `DatabaseIdProvider` can map the PostgreSQL product name to that string. If there is no generic version and the database ID does not match, the statement will not be selected.
 
-Các thuộc tính và alias result map phải khớp cột thực tế được `RETURNING` trả về. Không dùng `RETURNING *` như một cách bỏ qua việc xác định hợp đồng DTO nếu schema có thể thay đổi độc lập.
+Result map properties and aliases must match the actual columns returned by `RETURNING`. Do not use `RETURNING *` as a shortcut to skip defining the DTO contract if the schema can evolve independently.
 
-## 5. Xử lý kết quả không có hàng
+## 5. Handling Zero-Row Results
 
-Với `updatePriceAndReturn`, không có hàng khớp điều kiện ID/version thì không có hàng trả về. Mapper trả một đối tượng đơn có thể nhận null:
+With `updatePriceAndReturn`, if no row matches the ID/version condition, no row is returned. The mapper returns a single object that may be null:
 
 ```java
 ProductRow updated = productMapper.updatePriceAndReturn(
@@ -221,21 +221,21 @@ ProductRow updated = productMapper.updatePriceAndReturn(
 
 if (updated == null) {
     throw new OptimisticLockingFailureException(
-            "Không cập nhật được sản phẩm ở phiên bản yêu cầu");
+            "Unable to update product at the requested version");
 }
 ```
 
-Ngoại lệ trên thuộc `org.springframework.dao`. 0 hàng có thể do version cũ hoặc bản ghi không tồn tại; nếu SQL có thêm điều kiện, cần diễn giải theo toàn bộ contract.
+The exception above belongs to `org.springframework.dao`. Zero rows can occur due to a stale version or nonexistent record; if the SQL has extra conditions, interpret according to the full contract.
 
-Nếu method chỉ được phép trả một hàng, điều kiện SQL phải bảo đảm điều đó, chẳng hạn theo khóa duy nhất. Đừng dùng lỗi “quá nhiều kết quả” làm cơ chế chính để ngăn cập nhật nhiều hàng: DML có thể đã thực hiện trước khi lớp mapping phát hiện kết quả không phù hợp.
+If a method is only permitted to return one row, SQL conditions must enforce that, such as via a unique key. Do not rely on a "too many results" error as the primary guard against updating multiple rows: the DML may have already executed before the mapping layer detects the invalid result count.
 
-Với lệnh trả nhiều hàng, khai báo `List<ProductRow>` và xử lý cardinality tương ứng.
+For commands returning multiple rows, declare `List<ProductRow>` and handle cardinality accordingly.
 
-`affectData=true` mô tả khả năng thay đổi của statement. Một lần gọi trả danh sách rỗng không phải lý do để bỏ thuộc tính này khỏi định nghĩa.
+`affectData=true` describes the statement's modifying capability. One invocation returning an empty list is not a reason to omit this attribute from the definition.
 
-## 6. Giao dịch MyBatis thuần
+## 6. Plain MyBatis Transactions
 
-Với factory MyBatis thuần dùng giao dịch JDBC phù hợp:
+With a plain MyBatis factory using an appropriate JDBC transaction:
 
 ```java
 ProductRow created;
@@ -250,17 +250,17 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 }
 ```
 
-`affectData` giúp session biết đã có tác động ghi dù lời gọi đi qua đường select để nhận result set. Caller vẫn phải quyết định commit/rollback.
+`affectData` lets the session know a write occurred even though the call went through the select path to receive a result set. The caller still must decide commit/rollback.
 
-Nếu có lỗi sau insert, rollback cần hủy thay đổi theo giao dịch. Nếu đóng một session có thay đổi chưa commit, phải kiểm chứng đường rollback phù hợp với cấu hình đang dùng.
+If an error occurs after the insert, rollback must undo the changes per the transaction. When closing a session with uncommitted changes, verify the rollback path matches the configuration in use.
 
-Thiếu `affectData` có thể làm MyBatis không theo dõi đúng trạng thái thay đổi cho các quyết định giao dịch của session. Hậu quả cụ thể còn phụ thuộc transaction factory, driver, auto-commit và cách đóng kết nối; không nên dựa vào một môi trường tình cờ vẫn lưu hoặc hủy đúng để xem metadata này là tùy chọn.
+Omitting `affectData` can prevent MyBatis from properly tracking dirty state for session transaction decisions. Exact consequences depend on transaction factory, driver, auto-commit, and connection closing; do not treat this metadata as optional just because one environment happened to save or discard changes by coincidence.
 
-Gọi `commit(true)` cưỡng bức có thể che một phần sai sót trong một đường chạy, nhưng không thay thế việc khai báo đúng statement và kiểm tra các đường rollback/close/cache khác.
+Calling a forced `commit(true)` can mask part of the mistake along one execution path, but does not replace declaring the statement properly and testing rollback/close/cache paths.
 
-## 7. Giao dịch Spring
+## 7. Spring Transactions
 
-Service nên mô tả đây là thao tác ghi:
+The service should describe this as a write operation:
 
 ```java
 @Service
@@ -278,53 +278,53 @@ public class ProductService {
                 id, expectedVersion, price);
         if (updated == null) {
             throw new OptimisticLockingFailureException(
-                    "Sản phẩm đã thay đổi hoặc không còn tồn tại");
+                    "Product has changed or no longer exists");
         }
         return updated;
     }
 }
 ```
 
-Mapper/template, factory và transaction manager phải cùng nguồn dữ liệu tương ứng. Không dùng `@Transactional(readOnly=true)` chỉ vì mapped statement nằm trong thẻ `<select>`.
+Mapper/template, factory, and transaction manager must share the same corresponding data source. Do not use `@Transactional(readOnly=true)` simply because the mapped statement is inside a `<select>` tag.
 
-Spring có cơ chế điều khiển giao dịch riêng, nên thiếu `affectData` không nhất thiết biểu hiện giống nhau giữa Spring và session thuần. Dù vậy, metadata vẫn cần đúng để các đường quản lý session và các thành phần khác không hiểu sai tác động.
+Spring has its own transaction control mechanism, so omitting `affectData` does not necessarily manifest identically between Spring and plain sessions. Even so, the metadata must still be accurate so session management and other components do not misread the effect.
 
-Dữ liệu đã trả về chưa chứng minh commit ngoài cùng đã thành công. Một giao dịch bên ngoài hoặc lỗi lúc commit vẫn có thể làm toàn bộ thao tác thất bại.
+Returned data does not yet prove the outermost commit succeeded. An outer transaction or a commit-time error can still cause the entire operation to fail.
 
-## 8. Cache có thể làm một lệnh ghi không được chạy lại
+## 8. Caching Can Prevent a Write Command from Re-running
 
-Giả sử statement cập nhật có điều kiện version trả lại hàng mới, nhưng được khai báo như select thông thường có cache:
+Suppose a version-checked update statement returning the new row is declared as a normal cached select:
 
-1. Lần đầu gửi ID 10, expectedVersion 0, giá mới 100.
-2. SQL chạy, version thành 1 và trả `ProductRow`.
-3. Lần sau gửi đúng các tham số đó.
-4. Nếu nhận lại từ cache, ứng dụng có thể thấy kết quả thành công lần đầu thay vì thực hiện câu SQL mà lẽ ra không còn khớp version 0.
+1. First call sends ID 10, expectedVersion 0, new price 100.
+2. SQL runs, version becomes 1, and `ProductRow` is returned.
+3. Next call sends those exact same parameters.
+4. If served from cache, the application sees the first call's success result instead of running the SQL that should no longer match version 0.
 
-Một lệnh tăng bộ đếm trả dữ liệu còn có thể bị bỏ mất lần tăng do cache hit.
+A counter-increment command returning data could even skip an increment due to a cache hit.
 
-Vì vậy, cần phối hợp:
+Therefore, combine:
 
 ```text
-affectData=true   -> mô tả thay đổi dữ liệu
-flushCache=true   -> tránh tái sử dụng kết quả cục bộ/cập nhật vùng liên quan
-useCache=false   -> không dùng cấp hai làm nguồn trả kết quả thay DML
+affectData=true   -> describes data modification
+flushCache=true   -> avoids reusing local results / refreshes relevant region
+useCache=false    -> does not use second-level cache to serve results in place of DML
 ```
 
-`flushCache` không có nghĩa mọi cache của ứng dụng đều bị xóa. Những namespace khác đọc cùng bảng, cache ứng dụng riêng hoặc instance khác vẫn cần chiến lược vô hiệu hóa phù hợp.
+`flushCache` does not mean every cache in the application is cleared. Other namespaces reading the same table, separate application caches, or other instances still need an appropriate invalidation strategy.
 
-## 9. Tên thẻ vẫn ảnh hưởng plugin và cơ chế định tuyến
+## 9. Tag Name Still Affects Plugins and Routing Mechanisms
 
-Mapped statement được khai báo bằng `<select>` vẫn có loại lệnh SELECT ở những điểm metadata phân loại theo thẻ. `affectData` bổ sung dấu hiệu dirty select; nó không đổi mọi bộ phân loại thành UPDATE.
+A mapped statement declared with `<select>` still has the SELECT command type at metadata points that classify by tag. `affectData` adds the dirty-select marker; it does not change every classifier to UPDATE.
 
-Một plugin định tuyến chỉ kiểm tra `SqlCommandType.SELECT` để đưa sang read replica có thể đưa DML này sang nguồn đọc. Cơ chế giám sát hoặc phân quyền chỉ dựa vào kiểu trả về danh sách cũng có thể hiểu sai.
+A routing plugin that only checks `SqlCommandType.SELECT` to send queries to a read replica might route this DML to a read source. Monitoring or authorization checks relying solely on list return types can also misclassify it.
 
-Những thành phần đó cần nhận diện cả metadata tác động dữ liệu phù hợp, chẳng hạn dirty select trên các phiên bản hỗ trợ, hoặc quy tắc định tuyến tường minh của dự án.
+Those components must also check appropriate data-impact metadata, such as dirty select on supported versions, or explicit project routing rules.
 
-Không phân loại quyền ghi chỉ từ tên phương thức Java bắt đầu bằng `find` hay từ việc method trả DTO. SQL bên trong mới quyết định tác động thực tế, còn metadata phải phản ánh đúng để hạ tầng phối hợp.
+Do not classify write permissions just from Java method names starting with `find` or from returning a DTO. The SQL inside determines the real effect, and metadata must reflect it accurately so infrastructure cooperates.
 
-## 10. Biến thể SQL Server với OUTPUT
+## 10. SQL Server Variant with OUTPUT
 
-SQL Server có thể trả dữ liệu qua `OUTPUT`. Một biến thể insert tương ứng, với schema SQL Server đã được tạo phù hợp, có thể là:
+SQL Server can return data via `OUTPUT`. A corresponding insert variant, with an appropriately created SQL Server schema, can be:
 
 ```xml
 <select id="createAndReturn"
@@ -343,28 +343,28 @@ SQL Server có thể trả dữ liệu qua `OUTPUT`. Một biến thể insert t
 </select>
 ```
 
-Provider cần ánh xạ sản phẩm SQL Server sang `sqlserver`, và factory chỉ chọn biến thể phù hợp. DDL sinh ID, kiểu dữ liệu và quyền truy cập phải được cấu hình theo SQL Server, không sao chép nguyên DDL PostgreSQL.
+The provider must map the SQL Server product name to `sqlserver`, and the factory selects only the matching variant. ID-generation DDL, data types, and permissions must be configured for SQL Server rather than copying PostgreSQL DDL verbatim.
 
-`OUTPUT` có những điều kiện và khác biệt liên quan bảng đích, trigger và kiểu statement. Thời điểm giá trị trả về so với xử lý trigger cũng không nên được mặc định giống `RETURNING` của hệ khác. Hãy kiểm thử đúng schema triển khai.
+`OUTPUT` has restrictions and differences regarding target tables, triggers, and statement styles. When values are captured relative to trigger execution should also not be assumed identical to `RETURNING` on another engine. Test against the actual deployment schema.
 
-Không tạo fallback chung nếu chưa có cú pháp DML trả dữ liệu thực sự được hỗ trợ ở các vendor còn lại.
+Do not create a generic fallback unless a data-returning DML syntax is genuinely supported across the remaining vendors.
 
-## 11. So sánh với generated keys và selectKey
+## 11. Comparison with Generated Keys and selectKey
 
-| Nhu cầu | Cơ chế có thể phù hợp |
+| Need | Potentially Suitable Mechanism |
 |---|---|
-| Chỉ lấy khóa sinh tự động và driver hỗ trợ | `useGeneratedKeys`, `keyProperty` và cấu hình liên quan |
-| Lấy khóa bằng một truy vấn trước/sau theo vendor | `selectKey` trong thiết kế phù hợp |
-| Nhận nhiều cột/hàng từ chính DML | DML trả result set, mapping bằng select và `affectData` |
-| Procedure có OUT/result set | `CALLABLE` với contract tham số/kết quả riêng |
+| Only retrieve auto-generated key and driver supports it | `useGeneratedKeys`, `keyProperty`, and related configuration |
+| Obtain key via a before/after query per vendor | `selectKey` in an appropriate design |
+| Receive multiple columns/rows from the DML itself | Data-returning DML, mapped via select and `affectData` |
+| Procedure with OUT/result set | `CALLABLE` with separate parameter/result contract |
 
-DML trả dữ liệu không có nghĩa mọi insert phải chuyển sang `<select>`. Nếu chỉ cần ID và generated keys đáp ứng đúng contract, cách đó có thể đơn giản hơn.
+Data-returning DML does not mean every insert must switch to `<select>`. If only the ID is needed and generated keys satisfy the contract, that approach can be simpler.
 
-Không dùng `SELECT MAX(id)` để đoán khóa vừa tạo trong môi trường nhiều giao dịch. Những cơ chế lấy khóa phải gắn đúng với lời gọi/kết nối và được driver/database bảo đảm theo hợp đồng.
+Do not use `SELECT MAX(id)` to guess the newly created key in a multi-transaction environment. Key-retrieval mechanisms must bind to the exact call/connection and be guaranteed by the driver/database contract.
 
-## 12. Insert nhiều hàng và thứ tự kết quả
+## 12. Multi-Row Inserts and Result Ordering
 
-Với PostgreSQL, một multi-row insert có thể trả nhiều hàng:
+In PostgreSQL, a multi-row insert can return multiple rows:
 
 ```xml
 <select id="createManyAndReturn"
@@ -382,72 +382,72 @@ Với PostgreSQL, một multi-row insert có thể trả nhiều hàng:
 </select>
 ```
 
-Method tương ứng trả `List<ProductRow>` và nhận collection có tên `items`. Danh sách đầu vào phải được kiểm tra không rỗng và có kích thước phù hợp giới hạn tham số/câu lệnh của hệ quản trị.
+The corresponding method returns `List<ProductRow>` and accepts a collection named `items`. The input list must be validated as non-empty and sized within parameter/statement limits of the database engine.
 
-Không mặc định thứ tự hàng được trả là một hợp đồng đủ để ghép bằng index với input nếu chưa có bảo đảm phù hợp. Khi cần liên kết chắc chắn, dùng một khóa nghiệp vụ/correlation key như SKU hợp lệ trong contract thay vì chỉ ghép hai danh sách theo vị trí.
+Do not assume returned row order is a sufficient contract to match by index against inputs without an explicit guarantee. When reliable correlation is needed, use a valid business/correlation key like SKU in the contract rather than pairing two lists by position alone.
 
-Với upsert hoặc nhánh không thực hiện thay đổi, số hàng trả có thể khác số đầu vào. Cần diễn giải theo SQL cụ thể, không dùng một quy tắc “mỗi input luôn có một output” cho mọi DML.
+With upserts or conditional branches that skip changes, the returned row count can differ from the input count. Interpret according to the specific SQL rather than applying a "one input always yields one output" rule to all DML.
 
-## 13. Batch executor không tự biến dirty select thành batch insert
+## 13. Batch Executor Does Not Turn a Dirty Select into a Batch Insert
 
-Mapped statement ở dạng select đi qua đường nhận result set. Nó không mặc định có cùng hành vi với một chuỗi `<insert>` được thêm vào JDBC batch.
+A select-declared mapped statement goes through the result-set path. It does not by default behave like a sequence of `<insert>` statements added to a JDBC batch.
 
-Khi phối hợp với executor `BATCH`, truy vấn nhận kết quả còn có thể liên quan tới việc flush các thao tác đang chờ. Cần kiểm thử thời điểm SQL chạy, lỗi xuất hiện và kết quả trả về thay vì suy ra từ tên executor.
+When combined with the `BATCH` executor, a result-returning query can also trigger flushing pending batch operations. Test execution timing, error surfacing, and returned results rather than inferring behavior from the executor name.
 
-Nếu mục tiêu là ghi nhiều hàng và nhận kết quả, hãy chọn rõ giữa multi-row DML có result set, JDBC batch với cơ chế khóa sinh được hỗ trợ hoặc các lô thực thi riêng. Các cách có đặc điểm giới hạn tham số, bộ nhớ và kết quả khác nhau.
+If the goal is writing many rows and receiving results, explicitly choose among multi-row DML with a result set, JDBC batching with supported generated-key retrieval, or separate execution chunks. Each approach differs in parameter limits, memory footprint, and result handling.
 
-## 14. Kiểm thử commit, rollback và close
+## 14. Testing Commit, Rollback, and Close
 
-Kiểm thử chỉ xác nhận DTO trả đúng ID chưa chứng minh giao dịch đúng. Cần ít nhất các đường sau với cấu hình transaction thực tế:
+Tests that merely check the DTO returns the right ID do not prove transactions work properly. Test at least the following paths with real transaction configuration:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| DML trả hàng rồi commit | Hàng tồn tại ở lần đọc độc lập và giá trị trả đúng |
-| DML trả hàng rồi rollback | Không giữ thay đổi đã rollback trong database |
-| Session thuần đóng khi chưa commit | Đường kết thúc xử lý đúng trạng thái đã ghi |
-| Bước SQL sau DML bị lỗi | Toàn bộ nghiệp vụ rollback theo thiết kế |
-| Lệnh update không khớp version | Kết quả null/rỗng và không báo thành công |
-| Gọi lặp cùng tham số | Không tái sử dụng cache để giả lập một lần ghi mới |
-| Nhiều hàng trả về | Mapping/cardinality đúng hợp đồng method |
-| Read/write routing | Statement tới nguồn ghi phù hợp |
-| Vendor khác | Đúng biến thể SQL và semantics kết quả |
+| DML returns row then commits | Row exists on an independent read and returned values match |
+| DML returns row then rolls back | Rolled-back changes do not persist in the database |
+| Plain session closed uncommitted | Closing path handles modified state properly |
+| SQL step after DML fails | Entire business operation rolls back as designed |
+| Update does not match version | Result is null/empty and does not report success |
+| Repeated call with same parameters | Cache is not reused to fake a new write |
+| Multiple rows returned | Mapping/cardinality matches method contract |
+| Read/write routing | Statement routes to the write source |
+| Other vendor | Right SQL variant and result semantics |
 
-Với session thuần, dùng factory cấu hình JDBC phù hợp và auto-commit false để kiểm tra ranh giới rõ ràng. Một test auto-commit có thể che vấn đề theo dõi dirty vì database đã tự xác nhận statement.
+With plain sessions, use a factory with proper JDBC configuration and auto-commit false to test clear boundaries. An auto-commit test can hide dirty-tracking bugs because the database already committed the statement automatically.
 
-Với Spring, test nên gọi service qua proxy và kiểm tra sau khi giao dịch đã kết thúc. Giao dịch test bao bên ngoài có thể làm service chỉ tham gia giao dịch đó, nên không mặc định đã quan sát commit của chính ranh giới service.
+With Spring, tests should invoke the service through its proxy and verify after the transaction completes. An outer test transaction can cause the service simply to join that transaction, meaning the service's own commit boundary is not observed by default.
 
-Sau rollback, ID hoặc giá trị trong đối tượng Java vẫn có thể tồn tại. Đọc độc lập từ database là bằng chứng về trạng thái lưu, không phải giá trị ID khác 0 trong DTO.
+After rollback, IDs or values on the Java object may still exist. An independent read from the database is proof of persisted state, not a non-zero ID field on the DTO.
 
-## 15. Một phép thử cache hữu ích
+## 15. A Useful Cache Check
 
-Chuẩn bị sản phẩm version 0. Trong cùng session/giao dịch:
+Prepare a product at version 0. Within the same session/transaction:
 
-1. Gọi `updatePriceAndReturn(id, 0, price)` và xác nhận nhận version 1.
-2. Gọi lại đúng cùng tham số.
-3. Xác nhận lần hai thực hiện SQL và không có hàng khớp version 0.
+1. Call `updatePriceAndReturn(id, 0, price)` and confirm version 1 is returned.
+2. Call again with the exact same parameters.
+3. Confirm the second call executes SQL and finds no row matching version 0.
 
-Với SQL và cấu hình trong bài, lần hai phải trả null theo hợp đồng. Nếu nhận lại hàng version 1 mà không có SQL, kiểm tra cache cục bộ/cấp hai và các thuộc tính statement.
+With the SQL and settings in this guide, the second call must return null per contract. If the version-1 row comes back without running SQL, check local/second-level caches and statement attributes.
 
-Đây là phép kiểm tra hành vi, không chỉ assertion rằng XML có chuỗi `flushCache=true`.
+This is a behavioral check, not merely asserting that the XML contains the string `flushCache=true`.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| XML không nhận thuộc tính affectData | Phiên bản MyBatis/DTD/tooling có phù hợp không? |
-| DTO trả đúng nhưng commit/rollback sai | Dirty metadata, transaction factory, auto-commit và vòng đời session |
-| Lời gọi thứ hai không thực hiện DML | Cache đang thay thế statement vì cấu hình select chưa phù hợp |
-| Lỗi ghi trên read replica hoặc giao dịch read-only | Cơ chế định tuyến/phân loại vẫn xem đây là select chỉ đọc |
-| Method nhận null | Không có hàng khớp hoặc SQL không trả hàng theo contract |
-| Lỗi quá nhiều kết quả | Method đơn nhưng DML trả nhiều hàng; kiểm tra điều kiện và cardinality |
-| Không có statement phù hợp | Database ID không khớp và không có fallback đã được khai báo |
-| Chỉ lỗi khi có trigger | Kiểm tra hạn chế và semantics DML trả dữ liệu của vendor |
-| Multi-row output không khớp input | Giả định thứ tự/số lượng không đúng với SQL |
+| XML rejects `affectData` attribute | Are MyBatis version, DTD, and tooling compatible? |
+| DTO returns right values, commit/rollback fails | Dirty metadata, transaction factory, auto-commit, and session lifecycle |
+| Second call does not execute DML | Cache is replacing statement execution due to improper select settings |
+| Write error on read replica or read-only transaction | Routing/classification mechanism still treats this as a read-only select |
+| Method receives null | No matching row or SQL returns no row per contract |
+| Too-many-results error | Single-result method where DML returned multiple rows; check conditions and cardinality |
+| No matching statement | Database ID does not match and no fallback is declared |
+| Fails only when triggers exist | Check vendor constraints and semantics of data-returning DML |
+| Multi-row output mismatches input | Incorrect ordering or count assumptions relative to SQL |
 
-Không bỏ `affectData` chỉ để làm một bộ thư viện cũ parse được XML rồi coi hành vi tương đương. Cần dùng phiên bản hỗ trợ hoặc chọn cơ chế ghi/nhận khóa khác với giao dịch và mapping được kiểm thử đầy đủ.
+Do not remove `affectData` just to let an older library parse the XML while assuming equivalent behavior. Use a supported version or choose a different write/key-retrieval mechanism with thoroughly tested transactions and mappings.
 
-## 17. Nguyên tắc áp dụng
+## 17. Implementation Principles
 
-Dùng result mapping của `<select>` khi DML thực sự trả result set, đồng thời khai báo `affectData=true`, cấu hình cache phù hợp và ranh giới giao dịch ghi. Giữ database ID, cardinality và hợp đồng DTO nhất quán giữa các biến thể vendor.
+Use `<select>` result mapping when DML genuinely returns a result set, while declaring `affectData=true`, appropriate cache settings, and write transaction boundaries. Keep database IDs, cardinality, and DTO contracts consistent across vendor variants.
 
-Cuối cùng, kiểm tra cả dữ liệu trả về lẫn trạng thái database sau commit/rollback, và bảo đảm plugin định tuyến không hiểu sai dirty select. Khi các phần này được nối đúng, một statement có thể vừa thay đổi dữ liệu vừa trả kết quả cần thiết mà vẫn giữ hành vi MyBatis rõ ràng.
+Finally, verify both returned data and database state after commit/rollback, and ensure routing plugins do not misclassify dirty selects. When these pieces are wired accurately, a single statement can modify data and return needed results while keeping MyBatis behavior explicit.

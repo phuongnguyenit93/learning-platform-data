@@ -1,29 +1,29 @@
-# Nối các bước bằng transition
+# Connecting Steps with Transitions
 
-Trong **Spring Web Flow (SWF)**, một hành trình gồm nhiều màn hình được nối với nhau bằng **transition**. Khi người dùng bấm nút Tiếp tục, Quay lại, Xác nhận hoặc Hủy, trình duyệt gửi một **event**. Web Flow nhận event trong state hiện tại, tìm transition phù hợp và quyết định state tiếp theo. Nhờ vậy, đường đi của ứng dụng được mô tả rõ ràng thay vì rải điều hướng qua nhiều controller.
+In **Spring Web Flow (SWF)**, a multi-screen journey is connected using **transitions**. When the user clicks Continue, Back, Confirm, or Cancel, the browser submits an **event**. Web Flow receives the event in the current state, finds a matching transition, and determines the next state. As a result, the application's navigation path is clearly declared instead of scattered across multiple controllers.
 
-Bài thuộc chương **Flow đầu tiên** của module **SPRING_WEB_FLOW**. Ta sẽ nối các bước của một quy trình đăng ký đơn giản: nhập thông tin → xem lại → hoàn tất; đồng thời thêm nhánh quay lại và hủy. Bạn sẽ học cách đặt tên event, khai báo transition trong XML, dùng transition action để kiểm tra điều kiện, tạo global transition, xử lý event không đổi state và kiểm soát browser history.
+This lesson belongs to the **First Flow** chapter of the **SPRING_WEB_FLOW** module. We will connect the steps of a simple registration workflow: enter details → review → complete, while adding back and cancel branches. You will learn how to name events, declare transitions in XML, use transition actions to check conditions, define global transitions, handle events without changing state, and control browser history.
 
-Ví dụ lấy **Java 17 + Spring Framework 6.x + Spring Web Flow 3.x + Spring MVC** làm nền tảng. Các đoạn XML theo flow definition language của Web Flow; phần giao diện dùng HTML/Thymeleaf minh họa. Với SWF 2.5/Spring 5 hoặc SWF 4/Spring 7, hãy đối chiếu schema/API đúng phiên bản đang dùng.
+Examples are based on **Java 17 + Spring Framework 6.x + Spring Web Flow 3.x + Spring MVC**. XML snippets follow the Web Flow definition language; UI parts use HTML/Thymeleaf for illustration. For SWF 2.5/Spring 5 or SWF 4/Spring 7, match the schema/API of your version.
 
-> **Phạm vi:** Bài tập trung vào cách nối state bằng transition. Các action nghiệp vụ chỉ là ví dụ minh họa; nếu một transition tạo booking/thanh toán thật, service vẫn phải tự kiểm tra quyền, transaction, trạng thái dữ liệu và idempotency.
+> **Scope:** This lesson focuses on connecting states with transitions. Business actions are illustrative examples; if a transition creates a real booking or payment, the service must still independently verify permissions, transactions, data state, and idempotency.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ giữa **state**, **event**, **transition** và **target state**.
-2. Gửi event từ HTML bằng named button, hidden field hoặc link.
-3. Viết nhiều transition trên cùng một state và hiểu vì sao event phải được khai báo ở state hiện tại.
-4. Phân biệt **bind="false"** với **validate="false"**.
-5. Gọi action trong transition và giữ người dùng ở view hiện tại khi điều kiện không đạt.
-6. Tạo transition không có thuộc tính **to** để xử lý event tại chỗ, hoặc cập nhật fragment bằng Ajax.
-7. Khai báo **global-transitions** cho những event dùng chung.
-8. Điều hướng sang **action-state**, **decision-state**, **subflow-state** hoặc **end-state**.
-9. Chọn history policy phù hợp khi người dùng bấm Back.
-10. Kiểm thử đường đi đúng, event sai, validation lỗi và nhánh nghiệp vụ thất bại.
+1. Explain the relationship between **state**, **event**, **transition**, and **target state**.
+2. Send events from HTML using named buttons, hidden fields, or links.
+3. Write multiple transitions on a single state and understand why an event must be declared on the current state.
+4. Distinguish **bind="false"** from **validate="false"**.
+5. Invoke an action in a transition and keep the user on the current view when a condition fails.
+6. Create transitions without a **to** attribute to handle events in place or update fragments via Ajax.
+7. Declare **global-transitions** for shared events.
+8. Navigate to **action-state**, **decision-state**, **subflow-state**, or **end-state**.
+9. Choose an appropriate history policy when the user clicks Back.
+10. Test happy paths, invalid events, validation errors, and failed business branches.
 
-Kết quả mong muốn là một flow có đường đi rõ ràng:
+The desired outcome is a flow with a clear path:
 
 ~~~mermaid
 stateDiagram-v2
@@ -36,18 +36,18 @@ stateDiagram-v2
     cancelled --> [*]
 ~~~
 
-## 2. State, event và transition liên kết với nhau thế nào?
+## 2. How do state, event, and transition relate?
 
-Một flow là máy trạng thái điều khiển hành trình. **State** cho biết người dùng đang ở bước nào; **event** mô tả điều người dùng hoặc action vừa yêu cầu; **transition** là quy tắc phản hồi event trong state đó.
+A flow is a state machine governing a journey. **State** indicates which step the user is on; **event** describes what the user or an action just requested; **transition** is the rule for responding to that event in that state.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| State | Flow đang ở bước nào? | **enterDetails**, **review** |
-| Event | Điều gì vừa xảy ra? | **next**, **back**, **cancel**, **finish** |
-| Transition | Khi nhận event này thì làm gì? | **on="next" to="review"** |
-| Target state | Sau transition sẽ tới đâu? | **review**, **completed** |
+| State | Which step is the flow in? | **enterDetails**, **review** |
+| Event | What just happened? | **next**, **back**, **cancel**, **finish** |
+| Transition | What should happen on this event? | **on="next" to="review"** |
+| Target state | Where does it go after the transition? | **review**, **completed** |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <view-state id="enterDetails">
@@ -55,13 +55,13 @@ Ví dụ:
 </view-state>
 ~~~
 
-Khi flow đang ở **enterDetails** và nhận event **next**, Web Flow tìm transition có **on="next"** rồi chuyển tới state **review**. Nếu flow đang ở state khác, transition này không tự áp dụng.
+When the flow is in **enterDetails** and receives event **next**, Web Flow looks for a transition with **on="next"** and moves to state **review**. If the flow is in another state, this transition does not apply.
 
-**Transition không phải một URL redirect được viết trong HTML.** HTML chỉ gửi event; flow definition ở server mới quyết định state đích. Đây là lý do người dùng không thể tự gửi một tham số **to=completed** để bỏ qua state mà XML chưa cho phép.
+**A transition is not a redirect URL written in HTML.** HTML only submits an event; the server-side flow definition decides the target state. That is why a user cannot simply send a **to=completed** parameter to skip states that XML does not permit.
 
-### 2.1. Một state có thể có nhiều transition
+### 2.1. One state can have multiple transitions
 
-Một màn hình nhập liệu thường có nhiều hành động:
+An input screen typically offers multiple actions:
 
 ~~~xml
 <view-state id="enterDetails">
@@ -70,11 +70,11 @@ Một màn hình nhập liệu thường có nhiều hành động:
 </view-state>
 ~~~
 
-Event **next** đi tiếp; event **cancel** kết thúc nhánh hiện tại. Mỗi transition cần một event ID rõ ràng. Không nên đặt hai transition cùng event ID trong cùng một state rồi mong framework đoán ý định.
+Event **next** moves forward; event **cancel** terminates the current branch. Each transition needs a clear event ID. Do not place two transitions with the same event ID on the same state and expect the framework to guess your intent.
 
-### 2.2. State đích phải tồn tại trong flow
+### 2.2. Target state must exist in the flow
 
-Các giá trị **to** tham chiếu ID của state khác trong cùng flow definition:
+The **to** values reference the ID of another state within the same flow definition:
 
 ~~~xml
 <view-state id="review">
@@ -84,61 +84,61 @@ Các giá trị **to** tham chiếu ID của state khác trong cùng flow defini
 <end-state id="completed"/>
 ~~~
 
-Nếu gõ sai **to="complete"** trong khi không có state ID **complete**, flow definition có thể không khởi tạo được hoặc báo lỗi khi build/parse flow. Hãy xem ID là định danh của state machine, không phải tên template.
+If you mistype **to="complete"** when no state ID **complete** exists, the flow definition may fail to initialize or error when building/parsing the flow. Treat IDs as state-machine identifiers, not template names.
 
-## 3. Gửi event từ view
+## 3. Sending events from views
 
-Web Flow nhận event từ request thông qua các tham số đặc biệt. Với HTML form, hai cách thường dùng là **named submit button** và **hidden event parameter**.
+Web Flow reads events from requests via special parameters. For HTML forms, the two common approaches are **named submit buttons** and **hidden event parameters**.
 
-### 3.1. Named submit button — phù hợp khi một form có nhiều nút
+### 3.1. Named submit button — best when a form has multiple buttons
 
 ~~~html
 <form method="post" th:action="${flowExecutionUrl}">
     <button type="submit" name="_eventId_next" value="next">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel" value="cancel"
             formnovalidate>
-        Hủy
+        Cancel
     </button>
 </form>
 ~~~
 
-Khi người dùng nhấn nút Tiếp tục, request có tham số tên **_eventId_next**; Web Flow lấy phần sau **_eventId_** làm event ID là **next**. Nếu nhấn Hủy, event ID là **cancel**.
+When the user clicks Continue, the request includes a parameter named **_eventId_next**; Web Flow extracts the part after **_eventId_** as event ID **next**. If Cancel is clicked, the event ID is **cancel**.
 
-Đây là cách dễ đọc khi nhiều nút cùng gửi một form vì chỉ nút được nhấn mới gửi giá trị tương ứng.
+This is easy to read when multiple buttons submit the same form, because only the clicked button submits its parameter.
 
-### 3.2. Hidden event parameter — phù hợp khi form chỉ có một event
+### 3.2. Hidden event parameter — best when a form has a single event
 
 ~~~html
 <form method="post" th:action="${flowExecutionUrl}">
     <input type="hidden" name="_eventId" value="next">
-    <button type="submit">Tiếp tục</button>
+    <button type="submit">Continue</button>
 </form>
 ~~~
 
-Web Flow đọc giá trị **_eventId** là **next**. Chỉ nên dùng kiểu này khi form có một event duy nhất; nếu có nhiều nút khác nhau, named button rõ ràng hơn.
+Web Flow reads the value of **_eventId** as **next**. Use this style only when the form has one event; if there are multiple distinct buttons, named buttons are clearer.
 
-### 3.3. Event từ link
+### 3.3. Events from links
 
-Với một hành động điều hướng không cần submit form, view có thể gửi event qua link theo cơ chế URL do Web Flow cung cấp. Cú pháp URL phụ thuộc view technology và tích hợp đang dùng. Với Thymeleaf/Spring MVC, không tự ghép execution key bằng JavaScript; dùng biến flow URL hoặc helper/tag phù hợp với cấu hình để tạo request đúng.
+For navigation actions that do not require submitting a form, views can send events via links using the URL mechanism provided by Web Flow. Exact URL syntax depends on the view technology and integration. With Thymeleaf/Spring MVC, never stitch execution keys together in JavaScript; use the flow URL variable or integration helpers/tags appropriate to your setup to build valid requests.
 
-### 3.4. Không nhầm event ID với state ID
+### 3.4. Do not confuse event IDs with state IDs
 
-| Request event | XML transition | State đích |
+| Request event | XML transition | Target state |
 | --- | --- | --- |
 | **_eventId_next** | **on="next"** | **review** |
 | **_eventId_back** | **on="back"** | **enterDetails** |
 | **_eventId_finish** | **on="finish"** | **completed** |
 | **_eventId_cancel** | **on="cancel"** | **cancelled** |
 
-Tên event do view gửi phải khớp giá trị **on**. State đích do thuộc tính **to** xác định. Đổi tên event trong HTML mà quên đổi XML sẽ làm transition không khớp.
+The event name sent by the view must match **on**. The target state is specified by **to**. Renaming an event in HTML while forgetting to update XML causes the transition not to match.
 
-## 4. Flow hoàn chỉnh: nhập → xem lại → kết thúc
+## 4. Complete flow: enter → review → finish
 
-Ta dùng một flow đăng ký nhỏ có hai view-state và hai end-state. Mỗi màn hình phát event để điều hướng sang bước tiếp theo hoặc quay lại.
+We use a small registration flow with two view-states and two end-states. Each screen emits events to move forward or go back.
 
-Tạo file **src/main/resources/flows/signup/signup-flow.xml**:
+Create **src/main/resources/flows/signup/signup-flow.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -171,18 +171,18 @@ Tạo file **src/main/resources/flows/signup/signup-flow.xml**:
 </flow>
 ~~~
 
-Flow trên có thể đọc như một bản đồ:
+The flow above reads like a map:
 
-| State hiện tại | Event | Target | Ý nghĩa |
+| Current state | Event | Target | Meaning |
 | --- | --- | --- | --- |
-| **enterDetails** | **next** | **review** | Chấp nhận dữ liệu và xem lại |
-| **enterDetails** | **cancel** | **cancelled** | Hủy, không cần bind form |
-| **review** | **back** | **enterDetails** | Quay lại để sửa |
-| **review** | **finish** | **completed** | Kết thúc flow |
+| **enterDetails** | **next** | **review** | Accept input and proceed to review |
+| **enterDetails** | **cancel** | **cancelled** | Cancel without binding the form |
+| **review** | **back** | **enterDetails** | Return to edit |
+| **review** | **finish** | **completed** | Complete the flow |
 
-**enterDetails** là state đầu tiên được khai báo trong flow. **signup** là object Java được tạo cho flow execution; **model="signup"** cho phép binder cập nhật các property đã khai báo. Template **signup/details** và **signup/review** được resolve qua view factory/ViewResolver.
+**enterDetails** is the first state declared in the flow. **signup** is the Java object created per flow execution; **model="signup"** lets the binder update the declared properties. Templates **signup/details** and **signup/review** are resolved via the view factory/ViewResolver.
 
-### 4.1. Tạo model Java
+### 4.1. Creating the Java model
 
 ~~~java
 package com.example.signup;
@@ -213,62 +213,62 @@ public class SignupDraft implements Serializable {
 }
 ~~~
 
-JavaBean giúp binder cập nhật dữ liệu qua postback. Biến flow giữ object theo execution; không đưa object này vào field mutable của singleton service/controller.
+A JavaBean lets the binder update fields across postbacks. The flow variable isolates the object per execution; never place it in a mutable field of a singleton service or controller.
 
-### 4.2. Template phát event
+### 4.2. Templates emitting events
 
-Trong file **details.html**:
+In **details.html**:
 
 ~~~html
 <form method="post" th:action="${flowExecutionUrl}" th:object="${signup}">
-    <label for="fullName">Họ tên</label>
+    <label for="fullName">Full Name</label>
     <input id="fullName" type="text" th:field="*{fullName}">
 
     <label for="email">Email</label>
     <input id="email" type="email" th:field="*{email}">
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel" formnovalidate>Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel" formnovalidate>Cancel</button>
 </form>
 ~~~
 
-Trong file **review.html**:
+In **review.html**:
 
 ~~~html
-<p>Họ tên: <span th:text="${signup.fullName}"></span></p>
+<p>Full Name: <span th:text="${signup.fullName}"></span></p>
 <p>Email: <span th:text="${signup.email}"></span></p>
 
 <form method="post" th:action="${flowExecutionUrl}">
-    <button type="submit" name="_eventId_back">Quay lại</button>
-    <button type="submit" name="_eventId_finish">Hoàn tất</button>
+    <button type="submit" name="_eventId_back">Back</button>
+    <button type="submit" name="_eventId_finish">Finish</button>
 </form>
 ~~~
 
-**flowExecutionUrl** giúp gửi request tiếp tục đúng execution hiện tại. Khi Spring Security bật CSRF, form POST phải mang token hợp lệ; tích hợp Thymeleaf/Spring Security có thể chèn token qua request data value processor, hãy kiểm tra HTML được render thực tế.
+**flowExecutionUrl** ensures requests resume the right active execution. When Spring Security has CSRF enabled, POST forms must include a valid token; Thymeleaf/Spring Security integration can inject the token via the request data value processor—inspect the rendered HTML to confirm.
 
-### 4.3. Từng transition xảy ra ra sao?
+### 4.3. How each transition executes
 
-1. GET flow start URL: Web Flow tạo execution và vào **enterDetails**.
-2. Người dùng nhập form rồi gửi **next**.
-3. Web Flow bind các property được cho phép, chạy validation nếu có, rồi xử lý transition **next**.
-4. Flow vào **review**, render dữ liệu đã lưu trong object **signup**.
-5. Nếu gửi **back**, flow quay về **enterDetails**; nếu gửi **finish**, flow kết thúc ở **completed**.
+1. GET flow start URL: Web Flow creates an execution and enters **enterDetails**.
+2. The user fills the form and submits **next**.
+3. Web Flow binds allowed properties, runs validation if configured, and processes the **next** transition.
+4. The flow enters **review**, rendering the data stored in **signup**.
+5. If **back** is sent, the flow returns to **enterDetails**; if **finish** is sent, the flow terminates at **completed**.
 
-Đây là flow điều hướng. Nếu **finish** cần ghi database, hãy thêm action/service phù hợp và chỉ kết thúc sau khi service xác nhận thành công.
+This is a navigation flow. If **finish** needs to write to a database, add an appropriate action/service and finish only after the service confirms success.
 
-## 5. Binding và validation được điều khiển theo từng transition
+## 5. Controlling binding and validation per transition
 
-Khi một view-state có thuộc tính **model**, Web Flow thực hiện binding dữ liệu form vào model khi nhận view event. Sau binding, framework chạy validation nếu model/flow có validator phù hợp. Nếu binding hoặc validation thất bại, view hiện tại được render lại để người dùng sửa.
+When a view-state has a **model** attribute, Web Flow binds form data into the model upon receiving a view event. After binding, the framework runs validation if the model/flow has a configured validator. If binding or validation fails, the current view is re-rendered for the user to correct.
 
-Hai thuộc tính **bind** và **validate** cho phép thay đổi hành vi theo từng event:
+The **bind** and **validate** attributes alter behavior per event:
 
-| Cấu hình transition | Binding | Validation | Khi nào dùng |
+| Transition setting | Binding | Validation | When to use |
 | --- | --- | --- | --- |
-| Mặc định | Có | Có | Tiếp tục với dữ liệu vừa nhập |
-| `bind="false"` | Không | Không | Hủy form, bỏ qua dữ liệu đang nhập |
-| `validate="false"` | Có | Không | Quay lại nhưng vẫn giữ dữ liệu người dùng vừa sửa |
+| Default | Yes | Yes | Proceeding with newly entered data |
+| `bind="false"` | No | No | Cancelling the form, discarding in-progress input |
+| `validate="false"` | Yes | No | Going back while preserving edits made by the user |
 
-### 5.1. Dùng bind=false cho Hủy
+### 5.1. Using bind=false for Cancel
 
 ~~~xml
 <view-state id="enterDetails" model="signup">
@@ -277,9 +277,9 @@ Hai thuộc tính **bind** và **validate** cho phép thay đổi hành vi theo 
 </view-state>
 ~~~
 
-Người dùng có thể hủy ngay cả khi form còn thiếu field bắt buộc. Transition không bind dữ liệu postback và không chạy validation cho event đó.
+The user can cancel even when required fields are missing. The transition neither binds postback data nor runs validation for that event.
 
-### 5.2. Dùng validate=false cho Quay lại
+### 5.2. Using validate=false for Back
 
 ~~~xml
 <view-state id="review" model="signup">
@@ -288,22 +288,22 @@ Người dùng có thể hủy ngay cả khi form còn thiếu field bắt buộ
 </view-state>
 ~~~
 
-Với event **back**, dữ liệu được bind vào model nhưng validation bị bỏ qua. Điều này hữu ích khi người dùng đang ở màn hình sau và muốn quay lại sửa một field chưa hoàn chỉnh. Nếu dùng **bind="false"**, thay đổi mới trong form sẽ không được cập nhật vào model.
+With the **back** event, data is bound to the model while validation is skipped. This helps when the user is on a later screen and wants to go back to fix an incomplete field. If **bind="false"** were used instead, recent form edits would not be saved into the model.
 
-### 5.3. Chọn đúng hành vi theo ý nghĩa nút
+### 5.3. Matching behavior to button intent
 
-- **Tiếp tục:** thường cần bind và validate.
-- **Quay lại:** thường vẫn muốn giữ thay đổi, nhưng không bắt buộc form phải hợp lệ; cân nhắc validate=false.
-- **Hủy:** thường không cần nhận dữ liệu chưa hoàn chỉnh; cân nhắc bind=false.
-- **Xem trước/tính thử:** có thể bind, validate theo nhóm field cần thiết, hoặc xử lý bằng validator riêng.
+- **Continue:** usually needs both binding and validation.
+- **Back:** usually wants to preserve edits without requiring full validity; consider `validate="false"`.
+- **Cancel:** usually does not need incomplete input; consider `bind="false"`.
+- **Preview/recalculate:** may bind and validate a subset of fields, or use a dedicated validator.
 
-Không dùng bind/validate như cơ chế phân quyền. Chúng chỉ điều khiển lifecycle của model khi xử lý view event.
+Never use bind/validate as an authorization mechanism. They only govern the model lifecycle when handling view events.
 
-## 6. Transition action: kiểm tra điều kiện trước khi rời view
+## 6. Transition actions: checking conditions before leaving a view
 
-Một transition có thể chứa một hoặc nhiều action. Action được thực thi trước khi transition rời state hiện tại. Nếu action trả về kết quả lỗi, Web Flow có thể **giữ người dùng ở view-state hiện tại** để hiển thị thông báo.
+A transition can contain one or more actions. Actions run before the transition leaves the current state. If an action returns an error outcome, Web Flow can **keep the user in the current view-state** to display messages.
 
-Ví dụ, người dùng bấm Xác nhận; service kiểm tra tên đăng ký còn hợp lệ hay không:
+For example, the user clicks Confirm; a service checks whether the registration email is still acceptable:
 
 ~~~xml
 <view-state id="review" view="signup/review" model="signup">
@@ -314,7 +314,7 @@ Ví dụ, người dùng bấm Xác nhận; service kiểm tra tên đăng ký c
 </view-state>
 ~~~
 
-Một POJO action có thể trả boolean:
+A POJO action can return a boolean:
 
 ~~~java
 package com.example.signup;
@@ -332,7 +332,7 @@ public class SignupActions {
             messages.addMessage(new MessageBuilder()
                 .error()
                 .source("email")
-                .defaultText("Email chưa hợp lệ, hãy quay lại để sửa.")
+                .defaultText("Invalid email; please go back and fix it.")
                 .build());
             return false;
         }
@@ -341,34 +341,34 @@ public class SignupActions {
 }
 ~~~
 
-Với một phương thức Java được gọi trực tiếp từ transition action:
+When a Java method is invoked directly from a transition action:
 
-- **true** cho phép transition tiếp tục tới state đích.
-- **false** ngăn transition rời view-state; view được render lại và có thể hiển thị message.
-- Nếu phương thức trả String, các giá trị **success**, **yes** hoặc **true** cho phép transition; giá trị khác ngăn transition.
+- **true** allows the transition to proceed to the target state.
+- **false** prevents the transition from leaving the view-state; the view re-renders and can display messages.
+- If the method returns a String, values **success**, **yes**, or **true** allow the transition; other values prevent it.
 
-Đây là một cách xử lý điều kiện nghiệp vụ nhỏ gắn với event. Khi logic trở nên phức tạp, nên tách vào service và để action làm adapter mỏng.
+This is a clean way to handle small event-scoped business checks. As logic grows complex, extract it into a service and keep the action as a thin adapter.
 
-### 6.1. Phân biệt transition action với action-state
+### 6.1. Transition action vs. action-state
 
-| Đặc điểm | Action trong transition | action-state |
+| Aspect | Action inside transition | action-state |
 | --- | --- | --- |
-| Điểm chạy | Khi event xảy ra ở state hiện tại | Một state riêng trong flow |
-| Có view riêng? | Không | Không nhất thiết có view; nó là state xử lý |
-| Kết quả | Cho phép/ngăn transition hiện tại | Event kết quả chọn transition tiếp theo |
-| Phù hợp | Kiểm tra trước khi rời màn hình | Tính toán hoặc gọi service để quyết định bước kế |
+| Execution point | When an event occurs in the current state | A standalone state in the flow |
+| Has its own view? | No | Not necessarily; it is a processing state |
+| Result | Allows/blocks the current transition | Result event selects the next transition |
+| Best for | Pre-exit validation before leaving a screen | Computing or calling services to decide the next step |
 
-Nếu chỉ cần xác minh form trước khi sang màn hình review, transition action phù hợp. Nếu cần truy vấn trạng thái, quyết định nhánh hoặc chạy một quy trình xử lý độc lập, action-state thường dễ đọc hơn.
+If you only need to check form conditions before advancing to review, a transition action fits well. If you need to query state, branch dynamically, or execute an independent workflow step, an `action-state` is usually clearer.
 
-### 6.2. Không thực hiện side effect khó lặp mà thiếu idempotency
+### 6.2. Never perform non-repeatable side effects without idempotency
 
-Một transition action có thể được gọi lại do retry, nhiều request hoặc lịch sử trình duyệt. Nếu action gửi tiền, tạo booking, trừ tồn kho hoặc gửi email, phải bảo vệ thao tác ở service/database bằng transaction và idempotency. Không dựa vào việc nút chỉ xuất hiện một lần trên màn hình.
+A transition action can be invoked again due to retries, duplicate requests, or browser history. If an action charges money, creates bookings, deducts stock, or sends email, protect the operation in the service/database using transactions and idempotency. Never rely on a button appearing only once on screen.
 
-## 7. Transition không có target: xử lý event tại chỗ
+## 7. Targetless transitions: handling events in place
 
-Không phải event nào cũng cần chuyển sang state khác. Một transition **không có thuộc tính to** được dùng như event handler: thực thi action rồi render lại view hiện tại hoặc một phần của view.
+Not every event needs to move to another state. A transition **without a `to` attribute** acts as an event handler: it executes actions and re-renders the current view or part of it.
 
-Ví dụ người dùng bấm nút Tải thêm để chuyển trang danh sách kết quả nhưng vẫn ở state search:
+For example, the user clicks Load More to paginate search results while staying in the search state:
 
 ~~~xml
 <view-state id="search" view="catalog/search">
@@ -391,25 +391,25 @@ Ví dụ người dùng bấm nút Tải thêm để chuyển trang danh sách k
 </view-state>
 ~~~
 
-Hai event **nextPage** và **previousPage** không có target. Chúng cập nhật criteria rồi yêu cầu render lại fragment có ID **resultsPanel**; flow vẫn ở state **search**. Event **select** có target nên chuyển sang **review**.
+Both **nextPage** and **previousPage** have no target. They update criteria and request re-rendering the fragment with ID **resultsPanel**; the flow remains in **search**. The **select** event has a target, so it transitions to **review**.
 
-### 7.1. Phân biệt event handler với self-transition
+### 7.1. Event handler vs. self-transition
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| Transition chỉ có **on="refresh"** | Xử lý event trong state hiện tại, không chuyển state |
-| **on="next" to="review"** | Chuyển sang state khác |
-| **on="retry" to="search"** | Rời state rồi vào lại state search |
+| Transition with only **on="refresh"** | Handle the event inside the current state without changing state |
+| **on="next" to="review"** | Move to a different state |
+| **on="retry" to="search"** | Exit and re-enter the search state |
 
-Event handler không có target thường phù hợp với Ajax, phân trang hoặc thao tác nhẹ trên cùng màn hình. Nếu cần chạy lại đầy đủ lifecycle khi vào một state, hãy cân nhắc transition có target và tác động của view scope/on-entry/on-render.
+Targetless event handlers fit Ajax, pagination, or lightweight interactions on the same screen. If you need the full state-entry lifecycle to rerun, consider a transition with a target and review its effects on `viewScope`/`on-entry`/`on-render`.
 
-### 7.2. Render fragment bằng Ajax
+### 7.2. Rendering fragments with Ajax
 
-Thẻ **render** tham chiếu ID phần tử trong view cần cập nhật:
+The **render** element references the ID of the view element to refresh:
 
 ~~~html
 <section id="resultsPanel">
-    <!-- danh sách kết quả -->
+    <!-- results list -->
 </section>
 ~~~
 
@@ -420,11 +420,11 @@ Thẻ **render** tham chiếu ID phần tử trong view cần cập nhật:
 </transition>
 ~~~
 
-Để hoạt động, view factory và Ajax integration phải hỗ trợ fragment rendering; chỉ thêm thẻ render vào XML không tự biến mọi request thành Ajax. Khi dùng Thymeleaf hoặc một view technology khác, kiểm tra cách adapter nhận diện Ajax request và cách template render fragment.
+For this to work, the view factory and Ajax integration must support fragment rendering; merely adding `<render>` to XML does not automatically make requests Ajax. With Thymeleaf or another view technology, verify how the adapter detects Ajax requests and how templates render fragments.
 
-## 8. Global transitions: event dùng chung trên nhiều view
+## 8. Global transitions: events shared across views
 
-Nếu nhiều view-state cùng cần xử lý một event, có thể khai báo **global-transitions** ở cấp flow:
+If multiple view-states need to handle the same event, you can declare **global-transitions** at the flow level:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -446,29 +446,29 @@ Nếu nhiều view-state cùng cần xử lý một event, có thể khai báo *
 </flow>
 ~~~
 
-Global transition hữu ích cho menu chung hoặc event điều hướng xuất hiện ở nhiều màn hình. Ví dụ, nút Đăng xuất trong layout có thể phát event **logout** mà không cần lặp một transition ở từng view-state.
+Global transitions are useful for shared menus or navigation events appearing across many screens. For example, a Logout button in the page layout can emit **logout** without duplicating that transition in every view-state.
 
-### 8.1. Khi nào nên dùng transition cục bộ?
+### 8.1. When should you use local transitions?
 
-Nếu event có ý nghĩa khác nhau tùy state, hãy khai báo transition cục bộ:
+If an event means different things in different states, declare local transitions:
 
-- **cancel** ở màn hình nhập có thể kết thúc toàn flow.
-- **cancel** ở màn hình chọn dịch vụ có thể quay về tìm kiếm.
-- **cancel** ở màn hình xác nhận có thể quay về chỉnh sửa.
+- **cancel** on the input screen might end the entire flow.
+- **cancel** on the service selection screen might return to search.
+- **cancel** on the confirmation screen might return to editing.
 
-Không đưa một event vào global-transitions chỉ vì tên event giống nhau. Chỉ dùng global khi cùng một hành động có cùng ý nghĩa và target trong toàn flow.
+Do not move an event into `global-transitions` merely because the event name is identical. Use global transitions only when the same action carries the same meaning and target across the whole flow.
 
-### 8.2. Global transition không thay thế security
+### 8.2. Global transitions do not replace security
 
-Một event **logout** trong flow không tự thay thế Spring Security logout. Nó chỉ là điều hướng trong state machine. Nếu ứng dụng cần xóa authentication, invalidate session, xóa cookie hoặc áp dụng chính sách đăng xuất, hãy cấu hình Spring Security tương ứng và bảo đảm luồng xử lý không giữ dữ liệu nhạy cảm.
+A **logout** event inside a flow does not replace Spring Security logout. It is purely state-machine navigation. If the application needs to clear authentication, invalidate sessions, delete cookies, or enforce logout policies, configure Spring Security accordingly and ensure the flow retains no sensitive data.
 
-## 9. Nối transition tới action-state và decision-state
+## 9. Connecting transitions to action-states and decision-states
 
-Transition không chỉ nối một view-state sang view-state khác. Target có thể là một state xử lý hoặc một điểm kết thúc. Khi cần gọi service hay chọn nhánh dựa trên kết quả, hãy tách bước xử lý thành **action-state** hoặc **decision-state**.
+Transitions do not only link one view-state to another. Targets can be processing states or termination points. When you need to call a service or branch on a result, separate that step into an **action-state** or **decision-state**.
 
-### 9.1. Action-state: để kết quả action quyết định bước kế tiếp
+### 9.1. Action-state: letting action outcomes pick the next step
 
-Ví dụ sau khi người dùng nhập thông tin, hệ thống kiểm tra điều kiện tham gia:
+For example, after the user enters details, the system checks eligibility:
 
 ~~~xml
 <view-state id="enterDetails" view="signup/details" model="signup">
@@ -485,20 +485,20 @@ Ví dụ sau khi người dùng nhập thông tin, hệ thống kiểm tra đi�
 <view-state id="notEligible" view="signup/not-eligible"/>
 ~~~
 
-Action trả boolean; Web Flow ánh xạ **true** thành event **yes** và **false** thành event **no**. Với phương thức trả String, giá trị String trở thành event ID; ví dụ **approved** hoặc **rejected**. Từ action-state, flow chọn transition có event khớp kết quả.
+The action returns a boolean; Web Flow maps **true** to event **yes** and **false** to event **no**. For methods returning a String, that String becomes the event ID, such as **approved** or **rejected**. From the action-state, the flow picks the transition matching the outcome.
 
-Một số mapping thường gặp:
+Common outcome mappings:
 
-| Kiểu trả về từ action | Event ID |
+| Action return type | Event ID |
 | --- | --- |
-| String | Chính chuỗi được trả về |
+| String | The returned string itself |
 | Boolean true/false | **yes** / **no** |
-| Enum | Tên enum |
-| Kiểu khác | **success** |
+| Enum | The enum name |
+| Other types | **success** |
 
-### 9.2. Decision-state: rẽ nhánh theo điều kiện
+### 9.2. Decision-state: conditional branching
 
-Nếu chỉ cần một phép if/else, decision-state thường ngắn gọn hơn:
+If you only need an if/else check, a decision-state is often more concise:
 
 ~~~xml
 <decision-state id="routeByType">
@@ -508,7 +508,7 @@ Nếu chỉ cần một phép if/else, decision-state thường ngắn gọn hơ
 </decision-state>
 ~~~
 
-Flow có thể đi tới decision-state từ một transition:
+The flow can route to a decision-state from a transition:
 
 ~~~xml
 <view-state id="enterDetails" view="signup/details" model="signup">
@@ -516,25 +516,25 @@ Flow có thể đi tới decision-state từ một transition:
 </view-state>
 ~~~
 
-Decision-state không nhận event từ một nút; nó đánh giá điều kiện và chọn target. Dùng action-state khi cần gọi hành động có kết quả; dùng decision-state cho routing logic đơn giản.
+A decision-state does not wait for a button event; it evaluates a condition and chooses the target. Use `action-state` when invoking an operation with outcomes; use `decision-state` for simple routing logic.
 
-### 9.3. Chọn đúng loại state đích
+### 9.3. Choosing the right target state type
 
-| Target | Dùng khi | Transition tiếp theo dựa trên |
+| Target | When to use | Next transition driven by |
 | --- | --- | --- |
-| view-state | Cần hiển thị màn hình | Event từ người dùng |
-| action-state | Cần thực hiện một action | Event kết quả action |
-| decision-state | Cần rẽ nhánh điều kiện | Biểu thức if/else |
-| subflow-state | Gọi một flow con | Outcome của subflow |
-| end-state | Kết thúc flow | Không còn bước tiếp trong flow đó |
+| view-state | Need to display a screen | User-submitted event |
+| action-state | Need to run an action | Action outcome event |
+| decision-state | Need conditional branching | if/else expression |
+| subflow-state | Invoke a child flow | Subflow outcome |
+| end-state | Finish the flow | No further steps in that flow |
 
-Đặt tên state theo hành động/nhiệm vụ, chẳng hạn **checkEligibility**, **loadQuote**, **commitBooking**. Tên rõ ràng giúp đọc sơ đồ flow mà không phải mở từng Java method.
+Name states after their action or responsibility, such as **checkEligibility**, **loadQuote**, or **commitBooking**. Clear names let you read the flow diagram without opening every Java method.
 
-## 10. Nối sang subflow-state
+## 10. Connecting to a subflow-state
 
-Khi một phần quy trình có thể tái sử dụng, flow cha có thể gọi flow con bằng **subflow-state**. Transition của subflow-state thường được chọn theo outcome mà flow con trả về khi đi tới end-state.
+When part of a workflow is reusable, a parent flow can invoke a child flow via **subflow-state**. Transitions on a subflow-state are typically chosen by the outcome returned when the child flow reaches an end-state.
 
-Ví dụ flow cha gọi flow nhập địa chỉ:
+Example of a parent flow calling an address collection flow:
 
 ~~~xml
 <view-state id="enterDetails" view="signup/details">
@@ -550,19 +550,19 @@ Ví dụ flow cha gọi flow nhập địa chỉ:
 <view-state id="review" view="signup/review"/>
 ~~~
 
-Flow con có thể kết thúc bằng các end-state mang ID **completed** hoặc **cancelled**. Outcome tương ứng trở thành event để flow cha chọn transition. Hợp đồng input/output cần được định nghĩa rõ; ví dụ trên truyền tên khách hàng vào flow con nhưng chưa minh họa output.
+The child flow can terminate at end-states with IDs **completed** or **cancelled**. That outcome becomes the event used by the parent flow to select its transition. Input/output contracts should be clearly defined; the example passes the customer name into the child flow, though it does not yet show outputs.
 
-**Đừng nhầm state ID của flow cha với outcome của flow con.** Transition **on="completed"** trong subflow-state phản ứng với outcome mà flow con trả về; nó không phải event từ một nút HTML trong flow cha.
+**Do not confuse a parent state ID with a child flow outcome.** The **on="completed"** transition inside `subflow-state` reacts to the outcome returned by the child flow; it is not an event from an HTML button in the parent flow.
 
-## 11. Browser history và history policy của transition
+## 11. Browser history and transition history policies
 
-Theo mặc định, khi flow rời một view-state và đi tới view-state khác, người dùng có thể dùng nút Back của trình duyệt để quay lại view trước trong phạm vi history/snapshot còn được giữ. Có thể điều chỉnh chính sách theo từng transition bằng thuộc tính **history**.
+By default, when a flow moves from one view-state to another, the user can use the browser's Back button to revisit the previous view as long as history/snapshots remain available. You can adjust this behavior per transition using the **history** attribute.
 
-| Giá trị | Tác động |
+| Value | Effect |
 | --- | --- |
-| Mặc định | Cho phép quay lại view trước theo history của flow |
-| **history="discard"** | Không cho quay lại view vừa rời |
-| **history="invalidate"** | Không cho quay lại view đó và các view đã hiển thị trước đó |
+| Default | Allows returning to the prior view via flow history |
+| **history="discard"** | Disallows returning to the view just left |
+| **history="invalidate"** | Disallows returning to that view and all previously displayed views |
 
 ### 11.1. Discard history
 
@@ -574,7 +574,7 @@ Theo mặc định, khi flow rời một view-state và đi tới view-state kh�
 </view-state>
 ~~~
 
-Ví dụ này loại view review khỏi khả năng backtracking theo policy của transition. Nó phù hợp với một số bước mà việc quay lại không còn ý nghĩa.
+This example removes the review view from backtracking under the transition's policy. It fits steps where going back no longer makes sense.
 
 ### 11.2. Invalidate history
 
@@ -586,102 +586,102 @@ Ví dụ này loại view review khỏi khả năng backtracking theo policy c�
 </view-state>
 ~~~
 
-Invalidate ngăn quay lại view hiện tại cũng như các view đã hiển thị trước đó. Có thể cân nhắc sau một bước xác nhận cuối, nhưng **history policy không phải transaction rollback hay bảo mật dữ liệu**. Nếu booking đã commit, service vẫn phải ngăn việc xác nhận lại và xử lý request lặp.
+Invalidate prevents returning to the current view as well as all earlier views. Consider it after a final confirmation step, keeping in mind that **history policy is neither transaction rollback nor data security**. Once a booking has committed, the service must still block re-confirmation and handle duplicate requests.
 
-### 11.3. Back button của trình duyệt khác event back
+### 11.3. Browser Back button vs. back event
 
-- Nút **Quay lại** trong form gửi event **back** và chạy transition XML đã khai báo.
-- Nút **Back của trình duyệt** điều hướng theo browser history và flow snapshot.
-- Hai hành vi có thể khác nhau; cần kiểm thử cả hai.
+- The **Back** button inside the form sends the **back** event and executes the declared XML transition.
+- The **browser Back button** navigates according to browser history and flow snapshots.
+- The two behaviors can differ; test both explicitly.
 
-Không giả định mọi URL lịch sử còn tồn tại vô thời hạn. Session timeout, giới hạn snapshot hoặc execution đã kết thúc có thể khiến URL cũ không còn dùng được.
+Never assume historical URLs remain valid indefinitely. Session timeouts, snapshot limits, or completed executions can render old URLs unusable.
 
-## 12. Thứ tự xử lý một view event
+## 12. Processing order of a view event
 
-Khi view-state có model nhận một event, có thể hình dung luồng xử lý tổng quát như sau:
+When a view-state with a model receives an event, the general processing pipeline looks like this:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request chứa event ID"] --> B["Web Flow xác định state hiện tại"]
-    B --> C["Tìm transition khớp event"]
-    C --> D{"Transition có bind=false?"}
-    D -->|"Không"| E["Bind request values vào model"]
-    D -->|"Có"| H["Bỏ qua binding và validation"]
-    E --> F{"Validation được bật?"}
-    F -->|"Có"| G["Chạy validation"]
-    F -->|"Không"| I["Bỏ qua validation"]
-    G --> J{"Có lỗi binding/validation?"}
-    J -->|"Có"| K["Render lại view hiện tại"]
-    J -->|"Không"| L["Chạy transition actions"]
+    A["HTTP request with event ID"] --> B["Web Flow identifies current state"]
+    B --> C["Find transition matching event"]
+    C --> D{"Does transition have bind=false?"}
+    D -->|"No"| E["Bind request values into model"]
+    D -->|"Yes"| H["Skip binding and validation"]
+    E --> F{"Is validation enabled?"}
+    F -->|"Yes"| G["Run validation"]
+    F -->|"No"| I["Skip validation"]
+    G --> J{"Any binding/validation errors?"}
+    J -->|"Yes"| K["Re-render current view"]
+    J -->|"No"| L["Run transition actions"]
     I --> L
     H --> L
-    L --> M{"Action cho phép transition?"}
-    M -->|"Không"| K
-    M -->|"Có"| N{"Có target state?"}
-    N -->|"Có"| O["Rời state và vào target"]
-    N -->|"Không"| P["Giữ state, render lại view/fragment"]
+    L --> M{"Do actions allow transition?"}
+    M -->|"No"| K
+    M -->|"Yes"| N{"Is there a target state?"}
+    N -->|"Yes"| O["Exit state and enter target"]
+    N -->|"No"| P["Stay in state, re-render view/fragment"]
 ~~~
 
-Đây là mô hình tổng quát để hiểu lifecycle, không thay thế chi tiết của từng view technology hoặc custom action. Các điểm cần nhớ:
+This is a general mental model of the lifecycle, not a replacement for specifics of each view technology or custom action. Key points to remember:
 
-1. Event phải được giải mã và khớp transition của state hiện tại.
-2. Nếu transition cho phép binding, request values được bind vào model.
-3. Validation được thực hiện nếu được bật và có validator tương ứng.
-4. Transition actions có thể ngăn việc rời state nếu trả kết quả lỗi.
-5. Có target thì chuyển state; không có target thì xử lý event tại view hiện tại.
+1. The event must be decoded and matched to a transition on the current state.
+2. If the transition permits binding, request values are bound to the model.
+3. Validation executes if enabled and a matching validator is configured.
+4. Transition actions can prevent leaving the state by returning a failure outcome.
+5. With a target, the flow switches states; without a target, the event is handled in the current view.
 
-### 12.1. Lỗi binding khác lỗi transition
+### 12.1. Binding errors vs. transition errors
 
-Nếu người dùng nhập chữ vào một property số, binding/conversion có thể thất bại trước khi transition được thực thi. View hiện tại được render lại với lỗi. Ngược lại, nếu event không có transition tương ứng, đây là vấn đề event/state definition chứ không phải lỗi conversion.
+If the user types letters into a numeric property, binding/conversion fails before the transition runs. The current view re-renders with errors. By contrast, if the event has no matching transition, that is an event/state definition issue rather than a conversion error.
 
-### 12.2. Lỗi action khác lỗi validation
+### 12.2. Action errors vs. validation errors
 
-Validation kiểm tra model trước khi chuyển bước; transition action có thể gọi service hoặc kiểm tra một điều kiện bổ sung. Nếu service báo hết chỗ, action có thể thêm message và trả false để giữ người dùng ở view hiện tại. Không biến mọi exception kỹ thuật thành lỗi validation; phân loại lỗi để phục hồi phù hợp.
+Validation checks the model before advancing; a transition action can call a service or check an extra business rule. If the service reports no seats left, the action can add a message and return `false` to keep the user on the current view. Never turn every technical exception into a validation error; classify errors appropriately for recovery.
 
-## 13. Những lỗi thường gặp khi nối các bước
+## 13. Common mistakes when connecting steps
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to inspect |
 | --- | --- | --- |
-| Bấm Tiếp tục nhưng không rời view | Tên event không khớp thuộc tính on | So sánh tên button với transition |
-| Flow báo không có transition phù hợp | Event được gửi ở state không khai báo event đó | Xem state hiện tại và các transition con |
-| Flow không khởi tạo | Thuộc tính to tham chiếu state ID sai hoặc XML không hợp lệ | Kiểm tra ID, schema và log khởi động |
-| Bấm Hủy nhưng vẫn báo thiếu field | Transition chưa đặt bind=false hoặc button bị HTML validation chặn | Kiểm tra binder, bind và formnovalidate |
-| Quay lại nhưng dữ liệu bị mất | Transition dùng bind=false hoặc view không bind lại cùng model | Kiểm tra model, flow variable và bind |
-| Quay lại vẫn bị lỗi validation | Transition chưa đặt validate=false | Kiểm tra validate và validator |
-| Action trả false nhưng flow vẫn đi tiếp | Method không trả kiểu/giá trị được Web Flow diễn giải như mong muốn | Kiểm tra chữ ký và kết quả thực tế |
-| Action trả String nhưng không khớp transition | Event outcome không có transition tương ứng | Kiểm tra String/enum result mapping |
-| Global event không hoạt động | Chưa khai báo global-transitions hoặc target sai | Kiểm tra flow-level definition |
-| Ajax event reload cả trang | Request không được nhận diện là Ajax hoặc view factory không hỗ trợ fragment | Kiểm tra Ajax handler và fragment ID |
-| Browser Back quay lại bước đã xác nhận | History policy vẫn cho phép backtracking | Xem history discard/invalidate |
-| Event từ nút cũ được gửi ở state mới | Tab/history đang giữ URL hoặc snapshot cũ | Kiểm tra execution URL và repository |
-| Event finish có thể gửi nhiều lần | Side effect không idempotent | Kiểm tra service/database |
-| Validation lỗi nhưng không thấy message | View không render MessageContext/BindingResult | Kiểm tra message source và template |
+| Clicking Continue stays on view | Event name does not match `on` attribute | Compare button name with transition |
+| Flow reports no matching transition | Event sent in a state that does not declare it | Check current state and its child transitions |
+| Flow fails to initialize | `to` attribute points to wrong state ID or invalid XML | Check IDs, schema, and startup logs |
+| Clicking Cancel still reports missing fields | Transition lacks `bind=false` or button blocked by HTML validation | Check binder, `bind`, and `formnovalidate` |
+| Going back loses entered data | Transition uses `bind=false` or view doesn't bind the same model | Check model, flow variable, and `bind` |
+| Going back still triggers validation errors | Transition lacks `validate=false` | Check `validate` and validator |
+| Action returns `false` yet flow advances | Method does not return a type/value Web Flow interprets as blocking | Check method signature and actual return value |
+| Action returns String not matching transition | Outcome has no corresponding transition | Check String/enum outcome mapping |
+| Global event fails to fire | `global-transitions` missing or wrong target | Check flow-level definition |
+| Ajax event reloads the whole page | Request not recognized as Ajax or view factory lacks fragment support | Check Ajax handler and fragment ID |
+| Browser Back returns to confirmed step | History policy still permits backtracking | Check `history` discard/invalidate |
+| Old button event submitted in new state | Tab/history holding stale URL or snapshot | Check execution URL and repository |
+| Finish event runs multiple times | Non-idempotent side effect | Check service/database |
+| Validation fails but no message appears | View does not render `MessageContext`/`BindingResult` | Check message source and template |
 
-### 13.1. Chẩn đoán theo thứ tự
+### 13.1. Step-by-step diagnosis order
 
-Khi một transition không chạy, hãy kiểm tra:
+When a transition fails to run, check in this order:
 
-1. **State hiện tại:** flow đang ở state nào? Đừng chỉ nhìn màn hình vì hai state có thể dùng chung một template.
-2. **Event gửi lên:** request có tham số đúng như _eventId_next hoặc _eventId không?
-3. **Transition matching:** state hiện tại có transition với đúng event ID không?
-4. **Binding/validation:** model binding hoặc validator có lỗi khiến view được render lại không?
-5. **Transition action:** action có trả false hoặc một outcome không cho phép rời state không?
-6. **Target:** state ID đích có tồn tại và đúng chính tả không?
-7. **Render:** target state đã vào nhưng view resolver không tìm được template hay chưa?
+1. **Current state:** which state is the flow actually in? Do not judge only by the screen, since two states can share a template.
+2. **Submitted event:** does the request include parameters like `_eventId_next` or `_eventId`?
+3. **Transition matching:** does the current state define a transition with that exact event ID?
+4. **Binding/validation:** did model binding or validation fail and re-render the view?
+5. **Transition action:** did an action return `false` or an outcome preventing state exit?
+6. **Target:** does the target state ID exist and match in spelling?
+7. **Render:** did the flow enter the target state, only for the view resolver to miss the template?
 
-Nếu log cho thấy state đã đổi nhưng giao diện vẫn lỗi, tập trung vào view resolution. Nếu state không đổi, kiểm tra event, binding, validation và action trước.
+If logs show the state changed while the UI still errors, focus on view resolution. If the state did not change, inspect events, binding, validation, and actions first.
 
-### 13.2. Không dùng event name làm dữ liệu nghiệp vụ
+### 13.2. Never use event names as business data
 
-Event ID nên là những tên ổn định như **next**, **back**, **confirm**, **cancel**. Không gửi một chuỗi tùy ý từ người dùng làm event ID hoặc tên state đích. Các giá trị này là một phần giao thức điều hướng giữa view và flow definition, không phải dữ liệu đầu vào tự do.
+Event IDs should be stable identifiers like **next**, **back**, **confirm**, and **cancel**. Never accept an arbitrary user-supplied string as an event ID or target state name. These values form the navigation protocol between views and flow definitions, not free-form input data.
 
-## 14. Kiểm thử transition với Spring Web Flow
+## 14. Testing transitions with Spring Web Flow
 
-Spring Web Flow cung cấp lớp hỗ trợ test cho flow XML, chẳng hạn **AbstractXmlFlowExecutionTests**. Bạn có thể kiểm tra state hiện tại sau khi bắt đầu flow và sau khi gửi event, đồng thời đăng ký stub/mock cho các bean mà flow gọi.
+Spring Web Flow provides test support classes for XML flows, such as **AbstractXmlFlowExecutionTests**. You can assert the current state after launching the flow and after signaling events, while registering stubs/mocks for beans called by the flow.
 
-### 14.1. Kiểm tra flow khởi động
+### 14.1. Testing flow startup
 
-Một test class có thể chỉ định file flow cần kiểm tra:
+A test class can point to the flow file under test:
 
 ~~~java
 public class SignupFlowExecutionTests
@@ -703,11 +703,11 @@ public class SignupFlowExecutionTests
 }
 ~~~
 
-Đây là khung test theo API test của Web Flow. Bổ sung import, test runner và cấu hình build phù hợp phiên bản đang dùng. Nếu flow có bean action bên ngoài, override **configureFlowBuilderContext** để đăng ký stub/mock cho bean đó.
+This is a test skeleton using Web Flow's testing API. Add imports, test runner setup, and build configuration appropriate to your version. If the flow references external action beans, override **configureFlowBuilderContext** to register stubs/mocks for those beans.
 
-### 14.2. Kiểm tra event handling
+### 14.2. Testing event handling
 
-Test event có thể thiết lập state cần kiểm tra, chuẩn bị model trong flow scope, gửi event qua MockExternalContext rồi xác nhận state đích:
+Event tests can set the state under test, prepare the model in flow scope, signal an event via `MockExternalContext`, and assert the target state:
 
 ~~~java
 public void testBackFromReview() {
@@ -732,136 +732,136 @@ public void testFinishFromReview() {
 }
 ~~~
 
-Các method test trên giả định test harness đã khởi tạo execution và flow variables cần thiết. Với transition có model binding/required fields, hãy thêm request parameters và model fixture tương ứng; nếu không, test có thể thất bại ở binding trước khi transition được thực thi.
+These test methods assume the test harness initialized the execution and required flow variables. For transitions involving model binding or required fields, supply the matching request parameters and model fixtures; otherwise the test may fail during binding before the transition executes.
 
-### 14.3. Ma trận test đường đi
+### 14.3. Path test matrix
 
-| ID | State ban đầu | Event | Kết quả cần xác minh |
+| ID | Initial state | Event | Result to verify |
 | --- | --- | --- | --- |
-| TR01 | Chưa chạy | Start flow | Vào state đầu tiên |
-| TR02 | enterDetails | next | Sang review |
-| TR03 | enterDetails | cancel | Kết thúc cancelled |
-| TR04 | review | back | Trở về enterDetails |
-| TR05 | review | finish | Kết thúc completed |
-| TR06 | enterDetails | finish | Không bỏ qua review |
-| TR07 | enterDetails | Event không khai báo | Không chuyển state ngoài ý muốn |
-| TR08 | enterDetails | next với field thiếu | Binding/validation giữ view nếu field bắt buộc |
-| TR09 | enterDetails | cancel khi form thiếu field | Hủy vẫn đi được nếu bind=false |
-| TR10 | review | back với model chưa hợp lệ | Vẫn quay lại nếu validate=false |
-| TR11 | review | finish, transition action trả true | Được phép tới completed |
-| TR12 | review | finish, transition action trả false | Ở lại review và có thông báo |
-| TR13 | search | nextPage | Giữ state search, cập nhật fragment |
-| TR14 | Nhiều view-state | logout | Global transition chạy đúng |
-| TR15 | checkEligibility | Outcome yes | Đi tới nhánh yes |
-| TR16 | checkEligibility | Outcome no | Đi tới nhánh no |
-| TR17 | collectAddress | Subflow completed | Flow cha đi tới review |
-| TR18 | review | Browser Back sau invalidate | Không quay lại history đã bị vô hiệu |
-| TR19 | review | Hai request confirm gần nhau | Service không tạo nghiệp vụ trùng |
-| TR20 | State bất kỳ | Target ID sai trong XML | Flow definition test phát hiện lỗi |
+| TR01 | Not started | Start flow | Enters initial state |
+| TR02 | enterDetails | next | Moves to review |
+| TR03 | enterDetails | cancel | Ends at cancelled |
+| TR04 | review | back | Returns to enterDetails |
+| TR05 | review | finish | Ends at completed |
+| TR06 | enterDetails | finish | Does not skip review |
+| TR07 | enterDetails | Undeclared event | Does not transition unexpectedly |
+| TR08 | enterDetails | next with missing field | Binding/validation keeps view if field required |
+| TR09 | enterDetails | cancel on incomplete form | Cancel succeeds when bind=false |
+| TR10 | review | back with invalid model | Returns cleanly when validate=false |
+| TR11 | review | finish, transition action returns true | Allowed to reach completed |
+| TR12 | review | finish, transition action returns false | Stays in review with message |
+| TR13 | search | nextPage | Stays in search, updates fragment |
+| TR14 | Multiple view-states | logout | Global transition executes properly |
+| TR15 | checkEligibility | Outcome yes | Routes to yes branch |
+| TR16 | checkEligibility | Outcome no | Routes to no branch |
+| TR17 | collectAddress | Subflow completed | Parent flow moves to review |
+| TR18 | review | Browser Back after invalidate | Cannot backtrack into invalidated history |
+| TR19 | review | Two rapid confirm requests | Service does not create duplicate business records |
+| TR20 | Any state | Invalid target ID in XML | Flow definition test catches the error |
 
-### 14.4. Flow test chưa thay thế HTTP integration test
+### 14.4. Flow tests do not replace HTTP integration tests
 
-Flow test kiểm tra state machine và event handling. Để xác nhận HTML thực sự gửi đúng event, cần thêm MVC/HTTP integration test:
+Flow tests verify the state machine and event handling. To confirm HTML actually submits the right events, add MVC/HTTP integration tests:
 
-- GET start URL và xác nhận trang đầu được render.
-- Kiểm tra form action là execution URL đúng.
-- Kiểm tra named button tạo đúng tham số event.
-- POST qua CSRF filter nếu ứng dụng bật Spring Security.
-- Kiểm tra redirect/render và thông báo lỗi thực tế.
-- Thử browser Back, refresh và execution key hết hạn.
+- GET the start URL and confirm the first page renders.
+- Verify the form action points to the right execution URL.
+- Verify named buttons generate the right event parameters.
+- POST through the CSRF filter if Spring Security is enabled.
+- Verify redirects/renders and real error messages.
+- Test browser Back, refresh, and expired execution keys.
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercises
 
-### Bài A — thêm nhánh quay lại
+### Exercise A — add a back branch
 
-Flow có hai state **enterDetails** và **review**. Thêm nút Quay lại trong template review, phát event **back**, khai báo transition về enterDetails. Kiểm tra dữ liệu vừa sửa được giữ lại và validation không chặn đường quay lại.
+A flow has two states **enterDetails** and **review**. Add a Back button in the review template, emit event **back**, and declare a transition to `enterDetails`. Verify edited data is preserved and validation does not block going back.
 
-**Đạt khi:** event và target khớp, model giữ dữ liệu, test xác nhận state trở về.
+**Done when:** event and target match, model keeps data, and tests verify the state returns.
 
-### Bài B — thêm nhánh hủy
+### Exercise B — add a cancel branch
 
-Thêm nút Hủy trên màn hình nhập. Khai báo transition tới end-state cancelled với bind=false. Thử hủy khi mọi field đều trống.
+Add a Cancel button on the input screen. Declare a transition to end-state `cancelled` with `bind="false"`. Test cancelling when all fields are empty.
 
-**Đạt khi:** request hủy không bị required binding/validation ngăn lại.
+**Done when:** the cancel request is not blocked by required binding/validation.
 
-### Bài C — kiểm tra điều kiện trước khi hoàn tất
+### Exercise C — check a condition before finishing
 
-Thêm transition action cho event finish. Nếu email không hợp lệ, ghi lỗi vào MessageContext và trả false; nếu hợp lệ, trả true.
+Add a transition action for the `finish` event. If the email is invalid, record an error in `MessageContext` and return `false`; if valid, return `true`.
 
-**Đạt khi:** action lỗi giữ người dùng ở review; action thành công mới chuyển sang completed.
+**Done when:** a failing action keeps the user on `review`; only a succeeding action transitions to `completed`.
 
-### Bài D — dùng action-state để phân nhánh
+### Exercise D — use an action-state for branching
 
-Thêm state checkEligibility. Action trả true/false theo loại tài khoản, khai báo transition yes/no tới hai view khác nhau. Thử cả hai trường hợp.
+Add a `checkEligibility` state. Have the action return `true`/`false` based on account type and declare `yes`/`no` transitions to two different views. Test both cases.
 
-**Đạt khi:** test chứng minh outcome của action quyết định target.
+**Done when:** tests prove the action outcome determines the target.
 
-### Bài E — thêm global transition
+### Exercise E — add a global transition
 
-Thêm menu Đăng xuất ở mọi view và một global transition logout. Tích hợp Spring Security logout thật nếu ứng dụng có xác thực; không chỉ kết thúc flow rồi coi người dùng đã đăng xuất.
+Add a Logout menu item across views and a global `logout` transition. Integrate real Spring Security logout if authentication is enabled; do not merely end the flow and treat the user as logged out.
 
-**Đạt khi:** event được nhận từ nhiều view và security session được xử lý theo policy.
+**Done when:** the event is accepted from multiple views and the security session is handled per policy.
 
-### Bài F — thêm event handler Ajax
+### Exercise F — add an Ajax event handler
 
-Ở view tìm kiếm, thêm nút Tải thêm. Transition không có target gọi nextPage và render fragment kết quả. Thử bằng request Ajax và xác minh state không đổi.
+In a search view, add a Load More button. A targetless transition calls `nextPage` and renders the results fragment. Test with an Ajax request and verify the state stays unchanged.
 
-**Đạt khi:** chỉ vùng kết quả được cập nhật và flow vẫn ở state search.
+**Done when:** only the results area updates and the flow remains in `search`.
 
-### Bài G — kiểm soát browser history
+### Exercise G — control browser history
 
-Thêm history=discard cho nhánh hủy và history=invalidate cho nhánh xác nhận cuối. Thử browser Back và ghi nhận khác biệt.
+Add `history="discard"` to the cancel branch and `history="invalidate"` to the final confirmation branch. Test browser Back and note the difference.
 
-**Đạt khi:** hiểu history policy chỉ điều khiển khả năng quay lại của flow, không hoàn tác database.
+**Done when:** you understand that history policies only control flow backtracking, not database rollback.
 
-## 16. Checklist trước khi hoàn thành flow
+## 16. Pre-completion checklist
 
-- [ ] Mỗi view-state có danh sách event được hỗ trợ rõ ràng.
-- [ ] Tên event trong form khớp thuộc tính on của transition.
-- [ ] Mỗi target state tồn tại và đúng ID.
-- [ ] Nút Tiếp tục bind/validate dữ liệu cần thiết.
-- [ ] Nút Quay lại giữ dữ liệu nhưng không bắt buộc validation nếu đó là chủ đích.
-- [ ] Nút Hủy không bị binding/validation chặn khi form chưa hoàn chỉnh.
-- [ ] Transition action xử lý kết quả lỗi rõ ràng và ghi message phù hợp.
-- [ ] Action có side effect được bảo vệ bằng transaction/idempotency.
-- [ ] Event handler không target chỉ được dùng khi muốn giữ nguyên state.
-- [ ] Fragment ID khớp template và Ajax integration đã cấu hình.
-- [ ] Global transition chỉ chứa hành vi thực sự dùng chung.
-- [ ] Action-state/decision-state được chọn đúng mục đích.
-- [ ] Subflow outcome khớp transition của flow cha.
-- [ ] History policy phù hợp với bước có thể quay lại.
-- [ ] Đã test từng event, nhánh lỗi và target state.
-- [ ] Đã kiểm thử request thật, CSRF và browser history.
+- [ ] Each view-state has a clear list of supported events.
+- [ ] Event names in forms match transition `on` attributes.
+- [ ] Every target state exists with the exact ID.
+- [ ] Continue buttons bind/validate required data.
+- [ ] Back buttons preserve data without forcing validation when intended.
+- [ ] Cancel buttons are not blocked by binding/validation on incomplete forms.
+- [ ] Transition actions handle error outcomes clearly and record appropriate messages.
+- [ ] Actions with side effects are protected by transactions and idempotency.
+- [ ] Targetless event handlers are used only when staying in the same state is intended.
+- [ ] Fragment IDs match templates and Ajax integration is configured.
+- [ ] Global transitions contain only truly shared behavior.
+- [ ] Action-state and decision-state are chosen for their proper purposes.
+- [ ] Subflow outcomes match parent flow transitions.
+- [ ] History policies match which steps may be revisited.
+- [ ] Every event, error branch, and target state has been tested.
+- [ ] Real HTTP requests, CSRF, and browser history have been tested.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**1. Event và transition khác nhau thế nào?** Event là tín hiệu được gửi tới flow; transition là quy tắc trong state hiện tại phản hồi tín hiệu đó.
+**1. How do events and transitions differ?** An event is the signal sent to the flow; a transition is the rule in the current state responding to that signal.
 
-**2. Vì sao cùng event next có thể hoạt động ở state này nhưng không ở state khác?** Vì transition được khai báo theo từng state; event chỉ khớp transition mà state hiện tại có.
+**2. Why can the same `next` event work in one state and fail in another?** Because transitions are declared per state; an event only matches transitions available in the current state.
 
-**3. bind=false khác validate=false thế nào?** bind=false bỏ cả binding và validation; validate=false vẫn bind dữ liệu nhưng bỏ validation.
+**3. How does `bind=false` differ from `validate=false`?** `bind=false` skips both binding and validation; `validate=false` still binds data while skipping validation.
 
-**4. Khi transition action trả false thì sao?** Transition bị ngăn, view-state hiện tại được render lại để hiển thị message hoặc cho người dùng thử lại.
+**4. What happens when a transition action returns `false`?** The transition is blocked and the current view-state re-renders to show messages or let the user retry.
 
-**5. Transition không có to dùng khi nào?** Khi muốn xử lý event và render lại view hiện tại hoặc fragment mà không chuyển state.
+**5. When is a transition without `to` used?** When you want to handle an event and re-render the current view or a fragment without changing state.
 
-**6. Global transition phù hợp với event nào?** Event có cùng ý nghĩa và target ở nhiều view, chẳng hạn một menu dùng chung.
+**6. What events fit global transitions?** Events with the same meaning and target across many views, such as a shared menu action.
 
-**7. Action-state khác decision-state ở đâu?** Action-state thực thi action và chọn transition theo outcome; decision-state đánh giá điều kiện if/else để chọn target.
+**7. How does an `action-state` differ from a `decision-state`?** An `action-state` executes an action and transitions by its outcome; a `decision-state` evaluates an if/else condition to pick a target.
 
-**8. Subflow-state chọn transition theo điều gì?** Theo outcome mà flow con trả về khi kết thúc.
+**8. What drives transitions out of a `subflow-state`?** The outcome returned by the child flow when it terminates.
 
-**9. history=invalidate có xóa dữ liệu database không?** Không. Nó chỉ vô hiệu khả năng quay lại các view trong history của flow.
+**9. Does `history=invalidate` delete database records?** No. It only invalidates the ability to backtrack through views in flow history.
 
-**10. PRG có bảo đảm action không chạy hai lần không?** Không. Service/database vẫn cần idempotency và transaction cho request lặp hoặc đồng thời.
+**10. Does PRG guarantee an action never runs twice?** No. The service/database still needs idempotency and transactions for duplicate or concurrent requests.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-1. [Spring Web Flow 3.0.2 Reference Guide — Defining Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — flow, view-state, transition và end-state.
-2. [Spring Web Flow 3.0.2 Reference Guide — Binding and Validation](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — model binding, bind/validate, binder và validation lifecycle.
-3. [Spring Web Flow 3.0.2 Reference Guide — Defining View Transitions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — transition actions, global transitions, event handlers và fragment rendering.
-4. [Spring Web Flow 3.0.2 Reference Guide — Executing Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — action-state, decision-state và action outcome mapping.
-5. [Spring Web Flow 3.0.2 Reference Guide — View Backtracking](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — history discard và invalidate.
-6. [Spring Web Flow 3.0.2 Reference Guide — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — AbstractXmlFlowExecutionTests và kiểm thử event handling.
+1. [Spring Web Flow 3.0.2 Reference Guide — Defining Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — flows, view-states, transitions, and end-states.
+2. [Spring Web Flow 3.0.2 Reference Guide — Binding and Validation](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — model binding, bind/validate, binders, and validation lifecycle.
+3. [Spring Web Flow 3.0.2 Reference Guide — Defining View Transitions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — transition actions, global transitions, event handlers, and fragment rendering.
+4. [Spring Web Flow 3.0.2 Reference Guide — Executing Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — action-states, decision-states, and action outcome mapping.
+5. [Spring Web Flow 3.0.2 Reference Guide — View Backtracking](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — history discard and invalidate.
+6. [Spring Web Flow 3.0.2 Reference Guide — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `AbstractXmlFlowExecutionTests` and testing event handling.
 
-**Điểm cần nhớ:** Transition nối các state bằng cách ánh xạ **event hiện tại → hành động/target state**. Chọn đúng cách gửi event, binding/validation và action result sẽ giúp flow đi đúng nhánh; event handler, global transition, action-state, decision-state và subflow mở rộng khả năng điều hướng. Khi flow có side effect, history policy và transition chỉ điều khiển hành trình; service/database vẫn phải bảo vệ tính đúng đắn của nghiệp vụ.
+**Key takeaway:** Transitions connect states by mapping **current event → action/target state**. Choosing the right event submission mechanism, binding/validation flags, and action outcomes keeps the flow on the intended path; event handlers, global transitions, action-states, decision-states, and subflows extend navigation capability. When a flow triggers side effects, history policies and transitions only direct the journey; the service and database must still guard business correctness.

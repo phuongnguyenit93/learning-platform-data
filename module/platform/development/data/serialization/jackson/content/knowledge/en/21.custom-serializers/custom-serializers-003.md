@@ -1,30 +1,30 @@
-# Ghi cấu trúc đầu ra thông qua JsonGenerator
+# Writing Structured Output via JsonGenerator
 
-Khi Jackson serialize một object, serializer phải chuyển dữ liệu Java thành các token JSON theo đúng cấu trúc: bắt đầu object hoặc array, ghi tên property, ghi giá trị và đóng cấu trúc. JsonGenerator là API mức thấp của Jackson Core dùng để thực hiện các thao tác đó trực tiếp.
+When Jackson serializes an object, the serializer must turn Java data into properly structured JSON tokens: starting an object or array, writing property names, writing values, and closing structures. JsonGenerator is the low-level Jackson Core API used to perform those operations directly.
 
-Trong một custom serializer, JsonGenerator cho phép kiểm soát chính xác JSON được phát ra. Thay vì để Jackson tự suy ra tên và cấu trúc từ getter của POJO, serializer có thể đổi tên field, flatten object lồng, tạo mảng, ghi giá trị tính toán hoặc bỏ các thuộc tính không thuộc representation public. API này cũng hữu ích khi cần streaming output mà không tạo một Map hoặc JsonNode trung gian.
+Inside a custom serializer, JsonGenerator gives precise control over the emitted JSON. Instead of letting Jackson infer names and structure from POJO getters, a serializer can rename fields, flatten nested objects, construct arrays, write computed values, or omit attributes that do not belong in the public representation. This API is also useful when streaming output without building an intermediate Map or JsonNode.
 
-Một custom serializer đúng phải tuân thủ cấu trúc token JSON, để Jackson quản lý việc escape chuỗi và định dạng số, đồng thời không tự đóng generator do framework truyền vào. Bài này trình bày cách ghi object, array và giá trị lồng nhau, cách tích hợp với ObjectMapper, cách xử lý null và các lưu ý khi triển khai serializer trong ứng dụng thực tế.
+A proper custom serializer must respect JSON token structure, let Jackson manage string escaping and number formatting, and avoid closing the generator passed in by the framework. This article covers writing objects, arrays, and nested values, integrating with ObjectMapper, handling null, and practical considerations when implementing serializers in real applications.
 
-## 1. JsonGenerator nằm ở đâu trong kiến trúc Jackson?
+## 1. Where does JsonGenerator sit in Jackson's architecture?
 
-Jackson thường được chia thành ba lớp:
+Jackson is commonly divided into three layers:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Jackson Core | Đọc token bằng JsonParser và ghi token bằng JsonGenerator. |
-| Jackson Databind | Ánh xạ giữa JSON và POJO/record/tree thông qua ObjectMapper, serializer và deserializer. |
-| Jackson Annotations | Cung cấp metadata như JsonProperty, JsonSerialize, JsonInclude và JsonTypeInfo. |
+| Jackson Core | Reads tokens with JsonParser and writes tokens with JsonGenerator. |
+| Jackson Databind | Maps between JSON and POJOs/records/trees through ObjectMapper, serializers, and deserializers. |
+| Jackson Annotations | Supplies metadata such as JsonProperty, JsonSerialize, JsonInclude, and JsonTypeInfo. |
 
-Khi gọi:
+When calling:
 
 ```java
 String json = mapper.writeValueAsString(product);
 ```
 
-Jackson Databind tìm serializer phù hợp với kiểu Product. Serializer đó có thể là serializer mặc định được tạo từ bean metadata hoặc custom serializer do ứng dụng đăng ký. Serializer nhận một JsonGenerator và ghi token đầu ra qua generator.
+Jackson Databind looks up an appropriate serializer for the `Product` type. That serializer may be the default serializer generated from bean metadata or a custom serializer registered by the application. The serializer receives a JsonGenerator and writes output tokens through it.
 
-Luồng tổng quát:
+General flow:
 
 ```text
 Java object
@@ -42,13 +42,13 @@ JsonGenerator
 JSON bytes or characters
 ```
 
-JsonGenerator không tự hiểu model Java. Nó cung cấp các thao tác ghi token. Serializer chịu trách nhiệm quyết định token nào cần được ghi và theo thứ tự nào.
+JsonGenerator does not understand Java models itself. It provides token-writing operations. The serializer is responsible for deciding which tokens to write and in what order.
 
-## 2. Cấu trúc token của JSON
+## 2. JSON token structure
 
-JSON có hai cấu trúc tổng hợp là object và array. Object chứa các cặp tên property/giá trị; array chứa một dãy giá trị.
+JSON has two composite structures: objects and arrays. An object contains property name/value pairs; an array contains a sequence of values.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -62,7 +62,7 @@ Ví dụ:
 }
 ```
 
-Các token quan trọng tương ứng:
+Corresponding key tokens:
 
 ```text
 START_OBJECT
@@ -85,29 +85,29 @@ START_OBJECT
 END_OBJECT
 ```
 
-Generator theo dõi context hiện tại. Trong object, phải ghi field name trước value tương ứng. Trong array, ghi trực tiếp từng value mà không có field name. Khi đã mở object hoặc array, phải đóng đúng cấu trúc đó.
+The generator tracks the current context. Inside an object, a field name must be written before its corresponding value. Inside an array, values are written directly without field names. Once an object or array is opened, that structure must be closed properly.
 
-## 3. Các phương thức JsonGenerator thường dùng
+## 3. Commonly used JsonGenerator methods
 
-| Mục đích | Phương thức |
+| Purpose | Method |
 |---|---|
-| Bắt đầu object | writeStartObject() |
-| Kết thúc object | writeEndObject() |
-| Bắt đầu array | writeStartArray() |
-| Kết thúc array | writeEndArray() |
-| Ghi tên property | writeFieldName(String) |
-| Ghi chuỗi | writeString(String) |
-| Ghi số nguyên | writeNumber(int), writeNumber(long), writeNumber(BigInteger) |
-| Ghi số thập phân | writeNumber(double), writeNumber(float), writeNumber(BigDecimal) |
-| Ghi boolean | writeBoolean(boolean) |
-| Ghi null | writeNull() |
-| Ghi binary dạng Base64 | writeBinary(...) |
-| Ghi object thông qua codec | writeObject(Object) |
-| Ghi cây JSON | writeTree(TreeNode) |
+| Start an object | writeStartObject() |
+| End an object | writeEndObject() |
+| Start an array | writeStartArray() |
+| End an array | writeEndArray() |
+| Write a property name | writeFieldName(String) |
+| Write a string | writeString(String) |
+| Write an integer | writeNumber(int), writeNumber(long), writeNumber(BigInteger) |
+| Write a decimal number | writeNumber(double), writeNumber(float), writeNumber(BigDecimal) |
+| Write a boolean | writeBoolean(boolean) |
+| Write null | writeNull() |
+| Write binary as Base64 | writeBinary(...) |
+| Write an object via codec | writeObject(Object) |
+| Write a JSON tree | writeTree(TreeNode) |
 
-Ngoài các phương thức cơ bản, generator có các helper như writeStringField, writeNumberField, writeBooleanField, writeNullField, writeObjectField và writeArrayFieldStart. Các helper này thuận tiện khi ghi object có cấu trúc đơn giản.
+Beyond the basic methods, the generator has helpers such as `writeStringField`, `writeNumberField`, `writeBooleanField`, `writeNullField`, `writeObjectField`, and `writeArrayFieldStart`. These helpers are convenient when writing flat or simple object structures.
 
-Ví dụ:
+For example:
 
 ```java
 gen.writeStartObject();
@@ -117,7 +117,7 @@ gen.writeBooleanField("available", true);
 gen.writeEndObject();
 ```
 
-Đầu ra:
+Output:
 
 ```json
 {
@@ -127,13 +127,13 @@ gen.writeEndObject();
 }
 ```
 
-Tên phương thức và overload có thể khác theo Jackson Core version. Hãy tham chiếu Javadoc đúng version trong dự án, đặc biệt với các overload nhận metadata object hoặc độ dài array.
+Method names and overloads can vary across Jackson Core versions. Check the Javadoc for your project's exact version, especially for overloads accepting a current value object or array length.
 
-## 4. Viết custom JsonSerializer
+## 4. Writing a custom JsonSerializer
 
-Custom serializer thường kế thừa JsonSerializer<T> và override phương thức serialize.
+A custom serializer typically extends `JsonSerializer<T>` and overrides `serialize`.
 
-Ví dụ model:
+Example model:
 
 ```java
 public class Product {
@@ -173,9 +173,9 @@ public class ProductSerializer extends JsonSerializer<Product> {
 }
 ```
 
-Serializer này tạo representation có tên productId, title và inStock, khác tên thuộc tính Java. Giá trị BigDecimal được ghi bằng overload số thập phân để giữ semantics số, không chuyển thành chuỗi.
+This serializer produces a representation with field names `productId`, `title`, and `inStock`, differing from the Java property names. The `BigDecimal` value is written with the decimal number overload to preserve numeric semantics rather than converting it to a string.
 
-Output ví dụ:
+Example output:
 
 ```json
 {
@@ -186,23 +186,23 @@ Output ví dụ:
 }
 ```
 
-Custom serializer cần tự quyết định:
+A custom serializer must explicitly decide:
 
-- Property nào xuất hiện và theo thứ tự nào.
-- Tên JSON của từng property.
-- Giá trị Java nào được đổi thành kiểu JSON nào.
-- Null được ghi thành null, bị bỏ hay được thay bằng giá trị khác.
-- Cấu trúc object/array lồng nhau được biểu diễn ra sao.
+- Which properties appear and in what order.
+- The JSON name of each property.
+- Which Java values map to which JSON types.
+- Whether null is written as null, omitted, or replaced with another value.
+- How nested object/array structures are represented.
 
-Không nên gọi getter hoặc ghi dữ liệu có thể nhạy cảm nếu representation hiện tại không được phép chứa chúng.
+Avoid invoking getters or writing potentially sensitive data if the current representation is not allowed to contain it.
 
-## 5. Đăng ký serializer với ObjectMapper
+## 5. Registering a serializer with ObjectMapper
 
-Có hai cách phổ biến để gắn custom serializer.
+There are two common ways to attach a custom serializer.
 
-### 5.1. Dùng annotation JsonSerialize
+### 5.1. Using the JsonSerialize annotation
 
-Nếu serializer luôn áp dụng cho một kiểu hoặc property cụ thể, có thể dùng annotation:
+If a serializer always applies to a specific type or property, an annotation can be used:
 
 ```java
 @JsonSerialize(using = ProductSerializer.class)
@@ -211,7 +211,7 @@ public class Product {
 }
 ```
 
-Hoặc đặt trên một property:
+Or placed on a property:
 
 ```java
 public class OrderResponse {
@@ -220,11 +220,11 @@ public class OrderResponse {
 }
 ```
 
-Annotation trên type phù hợp khi mọi lần serialize kiểu đó cần cùng representation. Annotation trên property giới hạn hành vi vào một vị trí cụ thể, hữu ích khi cùng kiểu Java xuất hiện ở nhiều nơi nhưng mỗi nơi cần output khác nhau.
+A type-level annotation is suitable when every serialization of that type needs the same representation. A property-level annotation scopes the behavior to one location, which is useful when the same Java type appears in multiple places requiring different outputs.
 
-### 5.2. Dùng SimpleModule
+### 5.2. Using SimpleModule
 
-Nếu không muốn model phụ thuộc annotation Jackson hoặc muốn cấu hình từ composition root, đăng ký serializer qua module:
+If you do not want the model to depend on Jackson annotations or want to configure everything at the composition root, register the serializer through a module:
 
 ```java
 SimpleModule module = new SimpleModule("product-serialization");
@@ -234,25 +234,25 @@ ObjectMapper mapper = new ObjectMapper()
     .registerModule(module);
 ```
 
-Sau khi module được đăng ký, mapper có thể serialize mọi Product bằng serializer đã cung cấp, trừ khi có cấu hình/property-specific serializer có độ ưu tiên phù hợp khác.
+Once the module is registered, the mapper can serialize any `Product` using the provided serializer, unless another configuration or property-specific serializer takes precedence.
 
-Nên cấu hình mapper và đăng ký module trước khi đưa mapper vào sử dụng đồng thời. ObjectMapper được thiết kế để tái sử dụng sau khi cấu hình hoàn tất; thay đổi cấu hình giữa các request có thể gây hành vi khó dự đoán.
+Configure the mapper and register modules before putting the mapper into concurrent use. `ObjectMapper` is designed to be reused once configuration is complete; mutating configuration between requests can cause unpredictable behavior.
 
-### 5.3. Khi nào chọn annotation, khi nào chọn module?
+### 5.3. When to choose annotations vs. modules?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Serializer là đặc tính cố định của model | JsonSerialize(using = ...) trên type |
-| Chỉ một property cần representation riêng | Annotation trên property |
-| Model thuộc thư viện ngoài hoặc không muốn thêm annotation | SimpleModule hoặc mix-in |
-| Cần nhiều cấu hình mapper độc lập | Module riêng cho từng mapper |
-| Serializer được dùng xuyên suốt ứng dụng | Module được đăng ký ở cấu hình mapper chung |
+| Serializer is a fixed characteristic of the model | `JsonSerialize(using = ...)` on the type |
+| Only one property needs a custom representation | Annotation on the property |
+| Model belongs to an external library or annotations are undesirable | `SimpleModule` or mix-in |
+| Multiple independent mapper configurations needed | Separate module per mapper |
+| Serializer used across the application | Module registered in shared mapper configuration |
 
-Không đăng ký cùng một kiểu serializer ở nhiều nơi mà không hiểu thứ tự ưu tiên. Nếu output không như mong đợi, kiểm tra annotation, mix-in, module và property-level configuration của mapper đang thực sự dùng.
+Do not register serializers for the same type in multiple places without understanding precedence. If the output is unexpected, check annotations, mix-ins, modules, and property-level configurations on the mapper actually in use.
 
-## 6. Ghi object lồng nhau
+## 6. Writing nested objects
 
-Một custom serializer có thể tự ghi object con bằng generator:
+A custom serializer can write child objects manually using the generator:
 
 ```java
 public class Address {
@@ -269,7 +269,7 @@ public class Customer {
 }
 ```
 
-Serializer có thể điều khiển cấu trúc lồng:
+The serializer can control the nested structure:
 
 ```java
 public class CustomerSerializer extends JsonSerializer<Customer> {
@@ -312,27 +312,27 @@ Output:
 }
 ```
 
-Tự ghi object con giúp kiểm soát hoàn toàn representation, nhưng đồng nghĩa serializer cha phải tự duy trì quy tắc của object con. Nếu Address có serializer riêng và muốn tái sử dụng nó, hãy ủy quyền cho SerializerProvider thay vì tự lặp lại logic.
+Manually writing child objects gives complete control over the representation, but it also means the parent serializer must maintain the child object's rules. If `Address` has its own serializer and you want to reuse it, delegate to `SerializerProvider` instead of duplicating logic.
 
-## 7. Ủy quyền cho serializer mặc định qua SerializerProvider
+## 7. Delegating to default serializers via SerializerProvider
 
-Trong custom serializer, không phải mọi giá trị đều cần được ghi thủ công. SerializerProvider có thể tìm serializer phù hợp và ghi giá trị lồng:
+Inside a custom serializer, not every value needs to be written by hand. `SerializerProvider` can locate the right serializer and write the nested value:
 
 ```java
 gen.writeFieldName("address");
 serializers.defaultSerializeValue(customer.getAddress(), gen);
 ```
 
-defaultSerializeValue sử dụng serializer phù hợp với kiểu runtime của giá trị và xử lý null theo null serializer của provider. Cách này tái sử dụng cấu hình mapper, annotation, module, naming và serializer của kiểu con.
+`defaultSerializeValue` uses the serializer matching the value's runtime type and handles null via the provider's null serializer. This approach reuses mapper configuration, annotations, modules, naming, and child-type serializers.
 
-Có thể dùng tương tự với collection:
+The same works for collections:
 
 ```java
 gen.writeFieldName("items");
 serializers.defaultSerializeValue(order.getItems(), gen);
 ```
 
-Hoặc với một property có serializer cụ thể:
+Or for a property with a specific serializer:
 
 ```java
 JsonSerializer<Object> serializer =
@@ -340,13 +340,13 @@ JsonSerializer<Object> serializer =
 serializer.serialize(value, gen, serializers);
 ```
 
-Trong phần lớn trường hợp, defaultSerializeValue gọn và ít lỗi hơn việc tự tìm serializer. Dùng findValueSerializer khi cần giữ một serializer để tái sử dụng hoặc cần gọi nó trực tiếp theo logic riêng.
+In most cases, `defaultSerializeValue` is cleaner and less error-prone than manually looking up serializers. Use `findValueSerializer` when you need to retain a serializer reference for reuse or invoke it directly with custom logic.
 
-Không nên gọi lại serializer của chính object đang serialize bằng defaultSerializeValue(thisValue, gen) trong custom serializer của kiểu đó; điều này có thể tạo đệ quy vô hạn. Hãy chỉ ủy quyền cho giá trị con hoặc dùng serializer mặc định có chủ đích.
+Do not re-invoke the serializer of the current object by calling `defaultSerializeValue(thisValue, gen)` inside that type's custom serializer; doing so can cause infinite recursion. Delegate only child values or intentionally invoke a different default serializer.
 
-## 8. Ghi array và collection
+## 8. Writing arrays and collections
 
-Array JSON bắt đầu bằng writeStartArray() và kết thúc bằng writeEndArray(). Mỗi phần tử được ghi trực tiếp:
+A JSON array starts with `writeStartArray()` and ends with `writeEndArray()`. Each element is written directly:
 
 ```java
 gen.writeStartArray();
@@ -362,7 +362,7 @@ Output:
 ["red", "green", "blue"]
 ```
 
-Trong custom serializer:
+Inside a custom serializer:
 
 ```java
 gen.writeFieldName("tags");
@@ -377,38 +377,38 @@ for (String tag : product.getTags()) {
 gen.writeEndArray();
 ```
 
-Nếu không cần logic riêng cho từng phần tử, có thể ủy quyền:
+If per-element custom logic is not needed, you can delegate:
 
 ```java
 gen.writeFieldName("tags");
 serializers.defaultSerializeValue(product.getTags(), gen);
 ```
 
-Cách thứ hai giữ lại serializer và inclusion policy được cấu hình cho collection/element type. Cách thứ nhất cho phép lọc, chuyển đổi hoặc thay thế từng phần tử theo quy tắc custom.
+The second approach preserves serializers and inclusion policies configured for the collection/element type. The first lets you filter, transform, or substitute elements using custom rules.
 
-### 8.1. Array rỗng và null collection
+### 8.1. Empty arrays and null collections
 
-Phải quyết định rõ null collection được biểu diễn thế nào:
+Be explicit about how a null collection is represented:
 
 ```json
 { "tags": null }
 ```
 
-khác với:
+is different from:
 
 ```json
 { "tags": [] }
 ```
 
-Nếu field null là null trong contract, ghi writeNull(). Nếu API muốn coi null như collection rỗng, ghi writeStartArray() rồi writeEndArray(). Đừng tự chuyển null thành empty chỉ vì cách đó tiện hơn; client có thể dựa vào khác biệt này.
+If a null field means `null` in the contract, call `writeNull()`. If the API wants null treated as an empty collection, write `writeStartArray()` followed by `writeEndArray()`. Do not silently turn null into empty simply out of convenience; clients may depend on this distinction.
 
-### 8.2. Mảng có độ dài biết trước
+### 8.2. Arrays with known length
 
-Một số overload writeStartArray nhận object và kích thước dự kiến. Khi biết số phần tử, có thể cung cấp size để generator hoặc backend tối ưu. Đây là gợi ý kích thước, không thay thế việc ghi đủ phần tử và đóng array đúng cách.
+Some `writeStartArray` overloads accept a current object and an expected size. When the element count is known, supplying the size allows the generator or backend to optimize. This is only a size hint and does not replace writing every element and closing the array properly.
 
-## 9. Ghi giá trị scalar và giữ đúng kiểu JSON
+## 9. Writing scalar values and preserving JSON types
 
-JSON có string, number, boolean và null. Serializer nên dùng đúng phương thức tương ứng:
+JSON has strings, numbers, booleans, and null. Serializers should use the corresponding methods:
 
 ```java
 gen.writeString("42");          // JSON string
@@ -417,7 +417,7 @@ gen.writeBoolean(false);        // JSON boolean
 gen.writeNull();                // JSON null
 ```
 
-Các giá trị sau không tương đương:
+The following values are not equivalent:
 
 ```json
 {
@@ -428,26 +428,26 @@ Các giá trị sau không tương đương:
 }
 ```
 
-Nếu một số được ghi bằng writeString, client sẽ nhận string thay vì number. Nếu cần độ chính xác thập phân cho tiền tệ, dùng BigDecimal và writeNumber(BigDecimal) thay vì chuyển qua double.
+If a number is written with `writeString`, clients receive a string instead of a number. When decimal precision is needed for money, use `BigDecimal` and `writeNumber(BigDecimal)` instead of converting through `double`.
 
-Ví dụ:
+For example:
 
 ```java
 BigDecimal total = new BigDecimal("1234567890.123456789");
 gen.writeNumber(total);
 ```
 
-Tránh dùng double cho tiền hoặc số cần decimal precision chính xác vì binary floating-point không biểu diễn chính xác mọi số thập phân.
+Avoid `double` for money or numbers requiring exact decimal precision because binary floating-point cannot represent all decimal numbers accurately.
 
-## 10. String escaping và Unicode
+## 10. String escaping and Unicode
 
-Khi ghi chuỗi, hãy dùng writeString hoặc helper tương ứng. Generator tự escape các ký tự đặc biệt cần thiết trong JSON như dấu nháy kép, dấu gạch chéo ngược và ký tự điều khiển.
+When writing strings, use `writeString` or its corresponding helper. The generator automatically escapes characters that require escaping in JSON, such as double quotes, backslashes, and control characters.
 
 ```java
 gen.writeStringField("message", "He said: \"Hello\"\nNext line");
 ```
 
-Output JSON hợp lệ có thể hiển thị:
+Valid JSON output may look like:
 
 ```json
 {
@@ -455,56 +455,56 @@ Output JSON hợp lệ có thể hiển thị:
 }
 ```
 
-Không tự nối chuỗi JSON:
+Do not concatenate JSON strings manually:
 
 ```java
-// Không nên:
+// Avoid:
 String json = "{\"message\":\"" + message + "\"}";
 ```
 
-Nếu message có dấu nháy, newline hoặc ký tự điều khiển, cách nối chuỗi có thể tạo JSON không hợp lệ hoặc làm thay đổi nội dung. writeString xử lý escaping theo chuẩn generator.
+If `message` contains quotes, newlines, or control characters, string concatenation can produce invalid JSON or alter the content. `writeString` handles escaping according to generator standards.
 
-Unicode được ghi theo encoding của output target. Generator có thể phát ký tự Unicode trực tiếp hoặc escape tùy cấu hình/encoding; client JSON phải giải mã đúng UTF-8 theo contract. Không cần tự chuyển tiếng Việt thành chuỗi \\uXXXX nếu không có yêu cầu cụ thể.
+Unicode is written according to the output target's encoding. The generator may emit Unicode characters directly or escape them depending on configuration/encoding; JSON clients must decode UTF-8 properly per the contract. You do not need to manually convert Vietnamese text into `\uXXXX` sequences unless specifically required.
 
-## 11. Ghi null và xử lý null serializer
+## 11. Writing null and null serializer handling
 
-Trong custom serializer của một object không null, property con vẫn có thể null. Có ba lựa chọn phổ biến:
+Inside a custom serializer for a non-null object, child properties can still be null. Three common options exist:
 
 ```java
-// Ghi explicit JSON null.
+// Write an explicit JSON null.
 gen.writeFieldName("description");
 gen.writeNull();
 
-// Dùng null serializer mặc định của provider.
+// Use the provider's default null serializer.
 gen.writeFieldName("comment");
 serializers.defaultSerializeNull(gen);
 
-// Bỏ hẳn property.
+// Omit the property altogether.
 if (product.getInternalNote() != null) {
     gen.writeStringField("internalNote", product.getInternalNote());
 }
 ```
 
-Các kết quả khác nhau:
+The outcomes differ:
 
-- Explicit null: client biết property có mặt nhưng không có giá trị.
-- Omitted: client không nhận được property.
-- Empty string/empty array: property có mặt với giá trị rỗng.
+- Explicit null: the client knows the property is present but has no value.
+- Omitted: the client does not receive the property.
+- Empty string/empty array: the property is present with an empty value.
 
-Nếu dùng JsonInclude trong bean serializer mặc định, Jackson có thể tự áp dụng inclusion policy. Khi custom serializer tự ghi toàn bộ object, logic lọc property do serializer viết ra quyết định; không nên mặc định rằng mọi annotation inclusion trên từng field sẽ tự động được thực thi cho những lời gọi gen.write... thủ công.
+When `JsonInclude` is used with the default bean serializer, Jackson can apply inclusion policies automatically. When a custom serializer writes the entire object manually, the property-filtering logic is decided by the serializer code itself; do not assume field-level inclusion annotations are automatically enforced for manual `gen.write...` calls.
 
-Nếu muốn tái sử dụng null serializer hoặc cấu hình null toàn mapper, dùng SerializerProvider và các API phù hợp. Nếu cần null serializer riêng cho property, xem xét JsonSerialize(nullsUsing = ...) hoặc cấu hình property writer trong kiến trúc serializer tương ứng.
+To reuse a null serializer or mapper-wide null configuration, use `SerializerProvider` and the appropriate APIs. If a property needs its own null serializer, consider `JsonSerialize(nullsUsing = ...)` or configuring a property writer in the corresponding serializer architecture.
 
-## 12. Ghi ngày giờ và kiểu dữ liệu đặc biệt
+## 12. Writing dates, times, and special data types
 
-Với java.time, nên để serializer đã đăng ký qua JavaTimeModule xử lý khi không cần format riêng:
+For `java.time`, let serializers registered via `JavaTimeModule` handle values when no custom format is needed:
 
 ```java
 gen.writeFieldName("createdAt");
 serializers.defaultSerializeValue(order.getCreatedAt(), gen);
 ```
 
-Nếu tự chuyển thành string, phải định nghĩa rõ format, offset/timezone và precision:
+If converting to a string manually, clearly define format, offset/timezone, and precision:
 
 ```java
 gen.writeStringField(
@@ -513,62 +513,62 @@ gen.writeStringField(
 );
 ```
 
-Cách thứ hai dùng toString() của kiểu Java. Đây có thể là ISO representation phù hợp cho một số kiểu, nhưng không thay thế contract format cụ thể của API. Nếu cần UTC hoặc precision cố định, chuẩn hóa giá trị trước khi ghi và kiểm thử chuỗi output.
+The second approach relies on the Java type's `toString()`. This may be an appropriate ISO representation for some types, but it does not replace an explicit API format contract. If UTC or fixed precision is required, normalize the value before writing and test the output string.
 
-Với byte[], có thể ghi Base64:
+For `byte[]`, you can write Base64:
 
 ```java
 gen.writeFieldName("document");
 gen.writeBinary(binaryData);
 ```
 
-JSON không có kiểu binary riêng; writeBinary mã hóa dữ liệu thành representation Base64 theo variant được cấu hình. Nếu payload lớn, cân nhắc giới hạn kích thước và streaming binary thay vì giữ toàn bộ dữ liệu trong bộ nhớ.
+JSON has no native binary type; `writeBinary` encodes data into a Base64 representation according to the configured variant. For large payloads, consider size limits and streaming binary data rather than keeping everything in memory.
 
-## 13. Ghi object thông qua codec và writeObject
+## 13. Writing objects via codec and writeObject
 
-JsonGenerator có thể ghi một object thông qua codec gắn với generator:
+`JsonGenerator` can write an object using a codec attached to the generator:
 
 ```java
 gen.writeObject(address);
 ```
 
-Hoặc:
+Or:
 
 ```java
 gen.writeTree(node);
 ```
 
-Các thao tác này yêu cầu generator có codec phù hợp. Trong luồng serialize do ObjectMapper quản lý, codec thường đã được gắn. Nếu tạo generator trực tiếp từ JsonFactory, có thể gắn mapper:
+These operations require the generator to have an appropriate codec. Inside a serialization flow managed by `ObjectMapper`, the codec is usually already attached. If creating a generator directly from `JsonFactory`, you can attach the mapper:
 
 ```java
 JsonGenerator gen = factory.createGenerator(outputStream);
 gen.setCodec(mapper);
 ```
 
-Trong custom serializer, thường nên dùng serializers.defaultSerializeValue(value, gen) vì nó dùng SerializerProvider hiện tại và giữ các cấu hình databind của lần serialize. gen.writeObject hữu ích khi thao tác ở tầng generator có codec, nhưng cần chắc chắn codec đã được cấu hình.
+Inside a custom serializer, `serializers.defaultSerializeValue(value, gen)` is usually preferred because it uses the active `SerializerProvider` and preserves databind settings for the current serialization. `gen.writeObject` is useful when working at the generator layer with a codec, provided the codec is configured.
 
-Không dùng writeObject cho chính object đang được serializer xử lý vì có thể gọi lại cùng serializer và tạo recursion. Chỉ ghi object con hoặc giá trị độc lập.
+Do not call `writeObject` on the very object currently being handled by the serializer, as it can invoke the same serializer again and create recursion. Only write child objects or independent values.
 
-## 14. Phân biệt writeRaw, writeRawValue và các phương thức write
+## 14. Distinguishing writeRaw, writeRawValue, and standard write methods
 
-writeString ghi một JSON string hợp lệ và tự escape nội dung. writeNumber, writeBoolean, writeNull ghi các token có kiểu tương ứng. Đây là lựa chọn mặc định nên dùng.
+`writeString` writes a valid JSON string and escapes its content. `writeNumber`, `writeBoolean`, and `writeNull` write the corresponding typed tokens. These should be your default choices.
 
-writeRaw ghi ký tự thô vào output mà không áp dụng đầy đủ semantics của token JSON. writeRawValue ghi một đoạn nội dung thô như một JSON value. Chúng có thể hữu ích khi tích hợp một fragment JSON đã được xác thực, nhưng rất dễ tạo output không hợp lệ nếu input không phải JSON hợp lệ.
+`writeRaw` writes raw characters to the output without applying full JSON token semantics. `writeRawValue` writes a raw fragment as a JSON value. They can be useful when embedding an already-validated JSON fragment, but they can easily produce invalid output if the input is not valid JSON.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// Không dùng dữ liệu bên ngoài theo cách này:
+// Do not use external data like this:
 gen.writeRawValue(userSuppliedText);
 ```
 
-Nếu userSuppliedText là hello, output không phải JSON value hợp lệ. Nếu nội dung được tạo từ dữ liệu không đáng tin cậy, có thể phát sinh injection hoặc phá cấu trúc document.
+If `userSuppliedText` is `hello`, the output is not a valid JSON value. If content comes from untrusted data, injection or document corruption can occur.
 
-Nếu cần ghi một fragment JSON có sẵn, hãy parse/validate nó thành JsonNode rồi dùng writeTree, hoặc dùng parser/generator để copy token. Chỉ dùng raw output khi đã kiểm soát nguồn và xác minh fragment đúng cú pháp, đúng vị trí, đúng semantics.
+If you need to write a pre-existing JSON fragment, parse/validate it into a `JsonNode` and use `writeTree`, or copy tokens using a parser/generator pair. Only use raw output when you control the source and have verified the fragment's syntax, position, and semantics.
 
-## 15. Ghi cấu trúc có điều kiện
+## 15. Writing conditional structures
 
-Custom serializer có thể quyết định property nào được ghi dựa trên trạng thái object:
+A custom serializer can decide which properties to write based on object state:
 
 ```java
 public class InvoiceSerializer extends JsonSerializer<Invoice> {
@@ -594,15 +594,15 @@ public class InvoiceSerializer extends JsonSerializer<Invoice> {
 }
 ```
 
-Khi paid là false, property paidAt không được ghi. Khi paid là true, serializer ghi thêm paidAt. Cách này phù hợp với representation có cấu trúc phụ thuộc trạng thái.
+When `paid` is false, the `paidAt` property is not written. When `paid` is true, the serializer also writes `paidAt`. This fits representations whose structure depends on state.
 
-Tuy nhiên, nếu property có semantics riêng, validation hoặc được tái sử dụng ở nhiều endpoint, DTO response tường minh có thể dễ bảo trì hơn một serializer lớn với nhiều nhánh.
+However, if properties have distinct semantics, validation, or are reused across endpoints, explicit response DTOs can be easier to maintain than a large serializer with many branches.
 
-## 16. Serializer theo ngữ cảnh property
+## 16. Property-contextual serializers
 
-Một kiểu Java có thể cần format khác nhau tùy property chứa nó. Ví dụ Money ở trang hiển thị có thể là object {amount, currency}, còn trong một payload khác có thể là string. Khi đó serializer có thể cần biết metadata của property.
+A Java type may need different formatting depending on the containing property. For instance, `Money` on a display page might be an object `{amount, currency}`, while in another payload it might be a string. The serializer then needs property metadata.
 
-Jackson cung cấp ContextualSerializer để tạo serializer theo BeanProperty:
+Jackson provides `ContextualSerializer` to create a serializer per `BeanProperty`:
 
 ```java
 public class MoneySerializer
@@ -627,7 +627,7 @@ public class MoneySerializer
             return this;
         }
 
-        // Có thể đọc annotation trên property và tạo serializer phù hợp.
+        // Can read annotations on the property and create an appropriate serializer.
         return new MoneySerializer(compact);
     }
 
@@ -649,45 +649,45 @@ public class MoneySerializer
 }
 ```
 
-Ví dụ trên minh họa vòng đời contextualization; biến compact chưa được chọn theo annotation vì phần đọc annotation phụ thuộc thiết kế của ứng dụng. Trong triển khai thật, tạo annotation riêng hoặc dùng metadata của BeanProperty, sau đó trả về một serializer mới bất biến cho property đó.
+The example above illustrates the contextualization lifecycle; the `compact` variable is not yet driven by an annotation because reading annotations depends on the application's design. In a real implementation, define a custom annotation or inspect `BeanProperty` metadata, then return a new immutable serializer for that property.
 
-Không lưu BeanProperty hoặc request mutable vào một serializer dùng chung theo cách làm trạng thái thay đổi giữa các lần serialize. Serializer được cache và tái sử dụng; mọi cấu hình contextual nên bất biến.
+Do not store `BeanProperty` or mutable request data in a shared serializer in a way that mutates state across serializations. Serializers are cached and reused; all contextual configuration should be immutable.
 
-## 17. Custom serializer và polymorphic type information
+## 17. Custom serializers and polymorphic type information
 
-Nếu kiểu được serialize có JsonTypeInfo hoặc dùng polymorphic typing, serializer phải tương thích với cơ chế ghi type metadata. Một custom serializer chỉ ghi object bằng writeStartObject()/writeEndObject() có thể không tự phát type ID mà Jackson cần.
+If a serialized type uses `JsonTypeInfo` or polymorphic typing, the serializer must cooperate with the type metadata writing mechanism. A custom serializer that simply writes an object with `writeStartObject()`/`writeEndObject()` may fail to emit the type ID Jackson needs.
 
-Với serializer cần hỗ trợ polymorphic type metadata, hãy triển khai đường serializeWithType và sử dụng TypeSerializer để ghi type prefix/suffix phù hợp với shape của JSON. API hiện đại dùng WritableTypeId:
+For a serializer that needs to support polymorphic type metadata, implement `serializeWithType` and use `TypeSerializer` to write the type prefix/suffix matching the JSON shape. Modern APIs use `WritableTypeId`:
 
 ```java
 WritableTypeId typeId =
     typeSer.typeId(value, JsonToken.START_OBJECT);
 
 typeSer.writeTypePrefix(gen, typeId);
-// Ghi các field của object ở đây.
+// Write object fields here.
 typeSer.writeTypeSuffix(gen, typeId);
 ```
 
-Đây là phác thảo vị trí gọi type prefix/suffix; phần field writing phải dùng cùng generator và không tự ghi một discriminator thứ hai nếu TypeSerializer đã chịu trách nhiệm. Cần đối chiếu API với Jackson version đang dùng và test JSON polymorphic thực tế.
+This sketches where to invoke type prefix/suffix; field writing must use the same generator and must not manually emit a second discriminator when `TypeSerializer` is already responsible for it. Check the API against your Jackson version and test real polymorphic JSON.
 
-Nếu không cần polymorphic serialization, có thể tránh tùy biến serializeWithType. Nhưng khi base type được dùng qua nhiều subtype và contract yêu cầu discriminator, không được bỏ qua type metadata chỉ vì custom serializer tạo được JSON hợp lệ về cú pháp.
+If polymorphic serialization is not needed, you can avoid customizing `serializeWithType`. However, when a base type is used across multiple subtypes and the contract requires a discriminator, do not omit type metadata just because the custom serializer produces syntactically valid JSON.
 
-## 18. Pretty printing và định dạng output
+## 18. Pretty printing and output formatting
 
-Generator có thể dùng PrettyPrinter để định dạng JSON dễ đọc:
+A generator can use a `PrettyPrinter` to format readable JSON:
 
 ```java
 ObjectWriter prettyWriter = mapper.writerWithDefaultPrettyPrinter();
 String json = prettyWriter.writeValueAsString(product);
 ```
 
-Pretty printing chỉ thay đổi whitespace và cách trình bày, không thay đổi cấu trúc dữ liệu. Với API response production, compact JSON thường giảm kích thước truyền tải; với log/debug/export, pretty output có thể dễ đọc hơn.
+Pretty printing only changes whitespace and layout, not data structure. For production API responses, compact JSON typically reduces payload size; for logs, debugging, or exports, pretty output can be easier to read.
 
-Nếu tạo generator trực tiếp, có thể cấu hình pretty printer trên generator hoặc writer. Không tự chèn newline/indent bằng writeRaw trong custom serializer; để generator quản lý format nhất quán.
+If creating a generator directly, you can configure a pretty printer on the generator or writer. Do not insert newlines/indentation manually using `writeRaw` in a custom serializer; let the generator manage formatting consistently.
 
-## 19. Streaming trực tiếp với JsonFactory
+## 19. Streaming directly with JsonFactory
 
-Có thể dùng JsonFactory để tạo generator ghi trực tiếp ra OutputStream hoặc Writer, không cần tạo toàn bộ chuỗi JSON trong bộ nhớ:
+You can use `JsonFactory` to create a generator that writes directly to an `OutputStream` or `Writer`, without buffering the entire JSON string in memory:
 
 ```java
 JsonFactory factory = new JsonFactory();
@@ -710,30 +710,30 @@ try (JsonGenerator gen = factory.createGenerator(outputStream)) {
 }
 ```
 
-Đây là streaming output: generator phát dữ liệu dần vào output target. Nó có thể giảm peak memory khi ghi tập dữ liệu lớn vì không cần tạo một JSON string hoàn chỉnh trước khi ghi.
+This is streaming output: the generator emits data incrementally to the output target. It can reduce peak memory when writing large datasets because no complete JSON string needs to be constructed before writing.
 
-Trong ứng dụng dùng ObjectMapper, custom serializer thường không tự tạo generator mới. Mapper đã tạo generator và truyền vào serializer. Chỉ tự tạo generator khi ứng dụng thực sự sở hữu luồng ghi ở tầng ngoài.
+In applications using `ObjectMapper`, custom serializers typically do not create a new generator. The mapper creates the generator and passes it into the serializer. Only create a generator yourself when the application explicitly owns the output stream at an outer layer.
 
-Nếu generator được truyền vào từ framework, không tự gọi close() hoặc flush() trong custom serializer. Framework hoặc caller quản lý lifecycle. Nếu chính code của bạn tạo generator, dùng try-with-resources để đóng đúng cách và giải phóng target theo cấu hình.
+When a generator is passed in by the framework, do not call `close()` or `flush()` inside a custom serializer. The framework or caller manages the lifecycle. When your own code creates the generator, use try-with-resources to close it properly and release the target as configured.
 
-## 20. Trạng thái generator và lỗi cấu trúc
+## 20. Generator state and structural errors
 
-Generator kiểm tra một số quy tắc cấu trúc. Ví dụ:
+The generator enforces several structural rules. For example:
 
-- Ghi field name khi đang ở root hoặc trong array là sai context.
-- Ghi value trong object mà chưa có field name là sai.
-- Ghi writeEndObject() khi không có object mở là sai.
-- Kết thúc output khi object/array chưa đóng có thể tạo JSON không hoàn chỉnh hoặc gây lỗi khi đóng generator.
+- Writing a field name at the root or inside an array is an invalid context.
+- Writing a value inside an object without a preceding field name is invalid.
+- Calling `writeEndObject()` when no object is open is invalid.
+- Ending output with unclosed objects/arrays can produce incomplete JSON or cause errors when closing the generator.
 
-Ví dụ sai:
+Invalid example:
 
 ```java
 gen.writeStartObject();
-gen.writeString("p-10"); // Sai: object cần field name trước value.
+gen.writeString("p-10"); // Invalid: an object requires a field name before a value.
 gen.writeEndObject();
 ```
 
-Ví dụ đúng:
+Valid example:
 
 ```java
 gen.writeStartObject();
@@ -741,13 +741,13 @@ gen.writeStringField("id", "p-10");
 gen.writeEndObject();
 ```
 
-Khi phát hiện JsonGenerationException, kiểm tra thứ tự token và trạng thái cấu trúc trước. Không nên bắt exception rồi tiếp tục ghi như thể generator vẫn ở trạng thái hợp lệ; output có thể đã không còn sử dụng được.
+When a `JsonGenerationException` occurs, check token ordering and structural state first. Do not catch the exception and continue writing as if the generator were still in a valid state; the output may already be unusable.
 
-## 21. Kiểm thử custom serializer
+## 21. Testing custom serializers
 
-Nên test output ở cấp JSON tree thay vì so sánh chuỗi nguyên văn nếu whitespace và thứ tự field không phải contract.
+Test output at the JSON tree level rather than comparing raw strings if whitespace and field order are not part of the contract.
 
-### 21.1. Test cấu trúc và kiểu value
+### 21.1. Testing structure and value types
 
 ```java
 @Test
@@ -769,54 +769,54 @@ void writesProductRepresentation() throws Exception {
 }
 ```
 
-### 21.2. Test null và empty
+### 21.2. Testing null and empty
 
-Kiểm tra riêng:
+Check separately:
 
-- Property null được ghi thành JSON null hay bị bỏ.
-- Collection null được ghi thành null hay array rỗng.
-- Collection rỗng có output [].
-- Phần tử null trong collection được giữ hay loại theo contract.
+- Whether null properties are written as JSON null or omitted.
+- Whether null collections are written as null or empty arrays.
+- Whether empty collections output `[]`.
+- Whether null elements in collections are kept or dropped per the contract.
 
-Không chỉ kiểm tra asText() vì cách đọc tree có thể che khác biệt giữa null, missing và string rỗng. Dùng has, hasNonNull, isNull, isArray và các method type-specific.
+Do not rely only on `asText()`, as tree accessors can mask the difference between null, missing, and empty strings. Use `has`, `hasNonNull`, `isNull`, `isArray`, and type-specific methods.
 
-### 21.3. Test escaping
+### 21.3. Testing escaping
 
-Ghi chuỗi có dấu nháy kép, dấu gạch chéo ngược, newline, tab và tiếng Việt. Parse output lại bằng ObjectMapper.readTree để xác nhận JSON hợp lệ và nội dung sau parse giống input.
+Write strings containing double quotes, backslashes, newlines, tabs, and Vietnamese characters. Parse the output back with `ObjectMapper.readTree` to verify valid JSON and that the parsed content matches the input.
 
-### 21.4. Test nested object và serializer delegation
+### 21.4. Testing nested objects and serializer delegation
 
-Nếu serializer gọi defaultSerializeValue cho object con, đăng ký serializer của kiểu con và xác nhận representation con được tái sử dụng. Test cả giá trị con null.
+If the serializer calls `defaultSerializeValue` for child objects, register a serializer for the child type and verify that the child representation is reused. Also test null child values.
 
-### 21.5. Test polymorphic output
+### 21.5. Testing polymorphic output
 
-Nếu serializer hỗ trợ type metadata, xác nhận discriminator xuất hiện đúng một lần, subtype đúng và deserialize ngược lại được kiểu mong đợi.
+If the serializer supports type metadata, verify that the discriminator appears exactly once, the subtype is right, and deserializing back produces the expected type.
 
-## 22. Những lỗi thường gặp
+## 22. Common pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| JSON thiếu dấu ngoặc hoặc sai cấu trúc | Không đóng object/array hoặc ghi token sai context | Ghép cặp start/end và theo dõi trạng thái token. |
-| Field bị ghi mà không có tên | Gọi writeString/writeNumber trực tiếp trong object | Ghi writeFieldName trước hoặc dùng helper field. |
-| Chuỗi làm JSON lỗi | Tự nối JSON hoặc dùng raw output | Dùng writeString để generator escape. |
-| Số tiền mất precision | Chuyển BigDecimal sang double | Ghi bằng writeNumber(BigDecimal). |
-| Object con có format không đồng nhất | Tự ghi lại logic của serializer con | Dùng SerializerProvider.defaultSerializeValue. |
-| Null bị biến thành empty ngoài ý muốn | Serializer không phân biệt null và collection rỗng | Chọn và test rõ semantics của từng trạng thái. |
-| Generator bị đóng giữa request | Custom serializer tự close generator được truyền vào | Để caller/framework quản lý lifecycle. |
-| Type discriminator biến mất | Custom serializer không tích hợp TypeSerializer | Hỗ trợ serializeWithType nếu polymorphic contract yêu cầu. |
-| JSON fragment bị chèn sai | Dùng writeRaw/writeRawValue với input không được xác thực | Parse/validate fragment hoặc ghi token bình thường. |
+| JSON missing braces or malformed structure | Unclosed object/array or writing a token in the wrong context | Pair start/end calls and track token state. |
+| Field written without a name | Calling `writeString`/`writeNumber` directly inside an object | Call `writeFieldName` first or use field helpers. |
+| Strings break JSON | Concatenating JSON manually or using raw output | Use `writeString` so the generator escapes properly. |
+| Monetary values lose precision | Converting `BigDecimal` to `double` | Write using `writeNumber(BigDecimal)`. |
+| Child objects have inconsistent formats | Duplicating child serializer logic | Use `SerializerProvider.defaultSerializeValue`. |
+| Null accidentally becomes empty | Serializer fails to distinguish null from empty collection | Choose and test semantics of each state clearly. |
+| Generator closed mid-request | Custom serializer closes the generator passed to it | Let the caller/framework manage lifecycle. |
+| Type discriminator disappears | Custom serializer does not integrate `TypeSerializer` | Support `serializeWithType` if the polymorphic contract requires it. |
+| JSON fragment inserted incorrectly | Using `writeRaw`/`writeRawValue` with unvalidated input | Parse/validate the fragment or write tokens normally. |
 
-## 23. Quy trình triển khai
+## 23. Implementation checklist
 
-1. Xác định JSON contract cần tạo và kiểu dữ liệu cho từng property.
-2. Chọn custom serializer chỉ khi cấu trúc output cần kiểm soát riêng.
-3. Kế thừa JsonSerializer<T> và override serialize.
-4. Ghi object/array theo đúng thứ tự token: start, field/value, nested structure và end.
-5. Dùng các phương thức typed như writeString, writeNumber, writeBoolean, writeNull để giữ đúng kiểu JSON.
-6. Dùng SerializerProvider.defaultSerializeValue để tái sử dụng serializer của object con khi phù hợp.
-7. Đăng ký serializer qua JsonSerialize hoặc SimpleModule trước khi mapper được sử dụng.
-8. Không tự đóng generator do Jackson/framework truyền vào.
-9. Nếu cần polymorphic type metadata, tích hợp TypeSerializer thay vì tự ghi discriminator trùng lặp.
-10. Kiểm thử JSON tree, null, empty, escaping, precision, nested object và output thực tế.
+1. Define the JSON contract to produce and the data type for each property.
+2. Choose a custom serializer only when output structure requires custom control.
+3. Extend `JsonSerializer<T>` and override `serialize`.
+4. Write objects/arrays in proper token order: start, field/value, nested structures, and end.
+5. Use typed methods such as `writeString`, `writeNumber`, `writeBoolean`, and `writeNull` to preserve JSON types.
+6. Use `SerializerProvider.defaultSerializeValue` to reuse child object serializers where appropriate.
+7. Register the serializer via `JsonSerialize` or `SimpleModule` before the mapper is used.
+8. Do not close the generator passed in by Jackson/the framework.
+9. If polymorphic type metadata is needed, integrate `TypeSerializer` rather than manually writing duplicate discriminators.
+10. Test JSON trees, null, empty, escaping, precision, nested objects, and real output.
 
-JsonGenerator cho phép custom serializer xây dựng JSON ở mức token với quyền kiểm soát cao. Khi ghi đúng cấu trúc và dùng đúng phương thức cho từng kiểu value, output sẽ hợp lệ, giữ được semantics dữ liệu và có thể tận dụng streaming để giảm bộ nhớ. Hãy để generator xử lý escaping/formatting, dùng provider để ủy quyền serializer con và giữ lifecycle generator ở đúng tầng sở hữu nó.
+`JsonGenerator` enables custom serializers to construct JSON at the token level with fine-grained control. When structures are written properly and the right method is used for each value type, output remains valid, preserves data semantics, and can leverage streaming to reduce memory usage. Let the generator handle escaping and formatting, use the provider to delegate child serializers, and keep generator lifecycle in the layer that owns it.

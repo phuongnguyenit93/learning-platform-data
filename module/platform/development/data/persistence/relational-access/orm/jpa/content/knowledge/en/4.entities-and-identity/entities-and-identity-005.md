@@ -1,19 +1,19 @@
-# Thiết lập Access nhất quán trong mô hình ánh xạ JPA
+# Configuring Consistent Access in a JPA Mapping Model
 
-Trong Jakarta Persistence (thường gọi là JPA), một **entity** là đối tượng Java có trạng thái được ánh xạ vào cơ sở dữ liệu. Khi quản lý entity, persistence provider cần biết sẽ **đọc và ghi trạng thái thông qua các field hay thông qua các getter/setter**. Quy tắc đó được gọi là **access type** của mô hình ánh xạ.
+In Jakarta Persistence (commonly called JPA), an **entity** is a Java object whose state is mapped to a database. When managing an entity, the persistence provider needs to know whether it will **read and write state through fields or through getters/setters**. That rule is called the **access type** of the mapping model.
 
-Chọn access type tưởng như chỉ là quyết định đặt annotation ở đâu, nhưng nó ảnh hưởng trực tiếp đến cách JPA nhận diện thuộc tính được lưu, ánh xạ khóa chính, theo dõi thay đổi, tải quan hệ và hoạt động của getter/setter. Một entity có thể biên dịch thành công mà vẫn ánh xạ sai nếu annotation nằm không đúng vị trí.
+Choosing an access type may look like merely deciding where to put annotations, yet it directly affects how JPA discovers persisted attributes, maps primary keys, tracks changes, loads associations, and interacts with getters/setters. An entity can compile cleanly and still map incorrectly if annotations sit in the wrong place.
 
-Mục tiêu của bài học là thiết lập access nhất quán cho các entity, mapped superclass, embeddable và định danh; nhận biết cách JPA suy ra mặc định; đồng thời sử dụng `@Access` có chủ đích khi cần ngoại lệ.
+The goal of this lesson is to establish consistent access across entities, mapped superclasses, embeddables, and identifiers; understand how JPA infers defaults; and intentionally use `@Access` when exceptions are needed.
 
-## 1. Access type là gì?
+## 1. What Is Access Type?
 
-JPA hỗ trợ hai cách truy cập trạng thái của entity:
+JPA supports two ways of accessing an entity's state:
 
-- **Field access (`AccessType.FIELD`)**: provider truy cập các field của đối tượng theo metadata ánh xạ, kể cả field `private`. Annotation ánh xạ thường đặt trực tiếp trên field.
-- **Property access (`AccessType.PROPERTY`)**: provider truy cập thuộc tính theo các phương thức JavaBeans getter/setter. Annotation ánh xạ thường đặt trên getter.
+- **Field access (`AccessType.FIELD`)**: the provider accesses object fields according to mapping metadata, including `private` fields. Mapping annotations are normally placed directly on fields.
+- **Property access (`AccessType.PROPERTY`)**: the provider accesses attributes via JavaBeans getter/setter methods. Mapping annotations are normally placed on getters.
 
-Ví dụ, cả hai cách dưới đây đều có thể ánh xạ thuộc tính `name` sang cột `product_name` nhưng thông qua các điểm truy cập khác nhau:
+For example, both approaches below can map the `name` attribute to the `product_name` column, though through different access points:
 
 ~~~text
 FIELD access                           PROPERTY access
@@ -21,47 +21,47 @@ FIELD access                           PROPERTY access
 @Column(name="product_name")           @Column(name="product_name")
 private String name;                   public String getName() { ... }
 
-Provider đọc/ghi field name             Provider đọc/ghi property name
-theo cơ chế truy cập field             qua getName()/setName(...)
+Provider reads/writes field name       Provider reads/writes property name
+via field access mechanism             via getName()/setName(...)
 ~~~
 
-**Access type không phải** quyền truy cập database, mức `public/private` của API nghiệp vụ, cũng không phải thuộc tính `FetchType.LAZY/EAGER`. Đây là quy tắc JPA sử dụng để đọc/ghi **trạng thái ánh xạ của đối tượng Java**.
+**Access type is not** database permissions, `public/private` visibility of the business API, or `FetchType.LAZY/EAGER`. It is the rule JPA uses to read and write **the mapped state of a Java object**.
 
-Các annotation chịu ảnh hưởng của vị trí access gồm `@Id`, `@EmbeddedId`, `@Column`, `@Basic`, `@Version`, `@ManyToOne`, `@OneToMany`, `@Embedded`, `@Enumerated`, `@Convert` và nhiều annotation ánh xạ khác.
+Annotations affected by access placement include `@Id`, `@EmbeddedId`, `@Column`, `@Basic`, `@Version`, `@ManyToOne`, `@OneToMany`, `@Embedded`, `@Enumerated`, `@Convert`, and many other mapping annotations.
 
-## 2. JPA xác định access type mặc định như thế nào?
+## 2. How Does JPA Determine the Default Access Type?
 
-Khi không chỉ định `@Access` tường minh, JPA suy ra cách truy cập từ **vị trí đặt các annotation ánh xạ** trong mô hình, đặc biệt là vị trí `@Id` hoặc `@EmbeddedId`:
+When `@Access` is not explicitly specified, JPA infers the access mode from **where mapping annotations are placed** in the model—especially the placement of `@Id` or `@EmbeddedId`:
 
 ~~~java
-// @Id ở field -> thường dẫn tới FIELD access.
+// @Id on field -> typically leads to FIELD access.
 @Id
 private Long id;
 ~~~
 
 ~~~java
-// @Id ở getter -> thường dẫn tới PROPERTY access.
+// @Id on getter -> typically leads to PROPERTY access.
 @Id
 public Long getId() {
     return id;
 }
 ~~~
 
-Trong hệ phân cấp entity, việc suy ra access type còn chịu ảnh hưởng của annotation ánh xạ trên entity và `@MappedSuperclass` cùng hệ phân cấp. **Không nên nghĩ mỗi thuộc tính tự suy ra kiểu truy cập độc lập chỉ từ chỗ đặt `@Column`.** Quy tắc mặc định cần nhất quán trong hệ phân cấp nếu không có khai báo `@Access` rõ ràng.
+In an entity hierarchy, access type inference is also influenced by mapping annotations across entities and `@MappedSuperclass` classes in the same hierarchy. **Do not think each attribute independently infers its own access mode just from where `@Column` is placed.** The default rule must remain consistent across the hierarchy if no explicit `@Access` is declared.
 
-Đối với mô hình không khai báo `@Access`, việc trộn annotation ánh xạ ở field và getter trong cùng hệ phân cấp có thể dẫn đến **hành vi không được xác định theo đặc tả**. Provider có thể bỏ qua annotation, sinh mapping khác dự kiến hoặc báo lỗi. Không nên dựa vào một implementation cụ thể đang “chạy được” để coi cách trộn đó là hợp lệ.
+For a model without `@Access`, mixing mapping annotations on fields and getters within the same hierarchy can result in **undefined behavior under the specification**. A provider might ignore annotations, produce unexpected mappings, or raise an error. Do not treat a mixed setup as valid simply because one specific implementation happens to "run".
 
-### Quy tắc thực hành
+### Practical Rules
 
-1. Quyết định một access type thống nhất cho entity hoặc hệ phân cấp.
-2. Đặt **`@Id` / `@EmbeddedId` và các annotation ánh xạ khác ở cùng phía** theo access type đã chọn.
-3. Khi cần ngoại lệ, sử dụng `@Access` một cách tường minh trên class hoặc thuộc tính.
-4. Không đặt cùng một ánh xạ lặp ở cả field và getter.
-5. Với mapped superclass và embeddable, làm rõ access type để người đọc và provider không phải suy đoán.
+1. Decide on one uniform access type for the entity or hierarchy.
+2. Place **`@Id` / `@EmbeddedId` and all other mapping annotations on the same side** matching the chosen access type.
+3. When an exception is required, use `@Access` explicitly on the class or attribute.
+4. Do not place duplicate mappings for the same attribute on both field and getter.
+5. For mapped superclasses and embeddables, make the access type explicit so neither readers nor the provider have to guess.
 
-## 3. Thiết lập FIELD access
+## 3. Configuring FIELD Access
 
-Ví dụ một entity dùng field access:
+Example of an entity using field access:
 
 ~~~java
 package com.example.persistence;
@@ -100,7 +100,7 @@ public class Product {
     private String displayLabel;
 
     protected Product() {
-        // Constructor không tham số mà JPA cần.
+        // No-argument constructor required by JPA.
     }
 
     public Product(String sku, String name, BigDecimal price) {
@@ -139,27 +139,27 @@ public class Product {
 }
 ~~~
 
-Vì `@Id` nằm trên field `id`, mô hình này sử dụng field access mặc định. Các annotation `@Column` và `@Version` cũng đặt trên field.
+Because `@Id` is on the `id` field, this model uses default field access. The `@Column` and `@Version` annotations are also placed on fields.
 
-### Provider thao tác với trạng thái ra sao?
+### How Does the Provider Work with State?
 
-- Khi nạp dữ liệu, provider có thể gán giá trị trực tiếp cho field `private`, không bắt buộc đi qua getter/setter nghiệp vụ.
-- Các phương thức `rename` hoặc `changePrice` vẫn có thể được ứng dụng sử dụng để bảo đảm bất biến nghiệp vụ.
-- Provider có thể nhận biết thay đổi trên entity **managed** thông qua dirty checking và đồng bộ khi flush/commit.
-- Không phải tạo getter/setter cho mọi field chỉ để JPA hoạt động với field access.
-- Field `displayLabel` được đánh dấu `@Transient`, nên không trở thành thuộc tính lưu trữ; đây chỉ là dữ liệu trình bày tính từ các field được lưu.
+- When loading data, the provider can assign values directly to `private` fields without having to go through business getters/setters.
+- Methods like `rename` or `changePrice` can still be used by the application to enforce business invariants.
+- The provider can detect changes on **managed** entities via dirty checking and synchronize them at flush/commit.
+- You do not have to create getters/setters for every field just so JPA works under field access.
+- The `displayLabel` field is marked `@Transient`, so it does not become a persisted attribute; it is purely presentation data computed from persisted fields.
 
-Field access không xóa yêu cầu về constructor không tham số phù hợp của entity. Trong ví dụ, `protected Product()` là lựa chọn phù hợp để provider tạo instance. Ngoài ra, việc JPA đọc/ghi trực tiếp không có nghĩa ứng dụng nên tự do thay đổi tất cả field ở mọi tầng; vẫn có thể thiết kế các phương thức nghiệp vụ có kiểm soát.
+Field access does not eliminate the entity's requirement for an appropriate no-argument constructor. In the example, `protected Product()` is a suitable choice for provider instantiation. Furthermore, the fact that JPA reads/writes directly does not mean the application should freely mutate every field across all layers; controlled business methods can still be designed.
 
-### Tại sao FIELD access thường được chọn?
+### Why Is FIELD Access Often Preferred?
 
-Field access cho phép ánh xạ nằm gần trạng thái thực tế của đối tượng. API nghiệp vụ có thể dùng `rename()`, `changePrice()` hoặc các phương thức khác mà không bị buộc phải phơi bày setter công khai cho mọi thuộc tính. Những thay đổi trong triển khai getter thường ít ảnh hưởng hơn đến mapping.
+Field access keeps mapping close to the actual object state. The business API can use `rename()`, `changePrice()`, or other domain methods without being forced to expose public setters for every attribute. Changes inside getter implementations are also less likely to affect mappings.
 
-Tuy nhiên, không nên nghĩ field access tự động thực thi kiểm tra trong setter. Vì provider có thể bỏ qua setter, **quy tắc luôn phải đúng đối với dữ liệu** còn cần được bảo đảm ở nơi phù hợp: constructor, phương thức nghiệp vụ, validation, transaction và constraint database.
+However, do not assume field access automatically enforces checks placed in setters. Since the provider may bypass setters, **rules that must always hold for data** still need to be enforced in appropriate places: constructors, business methods, validation, transactions, and database constraints.
 
-## 4. Thiết lập PROPERTY access
+## 4. Configuring PROPERTY Access
 
-Trong property access, annotation ánh xạ được đặt trên getter. Ví dụ:
+In property access, mapping annotations are placed on getters. Example:
 
 ~~~java
 package com.example.persistence;
@@ -231,54 +231,54 @@ public class Subscription {
 }
 ~~~
 
-Ở đây `@Access(AccessType.PROPERTY)` làm rõ lựa chọn cho class. `@Id` và các annotation `@Column` được đặt ở getter; các field lưu trạng thái không mang annotation ánh xạ.
+Here `@Access(AccessType.PROPERTY)` makes the choice explicit for the class. `@Id` and `@Column` annotations sit on the getters; state-holding fields carry no mapping annotations.
 
-Theo mô hình JavaBeans, property `planCode` được xác định qua cặp `getPlanCode()` và `setPlanCode(...)`. Với property access, cần cung cấp các accessor phù hợp, thường là getter/setter `public` hoặc `protected` theo yêu cầu của JPA. Setter có thể để `protected` nhằm hạn chế quyền gọi từ mã nghiệp vụ bên ngoài.
+Following the JavaBeans model, the `planCode` property is defined by the `getPlanCode()` and `setPlanCode(...)` pair. With property access, appropriate accessors must be provided—typically `public` or `protected` getters/setters as required by JPA. Setters can be made `protected` to restrict external business code from calling them.
 
-### Lưu ý khi viết getter/setter
+### Considerations When Writing Getters/Setters
 
-Property access khiến getter/setter trở thành **một phần của giao thức persistence**, vì thế cần giữ chúng ổn định và dễ dự đoán:
+Property access makes getters/setters **part of the persistence protocol**, so they must remain stable and predictable:
 
-- Tránh truy cập mạng, ghi file, phát sự kiện hoặc làm việc tốn kém trong getter/setter của thuộc tính persistent.
-- Tránh làm thay đổi dữ liệu khác trong getter (chẳng hạn getter tự tăng bộ đếm hoặc tự cập nhật timestamp).
-- Tránh setter từ chối giá trị hợp lệ mà provider cần đặt khi nạp trạng thái, trừ khi quy tắc đó được thiết kế cẩn thận.
-- Không biến getter của thuộc tính persistent thành giá trị tính toán bất định mỗi lần được gọi.
-- Đánh dấu thuộc tính chỉ để hiển thị bằng `@Transient` trên **getter** khi muốn loại khỏi mapping ở chế độ property access.
+- Avoid network calls, file writes, event emission, or expensive work inside getters/setters of persistent attributes.
+- Avoid mutating other data inside a getter (for instance, a getter incrementing a counter or updating a timestamp).
+- Avoid setters that reject valid values the provider must set when hydrating state, unless that rule is carefully designed.
+- Do not turn a persistent attribute's getter into a nondeterministic computation on each call.
+- Mark display-only properties with `@Transient` on the **getter** when excluding them from mapping under property access.
 
-Ví dụ với boolean, JavaBeans có thể dùng `isActive()` và `setActive(boolean)`; tên property phải nhất quán với cách nhận diện JavaBeans mà provider hỗ trợ.
+For booleans, JavaBeans may use `isActive()` and `setActive(boolean)`; property names must remain consistent with the JavaBeans recognition supported by the provider.
 
-## 5. So sánh FIELD và PROPERTY access
+## 5. Comparing FIELD and PROPERTY Access
 
-| Khía cạnh | `FIELD` | `PROPERTY` |
+| Aspect | `FIELD` | `PROPERTY` |
 | --- | --- | --- |
-| Annotation ánh xạ | Đặt trên field | Đặt trên getter |
-| Vị trí `@Id` mặc định | Trên field | Trên getter |
-| Cách provider truy cập | Field trực tiếp theo metadata | Thông qua accessor property |
-| Yêu cầu getter/setter persistent | Không bắt buộc chỉ vì mục đích ánh xạ | Cần accessor phù hợp |
-| Getter tính toán | Không tự động là persistent nếu không thuộc mapping field | Có thể bị xem là property; `@Transient` nếu cần loại trừ |
-| Đóng gói API nghiệp vụ | Dễ dùng phương thức nghiệp vụ thay setter | Accessor trở thành một phần của mapping |
-| Rủi ro đặc thù | Không tự chạy logic trong setter | Getter/setter có tác dụng phụ gây khó đoán |
-| Dirty checking | Có thể theo dõi entity managed | Có thể theo dõi entity managed |
-| SQL/index/transaction | Không do kiểu access tự quyết định | Không do kiểu access tự quyết định |
+| Mapping annotations | Placed on fields | Placed on getters |
+| Default `@Id` placement | On field | On getter |
+| How provider accesses state | Directly on fields per metadata | Through property accessors |
+| Persistent getter/setter requirement | Not required solely for mapping | Requires appropriate accessors |
+| Computed getters | Not automatically persistent unless tied to field mapping | May be treated as a property; use `@Transient` to exclude |
+| Business API encapsulation | Easy to use domain methods instead of setters | Accessors become part of the mapping |
+| Specific risk | Does not automatically execute setter logic | Getters/setters with side effects cause unpredictable behavior |
+| Dirty checking | Can track managed entities | Can track managed entities |
+| SQL/indexes/transactions | Not determined by access type itself | Not determined by access type itself |
 
-Không có quy tắc rằng `FIELD` luôn nhanh hơn `PROPERTY` hoặc ngược lại. Chi phí thực tế phụ thuộc provider, bytecode enhancement, mô hình và khối lượng truy vấn. Chọn kiểu truy cập trước hết để đảm bảo **mô hình nhất quán và dễ hiểu**.
+There is no rule that `FIELD` is always faster than `PROPERTY` or vice versa. Actual overhead depends on the provider, bytecode enhancement, model, and query workload. Choose an access type primarily to ensure a **consistent and clear model**.
 
-## 6. Dùng `@Access` để khai báo tường minh
+## 6. Using `@Access` for Explicit Declaration
 
-Annotation chuẩn:
+Standard annotation:
 
 ~~~java
 import jakarta.persistence.Access;
 import jakarta.persistence.AccessType;
 
 @Access(AccessType.FIELD)
-// hoặc:
+// or:
 @Access(AccessType.PROPERTY)
 ~~~
 
-`@Access` có thể đặt ở cấp entity, mapped superclass, embeddable hoặc ở cấp thuộc tính trong các trường hợp hỗ trợ. Nó giúp loại bỏ sự mơ hồ của suy luận mặc định.
+`@Access` can be placed at the entity, mapped superclass, embeddable, or attribute level where supported. It removes the ambiguity of default inference.
 
-Ví dụ khai báo trực tiếp:
+Direct declaration example:
 
 ~~~java
 @Entity
@@ -295,32 +295,32 @@ public class Invoice {
 }
 ~~~
 
-Khi đã ghi `@Access(AccessType.FIELD)`, người đọc không cần suy luận từ vị trí `@Id` để biết provider truy cập trạng thái ra sao. Tuy vậy, annotation của các persistent field vẫn phải được đặt ở đúng chỗ; khai báo `@Access` **không sửa hộ annotation đặt sai trên getter**.
+Once `@Access(AccessType.FIELD)` is written, readers do not have to infer from `@Id` placement how the provider accesses state. Even so, persistent field annotations must still be placed in the right spot; declaring `@Access` **does not fix annotations mistakenly placed on getters**.
 
-### Khi nào nên khai báo `@Access` ở class?
+### When Should You Put `@Access` on the Class?
 
-- Hệ thống có entity kế thừa từ mapped superclass; muốn thể hiện quy tắc rõ ngay trên lớp khai báo.
-- Mô hình có nhiều contributor hoặc code generation, cần quy ước ít phụ thuộc suy luận.
-- Có embeddable được dùng từ nhiều entity với kiểu access khác nhau.
-- Cần ngoại lệ từng thuộc tính và muốn chỉ rõ kiểu mặc định còn lại.
-- Đang chuyển đổi mô hình cũ và muốn kiểm soát từng bước thay đổi mapping.
+- When the system has entities inheriting from a mapped superclass and you want the rule clear right on the class declaration.
+- When a model has multiple contributors or code generation and needs conventions less reliant on inference.
+- When an embeddable is reused across multiple entities with different access types.
+- When attribute-level exceptions are needed and you want the default for the rest to be explicit.
+- When migrating legacy models and wanting step-by-step control over mapping changes.
 
-Khai báo rõ không thay thế nhu cầu đặt annotation đúng mục tiêu theo `FIELD` hoặc `PROPERTY`.
+Explicit declaration does not remove the need to put annotations on the right target according to `FIELD` or `PROPERTY`.
 
-## 7. Không trộn annotation field/getter một cách ngẫu nhiên
+## 7. Do Not Mix Field/Getter Annotations Arbitrarily
 
-Xét entity dễ gây nhầm lẫn:
+Consider a confusing entity:
 
 ~~~java
 @Entity
 public class WrongProduct {
 
     @Id
-    private Long id;                // Gợi ý FIELD access.
+    private Long id;                // Suggests FIELD access.
 
     private String name;
 
-    @Column(name = "product_name") // Sai vị trí theo lựa chọn FIELD.
+    @Column(name = "product_name") // Wrong location for FIELD choice.
     public String getName() {
         return name;
     }
@@ -334,9 +334,9 @@ public class WrongProduct {
 }
 ~~~
 
-Với access mặc định dựa trên field, `name` là field cần xét để ánh xạ. Nhưng `@Column(name = "product_name")` lại được đặt trên getter. Kết quả mong đợi là cột `product_name` có thể **không được áp dụng như ý định**; trộn annotation như vậy không phải một cách ánh xạ di động và tin cậy.
+With field-based default access, `name` is the field considered for mapping. Yet `@Column(name = "product_name")` was placed on the getter. As a result, the `product_name` column may **not be applied as intended**; mixing annotations this way is neither portable nor reliable.
 
-Cách sửa nhất quán theo field access:
+Consistent fix using field access:
 
 ~~~java
 @Entity
@@ -358,20 +358,20 @@ public class Product {
 }
 ~~~
 
-Hoặc nếu lựa chọn property access thì chuyển `@Id` và các annotation ánh xạ sang getter một cách đồng bộ, đồng thời cung cấp getter/setter tương ứng.
+Alternatively, if choosing property access, move `@Id` and mapping annotations uniformly onto the getters while providing matching getters/setters.
 
-Đặc biệt tránh hai lỗi:
+Specifically avoid two errors:
 
-1. **Đặt `@Id` trên field nhưng `@ManyToOne` hoặc `@Column` trên getter** mà không khai báo ngoại lệ đúng cách.
-2. **Đánh dấu cùng một thuộc tính persistent ở cả field và getter**, dẫn đến ánh xạ trùng hoặc hành vi khó dự đoán.
+1. **Placing `@Id` on a field while placing `@ManyToOne` or `@Column` on a getter** without properly declaring an exception.
+2. **Marking the same persistent attribute on both the field and the getter**, causing duplicate mapping or unpredictable behavior.
 
-Thông báo lỗi cụ thể có thể khác giữa Hibernate, EclipseLink và các provider khác; không nên thiết kế mapping dựa vào việc một provider tình cờ bỏ qua annotation sai chỗ.
+Exact error messages vary across Hibernate, EclipseLink, and other providers; do not design mappings relying on one provider happening to ignore misplaced annotations.
 
-## 8. Ngoại lệ có chủ đích: override access của một thuộc tính
+## 8. Intentional Exceptions: Overriding Access for a Single Attribute
 
-Đôi khi phần lớn entity được ánh xạ qua field nhưng một thuộc tính cần truy cập qua property. Khi đó, sử dụng `@Access` ở đúng thuộc tính và loại bỏ đường ánh xạ mặc định của phần backing state để không ánh xạ hai lần.
+Sometimes most of an entity is mapped via fields, yet one attribute needs to be accessed via property. In that case, use `@Access` on that specific attribute and exclude the backing state's default mapping path so it is not mapped twice.
 
-Ví dụ entity mặc định dùng field access, nhưng `normalizedCode` được đọc/ghi qua getter/setter:
+Example of an entity defaulting to field access, while `normalizedCode` is read/written via getter/setter:
 
 ~~~java
 import jakarta.persistence.Access;
@@ -391,7 +391,7 @@ public class CatalogItem {
     @Column(name = "raw_code")
     private String rawCode;
 
-    // Chỉ là backing field; tránh ánh xạ mặc định theo FIELD.
+    // Backing field only; avoid default FIELD mapping.
     @Transient
     private String normalizedCode;
 
@@ -410,20 +410,20 @@ public class CatalogItem {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- Các thuộc tính khác dùng field access của class.
-- Getter `getNormalizedCode()` được chỉ định `@Access(AccessType.PROPERTY)` và mang annotation `@Column`.
-- Backing field `normalizedCode` mang `@Transient` để không bị ánh xạ tự động theo field access của class.
-- Setter tương ứng tồn tại để provider có thể gán lại giá trị khi nạp dữ liệu.
+- Other attributes use the class's field access.
+- The `getNormalizedCode()` getter is marked `@Access(AccessType.PROPERTY)` and carries `@Column`.
+- The `normalizedCode` backing field carries `@Transient` so it is not automatically mapped under class-level field access.
+- A matching setter exists so the provider can assign the value back when loading data.
 
-Một chiều override ngược lại cũng có thể xảy ra: entity mặc định `PROPERTY`, nhưng một field có `@Access(AccessType.FIELD)`. Khi đó cần làm rõ rằng getter tương ứng không được JPA tiếp tục ánh xạ như một property độc lập. **Không áp dụng override tùy tiện cho mọi thuộc tính**; mỗi ngoại lệ làm mô hình khó đọc và khó bảo trì hơn.
+The opposite override can also occur: a class defaulting to `PROPERTY` can put `@Access(AccessType.FIELD)` on a selected field. In that case, ensure the corresponding getter is not also mapped by JPA as an independent property. **Do not apply overrides casually to every attribute**; each exception makes the model harder to read and maintain.
 
-Trong thực tế, nên ưu tiên cả class có một access type. Override thuộc tính chỉ dùng khi có lý do thực sự rõ ràng như tương thích mã cũ hoặc một thuộc tính có cách truy cập đặc biệt.
+In practice, prefer one access type for the entire class. Attribute-level overrides should only be used when there is a clear reason, such as legacy code compatibility or an attribute with special access needs.
 
-## 9. Access type khi dùng `@MappedSuperclass` và kế thừa entity
+## 9. Access Type with `@MappedSuperclass` and Entity Inheritance
 
-Một mô hình thường có lớp cha chứa định danh và thông tin kiểm soát phiên bản:
+A common model has a base class holding the identifier and version control metadata:
 
 ~~~java
 package com.example.persistence;
@@ -453,7 +453,7 @@ public abstract class BaseEntity {
 }
 ~~~
 
-Lớp con:
+Subclass:
 
 ~~~java
 package com.example.persistence;
@@ -482,24 +482,24 @@ public class Customer extends BaseEntity {
 }
 ~~~
 
-Với mô hình này, metadata mapping ở `BaseEntity` nằm trên field, và `Customer` cũng đặt `@Column` trên field. Các thực thể con thừa hưởng phần định danh đã khai báo ở mapped superclass. Lớp `BaseEntity` bản thân không nhất thiết có bảng riêng vì chỉ được đánh dấu `@MappedSuperclass`.
+In this model, mapping metadata on `BaseEntity` is on fields, and `Customer` also puts `@Column` on a field. Child entities inherit the identifier declared in the mapped superclass. `BaseEntity` itself does not necessarily have its own table because it is only annotated with `@MappedSuperclass`.
 
-### Vì sao cần quan tâm toàn bộ hierarchy?
+### Why Must You Consider the Entire Hierarchy?
 
-Trong mô hình không khai báo access tường minh, default access được xác định theo vị trí annotation ở hệ phân cấp. Khi một lớp cha dùng `@Id` trên field còn lớp con lại gắn `@Column` ở getter, đây không thể được hiểu như hai kiểu access độc lập mặc định một cách an toàn.
+In a model without explicit access declarations, default access is determined by annotation placement across the hierarchy. When a parent class puts `@Id` on a field while a child class puts `@Column` on a getter, this cannot safely be assumed to resolve as two independent default access modes.
 
-Khi thiết kế hierarchy:
+When designing a hierarchy:
 
-1. Xác định nơi định nghĩa `@Id` hoặc `@EmbeddedId`.
-2. Chọn cách truy cập phù hợp cho entity và mapped superclass.
-3. Áp dụng thống nhất cho các thuộc tính mapping được khai báo ở các cấp.
-4. Nếu một class hoặc một thuộc tính cần kiểu khác, dùng `@Access` tường minh tại vị trí phù hợp, kèm mapping đúng chỗ.
+1. Determine where `@Id` or `@EmbeddedId` is defined.
+2. Choose an appropriate access mode for the entity and mapped superclass.
+3. Apply it uniformly to mapped attributes declared across levels.
+4. If a class or attribute requires a different mode, use explicit `@Access` at the right place with matching annotation placement.
 
-Các chiến lược kế thừa bảng như `SINGLE_TABLE`, `JOINED` hay `TABLE_PER_CLASS` giải quyết câu hỏi **dữ liệu được bố trí vào bảng nào**; chúng khác với câu hỏi **provider truy cập field hay property nào**. Không nên nhầm `@Inheritance` với `@Access`.
+Table-inheritance strategies such as `SINGLE_TABLE`, `JOINED`, or `TABLE_PER_CLASS` answer **which tables store the data**; that is separate from **whether the provider accesses fields or properties**. Do not confuse `@Inheritance` with `@Access`.
 
-## 10. Access type của `@Embeddable` và `@Embedded`
+## 10. Access Type of `@Embeddable` and `@Embedded`
 
-Một **embeddable** đại diện cho nhóm giá trị có thể được nhúng vào entity, ví dụ địa chỉ giao hàng:
+An **embeddable** represents a group of values that can be embedded into an entity, such as a shipping address:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -543,9 +543,9 @@ public class ShippingOrder {
 }
 ~~~
 
-Theo quy tắc mặc định của JPA, **embeddable thường kế thừa access type từ entity chứa nó**, trừ khi bản thân embeddable có khai báo access tường minh phù hợp. Vì `ShippingOrder` sử dụng field access, trường hợp trên phù hợp với annotation đặt trên field của `Address`.
+Under JPA's default rules, **an embeddable generally inherits the access type of the owning entity**, unless the embeddable itself has an appropriate explicit access declaration. Since `ShippingOrder` uses field access, the case above aligns with annotations placed on the fields of `Address`.
 
-Điều gì xảy ra nếu cùng một `Address` được nhúng trong một entity khác dùng property access? Khi muốn tái sử dụng embeddable với ý nghĩa ánh xạ không đổi, nên chỉ rõ:
+What if the same `Address` is embedded in another entity that uses property access? When reusing an embeddable with invariant mapping semantics, specify it explicitly:
 
 ~~~java
 @Embeddable
@@ -562,7 +562,7 @@ public class Address {
 }
 ~~~
 
-Nhờ đó, quy tắc truy cập `Address` không phải suy ra theo từng entity sở hữu. Nếu hai entity cần tên cột khác nhau cho cùng embeddable, dùng `@AttributeOverride` / `@AttributeOverrides` tại điểm nhúng; **đổi tên cột** là bài toán khác với **chọn field/property access**.
+As a result, `Address`'s access rule does not have to be inferred from each owning entity. If two entities need different column names for the same embeddable, use `@AttributeOverride` / `@AttributeOverrides` at the embedding site; **renaming columns** is a different concern from **choosing field/property access**.
 
 ~~~java
 @Embedded
@@ -577,15 +577,15 @@ Nhờ đó, quy tắc truy cập `Address` không phải suy ra theo từng enti
 private Address billingAddress;
 ~~~
 
-Đoạn trên cần các import tương ứng `jakarta.persistence.AttributeOverride`, `AttributeOverrides`, `Column`, `Embedded` và được đặt trong entity field-access. Tên `street` và `city` là tên thuộc tính của `Address`, còn `billing_street` và `billing_city` là tên cột đích.
+The snippet above requires the corresponding imports `jakarta.persistence.AttributeOverride`, `AttributeOverrides`, `Column`, `Embedded` and is placed in a field-access entity. The names `street` and `city` are attribute names of `Address`, while `billing_street` and `billing_city` are the target column names.
 
-## 11. Access type với `@Id`, `@EmbeddedId` và khóa phức hợp
+## 11. Access Type with `@Id`, `@EmbeddedId`, and Composite Keys
 
-Định danh là điểm đặc biệt quan trọng vì JPA cần nhận diện entity và quản lý danh tính trong persistence context.
+Identity is especially critical because JPA needs to identify entities and manage identity in the persistence context.
 
-### 11.1. Khóa đơn
+### 11.1. Single Key
 
-Với khóa đơn:
+With a single key:
 
 ~~~java
 @Entity
@@ -601,11 +601,11 @@ public class Department {
 }
 ~~~
 
-`@Id` nằm trên field, phù hợp kiểu truy cập đã khai báo. Nếu chọn property access thì `@Id` phải nằm trên getter `getId()`. Không nên chỉ di chuyển `@Id` rồi để lại các annotation khác ở field theo kiểu cũ.
+`@Id` is on the field, matching the declared access type. If property access is chosen, `@Id` must be on the `getId()` getter. Do not move only `@Id` and leave other annotations on fields in the old style.
 
-### 11.2. Khóa phức hợp với `@EmbeddedId`
+### 11.2. Composite Key with `@EmbeddedId`
 
-Ví dụ một dòng đơn hàng được nhận diện bằng `orderId` và `lineNumber`:
+For example, an order line identified by `orderId` and `lineNumber`:
 
 ~~~java
 import jakarta.persistence.Access;
@@ -653,7 +653,7 @@ public class OrderLineId implements Serializable {
 }
 ~~~
 
-Entity sử dụng khóa phức hợp:
+Entity using the composite key:
 
 ~~~java
 import jakarta.persistence.Access;
@@ -686,13 +686,13 @@ public class OrderLine {
 }
 ~~~
 
-`@EmbeddedId` được đặt trên field vì `OrderLine` dùng field access. `OrderLineId` có `@Access(FIELD)` độc lập để cách ánh xạ thành phần khóa rõ ràng, ngay cả khi tái sử dụng trong ngữ cảnh khác. Khóa phức hợp cần tuân thủ các yêu cầu của kiểu primary key, trong đó có định nghĩa `equals` / `hashCode` phù hợp với giá trị khóa.
+`@EmbeddedId` is placed on the field because `OrderLine` uses field access. `OrderLineId` has an independent `@Access(FIELD)` so key-component mapping remains unambiguous even if reused in another context. Composite keys must meet primary-key type requirements, including `equals` / `hashCode` consistent with key values.
 
 ### 11.3. `@IdClass`
 
-Với `@IdClass`, entity khai báo các thuộc tính khóa bằng `@Id`, và lớp khóa khai báo các thành phần tương ứng theo tên/kiểu theo quy tắc của đặc tả. Dù dùng `@IdClass` hay `@EmbeddedId`, **access type của các thuộc tính định danh trên entity vẫn phải nhất quán với cách ánh xạ đã chọn**.
+With `@IdClass`, the entity declares its key attributes with `@Id`, and a key class declares matching components by name and type per specification rules. Whether using `@IdClass` or `@EmbeddedId`, **the access type of identifier attributes on the entity must remain consistent with the chosen mapping mode**.
 
-Ví dụ ở entity field-access:
+Example in a field-access entity:
 
 ~~~java
 @Entity
@@ -710,11 +710,11 @@ public class Enrollment {
 }
 ~~~
 
-Đây là đoạn minh họa mapping; muốn sử dụng được cần định nghĩa `EnrollmentId` với các thuộc tính tương ứng, constructor phù hợp và `equals` / `hashCode` theo yêu cầu khóa phức hợp. Việc chọn `@IdClass` hay `@EmbeddedId` phụ thuộc thiết kế định danh, không phải một giải pháp để né quy tắc access type.
+This snippet illustrates mapping only; to use it, `EnrollmentId` must be defined with matching attributes, appropriate constructors, and `equals` / `hashCode` per composite-key requirements. Choosing `@IdClass` vs. `@EmbeddedId` is an identity design decision, not a workaround for access-type rules.
 
-## 12. Quan hệ entity cũng phải nhất quán theo access
+## 12. Entity Associations Must Also Be Access-Consistent
 
-Không chỉ `@Column`, annotation quan hệ cũng thuộc metadata persistence. Với field access:
+Not only `@Column`, but association annotations also belong to persistence metadata. Under field access:
 
 ~~~java
 @Entity
@@ -733,19 +733,19 @@ public class PurchaseOrder {
 }
 ~~~
 
-`@ManyToOne` và `@JoinColumn` đặt trên **field** `customer`. Trong property access, chúng sẽ đặt trên **getter** `getCustomer()` và provider sử dụng cặp accessor tương ứng.
+`@ManyToOne` and `@JoinColumn` are placed on the `customer` **field**. Under property access, they would be placed on the `getCustomer()` **getter** and the provider would use the corresponding accessor pair.
 
-Các lựa chọn như `FetchType.LAZY`, cascade, owning side và `mappedBy` là **ngữ nghĩa quan hệ**, không quyết định class đang dùng field hay property access. Tuy nhiên, nếu annotation quan hệ đặt sai phía, provider có thể không hiểu quan hệ đúng như ý định.
+Choices such as `FetchType.LAZY`, cascade, owning side, and `mappedBy` belong to **association semantics**, not to whether a class uses field or property access. However, if association annotations are placed on the wrong side, the provider may not interpret the association as intended.
 
-Một mô hình có hai entity liên quan **có thể** chọn hai access type khác nhau nếu mỗi entity được cấu hình rõ ràng và nhất quán trong phạm vi của nó. Không có yêu cầu mọi entity của toàn bộ ứng dụng phải dùng một kiểu duy nhất. Dù vậy, một quy ước chung trong nhóm dự án thường giúp giảm lỗi.
+Two related entities **may** choose different access types if each entity is clearly and consistently configured within its own scope. There is no requirement that every entity across an entire application use a single style. Even so, a shared project convention usually reduces errors.
 
-## 13. `@Transient`, `transient`, `static` và thuộc tính tính toán
+## 13. `@Transient`, `transient`, `static`, and Computed Attributes
 
-Điều quan trọng khi thiết lập access là nhận diện chính xác **thuộc tính nào JPA phải lưu**.
+An important part of configuring access is accurately identifying **which attributes JPA must persist**.
 
-### Trong FIELD access
+### In FIELD Access
 
-Các field instance phù hợp có thể là persistent field; field `static` hoặc `transient` của Java không được xử lý như trạng thái persistent thông thường. Có thể dùng `@Transient` để loại trừ field khỏi mapping.
+Eligible instance fields can be persistent fields; Java `static` or `transient` fields are not handled as normal persistent state. `@Transient` can be used to exclude a field from mapping.
 
 ~~~java
 @Entity
@@ -757,22 +757,22 @@ public class Report {
     private String title;               // Persistent.
 
     @Transient
-    private String displayOnlyNote;     // Không persistent.
+    private String displayOnlyNote;     // Not persistent.
 
-    private transient String tempToken; // Không persistent.
+    private transient String tempToken; // Not persistent.
 
-    private static final String TYPE = "REPORT"; // Không là field instance.
+    private static final String TYPE = "REPORT"; // Not an instance field.
 
     protected Report() {
     }
 }
 ~~~
 
-`transient` là keyword của Java; `@Transient` là annotation của Jakarta Persistence. Chúng có phạm vi ý nghĩa khác nhau: keyword cũng liên quan tới cơ chế Java serialization, còn annotation JPA nói rõ thuộc tính không thuộc ánh xạ persistence.
+`transient` is a Java keyword; `@Transient` is a Jakarta Persistence annotation. They have different scopes of meaning: the keyword also relates to Java serialization, whereas the JPA annotation explicitly states the attribute is excluded from persistence mapping.
 
-### Trong PROPERTY access
+### In PROPERTY Access
 
-Getter theo quy ước JavaBeans có thể được xem xét như thuộc tính persistent. Một getter dùng chỉ để tính toán nên được đánh dấu `@Transient` trên chính getter:
+Getters following JavaBeans conventions can be considered persistent properties. A getter meant solely for computation should be annotated with `@Transient` on the getter itself:
 
 ~~~java
 @Transient
@@ -781,13 +781,13 @@ public String getDisplayText() {
 }
 ~~~
 
-Nếu đặt `@Transient` lên backing field nhưng entity đang dùng property access, annotation đó không nhất thiết loại đúng property getter như mong muốn. Luôn áp dụng annotation ở **phía mà access type đang sử dụng**.
+If `@Transient` is placed on the backing field while the entity uses property access, that annotation does not necessarily exclude the property getter as intended. Always apply annotations on the **side active under the current access type**.
 
-## 14. Tương tác với framework, reflection và code generation
+## 14. Interaction with Frameworks, Reflection, and Code Generation
 
 ### 14.1. Lombok
 
-Lombok có thể sinh getter/setter tự động, nhưng JPA không tự động chuyển sang property access chỉ vì class có `@Getter` hoặc `@Setter`.
+Lombok can generate getters/setters automatically, yet JPA does not automatically switch to property access merely because a class has `@Getter` or `@Setter`.
 
 ~~~java
 @Entity
@@ -805,53 +805,53 @@ public class Category {
 }
 ~~~
 
-Đây là ví dụ cú pháp Lombok; nếu dùng cần import annotation của Lombok và dependency tương ứng. Entity vẫn ánh xạ qua field do `@Access(FIELD)`. Không nên sinh `equals`, `hashCode` hoặc `toString` không kiểm soát trên tất cả quan hệ lazy; điều đó dễ gây truy vấn ngoài dự kiến hoặc đệ quy.
+This is a Lombok syntax example; using it requires the Lombok annotation imports and dependency. The entity still maps via fields due to `@Access(FIELD)`. Avoid generating uncontrolled `equals`, `hashCode`, or `toString` across all lazy associations; that easily causes unexpected queries or recursion.
 
-### 14.2. Framework serialization
+### 14.2. Serialization Frameworks
 
-Jackson và các thư viện chuyển object sang JSON có thể dùng getter, field hoặc annotation của riêng chúng. Cấu hình serialization **không quyết định** access type của JPA. Một field được JPA ánh xạ có thể không được hiển thị qua JSON; ngược lại getter tính toán có thể xuất hiện trong JSON nhưng không phải cột database.
+Jackson and other object-to-JSON libraries may use getters, fields, or their own annotations. Serialization configuration **does not determine** JPA's access type. A field mapped by JPA might not be exposed in JSON; conversely, a computed getter may appear in JSON without being a database column.
 
-Điều này là lý do tốt để tránh dùng entity trực tiếp làm dữ liệu phản hồi API khi cần kiểm soát thông tin và quan hệ được tải. DTO hoặc projection có thể phù hợp hơn.
+This is a good reason to avoid returning entities directly as API responses when controlling exposed fields and loaded associations matters. DTOs or projections may be more suitable.
 
-### 14.3. Proxy và bytecode enhancement
+### 14.3. Proxies and Bytecode Enhancement
 
-Một số provider sử dụng proxy hoặc bytecode enhancement để tải lười, theo dõi thay đổi và tối ưu truy cập. Điều này có thể tạo yêu cầu hoặc hạn chế riêng về constructor, method final, class final và cách truy cập trạng thái. **Quy tắc chuẩn về FIELD/PROPERTY vẫn là hợp đồng ánh xạ**, nhưng cần tham khảo ràng buộc của provider khi dùng tính năng nâng cao.
+Some providers use proxies or bytecode enhancement for lazy loading, change tracking, and access optimization. This may introduce specific requirements or restrictions around constructors, `final` methods, `final` classes, and state access. **The standard rules for FIELD/PROPERTY remain the mapping contract**, though provider constraints should be consulted when using advanced features.
 
-Không nên tự suy ra rằng `FIELD` nghĩa là JPA “không bao giờ gọi phương thức”, hoặc `PROPERTY` nghĩa là “mọi getter đều chỉ gọi một lần”. Provider có quyền quản lý entity theo cơ chế phù hợp với đặc tả và thời điểm đồng bộ.
+Do not assume `FIELD` means JPA "never invokes methods", or `PROPERTY` means "every getter is only called once". The provider is entitled to manage entities through mechanisms conforming to the specification and synchronization points.
 
 ### 14.4. Bean Validation
 
-Annotation kiểm tra như `@NotNull`, `@Size` của Jakarta Validation có cơ chế kiểm tra đối tượng riêng; vị trí annotation validation và cách công cụ validation đọc field/property là một quyết định liên quan nhưng không đồng nhất với JPA access. Cần thiết kế nhất quán, nhất là khi người dùng mong chờ validation áp dụng cho cả dữ liệu nhập và vòng đời persistence.
+Validation annotations such as `@NotNull` and `@Size` from Jakarta Validation have their own object validation mechanism; where validation annotations sit and how validation engines read fields/properties is a related decision, not identical to JPA access. Design consistently, especially when expecting validation to apply to both input data and the persistence lifecycle.
 
-## 15. Chọn access type theo tình huống
+## 15. Choosing an Access Type by Scenario
 
-| Tình huống | Lựa chọn thường dễ bảo trì | Lý do |
+| Scenario | Often More Maintainable Choice | Reason |
 | --- | --- | --- |
-| Entity có nhiều phương thức nghiệp vụ, không muốn setter public | FIELD | Metadata đặt trên trạng thái; không bắt buộc expose setter |
-| Mã cũ đã được thiết kế theo JavaBeans và mapping trên getter | PROPERTY | Tránh đảo toàn bộ hợp đồng ánh xạ chỉ để đổi quy ước |
-| Nhiều entity kế thừa mapped superclass chứa id | Access tường minh và thống nhất theo hierarchy | Hạn chế nhầm vị trí `@Id` và annotation ở subclass |
-| Embeddable tái sử dụng ở nhiều entity | `@Access` tường minh trên embeddable | Không phụ thuộc kiểu access của từng owner |
-| Một thuộc tính phải đi qua getter/setter đặc biệt | Override bằng `@Access` cấp thuộc tính | Chủ động ánh xạ ngoại lệ và tránh mapping trùng |
-| Entity đơn giản, chưa có yêu cầu đặc biệt | Chọn một quy ước chung rồi nhất quán | Ít bất ngờ khi bảo trì và onboarding |
+| Entity with rich business methods, avoiding public setters | FIELD | Metadata sits on state; no need to expose setters |
+| Legacy code already designed as JavaBeans with mappings on getters | PROPERTY | Avoids rewriting the entire mapping contract just to change convention |
+| Multiple entities inheriting a mapped superclass containing id | Explicit and uniform access across the hierarchy | Reduces risk of misplacing `@Id` and annotations in subclasses |
+| Embeddable reused across multiple entities | Explicit `@Access` on the embeddable | Does not depend on each owner's access type |
+| One attribute must go through a special getter/setter | Attribute-level `@Access` override | Explicitly maps the exception and avoids double mapping |
+| Simple entity with no special requirements | Pick one shared convention and stay consistent | Fewer surprises during maintenance and onboarding |
 
-Không phải toàn bộ ứng dụng bắt buộc có chung một kiểu access. Nhưng **trong cùng một entity/hierarchy, mọi ngoại lệ phải được biểu đạt rõ**. Việc đổi từ FIELD sang PROPERTY về bản chất là thay đổi hợp đồng giữa mô hình Java và provider, không chỉ là thao tác di chuyển annotation để code “đẹp hơn”.
+The entire application is not forced to use a single access type. However, **within a single entity/hierarchy, every exception must be expressed clearly**. Switching from FIELD to PROPERTY is fundamentally changing the contract between the Java model and the provider, not just moving annotations around to make code "look nicer".
 
-## 16. Chuyển đổi mô hình đang có mà không làm lệch mapping
+## 16. Migrating an Existing Model Without Skewing Mappings
 
-Giả sử dự án cũ đặt annotation trên getter nhưng muốn chuẩn hóa sang field access. Cách tiếp cận hợp lý:
+Suppose a legacy project places annotations on getters, yet you want to standardize on field access. A sensible approach:
 
-1. **Xác định access hiện tại.** Tìm nơi đặt `@Id`, `@EmbeddedId` và annotation ánh xạ trong entity, mapped superclass và embeddable liên quan.
-2. **Xác định schema mong đợi.** Ghi nhận tên bảng/cột, quan hệ, khóa chính, `@Version`, converter và các thuộc tính không lưu.
-3. **Chọn access mới.** Khai báo `@Access(AccessType.FIELD)` hoặc `PROPERTY` rõ ràng nếu có rủi ro suy luận sai.
-4. **Di chuyển annotation đúng phía.** Đồng bộ `@Id`, `@Column`, `@JoinColumn`, `@Embedded`, `@Version`...; tránh bỏ sót inherited mapping.
-5. **Phân biệt các getter tính toán.** Đánh dấu `@Transient` đúng phía khi cần để không thêm cột ngoài ý muốn.
-6. **Xử lý các ngoại lệ.** Với thuộc tính cần giữ kiểu truy cập cũ, dùng `@Access` cấp thuộc tính và tránh ánh xạ backing field/getter hai lần.
-7. **Kiểm tra hành vi với cơ sở dữ liệu.** Trong quy trình phát triển, cần xác nhận metadata mapping, kết quả persist/find/update, quan hệ, khóa và sự khớp với schema thật.
+1. **Identify current access.** Find where `@Id`, `@EmbeddedId`, and mapping annotations sit across the entity, mapped superclass, and related embeddables.
+2. **Identify the expected schema.** Record table/column names, associations, primary keys, `@Version`, converters, and non-persisted attributes.
+3. **Choose the new access.** Declare `@Access(AccessType.FIELD)` or `PROPERTY` explicitly if there is any risk of mis-inference.
+4. **Move annotations to the right side.** Align `@Id`, `@Column`, `@JoinColumn`, `@Embedded`, `@Version`, etc.; avoid missing inherited mappings.
+5. **Distinguish computed getters.** Put `@Transient` on the proper side when needed to avoid adding unintended columns.
+6. **Handle exceptions.** For attributes that must keep the old access mode, use attribute-level `@Access` and prevent mapping both the backing field and the getter.
+7. **Verify behavior against the database.** During development, verify mapping metadata, persist/find/update results, associations, keys, and alignment with the real schema.
 
-Ví dụ một lỗi thường gặp khi chuyển kiểu:
+Example of a common mistake during migration:
 
 ~~~java
-// Trước: property access
+// Before: property access
 @Id
 public Long getId() {
     return id;
@@ -863,13 +863,13 @@ public String getName() {
 }
 ~~~
 
-Nếu chỉ chuyển `@Id` lên field nhưng giữ `@Column` ở getter, class có thể không còn ánh xạ như dự kiến. Muốn chuyển sang field access, cả `@Id` và `@Column` phải được đặt trên field tương ứng, cùng các annotation quan hệ/khóa khác.
+If you move only `@Id` onto the field while leaving `@Column` on the getter, the class may no longer map as expected. To switch to field access, both `@Id` and `@Column` must be placed on the corresponding fields, along with any other association/key annotations.
 
-Lưu ý: thay access type **không nhất thiết yêu cầu đổi schema**, nếu metadata cuối cùng vẫn trỏ tới cùng bảng/cột. Tuy nhiên, việc đổi cách provider đọc/ghi trạng thái có thể ảnh hưởng getter/setter, giá trị tính toán, kiểm tra nghiệp vụ và hành vi các instance cũ. Không nên coi refactor access là thay đổi thuần cú pháp.
+Note: changing access type **does not necessarily require changing the schema**, provided the resulting metadata still points to the same tables and columns. However, changing how the provider reads/writes state can affect getters/setters, computed values, business validations, and behavior of existing instances. Do not treat access refactoring as a purely syntactic change.
 
-## 17. Tình huống minh họa và cách xử lý
+## 17. Illustrative Scenarios and Troubleshooting
 
-### Tình huống A: `@Id` trên field, `@Version` trên getter
+### Scenario A: `@Id` on Field, `@Version` on Getter
 
 ~~~java
 @Id
@@ -883,9 +883,9 @@ public long getVersion() {
 }
 ~~~
 
-Với mặc định field access, cách đặt `@Version` trên getter không nhất quán. Cần chuyển `@Version` xuống field, hoặc cấu hình kiểu truy cập tường minh nếu thực sự muốn ngoại lệ. Thiết kế này đặc biệt nhạy cảm vì `@Version` dùng cho optimistic locking; một mapping sai có thể khiến cách kiểm soát đồng thời không đúng dự định.
+Under default field access, placing `@Version` on the getter is inconsistent. Move `@Version` down to the field, or configure explicit access if an exception is genuinely desired. This case is particularly sensitive because `@Version` drives optimistic locking; a wrong mapping can break concurrency control.
 
-### Tình huống B: Entity field-access có getter trả về giá trị viết hoa
+### Scenario B: Field-Access Entity with Getter Returning Uppercase Value
 
 ~~~java
 private String code;
@@ -895,9 +895,9 @@ public String getCode() {
 }
 ~~~
 
-Nếu entity dùng `FIELD`, provider lưu trạng thái của field `code`, không mặc định dùng chuỗi đã viết hoa từ getter. Muốn dữ liệu lưu luôn được chuẩn hóa, cần đặt quy tắc chuẩn hóa ở vị trí phù hợp, ví dụ constructor/phương thức cập nhật, converter hoặc cơ chế kiểm tra dữ liệu; không nên giả định getter sẽ được provider gọi để biến đổi dữ liệu.
+If the entity uses `FIELD`, the provider stores the state of the `code` field rather than automatically taking the uppercased string from the getter. If stored data must always be normalized, place the normalization rule in an appropriate place—such as constructors/update methods, converters, or validation—rather than assuming the provider calls the getter to transform data.
 
-### Tình huống C: Entity property-access có getter tạo giá trị mới mỗi lần
+### Scenario C: Property-Access Entity with Getter Generating a New Value Every Call
 
 ~~~java
 public String getRequestToken() {
@@ -905,44 +905,44 @@ public String getRequestToken() {
 }
 ~~~
 
-Nếu getter này được coi là persistent property, provider có thể nhận các giá trị không ổn định và gây hành vi ghi khó hiểu. Nếu chỉ là dữ liệu runtime, dùng `@Transient` trên getter hoặc thiết kế thành phương thức nghiệp vụ không theo quy ước getter của persistent property.
+If this getter is treated as a persistent property, the provider may read unstable values and produce confusing write behavior. If it is purely runtime data, place `@Transient` on the getter or design it as a business method that does not follow persistent-property getter conventions.
 
-### Tình huống D: Hai entity dùng cùng `Address`, một FIELD và một PROPERTY
+### Scenario D: Two Entities Using the Same `Address`, One FIELD and One PROPERTY
 
-Nếu embeddable không khai báo access rõ ràng, quy tắc kế thừa access type từ owner có thể khiến các vị trí annotation trong `Address` không nhất quán. Giải pháp rõ ràng là định nghĩa `@Access(AccessType.FIELD)` hoặc `PROPERTY` ngay trên embeddable và giữ metadata cùng phía.
+If the embeddable does not declare access explicitly, inheriting access type from the owner can make annotation placement inside `Address` inconsistent. The clear solution is to define `@Access(AccessType.FIELD)` or `PROPERTY` directly on the embeddable and keep all metadata on the same side.
 
-### Tình huống E: Đặt `@Transient` sai vị trí
+### Scenario E: Placing `@Transient` in the Wrong Spot
 
-Một class dùng `PROPERTY`, có `@Transient` trên backing field nhưng getter `getDisplayText()` không được loại trừ rõ ràng. Không nên kỳ vọng `@Transient` tại field tự động kiểm soát một property được truy cập qua getter. Đặt annotation ở vị trí getter theo kiểu access hiện tại.
+A class uses `PROPERTY` and puts `@Transient` on a backing field, yet `getDisplayText()` is not explicitly excluded. Do not expect `@Transient` on the field to reliably suppress a property accessed via its getter. Put the annotation on the getter according to the active access type.
 
-## 18. Câu hỏi tự luyện
+## 18. Self-Check Questions
 
-**1.** Entity có `@Id` trên field và `@Column` trên getter. Đâu là điểm bất nhất?
+**1.** An entity has `@Id` on a field and `@Column` on a getter. Where is the inconsistency?
 
-**Trả lời:** mặc định đang theo field access nhưng metadata của thuộc tính khác được gắn ở phía getter. Cần thống nhất vị trí ánh xạ hoặc khai báo ngoại lệ bằng `@Access` đúng cách.
+**Answer:** Default access is field access, yet the other attribute's metadata is attached to the getter side. Unify annotation placement or declare an explicit exception properly using `@Access`.
 
-**2.** Entity sử dụng `@Access(FIELD)` nhưng chỉ có getter, không có setter cho thuộc tính `name`. JPA có nhất thiết phải gọi setter để nạp `name` không?
+**2.** An entity uses `@Access(FIELD)` and has only a getter, with no setter, for the `name` attribute. Does JPA strictly have to call a setter to load `name`?
 
-**Trả lời:** không. Field access cho phép provider thao tác với field theo metadata; tuy nhiên entity vẫn cần đáp ứng các yêu cầu khác của JPA và provider.
+**Answer:** No. Field access allows the provider to manipulate the field according to metadata; however, the entity must still meet other JPA and provider requirements.
 
-**3.** Vì sao mapped superclass chứa `@Id` cần được cân nhắc trước khi lớp con đặt `@Column`?
+**3.** Why must a mapped superclass containing `@Id` be checked before a subclass places `@Column`?
 
-**Trả lời:** default access có liên quan đến hệ phân cấp ánh xạ. Nếu lớp cha dùng field access thì lớp con không nên tùy ý đặt annotation persistent trên getter mà không có `@Access` tường minh.
+**Answer:** Default access is tied to the mapping hierarchy. If the parent class uses field access, the child class should not arbitrarily place persistent annotations on getters without explicit `@Access`.
 
-**4.** Khi nào nên viết `@Access(AccessType.FIELD)` trên một embeddable?
+**4.** When should you write `@Access(AccessType.FIELD)` on an embeddable?
 
-**Trả lời:** khi muốn quy định rõ cách truy cập, đặc biệt nếu embeddable có thể được dùng trong nhiều entity với access type khác nhau.
+**Answer:** When you want to state the access mode explicitly, especially if the embeddable may be used inside multiple entities with different access types.
 
-**5.** Class dùng `PROPERTY`, có phương thức `getFormattedPrice()` phục vụ giao diện. Làm sao bảo đảm nó không bị JPA coi là thuộc tính lưu trữ?
+**5.** A class uses `PROPERTY` and has a `getFormattedPrice()` method for UI display. How do you ensure JPA does not treat it as a persisted attribute?
 
-**Trả lời:** đặt `@Transient` trên getter (hoặc thiết kế phương thức không phải getter persistent) phù hợp với mô hình truy cập đã chọn.
+**Answer:** Put `@Transient` on the getter (or design the method not to be a persistent getter) consistent with the chosen access model.
 
-**6.** Đổi `@Id` từ getter sang field có phải luôn là thay đổi vô hại?
+**6.** Is moving `@Id` from a getter to a field always a harmless change?
 
-**Trả lời:** không. Nó có thể thay đổi default access; phải xem lại toàn bộ annotation ánh xạ trong hệ phân cấp, bao gồm quan hệ, khóa và thuộc tính kế thừa.
+**Answer:** No. It can change the default access type; you must review all mapping annotations across the hierarchy, including associations, keys, and inherited attributes.
 
-## Kết luận
+## Conclusion
 
-**Thiết lập access nhất quán là điều kiện nền tảng để JPA ánh xạ đúng entity và định danh.** Với `FIELD`, provider làm việc qua field và metadata đặt trên field. Với `PROPERTY`, provider làm việc qua getter/setter và metadata đặt trên getter. Vị trí `@Id`/`@EmbeddedId` là dấu hiệu quan trọng của kiểu truy cập mặc định, nhưng tính nhất quán phải được xem xét trong cả hệ phân cấp.
+**Configuring consistent access is a foundational requirement for JPA to map entities and identity accurately.** With `FIELD`, the provider works through fields and metadata sits on fields. With `PROPERTY`, the provider works through getters/setters and metadata sits on getters. The placement of `@Id`/`@EmbeddedId` is a key signal of the default access type, yet consistency must be evaluated across the entire hierarchy.
 
-Hãy chọn một access type rõ ràng cho từng mô hình ánh xạ; áp dụng thống nhất cho id, thuộc tính cơ bản và quan hệ; chỉ dùng `@Access` cấp thuộc tính khi thực sự cần ngoại lệ; và làm rõ access của embeddable được tái sử dụng. Khi JPA thao tác với đúng trạng thái của entity, các phần tiếp theo như dirty checking, khóa lạc quan và quản lý quan hệ mới có cơ sở hoạt động như thiết kế.
+Choose one clear access type for each mapping model; apply it uniformly to IDs, basic attributes, and associations; use attribute-level `@Access` only when exceptions are genuinely needed; and make access explicit on reused embeddables. Only when JPA operates on the right entity state do downstream mechanisms like dirty checking, optimistic locking, and association management work as designed.

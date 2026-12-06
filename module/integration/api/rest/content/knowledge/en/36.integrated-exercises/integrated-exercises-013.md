@@ -1,25 +1,25 @@
-# Kiểm thử tải, lỗi phụ thuộc và khả năng phục hồi
+# Load Testing, Dependency Failures, and Resilience
 
-## 1. Bài thực hành tổng hợp: API đúng khi hệ thống không còn lý tưởng
+## 1. Integrated Exercise: API Correctness Under Non-Ideal Conditions
 
-Trong module **INTEGRATION_API_REST**, người học đã tiếp cận cách thiết kế resource, URI, phương thức, mã trạng thái HTTP, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền và xử lý lỗi. Bài thực hành tổng hợp này đặt những kiến thức đó vào một hệ thống đang nhận nhiều request, có dependency chậm hoặc tạm mất kết nối. Mục tiêu không phải làm cho mọi response đều là **200**, mà là giữ đúng hợp đồng và các bất biến nghiệp vụ trong giới hạn tài nguyên đã cam kết.
+In the **INTEGRATION_API_REST** module, learners have covered resource design, URIs, HTTP methods and status codes, data contracts, pagination, caching, idempotency, OpenAPI, authentication, authorization, and error handling. This integrated exercise puts those concepts under high request load with slow or temporarily disconnected dependencies. The goal is not making every response return **200**, but upholding the contract and business invariants within committed resource limits.
 
-**Đề bài:** xây dựng và kiểm chứng một **Order API** giả lập bằng **Java 17+, Spring Boot 3, PostgreSQL**, gọi **Inventory API** qua HTTP, dùng **Redis** cho cache/rate limit và chạy sau gateway. Hãy thiết kế thử nghiệm tải, tiêm lỗi và phục hồi để chứng minh rằng:
+**Assignment:** build and verify a simulated **Order API** with **Java 17+, Spring Boot 3, PostgreSQL**, calling an **Inventory API** over HTTP, using **Redis** for caching/rate limiting, running behind a gateway. Design load, fault-injection, and recovery experiments proving that:
 
-- Các operation đọc bình thường đạt SLO khi tải trong mức được phép.
-- Dependency Inventory chậm hoặc lỗi không làm mọi request GET độc lập bị treo.
-- Không tạo **hai đơn hoặc hai lần giữ tồn kho** khi client retry một operation.
-- Không tạo đơn thành công với giá/tồn kho phỏng đoán khi dependency bắt buộc không khả dụng.
-- Không bỏ qua JWT, tenant/object-level authorization hoặc các precondition **If-Match**.
-- Sau khi gỡ fault, latency, error rate, circuit state và backlog trở lại ngưỡng; dữ liệu vẫn nhất quán.
+- Normal read operations meet SLOs under permitted load.
+- A slow or failing Inventory dependency does not hang independent `GET` requests.
+- Client retries never create **two orders or two inventory reservations** for one operation.
+- Orders never succeed with guessed prices/stock when a required dependency is unavailable.
+- JWTs, tenant/object-level authorization, and `If-Match` preconditions are never bypassed.
+- After removing faults, latency, error rates, circuit state, and backlogs return to thresholds while data stays consistent.
 
-### Kết quả cần nộp
+### Deliverables to Submit
 
-Một bài thực hành hoàn chỉnh có **mã test**, cấu hình/fixture, bảng số đo theo ba giai đoạn **baseline → fault → recovery**, ma trận kiểm thử HTTP/security, bằng chứng đối soát database và một báo cáo ngắn nêu **PASS / FAIL / INCONCLUSIVE** cùng quyết định phát hành.
+A complete practice submission with **test code**, configs/fixtures, a measurement table across three phases (**baseline → fault → recovery**), an HTTP/security test matrix, database reconciliation evidence, and a short report stating **PASS / FAIL / INCONCLUSIVE** with a release decision.
 
-**Giới hạn an toàn:** mọi workload và fault phải hướng tới **localhost, test namespace hoặc staging đã được chủ hệ thống phê duyệt**, dùng dữ liệu/credential giả lập và giới hạn RPS, duration, VUs, số bản ghi. Không chạy spike, phá kết nối, restart DB hay gửi đơn hàng lên hệ thống production/thanh toán thật chỉ để làm bài.
+**Safety boundaries:** target all workloads and faults at **localhost, a test namespace, or an owner-approved staging environment**, using synthetic data/credentials and bounded RPS, duration, VUs, and record counts. Never trigger traffic spikes, exhaust connections, restart DBs, or submit orders against production or live payment systems for coursework.
 
-## 2. Hệ thống mẫu và ranh giới kiểm thử
+## 2. Sample System and Test Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -32,29 +32,29 @@ flowchart LR
     I --> S
 ~~~
 
-Trong môi trường học, **Inventory** chạy qua WireMock hoặc MockWebServer để chủ động trả **200, 503, delay, connection reset**; nếu cần thử lỗi TCP có thể đặt Toxiproxy trước stub. Payment thật **không được gọi**: nếu mở rộng bài sang thanh toán, chỉ dùng payment sandbox có quyền.
+In the learning environment, **Inventory** runs via WireMock or MockWebServer to return controlled **200, 503, delays, and connection resets**; to test TCP-level faults, place Toxiproxy in front of the stub. Never call real payment providers: if extending the exercise to payments, use an authorized payment sandbox only.
 
-### 2.1. Hợp đồng endpoint tối thiểu
+### 2.1. Minimal Endpoint Contract
 
-| Endpoint | Hành vi bình thường | Hành vi khi lỗi |
+| Endpoint | Normal behavior | Failure behavior |
 | --- | --- | --- |
-| **GET /api/v1/products/{id}** | 200 JSON product public/authorized, 404 khi không tìm thấy | 503 nếu nguồn dữ liệu bắt buộc không đáp ứng; có thể cache theo policy |
-| **GET /api/v1/orders/{id}** | 200 JSON đúng tenant/owner, ETag và cache policy riêng tư | 401/403/404 theo security policy; 503 khi DB bắt buộc lỗi |
-| **POST /api/v1/orders** | 201 Created + Location sau khi giữ tồn kho và tạo order hoàn chỉnh; yêu cầu Idempotency-Key | 400 input sai, 401/403, 409 conflict/fingerprint, 429 quota, 503 Inventory chắc chắn từ chối |
-| **PATCH /api/v1/orders/{id}** | If-Match bắt buộc; 200 hoặc 204 theo contract; revision tăng nguyên tử | 412 stale ETag; 428 thiếu precondition nếu server bắt buộc |
-| **GET /api/v1/order-operations/{id}** | Trả trạng thái operation đã tiếp nhận bền vững theo tenant | 404 khi không tồn tại/không được biết, 503 nếu nguồn authoritative down |
+| **GET /api/v1/products/{id}** | `200` JSON product (public/authorized), `404` if not found | `503` if required data source fails; cacheable per policy |
+| **GET /api/v1/orders/{id}** | `200` JSON matching tenant/owner, ETag and private cache policy | `401/403/404` per security policy; `503` when required DB fails |
+| **POST /api/v1/orders** | `201 Created + Location` after inventory reservation and full order creation; requires `Idempotency-Key` | `400` invalid input, `401/403`, `409` conflict/fingerprint, `429` quota, `503` definite Inventory rejection |
+| **PATCH /api/v1/orders/{id}** | Requires `If-Match`; `200` or `204` per contract; atomic revision increment | `412` stale ETag; `428` missing precondition if server mandates |
+| **GET /api/v1/order-operations/{id}** | Returns status of durably accepted operation within tenant | `404` if unknown/hidden, `503` if authoritative store is down |
 
-**Phân biệt ba outcome của POST:**
+**Distinguish three outcomes of POST:**
 
-1. **Chưa thực hiện**: Inventory stub trả 503 **trước khi xác nhận bất kỳ reservation nào**. Server có thể trả 503 Problem Details và không tạo order hoàn tất.
-2. **Đã commit**: hệ thống đã giữ hàng và commit order; trả **201 + Location** và lưu idempotency outcome.
-3. **Không xác định từ góc nhìn client**: request đã gửi đi, response mất/timeout và upstream **có thể** đã giữ hàng. Không tự coi là thất bại rồi gửi lại với key mới. Dùng **cùng Idempotency-Key**, operation ID, reconciliation/status endpoint; nếu ứng dụng đã **durably accepted** việc xử lý bất đồng bộ, **202 Accepted** và status resource là hợp đồng phù hợp.
+1. **Not executed**: Inventory stub returns `503` **before confirming any reservation**. The server may return `503` Problem Details with no confirmed order.
+2. **Committed**: inventory reserved and order committed; returns **201 + Location** and persists idempotency outcome.
+3. **Unknown from the client's perspective**: request was sent, response dropped/timed out, and upstream **may** have reserved stock. Never assume failure and retry with a new key. Reuse the **same `Idempotency-Key`**, operation ID, and reconciliation/status endpoint; if the app **durably accepted** async processing, **`202 Accepted`** with a status resource is the proper contract.
 
-Đừng hứa rằng một transaction DB đơn lẻ tự bảo đảm nguyên tử cùng một Inventory HTTP service. Hệ thống cần **reservation key**, idempotency, trạng thái PENDING/COMPLETED/FAILED và quy trình hoàn tác/đối soát khi không có distributed transaction.
+Never promise that a single DB transaction makes an HTTP Inventory service atomic alongside the DB. The system requires a **reservation key**, idempotency, `PENDING/COMPLETED/FAILED` states, and compensation/reconciliation without distributed transactions.
 
-### 2.2. JSON và lỗi nhất quán
+### 2.2. Consistent JSON and Errors
 
-Ví dụ tạo đơn hợp lệ:
+Valid order creation example:
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -77,7 +77,7 @@ Cache-Control: no-store
  "amountMinor":2590000,"currency":"VND","revision":1}
 ~~~
 
-Nếu Inventory chắc chắn chưa giữ hàng, response mẫu:
+When Inventory definitely did not reserve stock, sample response:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -90,102 +90,102 @@ Retry-After: 3
  "status":503,"code":"INVENTORY_UNAVAILABLE"}
 ~~~
 
-**Retry-After: 3** là giá trị ví dụ khi server có cơ sở hướng dẫn retry; không bảo đảm sẽ phục hồi sau đúng ba giây. Nếu gateway hết thời gian chờ upstream, có thể thấy **504 Gateway Timeout**; client timeout không nhất thiết nhận bất kỳ status HTTP nào.
+**Retry-After: 3** is an illustrative hint when the server has grounds to guide retry timing; it does not promise recovery in exactly three seconds. If the gateway times out waiting on upstream, clients may see **504 Gateway Timeout**; client-side timeouts may not receive any HTTP status at all.
 
-### 2.3. Phạm vi trách nhiệm và giả định
+### 2.3. Scope of Responsibility and Assumptions
 
-- JWT/role/tenant được xác minh bởi Spring Security; **tenantId từ body/query không được thay caller context**.
-- Inventory stub và DB là thành phần test, dữ liệu order không có PII thật.
-- Không cần triển khai hệ thống phân tán production hoàn chỉnh; có thể mô phỏng queue/outbox để kiểm các invariants nhưng phải ghi rõ những giới hạn chưa chứng minh.
-- Test **REST Assured** đi qua HTTP embedded server để bao gồm filter chain và serialization; test **k6** từ bên ngoài qua endpoint test để tạo arrival rate đo được.
-- Việc chạy trên staging thật chỉ được thực hiện khi có quyền và runbook rollback; một test local không chứng minh khả năng chịu lỗi của Kubernetes gateway/DB cluster production.
+- JWT/role/tenant are verified by Spring Security; **body/query `tenantId` never overrides caller context**.
+- Inventory stub and DB are test components; order data contains no real PII.
+- You need not deploy a full production distributed system; you may simulate queues/outboxes to test invariants while explicitly documenting unproven limitations.
+- **REST Assured** tests hit the embedded HTTP server so filter chains and serialization run; **k6** tests hit the test endpoint externally to generate measurable arrival rates.
+- Real staging runs require explicit authorization and a rollback runbook; a local test does not prove resilience of production Kubernetes gateways or DB clusters.
 
-## 3. Tiêu chí thành công: SLO và bất biến dữ liệu phải cùng đúng
+## 3. Success Criteria: SLOs and Data Invariants Must Both Hold
 
-Trước khi chạy, lập một **thỏa thuận đo lường**. Các ngưỡng dưới đây là **giả định cho bài tập**, không phải mặc định khuyến nghị cho mọi REST API:
+Before running tests, establish a **measurement agreement**. These thresholds are **exercise assumptions**, not universal defaults for every REST API:
 
-| Chỉ số | Mục tiêu ở tải đã định | Lưu ý |
+| Metric | Target at defined load | Notes |
 | --- | --- | --- |
-| GET products | **p95 dưới 250 ms; p99 dưới 600 ms** | Đúng item/tenant/cache profile |
-| GET orders | **p95 dưới 300 ms** | Không bypass ACL, ETag đúng |
-| POST orders | **p95 dưới 800 ms** khi Inventory khỏe | Không duplicate order/reservation |
-| Unexpected HTTP errors | **dưới 0,5%** ở baseline | Tách 401/403/409/429 cố ý, 503 do fault |
-| Steady-state recovery | **≤45 giây sau khi gỡ fault** | Hai cửa sổ 15 giây liên tục đạt SLO |
-| Data integrity | **0 duplicate charge/order, 0 cross-tenant leak** | Kiểm authoritative DB/ledger |
-| Fault boundary | GET không phụ thuộc Inventory vẫn phục vụ trong budget | Không lấy sự cố POST làm lý do 200 giả |
+| GET products | **p95 < 250 ms; p99 < 600 ms** | Valid item/tenant/cache profile |
+| GET orders | **p95 < 300 ms** | No ACL bypass, valid ETag |
+| POST orders | **p95 < 800 ms** when Inventory is healthy | Zero duplicate orders/reservations |
+| Unexpected HTTP errors | **< 0.5%** at baseline | Exclude intentional 401/403/409/429 and injected 503s |
+| Steady-state recovery | **≤45 seconds after clearing fault** | Two consecutive 15-second windows meeting SLO |
+| Data integrity | **0 duplicate charges/orders, 0 cross-tenant leaks** | Verified in authoritative DB/ledger |
+| Fault boundary | GET independent of Inventory still serves within budget | Never mask POST failures with fake 200s |
 
-**Tính hợp lệ của một phép đo:** công cụ phát tải phải thực sự đạt arrival rate mục tiêu; **dropped iterations** và load-generator CPU không được cho thấy thiếu công suất. Nếu test không tạo fault như cấu hình, lỗi log/metrics thiếu hoặc số mẫu p99 quá ít, báo **INCONCLUSIVE**, không tự gắn PASS.
+**Measurement validity:** the load generator must actually achieve the target arrival rate; **dropped iterations** and load-generator CPU must not show capacity starvation. If the fault never triggered as configured, logs/metrics are missing, or p99 sample count is too small, report **INCONCLUSIVE**—never mark PASS.
 
-### 3.1. Phân biệt ba nhóm số đo
+### 3.1. Distinguishing Three Metric Groups
 
-**Tải:** offered arrival rate, achieved RPS, concurrent in-flight requests, dropped iterations, số VUs, mix read/write, warm vs cold cache.
+**Load:** offered arrival rate, achieved RPS, concurrent in-flight requests, dropped iterations, VU count, read/write mix, warm vs. cold cache.
 
-**Độ trễ và lỗi:** p50/p95/p99 theo **route và outcome**, connection/TTFB/body timings, 2xx/4xx/5xx, socket timeout, latency khi breaker mở, rate-limit rejects.
+**Latency and errors:** p50/p95/p99 by **route and outcome**, connect/TTFB/body timings, 2xx/4xx/5xx counts, socket timeouts, open-breaker latency, and rate-limit rejections.
 
-**Tính đúng đắn:** DB rows mới, reservation ledger, idempotency fingerprints, tenant scope, outbox backlog, optimistic-lock conflicts và độ đúng của ETag. HTTP 201 không chứng minh reservation thành công nếu logic backend có bug.
+**Correctness:** new DB rows, reservation ledger, idempotency fingerprints, tenant scope, outbox backlog, optimistic-lock conflicts, and ETag accuracy. HTTP `201` does not prove a reservation succeeded if backend logic has a bug.
 
-Không cộng các percentiles của từng pod để lấy "p99 hệ thống". Dùng histogram/distribution phù hợp cho toàn bộ requests trong window; đừng trộn GET nhanh và POST chậm rồi so một p95 chung với SLO từng endpoint.
+Never average per-pod percentiles to compute "system p99." Aggregate histograms/distributions across all requests in the window, and never mix fast GETs with slow POSTs into one p95 compared against per-endpoint SLOs.
 
-### 3.2. Open load và closed load
+### 3.2. Open Load vs. Closed Load
 
-- **Closed VUs:** một virtual user đợi response xong mới gửi request kế. Khi server chậm, tốc độ phát request giảm; dễ **giấu tail latency/coordinated omission**.
-- **Open arrival rate:** tiếp tục lập lịch request ở tốc độ định trước, cho thấy queue/pool cần chịu số request mới khi upstream chậm. Phải cấp đủ VUs và theo dõi dropped iterations.
-- **Stress/spike/soak:** chỉ chạy sau baseline, với trần tải, abort condition và quyền thực hiện; không tự thay profile giữa lúc đo rồi so trực tiếp p99.
+- **Closed VUs:** a virtual user waits for a response before sending the next request. When the server slows down, send rate drops, easily **hiding tail latency / coordinated omission**.
+- **Open arrival rate:** schedules requests at a fixed rate regardless of server latency, revealing how queues/pools absorb arrivals when upstream slows. Provision enough VUs and monitor dropped iterations.
+- **Stress/spike/soak:** run only after baseline, with load caps, abort conditions, and approval; never change profiles mid-run and compare p99 directly.
 
-## 4. Chuẩn bị lab và dữ liệu thử nghiệm
+## 4. Preparing the Lab and Test Data
 
-Một stack tối thiểu:
+Minimal stack:
 
-| Thành phần | Thiết lập |
+| Component | Setup |
 | --- | --- |
-| Java | JDK 17+ và Maven/Gradle phù hợp với Spring Boot dự án |
+| Java | JDK 17+ and Maven/Gradle compatible with project's Spring Boot |
 | Order API | Spring Boot 3, Spring MVC, Security Resource Server, Validation |
-| Database | PostgreSQL test/Testcontainers; schema có order, idempotency operation, outbox |
-| Cache/quota | Redis test hoặc in-memory adapter có giới hạn, không dùng chung production |
-| Inventory | WireMock/MockWebServer trên localhost hoặc test namespace |
-| Test HTTP | JUnit Jupiter + REST Assured + SpringBootTest RANDOM_PORT |
-| Load | k6 hoặc công cụ tạo open-arrival-rate tương đương |
-| Metrics | Spring Boot Actuator/Micrometer + logs/traces theo experiment ID |
+| Database | Test PostgreSQL / Testcontainers; schema with orders, idempotency operations, outbox |
+| Cache/quota | Bounded test Redis or in-memory adapter, never shared with production |
+| Inventory | WireMock/MockWebServer on localhost or test namespace |
+| HTTP tests | JUnit Jupiter + REST Assured + SpringBootTest RANDOM_PORT |
+| Load | k6 or equivalent open-arrival-rate generator |
+| Metrics | Spring Boot Actuator/Micrometer + logs/traces tagged with experiment ID |
 
-**Fixture bắt buộc:** ít nhất hai tenants A/B, các principals reader/writer/admin có JWT ký hợp lệ cho test, một reader không được quyền POST, các product IDs khác nhau, Inventory stock cố định, order IDs khác tenant, nhiều revisions để thử If-Match và một clock/test config có thể điều khiển TTL.
+**Required fixtures:** at least two tenants A/B, reader/writer/admin principals with valid test-signed JWTs, a reader lacking POST permission, distinct product IDs, fixed Inventory stock, cross-tenant order IDs, multiple revisions for `If-Match`, and controllable TTL clock/config.
 
-**Dữ liệu tải:** tạo ít nhất vài trăm IDs tổng hợp để không để cache của một ID duy nhất che vấn đề DB. Tránh dùng token người dùng thật, số điện thoại/thẻ, email thực, dữ liệu xuất hiện trong customer reports hoặc analytics production. Các POST test dùng SKU/tenant riêng và có cleanup; nếu gửi 2 POST/s trong 120 s sẽ có ~240 test operations, vì vậy phải cấp quota DB và cleanup tương ứng.
+**Load data:** seed at least several hundred synthetic IDs so caching a single ID does not mask DB issues. Never use real user tokens, phone/card numbers, real emails, or data appearing in customer reports or production analytics. POST tests use dedicated SKUs/tenants with cleanup; 2 POST/s for 120 s creates ~240 test operations, so provision DB quotas and cleanup accordingly.
 
-### 4.1. Những ràng buộc trước khi bấm chạy
+### 4.1. Pre-Run Guardrails
 
-1. Kiểm tra **target hostname/namespace allowlist**, người sở hữu và thời gian chạy.
-2. Giới hạn **RPS, VU, duration, số đơn và dung lượng**; đặt lệnh dừng/quy trình ngắt fault.
-3. Không có external payment, SMS, email hoặc webhooks thật; tất cả upstream nguy hiểm dùng sandbox/stub.
-4. Bật metrics, request/correlation ID và khả năng truy vấn authoritative DB; **redact Authorization/Cookie/PII**.
-5. Đảm bảo test transactions/rows tách biệt; **@Transactional trên JUnit thread không tự rollback HTTP requests chạy trên server thread**.
-6. Có tiêu chí **dừng ngay** nếu phát hiện cross-tenant data leak, duplicate charge, mất dữ liệu hoặc gây ảnh hưởng ngoài môi trường test.
+1. Verify **target hostname/namespace allowlist**, owner, and test duration.
+2. Cap **RPS, VUs, duration, order count, and storage**; prepare kill/fault-reset commands.
+3. Zero real external payments, SMS, emails, or webhooks; dangerous upstreams use stubs/sandboxes.
+4. Enable metrics, request/correlation IDs, and authoritative DB queries; **redact Authorization/Cookie/PII**.
+5. Isolate test transactions/rows; remember **`@Transactional` on a JUnit thread never rolls back HTTP requests handled on server threads**.
+6. Define **immediate abort criteria** for any cross-tenant leak, duplicate charge, data loss, or impact outside test scope.
 
-## 5. Thiết kế workload và chuỗi thời gian
+## 5. Designing Workload and Timeline
 
-Dùng ba vòng đo chạy với **cùng workload, seed, phiên bản ứng dụng và cấu hình**:
+Run three rounds using the **exact same workload, seed, app version, and configuration**:
 
 ~~~text
-0:00–0:30  Warm-up: tạo kết nối, nạp cache theo kế hoạch
-0:30–2:30  Baseline: Inventory khỏe, đo p95/p99 và domain invariants
-2:30–3:00  Fault window: Inventory trả 503/timeout có kiểm soát
-3:00–4:00  Recovery window: gỡ fault, đo steady-state + backlog
-4:00+      Reconcile orders/reservations và cleanup
+0:00–0:30  Warm-up: establish connections, warm planned caches
+0:30–2:30  Baseline: healthy Inventory, measure p95/p99 and domain invariants
+2:30–3:00  Fault window: Inventory returns controlled 503/timeouts
+3:00–4:00  Recovery window: clear fault, measure steady-state + backlog drain
+4:00+      Reconcile orders/reservations and clean up
 ~~~
 
-Đây là ví dụ về **thứ tự**, không phải một script duy nhất bắt buộc tự động điều khiển fault. Gắn các mốc **T1 lúc bật fault**, **T2 lúc gỡ fault** vào metrics. Khi nhiều test chạy song song, phải phân biệt chính xác requests thuộc từng window; tránh dùng request chạy trước T1 nhưng kết thúc sau T1 như bằng chứng thuần baseline.
+This illustrates the **sequence**, not a mandate that one script automatically drive faults. Mark **T1 (fault enabled)** and **T2 (fault cleared)** in metrics. When requests overlap windows, attribute each request cleanly rather than counting a pre-T1 request that finished after T1 as pure baseline evidence.
 
-**Workload minh họa:**
+**Illustrative workload:**
 
-- **20 GET products/giây**, nhiều IDs, dùng token reader; đây là luồng phải ít phụ thuộc Inventory.
-- **2 POST orders/giây** vào tenant test với idempotency key duy nhất theo operation, tạo dữ liệu synthetic.
-- Tùy chọn bổ sung GET orders, PATCH with If-Match, 429 quota tests ở **kịch bản riêng**, không trộn 401/429 chủ động với baseline error budget của đường đọc chính.
-- Khi fault, giữ offered arrival rate cố định (trong trần phê duyệt) để đo **bulkhead + retry pressure**; không tự tăng tải giữa outage.
+- **20 GET products/sec**, across many IDs, with reader token; this flow should depend minimally on Inventory.
+- **2 POST orders/sec** into a test tenant with unique per-operation idempotency keys, creating synthetic data.
+- Run GET orders, PATCH with `If-Match`, and 429 quota tests in **separate scenarios** so intentional 401/429s do not pollute the main read baseline error budget.
+- During faults, keep offered arrival rate constant (within approved caps) to measure **bulkhead + retry pressure**; never ramp load during an outage.
 
-**Lưu ý:** k6 không phải công cụ đo transaction correctness trên DB; sau mỗi window cần đối soát authoritative state bằng test fixture/audit query và kết hợp JUnit/API tests.
+**Note:** k6 does not verify DB transactional correctness; after each window, reconcile authoritative state via test fixtures/audit queries alongside JUnit/API tests.
 
-## 6. k6: phép thử GET có open arrival rate
+## 6. k6: GET Test with Open Arrival Rate
 
-Script dưới đây minh họa read scenario **20 req/s trong 2 phút**, mỗi request chọn một product ID giả lập. Điều kiện chạy bắt buộc đặt biến môi trường và chỉ trỏ vào test environment.
+This script demonstrates a read scenario at **20 req/s for 2 minutes**, picking synthetic product IDs at random. Requires environment variables and must target only authorized test environments.
 
 ~~~javascript
 import http from "k6/http";
@@ -255,15 +255,15 @@ export function readCatalog() {
 }
 ~~~
 
-**Đọc kết quả đúng cách:** kiểm achieved RPS, duration, percentiles, **dropped_iterations**, CPU của load generator và status breakdown. Metric **http_req_duration** của k6 có phạm vi đo riêng; DNS/TLS/connect/blocked có metrics khác. Không coi mỗi request trả 200 là "đúng" nếu JSON ID sai hoặc response từ tenant khác.
+**Interpreting results properly:** inspect achieved RPS, duration, percentiles, **`dropped_iterations`**, load-generator CPU, and status breakdown. k6's `http_req_duration` measures specific phases while DNS/TLS/connect/blocked have separate metrics. Never treat every `200` as "valid" if the JSON ID mismatches or came from another tenant.
 
-Nếu muốn thêm **POST scenario** trong cùng run, xem mục 7. Các biến **LAB_AUTHORIZED** là guardrail trong script, **không thay thế quyền phê duyệt vận hành**. Token lấy từ test issuer/secret manager, không commit vào repository hay in ra logs.
+To include a **POST scenario** in the same run, see section 7. `LAB_AUTHORIZED` is a script guardrail, **not a substitute for operational approval**. Obtain tokens from a test issuer/secret manager; never commit them to repositories or print them in logs.
 
-## 7. Mở rộng workload với POST nhưng không tạo giao dịch trùng
+## 7. Extending Workload with POST Without Creating Duplicate Transactions
 
-Đối với POST, **mỗi logical operation** cần Idempotency-Key riêng; retry của **cùng operation** phải tái dùng chính key đó. Không dùng một key cho mọi request, cũng không sinh key mới khi timeout làm trạng thái backend chưa chắc chắn.
+For POST, **each logical operation** needs its own `Idempotency-Key`; retries of **the same operation** reuse that exact key. Never reuse one key across distinct operations, and never mint a new key when a timeout leaves backend state ambiguous.
 
-Ví dụ k6 **scenario ghi độc lập** 2 req/s trên tenant test:
+Illustrative k6 **independent write scenario** at 2 req/s against a test tenant:
 
 ~~~javascript
 import http from "k6/http";
@@ -330,22 +330,22 @@ export function createOrder() {
 }
 ~~~
 
-**Script này dành cho baseline khỏe**; trong fault window 503 có chủ đích, không dùng threshold 201 để tuyên bố HTTP 503 "sai" nếu đó là kết quả đúng hợp đồng. Fault cần scenario riêng, expected errors, kiểm latency và DB outcomes.
+**This script targets the healthy baseline**; during an intentional 503 fault window, do not apply a `201` threshold and call contract-accurate `503`s "failures." Faults need dedicated scenarios, expected error statuses, latency checks, and DB outcome checks.
 
-Đặt **LAB_RUN_ID mới cho mỗi lần chạy**, giữ idempotency key trong retry cùng operation. iterationInTest là chỉ số trong scenario, không dùng một mình qua nhiều runs. Nếu API có quota, cấp đủ stock và cách ly test tenants, tính trước số orders (~240 ở 2 POST/s trong 120 s) và cleanup.
+Set a **new `LAB_RUN_ID` per run**, keeping the same key across retries of one operation. `iterationInTest` is scenario-scoped and not unique across separate runs on its own. If the API enforces quotas, provision enough stock and isolated test tenants, estimate total orders (~240 at 2 POST/s for 120 s), and clean up afterward.
 
-### 7.1. Test race và replay cùng key
+### 7.1. Testing Races and Key Replays
 
-1. POST với key K và body A khi Inventory khỏe, nhận 201 + order ID.
-2. POST lại **cùng K + body A + tenant**, theo contract demo nhận cùng order ID; không thêm DB row/giữ hàng.
-3. POST **K + body B** → 409 idempotency fingerprint conflict.
-4. POST K ở tenant B → không thể đọc outcome tenant A, dù string K trùng.
-5. Gửi **hai POST đồng thời cùng K** → chỉ một operation được chấp nhận nguyên tử.
-6. Khi client timeout và chưa biết upstream đã commit hay chưa, tra cứu operation/retry đúng **cùng key**; không tự sinh key mới.
+1. POST with key K and body A while Inventory is healthy → `201` + order ID.
+2. POST again with **same K + body A + tenant** → per demo contract returns same order ID without adding DB rows or reservations.
+3. POST **K + body B** → `409` idempotency fingerprint conflict.
+4. POST K under tenant B → cannot read tenant A's outcome even if string K matches.
+5. Send **two concurrent POSTs with key K** → only one operation is atomically accepted.
+6. When a client times out and doesn't know if upstream committed, query the operation or retry with the **exact same key**; never generate a new key.
 
-## 8. Java/Spring: giới hạn timeout và phân loại lỗi
+## 8. Java/Spring: Bounded Timeouts and Failure Classification
 
-Ví dụ Spring Boot 3 dùng **RestClient** với transport đơn giản để minh họa **connect timeout và read timeout**:
+Spring Boot 3 `RestClient` example with a simple transport illustrating **connect timeout and read timeout**:
 
 ~~~java
 @Configuration
@@ -365,9 +365,9 @@ class InventoryHttpConfig {
 }
 ~~~
 
-Cần imports phù hợp Spring Framework/Java. **SimpleClientHttpRequestFactory không cung cấp bounded connection pool**: ở production cần Apache HttpClient 5 hoặc transport tương đương có max connections, acquisition timeout, idle eviction và overall operation deadline. Read timeout không tự bao gồm mọi queue, backoff và retry.
+Add appropriate Spring Framework/Java imports. **`SimpleClientHttpRequestFactory` lacks a bounded connection pool**: production requires Apache HttpClient 5 or an equivalent transport with max connections, acquisition timeouts, idle eviction, and an overall operation deadline. Read timeout alone does not cover queue waits, backoff, and retries.
 
-### 8.1. Inventory gateway: phân biệt known failure với unknown outcome
+### 8.1. Inventory Gateway: Distinguishing Known Failure from Unknown Outcome
 
 ~~~java
 public record ReservationRequest(
@@ -394,30 +394,30 @@ public class InventoryGateway {
                 .retrieve()
                 .body(ReservationReceipt.class);
         } catch (HttpServerErrorException.ServiceUnavailable ex) {
-            // Chỉ known-no-effect nếu Inventory contract bảo đảm.
+            // Known-no-effect ONLY if Inventory contract guarantees it.
             throw new InventoryUnavailableException(ex);
         } catch (ResourceAccessException ex) {
-            // Request có thể đã được upstream nhận.
+            // Request may already have been accepted by upstream.
             throw new ReservationOutcomeUnknownException(ex);
         }
     }
 }
 ~~~
 
-**Skeleton cần bổ sung** imports, null/receipt-state validation, authentication service-to-service, tenant propagation được tin cậy và custom exceptions. Không gom HTTP 401/403, schema violation hoặc sai tenant thành timeout transient. **503 không mặc nhiên chứng minh upstream chưa có side effect**; giả định known-no-effect chỉ đúng khi có hợp đồng provider/stub rõ.
+**Skeleton requires** imports, null/receipt-state validation, service-to-service authentication, trusted tenant propagation, and custom exceptions. Never lump HTTP `401`/`403`, schema violations, or wrong-tenant errors into transient timeouts. **A `503` does not inherently prove upstream caused zero side effects**; assuming known-no-effect holds only when the provider/stub explicitly guarantees it.
 
-### 8.2. Resilience ở đúng dependency
+### 8.2. Resilience Applied to the Right Dependency
 
-| Cơ chế | Tiêu chí test |
+| Mechanism | Test criterion |
 | --- | --- |
-| **Timeout/overall deadline** | Không chờ Inventory mãi, tính cả pool, connect, read, retry/backoff |
-| **Bulkhead/queue bound** | Inventory hỏng không dùng hết threads/connections phục vụ GET độc lập |
-| **Circuit breaker** | Khi lỗi liên tiếp, tạm ngừng calls; half-open probes có trần, phục hồi có cooldown |
-| **Retry** | Không retry 400/401/403, chỉ transient safe/idempotent operations trong budget |
-| **Admission control** | 429/503 khi quota/saturation theo contract, không bypass ACL |
-| **Idempotency/outbox** | POST/replay không tạo duplicate, event đã commit không mất |
+| **Timeout / overall deadline** | Never waits on Inventory forever; encompasses pool, connect, read, and retry/backoff |
+| **Bulkhead / queue bound** | Failing Inventory does not exhaust threads/connections needed by independent GETs |
+| **Circuit breaker** | After consecutive failures, short-circuits calls; bounded half-open probes and cooldown |
+| **Retry** | Never retries 400/401/403; retries only transient safe/idempotent calls within budget |
+| **Admission control** | `429`/`503` on quota/saturation per contract without bypassing ACLs |
+| **Idempotency / outbox** | POST/replays create zero duplicates; committed events are never lost |
 
-Cấu hình minh họa với Resilience4j hoặc phiên bản tương thích:
+Illustrative configuration with Resilience4j (or compatible version):
 
 ~~~yaml
 resilience4j:
@@ -440,35 +440,35 @@ resilience4j:
         maxWaitDuration: 0ms
 ~~~
 
-Các tham số chỉ là **điểm bắt đầu cho phép đo**, không phải khuyến nghị cố định. instance **inventoryLookup** dùng cho GET tra cứu; **không tự gắn retry này vào POST reserve** nếu chưa chứng minh idempotency và xử lý outcome unknown. Kiểm Resilience4j decorators/annotation thật sự bao quanh calls, không chỉ YAML tồn tại.
+These parameters are **starting points for measurement**, not fixed recommendations. `inventoryLookup` is for read-only GETs; **never blindly attach this retry to `POST reserve`** without proving idempotency and handling unknown outcomes. Verify Resilience4j decorators/annotations actually wrap calls at runtime rather than assuming YAML alone activates them.
 
-### 8.3. Tính nhất quán của order dưới lỗi
+### 8.3. Order Consistency Under Failure
 
-Lưu **operation key + tenant + actor + fingerprint + outcome + trạng thái** với unique constraint phù hợp:
+Persist **operation key + tenant + actor + fingerprint + outcome + state** with appropriate unique constraints:
 
-- **201** chỉ khi reservation và order được xác nhận hoàn tất theo contract.
-- **202** chỉ nếu operation thực sự đã được **persist/queued bền vững** để xử lý sau, có status resource và worker/reconciliation.
-- **503/timeout** khi không thể cam kết mức tối thiểu; không giả rằng upstream chưa commit nếu response mất.
-- Khi worker retry hoặc outbox delivery **at least once**, phải giữ cùng business key và dedup ở Inventory/Payment.
-- Một DB **@Transactional** không tự đảm bảo transaction nguyên tử với HTTP dependency.
+- **`201`** only when reservation and order are both confirmed complete per contract.
+- **`202`** only when the operation is **durably persisted/queued** for later processing, with a status resource and worker/reconciliation.
+- **`503`/timeout** when minimum guarantees cannot be met; never assume upstream didn't commit if a response dropped.
+- When workers retry or outbox delivery is **at-least-once**, reuse the same business key so Inventory/Payment deduplicate.
+- A DB **`@Transactional`** never automatically makes an HTTP dependency transactional.
 
-## 9. Fault injection với WireMock/MockWebServer
+## 9. Fault Injection with WireMock / MockWebServer
 
-Mỗi fault experiment phải ghi **giả thuyết, dependency, phạm vi, thời gian, điều kiện dừng và cách gỡ fault**. Ưu tiên Inventory HTTP stub trên local/test namespace; chỉ dùng Toxiproxy hoặc restart tài nguyên khi có quyền và giới hạn cụ thể.
+Every fault experiment must document **hypothesis, dependency, scope, duration, abort criteria, and fault-clearing procedure**. Prefer an Inventory HTTP stub in local/test namespaces; use Toxiproxy or resource restarts only when authorized with explicit bounds.
 
-| Fault | Cách tạo có kiểm soát | Expected result |
+| Fault | Controlled injection | Expected result |
 | --- | --- | --- |
-| **HTTP 503 definite-no-effect** | Inventory stub trả 503 trước reserve | POST 503 Problem, không confirmed order |
-| **Slow response headers** | Delay 800 ms, client deadline ngắn hơn | Bounded wait, không kéo hết servlet pool |
-| **Connection reset** | Fault proxy/stub reset sau request bytes | Outcome UNKNOWN, reconcile theo operation key |
-| **Intermittent 429** | Stub trả 429 + Retry-After | Không retry storm, attempts bounded |
-| **Healthy recovery** | Gỡ fault, trả 200 | Circuit/queue/latency trở lại ngưỡng |
-| **Redis unavailable** | Cô lập Redis trong lab | Cache/quotas đúng fail policy, không rò tenant |
-| **DB pool saturation** | Pool test nhỏ, duration bounded | Fail fast, không deadlock, phục hồi pool |
-| **Replica lag** | Làm chậm replica test | Fresh reads không vi phạm read-your-writes |
-| **Pod restart** | Chỉ namespace staging được phép | Readiness/routing không mất committed writes |
+| **HTTP 503 definite-no-effect** | Inventory stub returns 503 before reserving | POST `503` Problem Details, zero confirmed orders |
+| **Slow response headers** | 800 ms delay, shorter client deadline | Bounded wait; servlet pool not exhausted |
+| **Connection reset** | Proxy/stub resets socket after request bytes | `UNKNOWN` outcome, reconciled by operation key |
+| **Intermittent 429** | Stub returns `429` + `Retry-After` | No retry storm; bounded attempts |
+| **Healthy recovery** | Clear fault, return 200 | Circuit/queues/latency return within thresholds |
+| **Redis unavailable** | Isolate Redis in lab | Cache/quota follows fail policy; zero tenant leaks |
+| **DB pool saturation** | Small test pool, bounded duration | Fail fast, zero deadlocks, pool recovers |
+| **Replica lag** | Delay test replica | Fresh reads never break read-your-writes |
+| **Pod restart** | Permitted staging namespace only | Readiness/routing preserves committed writes |
 
-Stub 503 bằng WireMock:
+Stubbing `503` with WireMock:
 
 ~~~java
 WireMockServer inventory = new WireMockServer(
@@ -483,74 +483,74 @@ inventory.stubFor(
             .withBody("{\"status\":503,\"code\":\"INVENTORY_DOWN\"}"))
 );
 
-// Cấu hình inventory.base-url trỏ tới inventory.baseUrl().
-// Luôn reset và stop stub sau thí nghiệm.
+// Point inventory.base-url at inventory.baseUrl().
+// Always reset and stop the stub after the experiment.
 ~~~
 
-Test phải chắc chắn Order API **đang gọi đúng stub**, không gọi Inventory ngoài môi trường test. Một HTTP 503 giả lập không kiểm được mọi loại connect/read timeout; dùng delayed headers, reset và Toxiproxy trong các test riêng. Lưu stub request counts và injected fault window để chứng minh lỗi đã xảy ra.
+Tests must verify the Order API **actually called the stub**, not an external Inventory service. A simulated HTTP `503` does not exercise connect/read timeouts; use delayed headers, resets, and Toxiproxy in separate tests. Record stub request counts and the fault window to prove the fault actually fired.
 
-### 9.1. Mẫu giả thuyết test có thể kiểm chứng
+### 9.1. Testable Experiment Hypothesis Template
 
 ~~~text
 Experiment: INV-503-01
-Baseline: 20 GET/s + 2 POST/s, 2 phút
-Fault: Inventory /reservations trả 503 trong 30 giây
-Safety: tenant synthetic; max 60 VUs; no real payment
-Hypothesis: POST fail-fast, GET độc lập vẫn đạt p95
+Baseline: 20 GET/s + 2 POST/s, 2 minutes
+Fault: Inventory /reservations returns 503 for 30 seconds
+Safety: synthetic tenant; max 60 VUs; no real payment
+Hypothesis: POST fails fast, independent GET still meets p95
 Expected HTTP: POST 503 + Problem Details, GET 200
-Expected state: 0 CONFIRMED orders cho keys bị từ chối
-Abort: cross-tenant leak, duplicate charge, overload ngoài scope
-Recovery: gỡ fault, đo T2→T4 và reconcile theo key
+Expected state: 0 CONFIRMED orders for rejected keys
+Abort: cross-tenant leak, duplicate charge, out-of-scope overload
+Recovery: clear fault, measure T2->T4 and reconcile by key
 ~~~
 
-Nếu fault không được áp dụng nhưng test vẫn xanh, kết quả **INCONCLUSIVE**. Đừng báo PASS chỉ vì server log một dòng "Inventory unavailable": phải có request count/status/delay thực và metric tương ứng.
+If the fault wasn't actually injected yet tests stayed green, the outcome is **INCONCLUSIVE**. Never report PASS just because logs printed `"Inventory unavailable"`: verify actual request counts, statuses, delays, and metrics.
 
-## 10. Quan sát HTTP, JVM và domain state cùng lúc
+## 10. Observing HTTP, JVM, and Domain State Simultaneously
 
-| Tầng | Cần ghi |
+| Layer | What to capture |
 | --- | --- |
-| **k6** | offered/achieved requests/s, VUs, dropped iterations, p95/p99, status |
-| **Gateway/Spring HTTP** | route template, status class, 429/502/503/504, latency |
-| **JVM/pools** | CPU, GC pauses, memory, thread pool, HTTP/DB pool pending |
-| **Resilience** | circuit OPEN/HALF_OPEN/CLOSED, bulkhead rejects, retry/timeout |
-| **Inventory** | request count/key, reservations confirmed, fault profile thực |
-| **PostgreSQL** | order/outbox/idempotency records, lock waits, DB pool usage |
-| **Redis** | cache hits, errors, quota rejects, invalidation |
-| **Security** | JWT validation, tenant ACL denies, không lộ cross-tenant data |
+| **k6** | offered/achieved req/s, VUs, dropped iterations, p95/p99, status codes |
+| **Gateway / Spring HTTP** | route template, status class, 429/502/503/504, latency |
+| **JVM / pools** | CPU, GC pauses, memory, thread pools, HTTP/DB pool pending acquires |
+| **Resilience** | circuit OPEN/HALF_OPEN/CLOSED, bulkhead rejects, retries/timeouts |
+| **Inventory** | request count/key, confirmed reservations, actual fault profile |
+| **PostgreSQL** | order/outbox/idempotency rows, lock waits, DB pool usage |
+| **Redis** | cache hits, errors, quota rejects, invalidations |
+| **Security** | JWT validation, tenant ACL denials, zero cross-tenant leaks |
 
-Gắn **experiment ID và correlation ID** trong traces. Tránh userId, orderId, tenantId thô, bearer token và PII trong metric labels hoặc CI logs. **HTTP 2xx/latency tốt chưa đủ**: phải đối soát DB và reservation ledger để chứng minh đúng kết quả nghiệp vụ.
+Attach **experiment ID and correlation ID** to traces. Keep raw userIds, orderIds, tenantIds, bearer tokens, and PII out of metric labels and CI logs. **Good HTTP 2xx/latency numbers are not enough**: reconcile the DB and reservation ledger to prove business correctness.
 
-## 11. Recovery: không đồng nhất health UP với phục hồi
+## 11. Recovery: Do Not Equate Health UP with Full Recovery
 
-Khai báo mốc:
+Define milestones:
 
 ~~~text
-T0: baseline đạt SLO
-T1: fault bật và được xác nhận có hiệu lực
-T2: fault gỡ, Inventory đáp ứng khỏe
-T3: API phục vụ được chức năng tối thiểu
-T4: p95/error/queue đạt gate ở hai cửa sổ 15s liên tiếp
-T5: đối soát DB, idempotency, reservations và outbox xong
+T0: baseline meets SLO
+T1: fault enabled and confirmed active
+T2: fault cleared, Inventory responding healthy
+T3: API serving minimum functionality
+T4: p95/errors/queues pass gate over two consecutive 15s windows
+T5: DB, idempotency, reservations, and outbox reconciliation complete
 ~~~
 
 - **Time to minimum service = T3 − T2.**
 - **Time to steady-state recovery = T4 − T2.**
 - **Time to data reconciliation = T5 − T2.**
 
-**RTO** là mục tiêu thời gian phục hồi xác định trước; **RPO** là mức mất dữ liệu cho phép trong failure model. Với order đã commit, cần đối soát authoritative DB/ledger trước khi tuyên bố RPO=0. Client timeout không chứng minh chưa commit.
+**RTO** is the target recovery time objective; **RPO** is the acceptable data loss under the failure model. For committed orders, reconcile the authoritative DB/ledger before claiming RPO=0. Client timeouts do not prove a transaction failed to commit.
 
-**Gate thực hành:**
+**Practice gate:**
 
-1. Gỡ fault, xác nhận stub trả 200 và ghi T2.
-2. Thử GET và **một số ít POST probes mới có key riêng**, không loop tạo orders vô hạn.
-3. Quan sát breaker half-open/closed, pool pending giảm, không có retry burst.
-4. Kiểm p95/error rate trong **hai cửa sổ liên tiếp mỗi cửa sổ 15 giây**; ghi T4.
-5. Đối soát các operations trong fault window và backlog, ghi T5.
-6. Nếu T4 quá budget hoặc dữ liệu sai thì **FAIL**; nếu thiếu samples/metrics thì **INCONCLUSIVE**.
+1. Clear fault, confirm stub returns 200, and record T2.
+2. Issue GETs and **a small number of fresh POST probes with distinct keys**—never loop creating unbounded orders.
+3. Observe breaker half-open/closed transitions, shrinking pool pending counts, and zero retry bursts.
+4. Verify p95/error rate across **two consecutive 15-second windows**; record T4.
+5. Reconcile operations from the fault window and drain backlogs; record T5.
+6. If T4 exceeds budget or data is inconsistent, mark **FAIL**; if samples/metrics are missing, mark **INCONCLUSIVE**.
 
-## 12. Java + REST Assured: lỗi dependency không tạo order thành công giả
+## 12. Java + REST Assured: Dependency Failures Do Not Forge Order Success
 
-Test integration dùng Spring Boot RANDOM_PORT, REST Assured/JUnit 5 và Inventory WireMock stub. Ví dụ là **test skeleton**: cần import các class, setup token hợp lệ, @DynamicPropertySource cấu hình inventory.base-url tới stub, database/container riêng và cleanup.
+Integration tests use Spring Boot `RANDOM_PORT`, REST Assured/JUnit 5, and an Inventory WireMock stub. This is a **test skeleton**: add imports, valid test token setup, `@DynamicPropertySource` pointing `inventory.base-url` to the stub, an isolated test database/container, and cleanup.
 
 ~~~java
 @Test
@@ -582,13 +582,13 @@ void definiteInventory503DoesNotConfirmOrder() {
 }
 ~~~
 
-**Giới hạn quan trọng:** zero reservations chỉ được assert khi **stub/provider hợp đồng known-no-effect**. Với reset sau upstream accept, dùng UNKNOWN/reconciliation, không coi client exception là không có side effect. **@Transactional trên JUnit method không rollback commit do server HTTP thread tạo ra**. Dùng test DB riêng hoặc cleanup có chủ đích.
+**Important limitation:** asserting zero reservations is valid only when the **stub/provider guarantees known-no-effect**. On socket resets after upstream acceptance, treat as `UNKNOWN`/reconcile rather than assuming zero side effects from a client exception. **`@Transactional` on a JUnit test method does not roll back commits made by HTTP server threads**. Use an isolated test DB or explicit cleanup.
 
-Thêm test delayed headers vượt timeout để assert request kết thúc trong budget **có headroom**, thay vì so một số milliseconds quá chặt gây flaky. Đo nhiều samples trong performance test và xác nhận GET không phụ thuộc Inventory vẫn chạy khi bulkhead bị chiếm.
+Add tests with delayed headers exceeding client timeout, asserting completion within a budget **that allows headroom** instead of tight millisecond margins that flake. Capture sufficient samples in performance runs and verify Inventory-independent GETs succeed even when the Inventory bulkhead is saturated.
 
-## 13. OpenAPI 3.1: để test HTTP dựa trên hợp đồng công khai
+## 13. OpenAPI 3.1: Grounding HTTP Tests in a Public Contract
 
-Một bài thực hành tổng hợp phải công bố method, parameter, auth, request/response và lỗi trước khi viết assertions. Đoạn OpenAPI sau **rút gọn** cho operation tạo đơn:
+An integrated exercise must publish methods, parameters, auth, requests/responses, and errors before writing assertions. Condensed OpenAPI snippet for order creation and lookup:
 
 ~~~yaml
 openapi: 3.1.0
@@ -618,7 +618,7 @@ paths:
                 quantity: { type: integer, minimum: 1, maximum: 50 }
       responses:
         '201':
-          description: Order đã được tạo và xác nhận
+          description: Order created and confirmed
           headers:
             Location:
               schema: { type: string }
@@ -626,21 +626,21 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
         '202':
-          description: Operation đã được nhận bền vững để xử lý tiếp
+          description: Operation durably accepted for further processing
           headers:
             Location:
               schema: { type: string }
-        '400': { description: Input không hợp lệ }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không đủ quyền }
+        '400': { description: Invalid input }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
         '409': { description: Idempotency fingerprint conflict }
         '429':
-          description: Vượt quota
+          description: Quota exceeded
           headers:
             Retry-After:
               schema: { type: string }
         '503':
-          description: Dependency bắt buộc không khả dụng
+          description: Required dependency unavailable
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -658,18 +658,18 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Đơn hàng được phép xem
+          description: Visible order
           headers:
             ETag:
               schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
-        '304': { description: Representation chưa thay đổi, không có body }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không đủ quyền }
-        '404': { description: Không tìm thấy order được phép xem }
-        '503': { description: Không lấy được core data bắt buộc }
+        '304': { description: Representation unchanged, no body }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Visible order not found }
+        '503': { description: Unable to load required core data }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -694,54 +694,54 @@ components:
         code: { type: string }
 ~~~
 
-**Cần bổ sung** schema cho status resource của 202, PATCH/If-Match, security scopes, 412/428/504 và response examples khi triển khai thật. **Retry-After** là header tùy policy, không bắt buộc xuất hiện trong mọi 429/503. Không dùng **206 Partial Content** để biểu diễn order chưa hoàn tất; 206 thuộc HTTP Range. Không trả 207 hay 202 tùy tiện để che lỗi side effect.
+**In real implementations, also add** the `202` status resource schema, `PATCH`/`If-Match`, security scopes, `412`/`428`/`504`, and response examples. **`Retry-After`** is policy-dependent and not mandatory on every `429`/`503`. Never use **`206 Partial Content`** to represent an incomplete order; `206` is for HTTP Range requests. Never return `207` or `202` arbitrarily to hide side-effect failures.
 
-**Bảo mật của 202:** status resource và operation receipt vẫn phải tenant/owner-scoped; client không được đoán operation ID của user khác để tra đơn. **201 replay** có thể dùng chính 201 hoặc một status khác nếu hợp đồng đã công bố; test phải khớp chính sách replay thật, không áp giả định HTTP chung.
+**Security of `202`:** status resources and operation receipts must remain tenant/owner-scoped; clients must never guess another user's operation ID to inspect orders. **`201` replays** may return `201` or another documented status; tests must verify the actual published replay policy rather than generic HTTP assumptions.
 
-## 14. Ma trận kiểm thử bắt buộc
+## 14. Mandatory Test Matrix
 
-Các ca phải được chạy theo **contract và điều kiện setup đã biết**, không gửi request ngẫu nhiên rồi suy status mong đợi.
+Each case must run under **known setup conditions and contract expectations**, never sending random requests and guessing expected statuses.
 
-| ID | Tình huống | Kết quả cần chứng minh |
+| ID | Scenario | Outcome to prove |
 | --- | --- | --- |
-| B01 | GET products ở 20 req/s baseline | Đạt arrival rate, p95/p99/JSON body |
-| B02 | POST orders ở 2 req/s baseline | 201 + Location, một order cho mỗi key |
-| B03 | Payload/order count tăng | Không vượt quota/size, memory và DB ổn |
-| B04 | VU generator thiếu | Có dropped iterations; test không được báo PASS |
-| H01 | GET order sau PATCH có If-Match | ETag mới/200 hoặc 204 PATCH, GET đúng revision |
-| H02 | PATCH với ETag cũ | 412, không ghi đè |
-| H03 | GET If-None-Match khớp | 304 chỉ nếu đúng representation và đã authorize |
-| H04 | GET list limit/cursor | Không bỏ ACL, không truy vấn vô hạn |
-| F01 | Inventory 503 known-no-effect | POST 503 + Problem, 0 confirmed order |
-| F02 | Inventory headers delay > client budget | Timeout bounded, GET độc lập vẫn phục vụ |
-| F03 | Inventory connection reset | UNKNOWN, cùng key/reconcile; không double reserve |
-| F04 | Inventory 429/503 xen kẽ | Retry budget không vượt deadline, không storm |
-| F05 | Circuit OPEN | Calls fail-fast, không tiếp tục gọi upstream liên tục |
-| F06 | Half-open và recovery | Probe bounded, quay lại CLOSED đúng điều kiện |
-| F07 | Bulkhead full | Reject có kiểm soát, servlet/DB pool không bị giữ mãi |
-| F08 | Redis unavailable | Cache/rate limit policy rõ; không fail-open security |
-| F09 | PostgreSQL connection pool cạn | Bounded acquire timeout, không deadlock |
-| F10 | Gateway trả 502/504 | Không lộ hostname/stack, response error đúng policy |
-| I01 | POST cùng key và body | Outcome replay, không có duplicate order |
-| I02 | Cùng key khác body | 409 fingerprint conflict, không sửa order cũ |
-| I03 | Hai POST concurrent cùng key | Uniqueness/idempotency atomic |
-| I04 | Client timeout sau reservation | Reconcile theo operation ID, không dùng key mới |
-| S01 | Thiếu/sai JWT | 401 + Bearer challenge thích hợp, không side effect |
-| S02 | Token thiếu quyền POST | 403, không reservation/order |
-| S03 | Tenant B gọi GET/PATCH order tenant A | 403/404 theo policy, không rò dữ liệu |
-| S04 | Client cố gửi price/tenantId không thuộc DTO | Không mass assignment/tin giá từ body |
-| S05 | Cache từ admin/user A được truy cập bởi B | Không phát lại quyền/dữ liệu khác tenant |
-| R01 | Gỡ fault nhưng circuit còn OPEN | Không kết luận recover chỉ từ health 200 |
-| R02 | Hai cửa sổ 15 giây sau T2 đạt gate | T4−T2 ≤ 45s theo lab SLO |
-| R03 | Backlog/outbox sau outage | Drain đúng budget, không mất/lặp nghiệp vụ |
-| R04 | Sau recovery, reconcile tất cả operations | Không missing confirmed/duplicate charge |
-| O01 | Log/metrics khi fault | Có trace/experiment ID, không chứa token/PII |
+| B01 | GET products at 20 req/s baseline | Achieves arrival rate, p95/p99, valid JSON body |
+| B02 | POST orders at 2 req/s baseline | `201 + Location`, one order per key |
+| B03 | Increasing payload/order count | Stays within quota/size; stable memory and DB |
+| B04 | Insufficient generator VUs | Dropped iterations > 0; test must NOT report PASS |
+| H01 | GET order after PATCH with `If-Match` | New ETag/`200` or `204` PATCH; GET reflects new revision |
+| H02 | PATCH with stale ETag | `412`, no overwrite |
+| H03 | GET with matching `If-None-Match` | `304` only if matching representation and authorized |
+| H04 | GET list limit/cursor | Preserves ACLs, no unbounded queries |
+| F01 | Inventory `503` known-no-effect | POST `503` + Problem, 0 confirmed orders |
+| F02 | Inventory headers delayed > client budget | Bounded timeout; independent GET still serves |
+| F03 | Inventory connection reset | `UNKNOWN`, same key/reconcile; no double reservation |
+| F04 | Intermittent Inventory `429`/`503` | Retry budget stays within deadline; no storm |
+| F05 | Circuit OPEN | Calls fail fast without hammering upstream |
+| F06 | Half-open and recovery | Bounded probes, transitions back to CLOSED properly |
+| F07 | Bulkhead full | Controlled rejection; servlet/DB pools stay unblocked |
+| F08 | Redis unavailable | Clear cache/rate-limit policy; never fail-open security |
+| F09 | PostgreSQL pool exhausted | Bounded acquire timeout, zero deadlocks |
+| F10 | Gateway returns `502`/`504` | No hostnames/stack traces leaked; policy-aligned error |
+| I01 | POST same key and body | Replayed outcome, zero duplicate orders |
+| I02 | Same key, different body | `409` fingerprint conflict, old order untouched |
+| I03 | Two concurrent POSTs with same key | Atomic uniqueness/idempotency |
+| I04 | Client timeout after reservation | Reconciles via operation ID, never uses a new key |
+| S01 | Missing/invalid JWT | `401` + proper Bearer challenge, zero side effects |
+| S02 | Token lacking POST permission | `403`, zero reservations/orders |
+| S03 | Tenant B calls GET/PATCH on Tenant A's order | `403`/`404` per policy, zero data leaks |
+| S04 | Client injects `price`/`tenantId` outside DTO | No mass assignment or trusting body prices |
+| S05 | Cache populated by admin/user A accessed by B | Never replays cross-tenant privileges or data |
+| R01 | Fault cleared while circuit still OPEN | Do not conclude recovery solely from health `200` |
+| R02 | Two consecutive 15s windows post-T2 pass gate | `T4 − T2 ≤ 45s` per lab SLO |
+| R03 | Post-outage backlog/outbox | Drains within budget without lost or duplicate actions |
+| R04 | Post-recovery reconciliation of all operations | Zero missing confirmations or duplicate charges |
+| O01 | Logs/metrics during fault | Includes trace/experiment ID; zero tokens/PII |
 
-**Tiêu chí PASS của một test** phải bao gồm **HTTP observation + dữ liệu nguồn + giới hạn thời gian** nếu liên quan. Ví dụ F01 không thể PASS chỉ vì nhận 503 khi DB đã lặng lẽ tạo CONFIRMED order.
+**A test's PASS verdict** must cover **HTTP observations + authoritative data + timing bounds** where relevant. For example, F01 cannot PASS just by returning `503` if the DB silently committed a `CONFIRMED` order.
 
-### 14.1. Race testing và data reconciliation
+### 14.1. Race Testing and Data Reconciliation
 
-Trong DB test có thể kiểm một operation key tạo không quá một bản ghi authoritative:
+In the test DB, verify that each operation key produced at most one authoritative record:
 
 ~~~sql
 SELECT tenant_id, idempotency_key, count(*)
@@ -750,120 +750,120 @@ GROUP BY tenant_id, idempotency_key
 HAVING count(*) > 1;
 ~~~
 
-**Kỳ vọng 0 rows** nếu unique constraint đã thiết kế đúng. Đây chưa kiểm duplicate **reservations ở upstream**: phải đối chiếu Inventory ledger theo cùng operation key. Đồng thời so số orders trạng thái CONFIRMED với các receipts đã xác minh; PENDING có thể hợp lệ tạm thời trong 202 workflow nhưng không được stuck vượt reconciliation SLA.
+**Expect 0 rows** when the unique constraint is properly designed. This does not catch duplicate **upstream reservations**: also reconcile the Inventory ledger by operation key. Compare `CONFIRMED` order counts against verified receipts; `PENDING` may be temporarily valid in a `202` workflow, yet must not remain stuck past the reconciliation SLA.
 
-Cần kiểm **không có order tenant khác** trong response, kể cả status/resource không tồn tại theo caller. Với PATCH, CAS phải thực hiện ở DB, không chỉ if-check Java trước save.
+Verify **zero cross-tenant orders** appear in responses, even for statuses/resources hidden from the caller. On `PATCH`, CAS must execute in the DB, not just as a Java `if`-check before `save`.
 
-## 15. Các bước thực hiện lab từ đầu tới cuối
+## 15. End-to-End Lab Execution Steps
 
-### Bước 0 – Chốt hợp đồng và môi trường
+### Step 0 – Lock Down Contract and Environment
 
-Nộp bản mô tả endpoint/status, invariant, OpenAPI, test tenants, token scopes, Inventory stub base URL, DB cleanup và thời hạn chạy. Xác nhận API không thể tạo payment/thông báo thật. Thiết lập limits và abort guardrails trong k6/staging.
+Submit endpoint/status specs, invariants, OpenAPI, test tenants, token scopes, Inventory stub base URL, DB cleanup plan, and run duration. Confirm the API cannot trigger real payments or notifications. Configure load caps and abort guardrails in k6/staging.
 
-### Bước 1 – Kiểm đúng trước khi kiểm nhanh
+### Step 1 – Verify Correctness Before Speed
 
-Chạy REST Assured/JUnit cho **201/Location, 400, 401, 403, 404, 409, 412, 428, 429, 503 và Problem Details** theo endpoint hiện có. Tạo ít nhất hai tenants và một foreign-order test. Kiểm stock/price từ server, không tin client input. Khi contract chưa xanh, **không dùng load test để che bug correctness**.
+Run REST Assured/JUnit for **`201`/Location, `400`, `401`, `403`, `404`, `409`, `412`, `428`, `429`, `503`, and Problem Details** on implemented endpoints. Seed at least two tenants and a foreign-order test. Verify server-computed stock/pricing, ignoring client inputs. Until contract tests pass, **never use load tests to gloss over correctness bugs**.
 
-### Bước 2 – Baseline không fault
+### Step 2 – Healthy Baseline
 
-Chạy read scenario rồi write scenario trong môi trường đã cho phép. Nếu chạy đồng thời, tổng profile phải được công bố rõ và không để test ghi phá dữ liệu. Ghi offered/achieved RPS, p95/p99, CPU, DB pool, quota rejects, số row sau POST. Kiểm **dropped iterations bằng 0** theo mục tiêu giả định; nếu không, điều chỉnh công suất generator hoặc tải mục tiêu trước khi diễn giải kết quả.
+Run the read scenario then the write scenario in the permitted environment. If running concurrently, document the combined profile explicitly and prevent write tests from corrupting data. Record offered/achieved RPS, p95/p99, CPU, DB pool usage, quota rejects, and post-POST row counts. Verify **`dropped iterations == 0`** per assumption; otherwise adjust generator capacity or target load before interpreting results.
 
-### Bước 3 – Fault dưới tải ổn định
+### Step 3 – Faults Under Steady Load
 
-Giữ cùng phiên bản ứng dụng và offered arrival rate. Tiêm từng fault **503, delay, reset** trên Inventory test stub theo cửa sổ riêng, ghi T1/T2, số requests thật bị fault và observability. Kiểm GET catalog vẫn chạy, POST fail đúng ngữ nghĩa, circuit/bulkhead/retry không tạo amplification. Không bật nhiều faults chồng lên nhau trước khi đã hiểu từng lỗi đơn lẻ.
+Keep the same app version and offered arrival rate. Inject **503, delay, and reset** faults individually on the Inventory stub in separate windows; log T1/T2, actual faulted requests, and observability data. Verify catalog GETs still succeed, POST fails semantically, and circuits/bulkheads/retries cause no amplification. Do not stack multiple faults before understanding each single fault.
 
-### Bước 4 – Gỡ lỗi và đánh giá phục hồi
+### Step 4 – Clear Faults and Evaluate Recovery
 
-Gỡ stub lỗi, xác nhận Inventory khỏe, ghi T2. Theo dõi tới khi đạt gate hai cửa sổ liên tiếp, ghi T4 và đo thời gian. Không reset thủ công circuit/bỏ qua backlog chỉ để cho số đẹp. Nếu không đạt trong budget, ghi FAIL và bằng chứng: queue, breaker, pool, retry count, p95.
+Clear the stub fault, confirm Inventory is healthy, and record T2. Monitor until passing the two-window gate; record T4 and elapsed time. Never manually reset circuits or drop backlogs just to look good. If recovery misses budget, record **FAIL** with evidence: queues, breakers, pools, retry counts, and p95.
 
-### Bước 5 – Đối soát và dọn dữ liệu
+### Step 5 – Reconcile and Clean Up Data
 
-Kiểm DB orders, idempotency operations, Inventory reservations, outbox và status resources. Xử lý những operation UNKNOWN bằng cơ chế đã định, không tạo key mới để "thử lại". Xóa synthetic records theo namespace/test run ID, dừng stub/proxy, xác nhận trạng thái kết thúc trước khi đóng báo cáo.
+Inspect DB orders, idempotency operations, Inventory reservations, outboxes, and status resources. Resolve `UNKNOWN` operations via the defined mechanism without minting new keys to "retry." Purge synthetic records by namespace/test-run ID, stop stubs/proxies, and confirm clean state before closing the report.
 
-### Bước 6 – Báo cáo và review
+### Step 6 – Report and Review
 
-Nộp: **test code/config**, ma trận kết quả, đồ thị/tables baseline–fault–recovery, DB/ledger queries, T1–T5, quyết định và các rủi ro còn lại. Nếu thiếu load-generation evidence hoặc không có quyền/test scope, ghi **INCONCLUSIVE / chưa thực hiện thí nghiệm**, không điền số liệu giả như thật.
+Submit: **test code/configs**, results matrix, baseline–fault–recovery charts/tables, DB/ledger queries, T1–T5 timings, release decision, and residual risks. If load-generation evidence is missing or environment permissions/scope were unavailable, record **INCONCLUSIVE / not executed**—never fabricate numbers.
 
-## 16. Đọc kết quả: ví dụ số minh họa, không phải lần chạy thực tế
+## 16. Reading Results: Illustrative Sample Numbers, Not an Actual Run
 
-Bảng sau là **dữ liệu giả định để luyện phân tích**, không phải kết quả đo từ hệ thống hay repository:
+The table below holds **synthetic data for analysis practice**, not actual measurements from a system or repository:
 
-| Số đo | Baseline | Fault 503 Inventory | Sau recovery | Đánh giá |
+| Metric | Baseline | Fault 503 Inventory | Post-recovery | Assessment |
 | --- | ---: | ---: | ---: | --- |
-| Offered GET/s | 20 | 20 | 20 | Giữ cùng tải |
-| Achieved GET/s | 20 | 20 | 20 | Generator đủ khả năng |
-| GET p95 (ms) | 140 | 175 | 148 | Dưới mục tiêu 250 |
-| POST p95 (ms) | 490 | 110 | 515 | Khi fault, **503 nhanh** đúng mục tiêu fail-fast |
-| POST 503 | 0% | 100% | 0% | Fault có hiệu lực, tách khỏi baseline SLO |
-| Confirmed orders cho keys 503 known-no-effect | 0 | 0 | 0 | Bất biến đúng cho fault này |
-| Circuit OPEN rồi CLOSED | CLOSED | OPEN | CLOSED | Cần log state transitions |
-| Dropped iterations | 0 | 0 | 0 | Không có dấu hiệu generator thiếu VUs |
+| Offered GET/s | 20 | 20 | 20 | Constant load maintained |
+| Achieved GET/s | 20 | 20 | 20 | Generator had sufficient capacity |
+| GET p95 (ms) | 140 | 175 | 148 | Under 250 target |
+| POST p95 (ms) | 490 | 110 | 515 | During fault, **fast 503** meets fail-fast goal |
+| POST 503 | 0% | 100% | 0% | Fault took effect; isolated from baseline SLO |
+| Confirmed orders for 503 known-no-effect keys | 0 | 0 | 0 | Invariant holds for this fault |
+| Circuit OPEN then CLOSED | CLOSED | OPEN | CLOSED | Verify logged state transitions |
+| Dropped iterations | 0 | 0 | 0 | No sign of generator VU starvation |
 
-Giả sử **T2=180s** và đạt cửa sổ ổn định cuối tại **T4=210s**, thời gian phục hồi steady-state là **30s**, dưới ngân sách 45s. Tuy nhiên vẫn phải có **T5 đối soát**; nếu thấy hai confirmed orders dùng cùng key hoặc reservation orphan chưa xử lý theo policy, kết luận **FAIL dù HTTP metrics đạt**.
+Suppose **T2=180s** and the second stable window finishes at **T4=210s**; steady-state recovery time is **30s**, within the 45s budget. You still need **T5 reconciliation**; finding two confirmed orders sharing a key or an unhandled orphan reservation forces **FAIL even if HTTP metrics passed**.
 
-**Tại sao POST p95=110ms lúc outage không phải "hiệu năng cải thiện"?** Vì phần lớn operation trả lỗi sớm, không hoàn tất nghiệp vụ; phải phân loại latency theo **success/error/business outcome**. Một p95 thấp nhưng 100% 503 vẫn là mất chức năng tạo đơn.
+**Why is `POST p95=110ms` during the outage NOT a "performance improvement"?** Because most operations failed fast instead of completing business work; always break down latency by **success/error/business outcome**. Low p95 with 100% 503s is still a complete outage of order creation.
 
-### 16.1. Thang đánh giá mức độ kết luận
+### 16.1. Conclusion Rating Scale
 
-- **PASS:** đủ điều kiện tải, fault thật sự được áp, HTTP contracts và domain invariants giữ, recovery đạt gate.
-- **FAIL:** ít nhất một invariant hoặc SLO bị vi phạm trong phạm vi đã xác định; có bằng chứng rõ.
-- **INCONCLUSIVE:** k6 không phát đủ request, missing metrics, fixture không đúng, fault không áp hoặc sample quá ít.
-- **NOT RUN:** chưa có quyền hoặc chưa chuẩn bị được môi trường; ghi rõ không phải PASS.
+- **PASS:** target load achieved, fault genuinely applied, HTTP contracts and domain invariants held, recovery passed gates.
+- **FAIL:** at least one invariant or SLO violated within defined scope, backed by clear evidence.
+- **INCONCLUSIVE:** k6 failed to sustain load, missing metrics, flawed fixtures, fault didn't fire, or insufficient sample size.
+- **NOT RUN:** lacked authorization or environment readiness; clearly distinguish from PASS.
 
-**Không làm đẹp báo cáo bằng cách bỏ 5xx hoặc loại bỏ các transactions không thành công khỏi mẫu mà không chú thích**. Báo cáo cần phân nhóm hợp lý, nhưng tỷ lệ user-visible failure vẫn phải được trình bày.
+**Never polish reports by stripping 5xx responses or failed transactions from samples without explicit annotation.** Group metrics meaningfully, yet always report user-visible failure rates honestly.
 
-## 17. Lỗi thường gặp và thử thách nâng cao
+## 17. Common Mistakes and Advanced Challenges
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ nhìn average latency | Che p99 và queue wait | Theo dõi percentiles theo endpoint |
-| Closed VUs nhưng gọi là tải cố định | Offered rate giảm khi server chậm | Open arrival + achieved-rate metrics |
-| Dùng một product ID | Cache che database cost | Nhiều IDs, warm/cold cache tách |
-| Gửi POST timeout lại với key mới | Duplicate order/reservation | Same key + reconciliation |
-| Catch mọi Exception rồi trả 201 | Tạo thành công giả | Phân loại known/unknown failure |
-| Circuit mở nhưng còn retry liên tục | Storm khi upstream đang down | Retry budget và decorator order |
-| Test HTTP 503 mà không kiểm DB | Bỏ qua transaction đã commit | Order/Inventory ledger reconciliation |
-| Quên JWT/tenant khi fault | Cross-tenant leak hoặc fail-open | Security-negative tests dưới fault |
-| @Transactional trên JUnit method | Không rollback server HTTP transaction | Test DB isolation và cleanup |
-| Có health 200 là coi recovered | Backlog/circuit còn bất thường | Stable windows + T5 reconciliation |
-| Restart DB/proxy không có rollback | Phá môi trường chung | Scope được duyệt, safety/abort plan |
-| Log request headers đầy đủ | Lộ token, cookie, PII | Redaction và metric labels bounded |
+| Looking only at average latency | Hides p99 and queue waits | Track percentiles per endpoint |
+| Closed VUs labeled as constant load | Offered rate drops as server slows | Open arrival rate + achieved-rate metrics |
+| Testing a single product ID | Caching hides database cost | Many IDs; separate warm/cold caches |
+| Retrying timed-out POST with a new key | Duplicate orders/reservations | Same key + reconciliation |
+| Catching all exceptions and returning `201` | Fake successes | Classify known vs. unknown failures |
+| Circuit open while retries keep hammering | Amplifies storms on downed upstream | Retry budgets and decorator ordering |
+| Checking HTTP `503` without inspecting DB | Misses committed transactions | Reconcile Order/Inventory ledgers |
+| Skipping JWT/tenant checks under faults | Cross-tenant leaks or fail-open auth | Run security-negative tests during faults |
+| `@Transactional` on JUnit test method | Fails to roll back server HTTP transactions | Isolate test DB and clean up explicitly |
+| Treating health `200` as full recovery | Ignores lingering backlogs/open circuits | Stable windows + T5 reconciliation |
+| Restarting DB/proxies without rollback plan | Breaks shared environments | Stay within approved scope and abort plan |
+| Logging full request headers | Leaks tokens, cookies, PII | Redact headers and bound metric labels |
 
-**Thử thách dành cho nhóm nâng cao:** thêm read-your-writes khi đọc replica chậm; đo 429 tại gateway và retry-after behavior; kiểm outbox consumer restart và at-least-once dedup; đặt idempotency TTL/scope; kiểm fallback cache của các trường optional nhưng không bỏ kiểm quyền.
+**Challenges for advanced learners:** enforce read-your-writes despite lagging read replicas; measure gateway `429`s and `Retry-After` behavior; test outbox consumer restarts and at-least-once deduplication; tune idempotency TTLs/scopes; test fallback caches for optional fields without ever skipping permission checks.
 
-## 18. Rubric chấm bài và checklist bàn giao
+## 18. Grading Rubric and Handover Checklist
 
-| Hạng mục | Điểm | Bằng chứng bắt buộc |
-| --- | ---: | --- |
-| **API contract & security** | 20 | OpenAPI, JWT/tenant ACL, đúng 201/202/409/429/503/412 |
-| **Load design & đo** | 20 | Workload đại diện, bounded RPS/VUs, achieved-rate/p95/p99 |
-| **Fault injection & resilience** | 25 | Stub/transport fault, bounded timeout/retry, circuit/bulkhead |
-| **Correctness & reconciliation** | 20 | Order/Inventory ledger, idempotency, no duplicate/cross-tenant |
-| **Recovery & report** | 15 | T2–T5, stable windows, PASS/FAIL/INCONCLUSIVE, cleanup |
-| **Tổng** | **100** | Không có critical business/security violation |
+| Category | Points | Required evidence |
+|---|---:|---|
+| **API contract & security** | 20 | OpenAPI, JWT/tenant ACLs, accurate `201/202/409/429/503/412` |
+| **Load design & measurement** | 20 | Representative workload, bounded RPS/VUs, achieved rate/p95/p99 |
+| **Fault injection & resilience** | 25 | Stub/transport faults, bounded timeouts/retries, circuit/bulkhead |
+| **Correctness & reconciliation** | 20 | Order/Inventory ledgers, idempotency, zero duplicates/cross-tenant leaks |
+| **Recovery & reporting** | 15 | T2–T5 timings, stable windows, PASS/FAIL/INCONCLUSIVE, cleanup |
+| **Total** | **100** | Zero critical business/security violations |
 
-**Điều kiện loại trực tiếp về an toàn:** tạo side effect trong production ngoài phạm vi được phép; tiết lộ token/PII; vượt ranh giới tenant; bỏ kiểm xác thực hoặc cố cho POST thành công bằng dữ liệu giả; không đối soát duplicate money/stock nhưng vẫn báo PASS.
+**Automatic disqualification for safety violations:** causing unauthorized side effects in production; leaking tokens/PII; crossing tenant boundaries; disabling authentication or faking POST success with dummy data; or reporting PASS without reconciling duplicate money/stock.
 
-**Checklist cuối bài:**
+**Final checklist:**
 
-- [ ] Test scope, owner, môi trường, dữ liệu synthetic, trần RPS/VUs/duration rõ.
-- [ ] OpenAPI, Idempotency-Key, ETag/If-Match và Problem Details thống nhất implementation.
-- [ ] Baseline đạt tải mục tiêu, không có dropped iterations hoặc generator saturation.
-- [ ] Fault 503/delay/reset đã thật sự tới Inventory test stub.
-- [ ] Timeout, retry, circuit, bulkhead bảo vệ GET độc lập và không tạo storm.
-- [ ] JWT, tenant/object ACL và input validation vẫn chạy trong mọi failure mode.
-- [ ] Không có duplicate order/reservation, không có thành công giả.
-- [ ] T2/T3/T4/T5, recovery gate và business ledger được đo/công bố.
-- [ ] Logs/traces an toàn; cleanup/stop proxy và reset data sau thí nghiệm.
-- [ ] Quyết định phát hành dựa trên bằng chứng, ghi rõ kết quả còn inconclusive.
+- [ ] Test scope, owner, environment, synthetic data, and RPS/VU/duration caps defined.
+- [ ] OpenAPI, `Idempotency-Key`, ETag/`If-Match`, and Problem Details align with implementation.
+- [ ] Baseline achieves target load with zero dropped iterations or generator saturation.
+- [ ] Faults (`503`/delay/reset) verifiably reached the Inventory test stub.
+- [ ] Timeouts, retries, circuit breakers, and bulkheads isolate independent GETs and prevent storms.
+- [ ] JWT, tenant/object ACLs, and input validation stay active in every failure mode.
+- [ ] Zero duplicate orders/reservations and zero fake successes.
+- [ ] T2/T3/T4/T5, recovery gates, and business ledger reconciliation measured and reported.
+- [ ] Logs/traces sanitized; proxies stopped and synthetic data cleaned after runs.
+- [ ] Release decision backed by evidence, explicitly marking any inconclusive outcomes.
 
-**Ghi nhớ:** một hệ thống REST đáng tin cậy không phải hệ thống **không bao giờ trả lỗi**. Đó là hệ thống **đưa ra lỗi đúng, không phá bất biến, giới hạn tác động của dependency hỏng và phục hồi có thể đo lường**.
+**Remember:** a reliable REST system is not one that **never returns errors**. It is one that **returns the right errors, preserves invariants, contains the blast radius of failing dependencies, and recovers measurably**.
 
-### Tài liệu để đối chiếu sau thực hành
+### Reference Materials for Post-Lab Review
 
 - **RFC 9110 – HTTP Semantics**, **RFC 9457 – Problem Details for HTTP APIs**, **OpenAPI Specification 3.1**.
 - **Spring Boot / Spring MVC / Spring Security / Spring Transactions**, **Micrometer/Actuator**.
-- **k6 documentation**: constant-arrival-rate, custom metrics, checks, thresholds, dropped iterations.
+- **k6 documentation**: `constant-arrival-rate`, custom metrics, checks, thresholds, dropped iterations.
 - **WireMock, MockWebServer, Toxiproxy, Testcontainers, REST Assured, JUnit Jupiter**.
 - **Resilience4j documentation**: timeout/time limiter, retry, circuit breaker, bulkhead.
-- **OWASP API Security Top 10**: BOLA/BOPLA và resource consumption; **Google SRE Workbook**: SLO/error budget và incident recovery.
+- **OWASP API Security Top 10**: BOLA/BOPLA and unrestricted resource consumption; **Google SRE Workbook**: SLOs/error budgets and incident recovery.

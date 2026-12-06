@@ -1,53 +1,53 @@
-# Nhận diện bế tắc (deadlock) và lỗi tuần tự hóa giao dịch trong JDBC
+# Identifying Deadlocks and Transaction Serialization Failures in JDBC
 
-Trong chương **Cô lập và khóa**, hai lỗi thường xuất hiện khi nhiều giao dịch cùng truy cập dữ liệu là **deadlock** (bế tắc) và **serialization failure** (lỗi tuần tự hóa giao dịch). Chúng đều có thể khiến một giao dịch bị hủy hoặc phải thực hiện lại, nhưng **nguyên nhân và cách phòng tránh không giống nhau**.
+In the **Isolation and Locking** chapter, two errors that frequently appear when multiple transactions access data concurrently are **deadlocks** and **serialization failures**. Both can cause a transaction to be aborted or require re-execution, yet **their causes and prevention strategies are different**.
 
-Với **JDBC**, ứng dụng Java kết nối cơ sở dữ liệu quan hệ qua driver hoặc `DataSource`, dùng `PreparedStatement` và `ResultSet` để thao tác SQL, dùng `Connection` để điều khiển transaction. Phân biệt đúng hai lỗi giúp ứng dụng xử lý CRUD đồng thời, chọn mức cô lập phù hợp và xây dựng cơ chế retry không làm mất hoặc lặp dữ liệu.
+With **JDBC**, a Java application connects to a relational database via a driver or `DataSource`, uses `PreparedStatement` and `ResultSet` for SQL operations, and uses `Connection` to control transactions. Distinguishing these two errors accurately helps an application handle concurrent CRUD, pick appropriate isolation levels, and build retry mechanisms that neither lose nor duplicate data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả chu trình chờ khóa dẫn tới deadlock và cách DBMS chọn giao dịch bị hủy.
-- Giải thích vì sao một lịch thực thi không thể tuần tự hóa có thể dẫn tới lỗi dù không có vòng chờ khóa.
-- Đọc `SQLException`, `SQLState` và mã lỗi theo DBMS để nhận diện tình huống.
-- Thiết kế transaction ngắn, thứ tự khóa thống nhất và retry **toàn bộ đơn vị nghiệp vụ** trong giao dịch mới.
-- Phân biệt lỗi retry được, lock timeout, xung đột optimistic locking và kết quả `commit()` không xác định.
+- Describe the lock wait cycle leading to a deadlock and how the DBMS chooses a victim transaction.
+- Explain why a non-serializable execution schedule can fail even without any lock wait cycle.
+- Inspect `SQLException`, `SQLState`, and DBMS vendor error codes to identify the situation.
+- Design short transactions, consistent lock ordering, and retries of the **entire unit of work** in a new transaction.
+- Distinguish retryable errors, lock timeouts, optimistic locking conflicts, and undetermined `commit()` outcomes.
 
-## 1. Nhìn nhanh: deadlock và serialization failure
+## 1. At a Glance: Deadlock and Serialization Failure
 
-| Khía cạnh | Deadlock (bế tắc) | Serialization failure (lỗi tuần tự hóa) |
+| Aspect | Deadlock | Serialization failure |
 | --- | --- | --- |
-| Bản chất | Các transaction **chờ tài nguyên/khóa của nhau theo chu trình**, không thể cùng tiến tiếp | DBMS không thể xác nhận một lịch sử giao dịch phù hợp yêu cầu **serializable** |
-| Điều kiện điển hình | Hai giao dịch giữ các khóa khác nhau rồi yêu cầu khóa của nhau | Các giao dịch đọc/ghi đồng thời tạo phụ thuộc có thể dẫn đến kết quả không tương đương thứ tự tuần tự |
-| Có cần vòng chờ khóa không? | Có, theo mô hình deadlock chờ khóa đang xét | **Không** |
-| Có xảy ra ở `READ COMMITTED` không? | Có thể | Một hệ quản trị chỉ báo lỗi tuần tự hóa ở chế độ hoặc cơ chế cần kiểm soát xung đột như `SERIALIZABLE`; hành vi khác nhau theo DBMS |
-| Hành vi khi phát hiện | DBMS thường chọn một transaction làm nạn nhân, hủy để giải phóng khóa | DBMS có thể hủy một transaction để bảo toàn tính tuần tự hóa, kể cả ở lúc `COMMIT` |
-| Phòng ngừa | Lấy khóa theo thứ tự cố định, giữ transaction ngắn, có index phù hợp | Thiết kế invariant đúng, chọn isolation phù hợp, xử lý retry toàn transaction |
-| Khắc phục tức thời | Kết thúc/rollback transaction lỗi, thử lại khi an toàn | Kết thúc transaction lỗi, đọc lại và thực thi lại toàn bộ logic |
-| Ví dụ mã lỗi PostgreSQL | `40P01` (`deadlock_detected`) | `40001` (`serialization_failure`) |
+| Nature | Transactions **wait for each other's resources/locks in a cycle**, unable to proceed together | The DBMS cannot confirm a transaction history satisfying **serializable** requirements |
+| Typical condition | Two transactions hold different locks and request each other's locks | Concurrent reads/writes form dependencies that could yield outcomes not equivalent to any serial order |
+| Requires a lock wait cycle? | Yes, under the lock-wait deadlock model | **No** |
+| Can it happen at `READ COMMITTED`? | Possible | Some DBMSs only report serialization errors in conflict-tracking modes/mechanisms such as `SERIALIZABLE`; behavior varies by DBMS |
+| Behavior on detection | The DBMS usually picks one transaction as a victim and aborts it to release locks | The DBMS may abort one transaction to preserve serializability, even at `COMMIT` time |
+| Prevention | Acquire locks in a fixed order, keep transactions short, use proper indexes | Design invariants properly, choose suitable isolation, implement full-transaction retry |
+| Immediate recovery | End/roll back the failed transaction, retry when safe | End the failed transaction, re-read fresh data, and re-execute the entire logic |
+| Example PostgreSQL error code | `40P01` (`deadlock_detected`) | `40001` (`serialization_failure`) |
 
-**Điểm quan trọng:** Một DBMS có thể phát hiện deadlock ở nhiều mức isolation; tăng hoặc giảm isolation **không bảo đảm loại bỏ deadlock**. Ngược lại, một lỗi serialization không nhất thiết báo rằng có giao dịch bị kẹt vì vòng chờ khóa.
+**Key point:** A DBMS can detect deadlocks across multiple isolation levels; raising or lowering isolation **does not guarantee eliminating deadlocks**. Conversely, a serialization error does not necessarily indicate that transactions are stuck in a lock wait cycle.
 
-## 2. Deadlock hình thành như thế nào?
+## 2. How Does a Deadlock Form?
 
-Giả sử hai tài khoản có các hàng `accounts.id = 10` và `accounts.id = 20`. Cùng lúc, giao dịch T1 và T2 đều muốn sửa cả hai tài khoản nhưng **theo thứ tự ngược nhau**:
+Suppose two accounts have rows `accounts.id = 10` and `accounts.id = 20`. Concurrently, transactions T1 and T2 both need to modify both accounts, but **in opposite orders**:
 
-| Thời điểm | T1 | T2 |
+| Time | T1 | T2 |
 | --- | --- | --- |
-| 1 | `UPDATE accounts ... WHERE id = 10` → giữ khóa hàng 10 | — |
-| 2 | — | `UPDATE accounts ... WHERE id = 20` → giữ khóa hàng 20 |
-| 3 | Muốn `UPDATE ... WHERE id = 20` → **chờ T2** | — |
-| 4 | — | Muốn `UPDATE ... WHERE id = 10` → **chờ T1** |
-| 5 | T1 chờ T2 | T2 chờ T1 |
+| 1 | `UPDATE accounts ... WHERE id = 10` → holds lock on row 10 | — |
+| 2 | — | `UPDATE accounts ... WHERE id = 20` → holds lock on row 20 |
+| 3 | Wants `UPDATE ... WHERE id = 20` → **waits for T2** | — |
+| 4 | — | Wants `UPDATE ... WHERE id = 10` → **waits for T1** |
+| 5 | T1 waits for T2 | T2 waits for T1 |
 
 ```mermaid
 flowchart LR
-    T1["Transaction T1<br/>đang giữ khóa hàng 10"] -->|"chờ khóa hàng 20"| T2["Transaction T2<br/>đang giữ khóa hàng 20"]
-    T2 -->|"chờ khóa hàng 10"| T1
+    T1["Transaction T1<br/>holding lock on row 10"] -->|"waiting for lock on row 20"| T2["Transaction T2<br/>holding lock on row 20"]
+    T2 -->|"waiting for lock on row 10"| T1
 ```
 
-Đây là **vòng chờ** (cycle) trong *wait-for graph*. Nếu cả hai cứ giữ khóa và chờ nhau, không giao dịch nào tự hoàn thành. Hệ quản trị CSDL thường có bộ phát hiện deadlock và chọn một giao dịch để hủy, nhờ đó giao dịch còn lại có thể tiến tiếp.
+This is a **cycle** in the *wait-for graph*. If both keep holding their locks and waiting for each other, neither transaction can finish on its own. The DBMS typically runs a deadlock detector and picks one transaction to abort so the other can proceed.
 
-### Lịch SQL minh họa bằng hai session
+### Illustrative SQL Schedule Using Two Sessions
 
 *Session A – T1:*
 
@@ -56,9 +56,9 @@ BEGIN;
 UPDATE accounts SET balance_cents = balance_cents + 1
 WHERE id = 10;
 
--- Sau khi session B đã sửa hàng 20:
+-- After session B has modified row 20:
 UPDATE accounts SET balance_cents = balance_cents + 1
-WHERE id = 20; -- Có thể phải chờ.
+WHERE id = 20; -- May have to wait.
 ```
 
 *Session B – T2:*
@@ -68,30 +68,30 @@ BEGIN;
 UPDATE accounts SET balance_cents = balance_cents + 1
 WHERE id = 20;
 
--- Khi session A đang chờ hàng 20:
+-- While session A is waiting on row 20:
 UPDATE accounts SET balance_cents = balance_cents + 1
-WHERE id = 10; -- Tạo vòng chờ.
+WHERE id = 10; -- Creates wait cycle.
 ```
 
-Đây là minh họa SQL theo cơ chế locking của các DBMS phổ biến; các lệnh `BEGIN` được dùng để thể hiện transaction trong SQL client. Trong **JDBC thuần**, ứng dụng thường dùng `conn.setAutoCommit(false)`, rồi `commit()`/`rollback()` thay vì tự gửi `BEGIN`.
+This illustrates SQL under locking mechanisms of common DBMSs; `BEGIN` is used to denote transactions in an SQL client. In **plain JDBC**, applications typically use `conn.setAutoCommit(false)` and then `commit()`/`rollback()` instead of sending `BEGIN` directly.
 
-**Kết quả có thể xảy ra:** PostgreSQL báo `SQLSTATE 40P01` cho một trong hai session; InnoDB có thể báo lỗi deadlock với mã nhà cung cấp **1213**. Transaction còn lại được giải phóng khỏi vòng chờ. Không giả định **T1** hay **T2** luôn là nạn nhân: lựa chọn phụ thuộc DBMS và tình huống.
+**Possible outcome:** PostgreSQL reports `SQLSTATE 40P01` to one of the two sessions; InnoDB may report a deadlock error with vendor code **1213**. The remaining transaction is freed from the wait cycle. Never assume **T1** or **T2** is always the victim: selection depends on the DBMS and situation.
 
-### Vì sao việc sắp thứ tự khóa giúp giảm deadlock?
+### Why Does Ordering Locks Reduce Deadlocks?
 
-Nếu mọi giao dịch **luôn khóa hàng 10 rồi hàng 20**, T2 có thể phải chờ T1 ở hàng 10, nhưng T2 chưa giữ khóa hàng 20 để khiến T1 quay lại chờ. Một vòng chờ kiểu trên sẽ không hình thành.
+If every transaction **always locks row 10 before row 20**, T2 may wait for T1 on row 10, but T2 does not already hold row 20 to make T1 wait in return. A wait cycle of that form will not arise.
 
-Tuy nhiên, thứ tự nhất quán chỉ **giảm** deadlock, không đảm bảo triệt tiêu hoàn toàn. DBMS còn có thể khóa index, khóa ngoại, hàng do trigger thay đổi hoặc tài nguyên khác. Các đường cập nhật phải được đánh giá cùng nhau.
+However, consistent ordering only **reduces** deadlocks; it does not guarantee eliminating them completely. A DBMS may also lock indexes, foreign keys, rows modified by triggers, or other resources. All update paths must be evaluated together.
 
-## 3. Serialization failure xuất hiện như thế nào?
+## 3. How Does a Serialization Failure Occur?
 
-Mức cô lập `SERIALIZABLE` yêu cầu kết quả của các giao dịch đồng thời phù hợp một thứ tự thực hiện **tuần tự** nào đó. DBMS có thể bảo đảm điều này bằng khóa, phát hiện phụ thuộc đọc/ghi, cơ chế MVCC/SSI hoặc các phương pháp khác.
+The `SERIALIZABLE` isolation level requires the outcome of concurrent transactions to match some **serial** execution order. A DBMS may enforce this using locks, read/write dependency tracking, MVCC/SSI mechanisms, or other methods.
 
-Một **serialization failure** xảy ra khi DBMS xác định giao dịch không thể được xác nhận mà vẫn thỏa ràng buộc cô lập cần thiết. Trong PostgreSQL, mã SQLSTATE thường gặp là **`40001`**. Lỗi có thể được phát hiện ở thao tác đọc, ghi, hoặc lúc gọi `commit()`.
+A **serialization failure** occurs when the DBMS determines a transaction cannot be confirmed while still satisfying the required isolation constraint. In PostgreSQL, the common SQLSTATE is **`40001`**. The error can be raised during a read, a write, or when calling `commit()`.
 
-### Ví dụ write skew: phải còn ít nhất một bác sĩ trực
+### Write Skew Example: At Least One Doctor Must Remain on Call
 
-Bảng minh họa:
+Sample table:
 
 ```sql
 CREATE TABLE on_call (
@@ -102,55 +102,55 @@ CREATE TABLE on_call (
 );
 ```
 
-Trong ca trực `shift_id = 7`, hai bác sĩ `101` và `202` đều đang trực. Quy tắc nghiệp vụ: **mỗi ca luôn có ít nhất một bác sĩ trực**.
+In shift `shift_id = 7`, two doctors `101` and `202` are both on call. Business rule: **each shift must always have at least one doctor on call**.
 
-Hai giao dịch đồng thời cùng làm:
+Two concurrent transactions both run:
 
 ```sql
 SELECT COUNT(*)
 FROM on_call
 WHERE shift_id = 7 AND is_on_call = TRUE;
 
--- Chỉ cho phép nghỉ khi kết quả đếm còn lớn hơn 1.
+-- Only allow going off call if the count is greater than 1.
 ```
 
-T1 thấy `2`, rồi cập nhật `doctor_id = 101` thành không trực. T2 cũng thấy `2`, rồi cập nhật `doctor_id = 202` thành không trực. Hai lệnh `UPDATE` ghi vào **hai hàng khác nhau**.
+T1 sees `2`, then updates `doctor_id = 101` to off call. T2 also sees `2`, then updates `doctor_id = 202` to off call. The two `UPDATE`s write to **two different rows**.
 
-| Bước | T1 | T2 |
+| Step | T1 | T2 |
 | --- | --- | --- |
-| 1 | Đếm bác sĩ đang trực → 2 | — |
-| 2 | — | Đếm bác sĩ đang trực → 2 |
-| 3 | Cho bác sĩ 101 nghỉ | — |
-| 4 | — | Cho bác sĩ 202 nghỉ |
-| 5 | Muốn commit | Muốn commit |
+| 1 | Counts on-call doctors → 2 | — |
+| 2 | — | Counts on-call doctors → 2 |
+| 3 | Takes doctor 101 off call | — |
+| 4 | — | Takes doctor 202 off call |
+| 5 | Attempts to commit | Attempts to commit |
 
-Nếu cả hai đều commit với snapshot cũ, ca trực có thể còn **0 bác sĩ**, vi phạm quy tắc. Không cần có vòng chờ khóa: mỗi bên cập nhật một hàng khác nhau.
+If both commit against their old snapshots, the shift is left with **0 doctors**, violating the rule. No lock wait cycle is required: each side updates a different row.
 
-Với cách triển khai `SERIALIZABLE` có phát hiện xung đột thích hợp (ví dụ PostgreSQL Serializable Snapshot Isolation), DBMS có thể **hủy một trong hai giao dịch** với `40001`. Giao dịch được thử lại sẽ đọc trạng thái mới (chỉ còn một bác sĩ trực) và từ chối yêu cầu nghỉ tiếp.
+With a `SERIALIZABLE` implementation having proper conflict detection (such as PostgreSQL Serializable Snapshot Isolation), the DBMS can **abort one of the two transactions** with `40001`. The retried transaction reads the fresh state (only one doctor left on call) and rejects the request to go off call.
 
 ```mermaid
 sequenceDiagram
-    participant T1 as T1: bác sĩ 101
-    participant DB as DBMS Serializable
-    participant T2 as T2: bác sĩ 202
+    participant T1 as T1: doctor 101
+    participant DB as Serializable DBMS
+    participant T2 as T2: doctor 202
     T1->>DB: SELECT COUNT → 2
     T2->>DB: SELECT COUNT → 2
-    T1->>DB: UPDATE 101 → nghỉ
-    T2->>DB: UPDATE 202 → nghỉ
+    T1->>DB: UPDATE 101 → off call
+    T2->>DB: UPDATE 202 → off call
     T1->>DB: COMMIT
-    DB-->>T1: Thành công (ví dụ)
+    DB-->>T1: Success (example)
     T2->>DB: COMMIT
-    DB-->>T2: 40001 serialization failure (ví dụ)
-    Note over T2,DB: Thử lại toàn giao dịch và đọc COUNT mới
+    DB-->>T2: 40001 serialization failure (example)
+    Note over T2,DB: Retry the full transaction and read fresh COUNT
 ```
 
-**Chú ý:** Đây là *một lịch minh họa*, không phải cam kết rằng mọi DBMS đều phát lỗi tại đúng bước `COMMIT` hoặc chọn T2 làm nạn nhân. Một hệ có thể phát hiện xung đột sớm hơn, khóa chặn trước, hoặc dùng cách điều phối khác.
+**Note:** This is *one illustrative schedule*, not a guarantee that every DBMS errors at `COMMIT` or chooses T2 as the victim. A system might detect conflicts earlier, block preemptively, or use another coordination method.
 
-Nếu dùng mức cô lập thấp hơn, ví dụ một số triển khai snapshot isolation, tình huống *write skew* có thể không bị ngăn chặn. Vì vậy, **đúng isolation là một phần của thiết kế invariant**, bên cạnh ràng buộc SQL và logic nghiệp vụ.
+At a lower isolation level, such as some snapshot isolation implementations, *write skew* may go unprevented. Thus, **proper isolation is part of invariant design**, alongside SQL constraints and business logic.
 
-## 4. Nhận diện lỗi khi làm việc với JDBC
+## 4. Identifying Errors When Working with JDBC
 
-Khi một lệnh SQL thất bại, JDBC thường ném `SQLException`, có thể kèm `SQLState`, mã lỗi riêng của DBMS, chuỗi ngoại lệ liên quan và lớp con của `SQLException`.
+When an SQL statement fails, JDBC normally throws `SQLException`, potentially carrying `SQLState`, a DBMS-specific vendor error code, a chained list of exceptions, and `SQLException` subclasses.
 
 ```java
 import java.sql.SQLException;
@@ -169,25 +169,25 @@ public static void logSqlFailure(SQLException error) {
 }
 ```
 
-Không ghi trực tiếp tham số nhạy cảm hay toàn bộ SQL chứa dữ liệu cá nhân vào log. Nên bổ sung tên thao tác, mã yêu cầu, số lần retry và thời lượng transaction để chẩn đoán.
+Do not log raw sensitive parameters or full SQL containing personal data. Include the operation name, request ID, retry attempt count, and transaction duration for diagnostics.
 
-### Bảng mã lỗi thường gặp
+### Common Error Code Table
 
-| Hệ quản trị / ngữ cảnh | Dấu hiệu tiêu biểu | Diễn giải |
+| DBMS / context | Typical indicator | Interpretation |
 | --- | --- | --- |
 | PostgreSQL | `SQLSTATE 40P01` | `deadlock_detected` |
 | PostgreSQL | `SQLSTATE 40001` | `serialization_failure` |
-| MySQL/InnoDB | Vendor code `1213`, thường SQLSTATE `40001` | Deadlock; engine có thể rollback giao dịch nạn nhân |
-| MySQL/InnoDB | Vendor code `1205`, thường SQLSTATE `HY000` | Lock wait timeout; khác deadlock |
-| SQLState lớp `40` | Các mã bắt đầu bằng `40` | Nhóm lỗi liên quan đến transaction rollback, **không đồng nghĩa mọi mã là deadlock** |
-| SQLState lớp `08` | Các mã bắt đầu bằng `08` | Lỗi kết nối; trạng thái commit có thể không rõ |
-| JDBC, không có exception | `executeUpdate() == 0` | Có thể là xung đột optimistic locking hoặc không có hàng phù hợp; **không phải deadlock** |
+| MySQL/InnoDB | Vendor code `1213`, usually SQLSTATE `40001` | Deadlock; engine may roll back victim transaction |
+| MySQL/InnoDB | Vendor code `1205`, usually SQLSTATE `HY000` | Lock wait timeout; distinct from deadlock |
+| SQLState class `40` | Codes starting with `40` | Transaction rollback error class; **not every code means deadlock** |
+| SQLState class `08` | Codes starting with `08` | Connection error; commit outcome may be unknown |
+| JDBC, no exception | `executeUpdate() == 0` | May be an optimistic locking conflict or no matching row; **not a deadlock** |
 
-**Không suy luận chỉ từ một mã độc lập với DBMS.** Ví dụ `40001` là serialization failure theo SQLSTATE, nhưng MySQL cũng thường gắn mã này với lỗi InnoDB deadlock (vendor code `1213`). Muốn phân biệt phục vụ giám sát hay hướng dẫn người dùng, phải kết hợp loại DBMS, SQLState và vendor code.
+**Do not infer from a single code independently of the DBMS.** For instance, `40001` means serialization failure in standard SQLSTATE, yet MySQL commonly uses it for InnoDB deadlocks (vendor code `1213`). To distinguish them for monitoring or user guidance, combine the DBMS type, SQLState, and vendor code.
 
-JDBC có các lớp như `SQLTransactionRollbackException` và `SQLTransientException`. Đây là tín hiệu hữu ích, nhưng cách driver ánh xạ từng lỗi có thể khác nhau. Đừng chỉ dựa vào `instanceof` rồi retry mọi trường hợp.
+JDBC provides classes like `SQLTransactionRollbackException` and `SQLTransientException`. These are useful hints, though drivers map specific errors differently. Do not rely solely on `instanceof` to retry every case.
 
-### Hàm phân loại mẫu cho hai DBMS cụ thể
+### Sample Classifier Function for Two Specific DBMSs
 
 ```java
 import java.sql.SQLException;
@@ -222,30 +222,30 @@ static ConflictKind classify(SQLException e, Dbms dbms) {
 }
 ```
 
-Đoạn mã trên chỉ minh họa ánh xạ **PostgreSQL và MySQL/InnoDB**. Trong ứng dụng thực tế cần thử với phiên bản driver/DBMS đang dùng, có thể duyệt `getNextException()` và định nghĩa chính sách cụ thể cho từng loại lỗi. Không phải mã nào thuộc `OTHER` cũng vĩnh viễn không retry được, nhưng chưa có bằng chứng thì không nên tự retry.
+The snippet above illustrates mapping only for **PostgreSQL and MySQL/InnoDB**. In real applications, verify against the active driver/DBMS version, optionally traverse `getNextException()`, and define explicit policies per error kind. Not every `OTHER` code is permanently unretryable, but you should not retry automatically without evidence.
 
-## 5. Phân biệt deadlock, lock wait timeout và xung đột nghiệp vụ
+## 5. Distinguishing Deadlocks, Lock Wait Timeouts, and Business Conflicts
 
-Ba tình huống sau thường bị nhầm:
+Three situations are frequently confused:
 
-### 5.1. Deadlock: có vòng chờ
+### 5.1. Deadlock: There Is a Wait Cycle
 
-T1 giữ khóa A và chờ B; T2 giữ khóa B và chờ A. DBMS phát hiện vòng chờ, hủy một giao dịch.
+T1 holds lock A and waits for B; T2 holds lock B and waits for A. The DBMS detects the cycle and aborts one transaction.
 
-### 5.2. Lock wait timeout: chờ quá lâu nhưng không nhất thiết có vòng chờ
+### 5.2. Lock Wait Timeout: Waiting Too Long Without Necessarily Having a Cycle
 
-T1 đang giữ khóa A để xử lý một giao dịch lâu. T2 chỉ chờ A, không giữ tài nguyên mà T1 cần. Sau thời gian giới hạn, DBMS báo **lock timeout**. Đây có thể chỉ là một quan hệ chờ một chiều:
+T1 holds lock A while running a long transaction. T2 merely waits for A and holds no resource T1 needs. After a time limit, the DBMS reports a **lock timeout**. This may be a one-way wait relationship:
 
 ```mermaid
 flowchart LR
-    T2["T2 đang chờ"] -->|"chờ khóa A"| T1["T1 đang giữ khóa A"]
+    T2["T2 waiting"] -->|"waiting for lock A"| T1["T1 holding lock A"]
 ```
 
-Không có cạnh quay lại nên **không đủ bằng chứng deadlock**.
+There is no edge pointing back, so **there is insufficient evidence of a deadlock**.
 
-Với MySQL/InnoDB, mặc định nhiều trường hợp lock wait timeout chỉ rollback **câu lệnh đang chờ**, còn deadlock thường khiến engine rollback **toàn giao dịch nạn nhân**. Cấu hình, engine và loại lỗi ảnh hưởng đến hành vi thực tế; không áp dụng máy móc cho mọi DBMS. Trong transaction nghiệp vụ nhiều bước, hướng an toàn vẫn là rollback toàn phần khi không biết rõ trạng thái.
+In MySQL/InnoDB, by default many lock wait timeouts roll back only the **waiting statement**, whereas a deadlock typically causes the engine to roll back the **entire victim transaction**. Configuration, engine, and error type affect actual behavior; do not apply one rule mechanically to every DBMS. In multi-step business transactions, the safe approach remains a full rollback whenever the state is unclear.
 
-### 5.3. Optimistic locking: không có hàng nào phù hợp
+### 5.3. Optimistic Locking: No Matching Row
 
 ```sql
 UPDATE customers
@@ -253,20 +253,20 @@ SET email = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Nếu `executeUpdate()` trả `0`, dữ liệu có thể đã được người khác sửa khiến `version` không còn khớp. Đây là **xung đột phiên bản do ứng dụng phát hiện**, không nhất thiết có deadlock hoặc serialization failure.
+If `executeUpdate()` returns `0`, the data may have been modified by someone else so `version` no longer matches. This is an **application-detected version conflict**, not necessarily a deadlock or serialization failure.
 
-Tùy nghiệp vụ, ứng dụng có thể trả lỗi xung đột cho người dùng, tải lại bản ghi, hoặc tự hòa giải dữ liệu. Không nên chạy retry lặp lại với cùng `expectedVersion` cũ vì vẫn sẽ thất bại.
+Depending on business logic, the application can return a conflict error to the user, reload the record, or merge changes. Never retry with the exact same stale `expectedVersion` because it will continue failing.
 
-## 6. Mức cô lập ảnh hưởng ra sao?
+## 6. How Does the Isolation Level Affect Behavior?
 
-JDBC dùng `Connection.setTransactionIsolation(...)` để yêu cầu mức cô lập; khả năng hỗ trợ và cách thực thi cụ thể phụ thuộc DBMS.
+JDBC uses `Connection.setTransactionIsolation(...)` to request an isolation level; support and specific implementation depend on the DBMS.
 
 ```java
 import java.sql.Connection;
 import java.sql.SQLException;
 
 static void configureIsolation(Connection conn) throws SQLException {
-    // Thiết lập trước khi chạy các câu SQL của transaction.
+    // Set before running the transaction's SQL statements.
     conn.setTransactionIsolation(
         Connection.TRANSACTION_SERIALIZABLE
     );
@@ -274,27 +274,27 @@ static void configureIsolation(Connection conn) throws SQLException {
 }
 ```
 
-Các mức cô lập chuẩn thường được nêu dưới đây:
+Standard isolation levels are summarized below:
 
-| Mức cô lập JDBC | Ý nghĩa thực hành | Liên hệ lỗi đồng thời |
+| JDBC Isolation Level | Practical meaning | Relation to concurrency errors |
 | --- | --- | --- |
-| `TRANSACTION_READ_UNCOMMITTED` | Có thể cho phép đọc dữ liệu chưa commit tùy DBMS | Không ngăn deadlock; hỗ trợ thực tế khác nhau |
-| `TRANSACTION_READ_COMMITTED` | Tránh dirty read theo mô hình chuẩn | Deadlock vẫn có thể xảy ra; một số bất biến đa hàng chưa được bảo vệ |
-| `TRANSACTION_REPEATABLE_READ` | Hạn chế biến động khi đọc lại theo định nghĩa/triển khai DBMS | Không đồng nghĩa mọi lịch đều serializable; có thể còn anomaly tùy hệ |
-| `TRANSACTION_SERIALIZABLE` | Yêu cầu kết quả tương đương thực thi tuần tự | DBMS có thể dùng khóa, phát hiện xung đột và hủy transaction bằng serialization failure |
+| `TRANSACTION_READ_UNCOMMITTED` | May allow reading uncommitted data depending on DBMS | Does not prevent deadlocks; actual support varies |
+| `TRANSACTION_READ_COMMITTED` | Avoids dirty reads under standard model | Deadlocks can still occur; some multi-row invariants are unprotected |
+| `TRANSACTION_REPEATABLE_READ` | Limits fluctuations on re-reads per DBMS definition/implementation | Not equivalent to serializability; anomalies may remain depending on engine |
+| `TRANSACTION_SERIALIZABLE` | Requires results equivalent to serial execution | DBMS may lock, detect conflicts, and abort transactions with serialization failure |
 
-Không được suy đoán rằng gọi `setTransactionIsolation(SERIALIZABLE)` khiến **mọi thao tác chạy tuần tự theo thời gian thực**. DBMS vẫn có thể cho nhiều transaction chạy song song và hủy một transaction nếu lịch không thể thỏa điều kiện.
+Do not assume calling `setTransactionIsolation(SERIALIZABLE)` causes **all operations to execute sequentially in real time**. The DBMS can still run multiple transactions in parallel and abort one if the schedule fails serializability rules.
 
-**Thực hành an toàn:**
+**Safe practices:**
 
-- Thiết lập isolation **trước khi bắt đầu** câu SQL của transaction; thay đổi isolation giữa transaction có thể bị cấm hoặc phụ thuộc driver/DBMS.
-- Đọc lại bằng `getTransactionIsolation()` khi cần kiểm chứng trạng thái connection được pool cấp.
-- Tránh giữ mức `SERIALIZABLE` cho mọi thao tác nếu ứng dụng không cần, vì có thể tăng khóa/chờ hoặc tỷ lệ retry tùy DBMS và tải.
-- Không hạ isolation chỉ để làm mất thông báo lỗi; hãy đánh giá xem quy tắc nghiệp vụ có còn được bảo vệ không.
+- Set isolation **before starting** the transaction's SQL statements; changing isolation mid-transaction may be forbidden or driver/DBMS-dependent.
+- Re-read with `getTransactionIsolation()` when verifying the state of a connection provided by a pool.
+- Avoid keeping `SERIALIZABLE` for every operation if unnecessary, as it can increase locking/waiting or retry rates depending on DBMS and workload.
+- Do not lower isolation merely to silence error messages; evaluate whether business rules remain protected.
 
-## 7. Phòng deadlock bằng thứ tự lấy khóa nhất quán
+## 7. Preventing Deadlocks with Consistent Lock Ordering
 
-Với hai hàng tài khoản, ứng dụng có thể chủ động khóa theo **ID tăng dần** trước khi ghi. Ví dụ dưới dùng câu `SELECT ... FOR UPDATE`, được PostgreSQL và MySQL/InnoDB hỗ trợ; cú pháp/cách khóa ở hệ quản trị khác cần điều chỉnh.
+For two account rows, the application can proactively lock in **ascending ID order** before writing. The example below uses `SELECT ... FOR UPDATE`, supported by PostgreSQL and MySQL/InnoDB; locking syntax/methods in other DBMSs must be adjusted.
 
 ```java
 import java.sql.Connection;
@@ -305,17 +305,17 @@ import java.sql.SQLException;
 public final class AccountLocking {
     private AccountLocking() {}
 
-    // Chỉ dùng trong transaction đã bật manual commit.
+    // Use only inside a transaction with manual commit enabled.
     public static void lockBothInIdOrder(
         Connection conn, long accountA, long accountB
     ) throws SQLException {
         if (conn.getAutoCommit()) {
             throw new SQLException(
-                "Cần transaction thủ công trước khi khóa nhiều hàng"
+                "Manual transaction required before locking multiple rows"
             );
         }
         if (accountA == accountB) {
-            throw new IllegalArgumentException("Hai tài khoản phải khác nhau");
+            throw new IllegalArgumentException("Both accounts must be distinct");
         }
 
         long first = Math.min(accountA, accountB);
@@ -323,27 +323,27 @@ public final class AccountLocking {
 
         String sql = "SELECT id FROM accounts WHERE id = ? FOR UPDATE";
 
-        // Khóa từng hàng theo thứ tự do ứng dụng quyết định.
+        // Lock each row in the order determined by the application.
         for (long id : new long[] { first, second }) {
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setLong(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
-                        throw new SQLException("Không tìm thấy account: " + id);
+                        throw new SQLException("Account not found: " + id);
                     }
                 }
             }
         }
 
-        // Sau khi cả hai khóa đã có, caller cập nhật số dư
-        // trên CHÍNH conn này, rồi commit/rollback toàn transaction.
+        // Once both locks are held, the caller updates balances
+        // on THIS SAME conn, then commits/rolls back the entire transaction.
     }
 }
 ```
 
-So với truy vấn lấy nhiều hàng có `ORDER BY`, việc khóa hai hàng **bằng hai truy vấn theo thứ tự cố định** giúp ý định khóa trước/sau rõ ràng hơn, tránh giả định DBMS luôn lấy khóa theo thứ tự sắp xếp của kết quả truy vấn.
+Compared to a multi-row query with `ORDER BY`, locking two rows **via two separate queries in a fixed order** makes lock acquisition intent explicit and avoids assuming the DBMS always acquires locks in result-set sort order.
 
-Mẫu code cần được gọi từ service sở hữu transaction, chẳng hạn:
+The pattern should be invoked from the transaction-owning service, for example:
 
 ```java
 conn.setAutoCommit(false);
@@ -362,40 +362,40 @@ try {
 }
 ```
 
-Đoạn gọi trên minh họa trình tự và giả định `conn` do tầng ngoài cấp, chịu trách nhiệm khôi phục trạng thái và đóng/trả kết nối sau khi giao dịch kết thúc. `debitAccount` và `creditAccount` là các thao tác JDBC nghiệp vụ, phải dùng cùng `conn` và kiểm tra số hàng cập nhật. Trong mã thật, cần kiểm tra số tiền hợp lệ, tính toán tràn số, ràng buộc số dư và các quy tắc nghiệp vụ khác.
+The caller snippet illustrates sequence and assumes `conn` is supplied by an outer layer responsible for restoring state and closing/returning the connection after the transaction ends. `debitAccount` and `creditAccount` are business JDBC operations that must share `conn` and check updated row counts. Production code must also validate amounts, overflow, balance constraints, and other business rules.
 
-### Nguyên tắc hỗ trợ giảm deadlock
+### Principles for Reducing Deadlocks
 
-- **Thống nhất thứ tự truy cập bảng và hàng** giữa các luồng nghiệp vụ có cùng tập dữ liệu.
-- **Transaction ngắn:** chỉ thực hiện SQL cần thiết; không chờ tương tác người dùng hoặc gọi HTTP chậm khi đang giữ khóa.
-- **Index đúng điều kiện `WHERE`/JOIN:** tránh khóa/đọc phạm vi lớn ngoài ý muốn; cơ chế khóa thực tế phụ thuộc query plan.
-- **Giảm tranh chấp:** không dồn mọi cập nhật vào một hàng tổng đếm nóng nếu có phương án thiết kế khác.
-- **Truy cập nhất quán:** dùng `PreparedStatement` tham số hóa, kiểm tra số hàng cập nhật và có ranh giới transaction rõ ràng.
-- **Vẫn phải xử lý deadlock:** tối ưu thứ tự khóa làm giảm xác suất, không xóa bỏ nhu cầu retry có kiểm soát.
+- **Standardize table and row access ordering** across business flows touching the same datasets.
+- **Keep transactions short:** run only necessary SQL; do not wait on user interaction or slow HTTP calls while holding locks.
+- **Index `WHERE`/JOIN conditions properly:** avoid scanning/locking overly broad ranges; actual locking depends on query plans.
+- **Reduce contention:** avoid funneling every update onto a single hot summary counter row if another design works.
+- **Consistent access:** use parameterized `PreparedStatement`, check updated row counts, and maintain clear transaction boundaries.
+- **Still handle deadlocks:** optimizing lock order reduces probability, not the need for controlled retries.
 
-## 8. Retry đúng: thực thi lại toàn bộ transaction
+## 8. Proper Retry: Re-Executing the Entire Transaction
 
-Sau deadlock hoặc serialization failure, **công việc trong transaction bị hủy phải được thực hiện lại từ đầu**: đọc dữ liệu mới, tính toán lại quyết định và áp dụng lại các thay đổi theo nghiệp vụ.
+After a deadlock or serialization failure, **work inside the aborted transaction must be re-executed from the beginning**: read fresh data, recompute decisions, and re-apply changes per business rules.
 
-Ví dụ không đúng:
+Incorrect example:
 
 ```java
-// Sai ý đồ: sau serialization failure ở bước ghi,
-// chỉ gọi lại UPDATE cuối cùng trên transaction cũ.
+// Wrong intent: after a serialization failure at write time,
+// only re-running the final UPDATE on the old transaction.
 updateFinalRow(conn);
 ```
 
-Lý do:
+Reasons:
 
-1. Transaction cũ có thể đã bị DBMS tự rollback hoặc đang ở trạng thái lỗi.
-2. Kết quả `SELECT` trước đó có thể đã cũ; ví dụ số bác sĩ đang trực đã đổi.
-3. Cần tạo **connection/transaction mới** cho lượt thử tiếp theo; không nên giữ lại những giả định về snapshot và khóa cũ.
-4. Nếu đã có side effect ngoài DB (gửi email, thanh toán), retry có thể gây thực hiện lặp.
-5. Lỗi khi `commit()` do mất kết nối có thể khiến kết quả **chưa rõ**; không retry mù quáng.
+1. The old transaction may already have been automatically rolled back by the DBMS or be in an errored state.
+2. Earlier `SELECT` results may be stale; for example, the count of on-call doctors has changed.
+3. A **new connection/transaction** must be used for the next attempt; never keep assumptions from an old snapshot and locks.
+4. If external side effects occurred (sending email, payment), retrying can cause duplicate execution.
+5. Errors during `commit()` from connection loss can leave outcomes **unknown**; do not retry blindly.
 
-### Khung retry có giới hạn cho PostgreSQL
+### Bounded Retry Wrapper for PostgreSQL
 
-Đây là mã minh họa cách phân loại **hai SQLState của PostgreSQL**: `40P01` và `40001`. Chỉ dùng cùng chính sách nếu đã xác minh hành vi của DBMS/driver hiện tại. Đơn vị `work` phải chứa **toàn bộ công việc truy vấn và cập nhật nghiệp vụ**, không được thực hiện side effect bên ngoài CSDL.
+This snippet illustrates classifying **two PostgreSQL SQLStates**: `40P01` and `40001`. Use the same policy only after verifying the current DBMS/driver behavior. The `work` unit must contain **all business query and update work**, with no side effects outside the database.
 
 ```java
 import javax.sql.DataSource;
@@ -420,19 +420,19 @@ public final class PgTransactionRetry {
     public <T> T execute(SqlWork<T> work) throws SQLException {
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             if (attempt > 1) {
-                // Backoff đơn giản. Sản phẩm thực tế nên thêm jitter.
+                // Simple backoff. Production code should add jitter.
                 try {
                     Thread.sleep(50L * attempt);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw new SQLException(
-                        "Đã hủy thao tác khi đang đợi retry",
+                        "Operation cancelled while waiting to retry",
                         interrupted
                     );
                 }
             }
 
-            // Lấy connection mới cho MỖI attempt.
+            // Obtain a fresh connection for EACH attempt.
             try (Connection conn = dataSource.getConnection()) {
                 boolean originalAutoCommit = conn.getAutoCommit();
                 conn.setAutoCommit(false);
@@ -460,12 +460,12 @@ public final class PgTransactionRetry {
                             && rollbackSucceeded
                             && isPgRetryable(sqlError)
                             && attempt < MAX_ATTEMPTS) {
-                        continue; // Chỉ sau rollback thành công.
+                        continue; // Only after successful rollback.
                     }
                     throw error;
                 } finally {
-                    // Không chuyển sang autoCommit=true nếu rollback lỗi:
-                    // điều này có nguy cơ commit phần transaction còn treo.
+                    // Do not switch to autoCommit=true if rollback failed:
+                    // that risks committing a dangling transaction.
                     if (transactionEnded) {
                         try {
                             conn.setAutoCommit(originalAutoCommit);
@@ -473,10 +473,10 @@ public final class PgTransactionRetry {
                             if (failure != null) {
                                 failure.addSuppressed(restoreError);
                             } else {
-                                // Giao dịch đã commit thành công.
-                                // Không được coi lỗi cleanup là lý do retry.
+                                // Transaction already committed successfully.
+                                // Cleanup errors must not trigger a retry.
                                 throw new SQLException(
-                                    "Commit đã thành công; lỗi khôi phục connection",
+                                    "Commit succeeded; error restoring connection",
                                     "HY000",
                                     restoreError
                                 );
@@ -486,27 +486,27 @@ public final class PgTransactionRetry {
                 }
             }
         }
-        throw new IllegalStateException("Không thể đến đây");
+        throw new IllegalStateException("Unreachable");
     }
 
     private static boolean isPgRetryable(SQLException error) {
-        // Mã PostgreSQL; không dùng cho mọi DBMS.
+        // PostgreSQL codes; do not use for every DBMS.
         String state = error.getSQLState();
         return "40P01".equals(state) || "40001".equals(state);
     }
 }
 ```
 
-**Đọc kỹ giới hạn của mã:**
+**Read the code's limitations carefully:**
 
-- Cùng **`work` được gọi lại từ đầu** ở mỗi attempt; bên trong phải đọc lại trạng thái hiện tại, kiểm tra điều kiện nghiệp vụ và cập nhật trên connection vừa nhận.
-- Mỗi attempt có transaction riêng. Khi driver báo `40P01` hoặc `40001`, mã vẫn yêu cầu `rollback()` thành công trước khi lặp. Nếu rollback hỏng, không tiếp tục retry tự động.
-- Nếu `commit()` trả lỗi kết nối (`SQLState` thuộc lớp `08` hoặc lỗi không biết rõ), mã **không** retry; phải đối soát trạng thái thực tế.
-- Lỗi khi khôi phục connection **sau một commit thành công** được thông báo riêng, và không được xử lý như deadlock/serialization failure để tránh chạy trùng nghiệp vụ.
-- Đây là ví dụ cho **PostgreSQL**, không tự phân loại MySQL vendor code `1213`. Thời gian chờ `50L * attempt` đơn giản để dễ đọc; khi chạy tải cao nên dùng exponential backoff có jitter, giới hạn thời gian tổng và theo dõi số lượt retry.
-- `DataSource`/pool phải được cấu hình quản lý kết nối lỗi và khôi phục trạng thái phù hợp. Nếu `rollback()` thất bại, không ép `autoCommit = true` trước khi trả kết nối.
+- The same **`work` is invoked from the start** on each attempt; inside it must re-read current state, re-check business rules, and update on the freshly obtained connection.
+- Each attempt has its own transaction. When the driver reports `40P01` or `40001`, the code still requires `rollback()` to succeed before looping. If rollback fails, do not keep retrying automatically.
+- If `commit()` returns a connection error (`SQLState` class `08` or unknown failure), the code **does not** retry; actual state must be reconciled.
+- Errors restoring connection state **after a successful commit** are reported separately and not treated as deadlocks/serialization failures to avoid duplicating business execution.
+- This example targets **PostgreSQL** and does not classify MySQL vendor code `1213`. The `50L * attempt` wait is kept simple for readability; under high load use exponential backoff with jitter, total timeout caps, and retry metrics.
+- The `DataSource`/pool must be configured to evict broken connections and reset state properly. If `rollback()` fails, never force `autoCommit = true` before returning the connection.
 
-Ví dụ cách gọi:
+Example usage:
 
 ```java
 PgTransactionRetry executor = new PgTransactionRetry(dataSource);
@@ -515,7 +515,7 @@ executor.execute(conn -> {
     int active = countOnCallDoctors(conn, shiftId);
     if (active <= 1) {
         throw new IllegalStateException(
-            "Ca trực phải còn ít nhất một bác sĩ"
+            "Shift must keep at least one doctor"
         );
     }
     setDoctorOffCall(conn, shiftId, doctorId);
@@ -523,43 +523,43 @@ executor.execute(conn -> {
 });
 ```
 
-`countOnCallDoctors` và `setDoctorOffCall` đại diện cho hai thao tác JDBC dùng `PreparedStatement` trên **cùng `conn`**. Để xử lý tình huống write skew nêu trên, transaction phải chạy ở mức isolation bảo đảm serializability; hãy thiết lập `TRANSACTION_SERIALIZABLE` theo cấu hình connection **trước khi bắt đầu thao tác của từng attempt**, đồng thời xét ràng buộc và hành vi của DBMS.
+`countOnCallDoctors` and `setDoctorOffCall` represent two JDBC operations using `PreparedStatement` on the **same `conn`**. To handle the write skew scenario above, the transaction must run at an isolation level ensuring serializability; configure `TRANSACTION_SERIALIZABLE` on the connection **before starting each attempt's work**, while considering DBMS constraints and behavior.
 
-### Các tiêu chí cần đạt trước khi retry
+### Criteria Required Before Retrying
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the answer is "no" |
 | --- | --- |
-| Lỗi đã được xác định là transient và được phép retry trên DBMS này? | Trả lỗi thay vì retry |
-| Transaction cũ chắc chắn không commit? | Đối soát, dùng idempotency key; không chạy lại bừa |
-| Đã rollback hoặc DBMS chắc chắn đã hủy transaction? | Không tái sử dụng trạng thái cũ |
-| Có thể chạy lại **toàn bộ** quyết định trên dữ liệu mới? | Thiết kế lại transaction |
-| Mọi side effect đã được bảo vệ chống lặp? | Cần outbox/idempotency hoặc bù trừ |
-| Có giới hạn lượt thử, thời gian và backoff? | Tránh vòng retry vô hạn và retry storm |
+| Is the error confirmed transient and retryable on this DBMS? | Return the error instead of retrying |
+| Is it certain the old transaction did not commit? | Reconcile, use an idempotency key; do not blindly re-run |
+| Has it rolled back or did the DBMS definitely abort the transaction? | Do not reuse old state |
+| Can the **entire** decision be re-run on fresh data? | Redesign the transaction |
+| Are all side effects protected against duplication? | Require outbox/idempotency or compensation |
+| Are retry count, total time, and backoff bounded? | Avoid infinite retry loops and retry storms |
 
-Một số lỗi vi phạm unique, lỗi cú pháp, trường dữ liệu không hợp lệ hoặc lỗi quyền truy cập **không tự trở nên đúng** sau retry. Với xung đột optimistic locking, nghiệp vụ thường phải tải lại dữ liệu, hỏi người dùng hoặc áp dụng quy tắc hợp nhất thay vì lặp cùng bản ghi cũ.
+Errors such as unique constraint violations, syntax errors, invalid fields, or permission errors **do not fix themselves** on retry. With optimistic locking conflicts, business logic typically reloads data, prompts the user, or merges changes rather than re-submitting the stale record.
 
-## 9. Chẩn đoán deadlock và lỗi tuần tự hóa trong môi trường thực tế
+## 9. Diagnosing Deadlocks and Serialization Failures in Production
 
-Chỉ dựa vào thông báo lỗi không đủ để biết vì sao tải tăng đột ngột hoặc hai transaction tranh chấp nhau. Cần kết hợp thông tin từ ứng dụng và DBMS.
+Error messages alone are insufficient to understand why load spiked or why two transactions contended. Combine information from both the application and the DBMS.
 
-### Quan sát từ ứng dụng JDBC
+### Observing from the JDBC Application
 
-Nên ghi nhận:
+Record:
 
-- Tên **đơn vị nghiệp vụ** (ví dụ `transferFunds`, `reserveSeat`), mã yêu cầu/correlation ID.
-- DBMS, `SQLState`, vendor code, tên loại `SQLException` và chuỗi `getNextException()`.
-- Số attempt, số transaction đã rollback, thời lượng transaction, thời gian chờ và tỷ lệ retry hết giới hạn.
-- Isolation level tại đầu transaction, có savepoint hay không và bước nào trong workflow gặp lỗi.
-- Thống kê theo nhóm lỗi: deadlock, serialization, lock timeout, lỗi kết nối/commit chưa rõ outcome.
+- **Business unit name** (e.g. `transferFunds`, `reserveSeat`) and request/correlation ID.
+- DBMS, `SQLState`, vendor code, `SQLException` subclass name, and the `getNextException()` chain.
+- Attempt count, rolled-back transactions, transaction duration, wait time, and retry-exhaustion rate.
+- Isolation level at transaction start, whether savepoints exist, and which workflow step failed.
+- Metrics grouped by error kind: deadlock, serialization, lock timeout, and connection/unknown-commit errors.
 
-Nên **không** log nguyên văn chuỗi SQL có giá trị nhạy cảm hoặc bản ghi cá nhân. Khi truy vết SQL, ưu tiên tên truy vấn được định danh và tham số đã được lọc thông tin.
+Do **not** log verbatim SQL strings containing sensitive values or personal records. When tracing SQL, prefer named query identifiers and scrubbed parameters.
 
-### Quan sát từ PostgreSQL
+### Observing from PostgreSQL
 
-Các công cụ có thể dùng khi có quyền phù hợp:
+Tools available with appropriate privileges:
 
 ```sql
--- Xem session đang chờ tài nguyên và session đang chặn.
+-- Inspect sessions waiting on resources and blocking sessions.
 SELECT pid,
        state,
        wait_event_type,
@@ -569,93 +569,93 @@ FROM pg_stat_activity
 WHERE datname = current_database();
 ```
 
-Những dấu hiệu như `wait_event_type = 'Lock'` cho biết session đang chờ khóa. **Một quan hệ blocking đơn lẻ không chứng minh deadlock**; cần xác định vòng chờ hoặc xem báo cáo deadlock trong log server. Tùy cấu hình, PostgreSQL có thể ghi thông tin deadlock và chi tiết transaction vào log.
+Indicators such as `wait_event_type = 'Lock'` show a session is waiting for a lock. **A single blocking relationship does not prove a deadlock**; you must identify a wait cycle or check deadlock reports in the server log. Depending on configuration, PostgreSQL logs deadlock details and involved transactions.
 
-### Quan sát từ MySQL/InnoDB
+### Observing from MySQL/InnoDB
 
 ```sql
 SHOW ENGINE INNODB STATUS;
 ```
 
-Phần deadlock gần nhất trong kết quả thường giúp nhận diện các transaction, khóa đang giữ/chờ và giao dịch bị chọn hủy. Ở các phiên bản hỗ trợ, `performance_schema.data_locks` và `performance_schema.data_lock_waits` có thể giúp quan sát tình trạng khóa hiện tại. Quyền truy cập và độ đầy đủ của dữ liệu phụ thuộc cấu hình.
+The latest detected deadlock section usually helps identify the transactions, held/awaited locks, and chosen victim. In supported versions, `performance_schema.data_locks` and `performance_schema.data_lock_waits` help inspect live lock state. Privileges and data completeness depend on configuration.
 
-### Phân tích theo chuỗi nguyên nhân
+### Root-Cause Chain Analysis
 
-Ví dụ một endpoint chuyển tiền bị deadlock thường xuyên:
+Suppose a funds-transfer endpoint deadlocks frequently:
 
-1. Xác định hai hoặc nhiều lệnh SQL cụ thể từ log và định danh transaction.
-2. Kiểm tra tập hàng/bảng chúng truy cập và **thứ tự** truy cập.
-3. Kiểm tra index, khóa ngoại và trigger có làm tăng phạm vi khóa không.
-4. Kiểm tra thời gian giữ transaction, có gọi hệ thống ngoài hoặc thao tác không liên quan trong lúc giữ khóa không.
-5. Đồng thời xác minh cơ chế rollback/retry có giữ nguyên bất biến nghiệp vụ và không tạo giao dịch trùng không.
+1. Identify the two or more specific SQL statements from logs and transaction IDs.
+2. Check the sets of rows/tables they access and the **order** of access.
+3. Check whether indexes, foreign keys, and triggers expand lock scopes.
+4. Check transaction hold times and whether external systems or unrelated work run while locks are held.
+5. Also verify that rollback/retry preserves business invariants and creates no duplicate transactions.
 
-Với serialization failure, bổ sung phân tích **tập dữ liệu đã đọc trước khi ra quyết định**, predicate đọc, điều kiện cập nhật và quy tắc nghiệp vụ mà isolation phải bảo vệ. Không chỉ nhìn các hàng được `UPDATE`; các giá trị đã `SELECT` cũng có thể tạo phụ thuộc gây lỗi.
+For serialization failures, also analyze **all data read before making the decision**, read predicates, update conditions, and the business rule that isolation must protect. Look beyond `UPDATE`d rows; values read by `SELECT` can also create dependencies causing failures.
 
-## 10. Các lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-### 10.1. Chỉ retry câu SQL bị lỗi
+### 10.1. Retrying Only the Failed SQL Statement
 
-Nếu cả transaction vừa bị hủy, các truy vấn và phép tính trước đó không còn giá trị. Phải **chạy lại toàn bộ transaction** khi chính sách cho phép.
+If the entire transaction was aborted, prior queries and computations are no longer valid. You must **re-run the whole transaction** when policy permits.
 
-### 10.2. Tiếp tục sử dụng connection đang trong transaction thất bại
+### 10.2. Continuing to Use a Connection in a Failed Transaction
 
-PostgreSQL có thể đánh dấu giao dịch đang *aborted* sau `40P01` hoặc `40001`; các câu tiếp theo không thể cứ thực thi bình thường. Hãy rollback/đóng transaction cũ, và thiết lập transaction mới phù hợp.
+PostgreSQL may mark a transaction as *aborted* after `40P01` or `40001`; subsequent statements cannot execute normally. Roll back/close the old transaction and establish a clean new transaction.
 
-### 10.3. Retry khi không biết `commit()` đã thành công chưa
+### 10.3. Retrying Without Knowing Whether `commit()` Succeeded
 
-Nếu mất kết nối đúng lúc commit, DBMS có thể đã commit nhưng phản hồi thất lạc. Retry vô điều kiện có thể trừ tiền hoặc tạo đơn hàng lần hai. Cần khóa idempotency, ràng buộc unique và quy trình đối soát.
+If the connection drops right at commit, the DBMS may have committed while the response was lost. Unconditional retries can charge money or create orders twice. Require idempotency keys, unique constraints, and reconciliation workflows.
 
-### 10.4. Coi mọi lần `executeUpdate() == 0` là deadlock
+### 10.4. Treating Every `executeUpdate() == 0` as a Deadlock
 
-Không có exception nghĩa là không có cơ sở để gắn nhãn deadlock. Hãy xem điều kiện `WHERE`, xung đột phiên bản hoặc lỗi nghiệp vụ.
+Without an exception, there is no basis to label it a deadlock. Inspect `WHERE` predicates, version conflicts, or business rules.
 
-### 10.5. Dùng isolation thấp để làm giảm lỗi mà không kiểm tra tính đúng
+### 10.5. Lowering Isolation to Reduce Errors Without Verifying Correctness
 
-Nếu ứng dụng cần đảm bảo mỗi ca còn người trực, hạ isolation từ `SERIALIZABLE` có thể khiến hai yêu cầu cùng thành công nhưng phá vỡ invariant. Chọn thiết kế và ràng buộc đúng trước khi tối ưu tỷ lệ retry.
+If the application must ensure each shift keeps an on-call doctor, lowering isolation from `SERIALIZABLE` may let both requests succeed while breaking the invariant. Fix design and constraints before tuning retry rates.
 
-### 10.6. Giữ transaction khi chờ HTTP, người dùng hoặc tác vụ chậm
+### 10.6. Holding Transactions While Waiting on HTTP, Users, or Slow Tasks
 
-Transaction quá lâu kéo dài thời gian giữ khóa/snapshot và tăng xác suất chờ, deadlock, timeout hoặc serialization failure. Thu ngắn phần công việc cần tính nguyên tử.
+Long transactions extend lock/snapshot lifetimes and increase wait, deadlock, timeout, or serialization failure probabilities. Shrink the atomic portion of work.
 
-### 10.7. Nghĩ rằng một thứ tự khóa chuẩn loại bỏ mọi bế tắc
+### 10.7. Assuming One Standard Lock Order Eliminates All Deadlocks
 
-Các trigger, khóa ngoại, các index và tuyến truy cập khác có thể lấy thêm khóa ngoài dự tính. Cần log và theo dõi lỗi trên tải thực tế, kể cả khi đã sắp thứ tự hàng.
+Triggers, foreign keys, indexes, and other access paths can acquire additional unexpected locks. Log and monitor errors under real workloads even after ordering rows.
 
-## 11. Bài tập tình huống
+## 11. Case-Study Exercises
 
-**Tình huống A.** T1 khóa hàng 1, T2 khóa hàng 2, T1 chờ hàng 2, T2 chờ hàng 1. Đây là loại lỗi nào và phương án giảm thiểu?
+**Scenario A.** T1 locks row 1, T2 locks row 2, T1 waits for row 2, T2 waits for row 1. What kind of error is this and how do you mitigate it?
 
-**Đáp án:** Deadlock vì có vòng chờ. Thống nhất thứ tự khóa giữa các transaction (ví dụ ID tăng dần), giảm thời gian giữ khóa và xử lý retry khi DBMS hủy một giao dịch.
+**Answer:** Deadlock due to a wait cycle. Standardize lock ordering across transactions (e.g., ascending ID), shorten lock hold times, and handle retries when the DBMS aborts a transaction.
 
-**Tình huống B.** Hai giao dịch `SERIALIZABLE` cùng đọc số bác sĩ trực rồi sửa hai hàng khác nhau. Một giao dịch nhận PostgreSQL `40001` khi `commit()`. Có chắc đây là deadlock?
+**Scenario B.** Two `SERIALIZABLE` transactions both read the count of on-call doctors and update two different rows. One receives PostgreSQL `40001` on `commit()`. Is this definitely a deadlock?
 
-**Đáp án:** Không. `40001` là serialization failure. Lỗi có thể xuất hiện do phụ thuộc đọc/ghi không thể tuần tự hóa, dù không có vòng chờ khóa. Phải thực hiện lại toàn bộ transaction với dữ liệu mới nếu đủ điều kiện retry.
+**Answer:** No. `40001` is a serialization failure. It can arise from non-serializable read/write dependencies even with no lock wait cycle. Re-execute the entire transaction with fresh data if eligible for retry.
 
-**Tình huống C.** MySQL/InnoDB trả vendor code `1213`, SQLSTATE `40001`. Có nên chỉ dựa vào `40001` để gắn nhãn “lỗi serialization” cho báo cáo?
+**Scenario C.** MySQL/InnoDB returns vendor code `1213`, SQLSTATE `40001`. Should reporting rely solely on `40001` to label it a "serialization error"?
 
-**Đáp án:** Không. Trên MySQL, `1213` thường là deadlock. Kết hợp vendor code và tài liệu driver/DBMS.
+**Answer:** No. On MySQL, `1213` is typically a deadlock. Combine vendor code with driver/DBMS documentation.
 
-**Tình huống D.** T2 đợi T1 giữ một hàng quá lâu và nhận lock wait timeout. Không quan sát thấy cạnh chờ từ T1 sang T2. Có chứng minh được deadlock không?
+**Scenario D.** T2 waits for T1 holding a row too long and receives a lock wait timeout. No wait edge from T1 to T2 is observed. Does this prove a deadlock?
 
-**Đáp án:** Không. Có thể chỉ là chờ khóa một chiều quá hạn. Cần phân biệt timeout với deadlock và xác minh trạng thái transaction sau lỗi theo DBMS.
+**Answer:** No. It may simply be a one-way lock wait timing out. Distinguish timeouts from deadlocks and check post-error transaction state per DBMS.
 
-**Tình huống E.** Lần đầu transaction SERIALIZABLE bị hủy sau khi đọc dữ liệu. Ở lần retry, có nên dùng lại giá trị `COUNT(*)` trước đó không?
+**Scenario E.** The first attempt of a SERIALIZABLE transaction aborts after reading data. On retry, should you reuse the earlier `COUNT(*)` value?
 
-**Đáp án:** Không. Lượt thử mới phải đọc lại dữ liệu và tính toán lại điều kiện nghiệp vụ để quyết định có được ghi hay không.
+**Answer:** No. The new attempt must re-read data and recompute business conditions to decide whether writing is allowed.
 
-**Tình huống F.** Lỗi mạng đến đúng lúc `commit()` khiến ứng dụng không biết DBMS đã commit chưa. Có nên tự retry chuyển tiền ngay?
+**Scenario F.** A network error hits right at `commit()`, leaving the application unsure if the DBMS committed. Should it immediately retry the money transfer?
 
-**Đáp án:** Không. Phải đối soát trạng thái và dùng cơ chế chống lặp như idempotency key/unique transaction ID. Retry mù có thể chuyển tiền hai lần.
+**Answer:** No. Reconcile state and use duplicate-prevention mechanisms like idempotency keys/unique transaction IDs. Blind retries risk transferring money twice.
 
-**Tình huống G.** Bạn đã sắp thứ tự khóa, nhưng vẫn ghi nhận deadlock khi một trigger cập nhật bảng khác. Điều đó có mâu thuẫn với nguyên tắc khóa nhất quán?
+**Scenario G.** You ordered locks, yet still observe deadlocks when a trigger updates another table. Does that contradict consistent lock ordering?
 
-**Đáp án:** Không. Nguyên tắc cần áp dụng cho **mọi đường lấy khóa**, kể cả index, trigger, khóa ngoại và các thao tác phụ; thứ tự trên hai hàng chính chưa chắc bao phủ toàn bộ khóa của transaction.
+**Answer:** No. The principle must cover **every lock-acquisition path**, including indexes, triggers, foreign keys, and secondary operations; ordering just two main rows does not cover every lock in a transaction.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Deadlock** là vòng chờ khóa giữa các transaction; **serialization failure** là lịch thực thi không thể được xác nhận theo yêu cầu tuần tự hóa. Hai lỗi **có thể liên quan nhưng không đồng nghĩa**.
-- **Phân loại bằng DBMS + SQLState + vendor code**: PostgreSQL thường dùng `40P01` cho deadlock, `40001` cho serialization; MySQL/InnoDB thường dùng vendor code `1213` cho deadlock.
-- **Lock timeout không tự chứng minh deadlock**, và `executeUpdate() == 0` có thể chỉ là xung đột nghiệp vụ/optimistic locking.
-- **Giảm deadlock** bằng thứ tự khóa cố định, transaction ngắn, index phù hợp và ít tranh chấp; vẫn phải chuẩn bị nhánh xử lý lỗi.
-- **Retry đúng** nghĩa là rollback/dừng giao dịch cũ, thực thi lại **toàn bộ nghiệp vụ với dữ liệu mới** trong transaction mới, giới hạn số lần và dùng backoff.
-- **Không retry mù khi commit có kết quả chưa rõ**; ứng dụng cần chống lặp bằng idempotency và đối soát. Mức isolation phải bảo vệ đúng invariant, không chỉ nhằm giảm số lỗi báo ra.
+- A **deadlock** is a cyclic lock wait among transactions; a **serialization failure** is an execution schedule that cannot be confirmed under serializability rules. The two errors **can be related but are not synonymous**.
+- **Classify using DBMS + SQLState + vendor code**: PostgreSQL commonly uses `40P01` for deadlock and `40001` for serialization; MySQL/InnoDB commonly uses vendor code `1213` for deadlock.
+- **A lock timeout does not by itself prove a deadlock**, and `executeUpdate() == 0` may simply be a business/optimistic locking conflict.
+- **Reduce deadlocks** via fixed lock ordering, short transactions, proper indexes, and low contention; still prepare error-handling branches.
+- **Retry properly** means rolling back/ending the old transaction, re-executing the **entire business logic with fresh data** in a new transaction, capping attempts, and using backoff.
+- **Never retry blindly when commit outcome is unknown**; applications need idempotency and reconciliation to prevent duplicates. Isolation levels must protect the right invariants, not merely reduce reported error counts.

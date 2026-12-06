@@ -1,122 +1,122 @@
-# Cấp secret lúc chạy qua tệp mount với quyền truy cập tối thiểu
+# Supplying Secrets at Runtime via Mounted Files with Least-Privilege Access
 
-Trong chương **Cấu hình runtime và quản lý thông tin nhạy cảm**, bài học này trình bày cách cung cấp secret cho container tại thời điểm chạy bằng tệp được mount vào filesystem của container. Ứng dụng đọc secret từ một đường dẫn được xác định, còn người vận hành kiểm soát container nào được nhận tệp, tệp được nhìn thấy ở đâu, tiến trình nào có quyền đọc và secret được thay mới như thế nào.
+In the **Runtime Configuration and Sensitive Information Management** chapter, this lesson explains how to provide secrets to containers at runtime using files mounted into the container filesystem. The application reads the secret from a defined path, while the operator controls which container receives the file, where the file appears, which process has read permission, and how the secret is rotated.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Quản lý secret qua tệp mount giúp tách thông tin nhạy cảm khỏi image và cấu hình công khai, đồng thời giới hạn phạm vi truy cập theo nguyên tắc đặc quyền tối thiểu.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. Managing secrets via mounted files separates sensitive data from images and public configuration while restricting access scope under the principle of least privilege.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt secret với cấu hình runtime thông thường.
-- Giải thích vì sao secret nên được cấp lúc chạy thay vì đóng gói vào image.
-- Mount một tệp secret vào đúng container và đúng đường dẫn.
-- Giới hạn quyền đọc bằng owner, group, mode và danh tính tiến trình.
-- Dùng Docker Compose secrets, Docker Swarm secrets hoặc Podman secrets theo khả năng của môi trường.
-- Phân biệt runtime secret mount với BuildKit build secret.
-- Kiểm tra ứng dụng đọc secret từ tệp mà không in giá trị ra log.
-- Lập quy trình cấp mới, xoay vòng, thu hồi và kiểm toán secret.
-- Nhận diện giới hạn bảo mật của bind mount và các rủi ro từ host, daemon hoặc tiến trình có quyền cao.
+- Distinguish secrets from ordinary runtime configuration.
+- Explain why secrets should be supplied at runtime rather than packaged into images.
+- Mount a secret file into the right container at the right path.
+- Restrict read permissions using owner, group, mode, and process identity.
+- Use Docker Compose secrets, Docker Swarm secrets, or Podman secrets as supported by the environment.
+- Distinguish runtime secret mounts from BuildKit build secrets.
+- Verify that an application reads a secret from a file without printing its value to logs.
+- Establish workflows to provision, rotate, revoke, and audit secrets.
+- Recognize the security limits of bind mounts and risks from hosts, daemons, or privileged processes.
 
-## 1. Secret là gì và vì sao cấp lúc chạy?
+## 1. What Is a Secret and Why Supply It at Runtime?
 
-Secret là dữ liệu nhạy cảm mà ứng dụng cần để xác thực hoặc bảo vệ một hoạt động. Ví dụ:
+A secret is sensitive data that an application needs to authenticate or protect an operation. Examples:
 
-- Mật khẩu kết nối database.
-- API token dùng gọi dịch vụ bên ngoài.
-- Private key hoặc client certificate.
-- Credential để truy cập message broker.
-- Token truy cập package registry hoặc object storage.
-- Khóa mã hóa dùng trong một chức năng của ứng dụng.
+- Database connection passwords.
+- API tokens for calling external services.
+- Private keys or client certificates.
+- Credentials for accessing a message broker.
+- Access tokens for package registries or object storage.
+- Encryption keys used by an application feature.
 
-Secret khác cấu hình thông thường ở mức độ nhạy cảm. Các giá trị như port, log level hoặc tên service thường có thể lưu trong cấu hình triển khai. Password, token và private key cần kiểm soát chặt hơn vì người có được chúng có thể giả mạo danh tính hoặc truy cập dữ liệu.
+Secrets differ from ordinary configuration in sensitivity. Values such as ports, log levels, or service names can typically be stored in deployment configuration. Passwords, tokens, and private keys require tighter control because anyone obtaining them can impersonate an identity or access data.
 
-Một cách cấp secret không an toàn là ghi trực tiếp vào Dockerfile:
+An unsafe way to supply secrets is writing them directly in a Dockerfile:
 
 ~~~dockerfile
 ENV DB_PASSWORD=example-password
 ~~~
 
-Giá trị này có thể trở thành một phần metadata của image và được kế thừa vào container. Tương tự, truyền secret qua build argument, command line, label hoặc file cấu hình được commit có thể làm lộ giá trị qua history, inspect, log hoặc hệ thống lưu trữ source.
+This value can become part of the image's metadata and be inherited by containers. Similarly, passing secrets via build arguments, command lines, labels, or committed configuration files can expose values through history, inspect, logs, or source control systems.
 
-Cấp secret lúc chạy cho phép dùng cùng một image ở nhiều môi trường. Mỗi môi trường gắn secret phù hợp vào container khi triển khai:
+Supplying secrets at runtime allows using the same image across multiple environments. Each environment attaches its appropriate secret to the container at deployment time:
 
 ~~~text
-Image bất biến
+Immutable image
     |
-    +-- môi trường test  --> secret test
+    +-- test environment       --> test secret
     |
-    +-- môi trường staging --> secret staging
+    +-- staging environment    --> staging secret
     |
-    +-- môi trường production --> secret production
+    +-- production environment --> production secret
 ~~~
 
-Nhờ đó, image không cần chứa password của từng môi trường. Việc thay secret cũng có thể thực hiện qua quy trình triển khai mà không phải build lại image.
+As a result, the image does not need to contain passwords for each environment. Changing secrets can also be performed through deployment workflows without rebuilding the image.
 
-## 2. Mô hình tệp secret được mount
+## 2. The Mounted Secret File Model
 
-Runtime hoặc nền tảng điều phối cung cấp một tệp trong filesystem của container. Ứng dụng đọc tệp tại một đường dẫn cố định, ví dụ /run/secrets/db_password.
+The runtime or orchestration platform supplies a file inside the container's filesystem. The application reads the file at a fixed path, such as `/run/secrets/db_password`.
 
 ~~~mermaid
 flowchart LR
-    A["Secret manager hoặc tệp nguồn được bảo vệ"] --> B["Runtime / orchestrator"]
-    B --> C["Mount read-only vào container A"]
-    B -. "Không cấp" .-> D["Container B"]
-    C --> E["Ứng dụng đọc /run/secrets/db_password"]
-    E --> F["Kết nối database"]
+    A["Secret manager or protected source file"] --> B["Runtime / orchestrator"]
+    B --> C["Mount read-only into container A"]
+    B -. "Not granted" .-> D["Container B"]
+    C --> E["Application reads /run/secrets/db_password"]
+    E --> F["Connect to database"]
 ~~~
 
-Các quyết định bảo mật cần được xác định trước:
+Security decisions to define upfront:
 
-1. **Nguồn secret:** secret đến từ secret manager, secret object của orchestrator hay tệp được bảo vệ trên host?
-2. **Phạm vi cấp:** container hoặc service nào thực sự cần secret?
-3. **Đường dẫn đích:** ứng dụng đọc secret từ tệp nào?
-4. **Quyền truy cập:** UID, GID và mode nào cho phép tiến trình cần thiết đọc?
-5. **Quyền ghi:** container có cần sửa secret không? Thông thường câu trả lời là không.
-6. **Vòng đời:** ai tạo, cập nhật, xoay vòng và thu hồi secret?
-7. **Kiểm chứng:** làm sao xác nhận secret được mount đúng mà không in nội dung?
+1. **Secret source:** does the secret come from a secret manager, an orchestrator secret object, or a protected host file?
+2. **Grant scope:** which container or service genuinely needs the secret?
+3. **Target path:** which file path does the application read the secret from?
+4. **Access permissions:** which UID, GID, and mode allow the required process to read it?
+5. **Write permission:** does the container need to modify the secret? Normally the answer is no.
+6. **Lifecycle:** who creates, updates, rotates, and revokes the secret?
+7. **Verification:** how do you confirm the secret is mounted properly without printing its contents?
 
-Mount một tệp riêng lẻ thường giới hạn phạm vi tốt hơn mount cả thư mục chứa nhiều credential. Nếu container chỉ cần password database, chỉ cấp tệp password đó; không mount toàn bộ thư mục secret của host.
+Mounting a single file usually limits scope better than mounting an entire directory containing multiple credentials. If a container needs only the database password, grant only that password file; do not mount the host's entire secret directory.
 
-## 3. Nguyên tắc đặc quyền tối thiểu cho secret file
+## 3. Principle of Least Privilege for Secret Files
 
-Nguyên tắc đặc quyền tối thiểu yêu cầu mỗi thành phần chỉ nhận đúng quyền và dữ liệu cần để thực hiện nhiệm vụ.
+The principle of least privilege requires every component to receive only the permissions and data necessary to perform its task.
 
-Với secret file, nên áp dụng các nguyên tắc sau:
+For secret files, apply these principles:
 
-- Chỉ mount secret vào container/service cần sử dụng.
-- Mount tại đường dẫn cụ thể, ổn định và dễ kiểm soát.
-- Dùng chế độ read-only để tiến trình trong container không sửa nguồn secret.
-- Chọn UID/GID và file mode đủ để ứng dụng đọc, không mở quyền rộng cho mọi user.
-- Chạy ứng dụng bằng user không đặc quyền nếu image và ứng dụng hỗ trợ.
-- Không mount cả thư mục chứa nhiều secret khi chỉ cần một tệp.
-- Không đưa secret vào biến môi trường, command argument, label, image layer hoặc log.
-- Giới hạn quyền truy cập tệp nguồn trên host và quyền quản trị Docker/Podman daemon.
-- Thu hồi secret khi workload không còn cần hoặc khi credential bị lộ.
+- Mount the secret only into the container/service that needs it.
+- Mount at a specific, stable, controllable path.
+- Use read-only mode so processes inside the container cannot modify the secret source.
+- Choose UID/GID and file mode sufficient for the application to read, without granting broad access to all users.
+- Run the application as a non-privileged user if the image and application support it.
+- Do not mount an entire directory of multiple secrets when only one file is needed.
+- Do not place secrets in environment variables, command arguments, labels, image layers, or logs.
+- Restrict access to source files on the host and administrative permissions on the Docker/Podman daemon.
+- Revoke secrets when the workload no longer needs them or when credentials are compromised.
 
-Ví dụ về mức quyền thường gặp trên Linux:
+Examples of common permission modes on Linux:
 
-| Mode | Ý nghĩa | Nhận xét |
+| Mode | Meaning | Notes |
 |---|---|---|
-| 0400 | Owner được đọc | Lựa chọn chặt nếu owner là UID ứng dụng |
-| 0440 | Owner và group được đọc | Hữu ích khi tiến trình thuộc group chuyên biệt |
-| 0444 | Mọi user được đọc | Thường rộng hơn nhu cầu |
-| 0600 | Owner được đọc và ghi | Tệp nguồn có thể cần ghi khi quản lý, nhưng mount trong container nên read-only |
-| 0644 | Owner ghi, mọi user đọc | Không phù hợp cho secret cần giữ kín |
+| `0400` | Owner can read | Strict choice when owner is the application UID |
+| `0440` | Owner and group can read | Useful when the process belongs to a dedicated group |
+| `0444` | All users can read | Usually broader than necessary |
+| `0600` | Owner can read and write | Source file may need write access for management, but container mount should be read-only |
+| `0644` | Owner writes, all users read | Unsuitable for secrets that must remain confidential |
 
-Mode không phải lớp bảo vệ duy nhất. Cần xét cả owner, group, parent directory permission, user namespace, rootless mode, SELinux/AppArmor và quyền quản trị host.
+Mode is not the only protection layer. Consider owner, group, parent directory permissions, user namespaces, rootless mode, SELinux/AppArmor, and host administrative privileges.
 
-## 4. Chuẩn bị tệp nguồn an toàn trên Linux host
+## 4. Preparing a Secure Source File on a Linux Host
 
-Với cách dùng bind mount trực tiếp, tệp nguồn phải tồn tại trên host trước khi tạo container. Nên đặt tệp ngoài source repository và thư mục build context, trong một vị trí có quyền truy cập hạn chế.
+With direct bind mounts, the source file must exist on the host before creating the container. Place the file outside the source repository and build context directory, in a location with restricted access permissions.
 
-Ví dụ tạo thư mục riêng:
+Example creating a dedicated directory:
 
 ~~~bash
 sudo install -d -o root -g app-secrets -m 0750 /srv/app-secrets
 ~~~
 
-Giả sử ứng dụng chạy trong container với UID 10001 và GID 10001. Có thể đặt owner/group phù hợp theo cách ánh xạ user của host và runtime:
+Suppose the application runs inside the container as UID 10001 and GID 10001. You can set appropriate owner/group according to host and runtime user mapping:
 
 ~~~bash
 sudo install -o 10001 -g 10001 -m 0400 \
@@ -124,23 +124,23 @@ sudo install -o 10001 -g 10001 -m 0400 \
   /srv/app-secrets/db_password
 ~~~
 
-Lệnh install tạo bản sao với owner, group và mode đã chỉ định. Đường dẫn /secure/input/db_password chỉ là ví dụ; nguồn thật phải đến từ secret manager hoặc quy trình cấp credential được tổ chức phê duyệt.
+The `install` command creates a copy with the specified owner, group, and mode. The path `/secure/input/db_password` is only an example; the real source must come from a secret manager or an organization-approved credential provisioning workflow.
 
-Nếu UID trong container được ánh xạ qua user namespace hoặc rootless runtime, UID nhìn thấy trên host có thể khác UID bên trong container. Cần kiểm tra mapping thực tế trước khi chọn owner. Không nên mặc định UID 10001 trong container luôn là UID 10001 trên host.
+If UIDs inside the container are mapped via user namespaces or a rootless runtime, the UID visible on the host may differ from the UID inside the container. Check the actual mapping before choosing the owner. Do not assume container UID 10001 is always host UID 10001.
 
-Kiểm tra metadata, không in nội dung secret:
+Verify metadata without printing secret contents:
 
 ~~~bash
 sudo stat -c '%A %a %U:%G %n' /srv/app-secrets/db_password
 ~~~
 
-Kết quả mong đợi có mode chặt như 400, owner/group đúng theo cấu hình. Đồng thời, các thư mục cha cần quyền execute/search để runtime có thể truy cập đường dẫn. Không cấp quyền đọc rộng cho thư mục cha chỉ để khắc phục lỗi mount.
+Expected output shows a tight mode such as `400` and the configured owner/group. Also, parent directories need execute/search permissions so the runtime can traverse the path. Do not grant broad read permissions on parent directories just to work around mount errors.
 
-Không dùng cat, echo hoặc lệnh in giá trị secret vào terminal, CI log hay output chia sẻ. Nếu cần kiểm tra tệp, chỉ xem metadata, kích thước hoặc checksum trong quy trình đã được phê duyệt; checksum cũng cần được xem là thông tin có thể nhạy cảm nếu secret có entropy thấp.
+Do not use `cat`, `echo`, or commands that print secret values to terminals, CI logs, or shared output. If file verification is needed, inspect only metadata, size, or checksums under an approved workflow; checksums should also be treated as potentially sensitive information if the secret has low entropy.
 
-## 5. Mount secret bằng Docker bind mount khi chạy container
+## 5. Mounting Secrets with Docker Bind Mounts at Runtime
 
-Docker có thể bind mount một tệp từ host vào container. Dùng --mount với tùy chọn readonly để container chỉ đọc:
+Docker can bind-mount a single file from the host into the container. Use `--mount` with the `readonly` option so the container only has read access:
 
 ~~~bash
 docker run -d \
@@ -152,70 +152,70 @@ docker run -d \
   orders-api:2.4.1
 ~~~
 
-Giải thích:
+Explanation:
 
-- --user 10001:10001: chạy tiến trình container bằng UID/GID đã chọn.
-- type=bind: dùng tệp nguồn trên host.
-- source: đường dẫn tệp nguồn trên host.
-- target: đường dẫn tệp mà ứng dụng đọc trong container.
-- readonly: mount không cho container ghi vào nguồn.
-- --read-only: đặt root filesystem của container ở chế độ chỉ đọc.
-- --tmpfs /tmp: cấp vùng tạm có thể ghi nếu ứng dụng cần.
+- `--user 10001:10001`: runs the container process with the chosen UID/GID.
+- `type=bind`: uses a source file on the host.
+- `source`: path to the source file on the host.
+- `target`: file path the application reads inside the container.
+- `readonly`: prevents the container from writing to the source via the mount.
+- `--read-only`: sets the container's root filesystem to read-only.
+- `--tmpfs /tmp`: provides a writable temporary area if the application needs it.
 
-Đây là ví dụ cho Docker Engine trên Linux. Với Docker Desktop, remote daemon hoặc môi trường Windows/macOS, đường dẫn source được hiểu theo môi trường daemon và cơ chế chia sẻ filesystem của nền tảng. Hãy xác minh daemon có thể truy cập đúng tệp nguồn.
+This example applies to Docker Engine on Linux. With Docker Desktop, remote daemons, or Windows/macOS environments, `source` paths are interpreted in the daemon's environment and the platform's filesystem-sharing mechanism. Verify that the daemon can access the exact source file.
 
-Docker --mount yêu cầu source tồn tại; nếu source sai hoặc không truy cập được, thao tác tạo container có thể thất bại. Dùng đường dẫn tuyệt đối giúp tránh phụ thuộc working directory.
+Docker `--mount` requires `source` to exist; if `source` is wrong or inaccessible, container creation can fail. Using absolute paths avoids dependence on the working directory.
 
-### Vì sao mount từng tệp?
+### Why Mount Individual Files?
 
-Nếu mount cả /srv/app-secrets vào /run/secrets, container có thể nhìn thấy mọi tệp trong thư mục. Mount riêng db_password giúp giảm phạm vi dữ liệu được cấp. Nếu ứng dụng cần thêm API token, cấp một mount riêng với quyền tương ứng.
+If you mount all of `/srv/app-secrets` to `/run/secrets`, the container can see every file in that directory. Mounting `db_password` individually reduces the scope of supplied data. If the application also needs an API token, supply a separate mount with matching permissions.
 
-### Read-only mount bảo vệ điều gì?
+### What Does a Read-Only Mount Protect Against?
 
-Read-only mount ngăn tiến trình trong container ghi hoặc thay đổi nội dung qua mount đó. Nó không ngăn tiến trình được phép đọc secret sao chép giá trị vào bộ nhớ, gửi qua mạng hoặc ghi vào log. Quyền đọc và hành vi của ứng dụng vẫn là phần quan trọng của mô hình bảo vệ.
+A read-only mount prevents processes inside the container from writing or altering content through that mount. It does not prevent a process allowed to read the secret from copying the value into memory, sending it over the network, or writing it to logs. Read permissions and application behavior remain vital parts of the protection model.
 
-## 6. Đảm bảo UID, GID và mode khớp với tiến trình
+## 6. Ensuring UID, GID, and Mode Match the Process
 
-Một mount có thể thành công nhưng ứng dụng vẫn nhận Permission denied. Nguyên nhân thường là user chạy trong container không có quyền đọc tệp.
+A mount can succeed while the application still receives `Permission denied`. The usual cause is that the user running inside the container lacks permission to read the file.
 
-Ví dụ:
+Example:
 
-- Tệp có owner UID 10001, mode 0400.
-- Ứng dụng chạy UID 10002.
-- Không có group permission phù hợp.
+- File has owner UID 10001, mode `0400`.
+- Application runs as UID 10002.
+- No matching group permission exists.
 
-Trong trường hợp này, ứng dụng không thể đọc tệp. Không nên giải quyết bằng cách đổi thành 0444 ngay lập tức. Hãy xác minh user thực tế và chọn một trong các cách:
+In this situation, the application cannot read the file. Do not immediately fix it by changing the mode to `0444`. Verify the actual user and choose one of these options:
 
-1. Gán owner cho UID của tiến trình.
-2. Gán group chuyên biệt và cấp mode 0440.
-3. Dùng cơ chế secret mount cho phép chỉ định UID/GID/mode.
-4. Điều chỉnh user mapping phù hợp với rootless/user namespace.
+1. Set the owner to the process's UID.
+2. Assign a dedicated group and set mode `0440`.
+3. Use a secret mount mechanism that allows specifying UID/GID/mode.
+4. Adjust user mapping to match rootless/user namespaces.
 
-Kiểm tra user của container:
+Check the container's user:
 
 ~~~bash
 docker inspect --format '{{.Config.User}}' orders-api
 docker exec orders-api id
 ~~~
 
-Kiểm tra quyền mount từ trong container mà không in secret:
+Check mount permissions from inside the container without printing the secret:
 
 ~~~bash
 docker exec orders-api stat -c '%A %a %u:%g %n' /run/secrets/db_password
 docker exec orders-api test -r /run/secrets/db_password
 ~~~
 
-Lệnh test -r trả exit code 0 nếu user hiện tại có thể đọc tệp. Không dùng cat để xác minh vì sẽ làm lộ giá trị vào terminal hoặc log.
+`test -r` returns exit code `0` if the current user can read the file. Do not use `cat` to verify, as it exposes the value in terminals or logs.
 
-Nếu dùng SELinux, bind mount có thể bị từ chối dù Unix mode trông đúng. Cần xem audit log và nhãn SELinux; chỉ dùng tùy chọn relabel phù hợp với chính sách của host. Không tắt SELinux như một cách sửa mặc định.
+If SELinux is enabled, bind mounts may be denied even when Unix modes look right. Check audit logs and SELinux labels; use only relabel options compliant with host policy. Do not disable SELinux as a default fix.
 
-## 7. Ứng dụng đọc secret từ tệp như thế nào?
+## 7. How Does the Application Read Secrets from Files?
 
-Runtime mount chỉ đưa tệp vào filesystem. Ứng dụng phải biết đường dẫn và chủ động đọc nội dung.
+A runtime mount only places the file into the filesystem. The application must know the path and actively read its contents.
 
-Một số image và ứng dụng hỗ trợ quy ước biến môi trường hậu tố _FILE, ví dụ DB_PASSWORD_FILE=/run/secrets/db_password. Đây là quy ước do ứng dụng hoặc entrypoint triển khai, không phải hành vi tự động của Docker. Cần kiểm tra tài liệu image hoặc mã khởi động.
+Some images and applications support a `_FILE` environment variable convention, such as `DB_PASSWORD_FILE=/run/secrets/db_password`. This is a convention implemented by the application or entrypoint, not automatic Docker behavior. Check image documentation or startup code.
 
-Ví dụ shell entrypoint đọc file và truyền đường dẫn cho tiến trình:
+Example shell entrypoint checking the file and passing its path to the process:
 
 ~~~sh
 #!/bin/sh
@@ -231,17 +231,17 @@ fi
 exec /app/orders-api --password-file "$secret_file"
 ~~~
 
-Ví dụ này yêu cầu ứng dụng hỗ trợ tùy chọn password-file. Ứng dụng nhận đường dẫn và tự mở tệp, thay vì entrypoint đọc secret rồi đưa giá trị vào command argument hoặc environment.
+This example requires the application to support the `--password-file` option. The application receives the path and opens the file itself, rather than the entrypoint reading the secret and putting its value into command arguments or the environment.
 
-Mẫu cấu hình thường gặp:
+Common configuration pattern:
 
 ~~~text
 DB_PASSWORD_FILE=/run/secrets/db_password
 ~~~
 
-Ứng dụng mở tệp, đọc nội dung vào bộ nhớ cần thiết, đóng file và không ghi giá trị ra log. Nếu thư viện database chỉ nhận password dạng chuỗi, ứng dụng có thể phải giữ chuỗi trong bộ nhớ; cần giảm thời gian tồn tại và tránh sao chép không cần thiết.
+The application opens the file, reads contents into needed memory, closes the file, and never writes the value to logs. If a database library accepts passwords only as strings, the application may have to hold the string in memory; minimize its lifetime and avoid unnecessary copies.
 
-Ví dụ Java khái niệm:
+Conceptual Java example:
 
 ~~~java
 Path secretPath = Path.of("/run/secrets/db_password");
@@ -250,17 +250,17 @@ String databasePassword = Files.readString(secretPath).stripTrailing();
 DataSource dataSource = createDataSource(databasePassword);
 ~~~
 
-Mã ví dụ cần được tích hợp với cơ chế cấu hình và xử lý lỗi của ứng dụng. Không log databasePassword, không đưa vào exception message và không lưu lại trong file tạm.
+Example code must be integrated with the application's configuration and error-handling mechanisms. Never log `databasePassword`, never include it in exception messages, and never save it into temporary files.
 
-### Xử lý newline cuối file
+### Handling Trailing Newlines
 
-Secret file thường được tạo bằng công cụ có thể thêm newline cuối tệp. Ứng dụng cần biết định dạng credential có cho phép newline hay không. Không tự động trim mọi whitespace nếu password có thể chứa khoảng trắng hợp lệ. Hãy thống nhất định dạng lúc tạo secret và xử lý đúng một newline kết thúc nếu quy trình yêu cầu.
+Secret files are often created by tools that may append a trailing newline. The application must know whether the credential format permits trailing newlines. Do not blindly trim all whitespace if passwords can legitimately contain spaces. Standardize the format during secret creation and handle exactly one trailing newline if the workflow requires it.
 
-## 8. Cấp secret bằng Docker Compose secrets
+## 8. Supplying Secrets with Docker Compose Secrets
 
-Docker Compose hỗ trợ khai báo secret ở cấp project và chỉ cấp cho service cần dùng.
+Docker Compose supports declaring secrets at the project level and granting them only to services that need them.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -277,9 +277,9 @@ secrets:
     file: /srv/app-secrets/db_password
 ~~~
 
-Compose mặc định mount secret được cấp vào service tại /run/secrets/<secret_name>, trừ khi khai báo target khác. Service orders-api nhận secret db_password; service khác không khai báo secret này sẽ không được Compose cấp cùng mount đó.
+By default, Compose mounts granted secrets into the service at `/run/secrets/<secret_name>`, unless a different `target` is declared. The `orders-api` service receives `db_password`; other services not declaring this secret do not receive that mount from Compose.
 
-Có thể dùng long syntax:
+Long syntax can be used:
 
 ~~~yaml
 services:
@@ -295,9 +295,9 @@ secrets:
     file: /srv/app-secrets/db_password
 ~~~
 
-Cần lưu ý khác biệt triển khai: với secret nguồn là file trong Compose chạy local, Compose thường hiện thực bằng bind mount. Các thuộc tính uid, gid và mode của long syntax không được áp dụng như một secret object độc lập trong mọi trường hợp; tài liệu Compose nêu hạn chế này đối với file-backed secret. Vì vậy, phải đặt owner/mode đúng trên tệp nguồn của host và kiểm tra quyền thực tế bên trong container. Không dựa riêng vào mode: 0400 trong YAML để kết luận quyền đã được áp dụng.
+Note an implementation difference: for file-sourced secrets in local Compose, Compose usually implements them via bind mounts. The `uid`, `gid`, and `mode` attributes of long syntax are not applied like an independent secret object in all cases; Compose documentation notes this limitation for file-backed secrets. Therefore, set proper owner/mode on the host source file and inspect actual permissions inside the container. Do not rely solely on `mode: 0400` in YAML to conclude permissions were applied.
 
-Chạy Compose:
+Run Compose:
 
 ~~~bash
 docker compose up -d
@@ -305,11 +305,11 @@ docker compose ps
 docker compose exec orders-api test -r /run/secrets/db_password
 ~~~
 
-Không dùng debug output có thể mở rộng biến chứa secret nếu file cấu hình của bạn vô tình đặt secret trực tiếp vào environment. Với file-backed secret, Compose cần đọc source file và bind mount nó; quyền của user chạy Docker daemon và quyền filesystem trên host vẫn có ý nghĩa.
+Do not use debug output that might expand variables containing secrets if your configuration file accidentally places secrets directly in the environment. With file-backed secrets, Compose needs to read the source file and bind-mount it; the permissions of the user running the Docker daemon and host filesystem permissions still matter.
 
-### Tách cấu hình khỏi giá trị secret
+### Separating Configuration from Secret Values
 
-Compose file chỉ nên mô tả tên secret và đường dẫn nguồn được bảo vệ. Không ghi giá trị thật vào YAML:
+The Compose file should describe only the secret name and protected source path. Never write real values in YAML:
 
 ~~~yaml
 secrets:
@@ -317,31 +317,31 @@ secrets:
     file: /srv/app-secrets/production-password
 ~~~
 
-Đường dẫn ví dụ trên cần được bảo vệ khỏi commit và chỉ tồn tại trong môi trường triển khai. .gitignore giúp tránh commit nhầm nhưng không thay thế quyền filesystem, secret manager hoặc quy trình cấp phát.
+The example path above must be protected from commits and exist only in the deployment environment. `.gitignore` helps prevent accidental commits but does not replace filesystem permissions, secret managers, or provisioning workflows.
 
-## 9. Docker Swarm secrets
+## 9. Docker Swarm Secrets
 
-Docker Swarm có secret object được quản lý bởi Swarm và chỉ cấp cho service được khai báo. Đây là cơ chế runtime secrets riêng của Swarm, khác với bind mount file thủ công trong Docker standalone.
+Docker Swarm has secret objects managed by Swarm and granted only to declared services. This is Swarm's built-in runtime secrets mechanism, distinct from manual file bind mounts in standalone Docker.
 
-Tạo secret:
+Create a secret:
 
 ~~~bash
 docker secret create db_password /srv/app-secrets/db_password
 ~~~
 
-Liệt kê secret:
+List secrets:
 
 ~~~bash
 docker secret ls
 ~~~
 
-Thông tin inspect không hiển thị nội dung secret:
+Inspecting metadata does not display secret contents:
 
 ~~~bash
 docker secret inspect db_password
 ~~~
 
-Cấp secret cho service với target, UID, GID và mode:
+Grant a secret to a service with target, UID, GID, and mode:
 
 ~~~bash
 docker service create \
@@ -350,9 +350,9 @@ docker service create \
   orders-api:2.4.1
 ~~~
 
-Trong container của task, secret xuất hiện dưới dạng file tại /run/secrets/db_password theo target đã chọn. Secret chỉ được cấp cho service được khai báo. Swarm quản lý phân phối secret tới node chạy task; secret được bảo vệ trong quá trình truyền và lưu trữ trong trạng thái quản lý của Swarm theo cơ chế mã hóa của nền tảng. Trong container, secret được cung cấp qua filesystem trong bộ nhớ thay vì được đóng vào image layer.
+Inside the task's container, the secret appears as a file at `/run/secrets/db_password` per the selected target. The secret is granted only to the declared service. Swarm manages distributing secrets to nodes running tasks; secrets are protected in transit and stored in Swarm's managed state using the platform's encryption mechanism. Inside the container, secrets are supplied via an in-memory filesystem instead of being baked into image layers.
 
-Các thao tác quản lý:
+Management operations:
 
 ~~~bash
 docker service inspect orders-api
@@ -361,26 +361,26 @@ docker service update --secret-rm db_password orders-api
 docker secret rm db_password
 ~~~
 
-Không thể xóa secret đang được service sử dụng cho đến khi service không còn tham chiếu nó. Khi xoay vòng, thường tạo secret mới với tên/version mới, cập nhật service, xác minh rollout rồi mới gỡ secret cũ.
+You cannot remove a secret currently used by a service until the service no longer references it. When rotating, typically create a new secret with a new name/version, update the service, verify the rollout, and only then remove the old secret.
 
-Swarm secrets phù hợp khi workload được triển khai như Swarm service. Không thể dùng docker secret create rồi mặc định mount secret đó vào một container standalone bằng docker run; cần đúng mô hình service hoặc cơ chế bind mount/secret manager khác.
+Swarm secrets apply when workloads are deployed as Swarm services. You cannot run `docker secret create` and expect to mount that secret into a standalone container with `docker run`; you need the service model or another bind mount/secret manager mechanism.
 
-## 10. Cấp secret bằng Podman secrets
+## 10. Supplying Secrets with Podman Secrets
 
-Podman có cơ chế quản lý secret cho container. Tạo secret object từ một file nguồn:
+Podman has a secret management mechanism for containers. Create a secret object from a source file:
 
 ~~~bash
 podman secret create db_password /srv/app-secrets/db_password
 ~~~
 
-Liệt kê metadata:
+List metadata:
 
 ~~~bash
 podman secret ls
 podman secret inspect db_password
 ~~~
 
-Chạy container và mount secret:
+Run a container and mount the secret:
 
 ~~~bash
 podman run -d \
@@ -390,11 +390,11 @@ podman run -d \
   orders-api:2.4.1
 ~~~
 
-Cú pháp và tùy chọn chi tiết có thể thay đổi theo phiên bản Podman. Kiểm tra podman run --help và tài liệu đúng phiên bản trước khi đưa vào pipeline. Một số cấu hình có thể dùng target mặc định /run/secrets/<name> nếu không chỉ định.
+Detailed syntax and options can vary by Podman version. Check `podman run --help` and documentation for your exact version before putting them into pipelines. Some configurations may default the target to `/run/secrets/<name>` if unspecified.
 
-Podman hỗ trợ cả rootful và rootless. Với rootless, cần xét user namespace và cách runtime ánh xạ UID/GID. Không giả định quyền trên host và quyền nhìn thấy trong container giống nhau. Ngoài ra, mức bảo vệ dữ liệu secret trong storage của Podman phụ thuộc phiên bản và backend; không suy ra rằng mọi cấu hình Podman có cùng mô hình mã hóa như Docker Swarm hoặc một secret manager chuyên dụng.
+Podman supports both rootful and rootless modes. With rootless, account for user namespaces and how the runtime maps UID/GID. Do not assume host permissions and permissions visible inside the container are identical. Additionally, protection of secret data in Podman's storage depends on version and backend; do not infer that every Podman configuration shares the same encryption model as Docker Swarm or a dedicated secret manager.
 
-Sau khi tạo secret object mới, kiểm tra mount bằng metadata và phép thử đọc:
+After creating a new secret object, verify the mount with metadata and a read test:
 
 ~~~bash
 podman exec orders-api id
@@ -402,18 +402,18 @@ podman exec orders-api stat -c '%A %a %u:%g %n' /run/secrets/db_password
 podman exec orders-api test -r /run/secrets/db_password
 ~~~
 
-## 11. Runtime secret mount khác BuildKit build secret
+## 11. Runtime Secret Mounts Differ from BuildKit Build Secrets
 
-Build secret và runtime secret phục vụ hai giai đoạn khác nhau.
+Build secrets and runtime secrets serve two different stages.
 
-| Cơ chế | Thời điểm | Mục đích | Vòng đời |
+| Mechanism | Timing | Purpose | Lifecycle |
 |---|---|---|---|
-| BuildKit RUN mount type=secret | Khi build image | Cho build step truy cập credential, ví dụ tải dependency private | Chỉ tồn tại trong build step theo cơ chế mount |
-| Runtime secret file mount | Khi container chạy | Cho ứng dụng truy cập password/token/certificate | Tồn tại theo cấu hình container/service |
-| Environment variable | Khi container chạy | Cấu hình ứng dụng; có thể dùng cho giá trị không nhạy cảm | Được đưa vào môi trường tiến trình |
-| Secret manager integration | Lúc deploy hoặc runtime | Cấp phát, xoay vòng và kiểm soát secret tập trung | Theo policy của secret manager và runtime |
+| BuildKit `RUN --mount=type=secret` | During image build | Lets a build step access credentials, e.g., downloading private dependencies | Exists only during the build step per mount mechanism |
+| Runtime secret file mount | While container runs | Lets the application access passwords/tokens/certificates | Exists per container/service configuration |
+| Environment variables | While container runs | Application configuration; suitable for non-sensitive values | Placed into the process environment |
+| Secret manager integration | At deploy or runtime | Centralized issuance, rotation, and secret control | Follows secret manager and runtime policies |
 
-Ví dụ BuildKit:
+BuildKit example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1.7
@@ -430,21 +430,21 @@ docker buildx build \
   .
 ~~~
 
-Secret này phục vụ bước build. Nó không tự xuất hiện trong container chạy từ image. Nếu ứng dụng runtime cần password database, cần cấp một runtime secret riêng qua Compose, Swarm, Podman hoặc bind mount.
+This secret serves the build step. It does not automatically appear inside containers running from the image. If the runtime application needs a database password, supply a separate runtime secret via Compose, Swarm, Podman, or bind mount.
 
-## 12. Vì sao không nên truyền secret qua environment hoặc command line?
+## 12. Why Not Pass Secrets via Environment Variables or Command Line?
 
-Environment variable tiện dụng nhưng có thể bị lộ qua docker inspect, công cụ giám sát tiến trình, crash dump, debug endpoint hoặc log nếu ứng dụng in toàn bộ environment. Mức độ quan sát phụ thuộc quyền của người dùng và nền tảng, nhưng đây không phải kênh mặc định tốt nhất cho secret có giá trị cao.
+Environment variables are convenient but can leak via `docker inspect`, process monitoring tools, crash dumps, debug endpoints, or logs if the application prints the entire environment. Visibility depends on user permissions and platform, but this is not the best default channel for high-value secrets.
 
-Command line cũng có rủi ro:
+Command lines carry risks as well:
 
 ~~~bash
 docker run orders-api:2.4.1 --db-password "actual-secret"
 ~~~
 
-Giá trị có thể xuất hiện trong shell history, process listing, audit log hoặc telemetry. Không truyền secret trực tiếp qua command argument.
+Values can appear in shell history, process listings, audit logs, or telemetry. Do not pass secrets directly via command arguments.
 
-Cách tốt hơn là truyền đường dẫn tệp:
+A better approach is passing a file path:
 
 ~~~bash
 docker run \
@@ -452,101 +452,101 @@ docker run \
   orders-api:2.4.1
 ~~~
 
-Ứng dụng nhận biết đường dẫn cố định và đọc khi cần. Không nên tự động chuyển nội dung file thành biến môi trường nếu ứng dụng có thể đọc trực tiếp file.
+The application knows the fixed path and reads it when needed. Do not automatically convert file contents into environment variables if the application can read the file directly.
 
-Tệp mount không làm secret tuyệt đối không thể bị lộ. Tiến trình có quyền đọc vẫn có thể sao chép hoặc gửi nội dung đi. Cần kiểm soát hành vi ứng dụng, quyền truy cập container, logging, network egress và quyền quản trị host.
+Mounted files do not make secrets completely un-leakable. Processes with read permission can still copy or send contents out. Control application behavior, container access, logging, network egress, and host administrative privileges.
 
-## 13. Giới hạn bảo mật và ranh giới tin cậy
+## 13. Security Limits and Trust Boundaries
 
-Mount read-only và mode chặt giúp giảm khả năng sửa đổi hoặc đọc nhầm, nhưng không bảo vệ secret khỏi mọi thành phần.
+Read-only mounts and tight modes reduce accidental modification or unauthorized reads, but do not protect secrets from every actor.
 
-Các giới hạn cần hiểu:
+Limits to understand:
 
-- Người có quyền root trên host hoặc quyền quản trị Docker daemon thường có khả năng truy cập dữ liệu mount hoặc điều khiển container.
-- Tiến trình root trong container có thể đọc secret nếu mount cho phép và không có lớp kiểm soát bổ sung ngăn truy cập.
-- Các tiến trình khác trong cùng container có thể đọc secret nếu chúng chạy với cùng user hoặc được cấp quyền phù hợp.
-- Secret có thể bị ứng dụng ghi ra log, file tạm, crash dump hoặc gửi đến endpoint không mong muốn.
-- Bind mount file từ host phụ thuộc quyền filesystem, SELinux label, user namespace và daemon context.
-- Read-only chỉ chặn ghi qua mount; nó không chặn đọc hoặc sao chép dữ liệu.
-- Container privileged hoặc có capability quá rộng có thể làm suy yếu ranh giới cô lập.
+- Anyone with `root` on the host or Docker daemon administrative privileges can generally access mounted data or control containers.
+- A `root` process inside the container can read secrets if the mount permits it and no additional controls block access.
+- Other processes inside the same container can read the secret if they run as the same user or have matching permissions.
+- Secrets can be written by the application to logs, temporary files, crash dumps, or sent to unintended endpoints.
+- Host file bind mounts depend on filesystem permissions, SELinux labels, user namespaces, and daemon context.
+- Read-only blocks writes via the mount; it does not block reading or copying data.
+- Privileged containers or containers with overly broad capabilities can weaken isolation boundaries.
 
-Do đó, bảo vệ secret cần kết hợp nhiều lớp:
+Therefore, protecting secrets requires multiple layers:
 
-1. Giới hạn danh tính được phép tạo, đọc và cập nhật secret.
-2. Cấp secret riêng theo service và môi trường.
-3. Mount read-only, đúng target và đúng owner/mode.
-4. Chạy container bằng user không đặc quyền, hạn chế capability.
-5. Dùng read-only root filesystem nếu ứng dụng hỗ trợ.
-6. Giới hạn log, debug và crash dump.
-7. Giới hạn network egress và quyền truy cập các dịch vụ nhạy cảm.
-8. Bảo vệ host, daemon, secret manager và pipeline.
+1. Restrict which identities can create, read, and update secrets.
+2. Grant separate secrets per service and environment.
+3. Mount read-only, at the exact target, with proper owner/mode.
+4. Run containers as non-privileged users with restricted capabilities.
+5. Use a read-only root filesystem if the application supports it.
+6. Restrict logging, debugging, and crash dumps.
+7. Restrict network egress and access to sensitive services.
+8. Protect hosts, daemons, secret managers, and pipelines.
 
-## 14. Xoay vòng secret (rotation)
+## 14. Secret Rotation
 
-Secret thường có thời hạn hoặc cần thay khi nhân sự rời nhóm, token bị nghi ngờ lộ hoặc policy yêu cầu đổi định kỳ. Rotation cần phối hợp giữa hệ thống cấp credential, runtime mount và ứng dụng.
+Secrets often have expiration dates or must be replaced when staff leave, tokens are suspected of exposure, or policies require periodic rotation. Rotation requires coordination between the credential issuer, runtime mount, and application.
 
-Một quy trình tổng quát:
+A general workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo credential mới ở hệ thống đích"] --> B["Lưu secret version mới"]
-    B --> C["Cấp secret mới cho workload"]
-    C --> D["Rollout / restart hoặc reload ứng dụng"]
-    D --> E["Kiểm tra xác thực bằng credential mới"]
-    E --> F{"Hoạt động ổn định?"}
-    F -->|Không| G["Giữ credential cũ và điều tra"]
-    F -->|Có| H["Thu hồi credential cũ"]
-    H --> I["Gỡ secret version cũ"]
+    A["Create new credential on target system"] --> B["Store new secret version"]
+    B --> C["Grant new secret to workload"]
+    C --> D["Rollout / restart or reload application"]
+    D --> E["Verify authentication with new credential"]
+    E --> F{"Operating stably?"}
+    F -->|No| G["Keep old credential and investigate"]
+    F -->|Yes| H["Revoke old credential"]
+    H --> I["Remove old secret version"]
 ~~~
 
-### Với bind mount file trên host
+### With Host File Bind Mounts
 
-Có thể cập nhật source file theo quy trình được bảo vệ, sau đó recreate container hoặc dùng cơ chế reload mà ứng dụng hỗ trợ. Không nên giả định việc ghi đè file luôn làm mọi process đang chạy đọc được phiên bản mới. Trên Linux, thay file bằng atomic rename có thể khiến file bind mount hiện tại vẫn tham chiếu inode cũ; vì vậy, recreate container sau khi thay source thường là cách rõ ràng hơn nếu không có cơ chế reload đã được kiểm chứng.
+You can update the source file through a protected workflow, then recreate the container or use an application-supported reload mechanism. Do not assume overwriting a file always causes every running process to read the new version. On Linux, replacing a file via atomic rename can leave an existing file bind mount pointing to the old inode; thus, recreating the container after changing the source is usually clearer unless a verified reload mechanism exists.
 
-### Với Docker Swarm
+### With Docker Swarm
 
-Swarm secret object thường được quản lý như artifact bất biến. Tạo secret mới với tên/version mới, cập nhật service để mount secret mới, chờ rollout ổn định, xác minh ứng dụng rồi gỡ tham chiếu secret cũ và xóa object cũ khi không còn sử dụng.
+Swarm secret objects are typically managed as immutable artifacts. Create a new secret with a new name/version, update the service to mount the new secret, wait for the rollout to stabilize, verify the application, and then remove the old secret reference and delete the old object once unused.
 
-### Với Podman
+### With Podman
 
-Tạo secret object mới và recreate container hoặc service theo cấu hình mới. Xác minh container mới đang đọc đúng secret, sau đó xóa object cũ khi không còn workload tham chiếu. Chi tiết vòng đời phụ thuộc phiên bản và cách triển khai.
+Create a new secret object and recreate the container or service with the new configuration. Verify the new container reads the right secret, then delete the old object when no workload references it. Lifecycle details depend on version and deployment setup.
 
-### Tránh gián đoạn dịch vụ
+### Avoiding Service Disruption
 
-Nếu hệ thống đích hỗ trợ hai credential đồng thời, có thể cấp credential mới, triển khai ứng dụng dùng credential mới, xác nhận thành công rồi thu hồi credential cũ. Nếu chỉ cho phép một credential tại một thời điểm, cần phối hợp cửa sổ bảo trì hoặc cơ chế chuyển đổi có kiểm soát.
+If the target system supports two simultaneous credentials, you can issue the new credential, deploy the application using the new credential, confirm success, and then revoke the old credential. If only one credential is allowed at a time, coordinate a maintenance window or controlled cutover mechanism.
 
-## 15. Kiểm toán và vận hành secret
+## 15. Secret Auditing and Operations
 
-Một quy trình quản lý secret cần trả lời được:
+A secret management workflow should answer:
 
-- Ai tạo secret?
-- Ai được đọc hoặc cấp secret cho workload?
-- Secret đang được mount vào service/container nào?
-- Secret thuộc môi trường nào?
-- Secret được tạo hoặc xoay vòng khi nào?
-- Credential ở hệ thống đích đã được thu hồi chưa?
-- Workload cũ còn giữ mount hoặc bản sao trong memory/file tạm không?
+- Who created the secret?
+- Who is authorized to read or grant the secret to workloads?
+- Which services/containers currently have the secret mounted?
+- Which environment does the secret belong to?
+- When was the secret created or rotated?
+- Has the credential on the target system been revoked?
+- Do old workloads still hold mounts or copies in memory/temp files?
 
-Nên lưu metadata không nhạy cảm như secret ID, owner, purpose, environment, version, ngày cấp và ngày hết hạn. Không lưu giá trị secret vào ticket, log hoặc tài liệu vận hành.
+Store non-sensitive metadata such as secret ID, owner, purpose, environment, version, creation date, and expiration date. Never store secret values in tickets, logs, or operational docs.
 
-Log audit nên ghi nhận hành động tạo, cập nhật, cấp quyền, sử dụng hoặc thu hồi theo khả năng của nền tảng. Không ghi nội dung secret. Với hệ thống có yêu cầu tuân thủ, kết nối runtime với secret manager chuyên dụng để quản lý identity, rotation, audit và policy tập trung.
+Audit logs should record creation, updates, grants, usage, or revocation per platform capabilities. Never log secret contents. For compliance-bound systems, integrate the runtime with a dedicated secret manager for centralized identity, rotation, auditing, and policy management.
 
-## 16. Xử lý lỗi thường gặp
+## 16. Troubleshooting Common Errors
 
-### Container không tìm thấy secret file
+### Container Cannot Find the Secret File
 
-Kiểm tra đường dẫn target, source path và service có được khai báo secret hay không:
+Check the target path, source path, and whether the service declared the secret:
 
 ~~~bash
 docker inspect orders-api
 docker exec orders-api ls -l /run/secrets
 ~~~
 
-Với Compose, kiểm tra service có khai báo secrets và top-level secret có source hợp lệ. Với Swarm, kiểm tra service spec và secret attachment. Với Podman, kiểm tra tùy chọn --secret.
+With Compose, check that the service declares `secrets` and the top-level secret has a valid source. With Swarm, check the service spec and secret attachment. With Podman, check the `--secret` option.
 
-### Permission denied khi ứng dụng đọc file
+### Permission Denied When the Application Reads the File
 
-Kiểm tra UID/GID của tiến trình và owner/mode của tệp:
+Check the process UID/GID and file owner/mode:
 
 ~~~bash
 docker exec orders-api id
@@ -554,44 +554,44 @@ docker exec orders-api stat -c '%A %a %u:%g %n' /run/secrets/db_password
 docker exec orders-api test -r /run/secrets/db_password
 ~~~
 
-Kiểm tra cả thư mục cha trên host, user namespace, SELinux label và rootless mapping. Tránh đổi mode thành 0444 nếu chưa xác định nguyên nhân.
+Check host parent directories, user namespaces, SELinux labels, and rootless mappings as well. Avoid switching mode to `0444` before identifying the root cause.
 
-### Ứng dụng đọc được file nhưng xác thực thất bại
+### Application Reads the File but Authentication Fails
 
-Kiểm tra định dạng secret, newline cuối file, encoding, secret version và credential có còn hiệu lực ở hệ thống đích không. Không in password ra log để so sánh. Dùng metadata version hoặc phép thử xác thực an toàn.
+Check secret format, trailing newlines, encoding, secret version, and whether the credential is still valid on the target system. Do not print passwords to logs to compare. Use version metadata or safe authentication tests.
 
-### Secret mới không được ứng dụng nhận
+### New Secret Is Not Picked Up by the Application
 
-Container có thể vẫn giữ mount hoặc process đã đọc secret cũ vào memory. Xác định cơ chế reload của ứng dụng. Nếu không hỗ trợ reload, recreate/rollout container sau khi cập nhật mount.
+The container may still hold the old mount or the process may have cached the old secret in memory. Determine the application's reload mechanism. If reload is not supported, recreate/roll out the container after updating the mount.
 
-### Bind mount hoạt động trên host này nhưng không trên host khác
+### Bind Mount Works on One Host but Fails on Another
 
-Kiểm tra daemon context, đường dẫn source trên host chạy daemon, file sharing của Docker Desktop, SELinux, user namespace và quyền filesystem. Đường dẫn nhìn thấy từ terminal client không nhất thiết là đường dẫn daemon có thể truy cập.
+Check daemon context, source paths on the host running the daemon, Docker Desktop file sharing, SELinux, user namespaces, and filesystem permissions. A path visible from a client terminal is not necessarily accessible by the daemon.
 
-### Secret vô tình xuất hiện trong log
+### Secret Accidentally Appears in Logs
 
-Ngừng ghi log giá trị, giới hạn quyền truy cập log, xác định phạm vi đã bị lộ và xoay vòng credential. Xóa log theo quy trình retention và incident response; việc xóa log không thay thế thu hồi secret.
+Stop logging the value, restrict log access permissions, scope the exposure, and rotate the credential. Delete logs per retention and incident response procedures; deleting logs does not replace revoking the secret.
 
-### Không thể xóa secret object
+### Cannot Delete a Secret Object
 
-Với Swarm hoặc runtime quản lý secret, object có thể vẫn đang được service/container tham chiếu. Cập nhật workload để bỏ secret trước, xác nhận rollout rồi mới xóa object.
+With Swarm or secret-managing runtimes, the object may still be referenced by a service/container. Update the workload to remove the secret first, confirm rollout, and then delete the object.
 
-## 17. Ví dụ triển khai theo nguyên tắc đặc quyền tối thiểu
+## 17. Example Deployment Following Least Privilege
 
-Giả sử service orders-api cần đọc một password database. Một thiết kế triển khai có thể gồm:
+Suppose service `orders-api` needs to read a database password. A deployment design might include:
 
-- Image orders-api:2.4.1 không chứa credential.
-- Tiến trình chạy với UID/GID 10001:10001.
-- Tệp nguồn nằm ngoài repository tại /srv/app-secrets/db_password.
-- Tệp nguồn chỉ cho UID/GID cần thiết đọc.
-- Runtime mount riêng tệp đó vào /run/secrets/db_password.
-- Mount ở chế độ read-only.
-- Root filesystem của container read-only nếu ứng dụng hỗ trợ.
-- Ứng dụng đọc file và không log nội dung.
-- Chỉ service orders-api nhận secret.
-- Rotation được thực hiện qua version mới và rollout có kiểm chứng.
+- Image `orders-api:2.4.1` contains no credentials.
+- Process runs with UID/GID `10001:10001`.
+- Source file sits outside the repository at `/srv/app-secrets/db_password`.
+- Source file is readable only by the required UID/GID.
+- Runtime mounts only that file at `/run/secrets/db_password`.
+- Mount is read-only.
+- Container root filesystem is read-only if supported by the application.
+- Application reads the file and does not log its content.
+- Only service `orders-api` receives the secret.
+- Rotation is performed via new versions and verified rollouts.
 
-Ví dụ Docker standalone trên Linux:
+Standalone Docker example on Linux:
 
 ~~~bash
 docker run -d \
@@ -604,9 +604,9 @@ docker run -d \
   orders-api:2.4.1
 ~~~
 
-Trong ví dụ này, DB_PASSWORD_FILE chỉ chứa đường dẫn, không chứa giá trị password. Ứng dụng phải hỗ trợ đọc biến đường dẫn này. Nếu không, cấu hình entrypoint hoặc ứng dụng để đọc đường dẫn trực tiếp.
+In this example, `DB_PASSWORD_FILE` holds only the path, not the password value. The application must support reading this path variable. Otherwise, configure the entrypoint or application to read the path directly.
 
-Sau khi chạy, kiểm tra metadata và quyền đọc:
+After running, verify metadata and read permissions:
 
 ~~~bash
 docker exec orders-api id
@@ -615,73 +615,72 @@ docker exec orders-api test -r /run/secrets/db_password
 docker logs --tail 50 orders-api
 ~~~
 
-Không chạy lệnh in nội dung file. Kiểm tra log để chắc chắn ứng dụng không ghi credential hoặc cấu hình nhạy cảm.
+Do not run commands that print the file contents. Check logs to ensure the application does not record credentials or sensitive configuration.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-Deployment Checklist
 
-- [ ] Image không chứa secret trong Dockerfile, layer, label hoặc metadata.
-- [ ] Secret được cấp tại runtime từ nguồn được bảo vệ.
-- [ ] Chỉ container/service cần thiết nhận secret.
-- [ ] Mỗi secret được mount tại target cụ thể.
-- [ ] Mount read-only nếu ứng dụng không cần ghi.
-- [ ] UID/GID và mode cho phép đúng tiến trình đọc.
-- [ ] Parent directory trên host không mở quyền rộng.
-- [ ] User namespace, rootless mapping và SELinux được xem xét.
-- [ ] Secret không truyền qua command line hoặc log.
-- [ ] Ứng dụng đọc file trực tiếp nếu có thể.
-- [ ] Có quy trình rotation, rollout và thu hồi credential cũ.
-- [ ] Có metadata/audit nhưng không lưu giá trị secret.
-- [ ] Host, daemon, CI identity và secret manager được bảo vệ.
-- [ ] Đã kiểm tra quyền đọc mà không in nội dung secret.
+- [ ] Image contains no secrets in Dockerfile, layers, labels, or metadata.
+- [ ] Secrets are supplied at runtime from a protected source.
+- [ ] Only containers/services that need the secret receive it.
+- [ ] Each secret is mounted at a specific target.
+- [ ] Mount is read-only if the application does not need write access.
+- [ ] UID/GID and mode allow the exact process to read.
+- [ ] Host parent directories do not have overly broad permissions.
+- [ ] User namespaces, rootless mapping, and SELinux are accounted for.
+- [ ] Secrets are not passed via command line or logs.
+- [ ] Application reads the file directly if possible.
+- [ ] Rotation, rollout, and old-credential revocation procedures exist.
+- [ ] Metadata/auditing is present without storing secret values.
+- [ ] Hosts, daemons, CI identities, and secret managers are protected.
+- [ ] Read permissions have been verified without printing secret contents.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Mount read-only nghĩa là secret không thể bị lộ
+### Read-Only Mount Means the Secret Cannot Be Leaked
 
-Read-only chỉ ngăn ghi qua mount. Tiến trình có quyền đọc vẫn có thể sao chép, log hoặc gửi dữ liệu ra ngoài.
+Read-only only blocks writes through the mount. A process with read permissions can still copy, log, or transmit data externally.
 
-### Secret file tự động được ứng dụng sử dụng
+### Secret Files Are Automatically Used by the Application
 
-Runtime chỉ mount tệp. Ứng dụng hoặc entrypoint phải đọc đúng đường dẫn và xử lý nội dung.
+The runtime only mounts the file. The application or entrypoint must read the right path and process its contents.
 
-### Chỉ cần chmod 0400 là mọi container đều đọc được
+### Just Running chmod 0400 Lets Any Container Read It
 
-Mode 0400 chỉ owner đọc được. UID/GID, user namespace, rootless mapping và quyền thư mục cha quyết định tiến trình có thể truy cập hay không.
+Mode `0400` grants read access only to the owner. UID/GID, user namespaces, rootless mapping, and parent directory permissions determine whether the process can access it.
 
-### Docker Compose secrets luôn có quyền file giống Swarm secrets
+### Docker Compose Secrets Always Have the Same File Permissions as Swarm Secrets
 
-File-backed Compose secret chạy local thường được hiện thực bằng bind mount; một số thuộc tính UID/GID/mode không được áp dụng như secret object của Swarm. Cần kiểm tra quyền trên source file và trong container.
+Local file-backed Compose secrets are usually implemented via bind mounts; some UID/GID/mode attributes are not applied like Swarm secret objects. Check permissions on the source file and inside the container.
 
-### Docker Swarm secret dùng được trực tiếp với docker run
+### Docker Swarm Secrets Work Directly with docker run
 
-Swarm secrets được cấp cho Swarm service. Container standalone cần cơ chế phù hợp khác như bind mount, Compose hoặc secret manager integration.
+Swarm secrets are granted to Swarm services. Standalone containers require other suitable mechanisms such as bind mounts, Compose, or secret manager integration.
 
-### BuildKit secret là runtime secret
+### BuildKit Secrets Are Runtime Secrets
 
-BuildKit secret chỉ phục vụ build step. Ứng dụng chạy từ image cần runtime secret riêng.
+BuildKit secrets serve only build steps. Applications running from the image need separate runtime secrets.
 
-### Đổi nội dung file nguồn luôn cập nhật ngay trong ứng dụng
+### Changing the Source File Always Updates the Application Immediately
 
-Ứng dụng có thể đã đọc secret vào memory, và thay file bằng atomic rename có thể không thay nội dung inode đang được bind mount. Cần có quy trình reload hoặc recreate container.
+The application may have already loaded the secret into memory, and replacing a file via atomic rename may not update the inode currently bind-mounted. Use a reload or container recreate workflow.
 
-### Secret trong private registry hoặc private image đã an toàn
+### Secrets in a Private Registry or Private Image Are Already Safe
 
-Quyền truy cập registry không thay thế quản lý secret. Không đưa credential runtime vào image; giới hạn quyền mount và bảo vệ host/runtime.
+Registry access control does not replace secret management. Keep runtime credentials out of images; restrict mount permissions and protect hosts/runtimes.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao nên cấp secret lúc chạy thay vì đóng gói vào Docker image?
-2. Bind mount read-only bảo vệ điều gì và không bảo vệ điều gì?
-3. Vì sao mount một tệp secret riêng lẻ thường tốt hơn mount cả thư mục?
-4. UID, GID, mode và quyền thư mục cha ảnh hưởng việc đọc secret như thế nào?
-5. Docker Compose secrets file-backed khác Swarm secrets ở điểm nào?
-6. Vì sao mode 0400 trong Compose không phải lúc nào cũng thay đổi quyền của file nguồn?
-7. Docker Swarm cấp secret cho service như thế nào và vì sao không dùng trực tiếp với docker run?
-8. Podman rootless cần lưu ý điều gì về UID/GID mapping?
-9. Runtime secret mount khác BuildKit build secret như thế nào?
-10. Vì sao ứng dụng đọc file trực tiếp thường tốt hơn chuyển secret sang environment?
-11. Mô tả quy trình rotation để workload chuyển sang credential mới mà vẫn kiểm soát rollback.
-12. Hãy thiết kế cách cấp database password cho một service chỉ với quyền đọc tối thiểu và nêu cách kiểm chứng mà không in secret.
+1. Why should secrets be supplied at runtime instead of packaged in a Docker image?
+2. What does a read-only bind mount protect against, and what does it not protect against?
+3. Why is mounting an individual secret file usually better than mounting an entire directory?
+4. How do UID, GID, mode, and parent directory permissions affect reading secrets?
+5. How do file-backed Docker Compose secrets differ from Swarm secrets?
+6. Why does `mode: 0400` in Compose not always alter permissions of the source file?
+7. How does Docker Swarm grant secrets to services, and why can they not be used directly with `docker run`?
+8. What must be considered regarding UID/GID mapping in rootless Podman?
+9. How do runtime secret mounts differ from BuildKit build secrets?
+10. Why is having the application read a file directly usually better than converting secrets into environment variables?
+11. Describe a rotation workflow so workloads transition to new credentials while keeping rollback under control.
+12. Design a least-privilege approach for supplying a database password to a service and explain how to verify it without printing the secret.
 
-Khi cấp đúng secret cho đúng workload, mount tại đường dẫn cụ thể với quyền đọc tối thiểu và có quy trình rotation rõ ràng, người học có thể tách credential khỏi image và giảm nguy cơ lộ thông tin nhạy cảm trong vòng đời container.
-
+By granting the right secret only to the right workload, mounting it at a specific path with minimum read permissions, and maintaining a clear rotation workflow, learners can decouple credentials from images and reduce the risk of exposing sensitive data across the container lifecycle.

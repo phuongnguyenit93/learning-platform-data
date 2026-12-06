@@ -1,47 +1,47 @@
-# Cấu hình prune và kiểm soát tài nguyên bị xóa khỏi nguồn
+# Configuring prune and controlling resources removed from the source
 
-## 1. Prune hoàn tất vòng đời tài nguyên trong GitOps
+## 1. Prune completes the resource lifecycle in GitOps
 
-GitOps không chỉ tạo và cập nhật resource. Khi một resource không còn thuộc trạng thái mong muốn, cần quyết định có xóa bản đang chạy hay giữ lại để xử lý riêng. Trong Argo CD, prune là cơ chế xử lý những resource do Application quản lý nhưng không còn trong tập manifest đích.
+GitOps does not only create and update resources. When a resource is no longer part of the desired state, a decision must be made whether to delete the running instance or retain it for separate handling. In Argo CD, prune is the mechanism for handling resources managed by an Application that are no longer present in the target manifest set.
 
-Ví dụ, Application đã triển khai hai ConfigMap `app-settings` và `old-settings`. Sau đó Git bỏ `old-settings`. Nếu không prune, ConfigMap cũ có thể vẫn tồn tại trong cluster. Nếu automated sync cho phép prune và các điều kiện khác đáp ứng, Argo CD có thể tự gửi yêu cầu xóa ConfigMap đó khi đối soát thay đổi nguồn.
+For example, an Application deployed two ConfigMaps, `app-settings` and `old-settings`. Later, Git removes `old-settings`. Without prune, the old ConfigMap may remain in the cluster. If automated sync allows prune and other conditions are met, Argo CD can automatically send a delete request for that ConfigMap when reconciling the source change.
 
-Quyết định bật prune vì thế là quyết định về vòng đời tài nguyên. Cần biết resource nào dự kiến bị xóa, ai đang sử dụng nó, dữ liệu nào gắn với nó và cơ chế nào bảo vệ những trường hợp cần xem xét riêng.
+Deciding to enable prune is therefore a resource lifecycle decision. You need to know which resources are expected to be deleted, who is using them, what data is attached to them, and which mechanisms protect cases requiring separate review.
 
-Sau bài này, bạn cần cấu hình được automated prune, giải thích `allowEmpty`, sử dụng cơ chế kiểm soát theo resource và xác minh việc xóa bằng bằng chứng thực tế.
+After this lesson, you should be able to configure automated prune, explain `allowEmpty`, use per-resource controls, and verify deletion with concrete evidence.
 
-## 2. “Bị xóa khỏi nguồn” nghĩa là không còn trong đầu ra mong muốn
+## 2. "Removed from the source" means no longer in the desired output
 
-Argo CD so sánh live resource với manifest đã tạo từ cấu hình nguồn. Một resource có thể biến mất khỏi tập đích mà không có thao tác xóa file YAML trực tiếp.
+Argo CD compares live resources against manifests generated from the source configuration. A resource can disappear from the target set without directly deleting a YAML file.
 
-| Thay đổi nguồn | Tác động có thể có lên tập đích |
+| Source change | Possible impact on target set |
 |---|---|
-| Xóa một file manifest | Object trong file không còn được tạo |
-| Helm values tắt một component | Template không còn sinh resource của component đó |
-| Kustomize bỏ một resource khỏi danh sách | Resource không còn trong đầu ra overlay |
-| Đổi tên resource hoặc namespace | Danh tính cũ biến mất, danh tính mới xuất hiện |
-| Đổi chart version hoặc tham số render | Tập resource có thể thay đổi theo logic chart |
-| Đổi path, include/exclude hoặc source | Tập manifest được chọn có thể thu hẹp hoặc thay đổi |
+| Deleting a manifest file | Objects in the file are no longer generated |
+| Helm values disable a component | Templates no longer render that component's resources |
+| Kustomize drops a resource from the list | Resource is no longer in the overlay output |
+| Renaming a resource or namespace | Old identity disappears, new identity appears |
+| Changing chart version or render parameters | Resource set may change per chart logic |
+| Changing path, include/exclude, or source | Selected manifest set may shrink or change |
 
-Vì vậy, review Git diff chỉ ở tên file chưa đủ. Cần so sánh tập manifest đã render trước và sau, theo đúng revision và tham số của Application.
+Therefore, reviewing a Git diff solely by filenames is insufficient. You must compare the rendered manifest sets before and after, at the exact revision and parameters of the Application.
 
-Với Application nhiều source, nhìn vào tập đích tổng hợp. Xóa một manifest ở một source không luôn đồng nghĩa resource đó biến mất nếu nguồn khác vẫn tạo cùng danh tính. Ngược lại, đổi thứ tự hoặc cấu hình nguồn có thể thay đổi object cuối cùng mà Application sử dụng.
+With multi-source Applications, look at the combined target set. Deleting a manifest in one source does not always mean the resource disappears if another source still generates the same identity. Conversely, changing source order or configuration can change the final object the Application uses.
 
-Danh tính cần kiểm tra gồm API group, kind, namespace và name. Một lần đổi tên nhìn giống chỉnh sửa nhỏ trong Git có thể trở thành tạo resource mới cộng với prune resource cũ. Không giả định dữ liệu hay kết nối sử dụng resource cũ được di chuyển tự động.
+The identity to check includes API group, kind, namespace, and name. A rename that looks like a minor edit in Git can become creating a new resource plus pruning the old resource. Do not assume data or connections using the old resource are migrated automatically.
 
-## 3. Phạm vi prune dựa vào quyền sở hữu được theo dõi
+## 3. Prune scope relies on tracked ownership
 
-Prune không phải lệnh “xóa mọi object trong namespace mà không có trong Git”. Argo CD cần nhận diện resource thuộc Application qua cơ chế tracking đang cấu hình. Một object do công cụ khác tạo ở cùng namespace không tự trở thành ứng viên prune chỉ vì không có manifest trong repository của Application này.
+Prune is not a command to "delete every object in the namespace not in Git." Argo CD identifies resources belonging to the Application via the configured tracking mechanism. An object created by another tool in the same namespace does not automatically become a prune candidate simply because it lacks a manifest in this Application's repository.
 
-Argo CD hỗ trợ tracking bằng annotation, label hoặc kết hợp theo cấu hình. Khi kiểm tra một resource sắp bị xóa, xem metadata thật và tracking method của hệ thống; đừng suy đoán chỉ từ một label quen thuộc. Tham khảo [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Argo CD supports tracking via annotations, labels, or a combination per configuration. When inspecting a resource about to be deleted, look at the real metadata and the system's tracking method; do not guess from a familiar label alone. See [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Cần tách hai quan hệ: Argo CD tracking cho biết resource được gắn với Application thế nào; Kubernetes ownerReferences cho biết quan hệ chủ sở hữu và tài nguyên phụ thuộc phục vụ các controller/garbage collection. Chúng có thể tác động tới cùng một lần xóa nhưng không phải một cơ chế.
+Separate two relationships: Argo CD tracking indicates how a resource is associated with an Application; Kubernetes `ownerReferences` indicates owner-dependent relationships for controllers and garbage collection. Both can affect a deletion, but they are not the same mechanism.
 
-Nhầm quyền sở hữu có thể làm phạm vi prune sai với dự định. Khi nhiều Application hoặc nhiều công cụ quản lý cùng resource, giải quyết ranh giới quản lý trước khi bật cơ chế xóa tự động. Không xóa hoặc giả mạo tracking metadata để che một xung đột mà chưa có kế hoạch bàn giao resource.
+Confusing ownership can cause prune scope to differ from intent. When multiple Applications or tools manage the same resources, resolve management boundaries before enabling automated deletion. Do not delete or spoof tracking metadata to hide a conflict without a resource handover plan.
 
-## 4. Cấu hình automated prune rõ ràng
+## 4. Explicit automated prune configuration
 
-Ví dụ phần cấu hình Application theo schema hiện hành:
+Example Application configuration snippet per the current schema:
 
 ```yaml
 spec:
@@ -53,50 +53,50 @@ spec:
       allowEmpty: false
 ```
 
-`enabled: true` bật automated sync; `prune: true` cho phép operation tự động xử lý resource cần prune. `selfHeal` liên quan tới phản ứng với drift từ cluster, còn `allowEmpty` liên quan tới trường hợp tập đích rỗng. Không cần bật self-heal chỉ để xóa resource bị loại khỏi nguồn ở một revision mới.
+`enabled: true` enables automated sync; `prune: true` allows the automated operation to handle resources requiring prune. `selfHeal` relates to reacting to cluster drift, while `allowEmpty` relates to an empty target set. You do not need to enable self-heal just to delete resources removed from the source in a new revision.
 
-Mặc định, automated sync không tự xóa resource chỉ vì nó không còn trong Git; cần bật prune. Nếu `automated.enabled` là `false`, các field prune/selfHeal/allowEmpty không tự làm automated sync hoạt động. Xem [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+By default, automated sync does not automatically delete resources just because they are no longer in Git; `prune` must be enabled. If `automated.enabled` is `false`, `prune`/`selfHeal`/`allowEmpty` fields do not activate automated sync. See [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Đây là đoạn trích, không phải Application đầy đủ. Hãy giữ các field hiện có và sửa qua nơi thực sự quản lý Application. Nếu Application được ApplicationSet sinh ra hoặc được một Application cha quản lý, cập nhật template/nguồn quản lý tương ứng rồi xác nhận cấu hình live đã nhận thay đổi.
+This is a snippet, not a full Application. Preserve existing fields and edit through whatever actually manages the Application. If the Application is generated by an ApplicationSet or managed by a parent Application, update the corresponding template/managing source and confirm the live configuration received the change.
 
-Trên hệ thống phiên bản cũ, kiểm tra CRD và tài liệu đúng phiên bản trước khi dùng field mới. Đừng giả định một field xuất hiện trong file khai báo đã được API server và controller chấp nhận đúng ý định.
+On older system versions, verify the CRD and version-matched documentation before using new fields. Do not assume a field appearing in a declaration file was accepted as intended by the API server and controller.
 
-## 5. CLI và UI chỉ là các đường cập nhật chính sách
+## 5. CLI and UI are just paths to update the policy
 
-Với một Application lab độc lập được quản lý trực tiếp, CLI hỗ trợ cấu hình như:
+For a directly managed standalone lab Application, the CLI supports configuring like:
 
 ```sh
 argocd app set prune-lab --argocd-context lab-argocd --sync-policy automated --auto-prune
 ```
 
-Lệnh này có thể làm thay đổi được triển khai và resource thừa bị xóa sau khi chính sách có hiệu lực. Chỉ chạy sau khi đã xem danh sách resource hiện đang chờ prune. Các cờ cấu hình nằm trong [tham chiếu `argocd app set`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/).
+This command can cause changes to be deployed and leftover resources to be deleted once the policy takes effect. Run it only after inspecting the list of resources currently pending prune. Configuration flags are documented in the [`argocd app set` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/).
 
-Trong UI, xem các lựa chọn automated sync và prune ở chi tiết/cài đặt Application. Tên và vị trí có thể khác giữa phiên bản. Sau khi thay đổi, đọc lại `spec.syncPolicy` của Application để xác nhận cấu hình thực tế.
+In the UI, inspect automated sync and prune options in the Application details/settings. Names and positions may vary between versions. After changing, re-read `spec.syncPolicy` of the Application to confirm the actual configuration.
 
-Nếu cấu hình Application được quản lý trong Git, ưu tiên cập nhật nguồn đó. Một thay đổi qua UI/CLI có thể bị bộ quản lý phía trên ghi lại. Không đồng thời dùng nhiều nơi làm nguồn chính sách mà không rõ nơi nào có thẩm quyền.
+If the Application configuration is managed in Git, prefer updating that source. A change via UI/CLI can be overwritten by an upstream manager. Do not use multiple places simultaneously as policy sources without clarity on which is authoritative.
 
-Cũng cần phân biệt automated prune với manual sync có bật prune. Đặt `automated.prune: false` chỉ không cho phép prune theo chính sách tự động đó; nó không phải một lệnh cấm mọi thao tác xóa hoặc mọi manual operation sau này.
+Also distinguish automated prune from manual sync with prune enabled. Setting `automated.prune: false` only disallows pruning under that automated policy; it is not a ban on all deletion actions or future manual operations.
 
-## 6. `allowEmpty` bảo vệ một trường hợp cụ thể
+## 6. `allowEmpty` guards a specific case
 
-Khi automated prune được bật, Argo CD mặc định có cơ chế bảo vệ không để một đầu ra đích rỗng dẫn đến việc tự động loại bỏ toàn bộ tài nguyên của ứng dụng. `allowEmpty: true` cho phép trường hợp ứng dụng có tập đích bằng không theo cơ chế automated sync.
+When automated prune is enabled, Argo CD by default has a safeguard preventing an empty target output from automatically removing all of an application's resources. `allowEmpty: true` permits the case where the application has a target set of zero under automated sync.
 
-| Thay đổi số resource đích | Với prune bật và allowEmpty tắt |
+| Target resource count change | With prune enabled and allowEmpty disabled |
 |---|---|
-| 10 xuống 9 | Không thuộc trường hợp tập đích rỗng |
-| 100 xuống 1 | Vẫn không thuộc trường hợp tập đích rỗng |
-| 1 xuống 0 | Thuộc trường hợp cần xem xét bảo vệ empty |
-| Render thất bại | Là lỗi tạo manifest, không tương đương đầu ra rỗng hợp lệ |
+| 10 down to 9 | Not an empty target set case |
+| 100 down to 1 | Still not an empty target set case |
+| 1 down to 0 | Falls under empty safeguard evaluation |
+| Render failure | A manifest generation error, not equivalent to valid empty output |
 
-`allowEmpty` không đặt ngưỡng phần trăm xóa, không bảo vệ riêng PVC và không kiểm tra ý nghĩa nghiệp vụ của resource còn lại. Giữ một ConfigMap trong khi bỏ hàng loạt workload vẫn tạo tập đích khác rỗng.
+`allowEmpty` does not set a deletion percentage threshold, does not specifically protect PVCs, and does not validate the business meaning of remaining resources. Keeping one ConfigMap while dropping a batch of workloads still produces a non-empty target set.
 
-Chỉ bật `allowEmpty` khi việc một Application không còn resource là một trạng thái có chủ đích, có thể review và có quy trình vận hành tương ứng. Không bật chỉ để làm một thông báo lỗi biến mất mà chưa hiểu vì sao tập đích trở thành rỗng.
+Enable `allowEmpty` only when an Application having zero resources is an intentional, reviewable state with an accompanying operational procedure. Do not enable it merely to make an error message disappear without understanding why the target set became empty.
 
-Nếu nguồn không truy cập được hoặc công cụ render báo lỗi, sửa nguyên nhân đó. Không coi lỗi repository là một yêu cầu xóa toàn bộ workload. Đồng thời, công cụ có thể trả đầu ra rỗng hợp lệ nhưng sai ý định; vì vậy review và kiểm tra đầu ra vẫn cần thiết.
+If the source is unreachable or the render tool errors, fix that root cause. Do not treat a repository error as a request to delete all workloads. At the same time, tools can return valid empty output unintentionally; therefore, review and output checks remain necessary.
 
-## 7. Giữ resource bằng `Prune=false`
+## 7. Retaining resources with `Prune=false`
 
-Có những resource cần tiếp tục tồn tại dù không còn trong tập manifest đích. Có thể khai báo tùy chọn theo resource:
+Some resources must continue existing even when no longer in the target manifest set. A per-resource option can be declared:
 
 ```yaml
 apiVersion: v1
@@ -109,17 +109,17 @@ data:
   purpose: retained-lab-example
 ```
 
-Phải triển khai annotation này khi resource vẫn còn trong nguồn và xác nhận live object đã có nó trước khi loại manifest khỏi tập đích. Thêm annotation vào một file rồi xóa file đó trong cùng một thay đổi không bảo đảm live resource từng nhận được chính sách giữ lại.
+You must deploy this annotation while the resource is still in the source and confirm the live object has it before removing the manifest from the target set. Adding the annotation to a file and deleting that file in the same change does not guarantee the live resource ever received the retention policy.
 
-Khi Argo CD dự kiến prune nhưng bị tùy chọn này chặn, Application có thể tiếp tục `OutOfSync`, với thông tin prune được bỏ qua. Đây là trạng thái cần được hiểu và quản lý, không mặc nhiên là lỗi đồng bộ. Cơ chế được mô tả trong [No Prune Resources](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#no-prune-resources).
+When Argo CD intends to prune but is blocked by this option, the Application may remain `OutOfSync`, with information that prune was skipped. This is a state to understand and manage, not inherently a sync failure. The mechanism is described in [No Prune Resources](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#no-prune-resources).
 
-`Prune=false` không phải bản sao lưu hoặc cơ chế chống xóa toàn cục. Nó không tự cấm người có quyền gọi Kubernetes delete, không điều khiển mọi hành động của controller khác và không thay thế thiết kế vòng đời của dữ liệu.
+`Prune=false` is not a backup or global deletion protection mechanism. It does not block users with permission to call Kubernetes delete, does not control every action of other controllers, and does not replace data lifecycle design.
 
-Khi giữ resource lâu dài, ghi rõ ai tiếp tục quản lý, trạng thái mong muốn nằm ở đâu và khi nào resource được đánh giá lại. Tránh tích lũy object không còn nguồn khai báo rõ ràng chỉ vì mọi người ngại xử lý trạng thái thừa.
+When retaining a resource long-term, document who continues managing it, where its desired state resides, and when it will be re-evaluated. Avoid accumulating objects with no clear declarative source simply because people hesitate to clean up leftover state.
 
-## 8. Yêu cầu xác nhận với `Prune=confirm`
+## 8. Requiring confirmation with `Prune=confirm`
 
-Một lựa chọn khác là vẫn cho phép prune nhưng yêu cầu bước xác nhận phù hợp trước khi xóa:
+Another option is to allow pruning while requiring an appropriate confirmation step before deletion:
 
 ```yaml
 metadata:
@@ -127,44 +127,44 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=confirm
 ```
 
-Cũng như chính sách giữ lại, triển khai annotation và kiểm tra live resource trước khi bỏ manifest khỏi nguồn. Khi operation chờ xác nhận, đọc rõ resource, namespace, Application và lý do trước khi thực hiện bước phê duyệt của hệ thống.
+As with retention policies, deploy the annotation and inspect the live resource before removing the manifest from the source. When an operation waits for confirmation, read the resource, namespace, Application, and reason clearly before executing the system's approval step.
 
-Tài liệu cho phép xác nhận qua UI/CLI hoặc annotation `argocd.argoproj.io/deletion-approved` trên Application với timestamp theo định dạng yêu cầu. Vì dấu xác nhận nằm ở Application, không mặc định đó là một cơ chế phê duyệt độc lập cho từng object trong một operation nhiều resource. Hãy review toàn bộ tập đang chờ. Xem [Resource Pruning With Confirmation](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#resource-pruning-with-confirmation).
+Documentation allows confirmation via UI/CLI or the `argocd.argoproj.io/deletion-approved` annotation on the Application with a timestamp in the required format. Because the approval marker resides on the Application, do not assume it is an independent per-object approval mechanism within a multi-resource operation. Review the entire pending set. See [Resource Pruning With Confirmation](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#resource-pruning-with-confirmation).
 
-Không lưu một dấu xác nhận cũ như thể nó là sự chấp thuận vĩnh viễn cho mọi lần xóa tương lai. Thực hiện theo lifecycle xác nhận và yêu cầu thời điểm của phiên bản đang dùng.
+Do not leave an old approval marker as though it were permanent approval for all future deletions. Follow the confirmation lifecycle and timing requirements of the version in use.
 
-`Prune=confirm` phù hợp với tài nguyên có tác động cao nhưng vẫn cần được gỡ theo quy trình. `Prune=false` phù hợp khi operation hiện tại không được phép prune tài nguyên đó. Hai lựa chọn cần gắn với trách nhiệm và vòng đời, không chỉ dùng để thay đổi nhãn trạng thái.
+`Prune=confirm` fits high-impact resources that still need to be removed via a process. `Prune=false` fits when the current operation must not prune that resource. Both choices should tie to responsibility and lifecycle, not merely changing status labels.
 
-## 9. Những cơ chế trông giống bảo vệ xóa nhưng khác mục đích
+## 9. Mechanisms that look like deletion protection but serve different purposes
 
-| Cấu hình | Mục đích chính | Điều không nên suy ra |
+| Configuration | Primary purpose | What not to infer |
 |---|---|---|
-| `automated.prune: false` | Không cho phép prune theo automated policy đó | Không cấm mọi manual delete/sync |
-| `Prune=false` | Bỏ qua prune theo tùy chọn áp dụng | Không là chính sách giữ dữ liệu cho mọi đường xóa |
-| `Prune=confirm` | Chờ xác nhận prune | Không tự kiểm tra việc xóa đúng nghiệp vụ |
-| `Delete=false` | Giữ resource trong luồng xóa Application tương ứng | Không thay thế `Prune=false` khi resource bị bỏ khỏi nguồn |
-| `IgnoreExtraneous` | Loại resource thừa khỏi đánh giá sync status tổng hợp | Không tự ngăn prune |
-| `ignoreDifferences` | Điều chỉnh so sánh field | Không phải chính sách giữ resource |
+| `automated.prune: false` | Disallows prune under that automated policy | Does not forbid all manual delete/sync |
+| `Prune=false` | Skips prune per apply option | Not a data retention policy across all deletion paths |
+| `Prune=confirm` | Waits for prune confirmation | Does not automatically validate business correctness of deletion |
+| `Delete=false` | Retains resource in the corresponding Application deletion flow | Does not replace `Prune=false` when resource is removed from source |
+| `IgnoreExtraneous` | Excludes extraneous resources from overall sync status evaluation | Does not automatically prevent prune |
+| `ignoreDifferences` | Adjusts field comparison | Not a resource retention policy |
 
-`Delete=false` và `Delete=confirm` liên quan tới xử lý resource khi xóa Application, được mô tả riêng trong [No Resource Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#no-resource-deletion). Không dùng tên “delete” và “prune” thay thế nhau trong biên bản chính sách.
+`Delete=false` and `Delete=confirm` relate to handling resources when deleting an Application, described separately in [No Resource Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#no-resource-deletion). Do not use the terms "delete" and "prune" interchangeably in policy records.
 
-`IgnoreExtraneous` chỉ ảnh hưởng sync status; health vẫn có thể bị tác động. Nếu muốn giữ resource, cần cơ chế vòng đời phù hợp bên cạnh việc điều chỉnh quan sát. Xem [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
+`IgnoreExtraneous` affects only sync status; health can still be impacted. If you want to retain a resource, appropriate lifecycle mechanisms are needed alongside adjusting observation. See [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
 
-Đặc biệt, không thêm ignore chỉ để làm màn hình xanh rồi bỏ qua tài nguyên không còn nguồn quản lý. Một resource vẫn tồn tại và vẫn có thể phục vụ traffic, giữ credential hoặc chiếm tài nguyên dù không còn làm Application báo lệch.
+In particular, do not add ignore rules just to make the screen green and overlook resources without a managing source. A resource still exists and may still serve traffic, hold credentials, or consume resources even if it no longer causes the Application to report drift.
 
-## 10. Phân biệt prune với xóa Application
+## 10. Distinguishing prune from Application deletion
 
-Trong bài này, Application vẫn tồn tại và đối soát tập đích mới. Xóa Application là một luồng vòng đời khác. Argo CD hỗ trợ xóa có cascade hoặc không cascade; finalizer của Application có thể khiến các resource do nó quản lý được dọn theo cơ chế tương ứng.
+In this lesson, the Application remains alive and reconciles a new target set. Deleting an Application is a different lifecycle flow. Argo CD supports cascading or non-cascading deletion; Application finalizers can cause resources it manages to be cleaned up by the corresponding mechanism.
 
-Vì vậy, tắt automated prune không bảo đảm resource sẽ còn khi ai đó xóa Application có cascade. Cũng không được suy luận rằng gỡ một Application khỏi nguồn của Application cha chỉ là gỡ một file cấu hình vô hại. Cần xem finalizer và luồng quản lý Application con.
+Therefore, disabling automated prune does not guarantee resources remain if someone deletes the Application with cascade. Nor should one infer that removing an Application from a parent Application's source is merely deleting a harmless config file. Finalizers and child Application management flows must be checked.
 
-Tài liệu [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/) mô tả các lựa chọn này. Không thực hành xóa Application, Namespace hoặc tài nguyên lưu trữ dùng chung chỉ để kiểm tra prune.
+The [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/) documentation describes these options. Do not test deleting Applications, Namespaces, or shared storage resources just to check prune.
 
-Khi cần kết thúc một dịch vụ thật, quyết định vòng đời nên bao gồm ngừng traffic, lưu/di chuyển dữ liệu, xử lý tác vụ còn chạy và quyền sở hữu tài nguyên bên ngoài. Việc manifest không còn xuất hiện là một phần của quy trình, không phải toàn bộ quy trình.
+When decommissioning a real service, lifecycle decisions should include stopping traffic, backing up/migrating data, handling running jobs, and external resource ownership. A manifest disappearing is one part of the process, not the entire process.
 
-## 11. Điều phối thời điểm xóa và tài nguyên phụ thuộc
+## 11. Coordinating deletion timing and dependent resources
 
-Có thể yêu cầu prune như một wave cuối sau các bước áp dụng và điều kiện health tương ứng bằng tùy chọn:
+Prune can be requested as a final wave after apply steps and corresponding health conditions using the option:
 
 ```yaml
 spec:
@@ -173,27 +173,27 @@ spec:
       - PruneLast=true
 ```
 
-Điều này giúp điều phối thứ tự, nhưng không tự chứng minh resource cũ hết người sử dụng hoặc dữ liệu đã được di chuyển. Cần xác nhận tiêu chí riêng của ứng dụng.
+This helps coordinate ordering, but does not by itself prove the old resource has no remaining users or that data has been migrated. Application-specific criteria must be confirmed.
 
-Argo CD còn hỗ trợ `PrunePropagationPolicy` với các giá trị như foreground, background hoặc orphan. Cơ chế đó điều khiển cách Kubernetes xử lý đối tượng phụ thuộc theo quan hệ ownerReferences, không phải cách chuyển quyền quản lý Argo CD cho một ứng dụng khác.
+Argo CD also supports `PrunePropagationPolicy` with values such as foreground, background, or orphan. That mechanism controls how Kubernetes handles dependent objects via `ownerReferences`, not how to transfer Argo CD management ownership to another application.
 
-Trong foreground deletion, object có thể còn hiển thị trong lúc dọn tài nguyên phụ thuộc. Trong background deletion, việc dọn phụ thuộc tiếp tục theo cơ chế nền. Orphan có thể để lại tài nguyên phụ thuộc cần quản lý riêng. Xem [Kubernetes Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
+In foreground deletion, the object may remain visible while cleaning up dependent resources. In background deletion, dependent cleanup proceeds asynchronously. Orphan can leave dependent resources behind that require separate management. See [Kubernetes Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
 
-Không chọn orphan để mong việc xóa “an toàn hơn” mà chưa hiểu thứ sẽ còn lại. Đối với database, volume hoặc hạ tầng bên ngoài, cần đánh giá cả controller và chính sách lưu trữ, không chỉ một cờ propagation.
+Do not choose orphan hoping deletion is "safer" without understanding what will be left behind. For databases, volumes, or external infrastructure, evaluate both controllers and storage policies, not just a propagation flag.
 
-## 12. Bài thực hành: kiểm chứng prune bằng hai ConfigMap
+## 12. Hands-on lab: verifying prune with two ConfigMaps
 
-### Chuẩn bị
+### Preparation
 
-Dùng Application lab `prune-lab` đã tồn tại, trỏ tới thư mục Git `labs/prune`, destination namespace `prune-lab` đã được tạo. Application không quản lý Namespace, PVC, CRD hoặc tài nguyên dùng chung. Không có công cụ khác liên tục tạo/xóa các ConfigMap trong bài.
+Use an existing lab Application `prune-lab`, pointing to Git directory `labs/prune`, with destination namespace `prune-lab` already created. The Application does not manage Namespaces, PVCs, CRDs, or shared resources. No other tool continuously creates/deletes ConfigMaps in this exercise.
 
-Argo CD context `lab-argocd` và Kubernetes context `lab-cluster` là tên minh họa; thay bằng context thật. Bài có bước tự động xóa ConfigMap lab khi bạn bật prune và cập nhật nguồn. Chỉ thực hiện với dữ liệu minh họa ở môi trường đã chuẩn bị.
+Argo CD context `lab-argocd` and Kubernetes context `lab-cluster` are illustrative names; replace them with real contexts. The exercise includes a step that automatically deletes a lab ConfigMap when you enable prune and update the source. Perform this only with sample data in the prepared environment.
 
-Mỗi thay đổi Application policy phải được thực hiện qua nơi quản lý Application. Nếu không quản lý Application trong Git, có thể cập nhật bằng UI/CLI phù hợp rồi đọc lại cấu hình live. Không dùng đồng thời hai nguồn chính sách mâu thuẫn.
+Every Application policy change must go through whatever manages the Application. If the Application is not managed in Git, you can update via appropriate UI/CLI and re-read the live configuration. Do not use two conflicting policy sources simultaneously.
 
-### Bước 1: triển khai hai resource khi prune tắt
+### Step 1: deploy two resources while prune is disabled
 
-Đặt chính sách Application lab:
+Set the lab Application policy:
 
 ```yaml
 spec:
@@ -205,7 +205,7 @@ spec:
       allowEmpty: false
 ```
 
-Tạo `keep.yaml` trong thư mục nguồn:
+Create `keep.yaml` in the source directory:
 
 ```yaml
 apiVersion: v1
@@ -216,7 +216,7 @@ data:
   purpose: keep-present-in-target
 ```
 
-Tạo `obsolete.yaml`:
+Create `obsolete.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -227,7 +227,7 @@ data:
   purpose: removal-test-only
 ```
 
-Commit/push, ghi lại revision A và chờ automated sync. Hai manifest không đặt namespace, nên kiểm tra Application đưa chúng vào destination lab.
+Commit/push, record revision A, and wait for automated sync. Neither manifest specifies a namespace, so verify the Application places them in the lab destination.
 
 ```sh
 argocd app get prune-lab --argocd-context lab-argocd --refresh
@@ -235,11 +235,11 @@ argocd app get prune-lab --argocd-context lab-argocd --show-operation
 kubectl --context lab-cluster -n prune-lab get configmap prune-demo-keep prune-demo-obsolete -o yaml
 ```
 
-Chỉ tiếp tục khi cả hai live resource tồn tại và operation/trạng thái nguồn khớp với mục tiêu của bước nền.
+Proceed only when both live resources exist and the operation/source status matches the baseline step's goal.
 
-### Bước 2: bỏ một resource khỏi Git khi prune vẫn tắt
+### Step 2: remove a resource from Git while prune remains disabled
 
-Xóa file `obsolete.yaml` khỏi thư mục nguồn, giữ `keep.yaml`. Commit/push thành revision B. Refresh và xem diff:
+Delete `obsolete.yaml` from the source directory, keeping `keep.yaml`. Commit/push as revision B. Refresh and inspect the diff:
 
 ```sh
 argocd app get prune-lab --argocd-context lab-argocd --refresh
@@ -248,15 +248,15 @@ argocd app diff prune-lab --argocd-context lab-argocd
 kubectl --context lab-cluster -n prune-lab get configmap prune-demo-keep prune-demo-obsolete
 ```
 
-Kỳ vọng tập manifest đích chỉ còn `prune-demo-keep`, còn live `prune-demo-obsolete` vẫn tồn tại vì automated prune chưa được cho phép. Application có thể báo resource cần prune hoặc chưa đồng bộ. Không bấm manual Sync với prune trong bước này, vì điều đó sẽ làm thay đổi cơ chế đang quan sát.
+Expect the target manifest set to contain only `prune-demo-keep`, while live `prune-demo-obsolete` still exists because automated prune is not yet permitted. The Application may report a resource needing prune or out of sync. Do not click manual Sync with prune in this step, as that would alter the mechanism under observation.
 
-Nếu ConfigMap cũ đã biến mất, kiểm tra operation, chính sách live và tác nhân khác trước khi kết luận. Mục tiêu là giải thích kết quả từ bằng chứng, không ép nó khớp một ảnh chụp mẫu.
+If the old ConfigMap has disappeared, check the operation, live policy, and other actors before concluding. The goal is to explain the result from evidence, not force it to match a sample screenshot.
 
-### Bước 3: khôi phục trạng thái nền rồi bật prune
+### Step 3: restore baseline state then enable prune
 
-Khôi phục file `obsolete.yaml` với cùng tên và dữ liệu, commit/push thành revision C. Chờ Application trở lại tập đích hai ConfigMap và kiểm tra cả hai live object.
+Restore `obsolete.yaml` with the same name and data, commit/push as revision C. Wait for the Application to return to a two-ConfigMap target set and verify both live objects.
 
-Sau đó cập nhật Application policy thành:
+Then update the Application policy to:
 
 ```yaml
 spec:
@@ -268,19 +268,19 @@ spec:
       allowEmpty: false
 ```
 
-Trước khi policy có hiệu lực, xác nhận không có resource khác đang chờ prune. Sau thay đổi, đọc Application YAML để xác nhận cấu hình thật:
+Before the policy takes effect, confirm no other resources are waiting to be pruned. After the change, read the Application YAML to confirm the actual configuration:
 
 ```sh
 argocd app get prune-lab --argocd-context lab-argocd -o yaml
 ```
 
-Việc khôi phục trạng thái nền trước khi bật prune giúp tách hai biến: thay đổi chính sách và thay đổi tập resource. Nó cũng giúp tránh diễn giải nhầm một operation đang xử lý phần dư từ bước trước.
+Restoring the baseline state before enabling prune isolates two variables: policy change and resource set change. It also avoids misinterpreting an operation processing leftovers from the previous step.
 
-### Bước 4: loại ConfigMap lần nữa và quan sát xóa tự động
+### Step 4: remove the ConfigMap again and observe automated deletion
 
-Xóa lại `obsolete.yaml`, giữ `keep.yaml`, commit/push thành revision D. Không chạy `kubectl delete` và không phát manual sync để thay cho automation.
+Delete `obsolete.yaml` again, keeping `keep.yaml`, and commit/push as revision D. Do not run `kubectl delete` and do not issue manual sync in place of automation.
 
-Quan sát sau khi Argo CD nhận revision mới:
+Observe after Argo CD receives the new revision:
 
 ```sh
 argocd app get prune-lab --argocd-context lab-argocd --refresh
@@ -289,66 +289,66 @@ kubectl --context lab-cluster -n prune-lab get configmap prune-demo-keep
 kubectl --context lab-cluster -n prune-lab get configmap prune-demo-obsolete
 ```
 
-Kỳ vọng resource giữ lại vẫn tồn tại; resource obsolete không còn sau khi prune hoàn tất và lệnh get riêng trả `NotFound`. Đọc operation để xác nhận resource nào đã bị prune và revision thực tế được sử dụng. Một lỗi kết nối hoặc forbidden không phải bằng chứng resource đã biến mất.
+Expect the kept resource to still exist; the obsolete resource is gone after prune completes and the individual get command returns `NotFound`. Read the operation to confirm which resource was pruned and which actual revision was used. A connection error or forbidden error is not proof that the resource disappeared.
 
-Tập đích vẫn chứa `prune-demo-keep`, nên bước này không cần bật `allowEmpty`.
+The target set still contains `prune-demo-keep`, so this step does not require enabling `allowEmpty`.
 
-### Bước 5: ghi lại khác biệt giữa hai chính sách
+### Step 5: record the difference between the two policies
 
-| Thời điểm | Tập đích | Prune tự động | Kết quả cần quan sát |
+| Point in time | Target set | Automated prune | Expected observation |
 |---|---|---|---|
-| A | Hai ConfigMap | Tắt | Hai live object được triển khai |
-| B | Chỉ keep | Tắt | Obsolete còn tồn tại |
-| C và sau đổi policy | Hai ConfigMap | Bật sau khi nền đã khớp | Hai live object vẫn được giữ vì đều còn trong target |
-| D | Chỉ keep | Bật | Obsolete bị prune theo operation tự động |
+| A | Two ConfigMaps | Disabled | Both live objects deployed |
+| B | Keep only | Disabled | Obsolete still exists |
+| C and after policy change | Two ConfigMaps | Enabled after baseline matched | Both live objects retained because both are in target |
+| D | Keep only | Enabled | Obsolete pruned via automated operation |
 
-Ghi revision, thời gian và kết quả đọc live object. Bài không yêu cầu đưa tập đích về rỗng, xóa Application hoặc xóa namespace.
+Record revisions, timestamps, and live object read outputs. The exercise does not require emptying the target set, deleting the Application, or deleting the namespace.
 
-## 13. Mở rộng lab: giữ một ConfigMap có chủ đích
+## 13. Lab extension: intentionally retaining a ConfigMap
 
-Nếu muốn thử `Prune=false`, thực hiện một chuỗi riêng trên ConfigMap lab vừa có thể tái tạo:
+If you want to try `Prune=false`, run a separate sequence on the recreatable lab ConfigMap:
 
-1. Đưa manifest `prune-demo-obsolete` trở lại Git cùng annotation `Prune=false`.
-2. Chờ triển khai và đọc live object để xác nhận annotation đã có hiệu lực.
-3. Loại manifest đó khỏi nguồn nhưng giữ ConfigMap keep.
-4. Quan sát resource vẫn tồn tại và thông tin prune được bỏ qua.
-5. Ghi rõ đây là resource được giữ theo chính sách, cùng nơi chịu trách nhiệm quản lý tiếp.
+1. Return the `prune-demo-obsolete` manifest to Git with the `Prune=false` annotation.
+2. Wait for deployment and read the live object to confirm the annotation is in effect.
+3. Remove that manifest from the source while keeping the `keep` ConfigMap.
+4. Observe the resource still exists and prune info indicates it was skipped.
+5. Document that this resource is retained by policy, along with who remains responsible for managing it.
 
-Không đặt `IgnoreExtraneous` trong lần thử đầu. Giữ nguyên tín hiệu `OutOfSync` giúp nhìn rõ sự khác nhau giữa quyết định giữ resource và việc làm thay đổi cách hiển thị trạng thái.
+Do not set `IgnoreExtraneous` on the first attempt. Keeping the `OutOfSync` signal helps clearly distinguish the decision to retain a resource from changing how status is displayed.
 
-Nếu muốn thử xác nhận, dùng một lượt khác với `Prune=confirm`, triển khai annotation trước rồi mới bỏ nguồn. Dừng ở bước chờ để kiểm tra danh sách ứng viên. Chỉ xác nhận theo luồng của hệ thống sau khi đã nhận diện đúng các ConfigMap lab và hiểu phạm vi operation.
+If you want to test confirmation, run another pass with `Prune=confirm`, deploying the annotation first before removing from the source. Pause at the waiting step to inspect the candidate list. Confirm via the system flow only after identifying the exact lab ConfigMaps and understanding the operation scope.
 
-Đừng đổi chính sách giữ resource và xóa manifest trong cùng một bước khi chưa xác minh live object. Khi target đã thiếu resource, Argo CD không còn manifest đó để áp dụng annotation mới theo cách thông thường.
+Do not change the resource retention policy and delete the manifest in the same step before verifying the live object. Once the target lacks the resource, Argo CD no longer has that manifest to apply the new annotation normally.
 
-## 14. Khi prune không kết thúc như dự kiến
+## 14. When prune does not complete as expected
 
-| Hiện tượng | Kiểm tra đầu tiên |
+| Symptom | First check |
 |---|---|
-| Resource còn nhưng không có operation xóa | Automated sync có bật không, revision mới đã được nhận chưa, policy/window có chặn không? |
-| Prune bị bỏ qua | Annotation/tùy chọn `Prune=false` hoặc cơ chế tracking có phù hợp không? |
-| Operation chờ xác nhận | Có `Prune=confirm`, xác nhận đã đúng thời điểm/phạm vi chưa? |
-| Tập đích rỗng bị chặn | Việc rỗng có chủ đích hay do nguồn/render sai ý định? |
-| Forbidden khi xóa | Quyền Kubernetes cho destination và loại resource |
-| Resource có deletionTimestamp nhưng chưa mất | Finalizer, ownerReferences và controller xử lý dọn phụ thuộc |
-| Resource mất rồi xuất hiện lại | Controller khác, Application khác hoặc nguồn vẫn còn tạo resource đó |
+| Resource remains with no delete operation | Is automated sync enabled, was the new revision received, is a policy/window blocking? |
+| Prune is skipped | Is `Prune=false` annotation/option present or is tracking appropriate? |
+| Operation waiting for confirmation | Is `Prune=confirm` present, and was confirmation timely/scoped? |
+| Empty target set blocked | Was emptiness intentional or due to bad source/render? |
+| Forbidden on deletion | Kubernetes permissions for the destination and resource type |
+| Resource has `deletionTimestamp` but remains | Finalizers, `ownerReferences`, and dependent cleanup controllers |
+| Resource disappears then reappears | Another controller, another Application, or source still creates it |
 
-Kubernetes có thể chấp nhận yêu cầu xóa rồi giữ object trong trạng thái đang xóa để chờ finalizer. `deletionTimestamp` không phải bằng chứng rằng mọi tác vụ dọn dẹp đã hoàn tất. Xem [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+Kubernetes can accept a delete request and hold the object in terminating state waiting for finalizers. `deletionTimestamp` is not proof that all cleanup tasks have finished. See [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
 
-Đọc object và controller liên quan trước khi can thiệp. Gỡ finalizer chỉ để làm operation hết chờ có thể bỏ qua việc dọn tài nguyên hoặc bảo vệ dữ liệu mà finalizer đang thực hiện.
+Read the object and related controllers before intervening. Removing a finalizer just to unblock an operation can skip resource cleanup or data protection that the finalizer performs.
 
-Nếu phát hiện ứng viên xóa ngoài ý định, hạn chế operation tiếp theo theo quy trình vận hành và xác minh operation hiện tại. Tắt policy không đủ để kết luận một yêu cầu delete đã gửi sẽ được hủy. Nếu object đã vào quá trình xóa, phải đánh giá trạng thái thực tế và kế hoạch khôi phục riêng.
+If an unintended deletion candidate is spotted, restrict subsequent operations per operational procedures and verify the current operation. Disabling policy is not enough to conclude an already-sent delete request will be canceled. If the object has entered deletion, evaluate actual state and a separate recovery plan.
 
-Khôi phục manifest có thể tạo lại object sau đó, nhưng không tự khôi phục dữ liệu đã bị xóa hoặc tác động tới hệ thống bên ngoài. Với tài nguyên có dữ liệu, kế hoạch sao lưu/khôi phục phải tồn tại độc lập với khả năng lưu lại YAML.
+Restoring the manifest can recreate the object later, but does not restore deleted data or reverse external system side effects. For stateful resources, backup/recovery plans must exist independently of reapplying YAML.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao xóa file trong Git chưa đủ để kết luận resource sẽ bị xóa khỏi cluster?
-2. Nếu Helm values làm một Service biến mất khỏi đầu ra, Service đó có thể trở thành ứng viên prune không?
-3. `allowEmpty: false` có ngăn việc tập đích giảm từ 100 resource xuống 1 không?
-4. Vì sao cần triển khai `Prune=false` lên live resource trước khi loại manifest khỏi nguồn?
-5. `IgnoreExtraneous`, `Delete=false` và `Prune=false` giải quyết ba vấn đề nào khác nhau?
-6. Tắt automated prune có bảo đảm resource còn khi Application bị xóa có cascade không?
-7. Nếu object đã có deletionTimestamp, tại sao không nên giả định tắt policy là đã hủy việc xóa?
-8. Những bằng chứng nào cho biết một prune operation đã xử lý đúng resource và revision dự kiến?
+1. Why is deleting a file in Git insufficient to conclude the resource will be deleted from the cluster?
+2. If Helm values cause a Service to vanish from the output, can that Service become a prune candidate?
+3. Does `allowEmpty: false` prevent the target set from dropping from 100 resources down to 1?
+4. Why must `Prune=false` be deployed onto the live resource before removing the manifest from the source?
+5. Which three different problems do `IgnoreExtraneous`, `Delete=false`, and `Prune=false` solve?
+6. Does disabling automated prune guarantee resources remain when an Application is deleted with cascade?
+7. If an object already has `deletionTimestamp`, why should you not assume disabling the policy canceled the deletion?
+8. What evidence shows that a prune operation handled the expected resources and revision?
 
-Một cấu hình prune tốt cần đi cùng ranh giới quản lý rõ, review tập manifest đã render, chính sách cho resource cần giữ/xác nhận và kiểm chứng live state. Mục tiêu là để tài nguyên được tạo, cập nhật và kết thúc vòng đời theo ý định có thể giải thích được.
+Good prune configuration goes hand in hand with clear management boundaries, reviewing rendered manifest sets, policies for resources needing retention or confirmation, and live state verification. The goal is for resources to be created, updated, and retired according to explainable intent.

@@ -1,14 +1,14 @@
-# Deserializer và cách đọc ConsumerRecord
+# Deserializer and How to Read ConsumerRecord
 
-Kafka lưu key, value và headers của record dưới dạng byte. Ứng dụng Java thường làm việc với String, JSON object hoặc domain object, vì vậy consumer cần một bước chuyển đổi dữ liệu từ byte sang kiểu Java. Thành phần thực hiện việc này là **Deserializer**.
+Kafka stores record keys, values, and headers as bytes. Java applications typically work with `String`, JSON objects, or domain objects, so the consumer needs a step to convert data from bytes into Java types. The component that performs this is the **Deserializer**.
 
-Sau khi deserialize, Kafka Consumer trả về các đối tượng **ConsumerRecord**. Mỗi record cung cấp không chỉ key và value đã chuyển đổi, mà còn có topic, partition, offset, timestamp, headers và kích thước dữ liệu đã serialize. Đọc đúng các trường này giúp ứng dụng xử lý nghiệp vụ, truy vết sự kiện, kiểm tra thứ tự và chẩn đoán lỗi dữ liệu.
+After deserialization, Kafka Consumer returns **ConsumerRecord** objects. Each record provides not only the converted key and value, but also the topic, partition, offset, timestamp, headers, and serialized data sizes. Reading these fields properly helps the application process business logic, trace events, check ordering, and diagnose data errors.
 
-Điểm cần nhớ là Deserializer quyết định cách byte trở thành object Java, còn ConsumerRecord cho biết record đó đến từ đâu và mang metadata gì. Nếu chỉ đọc value mà bỏ qua key, offset, timestamp và headers, ứng dụng có thể mất thông tin quan trọng để xử lý idempotency, ordering và tracing.
+The key point to remember is that the Deserializer determines how bytes become a Java object, while `ConsumerRecord` tells you where that record came from and what metadata it carries. Reading only the value while ignoring key, offset, timestamp, and headers can cause the application to lose critical information for idempotency, ordering, and tracing.
 
-## 1. Luồng dữ liệu từ broker đến object Java
+## 1. Data Flow from Broker to Java Object
 
-Producer serialize key và value thành byte trước khi gửi. Broker lưu record batch trong partition log. Khi consumer fetch dữ liệu, Kafka client nhận byte và gọi Deserializer tương ứng cho key và value.
+The producer serializes key and value into bytes before sending. The broker stores record batches in the partition log. When the consumer fetches data, the Kafka client receives bytes and invokes the corresponding Deserializer for key and value.
 
 ~~~mermaid
 flowchart LR
@@ -21,39 +21,39 @@ flowchart LR
     G --> H["Business handler"]
 ~~~
 
-Mỗi consumer có thể dùng kiểu Java khác nhau cho cùng một topic, miễn là serializer và deserializer tương thích với định dạng byte đã được ghi.
+Each consumer can use different Java types for the same topic, as long as the serializer and deserializer are compatible with the written byte format.
 
-Ví dụ:
+Example:
 
-- Producer dùng StringSerializer cho key và JSON serializer cho value.
-- Consumer dùng StringDeserializer cho key và một JSON Deserializer cho value.
-- Consumer khác có thể dùng Avro hoặc Protobuf deserializer nếu dữ liệu được phát theo schema tương ứng.
+- The producer uses `StringSerializer` for key and a JSON serializer for value.
+- The consumer uses `StringDeserializer` for key and a JSON Deserializer for value.
+- Another consumer can use an Avro or Protobuf deserializer if the data is published according to the corresponding schema.
 
-Kafka broker không tự hiểu object Java hoặc JSON. Broker lưu byte và metadata của record; quá trình chuyển byte thành object diễn ra trong client.
+The Kafka broker does not understand Java objects or JSON itself. The broker stores bytes and record metadata; the conversion from bytes to objects takes place inside the client.
 
-## 2. Deserializer trong Kafka Java
+## 2. Deserializer in Kafka Java
 
-Kafka cung cấp interface **org.apache.kafka.common.serialization.Deserializer<T>**. Một Deserializer nhận topic và byte array, sau đó trả về object kiểu T.
+Kafka provides the **org.apache.kafka.common.serialization.Deserializer<T>** interface. A Deserializer receives the topic and byte array, then returns an object of type `T`.
 
-Hợp đồng cơ bản gồm các phương thức:
+The basic contract consists of these methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| configure(configs, isKey) | Nhận cấu hình khi client khởi tạo Deserializer |
-| deserialize(topic, data) | Chuyển byte thành object Java |
-| deserialize(topic, headers, data) | Phiên bản có headers để xử lý metadata đi kèm record |
-| close() | Giải phóng tài nguyên khi Deserializer kết thúc vòng đời |
+| `configure(configs, isKey)` | Receives configuration when the client initializes the Deserializer |
+| `deserialize(topic, data)` | Converts bytes into a Java object |
+| `deserialize(topic, headers, data)` | Overload with headers to process metadata attached to the record |
+| `close()` | Releases resources when the Deserializer ends its lifecycle |
 
-Trong nhiều implementation, configure và close có thể để mặc định nếu không cần tài nguyên hoặc cấu hình riêng. Phương thức deserialize là phần quan trọng nhất.
+In many implementations, `configure` and `close` can be left at their defaults if no dedicated resources or custom configuration are needed. The `deserialize` method is the most important part.
 
-### 2.1. Deserializer cho key và value
+### 2.1. Deserializers for Key and Value
 
-Consumer có hai cấu hình riêng:
+The consumer has two separate configurations:
 
-- **key.deserializer:** chuyển key bytes thành kiểu key Java.
-- **value.deserializer:** chuyển value bytes thành kiểu value Java.
+- **key.deserializer:** converts key bytes into the Java key type.
+- **value.deserializer:** converts value bytes into the Java value type.
 
-Ví dụ consumer đọc key là String và value là byte array:
+Example of a consumer reading key as `String` and value as a byte array:
 
 ~~~java
 Properties properties = new Properties();
@@ -70,13 +70,13 @@ properties.put(
 );
 ~~~
 
-Dùng ByteArrayDeserializer hữu ích khi ứng dụng muốn tự kiểm soát bước parse, lưu raw payload hoặc xử lý nhiều phiên bản schema. Khi đó ConsumerRecord có kiểu tương ứng, ví dụ ConsumerRecord<String, byte[]>.
+Using `ByteArrayDeserializer` is useful when the application wants to control parsing itself, store raw payloads, or handle multiple schema versions. In that case, `ConsumerRecord` has the corresponding type, for example `ConsumerRecord<String, byte[]>`.
 
-Với StringDeserializer, byte được giải mã thành chuỗi theo encoding mà serializer/deserializer sử dụng. Với JSON, Kafka client thuần không cung cấp một JSON deserializer mặc định; ứng dụng có thể viết custom Deserializer hoặc dùng thư viện tích hợp như Spring Kafka JsonDeserializer.
+With `StringDeserializer`, bytes are decoded into a string according to the encoding used by the serializer/deserializer. For JSON, the plain Kafka client does not provide a default JSON deserializer; the application can write a custom Deserializer or use an integration library such as Spring Kafka `JsonDeserializer`.
 
-### 2.2. Cấu hình consumer dùng Deserializer
+### 2.2. Configuring a Consumer to Use a Deserializer
 
-Ví dụ tạo KafkaConsumer với key và value là String:
+Example creating a `KafkaConsumer` with `String` key and value:
 
 ~~~java
 Properties properties = new Properties();
@@ -95,15 +95,15 @@ properties.put("auto.offset.reset", "earliest");
 try (KafkaConsumer<String, String> consumer =
          new KafkaConsumer<>(properties)) {
     consumer.subscribe(List.of("orders"));
-    // Tiếp tục poll và xử lý record.
+    // Continue polling and processing records.
 }
 ~~~
 
-Consumer khởi tạo Deserializer theo cấu hình. Trong suốt vòng đời consumer, các deserializer này được sử dụng khi poll nhận record. Khi consumer đóng, client giải phóng tài nguyên theo lifecycle của nó; custom Deserializer có tài nguyên riêng cần triển khai close phù hợp.
+The consumer initializes Deserializers according to configuration. Throughout the consumer's lifecycle, these deserializers are used when `poll` receives records. When the consumer closes, the client releases resources per its lifecycle; a custom Deserializer with its own resources must implement `close` appropriately.
 
-## 3. Viết custom Deserializer cho JSON
+## 3. Writing a Custom Deserializer for JSON
 
-Giả sử producer gửi sự kiện OrderCreated dưới dạng JSON:
+Suppose the producer sends an `OrderCreated` event as JSON:
 
 ~~~json
 {
@@ -113,7 +113,7 @@ Giả sử producer gửi sự kiện OrderCreated dưới dạng JSON:
 }
 ~~~
 
-Ứng dụng cần chuyển byte JSON thành object Java:
+The application needs to convert JSON bytes into a Java object:
 
 ~~~java
 public record OrderCreated(
@@ -123,7 +123,7 @@ public record OrderCreated(
 ) {}
 ~~~
 
-Có thể viết custom Deserializer bằng Jackson:
+A custom Deserializer can be written using Jackson:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -161,16 +161,16 @@ public class OrderCreatedDeserializer
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Kafka null value được truyền vào Deserializer dưới dạng data null.
-- Mảng byte rỗng được xem là payload rỗng và bị từ chối theo quy ước của ứng dụng.
-- JSON hợp lệ được chuyển thành OrderCreated.
-- JSON sai cấu trúc hoặc không tương thích kiểu dữ liệu tạo SerializationException.
+- A Kafka null value is passed into the Deserializer as `data` being `null`.
+- A zero-length byte array is treated as an empty payload and rejected per the application's convention.
+- Valid JSON is converted into `OrderCreated`.
+- Malformed JSON or incompatible data types throw a `SerializationException`.
 
-ObjectMapper nên được cấu hình xong trước khi sử dụng. Jackson ObjectMapper có thể được dùng đồng thời sau khi cấu hình hoàn tất, nhưng không nên thay đổi cấu hình mapper trong lúc consumer đang deserialize.
+`ObjectMapper` should be fully configured before use. Jackson `ObjectMapper` can be used concurrently once configuration is complete, but mapper configuration should not be mutated while the consumer is deserializing.
 
-### 3.1. Cấu hình custom Deserializer
+### 3.1. Configuring the Custom Deserializer
 
 ~~~java
 properties.put(
@@ -183,43 +183,43 @@ properties.put(
 );
 ~~~
 
-Cấu hình này cho biết key là String và value là OrderCreated. Tên class cần nằm trên classpath của ứng dụng consumer.
+This configuration specifies that the key is `String` and the value is `OrderCreated`. The class must be on the consumer application's classpath.
 
-Với custom Deserializer cần tham số khởi tạo hoặc phụ thuộc bên ngoài, không nên giả định Kafka client sẽ tự inject dependency như Spring bean. Có thể dùng constructor nhận Deserializer instance khi API phù hợp, hoặc dùng cơ chế cấu hình/ủy quyền của framework.
+For a custom Deserializer that requires constructor arguments or external dependencies, do not assume the Kafka client will auto-inject dependencies like a Spring bean. You can use a constructor that accepts a Deserializer instance when the API supports it, or use the framework's configuration/delegation mechanisms.
 
-### 3.2. Phân biệt Kafka null, payload rỗng và JSON null
+### 3.2. Distinguishing Kafka Null, Empty Payload, and JSON Null
 
-Ba trường hợp sau không giống nhau:
+The following three cases are not the same:
 
-| Dữ liệu trước deserialize | Byte được đưa vào Deserializer | Ý nghĩa |
+| Data Before Deserialization | Bytes Passed to Deserializer | Meaning |
 |---|---|---|
-| Kafka null value | null | Record không có payload; trên compacted topic có thể là tombstone nếu key khác null |
-| Empty payload | byte array độ dài 0 | Có payload nhưng không có byte |
-| JSON literal null | Các byte biểu diễn chữ null | Payload có thật, nội dung JSON biểu diễn giá trị null |
+| Kafka null value | `null` | Record has no payload; on a compacted topic, may be a tombstone if key is non-null |
+| Empty payload | Zero-length byte array | Has a payload, but zero bytes |
+| JSON literal null | Bytes representing the literal `null` | Actual payload exists, whose JSON content represents a null value |
 
-Một JSON deserializer có thể trả về Java null khi nhận byte của JSON literal null. Vì thế, chỉ nhìn vào record.value() sau deserialize chưa đủ để kết luận Kafka record có null value hay không. Có thể kết hợp serializedValueSize() và hợp đồng schema để phân biệt.
+A JSON deserializer may return Java `null` when receiving the bytes of a JSON literal `null`. Therefore, looking solely at `record.value()` after deserialization is not enough to conclude whether the Kafka record had a null value. You can combine `serializedValueSize()` and the schema contract to distinguish them.
 
-Với ConsumerRecord, serializedValueSize() trả -1 nếu serialized value là null; giá trị 0 biểu thị payload có kích thước byte bằng 0. Một JSON literal null có kích thước byte lớn hơn 0 dù deserializer có thể trả Java null.
+On `ConsumerRecord`, `serializedValueSize()` returns `-1` if the serialized value is null; a value of `0` indicates a payload of byte length 0. A JSON literal `null` has a byte size greater than 0 even though the deserializer might return Java `null`.
 
-Nếu topic dùng tombstone để xóa trạng thái, deserializer và consumer phải giữ được ý nghĩa null value. Không tự động chuyển null thành chuỗi rỗng hoặc một object mặc định vì điều đó làm mất tín hiệu xóa.
+If a topic uses tombstones to delete state, the deserializer and consumer must preserve the null-value semantics. Do not automatically convert `null` into an empty string or a default object because doing so erases the deletion signal.
 
-## 4. Deserialization error và cách xử lý
+## 4. Deserialization Errors and How to Handle Them
 
-Deserializer có thể thất bại vì nhiều lý do:
+A Deserializer can fail for many reasons:
 
-- Byte không đúng định dạng JSON, Avro hoặc Protobuf.
-- Payload bị cắt hoặc hỏng.
-- Producer và consumer dùng schema không tương thích.
-- Field bắt buộc bị thiếu hoặc có kiểu dữ liệu sai.
-- Consumer dùng sai deserializer cho topic.
-- Schema Registry không truy cập được hoặc không xác thực được.
-- Dữ liệu chứa phiên bản schema mà consumer chưa hỗ trợ.
+- Bytes are not valid JSON, Avro, or Protobuf.
+- Payload is truncated or corrupted.
+- Producer and consumer use incompatible schemas.
+- A required field is missing or has the wrong data type.
+- Consumer uses the wrong deserializer for the topic.
+- Schema Registry is unreachable or fails authentication.
+- Data contains a schema version not yet supported by the consumer.
 
-### 4.1. Kafka Consumer thuần
+### 4.1. Plain Kafka Consumer
 
-Với KafkaConsumer thuần, lỗi deserialize thường được ném ra trong quá trình poll. Record lỗi có thể không được trả về như một ConsumerRecord bình thường, nên handler nghiệp vụ không thể đơn giản kiểm tra record.value() để xử lý lỗi.
+With plain `KafkaConsumer`, deserialization errors are typically thrown during `poll`. The faulty record may not be returned as a normal `ConsumerRecord`, so the business handler cannot simply inspect `record.value()` to handle the error.
 
-Nếu cần tự kiểm soát raw payload, một lựa chọn là cấu hình ByteArrayDeserializer, sau đó parse trong tầng ứng dụng:
+If you need direct control over raw payloads, one option is to configure `ByteArrayDeserializer` and then parse in the application layer:
 
 ~~~java
 ConsumerRecord<String, byte[]> record = ...;
@@ -231,18 +231,18 @@ try {
         objectMapper.readValue(rawValue, OrderCreated.class);
     handle(event);
 } catch (Exception exception) {
-    // Ghi nhận topic, partition, offset và raw payload phù hợp.
-    // Chuyển lỗi sang quy trình retry hoặc dead-letter.
+    // Record topic, partition, offset, and raw payload appropriately.
+    // Route error to retry or dead-letter workflow.
 }
 ~~~
 
-Cách này cho phép ứng dụng giữ được ConsumerRecord và metadata khi parse thất bại. Đổi lại, ứng dụng phải tự quản lý việc parse, phân loại lỗi và xử lý dữ liệu không hợp lệ.
+This approach allows the application to retain the `ConsumerRecord` and its metadata when parsing fails. In return, the application must manage parsing, error classification, and invalid data handling itself.
 
 ### 4.2. Spring Kafka ErrorHandlingDeserializer
 
-Spring Kafka cung cấp **ErrorHandlingDeserializer** để bọc một deserializer thực hiện chuyển đổi thực tế. Khi delegate deserializer ném exception, wrapper ghi thông tin lỗi vào header của record và trả về null để container có thể xử lý theo error handling strategy.
+Spring Kafka provides **ErrorHandlingDeserializer** to wrap the actual delegate deserializer performing the conversion. When the delegate deserializer throws an exception, the wrapper writes the error information into a record header and returns `null` so the container can handle it according to the error handling strategy.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 Map<String, Object> properties = new HashMap<>();
@@ -266,50 +266,50 @@ properties.put(
 );
 ~~~
 
-Với cấu hình này, ErrorHandlingDeserializer chịu trách nhiệm gọi StringDeserializer cho key và OrderCreatedDeserializer cho value. Khi deserialize thất bại, exception metadata được đưa vào header để Spring Kafka error handler có thể nhận biết và xử lý.
+With this configuration, `ErrorHandlingDeserializer` is responsible for calling `StringDeserializer` for the key and `OrderCreatedDeserializer` for the value. When deserialization fails, exception metadata is placed into the headers so the Spring Kafka error handler can recognize and process it.
 
-Khi sử dụng DeadLetterPublishingRecoverer, cần cấu hình KafkaTemplate/serializer đủ khả năng gửi cả object đã deserialize lẫn raw byte của record lỗi. Điều này giúp giữ payload gốc khi chuyển record lỗi sang dead-letter topic.
+When using `DeadLetterPublishingRecoverer`, configure the `KafkaTemplate`/serializer so it can send both deserialized objects and raw bytes of faulty records. This preserves the original payload when forwarding a failed record to the dead-letter topic.
 
-### 4.3. Retry hay dead-letter?
+### 4.3. Retry or Dead-Letter?
 
-Không phải lỗi deserialize nào cũng nên retry.
+Not every deserialization error should be retried.
 
-| Loại lỗi | Cách xử lý thường phù hợp |
+| Error Type | Usually Appropriate Handling |
 |---|---|
-| JSON sai cú pháp | Không retry vô hạn; chuyển DLT để điều tra |
-| Schema không tương thích | Kiểm tra schema và phiên bản producer/consumer; thường chuyển DLT hoặc chờ triển khai sửa |
-| Schema Registry tạm thời không truy cập được | Retry có giới hạn với backoff nếu lỗi thực sự tạm thời |
-| Credential hoặc ACL sai | Sửa cấu hình bảo mật; retry không giải quyết nguyên nhân |
-| Payload rỗng trái hợp đồng | Xử lý như dữ liệu không hợp lệ hoặc theo quy ước topic |
-| Tombstone hợp lệ | Không xem là lỗi; xử lý thao tác xóa state theo key |
+| Malformed JSON syntax | Do not retry indefinitely; route to DLT for investigation |
+| Incompatible schema | Check schemas and producer/consumer versions; usually route to DLT or wait for fix deployment |
+| Schema Registry temporarily unreachable | Bounded retry with backoff if the error is genuinely transient |
+| Wrong credentials or ACL | Fix security configuration; retrying will not resolve the root cause |
+| Empty payload violating contract | Handle as invalid data or according to topic convention |
+| Valid tombstone | Do not treat as an error; process state deletion by key |
 
-Với Spring Kafka, có thể kết hợp DefaultErrorHandler, backoff hữu hạn và DeadLetterPublishingRecoverer. Lựa chọn retry topic hay DLT phụ thuộc yêu cầu giữ thứ tự, thời gian chờ và cách phát lại record.
+With Spring Kafka, you can combine `DefaultErrorHandler`, bounded backoff, and `DeadLetterPublishingRecoverer`. Choosing between a retry topic and a DLT depends on ordering requirements, wait times, and how records are replayed.
 
-## 5. ConsumerRecord chứa những thông tin gì?
+## 5. What Information Does ConsumerRecord Contain?
 
-ConsumerRecord<K, V> biểu diễn một record mà consumer đọc được. K và V là kiểu Java sau khi Deserializer xử lý key và value.
+`ConsumerRecord<K, V>` represents a record read by the consumer. `K` and `V` are the Java types after the Deserializers process the key and value.
 
-Các trường quan trọng:
+Important fields:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| topic() | Tên topic chứa record |
-| partition() | Partition chứa record |
-| offset() | Offset của record trong partition |
-| key() | Key sau deserialize |
-| value() | Value sau deserialize |
-| timestamp() | Timestamp của record theo millisecond |
-| timestampType() | Loại timestamp: CreateTime, LogAppendTime hoặc trạng thái không có timestamp |
-| headers() | Các header gắn với record |
-| serializedKeySize() | Kích thước key đã serialize; -1 nếu key null |
-| serializedValueSize() | Kích thước value đã serialize; -1 nếu value null |
-| leaderEpoch() | Epoch của leader nếu metadata này có sẵn; API có thể khác theo phiên bản client |
+| `topic()` | Name of the topic containing the record |
+| `partition()` | Partition containing the record |
+| `offset()` | Offset of the record within the partition |
+| `key()` | Deserialized key |
+| `value()` | Deserialized value |
+| `timestamp()` | Record timestamp in milliseconds |
+| `timestampType()` | Timestamp type: `CreateTime`, `LogAppendTime`, or no timestamp |
+| `headers()` | Headers attached to the record |
+| `serializedKeySize()` | Serialized key size; `-1` if key is null |
+| `serializedValueSize()` | Serialized value size; `-1` if value is null |
+| `leaderEpoch()` | Leader epoch if this metadata is available; API may vary by client version |
 
-ConsumerRecord không chứa committed offset của consumer group. Offset trong record là vị trí của record trong partition. Tiến độ đã commit của group được quản lý riêng bởi consumer coordinator và internal topic __consumer_offsets.
+`ConsumerRecord` does not contain the consumer group's committed offset. The offset inside the record is the record's position within the partition. The group's committed progress is managed separately by the consumer coordinator and the internal `__consumer_offsets` topic.
 
-### 5.1. Topic, partition và offset
+### 5.1. Topic, Partition, and Offset
 
-Ba trường này xác định vị trí của record trong Kafka:
+These three fields identify the record's location in Kafka:
 
 ~~~text
 topic     = orders
@@ -317,52 +317,52 @@ partition = 2
 offset    = 105
 ~~~
 
-Offset chỉ có ý nghĩa trong một partition. Offset 105 của partition 2 không thể so sánh trực tiếp với offset 105 của partition 0 để suy ra thứ tự toàn topic.
+An offset only has meaning within a single partition. Offset 105 in partition 2 cannot be directly compared with offset 105 in partition 0 to infer topic-wide ordering.
 
-Nếu cần ghi log hoặc lưu dấu vết sự kiện, nên kết hợp topic, partition và offset. Bộ ba này giúp xác định record trong một log cụ thể, miễn là dữ liệu chưa bị thay đổi bởi quy trình migration hoặc topic recreation.
+If you need to log or trace an event, combine topic, partition, and offset. This triplet identifies a record in a specific log, provided the data has not been altered by migration or topic recreation.
 
-### 5.2. Key và value
+### 5.2. Key and Value
 
-Key thường được dùng để:
+The key is commonly used to:
 
-- Định tuyến record đến partition.
-- Nhóm sự kiện theo thực thể như orderId hoặc customerId.
-- Xác định state cần cập nhật hoặc xóa.
-- Hỗ trợ idempotency khi kết hợp event ID hoặc khóa nghiệp vụ.
+- Route records to a partition.
+- Group events by entity such as `orderId` or `customerId`.
+- Identify state to update or delete.
+- Support idempotency when combined with an event ID or business key.
 
-Value chứa payload sự kiện hoặc dữ liệu trạng thái. Consumer phải xử lý theo schema và hợp đồng topic, không nên giả định mọi value đều có cùng cấu trúc nếu topic chứa nhiều loại event.
+The value holds the event payload or state data. The consumer must process it according to the schema and topic contract, and should not assume every value shares the same structure if the topic carries multiple event types.
 
-Key null không đồng nghĩa record không tồn tại. Value null cũng không đồng nghĩa không có record. Trên compacted topic, key khác null và value null có thể là tombstone.
+A null key does not mean the record does not exist. A null value also does not mean there is no record. On a compacted topic, a non-null key with a null value may be a tombstone.
 
-### 5.3. Timestamp và timestamp type
+### 5.3. Timestamp and Timestamp Type
 
-ConsumerRecord.timestamp() trả timestamp theo millisecond. ConsumerRecord.timestampType() cho biết timestamp được hiểu là CreateTime hay LogAppendTime; một số record có thể không có timestamp hợp lệ.
+`ConsumerRecord.timestamp()` returns the timestamp in milliseconds. `ConsumerRecord.timestampType()` indicates whether the timestamp is interpreted as `CreateTime` or `LogAppendTime`; some records may not have a valid timestamp.
 
-- **CreateTime:** do producer cung cấp, thường phản ánh thời điểm nghiệp vụ hoặc thời điểm tạo event.
-- **LogAppendTime:** broker gán khi append record, phản ánh thời điểm Kafka tiếp nhận record.
-- **Không có timestamp:** ứng dụng cần kiểm tra giá trị sentinel và không tự coi nó là thời gian hợp lệ.
+- **CreateTime:** provided by the producer, typically reflecting business time or event creation time.
+- **LogAppendTime:** assigned by the broker when appending the record, reflecting when Kafka received the record.
+- **No timestamp:** the application needs to check the sentinel value and not treat it as a valid time.
 
-Timestamp hữu ích cho tracing và xử lý event time, nhưng không thay thế offset. Hai record trên các partition khác nhau có timestamp gần nhau không tạo ra thứ tự tổng thể.
+Timestamps are useful for tracing and event-time processing, but they do not replace offsets. Two records on different partitions with close timestamps do not establish an overall ordering.
 
 ### 5.4. Headers
 
-Headers là metadata key/value dạng byte được gắn vào record. Chúng thường được dùng cho:
+Headers are byte-based key/value metadata attached to a record. They are commonly used for:
 
-- Correlation ID hoặc trace ID.
-- Event type hoặc schema version.
-- Tenant hoặc nguồn phát sự kiện.
-- Thông tin tracing và routing ở tầng ứng dụng.
-- Metadata phục vụ retry hoặc dead-letter.
+- Correlation ID or trace ID.
+- Event type or schema version.
+- Tenant or event source.
+- Application-layer tracing and routing information.
+- Metadata supporting retry or dead-letter handling.
 
-Một header value là byte array, nên consumer cần decode theo quy ước encoding đã thống nhất.
+A header value is a byte array, so the consumer needs to decode it according to the agreed encoding convention.
 
-Kafka cho phép nhiều header có cùng tên. Vì vậy, không nên giả định mỗi tên header chỉ có đúng một entry. Có thể dùng lastHeader(name) nếu quy ước lấy giá trị cuối, hoặc duyệt toàn bộ headers(name) khi cần xử lý nhiều giá trị.
+Kafka allows multiple headers with the same name. Therefore, do not assume each header name has exactly one entry. You can use `lastHeader(name)` if the convention is to take the last value, or iterate over all `headers(name)` when multiple values need to be handled.
 
-Không nên đưa mật khẩu, token hoặc dữ liệu cá nhân nhạy cảm vào headers nếu không có yêu cầu và biện pháp bảo vệ phù hợp. Header cũng được lưu cùng record và có thể được chuyển tiếp qua nhiều hệ thống.
+Do not put passwords, tokens, or sensitive personal data into headers without appropriate requirements and protections. Headers are stored alongside the record and may be forwarded across multiple systems.
 
-## 6. Đọc ConsumerRecord bằng KafkaConsumer
+## 6. Reading ConsumerRecord with KafkaConsumer
 
-KafkaConsumer.poll() trả về một tập ConsumerRecords. Ứng dụng có thể duyệt từng record để lấy payload và metadata.
+`KafkaConsumer.poll()` returns a collection of `ConsumerRecords`. The application can iterate through each record to retrieve the payload and metadata.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -399,17 +399,17 @@ for (ConsumerRecord<String, OrderCreated> record : records) {
                 StandardCharsets.UTF_8
             );
 
-    // Xử lý event và ghi log metadata cần thiết.
+    // Process the event and log necessary metadata.
 }
 ~~~
 
-Đoạn mã minh họa cách đọc trường. Trong ứng dụng thực tế, cần xử lý null key/value, header value null, lỗi nghiệp vụ và thời điểm commit offset. Không nên log toàn bộ payload nếu dữ liệu có thể chứa thông tin nhạy cảm hoặc có kích thước lớn.
+This snippet illustrates how to read the fields. In a real application, you need to handle null keys/values, null header values, business errors, and when to commit offsets. Do not log full payloads if the data may contain sensitive information or is large.
 
-### 6.1. Commit offset sau xử lý
+### 6.1. Committing Offsets After Processing
 
-Nếu ứng dụng dùng manual commit, cần xác định rõ thời điểm commit so với xử lý nghiệp vụ. Thông thường, chỉ commit sau khi record đã được xử lý thành công theo yêu cầu.
+If the application uses manual commit, clearly determine when to commit relative to business processing. Typically, commit only after records have been successfully processed as required.
 
-Trong cấu hình KafkaConsumer, hãy tắt auto commit bằng enable.auto.commit=false để ứng dụng thực sự kiểm soát thời điểm xác nhận tiến độ.
+In `KafkaConsumer` configuration, disable auto commit with `enable.auto.commit=false` so the application genuinely controls when progress is confirmed.
 
 ~~~java
 for (ConsumerRecord<String, OrderCreated> record : records) {
@@ -419,13 +419,13 @@ for (ConsumerRecord<String, OrderCreated> record : records) {
 consumer.commitSync();
 ~~~
 
-Ví dụ này giả định toàn bộ batch xử lý thành công. Nếu một record lỗi giữa batch, ứng dụng cần quyết định commit đến offset nào và xử lý retry ra sao. Commit sai thời điểm có thể khiến record bị bỏ qua hoặc xử lý lại.
+This example assumes the entire batch succeeds. If a record fails mid-batch, the application needs to decide which offset to commit and how to handle retries. Committing at the wrong time can cause records to be skipped or reprocessed.
 
-Offset được commit theo partition. Với xử lý song song trong một batch, cần theo dõi offset hoàn thành liên tục theo từng partition để không commit vượt qua record chưa xử lý xong.
+Offsets are committed per partition. With parallel processing within a batch, track contiguously completed offsets per partition so you do not commit past unfinished records.
 
-## 7. Đọc ConsumerRecord trong Spring Kafka
+## 7. Reading ConsumerRecord in Spring Kafka
 
-Với Spring Kafka, listener có thể nhận trực tiếp ConsumerRecord khi cần truy cập metadata:
+With Spring Kafka, a listener can receive `ConsumerRecord` directly when access to metadata is needed:
 
 ~~~java
 @Component
@@ -446,24 +446,24 @@ public class OrderListener {
         long offset = record.offset();
 
         if (event == null) {
-            // Kiểm tra hợp đồng null/tombstone hoặc lỗi deserialize.
+            // Check null/tombstone contract or deserialization error.
             return;
         }
 
         updateOrderProjection(orderId, event);
 
-        // Có thể ghi topic, partition, offset vào log tracing.
+        // Optionally log topic, partition, and offset for tracing.
     }
 
     private void updateOrderProjection(
             String orderId,
             OrderCreated event) {
-        // Cập nhật read model theo cách idempotent.
+        // Update the read model in an idempotent manner.
     }
 }
 ~~~
 
-Nếu listener chỉ nhận payload:
+If the listener only receives the payload:
 
 ~~~java
 @KafkaListener(
@@ -471,15 +471,15 @@ Nếu listener chỉ nhận payload:
     groupId = "order-projection"
 )
 public void listen(OrderCreated event) {
-    // Xử lý payload.
+    // Process payload.
 }
 ~~~
 
-Cách nhận payload đơn giản hơn khi không cần metadata. Khi cần partition, offset, headers hoặc timestamp, nhận ConsumerRecord hoặc dùng các tham số listener tương ứng của Spring Kafka.
+Receiving only the payload is simpler when metadata is not needed. When partition, offset, headers, or timestamp are needed, receive `ConsumerRecord` or use the corresponding Spring Kafka listener parameters.
 
-### 7.1. Xử lý tombstone trong listener
+### 7.1. Handling Tombstones in a Listener
 
-Với compacted topic, null value có thể là tombstone. Listener cần kiểm tra key và hợp đồng topic:
+For a compacted topic, a null value may be a tombstone. The listener needs to check the key and topic contract:
 
 ~~~java
 @KafkaListener(
@@ -504,22 +504,22 @@ public void listen(
 }
 ~~~
 
-Điều kiện serializedValueSize bằng -1 giúp nhận diện Kafka null value trong trường hợp deserializer trả null cho dữ liệu đầu vào null. Nếu deserializer cũng có thể trả null cho payload byte hợp lệ, cần kiểm tra thêm exception header hoặc quy tắc schema. Không nên coi mọi Java null là tombstone trong mọi topic.
+The condition `serializedValueSize` equal to `-1` helps identify a Kafka null value when the deserializer returns `null` for null input. If the deserializer can also return `null` for a valid byte payload, also check exception headers or schema rules. Do not treat every Java `null` as a tombstone across all topics.
 
-## 8. Schema, version và tương thích dữ liệu
+## 8. Schema, Versioning, and Data Compatibility
 
-Deserializer là nơi hợp đồng schema được áp dụng. Nếu producer và consumer không thống nhất schema, record có thể deserialize thất bại hoặc tạo object thiếu dữ liệu.
+The Deserializer is where the schema contract is enforced. If the producer and consumer do not agree on the schema, records may fail to deserialize or produce objects with missing data.
 
-Một số nguyên tắc:
+Some principles:
 
-- Thay đổi schema theo chiến lược tương thích đã thống nhất.
-- Thêm field mới nên có default hoặc cách xử lý phù hợp với consumer cũ.
-- Không đổi ý nghĩa field đang tồn tại mà không có versioning.
-- Nếu topic chứa nhiều event type, cần phân biệt event type bằng schema, header hoặc envelope rõ ràng.
-- Với Avro/Protobuf/JSON Schema, dùng serializer/deserializer và schema registry tương ứng.
-- Không tin type header từ nguồn không đáng tin cậy nếu nó có thể khiến ứng dụng khởi tạo kiểu class ngoài phạm vi cho phép.
+- Evolve schemas according to an agreed compatibility strategy.
+- Adding a new field should include a default or appropriate handling for older consumers.
+- Do not change the meaning of an existing field without versioning.
+- If a topic contains multiple event types, distinguish event types explicitly via schema, header, or envelope.
+- With Avro/Protobuf/JSON Schema, use the corresponding serializer/deserializer and schema registry.
+- Do not trust type headers from untrusted sources if they could cause the application to instantiate classes outside the allowed scope.
 
-Một envelope sự kiện có thể chứa:
+An event envelope might contain:
 
 ~~~json
 {
@@ -534,11 +534,11 @@ Một envelope sự kiện có thể chứa:
 }
 ~~~
 
-Envelope giúp consumer xác định event type, version và metadata nghiệp vụ. Tuy nhiên, các metadata đã có sẵn trong ConsumerRecord như topic, partition, offset và timestamp vẫn cần được giữ khi tracing.
+An envelope helps the consumer identify event type, version, and business metadata. However, metadata already present in `ConsumerRecord` such as topic, partition, offset, and timestamp still needs to be preserved during tracing.
 
-## 9. Log và tracing dựa trên ConsumerRecord
+## 9. Logging and Tracing Based on ConsumerRecord
 
-Khi điều tra một sự kiện, nên ghi những trường đủ để định vị record:
+When investigating an event, log enough fields to locate the record:
 
 ~~~text
 topic=orders
@@ -550,50 +550,50 @@ traceId=trace-abc
 eventType=OrderCreated
 ~~~
 
-Một log như vậy giúp:
+Such a log helps:
 
-- Tìm lại record bằng topic, partition và offset.
-- Nối sự kiện giữa nhiều service qua trace ID.
-- Phát hiện record đến trễ hoặc sai thứ tự theo timestamp/version.
-- Phân biệt lỗi deserialize, lỗi nghiệp vụ và lỗi downstream.
-- Điều tra duplicate bằng event ID.
+- Locate the record again using topic, partition, and offset.
+- Connect events across multiple services via trace ID.
+- Detect late or out-of-order records using timestamp/version.
+- Distinguish deserialization errors, business errors, and downstream errors.
+- Investigate duplicates using event ID.
 
-Không nhất thiết log toàn bộ value. Với payload lớn hoặc chứa thông tin nhạy cảm, nên log event ID, key đã được kiểm soát, schema version và metadata cần thiết.
+Logging the entire value is not always necessary. For large payloads or payloads containing sensitive data, log event ID, controlled key, schema version, and necessary metadata.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-- **Dùng sai Deserializer:** producer ghi JSON nhưng consumer lại dùng StringDeserializer hoặc Avro deserializer không tương thích.
-- **Cho rằng broker chuyển JSON thành object:** broker lưu byte; chuyển đổi diễn ra ở consumer client.
-- **Không kiểm tra null trước khi parse:** tombstone hoặc null payload có thể làm phát sinh NullPointerException.
-- **Gộp null với empty:** Kafka null value, byte array rỗng và JSON literal null có ý nghĩa khác nhau.
-- **Chỉ đọc value mà bỏ qua key:** có thể mất ID thực thể cần để partitioning, idempotency hoặc xóa state.
-- **Bỏ qua topic/partition/offset:** khó truy vết record và xác định vị trí lỗi.
-- **Giả định offset liên tục trên mọi partition:** offset chỉ có ý nghĩa trong partition cụ thể.
-- **Giả định header name luôn duy nhất:** Kafka cho phép nhiều header trùng tên.
-- **Retry vô hạn lỗi schema:** lỗi dữ liệu cố định thường không tự hết; cần sửa schema hoặc chuyển DLT.
-- **Không giữ raw payload khi cần điều tra:** deserializer có thể làm mất khả năng tái tạo byte gốc nếu chỉ lưu object đã chuyển đổi.
-- **Commit offset trước khi xử lý thành công:** có thể khiến record bị bỏ qua sau khi ứng dụng phục hồi.
+- **Using the wrong Deserializer:** the producer writes JSON, but the consumer uses `StringDeserializer` or an incompatible Avro deserializer.
+- **Assuming the broker converts JSON to objects:** the broker stores bytes; conversion occurs in the consumer client.
+- **Not checking for null before parsing:** tombstones or null payloads can cause `NullPointerException`.
+- **Conflating null with empty:** Kafka null value, an empty byte array, and a JSON literal `null` have different meanings.
+- **Reading only value and ignoring key:** can lose the entity ID needed for partitioning, idempotency, or deleting state.
+- **Ignoring topic/partition/offset:** makes it hard to trace records and pinpoint error locations.
+- **Assuming offsets are contiguous across all partitions:** offsets are meaningful only within a specific partition.
+- **Assuming header names are always unique:** Kafka allows multiple headers with the same name.
+- **Retrying schema errors infinitely:** fixed data errors usually do not resolve themselves; fix the schema or route to DLT.
+- **Not keeping raw payloads when investigation is needed:** deserializers can lose the ability to reconstruct original bytes if only the converted object is kept.
+- **Committing offsets before successful processing:** can cause records to be skipped after application recovery.
 
-## 11. Checklist khi triển khai Deserializer và ConsumerRecord
+## 11. Checklist When Implementing Deserializer and ConsumerRecord
 
-| Câu hỏi | Hướng xử lý |
+| Question | Approach |
 |---|---|
-| Producer serialize key/value bằng gì? | Dùng Deserializer tương thích với byte format |
-| Key và value có kiểu riêng không? | Cấu hình key.deserializer và value.deserializer độc lập |
-| Payload có schema/version không? | Kiểm tra compatibility và default value |
-| Null value có ý nghĩa tombstone không? | Xác định theo hợp đồng topic và kiểm tra key |
-| Payload rỗng có hợp lệ không? | Quy định rõ empty payload và xử lý riêng |
-| Có cần giữ raw bytes không? | Dùng ByteArrayDeserializer hoặc cơ chế error handling giữ payload |
-| Cần metadata nào khi xử lý? | Đọc topic, partition, offset, timestamp và headers |
-| Header có thể trùng tên không? | Duyệt tất cả hoặc chọn lastHeader theo quy ước |
-| Deserialize lỗi thì sao? | Phân loại lỗi, retry có giới hạn hoặc DLT |
-| Commit offset khi nào? | Commit sau khi xử lý thành công theo từng partition |
-| Có cần tracing không? | Dùng event ID/correlation ID và ghi metadata record |
+| What does the producer use to serialize key/value? | Use a Deserializer compatible with the byte format |
+| Do key and value have separate types? | Configure `key.deserializer` and `value.deserializer` independently |
+| Does the payload have a schema/version? | Check compatibility and default values |
+| Does a null value mean tombstone? | Determine per topic contract and check the key |
+| Is an empty payload valid? | Explicitly define empty payload behavior and handle separately |
+| Do raw bytes need to be preserved? | Use `ByteArrayDeserializer` or an error-handling mechanism that preserves payload |
+| What metadata is needed during processing? | Read topic, partition, offset, timestamp, and headers |
+| Can headers have duplicate names? | Iterate all or pick `lastHeader` per convention |
+| What if deserialization fails? | Classify the error, use bounded retry or DLT |
+| When should offsets be committed? | Commit after successful processing per partition |
+| Is tracing needed? | Use event ID/correlation ID and log record metadata |
 
-## 12. Kết luận
+## 12. Conclusion
 
-Deserializer chuyển key và value từ byte thành kiểu Java mà ứng dụng có thể xử lý. Nó phải tương thích với serializer và schema của producer, đồng thời cần xử lý rõ null, empty payload và dữ liệu không hợp lệ. Với custom Deserializer, nên giữ implementation đơn giản, không giữ state mutable không an toàn và ném lỗi có ngữ cảnh khi không thể parse dữ liệu.
+A Deserializer converts key and value from bytes into Java types that the application can process. It must be compatible with the producer's serializer and schema, while also explicitly handling null, empty payloads, and invalid data. For custom Deserializers, keep the implementation simple, avoid unsafe mutable state, and throw contextual errors when data cannot be parsed.
 
-ConsumerRecord cung cấp vị trí và metadata của record: topic, partition, offset, key, value, timestamp, headers và kích thước dữ liệu đã serialize. Các trường này hỗ trợ xử lý nghiệp vụ, idempotency, ordering, tracing và điều tra sự cố. Khi dùng Spring Kafka, ErrorHandlingDeserializer cùng error handler và dead-letter topic giúp cô lập record không thể deserialize mà vẫn giữ thông tin cần thiết để xử lý sau.
+`ConsumerRecord` provides the record's position and metadata: topic, partition, offset, key, value, timestamp, headers, and serialized data sizes. These fields support business processing, idempotency, ordering, tracing, and incident investigation. When using Spring Kafka, `ErrorHandlingDeserializer` along with an error handler and dead-letter topic helps isolate records that cannot be deserialized while keeping the information needed for later handling.
 
-Thiết kế consumer tốt không chỉ lấy được object từ value. Nó cần giữ đúng hợp đồng dữ liệu, đọc metadata đầy đủ, phân biệt tombstone với payload rỗng và chỉ xác nhận tiến độ sau khi xử lý đạt yêu cầu.
+Good consumer design is not just extracting an object from the value. It requires honoring the data contract, reading complete metadata, distinguishing tombstones from empty payloads, and confirming progress only after processing meets requirements.

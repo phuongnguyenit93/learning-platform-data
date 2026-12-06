@@ -1,81 +1,81 @@
-# Phân biệt bổ sung, thay thế và cập nhật theo khóa
+# Distinguishing Append, Replace, and Keyed Upsert
 
-## 1. Tính toán đúng nhưng công bố sai vẫn có thể làm kết quả sai
+## 1. Correct Computation with Wrong Publication Can Still Yield Wrong Results
 
-Trong **DATA_PROCESSING**, pipeline đọc dữ liệu, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc các nền tảng batch, streaming và xử lý phân tán. Kết quả cuối không chỉ phụ thuộc thuật toán tính toán; nó còn phụ thuộc vào **cách công bố** (publication) xuống database, file, object storage hoặc luồng sự kiện.
+In **DATA_PROCESSING**, pipelines read data, normalize, filter, transform, join, group, and aggregate using Java Collections, the Stream API, or batch, streaming, and distributed processing platforms. Final correctness does not depend solely on computation algorithms; it also depends on **how results are published** to databases, files, object storage, or event streams.
 
-Giả sử một báo cáo doanh thu theo vùng được tính chính xác. Một số lỗi sau vẫn có thể xảy ra:
+Suppose a regional revenue report is calculated accurately. Several errors can still happen:
 
-- Mỗi lần retry, job **chèn thêm** cùng bốn dòng tổng hợp, khiến consumer cộng hai lần.
-- Job chạy lại duy nhất ngày 29/11 nhưng **ghi đè cả bảng** chứa kết quả của 365 ngày.
-- Job **upsert** hai vùng đang còn đơn nhưng quên xóa vùng không còn đơn; dòng cũ vẫn hiện.
-- Hai worker ghi cùng một khóa: revision cũ hoàn thành sau revision mới và **ghi lùi trạng thái**.
-- Một tập kết quả nhiều partition bị công bố **dở dang**; consumer đọc nửa mới, nửa cũ.
-- Sink đã ghi nhưng checkpoint nguồn chưa chốt; replay tạo **side effect trùng**.
-- Một sự kiện đến muộn làm thay đổi cửa sổ đã công bố nhưng hệ thống không có quy tắc **đính chính**.
+- On every retry, the job **inserts** the same four summary rows again, causing consumers to double-count.
+- A job reruns only November 29, yet **overwrites the entire table** holding 365 days of results.
+- A job **upserts** the two regions that still have orders but forgets to delete the region that no longer has any; stale rows remain visible.
+- Two workers write the same key: an older revision finishes after a newer revision and **regresses state**.
+- A multi-partition result set is published **halfway**; consumers read half new, half old.
+- The sink commits while the source checkpoint has not advanced; replay produces **duplicate side effects**.
+- A late event alters an already-published window, but the system has no **correction** rule.
 
-Ba mô hình thường gặp:
+Three common modes:
 
-- **Append (bổ sung)**: thêm một fact/event/row mới, không tự sửa hoặc xóa row trước.
-- **Replace/overwrite (thay thế)**: công bố một **tập kết quả hoàn chỉnh** thay cho tập cũ trong một **phạm vi (scope)** xác định.
-- **Upsert (cập nhật theo khóa)**: insert khi khóa chưa có, update khi khóa đã có; xóa cần một **delete/tombstone** hoặc quy tắc tương đương.
+- **Append**: add a new fact/event/row without automatically modifying or deleting previous rows.
+- **Replace/overwrite**: publish a **complete result set** replacing the old set within a defined **scope**.
+- **Upsert (keyed update)**: insert when the key does not exist, update when the key already exists; deletion requires an explicit **delete/tombstone** or equivalent rule.
 
-**Điểm trọng tâm:** append một ảnh mới không có nghĩa thay ảnh cũ; upsert các khóa được gửi **không** có nghĩa xóa những khóa không được gửi; replace toàn scope **không** có nghĩa được phép thay mọi scope khác.
+**Core point:** appending a new snapshot does not mean replacing the old snapshot; upserting sent keys does **not** mean deleting unsent keys; replacing one scope does **not** grant permission to replace every other scope.
 
-Bài học đi từ hợp đồng đầu ra, ví dụ số học, Java 17 minh họa ba mô hình, đến consistency, retry, checkpoint, phân tán, window và kiểm thử.
+This lesson progresses from output contracts, arithmetic examples, and Java 17 illustrations of the three modes to consistency, retries, checkpoints, distributed execution, windows, and testing.
 
-## 2. Bảng so sánh append, replace và upsert
+## 2. Comparison Table: Append, Replace, and Upsert
 
-| Tiêu chí | Append | Replace | Upsert |
+| Criterion | Append | Replace | Upsert |
 | --- | --- | --- | --- |
-| Đơn vị tác động | Một fact/event mới | **Toàn tập** của publication scope | Những **khóa** được nêu |
-| Dữ liệu cũ | Giữ nguyên, thêm row | Thay bằng tập mới trong scope | Khóa được cập nhật đổi giá trị; khóa không nhắc đến giữ nguyên |
-| Khóa chính | Event/operation ID để chống trùng khi retry | Scope + result version + commit ID | Stable output key + key revision/sequence |
-| Trường hợp điển hình | Audit log, immutable facts, signed deltas | Báo cáo snapshot của ngày/kỳ | Current entity, materialized view, keyed aggregate |
-| Xóa một group biến mất | Không tự xóa | Group không có trong snapshot mới sẽ biến mất | Phải gửi DELETE/tombstone |
-| Replay của thao tác cũ | Có thể append thêm một row | Có thể idempotent với cùng scope/version/payload | Có thể idempotent với cùng key/revision/payload |
-| Atomic nhiều key | Không tự bảo đảm | Có thể đạt bằng transaction/manifest commit | Thường chỉ atomic từng key nếu sink hỗ trợ |
-| Phương thức consumer | Đọc event log/fold deltas/chọn version | Đọc đúng bản snapshot committed | Đọc current rows hoặc áp changelog |
-| Rủi ro phổ biến | Đếm trùng các ảnh tổng hợp | Xóa nhầm phạm vi, công bố dở | Stale key, thiếu tombstone, revision cũ ghi đè |
+| Unit of impact | One new fact/event | **Entire set** of a publication scope | Only the **specified keys** |
+| Existing data | Preserved; new rows added | Replaced by new set within scope | Updated keys change; unmentioned keys remain |
+| Primary key | Event/operation ID to suppress retry duplicates | Scope + result version + commit ID | Stable output key + key revision/sequence |
+| Typical use cases | Audit logs, immutable facts, signed deltas | Daily/periodic snapshot reports | Current entity state, materialized views, keyed aggregates |
+| Removing a vanished group | Not removed automatically | Group absent from new snapshot disappears | Must emit DELETE/tombstone |
+| Replay of old operation | May append another row | Can be idempotent for same scope/version/payload | Can be idempotent for same key/revision/payload |
+| Multi-key atomicity | Not guaranteed automatically | Achievable via transaction/manifest commit | Typically atomic per key only, if sink supports it |
+| Consumer read model | Read event log / fold deltas / pick version | Read the committed snapshot | Read current rows or apply changelog |
+| Common risks | Double-counting summary snapshots | Overwriting wrong scope, partial publish | Stale keys, missing tombstones, stale revision overwrite |
 
-Tên API như `INSERT`, `mode("overwrite")` hay `ON CONFLICT UPDATE` **không tự chứng minh tính đúng**. Cần biết sink hỗ trợ transaction, khóa duy nhất, khả năng thay partition, cách đọc snapshot và chính sách retry cụ thể.
+API names like `INSERT`, `mode("overwrite")`, or `ON CONFLICT UPDATE` **do not automatically prove correctness**. You must know whether the sink supports transactions, unique constraints, partition replacement, snapshot reads, and specific retry policies.
 
-## 3. Chốt grain, key, scope và version trước khi ghi
+## 3. Lock Down Grain, Key, Scope, and Version Before Writing
 
-Các khóa khác nhau trả lời những câu hỏi khác nhau:
+Different keys answer different questions:
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 | --- | --- | --- |
-| Source event ID | `(sourceId,eventId)` | Khử retry cùng sự kiện |
-| Entity key | `(tenantId,orderId)` | Chọn current revision, retract giá trị cũ |
-| Output key | `(businessDate,tenantId,region,currency)` | Một row aggregate hiện hành |
-| Publication scope | `(reportId,businessDate,ruleVersion)` | Tập kết quả cần replace |
-| Source cut | `snapshot-2026-11-29-0215` | Chốt tập input có thẩm quyền |
-| Result version | `v1,v2,v3` | Lịch sử bản công bố/correction |
-| Key revision | `revision=11` của HCM | Thứ tự thay đổi một output key |
-| Writer epoch | `lease-epoch=42` | Chặn writer đã mất quyền |
-| Attempt ID | `attempt-2` | Truy vết lần thực thi, **không phải business version** |
+| Source event ID | `(sourceId,eventId)` | Deduplicate retries of the same event |
+| Entity key | `(tenantId,orderId)` | Select current revision, retract old values |
+| Output key | `(businessDate,tenantId,region,currency)` | One current aggregate row |
+| Publication scope | `(reportId,businessDate,ruleVersion)` | Result set to replace |
+| Source cut | `snapshot-2026-11-29-0215` | Pin authoritative input set |
+| Result version | `v1,v2,v3` | History of published releases/corrections |
+| Key revision | `revision=11` for HCM | Change sequence for one output key |
+| Writer epoch | `lease-epoch=42` | Fence out stale writers |
+| Attempt ID | `attempt-2` | Trace execution attempt, **not a business version** |
 
-**Grain** nghĩa là một output row đại diện đúng một cái gì: một giao dịch, một đơn hiện hành, một nhóm theo ngày, một cửa sổ event time hay một delta. Khóa cần đầy đủ các chiều phân biệt. Nếu output key chỉ gồm `region`, kết quả HCM của ngày sau sẽ đè ngày trước, hoặc tenant B sẽ đè tenant A.
+**Grain** defines exactly what one output row represents: one transaction, one current order, one daily group, one event-time window, or one delta. Keys must include all distinguishing dimensions. If the output key is just `region`, tomorrow's HCM result overwrites today's, or tenant B overwrites tenant A.
 
-### 3.1. Bốn kiểu version không được đánh đồng
+### 3.1. Four Version Types Not to Conflate
 
-- **Revision của entity**: thứ tự thay đổi của một đơn `(tenantId,orderId)`.
-- **Revision của output key**: thứ tự các kết quả cập nhật cho một nhóm `(date,tenant,region,currency)`.
-- **Result version**: phiên bản của **toàn bộ snapshot báo cáo**.
-- **Attempt ID**: lần chạy kỹ thuật, có thể thay khi retry **cùng một logical operation**.
+- **Entity revision**: change sequence of a single order `(tenantId,orderId)`.
+- **Output-key revision**: update sequence for a group `(date,tenant,region,currency)`.
+- **Result version**: version of the **entire report snapshot**.
+- **Attempt ID**: technical execution run, which can change when retrying **the same logical operation**.
 
-Ví dụ worker P1 retry ba lần không có nghĩa báo cáo nghiệp vụ phải tăng thêm ba version. Một version mới chỉ được tạo khi contract/source cut/correction hợp lệ yêu cầu.
+For example, worker P1 retrying three times does not mean the business report should advance three versions. A new version is created only when the contract/source cut/valid correction calls for it.
 
-### 3.2. Snapshot đầy đủ khác partial
+### 3.2. Full Snapshots vs. Partial Snapshots
 
-Nếu P1 chỉ tính doanh thu HCM, nó có thể phát **partial aggregate**. Nó không có quyền replace toàn báo cáo bao gồm HCM, HN và DN, trừ khi contract tuyên bố scope chỉ là dữ liệu của riêng P1. Khi muốn công bố **full snapshot**, phải đối soát đủ tất cả source partitions và key coverage trước khi thay.
+If P1 computes only HCM revenue, it can emit a **partial aggregate**. It has no right to replace the entire report covering HCM, HN, and DN unless the contract declares the scope is strictly P1's own data. To publish a **full snapshot**, reconcile all source partitions and key coverage before replacing.
 
-## 4. Ví dụ xuyên suốt: snapshot v1 được đính chính thành v2
+## 4. Running Example: Snapshot v1 Corrected to v2
 
-Báo cáo đơn hàng hiện hành của **tenant A**, ngày **2026-11-29**, tất cả tiền tính bằng **USD cents**. Đầu vào đã xử lý duplicate/revision theo `(tenantId,orderId)`; các đơn dưới đây đều `CONFIRMED`.
+Current orders report for **tenant A**, date **2026-11-29**, all amounts in **USD cents**. Inputs have already resolved duplicates/revisions by `(tenantId,orderId)`; all orders below are `CONFIRMED`.
 
-### 4.1. Snapshot đầu tiên (v1)
+### 4.1. First Snapshot (v1)
 
 | Order | Region | Amount cents |
 | --- | --- | ---: |
@@ -83,17 +83,17 @@ Báo cáo đơn hàng hiện hành của **tenant A**, ngày **2026-11-29**, t�
 | O02 | HCM | 20000 |
 | O03 | HN | 12000 |
 
-Kết quả v1:
+Results v1:
 
 | Group | Sum | Count |
 | --- | ---: | ---: |
 | A/HCM | 30000 | 2 |
 | A/HN | 12000 | 1 |
-| **Tổng** | **42000** | **3** |
+| **Total** | **42000** | **3** |
 
-### 4.2. Snapshot sau correction (v2)
+### 4.2. Corrected Snapshot (v2)
 
-O02 sửa tiền từ 20000 xuống 15000; O03 đổi vùng HN thành DN đồng thời sửa tiền từ 12000 xuống 8000.
+O02 amends amount from 20000 down to 15000; O03 moves from region HN to DN while amending amount from 12000 down to 8000.
 
 | Order | Region | Amount cents |
 | --- | --- | ---: |
@@ -101,22 +101,22 @@ O02 sửa tiền từ 20000 xuống 15000; O03 đổi vùng HN thành DN đồng
 | O02 | HCM | 15000 |
 | O03 | DN | 8000 |
 
-Kết quả v2:
+Results v2:
 
 | Group | Sum | Count |
 | --- | ---: | ---: |
 | A/HCM | 25000 | 2 |
 | A/DN | 8000 | 1 |
-| **Tổng** | **33000** | **3** |
+| **Total** | **33000** | **3** |
 
-So với v1:
+Compared to v1:
 
-- HCM phải thành `(25000,2)`, giảm 5000.
-- HN **không còn xuất hiện**.
-- DN phải xuất hiện với `(8000,1)`.
-- Tổng tiền giảm 9000, số đơn vẫn là 3.
+- HCM must become `(25000,2)`, decreasing by 5000.
+- HN **no longer appears**.
+- DN must appear with `(8000,1)`.
+- Total decreases by 9000; order count remains 3.
 
-### 4.3. Append hai ảnh snapshot vào cùng bảng
+### 4.3. Appending Two Snapshots into the Same Table
 
 ~~~text
 v1: A/HCM 30000 2
@@ -125,19 +125,19 @@ v2: A/HCM 25000 2
 v2: A/DN   8000 1
 ~~~
 
-Nếu consumer cộng mọi row như những đóng góp độc lập:
+If consumers sum all rows as independent contributions:
 
 \[
 42000+33000=75000
 \]
 
-thì **sai** so với trạng thái hiện hành v2 là 33000. Append snapshots chỉ hợp lệ nếu có `resultVersion` và consumer biết **chọn một version hoàn chỉnh**, không cộng mọi ảnh.
+that is **wrong** compared to v2's current state of 33000. Appending snapshots is valid only if `resultVersion` is present and consumers know how to **select a single complete version** rather than summing all snapshots.
 
-### 4.4. Replace đúng phạm vi
+### 4.4. Scope-Accurate Replace
 
-Sau khi v2 được commit, **tập current rows của phạm vi ngày** chỉ gồm A/HCM và A/DN. A/HN cũ **biến mất**, không cần một thao tác xóa riêng trên từng group nếu replace thực sự bao trùm scope.
+Once v2 is committed, the **current rows for the day scope** consist solely of A/HCM and A/DN. The old A/HN **vanishes** without needing an explicit per-group delete if replace truly covers the scope.
 
-### 4.5. Upsert nhưng quên HN
+### 4.5. Upsert While Forgetting HN
 
 ~~~text
 A/HCM = 25000
@@ -145,32 +145,32 @@ A/HN  = 12000  <- stale row
 A/DN  =  8000
 ~~~
 
-Tổng bị thành 45000 thay vì 33000. Upsert HCM và DN **không tự động xóa HN**. Cần gửi delete/tombstone cho HN, hoặc thay snapshot toàn scope.
+The total becomes 45000 instead of 33000. Upserting HCM and DN **does not automatically delete HN**. You must send a delete/tombstone for HN, or replace the entire scope snapshot.
 
-## 5. Append: thêm facts hoặc change events không sửa dòng trước
+## 5. Append: Adding Facts or Change Events Without Modifying Prior Rows
 
-### 5.1. Khi nào append phù hợp?
+### 5.1. When Is Append Appropriate?
 
-- **Immutable facts**: mỗi event ID mô tả một nghiệp vụ mới, ví dụ một giao dịch có định danh riêng.
-- **Audit trail**: lưu từng thay đổi, gồm `sourceVersion,operationType,who/when` nếu được phép.
-- **Signed delta stream**: mỗi delta `+/-amount` có định danh và consumer biết fold vào state.
-- **Result history**: lưu lại mọi report version, consumer chỉ đọc bản đã commit được chỉ định.
-- **Final-only window**: một event-time window được phát đúng một lần theo chính sách và correction ngoài hạn được giải quyết riêng.
+- **Immutable facts**: each event ID describes a new business occurrence, e.g., an uniquely identified transaction.
+- **Audit trail**: recording each change, including `sourceVersion,operationType,who/when` as permitted.
+- **Signed delta stream**: each `+/-amount` delta carries an ID and consumers know how to fold it into state.
+- **Result history**: storing every report version while consumers read only the designated committed version.
+- **Final-only window**: an event-time window emitted once per policy, with out-of-window corrections handled separately.
 
-### 5.2. Append không idempotent mặc định
+### 5.2. Append Is Not Idempotent by Default
 
 ~~~text
-Attempt 1: append E01 thành công
-ACK bị mất
-Attempt 2: append E01 lại
-Output có thể chứa E01 hai lần
+Attempt 1: append E01 succeeds
+ACK lost
+Attempt 2: append E01 again
+Output may contain E01 twice
 ~~~
 
-Một cơ chế idempotent có thể dùng `(sourceId,eventId)`, unique constraint, transactional append hoặc consumer dedup. Nếu lấy `attemptId` mới làm định danh sự kiện, mỗi lần retry tạo **một logical fact mới sai**.
+An idempotent mechanism can use `(sourceId,eventId)`, unique constraints, transactional appends, or consumer dedup. Using a fresh `attemptId` as the event identifier turns every retry into a **bogus new logical fact**.
 
-### 5.3. Append changelog không giống append current snapshots
+### 5.3. Appending a Changelog Is Not Appending Current Snapshots
 
-Một event log có thể chứa:
+An event log may contain:
 
 ~~~text
 O02 revision 1: HCM amount=20000
@@ -179,89 +179,89 @@ O03 revision 1: HN amount=12000
 O03 revision 2: DN amount=8000
 ~~~
 
-Dữ liệu trên là **lịch sử**, không phải bốn đơn khác nhau. Consumer cần chọn current revision, hoặc dùng `UPDATE_BEFORE/UPDATE_AFTER` hay delta/retraction có nghĩa rõ. Cộng tất cả amount sẽ làm sai báo cáo.
+This data is **history**, not four distinct orders. Consumers must pick the current revision, or use `UPDATE_BEFORE/UPDATE_AFTER` or well-defined deltas/retractions. Summing all amounts corrupts the report.
 
-Nếu muốn khai thác event log để tái tạo trạng thái, phải chốt **ordering và replay horizon**, giải quyết tombstone, idempotency và giao thức checkpoint. Append không thay thế bước dựng current state.
+To reconstruct state from an event log, pin **ordering and replay horizon**, handle tombstones, idempotency, and checkpoint protocols. Append does not replace the step of materializing current state.
 
-## 6. Replace: thay toàn tập trong một phạm vi có thẩm quyền
+## 6. Replace: Swapping the Entire Set Within an Authoritative Scope
 
-Replace xuất bản một **snapshot hoàn chỉnh** cho một scope, thay cho tập cũ của scope đó. Scope có thể là:
+Replace publishes a **complete snapshot** for a scope, replacing that scope's prior set. The scope may be:
 
-- Toàn `(reportId,businessDate,ruleVersion)`.
-- Một output partition `(businessDate,tenantId)` nếu candidate chứa **toàn bộ** dữ liệu của partition đó.
-- Một snapshot window/kỳ đã được chốt.
-- Một thế hệ manifest dẫn đến một tập file kết quả.
+- An entire `(reportId,businessDate,ruleVersion)`.
+- An output partition `(businessDate,tenantId)` if the candidate holds **all** data for that partition.
+- A finalized window/period snapshot.
+- A manifest generation pointing to a set of result files.
 
-### 6.1. Không overwrite quá rộng
+### 6.1. Do Not Overwrite Too Broadly
 
-Nếu bảng lưu 365 ngày và job chỉ recompute 29/11:
+If a table stores 365 days and a job recomputes only November 29:
 
-- **Đúng**: thay scope ngày 29/11.
-- **Sai**: xóa toàn bảng 365 ngày rồi chỉ ghi dữ liệu ngày 29/11.
-- **Sai**: append v2 vào cùng partition mà consumer vẫn cộng các rows v1.
+- **Right**: replace the November 29 scope.
+- **Wrong**: wipe the entire 365-day table and write only November 29 data.
+- **Wrong**: append v2 into the same partition while consumers still sum v1 rows.
 
-Nêu chính xác phạm vi `WHERE businessDate=...` hoặc cơ chế partition replacement của sink; đừng viết mỗi “overwrite”.
+Specify the exact `WHERE businessDate=...` scope or the sink's partition replacement mechanism; never just write "overwrite".
 
-### 6.2. Staging rồi commit một lần
+### 6.2. Stage Then Commit Once
 
 ~~~mermaid
 flowchart TD
-    A["Chốt source cut, rule, scope"] --> B["Ghi toàn bộ candidate v2 vào staging"]
-    B --> C["Kiểm tra manifest, sum/count, key, checksum"]
+    A["Pin source cut, rules, scope"] --> B["Write full candidate v2 to staging"]
+    B --> C["Verify manifest, sum/count, keys, checksums"]
     C --> D{"Quality gate PASS?"}
-    D -- "Không" --> E["Không đổi bản đang công bố"]
-    D -- "Có" --> F["Atomic/conditional commit result v2"]
-    F --> G["Consumer chỉ đọc bản v2 đã commit"]
-    G --> H["Dọn staging và bản cũ theo retention"]
+    D -- "No" --> E["Keep published version unchanged"]
+    D -- "Yes" --> F["Atomic/conditional commit of result v2"]
+    F --> G["Consumers read only committed v2"]
+    G --> H["Clean up staging and old versions per retention"]
 ~~~
 
-Một tập nhiều file trên object storage **không tự được thay nguyên tử** chỉ vì từng file ghi thành công. Có thể cần transaction log hoặc **atomic manifest pointer**. Với database, cần transaction hoặc cơ chế swap/partition replacement thực sự đúng mức cô lập.
+Multiple files in object storage **do not atomically replace themselves** simply because each file finished writing. You may need a transaction log or an **atomic manifest pointer**. With databases, use transactions or swap/partition replacement mechanisms at the proper isolation level.
 
-### 6.3. Delete-then-insert dễ làm consumer thấy khoảng trống
+### 6.3. Delete-Then-Insert Risks Exposing Gaps to Consumers
 
 ~~~text
 DELETE rows for report day=29
--- crash sau DELETE đã commit
-INSERT rows for day=29 chưa chạy
+-- crash after DELETE committed
+INSERT rows for day=29 has not run
 ~~~
 
-Nếu DELETE và INSERT không có transaction hay versioned swap, consumer có thể thấy bảng rỗng hoặc thiếu nhóm. Cách an toàn là **staging đầy đủ → quality gate → publish pointer/transaction một lần**, sau đó mới dọn bản cũ.
+If DELETE and INSERT lack a transaction or versioned swap, consumers may observe an empty table or missing groups. The safe pattern is **complete staging -> quality gate -> single pointer/transaction publish**, and only then clean up old versions.
 
-### 6.4. Full replace phải có chứng cứ full
+### 6.4. Full Replace Requires Proof of Fullness
 
-Một candidate có sum/count nội bộ cân bằng vẫn có thể **thiếu P2**. Cần source manifest/cut độc lập, đủ source partitions và các đối chiếu grain, key, currency, schema/rule/reference versions. Nếu không có bằng chứng về completeness, không được ghi `FINAL` chỉ vì job đã xuất một số file.
+A candidate with internally balanced sums/counts can still **be missing P2**. You need an independent source manifest/cut, complete source partitions, and reconciliation on grain, keys, currency, and schema/rule/reference versions. Without completeness evidence, never write `FINAL` merely because the job emitted some files.
 
-## 7. Upsert: thay đúng khóa và xử lý xóa một cách tường minh
+## 7. Upsert: Updating Exact Keys and Handling Deletes Explicitly
 
-### 7.1. Stable output key là điều kiện bắt buộc
+### 7.1. A Stable Output Key Is Mandatory
 
-Một khóa có thể là:
+A key might be:
 
 \[
 K=(businessDate,tenantId,region,currency,ruleVersion).
 \]
 
-Không dùng `region` trần vì lẫn ngày/tenant/currency. Không dùng `attemptId` như một phần của business key vì retry sẽ sinh **khóa mới** thay vì cập nhật giá trị cũ.
+Do not use bare `region`, which mixes dates/tenants/currencies. Do not include `attemptId` as part of the business key, because retries would create **new keys** rather than updating old values.
 
-### 7.2. Upsert phải có revision guard khi nguồn có cập nhật
+### 7.2. Upsert Needs a Revision Guard When Sources Update
 
 ~~~text
 HCM revision 10: amount=30000
 HCM revision 11: amount=25000
 ~~~
 
-Nếu RPC của revision 10 hoàn thành sau RPC của revision 11, một sink “last arrival wins” có thể **lùi về 30000**. Quy tắc an toàn khi revision có thứ tự thẩm quyền:
+If revision 10's RPC completes after revision 11's RPC, a "last arrival wins" sink can **regress back to 30000**. Safe rules when revisions have authoritative ordering:
 
-- `incomingRevision > currentRevision`: nhận nếu dữ liệu hợp lệ.
-- `incomingRevision == currentRevision`, cùng payload: **retry idempotent**.
-- `incomingRevision == currentRevision`, khác payload: **conflict**.
-- `incomingRevision < currentRevision`: **stale**, từ chối hoặc bỏ theo chính sách có quan sát.
+- `incomingRevision > currentRevision`: accept if data is valid.
+- `incomingRevision == currentRevision`, same payload: **idempotent retry**.
+- `incomingRevision == currentRevision`, different payload: **conflict**.
+- `incomingRevision < currentRevision`: **stale**, reject or drop per observable policy.
 
-Không dùng giờ máy của worker làm business order nếu hợp đồng cần revision nguồn; đồng hồ có thể lệch và completion order không ổn định.
+Do not use worker wall-clock time for business ordering when the contract requires source revisions; clocks can skew and completion order is unstable.
 
-### 7.3. Tombstone cần giữ đủ lâu
+### 7.3. Tombstones Must Be Retained Long Enough
 
-Khi HN biến mất:
+When HN disappears:
 
 ~~~text
 key=(day=2026-11-29,tenant=A,region=HN,currency=USD)
@@ -269,11 +269,11 @@ revision=2
 operation=DELETE
 ~~~
 
-Nếu chỉ xóa vật lý row HN rồi không giữ revision guard, một bản upsert revision 1 đến muộn có thể **phục sinh HN**. Tombstone chứa key và revision giúp từ chối bản cũ. Retention của tombstone cần bao phủ replay horizon hoặc phải có guard lâu bền khác.
+If you physically delete the HN row without keeping a revision guard, a late-arriving revision 1 upsert can **resurrect HN**. A tombstone carrying key and revision rejects stale replays. Tombstone retention must cover the replay horizon, or another durable guard must exist.
 
-### 7.4. Upsert nhiều khóa không đồng nghĩa replace toàn scope
+### 7.4. Multi-Key Upsert Is Not Whole-Scope Replace
 
-Để chuyển từ v1 sang v2 phải thực hiện:
+To transition from v1 to v2 requires:
 
 ~~~text
 UPSERT HCM=(25000,2)
@@ -281,48 +281,47 @@ DELETE HN
 UPSERT DN=(8000,1)
 ~~~
 
-Mỗi thao tác có thể atomic **theo một khóa**, nhưng consumer đọc giữa ba thao tác vẫn có thể thấy ảnh pha trộn. Nếu báo cáo đòi **snapshot nhiều khóa nhất quán**, cần transaction đa dòng, ghi versioned rows rồi chuyển published pointer, hoặc changelog có transaction/commit marker.
+Each operation may be atomic **per single key**, yet a consumer reading between the three operations can see a mixed snapshot. If reporting requires a **consistent multi-key snapshot**, use multi-row transactions, write versioned rows then flip a published pointer, or emit a changelog with transaction/commit markers.
 
-### 7.5. Đổi khóa cần rút đóng góp cũ
+### 7.5. Key Changes Require Retracting the Old Contribution
 
-Khi O03 chuyển HN→DN:
+When O03 moves HN -> DN:
 
 \[
 \Delta HN=(-12000,-1),\qquad
 \Delta DN=(+8000,+1).
 \]
 
-Một upsert chỉ ở DN không biết gì về HN nếu operator không giữ **before state**. Phải tính retraction/correction đúng theo entity key, hoặc recompute và replace full snapshot của phạm vi.
+An upsert targeting only DN knows nothing about HN unless the operator maintains **before state**. You must compute retraction/correction properly by entity key, or recompute and replace the scope's full snapshot.
 
-## 8. Bảng lựa chọn theo cách consumer đọc
+## 8. Selection Table by Consumer Read Pattern
 
-| Nhu cầu | Mode ưu tiên cân nhắc | Điều kiện |
+| Need | Mode to Prioritize | Requirements |
 | --- | --- | --- |
-| Lưu lịch sử giao dịch immutable | Append | Event ID, replay dedup |
-| Bảng current entity | Upsert | Entity key, revision guard, tombstone |
-| Báo cáo đầy đủ một ngày | Replace | Đủ input, quality gate, atomic/versioned publish |
-| Recompute ngày cũ khi late event đến | Replace phiên bản mới | Consumer chọn latest committed version |
-| Chỉ các nhóm thay đổi được gửi | Upsert | Có cả tập keys cần delete |
-| Aggregate stream phát deltas | Append có signed changes | Idempotent delta ID, consumer hiểu fold |
-| Aggregate stream phát current totals | Upsert | Stable group/window key, monotonic revision |
-| Cần current snapshot xuyên nhiều nhóm | Replace hoặc multi-key transaction | Upsert rời rạc chưa đủ |
-| Dữ liệu được tách nhiều file | Replace manifest | Không để consumer đọc staging |
-| Bản báo cáo phải có audit mọi lần sửa | Append history + published pointer | Không cộng các snapshots như facts |
+| Store immutable transaction history | Append | Event ID, replay dedup |
+| Current entity table | Upsert | Entity key, revision guard, tombstone |
+| Complete daily report | Replace | Complete inputs, quality gate, atomic/versioned publish |
+| Recompute old day on late event | Replace with new version | Consumers pick latest committed version |
+| Only changed groups are emitted | Upsert | Include set of keys to delete |
+| Stream aggregate emitting deltas | Append with signed changes | Idempotent delta ID, consumers understand folding |
+| Stream aggregate emitting current totals | Upsert | Stable group/window key, monotonic revision |
+| Need current snapshot across multiple groups | Replace or multi-key transaction | Separate per-key upserts are insufficient |
+| Data split across multiple files | Replace manifest | Prevent consumers from reading staging |
+| Report must audit every edit | Append history + published pointer | Do not sum snapshots like facts |
 
-**Quy tắc:** hãy viết xuống hợp đồng consumer rằng dữ liệu là **fact mới**, **ảnh snapshot** hay **changelog/delta**, và cùng thống nhất cách nhận biết phiên bản đã commit. Không để consumer suy ngữ nghĩa từ tên file hay tên API.
+**Rule:** write down in the consumer contract whether data is a **new fact**, a **snapshot**, or a **changelog/delta**, and agree on how committed versions are identified. Never leave consumers guessing semantics from filenames or API names.
 
+## 9. Java 17: Three Modes in One Self-Contained Example
 
-## 9. Java 17: ba mode trong một ví dụ tự chứa
+The following program simulates a sink within **one JVM**, using Java 17 and Java Collections. The goal is to clearly see the **logical consequences of each write style**, not to implement a real database or broker.
 
-Chương trình sau mô phỏng một sink trong **một JVM**, bằng Java 17 và Java Collections. Mục đích là nhìn rõ **hệ quả logic của từng kiểu ghi**, không phải triển khai database hoặc broker thực.
+- `AppendAudit` allows **one eventId bound to one payload**. Retries with matching ID/payload are no-ops; same ID with different content is rejected. This is **idempotent append behavior we added**, not an automatic property of every append sink.
+- `ReplaceStore` keeps **one complete snapshot per Scope**. Candidates must match `expectedSum/expectedCount`, contain no out-of-scope groups, and have monotonically increasing versions. Retries with the same version/payload are allowed.
+- `UpsertStore` holds the **latest revision per GroupKey**. Deletions are tombstones carrying revisions; stale updates are rejected.
+- The code simulates the exact case where HCM updates its value, HN is deleted, and DN is added.
+- Results should be reconciled against snapshot v2 from the table in Section 4.
 
-- `AppendAudit` chỉ cho phép **một eventId gắn với một payload**. Retry cùng ID/payload là no-op; cùng ID khác nội dung bị từ chối. Đây là hành vi **idempotent append do ta thêm vào**, không phải tính chất của mọi append sink.
-- `ReplaceStore` giữ **một snapshot hoàn chỉnh cho mỗi Scope**. Candidate phải khớp `expectedSum/expectedCount`, không chứa group ngoài scope, và có version tăng đơn điệu. Retry cùng version/payload được phép.
-- `UpsertStore` giữ **latest revision theo GroupKey**. Sự kiện xóa là tombstone kèm revision; stale update bị từ chối.
-- Mã mô phỏng đúng trường hợp HCM sửa giá trị, HN bị xóa và DN được thêm vào.
-- Kết quả cần được đối chiếu với snapshot v2 từ bảng ở mục 4.
-
-### 9.1. Mã chạy độc lập trên Java 17
+### 9.1. Standalone Java 17 Code
 
 ~~~java
 import java.time.LocalDate;
@@ -360,8 +359,8 @@ public final class PublicationModesExample {
 
     public record Totals(long sumMinor, long count) {
         public Totals {
-            // Ví dụ: nhóm đơn active có sum>=0, count>0.
-            // Refund/delta âm cần contract khác.
+            // Example: active-order groups have sum>=0, count>0.
+            // Refunds/negative deltas require a different contract.
             if (sumMinor < 0 || count <= 0) {
                 throw new IllegalArgumentException(
                         "Invalid group totals");
@@ -413,8 +412,8 @@ public final class PublicationModesExample {
         private final Map<Scope, PublishedSnapshot> latest =
                 new HashMap<>();
 
-        // Thay toàn bộ các group của một scope sau
-        // khi candidate vượt các kiểm tra nội bộ.
+        // Replaces all groups of a scope after
+        // the candidate passes internal checks.
         public synchronized void publish(
                 Scope scope,
                 long version,
@@ -455,7 +454,7 @@ public final class PublicationModesExample {
             if (previous != null) {
                 if (version == previous.version()
                         && candidate.equals(previous)) {
-                    return; // Retry cùng nội dung.
+                    return; // Retry with identical content.
                 }
                 if (version <= previous.version()) {
                     throw new IllegalStateException(
@@ -463,7 +462,7 @@ public final class PublicationModesExample {
                 }
             }
 
-            // Atomic reference replacement chỉ bên trong JVM.
+            // Atomic reference replacement inside this JVM only.
             latest.put(scope, candidate);
         }
 
@@ -509,14 +508,14 @@ public final class PublicationModesExample {
 
                 if (incoming.revision() == previous.revision()) {
                     if (incoming.equals(previous)) {
-                        return; // Retry không làm đổi state.
+                        return; // Retry does not mutate state.
                     }
                     throw new IllegalStateException(
                             "Conflicting revision for " + key);
                 }
             }
 
-            // Giữ cả tombstone để ngăn replay cũ phục sinh.
+            // Retain tombstones to prevent stale replays from resurrecting keys.
             rows.put(key, incoming);
         }
 
@@ -556,7 +555,7 @@ public final class PublicationModesExample {
         GroupKey dn = new GroupKey(
                 scope, "A", "DN", "USD");
 
-        // APPEND: event ID trùng cùng nội dung là retry.
+        // APPEND: duplicate event ID with identical content is a retry.
         AppendAudit audit = new AppendAudit();
         audit.append(new AuditEvent("E01", "O01-confirmed"));
         audit.append(new AuditEvent("E02", "O02-confirmed"));
@@ -573,7 +572,7 @@ public final class PublicationModesExample {
                 hcm, new Totals(25000L, 2L),
                 dn, new Totals(8000L, 1L));
 
-        // REPLACE: bản v2 chứa đúng hai nhóm hiện hành.
+        // REPLACE: v2 contains strictly the two active groups.
         ReplaceStore replacements = new ReplaceStore();
         replacements.publish(
                 scope, 1L, v1, 42000L, 3L);
@@ -589,7 +588,7 @@ public final class PublicationModesExample {
                 && !published.groups().containsKey(hn),
                 "Replace kept a stale group");
 
-        // UPSERT: cập nhật HCM, xóa HN và thêm DN.
+        // UPSERT: update HCM, delete HN, and insert DN.
         UpsertStore upserts = new UpsertStore();
         upserts.apply(
                 hcm, new VersionedRow(
@@ -607,7 +606,7 @@ public final class PublicationModesExample {
                 dn, new VersionedRow(
                         1L, new Totals(8000L, 1L), false));
 
-        // Retry cùng revision/payload phải là no-op.
+        // Retry with same revision/payload must be a no-op.
         upserts.apply(
                 hcm, new VersionedRow(
                         2L, new Totals(25000L, 2L), false));
@@ -645,7 +644,7 @@ public final class PublicationModesExample {
 }
 ~~~
 
-### 9.2. Kết quả dự kiến
+### 9.2. Expected Output
 
 ~~~text
 APPEND_EVENTS=3
@@ -656,48 +655,48 @@ HN_TOMBSTONED=true
 STALE_REJECTED=true
 ~~~
 
-`REPLACE_GROUPS=2` nghĩa là **hai row aggregate**, không phải hai đơn hàng. Hai nhóm A/HCM và A/DN có `sum(count)=3` vì tổng cộng vẫn có ba đơn.
+`REPLACE_GROUPS=2` means **two aggregate rows**, not two orders. The two groups A/HCM and A/DN have `sum(count)=3` because there are still three orders in total.
 
-### 9.3. Tính đúng của ví dụ không được diễn giải quá mức
+### 9.3. Do Not Overinterpret the Example's Guarantees
 
-- `AppendAudit` tự bổ sung cơ chế dedup theo event ID. **Append sink thật có thể vẫn thêm trùng** nếu không có unique constraint/transaction/consumer dedup.
-- `ReplaceStore.publish` chỉ cập nhật tham chiếu immutable map bằng `synchronized` trong một JVM. **Không có transaction bền vững**, source manifest hoặc storage commit nào trong code.
-- `UpsertStore` tuần tự hóa cập nhật từng key, nhưng **không cập nhật HCM, HN, DN như một transaction nhiều khóa**. Consumer có thể nhìn thấy ảnh trung gian.
-- `VersionedRow(deleted=true)` giữ revision của tombstone. Nếu xóa revision guard quá sớm, replay event cũ có thể phục sinh key.
-- `Totals` coi kết quả group đơn active là sum không âm và count dương. Với return/refund hoặc signed delta, **cần hợp đồng khác**; âm delta không có nghĩa là lỗi dữ liệu.
-- `Math.addExact` trong quality gate không cho `long` âm thầm tràn. Nếu báo cáo có nhiều currency, không cộng chúng khi chưa chuẩn hóa đơn vị và reference version.
-- `Map.copyOf` ngăn sửa ngầm kết quả đã công bố trong JVM; không tự có checksum, WAL, checkpoint, ACL hay fencing giữa máy.
+- `AppendAudit` adds event-ID dedup on its own. **Real append sinks can still add duplicates** without unique constraints, transactions, or consumer dedup.
+- `ReplaceStore.publish` only updates an immutable map reference under `synchronized` inside a single JVM. **There are no durable transactions**, source manifests, or storage commits in the code.
+- `UpsertStore` serializes per-key updates, but **does not update HCM, HN, and DN as a multi-key transaction**. Consumers can observe intermediate states.
+- `VersionedRow(deleted=true)` retains the tombstone revision. If revision guards are purged too early, replaying old events can resurrect keys.
+- `Totals` assumes active-order group results have non-negative sums and positive counts. With returns/refunds or signed deltas, **a different contract is required**; a negative delta does not imply a data error.
+- `Math.addExact` in the quality gate prevents silent `long` overflow. If reports span multiple currencies, never add them without unit normalization and a reference version.
+- `Map.copyOf` prevents silent mutation of published results in the JVM; it does not automatically provide checksums, WAL, checkpoints, ACLs, or cross-machine fencing.
 
-### 9.4. Tại sao `HashMap.putAll` không phải upsert production?
+### 9.4. Why Is `HashMap.putAll` Not Production Upsert?
 
-`putAll` có thể thay giá trị theo khóa **trong bộ nhớ**, nhưng không cung cấp:
+`putAll` can replace values by key **in memory**, but provides none of:
 
-- Quy tắc chọn revision cũ/mới.
-- Idempotency khi chạy lại source.
-- Một transaction bền vững ở sink.
-- Unique constraint do server xác nhận.
-- Delete/tombstone và chống phục sinh.
-- Atomic nhiều khóa.
-- Fencing ngăn writer đã mất quyền.
+- Old/new revision ordering rules.
+- Idempotency on source replay.
+- A durable sink transaction.
+- Server-enforced unique constraints.
+- Deletes/tombstones and anti-resurrection guards.
+- Multi-key atomicity.
+- Fencing to block stale writers.
 
-Dùng các cấu trúc Java Collections để **hiểu thuật toán**, sau đó thiết kế publish protocol theo tính năng thật của database/broker/object store.
+Use Java Collections to **understand the algorithm**, then design the publish protocol around the real capabilities of your database, broker, or object store.
 
-## 10. Batch: replace scope sau quality gate
+## 10. Batch: Replace Scope After Quality Gate
 
-Một job batch có thể đọc một snapshot hữu hạn và cần xuất báo cáo ngày. Khi đó **replace bản hoàn chỉnh** thường dễ xác định:
+A batch job may read a finite snapshot and produce a daily report. Here, **replacing the complete set** is usually straightforward to define:
 
-1. Chốt input snapshot, source manifest và rule/reference version.
-2. Mỗi worker tính partial vào staging, gắn `partitionId` và `attemptId`.
-3. Chọn **một committed partial cho mỗi partition logic**.
-4. Merge và đối soát `sum/count`, output grain, unique groups, currency.
-5. Viết candidate output vào một version mới.
-6. Quality gate kiểm tra **đủ source partitions** và dữ liệu hợp lệ.
-7. Chuyển published pointer/transaction một lần, với version guard/fencing.
-8. Giữ bản cũ trong retention để rollback và audit nếu cần.
+1. Pin input snapshot, source manifest, and rule/reference versions.
+2. Each worker computes partials into staging, tagged with `partitionId` and `attemptId`.
+3. Select **one committed partial per logical partition**.
+4. Merge and reconcile `sum/count`, output grain, unique groups, and currency.
+5. Write the candidate output into a new version.
+6. The quality gate checks **all source partitions present** and valid data.
+7. Switch the published pointer/transaction once, with version guard/fencing.
+8. Keep old versions in retention for rollback and auditing if needed.
 
-Một worker chỉ có 20% input không được replace **cả** báo cáo nếu còn thiếu 80%. Nếu đầu ra theo từng tenant/day và mỗi worker có đủ **một tenant/day riêng**, có thể replace từng scope con với manifest thích hợp.
+A worker holding only 20% of the input must not replace the **entire** report while 80% is missing. If outputs are partitioned per tenant/day and each worker holds **one complete tenant/day**, it can replace that sub-scope with an appropriate manifest.
 
-### 10.1. Partial được tính chưa có nghĩa partial đã commit
+### 10.1. A Computed Partial Is Not Yet a Committed Partial
 
 ~~~text
 Read input -> computed in RAM
@@ -708,163 +707,162 @@ Read input -> computed in RAM
             -> publication committed
 ~~~
 
-Crash ở mỗi điểm tạo hậu quả khác nhau. Nếu job đã ghi staging nhưng chết trước commit, consumer không được coi staging là FINAL. Nếu sink commit thành công nhưng ACK thất lạc, retry phải có cách nhận diện cùng logical publication.
+Crashes at different points have different consequences. If a job wrote staging but died before commit, consumers must not treat staging as FINAL. If the sink committed but the ACK was lost, retries must have a way to identify the same logical publication.
 
-## 11. Streaming và micro-batch: snapshot, delta và current value
+## 11. Streaming and Micro-Batch: Snapshots, Deltas, and Current Values
 
-Một stream có các micro-batch:
+A stream has micro-batches:
 
 ~~~text
-Micro-batch 1: HCM nhận +100
-Micro-batch 2: HCM nhận +50
+Micro-batch 1: HCM receives +100
+Micro-batch 2: HCM receives +50
 Current total: HCM=150
 ~~~
 
-Ba cách phát:
+Three ways to emit:
 
-- **Append facts/deltas:** phát `+100` và `+50` với operation IDs duy nhất; consumer fold thành 150.
-- **Upsert current value:** phát `HCM=100` rồi `HCM=150` với revision tăng.
-- **Replace một snapshot đã chốt:** xuất bản full current state theo một source cut/epoch đã xác định.
+- **Append facts/deltas:** emit `+100` and `+50` with unique operation IDs; consumers fold to 150.
+- **Upsert current value:** emit `HCM=100` then `HCM=150` with increasing revisions.
+- **Replace a finalized snapshot:** publish full current state at a defined source cut/epoch.
 
-**Sai:** append hai ảnh `HCM=100` và `HCM=150` rồi consumer cộng thành 250. Phải phân biệt một **đóng góp mới** với một **ảnh trạng thái mới**.
+**Wrong:** appending two snapshots `HCM=100` and `HCM=150` and having consumers sum them to 250. You must distinguish a **new contribution** from a **new state snapshot**.
 
-### 11.1. Ranh giới micro-batch không phải ranh giới nghiệp vụ
+### 11.1. Micro-Batch Boundaries Are Not Business Boundaries
 
-Một micro-batch có thể chứa nửa đầu của một cửa sổ count/event time. Nếu job replace toàn window sau mỗi micro-batch nhưng bản đang có chưa đủ dữ liệu, phải gắn trạng thái **PRELIMINARY**. Không gọi snapshot dở là FINAL chỉ vì micro-batch kết thúc.
+A micro-batch may hold only the first half of a count/event-time window. If the job replaces the whole window after each micro-batch before data is complete, it must mark the state **PRELIMINARY**. Never call a partial snapshot FINAL just because a micro-batch finished.
 
-### 11.2. Một stream không có EOF toàn cục
+### 11.2. A Stream Has No Global EOF
 
-Trong streaming vô hạn, “kết quả cuối” phải chỉ một **source offset cut, event-time window hoặc commit epoch**. Upsert keyed aggregates phù hợp cho dashboard current view, còn replace có thể phù hợp cho snapshot định kỳ hoặc bản correction sau khi cửa sổ đã chốt. Append change log phù hợp khi consumer cần lịch sử và có đủ state để tái dựng.
+In unbounded streaming, "final result" must refer to a **source offset cut, event-time window, or commit epoch**. Upserting keyed aggregates suits current-view dashboards, whereas replace can suit periodic snapshots or corrections after a window closes. Appending a changelog suits consumers needing history with enough state to reconstruct views.
 
-## 12. Event-time window và sự kiện đến muộn
+## 12. Event-Time Windows and Late Events
 
-Với một window:
+For a window:
 
 \[
 W=[startInclusive,endExclusive)
 \]
 
-Output key có thể là:
+An output key may be:
 
 \[
 (tenantId,groupKey,windowStart,windowEnd,currency,ruleVersion).
 \]
 
-Nếu có late event còn nằm trong **allowed lateness** của window, aggregate đã phát có thể thay đổi:
+If a late event arrives within the window's **allowed lateness**, already-emitted aggregates can change:
 
-- Nếu phát **append** các snapshot, consumer phải chọn version mới nhất hoặc hiểu retract; không cộng hai tổng tuyệt đối.
-- Nếu phát **upsert**, cần revision tăng theo `(groupKey,window)`.
-- Nếu phát **replace**, cần candidate window/kỳ **hoàn chỉnh** và atomic publish.
-- Nếu chỉ phát `FINAL` một lần, chính sách phải nói rõ xử lý event nằm ngoài grace.
+- If emitting **append** snapshots, consumers must pick the latest version or understand retractions; do not sum two absolute totals.
+- If emitting **upsert**, increment revisions per `(groupKey,window)`.
+- If emitting **replace**, build a **complete** window/period candidate and publish atomically.
+- If emitting `FINAL` only once, the policy must state how events beyond the grace period are handled.
 
-**Watermark** là tín hiệu tiến độ event time theo một chính sách, không phải source offset hay bằng chứng tuyệt đối mọi event trước đó đã đến. Late correction sau FINAL thường là một **result version mới**; không nên giả nó là retry cùng snapshot/rule/source cut cũ.
+A **watermark** is an event-time progress signal per policy—not a source offset or absolute proof that every prior event has arrived. Late corrections after FINAL are usually a **new result version**; do not disguise them as retries of the old snapshot/rule/source cut.
 
-### 12.1. Khi dimension/version đổi
+### 12.1. When Dimensions/Versions Change
 
-Một báo cáo doanh thu theo `customerTier` có thể phải được tính lại khi bảng tham chiếu tier thay đổi. Nếu một đơn chuyển từ GOLD sang SILVER, cần rút contribution khỏi GOLD và cộng SILVER hoặc replace snapshot đúng scope. Phải lưu `dimensionVersion` hoặc `asOfTime` để giải thích vì sao tập nhóm thay đổi.
+A revenue report by `customerTier` may need recomputation when the tier reference table changes. If an order shifts from GOLD to SILVER, retract the contribution from GOLD and add it to SILVER, or replace the properly scoped snapshot. Store `dimensionVersion` or `asOfTime` to explain why group sets changed.
 
-### 12.2. Khi một group biến mất
+### 12.2. When a Group Disappears
 
-Một group không còn record eligible có thể **không xuất hiện trong kết quả aggregate mới**. Nếu sink dùng upsert, đây **không phải một lệnh xóa**. Cần so danh sách keys cũ/mới hoặc nhận delta/tombstone có thẩm quyền. Nếu sink dùng replace đúng scope, group cũ sẽ biến mất sau khi commit.
+A group with no remaining eligible records may **disappear from the new aggregate output**. If the sink uses upsert, omission **is not a delete command**. You must diff old/new key lists or emit authoritative deltas/tombstones. If the sink uses scope-accurate replace, the old group vanishes after commit.
 
+## 13. Retries, Checkpoints, and Commits Form One Contract
 
-## 13. Retry, checkpoint và commit là một hợp đồng
+### 13.1. Four Non-Equivalent Milestones
 
-### 13.1. Bốn mốc không tương đương
-
-| Mốc | Ý nghĩa | Đã được công bố an toàn? |
+| Milestone | Meaning | Safely Published? |
 | --- | --- | --- |
-| **READ** | Reader nhận event từ source | Chưa |
-| **COMPUTED** | Worker tính map/sum trong RAM | Chưa |
-| **STAGED** | Candidate/partial được ghi ở khu vực chờ | Chưa chắc |
-| **VALIDATED** | Quality gate PASS | Chưa, nếu chưa commit |
-| **PUBLISHED** | Sink xác nhận commit/version có thẩm quyền | Có trong phạm vi giao thức sink |
-| **SOURCE CHECKPOINTED** | Source position và state được chốt nhất quán | Cần kiểm tra cùng ranh giới với output |
+| **READ** | Reader received event from source | No |
+| **COMPUTED** | Worker computed map/sum in RAM | No |
+| **STAGED** | Candidate/partial written to staging area | Not necessarily |
+| **VALIDATED** | Quality gate PASS | Not yet, if uncommitted |
+| **PUBLISHED** | Sink confirms authoritative commit/version | Yes, within sink protocol scope |
+| **SOURCE CHECKPOINTED** | Source position and state pinned consistently | Must verify alignment with output boundary |
 
-Một pipeline nhận event từ log, tính aggregate trong RAM rồi commit source offset **trước khi** sink có kết quả bền vững có thể **mất đóng góp** sau crash. Ngược lại, nếu sink đã append thành công nhưng checkpoint nguồn chưa tiến, replay có thể tạo **bản sao**.
+A pipeline that reads events from a log, aggregates in RAM, and commits source offsets **before** the sink has durable results can **lose contributions** on crash. Conversely, if the sink already appended successfully while the source checkpoint did not advance, replay can create **duplicates**.
 
-**Exactly-once end-to-end không tự được tạo ra** từ `upsert`, `ConcurrentHashMap` hay source offset. Nó phụ thuộc giao thức connector nguồn, state backend, checkpoint, sink transaction/idempotency và consumer.
+**End-to-end exactly-once does not emerge automatically** from `upsert`, `ConcurrentHashMap`, or source offsets. It depends on the source connector protocol, state backend, checkpointing, sink transactions/idempotency, and consumers.
 
-### 13.2. Append sau ACK thất lạc
-
-~~~text
-Source event E01 -> sink append thành công
-ACK bị mất
-Worker retry E01
-~~~
-
-Nếu không có stable event ID và dedup, sink có thể ghi hai bản E01. Một `attemptId` mới không được làm logical event ID mới. Khi sink có unique key/transaction hoặc consumer dedup đủ retention, retry có thể trở thành no-op.
-
-### 13.3. Replace sau crash
+### 13.2. Append After Lost ACK
 
 ~~~text
-Candidate v2 được staging, quality gate PASS
-Commit v2 thành công
-Worker crash trước khi nhận ACK
-Worker retry cùng (scope, resultVersion, payload)
+Source event E01 -> sink append succeeds
+ACK is lost
+Worker retries E01
 ~~~
 
-Nếu sink nhận diện cùng logical publication, retry có thể trả kết quả đã commit mà **không tạo thêm phiên bản**. Nếu mỗi lần retry tự tăng version, một lỗi kỹ thuật sẽ bị hiểu sai thành nhiều bản correction nghiệp vụ.
+Without a stable event ID and dedup, the sink may write two E01 records. A new `attemptId` must never become a new logical event ID. When the sink has unique keys/transactions or consumer dedup with sufficient retention, retries become no-ops.
 
-### 13.4. Upsert sau khôi phục checkpoint cũ
+### 13.3. Replace After Crash
 
 ~~~text
-HN revision 2 = DELETE đã commit
-Worker restart từ state/offset trước đó
-Replay HN revision 1 = 12000
+Candidate v2 staged, quality gate PASS
+Commit v2 succeeds
+Worker crashes before receiving ACK
+Worker retries same (scope, resultVersion, payload)
 ~~~
 
-Nếu tombstone/revision guard còn hiệu lực, revision 1 bị từ chối. Nếu logic chỉ dùng `put(key,value)`, HN có thể bị **phục sinh** dù correction đã công bố.
+If the sink recognizes the same logical publication, the retry can return the committed result **without creating another version**. If every retry increments the version, a technical failure gets misinterpreted as multiple business corrections.
 
-**Checkpoint phải bao gồm thông tin cần cho phép so version, dedup, keyed state, open windows/timers và source positions** theo giao thức engine. Không checkpoint chỉ `sum` rồi giả có thể tiếp tục đúng khi sự kiện bị replay.
+### 13.4. Upsert After Restoring an Old Checkpoint
 
-## 14. Xử lý phân tán: chỉ một partial và một lần commit có thẩm quyền
+~~~text
+HN revision 2 = DELETE committed
+Worker restarts from an earlier state/offset
+Replays HN revision 1 = 12000
+~~~
 
-Một report có ba source partitions `P0,P1,P2`. Worker A ghi partial P1 rồi chết trước khi scheduler nhận ACK; worker B chạy lại P1:
+If the tombstone/revision guard is still active, revision 1 is rejected. If logic simply runs `put(key,value)`, HN can be **resurrected** despite the published correction.
+
+**Checkpoints must include whatever state is needed for version checks, dedup, keyed state, open windows/timers, and source positions** per the engine protocol. Never checkpoint only `sum` and assume replays will work cleanly.
+
+## 14. Distributed Processing: One Partial and One Authoritative Commit
+
+A report has three source partitions `P0,P1,P2`. Worker A writes partial P1 then dies before the scheduler receives the ACK; worker B reruns P1:
 
 ~~~text
 P1 attempt-1 => (sum=7000,count=3)
 P1 attempt-2 => (sum=7000,count=3)
 ~~~
 
-Cộng cả hai partial là **sai**, dù `sum/count` có tính kết hợp. Giải pháp:
+Summing both partials is **wrong**, even though `sum/count` is associative. Solution:
 
-1. Chốt `sourceSnapshotId`, `ruleVersion`, expected partition manifest.
-2. Mỗi worker ghi partial vào staging, có `partitionId` và `attemptId`.
-3. Chọn đúng **một committed partial** cho mỗi `(logicalRun,snapshotId,partitionId,ruleVersion)`.
-4. Merge những partial hợp lệ, kiểm tra đủ coverage và không có partition chồng.
-5. Đối soát `sum/count`, số keys, grain, currency và điều kiện dữ liệu.
-6. Ghi candidate `resultVersion` mới vào staging.
-7. Commit version bằng transaction/manifest pointer có điều kiện.
-8. Cho consumer đọc bản vừa commit, không đọc attempt/staging dở dang.
+1. Pin `sourceSnapshotId`, `ruleVersion`, and the expected partition manifest.
+2. Each worker writes partials to staging with `partitionId` and `attemptId`.
+3. Choose exactly **one committed partial** per `(logicalRun,snapshotId,partitionId,ruleVersion)`.
+4. Merge valid partials, verify full coverage and no overlapping partitions.
+5. Reconcile `sum/count`, key counts, grain, currency, and data conditions.
+6. Write candidate `resultVersion` to staging.
+7. Commit the version with a conditional transaction/manifest pointer.
+8. Expose the newly committed version to consumers, never unfinished attempts/staging.
 
-### 14.1. Fencing owner cũ
+### 14.1. Fencing Stale Owners
 
-Worker A có epoch 41, bị pause do GC/network. Scheduler giao ownership cho B epoch 42, B publish v3. A tỉnh lại và cố publish v2.
+Worker A has epoch 41 and stalls due to GC/network. Scheduler reassigns ownership to B at epoch 42; B publishes v3. A wakes up and attempts to publish v2.
 
-Sink cần kiểm tra **fencing token/owner epoch/monotonic result version** tại ranh giới commit. Nếu chỉ ghi “last arrival wins”, A có thể ghi đè bản mới. Kiểm tra trạng thái worker ở dashboard **không đủ** để chặn side effect đã gửi.
+The sink must verify the **fencing token/owner epoch/monotonic result version** at the commit boundary. With "last arrival wins", A could overwrite the newer version. Checking worker status on a dashboard is **insufficient** to stop already-dispatched side effects.
 
-### 14.2. Repartition không đổi business grain
+### 14.2. Repartitioning Does Not Change Business Grain
 
-Scale 4→12 workers làm đổi số partition vật lý, nhưng **cùng input cut/rule** phải cho kết quả nghiệp vụ tương đương. Nếu P1 được chia thành P1a/P1b, phải chứng minh tập mới **không chồng và bao phủ đủ** P1 cũ. Không merge đồng thời P1 và P1a/P1b nếu chúng cùng chứa record.
+Scaling 4 -> 12 workers changes physical partition counts, yet **the same input cut/rules** must yield equivalent business results. If P1 splits into P1a/P1b, prove the new sets **neither overlap nor leave gaps** relative to old P1. Never merge both P1 and P1a/P1b if they share records.
 
-### 14.3. Hot key và contention
+### 14.3. Hot Keys and Contention
 
-Nếu 90% events thuộc HCM, nhiều workers upsert HCM có thể tranh chấp và gửi updates cũ/mới khác thứ tự. Local pre-aggregation có thể giảm write amplification, nhưng cần giải quyết **dedup/revision theo OrderKey** và phát delta đúng trước khi tổng hợp theo RegionKey. Không tự salt revision của cùng entity sang nhiều owner không phối hợp.
+If 90% of events belong to HCM, many workers upserting HCM may contend and deliver old/new updates out of order. Local pre-aggregation reduces write amplification, but you must still resolve **dedup/revisions by OrderKey** and emit proper deltas before aggregating by RegionKey. Do not blindly salt revisions of the same entity across uncoordinated owners.
 
-## 15. Các sink khác nhau hỗ trợ những ranh giới khác nhau
+## 15. Different Sinks Support Different Boundaries
 
-| Sink | Append | Replace | Upsert | Điều phải kiểm chứng |
+| Sink | Append | Replace | Upsert | What Must Be Verified |
 | --- | --- | --- | --- | --- |
-| Database quan hệ | Insert event rows | Delete+insert trong transaction/partition swap nếu hỗ trợ | Unique-key update với version guard | Isolation, constraint, multi-row transaction |
-| Object storage | Ghi objects mới | Versioned files và manifest/transaction log | Không có row-upsert mặc định trên object thường | Atomic published pointer, reader snapshot |
-| Event broker | Append changelog | Không thường thay toàn log | Compacted keyed topic/tombstone để consumer dựng view | Partition ordering, compaction, retention |
-| Key-value store | Insert keyed facts mới | Namespace/version swap nếu hỗ trợ | Conditional put/CAS per key | Stale revision, transaction nhiều key |
-| Search/index | Thêm document | Reindex và chuyển alias nếu hỗ trợ | Index theo stable document ID | Refresh visibility, delete, concurrency |
+| Relational database | Insert event rows | Delete+insert in transaction / partition swap if supported | Unique-key update with version guard | Isolation, constraints, multi-row transactions |
+| Object storage | Write new objects | Versioned files and manifest/transaction log | No native row-upsert on plain objects | Atomic published pointer, reader snapshots |
+| Event broker | Append changelog | Not typically replacing whole log | Compacted keyed topic/tombstones for consumer views | Partition ordering, compaction, retention |
+| Key-value store | Insert new keyed facts | Namespace/version swap if supported | Conditional put/CAS per key | Stale revisions, multi-key transactions |
+| Search/index | Add documents | Reindex and swap alias if supported | Index by stable document ID | Refresh visibility, deletes, concurrency |
 
-Bảng này mô tả **nguyên lý**, không cam kết cụ thể cho một nhà cung cấp/phiên bản. Một broker log compacted có thể vẫn giữ nhiều versions trên đĩa theo retention, còn **upsert view** là trạng thái mới nhất mà consumer dựng theo key. Object storage chỉ có file write hoàn tất **không tự thay nguyên tử nhiều file**.
+This table describes **principles**, not guarantees for a specific vendor/version. A compacted broker log may still keep older versions on disk per retention, while the **upsert view** is the latest state consumers materialize per key. Object storage completing individual file writes **does not atomically replace multiple files**.
 
-### 15.1. SQL minh họa stable key
+### 15.1. SQL Illustrating a Stable Key
 
 ~~~sql
 CREATE TABLE daily_totals (
@@ -881,240 +879,239 @@ CREATE TABLE daily_totals (
 );
 ~~~
 
-Đây là bảng ví dụ, không phải schema production đã xét mọi yêu cầu. Cú pháp upsert/conditional update khác nhau giữa database. Ý tưởng nghiệp vụ khi cần commit cả v2:
+This is an example table, not a production schema covering all requirements. Upsert/conditional update syntax varies by database. The business idea when committing v2 as a whole:
 
 ~~~text
 BEGIN TRANSACTION
   VERIFY source cut, writer epoch, expected result revision
   UPSERT HCM = (25000,2)
-  DELETE HN (kèm version guard)
+  DELETE HN (with version guard)
   UPSERT DN = (8000,1)
-  VERIFY result count/sum và key coverage
+  VERIFY result count/sum and key coverage
 COMMIT
 ~~~
 
-Đoạn trên là **pseudo-transaction**, không phải SQL có thể chạy nguyên văn. Nếu sink không có transaction đa khóa, dùng versioned snapshot/published manifest để consumer không thấy nửa cũ nửa mới.
+The snippet above is a **pseudo-transaction**, not verbatim executable SQL. If the sink lacks multi-key transactions, use versioned snapshots/published manifests so consumers never observe half-old, half-new state.
 
-### 15.2. Không nên chỉ giữ current view nếu cần audit
+### 15.2. Do Not Keep Only the Current View When Auditing Is Required
 
-Bảng current HCM=25000 không cho biết trước đó là 30000 và vì sao giảm. Có thể giữ **append-only audit/changelog** chứa source cut, event IDs, entity/key revisions, rule version, commit ID, cùng một **materialized current view** dùng upsert. Hai sản phẩm có grain và cách đọc khác nhau.
+A current table showing HCM=25000 does not tell you it used to be 30000 or why it dropped. You can keep an **append-only audit/changelog** containing source cuts, event IDs, entity/key revisions, rule versions, and commit IDs alongside a **materialized current view** maintained via upsert. The two products have different grains and read patterns.
 
-### 15.3. Dọn versions cũ cần xét active readers
+### 15.3. Cleaning Up Old Versions Must Account for Active Readers
 
-Sau khi đổi published pointer v1→v2, có thể vẫn có consumer đang đọc v1 theo một snapshot cũ. Xóa file v1 ngay có thể làm reader thất bại giữa chừng. Cần retention/GC phù hợp với active readers, rollback và checkpoint; công bố v2 không có nghĩa mọi file của v1 an toàn để xóa.
+After switching the published pointer v1 -> v2, consumers may still be reading v1 under an older snapshot. Deleting v1 files immediately can crash active readers mid-read. Configure retention/GC around active readers, rollbacks, and checkpoints; publishing v2 does not mean all v1 files are safe to delete.
 
-## 16. Consumer phải hiểu hợp đồng dữ liệu
+## 16. Consumers Must Understand the Data Contract
 
-Producer cần nêu rõ trong schema/manifest:
+Producers must state clearly in schemas/manifests:
 
-- Đây là **fact immutable**, **absolute current snapshot** hay **signed delta/changelog**?
-- Consumer đọc tất cả rows hay chỉ `latest committed resultVersion`?
-- Khóa output bao gồm tenant/date/currency/window/rule nào?
-- Update/delete và tombstone mang ý nghĩa gì?
-- Một bản correction sau FINAL thay snapshot hay cộng delta?
-- Đọc nhiều GroupKey có cần **cùng commit epoch** không?
-- Có được đọc staging/partial attempts chưa commit không?
-- Nếu nhận lại cùng event/change, consumer dedup theo trường nào?
+- Is this an **immutable fact**, an **absolute current snapshot**, or a **signed delta/changelog**?
+- Should consumers read all rows or only `latest committed resultVersion`?
+- Which tenant/date/currency/window/rule dimensions form the output key?
+- What do updates/deletes and tombstones mean?
+- Does a post-FINAL correction replace a snapshot or add a delta?
+- Do reads across multiple GroupKeys require the **same commit epoch**?
+- Is reading uncommitted staging/partial attempts prohibited?
+- If the same event/change arrives again, which field does the consumer deduplicate on?
 
-### 16.1. Atomic ghi từng key không tự là atomic đọc toàn scope
+### 16.1. Per-Key Atomic Writes Are Not Scope-Wide Atomic Reads
 
-Một database có thể commit mỗi row atomic, nhưng reader đọc HCM ở t1 rồi HN ở t2 vẫn có thể lấy **hai versions khác nhau**. Một file mới hoàn chỉnh không đảm bảo một bảng gồm 100 file đã đổi version cùng lúc. Muốn một ảnh nhất quán, cần **snapshot isolation/transaction/manifest selection** theo khả năng sink.
+A database can commit each row atomically, yet a reader querying HCM at t1 and HN at t2 can still observe **two different versions**. One complete new file does not guarantee a 100-file table switched versions simultaneously. For a consistent snapshot, you need **snapshot isolation, transactions, or manifest selection** per sink capabilities.
 
-### 16.2. Phân biệt absolute value và delta
+### 16.2. Distinguishing Absolute Values from Deltas
 
-Nếu producer phát hai giá trị current `HCM=100` và `HCM=150`, consumer chỉ nên chọn version mới nhất để current=150. Nếu producer phát delta `+100` rồi `+50` với operation IDs riêng, consumer có thể fold thành 150. **Append absolute totals rồi cộng các totals** sẽ thành 250 — sai semantics.
+If a producer emits two current values `HCM=100` and `HCM=150`, consumers must pick only the latest version so current=150. If a producer emits deltas `+100` then `+50` with distinct operation IDs, consumers can fold them to 150. **Appending absolute totals and then summing those totals** gives 250—broken semantics.
 
-### 16.3. Version toàn cục và version từng key
+### 16.3. Global Version vs. Per-Key Version
 
-Cùng một bản báo cáo có thể gồm HCM revision 7, DN revision 2, nhưng thuộc **resultVersion 15**. Nếu consumer chỉ xem `max(keyRevision)` sẽ không xác định được các keys cùng thuộc một snapshot. Cần một publication marker/version chung khi báo cáo cần tính nhất quán toàn cục.
+One report may comprise HCM at revision 7 and DN at revision 2, both belonging to **resultVersion 15**. If consumers only inspect `max(keyRevision)`, they cannot tell which keys belong to the same snapshot. A shared publication marker/version is required when reports need global consistency.
 
+## 17. Metrics and Operational Observability
 
-## 17. Metrics và quan sát vận hành
-
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| `current_published_version_by_scope` | Bản nào đang hiện hành? |
-| `publication_commit_duration` | Commit mất bao lâu? |
-| `publication_commit_failures` | Bao nhiêu lần validate PASS nhưng publish FAIL? |
-| `candidate_staging_age` | Có candidate bị bỏ quên ở staging? |
-| `append_duplicate_suppressed` | Có bao nhiêu retry cùng event ID được khử? |
-| `append_event_id_conflicts` | Cùng ID nhưng nội dung khác xuất hiện? |
-| `upsert_stale_rejections` | Có revision cũ cố ghi? |
-| `upsert_same_revision_conflicts` | Cùng key/version mà khác payload? |
-| `tombstones_written` / `tombstone_age` | Xóa key và giữ version guard bao lâu? |
-| `keys_inserted/updated/deleted` | Vì sao kích thước current view thay đổi? |
-| `expected/committed_source_partitions` | Full replace có đủ đầu vào không? |
-| `aggregate_sum_diff` / `aggregate_count_diff` | Số học có khớp manifest/đối chứng? |
-| `output_key_duplicates` | Có hai row current cho một business key? |
-| `fencing_rejections` | Writer mất lease có bị chặn? |
-| `sink_retry_count` / `idempotency_hit_count` | Replay có gây side effect? |
-| `consumer_visible_result_version` | Consumer đã nhìn thấy version nào? |
-| `source_checkpoint_age` | Nếu restart sẽ replay đến đâu? |
-| `late_correction_count` | Đã sửa bao nhiêu báo cáo/window? |
-| `storage_version_count` / `gc_lag` | Bản cũ và tombstones có làm phình storage? |
+| `current_published_version_by_scope` | Which version is currently active? |
+| `publication_commit_duration` | How long did commit take? |
+| `publication_commit_failures` | How many times did validation PASS but publish FAIL? |
+| `candidate_staging_age` | Are candidates orphaned in staging? |
+| `append_duplicate_suppressed` | How many same-event-ID retries were deduplicated? |
+| `append_event_id_conflicts` | Did same ID with different content appear? |
+| `upsert_stale_rejections` | Did stale revisions attempt to write? |
+| `upsert_same_revision_conflicts` | Same key/version with different payload? |
+| `tombstones_written` / `tombstone_age` | Key deletions and how long version guards are kept? |
+| `keys_inserted/updated/deleted` | Why did the current view size change? |
+| `expected/committed_source_partitions` | Does full replace have complete inputs? |
+| `aggregate_sum_diff` / `aggregate_count_diff` | Does arithmetic match manifest/reference? |
+| `output_key_duplicates` | Are there two current rows for one business key? |
+| `fencing_rejections` | Were writers with expired leases blocked? |
+| `sink_retry_count` / `idempotency_hit_count` | Are replays causing side effects? |
+| `consumer_visible_result_version` | Which version are consumers observing? |
+| `source_checkpoint_age` | How far back will a restart replay? |
+| `late_correction_count` | How many reports/windows were amended? |
+| `storage_version_count` / `gc_lag` | Are old versions and tombstones bloating storage? |
 
-Đo cả **tốc độ công bố** lẫn **độ trễ, correctness và tính sẵn có**. Một sink ghi 10.000 rows/giây nhưng giữ stale groups hoặc mất commit marker không phải thành công.
+Measure **publication speed** alongside **latency, correctness, and availability**. A sink writing 10,000 rows/second while keeping stale groups or losing commit markers is not a success.
 
-Không gắn `eventId` hoặc `orderId` làm labels trực tiếp của metric cardinality lớn; dùng trace/log/quarantine, manifest và lineage được bảo vệ để truy chi tiết.
+Never attach high-cardinality `eventId` or `orderId` directly as metric labels; use secured traces/logs, quarantine stores, manifests, and lineage for granular inspection.
 
-## 18. Ma trận kiểm thử ba phương thức
+## 18. Test Matrix for the Three Modes
 
-| Tình huống | Điều kiện PASS |
+| Scenario | PASS Criterion |
 | --- | --- |
-| Append event ID mới | Có thêm đúng một logical fact |
-| Retry append cùng ID/payload | Không thêm logical fact nếu contract yêu cầu idempotency |
-| Append cùng ID khác payload | Conflict |
-| Append hai ảnh v1 và v2 | Consumer không cộng cả hai thành current |
-| Replace v1→v2 | Current scope chỉ chứa keys v2 |
-| HN không còn trong v2 | HN cũ biến mất sau replace |
-| Replace ngày 29 | Không xóa ngày 28, 30 hoặc tenant khác |
-| Replace thiếu source P2 | Không publish |
-| Replace candidate sai sum/count | Quality gate FAIL |
-| Retry replace cùng version/payload | No-op |
-| Replace cùng version nhưng payload khác | Conflict |
-| Replace version cũ sau bản mới | Từ chối |
-| Upsert key mới | Insert đúng current row |
-| Upsert revision cao hơn | Update đúng current value |
-| Retry cùng key/revision/payload | No-op |
-| Cùng key/revision, payload khác | Conflict |
-| Key revision cũ tới muộn | Stale reject |
-| Upsert tombstone | Key biến mất khỏi visible view |
-| Replay trước tombstone | Key không phục sinh |
-| Chuyển HN→DN | Có delete HN và insert DN |
-| Crash giữa ba keyed updates | Không tuyên bố snapshot global FINAL nếu chưa commit đủ |
-| Source amount 0 | Count vẫn tăng nếu record eligible |
-| Hai currency | Không cộng trực tiếp khác đơn vị |
-| Source offset commit trước sink | Crash test phát hiện mất đóng góp |
-| Sink commit trước checkpoint | Replay không nhân side effects |
-| Writer cũ sau mất lease | Fencing chặn |
-| Late event sau window FINAL | Có correction hoặc side-output theo policy |
-| Window PRELIMINARY rồi FINAL | Consumer không cộng hai ảnh tuyệt đối |
-| Thay worker/partition count | Cùng cut/rule cho cùng business result |
-| Consumer đọc latest version | Không thấy staging/partial dở |
-| Candidate rỗng hợp lệ | Full replace có thể tạo empty snapshot nếu đủ source coverage |
-| Tombstone bị GC | Replay cũ không được phép phục sinh trong horizon đã chốt |
+| Append new event ID | Exactly one logical fact added |
+| Retry append with same ID/payload | No additional logical fact if contract requires idempotency |
+| Append same ID with different payload | Conflict |
+| Append two snapshots v1 and v2 | Consumers do not sum both into current |
+| Replace v1 -> v2 | Current scope contains only v2 keys |
+| HN absent in v2 | Old HN disappears after replace |
+| Replace day 29 | Does not delete day 28, 30, or other tenants |
+| Replace missing source P2 | Do not publish |
+| Replace candidate fails sum/count | Quality gate FAIL |
+| Retry replace same version/payload | No-op |
+| Replace same version with different payload | Conflict |
+| Replace older version after newer | Rejected |
+| Upsert new key | Current row inserted accurately |
+| Upsert higher revision | Current value updated accurately |
+| Retry same key/revision/payload | No-op |
+| Same key/revision, different payload | Conflict |
+| Stale key revision arrives late | Stale rejected |
+| Upsert tombstone | Key vanishes from visible view |
+| Replay prior to tombstone | Key does not resurrect |
+| Move HN -> DN | HN deleted and DN inserted |
+| Crash amid three keyed updates | Do not declare global snapshot FINAL until all committed |
+| Source amount 0 | Count still increments if record is eligible |
+| Two currencies | Not summed directly across units |
+| Source offset commits before sink | Crash test catches lost contribution |
+| Sink commits before checkpoint | Replay does not duplicate side effects |
+| Stale writer after lease loss | Fencing blocks write |
+| Late event after window FINAL | Correction or side-output emitted per policy |
+| Window PRELIMINARY then FINAL | Consumers do not sum two absolute snapshots |
+| Change worker/partition count | Same cut/rules yield identical business result |
+| Consumer reads latest version | Never observes unfinished staging/partials |
+| Valid empty candidate | Full replace can produce empty snapshot if source coverage complete |
+| Tombstone GC'd | Old replays cannot resurrect within pinned horizon |
 
-### 18.1. Bất biến của append
+### 18.1. Append Invariants
 
-1. Mỗi logical event ID có tối đa một đóng góp được công nhận trong phạm vi dedup.
-2. Retry cùng ID/payload không đổi current state khi consumer đã xử lý một lần.
-3. Event ID trùng khác payload phải phát hiện xung đột, không tự chọn theo arrival order.
-4. Append absolute snapshots không được diễn giải như cộng các delta.
+1. Each logical event ID has at most one recognized contribution within the dedup scope.
+2. Retrying the same ID/payload does not alter current state once processed by the consumer.
+3. Duplicate event IDs with differing payloads must raise conflicts rather than picking by arrival order.
+4. Appended absolute snapshots must never be interpreted as summed deltas.
 
-### 18.2. Bất biến của replace
+### 18.2. Replace Invariants
 
-1. Sau khi commit version v, **toàn bộ tập visible trong scope bằng đúng candidate v**.
-2. Các scope ngoài phạm vi replace giữ nguyên.
-3. Candidate vượt source completeness, sum/count, uniqueness và quality gate trước commit.
-4. Cùng `(scope,version,payload)` được retry không tạo một bản công bố logic khác.
-5. Version thấp hơn hoặc writer cũ không thể ghi đè bản đã commit mới.
+1. After committing version v, **the entire visible set in scope equals candidate v**.
+2. Scopes outside the replace boundary remain untouched.
+3. Candidates pass source completeness, sum/count, uniqueness, and quality gates before commit.
+4. Retrying the same `(scope,version,payload)` does not create another logical publication.
+5. Lower versions or stale writers cannot overwrite a newly committed version.
 
-### 18.3. Bất biến của upsert
+### 18.3. Upsert Invariants
 
-1. Mỗi key chỉ có một giá trị hiện hành có revision cao nhất được chấp nhận, hoặc tombstone.
-2. Key/revision giống nhưng payload khác là conflict.
-3. Key **không xuất hiện trong thao tác** không tự bị xóa.
-4. Tombstone/version guard ngăn stale replay trong thời hạn bảo đảm.
-5. Atomic per-key không chứng minh ảnh hiện hành nhiều khóa là snapshot nhất quán.
+1. Each key holds a single current value at the highest accepted revision, or a tombstone.
+2. Same key/revision with different payload is a conflict.
+3. Keys **absent from the operation** are not deleted automatically.
+4. Tombstones/version guards prevent stale replays within the guaranteed horizon.
+5. Per-key atomicity does not make the multi-key current view a consistent snapshot.
 
-### 18.4. Property-based và fault injection
+### 18.4. Property-Based and Fault Injection Testing
 
-Một bộ kiểm thử tốt nên tạo nhiều thứ tự delivery từ cùng logical changes:
+A solid test suite should permute delivery orders from the same logical changes:
 
-- Hoán đổi thứ tự revision và phát lại một revision nhiều lần.
-- Gửi cùng operation ID với hai payload khác nhau.
-- Crash sau sink commit nhưng trước ACK/offset checkpoint.
-- Crash giữa ghi file v2 và commit manifest.
-- Crash giữa UPSERT HCM, DELETE HN và UPSERT DN.
-- Gửi update revision thấp hơn sau tombstone.
-- Chạy lại cùng source cut/rule với số worker khác nhau.
-- Tạo keys cùng region nhưng khác ngày/tenant/currency.
-- Cho worker epoch cũ và mới cùng cố công bố.
-- Chèn late event hoặc dimension correction sau FINAL.
-- Dùng số tiền lớn để kiểm tra overflow `long` và chính sách decimal.
-- Để consumer đọc giữa các keyed writes nhằm xác minh yêu cầu consistency.
+- Reorder revisions and replay a single revision multiple times.
+- Send the same operation ID with two different payloads.
+- Crash after sink commit but before ACK/offset checkpoint.
+- Crash between writing v2 files and committing the manifest.
+- Crash amid UPSERT HCM, DELETE HN, and UPSERT DN.
+- Send a lower-revision update after a tombstone.
+- Rerun the same source cut/rules with varying worker counts.
+- Create keys with the same region but different dates/tenants/currencies.
+- Have both old-epoch and new-epoch workers attempt to publish.
+- Inject late events or dimension corrections after FINAL.
+- Use large amounts to test `long` overflow and decimal policies.
+- Have consumers read between keyed writes to verify consistency requirements.
 
-Ví dụ Java ở mục 9 là mô phỏng **một JVM**, chưa chứng minh được atomic commit/transaction của sink thực. Cần thử cả connector và consumer thật trong bài kiểm thử tích hợp.
+The Java example in Section 9 is a **single-JVM** simulation and does not prove real sink atomic commits/transactions. Always test real connectors and consumers in integration tests.
 
-## 19. Bài thực hành có đáp án
+## 19. Practice Exercises with Answers
 
-### 19.1. Tính lại báo cáo doanh thu theo ngày
+### 19.1. Recomputing a Daily Revenue Report
 
-V1 có HCM=30000, HN=12000. V2 có HCM=25000, DN=8000. Nếu cả hai là **full snapshots** thì mode nào phù hợp?
+V1 has HCM=30000, HN=12000. V2 has HCM=25000, DN=8000. If both are **full snapshots**, which mode fits?
 
-**Đáp án:** **Replace scope ngày** với resultVersion mới thường rõ nhất. Upsert cũng có thể đúng khi gửi **update HCM, delete HN, insert DN** và có consistency phù hợp. Append hai ảnh chỉ đúng khi consumer chọn version, không cộng chúng.
+**Answer:** **Replacing the daily scope** with a new resultVersion is usually clearest. Upsert can also work if emitting **update HCM, delete HN, insert DN** with suitable consistency. Appending both snapshots works only if consumers pick one version rather than summing them.
 
-### 19.2. Upsert rồi HN vẫn còn trên dashboard
+### 19.2. Upserted Yet HN Still Appears on the Dashboard
 
-V2 upsert HCM và DN, HN không được gửi.
+V2 upserted HCM and DN; HN was not sent.
 
-**Đáp án:** Upsert không tự xóa row vắng mặt. Cần DELETE/tombstone cho HN hoặc replace toàn bộ scope.
+**Answer:** Upsert does not automatically delete absent rows. You need a DELETE/tombstone for HN, or a full-scope replace.
 
-### 19.3. Hai worker cùng revision nhưng số tiền khác nhau
+### 19.3. Two Workers Emit the Same Revision with Different Amounts
 
-Worker A gửi HCM revision 11 sum 25000, worker B gửi HCM revision 11 sum 27000.
+Worker A sends HCM revision 11 sum 25000; worker B sends HCM revision 11 sum 27000.
 
-**Đáp án:** **Conflict**, không chọn ngẫu nhiên worker đến sau. Phải đối chiếu source cut, rule version, entity/delta lineage và revision authority.
+**Answer:** **Conflict**—never randomly accept whichever arrives last. Reconcile source cut, rule version, entity/delta lineage, and revision authority.
 
-### 19.4. Một event append đã thành công nhưng ACK mất
+### 19.4. An Append Event Succeeded but the ACK Was Lost
 
-Producer retry E01 với cùng ID.
+Producer retries E01 with the same ID.
 
-**Đáp án:** Chỉ an toàn nếu sink/consumer có idempotency theo E01. Nếu append mới mỗi lần, dữ liệu trùng có thể xuất hiện.
+**Answer:** Safe only if the sink/consumer enforces idempotency on E01. Blindly appending every attempt produces duplicates.
 
-### 19.5. Replace làm mất ngày khác
+### 19.5. Replace Deletes Other Days
 
-Job chỉ tính 29/11 nhưng overwrite toàn bảng kết quả 365 ngày.
+A job computing only November 29 overwrites the entire 365-day results table.
 
-**Đáp án:** Sai publication scope. Chỉ thay partition/ngày liên quan hoặc commit snapshot version có manifest phù hợp.
+**Answer:** Wrong publication scope. Replace only the relevant partition/day or commit a versioned snapshot with an appropriate manifest.
 
-### 19.6. Vì sao ba keyed operations không tự thành một snapshot?
+### 19.6. Why Don't Three Keyed Operations Automatically Form One Snapshot?
 
-Sau khi cập nhật HCM, consumer đọc trước lúc xóa HN.
+After updating HCM, a consumer reads before HN is deleted.
 
-**Đáp án:** Nó có thể thấy **HCM của v2 và HN của v1**. Cần transaction nhiều khóa hoặc versioned publish pointer khi báo cáo yêu cầu atomic snapshot.
+**Answer:** It may observe **HCM from v2 and HN from v1**. You need a multi-key transaction or a versioned publish pointer when reporting requires atomic snapshots.
 
-### 19.7. Window phát preliminary và correction
+### 19.7. Window Emits Preliminary Then Correction
 
-Window 10:00–10:10 phát tổng 100, rồi tổng 120 khi late event đến.
+Window 10:00–10:10 emits total 100, then total 120 when a late event arrives.
 
-**Đáp án:** Nếu phát **hai ảnh tuyệt đối**, consumer chọn bản 120 có version cao hơn. Nếu là **delta**, cần `+100` và `+20` với operation IDs duy nhất. Append 100 rồi 120 và cộng thành 220 là sai.
+**Answer:** If emitting **two absolute snapshots**, consumers pick the higher-versioned 120. If **deltas**, emit `+100` and `+20` with unique operation IDs. Appending 100 then 120 and summing to 220 is wrong.
 
-### 19.8. Tombstone bị dọn quá sớm
+### 19.8. Tombstone Purged Too Early
 
-HN bị xóa revision 20, tombstone mất sau một giờ. Hai ngày sau nguồn replay revision 19.
+HN is deleted at revision 20; the tombstone expires after one hour. Two days later the source replays revision 19.
 
-**Đáp án:** Nếu không có revision guard bền vững khác, HN có nguy cơ phục sinh. Retention phải phù hợp với replay horizon hoặc có cơ chế ngăn stale update khác.
+**Answer:** Without another durable revision guard, HN risks resurrecting. Retention must match the replay horizon or use another stale-update defense.
 
-### 19.9. Worker tăng từ 4 lên 12
+### 19.9. Workers Scaled from 4 to 12
 
-Cùng source cut, rule và scope nhưng số worker khác.
+Same source cut, rules, and scope, different worker count.
 
-**Đáp án:** Output phải tương đương theo business grain và số học đã chốt. Thay parallelism không tự yêu cầu một business result version khác; retry/repartition phải giữ coverage và không double-count partial.
+**Answer:** Output must be equivalent in business grain and defined arithmetic. Changing parallelism does not justify a different business result version; retries/repartitioning must preserve coverage and avoid double-counting partials.
 
-### 19.10. Muốn vừa audit vừa xem current balance
+### 19.10. Need Both Audit History and Current Balance
 
-**Đáp án:** Dùng **append-only change log** cho lịch sử và một **upsert materialized view** cho trạng thái hiện hành, hoặc versioned snapshots nếu cần đọc nguyên kỳ. Phải nêu rõ hai sản phẩm có semantics khác nhau.
+**Answer:** Use an **append-only change log** for history and an **upsert materialized view** for current state, or versioned snapshots if full-period reads are needed. Document clearly that the two products carry different semantics.
 
-## 20. Checklist triển khai publication mode
+## 20. Publication Mode Implementation Checklist
 
-- **Grain:** Output row là fact, entity current, keyed aggregate, window hay delta?
-- **Mode:** Chọn append, replace hay upsert theo semantics, không theo tên API?
-- **Key:** Có đủ tenant, ngày, currency, region, window và ruleVersion?
-- **Scope:** Replace tác động ngày/tenant/partition nào; candidate có đầy đủ scope?
-- **Completeness:** Source manifest, cut, reference versions, partial coverage đã chốt?
-- **Numerics:** Sum/count, amount=0, null, overflow, currency/rounding được kiểm chứng?
-- **Version:** Phân biệt source revision, output-key revision, result version và attempt ID?
-- **Delete:** Một group biến mất có tombstone/delete hoặc full replace?
-- **Retry:** Stable operation ID; ACK thất lạc không tạo thêm đóng góp?
-- **Ordering:** Update cũ tới muộn bị từ chối; cùng revision khác payload bị phát hiện?
-- **Atomicity:** Cần atomic per-key hay snapshot nhiều keys; sink hỗ trợ thật sự?
-- **Publication:** Staging → quality gate → conditional commit; consumer không đọc bản dở?
-- **Checkpoint:** Source positions, state và sink side effects có ranh giới nhất quán?
-- **Streaming:** Watermark, late correction, PRELIMINARY/FINAL và tombstone có contract?
-- **Distributed:** Ownership, partial retry, rebalance, fencing và commit registry?
-- **Consumer:** Có biết chọn latest committed version hoặc fold delta/changelog?
-- **Retention:** Có giữ history, tombstone và manifest đủ cho replay/rollback?
-- **Verification:** Có test missing DELETE, stale revision, overwrite sai scope, multi-key crash, retry và consumer readback?
+- **Grain:** Does an output row represent a fact, current entity, keyed aggregate, window, or delta?
+- **Mode:** Are append, replace, or upsert chosen by semantics rather than API names?
+- **Key:** Are tenant, date, currency, region, window, and ruleVersion included?
+- **Scope:** Which date/tenant/partitions does replace affect, and does the candidate cover the full scope?
+- **Completeness:** Are source manifest, cut, reference versions, and partial coverage pinned?
+- **Numerics:** Are sum/count, amount=0, nulls, overflow, currency/rounding verified?
+- **Version:** Are source revision, output-key revision, result version, and attempt ID distinguished?
+- **Delete:** Does a vanished group receive a tombstone/delete or full replace?
+- **Retry:** Stable operation ID; lost ACKs do not duplicate contributions?
+- **Ordering:** Stale late updates rejected; same revision with differing payload detected?
+- **Atomicity:** Do we need per-key atomicity or multi-key snapshots, and does the sink truly support it?
+- **Publication:** Staging -> quality gate -> conditional commit; consumers never read unfinished builds?
+- **Checkpoint:** Are source positions, state, and sink side effects aligned on consistent boundaries?
+- **Streaming:** Are watermarks, late corrections, PRELIMINARY/FINAL, and tombstones under contract?
+- **Distributed:** Are ownership, partial retries, rebalances, fencing, and commit registries covered?
+- **Consumer:** Do consumers pick the latest committed version or fold deltas/changelogs?
+- **Retention:** Are history, tombstones, and manifests retained long enough for replays/rollbacks?
+- **Verification:** Are missing DELETEs, stale revisions, wrong-scope overwrites, multi-key crashes, retries, and consumer readbacks tested?
 
-**Kết luận:** **Bổ sung (append)** phù hợp với những fact/change có ID và ý nghĩa độc lập; **thay thế (replace)** phù hợp khi có thể tạo **một tập kết quả hoàn chỉnh** của scope xác định và công bố nó nhất quán; **cập nhật theo khóa (upsert)** phù hợp với **trạng thái hiện hành trên khóa ổn định**, nhưng cần revision guard, delete/tombstone và ranh giới công bố nhiều khóa khi có yêu cầu. Trong DATA_PROCESSING, tính đúng không dừng ở `collect()` hoặc `groupingBy()`: cần thiết kế **grain, scope, version, checkpoint, transaction và cách consumer đọc** để pipeline Java Collections/Stream API, batch, streaming và phân tán không làm mất, nhân đôi hoặc công bố sai kết quả.
+**Conclusion:** **Append** suits facts/changes with independent IDs and meanings; **replace** suits producing a **complete result set** for a defined scope and publishing it consistently; **upsert** suits **current state on stable keys**, provided you enforce revision guards, deletes/tombstones, and multi-key publication boundaries where needed. In DATA_PROCESSING, correctness does not end at `collect()` or `groupingBy()`: you must design **grain, scope, versioning, checkpoints, transactions, and consumer read contracts** so Java Collections/Stream API, batch, streaming, and distributed pipelines never drop, duplicate, or mispublish results.

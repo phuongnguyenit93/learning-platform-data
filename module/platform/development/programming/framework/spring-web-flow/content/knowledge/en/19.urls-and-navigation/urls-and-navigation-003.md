@@ -1,43 +1,43 @@
-# Dùng flowExecutionUrl trong form và liên kết
+# Using `flowExecutionUrl` in Forms and Links
 
-Trong **Spring Web Flow**, một hành trình web nhiều bước không chỉ có URL để *bắt đầu* flow; sau khi flow chạy, trình duyệt cần gửi các event vào **đúng lần thực thi hiện tại**. Biến `flowExecutionUrl` được Web Flow cung cấp cho view giúp tạo các form và liên kết tiếp tục flow mà không phải tự lắp ghép khóa thực thi.
+In **Spring Web Flow**, a multi-step web journey does not just have a URL to *start* the flow; once the flow is running, the browser needs to send events to **the exact current execution**. The `flowExecutionUrl` variable supplied by Web Flow to views makes it possible to build continuation forms and links without manually assembling execution keys.
 
-Bài này thuộc chương **URL và điều hướng** của module **SPRING_WEB_FLOW**. Ta sẽ thực hành với flow đăng ký workshop gồm bước nhập thông tin, xem lại và xác nhận. Qua đó, người học hiểu sự khác nhau giữa URL khởi động và URL tiếp tục flow, cách phát event bằng form hoặc liên kết, quy tắc GET/POST, binding/validation, vai trò của flow scope, cũng như cách xử lý Back, refresh và flow execution hết hạn.
+This lesson belongs to the **URLs and Navigation** chapter of the **SPRING_WEB_FLOW** module. We will practice with a workshop registration flow consisting of entering details, reviewing, and confirming. Through this, you will understand the difference between launch URLs and continuation URLs, how to fire events via forms or links, GET/POST rules, binding/validation, the role of flow scope, and how to handle Back, refresh, and expired flow executions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao URL của flow execution khác với URL cố định của một trang hoặc một flow definition.
-2. Dùng `flowExecutionUrl` làm `action` của form POST và đưa event vào request bằng `_eventId` hoặc `_eventId_<tên-event>`.
-3. Tạo liên kết điều hướng có event khi thực sự phù hợp, bảo đảm HTML escaping và URL encoding.
-4. Tránh dùng liên kết GET để tạo đơn, thanh toán hoặc gây thay đổi nghiệp vụ.
-5. Kiểm tra luồng thành công, lỗi validation, quay lại, refresh, execution key hết hạn và gửi yêu cầu lặp.
+1. Explain why a flow execution URL differs from a static page URL or a flow definition URL.
+2. Use `flowExecutionUrl` as a POST form's `action` and pass events into requests with `_eventId` or `_eventId_<event-name>`.
+3. Create event-triggering navigation links when appropriate, ensuring proper HTML escaping and URL encoding.
+4. Avoid using GET links for creating orders, processing payments, or causing business state changes.
+5. Test success paths, validation errors, going back, refreshes, expired execution keys, and duplicate requests.
 
-## 1. Vì sao flow cần URL của một lần thực thi?
+## 1. Why Does a Flow Need a URL for an Execution?
 
-Giả sử người dùng mở `/registration` để đăng ký workshop. Spring MVC cùng Spring Web Flow nhận request, tìm flow definition có ID `registration` rồi bắt đầu một **flow execution**. Khi người dùng hoàn thành form đầu tiên và chuyển sang màn xem lại, server cần phân biệt lần chạy đó với những lần chạy khác của cùng người dùng hoặc người dùng khác.
+Suppose a user opens `/registration` to register for a workshop. Spring MVC together with Spring Web Flow receives the request, looks up the flow definition with ID `registration`, and starts a **flow execution**. When the user finishes the first form and moves to the review screen, the server needs to distinguish that run from other runs by the same user or other users.
 
-Ba khái niệm thường bị nhầm:
+Three commonly confused concepts:
 
-| Khái niệm | Vai trò | Ví dụ minh họa |
+| Concept | Role | Illustrative example |
 | --- | --- | --- |
-| URL bắt đầu flow (*flow URL*) | Khởi động một lần thực thi mới | `/registration` |
-| URL của execution hiện tại | Gửi request tiếp tục cùng một hành trình | `/registration?execution=e1s2` |
-| Event | Yêu cầu flow chuyển trạng thái từ state hiện tại | `next`, `edit`, `confirm` |
+| Flow launch URL (*flow URL*) | Starts a new execution | `/registration` |
+| Current execution URL | Sends requests continuing the same journey | `/registration?execution=e1s2` |
+| Event | Requests the flow to transition from the current state | `next`, `edit`, `confirm` |
 
-Giá trị `e1s2` chỉ là **ví dụ** về execution key ở cấu hình phổ biến. Format thực tế và cách đặt key trong URL phụ thuộc vào cấu hình/phiên bản Web Flow. Không phân tích, tự đoán hoặc ghép một key như thế trong ứng dụng.
+The value `e1s2` is only an **example** of an execution key in a common configuration. The actual format and how the key is placed in the URL depend on the Web Flow configuration/version. Do not parse, guess, or concatenate such a key in application code.
 
-Một định nghĩa flow có thể có nhiều execution chạy đồng thời. Mỗi execution giữ thông tin về state hiện tại và context liên quan. Nếu form gửi về URL khởi động mà thiếu thông tin execution, server có thể xử lý như một hành trình mới hoặc không tiếp tục đúng hành trình cũ, tùy cách định tuyến.
+A single flow definition can have many concurrent executions. Each execution holds information about its current state and associated context. If a form submits to the launch URL without execution information, the server may treat it as a new journey or fail to continue the old journey, depending on routing.
 
-**`flowExecutionUrl` là URL được sinh cho lần chạy hiện tại.** View dùng giá trị đó khi tạo action của form hoặc một liên kết tiếp tục flow. Nó giúp request quay lại đúng execution thay vì bắt đầu lại và mất dữ liệu đã nhập.
+**`flowExecutionUrl` is the URL generated for the current run.** Views use that value when building a form's action or a flow continuation link. It routes requests back to the right execution instead of restarting and losing entered data.
 
-## 2. Hành trình ví dụ và điểm đặt sự kiện
+## 2. Example Journey and Where Events Are Placed
 
-Người dùng đăng ký workshop qua hai màn tương tác rồi kết thúc:
+Users register for a workshop across two interactive screens before finishing:
 
 ```mermaid
 stateDiagram-v2
     [*] --> enterDetails
-    enterDetails --> review: next [form hợp lệ]
+    enterDetails --> review: next [valid form]
     enterDetails --> cancelled: cancel
     review --> enterDetails: edit
     review --> submitRegistration: confirm
@@ -50,21 +50,21 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-| State | Trách nhiệm | Event hợp lệ |
+| State | Responsibility | Valid events |
 | --- | --- | --- |
-| `enterDetails` | Bind và kiểm tra form đăng ký | `next`, `cancel` |
-| `review` | Hiển thị bản nháp, chưa lưu | `edit`, `confirm`, `cancel` |
-| `submitRegistration` | Gọi service lưu dữ liệu | Event kết quả `success`, `soldOut` |
-| `soldOut` | Báo workshop hết chỗ | `changeSelection`, `cancel` |
-| `completed` / `cancelled` | Kết thúc execution | Không có event tiếp tục |
+| `enterDetails` | Bind and validate registration form | `next`, `cancel` |
+| `review` | Display draft, not yet persisted | `edit`, `confirm`, `cancel` |
+| `submitRegistration` | Call service to save data | Outcome events `success`, `soldOut` |
+| `soldOut` | Inform workshop is full | `changeSelection`, `cancel` |
+| `completed` / `cancelled` | End execution | No continuation events |
 
-Sơ đồ cho thấy **URL xác định execution**, trong khi **event và state hiện tại** xác định transition. Cùng một URL execution có thể tiếp nhận event `edit` hoặc `confirm` khi người dùng đang ở `review`. Nhưng gửi `confirm` từ `enterDetails` không có nghĩa Web Flow phải bỏ qua màn review.
+The diagram shows that **the URL identifies the execution**, while **the event and current state** determine the transition. The same execution URL can accept `edit` or `confirm` when the user is in `review`. However, sending `confirm` from `enterDetails` does not mean Web Flow will skip the review screen.
 
-Các event mang tác dụng ghi dữ liệu chỉ được phát từ thao tác có chủ ý; server vẫn phải kiểm tra quyền và điều kiện nghiệp vụ trước khi commit.
+Events that trigger data writes must only be emitted from intentional actions; the server must still check permissions and business conditions before committing.
 
-## 3. Định nghĩa XML cho ví dụ
+## 3. XML Definition for the Example
 
-Ví dụ file `registration-flow.xml` đã được đăng ký với flow ID `registration`:
+Example `registration-flow.xml` registered with flow ID `registration`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -115,26 +115,26 @@ Ví dụ file `registration-flow.xml` đã được đăng ký với flow ID `re
 </flow>
 ```
 
-Các class `RegistrationDraft` và bean `registrationAction` là thành phần ứng dụng cần tự tạo; đoạn XML giả định đã cấu hình view resolver và validator phù hợp.
+The `RegistrationDraft` class and `registrationAction` bean are application components you need to create; the XML snippet assumes an appropriate view resolver and validator are configured.
 
-- `enterDetails` chấp nhận `next` và `cancel`.
-- `next` thực hiện binding và validation; nếu có lỗi, view hiện tại vẫn hiển thị để người dùng sửa.
-- `review` không nhận lại toàn bộ dữ liệu từ browser. Event `edit` quay về form và giữ cùng bản nháp.
-- `confirm` dẫn tới action-state gọi service. Action chỉ phát `success` khi nghiệp vụ thực sự thành công.
-- `soldOut` là kết quả nghiệp vụ thất bại có đường quay lại lựa chọn khác.
-- `end-state` kết thúc execution; các request sau đó không nên tiếp tục thực thi các event cũ.
+- `enterDetails` accepts `next` and `cancel`.
+- `next` performs binding and validation; if errors exist, the current view remains displayed for the user to fix.
+- `review` does not re-bind all data from the browser. The `edit` event returns to the form while keeping the same draft.
+- `confirm` leads to an action-state that calls the service. The action only emits `success` when the business operation truly succeeds.
+- `soldOut` is a business failure outcome with a path back to pick another option.
+- `end-state` ends the execution; subsequent requests should not continue executing old events.
 
-Khai báo `<var>` tạo model dùng trong flow scope, vì vậy người dùng quay lại từ `review` không mất các trường đã nhập. Biến này khác với việc lưu một object dưới tên cố định trong session chung.
+The `<var>` declaration creates a model stored in flow scope, so users returning from `review` do not lose previously entered fields. This variable differs from storing an object under a fixed name in the shared session.
 
-## 4. `flowExecutionUrl` được dùng trong view như thế nào?
+## 4. How Is `flowExecutionUrl` Used in Views?
 
-Trong các view được Spring Web Flow render, tên `flowExecutionUrl` thường được cung cấp để template tham chiếu bằng cú pháp của công nghệ giao diện. Với JSP/JSTL, biểu thức EL thường là:
+In views rendered by Spring Web Flow, the name `flowExecutionUrl` is typically provided for templates to reference using the view technology's syntax. With JSP/JSTL, the EL expression is typically:
 
 ```jsp
 ${flowExecutionUrl}
 ```
 
-Trong thuộc tính HTML:
+Inside an HTML attribute:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
@@ -142,7 +142,7 @@ Trong thuộc tính HTML:
 </form>
 ```
 
-Với **Spring Form Tags**:
+With **Spring Form Tags**:
 
 ```jsp
 <form:form modelAttribute="registration"
@@ -152,9 +152,9 @@ Với **Spring Form Tags**:
 </form:form>
 ```
 
-Flow engine, cùng cơ chế view rendering, xác định URL phù hợp với execution hiện tại. View cần dùng URL **vừa được render cho trạng thái đó**, thay vì lấy khóa từ lần chạy trước.
+The flow engine, along with the view rendering mechanism, determines the appropriate URL for the current execution. The view must use the URL **just rendered for that state**, rather than reusing a key from a previous step.
 
-Một cách hình dung request:
+One way to visualize the requests:
 
 ```mermaid
 sequenceDiagram
@@ -163,61 +163,61 @@ sequenceDiagram
     participant WF as FlowExecutor
     B->>MVC: GET /registration
     MVC->>WF: Launch registration flow
-    WF-->>B: Render details với flowExecutionUrl
+    WF-->>B: Render details with flowExecutionUrl
     B->>MVC: POST flowExecutionUrl + _eventId_next + form fields
     MVC->>WF: Resume execution
-    WF->>WF: Bind và validate
-    WF-->>B: Render review với flowExecutionUrl mới/phù hợp
+    WF->>WF: Bind and validate
+    WF-->>B: Render review with new/appropriate flowExecutionUrl
     B->>MVC: POST flowExecutionUrl + _eventId_confirm
-    MVC->>WF: Resume, chuyển tới action-state
-    WF-->>B: Kết quả hoặc redirect phù hợp
+    MVC->>WF: Resume, transition to action-state
+    WF-->>B: Result or appropriate redirect
 ```
 
-Không nên tự ghép `"?execution=" + key` vì dự án có thể dùng URL encoding, context path, reverse proxy, thông số khác hoặc chiến lược lưu execution khác. Template chỉ cần biết **URL mà flow cung cấp**, rồi thêm event theo cách có kiểm soát.
+Do not manually concatenate `"?execution=" + key` because the project may use URL encoding, context paths, reverse proxies, other parameters, or a different execution storage strategy. The template only needs to know the **URL provided by the flow**, then add the event in a controlled way.
 
-## 5. Gửi event bằng nút submit của form
+## 5. Sending Events with Form Submit Buttons
 
-Spring Web Flow có quy ước phổ biến để lấy event từ HTTP request: tham số `_eventId` có giá trị tên event, hoặc tên tham số dạng `_eventId_<tên-event>`. Trong JSP, một nút bấm có thể đặt tên như sau:
+Spring Web Flow has a common convention for extracting events from HTTP requests: a `_eventId` parameter whose value is the event name, or a parameter named `_eventId_<event-name>`. In JSP, a button can be named as follows:
 
 ```jsp
 <button type="submit" name="_eventId_next">
-    Xem lại
+    Review
 </button>
 
 <button type="submit" name="_eventId_cancel">
-    Hủy
+    Cancel
 </button>
 ```
 
-Khi nhấn nút **Xem lại**, browser gửi các field của form và tham số tên `_eventId_next`. Web Flow xác định event `next` rồi tìm transition hợp lệ tại `enterDetails`.
+When clicking **Review**, the browser submits the form fields and a parameter named `_eventId_next`. Web Flow identifies the `next` event and looks up a valid transition in `enterDetails`.
 
-Có thể dùng dạng tham số chung:
+You can also use the generic parameter form:
 
 ```html
 <button type="submit" name="_eventId" value="next">
-    Xem lại
+    Review
 </button>
 ```
 
-Khi nhận request, giá trị `next` là event cần xử lý. Hai quy ước đều giúp chuyển ý định của người dùng thành event; hãy chọn một cách nhất quán trong ứng dụng và kiểm thử theo phiên bản Web Flow sử dụng.
+When receiving the request, the value `next` is the event to process. Both conventions translate user intent into an event; choose one consistently across the application and test against your Web Flow version.
 
-**Không tự cho phép browser gửi event `success` để báo nghiệp vụ đã hoàn thành.** Event kết quả của action-state phải do server quyết định sau khi thực thi service.
+**Never allow the browser to submit a `success` event to claim the business operation succeeded.** Action-state outcome events must be decided by the server after executing the service.
 
-## 6. Form nhập liệu hoàn chỉnh với Spring Form Tags
+## 6. Complete Input Form with Spring Form Tags
 
-Ví dụ `/WEB-INF/views/registration/details.jsp`:
+Example `/WEB-INF/views/registration/details.jsp`:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Đăng ký workshop</h1>
+<h1>Workshop Registration</h1>
 
 <form:form modelAttribute="registration"
            action="${flowExecutionUrl}"
            method="post">
 
     <div>
-        <label for="fullName">Họ tên</label>
+        <label for="fullName">Full Name</label>
         <form:input id="fullName" path="fullName"/>
         <form:errors path="fullName" cssClass="field-error"/>
     </div>
@@ -231,37 +231,37 @@ Ví dụ `/WEB-INF/views/registration/details.jsp`:
     <div>
         <label for="workshopId">Workshop</label>
         <form:select id="workshopId" path="workshopId">
-            <form:option value="" label="-- Chọn workshop --"/>
+            <form:option value="" label="-- Select workshop --"/>
             <form:option value="SPRING-INTRO"
-                         label="Spring Web Flow cơ bản"/>
+                         label="Spring Web Flow Basics"/>
             <form:option value="SPRING-ADVANCED"
-                         label="Spring Web Flow nâng cao"/>
+                         label="Advanced Spring Web Flow"/>
         </form:select>
         <form:errors path="workshopId" cssClass="field-error"/>
     </div>
 
-    <button type="submit" name="_eventId_next">Xem lại</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Review</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form:form>
 ```
 
-Giải thích:
+Explanation:
 
-1. `modelAttribute="registration"` trỏ tới model đã khai báo trong flow, để form tag bind property theo `path`.
-2. `action="${flowExecutionUrl}"` đưa POST về đúng execution.
-3. Nút `_eventId_next` chọn event `next`, kích hoạt binding/validation theo transition.
-4. `<form:errors>` hiển thị các lỗi gắn với field, khi hệ thống binding/validation tích hợp đúng.
-5. Nút `_eventId_cancel` chọn event `cancel`; transition có `bind="false" validate="false"` để có thể hủy cả khi form đang lỗi.
+1. `modelAttribute="registration"` points to the model declared in the flow so form tags bind properties by `path`.
+2. `action="${flowExecutionUrl}"` sends the POST to the right execution.
+3. The `_eventId_next` button selects the `next` event, triggering binding/validation per the transition.
+4. `<form:errors>` displays field-bound errors when binding/validation is properly integrated.
+5. The `_eventId_cancel` button selects the `cancel` event; its transition sets `bind="false" validate="false"` so users can cancel even when the form has errors.
 
-Mẫu không tự cấu hình validation. JavaBean có thể dùng Bean Validation hoặc validator chuyên biệt của Web Flow; cần đăng ký validator phù hợp, tránh hiểu rằng `validate="true"` tự phát hiện tất cả quy tắc nghiệp vụ mà không có cấu hình.
+This snippet does not configure validation on its own. The JavaBean can use Bean Validation or a dedicated Web Flow validator; you must register the appropriate validator rather than assuming `validate="true"` automatically discovers all business rules without configuration.
 
-Với **Spring Security**, các form POST phải gửi CSRF token theo cách ứng dụng đã cấu hình. Tùy integration, Spring Form Tags và `RequestDataValueProcessor` có thể thêm hidden field tự động. Nếu dùng form HTML thuần, phải bảo đảm token được gửi rõ ràng; đừng coi việc có execution key là thay thế CSRF.
+With **Spring Security**, POST forms must send the CSRF token as configured by the application. Depending on integration, Spring Form Tags and `RequestDataValueProcessor` may add the hidden field automatically. If using plain HTML forms, ensure the token is explicitly included; do not treat having an execution key as a substitute for CSRF protection.
 
-## 7. Liên kết tiếp tục flow có khác form thế nào?
+## 7. How Do Flow Continuation Links Differ from Forms?
 
-Một liên kết `<a href="...">` thường tạo HTTP GET. Trong một số màn hình, bạn có thể dùng nó để phát một event **điều hướng an toàn**, chẳng hạn quay lại bước nhập thông tin từ màn xem lại.
+An `<a href="...">` link normally generates an HTTP GET. On some screens, you may use it to emit a **safe navigation** event, such as going back to the input step from the review screen.
 
-Ví dụ trong `review.jsp`, dùng JSTL để tạo URL có tham số event:
+Example in `review.jsp`, using JSTL to build a URL with an event parameter:
 
 ```jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
@@ -270,38 +270,38 @@ Ví dụ trong `review.jsp`, dùng JSTL để tạo URL có tham số event:
     <c:param name="_eventId" value="edit"/>
 </c:url>
 
-<a href="${editUrl}">Quay lại sửa thông tin</a>
+<a href="${editUrl}">Back to edit details</a>
 ```
 
-Thành phần quan trọng:
+Key parts:
 
-- `value="${flowExecutionUrl}"` là URL của execution, không phải URL khởi động flow.
-- `<c:param>` thêm tên/giá trị event và xử lý mã hóa tham số URL.
-- Event `edit` phải được khai báo trong `<view-state id="review">`.
-- Đây chỉ phù hợp khi event không gây ra **thay đổi nghiệp vụ** và ứng dụng chấp nhận điều hướng qua GET.
+- `value="${flowExecutionUrl}"` is the execution URL, not the flow launch URL.
+- `<c:param>` adds the event name/value and handles URL parameter encoding.
+- The `edit` event must be declared in `<view-state id="review">`.
+- This is only appropriate when the event causes **no business state changes** and the application allows GET-based navigation.
 
-Trong một số cấu hình, `flowExecutionUrl` đã có query parameter `execution`. Khi viết HTML bằng tay, ký tự `&` để phân tách thêm query parameter phải được escape thành `&amp;` trong thuộc tính HTML. Ví dụ minh họa **chỉ khi URL hiện có đã chứa query string**:
+In some configurations, `flowExecutionUrl` already includes the `execution` query parameter. When writing HTML manually, the `&` separating additional query parameters must be escaped as `&amp;` inside HTML attributes. Illustrative example **only when the existing URL already contains a query string**:
 
 ```html
 <a href="/registration?execution=e1s2&amp;_eventId=edit">
-    Quay lại sửa
+    Back to edit
 </a>
 ```
 
-Ví dụ trên cho thấy cách escape HTML, **không phải cách nên hardcode** execution key. Nếu URL có thể không chứa query string, phải chọn `?` hay `&` theo cấu trúc URI; dùng tag hỗ trợ URL như `c:url` hoặc URI builder phù hợp để tránh ghép chuỗi sai.
+The example above demonstrates HTML escaping, **not a recommendation to hardcode** execution keys. When a URL might not already have a query string, you must choose `?` or `&` based on URI structure; use URL helper tags like `c:url` or a proper URI builder to avoid broken string concatenation.
 
-**Cảnh báo về GET:** bot, trình duyệt, browser prefetch hoặc người dùng bấm lại có thể truy cập liên kết mà không có chủ đích xác nhận. Vì vậy, tuyệt đối không gắn event tạo đơn, thanh toán, xóa dữ liệu, duyệt yêu cầu hay thực hiện side effect vào URL GET. Nếu muốn thống nhất tránh thay đổi state do link được prefetch, cũng có thể dùng **form POST với nút Quay lại**.
+**Warning about GET:** bots, browsers, browser prefetching, or users revisiting links can trigger the URL without an explicit confirmation intent. Therefore, never attach order creation, payment, deletion, approval, or side-effecting events to a GET URL. If you want to uniformly prevent state changes from prefetched links, you can also use a **POST form with a Back button**.
 
-## 8. Dùng nút POST cho event thay đổi hoặc cần xác nhận
+## 8. Using POST Buttons for Changing or Confirmation Events
 
-Tại màn `review`, cách rõ ràng và ít phụ thuộc vào hành vi prefetch là dùng form POST cho cả `edit`, `confirm` và `cancel`:
+On the `review` screen, the clearest approach that is least dependent on prefetch behavior is using a POST form for `edit`, `confirm`, and `cancel`:
 
 ```jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 
-<h1>Xem lại thông tin</h1>
+<h1>Review Details</h1>
 <dl>
-    <dt>Họ tên</dt>
+    <dt>Full Name</dt>
     <dd><c:out value="${registration.fullName}"/></dd>
 
     <dt>Email</dt>
@@ -319,94 +319,94 @@ Tại màn `review`, cách rõ ràng và ít phụ thuộc vào hành vi prefetc
     </c:if>
 
     <button type="submit" name="_eventId_edit">
-        Quay lại sửa
+        Back to edit
     </button>
     <button type="submit" name="_eventId_confirm">
-        Xác nhận đăng ký
+        Confirm registration
     </button>
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form>
 ```
 
-Trang review hiển thị **dữ liệu server đang giữ trong flow scope**, không chèn cả bản nháp thành hidden fields rồi tin dữ liệu được browser trả lại. Việc dùng `<c:out>` để escape HTML động cũng giúp giảm rủi ro XSS.
+The review page renders **data held by the server in flow scope**, rather than stuffing the entire draft into hidden fields and trusting whatever the browser sends back. Using `<c:out>` to escape dynamic HTML also helps reduce XSS risk.
 
-Tại `review`, event `confirm` mới đưa người dùng sang `submitRegistration`. Service cần bảo vệ thao tác ghi bằng transaction, kiểm tra quyền và idempotency. Browser POST và CSRF chỉ là một phần của an toàn giao dịch; chúng không ngăn được mọi yêu cầu gửi lặp vì timeout hay double-click.
+At `review`, the `confirm` event moves the user to `submitRegistration`. The service must protect write operations with transactions, authorization checks, and idempotency. Browser POST and CSRF are only part of transaction safety; they do not stop every duplicate request caused by timeouts or double-clicks.
 
-### Vì sao không tạo link `?execution=e1s2&_eventId=confirm`?
+### Why not create a `?execution=e1s2&_eventId=confirm` link?
 
-Ngay cả khi URL đó có thể kích hoạt transition kỹ thuật, nó tạo rủi ro:
+Even if such a URL could technically trigger the transition, it introduces risks:
 
-- Browser hoặc công cụ khác có thể gọi GET mà người dùng không bấm nút.
-- Refresh, bookmark hay chia sẻ link có thể vô tình phát lại event.
-- HTTP cache và cơ chế prefetch giả định GET là thao tác an toàn.
-- Xử lý CSRF và xác nhận hành động nhạy cảm không được thiết kế cho event như vậy.
+- Browsers or tools may issue a GET without the user clicking the button.
+- Refreshing, bookmarking, or sharing the link can accidentally replay the event.
+- HTTP caches and prefetch mechanisms assume GET is a safe operation.
+- CSRF handling and sensitive action confirmation are not designed for events invoked this way.
 
-Dùng nút POST cho hành động xác nhận, đồng thời thực hiện lại kiểm tra nghiệp vụ ở service.
+Use a POST button for confirmation actions, while also re-verifying business rules in the service layer.
 
-## 9. URL khởi động, URL tiếp tục và URL nội dung cố định
+## 9. Launch URLs, Continuation URLs, and Fixed Content URLs
 
-Không phải mọi liên kết trên một trang Web Flow đều dùng `flowExecutionUrl`. Chọn URL theo mục đích:
+Not every link on a Web Flow page uses `flowExecutionUrl`. Choose the URL by purpose:
 
-| Mục đích | Nên dùng | Giải thích |
+| Purpose | What to use | Explanation |
 | --- | --- | --- |
-| Form gửi event của flow đang chạy | `flowExecutionUrl` | Tiếp tục đúng execution |
-| Link/nút phát event điều hướng an toàn trong execution | `flowExecutionUrl` kèm event | Cần xử lý đúng query parameter và state |
-| Bắt đầu một hành trình đăng ký mới | URL đăng ký flow, ví dụ `/registration` | Tạo execution mới theo mapping |
-| Xem hướng dẫn, chính sách, FAQ | URL tài nguyên/trang ổn định | Không phụ thuộc execution |
-| Mở lại kết quả sau khi đăng ký thành công | URL bản ghi/kết quả bền vững và có kiểm tra quyền | Không lệ thuộc vào execution đã đóng |
-| Gửi đường dẫn qua email cho người dùng | Link ổn định hoặc mã truy cập dùng một lần | Không gửi execution key tạm thời như permalink |
+| Form submitting an event in the running flow | `flowExecutionUrl` | Resumes the exact execution |
+| Link/button firing a safe navigation event inside the execution | `flowExecutionUrl` with event | Must handle query parameters and state properly |
+| Starting a new registration journey | Flow registration URL, e.g. `/registration` | Creates a new execution per mapping |
+| Viewing guides, policies, FAQ | Stable resource/page URL | Independent of executions |
+| Reopening results after successful registration | Durable record/result URL with access checks | Does not depend on a closed execution |
+| Sending a link to users via email | Stable link or single-use access token | Do not send temporary execution keys as permalinks |
 
-Đường dẫn `flowExecutionUrl` thường gắn với trạng thái thực thi tạm thời và có thể hết hạn. Vì vậy **không dùng nó làm permalink** cho người dùng lưu vào bookmark hoặc gửi qua email để mở lại nhiều ngày sau.
+The `flowExecutionUrl` path is tied to temporary execution state and can expire. Therefore **never use it as a permalink** for users to bookmark or send via email to reopen days later.
 
-Ví dụ một trang kết quả có thể là `/registrations/123/result`, nhưng route đó phải kiểm tra người dùng có quyền xem bản ghi `123`. Kết thúc flow bằng một trang kết quả ổn định giúp việc refresh sau commit không phát lại event xác nhận.
+For example, a result page might be `/registrations/123/result`, provided that route verifies the user is authorized to view record `123`. Ending the flow at a stable result page ensures refreshing after commit does not replay the confirm event.
 
-## 10. Flow execution key và vòng đời URL
+## 10. Flow Execution Keys and URL Lifecycle
 
-Một flow execution là một đối tượng logic trên server. Khi người dùng chuyển state hoặc khi repository tạo snapshot mới, URL hoặc execution key cần dùng cho request tiếp theo **có thể thay đổi**. Cách lưu snapshot và xử lý lịch sử tùy thuộc cấu hình Web Flow.
+A flow execution is a logical object on the server. When the user changes state or when the repository creates a new snapshot, the URL or execution key needed for the next request **may change**. How snapshots are stored and history is handled depends on Web Flow configuration.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu /registration"] --> B["Execution X ở enterDetails"]
-    B --> C["View chứa flowExecutionUrl cho X"]
-    C --> D["POST next tới X"]
-    D --> E["Execution X ở review"]
-    E --> F["View review chứa flowExecutionUrl phù hợp"]
-    F --> G["POST confirm tới X"]
-    G --> H["Action nghiệp vụ"]
-    H --> I["End-state, execution kết thúc"]
+    A["Start /registration"] --> B["Execution X in enterDetails"]
+    B --> C["View contains flowExecutionUrl for X"]
+    C --> D["POST next to X"]
+    D --> E["Execution X in review"]
+    E --> F["Review view contains appropriate flowExecutionUrl"]
+    F --> G["POST confirm to X"]
+    G --> H["Business action"]
+    H --> I["End-state, execution terminates"]
 ```
 
-**Quy tắc thiết kế:** sau mỗi lần render view, chỉ dùng action/href của view đó; đừng giữ một URL cũ trong JavaScript qua nhiều lần chuyển state mà không cập nhật.
+**Design rule:** after each view render, only use the action/href from that view; do not hold onto an old URL in JavaScript across multiple state transitions without updating it.
 
-Nếu request được gửi bằng key không còn hợp lệ, hệ thống có thể phát lỗi kiểu “flow execution not found/expired” hoặc lỗi snapshot tùy cấu hình. Không được tự đổi sang URL bắt đầu flow rồi phát lại `confirm` như thể đã tiếp tục được giao dịch cũ.
+If a request is sent with an invalid key, the system may raise an error such as “flow execution not found/expired” or a snapshot error depending on configuration. Never silently fall back to the flow launch URL and replay `confirm` as if the old transaction were still continuing.
 
-### Hai tab có thể cùng chạy flow không?
+### Can two tabs run the flow at the same time?
 
-Có thể có nhiều flow execution hoặc nhiều snapshot độc lập tùy cách người dùng mở và sử dụng trang. `flowExecutionUrl` giúp request nhắm đến execution tương ứng; **flow scope** giữ bản nháp của execution đó. Đừng lưu bản nháp vào một session attribute có tên chung như `session.setAttribute("draft", ...)` vì dữ liệu ở các tab có thể ghi đè nhau.
+There can be multiple independent flow executions or snapshots depending on how the user opens and interacts with pages. `flowExecutionUrl` routes requests to the corresponding execution; **flow scope** holds that execution's draft. Do not store drafts in a shared session attribute name like `session.setAttribute("draft", ...)` because data across tabs can overwrite each other.
 
-Tuy vậy, việc có execution key riêng không thay thế kiểm tra phân quyền, và không mặc định bảo đảm mọi yêu cầu song song đều không xung đột. Đặc biệt, nhiều POST đến cùng execution hoặc snapshot cũ cần được xử lý theo chính sách thực thi và lưu trữ của Web Flow.
+However, having separate execution keys does not replace authorization checks, nor does it automatically guarantee all concurrent requests are conflict-free. In particular, multiple POSTs to the same execution or an old snapshot must be handled according to Web Flow's execution and storage policies.
 
-## 11. Back, refresh và Post–Redirect–Get
+## 11. Back, Refresh, and Post–Redirect–Get
 
-Trong một flow có state và snapshot, có ba cách “quay lại” dễ bị đánh đồng:
+In a flow with states and snapshots, three ways of “going back” are often conflated:
 
-1. **Nút Quay lại của flow:** gửi event `edit` và để flow chuyển từ `review` về `enterDetails`.
-2. **Nút Back của browser:** hiển thị URL hoặc bản HTML trước đó; có thể tương tác với execution snapshot cũ.
-3. **Link bắt đầu flow:** truy cập lại `/registration` để mở một execution mới.
+1. **Flow Back button:** sends the `edit` event and lets the flow transition from `review` to `enterDetails`.
+2. **Browser Back button:** displays the previous URL or cached HTML; may interact with an old execution snapshot.
+3. **Flow launch link:** visits `/registration` again to open a new execution.
 
-Chỉ trường hợp đầu bảo đảm tuân theo transition `edit` đã thiết kế. Back của browser còn chịu ảnh hưởng cache và history của trình duyệt, cấu hình repository và khả năng khôi phục snapshot. Không dựa vào HTML trong browser cache làm nguồn sự thật về state server.
+Only the first guarantees following the designed `edit` transition. Browser Back is also affected by browser cache and history, repository configuration, and snapshot restoration capabilities. Do not rely on HTML in the browser cache as the source of truth for server state.
 
-**POST–Redirect–GET (PRG)** giảm nguy cơ browser hỏi “Confirm form resubmission” khi refresh và giúp điều hướng rõ hơn. Spring Web Flow có cơ chế redirect giữa các view-state trong những tình huống phù hợp. Tuy nhiên vẫn phải kiểm tra hành vi thực tế vì embedded/Ajax mode, view technology hoặc cấu hình có thể tác động tới redirect.
+**POST–Redirect–GET (PRG)** reduces the risk of browsers prompting “Confirm form resubmission” on refresh and makes navigation cleaner. Spring Web Flow supports redirecting between view-states in appropriate situations. Still, verify actual behavior because embedded/Ajax modes, view technologies, or configuration can affect redirects.
 
-Dù có PRG, service thực hiện thay đổi nghiệp vụ vẫn phải bảo vệ chống lệnh ghi lặp. PRG không thay thế idempotency.
+Even with PRG, services performing business changes must guard against duplicate writes. PRG does not replace idempotency.
 
-## 12. Ajax, fragment và URL của execution
+## 12. Ajax, Fragments, and Execution URLs
 
-Khi form chuyển sang gửi event bằng `fetch`/XHR, vẫn phải gọi **đúng `flowExecutionUrl`** và gửi tham số event. Ajax chỉ thay cách gửi/nhận request và cập nhật DOM; event, state và validation vẫn do Web Flow xử lý.
+When a form switches to submitting events via `fetch`/XHR, it must still target **the exact `flowExecutionUrl`** and send the event parameter. Ajax only changes how requests/responses are transmitted and how the DOM is updated; events, states, and validation are still handled by Web Flow.
 
-Ví dụ minh họa một form có event `filter`:
+Illustrative example of a form with a `filter` event:
 
 ```javascript
 const form = document.getElementById("searchForm");
@@ -425,104 +425,104 @@ async function refreshResults() {
   });
 
   if (!response.ok) {
-    throw new Error("Không thể cập nhật kết quả");
+    throw new Error("Could not update results");
   }
 
-  // Phản hồi được xử lý theo giao thức Ajax của view renderer.
-  // Chỉ render fragment khi response đúng định dạng đã thỏa thuận.
+  // Response is processed per the view renderer's Ajax protocol.
+  // Only render the fragment when the response matches the agreed format.
 }
 ```
 
-Phần `Accept` chỉ minh họa một cách nhận diện Ajax của các handler tương thích; ứng dụng có thể dùng giao thức khác hoặc JSF Ajax. `AjaxHandler` hỗ trợ phát hiện request và gửi chỉ dẫn redirect cho client, còn view renderer quyết định HTML fragment nào được trả về. Không mặc định rằng response của mọi công nghệ giao diện đều là một HTML fragment thuần.
+The `Accept` header merely illustrates one way compatible handlers recognize Ajax; applications may use another protocol or JSF Ajax. `AjaxHandler` assists in detecting requests and sending redirect instructions to the client, while the view renderer decides which HTML fragment is returned. Do not assume responses from every UI technology are plain HTML fragments.
 
-Một số điểm cần chú ý:
+Points to watch:
 
-- Form action phải lấy từ view hiện tại, không giữ cứng URL execution sau transition.
-- CSRF token phải được gửi trong POST Ajax nếu ứng dụng bật bảo vệ.
-- Các response Ajax có thể đến sai thứ tự; client cần bảo vệ để dữ liệu cũ không ghi đè kết quả mới.
-- Nếu server trả chỉ dẫn redirect, client phải xử lý nó như điều hướng thay vì chèn toàn bộ body vào một fragment.
-- Event xác nhận có side effect vẫn phải đi qua kiểm tra quyền, transaction và idempotency.
+- The form action must be taken from the current view; do not keep a static execution URL after transitions.
+- The CSRF token must be sent in Ajax POST requests if protection is enabled.
+- Ajax responses can arrive out of order; the client should guard against stale responses overwriting newer results.
+- If the server returns a redirect instruction, the client must follow it as a navigation rather than injecting the full body into a fragment.
+- Confirmation events with side effects must still pass authorization, transactions, and idempotency checks.
 
-## 13. Lỗi thường gặp khi dùng flowExecutionUrl
+## 13. Common Errors When Using `flowExecutionUrl`
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Nhấn Next thì form quay về bước đầu | Form POST tới URL khởi động flow thay vì URL execution | Xem thuộc tính `action` đã render |
-| Flow báo execution không tồn tại | Key cũ, đã hết hạn, repository không còn snapshot | Kiểm tra Network và cấu hình lưu execution |
-| Event không chuyển state | Tên `_eventId` sai hoặc transition không có ở state hiện tại | So tên nút với `on="..."` trong XML |
-| Link quay lại tạo một flow mới | `href="/registration"` thay vì URL execution | Tạo link event `edit` từ `flowExecutionUrl` |
-| Nhấn Hủy bị chặn bởi form lỗi | Transition cancel vẫn thực hiện binding/validation | Dùng `bind="false" validate="false"` |
-| Refresh gây gửi lại xác nhận | Thiết kế điều hướng/PRG chưa phù hợp | Kiểm tra action-state và service idempotency |
-| Link xác nhận bị kích hoạt ngoài ý muốn | Đặt `confirm` trong GET URL | Đổi sang POST và xác thực CSRF |
-| Link có `&` bị parse sai trong HTML | Chưa escape `&amp;` hoặc nối chuỗi query sai | Dùng JSTL `c:url`/`c:param` hoặc URI builder |
-| Ajax dùng key cũ | Client không cập nhật form action sau render | Kiểm tra action URL hiện tại sau transition |
-| CSRF 403 | Token thiếu/sai ở POST | Kiểm tra hidden input hoặc CSRF header |
-| Có execution key nhưng bị truy cập trái phép | Nhầm execution key với xác thực người dùng | Kiểm tra quyền tại service và lớp security |
-| Hai tab làm lẫn dữ liệu | Sử dụng session object dùng chung | Chuyển bản nháp sang flow scope / storage phù hợp |
+| Clicking Next returns form to step one | Form POSTs to the flow launch URL instead of the execution URL | Inspect the rendered `action` attribute |
+| Flow reports execution does not exist | Stale key, expired, or repository evicted snapshot | Check Network and execution storage config |
+| Event does not change state | Wrong `_eventId` name or transition missing on current state | Compare button name with `on="..."` in XML |
+| Back link starts a new flow | `href="/registration"` instead of execution URL | Build `edit` event link from `flowExecutionUrl` |
+| Clicking Cancel is blocked by form errors | Cancel transition still runs binding/validation | Use `bind="false" validate="false"` |
+| Refresh resubmits confirmation | Navigation/PRG design inadequate | Check action-state and service idempotency |
+| Confirmation link triggered unintentionally | `confirm` placed in a GET URL | Switch to POST and enforce CSRF |
+| Link with `&` parsed incorrectly in HTML | Missing `&amp;` escape or malformed query concatenation | Use JSTL `c:url`/`c:param` or a URI builder |
+| Ajax uses old key | Client failed to update form action after render | Check current action URL after transition |
+| CSRF 403 | Missing/invalid token on POST | Check hidden input or CSRF header |
+| Has execution key yet unauthorized access happens | Confusing execution key with user authentication | Enforce permissions in service and security layer |
+| Two tabs mix up data | Using a shared session object | Move draft into flow scope / appropriate storage |
 
-Để debug, mở **Network** của trình duyệt, so sánh URL bắt đầu flow và URL POST của bước tiếp theo, method, query parameters, form body, tên event, response status, location/redirect, và phiên/session. Cần bảo vệ execution token và dữ liệu cá nhân khi ghi log hoặc chia sẻ ảnh Network.
+To debug, open browser **Network**, compare the flow launch URL and the next step's POST URL, method, query parameters, form body, event name, response status, location/redirect, and session. Protect execution tokens and personal data when logging or sharing Network captures.
 
-## 14. Kiểm thử hành trình có URL và event thực tế
+## 14. Testing the Journey with Real URLs and Events
 
-Một bài test chỉ assert state chưa chắc bắt được lỗi URL trong JSP. Cần kiểm tra **hai lớp**: engine điều hướng và request/response HTTP ở view.
+A test that only asserts states may miss URL mistakes in JSPs. You need to test **two layers**: the navigation engine and HTTP requests/responses at the view layer.
 
-| Kịch bản | Thao tác | Kỳ vọng |
+| Scenario | Action | Expectation |
 | --- | --- | --- |
-| Khởi động | GET URL flow | Render `enterDetails`, có action URL hợp lệ |
-| Đến review | POST `flowExecutionUrl` + `_eventId_next` | Ở `review` khi form hợp lệ |
-| Form sai | POST `next` với email sai | Ở `enterDetails` và hiển thị lỗi |
-| Quay lại bằng form | POST `_eventId_edit` từ review | Về `enterDetails`, giữ bản nháp |
-| Quay lại bằng link | GET URL execution + `_eventId=edit` | Chỉ điều hướng an toàn, không gọi service ghi |
-| Hủy từ form lỗi | POST `cancel` khi email sai | Kết thúc ở `cancelled` |
-| Xác nhận | POST `confirm` từ review | Action/service được gọi và phân nhánh đúng |
-| Gửi confirm từ state sai | POST `confirm` ở `enterDetails` | Không bỏ qua các state kiểm tra |
-| Refresh sau hoàn tất | Reload trang kết quả | Không tạo đăng ký mới |
-| Execution hết hạn | Gửi event bằng URL cũ | Xử lý hết hạn rõ ràng, không ghi thêm |
-| Retry sau mất phản hồi | Gửi lại cùng yêu cầu nghiệp vụ | Chỉ một bản ghi nhờ idempotency |
-| CSRF không hợp lệ | POST thiếu/sai token | Server từ chối theo cấu hình bảo mật |
-| Ajax partial update | POST có event và tín hiệu Ajax | Client nhận đúng protocol, cập nhật DOM |
-| Hai tab | Mở hai execution độc lập | Không ghi đè bản nháp |
+| Launch | GET flow URL | Renders `enterDetails` with a valid action URL |
+| Reach review | POST `flowExecutionUrl` + `_eventId_next` | In `review` when form is valid |
+| Invalid form | POST `next` with invalid email | Remains in `enterDetails` and displays errors |
+| Back via form | POST `_eventId_edit` from review | Returns to `enterDetails`, draft preserved |
+| Back via link | GET execution URL + `_eventId=edit` | Safe navigation only, no write service called |
+| Cancel from invalid form | POST `cancel` when email is invalid | Ends at `cancelled` |
+| Confirm | POST `confirm` from review | Action/service called and branches properly |
+| Send confirm from wrong state | POST `confirm` in `enterDetails` | Does not bypass validation states |
+| Refresh after completion | Reload result page | Does not create a new registration |
+| Expired execution | Send event using old URL | Handles expiry cleanly, writes nothing |
+| Retry after lost response | Resend same business request | Only one record due to idempotency |
+| Invalid CSRF | POST missing/invalid token | Server rejects per security config |
+| Ajax partial update | POST with event and Ajax signal | Client handles protocol properly, updates DOM |
+| Two tabs | Open two independent executions | Drafts do not overwrite each other |
 
-### Kiểm tra HTML thực tế, không chỉ mã nguồn JSP
+### Inspect real HTML, not just JSP source
 
-Với công cụ kiểm thử trình duyệt, sau khi mở form, hãy assert:
+With browser testing tools, after opening the form, assert:
 
-- Thuộc tính `action` của form chứa URL execution phù hợp và không rỗng.
-- Nút `next` mang đúng tên `_eventId_next` hoặc tham số `_eventId=next`.
-- Khi chuyển sang review, form xác nhận dùng URL được render cho execution hiện tại.
-- Link quay lại chứa event `edit` nhưng không chuyển sang URL khởi động flow.
-- Link tài liệu bên ngoài flow dùng URL ổn định; nó không mang execution key.
-- Submit POST thiếu CSRF token bị xử lý đúng chính sách.
-- Khi execution đã hết hạn, người dùng được hướng dẫn bắt đầu lại hoặc khôi phục bản nháp, không âm thầm xác nhận lại giao dịch.
+- The form's `action` attribute contains a valid, non-empty execution URL.
+- The `next` button carries `_eventId_next` or parameter `_eventId=next`.
+- Upon reaching review, the confirm form uses the URL rendered for the current execution.
+- The back link carries the `edit` event without pointing to the flow launch URL.
+- Documentation links outside the flow use stable URLs and carry no execution keys.
+- POST submissions missing a CSRF token are handled per security policy.
+- When an execution has expired, the user is guided to restart or restore a draft rather than silently re-confirming a transaction.
 
-Có thể bổ sung test JUnit/MockMvc hoặc test trình duyệt tùy kiến trúc. Nếu chỉ dùng Spring Web Flow test support để phát event trực tiếp, phần **JSP action URL** vẫn cần kiểm thử tích hợp HTTP hoặc trình duyệt.
+You can add JUnit/MockMvc tests or browser tests depending on your architecture. If you only use Spring Web Flow test support to fire events directly, the **JSP action URL** layer still needs HTTP or browser integration tests.
 
-## 15. Thực hành: sửa một form dùng sai URL
+## 15. Practice: Fixing a Form Using the Wrong URL
 
-Giả sử một trang JSP đang có:
+Suppose a JSP page currently has:
 
 ```jsp
 <form action="/registration" method="post">
     <input name="email">
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
+    <button type="submit" name="_eventId_next">Continue</button>
 </form>
 ```
 
-Vấn đề: `/registration` là URL khởi động flow, chưa chắc chứa thông tin execution hiện tại. Form có thể vô tình mở một execution mới, khiến bản nháp đang nhập không được tiếp tục.
+Problem: `/registration` is the flow launch URL and does not carry current execution information. The form may unintentionally start a new execution, losing the in-progress draft.
 
-Hãy sửa theo các bước:
+Fix it step by step:
 
-1. Thay `action="/registration"` bằng `action="${flowExecutionUrl}"`.
-2. Kiểm tra state `enterDetails` có transition `on="next"` và model/binder tương ứng.
-3. Gửi email sai, xác minh validation giữ nguyên màn và hiển thị lỗi.
-4. Gửi dữ liệu hợp lệ, xác minh chuyển sang `review` với cùng bản nháp.
-5. Từ review tạo event `edit` bằng nút POST hoặc link GET an toàn.
-6. Thêm nút `confirm` dùng POST và CSRF token.
-7. Xác minh nút xác nhận gọi service đúng một lần theo yêu cầu logic, kể cả khi browser gửi lặp.
-8. Thử mở link cũ sau khi execution kết thúc để kiểm tra đường hết phiên.
-9. Kiểm tra lại các thuộc tính action/href thực tế bằng tab Network.
+1. Replace `action="/registration"` with `action="${flowExecutionUrl}"`.
+2. Verify `enterDetails` has a `on="next"` transition and corresponding model/binder.
+3. Submit an invalid email, verify validation keeps the user on the screen and shows errors.
+4. Submit valid data, verify transitioning to `review` with the same draft.
+5. From review, emit the `edit` event via a POST button or safe GET link.
+6. Add a `confirm` button using POST and a CSRF token.
+7. Verify the confirm button invokes the service once per logical request, even if the browser retries.
+8. Try opening an old link after the execution finishes to test the session-expired path.
+9. Re-check actual action/href attributes in the Network tab.
 
-Phiên bản cơ bản sau khi sửa:
+Basic version after fixing:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -532,28 +532,28 @@ Phiên bản cơ bản sau khi sửa:
            method="post">
     <form:input path="email"/>
     <form:errors path="email"/>
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form:form>
 ```
 
-Tự mở rộng bài tập: tạo hai tab đăng ký riêng, chỉnh email khác nhau, gửi `next` ở mỗi tab và kiểm tra bản nháp có bị trộn không. Sau đó bật Ajax cho thao tác lọc workshop và xác minh mọi request vẫn sử dụng action URL do execution hiện tại cung cấp.
+Self-directed extension: open two separate registration tabs, enter different emails, submit `next` in each tab, and verify drafts do not mix. Then enable Ajax for workshop filtering and verify all requests still use the action URL provided by the current execution.
 
-## 16. Danh sách kiểm tra trước khi hoàn thành
+## 16. Pre-Completion Checklist
 
-- [ ] Phân biệt URL khởi động flow với URL tiếp tục execution.
-- [ ] Dùng `flowExecutionUrl` cho form phát event trong flow hiện tại.
-- [ ] Tên event của nút/link khớp transition của state.
-- [ ] Dùng POST cho xác nhận và mọi thao tác có side effect.
-- [ ] Bảo vệ POST bằng CSRF theo cấu hình ứng dụng.
-- [ ] Không tự ghép/hardcode execution key.
-- [ ] Đưa dữ liệu bản nháp vào flow scope thay vì session key dùng chung.
-- [ ] Validation xử lý lỗi field; transition hủy bỏ qua bind/validate.
-- [ ] Link điều hướng GET chỉ được dùng khi phù hợp và không có side effect nghiệp vụ.
-- [ ] HTML escaping và URL encoding đúng khi thêm event vào link.
-- [ ] Không dùng execution URL làm permalink/bookmark/email link dài hạn.
-- [ ] Sau redirect/partial update, action URL được cập nhật cho request tiếp theo.
-- [ ] Service bảo vệ transaction/idempotency khi event ghi dữ liệu bị gửi lặp.
-- [ ] Có kiểm thử browser cho action/href, PRG, Back, stale execution và hết phiên.
+- [ ] Distinguish flow launch URLs from execution continuation URLs.
+- [ ] Use `flowExecutionUrl` for forms firing events inside the active flow.
+- [ ] Button/link event names match state transitions.
+- [ ] Use POST for confirmations and all side-effecting operations.
+- [ ] Protect POST requests with CSRF per application configuration.
+- [ ] Never manually concatenate or hardcode execution keys.
+- [ ] Store draft data in flow scope instead of shared session keys.
+- [ ] Validation handles field errors; cancel transitions skip bind/validate.
+- [ ] GET navigation links are only used when appropriate and without business side effects.
+- [ ] Apply proper HTML escaping and URL encoding when adding events to links.
+- [ ] Never use execution URLs as permalinks, bookmarks, or long-lived email links.
+- [ ] After redirects/partial updates, update action URLs for subsequent requests.
+- [ ] Services enforce transactions/idempotency when write events are submitted repeatedly.
+- [ ] Browser tests cover action/href, PRG, Back, stale executions, and session expiry.
 
-Dùng đúng `flowExecutionUrl` giúp các form và liên kết gửi event vào **đúng ngữ cảnh Web Flow**. Khi kết hợp với state/event/transition, binding, validation, flow scope và service an toàn, ứng dụng có thể điều hướng nhiều bước nhất quán, hỗ trợ người dùng quay lại sửa và phục hồi lỗi mà không phụ thuộc vào những URL được ghép thủ công trong controller hoặc JavaScript.
+Using `flowExecutionUrl` properly ensures forms and links deliver events into **the exact Web Flow context**. Combined with states/events/transitions, binding, validation, flow scope, and safe services, the application can navigate consistently across steps, support going back to edit, and recover from errors without relying on manually assembled URLs in controllers or JavaScript.

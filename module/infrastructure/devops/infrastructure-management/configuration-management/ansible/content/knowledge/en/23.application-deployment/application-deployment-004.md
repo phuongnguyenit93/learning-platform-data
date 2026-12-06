@@ -1,29 +1,29 @@
-# Quản lý thư mục phiên bản, liên kết hiện hành và quyền tệp khi triển khai ứng dụng bằng Ansible
+# Managing Release Directories, the Current Symlink, and File Permissions When Deploying Applications with Ansible
 
-Khi triển khai ứng dụng trực tiếp vào một thư mục cố định, chẳng hạn `/srv/www/shop`, việc ghi đè tệp trong lúc ứng dụng đang phục vụ có thể khiến người dùng thấy **một phần phiên bản cũ và một phần phiên bản mới**. Nếu bản mới lỗi, việc khôi phục bản trước cũng trở nên khó khăn. Một cách tổ chức phổ biến là đặt **mỗi bản phát hành vào một thư mục riêng** và dùng symbolic link `current` để chỉ đến bản đang được sử dụng.
+When deploying an application directly into a fixed directory such as `/srv/www/shop`, overwriting files while the application is serving requests can cause users to see **a mix of the old and new versions**. If the new version fails, restoring the previous one also becomes difficult. A common layout places **each release in its own directory** and uses a `current` symbolic link to point to the active version.
 
-Với Ansible, ta có thể tạo cấu trúc đó bằng `ansible.builtin.file`, đưa artifact vào bản phát hành bằng `ansible.builtin.copy` hoặc `ansible.builtin.unarchive`, xác minh bằng `ansible.builtin.stat` và chỉ **đổi liên kết `current` sau khi bản mới đã sẵn sàng**. Cần đồng thời thiết lập đúng `owner`, `group` và `mode`, vì đường dẫn có cấu trúc tốt vẫn có thể gây rủi ro nếu tiến trình ứng dụng được ghi vào mã nguồn hoặc người không có quyền đọc được bí mật.
+With Ansible, you can create that structure with `ansible.builtin.file`, place artifacts into a release with `ansible.builtin.copy` or `ansible.builtin.unarchive`, verify them with `ansible.builtin.stat`, and only **switch the `current` symlink after the new release is ready**. At the same time, you must set `owner`, `group`, and `mode` properly, because even a well-structured directory layout creates risks if the application process can overwrite source code or unauthorized users can read secrets.
 
-Bài học thuộc chương **Triển khai ứng dụng** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Đây là bước áp dụng thực tế kiến thức về inventory, kết nối, playbook, module, biến Jinja2, roles và collections để tự động hóa triển khai trên nhiều máy một cách nhất quán, có thể kiểm tra thay đổi và quay lại phiên bản trước khi cần.
+This lesson belongs to the **Application Deployment** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. It applies inventory, connections, playbooks, modules, Jinja2 variables, roles, and collections to automate consistent multi-host deployments with inspectable changes and rollback capability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của các thư mục `releases/`, `shared/` và symbolic link `current`.
-- Tạo thư mục phiên bản có tên an toàn, triển khai artifact vào đó và kiểm tra trước khi chuyển traffic.
-- Dùng `ansible.builtin.file` với `state: directory`, `state: link`, `state: absent` và dùng `ansible.builtin.stat` để kiểm tra trạng thái đường dẫn.
-- Hiểu khác biệt giữa quyền thư mục, quyền tệp thường và quyền của symlink trên Linux/POSIX.
-- Thiết kế quyền `owner`, `group`, `mode` cho ứng dụng chỉ đọc và cho dữ liệu cần ghi.
-- Hạn chế việc triển khai lại cùng mã phiên bản nhưng nội dung khác.
-- Thực hiện rollback bằng cách trỏ `current` về một bản phát hành đã kiểm tra.
-- Nhận biết giới hạn của chuyển symlink đối với tiến trình chạy lâu, nhiều máy và hệ thống tệp đặc biệt.
+- Explain the roles of the `releases/` and `shared/` directories and the `current` symbolic link.
+- Create safely named release directories, deploy artifacts into them, and verify before shifting traffic.
+- Use `ansible.builtin.file` with `state: directory`, `state: link`, and `state: absent`, and use `ansible.builtin.stat` to inspect path state.
+- Understand the differences between directory permissions, regular file permissions, and symlink permissions on Linux/POSIX.
+- Design `owner`, `group`, and `mode` for read-only application code and writable data.
+- Prevent redeploying different content under the same release ID.
+- Perform rollback by pointing `current` back to a verified release.
+- Recognize the limitations of symlink switching for long-running processes, multiple hosts, and special filesystems.
 
-**Phạm vi ví dụ:** máy đích dùng Linux/POSIX, Ansible kết nối SSH và có quyền `become`; ví dụ chính là **website tĩnh do Nginx phục vụ**. Với Windows, cơ chế symbolic link và các module phù hợp khác nhau; không áp dụng nguyên xi các ví dụ `ansible.builtin.file` cho Windows.
+**Example scope:** target hosts run Linux/POSIX, Ansible connects via SSH with `become` privileges; the main example is a **static website served by Nginx**. On Windows, symbolic link mechanics and suitable modules differ; do not apply these `ansible.builtin.file` examples verbatim to Windows.
 
-## 2. Vì sao cần thư mục phiên bản?
+## 2. Why Use Release Directories?
 
-### Cách triển khai ghi đè trực tiếp
+### Direct-Overwrite Deployment
 
 ~~~text
 /srv/www/shop/
@@ -33,9 +33,9 @@ Sau bài học, bạn có thể:
 └── assets/
 ~~~
 
-Khi phát hành mới, nếu copy `index.html` trước rồi mới copy JavaScript, trong khoảng thời gian đó trình duyệt có thể tải HTML mới nhưng nhận JavaScript cũ. Nếu nhiệm vụ copy thất bại giữa chừng, thư mục đang phục vụ ở trạng thái không hoàn chỉnh. Rollback đòi hỏi phải ghi đè lại nhiều tệp.
+During a release, if `index.html` is copied before JavaScript files, browsers may fetch the new HTML alongside old JavaScript during that window. If the copy task fails midway, the live directory is left in a half-updated state. Rolling back requires overwriting many files again.
 
-### Cách tổ chức theo bản phát hành
+### Release-Directory Organization
 
 ~~~text
 /srv/www/shop/
@@ -51,18 +51,18 @@ Khi phát hành mới, nếu copy `index.html` trước rồi mới copy JavaScr
 └── current -> /srv/www/shop/releases/2026.12.01-01
 ~~~
 
-Ý nghĩa:
+Roles of each component:
 
-| Thành phần | Chức năng | Nguyên tắc quản lý |
+| Component | Function | Management Principle |
 |---|---|---|
-| `releases/<release_id>/` | Chứa nội dung ứng dụng của đúng một lần phát hành | Coi bản phát hành đã công bố là **bất biến**; không ghi đè nếu artifact thay đổi |
-| `current` | Liên kết tượng trưng trỏ đến bản đang hoạt động | Chỉ cập nhật sau khi bản mới đã được chuẩn bị và kiểm tra |
-| `shared/` | Dữ liệu phải sống qua nhiều lần triển khai như uploads | Quản lý riêng, không tự xóa khi dọn các bản cũ |
-| `logs/`, nếu có | Đầu ra ghi trong lúc vận hành | Đặt ngoài mã nguồn bất biến; phân quyền và vòng đời log riêng |
+| `releases/<release_id>/` | Holds application contents for one specific release | Treat published releases as **immutable**; do not overwrite if artifact changes |
+| `current` | Symbolic link pointing to the active version | Update only after the new release has been staged and verified |
+| `shared/` | Data that persists across deployments, such as uploads | Managed separately; never auto-deleted when pruning old releases |
+| `logs/`, if present | Output written during operation | Placed outside immutable code; separate permissions and log lifecycle |
 
-Tên `releases`, `shared`, `current` là **quy ước**, không phải cú pháp đặc biệt của Ansible. Điểm cốt lõi là dịch vụ đọc qua đường dẫn ổn định `current`, trong khi nội dung của mỗi bản nằm ở một thư mục riêng.
+The names `releases`, `shared`, and `current` are **conventions**, not special Ansible syntax. The core idea is that the service reads through the stable `current` path while each release's contents remain isolated in its own directory.
 
-Ví dụ cấu hình Nginx cho website tĩnh (giả sử server đã cài và đọc config này):
+Example Nginx configuration for a static site (assuming Nginx is installed and loads this config):
 
 ~~~nginx
 server {
@@ -77,42 +77,42 @@ server {
 }
 ~~~
 
-Khi `current` chuyển từ bản A sang bản B, các lần tra cứu đường dẫn mới có thể đi tới B mà không cần sửa `root`. Với ứng dụng chạy như tiến trình lâu dài (Node.js, Java, Python, systemd service), **đổi symlink không tự khởi động lại tiến trình**; phải kết hợp cơ chế restart/reload hoặc rollout thích hợp.
+When `current` switches from release A to release B, new path lookups can resolve to B without editing `root`. For long-running applications (Node.js, Java, Python, systemd services), **switching a symlink does not automatically restart the process**; you must pair it with restarts/reloads or a suitable rollout strategy.
 
-## 3. Trình tự triển khai an toàn
+## 3. Safe Deployment Sequence
 
 ~~~mermaid
 flowchart TD
-    A["Xác định release_id và artifact"] --> B["Kiểm tra tên bản phát hành và checksum"]
-    B --> C["Chuẩn bị releases/<release_id>"]
-    C --> D["Copy/unarchive artifact và cấu hình quyền"]
-    D --> E["Xác minh file, quyền và bài test trước cutover"]
-    E --> F{"Bản phát hành hợp lệ?"}
-    F -- Không --> X["Dừng: current vẫn trỏ bản cũ"]
-    F -- Có --> G["Ghi nhận current trước đó"]
-    G --> H["Đổi current sang release mới"]
-    H --> I["Smoke test ứng dụng"]
-    I --> J{"Đạt yêu cầu?"}
-    J -- Có --> K["Ghi nhận phát hành và giám sát"]
-    J -- Không --> L["Trỏ current về release cũ / rollback"]
+    A["Determine release_id and artifact"] --> B["Validate release name and checksum"]
+    B --> C["Prepare releases/<release_id>"]
+    C --> D["Copy/unarchive artifact and set permissions"]
+    D --> E["Verify files, permissions, and pre-cutover checks"]
+    E --> F{"Release valid?"}
+    F -- No --> X["Stop: current still points to old release"]
+    F -- Yes --> G["Record previous current target"]
+    G --> H["Switch current to new release"]
+    H --> I["Smoke test application"]
+    I --> J{"Checks pass?"}
+    J -- Yes --> K["Record release and monitor"]
+    J -- No --> L["Point current back to old release / rollback"]
 ~~~
 
-Cần phân biệt **staging** và **cutover**:
+Distinguish **staging** from **cutover**:
 
-1. **Staging:** tạo thư mục mới, đưa artifact và tài nguyên vào, đặt quyền và xác minh. Phần này không tác động đến `current` nên chưa công bố phiên bản.
-2. **Cutover:** cập nhật symlink `current`. Đây là thời điểm đường dẫn ổn định bắt đầu dẫn tới bản mới.
-3. **Verification:** kiểm tra HTTP hoặc healthcheck sau khi cutover; nếu lỗi, quay lại bản cũ.
+1. **Staging:** create the new directory, copy artifacts and assets into it, set permissions, and verify. This does not touch `current`, so the new version is not exposed yet.
+2. **Cutover:** update the `current` symlink. This is the moment the stable path begins resolving to the new release.
+3. **Verification:** run HTTP or health checks after cutover; if they fail, revert to the previous release.
 
-Đừng để `current` trỏ tới thư mục chưa tạo hoặc còn đang tải lên. Đặc biệt, không sử dụng chung một `release_id` cho hai artifact khác nội dung.
+Never let `current` point to a directory that does not exist yet or is still receiving uploads. Above all, never reuse the same `release_id` for two artifacts with different contents.
 
-## 4. Ba module cốt lõi để quản lý đường dẫn
+## 4. Three Core Modules for Managing Paths
 
 ### 4.1. `ansible.builtin.file`
 
-Module `file` quản lý loại đối tượng trên hệ thống tệp và các thuộc tính của nó:
+The `file` module manages filesystem object types and their attributes:
 
 ~~~yaml
-- name: Tạo thư mục gốc của ứng dụng
+- name: Create root application directory
   ansible.builtin.file:
     path: /srv/www/shop
     state: directory
@@ -121,12 +121,12 @@ Module `file` quản lý loại đối tượng trên hệ thống tệp và cá
     mode: "0755"
 ~~~
 
-Với `state: directory`, Ansible tạo thư mục nếu chưa có và điều chỉnh thuộc tính khi cần. Đặt `mode` trong dấu nháy để tránh cách phân tích số bát phân không nhất quán của YAML.
+With `state: directory`, Ansible creates the directory if missing and adjusts attributes as needed. Quote `mode` values to avoid inconsistent YAML octal parsing.
 
-Để tạo hoặc thay đổi symbolic link:
+To create or update a symbolic link:
 
 ~~~yaml
-- name: Chuyển đường dẫn hiện hành sang bản mới
+- name: Switch current path to new release
   ansible.builtin.file:
     src: /srv/www/shop/releases/2026.12.01-01
     dest: /srv/www/shop/current
@@ -134,57 +134,57 @@ Với `state: directory`, Ansible tạo thư mục nếu chưa có và điều c
     follow: false
 ~~~
 
-- `src`: đường dẫn **đích mà symlink sẽ trỏ tới**.
-- `dest` hoặc `path`: **tên của symlink** được tạo/quản lý.
-- `state: link`: yêu cầu đây là liên kết tượng trưng.
-- `follow: false`: không đi theo symlink để thay đổi thuộc tính của đích. Điều này đặc biệt quan trọng khi kết hợp `file` với các tùy chọn thuộc tính.
+- `src`: the **target path the symlink points to**.
+- `dest` or `path`: the **name of the symlink** being created/managed.
+- `state: link`: specifies a symbolic link.
+- `follow: false`: prevents following the symlink to alter the target's attributes. This is especially important when combining `file` with attribute options.
 
-Nếu `src` hoặc `dest` bị đảo, bạn có thể tạo liên kết sai vị trí. Hãy dùng đường dẫn tuyệt đối để dễ kiểm tra. Trên hệ thống POSIX, symlink có thể chứa đường dẫn tương đối; khi đó đường dẫn được hiểu **tương đối với vị trí của symlink**, không phải thư mục chạy playbook.
+Swapping `src` and `dest` creates a link in the wrong place. Use absolute paths so they are easy to inspect. On POSIX systems, a symlink can hold a relative path, which resolves **relative to the symlink's own directory**, not the playbook working directory.
 
-**Không tự ý thêm `force: true`.** Tùy chọn này cho phép tạo symlink dù source chưa tồn tại, hoặc thay thế một tệp thường tại vị trí symlink. Trong mô hình triển khai, tốt hơn là xác minh release mới đã tồn tại và từ chối nếu `current` đang là tệp/thư mục thật cần di chuyển theo kế hoạch riêng. Thay một symlink hiện có sang source khác không mặc nhiên đòi hỏi `force: true`.
+**Do not blindly add `force: true`.** That option lets Ansible create a symlink even when `src` does not exist yet, or replace a regular file at the symlink location. In a deployment workflow, it is safer to verify the new release exists and refuse to proceed if `current` is an actual file or directory needing planned migration. Updating an existing symlink to another target does not require `force: true` by default.
 
 ### 4.2. `ansible.builtin.stat`
 
-`stat` đọc metadata của tệp/thư mục trên máy đích, tương tự lệnh `stat` của Linux:
+`stat` reads metadata for a file or directory on the target host, similar to the Linux `stat` command:
 
 ~~~yaml
-- name: Xác định current đang là gì
+- name: Inspect what current currently is
   ansible.builtin.stat:
     path: /srv/www/shop/current
     follow: false
   register: current_before
 
-- name: Dừng nếu current tồn tại nhưng không phải symlink
+- name: Stop if current exists and is not a symlink
   ansible.builtin.assert:
     that:
       - not current_before.stat.exists or (current_before.stat.islnk | default(false))
-    fail_msg: "current tồn tại dưới dạng khác symbolic link; cần xử lý thủ công."
+    fail_msg: "current exists but is not a symbolic link; manual handling required."
 ~~~
 
-Với `follow: false` (mặc định của `stat`), bạn kiểm tra chính symlink. Nếu `follow: true`, module có thể kiểm tra đối tượng mà liên kết trỏ tới thay vì bản thân liên kết; không thích hợp để ghi nhớ mục tiêu rollback.
+With `follow: false` (the default for `stat`), you inspect the symlink itself. With `follow: true`, the module inspects the target object instead of the link itself, which is unsuitable for recording the rollback target.
 
-Các trường thường dùng:
+Commonly used fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `stat.exists` | Đường dẫn tồn tại theo cách kiểm tra hiện tại |
-| `stat.islnk` | Đối tượng là symbolic link |
-| `stat.isdir` | Đối tượng là thư mục |
-| `stat.isreg` | Đối tượng là file thường |
-| `stat.lnk_source` | Đường dẫn đích của symlink, đã chuẩn hóa |
-| `stat.lnk_target` | Chuỗi target gốc; nếu là đường dẫn tương đối thì vẫn tương đối |
-| `stat.pw_name`, `stat.gr_name` | Chủ sở hữu và nhóm, nếu đọc được |
-| `stat.mode` | Quyền dạng chuỗi bát phân (ví dụ `"0755"` hoặc `"0644"`) |
-| `stat.checksum` | Checksum file nếu module tính được |
+| `stat.exists` | Whether the path exists under the current check mode |
+| `stat.islnk` | Object is a symbolic link |
+| `stat.isdir` | Object is a directory |
+| `stat.isreg` | Object is a regular file |
+| `stat.lnk_source` | Normalized target path of the symlink |
+| `stat.lnk_target` | Raw target string; stays relative if the link is relative |
+| `stat.pw_name`, `stat.gr_name` | Owner and group names, if readable |
+| `stat.mode` | Permissions as an octal string (e.g., `"0755"` or `"0644"`) |
+| `stat.checksum` | File checksum if computed by the module |
 
-Các trường như `islnk`, `checksum` hoặc `lnk_source` có thể **không được trả về** khi path chưa tồn tại hoặc không phù hợp. Khi viết điều kiện, dùng `| default(false)` hoặc kiểm tra `is defined` thay vì luôn giả định mọi khóa đều tồn tại.
+Fields such as `islnk`, `checksum`, or `lnk_source` may be **omitted** when a path does not exist or does not apply. In conditions, use `| default(false)` or `is defined` rather than assuming every key is always present.
 
-### 4.3. `ansible.builtin.copy` và `ansible.builtin.unarchive`
+### 4.3. `ansible.builtin.copy` and `ansible.builtin.unarchive`
 
-Sử dụng `copy` để chuyển file hoặc cây file từ control node sang managed node:
+Use `copy` to transfer a file or file tree from the control node to managed nodes:
 
 ~~~yaml
-- name: Đưa index.html vào release mới
+- name: Copy index.html into new release
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/artifacts/site-2026.12.01-01/index.html"
     dest: /srv/www/shop/releases/2026.12.01-01/index.html
@@ -193,31 +193,31 @@ Sử dụng `copy` để chuyển file hoặc cây file từ control node sang m
     mode: "0644"
 ~~~
 
-Mặc định `src` của `copy` nằm trên **control node**. Nếu cần giải nén artifact như `.tar.gz`, dùng `unarchive` với `remote_src: false` (mặc định) để đẩy tệp từ control node rồi giải nén trên target, hoặc `remote_src: true` khi archive đã nằm sẵn trên managed node. Phải biết cấu trúc archive trước khi giải nén để tránh tạo thêm một tầng thư mục ngoài ý muốn.
+By default, `copy`'s `src` resides on the **control node**. When extracting an archive such as `.tar.gz`, use `unarchive` with `remote_src: false` (default) to push from the control node and extract on the target, or `remote_src: true` if the archive is already on the managed node. Know the archive's internal layout before extracting so you do not create an unwanted extra directory level.
 
 ~~~yaml
-- name: Giải nén bản phát hành vào thư mục đã tạo
+- name: Extract release into created directory
   ansible.builtin.unarchive:
     src: "{{ playbook_dir }}/artifacts/site-2026.12.01-01.tar.gz"
     dest: /srv/www/shop/releases/2026.12.01-01
     remote_src: false
 ~~~
 
-Ví dụ giả định archive chứa `index.html` và `assets/` trực tiếp ở cấp đầu, không thêm thư mục `site/`. Với archive từ nguồn không tin cậy, cần kiểm tra tên đường dẫn, symlink, quyền file và checksum trước khi triển khai; không giải nén tùy tiện dưới tài khoản có quyền cao.
+This example assumes the archive contains `index.html` and `assets/` at the top level rather than wrapped inside a `site/` folder. For archives from untrusted sources, check paths, symlinks, permissions, and checksums before deploying; never extract arbitrarily under high-privilege accounts.
 
-**Không đặt `mode: "0755"` cho mọi tệp trong cây artifact chỉ để “cho chạy được”.** File cần thực thi, file HTML, secret và thư mục có quyền khác nhau. Chế độ quyền của artifact nên được kiểm soát trong quá trình build, hoặc áp dụng tách biệt theo loại tệp.
+**Do not set `mode: "0755"` on every file in an artifact tree just to "make it work".** Executables, HTML files, secrets, and directories require different permissions. Artifact permissions should be controlled during build or applied separately by file type.
 
-## 5. Ví dụ hoàn chỉnh: triển khai website tĩnh theo phiên bản
+## 5. Complete Example: Versioned Static Website Deployment
 
-Ta xây một playbook chạy trên nhóm `webservers`. Giả định:
+Let us build a playbook targeting the `webservers` group. Assumptions:
 
-- Nginx đã cài và cấu hình `root /srv/www/shop/current`, phục vụ HTTP tại `127.0.0.1:8080` trên từng managed node.
-- Ansible SSH được vào từng máy Linux, có thể `become: true` để ghi vào `/srv/www`.
-- Control node có artifact `artifacts/site-2026.12.01-01/index.html`.
-- Artifact là **tệp tĩnh không chứa secret**. Với secret/config riêng cần quyền và cách triển khai chặt hơn.
-- Các bản phát hành đã công bố không được sửa nội dung dưới cùng `release_id`.
+- Nginx is installed and configured with `root /srv/www/shop/current`, serving HTTP on `127.0.0.1:8080` on each managed node.
+- Ansible can SSH into each Linux host and use `become: true` to write to `/srv/www`.
+- The control node holds `artifacts/site-2026.12.01-01/index.html`.
+- The artifact consists of **static files containing no secrets**. Separate configs/secrets need stricter permissions and delivery.
+- Already-published releases must never have their contents modified under the same `release_id`.
 
-### Bước 1 — Tổ chức thư mục ở control node
+### Step 1 — Organize Directory Layout on the Control Node
 
 ~~~text
 ansible-deploy/
@@ -229,17 +229,17 @@ ansible-deploy/
         └── index.html
 ~~~
 
-Nội dung mẫu `artifacts/site-2026.12.01-01/index.html`:
+Sample `artifacts/site-2026.12.01-01/index.html`:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Shop demo</title></head>
 <body><h1>Release 2026.12.01-01</h1></body>
 </html>
 ~~~
 
-Inventory ví dụ, thay địa chỉ bằng máy thử nghiệm thật:
+Example inventory; replace addresses with real test hosts:
 
 ~~~ini
 [webservers]
@@ -247,15 +247,15 @@ web01 ansible_host=192.0.2.10
 web02 ansible_host=192.0.2.11
 ~~~
 
-Các địa chỉ `192.0.2.0/24` được dành cho tài liệu minh họa, không phải máy có thể SSH vào trên Internet.
+The `192.0.2.0/24` addresses are reserved for documentation, not reachable hosts on the Internet.
 
-### Bước 2 — Playbook chuẩn bị, đối chiếu checksum và cập nhật symlink
+### Step 2 — Playbook to Prepare, Verify Checksum, and Update Symlink
 
-Tệp `deploy.yml`:
+File `deploy.yml`:
 
 ~~~yaml
 ---
-- name: Triển khai website tĩnh theo thư mục phiên bản
+- name: Deploy static website using versioned release directories
   hosts: webservers
   become: true
   serial: 1
@@ -267,13 +267,13 @@ Tệp `deploy.yml`:
     artifact_file: "{{ playbook_dir }}/artifacts/site-{{ release_id }}/index.html"
 
   tasks:
-    - name: Kiểm tra release_id không chứa đường dẫn nguy hiểm
+    - name: Validate release_id has no unsafe path characters
       ansible.builtin.assert:
         that:
           - release_id is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
-        fail_msg: "release_id chỉ được gồm chữ, số, dấu chấm, gạch dưới và gạch nối."
+        fail_msg: "release_id may contain only letters, digits, dots, underscores, and hyphens."
 
-    - name: Kiểm tra artifact nguồn trên control node
+    - name: Inspect source artifact on control node
       ansible.builtin.stat:
         path: "{{ artifact_file }}"
         checksum_algorithm: sha256
@@ -281,21 +281,21 @@ Tệp `deploy.yml`:
       become: false
       register: local_artifact
 
-    - name: Đảm bảo artifact nguồn tồn tại và là file thường
+    - name: Ensure source artifact exists and is a regular file
       ansible.builtin.assert:
         that:
           - local_artifact.stat.exists
           - local_artifact.stat.isreg | default(false)
-        fail_msg: "Không tìm thấy file artifact hợp lệ trên control node."
+        fail_msg: "Valid artifact file not found on control node."
 
-    - name: Kiểm tra artifact đã tồn tại trên managed node
+    - name: Check if artifact already exists on managed node
       ansible.builtin.stat:
         path: "{{ release_dir }}/index.html"
         checksum_algorithm: sha256
         follow: false
       register: remote_artifact
 
-    - name: Không cho tái sử dụng release_id với nội dung khác
+    - name: Prevent reusing release_id with different content
       ansible.builtin.assert:
         that:
           - >
@@ -304,9 +304,9 @@ Tệp `deploy.yml`:
               (remote_artifact.stat.isreg | default(false)) and
               (remote_artifact.stat.checksum == local_artifact.stat.checksum)
             )
-        fail_msg: "Release ID đã tồn tại nhưng checksum khác; cần tạo release_id mới."
+        fail_msg: "Release ID already exists with a different checksum; create a new release_id."
 
-    - name: Tạo các thư mục chứa bản phát hành
+    - name: Create release directories
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
@@ -318,7 +318,7 @@ Tệp `deploy.yml`:
         - "{{ app_root }}/releases"
         - "{{ release_dir }}"
 
-    - name: Đưa artifact vào thư mục release
+    - name: Copy artifact into release directory
       ansible.builtin.copy:
         src: "{{ artifact_file }}"
         dest: "{{ release_dir }}/index.html"
@@ -326,34 +326,34 @@ Tệp `deploy.yml`:
         group: root
         mode: "0644"
 
-    - name: Xác minh artifact sau khi copy
+    - name: Verify artifact after copying
       ansible.builtin.stat:
         path: "{{ release_dir }}/index.html"
         checksum_algorithm: sha256
       register: staged_artifact
 
-    - name: Xác nhận checksum trùng file nguồn
+    - name: Confirm checksum matches source file
       ansible.builtin.assert:
         that:
           - staged_artifact.stat.isreg | default(false)
           - staged_artifact.stat.checksum == local_artifact.stat.checksum
-        fail_msg: "Artifact trên managed node không đúng checksum."
+        fail_msg: "Artifact on managed node has an incorrect checksum."
 
-    - name: Ghi lại trạng thái current trước cutover
+    - name: Record current state before cutover
       ansible.builtin.stat:
         path: "{{ app_root }}/current"
         follow: false
       register: current_before
 
-    - name: Chặn thay thế nhầm file hoặc thư mục thật
+    - name: Prevent accidentally overwriting a real file or directory
       ansible.builtin.assert:
         that:
           - >
             not current_before.stat.exists or
             (current_before.stat.islnk | default(false))
-        fail_msg: "current đã tồn tại nhưng không phải symlink."
+        fail_msg: "current already exists and is not a symlink."
 
-    - name: Cập nhật current sau khi release đã sẵn sàng
+    - name: Update current after release is ready
       ansible.builtin.file:
         src: "{{ release_dir }}"
         dest: "{{ app_root }}/current"
@@ -361,7 +361,7 @@ Tệp `deploy.yml`:
         follow: false
       register: current_switch
 
-    - name: Thông báo kết quả cutover
+    - name: Display cutover summary
       ansible.builtin.debug:
         msg:
           - "Release: {{ release_id }}"
@@ -369,35 +369,35 @@ Tệp `deploy.yml`:
           - "Previous: {{ current_before.stat.lnk_source | default('none') }}"
 ~~~
 
-**Điều quan trọng trong playbook:**
+**Important points in the playbook:**
 
-1. `release_id` được kiểm tra bằng biểu thức chính quy, ngăn dấu slash và các chuỗi path traversal. Trong triển khai thực tế, còn nên buộc nó khớp với mã artifact do pipeline cung cấp.
-2. `stat` trên **localhost** lấy SHA-256 của artifact nguồn. `become: false` tránh cố nâng quyền trên control node chỉ để đọc file build.
-3. `stat` trên managed node lấy SHA-256 nếu file đã tồn tại; nếu checksum khác, playbook dừng trước khi thay đổi `current`. Điều này thể hiện nguyên tắc **release ID bất biến**.
-4. `file state: directory` tạo đầy đủ `app_root`, `releases` và bản phát hành. Chủ sở hữu root giúp ngăn tiến trình web bình thường tự ý sửa nội dung đã phát hành.
-5. `copy` đặt file mới với quyền `0644`; Nginx có thể đọc file tĩnh qua các thư mục `0755`. Đây là lựa chọn cho **nội dung công khai**, không dành cho token hoặc private key.
-6. Sau khi copy, playbook kiểm tra lại checksum trên managed node. Chỉ khi khớp mới ghi nhận và chuyển `current`.
-7. `stat follow: false` kiểm tra `current` có đúng là symlink hay không, tránh thay thế nhầm một thư mục thật.
-8. `serial: 1` giúp xử lý từng máy trong nhóm `webservers`; mỗi máy vẫn có symlink và trạng thái triển khai riêng.
+1. `release_id` is checked with a regular expression to block slashes and path traversal strings. In real deployments, also enforce that it matches the build ID supplied by the pipeline.
+2. `stat` on **localhost** computes the SHA-256 of the source artifact. `become: false` avoids unnecessarily escalating privileges on the control node just to read build files.
+3. `stat` on the managed node computes SHA-256 if the file already exists; if the checksum differs, the playbook stops before altering `current`. This enforces **release ID immutability**.
+4. `file` with `state: directory` ensures `app_root`, `releases`, and the release directory exist. Root ownership prevents normal web processes from modifying published content.
+5. `copy` places the file with mode `0644`; Nginx can read static files through `0755` directories. This is appropriate for **public content**, not tokens or private keys.
+6. After copying, the playbook re-verifies the checksum on the managed node. Only if it matches does it record state and switch `current`.
+7. `stat` with `follow: false` verifies `current` is indeed a symlink so a real directory is never replaced by mistake.
+8. `serial: 1` processes each host in `webservers` one by one; each host maintains its own symlink and deployment state.
 
-**Giới hạn của ví dụ:** Playbook minh họa chỉ chuyển link sau khi staged artifact đạt checksum, chưa tự thực hiện smoke test và rollback ngay trong cùng playbook. Ở production, nên thêm kiểm tra sức khỏe trước và sau cutover, quản lý khóa chạy song song và triển khai tuần tự phù hợp với hệ thống cân bằng tải.
+**Example limitations:** This illustrative playbook only switches the link after the staged artifact passes its checksum; it does not yet run smoke tests or automatic rollback within the same playbook. In production, add pre- and post-cutover health checks, concurrency locking, and phased rollouts aligned with your load balancer.
 
-### Bước 3 — Chạy kiểm tra và triển khai
+### Step 3 — Check and Deploy
 
 ~~~bash
-# Kiểm tra playbook hợp lệ về mặt cấu trúc
+# Validate playbook structure
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 
-# Dự đoán thay đổi, xem phần diff được hỗ trợ
+# Preview changes and supported diffs
 ansible-playbook -i inventory.ini deploy.yml --check --diff
 
-# Triển khai lên các managed node
+# Deploy to managed nodes
 ansible-playbook -i inventory.ini deploy.yml
 ~~~
 
-**Chú ý về `--check`:** check mode không thực sự tạo thư mục hoặc copy artifact. Nếu thư mục release chưa tồn tại, các task tiếp theo phụ thuộc vào nó có thể không kiểm tra được đầy đủ hoặc bị dừng do source của symlink chưa có. Đây là giới hạn của mô phỏng, không tự chứng minh playbook triển khai thật sai. Nên thử trên một máy staging có môi trường đúng trước khi phát hành.
+**Note on `--check`:** check mode does not actually create directories or copy artifacts. If the release directory does not yet exist, subsequent tasks that depend on it may not verify completely or may fail because the symlink target does not exist yet. This is a simulation limitation, not proof that the real deployment playbook is wrong. Always test on a staging machine with a realistic environment before releasing.
 
-Sau khi chạy thật, kiểm tra trên một managed node:
+After a real run, verify on a managed node:
 
 ~~~bash
 ls -ld /srv/www/shop /srv/www/shop/releases /srv/www/shop/current
@@ -406,29 +406,29 @@ ls -l /srv/www/shop/releases/2026.12.01-01/index.html
 curl --fail http://127.0.0.1:8080/
 ~~~
 
-Kết quả mong muốn là `current` trỏ tới `/srv/www/shop/releases/2026.12.01-01`, file `index.html` tồn tại, và HTTP trả nội dung ứng với bản phát hành mới. `curl` kiểm tra dịch vụ đã cấu hình; nếu Nginx chưa chạy hoặc chưa có server block, HTTP có thể không thành công dù bước quản lý đường dẫn đã đúng.
+The expected result is `current` pointing to `/srv/www/shop/releases/2026.12.01-01`, `index.html` existing, and HTTP returning the new release's content. `curl` checks the configured service; if Nginx is not running or lacks a server block, HTTP may fail even though path management succeeded.
 
-## 6. Hiểu quyền thư mục và quyền tệp trên Linux
+## 6. Understanding Directory and File Permissions on Linux
 
-Quyền trên Linux được mô tả bởi ba nhóm **user (u)**, **group (g)** và **others (o)**. Mỗi nhóm có ba bit: đọc `r=4`, ghi `w=2`, thực thi/traverse `x=1`.
+Linux permissions are defined across three groups: **user (u)**, **group (g)**, and **others (o)**. Each group has three bits: read `r=4`, write `w=2`, execute/traverse `x=1`.
 
-| Mode | File thường | Thư mục |
+| Mode | Regular File | Directory |
 |---|---|---|
-| `"0644"` | Chủ sở hữu đọc/ghi; nhóm và others chỉ đọc | Thường **không phù hợp**: không có quyền traverse |
-| `"0755"` | Chủ sở hữu đọc/ghi/chạy; nhóm và others đọc/chạy | Chủ sở hữu quản lý nội dung; nhóm/others được liệt kê và traverse |
-| `"0750"` | Chủ sở hữu đọc/ghi/chạy; nhóm đọc/chạy; others không có quyền | Chỉ owner và group truy cập/traverse |
-| `"0700"` | Chỉ owner đọc/ghi/chạy | Chỉ owner đọc/ghi/traverse |
-| `"0640"` | Chủ sở hữu đọc/ghi; nhóm đọc; others không có quyền | Không phù hợp làm quyền thư mục |
-| `"0600"` | Chỉ owner đọc/ghi | Không phù hợp làm quyền thư mục |
+| `"0644"` | Owner read/write; group and others read-only | Usually **unsuitable**: lacks traverse permission |
+| `"0755"` | Owner read/write/execute; group and others read/execute | Owner manages contents; group/others can list and traverse |
+| `"0750"` | Owner read/write/execute; group read/execute; others none | Only owner and group can access/traverse |
+| `"0700"` | Owner read/write/execute only | Only owner can read/write/traverse |
+| `"0640"` | Owner read/write; group read-only; others none | Unsuitable as directory permissions |
+| `"0600"` | Owner read/write only | Unsuitable as directory permissions |
 
-**Điểm dễ nhầm:** Trên **thư mục**, `x` nghĩa là có thể đi qua/truy cập các entry theo tên; `r` là khả năng đọc danh sách tên. Không có `x`, tiến trình thường không mở được file nằm sâu bên trong ngay cả khi file đó cho phép đọc.
+**Common confusion:** On a **directory**, `x` means being able to traverse/access entries by name; `r` grants permission to list entry names. Without `x`, a process generally cannot open a file inside even if the file itself grants read permission.
 
-Để Nginx đọc `/srv/www/shop/current/index.html`, tài khoản Nginx cần quyền traverse trên **tất cả thư mục cha** và quyền đọc `index.html`. Với nội dung website tĩnh công khai, thư mục `0755` và file `0644` là cấu hình phổ biến; với cấu hình riêng tư nên dùng nhóm dịch vụ và quyền hẹp hơn.
+For Nginx to read `/srv/www/shop/current/index.html`, the Nginx user needs traverse permission on **all parent directories** and read permission on `index.html`. For public static site content, `0755` directories and `0644` files are typical; for private configurations, use a service group and narrower permissions.
 
-### Các trường `owner`, `group`, `mode`
+### `owner`, `group`, and `mode` Fields
 
 ~~~yaml
-- name: Tạo thư mục cấu hình chỉ cho root và group của ứng dụng
+- name: Create config directory accessible only to root and app group
   ansible.builtin.file:
     path: /etc/example-app
     state: directory
@@ -436,7 +436,7 @@ Quyền trên Linux được mô tả bởi ba nhóm **user (u)**, **group (g)**
     group: appsvc
     mode: "0750"
 
-- name: Triển khai file cấu hình không chứa secret công khai
+- name: Deploy config file without public secrets
   ansible.builtin.template:
     src: app.ini.j2
     dest: /etc/example-app/app.ini
@@ -446,15 +446,15 @@ Quyền trên Linux được mô tả bởi ba nhóm **user (u)**, **group (g)**
     backup: false
 ~~~
 
-Ví dụ giả định group `appsvc` đã tồn tại và process của ứng dụng là thành viên nhóm đó. Trong production, group cần được tạo ở bước chuẩn bị tương ứng bằng `ansible.builtin.group` hoặc cơ chế quản lý tài khoản khác.
+This snippet assumes the `appsvc` group already exists and the application process is a member of that group. In production, create the group in the corresponding preparation step using `ansible.builtin.group` or another account management mechanism.
 
-Các lựa chọn quyền phải phù hợp với **tài khoản chạy ứng dụng**, không phải chỉ tài khoản SSH của Ansible. `become: true` cho phép Ansible tạo/điều chỉnh file như root; nó không có nghĩa dịch vụ chạy bằng root.
+Permission choices must match the **account running the application**, not just Ansible's SSH account. `become: true` lets Ansible create/adjust files as root; it does not mean the service runs as root.
 
-### Tránh quyền quá rộng
+### Avoiding Overly Broad Permissions
 
-Không dùng `0777` cho release, `0666` cho config hoặc chuyển toàn bộ mã nguồn sang owner của tiến trình web chỉ để sửa lỗi `Permission denied`. Điều đó có thể cho phép tiến trình bị xâm nhập sửa mã được thực thi ở lần chạy sau.
+Do not use `0777` on releases, `0666` on configs, or assign ownership of all source code to the web process user merely to work around `Permission denied`. Doing so can let a compromised process tamper with code executed on future runs.
 
-Tách quyền như sau:
+Separate permissions like this:
 
 ~~~text
 /srv/www/shop/
@@ -465,13 +465,13 @@ Tách quyền như sau:
     └── uploads/      appsvc:appsvc 0750
 ~~~
 
-Nếu website tĩnh yêu cầu cho HTTP server đọc file tải lên, hãy cấu hình account/group và quyền tương ứng; `0750` chỉ hoạt động khi tiến trình đọc thuộc nhóm `appsvc`. Không mặc định tất cả ứng dụng đều cần ghi vào `shared/uploads`.
+If a static website needs the HTTP server to read uploaded files, configure the account/group and permissions accordingly; `0750` only works if the reading process belongs to `appsvc`. Do not assume every application needs write access to `shared/uploads`.
 
-## 7. Quyền của symbolic link không giống quyền file đích
+## 7. Symbolic Link Permissions Differ from Target File Permissions
 
-Trên nhiều hệ thống Linux, symlink thường hiển thị kiểu `lrwxrwxrwx`. Những bit này thường **không quyết định** một tiến trình có đọc được file đích hay không; quyền truy cập thực tế được kiểm tra trên các thư mục cha và đối tượng mà liên kết trỏ tới.
+On many Linux systems, symlinks display permissions like `lrwxrwxrwx`. Those bits generally **do not determine** whether a process can read the target file; actual access is checked against the parent directories and the target object itself.
 
-Ví dụ:
+For example:
 
 ~~~text
 lrwxrwxrwx ... current -> /srv/www/shop/releases/2026.12.01-01
@@ -479,66 +479,66 @@ drwxr-xr-x ... /srv/www/shop/releases/2026.12.01-01
 -rw-r--r-- ... /srv/www/shop/releases/2026.12.01-01/index.html
 ~~~
 
-Dù link hiện `777`, người dùng không tự nhiên có quyền sửa `index.html` nếu file thuộc root và không cho người đó ghi. Đặt `mode: "0755"` lên symlink cũng không phải cách bảo vệ thư mục release; tùy hệ thống và `follow`, thao tác mode có thể tác động **đích của link** hoặc không được hỗ trợ.
+Even though the link shows `777`, users do not automatically gain write access to `index.html` if it is owned by root without write permissions for them. Setting `mode: "0755"` on a symlink is also not how you protect a release directory; depending on the OS and `follow`, changing mode may affect the **link target** or be unsupported.
 
-Vì vậy:
+Therefore:
 
-- Quản lý quyền **trực tiếp trên thư mục/tệp thực** bằng `file`, `copy`, `template`.
-- Dùng `follow: false` khi muốn thao tác với **bản thân symlink** hoặc kiểm tra nó bằng `stat`.
-- Không tạo bản phát hành là thư mục writable bởi tiến trình ứng dụng, trừ khi thật sự cần và đã kiểm soát.
-- Đảm bảo người có quyền thay `current` được giới hạn, vì quyền cập nhật link có thể chuyển dịch vụ sang một cây file khác.
+- Manage permissions **directly on actual directories/files** with `file`, `copy`, and `template`.
+- Use `follow: false` when acting on **the symlink itself** or inspecting it with `stat`.
+- Do not make release directories writable by the application process unless genuinely required and tightly controlled.
+- Restrict who has permission to change `current`, since updating the link redirects the service to a different file tree.
 
-### Vì sao không đặt `force: true` vô điều kiện?
+### Why Not Set `force: true` Unconditionally?
 
-Giả sử hệ thống cũ đang có:
+Suppose a legacy system already has:
 
 ~~~text
-/srv/www/shop/current/  (thư mục thật đang chứa dữ liệu)
+/srv/www/shop/current/  (an actual directory containing live data)
 ~~~
 
-Nếu automation không kiểm tra loại đối tượng, nó có thể gây hành vi ngoài dự kiến khi cố thay `current`. Playbook ví dụ **từ chối** nếu `current` tồn tại mà không phải symlink. Khi cần di chuyển hệ thống cũ, thực hiện migration: sao lưu dữ liệu, đưa thư mục cũ vào một release hợp lệ, xác nhận tính toàn vẹn rồi mới lập link.
+If automation does not check object types, attempting to replace `current` can behave unexpectedly. The example playbook **refuses** if `current` exists and is not a symlink. When migrating legacy systems, perform a deliberate migration: back up data, move the old directory into a valid release, verify integrity, and then establish the symlink.
 
-## 8. Chọn và kiểm soát mã bản phát hành
+## 8. Choosing and Controlling Release Identifiers
 
-Một `release_id` tốt cần **duy nhất, có thể tra cứu và không đổi ý nghĩa sau khi phát hành**.
+A good `release_id` should be **unique, traceable, and immutable in meaning once published**.
 
-Ví dụ:
+Examples:
 
-- `2026.12.01-01`: ngày và thứ tự build.
-- `v2.4.1-3f92c1a`: version tag cùng đoạn commit hash.
-- `build-1842`: số build trong pipeline.
+- `2026.12.01-01`: date and build sequence.
+- `v2.4.1-3f92c1a`: version tag plus short commit hash.
+- `build-1842`: pipeline build number.
 
-Không nên dùng `latest`, `new`, tên branch hoặc timestamp được tạo ngẫu nhiên trên **từng host** nếu mục tiêu là cùng một artifact cho cả nhóm. Với nhiều máy, CI nên chốt một release ID và một artifact duy nhất trước khi chạy.
+Avoid `latest`, branch names, or timestamps generated independently on **each host** when the goal is deploying the identical artifact across a fleet. For multiple hosts, CI should lock a single release ID and single artifact before running.
 
-### Vì sao checksum quan trọng?
+### Why Do Checksums Matter?
 
-Một bản phát hành không nên thay đổi nội dung sau khi đã được công bố:
+A release must not change content after being published:
 
 ~~~text
 releases/v2.4.1/index.html  SHA-256 = AAA...
-releases/v2.4.1/index.html  SHA-256 = BBB...  # Khác nội dung!
+releases/v2.4.1/index.html  SHA-256 = BBB...  # Different content!
 ~~~
 
-Nếu mã `v2.4.1` dùng cho hai file khác nhau, log và rollback không còn xác định rõ ứng dụng đang chạy mã nào. Playbook ở mục 5 dùng `ansible.builtin.stat` để chặn trường hợp này đối với file `index.html`.
+If `v2.4.1` is reused for two different files, logs and rollbacks can no longer tell which code the application is actually running. The playbook in Section 5 uses `ansible.builtin.stat` to block that scenario for `index.html`.
 
-Với **artifact nhiều file**, checksum chỉ một file không đủ. Cần kiểm tra **archive SHA-256**, manifest của build, chữ ký artifact hoặc checksum của toàn bộ nội dung đã giải nén trước khi đánh dấu release sẵn sàng. Tránh coi `release_id` là bằng chứng về toàn vẹn nếu pipeline không thực thi ràng buộc đó.
+For **multi-file artifacts**, a single-file checksum is insufficient. Verify the **archive SHA-256**, build manifest, artifact signature, or checksums of all extracted contents before marking a release ready. Do not treat `release_id` as proof of integrity unless the pipeline enforces that invariant.
 
-### Không tạo release ID từ đường dẫn người dùng nhập tự do
+### Never Build Release IDs from Unvalidated User Input
 
-Đoạn YAML thiếu xác thực sau đây có thể nguy hiểm nếu `release_id` là `../../other-app`:
+Unvalidated interpolation like the following is dangerous if `release_id` is `../../other-app`:
 
 ~~~yaml
-# KHÔNG NÊN dùng nếu release_id chưa được kiểm soát
+# DO NOT USE if release_id is unvalidated
 release_dir: "/srv/www/shop/releases/{{ release_id }}"
 ~~~
 
-Hãy giới hạn ký tự ngay đầu playbook, hoặc tốt hơn nhận ID từ artifact/build đã được duyệt. Đặc biệt trước các task `state: absent`, phải kiểm tra đường dẫn đích được tính toán nằm dưới gốc release hợp lệ.
+Restrict allowed characters at the very start of the playbook, or better yet, accept IDs from approved artifacts/builds. Especially before `state: absent` tasks, verify that the computed target path lies strictly under the valid releases root.
 
-## 9. Thư mục `shared/`: tách dữ liệu sống khỏi mã phát hành
+## 9. The `shared/` Directory: Separating Mutable Data from Release Code
 
-Ứng dụng thường cần dữ liệu thay đổi sau khi triển khai như upload, cache, session hay file do người dùng tạo. Nếu đặt chúng trong `releases/<id>/` thì khi chuyển `current`, dữ liệu có thể “biến mất” khỏi đường dẫn ứng dụng nhìn thấy hoặc bị xóa khi dọn release cũ.
+Applications often require data that changes after deployment, such as uploads, caches, sessions, or user-generated files. Placing them inside `releases/<id>/` causes data to "disappear" from the path the app reads upon switching `current`, or get deleted when old releases are pruned.
 
-Tách chúng ra:
+Separate them:
 
 ~~~text
 /srv/apps/catalog/
@@ -551,10 +551,10 @@ Tách chúng ra:
 └── current -> /srv/apps/catalog/releases/v2.4.0
 ~~~
 
-Tùy kiến trúc, có thể để ứng dụng đọc `/srv/apps/catalog/shared/uploads` trực tiếp qua biến cấu hình hoặc tạo symlink **bên trong mỗi release** tới nơi chia sẻ:
+Depending on architecture, configure the app to read `/srv/apps/catalog/shared/uploads` directly via config variables, or create a symlink **inside each release** pointing to the shared path:
 
 ~~~yaml
-- name: Tạo shared/uploads cho ứng dụng
+- name: Create shared/uploads for application
   ansible.builtin.file:
     path: /srv/apps/catalog/shared/uploads
     state: directory
@@ -562,7 +562,7 @@ Tùy kiến trúc, có thể để ứng dụng đọc `/srv/apps/catalog/shared
     group: appsvc
     mode: "0750"
 
-- name: Liên kết uploads trong một release đã chuẩn bị
+- name: Link uploads inside a staged release
   ansible.builtin.file:
     src: /srv/apps/catalog/shared/uploads
     dest: /srv/apps/catalog/releases/v2.4.0/uploads
@@ -570,29 +570,29 @@ Tùy kiến trúc, có thể để ứng dụng đọc `/srv/apps/catalog/shared
     follow: false
 ~~~
 
-Ở đây giả định user/group `appsvc` tồn tại và thư mục `uploads` trong release chưa bị chiếm bởi file/thư mục khác. Nếu artifact đã đóng gói thư mục `uploads` thật, cần điều chỉnh build hoặc migration để không xung đột symlink.
+This assumes the `appsvc` user/group exists and the `uploads` path inside the release is not already occupied by a real file or directory. If the artifact bundles a real `uploads` folder, adjust the build or migration so it does not collide with the symlink.
 
-**Không đặt secret mặc định trong thư mục `shared` với quyền rộng.** Config chứa token, key hoặc mật khẩu cần owner/group/mode cụ thể, có thể được nạp từ Ansible Vault hoặc secret manager phù hợp; dùng `no_log: true`, `diff: false` trên task tiêu thụ secret và kiểm soát dữ liệu ở đích.
+**Do not place secrets in `shared` with broad permissions by default.** Config files holding tokens, keys, or passwords need strict `owner`/`group`/`mode`, sourced from Ansible Vault or an appropriate secret manager; apply `no_log: true` and `diff: false` on tasks handling secrets, and control data at rest on the target.
 
-## 10. Rollback bằng cách chuyển `current`
+## 10. Rolling Back by Switching `current`
 
-Với mô hình thư mục phiên bản, rollback không nhất thiết phải copy lại toàn bộ artifact. Nếu release cũ còn nguyên vẹn, có thể trỏ lại `current`:
+With versioned release directories, rolling back does not necessarily mean re-copying the entire artifact. If the previous release remains intact, you can point `current` back to it:
 
 ~~~text
-Trước khi rollback:
+Before rollback:
 current -> releases/v2.4.1
 
-Sau khi rollback:
+After rollback:
 current -> releases/v2.4.0
 ~~~
 
-### Ví dụ playbook rollback có xác thực
+### Example Validated Rollback Playbook
 
-Tệp `rollback.yml` dưới đây giả định bản cũ đã được lưu trên máy:
+The following `rollback.yml` assumes the old release is still present on the host:
 
 ~~~yaml
 ---
-- name: Quay lại bản phát hành trước
+- name: Revert to previous release
   hosts: webservers
   become: true
   serial: 1
@@ -603,35 +603,35 @@ Tệp `rollback.yml` dưới đây giả định bản cũ đã được lưu tr
     rollback_dir: "{{ app_root }}/releases/{{ rollback_id }}"
 
   tasks:
-    - name: Kiểm tra mã rollback hợp lệ
+    - name: Validate rollback ID format
       ansible.builtin.assert:
         that:
           - rollback_id is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 
-    - name: Kiểm tra thư mục release muốn phục hồi
+    - name: Check target rollback release directory
       ansible.builtin.stat:
         path: "{{ rollback_dir }}"
         follow: false
       register: rollback_release
 
-    - name: Chỉ rollback về thư mục đã có
+    - name: Roll back only to an existing directory
       ansible.builtin.assert:
         that:
           - rollback_release.stat.isdir | default(false)
-        fail_msg: "Không tìm thấy release để rollback."
+        fail_msg: "Release to roll back to was not found."
 
-    - name: Kiểm tra artifact trong release cũ
+    - name: Check artifact inside old release
       ansible.builtin.stat:
         path: "{{ rollback_dir }}/index.html"
       register: rollback_artifact
 
-    - name: Chỉ rollback về release có artifact cần thiết
+    - name: Roll back only to a release with required artifact
       ansible.builtin.assert:
         that:
           - rollback_artifact.stat.isreg | default(false)
-        fail_msg: "Release cũ thiếu index.html."
+        fail_msg: "Old release is missing index.html."
 
-    - name: Đổi current về release trước
+    - name: Switch current back to previous release
       ansible.builtin.file:
         src: "{{ rollback_dir }}"
         dest: "{{ app_root }}/current"
@@ -639,44 +639,44 @@ Tệp `rollback.yml` dưới đây giả định bản cũ đã được lưu tr
         follow: false
 ~~~
 
-Ví dụ chạy:
+Example invocation:
 
 ~~~bash
 ansible-playbook -i inventory.ini rollback.yml \
   -e rollback_id=2026.11.28-01
 ~~~
 
-Nếu một lần triển khai trước đó lưu `current_before.stat.lnk_source`, hãy dùng đường dẫn đó làm gợi ý rollback sau khi **xác minh nó thực sự nằm trong tập release được quản lý và còn nguyên vẹn**. Không tự động trỏ đến bất kỳ đường dẫn nào chỉ vì nó được đọc từ symlink cũ: người khác có thể đã thay đổi symlink ngoài Ansible.
+If an earlier deployment recorded `current_before.stat.lnk_source`, use that path as a rollback hint only after **verifying it actually resides within the managed releases tree and remains intact**. Never blindly point to an arbitrary path simply because it was read from the old symlink: someone may have modified the symlink outside Ansible.
 
-### Rollback nhanh có đủ chưa?
+### Is a Quick Symlink Rollback Enough?
 
-Rollback đường dẫn chỉ khôi phục **nội dung được truy cập thông qua link**. Nó không tự:
+Rolling back a path restores only **content accessed through that link**. It does not automatically:
 
-- Khôi phục database schema hoặc dữ liệu bị migration của phiên bản mới sửa.
-- Hoàn tác những tác dụng phụ từ job nền hoặc message queue.
-- Khởi động lại tiến trình đang giữ code cũ/mới trong bộ nhớ.
-- Quay lại phiên bản container/image hoặc cấu hình bên ngoài thư mục release.
-- Đảm bảo yêu cầu người dùng đang xử lý dở sẽ không bị ảnh hưởng.
+- Revert database schemas or data modified by the new version's migrations.
+- Undo side effects from background jobs or message queues.
+- Restart long-running processes holding old/new code in memory.
+- Revert container images or external configs outside the release directory.
+- Guarantee in-flight user requests remain unaffected.
 
-Với ứng dụng động, hãy thiết kế tương thích lùi cho migration và cơ chế healthcheck; có thể cần điều phối load balancer, restart systemd service hoặc rolling deployment. Với website tĩnh, xác minh HTTP và asset URL sau khi đổi link vẫn cần thiết.
+For dynamic applications, design backward-compatible migrations and health checks; you may also need load balancer coordination, systemd service restarts, or rolling deployments. For static websites, HTTP and asset URL verification after switching links remains essential.
 
-## 11. Tính nguyên tử và thời điểm công bố bản mới
+## 11. Atomicity and When a New Release Becomes Visible
 
-Thay `current` thường nhanh hơn thay toàn bộ nội dung ứng dụng. Trên filesystem POSIX hỗ trợ thao tác đổi tên nguyên tử và khi module sử dụng thao tác an toàn, việc thay liên kết có thể hạn chế thời điểm nhìn thấy trạng thái trung gian. `ansible.builtin.file` mặc định ưu tiên các thao tác atomic và có tùy chọn `unsafe_writes` trong trường hợp filesystem không hỗ trợ.
+Switching `current` is usually much faster than replacing an entire application directory. On POSIX filesystems supporting atomic renames and when modules perform safe updates, switching links minimizes windows where intermediate states are visible. `ansible.builtin.file` defaults to atomic operations and provides `unsafe_writes` for filesystems that do not support them.
 
-Tuy nhiên, **không hứa rằng mọi thao tác chuyển link luôn nguyên tử trong mọi môi trường**:
+However, **do not promise that every link switch is atomic in every environment**:
 
-- Một mount đặc biệt, NFS, bind mount hoặc container filesystem có thể xử lý thao tác file khác với local filesystem.
-- `unsafe_writes: true` cho phép fallback không an toàn khi atomic thất bại; điều đó làm tăng rủi ro race condition. Không bật nó mặc định.
-- Chuyển từng máy bằng `serial: 1` không tạo chuyển đổi đồng thời trên cả cụm.
-- Một request hoặc tiến trình có thể đã mở file trước cutover; nó vẫn có thể sử dụng nội dung cũ cho đến khi đóng file.
-- Web server có cache hoặc ứng dụng chạy lâu có thể không nạp lại code chỉ vì symlink đã đổi.
+- Special mounts, NFS, bind mounts, or container filesystems may handle file operations differently from local filesystems.
+- `unsafe_writes: true` enables an unsafe fallback when atomic updates fail, increasing race condition risks. Do not enable it by default.
+- Updating one host at a time with `serial: 1` does not switch the entire cluster simultaneously.
+- A request or process may have opened a file before cutover and continue reading old contents until it closes the descriptor.
+- Web servers with caches or long-lived runtimes may not reload code solely because a symlink changed.
 
-Nếu cần đảm bảo mức độ gián đoạn thấp, phối hợp staging, healthcheck, connection draining, restart/reload phù hợp và cơ chế duy trì backward compatibility trong một khoảng thời gian.
+To minimize disruption, coordinate staging, health checks, connection draining, appropriate restarts/reloads, and temporary backward compatibility.
 
-## 12. Triển khai nhiều máy và trạng thái nhất quán
+## 12. Multi-Host Deployment and State Consistency
 
-Ansible áp dụng trạng thái mong muốn lên từng managed node. Giả sử có ba máy:
+Ansible applies desired state to each managed node. Suppose there are three servers:
 
 ~~~text
 web01  current -> releases/v2.4.1
@@ -684,102 +684,102 @@ web02  current -> releases/v2.4.0
 web03  current -> releases/v2.4.0
 ~~~
 
-Nếu playbook có `serial: 1`, sự khác biệt tạm thời này có thể là **trạng thái chủ động** trong một rolling deployment. Nhưng nếu pipeline dừng giữa chừng, cụm có thể giữ nhiều phiên bản cho đến khi bạn hoàn tất hoặc rollback.
+If the playbook uses `serial: 1`, this temporary divergence may be an **intentional state** mid-rolling deployment. However, if a pipeline halts midway, the cluster can stay split across versions until you complete or roll back.
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. Dựng artifact bất biến, ghi `release_id` và checksum một lần ở CI.
-2. Triển khai bản mới lên nhóm staging và kiểm tra ứng dụng.
-3. Trước khi chuyển production, kiểm tra môi trường đích, điều kiện tương thích và tài nguyên.
-4. Đưa release đến từng máy hoặc nhóm nhỏ; kiểm tra sức khỏe sau mỗi đợt.
-5. Chỉ tiếp tục với các máy còn lại khi đợt trước đạt yêu cầu.
-6. Ghi nhận mapping `host -> release_id` để xử lý khi cần rollback.
+1. Build an immutable artifact, recording `release_id` and checksum once in CI.
+2. Deploy the new version to staging and verify the application.
+3. Before touching production, check target environments, compatibility conditions, and capacity.
+4. Roll out the release to individual hosts or small batches; verify health after each batch.
+5. Proceed to remaining hosts only when the prior batch meets criteria.
+6. Record the `host -> release_id` mapping to handle rollbacks if needed.
 
-Nếu dùng nhiều region, autoscaling hoặc load balancer, vòng đời release cần phối hợp thêm routing và cơ chế phát hiện phiên bản. `current` là symlink **trên từng máy**, không phải công tắc toàn cụm.
+Across multiple regions, autoscaling groups, or load balancers, release lifecycles must also coordinate routing and version discovery. `current` is a **per-host** symlink, not a cluster-wide switch.
 
-## 13. Dọn các bản phát hành cũ an toàn
+## 13. Safely Pruning Old Releases
 
-Giữ nhiều release giúp rollback nhanh, nhưng số bản tăng mãi sẽ chiếm dung lượng. Tuy nhiên, xóa nhầm release mà `current` đang trỏ đến sẽ tạo symlink hỏng và làm dịch vụ lỗi.
+Keeping past releases enables fast rollback, but unbounded growth consumes disk space. Conversely, deleting the release that `current` points to breaks the symlink and takes down the service.
 
-### Bước khảo sát chỉ đọc
+### Read-Only Inspection Step
 
 ~~~yaml
-- name: Liệt kê các thư mục release trên máy
+- name: List release directories on host
   ansible.builtin.find:
     paths: /srv/www/shop/releases
     file_type: directory
     recurse: false
   register: release_directories
 
-- name: Xem các đường dẫn phát hành đã tìm thấy
+- name: Display discovered release paths
   ansible.builtin.debug:
     msg: "{{ release_directories.files | map(attribute='path') | list }}"
 ~~~
 
-Sau đó cần xác minh tối thiểu:
+Before deleting anything, verify at a minimum:
 
-- `current` đang trỏ tới thư mục nào trên **từng host**.
-- Bản trước đó dành cho rollback là bản nào.
-- Có tác vụ/symlink khác đang dùng bản phát hành cũ không.
-- Chính sách lưu bản: theo số lượng, tuổi, dung lượng và yêu cầu audit.
-- Đường dẫn xóa được xác minh nằm trong `<app_root>/releases/` và tương ứng release mong muốn.
+- Which directory `current` points to on **each host**.
+- Which prior release is designated for rollback.
+- Whether any other job or symlink still references an old release.
+- Retention policy: by count, age, disk usage, and audit requirements.
+- That every deletion path is verified to lie under `<app_root>/releases/` and matches an intended release.
 
-### Vì sao `state: absent` cần kiểm soát đặc biệt?
+### Why `state: absent` Requires Special Caution
 
 ~~~yaml
-# VÍ DỤ MẪU: chỉ dùng khi đã xác nhận đường dẫn chính xác
-- name: Xóa một release đã loại bỏ khỏi vòng đời
+# SAMPLE SNIPPET: use only after verifying the exact path
+- name: Remove a retired release from lifecycle
   ansible.builtin.file:
     path: /srv/www/shop/releases/2026.10.01-01
     state: absent
 ~~~
 
-Với `state: absent`, nếu `path` là thư mục, Ansible **xóa đệ quy nội dung bên trong**. Do đó, không dùng `state: absent` với biến đường dẫn chưa kiểm tra, không dùng wildcard rộng để xóa hàng loạt khi chưa có tập bảo vệ và không xóa release đang chạy hoặc được giữ lại cho rollback.
+With `state: absent`, if `path` is a directory, Ansible **recursively deletes its entire contents**. Therefore, never pass an unvalidated path variable to `state: absent`, never use broad wildcards for bulk cleanup without protective exclusions, and never delete the active release or retained rollback targets.
 
-**`shared/` không thuộc phạm vi dọn release.** Thư mục upload, dữ liệu ứng dụng, log vận hành và secret cần chính sách lưu/xóa riêng.
+**`shared/` is outside the scope of release cleanup.** Uploads, application data, operational logs, and secrets require their own retention and deletion policies.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 |---|---|---|
-| `current` là symlink nhưng Nginx trả 404 | Link trỏ sai release, thiếu `index.html`, quyền trên thư mục cha không đủ | `readlink -f`, `stat`, `ls -ld` từng thư mục, kiểm tra Nginx root |
-| Task tạo link thất bại | `src` không tồn tại hoặc `current` đang là thư mục/file thật | Dùng `stat` trước; xử lý migration, không tự `force` |
-| Website vẫn hiện bản cũ sau khi đổi link | Cache/CDN, Nginx config khác, asset cache hoặc tiến trình chưa reload | Kiểm tra URL/backend/headers và quy trình restart/cache |
-| Chạy playbook lần hai báo `changed` | Artifact bị thay đổi dưới cùng release ID, mode/owner sai, task không idempotent | Kiểm tra checksum, quyền và tránh `touch` không cần thiết |
-| `Permission denied` | Tiến trình không có traverse trên cha hoặc read trên file | Kiểm tra toàn bộ đường dẫn, user/group service, ACL/SELinux |
-| Tạo file với mode không như mong muốn | `mode` nhập dưới dạng số YAML không chuẩn | Dùng chuỗi `"0755"`, `"0644"` |
-| Source tồn tại nhưng `copy` không tìm được | `src` nằm nhầm trên managed node thay vì control node | Xem `playbook_dir`, `delegate_to` và `remote_src` khi phù hợp |
-| `--check` thất bại ở task tạo link | Release chưa được tạo thật trong check mode | Kiểm tra syntax và thử trên staging có điều kiện chính xác |
-| Rollback vẫn lỗi | Database migration không tương thích, process cũ/chưa restart, hoặc artifact cũ hỏng | Kiểm tra health, lưu artifact, lập phương án rollback nhiều tầng |
-| Dọn release làm gián đoạn website | Xóa mục tiêu của `current` hoặc bản cần rollback | Kiểm tra mọi symlink và danh sách giữ lại trước khi xóa |
-| Đặt owner của toàn bộ release là user ứng dụng | Ứng dụng có quyền tự sửa code/runtime | Tách mã chỉ đọc với `shared` writable và giới hạn tài khoản |
+| `current` is a symlink but Nginx returns 404 | Link points to wrong release, missing `index.html`, insufficient parent dir permissions | `readlink -f`, `stat`, `ls -ld` on each dir, check Nginx `root` |
+| Link creation task fails | `src` does not exist or `current` is a real file/directory | Use `stat` first; migrate explicitly rather than blindly adding `force` |
+| Website still serves old version after link switch | Cache/CDN, different Nginx config, asset cache, or process not reloaded | Check URL/backend/headers and restart/cache procedures |
+| Second playbook run reports `changed` | Artifact changed under same release ID, wrong mode/owner, non-idempotent task | Verify checksums, permissions, and avoid needless `touch` |
+| `Permission denied` | Process lacks traverse on parent or read on file | Check full path, service user/group, ACLs/SELinux |
+| File created with unexpected mode | `mode` entered as unquoted non-standard YAML integer | Use quoted strings `"0755"`, `"0644"` |
+| Source exists but `copy` fails to find it | `src` resides on managed node instead of control node | Check `playbook_dir`, `delegate_to`, and `remote_src` as appropriate |
+| `--check` fails on link task | Release directory was not actually created in check mode | Run syntax check and test on staging under realistic conditions |
+| Rollback still fails | Incompatible DB migration, un-restarted old process, or corrupted old artifact | Check health, preserve artifacts, plan multi-layer rollback |
+| Release pruning breaks website | Deleted target of `current` or rollback target | Inspect all symlinks and protected list before deleting |
+| Entire release owned by app user | App has permissions to modify its own code/runtime | Separate read-only code from writable `shared/` and restrict accounts |
 
-### Trường hợp đặc biệt: ACL và SELinux
+### Special Cases: ACLs and SELinux
 
-Quyền POSIX `owner/group/mode` không phải lớp kiểm soát duy nhất. Linux có thể dùng ACL, SELinux hoặc AppArmor; có thể thấy file là `0644` nhưng dịch vụ vẫn không truy cập được do chính sách bảo mật khác. Cần kiểm tra ngữ cảnh SELinux và policy phù hợp, thay vì “sửa nhanh” bằng `chmod 777` hoặc vô hiệu hóa kiểm soát bảo mật.
+POSIX `owner/group/mode` is not the only access control layer. Linux systems may enforce ACLs, SELinux, or AppArmor; a file can show `0644` yet remain inaccessible to the service due to another security policy. Inspect SELinux contexts and policies appropriately rather than "quick fixing" with `chmod 777` or disabling security controls.
 
-## 15. Checklist trước khi chuyển `current`
+## 15. Checklist Before Switching `current`
 
-| Câu hỏi kiểm tra | Mục đích |
+| Check Item | Purpose |
 |---|---|
-| `release_id` có an toàn và gắn với đúng artifact/commit? | Tránh path traversal và nhầm bản |
-| Artifact đã vào thư mục riêng, đúng cấu trúc? | Tránh xuất bản release còn thiếu file |
-| Checksum/manifest có khớp artifact được duyệt? | Đảm bảo tính toàn vẹn |
-| Release đã có quyền owner/group/mode phù hợp? | Ứng dụng đọc được nhưng không tự sửa mã |
-| `current` là symlink hoặc chưa tồn tại? | Không ghi đè nhầm thư mục cũ |
-| Đã ghi nhớ mục tiêu hiện tại để rollback? | Quay lại nhanh nếu cần |
-| Có healthcheck trước/sau switch? | Phát hiện bản phát hành lỗi |
-| Có cơ chế restart/reload cho ứng dụng động? | Tiến trình thực sự nạp bản mới |
-| Đã xác định giới hạn phụ thuộc DB/shared state? | Tránh rollback không tương thích |
-| Đã kiểm tra `--syntax-check`, staging và khả năng xem trước thay đổi? | Giảm lỗi vận hành |
+| Is `release_id` safe and tied to the exact artifact/commit? | Prevents path traversal and version mix-ups |
+| Is the artifact in its own directory with the expected layout? | Avoids publishing an incomplete release |
+| Do checksums/manifests match the approved artifact? | Guarantees integrity |
+| Does the release have appropriate `owner`/`group`/`mode`? | App can read without modifying code |
+| Is `current` a symlink or not yet present? | Avoids overwriting an old real directory by mistake |
+| Was the current target recorded for rollback? | Enables fast reversion if needed |
+| Are pre/post-switch health checks in place? | Catches broken releases |
+| Is a restart/reload mechanism configured for dynamic apps? | Ensures the process actually loads the new code |
+| Are DB/shared state dependencies evaluated? | Prevents incompatible rollbacks |
+| Were `--syntax-check`, staging, and change previews run? | Reduces operational errors |
 
-Không nên coi lệnh `ansible-playbook --check --diff` là xác nhận tuyệt đối: check mode có giới hạn mô phỏng, còn diff có thể lộ dữ liệu nhạy cảm nếu task render config chứa secret. Với task secret, dùng `no_log: true` và `diff: false` phù hợp với chính sách bảo vệ dữ liệu.
+Do not treat `ansible-playbook --check --diff` as absolute confirmation: check mode has simulation limits, and diff can leak sensitive data if template tasks render configs with secrets. For secret tasks, set `no_log: true` and `diff: false` per data protection policies.
 
-## 16. Bài thực hành
+## 16. Hands-On Practice
 
-### Bài 1 — Tạo cây release tối thiểu
+### Exercise 1 — Build a Minimal Release Tree
 
-Từ một máy thử nghiệm, dùng `ansible.builtin.file` tạo:
+On a test host, use `ansible.builtin.file` to create:
 
 ~~~text
 /srv/www/demo/
@@ -789,56 +789,56 @@ Từ một máy thử nghiệm, dùng `ansible.builtin.file` tạo:
 └── current -> /srv/www/demo/releases/v1
 ~~~
 
-Đặt quyền thư mục `0755`, đặt `index.html` của v1 và v2 là `0644`. Chạy playbook hai lần, kiểm tra lần thứ hai có thay đổi ngoài dự kiến không. Sau đó chuyển `current` sang v2 mà không xóa v1.
+Set directory permissions to `0755`, and set `index.html` in `v1` and `v2` to `0644`. Run the playbook twice and verify the second run makes no unexpected changes. Then switch `current` to `v2` without deleting `v1`.
 
-### Bài 2 — Ngăn release ID thay đổi nội dung
+### Exercise 2 — Prevent Content Changes Under an Existing Release ID
 
-Dùng playbook ví dụ ở mục 5. Thay nội dung file artifact **mà giữ nguyên `release_id`**, chạy lại và dự đoán task nào chặn triển khai. Giải thích vì sao hành vi này quan trọng khi cần rollback hoặc điều tra sự cố trên nhiều máy.
+Use the example playbook in Section 5. Modify the artifact file contents **while keeping `release_id` unchanged**, re-run, and predict which task blocks the deployment. Explain why this behavior matters during rollbacks or multi-host incident investigations.
 
-### Bài 3 — Phân tích quyền truy cập
+### Exercise 3 — Analyze Access Permissions
 
-Một release có:
+A release has:
 
 ~~~text
 drwx------ root root /srv/www/demo/releases/v2
 -rw-r--r-- root root /srv/www/demo/releases/v2/index.html
 ~~~
 
-Nginx chạy dưới một user không phải root. Tại sao `index.html` là `0644` mà Nginx vẫn không đọc được? Hãy đề xuất quyền thư mục phù hợp với website tĩnh và chỉ ra tình huống nào cần group riêng.
+Nginx runs under a non-root user. Why can Nginx still not read `index.html` even though its mode is `0644`? Propose appropriate directory permissions for a static website and identify when a dedicated group is needed.
 
-### Bài 4 — Thiết kế rollback
+### Exercise 4 — Design a Rollback
 
-Giả sử `current -> releases/v3` và bản `v3` trả lỗi HTTP 500, còn `v2` vẫn đầy đủ. Viết các task `stat`, `assert` và `file state: link` để quay lại v2. Nêu vì sao đổi symlink không hoàn tác được schema database đã thay đổi.
+Suppose `current -> releases/v3` and `v3` returns HTTP 500 while `v2` remains intact. Write `stat`, `assert`, and `file` (`state: link`) tasks to revert to `v2`. Explain why switching the symlink cannot undo database schema changes.
 
-### Bài 5 — Phân biệt dữ liệu bất biến và dữ liệu dùng chung
+### Exercise 5 — Separate Immutable Release Code from Shared Data
 
-Một ứng dụng lưu ảnh tải lên dưới `releases/v3/uploads` và triển khai v4. Điều gì có thể xảy ra với ảnh cũ? Hãy thiết kế vị trí `shared/uploads`, group/mode phù hợp và đường dẫn mà ứng dụng dùng để truy cập dữ liệu.
+An application saves uploaded images under `releases/v3/uploads` and deploys `v4`. What can happen to old images? Design a `shared/uploads` location, suitable group/mode, and the path the application should use to access data.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Tại sao cần copy artifact hoàn chỉnh trước khi đổi `current`?
-2. `src` và `dest` nghĩa là gì khi `state: link`?
-3. Vì sao nên dùng `follow: false` khi kiểm tra `current`?
-4. Sự khác biệt giữa `0755` của thư mục và `0644` của file là gì?
-5. Điều gì xảy ra khi tái sử dụng cùng `release_id` với artifact khác nội dung?
-6. Vì sao không đặt toàn bộ mã nguồn dưới quyền ghi của user chạy ứng dụng?
-7. `serial: 1` có bảo đảm cả cụm chuyển phiên bản đồng thời không?
-8. Rollback symlink có giúp rollback database migration không?
+1. Why must artifacts be fully copied before switching `current`?
+2. What do `src` and `dest` mean when `state: link`?
+3. Why use `follow: false` when inspecting `current`?
+4. What is the difference between `0755` on a directory and `0644` on a file?
+5. What happens when the same `release_id` is reused for a different artifact?
+6. Why shouldn't all source code be writable by the application's runtime user?
+7. Does `serial: 1` switch the entire cluster to the new version simultaneously?
+8. Does rolling back a symlink revert database migrations?
 
-**Gợi ý đáp án:** (1) tránh phục vụ bản phát hành chưa hoàn chỉnh; (2) `src` là target, `dest` là liên kết được tạo; (3) để đọc thông tin chính link chứ không theo target; (4) `x` trên thư mục cho traverse, file thường cần `r` để đọc; (5) phá nguyên tắc bất biến và khả năng truy vết; (6) tăng rủi ro sửa mã sau khi tiến trình bị xâm nhập; (7) không, từng máy được cập nhật lần lượt; (8) không.
+**Answer key:** (1) avoids serving an incomplete release; (2) `src` is the target, `dest` is the link created; (3) inspects the link itself rather than following its target; (4) `x` on directories grants traversal, while regular files need `r` to read; (5) breaks immutability and traceability; (6) increases risk of code tampering if the process is compromised; (7) no, hosts update sequentially one after another; (8) no.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Tổ chức `releases/<id>` kết hợp `current` giúp triển khai ứng dụng có cấu trúc, tách rõ **chuẩn bị artifact** với **công bố phiên bản** và giữ lại khả năng quay về bản cũ. Với Ansible, các thao tác chính là tạo thư mục bằng `file`, copy/unarchive artifact, dùng `stat` và checksum để xác minh, rồi cập nhật symbolic link sau cùng.
+Organizing `releases/<id>` alongside `current` gives application deployments clear structure, separating **artifact staging** from **release publication** while retaining the ability to revert to an earlier version. In Ansible, the core actions are creating directories with `file`, copying or extracting artifacts with `copy`/`unarchive`, validating with `stat` and checksums, and updating the symbolic link last.
 
-Quyền tệp phải được thiết kế cho **từng loại đối tượng**: release chứa mã nên hạn chế quyền ghi, file tĩnh cho dịch vụ đọc, file chứa bí mật có quyền hẹp, còn dữ liệu cần ghi được tách vào `shared`. Khi vận hành nhiều máy, bổ sung healthcheck, triển khai theo đợt, ghi nhận bản phát hành, quản lý tiến trình và kế hoạch rollback. Đó là cách dùng Ansible để chuyển từ “copy file lên máy” sang một quy trình triển khai có thể kiểm tra, lặp lại và kiểm soát được.
+File permissions must be designed **per object type**: releases holding code should restrict write access, static files should be readable by the serving process, files with secrets should have tight permissions, and writable data should be separated into `shared`. In multi-host environments, add health checks, phased rollouts, release tracking, process management, and rollback planning. That is how Ansible takes deployments beyond "copying files to a server" into an inspectable, repeatable, and controlled release process.
 
-## Tài liệu chính thức để đọc thêm
+## Official Documentation for Further Reading
 
-- [Ansible — `ansible.builtin.file`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/file_module.html): quản lý thư mục, symlink, quyền POSIX, `force`, `follow`, `unsafe_writes`.
-- [Ansible — `ansible.builtin.stat`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html): kiểm tra loại file, symlink, quyền và checksum.
-- [Ansible — `ansible.builtin.copy`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/copy_module.html): triển khai file và đặt owner/group/mode.
-- [Ansible — `ansible.builtin.unarchive`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/unarchive_module.html): giải nén artifact, xử lý `remote_src`.
-- [Ansible — `ansible.builtin.find`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/find_module.html): liệt kê bản phát hành trước khi dọn dẹp.
-- [Ansible — Check mode và diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): kiểm tra thay đổi trước khi áp dụng và giới hạn mô phỏng.
-- [Ansible — Controlling playbook execution](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): tham số `serial` khi triển khai từng máy.
+- [Ansible — `ansible.builtin.file`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/file_module.html): managing directories, symlinks, POSIX permissions, `force`, `follow`, and `unsafe_writes`.
+- [Ansible — `ansible.builtin.stat`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html): inspecting file types, symlinks, permissions, and checksums.
+- [Ansible — `ansible.builtin.copy`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/copy_module.html): deploying files and setting owner/group/mode.
+- [Ansible — `ansible.builtin.unarchive`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/unarchive_module.html): extracting artifacts and handling `remote_src`.
+- [Ansible — `ansible.builtin.find`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/find_module.html): listing releases prior to cleanup.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): previewing changes before applying and simulation limits.
+- [Ansible — Controlling playbook execution](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): the `serial` parameter for host-by-host rollouts.

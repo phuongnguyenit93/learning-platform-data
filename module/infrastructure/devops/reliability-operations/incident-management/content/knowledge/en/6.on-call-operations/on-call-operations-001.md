@@ -1,206 +1,206 @@
-# Thiết kế lịch trực chính, trực dự phòng và phạm vi hỗ trợ
+# Designing Primary, Backup, and Support Scope Schedules
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trách nhiệm của người **trực chính (primary on-call)**, **trực dự phòng (secondary/backup on-call)**, chuyên gia hỗ trợ và **Incident Commander (IC)**.
-- Xác định ranh giới hỗ trợ theo dịch vụ, môi trường, mức độ sự cố, khung giờ và đội sở hữu.
-- Thiết kế lịch trực có người chịu trách nhiệm rõ ràng, có dự phòng khi người trực chính không phản hồi và có cơ chế bàn giao an toàn.
-- Xây dựng chính sách cảnh báo, xác nhận tiếp nhận (acknowledge), leo thang (escalation), thay ca và xử lý ngoại lệ.
-- Đánh giá tính khả thi, mức công bằng và khả năng duy trì lịch trực bằng các chỉ số vận hành.
+- Distinguish the responsibilities of the **primary on-call**, **secondary/backup on-call**, subject matter experts, and **Incident Commander (IC)**.
+- Define support boundaries by service, environment, incident severity, time window, and owning team.
+- Design an on-call schedule with clear accountability, backup when the primary does not respond, and a safe handover mechanism.
+- Establish policies for alerting, acknowledgment (acknowledge), escalation, shift swaps, and exception handling.
+- Evaluate the feasibility, fairness, and sustainability of an on-call schedule using operational metrics.
 
-Bài học thuộc mạch **quản lý sự cố dịch vụ (DEVOPS_INCIDENT_MANAGEMENT)**: phát hiện, phân cấp ảnh hưởng, chỉ huy ứng phó, giảm thiểu, xác nhận khôi phục và cải tiến sau sự cố. Một lịch trực tốt giúp đúng người nhận tín hiệu khẩn cấp đúng lúc; nó không tự thay thế quy trình Incident Command, runbook, truyền thông hay postmortem không đổ lỗi.
+This lesson belongs to the **service incident management (DEVOPS_INCIDENT_MANAGEMENT)** track: detection, impact classification, response command, mitigation, recovery verification, and post-incident improvement. A well-designed on-call schedule ensures the right person receives urgent signals at the right time; it does not by itself replace Incident Command procedures, runbooks, communications, or blameless postmortems.
 
-## 1. Vì sao phải thiết kế lịch trực như một hệ thống ứng phó?
+## 1. Why Must an On-Call Schedule Be Designed as a Response System?
 
-Một dịch vụ có giám sát và cảnh báo vẫn có thể gián đoạn lâu nếu cảnh báo được gửi đến hộp thư không ai theo dõi, người nhận đang nghỉ phép hoặc cả hai người được gọi đều thiếu quyền khắc phục. Thiết kế trực vận hành cần trả lời đồng thời năm câu hỏi:
+A service with monitoring and alerting can still experience prolonged outages if alerts are sent to an unmonitored mailbox, the recipient is on leave, or both people paged lack the permissions to remediate. Operational on-call design must simultaneously answer five questions:
 
-1. **Cái gì được hỗ trợ?** Dịch vụ, thành phần phụ thuộc, môi trường và loại sự cố nào?
-2. **Khi nào được hỗ trợ?** 24 giờ mỗi ngày, 7 ngày mỗi tuần (24×7), theo giờ làm việc hay theo khung giờ cam kết khác?
-3. **Ai tiếp nhận đầu tiên?** Một người trực chính đã được phân công, có quyền truy cập và có đủ kỹ năng.
-4. **Nếu người đó không phản hồi thì sao?** Người trực dự phòng, tuyến leo thang tiếp theo và kênh liên hệ thay thế phải được định nghĩa trước.
-5. **Khi đã nhận cảnh báo thì làm gì?** Đánh giá mức độ ảnh hưởng, mở hoặc tham gia quy trình incident, điều tra theo runbook, gọi thêm nguồn lực và cập nhật trạng thái.
+1. **What is supported?** Which services, dependencies, environments, and incident types?
+2. **When is it supported?** 24 hours a day, 7 days a week (24×7), during business hours, or during another committed window?
+3. **Who receives the alert first?** An assigned primary on-call engineer who has access and sufficient skills.
+4. **What if that person does not respond?** The backup on-call, next escalation tier, and alternative contact channel must be predefined.
+5. **Once the alert is received, what happens next?** Assess impact, open or join the incident process, investigate via runbook, summon additional resources, and post status updates.
 
-Phân biệt ba loại thời gian:
+Distinguish three types of time:
 
-| Khái niệm | Ý nghĩa | Sai lầm thường gặp |
+| Concept | Meaning | Common mistake |
 | --- | --- | --- |
-| **Thời gian phát hiện** | Từ khi vấn đề xuất hiện đến khi tín hiệu giám sát nhận ra | Coi phát hiện nhanh đồng nghĩa với ứng phó nhanh |
-| **Thời gian xác nhận tiếp nhận (time to acknowledge, TTA)** | Từ khi cảnh báo được phát đến khi người có trách nhiệm xác nhận | Coi nút “ACK” đồng nghĩa với đã sửa xong |
-| **Thời gian giảm thiểu/khôi phục** | Từ khi sự cố bắt đầu đến khi giảm ảnh hưởng hoặc dịch vụ hồi phục theo tiêu chí | Đóng incident ngay khi biểu đồ vừa giảm mà chưa xác minh trải nghiệm người dùng |
+| **Time to detect** | From when the issue occurs until the monitoring signal recognizes it | Treating fast detection as synonymous with fast response |
+| **Time to acknowledge (TTA)** | From when the alert is sent until the responsible person acknowledges it | Treating the "ACK" button as synonymous with fixed |
+| **Time to mitigate/recover** | From when the incident starts until impact is reduced or service recovers per criteria | Closing the incident as soon as a graph drops without verifying user experience |
 
-Lịch trực và leo thang tác động trực tiếp nhất đến giai đoạn **tiếp nhận và huy động ứng phó**. Kết quả sửa chữa còn phụ thuộc năng lực điều tra, kiến trúc, quyền truy cập và phối hợp nhiều đội.
+On-call schedules and escalation have the most direct impact on the **acknowledgment and response mobilization** phase. Remediation outcomes also depend on investigation capability, architecture, access permissions, and cross-team coordination.
 
-## 2. Các vai trò trong ca trực và trong incident
+## 2. Roles During an On-Call Shift and During an Incident
 
-| Vai trò | Trách nhiệm chính | Không nên mặc định |
+| Role | Primary responsibility | Should not be assumed by default |
 | --- | --- | --- |
-| **Trực chính (primary)** | Theo dõi kênh pager của phạm vi được giao, xác nhận cảnh báo, đánh giá tác động, bắt đầu runbook, tuyên bố/đề xuất phân cấp sự cố và gọi hỗ trợ | Một mình xử lý mọi sự cố hoặc luôn kiêm chỉ huy |
-| **Trực dự phòng (backup/secondary)** | Sẵn sàng tiếp nhận khi primary không phản hồi/không thể làm việc; hỗ trợ xử lý song song khi incident lớn hoặc nhiều sự cố đồng thời | Chỉ là tên trong lịch, không cần kỹ năng hay quyền truy cập |
-| **Chuyên gia theo miền (SME)** | Phân tích các thành phần chuyên biệt như cơ sở dữ liệu, mạng, bảo mật, nhà cung cấp hoặc nền tảng | Luôn phải có mặt ngay khi mọi cảnh báo nhỏ xuất hiện |
-| **Incident Commander (IC)** | Chịu trách nhiệm điều phối mục tiêu ứng phó, phân công vai trò, giữ nhịp cập nhật và quyết định khi cần leo thang | Mặc định là người trực chính; trong Sev1 nên tách khi đủ người |
-| **Phụ trách truyền thông** | Cập nhật các bên liên quan theo nhịp và kênh đã xác định, quản lý nội dung thông báo | Có quyền tự công bố nguyên nhân chưa xác minh |
-| **Quản lý trực/đầu mối leo thang cuối** | Huy động năng lực bổ sung khi cả primary và backup không đáp ứng hoặc thiếu quyền xử lý | Là một “backup thứ hai” không cần lịch và kiểm thử |
+| **Primary on-call** | Monitor the pager channel for the assigned scope, acknowledge alerts, assess impact, start the runbook, declare/propose incident severity, and summon support | Handle every incident alone or always serve as commander |
+| **Backup/secondary on-call** | Ready to take over when primary does not respond/cannot work; assist in parallel during major incidents or concurrent incidents | Merely a name on the schedule, needing no skills or access |
+| **Domain Subject Matter Expert (SME)** | Analyze specialized components such as database, network, security, vendor, or platform | Always required to join for every minor alert |
+| **Incident Commander (IC)** | Coordinate response objectives, assign roles, maintain update cadence, and decide when escalation is needed | Defaulting to the primary on-call; in Sev1, separate the role when staffing allows |
+| **Communications lead** | Update stakeholders on the defined cadence and channels, manage message content | Authorized to publicly announce unverified root causes |
+| **On-duty manager / final escalation contact** | Mobilize additional capacity when both primary and backup fail to respond or lack remediation permissions | A "second backup" needing no schedule or testing |
 
-Một người có thể kiêm nhiều vai trò trong sự cố nhỏ, nhưng **trách nhiệm phải được công bố rõ** trong kênh incident. Khi ảnh hưởng lớn, IC nên tập trung chỉ huy; người trực chính và backup tập trung khắc phục kỹ thuật. Quyền quyết định các thay đổi rủi ro cao vẫn theo chính sách triển khai/ứng phó của tổ chức.
+One person may wear multiple hats in a small incident, but **responsibilities must be explicitly announced** in the incident channel. When impact is high, the IC should focus on command; the primary and backup should focus on technical remediation. Authority to approve high-risk changes still follows organizational deployment/response policy.
 
-**Năng lực tối thiểu của một người trực:** biết nhận cảnh báo, tra cứu sơ đồ hệ thống và runbook, truy cập dashboard/log/traces, thao tác giảm thiểu được phép, đánh giá mức độ ảnh hưởng, gọi đúng đội hỗ trợ và ghi lại diễn biến. Chỉ đưa thành viên vào lịch sau khi đã diễn tập hoặc trực kèm có đánh giá.
+**Minimum capability of an on-call responder:** knows how to receive alerts, look up system diagrams and runbooks, access dashboards/logs/traces, execute permitted mitigations, assess impact, page the right supporting teams, and record the timeline. Only add members to the rotation after they have completed drills or evaluated shadow shifts.
 
-## 3. Thu thập đầu vào trước khi xếp lịch
+## 3. Gathering Inputs Before Building a Schedule
 
-Thiết kế lịch trực phải dựa trên yêu cầu của dịch vụ và khả năng thực tế của đội.
+On-call schedule design must be grounded in service requirements and the team's real capacity.
 
-| Nhóm đầu vào | Điều cần làm rõ | Tài liệu/đầu ra |
+| Input group | What needs clarification | Artifact/output |
 | --- | --- | --- |
-| Danh mục dịch vụ | API, database, queue, job, thành phần ngoài, đội sở hữu, độ quan trọng | Service catalog và bản đồ phụ thuộc |
-| Tác động kinh doanh | Hành trình người dùng trọng yếu, SLI/SLO, khung giờ cao điểm, các rủi ro giao dịch và dữ liệu | Tiêu chí xác định Sev1–Sev3 theo chính sách tổ chức |
-| Phạm vi cam kết | Production hay cả staging; 24×7 hay giờ làm; có hỗ trợ ngày lễ không | Bảng phạm vi hỗ trợ và thời gian phục vụ |
-| Dữ liệu lịch sử | Số lần pager, số incident, thời gian xử lý, cảnh báo nhiễu, sự cố ngoài giờ | Dự báo tải trực và điểm nghẽn |
-| Nhân lực | Năng lực, quyền truy cập, múi giờ, nghỉ phép, giới hạn làm việc, quy tắc bù nghỉ | Danh sách nhân sự đủ điều kiện trực |
-| Công cụ | Hệ thống giám sát/paging, kênh chat/bridge, liên hệ khẩn cấp, fallback khi hệ thống paging lỗi | Chính sách routing/escalation có thể kiểm thử |
+| Service inventory | API, database, queue, job, external components, owning team, criticality | Service catalog and dependency map |
+| Business impact | Critical user journeys, SLI/SLO, peak hours, transaction and data risks | Criteria for Sev1–Sev3 per organizational policy |
+| Committed scope | Production or also staging; 24×7 or business hours; holiday coverage included? | Support scope and service hours table |
+| Historical data | Pager count, incident count, resolution duration, noisy alerts, after-hours incidents | Forecast of on-call load and bottlenecks |
+| Staffing | Skills, access permissions, time zones, leave, working-hour limits, time-off-in-lieu rules | List of eligible on-call personnel |
+| Tooling | Monitoring/paging system, chat/bridge channels, emergency contacts, fallback if paging fails | Testable routing/escalation policy |
 
-Không nên quyết định “24×7” chỉ vì hệ thống luôn chạy. Nếu sản phẩm đòi hỏi phản hồi suốt ngày đêm, tổ chức phải bố trí năng lực thực thi phù hợp. Một người được ghi tên trên lịch nhưng thường xuyên không thể nghe máy hoặc không có quyền khắc phục sẽ tạo ra **khoảng trống hỗ trợ trên thực tế**.
+Do not decide on "24×7" just because the system runs continuously. If the product requires round-the-clock response, the organization must staff adequate execution capacity. Someone listed on the schedule who regularly cannot answer calls or lacks remediation permissions creates an **actual coverage gap**.
 
-## 4. Xác định phạm vi hỗ trợ bằng hợp đồng vận hành
+## 4. Defining Support Scope via an Operational Contract
 
-“Đội A trực hệ thống” là định nghĩa quá mơ hồ. Một phạm vi tốt ghi rõ **đối tượng, tín hiệu kích hoạt, thời gian, người chịu trách nhiệm, phần việc được phép và điểm chuyển giao**.
+"Team A is on call for the system" is far too vague. A good scope states the **target, trigger signal, time window, accountable owner, permitted actions, and handoff point**.
 
-### 4.1. Ví dụ ma trận phạm vi
+### 4.1. Example Scope Matrix
 
-Giả sử nhóm Core Service sở hữu **Payment API** cho môi trường production, còn nhóm Data Platform sở hữu nền tảng cơ sở dữ liệu dùng chung.
+Suppose the Core Service team owns **Payment API** for production, while the Data Platform team owns the shared database platform.
 
-| Đối tượng/tình huống | Mức hỗ trợ | Điểm tiếp nhận | Hành động hoặc tuyến chuyển |
+| Target / situation | Support level | Intake point | Action or routing path |
 | --- | --- | --- | --- |
-| Payment API production lỗi diện rộng, giao dịch thanh toán thất bại | Paging 24×7 theo mức độ nghiêm trọng | Primary Core Service | Giảm thiểu, kích hoạt incident và gọi IC/backup nếu cần |
-| Database dùng chung suy giảm làm Payment API lỗi | Core Service tiếp nhận triệu chứng dịch vụ; Data Platform nhận phần phụ thuộc | Primary Core Service và tuyến on-call Data Platform | Xác nhận phạm vi ảnh hưởng, cùng điều tra; công bố rõ ai xử lý thành phần nào |
-| Một tác vụ staging thất bại, không ảnh hưởng production | Ticket/giờ làm việc | Hàng đợi nhóm Core Service | Xử lý theo mức ưu tiên đã công bố |
-| Yêu cầu thay đổi tính năng, tối ưu hiệu năng dài hạn | Quy trình lập kế hoạch | Product/engineering backlog | Không dùng pager sự cố |
-| Dấu hiệu lộ khóa truy cập hoặc xâm nhập | Tuyến khẩn cấp theo chính sách bảo mật | Security on-call và đội sở hữu dịch vụ | Bảo toàn bằng chứng, phối hợp cô lập theo quyền hạn được giao |
+| Widespread Payment API production errors, payment transactions failing | 24×7 paging by severity | Primary Core Service | Mitigate, trigger incident, and call IC/backup if needed |
+| Shared database degradation causing Payment API errors | Core Service receives service symptom; Data Platform receives dependency | Primary Core Service and Data Platform on-call route | Confirm impact scope, investigate jointly; explicitly announce who handles which component |
+| A staging job fails with no production impact | Ticket / business hours | Core Service team queue | Handle per published priority |
+| Feature change requests, long-term performance optimization | Planning process | Product/engineering backlog | Do not use incident pager |
+| Signs of exposed access keys or intrusion | Emergency route per security policy | Security on-call and service-owning team | Preserve evidence, coordinate isolation within granted authority |
 
-Ma trận chỉ là **ví dụ**, không phải chính sách mặc định cho mọi hệ thống. Khi một triệu chứng chưa rõ thuộc đội nào, người nhận ban đầu vẫn giữ trách nhiệm điều phối cho đến khi đội nhận chuyển giao **xác nhận đã tiếp nhận**. Tránh chuyển ticket/pager vòng quanh rồi không ai còn sở hữu.
+This matrix is only an **example**, not a default policy for every system. When a symptom's owning team is unclear, the initial recipient retains coordination responsibility until the receiving team **confirms acceptance**. Avoid bouncing tickets/pagers around until nobody owns them.
 
-### 4.2. Kết hợp phạm vi với mức độ ảnh hưởng
+### 4.2. Combining Scope with Impact Severity
 
-| Mức độ minh họa | Tiêu chí tác động | Đường tiếp nhận gợi ý |
+| Illustrative level | Impact criteria | Suggested intake path |
 | --- | --- | --- |
-| **Sev1 – Nghiêm trọng** | Mất hoặc suy giảm nặng chức năng thiết yếu cho nhiều người dùng; rủi ro cao cho dữ liệu/giao dịch | Page ngay primary 24×7; huy động backup/IC theo chính sách; cập nhật liên tục |
-| **Sev2 – Lớn** | Suy giảm đáng kể nhưng còn phương án thay thế, hoặc ảnh hưởng tập trung vào nhóm người dùng quan trọng | Page primary trong phạm vi cam kết; gọi chuyên gia nếu vượt năng lực xử lý |
-| **Sev3 – Hạn chế** | Ảnh hưởng nhỏ, có cách xử lý tạm và không đòi hỏi đánh thức người ngoài giờ | Tạo ticket, xếp hàng cho giờ hỗ trợ đã công bố |
+| **Sev1 – Critical** | Loss or severe degradation of essential functionality for many users; high risk to data/transactions | Page primary immediately 24×7; mobilize backup/IC per policy; continuous updates |
+| **Sev2 – Major** | Significant degradation with a workaround remaining, or impact concentrated on key users | Page primary within committed scope; summon specialists if beyond handling capacity |
+| **Sev3 – Limited** | Minor impact, workaround exists, does not require waking someone after hours | Create ticket, queue for published support hours |
 
-**Độ nghiêm trọng phản ánh tác động đến người dùng/kinh doanh**, không chỉ mức đỏ của một dashboard. Chính sách của tổ chức có thể dùng thang Sev0–Sev4 hoặc P0–P3; cần ánh xạ nhất quán, tránh dùng cùng một nhãn cho cả độ nghiêm trọng và độ ưu tiên của ticket.
+**Severity reflects user/business impact**, not merely a red panel on a dashboard. Organizational policy may use Sev0–Sev4 or P0–P3 scales; map them consistently and avoid using the same label for both incident severity and ticket priority.
 
-### 4.3. Mẫu “hợp đồng hỗ trợ” cần có
+### 4.3. Required "Support Contract" Template
 
-Một mô tả phạm vi đủ dùng cho từng dịch vụ nên chứa:
+A sufficient scope description for each service should contain:
 
-- **Tên dịch vụ và chủ sở hữu:** đội chịu trách nhiệm đầu-cuối, liên kết catalog/kiến trúc.
-- **Môi trường và chức năng được bao phủ:** production, vùng triển khai, hành trình giao dịch quan trọng; ngoại lệ ghi tường minh.
-- **Giờ hỗ trợ và múi giờ:** ví dụ 24×7 theo UTC hoặc giờ hành chính 08:00–17:00 Asia/Ho_Chi_Minh, nêu rõ thứ bảy, chủ nhật, ngày lễ.
-- **Điều kiện page:** tín hiệu liên quan tới ảnh hưởng khách hàng, ngưỡng cảnh báo gắn SLO, sự cố bảo mật và phụ thuộc quan trọng.
-- **Lịch primary/backup và chính sách leo thang:** người/nhóm chịu trách nhiệm thay đổi theo ca, mốc ACK, tuyến liên hệ thay thế.
-- **Quyền và giới hạn khắc phục:** thao tác được phép, thay đổi cần duyệt, cách gọi chuyên gia/nhà cung cấp.
-- **Kênh vận hành:** pager, incident bridge/chat, status page, ticket, nơi lưu runbook và nhật ký.
-- **Tiêu chí bàn giao và đóng vòng:** ai xác nhận nhận trách nhiệm, xác minh khôi phục và xử lý việc tồn đọng.
+- **Service name and owner:** end-to-end accountable team, catalog/architecture links.
+- **Covered environments and functions:** production, deployment regions, critical transaction journeys; explicitly document exceptions.
+- **Support hours and time zone:** for example 24×7 in UTC or business hours 08:00–17:00 Asia/Ho_Chi_Minh, specifying Saturdays, Sundays, and holidays.
+- **Paging conditions:** signals tied to customer impact, SLO-linked alert thresholds, security incidents, and critical dependencies.
+- **Primary/backup schedules and escalation policy:** accountable person/group rotating by shift, ACK deadlines, alternative contact paths.
+- **Remediation permissions and limits:** permitted actions, changes requiring approval, how to summon specialists/vendors.
+- **Operational channels:** pager, incident bridge/chat, status page, ticketing, runbook and log locations.
+- **Handover and loop-closure criteria:** who confirms ownership, recovery verification, and handling of remaining follow-up work.
 
-## 5. Thiết kế lịch primary và backup
+## 5. Designing Primary and Backup Schedules
 
-### 5.1. Chọn mô hình ca trực phù hợp
+### 5.1. Choosing the Right Shift Model
 
-| Mô hình | Khi phù hợp | Rủi ro cần kiểm soát |
+| Model | When suitable | Risks to control |
 | --- | --- | --- |
-| **Luân phiên theo tuần** (ví dụ thứ hai 09:00 → thứ hai kế tiếp 09:00) | Tần suất page ngoài giờ thấp, nhóm có đủ người và chính sách nghỉ bù | Ca kéo dài dễ gây mệt nếu page dày hoặc xảy ra incident xuyên đêm |
-| **Ca 8–12 giờ** | Tải cảnh báo cao, yêu cầu phản hồi nhanh và có nhiều người trực | Nhiều lần bàn giao; phải kiểm soát giao ca, thời gian nghỉ và khoảng hở |
-| **Follow-the-sun** giữa các múi giờ | Có các đội ở nhiều khu vực, muốn giảm trực ban đêm | Cần ghi rõ mốc UTC, giao ca có chồng lấn và trách nhiệm xuyên khu vực |
-| **Kết hợp giờ làm + ngoài giờ** | Dịch vụ chỉ cần 24×7 cho Sev1/Sev2, ticket ít nghiêm trọng được xử lý trong giờ | Phải cấu hình routing theo mức độ đúng, tránh mọi alert đều đánh thức người trực |
+| **Weekly rotation** (e.g., Monday 09:00 → next Monday 09:00) | Low after-hours page frequency, team has enough members and time-off-in-lieu policy | Long shifts cause fatigue if pages are dense or overnight incidents occur |
+| **8–12 hour shifts** | High alert load, fast response required, and large on-call pool | Frequent handovers; must control shift transitions, rest time, and gaps |
+| **Follow-the-sun** across time zones | Teams in multiple regions, aiming to reduce night shifts | Must specify UTC boundaries, overlapping handovers, and cross-region ownership |
+| **Business hours + after-hours hybrid** | Service only needs 24×7 for Sev1/Sev2, lower-severity tickets handled during business hours | Must configure severity routing properly so routine alerts do not wake responders |
 
-Đội **không nên suy ra một mô hình là đủ nhân lực chỉ từ số người có tên trong danh sách**. Khả năng trực phụ thuộc tần suất page, thời gian khắc phục, nghỉ phép, ngày lễ, hạn chế giờ làm và năng lực backup. Người trực dự phòng cũng phải sẵn sàng thực sự, vì vậy lịch backup tiêu tốn năng lực con người chứ không “miễn phí”.
+A team **should not conclude a model is adequately staffed merely from the headcount listed**. On-call sustainability depends on page frequency, remediation duration, leave, holidays, working-hour limits, and backup capacity. The backup on-call must also be genuinely available, so a backup schedule consumes human capacity rather than being "free".
 
-### 5.2. Ví dụ lịch bốn tuần
+### 5.2. Four-Week Schedule Example
 
-Giả sử bốn kỹ sư An, Bình, Chi, Dũng **đã đạt chuẩn trực** cho cùng phạm vi dịch vụ. Các ca chạy từ **09:00 thứ hai đến 09:00 thứ hai tuần kế tiếp, múi giờ Asia/Ho_Chi_Minh**.
+Suppose four engineers—An, Binh, Chi, and Dung—are **qualified for on-call** within the same service scope. Shifts run from **09:00 Monday to 09:00 the following Monday, Asia/Ho_Chi_Minh time zone**.
 
-| Tuần | Trực chính | Trực dự phòng | Ghi chú |
+| Week | Primary on-call | Backup on-call | Notes |
 | --- | --- | --- | --- |
-| 1 | An | Chi | Hai người khác nhau, cùng nắm runbook |
-| 2 | Bình | Dũng | Giao ca có xác nhận |
-| 3 | Chi | An | Người backup tuần 1 trở thành primary tuần 3 |
-| 4 | Dũng | Bình | Hoàn tất một chu kỳ, rà soát trước khi lặp |
+| 1 | An | Chi | Two distinct people, both familiar with runbooks |
+| 2 | Binh | Dung | Confirmed shift handover |
+| 3 | Chi | An | Week 1 backup becomes Week 3 primary |
+| 4 | Dung | Binh | Completes one cycle, review before repeating |
 
-Trong chu kỳ minh họa, mỗi người có một tuần primary và một tuần backup. Tính cân bằng **về số ca** chưa chứng minh cân bằng **về tải**: tuần có ngày lễ, đợt phát hành lớn hoặc nhiều page có thể nặng hơn. Cần theo dõi cả số cuộc gọi ngoài giờ, tổng giờ tham gia incident và số đêm bị gián đoạn giấc ngủ.
+In this illustrative cycle, each person has one primary week and one backup week. Balance **in shift count** does not prove balance **in workload**: weeks with holidays, major releases, or many pages can be much heavier. Track after-hours calls, total hours spent on incidents, and nights with interrupted sleep.
 
-Đây là ví dụ để hiểu cách ghép hai lịch độc lập, **không phải khuyến nghị mặc định dùng bốn người cho dịch vụ 24×7**. Nếu cường độ trực cao, cần chia ca ngắn hơn, mở rộng lực lượng hoặc giảm pager không cần thiết.
+This is an example to illustrate pairing two independent schedules, **not a default recommendation to use four people for a 24×7 service**. If on-call intensity is high, shorten shifts, expand the pool, or eliminate unnecessary pages.
 
-### 5.3. Các bất biến khi phát hành lịch
+### 5.3. Invariants When Publishing a Schedule
 
-Một lịch được chấp nhận khi:
+A schedule is acceptable when:
 
-1. Mọi thời điểm trong phạm vi cam kết có **đúng một primary có hiệu lực** và **một backup khác người**, hoặc có cơ chế tương đương được phê duyệt.
-2. Hai người đều đủ kỹ năng, có quyền truy cập, thông tin liên hệ và khả năng phản hồi.
-3. Không xếp trùng nghỉ phép, đào tạo không thể gián đoạn, thời gian bù nghỉ hoặc ca trực khác làm mất khả năng phản hồi.
-4. Ca không có khoảng hở hoặc giao nhau gây mơ hồ người chịu trách nhiệm; thời gian được ghi kèm múi giờ.
-5. Có đường leo thang khi **cả primary và backup** không nhận được cảnh báo.
-6. Hoán đổi ca được ghi trên hệ thống paging thực tế, thông báo các bên và kiểm tra trước khi có hiệu lực.
-7. Mỗi ca có runbook, dashboard, quyền hệ thống, kênh gọi chuyên gia và cách mở incident sẵn dùng.
+1. Every moment in the committed scope has **exactly one active primary** and **a distinct backup**, or an approved equivalent mechanism.
+2. Both people have sufficient skills, access permissions, contact information, and ability to respond.
+3. Shifts do not overlap with leave, uninterrupted training, recovery rest time, or another shift that prevents response.
+4. Shifts have no gaps or ambiguous overlaps in accountability; times are recorded with time zones.
+5. An escalation path exists when **neither primary nor backup** receives the alert.
+6. Shift swaps are recorded in the actual paging system, communicated to stakeholders, and verified before taking effect.
+7. Each shift has accessible runbooks, dashboards, system permissions, specialist escalation channels, and incident-opening workflows.
 
-Trong hệ thống đa khu vực, nên lưu thời gian chuẩn theo UTC rồi hiển thị theo múi giờ từng thành viên. Kiểm tra thay đổi giờ mùa hè (DST) ở nơi áp dụng; không dùng một chuỗi giờ địa phương mơ hồ để đại diện ca quốc tế.
+In multi-region setups, store canonical times in UTC and display in each member's local time zone. Check Daylight Saving Time (DST) transitions where applicable; do not use an ambiguous local time string to represent an international shift.
 
-### 5.4. Tính sức chứa và tải trực
+### 5.4. Calculating Capacity and On-Call Load
 
-Dịch vụ cam kết 24×7 cần phủ **168 giờ trong một tuần**. Với ca 8 giờ sẽ có **21 ca primary/tuần**, chưa tính các ca backup và thời gian giao ca. Công thức này chỉ đếm lượng thời gian cần phủ; không cho biết số người đủ để vận hành bền vững.
+A service committed to 24×7 requires covering **168 hours per week**. With 8-hour shifts, that equals **21 primary shifts/week**, excluding backup shifts and handover time. This formula only counts hours needing coverage; it does not tell you how many people are enough to operate sustainably.
 
-Khi chọn số thành viên, xem cả:
+When selecting pool size, also examine:
 
-- **Tải phản ứng:** page/người/tuần, số page đánh thức ban đêm, giờ điều tra/khắc phục và incident đồng thời.
-- **Khả dụng thực tế:** nghỉ phép, nghỉ bù, đào tạo, trách nhiệm dự án và sự khác biệt chuyên môn.
-- **Độ dày dự phòng:** backup có thể nhận 100% quyền xử lý tối thiểu hay phải cần chuyên gia thứ ba?
-- **Tính công bằng:** phân bố ca đêm, cuối tuần, ngày lễ, khoảng cách giữa hai ca và thời gian nghỉ phục hồi.
+- **Response load:** pages/person/week, nighttime wake-up pages, investigation/remediation hours, and concurrent incidents.
+- **Effective availability:** leave, compensatory rest, training, project commitments, and skill differences.
+- **Backup depth:** can the backup handle 100% of minimum remediation permissions, or is a third specialist always required?
+- **Fairness:** distribution of night shifts, weekends, holidays, spacing between shifts, and recovery rest time.
 
-Nếu các mốc ACK liên tục bị trượt hoặc người trực phải thức nhiều đêm, đó là tín hiệu phải **điều chỉnh hệ thống**: làm sạch cảnh báo, giảm thao tác thủ công, rút ngắn ca, tăng nhân lực hoặc thay đổi phạm vi cam kết; không chỉ nhắc cá nhân “phản hồi nhanh hơn”.
+If ACK deadlines are repeatedly missed or responders lose sleep across multiple nights, that is a signal to **adjust the system**: clean up alerts, reduce manual toil, shorten shifts, add staffing, or change the support commitment—not merely tell individuals to "respond faster."
 
-## 6. Chính sách paging và leo thang
+## 6. Paging and Escalation Policies
 
-### 6.1. Hai loại leo thang cần phân biệt
+### 6.1. Two Types of Escalation to Distinguish
 
-- **Leo thang không phản hồi (notification escalation):** primary chưa xác nhận trong thời hạn; hệ thống tự gọi backup, sau đó tuyến tiếp theo.
-- **Leo thang nghiệp vụ/kỹ thuật (functional escalation):** đã có người ACK nhưng không đủ quyền, chuyên môn, năng lực xử lý hoặc tác động tăng; người phụ trách chủ động gọi IC/SME/đội phụ thuộc.
+- **Notification escalation (no-response):** primary does not acknowledge within the deadline; the system automatically pages backup, then the next tier.
+- **Functional/technical escalation:** someone has ACKed, but lacks permissions, expertise, handling capacity, or impact increases; the owner proactively summons the IC, SME, or dependent team.
 
-**ACK chỉ xác nhận đã có người nhận trách nhiệm tiếp nhận**, không có nghĩa tác động đã giảm hay incident được đóng. Ngược lại, một người ACK rồi mất liên lạc cũng không được xem là có ứng phó hữu hiệu; chính sách cần có cách phát hiện và chuyển giao tình huống này.
+**ACK only confirms someone has accepted initial intake responsibility**; it does not mean impact has dropped or the incident is closed. Conversely, someone who ACKs and then becomes unreachable does not constitute effective response; policy must detect and hand over that situation.
 
-### 6.2. Quy tắc leo thang mẫu
+### 6.2. Sample Escalation Rules
 
-Ví dụ cho cảnh báo nghiêm trọng thuộc phạm vi 24×7; các mốc là **giả định để diễn tập**, phải hiệu chỉnh theo năng lực thực tế và yêu cầu dịch vụ:
+Example for a critical alert within 24×7 scope; timings are **illustrative for drills** and must be calibrated to real capacity and service requirements:
 
-| Mốc từ lúc phát page đầu tiên | Điều kiện | Hành động |
+| Elapsed time from first page | Condition | Action |
 | --- | --- | --- |
-| **T+0 phút** | Alert đáp ứng điều kiện page | Gọi primary theo kênh khẩn cấp; mở bản ghi alert |
-| **T+5 phút** | Chưa có ACK từ người đủ điều kiện | Tự động gọi backup; tiếp tục theo dõi xác nhận |
-| **T+10 phút** | Vẫn chưa có ACK hợp lệ | Gọi đầu mối leo thang cuối/đội trực chung đã định nghĩa, sử dụng kênh thay thế |
-| **Ngay khi ACK** | Có responder nhận điều phối ban đầu | Đánh giá ảnh hưởng, thực hiện runbook, tuyên bố incident khi đạt tiêu chí; gọi IC/SME theo mức độ |
-| **Trong incident** | Tác động tăng, quá khả năng hoặc nhiều sự cố cùng lúc | Chủ động huy động backup và đội liên quan, phân vai rõ ràng |
+| **T+0 min** | Alert meets paging criteria | Page primary via urgent channel; open alert record |
+| **T+5 min** | No ACK from an eligible responder | Automatically page backup; continue tracking acknowledgment |
+| **T+10 min** | Still no valid ACK | Page final escalation contact / defined shared on-call team using alternative channel |
+| **Immediately upon ACK** | A responder accepts initial coordination | Assess impact, run runbook, declare incident if criteria met; summon IC/SME by severity |
+| **During incident** | Impact grows, exceeds capacity, or multiple incidents occur concurrently | Proactively mobilize backup and related teams, assign clear roles |
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo đủ điều kiện page"] --> B["Page primary: T+0"]
-    B --> C{"Primary ACK trong 5 phút?"}
-    C -- "Có" --> F["Đánh giá ảnh hưởng, chạy runbook"]
-    C -- "Không" --> D["Page backup: T+5"]
-    D --> E{"Có ACK hợp lệ trước T+10?"}
-    E -- "Có" --> F
-    E -- "Không" --> G["Kích hoạt tuyến leo thang cuối và kênh thay thế"]
+    A["Alert meets paging criteria"] --> B["Page primary: T+0"]
+    B --> C{"Primary ACK within 5 minutes?"}
+    C -- "Yes" --> F["Assess impact, execute runbook"]
+    C -- "No" --> D["Page backup: T+5"]
+    D --> E{"Valid ACK before T+10?"}
+    E -- "Yes" --> F
+    E -- "No" --> G["Trigger final escalation path and alternative channel"]
     G --> F
-    F --> H{"Đủ tiêu chí mở incident?"}
-    H -- "Có" --> I["Huy động IC, responder/SME và truyền thông"]
-    H -- "Không" --> J["Xử lý alert, ghi nhận và theo dõi"]
-    I --> K["Giảm thiểu, xác minh khôi phục, bàn giao hậu sự cố"]
+    F --> H{"Meets incident criteria?"}
+    H -- "Yes" --> I["Mobilize IC, responders/SMEs, and communications"]
+    H -- "No" --> J["Handle alert, log, and monitor"]
+    I --> K["Mitigate, verify recovery, post-incident handover"]
     J --> K
 ~~~
 
-Hệ thống paging phải ghi **ai được gọi, lúc nào, kênh nào, ai ACK và chuyển cấp ra sao**. Đừng để alert lặp liên tục chỉ tạo nhiễu; nên gom nhóm theo cùng nguyên nhân/incident, khử trùng lặp và giới hạn spam mà vẫn giữ tín hiệu Sev1 có đường đến người thật.
+The paging system must log **who was paged, when, via which channel, who ACKed, and how escalation progressed**. Do not let repeated alerts create pure noise; group by shared cause/incident, deduplicate, and rate-limit spam while ensuring Sev1 signals always reach a real human.
 
-### 6.3. Cấu hình routing minh họa
+### 6.3. Illustrative Routing Configuration
 
-Đoạn dưới mô tả **ý tưởng cấu hình**, không phải cú pháp chạy được của một sản phẩm paging cụ thể:
+The snippet below illustrates **configuration concepts**, not runnable syntax for a specific paging product:
 
 ~~~yaml
 service: payment-api-production
@@ -228,124 +228,124 @@ fallback:
   paging_unavailable: documented-emergency-contact-tree
 ~~~
 
-Đối với Sev1 đã **xác định rõ ảnh hưởng diện rộng**, tổ chức có thể quy định page primary và backup đồng thời ngay khi tuyên bố incident, dù đã có ACK. Đó là quy tắc huy động nhân lực, khác với leo thang vì primary không phản hồi. Cần quy định rành mạch để tránh hai người cùng tự ý triển khai biện pháp xung đột.
+For a Sev1 with **confirmed widespread impact**, an organization may specify paging primary and backup simultaneously upon incident declaration, even after ACK. That is a resource mobilization rule, distinct from escalating because primary did not respond. Define it explicitly so two people do not independently execute conflicting actions.
 
-### 6.4. Cơ chế dự phòng khi kênh paging hỏng
+### 6.4. Fallback Mechanism When Paging Channels Fail
 
-Hãy kiểm thử cả tình huống hệ thống tạo cảnh báo/paging bị lỗi: giám sát có thể phát hiện bằng tuyến độc lập, đầu mối có thể gọi qua điện thoại hoặc kênh khẩn cấp dự phòng, và danh sách liên hệ được kiểm soát truy cập. Kịch bản fallback phải nêu người khởi động, cách kiểm tra đã có người nhận, cách ghi nhận diễn biến sau khi hệ thống chính phục hồi.
+Also test scenarios where the alerting/paging system itself fails: monitoring can detect failures via an independent path, contacts can be reached by phone or a backup emergency channel, and contact directories are access-controlled. The fallback plan must state who initiates it, how receipt is verified, and how events are logged once the primary system recovers.
 
-Không đưa số điện thoại cá nhân, token hay mật khẩu vào runbook công khai. Dẫn tới danh bạ/bí mật có kiểm soát truy cập và rà soát định kỳ.
+Do not put personal phone numbers, tokens, or passwords into public runbooks. Link to access-controlled directories/secrets and review them periodically.
 
-## 7. Bàn giao ca và xử lý các ngoại lệ
+## 7. Shift Handover and Handling Exceptions
 
-Một ca không kết thúc chỉ bằng việc đổi tên trên lịch. **Giao ca là chuyển giao trách nhiệm có xác nhận.**
+A shift does not end merely by changing a name on a calendar. **Handover is a confirmed transfer of accountability.**
 
-### 7.1. Checklist bàn giao
+### 7.1. Handover Checklist
 
-| Hạng mục | Người giao phải truyền đạt | Người nhận phải xác nhận |
+| Item | Outgoing person must communicate | Incoming person must confirm |
 | --- | --- | --- |
-| Incident đang mở | Mức độ, IC, diễn biến, tác động hiện tại, bước kế tiếp và người phụ trách | Đã tham gia đúng kênh và hiểu nhiệm vụ |
-| Thay đổi đang diễn ra | Triển khai, migration, feature flag, thời điểm rủi ro cao, rollback | Biết điều kiện dừng hoặc rollback |
-| Tín hiệu đặc biệt | Cảnh báo đã tạm tắt, ngưỡng đang tinh chỉnh, dashboard bất thường | Biết thời hạn và chủ sở hữu của mọi ngoại lệ |
-| Tồn đọng cần theo dõi | Ticket, vendor đang xử lý, workaround, điểm chưa chắc chắn | Có người theo dõi và mốc kiểm tra tiếp |
-| Công cụ và quyền | Pager routing, dashboard, quyền truy cập, kết nối bridge | Có thể nhận alert và sử dụng công cụ thiết yếu |
+| Open incidents | Severity, IC, timeline, current impact, next steps, and owners | Joined the right channels and understands tasks |
+| Ongoing changes | Deployments, migrations, feature flags, high-risk windows, rollback | Knows stop or rollback conditions |
+| Special signals | Silenced alerts, tuned thresholds, anomalous dashboards | Knows expiration and owner of every exception |
+| Follow-up items | Tickets, vendor cases in progress, workarounds, uncertainties | Someone is tracking and knows next check-in time |
+| Tools and access | Pager routing, dashboards, access rights, bridge connection | Can receive alerts and use essential tools |
 
-Nên có **khoảng chồng lấn giao ca ngắn** cho các dịch vụ quan trọng, ví dụ 10–15 phút tùy điều kiện. Nếu một Sev1 vẫn hoạt động, ưu tiên sự liên tục: IC chỉ định người đang giữ trách nhiệm, thời điểm chuyển giao rõ ràng, và yêu cầu người mới xác nhận nhận ca trước khi người cũ rời đi. Không để hai người đều nghĩ “người kia đang chịu trách nhiệm”.
+Have a **short handover overlap** for critical services, e.g., 10–15 minutes depending on conditions. If a Sev1 is still active, prioritize continuity: the IC designates who holds accountability, clarifies the transition time, and requires the incoming person to confirm takeover before the outgoing person steps away. Never let two people both assume "the other person is handling it."
 
-### 7.2. Các tình huống ngoại lệ phải có chính sách
+### 7.2. Exceptions That Must Have Policies
 
-| Tình huống | Cách xử lý có kiểm soát |
+| Situation | Controlled handling |
 | --- | --- |
-| **Primary nghỉ đột xuất hoặc mất kết nối** | Backup tiếp nhận tạm; quản lý lịch chỉ định primary/backup mới và cập nhật hệ thống ngay |
-| **Đổi ca do nghỉ phép hoặc ngày lễ** | Hai bên đồng ý, người duyệt kiểm tra năng lực và xung đột, thay đổi trên nguồn lịch chính thức, thử routing |
-| **Primary và backup cùng không phản hồi** | Kích hoạt tuyến leo thang cuối và kênh khẩn cấp đã diễn tập |
-| **Hai incident xảy ra đồng thời** | Chia responder theo mức độ/tác động; backup xử lý luồng thứ hai, IC điều phối tài nguyên hoặc huy động đội khác |
-| **Incident kéo dài qua nhiều ca** | Bàn giao chủ động về trạng thái hệ thống, giả thuyết, hành động đã thử, rủi ro, mốc cập nhật và nhiệm vụ còn mở |
-| **Người trực thiếu quyền production** | Chuyển sang người có quyền được cấp hợp lệ, khắc phục vấn đề quyền trong cải tiến hệ thống; không dùng tài khoản dùng chung trái chính sách |
-| **Phụ thuộc thuộc đội khác** | Người sở hữu incident vẫn giữ phối hợp đến khi đội chuyên môn xác nhận tiếp nhận hạng mục cụ thể |
+| **Primary is suddenly unavailable or unreachable** | Backup temporarily takes over; schedule manager assigns new primary/backup and updates system immediately |
+| **Shift swap for leave or holidays** | Both parties agree, approver checks capability and conflicts, update official schedule source, test routing |
+| **Neither primary nor backup responds** | Trigger final escalation path and rehearsed emergency channel |
+| **Two incidents occur concurrently** | Split responders by severity/impact; backup handles second stream, IC coordinates resources or mobilizes another team |
+| **Incident spans multiple shifts** | Proactive handover of system state, hypotheses, attempted actions, risks, update cadence, and open tasks |
+| **On-call lacks production permissions** | Transfer to an authorized operator, fix access gaps in system improvements; never use shared accounts against policy |
+| **Dependency belongs to another team** | Incident owner maintains coordination until the specialist team confirms acceptance of the specific item |
 
-Thực hiện hoán đổi bằng hệ thống lịch chính thức. Thỏa thuận riêng trong tin nhắn nhưng không cập nhật routing là nguồn gây sự cố rất phổ biến: tên trên trang lịch và người thực sự được page sẽ không khớp.
+Perform swaps through the official scheduling system. Private chat agreements without updating routing are a very common failure source: the name on the calendar and the person actually paged will not match.
 
-## 8. Từ lịch trực đến quy trình Incident Command
+## 8. From On-Call Schedule to Incident Command
 
-Với cảnh báo đơn lẻ, primary có thể tự xử lý theo runbook. Khi tác động đạt tiêu chí incident nghiêm trọng, một dòng công việc khác phải bắt đầu:
+For an isolated alert, the primary can resolve it using the runbook. When impact meets major incident criteria, a different workflow must start:
 
-1. **Xác định và công bố mức ảnh hưởng:** dịch vụ nào, người dùng nào, từ khi nào, còn tiếp diễn không; ghi rõ thông tin chưa chắc chắn.
-2. **Chỉ định IC:** người điều phối mục tiêu và nhịp ứng phó; primary chịu trách nhiệm kỹ thuật ban đầu cho đến khi có phân công rõ hơn.
-3. **Tách luồng xử lý và truyền thông:** responder giảm thiểu sự cố; IC duy trì quyết định, nhật ký và việc cần làm; người phụ trách truyền thông cập nhật theo chính sách.
-4. **Gọi đúng nguồn lực:** backup, đội database, network, security, nhà cung cấp hoặc lãnh đạo vận hành tùy ảnh hưởng và quyền hạn.
-5. **Xác minh khôi phục:** kiểm tra SLI, giao dịch đầu cuối, hàng đợi tồn, dữ liệu và phản hồi người dùng; theo dõi đủ lâu theo runbook.
-6. **Hậu sự cố:** viết postmortem không đổ lỗi, phân tích đường phát hiện–ACK–leo thang–khắc phục; chỉnh lịch, routing, runbook và diễn tập.
+1. **Identify and announce impact:** which service, which users, since when, still ongoing; clearly state uncertainties.
+2. **Designate an IC:** coordinates objectives and response cadence; primary holds initial technical accountability until clearer assignment.
+3. **Separate remediation and communication streams:** responders mitigate; IC maintains decisions, log, and action items; communications lead updates per policy.
+4. **Summon the right resources:** backup, database, network, security, vendor, or operations leadership depending on impact and authority.
+5. **Verify recovery:** check SLIs, end-to-end transactions, backlogs, data, and user feedback; observe long enough per runbook.
+6. **Post-incident:** write a blameless postmortem, analyze the detection–ACK–escalation–remediation chain; refine schedules, routing, runbooks, and drills.
 
-Ví dụ nhịp cập nhật có thể là mỗi 15–30 phút trong Sev1, nhưng cần bám chính sách và nhu cầu thực tế. Tránh biến người đang sửa lỗi thành người phải liên tục viết nhiều bản báo cáo; IC và đầu mối truyền thông nên gánh phần điều phối.
+For example, update cadence might be every 15–30 minutes during a Sev1, but follow policy and actual needs. Avoid turning the engineer actively fixing the issue into someone constantly writing multiple reports; the IC and communications lead should shoulder coordination.
 
-## 9. Tình huống thực hành: Payment API lỗi ngoài giờ
+## 9. Practice Scenario: After-Hours Payment API Outage
 
-Giả sử đang ở **tuần 1** của bảng lịch: **An trực chính, Chi trực dự phòng**. Payment API production có tỷ lệ giao dịch thất bại tăng mạnh, ảnh hưởng rõ rệt đến thanh toán; hệ thống phân loại sự cố theo tiêu chí Sev1 đã duyệt.
+Suppose it is **Week 1** of the schedule: **An is primary, Chi is backup**. Production Payment API sees a sharp spike in failed transactions, visibly impacting payments; the system classifies the incident per approved Sev1 criteria.
 
-| Thời điểm ví dụ | Điều xảy ra | Điều hệ thống/quy trình cần bảo đảm |
+| Example time | What happens | What the system/process must ensure |
 | --- | --- | --- |
-| **21:07** | Giám sát phát alert, pager gọi An | Alert gắn đúng dịch vụ và runbook; ghi mốc bắt đầu |
-| **21:12** | An chưa ACK sau 5 phút | Routing tự gọi Chi; không chờ ai “nhớ” nhắn thủ công |
-| **21:13** | Chi ACK, xác nhận An không liên lạc được và đánh giá tác động | Chi trở thành responder ban đầu; có quyền truy cập cần thiết |
-| **21:15** | Incident Sev1 được công bố; Bình được phân vai IC, nhóm Data Platform được gọi vì có dấu hiệu nghẽn kết nối database | IC điều phối, responder tìm cách giảm thiểu, quyền sở hữu từng luồng được nêu rõ |
-| **21:24** | Chi thực hiện phương án giảm thiểu đã phê duyệt theo runbook; nhóm dữ liệu điều tra giới hạn kết nối | Nhật ký ghi hành động, giả thuyết, hệ quả và điều kiện rollback |
-| **21:39** | Tỷ lệ lỗi giảm, giao dịch mới thành công; còn backlog cần xử lý | Chưa đóng incident cho đến khi kiểm tra luồng đầu cuối, backlog và tính nhất quán dữ liệu |
-| **22:05** | IC xác nhận tiêu chí khôi phục đạt, giao nhiệm vụ theo dõi và điều tra sau sự cố | Có chủ sở hữu các việc còn mở, kế hoạch cập nhật stakeholder và postmortem |
+| **21:07** | Monitoring fires alert, pager calls An | Alert links the right service and runbook; logs start timestamp |
+| **21:12** | An has not ACKed after 5 minutes | Routing automatically calls Chi; does not wait for someone to "remember" to message manually |
+| **21:13** | Chi ACKs, confirms An is unreachable, and assesses impact | Chi becomes initial responder; has required access |
+| **21:15** | Sev1 incident is declared; Binh is assigned IC, Data Platform is paged due to signs of DB connection bottleneck | IC coordinates, responders seek mitigation, ownership of each stream is explicitly stated |
+| **21:24** | Chi applies approved mitigation per runbook; data team investigates connection limits | Log records actions, hypotheses, outcomes, and rollback conditions |
+| **21:39** | Error rate drops, new transactions succeed; backlog remains to clear | Do not close incident until end-to-end flow, backlog, and data consistency are verified |
+| **22:05** | IC confirms recovery criteria met, assigns monitoring and post-incident investigation tasks | Open items have owners, stakeholder update plan, and postmortem scheduled |
 
-Các thời điểm và diễn biến đều **giả định để minh họa**. Điểm quyết định là quy trình vẫn vận hành khi primary vắng mặt. Nếu Chi cũng không phản hồi trước **21:17** (T+10), tuyến leo thang cuối đã được định nghĩa phải được kích hoạt. Nếu An xuất hiện sau khi Chi nhận trách nhiệm, hai người cần trao đổi và IC quyết định phân công mới, tránh giẫm chân.
+All times and events are **illustrative**. The decisive point is that the process still works when the primary is absent. If Chi also fails to respond before **21:17** (T+10), the defined final escalation tier must trigger. If An appears after Chi has taken ownership, the two must sync and the IC decides on new assignments to avoid stepping on each other's toes.
 
-Bài học từ tình huống không chỉ là “backup phải bắt máy”. Cần phân tích liệu alert gắn đúng tác động khách hàng, escalation có hoạt động đúng, responder được cấp quyền đủ, runbook có giúp giảm thiểu, truyền thông có được cập nhật và tiêu chí khôi phục có đủ chặt chẽ.
+The lesson from this scenario is not merely "backup must pick up the phone." Analyze whether the alert reflected customer impact, whether escalation worked properly, whether the responder had sufficient permissions, whether the runbook enabled mitigation, whether communications were updated, and whether recovery criteria were strict enough.
 
-## 10. Đo lường và cải tiến lịch trực
+## 10. Measuring and Improving On-Call Schedules
 
-Các chỉ số dưới đây nên được xem theo **xu hướng và phân bố theo ca/người/dịch vụ**, phục vụ cải tiến hệ thống thay vì dùng riêng lẻ để quy trách nhiệm cá nhân.
+The metrics below should be viewed by **trend and distribution across shifts/people/services** to drive system improvement rather than individually assigning blame.
 
-| Chỉ số | Cách hiểu/đo | Điều nên điều tra khi xấu đi |
+| Metric | How to understand/measure | What to investigate when degrading |
 | --- | --- | --- |
-| **Độ phủ thực tế của lịch** | Tỷ lệ phút trong khung cam kết có primary và backup hợp lệ, khác người và có khả năng tiếp nhận | Thiếu nhân sự, ca trống, người nghỉ phép, định tuyến khác lịch |
-| **TTA trung vị và P95** | Thời gian từ page đến ACK của người nhận trách nhiệm, tách theo Sev và khung giờ | Kênh page kém, thời hạn quá ngắn, trực quá tải, nhiễu alert |
-| **Tỷ lệ leo thang vì không ACK** | Số alert phải gọi backup/tuyến cuối chia cho alert có yêu cầu page | Routing lỗi, liên hệ chưa cập nhật, lịch không khả thi |
-| **Pager load/người/ca** | Số page, số lần thức giấc, số giờ trực tiếp xử lý ngoài giờ | Chất lượng giám sát, thiếu tự động hóa, chia ca không công bằng |
-| **Tỷ lệ alert hành động được** | Tỷ lệ page dẫn đến quyết định/hành động hữu ích | Alert nhiễu, ngưỡng sai, trùng lặp, thiếu SLO định hướng |
-| **Tỷ lệ bàn giao và diễn tập đạt yêu cầu** | Ca có xác nhận giao nhận; lần thử paging và fallback thành công | Runbook/đầu mối lạc hậu, thiếu quyền truy cập, thao tác khó thực hiện |
+| **Effective schedule coverage** | Percentage of minutes in committed window with valid, distinct, reachable primary and backup | Understaffing, empty shifts, leave, routing out of sync with schedule |
+| **Median and P95 TTA** | Time from page to ACK by accountable responder, split by Sev and time window | Poor paging channel, overly tight deadline, on-call overload, alert noise |
+| **No-ACK escalation rate** | Alerts escalating to backup/final tier divided by page-worthy alerts | Broken routing, outdated contacts, unfeasible schedule |
+| **Pager load/person/shift** | Page count, nighttime wake-ups, direct after-hours handling hours | Monitoring quality, lack of automation, unfair shift distribution |
+| **Actionable alert rate** | Percentage of pages leading to useful decisions/actions | Noisy alerts, wrong thresholds, duplicates, lack of SLO orientation |
+| **Handover and drill pass rate** | Shifts with confirmed handover; successful paging and fallback tests | Outdated runbooks/contacts, missing permissions, hard-to-execute procedures |
 
-Ví dụ công thức độ phủ:
+Example coverage formula:
 
 ~~~text
-Độ phủ lịch (%) =
-    Số phút có primary và backup hợp lệ trong khung cam kết
-    ------------------------------------------------------- × 100
-          Tổng số phút thuộc khung hỗ trợ đã cam kết
+Schedule coverage (%) =
+    Minutes with valid primary and backup in committed window
+    -------------------------------------------------------- × 100
+             Total minutes in committed support window
 ~~~
 
-Một mục tiêu giả định có thể là **không có phút thiếu người trực trong khung cam kết** và theo dõi **P95 thời gian ACK của Sev1** dưới ngưỡng do tổ chức định nghĩa. Không áp dụng máy móc một ngưỡng chung cho mọi đội. Chỉ số cần phản ánh cả chất lượng ứng phó và sức khỏe của người trực; mục tiêu ACK thấp đến mức buộc mọi người luôn thức là không bền vững.
+An illustrative target might be **zero minutes without on-call coverage in committed windows** and tracking **P95 Sev1 ACK time** below an organization-defined threshold. Do not mechanically apply one universal threshold to every team. Metrics must reflect both response quality and responder well-being; an ACK target so low it forces everyone to stay awake is unsustainable.
 
-Cách cải tiến cụ thể sau một incident hoặc buổi diễn tập:
+Concrete improvements after an incident or drill:
 
-- Tìm nơi mất thời gian: phát hiện, định tuyến, ACK, chẩn đoán, phân quyền, gọi SME hay bàn giao.
-- Loại alert không hành động được, gộp cảnh báo trùng và sửa ngưỡng theo tác động người dùng.
-- Bổ sung lệnh kiểm tra, rollback, đường dẫn dashboard và thông tin phụ thuộc vào runbook.
-- Diễn tập tuyến backup, tuyến cuối và trường hợp paging thất bại; cập nhật danh bạ, quyền, lịch.
-- Rà soát tổng tải trực, phân bổ cuối tuần/ngày lễ và khả năng nghỉ phục hồi; tăng nhân lực hoặc đổi mô hình ca khi cần.
+- Find where time was lost: detection, routing, ACK, diagnosis, permissions, summoning SMEs, or handover.
+- Remove non-actionable alerts, merge duplicate alerts, and tune thresholds around user impact.
+- Add verification commands, rollback steps, dashboard links, and dependency details to runbooks.
+- Drill backup routes, final escalation paths, and paging failures; update directories, permissions, and schedules.
+- Review total on-call load, weekend/holiday distribution, and recovery rest capacity; increase staffing or change shift models when needed.
 
-## 11. Checklist phát hành lịch trực mới
+## 11. Checklist for Launching a New On-Call Schedule
 
-Trước khi đưa lịch vào vận hành, người phụ trách có thể dùng checklist kiểm tra sau:
+Before putting a schedule into operation, the owner can use this verification checklist:
 
-- [ ] Danh mục dịch vụ, môi trường, mức độ sự cố và thời gian cam kết đã được chủ sở hữu xác nhận.
-- [ ] Mọi ca có primary và backup **khác người**, đủ quyền và năng lực.
-- [ ] Ca được tạo trên **nguồn lịch duy nhất**; múi giờ, ngày lễ, nghỉ phép và đổi ca không gây khoảng hở.
-- [ ] Routing từ alert → primary → backup → tuyến cuối được cấu hình theo mức độ và giờ hỗ trợ.
-- [ ] Cảnh báo thường và ticket không cần phản hồi khẩn cấp không đánh thức người ngoài giờ.
-- [ ] Có điều kiện huy động IC, chuyên gia và đầu mối truyền thông khi tuyên bố incident.
-- [ ] Runbook, dashboard, hệ thống log, quyền truy cập, liên hệ khẩn cấp và rollback đã được kiểm tra.
-- [ ] Đã gửi alert thử tới **đúng người trực thực tế**, mô phỏng primary không ACK và kiểm tra backup/tuyến cuối.
-- [ ] Có quy trình giao ca, xử lý incident kéo dài, đổi ca và mất khả năng liên lạc.
-- [ ] Đã thống nhất cách đo độ phủ, tải trực, TTA và lịch rà soát cải tiến.
+- [ ] Service inventory, environments, severities, and committed hours confirmed by owners.
+- [ ] Every shift has a **distinct** primary and backup with adequate permissions and capability.
+- [ ] Shifts are created in a **single source of truth**; time zones, holidays, leave, and swaps leave no gaps.
+- [ ] Routing from alert → primary → backup → final escalation is configured by severity and support hours.
+- [ ] Routine alerts and non-urgent tickets do not wake responders after hours.
+- [ ] Criteria exist to mobilize IC, specialists, and communications lead upon incident declaration.
+- [ ] Runbooks, dashboards, log systems, access permissions, emergency contacts, and rollbacks are verified.
+- [ ] Test alert sent to the **actual on-call person**, primary no-ACK simulated, and backup/final tier verified.
+- [ ] Procedures exist for shift handover, prolonged incidents, shift swaps, and loss of contact.
+- [ ] Agreed measurement for coverage, on-call load, TTA, and improvement review cadence.
 
-## Kết luận
+## Conclusion
 
-Thiết kế lịch trực là thiết kế **năng lực ứng phó có thể kiểm chứng**. Trực chính tạo một điểm chịu trách nhiệm đầu tiên; trực dự phòng bảo đảm tính liên tục khi điểm đó không sẵn sàng; phạm vi hỗ trợ xác định hệ thống và mức độ nào thực sự được cam kết; chính sách leo thang, giao ca và Incident Command nối các mắt xích thành quy trình ứng phó trọn vẹn.
+Designing an on-call schedule means designing **verifiable response capability**. The primary creates a clear first point of accountability; the backup ensures continuity when that point is unavailable; support scope defines which systems and severities are genuinely committed; escalation, handover, and Incident Command policies connect the links into a complete response workflow.
 
-Lịch trực chỉ đáng tin cậy khi đã được **thử bằng cảnh báo thật hoặc diễn tập kiểm soát**, có người nhận được page và hành động được. Sau mỗi sự cố, dùng dữ liệu từ quá trình phát hiện, phân cấp, điều phối, giảm thiểu, truyền thông, xác minh khôi phục và postmortem để làm rõ chỗ cần cải tiến trong lịch, đường leo thang và runbook.
+An on-call schedule is only trustworthy once **tested with real alerts or controlled drills**, proving someone receives the page and can act. After every incident, use data from detection, severity classification, coordination, mitigation, communications, recovery verification, and postmortems to pinpoint what needs improvement in the schedule, escalation path, and runbooks.

@@ -1,41 +1,41 @@
-# Xây dựng tiêu chí phê duyệt plan và lưu dấu vết người chấp thuận
+# Establishing Plan Approval Criteria and Recording Approver Audit Trails
 
-## 1. Vì sao cần quy trình phê duyệt Terraform plan?
+## 1. Why Is a Terraform Plan Approval Workflow Needed?
 
-`terraform plan` cho biết Terraform dự định tạo, cập nhật, thay thế hoặc xóa những tài nguyên nào để đưa hạ tầng về trạng thái được mô tả trong cấu hình. Một plan có thể thay đổi một thẻ nhỏ, nhưng cũng có thể thay thế máy chủ, mở cổng truy cập, xóa ổ đĩa hoặc tác động đến cơ sở dữ liệu đang lưu dữ liệu quan trọng.
+`terraform plan` shows which resources Terraform intends to create, update, replace, or destroy to bring infrastructure to the state described in configuration. A plan might alter a minor tag, yet it can also replace servers, open network ports, delete disks, or affect databases storing critical data.
 
-Vì vậy, trước khi apply ở môi trường dùng chung hoặc sản xuất, nhóm cần có tiêu chí để đánh giá mức độ an toàn và xác định người có quyền chấp thuận. Quy trình phê duyệt cần trả lời được các câu hỏi:
+Therefore, before applying in shared or production environments, teams need criteria to assess safety and define who is authorized to approve. An approval workflow must answer:
 
-- Plan được tạo từ commit, workspace, backend và bộ biến nào?
-- Những tài nguyên nào sẽ thay đổi và tác động dự kiến là gì?
-- Có thao tác destroy, replacement, thay đổi quyền hoặc thay đổi mạng nhạy cảm không?
-- Người review đã kiểm tra các rủi ro và điều kiện vận hành nào?
-- Ai là người chấp thuận, chấp thuận lúc nào và cho đúng plan nào?
-- Sau khi được duyệt, pipeline có apply đúng artifact đã review không?
+- Which commit, workspace, backend, and variable set generated the plan?
+- Which resources will change and what is the expected impact?
+- Are there destroy operations, replacements, permission changes, or sensitive network changes?
+- Which risks and operational prerequisites did the reviewer check?
+- Who approved, when did they approve, and for which exact plan?
+- Once approved, did the pipeline apply the exact artifact that was reviewed?
 
-Một quy trình tốt gắn quyết định phê duyệt với một plan cụ thể, lưu lại bằng chứng đủ để kiểm toán và cho phép truy vết từ thay đổi mã nguồn đến thao tác thực tế trên hạ tầng.
+A good workflow binds the approval decision to a specific plan, preserves sufficient audit evidence, and enables end-to-end traceability from source code changes to actual infrastructure operations.
 
-## 2. Phân biệt người tạo, người review, người phê duyệt và người apply
+## 2. Distinguishing Creator, Reviewer, Approver, and Applier
 
-Trong quy trình triển khai có kiểm soát, các vai trò nên được xác định rõ:
+In a controlled deployment workflow, roles should be clearly defined:
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| Người đề xuất thay đổi | Tạo hoặc cập nhật cấu hình, giải thích mục tiêu và phạm vi thay đổi |
-| Người tạo plan | Chạy Terraform trong đúng môi trường, tạo saved plan và đính kèm thông tin nguồn gốc |
-| Người review kỹ thuật | Kiểm tra tài nguyên, thuộc tính, phụ thuộc, bảo mật, dữ liệu và tác động vận hành |
-| Người phê duyệt | Đưa ra quyết định approve/reject theo chính sách và ghi nhận lý do |
-| Người hoặc pipeline apply | Áp dụng đúng saved plan đã được chấp thuận và lưu kết quả thực thi |
+| Role | Responsibility |
+|---|---|
+| Change proposer | Creates or updates configuration; explains goal and scope of change |
+| Plan creator | Runs Terraform in the target environment, produces saved plan, and attaches provenance metadata |
+| Technical reviewer | Inspects resources, attributes, dependencies, security, data, and operational impact |
+| Approver | Issues approve/reject decision per policy and records rationale |
+| Apply operator or pipeline | Applies the exact approved saved plan and stores execution results |
 
-Ở nhóm nhỏ, một người có thể đảm nhiệm nhiều vai trò, nhưng với thay đổi có rủi ro cao nên tách người đề xuất và người phê duyệt. Người tạo plan không nên tự phê duyệt mọi thay đổi của chính mình trong môi trường sản xuất nếu chính sách yêu cầu kiểm soát chéo.
+In small teams, one person may wear multiple hats, yet for high-risk changes the proposer and approver should be separated. A plan creator should not self-approve every production change if policy requires peer control.
 
-Terraform CLI không tự cung cấp một quy trình phê duyệt theo danh tính tổ chức. Việc xác thực người dùng, phân quyền approve, ghi nhận quyết định và bảo vệ lịch sử thường do hệ thống quản lý mã nguồn, CI/CD, ticket hoặc hệ thống quản trị thay đổi thực hiện. Terraform tạo plan và áp dụng plan; nền tảng điều phối phải bảo đảm đúng người có quyền thực hiện từng bước.
+The Terraform CLI does not itself provide an approval workflow tied to organizational identities. User authentication, approve permissions, decision logging, and history protection are typically handled by source control, CI/CD, ticketing, or change management systems. Terraform generates and applies plans; the orchestration platform must ensure the right individuals execute each step.
 
-## 3. Tạo plan có thể review và tái sử dụng
+## 3. Creating a Reviewable and Reusable Plan
 
-Trước khi tạo plan, xác nhận đang ở đúng thư mục root module, backend, workspace và danh tính cloud. Cấu hình provider, phiên bản Terraform, provider lock file và các giá trị đầu vào đều có thể ảnh hưởng đến kết quả.
+Before creating a plan, confirm you are in the right root module directory, backend, workspace, and cloud identity. Provider configuration, Terraform version, provider lock file, and input values can all affect the outcome.
 
-Quy trình cơ bản:
+Basic workflow:
 
 ```bash
 terraform fmt -check
@@ -45,229 +45,229 @@ terraform workspace show
 terraform plan -out=tfplan
 ```
 
-`terraform plan -out=tfplan` lưu kế hoạch đã tính toán vào tệp nhị phân `tfplan`. Tệp này cho phép bước apply sử dụng chính kế hoạch đã tạo thay vì tính toán lại một kế hoạch khác.
+`terraform plan -out=tfplan` saves the computed plan to the binary `tfplan` file. This file allows the apply step to use the exact generated plan instead of computing a new one.
 
-Để xem nội dung theo dạng dễ đọc:
+To view contents in readable form:
 
 ```bash
 terraform show -no-color tfplan
 ```
 
-Để xuất dạng JSON cho công cụ phân tích hoặc policy engine:
+To export JSON for analysis tools or policy engines:
 
 ```bash
 terraform show -json tfplan
 ```
 
-Không nên chỉ gửi ảnh chụp màn hình phần tổng kết. Người review cần có đủ thông tin để kiểm tra từng tài nguyên và thuộc tính có tác động. Có thể cung cấp bản tóm tắt cho người phê duyệt cùng artifact plan được bảo vệ và báo cáo chi tiết dành cho reviewer kỹ thuật.
+Do not send only a screenshot of the summary section. Reviewers need enough information to inspect each affected resource and attribute. Provide a summary for approvers alongside the protected plan artifact and a detailed report for technical reviewers.
 
-## 4. Tiêu chí 1: xác nhận đúng môi trường và nguồn gốc plan
+## 4. Criterion 1: Confirming Target Environment and Plan Provenance
 
-Trước khi đánh giá thay đổi, người review cần xác nhận plan thuộc đúng môi trường dự kiến. Cùng một cấu hình có thể triển khai vào dev, test hoặc prod; chọn nhầm workspace hoặc backend có thể dẫn đến thay đổi sai tài khoản hoặc sai state.
+Before evaluating changes, reviewers must confirm the plan belongs to the intended environment. The same configuration may deploy to dev, test, or prod; picking the wrong workspace or backend can modify the wrong account or wrong state.
 
-Các thông tin cần đối chiếu:
+Information to cross-check:
 
-- Tên repository, nhánh, pull request hoặc change request.
-- Commit SHA đã tạo plan.
-- Thư mục root module và module con liên quan.
-- Tên workspace và định danh backend/state phù hợp với môi trường.
-- Tài khoản, project, subscription, region hoặc endpoint mục tiêu.
-- Phiên bản Terraform CLI và phiên bản provider được ghi trong `.terraform.lock.hcl`.
-- Tệp biến được sử dụng và nguồn cung cấp biến quan trọng.
-- Thời điểm tạo plan và pipeline run ID.
+- Repository name, branch, pull request, or change request.
+- Commit SHA that generated the plan.
+- Root module directory and relevant child modules.
+- Workspace name and backend/state identifier matching the environment.
+- Target account, project, subscription, region, or endpoint.
+- Terraform CLI version and provider versions recorded in `.terraform.lock.hcl`.
+- Variable files used and sources supplying critical variables.
+- Plan creation timestamp and pipeline run ID.
 
-Không đưa credential, token hoặc giá trị bí mật vào thông tin audit. Chỉ ghi định danh môi trường và tham chiếu đến secret manager hoặc cơ chế danh tính được dùng.
+Do not place credentials, tokens, or secret values into audit records. Record only environment identifiers and references to secret managers or identity mechanisms used.
 
-Nếu không xác nhận được workspace, tài khoản hoặc commit nguồn, plan chưa đủ điều kiện để phê duyệt. Người review cần yêu cầu tạo lại plan trong đúng ngữ cảnh thay vì suy đoán từ tên artifact.
+If the workspace, account, or source commit cannot be verified, the plan is not eligible for approval. Reviewers must request regenerating the plan in the right context rather than guessing from artifact filenames.
 
-## 5. Tiêu chí 2: hiểu phạm vi tạo, cập nhật, thay thế và xóa
+## 5. Criterion 2: Understanding Create, Update, Replace, and Destroy Scope
 
-Người review cần đọc toàn bộ thay đổi, không chỉ xem dòng tổng kết `Plan: ...`. Các nhóm thao tác thường gặp:
+Reviewers must read all changes, not just the `Plan: ...` summary line. Common action patterns:
 
-| Dấu hiệu trong plan | Ý nghĩa thường gặp | Câu hỏi review |
-| --- | --- | --- |
-| `+` | Tạo resource mới | Tài nguyên có cần thiết, đúng môi trường và đúng cấu hình không? |
-| `~` | Cập nhật tại chỗ | Thuộc tính nào thay đổi và có ảnh hưởng dịch vụ không? |
-| `-/+` | Hủy resource cũ rồi tạo resource mới | Có downtime, mất dữ liệu hoặc thay đổi định danh không? |
-| `+/-` | Tạo resource mới trước rồi hủy resource cũ | Nền tảng có cho phép hai đối tượng cùng tồn tại không? |
-| `-` | Xóa resource | Có dữ liệu hoặc dịch vụ phụ thuộc cần giữ lại không? |
+| Indicator in Plan | Typical Meaning | Review Questions |
+|---|---|---|
+| `+` | Create new resource | Is the resource necessary, in the right environment, and properly configured? |
+| `~` | Update in-place | Which attributes change and will it impact the service? |
+| `-/+` | Destroy old resource then create new resource | Will there be downtime, data loss, or identifier changes? |
+| `+/-` | Create new resource first then destroy old resource | Does the platform allow both objects to coexist? |
+| `-` | Destroy resource | Is there data or dependent services that must be preserved? |
 
-Khi plan có replacement hoặc destroy, phải xác định rõ nguyên nhân, đối tượng bị ảnh hưởng, thứ tự thao tác, khả năng khôi phục và người chịu trách nhiệm. Không coi replacement là một cập nhật thông thường chỉ vì số lượng resource trước và sau không đổi.
+When a plan includes replacement or destroy, clearly identify the cause, affected objects, operation order, recovery capability, and accountable owner. Do not treat a replacement as an ordinary update merely because the resource count before and after stays unchanged.
 
-Các câu hỏi tối thiểu:
+Minimum questions:
 
-- Resource nào được thêm, sửa, thay thế hoặc xóa?
-- Có tài nguyên nào thuộc phạm vi dùng chung hoặc được hệ thống khác sử dụng không?
-- Thay đổi có tác động đến ID, IP, DNS, endpoint, route hoặc tên tài nguyên không?
-- Có phụ thuộc nào bị thay đổi hoặc bị loại bỏ không?
-- Kế hoạch có chứa thao tác ngoài phạm vi ticket hoặc pull request không?
+- Which resources are added, modified, replaced, or deleted?
+- Are any resources shared or consumed by other systems?
+- Do changes affect IDs, IPs, DNS, endpoints, routes, or resource names?
+- Are any dependencies modified or removed?
+- Does the plan contain operations outside the ticket or pull request scope?
 
-## 6. Tiêu chí 3: đánh giá bảo mật và quyền truy cập
+## 6. Criterion 3: Assessing Security and Access Permissions
 
-Các thay đổi liên quan đến danh tính, quyền, mạng và dữ liệu cần được review kỹ vì có thể mở rộng phạm vi truy cập hoặc làm suy yếu kiểm soát hiện có.
+Changes involving identities, permissions, networking, and data require careful review because they can widen access scope or weaken existing controls.
 
-Kiểm tra ít nhất:
+Check at minimum:
 
-- IAM role, policy, service account, managed identity và quyền được cấp.
-- Quyền mới có tuân theo nguyên tắc đặc quyền tối thiểu không?
-- Security group, firewall, network ACL, route và endpoint có mở thêm đường truy cập không?
-- Có cổng quản trị hoặc dịch vụ nội bộ nào bị mở ra Internet không?
-- Bucket, database, snapshot hoặc storage có bị thay đổi chế độ công khai không?
-- Encryption, key management, TLS và logging có bị tắt hoặc thay đổi không?
-- Secret hoặc dữ liệu nhạy cảm có xuất hiện trong plan, output hoặc artifact không?
+- IAM roles, policies, service accounts, managed identities, and granted permissions.
+- Whether new permissions adhere to the principle of least privilege.
+- Whether security groups, firewalls, network ACLs, routes, and endpoints open new access paths.
+- Whether any administrative port or internal service is exposed to the Internet.
+- Whether public access settings on buckets, databases, snapshots, or storage are altered.
+- Whether encryption, key management, TLS, or logging is disabled or modified.
+- Whether secrets or sensitive data appear in plans, outputs, or artifacts.
 
-Một thay đổi như `0.0.0.0/0` trên cổng quản trị, cấp quyền `*` cho một principal rộng hoặc tắt mã hóa cần được xem là dấu hiệu rủi ro cao và phải có giải thích, biện pháp giảm thiểu cùng phê duyệt đúng cấp.
+A change such as `0.0.0.0/0` on an administrative port, granting `*` permissions to a broad principal, or disabling encryption must be treated as a high-risk signal requiring justification, mitigations, and proper-level approval.
 
-Đánh dấu `sensitive` trong Terraform không mã hóa nội dung saved plan. Cần bảo vệ quyền đọc artifact và log, đồng thời tránh sao chép giá trị bí mật vào comment hoặc bản ghi phê duyệt.
+Marking values `sensitive` in Terraform does not encrypt saved plan contents. Protect read access to artifacts and logs, and avoid copying secret values into comments or approval records.
 
-## 7. Tiêu chí 4: đánh giá dữ liệu, tính sẵn sàng và khả năng khôi phục
+## 7. Criterion 4: Assessing Data, Availability, and Recoverability
 
-Thao tác thay thế hoặc xóa có thể ảnh hưởng đến dữ liệu và tính liên tục của dịch vụ. Trước khi approve, cần xác định:
+Replacement or deletion operations can affect data and service continuity. Before approving, determine:
 
-- Resource có lưu dữ liệu lâu dài hay không?
-- Snapshot, backup hoặc cơ chế replication gần nhất có tồn tại và đã được kiểm tra khả năng khôi phục chưa?
-- Có thay đổi storage class, retention, versioning, encryption hoặc backup policy không?
-- Thời gian downtime dự kiến và ảnh hưởng tới người dùng là gì?
-- Có thể triển khai theo kiểu create-before-destroy, rolling hoặc blue/green không?
-- Có quota, capacity hoặc giới hạn API đủ để tạo tài nguyên thay thế không?
-- Kế hoạch rollback là gì nếu apply thành công một phần hoặc ứng dụng không hoạt động?
+- Does the resource store persistent data?
+- Do recent snapshots, backups, or replication exist, and has restore capability been tested?
+- Are storage class, retention, versioning, encryption, or backup policies modified?
+- What is the expected downtime and user impact?
+- Can deployment use create-before-destroy, rolling, or blue/green strategies?
+- Are quotas, capacity, and API limits sufficient to create replacement resources?
+- What is the rollback plan if apply succeeds partially or the application fails?
 
-Không nên approve thao tác xóa cơ sở dữ liệu, bucket hoặc ổ đĩa chỉ dựa trên tên resource. Cần xác minh chủ sở hữu dữ liệu, chính sách lưu giữ, yêu cầu backup và xác nhận rằng dữ liệu có thể xóa theo quy trình.
+Never approve deleting a database, bucket, or disk based solely on resource name. Verify the data owner, retention policy, backup requirements, and confirmation that the data may be deleted per procedure.
 
-## 8. Tiêu chí 5: đánh giá phụ thuộc và tác động dây chuyền
+## 8. Criterion 5: Assessing Dependencies and Cascading Impact
 
-Một thay đổi có thể ảnh hưởng đến nhiều resource khác thông qua dependency graph. Ví dụ, thay thế VPC có thể kéo theo subnet, route, network interface và máy ảo; đổi khóa `for_each` có thể làm thay đổi địa chỉ state; thay đổi provider hoặc module có thể ảnh hưởng đến nhiều tài nguyên.
+A single change can affect many other resources through the dependency graph. For example, replacing a VPC can cascade to subnets, routes, network interfaces, and VMs; changing `for_each` keys can alter state addresses; changing providers or modules can affect numerous resources.
 
-Reviewer nên kiểm tra:
+Reviewers should check:
 
-- Resource nào phụ thuộc trực tiếp hoặc gián tiếp vào tài nguyên đang thay đổi?
-- Có `replace_triggered_by`, `depends_on`, `create_before_destroy` hoặc `prevent_destroy` ảnh hưởng đến kế hoạch không?
-- Thay đổi thứ tự list hoặc khóa map có làm địa chỉ resource instance thay đổi không?
-- Có resource nào bị replacement dù nội dung nghiệp vụ không đổi không?
-- Việc tạo trước resource mới có khả thi với tên duy nhất, quota và giới hạn dịch vụ không?
+- Which resources directly or indirectly depend on the changing resource?
+- Do `replace_triggered_by`, `depends_on`, `create_before_destroy`, or `prevent_destroy` affect the plan?
+- Does changing list ordering or map keys shift resource instance addresses?
+- Are any resources replaced even though business content did not change?
+- Is creating the new resource first feasible given unique naming, quotas, and service limits?
 
-Khi cần, dùng `terraform graph` để quan sát quan hệ phụ thuộc. Đồ thị giúp hiểu thứ tự và phạm vi ảnh hưởng, nhưng plan vẫn là căn cứ chính để biết thao tác cụ thể trong lần triển khai này.
+When needed, use `terraform graph` to visualize dependencies. The graph helps clarify ordering and blast radius, though the plan remains the primary authority for exact operations in this run.
 
-## 9. Tiêu chí 6: kiểm tra giá trị chưa xác định, drift và chi phí
+## 9. Criterion 6: Checking Unknown Values, Drift, and Cost
 
-Một số thuộc tính có thể hiển thị `known after apply` vì Terraform chỉ nhận được giá trị sau khi tạo hoặc truy vấn tài nguyên. Reviewer cần phân biệt giá trị chưa biết hợp lý với dữ liệu quan trọng chưa được xác định nhưng vẫn cần phê duyệt.
+Some attributes may show `known after apply` because Terraform receives values only after creating or querying resources. Reviewers must distinguish reasonable unknown values from critical undetermined data that still requires approval.
 
-Đối với các giá trị chưa biết, hãy hỏi:
+For unknown values, ask:
 
-- Có ảnh hưởng đến quyền truy cập, phạm vi mạng hoặc định tuyến không?
-- Có ảnh hưởng đến vị trí dữ liệu, encryption key hoặc endpoint không?
-- Giá trị có được provider hoặc dịch vụ nền tảng kiểm soát theo cách dự đoán được không?
-- Có thể xác minh kết quả sau apply bằng output hoặc bước kiểm tra riêng không?
+- Do they affect access permissions, network scope, or routing?
+- Do they affect data placement, encryption keys, or endpoints?
+- Are values controlled by the provider or platform in a predictable way?
+- Can results be verified post-apply via outputs or a separate check step?
 
-Plan có thay đổi không đồng nghĩa cấu hình mới là nguyên nhân duy nhất. Provider refresh có thể phát hiện drift do thay đổi thủ công ngoài Terraform. Hãy đối chiếu với commit, lịch sử thay đổi và thông tin vận hành để xác định nguồn gốc.
+Changes in a plan do not mean new configuration is the sole cause. Provider refresh may detect drift from manual edits outside Terraform. Cross-check commits, change history, and operational logs to identify the origin.
 
-Đánh giá chi phí khi plan tạo máy chủ, database, NAT gateway, load balancer, storage hoặc dịch vụ tính phí theo thời gian và lưu lượng. Nếu có thay đổi đáng kể, cần ước tính tác động theo chính sách ngân sách hoặc yêu cầu người phụ trách tài chính/kỹ thuật xác nhận.
+Evaluate cost when a plan creates compute instances, databases, NAT gateways, load balancers, storage, or services billed by time and traffic. If changes are significant, estimate impact per budget policy or request financial/technical owner confirmation.
 
-## 10. Tiêu chí 7: kiểm tra policy và chất lượng cấu hình
+## 10. Criterion 7: Checking Policies and Configuration Quality
 
-Ngoài review thủ công, nhóm có thể tự động kiểm tra plan bằng policy-as-code. Terraform có thể xuất plan JSON:
+Beyond manual review, teams can automatically validate plans using policy-as-code. Terraform can export plan JSON:
 
 ```bash
 terraform show -json tfplan > tfplan.json
 ```
 
-Policy engine hoặc công cụ kiểm tra có thể đánh giá các điều kiện như:
+A policy engine or validation tool can evaluate conditions such as:
 
-- Không cho phép resource công khai ngoài danh sách được phê duyệt.
-- Không cho phép tắt mã hóa hoặc logging ở môi trường sản xuất.
-- Không cấp quyền quản trị rộng nếu không có ngoại lệ.
-- Không xóa tài nguyên được bảo vệ hoặc chứa dữ liệu quan trọng.
-- Bắt buộc tag owner, environment, cost center hoặc dữ liệu quản trị.
-- Giới hạn loại máy chủ, region hoặc dịch vụ được phép sử dụng.
+- Disallowing public resources outside an approved allowlist.
+- Disallowing disabling encryption or logging in production environments.
+- Disallowing broad administrative permissions without exceptions.
+- Protecting critical or data-bearing resources from deletion.
+- Enforcing owner, environment, cost center, or governance tags.
+- Restricting allowed instance types, regions, or services.
 
-Kết quả policy check nên được lưu cùng pipeline run và gắn với đúng plan artifact. Policy pass không thay thế review con người cho thay đổi có tác động lớn; policy chỉ kiểm tra các điều kiện đã được mã hóa thành quy tắc.
+Policy check results should be stored alongside the pipeline run and tied to the exact plan artifact. Passing policy checks does not replace human review for high-impact changes; policies only verify conditions encoded into rules.
 
-Plan JSON và saved plan có thể chứa dữ liệu nhạy cảm. Hãy bảo vệ chúng như artifact có quyền truy cập hạn chế, tránh in toàn bộ JSON vào log công khai và đặt thời hạn lưu giữ phù hợp.
+Plan JSON and saved plans can contain sensitive data. Protect them as restricted-access artifacts, avoid printing full JSON to public logs, and set appropriate retention periods.
 
-## 11. Phân loại mức rủi ro và cấp phê duyệt
+## 11. Classifying Risk Levels and Approval Tiers
 
-Nhóm có thể xây dựng ma trận rủi ro để quyết định ai cần review và mức phê duyệt nào được yêu cầu. Ví dụ:
+Teams can build a risk matrix to decide who must review and what level of approval is required. Example:
 
-| Mức | Ví dụ | Yêu cầu review/phê duyệt |
-| --- | --- | --- |
-| Thấp | Thêm tag, mô tả hoặc thay đổi không ảnh hưởng runtime | Một reviewer kỹ thuật hoặc quy trình phê duyệt chuẩn |
-| Trung bình | Thêm resource không lưu dữ liệu, thay đổi capacity hoặc cấu hình mạng nội bộ | Reviewer kỹ thuật và chủ sở hữu dịch vụ |
-| Cao | Replacement máy chủ, thay đổi IAM, public network, database, storage hoặc xóa tài nguyên | Reviewer chuyên môn, chủ sở hữu dịch vụ và người phê duyệt có thẩm quyền |
-| Rất cao | Thay đổi production diện rộng, xóa dữ liệu, thay đổi nền tảng bảo mật hoặc ảnh hưởng nhiều hệ thống | Phê duyệt nhiều bên, change window và kế hoạch rollback đã xác nhận |
+| Level | Example | Review/Approval Requirement |
+|---|---|---|
+| Low | Adding tags, descriptions, or changes with no runtime impact | One technical reviewer or standard approval workflow |
+| Medium | Adding stateless resources, capacity changes, or internal network adjustments | Technical reviewer and service owner |
+| High | Server replacement, IAM changes, public networking, databases, storage, or resource deletion | Specialized reviewer, service owner, and authorized approver |
+| Very High | Broad production changes, data deletion, security foundation changes, or multi-system impact | Multi-party approval, change window, and verified rollback plan |
 
-Đây là mẫu tham khảo. Mỗi tổ chức cần định nghĩa tiêu chí cụ thể theo mức độ quan trọng của hệ thống, yêu cầu tuân thủ và khả năng khôi phục. Không nên chỉ dùng số lượng resource để phân loại rủi ro; một thay đổi duy nhất vào policy IAM hoặc database có thể có tác động lớn hơn hàng chục thay đổi tag.
+This is a reference template. Each organization must define specific criteria based on system criticality, compliance requirements, and recovery capability. Do not classify risk solely by resource count; a single change to an IAM policy or database can carry greater impact than dozens of tag updates.
 
-## 12. Lưu dấu vết người chấp thuận
+## 12. Recording Approver Audit Trails
 
-Một bản ghi phê duyệt cần liên kết được người chấp thuận với chính xác plan đã review. Tối thiểu nên lưu:
+An approval record must link the approver to the exact plan reviewed. At minimum, store:
 
-| Trường thông tin | Mục đích |
-| --- | --- |
-| Repository và commit SHA | Xác định mã nguồn tạo plan |
-| Pull request/change ticket | Liên kết plan với yêu cầu thay đổi |
-| Pipeline run ID | Truy vết lần chạy tạo artifact |
-| Environment, workspace và backend identifier | Xác định phạm vi hạ tầng |
-| Terraform version và provider lock file | Ghi nhận công cụ và provider được dùng |
-| Plan artifact name và SHA-256 | Nhận diện và kiểm tra tính toàn vẹn của tệp plan |
-| Thời điểm tạo plan | Xác định tuổi và bối cảnh của kế hoạch |
-| Người review và người approve | Xác định trách nhiệm và quyền chấp thuận |
-| Thời điểm quyết định | Ghi nhận khi nào plan được duyệt hoặc từ chối |
-| Quyết định và lý do | Lưu trạng thái approve/reject cùng nhận xét |
-| Apply run ID và kết quả | Liên kết quyết định với lần thực thi thực tế |
+| Field | Purpose |
+|---|---|
+| Repository and commit SHA | Identifies source code that produced the plan |
+| Pull request / change ticket | Links plan to the change request |
+| Pipeline run ID | Traces the run that produced the artifact |
+| Environment, workspace, and backend identifier | Identifies infrastructure scope |
+| Terraform version and provider lock file | Records tools and providers used |
+| Plan artifact name and SHA-256 | Identifies and verifies integrity of the plan file |
+| Plan creation timestamp | Establishes age and context of the plan |
+| Reviewer and approver | Establishes accountability and approval authority |
+| Decision timestamp | Records when the plan was approved or rejected |
+| Decision and rationale | Stores approve/reject status along with comments |
+| Apply run ID and outcome | Links the decision to actual execution |
 
-Không nên chỉ lưu tên hiển thị của người phê duyệt. Hãy dùng danh tính đã xác thực từ hệ thống quản lý mã nguồn hoặc CI/CD, ví dụ user ID, email tổ chức hoặc định danh tài khoản có thể truy vết. Bản ghi cần có dấu thời gian và quyền chỉnh sửa hạn chế.
+Do not store only an approver's display name. Use authenticated identities from source control or CI/CD, such as user ID, organizational email, or traceable account identifier. Records must be timestamped with restricted edit permissions.
 
-Terraform không tự ghi lại quyết định approve của một cá nhân. Cần dùng cơ chế approval của nền tảng CI/CD, pull request review hoặc change management system để ghi nhận danh tính, thời điểm và quyết định. Nếu tổ chức yêu cầu audit bất biến, hãy lưu log trong hệ thống có kiểm soát sửa/xóa và chính sách retention phù hợp.
+Terraform does not itself record an individual's approval decision. Use CI/CD approval gates, pull request reviews, or a change management system to capture identity, timestamp, and decision. If organizational compliance requires immutable auditing, store logs in a tamper-resistant system with appropriate retention policies.
 
-## 13. Gắn approval với đúng saved plan
+## 13. Binding Approval to the Exact Saved Plan
 
-Một rủi ro phổ biến là người review xem một plan, nhưng pipeline lại chạy `terraform apply` để tính toán hoặc áp dụng một plan khác. Để tránh tình huống này, approval cần gắn với artifact cụ thể.
+A common risk is reviewers inspecting one plan while the pipeline runs `terraform apply` to compute or apply a different plan. To prevent this, bind approval to a specific artifact.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Pipeline checkout đúng commit và khởi tạo đúng backend/workspace.
-2. Pipeline chạy `terraform plan -out=tfplan`.
-3. Pipeline tạo bản hiển thị dễ đọc bằng `terraform show -no-color tfplan` và có thể xuất JSON để policy check.
-4. Pipeline tính SHA-256 của `tfplan`, lưu cùng metadata và tải artifact lên kho lưu trữ được bảo vệ.
-5. Reviewer kiểm tra nội dung plan, policy result và thông tin nguồn gốc.
-6. Người có thẩm quyền approve đúng pipeline run và đúng artifact hash.
-7. Bước apply tải lại artifact đã được duyệt, xác minh hash và chạy `terraform apply tfplan`.
-8. Pipeline ghi nhận actor thực thi, thời gian, kết quả apply và liên kết tới approval record.
+1. Pipeline checks out the exact commit and initializes the right backend/workspace.
+2. Pipeline runs `terraform plan -out=tfplan`.
+3. Pipeline generates a human-readable view with `terraform show -no-color tfplan` and optionally exports JSON for policy checks.
+4. Pipeline computes the SHA-256 of `tfplan`, saves it with metadata, and uploads the artifact to protected storage.
+5. Reviewers inspect plan contents, policy results, and provenance metadata.
+6. An authorized approver approves the exact pipeline run and exact artifact hash.
+7. The apply step downloads the approved artifact, verifies the hash, and runs `terraform apply tfplan`.
+8. Pipeline records the executing actor, timestamp, apply outcome, and link to the approval record.
 
-Có thể tính hash của artifact trên Bash:
+You can compute the artifact hash in Bash:
 
 ```bash
 sha256sum tfplan
 ```
 
-Hoặc PowerShell:
+Or PowerShell:
 
 ```powershell
 Get-FileHash tfplan -Algorithm SHA256
 ```
 
-Hash giúp phát hiện artifact bị thay đổi giữa lúc review và apply. Tuy nhiên, hash chỉ có giá trị khi bản ghi hash được lưu trong hệ thống đáng tin cậy và gắn với quyền truy cập/approval đã xác thực. Nếu tạo lại plan, kể cả từ cùng commit, cần xem đó là một artifact mới và review lại theo chính sách.
+Hashing detects whether an artifact changed between review and apply. However, a hash is only meaningful when the hash record is stored in a trusted system and bound to authenticated access/approvals. If a plan is regenerated—even from the same commit—treat it as a new artifact and re-review per policy.
 
-## 14. Kiểm tra tính hợp lệ của saved plan trước khi apply
+## 14. Verifying Saved Plan Validity Before Apply
 
-Saved plan phản ánh cấu hình, đầu vào và state tại thời điểm tạo. Nó không phải giấy phép áp dụng vô thời hạn. Trong khoảng thời gian chờ review, state có thể thay đổi do một lần triển khai khác, thay đổi thủ công hoặc một quy trình tự động khác.
+A saved plan reflects configuration, inputs, and state at creation time. It is not an indefinite license to apply. During the wait for review, state can change due to another deployment, manual edits, or another automated process.
 
-Terraform có thể từ chối apply saved plan nếu state đã thay đổi khiến kế hoạch không còn hợp lệ. Khi đó, không nên cố áp dụng bằng cách bỏ qua kiểm tra. Hãy tạo plan mới, đánh giá các khác biệt và xin phê duyệt lại.
+Terraform may reject applying a saved plan if state changed in a way that invalidates the plan. Do not attempt to force-apply by bypassing checks. Generate a new plan, evaluate differences, and obtain fresh approval.
 
-Trước khi apply, pipeline cần xác minh:
+Before apply, the pipeline must verify:
 
-- Artifact đúng với pipeline run đã được approve.
-- SHA-256 khớp với hash trong approval record.
-- Artifact thuộc đúng commit, workspace, backend và môi trường.
-- Plan chưa bị thay thế bởi artifact khác.
-- Thời gian từ lúc plan đến lúc apply còn trong giới hạn chính sách.
-- Approval chưa bị thu hồi và chưa hết hiệu lực.
+- The artifact matches the approved pipeline run.
+- SHA-256 matches the hash in the approval record.
+- The artifact belongs to the right commit, workspace, backend, and environment.
+- The plan has not been superseded by another artifact.
+- Elapsed time from plan to apply remains within policy limits.
+- Approval has not been revoked and has not expired.
 
-Nếu có thay đổi cấu hình, provider version, biến đầu vào hoặc state sau khi phê duyệt, cần đánh giá xem plan có còn phản ánh đúng ý định đã duyệt hay không. Thông thường, thay đổi có ý nghĩa sẽ yêu cầu tạo plan mới và review lại.
+If configuration, provider versions, input variables, or state change after approval, assess whether the plan still reflects the approved intent. Typically, meaningful changes require generating a new plan and re-reviewing.
 
-## 15. Mẫu bản ghi phê duyệt
+## 15. Sample Approval Record
 
-Một bản ghi có thể được lưu trong hệ thống ticket, pull request hoặc CI/CD. Ví dụ cấu trúc dữ liệu minh họa:
+A record can be stored in a ticketing system, pull request, or CI/CD. Illustrative data structure example:
 
 ```yaml
 change_id: CHG-2026-0142
@@ -290,7 +290,7 @@ approver:
   identity: approver@example.org
   decision: approved
   approved_at: 2026-11-30T10:00:00Z
-  comment: "Đã kiểm tra replacement, backup và cửa sổ triển khai."
+  comment: "Verified replacement, backup, and deployment window."
 apply:
   run_id: terraform-prod-5832
   actor: deployment-service
@@ -298,59 +298,59 @@ apply:
   result: succeeded
 ```
 
-Các giá trị trong ví dụ chỉ minh họa cấu trúc, không phải thông tin của một lần triển khai thực tế. Không đưa mật khẩu, token, access key hoặc nội dung nhạy cảm của plan vào bản ghi. `backend_ref` nên là định danh an toàn, không chứa thông tin xác thực.
+Values in this example only illustrate structure, not an actual deployment. Never place passwords, tokens, access keys, or sensitive plan contents into the record. `backend_ref` should be a safe identifier containing no credentials.
 
-## 16. Từ chối, thu hồi hoặc hết hạn phê duyệt
+## 16. Rejecting, Revoking, or Expiring Approvals
 
-Phê duyệt cần có trạng thái rõ ràng. Nếu reviewer phát hiện thay đổi ngoài phạm vi, rủi ro chưa được xử lý hoặc thiếu bằng chứng, họ có thể từ chối plan và yêu cầu cập nhật. Khi plan thay đổi sau review, quyết định cũ không nên được tự động chuyển sang artifact mới.
+Approvals must have clear states. If reviewers detect out-of-scope changes, unmitigated risks, or missing evidence, they can reject the plan and request updates. When a plan changes after review, an old decision must not carry over automatically to the new artifact.
 
-Một số trường hợp cần yêu cầu phê duyệt lại:
+Cases requiring re-approval:
 
-- Commit hoặc cấu hình Terraform thay đổi sau khi plan được tạo.
-- Provider lock file hoặc phiên bản Terraform thay đổi.
-- Bộ biến đầu vào hoặc workspace/backend thay đổi.
-- State bị cập nhật bởi một lần apply khác.
-- Artifact hash không khớp.
-- Approval đã hết hạn hoặc bị thu hồi.
-- Plan mới có thao tác destroy/replacement hoặc thay đổi bảo mật ngoài phạm vi đã duyệt.
+- Commit or Terraform configuration changed after plan creation.
+- Provider lock file or Terraform version changed.
+- Input variable set or workspace/backend changed.
+- State was updated by another apply.
+- Artifact hash mismatch.
+- Approval expired or was revoked.
+- New plan contains destroy/replacement operations or security changes outside approved scope.
 
-Nếu plan hết hạn, hãy tạo plan mới và review lại. Không dùng saved plan cũ chỉ vì artifact vẫn còn tồn tại trong kho lưu trữ.
+If a plan expires, generate a new plan and re-review. Never use an old saved plan simply because the artifact still sits in storage.
 
-## 17. Lưu trữ audit trail và bảo vệ bằng chứng
+## 17. Retaining Audit Trails and Protecting Evidence
 
-Bản ghi review và approval cần được lưu theo thời hạn phù hợp với chính sách vận hành, kiểm toán và tuân thủ. Nên lưu liên kết giữa pull request, pipeline run, plan artifact, approval record và apply result để có thể truy vết xuyên suốt.
+Review and approval records must be retained per operational, audit, and compliance policies. Keep links among pull requests, pipeline runs, plan artifacts, approval records, and apply results for end-to-end traceability.
 
-Các biện pháp nên áp dụng:
+Measures to apply:
 
-- Giới hạn quyền đọc saved plan và plan JSON theo nguyên tắc đặc quyền tối thiểu.
-- Lưu artifact trong kho có kiểm soát phiên bản, retention và quyền tải xuống.
-- Ghi nhận actor và timestamp từ hệ thống xác thực, không cho phép người dùng sửa tùy ý.
-- Giữ lại log policy check, review comment và kết quả apply.
-- Ghi lại lý do cho các ngoại lệ hoặc quyết định phê duyệt khẩn cấp.
-- Không lưu credential hoặc giá trị secret trong ticket, comment hoặc audit manifest.
-- Đặt thời hạn xóa artifact theo chính sách vì plan có thể chứa dữ liệu nhạy cảm.
+- Restrict read permissions on saved plans and plan JSON per least privilege.
+- Store artifacts in repositories with versioning, retention, and download controls.
+- Capture actors and timestamps from authentication systems without allowing arbitrary user edits.
+- Retain policy check logs, review comments, and apply results.
+- Document rationales for exceptions or emergency approvals.
+- Never store credentials or secret values in tickets, comments, or audit manifests.
+- Enforce artifact deletion schedules per policy because plans can contain sensitive data.
 
-Audit trail cần đủ chi tiết để trả lời ai đã đề xuất, ai đã review, ai đã approve, plan nào được áp dụng và kết quả ra sao. Đồng thời, cần giới hạn dữ liệu nhạy cảm để bằng chứng kiểm toán không trở thành nguồn rò rỉ thông tin.
+Audit trails must be detailed enough to answer who proposed, who reviewed, who approved, which plan was applied, and what happened. At the same time, limit sensitive data so audit evidence never becomes an information leak.
 
-## 18. Checklist review và phê duyệt plan
+## 18. Plan Review and Approval Checklist
 
-- [ ] Đúng repository, commit, pull request và change ticket.
-- [ ] Đúng tài khoản/project/subscription, region, backend và workspace.
-- [ ] Phiên bản Terraform và provider lock file đã được xác nhận.
-- [ ] Đã đọc toàn bộ resource tạo, cập nhật, replacement và destroy.
-- [ ] Đã kiểm tra IAM, network, public exposure, encryption và logging.
-- [ ] Đã xác minh dữ liệu, backup, retention và kế hoạch khôi phục.
-- [ ] Đã đánh giá dependency graph, downtime, quota và chi phí.
-- [ ] Đã xem xét các giá trị `known after apply` có ảnh hưởng đến an toàn.
-- [ ] Policy checks đã chạy và kết quả được lưu.
-- [ ] Người review và người approve đúng thẩm quyền, có danh tính xác thực.
-- [ ] Approval gắn với đúng plan artifact và SHA-256.
-- [ ] Saved plan chưa hết hạn và vẫn hợp lệ với state hiện tại.
-- [ ] Pipeline apply đúng artifact đã được phê duyệt.
-- [ ] Apply run ID, actor, thời gian và kết quả được ghi vào audit trail.
+- [ ] Correct repository, commit, pull request, and change ticket.
+- [ ] Correct account/project/subscription, region, backend, and workspace.
+- [ ] Terraform version and provider lock file verified.
+- [ ] Read all created, updated, replaced, and destroyed resources.
+- [ ] Checked IAM, networking, public exposure, encryption, and logging.
+- [ ] Verified data, backups, retention, and recovery plan.
+- [ ] Assessed dependency graph, downtime, quotas, and cost.
+- [ ] Reviewed `known after apply` values impacting safety.
+- [ ] Policy checks ran and results are recorded.
+- [ ] Reviewer and approver have proper authority and verified identities.
+- [ ] Approval is bound to the exact plan artifact and SHA-256.
+- [ ] Saved plan has not expired and remains valid against current state.
+- [ ] Pipeline applies the exact approved artifact.
+- [ ] Apply run ID, actor, timestamp, and outcome are recorded in the audit trail.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Phê duyệt Terraform plan cần dựa trên phạm vi thay đổi, môi trường, bảo mật, dữ liệu, phụ thuộc, chi phí và khả năng khôi phục. Người review cần hiểu các thao tác tạo, cập nhật, replacement và destroy, còn người phê duyệt phải có thẩm quyền phù hợp và đưa ra quyết định gắn với một kế hoạch cụ thể.
+Terraform plan approval should be grounded in change scope, environment, security, data, dependencies, cost, and recoverability. Reviewers must understand create, update, replace, and destroy operations, while approvers must hold appropriate authority and tie decisions to a specific plan.
 
-Lưu dấu vết commit, pipeline run, workspace, backend, provider version, plan hash, danh tính reviewer/approver, thời điểm và kết quả apply giúp tổ chức truy vết đầy đủ từ yêu cầu thay đổi đến hạ tầng thực tế. Khi pipeline áp dụng đúng saved plan đã được review, xác minh tính toàn vẹn artifact và lưu audit trail có kiểm soát, quy trình triển khai trở nên minh bạch, có thể kiểm toán và giảm nguy cơ thay đổi ngoài ý muốn.
+Recording commit, pipeline run, workspace, backend, provider version, plan hash, reviewer/approver identities, timestamps, and apply results enables full traceability from change request to actual infrastructure. When pipelines apply the exact reviewed saved plan, verify artifact integrity, and maintain controlled audit trails, deployments become transparent, auditable, and less prone to unintended changes.

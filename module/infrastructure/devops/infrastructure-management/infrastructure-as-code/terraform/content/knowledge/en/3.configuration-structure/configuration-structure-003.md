@@ -1,12 +1,12 @@
-# Vai trò quy ước của main.tf, variables.tf, outputs.tf và versions.tf
+# Conventional Roles of main.tf, variables.tf, outputs.tf, and versions.tf
 
-Một dự án Terraform có thể chứa nhiều file HCL để mô tả hạ tầng, đầu vào, đầu ra và các ràng buộc phiên bản. Những tên file như `main.tf`, `variables.tf`, `outputs.tf` và `versions.tf` là quy ước tổ chức giúp người đọc nhanh chóng tìm đúng phần cấu hình. Terraform không xem chúng là các file có thứ tự thực thi đặc biệt: mọi file `.tf` trong cùng một thư mục module được ghép thành một cấu hình duy nhất.
+A Terraform project may contain multiple HCL files to describe infrastructure, inputs, outputs, and version constraints. Filenames such as `main.tf`, `variables.tf`, `outputs.tf`, and `versions.tf` are organizational conventions that help readers quickly locate the right section of a configuration. Terraform does not treat them as files with a special execution order: all `.tf` files in the same module directory are merged into a single configuration.
 
-Vì vậy, cách chia file nên giúp nhóm hiểu cấu hình và review thay đổi dễ dàng. `main.tf` thường chứa tài nguyên và lời gọi module chính; `variables.tf` khai báo đầu vào; `outputs.tf` công bố kết quả; `versions.tf` đặt yêu cầu về phiên bản Terraform và provider. Các file này phối hợp với nhau để tạo thành một module có giao diện rõ ràng, dễ tái sử dụng và quản lý trong quy trình Infrastructure as Code.
+Therefore, file splitting should help the team understand the configuration and review changes easily. `main.tf` typically contains primary resources and module calls; `variables.tf` declares inputs; `outputs.tf` exposes results; `versions.tf` specifies Terraform and provider version requirements. Together, these files form a module with a clear interface that is easy to reuse and manage in an Infrastructure as Code workflow.
 
-## 1. Cấu trúc thư mục và vai trò từng file
+## 1. Directory structure and individual file roles
 
-Một root module đơn giản có thể được tổ chức như sau:
+A simple root module can be organized as follows:
 
 ```text
 terraform-project/
@@ -19,27 +19,27 @@ terraform-project/
 └── .terraform.lock.hcl
 ```
 
-| File | Vai trò thường dùng | Nội dung tiêu biểu |
+| File | Typical role | Representative contents |
 |---|---|---|
-| `main.tf` | Phần triển khai chính của module | `resource`, `data`, `locals`, lời gọi `module` |
-| `variables.tf` | Khai báo giao diện đầu vào | `variable`, kiểu dữ liệu, mô tả, giá trị mặc định và validation |
-| `outputs.tf` | Khai báo dữ liệu đầu ra | `output`, giá trị cần xuất, mô tả và cờ `sensitive` |
-| `versions.tf` | Khai báo yêu cầu phiên bản | `required_version`, `required_providers` và ràng buộc phiên bản |
-| `providers.tf` | Cấu hình kết nối provider | `provider`, region hoặc cấu hình theo môi trường |
-| `.terraform.lock.hcl` | Ghi nhận lựa chọn provider đã được giải quyết | Phiên bản provider cụ thể và checksum |
+| `main.tf` | Main implementation of the module | `resource`, `data`, `locals`, `module` calls |
+| `variables.tf` | Input interface declaration | `variable`, data types, descriptions, default values, and validation |
+| `outputs.tf` | Output data declaration | `output`, exported values, descriptions, and `sensitive` flag |
+| `versions.tf` | Version requirements declaration | `required_version`, `required_providers`, and version constraints |
+| `providers.tf` | Provider connection configuration | `provider`, region, or environment-specific configuration |
+| `.terraform.lock.hcl` | Records resolved provider selections | Specific provider versions and checksums |
 
-`providers.tf` là một quy ước bổ sung thường gặp. Dự án nhỏ có thể đặt khối `provider` trong file khác, nhưng tách riêng giúp phân biệt yêu cầu phiên bản với cấu hình kết nối. Tương tự, nhóm có thể tạo `data.tf`, `locals.tf`, `network.tf` hoặc `compute.tf` khi cấu hình lớn lên. Không cần tạo mọi file ngay từ đầu; chỉ nên chia khi việc phân nhóm giúp định vị và review dễ hơn.
+`providers.tf` is a common additional convention. Small projects may place `provider` blocks in another file, but separating it helps distinguish version requirements from connection settings. Similarly, teams can create `data.tf`, `locals.tf`, `network.tf`, or `compute.tf` as the configuration grows. There is no need to create every file upfront; split files only when grouping improves navigation and review.
 
-## 2. `main.tf` — mô tả tài nguyên và cấu trúc chính
+## 2. `main.tf` — describing resources and primary structure
 
-`main.tf` thường là nơi người đọc bắt đầu tìm hiểu module. File này chứa các thành phần trực tiếp mô tả hạ tầng mà module quản lý, chẳng hạn:
+`main.tf` is typically where readers begin exploring a module. This file contains components that directly describe the infrastructure managed by the module, such as:
 
-- `resource`: tạo hoặc quản lý tài nguyên trên nền tảng đích.
-- `data`: đọc thông tin về tài nguyên hoặc dữ liệu có sẵn.
-- `locals`: đặt tên cho biểu thức được dùng lại trong cấu hình.
-- `module`: gọi module con để nhóm một phần hạ tầng thành đơn vị có thể tái sử dụng.
+- `resource`: creates or manages resources on the target platform.
+- `data`: reads information about existing resources or data.
+- `locals`: assigns names to expressions reused within the configuration.
+- `module`: calls a child module to group a portion of infrastructure into a reusable unit.
 
-Ví dụ, module tạo một S3 bucket có thể đặt resource trong `main.tf`:
+For example, a module that creates an S3 bucket can place its resource in `main.tf`:
 
 ```hcl
 resource "aws_s3_bucket" "app_data" {
@@ -51,7 +51,7 @@ resource "aws_s3_bucket" "app_data" {
 }
 ```
 
-Địa chỉ resource trong Terraform là `aws_s3_bucket.app_data`. `var.bucket_name` và `var.tags` tham chiếu tới đầu vào được khai báo trong `variables.tf`. Khi module khác gọi module này, lời gọi có thể nằm trong `main.tf` của module gọi:
+The resource address in Terraform is `aws_s3_bucket.app_data`. `var.bucket_name` and `var.tags` reference inputs declared in `variables.tf`. When another module calls this module, the call can reside in the calling module's `main.tf`:
 
 ```hcl
 module "app_storage" {
@@ -61,88 +61,88 @@ module "app_storage" {
 }
 ```
 
-Đoạn mã trên minh họa cách một module sử dụng giao diện đầu vào của module con. `source` trỏ tới thư mục module con; các giá trị truyền vào phải khớp với những biến module con khai báo.
+The snippet above illustrates how a module uses a child module's input interface. `source` points to the child module directory; the passed values must match the variables declared by the child module.
 
-Tên `main.tf` không khiến Terraform chạy file này trước. Nếu `resource` trong `main.tf` tham chiếu một thuộc tính được khai báo ở file khác cùng thư mục, Terraform vẫn phân tích được quan hệ đó. Thứ tự tạo, cập nhật và xóa tài nguyên được xác định từ đồ thị phụ thuộc, không dựa trên tên hoặc thứ tự file.
+The name `main.tf` does not cause Terraform to run this file first. If a `resource` in `main.tf` references an attribute declared in another file in the same directory, Terraform still resolves that relationship. The order in which resources are created, updated, and destroyed is determined from the dependency graph, not from filenames or file order.
 
-## 3. `variables.tf` — định nghĩa đầu vào của module
+## 3. `variables.tf` — defining module inputs
 
-`variables.tf` thường tập trung khai báo các giá trị mà người gọi module có thể cung cấp. Mỗi `variable` có thể quy định kiểu dữ liệu, mô tả, giá trị mặc định, điều kiện hợp lệ và mức độ nhạy cảm.
+`variables.tf` typically centralizes declarations for values that callers of the module can supply. Each `variable` can specify a data type, description, default value, validation rules, and sensitivity level.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "bucket_name" {
   type        = string
-  description = "Tên duy nhất của S3 bucket cần tạo"
+  description = "Unique name of the S3 bucket to create"
 
   validation {
     condition     = length(var.bucket_name) >= 3 && length(var.bucket_name) <= 63
-    error_message = "bucket_name phải có độ dài từ 3 đến 63 ký tự."
+    error_message = "bucket_name must be between 3 and 63 characters long."
   }
 }
 
 variable "tags" {
   type        = map(string)
-  description = "Các thẻ gắn với tài nguyên"
+  description = "Tags attached to resources"
   default     = {}
 }
 
 variable "aws_region" {
   type        = string
-  description = "AWS region dùng để cấu hình provider"
+  description = "AWS region used to configure the provider"
 }
 
 variable "api_token" {
   type        = string
-  description = "Token dùng cho một tích hợp cần xác thực"
+  description = "Token used for an authenticated integration"
   sensitive   = true
 }
 ```
 
-Trong ví dụ, `bucket_name` và `aws_region` là đầu vào bắt buộc vì không có `default`. `tags` có giá trị mặc định là map rỗng nên người gọi có thể bỏ qua. Khối `validation` cho phép kiểm tra điều kiện của đầu vào và trả thông báo dễ hiểu khi giá trị không hợp lệ. Điều kiện minh họa về độ dài chưa bao quát mọi quy tắc đặt tên của AWS; provider và dịch vụ đích vẫn có thể từ chối tên không hợp lệ.
+In this example, `bucket_name` and `aws_region` are required inputs because they have no `default`. `tags` has an empty map as its default value, so callers may omit it. The `validation` block lets you enforce input conditions and return a clear error message when a value is invalid. The length check shown does not cover all AWS naming rules; the provider and target service can still reject invalid names.
 
-Một số thuộc tính quan trọng của khai báo biến:
+Key attributes of a variable declaration:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `type` | Kiểu dữ liệu mong đợi như `string`, `number`, `bool`, `list`, `map`, `object` |
-| `description` | Giải thích mục đích và đơn vị hoặc định dạng của giá trị |
-| `default` | Giá trị được dùng khi người gọi không cung cấp biến |
-| `validation` | Điều kiện kiểm tra giá trị đầu vào |
-| `sensitive` | Đánh dấu giá trị nhạy cảm để Terraform hạn chế hiển thị trong đầu ra thông thường |
-| `nullable` | Quy định biến có chấp nhận giá trị `null` hay không |
+| `type` | Expected data type such as `string`, `number`, `bool`, `list`, `map`, `object` |
+| `description` | Explains the purpose and units or format of the value |
+| `default` | Value used when the caller does not provide the variable |
+| `validation` | Condition used to check the input value |
+| `sensitive` | Marks a value as sensitive so Terraform limits displaying it in standard output |
+| `nullable` | Controls whether the variable accepts a `null` value |
 
-Đặt `sensitive = true` không mã hóa biến và không loại bỏ giá trị khỏi state hoặc plan. Bí mật vẫn cần được cấp từ hệ thống quản lý secret, giới hạn quyền đọc state và bảo vệ artifact. Không commit token, mật khẩu hoặc khóa truy cập trong file `.tfvars` dùng thật.
+Setting `sensitive = true` does not encrypt the variable or remove its value from state or plans. Secrets still need to be supplied from a secret management system, with restricted read access to state and protected artifacts. Do not commit tokens, passwords, or access keys in real `.tfvars` files.
 
-Giá trị đầu vào có thể được cung cấp bằng file biến, tham số dòng lệnh, biến môi trường theo quy ước `TF_VAR_name` hoặc qua hệ thống CI/CD. File `terraform.tfvars` và các file `*.auto.tfvars` trong thư mục làm việc được Terraform tự nạp theo quy tắc của nó; file khác có thể được truyền rõ bằng `-var-file`. Nên commit file mẫu không chứa bí mật như `terraform.tfvars.example`, đồng thời đưa file biến riêng tư vào `.gitignore` theo chính sách dự án.
+Input values can be supplied via variable files, command-line flags, environment variables following the `TF_VAR_name` convention, or CI/CD systems. `terraform.tfvars` and `*.auto.tfvars` files in the working directory are automatically loaded by Terraform according to its rules; other files can be passed explicitly using `-var-file`. Commit a secret-free template file like `terraform.tfvars.example`, while adding private variable files to `.gitignore` per project policy.
 
-## 4. `outputs.tf` — công bố kết quả của module
+## 4. `outputs.tf` — exposing module results
 
-`outputs.tf` khai báo những giá trị module muốn cung cấp cho người dùng hoặc module gọi. Output có thể là ID, ARN, địa chỉ endpoint, tên tài nguyên hoặc thông tin được tính toán từ nhiều resource.
+`outputs.tf` declares the values a module makes available to users or calling modules. Outputs can be IDs, ARNs, endpoint addresses, resource names, or information computed from multiple resources.
 
-Ví dụ:
+Example:
 
 ```hcl
 output "bucket_id" {
-  description = "Tên của S3 bucket được tạo"
+  description = "Name of the created S3 bucket"
   value       = aws_s3_bucket.app_data.id
 }
 
 output "bucket_arn" {
-  description = "ARN của S3 bucket được tạo"
+  description = "ARN of the created S3 bucket"
   value       = aws_s3_bucket.app_data.arn
 }
 ```
 
-Sau khi apply, người vận hành có thể xem các output bằng:
+After applying, operators can inspect outputs using:
 
 ```bash
 terraform output
 terraform output bucket_arn
 ```
 
-Module gọi có thể tham chiếu output của module con bằng cú pháp `module.<tên_module>.<tên_output>`, ví dụ:
+A calling module can reference a child module's output using the syntax `module.<module_name>.<output_name>`, for example:
 
 ```hcl
 resource "aws_iam_policy" "read_app_bucket" {
@@ -159,23 +159,23 @@ resource "aws_iam_policy" "read_app_bucket" {
 }
 ```
 
-Output tạo thành một phần giao diện của module. Nên chọn những giá trị thật sự có ích cho người gọi và đặt tên ổn định, dễ hiểu. Khi đổi tên output được module khác sử dụng, cần cập nhật các tham chiếu liên quan.
+Outputs form part of a module's interface. Choose values that are genuinely useful to callers and give them stable, meaningful names. When renaming an output used by another module, update all related references.
 
-Nếu output chứa dữ liệu nhạy cảm, có thể đánh dấu:
+If an output contains sensitive data, you can mark it:
 
 ```hcl
 output "service_password" {
-  description = "Mật khẩu dịch vụ do module quản lý"
+  description = "Service password managed by the module"
   value       = var.api_token
   sensitive   = true
 }
 ```
 
-Cờ `sensitive` giúp che giá trị trong một số đầu ra CLI và giao diện Terraform, nhưng không biến output thành nơi lưu bí mật an toàn. Giá trị nhạy cảm vẫn có thể được lưu trong state; cần tránh xuất bí mật nếu module gọi không thực sự cần.
+The `sensitive` flag masks the value in certain CLI outputs and Terraform UIs, but it does not turn outputs into a secure secret store. Sensitive values can still be stored in state; avoid exporting secrets unless the calling module genuinely requires them.
 
-## 5. `versions.tf` — khai báo phiên bản Terraform và provider
+## 5. `versions.tf` — declaring Terraform and provider versions
 
-`versions.tf` thường chứa khối `terraform` với các yêu cầu phiên bản áp dụng cho module. Ví dụ:
+`versions.tf` typically contains a `terraform` block with version requirements applicable to the module. Example:
 
 ```hcl
 terraform {
@@ -190,14 +190,14 @@ terraform {
 }
 ```
 
-Hai loại ràng buộc trong ví dụ có mục đích khác nhau:
+The two constraint types in the example serve different purposes:
 
-- `required_version` giới hạn phiên bản Terraform CLI có thể sử dụng để làm việc với cấu hình.
-- `required_providers` khai báo provider mà module cần, nguồn tải provider và khoảng phiên bản tương thích.
+- `required_version` restricts which Terraform CLI versions can be used with the configuration.
+- `required_providers` declares the providers the module requires, their source addresses, and compatible version ranges.
 
-Trong cú pháp ràng buộc Terraform, `~> 5.0` chấp nhận các phiên bản từ `5.0.0` trở lên nhưng nhỏ hơn `6.0.0`. Ràng buộc `~> 5.0.0` hẹp hơn, chấp nhận từ `5.0.0` nhưng nhỏ hơn `5.1.0`. Chọn khoảng phiên bản phù hợp với mức độ tương thích đã kiểm thử của dự án.
+In Terraform's constraint syntax, `~> 5.0` allows versions from `5.0.0` upward but below `6.0.0`. The constraint `~> 5.0.0` is narrower, allowing versions from `5.0.0` but below `5.1.0`. Choose version ranges aligned with your project's tested compatibility.
 
-`versions.tf` thường không chứa cấu hình kết nối cụ thể của provider. Cấu hình như region có thể đặt trong `providers.tf`:
+`versions.tf` usually does not contain provider-specific connection settings. Settings such as region can be placed in `providers.tf`:
 
 ```hcl
 provider "aws" {
@@ -205,41 +205,41 @@ provider "aws" {
 }
 ```
 
-Thông tin xác thực nên được cung cấp qua credential chain, biến môi trường hoặc danh tính workload của nền tảng chạy. Không ghi access key trực tiếp vào khối `provider` hay đưa bí mật vào Git.
+Credentials should be provided via the credential chain, environment variables, or the runtime platform's workload identity. Never hardcode access keys directly in a `provider` block or put secrets into Git.
 
-`versions.tf` cũng không thay thế `.terraform.lock.hcl`. File lock được Terraform tạo hoặc cập nhật khi khởi tạo provider; nó ghi lại phiên bản provider cụ thể đã được chọn cùng checksum để các lần cài đặt sau có tính nhất quán. Dự án thường commit `.terraform.lock.hcl` vào version control. Khi chủ động nâng cấp provider, dùng quy trình nâng cấp có review, chẳng hạn `terraform init -upgrade`, sau đó kiểm tra diff của lock file và chạy lại plan.
+`versions.tf` also does not replace `.terraform.lock.hcl`. The lock file is created or updated by Terraform during provider initialization; it records the specific provider version selected along with checksums so subsequent installations remain consistent. Projects typically commit `.terraform.lock.hcl` to version control. When intentionally upgrading a provider, use a reviewed upgrade workflow such as `terraform init -upgrade`, then inspect the lock file diff and re-run plan.
 
-## 6. Cách các file phối hợp trong một module
+## 6. How the files work together in a module
 
-Bốn file chính tạo thành một vòng dữ liệu thống nhất:
+The four main files form a unified data flow:
 
 ```mermaid
 flowchart TD
-    A[versions.tf<br/>Yêu cầu Terraform và provider] --> E[Terraform khởi tạo module]
-    B[variables.tf<br/>Khai báo đầu vào] --> C[main.tf<br/>Tài nguyên và lời gọi module]
-    D[providers.tf<br/>Cấu hình kết nối] --> C
+    A[versions.tf<br/>Terraform and provider requirements] --> E[Terraform initializes module]
+    B[variables.tf<br/>Input declarations] --> C[main.tf<br/>Resources and module calls]
+    D[providers.tf<br/>Connection configuration] --> C
     E --> C
-    C --> F[outputs.tf<br/>Công bố kết quả]
-    F --> G[Người dùng hoặc module gọi]
+    C --> F[outputs.tf<br/>Exposes results]
+    F --> G[User or calling module]
 ```
 
-Khi chạy `terraform init`, Terraform kiểm tra yêu cầu phiên bản, tải provider và module cần thiết, đồng thời khởi tạo backend. Khi chạy `plan` hoặc `apply`, Terraform đọc toàn bộ cấu hình của module, kết hợp giá trị biến, cấu hình provider và state để tính toán hành động. Sau khi apply, output cung cấp những giá trị đã khai báo cho người vận hành hoặc module gọi.
+When running `terraform init`, Terraform checks version requirements, downloads needed providers and modules, and initializes the backend. When running `plan` or `apply`, Terraform reads the module's full configuration, combining variable values, provider configurations, and state to compute actions. After apply, outputs provide the declared values to operators or calling modules.
 
-Ví dụ, với module bucket:
+For example, with the bucket module:
 
-1. `versions.tf` yêu cầu Terraform CLI và AWS provider ở các khoảng phiên bản đã chọn.
-2. `variables.tf` định nghĩa `bucket_name`, `aws_region`, `tags` và kiểu dữ liệu của chúng.
-3. `providers.tf` cấu hình AWS provider bằng `var.aws_region`.
-4. `main.tf` tạo `aws_s3_bucket.app_data` từ `var.bucket_name` và `var.tags`.
-5. `outputs.tf` xuất ID và ARN để module gọi có thể sử dụng.
+1. `versions.tf` requires Terraform CLI and the AWS provider within the chosen version ranges.
+2. `variables.tf` defines `bucket_name`, `aws_region`, `tags`, and their data types.
+3. `providers.tf` configures the AWS provider using `var.aws_region`.
+4. `main.tf` creates `aws_s3_bucket.app_data` from `var.bucket_name` and `var.tags`.
+5. `outputs.tf` exports the ID and ARN so calling modules can use them.
 
-Không có bước nào được kích hoạt chỉ vì tên file đứng trước hoặc sau file khác. Terraform phân tích biểu thức và tham chiếu để xây dựng đồ thị phụ thuộc. Nếu một resource tham chiếu output hoặc thuộc tính của resource khác, quan hệ phụ thuộc được suy ra từ tham chiếu đó.
+No step is triggered simply because one filename precedes or follows another. Terraform analyzes expressions and references to construct the dependency graph. If one resource references an output or attribute of another resource, the dependency relationship is inferred from that reference.
 
-## 7. Ranh giới module và cách mở rộng cấu trúc
+## 7. Module boundaries and scaling the structure
 
-Mỗi thư mục cấu hình Terraform là một module. Thư mục đang chạy lệnh Terraform thường được gọi là root module; thư mục module được gọi từ cấu hình khác là child module. Mỗi module có thể có `main.tf`, `variables.tf`, `outputs.tf` và `versions.tf` riêng để mô tả phần trách nhiệm của nó.
+Each Terraform configuration directory is a module. The directory where Terraform commands are run is typically called the root module; a module directory called from another configuration is a child module. Each module can have its own `main.tf`, `variables.tf`, `outputs.tf`, and `versions.tf` to describe its scope of responsibility.
 
-Ví dụ:
+Example:
 
 ```text
 terraform-project/
@@ -256,20 +256,20 @@ terraform-project/
         └── outputs.tf
 ```
 
-Module con nên khai báo các biến cần thiết và chỉ xuất những output mà module gọi cần. Provider thường được cấu hình ở root module rồi truyền xuống module con theo cơ chế provider inheritance hoặc cấu hình `providers` trong lời gọi module khi cần ánh xạ rõ ràng. Các ràng buộc provider trong từng module phải tương thích để root module giải quyết được một tập phiên bản dùng chung.
+A child module should declare the variables it needs and export only the outputs the calling module requires. Providers are usually configured in the root module and passed down to child modules via provider inheritance or `providers` mappings in the module call when explicit mapping is needed. Provider constraints across modules must be compatible so the root module can resolve a shared set of versions.
 
-Khi số lượng tài nguyên tăng, có thể chia `main.tf` thành các file theo nhóm chức năng như `network.tf`, `compute.tf`, `storage.tf`; Terraform vẫn xem chúng thuộc cùng module nếu chúng nằm trong cùng thư mục. Tránh chia file quá vụn hoặc đặt cùng một resource block ở nhiều nơi khiến người review khó tìm nguồn khai báo.
+As the number of resources grows, `main.tf` can be split into functional files such as `network.tf`, `compute.tf`, and `storage.tf`; Terraform still treats them as part of the same module as long as they reside in the same directory. Avoid over-splitting files or scattering related resource blocks in ways that make it difficult for reviewers to locate declarations.
 
-## 8. Quy trình thực hành với cấu trúc bốn file
+## 8. Practical workflow with the four-file structure
 
-Giả sử tạo một module quản lý bucket lưu trữ cho ứng dụng. Có thể làm theo trình tự:
+Suppose you are creating a module to manage an application storage bucket. You can follow this sequence:
 
-1. Tạo thư mục module và khai báo `required_version`, `required_providers` trong `versions.tf`.
-2. Khai báo đầu vào mà module cần trong `variables.tf`, gồm kiểu dữ liệu, mô tả và điều kiện hợp lệ.
-3. Viết resource và quan hệ tham chiếu trong `main.tf`; tách cấu hình provider sang `providers.tf` nếu muốn giữ trách nhiệm rõ ràng.
-4. Chọn các giá trị cần cung cấp cho người gọi và khai báo trong `outputs.tf`.
-5. Cung cấp giá trị đầu vào bằng file biến phù hợp hoặc môi trường CI/CD; không đưa secret vào Git.
-6. Chạy các lệnh kiểm tra và xem xét plan trước khi apply.
+1. Create the module directory and declare `required_version` and `required_providers` in `versions.tf`.
+2. Declare the inputs the module requires in `variables.tf`, including data types, descriptions, and validation rules.
+3. Write resources and reference relationships in `main.tf`; separate provider configuration into `providers.tf` if you want clearer separation of concerns.
+4. Select the values that need to be exposed to callers and declare them in `outputs.tf`.
+5. Supply input values using appropriate variable files or CI/CD environment settings; do not put secrets into Git.
+6. Run verification commands and review the plan before applying.
 
 ```bash
 terraform init
@@ -280,18 +280,18 @@ terraform apply
 terraform output
 ```
 
-`terraform fmt` chuẩn hóa HCL; `terraform validate` kiểm tra cấu trúc và tham chiếu trong cấu hình đã khởi tạo; `terraform plan` cho biết thay đổi dự kiến; `terraform apply` thực thi thay đổi sau khi được review. Trong môi trường nhóm, nên tách plan và apply qua quy trình pull request hoặc bước phê duyệt CI/CD, dùng remote backend có locking và bảo vệ state cùng plan artifact.
+`terraform fmt` standardizes HCL formatting; `terraform validate` verifies structure and references in the initialized configuration; `terraform plan` shows proposed changes; `terraform apply` executes changes after review. In a team environment, separate plan and apply through a pull request workflow or CI/CD approval step, use a remote backend with locking, and protect both state and plan artifacts.
 
-## 9. Các nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| `main.tf` luôn được chạy đầu tiên | Terraform đọc tất cả file `.tf` trong cùng thư mục module và xây dựng cấu hình chung |
-| `variables.tf` chứa giá trị môi trường thực tế | File này chủ yếu khai báo biến; giá trị được cấp qua tfvars, CLI, môi trường hoặc pipeline |
-| `outputs.tf` chỉ dùng để in ra màn hình | Output còn là giao diện để module gọi sử dụng giá trị từ module con |
-| `versions.tf` khóa chính xác provider đã cài | File này đặt ràng buộc; `.terraform.lock.hcl` ghi nhận lựa chọn phiên bản provider cụ thể |
-| Đánh dấu `sensitive` đồng nghĩa dữ liệu đã được mã hóa | Cờ này hạn chế hiển thị; state và plan vẫn cần được bảo vệ |
-| Mỗi file `.tf` là một module riêng | Module được xác định theo thư mục, không theo từng file `.tf` |
-| Phải tạo đủ mọi file quy ước cho mọi dự án | Chỉ cần cấu trúc giúp module rõ ràng; có thể bổ sung file khi quy mô tăng |
+| `main.tf` is always executed first | Terraform reads all `.tf` files in the same module directory and builds a unified configuration |
+| `variables.tf` holds real environment values | This file primarily declares variables; values are supplied via tfvars, CLI, environment variables, or pipelines |
+| `outputs.tf` is only for printing to the screen | Outputs also serve as the interface for calling modules to consume values from child modules |
+| `versions.tf` pins the exact installed provider | This file sets constraints; `.terraform.lock.hcl` records the specific selected provider version |
+| Marking `sensitive` means data is encrypted | This flag restricts display; state and plans still need to be protected |
+| Each `.tf` file is a separate module | Modules are defined by directory, not by individual `.tf` files |
+| Every conventional file must be created in every project | You only need a structure that keeps the module clear; additional files can be added as scale grows |
 
-Một cấu trúc tốt giúp người khác biết nơi khai báo đầu vào, nơi triển khai tài nguyên, nơi lấy kết quả và nơi kiểm soát tương thích phiên bản. Giữ các quy ước nhất quán trong nhóm, đặt tên rõ ràng, mô tả biến và output có ý nghĩa, đồng thời review cả cấu hình lẫn plan sẽ giúp module Terraform dễ bảo trì và an toàn hơn khi đưa vào CI/CD.
+A good structure helps others immediately see where inputs are declared, where resources are defined, where results are exposed, and where version compatibility is controlled. Keeping conventions consistent across the team, using clear naming, writing meaningful variable and output descriptions, and reviewing both configurations and plans will make Terraform modules easier to maintain and safer to integrate into CI/CD.

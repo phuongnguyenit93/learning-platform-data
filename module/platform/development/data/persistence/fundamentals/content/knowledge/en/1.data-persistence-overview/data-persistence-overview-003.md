@@ -1,55 +1,55 @@
-# Luồng dữ liệu giữa ứng dụng và hệ thống lưu trữ
+# Data Flow Between the Application and the Storage System
 
-> **Chương:** Định hướng  
-> **Học phần:** `DATA_PERSISTENCE_FUNDAMENTALS` — nền tảng lưu trữ dữ liệu bền vững cho ứng dụng Java.
+> **Chapter:** Orientation  
+> **Module:** `DATA_PERSISTENCE_FUNDAMENTALS` — foundations of persistent data storage for Java applications.
 
-Một lời gọi API như `POST /transfers` có thể chỉ mất vài dòng ở tầng controller, nhưng để một thay đổi thực sự tồn tại sau khi tiến trình Java dừng, dữ liệu phải đi qua nhiều ranh giới: kiểm tra đầu vào, quy tắc nghiệp vụ, giao dịch, kết nối, driver, cơ chế thực thi truy vấn và bộ máy lưu trữ. Chiều ngược lại, đọc dữ liệu còn phụ thuộc vào chỉ mục, trạng thái giao dịch, bộ đệm và nơi ứng dụng thực sự lấy kết quả. Hiểu đường đi này giúp quyết định mô hình dữ liệu, lược đồ, truy vấn, giao dịch, cô lập và kiểm soát đồng thời; đồng thời là nền tảng để xử lý sự cố kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng.
+An API call such as `POST /transfers` might take only a few lines at the controller layer, yet for a change to truly survive after the Java process stops, data must cross several boundaries: input validation, business rules, transactions, connections, drivers, the query execution engine, and the storage engine. In the reverse direction, reading data also depends on indexes, transaction visibility, buffers, and where the application actually fetches the result. Understanding this path informs data modeling, schemas, queries, transactions, isolation, and concurrency control, while also providing the basis for handling connection failures, schema evolution, security, backups, and performance tuning.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Lần theo đường đi của dữ liệu từ HTTP request đến bản ghi bền vững và từ truy vấn đến response.
-- Phân biệt trách nhiệm của controller, service, repository, connection pool, driver và hệ quản trị dữ liệu.
-- Xác định điểm bắt đầu/kết thúc giao dịch, thời điểm `commit` và các cửa sổ lỗi có thể xảy ra.
-- Giải thích vì sao hai lần đọc có thể khác nhau, vì sao ghi thành công vẫn có thể gặp phản hồi lỗi và khi nào cần cơ chế chống xử lý lặp.
-- Đặt đúng vị trí cho bảo mật, migration, cache, chỉ mục, quan sát hệ thống và sao lưu trong luồng tổng thể.
+- Trace data from an HTTP request to a persistent record, and from a query to an HTTP response.
+- Distinguish the responsibilities of controllers, services, repositories, connection pools, drivers, and the DBMS.
+- Identify transaction start/end boundaries, the `commit` point, and failure windows that can occur.
+- Explain why two reads can differ, why a successful write can still encounter an error response, and when deduplication mechanisms are needed.
+- Place security, migrations, caching, indexing, observability, and backups in the right spots across the overall flow.
 
-## 1. Từ dữ liệu trong bộ nhớ đến dữ liệu bền vững
+## 1. From In-Memory Data to Persistent Data
 
-Biến và đối tượng Java nằm trong bộ nhớ của tiến trình. Nếu chỉ gán `account.balance = 500_000`, giá trị này chưa tự động trở thành dữ liệu bền vững. Khi ứng dụng khởi động lại, thông tin chỉ còn nếu đã được lưu bằng một cơ chế persistence phù hợp: cơ sở dữ liệu quan hệ, kho tài liệu, key-value store, object storage, tệp hoặc hệ thống khác có cam kết lưu trữ được xác định rõ.
+Java variables and objects reside in process memory. Simply assigning `account.balance = 500_000` does not automatically make that value persistent. When the application restarts, the information remains only if it was saved through an appropriate persistence mechanism: a relational database, document store, key–value store, object storage, file, or another system with well-defined storage guarantees.
 
-Trong học phần này, cơ sở dữ liệu quan hệ và JDBC là ví dụ xuyên suốt vì chúng làm rõ các ranh giới giao dịch. Mô hình tư duy vẫn áp dụng cho NoSQL hoặc object storage, nhưng cách xác nhận ghi, cơ chế nhất quán và khả năng giao dịch có thể khác nhau theo sản phẩm.
+Throughout this module, relational databases and JDBC serve as running examples because they make transaction boundaries explicit. The mental model still applies to NoSQL or object storage, though write acknowledgments, consistency models, and transaction capabilities differ by product.
 
 ```mermaid
 flowchart LR
-    Client[Client / người dùng] --> API[Controller / API]
+    Client[Client / User] --> API[Controller / API]
     API --> Service[Application service]
     Service --> Repo[Repository / DAO]
     Repo --> Pool[Connection pool]
     Pool --> Driver[JDBC driver]
     Driver --> DB[(Database engine)]
-    DB --> Durable[(Log và dữ liệu bền vững)]
-    DB -. Kết quả truy vấn .-> Driver
+    DB --> Durable[(Logs and durable storage)]
+    DB -. Query result .-> Driver
     Driver -.-> Repo
     Repo -.-> Service
     Service -.-> API
     API -. HTTP response .-> Client
 ```
 
-Đây là **luồng logic**. Các lời gọi từ repository đến driver thường diễn ra trong cùng tiến trình JVM; chỉ đoạn trao đổi với máy chủ database mới nhất thiết đi qua mạng nếu database nằm ở máy khác. Bên trong database còn có bộ phân tích SQL, bộ tối ưu kế hoạch, bộ đệm trang, quản lý khóa hoặc phiên bản bản ghi, transaction log và các tệp dữ liệu. Không nên coi một đối tượng Java là bản sao luôn đồng bộ với một hàng trong database.
+This is a **logical flow**. Calls from repository to driver usually occur inside the same JVM process; only communication with the database server necessarily crosses a network when the database resides on another machine. Inside the database sit an SQL parser, query plan optimizer, page buffer pool, lock or record-version managers, transaction logs, and data files. Never assume a Java object is an always-synchronized mirror of a database row.
 
-| Thành phần | Trách nhiệm chính | Điều cần tránh |
+| Component | Primary responsibility | What to avoid |
 | --- | --- | --- |
-| Controller/API | Nhận request, xác thực ngữ cảnh truy cập, chuyển dữ liệu đầu vào, trả mã HTTP phù hợp | Gắn trực tiếp câu SQL và quản lý giao dịch ở nhiều endpoint |
-| Application service | Thực hiện quy tắc nghiệp vụ, điều phối một đơn vị công việc và ranh giới giao dịch | Giữ giao dịch mở khi gọi dịch vụ ngoài hoặc chờ người dùng |
-| Repository/DAO | Ánh xạ thao tác nghiệp vụ sang truy vấn/lệnh ghi và ánh xạ kết quả về đối tượng | Để chi tiết JDBC/SQL lan khắp mã nghiệp vụ |
-| Connection pool và driver | Cấp phát/tái sử dụng kết nối, biến lệnh JDBC thành giao thức database | Mở kết nối mới cho mọi câu lệnh hoặc quên đóng tài nguyên |
-| Database engine | Xác minh ràng buộc, thực thi truy vấn, xử lý cạnh tranh, ghi log và quản lý dữ liệu | Giả định mọi lần đọc đều mới nhất ở mọi bản sao |
+| Controller/API | Receive requests, authenticate access context, pass input data, return appropriate HTTP status codes | Embedding raw SQL and transaction management across many endpoints |
+| Application service | Enforce business rules, coordinate a unit of work and transaction boundaries | Keeping transactions open while calling external services or waiting on users |
+| Repository/DAO | Map business operations to queries/writes and map results back to objects | Letting JDBC/SQL details leak throughout business logic |
+| Connection pool and driver | Allocate/reuse connections, translate JDBC calls into the database wire protocol | Opening a new connection for every statement or forgetting to close resources |
+| Database engine | Enforce constraints, execute queries, manage concurrency, write logs, and manage storage | Assuming every read returns the absolute latest data across every copy |
 
-**Ranh giới trách nhiệm quan trọng:** validation ở ứng dụng giúp phản hồi dễ hiểu, nhưng các bất biến dữ liệu quan trọng vẫn cần ràng buộc tại database như `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `NOT NULL` và `CHECK`. Nhiều request có thể đến đồng thời hoặc bỏ qua một đường vào của ứng dụng; kiểm tra chỉ ở Java không đủ để giữ toàn vẹn dữ liệu.
+**Critical boundary of responsibility:** application validation provides friendly feedback, yet vital data invariants still require database constraints such as `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `NOT NULL`, and `CHECK`. Multiple requests can arrive concurrently or bypass a single application entry point; checking in Java alone is insufficient to preserve data integrity.
 
-## 2. Luồng ghi: từ yêu cầu đến `commit`
+## 2. The Write Flow: From Request to `commit`
 
-Giả sử người dùng chuyển 25.000 đồng giữa hai tài khoản. Để không phụ thuộc kiểu số dấu phẩy động khi tính tiền, ví dụ lưu số tiền dưới dạng đơn vị nhỏ nhất (`balance_cents`, `amount_cents`; tên đơn vị là minh họa). Trong hệ thống thực tế, phải thống nhất đơn vị tiền tệ, quy tắc làm tròn và giới hạn số học trong toàn bộ hệ thống.
+Suppose a user transfers 25,000 VND between two accounts. To avoid relying on binary floating-point types for monetary math, the example stores amounts in the smallest currency unit (`balance_cents`, `amount_cents`; unit names are illustrative). In production systems, currency units, rounding rules, and arithmetic bounds must be standardized across the entire system.
 
 ```mermaid
 sequenceDiagram
@@ -60,40 +60,40 @@ sequenceDiagram
     participant R as Repository / JDBC
     participant DB as Database
     Client->>API: POST /transfers (requestId, amount, accounts)
-    API->>S: Dữ liệu đã xác thực và kiểm tra cú pháp
-    S->>R: Mở transaction
+    API->>S: Validated and syntax-checked input
+    S->>R: Begin transaction
     R->>DB: BEGIN
-    S->>R: Ghi nợ tài khoản nguồn
+    S->>R: Debit source account
     R->>DB: UPDATE ... WHERE balance >= amount
-    DB-->>R: Số hàng đã cập nhật
-    S->>R: Ghi có tài khoản đích và bản ghi chuyển tiền
+    DB-->>R: Updated row count
+    S->>R: Credit destination account and record transfer
     R->>DB: UPDATE + INSERT
-    DB-->>R: Kết quả / lỗi ràng buộc
-    alt Cả đơn vị công việc thành công
+    DB-->>R: Result / constraint error
+    alt Entire unit of work succeeds
         R->>DB: COMMIT
-        DB-->>R: COMMIT thành công
-        S-->>API: Kết quả nghiệp vụ
+        DB-->>R: COMMIT succeeded
+        S-->>API: Business outcome
         API-->>Client: HTTP 200/201
-    else Có lỗi trước commit
+    else Error before commit
         R->>DB: ROLLBACK
-        API-->>Client: Phản hồi lỗi phù hợp
+        API-->>Client: Appropriate error response
     end
 ```
 
-Các chặng chính của một thao tác ghi:
+Key stages of a write operation:
 
-1. **Tiếp nhận:** API xác thực người gọi, kiểm tra kiểu dữ liệu, định dạng và quyền thực hiện. Request DTO chưa phải thực thể lưu trữ.
-2. **Áp dụng nghiệp vụ:** service xác định những bản ghi nào phải cùng thay đổi; chẳng hạn ghi nợ, ghi có và ghi lịch sử chuyển tiền là một đơn vị nguyên tử.
-3. **Mở giao dịch:** lấy kết nối từ pool, tắt auto-commit hoặc dùng cơ chế giao dịch của framework. Các lệnh chạy trên **cùng kết nối/giao dịch**.
-4. **Thực thi SQL:** driver truyền câu lệnh cùng tham số; database chọn kế hoạch, tìm hoặc khóa bản ghi, kiểm tra điều kiện và ràng buộc.
-5. **Chốt thay đổi:** nếu tất cả hợp lệ thì `COMMIT`; nếu một thao tác bắt buộc thất bại thì `ROLLBACK`. Sau commit thành công, database bảo đảm độ bền theo cấu hình và cơ chế mà nó công bố, thường có transaction log/redo log và đồng bộ xuống lưu trữ.
-6. **Tạo phản hồi:** chuyển kết quả nghiệp vụ thành HTTP response. Đây là một bước riêng biệt với commit: kết nối giữa API và client vẫn có thể mất sau khi database đã commit.
+1. **Ingestion:** the API authenticates the caller and checks data types, formats, and authorization. A request DTO is not a storage entity.
+2. **Applying business logic:** the service determines which records must change together; here, debiting, crediting, and recording the transfer history form one atomic unit.
+3. **Opening a transaction:** acquire a connection from the pool, disable auto-commit or use the framework's transaction mechanism. All statements run on **the same connection/transaction**.
+4. **Executing SQL:** the driver transmits statements and parameters; the database selects an execution plan, locates or locks rows, and checks predicates and constraints.
+5. **Finalizing changes:** if everything is valid, `COMMIT`; if any required step fails, `ROLLBACK`. After a successful commit, the database provides durability according to its documented configuration and mechanism, typically involving a transaction/redo log and flushing to storage.
+6. **Building the response:** convert the business outcome into an HTTP response. This step is separate from commit: the link between API and client can still drop after the database has already committed.
 
-**Không đồng nhất `UPDATE` chạy xong với dữ liệu đã commit.** Một lệnh có thể cập nhật bản ghi trong giao dịch nhưng người khác chưa thấy thay đổi đó; lỗi ở thao tác tiếp theo vẫn có thể khiến cả giao dịch bị rollback. Tương tự, nếu database hoặc driver đặt cấu hình độ bền nới lỏng, cần đọc đúng cam kết durability thay vì suy ra tuyệt đối từ một lần trả về `COMMIT`.
+**Do not equate a finished `UPDATE` with committed data.** A statement may update a row inside a transaction while others cannot yet see that change; a failure in a later step can still cause the whole transaction to roll back. Likewise, if the database or driver uses relaxed durability settings, read the exact durability contract instead of inferring absolute safety from a single `COMMIT` return.
 
-### Một schema tối thiểu để minh họa
+### A Minimal Illustrative Schema
 
-Ví dụ sau dùng cú pháp PostgreSQL; ý tưởng khóa/ràng buộc tương đương có thể có cú pháp khác ở DBMS khác.
+The example below uses PostgreSQL syntax; equivalent lock/constraint constructs may have different syntax in other DBMSs.
 
 ```sql
 CREATE TABLE account (
@@ -111,9 +111,9 @@ CREATE TABLE transfer_record (
 );
 ```
 
-`PRIMARY KEY` của `transfer_record.id` vừa định danh bản ghi vừa ngăn hai giao dịch lưu cùng một mã yêu cầu. `FOREIGN KEY` ngăn tham chiếu đến tài khoản không tồn tại. `CHECK` bổ sung hàng rào cuối cùng đối với số dư âm. Database chỉ biết các ràng buộc đã khai báo; nó không tự hiểu mọi quy tắc nghiệp vụ nếu ta chưa mã hóa chúng.
+The `PRIMARY KEY` on `transfer_record.id` both identifies the record and prevents two transactions from storing the same request ID. `FOREIGN KEY` prevents references to non-existent accounts. `CHECK` adds a final guardrail against negative balances. The database knows only the declared constraints; it cannot enforce business rules we have not encoded.
 
-### Ví dụ Java: một giao dịch JDBC trọn vẹn
+### Java Example: A Complete JDBC Transaction
 
 ```java
 import java.sql.Connection;
@@ -187,19 +187,19 @@ public final class TransferService {
 }
 ```
 
-Đọc ví dụ theo **đường đi dữ liệu**, không theo số dòng code:
+Read this example in terms of **data flow**, not line count:
 
-- `DataSource` cung cấp kết nối; khi có pool, `close()` thường trả kết nối về pool. `try-with-resources` giải phóng cả statement và connection, kể cả khi lỗi xảy ra.
-- `PreparedStatement` gửi giá trị qua tham số, giúp tránh ghép chuỗi SQL từ đầu vào và cho driver/database cơ hội tái sử dụng kế hoạch.
-- Điều kiện `balance_cents >= ?` nằm ngay trong `UPDATE`, vì hai request đồng thời có thể đều đã đọc số dư cũ trước đó. Kiểm tra số hàng cập nhật phát hiện không đủ tiền hoặc không tồn tại tài khoản.
-- Nếu ghi nợ thành công nhưng ghi có hoặc ghi lịch sử lỗi, `rollback()` hủy các thay đổi của giao dịch trên cùng kết nối. Ghi lỗi rollback vào `suppressed` giữ được nguyên nhân ban đầu để chẩn đoán.
-- ID của giao dịch cần được tạo và giữ ổn định qua những lần client **thử lại cùng một yêu cầu**. Với schema trên, một ID trùng dẫn đến lỗi `UNIQUE` và rollback; dịch vụ hoàn chỉnh còn cần tra lại bản ghi cùng ID, so sánh tham số gốc và chuyển trường hợp đã xử lý thành kết quả idempotent phù hợp.
+- `DataSource` supplies connections; with pooling, `close()` typically returns the connection to the pool. `try-with-resources` releases both statements and the connection, even when errors occur.
+- `PreparedStatement` passes values via parameters, avoiding SQL string concatenation from input and allowing the driver/database to reuse execution plans.
+- The condition `balance_cents >= ?` lives directly inside the `UPDATE`, because two concurrent requests could both have read the old balance earlier. Checking the updated row count detects insufficient funds or a missing account.
+- If the debit succeeds while the credit or history insert fails, `rollback()` cancels all transaction changes on that connection. Attaching rollback errors via `addSuppressed` preserves the original failure for diagnostics.
+- The transaction ID must be generated and kept stable across client **retries of the same request**. With the schema above, a duplicate ID triggers a `UNIQUE` error and rollback; a production service must also look up the existing record by ID, verify original parameters match, and turn an already-processed request into an appropriate idempotent response.
 
-Ví dụ cố ý tập trung vào ranh giới persistence. Khi triển khai thực tế, phải cân nhắc thứ tự khóa nhất quán cho các tài khoản, retry toàn bộ giao dịch khi gặp deadlock/serialization failure, phân loại lỗi nghiệp vụ thành mã HTTP thích hợp và không ghi lộ chi tiết nhạy cảm vào log. Cũng cần kiểm soát tràn số, quyền truy cập tài khoản và định dạng tiền tệ; chỉ kiểm tra `amountCents > 0` chưa hoàn thiện toàn bộ nghiệp vụ chuyển tiền.
+This example intentionally focuses on the persistence boundary. Production implementations must also consider consistent lock ordering for accounts, retrying the entire transaction on deadlock/serialization failure, mapping business errors to suitable HTTP codes, and keeping sensitive details out of logs. Overflow checks, account authorization, and currency formatting are also required; checking `amountCents > 0` alone does not complete transfer business rules.
 
-## 3. Luồng đọc: từ truy vấn đến đối tượng và response
+## 3. The Read Flow: From Query to Object and Response
 
-Chiều đọc bắt đầu từ một câu hỏi nghiệp vụ, chẳng hạn `GET /accounts/101`. Service chọn dữ liệu cần trả; repository thực thi `SELECT`; database phân tích điều kiện lọc, cân nhắc chỉ mục, đọc phiên bản dữ liệu được phép nhìn thấy rồi trả hàng/cột cho driver. JDBC chuyển dữ liệu thành `ResultSet`, repository ánh xạ thành đối tượng hoặc projection, service kiểm tra quyền và controller tạo response.
+The read path begins with a business question, such as `GET /accounts/101`. The service selects what data to return; the repository executes `SELECT`; the database evaluates filter predicates, considers indexes, reads row versions allowed by visibility rules, and streams rows/columns to the driver. JDBC exposes data as a `ResultSet`, the repository maps it to an object or projection, the service checks permissions, and the controller constructs the response.
 
 ```mermaid
 sequenceDiagram
@@ -211,12 +211,12 @@ sequenceDiagram
     Client->>API: GET /accounts/101
     API->>DAO: findAccount(101)
     DAO->>DB: SELECT id, balance_cents ... WHERE id = ?
-    DB-->>DAO: Hàng thỏa điều kiện (theo snapshot/cô lập)
-    DAO-->>API: AccountView / không tìm thấy
+    DB-->>DAO: Matching row (per snapshot/isolation)
+    DAO-->>API: AccountView / not found
     API-->>Client: HTTP 200 / 404
 ```
 
-Ví dụ Java ngắn cho bước ánh xạ:
+Short Java example for the mapping step:
 
 ```java
 import java.sql.Connection;
@@ -241,7 +241,7 @@ final class AccountReader {
             stmt.setLong(1, id);
             try (ResultSet rs = stmt.executeQuery()) {
                 if (!rs.next()) {
-                    return null; // API có thể ánh xạ thành HTTP 404.
+                    return null; // API can map this to HTTP 404.
                 }
                 return new AccountView(
                         rs.getLong("id"), rs.getLong("balance_cents"));
@@ -251,134 +251,134 @@ final class AccountReader {
 }
 ```
 
-Ví dụ đọc một hàng dùng auto-commit mặc định của kết nối. Nếu một thao tác đọc cần nhiều câu `SELECT` cùng nhìn một trạng thái nhất quán, service phải xác định ranh giới giao dịch và isolation level thích hợp; mở nhiều connection tùy tiện rồi mong mọi câu query có cùng snapshot là sai.
+This single-row read uses the connection's default auto-commit mode. If a read operation needs multiple `SELECT` statements to observe a single consistent state, the service must define a transaction boundary and appropriate isolation level; opening arbitrary separate connections and expecting every query to share the same snapshot is incorrect.
 
-Ba điểm ảnh hưởng trực tiếp đến kết quả đọc:
+Three factors directly shape read results:
 
-1. **Chỉ mục và kế hoạch truy vấn:** `WHERE id = ?` thường tận dụng khóa chính. Lọc/sắp xếp trên cột không có chỉ mục phù hợp có thể buộc database quét nhiều hàng. Chỉ mục giúp đọc nhưng tốn không gian và chi phí cập nhật khi ghi.
-2. **Giao dịch và phiên bản hàng:** database quyết định câu lệnh nhìn thấy các commit nào. `READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE` có đặc tính khác nhau tùy DBMS; cần hiểu hành vi cụ thể của sản phẩm, không chỉ dựa vào tên mức cô lập.
-3. **Nguồn dữ liệu thực tế:** nếu ứng dụng đọc qua cache hoặc read replica bất đồng bộ, kết quả có thể cũ hơn primary dù ghi đã commit thành công. Phải chọn nhất quán phù hợp với yêu cầu nghiệp vụ.
+1. **Indexes and query plans:** `WHERE id = ?` typically leverages the primary key. Filtering or sorting on unindexed columns may force the database to scan many rows. Indexes help reads but cost space and update overhead on writes.
+2. **Transactions and row versions:** the database decides which commits a statement sees. `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` behave differently across DBMSs; understand your specific product's behavior rather than relying solely on the isolation level name.
+3. **Actual data source:** if the application reads from a cache or an asynchronous read replica, results may lag behind the primary even after a write has committed. Choose consistency semantics aligned with business needs.
 
-Với JPA/Hibernate, đường đi tương tự nhưng có thêm tầng persistence context và ORM: gọi `save()` hoặc thay đổi một entity được quản lý chưa nhất thiết phát SQL ngay, `flush()` chưa phải `commit`, còn lazy loading có thể tạo thêm truy vấn. Để tìm vấn đề hiệu năng, cần quan sát SQL thực sự chạy thay vì chỉ đếm số phương thức repository được gọi.
+With JPA/Hibernate, the flow is similar but adds a persistence context and ORM layer: calling `save()` or mutating a managed entity does not necessarily emit SQL immediately, `flush()` is not `commit`, and lazy loading can trigger additional queries. To diagnose performance issues, inspect the SQL actually executed rather than merely counting repository method calls.
 
-## 4. Giao dịch, cô lập và yêu cầu đồng thời
+## 4. Transactions, Isolation, and Concurrency Requirements
 
-Một **transaction** là ranh giới trong đó một nhóm thao tác được database xử lý theo các bảo đảm đã cấu hình. Cách đọc ACID trong luồng dữ liệu:
+A **transaction** is a boundary within which a group of operations is processed by the database under its configured guarantees. Reading ACID in the context of data flow:
 
-| Thuộc tính | Ý nghĩa với luồng ứng dụng | Minh họa |
+| Property | Meaning for application flow | Illustration |
 | --- | --- | --- |
-| Atomicity | Các thay đổi trong giao dịch cùng commit hoặc cùng rollback | Chuyển tiền phải ghi nợ và ghi có cùng nhau |
-| Consistency | Giao dịch giữ các ràng buộc/bất biến đã được biểu diễn và kiểm soát | Không để số dư âm hoặc tham chiếu tài khoản không tồn tại |
-| Isolation | Giao dịch đồng thời quan sát và ảnh hưởng lẫn nhau theo mức cô lập | Hai giao dịch không được rút cùng số dư mà đều coi mình còn đủ tiền |
-| Durability | Thay đổi đã commit sống sót qua những loại sự cố mà DBMS/cấu hình cam kết | Khởi động lại không làm mất giao dịch đã được xác nhận bền vững |
+| Atomicity | Changes inside the transaction commit together or roll back together | A transfer must debit and credit together |
+| Consistency | Transactions preserve declared and enforced constraints/invariants | No negative balances or references to missing accounts |
+| Isolation | Concurrent transactions observe and affect one another per isolation level | Two transactions must not withdraw the same balance while both think funds suffice |
+| Durability | Committed changes survive the failure classes guaranteed by the DBMS/configuration | Restarts do not lose durably confirmed transactions |
 
-**Đọc trước rồi ghi sau** là một lỗi thường gặp:
+**Read-then-write** is a classic bug:
 
 ```text
 T1: SELECT balance -> 100
 T2: SELECT balance -> 100
-T1: nếu >= 80 thì UPDATE balance = 20
-T2: nếu >= 80 thì UPDATE balance = 20
+T1: if >= 80 then UPDATE balance = 20
+T2: if >= 80 then UPDATE balance = 20
 ```
 
-Tùy cách triển khai, hai yêu cầu có thể cùng được chấp nhận dù số tiền chỉ đủ cho một yêu cầu; hoặc một cập nhật đè lên cập nhật kia (lost update). Cách bảo vệ phụ thuộc bài toán: `UPDATE ... WHERE balance >= amount` nguyên tử như ví dụ, khóa hàng (`SELECT ... FOR UPDATE`), optimistic locking bằng cột `version`, hoặc mức cô lập cao hơn với cơ chế retry khi xung đột. Kiểm tra điều kiện trong Java rồi thực hiện câu cập nhật vô điều kiện không tương đương với kiểm tra nguyên tử tại database.
+Depending on implementation, both requests may be accepted even though funds only cover one, or one update overwrites the other (lost update). The right protection depends on the problem: an atomic `UPDATE ... WHERE balance >= amount` as shown earlier, row locks (`SELECT ... FOR UPDATE`), optimistic locking with a `version` column, or higher isolation levels paired with conflict retries. Checking the condition in Java and then running an unconditional update is not equivalent to an atomic check in the database.
 
-Giao dịch càng dài thì khóa hoặc tài nguyên giữ càng lâu, tăng thời gian chờ và xác suất deadlock. Không giữ giao dịch đang mở trong lúc gọi API thanh toán, gửi email, chờ người dùng hay thực hiện việc không cần thuộc giao dịch database. Ghi và gửi thông điệp qua hai hệ thống khác nhau cũng không mặc nhiên cùng một transaction.
+The longer a transaction remains open, the longer locks or resources are held, increasing wait times and deadlock likelihood. Never keep a transaction open while calling a payment API, sending an email, waiting on a user, or doing work that does not belong inside the database transaction. Writing to a database and sending a message to a separate system also do not automatically share a single transaction.
 
-## 5. Điểm dễ nhầm khi một yêu cầu đi qua nhiều hệ thống
+## 5. Common Pitfalls When a Request Crosses Multiple Systems
 
-### `COMMIT` thành công nhưng client vẫn nhận timeout
+### `COMMIT` Succeeds, Yet the Client Receives a Timeout
 
-Hãy xét chuỗi sự kiện:
+Consider this sequence:
 
 ```text
-Client gửi requestId=abc
-    -> ứng dụng thực hiện transaction
-    -> database COMMIT thành công
-    -> đường truyền đứt trước HTTP response
-    -> client chỉ thấy timeout
+Client sends requestId=abc
+    -> app executes transaction
+    -> database COMMIT succeeds
+    -> connection drops before HTTP response
+    -> client sees only a timeout
 ```
 
-Client không thể suy ra từ timeout rằng transaction đã rollback. Nếu client gửi lại một yêu cầu chuyển tiền bằng **ID mới**, hệ thống có thể thực hiện lần thứ hai. Cần một **idempotency key** ổn định và ràng buộc duy nhất ở nơi lưu trạng thái. Khi có request trùng, kiểm tra kết quả đã lưu và bảo đảm payload tương thích rồi trả lại kết quả đã biết. Khả năng retry an toàn là thuộc tính phải thiết kế, không tự xuất hiện chỉ nhờ dùng HTTP hoặc JDBC.
+The client cannot infer from a timeout that the transaction rolled back. If the client resends the transfer using a **new ID**, the system could execute it a second time. A stable **idempotency key** and a unique constraint in the state store are required. On a duplicate request, look up the stored outcome, verify payload compatibility, and return the already recorded result. Safe retries are a designed property, not something granted automatically by HTTP or JDBC.
 
-### Database đã lưu nhưng sự kiện chưa được gửi
+### Database Saved, Yet the Event Was Never Published
 
-Ví dụ lưu đơn hàng xong rồi gọi message broker:
+For example, saving an order and then calling a message broker:
 
 ```text
-COMMIT đơn hàng -> ứng dụng chết -> chưa publish OrderCreated
+COMMIT order -> app crashes -> OrderCreated never published
 ```
 
-Nếu sự kiện cần được phát đáng tin cậy, có thể lưu `outbox_event` **trong cùng giao dịch** với thay đổi đơn hàng. Một worker riêng lấy các event chưa gửi và publish, sau đó đánh dấu tiến độ. Consumer vẫn phải xử lý trùng vì hệ thống publish/retry thường có thể gửi lại. Đây là bài toán phối hợp giữa các hệ thống, không giải quyết bằng một giao dịch JDBC duy nhất trải qua database và broker.
+When events must be published reliably, store an `outbox_event` **in the same transaction** as the order change. A separate worker polls unpublished events, publishes them, and marks progress. Consumers must still handle duplicates because publish/retry mechanisms often deliver at least once. This is a cross-system coordination problem, not solved by a single JDBC transaction spanning both database and broker.
 
-### Cache, replica và trạng thái vừa ghi
+### Caches, Replicas, and Just-Written State
 
 ```mermaid
 flowchart LR
-    W[Ứng dụng ghi] --> P[(Primary database)]
-    P -. Sao chép bất đồng bộ .-> R[(Read replica)]
-    Q[Ứng dụng đọc] --> C[(Cache)]
+    W[App writes] --> P[(Primary database)]
+    P -. Asynchronous replication .-> R[(Read replica)]
+    Q[App reads] --> C[(Cache)]
     Q -. Cache miss .-> R
-    Q -. Đọc bắt buộc mới nhất .-> P
+    Q -. Read requiring latest .-> P
 ```
 
-Một `GET` ngay sau `POST` có thể trả giá trị cũ nếu đọc từ replica chưa bắt kịp hoặc cache chưa bị vô hiệu hóa. Với số dư và dữ liệu đòi hỏi *read-your-writes*, có thể định tuyến đọc về primary hoặc dùng kỹ thuật đồng bộ/version phù hợp. Với nội dung ít nhạy cảm với độ trễ, cache và replica giúp mở rộng tải đọc. Chọn cơ chế dựa trên cam kết nhất quán mà người dùng thực sự cần.
+A `GET` immediately after a `POST` can return stale values if served from a lagging replica or an uninvalidated cache. For balances and flows requiring *read-your-writes*, route reads to the primary or use appropriate synchronization/versioning techniques. For latency-tolerant content, caches and replicas help scale read load. Choose mechanisms based on the consistency guarantees users truly need.
 
-## 6. Lỗi phát sinh ở đâu, xử lý tại ranh giới nào?
+## 6. Where Errors Arise, and at Which Boundary to Handle Them
 
-| Nơi phát sinh | Dấu hiệu | Cách xử lý đúng mức |
+| Origin | Symptoms | Appropriate boundary handling |
 | --- | --- | --- |
-| Đầu vào/API | Sai định dạng, số tiền âm, thiếu quyền | Từ chối sớm; tránh bắt đầu transaction vô ích; không trả chi tiết bí mật |
-| Connection pool/mạng | Hết kết nối rảnh, timeout, kết nối bị ngắt | Đặt timeout hợp lý; giới hạn tải, theo dõi pool; không retry vô hạn |
-| SQL/schema | Vi phạm `UNIQUE`, `CHECK`, `FOREIGN KEY`, sai kiểu cột | Rollback, phân loại lỗi nghiệp vụ và lỗi hệ thống; giữ ràng buộc DB |
-| Đồng thời | Deadlock, serialization failure, version conflict | Retry **toàn bộ transaction** khi phù hợp, có giới hạn và backoff; bảo đảm idempotency |
-| Commit/phản hồi | Mất kết nối trong hoặc sau commit; kết quả không rõ | Tra cứu trạng thái bằng request ID thay vì suy đoán rồi ghi lại một lần nữa |
-| Đọc qua cache/replica | Stale read hoặc không thấy bản ghi vừa tạo | Điều chỉnh read routing, invalidation và yêu cầu nhất quán |
-| Triển khai schema | Code mới đọc cột chưa có; code cũ không hiểu dữ liệu mới | Migration theo bước tương thích, phối hợp thứ tự rollout |
+| Input/API | Bad format, negative amount, unauthorized | Reject early; avoid starting pointless transactions; omit sensitive details |
+| Connection pool/network | No idle connections, timeout, dropped connection | Set reasonable timeouts; apply load limits, monitor pool; avoid infinite retries |
+| SQL/schema | `UNIQUE`, `CHECK`, `FOREIGN KEY` violations, column type mismatch | Roll back, separate business errors from system errors; keep DB constraints |
+| Concurrency | Deadlock, serialization failure, version conflict | Retry the **entire transaction** when safe, with bounds and backoff; ensure idempotency |
+| Commit/response | Connection lost during or after commit; unknown outcome | Query state by request ID instead of guessing and re-executing writes |
+| Cache/replica reads | Stale reads or missing newly created record | Adjust read routing, invalidation, and consistency requirements |
+| Schema deployment | New code reads missing column; old code misreads new data | Backward-compatible stepped migrations, coordinated rollout order |
 
-Không phải lỗi nào cũng được retry. Vi phạm dữ liệu đầu vào sẽ lặp lại; thiếu quyền phải bị từ chối; `UNIQUE` do trùng idempotency key cần kiểm tra kết quả cũ. Với PostgreSQL, SQLSTATE `40001` thường là serialization failure và `40P01` là deadlock; quy tắc retry của DBMS khác có thể khác. Trước khi retry, phải xem thao tác đã có tác dụng phụ ngoài database chưa.
+Not every error is retryable. Input violations will fail again; missing permissions must be rejected; `UNIQUE` errors from a duplicate idempotency key require checking the prior outcome. In PostgreSQL, SQLSTATE `40001` typically indicates a serialization failure and `40P01` a deadlock; retry semantics vary by DBMS. Before retrying, verify whether the operation already produced external side effects.
 
-Một repository nên cung cấp cho service thông tin lỗi đủ để quyết định: *không tìm thấy*, *xung đột dữ liệu*, *lỗi tạm thời*, hay *lỗi không xác định sau commit*. Không nên biến mọi `SQLException` thành cùng một `200 OK`, cũng không nên trả nguyên thông báo JDBC hoặc SQL chứa dữ liệu riêng tư cho client.
+A repository should give the service enough error classification to decide: *not found*, *data conflict*, *transient failure*, or *unknown outcome after commit*. Never turn every `SQLException` into the same `200 OK`, and never leak raw JDBC or SQL messages containing private data to clients.
 
-## 7. Schema, bảo mật, hiệu năng và vận hành nằm trong cùng luồng
+## 7. Schema, Security, Performance, and Operations in the Same Flow
 
-**Mô hình dữ liệu và schema.** Chọn thực thể và quan hệ dựa trên bất biến nghiệp vụ: khóa nào định danh bản ghi, thuộc tính nào có thể thiếu, các quan hệ tham chiếu nào phải được bảo vệ. Chuẩn hóa giúp tránh cập nhật không nhất quán; phi chuẩn hóa có thể được cân nhắc sau khi đo tải truy vấn. Chọn loại dữ liệu chính xác và lưu thời gian kèm quy ước múi giờ rõ ràng.
+**Data model and schema.** Choose entities and relationships around business invariants: which keys identify records, which attributes may be null, and which referential relationships must be protected. Normalization avoids update anomalies; denormalization can be considered after measuring query load. Pick accurate data types and store timestamps with explicit timezone conventions.
 
-**Tiến hóa schema.** Khi cần đổi tên cột đang được nhiều phiên bản ứng dụng dùng, quy trình an toàn thường là *expand → migrate/backfill → switch → contract*: thêm cấu trúc mới tương thích, triển khai mã có thể đọc/ghi trong giai đoạn chuyển tiếp, chuyển dữ liệu, kiểm chứng rồi mới loại cấu trúc cũ. Migration chạy lúc deploy là một bước vận hành có thể khóa bảng hoặc kéo dài thời gian truy vấn; cần có phương án phục hồi và chạy thử với dữ liệu gần thực tế.
+**Schema evolution.** When renaming a column actively used by multiple application versions, a safe pattern is *expand → migrate/backfill → switch → contract*: add the compatible new structure, deploy code able to read/write during transition, migrate data, verify, and only then remove the old structure. Running migrations during deployment is an operational step that can lock tables or lengthen queries; prepare rollback plans and test against realistic data volumes.
 
-**Bảo mật.** Luồng dữ liệu phải mang theo ngữ cảnh danh tính và quyền truy cập từ API đến truy vấn. Dùng tài khoản database có quyền tối thiểu; không nhúng mật khẩu trong mã nguồn; bảo vệ kết nối bằng TLS khi phù hợp; sử dụng tham số hóa SQL, mã hóa dữ liệu nhạy cảm theo yêu cầu, kiểm soát log và truy cập bản sao lưu. `PreparedStatement` phòng SQL injection ở **giá trị tham số**; với tên bảng/cột hoặc `ORDER BY` động, cần whitelist vì không thể dùng placeholder cho mọi định danh SQL.
+**Security.** Data flow must carry identity and authorization context from API to query. Use least-privilege database accounts; never embed passwords in source code; protect connections with TLS where appropriate; parameterize SQL, encrypt sensitive data as required, and control access to logs and backups. `PreparedStatement` protects against SQL injection in **parameter values**; for dynamic table/column names or `ORDER BY` clauses, use allowlists because placeholders cannot bind SQL identifiers.
 
-**Hiệu năng.** Tổng độ trễ một request không chỉ là thời gian thực thi SQL:
+**Performance.** Total request latency is more than SQL execution time:
 
 ```text
-Latency ≈ chờ pool + mạng + lập kế hoạch/truy vấn + chờ khóa
-        + đọc/ghi lưu trữ + ánh xạ kết quả + xử lý nghiệp vụ
+Latency ≈ pool wait + network + planning/execution + lock wait
+        + storage I/O + result mapping + business processing
 ```
 
-Để tối ưu đúng điểm nghẽn, hãy đo p95/p99 của endpoint, thời gian lấy connection, số query/request, lượng dữ liệu trả về, thời gian chờ khóa và kế hoạch thực thi (`EXPLAIN`, công cụ tương ứng). Dùng pagination với các tập kết quả lớn, tránh `SELECT *` không cần thiết, kiểm soát N+1 query ở ORM và tạo chỉ mục theo mẫu lọc/sắp xếp thực tế. Tăng pool vô hạn có thể chỉ chuyển tình trạng nghẽn sang database.
+To optimize the true bottleneck, measure endpoint p95/p99 latency, connection acquisition time, queries per request, payload size, lock wait time, and execution plans (`EXPLAIN` or equivalent tools). Paginate large result sets, avoid unnecessary `SELECT *`, watch for ORM N+1 queries, and add indexes matching real filter/sort patterns. Blindly growing the connection pool may simply shift the bottleneck onto the database.
 
-**Sao lưu và phục hồi.** Replication phục vụ tính sẵn sàng hoặc tải đọc nhưng không thay thế backup: thao tác xóa nhầm có thể được sao chép ngay sang replica. Cần xác định RPO (mức mất dữ liệu tối đa có thể chấp nhận) và RTO (thời gian phục hồi tối đa), lưu backup phù hợp, kiểm tra khả năng khôi phục định kỳ và theo dõi transaction log/point-in-time recovery nếu DBMS hỗ trợ. Một hệ thống chỉ được coi là vận hành bền vững khi đã thử phục hồi, không chỉ khi job backup báo thành công.
+**Backup and recovery.** Replication serves availability and read scaling, not backup: an accidental delete can replicate immediately. Define RPO (maximum acceptable data loss) and RTO (maximum recovery time), keep proper backups, test restores periodically, and maintain transaction logs/point-in-time recovery where supported. Operations are only proven durable once restores have been tested, not merely when backup jobs report success.
 
-**Quan sát và kiểm thử.** Dùng trace/correlation ID nối request với số lần gọi repository, thời gian query và log lỗi; tránh ghi mật khẩu, token hoặc dữ liệu cá nhân vào log. Thử các tình huống cụ thể: ghi nợ thành công nhưng ghi có thất bại; hai yêu cầu đồng thời rút cùng số dư; retry cùng request ID; database timeout trong lúc commit; ứng dụng mới làm việc với schema cũ; khôi phục dữ liệu từ backup. Những tình huống này kiểm tra các bảo đảm của toàn luồng tốt hơn chỉ kiểm tra một phương thức repository riêng lẻ.
+**Observability and testing.** Use trace/correlation IDs to link requests to repository calls, query durations, and error logs; keep passwords, tokens, and personal data out of logs. Test concrete scenarios: debit succeeds then credit fails; two concurrent requests draw the same balance; retrying the same request ID; database timeout during commit; new application code running against the old schema; restoring data from backup. These scenarios validate end-to-end flow guarantees far better than testing a single repository method in isolation.
 
-## 8. Tự lần vết một yêu cầu thực tế
+## 8. Tracing a Concrete Request Yourself
 
-Cho hai tài khoản A có 100.000 đơn vị nhỏ nhất và B có 20.000. Ứng dụng nhận hai request đồng thời, mỗi request muốn chuyển 80.000 từ A sang B.
+Suppose account A has 100,000 minor units and B has 20,000. The application receives two concurrent requests, each attempting to transfer 80,000 from A to B.
 
-1. **Tại API:** cả hai request có đúng định dạng và quyền thao tác hay không? Chúng dùng hai `requestId` khác nhau hay là retry của cùng một yêu cầu?
-2. **Tại service:** một giao dịch bao gồm những thay đổi nào? Có gọi mạng ra ngoài trong lúc transaction còn mở không?
-3. **Tại database:** câu `UPDATE ... WHERE balance_cents >= 80000` có thể cho phép cả hai ghi nợ thành công không? Nếu một câu trả `0 rows`, những thay đổi đã làm trước đó phải được xử lý ra sao?
-4. **Tại commit/response:** nếu một request commit rồi mất kết nối HTTP, lần gửi lại cần kiểm tra dữ liệu gì?
-5. **Tại đọc:** client gọi `GET` ngay sau chuyển tiền; kết quả có thể cũ trong trường hợp nào và nên đọc từ đâu nếu yêu cầu nhất quán tức thời?
+1. **At the API:** do both requests have valid format and authorization? Do they carry two distinct `requestId` values or are they retries of one request?
+2. **At the service:** which changes belong inside a single transaction? Are there external network calls while the transaction is open?
+3. **At the database:** can `UPDATE ... WHERE balance_cents >= 80000` allow both debits to succeed? If one returns `0 rows`, how must any earlier changes be handled?
+4. **At commit/response:** if one request commits and then loses the HTTP connection, what data must a resend inspect?
+5. **At reads:** the client calls `GET` right after the transfer; when could the result appear stale, and where should it read if immediate consistency is required?
 
-Trong mô hình ở trên, tối đa một request có thể trừ thành công 80.000 từ A; request còn lại bị từ chối hoặc được thử lại theo chính sách nghiệp vụ. Sau một giao dịch thành công, A còn 20.000 và B có 100.000. Kết quả quan sát từ một endpoint đọc qua replica/cache vẫn có thể trễ so với trạng thái đã commit trên primary; đó là một quyết định về luồng đọc, không phải bằng chứng rằng chuyển tiền chưa xảy ra.
+In the model above, at most one request can successfully deduct 80,000 from A; the other is rejected or retried according to business policy. After one successful transaction, A holds 20,000 and B holds 100,000. Observing a stale result from an endpoint reading via a replica or cache can still lag behind the primary's committed state; that is a read-path tradeoff, not evidence that the transfer failed.
 
-## 9. Những nguyên tắc cần giữ khi thiết kế persistence cho Java
+## 9. Principles to Keep When Designing Java Persistence
 
-- Vẽ rõ đường đi **request → nghiệp vụ → transaction → database → response** trước khi chọn framework.
-- Đặt transaction quanh một đơn vị công việc nhỏ, thống nhất; giữ các ràng buộc dữ liệu quan trọng tại database và xử lý cạnh tranh có chủ đích.
-- Tách trạng thái **đã thực thi lệnh**, **đã commit**, **client đã nhận phản hồi** và **mọi bản sao/cache đã bắt kịp**: bốn mốc này không đồng nghĩa.
-- Dùng connection pool, câu lệnh tham số hóa, timeout, phân loại lỗi và idempotency khi có retry; chỉ retry những trường hợp thật sự an toàn.
-- Đo hành vi truy vấn thực tế, triển khai schema có tương thích, bảo vệ dữ liệu trên toàn đường đi và diễn tập khôi phục backup.
+- Map out **request → business logic → transaction → database → response** clearly before choosing frameworks.
+- Scope transactions around a small, cohesive unit of work; keep critical data invariants in the database and handle concurrency deliberately.
+- Separate **statement executed**, **committed**, **client received response**, and **all replicas/caches caught up**: these four milestones are not synonymous.
+- Use connection pools, parameterized statements, timeouts, error classification, and idempotency for retries; retry only when truly safe.
+- Measure actual query behavior, deploy schema changes compatibly, protect data across the entire path, and rehearse backup restores.
 
-Hiểu được mỗi điểm dữ liệu đi qua là cơ sở để đọc đúng lỗi production, thiết kế repository và transaction cho Java, và lựa chọn chiến lược lưu trữ phù hợp với yêu cầu toàn vẹn, độ trễ và khả năng phục hồi của ứng dụng.
+Understanding every boundary data crosses provides the foundation for diagnosing production incidents, designing Java repositories and transactions, and choosing storage strategies matched to integrity, latency, and recovery requirements.

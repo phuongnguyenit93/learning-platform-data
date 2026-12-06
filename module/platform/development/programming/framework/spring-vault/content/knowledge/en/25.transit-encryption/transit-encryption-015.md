@@ -1,83 +1,83 @@
-# Kiểm thử sai context, sai khóa và dữ liệu không hợp lệ trong Vault Transit
+# Testing Wrong Context, Wrong Key, and Invalid Data in Vault Transit
 
-Khi một ứng dụng Java dùng **Spring Vault** và `VaultTemplate` để gọi **HashiCorp Vault Transit**, kiểm thử thành công của thao tác `encrypt`/`decrypt` mới chỉ xác nhận đường đi thông thường. Hệ thống còn phải chứng minh rằng ciphertext **không thể giải mã bằng context khác, khóa khác hoặc đầu vào bị sửa hỏng**. Đây là những kiểm thử âm (*negative tests*) quan trọng khi dữ liệu được phân chia theo người thuê (*tenant*), dịch vụ hoặc mục đích nghiệp vụ.
+When a Java application uses **Spring Vault** and `VaultTemplate` to call **HashiCorp Vault Transit**, passing tests for `encrypt`/`decrypt` only verify the happy path. The system must also prove that ciphertext **cannot be decrypted with a different context, a different key, or corrupted input**. These are critical negative tests when data is partitioned by tenant, service, or business purpose.
 
-Bài học thuộc chương **Mã hóa Transit** tập trung vào cách dựng môi trường kiểm thử độc lập, xác định kết quả mong đợi, kiểm thử bằng Vault CLI và JUnit 5/Spring Vault, rồi phân loại lỗi để ứng dụng không xử lý sai các trường hợp bảo mật.
+This lesson in the **Transit Encryption** chapter focuses on building an isolated test environment, defining expected outcomes, testing with the Vault CLI and JUnit 5/Spring Vault, and classifying errors so applications do not mishandle security failures.
 
-## 1. Hiểu rõ ba loại đầu vào phải kiểm thử
+## 1. Understanding the Three Input Dimensions to Test
 
-Transit là dịch vụ mật mã: ứng dụng gửi plaintext đã mã hóa Base64 đến endpoint `transit/encrypt/:name`, nhận ciphertext như `vault:v1:...` và tự lưu ciphertext. Khi giải mã, ứng dụng gửi ciphertext đến `transit/decrypt/:name` và nhận plaintext dưới dạng Base64.
+Transit is a cryptographic service: the application sends Base64-encoded plaintext to `transit/encrypt/:name`, receives ciphertext such as `vault:v1:...`, and stores the ciphertext itself. When decrypting, the application sends ciphertext to `transit/decrypt/:name` and receives Base64-encoded plaintext.
 
-Trong các thao tác này có ba khái niệm khác nhau:
+These operations involve three distinct dimensions:
 
-| Đầu vào | Ý nghĩa | Điều phải kiểm chứng |
+| Input | Meaning | What Must Be Verified |
 | --- | --- | --- |
-| `context` | Giá trị Base64 dùng cho **key derivation** khi khóa có `derived=true` | Ciphertext được tạo với context A không giải mã thành công với context B. |
-| Tên khóa `:name` | Xác định khóa logic bên trong Transit secrets engine | Ciphertext của khóa A không được giải mã bằng khóa B khác vật liệu khóa. |
-| `plaintext` / `ciphertext` | Plaintext đầu vào phải ở dạng Base64; ciphertext đầu vào phải theo định dạng Transit hợp lệ | Đầu vào lỗi định dạng hoặc ciphertext bị thay đổi không được trả về plaintext giả hợp lệ. |
+| `context` | Base64 value used for **key derivation** when the key has `derived=true` | Ciphertext created with context A must not decrypt with context B. |
+| Key name `:name` | Identifies the logical key inside the Transit secrets engine | Ciphertext from key A must not decrypt using key B with different key material. |
+| `plaintext` / `ciphertext` | Input plaintext must be valid Base64; input ciphertext must follow valid Transit format | Malformed inputs or tampered ciphertext must never return plausibly valid plaintext. |
 
-Với loại khóa **`aes256-gcm96` có `derived=true`**, Transit tạo khóa dẫn xuất từ vật liệu khóa và `context`. Khi giải mã với context khác, khóa dẫn xuất khác khiến kiểm tra xác thực của AES-GCM thất bại. Nếu dùng khóa **không bật `derived`**, phép thử đổi context không chứng minh được sự cách ly dữ liệu theo tenant; cần xem rõ chế độ khóa đã tạo.
+With an **`aes256-gcm96` key configured with `derived=true`**, Transit derives a subkey from the root key material and `context`. Decrypting with a different context produces a different derived key, causing AES-GCM authentication to fail. If using a key **without `derived` enabled**, changing context proves nothing about tenant isolation; inspect the key mode carefully.
 
-`context` **không phải cơ chế cấp quyền**: biết hoặc đoán đúng context không được thay thế xác thực workload, kiểm tra tenant ở ứng dụng và Vault ACL. Tương tự, tiền tố `vault:v1:` chỉ là dấu hiệu định dạng và phiên bản, không phải chứng nhận ciphertext hợp lệ.
+`context` **is not an authorization mechanism**: knowing or guessing the right context must never replace workload authentication, application-level tenant checks, and Vault ACLs. Likewise, the `vault:v1:` prefix is only a format and version marker, not proof that ciphertext is authentic.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java gửi decrypt"] --> B{"Tên khóa và context đúng?"}
-    B -->|"Đúng, ciphertext nguyên vẹn"| C["Transit xác thực và giải mã"]
-    B -->|"Sai context hoặc sai vật liệu khóa"| D["Lỗi mật mã: không trả plaintext"]
-    A --> E{"Ciphertext đúng định dạng?"}
-    E -->|"Không"| F["Lỗi kiểm tra đầu vào"]
-    C --> G["Ứng dụng sử dụng plaintext sau kiểm tra nghiệp vụ"]
-    D --> H["Xử lý lỗi an toàn; không tự đổi context để thử"]
+    A["Java app sends decrypt"] --> B{"Key name and context match?"}
+    B -->|"Match, ciphertext intact"| C["Transit authenticates and decrypts"]
+    B -->|"Wrong context or wrong key material"| D["Crypto failure: no plaintext returned"]
+    A --> E{"Valid ciphertext format?"}
+    E -->|"No"| F["Input validation error"]
+    C --> G["App uses plaintext after business checks"]
+    D --> H["Handle failure safely; never brute-force contexts"]
     F --> H
 ```
 
-**Điểm cần phân biệt:** lỗi sai context, sai key và ciphertext bị giả mạo có thể cùng biểu hiện là lỗi giải mã/xác thực. Không dựa vào thông điệp lỗi để khẳng định chắc chắn nguyên nhân nào đã xảy ra, đặc biệt khi các phiên bản Vault hoặc thiết lập policy khác nhau.
+**Distinction to keep clear:** wrong context, wrong key, and forged ciphertext can all manifest as decryption/authentication errors. Do not rely on error message text to determine with certainty which failure occurred, especially across different Vault versions or policy setups.
 
-## 2. Ma trận kiểm thử trước khi viết code
+## 2. Test Matrix Before Writing Code
 
-Sử dụng hai khóa độc lập `orders-a`, `orders-b`, đều có `derived=true`, cùng một kiểu `aes256-gcm96`. Dùng các context tổng hợp `tenant-A` và `tenant-B`, tránh dùng định danh khách hàng thật.
+Use two independent keys `orders-a` and `orders-b`, both with `derived=true` and type `aes256-gcm96`. Use synthetic contexts `tenant-A` and `tenant-B`, avoiding real customer identifiers.
 
-| Ca | Khóa gọi decrypt | Context khi decrypt | Ciphertext đầu vào | Kỳ vọng |
+| Case | Decrypt Key | Decrypt Context | Input Ciphertext | Expectation |
 | --- | --- | --- | --- | --- |
-| T01 – Đường đúng | `orders-a` | A | Encrypt bằng `orders-a`, context A | Thành công, plaintext khớp |
-| T02 – Sai context | `orders-a` | B | Bản mã hợp lệ T01 | Bị từ chối; không trả plaintext |
-| T03 – Thiếu context | `orders-a` | Không truyền | Bản mã hợp lệ T01 | Bị từ chối với khóa `derived=true` |
-| T04 – Sai khóa | `orders-b` | A | Bản mã tạo bởi `orders-a` | Bị từ chối; không trả plaintext |
-| T05 – Sai Base64 plaintext | `orders-a` (encrypt) | A | `plaintext="%%%"` | Encrypt bị từ chối |
-| T06 – Sai Base64 context | `orders-a` (encrypt) | `%%%` | Plaintext Base64 hợp lệ | Encrypt bị từ chối |
-| T07 – Ciphertext lỗi định dạng | `orders-a` | A | `not-a-vault-ciphertext` | Decrypt bị từ chối |
-| T08 – Ciphertext bị cắt/sửa | `orders-a` | A | Bản mã không toàn vẹn | Decrypt bị từ chối |
-| T09 – Thiếu ACL | `orders-a` | A | Ciphertext hợp lệ | Bị từ chối vì quyền truy cập |
-| T10 – Đường đúng của khóa B | `orders-b` | A | Encrypt bằng `orders-b`, context A | Thành công, chứng minh B tồn tại và có quyền |
+| T01 – Happy path | `orders-a` | A | Encrypted with `orders-a`, context A | Succeeds, plaintext matches |
+| T02 – Wrong context | `orders-a` | B | Valid ciphertext from T01 | Rejected; no plaintext returned |
+| T03 – Missing context | `orders-a` | Omitted | Valid ciphertext from T01 | Rejected for `derived=true` key |
+| T04 – Wrong key | `orders-b` | A | Ciphertext created by `orders-a` | Rejected; no plaintext returned |
+| T05 – Invalid Base64 plaintext | `orders-a` (encrypt) | A | `plaintext="%%%"` | Encrypt rejected |
+| T06 – Invalid Base64 context | `orders-a` (encrypt) | `%%%` | Valid Base64 plaintext | Encrypt rejected |
+| T07 – Malformed ciphertext | `orders-a` | A | `not-a-vault-ciphertext` | Decrypt rejected |
+| T08 – Truncated/tampered ciphertext | `orders-a` | A | Corrupted ciphertext | Decrypt rejected |
+| T09 – Missing ACL | `orders-a` | A | Valid ciphertext | Rejected due to access permissions |
+| T10 – Key B happy path | `orders-b` | A | Encrypted with `orders-b`, context A | Succeeds, proving B exists and is authorized |
 
-**T01 và T10 là tiền điều kiện quan trọng.** Nếu kết nối Vault lỗi, key B chưa tồn tại hoặc token không có quyền trên B, việc thấy T04 bị từ chối chưa chứng minh rằng Vault đã phát hiện sai khóa. Kiểm tra đường đúng và phân loại lỗi trước khi kết luận ca âm đạt.
+**T01 and T10 are essential preconditions.** If the Vault connection fails, key B does not exist, or the token lacks permission on B, seeing T04 fail does not prove Vault detected a wrong key. Verify positive controls and classify errors before concluding a negative test passed.
 
-Về mã HTTP, lỗi định dạng thường là **400**, thiếu quyền thường là **403**; đường dẫn không hợp lệ có thể là **404**. Mã chính xác và nội dung lỗi phụ thuộc endpoint/phiên bản/cấu hình. Lỗi kết nối, **429** hoặc **5xx** là sự cố hạ tầng hay giới hạn lưu lượng, không phải kết quả âm mật mã hợp lệ.
+Regarding HTTP codes, malformed input is usually **400**, missing permission is usually **403**, and invalid paths can be **404**. Exact status codes and messages depend on endpoint/version/configuration. Connection errors, **429**, or **5xx** are infrastructure faults or rate limits, not valid cryptographic negative test results.
 
-## 3. Chuẩn bị Transit test độc lập
+## 3. Setting Up an Isolated Transit Test Environment
 
-Ví dụ chạy trên Bash/Linux, với Vault đã khởi động và đã đăng nhập. Hãy sử dụng Vault thử nghiệm riêng, token thử nghiệm ngắn hạn và mount riêng `transit-lab/`; không thực thi bằng khóa đang chứa dữ liệu sản xuất.
+Examples run on Bash/Linux with Vault started and authenticated. Use an isolated test Vault, short-lived test tokens, and a dedicated `transit-lab/` mount; never run tests against keys holding production data.
 
 ```bash
-# Thực hiện một lần bằng danh tính quản trị Vault test.
+# Run once using test Vault administrative identity.
 vault secrets enable -path=transit-lab transit
 
-# Hai key khác nhau nhưng cùng thuật toán và cùng chế độ derived.
+# Two distinct keys with the same algorithm and derived mode.
 vault write transit-lab/keys/orders-a type=aes256-gcm96 derived=true
 vault write transit-lab/keys/orders-b type=aes256-gcm96 derived=true
 
-# Xác minh metadata trước khi chạy test âm.
+# Verify metadata before running negative tests.
 vault read transit-lab/keys/orders-a
 vault read transit-lab/keys/orders-b
 ```
 
-Ở metadata, kiểm tra `derived=true`, `type=aes256-gcm96` và khóa tồn tại. Khóa phải có vật liệu độc lập; không dùng cùng một key rồi thay tên biến Java để giả lập “sai khóa”.
+In metadata, confirm `derived=true`, `type=aes256-gcm96`, and key existence. Keys must have independent key material; never point to the same key under two Java variable names to simulate "wrong key".
 
-Ví dụ Vault policy cho **test client** có quyền gọi encrypt/decrypt trên mount thử nghiệm:
+Example Vault policy for a **test client** permitted to call encrypt/decrypt on the test mount:
 
 ```hcl
-# Chỉ dành cho mount test được cô lập; áp dụng quyền tối thiểu hơn ở production.
+# For the isolated test mount only; apply narrower least-privilege rules in production.
 path "transit-lab/encrypt/*" {
   capabilities = ["update"]
 }
@@ -87,14 +87,14 @@ path "transit-lab/decrypt/*" {
 }
 ```
 
-Việc **tạo key** cần danh tính quản trị/provisioning riêng; ứng dụng dùng policy trên không cần quyền `transit-lab/keys/*`. Trong môi trường CI, nên tách token cấu hình key khỏi token thực thi test. Không ghi token vào mã nguồn, tài liệu bàn giao hay output của test.
+**Key creation** requires a separate admin/provisioning identity; applications using the policy above do not need `transit-lab/keys/*` permissions. In CI, separate the key-provisioning token from the test-execution token. Never write tokens into source code, handover docs, or test output.
 
-### Chuẩn hóa context và plaintext
+### Canonicalizing Context and Plaintext
 
-Các tham số `plaintext` và `context` dưới đây dùng Base64 **của byte UTF-8 gốc**. Chuẩn hóa giá trị trước khi mã hóa, bởi `tenant-A`, `Tenant-A` và `tenant-A ` là ba chuỗi byte khác nhau.
+The `plaintext` and `context` parameters below use Base64 **of the raw UTF-8 bytes**. Canonicalize values before encoding, because `tenant-A`, `Tenant-A`, and `tenant-A ` are three different byte sequences.
 
 ```bash
-# Dữ liệu mô phỏng, không chứa bí mật.
+# Synthetic test data containing no secrets.
 CTX_A="$(printf '%s' 'tenant-A' | base64 | tr -d '\r\n')"
 CTX_B="$(printf '%s' 'tenant-B' | base64 | tr -d '\r\n')"
 PT_B64="$(printf '%s' 'order-demo-123' | base64 | tr -d '\r\n')"
@@ -108,83 +108,83 @@ CIPHER_B="$(vault write -field=ciphertext \
   plaintext="$PT_B64" context="$CTX_A")"
 ```
 
-Ở môi trường test mới tạo, ciphertext có dạng `vault:v1:...`, nhưng phiên bản thực tế có thể lớn hơn nếu đã xoay key. Không gán cứng kiểm thử cho `v1`.
+In a freshly created test environment, ciphertexts look like `vault:v1:...`, though actual versions may be higher if keys were rotated. Do not hardcode tests to `v1`.
 
-## 4. Kiểm thử thành công trước, rồi thử sai context
+## 4. Test Happy Path First, Then Wrong Context
 
-Xác minh hai ciphertext được giải mã bằng chính key và context khi mã hóa:
+Verify both ciphertexts decrypt using the exact key and context used for encryption:
 
 ```bash
 vault write -field=plaintext transit-lab/decrypt/orders-a \
   ciphertext="$CIPHER_A" context="$CTX_A" | base64 --decode
-# Kỳ vọng: order-demo-123
+# Expected: order-demo-123
 
 vault write -field=plaintext transit-lab/decrypt/orders-b \
   ciphertext="$CIPHER_B" context="$CTX_A" | base64 --decode
-# Kỳ vọng: order-demo-123
+# Expected: order-demo-123
 ```
 
-Kiểm thử **T02 – sai context** sử dụng **cùng ciphertext và cùng tên khóa**, chỉ thay `CTX_A` thành `CTX_B`:
+Test **T02 – wrong context** uses **the same ciphertext and same key name**, only changing `CTX_A` to `CTX_B`:
 
 ```bash
-# Kỳ vọng lệnh trả exit code khác 0; không có plaintext hợp lệ.
+# Expect non-zero exit code; no valid plaintext returned.
 vault write -field=plaintext transit-lab/decrypt/orders-a \
   ciphertext="$CIPHER_A" context="$CTX_B"
 ```
 
-Với key `derived=true`, context B dẫn đến một khóa dẫn xuất khác và AES-GCM không thể xác thực ciphertext của context A. Đây là kết quả bảo mật mong đợi.
+With a `derived=true` key, context B derives a different key and AES-GCM cannot authenticate context A's ciphertext. This is the expected security behavior.
 
-Kiểm thử **T03 – thiếu context**:
+Test **T03 – missing context**:
 
 ```bash
 vault write -field=plaintext transit-lab/decrypt/orders-a \
   ciphertext="$CIPHER_A"
 ```
 
-Một request decrypt không có `context` phải bị từ chối đối với key cần context để dẫn xuất khóa. Lưu ý “truyền chuỗi rỗng” và “không truyền field” là hai trường hợp dữ liệu khác nhau; quy ước validate của ứng dụng phải xét cả hai.
+A decrypt request without `context` must be rejected for a key requiring context for derivation. Note that "passing an empty string" and "omitting the field" are two different input cases; application validation rules should cover both.
 
-## 5. Kiểm thử sai khóa và ciphertext không hợp lệ
+## 5. Testing Wrong Key and Invalid Ciphertext
 
-Với **T04 – sai khóa**, giữ nguyên ciphertext tạo từ `orders-a` và context A, nhưng gọi endpoint của `orders-b`:
+For **T04 – wrong key**, keep the ciphertext created by `orders-a` and context A, but call `orders-b`'s endpoint:
 
 ```bash
 vault write -field=plaintext transit-lab/decrypt/orders-b \
   ciphertext="$CIPHER_A" context="$CTX_A"
 ```
 
-Hai key độc lập sẽ không giải mã/xác thực được bản mã của nhau. Nếu lệnh thành công ngoài dự kiến, cần điều tra ngay cách tạo key, cách chọn endpoint và việc bộ dữ liệu test có thật sự dùng hai ciphertext khác nhau.
+Two independent keys will not decrypt/authenticate each other's ciphertexts. If the command unexpectedly succeeds, immediately investigate how keys were created, which endpoint was called, and whether the test fixture actually used two distinct ciphertexts.
 
-Tiếp theo là các đầu vào không hợp lệ:
+Next are invalid inputs:
 
 ```bash
-# T05: plaintext không phải Base64.
+# T05: plaintext is not valid Base64.
 vault write transit-lab/encrypt/orders-a \
   plaintext="%%%" context="$CTX_A"
 
-# T06: context không phải Base64.
+# T06: context is not valid Base64.
 vault write transit-lab/encrypt/orders-a \
   plaintext="$PT_B64" context="%%%"
 
-# T07: chuỗi không đúng định dạng ciphertext Transit.
+# T07: string does not match Transit ciphertext format.
 vault write transit-lab/decrypt/orders-a \
   ciphertext="not-a-vault-ciphertext" context="$CTX_A"
 
-# T08: ciphertext bị cắt mất payload.
+# T08: ciphertext truncated, missing payload.
 vault write transit-lab/decrypt/orders-a \
   ciphertext="vault:v1:" context="$CTX_A"
 ```
 
-Các lệnh này được kỳ vọng **bị Vault từ chối**, nhưng mỗi trường hợp có thể sinh thông báo chi tiết khác nhau. Khi kiểm thử tự động, cần xác minh **request đã tới Vault, phản hồi thuộc nhóm lỗi đầu vào/mật mã**, không chỉ kiểm tra rằng bất kỳ exception nào cũng được ném ra.
+These commands are expected **to be rejected by Vault**, though each case may emit a different detailed message. In automated tests, verify **the request reached Vault and the response belongs to the input/cryptographic error class**, rather than merely checking that any arbitrary exception was thrown.
 
-Đối với việc sửa ngẫu nhiên một byte của payload ciphertext hợp lệ, AES-GCM phải từ chối xác thực. Kịch bản này khác với T07: T07 có thể bị chặn ngay ở bước phân tích định dạng, trong khi ciphertext đủ định dạng nhưng bị thay đổi có thể chỉ bị phát hiện khi kiểm tra tính toàn vẹn mật mã.
+When flipping one byte at random inside a valid ciphertext payload, AES-GCM must reject authentication. This differs from T07: T07 may be caught during format parsing, whereas well-formed yet modified ciphertext may only be detected during cryptographic integrity verification.
 
-**Không giả định mọi “giá trị trống” đều không hợp lệ.** Ví dụ, chuỗi rỗng là chuỗi Base64 hợp lệ về mặt cú pháp; ứng dụng có thể cần quy định nghiệp vụ riêng cấm plaintext rỗng. Tương tự, ciphertext được giải mã thành byte bất kỳ không nhất thiết là UTF-8 hợp lệ: Vault xử lý byte, còn việc kiểm tra văn bản/JSON/số điện thoại thuộc trách nhiệm ứng dụng.
+**Do not assume every "empty value" is invalid.** For example, an empty string is syntactically valid Base64; an application may need its own business rule forbidding empty plaintext. Likewise, decrypted bytes are not guaranteed to be valid UTF-8: Vault operates on bytes, while validating text/JSON/phone numbers is the application's responsibility.
 
-## 6. Kiểm thử bằng Spring Vault và JUnit 5
+## 6. Testing with Spring Vault and JUnit 5
 
-`VaultOperations` là giao diện chính của `VaultTemplate`. Các ví dụ sau dùng trực tiếp `vault.write(...)` để thấy rõ request/response Transit, không phụ thuộc vào một DTO đặc thù. Đây là **integration test**, yêu cầu hai key `orders-a`, `orders-b` đã được provisioning như mục 3.
+`VaultOperations` is the primary interface implemented by `VaultTemplate`. The following examples use `vault.write(...)` directly to expose Transit request/response structures without relying on custom DTOs. This is an **integration test**, requiring keys `orders-a` and `orders-b` pre-provisioned as in section 3.
 
-Trong test, thiết lập `VAULT_ADDR` và `VAULT_TOKEN` qua biến môi trường hoặc secret store của CI. Token phải có quyền `update` trên cả endpoint `encrypt` và `decrypt` của hai key trong mount test.
+In tests, supply `VAULT_ADDR` and `VAULT_TOKEN` via environment variables or CI secret stores. The token must have `update` permission on both `encrypt` and `decrypt` endpoints for both keys in the test mount.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -221,7 +221,7 @@ class TransitNegativeIntegrationTest {
 
     @BeforeEach
     void verifyKeysAndTokenWork() {
-        // Positive control cho từng test: Vault, token và cả hai key đều dùng được.
+        // Positive control per test: Vault, token, and both keys are operational.
         assertEquals("probe", decrypt(KEY_A, "tenant-A",
                 encrypt(KEY_A, "tenant-A", "probe")));
         assertEquals("probe", decrypt(KEY_B, "tenant-A",
@@ -320,85 +320,85 @@ class TransitNegativeIntegrationTest {
 }
 ```
 
-Ví dụ cố ý dùng `assertThrows(RuntimeException.class, ...)` để không phụ thuộc lớp exception cụ thể của từng phiên bản Spring Vault. **Trong bộ test chính thức, kiểm tra thêm nguyên nhân và HTTP status** để chỉ chấp nhận lỗi Vault dự kiến (chẳng hạn 400) và loại trừ 403, lỗi kết nối, timeout hoặc lỗi cấu hình làm kết quả âm dương tính giả. Đừng chuyển mọi `RuntimeException` thành “đã chặn tấn công thành công”.
+The example intentionally uses `assertThrows(RuntimeException.class, ...)` to stay independent of specific exception classes across Spring Vault versions. **In production test suites, also assert the cause and HTTP status** to accept only the expected Vault error (such as 400) and exclude 403, connection failures, timeouts, or misconfiguration from producing false-positive negative test passes. Never treat every `RuntimeException` as "attack blocked successfully".
 
-Một cách tổ chức test ổn định hơn là tách hai tầng:
+A cleaner test structure separates two layers:
 
-1. **Unit test** hàm ứng dụng chuẩn hóa tenant/context, encode Base64, kiểm tra input và ánh xạ response. Dùng mock `VaultOperations` để khẳng định đúng path/key/context được gửi.
-2. **Integration test** gọi Vault thật trong môi trường cô lập để xác nhận tính chất mật mã: sai context, sai key và payload hỏng đều không trả về plaintext; đồng thời kiểm tra HTTP status/nhóm exception.
+1. **Unit tests** for application functions canonicalizing tenant/context, Base64-encoding, validating inputs, and mapping responses. Mock `VaultOperations` to assert exact paths/keys/contexts are sent.
+2. **Integration tests** calling a real Vault in an isolated environment to confirm cryptographic properties: wrong context, wrong key, and corrupted payloads never return plaintext; also check HTTP status/exception categories.
 
-Không thể xác minh tính chất AES-GCM hoặc derived key chỉ bằng mock: mock chỉ xác nhận cách ứng dụng tạo request.
+You cannot verify AES-GCM or key-derivation behavior with mocks alone: mocks only verify how the application constructs requests.
 
-## 7. Test kết quả lỗi theo API contract, tránh dương tính giả
+## 7. Assert Errors Against the API Contract, Avoiding False Positives
 
-Giả sử test chỉ viết:
+Suppose a test merely writes:
 
 ```java
 assertThrows(Exception.class, () -> service.decrypt(ciphertext));
 ```
 
-Phép thử này có thể “PASS” khi lỗi thực tế là `NullPointerException` ở ứng dụng, token Vault hết hạn, DNS không phân giải được hoặc Vault trả 500. Như vậy **chưa chứng minh** cơ chế bảo vệ context/key hoạt động.
+This test can "PASS" when the actual failure is a `NullPointerException` in the app, an expired Vault token, a DNS resolution failure, or Vault returning 500. That **does not prove** the context/key protection works.
 
-Một phép kiểm thử âm đầy đủ nên chứng minh đồng thời:
+A thorough negative test should prove all of the following together:
 
-- Vault test vẫn sẵn sàng và **positive control** giải mã được ciphertext hợp lệ.
-- Request âm sử dụng **đúng key và context được định nghĩa trong ca thử**; chỉ thay đổi một biến mục tiêu.
-- Server thực sự từ chối thao tác; ghi nhận nhóm lỗi HTTP/exception mà không rò rỉ dữ liệu.
-- Ứng dụng không trả chuỗi plaintext, không tiếp tục xử lý đơn hàng và không âm thầm thử một key hoặc context khác.
-- Sau thử âm, một positive control khác vẫn thành công để loại trừ outage xảy ra giữa chừng.
+- The test Vault remains healthy and a **positive control** decrypts valid ciphertext.
+- The negative request uses **the exact key and context defined for the test case**, changing only one target variable.
+- The server actually rejects the operation; record HTTP/exception category without leaking data.
+- The application returns no plaintext string, does not proceed with order processing, and does not silently retry another key or context.
+- After the negative test, another positive control still succeeds to rule out a mid-run outage.
 
-Ví dụ đặt tên bài test rõ nguyên nhân kỳ vọng: `wrongContextMustFail` hoặc `ciphertextTamperingMustFail`. Trong report, đừng ghi sai context là “403”: **403 biểu thị thiếu quyền**, còn sai context với key derived thường là lỗi xử lý mật mã/đầu vào phía Transit.
+Name tests clearly for expected causes, such as `wrongContextMustFail` or `ciphertextTamperingMustFail`. In reports, never label wrong context as "403": **403 indicates missing permission**, whereas wrong context on a derived key is normally a Transit cryptographic/input processing error.
 
-## 8. Phân biệt lỗi dữ liệu, lỗi quyền và lỗi hạ tầng
+## 8. Distinguishing Data Errors, Permission Errors, and Infrastructure Errors
 
-| Nhóm lỗi quan sát | Tình huống thường gặp | Cách xử lý trong Java |
+| Observed Error Group | Common Situation | Handling in Java |
 | --- | --- | --- |
-| HTTP 400 – request không hợp lệ | Base64 sai, ciphertext không đúng định dạng, context thiếu, xác thực mật mã thất bại | Từ chối thao tác; log mã lỗi an toàn; yêu cầu kiểm tra input/quy ước context. Không retry mù. |
-| HTTP 403 – không có quyền | Token không được phép gọi `decrypt` hoặc `encrypt` trên path | Kiểm tra workload authentication, Vault ACL và đường dẫn; không tự nâng quyền. |
-| HTTP 404 – endpoint/path không tồn tại | Sai mount `transit-lab`, sai route, engine không bật | Kiểm tra cấu hình deployment, đường dẫn và trạng thái mount. |
-| HTTP 429 – giới hạn lưu lượng | Quá nhiều request đến Vault | Retry có giới hạn với backoff, giữ idempotency của nghiệp vụ. |
-| HTTP 5xx / timeout | Sự cố Vault, mạng, proxy hoặc cluster | Ghi nhận lỗi hạ tầng; retry có giới hạn sau khi đánh giá an toàn và kiểm tra sức khỏe. |
-| Lỗi parse sau decrypt | Byte plaintext không phù hợp schema/UTF-8/JSON nghiệp vụ | Giữ lỗi ở lớp ứng dụng; không đổ cho việc sai context của Vault. |
+| HTTP 400 – invalid request | Bad Base64, malformed ciphertext, missing context, cryptographic verification failure | Reject operation; log safe error code; inspect input/context convention. Do not blindly retry. |
+| HTTP 403 – unauthorized | Token not permitted to call `decrypt` or `encrypt` on path | Inspect workload authentication, Vault ACLs, and path; never escalate privileges. |
+| HTTP 404 – missing endpoint/path | Wrong `transit-lab` mount, wrong route, engine not enabled | Inspect deployment config, path, and mount status. |
+| HTTP 429 – rate limited | Too many requests to Vault | Bounded retry with backoff, preserving business idempotency. |
+| HTTP 5xx / timeout | Vault, network, proxy, or cluster outage | Record infrastructure fault; bounded retry after safety and health evaluation. |
+| Parse error after decrypt | Decrypted bytes do not match business UTF-8/JSON/schema | Keep error in the application layer; do not blame Vault context mismatch. |
 
-Spring Vault có thể bao bọc lỗi HTTP trong exception của thư viện. Khi xây dựng `VaultTemplate`/`VaultOperations`, bảo đảm không bỏ mất mã trạng thái/cause trong cơ chế xử lý lỗi tập trung. Với workload dùng AppRole, Kubernetes auth hoặc cơ chế phù hợp khác, kiểm thử 403 và token hết hạn là những ca riêng về **xác thực và vòng đời token**, không trộn vào ca sai ciphertext.
+Spring Vault may wrap HTTP errors in library exceptions. When configuring `VaultTemplate`/`VaultOperations`, ensure centralized error handling does not discard status codes or root causes. For workloads using AppRole, Kubernetes auth, or another suitable method, testing 403s and expired tokens are separate **authentication and token lifecycle** cases—do not mix them into invalid-ciphertext tests.
 
 ```mermaid
 flowchart LR
-    R["Transit request lỗi"] --> C{"Nhóm lỗi?"}
-    C -->|"4xx do input/mật mã"| I["Từ chối, kiểm tra input/context/key"]
-    C -->|"403"| P["Kiểm tra Vault ACL/workload"]
-    C -->|"429, timeout, 5xx"| O["Backoff, giới hạn retry, quan sát hệ thống"]
-    I --> S["Không tiết lộ plaintext, token hoặc ciphertext"]
+    R["Transit request failed"] --> C{"Error category?"}
+    C -->|"4xx input/crypto"| I["Reject, inspect input/context/key"]
+    C -->|"403"| P["Inspect Vault ACL/workload"]
+    C -->|"429, timeout, 5xx"| O["Backoff, bounded retry, observe system"]
+    I --> S["Never expose plaintext, token, or ciphertext"]
     P --> S
     O --> S
 ```
 
-## 9. Thiết kế cách ly tenant và kiểm thử an toàn
+## 9. Tenant Isolation Design and Safe Testing
 
-Một mô hình thường gặp là ứng dụng dùng cùng một key logic có `derived=true`, rồi tạo context từ `tenantId` đã được xác thực. Những quy tắc sau giúp phép thử phản ánh đúng mô hình an toàn:
+A common pattern is sharing one logical `derived=true` key and building context from an authenticated `tenantId`. The following rules keep tests aligned with the real security model:
 
-1. **Context phải được suy ra từ danh tính đã xác minh** (claim/token hoặc tenant scope do server kiểm soát), không đơn giản tin vào một trường `tenantId` do client tự gửi.
-2. Cùng một quy tắc chuẩn hóa, charset và Base64 phải được áp dụng khi `encrypt`, `decrypt` và `rewrap`. Thay đổi chữ hoa/thường, encoding hoặc khoảng trắng có thể làm decrypt không thành công.
-3. **Không thử tuần tự tất cả context hoặc tất cả key** để “cứu” thao tác thất bại. Cách này vừa lộ cấu trúc dữ liệu, vừa có thể phá vỡ ranh giới truy cập tenant.
-4. Không coi việc decrypt thành công là đủ để ủy quyền đọc bản ghi. Ứng dụng vẫn phải xác minh chủ sở hữu và quyền truy cập bản ghi trước khi đưa plaintext vào nghiệp vụ.
-5. Nếu cần chính sách tách tenant chặt hơn, cân nhắc key riêng theo phạm vi cùng ACL tương ứng, kết hợp kiểm tra quyền nghiệp vụ; `context` không tạo ra policy động của Vault.
-6. Nếu ứng dụng hỗ trợ chuyển đổi key hoặc đổi quy ước context, xây dựng quy trình migration có kiểm kê, kiểm thử readback và rollback được kiểm soát; không tự động fallback sang cơ chế cũ trong luồng xử lý bình thường.
+1. **Context must be derived from verified identity** (claims/tokens or server-controlled tenant scope), never by trusting a client-submitted `tenantId` field.
+2. Identical canonicalization, charset, and Base64 rules must be applied across `encrypt`, `decrypt`, and `rewrap`. Changes in casing, encoding, or whitespace cause decryption failures.
+3. **Never iterate through all contexts or all keys** to "recover" a failed operation. That both leaks data structure and breaks tenant access boundaries.
+4. Never treat successful decryption as sufficient authorization to read a record. The application must still verify record ownership and access rights before exposing plaintext to business logic.
+5. If stricter tenant separation is needed, consider dedicated per-scope keys with corresponding ACLs alongside business authorization checks; `context` does not generate dynamic Vault policies.
+6. If supporting key migration or context-convention changes, build an inventory-backed migration workflow with readback checks and controlled rollback; never silently fall back to legacy rules in normal request paths.
 
-Các test nên dùng dữ liệu giả, key chỉ dành cho CI và vault thử nghiệm. Không kiểm thử sai khóa trên ciphertext bí mật của khách hàng thật. Đối với test đa tenant, nên có ít nhất hai tenant giả và xác minh tính bất biến: mọi lời gọi sai tenant đều thất bại trong khi mỗi tenant vẫn thực hiện được tác vụ hợp lệ.
+Tests should use dummy data, CI-only keys, and a test Vault. Never run wrong-key tests against real customer secret ciphertexts. For multi-tenant tests, use at least two synthetic tenants and verify the invariant: every cross-tenant call fails while each tenant's valid operations succeed.
 
-## 10. Kiểm tra input ở ứng dụng trước khi gọi Vault
+## 10. Application-Side Input Validation Before Calling Vault
 
-Vault vẫn cần tự xác thực ciphertext và kiểm tra mật mã, nhưng ứng dụng có thể phát hiện các lỗi hiển nhiên trước khi gửi request:
+Vault still performs ciphertext authentication and cryptographic checks itself, yet the application can catch obvious errors before sending requests:
 
-| Trường | Kiểm tra sơ bộ ở Java | Cảnh báo |
+| Field | Preliminary Java Check | Caution |
 | --- | --- | --- |
-| `keyName` | Chỉ chọn từ tập key/path do server cấu hình | Không ghép path Transit từ chuỗi client chưa kiểm soát. |
-| `context` | Không null/blank theo contract; chuẩn hóa định danh rồi encode Base64 một lần | Không encode Base64 hai lần; không log context nếu chứa thông tin nhận diện. |
-| `plaintext` | Kiểm tra giới hạn độ dài và schema nghiệp vụ trước khi encode Base64 | Giá trị byte rỗng có thể hợp lệ ở tầng mã hóa nhưng không hợp lệ cho nghiệp vụ. |
-| `ciphertext` | Không null/blank; kiểm tra giới hạn kích thước và tiền tố cú pháp nếu cần | Tiền tố đúng không đảm bảo bản mã thật hoặc toàn vẹn. |
-| Phản hồi decrypt | Giải mã Base64 và validate byte/charset/schema trước khi sử dụng | Không hiển thị dữ liệu chưa được xác minh trong UI/log. |
+| `keyName` | Select only from server-configured keys/paths | Never assemble Transit paths from untrusted client strings. |
+| `context` | Non-null/non-blank per contract; canonicalize identifier then Base64-encode once | Never double-Base64-encode; avoid logging context if it holds identifying info. |
+| `plaintext` | Enforce length limits and business schema before Base64 encoding | Empty bytes may be valid at the crypto layer yet invalid for business rules. |
+| `ciphertext` | Non-null/non-blank; check size bounds and syntax prefix if appropriate | A valid prefix does not prove ciphertext is authentic or intact. |
+| Decrypt response | Base64-decode and validate bytes/charset/schema before using | Never render unverified data in UI/logs. |
 
-Ví dụ chuẩn hóa context trước khi mã hóa:
+Example context canonicalization before encryption:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -413,46 +413,46 @@ public final class TransitContext {
         if (verifiedTenantId.isBlank()) {
             throw new IllegalArgumentException("Tenant scope is missing");
         }
-        // Chỉ truyền định danh đã được xác thực, theo định dạng canonical.
+        // Pass only verified identifiers in canonical format.
         byte[] bytes = verifiedTenantId.getBytes(StandardCharsets.UTF_8);
         return Base64.getEncoder().encodeToString(bytes);
     }
 }
 ```
 
-Đây là bước kiểm tra **tính hợp lệ và tính nhất quán của input**, không thay cho Vault ACL và xác thực AEAD. Việc quyết định `tenantId` có thuộc quyền của người gọi phải diễn ra ở tầng xác thực/ủy quyền của ứng dụng.
+This checks **input validity and consistency**, not a replacement for Vault ACLs and AEAD authentication. Deciding whether `tenantId` belongs to the caller must happen at the application's authentication/authorization layer.
 
-## 11. Quan sát, báo lỗi và bảo vệ dữ liệu khi test thất bại
+## 11. Observability, Error Reporting, and Protecting Data When Tests Fail
 
-Theo dõi kết quả integration test và production bằng các chỉ số có ích mà không ghi nội dung bí mật:
+Monitor integration tests and production using useful signals without logging secret contents:
 
-- Tỷ lệ thành công/thất bại của `encrypt` và `decrypt`, nhóm HTTP status, độ trễ và số lần retry.
-- Số ca âm qua kiểm thử theo loại: wrong context, wrong key, invalid input, tampered ciphertext và unauthorized.
-- Thời điểm xảy ra lỗi, định danh correlation/request ID không nhạy cảm, phiên bản ứng dụng và mount/key alias đã được phép hiển thị.
-- Cảnh báo khi tỷ lệ lỗi giải mã tăng bất thường sau khi xoay key, thay đổi context normalization, release hoặc cập nhật Vault policy.
+- `encrypt` and `decrypt` success/failure rates, HTTP status groups, latency, and retry counts.
+- Negative test pass counts by category: wrong context, wrong key, invalid input, tampered ciphertext, and unauthorized.
+- Error timestamps, non-sensitive correlation/request IDs, application version, and allowed mount/key aliases.
+- Alerts when decryption failure rates spike unexpectedly after key rotation, context normalization changes, releases, or Vault policy updates.
 
-Không ghi `VAULT_TOKEN`, header `X-Vault-Token`, plaintext, ciphertext thực hoặc context nhạy cảm vào log. Khi cần tái hiện lỗi, sử dụng mẫu dữ liệu giả hoặc hash/ID chẩn đoán được tạo theo chính sách bảo mật.
+Never write `VAULT_TOKEN`, the `X-Vault-Token` header, plaintext, real ciphertexts, or sensitive contexts to logs. When reproducing bugs, use synthetic test fixtures or diagnostic hashes/IDs generated under security policy.
 
-Tại lớp API người dùng, tránh trả về thông báo chi tiết phân biệt “context của tenant X không khớp” hay “khóa Y tồn tại nhưng dữ liệu không đọc được”. Thông điệp công khai có thể là lỗi xử lý dữ liệu chung, trong khi hệ thống giám sát nội bộ giữ mã phân loại đã được làm sạch. Dữ liệu không giải mã được phải giữ ở trạng thái thất bại có kiểm soát, không được trả plaintext rỗng như kết quả thành công.
+At the user-facing API layer, avoid returning detailed messages distinguishing "tenant X context mismatch" from "key Y exists but data unreadable". Public errors can be generic data-processing errors while internal monitoring retains sanitized classification codes. Undecryptable data must remain in a controlled failure state—never return empty plaintext as a successful result.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Hands-on Exercise and Completion Criteria
 
-Hãy thực hiện một bài test với hai key `derived=true` trong Vault test:
+Run an exercise with two `derived=true` keys in a test Vault:
 
-1. Tạo hai key độc lập; mã hóa và giải mã thành công với context A bằng **cả hai** key.
-2. Với ciphertext của key A, thử lần lượt context B, không có context và key B; mỗi thao tác phải thất bại vì lý do phù hợp.
-3. Gửi plaintext Base64 sai, context Base64 sai, ciphertext không đúng định dạng và ciphertext bị cắt; xác nhận không trường hợp nào trả về plaintext hợp lệ.
-4. Dùng token chỉ có quyền encrypt để gọi decrypt hợp lệ; xác nhận lỗi quyền truy cập được tách khỏi lỗi mật mã.
-5. Tạm thời mô phỏng Vault không sẵn sàng hoặc giới hạn lưu lượng trên môi trường kiểm thử; xác nhận test âm **không tính** 429/5xx/timeout là một kết quả mật mã thành công.
-6. Chạy JUnit integration test; kiểm tra test report không làm lộ token, ciphertext hay plaintext thực.
-7. Chạy lại các positive control sau những ca âm để chứng minh cả hai key vẫn hoạt động.
+1. Create two independent keys; successfully encrypt and decrypt with context A on **both** keys.
+2. Using key A's ciphertext, try context B, missing context, and key B in turn; each operation must fail for the expected reason.
+3. Send invalid Base64 plaintext, invalid Base64 context, malformed ciphertext, and truncated ciphertext; verify none return valid plaintext.
+4. Use an encrypt-only token to call decrypt on valid ciphertext; verify access-permission errors are separated from cryptographic errors.
+5. Temporarily simulate Vault unavailability or rate limiting in the test environment; confirm negative tests **do not count** 429/5xx/timeouts as cryptographic test passes.
+6. Run the JUnit integration suite; check test reports do not leak tokens, real ciphertexts, or plaintexts.
+7. Re-run positive controls after negative tests to prove both keys remain operational.
 
-**Tiêu chí đạt:** chương trình chỉ trả plaintext khi dùng đúng key, đúng context và ciphertext hợp lệ; input sai bị từ chối; lỗi quyền được xử lý theo policy, lỗi hạ tầng được theo dõi riêng; không có cơ chế tự thử ngẫu nhiên key/context hoặc bỏ qua kiểm tra quyền nghiệp vụ.
+**Completion criteria:** the program returns plaintext only when given the right key, right context, and valid ciphertext; invalid inputs are rejected; permission errors follow policy while infrastructure faults are tracked separately; no logic brute-forces keys/contexts or skips business authorization checks.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Sai context:** chỉ kiểm thử có ý nghĩa về dẫn xuất khóa khi key được cấu hình `derived=true`; context phải nhất quán từ encrypt đến decrypt.
-- **Sai khóa:** cần hai key độc lập và một positive control cho mỗi key trước khi khẳng định thao tác dùng nhầm key đã bị chặn.
-- **Dữ liệu không hợp lệ:** phân biệt Base64 lỗi, ciphertext sai định dạng và ciphertext bị sửa; đều không được trả plaintext thành công.
-- **Kiểm thử âm:** exception bất kỳ chưa đủ; phải phân loại lỗi Vault với lỗi ACL và hạ tầng để tránh dương tính giả.
-- **Spring Vault:** dùng `VaultOperations`/`VaultTemplate` để truyền đúng key, context và payload, đồng thời kiểm tra phản hồi, phân quyền workload và bảo vệ dữ liệu nhạy cảm.
+- **Wrong context:** meaningful key-derivation tests require `derived=true`; context must stay identical from encrypt to decrypt.
+- **Wrong key:** requires two independent keys and a positive control per key before asserting wrong-key access was blocked.
+- **Invalid data:** distinguish bad Base64, malformed ciphertext, and tampered ciphertext; none may return successful plaintext.
+- **Negative testing:** catching any generic exception is insufficient; separate Vault crypto errors from ACL and infrastructure errors to prevent false positives.
+- **Spring Vault:** use `VaultOperations`/`VaultTemplate` to pass exact keys, contexts, and payloads while validating responses, workload authorization, and sensitive data protection.

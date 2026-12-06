@@ -1,22 +1,22 @@
-# Phân biệt mất state với tài nguyên thực tế đã bị xóa
+# Distinguishing lost state from deleted real-world resources
 
-Terraform state là bản ghi ánh xạ giữa địa chỉ resource trong cấu hình và định danh của đối tượng thật trên nền tảng. State giúp Terraform biết `aws_instance.application` đang đại diện cho instance nào, resource thuộc provider configuration nào và những thuộc tính nào đã được đọc hoặc quản lý. State không phải bản thân hạ tầng và cũng không phải bản sao lưu đầy đủ của cloud account.
+Terraform state is the mapping record between a resource address in configuration and the identifier of a real-world object on the platform. State helps Terraform know which instance `aws_instance.application` represents, which provider configuration the resource belongs to, and which attributes have been read or managed. State is neither the infrastructure itself nor a complete backup of the cloud account.
 
-Vì vậy, hai tình huống có thể tạo ra triệu chứng tương tự nhưng cần cách xử lý khác nhau. **Mất state** nghĩa là Terraform không còn bản ghi ánh xạ đến tài nguyên, dù tài nguyên có thể vẫn tồn tại. **Tài nguyên thực tế bị xóa** nghĩa là đối tượng trên nền tảng đã không còn, trong khi state có thể vẫn ghi nhận định danh cũ. Nếu nhầm hai trường hợp, người vận hành có thể tạo trùng tài nguyên, bỏ mất quyền quản lý hoặc làm hạ tầng thay đổi ngoài ý muốn.
+Therefore, two scenarios can produce similar symptoms yet require different handling. **Lost state** means Terraform no longer has the mapping record to the resource, even though the resource may still exist. **A deleted real-world resource** means the object on the platform no longer exists, while state may still record the old identifier. Confusing these two cases can lead operators to create duplicate resources, lose management control, or cause unintended infrastructure changes.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của state trong việc ánh xạ resource address với đối tượng thật.
-- Phân biệt state bị mất, state rỗng, state sai workspace/backend và resource bị xóa ngoài Terraform.
-- Xác minh đúng backend, workspace, provider, tài khoản, vùng và định danh trước khi kết luận.
-- Chọn cách khôi phục state từ backup hoặc backend versioning.
-- Import tài nguyên còn tồn tại vào state khi không thể khôi phục bản ghi cũ.
-- Xử lý resource thực sự đã bị xóa bằng refresh, plan và quyết định tái tạo có kiểm soát.
-- Tránh các lệnh có thể làm mất thêm state hoặc phá hủy hạ tầng trong quá trình điều tra.
+- Explain the role of state in mapping resource addresses to real-world objects.
+- Distinguish lost state, empty state, wrong workspace/backend state, and resources deleted outside Terraform.
+- Verify the right backend, workspace, provider, account, region, and identifier before drawing conclusions.
+- Choose how to restore state from backups or backend versioning.
+- Import still-existing resources into state when old records cannot be recovered.
+- Handle resources that were genuinely deleted using refresh, plan, and controlled recreation decisions.
+- Avoid commands that can cause further state loss or destroy infrastructure during investigation.
 
-## 1. State lưu điều gì?
+## 1. What does state store?
 
-Trong Terraform, resource address là địa chỉ logic trong cấu hình, ví dụ:
+In Terraform, a resource address is a logical address in configuration, for example:
 
 ```text
 aws_instance.application
@@ -24,9 +24,9 @@ module.network.aws_vpc.main
 aws_s3_bucket.logs["archive"]
 ```
 
-State lưu ánh xạ địa chỉ đó tới đối tượng mà provider quản lý. Tùy resource và provider, state có thể chứa ID từ API, thuộc tính cấu hình, thuộc tính được đọc từ nền tảng, metadata và thông tin cần thiết để Terraform tính toán thay đổi ở lần chạy tiếp theo.
+State stores the mapping from that address to the object managed by the provider. Depending on the resource and provider, state may contain API IDs, configured attributes, attributes read from the platform, metadata, and information Terraform needs to calculate changes on the next run.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -36,55 +36,55 @@ resource "aws_instance" "application" {
 }
 ```
 
-Sau khi resource được tạo và state được cập nhật, Terraform có thể lưu ánh xạ tương tự:
+After the resource is created and state is updated, Terraform may store a mapping like:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
 | Resource address | `aws_instance.application` |
 | Provider | `registry.terraform.io/hashicorp/aws` |
 | Remote ID | `i-0123456789abcdef0` |
 | Workspace | `production` |
-| State lineage/serial | Metadata nhận diện dòng state và phiên bản state |
+| State lineage/serial | Metadata identifying the state line and state version |
 
-Các giá trị trong bảng chỉ để minh họa. Cấu trúc state thực tế là định dạng nội bộ của Terraform; không nên sửa trực tiếp bằng tay.
+The values in the table are illustrative only. Actual state structure is Terraform's internal format; it should not be edited directly by hand.
 
-### State không chứa tài nguyên thật
+### State does not contain real-world resources
 
-Xóa file state không xóa instance, VPC, bucket hay database trên cloud. Ngược lại, xóa tài nguyên trên cloud cũng không tự động xóa file state đang lưu ánh xạ tới tài nguyên đó. Hai hệ thống có vòng đời riêng:
+Deleting a state file does not delete instances, VPCs, buckets, or databases in the cloud. Conversely, deleting resources in the cloud does not automatically delete the state file storing mappings to those resources. The two systems have separate lifecycles:
 
-- Terraform state được lưu trong local file hoặc remote backend.
-- Tài nguyên thật được lưu và quản lý bởi API của nhà cung cấp hạ tầng.
+- Terraform state is stored in a local file or remote backend.
+- Real-world resources are stored and managed by the infrastructure provider's API.
 
-Terraform kết nối hai phía thông qua provider. Khi chạy plan hoặc refresh, provider đọc đối tượng thật và so sánh với bản ghi trong state.
+Terraform connects the two sides via providers. When running plan or refresh, the provider reads real-world objects and compares them with records in state.
 
-## 2. Hai tình huống dễ nhầm lẫn
+## 2. Two easily confused scenarios
 
-### Tình huống A: state bị mất nhưng resource vẫn tồn tại
+### Scenario A: state is lost while the resource still exists
 
-Ví dụ, một máy ảo đã được tạo thành công. Sau đó file state local bị xóa hoặc object state trong remote backend bị mất. Máy ảo vẫn chạy trên cloud, nhưng Terraform không còn biết resource address nào đang quản lý ID của máy đó.
+For example, a virtual machine was created successfully. Later, the local state file is deleted or the state object in the remote backend is lost. The VM continues running in the cloud, yet Terraform no longer knows which resource address manages that machine's ID.
 
-Nếu chạy plan với state rỗng, Terraform có thể coi resource trong cấu hình là chưa được tạo và đề xuất tạo một máy ảo mới. Nếu tên, IP hoặc định danh có tính duy nhất, thao tác tạo có thể thất bại vì resource cũ vẫn tồn tại. Nếu nền tảng cho phép tạo thêm, có thể xuất hiện tài nguyên trùng lặp và chi phí ngoài dự kiến.
+If plan is run with an empty state, Terraform may treat the resource in configuration as uncreated and propose creating a new VM. If names, IPs, or identifiers must be unique, creation may fail because the old resource still exists. If the platform allows creating additional ones, duplicate resources and unexpected costs may appear.
 
-### Tình huống B: resource bị xóa nhưng state vẫn còn
+### Scenario B: the resource was deleted while state remains
 
-Ví dụ, một người xóa instance trực tiếp từ cloud console. State vẫn ghi `aws_instance.application` có ID cũ. Khi Terraform refresh, provider cố đọc ID đó và phát hiện đối tượng không còn tồn tại. Tùy provider và cách API trả lỗi, Terraform có thể đánh dấu resource không còn hiện diện trong state và plan thông thường có thể đề xuất tạo lại vì cấu hình vẫn yêu cầu instance đó.
+For example, someone deletes an instance directly from the cloud console. State still records `aws_instance.application` with the old ID. When Terraform refreshes, the provider attempts to read that ID and finds the object no longer exists. Depending on the provider and how the API returns errors, Terraform can mark the resource as no longer present in state, and a regular plan may propose recreating it because configuration still requires that instance.
 
-### So sánh nhanh
+### Quick comparison
 
-| Dấu hiệu | State bị mất, resource còn tồn tại | Resource thật bị xóa, state còn ánh xạ |
+| Indicator | State lost, resource still exists | Real resource deleted, state still has mapping |
 | --- | --- | --- |
-| Resource address trong state | Không có ánh xạ tương ứng hoặc state đang rỗng | Có thể vẫn có ánh xạ và remote ID cũ |
-| Đối tượng trên cloud | Vẫn tồn tại | Không còn tồn tại |
-| Plan thông thường | Có thể đề xuất tạo resource mới, dẫn đến trùng lặp | Refresh có thể phát hiện thiếu resource và đề xuất tạo lại |
-| Hướng xử lý chính | Khôi phục state hoặc import resource hiện có | Xác minh việc xóa, sau đó quyết định tái tạo hoặc cập nhật cấu hình |
+| Resource address in state | No matching mapping or state is empty | May still have mapping and old remote ID |
+| Object in the cloud | Still exists | No longer exists |
+| Regular plan | May propose creating new resources, leading to duplicates | Refresh may detect missing resource and propose recreation |
+| Primary resolution | Restore state or import existing resource | Verify deletion, then decide to recreate or update configuration |
 
-Điểm mấu chốt: đừng kết luận chỉ từ một dòng plan. Cần xác minh cả state lẫn nền tảng thật bằng đúng tài khoản, vùng và định danh.
+Key takeaway: do not conclude from a single line of plan output. Verify both state and the real platform using the exact account, region, and identifier.
 
-## 3. Kiểm tra ngữ cảnh trước khi kết luận state bị mất
+## 3. Checking context before concluding state is lost
 
-Một state có vẻ rỗng chưa chắc đã bị xóa. Terraform có thể đang đọc nhầm backend, workspace, key hoặc thư mục root module. Credential hoặc provider configuration sai cũng có thể khiến provider không tìm thấy tài nguyên dù đối tượng vẫn tồn tại.
+A state that appears empty has not necessarily been deleted. Terraform might be reading the wrong backend, workspace, key, or root module directory. Incorrect credentials or provider configuration can also prevent the provider from finding resources even when objects still exist.
 
-Trước tiên, xác nhận đúng cấu hình và backend:
+First, confirm the right configuration and backend:
 
 ```bash
 terraform version
@@ -93,22 +93,22 @@ terraform workspace list
 terraform providers
 ```
 
-Kiểm tra thêm:
+Check further:
 
-- Đang ở đúng root module hay chưa.
-- Backend block và backend configuration có trỏ đúng bucket, container, key, workspace prefix hoặc storage path không.
-- Workspace có đúng môi trường, ví dụ `production` thay vì `staging` không.
-- Provider alias có đúng region, project, subscription hoặc account không.
-- Credential có đúng identity và đủ quyền đọc resource không.
-- Resource ID trong state có thuộc đúng tài khoản và vùng không.
+- Are you in the right root module?
+- Do the backend block and backend configuration point to the right bucket, container, key, workspace prefix, or storage path?
+- Is the workspace the right environment, e.g., `production` instead of `staging`?
+- Do provider aliases have the right region, project, subscription, or account?
+- Do credentials have the right identity and sufficient permissions to read resources?
+- Does the resource ID in state belong to the right account and region?
 
-Nếu backend configuration thay đổi hoặc `terraform init` được chạy với tùy chọn reconfigure, Terraform có thể kết nối tới một state location khác. Một state mới ở backend/key khác có thể trông như state cũ đã biến mất.
+If backend configuration changes or `terraform init` is run with reconfigure options, Terraform can connect to a different state location. A new state at another backend/key can make it look like the old state vanished.
 
-### Backend và workspace là hai lớp khác nhau
+### Backend and workspace are two different layers
 
-Backend quyết định nơi lưu state và cách khóa state. Workspace chọn một state độc lập trong backend có hỗ trợ workspace. Cùng một thư mục cấu hình có thể có nhiều workspace và mỗi workspace có tập resource mapping khác nhau.
+The backend determines where state is stored and how state is locked. A workspace selects an independent state within a backend that supports workspaces. The same configuration directory can have multiple workspaces, and each workspace has a different set of resource mappings.
 
-Ví dụ:
+For example:
 
 ```bash
 terraform workspace show
@@ -116,169 +116,169 @@ terraform workspace select production
 terraform state list
 ```
 
-Chỉ chọn workspace sau khi đã xác minh tên và mục tiêu. Không tạo workspace mới chỉ để làm mất thông báo lỗi hoặc làm state có vẻ hợp lệ. Workspace mới thường bắt đầu với state riêng, có thể khiến Terraform lập kế hoạch tạo lại các resource đang tồn tại trong workspace khác.
+Select a workspace only after verifying its name and target. Do not create a new workspace merely to silence error messages or make state look valid. A new workspace typically starts with its own empty state, which can cause Terraform to plan recreating resources that already exist in another workspace.
 
-### Quyền truy cập không đồng nghĩa với resource đã bị xóa
+### Access permissions do not mean a resource was deleted
 
-Provider có thể không đọc được resource vì `AccessDenied`, credential hết hạn, sai role, sai region hoặc API tạm thời không khả dụng. Lỗi timeout, throttling hoặc lỗi mạng cũng không chứng minh resource đã bị xóa.
+A provider may fail to read a resource due to `AccessDenied`, expired credentials, wrong role, wrong region, or temporary API unavailability. Timeout, throttling, or network errors also do not prove a resource was deleted.
 
-Khi API trả về `NotFound`, vẫn cần xác minh ID, account, project, region và endpoint. Một resource có thể tồn tại ở vùng khác hoặc dưới một tài khoản khác. Chỉ coi là đã xóa sau khi truy vấn bằng identity và phạm vi chính xác.
+When an API returns `NotFound`, still verify the ID, account, project, region, and endpoint. A resource might exist in another region or under a different account. Only treat it as deleted after querying with the exact identity and scope.
 
-## 4. Chẩn đoán state và resource bằng các lệnh chỉ đọc
+## 4. Diagnosing state and resources with read-only commands
 
-Các lệnh sau giúp xem Terraform đang quản lý những địa chỉ nào và state ghi nhận gì:
+The following commands help check which addresses Terraform is managing and what state records:
 
 ```bash
-# Liệt kê resource address trong state hiện tại
+# List resource addresses in current state
 terraform state list
 
-# Xem chi tiết một resource đang được quản lý
+# View details of a managed resource
 terraform state show aws_instance.application
 
-# Xuất bản state hiện tại để kiểm tra hoặc sao lưu an toàn
+# Export current state for inspection or safe backup
 terraform state pull
 
-# Hiển thị state hiện tại theo định dạng Terraform
+# Display current state in Terraform format
 terraform show
 ```
 
-`terraform state pull` và một số lệnh xem state có thể trả về dữ liệu nhạy cảm. Không in kết quả raw vào log CI, ticket hoặc chat công khai. Nếu cần lưu bản sao để điều tra, hãy ghi vào vùng được mã hóa và giới hạn quyền truy cập.
+`terraform state pull` and several state-viewing commands can return sensitive data. Do not print raw outputs to CI logs, tickets, or public chats. If you need to save a copy for investigation, write it to an encrypted location and restrict access permissions.
 
-### Cách diễn giải kết quả
+### How to interpret results
 
-- Nếu `terraform state list` hiển thị địa chỉ resource, state hiện tại có ánh xạ. Điều này chưa chứng minh remote object vẫn tồn tại.
-- Nếu không có địa chỉ nào, state có thể rỗng, sai workspace, sai backend/key hoặc đã mất. Cần xác minh ngữ cảnh trước khi phục hồi.
-- Nếu `terraform state show` hiển thị remote ID, đó là ID mà state đang ghi nhận; cần truy vấn provider/cloud API để xác nhận đối tượng thật còn tồn tại.
-- Nếu `terraform state pull` không đọc được state, nguyên nhân có thể nằm ở backend, quyền truy cập, lock, cấu hình hoặc việc state object không tồn tại. Không vội kết luận resource đã bị xóa.
+- If `terraform state list` shows the resource address, current state has a mapping. This does not prove the remote object still exists.
+- If no addresses appear, state may be empty, in the wrong workspace, wrong backend/key, or lost. Verify context before recovering.
+- If `terraform state show` shows a remote ID, that is the ID state has recorded; query the provider/cloud API to confirm the real object still exists.
+- If `terraform state pull` cannot read state, the cause may lie in the backend, permissions, lock, configuration, or the state object not existing. Do not rush to conclude resources were deleted.
 
-### Xác minh ở phía nền tảng
+### Verifying on the platform side
 
-Sử dụng cloud console, CLI hoặc API chính thức với cùng identity, account/project và region mà provider configuration sử dụng. Đối chiếu remote ID, tên, tag, thời điểm tạo và các quan hệ phụ thuộc.
+Use the official cloud console, CLI, or API with the exact same identity, account/project, and region used by the provider configuration. Cross-check the remote ID, name, tags, creation time, and dependencies.
 
-Ví dụ, với EC2, cần xác minh instance ID trong đúng AWS account và region. Với bucket, kiểm tra đúng namespace và tên bucket. Với database, kiểm tra đúng project, region và instance identifier. Tên hiển thị có thể trùng hoặc thay đổi; remote ID thường là bằng chứng định danh quan trọng hơn.
+For instance, with EC2, verify the instance ID in the right AWS account and region. With buckets, check the right namespace and bucket name. With databases, check the right project, region, and instance identifier. Display names can collide or change; remote IDs are usually stronger identifying evidence.
 
-## 5. Luồng chẩn đoán tổng quát
+## 5. General diagnostic flow
 
 ```mermaid
 flowchart TD
-    A[Terraform báo resource không tồn tại hoặc state rỗng] --> B[Kiểm tra root module, backend và workspace]
-    B --> C[Kiểm tra provider identity, account và region]
-    C --> D[Đọc state list/show/pull]
-    D --> E[Tra cứu remote ID trên nền tảng]
-    E --> F{Remote resource còn tồn tại?}
-    F -- Có --> G{State có ánh xạ đúng?}
-    G -- Có --> H[Kiểm tra quyền, refresh và lỗi provider]
-    G -- Không --> I[Khôi phục state hoặc import resource]
-    F -- Không --> J{State còn ánh xạ resource?}
-    J -- Có --> K[Review refresh-only hoặc plan bình thường]
-    J -- Không --> L[Đối chiếu cấu hình và lịch sử thay đổi]
-    K --> M[Quyết định tái tạo hay bỏ resource khỏi cấu hình]
-    I --> N[Plan đầy đủ và review trước apply]
+    A[Terraform reports missing resource or empty state] --> B[Check root module, backend, and workspace]
+    B --> C[Check provider identity, account, and region]
+    C --> D[Read state list/show/pull]
+    D --> E[Look up remote ID on the platform]
+    E --> F{Does remote resource still exist?}
+    F -- Yes --> G{Does state have accurate mapping?}
+    G -- Yes --> H[Check permissions, refresh, and provider errors]
+    G -- No --> I[Restore state or import resource]
+    F -- No --> J{Does state still map resource?}
+    J -- Yes --> K[Review refresh-only or normal plan]
+    J -- No --> L[Cross-check configuration and change history]
+    K --> M[Decide whether to recreate or remove resource from config]
+    I --> N[Full plan and review before apply]
     M --> N
     L --> N
 ```
 
-Sơ đồ giúp tổ chức điều tra. Trong thực tế, cần lưu lại bằng chứng về backend, workspace, identity và remote ID trước khi thực hiện bất kỳ thay đổi state nào.
+The diagram helps structure investigations. In practice, retain evidence of the backend, workspace, identity, and remote ID before making any state changes.
 
-## 6. Khi state bị mất nhưng resource vẫn tồn tại
+## 6. When state is lost while the resource still exists
 
-Nếu remote resource vẫn tồn tại nhưng state không còn ánh xạ, hai hướng phục hồi chính là khôi phục bản state phù hợp hoặc import lại resource. Ưu tiên khôi phục state đáng tin cậy khi có thể, vì state thường chứa metadata và các thuộc tính cần thiết ngoài ID đơn lẻ.
+If the remote resource still exists while state no longer holds the mapping, the two main recovery directions are restoring an appropriate state copy or re-importing the resource. Prioritize restoring a trustworthy state when possible, because state often contains metadata and attributes needed beyond a lone ID.
 
-### Bước 1: Dừng các thao tác apply đồng thời
+### Step 1: Stop concurrent apply operations
 
-Tạm dừng pipeline và các phiên Terraform khác đang dùng cùng state. Nếu nhiều tiến trình tiếp tục tạo hoặc thay đổi resource trong lúc điều tra, state có thể bị cập nhật không nhất quán hoặc phát sinh tài nguyên trùng.
+Pause pipelines and other Terraform sessions using the same state. If multiple processes continue creating or changing resources during investigation, state can be updated inconsistently or duplicate resources can arise.
 
-Không chạy `terraform apply` chỉ để xem Terraform sẽ làm gì. Plan có thể đề xuất tạo mới vì Terraform không còn mapping; apply sẽ biến nhầm lẫn state thành thay đổi hạ tầng thật.
+Do not run `terraform apply` just to see what Terraform will do. Plan may propose creating new resources because Terraform lacks mappings; apply will turn state confusion into real infrastructure changes.
 
-### Bước 2: Xác minh đúng backend và workspace
+### Step 2: Verify the right backend and workspace
 
-Kiểm tra backend configuration, key/path, workspace, tài khoản lưu state và quyền truy cập. Xác nhận không phải đang nhìn vào một state location mới hoặc workspace trống.
+Check backend configuration, key/path, workspace, state storage account, and access permissions. Confirm you are not looking at a new state location or an empty workspace.
 
-Nếu backend có versioning hoặc snapshot, tìm phiên bản gần nhất trước thời điểm mất state. Không chọn snapshot chỉ dựa trên timestamp; cần xác minh nó thuộc đúng state lineage, môi trường và cấu hình.
+If the backend has versioning or snapshots, find the latest version prior to when state was lost. Do not pick a snapshot solely by timestamp; verify it belongs to the right state lineage, environment, and configuration.
 
-### Bước 3: Tìm bản sao lưu state
+### Step 3: Locate state backups
 
-Các nguồn có thể có:
+Possible sources include:
 
-- Version history hoặc object versioning của remote backend.
-- Snapshot/backup do dịch vụ backend cung cấp.
-- File `terraform.tfstate.backup` của local backend nếu đã được tạo và chưa bị thay thế.
-- Bản sao lưu state được pipeline hoặc quy trình vận hành lưu có kiểm soát.
-- Backup được lưu trong hệ thống quản lý cấu hình/khôi phục đã được tổ chức phê duyệt.
+- Version history or object versioning of the remote backend.
+- Snapshots/backups provided by the backend service.
+- Local backend `terraform.tfstate.backup` file if created and not yet overwritten.
+- State backups saved in a controlled manner by pipelines or operational workflows.
+- Backups stored in an organization-approved configuration/recovery management system.
 
-State backup chứa thông tin nhạy cảm. Chỉ người được phép mới nên đọc hoặc khôi phục. Không lấy state từ một môi trường khác rồi dùng thay cho state production.
+State backups contain sensitive information. Only authorized personnel should read or restore them. Do not take state from another environment and substitute it for production state.
 
-### Bước 4: Khôi phục state theo quy trình backend
+### Step 4: Restore state per backend procedure
 
-Với remote backend hỗ trợ versioning, sử dụng chức năng khôi phục phiên bản của backend theo đúng quy trình vận hành. Trước khi thay đổi object hiện tại, lưu lại bản state đang có (nếu còn đọc được) vào vùng bảo mật để có thể đối chiếu hoặc quay lại.
+With a remote backend supporting versioning, use the backend's version restore feature following operational procedures. Before modifying the current object, save the existing state (if still readable) to a protected location so you can cross-check or revert.
 
-Với local backend, nếu có bản backup phù hợp, xác minh file, timestamp, workspace và nội dung trước khi phục hồi. Không ghi đè trực tiếp file hiện tại khi chưa có bản sao của hiện trạng và chưa xác nhận đây là state đúng.
+With the local backend, if a suitable backup exists, verify the file, timestamp, workspace, and contents before restoring. Do not overwrite the current file directly without having a copy of current state and confirming it is the right state.
 
-Khi khôi phục, cần chú ý:
+When restoring, pay attention to:
 
-- **Lineage:** nhận diện dòng state. Tránh thay thế state của một hệ thống khác.
-- **Serial:** số phiên bản state trong cùng lineage. State cũ có thể không bao gồm các thay đổi gần nhất.
-- **Remote ID:** các resource trong backup có còn tồn tại và còn đúng định danh không.
-- **Workspace/backend:** state phải được khôi phục đúng vị trí và đúng môi trường.
-- **Thay đổi trong khoảng thời gian bị mất state:** cần xác định có resource nào được tạo, xóa hoặc thay đổi sau bản backup không.
+- **Lineage:** identifies the state line. Avoid replacing it with another system's state.
+- **Serial:** state version number within the same lineage. Older state may omit recent changes.
+- **Remote ID:** whether resources in the backup still exist and keep the exact identifiers.
+- **Workspace/backend:** state must be restored to the right location and environment.
+- **Changes during the state-loss window:** determine whether any resources were created, deleted, or modified after the backup.
 
-Không dùng `terraform state push -force` để ép một file state vào backend chỉ vì lệnh push thông thường bị từ chối. Kiểm tra lineage, serial và quy trình recovery trước; thao tác force có thể ghi đè state mới hơn và làm mất mapping.
+Do not use `terraform state push -force` to force a state file into the backend merely because a normal push was rejected. Check lineage, serial, and recovery procedures first; force operations can overwrite newer state and lose mappings.
 
-### Bước 5: Refresh và review plan sau khi phục hồi
+### Step 5: Refresh and review plan after restoration
 
-Sau khi state đã được phục hồi đúng backend/workspace, chạy plan để Terraform đọc lại trạng thái thực tế:
+After state is restored to the right backend/workspace, run plan so Terraform re-reads actual status:
 
 ```bash
 terraform plan
 ```
 
-Review từng resource. Nếu có resource đã bị xóa hoặc thay đổi trong khoảng thời gian state bị mất, plan có thể đề xuất cập nhật, tạo lại hoặc hủy. Không apply cho đến khi những khác biệt này được giải thích.
+Review each resource. If resources were deleted or modified while state was missing, plan may propose updates, recreations, or deletions. Do not apply until these differences are explained.
 
-Nếu muốn chỉ cập nhật state theo những gì provider quan sát được, có thể lập kế hoạch refresh-only:
+If you want to update state only to match what providers observe, generate a refresh-only plan:
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Review kế hoạch trước khi áp dụng refresh-only. Lệnh apply với refresh-only plan cập nhật state để phản ánh hạ tầng hiện tại, không tạo hoặc cập nhật resource theo cấu hình thông thường.
+Review the plan before applying refresh-only. Applying a refresh-only plan updates state to reflect current infrastructure without creating or updating resources according to regular configuration.
 
-## 7. Khi không còn backup: import resource đang tồn tại
+## 7. When no backup remains: importing existing resources
 
-Nếu state thực sự mất và không có backup đáng tin cậy, có thể import các remote resource đang tồn tại vào địa chỉ resource tương ứng trong cấu hình. Import tạo lại quan hệ quản lý giữa Terraform address và remote object; nó không tạo mới đối tượng trên nền tảng.
+If state is genuinely lost and no reliable backup exists, you can import existing remote resources into the corresponding resource addresses in configuration. Import re-establishes the management relationship between a Terraform address and a remote object; it does not create new objects on the platform.
 
-Trước khi import:
+Before importing:
 
-1. Xác minh resource thật tồn tại và lấy đúng remote ID.
-2. Xác minh root module, backend, workspace và provider configuration.
-3. Đảm bảo cấu hình resource tương ứng đã tồn tại trong HCL.
-4. Kiểm tra địa chỉ Terraform, bao gồm module path, `count` index hoặc `for_each` key.
-5. Đảm bảo resource chưa được quản lý bởi một địa chỉ khác trong cùng state.
+1. Verify the real resource exists and obtain the exact remote ID.
+2. Verify root module, backend, workspace, and provider configuration.
+3. Ensure corresponding resource configuration already exists in HCL.
+4. Check the Terraform address, including module path, `count` index, or `for_each` key.
+5. Ensure the resource is not already managed by another address in the same state.
 
-### Dùng lệnh `terraform import`
+### Using the `terraform import` command
 
-Ví dụ import một EC2 instance đã tồn tại:
+Example importing an existing EC2 instance:
 
 ```bash
 terraform import aws_instance.application i-0123456789abcdef0
 ```
 
-Lệnh này đọc remote object qua provider rồi ghi mapping vào state. Cú pháp ID phụ thuộc resource và provider; cần tra cứu định dạng import của đúng loại resource.
+This command reads the remote object through the provider and writes the mapping to state. ID syntax depends on the resource and provider; consult the import format documentation for the specific resource type.
 
-Với resource trong module:
+For a resource in a module:
 
 ```bash
 terraform import module.application.aws_instance.web i-0123456789abcdef0
 ```
 
-Với resource dùng `for_each`, địa chỉ cần bao gồm key chính xác. Ví dụ dưới đây dùng cú pháp shell minh họa; cách quote có thể khác theo PowerShell, Bash hoặc CI runner:
+For resources using `for_each`, the address must include the exact key. The example below uses illustrative shell syntax; quoting can vary between PowerShell, Bash, or CI runners:
 
 ```bash
 terraform import 'aws_instance.worker["api"]' i-0123456789abcdef0
 ```
 
-### Dùng import block
+### Using import blocks
 
-Terraform 1.5 trở lên hỗ trợ import block trong cấu hình, phù hợp với quy trình review bằng plan:
+Terraform 1.5 and later support import blocks in configuration, fitting workflows reviewed via plan:
 
 ```hcl
 import {
@@ -287,115 +287,115 @@ import {
 }
 ```
 
-Sau khi khai báo, chạy plan để xem thao tác import và kiểm tra resource address, provider cùng remote ID. Khi apply kế hoạch đã review, Terraform ghi mapping vào state. Xóa hoặc quản lý import block theo quy ước của repository sau khi import hoàn tất.
+After declaring it, run plan to view the import operation and verify resource address, provider, and remote ID. When applying the reviewed plan, Terraform writes the mapping to state. Remove or manage the import block per repository conventions once import is complete.
 
-Import không tự động bảo đảm HCL khớp toàn bộ cấu hình remote. Sau import, cần chạy plan và cập nhật HCL hoặc xử lý drift có chủ đích. Nếu cấu hình mô tả khác thực tế, Terraform có thể đề xuất cập nhật hoặc thay thế resource ở plan tiếp theo.
+Import does not automatically guarantee HCL matches the full remote configuration. After importing, run plan and update HCL or handle intentional drift. If configuration describes something different from reality, Terraform may propose updating or replacing the resource in the next plan.
 
-### Import tất cả resource cần quản lý
+### Importing all resources that need management
 
-Khi mất toàn bộ state, một hệ thống có thể có nhiều resource, module, data source và instance được tạo bằng `count`/`for_each`. Cần lập inventory từ nền tảng và đối chiếu từng đối tượng với địa chỉ Terraform.
+When an entire state is lost, a system may contain many resources, modules, data sources, and instances created via `count`/`for_each`. Build an inventory from the platform and match each object to its Terraform address.
 
-Không chỉ import resource cấp cao. Ví dụ, nếu cấu hình quản lý VPC, subnet, route table, security group và instance profile, mỗi resource cần mapping tương ứng. Bỏ sót một resource có thể khiến plan sau đó đề xuất tạo mới hoặc xóa nhầm tài nguyên liên quan.
+Do not import only top-level resources. For example, if the configuration manages a VPC, subnets, route tables, security groups, and instance profiles, each resource needs a corresponding mapping. Missing a resource can cause subsequent plans to propose creating new resources or mistakenly deleting related ones.
 
-## 8. Khi resource thật sự đã bị xóa nhưng state còn mapping
+## 8. When a resource was genuinely deleted while state keeps the mapping
 
-Nếu xác minh resource đã bị xóa khỏi nền tảng, hãy xác định việc xóa là chủ đích hay ngoài ý muốn. State còn ID cũ không có nghĩa resource vẫn tồn tại; đó chỉ là bản ghi trước lần refresh gần nhất.
+If you verify a resource was deleted from the platform, determine whether the deletion was intentional or accidental. State still having the old ID does not mean the resource exists; it is merely the record from before the last refresh.
 
-### Trường hợp cần tái tạo resource
+### Case where the resource needs to be recreated
 
-Nếu cấu hình vẫn yêu cầu resource và việc xóa là ngoài ý muốn, Terraform có thể phát hiện remote object không còn và lập kế hoạch tạo lại. Trước khi apply, kiểm tra:
+If configuration still requires the resource and deletion was unintended, Terraform can detect the remote object is gone and plan recreation. Before applying, check:
 
-- Resource có phải tài nguyên stateful chứa dữ liệu không.
-- Database, disk, bucket hoặc snapshot có thể phục hồi từ backup không.
-- Tạo mới có làm mất dữ liệu, đổi endpoint hoặc đổi định danh không.
-- Resource downstream có cần cập nhật ID hoặc connection string không.
-- Có giới hạn tên, quota hoặc dependency khiến việc tái tạo thất bại không.
+- Is the resource a stateful resource holding data?
+- Can databases, disks, buckets, or snapshots be recovered from backups?
+- Does recreating cause data loss, endpoint changes, or identifier changes?
+- Do downstream resources need updated IDs or connection strings?
+- Are there naming limits, quotas, or dependencies that will cause recreation to fail?
 
-Với tài nguyên dữ liệu như database hoặc storage, không nên coi tái tạo một resource cùng tên là khôi phục dữ liệu. Cần xác minh backup và kế hoạch recovery riêng.
+For data resources like databases or storage, do not treat recreating a resource with the same name as recovering data. Verify backups and a separate recovery plan.
 
-### Trường hợp không muốn tái tạo resource
+### Case where you do not want to recreate the resource
 
-Nếu việc xóa là chủ đích và cấu hình cũng không còn mong muốn quản lý resource đó, hãy cập nhật HCL theo thiết kế đích rồi lập plan để review. Terraform cần biết resource nào được giữ, resource nào bị loại khỏi cấu hình và resource nào cần hủy hoặc ngừng quản lý.
+If the deletion was intentional and configuration also no longer wishes to manage that resource, update HCL to match the target design and generate a plan for review. Terraform needs to know which resources to keep, which to remove from configuration, and which to destroy or unmanage.
 
-Nếu chỉ muốn Terraform ngừng quản lý một resource còn tồn tại, `terraform state rm` có thể xóa mapping khỏi state mà không xóa remote object. Tuy nhiên, đây không phải cách xử lý mặc định khi resource đã bị xóa thật. Nếu resource vẫn còn và cấu hình vẫn khai báo, plan tiếp theo có thể đề xuất tạo resource mới vì mapping đã bị bỏ.
+If you only want Terraform to stop managing a still-existing resource, `terraform state rm` can delete the mapping from state without deleting the remote object. However, this is not the default handling when a resource was actually deleted. If the resource remains and configuration still declares it, the next plan may propose creating a new resource because the mapping was dropped.
 
-### Refresh-only để ghi nhận resource đã mất
+### Refresh-only to record missing resources
 
-Có thể dùng:
+You can use:
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Nếu provider xác nhận remote object không còn, refresh-only plan có thể đề xuất cập nhật state để bỏ mapping cũ. Sau khi review và apply refresh-only plan, chạy plan bình thường để xem cấu hình hiện tại yêu cầu gì.
+If the provider confirms the remote object is gone, a refresh-only plan can propose updating state to drop the old mapping. After reviewing and applying the refresh-only plan, run a regular plan to see what the current configuration demands.
 
-- Nếu resource vẫn có trong HCL, plan bình thường có thể đề xuất tạo lại.
-- Nếu resource đã được gỡ khỏi HCL, plan bình thường có thể không còn yêu cầu tạo resource đó.
-- Nếu API/provider không thể xác định chắc chắn resource đã bị xóa, cần xử lý lỗi đọc trước khi cập nhật state.
+- If the resource is still in HCL, a regular plan may propose recreating it.
+- If the resource has been removed from HCL, a regular plan may no longer ask to create it.
+- If the API/provider cannot confirm for certain that the resource was deleted, resolve read errors before updating state.
 
-Không dùng `terraform state rm` để che lỗi quyền truy cập hoặc lỗi API. Hãy sửa nguyên nhân provider không đọc được trước khi quyết định cập nhật state.
+Do not use `terraform state rm` to mask access permission errors or API errors. Fix why the provider cannot read before deciding to update state.
 
-## 9. Phân biệt các lệnh thường bị dùng nhầm
+## 9. Distinguishing commonly misused commands
 
-| Lệnh/cơ chế | Tác dụng | Có xóa resource thật không? | Dùng khi nào |
+| Command/mechanism | Effect | Deletes real resource? | When to use |
 | --- | --- | --- | --- |
-| `terraform state list` | Liệt kê địa chỉ resource trong state hiện tại. | Không | Kiểm tra Terraform đang quản lý những gì. |
-| `terraform state show ADDRESS` | Hiển thị thông tin một mapping trong state. | Không | Xác minh địa chỉ và remote ID đã ghi nhận. |
-| `terraform state pull` | Đọc state hiện tại từ backend. | Không | Backup hoặc điều tra state, cần bảo vệ đầu ra. |
-| `terraform import` | Gắn remote object hiện có vào resource address trong state. | Không | State thiếu mapping nhưng resource vẫn tồn tại. |
-| `terraform state rm ADDRESS` | Xóa mapping khỏi state. | Không | Ngừng quản lý một remote object còn tồn tại theo kế hoạch rõ ràng. |
-| `terraform plan -refresh-only` | Lập kế hoạch cập nhật state theo trạng thái provider đọc được. | Không | Review thay đổi state do drift hoặc resource không còn. |
-| `terraform apply` với refresh-only plan | Cập nhật state theo refresh-only plan. | Không | Ghi nhận trạng thái thực tế vào state. |
-| `terraform destroy` | Lập kế hoạch và thực hiện hủy resource được quản lý. | Có | Teardown có chủ đích sau khi review. |
+| `terraform state list` | Lists resource addresses in current state. | No | Check what Terraform is managing. |
+| `terraform state show ADDRESS` | Displays details of a mapping in state. | No | Verify recorded address and remote ID. |
+| `terraform state pull` | Reads current state from backend. | No | Back up or investigate state; protect output. |
+| `terraform import` | Attaches an existing remote object to a resource address in state. | No | State lacks mapping while resource still exists. |
+| `terraform state rm ADDRESS` | Removes mapping from state. | No | Stop managing a still-existing remote object under a clear plan. |
+| `terraform plan -refresh-only` | Plans updating state to match status read by provider. | No | Review state changes caused by drift or missing resources. |
+| `terraform apply` with refresh-only plan | Updates state per refresh-only plan. | No | Record actual status into state. |
+| `terraform destroy` | Plans and executes destroying managed resources. | Yes | Intentional teardown after review. |
 
-`state rm` và `destroy` có tác động hoàn toàn khác nhau. `state rm` chỉ bỏ mapping; `destroy` yêu cầu provider hủy đối tượng thật. Import cũng không tạo resource mới; nó chỉ ghi nhận resource đang tồn tại.
+`state rm` and `destroy` have completely different impacts. `state rm` only removes the mapping; `destroy` tells the provider to destroy the real object. Import also does not create a new resource; it only records an existing resource.
 
-## 10. Các nguyên nhân khác khiến Terraform tưởng resource không tồn tại
+## 10. Other reasons Terraform thinks a resource does not exist
 
-Ngoài mất state và resource bị xóa, có những nguyên nhân làm Terraform không thể đọc resource:
+Beyond lost state and deleted resources, other causes prevent Terraform from reading resources:
 
-| Nguyên nhân | Dấu hiệu | Cách xác minh |
+| Cause | Symptom | How to verify |
 | --- | --- | --- |
-| Sai workspace | State list rỗng hoặc khác tập resource mong đợi. | Kiểm tra `terraform workspace show` và danh sách workspace. |
-| Sai backend/key | State không có resource hoặc backend báo không tìm thấy object. | Đối chiếu backend config, bucket/container, key và workspace prefix. |
-| Sai tài khoản/project | API không tìm thấy ID hoặc trả về quyền truy cập. | Xác minh identity và account/project ID bằng provider credentials hiện tại. |
-| Sai region/zone | Resource có thể tồn tại ở vùng khác. | Đối chiếu region trong provider alias và console/API. |
-| Thiếu quyền đọc | `AccessDenied` hoặc lỗi authorization. | Kiểm tra role, policy và quyền describe/read resource. |
-| ID cũ hoặc import nhầm | State có remote ID không tương ứng resource mong muốn. | So sánh ID với inventory và metadata trên nền tảng. |
-| API/network lỗi | Timeout, throttling hoặc service unavailable. | Thử lại sau khi xác minh dịch vụ và mạng; không kết luận đã xóa. |
-| Thay đổi ngoài Terraform | Resource bị đổi tên, chuyển vùng hoặc thay đổi liên kết. | Kiểm tra audit log, lịch sử thay đổi và định danh mới. |
+| Wrong workspace | `state list` is empty or differs from expected resource set. | Check `terraform workspace show` and workspace list. |
+| Wrong backend/key | State lacks resources or backend reports object not found. | Cross-check backend config, bucket/container, key, and workspace prefix. |
+| Wrong account/project | API cannot find ID or returns access errors. | Verify identity and account/project ID with current provider credentials. |
+| Wrong region/zone | Resource may exist in another region. | Compare region in provider alias with console/API. |
+| Missing read permissions | `AccessDenied` or authorization errors. | Check roles, policies, and describe/read permissions on the resource. |
+| Stale ID or wrong import | State has a remote ID not matching the desired resource. | Compare ID against inventory and metadata on the platform. |
+| API/network error | Timeouts, throttling, or service unavailable. | Retry after verifying service and network; do not conclude deleted. |
+| Change outside Terraform | Resource renamed, moved regions, or associations changed. | Check audit logs, change history, and new identifiers. |
 
-## 11. Quy trình phục hồi an toàn
+## 11. Safe recovery workflow
 
-Khi phát hiện state hoặc resource không khớp, áp dụng quy trình sau:
+When detecting a mismatch between state and resources, apply this workflow:
 
-1. **Dừng apply tự động.** Tạm dừng pipeline và thao tác đồng thời trên cùng state.
-2. **Xác nhận phạm vi.** Kiểm tra root module, backend, workspace, provider alias, account/project và region.
-3. **Bảo toàn bằng chứng.** Nếu đọc được state, lưu bản sao an toàn; ghi lại remote ID, lỗi provider và thời điểm phát hiện.
-4. **Kiểm tra state mapping.** Dùng `terraform state list`, `state show` hoặc `state pull` trong môi trường bảo mật.
-5. **Xác minh remote object.** Truy vấn cloud API/console bằng đúng identity và ID.
-6. **Phân loại tình huống.** State bị mất, resource bị xóa, sai ngữ cảnh, thiếu quyền hay lỗi API.
-7. **Chọn cách phục hồi.** Restore state đúng phiên bản; import resource đang tồn tại; hoặc refresh state nếu resource thực sự đã mất.
-8. **Review plan.** Kiểm tra mọi thao tác tạo, cập nhật, thay thế, hủy và unknown values.
-9. **Apply có kiểm soát.** Chỉ triển khai sau khi xác nhận mapping và kế hoạch phù hợp.
-10. **Đối soát sau phục hồi.** Kiểm tra state list, remote ID, output, dependency và trạng thái dịch vụ.
-11. **Ghi nhận nguyên nhân.** Cập nhật runbook, backup, quyền backend, audit và quy trình thay đổi để ngăn lặp lại.
+1. **Stop automated applies.** Pause pipelines and concurrent operations on the same state.
+2. **Confirm scope.** Check root module, backend, workspace, provider aliases, account/project, and region.
+3. **Preserve evidence.** If state is readable, save a secure copy; record remote IDs, provider errors, and discovery time.
+4. **Inspect state mappings.** Use `terraform state list`, `state show`, or `state pull` in a secure environment.
+5. **Verify remote objects.** Query cloud API/console using the exact identity and ID.
+6. **Classify the scenario.** Lost state, deleted resource, wrong context, missing permissions, or API error.
+7. **Select recovery method.** Restore the right state version; import existing resources; or refresh state if the resource is truly gone.
+8. **Review plan.** Inspect all creates, updates, replacements, destroys, and unknown values.
+9. **Controlled apply.** Deploy only after confirming mappings and an appropriate plan.
+10. **Reconcile after recovery.** Check state list, remote IDs, outputs, dependencies, and service health.
+11. **Document root cause.** Update runbooks, backups, backend permissions, auditing, and change workflows to prevent recurrence.
 
-## 12. Những thao tác cần tránh khi đang điều tra
+## 12. Actions to avoid during investigation
 
-- Không chạy `terraform apply` khi state đang rỗng hoặc sai workspace mà chưa xác minh remote resource.
-- Không chạy `terraform destroy` để “làm sạch” state.
-- Không dùng `terraform state rm` để xử lý một resource chỉ vì provider tạm thời không đọc được.
-- Không import một remote ID vào địa chỉ đã có mapping mà chưa xác minh state hiện tại.
-- Không ghi đè state bằng backup cũ khi chưa kiểm tra lineage, serial và các thay đổi phát sinh sau backup.
-- Không dùng `terraform state push -force` để vượt qua cảnh báo state lineage/serial.
-- Không sửa trực tiếp JSON state bằng text editor.
-- Không chuyển raw state, plan hoặc output nhạy cảm vào log hoặc kênh chia sẻ rộng.
-- Không coi lỗi `NotFound`, timeout hoặc `AccessDenied` là bằng chứng duy nhất rằng resource đã bị xóa.
+- Do not run `terraform apply` when state is empty or in the wrong workspace without verifying remote resources.
+- Do not run `terraform destroy` to "clean up" state.
+- Do not use `terraform state rm` to deal with a resource just because a provider temporarily cannot read it.
+- Do not import a remote ID into an address that already has a mapping without checking current state.
+- Do not overwrite state with an old backup before checking lineage, serial, and changes occurring after the backup.
+- Do not use `terraform state push -force` to bypass state lineage/serial warnings.
+- Do not edit state JSON directly with a text editor.
+- Do not place raw state, plans, or sensitive outputs into logs or widely shared channels.
+- Do not treat `NotFound`, timeout, or `AccessDenied` errors as sole proof that a resource was deleted.
 
-## 13. Ví dụ thực hành: state mất nhưng bucket còn tồn tại
+## 13. Practical example: state lost while bucket still exists
 
-Giả sử cấu hình quản lý một S3 bucket:
+Suppose configuration manages an S3 bucket:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -408,53 +408,53 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Sau sự cố, `terraform state list` không hiển thị `aws_s3_bucket.logs`. Trước khi apply, người vận hành xác minh:
+After an incident, `terraform state list` does not show `aws_s3_bucket.logs`. Before applying, the operator verifies:
 
-- Đúng root module và workspace production.
-- Backend/key đúng với bucket state production.
-- AWS identity đúng account và provider region phù hợp.
-- Bucket có tên `var.logs_bucket_name` vẫn tồn tại trên AWS.
-- Bucket ID/name và metadata khớp tài nguyên mà cấu hình cần quản lý.
+- Right root module and `production` workspace.
+- Backend/key matching the production state bucket.
+- AWS identity matching the right account and appropriate provider region.
+- Bucket named `var.logs_bucket_name` still exists in AWS.
+- Bucket ID/name and metadata match the resource configuration needs to manage.
 
-Nếu backend có versioning và tìm được state snapshot đúng, khôi phục snapshot đó theo quy trình backend. Sau đó chạy plan để refresh và kiểm tra các thay đổi kể từ thời điểm backup.
+If the backend has versioning and the right state snapshot is found, restore that snapshot per backend procedures. Then run plan to refresh and check changes since the backup timestamp.
 
-Nếu không có backup, import bucket hiện có:
+If no backup exists, import the existing bucket:
 
 ```bash
 terraform import aws_s3_bucket.logs company-application-logs-prod
 ```
 
-Định dạng import ID phải theo tài liệu của phiên bản AWS provider đang dùng. Sau import, chạy plan và đối chiếu các thuộc tính như tags, versioning, encryption, lifecycle configuration và policy. Nếu cấu hình Terraform chưa mô tả đầy đủ bucket hiện tại, plan có thể đề xuất thay đổi; cần review trước khi apply.
+The import ID format must follow the documentation for the AWS provider version in use. After importing, run plan and cross-check attributes such as tags, versioning, encryption, lifecycle configuration, and policies. If Terraform configuration does not fully describe the existing bucket, plan may propose changes; review carefully before applying.
 
-Không chạy apply với state rỗng vì Terraform có thể cố tạo bucket mới có cùng tên và API sẽ báo tên đã được sử dụng. Với bucket chứa dữ liệu, việc xác minh object còn tồn tại và bảo vệ dữ liệu quan trọng hơn việc làm cho plan hết diff nhanh chóng.
+Do not run apply with an empty state because Terraform may try creating a new bucket with the same name and the API will report the name is already taken. For buckets containing data, verifying objects still exist and protecting data matters more than making plan diffs disappear quickly.
 
-## 14. Ví dụ thực hành: instance bị xóa ngoài Terraform
+## 14. Practical example: instance deleted outside Terraform
 
-Giả sử state còn ghi `aws_instance.application` với ID `i-0123456789abcdef0`, nhưng cloud API xác nhận instance không còn trong đúng account và region.
+Suppose state still records `aws_instance.application` with ID `i-0123456789abcdef0`, yet the cloud API confirms the instance no longer exists in the right account and region.
 
-Trước hết, xác nhận đây là thao tác xóa có chủ đích hay sự cố. Nếu ứng dụng cần instance và HCL vẫn khai báo resource, chạy plan với refresh mặc định để xem Terraform dự kiến tái tạo như thế nào. Nếu muốn tách riêng thay đổi state, tạo refresh-only plan, review rồi apply để state phản ánh resource đã mất. Sau đó chạy plan bình thường để xem resource cần được tạo lại.
+First, confirm whether this was an intentional deletion or an incident. If the application needs the instance and HCL still declares the resource, run plan with default refresh to see how Terraform plans to recreate it. If you want to separate the state update, create a refresh-only plan, review, and apply so state reflects the missing resource. Then run a normal plan to see the resource needing recreation.
 
-Nếu instance bị xóa có chủ đích và ứng dụng đã chuyển sang nền tảng khác, cập nhật cấu hình để ngừng quản lý instance cũ. Review plan để xác nhận không có thao tác hủy hoặc tạo lại ngoài dự kiến.
+If the instance was intentionally deleted and the application moved to another platform, update configuration to stop managing the old instance. Review the plan to confirm no unexpected destroy or recreate operations occur.
 
-Với instance có volume dữ liệu hoặc IP tĩnh, xác minh các tài nguyên phụ trợ có còn tồn tại không. Xóa instance không nhất thiết đồng nghĩa volume, snapshot, network interface hoặc địa chỉ tĩnh cũng đã bị xóa. Các resource phụ trợ có thể vẫn còn trong state và cần quyết định vòng đời riêng.
+For instances with data volumes or static IPs, check whether auxiliary resources still exist. Deleting an instance does not necessarily mean volumes, snapshots, network interfaces, or static addresses were deleted as well. Auxiliary resources may still remain in state and require separate lifecycle decisions.
 
 ## 15. Checklist
 
-Khi Terraform báo state hoặc resource không tồn tại:
+When Terraform reports state or a resource does not exist:
 
-- Đang ở đúng root module, backend và workspace chưa?
-- Provider alias có đúng account/project, region và role chưa?
-- State list có resource address cần tìm không?
-- Nếu có, remote ID trong state là gì?
-- Nếu không có, có backup/version history đúng lineage và môi trường không?
-- Cloud API/console xác nhận resource thật còn tồn tại hay đã bị xóa chưa?
-- Lỗi đọc là NotFound thật, AccessDenied, sai vùng hay lỗi mạng?
-- Nếu resource còn tồn tại, có thể restore state hay cần import?
-- Nếu resource đã mất, cấu hình có còn yêu cầu tạo lại không?
-- Có resource phụ trợ hoặc dữ liệu cần backup/khôi phục không?
-- Plan có đề xuất tạo trùng, thay thế hoặc hủy ngoài ý muốn không?
-- State, plan và backup có được bảo vệ khỏi truy cập trái phép không?
+- Are you in the right root module, backend, and workspace?
+- Do provider aliases have the right account/project, region, and role?
+- Does `state list` contain the target resource address?
+- If yes, what is the remote ID in state?
+- If no, is there a backup/version history with the right lineage and environment?
+- Has the cloud API/console confirmed whether the real resource still exists or was deleted?
+- Is the read error genuine `NotFound`, `AccessDenied`, wrong region, or a network error?
+- If the resource still exists, can state be restored or does it need importing?
+- If the resource is gone, does configuration still require recreating it?
+- Are there auxiliary resources or data requiring backup/recovery?
+- Does the plan propose creating duplicates, replacing, or destroying unintentionally?
+- Are state, plans, and backups protected from unauthorized access?
 
-## Kết luận
+## Conclusion
 
-Mất state và mất resource là hai sự cố khác nhau. State bị mất làm Terraform mất ánh xạ tới đối tượng, trong khi resource có thể vẫn đang chạy; resource bị xóa làm đối tượng thật không còn, dù state có thể vẫn giữ ID cũ. Hãy xác minh backend, workspace, provider identity và remote ID trước khi chọn cách xử lý. Khôi phục state từ backup đúng phiên bản hoặc import resource đang tồn tại khi cần; dùng refresh-only và plan để ghi nhận resource đã mất rồi quyết định tái tạo hay cập nhật cấu hình. Không apply, xóa mapping hoặc ép ghi state khi chưa hiểu rõ trạng thái của cả hai phía.
+Lost state and lost resources are two different incidents. Lost state causes Terraform to lose mappings to objects while resources may still be running; a deleted resource means the real-world object is gone, even though state may still hold the old ID. Verify the backend, workspace, provider identity, and remote ID before picking a resolution. Restore state from an accurate backup version or import existing resources when needed; use refresh-only and plan to record missing resources and then decide whether to recreate or update configuration. Do not apply, remove mappings, or force-write state without clearly understanding the status of both sides.

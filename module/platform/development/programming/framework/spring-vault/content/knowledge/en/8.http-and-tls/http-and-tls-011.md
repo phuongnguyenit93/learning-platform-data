@@ -1,82 +1,82 @@
-# Kiểm tra cấu hình khi đổi HTTP client hoặc nâng phiên bản
+# Verifying Configuration When Changing HTTP Clients or Upgrading Versions
 
-## 1. Vì sao thay HTTP client có thể làm Spring Vault thay đổi hành vi?
+## 1. Why Can Changing the HTTP Client Alter Spring Vault Behavior?
 
-Trong ứng dụng Java, **Spring Vault** là lớp tích hợp giúp `VaultTemplate` gọi HashiCorp Vault để đăng nhập theo workload, đọc KV secrets, sử dụng Transit, PKI và quản lý token/lease. Phía dưới lớp API đó là **HTTP transport** chịu trách nhiệm kết nối TCP, TLS, proxy, timeout, connection pool, redirect và gửi các HTTP header.
+In a Java application, **Spring Vault** is the integration layer enabling `VaultTemplate` to call HashiCorp Vault for workload authentication, reading KV secrets, using Transit, PKI, and managing tokens/leases. Beneath that API sits the **HTTP transport**, responsible for TCP connections, TLS, proxies, timeouts, connection pools, redirects, and HTTP headers.
 
-Khi đổi từ HTTP client dựa trên JDK sang Apache HttpClient, thay `ClientHttpRequestFactory`, hoặc nâng Spring Boot/Spring Framework/Spring Vault, code gọi:
+When switching from a JDK-based HTTP client to Apache HttpClient, swapping `ClientHttpRequestFactory`, or upgrading Spring Boot/Spring Framework/Spring Vault, calling code like:
 
 ```java
 var response = vaultTemplate.read("secret/data/app/config");
 ```
 
-có thể giữ nguyên nhưng **các điều kiện để request thành công đã khác**. Ví dụ, ứng dụng đột nhiên không đọc được CA nội bộ, bỏ qua proxy egress, chờ pool lâu hơn, mất `X-Vault-Namespace`, dùng khác cấu hình xác thực hoặc không khôi phục được kết nối sau khi Vault HA chuyển node.
+may stay unchanged, yet **the conditions required for the request to succeed have changed**. For example, the app might suddenly fail to trust the internal CA, bypass the egress proxy, wait longer on the pool, drop `X-Vault-Namespace`, use a different auth configuration, or fail to recover connections after a Vault HA node switch.
 
-Mục tiêu của đợt kiểm tra là chứng minh **tương đương hành vi quan sát được** trước và sau thay đổi, không phải chỉ chứng minh ứng dụng biên dịch được.
+The goal of verification is proving **observable behavioral equivalence** before and after the change, not merely proving the application compiles.
 
-### Những lớp cần xác minh
+### Layers to Verify
 
-| Lớp | Thành phần điển hình | Rủi ro khi thay client/nâng phiên bản |
+| Layer | Typical Components | Risk When Changing Clients / Upgrading |
 | --- | --- | --- |
-| Vault API | `VaultTemplate`, `VaultOperations`, KV v1/v2 operations | Path, serialization, ngoại lệ hoặc phương thức có thể thay đổi. |
-| HTTP integration | `RestTemplate`, request factory, HTTP interceptors | Mất header, khác cách xây URI hoặc xử lý response. |
-| HTTP transport | JDK client, Apache HttpClient, Jetty/Reactor Netty khi phù hợp | Timeout, pool, retry, redirect, proxy khác nhau. |
-| TLS | SSL context, truststore, hostname verification, keystore mTLS | Không tin CA, SAN sai, client certificate không được chọn. |
-| Vault auth/session | Kubernetes, AppRole, token, cert auth; session manager | Login/renewal dùng client khác, lỗi chỉ xuất hiện sau TTL. |
-| Hạ tầng | Vault HA, ingress, forward proxy, service mesh | Đổi route, health check, idle timeout hoặc redirect. |
+| Vault API | `VaultTemplate`, `VaultOperations`, KV v1/v2 operations | Paths, serialization, exceptions, or methods may change. |
+| HTTP integration | `RestTemplate`, request factory, HTTP interceptors | Dropped headers, altered URI construction, or response handling changes. |
+| HTTP transport | JDK client, Apache HttpClient, Jetty/Reactor Netty where used | Timeouts, pooling, retries, redirects, and proxies behave differently. |
+| TLS | SSL context, truststore, hostname verification, mTLS keystore | Untrusted CA, SAN mismatch, or client certificate not selected. |
+| Vault auth/session | Kubernetes, AppRole, token, cert auth; session manager | Login/renewal uses another client; failures surface only after TTL expires. |
+| Infrastructure | Vault HA, ingress, forward proxy, service mesh | Routing, health checks, idle timeouts, or redirects behave differently. |
 
-Không mặc định một cấu hình có cùng **tên property** sẽ có cùng ngữ nghĩa trên mọi phiên bản.
+Never assume two configurations with the same **property name** carry identical semantics across every version.
 
-## 2. Bắt đầu bằng bản kiểm kê trước khi thay đổi
+## 2. Start with a Pre-Change Inventory
 
-Trước khi cập nhật dependency hoặc đổi request factory, ghi lại trạng thái thực tế của ứng dụng đang chạy. Bản kiểm kê tối thiểu nên có:
+Before bumping dependencies or swapping request factories, document the running application's actual state. A minimum inventory should record:
 
-1. **Phiên bản:** JDK, Spring Boot, Spring Framework, Spring Vault, Spring Cloud Vault nếu có, HTTP client và dependency management/BOM.
-2. **Kiểu tích hợp:** tạo `VaultTemplate` thủ công hay Spring Cloud Vault tự cấu hình; có `spring.config.import: "vault://"` hay không.
-3. **Endpoint:** `https://...`, port, tên DNS, namespace (nếu Vault Enterprise/HCP hỗ trợ) và đường đi qua ingress/LB.
-4. **HTTP transport thật:** class của `ClientHttpRequestFactory` và HTTP client cuối cùng; có nhiều transport cho login, operations và renew không.
-5. **TLS:** nguồn CA/truststore, keystore client nếu cần mTLS, hostname verification và chính sách protocol/cipher.
-6. **Proxy:** direct hay forward proxy, proxy authentication, bypass/no-proxy, TLS termination tại gateway.
-7. **Timeout/pool:** connect, read/response, chờ cấp connection, TTL/idle eviction và tổng deadline nghiệp vụ.
-8. **Authentication:** Kubernetes/AppRole/token/cert, auth mount path, session lifecycle và các role/policy tương ứng.
-9. **Chỉ số nền:** latency p50/p95/p99, login error, `403`/`404`, timeout, pool pending và tỷ lệ renewal thành công.
+1. **Versions:** JDK, Spring Boot, Spring Framework, Spring Vault, Spring Cloud Vault if used, HTTP client, and dependency management/BOM.
+2. **Integration style:** manually constructed `VaultTemplate` or Spring Cloud Vault auto-configuration; whether `spring.config.import: "vault://"` is enabled.
+3. **Endpoint:** `https://...`, port, DNS name, namespace (if supported by Vault Enterprise/HCP), and path through ingress/LB.
+4. **Actual HTTP transport:** concrete class of `ClientHttpRequestFactory` and underlying HTTP client; whether separate transports handle login, operations, and renewal.
+5. **TLS:** CA/truststore source, client keystore if mTLS is required, hostname verification, and protocol/cipher policy.
+6. **Proxy:** direct or forward proxy, proxy authentication, bypass/no-proxy rules, and TLS termination at gateways.
+7. **Timeouts/pool:** connect, read/response, pool acquire wait, TTL/idle eviction, and overall business deadline.
+8. **Authentication:** Kubernetes/AppRole/token/cert, auth mount path, session lifecycle, and corresponding roles/policies.
+9. **Baseline metrics:** p50/p95/p99 latency, login errors, `403`/`404`, timeouts, pool pending counts, and renewal success rate.
 
-### Mẫu bảng baseline
+### Sample Baseline Table
 
-| Trường | Trước thay đổi | Sau thay đổi | Cách chứng minh |
+| Field | Before Change | After Change | How to Prove |
 | --- | --- | --- | --- |
-| Vault URI | `https://vault.example.internal:8200` | Phải giữ hoặc đổi có chủ đích | Log endpoint đã che thông tin nhạy cảm. |
-| Client/transport | Ví dụ JDK URLConnection | Ví dụ Apache HttpClient 5 | Inspect bean/runtime và dependency tree. |
-| TLS trust | CA nội bộ | Cùng trust anchor được phê duyệt | Handshake với chứng chỉ hợp lệ/sai CA. |
-| Namespace | `engineering/payments` | Không đổi ngoài kế hoạch | Capture `X-Vault-Namespace` ở HTTP mock. |
-| Auth method | Kubernetes | Giữ nguyên hoặc migration riêng | Login và token lookup bằng role test. |
-| Connect/read timeout | Giá trị đã đo | Ngữ nghĩa tương đương | Network fault injection. |
-| Pool limits | Số thực tế | Số có tính đến replica | Concurrency/load test. |
+| Vault URI | `https://vault.example.internal:8200` | Must stay fixed or change deliberately | Log endpoint with sensitive details redacted. |
+| Client/transport | e.g., JDK URLConnection | e.g., Apache HttpClient 5 | Inspect runtime beans and dependency tree. |
+| TLS trust | Internal CA | Same approved trust anchor | Handshake against valid and untrusted-CA certs. |
+| Namespace | `engineering/payments` | No unintended change | Capture `X-Vault-Namespace` on HTTP mock. |
+| Auth method | Kubernetes | Keep identical or separate migration | Login and token lookup with test role. |
+| Connect/read timeouts | Measured values | Equivalent semantics | Network fault injection. |
+| Pool limits | Actual numbers | Numbers accounting for replicas | Concurrency/load tests. |
 
-Nếu không biết **client thực sự đang chạy**, đừng suy luận từ dependency trong build file. Một ứng dụng có Apache HttpClient trong classpath nhưng vẫn có thể dùng request factory khác, hoặc có **hai client** do thành phần bootstrap và bean nghiệp vụ cấu hình riêng.
+If you do not know **which client is actually running**, do not guess from dependencies in the build file. An app can have Apache HttpClient on the classpath while still using another request factory, or run **two clients** because bootstrap config loading and business beans configure transports separately.
 
-## 3. Kiểm tra ma trận tương thích phiên bản
+## 3. Check the Version Compatibility Matrix
 
-Đổi major version là một thay đổi **hợp đồng API và dependency**, không chỉ thay số phiên bản:
+Major version bumps change **API contracts and dependencies**, not just version numbers:
 
-| Tình huống | Điểm cần đối chiếu | Không nên giả định |
+| Scenario | What to Cross-Check | Do Not Assume |
 | --- | --- | --- |
-| Spring Framework 5.x → 6.x | Yêu cầu Java, HTTP request factory và thư viện client tương thích | Apache HttpClient 4 và 5 có thể thay thế chỉ bằng việc sửa import. |
-| Apache HttpClient 4.x → 5.x | Namespace package `org.apache.http...` so với `org.apache.hc...`, connection manager và timeout APIs | Constructor, timeout unit và pooling giữ nguyên. |
-| Spring Boot 2.x → 3.x | BOM, Spring Framework, JDK, các thư viện tích hợp | Ép Spring Vault/Spring Cloud Vault phiên bản cũ vẫn an toàn. |
-| Spring Vault core upgrade | Constructor/HTTP client abstraction, exception và session management | Cấu hình hoặc extension point cũ luôn tiếp tục có tác dụng. |
-| Spring Cloud Vault upgrade | Auto-configuration, Config Data, namespace/TLS/auth properties | Custom bean tạo sau startup sẽ chi phối Config Data import. |
-| JDK upgrade | Truststore mặc định, TLS algorithms, disabled algorithms, security providers | Cùng certificate chain chắc chắn được JVM mới chấp nhận. |
+| Spring Framework 5.x → 6.x | Required Java version, compatible HTTP request factories and client libraries | Apache HttpClient 4 and 5 are drop-in replacements via import changes. |
+| Apache HttpClient 4.x → 5.x | `org.apache.http...` vs. `org.apache.hc...` packages, connection manager, and timeout APIs | Constructors, timeout units, and pooling stay unchanged. |
+| Spring Boot 2.x → 3.x | BOM, Spring Framework, JDK, and integration libraries | Pinning old Spring Vault/Spring Cloud Vault versions stays safe. |
+| Spring Vault core upgrade | Constructors/HTTP client abstractions, exceptions, and session management | Old configs or extension points automatically keep working. |
+| Spring Cloud Vault upgrade | Auto-configuration, Config Data, namespace/TLS/auth properties | Custom beans created after startup govern Config Data import. |
+| JDK upgrade | Default truststore, TLS algorithms, disabled algorithms, security providers | The same certificate chain is guaranteed to be accepted by the newer JVM. |
 
-**Làm theo dependency management/BOM tương thích** của Spring Boot và Spring Cloud release train đang dùng. Không nâng từng artifact một cách tùy tiện nếu chúng được quản lý như một bộ tương thích.
+**Follow compatible dependency management/BOMs** for your Spring Boot and Spring Cloud release train. Do not upgrade individual artifacts arbitrarily when they are managed as a synchronized suite.
 
-Đặc biệt, **Apache HttpClient 5** dùng các package `org.apache.hc.client5...` và `org.apache.hc.core5...`, khác HttpClient 4. Trên dòng Spring Framework 6, `HttpComponentsClientHttpRequestFactory` làm việc với Apache HttpClient 5; một ví dụ cũ dành cho HttpClient 4 có thể không biên dịch hoặc không còn đúng hành vi.
+Specifically, **Apache HttpClient 5** uses `org.apache.hc.client5...` and `org.apache.hc.core5...` packages, unlike HttpClient 4. On Spring Framework 6, `HttpComponentsClientHttpRequestFactory` targets Apache HttpClient 5; older snippets written for HttpClient 4 may not compile or behave as expected.
 
-Khi thư viện có nhiều minor/patch version, đối chiếu API của **phiên bản được khóa trong dự án**. Không áp dụng một snippet từ tài liệu mới nhất cho release cũ rồi tự kết luận đã migration hoàn tất.
+When libraries span multiple minor/patch releases, consult the API of the **exact version pinned in your project**. Never apply a snippet from the latest docs to an older release and assume the migration is complete.
 
-## 4. Xác minh đúng HTTP transport đang được sử dụng
+## 4. Verify Which HTTP Transport Is Actually in Use
 
-Spring Vault có thể được tạo trực tiếp bằng `VaultEndpoint`, `ClientAuthentication` và `ClientHttpRequestFactory`:
+Spring Vault can be constructed directly with `VaultEndpoint`, `ClientAuthentication`, and `ClientHttpRequestFactory`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -105,20 +105,20 @@ class VaultJdkTransportConfiguration {
 }
 ```
 
-Đoạn này minh họa kiểu transport dựa trên HTTP stack JDK. `authentication` được Spring inject từ **một bean `ClientAuthentication` hợp lệ đã cấu hình riêng**, không phải biến lấy từ request người dùng. Với production, ưu tiên workload authentication và cấu hình TLS đầy đủ.
+This illustrates a transport backed by the JDK HTTP stack. `authentication` is injected by Spring from a **separately configured valid `ClientAuthentication` bean**, never taken from user input. For production, prefer workload authentication and complete TLS setup.
 
-Khi đổi `SimpleClientHttpRequestFactory` sang Apache HttpClient, cần kiểm tra thực tế:
+When migrating from `SimpleClientHttpRequestFactory` to Apache HttpClient, verify in practice:
 
-- Có phải **bean `VaultTemplate` đang được service sử dụng** đã nhận factory mới?
-- Các request **login và token renewal** có dùng client/factory mới hay vẫn dùng transport cũ?
-- Spring Cloud Vault Config Data có tạo client riêng từ rất sớm, trước khi bean tùy chỉnh tồn tại không?
-- Có interceptor/header, error handler, converter hay custom SSL context bị mất trong cấu hình mới không?
+- Did the **`VaultTemplate` bean used by services** actually receive the new factory?
+- Do **login and token renewal** requests use the new client/factory, or still the old transport?
+- Does Spring Cloud Vault Config Data create its own early client before custom beans exist?
+- Were any interceptors/headers, error handlers, converters, or custom SSL contexts lost in the new config?
 
-**Không** chỉ thay dependency rồi cho rằng Spring tự động chuyển toàn bộ client trong ứng dụng sang implementation vừa thêm.
+**Never** swap dependencies alone and assume Spring automatically switches every client in the application to the newly added implementation.
 
-## 5. Ví dụ cấu hình Apache HttpClient 5 cho Spring Vault
+## 5. Example Apache HttpClient 5 Configuration for Spring Vault
 
-Đây là ví dụ dành cho **Spring Framework 6.x + Apache HttpClient 5.x** cùng Spring Vault tương thích. Tập trung vào pool và các timeout; phần workload `ClientAuthentication` được định nghĩa ở bean khác.
+This example targets **Spring Framework 6.x + Apache HttpClient 5.x** with a compatible Spring Vault version. It focuses on pooling and timeouts; the workload `ClientAuthentication` is defined in another bean.
 
 ```java
 import org.apache.hc.client5.http.config.ConnectionConfig;
@@ -184,48 +184,48 @@ public class VaultTransportConfiguration {
 }
 ```
 
-Ý nghĩa của ví dụ:
+Meaning of this example:
 
-1. `maxConnTotal=32` và `maxConnPerRoute=16` là **trần connection** của pool, không phải giới hạn số thread hay số Vault operations trên toàn bộ các replica.
-2. `connectionRequestTimeout` giới hạn thời gian **chờ pool cấp connection**; `connectTimeout` dành cho việc tạo kết nối mới.
-3. `socketTimeout`/`responseTimeout` có ngữ nghĩa theo từng API/phiên bản của Apache HttpClient 5, **không phải deadline tuyệt đối** cho toàn request.
-4. Evict idle/expired connection giảm nguy cơ dùng lại socket đã bị Vault, gateway hoặc load balancer đóng.
-5. `CloseableHttpClient` có vòng đời bean rõ ràng và được đóng khi ứng dụng dừng.
+1. `maxConnTotal=32` and `maxConnPerRoute=16` are pool **connection ceilings**, not limits on thread counts or total Vault operations across all replicas.
+2. `connectionRequestTimeout` caps **waiting for a connection from the pool**; `connectTimeout` covers establishing a new connection.
+3. `socketTimeout`/`responseTimeout` follow the semantics of your exact Apache HttpClient 5 API/version and are **not an absolute deadline** for the whole request.
+4. Evicting idle and expired connections reduces the risk of reusing sockets already closed by Vault, gateways, or load balancers.
+5. `CloseableHttpClient` has a clear bean lifecycle and closes on application shutdown.
 
-Đây là cấu hình **minh họa**, không phải số liệu tuning chuẩn. Với CA nội bộ, proxy hoặc mTLS, cần cấu hình **TLS material và proxy trên chính connection manager/HTTP client** của dự án. Ví dụ không tạo trust-all SSL context và không tắt hostname verification.
+These are **illustrative** settings, not universal tuning numbers. For internal CAs, proxies, or mTLS, configure **TLS material and proxies on the project's actual connection manager/HTTP client**. The snippet neither creates a trust-all SSL context nor disables hostname verification.
 
-### 5.1. Điểm dễ sai khi migrate timeout
+### 5.1. Common Timeout Migration Pitfalls
 
-| Mục đích | Với HTTP client mới phải kiểm tra | Test chứng minh |
+| Goal | What to Check on the New HTTP Client | Proof Test |
 | --- | --- | --- |
-| Đợi TCP connect | Đơn vị thời gian, default và nơi cấu hình connect timeout | Blackhole TCP / endpoint unreachable. |
-| Đợi dữ liệu | Read/socket/response timeout có bắt đầu ở giai đoạn nào | Server chấp nhận kết nối nhưng trả response chậm. |
-| Đợi pool | Có pool-acquire timeout riêng không | Giữ hết connection rồi phát request mới. |
-| Deadline tổng | Có chính sách deadline từ tầng gọi nghiệp vụ không | Bao gồm cả DNS, pool, retry/backoff và response. |
-| Retry | Client có tự retry thao tác nào theo mặc định/chiến lược tùy chỉnh | Inject reset, timeout và kiểm tra số lần thực sự phát request. |
+| Waiting for TCP connect | Time units, defaults, and where connect timeout is set | Blackhole TCP / unreachable endpoint. |
+| Waiting for data | Which stage starts the read/socket/response timeout | Server accepts connection, delays response. |
+| Waiting on pool | Whether a separate pool-acquire timeout exists | Exhaust all connections, then issue another request. |
+| Overall deadline | Whether business-layer deadline enforcement exists | Cover DNS, pool wait, retries/backoff, and response. |
+| Retries | Whether the client auto-retries any operation by default or policy | Inject resets/timeouts and count emitted requests. |
 
-**Connect timeout 3 giây + response timeout 10 giây không có nghĩa request luôn kết thúc trước giây 13.** Chờ connection từ pool, các lần retry và những giai đoạn khác có thể kéo dài thời gian.
+**3-second connect timeout + 10-second response timeout does not mean requests always finish under 13 seconds.** Pool waits, retries, and other phases can extend total duration.
 
-## 6. Kiểm tra TLS, CA và mTLS sau khi đổi transport
+## 6. Checking TLS, CAs, and mTLS After Switching Transports
 
-Một lỗi phổ biến là chuyển transport nhưng không chuyển đúng **SSL context**. Kết nối `https://vault.example.internal:8200` phải tiếp tục thỏa đồng thời:
+A common mistake is swapping transports without carrying over the **SSL context**. Connecting to `https://vault.example.internal:8200` must continue to satisfy all of:
 
-- Server certificate đi tới CA mà HTTP client mới tin cậy.
-- Chứng chỉ còn hiệu lực và SAN khớp `vault.example.internal`.
-- TLS protocol/cipher được JDK, HTTP client và listener/gateway cùng hỗ trợ.
-- Nếu listener yêu cầu **mTLS**, client mới có keystore chứa `PrivateKeyEntry`, client certificate và chain phù hợp.
+- Server certificate chains to a CA trusted by the new HTTP client.
+- Certificate is within validity dates and SAN matches `vault.example.internal`.
+- TLS protocol/ciphers are mutually supported by JDK, HTTP client, and listener/gateway.
+- If the listener enforces **mTLS**, the new client holds a keystore with `PrivateKeyEntry`, client certificate, and full chain.
 
-Phân biệt hai tệp:
+Keep the two files distinct:
 
 ```text
-Truststore (Java tin server):
+Truststore (Java trusts server):
   /etc/vault/tls/vault-truststore.p12
 
-Keystore (Java xuất trình danh tính khi mTLS):
+Keystore (Java presents identity for mTLS):
   /etc/vault/tls/vault-client.p12
 ```
 
-Các JVM properties có thể được dùng với **HTTP client dựa vào cấu hình JSSE mặc định**:
+These JVM properties apply to **HTTP clients relying on default JSSE configuration**:
 
 ```text
 -Djavax.net.ssl.trustStore=/etc/vault/tls/vault-truststore.p12
@@ -235,68 +235,68 @@ Các JVM properties có thể được dùng với **HTTP client dựa vào cấ
 -Djavax.net.ssl.keyStoreType=PKCS12
 ```
 
-Cấu hình mật khẩu phải được cấp bằng cơ chế bảo mật của môi trường; không ghi mật khẩu thật vào command line, tài liệu hoặc Git. **HTTP client có SSL context riêng có thể không sử dụng** những JVM properties trên. Vì thế khi migrate sang Apache HttpClient 5 hoặc một client khác, phải chứng minh truststore/keystore thực tế đã được nạp thay vì chỉ nhìn vào cấu hình khởi động.
+Supply passwords via your environment's secure mechanism; never place real passwords in command lines, documentation, or Git. **HTTP clients with custom SSL contexts may ignore** these JVM properties. Therefore, when migrating to Apache HttpClient 5 or another client, prove the truststore/keystore is actually loaded rather than merely checking startup flags.
 
-### Ma trận TLS tối thiểu
+### Minimum TLS Test Matrix
 
-| Kịch bản | Hành vi mong đợi |
+| Scenario | Expected Behavior |
 | --- | --- |
-| CA tin cậy + hostname hợp lệ | TLS thành công, tiếp tục kiểm tra Vault auth/API. |
-| CA không tin cậy | TLS bị từ chối; không gửi request chứa token. |
-| SAN/hostname sai | TLS bị từ chối, dù chứng chỉ do CA đáng tin ký. |
-| Certificate hết hạn | Bị từ chối theo chính sách TLS thực tế. |
-| Server yêu cầu mTLS nhưng client thiếu key/cert | Handshake thất bại, không thay bằng Vault token để vượt qua. |
-| Xoay CA/client certificate | Client mới nạp được material sau refresh/rollout; không dựa vào socket cũ. |
+| Trusted CA + valid hostname | TLS succeeds; proceed to Vault auth/API checks. |
+| Untrusted CA | TLS rejected; no request carrying a token is sent. |
+| SAN/hostname mismatch | TLS rejected, even when signed by a trusted CA. |
+| Expired certificate | Rejected under real TLS validation policy. |
+| Server requires mTLS, client lacks key/cert | Handshake fails; cannot be bypassed with a Vault token. |
+| CA/client certificate rotation | New client loads updated material after refresh/rollout; does not rely on stale sockets. |
 
-**Không** coi việc sửa lỗi bằng `--insecure`, trust-all `TrustManager` hoặc hostname verifier trả `true` là kết quả migration thành công.
+**Never** treat `--insecure`, a trust-all `TrustManager`, or a `HostnameVerifier` returning `true` as a passing migration.
 
-## 7. Proxy, DNS và đường đi Vault HA có thể thay đổi
+## 7. Proxies, DNS, and Vault HA Paths Can Shift
 
-Khi dùng **forward proxy** để ra mạng, HTTP client mới phải biết địa chỉ proxy, xác thực proxy khi cần và quy tắc bypass cho Vault nội bộ. Biến môi trường `HTTPS_PROXY` hoặc `NO_PROXY` mà `curl` hiểu **không mặc nhiên** được mọi Java HTTP client áp dụng.
+When using a **forward proxy** for outbound traffic, the new HTTP client must know the proxy address, proxy credentials if needed, and bypass rules for internal Vault. Environment variables `HTTPS_PROXY` or `NO_PROXY` understood by `curl` are **not automatically** honored by every Java HTTP client.
 
 ```text
-Java ── HTTPS qua CONNECT ──► Egress proxy ──► Vault/Ingress
+Java ── HTTPS via CONNECT ──► Egress proxy ──► Vault/Ingress
 
-hoặc
+or
 
-Java ── HTTPS trực tiếp ─────────────────────► Vault API
+Java ── direct HTTPS ─────────────────────────► Vault API
 ```
 
-Khi đổi HTTP client, cần kiểm tra:
+When switching HTTP clients, check:
 
-1. **Proxy selection**: client đi qua proxy hay bypass theo đúng topology.
-2. **Proxy authentication**: phân biệt HTTP `407` từ proxy và HTTP `403` từ Vault.
-3. **DNS resolution**: host Vault được phân giải ở client hay phía proxy theo đường kết nối thực tế.
-4. **TLS termination**: chứng chỉ Java nhận là của Vault listener, ingress hay proxy được phép inspection.
-5. **Redirect**: các đích do Vault HA/`api_addr` công bố có thể truy cập và có TLS certificate hợp lệ.
-6. **Token protection**: tuyệt đối không để `X-Vault-Token` bị gửi sang origin ngoài danh sách Vault được phép vì redirect hoặc URL tuyệt đối không kiểm soát.
+1. **Proxy selection:** client routes via proxy or bypasses it per topology.
+2. **Proxy authentication:** distinguish HTTP `407` from the proxy from HTTP `403` from Vault.
+3. **DNS resolution:** whether Vault's host resolves on the client or proxy side along the actual path.
+4. **TLS termination:** whether the certificate Java sees comes from the Vault listener, ingress, or an authorized inspecting proxy.
+5. **Redirects:** targets advertised by Vault HA/`api_addr` are reachable and carry valid TLS certificates.
+6. **Token protection:** never allow `X-Vault-Token` to be sent to an origin outside approved Vault hosts via uncontrolled redirects or absolute URLs.
 
-Nếu có **reverse proxy** công bố Vault dưới một path prefix, phải kiểm thử hợp đồng rewrite `/v1/*` end-to-end. Không mặc định một bản client mới sẽ giữ nguyên base path từ `VaultEndpoint` hoặc `spring.cloud.vault.uri` khi logic xây URI thay đổi.
+If a **reverse proxy** exposes Vault under a path prefix, test the `/v1/*` rewrite contract end-to-end. Do not assume a newer client preserves base paths in `VaultEndpoint` or `spring.cloud.vault.uri` identically if URI-building logic changed.
 
-## 8. Header, namespace và các lớp bảo vệ HTTP
+## 8. Headers, Namespaces, and HTTP Safeguards
 
-Các HTTP header bắt buộc ở những trường hợp phù hợp:
+Required HTTP headers where applicable:
 
 ```http
 GET /v1/secret/data/app/config HTTP/1.1
 Host: vault.example.internal:8200
 X-Vault-Namespace: engineering/payments
-X-Vault-Token: <token-được-cấp-an-toàn>
+X-Vault-Token: <securely-provisioned-token>
 ```
 
-**Chú ý:** `X-Vault-Namespace` áp dụng cho Vault Enterprise/HCP hỗ trợ namespaces; không tự thêm nó trên Vault Community rồi coi namespace đã được bật.
+**Note:** `X-Vault-Namespace` applies to Vault Enterprise/HCP deployments supporting namespaces; do not add it on Vault Community assuming namespaces are enabled.
 
-Khi đổi request factory, `RestTemplate`, `VaultTemplate` hay `VaultClient`, cần bảo đảm:
+When changing request factories, `RestTemplate`, `VaultTemplate`, or `VaultClient`, ensure:
 
-- `X-Vault-Token` được gắn đúng lúc, không log token và không phát token tới host khác.
-- `X-Vault-Namespace` không bị mất ở **login**, KV, Transit, PKI hoặc token/lease renewal.
-- Các headers `Accept`, `Content-Type` và encoding của request/response phù hợp với API.
-- URL không bị nhân đôi `/v1`, namespace, `secret/data` của KV v2 hoặc path prefix của gateway.
-- Không tự tái sử dụng các HTTP interceptor toàn cục có thể làm rò thông tin giữa những namespace/workload khác nhau.
+- `X-Vault-Token` is attached at the right time, never logged, and never sent to other hosts.
+- `X-Vault-Namespace` is preserved across **login**, KV, Transit, PKI, and token/lease renewal.
+- `Accept`, `Content-Type`, and request/response encodings match API expectations.
+- URLs do not duplicate `/v1`, namespaces, KV v2 `secret/data`, or gateway path prefixes.
+- Global HTTP interceptors are not blindly reused across distinct namespaces or workloads where data could bleed.
 
-### 8.1. Spring Cloud Vault và giai đoạn Config Data
+### 8.1. Spring Cloud Vault and the Config Data Phase
 
-Đối với ứng dụng dùng **Spring Cloud Vault**:
+For applications using **Spring Cloud Vault**:
 
 ```yaml
 spring:
@@ -313,44 +313,44 @@ spring:
         role: payments
 ```
 
-Đây là ví dụ **chỉ dành cho bản triển khai có namespace phù hợp và Kubernetes auth được cấu hình phía Vault**. Nếu không dùng namespaces, bỏ property `namespace`; role, auth mount path, service-account token và policy vẫn phải được cung cấp đúng.
+This example is **only for deployments with matching namespaces and Kubernetes auth configured on Vault**. Omit `namespace` if namespaces are not used; role, auth mount path, service-account token, and policies must still be provisioned accurately.
 
-`spring.config.import: "vault://"` là cơ chế Config Data, **không phải URL TLS**. Config Data có thể truy cập Vault **trước khi bean ứng dụng thông thường được tạo**. Khi nâng Spring Cloud Vault, hãy kiểm tra proxy, truststore, namespace, authentication và timeout của **bootstrap/config-import client**, không chỉ bean `VaultTemplate` nghiệp vụ sau startup.
+`spring.config.import: "vault://"` is the Config Data mechanism, **not a TLS URL**. Config Data can contact Vault **before regular application beans exist**. When upgrading Spring Cloud Vault, check proxy, truststore, namespace, authentication, and timeouts on the **bootstrap/config-import client**, not only on post-startup business `VaultTemplate` beans.
 
-Các property `spring.cloud.vault.*` là của **Spring Cloud Vault**; ứng dụng chỉ có `spring-vault-core` không tự động đọc những property đó.
+`spring.cloud.vault.*` properties belong to **Spring Cloud Vault**; applications including only `spring-vault-core` do not automatically read them.
 
-## 9. Authentication và token/lease lifecycle phải được kiểm thử riêng
+## 9. Authentication and Token/Lease Lifecycles Must Be Tested Separately
 
-Đổi HTTP client đôi khi chỉ gây lỗi **sau khi ứng dụng đã chạy một thời gian**:
+Switching HTTP clients sometimes causes failures **only after the application has been running for a while**:
 
 ```text
-Startup                    Runtime                  Sau một thời gian
-   │                          │                             │
-   ▼                          ▼                             ▼
+Startup                    Runtime                  Later
+   │                          │                       │
+   ▼                          ▼                       ▼
 Vault login ──► token ──► KV / Transit / PKI ──► renew token / lease
-   │                          │                             │
-   └── client A?               └── client B?                 └── client C?
+   │                          │                       │
+   └── client A?               └── client B?           └── client C?
 ```
 
-Tùy cấu hình và phiên bản, các thành phần thực hiện login, API operation và renewal có thể có transport khác nhau. Hãy kiểm tra cả **các đường gọi do framework tạo**, không chỉ chỗ code nghiệp vụ gọi `vaultTemplate.read`.
+Depending on configuration and version, login, API operations, and renewal may run over different transports. Check **framework-managed call paths** as well, not just business code calling `vaultTemplate.read`.
 
-| Luồng | Điều phải giữ nguyên sau migration |
+| Flow | What Must Hold After Migration |
 | --- | --- |
-| Kubernetes/AppRole login | Đúng auth mount, role, endpoint, namespace và TLS/proxy. |
-| Token auth | Token có nguồn hợp lệ; không hardcode/log; policy và TTL được kiểm tra. |
-| Cert auth | Client certificate thực sự đến Vault; `CERT` auth method đã được bật/configure. |
-| Token renewal | HTTP transport có route/timeout và quyền phù hợp; không bỏ lỡ hạn renew. |
-| Lease renewal/revocation | Dùng đúng namespace/lease ID và xử lý timeout có kiểm soát. |
-| KV v2 | Đúng API path `secret/data/...`, metadata không bị nhầm với value. |
-| Transit/PKI | Thao tác có side effect được quản lý retry/idempotency thận trọng. |
+| Kubernetes/AppRole login | Correct auth mount, role, endpoint, namespace, and TLS/proxy. |
+| Token auth | Valid token source; never hardcoded/logged; policy and TTL verified. |
+| Cert auth | Client certificate actually reaches Vault; `CERT` auth method enabled/configured. |
+| Token renewal | HTTP transport has valid routing/timeouts and permissions; renewal window is not missed. |
+| Lease renewal/revocation | Matching namespace/lease ID and controlled timeout handling. |
+| KV v2 | Correct `secret/data/...` API path; metadata not confused with secret values. |
+| Transit/PKI | Side-effecting operations have careful retry/idempotency handling. |
 
-Nếu request cấp chứng chỉ PKI hoặc dynamic secret bị read timeout, **Vault có thể đã xử lý thành công** dù client chưa nhận response. Không mặc định retry mọi `POST`; xác minh chiến lược retry của HTTP client mới và các cơ chế retry phía ứng dụng.
+If a PKI certificate issuance or dynamic secret request hits a read timeout, **Vault may already have succeeded** even though the client saw no response. Never blindly retry every `POST`; verify the new HTTP client's default retry strategy and application-level retry logic.
 
-Đặc biệt, việc thay đổi exception class hoặc error handler có thể làm logic `catch`/retry/re-login chạy khác đi. Đừng chỉ so sánh HTTP status; phải kiểm tra **root cause, khả năng phân biệt lỗi tạm thời và lỗi quyền**, số lần gọi thực tế và ảnh hưởng đến tài nguyên đã tạo.
+In particular, changed exception classes or error handlers can alter `catch`/retry/re-login branches. Do not compare HTTP status codes alone; inspect **root causes, distinction between transient and authorization errors**, actual request counts, and side effects on created resources.
 
-## 10. Connection pool và tính toán tải khi có nhiều replica
+## 10. Connection Pools and Multi-Replica Load Math
 
-Một client mới có thể dùng connection pool theo mặc định hoặc có cấu hình pooling khác, khiến throughput thay đổi dù Vault API không đổi.
+A new client may enable connection pooling by default or apply different pool limits, shifting throughput even though the Vault API has not changed.
 
 ```text
 Replica A ── pool maxPerRoute=16 ─┐
@@ -358,43 +358,43 @@ Replica B ── pool maxPerRoute=16 ─┼──► Vault endpoint / LB
 Replica C ── pool maxPerRoute=16 ─┘
 ```
 
-Ba replica, mỗi pool giới hạn 16 connection cho cùng route, tạo trần lý thuyết **48 connection từ ba pool đó**. Đây không phải số request được hệ thống Vault đảm bảo phục vụ hay số kết nối của các client khác như agent, session manager và monitoring.
+Three replicas, each capping at 16 connections per route, produce a theoretical ceiling of **48 connections from those three pools**. That is neither the number of requests Vault guarantees to serve nor the total across other clients like agents, session managers, and monitoring.
 
-Những chỉ số cần theo dõi khi test:
+Metrics to watch during testing:
 
-- `leased`, `available`, `pending` và `max` của pool khi client hỗ trợ.
-- Số request vượt **pool acquire timeout**.
-- Connect/read timeout và HTTP `429`/`5xx`.
-- Latency p50/p95/p99 cho **login, KV, Transit, PKI và renewal** riêng biệt.
-- Số lần retry, số open socket, lỗi connection reset sau idle.
-- Thay đổi lưu lượng khi auto-scale lên số replica cao nhất dự kiến.
+- Pool `leased`, `available`, `pending`, and `max` where supported by the client.
+- Count of requests exceeding **pool acquire timeout**.
+- Connect/read timeouts and HTTP `429`/`5xx`.
+- Separate p50/p95/p99 latencies for **login, KV, Transit, PKI, and renewal**.
+- Retry counts, open sockets, and connection reset errors after idle periods.
+- Traffic behavior when autoscaling up to peak expected replica counts.
 
-Tăng pool size có thể làm tăng tải lên Vault/ingress, không phải luôn cải thiện hiệu năng. Khi có quá nhiều thread chờ connection, cân nhắc thêm **giới hạn đồng thời/bulkhead ở tầng ứng dụng** với timeout chờ ngắn, thay vì xếp hàng không giới hạn.
+Enlarging pool size can increase pressure on Vault/ingresses and does not always improve performance. When many threads queue for connections, consider adding an **application-level concurrency limit/bulkhead** with a short wait timeout rather than unbounded queueing.
 
-## 11. Bộ kiểm thử hồi quy cần chạy trước cutover
+## 11. Regression Suite to Run Before Cutover
 
-Nên có **test ở nhiều lớp**: unit test cấu hình/path, HTTP mock server để capture request, Vault test instance thực với TLS/auth/namespace phù hợp và load test theo topology.
+Combine **multi-layer tests**: config/path unit tests, an HTTP mock server capturing requests, a real test Vault instance with matching TLS/auth/namespaces, and topology-accurate load tests.
 
-| Thử nghiệm | Cách thực hiện | Điều kiện PASS |
+| Test | How to Run | Pass Condition |
 | --- | --- | --- |
-| **Endpoint cố định** | Quan sát URI cuối cùng được phát ra | Chỉ tới origin Vault được phê duyệt; không thay host do input/redirect. |
-| **TLS hợp lệ/sai CA** | TLS mock server với CA test đáng tin và không tin | Trường hợp đúng thành công; trường hợp không tin bị từ chối. |
-| **SAN mismatch** | Chứng thư đúng CA nhưng hostname sai | Client từ chối; không có trust-all. |
-| **mTLS nếu yêu cầu** | Server yêu cầu chứng thư client | Keystore đúng thành công; thiếu key/cert thất bại. |
-| **Proxy/direct** | Test route có/không qua egress proxy | HTTP client mới dùng đúng đường; `407` được phân loại rõ. |
-| **Namespace/header** | Capture request login và operations | Header đúng, không mất qua proxy hoặc renew client. |
-| **KV v1/v2** | Gọi test secrets với mount thực | Không nhân đôi `/v1`/`data`, không sai namespace. |
-| **Connect/read/pool timeout** | Fault injection TCP, slow response, pool saturation | Thất bại có giới hạn và exception được phân loại đúng. |
-| **Retry có tác dụng phụ** | Inject timeout/reset khi PKI issue hoặc dynamic secret | Không phát sinh tạo dư tài nguyên hoặc retry vô hạn. |
-| **Token/lease renewal** | Dùng TTL ngắn trong môi trường test | Renewal/re-login đúng thời điểm sau migration. |
-| **Vault HA failover** | Đổi active node hoặc ingress backend | Client phục hồi, route/TLS/redirect vẫn hợp lệ. |
-| **Graceful shutdown** | Dừng ứng dụng khi có kết nối đang dùng | HTTP client/pool được đóng, không rò socket. |
+| **Fixed endpoint** | Inspect final emitted URI | Targets only the approved Vault origin; host never shifts via input or redirects. |
+| **Valid/invalid CA TLS** | TLS mock server with trusted and untrusted test CAs | Valid CA succeeds; untrusted CA is rejected. |
+| **SAN mismatch** | Certificate from trusted CA with wrong hostname | Client rejects it; no trust-all bypass. |
+| **mTLS if required** | Server mandates client certificate | Valid keystore succeeds; missing key/cert fails. |
+| **Proxy/direct** | Test routes with and without egress proxy | New HTTP client takes the intended path; `407` classified distinctly. |
+| **Namespace/headers** | Capture login and operation requests | Headers accurate, never stripped by proxy or renewal client. |
+| **KV v1/v2** | Query test secrets on real mounts | No duplicated `/v1`/`data` or wrong namespace. |
+| **Connect/read/pool timeouts** | Inject TCP blackhole, slow response, pool saturation | Bounded failures and properly classified exceptions. |
+| **Side-effecting retries** | Inject timeout/reset during PKI issue or dynamic secret | No duplicate resources or infinite retries. |
+| **Token/lease renewal** | Use short TTLs in test environment | Renewal/re-login triggers on time post-migration. |
+| **Vault HA failover** | Switch active node or ingress backend | Client recovers cleanly; routes/TLS/redirects stay valid. |
+| **Graceful shutdown** | Stop application with active connections | HTTP client/pool closes cleanly with no socket leaks. |
 
-Không dùng kết quả thành công của `curl` làm bằng chứng duy nhất. `curl` có thể dùng proxy, CA và client certificate **khác** với JVM.
+Never rely on a passing `curl` check as sole proof. `curl` can use a **different** proxy, CA, and client certificate than the JVM.
 
-### 11.1. Kiểm tra HTTP request đã được xây như mong đợi
+### 11.1. Verifying Outgoing HTTP Requests Match Expectations
 
-Một mock server có thể ghi nhận:
+A mock server can record:
 
 ```text
 POST /v1/auth/kubernetes/login
@@ -405,47 +405,47 @@ X-Vault-Namespace: engineering/payments
 X-Vault-Token: [redacted]
 ```
 
-Kiểm tra header có mặt **và không bị rò sang request ngoài Vault**. Không dump header `X-Vault-Token`, JWT, AppRole secret ID hoặc secret values vào test log/CI artifact.
+Verify headers are present **and never leak to non-Vault requests**. Never dump `X-Vault-Token`, JWTs, AppRole secret IDs, or secret values into test logs or CI artifacts.
 
-### 11.2. So sánh hành vi, không chỉ loại exception
+### 11.2. Compare Behavior, Not Just Exception Class Names
 
-Một HTTP client mới có thể bọc `SocketTimeoutException`, lỗi TLS hoặc `IOException` thành exception ở tầng Spring khác. Những assert quá gắn với một tên class cụ thể có thể không còn phù hợp, nhưng không nên bỏ kiểm tra lỗi hoàn toàn.
+A newer HTTP client may wrap `SocketTimeoutException`, TLS failures, or `IOException` inside different Spring exceptions. Assertions overly coupled to a single exception class name may break, yet error checks must not be dropped entirely.
 
-Hãy assert **tính chất**: không retry thao tác ghi không an toàn, không gửi token khi TLS không xác minh, không treo vô hạn, không truy cập namespace sai và trả tín hiệu lỗi nghiệp vụ phù hợp cho upstream.
+Assert **invariants**: no unsafe write retries, no tokens sent when TLS fails verification, no unbounded hangs, no wrong-namespace access, and appropriate upstream business error signals.
 
-## 12. Quy trình nâng cấp hoặc đổi client có kiểm soát
+## 12. Controlled Client-Swap or Upgrade Workflow
 
-Một lộ trình thực tế:
+A practical rollout plan:
 
-1. **Chốt baseline:** ghi chính xác phiên bản, client class, TLS/proxy/auth/namespace, metrics và các test đang PASS.
-2. **Khóa ma trận phiên bản:** chọn JDK, Boot, Framework, Spring Vault/Cloud Vault và HTTP client tương thích; kiểm tra dependency tree và không trộn major không hỗ trợ.
-3. **Tách cấu hình transport:** tạo một nơi quản lý endpoint, HTTP client, TLS, timeout, pooling, proxy và vòng đời bean. Tránh tạo client cho mỗi request.
-4. **Chạy test trên môi trường cô lập:** xác minh URI, headers, TLS, auth, KV, Transit, PKI, renewal, proxy/HA và các tình huống lỗi.
-5. **Đo hiệu năng:** so sánh p95/p99, pending, số connection, số retry và tỷ lệ thất bại dưới tải tương đương.
-6. **Canary rollout:** triển khai một tỷ lệ nhỏ replica; so sánh với baseline qua cùng workload và namespace.
-7. **Quan sát đủ vòng đời token/lease:** không tuyên bố thành công ngay sau khi KV read đầu tiên chạy được.
-8. **Chuẩn bị rollback:** giữ cấu hình/dependency cũ có thể tái triển khai; không để rollback yêu cầu vô hiệu hóa TLS hoặc nới rộng policy.
+1. **Lock the baseline:** record exact versions, client classes, TLS/proxy/auth/namespace config, metrics, and passing tests.
+2. **Verify the compatibility matrix:** pick matching JDK, Boot, Framework, Spring Vault/Cloud Vault, and HTTP client versions; inspect the dependency tree and avoid unsupported major mixes.
+3. **Centralize transport configuration:** manage endpoint, HTTP client, TLS, timeouts, pooling, proxies, and bean lifecycle in one place. Avoid creating clients per request.
+4. **Test in an isolated environment:** verify URIs, headers, TLS, auth, KV, Transit, PKI, renewal, proxy/HA, and failure modes.
+5. **Benchmark performance:** compare p95/p99, pending counts, connection counts, retries, and failure rates under equivalent load.
+6. **Canary rollout:** deploy a small fraction of replicas and compare against baseline under the same workload and namespace.
+7. **Observe a full token/lease lifecycle:** do not declare victory right after the first KV read succeeds.
+8. **Prepare rollback:** keep old config/dependencies ready to redeploy; never let rollback require disabling TLS or loosening policies.
 
-### Khi nào nên dừng rollout?
+### When to Halt Rollout?
 
-Dừng và điều tra nếu có một trong các biểu hiện: login/renewal thất bại, `403`/`404` tăng không giải thích được, TLS/hostname validation bị tắt, namespace bị đổi, client theo redirect ra ngoài origin được phép, pool pending tăng kéo dài hoặc request có side effect bị retry ngoài chính sách.
+Stop and investigate if any of these appear: login/renewal failures, unexplained spikes in `403`/`404`, disabled TLS/hostname validation, namespace drift, client following redirects outside approved origins, sustained growth in pool pending counts, or out-of-policy retries on side-effecting requests.
 
-Không coi việc “số request thành công tăng” là đủ nếu đổi client đồng thời làm lộ token, dùng trust-all, tăng thời gian chờ quá SLA hoặc tạo thêm credential/chứng chỉ ngoài dự kiến.
+Do not treat “more requests succeeded” as acceptable if the new client simultaneously leaks tokens, uses trust-all SSL, exceeds SLA latency, or creates unintended credentials/certificates.
 
-## 13. Tình huống tự suy luận
+## 13. Self-Reasoning Scenarios
 
-**Tình huống A — Sau Spring Framework upgrade, code Apache client không compile:** request factory mới dùng Apache HttpClient 5, còn ứng dụng vẫn truyền `org.apache.http.impl.client.CloseableHttpClient` từ HttpClient 4. Phải nâng dependencies, imports và builder theo phiên bản hỗ trợ; không ép kiểu hoặc thêm cả hai client một cách ngẫu nhiên.
+**Scenario A — After a Spring Framework upgrade, Apache client code fails to compile:** the newer request factory expects Apache HttpClient 5, while the app still passes `org.apache.http.impl.client.CloseableHttpClient` from HttpClient 4. Upgrade dependencies, imports, and builders to the supported version rather than casting or mixing both clients haphazardly.
 
-**Tình huống B — KV đọc được, nhưng sau một giờ token hết hạn:** `VaultTemplate` nghiệp vụ đã dùng transport mới, còn client/session manager phục vụ login và renewal vẫn theo cấu hình cũ, bị chặn proxy hoặc thiếu CA. Kiểm thử toàn bộ vòng đời, không chỉ đọc KV lúc startup.
+**Scenario B — KV reads work, yet the token expires after an hour:** business `VaultTemplate` uses the new transport, while the client/session manager handling login and renewal still uses old settings blocked by a proxy or missing a CA. Test the full lifecycle, not only startup KV reads.
 
-**Tình huống C — Curl HTTPS thành công, Java báo PKIX:** curl đọc `VAULT_CACERT`, nhưng Apache HttpClient mới có SSL context không nạp truststore tương ứng. Cần kiểm tra chính HTTP client của Java và trust material, không bỏ hostname verification.
+**Scenario C — Curl HTTPS succeeds, Java throws PKIX:** curl reads `VAULT_CACERT`, whereas the new Apache HttpClient has its own SSL context lacking that truststore. Inspect the actual Java HTTP client and its trust material rather than disabling hostname verification.
 
-**Tình huống D — Pool mới cải thiện p50 nhưng làm Vault `5xx` tăng:** mỗi replica tăng `maxPerRoute` từ 8 lên 64, tổng concurrent connections toàn cụm tăng nhiều lần. Giảm concurrency về mức có cơ sở, đo p95/p99, retry và giới hạn phía Vault/proxy.
+**Scenario D — New pool improves p50 yet Vault `5xx` errors spike:** each replica raised `maxPerRoute` from 8 to 64, multiplying cluster-wide concurrent connections. Lower concurrency to a measured baseline, watch p95/p99, retries, and Vault/proxy limits.
 
-**Tình huống E — Spring Cloud Vault cấu hình namespace đúng nhưng ứng dụng vẫn đọc root:** bean `VaultTemplate` tự tạo sau startup không dùng HTTP client/namespace của Config Data. Kiểm tra instance đang được inject, `X-Vault-Namespace` của từng request và tách đúng cấu hình login/operations.
+**Scenario E — Spring Cloud Vault sets the right namespace, yet the app still reads root:** a manually defined post-startup `VaultTemplate` bean does not share Config Data's HTTP client/namespace. Check which bean is injected, inspect `X-Vault-Namespace` per request, and align login and operations settings.
 
-**Tình huống F — PKI cấp trùng chứng chỉ sau client upgrade:** HTTP client mới tự retry request khi socket reset; Vault đã hoàn thành yêu cầu đầu nhưng response bị mất. Kiểm tra idempotency, chính sách retry và cách đối soát kết quả cấp phát, thay vì chỉ tăng timeout.
+**Scenario F — PKI issues duplicate certificates after a client upgrade:** the newer HTTP client auto-retried on a socket reset after Vault already completed the first request whose response was lost. Check idempotency, retry policies, and issuance reconciliation instead of merely raising timeouts.
 
-### Ghi nhớ
+### Key Takeaway
 
-Khi đổi HTTP client hoặc nâng phiên bản trong Spring Vault, **điều phải giữ là hành vi kết nối an toàn và đúng ngữ cảnh**, không chỉ chữ ký phương thức Java. Hãy kiểm kê client thực tế, đối chiếu compatibility/BOM, kiểm tra TLS, proxy, timeout, pooling, URI/`X-Vault-Namespace`, Vault authentication/token/lease và các API KV/Transit/PKI. Chỉ cutover khi những tình huống thành công **và thất bại** đều được chứng minh bằng test qua chính transport mới, có quan sát p95/p99 và phương án rollback rõ ràng.
+When changing HTTP clients or upgrading versions in Spring Vault, **what must be preserved is secure, context-accurate connection behavior**, not just Java method signatures. Inventory the real client, verify compatibility/BOMs, test TLS, proxies, timeouts, pooling, URIs/`X-Vault-Namespace`, Vault authentication/tokens/leases, and KV/Transit/PKI APIs. Cut over only when both success **and failure** paths pass tests on the new transport, with p95/p99 metrics observed and a clear rollback plan ready.

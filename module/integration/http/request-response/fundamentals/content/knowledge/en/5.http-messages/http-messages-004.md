@@ -1,10 +1,10 @@
-# Dòng bắt đầu, các dòng trường và dòng trống phân cách nội dung trong HTTP/1.1
+# Start-Line, Field Lines, and the Empty Line Separating Content in HTTP/1.1
 
-Khi đọc một HTTP/1.1 request hoặc response ở dạng văn bản, ta thường gặp ba mốc rất dễ nhận thấy: **dòng bắt đầu (start-line)**, **các dòng trường (field lines)** và **dòng trống kết thúc phần header**. Chính thứ tự và ký tự phân cách này giúp bên nhận biết *yêu cầu gì/đã xảy ra điều gì*, *các metadata đi kèm là gì*, và *phần dữ liệu bắt đầu ở đâu*. Tuy nhiên, **dòng trống chỉ đánh dấu nơi bắt đầu phần thân, không tự cho biết phần thân kết thúc ở đâu**.
+When reading an HTTP/1.1 request or response in text form, three landmarks stand out immediately: the **start-line**, the **field lines**, and the **empty line terminating the header section**. This exact order and its delimiters tell the recipient *what was requested or what happened*, *what metadata accompanies it*, and *where the payload begins*. However, **the empty line only marks where the body starts; it does not tell you where the body ends**.
 
-Trong hành trình HTTP request–response, hiểu ba mốc này là nền tảng để đọc URL, method, status code, header, body, kiểm tra content negotiation, cache, redirect và chẩn đoán lỗi truyền tải. Bài học tập trung vào **cú pháp HTTP/1.1 trên luồng byte**; HTTP/2 và HTTP/3 giữ ngữ nghĩa HTTP nhưng không gửi các dòng văn bản theo cú pháp này.
+Across the HTTP request–response lifecycle, understanding these three landmarks is foundational for reading URLs, methods, status codes, headers, and bodies, checking content negotiation, caching, and redirects, and diagnosing transport errors. This lesson focuses on **HTTP/1.1 syntax over a byte stream**; HTTP/2 and HTTP/3 preserve HTTP semantics but do not send text lines in this syntax.
 
-## 1. Sơ đồ cấu trúc: một thông điệp HTTP/1.1 được phân đoạn thế nào?
+## 1. Structural Diagram: How Is an HTTP/1.1 Message Segmented?
 
 ```text
 START-LINE<CRLF>
@@ -12,19 +12,19 @@ Field-Name: field value<CRLF>
 Another-Field: another value<CRLF>
 ...<CRLF>
 <CRLF>
-[Các byte message body, nếu có]
+[Message body bytes, if any]
 ```
 
-Trong sơ đồ, `<CRLF>`, `...` và phần trong dấu ngoặc vuông **là ký hiệu giải thích**, không phải ký tự HTTP thực sự. Một message có thể có nhiều hoặc ít field line; riêng request HTTP/1.1 hợp lệ cần có trường `Host` theo quy tắc của giao thức.
+In this diagram, `<CRLF>`, `...`, and the bracketed portion **are explanatory notation**, not literal HTTP characters. A message can have many or few field lines; a valid HTTP/1.1 request specifically requires the `Host` field per protocol rules.
 
-| Thành phần | Vị trí | Cách nhận diện | Mục đích |
+| Component | Position | How to Identify | Purpose |
 | --- | --- | --- | --- |
-| **Start-line** | Dòng đầu tiên | Kết thúc bằng `CRLF` | Mã hóa thông tin điều khiển request hoặc response |
-| **Field lines** | Sau start-line | Mỗi dòng dạng `Name: value` và kết thúc bằng `CRLF` | Mang HTTP fields như `Host`, `Accept`, `Content-Type` |
-| **Dòng trống** | Sau field line cuối | Chỉ một `CRLF`, không có tên trường hay giá trị | Kết thúc header section; đánh dấu điểm bắt đầu vùng body |
-| **Message body** | Sau dòng trống, nếu có | Dãy **byte**, không nhất thiết là văn bản | Mang dữ liệu hoặc representation theo ngữ nghĩa thông điệp |
+| **Start-line** | First line | Terminated by `CRLF` | Encodes control data for the request or response |
+| **Field lines** | After the start-line | Each line in `Name: value` form, terminated by `CRLF` | Carries HTTP fields such as `Host`, `Accept`, `Content-Type` |
+| **Empty line** | After the last field line | A single `CRLF` with no field name or value | Terminates the header section; marks where the body area begins |
+| **Message body** | After the empty line, if present | Sequence of **bytes**, not necessarily text | Carries data or a representation per message semantics |
 
-Ngữ pháp rút gọn (để định vị các phần; cú pháp chi tiết theo RFC 9112):
+Abridged grammar (to locate sections; detailed syntax is in RFC 9112):
 
 ```abnf
 HTTP-message = start-line CRLF
@@ -38,27 +38,27 @@ status-line  = HTTP-version SP status-code SP [ reason-phrase ]
 field-line   = field-name ":" OWS field-value OWS
 ```
 
-`SP` là byte dấu cách `0x20`; `OWS` là khoảng trắng tùy chọn ở các vị trí được phép; `CRLF` là hai byte kết thúc dòng. Các dấu ngoặc trong ABNF mô tả phần tùy chọn, còn dấu `*` mô tả sự lặp lại; chúng không phải byte được truyền trên mạng.
+`SP` is the space byte `0x20`; `OWS` is optional whitespace in permitted positions; `CRLF` is the two-byte line terminator. Square brackets in ABNF indicate optional parts and `*` denotes repetition; they are not bytes sent on the network.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu HTTP/1.1 message"] --> B["Đọc start-line đến CRLF"]
-    B --> C["Đọc field line đến CRLF"]
-    C --> D{"Dòng kế tiếp rỗng?"}
-    D -->|"Không"| C
-    D -->|"Có"| E["Tiêu thụ CRLF kết thúc header"]
-    E --> F["Áp dụng quy tắc framing để biết có body và độ dài"]
-    F --> G["Đọc đúng byte body nếu có"]
-    G --> H["Thông điệp hoàn tất"]
+    A["Start HTTP/1.1 message"] --> B["Read start-line up to CRLF"]
+    B --> C["Read field line up to CRLF"]
+    C --> D{"Next line empty?"}
+    D -->|"No"| C
+    D -->|"Yes"| E["Consume CRLF terminating header"]
+    E --> F["Apply framing rules to learn if body exists and its length"]
+    F --> G["Read exact body bytes if present"]
+    G --> H["Message complete"]
 ```
 
-**Điểm mấu chốt:** Kết thúc **header section** và kết thúc **toàn bộ HTTP message** là hai sự kiện khác nhau. Chúng trùng nhau khi thông điệp không có body; khi có body, phải đọc thêm theo quy tắc framing.
+**Core point:** The end of the **header section** and the end of the **entire HTTP message** are two distinct events. They coincide when the message has no body; when a body is present, additional bytes must be read according to framing rules.
 
-## 2. Start-line: dòng đầu tiên có hai dạng khác nhau
+## 2. Start-Line: The First Line Has Two Distinct Forms
 
-Start-line luôn là dòng đầu trước các field, nhưng **request line** và **status line** truyền tải thông tin khác nhau.
+The start-line is always the first line before the fields, yet a **request line** and a **status line** convey different information.
 
-### 2.1. Request line: method, request target và HTTP version
+### 2.1. Request Line: Method, Request Target, and HTTP Version
 
 ```http
 GET /products/7?lang=vi HTTP/1.1
@@ -67,21 +67,21 @@ Accept: application/json
 
 ```
 
-Trong ví dụ, dòng bắt đầu là:
+In this example, the start-line is:
 
 ```text
 GET SP /products/7?lang=vi SP HTTP/1.1 CRLF
 ```
 
-| Đoạn | Chức năng | Ý nghĩa |
+| Segment | Role | Meaning |
 | --- | --- | --- |
-| `GET` | **Method** | Đề nghị server trả biểu diễn của tài nguyên |
-| `/products/7?lang=vi` | **Request target** | Đích yêu cầu ở dạng *origin-form*: path và query |
-| `HTTP/1.1` | **Protocol version** | Phiên bản HTTP được khai báo trong request line |
-| Hai dấu `SP` | **Dấu phân tách** | Tách ba thành phần của request line |
-| `CRLF` | **Dấu hết dòng** | Đánh dấu request line đã kết thúc |
+| `GET` | **Method** | Requests the server to return a representation of the resource |
+| `/products/7?lang=vi` | **Request target** | Target of the request in *origin-form*: path and query |
+| `HTTP/1.1` | **Protocol version** | HTTP version declared in the request line |
+| Two `SP`s | **Delimiters** | Separate the three components of the request line |
+| `CRLF` | **Line terminator** | Marks the end of the request line |
 
-Với origin-form, request line **không nhất thiết chứa URL đầy đủ**: scheme và authority còn được xác định từ bối cảnh kết nối và trường `Host`. Trong các tình huống proxy/`CONNECT`/`OPTIONS *`, request target có thể lần lượt là *absolute-form*, *authority-form*, hoặc *asterisk-form*:
+With origin-form, the request line **does not necessarily hold the full URL**: scheme and authority are also determined from connection context and the `Host` field. In proxy / `CONNECT` / `OPTIONS *` scenarios, the request target can be *absolute-form*, *authority-form*, or *asterisk-form*, respectively:
 
 ```http
 GET http://example.test/docs HTTP/1.1
@@ -95,11 +95,11 @@ CONNECT example.test:443 HTTP/1.1
 OPTIONS * HTTP/1.1
 ```
 
-Các dòng trên chỉ minh họa **request line** của những loại yêu cầu khác nhau, chưa phải những request HTTP/1.1 hoàn chỉnh. Request thực tế còn cần header section thích hợp và dòng trống kết thúc header.
+These lines illustrate only the **request line** of different request types, not complete HTTP/1.1 requests. An actual request also needs an appropriate header section and an empty line ending the headers.
 
-**Không nhầm method với field:** `GET` nằm trong request line; viết thêm `Method: POST` ở header không đổi được method của request.
+**Do not confuse methods with fields:** `GET` belongs in the request line; adding `Method: POST` in the headers does not change the request's method.
 
-### 2.2. Status line: phiên bản, mã trạng thái và reason phrase
+### 2.2. Status Line: Version, Status Code, and Reason Phrase
 
 ```http
 HTTP/1.1 201 Created
@@ -110,24 +110,24 @@ Content-Length: 19
 {"id":42,"ok":true}
 ```
 
-Dòng đầu là:
+The first line is:
 
 ```text
 HTTP/1.1 SP 201 SP Created CRLF
 ```
 
-- `HTTP/1.1`: phiên bản được khai báo trong response.
-- `201`: **status code** ba chữ số, ở đây có nghĩa tài nguyên đã được tạo theo ngữ nghĩa HTTP.
-- `Created`: **reason phrase** tùy chọn, có ích cho người đọc nhưng không quyết định ngữ nghĩa status.
-- `CRLF`: dấu kết thúc status line, sau đó mới đến các field như `Location`.
+- `HTTP/1.1`: protocol version declared in the response.
+- `201`: three-digit **status code**, here meaning a resource was created per HTTP semantics.
+- `Created`: optional **reason phrase**, helpful for human readers but does not determine status semantics.
+- `CRLF`: status line terminator, after which fields like `Location` follow.
 
-Status line của response **không lặp lại method hoặc request target**. Client ghép response với request theo ngữ cảnh trao đổi. Trong trường hợp có response tạm thời `1xx`, client còn có thể nhận thêm một final response cho cùng request.
+A response status line **does not repeat the method or request target**. The client matches the response to its request by exchange context. When an interim `1xx` response occurs, the client can still receive a subsequent final response for the same request.
 
-> Dòng bắt đầu là phần **control data** của HTTP message; `Host`, `Location` và `Content-Type` là **header fields**. Không dùng một header field tùy ý để thay thế status code hay method.
+> The start-line is the **control data** of an HTTP message; `Host`, `Location`, and `Content-Type` are **header fields**. Never use an arbitrary header field in place of a status code or method.
 
-## 3. Field lines: từ dòng thứ hai đến trước dòng trống
+## 3. Field Lines: From the Second Line Up to the Empty Line
 
-Mỗi HTTP field line trong HTTP/1.1 có tên, dấu hai chấm và giá trị:
+Each HTTP field line in HTTP/1.1 has a name, a colon, and a value:
 
 ```text
 Host: api.example.test<CRLF>
@@ -135,16 +135,16 @@ Accept: application/json<CRLF>
 Content-Type: application/json; charset=utf-8<CRLF>
 ```
 
-Một số quy tắc cần nhớ khi đọc hoặc tạo thông điệp:
+Rules to remember when reading or constructing messages:
 
-1. **Tên field ngay sát dấu `:`.** `Content-Type: text/plain` là cú pháp hợp lệ; `Content-Type : text/plain` chứa dấu cách trước `:` là sai và phía nhận phải từ chối request kiểu đó.
-2. **Tên field không phân biệt hoa/thường.** `Content-Type` và `content-type` có cùng tên về ngữ nghĩa. Ngược lại, ý nghĩa và quy tắc xử lý **giá trị** do từng field định nghĩa.
-3. **Mỗi field line được chấm dứt bởi `CRLF`.** Dòng mới bắt đầu một field khác hoặc dòng trống kết thúc header.
-4. **Khoảng trắng quanh giá trị không đổi cấu trúc.** HTTP định nghĩa `OWS` (optional whitespace) ở vị trí được phép; điều đó không cho phép đặt whitespace tùy tiện trong *tên trường* hay trước dấu hai chấm.
-5. **Không dùng kiểu gấp dòng header cũ (*obs-fold*)** bằng cách xuống dòng rồi thêm khoảng trắng đầu dòng. Cách gửi này lỗi thời và có thể làm nhiều thành phần mạng diễn giải khác nhau.
-6. **Không gộp bừa các field lặp tên.** Việc kết hợp phụ thuộc cú pháp field cụ thể; `Set-Cookie` là ví dụ cần xử lý theo quy tắc riêng.
+1. **Field name immediately precedes `:`**. `Content-Type: text/plain` is valid syntax; `Content-Type : text/plain` with a space before `:` is invalid and the recipient must reject such a request.
+2. **Field names are case-insensitive.** `Content-Type` and `content-type` represent the same name semantically. Conversely, the meaning and processing rules of the **value** are defined per field.
+3. **Every field line is terminated by `CRLF`.** The next line begins another field or the empty line ending the headers.
+4. **Whitespace around values does not alter structure.** HTTP defines `OWS` (optional whitespace) in permitted positions; that does not allow arbitrary whitespace inside the *field name* or before the colon.
+5. **Do not use legacy header line folding (*obs-fold*)** by breaking a line and indenting the next line. This style is obsolete and can cause different network components to parse headers inconsistently.
+6. **Do not blindly combine repeated field names.** Combining depends on the specific field's syntax; `Set-Cookie` is an example requiring separate handling.
 
-### 3.1. Ví dụ đọc field theo vai trò
+### 3.1. Example: Reading Fields by Role
 
 ```http
 POST /orders HTTP/1.1
@@ -156,42 +156,42 @@ Content-Length: 20
 {"sku":"B7","qty":2}
 ```
 
-| Dòng | Thuộc phần nào? | Cách hiểu |
+| Line | Which Part? | How to Understand It |
 | --- | --- | --- |
-| `POST /orders HTTP/1.1` | Start-line | Yêu cầu xử lý dữ liệu tại `/orders` |
-| `Host: api.example.test` | Field line | Xác định host của request HTTP/1.1 |
-| `Accept: application/json` | Field line | Client mong nhận response dạng JSON |
-| `Content-Type: application/json` | Field line | Media type của dữ liệu gửi trong request |
-| `Content-Length: 20` | Field line | Độ dài được khai báo của body là **20 byte** |
-| Dòng trống sau `Content-Length` | Separator | Kết thúc header section |
-| `{"sku":"B7","qty":2}` | Body | 20 byte ASCII dữ liệu JSON của request |
+| `POST /orders HTTP/1.1` | Start-line | Requests processing data at `/orders` |
+| `Host: api.example.test` | Field line | Identifies the host of the HTTP/1.1 request |
+| `Accept: application/json` | Field line | Client prefers to receive a JSON response |
+| `Content-Type: application/json` | Field line | Media type of the data sent in the request |
+| `Content-Length: 20` | Field line | Declared body length is **20 bytes** |
+| Empty line after `Content-Length` | Separator | Terminates the header section |
+| `{"sku":"B7","qty":2}` | Body | 20 ASCII bytes of request JSON data |
 
-Server có thể dựa vào `Accept` để lựa chọn dạng biểu diễn trả về (*content negotiation*). Với response được chọn, `Content-Type` cho biết media type thực tế; hai field này có **vai trò khác nhau**, dù đều xuất hiện dưới dạng `Name: value`.
+The server may use `Accept` to select the returned representation format (*content negotiation*). For the selected response, `Content-Type` states its actual media type; these two fields play **different roles**, even though both appear as `Name: value`.
 
-### 3.2. Field trong request và response không nhất thiết giống nhau
+### 3.2. Request and Response Fields Are Not Necessarily Symmetrical
 
-| Tình huống | Request field | Response field/status |
+| Scenario | Request Field | Response Field / Status |
 | --- | --- | --- |
-| Cache có điều kiện | `If-None-Match: "v3"` | Có thể `304 Not Modified` kèm `ETag: "v3"` |
-| Redirect | Request target cho đích hiện tại | Status `3xx` và thường có `Location` chỉ đích mới |
-| Content negotiation | `Accept`, `Accept-Language` | `Content-Type`, `Content-Language`, có thể `Vary` |
-| Xác thực | `Authorization` | Có thể `401 Unauthorized` kèm `WWW-Authenticate` |
-| Framing HTTP/1.1 | `Content-Length` hoặc `Transfer-Encoding` phù hợp | Quy tắc framing tương ứng, phụ thuộc cả method và status |
+| Conditional caching | `If-None-Match: "v3"` | Possibly `304 Not Modified` with `ETag: "v3"` |
+| Redirect | Request target for current destination | `3xx` status and usually `Location` pointing to new target |
+| Content negotiation | `Accept`, `Accept-Language` | `Content-Type`, `Content-Language`, possibly `Vary` |
+| Authentication | `Authorization` | Possibly `401 Unauthorized` with `WWW-Authenticate` |
+| HTTP/1.1 framing | `Content-Length` or appropriate `Transfer-Encoding` | Corresponding framing rules, depending on both method and status |
 
-Field line chỉ bổ sung ý nghĩa cho message, không tự biến message thành request hay response; loại message được xác định từ **start-line và chiều giao tiếp**.
+Field lines only add meaning to a message; they do not turn a message into a request or a response—the message kind is determined by the **start-line and communication direction**.
 
-## 4. CRLF và dòng trống: chính xác bên nhận nhìn thấy byte nào?
+## 4. CRLF and the Empty Line: Which Exact Bytes Does the Recipient See?
 
-**CRLF** viết tắt của:
+**CRLF** stands for:
 
-- `CR` (*carriage return*) = byte `0x0D`, ký hiệu escape `\r`.
-- `LF` (*line feed*) = byte `0x0A`, ký hiệu escape `\n`.
+- `CR` (*carriage return*) = byte `0x0D`, escape notation `\r`.
+- `LF` (*line feed*) = byte `0x0A`, escape notation `\n`.
 
-Một dòng HTTP/1.1 chuẩn kết thúc bằng **hai byte** `0D 0A` theo đúng thứ tự. Nhiều trình soạn thảo và Markdown hiển thị xuống dòng bằng hình thức trực quan giống nhau bất kể file dùng LF hay CRLF; do đó **không thể dựa vào hình ảnh của code block để xác nhận byte truyền thật**.
+A standard HTTP/1.1 line ends with **two bytes** `0D 0A` in that exact order. Many editors and Markdown renderers display line breaks identically whether a file uses LF or CRLF; hence **visual inspection of a code block cannot confirm the actual transmitted bytes**. To confirm, you must inspect byte-level data or an appropriate trace.
 
-Ví dụ một request không có body, được hiển thị ở hai cách tương đương:
+Example of a bodyless request shown in two equivalent ways:
 
-**Cách đọc dễ nhìn:**
+**Human-readable view:**
 
 ```http
 GET /status HTTP/1.1
@@ -200,7 +200,7 @@ Accept: text/plain
 
 ```
 
-**Cách viết ký hiệu byte:**
+**Byte-notation view:**
 
 ```text
 GET /status HTTP/1.1\r\n
@@ -209,19 +209,19 @@ Accept: text/plain\r\n
 \r\n
 ```
 
-**Lưu ý:** Trong ví dụ thứ hai, ký hiệu `\r\n` biểu diễn hai byte kết thúc dòng; dấu gạch chéo ngược và chữ `r`, `n` chỉ là cách **viết ra cho người đọc**, không phải chuỗi bốn ký tự phải gửi nguyên.
+**Note:** In the second example, `\r\n` represents the two line-ending bytes; the backslashes and `r`/`n` letters are only **written notation for human readers**, not a literal four-character string to transmit.
 
-Sau field cuối `Accept: text/plain`, một `CRLF` kết thúc **field line** và một `CRLF` nữa tạo **dòng trống**. Vì vậy:
+After the last field `Accept: text/plain`, one `CRLF` ends the **field line** and a second `CRLF` creates the **empty line**. Therefore:
 
 ```text
 ...Accept: text/plain\r\n\r\n
 ```
 
-Chuỗi `\r\n\r\n` tại ranh giới này thường được gọi là **header terminator**: nó kết thúc phần header. Nhưng ở vị trí **ngay sau start-line khi không có field nào**, dòng trống kết thúc header chỉ cần một `CRLF` sau `CRLF` đã kết thúc start-line. Nói cách khác, tìm mốc này phải dựa trên **trạng thái parser đang đọc dòng gì**, không chỉ trên việc dò một chuỗi byte ở bất kỳ chỗ nào.
+The sequence `\r\n\r\n` at this boundary is often called the **header terminator**: it closes the header section. However, **immediately after the start-line when there are no fields**, the empty line ending the headers needs only a single `CRLF` following the `CRLF` that ended the start-line. In other words, locating this landmark must rely on **the parser's state (which line it is reading)**, not on scanning for a byte sequence anywhere in the stream.
 
-### 4.1. Dòng trống khác field có giá trị rỗng
+### 4.1. An Empty Line Differs from a Field with an Empty Value
 
-So sánh hai trường hợp:
+Compare the two cases:
 
 ```text
 X-Trace: \r\n
@@ -229,17 +229,17 @@ Host: api.example.test\r\n
 \r\n
 ```
 
-Ở đây `X-Trace: ` là một **field line có giá trị rỗng**; nó vẫn có tên và dấu hai chấm. Chỉ `\r\n` cuối cùng, không đứng sau tên field nào, mới là **dòng trống kết thúc header**. Dù một field rỗng có hợp lệ về **ngữ nghĩa** hay không còn phụ thuộc định nghĩa của field đó.
+Here `X-Trace: ` is a **field line with an empty value**; it still has a field name and a colon. Only the final `\r\n`, preceded by no field name, is the **empty line terminating the header section**. Whether an empty field value is **semantically** valid depends on that field's definition.
 
-### 4.2. Nếu nhận sai dấu kết thúc dòng thì sao?
+### 4.2. What If Incorrect Line Endings Are Received?
 
-Một bên gửi HTTP/1.1 đúng chuẩn phải dùng `CRLF` để kết thúc dòng. Một số bên nhận có thể chấp nhận một `LF` đơn lẻ theo khả năng tương thích được RFC 9112 cho phép; nhưng khả năng chịu lỗi đó **không phải lý do để bên gửi dùng LF thay CRLF**.
+A compliant HTTP/1.1 sender must use `CRLF` to terminate lines. Some recipients may accept a bare `LF` under compatibility leeway allowed by RFC 9112; however, that tolerance is **no reason for senders to use LF instead of CRLF**.
 
-Nếu proxy và server phía sau xử lý `CR`, `LF`, khoảng trắng hoặc header bị gấp dòng theo **các quy tắc khác nhau**, chúng có thể nhận diện ranh giới message khác nhau. Khi xây dựng client, proxy hoặc gateway, phải tuân thủ cú pháp chuẩn và tránh tự nghĩ ra cách “sửa” request sai format.
+If a proxy and backend server handle `CR`, `LF`, whitespace, or folded headers under **different rules**, they can disagree on message boundaries. When building clients, proxies, or gateways, adhere strictly to standard syntax and avoid inventing heuristics to "fix" malformed requests.
 
-## 5. Dòng trống cho biết body bắt đầu, không cho biết body dài bao nhiêu
+## 5. The Empty Line Tells You Where the Body Starts, Not How Long It Is
 
-Đây là nhầm lẫn phổ biến nhất khi đọc thông điệp text:
+This is the most common mistake when reading text messages:
 
 ```http
 POST /notes HTTP/1.1
@@ -250,19 +250,19 @@ Content-Length: 5
 Hello
 ```
 
-Sau dòng trống, bên nhận đọc đúng **5 byte** `Hello` làm message body. Nếu trong luồng có thêm byte kế tiếp, byte đó **không thuộc body này** theo `Content-Length: 5`.
+After the empty line, the recipient reads exactly **5 bytes** `Hello` as the message body. If additional bytes follow on the stream, those bytes **do not belong to this body** under `Content-Length: 5`.
 
-Với dữ liệu nhị phân, JSON hoặc văn bản nhiều dòng, body có thể chứa:
+For binary data, JSON, or multiline text, the body can contain:
 
-- Các byte `CR` và `LF` nằm ngay trong dữ liệu.
-- Các dòng trống, kể cả chuỗi byte `\r\n\r\n`.
-- Dấu hai chấm, ký tự `{`, `}` hoặc chuỗi trông giống field như `Content-Type:`.
+- `CR` and `LF` bytes right inside the payload.
+- Empty lines, including the byte sequence `\r\n\r\n`.
+- Colons, `{`, `}` characters, or field-like strings such as `Content-Type:`.
 
-Không có dấu hiệu nào trong các byte đó biến body trở lại thành header của **cùng thông điệp**. Ranh giới body phải theo quy tắc **message framing**.
+None of those bytes turn the body back into headers of the **same message**. Body boundaries must follow **message framing** rules.
 
-### 5.1. Ví dụ body thật sự có một dòng trống
+### 5.1. Example Where the Body Genuinely Contains an Empty Line
 
-Với body chứa `hello`, một dòng rỗng rồi `world`, cách viết ký hiệu byte của toàn bộ message là:
+For a body containing `hello`, an empty line, and then `world`, the byte notation of the entire message is:
 
 ```text
 POST /notes HTTP/1.1\r\n
@@ -275,19 +275,19 @@ hello\r\n
 world
 ```
 
-Phần body bắt đầu ở `hello` và gồm:
+The body begins at `hello` and consists of:
 
-| Đoạn byte trong body | Số byte |
+| Byte Segment in Body | Byte Count |
 | --- | ---: |
 | `hello` | 5 |
-| `\r\n` sau `hello` | 2 |
-| `\r\n` tạo dòng rỗng | 2 |
+| `\r\n` after `hello` | 2 |
+| `\r\n` creating the empty line | 2 |
 | `world` | 5 |
-| **Tổng** | **14** |
+| **Total** | **14** |
 
-Vì vậy `Content-Length: 14` phù hợp. Một parser tìm “dòng trống kế tiếp để kết thúc body” sẽ đọc thiếu và để lại `world` sai vị trí.
+Thus `Content-Length: 14` is correct. A parser looking for "the next empty line to end the body" will under-read and leave `world` misplaced.
 
-### 5.2. Unicode: đếm byte chứ không đếm chữ
+### 5.2. Unicode: Count Bytes, Not Characters
 
 ```http
 HTTP/1.1 200 OK
@@ -297,33 +297,33 @@ Content-Length: 9
 Xin chào
 ```
 
-Chuỗi `Xin chào` có 8 ký tự hiển thị nhưng có **9 byte UTF-8**: `Xin ch` (6 byte), `à` (2 byte), `o` (1 byte). Không lấy độ dài chuỗi theo số ký tự của ngôn ngữ lập trình để điền `Content-Length` nếu không chắc nó bằng số **byte đã mã hóa**.
+The string `Xin chào` has 8 visible characters but **9 UTF-8 bytes**: `Xin ch` (6 bytes), `à` (2 bytes), `o` (1 byte). Never take a programming language's character-count string length to populate `Content-Length` unless you know it equals the **encoded byte count**.
 
-Trong hai ví dụ, code block chỉ minh họa **các byte body** đã nêu; xuống dòng do cách dựng Markdown sau nội dung cuối cùng **không được tính là byte body**.
+In both examples, the code blocks depict only the stated **body bytes**; any trailing newline rendered by Markdown after the final content **is not counted as a body byte**.
 
-## 6. Sau dòng trống phải xét framing: khi nào thật sự hết message?
+## 6. After the Empty Line, Apply Framing: When Does the Message Truly End?
 
-Một máy chủ có thể xử lý nhiều request liên tiếp trên cùng kết nối HTTP/1.1. Nếu đọc sai điểm kết thúc body của request đầu, nó sẽ hiểu sai byte bắt đầu request tiếp theo. Đây vừa là lỗi chức năng vừa có thể dẫn đến vấn đề bảo mật.
+A server may handle multiple sequential requests over the same HTTP/1.1 connection. If it misreads where the first request's body ends, it will misinterpret the starting bytes of the next request. That is both a functional bug and a potential security issue.
 
-Các quy tắc phổ biến cần nhận diện khi nhìn header:
+Common rules to identify when inspecting headers:
 
-| Điều kiện | Điều xảy ra sau dòng trống |
+| Condition | What Happens After the Empty Line |
 | --- | --- |
-| Request không có `Transfer-Encoding` và không có `Content-Length` | Request body có độ dài **0 byte** |
-| `Content-Length: N` hợp lệ và được dùng để framing | Đọc chính xác **N byte** |
-| `Transfer-Encoding` có final coding là `chunked` | Đọc kích thước và dữ liệu từng chunk, chunk `0`, trailer nếu có, rồi kết thúc |
-| Response thuộc `1xx`, `204`, `304` hoặc response cho `HEAD` | **Không có message body**, dù một số metadata vẫn có thể có |
-| Response `2xx` cho `CONNECT` thành công | Sau header chuyển sang tunnel, không còn đọc HTTP response body thông thường |
-| Response được phép có body nhưng không có cả `Content-Length` và `Transfer-Encoding` | Body **close-delimited**: kết thúc khi kết nối đóng, dễ khó phân biệt với kết nối bị ngắt do lỗi |
+| Request with no `Transfer-Encoding` and no `Content-Length` | Request body has a length of **0 bytes** |
+| Valid `Content-Length: N` used for framing | Read **N bytes** exactly |
+| `Transfer-Encoding` with final coding `chunked` | Read each chunk's size and data, `0` chunk, trailers if any, then finish |
+| `1xx`, `204`, `304` response, or response to `HEAD` | **No message body**, even though certain metadata may still be present |
+| Successful `2xx` response to `CONNECT` | Switches to tunnel after headers; no longer read as an ordinary HTTP response body |
+| Response permitted a body with neither `Content-Length` nor `Transfer-Encoding` | Body is **close-delimited**: ends when connection closes, hard to distinguish from error disconnect |
 
-Bảng trên tóm tắt trường hợp thường gặp, không thay cho **thứ tự ưu tiên các quy tắc framing** và cách xử lý thông điệp không hợp lệ trong RFC 9112. Đặc biệt:
+This table summarizes common cases and does not replace the **precedence order of framing rules** and invalid-message handling in RFC 9112. Specifically:
 
-- **Không gửi `Content-Length` cùng `Transfer-Encoding` trong một HTTP/1.1 message.** Một số thành phần trung gian xử lý hai tín hiệu khác nhau sẽ tạo nguy cơ phân định không nhất quán.
-- Không phải `Content-Length` xuất hiện là response chắc chắn có body. Ví dụ response của request `HEAD` **không có body**; giá trị độ dài nếu được gửi và hợp lệ có thể nói về response `GET` tương ứng.
-- Các response `204 No Content` và `304 Not Modified` **không mang body**. Nếu parser vẫn cố đọc JSON ngay sau dòng trống sẽ sai.
-- Việc nhận đủ byte body là trách nhiệm của tầng HTTP/framing; chỉ sau đó mới giải mã nội dung theo `Content-Encoding` và diễn giải theo `Content-Type`.
+- **Do not send `Content-Length` together with `Transfer-Encoding` in one HTTP/1.1 message.** Intermediaries handling the two signals differently create inconsistent delimitation risks.
+- Do not assume seeing `Content-Length` guarantees the response has a body. For instance, a response to a `HEAD` request **has no body**; the length value, if sent and valid, describes the corresponding `GET` response.
+- `204 No Content` and `304 Not Modified` responses **carry no body**. Attempting to read JSON immediately after the empty line is wrong.
+- Receiving all body bytes is the HTTP/framing layer's job; only afterward do you decode content per `Content-Encoding` and parse per `Content-Type`.
 
-### 6.1. Chunked: dòng trống vẫn chỉ phân cách header và body
+### 6.1. Chunked: The Empty Line Still Only Separates Headers and Body
 
 ```http
 HTTP/1.1 200 OK
@@ -338,11 +338,11 @@ pedia
 
 ```
 
-Sau header, byte body HTTP/1.1 được mã hóa theo transfer coding `chunked`. `4` và `5` là số byte của từng chunk (viết theo hệ thập lục phân); `0` là last-chunk, rồi có thể là trailer và một dòng rỗng cuối. Khi **bỏ framing chunked**, nội dung ứng dụng nhận được là `Wikipedia` (9 byte ASCII). Dòng trống kết thúc header **không đủ** để biết nơi kết thúc chunked message.
+After the headers, the HTTP/1.1 body bytes are encoded using the `chunked` transfer coding. `4` and `5` are the byte counts of each chunk (in hexadecimal); `0` is the last-chunk, followed optionally by trailers and a final empty line. Once **chunked framing is stripped**, the application receives `Wikipedia` (9 ASCII bytes). The empty line ending the header section **is not enough** to know where a chunked message ends.
 
-### 6.2. Tình huống hai response cho cùng một request
+### 6.2. Scenario with Two Responses for One Request
 
-Client gửi request có body và cơ chế `Expect: 100-continue` có thể nhận một response tạm thời rồi response cuối cùng:
+A client sending a request with a body and `Expect: 100-continue` may receive an interim response followed by the final response:
 
 ```http
 HTTP/1.1 100 Continue
@@ -356,50 +356,50 @@ Content-Length: 0
 
 ```
 
-Hai khối là **hai response HTTP riêng biệt**. Với `100 Continue`, dòng trống kết thúc header cũng kết thúc luôn response tạm thời vì `1xx` không có body. Sau đó server có thể tiếp tục gửi final response. Đừng dùng số dòng trống để kết luận có bao nhiêu giao dịch thành công.
+These two blocks are **two separate HTTP responses**. For `100 Continue`, the empty line ending the headers also ends the interim response because `1xx` has no body. Afterward, the server can proceed to send the final response. Do not use the count of empty lines to deduce how many transactions succeeded.
 
-## 7. Quy trình đọc thông điệp và khoanh vùng lỗi
+## 7. Process for Reading Messages and Isolating Errors
 
-Hãy đọc theo **trình tự byte** sau, không bỏ qua bước nào:
+Read in the following **byte order**, without skipping a step:
 
-1. **Chọn đúng phiên bản:** dữ liệu đang xét có thật sự là HTTP/1.1 text hay chỉ là bản hiển thị DevTools của HTTP/2/3? HTTP/2/3 dùng frame và pseudo-header; không tìm các dòng `GET ... HTTP/1.1` trong luồng HTTP/2/3.
-2. **Đọc dòng bắt đầu:** với request lấy method, request target, HTTP version; với response lấy version, status code và reason phrase nếu có.
-3. **Đọc các field line:** lần lượt tới dòng rỗng; kiểm tra tên, dấu `:`, cách kết thúc dòng, `Host`, metadata representation và framing.
-4. **Tiêu thụ đúng dòng trống:** `CRLF` sau field cuối cùng, hoặc `CRLF` ngay sau start-line nếu không có field (đối với những message mà điều này hợp lệ).
-5. **Áp dụng framing:** xác định có body không, nếu có thì chính xác bao nhiêu byte hoặc chunk, xét cả method/status đặc biệt.
-6. **Giải lớp biểu diễn:** sau framing mới xử lý `Content-Encoding` và parse JSON, văn bản hoặc dạng dữ liệu được mô tả trong `Content-Type`.
-7. **Ghép response với request:** xem status, redirect `Location`, cache `ETag`/`If-None-Match` và các field thương lượng nội dung đúng theo ngữ cảnh của giao dịch.
+1. **Confirm the version:** Is the data under inspection truly HTTP/1.1 text or just a DevTools rendering of HTTP/2/3? HTTP/2/3 use frames and pseudo-headers; do not look for `GET ... HTTP/1.1` lines in HTTP/2/3 streams.
+2. **Read the start-line:** for requests, extract method, request target, HTTP version; for responses, extract version, status code, and reason phrase if any.
+3. **Read the field lines:** line by line until the empty line; check names, `:`, line endings, `Host`, representation metadata, and framing.
+4. **Consume the empty line properly:** `CRLF` after the last field, or `CRLF` right after the start-line if there are no fields (for messages where that is valid).
+5. **Apply framing:** determine whether a body exists and, if so, how many exact bytes or chunks, taking special methods/statuses into account.
+6. **Unwrap the representation layer:** only after framing do you handle `Content-Encoding` and parse JSON, text, or formats described in `Content-Type`.
+7. **Match response to request:** inspect status, redirect `Location`, caching `ETag`/`If-None-Match`, and content negotiation fields in the context of the transaction.
 
-| Triệu chứng khi quan sát | Phần cần kiểm tra | Lỗi điển hình |
+| Observed Symptom | Section to Inspect | Typical Bug |
 | --- | --- | --- |
-| API gọi nhầm route | Request line, `Host` | Method, path, query hoặc authority không đúng |
-| Server trả `400` trước xử lý ứng dụng | Start-line, cú pháp field và dòng trống | Field malformed, thiếu/không hợp lệ `Host`, header bị gấp dòng |
-| Client nghĩ không có body | Header terminator và framing | Nhầm dòng trống với kết thúc toàn bộ message |
-| Đọc dở body rồi chờ mãi | `Content-Length` hoặc chunked framing | Khai báo độ dài không khớp byte thật hoặc thiếu chunk cuối |
-| Client đọc nhầm message tiếp theo | Byte count và ranh giới body | Đọc quá `Content-Length`, không giải chunked đúng |
-| Cache không cập nhật | `If-None-Match`, `ETag`, `Cache-Control`, status `304` | Nhầm metadata với body; `304` vốn không có content |
-| Client theo nhầm redirect | Status `3xx` và `Location` | Hiểu `Location` là request line thay vì metadata response |
-| Parse JSON thất bại | `Content-Type`, dữ liệu sau framing | Định dạng thực tế khác metadata, body thiếu hoặc bị cắt |
+| API hits wrong route | Request line, `Host` | Incorrect method, path, query, or authority |
+| Server returns `400` before app logic | Start-line, field syntax, and empty line | Malformed field, missing/invalid `Host`, folded header |
+| Client assumes there is no body | Header terminator and framing | Confusing empty line with end of entire message |
+| Reads part of body then hangs | `Content-Length` or chunked framing | Declared length mismatches actual bytes or missing final chunk |
+| Client misreads next message | Byte count and body boundary | Over-reading past `Content-Length`, improper chunked decoding |
+| Cache fails to update | `If-None-Match`, `ETag`, `Cache-Control`, status `304` | Confusing metadata with body; `304` inherently has no content |
+| Client follows wrong redirect | `3xx` status and `Location` | Treating `Location` as a request line instead of response metadata |
+| JSON parsing fails | `Content-Type`, post-framing data | Actual format differs from metadata, missing or truncated body |
 
-### Quan sát với `curl`
+### Observing with `curl`
 
 ```bash
 curl --http1.1 -v -i https://example.org/
 ```
 
-`--http1.1` yêu cầu giao tiếp bằng HTTP/1.1; `-v` hiển thị thông tin request/response và kết nối; `-i` kèm response header vào đầu ra. Trên một số PowerShell dùng `curl.exe` để gọi đúng chương trình curl. Với HTTPS, text này là **thông tin sau khi công cụ giải mã TLS**, không phải những byte HTTP có thể nhìn thấy trực tiếp trên đường truyền đã mã hóa.
+`--http1.1` requests HTTP/1.1; `-v` displays request/response and connection details; `-i` includes response headers in the output. On some PowerShell setups, use `curl.exe` to invoke the real curl binary. With HTTPS, this text is **information after the tool decrypts TLS**, not HTTP bytes directly visible on an encrypted network wire.
 
-Để xem một bản trace ở cấp công cụ, có thể dùng:
+To view a tool-level trace, you can use:
 
 ```bash
 curl --http1.1 --trace-ascii - https://example.org/
 ```
 
-Trace có thể chứa cookie, token hoặc thông tin riêng tư; chỉ chia sẻ sau khi đã lược bỏ dữ liệu nhạy cảm. Khi đối chiếu chuỗi `\r\n`, hãy nhớ trace/DevTools thường **diễn giải** thông điệp; cần phân biệt trình bày văn bản với byte thực trên wire.
+Traces may contain cookies, tokens, or private data; share them only after redacting sensitive values. When checking `\r\n` sequences, remember that traces/DevTools often **render** messages; distinguish text presentation from actual wire bytes.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** Trong ví dụ dưới đây, dòng nào kết thúc header section?
+**Question 1.** In the example below, which line terminates the header section?
 
 ```text
 GET /a HTTP/1.1\r\n
@@ -408,38 +408,38 @@ Accept: text/plain\r\n
 \r\n
 ```
 
-**Đáp án:** `\r\n` cuối cùng, tức **dòng rỗng sau field `Accept`**, kết thúc header. `CRLF` ở các dòng trước chỉ kết thúc từng dòng đó.
+**Answer:** The final `\r\n`—that is, the **empty line after the `Accept` field**—terminates the headers. The `CRLF` on preceding lines only terminates each respective line.
 
-**Câu 2.** `HTTP/1.1 404 Not Found` là một field hay start-line?
+**Question 2.** Is `HTTP/1.1 404 Not Found` a field or a start-line?
 
-**Đáp án:** Là **status line**, dạng start-line của HTTP response. `404` là status code; reason phrase `Not Found` không phải field.
+**Answer:** It is a **status line**, the response form of a start-line. `404` is the status code; the reason phrase `Not Found` is not a field.
 
-**Câu 3.** Hai dòng `X-Flag: ` và dòng rỗng có giống nhau không?
+**Question 3.** Are `X-Flag: ` and an empty line the same thing?
 
-**Đáp án:** Không. `X-Flag: ` có tên và dấu `:` nên vẫn là field line (giá trị rỗng). Dòng rỗng chỉ gồm `CRLF`, dùng để kết thúc header section.
+**Answer:** No. `X-Flag: ` has a field name and `:`, so it is still a field line (with an empty value). An empty line consists solely of `CRLF` and terminates the header section.
 
-**Câu 4.** Body có chuỗi `\r\n\r\n` ở giữa. Có thể coi đó là dấu kết thúc message không?
+**Question 4.** A body contains `\r\n\r\n` in the middle. Can that be treated as the end of the message?
 
-**Đáp án:** Không. Đó có thể là **byte dữ liệu của body**. Phải dùng framing (độ dài byte, chunked hoặc quy tắc thích hợp) để biết khi nào body kết thúc.
+**Answer:** No. Those can simply be **body data bytes**. Framing (byte length, chunked, or applicable rules) must be used to know when the body ends.
 
-**Câu 5.** Một POST khai báo `Content-Length: 14`, body là `hello\r\n\r\nworld` (viết ký hiệu CRLF). Có đúng độ dài không?
+**Question 5.** A `POST` declares `Content-Length: 14` with body `hello\r\n\r\nworld` (using CRLF notation). Is the length accurate?
 
-**Đáp án:** Có: `hello` (5) + hai cặp `CRLF` (4) + `world` (5) = **14 byte**.
+**Answer:** Yes: `hello` (5) + two `CRLF` pairs (4) + `world` (5) = **14 bytes**.
 
-**Câu 6.** Response của `HEAD /file` có `Content-Length: 4096`. Sau dòng trống có cần đọc 4.096 byte content không?
+**Question 6.** The response to `HEAD /file` has `Content-Length: 4096`. Should 4,096 bytes of content be read after the empty line?
 
-**Đáp án:** Không. Response cho `HEAD` **không có body**, dù `Content-Length` hợp lệ có thể mô tả kích thước của response `GET` tương ứng.
+**Answer:** No. A response to `HEAD` **has no body**, even though a valid `Content-Length` can describe the size of the corresponding `GET` response.
 
-**Câu 7.** Trong HTTP/2, request có dòng đầu `GET /x HTTP/1.1` kết thúc `CRLF` không?
+**Question 7.** In HTTP/2, does a request have a `GET /x HTTP/1.1` start-line terminated by `CRLF`?
 
-**Đáp án:** Không. HTTP/2 mã hóa thông tin method/target bằng pseudo-header như `:method` và `:path` trong HEADERS frame. Dạng dòng văn bản là cú pháp của HTTP/1.1.
+**Answer:** No. HTTP/2 encodes method and target via pseudo-headers like `:method` and `:path` in a HEADERS frame. The text-line format is HTTP/1.1 syntax.
 
-## Ghi nhớ
+## Key Takeaways
 
-Khi đọc HTTP/1.1, hãy xác định **một start-line**, sau đó **các field line kết thúc bằng CRLF**, rồi **một dòng trống** để kết thúc header section. Sau dòng trống có thể có body dưới dạng byte; việc có body và đọc tới đâu phụ thuộc **framing và ngữ nghĩa method/status**. Nếu nhầm dòng trống phân cách header với điểm kết thúc toàn bộ message, việc phân tích cache, redirect, content negotiation hoặc lỗi truyền tải đều có thể sai.
+When reading HTTP/1.1, identify **one start-line**, then **field lines terminated by CRLF**, then **an empty line** terminating the header section. After the empty line, a byte body may follow; whether a body exists and how far to read depends on **framing and method/status semantics**. Confusing the empty line separating headers with the end of the entire message leads to errors when analyzing caching, redirects, content negotiation, or transport failures.
 
-### Tài liệu chuẩn
+### Standards References
 
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): cú pháp request/status line, field line, CRLF, message body và framing.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method, status, HTTP fields, content, cache và redirect.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): cách chuyển cùng ngữ nghĩa HTTP sang frame/stream thay vì dòng văn bản HTTP/1.1.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request/status line syntax, field lines, CRLF, message body, and framing.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, statuses, HTTP fields, content, caching, and redirects.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): how the same HTTP semantics map to frames and streams instead of HTTP/1.1 text lines.

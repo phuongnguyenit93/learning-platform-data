@@ -1,56 +1,56 @@
-# Khởi tạo EntityManagerFactory trong Java SE
+# Initializing EntityManagerFactory in Java SE
 
-Khi xây dựng ứng dụng Java chạy độc lập bằng phương thức `main()`, ta có thể sử dụng **Jakarta Persistence (JPA)** mà không cần application server hay Spring. Điểm khởi đầu quan trọng nhất là khai báo **persistence unit** và dùng `Persistence.createEntityManagerFactory(...)` để tạo **`EntityManagerFactory`**. Từ factory này, ứng dụng tạo các `EntityManager` để đọc, ghi và quản lý entity trong từng đơn vị công việc.
+When building a standalone Java application using a `main()` method, you can use **Jakarta Persistence (JPA)** without an application server or Spring. The most important starting point is declaring a **persistence unit** and using `Persistence.createEntityManagerFactory(...)` to create an **`EntityManagerFactory`**. From this factory, the application creates `EntityManager` instances to read, write, and manage entities in each unit of work.
 
-Bài học tập trung vào **cách khởi tạo `EntityManagerFactory` trong môi trường Java SE**: chuẩn bị thư viện, mô tả persistence unit, bootstrap, chạy một giao dịch thực tế, quản lý vòng đời tài nguyên và xử lý các lỗi cấu hình thường gặp.
+This lesson focuses on **how to initialize `EntityManagerFactory` in a Java SE environment**: preparing libraries, describing the persistence unit, bootstrapping, running a real transaction, managing resource lifecycles, and handling common configuration errors.
 
-## 1. Các khái niệm phải phân biệt
+## 1. Concepts to Distinguish
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Persistence unit (PU)** | Một cấu hình JPA có tên, xác định provider, các entity được quản lý, nguồn dữ liệu, loại transaction và thuộc tính hoạt động. |
-| **`persistence.xml`** | Tệp cấu hình chuẩn để khai báo một hoặc nhiều persistence unit. |
-| **Persistence provider** | Phần mềm triển khai đặc tả JPA, ví dụ Hibernate ORM hoặc EclipseLink. |
-| **`Persistence`** | Lớp bootstrap chuẩn trong `jakarta.persistence`, cung cấp `createEntityManagerFactory(...)`. |
-| **`EntityManagerFactory` (EMF)** | Đối tượng cấp ứng dụng, giữ cấu hình và cung cấp các `EntityManager`; khởi tạo tương đối tốn chi phí, được thiết kế để dùng chung giữa các luồng. |
-| **`EntityManager` (EM)** | Đối tượng thao tác với persistence context: `persist`, `find`, `merge`, `remove`, truy vấn…; **không an toàn khi chia sẻ giữa các luồng**. |
-| **`EntityTransaction`** | Giao diện điều khiển transaction trực tiếp khi dùng persistence unit kiểu `RESOURCE_LOCAL`. |
+| **Persistence unit (PU)** | A named JPA configuration defining the provider, managed entities, data source, transaction type, and operational properties. |
+| **`persistence.xml`** | The standard configuration file to declare one or more persistence units. |
+| **Persistence provider** | Software implementing the JPA specification, such as Hibernate ORM or EclipseLink. |
+| **`Persistence`** | Standard bootstrap class in `jakarta.persistence`, providing `createEntityManagerFactory(...)`. |
+| **`EntityManagerFactory` (EMF)** | Application-level object holding configuration and supplying `EntityManager` instances; relatively expensive to initialize, designed to be shared across threads. |
+| **`EntityManager` (EM)** | Object interacting with the persistence context: `persist`, `find`, `merge`, `remove`, queries...; **not safe to share across threads**. |
+| **`EntityTransaction`** | Interface for controlling transactions directly when using a `RESOURCE_LOCAL` persistence unit. |
 
-Trong Java SE, không có container tự động tiêm `@PersistenceContext` hay quản lý thời điểm đóng `EntityManager`. Ứng dụng cần chủ động tạo, dùng và đóng các đối tượng tương ứng.
+In Java SE, there is no container automatically injecting `@PersistenceContext` or managing when `EntityManager` closes. The application must actively create, use, and close the corresponding objects.
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java SE / main()"] --> B["Đọc META-INF/persistence.xml"]
+    A["Java SE application / main()"] --> B["Read META-INF/persistence.xml"]
     B --> C["Persistence.createEntityManagerFactory('booksPU')"]
-    C --> D["Provider khởi tạo EntityManagerFactory"]
+    C --> D["Provider initializes EntityManagerFactory"]
     D --> E["emf.createEntityManager()"]
     E --> F["em.getTransaction().begin()"]
     F --> G["persist / find / JPQL"]
-    G --> H{"Thành công?"}
-    H -->|Có| I["commit()"]
-    H -->|Lỗi| J["rollback()"]
+    G --> H{"Succeeded?"}
+    H -->|Yes| I["commit()"]
+    H -->|Error| J["rollback()"]
     I --> K["em.close()"]
     J --> K
-    D --> L["emf.close() khi kết thúc ứng dụng"]
+    D --> L["emf.close() when application ends"]
 ```
 
-**Phân biệt quan trọng:** `EntityManagerFactory` và `EntityManager` không phải cùng một đối tượng. Thông thường, tạo **một EMF cho mỗi persistence unit** khi ứng dụng khởi động, nhưng tạo và đóng **nhiều EM** theo từng công việc hoặc transaction.
+**Important distinction:** `EntityManagerFactory` and `EntityManager` are not the same object. Typically, create **one EMF per persistence unit** at application startup, while creating and closing **many EMs** per task or transaction.
 
-## 2. Chuẩn bị một ví dụ Java SE hoàn chỉnh
+## 2. Preparing a Complete Java SE Example
 
-Ta xây dựng ứng dụng quản lý sách nhỏ dùng:
+We will build a small book management application using:
 
-- Java 17 trở lên;
+- Java 17 or higher;
 - Jakarta Persistence API 3.1;
-- Hibernate ORM 6.x làm JPA provider;
-- H2 để minh họa một cơ sở dữ liệu quan hệ chạy trong bộ nhớ;
-- Maven để quản lý dependency và chạy chương trình.
+- Hibernate ORM 6.x as the JPA provider;
+- H2 to illustrate an in-memory relational database;
+- Maven to manage dependencies and run the program.
 
-Các phiên bản Maven bên dưới là **ví dụ nhất quán của cùng thế hệ API**, không có ý khẳng định chúng là những bản mới nhất. Khi dùng trong dự án thực tế, chọn phiên bản provider tương thích với Jakarta Persistence API và Java đang sử dụng.
+The Maven versions below are a **consistent example of the same API generation**, not a claim that they are the latest versions. In a real project, choose provider versions compatible with your Jakarta Persistence API and Java version.
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 jpa-java-se-demo/
@@ -66,7 +66,7 @@ jpa-java-se-demo/
                 └── persistence.xml
 ```
 
-### 2.1. Khai báo dependency trong `pom.xml`
+### 2.1. Declaring Dependencies in `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -125,13 +125,13 @@ jpa-java-se-demo/
 </project>
 ```
 
-**Vì sao cần cả API và provider?** `jakarta.persistence-api` chứa interface, annotation và lớp bootstrap theo đặc tả; bản thân API không cung cấp engine ORM hoàn chỉnh. Hibernate là một **implementation** của API đó. H2 đóng vai trò driver JDBC và cơ sở dữ liệu cho ví dụ.
+**Why are both the API and the provider needed?** `jakarta.persistence-api` contains interfaces, annotations, and bootstrap classes per the specification; the API itself does not provide a complete ORM engine. Hibernate is an **implementation** of that API. H2 acts as the JDBC driver and database for the example.
 
-Tùy cách đóng gói và dependency transitively của provider, có thể không cần khai báo API riêng; ở đây ta khai báo tường minh để nhìn rõ ba vai trò.
+Depending on packaging and the provider's transitive dependencies, declaring the API separately may not be necessary; here we declare it explicitly to see all three roles clearly.
 
-### 2.2. Khai báo persistence unit bằng `persistence.xml`
+### 2.2. Declaring the Persistence Unit with `persistence.xml`
 
-Tạo tệp **`src/main/resources/META-INF/persistence.xml`**:
+Create **`src/main/resources/META-INF/persistence.xml`**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -165,26 +165,26 @@ Tạo tệp **`src/main/resources/META-INF/persistence.xml`**:
 </persistence>
 ```
 
-Phân tích những thành phần chính:
+Analyzing the key elements:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `META-INF/persistence.xml` | Vị trí chuẩn để JPA tìm tệp khi nó có trên **runtime classpath**. |
-| `name="booksPU"` | Định danh persistence unit; phải khớp chính xác với chuỗi truyền vào `createEntityManagerFactory("booksPU")`. |
-| `transaction-type="RESOURCE_LOCAL"` | Ứng dụng tự điều khiển transaction thông qua `EntityTransaction`, phù hợp với ví dụ Java SE chạy độc lập. |
-| `<provider>` | Chọn Hibernate làm provider; khi chỉ có một provider được cấu hình đúng, có thể để cơ chế khám phá provider thực hiện lựa chọn. |
-| `<class>demo.Book</class>` | Chỉ định lớp entity được quản lý. |
-| `<exclude-unlisted-classes>true</exclude-unlisted-classes>` | Không dựa vào cơ chế tự khám phá các entity chưa liệt kê, giúp ví dụ Java SE có hành vi rõ ràng. |
-| `jakarta.persistence.jdbc.*` | Thuộc tính JDBC chuẩn dùng cho kết nối DB. |
-| `schema-generation.database.action` | Yêu cầu sinh schema; giá trị `drop-and-create` chỉ thích hợp với môi trường minh họa/test vì **có thể xóa dữ liệu hiện có**. |
+| `META-INF/persistence.xml` | Standard location for JPA to locate the file when it is on the **runtime classpath**. |
+| `name="booksPU"` | Persistence unit identifier; must match the string passed to `createEntityManagerFactory("booksPU")` exactly. |
+| `transaction-type="RESOURCE_LOCAL"` | Application controls transactions itself via `EntityTransaction`, suitable for standalone Java SE examples. |
+| `<provider>` | Selects Hibernate as the provider; when only one properly configured provider exists, provider discovery can select it automatically. |
+| `<class>demo.Book</class>` | Specifies the managed entity class. |
+| `<exclude-unlisted-classes>true</exclude-unlisted-classes>` | Does not rely on auto-discovery of unlisted entities, giving the Java SE example predictable behavior. |
+| `jakarta.persistence.jdbc.*` | Standard JDBC properties used for DB connection. |
+| `schema-generation.database.action` | Requests schema generation; `drop-and-create` is only suitable for demo/test environments because it **can erase existing data**. |
 
-Maven thông thường tự đưa `src/main/resources` vào runtime classpath. Sau khi build, tài nguyên tương ứng thường nằm ở `target/classes/META-INF/persistence.xml`. Nếu đặt XML bên cạnh `Main.java` hoặc nhầm tên `META-INF`, JPA có thể không tìm thấy persistence unit.
+Maven normally places `src/main/resources` onto the runtime classpath automatically. After building, the corresponding resource typically resides at `target/classes/META-INF/persistence.xml`. If the XML is placed next to `Main.java` or `META-INF` is misspelled, JPA may fail to find the persistence unit.
 
-Địa chỉ `jdbc:h2:mem:booksdb;DB_CLOSE_DELAY=-1` tạo database H2 trong bộ nhớ của tiến trình. `DB_CLOSE_DELAY=-1` giữ database tồn tại sau khi kết nối cuối đóng, cho đến khi JVM kết thúc. Với cơ sở dữ liệu thật, thay phần JDBC bằng thông tin kết nối phù hợp và **không dùng** `drop-and-create` cho dữ liệu sản xuất.
+The URL `jdbc:h2:mem:booksdb;DB_CLOSE_DELAY=-1` creates an in-memory H2 database in the process. `DB_CLOSE_DELAY=-1` keeps the database alive after the last connection closes until the JVM exits. For a real database, replace the JDBC settings with actual connection details and **do not use** `drop-and-create` on production data.
 
-### 2.3. Định nghĩa entity `Book`
+### 2.3. Defining the `Book` Entity
 
-Tạo `src/main/java/demo/Book.java`:
+Create `src/main/java/demo/Book.java`:
 
 ```java
 package demo;
@@ -209,7 +209,7 @@ public class Book {
     private String title;
 
     protected Book() {
-        // Constructor không tham số theo yêu cầu JPA.
+        // No-arg constructor required by JPA.
     }
 
     public Book(String title) {
@@ -226,13 +226,13 @@ public class Book {
 }
 ```
 
-`@Entity` đánh dấu `Book` là đối tượng do JPA quản lý; `@Id` xác định khóa chính; `@GeneratedValue` yêu cầu provider tạo giá trị định danh theo chiến lược đã chọn; `@Column` bổ sung ràng buộc ánh xạ. Tên đầy đủ của lớp là `demo.Book` nên phải trùng với phần tử `<class>` trong XML.
+`@Entity` marks `Book` as a JPA-managed object; `@Id` identifies the primary key; `@GeneratedValue` instructs the provider to generate identifier values using the chosen strategy; `@Column` adds mapping constraints. The fully qualified class name is `demo.Book` and must match the `<class>` element in XML.
 
-Không thể thay `@Entity` bằng một Java class bất kỳ rồi kỳ vọng JPA tự map. Các entity phải tuân thủ yêu cầu của đặc tả/provider về kiểu lớp, constructor và định danh.
+You cannot substitute an arbitrary Java class without `@Entity` and expect JPA to map it automatically. Entities must satisfy the specification/provider requirements regarding class type, constructor, and identifier.
 
-## 3. Khởi tạo EntityManagerFactory trong phương thức `main()`
+## 3. Initializing EntityManagerFactory in `main()`
 
-Tạo `src/main/java/demo/Main.java`:
+Create `src/main/java/demo/Main.java`:
 
 ```java
 package demo;
@@ -270,7 +270,7 @@ public class Main {
                 em.persist(book);
 
                 tx.commit();
-                System.out.println("Đã lưu sách ID = " + book.getId());
+                System.out.println("Saved book ID = " + book.getId());
             } catch (RuntimeException ex) {
                 if (tx.isActive()) {
                     tx.rollback();
@@ -301,43 +301,43 @@ public class Main {
 }
 ```
 
-Chạy tại thư mục dự án:
+Run from the project directory:
 
 ```bash
 mvn compile exec:java
 ```
 
-Khi có đủ dependency và cấu hình đúng, Hibernate khởi tạo persistence unit, H2 có bảng `books`, một bản ghi được lưu và truy vấn trả về sách vừa tạo. Chương trình in thông tin tương tự:
+With the right dependencies and configuration, Hibernate initializes the persistence unit, H2 gets the `books` table, a record is saved, and the query returns the newly created book. The program prints output similar to:
 
 ```text
-Đã lưu sách ID = 1
+Saved book ID = 1
 1 - Effective Java
 ```
 
-Các dòng log bổ sung và giá trị ID cụ thể phụ thuộc provider, cơ sở dữ liệu và dữ liệu trước đó. Đây là kết quả **minh họa**; việc khởi tạo EMF có thể phát SQL sinh schema trước khi chạy lệnh `persist`.
+Additional log lines and exact ID values depend on the provider, database, and prior data. This is **illustrative** output; initializing the EMF may emit schema-generation SQL before `persist` runs.
 
-### Điều gì xảy ra ở lệnh bootstrap?
+### What Happens at the Bootstrap Call?
 
 ```java
 EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("booksPU");
 ```
 
-Về mặt ý tưởng, bước này:
+Conceptually, this step:
 
-1. Tìm thông tin persistence unit trên classpath, đặc biệt `META-INF/persistence.xml`.
-2. Xác định persistence unit tên `booksPU`.
-3. Tìm provider có thể xử lý unit đó (trong ví dụ là Hibernate).
-4. Khởi tạo metadata ánh xạ, cấu hình truy cập JDBC và những dịch vụ provider cần dùng.
-5. Trả về một `EntityManagerFactory` đã sẵn sàng tạo các `EntityManager`.
+1. Searches the classpath for persistence unit information, specifically `META-INF/persistence.xml`.
+2. Locates the persistence unit named `booksPU`.
+3. Finds a provider capable of handling that unit (Hibernate in the example).
+4. Initializes mapping metadata, JDBC access configuration, and services needed by the provider.
+5. Returns an `EntityManagerFactory` ready to create `EntityManager` instances.
 
-Cách thức quét classpath, xây dựng metadata, mở connection hoặc tạo schema chi tiết phụ thuộc provider và cấu hình; không nên cho rằng `createEntityManagerFactory` chỉ khởi tạo một object Java rẻ tiền.
+Exact classpath scanning, metadata construction, connection opening, or schema creation details depend on the provider and configuration; do not assume `createEntityManagerFactory` merely allocates a cheap Java object.
 
-**Bootstrap EMF thường là công việc cấp ứng dụng**, không nên lặp lại mỗi lần thực thi query, mỗi lần tạo request hoặc mỗi lần xử lý một bản ghi.
+**Bootstrapping EMF is usually an application-level task** and should not be repeated for every query, request, or record processed.
 
-## 4. Transaction RESOURCE_LOCAL hoạt động như thế nào?
+## 4. How Do `RESOURCE_LOCAL` Transactions Work?
 
-Với `transaction-type="RESOURCE_LOCAL"`, ứng dụng chủ động gọi:
+With `transaction-type="RESOURCE_LOCAL"`, the application explicitly calls:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -354,31 +354,31 @@ try {
 }
 ```
 
-Các mốc cần hiểu:
+Milestones to understand:
 
-- **`begin()`:** bắt đầu transaction phục vụ thay đổi dữ liệu.
-- **`persist()`:** đưa entity mới vào persistence context. SQL `INSERT` có thể phát ngay hoặc được trì hoãn, tùy chiến lược sinh ID, provider và thời điểm flush.
-- **`flush()`:** đồng bộ những thay đổi JPA đang chờ thành câu lệnh SQL; **chưa phải commit**.
-- **`commit()`:** kết thúc transaction thành công; provider thường flush các thay đổi còn chờ trước commit.
-- **`rollback()`:** hủy thay đổi của transaction khi xảy ra lỗi. Không tiếp tục dùng trạng thái entity cũ như thể transaction đã thành công.
+- **`begin()`:** starts a transaction for data changes.
+- **`persist()`:** places a new entity into the persistence context. SQL `INSERT` may be emitted immediately or deferred depending on ID generation strategy, provider, and flush timing.
+- **`flush()`:** synchronizes pending JPA changes into SQL statements; **not yet committed**.
+- **`commit()`:** finishes the transaction successfully; the provider usually flushes pending changes before committing.
+- **`rollback()`:** discards the transaction's changes on error. Do not keep using old entity state as if the transaction succeeded.
 
-`RESOURCE_LOCAL` phù hợp với Java SE khi không có môi trường JTA. Ngược lại, persistence unit `JTA` được điều khiển bởi một transaction manager; không thể chỉ thay `RESOURCE_LOCAL` thành `JTA` trong ví dụ rồi tiếp tục dùng `em.getTransaction()` như cũ. Cần chọn chiến lược transaction theo môi trường thực tế.
+`RESOURCE_LOCAL` fits Java SE when no JTA environment exists. Conversely, a `JTA` persistence unit is driven by a transaction manager; you cannot simply change `RESOURCE_LOCAL` to `JTA` in the example and continue calling `em.getTransaction()` as before. Choose the transaction strategy to match the actual runtime environment.
 
-### Tại sao nên đóng EntityManager trong `finally`?
+### Why Close `EntityManager` in `finally`?
 
-`EntityManager` nắm giữ persistence context và có thể sử dụng tài nguyên của provider/cơ sở dữ liệu. Đóng nó khi công việc kết thúc sẽ giải phóng tài nguyên thích hợp và kết thúc vòng đời của context. Nếu code ném ngoại lệ, khối `finally` vẫn thực hiện `close()`.
+`EntityManager` holds a persistence context and may use provider/database resources. Closing it when work finishes releases the appropriate resources and ends the context's lifecycle. If code throws an exception, the `finally` block still executes `close()`.
 
-`EntityManager` **không thread-safe**: không dùng cùng một `em` từ nhiều thread. Thay vào đó, tạo một `EntityManager` riêng cho mỗi đơn vị công việc cần độc lập.
+`EntityManager` is **not thread-safe**: do not use the same `em` from multiple threads. Instead, create a separate `EntityManager` for each independent unit of work.
 
-### Tại sao cần đóng cả EntityManagerFactory?
+### Why Close `EntityManagerFactory` as Well?
 
-EMF giữ cấu hình và nhiều tài nguyên cấp ứng dụng; `emf.close()` trả những tài nguyên đó về provider. Sau khi đóng EMF, không gọi `createEntityManager()` trên nó nữa. Với ứng dụng chạy lâu, có thể quản lý EMF bằng một lớp ứng dụng hoặc gắn việc đóng vào vòng đời khi shutdown.
+EMF holds configuration and application-level resources; `emf.close()` returns those resources to the provider. After closing EMF, do not call `createEntityManager()` on it again. For long-running applications, manage EMF in an application-level component or tie closing to the shutdown lifecycle.
 
-Trong ví dụ `main()`, `try/finally` bảo đảm factory được đóng ngay cả khi ghi hoặc đọc thất bại. Trong chương trình server Java SE tự phát triển, đừng tạo một EMF rồi đóng sau mỗi request: hãy dùng một factory xuyên suốt vòng đời server và đóng khi server dừng.
+In the `main()` example, `try/finally` ensures the factory is closed even if writes or reads fail. In a custom Java SE server program, do not create and close an EMF on every request: keep one factory for the server's lifetime and close it when the server stops.
 
-## 5. Khởi tạo có cấu hình ghi đè bằng Java
+## 5. Initializing with Overridden Configuration in Java
 
-Ngoài XML, JPA cung cấp overload nhận một `Map` các thuộc tính:
+Beyond XML, JPA provides an overload accepting a `Map` of properties:
 
 ```java
 Map<String, Object> overrides = new HashMap<>();
@@ -401,13 +401,13 @@ EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("booksPU", overrides);
 
 try {
-    // Tạo EntityManager và thực hiện công việc.
+    // Create EntityManager and perform work.
 } finally {
     emf.close();
 }
 ```
 
-Imports tương ứng:
+Corresponding imports:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -416,40 +416,40 @@ import java.util.HashMap;
 import java.util.Map;
 ```
 
-Các thuộc tính được truyền vào cho phép điều chỉnh cấu hình bootstrap theo môi trường triển khai mà không cần sao chép XML cho mỗi môi trường. Tuy nhiên, **vẫn cần provider và định nghĩa persistence unit có thể được tìm thấy** để dùng cơ chế bootstrap tiêu chuẩn này; `Map` không có nghĩa là tự tạo được một persistence unit hoàn toàn chưa được khai báo trong mọi provider.
+Passing properties allows tuning bootstrap configuration per deployment environment without duplicating XML for every environment. However, **a discoverable provider and persistence unit definition are still required** to use this standard bootstrap mechanism; a `Map` does not mean creating an entirely undeclared persistence unit works across all providers.
 
-Đối với production, lưu thông tin nhạy cảm trong secret manager hoặc cơ chế cấu hình bảo mật phù hợp. Tránh hard-code password trong mã nguồn, XML đưa lên git hoặc log khi startup. Cơ chế truyền giá trị từ environment ở trên chỉ minh họa một cách đọc cấu hình.
+For production, store sensitive credentials in a secret manager or an appropriate secure configuration mechanism. Avoid hard-coding passwords in source code, XML checked into git, or startup logs. Passing values from environment variables above merely illustrates one way of reading configuration.
 
-### Chọn giữa XML và thuộc tính Java
+### Choosing Between XML and Java Properties
 
-| Cách cấu hình | Phù hợp khi | Cần chú ý |
+| Configuration Approach | Suitable When | What to Watch Out For |
 |---|---|---|
-| `persistence.xml` | Cấu hình tên PU, provider, entity, transaction thống nhất cho module | Đúng vị trí classpath, namespace và version |
-| `createEntityManagerFactory(name, properties)` | URL/user/password hoặc một số tùy chọn thay đổi theo môi trường | Chỉ cung cấp property override cho PU mà provider nhận diện |
-| API bootstrap đặc thù Hibernate/EclipseLink | Cần xây dựng metadata hoặc provider configuration hoàn toàn bằng Java | Kém portable giữa provider, API không còn thuần chuẩn JPA |
+| `persistence.xml` | Configuring PU name, provider, entities, and transactions consistently for a module | Correct classpath location, namespace, and version |
+| `createEntityManagerFactory(name, properties)` | URL/user/password or certain options vary per environment | Only overrides properties for a PU recognized by the provider |
+| Hibernate/EclipseLink-specific bootstrap APIs | Need to construct metadata or provider configuration purely in Java | Less portable across providers; API is no longer pure JPA |
 
-Khi bài toán là **khởi tạo `EntityManagerFactory` theo chuẩn JPA trong Java SE**, cách căn bản vẫn là `persistence.xml` và `Persistence.createEntityManagerFactory("tênPU")`.
+When the goal is **initializing `EntityManagerFactory` using standard JPA in Java SE**, the fundamental approach remains `persistence.xml` and `Persistence.createEntityManagerFactory("unitName")`.
 
-## 6. Quản lý nhiều persistence unit
+## 6. Managing Multiple Persistence Units
 
-Một ứng dụng có thể khai báo nhiều persistence unit, ví dụ khi hai phần của ứng dụng có nguồn dữ liệu hoặc mô hình entity tách biệt:
+An application can declare multiple persistence units, for example when two parts of the application have separate data sources or entity models:
 
 ```xml
 <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
              version="3.1">
     <persistence-unit name="mainPU" transaction-type="RESOURCE_LOCAL">
-        <!-- Provider, các class và cấu hình DB chính -->
+        <!-- Provider, classes, and primary DB config -->
     </persistence-unit>
 
     <persistence-unit name="auditPU" transaction-type="RESOURCE_LOCAL">
-        <!-- Provider, các class và cấu hình DB audit -->
+        <!-- Provider, classes, and audit DB config -->
     </persistence-unit>
 </persistence>
 ```
 
-Đoạn XML trên minh họa cấu trúc chứ chưa có đủ cấu hình để kết nối và vận hành.
+The XML snippet above illustrates structure and does not yet include enough configuration to connect and run.
 
-Trong Java:
+In Java:
 
 ```java
 EntityManagerFactory mainEmf =
@@ -458,93 +458,93 @@ EntityManagerFactory auditEmf =
         Persistence.createEntityManagerFactory("auditPU");
 
 try {
-    // Mỗi factory tạo EntityManager thuộc persistence unit riêng.
+    // Each factory creates EntityManagers belonging to its own persistence unit.
 } finally {
     auditEmf.close();
     mainEmf.close();
 }
 ```
 
-Một `EntityManager` không tự quản lý entity tùy ý của persistence unit khác. Nếu hai unit dùng hai database/transaction manager khác nhau, hai transaction `RESOURCE_LOCAL` thông thường **không tạo thành một giao dịch nguyên tử chung**; cần thiết kế phối hợp riêng nếu nghiệp vụ yêu cầu nhất quán xuyên nguồn dữ liệu.
+An `EntityManager` does not arbitrarily manage entities belonging to another persistence unit. If two units use different databases/transaction managers, two ordinary `RESOURCE_LOCAL` transactions **do not form a single atomic transaction**; dedicated coordination must be designed if business requirements demand cross-datasource consistency.
 
-Không tạo thêm persistence unit chỉ vì có nhiều bảng. Thông thường, một PU có thể quản lý nhiều entity/bảng chung nguồn dữ liệu.
+Do not create extra persistence units just because there are many tables. Usually, a single PU can manage many entities/tables sharing a data source.
 
-## 7. Những lỗi thường gặp khi tạo EntityManagerFactory
+## 7. Common Errors When Creating EntityManagerFactory
 
 ### 7.1. `No Persistence provider for EntityManager named ...`
 
-Ví dụ:
+Example:
 
 ```text
 jakarta.persistence.PersistenceException:
 No Persistence provider for EntityManager named booksPU
 ```
 
-Những nguyên nhân cần kiểm tra:
+Causes to check:
 
-1. Tệp không nằm đúng `META-INF/persistence.xml` trên **runtime classpath**.
-2. Tên `booksPU` trong XML không khớp chuỗi truyền vào phương thức bootstrap.
-3. Dependency provider chưa có khi chạy, hoặc service provider metadata không được đóng gói đúng.
-4. XML sai namespace, version hoặc cấu trúc đối với phiên bản JPA/provider.
-5. Ứng dụng dùng `jakarta.persistence.*` nhưng kéo provider hoặc tệp cấu hình thuộc hệ `javax.persistence.*` cũ.
+1. The file is not located at `META-INF/persistence.xml` on the **runtime classpath**.
+2. The `booksPU` name in XML does not match the string passed to the bootstrap method.
+3. The provider dependency is missing at runtime, or service provider metadata was not packaged properly.
+4. XML has the wrong namespace, version, or structure for the JPA/provider version.
+5. The application uses `jakarta.persistence.*` but pulls in a provider or config file from the old `javax.persistence.*` line.
 
-Đầu tiên, xác nhận build thực sự chứa `META-INF/persistence.xml` và runtime classpath chứa Hibernate. Ví dụ, với Maven, kiểm tra đường dẫn `target/classes/META-INF/persistence.xml` sau `mvn compile`.
+First, verify the build actually includes `META-INF/persistence.xml` and the runtime classpath includes Hibernate. For instance, with Maven, check `target/classes/META-INF/persistence.xml` after `mvn compile`.
 
-### 7.2. Không tìm thấy JDBC driver hoặc không kết nối được DB
+### 7.2. JDBC Driver Not Found or Cannot Connect to DB
 
-Triệu chứng thường là lỗi liên quan `ClassNotFoundException`, `Unable to load class`, `SQLException`, URL sai, sai username/password hoặc DB chưa mở.
+Symptoms typically involve `ClassNotFoundException`, `Unable to load class`, `SQLException`, invalid URL, wrong username/password, or a stopped DB.
 
-Kiểm tra:
+Check:
 
-- Dependency driver có trên runtime classpath (H2 trong ví dụ).
-- `jakarta.persistence.jdbc.driver` khớp driver và URL.
-- Database đang hoạt động và endpoint có thể truy cập.
-- Credentials và quyền của tài khoản DB hợp lệ.
-- Provider đang sử dụng đúng những cấu hình JDBC đã khai báo.
+- Driver dependency is on the runtime classpath (H2 in the example).
+- `jakarta.persistence.jdbc.driver` matches the driver and URL.
+- Database is running and endpoint is reachable.
+- Credentials and DB account permissions are valid.
+- The provider is actually using the declared JDBC settings.
 
-Nếu dùng `DataSource` thay vì driver properties, cách cấu hình kết nối và vòng đời pool sẽ khác. Trong môi trường triển khai thật, một connection pool chuyên dụng như HikariCP thường phù hợp hơn cơ chế kết nối tối giản mặc định cho ví dụ.
+If using a `DataSource` instead of driver properties, connection configuration and pool lifecycle work differently. In real deployments, a dedicated connection pool such as HikariCP is usually more appropriate than the minimal default connection mechanism used in examples.
 
-### 7.3. `Not a managed type` hoặc `Unknown entity`
+### 7.3. `Not a managed type` or `Unknown entity`
 
-Nếu query hoặc `persist` báo không nhận ra `Book`:
+If queries or `persist` report that `Book` is not recognized:
 
-- Kiểm tra `@Entity` và import `jakarta.persistence.Entity`.
-- Kiểm tra `<class>demo.Book</class>` đúng tên package/lớp.
-- Kiểm tra entity nằm trong classpath và thuộc đúng persistence unit.
-- Nếu dùng `exclude-unlisted-classes=true`, các entity cần được liệt kê tường minh.
-- Trong JPQL, `FROM Book` là **tên entity**, không phải tên bảng SQL `books` (trừ khi entity được đặt tên khác bằng `@Entity(name = "...")`).
+- Check `@Entity` and `import jakarta.persistence.Entity`.
+- Check `<class>demo.Book</class>` for the exact package/class name.
+- Check that the entity is on the classpath and belongs to the right persistence unit.
+- If `exclude-unlisted-classes=true` is set, entities must be listed explicitly.
+- In JPQL, `FROM Book` is the **entity name**, not the SQL table name `books` (unless the entity is renamed via `@Entity(name = "...")`).
 
-### 7.4. Lỗi bảng không tồn tại hoặc schema khác mong đợi
+### 7.4. Table Does Not Exist or Schema Differs from Expectations
 
-Không phải cứ tạo EMF thành công là tất cả bảng đã được tự tạo. Điều đó phụ thuộc vào cấu hình schema generation, quyền của tài khoản database và tình trạng schema có sẵn.
+Creating an EMF successfully does not mean all tables were automatically created. That depends on schema generation settings, database account privileges, and existing schema state.
 
-Trong ví dụ, `drop-and-create` được bật để minh họa. Trong production, nên quản lý migration bằng công cụ như Flyway/Liquibase hoặc cơ chế triển khai schema đã chọn; tránh khởi tạo EMF với cấu hình xóa bảng.
+In the example, `drop-and-create` is enabled for demonstration. In production, manage migrations using tools like Flyway/Liquibase or your chosen schema deployment process; avoid initializing EMF with a table-dropping configuration.
 
-### 7.5. Ứng dụng “treo” hoặc tiêu thụ nhiều tài nguyên
+### 7.5. Application "Hangs" or Consumes Excessive Resources
 
-Tạo EMF liên tục, không đóng EM/EMF, để transaction mở lâu hoặc giữ query/result lớn có thể dẫn tới cạn connection, bộ nhớ và khóa database. Kiểm tra vòng đời của từng tài nguyên, thời gian transaction, connection pool và lượng dữ liệu được tải.
+Repeatedly creating EMFs, failing to close EMs/EMFs, leaving transactions open for long periods, or holding large queries/results can exhaust connections, memory, and database locks. Inspect the lifecycle of each resource, transaction duration, connection pool, and amount of data loaded.
 
-### 7.6. Trộn `javax.persistence` và `jakarta.persistence`
+### 7.6. Mixing `javax.persistence` and `jakarta.persistence`
 
-Các tài liệu cũ thường dùng:
+Older documentation often uses:
 
 ```java
 import javax.persistence.Persistence;
 ```
 
-Trong ví dụ này, API Jakarta Persistence 3.1 và Hibernate 6 dùng:
+In this example, Jakarta Persistence 3.1 API and Hibernate 6 use:
 
 ```java
 import jakarta.persistence.Persistence;
 ```
 
-Khi nâng cấp, cần bảo đảm dependency, import, namespace XML và provider thuộc cùng thế hệ Jakarta Persistence. Không thay import một phần rồi giữ runtime provider không tương thích.
+When upgrading, ensure dependencies, imports, XML namespaces, and providers belong to the same Jakarta Persistence generation. Do not update only some imports while keeping an incompatible runtime provider.
 
-## 8. Các nguyên tắc thiết kế khi đưa vào ứng dụng thực tế
+## 8. Design Principles for Real Applications
 
-### Khởi tạo một lần, tái sử dụng nhiều lần
+### Initialize Once, Reuse Many Times
 
-Một cách tổ chức quản lý EMF ở mức ứng dụng:
+One way to organize application-level EMF management:
 
 ```java
 public final class JpaContext implements AutoCloseable {
@@ -574,80 +574,80 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 try (JpaContext context = new JpaContext("booksPU")) {
     EntityManager em = context.createEntityManager();
     try {
-        // Đọc hoặc ghi dữ liệu; tự điều khiển transaction khi ghi.
+        // Read or write data; manage transactions when writing.
     } finally {
         em.close();
     }
 }
 ```
 
-`JpaContext` ở đây chỉ minh họa việc gom trách nhiệm vòng đời; không bắt buộc tạo wrapper nếu `main()` và service lifecycle đã đủ rõ ràng. Trong ứng dụng có dependency injection framework, nên để một thành phần quản lý lifecycle của EMF.
+`JpaContext` here merely illustrates grouping lifecycle responsibility; creating a wrapper is not mandatory if `main()` and service lifecycles are already clear. In applications with a dependency injection framework, let a dedicated component manage the EMF lifecycle.
 
-### Giữ transaction ngắn và nhất quán
+### Keep Transactions Short and Consistent
 
-Mỗi lần ghi nên có ranh giới transaction rõ ràng, rollback khi xảy ra lỗi và không giữ transaction mở qua thời gian chờ người dùng hoặc gọi mạng lâu. Các service nghiệp vụ lớn có thể đóng gói thao tác `EntityManager` để tránh lặp mã, miễn là bảo toàn ranh giới và xử lý lỗi.
+Every write should have clear transaction boundaries, roll back on error, and never stay open while waiting on user input or slow network calls. Larger business services can encapsulate `EntityManager` operations to avoid boilerplate, provided boundaries and error handling are preserved.
 
-### Tách cấu hình test và production
+### Separate Test and Production Configurations
 
-H2 in-memory cùng `drop-and-create` rất tiện để học hoặc chạy thử. Tuy nhiên, H2 không mô phỏng đầy đủ cú pháp SQL, isolation, index và đặc trưng của mọi database production. Nên có integration test với đúng DB engine khi ứng dụng phụ thuộc vào tính năng riêng hoặc transaction concurrency.
+In-memory H2 with `drop-and-create` is very convenient for learning or quick tests. However, H2 does not fully replicate the SQL syntax, isolation levels, indexes, and behavior of every production database. Include integration tests against the actual DB engine when the application relies on specific features or transaction concurrency.
 
-### Không biến EntityManager thành biến toàn cục
+### Do Not Make EntityManager a Global Variable
 
-Sai hướng:
+Wrong approach:
 
 ```java
-// Không chia sẻ EntityManager kiểu singleton này qua nhiều thread.
+// Do not share a singleton EntityManager like this across multiple threads.
 static EntityManager em;
 ```
 
-Hướng nên dùng: lưu tham chiếu tới `EntityManagerFactory` trong thành phần quản lý cấp ứng dụng, và tạo `EntityManager` riêng cho mỗi đơn vị công việc.
+Recommended approach: keep a reference to `EntityManagerFactory` in an application-level component, and create a separate `EntityManager` for each unit of work.
 
-### Quan sát quá trình khởi tạo
+### Observe Initialization
 
-Khi lỗi xảy ra, xem exception gốc của provider, kiểm tra classpath và XML, cấu hình JDBC và quyền DB. Có thể bật SQL logging trong môi trường phát triển để quan sát quá trình tạo schema và lệnh SQL, nhưng tránh in mật khẩu hoặc dữ liệu nhạy cảm vào log.
+When errors occur, examine the provider's root exception, inspect the classpath and XML, JDBC settings, and DB permissions. You can enable SQL logging in development to observe schema generation and SQL statements, while avoiding printing passwords or sensitive data into logs.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Bài 1 — Kiểm tra cơ chế tìm persistence unit**
+**Exercise 1 — Verify the Persistence Unit Lookup Mechanism**
 
-Đổi `name="booksPU"` trong XML thành `libraryPU` nhưng giữ lời gọi bootstrap cũ. Chạy và quan sát lỗi. Sau đó đổi thành:
+Change `name="booksPU"` in XML to `libraryPU` while keeping the old bootstrap call. Run and observe the error. Then change it to:
 
 ```java
 Persistence.createEntityManagerFactory("libraryPU");
 ```
 
-Mục tiêu: hiểu rằng **tên PU là hợp đồng** giữa cấu hình và lệnh bootstrap.
+Goal: understand that the **PU name is a contract** between configuration and the bootstrap call.
 
-**Bài 2 — Thêm entity**
+**Exercise 2 — Add an Entity**
 
-Tạo `Author` có `id`, `name`, thêm `@Entity` và khai báo `<class>demo.Author</class>` trong `persistence.xml`. Tạo một giao dịch persist tác giả, rồi đọc lại bằng `em.find(Author.class, id)`. Mục tiêu: hiểu entity phải được quản lý bởi persistence unit trước khi sử dụng.
+Create `Author` with `id` and `name`, add `@Entity`, and declare `<class>demo.Author</class>` in `persistence.xml`. Create a transaction persisting an author, then read it back via `em.find(Author.class, id)`. Goal: understand that an entity must be managed by the persistence unit before use.
 
-**Bài 3 — Tạo hai EntityManager khác nhau**
+**Exercise 3 — Create Two Distinct EntityManagers**
 
-Trong cùng một `EntityManagerFactory`, dùng một `EntityManager` để ghi sách và commit, sau đó đóng nó. Tạo `EntityManager` mới để đọc sách. Mục tiêu: phân biệt vòng đời factory và persistence context của từng manager.
+Using the same `EntityManagerFactory`, use one `EntityManager` to save a book and commit, then close it. Create a new `EntityManager` to read the book. Goal: distinguish the factory lifecycle from each manager's persistence context.
 
-**Bài 4 — Thử rollback**
+**Exercise 4 — Test Rollback**
 
-Bắt đầu transaction, gọi `persist(new Book("Uncommitted"))`, sau đó gọi `rollback()`. Dùng một `EntityManager` mới để kiểm tra rằng bản ghi không được commit. Mục tiêu: phân biệt `persist`, `flush` và `commit`.
+Begin a transaction, call `persist(new Book("Uncommitted"))`, then call `rollback()`. Use a new `EntityManager` to verify that the record was not committed. Goal: distinguish `persist`, `flush`, and `commit`.
 
-**Bài 5 — Ghi đè cấu hình khi bootstrap**
+**Exercise 5 — Override Configuration at Bootstrap**
 
-Truyền URL H2 khác qua `createEntityManagerFactory("booksPU", properties)` và quan sát dữ liệu được lưu ở database mới. Mục tiêu: hiểu sự kết hợp giữa cấu hình XML và property override.
+Pass a different H2 URL via `createEntityManagerFactory("booksPU", properties)` and observe data being stored in the new database. Goal: understand combining XML configuration with property overrides.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-1. **Vì sao không tạo `EntityManagerFactory` trước mọi câu query?** Vì bootstrap provider, metadata và các dịch vụ liên quan tương đối tốn chi phí; factory được dùng lại lâu dài.
-2. **`EntityManagerFactory` có thay thế `EntityManager` để `persist` được không?** Không. Factory tạo manager; manager thực hiện CRUD và quản lý persistence context.
-3. **JPA biết chọn `booksPU` bằng cách nào?** Thông qua metadata persistence unit có tên tương ứng trên classpath, thường khai báo trong `META-INF/persistence.xml`.
-4. **Trong Java SE dùng `RESOURCE_LOCAL`, ai bắt đầu và kết thúc transaction?** Ứng dụng gọi `em.getTransaction().begin()/commit()/rollback()`.
-5. **Gọi `flush()` có nghĩa dữ liệu đã commit?** Không. Flush đồng bộ SQL đang chờ; transaction vẫn có thể rollback.
-6. **Có thể dùng chung một `EntityManager` cho nhiều thread?** Không. Tạo manager riêng cho đơn vị công việc/thread theo thiết kế.
-7. **Đóng `EntityManagerFactory` ở đâu?** Khi kết thúc vòng đời ứng dụng hoặc thành phần sở hữu persistence unit, sau khi công việc liên quan hoàn tất.
+1. **Why shouldn't `EntityManagerFactory` be created before every query?** Because bootstrapping the provider, metadata, and related services is relatively expensive; the factory is meant for long-lived reuse.
+2. **Can `EntityManagerFactory` replace `EntityManager` for calling `persist`?** No. The factory creates managers; the manager performs CRUD and manages the persistence context.
+3. **How does JPA know to pick `booksPU`?** Through persistence unit metadata with the matching name on the classpath, typically declared in `META-INF/persistence.xml`.
+4. **In Java SE using `RESOURCE_LOCAL`, who starts and ends transactions?** The application calls `em.getTransaction().begin()/commit()/rollback()`.
+5. **Does calling `flush()` mean data has been committed?** No. Flush synchronizes pending SQL; the transaction can still roll back.
+6. **Can one `EntityManager` be shared across multiple threads?** No. Create a dedicated manager per unit of work/thread by design.
+7. **Where should `EntityManagerFactory` be closed?** At the end of the application's lifecycle or the component owning the persistence unit, after related work has completed.
 
-**Ghi nhớ:** Với Java SE và một persistence unit `RESOURCE_LOCAL`, quy trình chuẩn là **đặt `META-INF/persistence.xml` trên classpath → gọi `Persistence.createEntityManagerFactory("tênPU")` một lần → tạo `EntityManager` cho công việc → quản lý transaction → đóng `EntityManager` → đóng `EntityManagerFactory` lúc kết thúc ứng dụng**. Đúng vòng đời giúp chương trình dùng JPA ổn định và tránh rò rỉ tài nguyên.
+**Remember:** With Java SE and a `RESOURCE_LOCAL` persistence unit, the standard flow is **place `META-INF/persistence.xml` on the classpath → call `Persistence.createEntityManagerFactory("unitName")` once → create an `EntityManager` per task → manage transactions → close `EntityManager` → close `EntityManagerFactory` at application shutdown**. Following the right lifecycle keeps JPA programs stable and prevents resource leaks.

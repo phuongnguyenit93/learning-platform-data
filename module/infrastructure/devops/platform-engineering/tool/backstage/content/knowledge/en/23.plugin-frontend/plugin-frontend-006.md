@@ -1,33 +1,33 @@
-# Gọi backend qua discovery, fetch và Utility APIs
+# Calling Backends via Discovery, Fetch, and Utility APIs
 
-## 1. Mục tiêu của giao tiếp frontend và backend
+## 1. Purpose of Frontend-Backend Communication
 
-Frontend plugin thường cần đọc hoặc cập nhật dữ liệu do backend plugin cung cấp: trạng thái deployment, thông tin từ Software Catalog, lịch sử pipeline, kết quả kiểm tra bảo mật hoặc dữ liệu từ một hệ thống nội bộ. Để làm việc này ổn định, plugin cần biết endpoint nào đang phục vụ backend, gửi request theo cơ chế xác thực của Backstage và cung cấp một giao diện API có thể tái sử dụng.
+Frontend plugins often need to read or update data provided by backend plugins: deployment statuses, Software Catalog details, pipeline history, security scan results, or data from internal systems. To do this reliably, a plugin must discover which endpoint serves the backend, send requests using Backstage's authentication mechanism, and expose a reusable API interface.
 
-Backstage cung cấp ba thành phần thường được dùng cùng nhau:
+Backstage provides three components commonly used together:
 
-- **Discovery API** tìm base URL của backend plugin theo plugin ID. Frontend không phải tự ghép hostname hoặc giả định backend chạy cùng origin.
-- **Fetch API** cung cấp wrapper quanh Fetch API, tích hợp các hành vi dành cho Backstage như xác thực khi cần và hỗ trợ cách định tuyến plugin theo phiên bản.
-- **Utility API** đóng gói một hợp đồng TypeScript cùng implementation để component và plugin khác sử dụng mà không phụ thuộc trực tiếp vào cách gọi HTTP.
+- **Discovery API** resolves the base URL of a backend plugin by plugin ID. The frontend does not hard-code hostnames or assume the backend runs on the same origin.
+- **Fetch API** wraps the standard Fetch API, integrating Backstage behaviors such as authentication when needed and supporting versioned plugin routing.
+- **Utility API** packages a TypeScript contract along with its implementation so components and other plugins can use it without coupling directly to HTTP details.
 
-Trong module **DEVOPS_BACKSTAGE**, ví dụ điển hình là một frontend card gọi backend plugin để lấy trạng thái Argo CD hoặc CI của Component. Card chỉ cần gọi một hàm như `getDeploymentStatus(entityRef)`; API client chịu trách nhiệm tìm endpoint, gửi request, kiểm tra response và chuyển lỗi thành dạng có thể xử lý.
+In the **DEVOPS_BACKSTAGE** module, a typical example is a frontend card calling a backend plugin to get Argo CD or CI status for a Component. The card simply calls a method like `getDeploymentStatus(entityRef)`; the API client handles endpoint lookup, request dispatch, response validation, and error translation.
 
-## 2. Chọn đúng cách gọi dịch vụ
+## 2. Choosing the Right Way to Call a Service
 
-Trước khi viết code, xác định API nằm ở đâu và ai nên giữ credential:
+Before writing code, identify where the API resides and who should hold credentials:
 
-| Tình huống | Cách tiếp cận | Khi nào phù hợp |
+| Scenario | Approach | When appropriate |
 | --- | --- | --- |
-| Backend plugin của chính Backstage app | Discovery API + Fetch API | Frontend gọi endpoint do plugin backend cung cấp |
-| Backend plugin khác trong cùng Backstage deployment | Discovery API + Fetch API | Plugin cần đọc API của plugin khác qua public backend route |
-| Dịch vụ ngoài hỗ trợ CORS và user authentication | Fetch API gọi trực tiếp | Người dùng được xác thực trực tiếp với dịch vụ ngoài |
-| Dịch vụ ngoài không hỗ trợ CORS hoặc cần proxy | Backstage Proxy + Discovery API + Fetch API | Chỉ cần chuyển tiếp HTTP có kiểm soát |
-| Dịch vụ ngoài cần credential bí mật hoặc logic nghiệp vụ | Custom backend plugin | Backend giữ secret, kiểm tra quyền và gọi upstream |
-| Nhiều component cần dùng chung một client | Utility API | Muốn có interface ổn định, dễ mock và thay implementation |
+| Backend plugin of the same Backstage app | Discovery API + Fetch API | Frontend calls an endpoint exposed by a backend plugin |
+| Another backend plugin in the same Backstage deployment | Discovery API + Fetch API | Plugin needs to read another plugin's API via public backend routes |
+| External service supporting CORS and user authentication | Fetch API calling directly | Users authenticate directly against the external service |
+| External service without CORS or needing proxying | Backstage Proxy + Discovery API + Fetch API | Only controlled HTTP forwarding is needed |
+| External service requiring secret credentials or business logic | Custom backend plugin | Backend holds secrets, checks permissions, and calls upstream |
+| Multiple components sharing one client | Utility API | Want a stable interface that is easy to mock and swap implementations |
 
-Discovery và Fetch không thay thế backend plugin. Chúng giải quyết việc định tuyến và gửi request từ frontend. Nếu request cần API key bí mật, quyền service-to-service hoặc kiểm soát nghiệp vụ, hãy đặt logic đó ở backend.
+Discovery and Fetch do not replace a backend plugin. They handle routing and dispatching requests from the frontend. If a request requires a secret API key, service-to-service privileges, or business validation, place that logic in the backend.
 
-## 3. Luồng giao tiếp tổng quát
+## 3. General Communication Flow
 
 ~~~mermaid
 flowchart LR
@@ -45,46 +45,46 @@ flowchart LR
     U --> UI
 ~~~
 
-Component không cần biết hostname của backend, cấu hình reverse proxy hoặc token nội bộ. API client nhận các Utility APIs qua dependency injection và dùng chúng khi cần.
+Components do not need to know backend hostnames, reverse proxy setups, or internal tokens. The API client receives Utility APIs via dependency injection and uses them as needed.
 
-## 4. API Ref và Utility API là gì?
+## 4. What Are API Refs and Utility APIs?
 
-Utility API là một interface TypeScript được truy cập thông qua một API reference (`ApiRef`). `ApiRef` định danh hợp đồng; implementation thực tế được cung cấp bởi plugin hoặc app.
+A Utility API is a TypeScript interface accessed through an API reference (`ApiRef`). The `ApiRef` identifies the contract; the actual implementation is provided by a plugin or the app.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| API interface | Khai báo các phương thức và kiểu dữ liệu mà consumer được phép gọi |
-| API Ref | Định danh API và cho phép framework tìm implementation |
-| API factory/extension | Tạo implementation cùng các dependency cần thiết |
-| `useApi` | Lấy implementation trong React component |
-| `DiscoveryApi` | Tìm base URL backend theo plugin ID |
-| `FetchApi` | Gửi HTTP request theo cơ chế của Backstage |
+| API interface | Declares the methods and types consumers may call |
+| API Ref | Identifies the API and lets the framework resolve the implementation |
+| API factory/extension | Creates the implementation along with required dependencies |
+| `useApi` | Retrieves the implementation inside a React component |
+| `DiscoveryApi` | Resolves backend base URLs by plugin ID |
+| `FetchApi` | Sends HTTP requests using Backstage mechanisms |
 
-Một API client có thể thay đổi từ gọi backend nội bộ sang proxy hoặc mock mà không cần sửa component consumer, miễn là implementation vẫn đáp ứng interface.
+An API client can switch from calling an internal backend to using a proxy or a mock without modifying consuming components, as long as the implementation still satisfies the interface.
 
-## 5. Discovery API ở frontend
+## 5. Discovery API on the Frontend
 
-Frontend Discovery API có phương thức:
+The frontend Discovery API provides the method:
 
 ~~~ts
 getBaseUrl(pluginId: string): Promise<string>
 ~~~
 
-Ví dụ gọi:
+Example call:
 
 ~~~ts
 const baseUrl = await discoveryApi.getBaseUrl('deployment');
 ~~~
 
-Giá trị trả về là base URL của backend plugin `deployment`, không có dấu `/` ở cuối. Trong một deployment đơn giản, URL có thể giống `/api/deployment`; trong môi trường có reverse proxy, split backend hoặc routing tùy chỉnh, URL có thể khác.
+The return value is the base URL of the `deployment` backend plugin without a trailing `/`. In a simple deployment, the URL might look like `/api/deployment`; in environments with reverse proxies, split backends, or custom routing, the URL may differ.
 
-**Hãy gọi `getBaseUrl` ngay trước request.** Không lấy URL một lần khi khởi tạo API client rồi lưu cache lâu dài. Discovery có thể áp dụng routing động và trả về endpoint phù hợp tại thời điểm request.
+**Call `getBaseUrl` right before each request.** Do not resolve the URL once when initializing the API client and cache it indefinitely. Discovery may apply dynamic routing and return the appropriate endpoint at request time.
 
-Plugin ID phải khớp với `pluginId` mà backend plugin đăng ký. Ví dụ backend plugin có `pluginId: 'deployment'` thì frontend tìm bằng `getBaseUrl('deployment')`.
+The plugin ID must match the `pluginId` registered by the backend plugin. For example, if the backend plugin has `pluginId: 'deployment'`, the frontend looks it up via `getBaseUrl('deployment')`.
 
-## 6. Fetch API ở frontend
+## 6. Fetch API on the Frontend
 
-Fetch API là wrapper quanh `fetch`:
+The Fetch API is a wrapper around `fetch`:
 
 ~~~ts
 const response = await fetchApi.fetch(url, {
@@ -92,15 +92,15 @@ const response = await fetchApi.fetch(url, {
 });
 ~~~
 
-Fetch API có thể tự thêm thông tin xác thực Backstage khi request cần xác thực. Vì vậy, khi gọi backend plugin Backstage, thông thường không cần tự đọc identity rồi tự ghép `Authorization` header.
+The Fetch API can automatically attach Backstage authentication info when a request requires auth. Therefore, when calling a Backstage backend plugin, you normally do not need to read identity manually and construct an `Authorization` header.
 
-Fetch API vẫn trả về `Response`. Consumer phải kiểm tra `response.ok`, đọc body theo content type và xử lý lỗi. `fetch` không tự reject Promise chỉ vì server trả HTTP 400, 401, 403 hoặc 500.
+The Fetch API still returns a `Response`. Consumers must check `response.ok`, parse the body according to content type, and handle errors. `fetch` does not automatically reject the Promise just because the server returns HTTP 400, 401, 403, or 500.
 
-Một số phiên bản Fetch API còn hỗ trợ URL protocol `plugin://<pluginId>/<path>` và tự resolve qua Discovery API. Hãy kiểm tra API reference của phiên bản đang pin trước khi dùng dạng này; cách tường minh `getBaseUrl` rồi `fetchApi.fetch` vẫn giúp thấy rõ luồng định tuyến trong ví dụ và dễ debug.
+Some Fetch API versions also support `plugin://<pluginId>/<path>` URLs and resolve them automatically via Discovery API. Check the API reference for your pinned version before using this form; calling `getBaseUrl` explicitly followed by `fetchApi.fetch` keeps the routing flow clear in examples and easier to debug.
 
-## 7. Gọi backend trực tiếp từ React component
+## 7. Calling the Backend Directly from a React Component
 
-Ví dụ một Component page cần lấy trạng thái deployment từ backend plugin có ID `deployment`:
+Example of a Component page fetching deployment status from a backend plugin with ID `deployment`:
 
 ~~~tsx
 import { useEffect, useState } from 'react';
@@ -144,7 +144,7 @@ export function DeploymentStatusCard({
 
         if (!response.ok) {
           throw new Error(
-            'Deployment API trả về HTTP ' + response.status,
+            'Deployment API returned HTTP ' + response.status,
           );
         }
 
@@ -155,7 +155,7 @@ export function DeploymentStatusCard({
       } catch (cause) {
         if (!cancelled) {
           setError(
-            cause instanceof Error ? cause.message : 'Không thể tải trạng thái',
+            cause instanceof Error ? cause.message : 'Unable to load status',
           );
         }
       } finally {
@@ -171,9 +171,9 @@ export function DeploymentStatusCard({
     };
   }, [discoveryApi, fetchApi, entityRef]);
 
-  if (loading) return <p>Đang tải trạng thái triển khai...</p>;
+  if (loading) return <p>Loading deployment status...</p>;
   if (error) return <p role="alert">{error}</p>;
-  if (!status) return <p>Chưa có dữ liệu triển khai.</p>;
+  if (!status) return <p>No deployment data available.</p>;
 
   return (
     <section>
@@ -185,11 +185,11 @@ export function DeploymentStatusCard({
 }
 ~~~
 
-Đây là ví dụ theo Classic Frontend System. Component quản lý loading, error, empty và success states; effect có cờ hủy để tránh cập nhật state sau khi component unmount hoặc entity thay đổi. Trong ứng dụng thực tế, nên dùng API client chung và schema validation thay vì lặp logic HTTP ở nhiều component.
+This example follows the Classic Frontend System. The component manages loading, error, empty, and success states; the effect uses a cancellation flag to avoid updating state after unmounting or switching entities. In real applications, use a shared API client and schema validation instead of repeating HTTP logic across components.
 
-## 8. Xây dựng API client dùng chung
+## 8. Building a Shared API Client
 
-Đầu tiên, định nghĩa hợp đồng API:
+First, define the API contract:
 
 ~~~ts
 export type DeploymentStatus = {
@@ -205,13 +205,13 @@ export interface DeploymentApi {
 }
 ~~~
 
-API interface chỉ mô tả nghiệp vụ. Nó không để lộ Discovery API, Fetch API hoặc URL backend cho component consumer.
+The API interface describes only domain operations. It does not expose the Discovery API, Fetch API, or backend URLs to consuming components.
 
-Implementation sử dụng Discovery và Fetch:
+Implementation using Discovery and Fetch:
 
 ~~~ts
-// Chỉ phụ thuộc vào hai phương thức mà API client cần.
-// Structural types này dùng được với refs của Classic và New Frontend System.
+// Depend only on the two methods needed by the API client.
+// These structural types work with refs from both Classic and New Frontend Systems.
 type BackendDiscovery = {
   getBaseUrl(pluginId: string): Promise<string>;
 };
@@ -235,7 +235,7 @@ export class DeploymentApiClient implements DeploymentApi {
 
     if (!response.ok) {
       throw new Error(
-        'Không thể đọc deployment status: HTTP ' + response.status,
+        'Failed to read deployment status: HTTP ' + response.status,
       );
     }
 
@@ -245,11 +245,11 @@ export class DeploymentApiClient implements DeploymentApi {
 }
 ~~~
 
-Ví dụ cast kiểu để tập trung vào luồng gọi. Production client nên validate `body` bằng schema runtime như Zod hoặc validator tương đương; TypeScript type assertion không xác minh JSON thực tế từ server.
+This example uses a type cast to keep focus on the call flow. A production client should validate `body` with a runtime schema such as Zod or an equivalent validator; TypeScript type assertions do not verify actual JSON from the server.
 
-## 9. Đăng ký Utility API trong Classic Frontend System
+## 9. Registering a Utility API in the Classic Frontend System
 
-Với Classic Frontend System, tạo API Ref và đăng ký factory trong plugin:
+In the Classic Frontend System, create an API Ref and register a factory inside the plugin:
 
 ~~~ts
 import {
@@ -281,7 +281,7 @@ export const deploymentPlugin = createPlugin({
 });
 ~~~
 
-Sau khi đăng ký, component trong app có thể lấy API:
+Once registered, components in the app can retrieve the API:
 
 ~~~tsx
 import { useApi } from '@backstage/core-plugin-api';
@@ -289,16 +289,16 @@ import { deploymentApiRef } from '../api';
 
 export function DeploymentPanel({ entityRef }: { entityRef: string }) {
   const deploymentApi = useApi(deploymentApiRef);
-  // Gọi deploymentApi.getStatus(entityRef) trong effect hoặc query hook.
+  // Call deploymentApi.getStatus(entityRef) inside an effect or query hook.
   return <div>Deployment panel</div>;
 }
 ~~~
 
-`ApiRef` ID nên theo quy ước `plugin.<plugin-id>.<api-name>`. API được chia sẻ cho plugin khác nên được export từ package `-react` hoặc package public phù hợp, để consumer không phải import từ implementation package.
+`ApiRef` IDs should follow the `plugin.<plugin-id>.<api-name>` convention. APIs shared with other plugins should be exported from a `-react` package or appropriate public package so consumers do not import from implementation packages.
 
-## 10. Đăng ký Utility API trong New Frontend System
+## 10. Registering a Utility API in the New Frontend System
 
-New Frontend System sử dụng `@backstage/frontend-plugin-api`, `ApiBlueprint` và `coreApis`. API contract có thể được export từ package `-react`:
+The New Frontend System uses `@backstage/frontend-plugin-api`, `ApiBlueprint`, and `coreApis`. The API contract can be exported from a `-react` package:
 
 ~~~ts
 import { createApiRef } from '@backstage/frontend-plugin-api';
@@ -309,7 +309,7 @@ export const deploymentApiRef =
   });
 ~~~
 
-Plugin cung cấp implementation qua API extension:
+The plugin provides the implementation via an API extension:
 
 ~~~tsx
 import {
@@ -339,28 +339,28 @@ export default createFrontendPlugin({
 });
 ~~~
 
-Khi plugin được cài vào app, framework khởi tạo API extension và dependency theo thứ tự. Component tiêu thụ API bằng `useApi(deploymentApiRef)` từ `@backstage/frontend-plugin-api`.
+When the plugin is installed in the app, the framework initializes API extensions and dependencies in order. Components consume the API using `useApi(deploymentApiRef)` from `@backstage/frontend-plugin-api`.
 
-Với New Frontend System, ưu tiên `coreApis.discovery`, `coreApis.fetch`, `coreApis.config`, `coreApis.identity` và `coreApis.toast`. Các core refs riêng lẻ trong `@backstage/frontend-plugin-api`, ví dụ `discoveryApiRef`, đã được đánh dấu deprecated trong tài liệu hiện hành; API refs từ `@backstage/core-plugin-api` của Classic Frontend System vẫn thuộc mô hình cũ.
+In the New Frontend System, prefer `coreApis.discovery`, `coreApis.fetch`, `coreApis.config`, `coreApis.identity`, and `coreApis.toast`. Standalone core refs in `@backstage/frontend-plugin-api`, such as `discoveryApiRef`, are marked deprecated in current documentation; API refs from `@backstage/core-plugin-api` remain part of the Classic Frontend System.
 
-## 11. Khi nào nên dùng Utility API?
+## 11. When Should You Use a Utility API?
 
-Gọi Discovery và Fetch trực tiếp trong component phù hợp với request nhỏ, chỉ dùng một lần. Nên đóng gói thành Utility API khi:
+Calling Discovery and Fetch directly inside a component works for small, one-off requests. Package them into a Utility API when:
 
-- Nhiều component hoặc nhiều plugin cần gọi cùng backend.
-- Có nhiều endpoint và logic mapping/error handling.
-- Cần thay đổi giữa backend trực tiếp, proxy hoặc mock mà không sửa consumer.
-- Muốn tái sử dụng client trong nhiều extension.
-- Muốn kiểm thử component bằng một mock API nhỏ.
-- Cần giữ contract nghiệp vụ ổn định trong khi backend implementation thay đổi.
+- Multiple components or multiple plugins need to call the same backend.
+- Multiple endpoints and mapping/error-handling logic exist.
+- You need to swap between direct backend calls, a proxy, or mocks without changing consumers.
+- You want to reuse the client across multiple extensions.
+- You want to test components with a small mock API.
+- You need to keep the domain contract stable while the backend implementation evolves.
 
-Ví dụ API có thể cung cấp `getStatus`, `getHistory`, `retryDeployment` thay vì để mỗi component tự dựng URL và tự quyết định HTTP method. Với action ghi như retry hoặc deploy, backend vẫn phải kiểm tra permission và quyền nguồn đích.
+For example, the API can expose `getStatus`, `getHistory`, and `retryDeployment` rather than letting every component construct URLs and choose HTTP methods independently. For write actions such as retry or deploy, the backend must still check permissions and target-system authorization.
 
-## 12. Dùng Fetch API với Backstage Proxy
+## 12. Using the Fetch API with Backstage Proxy
 
-Proxy phù hợp khi upstream API đã tồn tại nhưng không hỗ trợ CORS, chỉ có thể truy cập từ backend network hoặc cần thêm header định tuyến. Cấu hình proxy trong `app-config.yaml`:
+The proxy is suitable when an upstream API already exists but lacks CORS support, is reachable only from the backend network, or requires routing headers. Configure the proxy in `app-config.yaml`:
 
-Đảm bảo backend đã mount proxy plugin. Trong app mặc định, plugin này thường đã được thêm; nếu chưa có, đăng ký trong `packages/backend/src/index.ts`:
+Ensure the backend has mounted the proxy plugin. In default apps, this plugin is usually already present; if not, register it in `packages/backend/src/index.ts`:
 
 ~~~ts
 backend.add(import('@backstage/plugin-proxy-backend'));
@@ -376,7 +376,7 @@ proxy:
         - GET
 ~~~
 
-Request từ frontend đi tới route proxy do Backstage backend cung cấp:
+Frontend requests go to the proxy route served by the Backstage backend:
 
 ~~~ts
 const proxyBaseUrl = await discoveryApi.getBaseUrl('proxy');
@@ -385,44 +385,44 @@ const response = await fetchApi.fetch(
 );
 ~~~
 
-Proxy được mount dưới `/api/proxy`. Khi Discovery API trả base URL của plugin `proxy`, client chỉ cần thêm route đã khai báo trong `proxy.endpoints`.
+The proxy is mounted under `/api/proxy`. Once the Discovery API returns the `proxy` plugin's base URL, the client simply appends the route declared in `proxy.endpoints`.
 
-Giá trị `credentials: require` yêu cầu request có Backstage user hoặc service credentials; đây là mặc định an toàn. `allowedMethods: ['GET']` giới hạn proxy ở thao tác đọc. Nếu cần POST/PUT/DELETE, chỉ mở method cụ thể sau khi đã đánh giá quyền và tác động.
+`credentials: require` enforces that requests carry Backstage user or service credentials; this is the safe default. `allowedMethods: ['GET']` restricts the proxy to read operations. If POST/PUT/DELETE is needed, enable specific methods only after evaluating permissions and impact.
 
-## 13. Giới hạn và rủi ro của Proxy
+## 13. Limitations and Risks of the Proxy
 
-Proxy chỉ chuyển tiếp request; nó không tự hiểu quyền nghiệp vụ của từng user trong hệ thống upstream. Đặc biệt, nếu cấu hình một Authorization header dùng chung ở proxy, mọi user có thể gọi được route proxy có nguy cơ sử dụng chung credential đó.
+The proxy merely forwards requests; it does not understand per-user business permissions in the upstream system. In particular, if a shared `Authorization` header is configured in the proxy, every user allowed to call the proxy route risks sharing that credential.
 
-Các nguyên tắc:
+Principles:
 
-- Không đưa secret vào frontend hoặc Catalog entity.
-- Không inject credential quyền rộng qua proxy chỉ để browser gọi API.
-- Giới hạn `allowedMethods` và `allowedHeaders`.
-- Không forward cookie hoặc header nhận diện nội bộ nếu upstream không cần.
-- Không đặt `credentials: dangerously-allow-unauthenticated` cho endpoint nhạy cảm.
-- Không forward Backstage token tới upstream nếu upstream không được thiết kế để xác minh token đó.
-- Nếu upstream cần service credential hoặc logic phân quyền theo user, tạo backend plugin chuyên biệt.
+- Do not place secrets in the frontend or Catalog entities.
+- Do not inject broad-privilege credentials through the proxy just so browsers can call an API.
+- Restrict `allowedMethods` and `allowedHeaders`.
+- Do not forward cookies or internal identity headers if upstream does not need them.
+- Do not set `credentials: dangerously-allow-unauthenticated` on sensitive endpoints.
+- Do not forward Backstage tokens to upstream services unless upstream is designed to verify those tokens.
+- If upstream requires service credentials or per-user authorization logic, build a dedicated backend plugin.
 
-Backstage Proxy mặc định chỉ forward các header an toàn; header nhạy cảm như Authorization phải được cho phép rõ ràng qua `allowedHeaders`. Cấu hình này cần được review như một ranh giới bảo mật.
+By default, Backstage Proxy forwards only safe headers; sensitive headers like `Authorization` must be explicitly permitted via `allowedHeaders`. Review this configuration as a security boundary.
 
-## 14. Khi nào cần tạo backend plugin riêng?
+## 14. When Do You Need a Dedicated Backend Plugin?
 
-Tạo backend plugin nếu request cần một trong các khả năng:
+Build a backend plugin if requests require any of the following:
 
-- Giữ API key, client secret hoặc service account credential.
-- Gọi nhiều upstream APIs rồi hợp nhất kết quả.
-- Áp dụng permission policy, ownership hoặc tenant isolation.
-- Validate input và kiểm soát các hành động ghi.
-- Cache, retry, rate limiting hoặc audit log.
-- Chuyển đổi dữ liệu upstream thành response contract ổn định.
+- Holding API keys, client secrets, or service account credentials.
+- Calling multiple upstream APIs and aggregating results.
+- Enforcing permission policies, ownership checks, or tenant isolation.
+- Validating inputs and gating write actions.
+- Caching, retries, rate limiting, or audit logging.
+- Transforming upstream data into a stable response contract.
 
-Ví dụ frontend gọi `GET /api/deployment/deployments?entityRef=component:default/payments-api`; backend đọc Catalog entity, xác minh user có quyền xem, lấy mapping deployment từ cấu hình và gọi Argo CD bằng service credential. Browser chỉ nhận dữ liệu đã được phép, không nhận Argo CD token.
+For example, the frontend calls `GET /api/deployment/deployments?entityRef=component:default/payments-api`; the backend reads the Catalog entity, verifies the user is authorized to view it, retrieves deployment mappings from config, and calls Argo CD with a server-side service credential. The browser receives only authorized data, never the Argo CD token.
 
-## 15. Backend plugin và route xác thực
+## 15. Backend Plugins and Authenticated Routes
 
-Backend plugin New Backend System đăng ký route qua `coreServices.httpRouter`. Route của backend được bảo vệ xác thực theo mặc định; chỉ những endpoint thật sự công khai, như health check không chứa dữ liệu, mới nên được khai báo cho phép unauthenticated.
+New Backend System backend plugins register routes via `coreServices.httpRouter`. Backend routes are protected by authentication by default; only genuinely public endpoints, such as health checks containing no sensitive data, should allow unauthenticated access.
 
-Ví dụ route đơn giản:
+Simple route example:
 
 ~~~ts
 import { coreServices, createBackendPlugin } from '@backstage/backend-plugin-api';
@@ -445,7 +445,7 @@ export default createBackendPlugin({
         });
 
         router.get('/deployments', async (_req, res) => {
-          // Thay bằng service có validation, authz và upstream client.
+          // Replace with a service implementing validation, authz, and upstream client.
           res.json({ items: [] });
         });
 
@@ -456,11 +456,11 @@ export default createBackendPlugin({
 });
 ~~~
 
-Đây là skeleton minh họa. Route thật cần validate query/body, xác thực principal, kiểm tra permission, xử lý lỗi và giới hạn dữ liệu trả về. Không coi việc request đã có Backstage token là bằng chứng user được phép đọc mọi deployment.
+This is an illustrative skeleton. Real routes must validate query/body inputs, authenticate principals, verify permissions, handle errors, and scope returned data. Do not treat the presence of a Backstage token as proof that a user may read every deployment.
 
-## 16. Backend-to-backend Discovery Service
+## 16. Backend-to-Backend Discovery Service
 
-Discovery Service ở backend khác với Discovery API ở frontend. Backend plugin nhận service qua dependency injection:
+The backend Discovery Service differs from the frontend Discovery API. A backend plugin receives the service via dependency injection:
 
 ~~~ts
 import {
@@ -478,24 +478,24 @@ export default createBackendPlugin({
       },
       async init({ discovery, auth }) {
         const catalogUrl = await discovery.getBaseUrl('catalog');
-        // Dùng catalogUrl và auth ngay trước request tới Catalog backend.
+        // Use catalogUrl and auth right before calling the Catalog backend.
       },
     });
   },
 });
 ~~~
 
-`getBaseUrl(pluginId)` trả internal base URL phù hợp cho giao tiếp service-to-service trong backend deployment. `getExternalBaseUrl(pluginId)` trả external URL có thể truy cập từ bên ngoài, ví dụ khi cần cung cấp callback/webhook URL. Không dùng external URL cho request nội bộ nếu internal URL là lựa chọn đúng.
+`getBaseUrl(pluginId)` returns an internal base URL suitable for service-to-service communication inside the backend deployment. `getExternalBaseUrl(pluginId)` returns an externally reachable URL, e.g., when providing callback or webhook URLs. Do not use external URLs for internal calls when internal URLs are appropriate.
 
-Tương tự frontend Discovery API, gọi Discovery Service ngay trước request thay vì lưu base URL vĩnh viễn trong singleton client. Discovery có thể định tuyến khác nhau khi backend được chia thành nhiều deployment.
+Like the frontend Discovery API, call the Discovery Service right before each request rather than storing the base URL permanently in a singleton client. Discovery may route differently when backends are split across multiple deployments.
 
-## 17. Service-to-service authentication giữa backend plugins
+## 17. Service-to-Service Authentication Between Backend Plugins
 
-Discovery chỉ tìm endpoint; nó không cấp quyền truy cập. Backend-to-backend request cần token phù hợp. Với New Backend System, dùng `coreServices.auth` để tạo plugin request token và gửi trong Authorization header.
+Discovery only locates endpoints; it does not grant access. Backend-to-backend requests require appropriate tokens. In the New Backend System, use `coreServices.auth` to issue a plugin request token and pass it in the `Authorization` header.
 
-Ví dụ một background task gọi Catalog bằng identity của chính plugin:
+Example of a background task calling Catalog using the plugin's own identity:
 
-Trong plugin init ở phần trước, inject thêm `coreServices.auth`; nếu request chạy trong Express handler thay mặt người dùng, inject thêm `coreServices.httpAuth` để lấy credentials từ request.
+In the plugin `init` above, inject `coreServices.auth`; if the request executes inside an Express handler on behalf of a user, also inject `coreServices.httpAuth` to extract credentials from the incoming request.
 
 ~~~ts
 const { token } = await auth.getPluginRequestToken({
@@ -511,31 +511,31 @@ const response = await fetch(catalogUrl + '/entities/by-query', {
 });
 ~~~
 
-Nếu request được thực hiện bên trong handler thay mặt người dùng, lấy credentials từ request qua `httpAuth.credentials(req)` rồi truyền vào `onBehalfOf`. Cách này giữ ngữ cảnh người gọi và permission trên đường đi giữa các plugin.
+If the request runs inside a handler on behalf of a user, obtain credentials from the request via `httpAuth.credentials(req)` and pass them to `onBehalfOf`. This preserves caller identity and permissions across plugin boundaries.
 
-Không lưu hoặc tái sử dụng plugin request token. Gọi `getPluginRequestToken` ngay trước request vì token có thời hạn và được cấp cho target plugin cụ thể. Không tắt default backend authentication toàn cục để làm request chạy được.
+Do not store or reuse plugin request tokens. Call `getPluginRequestToken` right before each request because tokens expire and are scoped to a specific target plugin. Never disable default backend authentication globally just to make requests pass.
 
-## 18. Các Utility APIs thường dùng
+## 18. Commonly Used Utility APIs
 
-Backstage cung cấp nhiều Utility APIs để plugin tương tác với framework:
+Backstage provides numerous Utility APIs for plugins to interact with the framework:
 
-| Utility API | Công dụng | Ví dụ |
+| Utility API | Purpose | Example |
 | --- | --- | --- |
-| Discovery | Tìm backend base URL | Gọi plugin `catalog`, `deployment` hoặc `proxy` |
-| Fetch | Gửi HTTP request có tích hợp hành vi Backstage | Gọi backend API |
-| Config | Đọc cấu hình frontend được phép expose | Title, feature configuration không bí mật |
-| Identity | Đọc user identity/profile và Backstage token | Hiển thị user context hoặc dùng trong flow phù hợp |
-| Permission | Kiểm tra quyền của user đối với action/resource | Ẩn/disable action khi bị từ chối |
-| Error | Chuyển lỗi tới hệ thống xử lý lỗi chung | Báo lỗi API không mong đợi |
-| Toast | Hiển thị thông báo ngắn | Báo lưu thành công/thất bại |
-| Storage | Lưu state phía client theo bucket | Lưu filter hoặc lựa chọn giao diện |
-| Analytics | Ghi nhận sự kiện sử dụng | Đo số lần mở deployment panel |
+| Discovery | Resolve backend base URLs | Calling `catalog`, `deployment`, or `proxy` plugins |
+| Fetch | Send HTTP requests with Backstage behavior | Calling backend APIs |
+| Config | Read frontend-exposed configuration | Titles, non-secret feature config |
+| Identity | Read logged-in user identity/profile and Backstage token | Displaying user context or authenticated flows |
+| Permission | Check user permissions on actions/resources | Hiding/disabling denied actions |
+| Error | Forward errors to centralized error handling | Reporting unexpected API failures |
+| Toast | Display brief notifications | Confirming save success/failure |
+| Storage | Persist client-side state by bucket | Saving filters or UI preferences |
+| Analytics | Record usage events | Tracking deployment panel opens |
 
-Chỉ đọc config được thiết kế để công khai cho frontend. Không đặt API key, database password hoặc backend secret dưới config mà frontend có thể truy cập.
+Only read configuration intended to be publicly exposed to the frontend. Never put API keys, database passwords, or backend secrets under frontend-accessible config keys.
 
-## 19. Dùng useApi và xử lý API không bắt buộc
+## 19. Using useApi and Handling Optional APIs
 
-Trong React component, `useApi(apiRef)` là cách thông thường để lấy Utility API:
+In React components, `useApi(apiRef)` is the standard way to consume a Utility API:
 
 ~~~tsx
 import { useApi, coreApis } from '@backstage/frontend-plugin-api';
@@ -546,61 +546,61 @@ export function AppTitle() {
 }
 ~~~
 
-`useApi` giả định API đã được đăng ký. Nếu không resolve được API Ref, hook sẽ throw. Với API thực sự optional, New Frontend System có `useApiHolder`; kiểm tra API có tồn tại trước khi dùng.
+`useApi` assumes the API is registered. If the API Ref cannot be resolved, the hook throws. For genuinely optional APIs, the New Frontend System provides `useApiHolder`; check whether the API exists before using it.
 
-Khi bắt lỗi để nhận biết API không được cung cấp, chỉ bắt `NotImplementedError` bằng helper `NotImplementedError.is(error)`. Không catch mọi exception rồi coi API là absent, vì có thể nuốt lỗi khởi tạo hoặc Promise suspension của React.
+When catching errors to detect an unprovided API, only catch `NotImplementedError` using `NotImplementedError.is(error)`. Do not catch all exceptions and assume the API is absent, as that can swallow initialization errors or React Promise suspension.
 
-## 20. Quản lý response và lỗi HTTP
+## 20. Managing HTTP Responses and Errors
 
-API client nên thống nhất cách chuyển HTTP response thành dữ liệu hoặc lỗi:
+The API client should consistently map HTTP responses to data or errors:
 
-| HTTP status | Ý nghĩa thường gặp | Cách xử lý ở UI |
+| HTTP status | Common meaning | UI handling |
 | --- | --- | --- |
-| 200–299 | Request thành công | Parse và validate response |
-| 400 | Input/query không hợp lệ | Hiển thị thông báo hoặc sửa input |
-| 401 | Chưa xác thực hoặc credential hết hạn | Yêu cầu đăng nhập lại theo auth flow |
-| 403 | Đã xác thực nhưng không có quyền | Hiển thị thông báo không được phép |
-| 404 | Resource không tồn tại hoặc không thuộc phạm vi truy cập | Empty/not-found state |
-| 409 | Xung đột trạng thái | Yêu cầu refresh hoặc xử lý conflict |
-| 429 | Vượt rate limit | Backoff và hiển thị retry guidance |
-| 5xx | Backend/upstream lỗi | Hiển thị lỗi có thể thử lại, ghi correlation ID |
+| 200–299 | Request succeeded | Parse and validate response |
+| 400 | Invalid input/query | Show message or highlight input to fix |
+| 401 | Unauthenticated or expired credentials | Prompt re-authentication per auth flow |
+| 403 | Authenticated but unauthorized | Show access-denied message |
+| 404 | Resource does not exist or out of access scope | Empty/not-found state |
+| 409 | State conflict | Prompt refresh or resolve conflict |
+| 429 | Rate limit exceeded | Back off and show retry guidance |
+| 5xx | Backend/upstream error | Show retryable error, record correlation ID |
 
-Không đưa raw stack trace hoặc response body nội bộ lên giao diện. API client có thể tạo lỗi có status và message an toàn; component quyết định cách hiển thị qua error state, Error API hoặc Toast API.
+Do not surface raw stack traces or internal response bodies in the UI. The API client can create errors carrying safe status and messages; components decide how to display them via error states, the Error API, or the Toast API.
 
-## 21. Pagination, timeout, cancellation và retry
+## 21. Pagination, Timeouts, Cancellation, and Retries
 
-Một request đơn giản có thể trở thành vấn đề khi plugin đọc hàng nghìn Application hoặc gọi upstream chậm. Thiết kế client cần:
+A simple request can become problematic when a plugin loads thousands of Applications or calls slow upstreams. Client design should:
 
-- Dùng pagination hoặc cursor cho danh sách lớn.
-- Đặt timeout phù hợp và hỗ trợ `AbortSignal` khi component unmount hoặc query thay đổi.
-- Tránh gửi request lặp lại do React render; dùng effect/query library với dependency rõ ràng.
-- Retry có giới hạn cho lỗi tạm thời và request idempotent.
-- Không tự retry các thao tác ghi như deploy, delete hoặc retry job nếu chưa có idempotency key.
-- Cache dữ liệu có thời hạn phù hợp và invalidation sau mutation.
-- Hủy request cũ khi người dùng chuyển entity hoặc filter.
+- Use pagination or cursors for large lists.
+- Enforce sensible timeouts and support `AbortSignal` when components unmount or queries change.
+- Avoid duplicate requests caused by React re-renders; use effects/query libraries with explicit dependencies.
+- Apply bounded retries for transient errors and idempotent requests.
+- Never auto-retry write operations such as deploy, delete, or retry job without an idempotency key.
+- Cache data with appropriate TTLs and invalidate after mutations.
+- Cancel in-flight requests when users switch entities or filters.
 
-Discovery base URL nên được resolve ngay trước từng request. Có thể cache dữ liệu nghiệp vụ theo entity và thời gian, nhưng không nên nhầm cache kết quả với cache URL backend.
+Discovery base URLs should be resolved right before each request. Business data may be cached by entity and time, but do not confuse caching results with caching backend URLs.
 
-## 22. Bảo mật khi gọi backend và API bên ngoài
+## 22. Security When Calling Backends and External APIs
 
-Frontend code được tải xuống trình duyệt và có thể được người dùng xem. Vì vậy:
+Frontend code is downloaded to the browser and inspectable by users. Therefore:
 
-- Không đặt API key, client secret, service token hoặc credential dùng chung trong frontend.
-- Dùng Fetch API cho request tới Backstage backend để áp dụng auth behavior phù hợp.
-- Backend phải kiểm tra authentication, authorization và input; UI ẩn nút không phải security boundary.
-- Dùng backend proxy chỉ cho các endpoint và method được giới hạn.
-- Nếu upstream cần credential bí mật, ưu tiên custom backend plugin.
-- Validate entity reference, URL, query và path parameter trước khi dùng.
-- Không cho backend fetch URL tùy ý do người dùng cung cấp; tránh SSRF.
-- Giới hạn dữ liệu trả về theo user/ownership/tenant.
-- Không log token, cookie, Authorization header hoặc payload nhạy cảm.
-- Dùng HTTPS/TLS và trust store đúng; không tắt certificate verification trong production.
+- Never embed API keys, client secrets, service tokens, or shared credentials in the frontend.
+- Use the Fetch API for requests to Backstage backends so auth behavior applies.
+- The backend must validate authentication, authorization, and inputs; hiding UI buttons is not a security boundary.
+- Use the backend proxy only for tightly restricted endpoints and methods.
+- If upstream requires secret credentials, prefer a custom backend plugin.
+- Validate entity references, URLs, query params, and path parameters before use.
+- Never allow the backend to fetch arbitrary user-supplied URLs; prevent SSRF.
+- Scope returned data by user/ownership/tenant.
+- Never log tokens, cookies, `Authorization` headers, or sensitive payloads.
+- Use HTTPS/TLS with proper trust stores; never disable certificate verification in production.
 
-Nếu frontend gửi request trực tiếp tới third-party API, upstream cần CORS và authentication phù hợp với user. Không dùng credential của service trong browser để né CORS.
+If the frontend sends requests directly to a third-party API, upstream must support CORS and per-user authentication. Never ship service credentials to the browser to bypass CORS.
 
-## 23. Kiểm thử Utility APIs và API client
+## 23. Testing Utility APIs and API Clients
 
-Backstage có `mockApis` trong `@backstage/frontend-test-utils`. Có thể mock Discovery API và truyền implementation vào `renderInTestApp`:
+Backstage provides `mockApis` in `@backstage/frontend-test-utils`. You can mock the Discovery API and pass implementations into `renderInTestApp`:
 
 ~~~tsx
 import { renderInTestApp, mockApis } from '@backstage/frontend-test-utils';
@@ -637,92 +637,92 @@ it('loads deployment data through the API client', async () => {
 });
 ~~~
 
-Ví dụ minh họa cách cung cấp mock API; tùy version của `mockApis.fetch`, có thể cần cấu hình handler hoặc mock implementation theo type hiện hành. Ngoài happy path, kiểm tra discovery reject, fetch network error, HTTP 401/403/404/500, JSON sai schema và response chậm.
+This example illustrates supplying mock APIs; depending on your `mockApis.fetch` version, you may need to configure handlers or mock implementations according to current types. Beyond the happy path, test discovery rejections, fetch network errors, HTTP 401/403/404/500, malformed JSON schemas, and slow responses.
 
-Với API client được chia sẻ, tạo mock riêng theo interface của client để test component không phụ thuộc HTTP. Dùng MSW hoặc backend test harness cho integration test để xác minh request thực, headers, route và response contract.
+For shared API clients, create a dedicated mock matching the client interface so component tests do not depend on HTTP. Use MSW or a backend test harness for integration tests to verify real requests, headers, routes, and response contracts.
 
 ## 24. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `getBaseUrl` trả URL không đúng | Plugin ID sai hoặc discovery/reverse proxy config chưa đúng | So sánh với `pluginId` backend và routing thực tế |
-| Frontend nhận 404 | Backend plugin chưa đăng ký hoặc path sai | Kiểm tra backend entrypoint và route |
-| Frontend nhận 401 | Request thiếu Backstage credentials hoặc session hết hạn | Dùng Fetch API, kiểm tra auth state và backend auth policy |
-| Frontend nhận 403 | User đã xác thực nhưng permission policy từ chối | Kiểm tra permission backend và resource ownership |
-| Native `fetch` chạy nhưng `fetchApi` khác | Auth/protocol middleware hoặc URL khác nhau | Kiểm tra URL, headers và Fetch API version |
-| API ngoài bị CORS | Upstream không cho phép origin của Backstage | Dùng CORS đúng hoặc proxy/backend plugin |
-| Proxy trả 401 | Endpoint yêu cầu Backstage credentials | Kiểm tra `credentials` và request auth |
-| Proxy upstream trả 403 | Credential upstream hoặc quyền service sai | Kiểm tra upstream policy, allowed headers/methods |
-| Request POST mất body | Proxy đã tiêu thụ request body trước khi chuyển tiếp | Xem `proxy.reviveConsumedRequestBodies` và Content-Type |
-| Utility API không resolve | Factory/extension chưa đăng ký hoặc sai ApiRef ID | Kiểm tra plugin feature, extension và API ownership |
-| `useApi` throw | API không có implementation trong app | Kiểm tra plugin cung cấp API và app feature list |
-| UI loading vô hạn | Promise không settle hoặc error path không cập nhật state | Kiểm tra network, timeout và finally handling |
-| Backend-to-backend nhận 401 | Thiếu service token hoặc target plugin ID sai | Dùng `auth.getPluginRequestToken` với đúng target |
-| Token backend hết hạn | Token bị cache/reuse | Lấy token mới ngay trước mỗi request |
-| Gọi nhầm backend instance | URL được cache quá sớm hoặc dùng hardcode | Resolve discovery ngay trước request |
+| `getBaseUrl` returns wrong URL | Wrong plugin ID or misconfigured discovery/reverse proxy | Compare against backend `pluginId` and actual routing |
+| Frontend receives 404 | Backend plugin unregistered or wrong path | Check backend entrypoint and routes |
+| Frontend receives 401 | Missing Backstage credentials or expired session | Use Fetch API; check auth state and backend auth policy |
+| Frontend receives 403 | Authenticated user denied by permission policy | Check backend permissions and resource ownership |
+| Native `fetch` works but `fetchApi` differs | Auth/protocol middleware or differing URL | Check URL, headers, and Fetch API version |
+| External API blocked by CORS | Upstream disallows Backstage origin | Configure proper CORS or use proxy/backend plugin |
+| Proxy returns 401 | Endpoint requires Backstage credentials | Check `credentials` setting and request auth |
+| Proxy upstream returns 403 | Wrong upstream credentials or service permissions | Check upstream policy, `allowedHeaders`, `allowedMethods` |
+| POST request loses body | Proxy consumed request body before forwarding | Check `proxy.reviveConsumedRequestBodies` and `Content-Type` |
+| Utility API fails to resolve | Factory/extension unregistered or wrong `ApiRef` ID | Check plugin feature, extensions, and API ownership |
+| `useApi` throws | No implementation registered in app | Check the plugin providing the API and app feature list |
+| UI stuck loading forever | Promise never settles or error path fails to update state | Check network, timeouts, and `finally` handling |
+| Backend-to-backend receives 401 | Missing service token or wrong target plugin ID | Use `auth.getPluginRequestToken` with the right target |
+| Backend token expired | Token cached/reused | Obtain a fresh token right before every request |
+| Calling wrong backend instance | URL cached too early or hard-coded | Resolve discovery right before each request |
 
-Thứ tự điều tra nên là **plugin ID → Discovery URL → request path → Fetch/auth → backend route → permission → upstream/proxy → response parsing/UI state**. Giữ request ID và correlation ID để nối frontend, backend và upstream logs.
+Investigation order should be **plugin ID -> Discovery URL -> request path -> Fetch/auth -> backend route -> permission -> upstream/proxy -> response parsing/UI state**. Retain request IDs and correlation IDs to correlate frontend, backend, and upstream logs.
 
-## 25. Bài thực hành
+## 25. Practice Lab
 
-Xây dựng Deployment panel cho Component `payments-api` trong DEVOPS_BACKSTAGE:
+Build a Deployment panel for Component `payments-api` in DEVOPS_BACKSTAGE:
 
-1. Tạo backend plugin có ID `deployment` và route đọc trạng thái deployment.
-2. Bảo vệ route bằng Backstage authentication và permission phù hợp.
-3. Tạo API interface `DeploymentApi` với phương thức `getStatus(entityRef)`.
-4. Viết `DeploymentApiClient` sử dụng Discovery API và Fetch API.
-5. Đăng ký client bằng API factory trong Classic Frontend System hoặc API Blueprint trong New Frontend System.
-6. Tạo component dùng `useApi(deploymentApiRef)` và hiển thị loading, error, empty, success states.
-7. Xác nhận Discovery API tìm đúng backend URL khi chạy local và qua reverse proxy.
-8. Thử gọi API ngoài qua proxy với `allowedMethods: ['GET']`.
-9. Nếu upstream cần secret, chuyển credential sang backend plugin và không expose trong frontend.
-10. Tạo backend-to-backend request tới Catalog bằng Discovery Service và plugin request token.
-11. Kiểm thử 401, 403, 404, 429 và 5xx.
-12. Viết frontend test bằng `mockApis.discovery` và `mockApis.fetch`.
-13. Xác minh user không có quyền không thể gọi route bằng cách gửi request trực tiếp.
-14. Ghi lại API contract, plugin ID, endpoint, auth flow và cách xử lý lỗi.
+1. Create a backend plugin with ID `deployment` and a route reading deployment status.
+2. Protect the route with Backstage authentication and an appropriate permission.
+3. Create the `DeploymentApi` interface with a `getStatus(entityRef)` method.
+4. Implement `DeploymentApiClient` using the Discovery API and Fetch API.
+5. Register the client via an API factory in Classic Frontend System or `ApiBlueprint` in New Frontend System.
+6. Create a component calling `useApi(deploymentApiRef)` and rendering loading, error, empty, and success states.
+7. Verify Discovery API resolves the right backend URL locally and behind a reverse proxy.
+8. Test calling an external API through the proxy with `allowedMethods: ['GET']`.
+9. If upstream needs a secret, move the credential to the backend plugin and never expose it to the frontend.
+10. Make a backend-to-backend request to Catalog using Discovery Service and a plugin request token.
+11. Test HTTP 401, 403, 404, 429, and 5xx.
+12. Write frontend tests using `mockApis.discovery` and `mockApis.fetch`.
+13. Verify unauthorized users cannot call the route directly.
+14. Document the API contract, plugin ID, endpoints, auth flow, and error handling.
 
-Bảng ghi nhận:
+Tracking table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to verify | Notes |
 | --- | --- | --- |
-| Backend route | Route hoạt động với plugin ID đúng | ... |
-| Discovery | Base URL được resolve theo môi trường | ... |
-| Fetch | Request gửi đúng path và auth | ... |
-| Utility API | Component chỉ phụ thuộc interface nghiệp vụ | ... |
-| Frontend system | Factory/Blueprint được đăng ký đúng | ... |
-| Proxy | Chỉ cho phép route và method cần thiết | ... |
-| Backend auth | Request không hợp lệ bị từ chối | ... |
-| Service-to-service | Token đúng target và không bị reuse | ... |
-| Error handling | UI có loading/error/empty/success states | ... |
-| Tests | Discovery/Fetch và API client được mock | ... |
+| Backend route | Route operates under the right plugin ID | ... |
+| Discovery | Base URL resolves per environment | ... |
+| Fetch | Requests hit the right path with auth | ... |
+| Utility API | Component depends only on domain interface | ... |
+| Frontend system | Factory/Blueprint registered properly | ... |
+| Proxy | Only required routes and methods allowed | ... |
+| Backend auth | Invalid requests rejected | ... |
+| Service-to-service | Token targets right plugin and is never reused | ... |
+| Error handling | UI handles loading/error/empty/success states | ... |
+| Tests | Discovery/Fetch and API client mocked | ... |
 
-## 26. Checklist và tiêu chí hoàn thành
+## 26. Checklist and Completion Criteria
 
-- [ ] Đã xác định API nằm ở backend plugin, plugin khác, external API hay proxy.
-- [ ] Frontend dùng Discovery API để tìm base URL theo plugin ID.
-- [ ] Gọi `getBaseUrl` ngay trước request; không hardcode hoặc cache URL lâu dài.
-- [ ] Frontend dùng Fetch API cho request Backstage cần auth behavior.
-- [ ] API client kiểm tra `response.ok`, parse và validate response.
-- [ ] API interface/ApiRef được đặt ở package có thể chia sẻ nếu plugin khác cần dùng.
-- [ ] Classic Frontend dùng API factory và refs đúng package.
-- [ ] New Frontend System dùng `coreApis`, `ApiBlueprint` và `createFrontendPlugin` theo version hiện hành.
-- [ ] Component lấy API qua `useApi` và xử lý loading/error/empty/success.
-- [ ] Proxy route giới hạn credentials, methods và headers.
-- [ ] Secret upstream chỉ được giữ ở backend/secret manager.
-- [ ] Backend route kiểm tra authentication, authorization và input.
-- [ ] Backend-to-backend dùng Discovery Service và plugin request token đúng target.
-- [ ] Token service-to-service được tạo ngay trước request, không lưu hoặc reuse.
-- [ ] Request thay mặt user giữ credentials của người gọi khi phù hợp.
-- [ ] Có timeout, cancellation, pagination, retry và cache policy phù hợp.
-- [ ] Unit/integration tests mock Discovery, Fetch và API client.
-- [ ] Đã kiểm tra 401, 403, 404, 429, 5xx và network failure.
-- [ ] Không có credential hoặc dữ liệu nhạy cảm trong frontend bundle, logs hay error messages.
-- [ ] Đã kiểm tra hoạt động khi Backstage chạy sau reverse proxy hoặc split backend.
+- [ ] Identified whether the API lives in a backend plugin, another plugin, an external API, or behind a proxy.
+- [ ] Frontend uses the Discovery API to resolve base URLs by plugin ID.
+- [ ] Calls `getBaseUrl` right before each request; never hard-codes or caches URLs long-term.
+- [ ] Frontend uses the Fetch API for Backstage requests requiring auth behavior.
+- [ ] API client checks `response.ok`, parses, and validates responses.
+- [ ] API interface/`ApiRef` lives in a shareable package if other plugins need it.
+- [ ] Classic Frontend uses API factories and refs from the right package.
+- [ ] New Frontend System uses `coreApis`, `ApiBlueprint`, and `createFrontendPlugin` per current version.
+- [ ] Component retrieves the API via `useApi` and handles loading/error/empty/success.
+- [ ] Proxy routes restrict credentials, methods, and headers.
+- [ ] Upstream secrets reside solely on the backend/secret manager.
+- [ ] Backend routes enforce authentication, authorization, and input validation.
+- [ ] Backend-to-backend calls use Discovery Service and plugin request tokens scoped to the target.
+- [ ] Service-to-service tokens are minted right before requests, never stored or reused.
+- [ ] Requests acting on behalf of a user preserve caller credentials when appropriate.
+- [ ] Appropriate timeout, cancellation, pagination, retry, and cache policies are in place.
+- [ ] Unit/integration tests mock Discovery, Fetch, and the API client.
+- [ ] Tested 401, 403, 404, 429, 5xx, and network failures.
+- [ ] No credentials or sensitive data appear in frontend bundles, logs, or error messages.
+- [ ] Verified behavior when Backstage runs behind a reverse proxy or split backend.
 
-Người học hoàn thành chủ đề **Plugin frontend — Gọi backend qua discovery, fetch và Utility APIs** khi có thể gọi đúng backend theo plugin ID, dùng Fetch API theo cơ chế xác thực của Backstage, đóng gói HTTP client thành Utility API, lựa chọn proxy hoặc backend plugin cho external services và xác thực service-to-service giữa backend plugins. Đây là nền tảng để **DEVOPS_BACKSTAGE** xây dựng frontend plugin có thể triển khai ở nhiều môi trường, dễ kiểm thử và giữ credential cùng logic phân quyền ở đúng ranh giới.
+Learners complete the **Frontend Plugins — Calling Backends via Discovery, Fetch, and Utility APIs** topic when they can target the right backend by plugin ID, use the Fetch API with Backstage auth, encapsulate HTTP clients as Utility APIs, choose between proxy and backend plugins for external services, and authenticate service-to-service calls between backend plugins. This forms the foundation for **DEVOPS_BACKSTAGE** to build frontend plugins that deploy cleanly across environments, remain easy to test, and keep credentials and authorization at the proper boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Consuming Utility APIs](https://backstage.io/docs/frontend-system/utility-apis/consuming/)
 - [Backstage — Creating Utility APIs](https://backstage.io/docs/frontend-system/utility-apis/creating/)

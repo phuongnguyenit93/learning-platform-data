@@ -1,21 +1,21 @@
-# Kiểm tra sức khỏe, readiness và khả năng chấp nhận kết nối mới
+# Health Checks, Readiness, and New Connection Admission
 
-Một RSocket service có thể vẫn chạy process nhưng không còn sẵn sàng nhận request: listener chưa bind xong, cấu hình chưa tải đủ, instance đang quá tải hoặc ứng dụng chuẩn bị shutdown. Ngược lại, một dependency bên ngoài có thể tạm lỗi trong khi process và RSocket server vẫn hoạt động bình thường. Nếu gom tất cả các trạng thái này thành một cờ `healthy`, orchestrator có thể restart nhầm instance hoặc tiếp tục gửi traffic vào node đang rời cụm.
+An RSocket service can have a running process yet no longer be ready to accept requests: the listener has not finished binding, configuration has not fully loaded, the instance is overloaded, or the application is preparing to shut down. Conversely, an external dependency may experience a transient error while the process and RSocket server remain healthy. Collapsing all of these states into a single `healthy` flag can cause the orchestrator to restart instances unnecessarily or continue routing traffic to a node leaving the cluster.
 
-Triển khai vận hành cần tách bốn câu hỏi:
+Operational deployment must separate four questions:
 
-| Khái niệm | Câu hỏi | Hành động thường tương ứng |
+| Concept | Question | Typical Action |
 | --- | --- | --- |
-| Liveness | Process còn hoạt động và có khả năng tự phục hồi không? | Nếu lỗi không thể tự phục hồi, restart instance |
-| Readiness | Instance có thể xử lý traffic mới ở thời điểm này không? | Nếu chưa sẵn sàng, ngừng định tuyến traffic tới instance |
-| Startup | Instance đã hoàn tất khởi tạo cần thiết chưa? | Cho phép khởi động lâu hơn trước khi liveness bắt đầu |
-| Admission / drain | Server có nhận connection hoặc interaction mới không, và request đang chạy còn bao nhiêu? | Từ chối công việc mới, chờ công việc đang chạy kết thúc rồi dừng server |
+| Liveness | Is the process alive and able to recover on its own? | If unrecoverable, restart the instance |
+| Readiness | Can the instance handle new traffic right now? | If not ready, stop routing traffic to the instance |
+| Startup | Has the instance finished required initialization? | Allow longer startup before liveness checks begin |
+| Admission / drain | Does the server accept new connections or interactions, and how many in-flight requests remain? | Reject new work, wait for in-flight work to finish, then stop the server |
 
-Readiness là tín hiệu cho hệ thống định tuyến. Nó không tự đóng listener RSocket, không tự từ chối một `SETUP` trực tiếp và không tự kết thúc các stream đang chạy. Muốn shutdown có kiểm soát, ứng dụng cần một admission gate và quy trình drain riêng.
+Readiness is a signal to the routing system. It does not automatically close the RSocket listener, reject a direct `SETUP`, or terminate running streams. For controlled shutdowns, the application needs a dedicated admission gate and drain procedure.
 
-## 1. Vì sao RSocket cần health check riêng?
+## 1. Why Does RSocket Need Dedicated Health Checks?
 
-RSocket thường giữ một kết nối TCP hoặc WebSocket trong thời gian dài. Nhiều interaction có thể multiplex trên cùng một connection; request-response, fire-and-forget, request-stream và request-channel không nhất thiết tạo một connection mới cho mỗi request.
+RSocket typically holds a TCP or WebSocket connection open for a long time. Many interactions can multiplex over the same connection; request-response, fire-and-forget, request-stream, and request-channel do not necessarily open a new connection per request.
 
 ```text
 Kubernetes / Load balancer
@@ -23,7 +23,7 @@ Kubernetes / Load balancer
           | readiness + service discovery
           v
    RSocket instance A
-     | listener TCP / WebSocket
+     | TCP / WebSocket listener
      | RSocket SETUP
      +-----------------------------+
      | connection 1                | connection 2
@@ -32,49 +32,49 @@ Kubernetes / Load balancer
      +---------- handlers ----------+
 ```
 
-Có hai loại kiểm tra khác nhau:
+There are two distinct kinds of checks:
 
-- **Health endpoint** thường là HTTP Actuator, ví dụ `/actuator/health/readiness`. Nó báo trạng thái của process và RSocket listener cho Kubernetes hoặc load balancer.
-- **RSocket protocol health check** mở một RSocket connection và gọi một route kiểm tra, ví dụ `health.ping`. Nó kiểm tra sâu hơn đường đi RSocket, nhưng cần được giới hạn tần suất và timeout để không trở thành tải phụ.
+- **Health endpoint**, typically HTTP Actuator such as `/actuator/health/readiness`. It reports the state of the process and RSocket listener to Kubernetes or the load balancer.
+- **RSocket protocol health check**, which opens an RSocket connection and calls a test route such as `health.ping`. It verifies deeper along the RSocket path, but must be rate- and timeout-bounded so it does not become extra load.
 
-Với RSocket chạy TCP trên cổng 7000, Actuator có thể chạy ở cổng quản trị HTTP 8081. Hai cổng phục vụ hai giao thức khác nhau; health endpoint trên 8081 chỉ đáng tin khi nó kiểm tra cả trạng thái listener RSocket ở cổng 7000.
+With RSocket running over TCP on port 7000, Actuator can run on an HTTP management port like 8081. Two ports serve two different protocols; a health endpoint on 8081 is reliable only when it also checks the state of the RSocket listener on port 7000.
 
-## 2. Phân biệt liveness, readiness và startup
+## 2. Distinguishing Liveness, Readiness, and Startup
 
-### 2.1. Liveness: process có thể tiếp tục chạy không?
+### 2.1. Liveness: Can the Process Keep Running?
 
-Liveness nên kiểm tra các lỗi nội bộ nghiêm trọng khiến instance không thể tiếp tục phục vụ, chẳng hạn event loop bị kẹt, invariant quan trọng bị phá vỡ hoặc một thành phần cốt lõi đã chết và không có cách phục hồi tại chỗ.
+Liveness should check severe internal failures that prevent the instance from continuing to serve, such as a stuck event loop, a broken critical invariant, or a core component that died with no way to recover in place.
 
-Không đưa database, message broker, service discovery hoặc API dùng chung của toàn hệ thống vào liveness. Nếu một database dùng chung tạm ngừng, Kubernetes có thể restart tất cả RSocket instances cùng lúc. Các instance mới lại cố kết nối tới database đang lỗi, làm tăng tải và tạo cascading failure.
+Do not include shared databases, message brokers, service discovery, or system-wide APIs in liveness. If a shared database briefly goes down, Kubernetes could restart every RSocket instance simultaneously. The fresh instances would immediately attempt to reconnect to the failing database, increasing load and triggering a cascading failure.
 
-### 2.2. Readiness: instance có thể nhận traffic mới không?
+### 2.2. Readiness: Can the Instance Accept New Traffic?
 
-Readiness phản ánh khả năng phục vụ tại thời điểm kiểm tra. Với RSocket service, readiness thường cần xác minh:
+Readiness reflects serving capacity at the moment of the check. For an RSocket service, readiness typically verifies:
 
-- RSocket listener đã bind và đang hoạt động.
-- Ứng dụng đã hoàn tất tải cấu hình, migration hoặc warm-up bắt buộc.
-- Admission gate đang cho phép nhận công việc mới.
-- Những dependency riêng của instance mà nghiệp vụ không thể hoạt động nếu thiếu chúng đang sẵn sàng.
-- Instance không ở trạng thái drain, maintenance hoặc overload cần được loại khỏi pool.
+- The RSocket listener is bound and active.
+- The application has completed required config loading, migrations, or warm-up.
+- The admission gate allows accepting new work.
+- Instance-specific dependencies without which business logic cannot operate are ready.
+- The instance is not in drain, maintenance, or overload requiring removal from the pool.
 
-Không mặc định đưa mọi dependency bên ngoài vào readiness. Nếu một dependency dùng chung bị lỗi, hãy cân nhắc ứng dụng có thể dùng cache, circuit breaker, fallback hoặc trả lỗi có kiểm soát hay không. Chỉ đánh dấu tất cả instances unready khi thực sự không có request nào có thể được xử lý an toàn.
+Do not include every external dependency in readiness by default. If a shared dependency fails, evaluate whether the application can rely on caches, circuit breakers, fallbacks, or controlled error responses. Mark all instances unready only when truly no requests can be processed safely.
 
-### 2.3. Startup probe: cho phép khởi động lâu hơn
+### 2.3. Startup Probe: Allowing Longer Initialization
 
-Startup probe phù hợp khi ứng dụng cần thời gian để tải dữ liệu, khởi tạo RSocket listener, tạo connection pool hoặc thực hiện tác vụ startup. Khi startup probe chưa thành công, Kubernetes chưa chạy liveness và readiness probe. Nhờ vậy, không cần đặt liveness delay quá dài chỉ để chờ một lần khởi động chậm.
+Startup probes fit when an application needs time to load data, initialize the RSocket listener, warm connection pools, or run startup tasks. Until the startup probe succeeds, Kubernetes holds off running liveness and readiness probes. Thus, you do not need an overly long liveness initial delay just to accommodate a slow startup.
 
-Nếu startup thông thường mất 20 giây nhưng đôi khi cần 90 giây, hãy đặt startup budget đủ lớn cho trường hợp xấu đã đo được. Không đặt ngưỡng vô hạn để che lỗi startup thật.
+If normal startup takes 20 seconds but occasionally requires 90 seconds, size the startup budget for the measured worst case. Do not set an infinite budget that hides genuine startup failures.
 
-## 3. Spring Boot Actuator cho readiness
+## 3. Spring Boot Actuator for Readiness
 
-Spring Boot có `ApplicationAvailability` và hai trạng thái `LivenessState`/`ReadinessState`. Actuator cung cấp các health group:
+Spring Boot provides `ApplicationAvailability` and `LivenessState`/`ReadinessState`. Actuator exposes health groups:
 
 - `/actuator/health/liveness`
 - `/actuator/health/readiness`
 
-Trong Spring Boot, readiness thường chuyển sang `ACCEPTING_TRAFFIC` sau khi `ApplicationReadyEvent` và các runner hoàn tất. Khi shutdown, readiness chuyển sang `REFUSING_TRAFFIC`. Có thể chủ động cập nhật trạng thái khi ứng dụng bước vào maintenance hoặc drain.
+In Spring Boot, readiness normally transitions to `ACCEPTING_TRAFFIC` after `ApplicationReadyEvent` and runners finish. On shutdown, readiness transitions to `REFUSING_TRAFFIC`. State can also be updated explicitly when entering maintenance or drain.
 
-Ví dụ cấu hình RSocket TCP cùng cổng quản trị HTTP riêng:
+Example RSocket TCP configuration with a separate HTTP management port:
 
 ```yaml
 spring:
@@ -102,11 +102,11 @@ management:
           include: "readinessState,rsocketAdmission"
 ```
 
-`rsocketAdmission` là health contributor tùy chỉnh sẽ được tạo ở phần tiếp theo. Nó xác minh trạng thái listener/admission của RSocket server. Nếu không có health contributor này, readiness group mặc định chỉ biết trạng thái availability của Spring Boot, chưa chắc biết RSocket TCP listener có đang hoạt động hay không.
+`rsocketAdmission` is a custom health contributor built in the next section. It checks the RSocket server's listener/admission state. Without this contributor, the default readiness group only knows Spring Boot's availability state and may not know whether the RSocket TCP listener is actually active.
 
-Ví dụ giả định ứng dụng có HTTP server để expose Actuator. Nếu ứng dụng chỉ chạy RSocket TCP và không có HTTP server, cần bổ sung management web server phù hợp hoặc dùng probe `exec`/sidecar có RSocket client; chỉ khai báo `management.server.port` không tự tạo ra một health endpoint nếu ứng dụng không có web infrastructure.
+The example assumes the application includes an HTTP server to expose Actuator. If the application runs only RSocket TCP with no HTTP server, either add an appropriate management web server or use an `exec` probe/sidecar with an RSocket client; merely setting `management.server.port` does not create a health endpoint if the app lacks web infrastructure.
 
-Nếu ứng dụng có HTTP server chính và muốn đặt probe trên cùng cổng với traffic ứng dụng, có thể bật:
+If the application has a primary HTTP server and you want probes on the same port as application traffic, enable:
 
 ```yaml
 management:
@@ -117,13 +117,13 @@ management:
         add-additional-paths: true
 ```
 
-Spring Boot khi đó cung cấp thêm `/livez` và `/readyz` trên main server port. Nếu Actuator ở management port riêng, hãy kiểm tra health endpoint trên cổng quản trị và đảm bảo readiness group vẫn kiểm tra được listener RSocket thực tế. Một management port khỏe không tự chứng minh cổng RSocket khỏe.
+Spring Boot then also exposes `/livez` and `/readyz` on the main server port. If Actuator sits on a separate management port, target probes at the management port while ensuring the readiness group still checks the real RSocket listener. A healthy management port alone does not prove the RSocket port is healthy.
 
-Chỉ expose health endpoint cần thiết. Không bật toàn bộ Actuator endpoints ra Internet và không trả chi tiết connection, credential, địa chỉ nội bộ hoặc exception nhạy cảm trong health response.
+Expose only the required health endpoints. Do not expose all Actuator endpoints to the Internet and do not leak connection details, credentials, internal addresses, or sensitive exceptions in health responses.
 
-## 4. Health indicator theo dõi trạng thái RSocket
+## 4. Health Indicator Tracking RSocket State
 
-Một admission gate đơn giản có thể giữ trạng thái listener và khả năng nhận kết nối mới:
+A simple admission gate can track listener state and willingness to accept new connections:
 
 ```java
 @Component
@@ -161,9 +161,9 @@ public class RSocketAdmissionGate {
 }
 ```
 
-Đánh dấu listener bound sau khi server thực sự bind thành công. Với Spring Boot server được quản lý trong application lifecycle, có thể cập nhật trạng thái ở bước lifecycle tương ứng sau khi server đã start; nếu server được bind thủ công, cập nhật ngay sau `bind()` thành công. Khi listener dừng hoặc lỗi, phải xóa trạng thái bound. Không đặt `listenerBound=true` chỉ vì ApplicationContext đã được tạo.
+Mark the listener bound only after the server actually binds successfully. With a Spring Boot-managed server, update state at the appropriate lifecycle step after the server starts; if bound manually, update immediately after `bind()` succeeds. Clear the bound state if the listener stops or fails. Never set `listenerBound=true` merely because the `ApplicationContext` was created.
 
-Đăng ký health contributor có tên `rsocketAdmission` để readiness group sử dụng:
+Register a health contributor named `rsocketAdmission` for the readiness group:
 
 ```java
 @Configuration
@@ -185,13 +185,13 @@ public class RSocketHealthConfiguration {
 }
 ```
 
-Khi listener chưa bind hoặc admission gate đã đóng, readiness trả trạng thái không phục vụ. Spring Boot ánh xạ `OUT_OF_SERVICE` thành health status không thành công cho probe. Liveness vẫn có thể `UP`, vì instance đang drain có chủ đích và không cần bị restart.
+When the listener is unbound or the admission gate is closed, readiness returns an out-of-service state. Spring Boot maps `OUT_OF_SERVICE` to a failing health status for probes. Liveness can remain `UP` because the instance is intentionally draining and should not be restarted.
 
-## 5. Đồng bộ readiness với vòng đời ứng dụng
+## 5. Syncing Readiness with Application Lifecycle
 
-Spring Boot tự chuyển readiness sang `ACCEPTING_TRAFFIC` khi ứng dụng hoàn tất startup. Ứng dụng cần đồng bộ admission gate với thời điểm listener RSocket thực sự sẵn sàng.
+Spring Boot automatically transitions readiness to `ACCEPTING_TRAFFIC` once startup completes. The application must synchronize the admission gate with when the RSocket listener is truly ready.
 
-Ví dụ lifecycle signal cho một RSocket listener do Spring Boot quản lý:
+Example lifecycle signaling for a Spring Boot-managed RSocket listener:
 
 ```java
 @Component
@@ -209,8 +209,8 @@ public class RSocketAvailabilityLifecycle {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-        // Giả định RSocket server đã bind trong lifecycle của Boot.
-        // Với server bind thủ công, cập nhật listenerBound ngay sau bind thành công.
+        // Assumes RSocket server has bound during Boot lifecycle.
+        // For manually bound servers, update listenerBound right after bind succeeds.
         gate.markListenerBound();
         gate.startAccepting();
     }
@@ -223,25 +223,25 @@ public class RSocketAvailabilityLifecycle {
 }
 ```
 
-`beginDrain()` nên được gọi bởi shutdown coordinator hoặc một hook quản trị nội bộ đã được bảo vệ. Không cần mở một REST endpoint drain công khai. Trong hệ thống có server restart độc lập với Spring Context, cần nối sự kiện stop/error thực tế của listener vào gate để health phản ánh đúng trạng thái sau khi server gặp sự cố.
+`beginDrain()` should be invoked by a shutdown coordinator or a protected internal admin hook. No public drain REST endpoint is necessary. In systems where servers restart independently of the Spring Context, wire actual listener stop/error events into the gate so health reflects true state after server failures.
 
-## 6. Readiness không tự chặn RSocket connection mới
+## 6. Readiness Does Not Automatically Block New RSocket Connections
 
-Khi readiness chuyển sang `REFUSING_TRAFFIC`, Kubernetes sẽ đánh dấu Pod không sẵn sàng và loại địa chỉ Pod khỏi EndpointSlice của Service. Load balancer hoặc service discovery sau đó ngừng chọn instance này cho traffic mới.
+When readiness switches to `REFUSING_TRAFFIC`, Kubernetes marks the Pod unready and removes its IP from the Service's EndpointSlice. Load balancers or service discovery then stop picking that instance for new traffic.
 
-Tuy nhiên, readiness chỉ là tín hiệu định tuyến. Nó không đóng socket hiện có. Với RSocket, điều này đặc biệt quan trọng vì client có thể giữ connection lâu và gửi nhiều interaction trên cùng connection. Một load balancer có thể không chuyển connection đã thiết lập sang Pod khác.
+However, readiness is only a routing signal. It does not close existing sockets. With RSocket, this matters especially because clients can hold connections open for a long time and send many interactions over the same connection. A load balancer might not migrate an established connection to another Pod.
 
-Cần phân biệt ba lớp admission:
+Distinguish three admission layers:
 
-| Lớp | Ngăn điều gì? | Cách triển khai |
+| Layer | Prevents What? | Implementation |
 | --- | --- | --- |
-| Readiness | Router chọn instance cho traffic mới | Actuator readiness / Kubernetes Service |
-| Connection admission | RSocket peer thiết lập session mới | Kiểm tra `SETUP` trong `SocketAcceptor` |
-| Interaction admission | Client mở request mới trên connection đang tồn tại | Gate ở responder `RSocket` hoặc chính sách LEASE |
+| Readiness | Routers picking the instance for new traffic | Actuator readiness / Kubernetes Service |
+| Connection admission | RSocket peers establishing new sessions | `SETUP` check in `SocketAcceptor` |
+| Interaction admission | Clients opening new requests on existing connections | Gate in responder `RSocket` or `LEASE` policy |
 
-### 6.1. Từ chối SETUP mới với SocketAcceptorInterceptor
+### 6.1. Rejecting New SETUPs with SocketAcceptorInterceptor
 
-RSocket Java cho phép chặn connection ở thời điểm xử lý `SETUP`. Ví dụ dưới đây dùng `RSocketServerCustomizer` của Spring Boot và `SocketAcceptorInterceptor` của RSocket Java:
+RSocket Java lets you reject connections while handling `SETUP`. The example below uses Spring Boot's `RSocketServerCustomizer` and RSocket Java's `SocketAcceptorInterceptor`:
 
 ```java
 @Configuration
@@ -262,13 +262,13 @@ public class RSocketAdmissionConfiguration {
 }
 ```
 
-Đây là ví dụ cho Netty RSocket server được Spring Boot quản lý. Nếu ứng dụng expose RSocket qua WebFlux WebSocket route, hãy áp dụng admission policy ở đúng WebSocket/RSocket handler của phiên bản Spring đang dùng.
+This example targets a Netty RSocket server managed by Spring Boot. If the application exposes RSocket over a WebFlux WebSocket route, apply the admission policy at the appropriate WebSocket/RSocket handler for your Spring version.
 
-Gate được kiểm tra khi xử lý RSocket `SETUP`. Với TCP, TCP handshake có thể đã hoàn tất trước khi server từ chối `SETUP`; client vẫn nhận được lỗi setup và không có RSocket session hoạt động. Client nên xử lý lỗi từ chối bằng backoff có giới hạn, tránh reconnect liên tục vào node đang drain.
+The gate is checked when processing RSocket `SETUP`. Over TCP, the TCP handshake may have already finished before the server rejects `SETUP`; the client still receives the setup error and gets no active RSocket session. Clients should handle rejection errors with bounded backoff to avoid repeatedly reconnecting to a draining node.
 
-### 6.2. Chặn interaction mới trên persistent connection
+### 6.2. Blocking New Interactions on Persistent Connections
 
-Chỉ chặn `SETUP` chưa đủ. Một client có thể đã kết nối từ trước và tiếp tục mở request-response, stream hoặc channel trong lúc server đang drain. Có thể bọc responder bằng `RSocketProxy` để kiểm tra admission ở thời điểm subscribe. Đoạn sau được thêm vào cùng callback `server.interceptors(registry -> { ... })` của customizer ở phần trước:
+Blocking `SETUP` alone is not enough. A previously connected client can keep opening request-response, stream, or channel interactions while the server drains. You can wrap the responder with `RSocketProxy` to enforce admission at subscribe time. Add the following inside the same `server.interceptors(registry -> { ... })` callback from the previous customizer:
 
 ```java
 registry.forResponder(source -> new RSocketProxy(source) {
@@ -303,17 +303,17 @@ registry.forResponder(source -> new RSocketProxy(source) {
 });
 ```
 
-Đoạn interceptor này có thể đăng ký cùng `forSocketAcceptor` trong cùng `RSocketServerCustomizer`. `Mono.defer`/`Flux.defer` đảm bảo gate được kiểm tra khi interaction bắt đầu. Request đã được chấp nhận trước thời điểm drain tiếp tục chạy; request mới sau khi gate đóng bị từ chối.
+This interceptor can be registered alongside `forSocketAcceptor` in the same `RSocketServerCustomizer`. `Mono.defer`/`Flux.defer` ensures the gate is checked when the interaction starts. Requests already accepted before draining continue running; new requests after the gate closes are rejected.
 
-`RejectedException` và `RejectedSetupException` là các loại lỗi từ chối có thể retry theo protocol. Client vẫn cần backoff, tôn trọng readiness/service discovery và giới hạn số lần thử. Nếu không muốn retry ngay, hãy cấu hình retry policy ở client phù hợp với trạng thái drain.
+`RejectedException` and `RejectedSetupException` are protocol-retryable rejections. Clients still need backoff, respect for readiness/service discovery, and retry limits. If immediate retries are undesirable, configure client retry policies suited to draining states.
 
-## 7. Theo dõi request đang chạy để drain
+## 7. Tracking In-Flight Requests for Draining
 
-Không thể biết thời điểm an toàn để dừng server chỉ bằng số connection. Một connection có thể không có request nào, hoặc có một request-stream kéo dài hàng giờ. Cần theo dõi active interactions, cancellation và terminal signal.
+Connection count alone cannot tell when it is safe to stop the server. A connection might carry zero requests, or a request-stream lasting hours. You must track active interactions, cancellations, and terminal signals.
 
-RSocket Java có `RequestInterceptor` để quan sát vòng đời request. Ví dụ đếm số interaction đang hoạt động trên toàn server:
+RSocket Java provides `RequestInterceptor` to observe request lifecycles. Example counting active interactions across the server:
 
-Đăng ký đoạn interceptor này trong callback `server.interceptors(registry -> { ... })` của `RSocketServerCustomizer`, cùng các interceptor admission ở phần trước:
+Register this interceptor inside `server.interceptors(registry -> { ... })` of `RSocketServerCustomizer`, alongside the admission interceptors above:
 
 ```java
 AtomicInteger inFlight = new AtomicInteger();
@@ -344,26 +344,26 @@ server.interceptors(registry -> registry.forRequestsInResponder(socket ->
         }));
 ```
 
-`onStart` được gọi khi request đã được chấp nhận và bắt đầu. Sau đó request kết thúc qua `onTerminate` hoặc `onCancel`; hai callback này loại trừ nhau. `onReject` chỉ ghi nhận request bị từ chối, không giảm bộ đếm vì request đó chưa được tính vào `inFlight`.
+`onStart` fires once a request is accepted and begins. The request later ends via either `onTerminate` or `onCancel`; these two callbacks are mutually exclusive. `onReject` only records rejected requests and does not decrement the counter because rejected requests were never counted in `inFlight`.
 
-Trong code thực tế, đặt các bộ đếm này trong bean metrics dùng chung và xuất gauge/counter qua Micrometer. Nếu cần chờ chính xác đến `inFlight == 0`, hãy đồng bộ thao tác đóng admission với việc tăng bộ đếm để tránh race giữa request vừa được nhận và drain vừa bắt đầu. Có thể dùng lock/semaphore hoặc một drain coordinator có cơ chế atomic admission.
+In production code, place these counters in a shared metrics bean and export gauges/counters via Micrometer. If you need to wait strictly until `inFlight == 0`, synchronize closing admission with incrementing the counter to avoid races between a newly admitted request and drain startup. Use a lock/semaphore or a drain coordinator with atomic admission.
 
-Đặt deadline cho drain. Một request-response thường có thể hoàn tất trong thời gian ngắn; request-stream và request-channel có thể kéo dài lâu hơn nhiều. Nếu stream không kết thúc trước deadline, ứng dụng cần chính sách cụ thể: gửi tín hiệu kết thúc nghiệp vụ, cancel stream, đóng session hoặc buộc đóng connection. Không giữ Pod mãi chỉ vì một subscription không bao giờ complete.
+Set a drain deadline. A request-response typically finishes quickly; request-streams and request-channels can run much longer. If a stream does not finish before the deadline, the application needs a concrete policy: emit a business completion signal, cancel the stream, close the session, or force-close the connection. Never hold a Pod indefinitely just because one subscription never completes.
 
-## 8. Quy trình graceful drain khi shutdown
+## 8. Graceful Drain Procedure on Shutdown
 
-Một quy trình shutdown có kiểm soát thường theo thứ tự:
+A controlled shutdown typically follows this order:
 
-1. **Đánh dấu unready:** đóng admission gate và phát `ReadinessState.REFUSING_TRAFFIC`.
-2. **Chờ định tuyến hội tụ:** cho Kubernetes EndpointSlice, service discovery và load balancer thời gian cập nhật.
-3. **Từ chối công việc mới:** từ chối `SETUP` mới và interaction mới trên các connection đang tồn tại.
-4. **Theo dõi công việc đang chạy:** chờ `inFlight` giảm về 0 hoặc đến drain deadline.
-5. **Đóng listener:** dừng nhận transport connection mới; sau đó đóng các session/stream còn lại theo chính sách.
-6. **Kết thúc process:** để Spring lifecycle hoàn tất trước khi Kubernetes hết termination grace period.
+1. **Mark unready:** close the admission gate and publish `ReadinessState.REFUSING_TRAFFIC`.
+2. **Wait for routing convergence:** give Kubernetes EndpointSlice, service discovery, and load balancers time to update.
+3. **Reject new work:** reject new `SETUP`s and new interactions on existing connections.
+4. **Track in-flight work:** wait for `inFlight` to drop to 0 or reach the drain deadline.
+5. **Close the listener:** stop accepting new transport connections; then close remaining sessions/streams per policy.
+6. **Exit the process:** let the Spring lifecycle complete before Kubernetes exhausts the termination grace period.
 
-Với RSocket TCP server được quản lý bởi Spring Boot, `org.springframework.boot.rsocket.server.RSocketServer` có lifecycle `start()`/`stop()`. Với RSocket Java core, `RSocketServer.bind(...)` trả về một `Closeable` có thể dispose để dừng server. Các API này điều khiển server listener; không mặc định rằng chúng tự chờ mọi application stream hoàn tất. Hãy kết hợp admission gate, in-flight tracking và test shutdown trên đúng transport/version.
+For an RSocket TCP server managed by Spring Boot, `org.springframework.boot.rsocket.server.RSocketServer` exposes `start()`/`stop()` lifecycle methods. In core RSocket Java, `RSocketServer.bind(...)` returns a `Closeable` that can be disposed to stop the server. These APIs control the server listener; do not assume they automatically wait for all application streams to finish. Combine an admission gate, in-flight tracking, and shutdown tests on your exact transport/version.
 
-Ví dụ cấu hình graceful shutdown cho embedded HTTP server:
+Example graceful shutdown configuration for an embedded HTTP server:
 
 ```yaml
 server:
@@ -374,24 +374,24 @@ spring:
     timeout-per-shutdown-phase: 45s
 ```
 
-`server.shutdown=graceful` áp dụng cho embedded web server của Spring Boot. Nếu RSocket chạy trên TCP listener riêng, cần quản lý lifecycle của RSocket server riêng. Nếu RSocket chạy qua WebSocket trên WebFlux, graceful shutdown của HTTP server giúp xử lý HTTP listener/handshake, nhưng các WebSocket session đã upgrade vẫn là kết nối dài hạn và cần chính sách drain/cancel riêng.
+`server.shutdown=graceful` applies to Spring Boot's embedded web server. If RSocket runs on a separate TCP listener, manage the RSocket server's lifecycle separately. If RSocket runs over WebSocket on WebFlux, HTTP server graceful shutdown handles the HTTP listener/handshake, but already-upgraded WebSocket sessions remain long-lived connections needing their own drain/cancel policy.
 
-### 8.1. Kubernetes preStop và termination grace period
+### 8.1. Kubernetes preStop and Termination Grace Period
 
-Kubernetes gọi `preStop` trước khi gửi TERM tới container. Thời gian chạy `preStop` được tính vào `terminationGracePeriodSeconds`; không cộng thêm sau grace period. Vì vậy cần chọn grace period lớn hơn tổng thời gian:
+Kubernetes invokes `preStop` before sending TERM to the container. `preStop` execution time counts toward `terminationGracePeriodSeconds`; it is not added on top of the grace period. Therefore, choose a grace period larger than the sum of:
 
 ```text
 terminationGracePeriodSeconds
   >= preStop / trigger drain
-   + thời gian load balancer ngừng gửi traffic
-   + thời gian chờ in-flight interactions
-   + thời gian đóng listener và cleanup
+   + time for load balancers to stop sending traffic
+   + wait time for in-flight interactions
+   + time to close listener and clean up
    + safety margin
 ```
 
-Hook `preStop` có thể gọi một lệnh drain nội bộ hoặc trigger cơ chế shutdown coordinator. Nếu cần chờ EndpointSlice/LB hội tụ, dùng khoảng chờ đã đo trong môi trường triển khai. Không dựa vào một `sleep` tùy ý mà không đo thời gian cập nhật endpoint.
+The `preStop` hook can invoke an internal drain command or trigger the shutdown coordinator. If waiting for EndpointSlice/LB convergence, use a wait duration measured in the target deployment environment. Do not rely on an arbitrary `sleep` without measuring endpoint propagation time.
 
-Ví dụ Kubernetes probe cho management HTTP port:
+Example Kubernetes probe configuration for a management HTTP port:
 
 ```yaml
 spec:
@@ -426,113 +426,113 @@ spec:
         timeoutSeconds: 2
 ```
 
-Các giá trị là ví dụ để bắt đầu, không phải ngưỡng dùng chung cho mọi ứng dụng. Startup budget ở ví dụ là khoảng 150 giây theo `failureThreshold × periodSeconds`. Readiness cần đủ nhạy để loại instance đang drain; liveness cần đủ ổn định để không restart do một đợt quá tải ngắn.
+These values are starting examples, not universal thresholds. The startup budget in the example is roughly 150 seconds per `failureThreshold × periodSeconds`. Readiness must be sensitive enough to remove draining instances quickly; liveness must be stable enough not to restart pods during a brief overload spike.
 
-Nếu Actuator nằm trên main HTTP port, có thể dùng `/livez` và `/readyz` khi đã bật `management.endpoint.health.probes.add-additional-paths=true`. Nếu ứng dụng chỉ có RSocket TCP và management HTTP port riêng, giữ probe ở management port nhưng đảm bảo custom health indicator kiểm tra listener TCP thực tế.
+If Actuator runs on the main HTTP port, `/livez` and `/readyz` can be used once `management.endpoint.health.probes.add-additional-paths=true` is enabled. If the application has RSocket TCP with a separate management HTTP port, keep probes on the management port while ensuring the custom health indicator checks the actual TCP listener.
 
-`tcpSocket` probe vào cổng 7000 chỉ xác nhận TCP port có thể mở kết nối. Nó không xác minh RSocket `SETUP`, MIME type, authentication, route hoặc khả năng xử lý request. Nếu cần kiểm tra end-to-end protocol, tạo một probe client RSocket nhẹ gọi route health chuyên dụng với timeout ngắn; không dùng route nghiệp vụ nặng làm health probe.
+A `tcpSocket` probe on port 7000 only confirms the TCP port accepts connections. It does not verify RSocket `SETUP`, MIME types, authentication, routes, or request-handling ability. If end-to-end protocol verification is needed, build a lightweight RSocket probe client calling a dedicated health route with a short timeout; never use heavy business routes as health probes.
 
-## 9. Readiness cho dependency và overload
+## 9. Readiness for Dependencies and Overload
 
-Readiness có thể chuyển sang `REFUSING_TRAFFIC` sau startup nếu instance không còn đủ khả năng nhận việc mới. Ví dụ:
+Readiness may transition to `REFUSING_TRAFFIC` after startup if the instance can no longer accept new work. Examples:
 
-- Connection pool cục bộ đã hết và không thể phục hồi.
-- Bộ nhớ hoặc queue nội bộ đã chạm ngưỡng admission.
-- Instance đang thay chứng thư hoặc thay cấu hình transport.
-- Server đang drain để rolling deployment.
-- Một dependency chỉ tồn tại riêng cho instance này đã mất và không có fallback.
+- A local connection pool is exhausted and cannot recover.
+- Memory or internal queues hit admission thresholds.
+- The instance is rotating certificates or transport configuration.
+- The server is draining for a rolling deployment.
+- An instance-exclusive dependency is lost with no fallback.
 
-Không nên đánh dấu unready chỉ vì CPU tăng nhẹ hoặc một request chậm. Nếu mọi instance đều unready cùng lúc, Service có thể không còn endpoint và client không kết nối được. Với overload ngắn, cân nhắc giới hạn request, backpressure, RSocket LEASE, circuit breaker hoặc từ chối một phần traffic trước khi rút toàn bộ instance khỏi pool.
+Do not mark unready merely because CPU ticks up briefly or one request is slow. If all instances go unready simultaneously, the Service may have zero endpoints and clients cannot connect. For brief overloads, consider request limits, backpressure, RSocket `LEASE`, circuit breakers, or partial load shedding before pulling entire instances from the pool.
 
-Nếu dùng RSocket LEASE, cả hai phía phải hỗ trợ và client phải yêu cầu dùng lease. Server có thể kiểm soát số request được phép trong một khoảng thời gian. Khi drain, có thể ngừng cấp lease mới hoặc cấp lease với quota thấp; các lease đã cấp vẫn có thể còn hiệu lực tới khi hết hạn. LEASE là cơ chế điều tiết request, không thay thế readiness và connection admission.
+If using RSocket `LEASE`, both sides must support it and the client must request leases. The server can control how many requests are permitted within a time window. During drain, the server can stop issuing new leases or issue smaller quotas; previously granted leases may remain valid until they expire. `LEASE` is a request-throttling mechanism and does not replace readiness and connection admission.
 
-## 10. Quan sát sức khỏe và quá trình drain
+## 10. Observing Health and the Drain Process
 
-Health endpoint cho biết trạng thái tổng quát. Để hiểu tại sao instance không sẵn sàng hoặc shutdown bị kéo dài, hãy thu thập thêm metrics:
+Health endpoints show high-level status. To understand why an instance is unready or why shutdown drags on, collect additional metrics:
 
-| Metric / trạng thái | Ý nghĩa |
+| Metric / State | Meaning |
 | --- | --- |
-| `rsocket_listener_bound` | Listener đã bind và đang được quản lý |
-| `rsocket_accepting_connections` | Admission gate cho phép `SETUP` mới |
-| `rsocket_active_connections` | Số RSocket session đang tồn tại |
-| `rsocket_in_flight_interactions` | Số request đang chạy, gồm stream/channel chưa kết thúc |
-| `rsocket_rejected_setups_total` | Số connection setup bị từ chối khi drain |
-| `rsocket_rejected_requests_total` | Số interaction mới bị từ chối trên connection cũ |
-| `rsocket_drain_duration_seconds` | Thời gian từ lúc bắt đầu drain đến khi listener đóng |
-| `rsocket_drain_remaining_interactions` | Số request còn lại tại thời điểm drain deadline |
+| `rsocket_listener_bound` | Listener is bound and managed |
+| `rsocket_accepting_connections` | Admission gate permits new `SETUP`s |
+| `rsocket_active_connections` | Existing RSocket sessions |
+| `rsocket_in_flight_interactions` | Running requests, including open streams/channels |
+| `rsocket_rejected_setups_total` | Connection setups rejected during drain |
+| `rsocket_rejected_requests_total` | New interactions rejected on existing connections |
+| `rsocket_drain_duration_seconds` | Elapsed time from drain start to listener close |
+| `rsocket_drain_remaining_interactions` | Interactions still remaining at drain deadline |
 
-Ghi log các lần chuyển readiness, thời điểm đóng admission, số request còn hoạt động và lý do force close. Khi có nhiều instance, gắn instance ID và trace/correlation ID để xác định client còn kết nối vào node nào.
+Log readiness transitions, when admission closes, active request counts, and force-close reasons. With multiple instances, attach instance IDs and trace/correlation IDs to identify which node clients are still connected to.
 
-## 11. Kiểm thử health, readiness và admission
+## 11. Testing Health, Readiness, and Admission
 
-Không chỉ kiểm tra `/actuator/health` trả HTTP 200 khi ứng dụng mới khởi động. Hãy kiểm tra các trạng thái theo lifecycle:
+Do not only verify that `/actuator/health` returns HTTP 200 right after startup. Test states across the lifecycle:
 
-| Kịch bản | Liveness | Readiness | Hành vi RSocket cần xác minh |
+| Scenario | Liveness | Readiness | RSocket Behavior to Verify |
 | --- | --- | --- | --- |
-| Ứng dụng đang khởi động | Chưa live hoặc chưa probe | Refusing traffic | Chưa nhận SETUP mới |
-| RSocket listener bind thành công | UP | Accepting traffic | SETUP và route health hoạt động |
-| Dependency cục bộ bắt buộc chưa sẵn sàng | UP | Refusing traffic | Không nhận traffic nghiệp vụ |
-| Dependency dùng chung tạm lỗi, có fallback | UP | Theo policy ứng dụng | Không restart hàng loạt instance |
-| Instance bắt đầu drain | UP | Refusing traffic | SETUP mới bị từ chối |
-| Client đã kết nối trước khi drain | UP | Refusing traffic | Interaction mới bị từ chối hoặc theo chính sách drain |
-| Stream đang chạy khi drain | UP | Refusing traffic | Stream được chờ, kết thúc hoặc cancel theo deadline |
-| Listener RSocket chết ngoài dự kiến | Có thể vẫn UP nếu process còn sống | Refusing traffic | Health indicator phát hiện listener không còn hoạt động |
-| Drain deadline hết | UP cho tới khi process dừng | Refusing traffic | Listener đóng, connection còn lại bị cleanup |
+| App starting up | Not yet live or not probed | Refusing traffic | Rejects or does not accept new SETUPs |
+| RSocket listener bound | UP | Accepting traffic | SETUP and health route succeed |
+| Required local dependency unavailable | UP | Refusing traffic | Does not accept business traffic |
+| Shared dependency transiently failing, fallback exists | UP | Per app policy | Does not mass-restart instances |
+| Instance begins draining | UP | Refusing traffic | New SETUPs are rejected |
+| Client connected before drain | UP | Refusing traffic | New interactions rejected or handled per drain policy |
+| Stream active during drain | UP | Refusing traffic | Stream waited on, completed, or cancelled at deadline |
+| RSocket listener dies unexpectedly | May remain UP if process alive | Refusing traffic | Health indicator detects inactive listener |
+| Drain deadline expires | UP until process stops | Refusing traffic | Listener closes, remaining connections cleaned up |
 
-Các test quan trọng:
+Critical tests:
 
-1. Startup không chuyển readiness sang UP trước khi listener bind thành công.
-2. Health indicator báo OUT_OF_SERVICE khi gate đóng.
-3. Một client mới bị từ chối ở `SETUP` sau khi drain bắt đầu.
-4. Client đã kết nối không thể mở interaction mới nếu request admission gate đã bật.
-5. Request đang chạy trước drain vẫn được đếm và có thể hoàn tất.
-6. Cancel stream làm giảm `inFlight` đúng một lần.
-7. Một stream không complete không làm shutdown chờ vô hạn; drain deadline kết thúc theo chính sách.
-8. Sau listener stop, readiness không quay lại UP cho tới khi listener bind lại thành công.
-9. WebSocket test xác minh cả handshake mới và session đã upgrade trước khi shutdown.
-10. Kubernetes preStop + TERM hoàn tất trong `terminationGracePeriodSeconds` ở môi trường gần production.
+1. Startup does not flip readiness to UP before the listener binds successfully.
+2. Health indicator reports `OUT_OF_SERVICE` when the gate closes.
+3. A new client is rejected at `SETUP` after draining begins.
+4. Already-connected clients cannot open new interactions when the request admission gate is active.
+5. Requests started before drain remain counted and can complete.
+6. Cancelling a stream decrements `inFlight` exactly once.
+7. A non-completing stream does not hang shutdown forever; drain deadline terminates it per policy.
+8. After listener stop, readiness does not return UP until the listener binds again successfully.
+9. WebSocket tests verify both new handshakes and already-upgraded sessions before shutdown.
+10. Kubernetes `preStop` + TERM finishes within `terminationGracePeriodSeconds` in a production-like environment.
 
-Nên có integration test chạy server thật và client RSocket thật để kiểm tra `SETUP`, persistent connection và request cancellation. Unit test cho gate không đủ để chứng minh transport đã từ chối kết nối đúng cách.
+Include integration tests running a real server and real RSocket client to test `SETUP`, persistent connections, and request cancellation. Unit testing the gate alone does not prove the transport rejects connections properly.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Pitfalls and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Pod `Ready` nhưng RSocket TCP không bind | Readiness chỉ dùng `readinessState` của Spring Boot | Thêm `rsocketAdmission` indicator kiểm tra listener |
-| Management health UP nhưng main service lỗi | Management port tách khỏi transport chính | Kiểm tra listener RSocket trong custom health contributor |
-| Liveness restart tất cả Pod khi database lỗi | Liveness phụ thuộc dependency dùng chung | Loại dependency ngoài khỏi liveness; đánh giá readiness/fallback |
-| Pod unready nhưng client cũ vẫn gửi request | Persistent RSocket connection chưa bị đóng | Thêm request admission gate hoặc LEASE policy |
-| Server nhận SETUP mới trong lúc drain | Readiness chỉ ảnh hưởng router | Kiểm tra gate ở `SocketAcceptor` |
-| Shutdown mất nhiều phút | Request-stream/channel không complete | Đếm active interactions, đặt drain deadline và chính sách cancel |
-| Client reconnect liên tục vào Pod đang drain | Lỗi setup bị retry ngay | Dùng backoff/jitter và cập nhật discovery/readiness |
-| Pod bị SIGKILL trước khi drain xong | `preStop` + drain vượt grace period | Tăng grace period hoặc giảm drain deadline; đo từng pha |
-| WebSocket session bị ngắt đột ngột | HTTP shutdown không có chính sách cho session dài hạn | Theo dõi session và thông báo reconnect/resume ở tầng ứng dụng |
-| TCP probe báo khỏe nhưng route RSocket lỗi | TCP probe chỉ kiểm tra cổng mở | Thêm protocol health client hoặc test route chuyên dụng |
+| Pod `Ready` but RSocket TCP not bound | Readiness only checks Spring Boot `readinessState` | Add `rsocketAdmission` indicator checking the listener |
+| Management health UP while main service fails | Management port separate from main transport | Check RSocket listener inside custom health contributor |
+| Liveness restarts all Pods when DB fails | Liveness depends on shared dependency | Remove external dependencies from liveness; use readiness/fallbacks |
+| Pod unready yet old clients keep sending requests | Persistent RSocket connections remain open | Add request admission gate or `LEASE` policy |
+| Server accepts new SETUPs during drain | Readiness only affects routers | Enforce gate in `SocketAcceptor` |
+| Shutdown takes minutes | Request-streams/channels never complete | Count active interactions, enforce drain deadline and cancel policy |
+| Clients rapidly reconnect to draining Pod | Setup errors retried immediately | Add backoff/jitter and update discovery/readiness |
+| Pod gets SIGKILL before draining completes | `preStop` + drain exceeds grace period | Increase grace period or lower drain deadline; measure each phase |
+| WebSocket sessions drop abruptly | HTTP shutdown lacks policy for long-lived sessions | Track sessions and signal reconnect/resume at application layer |
+| TCP probe passes while RSocket routes fail | TCP probe only checks open port | Add protocol health client or dedicated test route |
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-- [ ] Liveness chỉ phát hiện lỗi nội bộ không thể tự phục hồi.
-- [ ] Readiness xác minh RSocket listener và admission gate.
-- [ ] Startup probe có ngân sách đủ cho startup thực tế.
-- [ ] Actuator chỉ expose health endpoints cần thiết và được giới hạn truy cập.
-- [ ] Readiness group có `readinessState` và health contributor RSocket.
-- [ ] Management port riêng không tạo health check giả khi RSocket listener chết.
-- [ ] Có gate từ chối RSocket `SETUP` mới khi instance drain.
-- [ ] Có policy cho request mới trên persistent connection.
-- [ ] Theo dõi active interactions và cancellation.
-- [ ] Drain có deadline; long-lived stream có chính sách kết thúc/reconnect.
-- [ ] Server listener chỉ dừng sau khi hết thời gian drain hoặc hết deadline.
-- [ ] `terminationGracePeriodSeconds` đủ cho preStop, endpoint propagation và cleanup.
-- [ ] WebSocket upgraded sessions được kiểm thử riêng.
-- [ ] Client có retry/backoff phù hợp khi gặp rejected setup/request.
-- [ ] Metrics ghi nhận listener, admission, active sessions, in-flight requests và drain duration.
+- [ ] Liveness detects only unrecoverable internal failures.
+- [ ] Readiness verifies the RSocket listener and admission gate.
+- [ ] Startup probe budget covers realistic startup times.
+- [ ] Actuator exposes only needed health endpoints with restricted access.
+- [ ] Readiness group includes `readinessState` and the RSocket health contributor.
+- [ ] Separate management port does not report false health when the RSocket listener dies.
+- [ ] A gate rejects new RSocket `SETUP`s when the instance drains.
+- [ ] A policy governs new requests on persistent connections.
+- [ ] Active interactions and cancellations are tracked.
+- [ ] Drain has a deadline; long-lived streams have completion/reconnect policies.
+- [ ] Server listener stops only after draining finishes or deadline expires.
+- [ ] `terminationGracePeriodSeconds` covers `preStop`, endpoint propagation, and cleanup.
+- [ ] WebSocket upgraded sessions are tested separately.
+- [ ] Clients apply proper retry/backoff upon rejected setups/requests.
+- [ ] Metrics track listener state, admission, active sessions, in-flight requests, and drain duration.
 
-Health check trả lời instance đang ở trạng thái nào; readiness quyết định router có nên gửi traffic mới tới instance; admission gate thực thi quyết định đó tại RSocket server. Khi kết hợp ba lớp với in-flight tracking và drain deadline, hệ thống có thể rolling update hoặc bảo trì mà giảm request lỗi, đồng thời tránh restart hàng loạt khi một dependency bên ngoài gặp sự cố.
+Health checks tell what state an instance is in; readiness decides whether routers should send new traffic to it; admission gates enforce that decision inside the RSocket server. Combining these three layers with in-flight tracking and a drain deadline lets systems perform rolling updates or maintenance with fewer failed requests while avoiding mass restarts when external dependencies hiccup.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Actuator Endpoints và Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
-- [Spring Boot — Application Availability và Readiness State](https://docs.spring.io/spring-boot/reference/features/spring-application.html)
+- [Spring Boot — Actuator Endpoints and Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
+- [Spring Boot — Application Availability and Readiness State](https://docs.spring.io/spring-boot/reference/features/spring-application.html)
 - [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html)
 - [Spring Boot 3.5 — `RSocketServer` lifecycle API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/rsocket/server/RSocketServer.html)
 - [Spring Boot 3.5 — `RSocketServerCustomizer`](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/rsocket/server/RSocketServerCustomizer.html)

@@ -1,25 +1,25 @@
-# Ảnh hưởng của persistent, confirms và số bản sao tới độ trễ
+# Impact of Persistence, Confirms, and Replica Count on Latency
 
-## 1. Tình huống: khi tăng độ bền thì publisher chậm hơn
+## 1. Scenario: Increasing Durability Slows Down the Publisher
 
-Một `Order Service` dùng Spring AMQP phát sự kiện `OrderCreated` tới RabbitMQ. Ban đầu nhóm phát triển thử nghiệm trên một broker, gửi message `non-persistent`, không đợi publisher confirm và nhận thấy ứng dụng “gửi” rất nhanh. Sau đó hệ thống chuyển sang message persistent, dùng quorum queue có ba thành viên trên ba máy, bật correlated publisher confirms và theo dõi rằng p95/p99 thời gian nhận xác nhận tăng. Nhóm kết luận: “RabbitMQ chậm khi bật độ tin cậy”.
+An `Order Service` uses Spring AMQP to emit `OrderCreated` events to RabbitMQ. Initially, the team tested on a single broker, sending `non-persistent` messages without waiting for publisher confirms, and observed the application "sending" very quickly. Later, the system switched to persistent messages, three-member quorum queues across three hosts, and correlated publisher confirms, and noticed p95/p99 confirmation times climbed. The team concluded: "RabbitMQ gets slow when reliability is enabled."
 
-Nhận định đó thiếu bối cảnh. Lần thử thứ nhất có thể chỉ đo **thời gian lời gọi client trả về**, còn lần thử thứ hai đo **thời gian broker thừa nhận trách nhiệm đối với publish** sau một đường ghi có thể bao gồm lưu bền và replication. Hai phép đo có ý nghĩa và bảo đảm khác nhau. Tối ưu hiệu năng cần định nghĩa rõ yêu cầu độ bền trước khi so sánh các số latency.
+That conclusion lacks context. The first test likely measured only **how fast the client call returned**, whereas the second measured **how long until the broker accepted responsibility for the publish** along a write path that may include durable storage and replication. The two measurements have different meanings and guarantees. Performance tuning requires defining durability requirements before comparing latency figures.
 
-Bài học thuộc chương **Hiệu năng và dung lượng** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module tập trung xây dựng hệ thống messaging bất đồng bộ với exchange, queue, binding, routing, Java Client/Spring AMQP; kết hợp publisher confirms, consumer acknowledgement, retry, dead-letter, quorum queues, giới hạn tải, bảo mật và vận hành cluster.
+This lesson belongs to the **Performance and Capacity** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. The module focuses on building asynchronous messaging systems with exchanges, queues, bindings, routing, Java Client/Spring AMQP; combining publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-**Mục tiêu sau bài học:**
+**Objectives after this lesson:**
 
-1. Phân biệt `queue durable`, `message persistent`, publisher confirm, consumer ACK và replica membership.
-2. Giải thích đường đi của một publish từ client đến exchange, queue, storage, các replicas và tín hiệu confirm.
-3. Biết vì sao số bản sao, RTT liên node, disk I/O, queue type và cơ chế batching ảnh hưởng latency và throughput.
-4. Viết publisher Spring AMQP theo dõi correlated confirms, returned messages, logical event ID và thời gian xác nhận.
-5. Tính các giới hạn throughput đơn giản, dự báo dung lượng lưu trữ và đánh giá p50/p95/p99.
-6. Thiết kế benchmark công bằng, phân biệt tối ưu an toàn với việc vô tình tắt bảo đảm reliability.
+1. Distinguish `durable` queues, `persistent` messages, publisher confirms, consumer ACKs, and replica membership.
+2. Explain a publish's path from client through exchange, queue, storage, replicas, and confirm signal.
+3. Understand why replica count, inter-node RTT, disk I/O, queue type, and batching affect latency and throughput.
+4. Write a Spring AMQP publisher tracking correlated confirms, returned messages, logical event IDs, and confirmation duration.
+5. Compute basic throughput bounds, forecast storage capacity, and evaluate p50/p95/p99.
+6. Design fair benchmarks, separating safe optimizations from accidentally disabling reliability guarantees.
 
-## 2. Đường đi của publish: đo đúng mốc thời gian
+## 2. The Publish Path: Measuring the Right Milestone
 
-Một lời gọi `RabbitTemplate.convertAndSend(...)` thường phát lệnh gửi đến connection/channel của client; nó **không phải đồng nghĩa** consumer đã nhận, message đã được lưu bền, hay broker đã phát publisher confirm. Đối với một publish có confirms:
+Calling `RabbitTemplate.convertAndSend(...)` normally dispatches bytes onto a client connection/channel; it **does not mean** a consumer received the message, disk persisted it, or the broker issued a publisher confirm. For a confirmed publish:
 
 ```mermaid
 sequenceDiagram
@@ -29,52 +29,52 @@ sequenceDiagram
     participant R as Replica members
     participant C as Consumer
     P->>X: basic.publish(message)
-    X->>Q: Route đến queue
-    opt Queue type có replication
-        Q->>R: Replicate theo cơ chế queue
-        R-->>Q: Thành viên đáp ứng điều kiện commit
+    X->>Q: Route to queue
+    opt Replicated queue type
+        Q->>R: Replicate per queue mechanism
+        R-->>Q: Members satisfy commit condition
     end
     Note over Q: Queue type / durability / disk / batching
     Q-->>P: Publisher confirm ACK/NACK
     Q->>C: Deliver message
-    C-->>Q: Consumer ACK sau xử lý
+    C-->>Q: Consumer ACK after processing
 ```
 
-Sơ đồ chỉ là **mô hình khái niệm**. RabbitMQ có thể dispatch consumer trước/sau những mốc nội bộ khác nhau tùy queue type và tình huống; đừng xem từng mũi tên như một lịch trình tuyệt đối của mọi phiên bản.
+This diagram is a **conceptual model**. RabbitMQ may dispatch to consumers before or after different internal milestones depending on queue type and load; do not treat every arrow as a strict universal timeline across all versions.
 
-### Những đại lượng độ trễ khác nhau
+### Distinct Latency Metrics
 
-| Tên đo | Bắt đầu | Kết thúc | Trả lời câu hỏi |
+| Measurement Name | Start | End | Question Answered |
 | --- | --- | --- | --- |
-| **Send-call latency** | Ngay trước `convertAndSend`. | Lời gọi trả về hoặc ném lỗi đồng bộ. | Client xử lý lệnh gửi nhanh đến đâu? |
-| **Publisher confirm latency** | Trước lần publish cụ thể. | Nhận confirm ACK/NACK hoặc timeout, gắn đúng `CorrelationData`. | Broker trả kết quả xác nhận publish sau bao lâu? |
-| **Queueing delay** | Message vào queue theo cách đo có thể quan sát. | Bắt đầu delivery tới consumer. | Message đã chờ trong backlog bao lâu? |
-| **Consumer processing latency** | Consumer nhận delivery. | Business operation commit/hoàn tất. | Handler/DB/API đích xử lý mất bao lâu? |
-| **End-to-end business latency** | Sự kiện nghiệp vụ được tạo hoặc outbox ghi nhận. | Hậu quả nghiệp vụ được commit tại đích. | Người dùng/hệ thống thấy kết quả sau bao lâu? |
+| **Send-call latency** | Just before `convertAndSend`. | Call returns or throws synchronously. | How fast does the client submit the send? |
+| **Publisher confirm latency** | Before the specific publish attempt. | Confirm ACK/NACK or timeout received, matched via `CorrelationData`. | How long until the broker reports publish confirmation? |
+| **Queueing delay** | Message enters queue by observable metric. | Delivery begins to consumer. | How long did the message wait in backlog? |
+| **Consumer processing latency** | Consumer receives delivery. | Business operation commits/completes. | How long did handler/DB/downstream API take? |
+| **End-to-end business latency** | Business event created or recorded in outbox. | Business side effect committed at destination. | How long until users/systems see the outcome? |
 
-Nếu chỉ đo send-call latency ở cấu hình A nhưng confirm latency ở cấu hình B, kết luận “B chậm hơn A” là **không công bằng**. Cần giữ nguyên đại lượng, workload, cơ chế confirmation, durable/queue type và độ tải trước khi so sánh.
+Measuring send-call latency on Configuration A and confirm latency on Configuration B and claiming "B is slower than A" is **unfair**. Hold measurement boundary, workload, confirmation strategy, durability/queue type, and load level consistent before comparing.
 
-### Publisher confirm không phải consumer acknowledgement
+### Publisher Confirms Are Not Consumer Acknowledgements
 
-- **Publisher confirm:** broker gửi thông báo xác nhận hoặc từ chối ở **channel publish** khi dùng confirm mode.
-- **Consumer ACK:** consumer thông báo đã xử lý delivery trên **channel consume** theo quy trình của ứng dụng.
-- **Returned message:** với `mandatory=true`, broker có thể trả lại message không định tuyến được đến queue. Một publish vẫn có thể nhận **confirm ACK cùng returned message**; xác nhận không có nghĩa định tuyến thành công.
-- **DB commit:** không được xác nhận chỉ bằng confirm hoặc consumer ACK. Hệ thống cần transaction/idempotency riêng.
+- **Publisher confirm:** broker notifies acceptance or rejection on the **publish channel** when confirm mode is enabled.
+- **Consumer ACK:** consumer signals delivery completion on the **consume channel** per application workflow.
+- **Returned message:** with `mandatory=true`, the broker returns messages that cannot route to any queue. A publish can still receive a **confirm ACK alongside a returned message**; confirmation does not prove successful routing.
+- **DB commit:** guaranteed by neither confirms nor consumer ACKs alone. Systems need separate transactions and idempotency.
 
-Khi tuning, phải biết đang tối ưu **lời gọi gửi**, **độ trễ xác nhận**, **độ trễ tiêu thụ** hay **kết quả nghiệp vụ**.
+When tuning, be explicit whether you are optimizing **send calls**, **confirm latency**, **consumption latency**, or **business completion**.
 
-## 3. Bốn quyết định độ tin cậy không được gộp thành một
+## 3. Four Reliability Choices That Must Not Be Merged into One
 
-| Cơ chế | Điều điều khiển | Điều **không** bảo đảm độc lập |
+| Mechanism | What It Controls | What It Does **Not** Guarantee Alone |
 | --- | --- | --- |
-| **Durable queue/exchange** | Khả năng khôi phục định nghĩa tài nguyên sau restart theo semantics của broker. | Không tự làm mọi message trong queue bền vững. |
-| **Persistent message** | Với queue type hỗ trợ phân biệt delivery mode, publisher yêu cầu message được xử lý như dữ liệu persistent (`delivery_mode=2`). | Không tự bảo đảm không mất message nếu chưa được broker xác nhận hoặc queue/disk lỗi nghiêm trọng. |
-| **Publisher confirms** | Cho publisher biết broker đã chấp nhận/không chấp nhận publish theo điều kiện của queue/exchange và phiên bản. | Không chứng minh consumer xử lý, DB commit hoặc message đã route tới queue nếu chưa kiểm tra returns. |
-| **Replicated queue (quorum/stream)** | Nhân bản dữ liệu/consensus theo đặc tính queue type và membership được bố trí. | Không tự tạo giao dịch exactly-once xuyên các service; không giúp nếu mất đa số replicas. |
+| **Durable queue/exchange** | Recovers resource definitions after restart per broker semantics. | Does not automatically make every message in the queue durable. |
+| **Persistent message** | On queue types distinguishing delivery mode, requests persistent handling (`delivery_mode=2`). | Does not guarantee zero loss if unconfirmed by broker or on severe queue/disk loss. |
+| **Publisher confirms** | Tells publisher whether the broker accepted/rejected a publish per queue/exchange/version rules. | Does not prove consumer processing, DB commit, or queue routing unless returns are checked. |
+| **Replicated queue (quorum/stream)** | Replicates data/consensus per queue type and configured membership. | Does not automatically provide cross-service exactly-once; cannot operate if majority is lost. |
 
-### 3.1. `durable` không đồng nghĩa `persistent`
+### 3.1. `durable` Is Not Synonymous with `persistent`
 
-Trên classic queue truyền thống, hãy phân biệt:
+On traditional classic queues, distinguish:
 
 ```text
 Queue durable = true
@@ -83,18 +83,18 @@ Publisher confirms = enabled
 Consumer ACK = after business processing
 ```
 
-Đây là một tập cấu hình hợp lý cho nhiều kịch bản cần reliability, **không phải** lời cam kết tuyệt đối trước mọi loại sự cố, ví dụ mất đồng thời các bản sao, lỗi bộ nhớ/đĩa, cấu hình sai hoặc người vận hành xóa queue.
+This is a sensible baseline for many reliability-sensitive cases, **not** an absolute promise against every failure mode such as simultaneous replica loss, memory/disk corruption, misconfiguration, or operator deletion.
 
-Với quorum queues, RabbitMQ sử dụng một mô hình replicated log bền vững, khác classic queue; quorum queue phải là durable và các message được xử lý theo semantics bền vững của loại queue. **Không suy luận** rằng thay `delivery_mode` từ persistent sang transient sẽ tạo phép thử “quorum queue không ghi disk” tương đương classic queue. Khi benchmark, luôn ghi rõ **queue type và phiên bản RabbitMQ**.
+Quorum queues use a durable replicated log model distinct from classic queues; quorum queues must be durable, and messages follow quorum durability semantics. **Do not assume** flipping `delivery_mode` from persistent to transient turns a quorum queue into an "in-memory-only quorum benchmark" comparable to classic. Always document **queue type and RabbitMQ version**.
 
-### 3.2. Delivery mode trong Java
+### 3.2. Delivery Mode in Java
 
 Java Client 5.x:
 
 ```java
 import com.rabbitmq.client.AMQP;
 
-// AMQP.BasicProperties cho message persistent (delivery_mode = 2).
+// AMQP.BasicProperties for a persistent message (delivery_mode = 2).
 AMQP.BasicProperties persistentProps =
         new AMQP.BasicProperties.Builder()
                 .deliveryMode(2)
@@ -103,7 +103,7 @@ AMQP.BasicProperties persistentProps =
                 .build();
 
 // channel.basicPublish(exchange, routingKey, true, persistentProps, body);
-// Với confirms cần channel.confirmSelect() và xử lý ACK/NACK riêng.
+// Confirms require channel.confirmSelect() and separate ACK/NACK handling.
 ```
 
 Spring AMQP:
@@ -123,61 +123,61 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-Hai đoạn trên chỉ minh họa **message property**, không phải publisher có xử lý confirm/return/retry hoàn chỉnh. Spring AMQP thường mặc định message là persistent trong những đường gửi phổ biến, nhưng code rõ ràng giúp bài kiểm thử thể hiện lựa chọn. Điều kiện durable và cách xử lý trên **queue type thực tế** vẫn phải được đối chiếu.
+These snippets illustrate **message properties only**, not complete publishers with confirm/return/retry handling. Spring AMQP defaults to persistent messages in common send paths, yet explicit configuration clarifies benchmark intent. Durable guarantees and handling on the **actual queue type** must still be verified.
 
-## 4. Vì sao lưu bền có thể tăng latency?
+## 4. Why Can Durability Raise Latency?
 
-Khi broker chỉ nhận một message trong RAM, đường xử lý có thể ngắn hơn so với thao tác cần lưu bền và/hoặc sao chép dữ liệu. Với persistent messages, các yếu tố có thể nằm trên đường tới publisher confirm:
+When a broker accepts a message solely in RAM, the execution path can be shorter than one requiring persistent writes and/or replication. For persistent messages, steps along the path to a publisher confirm can include:
 
-1. Phân tích AMQP frame, routing qua exchange và binding.
-2. Điều phối queue leader hoặc queue process, xử lý metadata, memory.
-3. Ghi dữ liệu vào cấu trúc storage của queue type.
-4. Disk I/O, batching, flush/commit theo cơ chế độ bền của phiên bản.
-5. Nếu có replication, truyền log/data tới các members và xác định điều kiện commit.
-6. Trả confirm qua channel publish và network tới publisher.
+1. Parsing AMQP frames, routing across exchanges and bindings.
+2. Scheduling the queue leader or queue process, updating metadata and memory.
+3. Appending data to the queue type's storage structures.
+4. Disk I/O, batching, and flushing/committing per version durability mechanisms.
+5. If replicated, transmitting log/data to members and waiting for commit conditions.
+6. Returning the confirm frame over the publish channel and network to the publisher.
 
-**Không đồng nhất mỗi persistent message với một lệnh `fsync` riêng.** RabbitMQ và hệ điều hành/storage có buffering, batching và các cơ chế tối ưu khác nhau theo queue type; broker có thể xác nhận nhiều publishes cùng một đợt. Cần đọc semantics durable/confirm của phiên bản và **đo trên cùng loại storage** chứ không suy từ một sơ đồ lý tưởng.
+**Do not equate one persistent message with one dedicated `fsync` syscall.** RabbitMQ, the OS, and storage layers perform buffering, batching, and queue-specific optimizations; the broker can confirm multiple publishes together in one batch. Read your version's durable/confirm semantics and **benchmark on identical storage** rather than inferring from an idealized diagram.
 
-### Batching làm thay đổi phép so sánh
+### Batching Changes the Comparison
 
-Nếu publish từng message rồi chặn thread đợi confirm, rất nhiều thời gian có thể bị tiêu tốn vì chờ mỗi round-trip riêng. Nếu gửi nhiều messages trong flight, broker có thể xử lý/đĩa ghi theo lô, client nhận ACKs bất đồng bộ và tận dụng mạng tốt hơn. Đổi lại:
+Publishing one message at a time and blocking the thread for each confirm wastes huge time waiting on individual round trips. Having multiple messages in-flight lets the broker batch storage/disk writes, lets clients process ACKs asynchronously, and utilizes the network better. Trade-offs:
 
-- Số message pending khi process crash tăng nếu không có durable outbox.
-- Cần giới hạn outstanding confirms để tránh tăng RAM và mất kiểm soát khi broker chậm.
-- Khi một publish gặp outcome **unknown**, retry phải giữ logical event ID để consumer deduplicate.
-- Không nên gộp cả batch thành một cờ “thành công” nếu một số message bị NACK/returned.
+- More messages are pending on process crash unless backed by a durable outbox.
+- Outstanding confirms must be bounded to prevent unbounded RAM and instability when the broker slows.
+- When a publish hits an **unknown** outcome, retries must retain the logical event ID for consumer deduplication.
+- Never collapse a batch into one "success" flag when individual messages may be NACKed or returned.
 
-### Tốc độ disk và p99
+### Disk Speed and p99
 
-Hai ổ đĩa đều có throughput 500 MB/s tuần tự nhưng có thể khác xa về **sync latency**, random I/O, shared-volume contention và p99 dưới tải. Khi benchmark persistent/quorum queues, đo:
+Two disks both rated at 500 MB/s sequential throughput can differ sharply in **sync latency**, random I/O, shared-volume contention, and p99 under load. When benchmarking persistent/quorum queues, measure:
 
-- Disk write/flush latency, utilization, IOPS và độ dài hàng đợi I/O.
-- Số lần disk alarm, free-space margin và ảnh hưởng từ snapshot/backup.
-- CPU/GC, memory và network giữa các replica nodes.
-- Publisher confirm latency p50/p95/p99, không chỉ average.
-- Queue depth và consumer rate để tránh nhầm workload backlog với lỗi storage.
+- Disk write/flush latency, utilization, IOPS, and I/O queue depth.
+- Disk alarms, free-space margins, and impact of snapshots/backups.
+- CPU/GC, memory, and inter-node replica network traffic.
+- Publisher confirm latency p50/p95/p99, never average alone.
+- Queue depth and consumer rate so workload backlogs are not mistaken for storage faults.
 
-Một benchmark chỉ cho thấy p50 tốt trong 30 giây đầu khi dữ liệu còn ít có thể không phản ánh hành vi khi broker đã vào trạng thái steady-state hoặc disk bắt đầu cạnh tranh tài nguyên.
+A benchmark showing great p50 during the first 30 seconds while caches are warm and data is tiny rarely reflects steady-state behavior under disk contention.
 
-## 5. Publisher confirms: trả chi phí để biết kết quả broker xử lý publish
+## 5. Publisher Confirms: Paying for Visibility into Broker Handling
 
-Publisher confirms của AMQP 0-9-1 được bật trên channel publish (ví dụ Java Client `confirmSelect()`). Broker gửi `basic.ack` hoặc `basic.nack` cho những publish sequence numbers trên channel ấy. Đây là cơ chế khác với consumer `basic.ack`.
+AMQP 0-9-1 publisher confirms are enabled per publish channel (e.g., `confirmSelect()` in Java Client). The broker emits `basic.ack` or `basic.nack` referencing publish sequence numbers on that channel—distinct from consumer `basic.ack`.
 
-### Ba chiến lược phổ biến
+### Common Strategies
 
-| Chiến lược | Cách gửi | Ảnh hưởng lên throughput/latency | Rủi ro cần kiểm soát |
+| Strategy | Sending Pattern | Impact on Throughput / Latency | Risks to Control |
 | --- | --- | --- | --- |
-| **Không dùng confirms** | Client gửi rồi không chờ xác nhận broker. | Send-call có thể nhanh; không có mốc broker accepted để đo. | Khó biết publish nào đã đến broker khi connection gặp lỗi. |
-| **Wait mỗi message** | Gửi một message, chặn thread chờ confirm, mới gửi tiếp. | Đơn giản nhưng chịu ảnh hưởng mạnh của RTT, disk/replication và serialization. | Dễ trở thành nút cổ chai với từng message nhỏ. |
-| **Batch wait** | Gửi một nhóm, chờ confirm cho cả nhóm rồi gửi nhóm tiếp. | Tăng thông lượng và tận dụng batching; message đầu nhóm chờ lâu hơn. | Nếu chờ batch mơ hồ, cần biết ACK/NACK của từng publish; không được giả định mọi message thành công. |
-| **Asynchronous/correlated confirms** | Nhiều publishes in-flight, nhận callback/future theo từng lần gửi. | Thường phù hợp throughput cao hơn với latency có thể đo từng publish. | Phải giới hạn outstanding confirms, xử lý timeout, NACK, returns và reconnect. |
+| **No confirms** | Send and never wait for broker confirmation. | Send calls look fast; no broker-accepted milestone to measure. | Cannot tell which publishes reached the broker on connection loss. |
+| **Wait per message** | Send one message, block thread for confirm, repeat. | Simple, yet heavily constrained by RTT, disk/replication, and serialization. | Easily bottlenecks small-message throughput. |
+| **Batch wait** | Send a group, wait for confirm of the whole group. | Improves throughput via batching; earlier messages in batch wait longer. | Ambiguous batch failures require tracking per-publish ACK/NACK; never assume all succeeded. |
+| **Asynchronous/correlated confirms** | Multiple publishes in-flight, per-send callback/future. | Often delivers higher throughput with per-publish latency metrics. | Must bound outstanding confirms and handle timeouts, NACKs, returns, and reconnects. |
 
-Không có chiến lược nào đảm bảo nhanh nhất trong mọi workload: với message lớn, queue quorum, disk bão hòa hoặc mạng chậm, tăng concurrency có thể làm p99 xấu hơn. **Không đo chỉ throughput**; đối chiếu thêm pending confirms, RAM, queue backlog, đĩa, retries và độ ổn định.
+No single strategy is guaranteed fastest for every workload: with large messages, quorum queues, saturated disks, or slow links, raising concurrency can worsen p99. **Never measure throughput alone**; check pending confirms, RAM, queue backlog, disk, retries, and stability.
 
-### 5.1. Correlated confirm trong Spring Boot
+### 5.1. Correlated Confirms in Spring Boot
 
 ```yaml
-# application.yml — ví dụ cho môi trường thử nghiệm.
+# application.yml — test environment example.
 spring:
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
@@ -191,43 +191,43 @@ spring:
       mandatory: true
 ```
 
-- `publisher-confirm-type: correlated` cho phép theo dõi confirm gắn với `CorrelationData`.
-- `publisher-returns: true` và `mandatory: true` giúp nhận biết publish không có binding dẫn tới queue, trong phạm vi semantics của returns.
-- Không hardcode mật khẩu hoặc AMQP URI chứa credentials vào Git. Trong mạng không tin cậy, phải có TLS theo chính sách.
-- Cấu hình phải được kiểm tra trên **đúng broker/vhost**; việc bật confirm không tạo queue hoặc binding.
+- `publisher-confirm-type: correlated` correlates confirmations to `CorrelationData`.
+- `publisher-returns: true` and `mandatory: true` surface publishes with no matching queue binding per return semantics.
+- Never hardcode passwords or credential-bearing AMQP URIs in Git. Across untrusted networks, enforce TLS per policy.
+- Verify configuration against the **correct broker/vhost**; enabling confirms does not declare queues or bindings.
 
-### 5.2. Vì sao correlated confirms cần ID riêng cho từng attempt?
+### 5.2. Why Correlated Confirms Need a Fresh ID per Attempt
 
-Giả sử ứng dụng phát logical event `evt-101`. Lần gửi 1 nhận timeout, nhưng broker có thể đã nhận publish; ứng dụng thử gửi lại:
+Suppose the app emits logical event `evt-101`. Attempt 1 times out, yet the broker may have received it; the app retries:
 
 ```text
-eventId = evt-101          # logical event ID, KHÔNG đổi khi retry
-workflowId = flow-77       # correlationId nghiệp vụ nếu cần
-attemptId = pub-001        # CorrelationData.id cho lần gửi 1
+eventId = evt-101          # logical event ID, UNCHANGED across retries
+workflowId = flow-77       # business correlationId if needed
+attemptId = pub-001        # CorrelationData.id for attempt 1
 
 Retry:
-eventId = evt-101          # giữ nguyên
+eventId = evt-101          # preserved
 workflowId = flow-77
-attemptId = pub-002        # tạo mới cho lần gửi 2
+attemptId = pub-002        # newly generated for attempt 2
 ```
 
-Nếu lần gửi đầu thành công nhưng confirm thất lạc, consumer có thể nhận **hai bản của cùng event**. Vì vậy đo confirm chính xác **không thay thế** idempotent consumer, transactional outbox hoặc cơ chế chống trùng nghiệp vụ.
+If attempt 1 succeeded while its confirm was lost, consumers can receive **two copies of the same event**. Accurate confirm tracking **does not replace** idempotent consumers, transactional outboxes, or business deduplication.
 
-### 5.3. Trạng thái confirm cần được đặt tên chính xác
+### 5.3. Naming Confirm Outcomes Precisely
 
-| Kết quả | Diễn giải | Hành động thường cần |
+| Result | Interpretation | Typical Required Action |
 | --- | --- | --- |
-| **Confirm ACK, không returned** | Broker đã xác nhận publish theo đường xử lý tương ứng; không có return được quan sát. | Ghi trạng thái publish confirmed; **chưa** gọi là consumer completed. |
-| **Confirm ACK và returned** | Broker xác nhận publish nhưng message bị trả lại theo `mandatory`. | Xem exchange/routing/binding; không coi đã giao đến queue yêu cầu. |
-| **Confirm NACK** | Broker không xác nhận thành công publish. | Ghi attempt thất bại, retry/outbox theo policy, giám sát broker. |
-| **Send exception** | Thao tác client gặp lỗi khi gọi gửi. | Kiểm tra connection/channel; tùy thời điểm lỗi, không được khẳng định broker chắc chắn chưa thấy message. |
-| **Timeout/disconnect chưa rõ kết quả** | Không có bằng chứng ACK/NACK trong thời hạn. | Đánh dấu outcome **unknown**, giữ event ID khi retry và dự phòng duplicate. |
+| **Confirm ACK, not returned** | Broker confirmed the publish along its path; no return observed. | Mark publish confirmed; do **not** call it consumer-completed yet. |
+| **Confirm ACK and returned** | Broker confirmed the publish, yet `mandatory` returned it as unroutable. | Inspect exchange/routing/bindings; do not assume delivery to target queue. |
+| **Confirm NACK** | Broker failed to confirm the publish. | Record failed attempt, retry/outbox per policy, check broker health. |
+| **Send exception** | Client send call threw an error. | Check connection/channel; depending on timing, never assume the broker definitely did not see it. |
+| **Timeout/disconnect unknown** | No ACK/NACK evidence within deadline. | Mark outcome **unknown**, keep event ID on retry, plan for duplicates. |
 
-Khi có nhiều queues được route hoặc topology phức tạp, điều kiện nhận confirm phản ánh semantics cụ thể của exchange/queue type và version; không suy ra toàn bộ consumers đã xử lý. Trường hợp không có queue nhận được message cần `mandatory`/returns hoặc alternate exchange/kiểm tra topology theo thiết kế.
+With multiple routed queues or complex topologies, confirm timing reflects exchange/queue-type and version semantics—never assume all consumers processed it. Unrouted messages require `mandatory`/returns, alternate exchanges, or topology checks by design.
 
-## 6. Quorum queue: nhiều bản sao thay đổi đường ghi và khả năng chịu lỗi
+## 6. Quorum Queues: Multiple Replicas Change the Write Path and Fault Tolerance
 
-Với quorum queues, mỗi queue có một **leader** và một tập voting members/replicas. Queue sử dụng Raft để giữ replicated log và đạt tính nhất quán; mỗi ghi cần đáp ứng điều kiện commit theo majority, không yêu cầu tất cả member còn sống phải phản hồi ở mọi lần publish.
+Each quorum queue has one **leader** and a set of voting members/replicas. It uses Raft to maintain a replicated log and consensus; every write requires majority commit, not waiting on every live member on every publish.
 
 ```mermaid
 flowchart TB
@@ -235,101 +235,101 @@ flowchart TB
     E --> L["Quorum queue leader: node A"]
     L --> B["Replica member: node B"]
     L --> C["Replica member: node C"]
-    B -. phản hồi tiến độ .-> L
-    C -. phản hồi tiến độ .-> L
-    L --> F["Publisher confirm theo điều kiện commit"]
+    B -. replication progress .-> L
+    C -. replication progress .-> L
+    L --> F["Publisher confirm per commit condition"]
     F --> P
 ```
 
-### 6.1. Số member và majority
+### 6.1. Member Count and Majority
 
-| Số voting members `N` | Majority `⌊N/2⌋ + 1` | Tối đa số members có thể mất mà vẫn có majority | Nhận xét |
+| Voting Members `N` | Majority `⌊N/2⌋ + 1` | Max Members Lost While Keeping Majority | Notes |
 | ---: | ---: | ---: | --- |
-| 1 | 1 | 0 | Không có dự phòng khi mất member. |
-| 2 | 2 | 0 | Cả hai phải khả dụng để có majority. |
-| 3 | 2 | 1 | Cấu hình phổ biến để chịu một lỗi member khi phân bố failure domains hợp lý. |
-| 4 | 3 | 1 | Không tăng khả năng chịu lỗi so với 3 theo phép đếm majority đơn giản. |
-| 5 | 3 | 2 | Có thể chịu hai lỗi members, đổi lại chi phí lưu trữ, mạng và quản trị cao hơn. |
+| 1 | 1 | 0 | No redundancy on member loss. |
+| 2 | 2 | 0 | Both must be up for majority. |
+| 3 | 2 | 1 | Common choice to tolerate one member failure across failure domains. |
+| 4 | 3 | 1 | No higher fault tolerance than 3 by simple majority math. |
+| 5 | 3 | 2 | Tolerates two member failures at higher storage, network, and operational cost. |
 
-Bảng chỉ xét **majority toán học**, giả định members còn lại có kết nối và năng lực cần thiết. Nó không hứa hẹn zero-downtime khi leader mất: leader election, reconnect, storage và tài nguyên có thể tạo gián đoạn hoặc tăng p99.
+This table reflects **mathematical majority** only, assuming surviving members have connectivity and capacity. It does not promise zero disruption when a leader fails: leader election, reconnects, storage, and resource contention can pause traffic or spike p99.
 
-### 6.2. Vì sao từ ba lên năm replicas có thể tăng chi phí?
+### 6.2. Why Going from Three to Five Replicas Can Increase Cost
 
-Khi thêm members cho quorum queue:
+Adding quorum members means:
 
-- Mỗi member thêm thường giữ một bản sao dữ liệu/log theo semantics của queue, tiêu tốn **disk và I/O**.
-- Leader có thêm replication traffic/housekeeping; network bytes và áp lực CPU có thể tăng.
-- Majority của năm cần **3/5** phản hồi đáp ứng điều kiện thay vì **2/3** ở ba members.
-- Một member chậm không nhất thiết làm mỗi commit phải đợi nó nếu majority khác đủ khỏe; nhưng đường tới đa số, network scheduling, replication/catch-up và disk contention có thể làm tail latency thay đổi.
-- Quorum queue không mặc nhiên chọn năm members chỉ vì cluster có năm nodes; **replica placement phải kiểm chứng cho từng queue**.
+- Each additional member stores a copy of data/logs per queue semantics, consuming **disk and I/O**.
+- The leader handles extra replication traffic/housekeeping, raising network bytes and CPU pressure.
+- Majority of five needs **3/5** confirmations instead of **2/3**.
+- One slow member does not necessarily stall every commit if the remaining majority is healthy; still, majority paths, network scheduling, catch-up replication, and disk contention can shift tail latency.
+- Quorum queues do not automatically switch to five members just because a cluster has five nodes; **verify replica placement per queue**.
 
-Quan trọng: **số cluster nodes ≠ số voting members của một queue**. Thêm một RabbitMQ node không tự động chuyển mọi quorum queue từ N=3 lên N=4 hoặc N=5. Dùng tooling/Management API phù hợp phiên bản để kiểm tra và thay đổi queue membership theo kế hoạch.
+Important: **cluster node count ≠ queue voting member count**. Adding a RabbitMQ node does not automatically grow existing quorum queues from N=3 to N=4 or N=5. Use version-appropriate tooling/Management API to inspect and adjust queue membership deliberately.
 
-### 6.3. Khoảng cách mạng và failure domains
+### 6.3. Network Distance and Failure Domains
 
-Quorum queues dựa vào đồng thuận; khi replicas nằm trong các vùng có RTT cao, mất gói hoặc WAN partition, độ trễ ghi và rủi ro mất majority có thể tăng. Không kéo giãn RabbitMQ cluster qua WAN chỉ để có thêm “bản sao dự phòng” mà chưa phân tích:
+Quorum queues rely on consensus; placing replicas across high-RTT, lossy, or WAN-partitioned regions raises write latency and quorum-loss risk. Never stretch a RabbitMQ cluster across a WAN just for "extra backup copies" without analyzing:
 
-1. RTT p50/p95/p99 giữa các queue members.
-2. Sự ổn định của network, retransmission, bandwidth và khả năng partition.
-3. Disk latency của leader và members còn lại.
-4. Replica placement giữa các failure domains/AZ, leader location và quyền chuyển đổi node.
-5. SLO xác nhận publish, mức chịu lỗi và RTO/RPO thực tế.
+1. Inter-member RTT p50/p95/p99.
+2. Network stability, retransmissions, bandwidth, and partition risk.
+3. Disk latency on leader and followers.
+4. Replica placement across failure domains/AZs, leader location, and node failover policies.
+5. Publish-confirm SLOs, fault-tolerance requirements, and realistic RTO/RPO.
 
-Một cluster có 3 members phân bố **hai ở vùng A, một ở vùng B** vẫn mất majority ở vùng B khi toàn bộ A mất, dù B còn một bản sao. Dùng hai RabbitMQ clusters độc lập với Shovel/Federation/application bridge có thể phù hợp hơn cho tích hợp liên vùng không yêu cầu consensus xuyên WAN; trade-off là eventual delivery và idempotency.
+A 3-member queue split **two in Region A, one in Region B** still loses majority in B if Region A fails completely, even though B holds a copy. Running two independent RabbitMQ clusters bridged via Shovel/Federation/application bridge often fits cross-region integration better without cross-WAN consensus; the trade-off is eventual delivery and idempotency.
 
-### 6.4. Quorum queue, classic queue và stream không có cùng performance profile
+### 6.4. Quorum, Classic, and Stream Have Different Performance Profiles
 
-| Queue type | Đặc điểm hiệu năng liên quan | Không nên suy luận |
+| Queue Type | Relevant Performance Traits | Invalid Inferences |
 | --- | --- | --- |
-| **Classic queue** | Thực thi queue truyền thống; đặc tính lưu bền và vị trí dữ liệu phụ thuộc cấu hình/version. | “Cluster 3 nodes = classic queue có 3 replicas”. |
-| **Quorum queue** | Replicated log/Raft, majority commit, durability và khả năng chịu lỗi thành viên. | “N=5 chắc chắn nhanh hơn N=3 vì nhiều máy hơn”. |
-| **Stream** | Log-oriented storage, cơ chế replication/retention và client/consumer model khác; phù hợp một số tải cao/đọc lặp. | “Stream protocol latency y hệt AMQP quorum queue”. |
+| **Classic queue** | Traditional queue implementation; durability and data location depend on config/version. | "3-node cluster = classic queue has 3 replicas." |
+| **Quorum queue** | Replicated Raft log, majority commit, durability, and member fault tolerance. | "N=5 must be faster than N=3 because more machines." |
+| **Stream** | Log-oriented storage, different replication/retention and consumer model; suited to high-throughput/replay. | "Stream protocol latency matches AMQP quorum queue." |
 
-Benchmark phải giữ queue type như một **biến độc lập chính**, không trộn số liệu của classic, quorum và stream vào cùng một biểu đồ rồi chỉ gắn nhãn “RabbitMQ”.
+Benchmarks must treat queue type as a **primary independent variable**—never mix classic, quorum, and stream numbers onto one chart labeled simply "RabbitMQ".
 
-## 7. Đường tới xác nhận: điều gì thực sự ảnh hưởng p99?
+## 7. Path to Confirmation: What Actually Drives p99?
 
-Một mô hình tư duy đơn giản:
+A simple mental breakdown:
 
 ```text
 Publisher confirm latency
   ≈ client scheduling/serialization
   + client → broker network
   + broker routing/queue scheduling
-  + storage/replication/commit path tùy queue type
+  + storage/replication/commit path per queue type
   + broker → client confirm network
   + callback scheduling
 ```
 
-Đây là **mô hình phân rã**, không phải phép cộng độc lập có thể đo trực tiếp từ một metric; nhiều pha diễn ra đồng thời, có batching và queueing. Cùng một publish có thể route tới nhiều queues, nên đường xác nhận còn phụ thuộc routing topology/queue types và mức độ bận của các đích.
+This is a **conceptual decomposition**, not independent additive steps directly readable from one metric; stages overlap with batching and queueing. One publish can also route to multiple queues, making confirmation depend on routing topology/queue types and destination load.
 
-### Tác nhân thường gặp
+### Common Contributors
 
-| Tác nhân | Khi latency tăng | Cách xác minh |
+| Factor | When Latency Climbs | How to Verify |
 | --- | --- | --- |
-| **RTT publisher → broker** | Client ở xa hoặc mạng chập chờn. | Đo RTT, retransmissions, TLS/network logs, timeouts. |
-| **RTT leader → replicas** | Replicas ở AZ xa, inter-node network nghẽn. | Đo inter-node latency, partitions, replication health. |
-| **Storage sync/batching** | Disk bị tranh chấp, flush tail latency cao. | Disk latency/IOPS/utilization, confirm latency khi giữ cùng tải. |
-| **Queue depth** | Broker/consumer không bắt kịp, resource contention tăng. | `messages_ready`/`unacknowledged`, consumer throughput, memory/disk alarms. |
-| **Publish outstanding quá nhiều** | In-flight memory, channel contention, scheduling tăng. | Pending confirms, heap, GC, p99 và throughput cùng lúc. |
-| **Payload lớn** | Serialization, copy, network/disk bytes tăng. | Message-size distribution và byte/s, không chỉ messages/s. |
-| **Queue/leader hot spot** | Một leader hoặc node nhận quá nhiều writes. | Per-node metrics, queue leader distribution và CPU. |
-| **Consumer DB chậm** | Queue backlog, redelivery/retry nhiều. | End-to-end latency và DB timings, không gán tất cả cho confirm. |
+| **Publisher → broker RTT** | Remote client or unstable network. | Measure RTT, retransmissions, TLS/network logs, timeouts. |
+| **Leader → replicas RTT** | Replicas in distant AZs, congested inter-node network. | Measure inter-node latency, partitions, replication health. |
+| **Storage sync/batching** | Contended disks, high flush tail latency. | Disk latency/IOPS/utilization and confirm latency at constant load. |
+| **Queue depth** | Broker/consumers lag behind, resource contention climbs. | `messages_ready`/`unacknowledged`, consumer throughput, memory/disk alarms. |
+| **Excessive outstanding publishes** | In-flight memory, channel contention, scheduling grow. | Pending confirms, heap, GC, p99, and throughput together. |
+| **Large payloads** | Serialization, copies, network/disk bytes grow. | Message-size distribution and bytes/s, not just messages/s. |
+| **Queue/leader hot spot** | One leader or node absorbs heavy writes. | Per-node metrics, queue leader distribution, and CPU. |
+| **Slow consumer DB** | Queue backlog, heavy redeliveries/retries. | End-to-end latency and DB timings; do not blame everything on confirms. |
 
-### Đọc p50/p95/p99 đúng cách
+### Interpreting p50/p95/p99 Properly
 
-- **p50** mô tả publish trung vị, không phản ánh những outliers hiếm.
-- **p95/p99** cho biết tail latency khi một phần nhỏ publishes gặp queueing, disk flush, GC hoặc replication slow paths.
-- **Throughput** cho biết số publishes được xác nhận thành công theo thời gian; không được tính “attempts” thành “delivered” nếu NACK/returned/unknown còn tồn tại.
-- **SLO** nên định nghĩa theo số message **được xác nhận hợp lệ** và mốc thời gian chính xác, ví dụ “p99 broker-confirm latency dưới ngưỡng X với payload Y, queue quorum N=3 và throughput Z”, thay vì “publish nhanh”.
+- **p50** describes the median publish, hiding rare outliers.
+- **p95/p99** reveal tail latency when a small fraction of publishes hit queueing, disk flushes, GC, or slow replication paths.
+- **Throughput** counts successfully confirmed publishes over time; never count raw "attempts" as "delivered" when NACKs/returns/unknowns occur.
+- **SLOs** should specify **valid confirmed** messages and exact timing bounds, e.g., "p99 broker-confirm latency under X with payload Y, N=3 quorum queue, and throughput Z", rather than "fast publishing".
 
-## 8. Ví dụ Spring Boot: đo confirm latency đúng theo từng message
+## 8. Spring Boot Example: Measuring Per-Message Confirm Latency Properly
 
-Ví dụ dùng Java 17+, Spring Boot 3.x và Spring AMQP 3.x. Nó minh họa một producer sử dụng quorum queue **trong môi trường lab** và Micrometer để ghi histograms theo **outcome có cardinality hữu hạn**. Kiểm tra tương thích API nếu sử dụng phiên bản khác.
+Uses Java 17+, Spring Boot 3.x, and Spring AMQP 3.x. Demonstrates a producer using a quorum queue **in a lab environment** with Micrometer recording histograms tagged by **finite-cardinality outcomes**. Check API compatibility if using another version.
 
-### 8.1. Khai báo topology test có chủ đích
+### 8.1. Intentionally Declaring Test Topology
 
-Với Spring Boot starter `spring-boot-starter-amqp` và `spring-boot-starter-actuator`, một file `src/main/java/example/performance/PerfTopology.java`:
+With `spring-boot-starter-amqp` and `spring-boot-starter-actuator`, `src/main/java/example/performance/PerfTopology.java`:
 
 ```java
 package example.performance;
@@ -368,11 +368,11 @@ public class PerfTopology {
 }
 ```
 
-Ở đây `QueueBuilder.durable(...).quorum()` thiết lập **queue type**, không đảm bảo mọi RabbitMQ cluster tự có ba voting members. Replica placement và số members thực tế phụ thuộc broker configuration, queue leader/membership và phiên bản RabbitMQ. Cần kiểm tra thay vì suy từ code. Việc khai báo/khởi tạo topology qua application trong ví dụ chỉ dành cho local; production nên dùng IaC/topology owner với quyền `configure` phù hợp, còn publisher runtime chỉ cần quyền write.
+Here `QueueBuilder.durable(...).quorum()` sets the **queue type**; it does not guarantee every RabbitMQ cluster automatically provisions three voting members. Actual replica placement and member count depend on broker configuration, queue leader/membership, and RabbitMQ version—verify rather than assuming from code. Declaring topology inside the app here is strictly for local use; production should use IaC/a topology owner with `configure` rights while runtime publishers hold only write rights.
 
-### 8.2. Correlated publisher với histogram latency
+### 8.2. Correlated Publisher with Latency Histogram
 
-Tạo `src/main/java/example/performance/ConfirmedOrderPublisher.java`:
+Create `src/main/java/example/performance/ConfirmedOrderPublisher.java`:
 
 ```java
 package example.performance;
@@ -413,13 +413,13 @@ public class ConfirmedOrderPublisher {
 
     public CompletableFuture<PublishResult> publishAsync(
             String eventId, String jsonBody) {
-        // Caller/outbox sở hữu eventId và giữ nó khi retry cùng event.
+        // Caller/outbox owns eventId and keeps it unchanged across retries.
         String attemptId = UUID.randomUUID().toString();
         long startedNanos = System.nanoTime();
         CorrelationData confirmation = new CorrelationData(attemptId);
         CompletableFuture<PublishResult> result = new CompletableFuture<>();
 
-        // Đăng ký callback trước khi gửi để không bỏ lỡ confirm quá nhanh.
+        // Register callback before sending so fast confirms are not missed.
         confirmation.getFuture().whenComplete((confirm, error) -> {
             Outcome outcome;
             if (error != null || confirm == null) {
@@ -450,7 +450,7 @@ public class ConfirmedOrderPublisher {
                     },
                     confirmation);
         } catch (AmqpException sendError) {
-            // Lỗi sync không chứng minh broker chắc chắn chưa thấy message.
+            // Sync error does not prove the broker never saw the message.
             completeOnce(result, eventId, attemptId,
                     Outcome.UNKNOWN, startedNanos);
             log.warn("rabbit.publish.send_error eventId={} attemptId={} errorType={}",
@@ -466,7 +466,7 @@ public class ConfirmedOrderPublisher {
             Outcome outcome, long startedNanos) {
         PublishResult value = new PublishResult(eventId, attemptId, outcome);
         if (!future.complete(value)) {
-            return; // Tránh ghi hai lần nếu send exception và confirm đua nhau.
+            return; // Avoid double-recording if send error and confirm race.
         }
 
         Timer.builder("rabbitmq.publisher.confirm.latency")
@@ -483,346 +483,346 @@ public class ConfirmedOrderPublisher {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-1. `eventId` là khóa logic để consumer chống trùng; `attemptId` là `CorrelationData.id` riêng cho **mỗi lần gửi**.
-2. `System.nanoTime()` phù hợp đo elapsed duration trong một process; không dùng timestamp wall-clock làm latency đo trên cùng JVM.
-3. `whenComplete(...)` có thể chạy trên thread khác. Callback này làm việc ngắn: ghi metric/log, **không chặn** bằng HTTP/DB hoặc `Thread.sleep`.
-4. Outcome `UNKNOWN` được dùng thận trọng nếu thiếu confirm hoặc có lỗi đồng bộ; thực tế cần tách loại lỗi chi tiết cho runbook. Với timeout không có callback, lớp gọi phải áp dụng **deadline/scheduler riêng** và giữ trạng thái pending một cách bền vững.
-5. `RETURNED` cần bật `mandatory`/`publisher-returns`, và phải kiểm tra implementation Spring AMQP version bảo đảm returned message gắn với `CorrelationData` trước khi future hoàn tất. Khi không dùng returns, ACK không chứng minh queue đã nhận.
-6. Histogram chỉ có nhãn `queue_type` và `outcome`, **không** dùng mỗi `eventId`/`attemptId` làm metric tag vì gây cardinality rất lớn.
-7. Đây là demo đo kết quả, **chưa** giới hạn in-flight confirms, chưa quản lý retry/outbox, TTL của pending futures hay publisher lifecycle; thêm các phần đó trước production.
+1. `eventId` is the logical key for consumer deduplication; `attemptId` is a distinct `CorrelationData.id` per **send attempt**.
+2. `System.nanoTime()` is suited for elapsed durations within a single process; avoid wall-clock timestamps for intra-JVM latency.
+3. `whenComplete(...)` may run on another thread. Keep it brief: record metrics/logs, **never block** on HTTP/DB calls or `Thread.sleep`.
+4. `UNKNOWN` is assigned conservatively on missing confirms or sync send errors; production code should classify errors in detail for runbooks. For missing callbacks, callers must apply a separate **deadline/scheduler** and persist pending state durably.
+5. `RETURNED` requires `mandatory`/`publisher-returns`, and you should verify your Spring AMQP version guarantees returned messages attach to `CorrelationData` before the future completes. Without returns, ACK does not prove queue routing.
+6. The histogram tags only `queue_type` and `outcome`—**never** tag `eventId`/`attemptId` as metric labels due to extreme cardinality.
+7. This is a measurement demo lacking bounded in-flight confirms, retry/outbox management, pending-future TTLs, and publisher lifecycle handling; add all of these before production.
 
-Một ví dụ sử dụng trong controller hoặc service:
+Usage example inside a controller or service:
 
 ```java
 String eventId = UUID.randomUUID().toString();
 publisher.publishAsync(eventId, "{\"eventType\":\"OrderCreated\"}")
         .thenAccept(result -> {
-            // Chỉ ghi nhận event published theo business contract
-            // nếu outcome == ACK. RETURNED, NACK, UNKNOWN phải xử lý riêng.
+            // Mark event published per business contract
+            // only if outcome == ACK. Handle RETURNED, NACK, UNKNOWN separately.
             if (result.outcome() != ConfirmedOrderPublisher.Outcome.ACK) {
-                log.warn("Publish chưa hoàn tất eventId={} outcome={}",
+                log.warn("Publish incomplete eventId={} outcome={}",
                         result.eventId(), result.outcome());
             }
         });
 ```
 
-Đoạn gọi là mảnh code minh họa, cần imports/dependency và `publisher`/`log` do lớp chứa nó cung cấp. **Không** gọi `publishAsync(...).join()` trên mọi request thread nếu mục tiêu benchmark là gửi nhiều messages in-flight; làm thế có thể vô tình trở thành mô hình wait-per-message.
+This snippet is illustrative and expects imports/dependencies plus `publisher`/`log` from its enclosing class. **Never** call `publishAsync(...).join()` on every request thread if the benchmark aims to pipeline multiple in-flight messages; doing so turns it into wait-per-message.
 
-### 8.3. Diễn giải dữ liệu đo từ ví dụ
+### 8.3. Interpreting Measurements from the Example
 
-- Metric `rabbitmq.publisher.confirm.latency` đo từ lúc publisher chuẩn bị attempt tới khi future confirm hoàn thành hoặc lỗi đồng bộ được ghi nhận; tức có cả **client overhead**.
-- Không gắn metric này với `consumer processing latency`.
-- Những attempts **chưa có confirm và chưa timeout** chưa xuất hiện trong histogram; nếu bỏ qua chúng, p99 có thể trông rất tốt ngay khi broker treo. Phải giám sát **pending confirms, timeout/unknown count và in-flight age** song song.
-- Khi so sánh các phiên bản hoặc queue types, cần tách các attempts theo outcome. Không trộn ACK với NACK/RETURNED rồi báo “p99 thành công”.
-- Định nghĩa cả success rate và SLO deadline: ví dụ broker-confirm ACK trong giới hạn thời gian, **không returned**, dưới mức tải xác định.
+- `rabbitmq.publisher.confirm.latency` measures from attempt setup until the confirm future completes or a sync send error is caught—including **client overhead**.
+- Do not conflate this metric with `consumer processing latency`.
+- Attempts **neither confirmed nor timed out** do not appear in the histogram yet; ignoring them can make p99 look great right when the broker hangs. Track **pending confirms, timeout/unknown counts, and max in-flight age** alongside it.
+- When comparing versions or queue types, slice attempts by outcome. Never mix ACK with NACK/RETURNED and report a "successful p99".
+- Define both success rate and deadline SLOs: e.g., broker-confirm ACK within time bound, **not returned**, under specified load.
 
-## 9. Tính toán nhanh: latency, concurrency và throughput
+## 9. Quick Math: Latency, Concurrency, and Throughput
 
-### 9.1. Đợi confirm từng message giới hạn thông lượng
+### 9.1. Waiting per Confirm Bounds Throughput
 
-Giả sử một publisher thread gửi từng message rồi **chờ xong mới gửi tiếp**; độ trễ confirm trung bình giả định 15 ms:
+Suppose one publisher thread sends a message and **waits before sending the next**; assume 15 ms average confirm latency:
 
 ```text
-Throughput lý thuyết tối đa theo cửa sổ 1:
-  ≈ 1 / 0,015 giây
-  ≈ 66,7 confirmed messages/giây
+Theoretical max throughput with window 1:
+  ≈ 1 / 0.015 seconds
+  ≈ 66.7 confirmed messages/second
 ```
 
-Đây không phải benchmark của RabbitMQ; nó mô tả giới hạn khi client tự serialize công việc trên một luồng. Nếu broker nhanh hơn và nhiều publishers/channels làm việc song song, giới hạn sẽ khác.
+This is not a RabbitMQ benchmark; it describes client-side serialization on a single thread. With a faster broker and parallel publishers/channels, limits change.
 
-### 9.2. Pipelining cải thiện khả năng sử dụng đường ghi
+### 9.2. Pipelining Improves Write-Path Utilization
 
-Theo Little's Law cho **giá trị trung bình trong trạng thái ổn định**, số message in-flight gần đúng:
+By Little's Law for **steady-state averages**, approximate in-flight messages:
 
 \[
 L \approx \lambda W
 \]
 
-Trong đó `L` là số publishes đang chờ confirm, `λ` là số confirm thành công/giây, `W` là thời gian trung bình từ gửi tới confirm tính bằng giây.
+Where `L` is publishes awaiting confirm, `λ` is successful confirms/second, and `W` is average send-to-confirm time in seconds.
 
-Ví dụ muốn đạt `5.000 confirm/giây` với `W = 20 ms`:
+For example, targeting `5,000 confirms/s` at `W = 20 ms`:
 
 ```text
-L ≈ 5.000 × 0,020 = 100 outstanding publishes.
+L ≈ 5,000 × 0.020 = 100 outstanding publishes.
 ```
 
-Nếu cửa sổ tối đa chỉ có `10` in-flight ở mức latency đó, throughput bị ràng buộc trên lý thuyết khoảng `10 / 0,020 = 500 confirmed messages/giây`, trước cả khi tính năng lực của broker. Đặt cửa sổ khoảng 100 hoặc cao hơn có thể giảm bottleneck do client, **không bảo đảm** broker thật sự đạt 5.000/s.
+If the max window is capped at `10` in-flight at that latency, throughput hits a client ceiling around `10 / 0.020 = 500 confirmed messages/s` before even reaching broker limits. Setting a window around 100 or higher relieves the client bottleneck, though it **does not guarantee** the broker achieves 5,000/s.
 
-**Không thay `W` bằng p99 rồi áp dụng công thức như một định luật chính xác:** Little's Law sử dụng **giá trị trung bình** dưới các điều kiện phù hợp. Để chịu biến động p99, cần headroom và bộ điều khiển in-flight bounded, đồng thời thử tải thực tế.
+**Never substitute p99 for `W` and treat it as an exact law:** Little's Law applies to **averages** under appropriate conditions. To absorb p99 spikes, add headroom and bounded in-flight control, then load test.
 
-### 9.3. Số replicas và chi phí bytes
+### 9.3. Replica Count and Byte Cost
 
-Giả định một queue nhận `4.000 message/giây`, payload trung bình `2 KiB`:
+Suppose a queue receives `4,000 messages/s`, average payload `2 KiB`:
 
 ```text
 Logical ingress payload:
-  4.000 × 2 KiB = 8.000 KiB/s ≈ 7,81 MiB/s
+  4,000 × 2 KiB = 8,000 KiB/s ≈ 7.81 MiB/s
 
-N = 3 (một bản trên mỗi member):
-  Tổng payload bản sao theo mô hình thô ≈ 3 × 7,81 = 23,44 MiB/s
+N = 3 (one copy per member):
+  Raw model total replica payload ≈ 3 × 7.81 = 23.44 MiB/s
 
 N = 5:
-  Tổng payload bản sao theo mô hình thô ≈ 5 × 7,81 = 39,06 MiB/s
+  Raw model total replica payload ≈ 5 × 7.81 = 39.06 MiB/s
 ```
 
-Đây chỉ là **ước tính bậc một về payload bytes có thể phải lưu trên các replicas**, không phải số IOPS, network throughput hay disk write rate chính xác. Cần tính thêm AMQP framing, log/metadata, filesystem, batching, replication protocol, GC, rebalancing, consumers và disk amplification thực tế.
+This is only a **first-order estimate of payload bytes stored across replicas**, not exact IOPS, network throughput, or disk write rates. Account for AMQP framing, logs/metadata, filesystem, batching, replication protocol, GC, rebalancing, consumers, and real disk amplification.
 
-Từ N=3 lên N=5 giúp tăng khả năng chịu lỗi thành viên theo majority từ 1 lên 2, nhưng cùng workload có thể tạo thêm network/disk work. **Không có cơ sở kết luận p99 chắc chắn tăng theo tỷ lệ 5/3**, vì quorum commit cần majority và hệ thống có batching, parallelism cùng những thành phần bottleneck khác.
+Going from N=3 to N=5 raises majority fault tolerance from 1 to 2 failed members while adding network/disk work under the same load. **There is no basis to conclude p99 scales strictly by 5/3**, because quorum commits wait on majority alongside batching, parallelism, and other bottlenecks.
 
-### 9.4. Khi consumer chậm hơn publisher
+### 9.4. When Consumers Are Slower Than Publishers
 
-Giả sử:
+Suppose:
 
-- Publisher xác nhận được `3.000 message/giây`.
-- Consumer thực tế chỉ commit và ACK được `2.200 message/giây`.
-- Chênh lệch kéo dài `15 phút`.
+- Publishers confirm `3,000 messages/second`.
+- Consumers actually commit and ACK `2,200 messages/second`.
+- The gap persists for `15 minutes`.
 
 ```text
-Backlog growth ≈ (3.000 - 2.200) × (15 × 60)
-               = 720.000 messages
+Backlog growth ≈ (3,000 - 2,200) × (15 × 60)
+               = 720,000 messages
 ```
 
-Tăng số publisher threads lúc này có thể làm queue lớn nhanh hơn và đẩy p99 xấu đi do disk/resource pressure. Cần xét consumer concurrency, prefetch, DB throughput, retry, DLQ, storage capacity và chính sách giảm tải. **Publisher confirm ACK không có nghĩa downstream đã xử lý kịp.**
+Adding publisher threads here simply grows the queue faster and worsens p99 via disk/resource pressure. Examine consumer concurrency, prefetch, DB throughput, retries, DLQs, storage capacity, and load-shedding policies. **A publisher confirm ACK does not mean downstream is keeping up.**
 
-## 10. Thiết kế benchmark công bằng cho persistent, confirms và replicas
+## 10. Designing Fair Benchmarks for Persistence, Confirms, and Replicas
 
-Để so sánh cấu hình, phải giữ nguyên các yếu tố ngoài biến đang thử nghiệm. Nếu đổi cả queue type, số replicas, số publisher connections và kích thước message trong cùng lần chạy, không thể quy kết p99 tăng do yếu tố nào.
+To compare configurations, hold all factors steady except the variable under test. Changing queue type, replica count, publisher connections, and message size in the same run makes it impossible to attribute why p99 shifted.
 
-### 10.1. Định nghĩa workload trước khi thử
+### 10.1. Define the Workload Before Testing
 
-Ghi một bản kế hoạch tối thiểu:
+Document a minimal test plan:
 
-| Thuộc tính | Ví dụ dành cho lab | Vì sao quan trọng |
+| Attribute | Lab Example | Why It Matters |
 | --- | --- | --- |
-| RabbitMQ / Erlang version | Pin cùng một cặp version trên tất cả lần thử. | Storage/queue semantics và performance có thể khác version. |
-| Queue type | `classic` hoặc `quorum`, không trộn. | Đường lưu dữ liệu và replication khác nhau. |
-| Số quorum members | `N=1, N=3, N=5` nếu cluster test đáp ứng. | Đo riêng ảnh hưởng replica factor. |
-| Durable/persistent | Durable queue + persistent publish hoặc cấu hình classic transient có chủ đích. | Xác định reliability đang được đo. |
-| Confirm strategy | None, wait-one, batch wait hoặc correlated async. | Biến lớn ảnh hưởng client throughput. |
-| Message size | `1 KiB`, `8 KiB`, `64 KiB` làm các bộ thử riêng. | Băng thông/serialization/disk theo bytes. |
-| Publisher concurrency | Số connections/channels/worker threads cụ thể. | Window và contention có thể thay đổi throughput. |
-| In-flight limit | Ví dụ `64/128/256` pending confirms. | Tách client bottleneck khỏi broker saturation. |
-| Consumer rate | Consumer nhanh, consumer chậm hoặc chủ động không consume. | Tách đường ghi khỏi backlog/read contention. |
-| Payload/body | Dữ liệu test ổn định, schema tương tự giữa runs. | Tránh bias do nén, kích thước và content converter. |
-| Placement | Node leader/replicas và cùng loại disks/AZs. | Network RTT/storage là biến rất lớn. |
-| Thời lượng | Warm-up rồi steady-state, kiểm tra giai đoạn sau khi queue đã tích dữ liệu. | Không chọn duy nhất vài giây đẹp nhất. |
+| RabbitMQ / Erlang version | Pin the exact pair across all runs. | Storage/queue semantics and performance vary by version. |
+| Queue type | `classic` or `quorum`, never mixed. | Storage paths and replication differ. |
+| Quorum member count | `N=1, N=3, N=5` if test cluster allows. | Isolate replica factor impact. |
+| Durable/persistent | Durable queue + persistent publish, or intentional classic transient. | Defines the durability under test. |
+| Confirm strategy | None, wait-one, batch wait, or correlated async. | Major driver of client throughput. |
+| Message size | `1 KiB`, `8 KiB`, `64 KiB` as separate suites. | Bandwidth/serialization/disk scale with bytes. |
+| Publisher concurrency | Specific connections/channels/worker threads. | Windows and contention alter throughput. |
+| In-flight limit | E.g., `64/128/256` pending confirms. | Separates client bottleneck from broker saturation. |
+| Consumer rate | Fast consumers, slow consumers, or intentionally paused. | Separates write path from backlog/read contention. |
+| Payload/body | Consistent test data, similar schema across runs. | Avoids bias from compression, size, and converters. |
+| Placement | Leader/replica nodes and identical disks/AZs. | Network RTT and storage are huge variables. |
+| Duration | Warm-up then steady-state, also after queue data builds. | Avoids cherry-picking a few flattering seconds. |
 
-**Trục so sánh đúng:**
+**Valid comparison axes:**
 
-- **Classic durable queue:** so transient và persistent message khi các điều kiện còn lại giống nhau, ghi rõ độ bền khác nhau.
-- **Cùng classic persistent workload:** so không chờ confirm, wait-one, batch và async; báo **send-call rate** riêng với **confirmed rate**.
-- **Quorum queue cùng payload/confirm policy:** so N=1/N=3/N=5, kiểm tra members/leader đúng; không coi việc thêm RabbitMQ node là đã tăng replica factor.
-- **Cùng N=3:** so storage/network placements hoặc disk class, giữ load và số workers như nhau.
+- **Classic durable queue:** compare transient vs. persistent messages with all else equal, documenting the durability difference.
+- **Same classic persistent workload:** compare no-confirm, wait-one, batch, and async; report **send-call rate** separately from **confirmed rate**.
+- **Quorum queue with same payload/confirm policy:** compare N=1/N=3/N=5 while verifying actual members/leader; never assume adding a RabbitMQ node grew replica count.
+- **Fixed N=3:** compare storage/network placements or disk classes at identical load and worker counts.
 
-Không tạo “một đồ thị transient classic vs persistent quorum N=5” rồi kết luận riêng tính năng `persistent` làm tăng latency bao nhiêu: bạn đã thay **nhiều biến** cùng lúc.
+Never plot "transient classic vs. persistent quorum N=5" and claim how much latency `persistent` alone added: you changed **multiple variables** simultaneously.
 
-### 10.2. Định nghĩa các metrics để ghi
+### 10.2. Metrics to Record
 
-| Metric | Thu thập ở đâu | Cách đọc |
+| Metric | Where Collected | How to Interpret |
 | --- | --- | --- |
-| `publish_attempts_per_second` | Publisher application/load generator. | Tổng attempts, gồm cả retry và lỗi. |
-| `broker_confirmed_per_second` | CorrelationData/future/confirm listener. | ACK hợp lệ, không returned khi contract yêu cầu routing. |
-| `publish_confirm_latency_ms` p50/p95/p99 | Publisher, `nanoTime` trước send đến confirm. | Tail latency của broker-accept path. |
-| `confirm_nack_rate` / `unknown_rate` | Publisher outcome ledger/metrics. | Không thể coi attempts này là successful. |
-| `inflight_confirms` và tuổi in-flight lớn nhất | Publisher outstanding map/window. | Phát hiện broker kẹt mà histogram ACK vẫn đẹp. |
-| `messages_ready` / `messages_unacknowledged` | RabbitMQ Management API/Prometheus hoặc CLI. | Backlog và pending deliveries, không phải business completion. |
-| `consumer_processed_per_second` và business p99 | Consumer/DB, metrics ứng dụng. | Tốc độ công việc thực sự hoàn tất. |
-| CPU, heap/GC, disk latency, network bytes | Node broker, OS và client. | Xác định resource bottleneck. |
-| Quorum leader/members và replication health | Broker queue status/version tooling. | Kiểm chứng đúng topology đang benchmark. |
-| Error rates, redelivery, DLQ | Broker + application. | Độ tin cậy có bị đánh đổi để đạt TPS hay không? |
+| `publish_attempts_per_second` | Publisher app/load generator. | Total attempts including retries and errors. |
+| `broker_confirmed_per_second` | CorrelationData/future/confirm listener. | Valid ACKs, excluding returns when routing is required. |
+| `publish_confirm_latency_ms` p50/p95/p99 | Publisher, `nanoTime` from send to confirm. | Tail latency of broker-accept path. |
+| `confirm_nack_rate` / `unknown_rate` | Publisher outcome ledger/metrics. | These attempts cannot be counted as successful. |
+| `inflight_confirms` and oldest in-flight age | Publisher outstanding map/window. | Catches stalled brokers even when ACK histograms look good. |
+| `messages_ready` / `messages_unacknowledged` | RabbitMQ Management API/Prometheus or CLI. | Backlog and pending deliveries, not business completions. |
+| `consumer_processed_per_second` and business p99 | Consumer/DB app metrics. | True rate of completed business work. |
+| CPU, heap/GC, disk latency, network bytes | Broker node, OS, and client. | Pinpoints resource bottlenecks. |
+| Quorum leader/members and replication health | Broker queue status/version tooling. | Verifies the exact topology benchmarked. |
+| Error rates, redeliveries, DLQ | Broker + application. | Was reliability sacrificed to boost TPS? |
 
-Một metric `publish_attempts_per_second` cao không tương đương `broker_confirmed_per_second` cao nếu client bỏ qua NACK, returned hoặc unknown. Một tiêu chí đo công bằng là **số sự kiện logic được broker xác nhận hợp lệ trên mỗi giây**, không chỉ số lần gọi `convertAndSend`.
+High `publish_attempts_per_second` does not equal high `broker_confirmed_per_second` if the client ignores NACKs, returns, or unknowns. A fair benchmark counts **valid broker-confirmed logical events per second**, not raw `convertAndSend` invocations.
 
-### 10.3. Thứ tự thực hiện
+### 10.3. Execution Order
 
-1. Chuẩn bị cluster/broker test **không dùng chung** với workload người khác, data volumes riêng và quyền phù hợp.
-2. Kiểm tra RabbitMQ/Erlang version, queue type, actual quorum members, leader, exchange/binding và delivery mode.
-3. Khởi động publisher/consumer test với một baseline nhẹ; xác minh confirms, returns, DLQ và business result đều chính xác.
-4. Làm warm-up hợp lý, bỏ số đo của giai đoạn startup khi cần, nhưng vẫn giữ riêng số liệu về cold start/catch-up.
-5. Chạy từng mức offered load tăng dần trong khoảng thời gian đủ đại diện; ghi số successful confirms và errors.
-6. Quan sát khi throughput **không tăng tiếp**, trong khi p99, pending confirms hoặc resource utilization tăng.
-7. Lặp lại với cùng input/placement để đánh giá mức biến động; không chọn duy nhất lần nhanh nhất.
-8. Với mỗi config, ghi thêm test **một member lỗi** và khi phục hồi/catch-up trong cluster test nếu HA là yêu cầu.
-9. Khi kết thúc, đóng clients, thu dọn test queues theo runbook, bảo đảm không để backlog hoặc tài nguyên rơi vào production.
+1. Prepare a dedicated test cluster/broker **not shared** with other workloads, with isolated data volumes and permissions.
+2. Verify RabbitMQ/Erlang versions, queue types, actual quorum members, leaders, exchanges/bindings, and delivery modes.
+3. Start test publishers/consumers on a light baseline; verify confirms, returns, DLQs, and business outcomes work accurately.
+4. Warm up properly, excluding startup samples when appropriate while preserving cold-start/catch-up metrics separately.
+5. Run ascending offered-load steps over representative durations; record successful confirms and errors.
+6. Note where throughput **plateaus** while p99, pending confirms, or resource utilization climb.
+7. Repeat with identical inputs/placement to measure variance; never keep only the fastest run.
+8. For HA requirements, include **single-member loss** and recovery/catch-up tests in the cluster.
+9. Afterward, shut down clients and clean test queues per runbook, ensuring zero backlog or test artifacts leak to production.
 
-### 10.4. Công cụ và CLI quan sát
+### 10.4. Observation Tools and CLI
 
-Nếu phiên bản RabbitMQ cung cấp các trường tương ứng, trên broker lab:
+When your RabbitMQ version supports these fields, on the lab broker:
 
 ```bash
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 
-# Quan sát queue type và backlog; kiểm tra field names qua help
-# vì các bản RabbitMQ khác nhau có thể có biến thể CLI.
+# Inspect queue types and backlogs; check field names via help
+# because RabbitMQ versions can vary CLI flags.
 rabbitmqctl list_queues -p perf \
   name type durable messages_ready messages_unacknowledged
 
-# Kiểm tra cú pháp và replica/leader của quorum queue
-# trước khi chạy lệnh thật ở bản broker đang dùng.
+# Check quorum_status syntax and replicas/leader
+# before running on your exact broker version.
 rabbitmq-queues help quorum_status
 rabbitmq-queues quorum_status -p perf perf.orders.quorum.q
 ```
 
-Cấu hình `-p perf` chỉ có ý nghĩa nếu vhost `perf` đã tồn tại; file `application.yml` ở ví dụ trước mặc định có thể dùng vhost `/`, nên **không trộn** các kết quả mà chưa đồng nhất vhost. Tooling, option names và trường dữ liệu cần được xác minh qua `help` hoặc Management API của chính phiên bản triển khai. Các lệnh này chỉ quan sát, không tạo vhost hoặc queue.
+`-p perf` is meaningful only if vhost `perf` exists; the earlier `application.yml` defaulted to vhost `/`, so **never mix** results without aligning vhosts. Verify tooling, options, and fields via `help` or Management API on your deployed version. These commands only observe; they do not create vhosts or queues.
 
-Nếu dùng RabbitMQ PerfTest hoặc một load generator khác, kiểm tra công cụ đó có sẵn và version được hỗ trợ. Cấu hình rõ publish confirms, message persistence, queue type, connection/channel count, rate và message size; không dựa vào default không được ghi lại. Đặc biệt, **đừng cho generator tự đổi topology giữa runs** khi định so sánh một biến khác.
+When using RabbitMQ PerfTest or another generator, verify tool availability and supported versions. Explicitly set publish confirms, message persistence, queue type, connection/channel counts, rate, and message size rather than relying on undocumented defaults. Crucially, **never let the generator alter topology between runs** when comparing another variable.
 
-### 10.5. Mẫu bảng kết quả
+### 10.5. Result Table Template
 
-Điền số liệu **đo thực tế**, không dùng các số bên dưới như kết quả benchmark sẵn có:
+Fill in **actual measured data**—do not treat placeholder entries below as existing benchmark results:
 
-| Scenario | Queue/replicas | Delivery mode | Confirm strategy | Confirmed/s | p50/p95/p99 | Timeout/NACK/returned | Disk/network |
+| Scenario | Queue / Replicas | Delivery Mode | Confirm Strategy | Confirmed/s | p50/p95/p99 | Timeout / NACK / Returned | Disk / Network |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| S1 | Classic | Persistent | Sequential | *Điền sau test* | *Điền sau test* | *Điền sau test* | *Điền sau test* |
-| S2 | Classic | Persistent | Async bounded | *Điền sau test* | *Điền sau test* | *Điền sau test* | *Điền sau test* |
-| S3 | Quorum N=3 | Persistent semantics | Async bounded | *Điền sau test* | *Điền sau test* | *Điền sau test* | *Điền sau test* |
-| S4 | Quorum N=5 | Persistent semantics | Async bounded | *Điền sau test* | *Điền sau test* | *Điền sau test* | *Điền sau test* |
+| S1 | Classic | Persistent | Sequential | *Fill after test* | *Fill after test* | *Fill after test* | *Fill after test* |
+| S2 | Classic | Persistent | Async bounded | *Fill after test* | *Fill after test* | *Fill after test* | *Fill after test* |
+| S3 | Quorum N=3 | Persistent semantics | Async bounded | *Fill after test* | *Fill after test* | *Fill after test* | *Fill after test* |
+| S4 | Quorum N=5 | Persistent semantics | Async bounded | *Fill after test* | *Fill after test* | *Fill after test* | *Fill after test* |
 
-Không so sánh S1 và S4 để kết luận “chỉ persistence làm chậm bao nhiêu”, vì S4 còn đổi queue type, replication và confirm strategy.
+Never compare S1 and S4 to conclude "persistence alone slows things down by X", because S4 also changed queue type, replication, and confirm strategy.
 
-## 11. Tối ưu hiệu năng nhưng giữ nguyên mục tiêu reliability
+## 11. Optimizing Performance While Preserving Reliability Goals
 
-Khi một cấu hình không đạt SLO, xử lý theo thứ tự:
+When a setup misses SLOs, work through these steps in order:
 
-1. **Cố định bảo đảm yêu cầu:** queue type, durable/persistent semantics, số voting members, publisher confirms, DLQ, consumer ACK/idempotency. Không tắt từng bảo đảm chỉ để làm đẹp benchmark.
-2. **Xác nhận vấn đề nằm ở đâu:** client send path, confirm latency, broker storage/replication, downstream consumer hay backlog.
-3. **Giảm client-side serialization:** chuyển từ wait-one sang async confirms có bounded in-flight nếu client đang bị RTT giới hạn.
-4. **Kiểm soát concurrency:** tăng dần số publishers/channels hoặc in-flight, đo p99 và pending; dừng khi throughput không tăng hoặc error rate xấu.
-5. **Cân bằng leader và tài nguyên:** kiểm tra hot queues/hot nodes, CPU/GC, disks và network; phân bố workload theo topology đúng.
-6. **Tối ưu payload:** giảm kích thước event hợp lý, tránh gửi file/binary quá lớn qua queue thường khi có object store/reference phù hợp.
-7. **Giảm contention storage:** dùng disk có latency/IOPS phù hợp; tránh snapshot/backup nặng ngay trên queue leader lúc peak nếu kiến trúc cho phép.
-8. **Cải thiện consumer:** prefetch/concurrency/DB để tránh backlog và redelivery; không chỉ tối ưu publisher rồi tăng áp lực lên queues.
-9. **Đánh giá replica factor theo nhu cầu chịu lỗi:** chọn N=3/N=5 dựa trên SLO/failure domains, không tăng hoặc giảm replicas chỉ vì một biểu đồ TPS.
-10. **Thử lỗi thật:** mất một voting member, reconnect, confirm timeout, disk alarm và backlog catch-up trong staging, đo cả availability lẫn p99.
+1. **Lock required guarantees:** queue type, durable/persistent semantics, voting members, publisher confirms, DLQ, consumer ACK/idempotency. Never strip guarantees just to beautify benchmarks.
+2. **Locate the bottleneck:** client send path, confirm latency, broker storage/replication, downstream consumer, or backlog.
+3. **Eliminate client-side serialization:** move from wait-one to bounded async confirms if the client is RTT-bound.
+4. **Tune concurrency carefully:** step up publishers/channels or in-flight limits while watching p99 and pending counts; stop once throughput plateaus or errors worsen.
+5. **Balance leaders and resources:** check hot queues/hot nodes, CPU/GC, disks, and network; distribute workload across the topology properly.
+6. **Shrink payloads:** trim events sensibly, offloading oversized files/binaries to object stores via references when appropriate.
+7. **Reduce storage contention:** use disks with suitable latency/IOPS; avoid heavy snapshots/backups on queue leaders during peaks where architecture allows.
+8. **Tune consumers:** prefetch/concurrency/DB so backlogs and redeliveries do not accumulate instead of only speeding up publishers.
+9. **Size replicas by fault tolerance:** pick N=3/N=5 based on SLOs and failure domains, never add or drop replicas over a single TPS chart.
+10. **Test real faults:** voting member loss, reconnects, confirm timeouts, disk alarms, and backlog catch-up in staging, measuring both availability and p99.
 
-### Những “tối ưu” dễ làm sai ngữ nghĩa
+### "Optimizations" That Quietly Break Semantics
 
-| Thao tác | Vì sao dễ thấy nhanh hơn | Rủi ro |
+| Action | Why It Looks Faster | Risk |
 | --- | --- | --- |
-| Tắt publisher confirms | Không đợi broker ACK cho publish. | Không biết publish đã được broker chấp nhận hay chưa khi connection lỗi. |
-| Đổi persistent → transient | Bớt phần yêu cầu lưu bền ở queue type hỗ trợ. | Message có thể mất sau restart/crash theo semantics transient. |
-| Đổi quorum N=3 → queue classic đơn | Bỏ replication/consensus path. | Mất mục tiêu chịu lỗi node của quorum queue. |
-| Giảm N=3 → N=2 | Giảm một bản sao và có thể giảm write overhead. | Majority 2/2, **không chịu được một lỗi member**. |
-| Tăng in-flight vô hạn | Tạm thời tăng số lệnh gửi trong flight. | OOM client, pending confirmations lớn, timeout storm và p99 xấu. |
-| ACK consumer trước DB commit | Queue giảm unacked nhanh. | Nếu process chết sau ACK trước commit, có thể mất side effect nghiệp vụ. |
-| Bỏ DLQ/retry budget | Ít overhead ở happy path. | Poison message làm retry vô hạn hoặc mất đường điều tra. |
-| Giảm disk free margin/disable alarms | Broker tiếp tục nhận messages lúc gần đầy đĩa. | Tăng nguy cơ lỗi lưu trữ và mất khả năng phục vụ. |
+| Disable publisher confirms | Stops waiting for broker publish ACKs. | No visibility into whether broker accepted publishes on connection loss. |
+| Switch persistent → transient | Drops durable-write overhead where supported. | Messages can be lost on restart/crash per transient semantics. |
+| Switch quorum N=3 → single classic queue | Removes replication/consensus path. | Loses quorum queue node-fault tolerance. |
+| Shrink N=3 → N=2 | Drops one copy and potential write overhead. | Majority is 2/2—**cannot survive a single member failure**. |
+| Unbounded in-flight | Temporarily sends more requests concurrently. | Client OOM, massive pending confirms, timeout storms, and terrible p99. |
+| ACK consumer before DB commit | Drains queue unacked faster. | Crash between ACK and commit loses business side effects. |
+| Drop DLQ/retry budget | Less happy-path overhead. | Poison messages loop infinitely or lose diagnostic paths. |
+| Shrink disk free margin / disable alarms | Broker keeps accepting publishes near disk full. | High risk of storage corruption/failure and service outage. |
 
-Không có “cấu hình miễn phí” vừa tối thiểu latency, vừa tối đa throughput, durability và availability trong mọi điều kiện. Bản thiết kế tốt **tối ưu bên trong ranh giới reliability đã được thống nhất**.
+There is no "free configuration" that simultaneously minimizes latency while maximizing throughput, durability, and availability under every condition. Good engineering **optimizes within agreed reliability boundaries**.
 
-## 12. Backpressure: giữ pending confirms trong giới hạn
+## 12. Backpressure: Bounding Pending Confirms
 
-Một publisher dùng asynchronous confirms có thể tạo nhiều lần gửi chưa được xác nhận. Nếu broker bị chậm vì disk/replication, số pending tăng trong khi histogram **chỉ thu kết quả của các publish đã xong**, có thể tạo cảm giác hệ thống vẫn khỏe.
+A publisher using asynchronous confirms can issue many unconfirmed sends. If disk/replication slows the broker, pending count climbs while the histogram **records only completed publishes**, creating a false impression of health.
 
-### Quy tắc điều khiển cửa sổ
+### Window Control Rules
 
 ```text
-Khi pending_confirms < MAX_IN_FLIGHT:
-    nhận/gửi thêm một publish attempt
-    cấp một slot pending cho attempt đó
+While pending_confirms < MAX_IN_FLIGHT:
+    accept/send another publish attempt
+    allocate one pending slot for that attempt
 
-Khi publish được confirm ACK/NACK/returned:
-    ghi outcome và latency
-    giải phóng đúng slot pending
+When publish receives confirm ACK/NACK/returned:
+    record outcome and latency
+    release that exact pending slot
 
-Khi timeout hoặc connection lỗi:
-    phân loại outcome unknown
-    giữ logical event trong outbox để đối soát/retry
-    xử lý giải phóng slot theo chính sách timeout rõ ràng
+On timeout or connection error:
+    classify outcome as unknown
+    keep logical event in outbox for reconciliation/retry
+    release slot per explicit timeout policy
 
-Khi pending >= MAX_IN_FLIGHT:
-    backpressure lên nguồn hoặc tạm ngừng nhận work mới
-    KHÔNG queue vô hạn trong RAM
+When pending >= MAX_IN_FLIGHT:
+    apply backpressure upstream or pause new work
+    NEVER queue unboundedly in RAM
 ```
 
-Đây là pseudocode. Khi hiện thực bằng `Semaphore`, `CompletableFuture` hoặc outstanding map, cần bảo đảm một slot được giải phóng **đúng một lần** dù send exception, timeout và late confirm có thể xảy ra gần nhau. Không xử lý blocking DB/HTTP ở callback xác nhận của RabbitMQ; đưa công việc dài sang executor có kiểm soát, giữ callback nhẹ.
+This is pseudocode. When implementing with a `Semaphore`, `CompletableFuture`, or outstanding map, ensure each slot is released **exactly once** even if send exceptions, timeouts, and late confirms race. Never perform blocking DB/HTTP work inside RabbitMQ confirm callbacks; offload long work to controlled executors and keep callbacks lightweight.
 
-### Deadline không phải bằng chứng message chưa được nhận
+### A Deadline Does Not Prove Non-Delivery
 
-Nếu callback chưa đến sau `5 giây`:
+If no callback arrives after `5 seconds`:
 
-- Có thể broker chưa nhận, đã nhận nhưng confirm thất lạc, queue đang chịu disk/replication pressure hoặc connection đã ngắt.
-- Khi retry cùng logical event ID, phải có **consumer idempotency**.
-- Không được xóa outbox event chỉ vì “đã gọi gửi”; chỉ đánh dấu published khi có confirm hợp lệ theo contract.
-- Không để event pending vô hạn: có timeout policy, cảnh báo và đối soát trạng thái.
+- The broker may not have received it, or may have received it while the confirm was lost, or the queue faces disk/replication pressure, or the connection dropped.
+- Retrying with the same logical event ID requires **consumer idempotency**.
+- Never delete an outbox event simply because send was called; mark published only upon valid contract confirmation.
+- Never let events stay pending forever: enforce timeout policies, alerts, and state reconciliation.
 
-Đối với ứng dụng Spring AMQP production, quản lý reconnect và topology change phải phối hợp với bounded in-flight và producer lifecycle. Nếu endpoint A mất, client có thể kết nối tới node khác của cluster; **đường publish và confirms đang chờ** vẫn cần chiến lược phục hồi riêng.
+In production Spring AMQP apps, reconnect and topology recovery must coordinate with bounded in-flight tracking and producer lifecycles. If endpoint A drops, the client may reconnect to another cluster node; **in-flight publishing and pending confirms** still require explicit recovery handling.
 
-## 13. Phân tích nguyên nhân khi confirm p99 tăng
+## 13. Root-Cause Analysis When Confirm p99 Spikes
 
-### 13.1. Quan sát đúng sự khác biệt trước–sau
+### 13.1. Capture Accurate Before/After Context
 
-Khi có alert “confirm p99 vượt ngưỡng”, ghi rõ:
+When an alert fires for "confirm p99 exceeded threshold", record:
 
-- Service, RabbitMQ cluster/vhost, exchange, routing key, queue type và số queue được route.
-- Mốc bắt đầu/sau sự cố, version ứng dụng và broker, có deploy/leader rebalance/backup gần đó không?
-- Offered load, confirmed rate, số pending confirms và các loại outcome.
-- Message payload size distribution, số publisher channels/connections.
-- Queue backlog, consumer rate, disk/memory alarms và tình trạng quorum members.
-- Vùng mạng của publisher, vị trí leader/replicas và inter-node RTT.
+- Service, RabbitMQ cluster/vhost, exchange, routing key, queue type, and matched queue count.
+- Start/end timestamps, app and broker versions, recent deploys, leader rebalances, or backups.
+- Offered load, confirmed rate, pending confirm count, and outcome breakdown.
+- Message payload size distribution, publisher channel/connection counts.
+- Queue backlog, consumer rate, disk/memory alarms, and quorum member state.
+- Publisher network zone, leader/replica locations, and inter-node RTT.
 
-Không chỉ nhìn `rabbit.publish.confirm_ack` trung bình: nhiều publishes pending có thể **chưa được tính vào latency histogram**, trong khi client đã bắt đầu timeout.
+Do not inspect `rabbit.publish.confirm_ack` averages alone: many pending publishes may **still be excluded from the latency histogram** while clients are already timing out.
 
-### 13.2. Bảng chẩn đoán
+### 13.2. Diagnostic Table
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hành động phù hợp |
+| Symptom | Hypothesis to Test | Appropriate Action |
 | --- | --- | --- |
-| Send-call nhanh, confirm p99 cao | Storage/replication/queue scheduling/RTT là phần lớn thời gian chờ. | Đo disk latency, replica health, network và pending confirms. |
-| Send-call cũng tăng mạnh | Client serialization, network buffer, connection/channel contention hoặc backpressure. | Profiling JVM, CPU/GC, thread dumps và connection metrics. |
-| N=5 p99 cao hơn N=3 | Thêm member/network/disk load, majority path khác. | Kiểm tra actual queue members, placement, leader, disk và RTT; so workload giống nhau. |
-| N=3 nhưng chỉ còn 1 member online | Quorum queue mất majority. | Khôi phục member/network theo playbook; đừng cố ép publish thành công bằng timeout dài hơn. |
-| Confirm ACK nhưng message không có ở queue đích | Không có binding/mandatory return hoặc topology sai. | Bật returns, kiểm tra exchange/routing/binding và queue type. |
-| Confirm timeout đột ngột sau thay node | Leader election, replica catch-up hoặc client reconnect. | Kiểm tra cluster/quorum status và historical events; retry với event ID ổn định. |
-| Throughput tăng nhưng p99 xấu và pending tăng | In-flight quá lớn, hệ thống đã vượt điểm bão hòa. | Giảm concurrency/limit, backpressure và đo lại steady-state. |
-| CPU broker thấp nhưng confirm chậm | Disk latency, network link hoặc lock/contention khác là bottleneck. | Quan sát IO wait, disk queues, RTT, connection scheduling. |
-| Queue ready tăng đều | Consumer thấp hơn publisher, retries hoặc downstream DB chậm. | Đo consumer commit/s, redelivery, DLQ; không chỉ tăng producers. |
-| Thỉnh thoảng p99 vọt cao sau backup | Snapshot hoặc storage share contention. | So sánh thời điểm disk IO với latency; điều chỉnh lịch/cơ chế backup. |
-| Broker disk alarm | Broker áp dụng flow control/chặn publish theo cơ chế tài nguyên. | Giải phóng dung lượng hợp lệ, giảm ingest, xử lý backlog/capacity. |
-| Persisted queue nhưng mất message sau crash | Confirms/delivery mode/queue type chưa đúng hoặc publish chưa được xác nhận; có thể là lỗi lưu trữ nghiêm trọng. | Kiểm tra bằng chứng confirms, logs, retention, storage và incident playbook; không kết luận từ một setting. |
-| Consumer nhận trùng sau failover | ACK chưa đến broker hoặc producer retry sau unknown confirm. | Durable idempotency, outbox, dedup keys, phân tích retry windows. |
-| Độ trễ từ OrderCreated đến InventoryReserved tăng, confirm bình thường | Bị queueing hoặc consumer/DB chậm. | Đo ready/unacked và end-to-end transaction, không tối ưu publisher sai chỗ. |
-| Latency histogram thấp nhưng failures tăng | Chỉ đo ACK thành công, bỏ qua pending/NACK/unknown. | Theo dõi cả outcome rates, timeout và outstanding age. |
+| Fast send calls, high confirm p99 | Storage/replication/queue scheduling/RTT dominates wait. | Measure disk latency, replica health, network, and pending confirms. |
+| Send calls also climb sharply | Client serialization, network buffers, connection/channel contention, or backpressure. | Profile JVM, CPU/GC, thread dumps, and connection metrics. |
+| N=5 p99 higher than N=3 | Extra members/network/disk work, different majority path. | Check actual queue members, placement, leaders, disks, and RTT under equal load. |
+| N=3 with only 1 member online | Quorum queue lost majority. | Restore member/network per playbook; longer timeouts won't fix lost quorum. |
+| Confirm ACK yet message missing in target queue | Missing binding/mandatory return or wrong topology. | Enable returns, check exchange/routing/bindings and queue type. |
+| Sudden confirm timeouts after node change | Leader election, replica catch-up, or client reconnect. | Check cluster/quorum status and event history; retry with stable event ID. |
+| Higher throughput worsens p99 and pending | In-flight window too large; system past saturation. | Reduce concurrency/window, apply backpressure, re-measure steady state. |
+| Low broker CPU yet slow confirms | Disk latency, network link, or other contention is the bottleneck. | Check I/O wait, disk queues, RTT, connection scheduling. |
+| Queue ready climbs steadily | Consumers slower than publishers, retries, or slow downstream DB. | Measure consumer commits/s, redeliveries, DLQ; don't just scale producers. |
+| Periodic p99 spikes around backups | Snapshots or shared-storage contention. | Correlate disk I/O timestamps with latency; adjust backup schedules/mechanisms. |
+| Broker disk alarm | Broker applies flow control / blocks publishing to protect resources. | Reclaim/provision valid capacity, throttle ingest, clear backlog. |
+| Persisted queue loses message after crash | Misconfigured confirms/delivery mode/queue type, unconfirmed publish, or severe storage bug. | Audit confirm evidence, logs, retention, storage, and incident playbooks; never judge from one setting. |
+| Consumer receives duplicates after failover | Lost ACK or producer retried an unknown confirm. | Durable idempotency, outbox, dedup keys, analyze retry windows. |
+| Lag from OrderCreated to InventoryReserved grows while confirms stay fast | Queue waiting or slow consumer/DB. | Measure ready/unacked and E2E transactions; don't tune the publisher. |
+| Low latency histogram while failures climb | Only measuring successful ACKs, omitting pending/NACK/unknown. | Track all outcome rates, timeouts, and outstanding age. |
 
-### 13.3. Runbook sáu bước
+### 13.3. Six-Step Runbook
 
-1. **Xác nhận tính đúng của số đo:** metric có tính từ publish attempt tới confirm chưa, có đủ mẫu p99, có lọc ACK vs returned/timeout không?
-2. **Tách nút cổ chai:** đo send-call latency, confirm latency, end-to-end latency và backlog cùng một cửa sổ.
-3. **Kiểm tra topology:** queue type, durable/persistent semantics, actual quorum members/leader và routing bindings có đúng lần chạy ban đầu không?
-4. **Kiểm tra tài nguyên:** disk IO, CPU/GC, memory/disk alarms, network retransmissions, inter-node RTT, queue leader distribution và consumer rate.
-5. **Can thiệp có giới hạn:** giảm offered load nếu cần để bảo vệ durability; tăng/tune bounded in-flight hoặc capacity theo nguyên nhân đã xác định.
-6. **Xác minh lại:** so p50/p95/p99, confirmed/s, pending, NACK/returned/unknown và resilience khi mất một replica, không chỉ một chỉ số throughput.
+1. **Verify measurement validity:** does the metric span publish attempt to confirm, have enough p99 samples, and separate ACK from returned/timeout?
+2. **Isolate the bottleneck:** measure send-call latency, confirm latency, end-to-end latency, and backlog over the same window.
+3. **Check topology:** verify queue type, durable/persistent semantics, actual quorum members/leader, and routing bindings match expectations.
+4. **Check resources:** disk I/O, CPU/GC, memory/disk alarms, network retransmissions, inter-node RTT, queue leader balance, and consumer rate.
+5. **Apply bounded mitigation:** throttle offered load if needed to protect durability; adjust bounded in-flight or capacity per diagnosed cause.
+6. **Re-verify:** compare p50/p95/p99, confirmed/s, pending, NACK/returned/unknown, and single-replica-loss resilience—not just throughput.
 
-Nếu production đang có disk alarm hoặc mất majority, đây là **sự cố availability/reliability**, không phải chỉ một bài toán tối ưu throughput. Dừng những phép thử tải không kiểm soát và ưu tiên khôi phục queue theo playbook hiện hành.
+If production hits a disk alarm or loses majority, that is an **availability/reliability incident**, not merely a throughput tuning exercise. Halt uncontrolled load tests and prioritize queue recovery per active playbooks.
 
-## 14. Ma trận kiểm thử hiệu năng và độ tin cậy
+## 14. Performance and Reliability Test Matrix
 
-Chỉ thực hiện các ca cố ý tắt node, làm chậm disk, ngắt network hoặc tạo backlog lớn trong một cụm **lab/staging cô lập** có dữ liệu giả. Không gây disk alarm hoặc network partition trên broker production/dùng chung.
+Run intentional node stops, disk slowdowns, network drops, or huge backlogs **only in an isolated lab/staging cluster** using synthetic data. Never induce disk alarms or network partitions on production/shared brokers.
 
-| Ca | Cấu hình/hành động | Điều cần chứng minh |
+| Case | Setup / Action | What to Prove |
 | --- | --- | --- |
-| **T1 — Baseline classic transient** | Classic queue test, non-persistent message, workload cố định. | Ghi send-call throughput, xác định ranh giới không đảm bảo durability; không so trực tiếp với quorum để quy lỗi persistent. |
-| **T2 — Classic persistent** | Cùng classic queue durable, message delivery mode persistent. | Confirm/throughput/latency khác T1 thế nào với điều kiện đo tương đương? |
-| **T3 — Sequential confirms** | Mỗi message chờ ACK trước khi gửi tiếp. | Nhận diện giới hạn RTT/confirm của client, không nhầm với broker max capacity. |
-| **T4 — Batch confirms** | Gửi nhiều messages rồi chờ một nhóm confirm phù hợp API. | Tăng confirmed/s hay không, batch tail latency và cách xử lý NACK riêng. |
-| **T5 — Async correlated** | Nhiều in-flight, correlation ID theo attempt, giới hạn cửa sổ. | Đo confirmed/s và p99 theo từng publish, không mất follow-up unknown/returned. |
-| **T6 — In-flight sweep** | Thử giới hạn `16, 64, 128, 256`. | Tìm điểm throughput ổn định trước khi pending/GC/p99 tăng vọt. |
-| **T7 — Quorum N=1** | Quorum queue một member trong lab, persistent/confirm như các ca sau. | Baseline queue type quorum, không có khả năng chịu lỗi member. |
-| **T8 — Quorum N=3** | Ba members, leader/replicas trên storage/network tương thích. | Majority 2/3 và số liệu throughput/p99 under load. |
-| **T9 — Quorum N=5** | Năm members, cùng message size/offered load/confirm policy. | Majority 3/5, thêm replication cost và khả năng chịu hai lỗi members. |
-| **T10 — Slow replica** | Trong lab, làm chậm một member của quorum N=3/5. | Phân biệt một member chậm với majority bị chậm; đo p99 và catch-up. |
-| **T11 — Lose leader** | Dừng leader trong cluster test có đủ members còn lại. | Leader election, client reconnect, confirm outcome unknown và business idempotency. |
-| **T12 — Lose majority** | Chỉ trong cluster lab, mô phỏng mất đa số members. | Nhận diện queue không thể commit bình thường; timeout dài không “sửa” majority. |
-| **T13 — Storage pressure** | Thay đổi disk class/workload contention trong lab. | Tác động tới p95/p99, disk IO và publisher-confirm latency. |
-| **T14 — Message size sweep** | `1 KiB` → `8 KiB` → `64 KiB`, giữ nguyên queue/confirm strategy. | Xác định bottleneck theo bytes/s vs messages/s. |
-| **T15 — Routing failure** | Mandatory publish đến exchange không có binding. | Returned và confirm ACK có thể cùng xảy ra; không tính là delivery thành công. |
-| **T16 — Consumer slowdown** | Giảm consumer throughput/DB capacity. | Queue backlog tăng dù confirm còn hoạt động; độ trễ business khác confirm. |
-| **T17 — Client restart** | Restart publisher có pending confirms trong lab. | Nhận diện unknown outcomes, retry cùng event ID, consumer không lặp side effects. |
-| **T18 — Long-running steady-state** | Chạy workload đủ lâu, quan sát retention/disk/GC và periodic tasks. | p99 và errors không chỉ đẹp ở warm-up/cold cache. |
+| **T1 — Baseline classic transient** | Test classic queue, non-persistent messages, fixed workload. | Record send-call throughput, baseline lack of durability; never compare directly against quorum to blame persistence. |
+| **T2 — Classic persistent** | Same durable classic queue, persistent delivery mode. | How confirm/throughput/latency differ from T1 under equal conditions. |
+| **T3 — Sequential confirms** | Wait for ACK per message before sending next. | Identify client RTT/confirm ceiling rather than mistaking it for broker max capacity. |
+| **T4 — Batch confirms** | Send multiple messages then wait per API batch. | Whether confirmed/s rises, batch tail latency, and per-message NACK handling. |
+| **T5 — Async correlated** | Multiple in-flight, per-attempt correlation IDs, bounded window. | Measure per-publish confirmed/s and p99 without losing unknown/returned tracking. |
+| **T6 — In-flight sweep** | Test limits `16, 64, 128, 256`. | Find steady throughput before pending/GC/p99 spike. |
+| **T7 — Quorum N=1** | Single-member quorum queue in lab, same persistent/confirm config. | Quorum-type baseline with zero member fault tolerance. |
+| **T8 — Quorum N=3** | Three members, compatible storage/network. | 2/3 majority and throughput/p99 under load. |
+| **T9 — Quorum N=5** | Five members, same message size/offered load/confirm policy. | 3/5 majority, extra replication cost, and two-member fault tolerance. |
+| **T10 — Slow replica** | In lab, throttle one member of N=3/5 quorum. | Distinguish one slow member from a slow majority; measure p99 and catch-up. |
+| **T11 — Lose leader** | Stop leader in test cluster with remaining majority. | Leader election, client reconnect, unknown confirm handling, and business idempotency. |
+| **T12 — Lose majority** | Lab cluster only, simulate losing majority. | Confirm queue cannot commit normally; longer timeouts do not "fix" lost majority. |
+| **T13 — Storage pressure** | Vary disk class/workload contention in lab. | Effect on p95/p99, disk I/O, and publisher confirm latency. |
+| **T14 — Message size sweep** | `1 KiB` → `8 KiB` → `64 KiB`, fixed queue/confirm strategy. | Determine byte/s vs. message/s bottleneck. |
+| **T15 — Routing failure** | Mandatory publish to exchange with no matching binding. | Returned + confirm ACK can happen together; do not count as delivered. |
+| **T16 — Consumer slowdown** | Lower consumer throughput/DB capacity. | Queue backlog climbs while confirms stay fast; business latency diverges from confirm. |
+| **T17 — Client restart** | Restart publisher holding pending confirms in lab. | Detect unknown outcomes, retry same event ID, verify zero duplicate consumer side effects. |
+| **T18 — Long-running steady-state** | Run long enough to observe retention/disk/GC and periodic tasks. | Confirm p99 and errors hold steady beyond warm-up/cold cache. |
 
-### Bộ dữ liệu báo cáo sau mỗi ca
+### Post-Case Report Dataset
 
 ```text
 Scenario ID:
@@ -842,170 +842,170 @@ Fault injection performed (if any):
 End-to-end business outcome / duplicate counts:
 ```
 
-Không ghi credentials, Erlang cookie, internal host secrets hoặc payload nghiệp vụ nhạy cảm trong báo cáo test. Với metrics Prometheus, **không** dùng message ID/attempt ID làm label; các ID cá thể nên nằm trong structured logs/traces hoặc ledger có quyền truy cập phù hợp.
+Never record credentials, Erlang cookies, internal host secrets, or sensitive business payloads in test reports. In Prometheus metrics, **never** use message IDs or attempt IDs as labels; keep individual IDs in structured logs, traces, or appropriately secured ledgers.
 
-## 15. Lỗi diễn giải số liệu và cách tránh
+## 15. Data Interpretation Pitfalls and How to Avoid Them
 
-### 15.1. “Năm replicas làm chậm hơn ba lần”
+### 15.1. "Five Replicas Make It Three Times Slower"
 
-Nhận xét thường dựa trên việc tổng số bytes lưu trữ lớn hơn. Nhưng đường xác nhận của quorum queue phụ thuộc majority, parallel replication, network, disk, queue leader và batch behavior. **Có thể đo thấy p99 tăng hoặc giảm** tùy tải và placement; không thể suy ra hệ số chính xác từ số bản sao.
+Often inferred from larger total stored bytes. Yet quorum confirmation depends on majority, parallel replication, network, disk, queue leader, and batching. **Measured p99 can rise or even drop** depending on load and placement; no exact factor derives directly from replica count.
 
-Điều có thể nói chắc về cấu hình majority: N=3 chịu được tối đa một member không khả dụng khi các điều kiện khác cho phép; N=5 chịu tối đa hai. Phần latency/throughput phải **đo** trên hệ thống dự kiến.
+What is mathematically certain about majority: N=3 tolerates at most one unavailable member when other conditions hold; N=5 tolerates at most two. Latency and throughput must be **measured** on the target system.
 
-### 15.2. “Tắt confirm giúp RabbitMQ chạy nhanh gấp nhiều lần”
+### 15.2. "Disabling Confirms Makes RabbitMQ Many Times Faster"
 
-Số lượng `convertAndSend` trả về mỗi giây có thể tăng vì client không đợi xác nhận. Nhưng bạn đã đổi định nghĩa “thành công” từ **broker confirmed** sang **client invoked send call**. Nếu cần reliability, đây không phải tối ưu tương đương. Giữ confirm và tối ưu chiến lược **asynchronous correlated** trước khi chấp nhận thay đổi bảo đảm.
+`convertAndSend` returns per second can jump because the client stops waiting for confirmation. Yet you changed the definition of "success" from **broker confirmed** to **client invoked send**. If reliability matters, that is not an equivalent optimization. Keep confirms and optimize **asynchronous correlated** strategies before altering guarantees.
 
-### 15.3. “Persistent làm disk fsync cho từng message”
+### 15.3. "Persistent Means an `fsync` per Message"
 
-Persistent yêu cầu cơ chế durability theo queue type, còn cách RabbitMQ batching/ghi log/flush phụ thuộc implementation/version. Không xây một mô hình latency “mỗi message = một fsync + 2 network RTT” như định luật. Hãy đo disk latency, confirm timing và workload thật, giữ rõ queue type.
+Persistent requests durability per queue type, while exact batching, log writes, and flushing depend on implementation/version. Never assume a rigid latency law like "every message = 1 fsync + 2 network RTTs". Measure disk latency, confirm timing, and real workloads while specifying queue type.
 
-### 15.4. “Confirm ACK là người dùng đã nhận đơn”
+### 15.4. "Confirm ACK Means the Customer Received the Order"
 
-Confirm ACK chỉ thuộc ranh giới broker publish. Một queue có thể giữ event đã được xác nhận nhưng consumer đang mất kết nối hoặc DB đích lỗi. Muốn chứng minh nghiệp vụ, cần consumer transaction, status record, idempotency và monitoring end-to-end.
+Confirm ACK applies strictly to the broker publish boundary. A queue can hold confirmed events while consumers are disconnected or downstream DBs are failing. Proving business completion requires consumer transactions, status records, idempotency, and end-to-end monitoring.
 
-### 15.5. “P99 tốt tức là hệ thống không vấn đề”
+### 15.5. "Good p99 Means the System Has No Issues"
 
-Nếu hệ thống chỉ ghi histogram cho các confirms đã đến, khi broker treo các messages pending có thể **không nằm trong thống kê latency**. Cần nhìn cả outstanding age, timeout/error rate, confirmed throughput và logical event backlog. P99 cũng cần đủ mẫu; với một đợt test vài chục publishes, một percentile 99 không đáng tin để đưa ra kết luận capacity.
+If histograms record only arrived confirms, stalled brokers leave pending publishes **absent from latency statistics**. Watch outstanding age, timeout/error rates, confirmed throughput, and logical event backlogs together. p99 also needs adequate sample volume; over a few dozen publishes, a 99th percentile is unreliable for capacity decisions.
 
-## 16. Bài tập thực hành
+## 16. Practical Exercises
 
-### Bài A — Hai phép đo tưởng giống nhau
+### Exercise A — Two Measurements That Look Similar
 
-Trong RabbitMQ lab riêng, dùng cùng một publisher Java:
+In an isolated RabbitMQ lab, using the same Java publisher:
 
-1. Gửi 1.000 events kích thước 1 KiB với send-call timer. Ghi số calls/s và thời gian method trả về.
-2. Bật correlated confirms, theo dõi `CorrelationData` và ghi ACK/NACK/returned/unknown theo từng attempt.
-3. Đo **confirm latency** từ trước lúc gọi gửi tới lúc nhận future kết quả.
-4. Tính tỷ lệ success thực, số pending lớn nhất và so sánh hai loại latency.
+1. Send 1,000 1-KiB events timed around the send call. Record calls/s and return duration.
+2. Enable correlated confirms, track `CorrelationData`, and record ACK/NACK/returned/unknown per attempt.
+3. Measure **confirm latency** from before the send call until the result future completes.
+4. Compute true success rate, max pending count, and compare both latencies.
 
-**Câu hỏi cần giải thích:** Vì sao số send calls/s ở bước 1 không thể dùng như “RabbitMQ accepted messages/s” nếu không có xác nhận broker? Nếu lời gọi gửi bị lỗi hoặc kết nối đứt, bạn sẽ xử lý unknown publish outcomes thế nào?
+**Question to explain:** Why can't Step 1's send calls/s serve as "RabbitMQ accepted messages/s" without broker confirms? If a send fails or the connection drops, how will you handle unknown publish outcomes?
 
-### Bài B — So sánh classic persistent và non-persistent
+### Exercise B — Comparing Classic Persistent vs. Non-Persistent
 
-Chuẩn bị một classic queue test phù hợp với phiên bản RabbitMQ, giữ exchange/binding, payload, consumer và publisher concurrency giống nhau. Chạy hai kịch bản với delivery mode khác nhau và **cùng chiến lược confirm** để có baseline. Báo cáo:
+Prepare a test classic queue matching your RabbitMQ version, holding exchange/binding, payload, consumer, and publisher concurrency constant. Run both delivery modes with the **same confirm strategy** as a baseline. Report:
 
-- Confirmed/s và p50/p95/p99 confirm latency.
-- Disk IO, queue ready/unacked, số retries.
-- Chính sách durability chấp nhận được của mỗi kịch bản.
+- Confirmed/s and p50/p95/p99 confirm latency.
+- Disk I/O, queue ready/unacked, retry counts.
+- Acceptable durability policy for each scenario.
 
-Không khởi động lại broker có dữ liệu thật để “chứng minh mất message” và không suy từ kết quả classic transient rằng quorum queue có cùng đường ghi.
+Never restart a broker carrying real data just to "demonstrate message loss", and never infer from classic transient behavior that quorum queues share the same write path.
 
-### Bài C — So sánh quorum N=3 với N=5
+### Exercise C — Comparing Quorum N=3 vs. N=5
 
-Chỉ dùng cluster test đủ năm nodes/failure domains. Provision một quorum queue có ba members, xác minh leader/members và benchmark. Sau đó tạo hoặc di chuyển sang một quorum queue tương đương có năm members **theo tooling RabbitMQ version hỗ trợ**; đợi replica ổn định, giữ workload/producer/consumer conditions tương đương.
+Use a test cluster with five nodes/failure domains. Provision a three-member quorum queue, verify leader/members, and benchmark. Then create or migrate to an equivalent five-member quorum queue **via supported RabbitMQ tooling**; wait for replicas to stabilize while holding workload and producer/consumer conditions equal.
 
-Ghi:
+Record:
 
-1. Actual membership và majority tại mỗi lần đo.
-2. Confirmed/s và p99 với cùng offered load.
-3. Bytes/s inter-node, disk utilization của từng member.
-4. Độ trễ khi có một member chậm trong cluster lab.
-5. Khả năng chịu lỗi lý thuyết và kết quả failover quan sát được.
+1. Actual membership and majority in each run.
+2. Confirmed/s and p99 at identical offered load.
+3. Inter-node bytes/s and per-member disk utilization.
+4. Latency when one member is throttled in the lab cluster.
+5. Theoretical fault tolerance and observed failover behavior.
 
-**Không chạy thay đổi queue membership cùng lúc với benchmark** rồi quy kết mọi biến động cho replica count: quá trình catch-up/reconfiguration tự nó tạo thêm tải. Cần phân biệt một phép thử steady-state với một phép thử rolling membership change.
+**Never run membership changes simultaneously with the benchmark** and attribute fluctuations to replica count: catch-up and reconfiguration generate their own load. Separate steady-state runs from rolling membership changes.
 
-### Bài D — Tìm điểm bão hòa in-flight confirms
+### Exercise D — Finding the In-Flight Confirm Saturation Point
 
-Với quorum queue N=3 trong lab, tăng giới hạn publishes in-flight tuần tự `16 → 64 → 128 → 256`. Ở mỗi mức, ghi:
+With an N=3 quorum queue in the lab, step in-flight publish limits sequentially: `16 → 64 → 128 → 256`. At each step, record:
 
-- Confirmed throughput (không chỉ gửi attempts).
-- p50/p95/p99 latency và pending confirm age.
-- CPU/GC ở publisher, RAM và disk/network của broker.
-- Unknown/timeout/NACK/returned rate.
+- Confirmed throughput (not raw send attempts).
+- p50/p95/p99 latency and pending confirm age.
+- Publisher CPU/GC and broker RAM/disk/network.
+- Unknown/timeout/NACK/returned rates.
 
-Vẽ bảng hoặc đồ thị confirmed/s và p99 theo giới hạn in-flight. Chọn một mức có **headroom** thay vì mức tạo ra con số TPS lớn nhất nhưng p99/timeout tăng dốc.
+Tabulate or plot confirmed/s and p99 against the in-flight limit. Pick a level preserving **headroom** rather than peak TPS where p99/timeouts climb steeply.
 
-### Bài E — Thử mất connection và chống trùng
+### Exercise E — Connection Loss and Deduplication
 
-Trong cluster test, phát một event có `eventId` bền vững và cố ý ngắt kết nối publisher trong lúc chưa nhận confirm. Khi hồi phục:
+In the test cluster, emit an event carrying a durable `eventId` and intentionally sever the publisher connection before confirms arrive. On recovery:
 
-1. Ghi outcome **unknown** của attempt đầu.
-2. Retry cùng logical event ID, tạo `CorrelationData.id` mới.
-3. Dùng một consumer có `processed_event(eventId)` unique constraint trong transaction để ngăn side effect trùng.
-4. Kiểm tra số business commits cuối cùng và so với số lần nhận message.
+1. Record the first attempt's **unknown** outcome.
+2. Retry with the same logical event ID and a fresh `CorrelationData.id`.
+3. Use a consumer with a transactional unique constraint on `processed_event(eventId)` to block duplicate side effects.
+4. Compare final business commit counts against total message deliveries.
 
-**Mục tiêu:** chỉ ra vì sao confirms giúp biết broker xử lý một lần gửi nhưng không tạo exactly-once business side effect.
+**Goal:** show why confirms verify broker handling of an attempt without creating exactly-once business side effects.
 
-### Bài F — Capacity và queue backlog
+### Exercise F — Capacity and Queue Backlog
 
-Với offered load `3.000/s`, consumer commit `2.200/s` và payload `2 KiB`:
+With offered load `3,000/s`, consumer commit rate `2,200/s`, and `2 KiB` payloads:
 
-1. Tính backlog sau 15, 30 và 60 phút (giả định các tốc độ giữ nguyên).
-2. Ước lượng payload bytes trước overhead/replication, rồi đề xuất ngưỡng disk margin.
-3. Giả sử consumer được cải thiện lên `4.000/s` khi publisher vẫn tạo `3.000/s`. Tính tốc độ xả backlog ròng và thời gian để backlog sau 60 phút về 0.
-4. Đề xuất policy/backpressure nếu disk gần đầy, không dùng `drop-head` cho event bắt buộc không mất.
-5. So sánh thời gian publisher confirm với thời gian business completion trong thời gian backlog lớn.
+1. Compute backlog after 15, 30, and 60 minutes (assuming constant rates).
+2. Estimate payload bytes before overhead/replication, then propose a disk reserve margin.
+3. Suppose consumers scale up to `4,000/s` while publishers remain at `3,000/s`. Compute net drain rate and time to clear the 60-minute backlog back to 0.
+4. Propose a backpressure/overflow policy if disks near full without using `drop-head` on mandatory no-loss events.
+5. Compare publisher confirm latency with business completion time during heavy backlog.
 
-## 17. Checklist production: nhanh hơn nhưng vẫn đáng tin cậy
+## 17. Production Checklist: Faster Yet Still Reliable
 
-### Xác định bảo đảm và topology
+### Defining Guarantees and Topology
 
-- [ ] Đã định nghĩa RPO/RTO và loại mất dữ liệu nào được chấp nhận theo nghiệp vụ.
-- [ ] Ghi rõ classic/quorum/stream và RabbitMQ/Erlang version của queue benchmark.
-- [ ] Phân biệt durable resource, message persistence, confirms, consumer ACK và replication.
-- [ ] Với quorum queues, actual N, leader, voting members, AZs và majority được xác minh.
-- [ ] Không tăng/giảm replica factor chỉ dựa trên số broker nodes hoặc TPS.
-- [ ] Đã đánh giá storage class, disk latency, network RTT và failure domains.
+- [ ] Defined RPO/RTO and any business-acceptable data loss.
+- [ ] Recorded classic/quorum/stream type and RabbitMQ/Erlang versions for benchmarked queues.
+- [ ] Distinguished durable resources, message persistence, confirms, consumer ACKs, and replication.
+- [ ] Verified actual N, leader, voting members, AZs, and majority for quorum queues.
+- [ ] Did not raise/lower replica factors solely from broker node counts or TPS charts.
+- [ ] Evaluated storage class, disk latency, network RTT, and failure domains.
 
-### Đo latency và throughput
+### Measuring Latency and Throughput
 
-- [ ] Sử dụng cùng mốc đo cho các cấu hình: send-call hoặc broker confirm, không trộn.
-- [ ] Confirm outcome phân biệt ACK, NACK, returned, timeout/unknown và lỗi gửi.
-- [ ] Có histogram p50/p95/p99 với đủ mẫu và thời gian chạy đại diện.
-- [ ] Đo successful confirmed/s, không chỉ publish attempts/s.
-- [ ] Theo dõi số pending confirms, tuổi pending lớn nhất và timeout rate.
-- [ ] Benchmark ghi offered rate, payload size distribution, concurrency và in-flight limit.
-- [ ] So sánh từng biến một; các lần thử khác nhau giữ workload/topology đủ tương đồng.
-- [ ] Thử dưới tải steady-state, backlog và failover, không chỉ đo lúc queue rỗng.
+- [ ] Used the same milestone across compared configs: send-call or broker confirm, never mixed.
+- [ ] Separated confirm outcomes into ACK, NACK, returned, timeout/unknown, and send error.
+- [ ] Collected p50/p95/p99 histograms with sufficient samples and representative durations.
+- [ ] Measured valid `confirmed/s`, not raw `publish attempts/s`.
+- [ ] Monitored pending confirms, max pending age, and timeout rate.
+- [ ] Recorded offered rate, payload size distribution, concurrency, and in-flight limit in benchmarks.
+- [ ] Changed one variable at a time; kept workloads/topologies consistent across compared runs.
+- [ ] Tested under steady-state, backlog, and failover, not empty queues alone.
 
-### Spring AMQP và reliability
+### Spring AMQP and Reliability
 
-- [ ] Dùng `publisher-confirm-type: correlated` khi cần xác nhận theo từng attempt.
-- [ ] Dùng `mandatory`/returns hoặc cơ chế định tuyến phù hợp khi cần biết message không có binding.
-- [ ] Giữ logical `eventId` xuyên retries; `CorrelationData.id` riêng cho mỗi lần gửi.
-- [ ] Không chặn callback confirms bằng DB/HTTP/logic nặng.
-- [ ] Có bounded pending confirms và cơ chế timeout/cleanup tránh leak bộ nhớ.
-- [ ] Unknown outcome không bị đánh dấu “chắc chắn thất bại”; retry có dedup ở consumer.
-- [ ] Consumer ACK sau điểm xử lý bền vững, dùng idempotency/transaction/outbox khi cần.
-- [ ] Không coi confirm ACK là consumer finished hoặc DB committed.
+- [ ] Used `publisher-confirm-type: correlated` when per-attempt tracking is needed.
+- [ ] Enabled `mandatory`/returns or equivalent routing checks to catch unbound messages.
+- [ ] Preserved logical `eventId` across retries; generated unique `CorrelationData.id` per attempt.
+- [ ] Kept confirm callbacks free of blocking DB/HTTP/heavy logic.
+- [ ] Enforced bounded pending confirms plus timeout/cleanup to prevent memory leaks.
+- [ ] Never marked unknown outcomes as "definitely failed"; retried with consumer deduplication.
+- [ ] Consumer ACKs occur after durable business commits, backed by idempotency/transactions/outbox as needed.
+- [ ] Never treated confirm ACK as consumer finished or DB committed.
 
-### Vận hành và cảnh báo
+### Operations and Alerting
 
-- [ ] Monitoring có confirm latency, throughput, unknown/NACK/return, ready/unacked và DLQ.
-- [ ] Có disk/CPU/memory/GC/network/replication metrics theo từng node.
-- [ ] Không đặt `eventId`/`attemptId` làm label Prometheus cardinality cao.
-- [ ] Có runbook khi disk alarm, leader election, mất majority hoặc callback confirm chậm.
-- [ ] Thử phục hồi một node/connection trong lab, kiểm tra duplicate và p99 sau failover.
-- [ ] Có capacity headroom, chính sách giảm tải và kế hoạch nâng cấp/version compatibility.
-- [ ] Đã ghi điều kiện tối ưu được duyệt, không âm thầm tắt persistence/confirms để “giảm latency”.
+- [ ] Monitored confirm latency, throughput, unknown/NACK/return, ready/unacked, and DLQ.
+- [ ] Collected per-node disk/CPU/memory/GC/network/replication metrics.
+- [ ] Excluded high-cardinality `eventId`/`attemptId` from Prometheus labels.
+- [ ] Prepared runbooks for disk alarms, leader elections, lost majority, and slow confirm callbacks.
+- [ ] Tested node/connection recovery in lab, verifying duplicate handling and post-failover p99.
+- [ ] Planned capacity headroom, load shedding, and upgrade/version compatibility.
+- [ ] Documented approved optimizations—never silently disabling persistence/confirms to "cut latency".
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Một durable queue có tự đảm bảo mọi non-persistent message vẫn tồn tại sau restart không?
-2. `delivery_mode=2` có ý nghĩa gì với classic queue? Có thể dùng nó để biến quorum queue thành in-memory queue không?
-3. Publisher confirm ACK cho biết điều gì? Nó có chứng minh consumer đã ACK hay DB đã commit không?
-4. Tại sao một message có thể được confirm ACK nhưng vẫn bị returned khi `mandatory=true`?
-5. Vì sao send-call latency không thể đem so trực tiếp với publisher-confirm latency?
-6. Cần phân biệt `CorrelationData.id` với `messageId` như thế nào nếu publisher retry?
-7. Tại sao wait-one-confirm-per-message có thể giới hạn thông lượng khi RTT/confirm latency cao?
-8. Với confirm trung bình 20 ms và window 10, giới hạn theo mô hình Little's Law khoảng bao nhiêu confirmations/giây, chưa xét broker bottleneck?
-9. Nếu muốn đạt 5.000 confirms/s với mean confirm latency 20 ms, số in-flight trung bình gần đúng là bao nhiêu?
-10. Có phải mỗi persistent message tương ứng chính xác một lần `fsync` không? Vì sao?
-11. Majority của quorum queues N=3 và N=5 lần lượt là bao nhiêu?
-12. Một quorum queue có năm voting members có thể chịu mấy member không khả dụng mà vẫn đạt majority?
-13. Vì sao thêm một broker node vào cluster không tự làm mọi queue có thêm replica?
-14. Một replica chậm có nhất thiết khiến mỗi commit phải chờ replica đó không? Cần kiểm tra điều kiện nào?
-15. Vì sao N=5 tạo nhiều disk/network work hơn N=3 nhưng p99 không thể ước lượng bằng tỷ lệ 5/3 một cách máy móc?
-16. Những thành phần nào có thể làm publisher-confirm p99 tăng: disk, network, leader contention hay client callback?
-17. Vì sao p99 của ACK confirms có thể rất đẹp trong lúc số pending confirms đang tăng mạnh?
-18. Khi broker confirm timeout, có thể khẳng định message chưa được broker chấp nhận không?
-19. Tại sao consumer cần idempotency khi publisher retry sau outcome unknown?
-20. Khi producer 3.000/s còn consumer chỉ xử lý 2.200/s, backlog tăng bao nhiêu sau 15 phút?
-21. Một benchmark giữa classic transient và quorum N=5 cho phép kết luận chính xác chi phí của riêng persistent message không?
-22. Khi benchmark, tại sao phải ghi nhận queue leader, replicas, payload size, confirms và offered load?
-23. Nếu queue ready tăng nhưng publisher confirm còn nhanh, nên tối ưu publisher trước hay kiểm tra downstream capacity?
-24. Trong một phiên chạy có NACK/returned/timeout, “successful throughput” nên được tính theo attempts hay theo confirms hợp lệ?
-25. Tối ưu nào có thể làm chỉ số latency đẹp hơn nhưng **thực chất làm giảm độ bền dữ liệu**?
+1. Does a durable queue automatically ensure every non-persistent message survives a restart?
+2. What does `delivery_mode=2` mean for classic queues? Can it turn a quorum queue into an in-memory queue?
+3. What does a publisher confirm ACK prove? Does it prove consumer ACK or DB commit?
+4. Why can a message receive a confirm ACK yet still be returned under `mandatory=true`?
+5. Why can't send-call latency be compared directly against publisher-confirm latency?
+6. How must `CorrelationData.id` and `messageId` differ when publishers retry?
+7. Why does wait-one-confirm-per-message throttle throughput under high RTT or confirm latency?
+8. With 20 ms mean confirm latency and window 10, roughly how many confirmations/s does Little's Law bound client-side before broker bottlenecks?
+9. To reach 5,000 confirms/s at 20 ms mean confirm latency, roughly how many in-flight publishes are needed?
+10. Does every persistent message map to exactly one `fsync` call? Why or why not?
+11. What are the majority counts for N=3 and N=5 quorum queues?
+12. How many unavailable members can a five-member quorum queue tolerate while keeping majority?
+13. Why does adding a broker node to a cluster not automatically add replicas to existing queues?
+14. Must every commit wait for one slow replica? Which condition determines this?
+15. Why does N=5 generate more disk/network work than N=3 without p99 necessarily scaling mechanically by 5/3?
+16. Which components can push publisher-confirm p99 higher: disk, network, leader contention, or client callbacks?
+17. Why can ACK confirm p99 look healthy while pending confirms pile up?
+18. When a broker confirm times out, can you be sure the broker never accepted the message?
+19. Why do consumers need idempotency when publishers retry after unknown outcomes?
+20. With producers at 3,000/s and consumers at 2,200/s, how much backlog builds in 15 minutes?
+21. Does benchmarking classic transient vs. quorum N=5 isolate the exact cost of persistent messages alone?
+22. Why must benchmarks record queue leaders, replicas, payload sizes, confirms, and offered load?
+23. If queue ready grows while publisher confirms stay fast, should you tune the publisher first or check downstream capacity?
+24. In a run with NACKs/returns/timeouts, should "successful throughput" count raw attempts or valid confirms?
+25. Which optimizations make latency look better while **actually reducing data durability**?
 
-**Tiêu chí hoàn thành:** người học giải thích được vì sao persistent storage, publisher confirms và quorum replication tạo các đường ghi/xác nhận với chi phí khác nhau; phân biệt send-call latency, confirm latency và end-to-end business latency; đo được confirmed throughput cùng p50/p95/p99, pending, returns và errors; dùng Spring AMQP correlated confirms để theo dõi từng publish attempt; và lựa chọn số replicas, in-flight budget, disk/network capacity theo mục tiêu availability/durability đã đặt. Một kết quả tối ưu chỉ có giá trị khi **đạt hiệu năng mong muốn mà không che giấu NACK/unknown, mất quorum, message loss hoặc duplicate business side effect**.
+**Completion criteria:** learners can explain why persistent storage, publisher confirms, and quorum replication introduce distinct write/confirmation paths and costs; distinguish send-call latency, confirm latency, and end-to-end business latency; measure confirmed throughput alongside p50/p95/p99, pending counts, returns, and errors; use Spring AMQP correlated confirms to track each publish attempt; and size replicas, in-flight budgets, and disk/network capacity against availability/durability targets. Optimization is valid only when **achieving target performance without hiding NACKs/unknowns, quorum loss, message loss, or duplicate business side effects**.

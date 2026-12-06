@@ -1,101 +1,101 @@
-# Phân biệt nhất quán của bất biến với nhất quán giữa các bản sao
+# Distinguishing Invariant Consistency from Replica Consistency
 
-## 1. Vì sao cần phân biệt?
+## 1. Why Must They Be Distinguished?
 
-Trong ứng dụng có dữ liệu bền vững, từ **nhất quán** (consistency) thường xuất hiện ở hai câu hỏi khác nhau:
+In applications with persistent data, the term **consistency** commonly appears in two different questions:
 
-1. **Dữ liệu đã ghi có còn thỏa quy tắc nghiệp vụ không?** Ví dụ: tồn kho không âm, một ghế không được bán cho hai người, tổng tiền chuyển khỏi tài khoản phải bằng tổng tiền chuyển vào tài khoản khác.
-2. **Các nơi đang giữ hoặc đọc dữ liệu có nhìn thấy cùng một trạng thái không?** Ví dụ: sau khi đơn hàng đã xác nhận, bản sao phục vụ trang sản phẩm vẫn hiển thị còn một sản phẩm trong vài trăm mili giây.
+1. **Does the written data still satisfy business rules?** For example: inventory is non-negative, a seat is not sold to two people, and the total amount debited from one account equals the total amount credited to another.
+2. **Do different places storing or reading the data see the same state?** For example: after an order is confirmed, a replica serving the product page still displays one item remaining for a few hundred milliseconds.
 
-Câu hỏi thứ nhất nói về **nhất quán của bất biến** (invariant consistency). Câu hỏi thứ hai nói về **nhất quán giữa các bản sao** (replica consistency). Chúng có liên quan, nhưng không thay thế nhau. Một hệ thống có thể bảo vệ chính xác mọi bất biến trên nguồn dữ liệu có thẩm quyền trong khi các bản sao đọc chậm cập nhật. Ngược lại, mọi bản sao có thể đồng ý với nhau về một trạng thái vốn đã sai quy tắc nghiệp vụ.
+The first question addresses **invariant consistency**. The second question addresses **replica consistency**. They are related, yet one does not replace the other. A system can accurately enforce every invariant on the authoritative data source while read replicas lag behind. Conversely, all replicas can agree on a state that already violates business rules.
 
-Chủ đề này thuộc phạm vi **DATA_PERSISTENCE_FUNDAMENTALS**: thiết kế mô hình dữ liệu và ranh giới persistence trong Java, sử dụng giao dịch, cơ chế cô lập và kiểm soát đồng thời để bảo vệ dữ liệu; đồng thời lựa chọn cách đọc từ bản sao theo yêu cầu độ trễ, khả dụng và độ mới của dữ liệu.
+This topic falls under **DATA_PERSISTENCE_FUNDAMENTALS**: designing data models and persistence boundaries in Java, using transactions, isolation mechanisms, and concurrency control to protect data; while selecting how to read from replicas according to latency, availability, and data freshness requirements.
 
-## 2. Nhất quán của bất biến là gì?
+## 2. What Is Invariant Consistency?
 
-**Bất biến** là mệnh đề phải đúng tại mọi trạng thái đã được chấp nhận theo ranh giới nghiệp vụ đã định. Trong cơ sở dữ liệu giao dịch, ta thường yêu cầu bất biến đúng tại mỗi trạng thái **đã commit**; các thay đổi trung gian trong một transaction chưa được công bố không nhất thiết phải tự thỏa mọi ràng buộc đa bước.
+An **invariant** is a predicate that must hold true at every accepted state under a defined business boundary. In a transactional database, we typically require invariants to hold at every **committed** state; intermediate changes inside an unpublished transaction do not necessarily satisfy every multi-step constraint on their own.
 
-Các ví dụ:
+Examples:
 
-| Bối cảnh | Bất biến cần giữ | Cách bảo vệ thường gặp |
+| Context | Invariant to Maintain | Common Protection Mechanisms |
 | --- | --- | --- |
-| Bán hàng | `available >= 0` cho mỗi mã sản phẩm | `CHECK`, cập nhật có điều kiện, khóa hàng |
-| Đặt chỗ | Mỗi ghế của một chuyến chỉ có tối đa một đặt chỗ đang có hiệu lực | `UNIQUE` theo khóa phù hợp, giao dịch |
-| Chuyển tiền | Một lệnh chuyển không tự tạo hoặc làm mất tiền giữa hai tài khoản nội bộ | Cập nhật cả hai số dư trong cùng transaction, sổ cái đối ứng |
-| Hạn mức | Tổng hạn mức đã phân bổ không vượt hạn mức gốc | Kiểm tra và ghi trong ranh giới cô lập đủ mạnh |
-| Xử lý yêu cầu | Một mã yêu cầu không sinh hai tác động nghiệp vụ | Khóa idempotency duy nhất, kiểm tra trạng thái kết quả |
+| Sales | `available >= 0` for each SKU | `CHECK`, conditional update, row locking |
+| Seat booking | Each seat on a trip has at most one active booking | `UNIQUE` on appropriate keys, transactions |
+| Money transfer | A transfer order neither creates nor loses money between two internal accounts | Updating both balances in one transaction, double-entry ledger |
+| Quotas | Total allocated quota does not exceed original quota | Checking and writing within a sufficiently strong isolation boundary |
+| Request processing | One request ID does not produce two business side effects | Unique idempotency key, checking result state |
 
-Đối với một trạng thái `S`, có thể hình dung một bất biến là vị từ `I(S)`. Một thao tác được chấp nhận phải biến `S` thành `S'` sao cho `I(S') = true`. Nhưng kiểm tra trên một bản đọc cũ rồi mới ghi không tự bảo đảm điều đó: hai transaction có thể đều thấy điều kiện đúng và đồng thời tạo ra trạng thái sai.
+For a state `S`, an invariant can be thought of as a predicate `I(S)`. An accepted operation must transform `S` into `S'` such that `I(S') = true`. However, checking on a stale read before writing does not guarantee this: two transactions can both see the condition as true and concurrently produce an invalid state.
 
-### Vai trò của ACID và transaction
+### Role of ACID and Transactions
 
-Chữ **C (Consistency)** trong ACID nói tới việc transaction chuyển trạng thái hợp lệ thành trạng thái hợp lệ theo các quy tắc được áp đặt. Cơ sở dữ liệu tự bảo vệ những điều được khai báo như khóa chính, khóa ngoại, `UNIQUE` và `CHECK`; các quy tắc nghiệp vụ không được khai báo vẫn cần logic ứng dụng hoặc thiết kế transaction thích hợp.
+The **C (Consistency)** in ACID refers to a transaction transitioning a valid state into another valid state according to enforced rules. The database automatically enforces declared rules such as primary keys, foreign keys, `UNIQUE`, and `CHECK`; undeclared business rules still require application logic or suitable transaction design.
 
-- **Atomicity:** một tập thay đổi cùng thành công hoặc cùng rollback; hữu ích khi một nghiệp vụ cập nhật nhiều bảng.
-- **Isolation:** kiểm soát cách các transaction xen kẽ và quan sát nhau. Mức cô lập quá yếu có thể làm sai một bất biến dù từng transaction riêng lẻ có vẻ hợp lệ.
-- **Durability:** dữ liệu đã commit được lưu bền vững theo cam kết của hệ thống lưu trữ. Durability khác với việc mọi bản sao đọc đã nhận bản ghi đó.
+- **Atomicity:** a set of changes succeeds together or rolls back together; useful when an operation updates multiple tables.
+- **Isolation:** controls how transactions interleave and observe one another. An isolation level that is too weak can break an invariant even if each individual transaction appears valid.
+- **Durability:** committed data is stored durably per the storage system's guarantees. Durability is distinct from every read replica having received that record.
 
-Một transaction có tính atomic **chưa đủ** để bảo vệ bất biến cần so sánh nhiều dòng khi có truy cập đồng thời. Ví dụ, hai bác sĩ cùng kiểm tra “phải còn ít nhất một người trực” rồi cập nhật trạng thái trực của *hai dòng khác nhau*: dưới một số triển khai snapshot isolation, cả hai có thể commit và không còn ai trực (write skew). Khi đó cần transaction **serializable**, khóa đúng tập dữ liệu, hoặc tổ chức lại mô hình để ràng buộc được kiểm tra nguyên tử.
+An atomic transaction alone is **not enough** to protect invariants requiring multi-row comparisons under concurrent access. For example, two doctors simultaneously check "at least one doctor must remain on call" and then update the on-call status of *two different rows*: under some snapshot isolation implementations, both can commit and nobody remains on call (write skew). In that case, a **serializable** transaction, locking the right dataset, or reorganizing the model so the constraint is checked atomically is required.
 
-## 3. Nhất quán giữa các bản sao là gì?
+## 3. What Is Replica Consistency?
 
-Hệ thống có thể duy trì một cơ sở dữ liệu chính (leader/primary), nhiều bản sao đọc (replica/follower), cache hoặc các projection được cập nhật từ sự kiện. Nhất quán giữa các bản sao mô tả **khi nào và theo thứ tự nào** bản cập nhật trở nên quan sát được ở những nơi đó.
+A system may maintain a primary database (leader/primary), multiple read replicas (replica/follower), caches, or event-updated projections. Replica consistency describes **when and in what order** updates become observable at those locations.
 
-Một số mức bảo đảm thường gặp:
+Several common guarantees:
 
-| Bảo đảm đọc/ghi | Ý nghĩa thực tiễn | Điều cần lưu ý |
+| Read/Write Guarantee | Practical Meaning | Things to Note |
 | --- | --- | --- |
-| **Eventual consistency** | Nếu ngừng ghi và quá trình đồng bộ thành công, các bản sao cuối cùng hội tụ | Trong lúc đồng bộ, đọc có thể thấy dữ liệu cũ |
-| **Read-your-writes** | Trong một phiên, người dùng đọc thấy ít nhất các ghi đã xác nhận của chính mình | Cần giữ phiên tại nguồn phù hợp, token phiên bản hoặc chờ replica bắt kịp |
-| **Monotonic reads** | Cùng phiên không bị quay ngược về phiên bản cũ hơn đã đọc | Đổi replica tùy ý có thể làm mất bảo đảm này |
-| **Causal consistency** | Các thao tác có quan hệ nhân quả được quan sát theo đúng thứ tự phụ thuộc | Không bắt buộc tạo một thứ tự toàn cục cho mọi thao tác độc lập |
-| **Linearizability** | Mỗi thao tác có vẻ diễn ra tại một thời điểm giữa lúc bắt đầu và lúc trả kết quả; đọc sau một ghi hoàn tất thấy giá trị phù hợp | Bảo đảm mạnh cho thao tác/đối tượng trong phạm vi áp dụng, thường đòi hỏi phối hợp |
+| **Eventual consistency** | If writes stop and synchronization succeeds, replicas eventually converge | While syncing, reads may observe stale data |
+| **Read-your-writes** | Within a session, a user reads at least their own acknowledged writes | Requires keeping the session on an appropriate source, version tokens, or waiting for a replica to catch up |
+| **Monotonic reads** | The same session does not go backward to an older version than already read | Switching replicas arbitrarily can break this guarantee |
+| **Causal consistency** | Causally related operations are observed in dependency order | Does not require a global total order for all independent operations |
+| **Linearizability** | Each operation appears to take effect at a single point between invocation and response; a read after a completed write sees the appropriate value | Strong guarantee for operations/objects within scope, typically requiring coordination |
 
-**Không đồng nhất linearizability với serializability.** Serializability kiểm soát thứ tự các **transaction** để kết quả tương đương một lịch tuần tự; linearizability bổ sung yêu cầu tôn trọng thứ tự thời gian thực giữa các **thao tác**. Khi cần cả hai đặc tính cho transaction, thuật ngữ thường dùng là **strict serializability**. Việc đọc/ghi từng khóa theo kiểu linearizable vẫn chưa tự tạo ra transaction nguyên tử qua nhiều khóa.
+**Do not equate linearizability with serializability.** Serializability controls the ordering of **transactions** so the result matches a serial schedule; linearizability adds the requirement to respect real-time ordering across **operations**. When both properties are needed for transactions, the common term is **strict serializability**. Linearizable single-key reads/writes alone do not create atomic multi-key transactions.
 
-Những nhãn “synchronous replication”, “quorum” hay “primary–replica” cũng chưa đủ để kết luận một hệ thống cung cấp linearizable read hoặc mọi bất biến đa khóa. Cần xem chính xác cơ chế đồng thuận, quy tắc xác nhận ghi, đường đọc, chuyển vai trò leader và mức cô lập giao dịch.
+Labels like "synchronous replication," "quorum," or "primary–replica" are also insufficient to conclude that a system provides linearizable reads or every multi-key invariant. You must inspect the exact consensus mechanism, write acknowledgment rules, read paths, leader failover, and transaction isolation levels.
 
-## 4. Ví dụ: kho chỉ còn một sản phẩm
+## 4. Example: Only One Item Left in Stock
 
-Giả sử nguồn dữ liệu có thẩm quyền giữ `inventory(sku='LAPTOP-1', available=1)` và một read replica dùng để hiển thị trang sản phẩm.
+Suppose the authoritative data source holds `inventory(sku='LAPTOP-1', available=1)` and a read replica serves the product listing page.
 
 ```mermaid
 sequenceDiagram
-    participant A as Khách A
+    participant A as Customer A
     participant P as Primary
     participant R as Read replica
-    participant B as Khách B
-    A->>P: Đặt 1 sản phẩm
-    P->>P: UPDATE có điều kiện: 1 → 0; COMMIT
-    P-->>A: Xác nhận đặt hàng
-    Note over P,R: Sao chép bất đồng bộ, replica còn available=1
-    B->>R: Xem số lượng còn
-    R-->>B: available=1 (thông tin cũ)
-    B->>P: Thử đặt 1 sản phẩm
-    P-->>B: Không đủ hàng (0 dòng được cập nhật)
-    P-->>R: Đồng bộ trạng thái available=0
+    participant B as Customer B
+    A->>P: Order 1 item
+    P->>P: Conditional UPDATE: 1 → 0; COMMIT
+    P-->>A: Confirm order
+    Note over P,R: Asynchronous replication, replica still has available=1
+    B->>R: View remaining stock
+    R-->>B: available=1 (stale info)
+    B->>P: Attempt to order 1 item
+    P-->>B: Out of stock (0 rows updated)
+    P-->>R: Sync state available=0
 ```
 
-Diễn tiến:
+Progression:
 
-1. **T0:** primary và replica đều có `available=1`.
-2. **T1:** primary commit đơn hàng A, cập nhật `available=0`; bất biến `available >= 0` vẫn đúng.
-3. **T2:** replica chưa nhận thay đổi, nên B thấy “còn hàng”. Đây là **đọc cũ từ replica**, không phải bằng chứng đã bán quá số lượng.
-4. **T3:** yêu cầu đặt hàng của B chạy cập nhật có điều kiện **tại primary**; cập nhật thất bại nên B không có đơn được xác nhận.
-5. **T4:** replica nhận bản cập nhật và hiển thị hết hàng.
+1. **T0:** both primary and replica have `available=1`.
+2. **T1:** primary commits customer A's order, updating `available=0`; the invariant `available >= 0` still holds.
+3. **T2:** the replica has not yet received the change, so B sees "in stock." This is a **stale read from the replica**, not proof of overselling.
+4. **T3:** B's order request runs a conditional update **at the primary**; the update fails, so B gets no confirmed order.
+5. **T4:** the replica receives the update and shows out of stock.
 
-Nếu thay T3 bằng việc B tự quyết định thành công dựa vào kết quả đọc cũ, hoặc hai vùng độc lập cùng ghi nhận một suất mà không phối hợp, hệ thống **có thể vi phạm bất biến toàn cục**. Độ trễ sao chép lúc đó biến thành lỗi nghiệp vụ vì đường ghi đã dựa vào một bằng chứng không còn đủ tin cậy.
+If T3 were replaced by B deciding success based on the stale read, or if two independent regions granted an allocation without coordination, the system **could violate the global invariant**. Replication lag then turns into a business bug because the write path relied on evidence that was no longer trustworthy.
 
-### Hai câu hỏi cần kiểm tra riêng
+### Two Questions to Verify Separately
 
-- “Sau hai yêu cầu đặt hàng thành công, tồn kho có âm hoặc số đơn đã xác nhận có vượt số lượng không?” → kiểm tra **bất biến**.
-- “Sau khi A mua xong, B mở trang ngay có còn thấy ‘1 sản phẩm’ không?” → kiểm tra **độ mới/nhất quán của bản đọc**.
+- "After two successful order requests, does inventory go negative or do confirmed orders exceed quantity?" → checks **invariants**.
+- "Right after A finishes buying, does B opening the page still see '1 item'?" → checks **read freshness/consistency**.
 
-Muốn trải nghiệm tốt có thể cần cả hai: bảo vệ giao dịch đặt hàng trên primary và dùng read-your-writes hoặc một lần đọc lại từ primary trên màn hình xác nhận.
+A good user experience may need both: protecting the order transaction on the primary and using read-your-writes or re-reading from the primary on the confirmation screen.
 
-## 5. Thực thi bất biến trên persistence boundary của Java
+## 5. Enforcing Invariants at the Java Persistence Boundary
 
-Với một cơ sở dữ liệu quan hệ hỗ trợ giao dịch, thiết kế tối thiểu cho tồn kho có thể là:
+With a transaction-capable relational database, a minimal inventory design can be:
 
 ```sql
 CREATE TABLE inventory (
@@ -110,18 +110,18 @@ CREATE TABLE orders (
 );
 ```
 
-**Mẫu sai** là đọc `available` từ replica, kiểm tra trong Java rằng số lượng đủ, rồi ghi một giá trị mới dựa trên phép tính đó. Ngay cả khi đọc tại primary, hai transaction cùng đọc–sửa–ghi mà thiếu đồng bộ vẫn có thể gây lost update hoặc đặt quá số lượng.
+An **anti-pattern** is reading `available` from a replica, checking in Java that the quantity is sufficient, and writing back a new value based on that calculation. Even when reading from the primary, two concurrent transactions doing read-modify-write without synchronization can still cause lost updates or overselling.
 
-**Mẫu phù hợp hơn** là cập nhật có điều kiện trong cơ sở dữ liệu có thẩm quyền và ghi đơn trong **cùng transaction**:
+A **better pattern** is a conditional update in the authoritative database and inserting the order in the **same transaction**:
 
 ```sql
 UPDATE inventory
 SET available = available - :quantity
 WHERE sku = :sku AND available >= :quantity;
--- Chỉ ghi đơn hàng nếu affected_rows = 1; nếu không, từ chối hoặc rollback.
+-- Insert order only if affected_rows = 1; otherwise reject or roll back.
 ```
 
-Trong JDBC, có thể tổ chức ranh giới giao dịch rõ ràng như sau:
+In JDBC, a clear transaction boundary can be structured as follows:
 
 ```java
 import java.sql.Connection;
@@ -143,7 +143,7 @@ public final class OrderRepository {
             throw new IllegalArgumentException("quantity must be positive");
         }
 
-        // DataSource cần kết nối tới primary cho luồng ghi này.
+        // DataSource must connect to the primary for this write flow.
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
@@ -183,89 +183,89 @@ public final class OrderRepository {
 }
 ```
 
-Đoạn mã minh họa hai tính chất: cập nhật tồn kho là **một thao tác có điều kiện tại primary** và bản ghi đơn hàng được commit **cùng giao dịch** với việc trừ kho. Nếu insert đơn hàng thất bại, rollback khôi phục thay đổi tồn kho. Ràng buộc `CHECK` là lớp phòng vệ bổ sung nếu một đường ghi khác cố làm tồn kho âm.
+The snippet demonstrates two properties: the inventory update is **a conditional operation on the primary**, and the order record is committed in the **same transaction** as the stock deduction. If the order insert fails, rollback restores the inventory change. The `CHECK` constraint acts as an extra defense layer if another write path tries to make stock negative.
 
-Phạm vi bảo đảm cần được nêu rõ:
+The scope of guarantees must be stated clearly:
 
-- Mọi luồng làm giảm kho phải đi qua cùng nguồn dữ liệu có thẩm quyền hoặc một giao thức phối hợp tương đương; chỉ sửa một repository không thể bảo vệ các đường ghi nằm ngoài nó.
-- Với quy tắc liên quan nhiều dòng hoặc nhiều bảng, cập nhật có điều kiện trên một dòng có thể chưa đủ. Cân nhắc `UNIQUE`, `SELECT ... FOR UPDATE`, optimistic locking với cột phiên bản, hoặc transaction **SERIALIZABLE** tùy bất biến và đặc tính DBMS.
-- Mã `order_id` duy nhất giúp phát hiện yêu cầu trùng. Tuy nhiên đoạn mã trên **chưa hoàn chỉnh cho idempotent retry**: khi client không biết commit đã thành công hay chưa (ví dụ timeout lúc nhận kết quả), server cần tra cứu theo khóa idempotency và trả lại kết quả cũ, không tự động coi mọi lần gọi lại là giao dịch mới.
-- Mức cô lập, hành vi khóa, thời điểm kiểm tra constraint và cách xử lý lỗi có thể khác nhau giữa các DBMS; hãy xác minh trên hệ quản trị thực tế.
+- Every flow that reduces inventory must go through the same authoritative data source or an equivalent coordination protocol; fixing only one repository cannot protect write paths outside it.
+- For rules spanning multiple rows or tables, a single-row conditional update may not suffice. Consider `UNIQUE`, `SELECT ... FOR UPDATE`, optimistic locking with a version column, or **SERIALIZABLE** transactions depending on the invariant and DBMS characteristics.
+- A unique `order_id` helps detect duplicate requests. However, the snippet above is **not yet complete for idempotent retries**: when the client does not know whether the commit succeeded (such as a timeout receiving the response), the server must look up by idempotency key and return the previous result rather than treating every retry as a new transaction.
+- Isolation levels, lock behavior, constraint evaluation timing, and error handling can vary across DBMSs; verify them on the actual database engine.
 
-## 6. Khi nào replica trở thành nguồn gây vi phạm bất biến?
+## 6. When Do Replicas Become a Source of Invariant Violations?
 
-### Trường hợp A: Bản sao chỉ phục vụ hiển thị
+### Case A: Replicas Only Serve Display Reads
 
-Trang danh mục lấy dữ liệu từ replica đã cũ, nhưng toàn bộ thao tác thanh toán đều kiểm tra tồn kho hoặc giữ chỗ tại primary trong transaction. Kết quả có thể là thông báo “còn hàng” bị trễ, nhưng **đơn không bị xác nhận quá số lượng**. Đây là lỗi trải nghiệm/độ mới nếu yêu cầu sản phẩm đòi số liệu tức thời, không nhất thiết là lỗi bất biến.
+The catalog page fetches data from a stale replica, while all checkout operations check stock or reserve items on the primary inside a transaction. The result may be a delayed "in stock" notice, yet **orders are never confirmed beyond available quantity**. This is a user-experience/freshness issue if the product requires real-time figures, not necessarily an invariant violation.
 
-### Trường hợp B: Quyết định nghiệp vụ được chốt từ bản sao cũ
+### Case B: Business Decisions Are Finalized from a Stale Replica
 
-Ứng dụng lấy số lượng từ replica rồi phát hành xác nhận đơn hàng trước khi primary chấp nhận cập nhật có điều kiện. Lúc này một bản đọc cũ đã vượt qua **ranh giới ra quyết định**, nên lỗi độ mới có thể trở thành lỗi bất biến. Cách sửa là đưa điểm quyết định vào transaction trên nguồn có thẩm quyền và chỉ xác nhận sau khi commit.
+The application reads the quantity from a replica and issues an order confirmation before the primary accepts the conditional update. Here, a stale read has crossed the **decision boundary**, so a freshness flaw can become an invariant violation. The fix is to move the decision point into the transaction on the authoritative source and only confirm after commit.
 
-### Trường hợp C: Hai vùng đều có quyền ghi
+### Case C: Two Regions Both Have Write Authority
 
-Hai region cùng có quota tổng là 1 và tạm mất liên lạc. Mỗi region đọc trạng thái địa phương “còn 1”, cùng tạo một đơn và giảm quota cục bộ xuống 0. Mỗi bản sao **tự thỏa** quy tắc “tồn kho địa phương không âm”, nhưng **tổng số đơn toàn hệ thống = 2** vi phạm quy tắc “tối đa 1 đơn”.
+Two regions share a total quota of 1 and temporarily lose connectivity. Each region reads its local state "1 remaining," both create an order, and both decrement local quota to 0. Each replica **locally satisfies** "local inventory is non-negative," yet **total system orders = 2** violates the rule "at most 1 order."
 
-Để giữ bất biến toàn cục, cần một cơ chế tương xứng: điều phối ghi vào một authority, giao dịch/đồng thuận phân tán phù hợp, hoặc **chia trước hạn mức** (escrow/quota partitioning), ví dụ cấp 60 suất cho vùng A và 40 suất cho vùng B khi tổng thực có 100. Mỗi vùng chỉ được bán trong ngân sách riêng đã cấp; việc chuyển quota giữa vùng phải được kiểm soát.
+To preserve global invariants, a commensurate mechanism is required: routing writes to a single authority, suitable distributed transactions/consensus, or **pre-partitioning quotas** (escrow/quota partitioning)—for instance allocating 60 units to region A and 40 units to region B out of a total 100. Each region may only sell within its assigned budget; moving quota between regions must be controlled.
 
-Các cấu trúc hợp nhất dữ liệu như CRDT hữu ích cho một số loại cập nhật đồng thời, nhưng **hội tụ tự động không có nghĩa mọi ràng buộc toàn cục được bảo toàn**. Quy tắc như “không vượt tổng 100” cần được thiết kế riêng.
+Data-merging structures such as CRDTs are useful for certain kinds of concurrent updates, yet **automatic convergence does not mean every global constraint is preserved**. Rules such as "never exceed 100 total" require dedicated design.
 
-## 7. Chọn chiến lược đọc theo nhu cầu, chọn chiến lược ghi theo bất biến
+## 7. Choose Read Strategies by Need, Write Strategies by Invariant
 
-| Tác vụ | Bảo đảm tối thiểu cần xem xét | Chiến lược khả thi |
+| Task | Minimum Guarantee to Consider | Viable Strategy |
 | --- | --- | --- |
-| Trừ tồn kho / giữ một ghế | Không vượt quota và không ghi trùng | Ghi nguyên tử trên authority; transaction và constraint phù hợp |
-| Xem trang danh mục | Có thể chấp nhận độ trễ được công bố | Read replica/cache với ngân sách staleness và theo dõi replication lag |
-| Xem đơn vừa đặt | Người đặt thấy kết quả vừa commit | Read-your-writes: đọc primary, pin phiên, hoặc chờ replica đạt phiên bản yêu cầu |
-| Nạp trang nhiều lần | Không hiển thị phiên bản cũ hơn phiên đã đọc | Monotonic reads bằng session token/định tuyến theo phiên |
-| Báo cáo thống kê | Có thể chậm vài phút nhưng cần biết mốc dữ liệu | Projection bất đồng bộ, watermark hoặc thời điểm cập nhật gần nhất |
-| Chuyển tiền / xử lý hạn mức | Bất biến đa bước và thứ tự cạnh tranh | Transaction đủ cô lập, khóa/constraint, kiểm tra xung đột và retry hợp lý |
+| Deduct inventory / reserve a seat | Do not exceed quota and do not double-write | Atomic write on the authority; suitable transactions and constraints |
+| View catalog page | Can tolerate bounded, disclosed lag | Read replica/cache with a staleness budget and replication lag monitoring |
+| View newly placed order | User sees the result they just committed | Read-your-writes: read primary, pin session, or wait for replica to reach required version |
+| Reload page repeatedly | Do not show an older version than already read | Monotonic reads via session token / session-based routing |
+| Statistical reports | Can lag by minutes, but data timestamp should be known | Asynchronous projections, watermarks, or last-updated timestamps |
+| Money transfer / quota processing | Multi-step invariants and contended ordering | Sufficiently isolated transactions, locks/constraints, conflict checks, and proper retries |
 
-Một số cách hiện thực read-your-writes:
+Several ways to implement read-your-writes:
 
-1. Đọc trực tiếp từ primary cho các request ngay sau ghi; cách này dễ hiểu nhưng tăng tải và phụ thuộc vào primary.
-2. Đính kèm **vị trí log/phiên bản commit** vào kết quả ghi; khi đọc replica, chờ cho tới khi nó đã áp dụng ít nhất vị trí tương ứng, có giới hạn thời gian chờ và fallback rõ ràng.
-3. Dùng session affinity đến replica đã bắt kịp, đồng thời xử lý trường hợp replica đổi vai trò hoặc phiên hết hạn.
+1. Read directly from the primary for requests immediately following a write; simple to reason about, though it increases load on and dependency on the primary.
+2. Attach the **commit log position/version** to the write response; when reading from a replica, wait until it has applied at least that position, with a timeout cap and clear fallback.
+3. Use session affinity to a caught-up replica, while also handling replica role changes or session expiration.
 
-Chỉ định tuyến tất cả request về “một replica cố định” không tự đảm bảo read-your-writes: replica đó vẫn có thể chưa nhận bản ghi vừa commit.
+Simply routing all requests to "one fixed replica" does not automatically guarantee read-your-writes: that replica might still not have received the newly committed write.
 
-## 8. Giao dịch, sự kiện và ranh giới nhất quán
+## 8. Transactions, Events, and Consistency Boundaries
 
-Trong hệ thống Java thường có một DB giao dịch cho lệnh đặt hàng và các thành phần khác phục vụ email, tìm kiếm, báo cáo hoặc cache. Nên phân biệt:
+In a Java system, there is often a transactional DB for order writes alongside other components for email, search, reporting, or caching. Distinguish:
 
-- **Bất biến cốt lõi:** đơn được tạo và kho được giảm trong cùng transaction của DB nguồn. Các điều kiện như uniqueness, giới hạn số dư hoặc khả năng chuyển trạng thái hợp lệ phải được bảo vệ tại điểm commit.
-- **Bản sao hoặc projection:** chỉ mục tìm kiếm và thống kê có thể cập nhật sau commit. Độ trễ ở đây cần được đo và phản ánh trong cách đọc, nhưng không tự làm transaction gốc mất hiệu lực.
-- **Tác động bên ngoài:** gửi email hoặc gọi API thanh toán ngoài DB không trở thành atomic chỉ vì nằm giữa hai lệnh JDBC. Có thể dùng **transactional outbox** để ghi sự kiện trong transaction nguồn rồi chuyển đi bất đồng bộ, kết hợp consumer idempotent. Điều này cải thiện việc phát sự kiện tin cậy; nó không biến tất cả dịch vụ thành một transaction toàn cục.
+- **Core invariants:** the order is created and stock is reduced in the same transaction on the source DB. Conditions like uniqueness, balance limits, or valid state transitions must be enforced at commit time.
+- **Replicas or projections:** search indexes and analytics can update post-commit. Lag here should be measured and reflected in read behavior, though it does not invalidate the source transaction.
+- **External side effects:** sending an email or calling a payment API outside the DB does not become atomic simply by sitting between two JDBC calls. You can use a **transactional outbox** to record the event in the source transaction and dispatch it asynchronously with idempotent consumers. This improves reliable event publishing; it does not turn all services into one global transaction.
 
-Khi primary gặp sự cố, cũng phải xác minh **đã xác nhận ghi theo tiêu chí nào** và quy trình failover có giữ lại bản ghi đó hay không. Một hệ thống chấp nhận ghi tại primary rồi sao chép bất đồng bộ có thể mất các ghi gần nhất khi chuyển sang replica chưa bắt kịp; đây là vấn đề durability và chính sách failover, cần đánh giá bên cạnh độ trễ đọc.
+When the primary fails, also verify **under what criteria writes were acknowledged** and whether the failover procedure retains those writes. A system that acknowledges writes on the primary and replicates asynchronously may lose the most recent writes when failing over to a lagging replica; this is a durability and failover policy issue to evaluate alongside read lag.
 
-## 9. Cách kiểm thử và chẩn đoán
+## 9. How to Test and Diagnose
 
-Đừng chỉ chạy một đường đi tuần tự. Cần kiểm thử riêng việc **bảo toàn bất biến khi cạnh tranh ghi** và **độ mới của dữ liệu khi đọc qua replica**.
+Do not test only a single sequential path. Separately test **invariant preservation under write contention** and **data freshness when reading via replicas**.
 
-**Kiểm thử bất biến:** khởi tạo tồn kho 1, cho nhiều request đặt hàng chạy đồng thời với các `order_id` khác nhau; yêu cầu cuối cùng chỉ có tối đa một đơn thành công và tồn kho không âm. Với bất biến đa dòng, dựng tình huống hai transaction cùng kiểm tra điều kiện rồi sửa các dòng khác nhau. Chạy với mức cô lập thực tế, có kiểm thử retry, timeout quanh commit và xung đột khóa.
+**Testing invariants:** initialize stock to 1, send many concurrent order requests with different `order_id` values; assert that at the end at most one order succeeded and stock is non-negative. For multi-row invariants, construct a scenario where two transactions check the same condition and modify different rows. Run at realistic isolation levels, including tests for retries, timeouts around commit, and lock conflicts.
 
-**Kiểm thử replica:** cố ý tạo hoặc mô phỏng độ trễ sao chép; sau khi đơn đã commit, đọc từ replica và đo độ trễ cho tới khi thấy phiên bản mới. Kiểm tra read-your-writes, monotonic reads, tình huống đổi replica, failover và chính sách timeout/fallback. Việc UI hiện số cũ cần được ghi nhận độc lập với kết quả kiểm thử “không bán vượt kho”.
+**Testing replicas:** intentionally induce or simulate replication lag; after an order commits, read from a replica and measure the lag until the new version appears. Verify read-your-writes, monotonic reads, replica switching, failover, and timeout/fallback policies. The UI showing stale numbers should be tracked independently from the "no overselling" test result.
 
-Các câu hỏi thiết kế đáng trả lời:
+Design questions worth answering:
 
-1. Bất biến chính xác là gì, áp dụng trên **một dòng, nhiều dòng, hay toàn bộ nhiều vùng**?
-2. Nguồn ghi có thẩm quyền là đâu? Mọi thao tác nghiệp vụ có đi qua cùng ranh giới bảo vệ không?
-3. Constraint, khóa hoặc mức cô lập nào bảo đảm bất biến trước cạnh tranh thực tế?
-4. Người đọc chấp nhận dữ liệu cũ trong bao lâu? Có yêu cầu read-your-writes hoặc monotonic reads không?
-5. Nếu ghi đã commit nhưng phản hồi bị mất, retry xác định kết quả cũ như thế nào?
-6. Nếu replication bị chậm hoặc một node lỗi, ứng dụng báo độ trễ, fallback và phục hồi ra sao?
+1. What is the exact invariant, and does it apply to **one row, multiple rows, or across multiple regions**?
+2. Where is the authoritative write source? Do all business operations pass through the same protective boundary?
+3. Which constraints, locks, or isolation levels guarantee the invariant under real contention?
+4. How stale can reads be? Are read-your-writes or monotonic reads required?
+5. If a write committed yet the response was lost, how does a retry determine the prior outcome?
+6. If replication lags or a node fails, how does the application surface staleness, fall back, and recover?
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Tình huống 1.** Khách A vừa đặt ghế số 12 thành công; trang sơ đồ ghế của khách B vẫn hiển thị ghế trống trong 2 giây. B thử đặt nhưng bị từ chối tại primary. Có vi phạm bất biến “một ghế chỉ có một đặt chỗ” không?
+**Scenario 1.** Customer A just booked seat 12 successfully; customer B's seat map still shows the seat free for 2 seconds. B tries to book it and is rejected at the primary. Was the invariant "one seat has only one booking" violated?
 
-**Tình huống 2.** Hai transaction cùng đọc rằng đang có 4/5 suất; mỗi transaction thêm một dòng đặt chỗ khác nhau rồi commit, kết quả là 6/5 suất. Replica đã đồng bộ hoàn toàn. Lỗi thuộc nhóm nào?
+**Scenario 2.** Two transactions both read that 4/5 slots are taken; each inserts a different booking row and commits, resulting in 6/5 slots. Replicas are completely in sync. Which category does this bug belong to?
 
-**Tình huống 3.** Một lệnh ghi thành công trả về cho người dùng; request xem trạng thái ngay sau đó được điều hướng tới một replica đang chậm. Cần thêm bảo đảm đọc nào để người dùng thấy lệnh của mình?
+**Scenario 3.** A successful write returns to the user; an immediate status check request is routed to a lagging replica. What read guarantee is needed so the user sees their order?
 
-**Gợi ý trả lời:** (1) Chưa; bất biến vẫn được giữ, nhưng replica đang đọc cũ. (2) Vi phạm bất biến do kiểm soát đồng thời/transaction không đủ mạnh, dù bản sao đã hội tụ. (3) Read-your-writes, chẳng hạn đọc primary hoặc đợi replica đạt phiên bản commit.
+**Answer hints:** (1) No; the invariant still holds, though the replica served a stale read. (2) An invariant violation due to insufficient concurrency/transaction control, even though replicas have converged. (3) Read-your-writes, such as reading the primary or waiting for the replica to reach the commit version.
 
-## Kết luận
+## Conclusion
 
-**Nhất quán của bất biến** hỏi liệu mọi trạng thái nghiệp vụ được chấp nhận có hợp lệ hay không; phải thiết kế transaction, constraint và cơ chế đồng thời tại ranh giới ghi. **Nhất quán giữa các bản sao** hỏi người đọc ở mỗi nơi được thấy phiên bản nào và khi nào; phải thiết kế replication, chiến lược đọc và yêu cầu phiên. Đảm bảo một loại không tự kéo theo loại kia. Khi thiết kế persistence cho Java, hãy phát biểu rõ cả **bất biến khi commit** lẫn **độ mới cần thiết khi đọc** để chọn công cụ đúng cho từng vấn đề.
+**Invariant consistency** asks whether every accepted business state is valid; it requires designing transactions, constraints, and concurrency mechanisms at the write boundary. **Replica consistency** asks which version readers see at each location and when; it requires designing replication, read strategies, and session requirements. Guaranteeing one does not automatically bring the other. When designing persistence in Java, state both **invariants at commit** and **required freshness at read time** explicitly to choose the right tool for each problem.

@@ -1,16 +1,16 @@
-# Ánh xạ cấu trúc nhúng lồng nhau
+# Mapping Nested Embedded Structures
 
-> **Chủ đề:** Data Persistence – Relational Access, ORM, JPA  
-> **Nhóm kiến thức:** Kiểu giá trị
+> **Topic:** Data Persistence – Relational Access, ORM, JPA  
+> **Knowledge Area:** Value Types
 
-Trong ứng dụng Java, một đối tượng nghiệp vụ thường chứa những **kiểu giá trị** (value type) có cấu trúc riêng. Đơn hàng có địa chỉ giao hàng; địa chỉ gồm tên đường, thành phố và tọa độ; tọa độ lại gồm vĩ độ và kinh độ. Việc tách cấu trúc thành nhiều class giúp mô hình dễ hiểu, nhưng không nhất thiết mỗi class phải có một bảng, một ID và một vòng đời lưu trữ độc lập.
+In Java applications, a business object often contains structured **value types**. An order has a shipping address; an address consists of street, city, and coordinates; coordinates consist of latitude and longitude. Splitting structures into multiple classes makes the model easier to understand, yet not every class needs its own table, ID, and independent persistence lifecycle.
 
-**Jakarta Persistence (JPA)** hỗ trợ **@Embeddable** và **@Embedded** để ánh xạ những cấu trúc như vậy. Một embeddable có thể chứa embeddable khác; toàn bộ các thuộc tính cơ bản bên trong được ánh xạ thành các cột thuộc bảng của entity sở hữu (trừ khi mapping chỉ rõ một bố trí khác được JPA hỗ trợ).
+**Jakarta Persistence (JPA)** supports **@Embeddable** and **@Embedded** to map such structures. One embeddable can contain another embeddable; all basic attributes inside are mapped into columns of the owning entity's table (unless the mapping explicitly specifies another JPA-supported layout).
 
-Ví dụ:
+For example:
 
 ~~~text
-Java object graph                                 Bảng purchase_orders
+Java object graph                                 purchase_orders table
 
 PurchaseOrder                                     id
  ├── id                                           reference_code
@@ -22,23 +22,23 @@ PurchaseOrder                                     id
        └── coordinates: GeoPoint                  billing_street
              ├── latitude                         billing_city
              └── longitude                        billing_postal_code
-                                                 billing_latitude
-                                                 billing_longitude
+                                                  billing_latitude
+                                                  billing_longitude
 ~~~
 
-Mục tiêu bài học là sử dụng **cấu trúc nhúng lồng nhau**, xử lý những tình huống một kiểu giá trị được nhúng nhiều lần, override tên cột theo đường dẫn thuộc tính, hiểu null và vòng đời persistence, cũng như thiết kế validation, truy vấn, migration và kiểm thử phù hợp.
+This lesson aims to teach how to use **nested embedded structures**, handle cases where a value type is embedded multiple times, override column names via attribute paths, understand nulls and the persistence lifecycle, and design suitable validation, queries, migrations, and tests.
 
-## 1. Embeddable là kiểu giá trị được lưu như một phần của entity
+## 1. An Embeddable Is a Value Type Stored as Part of an Entity
 
-Ba annotation cần phân biệt:
+Three annotations to distinguish:
 
-| Annotation | Đặt ở đâu? | Ý nghĩa |
+| Annotation | Where Placed? | Meaning |
 |---|---|---|
-| **@Embeddable** | Trên class | Khai báo class có thể được nhúng vào một entity hoặc embeddable khác |
-| **@Embedded** | Trên field/getter được mapping | Sử dụng một embeddable làm thuộc tính của object sở hữu |
-| **@AttributeOverride / @AttributeOverrides** | Trên vị trí dùng embeddable hoặc entity mapping thích hợp | Ghi đè ánh xạ cột của một thuộc tính cơ bản, kể cả thuộc tính sâu trong embeddable |
+| **@Embeddable** | On the class | Declares that the class can be embedded into an entity or another embeddable |
+| **@Embedded** | On the mapped field/getter | Uses an embeddable as an attribute of the owning object |
+| **@AttributeOverride / @AttributeOverrides** | On the embeddable usage site or appropriate entity mapping | Overrides column mapping of a basic attribute, including attributes deep inside an embeddable |
 
-Ví dụ một kiểu giá trị đơn giản:
+Example of a simple value type:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -53,7 +53,7 @@ public class GeoPoint {
     @Column(name = "longitude", precision = 10, scale = 7)
     private BigDecimal longitude;
 
-    protected GeoPoint() { } // Constructor không tham số cho JPA.
+    protected GeoPoint() { } // No-arg constructor for JPA.
 
     public GeoPoint(BigDecimal latitude, BigDecimal longitude) {
         this.latitude = latitude;
@@ -65,7 +65,7 @@ public class GeoPoint {
 }
 ~~~
 
-Một entity có thể sử dụng:
+An entity can use it:
 
 ~~~java
 @Entity
@@ -78,24 +78,24 @@ public class Warehouse {
 }
 ~~~
 
-Nếu không đổi tên cột, **GeoPoint.latitude** và **GeoPoint.longitude** được lưu thành hai cột tương ứng của bảng warehouse. Không có bảng **geo_point** hay khóa ngoại bắt buộc cho riêng tọa độ.
+Without renaming columns, **GeoPoint.latitude** and **GeoPoint.longitude** are stored as two corresponding columns of the `warehouse` table. There is no `geo_point` table or required foreign key solely for coordinates.
 
-Đây là điểm khác biệt căn bản giữa **@Embeddable** và **@Entity**:
+This is the fundamental difference between **@Embeddable** and **@Entity**:
 
-| Đặc điểm | Embeddable/value type | Entity |
+| Characteristic | Embeddable / Value Type | Entity |
 |---|---|---|
-| Danh tính persistence độc lập | Thông thường không có | Có, qua **@Id** hoặc **@EmbeddedId** |
-| Bảng riêng chỉ vì là một class | Không | Thường được ánh xạ thành một bảng hoặc cấu trúc entity table thích hợp |
-| Vòng đời persist/remove riêng | Đi theo owner | Có vòng đời persistence của entity |
-| Truy cập trực tiếp qua **EntityManager.find** | Không tìm độc lập theo ID | Có thể tìm theo class và ID |
-| Quan hệ với owner | Quan hệ thành phần của giá trị | Có thể là association giữa các entity |
-| Thay đổi thuộc tính | Là thay đổi trạng thái của owner | Là thay đổi trạng thái entity có identity riêng |
+| Independent persistence identity | Typically none | Yes, via **@Id** or **@EmbeddedId** |
+| Separate table solely for being a class | No | Typically mapped to a table or appropriate entity table structure |
+| Separate persist/remove lifecycle | Follows owner | Has entity persistence lifecycle |
+| Direct access via **EntityManager.find** | Cannot look up independently by ID | Can be found by class and ID |
+| Relationship to owner | Composition of values | Can be an association between entities |
+| Modifying attributes | Modifies the owner's state | Modifies the state of an independently identified entity |
 
-Một **Address** thường thích hợp làm embeddable khi nó chỉ mô tả địa chỉ trong một đơn hàng. Nếu địa chỉ có ID riêng, được nhiều tài khoản cùng tham chiếu và có vòng đời độc lập, có thể cần entity riêng. Không phải cứ cấu trúc lồng sâu là phải biến thành quan hệ giữa các bảng.
+An **Address** is usually suitable as an embeddable when it only describes an address on an order. If the address has its own ID, is referenced by multiple accounts, and has an independent lifecycle, a separate entity may be needed. Deep nesting alone does not require turning classes into table relationships.
 
-## 2. Embeddable có thể nhúng embeddable khác
+## 2. An Embeddable Can Embed Another Embeddable
 
-Thiết kế ba cấp:
+Three-level design:
 
 ~~~text
 PurchaseOrder (@Entity)
@@ -147,7 +147,7 @@ public class Address {
 }
 ~~~
 
-**GeoPoint.java** trong cùng package:
+**GeoPoint.java** in the same package:
 
 ~~~java
 package com.example.orders.model;
@@ -173,11 +173,11 @@ public class GeoPoint {
 
         if (latitude.compareTo(new BigDecimal("-90")) < 0
                 || latitude.compareTo(new BigDecimal("90")) > 0) {
-            throw new IllegalArgumentException("Vĩ độ phải nằm trong [-90, 90]");
+            throw new IllegalArgumentException("Latitude must be within [-90, 90]");
         }
         if (longitude.compareTo(new BigDecimal("-180")) < 0
                 || longitude.compareTo(new BigDecimal("180")) > 0) {
-            throw new IllegalArgumentException("Kinh độ phải nằm trong [-180, 180]");
+            throw new IllegalArgumentException("Longitude must be within [-180, 180]");
         }
     }
 
@@ -186,9 +186,9 @@ public class GeoPoint {
 }
 ~~~
 
-Đây là hai class thông thường dùng **field access**, vì annotation mapping nằm trên field. Constructor **protected** không tham số đáp ứng nhu cầu JPA khởi tạo embeddable trong các triển khai phổ biến; constructor nghiệp vụ kiểm tra đầu vào. Khi ORM nạp dữ liệu, nó có thể đặt field theo cơ chế persistence, nên ràng buộc dữ liệu quan trọng vẫn phải được đảm bảo tại schema.
+These are two regular classes using **field access**, since mapping annotations sit on fields. The `protected` no-arg constructor satisfies JPA's need to instantiate embeddables in standard implementations; the domain constructor validates inputs. When the ORM loads data, it can set fields through its persistence mechanism, so critical data constraints must still be enforced in the schema.
 
-### 2.1. Chỉ nhúng một lần: cấu hình đơn giản
+### 2.1. Single Embedding: Simple Configuration
 
 ~~~java
 @Entity
@@ -205,7 +205,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Với mapping đơn giản như vậy, provider có thể sử dụng các tên cột khai báo sẵn trong **Address** và **GeoPoint**:
+With such a simple mapping, the provider can use the column names already declared in **Address** and **GeoPoint**:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -218,28 +218,28 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-DDL này nhằm minh họa cách **flatten** cấu trúc vào một bảng; phần constraints sẽ được thiết kế đầy đủ ở ví dụ tiếp theo. Tên cột thực tế có thể khác nếu dự án sử dụng naming strategy hoặc override. Dù đối tượng Java có ba cấp, mô hình này chỉ có một hàng dữ liệu thuộc **purchase_orders**.
+This DDL illustrates how structures **flatten** into a single table; constraints will be designed in full in the next example. Actual column names may differ if the project uses a naming strategy or overrides. Even though Java objects span three levels, this model has only one data row in **purchase_orders**.
 
-### 2.2. JPA ánh xạ theo đường dẫn thuộc tính
+### 2.2. JPA Maps by Attribute Path
 
-Một đường dẫn thuộc tính trong Java:
+A Java attribute path:
 
 ~~~text
 order.shippingAddress.coordinates.latitude
 ~~~
 
-gồm:
+consists of:
 
-1. **order:** entity PurchaseOrder.
-2. **shippingAddress:** thuộc tính kiểu Address được nhúng vào entity.
-3. **coordinates:** thuộc tính kiểu GeoPoint được nhúng vào Address.
-4. **latitude:** thuộc tính cơ bản BigDecimal được lưu vào cột database.
+1. **order:** `PurchaseOrder` entity.
+2. **shippingAddress:** `Address` attribute embedded in the entity.
+3. **coordinates:** `GeoPoint` attribute embedded in `Address`.
+4. **latitude:** basic `BigDecimal` attribute stored in a database column.
 
-Chính đường dẫn này là cơ sở để override các cột lồng sâu và viết truy vấn JPQL. Không có JOIN giữa các bảng chỉ vì hai class **Address** và **GeoPoint** được nhúng.
+This exact path is the basis for overriding deeply nested columns and writing JPQL queries. There is no JOIN between tables just because two classes **Address** and **GeoPoint** are embedded.
 
-## 3. Nhúng cùng một kiểu giá trị nhiều lần: vấn đề trùng tên cột
+## 3. Embedding the Same Value Type Multiple Times: Column Name Collisions
 
-Đơn hàng có thể cần cả **shippingAddress** và **billingAddress**:
+An order may need both **shippingAddress** and **billingAddress**:
 
 ~~~java
 @Embedded
@@ -249,9 +249,9 @@ private Address shippingAddress;
 private Address billingAddress;
 ~~~
 
-Nếu cả hai cùng dùng mapping cột mặc định **street**, **city**, **postal_code**, **latitude**, **longitude**, provider có thể phát hiện **nhiều thuộc tính cùng ánh xạ một cột vật lý** và báo lỗi khi khởi động. Cũng không có căn cứ để biết cột **street** tương ứng địa chỉ nào.
+If both use the default column mappings **street**, **city**, **postal_code**, **latitude**, and **longitude**, the provider may detect **multiple attributes mapping to the same physical column** and fail at startup. There is also no way to tell which address a column named **street** belongs to.
 
-Cách biểu diễn rõ ràng là thêm prefix:
+A clear representation adds prefixes:
 
 ~~~text
 shippingAddress.street                  -> shipping_street
@@ -267,11 +267,11 @@ billingAddress.coordinates.latitude     -> billing_latitude
 billingAddress.coordinates.longitude    -> billing_longitude
 ~~~
 
-JPA có **@AttributeOverride** để thay đổi metadata cột theo **vị trí sử dụng** một embeddable, mà không cần nhân bản các class Address, ShippingAddress và BillingAddress với những field giống hệt nhau.
+JPA provides **@AttributeOverride** to change column metadata per **usage site** of an embeddable, without duplicating `Address`, `ShippingAddress`, and `BillingAddress` classes with identical fields.
 
-## 4. Dùng @AttributeOverrides với đường dẫn lồng sâu
+## 4. Using @AttributeOverrides with Deeply Nested Paths
 
-Trên entity **PurchaseOrder**, khai báo đầy đủ:
+On the **PurchaseOrder** entity, complete declaration:
 
 ~~~java
 package com.example.orders.model;
@@ -360,7 +360,7 @@ public class PurchaseOrder {
     ) {
         this.referenceCode = Objects.requireNonNull(referenceCode);
         this.shippingAddress = Objects.requireNonNull(shippingAddress);
-        this.billingAddress = billingAddress; // Có thể không cung cấp.
+        this.billingAddress = billingAddress; // May be omitted.
     }
 
     public Long getId() { return id; }
@@ -378,19 +378,19 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 4.1. Cách đọc phần name trong @AttributeOverride
+### 4.1. Reading the name Attribute in @AttributeOverride
 
-Khi annotation nằm trên **shippingAddress**, thuộc tính **name** được diễn đạt **tương đối từ Address**:
+When the annotation sits on **shippingAddress**, the **name** attribute is expressed **relative to `Address`**:
 
-| name | Thuộc tính Java đích | Column |
+| name | Target Java Attribute | Column |
 |---|---|---|
-| **"street"** | Address.street | shipping_street |
-| **"city"** | Address.city | shipping_city |
-| **"postalCode"** | Address.postalCode | shipping_postal_code |
-| **"coordinates.latitude"** | Address.coordinates.latitude | shipping_latitude |
-| **"coordinates.longitude"** | Address.coordinates.longitude | shipping_longitude |
+| **"street"** | `Address.street` | `shipping_street` |
+| **"city"** | `Address.city` | `shipping_city` |
+| **"postalCode"** | `Address.postalCode` | `shipping_postal_code` |
+| **"coordinates.latitude"** | `Address.coordinates.latitude` | `shipping_latitude` |
+| **"coordinates.longitude"** | `Address.coordinates.longitude` | `shipping_longitude` |
 
-Điểm quan trọng nhất là **dấu chấm** trong **"coordinates.latitude"**. Vì **coordinates** là một embeddable bên trong Address, JPA cho phép ghi đè basic attribute sâu bằng đường dẫn:
+The most important detail is the **dot** in **"coordinates.latitude"**. Since **coordinates** is an embeddable inside `Address`, JPA allows overriding deep basic attributes by path:
 
 ~~~java
 @AttributeOverride(
@@ -399,24 +399,24 @@ Khi annotation nằm trên **shippingAddress**, thuộc tính **name** được 
 )
 ~~~
 
-Tên **name** dùng tên thuộc tính Java đã mapping, không dùng tên cột gốc. Ở ví dụ này **postalCode** mới đúng; **postal_code** là tên cột SQL và không phải đường dẫn property. Khi đổi tên field Java, các override dạng chuỗi này cũng phải được cập nhật.
+**name** uses the mapped Java attribute name, not the original column name. In this example **postalCode** is right; **postal_code** is the SQL column name and not a property path. When renaming Java fields, these string-based overrides must also be updated.
 
-### 4.2. Override toàn bộ @Column metadata liên quan
+### 4.2. Overriding All Relevant @Column Metadata
 
-Một override cung cấp **@Column** mới cho thuộc tính tương ứng. Không nên nghĩ rằng việc đổi riêng **name** luôn kế thừa mọi thiết lập **nullable**, **length**, **precision**, **scale** của **@Column** ban đầu. Vì vậy ví dụ trên khai báo rõ các thông số quan trọng ở từng cột được override.
+An override supplies a new **@Column** for the corresponding attribute. Do not assume that changing only **name** always inherits every **nullable**, **length**, **precision**, and **scale** setting of the original **@Column**. Therefore, the example above explicitly declares important parameters on each overridden column.
 
-Đặc biệt:
+Specifically:
 
-- **shippingAddress** bắt buộc trong nghiệp vụ; các cột shipping đặt **nullable=false**.
-- **billingAddress** có thể null; các cột billing được cho phép null trong schema.
-- **GeoPoint** yêu cầu độ chính xác 7 chữ số thập phân cho vị trí, nên override vẫn giữ **precision=10, scale=7**.
-- Có thể dùng **insertable/updatable** trong **@Column** của override nếu một cột được DB sinh hoặc chỉ đọc, nhưng phải hiểu trách nhiệm ghi của từng mapping.
+- **shippingAddress** is required in the domain; shipping columns set **nullable=false**.
+- **billingAddress** can be null; billing columns are allowed to be null in the schema.
+- **GeoPoint** requires 7 decimal places for position, so the override preserves **precision=10, scale=7**.
+- **insertable/updatable** can be set in an override's **@Column** if a column is DB-generated or read-only, though write responsibilities of each mapping must be understood.
 
-Để thay đổi tên cột FK thuộc **@ManyToOne** trong embeddable, dùng **@AssociationOverride**, không dùng **@AttributeOverride** cho association. Nội dung này được giới thiệu ở phần nâng cao.
+To change an FK column name belonging to a **@ManyToOne** inside an embeddable, use **@AssociationOverride**, not **@AttributeOverride**. That topic is introduced in a later section.
 
-### 4.3. Có thể override ngay tại embeddable bên trong
+### 4.3. Overriding Directly Inside the Inner Embeddable
 
-Nếu chỉ có một Address và muốn đổi tên cột của GeoPoint trong mọi lần dùng Address, có thể đặt override trên **Address.coordinates**:
+If there is only one `Address` and you want to rename `GeoPoint`'s columns everywhere `Address` is used, you can place overrides on **Address.coordinates**:
 
 ~~~java
 @Embeddable
@@ -439,13 +439,13 @@ public class Address {
 }
 ~~~
 
-Ở vị trí này **name="latitude"** đã đủ, vì annotation nằm trực tiếp trên **coordinates**. Khi đặt override tại owner **PurchaseOrder.shippingAddress**, đường dẫn cần ghi **"coordinates.latitude"**. Chọn nơi override theo phạm vi tái sử dụng: quy tắc dùng chung đặt gần embeddable, quy tắc chỉ thuộc một field nhúng đặt tại nơi field đó được khai báo.
+At this location **name="latitude"** suffices, because the annotation sits directly on **coordinates**. When placing overrides on the owner **PurchaseOrder.shippingAddress**, the path must read **"coordinates.latitude"**. Choose override placement by reuse scope: shared rules go near the embeddable, while rules specific to one embedded field go where that field is declared.
 
-Đây là ví dụ thay thế để thấy phạm vi override, không phải yêu cầu chồng thêm nguyên văn lên toàn bộ code ở phần 4.
+This is an alternative example illustrating override scope, not a directive to stack verbatim onto all code in section 4.
 
-## 5. Schema thực tế: tất cả các cấp đều thành cột của một bảng
+## 5. Actual Schema: Every Level Becomes Columns of One Table
 
-Với PurchaseOrder trong phần 4, một cấu trúc PostgreSQL tương ứng có thể là:
+For `PurchaseOrder` in section 4, a matching PostgreSQL structure could be:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -497,15 +497,15 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Những constraint ở đây chỉ minh họa một chính sách nghiệp vụ:
+These constraints illustrate one business policy:
 
-- Shipping bắt buộc đầy đủ, tọa độ nằm trong giới hạn hợp lệ.
-- Billing có thể không có; nếu có thì phải đủ tất cả thành phần.
-- Database kiểm soát dữ liệu đến từ bất kỳ client nào, không phụ thuộc riêng vào JPA.
+- Shipping is strictly required, with coordinates inside valid bounds.
+- Billing may be omitted; if present, all components must be provided.
+- The database guards against bad data from any client, independent of JPA.
 
-**@Column(nullable=false)** là metadata mapping, có thể được provider dùng khi tạo DDL, nhưng **không tự sửa bảng đang tồn tại**. Trong dự án thật phải tạo và cập nhật schema bằng migration; khi sửa số cấp nhúng hoặc tên cột cần đổi migration cùng lúc.
+**@Column(nullable=false)** is mapping metadata that providers may use during DDL generation, yet it **does not automatically alter existing tables**. In real projects, create and update schemas via migrations; when changing nesting depth or column names, update migrations at the same time.
 
-### 5.1. SQL INSERT khi lưu object graph
+### 5.1. SQL INSERT When Persisting the Object Graph
 
 ~~~java
 Address shipping = new Address(
@@ -522,7 +522,7 @@ PurchaseOrder order = new PurchaseOrder("ORD-001", shipping, null);
 em.persist(order);
 ~~~
 
-Giả sử EntityManager đang tham gia transaction hợp lệ, một câu INSERT có thể tương đương:
+Assuming `EntityManager` participates in a valid transaction, an INSERT statement may look like:
 
 ~~~sql
 INSERT INTO purchase_orders (
@@ -542,9 +542,9 @@ INSERT INTO purchase_orders (
 );
 ~~~
 
-Trong SQL do provider phát ra, các cột billing có thể được gửi với **NULL** hoặc bị bỏ khỏi statement theo chiến lược sinh INSERT; dữ liệu cuối cùng phải hợp lệ theo schema. Cột ID do database cấp trong ví dụ dùng **IDENTITY**. Quan trọng: **không có thêm INSERT vào bảng Address hoặc GeoPoint**, vì hai class đó là embeddable chứ không phải entity độc lập.
+In SQL emitted by the provider, billing columns may be sent as **NULL** or omitted from the statement depending on the INSERT generation strategy; final data must satisfy the schema. The ID column is database-assigned via **IDENTITY** in this example. Crucially: **no additional INSERTs occur into an `Address` or `GeoPoint` table**, because those two classes are embeddables rather than independent entities.
 
-### 5.2. SQL UPDATE khi thay một nhánh nhúng
+### 5.2. SQL UPDATE When Replacing an Embedded Branch
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -557,10 +557,10 @@ order.changeShippingAddress(new Address(
         new BigDecimal("106.7021000")
     )
 ));
-// Khi transaction flush, các cột tương ứng của purchase_orders được cập nhật.
+// When the transaction flushes, the corresponding columns of purchase_orders are updated.
 ~~~
 
-Một dạng SQL minh họa:
+Illustrative SQL form:
 
 ~~~sql
 UPDATE purchase_orders
@@ -572,13 +572,13 @@ SET shipping_street = ?,
 WHERE id = ?;
 ~~~
 
-Provider có thể cập nhật thêm cột khác của entity (tùy chiến lược dynamic update, version và mapping). Điểm cốt lõi là dữ liệu embeddable được lưu **trên hàng của owner**, không được quản lý bằng một transaction hay bảng riêng.
+The provider may update additional columns of the entity (depending on dynamic-update strategy, version, and mapping). The core point is that embeddable data lives **on the owner's row**, rather than being managed in a separate transaction or table.
 
-## 6. Vòng đời, dirty checking và giá trị lồng nhau
+## 6. Lifecycle, Dirty Checking, and Nested Values
 
-### 6.1. Embeddable không có EntityManager riêng
+### 6.1. Embeddables Have No Separate EntityManager Operations
 
-Các thao tác:
+Operations:
 
 ~~~java
 em.persist(order);
@@ -586,34 +586,34 @@ em.remove(order);
 em.find(PurchaseOrder.class, id);
 ~~~
 
-áp dụng cho **PurchaseOrder** là entity. Không gọi:
+apply to **PurchaseOrder**, which is an entity. Do not call:
 
 ~~~java
-em.persist(new GeoPoint(...));           // Sai: GeoPoint không phải entity.
-em.find(Address.class, addressId);      // Sai: Address không có @Id độc lập.
+em.persist(new GeoPoint(...));           // Wrong: GeoPoint is not an entity.
+em.find(Address.class, addressId);      // Wrong: Address has no independent @Id.
 ~~~
 
-Embeddable được xử lý thông qua entity chứa nó. JPA không cần **CascadeType.PERSIST** chỉ để lưu phần dữ liệu basic nằm bên trong một Address nhúng. Nếu một embeddable có **association tới entity khác**, cascade của association đó là câu chuyện riêng.
+Embeddables are processed through their containing entity. JPA does not need **CascadeType.PERSIST** just to save basic data inside an embedded `Address`. If an embeddable holds an **association to another entity**, cascading for that association is a separate matter.
 
-### 6.2. Dirty checking có thể quan sát thay đổi sâu
+### 6.2. Dirty Checking Can Observe Deep Changes
 
-Trong một persistence context:
+Inside a persistence context:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
 Address address = order.getShippingAddress();
-// Nếu Address cho phép sửa:
+// If Address allowed mutation:
 address.changeCity("Đà Nẵng");
-// Provider có thể phát UPDATE cho purchase_orders khi flush.
+// The provider could emit UPDATE for purchase_orders on flush.
 ~~~
 
-Đoạn minh họa giả định Address có method **changeCity**; class Address trong ví dụ chính ở trên chưa định nghĩa method này. Với value object thiết kế bất biến về mặt nghiệp vụ, thay cả Address qua **order.changeShippingAddress(newAddress)** thường giúp kiểm soát trạng thái và validation dễ hơn.
+This snippet assumes `Address` had a **changeCity** method; the `Address` class in the main example above does not define one. With value objects designed to be domain-immutable, replacing the entire `Address` via **order.changeShippingAddress(newAddress)** usually makes state control and validation easier.
 
-Provider JPA phát hiện sự thay đổi của trạng thái được mapping bên trong embeddable khi entity owner đang managed. Không nên dựa vào các thao tác trên entity **detached** để tự ghi dữ liệu: sau khi persistence context đóng, thay đổi object graph sẽ không tự tạo SQL trong transaction cũ.
+The JPA provider detects changes to mapped state inside embeddables while the owning entity is managed. Do not rely on operations against a **detached** entity to auto-persist data: once the persistence context closes, object graph mutations will not emit SQL in the old transaction.
 
-### 6.3. Không đồng nhất identity của value object với identity của entity
+### 6.3. Do Not Equate Value Object Identity with Entity Identity
 
-Giả sử hai đơn hàng cùng có địa chỉ:
+Suppose two orders have the same address:
 
 ~~~java
 Address address = new Address(...);
@@ -622,54 +622,54 @@ PurchaseOrder first = new PurchaseOrder("ORD-A", address, null);
 PurchaseOrder second = new PurchaseOrder("ORD-B", address, null);
 ~~~
 
-Hai entity có thể chia sẻ **cùng tham chiếu Java** tới Address ở thời điểm khởi tạo, nhưng database lưu **hai bộ cột riêng trong hai hàng**. Không có FK để ràng buộc chúng tới một bản ghi Address duy nhất. Nếu Address mutable, sửa qua một reference có thể làm cả hai object graph thay đổi và dẫn tới hành vi khó dự đoán.
+Both entities can share **the same Java reference** to `Address` at construction time, yet the database stores **two separate column sets in two rows**. No FK ties them to a single `Address` record. If `Address` is mutable, mutating via one reference can change both object graphs and cause unpredictable behavior.
 
-Với value object, khuyến khích cách sử dụng **không chia sẻ trạng thái có thể sửa**: xây dựng object từ giá trị đã kiểm tra, cung cấp getter, thay cả object khi cần, hoặc sao chép khi đưa giá trị mutable vào object. Không mặc định Hibernate/JPA xem một embeddable Java mutable là immutable trong bộ nhớ.
+For value objects, **do not share mutable state**: construct objects from validated values, expose getters, replace the whole object when needed, or copy mutable values upon insertion. Do not assume Hibernate/JPA treats a mutable Java embeddable as immutable in memory.
 
-### 6.4. equals(), hashCode() và ngữ nghĩa giá trị
+### 6.4. equals(), hashCode(), and Value Semantics
 
-Kiểu giá trị thường được so sánh theo nội dung:
+Value types are usually compared by content:
 
 ~~~java
 GeoPoint p1 = new GeoPoint(
     new BigDecimal("10.0000000"), new BigDecimal("106.0000000"));
 GeoPoint p2 = new GeoPoint(
     new BigDecimal("10.0000000"), new BigDecimal("106.0000000"));
-// Theo ngữ nghĩa value object, mong muốn p1 tương đương p2.
+// By value object semantics, we expect p1 to be equivalent to p2.
 ~~~
 
-Nếu domain cần so sánh value object, có thể triển khai **equals/hashCode** nhất quán theo các thuộc tính. Với **BigDecimal**, **equals** còn xét scale, trong khi **compareTo** so sánh giá trị số; phải quyết định chuẩn hóa scale hoặc định nghĩa equality phù hợp. Tránh để value object mutable thay đổi hashCode sau khi đã được dùng làm phần tử HashSet hoặc key trong HashMap.
+If the domain needs to compare value objects, implement **equals/hashCode** consistently across their attributes. With **BigDecimal**, **equals** considers scale, while **compareTo** compares numeric values; decide on normalizing scale or defining equality appropriately. Avoid letting a mutable value object change its `hashCode` after being placed in a `HashSet` or used as a `HashMap` key.
 
-JPA không yêu cầu mọi embeddable có equals/hashCode giống nhau cho mọi trường hợp, nhưng việc định nghĩa equality rõ ràng giúp nghiệp vụ và test dễ hiểu. Với **@EmbeddedId**, equals/hashCode lại đặc biệt quan trọng vì embeddable là định danh tổng hợp.
+JPA does not mandate identical `equals/hashCode` on every embeddable for all cases, yet clear equality semantics make domain logic and tests much easier to reason about. With **@EmbeddedId**, `equals/hashCode` is especially critical because the embeddable serves as the composite identifier.
 
-## 7. Vấn đề NULL ở các cấp lồng nhau
+## 7. NULL Handling Across Nested Levels
 
-Nested embeddable là một cây object Java, nhưng database thường có các cột riêng rẽ. Đây là nguồn của nhiều trường hợp cần xử lý cẩn thận.
+A nested embeddable is a Java object tree, whereas the database typically has flat individual columns. This is a source of several cases needing careful handling.
 
-### 7.1. Cả một nhánh bằng null
+### 7.1. An Entire Branch Is Null
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder(
     "ORD-002", shippingAddress, null /* billingAddress */);
 ~~~
 
-Ở Java, **billingAddress = null**. Trong database, các cột **billing_street**, **billing_city**, **billing_postal_code**, **billing_latitude**, **billing_longitude** đều có thể được lưu **NULL**.
+In Java, **billingAddress = null**. In the database, **billing_street**, **billing_city**, **billing_postal_code**, **billing_latitude**, and **billing_longitude** may all be stored as **NULL**.
 
-Khi đọc lại, cách provider tái tạo một embeddable có tất cả các cột NULL có thể khác theo provider và cấu hình: có nơi trả về **null**, có nơi có thể khởi tạo object embeddable chứa các field null. Vì vậy ứng dụng không nên dựa vào một hành vi không được kiểm chứng khi logic nghiệp vụ phụ thuộc vào “không có địa chỉ billing”.
+When reading back, how a provider reconstructs an embeddable whose columns are all NULL can vary by provider and configuration: some return **null**, while others may instantiate an embeddable object containing null fields. Therefore, applications should not rely on unverified behavior when domain logic depends on "no billing address."
 
-Nếu cần phân biệt **không khai báo địa chỉ** và **địa chỉ có field trống**, phải thiết kế quy tắc rõ, đồng bộ Java và schema, và thử nghiệm hành vi của provider đang dùng.
+If you must distinguish **address not provided** from **address with empty fields**, design explicit rules, synchronize Java and schema, and test the behavior of your specific provider.
 
-### 7.2. Null ở giữa cây object
+### 7.2. Null in the Middle of the Object Tree
 
-Ví dụ:
+For example:
 
 ~~~java
 Address address = new Address("12 A", "Hà Nội", "100000", null);
 ~~~
 
-Nếu constructor cho phép **coordinates=null**, các cột tọa độ có thể được ghi null. Nhưng với schema shipping ở phần 5, điều đó vi phạm NOT NULL. Constructor Address mẫu đang dùng **Objects.requireNonNull(coordinates)** để chặn từ ứng dụng; database vẫn có **NOT NULL** để bảo vệ các nguồn ghi ngoài JPA.
+If the constructor permits **coordinates=null**, the coordinate columns can be written as null. Under the shipping schema in section 5, however, that violates `NOT NULL`. The sample `Address` constructor uses **Objects.requireNonNull(coordinates)** to reject this at the application layer; the database still enforces **NOT NULL** to guard non-JPA write paths.
 
-Một validation có chủ đích:
+Intentional validation:
 
 ~~~java
 @Embeddable
@@ -690,7 +690,7 @@ public class Address {
 }
 ~~~
 
-Trong entity:
+In the entity:
 
 ~~~java
 @NotNull
@@ -700,14 +700,14 @@ private Address shippingAddress;
 
 @Valid
 @Embedded
-private Address billingAddress; // Có thể null; nếu khác null, validate bên trong.
+private Address billingAddress; // May be null; if non-null, validate inside.
 ~~~
 
-**@NotBlank** và **@NotNull** thuộc **jakarta.validation.constraints**, **@Valid** thuộc **jakarta.validation**. Chúng hỗ trợ Bean Validation khi validation được kích hoạt và tích hợp vào lifecycle; chúng không tự tạo đầy đủ CHECK/NOT NULL/logic toàn nhánh tại DB. Ví dụ này minh họa validation, không phải yêu cầu thêm một class Address trùng tên vào cùng source file.
+**@NotBlank** and **@NotNull** belong to **jakarta.validation.constraints**, and **@Valid** belongs to **jakarta.validation**. They enable Bean Validation when validation is active and integrated into the lifecycle; they do not automatically generate full `CHECK`/`NOT NULL`/whole-branch logic in the DB. This snippet illustrates validation, not a requirement to add a duplicate `Address` class in the same source file.
 
-### 7.3. Partial NULL và tính toàn vẹn dữ liệu
+### 7.3. Partial NULL and Data Integrity
 
-Một dòng trong database có thể ở trạng thái:
+A database row could end up in the state:
 
 ~~~text
 billing_street = "25 Lê Lợi"
@@ -717,13 +717,13 @@ billing_latitude = NULL
 billing_longitude = NULL
 ~~~
 
-Nếu schema chỉ cho phép mọi cột billing nullable mà không có CHECK, dòng này có thể hợp lệ ở mức DB nhưng không tạo thành Address hợp lệ theo business rule. Một ràng buộc **all-or-none** như phần 5 giúp bảo vệ cấu trúc như một khối.
+If the schema simply makes every billing column nullable without a `CHECK`, this row is valid at the DB level yet fails to form a valid `Address` by business rules. An **all-or-none** constraint like in section 5 protects the structure as a unit.
 
-Điểm tinh tế: **@Embedded** tự nó không tạo ra một constraint “toàn bộ nhánh phải có hoặc không có”. Đây là yêu cầu bổ sung ở Java validation/DB schema. Khi thông tin địa chỉ có rất nhiều trường optional, cần điều chỉnh quy tắc all-or-none cho phù hợp thực tế.
+Subtlety: **@Embedded** alone does not create an "entire branch must be present or absent" constraint. This is an additional requirement in Java validation/DB schema. When an address naturally has many optional fields, adjust the all-or-none rule to match reality.
 
-## 8. @AttributeOverride với cấu trúc nhúng sâu hơn ba cấp
+## 8. @AttributeOverride with Structures Nested Deeper Than Three Levels
 
-Giả sử có mô hình:
+Suppose we have the model:
 
 ~~~text
 Account
@@ -734,7 +734,7 @@ Account
                 └── localNumber
 ~~~
 
-Khai báo class có thể là:
+Class declarations could be:
 
 ~~~java
 @Embeddable
@@ -756,7 +756,7 @@ public class Profile {
 }
 ~~~
 
-Ở entity **Account**:
+On the **Account** entity:
 
 ~~~java
 @Embedded
@@ -773,11 +773,11 @@ public class Profile {
 private Profile profile;
 ~~~
 
-Quy tắc không đổi: dùng **đường dẫn thuộc tính Java nối bằng dấu chấm**, tương đối từ object được nhúng tại vị trí annotation. Chiều sâu của cấu trúc không yêu cầu tạo thêm bảng. Tuy nhiên, nếu mô hình lồng quá sâu đến mức migration, query và validation khó hiểu, có thể đã đến lúc xem lại ranh giới value object hoặc thiết kế aggregate.
+The rule remains unchanged: use **dot-joined Java attribute paths**, relative to the object embedded at the annotation site. Nesting depth does not require creating extra tables. However, if nesting gets so deep that migrations, queries, and validation become hard to follow, it may be time to revisit value object boundaries or aggregate design.
 
-## 9. Kết hợp @AssociationOverride khi embeddable chứa quan hệ
+## 9. Combining @AssociationOverride When an Embeddable Contains an Association
 
-Một embeddable không nhất thiết chỉ chứa String hoặc BigDecimal. Trong những trường hợp được mapping thích hợp, nó có thể có association tới entity, chẳng hạn người phụ trách hoặc phòng ban của một hành động.
+An embeddable does not have to hold only `String` or `BigDecimal`. Where appropriately mapped, it can hold an association to an entity, such as the actor or department for an action.
 
 ~~~java
 @Entity
@@ -801,7 +801,7 @@ public class AuditDetails {
 }
 ~~~
 
-Khi một entity chứa nhiều AuditDetails, cần định nghĩa cột FK khác nhau:
+When an entity holds multiple `AuditDetails`, distinct FK columns must be defined:
 
 ~~~java
 @Entity
@@ -833,20 +833,20 @@ public class ApprovalRequest {
 }
 ~~~
 
-Hai nhóm annotation có vai trò khác nhau:
+Both annotation groups serve distinct roles:
 
-| Loại thuộc tính trong embeddable | Annotation override | Ánh xạ đến |
+| Attribute Type in Embeddable | Override Annotation | Maps To |
 |---|---|---|
-| Basic attribute như **displayName** | **@AttributeOverride** | **@Column** |
-| Entity association như **department** | **@AssociationOverride** | **@JoinColumn** hoặc join table phù hợp |
+| Basic attribute like **displayName** | **@AttributeOverride** | **@Column** |
+| Entity association like **department** | **@AssociationOverride** | **@JoinColumn** or appropriate join table |
 
-Trong ví dụ, **ApprovalRequest** lưu các cột **created_department_id**, **approved_department_id** là FK tới **Department**. Nếu một embeddable chứa association thì SQL có thể cần JOIN khi tải entity liên quan; việc “flatten” chỉ áp dụng cho các thuộc tính giá trị, không biến entity được tham chiếu thành những cột đầy đủ của owner.
+In this example, **ApprovalRequest** stores **created_department_id** and **approved_department_id** as FKs to **Department**. If an embeddable holds an association, SQL may need a JOIN when loading the related entity; "flattening" applies only to value attributes, not turning the referenced entity into full columns of the owner.
 
-Không dùng association trực tiếp tới entity thuộc persistence unit hoặc database độc lập với owner mà mặc định JPA sẽ tự giải quyết quan hệ xuyên nguồn. Hãy xác định ranh giới persistence và transaction khi thiết kế.
+Do not declare direct associations to entities residing in a separate persistence unit or database from the owner assuming JPA will automatically resolve cross-source relationships. Define persistence and transaction boundaries explicitly during design.
 
-## 10. Nested embeddable trong @ElementCollection
+## 10. Nested Embeddables Inside @ElementCollection
 
-Đôi khi một entity sở hữu **nhiều value object**, thay vì một nhánh cố định. Ví dụ khách hàng có danh sách điểm nhận hàng, mỗi điểm nhận là một value object chứa tọa độ.
+Sometimes an entity owns **multiple value objects**, rather than a single fixed branch. For example, a customer has a list of pickup points, each a value object containing coordinates.
 
 ~~~java
 @Embeddable
@@ -858,7 +858,7 @@ public class PickupPoint {
 }
 ~~~
 
-Trong Customer:
+In `Customer`:
 
 ~~~java
 @Entity
@@ -890,30 +890,30 @@ public class Customer {
 }
 ~~~
 
-Đây là sự khác biệt so với **một @Embedded Address**:
+Here is how it differs from **a single `@Embedded Address`**:
 
 ~~~text
 Customer (@Entity)
   ├── @Embedded Address
-  │     └── các cột nằm trên hàng customers
+  │     └── columns reside on the customers row
   │
   └── @ElementCollection List<PickupPoint>
-        └── nhiều hàng trong customer_pickup_points
+        └── multiple rows in customer_pickup_points
              ├── customer_id (FK)
              ├── point_label
              ├── point_latitude
              └── point_longitude
 ~~~
 
-Các phần tử PickupPoint vẫn là value object không có entity identity riêng. Collection table là để lưu nhiều giá trị. Nếu phần tử có lifecycle, identity hoặc quan hệ nghiệp vụ độc lập, cân nhắc **@OneToMany** với một entity có khóa chính.
+`PickupPoint` elements remain value objects with no independent entity identity. The collection table stores multiple values. If elements have an independent lifecycle, identity, or domain relationships, consider **@OneToMany** with an entity having a primary key.
 
-Khi dùng List trong element collection, thứ tự truy xuất chỉ được đảm bảo nếu mapping lưu thứ tự thích hợp, ví dụ **@OrderColumn**, hoặc query có quy tắc thứ tự. Các thao tác trên collection có thể dẫn đến SQL DELETE/INSERT nhiều hàng tùy provider và mapping; cần quan sát khi collection lớn.
+When using `List` in an element collection, retrieval order is only guaranteed if the mapping persists order appropriately, such as via **@OrderColumn**, or if queries apply ordering rules. Collection operations can produce multi-row SQL DELETE/INSERT statements depending on provider and mapping; monitor this when collections grow large.
 
-## 11. Nested embeddable và định danh tổng hợp @EmbeddedId
+## 11. Nested Embeddables and Composite Identifiers @EmbeddedId
 
-**@Embedded** mô tả một giá trị nằm trong entity. **@EmbeddedId** cũng sử dụng embeddable nhưng có chức năng khác: **toàn bộ value object biểu diễn khóa chính tổng hợp của entity**.
+**@Embedded** describes a value inside an entity. **@EmbeddedId** also uses an embeddable, yet serves a different role: **the entire value object represents the entity's composite primary key**.
 
-Ví dụ bảng **inventory_balance** có khóa gồm mã kho và mã SKU:
+For example, an **inventory_balance** table with a key of warehouse code and SKU:
 
 ~~~java
 @Embeddable
@@ -925,7 +925,7 @@ public class InventoryKey implements java.io.Serializable {
     private String sku;
 
     protected InventoryKey() {}
-    // Constructor, getter, equals và hashCode.
+    // Constructor, getters, equals, and hashCode.
 }
 
 @Entity
@@ -939,15 +939,15 @@ public class InventoryBalance {
 }
 ~~~
 
-Embeddable cho ID cần tuân thủ các quy tắc về khóa chính của JPA, trong đó triển khai **equals/hashCode** phù hợp và tính ổn định của định danh là rất quan trọng. Không coi **@EmbeddedId** như một @Embedded ngẫu nhiên có thể thay cả ID sau khi entity đang persistent.
+An embeddable for an ID must follow JPA primary key rules, where proper **equals/hashCode** implementation and identifier stability are crucial. Do not treat **@EmbeddedId** as a casual `@Embedded` whose ID can be swapped after the entity is persistent.
 
-Với một số mô hình khóa phức tạp, **@MapsId** liên kết association với một phần khóa; nên dùng thiết kế composite key được đặc tả hỗ trợ thay vì cố sửa trùng tên cột bằng hàng loạt **insertable=false, updatable=false** không có cơ sở.
+For complex key models, **@MapsId** links an association to part of a key; prefer specification-supported composite key designs instead of patching duplicate column names with unfounded `insertable=false, updatable=false` flags.
 
-## 12. Fetch, query và hiệu năng
+## 12. Fetch, Query, and Performance
 
-### 12.1. Không có JOIN chỉ vì nhiều lớp nhúng
+### 12.1. No JOIN Solely Because of Multiple Embedded Layers
 
-Với mô hình **PurchaseOrder → Address → GeoPoint** lưu cùng bảng, JPA có thể đọc các cột giá trị qua SELECT trên **purchase_orders**:
+With **PurchaseOrder → Address → GeoPoint** stored in the same table, JPA can read the value columns via a SELECT on **purchase_orders**:
 
 ~~~sql
 SELECT
@@ -962,11 +962,11 @@ FROM purchase_orders
 WHERE id = ?;
 ~~~
 
-Không có JOIN tới **addresses** hay **geo_points** vì hai bảng đó không tồn tại trong mapping đang xét. Ngược lại, một association **@ManyToOne Department** bên trong embeddable có thể dẫn đến SQL bổ sung khi truy cập theo fetch strategy.
+There is no JOIN to **addresses** or **geo_points** because those two tables do not exist in this mapping. Conversely, a **@ManyToOne Department** association inside an embeddable can trigger additional SQL when accessed according to its fetch strategy.
 
-### 12.2. Dùng đường dẫn thuộc tính trong JPQL
+### 12.2. Using Attribute Paths in JPQL
 
-JPQL dùng tên **thuộc tính Java**, không dùng tên cột SQL.
+JPQL uses **Java attribute names**, not SQL column names.
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -984,9 +984,9 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ~~~
 
-SQL tương ứng thường lọc theo **shipping_city** và **shipping_latitude** trong **purchase_orders**. Không viết JPQL kiểu **o.shipping_city**, vì đó là tên cột vật lý do **@AttributeOverride** tạo ra.
+The corresponding SQL normally filters by **shipping_city** and **shipping_latitude** in **purchase_orders**. Do not write JPQL like **o.shipping_city**, as that is a physical column name created by **@AttributeOverride**.
 
-### 12.3. Criteria API cũng đi qua từng cấp
+### 12.3. Criteria API Also Traverses Level by Level
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -999,35 +999,35 @@ query.select(root).where(cb.equal(city, "Đà Nẵng"));
 List<PurchaseOrder> result = em.createQuery(query).getResultList();
 ~~~
 
-Các import thuộc **jakarta.persistence.criteria** và các class Java/JPA tương ứng. Với static metamodel, một số đường dẫn có thể được kiểm tra kiểu tốt hơn; ví dụ dùng chuỗi đơn giản để thể hiện cây property.
+Imports belong to **jakarta.persistence.criteria** and the corresponding Java/JPA classes. With the static metamodel, paths can be better type-checked; the example uses simple strings to illustrate the property tree.
 
-### 12.4. Index phải dựa trên cột thực tế
+### 12.4. Indexes Must Target Actual Columns
 
-Nếu ứng dụng thường tìm đơn theo thành phố giao hàng:
+If the application frequently looks up orders by shipping city:
 
 ~~~sql
 CREATE INDEX idx_orders_shipping_city
     ON purchase_orders(shipping_city);
 ~~~
 
-Không tạo index cho **Address** hay **GeoPoint** như thể chúng là các bảng. Chọn index theo truy vấn SQL thực tế, phân bố dữ liệu và kế hoạch thực thi. Với tọa độ địa lý và truy vấn bán kính/phạm vi phức tạp, chỉ hai cột NUMERIC thông thường có thể không tối ưu; có thể cần kiểu không gian/index của database như PostGIS tùy yêu cầu. Điều đó là một quyết định về lưu trữ và truy vấn, độc lập với việc Java tổ chức GeoPoint thành embeddable.
+Do not try to index **Address** or **GeoPoint** as if they were tables. Choose indexes based on actual SQL queries, data distribution, and execution plans. For geographic coordinates and complex radius/range queries, two plain `NUMERIC` columns may not be optimal; database spatial types/indexes like PostGIS may be needed depending on requirements. That is a storage and querying decision independent of organizing `GeoPoint` as an embeddable in Java.
 
-## 13. Quy tắc access type, constructor và tính bất biến
+## 13. Access Type, Constructor, and Immutability Rules
 
-### 13.1. Field access so với property access
+### 13.1. Field Access vs. Property Access
 
-Trong ví dụ:
+In the example:
 
 ~~~java
 @Id
 private Long id;
 ~~~
 
-JPA thường dùng **field access** cho entity. Các annotation mapping của embeddable được đặt trên field, cùng phong cách với owner. Nếu dự án dùng property access, annotation đặt trên getter và cần getter/setter phù hợp.
+JPA normally uses **field access** for the entity. Mapping annotations on embeddables are placed on fields, matching the owner's style. If a project uses property access, annotations go on getters and appropriate getters/setters are needed.
 
-Không trộn vị trí annotation một cách tùy tiện giữa class cha và class nhúng. Nếu cần chuyển loại access, dùng **@Access(AccessType.FIELD)** hoặc **@Access(AccessType.PROPERTY)** ở nơi phù hợp, rồi xác định lại property name dùng trong **@AttributeOverride**.
+Do not arbitrarily mix annotation placement between parent and embedded classes. If you need to switch access type, use **@Access(AccessType.FIELD)** or **@Access(AccessType.PROPERTY)** in the appropriate place, and verify the resulting property names used in **@AttributeOverride**.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Embeddable
@@ -1039,34 +1039,34 @@ public class GeoPoint {
 }
 ~~~
 
-Tên đường dẫn override phải khớp tên thuộc tính JPA đã xác định. Không dựa vào tên field không được mapping nếu class dùng property access và getter có tên logic khác.
+Override path names must match the resolved JPA attribute names. Do not rely on unmapped field names if the class uses property access and the getter has a different logical property name.
 
-### 13.2. Value object nên dễ sử dụng như giá trị
+### 13.2. Value Objects Should Be Easy to Use as Values
 
-Trong thiết kế miền dữ liệu, value object thường được mong đợi:
+In domain data design, value objects are typically expected to:
 
-- Không có định danh riêng ngoài các thành phần giá trị.
-- Có quy tắc hợp lệ rõ trong constructor hoặc factory.
-- So sánh theo giá trị khi nghiệp vụ cần.
-- Hạn chế thay đổi tại chỗ; khi thay đổi, tạo một giá trị mới và gán cho owner.
+- Have no separate identity beyond their value components.
+- Enforce clear validation rules in constructors or factories.
+- Support value comparison when required by the domain.
+- Limit in-place mutation; when changing, construct a new value and assign it to the owner.
 
-JPA truyền thống yêu cầu khả năng khởi tạo và truy cập trạng thái theo quy tắc của provider. Nếu muốn dùng **Java record** làm embeddable hoặc field final hoàn toàn bất biến, cần xem khả năng hỗ trợ của **phiên bản Jakarta Persistence và provider** cụ thể; không giả định mọi Hibernate/JPA version hỗ trợ records giống nhau. Dùng class thông thường với constructor không tham số và public API hạn chế sửa là cách tương thích rộng hơn.
+Traditional JPA requires instantiating and accessing state per provider rules. If you want to use a **Java record** as an embeddable or strictly immutable final fields, verify support in your specific **Jakarta Persistence version and provider**; do not assume every Hibernate/JPA version supports records identically. Using a normal class with a no-arg constructor and a mutation-restricted public API is more broadly compatible.
 
-Không nhầm **value object không có setter public** với **bảo đảm database bất biến**: SQL ngoài ứng dụng vẫn có thể cập nhật các cột của entity nếu có quyền, trừ khi DB áp dụng chính sách tương ứng.
+Do not confuse **a value object without public setters** with **an immutable database guarantee**: SQL outside the application can still update entity columns if granted permission, unless the DB enforces corresponding policies.
 
-### 13.3. Đừng tạo chu trình nhúng vô hạn
+### 13.3. Do Not Create Infinite Embedding Cycles
 
-Mô hình như:
+Models such as:
 
 ~~~text
 @Embeddable A -> @Embedded B -> @Embedded A -> ...
 ~~~
 
-không thể flatten thành số cột hữu hạn theo cách thông thường. Nếu một cấu trúc thực sự đệ quy (cây danh mục, node cha-con), cần mô hình entity relationship hoặc cách lưu dữ liệu chuyên biệt, không biểu diễn bằng vòng lặp các **@Embedded**.
+cannot be flattened into a finite number of columns in the standard way. If a structure is truly recursive (category trees, parent-child nodes), model it with entity relationships or specialized data storage, rather than cyclic **@Embedded** chains.
 
-## 14. @Convert và kiểu dữ liệu trong cấu trúc nhúng
+## 14. @Convert and Data Types Inside Nested Structures
 
-Một embeddable có thể chứa kiểu Java cần chuyển đổi trước khi lưu, chẳng hạn code vùng theo một value object riêng.
+An embeddable can contain a Java type that requires conversion before storage, such as a region code modeled as its own value object.
 
 ~~~java
 public record CountryCode(String value) { }
@@ -1086,7 +1086,7 @@ public class CountryCodeConverter
 }
 ~~~
 
-Trong Address:
+In `Address`:
 
 ~~~java
 @Convert(converter = CountryCodeConverter.class)
@@ -1094,39 +1094,39 @@ Trong Address:
 private CountryCode countryCode;
 ~~~
 
-**AttributeConverter** biến **một basic attribute** thành một giá trị cột, khác với **@Embeddable**, nơi một object có thể được trải thành nhiều cột. Hai cơ chế có thể kết hợp: Address vẫn là embeddable, còn **countryCode** dùng converter để lưu vào VARCHAR. Class CountryCode dùng record chỉ như một **kiểu thuộc tính được converter xử lý**, không phải một embeddable JPA.
+**AttributeConverter** transforms **one basic attribute** into one column value, unlike **@Embeddable**, where an object can be flattened across multiple columns. Both mechanisms combine cleanly: `Address` stays an embeddable, while **countryCode** uses a converter to persist into a `VARCHAR`. The `CountryCode` class uses a record merely as a **converter-handled attribute type**, not as a JPA embeddable.
 
-Nếu Address được nhúng hai lần, cần override tên cột **countryCode** ở từng nơi dùng Address giống những field khác. Converter vẫn được áp dụng theo mapping attribute, với những giới hạn của JPA dành cho AttributeConverter và kiểu đặc biệt.
+If `Address` is embedded twice, the column name of **countryCode** must be overridden at each usage site of `Address` just like other fields. The converter still applies per attribute mapping, subject to JPA's rules for `AttributeConverter` and special types.
 
-### 14.1. Nested embeddable khác với lưu JSON
+### 14.1. Nested Embeddables vs. JSON Storage
 
-Các hệ quản trị hiện đại có thể lưu JSON trong một cột. Khi đó Java có thể biểu diễn Address bằng object lồng nhau, nhưng mapping và query hoàn toàn khác:
+Modern databases can store JSON in a single column. Java can still represent `Address` using nested objects, yet mapping and querying differ completely:
 
-| Cách lưu | Ví dụ vật lý | Ưu điểm | Giới hạn |
+| Storage Approach | Physical Example | Advantages | Limitations |
 |---|---|---|---|
-| **Nested @Embedded** | Nhiều cột shipping_street, shipping_city, shipping_latitude | Constraint, index và SQL trên từng cột rõ ràng | Schema thay đổi khi thêm/bỏ field |
-| **JSON column** | Một cột shipping_address JSON/JSONB | Cấu trúc linh hoạt theo payload | Query/index/constraint phụ thuộc DB và provider; không dùng cùng semantics @AttributeOverride |
-| **Entity relationship** | FK shipping_address_id tới bảng addresses | Chia sẻ address entity, identity/vòng đời riêng | JOIN, cascade, transaction và ownership phức tạp hơn |
+| **Nested @Embedded** | Multiple columns `shipping_street`, `shipping_city`, `shipping_latitude` | Clear per-column constraints, indexes, and SQL | Schema changes when fields are added/removed |
+| **JSON column** | One `shipping_address` JSON/JSONB column | Flexible structure per payload | Querying/indexing/constraints depend on DB and provider; does not share `@AttributeOverride` semantics |
+| **Entity relationship** | FK `shipping_address_id` to `addresses` table | Shared address entity, separate identity/lifecycle | More complex JOINs, cascades, transactions, and ownership |
 
-Không tự động thay **@Embedded** bằng JSON vì Java object có cấu trúc lồng nhau. Chọn cách lưu theo query, constraints, độ ổn định schema, khả năng chia sẻ và vòng đời dữ liệu.
+Do not automatically replace **@Embedded** with JSON merely because Java objects are nested. Choose storage based on query patterns, constraints, schema stability, sharing needs, and data lifecycle.
 
-## 15. Thay đổi schema khi cấu trúc nhúng tiến hóa
+## 15. Schema Evolution When Embedded Structures Evolve
 
-Giả sử phiên bản đầu lưu:
+Suppose the initial version stores:
 
 ~~~java
 @Embedded
 private Address shippingAddress;
 ~~~
 
-và Address chỉ có **street, city, postalCode**. Sau đó, ứng dụng bổ sung:
+and `Address` has only **street, city, postalCode**. Later, the application adds:
 
 ~~~java
 @Embedded
 private GeoPoint coordinates;
 ~~~
 
-Trong mapping flatten, schema của **purchase_orders** cần thêm cột tọa độ:
+In the flattened mapping, the schema of **purchase_orders** must add coordinate columns:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -1134,26 +1134,26 @@ ALTER TABLE purchase_orders
     ADD COLUMN shipping_longitude NUMERIC(10, 7);
 ~~~
 
-Nếu dữ liệu cũ chưa có tọa độ, thêm **NOT NULL ngay lập tức** có thể thất bại hoặc khiến ứng dụng đọc dữ liệu không phù hợp. Một hướng rollout an toàn:
+If historical rows lack coordinates, adding **NOT NULL immediately** may fail or prevent the application from reading existing rows cleanly. A safe rollout path:
 
-1. Tạo cột mới nullable với migration.
-2. Triển khai mã có khả năng đọc những hàng chưa có tọa độ.
-3. Backfill giá trị hợp lệ nếu nghiệp vụ có đủ thông tin.
-4. Xác nhận tất cả đường ghi mới tạo tọa độ và dữ liệu cũ đã được xử lý.
-5. Chỉ sau đó cân nhắc thêm NOT NULL/CHECK hoặc cắt bỏ đường tương thích cũ.
+1. Add the new columns as nullable via migration.
+2. Deploy code capable of reading rows without coordinates.
+3. Backfill valid values if the business has the information.
+4. Confirm all new write paths populate coordinates and historical rows are handled.
+5. Only then consider adding `NOT NULL`/`CHECK` or removing legacy compatibility paths.
 
-**Tên class không phải tên bảng**, nên đổi Address thành DeliveryAddress trong Java không nhất thiết đổi schema nếu column mappings không đổi. Nhưng đổi tên property như **coordinates** thành **geoLocation** làm chuỗi override **"coordinates.latitude"** không còn trỏ tới thuộc tính hợp lệ; phải cập nhật mapping.
+**Class names are not table names**, so renaming `Address` to `DeliveryAddress` in Java does not necessarily change the schema if column mappings stay unchanged. However, renaming a property such as **coordinates** to **geoLocation** breaks the override string **"coordinates.latitude"**; mappings must be updated together.
 
-### 15.1. Di chuyển một embeddable sang entity riêng
+### 15.1. Migrating an Embeddable to a Separate Entity
 
-Nếu về sau Address cần identity và nhiều order cùng tham chiếu, có thể phải chuyển:
+If `Address` later needs identity and multiple orders must reference it, you may need to migrate from:
 
 ~~~java
 @Embedded
 private Address shippingAddress;
 ~~~
 
-thành:
+to:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1161,30 +1161,30 @@ thành:
 private AddressEntity shippingAddress;
 ~~~
 
-Đây **không phải chỉ thay một annotation**. Schema phải thêm bảng/ID/FK, di chuyển dữ liệu từ các cột cũ, quyết định ownership, uniqueness và xử lý quan hệ; update/query cũng có thể đổi thành JOIN. Trước khi thực hiện nên cân nhắc: địa chỉ lịch sử trong đơn hàng thường cần lưu snapshot không thay đổi theo địa chỉ hiện tại của người dùng, vì thế “chia sẻ một AddressEntity mutable” có thể làm sai lịch sử.
+This is **not just swapping one annotation**. The schema must add a table/ID/FK, migrate data from old columns, determine ownership and uniqueness, and handle relationships; updates/queries may also shift to JOINs. Before doing so, consider: historical addresses on orders usually need an immutable snapshot unaffected by a user's current address changes, so "sharing a mutable `AddressEntity`" can corrupt order history.
 
-## 16. Các lỗi thường gặp khi ánh xạ lồng nhau
+## 16. Common Errors in Nested Mapping
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra hoặc xử lý |
+| Symptom | Common Cause | How to Check or Fix |
 |---|---|---|
-| **Repeated column in mapping** | Nhúng Address hai lần nhưng cả hai vẫn dùng cùng các cột mặc định | Thêm **@AttributeOverrides** với tên cột riêng cho từng nhánh |
-| **Unable to locate attribute** khi bootstrap | Đường dẫn override sai, dùng tên cột SQL thay cho property Java, hoặc đổi tên field | Kiểm tra **name="coordinates.latitude"** theo cây thuộc tính |
-| Giá trị longitude xuất hiện ở cột sai | Override nhầm field/cột, naming strategy khác dự kiến | Xem mapping, SQL phát sinh và metadata schema |
-| INSERT lỗi **NOT NULL** | Nhánh nhúng null nhưng cột DB bắt buộc | Đồng bộ quy tắc optional và constraints; validate object trước persist |
-| Giá trị Address sau reload thành null hoặc object rỗng | Tất cả cột của nhánh đều null, provider xử lý khác kỳ vọng | Xác định quy tắc null, test trên đúng provider/version |
-| Sửa nested object nhưng không có UPDATE | Owner detached, không flush/transaction, hoặc property không được mapping | Kiểm tra entity state, transaction và access type |
-| UPDATE quá nhiều cột | Embeddable nằm trên hàng owner; provider có thể update nhiều cột theo chiến lược SQL | Quan sát SQL, cân nhắc dynamic update/provider và yêu cầu hiệu năng |
-| Query JPQL không nhận ra **shipping_city** | JPQL dùng property path chứ không dùng column name | Dùng **o.shippingAddress.city** |
-| Truy vấn unexpectedly join nhiều bảng | Bên trong embeddable có entity association chứ không chỉ basic value | Xem **@ManyToOne**, fetch type và SQL |
-| Schema ở môi trường chạy thiếu cột nested mới | Có sửa class nhưng thiếu migration tương ứng | Kiểm tra migration, schema thật và deploy order |
-| Ghi đè thông số độ dài/precision | Override **@Column** mới nhưng không khai báo lại metadata cần thiết | Đặt rõ nullable, length, precision, scale trong override |
-| Lỗi validation không nêu field lồng nhau | Chưa cascade Bean Validation bằng **@Valid** hoặc không kích hoạt provider | Kiểm tra annotation và cấu hình validation |
-| Dùng chung Address mutable trên hai order tạo cập nhật bất ngờ | Hai Java object graph chia sẻ cùng tham chiếu value object | Dùng value object bất biến ở API hoặc sao chép |
-| JSON serializer đi sâu vào association trong embeddable | Embeddable có @ManyToOne lazy hoặc cấu trúc vòng | Dùng DTO/projection, kiểm soát serialization và fetch |
+| **Repeated column in mapping** | Embedding `Address` twice while both still use the same default columns | Add **@AttributeOverrides** with distinct column names per branch |
+| **Unable to locate attribute** at bootstrap | Wrong override path, SQL column name used instead of Java property, or renamed field | Check **name="coordinates.latitude"** against the property tree |
+| Longitude value appears in wrong column | Wrong field/column override or unexpected naming strategy | Inspect mappings, generated SQL, and schema metadata |
+| INSERT **NOT NULL** error | Null embedded branch while DB columns are required | Synchronize optionality and constraints; validate objects before persisting |
+| `Address` reloads as null or empty object | All columns of the branch are null and provider behaves differently from expected | Define null rules and test on the exact provider/version |
+| Modified nested object but no UPDATE runs | Owner detached, no flush/transaction, or unmapped property | Check entity state, transaction, and access type |
+| UPDATE touches too many columns | Embeddable lives on the owner's row; provider may update multiple columns per SQL strategy | Inspect SQL, consider dynamic updates/provider behavior and performance needs |
+| JPQL query fails to recognize **shipping_city** | JPQL uses property paths rather than column names | Use **o.shippingAddress.city** |
+| Query unexpectedly joins multiple tables | An entity association lives inside the embeddable rather than only basic values | Check **@ManyToOne**, fetch type, and SQL |
+| Runtime schema lacks newly added nested columns | Class was updated without a matching migration | Verify migrations, actual schema, and deploy order |
+| Overwritten length/precision settings | New override **@Column** omitted required metadata | Explicitly set `nullable`, `length`, `precision`, and `scale` in overrides |
+| Validation error misses nested fields | Missing **@Valid** cascade on Bean Validation or provider not enabled | Check annotations and validation configuration |
+| Sharing a mutable `Address` across two orders causes surprise updates | Two Java object graphs share the same value object reference | Use API-immutable value objects or copy them |
+| JSON serializer recurses into associations inside embeddable | Embeddable has lazy `@ManyToOne` or cyclic structures | Use DTOs/projections; control serialization and fetching |
 
-## 17. Kiểm thử mapping và dữ liệu lồng nhau
+## 17. Testing Nested Mappings and Data
 
-Khi có nhiều cấp nhúng, chỉ kiểm thử constructor là chưa đủ: cần xác nhận đúng mapping từ object graph xuống những cột vật lý mong đợi và ngược lại. Ví dụ tích hợp (trong môi trường có **EntityManager**, schema và transaction):
+With multiple levels of nesting, testing constructors alone is insufficient: verify the actual mapping from the object graph down to expected physical columns and back. Integration example (in an environment with **EntityManager**, schema, and transactions):
 
 ~~~java
 @Test
@@ -1217,28 +1217,28 @@ void persistsNestedAddressFields() {
 }
 ~~~
 
-Ví dụ chỉ minh họa logic JUnit, cần import tương ứng và test transaction/database được cấu hình đúng. **flush + clear** buộc truy vấn lại dữ liệu thay vì chỉ kiểm tra object đang managed trong persistence context, giúp đánh giá phép ánh xạ lưu và đọc.
+This snippet only illustrates JUnit logic and requires appropriate imports and properly configured test transactions/database. **flush + clear** forces re-querying stored data instead of merely inspecting the managed instance in the persistence context, verifying both write and read mappings.
 
-### 17.1. Những tình huống nên kiểm tra
+### 17.1. Scenarios Worth Testing
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Lưu shippingAddress và billingAddress khác nhau | Các cột shipping/billing chứa đúng giá trị, không ghi chồng |
-| Lưu billingAddress=null | Schema cho phép và ứng dụng xử lý trạng thái không có billing đúng cách |
-| Đọc dữ liệu có tọa độ âm hoặc giá trị biên | BigDecimal/precision/scale và quy tắc giới hạn được xử lý đúng |
-| Đổi shippingAddress khi entity managed | Các cột owner được cập nhật sau flush/commit |
-| Dùng property path sâu trong JPQL | Trả đúng đơn theo city/latitude |
-| Một cột bị đổi tên trong migration | Mapping @AttributeOverride phản ánh tên cột mới |
-| Thêm constraint all-or-none | Database từ chối billing address bị điền một phần |
-| Dùng @AssociationOverride trong nested embeddable | FK được ánh xạ đúng cột và entity association đúng đích |
+| Save distinct `shippingAddress` and `billingAddress` | Shipping and billing columns hold their respective values without overwriting |
+| Save `billingAddress=null` | Schema allows it and application handles absent billing correctly |
+| Read negative or boundary coordinates | `BigDecimal`/precision/scale and range rules behave properly |
+| Replace `shippingAddress` while entity is managed | Owner columns update after flush/commit |
+| Use deep property paths in JPQL | Returns exact orders matching city/latitude |
+| Column renamed in migration | `@AttributeOverride` mapping reflects the new column name |
+| Add all-or-none constraint | Database rejects a partially filled billing address |
+| Use `@AssociationOverride` inside nested embeddable | FK maps to the right column and association points to the right entity |
 
-Trong các ca mà null behavior, access type hoặc generated SQL quan trọng, kiểm thử trên **cùng phiên bản JPA provider và database** dự kiến dùng ở production sẽ có giá trị hơn một bài test hoàn toàn dùng mock.
+In cases where null behavior, access type, or generated SQL matters, testing against **the same JPA provider version and database** planned for production provides far more value than purely mocked tests.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1: Xác định vị trí lưu dữ liệu
+### Exercise 1: Identifying Storage Locations
 
-Cho mô hình:
+Given the model:
 
 ~~~java
 @Entity
@@ -1260,15 +1260,15 @@ class ContactInfo {
 }
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Có bao nhiêu entity có identity riêng?
-2. Cần bao nhiêu bảng nếu chỉ có những mapping này, không thêm collection/association?
-3. Để đổi tên cột cho **personalInfo.contact.email** thành **personal_email**, dùng override ở đâu và name là gì?
+1. How many entities have independent identity?
+2. How many tables are needed with only these mappings and no added collections/associations?
+3. To rename the column for **personalInfo.contact.email** to **personal_email**, where do you place the override and what is `name`?
 
-**Gợi ý:** chỉ Employee là entity; basic fields có thể nằm trong cùng bảng employee. Trên **Employee.personalInfo**, dùng **@AttributeOverride(name="contact.email", column=@Column(name="personal_email"))**.
+**Hint:** only `Employee` is an entity; basic fields can all sit in the `employee` table. On **Employee.personalInfo**, use **@AttributeOverride(name="contact.email", column=@Column(name="personal_email"))**.
 
-### Bài 2: Hai nhánh nhúng cùng kiểu
+### Exercise 2: Two Embedded Branches of the Same Type
 
 ~~~java
 @Embeddable
@@ -1285,9 +1285,9 @@ class Subscription {
 }
 ~~~
 
-Hãy viết **@AttributeOverrides** sao cho schema chứa **monthly_amount**, **monthly_currency**, **setup_amount**, **setup_currency**. Giải thích vì sao không thể để cả hai nhánh dùng chung cột **amount** và **currency** nếu chúng đại diện hai giá trị độc lập.
+Write **@AttributeOverrides** so the schema has **monthly_amount**, **monthly_currency**, **setup_amount**, and **setup_currency**. Explain why both branches cannot share **amount** and **currency** columns if they represent two independent values.
 
-Định hướng:
+Guidance:
 
 ~~~java
 @Embedded
@@ -1317,9 +1317,9 @@ private Money monthlyFee;
 private Money setupFee;
 ~~~
 
-### Bài 3: Override ở cấp nào?
+### Exercise 3: Override at Which Level?
 
-Giả sử:
+Suppose:
 
 ~~~text
 Order
@@ -1328,47 +1328,47 @@ Order
              └── latitude
 ~~~
 
-Bạn muốn dùng cột **shipping_lat**. Hãy phân biệt:
+You want to use column **shipping_lat**. Distinguish between:
 
-- Đặt **@AttributeOverride** trên **Order.shippingAddress**: **name="coordinates.latitude"**.
-- Đặt **@AttributeOverride** trên **Address.coordinates**: **name="latitude"**.
+- Placing **@AttributeOverride** on **Order.shippingAddress**: **name="coordinates.latitude"**.
+- Placing **@AttributeOverride** on **Address.coordinates**: **name="latitude"**.
 
-Vì sao hai tên này đều có thể đúng nhưng ở hai vị trí khác nhau? Hãy giải thích phạm vi tương đối của đường dẫn property.
+Why can both names be valid at two different sites? Explain the relative scope of property paths.
 
-### Bài 4: Phân biệt nested embeddable và association
+### Exercise 4: Distinguishing Nested Embeddables and Associations
 
-Mô hình A:
+Model A:
 
 ~~~text
 Order @Embedded Address @Embedded GeoPoint
 ~~~
 
-Mô hình B:
+Model B:
 
 ~~~text
 Order @ManyToOne AddressEntity
 AddressEntity @Embedded GeoPoint
 ~~~
 
-Hãy so sánh số bảng thường cần, sự tồn tại của khóa ngoại, vòng đời Address, khả năng nhiều Order dùng chung Address và nguy cơ thay đổi địa chỉ lịch sử nếu AddressEntity được chia sẻ.
+Compare the number of tables normally needed, existence of foreign keys, `Address` lifecycle, ability for multiple `Order`s to share an `Address`, and risk of historical address changes if `AddressEntity` is shared.
 
-**Gợi ý:** mô hình A lưu snapshot địa chỉ cùng hàng Order; mô hình B trỏ tới một địa chỉ entity có identity độc lập. B có thể chia sẻ nhưng cần chính sách không sửa lịch sử ngoài ý muốn.
+**Hint:** Model A stores an address snapshot on the `Order` row; Model B points to an address entity with independent identity. B allows sharing, yet requires policies against unintended history mutations.
 
-### Bài 5: Null và validation
+### Exercise 5: Null and Validation
 
-Một đơn hàng có **billingAddress** optional, nhưng khi đã có billingAddress thì không được thiếu city và coordinates. Hãy:
+An order has an optional **billingAddress**, yet when `billingAddress` is provided, city and coordinates must not be missing. Please:
 
-1. Đề xuất constructor/Bean Validation để tránh tạo object sai ở Java.
-2. Đề xuất schema cho phép tất cả cột billing null hoặc đầy đủ nhưng chặn trường hợp chỉ có street.
-3. Giải thích vì sao **@Embedded** một mình không tự tạo ràng buộc all-or-none.
+1. Propose constructor/Bean Validation checks to prevent invalid objects in Java.
+2. Propose a schema permitting all billing columns null or all populated while rejecting street-only rows.
+3. Explain why **@Embedded** alone does not create an all-or-none constraint.
 
-Định hướng: dùng **@Valid** để cascade vào Address và GeoPoint; dùng CHECK all-or-none cùng constraints thích hợp ở database; xác minh cách provider nạp nhánh all-null.
+Guidance: use **@Valid** to cascade into `Address` and `GeoPoint`; use an all-or-none `CHECK` with appropriate database constraints; verify how the provider loads an all-null branch.
 
-### Bài 6: Viết truy vấn theo cấu trúc nested
+### Exercise 6: Writing Queries over Nested Structures
 
-Yêu cầu tìm các đơn có **billingAddress.coordinates.longitude > 105** và shipping city bằng **"Hà Nội"**. Viết JPQL dựa trên property paths, đồng thời nêu tên hai cột vật lý theo ví dụ phần 4.
+Requirement: find orders with **billingAddress.coordinates.longitude > 105** and shipping city equal to **"Hà Nội"**. Write JPQL using property paths, and name the two physical columns from section 4's example.
 
-Đáp án tham khảo:
+Reference answer:
 
 ~~~java
 select o
@@ -1377,11 +1377,11 @@ where o.billingAddress.coordinates.longitude > :lon
   and o.shippingAddress.city = :city
 ~~~
 
-Hai cột là **billing_longitude** và **shipping_city**; truy vấn không JOIN đến bảng GeoPoint vì tọa độ là embeddable.
+The two columns are **billing_longitude** and **shipping_city**; the query does not JOIN a `GeoPoint` table because coordinates are embeddable.
 
-### Bài 7: Phát hiện lỗi sau khi refactor
+### Exercise 7: Catching Errors After Refactoring
 
-Developer đổi tên field **Address.coordinates** thành **Address.position** nhưng giữ:
+A developer renames field **Address.coordinates** to **Address.position** while keeping:
 
 ~~~java
 @AttributeOverride(
@@ -1390,7 +1390,7 @@ Developer đổi tên field **Address.coordinates** thành **Address.position** 
 )
 ~~~
 
-Hãy giải thích vì sao override không còn trỏ đúng thuộc tính. Hãy sửa thành:
+Explain why the override no longer points to the right attribute. Fix it to:
 
 ~~~java
 @AttributeOverride(
@@ -1399,34 +1399,34 @@ Hãy giải thích vì sao override không còn trỏ đúng thuộc tính. Hãy
 )
 ~~~
 
-Tên cột SQL không cần đổi nếu nghiệp vụ không yêu cầu; chỉ đường dẫn Java trong annotation cần khớp mapping hiện tại.
+The SQL column name does not need to change unless required by the business; only the Java path inside the annotation must match the current mapping.
 
-## 19. Cách lựa chọn cấu trúc nhúng trong dự án thực tế
+## 19. Choosing Embedded Structures in Real Projects
 
-Khi cần ánh xạ một cấu trúc giá trị có nhiều cấp, có thể đi theo trình tự:
+When mapping a multi-level value structure, follow this sequence:
 
-1. **Xác định identity:** phần nào là entity có danh tính/vòng đời riêng, phần nào chỉ là giá trị thuộc owner?
-2. **Vẽ cây object:** ghi rõ tên từng field và cấp nhúng; kiểm tra không có vòng nhúng đệ quy.
-3. **Thiết kế schema:** xác định bảng owner và tên cột vật lý của từng lá basic; chú ý các nhánh lặp lại như shipping/billing.
-4. **Khai báo @Embeddable và @Embedded:** chọn field access hoặc property access nhất quán.
-5. **Override tại vị trí dùng:** dùng tên thuộc tính tương đối và dấu chấm cho nhánh lồng sâu; khai báo rõ metadata cột quan trọng.
-6. **Thiết kế null và validation:** nhánh nào bắt buộc, nhánh nào optional, partial null có được phép hay không; kết hợp Bean Validation và database constraints.
-7. **Quản lý state:** thay value object qua owner, hiểu dirty checking, tránh chia sẻ object mutable và xác định cách equality.
-8. **Viết query theo Java path:** dùng JPQL/Criteria dựa trên thuộc tính; index theo cột vật lý sau flatten.
-9. **Đưa schema vào migration:** không trông chờ sửa class tự biến đổi database; chuẩn bị rollout cho dữ liệu cũ.
-10. **Kiểm thử round trip:** persist, flush, clear, reload, cập nhật nested field, null và truy vấn ở mức SQL thực.
+1. **Identify identity:** which parts are entities with separate identity/lifecycle, and which are purely values belonging to the owner?
+2. **Draw the object tree:** write down exact field names and embedding levels; verify there are no recursive embedding cycles.
+3. **Design the schema:** identify the owner table and physical column names of every basic leaf; watch repeated branches like shipping/billing.
+4. **Declare @Embeddable and @Embedded:** choose field access or property access consistently.
+5. **Override at usage sites:** use relative attribute names and dots for nested branches; explicitly declare important column metadata.
+6. **Design nullability and validation:** which branches are required, which are optional, and is partial null allowed; combine Bean Validation with database constraints.
+7. **Manage state:** replace value objects via the owner, understand dirty checking, avoid sharing mutable objects, and define equality.
+8. **Write queries via Java paths:** use JPQL/Criteria based on attributes; index physical columns after flattening.
+9. **Put schemas into migrations:** do not expect class edits to transform the database automatically; plan rollouts for legacy data.
+10. **Run round-trip tests:** persist, flush, clear, reload, update nested fields, test nulls, and verify actual SQL.
 
-Một quy tắc dễ nhớ:
+A handy rule of thumb:
 
 ~~~text
-@Embeddable                  → định nghĩa cấu trúc giá trị.
-@Embedded                    → đưa cấu trúc ấy vào owner.
-@Embedded bên trong          → tạo cấu trúc lồng nhiều cấp trong Java.
-@AttributeOverride           → đổi cột của một basic property ở vị trí sử dụng.
-name = "a.b.c"              → đi qua các thuộc tính nhúng a, b tới lá c.
-@AssociationOverride         → đổi thông tin join của association trong embeddable.
-@ElementCollection           → lưu nhiều value object vào collection table.
-@EmbeddedId                  → dùng embeddable làm khóa chính tổng hợp, mục đích riêng.
+@Embeddable                  → defines a value structure.
+@Embedded                    → brings that structure into an owner.
+Nested @Embedded             → creates multi-level nesting in Java.
+@AttributeOverride           → overrides a basic property's column at the usage site.
+name = "a.b.c"               → traverses embedded attributes a, b to leaf c.
+@AssociationOverride         → overrides join info of an association inside an embeddable.
+@ElementCollection           → stores multiple value objects in a collection table.
+@EmbeddedId                  → uses an embeddable as a composite primary key, a distinct purpose.
 ~~~
 
-**Kết luận:** ánh xạ cấu trúc nhúng lồng nhau giúp giữ mô hình Java có ý nghĩa nghiệp vụ mà không ép mỗi value object thành một entity/bảng. Các điểm phải kiểm soát là **đường dẫn thuộc tính khi override**, **tên cột khi nhúng lặp lại**, **null và toàn vẹn dữ liệu ở database**, và **vòng đời thay đổi thông qua entity owner**. Khi những ranh giới này rõ ràng, code Java có thể tổ chức thành những value object nhỏ, dễ tái sử dụng, trong khi schema quan hệ vẫn cụ thể, truy vấn được và vận hành ổn định.
+**Conclusion:** mapping nested embedded structures preserves domain meaning in the Java model without forcing every value object into an entity and table. The aspects you must control are **attribute paths in overrides**, **column names when embedding repeatedly**, **null handling and database integrity**, and **update lifecycles through the owning entity**. Once these boundaries are clear, Java code stays organized into small, reusable value objects while the relational schema remains explicit, queryable, and operationally stable.

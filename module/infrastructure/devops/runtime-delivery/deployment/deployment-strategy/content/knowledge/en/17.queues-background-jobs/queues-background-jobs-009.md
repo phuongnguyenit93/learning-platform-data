@@ -1,174 +1,174 @@
-# Xử lý tác vụ dài và checkpoint khi phiên bản cũ cần được thu hồi
+# Handling Long-Running Tasks and Checkpoints When Old Versions Must Retire
 
-Worker nền thường xử lý những công việc kéo dài hơn vòng đời của một Pod: xuất báo cáo lớn, xử lý video, đồng bộ dữ liệu, gửi lô thông báo, tính toán dữ liệu hoặc chạy workflow nhiều bước. Khi phát hành phiên bản mới, Kubernetes hoặc nền tảng cloud có thể thu hồi worker cũ trong lúc tác vụ vẫn đang chạy. Nếu tiến trình bị dừng đột ngột, công việc có thể phải chạy lại từ đầu, bị xử lý trùng hoặc mất phần tiến độ chưa lưu.
+Background workers often execute jobs outlasting a single Pod's lifecycle: large report exports, video transcoding, data syncs, batch notifications, analytics computations, or multi-step workflows. When releasing a new version, Kubernetes or cloud platforms may terminate old workers mid-task. Abrupt termination can force jobs to restart from scratch, duplicate work, or lose unsaved progress.
 
-Để phát hành worker an toàn, cần thiết kế **graceful shutdown, drain, checkpoint bền vững và khả năng resume giữa các phiên bản**. Worker phải ngừng nhận việc mới, hoàn tất phần công việc an toàn trong thời gian cho phép, lưu tiến độ tại một ranh giới nhất quán và để queue phân phối lại tác vụ chưa hoàn tất. Phiên bản mới phải hiểu được checkpoint và message do phiên bản cũ tạo ra.
+Safe worker releases require **graceful shutdown, draining, durable checkpoints, and cross-version resumability**. Workers must stop taking new work, finish a safe unit within allowed time, persist progress at a consistent boundary, and let queues reassign unfinished tasks. New versions must understand checkpoints and messages created by old versions.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao tác vụ dài cần checkpoint và graceful shutdown khi worker bị thu hồi.
-2. Phân biệt drain, pause consumption, ack, nack/release, lease và visibility timeout.
-3. Thiết kế checkpoint bền vững, idempotent và có thể tiếp tục từ phiên bản worker mới.
-4. Tránh mất tiến độ hoặc side effect trùng khi worker bị crash giữa hai bước.
-5. Cấu hình Kubernetes để dành thời gian cho worker dừng nhận việc và thoát an toàn.
-6. Chọn cách phát hành worker theo Rolling Update, Blue-Green, Canary hoặc Recreate.
-7. Xây dựng runbook, telemetry và kiểm thử cho tình huống worker bị terminate giữa tác vụ.
+1. Explain why long-running tasks need checkpoints and graceful shutdown upon worker retirement.
+2. Distinguish draining, pausing consumption, ack, nack/release, leases, and visibility timeouts.
+3. Design durable, idempotent checkpoints resumable by new worker versions.
+4. Prevent lost progress or duplicate side effects if workers crash between steps.
+5. Configure Kubernetes to allow workers time to stop intake and exit cleanly.
+6. Select worker release strategies across Rolling Update, Blue-Green, Canary, or Recreate.
+7. Build runbooks, telemetry, and tests for mid-task worker terminations.
 
-## 1. Vấn đề khi worker cũ bị thu hồi
+## 1. The challenge when retiring old workers
 
-### 1.1. Tác vụ dài không đồng nhất với một request ngắn
+### 1.1. Long tasks differ from short requests
 
-Một HTTP request thường có deadline ngắn và client có thể retry khi timeout. Một background job có thể chạy hàng phút hoặc hàng giờ, gồm nhiều bước và nhiều side effect. Ví dụ, một job xuất báo cáo có thể:
+An HTTP request has short deadlines and clients can retry timeouts. A background job can run for minutes or hours across multiple steps and side effects. For example, a report export job might:
 
-1. Chụp mốc dữ liệu cần đọc.
-2. Đọc và tổng hợp 10 triệu bản ghi.
-3. Ghi nhiều file kết quả tạm.
-4. Ghép file, tạo checksum và upload object.
-5. Cập nhật trạng thái báo cáo.
-6. Gửi thông báo cho người yêu cầu.
+1. Capture a snapshot watermark of source data.
+2. Read and aggregate 10 million rows.
+3. Write multiple temporary output files.
+4. Merge files, compute checksums, and upload objects.
+5. Update report status.
+6. Notify the requester.
 
-Nếu Pod bị terminate sau bước 4 nhưng trước khi lưu trạng thái hoàn tất, worker mới cần biết đã làm tới đâu, file nào đã tạo, dữ liệu nào đã ghi và bước nào có thể chạy lại. Nếu chỉ lưu trạng thái `RUNNING`, tác vụ không có đủ thông tin để resume an toàn.
+If a Pod terminates after step 4 before persisting completion status, the new worker must know how far progress reached, which files exist, what data was written, and which steps are safe to rerun. Storing merely `RUNNING` gives insufficient context for safe resumption.
 
-### 1.2. Những gì có thể xảy ra khi Pod dừng
+### 1.2. What can happen when a Pod stops
 
-- Worker bị SIGTERM nhưng không xử lý signal, nên bị SIGKILL khi hết grace period.
-- Queue đã giao message nhưng worker chưa ack; message được giao lại sau visibility timeout.
-- Worker đã ghi kết quả nhưng chưa ack; message bị giao lại và tạo kết quả trùng.
-- Worker ack trước khi lưu checkpoint; tiến độ bị mất nếu Pod chết ngay sau ack.
-- Worker giữ lease hết hạn nhưng vẫn tiếp tục ghi; worker mới cũng nhận cùng task và cả hai cùng chạy.
-- Phiên bản mới không đọc được checkpoint hoặc payload do phiên bản cũ tạo.
-- Tác vụ đang xử lý side effect không thể đảo ngược như thanh toán, gửi email hoặc gọi webhook.
+- Worker receives SIGTERM without handling it, getting killed via SIGKILL when the grace period expires.
+- Queue delivered a message without ack yet; message redelivers after visibility timeout.
+- Worker wrote results without acking; message redelivers and creates duplicate outputs.
+- Worker acked before saving a checkpoint; progress vanishes if the Pod dies immediately after ack.
+- Worker's lease expires while it continues writing; a new worker picks up the same task and both run concurrently.
+- New version cannot parse checkpoints or payloads created by the old version.
+- Task is mid-way through irreversible side effects like payments, emails, or webhooks.
 
-### 1.3. Mục tiêu của thiết kế
+### 1.3. Design goals
 
-Một worker có thể bị dừng tại bất kỳ thời điểm nào mà hệ thống vẫn đạt các đặc tính:
+A worker can terminate at any moment while the system preserves these properties:
 
-- **Không mất việc:** task chưa hoàn tất vẫn có thể được queue giao lại hoặc scheduler khôi phục.
-- **Không nhân đôi tác động:** chạy lại không tạo thêm giao dịch hoặc side effect ngoài ý muốn.
-- **Có thể tiếp tục:** worker mới đọc được checkpoint và tiếp tục từ ranh giới hợp lệ.
-- **Có giới hạn thời gian dừng:** worker phản hồi SIGTERM và kết thúc trong `terminationGracePeriodSeconds` hoặc deadline tương ứng.
-- **Có thể quan sát:** biết task đang ở bước nào, checkpoint gần nhất, lease còn hiệu lực không và số lần retry.
+- **Zero lost work:** unfinished tasks are safely redelivered by queues or recovered by schedulers.
+- **Zero duplicate impact:** reruns never duplicate transactions or unintended side effects.
+- **Resumability:** new workers read checkpoints and continue from valid boundaries.
+- **Bounded shutdown time:** workers react to SIGTERM and exit within `terminationGracePeriodSeconds` or equivalent deadlines.
+- **Observability:** visibility into current step, latest checkpoint, lease validity, and retry counts.
 
-## 2. Drain worker trước khi thu hồi
+## 2. Draining workers before retirement
 
-### 2.1. Drain là gì?
+### 2.1. What is draining?
 
-Drain là quy trình đưa worker vào trạng thái ngừng nhận công việc mới, sau đó xử lý các tác vụ đang chạy theo chính sách đã định trước. Drain không đồng nghĩa với xóa Pod hoặc ack tất cả message. Mục tiêu là tạo một ranh giới rõ giữa:
+Draining transitions a worker to stop accepting new work and handle active tasks per policy. Draining does not mean deleting Pods immediately or acking all messages. The goal is creating a crisp boundary between:
 
-- Task chưa được nhận: queue tiếp tục giữ và giao cho worker khác.
-- Task đang chạy: worker hoàn tất một đơn vị an toàn hoặc lưu checkpoint rồi nhường quyền xử lý.
-- Task đã hoàn tất: kết quả được commit và message mới được ack.
+- Unclaimed tasks: queues keep them and dispatch to other workers.
+- In-flight tasks: workers finish a safe unit or persist checkpoints, then yield ownership.
+- Completed tasks: results commit before messages are acked.
 
-### 2.2. Trình tự graceful shutdown
+### 2.2. Graceful shutdown sequence
 
-Một quy trình tham khảo:
+Reference sequence:
 
-1. Nhận tín hiệu dừng hoặc lệnh drain.
-2. Đánh dấu worker không còn sẵn sàng nhận việc mới.
-3. Ngừng poll/fetch message mới và dừng tạo task từ scheduler.
-4. Tiếp tục gia hạn lease cho task đang chạy trong lúc worker còn quyền xử lý.
-5. Chờ tới ranh giới an toàn tiếp theo: hoàn tất chunk, commit kết quả và checkpoint.
-6. Nếu task đã hoàn tất, ghi trạng thái hoàn tất rồi ack message.
-7. Nếu task còn dang dở, lưu checkpoint và release/nack message theo semantics của broker; nếu broker không hỗ trợ release, để visibility timeout hết hạn theo thiết kế.
-8. Dừng heartbeat/lease renewal sau khi đã nhường quyền xử lý.
-9. Đóng kết nối, flush telemetry và thoát trước deadline.
+1. Receive stop signal or drain command.
+2. Mark worker unavailable for new work.
+3. Stop polling/fetching new messages and stop scheduler emissions.
+4. Keep renewing leases for active tasks while still holding ownership.
+5. Reach the next safe boundary: finish current chunk, commit results, and checkpoint.
+6. If the task finished, persist completion status then ack the message.
+7. If still incomplete, save checkpoint and release/nack the message per broker semantics; if release is unsupported, let visibility timeout expire as designed.
+8. Stop heartbeats/lease renewals after yielding ownership.
+9. Close connections, flush telemetry, and exit before the deadline.
 
-Nếu task không có checkpoint hoặc không thể dừng giữa chừng, worker cần hoàn tất task trong giới hạn thời gian còn lại hoặc để broker giao lại sau khi lease hết hạn. Không ack task chưa hoàn tất chỉ để Pod thoát nhanh.
+For tasks lacking checkpoints or mid-run stopping points, finish within remaining time or let brokers redeliver after lease expiration. Never ack unfinished tasks merely to exit faster.
 
 ```mermaid
 flowchart TD
-    A[Nhận SIGTERM hoặc lệnh drain] --> B[Đánh dấu NotReady]
-    B --> C[Ngừng poll và nhận task mới]
-    C --> D[Hoàn tất safe chunk hiện tại]
-    D --> E[Lưu output và checkpoint bền vững]
-    E --> F{Task đã hoàn tất?}
-    F -- Có --> G[Ghi COMPLETED rồi ACK]
-    F -- Chưa --> H[Release/NACK hoặc chờ visibility timeout]
-    G --> I[Nhường lease, đóng kết nối]
+    A[Receive SIGTERM or drain command] --> B[Mark NotReady]
+    B --> C[Stop polling and taking new tasks]
+    C --> D[Complete current safe chunk]
+    D --> E[Persist output and durable checkpoint]
+    E --> F{Task completed?}
+    F -- Yes --> G[Record COMPLETED then ACK]
+    F -- No --> H[Release/NACK or await visibility timeout]
+    G --> I[Yield lease, close connections]
     H --> I
-    I --> J[Thoát trước shutdown deadline]
+    I --> J[Exit before shutdown deadline]
 ```
 
-### 2.3. Readiness không tự dừng queue consumer
+### 2.3. Readiness does not stop queue consumers
 
-Kubernetes readiness probe chủ yếu điều khiển việc Pod có được xem là endpoint sẵn sàng của Service hay không. Một queue consumer thường kết nối trực tiếp tới broker, không nhận message thông qua Kubernetes Service. Vì vậy, đánh dấu Pod NotReady không tự ngăn consumer tiếp tục poll queue.
+Kubernetes readiness probes primarily control whether a Pod counts as a ready endpoint behind a Service. Queue consumers normally connect straight to brokers rather than receiving messages through a Kubernetes Service. Marking a Pod NotReady does not stop a consumer from polling a queue.
 
-Ứng dụng phải có cơ chế drain riêng: cờ nội bộ, admin endpoint, signal handler hoặc consumer API để pause fetch. Readiness có thể được cập nhật đồng thời để các thành phần khác không gửi thêm request tới Pod, nhưng cần điều khiển queue consumer trực tiếp.
+Applications need explicit drain mechanisms: internal flags, admin endpoints, signal handlers, or consumer APIs to pause fetching. Readiness can update concurrently to stop other components from sending HTTP requests to the Pod, while consumers are controlled directly.
 
-### 2.4. SIGTERM, preStop và thời gian grace
+### 2.4. SIGTERM, `preStop`, and grace periods
 
-Khi Kubernetes kết thúc Pod, lifecycle `preStop` hook được thực hiện trước khi container nhận SIGTERM. Thời gian chạy hook được tính vào `terminationGracePeriodSeconds`. Ứng dụng cần xử lý SIGTERM để dừng nhận việc, checkpoint và thoát; khi hết grace period, container có thể bị SIGKILL.
+When Kubernetes terminates a Pod, the `preStop` lifecycle hook runs before SIGTERM reaches containers. Hook execution counts toward `terminationGracePeriodSeconds`. Applications must handle SIGTERM to stop intake, checkpoint, and exit; once grace periods expire, containers face SIGKILL.
 
-Không đặt `preStop` thành một khoảng sleep dài với hy vọng worker tự drain. Hook nên gọi một thao tác drain có ý nghĩa, hoặc ứng dụng tự xử lý signal. Thời gian grace phải đủ cho chu kỳ checkpoint và đóng tài nguyên, nhưng không nên kéo dài vô hạn.
+Never set `preStop` to a blind long sleep hoping workers drain automatically. Hooks should invoke meaningful drain commands, or applications should handle signals directly. Grace periods must cover checkpoint cycles and resource cleanup without stretching unboundedly into release schedules.
 
-### 2.5. Chọn thời gian drain
+### 2.5. Sizing drain time
 
-Thời gian cần thiết phụ thuộc:
+Required drain duration depends on:
 
-- Thời gian xử lý tối đa của một chunk.
-- Thời gian commit kết quả và checkpoint.
-- Thời gian flush log/trace và đóng kết nối.
-- Thời gian propagation readiness và broker lease.
-- Thời gian còn lại trước khi Pod bị force kill.
+- Maximum processing time of a single chunk.
+- Time to commit results and checkpoints.
+- Time to flush logs/traces and close connections.
+- Readiness propagation and broker lease timings.
+- Remaining margin before forced Pod termination.
 
-Nếu một chunk có thể chạy 20 phút nhưng grace period chỉ 30 giây, worker phải có checkpoint ở giữa chunk, hoặc chia task thành đơn vị nhỏ hơn. Không đặt grace period dài hơn giới hạn shutdown của nền tảng hoặc quy trình rollout mà không tính tới thời gian phát hành tổng thể.
+If a chunk runs 20 minutes while the grace period is 30 seconds, workers need intermediate checkpoints inside chunks or smaller task units. Do not configure grace periods longer than platform shutdown limits or release SLAs allow.
 
-## 3. Queue delivery, ack, lease và visibility timeout
+## 3. Queue delivery, acks, leases, and visibility timeouts
 
-### 3.1. Message chưa ack có thể được giao lại
+### 3.1. Unacked messages can be redelivered
 
-Nhiều queue sử dụng mô hình at-least-once delivery. Broker giữ message chưa được ack và có thể giao lại khi consumer mất kết nối, lease hết hạn hoặc visibility timeout kết thúc. Vì thế, worker phải giả định một message có thể được xử lý nhiều lần.
+Many queues use at-least-once delivery. Brokers keep unacked messages and redeliver when consumers disconnect, leases expire, or visibility timeouts lapse. Workers must assume messages can run multiple times.
 
-Các khái niệm phổ biến:
+Common concepts:
 
-- **Ack:** xác nhận message đã được xử lý xong theo semantics của broker.
-- **Nack/reject:** từ chối message; tùy broker, message có thể requeue hoặc chuyển dead-letter.
-- **Release:** trả message hoặc quyền xử lý về trạng thái có thể được giao lại.
-- **Visibility timeout:** khoảng thời gian message đã nhận tạm thời không hiển thị cho consumer khác.
-- **Lease:** quyền xử lý có thời hạn; worker cần gia hạn khi tiếp tục làm việc.
-- **Heartbeat:** tín hiệu định kỳ để broker hoặc coordinator biết worker vẫn đang xử lý.
+- **Ack:** confirms message completion per broker semantics.
+- **Nack/reject:** refuses a message; depending on broker, requeues or dead-letters.
+- **Release:** returns a message or ownership for redelivery.
+- **Visibility timeout:** period during which a received message stays hidden from other consumers.
+- **Lease:** time-bounded execution ownership requiring periodic renewal while working.
+- **Heartbeat:** periodic signal telling brokers/coordinators a worker remains alive.
 
-Tên API và hành vi khác nhau giữa SQS, RabbitMQ, Kafka, Azure Service Bus và các broker khác. Kafka chẳng hạn quản lý offset/partition thay vì ack từng message theo cùng cách với queue visibility timeout. Hãy áp dụng đúng semantics của broker đang dùng.
+APIs and behaviors differ across SQS, RabbitMQ, Kafka, Azure Service Bus, and others. Kafka manages offsets/partitions rather than per-message visibility timeouts. Apply the exact semantics of your broker.
 
-### 3.2. Gia hạn visibility timeout hoặc lease
+### 3.2. Extending visibility timeouts or leases
 
-Nếu task chạy lâu hơn visibility timeout, broker có thể giao lại message trong khi worker cũ vẫn đang chạy. Worker cần gia hạn visibility/lease theo chu kỳ và dừng xử lý nếu gia hạn thất bại hoặc quyền xử lý đã mất.
+If tasks outlast visibility timeouts, brokers may redeliver messages while old workers keep running. Workers must renew visibility/leases periodically and halt processing if renewal fails or ownership is lost.
 
-Gia hạn lease không thay thế fencing token. Có thể xảy ra tình huống worker bị pause lâu do GC/network, lease hết hạn, worker mới nhận task, rồi worker cũ tỉnh lại và tiếp tục ghi. Một fencing token tăng dần theo lần cấp lease giúp storage từ chối thao tác từ worker có token cũ.
+Lease renewal does not replace fencing tokens. A worker can freeze due to GC or network stalls, lose its lease, let a new worker take over, then wake up and keep writing. Monotonic fencing tokens issued per lease grant let storage reject stale workers.
 
-### 3.3. Thứ tự checkpoint và ack
+### 3.3. Ordering checkpoints and acks
 
-Thứ tự nguy hiểm:
+Dangerous order:
 
 ```text
 ACK message
 save checkpoint
 ```
 
-Nếu worker chết sau ACK nhưng trước checkpoint, broker đã bỏ message trong khi tiến độ chưa được lưu; task có thể mất.
+If the worker dies after ACK before saving the checkpoint, the broker discards the message while progress is lost.
 
-Thứ tự an toàn hơn:
+Safer order:
 
 ```text
 commit output + checkpoint durably
-ACK message (nếu task đã hoàn tất)
+ACK message (if task completed)
 ```
 
-Nếu worker chết sau commit nhưng trước ACK, message có thể được giao lại. Worker mới đọc checkpoint hoặc trạng thái hoàn tất và không thực hiện side effect lần nữa. Điều này cần idempotency và checkpoint được lưu bền vững.
+If the worker dies after commit before ACK, the broker redelivers; the new worker reads the checkpoint or completion state and skips repeating side effects. This requires idempotency and durable checkpoints.
 
-Với task chưa hoàn tất, không ack toàn bộ message nếu broker không có cơ chế partial progress. Lưu checkpoint vào kho bền vững, sau đó release/nack message hoặc để lease hết hạn; khi được giao lại, worker tải checkpoint để resume.
+For unfinished tasks, never ack the full message unless the broker explicitly tracks partial progress. Persist checkpoints durably, then release/nack or let leases expire; upon redelivery, workers load checkpoints to resume.
 
-### 3.4. Không mặc định queue bảo đảm exactly-once side effect
+### 3.4. Never assume queues guarantee exactly-once side effects
 
-Một số broker cung cấp exactly-once processing hoặc transactional producer trong phạm vi cụ thể, nhưng điều đó không tự bảo đảm side effect ở database, email provider hay API bên ngoài chỉ xảy ra một lần. Thiết kế ứng dụng vẫn cần idempotency key, deduplication hoặc transaction/outbox phù hợp.
+Some brokers offer exactly-once processing or transactional producers within narrow scopes, yet that never automatically enforces single execution against external databases, email providers, or APIs. Applications still need idempotency keys, deduplication, or transactions/outboxes.
 
-## 4. Thiết kế checkpoint bền vững
+## 4. Designing durable checkpoints
 
-### 4.1. Checkpoint là trạng thái có thể resume
+### 4.1. Checkpoints represent resumable state
 
-Checkpoint ghi lại điểm tiến độ mà worker mới có thể tiếp tục mà không phải suy đoán. Ví dụ với job xuất báo cáo:
+Checkpoints record progress so new workers resume without guessing. Example report export checkpoint:
 
 ```json
 {
@@ -186,42 +186,42 @@ Checkpoint ghi lại điểm tiến độ mà worker mới có thể tiếp tụ
 }
 ```
 
-Đây là ví dụ cấu trúc minh họa. Checkpoint nên chứa dữ liệu cần thiết để resume, không chứa object runtime, pointer bộ nhớ, token hay secret. Lưu tham chiếu tới file/object đã commit thay vì nhúng toàn bộ output lớn vào record checkpoint.
+Illustrative structure. Checkpoints should hold resumable data, not runtime objects, memory pointers, tokens, or secrets. Store references to committed files/objects rather than embedding huge outputs inside checkpoint rows.
 
-### 4.2. Chọn ranh giới checkpoint
+### 4.2. Choosing checkpoint boundaries
 
-Checkpoint tại một ranh giới mà kết quả của phần trước đã bền vững và phần tiếp theo có thể chạy lại độc lập. Ví dụ:
+Checkpoint where prior results are durable and subsequent work can rerun cleanly. Examples:
 
-- Sau khi xử lý xong một batch và commit database transaction.
-- Sau khi upload xong một part file và xác minh object tồn tại.
-- Sau khi một workflow step hoàn tất và lưu output reference.
-- Sau khi xử lý xong một partition hoặc shard có watermark rõ ràng.
+- After finishing a batch and committing a database transaction.
+- After uploading a part file and confirming object existence.
+- After completing a workflow step and storing its output reference.
+- After finishing a partition or shard with a clear watermark.
 
-Không checkpoint giữa một thao tác chưa xác định kết quả, chẳng hạn request thanh toán đã gửi nhưng chưa biết provider đã capture hay chưa. Với thao tác như vậy, cần idempotency key hoặc truy vấn trạng thái từ provider trước khi quyết định retry.
+Never checkpoint amid uncertain operations, such as payment requests sent before knowing whether the provider captured funds. Those require idempotency keys or provider status queries prior to retrying.
 
-### 4.3. Tần suất checkpoint
+### 4.3. Checkpoint frequency
 
-Checkpoint quá thường xuyên làm tăng write load và overhead; checkpoint quá thưa khiến lượng công việc phải chạy lại lớn khi worker bị dừng.
+Checkpointing too often increases write load and overhead; checkpointing too rarely forces lots of rework on termination.
 
-Một cách chọn là cân bằng:
+Balance:
 
-- Thời gian/chi phí ghi checkpoint.
-- Chi phí tính lại phần việc kể từ checkpoint gần nhất.
-- Xác suất worker bị thu hồi hoặc crash.
-- Thời gian shutdown được cấp.
-- Tần suất side effect và mức độ khó đảo ngược.
+- Time/cost of persisting a checkpoint.
+- Recomputation cost since the last checkpoint.
+- Likelihood of worker preemption or crash.
+- Available shutdown time.
+- Side-effect frequency and irreversibility.
 
-Với batch job, checkpoint sau mỗi chunk hoặc partition thường dễ quản lý. Với workflow nhiều bước, checkpoint sau mỗi bước có side effect hoặc ranh giới nghiệp vụ quan trọng. Với streaming, checkpoint offset/watermark theo semantics của hệ thống nguồn.
+For batch jobs, checkpointing per chunk or partition is usually manageable. For multi-step workflows, checkpoint after steps with side effects or key milestones. For streaming, checkpoint offsets/watermarks per source semantics.
 
-### 4.4. Checkpoint phải nhất quán với output
+### 4.4. Keeping checkpoints consistent with outputs
 
-Nếu worker ghi output rồi mới checkpoint, crash giữa hai thao tác có thể khiến chunk được chạy lại. Nếu checkpoint trước khi output bền vững, crash có thể làm worker bỏ qua dữ liệu chưa ghi.
+Writing outputs before checkpointing risks re-running chunks if crashes occur between them. Checkpointing before durable outputs risks skipping unwritten data on crash.
 
-Khi output và checkpoint cùng nằm trong một database, có thể commit chúng trong cùng transaction. Nếu output ở object storage hoặc external system khác, dùng tên object/idempotency key xác định, trạng thái step và quy trình xác minh trước khi resume. Không giả định hai hệ thống khác nhau có transaction ACID chung.
+When outputs and checkpoints share one database, commit both in a single transaction. When outputs live in object storage or external systems, use deterministic object/idempotency keys, step state machines, and verification checks before resuming. Never assume two separate systems share ACID transactions.
 
-### 4.5. Checkpoint theo keyset thay vì offset dễ trôi
+### 4.5. Keyset checkpoints instead of drifting offsets
 
-Với bảng lớn, `OFFSET` có thể ngày càng chậm và dễ bỏ sót/lặp khi dữ liệu thay đổi trong lúc job chạy. Dùng keyset cursor ổn định, ví dụ:
+On large tables, `OFFSET` slows down over time and skips/duplicates rows if underlying data mutates mid-run. Use stable keyset cursors:
 
 ```sql
 SELECT id, payload
@@ -232,9 +232,9 @@ ORDER BY id
 LIMIT :batch_size;
 ```
 
-Sau khi xử lý và commit batch, lưu `last_id` cùng `snapshot_high_watermark`. Nếu cần xử lý dữ liệu được chèn trong lúc job chạy, xác định rõ chính sách snapshot, watermark hoặc vòng quét bổ sung; không để checkpoint vô tình loại bỏ record mới.
+After processing and committing a batch, persist `last_id` alongside `snapshot_high_watermark`. If rows inserted mid-job must be captured, define explicit snapshot, watermark, or supplemental sweep policies; never let checkpoints silently drop new records.
 
-### 4.6. Ví dụ bảng checkpoint
+### 4.6. Example checkpoint table
 
 ```sql
 CREATE TABLE task_checkpoints (
@@ -249,15 +249,15 @@ CREATE TABLE task_checkpoints (
 );
 ```
 
-Schema này chỉ là ví dụ. Có thể tách lease, audit và checkpoint payload thành bảng riêng; cần index theo task status/updated_at cho tác vụ recovery. Không lưu payload nhạy cảm nếu không cần và áp dụng retention cho checkpoint cũ.
+Illustrative schema. Leases, audit trails, and checkpoint payloads can live in separate tables; add indexes on task status/`updated_at` for recovery queries. Omit sensitive payloads when unneeded and apply retention to stale checkpoints.
 
-## 5. Idempotency, deduplication và side effect
+## 5. Idempotency, deduplication, and side effects
 
-### 5.1. At-least-once yêu cầu handler idempotent
+### 5.1. At-least-once requires idempotent handlers
 
-Một job có thể chạy lại sau timeout, Pod crash, lease expiry hoặc broker redelivery. Handler nên có thể nhận cùng `task_id`/chunk key nhiều lần mà không tạo kết quả khác ngoài ý muốn.
+Jobs can rerun after timeouts, Pod crashes, lease expirations, or broker redeliveries. Handlers must accept the same `task_id`/chunk key repeatedly without unintended effects.
 
-Ví dụ dùng khóa duy nhất cho kết quả chunk:
+Example unique key per chunk output:
 
 ```sql
 INSERT INTO report_chunks (task_id, chunk_no, object_ref)
@@ -265,33 +265,33 @@ VALUES (:task_id, :chunk_no, :object_ref)
 ON CONFLICT (task_id, chunk_no) DO NOTHING;
 ```
 
-Tùy nghiệp vụ, `DO NOTHING` có thể chưa đủ; cần xác minh dữ liệu hiện tại khớp với kết quả mong đợi. Nếu cùng key nhưng payload khác, nên phát hiện conflict thay vì âm thầm bỏ qua.
+Depending on business rules, `DO NOTHING` may not suffice; verify existing records match expected outcomes. If the same key arrives with different payloads, raise a conflict rather than ignoring silently.
 
-### 5.2. Idempotency key cho API bên ngoài
+### 5.2. Idempotency keys for external APIs
 
-Khi gọi payment/email/webhook provider, dùng idempotency key ổn định theo thao tác nghiệp vụ, ví dụ `task_id + step_name + business_operation_id`. Nếu worker bị dừng sau khi provider thực hiện thao tác nhưng trước khi checkpoint, worker mới gọi lại với cùng key để provider trả lại kết quả cũ hoặc tránh tạo side effect mới, nếu provider hỗ trợ semantics đó.
+When calling payment/email/webhook providers, use stable operation-scoped idempotency keys, e.g., `task_id + step_name + business_operation_id`. If workers terminate after provider execution before checkpointing, new workers call with the exact same key so supporting providers return cached outcomes without repeating side effects.
 
-Nếu provider không hỗ trợ idempotency, cần lưu request/response và đối soát trạng thái bằng API truy vấn trước khi retry. Không thể bảo đảm exactly-once chỉ bằng cách lưu checkpoint ở worker.
+If providers lack idempotency, persist request/response logs and reconcile via query APIs before retrying. Checkpointing alone in workers never guarantees exactly-once external calls.
 
-### 5.3. Transactional outbox và inbox
+### 5.3. Transactional outbox and inbox
 
-Khi một bước vừa cập nhật database vừa phát event, ghi trực tiếp database rồi publish message có thể tạo khoảng lỗi: DB commit nhưng publish thất bại, hoặc publish thành công nhưng DB rollback. Transactional outbox ghi thay đổi nghiệp vụ và outbox record trong cùng transaction; publisher riêng gửi event và đánh dấu đã gửi. Consumer dùng inbox/deduplication key để không áp dụng cùng event nhiều lần.
+When steps both update databases and emit events, writing DB then publishing risks split failures: DB commits while publish fails, or publish succeeds while DB rolls back. Transactional outbox writes business updates and outbox rows in one transaction; a separate publisher emits and marks sent. Consumers use inbox/deduplication keys to ignore duplicates.
 
-Mô hình này giúp phối hợp side effect giữa các hệ thống nhưng vẫn cần idempotency ở consumer và chính sách retry/dead-letter.
+This coordinates cross-system side effects while still needing consumer idempotency, retries, and dead-lettering.
 
-### 5.4. Không ack trước khi side effect được xác nhận
+### 5.4. Never ack before side effects are confirmed
 
-Với một task có nhiều side effect, trạng thái từng step phải đủ rõ để worker mới biết thao tác nào đã hoàn tất, thao tác nào đang chờ xác minh. Có thể lưu `step_status`, `idempotency_key`, `external_reference` và kết quả xác minh. Không đánh dấu step hoàn tất chỉ vì đã gửi request đi; cần biết provider đã nhận và thực hiện ở mức nào.
+For multi-side-effect tasks, step state must clearly show new workers which actions finished and which await confirmation. Track `step_status`, `idempotency_key`, `external_reference`, and verification results. Never mark steps complete merely upon sending requests; confirm provider acceptance and execution.
 
-## 6. Lease, fencing token và tránh hai worker cùng chạy
+## 6. Leases, fencing tokens, and preventing dual execution
 
-### 6.1. Lease hết hạn không dừng tiến trình cũ
+### 6.1. Expired leases do not stop old processes
 
-Lease chỉ cho biết quyền xử lý được cấp trong một khoảng thời gian. Nếu worker bị pause lâu hoặc mất kết nối, lease có thể hết hạn và broker/coordinator giao task cho worker mới. Worker cũ có thể vẫn còn chạy và tiếp tục ghi dữ liệu khi tỉnh lại.
+Leases grant temporary processing rights. Long pauses or network partitions allow leases to expire and coordinators to hand tasks to new workers, while old workers remain alive and keep writing when unpaused.
 
-### 6.2. Fencing token
+### 6.2. Fencing tokens
 
-Mỗi lần cấp lease mới, coordinator tăng một số epoch/token. Storage chỉ chấp nhận ghi nếu token của worker bằng token hiện hành:
+Each lease grant increments an epoch/token. Storage permits writes only matching the current token:
 
 ```text
 worker A acquires task -> fencing token 41
@@ -301,68 +301,68 @@ worker A resumes with token 41 -> storage rejects stale write
 worker B writes with token 42 -> accepted
 ```
 
-Token phải được kiểm tra tại nơi commit state/output, không chỉ ở worker. Nếu backend không hỗ trợ fencing, cần cơ chế compare-and-swap/version check hoặc lease lock kết hợp idempotency và điều kiện ghi.
+Validate tokens at state/output storage, not only in workers. If backends lack fencing support, use compare-and-swap/version checks or lease locks paired with idempotency and conditional writes.
 
-### 6.3. Heartbeat và deadline
+### 6.3. Heartbeats and deadlines
 
-Worker gia hạn lease theo chu kỳ nhỏ hơn lease duration với headroom cho network jitter và scheduler pause. Nếu heartbeat thất bại:
+Workers renew leases at intervals well below lease duration, leaving margin for network jitter and scheduler pauses. On renewal failure:
 
-- Không nhận thêm chunk mới.
-- Không thực hiện side effect không thể đảo ngược nếu chưa xác minh quyền sở hữu.
-- Cố gắng checkpoint trạng thái an toàn nếu storage cho phép xác thực fencing token.
-- Dừng xử lý và để task được giao lại theo policy.
+- Pull no new chunks.
+- Trigger no irreversible side effects without re-verifying ownership.
+- Attempt safe checkpointing only if storage enforces fencing tokens.
+- Stop processing and allow task reassignment per policy.
 
-Heartbeat không nên tiếp tục gia hạn vô hạn khi worker đã vào trạng thái drain; cần xác định thời điểm hoàn tất chunk, lưu checkpoint và nhường lease.
+Stop renewing heartbeats once draining enters handoff; finish the chunk, persist checkpoints, and yield the lease.
 
-## 7. Tương thích checkpoint và message giữa các phiên bản
+## 7. Cross-version compatibility of checkpoints and messages
 
-### 7.1. Checkpoint cũng là một contract
+### 7.1. Checkpoints are contracts too
 
-Worker mới phải đọc được checkpoint mà worker cũ đã ghi trong suốt giai đoạn chuyển tiếp. Đổi tên field, thay kiểu dữ liệu, đổi semantics cursor hoặc xóa step có thể làm task đang chạy không resume được.
+New workers must parse checkpoints written by old workers throughout transition periods. Renaming fields, changing types, altering cursor semantics, or removing steps can break in-flight resumption.
 
-Lưu `checkpoint_schema_version` và `workflow_version` riêng:
+Store `checkpoint_schema_version` and `workflow_version` separately:
 
-- `checkpoint_schema_version` mô tả cấu trúc dữ liệu lưu tiến độ.
-- `workflow_version` mô tả logic/đồ thị step mà task đang chạy theo.
+- `checkpoint_schema_version` describes the serialized progress structure.
+- `workflow_version` describes the step graph/logic the task follows.
 
-Hai version này không nhất thiết tăng cùng lúc. Có thể đổi schema checkpoint mà không đổi nghiệp vụ, hoặc đổi workflow mà vẫn giữ schema checkpoint.
+These versions need not increment together. Checkpoint formats can evolve without changing business flows, or workflows can evolve while retaining checkpoint schemas.
 
-### 7.2. Cách thay đổi checkpoint an toàn
+### 7.2. Safe checkpoint evolution
 
-- Thêm field optional với default tương thích.
-- Worker mới đọc được cả checkpoint cũ và mới trong giai đoạn chuyển tiếp.
-- Không đổi ý nghĩa field hiện tại dưới cùng tên.
-- Không tái sử dụng field cũ cho mục đích khác.
-- Viết adapter/migrator khi cần đổi cấu trúc lớn.
-- Chỉ xóa field cũ sau khi không còn worker hoặc task nào cần nó.
+- Add optional fields with compatible defaults.
+- Have new workers read both old and new checkpoints during transitions.
+- Never alter field meanings under existing names.
+- Never repurpose old fields.
+- Build tested adapters/migrators for major structural shifts.
+- Delete legacy readers only after no active workers or tasks rely on them.
 
-Nếu checkpoint cũ chứa `last_id` theo thứ tự tăng dần và checkpoint mới hiểu nó là offset, worker mới có thể bỏ sót hoặc xử lý lặp. Hãy định nghĩa semantics rõ, ví dụ `last_completed_id_exclusive` hoặc `next_cursor`, và kiểm tra bằng test fixture từ phiên bản cũ.
+If old checkpoints treat `last_id` as inclusive while new checkpoints treat it as an offset, new workers will skip or repeat rows. Document exact cursor semantics—e.g., `last_completed_id_exclusive` or `next_cursor`—and validate against saved legacy fixtures.
 
-### 7.3. Resume theo workflow version
+### 7.3. Resuming across workflow versions
 
-Một task có thể bắt đầu bằng workflow v1 rồi được worker v2 tiếp tục. Có ba cách chính:
+A task started under workflow v1 may be resumed by worker v2. Three primary approaches exist:
 
-1. **Backward-compatible handler:** worker mới vẫn hỗ trợ task/workflow v1 và tiếp tục theo step cũ.
-2. **Checkpoint migration:** chuyển checkpoint v1 sang schema/workflow v2 bằng adapter đã kiểm thử.
-3. **Drain old tasks:** ngừng tạo task v1, để worker cũ hoàn tất hoặc checkpoint tới ranh giới tương thích rồi mới thu hồi.
+1. **Backward-compatible handlers:** new workers still support workflow v1 and complete tasks along old steps.
+2. **Checkpoint migration:** tested adapters convert v1 checkpoints into v2 schema/workflow states.
+3. **Drain old tasks:** stop creating v1 tasks and let old workers finish or reach compatible boundaries before retirement.
 
-Không tự ý chuyển một task giữa hai workflow nếu step mới thay đổi thứ tự side effect hoặc semantics dữ liệu. Có thể cần giữ handler v1 cho đến khi toàn bộ task cũ hoàn tất.
+Never abruptly shift running tasks across workflows if new steps reorder side effects or alter data semantics. Retain v1 handlers until all legacy tasks finish.
 
-### 7.4. Message payload cũng cần tương thích
+### 7.4. Message payloads require compatibility too
 
-Queue có thể giữ message được tạo từ nhiều ngày trước. Worker mới phải hiểu payload cũ trong thời gian retention và retry window. Nếu thay schema message, dùng version field, additive evolution, tolerant parsing hoặc queue/topic version mới. Không xóa handler cho message cũ khi còn message chưa xử lý hoặc dead-letter cần replay.
+Queues can retain messages produced days earlier. New workers must read legacy payloads across retention and retry windows. Use version fields, additive evolution, tolerant parsing, or versioned queues/topics. Never drop legacy message handlers while queued or dead-lettered messages remain replayable.
 
-### 7.5. Không serialize trạng thái runtime
+### 7.5. Never serialize runtime state
 
-Tránh lưu trực tiếp object của framework, class name, pointer, stack frame, file descriptor hoặc trạng thái trong-memory vào checkpoint. Những thứ này phụ thuộc ngôn ngữ, thư viện và phiên bản binary. Lưu dữ liệu nghiệp vụ ổn định: task ID, step ID, cursor, object reference, checksum và version.
+Avoid storing framework objects, class names, pointers, stack frames, file descriptors, or in-memory closures in checkpoints. These couple checkpoints tightly to languages, libraries, and binary builds. Persist stable domain data: task IDs, step IDs, cursors, object references, checksums, and versions.
 
-## 8. Tích hợp với Kubernetes worker Deployment
+## 8. Integrating with Kubernetes worker Deployments
 
-### 8.1. Lifecycle của Pod
+### 8.1. Pod lifecycle
 
-Khi Deployment thay Pod, Kubernetes gửi tín hiệu kết thúc tới container và chờ trong `terminationGracePeriodSeconds`. `preStop` chạy trước SIGTERM và thời gian hook được tính vào grace period. Ứng dụng cần tự điều khiển queue consumer; readiness probe chỉ ảnh hưởng endpoint Service.
+When Deployments replace Pods, Kubernetes signals termination and waits up to `terminationGracePeriodSeconds`. `preStop` runs prior to SIGTERM and counts toward the grace period. Applications must control queue consumers directly; readiness probes only govern Service endpoints.
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 apiVersion: apps/v1
@@ -406,134 +406,134 @@ spec:
               value: "150"
 ```
 
-Ví dụ giả định image có lệnh `/app/workerctl` giao tiếp với worker qua Unix socket để yêu cầu drain; lệnh này dừng poll message và trả về nhanh sau khi trạng thái drain được ghi nhận. Ứng dụng vẫn phải xử lý SIGTERM vì preStop có thể thất bại hoặc Pod bị dừng theo cách khác. Nếu dùng HTTP control endpoint thay cho Unix socket, hãy bảo vệ endpoint nội bộ, dùng thao tác drain idempotent và không cho phép truy cập từ bên ngoài.
+This assumes the image ships `/app/workerctl` communicating over a Unix socket to request draining; the command stops polling and returns quickly once drain state is recorded. Apps must still handle SIGTERM in case `preStop` fails or Pods terminate differently. If using HTTP control endpoints instead of sockets, secure internal endpoints, make drain idempotent, and block external access.
 
-`maxUnavailable: 0` và `maxSurge: 1` giữ số replica sẵn sàng theo cấu hình rollout trong điều kiện đủ tài nguyên, nhưng không bảo đảm không có hai worker cùng xử lý task. Điều đó phải được giải quyết bằng broker semantics, lease, idempotency và fencing. Worker mới tăng thêm cũng có thể làm consumer concurrency tăng; cần giới hạn tổng concurrency và downstream capacity.
+`maxUnavailable: 0` and `maxSurge: 1` preserve ready replica counts when cluster capacity allows, yet do not stop dual task execution—that requires broker semantics, leases, idempotency, and fencing. Extra surge workers also raise total concurrency; cap global concurrency and downstream load.
 
-### 8.2. Readiness, liveness và drain state
+### 8.2. Readiness, liveness, and drain state
 
-- **Readiness:** báo worker có thể nhận việc mới hay không; khi drain bắt đầu, chuyển sang NotReady.
-- **Liveness:** báo tiến trình còn hoạt động; không nên fail liveness chỉ vì worker đang drain, nếu không kubelet có thể restart nó giữa quá trình checkpoint.
-- **Drain state:** trạng thái nội bộ điều khiển việc poll queue, scheduler và task mới.
+- **Readiness:** reports capacity to take new work; flip to NotReady once draining begins.
+- **Liveness:** reports process health; never fail liveness merely because a worker is draining, or kubelet may restart it mid-checkpoint.
+- **Drain state:** internal flag gating queue polling, scheduling, and new task intake.
 
-Không dùng liveness probe quá nhạy với queue latency hoặc dependency tạm thời; có thể tạo restart loop và làm tăng redelivery. Readiness không thay thế lệnh pause consumer.
+Do not make liveness probes sensitive to queue latency or transient dependencies; that triggers restart loops and redeliveries. Readiness never replaces pausing consumers.
 
-### 8.3. `terminationGracePeriodSeconds` và deadline nội bộ
+### 8.3. `terminationGracePeriodSeconds` and internal deadlines
 
-Grace period phải lớn hơn tổng thời gian dự kiến để:
+Grace periods must exceed expected time to:
 
-- Ngừng poll và đóng nhận task mới.
-- Hoàn tất chunk hiện tại hoặc ghi checkpoint.
-- Release lease/message nếu task chưa xong.
-- Flush log/trace và đóng client.
+- Stop polling and close task intake.
+- Finish current chunks or save checkpoints.
+- Release leases/messages if incomplete.
+- Flush logs/traces and close clients.
 
-Đặt deadline nội bộ thấp hơn grace period để worker có thời gian cleanup. Nếu tới deadline mà task không thể dừng an toàn, worker phải để task được giao lại theo cơ chế broker và không ack nhầm. Không dựa vào grace period như một bảo đảm tuyệt đối; node failure hoặc force deletion vẫn có thể làm process biến mất đột ngột.
+Set internal deadlines shorter than grace periods so cleanup completes safely. If tasks cannot stop cleanly by the deadline, ensure brokers redeliver safely and never prematurely ack. Never treat grace periods as absolute guarantees; node failures or forced deletions can still kill processes instantly.
 
-### 8.4. CronJob và scheduled task
+### 8.4. CronJobs and scheduled tasks
 
-CronJob có thể tạo Job mới trong lúc Job cũ vẫn đang chạy tùy concurrency policy. `Forbid` ngăn một số lần chạy chồng lấn của cùng CronJob; `Replace` thay Job đang chạy bằng Job mới; `Allow` cho phép chạy đồng thời. Chọn policy theo nghiệp vụ và vẫn cần idempotency/lock nếu nhiều scheduler hoặc nhiều cluster cùng kích hoạt task.
+CronJobs can spawn new Jobs while prior ones still run depending on concurrency policies. `Forbid` blocks overlapping runs within one CronJob; `Replace` swaps running Jobs; `Allow` permits concurrent runs. Pick policies matching business rules and still enforce idempotency/locks when multiple schedulers or clusters fire tasks.
 
-Với job dài hơn lịch chạy, hãy xác định có được phép overlap không, task nào có quyền sở hữu và cách xử lý lịch bị bỏ lỡ. Không dựa vào CronJob concurrency policy như một distributed lock toàn hệ thống.
+For jobs outlasting schedule intervals, decide whether overlap is allowed, who holds ownership, and how missed runs behave. Never treat CronJob concurrency policy as a system-wide distributed lock.
 
-## 9. Chọn deployment strategy cho worker dài hạn
+## 9. Selecting deployment strategies for long-running workers
 
-| Chiến lược | Cách thu hồi worker cũ | Ưu điểm | Rủi ro/cần chuẩn bị |
+| Strategy | How old workers retire | Pros | Risks / prerequisites |
 | --- | --- | --- | --- |
-| Recreate | Dừng fleet cũ rồi mới chạy fleet mới | Đơn giản, không có hai phiên bản cùng consume nếu drain đúng | Có khoảng không xử lý; backlog tăng; task đang chạy cần checkpoint hoặc hoàn tất |
-| Rolling Update | Thay worker từng phần, cũ và mới cùng tồn tại | Giữ năng lực xử lý trong rollout | Message/checkpoint phải tương thích chéo; tổng concurrency có thể tăng |
-| Blue-Green | Chạy fleet Green song song, sau đó chuyển quyền consume | Có thể chuẩn bị/kiểm thử Green trước khi chuyển | Hai fleet cùng consume có thể xử lý trùng; cần cơ chế ownership/cutover rõ |
-| Canary | Chỉ một nhóm worker/partition/job type chạy phiên bản mới | Giới hạn phạm vi và quan sát lỗi sớm | Cần định tuyến/partition rõ; shared side effect vẫn có thể ảnh hưởng toàn hệ thống |
+| Recreate | Stop old fleet before starting new fleet | Simple; zero concurrent version consumption if drained properly | Processing gap; backlogs grow; active tasks must checkpoint or finish |
+| Rolling Update | Replace workers incrementally; old and new coexist | Preserves capacity during rollout | Messages/checkpoints must be cross-compatible; concurrency may spike |
+| Blue-Green | Run Green fleet alongside, then switch consume ownership | Green can be staged/verified pre-cutover | Both fleets consuming duplicates work; requires clear ownership/cutover |
+| Canary | Subset of workers/partitions/job types run new version | Bounds blast radius and catches bugs early | Needs clean routing/partitioning; shared side effects can still impact globally |
 
 ### 9.1. Recreate
 
-Recreate phù hợp khi không thể chạy đồng thời hai phiên bản hoặc workflow/checkpoint chưa tương thích. Trình tự:
+Recreate fits when versions cannot coexist or workflows/checkpoints are incompatible. Sequence:
 
-1. Dừng scheduler hoặc producer tạo loại task cần bảo trì nếu cần.
-2. Drain worker cũ, chờ task hoàn tất hoặc checkpoint.
-3. Xác minh lease/message đã được release hoặc sẽ hết hạn.
-4. Thu hồi fleet cũ.
-5. Khởi động fleet mới, xác minh handler đọc được task/checkpoint cũ.
-6. Resume queue và theo dõi backlog.
+1. Stop schedulers or producers generating affected tasks if needed.
+2. Drain old workers, letting tasks finish or checkpoint.
+3. Confirm leases/messages are released or expiring cleanly.
+4. Retire old fleet.
+5. Start new fleet and verify handlers read legacy tasks/checkpoints.
+6. Resume queues and monitor backlogs.
 
-Queue có thể giữ backlog trong lúc không có consumer, nhưng phải đủ retention và không vượt message TTL. Recreate không phù hợp nếu yêu cầu xử lý liên tục mà không có capacity dự phòng.
+Queues buffer backlogs while consumers are down, requiring sufficient retention and message TTLs. Recreate does not suit continuous-processing requirements lacking spare catch-up capacity.
 
 ### 9.2. Rolling Update
 
-Trong Rolling Update, worker cũ và mới cùng chạy trong một khoảng thời gian. Đây là cách thuận tiện nhưng yêu cầu:
+During Rolling Updates, old and new workers coexist. This is convenient but demands:
 
-- Worker mới hiểu message/checkpoint cũ.
-- Worker cũ không bị gửi payload hoặc event mà nó không hiểu.
-- Lease/consumer group ngăn hai worker xử lý cùng task.
-- Tổng concurrency không vượt capacity database/queue/downstream.
-- Drain của từng Pod hoàn tất trước khi force terminate.
+- New workers read old messages and checkpoints.
+- Old workers never receive new payloads or events they cannot parse.
+- Leases/consumer groups block dual execution of the same task.
+- Combined concurrency stays within database/queue/downstream limits.
+- Each Pod drains before forced termination.
 
-Nếu checkpoint schema mới không tương thích worker cũ, không rollout đồng thời. Có thể triển khai worker mới ở chế độ không consume, chuyển dữ liệu/checkpoint, sau đó cutover có kiểm soát.
+If new checkpoint schemas break old workers, do not roll out concurrently. Deploy new workers with consumption disabled, migrate data/checkpoints, and perform controlled cutover.
 
 ### 9.3. Blue-Green
 
-Blue-Green worker cần phân biệt “fleet chạy” với “fleet có quyền nhận message”. Chạy Green để kiểm tra health không có nghĩa Green nên consume cùng queue production. Hai consumer group khác nhau có thể cùng nhận mọi message và gây side effect trùng.
+Blue-Green workers must separate "fleet running" from "fleet authorized to consume." Starting Green for health checks does not mean Green should pull from production queues. Two distinct consumer groups can read every message and duplicate side effects.
 
-Một quy trình an toàn:
+Safe procedure:
 
-1. Deploy Green với consumption disabled hoặc chỉ đọc health/config.
-2. Xác minh Green đọc được message mẫu và checkpoint fixture cũ.
-3. Pause fetch ở Blue, drain task đang chạy và checkpoint.
-4. Chuyển quyền consume/partition ownership sang Green theo broker/coordinator.
-5. Theo dõi backlog, lease và kết quả task.
-6. Giữ Blue không consume trong rollback window; nếu rollback, drain Green rồi chuyển quyền lại.
+1. Deploy Green with consumption disabled or running health/config checks only.
+2. Verify Green parses sample messages and old checkpoint fixtures.
+3. Pause fetching on Blue, drain active tasks, and checkpoint.
+4. Shift consume rights/partition ownership to Green via broker/coordinator.
+5. Monitor backlogs, leases, and task outcomes.
+6. Keep Blue idle during rollback windows; to roll back, drain Green and revert ownership.
 
-Nếu queue/broker hỗ trợ consumer group rebalance, cần hiểu offset và assignment khi chuyển group. Nếu Blue và Green dùng cùng group, broker có thể phân phối partition giữa chúng; điều này có thể là rolling behavior mong muốn nhưng không phải cutover toàn bộ. Nếu dùng group khác, cả hai có thể đọc cùng dữ liệu độc lập.
+For brokers supporting consumer group rebalances, understand offsets and assignments during transfers. Sharing one group between Blue and Green rebalances partitions across both—yielding rolling behavior rather than clean cutover. Using separate groups lets both read independently.
 
 ### 9.4. Canary
 
-Canary worker có thể nhận một tập nhỏ task theo queue, topic, partition, tenant hoặc loại job. Cần đảm bảo:
+Canary workers handle a small subset of tasks by queue, topic, partition, tenant, or job type. Ensure:
 
-- Một task chỉ có một owner hợp lệ tại một thời điểm.
-- Task trong cùng workflow không bị chia phiên bản nếu state không tương thích.
-- Consumer mới xử lý được checkpoint cũ.
-- Side effect và downstream được theo dõi theo worker version.
-- Có thể dừng phân phối task mới tới Canary và drain các task đang chạy.
+- Each task has one valid owner at a time.
+- Tasks within a workflow are not split across incompatible state versions.
+- New consumers handle legacy checkpoints.
+- Side effects and downstreams are monitored by worker version.
+- Task dispatch to Canary can halt cleanly while active tasks drain.
 
-Chỉ chạy 1% worker không nhất thiết có nghĩa chỉ xử lý 1% task. Cần xem partition assignment, concurrency và workload distribution; một partition có thể chứa tenant hoặc task nặng chiếm phần lớn tải.
+Running 1% of workers does not guarantee handling 1% of tasks. Inspect partition assignments, concurrency, and skew; one partition may carry a heavy tenant or costly tasks dominating load.
 
-## 10. Chiến lược xử lý task khi phiên bản cũ cần rút lui
+## 10. Task-handling strategies when old versions retire
 
-### 10.1. Task ngắn, có thể chạy lại toàn bộ
+### 10.1. Short, cheaply restartable tasks
 
-Với task nhỏ, thu hồi worker sau khi ngừng nhận message mới; message chưa ack được giao lại và handler idempotent xử lý từ đầu. Không cần checkpoint chi tiết nếu chi phí chạy lại thấp và side effect được bảo vệ.
+For tiny tasks, stop intake and retire workers; unacked messages redeliver and idempotent handlers re-execute from scratch. Fine-grained checkpoints aren't needed if rerun cost is low and side effects are guarded.
 
-### 10.2. Task dài, có thể chia chunk
+### 10.2. Long, chunkable tasks
 
-Chia task thành các chunk có kích thước giới hạn. Mỗi chunk:
+Split work into bounded chunks. Each chunk:
 
-1. Đọc cursor/checkpoint hiện tại.
-2. Xử lý một batch.
-3. Ghi output idempotent.
-4. Lưu checkpoint sau commit.
-5. Kiểm tra drain/cancellation signal.
-6. Nếu đang drain, release task để worker mới tiếp tục.
+1. Reads current cursor/checkpoint.
+2. Processes one batch.
+3. Writes outputs idempotently.
+4. Persists checkpoint post-commit.
+5. Checks drain/cancellation signals.
+6. Yields/releases task if draining so a new worker resumes.
 
-Đây thường là cách dễ kiểm soát nhất cho ETL, export, reindex và batch processing.
+Usually the easiest controllable approach for ETL, exports, reindexing, and batch jobs.
 
-### 10.3. Workflow nhiều bước hoặc không thể chia đều
+### 10.3. Multi-step or non-uniform workflows
 
-Lưu trạng thái từng step và output reference. Worker mới có thể tiếp tục ở step tiếp theo thay vì chạy lại toàn bộ workflow. Step có side effect cần trạng thái `STARTED`, `SUCCEEDED`, `FAILED/UNKNOWN` và cơ chế reconcile khi không biết kết quả bên ngoài.
+Persist per-step state and output references. New workers resume at the next incomplete step instead of restarting entire workflows. Steps with side effects need `STARTED`, `SUCCEEDED`, and `FAILED/UNKNOWN` states plus reconciliation for ambiguous external calls.
 
-### 10.4. Task không thể checkpoint
+### 10.4. Non-checkpointable tasks
 
-Một số tác vụ phụ thuộc trạng thái trong-memory hoặc thư viện không thể serialize. Có các lựa chọn:
+Some tasks rely on in-memory state or unserializable libraries. Options:
 
-- Chờ task hoàn tất trước khi thu hồi worker.
-- Giới hạn thời lượng task để luôn nằm trong drain window.
-- Tách task thành process/step nhỏ hơn có đầu vào/đầu ra bền vững.
-- Giữ worker version cũ cho tới khi task cũ hoàn tất.
-- Dùng workflow engine có durable execution nếu tác vụ nhiều bước và cần resume lâu dài.
+- Wait for task completion before retiring workers.
+- Bound task durations inside drain windows.
+- Break tasks into smaller processes/steps with durable inputs/outputs.
+- Keep old worker versions running until legacy tasks finish.
+- Adopt durable execution workflow engines for long multi-step resumability.
 
-Không giả vờ rằng một task không checkpoint có thể resume chỉ bằng cách lưu phần trăm hoàn thành. Cần xác định state thực sự cần để tiếp tục.
+Never pretend an uncheckpointable task is resumable merely by saving a percentage complete. Identify the exact state needed to continue.
 
-## 11. Ví dụ xử lý chunk và checkpoint
+## 11. Chunking and checkpointing example
 
-Pseudocode dưới đây mô tả một worker xử lý theo batch:
+Pseudocode for a batch-processing worker:
 
 ```text
 handle(message, shutdown_signal):
@@ -566,213 +566,213 @@ handle(message, shutdown_signal):
     ack(message)
 ```
 
-Pseudocode cần được điều chỉnh theo broker và storage. Nếu output không nằm cùng database transaction với checkpoint, dùng object key/idempotency key ổn định và quy trình xác minh. Khi lease renewal thất bại, worker phải ngừng ghi; không tiếp tục chỉ vì process vẫn chạy.
+Adapt pseudocode to exact brokers and stores. When outputs cannot share a DB transaction with checkpoints, use deterministic object/idempotency keys and verification checks. Once lease renewal fails, stop writing immediately rather than continuing just because the process is still up.
 
-### 11.1. Lưu checkpoint khi có signal
+### 11.1. Saving checkpoints on signals
 
-Signal handler nên đặt cờ cancellation hoặc gửi thông báo tới vòng xử lý chính; không nên thực hiện transaction database phức tạp ngay trong signal handler. Main loop kiểm tra cờ tại safe point, hoàn tất hoặc hủy chunk theo policy rồi lưu checkpoint.
+Signal handlers should set cancellation flags or notify the main loop, avoiding complex database transactions directly inside signal handlers. The main loop checks flags at safe points, finishes or cancels chunks per policy, and persists checkpoints.
 
-### 11.2. Task completion và ack
+### 11.2. Task completion and ack
 
-Ghi trạng thái `COMPLETED` bền vững trước khi ack message. Nếu worker chết giữa hai bước, message có thể được giao lại; worker mới thấy task hoàn tất và ack mà không chạy lại. Nếu ack trước khi ghi `COMPLETED`, task có thể mất khi worker chết.
+Durably persist `COMPLETED` state before acking the message. Crashing between those two steps triggers redelivery; the new worker sees completion and acks without repeating work. Acking before persisting `COMPLETED` risks losing tasks on crash.
 
-## 12. Quan sát và cảnh báo
+## 12. Observability and alerting
 
-### 12.1. Metrics worker
+### 12.1. Worker metrics
 
-| Nhóm | Chỉ số |
+| Category | Metrics |
 | --- | --- |
-| Queue | Queue depth, oldest message age, enqueue/dequeue rate, redelivery count |
-| Processing | Active tasks, task duration, chunk duration, completion/failure rate |
-| Checkpoint | Checkpoint age, checkpoint write latency, resume count, bytes/state size |
-| Lease | Lease renew failures, expired leases, fencing rejection, concurrent owner conflict |
-| Shutdown | Drain start, drain duration, tasks completed/checkpointed/released, forced termination |
-| Compatibility | Task/workflow version, checkpoint schema version, unsupported checkpoint count |
-| Side effect | Idempotency conflict, duplicate suppression, outbox lag, reconciliation required |
-| Runtime | CPU, memory, restart, OOMKill, termination reason |
+| Queue | Queue depth, oldest message age, enqueue/dequeue rates, redelivery counts |
+| Processing | Active tasks, task duration, chunk duration, completion/failure rates |
+| Checkpoint | Checkpoint age, checkpoint write latency, resume counts, bytes/state size |
+| Lease | Lease renewal failures, expired leases, fencing rejections, concurrent owner conflicts |
+| Shutdown | Drain starts, drain duration, tasks completed/checkpointed/released, forced terminations |
+| Compatibility | Task/workflow versions, checkpoint schema versions, unsupported checkpoint counts |
+| Side effects | Idempotency conflicts, duplicate suppressions, outbox lag, reconciliations needed |
+| Runtime | CPU, memory, restarts, OOMKills, termination reasons |
 
-### 12.2. Alert nên có
+### 12.2. Essential alerts
 
-- Oldest message age tăng vượt SLA xử lý.
-- Queue depth tăng liên tục dù worker đang healthy.
-- Nhiều message redelivery hoặc dead-letter.
-- Checkpoint cũ hơn giới hạn cho phép đối với task đang chạy.
-- Lease expiry hoặc fencing rejection tăng đột biến.
-- Worker bị SIGKILL/forced termination khi đang có active task.
-- Drain duration thường xuyên vượt grace period.
-- Worker mới không đọc được checkpoint hoặc payload version cũ.
-- Replica/DB/queue lag tăng trong lúc rollout.
+- Oldest message age exceeds processing SLAs.
+- Queue depth rises steadily despite healthy workers.
+- Elevated message redeliveries or dead-letters.
+- Checkpoint age exceeds bounds on active tasks.
+- Spikes in lease expiries or fencing rejections.
+- Workers hitting SIGKILL/forced termination while holding active tasks.
+- Drain durations frequently exceeding grace periods.
+- New workers failing to parse legacy checkpoints or payloads.
+- Replica/DB/queue lag climbing during rollouts.
 
-### 12.3. Log và trace
+### 12.3. Logs and traces
 
-Mỗi task nên có `task_id`, `workflow_version`, `worker_version`, `checkpoint_schema_version`, `attempt`, `lease_epoch` và correlation ID. Không đưa payload nhạy cảm, token hoặc dữ liệu cá nhân không cần thiết vào log. Dùng trace để theo dõi các step và side effect liên quan.
+Include `task_id`, `workflow_version`, `worker_version`, `checkpoint_schema_version`, `attempt`, `lease_epoch`, and correlation IDs per task. Omit sensitive payloads, tokens, or unnecessary PII. Use traces to link steps and side effects.
 
-## 13. Kiểm thử trước khi phát hành worker mới
+## 13. Pre-release testing for new workers
 
-### 13.1. Kiểm thử graceful shutdown
+### 13.1. Testing graceful shutdown
 
-Chạy task dài, gửi SIGTERM ở các thời điểm khác nhau:
+Run long tasks and inject SIGTERM at distinct points:
 
-- Trước khi nhận message.
-- Sau khi nhận message nhưng trước khi bắt đầu.
-- Giữa một chunk.
-- Sau khi ghi output nhưng trước checkpoint.
-- Sau checkpoint nhưng trước ack.
-- Trong lúc lease renewal lỗi.
-- Trong lúc gọi external API.
+- Before receiving a message.
+- After receiving a message before starting work.
+- Mid-chunk.
+- After writing outputs before checkpointing.
+- After checkpointing before acking.
+- During lease renewal failures.
+- Mid-external API calls.
 
-Xác minh không mất task, không tạo side effect trùng và worker thoát đúng deadline.
+Confirm zero lost tasks, zero duplicate side effects, and timely worker exits within deadlines.
 
-### 13.2. Kiểm thử crash và redelivery
+### 13.2. Testing crashes and redelivery
 
-Mô phỏng SIGKILL hoặc process crash không có graceful shutdown. Broker phải giao lại message; worker mới resume từ checkpoint hoặc chạy lại idempotently. Kiểm tra trường hợp checkpoint commit thành công nhưng ack thất bại.
+Simulate SIGKILL or abrupt process crashes without graceful shutdown. Brokers must redeliver; new workers resume from checkpoints or rerun idempotently. Test checkpoint commit succeeding while ack fails.
 
-### 13.3. Kiểm thử tương thích phiên bản
+### 13.3. Testing cross-version compatibility
 
-- Worker mới đọc checkpoint được tạo bởi worker cũ.
-- Worker mới xử lý message cũ còn trong queue/dead-letter.
-- Worker cũ không bị gửi payload mới trước khi đã rút lui.
-- Checkpoint migration có thể chạy lại an toàn.
-- Task đang ở step giữa workflow không bị đổi semantics khi resume.
-- Rollback về worker cũ không làm mất khả năng đọc checkpoint đã được worker mới cập nhật.
+- New workers read checkpoints created by old workers.
+- New workers process legacy messages in queues/DLQs.
+- Old workers never receive new payloads prior to retirement.
+- Checkpoint migrations are safely repeatable.
+- Tasks mid-workflow do not change semantics upon resume.
+- Rolling back to old workers does not break checkpoints updated by new workers.
 
-### 13.4. Kiểm thử tải và drain
+### 13.4. Load and drain testing
 
-Đo thời gian drain với số lượng task đang chạy khác nhau, chunk size và downstream latency khác nhau. Xác minh queue backlog, oldest message age, database connections và lease không vượt ngưỡng. Nếu tăng `maxSurge`, kiểm tra tổng concurrency mới/cũ và capacity dependency.
+Measure drain times across varying active task counts, chunk sizes, and downstream latencies. Confirm queue backlogs, oldest message age, DB connections, and leases stay within thresholds. Under `maxSurge`, verify total mixed concurrency and dependency headroom.
 
-## 14. Runbook thu hồi worker cũ
+## 14. Runbook for retiring old workers
 
-| Bước | Hành động | Bằng chứng cần có |
+| Step | Action | Required evidence |
 | --- | --- | --- |
-| 1. Preflight | Xác nhận worker mới đọc được message/checkpoint cũ | Contract test, fixture và compatibility report |
-| 2. Prepare | Kiểm tra queue, lease, checkpoint store, capacity và alert | Dashboard/health đạt |
-| 3. Stop intake | Đánh dấu worker cũ draining, ngừng poll/scheduler | Không có task mới được nhận bởi Pod cũ |
-| 4. Finish safe unit | Hoàn tất chunk hoặc checkpoint task đang chạy | Checkpoint durable và output nhất quán |
-| 5. Release ownership | Ack task hoàn tất; release/nack task dang dở theo broker | Lease/message state xác minh được |
-| 6. Terminate | Chờ worker thoát trong grace period | Không có forced kill hoặc task owner còn stale |
-| 7. Start new | Cho worker mới nhận task | Resume test và version telemetry đạt |
-| 8. Observe | Theo dõi redelivery, backlog, duration, error và side effect | Metrics trong ngưỡng |
-| 9. Retire old | Gỡ image/config/handler cũ sau khi không còn task cần | Queue, checkpoint và DLQ không còn dependency cũ |
-| 10. Close | Lưu release record và action item | Audit/change record |
+| 1. Preflight | Confirm new workers read old messages/checkpoints | Contract tests, fixtures, compatibility report |
+| 2. Prepare | Check queues, leases, checkpoint stores, capacity, alerts | Healthy dashboards |
+| 3. Stop intake | Put old workers into draining; stop polling/schedulers | Zero new tasks claimed by old Pods |
+| 4. Finish safe unit | Complete current chunk or checkpoint active tasks | Durable checkpoints and consistent outputs |
+| 5. Release ownership | Ack finished tasks; release/nack incomplete tasks per broker | Verified lease/message states |
+| 6. Terminate | Wait for workers to exit within grace period | Zero forced kills or stale owners |
+| 7. Start new | Enable new workers to consume tasks | Resume tests and version telemetry pass |
+| 8. Observe | Watch redeliveries, backlogs, durations, errors, side effects | Metrics within bounds |
+| 9. Retire old | Decommission legacy images/configs/handlers once clear | Queues, checkpoints, and DLQs free of legacy deps |
+| 10. Close | Archive release record and follow-ups | Audit/change log |
 
-### 14.1. Nếu worker không drain kịp
+### 14.1. When workers fail to drain on time
 
-1. Xác định task nào đang giữ Pod và checkpoint gần nhất.
-2. Kiểm tra task có thể dừng ở safe point hay cần hoàn tất.
-3. Nếu checkpoint hợp lệ, dừng poll, lưu checkpoint, release lease và cho phép worker mới resume.
-4. Nếu không có checkpoint, cân nhắc tăng grace period trong một lần rollout có kiểm soát hoặc chờ task hoàn tất.
-5. Nếu phải force terminate, bảo đảm lease/visibility timeout và idempotency cho redelivery; không ack task dang dở.
-6. Theo dõi worker mới nhận lại task và đối soát side effect.
+1. Identify which task pins the Pod and its latest checkpoint.
+2. Determine whether the task can halt at a safe point or must finish.
+3. If checkpoints are valid, stop polling, save checkpoint, release lease, and let new workers resume.
+4. Without checkpoints, consider raising grace periods for a controlled rollout or waiting for completion.
+5. If forced termination is unavoidable, ensure lease/visibility timeouts and idempotency handle redelivery; never ack unfinished tasks.
+6. Monitor new workers picking up the task and reconcile side effects.
 
-Không tăng grace period vô hạn để che giấu task không thể dừng. Hãy giảm kích thước chunk hoặc thiết kế durable workflow ở lần cải tiến tiếp theo.
+Never stretch grace periods indefinitely to mask unstoppable tasks. Shrink chunks or adopt durable workflows in the next iteration.
 
-## 15. Tình huống vận hành
+## 15. Operational scenarios
 
-### Tình huống A — Pod bị SIGKILL giữa lúc xuất báo cáo
+### Scenario A — Pod killed by SIGKILL mid-report export
 
-Worker chạy 45 phút, nhưng Pod có grace period 30 giây. Task chưa lưu tiến độ nên worker mới bắt đầu lại từ đầu.
+A worker runs 45-minute exports under a 30-second Pod grace period. Tasks lack progress checkpoints, forcing new workers to restart from scratch.
 
-**Cách xử lý:** chia báo cáo theo batch/partition, lưu cursor và output reference sau mỗi batch, đặt drain deadline và grace period phù hợp. Nếu task chưa thể checkpoint, giữ worker cũ cho tới khi task kết thúc hoặc thiết kế lại thành workflow có step bền vững.
+**Resolution:** split exports by batch/partition, save cursors and output references after each batch, and configure aligned drain deadlines and grace periods. For uncheckpointable tasks, retain old workers until completion or redesign into durable stepped workflows.
 
-### Tình huống B — Message được giao hai lần
+### Scenario B — Message delivered twice
 
-Worker A mất heartbeat, lease hết hạn và worker B nhận cùng task. Worker A vẫn chạy và cả hai cùng ghi kết quả.
+Worker A loses heartbeats, its lease expires, and Worker B picks up the same task. Worker A stays alive and both write results concurrently.
 
-**Cách xử lý:** dùng lease epoch/fencing token được kiểm tra tại storage, idempotency key cho chunk và transaction/conditional update. Khi lease renewal thất bại, A phải ngừng side effect.
+**Resolution:** enforce lease epochs/fencing tokens validated at storage, per-chunk idempotency keys, and transactional/conditional updates. Stop A's side effects immediately when lease renewal fails.
 
-### Tình huống C — Worker mới không đọc checkpoint cũ
+### Scenario C — New worker fails to read old checkpoints
 
-Worker v2 đổi `cursor.last_id` thành `offset` và xóa field cũ. Các task đang chạy từ v1 không resume được.
+Worker v2 renames `cursor.last_id` to `offset` and drops the old field. In-flight v1 tasks fail to resume.
 
-**Cách xử lý:** giữ schema cũ trong giai đoạn chuyển tiếp, viết adapter đọc v1 và chuyển sang schema mới, hoặc drain toàn bộ task v1 trước khi thu hồi. Có fixture checkpoint thực tế để kiểm thử.
+**Resolution:** maintain legacy schema support during transitions, write adapters converting v1 into the new schema, or drain all v1 tasks before retiring old workers. Test against real legacy checkpoint fixtures.
 
-### Tình huống D — Ack trước checkpoint
+### Scenario D — Ack before checkpoint
 
-Worker ack message sau khi xử lý xong chunk nhưng chết trước khi ghi checkpoint. Broker không giao lại message vì đã ack.
+A worker acks a message after finishing a chunk, then crashes before writing its checkpoint. The broker will not redeliver an acked message.
 
-**Cách xử lý:** thay đổi thứ tự để output và checkpoint được commit bền vững trước ack. Với task nhiều chunk, message chỉ ack khi task hoàn tất; task dở dang được release/requeue sau khi checkpoint đã lưu.
+**Resolution:** reorder steps so outputs and checkpoints durably commit before acking. For multi-chunk tasks, ack only upon full task completion; release/requeue unfinished tasks after checkpointing durably.
 
-### Tình huống E — Blue và Green cùng consume
+### Scenario E — Blue and Green both consuming
 
-Hai fleet dùng hai consumer group khác nhau trên cùng topic, cả hai đều nhận mọi message và cùng gửi email.
+Two fleets use distinct consumer groups on the same topic; both receive all messages and send duplicate emails.
 
-**Cách xử lý:** Green chỉ chạy health/compatibility check trước cutover; pause/drain Blue rồi chuyển ownership hoặc routing. Nếu cần shadow, vô hiệu side effect và dùng dữ liệu sandbox; không chạy hai consumer production độc lập mà không có deduplication rõ ràng.
+**Resolution:** run only health/compatibility checks on Green pre-cutover; pause/drain Blue before shifting ownership or routing. For shadowing, disable side effects and route to sandbox sinks; never run dual independent production consumers without explicit deduplication.
 
-### Tình huống F — Queue backlog tăng trong Recreate
+### Scenario F — Queue backlog grows during Recreate
 
-Fleet cũ đã dừng, fleet mới chưa Ready trong 4 phút. Queue giữ message nhưng oldest message age vượt SLA.
+The old fleet stops while the new fleet takes 4 minutes to become Ready. Queues retain messages, yet oldest message age breaches SLAs.
 
-**Cách xử lý:** dùng warm capacity hoặc rollout rolling/blue-green có cutover ownership, kiểm tra thời gian startup và broker retention. Nếu chấp nhận processing pause, thông báo SLA/degraded mode và bảo đảm queue retention đủ dài.
+**Resolution:** keep warm capacity or switch to Rolling/Blue-Green with ownership cutover; optimize startup times and check broker retention. If processing pauses are acceptable, communicate SLA/degraded windows and ensure queue retention suffices.
 
-## 16. Checklist trước khi thu hồi worker
+## 16. Pre-retirement worker checklist
 
-### Thiết kế task/checkpoint
+### Task and checkpoint design
 
-- [ ] Task dài có safe boundary và checkpoint bền vững.
-- [ ] Output và checkpoint được commit nhất quán hoặc có cơ chế idempotency/reconcile.
-- [ ] Checkpoint có schema version, workflow version và cursor semantics rõ.
-- [ ] Worker mới đọc được checkpoint/message cũ còn tồn tại.
-- [ ] Side effect dùng idempotency key, outbox/inbox hoặc sandbox phù hợp.
-- [ ] Lease renewal, fencing token và stale worker behavior được xác định.
+- [ ] Long tasks define safe boundaries and durable checkpoints.
+- [ ] Outputs and checkpoints commit consistently or use idempotency/reconciliation.
+- [ ] Checkpoints include explicit schema versions, workflow versions, and cursor semantics.
+- [ ] New workers read surviving legacy checkpoints and messages.
+- [ ] Side effects use idempotency keys, outboxes/inboxes, or sandboxes.
+- [ ] Lease renewals, fencing tokens, and stale-worker behavior are defined.
 
-### Shutdown và Kubernetes
+### Shutdown and Kubernetes
 
-- [ ] Worker có drain state và dừng poll message mới.
-- [ ] Readiness được cập nhật nhưng không bị nhầm là cơ chế pause queue.
-- [ ] SIGTERM handler lưu checkpoint và thoát an toàn.
-- [ ] `preStop` hook có tác dụng rõ và không tiêu hết grace period.
-- [ ] `terminationGracePeriodSeconds` lớn hơn shutdown deadline nội bộ.
-- [ ] Queue visibility timeout/lease đủ hoặc có heartbeat gia hạn.
-- [ ] Có kế hoạch khi bị SIGKILL/node failure không graceful.
+- [ ] Workers implement drain state and stop polling new messages.
+- [ ] Readiness updates without being mistaken for queue-pausing control.
+- [ ] SIGTERM handlers save checkpoints and exit safely.
+- [ ] `preStop` hooks perform meaningful work without exhausting grace periods.
+- [ ] `terminationGracePeriodSeconds` exceeds internal shutdown deadlines.
+- [ ] Queue visibility timeouts/leases suffice or use renewal heartbeats.
+- [ ] Recovery paths exist for non-graceful SIGKILLs or node failures.
 
-### Phát hành và vận hành
+### Release and operations
 
-- [ ] Chọn Recreate/Rolling/Blue-Green/Canary theo compatibility và queue semantics.
-- [ ] Tổng consumer concurrency không vượt capacity dependency.
-- [ ] Blue/Green không cùng xử lý side effect ngoài ý muốn.
-- [ ] Có dashboard backlog, oldest age, checkpoint age, lease và drain duration.
-- [ ] Đã thử SIGTERM, SIGKILL, redelivery và resume giữa các version.
-- [ ] Có runbook, owner, rollback và tiêu chí kết thúc hỗ trợ worker cũ.
+- [ ] Recreate/Rolling/Blue-Green/Canary chosen per compatibility and queue semantics.
+- [ ] Combined consumer concurrency stays within dependency capacity.
+- [ ] Blue/Green cannot unintentionally duplicate side effects.
+- [ ] Dashboards track backlog, oldest age, checkpoint age, leases, and drain duration.
+- [ ] SIGTERM, SIGKILL, redelivery, and cross-version resume are tested.
+- [ ] Runbooks, owners, rollbacks, and legacy retirement criteria exist.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-### Bài tập 1 — Xác định thứ tự shutdown
+### Exercise 1 — Determine shutdown order
 
-Một worker đang xử lý message trong queue. Hãy sắp xếp các bước: ack, lưu checkpoint, dừng poll, release lease và hoàn tất chunk. Giải thích vì sao thứ tự khác có thể làm mất task hoặc chạy trùng.
+A worker processes queued messages. Order these steps: ack, save checkpoint, stop polling, release lease, and finish chunk. Explain why other orderings risk losing tasks or repeating work.
 
-**Gợi ý:** dừng poll trước; hoàn tất chunk an toàn; commit output và checkpoint; nếu task hoàn tất thì ghi trạng thái completed rồi ack; nếu chưa hoàn tất thì release/nack hoặc để lease hết hạn sau khi checkpoint bền vững. Dừng heartbeat sau khi nhường quyền xử lý.
+**Hint:** stop polling first; finish safe chunk; commit output and checkpoint; if complete, record completed then ack; if incomplete, release/nack or let lease expire after durable checkpointing. Stop heartbeats after yielding ownership.
 
-### Bài tập 2 — Chọn checkpoint cho job ETL
+### Exercise 2 — Choose checkpoints for an ETL job
 
-Một job đọc 20 triệu row theo `id`, ghi dữ liệu đã chuẩn hóa sang bảng mới. Hãy đề xuất cursor, batch size, checkpoint và cách tránh ghi trùng khi batch được giao lại.
+A job reads 20 million rows by `id` and writes normalized records to a new table. Propose a cursor, batch size, checkpoint, and duplicate-write prevention upon batch redelivery.
 
-**Gợi ý:** dùng keyset cursor `id > last_id` với high watermark, xử lý theo batch, commit output và checkpoint cùng transaction nếu cùng DB; dùng unique key/upsert có kiểm tra và lưu checkpoint sau commit. Throttle theo latency và replica lag.
+**Hint:** use keyset cursor `id > last_id` bounded by a high watermark, process in batches, commit outputs and checkpoints in one transaction if sharing a DB; enforce unique keys/verified upserts and checkpoint post-commit. Throttle based on latency and replica lag.
 
-### Bài tập 3 — Tính thời gian drain
+### Exercise 3 — Calculate drain time
 
-Worker có tối đa 3 task đang chạy. Mỗi task còn tối đa 40 giây cho chunk hiện tại, checkpoint mất 5 giây, release lease mất 2 giây và cleanup mất 3 giây. Grace period là 60 giây. Có đủ thời gian nếu cả ba task chạy song song không? Cần lưu ý gì nếu shutdown xử lý tuần tự?
+A worker holds up to 3 active tasks. Each has up to 40s left on its current chunk, checkpointing takes 5s, releasing leases takes 2s, and cleanup takes 3s. Grace period is 60s. Is time sufficient if all three run concurrently? What if shutdown processes sequentially?
 
-**Gợi ý:** nếu ba task có thể checkpoint song song, thời gian gần đúng là 40 + 5 + 2 + 3 = 50 giây, còn 10 giây dự phòng. Nếu tuần tự, có thể cần tới 3 × 50 = 150 giây; cần concurrency-aware drain, giới hạn chunk hoặc tăng grace period có kiểm soát.
+**Hint:** if checkpointing runs concurrently, total is ~40 + 5 + 2 + 3 = 50s, leaving a 10s buffer. Sequentially, it could take 3 × 50 = 150s; implement concurrency-aware draining, shrink chunks, or adjust grace periods carefully.
 
-### Bài tập 4 — Tương thích checkpoint
+### Exercise 4 — Checkpoint compatibility
 
-Worker v1 lưu cursor là `last_id`; v2 muốn đổi thành `{partition, offset}`. Hãy mô tả cách rollout để task đang chạy không bị mất tiến độ.
+Worker v1 stores cursor `last_id`; v2 wants `{partition, offset}`. Describe how to roll out without losing in-flight task progress.
 
-**Gợi ý:** thêm schema version, v2 đọc cả v1 và v2, adapter chuyển cursor nếu có mapping rõ, ghi checkpoint mới theo schema version mới. Chỉ bỏ reader v1 sau khi không còn task/checkpoint cũ và rollback window kết thúc.
+**Hint:** add schema versions, let v2 read both v1 and v2, write adapters translating cursors if clean mappings exist, and write new checkpoints using the new schema version. Drop v1 readers only after legacy tasks/checkpoints finish and rollback windows close.
 
-### Bài tập 5 — Chọn chiến lược phát hành
+### Exercise 5 — Select release strategy
 
-Worker xử lý email có side effect, task chạy 10–30 phút và checkpoint đã hỗ trợ resume. Nhóm muốn phát hành v2 nhưng v2 thay đổi một phần workflow state. Hãy chọn giữa Rolling Update, Blue-Green, Canary hoặc Recreate và nêu điều kiện để rollout an toàn.
+A worker sends emails (with side effects), runs 10–30 minute tasks, and supports resumable checkpoints. The team wants to release v2, which modifies workflow state. Choose among Rolling Update, Blue-Green, Canary, or Recreate and list safety conditions.
 
-**Gợi ý:** nếu v2 đọc được checkpoint v1 và worker cũ/mới không xử lý trùng task, Rolling Update hoặc Canary có thể phù hợp. Nếu state không tương thích, drain task v1 hoặc giữ handler v1/adapter; Blue-Green cần chuyển quyền consume rõ, Recreate có thể tạo khoảng backlog nhưng dễ kiểm soát phiên bản. Email phải có idempotency/deduplication.
+**Hint:** if v2 reads v1 checkpoints and old/new workers cannot double-process tasks, Rolling Update or Canary may fit. If states are incompatible, drain v1 tasks or retain v1 handlers/adapters; Blue-Green needs explicit consume handoff, while Recreate creates backlog spikes in exchange for simple version isolation. Emails must enforce idempotency/deduplication.
 
-## Ghi nhớ
+## Key takeaways
 
-- Worker phải dừng nhận task mới trước khi drain task đang chạy; readiness không tự dừng queue consumer.
-- Checkpoint phải bền vững, ghi ở safe boundary và nhất quán với output trước khi ack task hoàn tất.
-- At-least-once delivery yêu cầu idempotency; lease hết hạn không tự dừng worker cũ, nên cần fencing hoặc conditional write.
-- Checkpoint và message payload là contract có version; worker mới phải đọc được trạng thái cũ trong thời gian chuyển tiếp.
-- SIGTERM, `preStop` và `terminationGracePeriodSeconds` cần phối hợp; force kill vẫn có thể xảy ra nên phải có recovery path.
-- Rolling Update, Blue-Green, Canary và Recreate có cách chuyển quyền consume khác nhau; không để hai fleet cùng phát side effect ngoài ý muốn.
-- Với task không thể checkpoint, hãy hoàn tất trước khi thu hồi, giới hạn thời lượng hoặc chuyển thành workflow nhiều step có trạng thái bền vững.
-- Đo backlog, oldest message age, checkpoint age, lease, drain duration và redelivery để biết việc thu hồi worker có an toàn không.
+- Workers must stop intake before draining active tasks; readiness alone never stops queue consumers.
+- Checkpoints must be durable, saved at safe boundaries, and consistent with outputs before acking completed tasks.
+- At-least-once delivery demands idempotency; expired leases do not stop stale workers, making fencing or conditional writes essential.
+- Checkpoints and message payloads are versioned contracts; new workers must parse legacy state during transitions.
+- SIGTERM, `preStop`, and `terminationGracePeriodSeconds` must coordinate; forced kills can still happen, requiring recovery paths.
+- Rolling Update, Blue-Green, Canary, and Recreate transfer consume ownership differently; prevent two fleets from emitting unintended side effects.
+- For uncheckpointable tasks, finish before retiring, bound durations, or convert into multi-step durable workflows.
+- Track backlogs, oldest message age, checkpoint age, leases, drain duration, and redeliveries to verify safe worker retirement.

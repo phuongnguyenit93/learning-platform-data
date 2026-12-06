@@ -1,16 +1,16 @@
-# Hợp đồng `io.rsocket.RSocket` và bốn phương thức tương tác
+# The `io.rsocket.RSocket` Contract and Four Interaction Methods
 
-Trong RSocket Java, `io.rsocket.RSocket` là hợp đồng API cốt lõi để một peer gửi và nhận các tương tác reactive. Interface này biểu diễn một endpoint RSocket đã được thiết lập; cùng một kiểu API được dùng ở cả phía requester và responder. Bốn phương thức tương tác chính là `fireAndForget`, `requestResponse`, `requestStream` và `requestChannel`.
+In RSocket Java, `io.rsocket.RSocket` is the core API contract for a peer to send and receive reactive interactions. This interface represents an established RSocket endpoint; the same API type is used on both the requester and responder sides. The four primary interaction methods are `fireAndForget`, `requestResponse`, `requestStream`, and `requestChannel`.
 
-Các phương thức trả về `Mono` hoặc `Flux`, vì vậy lời gọi API mô tả một thao tác bất đồng bộ. Khi publisher được subscribe, runtime thực hiện tương tác trên kết nối. Kiểu publisher cho biết caller sẽ nhận được một kết quả, một chuỗi kết quả hay chỉ theo dõi việc gửi request.
+These methods return `Mono` or `Flux`, so an API call describes an asynchronous operation. When the publisher is subscribed to, the runtime executes the interaction over the connection. The publisher type indicates whether the caller will receive a single result, a stream of results, or only track the request dispatch.
 
-## 1. Vai trò của interface RSocket
+## 1. Role of the RSocket Interface
 
-`RSocket` là abstraction ở tầng tương tác. Nó không phải socket TCP thông thường và cũng không phải class dùng để tự mã hóa frame. Transport và protocol runtime đảm nhiệm việc truyền frame, stream ID, serialization và flow control; ứng dụng gọi các phương thức trên interface để khởi tạo tương tác.
+`RSocket` is an interaction-layer abstraction. It is neither a regular TCP socket nor a class for manually encoding frames. The transport and protocol runtime handle frame transmission, stream IDs, serialization, and flow control; the application calls methods on the interface to initiate interactions.
 
-Một peer có thể vừa khởi tạo request vừa xử lý request từ peer bên kia. Vì vậy, không nên hiểu `RSocket` là interface chỉ dành cho client. Khi kết nối hai chiều đã được thiết lập, mỗi phía có thể giữ một endpoint để gửi request sang phía còn lại.
+A peer can both initiate requests and handle requests from the other peer. Therefore, `RSocket` should not be thought of as a client-only interface. Once a bidirectional connection is established, each side can hold an endpoint to send requests to the other side.
 
-Các phương thức tương tác cốt lõi có dạng:
+The core interaction methods take the following form:
 
 ```java
 public interface RSocket {
@@ -24,20 +24,20 @@ public interface RSocket {
 }
 ```
 
-Đây là phần hợp đồng tương tác chính được rút gọn để dễ đọc. Interface trong thư viện còn có các phương thức phục vụ metadata và vòng đời kết nối, tùy phiên bản RSocket Java.
+This is a simplified view of the main interaction contract for readability. The interface in the library also includes methods for metadata and connection lifecycle, depending on the RSocket Java version.
 
-## 2. Payload là đơn vị dữ liệu của RSocket
+## 2. Payload as RSocket's Unit of Data
 
-Bốn phương thức nhận hoặc trả về `io.rsocket.Payload`. Payload có hai vùng nội dung:
+The four methods accept or return `io.rsocket.Payload`. A Payload has two content regions:
 
-| Vùng | Vai trò | Ví dụ |
+| Region | Role | Examples |
 |---|---|---|
-| Data | Nội dung chính của request hoặc response. | JSON của `QuoteRequest`, bytes của ảnh, dữ liệu nhị phân. |
-| Metadata | Thông tin bổ sung để định tuyến hoặc diễn giải data. | Route, authentication, trace context, tenant. |
+| Data | Primary content of the request or response. | JSON of `QuoteRequest`, image bytes, binary data. |
+| Metadata | Additional information to route or interpret data. | Route, authentication, trace context, tenant. |
 
-Payload không tự mang một kiểu Java như `Quote` hay `Order`. Ở API mức thấp, ứng dụng làm việc với bytes và cần encoder/decoder để chuyển giữa object với payload. Spring RSocket có thể thực hiện việc này thông qua `RSocketStrategies` và message codecs.
+Payload does not inherently carry a Java type like `Quote` or `Order`. At the low-level API, applications work with bytes and need encoders/decoders to convert between objects and payloads. Spring RSocket can handle this via `RSocketStrategies` and message codecs.
 
-Tạo payload đơn giản:
+Creating simple payloads:
 
 ```java
 Payload request = DefaultPayload.create("ACME");
@@ -47,24 +47,24 @@ Payload requestWithMetadata = DefaultPayload.create(
     "{\"traceId\":\"trace-123\"}");
 ```
 
-Ví dụ thứ hai minh họa data và nội dung metadata dưới dạng chuỗi. MIME type mô tả metadata phải được cấu hình/thống nhất riêng giữa hai phía; chuỗi JSON ở đây là nội dung metadata, không phải tên MIME type.
+The second example illustrates data and metadata content as strings. The MIME type describing the metadata must be configured/agreed upon separately between both sides; the JSON string here is the metadata content, not the MIME type name.
 
-`Payload` thường được triển khai trên Netty `ByteBuf` và có thể là đối tượng reference-counted. Khi dùng API mức thấp, hãy tuân thủ quy tắc ownership của phiên bản thư viện: không truy cập buffer sau khi đã release, không release quá sớm khi runtime còn sử dụng, và release payload nhận được sau khi đã xử lý nếu ứng dụng đang sở hữu reference đó. Không giữ `ByteBuf` qua ranh giới bất đồng bộ nếu chưa `retain()` đúng cách.
+`Payload` is often implemented on top of Netty `ByteBuf` and can be a reference-counted object. When using the low-level API, follow the ownership rules of your library version: do not access the buffer after it has been released, do not release it prematurely while the runtime is still using it, and release received payloads after processing if the application owns that reference. Do not pass a `ByteBuf` across asynchronous boundaries without properly calling `retain()`.
 
-## 3. Bốn phương thức tương tác
+## 3. Four Interaction Methods
 
-| Phương thức | Request đầu vào | Kết quả API | Mô hình tương tác |
+| Method | Input request | API return | Interaction model |
 |---|---|---|---|
-| `fireAndForget(Payload)` | Một payload | `Mono<Void>` | Một chiều, không chờ response payload. |
-| `requestResponse(Payload)` | Một payload | `Mono<Payload>` | Một request, một response. |
-| `requestStream(Payload)` | Một payload | `Flux<Payload>` | Một request, nhiều response payload. |
-| `requestChannel(Publisher<Payload>)` | Một publisher payload | `Flux<Payload>` | Hai luồng payload, mỗi phía vừa gửi vừa nhận. |
+| `fireAndForget(Payload)` | Single payload | `Mono<Void>` | One-way, no response payload expected. |
+| `requestResponse(Payload)` | Single payload | `Mono<Payload>` | One request, one response. |
+| `requestStream(Payload)` | Single payload | `Flux<Payload>` | One request, multiple response payloads. |
+| `requestChannel(Publisher<Payload>)` | Payload publisher | `Flux<Payload>` | Two payload streams, each side both sends and receives. |
 
-Sự khác nhau chính nằm ở số lượng dữ liệu và hướng truyền. Hãy chọn interaction model theo hợp đồng nghiệp vụ: gửi một sự kiện không cần phản hồi, hỏi một câu và nhận một kết quả, yêu cầu một luồng dữ liệu, hay mở một channel để trao đổi liên tục hai chiều.
+The main difference lies in data cardinality and transmission direction. Choose the interaction model based on the business contract: sending an event without needing a reply, asking a question and receiving one result, requesting a data stream, or opening a channel for continuous bidirectional exchange.
 
-## 4. `fireAndForget`: gửi request không chờ response
+## 4. `fireAndForget`: Sending Requests Without Waiting for a Response
 
-`fireAndForget(Payload)` gửi một request mà requester không yêu cầu response payload. Phương thức trả `Mono<Void>` để caller theo dõi việc hoàn tất hoặc lỗi của thao tác gửi.
+`fireAndForget(Payload)` sends a request for which the requester does not ask for a response payload. The method returns `Mono<Void>` so the caller can track completion or errors of the send operation.
 
 ```java
 Mono<Void> sent = socket.fireAndForget(
@@ -73,7 +73,7 @@ Mono<Void> sent = socket.fireAndForget(
 return sent;
 ```
 
-Một ví dụ khác là gửi sự kiện telemetry hoặc audit mà caller không cần dữ liệu phản hồi:
+Another example is sending telemetry or audit events when the caller needs no response data:
 
 ```java
 Mono<Void> recordAudit(AuditEvent event) {
@@ -82,13 +82,13 @@ Mono<Void> recordAudit(AuditEvent event) {
 }
 ```
 
-**Điểm cần hiểu:** fire-and-forget không có response payload ở tầng RSocket. Khi `Mono<Void>` hoàn tất, điều đó không tự chứng minh rằng nghiệp vụ ở server đã được ghi bền vững hoặc xử lý xong. Nó biểu thị trạng thái hoàn tất của thao tác gửi theo runtime/transport. Nếu caller cần xác nhận nghiệp vụ, hãy dùng request-response hoặc thiết kế acknowledgement riêng.
+**Key takeaway:** fire-and-forget has no response payload at the RSocket layer. When `Mono<Void>` completes, it does not by itself prove that business logic on the server was durably persisted or finished processing. It indicates completion of the send operation according to the runtime/transport. If the caller needs business confirmation, use request-response or design an explicit acknowledgement.
 
-Nếu việc gửi thất bại, publisher có thể kết thúc bằng `onError`. Hãy xử lý lỗi ở caller hoặc để lỗi tiếp tục qua pipeline reactive; không bỏ qua lỗi bằng cách tự subscribe mà không có error handler.
+If sending fails, the publisher may terminate with `onError`. Handle errors in the caller or let errors propagate through the reactive pipeline; do not swallow errors by subscribing manually without an error handler.
 
-## 5. `requestResponse`: một request và một response
+## 5. `requestResponse`: One Request and One Response
 
-`requestResponse(Payload)` gửi một payload và trả về `Mono<Payload>`. Đây là lựa chọn phù hợp cho các thao tác hỏi đáp có một kết quả, chẳng hạn tra cứu hồ sơ, lấy giá hiện tại hoặc xác nhận một lệnh.
+`requestResponse(Payload)` sends one payload and returns `Mono<Payload>`. This is the right choice for query-reply operations that yield a single result, such as looking up a record, fetching a current price, or confirming a command.
 
 ```java
 Mono<Quote> latestQuote(String symbol) {
@@ -105,13 +105,13 @@ Mono<Quote> latestQuote(String symbol) {
 }
 ```
 
-`Mono` biểu diễn tối đa một response payload. Caller có thể dùng các operator như `map`, `flatMap`, `timeout`, `onErrorMap` hoặc `retryWhen` để xử lý kết quả và lỗi. Việc timeout hoặc retry cần cân nhắc side effect: timeout không chứng minh server chưa xử lý request.
+`Mono` represents at most one response payload. Callers can use operators like `map`, `flatMap`, `timeout`, `onErrorMap`, or `retryWhen` to process results and errors. Timeouts or retries must account for side effects: a timeout does not prove the server has not processed the request.
 
-Request-response dùng cùng stream ID cho request và response. Runtime xử lý việc tạo frame, nhận response và kết thúc tương tác; ứng dụng không cần tự quản lý stream ID.
+Request-response uses the same stream ID for both the request and the response. The runtime handles creating frames, receiving the response, and completing the interaction; the application does not need to manage stream IDs manually.
 
-## 6. `requestStream`: một request và nhiều response
+## 6. `requestStream`: One Request and Multiple Responses
 
-`requestStream(Payload)` mở một tương tác request-stream và trả `Flux<Payload>`. Server có thể phát nhiều response payload theo thời gian. Subscriber kiểm soát demand bằng backpressure; runtime ánh xạ demand đó sang flow control của RSocket.
+`requestStream(Payload)` opens a request-stream interaction and returns `Flux<Payload>`. The server can emit multiple response payloads over time. The subscriber controls demand via backpressure; the runtime maps that demand to RSocket flow control.
 
 ```java
 Flux<Quote> watchQuotes(String symbol) {
@@ -128,17 +128,17 @@ Flux<Quote> watchQuotes(String symbol) {
 }
 ```
 
-Ví dụ trên trả về `Flux<Quote>` để caller quyết định lúc subscribe, cách xử lý từng quote và thời điểm hủy. Nếu caller chỉ cần mười phần tử đầu tiên, có thể dùng:
+The example above returns `Flux<Quote>` so the caller decides when to subscribe, how to process each quote, and when to cancel. If the caller only needs the first ten items, it can use:
 
 ```java
 return watchQuotes("ACME").take(10);
 ```
 
-`take(10)` hủy upstream sau tối đa mười phần tử. Runtime có thể gửi `CANCEL` để responder dừng công việc liên quan. Với stream dài hạn, cần cleanup tài nguyên khi hoàn tất, lỗi hoặc bị hủy.
+`take(10)` cancels upstream after at most ten elements. The runtime can send `CANCEL` so the responder stops associated work. For long-lived streams, clean up resources on completion, error, or cancellation.
 
-## 7. `requestChannel`: trao đổi payload hai chiều
+## 7. `requestChannel`: Bidirectional Payload Exchange
 
-`requestChannel(Publisher<Payload>)` nhận một publisher chứa các payload requester gửi lên và trả `Flux<Payload>` chứa các payload responder gửi về. Đây là mô hình hai chiều: mỗi phía có thể phát dữ liệu trong khi vẫn nhận dữ liệu từ peer.
+`requestChannel(Publisher<Payload>)` takes a publisher containing payloads sent by the requester and returns a `Flux<Payload>` containing payloads sent back by the responder. This is a bidirectional model: each side can emit data while simultaneously receiving data from the peer.
 
 ```java
 Flux<Payload> commands = Flux.just(
@@ -149,41 +149,41 @@ Flux<Payload> commands = Flux.just(
 Flux<Payload> updates = socket.requestChannel(commands);
 ```
 
-Trong request-channel, publisher đầu vào mô tả luồng dữ liệu đi từ requester đến responder; `Flux` trả về mô tả luồng dữ liệu chiều ngược lại. Channel bắt đầu bằng payload mở đầu theo quy tắc protocol. Vì vậy, ứng dụng cần cung cấp phần tử mở đầu hợp lệ thay vì giả định một publisher rỗng có thể tạo channel.
+In request-channel, the input publisher describes the stream flowing from requester to responder; the returned `Flux` describes the stream flowing in the opposite direction. A channel starts with an initial payload per protocol rules. Therefore, the application must provide a valid initial element rather than assuming an empty publisher can establish a channel.
 
-Hai chiều có demand và vòng đời riêng:
+Both directions have independent demand and lifecycles:
 
-- Demand của subscriber đối với `Flux` response điều tiết số payload responder gửi về.
-- Demand mà responder cấp cho publisher đầu vào điều tiết số payload requester gửi lên.
-- Publisher đầu vào hoàn tất nghĩa là requester không gửi thêm payload; responder vẫn có thể còn dữ liệu response.
-- Response `Flux` hoàn tất nghĩa là responder đã kết thúc chiều gửi về; không nhất thiết cùng thời điểm publisher đầu vào hoàn tất.
+- Subscriber demand on the response `Flux` regulates how many payloads the responder sends back.
+- Demand granted by the responder to the input publisher regulates how many payloads the requester sends up.
+- Completion of the input publisher means the requester will send no more payloads; the responder may still have response data to emit.
+- Completion of the response `Flux` means the responder has finished its return stream; this does not necessarily happen at the same time as input publisher completion.
 
-Đây là mô hình hữu ích cho điều khiển realtime, trao đổi lệnh và sự kiện, hoặc một client vừa gửi trạng thái vừa nhận cập nhật liên tục.
+This model is useful for realtime control, command-and-event exchange, or a client that simultaneously sends status updates while receiving continuous updates.
 
-## 8. Luồng frame tương ứng với bốn interaction model
+## 8. Frame Flows Corresponding to the Four Interaction Models
 
-Ở tầng giao thức, các phương thức Java được ánh xạ sang các frame mở đầu khác nhau:
+At the protocol layer, Java methods map to different initiating frames:
 
-| API Java | Frame mở đầu | Luồng response điển hình |
+| Java API | Initiating frame | Typical response flow |
 |---|---|---|
-| `fireAndForget` | `REQUEST_FNF` | Không có response payload. |
-| `requestResponse` | `REQUEST_RESPONSE` | Một `PAYLOAD` terminal hoặc `ERROR`. |
-| `requestStream` | `REQUEST_STREAM` | Nhiều `PAYLOAD`, sau đó `COMPLETE` hoặc `ERROR`. |
-| `requestChannel` | `REQUEST_CHANNEL` | `PAYLOAD` hai chiều, có thể tiếp tục cho đến khi hai phía hoàn tất hoặc bị hủy. |
+| `fireAndForget` | `REQUEST_FNF` | No response payload. |
+| `requestResponse` | `REQUEST_RESPONSE` | One terminal `PAYLOAD` or `ERROR`. |
+| `requestStream` | `REQUEST_STREAM` | Multiple `PAYLOAD`s, then `COMPLETE` or `ERROR`. |
+| `requestChannel` | `REQUEST_CHANNEL` | Bidirectional `PAYLOAD`s, continuing until both sides complete or cancel. |
 
-Các frame điều khiển như `REQUEST_N`, `CANCEL`, `ERROR` và cờ `COMPLETE` được runtime xử lý. Ứng dụng nên thao tác qua `Mono`, `Flux` và `Publisher` thay vì tự xây dựng frame nếu không viết một implementation protocol.
+Control frames such as `REQUEST_N`, `CANCEL`, `ERROR`, and the `COMPLETE` flag are handled by the runtime. Applications should operate through `Mono`, `Flux`, and `Publisher` rather than constructing frames manually unless writing a protocol implementation.
 
-## 9. Hợp đồng Reactive Streams: subscribe, demand và cancel
+## 9. Reactive Streams Contract: Subscribe, Demand, and Cancel
 
-Các phương thức tương tác trả về publisher. Vì vậy, cần hiểu ba tín hiệu trong Reactive Streams:
+Interaction methods return publishers. Therefore, it is necessary to understand the three signals in Reactive Streams:
 
-1. **Subscribe:** subscriber đăng ký nhận kết quả. Runtime bắt đầu hoặc kích hoạt tương tác khi publisher được subscribe.
-2. **Request:** subscriber yêu cầu số phần tử có thể tiêu thụ. Với stream và channel, demand điều tiết lượng payload được phát.
-3. **Cancel:** subscriber không còn cần dữ liệu. Cancellation được truyền ngược lên upstream và có thể kết thúc stream RSocket.
+1. **Subscribe:** a subscriber registers to receive results. The runtime starts or triggers the interaction when the publisher is subscribed to.
+2. **Request:** the subscriber requests the number of elements it can consume. For streams and channels, demand regulates the volume of emitted payloads.
+3. **Cancel:** the subscriber no longer needs data. Cancellation propagates upstream and can terminate the RSocket stream.
 
-Không gọi `subscribe()` bên trong service chỉ để “cho request chạy” rồi trả về một publisher khác. Cách đó tạo một subscription tách rời, làm caller khó kiểm soát lỗi, cancellation và thời điểm hoàn tất. Hãy kết hợp các publisher bằng operator và trả publisher cho framework hoặc caller sở hữu vòng đời.
+Do not call `subscribe()` inside a service just to "make the request run" and return another publisher. That creates a detached subscription, making it hard for the caller to control errors, cancellation, and completion timing. Compose publishers using operators and return the publisher to the framework or caller that owns the lifecycle.
 
-Ví dụ kết hợp request-response:
+Example of composing request-response:
 
 ```java
 Mono<QuoteView> loadQuote(String symbol) {
@@ -194,13 +194,13 @@ Mono<QuoteView> loadQuote(String symbol) {
 }
 ```
 
-Với `requestStream` và `requestChannel`, không yêu cầu dữ liệu không giới hạn nếu consumer có tốc độ xử lý thấp hoặc dữ liệu có thể tăng liên tục. Có thể điều khiển demand bằng `BaseSubscriber`, `limitRate` hoặc operator phù hợp.
+With `requestStream` and `requestChannel`, do not request unbounded data if the consumer processes slowly or data can grow continuously. You can control demand with `BaseSubscriber`, `limitRate`, or appropriate operators.
 
-## 10. Lỗi và cancellation
+## 10. Errors and Cancellation
 
-Lỗi trong tương tác được truyền qua publisher bằng `onError`. Ở tầng giao thức, lỗi của một stream được biểu diễn bằng frame `ERROR` trên stream ID tương ứng. Không phải lỗi stream nào cũng đồng nghĩa kết nối đã hỏng; các stream độc lập khác có thể tiếp tục.
+Errors in an interaction propagate through the publisher via `onError`. At the protocol layer, an error on a stream is represented by an `ERROR` frame on the corresponding stream ID. Not every stream error means the connection is broken; other independent streams can continue.
 
-Cancellation xảy ra khi subscriber hủy subscription, ví dụ người dùng rời màn hình hoặc operator `take` đã nhận đủ dữ liệu. Runtime có thể gửi `CANCEL` đến peer. Responder nên quan sát cancellation để dừng truy vấn, đóng resource hoặc ngừng tác vụ nền nếu có thể.
+Cancellation occurs when a subscriber cancels the subscription, for example when a user leaves a screen or a `take` operator has received enough elements. The runtime can send `CANCEL` to the peer. The responder should observe cancellation to stop queries, close resources, or halt background tasks whenever possible.
 
 ```java
 Flux<Quote> quotes = socket.requestStream(
@@ -209,20 +209,20 @@ Flux<Quote> quotes = socket.requestStream(
     .doFinally(signal -> log.debug("Quote stream ended: {}", signal));
 ```
 
-Không giả định cancellation hoàn tác side effect đã thực hiện. Nếu một request tạo đơn hàng đã được xử lý trước khi cancel hoặc timeout đến nơi, việc hủy stream không tự động rollback giao dịch nghiệp vụ.
+Do not assume cancellation undoes side effects already performed. If an order creation request was already processed before cancel or timeout arrived, cancelling the stream does not automatically roll back the business transaction.
 
-## 11. Vòng đời của RSocket endpoint
+## 11. Lifecycle of an RSocket Endpoint
 
-Ngoài bốn interaction method, `RSocket` còn có các API liên quan đến trạng thái endpoint và vòng đời kết nối. Tùy phiên bản, các API thường gặp gồm:
+Beyond the four interaction methods, `RSocket` also provides APIs related to endpoint state and connection lifecycle. Depending on the version, common APIs include:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `availability()` | Trả về mức availability của endpoint dưới dạng giá trị từ `0.0` đến `1.0`; ứng dụng có thể dùng làm tín hiệu sức khỏe/khả năng nhận request. |
-| `onClose()` | Publisher hoàn tất khi endpoint đóng hoặc kết nối kết thúc. |
-| `dispose()` | Bắt đầu đóng endpoint và giải phóng tài nguyên liên quan. |
-| `metadataPush(Payload)` | Gửi metadata một chiều ở cấp kết nối; đây là API riêng, không phải một trong bốn interaction model chính. |
+| `availability()` | Returns endpoint availability as a value from `0.0` to `1.0`; applications can use this as a health/readiness signal for accepting requests. |
+| `onClose()` | Publisher that completes when the endpoint closes or the connection terminates. |
+| `dispose()` | Initiates closing the endpoint and releasing associated resources. |
+| `metadataPush(Payload)` | Sends one-way connection-level metadata; this is a separate API, not one of the four primary interaction models. |
 
-Ví dụ theo dõi vòng đời:
+Example of observing lifecycle:
 
 ```java
 socket.onClose()
@@ -230,11 +230,11 @@ socket.onClose()
     .subscribe();
 ```
 
-Trong ứng dụng Spring, framework thường quản lý vòng đời requester và connection. Nếu tự dùng `RSocketConnector` hoặc `RSocketServer`, cần đóng endpoint đúng lúc và xử lý `onClose()` để tránh rò rỉ tài nguyên.
+In Spring applications, the framework typically manages requester and connection lifecycles. If you use `RSocketConnector` or `RSocketServer` directly, close endpoints properly and handle `onClose()` to prevent resource leaks.
 
-## 12. Sử dụng RSocket qua Spring Boot
+## 12. Using RSocket via Spring Boot
 
-Spring cung cấp abstraction mức cao hơn `RSocket` để ứng dụng làm việc với object Java và route. `RSocketRequester` xây dựng các tương tác tương ứng:
+Spring provides higher-level abstractions over `RSocket` so applications can work with Java objects and routes. `RSocketRequester` constructs the corresponding interactions:
 
 ```java
 Mono<Quote> quote = requester
@@ -248,7 +248,7 @@ Flux<Quote> stream = requester
     .retrieveFlux(Quote.class);
 ```
 
-Phía server có thể dùng `@MessageMapping` và kiểu trả về để biểu đạt interaction:
+On the server side, you can use `@MessageMapping` and return types to express interactions:
 
 ```java
 @Controller
@@ -276,32 +276,32 @@ class QuoteController {
 }
 ```
 
-Spring chuyển đổi payload và metadata qua message codecs, định tuyến theo route và quản lý subscription cho publisher mà handler trả về. Ở cấp ứng dụng, nên giữ `Mono`/`Flux` xuyên suốt service để lỗi và cancellation được truyền đúng vòng đời request.
+Spring converts payloads and metadata through message codecs, routes by route metadata, and manages subscriptions for the publishers returned by handlers. At the application level, keep `Mono`/`Flux` throughout services so errors and cancellations propagate correctly across the request lifecycle.
 
-## 13. Chọn phương thức theo yêu cầu nghiệp vụ
+## 13. Choosing a Method Based on Business Requirements
 
-| Nhu cầu | Phương thức phù hợp | Lưu ý |
+| Need | Suitable method | Notes |
 |---|---|---|
-| Gửi log/sự kiện mà caller không cần response | `fireAndForget` | Không dùng khi caller cần xác nhận xử lý nghiệp vụ. |
-| Tra cứu một đối tượng hoặc yêu cầu một kết quả | `requestResponse` | Xử lý timeout và lỗi rõ ràng. |
-| Nhận giá, trạng thái hoặc sự kiện liên tục từ một request | `requestStream` | Chú ý demand, cancellation và cleanup. |
-| Vừa gửi lệnh vừa nhận dữ liệu liên tục | `requestChannel` | Quản lý demand và completion ở cả hai chiều. |
+| Send logs/events where caller needs no response | `fireAndForget` | Do not use when caller needs confirmation of business processing. |
+| Look up an object or request a single result | `requestResponse` | Handle timeouts and errors explicitly. |
+| Receive continuous prices, status, or events from one request | `requestStream` | Pay attention to demand, cancellation, and cleanup. |
+| Simultaneously send commands and receive continuous data | `requestChannel` | Manage demand and completion in both directions. |
 
-Một lỗi thiết kế phổ biến là dùng `requestStream` cho trường hợp cần trao đổi dữ liệu hai chiều. Nếu client cũng cần gửi payload liên tục trong lúc nhận response, `requestChannel` thể hiện đúng hợp đồng hơn. Ngược lại, nếu chỉ cần gửi một request rồi nhận một luồng response, `requestStream` đơn giản hơn.
+A common design mistake is using `requestStream` for scenarios requiring bidirectional data exchange. If the client also needs to send payloads continuously while receiving responses, `requestChannel` expresses the contract more accurately. Conversely, if only a single request needs to be sent to receive a response stream, `requestStream` is simpler.
 
-## 14. Kiểm thử bốn interaction model
+## 14. Testing the Four Interaction Models
 
-Nên kiểm thử cả ngữ nghĩa publisher và hành vi giao thức qua kết nối thật hoặc transport test phù hợp.
+Test both publisher semantics and protocol behavior over a real connection or an appropriate test transport.
 
-**Fire-and-forget:** xác minh server nhận request và publisher phía client hoàn tất/lỗi đúng với trạng thái gửi. Nếu cần kiểm tra side effect, xác minh bằng trạng thái nghiệp vụ riêng vì fire-and-forget không trả response payload.
+**Fire-and-forget:** verify the server receives the request and the client-side publisher completes/errors matching the send status. If side effects need verification, verify via separate business state because fire-and-forget returns no response payload.
 
-**Request-response:** xác minh đúng một response được giải mã, lỗi được truyền về client và timeout được xử lý.
+**Request-response:** verify exactly one response is decoded, errors propagate back to the client, and timeouts are handled.
 
-**Request-stream:** kiểm tra thứ tự payload, demand theo lô, hoàn tất, lỗi và cancellation sau `take(n)`.
+**Request-stream:** verify payload ordering, batched demand, completion, errors, and cancellation after `take(n)`.
 
-**Request-channel:** kiểm tra nhiều payload chiều lên và chiều xuống, hai chiều hoàn tất độc lập, backpressure và hủy channel.
+**Request-channel:** verify multiple inbound and outbound payloads, independent completion of both directions, backpressure, and channel cancellation.
 
-Ở tầng Reactor, `StepVerifier` có thể kiểm tra publisher:
+At the Reactor layer, `StepVerifier` can verify publishers:
 
 ```java
 StepVerifier.create(socket.requestStream(
@@ -311,28 +311,28 @@ StepVerifier.create(socket.requestStream(
     .verify();
 ```
 
-Đây là kiểm thử minh họa cho stream có ít nhất ba phần tử trước khi hủy. Trong test thực tế, cần cấu hình server test phát dữ liệu xác định và giải phóng mọi `Payload` đã nhận.
+This is an illustrative test for a stream producing at least three elements before cancellation. In real tests, configure the test server to emit deterministic data and release every received `Payload`.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ `fireAndForget` xác nhận server đã xử lý xong. | Caller có thể báo thành công dù nghiệp vụ phía server chưa hoàn tất. | Dùng request-response hoặc acknowledgement riêng nếu cần xác nhận. |
-| Dùng `requestResponse` cho dữ liệu phát liên tục. | Phải tạo nhiều request riêng và khó biểu đạt stream. | Dùng `requestStream` hoặc `requestChannel` tùy hướng dữ liệu. |
-| Dùng `requestStream` khi client cũng cần gửi dữ liệu liên tục. | Không biểu đạt được chiều gửi request dạng stream. | Dùng `requestChannel`. |
-| Gọi `subscribe()` thủ công bên trong service. | Mất khả năng truyền lỗi và cancellation về caller. | Trả `Mono`/`Flux` và compose bằng operator. |
-| Bỏ qua demand trong stream/channel. | Buffer tăng hoặc consumer bị quá tải. | Điều khiển backpressure và giới hạn buffer. |
-| Quên giải phóng Payload/ByteBuf. | Rò rỉ bộ nhớ native hoặc truy cập buffer sau release. | Tuân thủ ownership, retain/release đúng vòng đời. |
-| Không xử lý lỗi và cancellation. | Stream tiếp tục giữ tài nguyên hoặc lỗi bị mất. | Xử lý `onError`, `doFinally`, `doOnCancel` và cleanup. |
-| Retry thao tác có side effect mà không idempotency. | Có thể thực hiện nghiệp vụ nhiều lần sau timeout hoặc reconnect. | Dùng idempotency key và đối soát kết quả. |
+| Thinking `fireAndForget` confirms server completion. | Caller may report success even though server-side logic has not finished. | Use request-response or a separate acknowledgement if confirmation is required. |
+| Using `requestResponse` for continuously emitted data. | Forces multiple separate requests and poorly expresses streams. | Use `requestStream` or `requestChannel` depending on data flow direction. |
+| Using `requestStream` when the client also needs to stream data. | Cannot express a streaming request direction. | Use `requestChannel`. |
+| Calling `subscribe()` manually inside a service. | Loses propagation of errors and cancellation to the caller. | Return `Mono`/`Flux` and compose with operators. |
+| Ignoring demand in streams/channels. | Buffers grow or consumers become overwhelmed. | Control backpressure and bound buffers. |
+| Forgetting to release Payload/ByteBuf. | Native memory leaks or accessing buffers after release. | Follow ownership rules; retain/release according to lifecycle. |
+| Not handling errors and cancellation. | Streams continue holding resources or errors get lost. | Handle `onError`, `doFinally`, `doOnCancel`, and cleanup. |
+| Retrying operations with side effects without idempotency. | Business actions may execute multiple times after timeouts or reconnects. | Use idempotency keys and reconcile results. |
 
-## Tài liệu tham khảo
+## References
 
-- [RSocket Java — API](https://github.com/rsocket/rsocket-java) — interface `io.rsocket.RSocket`, `Payload`, connector và server.
-- [RSocket Protocol](https://rsocket.io/about/protocol/) — bốn interaction model và các frame tương ứng.
-- [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html) — `RSocketRequester`, `@MessageMapping` và tích hợp reactive.
-- [RSocket Java 1.1.5 — RSocket Javadoc](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/RSocket.html) — hợp đồng API ở tầng Java.
+- [RSocket Java — API](https://github.com/rsocket/rsocket-java) — `io.rsocket.RSocket` interface, `Payload`, connector, and server.
+- [RSocket Protocol](https://rsocket.io/about/protocol/) — the four interaction models and corresponding frames.
+- [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html) — `RSocketRequester`, `@MessageMapping`, and reactive integration.
+- [RSocket Java 1.1.5 — RSocket Javadoc](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/RSocket.html) — Java-layer API contract.
 
-## Kết luận
+## Conclusion
 
-`io.rsocket.RSocket` định nghĩa cách một peer khởi tạo các tương tác reactive. `fireAndForget` gửi một chiều không chờ response payload; `requestResponse` nhận một response; `requestStream` nhận nhiều response; `requestChannel` trao đổi publisher payload hai chiều. Các phương thức này kết hợp với `Mono`, `Flux`, demand và cancellation để mô tả vòng đời tương tác. Khi triển khai, hãy chọn interaction model theo luồng nghiệp vụ, để publisher được compose xuyên suốt, quản lý Payload/ByteBuf đúng ownership và xử lý lỗi, backpressure cùng cancellation ở cả hai phía.
+`io.rsocket.RSocket` defines how a peer initiates reactive interactions. `fireAndForget` sends one-way without expecting a response payload; `requestResponse` receives a single response; `requestStream` receives multiple responses; `requestChannel` exchanges payload publishers bidirectionally. These methods combine with `Mono`, `Flux`, demand, and cancellation to describe the interaction lifecycle. When implementing, choose the interaction model according to the business flow, compose publishers end-to-end, manage Payload/ByteBuf ownership properly, and handle errors, backpressure, and cancellation on both sides.

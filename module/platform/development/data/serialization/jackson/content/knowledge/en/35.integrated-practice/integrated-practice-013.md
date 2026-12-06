@@ -1,14 +1,14 @@
-# Tích hợp DTO vào ứng dụng Spring và kiểm chứng dữ liệu HTTP
+# Integrating DTOs into Spring Applications and Verifying HTTP Data
 
-Trong ứng dụng Spring, Jackson thường được gọi tự động ở ranh giới HTTP. Khi controller nhận request có body JSON, Spring dùng một HttpMessageConverter phù hợp để đọc byte và chuyển JSON thành DTO Java. Khi controller trả về object, converter lại dùng Jackson để ghi object thành response body. Vì vậy, một DTO có thể hoạt động đúng khi gọi ObjectMapper trực tiếp nhưng vẫn gặp lỗi khi đi qua HTTP do cấu hình converter, Content-Type, Accept header, validation hoặc cách Spring xử lý exception.
+In a Spring application, Jackson is typically invoked automatically at the HTTP boundary. When a controller receives a request with a JSON body, Spring uses a suitable `HttpMessageConverter` to read bytes and convert JSON into a Java DTO. When a controller returns an object, the converter uses Jackson again to write the object into the response body. Consequently, a DTO may work fine when calling `ObjectMapper` directly yet fail over HTTP due to converter configuration, `Content-Type`, `Accept` headers, validation, or Spring exception handling.
 
-Tích hợp đúng cần nhìn cả luồng dữ liệu: HTTP request đi vào controller, Jackson deserialize thành request DTO, Bean Validation kiểm tra dữ liệu, service xử lý nghiệp vụ, response DTO được tạo và Jackson serialize thành HTTP response. Kiểm chứng phải chạy qua chính Spring MVC/WebFlux pipeline mà ứng dụng sử dụng, đồng thời có fixture độc lập để xác nhận wire contract.
+Proper integration requires looking at the entire data flow: HTTP request enters controller, Jackson deserializes into request DTO, Bean Validation checks data, service runs business logic, response DTO is created, and Jackson serializes into the HTTP response. Verification must run through the exact Spring MVC/WebFlux pipeline used by the application, alongside independent fixtures to confirm the wire contract.
 
-Bài này tập trung vào Spring Boot/Spring MVC và cách Jackson chuyển DTO qua HTTP. Các API cụ thể có thể khác giữa phiên bản Spring Framework, Spring Boot và Jackson; hãy dùng phiên bản được dependency management của dự án quản lý.
+This article focuses on Spring Boot/Spring MVC and how Jackson handles DTOs over HTTP. Exact APIs can vary across Spring Framework, Spring Boot, and Jackson versions; use the versions managed by your project's dependency management.
 
-## 1. Luồng DTO qua HTTP trong Spring MVC
+## 1. DTO Flow Through HTTP in Spring MVC
 
-Một request JSON đi vào ứng dụng Spring MVC theo luồng khái quát:
+A JSON request enters a Spring MVC application along this general flow:
 
 ~~~text
 HTTP client
@@ -50,19 +50,19 @@ HttpMessageConverter
 HTTP response body
 ~~~
 
-Spring MVC dùng HttpMessageConverter để chuyển đổi giữa HTTP body và object Java. Với JSON, converter thường dùng là MappingJackson2HttpMessageConverter trong hệ sinh thái Jackson 2.
+Spring MVC uses `HttpMessageConverter` to convert between HTTP bodies and Java objects. For JSON, the converter typically used in Jackson 2 ecosystems is `MappingJackson2HttpMessageConverter`.
 
-Controller không cần tự gọi mapper.readValue() cho request body thông thường. Spring đọc body, chọn converter dựa trên media type và bind vào kiểu tham số của handler.
+Controllers do not need to call `mapper.readValue()` manually for standard request bodies. Spring reads the body, picks a converter based on media type, and binds to the handler parameter type.
 
-## 2. DTO là ranh giới dữ liệu của API
+## 2. DTOs as the API Data Boundary
 
-DTO (Data Transfer Object) mô tả dữ liệu được gửi hoặc nhận qua một ranh giới. Trong ứng dụng web, thường nên có:
+A DTO (Data Transfer Object) describes data sent or received across a boundary. In web applications, you should usually have:
 
-- Request DTO: dữ liệu client được phép gửi.
-- Response DTO: dữ liệu server cam kết trả về.
-- Domain/entity model: dữ liệu và quy tắc bên trong ứng dụng.
+- Request DTO: data the client is allowed to send.
+- Response DTO: data the server commits to returning.
+- Domain/entity model: data and rules internal to the application.
 
-Ví dụ:
+Example:
 
 ~~~text
 HTTP JSON
@@ -83,11 +83,11 @@ OrderResponse
 HTTP JSON
 ~~~
 
-DTO giúp kiểm soát wire contract độc lập với database schema và domain model. Nếu trả thẳng JPA entity, API có thể vô tình để lộ field nội bộ, quan hệ lazy, cấu trúc persistence hoặc cho client ghi những field không được phép.
+DTOs control the wire contract independently of database schemas and domain models. Returning JPA entities directly can accidentally expose internal fields, lazy relationships, persistence layout, or let clients write unauthorized fields.
 
-## 3. Vì sao không nên nhận trực tiếp JPA entity?
+## 3. Why Should You Avoid Accepting JPA Entities Directly?
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 @Entity
@@ -101,15 +101,15 @@ public class UserEntity {
 }
 ~~~
 
-Nếu dùng entity làm tham số @RequestBody, client có thể gửi field mà ứng dụng không định cho phép thay đổi, chẳng hạn admin hoặc passwordHash. Đây là dạng mass assignment: dữ liệu đầu vào được bind trực tiếp vào một object có nhiều quyền ghi hơn API contract.
+If the entity serves as a `@RequestBody` parameter, clients can send fields the application never intended to let them modify, such as `admin` or `passwordHash`. This is mass assignment: input data binds directly to an object carrying broader write privileges than the API contract.
 
-Entity cũng có thể chứa quan hệ hai chiều, lazy proxy hoặc collection lớn khiến serializer tạo vòng lặp, phát sinh truy vấn ngoài ý muốn hoặc tạo response quá lớn.
+Entities may also contain bidirectional relationships, lazy proxies, or large collections causing serializers to hit cycles, trigger unintended queries, or produce massive responses.
 
-Hãy tạo request DTO chỉ có field client được phép gửi và response DTO chỉ có field API cần công bố. Service thực hiện mapping giữa DTO và domain/entity.
+Create request DTOs with only fields clients may submit and response DTOs with only fields the API publishes. The service handles mapping between DTOs and domain/entities.
 
-## 4. Thiết kế request DTO
+## 4. Designing Request DTOs
 
-Một request tạo đơn hàng:
+An order creation request:
 
 ~~~java
 public record CreateOrderRequest(
@@ -128,13 +128,13 @@ public record CreateOrderLineRequest(
 }
 ~~~
 
-Request DTO chỉ chứa thông tin đầu vào mà endpoint chấp nhận. Các field do server quản lý như database id, createdAt, payment status hoặc internal flag không nên xuất hiện trong request chỉ vì entity có các field đó.
+Request DTOs contain only inputs accepted by the endpoint. Server-managed fields like database `id`, `createdAt`, payment status, or internal flags must not appear in requests simply because the entity has them.
 
-Với Java record, Jackson cần phiên bản hỗ trợ record phù hợp. Record được hỗ trợ trong các phiên bản Jackson hiện đại; nếu dự án dùng phiên bản cũ, hãy kiểm tra yêu cầu constructor/parameter-name module hoặc dùng class DTO thông thường.
+With Java records, Jackson needs a record-supporting version. Records are supported in modern Jackson releases; if your project uses an older version, check constructor/parameter-name module requirements or use regular class DTOs.
 
-## 5. Thiết kế response DTO
+## 5. Designing Response DTOs
 
-Response DTO có thể là:
+A response DTO can be:
 
 ~~~java
 public record OrderResponse(
@@ -156,13 +156,13 @@ public record OrderLineResponse(
 }
 ~~~
 
-Response DTO định nghĩa rõ các field được trả cho client. Khi domain model thay đổi, API response có thể giữ nguyên nếu contract không cần đổi.
+Response DTOs explicitly define fields returned to clients. When domain models change, API responses can remain unchanged if the contract does not need to change.
 
-Không trả các field nội bộ như password hash, access token, internal notes hoặc dữ liệu vận hành chỉ vì chúng có getter trên entity.
+Never return internal fields like password hashes, access tokens, internal notes, or operational metadata merely because the entity exposes getters for them.
 
-## 6. Controller dùng @RestController
+## 6. Controllers with `@RestController`
 
-Ví dụ controller:
+Example controller:
 
 ~~~java
 @RestController
@@ -190,43 +190,43 @@ public class OrderController {
 }
 ~~~
 
-@RestController kết hợp @Controller và @ResponseBody cho các handler method. @RequestBody yêu cầu Spring đọc HTTP body thành kiểu Java. @Valid yêu cầu áp dụng Bean Validation trên object đã bind.
+`@RestController` combines `@Controller` and `@ResponseBody` for handler methods. `@RequestBody` instructs Spring to read the HTTP body into a Java type. `@Valid` triggers Bean Validation on the bound object.
 
-ResponseEntity cho phép endpoint kiểm soát status, header và body. Khi trả OrderResponse, Spring chọn HttpMessageConverter để serialize object.
+`ResponseEntity` lets the endpoint control status, headers, and body. When returning `OrderResponse`, Spring selects an `HttpMessageConverter` to serialize the object.
 
-## 7. Spring chọn HttpMessageConverter như thế nào?
+## 7. How Does Spring Choose an `HttpMessageConverter`?
 
-Spring MVC có một danh sách HttpMessageConverter. Khi đọc request, framework xét kiểu tham số, Content-Type và converter có thể đọc kiểu đó. Khi ghi response, framework xét kiểu trả về, Accept header và media type mà converter có thể ghi.
+Spring MVC maintains a list of `HttpMessageConverter`s. When reading requests, the framework considers parameter type, `Content-Type`, and converters capable of reading that type. When writing responses, it considers return type, `Accept` header, and media types writable by converters.
 
-Với JSON, MappingJackson2HttpMessageConverter dùng Jackson. Các converter khác có thể xử lý String, byte array, form data, resource, XML hoặc định dạng khác nếu được đăng ký.
+For JSON, `MappingJackson2HttpMessageConverter` uses Jackson. Other converters may handle `String`, byte arrays, form data, resources, XML, or other formats if registered.
 
-Vì vậy, việc ObjectMapper hoạt động khi gọi trực tiếp không đảm bảo controller sẽ dùng đúng mapper. Spring có thể đang dùng converter với mapper được cấu hình khác, hoặc request có Content-Type khiến converter JSON không được chọn.
+Therefore, `ObjectMapper` working when called directly does not guarantee controllers use the same mapper. Spring may be using a converter with a differently configured mapper, or a request's `Content-Type` may prevent the JSON converter from being selected.
 
-## 8. Content-Type và Accept là hai header khác nhau
+## 8. `Content-Type` and `Accept` Are Different Headers
 
-Content-Type mô tả định dạng của request body mà client gửi:
+`Content-Type` describes the format of the request body sent by the client:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-Accept mô tả định dạng response mà client muốn nhận:
+`Accept` describes the response format the client wants to receive:
 
 ~~~http
 Accept: application/json
 ~~~
 
-Không dùng hai header này thay thế cho nhau:
+Never use these two headers interchangeably:
 
-- Content-Type sai hoặc không được hỗ trợ có thể dẫn đến 415 Unsupported Media Type.
-- Accept không tương thích với response có thể dẫn đến 406 Not Acceptable.
-- JSON malformed hoặc bind thất bại thường dẫn đến 400 Bad Request nếu ứng dụng giữ xử lý mặc định phù hợp.
+- Wrong or unsupported `Content-Type` can cause `415 Unsupported Media Type`.
+- Incompatible `Accept` for the response can cause `406 Not Acceptable`.
+- Malformed JSON or binding failures usually cause `400 Bad Request` when default error handling is kept.
 
-Khi kiểm thử HTTP, cần đặt cả hai header rõ ràng để test không phụ thuộc default của client hoặc framework.
+When testing HTTP, specify both headers explicitly so tests do not rely on client or framework defaults.
 
-## 9. Khai báo consumes và produces
+## 9. Declaring `consumes` and `produces`
 
-Endpoint có thể khai báo media type:
+Endpoints can declare media types:
 
 ~~~java
 @PostMapping(
@@ -240,11 +240,11 @@ public OrderResponse create(
 }
 ~~~
 
-consumes giới hạn media type của request body mà handler chấp nhận. produces giới hạn media type response mà handler có thể tạo.
+`consumes` restricts which request body media types the handler accepts. `produces` restricts which response media types the handler can emit.
 
-Nếu endpoint chỉ hỗ trợ JSON, khai báo tường minh giúp hợp đồng dễ hiểu và giúp Spring chọn handler chính xác. Nếu endpoint hỗ trợ nhiều format, cần thiết kế converter và test từng media type.
+If an endpoint only supports JSON, explicit declarations clarify the contract and help Spring route accurately. If supporting multiple formats, design converters and test every media type.
 
-## 10. Ví dụ request và response HTTP
+## 10. Example HTTP Request and Response
 
 Request:
 
@@ -286,25 +286,25 @@ Content-Type: application/json
 }
 ~~~
 
-Request và response có thể có cấu trúc khác nhau. Client không cần gửi id, status, unitPrice hoặc createdAt nếu đó là dữ liệu do server tạo.
+Request and response can have different structures. Clients do not need to send `id`, `status`, `unitPrice`, or `createdAt` when those are server-generated data.
 
-## 11. Cấu hình ObjectMapper trong Spring Boot
+## 11. Configuring `ObjectMapper` in Spring Boot
 
-Spring Boot thường tự cấu hình Jackson và đăng ký mapper/converter dựa trên dependency có trong ứng dụng. Nên sử dụng cấu hình được Spring Boot quản lý để HTTP converter và các bean khác dùng cùng chính sách.
+Spring Boot normally auto-configures Jackson and registers mappers/converters based on classpath dependencies. Use the Spring Boot–managed configuration so HTTP converters and other beans share the same policies.
 
-Tránh tạo một ObjectMapper thủ công trong controller hoặc service:
+Avoid manually instantiating an `ObjectMapper` inside controllers or services:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 ~~~
 
-Mapper này có thể thiếu JavaTimeModule, naming strategy, custom serializer, mix-in hoặc feature mà mapper HTTP của Spring đang có.
+That mapper may lack `JavaTimeModule`, naming strategies, custom serializers, mix-ins, or features configured on Spring's HTTP mapper.
 
-Nếu cần tùy chỉnh, hãy dùng cơ chế cấu hình Jackson của Spring Boot thay vì tự tạo mapper rời rạc.
+When customization is needed, use Spring Boot's Jackson configuration mechanisms instead of creating ad-hoc mappers.
 
-## 12. Tùy chỉnh Jackson bằng Jackson2ObjectMapperBuilderCustomizer
+## 12. Customizing Jackson with `Jackson2ObjectMapperBuilderCustomizer`
 
-Trong Spring Boot dùng Jackson 2, có thể cung cấp customizer:
+In Spring Boot using Jackson 2, you can provide a customizer:
 
 ~~~java
 @Configuration
@@ -321,13 +321,13 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Ví dụ này yêu cầu ngày giờ được ghi theo dạng text thay vì timestamp nếu module và kiểu dữ liệu áp dụng feature đó. Các module Java Time và thiết lập mặc định khác có thể được Spring Boot đăng ký theo classpath/version.
+This example requests dates/times to be written as text instead of numeric timestamps when supported by modules and types. Java Time modules and other defaults can be auto-registered by Spring Boot depending on classpath/version.
 
-Không tạo thêm ObjectMapper bean một cách tùy tiện. Việc khai báo ObjectMapper bean riêng có thể khiến auto-configuration của Spring Boot lùi lại hoặc thay đổi mapper mà converter sử dụng. Nếu cần thay toàn bộ mapper, phải cấu hình đầy đủ các module và converter liên quan.
+Do not declare an extra `ObjectMapper` bean arbitrarily. Defining a custom `ObjectMapper` bean can cause Spring Boot's auto-configuration to back off or alter the mapper used by converters. If replacing the entire mapper, configure all required modules and converters completely.
 
-## 13. Dùng cấu hình Jackson do Spring quản lý
+## 13. Using the Spring-Managed Jackson Configuration
 
-Trong service có thể inject mapper để xử lý dữ liệu nội bộ:
+Services can inject the mapper for internal data handling:
 
 ~~~java
 @Service
@@ -340,13 +340,13 @@ public class EventPayloadService {
 }
 ~~~
 
-Nếu mapper bean được dùng chung với MVC converter, service và HTTP có thể có cùng naming/date/null policy. Tuy nhiên, nếu service cần một format khác cho event hoặc persistence, nên tạo mapper profile có chủ đích và đặt tên rõ.
+If the mapper bean is shared with MVC converters, services and HTTP share the same naming/date/null policies. However, if a service needs a different format for events or persistence, create an intentional mapper profile with an explicit name.
 
-Không mutate mapper sau khi đã bắt đầu dùng. Cấu hình mapper trước khi ứng dụng nhận request để tránh behavior thay đổi giữa các thread.
+Never mutate a mapper after it begins serving. Configure mappers before the application accepts requests to prevent cross-thread behavioral drift.
 
-## 14. Đăng ký custom module
+## 14. Registering Custom Modules
 
-Nếu có custom serializer/deserializer, đăng ký module vào cấu hình mapper mà Spring sử dụng:
+If you have custom serializers/deserializers, register the module on the mapper configuration Spring uses:
 
 ~~~java
 public class MoneyJacksonModule extends SimpleModule {
@@ -357,26 +357,26 @@ public class MoneyJacksonModule extends SimpleModule {
 }
 ~~~
 
-Spring Boot có thể tự đăng ký bean Module với mapper được auto-configure tùy cấu hình/version. Cách khai báo chính xác cần theo phiên bản Spring Boot đang dùng.
+Spring Boot can auto-register `Module` beans onto the auto-configured mapper depending on configuration/version. Follow the declaration style matching your Spring Boot version.
 
-Sau khi đăng ký, test qua MockMvc để xác nhận converter HTTP thực sự dùng module. Unit test gọi mapper riêng chỉ xác nhận module hoạt động khi được gắn vào mapper đó.
+After registering, test with `MockMvc` to confirm the HTTP converter actually uses the module. Unit tests on a standalone mapper only confirm the module works when attached to that mapper.
 
-## 15. Không trộn phiên bản Jackson tùy tiện
+## 15. Never Mix Jackson Versions Haphazardly
 
-Spring Boot dependency management thường quản lý phiên bản Jackson tương thích với phiên bản Boot. Không nên nâng riêng jackson-databind mà giữ jackson-core và module dataformat ở một phiên bản không tương thích.
+Spring Boot dependency management normally pins Jackson versions compatible with the Boot release. Never bump `jackson-databind` alone while leaving `jackson-core` and dataformat modules on an incompatible version.
 
-Hãy:
+Make sure to:
 
-- Dùng Spring Boot BOM/dependency management nếu dự án áp dụng.
-- Kiểm tra dependency tree khi có nhiều phiên bản Jackson.
-- Đồng bộ Core, Databind, Annotations và module liên quan.
-- Chỉ override version khi có lý do và đã kiểm thử tương thích.
+- Use Spring Boot's BOM/dependency management if applicable to your project.
+- Inspect the dependency tree when multiple Jackson versions appear.
+- Align Core, Databind, Annotations, and related modules.
+- Override versions only with clear justification and compatibility testing.
 
-Nếu ứng dụng dùng Jackson 2, converter thường có tên MappingJackson2HttpMessageConverter. API có thể thay đổi trong thế hệ Spring/Jackson mới; hãy tham khảo Javadoc đúng version thay vì sao chép cấu hình từ project khác.
+For Jackson 2 applications, the converter is typically named `MappingJackson2HttpMessageConverter`. APIs may change in newer Spring/Jackson generations; consult Javadocs for your exact version rather than copying snippets from unrelated projects.
 
-## 16. Validation DTO bằng Jakarta Bean Validation
+## 16. Validating DTOs with Jakarta Bean Validation
 
-Với Spring Boot 3 và Spring Framework 6, validation thường dùng package jakarta.validation:
+With Spring Boot 3 and Spring Framework 6, validation normally uses the `jakarta.validation` package:
 
 ~~~java
 public record CreateCustomerRequest(
@@ -394,7 +394,7 @@ public record CreateCustomerRequest(
 }
 ~~~
 
-Đặt @Valid trên tham số @RequestBody:
+Place `@Valid` on the `@RequestBody` parameter:
 
 ~~~java
 @PostMapping
@@ -404,15 +404,15 @@ public CustomerResponse create(
 }
 ~~~
 
-Spring bind JSON thành DTO trước, sau đó chạy Bean Validation. Nếu constraint thất bại, MVC thường ném MethodArgumentNotValidException và không gọi phần thân controller theo luồng thông thường.
+Spring binds JSON into the DTO first, then runs Bean Validation. If constraints fail, MVC typically throws `MethodArgumentNotValidException` and skips invoking the controller body.
 
-Ở các phiên bản Spring Boot cũ hơn, project có thể dùng javax.validation thay vì jakarta.validation. Không trộn hai namespace trong cùng một cấu hình validation.
+On older Spring Boot versions, projects may use `javax.validation` instead of `jakarta.validation`. Never mix both namespaces in the same validation setup.
 
-## 17. Phân biệt lỗi parse với lỗi validation
+## 17. Distinguishing Parse Errors from Validation Errors
 
-Hai trường hợp:
+Two cases:
 
-JSON sai kiểu:
+Mistyped JSON:
 
 ~~~json
 {
@@ -421,7 +421,7 @@ JSON sai kiểu:
 }
 ~~~
 
-JSON bind được nhưng vi phạm constraint:
+Bindable JSON violating constraints:
 
 ~~~json
 {
@@ -430,20 +430,20 @@ JSON bind được nhưng vi phạm constraint:
 }
 ~~~
 
-Trường hợp đầu có thể thất bại trong Jackson databinding tùy coercion policy. Trường hợp sau thường tạo DTO thành công rồi Bean Validation báo lỗi.
+The first case may fail during Jackson databinding depending on coercion policies. The second case typically constructs the DTO cleanly and then fails Bean Validation.
 
-Hãy phân biệt:
+Distinguish:
 
-- JSON syntax error: parser không đọc được cú pháp.
-- Binding/type error: JSON hợp lệ nhưng không ánh xạ được vào DTO.
-- Validation error: DTO được tạo nhưng vi phạm constraint.
-- Business rule error: dữ liệu hợp lệ về hình dạng nhưng không hợp lệ theo nghiệp vụ.
+- JSON syntax error: parser cannot parse syntax.
+- Binding/type error: valid JSON cannot map to the DTO.
+- Validation error: DTO constructed yet violates constraints.
+- Business rule error: structurally valid data violates domain rules.
 
-Các nhóm lỗi này có thể có HTTP status và error body khác nhau theo API contract.
+These categories can carry distinct HTTP statuses and error bodies per the API contract.
 
-## 18. Xử lý lỗi validation bằng @RestControllerAdvice
+## 18. Handling Validation Errors with `@RestControllerAdvice`
 
-Có thể chuẩn hóa lỗi:
+Errors can be standardized:
 
 ~~~java
 public record ApiError(
@@ -489,11 +489,11 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Thông báo trả cho client nên ổn định, dễ hiểu và không chứa stack trace hoặc dữ liệu nhạy cảm. Nếu API cần đa ngôn ngữ, có thể dùng message code và MessageSource thay vì hard-code câu hiển thị.
+Messages returned to clients should be stable, understandable, and free of stack traces or sensitive data. For multilingual APIs, use message codes and `MessageSource` instead of hardcoding display strings.
 
-## 19. Xử lý lỗi JSON malformed và binding
+## 19. Handling Malformed JSON and Binding Errors
 
-Spring MVC thường bọc lỗi đọc body trong HttpMessageNotReadableException. Có thể xử lý:
+Spring MVC typically wraps body read failures in `HttpMessageNotReadableException`. Handle it cleanly:
 
 ~~~java
 @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -510,13 +510,13 @@ public ResponseEntity<ApiError> handleUnreadableBody(
 }
 ~~~
 
-Không trả nguyên exception message cho client. Message có thể chứa tên class nội bộ, tên property, đoạn input hoặc chi tiết implementation.
+Never return raw exception messages to clients. Exception messages may expose internal class names, property names, input snippets, or implementation details.
 
-Log nội bộ có thể ghi exception class, cause và trace id theo policy; không ghi toàn bộ request body.
+Internal logs can capture exception classes, causes, and trace IDs per policy; never log entire request bodies.
 
-## 20. Chuẩn hóa error response
+## 20. Standardizing Error Responses
 
-API có thể dùng một error envelope:
+An API can use a consistent error envelope:
 
 ~~~json
 {
@@ -531,33 +531,33 @@ API có thể dùng một error envelope:
 }
 ~~~
 
-Các lỗi parse, validation, business và not found có thể dùng cùng cấu trúc nhưng khác code/status.
+Parse, validation, business, and not-found errors can share the same envelope structure while varying codes and statuses.
 
-Nếu dùng ProblemDetail của Spring Framework 6, có thể chuẩn hóa theo Problem Details for HTTP APIs. Chọn một contract và giữ nhất quán giữa endpoint; không để mỗi controller tự tạo một JSON lỗi khác nhau.
+With Spring Framework 6's `ProblemDetail`, you can standardize on Problem Details for HTTP APIs. Pick one contract and enforce it consistently across endpoints; never let each controller invent a different error JSON shape.
 
-## 21. Mapping business error sang HTTP status
+## 21. Mapping Business Errors to HTTP Statuses
 
-Một số status thường gặp:
+Common status mappings:
 
-| Trường hợp | Status thường dùng |
+| Scenario | Typical Status |
 |---|---:|
-| Tạo tài nguyên thành công | 201 Created |
-| Đọc/cập nhật thành công | 200 OK |
-| Xóa thành công không có body | 204 No Content |
-| JSON malformed hoặc request không bind được | 400 Bad Request |
-| Chưa xác thực | 401 Unauthorized |
-| Không có quyền | 403 Forbidden |
-| Không tìm thấy tài nguyên | 404 Not Found |
-| Xung đột trạng thái hoặc duplicate | 409 Conflict |
-| Content-Type không hỗ trợ | 415 Unsupported Media Type |
-| Accept không tương thích | 406 Not Acceptable |
-| Lỗi nội bộ | 500 Internal Server Error |
+| Resource created successfully | 201 Created |
+| Read/update succeeded | 200 OK |
+| Deleted successfully without body | 204 No Content |
+| Malformed JSON or unbindable request | 400 Bad Request |
+| Unauthenticated | 401 Unauthorized |
+| Forbidden | 403 Forbidden |
+| Resource not found | 404 Not Found |
+| State conflict or duplicate | 409 Conflict |
+| Unsupported `Content-Type` | 415 Unsupported Media Type |
+| Incompatible `Accept` | 406 Not Acceptable |
+| Internal error | 500 Internal Server Error |
 
-Status chính xác phụ thuộc semantics endpoint và API contract. Không trả 200 cho mọi lỗi chỉ vì controller đã nhận được request.
+Exact status codes depend on endpoint semantics and the API contract. Never return 200 for errors merely because the controller received the request.
 
-## 22. DTO lồng nhau và @Valid cascade
+## 22. Nested DTOs and `@Valid` Cascading
 
-Validation ở DTO cha không tự động kiểm tra mọi field của object con nếu không có cascade validation:
+Validation on a parent DTO does not automatically validate child object fields without cascade validation:
 
 ~~~java
 public record CreateOrderRequest(
@@ -567,7 +567,7 @@ public record CreateOrderRequest(
 }
 ~~~
 
-@Valid trên generic element cho phép validation từng item của List. Có thể đặt @Valid trên field/property nested object:
+`@Valid` on generic elements validates every item in the `List`. `@Valid` can also sit on nested object fields/properties:
 
 ~~~java
 public record AddressRequest(
@@ -583,11 +583,11 @@ public record CreateCustomerRequest(
 }
 ~~~
 
-Nếu address bắt buộc phải có, thêm @NotNull. @Valid chỉ yêu cầu validate object khi nó hiện diện; nó không thay thế constraint bắt buộc.
+If `address` is mandatory, add `@NotNull`. `@Valid` only validates the nested object when present; it does not enforce presence by itself.
 
-## 23. Kiểm tra kích thước collection và chuỗi
+## 23. Checking Collection and String Sizes
 
-Bean Validation có thể giới hạn:
+Bean Validation can cap sizes:
 
 ~~~java
 public record SearchRequest(
@@ -597,18 +597,18 @@ public record SearchRequest(
 }
 ~~~
 
-@Size giới hạn số phần tử hoặc độ dài chuỗi sau khi object đã được tạo. Nó không thay thế giới hạn HTTP body bytes vì Jackson vẫn phải đọc body trước khi validation chạy.
+`@Size` limits element counts or string lengths after object creation. It does not substitute for HTTP body byte limits, because Jackson must still read the body before validation executes.
 
-Để bảo vệ tài nguyên:
+To protect resources:
 
-- Giới hạn request body ở server/gateway.
-- Đặt giới hạn parser cho nesting/token nếu phù hợp.
-- Giới hạn collection count ở validation/business layer.
-- Đặt timeout và rate limit.
+- Cap request body sizes at servers/gateways.
+- Configure parser limits for nesting/tokens where appropriate.
+- Cap collection sizes at validation/business layers.
+- Enforce timeouts and rate limits.
 
-## 24. Quy tắc null, missing và default trong DTO
+## 24. Null, Missing, and Default Rules in DTOs
 
-JSON phân biệt property bị thiếu và property có giá trị null:
+JSON distinguishes missing properties from null properties:
 
 ~~~json
 {"name": "Mai"}
@@ -618,19 +618,19 @@ JSON phân biệt property bị thiếu và property có giá trị null:
 {"name": "Mai", "email": null}
 ~~~
 
-Với DTO mutable có field initializer, property missing có thể giữ giá trị khởi tạo; explicit null có thể ghi đè thành null. Với record/constructor-based DTO, behavior phụ thuộc creator và cấu hình.
+In mutable DTOs with field initializers, missing properties may preserve initialized values while explicit null overwrites them with null. In record/constructor-based DTOs, behavior depends on creators and configuration.
 
-Không nên dựa vào default ngầm nếu giá trị đó quan trọng với API. Hãy định nghĩa rõ:
+Do not rely on implicit defaults for API-critical values. Explicitly define:
 
-- Field bắt buộc hay optional.
-- Null có được chấp nhận không.
-- Missing có dùng default không.
-- Empty string/list có ý nghĩa gì.
-- Response có bỏ null hay luôn ghi null.
+- Required vs. optional fields.
+- Whether null is accepted.
+- Whether missing applies defaults.
+- What empty strings/lists mean.
+- Whether responses omit nulls or emit nulls explicitly.
 
-## 25. Điều khiển null trong response bằng JsonInclude
+## 25. Controlling Response Nulls with `@JsonInclude`
 
-Có thể dùng:
+You can use:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -642,13 +642,13 @@ public record CustomerResponse(
 }
 ~~~
 
-Nếu middleName là null, property có thể bị bỏ khỏi JSON. Nếu API contract yêu cầu property luôn xuất hiện với null, không dùng NON_NULL cho trường hợp đó.
+When `middleName` is `null`, the property can be omitted from JSON. If the API contract requires the property to always appear with `null`, do not use `NON_NULL` there.
 
-Không áp dụng global NON_NULL nếu một số endpoint cần phân biệt null và missing. Có thể cấu hình ở class/property hoặc dùng response DTO khác nhau.
+Avoid global `NON_NULL` if some endpoints need to distinguish null from missing. Configure per class/property or use separate response DTOs.
 
-## 26. Tên JSON property và naming strategy
+## 26. JSON Property Names and Naming Strategies
 
-Java có thể dùng camelCase:
+Java may use camelCase:
 
 ~~~java
 public record CustomerResponse(
@@ -658,7 +658,7 @@ public record CustomerResponse(
 }
 ~~~
 
-API có thể yêu cầu snake_case:
+while the API expects snake_case:
 
 ~~~json
 {
@@ -667,7 +667,7 @@ API có thể yêu cầu snake_case:
 }
 ~~~
 
-Cấu hình naming strategy toàn mapper:
+Mapper-wide naming strategy:
 
 ~~~java
 builder.propertyNamingStrategy(
@@ -675,7 +675,7 @@ builder.propertyNamingStrategy(
 );
 ~~~
 
-Hoặc đặt tên riêng:
+Or explicit per-property names:
 
 ~~~java
 public record CustomerResponse(
@@ -685,11 +685,11 @@ public record CustomerResponse(
 }
 ~~~
 
-Naming strategy toàn cục ảnh hưởng nhiều DTO được mapper xử lý. Nếu chỉ một contract có tên đặc biệt, annotation rõ ràng hoặc mapper profile riêng có thể dễ kiểm soát hơn.
+Global naming strategies affect all DTOs handled by that mapper. If only one contract uses special names, explicit annotations or a separate mapper profile may be easier to control.
 
-## 27. Alias cho tên cũ khi API tiến hóa
+## 27. Aliases for Legacy Names as APIs Evolve
 
-Nếu client cũ gửi tên property cũ, có thể dùng @JsonAlias:
+When older clients send legacy property names, use `@JsonAlias`:
 
 ~~~java
 public record CustomerRequest(
@@ -700,13 +700,13 @@ public record CustomerRequest(
 }
 ~~~
 
-@JsonAlias hỗ trợ các tên đầu vào bổ sung khi deserialize. Khi serialize, tên chính vẫn theo property name/JsonProperty.
+`@JsonAlias` accepts additional input names during deserialization. When serializing, the primary name follows the property name/`@JsonProperty`.
 
-Alias nên có kế hoạch loại bỏ và được ghi trong API migration notes. Đừng thêm alias vô hạn mà không biết client nào còn sử dụng.
+Aliases should have a deprecation plan documented in API migration notes. Never accumulate aliases indefinitely without knowing which clients still rely on them.
 
-## 28. Enum trong HTTP DTO
+## 28. Enums in HTTP DTOs
 
-Enum mặc định thường được ghi bằng tên:
+Enums serialize by name by default:
 
 ~~~java
 public enum OrderStatus {
@@ -724,7 +724,7 @@ JSON:
 }
 ~~~
 
-Nếu API dùng code lowercase, có thể dùng @JsonValue hoặc custom serializer:
+If the API uses lowercase codes, use `@JsonValue` or custom serializers:
 
 ~~~java
 public enum OrderStatus {
@@ -745,18 +745,18 @@ public enum OrderStatus {
 }
 ~~~
 
-Test HTTP phải xác nhận cả chiều đọc và ghi enum theo contract. Cần xác định behavior khi nhận enum value không biết: reject, map về UNKNOWN hoặc xử lý bằng custom deserializer.
+HTTP tests must verify both reading and writing enums per contract. Define behavior for unknown enum values: reject, map to `UNKNOWN`, or handle via custom deserializer.
 
-## 29. Ngày giờ trong request/response
+## 29. Dates and Times in Requests/Responses
 
-Với API, nên chọn kiểu Java phản ánh semantics:
+Choose Java types reflecting semantics:
 
-- Instant cho thời điểm tuyệt đối.
-- OffsetDateTime khi cần giữ offset được gửi.
-- LocalDate cho ngày lịch không có thời điểm.
-- LocalDateTime khi nghiệp vụ thực sự dùng local wall-clock time và có timezone context riêng.
+- `Instant` for absolute points in time.
+- `OffsetDateTime` when retaining submitted offsets.
+- `LocalDate` for calendar dates without time of day.
+- `LocalDateTime` when business logic genuinely deals with local wall-clock times with separate timezone context.
 
-Ví dụ response:
+Response example:
 
 ~~~json
 {
@@ -765,13 +765,13 @@ Ví dụ response:
 }
 ~~~
 
-Không dùng LocalDateTime để đại diện một thời điểm toàn cầu nếu API không có quy tắc timezone. Một chuỗi không có offset có thể được diễn giải khác nhau ở các vùng khác nhau.
+Never use `LocalDateTime` to represent a global point in time when the API lacks a timezone rule. A string without an offset can be interpreted differently across regions.
 
-## 30. Cấu hình Java Time và định dạng ngày giờ
+## 30. Java Time Configuration and Date Formatting
 
-Trong Spring Boot, JavaTimeModule thường được quản lý qua Jackson auto-configuration khi dependency tương ứng có mặt. Nếu tự cấu hình mapper, phải xác nhận module đã đăng ký.
+In Spring Boot, `JavaTimeModule` is typically managed by Jackson auto-configuration when the dependency is present. If manually configuring mappers, ensure the module is registered.
 
-Có thể tắt timestamp output:
+Disable numeric timestamp output:
 
 ~~~java
 builder.featuresToDisable(
@@ -779,7 +779,7 @@ builder.featuresToDisable(
 );
 ~~~
 
-Với format riêng:
+Custom format:
 
 ~~~java
 public record ReportRequest(
@@ -789,9 +789,9 @@ public record ReportRequest(
 }
 ~~~
 
-Dùng format riêng chỉ khi API contract yêu cầu. ISO-8601 thường dễ tương tác hơn với client đa nền tảng.
+Use custom formats only when required by the API contract. ISO-8601 is generally easiest for cross-platform clients.
 
-## 31. BigDecimal cho dữ liệu tiền tệ
+## 31. `BigDecimal` for Monetary Data
 
 Request:
 
@@ -812,40 +812,40 @@ public record MoneyRequest(
 }
 ~~~
 
-BigDecimal tránh sai số binary floating-point như double. Tuy nhiên, JSON number không bắt buộc mọi client giữ scale/trailing zeros. Nếu scale là phần contract, hãy kiểm tra serializer/parser và client; có thể dùng string decimal theo schema rõ ràng nếu cần bảo toàn lexical form.
+`BigDecimal` avoids binary floating-point errors from `double`. However, JSON numbers do not force every client to preserve scale/trailing zeros. If scale is part of the contract, test serializers/parsers and clients; consider decimal strings under an explicit schema if lexical preservation is required.
 
-Không dùng double cho tiền chỉ vì JavaScript client dễ xử lý. Cần xác định precision, scale, rounding mode và miền giá trị.
+Never use `double` for money just for JavaScript client convenience. Explicitly define precision, scale, rounding modes, and allowed ranges.
 
-## 32. Kiểm soát kiểu số và overflow
+## 32. Controlling Numeric Types and Overflow
 
-Nếu DTO khai báo int:
+If a DTO declares `int`:
 
 ~~~java
 public record QuantityRequest(int quantity) {
 }
 ~~~
 
-JSON number ngoài miền int có thể khiến Jackson báo lỗi mapping hoặc bị coercion tùy cấu hình/version. Không nên giả định mọi mapper đều xử lý overflow giống nhau.
+JSON numbers outside `int` bounds may raise Jackson mapping errors or coerce depending on settings/version. Never assume every mapper handles overflow identically.
 
-Với số lớn, dùng long hoặc BigInteger theo miền nghiệp vụ. Với decimal, dùng BigDecimal. Thêm validation như @Positive, @DecimalMin hoặc custom constraint sau khi bind.
+For large integers, use `long` or `BigInteger` per domain range. For decimals, use `BigDecimal`. Add validation like `@Positive`, `@DecimalMin`, or custom constraints post-binding.
 
-Test các giá trị ở biên:
+Test boundary values:
 
-- Integer.MIN_VALUE / MAX_VALUE.
-- Long.MIN_VALUE / MAX_VALUE.
-- Số vượt miền target.
-- Decimal nhiều chữ số.
-- Null và string thay cho number.
+- `Integer.MIN_VALUE` / `MAX_VALUE`.
+- `Long.MIN_VALUE` / `MAX_VALUE`.
+- Out-of-range numbers for target types.
+- High-digit decimals.
+- `null` and strings in place of numbers.
 
-## 33. Unknown property và khả năng tương thích client
+## 33. Unknown Properties and Client Compatibility
 
-Nếu client gửi field mới, server có thể:
+When clients send new fields, servers can:
 
-- Từ chối unknown property.
-- Bỏ qua field chưa biết.
-- Giữ field trong extension map qua @JsonAnySetter.
+- Reject unknown properties.
+- Ignore unknown fields.
+- Capture fields in an extension map via `@JsonAnySetter`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -856,13 +856,13 @@ public record PartnerWebhook(
 }
 ~~~
 
-Với record, annotation ở class áp dụng theo Jackson hỗ trợ của phiên bản đang dùng. Cần kiểm thử behavior thực tế.
+With records, class-level annotations apply as supported by your Jackson version. Test actual runtime behavior.
 
-Không bật ignore unknown toàn cục chỉ để tránh lỗi mà không xem xét contract. Với endpoint nội bộ cần phát hiện producer gửi sai schema, strict mode có thể hữu ích. Với webhook đối tác cần forward compatibility, tolerant mode có thể phù hợp hơn.
+Never enable ignoring unknown fields globally just to suppress errors without reviewing the contract. For internal endpoints needing to catch producer schema errors, strict mode helps. For partner webhooks requiring forward compatibility, tolerant mode may fit better. Test and document explicitly.
 
-## 34. Polymorphic DTO qua HTTP
+## 34. Polymorphic DTOs Over HTTP
 
-Nếu request có nhiều subtype, JSON cần discriminator rõ:
+When requests have multiple subtypes, JSON needs an explicit discriminator:
 
 ~~~json
 {
@@ -872,7 +872,7 @@ Nếu request có nhiều subtype, JSON cần discriminator rõ:
 }
 ~~~
 
-Ví dụ model:
+Model example:
 
 ~~~java
 @JsonTypeInfo(
@@ -897,11 +897,11 @@ public record CardPaymentRequest(
 }
 ~~~
 
-Chỉ dùng subtype đã được cho phép. Tránh bật default typing rộng cho dữ liệu HTTP không tin cậy; type metadata tùy ý có thể mở rộng bề mặt rủi ro khi deserialize.
+Allow only explicitly permitted subtypes. Avoid enabling broad default typing on untrusted HTTP inputs; arbitrary type metadata expands deserialization attack surfaces.
 
-## 35. Content negotiation khi hỗ trợ nhiều định dạng
+## 35. Content Negotiation When Supporting Multiple Formats
 
-Nếu endpoint hỗ trợ JSON và XML, Spring cần converter tương ứng và endpoint có thể khai báo nhiều media type:
+If an endpoint supports JSON and XML, Spring needs matching converters and the endpoint can declare multiple media types:
 
 ~~~java
 @PostMapping(
@@ -920,13 +920,13 @@ public OrderResponse create(
 }
 ~~~
 
-Đây là ví dụ khái niệm; để XML hoạt động cần module/converter XML tương ứng và DTO có mapping XML phù hợp. Không phải cứ thêm APPLICATION_XML_VALUE là Spring tự biết chuyển mọi DTO sang XML.
+This is conceptual; for XML to work, corresponding XML modules/converters and XML DTO mappings are needed. Adding `APPLICATION_XML_VALUE` alone does not automatically enable XML support for every DTO.
 
-Test từng cặp Content-Type/Accept và xác nhận converter được chọn. Nếu API chỉ hỗ trợ JSON, khai báo JSON rõ và trả 415/406 phù hợp cho format không hỗ trợ.
+Test each `Content-Type`/`Accept` pair and confirm the right converter is chosen. If the API only supports JSON, declare JSON explicitly and return 415/406 appropriately for unsupported formats.
 
-## 36. HTTP status 415 khi Content-Type không đúng
+## 36. HTTP Status 415 on Wrong `Content-Type`
 
-Ví dụ client gửi:
+Suppose a client sends:
 
 ~~~http
 POST /api/orders
@@ -935,25 +935,25 @@ Content-Type: text/plain
 {"customerReference":"WEB-1","lines":[]}
 ~~~
 
-Body có hình dạng JSON nhưng Content-Type là text/plain. Spring có thể không chọn JSON converter cho tham số @RequestBody và trả 415.
+The body looks like JSON yet `Content-Type` is `text/plain`. Spring may not select a JSON converter for `@RequestBody` and will return 415.
 
-Đây là lỗi giao thức HTTP, không phải lỗi cú pháp JSON. Test cần xác nhận Content-Type chính xác.
+This is an HTTP protocol error, not a JSON syntax error. Tests must verify accurate `Content-Type` enforcement.
 
-## 37. HTTP status 406 khi Accept không phù hợp
+## 37. HTTP Status 406 on Incompatible `Accept`
 
-Nếu endpoint chỉ produces application/json nhưng client gửi:
+If an endpoint only produces `application/json` yet the client sends:
 
 ~~~http
 Accept: application/xml
 ~~~
 
-Spring có thể trả 406 Not Acceptable vì không có converter/representation phù hợp.
+Spring can return `406 Not Acceptable` because no matching converter/representation exists.
 
-Không nên ép trả JSON bất chấp Accept nếu API contract tuân theo content negotiation. Nếu API luôn chỉ trả JSON, tài liệu hóa điều đó và kiểm tra behavior của framework.
+Do not force returning JSON regardless of `Accept` if the API contract respects content negotiation. If the API strictly always emits JSON, document that and verify framework behavior.
 
-## 38. Response body rỗng và status 204
+## 38. Empty Response Bodies and Status 204
 
-Endpoint xóa:
+Deletion endpoint:
 
 ~~~java
 @DeleteMapping("/{id}")
@@ -963,15 +963,15 @@ public ResponseEntity<Void> delete(@PathVariable long id) {
 }
 ~~~
 
-204 No Content không có response body. Không cần Jackson serialize null thành JSON.
+`204 No Content` carries no response body. Jackson does not need to serialize `null` as JSON.
 
-Test nên xác nhận status 204 và body rỗng. Đừng mong có Content-Type application/json khi response không có representation body.
+Tests should assert status 204 and an empty body. Never expect `Content-Type: application/json` when there is no response representation body.
 
-## 39. Kiểm tra HTTP bằng MockMvc
+## 39. Testing HTTP with `MockMvc`
 
-MockMvc chạy Spring MVC request handling trong môi trường mock servlet, không cần mở cổng mạng thật. Nó vẫn có thể kiểm tra controller, argument resolver, message converter, validation và exception handling nếu cấu hình test phù hợp.
+`MockMvc` executes Spring MVC request handling inside a mock servlet environment without opening a real network port. It still exercises controllers, argument resolvers, message converters, validation, and exception handling when tests are configured appropriately.
 
-Ví dụ test:
+Test setup example:
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -985,9 +985,9 @@ class OrderControllerTest {
 }
 ~~~
 
-Tên annotation thay mock bean có thể phụ thuộc Spring Boot/Spring Framework version. Một số project cũ dùng @MockBean. Hãy dùng API có trong version quản lý bởi dự án.
+The mock bean annotation name depends on your Spring Boot/Spring Framework version. Older projects use `@MockBean`. Use the API from your project's managed version.
 
-## 40. Test POST request qua MockMvc
+## 40. Testing POST Requests Through `MockMvc`
 
 ~~~java
 @Test
@@ -1021,13 +1021,13 @@ void createsOrderFromJson() throws Exception {
 }
 ~~~
 
-Test này đi qua HTTP message conversion của Spring MVC. Nó xác nhận JSON request được bind thành request DTO và response DTO được serialize thành JSON.
+This test passes through Spring MVC's HTTP message conversion. It proves the JSON request binds into the request DTO and the response DTO serializes to JSON.
 
-Nếu project Java chưa hỗ trợ text block, dùng chuỗi nối hoặc fixture resource. Tránh tạo request body bằng mapper đang được kiểm thử.
+If your Java version lacks text blocks, use concatenated strings or fixture resources. Avoid generating request bodies with the mapper under test.
 
-## 41. Dùng fixture độc lập trong MockMvc
+## 41. Using Independent Fixtures in `MockMvc`
 
-Thay vì nhúng JSON dài trong test:
+Instead of embedding long JSON inside tests:
 
 ~~~java
 String requestJson = Fixtures.readUtf8(
@@ -1041,7 +1041,7 @@ mockMvc.perform(post("/api/orders")
     .andExpect(status().isCreated());
 ~~~
 
-Expected response có thể được so sánh với fixture:
+Expected responses can be compared against fixtures:
 
 ~~~java
 String expected = Fixtures.readUtf8(
@@ -1056,11 +1056,11 @@ mockMvc.perform(post("/api/orders")
     .andExpect(content().json(expected));
 ~~~
 
-content().json thường so sánh JSON theo cấu trúc và có tùy chọn strictness tùy phiên bản Spring Test. Nếu cần kiểm tra field không mong muốn hoặc kiểu node cụ thể, dùng JsonNode/JsonPath assertion bổ sung.
+`content().json` typically performs structural JSON comparison with strictness options depending on Spring Test version. When checking for unexpected fields or specific node types, add `JsonNode`/`JsonPath` assertions.
 
-## 42. MockMvc test validation
+## 42. Testing Validation with `MockMvc`
 
-Fixture invalid:
+Invalid fixture:
 
 ~~~json
 {
@@ -1082,17 +1082,17 @@ mockMvc.perform(post("/api/orders")
     .andExpect(jsonPath("$.violations").isArray());
 ~~~
 
-Có thể verify service không được gọi:
+Verify the service was never called:
 
 ~~~java
 verifyNoInteractions(orderService);
 ~~~
 
-Điều này xác nhận request bị từ chối ở validation boundary trước khi vào nghiệp vụ.
+This confirms requests are rejected at the validation boundary before reaching business logic.
 
-## 43. MockMvc test JSON malformed
+## 43. Testing Malformed JSON with `MockMvc`
 
-Fixture malformed:
+Malformed fixture:
 
 ~~~json
 {"customerReference":"WEB-1","lines":[
@@ -1107,9 +1107,9 @@ mockMvc.perform(post("/api/orders")
     .andExpect(status().isBadRequest());
 ~~~
 
-Nếu ứng dụng có @RestControllerAdvice, kiểm tra error code và shape response. Không phụ thuộc nguyên văn parser message vì nó có thể thay đổi giữa Jackson versions.
+If the application has `@RestControllerAdvice`, verify error codes and response shapes. Do not assert exact parser messages, as they can change across Jackson versions.
 
-## 44. Test sai Content-Type
+## 44. Testing Wrong `Content-Type`
 
 ~~~java
 mockMvc.perform(post("/api/orders")
@@ -1118,9 +1118,9 @@ mockMvc.perform(post("/api/orders")
     .andExpect(status().isUnsupportedMediaType());
 ~~~
 
-Test này xác nhận endpoint không chấp nhận text/plain. Body có nội dung JSON không làm thay đổi media type mà client đã khai báo.
+This test confirms the endpoint rejects `text/plain`. Having JSON-shaped content in the body does not override the declared `Content-Type`.
 
-## 45. Test Accept không hỗ trợ
+## 45. Testing Unsupported `Accept`
 
 ~~~java
 mockMvc.perform(get("/api/orders/501")
@@ -1128,11 +1128,11 @@ mockMvc.perform(get("/api/orders/501")
     .andExpect(status().isNotAcceptable());
 ~~~
 
-Kết quả phụ thuộc produces và converter được đăng ký. Nếu ứng dụng có XML converter, XML có thể là representation hợp lệ và test cần xác nhận XML thay vì 406.
+The result depends on `produces` and registered converters. If the application includes an XML converter, XML may be a valid representation and tests should assert XML instead of 406.
 
-## 46. Test field name và property presence
+## 46. Testing Field Names and Property Presence
 
-Dùng JsonPath:
+Using JsonPath:
 
 ~~~java
 mockMvc.perform(get("/api/customers/42")
@@ -1142,17 +1142,17 @@ mockMvc.perform(get("/api/customers/42")
     .andExpect(jsonPath("$.passwordHash").doesNotExist());
 ~~~
 
-Nếu API dùng snake_case:
+If the API uses snake_case:
 
 ~~~java
 .andExpect(jsonPath("$.first_name").value("Mai"))
 ~~~
 
-Test nên xác nhận cả field cần có và field không được xuất hiện. Kiểm tra riêng field nhạy cảm giúp ngăn vô tình làm lộ dữ liệu khi DTO hoặc mapper thay đổi.
+Tests should assert both required fields and absent fields. Explicit checks for sensitive fields prevent accidental exposure when DTOs or mappers change.
 
-## 47. Test null và missing trong response
+## 47. Testing Null and Missing in Responses
 
-Nếu response policy yêu cầu bỏ null:
+If response policies require omitting nulls:
 
 ~~~java
 mockMvc.perform(get("/api/customers/42"))
@@ -1160,17 +1160,17 @@ mockMvc.perform(get("/api/customers/42"))
     .andExpect(jsonPath("$.middleName").doesNotExist());
 ~~~
 
-Nếu yêu cầu xuất null:
+If nulls must be emitted:
 
 ~~~java
 .andExpect(jsonPath("$.middleName").value(nullValue()))
 ~~~
 
-Cách viết matcher cần import Hamcrest tương ứng. Điều quan trọng là test phân biệt property không tồn tại và property có giá trị null.
+Matcher syntax requires appropriate Hamcrest imports. The key is distinguishing an absent property from a property present with `null`.
 
-## 48. Test ngày giờ và timezone qua HTTP
+## 48. Testing Dates/Times and Timezones Over HTTP
 
-Fixture response:
+Response fixture:
 
 ~~~json
 {
@@ -1187,9 +1187,9 @@ mockMvc.perform(get("/api/orders/501"))
         .value("2026-11-12T10:15:30Z"));
 ~~~
 
-Không dùng thời gian hiện tại trong expected. Cố định Instant trong service mock và xác nhận wire format đúng.
+Do not use current time in expected values. Pin `Instant` in mocked services and assert the exact wire format.
 
-## 49. Test BigDecimal qua HTTP
+## 49. Testing `BigDecimal` Over HTTP
 
 Response fixture:
 
@@ -1199,35 +1199,35 @@ Response fixture:
 }
 ~~~
 
-Nếu chỉ so sánh numeric value, JsonPath hoặc JsonNode có thể so sánh số theo cách phù hợp. Nếu scale/trailing zeros thuộc contract, hãy kiểm tra raw numeric token hoặc dùng String representation theo quy định API.
+When comparing numeric values alone, JsonPath or `JsonNode` compares appropriately. If scale/trailing zeros belong to the contract, inspect raw numeric tokens or use `String` representations per API rules.
 
-Đừng dùng Java double trong test để tạo expected amount. Dùng new BigDecimal("123.4500") để tránh đưa sai số binary vào dữ liệu test.
+Never use Java `double` in tests to construct expected amounts. Use `new BigDecimal("123.4500")` to avoid injecting binary rounding errors into test data.
 
-## 50. @WebMvcTest và @SpringBootTest khác nhau
+## 50. Differences Between `@WebMvcTest` and `@SpringBootTest`
 
-@WebMvcTest tập trung vào lớp web:
+`@WebMvcTest` focuses on the web slice:
 
-- Controller.
-- MVC configuration được chọn.
-- HttpMessageConverter.
-- Validation và controller advice theo cấu hình test.
+- Controllers.
+- Selected MVC configuration.
+- `HttpMessageConverter`s.
+- Validation and controller advice per test configuration.
 
-Các dependency service thường được mock.
+Service dependencies are normally mocked.
 
-@SpringBootTest tải application context rộng hơn và phù hợp khi cần xác nhận cấu hình tích hợp thực tế:
+`@SpringBootTest` loads a broader application context and suits verifying real integrated wiring:
 
-- ObjectMapper bean production.
-- Custom module.
+- Production `ObjectMapper` bean.
+- Custom modules.
 - Converter configuration.
 - Controller advice.
-- Filter/interceptor.
-- Security chain nếu được bật trong test.
+- Filters/interceptors.
+- Security chains if enabled in tests.
 
-Test slice nhanh và tập trung. Full context test chậm hơn nhưng xác nhận nhiều cấu hình thật hơn. Có thể dùng cả hai với mục tiêu rõ ràng.
+Slice tests are fast and focused. Full-context tests are slower yet verify more real wiring. Use both with clear goals.
 
-## 51. Test HTTP thật bằng random port
+## 51. Real HTTP Tests Using a Random Port
 
-Nếu cần kiểm tra server/container và network boundary, chạy Spring Boot với random port:
+When testing the real server/container and network boundary, start Spring Boot on a random port:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -1238,7 +1238,7 @@ class OrderHttpIntegrationTest {
 }
 ~~~
 
-Gửi request qua client:
+Sending requests via client:
 
 ~~~java
 HttpHeaders headers = new HttpHeaders();
@@ -1255,11 +1255,11 @@ ResponseEntity<String> response = restTemplate.postForEntity(
 );
 ~~~
 
-Test này đi qua HTTP server đang chạy trên port ngẫu nhiên. Nó có thể phát hiện vấn đề filter, server configuration, compression hoặc converter wiring mà MockMvc không bao phủ hoàn toàn.
+This test hits a real HTTP server running on a random port. It catches issues in filters, server settings, compression, or converter wiring that `MockMvc` might not fully exercise.
 
-## 52. WebTestClient trong ứng dụng reactive
+## 52. `WebTestClient` in Reactive Applications
 
-Nếu ứng dụng dùng Spring WebFlux, request/response thường đi qua codec thay vì Spring MVC HttpMessageConverter. WebTestClient là công cụ kiểm thử HTTP phù hợp:
+In Spring WebFlux applications, requests/responses go through codecs rather than Spring MVC `HttpMessageConverter`s. `WebTestClient` is the fitting HTTP testing tool:
 
 ~~~java
 webTestClient.post()
@@ -1276,11 +1276,11 @@ webTestClient.post()
     .jsonPath("$.status").isEqualTo("PENDING");
 ~~~
 
-WebFlux có codec configuration và backpressure model riêng. Không áp dụng trực tiếp cấu hình MappingJackson2HttpMessageConverter của MVC cho WebFlux. Hãy cấu hình Jackson2JsonEncoder/Decoder qua WebFlux codecs theo đúng phiên bản.
+WebFlux has its own codec configuration and backpressure model. Do not apply MVC `MappingJackson2HttpMessageConverter` config directly to WebFlux. Configure `Jackson2JsonEncoder`/`Decoder` via WebFlux codecs for your exact version.
 
-## 53. Test client serialization độc lập
+## 53. Testing Client Serialization Independently
 
-Nếu service gọi một API khác bằng RestClient, WebClient hoặc RestTemplate, client cũng có serialization boundary:
+When a service calls another API via `RestClient`, `WebClient`, or `RestTemplate`, the client also has a serialization boundary:
 
 ~~~text
 Service DTO
@@ -1295,55 +1295,55 @@ Request bytes
 Remote API
 ~~~
 
-Test client cần xác nhận:
+Client tests should verify:
 
-- Method và URL.
-- Content-Type và Accept.
-- Request DTO được serialize đúng.
-- Response JSON được deserialize đúng.
-- Error status được xử lý đúng.
+- Method and URL.
+- `Content-Type` and `Accept`.
+- Request DTO serializes accurately.
+- Response JSON deserializes accurately.
+- Error statuses are handled cleanly.
 
-Có thể dùng MockRestServiceServer cho RestTemplate/RestClient ở những phiên bản hỗ trợ, WebClient mock server hoặc WireMock/MockWebServer cho HTTP integration. Công cụ cụ thể phụ thuộc client stack của dự án.
+You can use `MockRestServiceServer` for `RestTemplate`/`RestClient` on supported versions, `WebClient` mock servers, or WireMock/MockWebServer for HTTP integration. Specific tools depend on your project's HTTP client stack.
 
-## 54. Không kiểm tra chỉ bằng gọi controller method trực tiếp
+## 54. Never Test Only by Calling Controller Methods Directly
 
-Một unit test:
+A unit test calling:
 
 ~~~java
 OrderResponse response = controller.create(request);
 ~~~
 
-chỉ kiểm tra logic method. Nó không chạy:
+only tests method logic. It skips:
 
-- HttpMessageConverter.
+- `HttpMessageConverter`.
 - Jackson HTTP serialization/deserialization.
 - Content negotiation.
-- Request validation được kích hoạt bởi MVC.
-- Controller advice và exception resolver.
-- Filter và interceptor.
+- MVC-triggered request validation.
+- Controller advice and exception resolvers.
+- Filters and interceptors.
 
-Unit test controller vẫn hữu ích cho logic điều phối, nhưng không chứng minh DTO đi qua HTTP đúng. Cần ít nhất một lớp test MockMvc hoặc HTTP integration cho contract.
+Controller unit tests still help test orchestration logic, yet do not prove DTOs survive HTTP intact. Keep at least one layer of `MockMvc` or HTTP integration tests for contracts.
 
-## 55. Kiểm tra mapper HTTP có cùng cấu hình với mapper inject
+## 55. Verifying the HTTP Mapper Matches the Injected Mapper
 
-Trong một số test, có thể inject ObjectMapper và so sánh output:
+In some tests, injecting `ObjectMapper` lets you compare output:
 
 ~~~java
 String direct = objectMapper.writeValueAsString(responseDto);
 ~~~
 
-Nhưng response thực tế qua MVC còn phụ thuộc converter. Để kiểm chứng:
+Yet actual MVC responses also depend on converters. To verify:
 
-1. Dùng MockMvc gọi endpoint.
-2. Lấy response body.
-3. Parse response body bằng JsonNode hoặc so sánh với fixture.
-4. Kiểm tra Content-Type và status.
+1. Call the endpoint with `MockMvc`.
+2. Capture the response body.
+3. Parse the response body into `JsonNode` or compare against fixtures.
+4. Check `Content-Type` and status.
 
-Không kết luận HTTP converter dùng cùng mapper chỉ vì có một ObjectMapper bean trong context; hãy xác nhận qua request thực tế hoặc inspect converter configuration trong test.
+Never assume HTTP converters use the same mapper simply because an `ObjectMapper` bean exists in the context; prove it via actual HTTP requests or inspect converter configuration in tests.
 
-## 56. Dùng @JsonTest cho DTO-level tests
+## 56. Using `@JsonTest` for DTO-Level Tests
 
-Spring Boot có @JsonTest để kiểm tra serialization/deserialization theo cấu hình Jackson slice:
+Spring Boot offers `@JsonTest` to test serialization/deserialization under the Jackson slice config:
 
 ~~~java
 @JsonTest
@@ -1366,18 +1366,18 @@ class OrderResponseJsonTest {
 }
 ~~~
 
-@JsonTest phù hợp để kiểm tra DTO và mapper configuration. Nó không thay thế MockMvc test vì không kiểm tra route, status, Content-Type hoặc toàn bộ MVC request handling.
+`@JsonTest` fits verifying DTOs and mapper configuration. It does not replace `MockMvc` tests because it skips routes, statuses, `Content-Type`, and full MVC request handling.
 
-## 57. Kiểm tra custom serializer qua HTTP
+## 57. Verifying Custom Serializers Over HTTP
 
-Giả sử Money có custom serializer:
+Suppose `Money` has a custom serializer:
 
 ~~~java
 public record Money(BigDecimal amount, String currency) {
 }
 ~~~
 
-API có thể yêu cầu:
+The API may require:
 
 ~~~json
 {
@@ -1393,11 +1393,11 @@ public record PaymentResponse(Money total) {
 }
 ~~~
 
-Unit test serializer xác nhận Money mapping. MockMvc test xác nhận serializer đã đăng ký vào mapper mà MVC converter sử dụng. Nếu chỉ test custom serializer riêng, có thể bỏ sót việc module không được đăng ký trong application context.
+Serializer unit tests verify `Money` mapping. `MockMvc` tests verify the serializer is registered on the mapper used by MVC converters. Testing only the custom serializer in isolation can miss failing to register the module inside the application context.
 
-## 58. DTO và nested entity mapping
+## 58. DTO and Nested Entity Mapping
 
-Service nên chuyển domain/entity sang response DTO:
+Services should translate domain/entities into response DTOs:
 
 ~~~java
 public OrderResponse toResponse(Order order) {
@@ -1420,25 +1420,25 @@ public OrderResponse toResponse(Order order) {
 }
 ~~~
 
-Mapping này nên được test riêng để xác nhận domain data chuyển thành response DTO đúng. Sau đó test HTTP xác nhận DTO được ghi đúng.
+Test this mapping separately to confirm domain data converts accurately to response DTOs. Then run HTTP tests to confirm DTOs write properly.
 
-Tách mapping test và HTTP serialization test giúp định vị lỗi:
+Separating mapping tests from HTTP serialization tests isolates failures:
 
-- Domain-to-DTO mapping sai.
-- Jackson serialize sai.
-- Spring converter không dùng đúng cấu hình.
+- Domain-to-DTO mapping bugs.
+- Jackson serialization bugs.
+- Spring converter misconfiguration.
 
-## 59. Không gọi service hoặc repository trong custom serializer
+## 59. Never Call Services or Repositories Inside Custom Serializers
 
-Serializer/deserializer nên tập trung chuyển đổi representation. Nếu serializer gọi database để lấy tên khách hàng hoặc gọi service để kiểm tra quyền, mỗi lần ghi response có thể tạo N+1 query hoặc latency không ổn định.
+Serializers/deserializers should focus purely on representation conversion. If a serializer queries the database for customer names or calls a service for permissions, every response write can cause N+1 queries or unstable latency.
 
-Hãy nạp dữ liệu cần thiết trong service rồi đưa vào response DTO. Jackson chỉ chuyển DTO thành wire data.
+Load required data in the service and pass it into response DTOs. Jackson only converts DTOs into wire data.
 
-Điều này giúp serialization dễ test, dễ benchmark và không gây side effect khi mapper chạy.
+This keeps serialization easy to test, easy to benchmark, and free of side effects when mappers run.
 
-## 60. Kiểm tra lỗi body rỗng
+## 60. Testing Empty Body Errors
 
-Request có @RequestBody bắt buộc nhưng body rỗng có thể dẫn đến lỗi đọc body:
+Requests with a mandatory `@RequestBody` and empty body trigger body read errors:
 
 ~~~http
 POST /api/orders
@@ -1446,29 +1446,29 @@ Content-Type: application/json
 Content-Length: 0
 ~~~
 
-Test nên xác nhận status và error envelope theo contract. Nếu endpoint cho phép body optional, dùng required=false hoặc thiết kế endpoint khác một cách có chủ đích.
+Tests should verify status codes and error envelopes per contract. If an endpoint intentionally allows optional bodies, use `required = false` or design a separate endpoint explicitly.
 
-Không để body rỗng vô tình tạo DTO toàn null rồi chạy nghiệp vụ.
+Never let an empty body silently construct an all-null DTO and execute business logic.
 
-## 61. Kiểm tra request body quá lớn
+## 61. Testing Oversized Request Bodies
 
-Bean Validation chỉ chạy sau khi Jackson bind. Vì vậy, @Size trên field không bảo vệ ứng dụng khỏi body quá lớn trước khi parse.
+Bean Validation executes only after Jackson binds the object. Therefore, `@Size` on fields does not protect the application from huge bodies prior to parsing.
 
-Giới hạn nên được đặt ở:
+Place limits at:
 
-- Reverse proxy/API gateway.
-- Servlet container/request handling.
-- Multipart/file upload configuration.
-- Message broker.
-- Bounded input stream hoặc tầng đọc body.
+- Reverse proxies/API gateways.
+- Servlet containers/request handlers.
+- Multipart/file upload configurations.
+- Message brokers.
+- Bounded input streams or body-reading layers.
 
-Ngoài body size, có thể cần giới hạn nesting depth, string length, number length và collection size.
+In addition to body size, bound nesting depth, string lengths, number lengths, and collection sizes.
 
-Test tích hợp nên xác nhận request vượt giới hạn bị từ chối với status phù hợp và không làm service xử lý dữ liệu.
+Integration tests should confirm oversized requests are rejected with appropriate statuses and never reach service logic.
 
-## 62. Kiểm tra Unicode và escaping
+## 62. Testing Unicode and Escaping
 
-Fixture HTTP nên có dữ liệu Unicode:
+HTTP fixtures should include Unicode data:
 
 ~~~json
 {
@@ -1478,18 +1478,18 @@ Fixture HTTP nên có dữ liệu Unicode:
 }
 ~~~
 
-Test xác nhận:
+Tests confirm:
 
-- UTF-8 được xử lý đúng.
-- Không mất dấu tiếng Việt.
-- JSON escaping hợp lệ.
-- String không bị encode/decode hai lần.
+- UTF-8 is handled properly.
+- Vietnamese diacritics are preserved.
+- JSON escaping is valid.
+- Strings are not double-encoded or double-decoded.
 
-Đừng so sánh response bằng byte nếu không có yêu cầu canonical encoding. Parse JSON và so sánh giá trị thường bền vững hơn.
+Do not compare responses byte-for-byte unless canonical encoding is required. Parsing JSON and comparing values is usually more resilient.
 
-## 63. Kiểm tra JSON không bị double-encode
+## 63. Preventing Double-Encoded JSON
 
-Một lỗi thường gặp là serialize object thành String JSON rồi trả String đó từ controller:
+A common mistake is serializing an object to a JSON `String` and returning that `String` from a controller:
 
 ~~~java
 @GetMapping
@@ -1498,7 +1498,7 @@ public String get() throws JsonProcessingException {
 }
 ~~~
 
-Spring có thể coi String là response body text và áp dụng converter String, hoặc xử lý media type theo cấu hình. Nếu controller trả object:
+Spring may treat `String` as plain response text via the `String` converter or handle media types based on configuration. When controllers return objects:
 
 ~~~java
 @GetMapping
@@ -1507,13 +1507,13 @@ public OrderResponse get() {
 }
 ~~~
 
-Spring dùng JSON converter để serialize đúng một lần.
+Spring uses the JSON converter to serialize exactly once.
 
-Chỉ tự serialize thành String khi endpoint thực sự cần trả raw JSON text và đã kiểm soát Content-Type/headers rõ ràng. Thông thường hãy trả DTO.
+Only serialize to `String` manually when an endpoint genuinely intends to return raw JSON text with explicitly controlled `Content-Type`/headers. Normally, return DTOs.
 
-## 64. Tránh trả JsonNode nếu contract là DTO ổn định
+## 64. Avoid Returning `JsonNode` When the Contract Is a Stable DTO
 
-Controller có thể trả JsonNode khi response động:
+Controllers can return `JsonNode` for dynamic responses:
 
 ~~~java
 public JsonNode getDynamicPayload() {
@@ -1521,18 +1521,18 @@ public JsonNode getDynamicPayload() {
 }
 ~~~
 
-Đây là lựa chọn hợp lý nếu dữ liệu thực sự có schema động hoặc cần proxy JSON. Nhưng với API contract ổn định, response DTO có kiểu rõ giúp:
+This fits when data genuinely has a dynamic schema or acts as a JSON proxy. However, for stable API contracts, strongly typed response DTOs make it:
 
-- Dễ validate và tài liệu hóa.
-- Dễ refactor.
-- Dễ kiểm tra compile-time.
-- Tránh field động ngoài ý muốn.
+- Easier to validate and document.
+- Easier to refactor.
+- Safer via compile-time checking.
+- Free of accidental dynamic fields.
 
-Nếu trả JsonNode, cần test schema/shape và giới hạn kích thước/nesting theo nhu cầu.
+When returning `JsonNode`, test schema/shape and enforce size/nesting limits as needed.
 
-## 65. Kiểm tra field lạ trong request HTTP
+## 65. Testing Unknown Fields in HTTP Requests
 
-Tạo fixture:
+Create a fixture:
 
 ~~~json
 {
@@ -1542,35 +1542,35 @@ Tạo fixture:
 }
 ~~~
 
-Nếu API strict, test có thể mong 400 do unknown property. Nếu tolerant, test xác nhận admin bị bỏ qua và không làm thay đổi quyền. Không được để field client tự gửi có thể bật flag nhạy cảm.
+If the API is strict, tests expect 400 due to unknown properties. If tolerant, tests verify `admin` is ignored and cannot elevate privileges. Client-supplied fields must never flip sensitive flags.
 
-Đối với request DTO, strictness là lựa chọn hợp đồng. Với webhook/event versioned, tolerant mode có thể giúp forward compatibility. Cần test và tài liệu hóa rõ.
+For request DTOs, strictness is a contract choice. For versioned partner webhooks/events, tolerant mode aids forward compatibility. Test and document explicitly.
 
-## 66. Test backward compatibility của request DTO
+## 66. Testing Request DTO Backward Compatibility
 
-Khi thêm field mới:
+When adding new fields:
 
-- Payload cũ không có field mới có còn đọc được không?
-- Default của field mới có đúng không?
-- Null explicit có khác missing không?
-- Response cũ có thay đổi ngoài ý muốn không?
-- Client cũ có hiểu response mới không?
+- Do old payloads lacking the new field still deserialize?
+- Are defaults for new fields accurate?
+- Does explicit null behave differently from missing?
+- Do older responses remain unaffected?
+- Can older clients understand new responses?
 
-Giữ fixture request của phiên bản API trước và chạy bằng mapper hiện tại. Nếu API có version trong path/header, tổ chức fixture theo version.
+Preserve request fixtures from previous API versions and run them against the current mapper. If the API versions via paths/headers, organize fixtures by version.
 
-Không cập nhật fixture cũ thành shape mới rồi bỏ mất bằng chứng tương thích ngược.
+Never overwrite old fixtures with the new shape and lose proof of backward compatibility.
 
-## 67. Test response contract sau thay đổi DTO
+## 67. Testing Response Contracts After DTO Changes
 
-Khi thêm field vào response DTO, client strict có thể bị ảnh hưởng. Test expected response đầy đủ giúp phát hiện field mới.
+When adding fields to response DTOs, strict clients can break. Testing full expected responses catches newly introduced fields.
 
-Nếu field mới là breaking change, cân nhắc API versioning hoặc rollout tương thích. Nếu additive field được phép, cập nhật contract fixture và tài liệu.
+If a new field is a breaking change, consider API versioning or compatible rollouts. If additive fields are allowed, update contract fixtures and docs.
 
-Không đổi tên field hoặc enum wire value chỉ vì Java property được refactor. Tên wire là contract bên ngoài.
+Never rename JSON fields or enum wire values simply because Java properties were refactored. Wire names are external contracts.
 
-## 68. API versioning và DTO version riêng
+## 68. API Versioning and Version-Specific DTOs
 
-Có thể tách DTO theo API version:
+Separate DTOs per API version:
 
 ~~~java
 public record OrderResponseV1(
@@ -1587,21 +1587,21 @@ public record OrderResponseV2(
 }
 ~~~
 
-Domain service có thể dùng cùng model nội bộ, còn mapper chuyển sang response DTO phù hợp version.
+Domain services can share a single internal model, while mappers project into version-specific response DTOs.
 
-Không nên dùng một DTO với nhiều cờ ẩn để phục vụ mọi version nếu nó làm wire contract khó hiểu. DTO version riêng làm rõ field và default của từng API.
+Avoid overloading a single DTO with hidden flags for every version if doing so obscures wire contracts. Version-specific DTOs clarify each API's fields and defaults.
 
-## 69. Content-Length và streaming response
+## 69. `Content-Length` and Streaming Responses
 
-Khi response được ghi trực tiếp ra OutputStream, server có thể không biết Content-Length trước khi serialize. HTTP server/container có thể dùng chunked transfer encoding hoặc cơ chế framing phù hợp protocol.
+When streaming responses directly to an `OutputStream`, the server may not know `Content-Length` before serializing. HTTP servers/containers can use chunked transfer encoding or protocol-appropriate framing.
 
-Không buffer toàn bộ response chỉ để tự đặt Content-Length nếu payload lớn và server có thể stream. Nếu client hoặc gateway yêu cầu Content-Length, cân nhắc chi phí buffer và giới hạn kích thước.
+Do not buffer huge responses just to manually set `Content-Length` if the server can stream. If clients or gateways demand `Content-Length`, weigh buffering costs and enforce size caps.
 
-Streaming response có thể giảm buffering của serialized bytes nhưng object graph vẫn có thể nằm trong heap. Với dữ liệu rất lớn, cân nhắc streaming từng phần tử thay vì tạo một List khổng lồ rồi serialize.
+Streaming responses reduce serialized byte buffering, yet source object graphs can still sit on the heap. For huge datasets, stream item-by-item rather than building a giant `List` and serializing it.
 
-## 70. Streaming JSON qua HTTP
+## 70. Streaming JSON Over HTTP
 
-Với response dạng array lớn, có thể dùng StreamingResponseBody trong Spring MVC:
+For large array responses, `StreamingResponseBody` can be used in Spring MVC:
 
 ~~~java
 @GetMapping(
@@ -1622,38 +1622,38 @@ public StreamingResponseBody export() {
 }
 ~~~
 
-Đây là ví dụ minh họa. Cần kiểm tra cách đóng generator và stream theo ownership của framework, xử lý lỗi giữa chừng và transaction/cursor lifecycle. StreamingResponseBody chạy trên async executor; cần cấu hình thread pool và timeout phù hợp.
+This is an illustrative example. Verify generator and stream closing under framework ownership, mid-stream failure handling, and transaction/cursor lifecycles. `StreamingResponseBody` runs on an async executor; configure appropriate thread pools and timeouts.
 
-Nếu dùng repository Stream, đóng stream/release resource đúng cách sau khi ghi response. Không giữ database cursor sau khi client đã ngắt kết nối.
+When using repository `Stream`s, close streams and release resources cleanly after writing responses. Never hold database cursors open after clients disconnect.
 
-## 71. Phân biệt Spring MVC và WebFlux khi cấu hình Jackson
+## 71. Distinguishing Spring MVC vs. WebFlux When Configuring Jackson
 
 Spring MVC:
 
-- Servlet request/response.
-- HttpMessageConverter.
-- MappingJackson2HttpMessageConverter với Jackson 2.
-- MockMvc cho test slice HTTP.
+- Servlet requests/responses.
+- `HttpMessageConverter`.
+- `MappingJackson2HttpMessageConverter` for Jackson 2.
+- `MockMvc` for HTTP slice tests.
 
 Spring WebFlux:
 
-- Reactive request/response.
-- HttpMessageReader/HttpMessageWriter và codecs.
-- Jackson2JsonDecoder/Encoder trong nhiều cấu hình Jackson 2.
-- WebTestClient cho test.
+- Reactive requests/responses.
+- `HttpMessageReader`/`HttpMessageWriter` and codecs.
+- `Jackson2JsonDecoder`/`Encoder` in typical Jackson 2 setups.
+- `WebTestClient` for testing.
 
-Không sao chép cấu hình converter MVC sang WebFlux. Chọn API theo stack đang chạy.
+Never copy MVC converter configurations blindly to WebFlux. Pick APIs matching your active stack.
 
-## 72. Kiểm thử HTTP client và server bằng cùng fixture
+## 72. Testing HTTP Clients and Servers with Shared Fixtures
 
-Trong hệ thống service-to-service, một fixture có thể dùng ở hai nơi:
+In service-to-service systems, one fixture can serve both sides:
 
-- Server test đọc fixture để xác nhận endpoint chấp nhận request.
-- Client test so sánh request mà client phát ra với fixture.
+- Server tests load fixtures to verify endpoints accept requests.
+- Client tests compare client-emitted requests against fixtures.
 
-Tuy nhiên, không dùng output từ client implementation để làm expected cho server test nếu cả hai cùng dùng một DTO/configuration có thể sai. Fixture phải bắt nguồn từ contract hoặc một ví dụ được duyệt.
+However, never use output from the client implementation as the expected input for server tests if both share a potentially buggy DTO/configuration. Fixtures must come from contracts or reviewed examples.
 
-Có thể chia fixture theo direction:
+Organize fixtures by direction:
 
 ~~~text
 http/
@@ -1664,20 +1664,20 @@ http/
     client-response/
 ~~~
 
-## 73. Kiểm tra response headers ngoài Content-Type
+## 73. Testing Response Headers Beyond `Content-Type`
 
-API có thể cần:
+APIs may require:
 
-- Location khi tạo resource.
-- Cache-Control.
-- ETag.
-- Correlation/request id.
-- Content-Disposition khi tải file.
-- Retry-After khi rate limit.
+- `Location` on resource creation.
+- `Cache-Control`.
+- `ETag`.
+- Correlation/request IDs.
+- `Content-Disposition` on file downloads.
+- `Retry-After` on rate limits.
 
-Jackson chỉ xử lý body. Test HTTP cần xác nhận headers và status cùng với body.
+Jackson only handles bodies. HTTP tests must assert headers and statuses alongside bodies.
 
-Ví dụ tạo resource:
+Resource creation example:
 
 ~~~java
 return ResponseEntity
@@ -1692,11 +1692,11 @@ Test:
 .andExpect(header().string("Location", "/api/orders/501"))
 ~~~
 
-## 74. Không để error handler vô tình serialize lỗi thành 200
+## 74. Never Let Error Handlers Accidentally Return Status 200
 
-Nếu controller advice bắt exception rồi trả object lỗi nhưng không đặt status, framework có thể trả 200 tùy cách method được khai báo.
+If controller advice catches an exception and returns an error object without setting status, the framework might return 200 depending on method signature.
 
-Dùng ResponseEntity hoặc @ResponseStatus để đặt status rõ:
+Use `ResponseEntity` or `@ResponseStatus` to set status explicitly:
 
 ~~~java
 return ResponseEntity
@@ -1704,25 +1704,25 @@ return ResponseEntity
     .body(error);
 ~~~
 
-Test phải xác nhận cả status và error body. Client thường quyết định retry/auth/validation dựa trên status, không chỉ nội dung JSON.
+Tests must assert both status and error body. Clients typically drive retry, auth, and validation behavior from status codes, not just JSON body text.
 
-## 75. Security và Jackson polymorphism trong HTTP
+## 75. Security and Jackson Polymorphism Over HTTP
 
-Không bật default typing tổng quát cho payload HTTP không tin cậy nếu không có một allowlist và thiết kế an toàn. Type metadata cho phép input ảnh hưởng đến kiểu Java được khởi tạo; cấu hình rộng có thể mở ra rủi ro deserialize.
+Never enable broad default typing for untrusted HTTP payloads without an allowlist and safe design. Type metadata allows input to influence instantiated Java types; broad configurations open deserialization vulnerabilities.
 
-Nếu cần polymorphism:
+When polymorphism is needed:
 
-- Dùng base type cụ thể.
-- Khai báo subtype được phép.
-- Dùng discriminator ổn định.
-- Từ chối subtype không biết theo policy.
-- Test input có type id lạ.
+- Use explicit base types.
+- Declare permitted subtypes.
+- Use stable discriminators.
+- Reject unknown subtypes per policy.
+- Test payloads carrying unknown type IDs.
 
-Request DTO nên là kiểu đơn giản và không có behavior nguy hiểm trong constructor/setter.
+Request DTOs should be simple types with no dangerous behavior inside constructors/setters.
 
-## 76. Không để dữ liệu HTTP quyết định class tùy ý
+## 76. Never Let HTTP Data Choose Arbitrary Classes
 
-Tránh các thiết kế như:
+Avoid designs like:
 
 ~~~json
 {
@@ -1731,21 +1731,21 @@ Tránh các thiết kế như:
 }
 ~~~
 
-nếu type id có thể trỏ tới class tùy ý. API nên dùng một tập subtype được công bố và ánh xạ discriminator sang các DTO an toàn.
+if type IDs can point to arbitrary classes. APIs should publish an approved subtype set and map discriminators solely to safe DTOs.
 
-Đối với webhook hoặc event từ bên ngoài, xác thực nguồn gửi và schema/version trước khi xử lý nghiệp vụ. Jackson deserialize không thay thế authentication/authorization.
+For external webhooks or events, authenticate senders and verify schemas/versions before business processing. Jackson deserialization never substitutes for authentication/authorization.
 
-## 77. Kiểm tra request body và logging
+## 77. Request Bodies and Logging
 
-Không log toàn bộ request/response body mặc định. Payload có thể chứa:
+Never log full request/response bodies by default. Payloads can hold:
 
 - PII.
-- Token hoặc credential.
-- Dữ liệu thanh toán.
-- Secret nội bộ.
-- Nội dung người dùng.
+- Tokens or credentials.
+- Payment data.
+- Internal secrets.
+- User content.
 
-Log metadata có kiểm soát:
+Log controlled metadata:
 
 - route/operation.
 - content type.
@@ -1755,11 +1755,11 @@ Log metadata có kiểm soát:
 - correlation id.
 - error category.
 
-Nếu cần debug payload, dùng sampling và redaction có kiểm soát, retention ngắn và quyền truy cập phù hợp. Không để exception message hoặc parser snippet làm lộ body ngoài ý muốn.
+When debugging payloads, use controlled sampling and redaction, short retention, and restricted access. Never let exception messages or parser snippets leak body contents unintentionally.
 
-## 78. Kiểm tra cấu hình ObjectMapper thực tế trong integration test
+## 78. Verifying Actual `ObjectMapper` Config in Integration Tests
 
-Nếu cần xác nhận mapper bean:
+To check the mapper bean:
 
 ~~~java
 @SpringBootTest
@@ -1777,15 +1777,15 @@ class JacksonConfigurationTest {
 }
 ~~~
 
-Ví dụ này kiểm tra mapper bean trực tiếp. Vẫn cần MockMvc/HTTP test để xác nhận MVC converter dùng cùng policy.
+This tests the mapper bean directly. `MockMvc`/HTTP tests are still needed to confirm MVC converters enforce the same policy.
 
-Nếu ứng dụng có nhiều mapper, inject bằng qualifier hoặc dùng bean name rõ ràng. Đừng dựa vào một bean ObjectMapper duy nhất nếu thực tế có mapper profile riêng.
+If the application defines multiple mappers, inject via qualifiers or explicit bean names. Never assume a single `ObjectMapper` bean exists if custom mapper profiles exist.
 
-## 79. Kiểm tra HttpMessageConverter đã đăng ký
+## 79. Inspecting Registered `HttpMessageConverter`s
 
-Trong test cấu hình MVC, có thể inspect RequestMappingHandlerAdapter hoặc danh sách converter để hiểu Spring đang dùng converter nào. Tuy nhiên, test black-box qua MockMvc thường có giá trị hơn vì nó kiểm tra kết quả cuối cùng.
+In MVC configuration tests, you can inspect `RequestMappingHandlerAdapter` or converter lists to see which converters Spring uses. However, black-box `MockMvc` tests are usually more valuable because they verify end-to-end observable results.
 
-Nếu cần custom converter:
+When registering custom converters:
 
 ~~~java
 @Configuration
@@ -1794,30 +1794,30 @@ public class WebConfiguration implements WebMvcConfigurer {
     @Override
     public void extendMessageConverters(
             List<HttpMessageConverter<?>> converters) {
-        // Chỉnh converter hiện có hoặc thêm converter có chủ đích.
+        // Modify existing converters or add an intentional converter.
     }
 }
 ~~~
 
-Ưu tiên extend danh sách converter hiện có nếu muốn giữ các converter mặc định. Override configureMessageConverters có thể thay đổi danh sách mặc định tùy cách cấu hình; hãy hiểu hệ quả trước khi dùng.
+Prefer extending existing converters when keeping default converters. Overriding `configureMessageConverters` can alter the default converter list depending on configuration; understand the impact before using it.
 
-## 80. Dùng custom ObjectMapper cho một converter riêng
+## 80. Using a Custom `ObjectMapper` for a Dedicated Converter
 
-Nếu endpoint cần format khác biệt, có thể tạo converter riêng với mapper riêng và giới hạn media type hoặc target type. Cần tránh hai converter cùng có thể đọc/ghi cùng kiểu và media type nhưng có cấu hình khác nhau, vì thứ tự converter có thể ảnh hưởng kết quả.
+If an endpoint requires a distinct format, create a dedicated converter with its own mapper and restrict its media types or target types. Avoid two converters capable of reading/writing the same types and media types with conflicting configs, as converter ordering will affect outcomes.
 
-Một cấu hình nhiều mapper nên trả lời:
+Multi-mapper configurations should clarify:
 
-- Mapper nào dùng cho public API?
-- Mapper nào dùng cho partner format?
-- Mapper nào dùng cho internal event?
-- Converter nào chọn mapper nào?
-- Endpoint nào chấp nhận media type nào?
+- Which mapper serves the public API?
+- Which mapper serves partner formats?
+- Which mapper serves internal events?
+- Which converter selects which mapper?
+- Which endpoint accepts which media types?
 
-Kiểm thử bằng HTTP để bảo đảm routing converter không mơ hồ.
+Test over HTTP to confirm converter routing is unambiguous.
 
-## 81. Test response không có field nội bộ
+## 81. Testing That Responses Omit Internal Fields
 
-Một test an toàn:
+A safety test:
 
 ~~~java
 mockMvc.perform(get("/api/customers/42")
@@ -1829,11 +1829,11 @@ mockMvc.perform(get("/api/customers/42")
     .andExpect(jsonPath("$.admin").doesNotExist());
 ~~~
 
-Nếu field nội bộ được thêm vào entity hoặc response DTO trong tương lai, test này giúp phát hiện việc vô tình công bố field đó.
+If internal fields are later added to entities or response DTOs, this test catches accidental public exposure.
 
-## 82. Kiểm tra HTTP response có đúng shape collection
+## 82. Verifying HTTP Response Collection Shapes
 
-Nếu API trả danh sách:
+If an API returns a list:
 
 ~~~json
 [
@@ -1842,7 +1842,7 @@ Nếu API trả danh sách:
 ]
 ~~~
 
-Test cần xác nhận root là array, số phần tử và thứ tự nếu có ý nghĩa:
+Tests should verify the root is an array, element count, and order when meaningful:
 
 ~~~java
 mockMvc.perform(get("/api/orders"))
@@ -1852,11 +1852,11 @@ mockMvc.perform(get("/api/orders"))
     .andExpect(jsonPath("$[0].id").value(1));
 ~~~
 
-Đừng vô tình đổi response thành object wrapper { "items": [...] } nếu contract đang là root array, hoặc ngược lại.
+Never accidentally wrap responses in `{ "items": [...] }` when the contract specifies a root array, or vice versa.
 
-## 83. Kiểm tra lỗi enum và discriminator không biết
+## 83. Testing Unknown Enum and Discriminator Errors
 
-Fixture:
+Fixtures:
 
 ~~~json
 {
@@ -1864,7 +1864,7 @@ Fixture:
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
@@ -1873,126 +1873,126 @@ hoặc:
 }
 ~~~
 
-Test cần xác nhận API trả status/error code đúng và không gọi service nếu mapping thất bại. Không để lỗi subtype lạ bị chuyển thành một subtype mặc định mà không có policy.
+Tests must verify the API returns the expected status/error code and does not invoke services when mapping fails. Never fall back from unknown subtypes to a default subtype without an explicit policy.
 
-Nếu cần forward compatibility, có thể dùng enum UNKNOWN hoặc wrapper string; hãy định nghĩa rõ behavior.
+When forward compatibility is needed, use an `UNKNOWN` enum constant or string wrapper; define behavior explicitly.
 
-## 84. Contract test giữa producer và consumer
+## 84. Producer-Consumer Contract Testing
 
-Khi nhiều service trao đổi JSON, fixture HTTP có thể trở thành một phần contract test:
+When multiple services exchange JSON, HTTP fixtures can become part of contract tests:
 
-- Producer test xác nhận response JSON.
-- Consumer test xác nhận request/response fixture được đọc đúng.
-- Contract test xác nhận field name, type, required/optional và enum values.
+- Producer tests verify response JSON.
+- Consumer tests verify request/response fixtures read cleanly.
+- Contract tests verify field names, types, required/optional flags, and enum values.
 
-Có thể dùng OpenAPI schema, JSON Schema hoặc contract testing tool tùy hệ sinh thái. Jackson unit test chỉ xác nhận mapping; nó không tự chứng minh producer và consumer thống nhất toàn bộ API.
+OpenAPI schemas, JSON Schema, or contract-testing tools can be used depending on ecosystem. Jackson unit tests only confirm mapping; they do not prove producer and consumer agree on the full API.
 
-## 85. Kiểm tra OpenAPI và DTO annotations
+## 85. Checking OpenAPI and DTO Annotations
 
-Nếu dùng springdoc hoặc Swagger/OpenAPI, DTO annotations có thể được dùng để sinh schema/tài liệu. Tuy nhiên, Jackson annotation và OpenAPI schema annotation có mục đích khác nhau.
+When using springdoc or Swagger/OpenAPI, DTO annotations can generate schemas/docs. However, Jackson annotations and OpenAPI schema annotations serve different purposes.
 
-Hãy kiểm tra tài liệu sinh ra có khớp wire behavior:
+Verify generated docs match real wire behavior:
 
-- Field name.
-- Required/optional.
+- Field names.
+- Required/optional status.
 - Nullability.
 - Enum values.
-- Format date/time.
-- Nested object và array.
-- Discriminator.
+- Date/time formats.
+- Nested objects and arrays.
+- Discriminators.
 
-Một OpenAPI schema có thể mô tả sai nếu chỉ dựa vào tên Java hoặc thiếu annotation riêng. Test/document review nên xem cả schema lẫn HTTP fixture.
+OpenAPI schemas can misdescribe wire behavior if relying solely on Java names or missing schema annotations. Tests and reviews should inspect both schemas and HTTP fixtures.
 
-## 86. Kiểm tra Content-Type và charset
+## 86. Testing `Content-Type` and Charsets
 
-JSON trên HTTP thường dùng UTF-8. Client nên gửi application/json. Nếu charset được khai báo, server/framework có thể xử lý theo quy tắc media type và version.
+JSON over HTTP normally uses UTF-8. Clients should send `application/json`. If a charset is specified, servers/frameworks handle it per media-type rules and version.
 
-Không tự chuyển body thành String bằng charset hệ điều hành. Khi đọc byte fixture trong test, dùng UTF-8 rõ ràng.
+Never convert bodies to `String` using the OS default charset. When reading fixture bytes in tests, specify UTF-8 explicitly.
 
-Test Unicode giúp phát hiện lỗi decode sai charset, double encoding hoặc response bị mất ký tự.
+Unicode tests catch charset decoding bugs, double encoding, or corrupted characters in responses.
 
-## 87. Kiểm tra gzip và compression
+## 87. Testing Gzip and Compression
 
-Nếu server/client bật gzip:
+If server/client enables gzip:
 
-- Content-Type vẫn mô tả representation, ví dụ application/json.
-- Content-Encoding mô tả compression, ví dụ gzip.
-- Content-Length có thể là số byte compressed nếu được gửi.
+- `Content-Type` still describes representation, e.g., `application/json`.
+- `Content-Encoding` describes compression, e.g., `gzip`.
+- `Content-Length`, if sent, reflects compressed bytes.
 
-Compression nằm ngoài Jackson serializer. Đo JSON bytes trước nén và HTTP bytes sau nén là hai metric khác nhau.
+Compression operates outside the Jackson serializer. Uncompressed JSON bytes and compressed HTTP bytes are two different metrics.
 
-Integration test có thể gửi Accept-Encoding: gzip và xác nhận Content-Encoding nếu server hỗ trợ. Đừng so sánh compressed bytes với JSON fixture text.
+Integration tests can send `Accept-Encoding: gzip` and assert `Content-Encoding` if the server supports compression. Never compare compressed bytes directly against text JSON fixtures.
 
-## 88. Kiểm tra request bị client ngắt giữa chừng
+## 88. Testing Requests Interrupted Mid-Stream by Clients
 
-Với body lớn hoặc streaming request, client có thể ngắt kết nối trong khi server đang đọc. Parser có thể ném IOException hoặc server container báo client abort.
+For large bodies or streaming requests, clients can close connections while the server is still reading. Parsers may throw `IOException` or servlet containers may report client aborts.
 
-Ứng dụng cần:
+The application must:
 
-- Không coi mọi IOException là lỗi JSON malformed.
-- Giải phóng stream/resource.
-- Không tiếp tục nghiệp vụ nếu body chưa đọc đầy đủ.
-- Log error category và trace id.
-- Tránh retry vô hạn trên request đã bị ngắt.
+- Not misclassify every `IOException` as malformed JSON.
+- Release streams/resources.
+- Never execute business logic on incomplete bodies.
+- Log error categories and trace IDs.
+- Avoid infinite retries on disconnected requests.
 
-Integration test cho disconnect khó hơn MockMvc; có thể dùng HTTP client thật và server test nếu luồng streaming quan trọng.
+Disconnect integration tests are harder in `MockMvc`; use real HTTP clients and server tests when streaming flows are critical.
 
-## 89. Kiểm tra timeout và giới hạn request
+## 89. Testing Timeouts and Request Limits
 
-Độ trễ HTTP có thể đến từ:
+HTTP latency can come from:
 
-- Client gửi body chậm.
-- Server chờ body.
-- Jackson parse/bind.
+- Clients sending bodies slowly.
+- Servers waiting on bodies.
+- Jackson parsing/binding.
 - Validation.
-- Service/database.
-- Jackson serialize.
-- Client nhận response chậm.
+- Service/database execution.
+- Jackson serialization.
+- Clients reading responses slowly.
 
-Đặt timeout ở tầng server/client và đo các đoạn riêng. Jackson parser không phải cơ chế timeout mạng. Với request body lớn, cần cả size limit và read timeout.
+Set timeouts at server/client layers and measure segments separately. The Jackson parser is not a network timeout mechanism. For large request bodies, enforce both size limits and read timeouts.
 
-## 90. Kiểm tra lỗi serialization khi tạo response
+## 90. Testing Response Serialization Failures
 
-Deserialize thành công không đảm bảo serialize response luôn thành công. Custom serializer có thể ném exception, lazy entity có thể truy cập database đã đóng, hoặc object graph có vòng lặp.
+Successful deserialization does not guarantee response serialization succeeds. Custom serializers can throw exceptions, lazy entities can hit closed database sessions, or object graphs can contain cycles.
 
-Test response cần chạy endpoint thật với dữ liệu đại diện và xác nhận:
+Response tests should invoke real endpoints with representative data and verify:
 
-- Status đúng.
-- Body đúng.
-- Content-Type đúng.
-- Không có exception khi serialize.
-- Không phát field nội bộ.
+- Accurate status.
+- Accurate body.
+- Accurate `Content-Type`.
+- Zero serialization exceptions.
+- Zero leaked internal fields.
 
-Nếu serialization exception xảy ra sau khi response đã bắt đầu ghi, server có thể không còn khả năng trả error JSON chuẩn. Tránh tạo response stream quá sớm trước khi hoàn tất các bước có thể thất bại nếu contract yêu cầu error body nhất quán.
+If a serialization exception occurs after response writing starts, the server may no longer be able to return a standard error JSON. Avoid opening response streams prematurely before fallible steps finish when contracts require consistent error bodies.
 
-## 91. Kiểm tra circular reference
+## 91. Testing Circular References
 
-Entity hai chiều:
+Bidirectional entities:
 
 ~~~text
 Order -> Customer -> Orders -> Order -> ...
 ~~~
 
-Nếu serialize trực tiếp, có thể xảy ra recursion hoặc cần annotation xử lý reference. DTO giúp tạo một response graph có hướng rõ ràng, không phản chiếu toàn bộ quan hệ persistence.
+Direct serialization can trigger recursion or require reference annotations. DTOs produce explicitly directed response graphs without mirroring all persistence relationships.
 
-Nếu thực sự cần reference metadata, dùng annotation Jackson phù hợp như JsonManagedReference/JsonBackReference hoặc JsonIdentityInfo sau khi thiết kế contract. Test JSON output để xác nhận không lặp vô hạn và client hiểu được cấu trúc.
+When reference metadata is genuinely needed, use appropriate Jackson annotations like `@JsonManagedReference`/`@JsonBackReference` or `@JsonIdentityInfo` after designing the contract. Test JSON output to confirm no infinite loops occur and clients understand the shape.
 
-## 92. Kiểm tra Lazy Loading và N+1 khi serialize
+## 92. Testing Lazy Loading and N+1 Queries During Serialization
 
-Jackson gọi getter để lấy property. Nếu getter trên entity truy cập lazy relationship, serialization có thể kích hoạt truy vấn database.
+Jackson calls getters to read properties. If entity getters touch lazy relationships, serialization can trigger database queries.
 
-Hậu quả:
+Consequences:
 
-- Response latency tăng theo số item.
-- N+1 query.
-- LazyInitializationException khi session đóng.
-- Payload lớn ngoài dự kiến.
+- Response latency scales with item count.
+- N+1 query storms.
+- `LazyInitializationException` when sessions close.
+- Unexpectedly huge payloads.
 
-Mapping entity sang DTO trong transaction/service layer giúp kiểm soát dữ liệu cần nạp. Không để Jackson vô tình quyết định truy vấn database bằng cách duyệt entity graph.
+Mapping entities to DTOs inside the transaction/service layer keeps fetched data controlled. Never let Jackson drive database queries by traversing entity graphs.
 
-## 93. Kiểm tra DTO immutable và constructor
+## 93. Testing Immutable DTOs and Constructors
 
-DTO immutable giúp hạn chế trạng thái không hợp lệ:
+Immutable DTOs limit invalid states:
 
 ~~~java
 public record CustomerRequest(
@@ -2002,23 +2002,23 @@ public record CustomerRequest(
 }
 ~~~
 
-Jackson dùng creator/constructor để tạo record. Test qua HTTP cần kiểm tra:
+Jackson uses creators/constructors to instantiate records. HTTP tests should check:
 
-- Property name đúng với component name hoặc JsonProperty.
+- Property names match component names or `@JsonProperty`.
 - Missing/null behavior.
-- Coercion type.
-- Validation sau khi tạo record.
+- Type coercion.
+- Post-construction validation.
 
-Nếu dùng class immutable có constructor riêng, có thể cần @JsonCreator và @JsonProperty hoặc parameter metadata tùy cách compile và Jackson version.
+If using immutable classes with custom constructors, `@JsonCreator` and `@JsonProperty` or parameter metadata may be needed depending on compiler flags and Jackson version.
 
-## 94. Kiểm tra field read-only và write-only
+## 94. Testing Read-Only and Write-Only Fields
 
-Một field có thể chỉ xuất hiện trong request hoặc response:
+A field may appear only in requests or only in responses:
 
-- Password có thể được nhận khi tạo tài khoản nhưng không bao giờ trả lại.
-- createdAt chỉ được trả về do server quản lý.
+- Passwords may be accepted on account creation yet never returned.
+- `createdAt` is returned only by server management.
 
-Có thể dùng DTO riêng là cách rõ ràng nhất. Jackson cũng có JsonProperty.Access.READ_ONLY/WRITE_ONLY trong một số thiết kế:
+Separate DTOs are the clearest approach. Jackson also offers `JsonProperty.Access.READ_ONLY`/`WRITE_ONLY` in certain designs:
 
 ~~~java
 public class AccountDto {
@@ -2030,36 +2030,36 @@ public class AccountDto {
 }
 ~~~
 
-Nếu dùng chung DTO hai chiều, test cả request lẫn response để bảo đảm field không xuất hiện sai hướng. Với dữ liệu nhạy cảm, DTO riêng thường dễ kiểm soát hơn.
+When sharing a bidirectional DTO, test both requests and responses to confirm fields never leak in the wrong direction. For sensitive data, separate DTOs are easier to audit.
 
-## 95. Kiểm tra naming và format theo endpoint
+## 95. Testing Endpoint-Specific Naming and Formatting
 
-Một mapper global có thể áp dụng naming strategy/date format cho mọi endpoint. Nếu một đối tác cần format riêng, đừng thay đổi global mapper chỉ để đáp ứng một endpoint.
+A global mapper applies naming strategies/date formats across endpoints. If a partner needs a custom format, never mutate the global mapper just for that endpoint.
 
-Có thể:
+Options:
 
-- Tạo DTO có annotation cụ thể.
-- Tạo mapper profile riêng.
-- Tạo converter riêng cho media type riêng.
-- Dùng endpoint adapter chuyển DTO nội bộ sang partner DTO.
+- Create a DTO with explicit annotations.
+- Create a dedicated mapper profile.
+- Create a dedicated converter for a custom media type.
+- Use an endpoint adapter mapping internal DTOs to partner DTOs.
 
-Test endpoint phải xác nhận mapper/converter phù hợp được chọn.
+Endpoint tests must confirm the intended mapper/converter is selected.
 
-## 96. Tách mapping unit test khỏi HTTP integration test
+## 96. Separating Mapping Unit Tests from HTTP Integration Tests
 
-Một bộ kiểm thử có thể gồm:
+A balanced test suite can include:
 
-| Loại test | Điều cần xác nhận |
+| Test Type | What It Verifies |
 |---|---|
-| DTO mapping test | Domain/entity → request/response DTO |
-| Jackson DTO test | DTO ↔ JSON bằng ObjectMapper |
-| MVC slice test | Route, converter, validation, status, JSON body |
-| Full HTTP integration test | Server, filters, security, network behavior |
-| Contract test | Producer/consumer thống nhất schema |
+| DTO mapping tests | Domain/entity → request/response DTO |
+| Jackson DTO tests | DTO ↔ JSON via `ObjectMapper` |
+| MVC slice tests | Routes, converters, validation, statuses, JSON bodies |
+| Full HTTP integration tests | Server, filters, security, network behavior |
+| Contract tests | Producer/consumer schema alignment |
 
-Không cần mọi trường hợp phải chạy full application context. Chọn test nhỏ nhất có thể chứng minh behavior cần kiểm tra, rồi có một số integration test bảo vệ đường đi HTTP quan trọng.
+Not every test case needs a full application context. Pick the smallest test proving the target behavior, backed by integration tests guarding critical HTTP paths.
 
-## 97. Một cấu trúc package tham khảo
+## 97. Reference Package Structure
 
 ~~~text
 com.example.orders/
@@ -2087,9 +2087,9 @@ com.example.orders/
       JacksonConfiguration.java
 ~~~
 
-Package là gợi ý, không phải quy tắc bắt buộc. Điều quan trọng là API DTO, domain và persistence model có ranh giới rõ.
+This package layout is a suggestion, not a strict mandate. What matters is keeping clear boundaries between API DTOs, domain models, and persistence models.
 
-## 98. Một cấu trúc test tham khảo
+## 98. Reference Test Structure
 
 ~~~text
 src/test/java/com/example/orders/
@@ -2114,66 +2114,66 @@ src/test/resources/http/orders/
     validation-error-v1.json
 ~~~
 
-Fixture request và response được tách riêng. Test DTO tập trung Jackson mapping; test controller tập trung HTTP contract.
+Request and response fixtures are separated. DTO tests focus on Jackson mapping; controller tests focus on HTTP contracts.
 
-## 99. Ví dụ end-to-end flow trong test
+## 99. Example End-to-End Flow in a Test
 
-Một test tích hợp có thể:
+An integration test can:
 
-1. Nạp fixture create request.
-2. Gửi POST với Content-Type và Accept là application/json.
-3. Xác nhận controller nhận đúng DTO bằng cách kiểm tra kết quả service hoặc response.
-4. Xác nhận status 201.
-5. Xác nhận Content-Type.
-6. So sánh response JSON với fixture độc lập.
-7. Xác nhận Location header nếu endpoint tạo resource.
-8. Xác nhận không có field nội bộ.
+1. Load a valid create request fixture.
+2. Send a POST with `Content-Type` and `Accept` set to `application/json`.
+3. Verify the controller received the right DTO by inspecting service invocations or responses.
+4. Assert status 201.
+5. Assert `Content-Type`.
+6. Compare response JSON against an independent fixture.
+7. Assert the `Location` header if the endpoint creates a resource.
+8. Verify zero internal fields appear.
 
-Ví dụ này kiểm tra toàn bộ đường đi HTTP mà client quan sát. Nếu service/database được mock, đây là MVC integration test; nếu chạy database và server thật, đó là full integration test.
+This exercises the entire HTTP path seen by clients. With mocked services/databases, this is an MVC integration test; with a real database and server, it is a full integration test.
 
-## 100. Checklist khi đưa DTO vào endpoint mới
+## 100. Checklist When Adding DTOs to a New Endpoint
 
-Trước khi phát hành endpoint:
+Before releasing an endpoint:
 
-- Xác định request DTO và response DTO riêng.
-- Không bind trực tiếp entity có field nội bộ.
-- Định nghĩa field required, optional, nullable và default.
-- Định nghĩa tên JSON property và enum wire values.
-- Chọn kiểu số/ngày giờ phù hợp semantics.
-- Thêm validation và cascade validation cho nested object.
-- Chọn policy unknown property.
-- Cấu hình ObjectMapper qua Spring quản lý.
-- Đảm bảo custom module được HTTP converter sử dụng.
-- Khai báo consumes/produces.
-- Xử lý malformed body, validation và business errors.
-- Trả status code và error envelope ổn định.
-- Đặt request size/parser limits.
-- Viết fixture read/write độc lập.
-- Test bằng MockMvc hoặc WebTestClient theo stack.
-- Test Content-Type, Accept, null, unknown field và Unicode.
-- Kiểm tra response không lộ field nội bộ.
-- Kiểm tra OpenAPI/schema nếu dự án công bố contract.
+- Define separate request and response DTOs.
+- Never bind directly onto entities holding internal fields.
+- Define required, optional, nullable, and default fields.
+- Define JSON property names and enum wire values.
+- Choose numeric/date types matching semantics.
+- Add validation and cascade validation for nested objects.
+- Choose an unknown-property policy.
+- Configure `ObjectMapper` via Spring management.
+- Confirm custom modules are active on HTTP converters.
+- Declare `consumes`/`produces`.
+- Handle malformed bodies, validation failures, and business errors.
+- Return stable status codes and error envelopes.
+- Enforce request size and parser limits.
+- Maintain independent read and write fixtures.
+- Test using `MockMvc` or `WebTestClient` matching your stack.
+- Test `Content-Type`, `Accept`, nulls, unknown fields, and Unicode.
+- Verify responses leak no internal fields.
+- Verify OpenAPI/schemas if contracts are published.
 
-## 101. Quy trình kiểm chứng dữ liệu HTTP
+## 101. HTTP Data Verification Workflow
 
-Một quy trình có thể áp dụng cho mỗi endpoint:
+A repeatable workflow for each endpoint:
 
-1. Viết request DTO từ contract.
-2. Viết response DTO từ contract.
-3. Xác định mapping sang domain/entity và ngược lại.
-4. Cấu hình validation và error handling.
-5. Xác nhận mapper/converter của Spring dùng đúng module và naming/date policy.
-6. Chuẩn bị fixture request độc lập.
-7. Chuẩn bị fixture response expected độc lập.
-8. Viết DTO-level Jackson tests.
-9. Viết MockMvc/WebTestClient test cho request hợp lệ.
-10. Test malformed JSON, sai type, validation, unknown property và null/missing.
-11. Test Content-Type, Accept và status code.
-12. Test response headers và field không được công bố.
-13. Chạy full HTTP integration test cho luồng quan trọng.
-14. Kiểm tra contract/schema và client tương thích.
+1. Write request DTOs from the contract.
+2. Write response DTOs from the contract.
+3. Define mappings to and from domain/entities.
+4. Configure validation and error handling.
+5. Verify Spring's mappers/converters use the right modules and naming/date policies.
+6. Prepare independent request fixtures.
+7. Prepare independent expected response fixtures.
+8. Write DTO-level Jackson tests.
+9. Write `MockMvc`/`WebTestClient` tests for valid requests.
+10. Test malformed JSON, type mismatches, validation, unknown properties, and null/missing cases.
+11. Test `Content-Type`, `Accept`, and status codes.
+12. Test response headers and excluded internal fields.
+13. Run full HTTP integration tests for critical flows.
+14. Verify contract/schema and client compatibility.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 API contract
@@ -2197,44 +2197,44 @@ MockMvc / WebTestClient
 Full HTTP integration / contract tests
 ~~~
 
-## 102. Các lỗi tích hợp thường gặp
+## 102. Common Integration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Request JSON không bind | Content-Type sai hoặc converter không phù hợp | Kiểm tra request header và converter |
-| Field luôn null | Sai tên property, creator hoặc mapper config | Fixture deserialize và inspect DTO |
-| Ngày giờ lỗi | Thiếu Java Time module hoặc format không khớp | Test mapper Spring và HTTP |
-| Unknown field gây 400 | Strict policy đang bật | Xác định contract tolerant/strict |
-| Validation không chạy | Thiếu @Valid hoặc validation dependency | Test MockMvc với fixture invalid |
-| Response field bị thiếu | JsonInclude, view hoặc DTO mapping | So sánh response fixture |
-| Response lộ field nội bộ | Dùng entity hoặc DTO quá rộng | Test field absence |
-| 415 | Request Content-Type không được hỗ trợ | Kiểm tra consumes/converter |
-| 406 | Accept không phù hợp produces | Kiểm tra Accept và response converter |
-| Response JSON bị quote thêm | Controller trả JSON dưới dạng String | Trả DTO để converter serialize |
-| Latency tăng khi serialize | Lazy loading hoặc custom serializer có I/O | Profile và kiểm tra DTO mapping |
-| Test trực tiếp pass nhưng HTTP fail | Test bỏ qua HttpMessageConverter | Dùng MockMvc/HTTP test |
+| Request JSON does not bind | Wrong `Content-Type` or mismatched converter | Check request headers and converters |
+| Fields always null | Wrong property name, creator, or mapper config | Deserialize fixture and inspect DTO |
+| Date/time fails | Missing Java Time module or format mismatch | Test Spring mapper and HTTP |
+| Unknown field causes 400 | Strict policy enabled | Clarify tolerant/strict contract |
+| Validation does not run | Missing `@Valid` or validation dependency | Test `MockMvc` with invalid fixture |
+| Response field missing | `@JsonInclude`, view, or DTO mapping | Compare against response fixture |
+| Response leaks internal field | Returned entity or overly broad DTO | Assert field absence |
+| 415 | Unsupported request `Content-Type` | Check `consumes`/converters |
+| 406 | `Accept` incompatible with `produces` | Check `Accept` and response converters |
+| Response JSON double-quoted | Controller returned JSON as `String` | Return DTO for converter serialization |
+| Latency spikes on serialize | Lazy loading or custom serializer I/O | Profile and check DTO mapping |
+| Direct tests pass yet HTTP fails | Tests bypassed `HttpMessageConverter` | Use `MockMvc`/HTTP tests |
 
-## 103. Nguyên tắc thực hành
+## 103. Practical Principles
 
-- Dùng DTO riêng cho request và response ở ranh giới HTTP.
-- Để Spring HttpMessageConverter thực hiện Jackson mapping.
-- Dùng ObjectMapper được Spring Boot quản lý và cấu hình trước khi phục vụ request.
-- Không tạo mapper mới trong controller hoặc mỗi request.
-- Giữ phiên bản Jackson đồng bộ theo dependency management.
-- Khai báo Content-Type, Accept, consumes và produces rõ ràng.
-- Phân biệt parse error, binding error, validation error và business error.
-- Dùng @Valid cho request DTO và cascade validation cho object/collection lồng nhau.
-- Quy định rõ missing, null, empty, default và unknown property.
-- Dùng BigDecimal cho decimal cần chính xác và kiểu ngày giờ phản ánh timezone semantics.
-- Không bật polymorphic default typing rộng cho HTTP input không tin cậy.
-- Không trả entity trực tiếp hoặc để Jackson kích hoạt lazy database access.
-- Chuẩn hóa error response và HTTP status.
-- Kiểm thử DTO bằng fixture độc lập.
-- Kiểm thử controller qua MockMvc hoặc WebTestClient, không chỉ gọi method trực tiếp.
-- Kiểm tra cả status, headers, Content-Type và response body.
-- Test field bắt buộc, field không được xuất hiện, Unicode, enum, date/time và numeric boundary.
-- Giới hạn body size ở tầng transport và cấu trúc parser phù hợp.
-- Không log toàn bộ payload hoặc dữ liệu nhạy cảm.
-- Giữ fixture theo API/schema version để bảo vệ tương thích.
+- Use separate DTOs for requests and responses at the HTTP boundary.
+- Let Spring `HttpMessageConverter` handle Jackson mapping.
+- Use the Spring Boot–managed `ObjectMapper` configured before serving requests.
+- Never create new mappers in controllers or per request.
+- Keep Jackson versions aligned via dependency management.
+- Declare `Content-Type`, `Accept`, `consumes`, and `produces` explicitly.
+- Separate parse errors, binding errors, validation errors, and business errors.
+- Use `@Valid` on request DTOs and cascade validation onto nested objects/collections.
+- Define missing, null, empty, default, and unknown-property rules clearly.
+- Use `BigDecimal` for accurate decimals and date/time types reflecting timezone semantics.
+- Never enable broad polymorphic default typing on untrusted HTTP input.
+- Never return entities directly or let Jackson trigger lazy database access.
+- Standardize error responses and HTTP statuses.
+- Test DTOs with independent fixtures.
+- Test controllers through `MockMvc` or `WebTestClient`, not just direct method calls.
+- Assert statuses, headers, `Content-Type`, and response bodies.
+- Test required fields, forbidden fields, Unicode, enums, dates/times, and numeric boundaries.
+- Enforce body size limits at transport and parser structure limits appropriately.
+- Never log full payloads or sensitive data.
+- Maintain fixtures per API/schema version to guard compatibility.
 
-Tích hợp DTO với Spring chỉ hoàn chỉnh khi dữ liệu đi qua HTTP đúng như contract mà client nhìn thấy. DTO xác định hình dạng dữ liệu, Jackson chuyển đổi giữa wire format và Java, còn Spring chọn converter, kích hoạt validation và tạo HTTP response. Khi cấu hình mapper trong application context, tách request/response DTO, xử lý lỗi rõ ràng và kiểm chứng bằng fixture qua MockMvc hoặc HTTP integration test, các lỗi chỉ xuất hiện ở ranh giới HTTP sẽ được phát hiện trước khi phát hành.
+Integrating DTOs with Spring is only complete when data flows over HTTP exactly matching the contract clients observe. DTOs define the data shape, Jackson translates between wire formats and Java, and Spring picks converters, runs validation, and produces HTTP responses. By configuring mappers inside the application context, separating request/response DTOs, handling errors explicitly, and verifying with fixtures through `MockMvc` or HTTP integration tests, boundary-only bugs are caught before release.

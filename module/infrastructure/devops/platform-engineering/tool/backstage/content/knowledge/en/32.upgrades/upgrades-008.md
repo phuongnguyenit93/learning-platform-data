@@ -1,147 +1,147 @@
-# Lưu ảnh triển khai, bản sao dữ liệu và kế hoạch quay lại đã kiểm chứng
+# Saving Deployment Images, Data Backups, and Verified Rollback Plans
 
-> **Chương:** Nâng cấp  
-> **Học phần:** DEVOPS_BACKSTAGE — xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn.
+> **Chapter:** Upgrades  
+> **Module:** DEVOPS_BACKSTAGE — building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience; practicing plugin development, DevOps tool integration, identity management, and safe portal deployment.
 
-## Mục tiêu
+## Objectives
 
-Nâng cấp Backstage không chỉ là thay container image. Một portal có thể lưu trạng thái ở nhiều nơi: cơ sở dữ liệu của Catalog và plugin, object storage của TechDocs, cấu hình runtime, identity provider, Git repositories, template sources, search index và các hệ thống DevOps tích hợp. Nếu chỉ lưu image cũ mà không bảo vệ dữ liệu và cấu hình, việc quay lại phiên bản trước có thể không khôi phục được trải nghiệm trước nâng cấp.
+Upgrading Backstage is more than swapping a container image. A portal stores state across multiple places: databases for Catalog and plugins, object storage for TechDocs, runtime configuration, identity providers, Git repositories, template sources, search indexes, and integrated DevOps systems. Saving only the old image without protecting data and configuration can leave you unable to restore the pre-upgrade experience when rolling back.
 
-Bài học này hướng dẫn thiết kế một release package có thể tái tạo, backup có điểm nhất quán, restore đã diễn tập và kế hoạch rollback/roll-forward có thể thực hiện.
+This lesson explains how to design a reproducible release package, point-in-time consistent backups, rehearsed restores, and actionable rollback/roll-forward plans.
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners will be able to:
 
-1. Xác định mọi thành phần stateful và external dependency của Backstage.
-2. Lưu image/artifact theo digest, commit, dependency lockfile và cấu hình revision.
-3. Phân loại dữ liệu cần backup, dữ liệu có thể tái tạo và dữ liệu cần giữ từ hệ thống nguồn.
-4. Thiết kế backup nhất quán cho PostgreSQL, object storage, cấu hình, secrets và Kubernetes resources.
-5. Xác định RPO, RTO, retention, encryption và quyền truy cập backup.
-6. Kiểm tra schema migration và compatibility trước khi nâng cấp plugin/backend.
-7. Restore vào môi trường cô lập và xác minh Catalog, Scaffolder, TechDocs, identity và integrations.
-8. Phân biệt rollback image, rollback config, restore dữ liệu và forward fix.
-9. Tạo runbook có trigger, owner, thứ tự thao tác, điểm quyết định và tiêu chí hoàn tất.
-10. Lưu evidence để chứng minh kế hoạch quay lại đã hoạt động trong một lần rehearsal.
+1. Identify all stateful components and external dependencies of Backstage.
+2. Record images/artifacts by digest, commit, dependency lockfile, and configuration revision.
+3. Classify data requiring backups, data that can be rebuilt, and data preserved in upstream sources.
+4. Design consistent backups for PostgreSQL, object storage, configuration, secrets, and Kubernetes resources.
+5. Define RPO, RTO, retention, encryption, and backup access controls.
+6. Verify schema migrations and compatibility before upgrading plugins or backends.
+7. Restore into an isolated environment and verify Catalog, Scaffolder, TechDocs, identity, and integrations.
+8. Distinguish image rollback, config rollback, data restore, and forward-fix.
+9. Write a runbook with triggers, owners, execution order, decision points, and completion criteria.
+10. Capture evidence proving the rollback plan succeeded during a rehearsal.
 
-## 1. Bối cảnh: Backstage cần bảo vệ những gì?
+## 1. Context: What Must Backstage Protect?
 
-Một Backstage Developer Portal thường gồm frontend app, backend và các plugin. Backend có thể dùng PostgreSQL để lưu dữ liệu Catalog, Scaffolder và trạng thái của plugin; TechDocs có thể lưu tài liệu đã build ở object storage; source metadata có thể nằm trong Git; authentication phụ thuộc identity provider và secret; plugin tích hợp có thể đọc dữ liệu từ CI/CD, Kubernetes, Git provider hoặc hệ thống nội bộ.
+A Backstage Developer Portal typically comprises a frontend app, backend, and plugins. The backend may use PostgreSQL for Catalog, Scaffolder, and plugin state; TechDocs may store built documentation in object storage; source metadata may reside in Git; authentication depends on identity providers and secrets; integration plugins may read from CI/CD, Kubernetes, Git providers, or internal systems.
 
-Vì vậy, recovery cần bảo vệ cả **artifact triển khai**, **state của portal**, **nguồn dữ liệu gốc** và **cấu hình để kết nối lại các dependency**.
+Recovery must therefore protect **deployment artifacts**, **portal state**, **authoritative upstream sources**, and **configuration to reconnect dependencies**.
 
-### 1.1. Kịch bản nâng cấp mẫu
+### 1.1. Sample Upgrade Scenario
 
-Portal hiện chạy release **portal-2026.11** và chuẩn bị nâng cấp lên **portal-2026.12**.
+The portal currently runs release **portal-2026.11** and is preparing to upgrade to **portal-2026.12**.
 
-Thay đổi dự kiến:
-- Nâng phiên bản Backstage packages.
-- Nâng một số backend plugin và custom plugin.
-- Có thể chạy database migrations.
-- Thay đổi cấu hình một số integration.
-- Cập nhật Software Template.
-- Cập nhật pipeline build TechDocs.
-- Điều chỉnh policy hoặc permission rule.
+Planned changes:
+- Upgrade Backstage package versions.
+- Upgrade several backend plugins and custom plugins.
+- Potentially run database migrations.
+- Update configuration for several integrations.
+- Update Software Templates.
+- Update the TechDocs build pipeline.
+- Adjust policies or permission rules.
 
-Trong quá trình nâng cấp, cần giữ khả năng:
-- Khôi phục image và config trước đó.
-- Khôi phục database về recovery point đã chọn nếu có sự cố dữ liệu.
-- Khôi phục TechDocs artifacts và các object cần thiết.
-- Nạp lại Catalog từ nguồn Git đáng tin cậy nếu cần.
-- Xác minh User/Group identity mapping.
-- Xử lý Scaffolder task đang chạy và các repository đã được publish.
-- Kết nối lại integrations mà không lộ hoặc mất credentials.
+Throughout the upgrade, preserve the ability to:
+- Restore the previous image and config.
+- Restore the database to a chosen recovery point if data incidents occur.
+- Restore TechDocs artifacts and required objects.
+- Re-ingest the Catalog from trusted Git sources if needed.
+- Verify User/Group identity mappings.
+- Handle in-flight Scaffolder tasks and already-published repositories.
+- Reconnect integrations without exposing or losing credentials.
 
-### 1.2. Mục tiêu phục hồi
+### 1.2. Recovery Objectives
 
-Định nghĩa mục tiêu trước khi chọn công cụ:
+Define objectives before selecting tools:
 
-| Mục tiêu | Ý nghĩa | Ví dụ minh họa |
+| Objective | Meaning | Illustrative Example |
 |---|---|---|
-| RPO | Mức mất dữ liệu tối đa chấp nhận được | 15 phút |
-| RTO | Thời gian tối đa để khôi phục dịch vụ | 60 phút |
-| Backup frequency | Khoảng cách giữa các recovery point | Snapshot mỗi giờ + PITR |
-| Retention | Thời gian giữ bản sao | 30 ngày |
-| Restore test | Tần suất diễn tập | Hàng quý và trước migration lớn |
-| Integrity | Bằng chứng dữ liệu khôi phục đúng | Row counts, checksums, entity checks |
-| Availability | Phạm vi chức năng phải hoạt động | Login, Catalog read, Scaffolder, TechDocs |
+| RPO | Maximum acceptable data loss | 15 minutes |
+| RTO | Maximum time to restore service | 60 minutes |
+| Backup frequency | Interval between recovery points | Hourly snapshots + PITR |
+| Retention | How long copies are kept | 30 days |
+| Restore testing | Rehearsal frequency | Quarterly and before major migrations |
+| Integrity | Proof that restored data is accurate | Row counts, checksums, entity checks |
+| Availability | Scope of functionality required to operate | Login, Catalog read, Scaffolder, TechDocs |
 
-Các con số chỉ là ví dụ. Platform owner và business owner phải phê duyệt RPO/RTO theo mức quan trọng của portal. Một hệ thống yêu cầu RPO gần bằng 0 cần replication/PITR phù hợp; một portal staging có thể chấp nhận recovery point thưa hơn.
+These numbers are examples only. Platform and business owners must approve RPO/RTO targets based on portal criticality. A system requiring near-zero RPO needs matching replication/PITR; a staging portal may accept sparser recovery points.
 
-## 2. Lập inventory state và dependency
+## 2. Inventorying State and Dependencies
 
-Trước khi backup, lập danh sách nơi lưu state và xác định nguồn sự thật của từng loại dữ liệu.
+Before backing up, list where state resides and identify the source of truth for each data category.
 
-### 2.1. Backup inventory
+### 2.1. Backup Inventory
 
-| Thành phần | Dữ liệu/state | Cách bảo vệ | Có thể tái tạo? |
+| Component | Data / State | Protection Method | Reproducible / Rebuildable? |
 |---|---|---|---|
-| Container image | Binary runtime đã build | Registry immutable, digest, retention | Có thể rebuild, nhưng cần giữ artifact đã duyệt |
-| Source repository | Code, plugin, Dockerfile, lockfile | Git protection, mirror/backup theo policy | Có thể clone từ remote nếu remote còn |
-| Release manifest | Commit, image digest, config revision | Version control hoặc release store | Có thể tái tạo một phần |
-| Runtime config | URL, plugin config, feature settings | Git versioning, encrypted config store | Có thể khôi phục từ revision |
-| Secrets | OAuth secret, Git token, DB credentials, signing keys | Secret manager backup/replication, rotation records | Không thể tái tạo giá trị cũ; có thể rotate |
-| PostgreSQL | Catalog/plugin/task state và metadata lưu trong DB | Managed snapshot, PITR, logical export | Một phần có thể re-ingest, không nên giả định tất cả |
-| TechDocs object storage | Tài liệu đã build, index và artifact | Versioning, replication, backup | Có thể rebuild từ Git nếu source còn và pipeline hoạt động |
-| Catalog source | catalog-info.yaml, locations, providers | Git repository và provider config | Thường có thể re-ingest từ nguồn |
-| Scaffolder | Task state, task logs/metadata tùy backend | DB backup và task lifecycle policy | Task đang chạy có thể cần xử lý riêng |
-| Search index | Chỉ mục tìm kiếm | Snapshot nếu cần hoặc rebuild từ nguồn | Thường có thể rebuild |
-| Kubernetes resources | Deployment, Service, Ingress, RBAC, ConfigMap refs | GitOps/IaC và manifest versioned | Có thể tái tạo từ IaC |
-| TLS/DNS | Certificate reference, hostname, DNS records | Certificate manager, DNS IaC, renewal process | Có thể cấp lại, nhưng cần thời gian |
-| Identity provider | OAuth/OIDC app config, redirect URI, group mapping | Export/config backup và owner records | External system; cần lưu cấu hình và quy trình |
-| Plugin integrations | Endpoint, project mapping, scopes | Config versioning, secret reference, provider records | Có thể tái tạo nếu còn owner và credentials |
-| Audit/release records | Ai triển khai, khi nào, artifact nào | Central audit store | Cần retention riêng |
+| Container image | Built runtime binaries | Immutable registry, digest, retention | Rebuildable, though approved artifacts should be preserved |
+| Source repository | Code, plugins, Dockerfile, lockfile | Git protection, mirror/backup per policy | Cloneable from remote if remote remains intact |
+| Release manifest | Commit, image digest, config revision | Version control or release store | Partially reconstructible |
+| Runtime config | URLs, plugin config, feature settings | Git versioning, encrypted config store | Restorable from revision |
+| Secrets | OAuth secrets, Git tokens, DB credentials, signing keys | Secret manager backup/replication, rotation records | Old values cannot be regenerated; can be rotated |
+| PostgreSQL | Catalog/plugin/task state and metadata in DB | Managed snapshots, PITR, logical exports | Partially re-ingestible; never assume all data is |
+| TechDocs object storage | Built docs, indexes, and artifacts | Versioning, replication, backups | Rebuildable from Git if sources and pipeline work |
+| Catalog sources | `catalog-info.yaml`, locations, providers | Git repositories and provider configs | Usually re-ingestible from source |
+| Scaffolder | Task state, task logs/metadata per backend | DB backup and task lifecycle policy | In-flight tasks may need special handling |
+| Search index | Search indexes | Snapshot if needed or rebuild from source | Usually rebuildable |
+| Kubernetes resources | Deployment, Service, Ingress, RBAC, ConfigMap refs | GitOps/IaC and versioned manifests | Recreated from IaC |
+| TLS/DNS | Certificate references, hostnames, DNS records | Certificate manager, DNS IaC, renewal process | Re-issuable, though takes time |
+| Identity provider | OAuth/OIDC app config, redirect URIs, group mappings | Config exports/backups and owner records | External system; save configs and procedures |
+| Plugin integrations | Endpoints, project mappings, scopes | Config versioning, secret refs, provider records | Recreated if owners and credentials remain |
+| Audit/release records | Who deployed, when, which artifact | Central audit store | Requires separate retention |
 
-### 2.2. Phân loại dữ liệu
+### 2.2. Data Classification
 
-Chia dữ liệu thành bốn nhóm:
+Divide data into four categories:
 
-1. **Authoritative source:** dữ liệu gốc nằm ngoài portal, ví dụ Git repository chứa catalog-info.yaml, source code và MkDocs docs.
-2. **Operational state:** dữ liệu portal tạo ra trong quá trình hoạt động, ví dụ database rows, task state, plugin state và metadata đã xử lý.
-3. **Derived/cache state:** dữ liệu được tạo từ nguồn khác, ví dụ search index hoặc Catalog processing cache.
-4. **Configuration/credential:** cách portal hoạt động và xác thực tới hệ thống khác.
+1. **Authoritative source:** upstream source data outside the portal, such as Git repositories holding `catalog-info.yaml`, source code, and MkDocs docs.
+2. **Operational state:** data generated by the portal during operation, such as database rows, task states, plugin state, and processed metadata.
+3. **Derived/cache state:** data generated from other sources, such as search indexes or Catalog processing caches.
+4. **Configuration/credentials:** how the portal runs and authenticates to other systems.
 
-Không phải mọi dữ liệu đều cần backup cùng cách. Search index có thể rebuild; database chứa task history có thể cần restore; secret thường cần được giữ trong secret manager hoặc rotate lại theo quy trình; Catalog có thể re-ingest từ Git nhưng cần giữ source locations và provider configuration.
+Not all data needs identical backup strategies. Search indexes can be rebuilt; databases holding task histories may need restoration; secrets usually belong in a secret manager or follow rotation procedures; Catalog can re-ingest from Git yet requires preserving source locations and provider configuration.
 
-### 2.3. Xác định database ownership
+### 2.3. Identifying Database Ownership
 
-Backstage có thể dùng một database chung hoặc database riêng cho backend/plugin tùy cấu hình. Không giả định chỉ có một PostgreSQL database.
+Backstage may use a single shared database or separate databases per backend/plugin depending on configuration. Never assume only one PostgreSQL database exists.
 
-Lập bảng:
+Build a table tracking:
 - Database name/instance.
-- Plugin/module sử dụng.
+- Consuming plugins/modules.
 - Schema/table ownership.
 - Migration mechanism.
 - Backup policy.
 - Data retention.
 - Restore order.
-- Compatibility với phiên bản trước/sau.
+- Compatibility with previous/next versions.
 
-Nếu plugin tự tạo database riêng hoặc dùng external store, đưa nó vào inventory. Hãy xác minh qua cấu hình triển khai và tài liệu đúng phiên bản plugin đang dùng.
+If a plugin provisions its own database or uses an external store, add it to the inventory. Verify via deployment configs and documentation for the exact installed plugin version.
 
-## 3. Chốt release artifact trước khi nâng cấp
+## 3. Locking Release Artifacts Before Upgrading
 
-Muốn quay lại, phải biết chính xác bản nào đang chạy và artifact nào đã được kiểm thử.
+To roll back reliably, you must know exactly which version is running and which artifact passed testing.
 
-### 3.1. Release identity
+### 3.1. Release Identity
 
-Lưu:
+Record:
 - Backstage framework/package versions.
 - Custom plugin versions.
 - Git commit SHA.
 - Lockfile checksum.
-- Node.js và package manager version.
+- Node.js and package manager versions.
 - Build pipeline ID.
 - Container image digest.
-- SBOM và vulnerability scan result.
-- Signature/provenance nếu tổ chức dùng.
+- SBOM and vulnerability scan results.
+- Signatures/provenance if used by the organization.
 - Config revision.
-- Secret references/version IDs, không lưu secret value.
+- Secret references/version IDs—never secret values.
 - Database schema/migration revision.
 - TechDocs build pipeline revision.
 - Kubernetes manifest/Helm chart/GitOps revision.
 
-Tag **latest** hoặc **staging** không đủ làm release identity vì tag có thể trỏ sang image khác. Dùng immutable digest trong deployment manifest.
+Mutable tags like `latest` or `staging` are insufficient as release identities because tags can be reassigned to different images. Use immutable digests in deployment manifests.
 
-### 3.2. Release manifest mẫu
+### 3.2. Sample Release Manifest
 
 ```yaml
 release:
@@ -173,36 +173,36 @@ release:
     deployed_at: "<UTC timestamp>"
 ```
 
-Các giá trị trong dấu ngoặc nhọn là placeholder. Release manifest không chứa mật khẩu, token hoặc private key. Chỉ lưu reference/version của secret.
+Angle-bracketed values are placeholders. Release manifests must never contain passwords, tokens, or private keys—store only secret references/versions.
 
-### 3.3. Giữ cả bản đang chạy và bản mục tiêu
+### 3.3. Retaining Both Running and Target Records
 
-Trước rollout, lưu:
-- Image digest hiện tại.
-- Config revision hiện tại.
-- Helm chart/manifests hiện tại.
-- Plugin list và version.
-- Database schema revision hiện tại.
-- Các feature flag quan trọng.
+Before rollout, save:
+- Current image digest.
+- Current config revision.
+- Current Helm charts/manifests.
+- Plugin list and versions.
+- Current database schema revision.
+- Key feature flags.
 - TechDocs publisher settings.
-- Integration endpoint và secret reference.
-- Số replica/resource settings.
+- Integration endpoints and secret references.
+- Replica counts and resource settings.
 
-Sau khi build candidate, lưu cùng bộ thông tin cho bản mới. Điều này giúp phân biệt lỗi do code, config, migration hay dependency.
+After building the candidate, record the identical set of metadata for the new version. This makes it straightforward to distinguish code, config, migration, and dependency failures.
 
-## 4. Thiết kế backup nhất quán
+## 4. Designing Consistent Backups
 
-### 4.1. Backup database
+### 4.1. Database Backups
 
-Với PostgreSQL managed, các lựa chọn thường gặp:
-- Automated backup và point-in-time recovery (PITR).
-- Snapshot do nhà cung cấp quản lý.
-- Logical backup như pg_dump cho export/portability.
-- Replication hoặc backup copy sang account/region khác theo yêu cầu disaster recovery.
+For managed PostgreSQL, common options include:
+- Automated backups and point-in-time recovery (PITR).
+- Provider-managed snapshots.
+- Logical backups such as `pg_dump` for export/portability.
+- Cross-account or cross-region replication/backup copies per disaster recovery requirements.
 
-Chọn theo RPO/RTO, dung lượng, khả năng restore và giới hạn dịch vụ. Snapshot không tự chứng minh restore được; cần rehearsal.
+Choose based on RPO/RTO, storage size, restore capabilities, and service limits. A snapshot does not prove restorability; rehearse it.
 
-Ví dụ logical backup trong môi trường lab:
+Example logical backup in a lab environment:
 
 ```bash
 pg_dump \
@@ -212,200 +212,200 @@ pg_dump \
   "$BACKSTAGE_DATABASE_URL"
 ```
 
-Connection string phải được cung cấp an toàn từ secret manager/environment; không ghi vào shell history hoặc log. Tùy chính sách, có thể cần pg_dumpall --globals-only để lưu role/grant metadata, nhưng cần review thông tin nhạy cảm trước khi lưu.
+The connection string must be injected securely via a secret manager or environment variables; never record it in shell history or logs. Depending on policy, `pg_dumpall --globals-only` may be needed to preserve role/grant metadata, though inspect for sensitive attributes before storing.
 
-### 4.2. Transaction consistency và write quiescence
+### 4.2. Transaction Consistency and Write Quiescence
 
-Nếu portal tiếp tục ghi trong khi backup nhiều thành phần, các bản sao có thể không cùng một thời điểm:
-- Database snapshot được tạo lúc T1.
-- TechDocs object được cập nhật lúc T2.
-- Catalog source/config được đổi lúc T3.
-- Scaffolder task tiếp tục publish repository lúc T4.
+If the portal keeps writing while backing up multiple components, copies may reflect different points in time:
+- Database snapshot taken at T1.
+- TechDocs objects updated at T2.
+- Catalog sources/config changed at T3.
+- Scaffolder task continues publishing a repository at T4.
 
-Để có recovery point nhất quán:
-1. Chọn một release cut-off.
-2. Dừng hoặc hạn chế các tác vụ có side effect trong thời gian cần thiết.
-3. Chờ Scaffolder task đang chạy kết thúc hoặc đưa vào trạng thái an toàn.
-4. Ghi lại database recovery point/PITR timestamp.
-5. Chốt object storage version marker hoặc inventory timestamp.
-6. Ghi Git/config revision.
-7. Lưu manifest liên kết tất cả mốc thời gian.
+To obtain a consistent recovery point:
+1. Establish a release cut-off point.
+2. Pause or restrict side-effecting tasks as needed.
+3. Wait for in-flight Scaffolder tasks to finish or reach a safe state.
+4. Record the database recovery point / PITR timestamp.
+5. Capture object storage version markers or an inventory timestamp.
+6. Record the Git/config revision.
+7. Save a manifest linking all timestamps together.
 
-Nếu database provider hỗ trợ snapshot/PITR có consistency guarantees, dùng cơ chế đó theo tài liệu nhà cung cấp. Nếu nhiều database hoặc storage độc lập, cần kế hoạch đồng bộ cut-off và xác minh sau restore.
+If your database provider offers snapshots/PITR with consistency guarantees, follow provider documentation. Across independent databases or storage systems, plan cut-off synchronization and post-restore verification.
 
-### 4.3. Backup TechDocs object storage
+### 4.3. Backing Up TechDocs Object Storage
 
-Nếu TechDocs publisher lưu vào S3-compatible object storage:
-- Bật versioning nếu phù hợp.
-- Thiết lập replication hoặc backup copy theo RPO.
-- Bảo vệ bucket policy và encryption key.
-- Lưu bucket name, prefix, region/account và versioning state.
-- Kiểm tra quyền đọc/ghi của portal và CI publisher.
-- Có inventory hoặc object version manifest tại thời điểm backup.
-- Thử restore một entity docs cụ thể và xác minh portal đọc được.
+If the TechDocs publisher writes to S3-compatible object storage:
+- Enable versioning where appropriate.
+- Configure replication or backup copies matching RPO.
+- Protect bucket policies and encryption keys.
+- Record bucket name, prefix, region/account, and versioning state.
+- Verify read/write permissions for the portal and CI publishers.
+- Capture an inventory or object version manifest at backup time.
+- Test restoring a specific entity's docs and confirm the portal reads it.
 
-Nếu TechDocs có thể rebuild từ Git, vẫn cần đảm bảo Git source, MkDocs config, plugin dependencies và builder image còn tồn tại. Rebuild có thể không tái tạo được chính xác artifact cũ nếu dependency hoặc toolchain đã thay đổi.
+Even when TechDocs can be rebuilt from Git, ensure Git sources, MkDocs configs, plugin dependencies, and builder images remain preserved. Rebuilds may not reproduce the exact previous artifact if dependencies or toolchains changed.
 
-### 4.4. Backup cấu hình và secrets
+### 4.4. Backing Up Configuration and Secrets
 
-Cấu hình:
-- Lưu app-config và deployment config trong Git/IaC.
-- Ghi revision, không copy tùy tiện thành nhiều bản không kiểm soát.
-- Tách staging và production.
-- Kiểm tra schema/validation trước deploy.
-- Ghi lại feature flags và permission policy revision.
+Configuration:
+- Store `app-config` and deployment config in Git/IaC.
+- Record revisions rather than creating uncontrolled ad-hoc copies.
+- Separate staging and production.
+- Run schema/validation checks prior to deployment.
+- Record feature flag and permission policy revisions.
 
 Secrets:
-- Lưu trong secret manager có backup/replication phù hợp.
-- Không đưa secret value vào release manifest.
-- Ghi secret version/reference, owner, expiry và rotation policy.
-- Kiểm tra có thể cấp lại hoặc rotate sau recovery.
-- Bảo đảm key mã hóa backup vẫn còn khả dụng trong disaster recovery.
+- Store in a secret manager with appropriate backup/replication.
+- Never place secret values into release manifests.
+- Record secret versions/references, owners, expiration dates, and rotation policies.
+- Verify the ability to reissue or rotate secrets post-recovery.
+- Ensure backup encryption keys remain accessible during disaster recovery.
 
-Nếu secret không thể restore vì key đã mất, portal có thể không kết nối được database hoặc identity provider dù image và database đã phục hồi.
+If secrets cannot be restored because keys were lost, the portal cannot connect to its database or identity provider even after images and databases recover.
 
-### 4.5. Backup Kubernetes và GitOps state
+### 4.5. Backing Up Kubernetes and GitOps State
 
-Ưu tiên GitOps/IaC làm nguồn tái tạo:
+Prefer GitOps/IaC as the source for recreation:
 - Deployment, Service, Ingress.
 - ConfigMap references.
 - ServiceAccount, Role, RoleBinding.
 - NetworkPolicy.
 - HPA/PDB.
-- Secret references/ExternalSecret definitions.
-- PersistentVolumeClaim nếu plugin thực sự lưu state trên volume.
-- Helm chart values và release revision.
+- Secret references / ExternalSecret definitions.
+- PersistentVolumeClaims if plugins actually store state on volumes.
+- Helm chart values and release revisions.
 
-Không commit raw Kubernetes Secret manifest chứa base64-encoded secret vào repository không được bảo vệ. Base64 không phải encryption.
+Never commit raw Kubernetes Secret manifests containing base64-encoded secrets into unprotected repositories. Base64 is encoding, not encryption.
 
-### 4.6. Dữ liệu không nhất thiết backup
+### 4.6. Data That Does Not Necessarily Require Backup
 
-Có thể không cần backup trực tiếp nếu có thể tái tạo đáng tin cậy:
-- Search index.
-- Cache.
-- Catalog processing cache.
-- Ephemeral build workspace.
-- Temporary scaffolder working directory sau khi task hoàn tất.
+Direct backups may be unnecessary when data can be reliably regenerated:
+- Search indexes.
+- Caches.
+- Catalog processing caches.
+- Ephemeral build workspaces.
+- Temporary scaffolder working directories after task completion.
 
-Tuy nhiên, phải xác minh:
-- Nguồn gốc vẫn còn.
-- Rebuild được trong RTO.
-- Credentials và permissions đủ.
-- Rebuild không gây side effect không mong muốn.
-- Có thể chấp nhận mất cache/index trong thời gian phục hồi.
+However, verify that:
+- Authoritative sources remain intact.
+- Rebuilding completes within RTO.
+- Credentials and permissions are sufficient.
+- Rebuilding introduces no unintended side effects.
+- Temporary loss of caches/indexes during recovery is acceptable.
 
-Không gọi dữ liệu là disposable chỉ vì nó có tên cache. Nếu plugin dùng cache làm nơi lưu state duy nhất, phải xử lý như stateful data.
+Never call data disposable just because it is named "cache." If a plugin treats a cache as its sole state store, manage it as stateful data.
 
-## 5. Xác định RPO, RTO và retention
+## 5. Defining RPO, RTO, and Retention
 
 ### 5.1. RPO
 
-RPO (Recovery Point Objective) là mức dữ liệu tối đa có thể mất, tính theo thời gian trước sự cố.
+RPO (Recovery Point Objective) is the maximum acceptable data loss measured backward in time from an incident.
 
-Ví dụ RPO 15 phút nghĩa là tổ chức chấp nhận phục hồi dữ liệu về recovery point không cũ hơn 15 phút so với thời điểm sự cố, theo cách đo đã định nghĩa.
+For instance, a 15-minute RPO means the organization accepts restoring data to a recovery point no older than 15 minutes before the incident, as formally measured.
 
-RPO khác nhau theo thành phần:
-- PostgreSQL catalog/task data.
-- TechDocs artifact.
-- Git source.
-- Audit/release record.
+RPO varies by component:
+- PostgreSQL catalog and task data.
+- TechDocs artifacts.
+- Git sources.
+- Audit and release records.
 - Plugin-specific state.
 
-Có thể có RPO bằng 0 cho Git source nếu remote repository được bảo vệ và replication đồng bộ, nhưng không nên mặc định mọi external system có cùng RPO.
+Git sources may achieve zero RPO with protected remotes and synchronous replication, yet never assume every external system shares the same RPO.
 
 ### 5.2. RTO
 
-RTO (Recovery Time Objective) là thời gian tối đa để khôi phục dịch vụ ở mức được định nghĩa.
+RTO (Recovery Time Objective) is the maximum allowable time to restore service to a defined operational level.
 
-Phải chỉ rõ "service restored" nghĩa là gì:
-- Portal trả HTTP 200?
-- Login hoạt động?
-- Catalog đọc được?
-- Scaffolder chạy được?
-- TechDocs truy cập được?
-- Plugin tích hợp hoạt động?
-- Developer hoàn thành được một task end-to-end?
+Explicitly define what "service restored" means:
+- Portal returns HTTP 200?
+- Login works?
+- Catalog is readable?
+- Scaffolder runs?
+- TechDocs is accessible?
+- Integration plugins work?
+- Developers complete an end-to-end task?
 
-Một portal lên trang chủ nhưng Catalog/Scaffolder đều lỗi chưa chắc đạt RTO. Định nghĩa service tiers:
-- Tier 1: portal login và catalog read.
-- Tier 2: self-service templates và TechDocs.
-- Tier 3: plugin integrations và search nâng cao.
+A portal serving its home page while Catalog and Scaffolder fail has not met RTO. Define service tiers:
+- Tier 1: portal login and catalog reads.
+- Tier 2: self-service templates and TechDocs.
+- Tier 3: plugin integrations and advanced search.
 
-### 5.3. Retention và immutability
+### 5.3. Retention and Immutability
 
-Backup policy cần nêu:
+Backup policies must specify:
 - Frequency.
-- Daily/weekly/monthly retention.
-- Cross-account/cross-region copy.
-- Encryption at rest/in transit.
-- Immutable/WORM retention nếu cần.
-- Access control và audit.
+- Daily, weekly, and monthly retention.
+- Cross-account / cross-region copies.
+- Encryption at rest and in transit.
+- Immutable/WORM retention where required.
+- Access controls and auditing.
 - Key management.
 - Restore permissions.
-- Expiration/deletion process.
+- Expiration and deletion processes.
 
-Backup phải được bảo vệ khỏi cùng credential hoặc cùng failure domain với production. Nếu attacker có thể xóa cả production lẫn backup bằng một quyền, backup chưa tạo được khả năng phục hồi đáng tin cậy.
+Backups must be isolated from the same credentials and failure domains as production. If an attacker can wipe both production and backups using a single credential, backups do not provide trustworthy recovery.
 
-## 6. Đánh giá migration và compatibility trước upgrade
+## 6. Evaluating Migrations and Compatibility Before Upgrading
 
-### 6.1. Dependency compatibility
+### 6.1. Dependency Compatibility
 
-Trước khi nâng cấp:
-- Đọc release notes/migration notes của Backstage packages và plugin.
-- Kiểm tra Node.js/package manager support.
-- Kiểm tra peer dependencies và package version alignment.
-- Kiểm tra custom plugin API changes.
-- Kiểm tra backend system migration.
-- Kiểm tra app-config schema changes.
-- Kiểm tra authentication/permission API changes.
-- Kiểm tra database driver và PostgreSQL version compatibility.
-- Kiểm tra TechDocs builder/publisher compatibility.
+Before upgrading:
+- Read release notes and migration notes for Backstage packages and plugins.
+- Verify Node.js and package manager support.
+- Verify peer dependencies and package version alignment.
+- Check custom plugin API changes.
+- Check backend system migrations.
+- Check `app-config` schema changes.
+- Check authentication and permission API changes.
+- Check database driver and PostgreSQL version compatibility.
+- Check TechDocs builder and publisher compatibility.
 
-Không giả định upgrade từng package độc lập luôn an toàn. Một số package cần được nâng theo cùng release line.
+Never assume upgrading individual packages independently is safe. Some packages must advance along the same release line.
 
-### 6.2. Database migrations
+### 6.2. Database Migrations
 
-Backend/plugin có thể chạy migration khi khởi động hoặc theo cơ chế riêng. Trước production:
-1. Xác định migration nào sẽ chạy.
-2. Đọc SQL/schema diff và lock behavior.
-3. Xác định migration có destructive hay không.
-4. Đo thời gian chạy trên dữ liệu gần production.
-5. Kiểm tra lock duration và ảnh hưởng traffic.
-6. Xác định migration có thể rollback hay cần forward fix.
-7. Xác minh phiên bản cũ có thể chạy với schema mới hay không.
+Backends and plugins may execute migrations at startup or through separate workflows. Prior to production:
+1. Identify every migration that will run.
+2. Inspect SQL/schema diffs and lock behavior.
+3. Determine whether any migration is destructive.
+4. Benchmark runtime against production-scale data.
+5. Check lock duration and traffic impact.
+6. Determine whether migrations can roll back or require forward-fix.
+7. Verify whether the old version can operate against the new schema.
 
-**Không chạy downgrade image tự động sau khi schema đã đổi nếu chưa xác minh backward compatibility.** Image cũ có thể không hiểu schema mới hoặc migration đã xóa dữ liệu cần thiết.
+**Never automatically downgrade images after the schema has changed without verifying backward compatibility.** The old image may fail to parse the new schema, or the migration may have dropped required data.
 
-### 6.3. Expand-contract
+### 6.3. Expand–Contract
 
-Nếu migration thay đổi schema mà cần hỗ trợ old/new version cùng tồn tại:
+When schema changes require old and new versions to coexist:
 
-1. **Expand:** thêm cột/bảng/index tương thích ngược.
-2. Deploy code có thể đọc schema cũ và mới.
-3. Backfill dữ liệu theo batch có checkpoint.
-4. Chuyển read/write sang field mới.
-5. Xác minh invariant và số lượng dữ liệu.
-6. Giữ compatibility trong rollback window.
-7. **Contract:** chỉ xóa field cũ sau khi không còn version/plugin phụ thuộc và đã có phê duyệt.
+1. **Expand:** add backward-compatible columns, tables, or indexes.
+2. Deploy code capable of reading both old and new schemas.
+3. Backfill data in checkpointed batches.
+4. Switch reads/writes to the new fields.
+5. Verify invariants and record counts.
+6. Preserve compatibility throughout the rollback window.
+7. **Contract:** drop old fields only after no dependent versions/plugins remain and approval is granted.
 
-Mô hình này giúp giảm rủi ro khi rollback image. Không phải migration nào cũng có thể đảo ngược bằng lệnh down.
+This pattern lowers image rollback risk. Not every migration can be reversed with a down command.
 
-### 6.4. External state compatibility
+### 6.4. External State Compatibility
 
-Kiểm tra thêm:
-- Software Template action name/input/output thay đổi.
-- Catalog entity schema và processor changes.
-- Entity provider/location configuration.
-- TechDocs builder, MkDocs plugin và artifact format.
+Check as well:
+- Changes to Software Template action names, inputs, or outputs.
+- Catalog entity schemas and processor changes.
+- Entity provider and location configurations.
+- TechDocs builder, MkDocs plugins, and artifact formats.
 - Permission policy behavior.
-- Auth resolver và User/Group mapping.
-- Search index schema.
-- Plugin-specific DB schema.
-- Kubernetes API/resource version nếu plugin đọc cluster.
+- Auth resolvers and User/Group mappings.
+- Search index schemas.
+- Plugin-specific DB schemas.
+- Kubernetes API/resource versions if plugins inspect clusters.
 
-Ghi kết quả vào compatibility matrix:
+Record findings in a compatibility matrix:
 
-| Thành phần | Version trước | Version mới | Tương thích ngược? | Hành động |
+| Component | Previous Version | New Version | Backward-Compatible? | Action |
 |---|---|---|---|---|
 | Backend packages | | | | |
 | Custom plugins | | | | |
@@ -418,26 +418,26 @@ Ghi kết quả vào compatibility matrix:
 | Search index | | | | |
 | Kubernetes plugin | | | | |
 
-## 7. Quy trình backup trước khi nâng cấp
+## 7. Pre-Upgrade Backup Procedure
 
-### 7.1. Pre-upgrade checklist
+### 7.1. Pre-Upgrade Checklist
 
-- [ ] Có release owner và người phê duyệt.
-- [ ] Chốt release ID, commit và image digest hiện tại.
-- [ ] Chốt image digest candidate đã qua kiểm thử.
-- [ ] Chốt config, secret reference và permission policy revision.
-- [ ] Chốt database schema/migration revision.
-- [ ] Kiểm tra database backup/PITR status.
-- [ ] Tạo snapshot/logical export theo policy.
-- [ ] Xác minh backup hoàn tất và có checksum/metadata.
-- [ ] Backup/verify TechDocs object storage version.
-- [ ] Kiểm tra Git source và template repository vẫn truy cập được.
-- [ ] Lưu Kubernetes/GitOps revision.
-- [ ] Tạm dừng task có side effect nếu cần.
-- [ ] Ghi recovery point và UTC timestamp.
-- [ ] Xác minh restore credentials và encryption key có sẵn.
+- [ ] Release owner and approver assigned.
+- [ ] Current release ID, commit, and image digest locked.
+- [ ] Tested candidate image digest locked.
+- [ ] Config, secret reference, and permission policy revisions locked.
+- [ ] Database schema/migration revision locked.
+- [ ] Database backup/PITR status verified.
+- [ ] Snapshot/logical export created per policy.
+- [ ] Backup completion, checksums, and metadata verified.
+- [ ] TechDocs object storage versions backed up/verified.
+- [ ] Git sources and template repositories confirmed reachable.
+- [ ] Kubernetes/GitOps revisions saved.
+- [ ] Side-effecting tasks paused if required.
+- [ ] Recovery point and UTC timestamp recorded.
+- [ ] Restore credentials and encryption keys verified available.
 
-### 7.2. Backup manifest
+### 7.2. Backup Manifest
 
 ```yaml
 backup:
@@ -471,257 +471,257 @@ backup:
     status: verified
 ```
 
-ID và timestamp chỉ là ví dụ. Backup manifest phải trỏ tới artifact thật và được lưu trong nơi có audit. Không để manifest nói verified nếu chưa kiểm tra job result và restore evidence.
+IDs and timestamps are illustrative. Backup manifests must reference real artifacts and be stored in an auditable location. Never mark a manifest `verified` without checking job results and restore evidence.
 
-### 7.3. Xác minh backup
+### 7.3. Verifying Backups
 
-Backup job báo success chưa đủ. Kiểm tra:
-- Snapshot ID có tồn tại và ở trạng thái hoàn tất.
-- Logical dump có kích thước hợp lý, checksum tạo được.
-- PITR window bao phủ recovery point cần thiết.
-- Object versioning/inventory có dữ liệu.
-- Config revision có thể checkout.
-- Secret reference còn hiệu lực và có quyền truy cập.
-- Image digest cũ vẫn tồn tại trong registry.
-- Restore role có quyền dùng backup.
-- Backup copy không nằm cùng failure domain duy nhất với production.
+A backup job reporting success is not enough. Verify:
+- The snapshot ID exists and is in a completed state.
+- Logical dumps have expected sizes and valid checksums.
+- The PITR window covers the required recovery point.
+- Object versioning/inventories contain data.
+- Config revisions can be checked out.
+- Secret references are valid and accessible.
+- The previous image digest still exists in the registry.
+- Restore roles have permissions to use the backup.
+- Backup copies do not share a single failure domain with production.
 
-## 8. Restore rehearsal trong môi trường cô lập
+## 8. Restore Rehearsal in an Isolated Environment
 
-Một bản backup chỉ được coi là hữu ích khi có thể restore. Rehearsal phải chạy trong namespace/account/project cô lập, không ghi đè production.
+A backup is only useful if it can be restored. Rehearsals must run in an isolated namespace, account, or project without overwriting production.
 
-### 8.1. Chuẩn bị recovery environment
+### 8.1. Preparing the Recovery Environment
 
-- Namespace/cluster hoặc account riêng.
-- DNS nội bộ hoặc hostname tạm.
-- Database instance restore riêng.
-- Object storage bucket/prefix recovery.
-- Secret references staging/recovery.
-- Image digest được chọn.
-- Config revision tương ứng.
-- Identity provider test hoặc callback riêng.
-- Egress policy chặn side effect tới production systems.
-- Test users và synthetic catalog entities.
+- Dedicated namespace, cluster, or account.
+- Internal DNS or temporary hostname.
+- Dedicated restore database instance.
+- Recovery object storage bucket or prefix.
+- Staging/recovery secret references.
+- Selected image digest.
+- Matching config revision.
+- Test identity provider or separate callback URI.
+- Egress policies blocking side effects against production systems.
+- Test users and synthetic catalog entities.
 
-Không để portal recovery publish repository, gửi notification hoặc deploy vào production do config trỏ nhầm.
+Never allow a recovery portal to publish repositories, send notifications, or deploy to production due to mispointed configuration.
 
-### 8.2. Thứ tự restore tham khảo
+### 8.2. Reference Restore Sequence
 
-1. Khởi tạo database từ snapshot/PITR point đã chọn.
-2. Khôi phục roles/extensions cần thiết theo provider procedure.
-3. Khôi phục object storage/TechDocs version hoặc prefix.
-4. Checkout source/config/GitOps revision.
-5. Cấp secrets hoặc credentials recovery riêng.
-6. Deploy image digest tương ứng với schema.
-7. Xác minh backend startup và database migration state.
-8. Khởi tạo/refresh Catalog providers và locations.
-9. Xác minh TechDocs read path.
-10. Kiểm tra auth, permission, Scaffolder và plugin integrations.
-11. Chạy synthetic task không có side effect production.
-12. Ghi thời gian và evidence cho từng bước.
+1. Provision the database from the selected snapshot or PITR point.
+2. Restore required roles and extensions per provider procedures.
+3. Restore object storage/TechDocs versions or prefixes.
+4. Check out source, config, and GitOps revisions.
+5. Supply isolated recovery secrets or credentials.
+6. Deploy the image digest matching the schema.
+7. Verify backend startup and database migration state.
+8. Initialize/refresh Catalog providers and locations.
+9. Verify the TechDocs read path.
+10. Verify auth, permissions, Scaffolder, and plugin integrations.
+11. Run a synthetic task with zero production side effects.
+12. Record timings and evidence for every step.
 
-Nếu image cũ không tương thích với database recovery point, dùng đúng cặp image/schema đã được xác minh. Không tùy tiện restore database mới hơn rồi chạy image cũ.
+If the old image is incompatible with the database recovery point, use the verified image/schema pair. Never arbitrarily restore a newer database and boot an old image against it.
 
-### 8.3. Kiểm tra tính toàn vẹn
+### 8.3. Integrity Checks
 
-Các kiểm tra nên gồm:
-- Database schema revision đúng.
-- Row counts cho các bảng quan trọng, nếu schema được phép kiểm tra.
-- Một số entity reference đã biết có thể đọc.
-- Owner/User/Group relationships hợp lệ.
-- Catalog source locations tồn tại.
-- Scaffolder task history/metadata có thể truy cập theo retention policy.
-- TechDocs artifact đọc được cho các Component được chọn.
-- Search index rebuild hoàn tất nếu index không restore.
-- Plugin configuration và permissions đúng.
-- Login và một task end-to-end hoạt động.
+Checks should cover:
+- Correct database schema revision.
+- Row counts across key tables, if schema inspection is permitted.
+- Readability of known entity references.
+- Valid Owner/User/Group relationships.
+- Presence of Catalog source locations.
+- Accessibility of Scaffolder task history/metadata per retention policy.
+- Readability of TechDocs artifacts for selected Components.
+- Completion of search index rebuilds if indexes were not restored.
+- Correct plugin configuration and permissions.
+- Working login and an end-to-end task.
 
-Không chỉ so sánh tổng row count; có thể có cùng số dòng nhưng nội dung bị sai. Kết hợp checksums, invariants và functional tests.
+Do not compare total row counts alone; identical counts can hide corrupted values. Combine checksums, invariants, and functional tests.
 
-### 8.4. Restore report
+### 8.4. Restore Report
 
-| Bước | Expected | Actual | Evidence | Result |
+| Step | Expected | Actual | Evidence | Result |
 |---|---|---|---|---|
-| Database restore | Snapshot/PITR đúng | | | |
-| Schema check | Revision tương thích | | | |
-| Catalog read | Entity mẫu đọc được | | | |
-| Ownership | Owner resolve | | | |
-| TechDocs | Trang mẫu mở được | | | |
-| Authentication | Test user login | | | |
-| Scaffolder | Task test hoàn tất | | | |
-| Plugin | Dependency staging hoạt động | | | |
-| RTO | Trong mục tiêu | | | |
-| RPO | Trong mục tiêu | | | |
+| Database restore | Accurate snapshot/PITR | | | |
+| Schema check | Compatible revision | | | |
+| Catalog read | Sample entities readable | | | |
+| Ownership | Owners resolve | | | |
+| TechDocs | Sample pages open | | | |
+| Authentication | Test user logs in | | | |
+| Scaffolder | Test task completes | | | |
+| Plugins | Staging dependencies operational | | | |
+| RTO | Within target | | | |
+| RPO | Within target | | | |
 
-## 9. Phân biệt rollback image, config và data
+## 9. Distinguishing Image, Config, and Data Rollbacks
 
-Rollback là một tập quyết định, không phải một lệnh duy nhất.
+Rollback is a set of coordinated decisions, not a single command.
 
-| Thành phần | Hành động quay lại | Rủi ro cần xem xét |
+| Component | Rollback Action | Risks to Consider |
 |---|---|---|
-| Container image | Deploy digest trước | Code cũ có tương thích schema mới không? |
-| Runtime config | Checkout revision trước | Secret reference có còn hợp lệ không? |
-| Plugin registration | Khôi phục package/module list | DB migration của plugin có tương thích không? |
-| Database | Restore snapshot/PITR hoặc forward repair | Có mất dữ liệu phát sinh sau recovery point không? |
-| TechDocs | Restore object version hoặc rebuild | Artifact mới có bị mất không? |
-| Catalog | Re-ingest từ Git/provider | Có source location và credentials không? |
-| Search | Rebuild index | Thời gian rebuild có nằm trong RTO không? |
-| Secrets | Restore reference hoặc rotate | Credential cũ có bị revoke/compromise không? |
-| Kubernetes | Apply GitOps revision trước | External side effects có được xử lý không? |
+| Container image | Deploy previous digest | Is old code compatible with the new schema? |
+| Runtime config | Check out previous revision | Are secret references still valid? |
+| Plugin registration | Restore package/module list | Are plugin DB migrations compatible? |
+| Database | Restore snapshot/PITR or forward repair | Will writes occurring after the recovery point be lost? |
+| TechDocs | Restore object versions or rebuild | Will newer artifacts be lost? |
+| Catalog | Re-ingest from Git/providers | Are source locations and credentials intact? |
+| Search | Rebuild index | Does rebuild time fit within RTO? |
+| Secrets | Restore references or rotate | Were old credentials revoked or compromised? |
+| Kubernetes | Apply previous GitOps revision | Have external side effects been handled? |
 
-### 9.1. Rollback image không đồng nghĩa rollback database
+### 9.1. Image Rollback Does Not Equal Database Rollback
 
-Ví dụ:
-- Release mới chạy migration thêm cột nullable. Image cũ vẫn hoạt động: rollback image có thể an toàn nếu đã test.
-- Release mới đổi kiểu dữ liệu và xóa cột cũ. Image cũ cần cột đã bị xóa: rollback image có thể làm portal không khởi động.
-- Release mới tạo dữ liệu theo format mới mà plugin cũ không hiểu: rollback image không sửa các row đã ghi.
-- Release mới thay permission schema: image cũ có thể đọc sai policy hoặc fail startup.
+Examples:
+- New release runs a migration adding a nullable column. Old image still works: image rollback can be safe if tested.
+- New release changes column types and drops the old column. Old image expects the dropped column: image rollback breaks portal startup.
+- New release writes data in a new format unknown to the old plugin: image rollback leaves incompatible rows untouched.
+- New release changes permission schemas: old image may misread policies or fail startup.
 
-Vì vậy, kiểm tra migration và data compatibility trước rollout. Nếu schema không backward-compatible, cần plan forward fix hoặc restore database có đánh giá data loss.
+Therefore, verify migration and data compatibility before rollout. When schemas are not backward-compatible, prepare a forward-fix plan or a data-loss-assessed database restore.
 
-### 9.2. Khi nào restore database?
+### 9.2. When to Restore the Database
 
-Restore database có thể cần khi:
-- Dữ liệu bị corrupt.
-- Migration làm mất hoặc biến đổi dữ liệu không thể sửa tại chỗ.
-- Có lỗi ghi dữ liệu diện rộng.
-- Recovery point được chọn là trạng thái hợp lệ trước sự cố.
+Database restoration may be necessary when:
+- Data is corrupted.
+- A migration caused unrecoverable in-place data loss or corruption.
+- Widespread bad writes occurred.
+- A chosen recovery point represents a clean pre-incident state.
 
-Trước restore:
-- Chốt thời điểm dừng writes.
-- Xác định writes sau recovery point sẽ mất.
-- Kiểm tra audit và external side effects.
-- Đánh giá cách replay/reconcile.
-- Có phê duyệt của data owner.
-- Đảm bảo image/config tương thích với schema sau restore.
+Before restoring:
+- Lock down the write-stop timestamp.
+- Quantify valid writes after the recovery point that will be lost.
+- Inspect audit trails and external side effects.
+- Plan how to replay or reconcile lost valid transactions.
+- Obtain data owner approval.
+- Ensure images and config match the post-restore schema.
 
-Không restore snapshot cũ chỉ để đưa code về bản trước nếu dữ liệu mới vẫn hợp lệ và có thể xử lý bằng forward fix.
+Never restore an old snapshot solely to revert code if newer data remains valid and can be handled via a forward fix.
 
-### 9.3. Forward fix
+### 9.3. Forward Fix
 
-Forward fix phù hợp khi:
-- Schema migration đã commit và không thể downgrade an toàn.
-- Candidate đã ghi state mới nhưng có thể sửa code để đọc/repair.
-- Restore sẽ làm mất task hoặc catalog changes hợp lệ.
-- External side effect đã xảy ra và không thể undo toàn bộ.
+Forward fix is appropriate when:
+- Schema migrations are committed and cannot be downgraded safely.
+- The candidate wrote new state that code can be patched to read/repair.
+- Restoring would discard valid tasks or catalog updates.
+- External side effects already happened and cannot be fully undone.
 
-Forward fix cần:
-- Image sửa lỗi mới.
-- Migration bổ sung tương thích.
-- Data repair/backfill có checkpoint.
-- Validation trước/sau.
-- Kế hoạch dừng nếu repair làm tăng lỗi.
-- Audit record và owner.
+A forward fix requires:
+- A new patched image.
+- Any supplemental compatible migrations.
+- Checkpointed data repair or backfill scripts.
+- Before/after validation.
+- A stop plan if repairs increase errors.
+- Audit records and an owner.
 
-## 10. Runbook nâng cấp và quay lại
+## 10. Upgrade and Recovery Runbook
 
-### 10.1. Gate trước deploy
+### 10.1. Pre-Deploy Gates
 
-Chỉ bắt đầu khi:
-- Candidate image đã qua test/security scan.
-- Release manifest đầy đủ.
-- Backup database và object storage verified.
-- Restore rehearsal gần nhất đạt tiêu chí.
-- Migration compatibility đã review.
-- RPO/RTO và rollback owner được xác nhận.
-- Dashboard/alerts sẵn sàng.
-- Change window và communication path được phê duyệt.
+Proceed only when:
+- Candidate image passed tests and security scans.
+- Release manifest is complete.
+- Database and object storage backups are verified.
+- Recent restore rehearsal met criteria.
+- Migration compatibility reviewed.
+- RPO/RTO and rollback owner confirmed.
+- Dashboards and alerts ready.
+- Change window and communication paths approved.
 
-### 10.2. Triển khai candidate
+### 10.2. Deploying the Candidate
 
-1. Chốt maintenance/release window.
-2. Pause hoặc drain Scaffolder tasks có side effect theo policy.
-3. Tạo recovery point và ghi backup manifest.
-4. Apply migration theo trình tự đã duyệt.
-5. Deploy image digest candidate.
-6. Apply config revision candidate.
-7. Chờ health/readiness và kiểm tra logs.
-8. Chạy smoke tests cho login, Catalog, TechDocs và plugin.
-9. Mở lại task submissions.
-10. Theo dõi metrics và business outcomes.
+1. Lock the maintenance/release window.
+2. Pause or drain side-effecting Scaffolder tasks per policy.
+3. Create the recovery point and record the backup manifest.
+4. Apply migrations in the approved order.
+5. Deploy the candidate image digest.
+6. Apply the candidate config revision.
+7. Wait for health/readiness probes and inspect logs.
+8. Run smoke tests for login, Catalog, TechDocs, and plugins.
+9. Re-open task submissions.
+10. Monitor metrics and business outcomes.
 
-### 10.3. Trigger dừng hoặc rollback
+### 10.3. Stop or Rollback Triggers
 
-Định nghĩa ngưỡng trước release:
-- Backend không Ready trong thời gian cho phép.
-- Database migration lỗi hoặc lock quá ngưỡng.
-- Authentication/identity resolution lỗi.
-- Catalog không đọc được entity trọng yếu.
-- Scaffolder task failure tăng bất thường.
-- TechDocs không đọc/publish được theo yêu cầu.
-- Permission policy cho phép vượt quyền.
-- Error rate/latency vượt SLO.
-- Data integrity check fail.
-- External integration trỏ sai môi trường.
+Pre-define thresholds prior to release:
+- Backend fails `Ready` within allowed window.
+- Database migration fails or locks exceed threshold.
+- Authentication or identity resolution fails.
+- Catalog cannot read critical entities.
+- Scaffolder task failures spike abnormally.
+- TechDocs fails to read or publish as required.
+- Permission policy grants excessive access.
+- Error rates or latency breach SLOs.
+- Data integrity checks fail.
+- External integrations point at the wrong environment.
 
-Security breach hoặc permission bypass là hard stop; dừng exposure và xử lý credential/policy ngay.
+Security breaches or permission bypasses are hard stops; immediately halt exposure and remediate credentials/policies.
 
-### 10.4. Rollback sequence
+### 10.4. Rollback Sequence
 
-1. Dừng rollout và ngăn task mới có side effect nếu cần.
-2. Ghi release ID, current image digest, config revision và migration revision.
-3. Xác định sự cố thuộc code, config, schema, data hay dependency.
-4. Chọn rollback image/config nếu compatibility đã được xác minh.
-5. Nếu data corruption/migration irreversible, kích hoạt data recovery plan đã phê duyệt.
-6. Khôi phục TechDocs object version nếu cần.
-7. Khôi phục/reconcile Catalog source locations và providers.
-8. Kiểm tra authentication, permissions và integrations.
-9. Chạy smoke test và outcome test.
-10. Xác nhận RPO/RTO, mở lại task submissions khi an toàn.
-11. Ghi incident timeline và lessons learned.
+1. Halt rollout and block new side-effecting tasks if necessary.
+2. Record release ID, current image digest, config revision, and migration revision.
+3. Diagnose whether the incident stems from code, config, schema, data, or dependencies.
+4. Revert image/config if compatibility is verified.
+5. For data corruption or irreversible migrations, trigger the approved data recovery plan.
+6. Restore TechDocs object versions if needed.
+7. Restore/reconcile Catalog source locations and providers.
+8. Verify authentication, permissions, and integrations.
+9. Run smoke tests and outcome tests.
+10. Confirm RPO/RTO and re-open task submissions once safe.
+11. Record the incident timeline and lessons learned.
 
-### 10.5. Checklist quyết định nhanh
+### 10.5. Quick Decision Checklist
 
-| Tình huống | Hành động ưu tiên |
+| Situation | Priority Action |
 |---|---|
-| Candidate image lỗi, schema backward-compatible | Quay lại image digest trước |
-| Config sai, secret vẫn hợp lệ | Khôi phục config revision |
-| Secret bị lộ | Revoke/rotate, deploy config reference mới |
-| Migration additive, data còn hợp lệ | Có thể rollback image sau compatibility test |
-| Migration destructive | Không downgrade mù; forward fix hoặc restore có phê duyệt |
-| Catalog entity thiếu nhưng Git source còn | Sửa provider/location và re-ingest |
-| TechDocs artifact mất, source docs còn | Rebuild/publish từ toolchain đã pin |
-| Search index lỗi | Rebuild index nếu RTO cho phép |
-| Scaffolder task đang chạy | Xác định idempotency/side effect trước retry |
-| Plugin external service outage | Disable/hold integration theo policy, giữ portal core hoạt động |
+| Candidate image broken, schema backward-compatible | Revert to previous image digest |
+| Config broken, secrets still valid | Restore previous config revision |
+| Secret exposed | Revoke/rotate and deploy new config reference |
+| Additive migration, data still valid | Image rollback possible after compatibility testing |
+| Destructive migration | Never downgrade blindly; forward-fix or approved restore |
+| Catalog entities missing, Git source intact | Fix provider/location and re-ingest |
+| TechDocs artifacts lost, docs source intact | Rebuild/publish using pinned toolchain |
+| Search index broken | Rebuild index if RTO permits |
+| In-flight Scaffolder tasks | Determine idempotency/side effects before retrying |
+| External plugin service outage | Disable/hold integration per policy; keep portal core up |
 
-## 11. Xử lý Scaffolder task và external side effects
+## 11. Handling Scaffolder Tasks and External Side Effects
 
-Scaffolder task có thể tạo repository, mở pull request, cấp tài nguyên hoặc gọi CI/CD. Restore database không thể tự undo những side effect đã xảy ra bên ngoài.
+Scaffolder tasks can create repositories, open pull requests, provision resources, or trigger CI/CD. Restoring the database cannot automatically undo external side effects.
 
-Trước upgrade:
-- Xác định task nào đang chạy.
-- Dừng nhận task mới trong cửa sổ cần thiết.
-- Chờ task an toàn hoàn tất hoặc đánh dấu task cần reconcile.
-- Lưu task ID, step state và external resource ID.
-- Xác minh action có idempotency hoặc duplicate protection.
-- Không tự động retry task chưa rõ đã publish repository hay chưa.
+Before upgrading:
+- Identify in-flight tasks.
+- Stop accepting new tasks during the required window.
+- Wait for safe completion or flag tasks requiring reconciliation.
+- Record task IDs, step states, and external resource IDs.
+- Verify actions implement idempotency or duplicate protection.
+- Never auto-retry tasks without confirming whether they already published a repository.
 
-Sau restore:
-- Đối chiếu task state với Git provider/CI.
-- Xác định repository đã tạo.
-- Kiểm tra task có thể resume/retry an toàn không.
-- Đăng ký lại catalog entity nếu publish thành công nhưng register thất bại.
-- Không xóa repository đã được team nhận ownership nếu chưa có phê duyệt.
+After restoring:
+- Reconcile task states against Git providers and CI.
+- Identify already-created repositories.
+- Verify whether tasks can safely resume or retry.
+- Re-register catalog entities if publishing succeeded before registration failed.
+- Never delete repositories already claimed by teams without approval.
 
-Đây là lý do backup database đơn thuần chưa đủ cho recovery của portal tự phục vụ.
+This is why database backups alone are insufficient for self-service portal recovery.
 
-## 12. Bảo vệ và kiểm tra bản sao lưu
+## 12. Protecting and Validating Backups
 
-### 12.1. Encryption và access
+### 12.1. Encryption and Access
 
-- Mã hóa backup khi truyền và khi lưu.
-- Dùng key management có kế hoạch recovery.
-- Tách quyền backup writer và restore operator.
-- Yêu cầu MFA/approval cho thao tác restore production.
-- Audit download/export.
-- Không chia sẻ dump database qua kênh không bảo mật.
-- Giới hạn thời gian truy cập backup.
-- Kiểm tra backup không chứa secret thô ngoài policy.
+- Encrypt backups in transit and at rest.
+- Use key management with its own recovery plan.
+- Separate backup writer and restore operator permissions.
+- Require MFA/approval for production restore operations.
+- Audit downloads and exports.
+- Never share database dumps over insecure channels.
+- Time-bound backup access.
+- Verify backups do not expose raw secrets outside policy.
 
-### 12.2. Integrity và tamper detection
+### 12.2. Integrity and Tamper Detection
 
-Lưu checksum hoặc manifest:
+Record checksums or manifests:
 - File size.
 - SHA-256.
 - Backup job ID.
@@ -731,196 +731,195 @@ Lưu checksum hoặc manifest:
 - Encryption key reference.
 - Retention/immutability status.
 
-Checksum chứng minh file không đổi so với lúc tính checksum; nó không chứng minh nội dung logic chính xác. Cần restore và functional validation.
+Checksums prove a file has not changed since computation; they do not prove logical data integrity. Perform actual restores and functional validation.
 
-### 12.3. Restore permissions
+### 12.3. Restore Permissions
 
-Backup cần được khôi phục ngay cả khi production identity provider hoặc secret manager gặp sự cố. Chuẩn bị:
-- Break-glass role được phê duyệt.
-- Credential recovery được bảo vệ riêng.
-- Key access trong DR account/region.
-- Runbook không phụ thuộc vào portal đang hỏng.
-- Người có quyền và người phê duyệt rõ ràng.
+Backups must remain restorable even if the production identity provider or secret manager fails. Prepare:
+- Approved break-glass roles.
+- Independently protected recovery credentials.
+- Key access inside DR accounts/regions.
+- Runbooks not hosted solely inside the broken portal.
+- Clearly designated authorized operators and approvers.
 
-Không lưu recovery password trong cùng nơi với backup mà không có kiểm soát độc lập.
+Never store recovery passwords in the same location as backups without independent access controls.
 
-## 13. Restore rehearsal và diễn tập định kỳ
+## 13. Restore Rehearsals and Periodic Drills
 
-Một rehearsal nên kiểm tra ít nhất ba kịch bản:
+Each rehearsal should test at least three scenarios:
 
-### Kịch bản A — Mất application image
+### Scenario A — Application Image Loss
 
-- Deploy image trước từ immutable digest.
-- Khôi phục config revision.
-- Xác minh backend/frontend.
-- Đo thời gian tới portal core healthy.
+- Deploy the previous image from its immutable digest.
+- Restore the config revision.
+- Verify backend and frontend.
+- Measure time until portal core is healthy.
 
-### Kịch bản B — Database migration gây lỗi
+### Scenario B — Failed Database Migration
 
-- Restore snapshot/PITR vào database cô lập.
-- Deploy đúng image/schema pair.
-- Kiểm tra Catalog, Scaffolder và plugin state.
-- Đối chiếu các external side effects phát sinh sau recovery point.
-- Đo data loss so với RPO và thời gian phục hồi.
+- Restore snapshot/PITR into an isolated database.
+- Deploy the matching image/schema pair.
+- Verify Catalog, Scaffolder, and plugin states.
+- Reconcile external side effects created after the recovery point.
+- Measure actual data loss against RPO and total recovery time.
 
-### Kịch bản C — TechDocs object bị xóa hoặc lỗi
+### Scenario C — Deleted or Corrupted TechDocs Objects
 
-- Restore object version hoặc rebuild từ source.
-- Xác minh publisher credentials và path.
-- Mở tài liệu từ Component.
-- Kiểm tra revision và quyền truy cập.
+- Restore object versions or rebuild from source.
+- Verify publisher credentials and paths.
+- Open documentation from a Component page.
+- Verify revisions and access controls.
 
-Trong mỗi lần diễn tập:
-- Ghi người thực hiện và observer.
-- Ghi start/end time.
-- Ghi recovery point.
-- Lưu command/output và test evidence.
-- Ghi lỗi của runbook.
-- Tạo action item có owner/deadline.
-- Rehearse lại sau khi sửa lỗi nghiêm trọng.
+During every drill:
+- Record operators and observers.
+- Record start and end times.
+- Record the recovery point.
+- Save commands, outputs, and test evidence.
+- Log defects found in the runbook.
+- Create action items with owners and deadlines.
+- Re-rehearse after fixing severe defects.
 
-### 13.1. Rehearsal scorecard
+### 13.1. Rehearsal Scorecard
 
-| Tiêu chí | Mục tiêu | Kết quả |
+| Criterion | Target | Result |
 |---|---|---|
-| Image identity | Digest trước restore đúng | |
-| Database restore | Snapshot/PITR đúng | |
-| Schema compatibility | Backend khởi động đúng schema | |
-| Catalog | Entity và owner hợp lệ | |
-| Scaffolder | Task state/side effect reconciled | |
-| TechDocs | Artifact đọc được | |
-| Authentication | User test login | |
-| Authorization | Quyền đúng, không mở rộng | |
-| Integrations | Đúng endpoint và scope | |
-| RPO | Không vượt mục tiêu | |
-| RTO | Không vượt mục tiêu | |
-| Evidence | Có thể audit và tái hiện | |
+| Image identity | Pre-restore digest matches | |
+| Database restore | Accurate snapshot/PITR | |
+| Schema compatibility | Backend boots cleanly on schema | |
+| Catalog | Entities and owners valid | |
+| Scaffolder | Task state and side effects reconciled | |
+| TechDocs | Artifacts readable | |
+| Authentication | Test user logs in | |
+| Authorization | Permissions accurate, not widened | |
+| Integrations | Endpoints and scopes accurate | |
+| RPO | Within target | |
+| RTO | Within target | |
+| Evidence | Auditable and reproducible | |
 
-## 14. Ví dụ timeline nâng cấp
+## 14. Sample Upgrade Timeline
 
-Một kế hoạch minh họa cho portal có RTO 60 phút:
+An illustrative plan for a portal with a 60-minute RTO:
 
-| Thời điểm | Hoạt động | Gate |
+| Time | Activity | Gate |
 |---|---|---|
-| T-60 phút | Freeze release/config và kiểm tra artifact | Digest/config đã chốt |
-| T-45 phút | Pause task có side effect, tạo backup | Backup verified |
-| T-30 phút | Kiểm tra migration plan và recovery point | Data owner xác nhận |
-| T+00 | Chạy migration đã duyệt | Migration hoàn tất |
-| T+10 | Deploy image/config candidate | Pods Ready |
-| T+20 | Smoke test auth/catalog/TechDocs | Core flows pass |
-| T+30 | Mở lại Scaffolder, quan sát | Error/latency trong ngưỡng |
-| T+45 | Kiểm tra business outcomes | Owner và task tests pass |
-| T+60 | Đóng change window hoặc kích hoạt recovery | RTO được giữ |
+| T-60 min | Freeze release/config and verify artifacts | Digests and configs locked |
+| T-45 min | Pause side-effecting tasks; create backup | Backup verified |
+| T-30 min | Verify migration plan and recovery point | Data owner confirms |
+| T+00 | Run approved migrations | Migrations complete |
+| T+10 | Deploy candidate image/config | Pods Ready |
+| T+20 | Smoke test auth, catalog, and TechDocs | Core flows pass |
+| T+30 | Re-open Scaffolder; observe | Errors and latency within thresholds |
+| T+45 | Verify business outcomes | Owner and task tests pass |
+| T+60 | Close change window or trigger recovery | RTO upheld |
 
-Đây là timeline giả lập. Mỗi bước cần thời lượng từ rehearsal thực tế. Nếu migration có thể mất 40 phút, không thể giữ nguyên timeline này.
+This timeline is illustrative. Actual step durations must reflect real rehearsal measurements. If a migration takes 40 minutes, this exact schedule cannot be used.
 
-## 15. Deliverables và tiêu chí nghiệm thu
+## 15. Deliverables and Acceptance Criteria
 
-Nộp một Recovery Readiness Bundle gồm:
+Submit a Recovery Readiness Bundle containing:
 
-| Deliverable | Nội dung tối thiểu |
+| Deliverable | Minimum Content |
 |---|---|
 | D1. State inventory | Database, object storage, Git, secrets, config, plugin state |
 | D2. Release manifest | Commit, lockfile, package versions, image digest, config revision |
 | D3. Backup policy | Frequency, RPO, retention, encryption, access |
-| D4. Backup manifest | Snapshot/PITR ID, timestamp, checksum, object inventory |
+| D4. Backup manifest | Snapshot/PITR ID, timestamp, checksums, object inventory |
 | D5. Compatibility matrix | Image/plugin/schema/config compatibility |
 | D6. Migration plan | Migration order, lock risk, expand-contract, forward/rollback path |
-| D7. Restore runbook | Cô lập environment, thứ tự restore, validation |
-| D8. Rollback runbook | Trigger, decision tree, owner và hành động |
-| D9. Rehearsal report | RPO/RTO thực tế, test evidence, defects |
-| D10. Reconciliation plan | Scaffolder, Git, CI/CD và external side effects |
-| D11. Security evidence | Encryption, key access, RBAC, audit và retention |
-| D12. Follow-up register | Rủi ro còn lại, owner, deadline |
+| D7. Restore runbook | Isolated environment, restore order, validation |
+| D8. Rollback runbook | Triggers, decision tree, owners, and actions |
+| D9. Rehearsal report | Measured RPO/RTO, test evidence, defects |
+| D10. Reconciliation plan | Scaffolder, Git, CI/CD, and external side effects |
+| D11. Security evidence | Encryption, key access, RBAC, audit, and retention |
+| D12. Follow-up register | Residual risks, owners, deadlines |
 
-### 15.1. Điều kiện nghiệm thu
+### 15.1. Acceptance Conditions
 
-Recovery readiness đạt khi:
-- Artifact cũ và mới được xác định bằng digest/commit.
-- Config và secret references có thể khôi phục hoặc rotate.
-- Tất cả stateful dependencies đã có backup policy.
-- Backup có metadata, checksum và retention.
-- Database restore đã được thực hiện trong môi trường cô lập.
-- TechDocs object restore hoặc rebuild đã được xác minh.
-- Catalog/owner relationships được kiểm tra.
-- Scaffolder task và external side effects có kế hoạch reconcile.
-- Migration compatibility được review.
-- Rollback image không được giả định tương đương rollback database.
-- RPO/RTO được đo trong rehearsal.
-- Runbook có owner, trigger và evidence.
+Recovery readiness is achieved when:
+- Old and new artifacts are identified by digest and commit.
+- Config and secret references can be restored or rotated.
+- Every stateful dependency has a backup policy.
+- Backups carry metadata, checksums, and retention.
+- Database restoration has been executed in an isolated environment.
+- TechDocs object restoration or rebuild has been verified.
+- Catalog and owner relationships are verified.
+- Scaffolder tasks and external side effects have a reconciliation plan.
+- Migration compatibility has been reviewed.
+- Image rollback is never assumed equivalent to database rollback.
+- RPO and RTO have been measured in a rehearsal.
+- Runbooks have owners, triggers, and evidence.
 
-Nếu chưa restore được backup, không đánh dấu backup là verified chỉ vì job báo thành công.
+If a backup has not been restored yet, never mark it `verified` simply because the backup job succeeded.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-1. **Chỉ lưu container image.** Portal còn database, object storage và config; backup phải bao phủ state và dependency.
-2. **Dùng tag mutable làm rollback artifact.** Tag có thể trỏ sang image khác; pin digest.
-3. **Backup database nhưng bỏ TechDocs.** Docs artifact có thể không còn hoặc rebuild không tái tạo đúng; versioning/backup object store.
-4. **Coi Catalog là toàn bộ dữ liệu portal.** Scaffolder/plugin state và external integrations cũng có state; lập inventory theo từng thành phần.
-5. **Cho rằng mọi Catalog data đều mất khi DB hỏng.** Nhiều entity có thể re-ingest từ Git/provider; xác định authoritative source và test re-ingestion.
-6. **Cho rằng mọi Catalog data đều tái tạo được.** Location, provider config, processing state hoặc plugin-specific metadata có thể cần backup; xác minh cụ thể.
-7. **Không lưu config revision.** Image đúng nhưng portal không khởi động do URL/provider/policy khác; version hóa config.
-8. **Đưa secret vào release manifest.** Tạo rủi ro lộ credential; chỉ lưu secret reference/version.
-9. **Coi base64 là encryption.** Kubernetes Secret manifest vẫn có thể lộ dữ liệu; dùng secret manager và encryption.
-10. **Backup nhiều hệ thống ở các thời điểm không đồng bộ.** Restore có thể trộn database và object state; xác định cut-off/recovery point.
-11. **Không test restore.** Backup có thể hỏng hoặc thiếu key; diễn tập thường xuyên.
-12. **Downgrade image ngay sau migration.** Code cũ có thể không hiểu schema mới; kiểm tra backward compatibility.
-13. **Giả định migration luôn có down migration an toàn.** Dữ liệu có thể mất không đảo ngược; thiết kế forward recovery.
-14. **Restore database cũ mà không tính writes mới.** Mất repository/task/metadata hợp lệ; lập data reconciliation.
-15. **Bỏ qua Scaffolder task đang chạy.** Task có thể publish repository hoặc deploy external resource; drain và reconcile side effect.
-16. **Không giữ Git source và lockfile.** Không thể rebuild artifact tương ứng; bảo vệ source, commit và dependencies.
-17. **Quên identity provider và secret rotation.** Portal lên nhưng không đăng nhập hoặc integration lỗi; có recovery procedure.
-18. **Coi search index là authoritative.** Index thường có thể rebuild nhưng cần đo thời gian; phân loại derived state.
-19. **Chỉ đo RTO tới HTTP 200.** Portal core có thể lên nhưng self-service hỏng; định nghĩa service recovery theo outcome.
-20. **Không bảo vệ backup khỏi cùng failure domain.** Một credential có thể xóa cả production và backup; tách account/role và immutable retention.
-21. **Không lưu evidence của rehearsal.** Không chứng minh được kế hoạch đã hoạt động; lưu report, timestamp và test results.
-22. **Không có owner cho recovery.** Runbook không được thực thi khi sự cố xảy ra; chỉ định người quyết định và người thực hiện.
+1. **Saving only container images.** Portals also rely on databases, object storage, and config; backups must cover state and dependencies.
+2. **Using mutable tags as rollback artifacts.** Tags can shift to different images; pin digests.
+3. **Backing up the database while ignoring TechDocs.** Docs artifacts may be lost or rebuilds may fail to reproduce identical outputs; enable object store versioning/backups.
+4. **Assuming Catalog represents all portal data.** Scaffolder/plugin states and external integrations also hold state; inventory every component.
+5. **Assuming all Catalog data is lost if the DB breaks.** Many entities can be re-ingested from Git/providers; identify authoritative sources and test re-ingestion.
+6. **Assuming all Catalog data is rebuildable.** Locations, provider configs, processing state, or plugin-specific metadata may need backups; verify specifically.
+7. **Failing to save config revisions.** A valid image can still fail to start if URLs, providers, or policies differ; version configuration.
+8. **Putting secrets into release manifests.** Creates credential exposure risks; record only secret references/versions.
+9. **Treating base64 as encryption.** Kubernetes Secret manifests still expose plain values; use secret managers and proper encryption.
+10. **Backing up multiple systems at unsynchronized timestamps.** Restores can mix mismatched database and object states; enforce cut-off/recovery points.
+11. **Skipping restore testing.** Backups may be corrupted or lack decryption keys; rehearse regularly.
+12. **Immediately downgrading images after a migration.** Old code may not understand the new schema; check backward compatibility.
+13. **Assuming every migration has a safe down migration.** Data can be irreversibly lost; design forward recovery.
+14. **Restoring an old database without accounting for newer writes.** Loses valid repositories, tasks, and metadata; plan data reconciliation.
+15. **Ignoring in-flight Scaffolder tasks.** Tasks may publish repositories or deploy external resources; drain and reconcile side effects.
+16. **Failing to preserve Git sources and lockfiles.** Prevents rebuilding matching artifacts; protect source, commits, and dependencies.
+17. **Forgetting identity providers and secret rotation.** Portal boots yet logins or integrations fail; document recovery procedures.
+18. **Treating search indexes as authoritative.** Indexes are usually rebuildable but take time; classify them as derived state.
+19. **Measuring RTO only up to HTTP 200.** Portal core may respond while self-service is broken; define recovery by business outcomes.
+20. **Failing to isolate backups from production failure domains.** One compromised credential could wipe both production and backups; separate accounts/roles and enforce immutable retention.
+21. **Not archiving rehearsal evidence.** Fails to prove the plan works; save reports, timestamps, and test results.
+22. **Having no recovery owner.** Runbooks sit idle during incidents; designate decision makers and operators.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Vì sao backup image không đủ để phục hồi Backstage?
+**Question 1.** Why is backing up container images insufficient for Backstage recovery?
 
-*Gợi ý trả lời:* Image chỉ chứa ứng dụng. Portal còn database, TechDocs object, config, secrets, source locations, plugin state và external dependencies.
+*Suggested answer:* Images contain only application code. The portal also depends on databases, TechDocs objects, configuration, secrets, source locations, plugin state, and external dependencies.
 
-**Câu 2.** Phân biệt RPO và RTO?
+**Question 2.** Distinguish RPO and RTO.
 
-*Gợi ý trả lời:* RPO giới hạn mức dữ liệu có thể mất theo thời gian; RTO giới hạn thời gian để khôi phục dịch vụ ở mức đã định nghĩa.
+*Suggested answer:* RPO limits how much data can be lost measured backward in time; RTO limits how long it takes to restore service to a defined operational level.
 
-**Câu 3.** Vì sao cần backup hoặc versioning TechDocs object storage nếu docs source nằm trong Git?
+**Question 3.** Why back up or version TechDocs object storage when documentation sources live in Git?
 
-*Gợi ý trả lời:* Rebuild phụ thuộc toolchain và dependencies, có thể không tái tạo đúng artifact cũ hoặc không đạt RTO. Versioned object cho phép khôi phục nhanh và đối chiếu.
+*Suggested answer:* Rebuilds depend on toolchains and dependencies, may not reproduce identical artifacts, or may exceed RTO. Versioned objects enable rapid recovery and comparison.
 
-**Câu 4.** Có thể rollback image cũ sau khi database migration chạy không?
+**Question 4.** Can you always roll back to an old image after running a database migration?
 
-*Gợi ý trả lời:* Chỉ khi schema/data vẫn tương thích với image cũ và đã được kiểm thử. Migration destructive có thể buộc forward fix hoặc restore dữ liệu.
+*Suggested answer:* Only if the schema and data remain compatible with the old image and have been tested. Destructive migrations can force a forward fix or database restore.
 
-**Câu 5.** Vì sao phải xử lý Scaffolder task đang chạy trước backup cut-off?
+**Question 5.** Why must in-flight Scaffolder tasks be handled before the backup cut-off?
 
-*Gợi ý trả lời:* Task có thể tạo repository, pull request hoặc external resource. Database snapshot và external side effect không tự đồng bộ với nhau.
+*Suggested answer:* Tasks may create repositories, pull requests, or external resources. Database snapshots and external side effects do not automatically stay synchronized.
 
-**Câu 6.** Khi nào Catalog có thể được re-ingest thay vì restore nguyên trạng?
+**Question 6.** When can the Catalog be re-ingested instead of restored in place?
 
-*Gợi ý trả lời:* Khi source locations/providers và Git metadata là authoritative, còn truy cập được và đã test ingestion; cần xác minh owner relationships cùng entity references sau khi nạp lại.
+*Suggested answer:* When source locations/providers and Git metadata are authoritative, remain reachable, and ingestion has been tested; owner relationships and entity references must still be verified afterward.
 
-**Câu 7.** Checksum backup có chứng minh restore thành công không?
+**Question 7.** Does a backup checksum prove restoration will succeed?
 
-*Gợi ý trả lời:* Không. Checksum chỉ phát hiện thay đổi file so với checksum đã tạo. Cần restore và functional/integrity checks.
+*Suggested answer:* No. Checksums only detect file tampering or corruption relative to computation time. Actual restores and functional/integrity checks are required.
 
-**Câu 8.** Tại sao phải diễn tập trong môi trường cô lập?
+**Question 8.** Why must rehearsals run in an isolated environment?
 
-*Gợi ý trả lời:* Tránh recovery test ghi đè production, gửi notification hoặc tạo repository/deployment thật; đồng thời đo RPO/RTO mà không gây ảnh hưởng dịch vụ đang chạy.
+*Suggested answer:* To prevent recovery tests from overwriting production, sending notifications, or creating real repositories/deployments, while safely measuring RPO/RTO without impacting live services.
 
-**Câu 9.** Khi nào forward fix an toàn hơn restore database cũ?
+**Question 9.** When is a forward fix safer than restoring an old database?
 
-*Gợi ý trả lời:* Khi state mới vẫn hợp lệ, migration không thể downgrade và restore sẽ làm mất writes hợp lệ sau recovery point. Forward fix cần migration/data repair có kiểm soát.
+*Suggested answer:* When the new state remains valid, migrations cannot be downgraded, and restoring would lose valid writes created after the recovery point. Forward fixes require controlled migrations or data repairs.
 
-**Câu 10.** Bằng chứng tối thiểu để gọi một kế hoạch rollback là đã kiểm chứng?
+**Question 10.** What is the minimum evidence required to call a rollback plan verified?
 
-*Gợi ý trả lời:* Có rehearsal thực tế với image/config/schema tương ứng, backup được restore, các luồng quan trọng hoạt động, RPO/RTO đo được và report có evidence/owner.
+*Suggested answer:* An actual rehearsal using matching images, configs, and schemas where backups were restored, critical flows succeeded, RPO/RTO were measured, and a report captures evidence and owners.
 
-## Kết luận
+## Conclusion
 
-Một kế hoạch quay lại Backstage đáng tin phải bắt đầu từ inventory state, release identity và mục tiêu RPO/RTO. Lưu image bằng digest, version hóa cấu hình, bảo vệ secrets, backup database có recovery point rõ ràng, giữ TechDocs object và authoritative Git sources, đồng thời xác định dữ liệu nào có thể rebuild.
+A trustworthy Backstage rollback plan starts with a state inventory, release identity, and clear RPO/RTO targets. Save images by digest, version-control configuration, protect secrets, back up databases with explicit recovery points, safeguard TechDocs objects and authoritative Git sources, and clarify which derived data can be rebuilt.
 
-Trước khi nâng cấp, kiểm tra migration và compatibility giữa image cũ/mới với schema và plugin state. Diễn tập restore trong môi trường cô lập, xác minh Catalog, owner, Scaffolder, TechDocs, authentication và integrations. Khi có sự cố, chọn rollback image/config, restore data hoặc forward fix dựa trên bằng chứng về compatibility và side effects. Chỉ gọi kế hoạch đã kiểm chứng khi restore thực sự chạy được, RPO/RTO được đo và runbook có thể được người khác thực hiện.
-
+Before upgrading, validate migrations and compatibility across old/new images, schemas, and plugin states. Rehearse restores in an isolated environment, verifying Catalog, owners, Scaffolder, TechDocs, authentication, and integrations. During incidents, choose image/config rollback, data restore, or forward fix based on proven compatibility and side effects. Only consider a plan verified when restores have actually succeeded, RPO/RTO have been measured, and someone else can execute the runbook.

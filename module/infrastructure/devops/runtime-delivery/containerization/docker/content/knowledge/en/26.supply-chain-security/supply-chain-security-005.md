@@ -1,51 +1,51 @@
-# Chữ ký và thông tin xác nhận quá trình dựng image
+# Image Signatures and Build Provenance Attestations
 
-Khi triển khai một Docker image, biết rằng `docker pull` thành công hoặc container khởi động được **chưa chứng minh image đó được tạo từ mã nguồn đã duyệt và qua một quy trình build đáng tin cậy**. Một tag như `team/web:1.4` có thể bị đẩy lại. Tài khoản registry bị chiếm có thể thay image. Một workflow CI bị chỉnh sửa có thể tạo artifact không mong muốn dù tên repository không đổi.
+When deploying a Docker image, knowing that `docker pull` succeeded or a container started **does not prove the image was built from reviewed source code through a trusted build pipeline**. A tag like `team/web:1.4` can be repushed. A compromised registry account can swap an image. An altered CI workflow can produce an unwanted artifact under the same repository name.
 
-Bảo mật chuỗi cung ứng container cần trả lời ít nhất **ba câu hỏi khác nhau**:
+Container supply-chain security must answer at least **three distinct questions**:
 
-1. **Đang triển khai chính xác artifact nào?** → Dùng **content digest** `sha256:...` của OCI image/index thay vì chỉ dựa vào tag.
-2. **Ai hoặc hệ thống nào đã chấp nhận/ký artifact đó?** → Dùng **chữ ký số** với public key hoặc danh tính CI/OIDC có thể xác minh.
-3. **Artifact được tạo như thế nào, từ nguồn và vật liệu nào?** → Dùng **build provenance attestation**, thường theo cấu trúc in-toto/SLSA, cộng với **SBOM** cho thành phần phần mềm.
+1. **Which exact artifact is being deployed?** → Use the OCI image/index **content digest** `sha256:...` rather than relying only on tags.
+2. **Who or which system approved/signed that artifact?** → Use **digital signatures** with verifiable public keys or CI/OIDC identities.
+3. **How was the artifact created, from what sources and materials?** → Use **build provenance attestations**, typically in in-toto/SLSA structure, along with an **SBOM** for software components.
 
-Ba câu hỏi không thể thay thế nhau. Một image được ký có thể vẫn chứa lỗ hổng; một attestation ghi “build từ commit X” có thể không đáng tin nếu bất kỳ ai cũng tự khai báo mà không có danh tính/policy kiểm chứng; một digest nguyên vẹn chỉ chứng minh nội dung không đổi, không chứng minh **ai đã tạo nội dung ấy**.
+These three questions cannot substitute for each other. A signed image can still contain vulnerabilities; an attestation claiming “built from commit X” is untrustworthy if anyone can self-assert it without identity/policy verification; an intact digest only proves content has not changed, not **who produced that content**.
 
-Bài thuộc chương **An toàn chuỗi cung ứng** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nội dung nối Dockerfile, BuildKit, Buildx, OCI registry, multi-platform images và CI/CD để hình thành chuỗi kiểm chứng: **nguồn mã → bản dựng có provenance/SBOM → digest → chữ ký → xác minh độc lập → triển khai có kiểm soát**.
+This lesson belongs to the **Supply Chain Security** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Its content connects Dockerfiles, BuildKit, Buildx, OCI registries, multi-platform images, and CI/CD to form a verification chain: **source code → build with provenance/SBOM → digest → signature → independent verification → controlled deployment**.
 
-## 1. Mục tiêu và mô hình mối đe dọa
+## 1. Objectives and threat model
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `tag`, `image ID`, **manifest digest**, **image index digest** và chữ ký.
-- Giải thích chữ ký số xác thực **ràng buộc giữa artifact và danh tính/khóa ký**, không bảo đảm mã nguồn “sạch”.
-- Đọc được một in-toto attestation: `subject`, `predicateType` và `predicate`.
-- Hiểu **SLSA provenance** ghi điều gì và sự khác nhau giữa `mode=min` với `mode=max` của BuildKit.
-- Tạo SBOM/provenance bằng `docker buildx build --sbom --provenance --push`.
-- Quan sát attestation của image trong registry bằng `docker buildx imagetools inspect`.
-- Ký **đúng image digest** bằng Cosign với khóa được quản lý hoặc danh tính keyless OIDC.
-- Xác minh chữ ký bằng **đúng issuer và certificate identity**, không chỉ kiểm tra “có bất kỳ chữ ký nào”.
-- Phân biệt **BuildKit attestation được gắn vào image index** và **in-toto attestation được ký riêng**.
-- Thiết kế release gate từ kiểm tra vulnerability/license/policy đến verify-before-deploy và rollback bằng digest.
-- Nhận biết giới hạn của local image store, registry, multi-platform artifact và nguy cơ lộ build arguments trong provenance.
+- Distinguish `tag`, `image ID`, **manifest digest**, **image index digest**, and signatures.
+- Explain that digital signatures authenticate **a binding between an artifact and a signing identity/key**, not that the source code is “clean”.
+- Read an in-toto attestation: `subject`, `predicateType`, and `predicate`.
+- Understand what **SLSA provenance** records and the difference between BuildKit's `mode=min` and `mode=max`.
+- Generate SBOM/provenance using `docker buildx build --sbom --provenance --push`.
+- Inspect image attestations in a registry via `docker buildx imagetools inspect`.
+- Sign **exact image digests** with Cosign using managed keys or keyless OIDC identities.
+- Verify signatures against the **exact issuer and certificate identity**, not merely checking “any signature exists”.
+- Distinguish **BuildKit attestations attached to an image index** from **separately signed in-toto attestations**.
+- Design release gates from vulnerability/license/policy checks to verify-before-deploy and digest-based rollbacks.
+- Recognize limitations of local image stores, registries, multi-platform artifacts, and risks of leaking build arguments in provenance.
 
-### 1.1. Các cuộc tấn công hoặc sai sót thường gặp
+### 1.1. Common attacks or mistakes
 
-| Tình huống | Hậu quả | Kiểm soát phù hợp |
+| Scenario | Consequence | Appropriate control |
 | --- | --- | --- |
-| Tag `:stable` bị thay sang manifest khác | Deploy nhận image khác bản đã duyệt | Pin digest, kiểm tra release metadata |
-| Tài khoản registry có quyền push bị chiếm | Artifact giả xuất hiện dưới tên repository hợp lệ | Signature verification và CI identity policy |
-| Workflow CI từ branch không tin cậy tạo chữ ký | Image “có chữ ký” nhưng không từ release pipeline | Kiểm tra issuer + workflow identity/ref cụ thể |
-| Build lấy dependency/base tag mutable | Build không tái lập hoặc đưa package chưa được duyệt | Pin base digest, lockfiles, provenance materials |
-| Dependency có CVE mới | Image vẫn được ký nhưng không còn đạt yêu cầu rủi ro | SBOM, scanning liên tục, policy gate |
-| Credential được truyền qua build argument | Có thể lộ qua image history hoặc provenance `mode=max` | BuildKit secret mounts, loại bỏ secret khỏi ARG/ENV |
-| Metadata bị tự khai báo sai hoặc giả mạo | Người dùng tin vào “provenance” không có nguồn đáng tin | Ký và ràng buộc builder identity, kiểm tra provenance predicate |
-| Image được verify nhưng deploy bằng một tag khác | TOCTOU: kiểm tra A, chạy B | Verify và deploy **cùng một digest** |
-| Registry/copy tool làm rơi attestation hoặc signature | Verification ở nơi triển khai thất bại | Kiểm tra OCI metadata sau promotion/mirror |
-| Một multi-platform image có biến thể arm64 chưa kiểm thử | Chạy sai image theo CPU của host | Kiểm tra index, từng manifest/platform, provenance/SBOM tương ứng |
+| `:stable` tag repointed to another manifest | Deployment pulls a different image than approved | Pin digests, verify release metadata |
+| Registry account with push rights compromised | Fake artifact appears under a legitimate repo name | Signature verification and CI identity policy |
+| CI workflow on an untrusted branch creates signature | Image is “signed” yet not from release pipeline | Check exact issuer + workflow identity/ref |
+| Build pulls mutable dependency/base tags | Non-reproducible builds or unapproved packages introduced | Pin base digests, lockfiles, provenance materials |
+| Dependency has a new CVE | Image stays signed yet no longer meets risk policy | SBOMs, continuous scanning, policy gates |
+| Credentials passed via build arguments | May leak via image history or provenance `mode=max` | BuildKit secret mounts, remove secrets from ARG/ENV |
+| Self-declared metadata forged or inaccurate | Users trust “provenance” lacking a trusted origin | Sign and bind builder identity, validate provenance predicates |
+| Image verified yet deployed via a different tag | TOCTOU: verify A, run B | Verify and deploy **the exact same digest** |
+| Registry/copy tool drops attestations or signatures | Verification at deployment fails | Verify OCI metadata after promotion/mirroring |
+| Multi-platform image has an untested arm64 variant | Wrong image behavior for host CPU | Check index, per-platform manifests, matching provenance/SBOM |
 
-**Mục tiêu là xác minh artifact trước khi cho chạy**, không chỉ lưu thêm metadata vì mục đích báo cáo.
+**The goal is verifying artifacts before running them**, not merely storing extra metadata for reporting purposes.
 
-## 2. Hình dung đường đi của bằng chứng
+## 2. Visualizing the evidence trail
 
 ~~~mermaid
 flowchart LR
@@ -56,44 +56,44 @@ flowchart LR
     PROV --> IMG
     SBOM --> IMG
     IMG --> SCAN["Policy + scan gate"]
-    SCAN --> SIGN["Cosign ký đúng digest<br/>CI OIDC hoặc managed key"]
+    SCAN --> SIGN["Cosign signs exact digest<br/>CI OIDC or managed key"]
     SIGN --> REG["OCI registry<br/>artifact + signature"]
     REG --> VERIFY["Verify digest, signer identity,<br/>provenance, SBOM, policy"]
     VERIFY --> DEPLOY["Deploy image@sha256:..."]
 ~~~
 
-**Sơ đồ là kiến trúc đích, không có nghĩa Docker tự làm toàn bộ các bước.** BuildKit có thể tạo SBOM/provenance; Cosign ký; CI policy gate quyết định phát hành; registry lưu artifacts; người triển khai hoặc admission controller phải **thực thi quy tắc xác minh**. `docker run` và `docker compose up` đơn lẻ không mặc định kiểm tra chữ ký Cosign của mọi image.
+**This diagram is a target architecture; Docker does not automatically perform every step.** BuildKit can generate SBOMs/provenance; Cosign signs; CI policy gates decide releases; registries store artifacts; deployers or admission controllers must **enforce verification rules**. Standalone `docker run` and `docker compose up` do not by default verify Cosign signatures for images.
 
-### 2.1. Bốn loại bằng chứng cần giữ riêng
+### 2.1. Four types of evidence to keep distinct
 
-| Loại | Câu hỏi | Giá trị chứng minh | Giới hạn |
+| Type | Question | Evidentiary value | Limitations |
 | --- | --- | --- | --- |
-| **Digest** | “Byte-level artifact nào?” | Nội dung tham chiếu bởi digest là content-addressed | Không chứng minh nguồn gốc đáng tin |
-| **Signature** | “Khóa/danh tính nào ký digest?” | Liên kết artifact với signer sau khi verify cryptography và trust | Signer có thể bị xâm nhập hoặc ký artifact xấu |
-| **Provenance attestation** | “Ai build, từ đâu, dùng quy trình nào?” | Dữ kiện về build process, nếu nguồn attestation đáng tin | Có thể không đầy đủ hoặc bị giả nếu không bảo vệ nguồn |
-| **SBOM attestation** | “Image chứa package/đối tượng nào?” | Inventory phần mềm theo phạm vi scanner | Không tự chứng minh không có CVE hoặc không bỏ sót package |
+| **Digest** | “Which byte-level artifact?” | Content referenced by digest is content-addressed | Does not prove trustworthy origin |
+| **Signature** | “Which key/identity signed the digest?” | Binds artifact to signer after verifying cryptography and trust | Signer could be compromised or sign a bad artifact |
+| **Provenance attestation** | “Who built it, from where, using what process?” | Facts about the build process, if attestation origin is trusted | May be incomplete or forged if origin is unprotected |
+| **SBOM attestation** | “Which packages/objects are in the image?” | Software inventory per scanner scope | Does not prove zero CVEs or no missed packages |
 
-**Provenance/SBOM là lời xác nhận có cấu trúc**; chữ ký là cơ chế giúp người nhận kiểm tra rằng bằng chứng/artifact gắn với **đúng chủ thể tin cậy** và không bị đổi theo phạm vi đã ký.
+**Provenance/SBOM are structured claims**; signatures are the mechanism enabling recipients to verify that evidence/artifacts bind to the **right trusted entity** and have not changed within the signed scope.
 
-## 3. Tag, digest và những mã định danh thường bị nhầm
+## 3. Tags, digests, and frequently confused identifiers
 
-Ví dụ:
+Example:
 
 ~~~text
 registry.example.com/team/web:1.4.2
 registry.example.com/team/web@sha256:<64-hex-digest>
 ~~~
 
-Hai dòng là **minh họa**, thay registry và digest thực khi chạy. Chúng không tương đương:
+These two lines are **illustrative**—substitute a real registry and digest when running. They are not equivalent:
 
-- `team/web:1.4.2` là **tag**: một tên con trỏ có thể được gán lại tới artifact khác, trừ khi registry bật immutable tags/policy.
-- `team/web@sha256:...` là **digest reference**: trỏ tới nội dung manifest hoặc index được xác định bằng hash.
-- `docker image inspect .Id` thường là **image configuration digest/ID** ở local image store, **không mặc nhiên là registry manifest digest**.
-- `RepoDigests` cho biết một số registry digest references được local image metadata biết đến, nhưng không thay thế xác minh registry artifact hiện tại hoặc chữ ký.
+- `team/web:1.4.2` is a **tag**: a pointer name that can be reassigned to another artifact unless the registry enforces immutable tags/policies.
+- `team/web@sha256:...` is a **digest reference**: points to manifest or index content identified by hash.
+- `docker image inspect .Id` is typically the **image configuration digest/ID** in the local image store, **not automatically the registry manifest digest**.
+- `RepoDigests` shows registry digest references known to local image metadata, yet it does not replace verifying the current registry artifact or signatures.
 
-### 3.1. Image index và platform manifests
+### 3.1. Image index and platform manifests
 
-Một image đa nền tảng có thể được biểu diễn như:
+A multi-platform image can be represented as:
 
 ~~~mermaid
 flowchart TD
@@ -105,37 +105,37 @@ flowchart TD
     ARM --> RCFG["Config + layers arm64"]
 ~~~
 
-Vì vậy:
+Therefore:
 
-- **Index digest** xác định danh sách platform manifests và những descriptors đi kèm trong index.
-- **Platform manifest digest** xác định artifact cho một nền tảng cụ thể.
-- **Image config digest** là một đối tượng khác bên trong manifest.
-- Khi ký index digest, chữ ký ràng buộc **đúng index**; nếu index thay đổi do thêm/bớt manifest, annotations hoặc BuildKit attestation manifests, digest thường đổi.
-- Một hệ thống chỉ kiểm tra platform manifest mà bỏ qua index signature cần được cấu hình policy rõ ràng; không tự giả định chữ ký index và chữ ký từng platform manifest là một.
+- **Index digest** identifies the list of platform manifests and accompanying descriptors in the index.
+- **Platform manifest digest** identifies the artifact for a specific platform.
+- **Image config digest** is another object inside the manifest.
+- When signing an index digest, the signature binds **that exact index**; if the index changes due to added/removed manifests, annotations, or BuildKit attestation manifests, the digest usually changes.
+- A system that verifies only a platform manifest while ignoring index signatures must configure policy explicitly; do not assume index signatures and per-platform manifest signatures are identical.
 
-### 3.2. Dùng digest để tránh nhầm giữa kiểm tra và triển khai
+### 3.2. Use digests to prevent verification/deployment mismatch
 
 ~~~bash
-# Ví dụ logic cho một digest đã tồn tại, được cấp từ release metadata
+# Logical example for an existing digest provided by release metadata
 IMAGE="registry.example.com/team/web"
 DIGEST="sha256:REPLACE_WITH_REAL_64_HEX_DIGEST"
 REF="$IMAGE@$DIGEST"
 
-# Khi đã xác thực và có quyền pull:
+# Once authenticated and authorized to pull:
 docker pull "$REF"
 ~~~
 
-Các giá trị trên là placeholder, **không chạy trước khi thay digest thật**. Muốn bảo đảm image được deploy đúng bản vừa kiểm tra, cần dùng `$REF` từ lúc verify tới lúc `pull`/`run`/`compose`, không chuyển lại sang `:stable`.
+The values above are placeholders—**do not run before substituting a real digest**. To guarantee the deployed image matches the verified one, use `$REF` from verification through `pull`/`run`/`compose`, without switching back to `:stable`.
 
-### 3.3. Hash không tự là chữ ký
+### 3.3. A hash is not automatically a signature
 
-Nếu một kẻ tấn công kiểm soát registry, họ có thể **đăng một artifact khác cùng tag** và cung cấp digest mới hoàn toàn hợp lệ. Bản thân SHA-256 không nói artifact ấy do pipeline được tin cậy tạo ra.
+If an attacker controls a registry, they can **publish a different artifact under the same tag** and supply a completely valid new digest. SHA-256 itself does not prove the artifact was created by a trusted pipeline.
 
-**Một chữ ký đáng tin phải gắn với digest đã chọn** và được xác minh bằng khóa/danh tính mà **bên tiêu thụ tự tin cậy**, không tin một public key bất kỳ được gửi cùng artifact mà không qua trust policy.
+**A trusted signature must bind to the selected digest** and be verified using a key/identity **independently trusted by the consumer**—never trust an arbitrary public key served alongside the artifact without trust policy.
 
-## 4. Chữ ký số image: ký điều gì?
+## 4. Image digital signatures: what is being signed?
 
-Ý tưởng cryptography ở mức khái niệm:
+Conceptual cryptography idea:
 
 ~~~text
 Image digest ──> Sign(private key / ephemeral CI key)
@@ -146,24 +146,24 @@ Image digest ──> Sign(private key / ephemeral CI key)
                     ▼
 Verify(public key / certificate chain / OIDC identity)
                     │
-                    ├── Digest có khớp artifact?
-                    ├── Signature có hợp lệ?
-                    ├── Signer key/identity có được tin?
-                    └── Trust/policy có cho phép release này?
+                    ├── Does digest match artifact?
+                    ├── Is signature valid?
+                    ├── Is signer key/identity trusted?
+                    └── Does trust/policy allow this release?
 ~~~
 
-Chữ ký không “mã hóa Docker image” và không làm image bí mật. Chữ ký cho phép phát hiện artifact bị thay và liên kết hành động ký với một danh tính/khóa theo policy.
+Signatures do not “encrypt Docker images” or make images secret. Signatures enable detecting artifact tampering and tying the signing action to an identity/key per policy.
 
-### 4.1. Ký bằng khóa được quản lý
+### 4.1. Signing with managed keys
 
-Mô hình **key-based**:
+**Key-based** model:
 
-- Tổ chức sở hữu private signing key, lý tưởng được bảo vệ trong KMS/HSM hoặc hệ thống quản trị khóa.
-- CI được cấp quyền **ký những artifact đã qua policy gate**.
-- Consumer giữ public key/trust anchor tương ứng để kiểm tra chữ ký.
-- Quy trình phải có key rotation, revocation/incident response và audit.
+- The organization owns a private signing key, ideally protected in a KMS/HSM or key management system.
+- CI is granted permission to **sign artifacts that passed policy gates**.
+- Consumers hold the corresponding public key/trust anchor to verify signatures.
+- Workflows must include key rotation, revocation/incident response, and auditing.
 
-Ví dụ **chỉ khi đã có khóa và image digest được cấp phép**:
+Example **only when a real key and authorized image digest exist**:
 
 ~~~bash
 cosign sign --key /secure/path/cosign.key \
@@ -173,35 +173,35 @@ cosign verify --key /secure/path/cosign.pub \
   registry.example.com/team/web@sha256:REAL_DIGEST
 ~~~
 
-`REAL_DIGEST` chưa phải giá trị SHA-256 hợp lệ; đây là cú pháp hướng dẫn. **Không tạo private key production trên laptop dùng chung và không commit private key vào Git**. Nếu có private key file, phải bảo vệ bằng cơ chế quản lý khóa của tổ chức; `--key` còn hỗ trợ một số KMS URIs tùy Cosign version/provider.
+`REAL_DIGEST` is not a valid SHA-256 value; this is instructional syntax. **Never generate production private keys on shared laptops and never commit private keys to Git.** Private key files must be protected by organizational key management; `--key` also supports KMS URIs depending on Cosign version/provider.
 
-### 4.2. Keyless signing với OIDC
+### 4.2. Keyless signing with OIDC
 
-Trong mô hình **keyless Cosign/Sigstore** điển hình:
+In a typical **Cosign/Sigstore keyless** model:
 
-1. CI job được nền tảng cấp **OIDC identity token** theo workflow, repository, ref và quyền đã định.
-2. Cosign tạo một **khóa ký ngắn hạn** cho phiên ký.
-3. Sigstore Fulcio xác minh OIDC identity và cấp **certificate ngắn hạn** gắn public key với signer identity.
-4. Cosign ký image digest, đẩy signature/metadata tới registry và có thể tạo bằng chứng trong transparency log Rekor.
-5. Bên nhận xác minh signature, certificate chain, issuer, **expected identity** và bằng chứng transparency/timestamp theo phiên bản và trust policy.
+1. The CI job receives an **OIDC identity token** from the platform scoped to workflow, repository, ref, and defined permissions.
+2. Cosign generates an **ephemeral signing key** for the signing session.
+3. Sigstore Fulcio verifies the OIDC identity and issues a **short-lived certificate** binding the public key to the signer identity.
+4. Cosign signs the image digest, pushes signature/metadata to the registry, and can record an entry in the Rekor transparency log.
+5. Recipients verify the signature, certificate chain, issuer, **expected identity**, and transparency/timestamp evidence per version and trust policy.
 
-Không phải tự tạo và lưu long-lived private signing key trong GitHub Actions secrets. Nhưng **keyless không đồng nghĩa “không có khóa”**; nó sử dụng khóa ngắn hạn và trust infrastructure của CA/OIDC/transparency log.
+This avoids generating and storing long-lived private signing keys in GitHub Actions secrets. However, **keyless does not mean “no keys”**; it uses ephemeral keys and the trust infrastructure of CA/OIDC/transparency logs.
 
-### 4.3. Keyless không được verify bằng “bất kỳ danh tính nào”
+### 4.3. Keyless verification must not accept “just any identity”
 
-Với GitHub Actions, một release workflow ở đường dẫn minh họa:
+In GitHub Actions, a release workflow at an illustrative path:
 
 ~~~text
 https://github.com/example-org/example-app/.github/workflows/release.yml@refs/heads/main
 ~~~
 
-thường có issuer:
+typically has issuer:
 
 ~~~text
 https://token.actions.githubusercontent.com
 ~~~
 
-Kiểm tra keyless signature bằng exact identity + issuer:
+Verify a keyless signature with exact identity + issuer:
 
 ~~~bash
 cosign verify \
@@ -212,45 +212,45 @@ cosign verify \
   "ghcr.io/example-org/example-app@sha256:REAL_DIGEST"
 ~~~
 
-**Đây chỉ là mẫu**: cần image đã được ký, digest hợp lệ, Cosign được cài và network/registry credentials phù hợp. Identity thật có thể khác nếu dùng release từ tag, reusable workflow, CI provider khác hoặc cấu hình signer khác.
+**This is a template only**: requires a signed image, valid digest, installed Cosign, and appropriate network/registry credentials. Real identities may differ when releasing from tags, reusable workflows, other CI providers, or different signer configs.
 
-Một signature hợp lệ của `feature-branch` hoặc fork **không** đạt policy “chỉ release workflow của repo gốc trên `main`”, ngay cả khi dùng cùng hệ thống Sigstore.
+A valid signature from a `feature-branch` or a fork **fails** a policy requiring “only the original repo's release workflow on `main`”, even when using the same Sigstore infrastructure.
 
-### 4.4. Vai trò của Fulcio, Rekor và trust root
+### 4.4. Roles of Fulcio, Rekor, and trust roots
 
-| Thành phần | Vai trò | Phải kiểm tra |
+| Component | Role | What to verify |
 | --- | --- | --- |
-| **OIDC provider** | Xác nhận danh tính workload của CI/job | Issuer và claims phù hợp |
-| **Fulcio / certificate authority** | Cấp certificate ký ngắn hạn cho identity | Certificate chain tới trust root đáng tin |
-| **Rekor / transparency log** | Ghi và hỗ trợ kiểm tra bằng chứng hoạt động ký | Bằng chứng inclusion/timestamp theo Cosign version |
-| **Registry** | Lưu image và artifacts liên quan chữ ký | Có lưu/pull signature/referrers đúng không |
-| **Cosign verifier** | Kiểm tra cryptography, trust, signer claims | Exact identity/issuer hoặc public key đã duyệt |
-| **Deploy policy** | Chấp nhận/từ chối image theo điều kiện tổ chức | Không chỉ “có signature bất kỳ” |
+| **OIDC provider** | Attests CI/job workload identity | Issuer and appropriate claims |
+| **Fulcio / certificate authority** | Issues short-lived signing certificates for identity | Certificate chain to trusted root |
+| **Rekor / transparency log** | Records and supports verifying signing activity evidence | Inclusion/timestamp evidence per Cosign version |
+| **Registry** | Stores images and signature-related artifacts | Whether signatures/referrers are stored/pulled properly |
+| **Cosign verifier** | Validates cryptography, trust, signer claims | Exact identity/issuer or approved public key |
+| **Deploy policy** | Accepts/rejects images per organizational rules | Not merely “any signature exists” |
 
-Việc một signature được ghi trong transparency log giúp tăng **khả năng kiểm toán và phát hiện** hoạt động ký, **không tự chứng minh** source code hay build environment không bị tấn công.
+Recording a signature in a transparency log enhances **auditability and detection** of signing activity; it **does not prove** source code or the build environment were uncompromised.
 
-### 4.5. Registry lưu chữ ký thế nào?
+### 4.5. How registries store signatures
 
-Cosign có thể sử dụng OCI artifacts/referrers hoặc các cơ chế tương thích registry/tool version để lưu chữ ký **bên cạnh image**. Không được mặc định chữ ký nằm trong filesystem layers của image.
+Cosign can use OCI artifacts/referrers or mechanisms compatible with registry/tool versions to store signatures **alongside the image**. Never assume signatures live inside the image's filesystem layers.
 
-Một tool mirror/promotion thiếu hỗ trợ OCI referrers hoặc legacy signature tags có thể copy image nhưng **không copy đầy đủ metadata ký**. Sau mỗi lần promote hoặc mirror, cần chạy lại `cosign verify` trên **đích mới**, không chỉ so tag.
+A mirror/promotion tool lacking support for OCI referrers or legacy signature tags can copy an image while **failing to copy all signing metadata**. After every promote or mirror operation, re-run `cosign verify` against the **new destination**, rather than comparing tags alone.
 
-## 5. Provenance attestation: xác nhận quá trình build
+## 5. Provenance attestation: confirming the build process
 
-**Build provenance** là bằng chứng mô tả **quá trình tạo ra artifact**, thường theo SLSA provenance specification. Những thông tin có thể gồm:
+**Build provenance** is evidence describing **how an artifact was created**, commonly following the SLSA provenance specification. Information may include:
 
-- Nguồn mã/repository và Git commit revision.
-- Dockerfile/build frontend hoặc định nghĩa build.
-- Builder identity, nền tảng thực thi và thời điểm build.
-- Build parameters và environment theo mức độ ghi nhận.
-- Materials đầu vào như base images, source hoặc dependencies với các định danh tương ứng.
-- Subject: artifact digest mà lời xác nhận đang nói tới.
+- Source repository and Git commit revision.
+- Dockerfile/build frontend or build definition.
+- Builder identity, execution platform, and build timestamps.
+- Build parameters and environment to the extent recorded.
+- Input materials such as base images, source, or dependencies with their identifiers.
+- Subject: the artifact digest the statement refers to.
 
-**Không phải mọi provenance được tạo ra đều đầy đủ các trường trên**. Mức độ phụ thuộc BuildKit version, source context, flags, SLSA schema version và loại dữ liệu BuildKit quan sát được.
+**Not every generated provenance contains all of these fields.** Completeness depends on BuildKit version, source context, flags, SLSA schema version, and what data BuildKit can observe.
 
-### 5.1. Cấu trúc in-toto statement
+### 5.1. In-toto statement structure
 
-Một provenance attestation thường được biểu diễn bằng **in-toto Statement**, có các trường:
+A provenance attestation is typically represented as an **in-toto Statement** with fields:
 
 ~~~json
 {
@@ -279,92 +279,92 @@ Một provenance attestation thường được biểu diễn bằng **in-toto S
 }
 ~~~
 
-**Mẫu cấu trúc minh họa** theo ý tưởng in-toto/SLSA v1, không phải output BuildKit thực hoặc attestation đã được ký. Giá trị `PLACEHOLDER...` không phải digest hợp lệ, các URLs `example.invalid` cố ý không tồn tại.
+**Illustrative structural template** following in-toto/SLSA v1 concepts—not real BuildKit output or a signed attestation. `PLACEHOLDER...` is not a valid digest, and `example.invalid` URLs intentionally do not exist.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `_type` | Schema của in-toto Statement |
-| `subject` | Artifact được xác nhận, gồm digest |
-| `predicateType` | Loại assertion, ví dụ SLSA provenance |
-| `predicate` | Nội dung đặc thù của loại assertion |
-| `buildDefinition` | Mô tả những đầu vào/yêu cầu build theo schema |
-| `runDetails` | Mô tả thực thi và builder identity theo schema |
+| `_type` | Schema of the in-toto Statement |
+| `subject` | Artifact being attested, including digest |
+| `predicateType` | Type of assertion, e.g., SLSA provenance |
+| `predicate` | Type-specific payload of the assertion |
+| `buildDefinition` | Describes build inputs/requirements per schema |
+| `runDetails` | Describes execution and builder identity per schema |
 
-SLSA provenance v0.2 và v1 có **khác biệt cấu trúc đáng kể**. Không viết parser kiểm tra các trường v1 rồi áp máy móc vào mọi attestation v0.2.
+SLSA provenance v0.2 and v1 have **significant structural differences**. Do not write a parser checking v1 fields and apply it blindly to v0.2 attestations.
 
-### 5.2. Subject không được chỉ giống tên image
+### 5.2. Subject must not merely match the image name
 
-Nếu provenance nói về một digest khác với image đang triển khai, không được chấp nhận. Policy phải đối chiếu **artifact subject digest** với image/index digest thực tế.
+If provenance refers to a different digest than the image being deployed, it must be rejected. Policy must match the **artifact subject digest** against the actual image/index digest.
 
-Cũng cần đối chiếu **builder identity, source repository, commit/ref và build parameters** với kỳ vọng, không chỉ nhìn thấy chữ `predicateType: slsa...`.
+Also compare **builder identity, source repository, commit/ref, and build parameters** against expectations, rather than merely checking for the string `predicateType: slsa...`.
 
-### 5.3. “Có provenance” chưa chứng minh quy trình build đáng tin
+### 5.3. “Has provenance” does not prove a trustworthy build process
 
-Một kẻ tấn công có thể tự viết JSON “source từ main”, rồi đính kèm nó vào một artifact. Nếu không kiểm tra **attestation được tạo bởi builder đáng tin, integrity và identity**, nội dung đó chỉ là lời tự khai.
+An attacker can manually write JSON claiming “source from main” and attach it to an artifact. Without checking **that the attestation came from a trusted builder, integrity, and identity**, that content is merely self-declared.
 
-Để khẳng định nguồn gốc, cần:
+To establish origin, you need:
 
-- Builder hoặc pipeline có phân quyền/khả năng cô lập theo threat model.
-- Input source/ref đã được bảo vệ (branch protection, review).
-- Attestation được tạo trong hoặc từ build process đã kiểm soát.
-- Bằng chứng được cryptographically bound tới artifact theo sơ đồ kiểm chứng được chọn.
-- Consumer kiểm tra chính sách, không chỉ đọc metadata.
+- A builder or pipeline with permissions/isolation matching the threat model.
+- Protected source inputs/refs (branch protection, reviews).
+- Attestations generated inside or from a controlled build process.
+- Evidence cryptographically bound to the artifact under the chosen verification scheme.
+- Consumers enforcing policies, not merely reading metadata.
 
-### 5.4. SLSA không phải nhãn “đã an toàn tuyệt đối”
+### 5.4. SLSA is not a label for “completely secure”
 
-SLSA là bộ yêu cầu/thực hành theo cấp độ cho supply-chain integrity. Việc một tool phát ra `SLSA provenance` **không tự có nghĩa** toàn bộ hệ thống đạt một SLSA build level nhất định.
+SLSA is a tiered set of requirements/practices for supply-chain integrity. A tool emitting `SLSA provenance` **does not automatically mean** the overall system achieves a given SLSA build level.
 
-Mức độ bảo đảm còn phụ thuộc tính toàn vẹn của builder, cách cô lập CI jobs, kiểm soát source, tính chống sửa của attestation, trust verification và chính sách triển khai thực tế.
+Assurance also depends on builder integrity, CI job isolation, source controls, tamper resistance of attestations, trust verification, and actual deployment policies.
 
-## 6. BuildKit provenance: mode=min, mode=max và schema version
+## 6. BuildKit provenance: mode=min, mode=max, and schema version
 
-Docker BuildKit/Buildx hỗ trợ tạo provenance bằng tùy chọn `--provenance` hoặc `--attest=type=provenance,...`.
+Docker BuildKit/Buildx supports generating provenance via `--provenance` or `--attest=type=provenance,...`.
 
 ~~~bash
 # Explicit minimal provenance
 docker buildx build --provenance=mode=min .
 
-# Ghi nhiều build metadata hơn
+# Record more build metadata
 docker buildx build --provenance=mode=max .
 
-# Chọn schema SLSA provenance v1 khi Buildx/BuildKit hỗ trợ
+# Select SLSA provenance v1 schema when supported by Buildx/BuildKit
 docker buildx build --provenance=mode=max,version=v1 .
 ~~~
 
-Những lệnh trên chỉ minh họa flags; muốn attestation **được lưu bền vững cùng artifact**, cần chọn exporter có hỗ trợ (đặc biệt **`--push` tới registry** hoặc containerd image store phù hợp). Đừng kết luận attestation đã được lưu chỉ vì dòng build command có flag.
+These commands only illustrate flags; for attestations to **be durably stored alongside the artifact**, choose a supporting exporter (especially **`--push` to a registry** or a compatible containerd image store). Do not conclude attestations were saved simply because the build command had the flag.
 
-### 6.1. So sánh min và max
+### 6.1. Comparing min and max
 
-| Thuộc tính | `mode=min` | `mode=max` |
+| Property | `mode=min` | `mode=max` |
 | --- | --- | --- |
-| Mức thông tin | Ít hơn, tập trung thông tin nền tảng | Nhiều chi tiết build, thuận lợi audit |
-| Source/materials | Có thể có repository/revision, build materials theo điều kiện | Thêm chi tiết build/LLB và source mappings |
-| Dockerfile details | Không chứa mọi chi tiết như max | Có thể ghi đầy đủ Dockerfile dưới dạng base64 |
-| Build arg values | Không đưa đầy đủ giá trị build args | **Có thể ghi rõ các giá trị build arguments** |
-| Nguy cơ metadata disclosure | Thấp hơn | **Cần review dữ liệu nhạy cảm và tính công khai registry** |
-| Phù hợp | Khởi đầu an toàn cho nhiều hệ thống | Khi cần trace/audit sâu và đã loại bỏ secret misuse |
+| Detail level | Less detail, focused on baseline info | More build details, aiding audits |
+| Source/materials | May include repository/revision and conditional build materials | Adds build/LLB details and source mappings |
+| Dockerfile details | Does not include all details like max | Can include the full Dockerfile base64-encoded |
+| Build arg values | Does not include full build arg values | **Can explicitly record build argument values** |
+| Metadata disclosure risk | Lower | **Requires reviewing sensitive data and registry visibility** |
+| Suitability | Safe starting point for many systems | When deep trace/audit is needed and secret misuse is eliminated |
 
-BuildKit thường tạo **minimal provenance mặc định** cho bản dựng phù hợp, nhưng attestation có thể không được bảo toàn trong local image store cũ hoặc với exporter không hỗ trợ cùng cách.
+BuildKit typically generates **minimal provenance by default** for applicable builds, though attestations may not be preserved in legacy local image stores or with exporters lacking equivalent support.
 
-### 6.2. Cảnh báo lớn: build arguments không phải secrets
+### 6.2. Major warning: build arguments are not secrets
 
-Không làm:
+Do not do this:
 
 ~~~dockerfile
 ARG API_TOKEN
 RUN echo "Using token"
 ~~~
 
-và truyền secret qua:
+and pass secrets via:
 
 ~~~bash
-# Ví dụ cần TRÁNH: secret có thể lộ qua build metadata/provenance
+# Example to AVOID: secret can leak via build metadata/provenance
 docker buildx build --build-arg API_TOKEN=REAL_SECRET_VALUE .
 ~~~
 
-Ngay cả khi câu lệnh `RUN` không in token, **provenance mode=max có thể ghi giá trị build argument**; thêm vào đó, image history/build logs/cache cũng có thể chứa dữ liệu tùy Dockerfile.
+Even when `RUN` does not print the token, **provenance mode=max can record build argument values**; furthermore, image history, build logs, and caches can also retain data depending on the Dockerfile.
 
-Thay vào đó, dùng **BuildKit secret mount** cho một bước cần credential:
+Instead, use a **BuildKit secret mount** for steps needing credentials:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -374,22 +374,22 @@ RUN --mount=type=secret,id=build_token,required=true \
     test -s /run/secrets/build_token
 ~~~
 
-Build có thể nhận secret từ nguồn được quản trị:
+The build can receive the secret from a managed source:
 
 ~~~bash
-# Mẫu: biến môi trường BUILD_TOKEN phải được cấp qua secret manager,
-# không in ra log, không hard-code trong command.
+# Template: BUILD_TOKEN env var must come from a secret manager,
+# never printed to logs or hardcoded in commands.
 docker buildx build \
   --secret id=build_token,env=BUILD_TOKEN \
   --provenance=mode=max \
   .
 ~~~
 
-Với ví dụ trên, `RUN` chỉ kiểm tra file có nội dung và không cố đưa secret vào image. **Secret mount bảo vệ secret tốt hơn ARG**, nhưng ứng dụng/build script vẫn có thể tự làm lộ secret nếu `cat`, copy, ghi log hoặc nhúng nó vào output. Không có flag nào sửa được việc script cố ý công khai secret.
+In the example above, `RUN` checks only that the file is non-empty and does not write the secret into the image. **Secret mounts protect secrets far better than ARG**, yet build scripts/applications can still leak secrets if they `cat`, copy, log, or embed them into outputs. No flag prevents a script from intentionally exposing a secret.
 
-### 6.3. Khi nào cần version v1?
+### 6.3. When is version v1 needed?
 
-Buildx/BuildKit hiện hỗ trợ tham số `version=v1` ở provenance attestation theo phiên bản phù hợp. Nếu verifier/policy cần SLSA v1, phải chỉ định và kiểm tra output:
+Buildx/BuildKit supports `version=v1` on provenance attestations in compatible versions. If verifiers/policies require SLSA v1, specify it and inspect output:
 
 ~~~bash
 docker buildx build \
@@ -400,43 +400,43 @@ docker buildx build \
   .
 ~~~
 
-**Không chạy lệnh này khi chưa có registry repository và quyền push**, và chưa kiểm tra Dockerfile không lộ dữ liệu qua provenance mode=max. Nếu verifier chỉ hiểu SLSA v0.2, chọn schema tương thích hoặc cập nhật policy/parser.
+**Do not run this command without a real registry repository and push permissions**, and without checking that the Dockerfile exposes no sensitive data through provenance mode=max. If your verifier only understands SLSA v0.2, select a compatible schema or update the policy/parser.
 
-## 7. SBOM: biết image chứa gì, không phải chứng thư sạch CVE
+## 7. SBOM: knowing what the image contains, not a CVE-free certificate
 
-**Software Bill of Materials (SBOM)** là bảng kê thành phần phần mềm, có thể gồm tên gói, phiên bản, nguồn, license, các quan hệ dependency, package identifiers hoặc file inventory.
+A **Software Bill of Materials (SBOM)** is an inventory of software components, potentially including package names, versions, origins, licenses, dependency relationships, package identifiers, or file inventories.
 
-Docker Buildx có thể tạo **SBOM attestation**:
+Docker Buildx can generate an **SBOM attestation**:
 
 ~~~bash
 docker buildx build --sbom=true .
 ~~~
 
-Cú pháp tương đương về mục đích:
+Equivalent syntax in intent:
 
 ~~~bash
 docker buildx build --attest=type=sbom .
 ~~~
 
-BuildKit tạo SBOM dưới dạng metadata; format thường gặp là **SPDX JSON** theo in-toto SBOM predicate. Nội dung thực phụ thuộc scanner và scope quét.
+BuildKit generates the SBOM as metadata; the common format is **SPDX JSON** inside an in-toto SBOM predicate. Actual contents depend on the scanner and scan scope.
 
-### 7.1. SBOM phục vụ những quyết định gì?
+### 7.1. Which decisions do SBOMs support?
 
-| Nhu cầu | SBOM hỗ trợ | Việc cần làm thêm |
+| Need | How SBOM helps | Additional work required |
 | --- | --- | --- |
-| Tra xem phiên bản library | Có thể liệt kê package/version | Xác minh inventory đầy đủ theo nền tảng |
-| Đánh giá CVE | Là input cho vulnerability matching | Scanner, advisory feed, policy, triage |
-| License compliance | Có license metadata theo khả năng scanner | Review giấy phép và nghĩa vụ pháp lý |
-| Incident một dependency | Tìm image bị ảnh hưởng theo package | Tracking deployment, nguồn dữ liệu tin cậy |
-| So sánh hai lần build | Diff package inventory | Xác định lý do thay đổi và kiểm tra provenance |
+| Look up library versions | Lists packages/versions when detected | Verify inventory completeness per platform |
+| Evaluate CVEs | Serves as input for vulnerability matching | Scanners, advisory feeds, policies, triage |
+| License compliance | Provides license metadata per scanner capabilities | Review licenses and legal obligations |
+| Dependency incident | Locates affected images by package | Deployment tracking, trusted data sources |
+| Compare two builds | Diffs package inventories | Determine why changes occurred and check provenance |
 
-**Một SBOM không phải kết quả scan CVE**. Một scan không thấy CVE không chứng minh image an toàn vĩnh viễn: CVE mới có thể được công bố sau ngày phát hành.
+**An SBOM is not a CVE scan result.** Even a scan showing zero CVEs does not prove an image is permanently safe: new CVEs can be disclosed after the release date.
 
-### 7.2. Multi-stage build có thể tạo khoảng mù trong SBOM
+### 7.2. Multi-stage builds can create blind spots in SBOMs
 
-Ví dụ Dockerfile có build stage chứa compiler nhưng final stage chỉ có binary. SBOM quét final image mặc định có thể **không liệt kê toolchain/build dependencies** ở các stages trước đó.
+Suppose a Dockerfile has a build stage containing a compiler while the final stage holds only a binary. Default final-image SBOM scans may **omit toolchains/build dependencies** from earlier stages.
 
-BuildKit hỗ trợ cấu hình phạm vi SBOM scan bằng `BUILDKIT_SBOM_SCAN_STAGE` và `BUILDKIT_SBOM_SCAN_CONTEXT` theo Dockerfile syntax:
+BuildKit supports configuring SBOM scan scope via `BUILDKIT_SBOM_SCAN_STAGE` and `BUILDKIT_SBOM_SCAN_CONTEXT` per Dockerfile syntax:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -452,26 +452,26 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt \
 CMD ["sh", "-c", "echo ready"]
 ~~~
 
-Ví dụ chỉ để minh họa scope và không khẳng định mọi package từ build stage phải có trong runtime SBOM. Docker Docs lưu ý những ARG đặc biệt này phải được **khai báo trong Dockerfile**; chỉ truyền `--build-arg BUILDKIT_SBOM_SCAN_STAGE=...` khi Dockerfile không khai báo `ARG` tương ứng có thể không có tác dụng.
+This example illustrates scope only and does not claim all packages from the build stage belong in the runtime SBOM. Docker Docs note these special ARGs must be **declared inside the Dockerfile**; passing `--build-arg BUILDKIT_SBOM_SCAN_STAGE=...` when the Dockerfile omits the matching `ARG` may have no effect.
 
-Lựa chọn scan stages/context tăng độ nhìn thấy của build materials nhưng có thể tăng kích thước metadata và yêu cầu đánh giá **những file nhạy cảm có thể xuất hiện trong inventory**.
+Scanning build stages/context increases visibility into build materials, yet it can increase metadata size and requires reviewing **whether sensitive files could appear in the inventory**.
 
-## 8. Buildx exporters và nơi attestation tồn tại
+## 8. Buildx exporters and where attestations live
 
-Không phải mọi cách export image đều giữ attestation như nhau.
+Not all image export methods preserve attestations equally.
 
-| Đầu ra | Dạng ví dụ | Hành vi attestation cần nhớ |
+| Output | Example form | Attestation behavior to remember |
 | --- | --- | --- |
-| Registry | `--push` hoặc `--output=type=registry` | Attestations gắn với OCI image/index và được lưu trong registry khi hỗ trợ |
-| Containerd image store | Buildx/Engine có containerd store | Có thể lưu OCI index/attestations theo cấu hình và driver |
-| Classic Docker image store | `--load` hoặc docker driver với classic store | Không hỗ trợ image indices/attestations theo cách hiện đại; có thể mất metadata hoặc báo lỗi |
-| Local exporter | `--output=type=local,dest=...` | Xuất filesystem và một số attestation JSON file, **không phải registry image** |
-| Tar exporter | `--output=type=tar,...` | Có thể xuất attestation file riêng; không tương đương với OCI index có signature |
-| Plain `docker save` / image tar | Lưu dữ liệu image theo cách tool hỗ trợ | Không giả định Cosign signatures/OCI referrers được lưu đầy đủ |
+| Registry | `--push` or `--output=type=registry` | Attestations attach to the OCI image/index and are stored in the registry when supported |
+| Containerd image store | Buildx/Engine with containerd store | Can store OCI indices/attestations per config and driver |
+| Classic Docker image store | `--load` or docker driver with classic store | Does not support modern image indices/attestations; may drop metadata or error |
+| Local exporter | `--output=type=local,dest=...` | Exports filesystem and some attestation JSON files, **not a registry image** |
+| Tar exporter | `--output=type=tar,...` | May export separate attestation files; not equivalent to a signed OCI index |
+| Plain `docker save` / image tar | Saves image data as supported by tool | Do not assume Cosign signatures/OCI referrers are fully preserved |
 
-Docker Docs nhấn mạnh: **classic image store không chứa được image index có attestations**. Để lưu và kiểm tra metadata cùng image, nên **push trực tiếp tới registry** hoặc dùng containerd image store và builder/driver tương thích.
+Docker Docs emphasize: the **classic image store cannot hold image indices with attestations**. To store and inspect metadata alongside the image, **push directly to a registry** or use the containerd image store and a compatible builder/driver.
 
-### 8.1. Kiểm tra builder trước khi kết luận
+### 8.1. Inspect the builder before concluding
 
 ~~~bash
 docker version
@@ -480,13 +480,13 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Các lệnh này quan sát builders và capabilities, **không tự bật containerd image store**. Nếu `docker` driver trên Engine classic store báo lỗi attestation không được hỗ trợ, xem cấu hình Docker Engine/Desktop và lựa chọn `docker-container` driver hoặc containerd store theo hướng dẫn chính thức.
+These commands inspect builders and capabilities; they **do not enable the containerd image store**. If the `docker` driver on a classic Engine store reports attestations unsupported, review Docker Engine/Desktop settings and use the `docker-container` driver or containerd store per official instructions.
 
-Không chỉ tắt provenance/SBOM để tránh lỗi mà vẫn khẳng định pipeline đã giữ đầy đủ supply-chain evidence.
+Never disable provenance/SBOM just to silence errors while still claiming the pipeline retains full supply-chain evidence.
 
-### 8.2. Vì sao local --load có thể đánh lừa?
+### 8.2. Why local `--load` can mislead
 
-Một workflow thử:
+A test workflow:
 
 ~~~bash
 docker buildx build \
@@ -497,13 +497,13 @@ docker buildx build \
   .
 ~~~
 
-Có thể không lưu được attestation trong classic image store hoặc không tạo output như mong muốn. Khi sau đó `docker image inspect example/web:local` không thấy provenance, chưa thể kết luận BuildKit không tạo metadata; **exporter/store có thể không hỗ trợ lưu nó**.
+may fail to retain attestations in the classic image store or produce unexpected output. When `docker image inspect example/web:local` subsequently shows no provenance, you cannot conclude BuildKit failed to generate metadata; the **exporter/store may simply not support retaining it**.
 
-Ngược lại, build rồi `--push` có thể giữ attestations ở registry, nơi dùng `imagetools inspect` để xác minh.
+Conversely, building with `--push` preserves attestations in the registry, where `imagetools inspect` can verify them.
 
-## 9. Thực hành A: tạo và xem build metadata không cần ký
+## 9. Practice A: generating and inspecting build metadata without signing
 
-Bước đầu chỉ dùng Docker và Buildx trên môi trường học. **Không cần registry login hoặc signing identity**, và chưa thực hiện ký. Người học tạo một project ví dụ riêng:
+The first step uses only Docker and Buildx in a learning environment. **No registry login or signing identity is needed**, and no signing occurs yet. Create a separate example project:
 
 ~~~text
 image-evidence-lab/
@@ -512,7 +512,7 @@ image-evidence-lab/
 └── .dockerignore
 ~~~
 
-### 9.1. Tạo app.py tối giản
+### 9.1. Create minimal `app.py`
 
 ~~~python
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -532,9 +532,9 @@ if __name__ == "__main__":
     HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ~~~
 
-Ứng dụng chỉ dùng standard library và không chứa secret. `HTTPServer` là ví dụ học tập, không phải WSGI/ASGI production server.
+The app uses only the standard library and contains no secrets. `HTTPServer` is for learning only, not a production WSGI/ASGI server.
 
-### 9.2. Dockerfile và .dockerignore
+### 9.2. `Dockerfile` and `.dockerignore`
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -558,9 +558,9 @@ __pycache__/
 .venv/
 ~~~
 
-Trong production, base image tag nên được pin theo digest và dependencies được khóa bằng lockfile khi có. Ở lab, tag đơn giản giúp tập trung vào attestations.
+In production, base image tags should be pinned by digest and dependencies locked with lockfiles when applicable. In the lab, a simple tag keeps the focus on attestations.
 
-### 9.3. Kiểm tra bản dựng local
+### 9.3. Inspect the local build
 
 ~~~bash
 docker buildx ls
@@ -572,44 +572,44 @@ docker buildx build \
   .
 ~~~
 
-Local exporter không tạo image registry; nó xuất filesystem và các tệp metadata phù hợp vào thư mục `build-export`. Trên phiên bản Buildx hỗ trợ, có thể thấy các tệp JSON attestation trong root thư mục export, ví dụ `sbom.spdx.json`.
+The local exporter does not produce a registry image; it exports the filesystem and corresponding metadata files into `build-export`. On supporting Buildx versions, JSON attestation files such as `sbom.spdx.json` may appear at the export root.
 
-Xem:
+Inspect:
 
 ~~~bash
 ls -la ./build-export
 find ./build-export -maxdepth 1 -type f -name '*.json' -print
 ~~~
 
-Không khẳng định tất cả Buildx versions dùng cùng tên file metadata; xem output thực tế. **Đây chưa phải “image được ký”**, và chưa có cơ chế chứng minh độc lập rằng metadata do một builder đáng tin tạo.
+Do not assume all Buildx versions use identical metadata filenames; inspect actual output. **This is not yet a “signed image”**, and there is no independent mechanism proving the metadata came from a trusted builder.
 
-### 9.4. Vì sao không ký output local này bằng cách giả lập digest?
+### 9.4. Why not sign this local output by faking a digest?
 
-Local export không phải image index đẩy tới registry. Không dùng hash của `app.py`, một file tar hoặc `docker image inspect .Id` thay thế bừa bãi cho **registry image/index digest** rồi gọi đó là image signature.
+A local export is not an image index pushed to a registry. Never substitute the hash of `app.py`, a tar file, or `docker image inspect .Id` for a **registry image/index digest** and call it an image signature.
 
-Phần tiếp theo thực hiện **registry workflow có điều kiện** để nhìn thấy một digest chính xác.
+The next section walks through a **conditional registry workflow** to observe an accurate digest.
 
-## 10. Thực hành B: Buildx push image kèm provenance và SBOM
+## 10. Practice B: Buildx push with provenance and SBOM
 
-Điều kiện bổ sung:
+Additional prerequisites:
 
-- Có OCI registry repository **do bạn sở hữu hoặc được cấp quyền ghi**.
-- Đã xác thực bằng `docker login` qua cơ chế của registry; không đặt token trong câu lệnh, Dockerfile hay source.
-- Registry hỗ trợ OCI image indices và metadata cần thiết.
-- Docker Buildx/BuildKit tương thích với attestation flags.
-- Không dùng registry production/release tag cố định cho thử nghiệm.
+- An OCI registry repository **owned by you or to which you hold write access**.
+- Authenticated via `docker login` through your registry's mechanism; never put tokens into commands, Dockerfiles, or source.
+- Registry supports OCI image indices and required metadata.
+- Docker Buildx/BuildKit compatible with attestation flags.
+- Do not use production/fixed release tags for experiments.
 
-### 10.1. Đặt image reference thuộc quyền quản lý
+### 10.1. Set an image reference under your management
 
 ~~~bash
-# Thay bằng registry namespace được phép ghi
+# Replace with an authorized writable registry namespace
 IMAGE="registry.example.com/team/image-evidence-lab"
 TAG="lab-candidate-004"
 ~~~
 
-`registry.example.com` là placeholder. **Đừng push lệnh mẫu trước khi thay bằng repository thực và đã xác minh quyền**.
+`registry.example.com` is a placeholder. **Do not push sample commands before substituting a real repository and verifying permissions.**
 
-### 10.2. Build và push với attestations
+### 10.2. Build and push with attestations
 
 ~~~bash
 docker buildx build \
@@ -622,33 +622,33 @@ docker buildx build \
   .
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `--platform linux/amd64`: tạo một bản ứng dụng cho amd64; thay platform nếu host/registry dùng kiến trúc khác.
-- `--provenance=mode=min`: yêu cầu provenance có phạm vi tối thiểu.
-- `--sbom=true`: yêu cầu SBOM attestation.
-- `--metadata-file`: ghi metadata build để đọc **digest vừa push**.
-- `--tag`: gán một candidate tag; tag này **không phải trust anchor**.
-- `--push`: lưu image/index và metadata vào registry nếu exporter/registry hỗ trợ.
+- `--platform linux/amd64`: builds a variant for amd64; adjust platform if your host/registry uses another architecture.
+- `--provenance=mode=min`: requests minimal provenance.
+- `--sbom=true`: requests an SBOM attestation.
+- `--metadata-file`: writes build metadata so you can read the **newly pushed digest**.
+- `--tag`: assigns a candidate tag; this tag **is not a trust anchor**.
+- `--push`: stores the image/index and metadata in the registry if supported by exporter/registry.
 
-Nếu buildx báo không có builder phù hợp, kiểm tra `docker buildx ls`/driver và cấu hình store; không tự tắt attestations để bỏ qua yêu cầu của bài.
+If Buildx reports no suitable builder, check `docker buildx ls`/driver and store configuration; do not disable attestations just to bypass the exercise's requirements.
 
-### 10.3. Lấy digest thật sau push
+### 10.3. Extract the real digest after pushing
 
 ~~~bash
-# Cần có jq để trích xuất trường JSON
+# Requires jq to extract the JSON field
 jq -r '."containerimage.digest"' build-metadata.json
 ~~~
 
-Kết quả thường có dạng:
+Output typically looks like:
 
 ~~~text
 sha256:<64-hex-characters>
 ~~~
 
-Đây là **mẫu định dạng**, không phải giá trị digest thực. Có thể đọc digest trên `docker buildx imagetools inspect` hoặc từ output của build action/registry.
+This is a **format template**, not a real digest value. You can also read the digest via `docker buildx imagetools inspect` or from build action/registry output.
 
-Trong Bash khi đã có `jq`:
+In Bash with `jq` installed:
 
 ~~~bash
 DIGEST="$(jq -r '."containerimage.digest"' build-metadata.json)"
@@ -658,15 +658,15 @@ REF="$IMAGE@$DIGEST"
 printf 'Published reference: %s\n' "$REF"
 ~~~
 
-**Không tiếp tục ký nếu `DIGEST` rỗng, null hoặc sai định dạng**. Với production script, kiểm tra cả regex `^sha256:[0-9a-f]{64}$` và abort khi không khớp.
+**Do not proceed to sign if `DIGEST` is empty, null, or malformed.** In production scripts, validate with regex `^sha256:[0-9a-f]{64}$` and abort on mismatch.
 
-### 10.4. Xác minh OCI index trên registry
+### 10.4. Inspect the OCI index in the registry
 
 ~~~bash
 docker buildx imagetools inspect "$REF"
 ~~~
 
-Output có thể cho thấy:
+Output may show:
 
 ~~~text
 Name:      registry.example.com/team/image-evidence-lab@sha256:...
@@ -677,9 +677,9 @@ Manifests:
   ... unknown/unknown (attestation-manifest)
 ~~~
 
-Khối trên là output minh họa; một vài platform/registry/BuildKit versions có thể dùng format/annotation khác. Entry `unknown/unknown` có annotation `vnd.docker.reference.type: attestation-manifest` **không phải image container chạy được**, mà là descriptor metadata liên quan tới platform image.
+This block is illustrative output; some platforms/registries/BuildKit versions may use different formatting/annotations. The `unknown/unknown` entry annotated `vnd.docker.reference.type: attestation-manifest` **is not a runnable container image**, but a metadata descriptor associated with the platform image.
 
-### 10.5. Đọc provenance và SBOM
+### 10.5. Read provenance and SBOM
 
 ~~~bash
 docker buildx imagetools inspect "$REF" \
@@ -689,50 +689,50 @@ docker buildx imagetools inspect "$REF" \
   --format '{{ json .SBOM.SPDX }}'
 ~~~
 
-Các biểu thức là Go templates được Docker Buildx hỗ trợ theo metadata có sẵn. Nếu image đa nền tảng, có thể cần chọn platform-specific entry bằng expression phù hợp, ví dụ:
+These expressions are Go templates supported by Docker Buildx per available metadata. For multi-platform images, you may need to select a platform-specific entry with an expression such as:
 
 ~~~bash
 docker buildx imagetools inspect "$REF" \
   --format '{{ json (index .SBOM "linux/amd64").SPDX }}'
 ~~~
 
-Chỉ xem kết quả **không tương đương cryptographic verification**. Nó cho phép kiểm tra dữ kiện build/SBOM mà registry trả về; bước ký và verify sẽ thêm ràng buộc danh tính với digest.
+Viewing the output **is not equivalent to cryptographic verification**. It lets you inspect the build/SBOM claims returned by the registry; signing and verification add an identity binding to the digest.
 
-### 10.6. Kiểm tra thông tin nguồn và vật liệu có đủ không
+### 10.6. Check whether source and material metadata are sufficient
 
-Hãy thử đối chiếu:
+Cross-check:
 
-- `subject` có trỏ tới đúng artifact?
-- `source`/revision có tồn tại và đúng commit đã duyệt không?
-- Base image materials có digest hoặc identifier thích hợp không?
-- Builder identity đã được thiết lập theo quy trình không?
-- `predicateType` và SLSA schema có tương thích policy parser không?
-- SBOM có liệt kê những packages runtime thật sự có trong image không?
-- Có thông tin nào không nên công khai xuất hiện trong metadata không?
+- Does `subject` point to the right artifact?
+- Does `source`/revision exist and match the approved commit?
+- Do base image materials have appropriate digests or identifiers?
+- Was the builder identity established according to workflow rules?
+- Are `predicateType` and SLSA schema compatible with policy parsers?
+- Does the SBOM list runtime packages actually present in the image?
+- Does any metadata appear that should not be public?
 
-Nếu source là thư mục local **không gắn Git metadata** hoặc Git context thiếu điều kiện, provenance có thể không chứa repository/commit như mong đợi. Đừng tự bịa revision khi metadata không đủ: hãy sửa quy trình build để có nguồn truy xuất được.
+If the source is a local directory **without Git metadata** or lacks Git context, provenance may lack the expected repository/commit. Never fabricate a revision when metadata is missing: fix the build process so source is traceable.
 
-## 11. Thực hành C: ký image digest bằng Cosign
+## 11. Practice C: signing the image digest with Cosign
 
-Đây là **bước tạo hoặc đẩy metadata chữ ký tới registry**; chỉ thực hiện khi có quyền với image repository và danh tính signing được tổ chức cho phép.
+This step **creates or pushes signature metadata to the registry**; perform it only when authorized on the image repository and holding an organizationally approved signing identity.
 
-### 11.1. Cách A: keyless signing trong CI
+### 11.1. Option A: keyless signing in CI
 
-Ở CI platform có OIDC được thiết lập phù hợp (ví dụ GitHub Actions với quyền `id-token: write`), sau khi image candidate đã push và qua release gates:
+On a CI platform with OIDC properly configured (e.g., GitHub Actions with `id-token: write`), after the candidate image is pushed and passes release gates:
 
 ~~~bash
-# REF phải là registry/image@sha256:REAL_DIGEST,
-# không phải một tag mutable.
+# REF must be registry/image@sha256:REAL_DIGEST,
+# not a mutable tag.
 cosign sign --yes "$REF"
 ~~~
 
-Theo mô hình Sigstore keyless được hỗ trợ, Cosign nhận OIDC identity, ký digest và lưu signature/verification evidence. `--yes` dành cho môi trường tự động chấp nhận bước xác nhận của Cosign, **không phải flag bỏ qua bước verify**.
+Under supported Sigstore keyless workflows, Cosign obtains an OIDC identity, signs the digest, and stores signature/verification evidence. `--yes` confirms interactive prompts in automated environments—**it does not skip verification**.
 
-Lệnh có thể yêu cầu tương tác/đăng nhập khi chạy trên máy người dùng, và có thể thất bại nếu OIDC, Fulcio/Rekor hoặc registry chưa được cấu hình. **Không ngụ ý keyless signing chạy được trên mọi máy offline**.
+This command may require interactive login when run on a user machine, and can fail if OIDC, Fulcio/Rekor, or the registry is unconfigured. **Do not assume keyless signing works on any offline machine.**
 
-### 11.2. Cách B: khóa được quản lý
+### 11.2. Option B: managed keys
 
-Nếu tổ chức dùng KMS/HSM hoặc public/private key đã tạo:
+If the organization uses KMS/HSM or generated public/private keys:
 
 ~~~bash
 cosign sign \
@@ -744,31 +744,31 @@ cosign verify \
   "$REF"
 ~~~
 
-Ở ví dụ này `/secure/path/cosign.key` phải là **khóa được quản trị thật**, không được tạo tùy tiện trên máy chủ chung. Khi dùng KMS, thay `--key` bằng URI của nhà cung cấp tương thích và kiểm soát IAM theo policy.
+Here `/secure/path/cosign.key` must be a **properly managed key**, never generated ad hoc on a shared server. When using KMS, replace `--key` with the provider's compatible URI and enforce IAM per policy.
 
-### 11.3. Vì sao sign phải diễn ra sau push?
+### 11.3. Why must signing happen after pushing?
 
-Cosign ký **image digest tồn tại trong registry**. Tại thời điểm đó registry đã có artifact/index để tham chiếu. Một local image `:latest` trước push chưa chắc có **cùng manifest/index digest cuối cùng** sau export.
+Cosign signs an **image digest existing in the registry**. At that point, the registry holds the artifact/index to reference. A local `:latest` image before push does not necessarily have the **same final manifest/index digest** after export.
 
-Dòng thời gian đúng:
+Correct timeline:
 
 ~~~text
-Build → attach provenance/SBOM → push → nhận index digest
+Build → attach provenance/SBOM → push → obtain index digest
   → scan/policy pass → cosign sign image@sha256:...
-  → verify → phát hành/cho deploy
+  → verify → release/allow deploy
 ~~~
 
-Nếu **xây lại image** rồi gán tag release, digest có thể thay; chữ ký của image cũ không tự áp lên image mới. Muốn retag cùng artifact, dùng công cụ copy/promote giữ nguyên digest và kiểm tra sau đó.
+If you **rebuild an image** and reassign a release tag, the digest can change; the old image's signature does not automatically apply to the new image. To retag the exact same artifact, use a copy/promote tool that preserves the digest and re-verify afterward.
 
-### 11.4. Chữ ký và nội dung image không có nghĩa “đã sạch”
+### 11.4. Signature and image content do not mean “clean”
 
-Một người có quyền ký vẫn có thể cố tình ký image chứa malware, CVE hoặc backdoor. Chữ ký xác thực **ai ký image nào**, không kiểm định mọi quyết định kỹ thuật/đạo đức của signer.
+Someone holding signing rights can still intentionally sign an image containing malware, CVEs, or backdoors. A signature authenticates **who signed which image**, not every technical or ethical decision of the signer.
 
-Vì thế cần **release gate trước sign**: kiểm tra code review, dependency policy, scanning, tests, provenance requirements, source identity và các approvals bắt buộc.
+Therefore, enforce **release gates before signing**: code reviews, dependency policies, scanning, tests, provenance checks, source identity, and required approvals.
 
-## 12. Verify keyless signature và các điều kiện không thể bỏ
+## 12. Verifying keyless signatures and non-negotiable conditions
 
-Sau khi CI ký `$REF` bằng GitHub Actions workflow `release.yml` trong repository mẫu:
+After CI signs `$REF` via the `release.yml` GitHub Actions workflow in the sample repository:
 
 ~~~bash
 EXPECTED_IDENTITY="https://github.com/example-org/example-app/.github/workflows/release.yml@refs/heads/main"
@@ -779,78 +779,78 @@ cosign verify "$REF" \
   --certificate-oidc-issuer "$EXPECTED_ISSUER"
 ~~~
 
-Kết quả verify thành công mới chứng minh **theo trust model của Cosign** rằng signature hợp lệ, phù hợp certificate issuer và workflow identity được yêu cầu. Nếu image chưa từng được ký bằng workflow đó, lệnh phải thất bại.
+A passing verification proves **under Cosign's trust model** that the signature is valid and matches the requested certificate issuer and workflow identity. If the image was never signed by that workflow, the command must fail.
 
-### 12.1. Những điều verifier phải kiểm tra
+### 12.1. What the verifier must check
 
-1. **Đúng digest**, không chỉ tag.
-2. Chữ ký cryptographically hợp lệ cho digest ấy.
-3. Public key hoặc certificate chain đến **trust root** đã được chấp nhận.
-4. Certificate identity và OIDC issuer **phù hợp danh tính release được duyệt**.
-5. Transparency log/inclusion/timestamp evidence theo phiên bản Cosign và policy.
-6. Artifact, source commit/ref, builder identity và release gate đáp ứng chính sách bổ sung khi có.
-7. Nếu có riêng attestation được ký, verify signed attestation và predicate.
-8. Chỉ cho deploy **chính xác digest đã xác minh**.
+1. **Exact digest**, not just tag.
+2. Signature cryptographically valid for that digest.
+3. Public key or certificate chain leads to an accepted **trust root**.
+4. Certificate identity and OIDC issuer **match the approved release identity**.
+5. Transparency log/inclusion/timestamp evidence per Cosign version and policy.
+6. Artifact, source commit/ref, builder identity, and release gate satisfy any additional policies.
+7. If separate signed attestations exist, verify the signed attestation and predicate.
+8. Allow deploying **only the exact verified digest**.
 
-**Không dùng wildcard regex rộng kiểu `.*` làm signer policy production**. Nó dễ biến yêu cầu “đúng workflow release” thành “bất kỳ người nào có chứng thư hợp lệ”.
+**Never use a broad wildcard regex like `.*` as a production signer policy.** That easily turns “exact release workflow” into “anyone holding a valid certificate”.
 
-### 12.2. Những trường hợp verify phải fail
+### 12.2. Cases where verification must fail
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| Tag bị chuyển tới digest chưa được ký | Không chấp nhận digest mới |
-| Signature hợp lệ nhưng từ workflow branch `dev` | Không chấp nhận nếu policy yêu cầu `main` |
-| Chữ ký từ repository fork | Không chấp nhận identity khác |
-| Certificate issuer không đúng provider | Không chấp nhận |
-| Chỉ có provenance JSON nhưng không có chữ ký cần thiết | Không chấp nhận nếu policy yêu cầu signed artifact |
-| Chữ ký hợp lệ nhưng CVE policy fail | Không release/deploy |
-| Đúng signature nhưng `subject` của attestation là artifact khác | Không chấp nhận attestation cho image hiện tại |
-| Không thể kiểm tra trust roots/signature vì lỗi dịch vụ | Fail closed theo security policy; không lặng lẽ bỏ verify |
+| Tag moved to an unsigned digest | Reject new digest |
+| Signature valid yet from `dev` branch workflow | Reject if policy requires `main` |
+| Signature from a forked repository | Reject mismatched identity |
+| Certificate issuer does not match provider | Reject |
+| Only provenance JSON present without required signature | Reject if policy mandates signed artifacts |
+| Valid signature yet CVE policy fails | Block release/deployment |
+| Valid signature yet attestation `subject` is another artifact | Reject attestation for current image |
+| Cannot verify trust roots/signatures due to service outage | Fail closed per security policy; do not silently skip verification |
 
-### 12.3. Khi workflow name hoặc ref đổi
+### 12.3. When workflow name or ref changes
 
-Keyless identity có thể đổi khi:
+Keyless identity can change when:
 
-- Rename/move `.github/workflows/release.yml`.
-- Thay branch `main` thành `release`.
-- Release từ Git tag thay vì branch.
-- Thay tổ chức/repository.
-- Chuyển sang reusable workflow.
-- Di chuyển sang CI provider khác.
+- Renaming/moving `.github/workflows/release.yml`.
+- Changing branch `main` to `release`.
+- Releasing from a Git tag instead of a branch.
+- Changing organization/repository.
+- Switching to a reusable workflow.
+- Migrating to another CI provider.
 
-**Phải cập nhật verification policy có review**, không tạm chuyển sang `--certificate-identity-regexp=.*` để vượt lỗi.
+**Update the verification policy through review**, rather than temporarily switching to `--certificate-identity-regexp=.*` to bypass errors.
 
-## 13. BuildKit attestation được gắn vào index khác signed attestation
+## 13. BuildKit index-attached attestations vs. signed attestations
 
-Đây là **phân biệt kỹ thuật quan trọng nhất** của bài:
+This is the **most important technical distinction** in this lesson:
 
-- **BuildKit provenance/SBOM attestation:** dữ liệu in-toto có cấu trúc do builder tạo và lưu dưới dạng OCI metadata của image/index.
-- **Cosign image signature:** chữ ký cho digest của image/index, gắn với identity/key có thể xác minh.
-- **Cosign signed in-toto attestation:** một predicate được đóng gói thành in-toto statement, **ký riêng** (thường theo DSSE) và liên kết với artifact subject.
+- **BuildKit provenance/SBOM attestation:** structured in-toto data generated by the builder and stored as OCI metadata on the image/index.
+- **Cosign image signature:** a signature over the image/index digest, bound to a verifiable identity/key.
+- **Cosign signed in-toto attestation:** a predicate wrapped in an in-toto statement, **signed separately** (typically via DSSE) and linked to the artifact subject.
 
-### 13.1. BuildKit attestation có được bảo vệ bởi image signature không?
+### 13.1. Are BuildKit attestations protected by an image signature?
 
-Khi BuildKit lưu provenance/SBOM **trong index** và Cosign ký **đúng index digest cuối cùng**, chữ ký ràng buộc nội dung index, gồm các descriptors tới attestation manifests trong index. Nếu index bị đổi, digest cũng đổi và chữ ký cũ không hợp lệ cho digest mới.
+When BuildKit stores provenance/SBOM **inside the index** and Cosign signs **that exact final index digest**, the signature binds the index contents, including descriptors pointing to attestation manifests inside the index. If the index is modified, its digest changes and the old signature becomes invalid for the new digest.
 
-Nhưng:
+However:
 
-- Provenance blob do BuildKit tạo **không nhất thiết có chữ ký DSSE độc lập**.
-- Một policy engine cụ thể có thể yêu cầu **signed in-toto attestations riêng**, không chỉ image index signature.
-- Registry/copy tool cần giữ format/objects mà verifier dùng.
-- Một attestation độc lập được thêm sau khi ký có thể không nằm trong index digest ban đầu; phải xác định rõ **đối tượng nào được ký và xác minh**.
+- Provenance blobs generated by BuildKit **do not necessarily carry independent DSSE signatures**.
+- A specific policy engine may require **separate signed in-toto attestations**, not just an image index signature.
+- Registry/copy tools must preserve the formats/objects used by the verifier.
+- An independent attestation added after signing will not be part of the original index digest; clearly define **which objects are signed and verified**.
 
-**Đừng đồng nhất “image chứa attestation” với “attestation đã được ký bởi trusted builder”.**
+**Do not equate “image contains attestation” with “attestation was signed by a trusted builder”.**
 
-### 13.2. Tạo signed SBOM attestation riêng khi policy cần
+### 13.2. Creating a separate signed SBOM attestation when required by policy
 
-Nếu BuildKit SBOM đã có trong registry, một quy trình CI có thể trích nó ra:
+If BuildKit's SBOM is already in the registry, a CI pipeline can extract it:
 
 ~~~bash
 docker buildx imagetools inspect "$REF" \
   --format '{{ json .SBOM.SPDX }}' > sbom.spdx.json
 ~~~
 
-Sau khi kiểm tra file không rỗng, đúng schema/phạm vi và không chứa dữ liệu không được phép công khai:
+After verifying the file is non-empty, valid against schema/scope, and contains no data prohibited from disclosure:
 
 ~~~bash
 cosign attest --yes \
@@ -859,11 +859,11 @@ cosign attest --yes \
   "$REF"
 ~~~
 
-Lệnh `cosign attest` cần **OIDC keyless phù hợp hoặc signing key**, registry write permission và phiên bản Cosign tương thích. Nó tạo **một attestation được ký riêng**; không có nghĩa toàn bộ provenance do BuildKit đã được ký riêng theo cùng cách.
+`cosign attest` requires **appropriate OIDC keyless auth or a signing key**, registry write permission, and a compatible Cosign version. It creates **a separately signed attestation**; it does not mean BuildKit provenance was separately signed in the same manner.
 
-### 13.3. Xác minh signed attestation riêng
+### 13.3. Verifying a separate signed attestation
 
-Một ví dụ khi Cosign và registry/policy hỗ trợ:
+An example when supported by Cosign and registry/policy:
 
 ~~~bash
 cosign verify-attestation \
@@ -873,15 +873,15 @@ cosign verify-attestation \
   "$REF"
 ~~~
 
-Không chỉ kiểm tra lệnh exit code: cần đánh giá **predicate content**, subject digest, format và policy. Một SBOM được ký bởi release workflow vẫn có thể **thiếu package** hoặc dùng scanner đã lỗi thời.
+Do not check only the command exit code: evaluate **predicate content**, subject digest, format, and policy. An SBOM signed by the release workflow can still **miss packages** or come from an outdated scanner.
 
-**Chú ý:** CLI `verify-attestation` xác minh một Cosign-signed attestation theo cơ chế Cosign; nó không mặc nhiên xác minh mọi BuildKit attestation nằm trong image index như một chữ ký DSSE độc lập.
+**Note:** `cosign verify-attestation` verifies a Cosign-signed attestation under Cosign's mechanism; it does not by default verify BuildKit attestations inside an image index as independent DSSE signatures.
 
-## 14. Ví dụ GitHub Actions: build, attest, sign, verify
+## 14. GitHub Actions example: build, attest, sign, verify
 
-Đoạn workflow dưới đây minh họa **đúng trình tự và ranh giới trust**, không phải template production có thể copy không cần xem xét. Thay `example-org/example-app` bằng repository và GHCR package thật. Cần permissions hợp lệ, policy gate của tổ chức, bảo vệ nhánh `main`, scanning, tests và secrets management.
+The workflow snippet below illustrates **the right sequence and trust boundaries**, not a copy-pasteable production template without review. Replace `example-org/example-app` with a real repository and GHCR package. Valid permissions, organizational policy gates, `main` branch protection, scanning, tests, and secrets management are required.
 
-Đặt tại `.github/workflows/release.yml` trong repository ứng dụng:
+Placed at `.github/workflows/release.yml` in the application repository:
 
 ~~~yaml
 name: build-sign-verify
@@ -922,9 +922,9 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      # IMPORTANT: Đặt tests, vulnerability/license/policy gates
-      # ở đây, fail job nếu artifact không đạt. Ví dụ bỏ qua
-      # gate thực nên CHƯA đủ điều kiện coi là release production.
+      # IMPORTANT: Place tests, vulnerability/license/policy gates
+      # here, failing the job if the artifact falls short. An example
+      # skipping real gates is NOT yet qualified as a production release.
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v4
@@ -948,35 +948,35 @@ jobs:
             --certificate-oidc-issuer "$ISSUER"
 ~~~
 
-### 14.1. Vì sao giữ build output digest?
+### 14.1. Why preserve the build output digest?
 
-`steps.build.outputs.digest` là artifact digest mà `docker/build-push-action` trả sau push. CI dùng **cùng digest** cho sign và verify; không resolve tag lại ở các bước sau và hy vọng tag chưa bị thay.
+`steps.build.outputs.digest` is the artifact digest returned by `docker/build-push-action` after pushing. CI uses the **same digest** for signing and verifying rather than re-resolving tags in later steps and hoping the tag did not move.
 
-### 14.2. Vì sao id-token: write quan trọng?
+### 14.2. Why is `id-token: write` important?
 
-GitHub Actions cần quyền `id-token: write` để cung cấp OIDC token cho keyless signing. Permission này không phải access token registry; GHCR push sử dụng `packages: write` và quyền repository/package thích hợp.
+GitHub Actions requires `id-token: write` to provide an OIDC token for keyless signing. This permission is not a registry access token; GHCR pushing uses `packages: write` and appropriate repository/package permissions.
 
-Giảm quyền job ở mức thấp nhất. Không đưa long-lived Docker registry credentials hoặc signing key vào workflow nếu dùng OIDC/GITHUB_TOKEN đủ nhu cầu.
+Keep job permissions minimal. Avoid putting long-lived Docker registry credentials or signing keys into workflows if OIDC/`GITHUB_TOKEN` suffices.
 
-### 14.3. Tại sao chưa coi mẫu là production-ready?
+### 14.3. Why is this template not yet production-ready?
 
-- **Chưa có tests/scanner/policy gate thực**: comment không thay kiểm thử.
-- Actions refs `@v4`, `@v3`, `@v6` là version tags; production nên **pin full commit SHA đã kiểm tra**.
-- `provenance: mode=max` yêu cầu kiểm tra không có secret được truyền qua build args và không lộ Dockerfile/metadata.
-- Phải cân nhắc bảo vệ `main`, approvals, provenance builder trust, artifact retention và secret exposure trong logs.
-- Nếu release workflow nằm ở tag/reusable workflow, identity cần thay cho đúng certificate.
-- Cần verify trước deploy, không chỉ verify ở CI rồi để một hệ thống khác tự pull theo `:latest`.
-- Hệ thống production có thể cần unsigned-candidate quarantine, SBOM attestation được ký riêng, continuous scanning và retention policy.
+- **No real tests/scanners/policy gates**: comments do not replace checks.
+- Action refs `@v4`, `@v3`, `@v6` are version tags; production should **pin verified full commit SHAs**.
+- `provenance: mode=max` requires checking that no secrets are passed via build args and no sensitive Dockerfile/metadata leaks occur.
+- Must consider `main` branch protection, approvals, provenance builder trust, artifact retention, and log secret exposure.
+- If the release workflow runs from tags/reusable workflows, adjust the identity to match the certificate.
+- Must verify before deploying, not only verify in CI and then let another system pull `:latest`.
+- Production systems may need unsigned-candidate quarantine, separately signed SBOM attestations, continuous scanning, and retention policies.
 
-### 14.4. Vì sao không ký trước policy gate?
+### 14.4. Why not sign before policy gates?
 
-Nếu CI ký mọi image ngay sau build rồi mới chạy scan, một image có lỗ hổng có thể nhận **signature của release workflow** trước khi bị từ chối. Nếu deploy policy chỉ kiểm tra signature mà không hiểu trạng thái gate, nó vẫn có thể được chấp nhận.
+If CI signs every image immediately after building and scans only afterward, a vulnerable image can receive a **release workflow signature** before being rejected. If a deploy policy checks only the signature without knowing gate status, it might still accept the image.
 
-Mô hình tốt: **build → collect evidence → evaluate policy → sign → publish release pointer**. Một candidate đã push nhưng chưa ký cần có rule ngăn deploy; chỉ image được ký theo identity đáng tin và đáp ứng policy mới có đường phát hành.
+Better pattern: **build → collect evidence → evaluate policy → sign → publish release pointer**. A pushed yet unsigned candidate should have rules blocking deployment; only images signed by a trusted identity and passing policy have a release path.
 
-## 15. Verify-before-deploy với Docker Compose
+## 15. Verify-before-deploy with Docker Compose
 
-Ví dụ Compose chỉ định image bằng digest:
+Compose example specifying an image by digest:
 
 ~~~yaml
 services:
@@ -986,9 +986,9 @@ services:
       - "127.0.0.1:18097:8080"
 ~~~
 
-Đây **chưa phải file chạy được** cho đến khi thay digest bằng giá trị thật và image có app lắng nghe port 8080.
+This **is not yet runnable** until the digest is replaced with a real value and the image contains an app listening on port 8080.
 
-Một quy trình triển khai có thể gồm:
+A deployment script could look like:
 
 ~~~bash
 set -euo pipefail
@@ -1000,42 +1000,42 @@ REF="$IMAGE@$DIGEST"
 EXPECTED_IDENTITY="https://github.com/example-org/example-app/.github/workflows/release.yml@refs/heads/main"
 EXPECTED_ISSUER="https://token.actions.githubusercontent.com"
 
-# Fail closed nếu Cosign không verify được
+# Fail closed if Cosign verification fails
 cosign verify "$REF" \
   --certificate-identity "$EXPECTED_IDENTITY" \
   --certificate-oidc-issuer "$EXPECTED_ISSUER" \
   >/dev/null
 
-# Chỉ pull đúng digest đã verify
+# Pull only the exact verified digest
 docker pull "$REF"
 ~~~
 
-**Lệnh chỉ minh họa trong lab chưa có digest thật**. Production có thể dùng policy engine/admission control để từ chối artifact unsigned hoặc identity sai. Với Docker Compose standalone, **việc chạy `cosign verify` trong một script trước `docker compose up` là cơ chế bên ngoài**; bản thân Compose không mặc định thực hiện bước verify ấy.
+**Command illustrates the pattern in a lab without a real digest.** Production may use a policy engine/admission control to reject unsigned artifacts or wrong identities. With standalone Docker Compose, **running `cosign verify` in a script before `docker compose up` is an external mechanism**; Compose itself does not perform that verification by default.
 
-### 15.1. Tránh kiểm tra A rồi chạy B
+### 15.1. Avoid checking A then running B
 
-Cách **không nên làm**:
+What **not** to do:
 
 ~~~bash
 cosign verify ghcr.io/example-org/example-app:stable \
   --certificate-identity "$EXPECTED_IDENTITY" \
   --certificate-oidc-issuer "$EXPECTED_ISSUER"
 
-# Sau đó pull lại theo tag có thể đã bị thay!
+# Then pull again using a tag that may have moved!
 docker compose up -d
 ~~~
 
-Nếu `compose.yaml` vẫn dùng `:stable`, registry tag có thể chuyển tới digest khác giữa verify và deploy. Để tránh **time-of-check/time-of-use (TOCTOU)**, resolve digest, verify digest và đưa **cùng digest reference** vào artifact deploy.
+If `compose.yaml` still uses `:stable`, the registry tag can switch to another digest between verification and deployment. To avoid **time-of-check/time-of-use (TOCTOU)** issues, resolve the digest, verify the digest, and inject **that exact digest reference** into the deployment artifact.
 
-### 15.2. Digest pinning không phải supply-chain policy đầy đủ
+### 15.2. Digest pinning is not a complete supply-chain policy
 
-Một file Compose pin digest nhưng **không verify signer** vẫn có thể pin một image do kẻ tấn công tạo ra. Ngược lại, verify signature nhưng deploy bằng tag mutable vẫn có nguy cơ kéo sai bản.
+A Compose file pinning a digest **without verifying the signer** can still pin an attacker-created image. Conversely, verifying a signature yet deploying a mutable tag risks pulling the wrong release.
 
-Cần **cả hai**: immutable artifact reference **và** trust/policy verification, cộng với controls cho source/CI.
+You need **both**: immutable artifact references **and** trust/policy verification, plus source/CI controls.
 
-## 16. Multi-platform builds và chữ ký
+## 16. Multi-platform builds and signatures
 
-Nếu build image cho nhiều kiến trúc:
+When building images for multiple architectures:
 
 ~~~bash
 docker buildx build \
@@ -1047,233 +1047,233 @@ docker buildx build \
   .
 ~~~
 
-Registry có thể giữ một **OCI index** gồm:
+The registry can hold an **OCI index** containing:
 
-- Platform image manifest cho `linux/amd64`.
-- Platform image manifest cho `linux/arm64`.
-- Những BuildKit attestation manifests cho các variants.
+- Platform image manifest for `linux/amd64`.
+- Platform image manifest for `linux/arm64`.
+- BuildKit attestation manifests for the variants.
 
-Khi người dùng pull `image@sha256:INDEX_DIGEST`, runtime chọn platform manifest thích hợp theo host/runtime. Cần:
+When pulling `image@sha256:INDEX_DIGEST`, the runtime picks the matching platform manifest per host/runtime. You must:
 
-1. Kiểm tra đúng **index digest** trước khi ký.
-2. Xác định policy verify áp cho **index hay từng platform manifest**.
-3. Bảo đảm provenance/SBOM đã được tạo và được kiểm tra cho mọi platform mục tiêu.
-4. Chạy smoke tests theo nền tảng; ký index không chứng minh `arm64` đã được thử thật.
-5. Không nghĩ `unknown/unknown` attestation manifest là một platform có thể chạy.
+1. Verify the exact **index digest** before signing.
+2. Define whether verification policy applies to the **index or each platform manifest**.
+3. Ensure provenance/SBOM were generated and checked for all target platforms.
+4. Run platform-specific smoke tests; signing the index does not prove `arm64` was tested.
+5. Do not mistake an `unknown/unknown` attestation manifest for a runnable platform.
 
-Một số hệ thống ký chỉ index; nơi khác có thể cần ký đệ quy hoặc xác minh từng platform manifest. Cosign hỗ trợ cách ký recursive theo phiên bản phù hợp, nhưng **không bật nó tùy tiện** khi policy chỉ yêu cầu root index hoặc registry xử lý signatures khác.
+Some systems sign only the index; others may require recursive signing or per-platform manifest verification. Cosign supports recursive signing in compatible versions, yet **do not enable it arbitrarily** if policy expects only the root index or the registry handles signatures differently.
 
-### 16.1. Base image digest và provenance materials
+### 16.1. Base image digests and provenance materials
 
-Multi-platform base image thường cũng có một index và các platform-specific manifests. Khi ghi nhận materials/provenance, phải hiểu đang tham chiếu **base index digest hay base platform manifest digest**. Đó là lý do chỉ log `FROM python:3.13-alpine` không đủ chứng minh mọi platform dùng byte-identical dependencies.
+Multi-platform base images typically also have an index and platform-specific manifests. When recording materials/provenance, clarify whether you reference the **base index digest or base platform manifest digest**. That is why logging `FROM python:3.13-alpine` alone does not prove every platform uses byte-identical dependencies.
 
-## 17. Chính sách tin cậy: cái gì phải được kiểm tra trước release?
+## 17. Trust policy: what must be checked before release?
 
-Một release gate có thể gồm:
+A release gate can include:
 
-| Nhóm chính sách | Điều kiện mẫu | Công cụ/nguồn bằng chứng |
+| Policy area | Sample condition | Tool/evidence source |
 | --- | --- | --- |
-| Artifact identity | Deploy bằng OCI digest đã duyệt | Registry digest, release metadata |
-| Image signature | Có signature hợp lệ từ trust root | Cosign verify |
-| CI signer identity | Chính xác repository/workflow/ref hoặc key đã duyệt | Fulcio/OIDC certificate claims, key policy |
-| Provenance | Đúng build source, revision, builder ID | SLSA/in-toto attestation đã được ràng buộc bảo mật |
-| Dependencies | SBOM có inventory đủ phạm vi | SPDX/CycloneDX và scanner phù hợp |
-| Vulnerabilities | Không vượt ngưỡng CVE severity/exploitability đã duyệt | Scan engine + advisories + policy |
-| License/policy | Thành phần tuân thủ yêu cầu tổ chức | SBOM và compliance rules |
-| Build reproducibility | Có khả năng tái lập khi yêu cầu | Source pinning, lockfiles, hermetic builder checks |
-| Runtime | Image được phép chạy non-root, ports/mounts đúng | Docker/Compose config, runtime validation |
-| Promotion/rollback | Mirror giữ signatures/attestations và digest | Registry verification sau copy |
+| Artifact identity | Deploy using approved OCI digest | Registry digest, release metadata |
+| Image signature | Valid signature from trust root | Cosign verify |
+| CI signer identity | Exact approved repository/workflow/ref or key | Fulcio/OIDC certificate claims, key policy |
+| Provenance | Right build source, revision, builder ID | Cryptographically bound SLSA/in-toto attestation |
+| Dependencies | SBOM has sufficient inventory coverage | SPDX/CycloneDX and appropriate scanner |
+| Vulnerabilities | Within approved CVE severity/exploitability thresholds | Scan engine + advisories + policy |
+| License/policy | Components satisfy organizational requirements | SBOM and compliance rules |
+| Build reproducibility | Reproducible where required | Source pinning, lockfiles, hermetic builder checks |
+| Runtime | Image permitted non-root, proper ports/mounts | Docker/Compose config, runtime validation |
+| Promotion/rollback | Mirror preserves signatures/attestations and digest | Post-copy registry verification |
 
-**Bản thân chữ ký chỉ là một predicate của chính sách**. Một policy mạnh trả lời rõ: *được ký bởi ai, được build ở đâu, từ source nào, sau bước kiểm tra nào, cho release environment nào*.
+**A signature itself is just one policy predicate.** A strong policy answers clearly: *signed by whom, built where, from which source, after which checks, for which release environment*.
 
-### 17.1. SLSA provenance không thay source review
+### 17.1. SLSA provenance does not replace source review
 
-Ngay cả khi image được ký bằng release workflow trên `main`, một người được phép merge mã độc lên `main` có thể tạo image “đúng quy trình” nhưng vẫn nguy hiểm. Bảo vệ Git branch, code review, CI permissions, dependency pinning và build isolation vẫn cần thiết.
+Even if an image is signed by the release workflow on `main`, anyone permitted to merge malicious code to `main` can create a “properly built” yet dangerous image. Git branch protection, code reviews, CI permissions, dependency pinning, and build isolation remain essential.
 
-### 17.2. Minh bạch không thay sự riêng tư
+### 17.2. Transparency does not replace privacy
 
-Public Sigstore transparency log có thể làm lộ những metadata như repository name, workflow path, commit SHA hoặc identity của signer. Đối với private repositories, cần đánh giá threat model và chọn private Sigstore/key-based signing hoặc infrastructure phù hợp nếu không thể công khai metadata đó.
+Public Sigstore transparency logs can reveal metadata such as repository name, workflow path, commit SHA, or signer identity. For private repositories, assess the threat model and choose private Sigstore, key-based signing, or suitable infrastructure if that metadata cannot be public.
 
-### 17.3. Sau ký vẫn phải theo dõi
+### 17.3. Monitoring continues after signing
 
-Ký image không làm CVE mới biến mất và cũng không tự sửa runtime vulnerabilities. Cần tái scan image đang triển khai khi advisory mới xuất hiện, có SBOM tracking, cảnh báo, image rebuild và rollout/rollback có kiểm soát.
+Signing an image does not make new CVEs vanish and does not fix runtime vulnerabilities. Re-scan deployed images when new advisories emerge, maintain SBOM tracking, alerting, image rebuilds, and controlled rollouts/rollbacks.
 
-## 18. Những ngộ nhận cần tránh
+## 18. Misconceptions to avoid
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Tag `:v1` là bất biến” | Tag có thể chuyển trỏ nếu registry/policy cho phép |
-| “Digest là chữ ký” | Digest chỉ content-addressing; cần trust/signer |
-| “Image được ký = image an toàn” | Signature không tự kiểm tra CVE/malware/code |
-| “Docker buildx tạo provenance tức đã được Cosign ký” | BuildKit attestation không nhất thiết là signed DSSE attestation |
-| “SBOM = đã scan không có CVE” | SBOM là inventory, scan/policy là bước khác |
-| “Một lần `docker image inspect` cho mọi registry attestation” | Classic image store và registry metadata khác nhau |
-| “`--load` và `--push` giữ evidence như nhau” | Attestation support phụ thuộc exporter/image store |
-| “`mode=max` luôn tốt và không rủi ro” | Có thể lộ build-arg values/Dockerfile |
-| “Đưa token qua `ARG` là an toàn nếu không echo” | ARG có thể hiện trong provenance/history và nơi khác |
-| “Cosign verify không cần xác định signer” | Keyless identity/issuer cụ thể là phần quan trọng của policy |
-| “Một ký tự trong image ref giống là đủ” | Phải verify exact digest, không chỉ tên |
-| “Verify trước rồi deploy tag cũng được” | TOCTOU nếu tag mutable |
-| “Copy image sang registry khác giữ signature” | Phải kiểm tra referrers/signatures ở đích |
-| “Có SLSA JSON là đạt một SLSA level” | Còn phụ thuộc builder trust và yêu cầu toàn hệ thống |
-| “Ký index có nghĩa mọi platform đã được test” | Multi-platform tests/metadata vẫn phải kiểm tra |
+| “Tag `:v1` is immutable” | Tags can be repointed if registry/policy allows |
+| “A digest is a signature” | Digests are content-addressing only; need trust/signer |
+| “Signed image = safe image” | Signatures do not check CVEs/malware/code |
+| “Docker buildx generating provenance means Cosign-signed” | BuildKit attestations are not necessarily signed DSSE attestations |
+| “SBOM = scanned with zero CVEs” | SBOM is an inventory; scanning/policy are separate steps |
+| “One `docker image inspect` shows all registry attestations” | Classic image store and registry metadata differ |
+| “`--load` and `--push` preserve evidence identically” | Attestation support depends on exporter/image store |
+| “`mode=max` is always better and risk-free” | Can expose build-arg values/Dockerfiles |
+| “Passing tokens via `ARG` is safe if not echoed” | ARGs can appear in provenance/history and elsewhere |
+| “`cosign verify` doesn't need to specify the signer” | Specific keyless identity/issuer is a critical part of policy |
+| “Matching a character string in image ref is enough” | Must verify exact digest, not just name |
+| “Verify first then deploy by tag is fine” | TOCTOU if the tag is mutable |
+| “Copying an image to another registry preserves signatures” | Must verify referrers/signatures at the destination |
+| “Having SLSA JSON achieves a SLSA level” | Also depends on builder trust and full system requirements |
+| “Signing an index means all platforms were tested” | Multi-platform tests/metadata still must be verified |
 
-## 19. Troubleshooting build attestations và signatures
+## 19. Troubleshooting build attestations and signatures
 
-| Triệu chứng | Khả năng liên quan | Cách kiểm tra |
+| Symptom | Likely cause | What to check |
 | --- | --- | --- |
 | `Attestation is not supported for the docker driver` | Classic Docker image store | Docker Engine/containerd store, Buildx driver, `--push` |
-| Build xong `docker image inspect` không thấy provenance | Dùng `--load` với store không hỗ trợ | Inspect image trên registry, kiểm tra exporter |
-| `imagetools inspect` không hiện attestation manifest | Build flags, exporter, registry không giữ metadata | Buildx version, `--push`, registry index/referrers |
-| Provenance không có Git commit | Build context không có VCS metadata, source khác | Source context/revision, BuildKit settings |
-| SBOM rỗng hoặc thiếu build dependencies | Scanner scope mặc định final stage | Scan stage/context và scanner capability |
-| `mode=max` làm lộ giá trị build arg | Credential được dùng sai kênh | Ngừng publish, rotate secret, chuyển secret mount |
-| Cosign báo `no signatures found` | Image chưa ký, sai digest, registry không giữ signature | Kiểm tra sign/push và exact registry/ref |
-| Verify thất bại identity | Workflow path/branch/fork khác expected | Xem certificate claims, chỉnh policy có review |
-| Verify thất bại issuer | OIDC provider khác | Kiểm tra issuer thật và trust policy |
-| Certificate không hợp lệ theo thời gian | Cosign/CA/timestamp/log evidence hoặc clock | Xem phiên bản và trusted timestamps |
-| Verify thất bại sau mirror | Metadata/referrers không được copy | Kiểm tra tooling mirror và re-verify đích |
-| Image `:stable` verify trước, deploy vẫn sai | Tag bị cập nhật giữa hai bước | Resolve/pin exact digest trong deploy |
-| `cosign verify-attestation` không thấy statement | Chỉ có BuildKit attestation chưa ký DSSE riêng | Kiểm tra loại attestation và policy |
-| Dockerfile/base image đã đổi nhưng tag vẫn giống | Tag mutable hoặc build cache/pull behavior | Digest, build logs, provenance materials |
-| Multi-platform image chỉ có một SBOM | Exporter/inspector chỉ lấy một platform | Inspect từng platform, Buildx attestation settings |
-| Registry từ chối `push` hoặc `sign` | Thiếu quyền repository/OCI referrers | IAM/token scopes, registry compatibility |
-| `id-token` không có | CI permissions/workload OIDC chưa cấp | `id-token: write`, OIDC workflow setup |
-| Artifact có chữ ký nhưng policy fail | CVE/identity/source không đáp ứng | Đọc từng gate; không tắt policy để deploy |
-| Build reproducibility không đạt | Base tag, lockfile, timestamp, toolchain không khóa | Pin inputs, ghi materials, kiểm tra hai builds |
+| After build, `docker image inspect` shows no provenance | Used `--load` with an unsupported store | Inspect image in the registry, check exporter |
+| `imagetools inspect` shows no attestation manifest | Build flags, exporter, registry not retaining metadata | Buildx version, `--push`, registry index/referrers |
+| Provenance lacks Git commit | Build context lacks VCS metadata or different source | Source context/revision, BuildKit settings |
+| SBOM empty or missing build dependencies | Scanner scope defaults to final stage | Scan stage/context and scanner capabilities |
+| `mode=max` leaks build arg values | Credentials passed via wrong channel | Stop publishing, rotate secret, switch to secret mount |
+| Cosign reports `no signatures found` | Unsigned image, wrong digest, registry doesn't retain signature | Check sign/push and exact registry/ref |
+| Identity verification fails | Workflow path/branch/fork differs from expected | Inspect certificate claims, update policy through review |
+| Issuer verification fails | Different OIDC provider | Check actual issuer and trust policy |
+| Certificate invalid in time | Cosign/CA/timestamp/log evidence or clock | Check versions and trusted timestamps |
+| Verification fails after mirroring | Metadata/referrers were not copied | Check mirroring tooling and re-verify destination |
+| `:stable` verified first, wrong code still deployed | Tag updated between the two steps | Resolve/pin exact digest in deployment |
+| `cosign verify-attestation` finds no statement | Only BuildKit attestation present without separate DSSE signature | Check attestation type and policy |
+| Dockerfile/base image changed yet tag looks identical | Mutable tag or build cache/pull behavior | Digest, build logs, provenance materials |
+| Multi-platform image has only one SBOM | Exporter/inspector retrieved only one platform | Inspect per platform, Buildx attestation settings |
+| Registry rejects `push` or `sign` | Missing repository/OCI referrers permissions | IAM/token scopes, registry compatibility |
+| `id-token` unavailable | CI permissions/workload OIDC not granted | `id-token: write`, OIDC workflow setup |
+| Signed artifact fails policy | CVE/identity/source requirements unmet | Inspect each gate; do not disable policy to deploy |
+| Build reproducibility fails | Base tag, lockfiles, timestamps, toolchain unpinned | Pin inputs, record materials, test two builds |
 
-### 19.1. Bộ lệnh chẩn đoán có kiểm soát
+### 19.1. Controlled diagnostic commands
 
 ~~~bash
-# Versions và builder
+# Versions and builder
 docker context show
 docker version
 docker buildx version
 docker buildx ls
 docker buildx inspect --bootstrap
 
-# Artifact đã push tới registry
+# Artifact pushed to registry
 docker buildx imagetools inspect "$REF"
 
-# Provenance/SBOM ở registry
+# Provenance/SBOM in registry
 docker buildx imagetools inspect "$REF" \
   --format '{{ json .Provenance.SLSA }}'
 
 docker buildx imagetools inspect "$REF" \
   --format '{{ json .SBOM.SPDX }}'
 
-# Chỉ xác minh signature khi đã đặt EXPECTED_IDENTITY / ISSUER
+# Verify signature only after setting real EXPECTED_IDENTITY / ISSUER
 cosign verify "$REF" \
   --certificate-identity "$EXPECTED_IDENTITY" \
   --certificate-oidc-issuer "$EXPECTED_ISSUER"
 ~~~
 
-`REF`, `EXPECTED_IDENTITY` và `EXPECTED_ISSUER` phải có **giá trị thật** từ release metadata/policy; không chạy ví dụ với placeholders rồi giải thích kết quả như bằng chứng production.
+`REF`, `EXPECTED_IDENTITY`, and `EXPECTED_ISSUER` must hold **real values** from release metadata/policy; never run examples with placeholders and present the output as production evidence.
 
-### 19.2. Quy trình chẩn đoán theo thứ tự
+### 19.2. Ordered diagnostic workflow
 
 ~~~mermaid
 flowchart TD
-    START["Không verify được image release"] --> D{"Digest đúng với build/push output?"}
-    D -->|Không| REF["Đọc release metadata, tag và OCI index digest"]
-    D -->|Có| A{"Registry giữ attestation/SBOM?"}
-    A -->|Không| STORE["Kiểm tra exporter, builder, image store,<br/>registry OCI support"]
-    A -->|Có| S{"Có signature phù hợp digest?"}
-    S -->|Không| SIGN["CI signing step, key/OIDC permissions,<br/>Cosign, registry referrers"]
-    S -->|Có| I{"Identity/issuer/trust đúng?"}
-    I -->|Không| ID["Kiểm tra workflow ref, certificate,<br/>trust roots và chính sách"]
-    I -->|Có| P{"Provenance/SBOM/policy đạt?"}
-    P -->|Không| POLICY["Builder/source, schema, inventory,<br/>scan, license, CVE gates"]
-    P -->|Có| PASS["Cho deploy đúng digest đã verify"]
+    START["Cannot verify release image"] --> D{"Digest matches build/push output?"}
+    D -->|No| REF["Read release metadata, tag, and OCI index digest"]
+    D -->|Yes| A{"Registry retains attestation/SBOM?"}
+    A -->|No| STORE["Check exporter, builder, image store,<br/>registry OCI support"]
+    A -->|Yes| S{"Signature matches digest?"}
+    S -->|No| SIGN["CI signing step, key/OIDC permissions,<br/>Cosign, registry referrers"]
+    S -->|Yes| I{"Identity/issuer/trust valid?"}
+    I -->|No| ID["Check workflow ref, certificate,<br/>trust roots, and policy"]
+    I -->|Yes| P{"Provenance/SBOM/policy pass?"}
+    P -->|No| POLICY["Builder/source, schema, inventory,<br/>scan, license, CVE gates"]
+    P -->|Yes| PASS["Allow deploying exact verified digest"]
 ~~~
 
-Không chuyển qua `--insecure-ignore-tlog`, wildcard identity, bỏ kiểm tra chữ ký hoặc tắt scanning chỉ để vượt lỗi mà chưa có ngoại lệ được phê duyệt. “Làm pipeline xanh” không được ưu tiên hơn bảo toàn trust model.
+Do not switch to `--insecure-ignore-tlog`, wildcard identities, skip signature checks, or disable scanning just to bypass errors without an approved exception. “Making the pipeline green” must never take priority over preserving the trust model.
 
-## 20. Bài tập tư duy và câu hỏi tự kiểm tra
+## 20. Thought exercises and self-check questions
 
-### 20.1. Bài tập đọc tình huống
+### 20.1. Scenario analysis exercises
 
-**Tình huống A:** CI build image `api:latest` và quét CVE, nhưng production pull `api:latest` vài giờ sau.
+**Scenario A:** CI builds image `api:latest` and scans for CVEs, yet production pulls `api:latest` hours later.
 
-- Vấn đề: tag mutable, không đảm bảo cùng artifact.
-- Đề xuất: ghi digest build output, verify signer/attestation và deploy exact digest.
+- Problem: mutable tag, no guarantee of identical artifact.
+- Proposal: record build output digest, verify signer/attestation, and deploy the exact digest.
 
-**Tình huống B:** Image có provenance JSON “source repo trên main” nhưng không có trust proof.
+**Scenario B:** Image has provenance JSON claiming “source repo on main” without trust proof.
 
-- Vấn đề: metadata tự khai báo có thể giả; chưa xác minh builder/source.
-- Đề xuất: policy về trusted builder identity và cryptographic binding của evidence, không chỉ đọc JSON.
+- Problem: self-declared metadata can be forged; builder/source unverified.
+- Proposal: enforce trusted builder identity policy and cryptographic binding of evidence, rather than just reading JSON.
 
-**Tình huống C:** BuildKit `--provenance=mode=max` công khai một build argument chứa access token.
+**Scenario C:** BuildKit `--provenance=mode=max` exposes a build argument containing an access token.
 
-- Vấn đề: secret exposure dù build không echo.
-- Đề xuất: revoke/rotate token, loại khỏi ARG/ENV, dùng BuildKit secret mount, rà soát registry/CI logs.
+- Problem: secret exposure even though the build never echoed it.
+- Proposal: revoke/rotate token, remove from ARG/ENV, use BuildKit secret mounts, audit registry/CI logs.
 
-**Tình huống D:** Image index có provenance/SBOM và đã được Cosign ký index; admission policy yêu cầu một **signed SPDX attestation riêng**.
+**Scenario D:** An image index has provenance/SBOM and is Cosign-signed; admission policy requires a **separate signed SPDX attestation**.
 
-- Vấn đề: BuildKit attestation không nhất thiết thỏa yêu cầu signed in-toto DSSE độc lập.
-- Đề xuất: xác nhận loại bằng chứng mà admission policy yêu cầu, thêm `cosign attest --type spdxjson` khi cần, rồi verify.
+- Problem: BuildKit attestations do not necessarily satisfy an independent signed in-toto DSSE requirement.
+- Proposal: confirm the evidence type required by admission policy, add `cosign attest --type spdxjson` when needed, then verify.
 
-**Tình huống E:** Multi-platform index được ký nhưng linux/arm64 chưa qua integration tests.
+**Scenario E:** A multi-platform index is signed, yet linux/arm64 has not passed integration tests.
 
-- Vấn đề: signature không thay platform-specific testing.
-- Đề xuất: kiểm tra per-platform SBOM/provenance, build/test matrix và policy trước khi release.
+- Problem: signatures do not replace platform-specific testing.
+- Proposal: check per-platform SBOM/provenance, build/test matrix, and policy before release.
 
-### 20.2. Câu hỏi tự kiểm tra
+### 20.2. Self-check questions
 
-1. **Tag và digest khác nhau thế nào?** Tag là tên có thể chuyển trỏ; digest xác định content-addressed artifact.
-2. **SHA-256 digest tự chứng minh ai build image không?** Không.
-3. **Cosign image signature ký cái gì?** Ràng buộc chữ ký với digest của artifact đã chọn.
-4. **Image được ký có chắc không có CVE không?** Không.
-5. **Provenance mô tả điều gì?** Nguồn, vật liệu, builder và quá trình tạo artifact theo schema/phạm vi.
-6. **SBOM mô tả điều gì?** Thành phần phần mềm/image theo phạm vi scanner.
-7. **SBOM có đồng nghĩa vulnerability scan pass không?** Không.
-8. **in-toto statement có ba thành phần thông tin nổi bật nào?** Subject, predicate type và predicate.
-9. **Subject digest phải so với gì?** Artifact digest thực tế đang verify/deploy.
-10. **BuildKit mặc định thường tạo provenance mức nào?** Minimal provenance cho bản dựng phù hợp.
-11. **`mode=max` thêm những thông tin gì?** Build details, Dockerfile/LLB/source maps và có thể build argument values.
-12. **Vì sao không dùng `ARG PASSWORD` để truyền secret?** Có thể lộ qua provenance/history/log/cache.
-13. **Cách cấp secret đúng khi RUN build cần token?** BuildKit `RUN --mount=type=secret`.
-14. **`--sbom=true` và `--provenance=...` có tự ký image bằng Cosign không?** Không.
-15. **Vì sao cần `--push` khi muốn lưu registry attestations?** Registry exporter giữ metadata với OCI artifact/index.
-16. **`--load` vào classic store có bảo toàn attestations không?** Không theo cách hỗ trợ image indices hiện đại.
-17. **Vì sao phải phân biệt image ID và manifest/index digest?** Chúng tham chiếu các đối tượng khác nhau.
-18. **Keyless signing có còn dùng khóa không?** Có; dùng khóa ngắn hạn và certificate gắn OIDC identity.
-19. **Fulcio dùng để làm gì?** Cấp certificate gắn signing key với danh tính được xác thực.
-20. **Rekor dùng để làm gì?** Transparency log cho hoạt động ký và bằng chứng kiểm chứng.
-21. **`cosign verify` keyless cần quy tắc gì?** Exact signer identity và issuer tin cậy, cùng artifact digest.
-22. **Chữ ký từ một GitHub workflow khác có được nhận tự động không?** Không nếu policy giới hạn workflow/ref.
-23. **Signed image index có nhất thiết là signed in-toto attestation riêng không?** Không.
-24. **Khi nào dùng `cosign attest`?** Khi cần predicate được đóng gói và ký riêng cho artifact.
-25. **Vì sao deploy phải dùng cùng digest với verify?** Tránh TOCTOU và tag bị đổi.
-26. **Signature có bảo đảm Docker Compose tự enforce trust không?** Không; cần verify gate/admission policy riêng.
-27. **Vì sao multi-platform cần kiểm tra từng platform?** Các manifests và dependencies khác nhau.
-28. **Copy image qua registry khác cần làm gì?** Xác minh cả digest, attestations và signatures ở đích.
-29. **SLSA JSON tự chứng minh đạt một SLSA level không?** Không; builder trust và toàn bộ requirements còn phải đánh giá.
-30. **Pipeline đã ký có cần rescanning khi CVE mới xuất hiện không?** Có.
-31. **Tại sao nên bảo vệ release branch và CI actions?** Người có quyền sửa workflow/source có thể thay artifact được ký.
-32. **Một GitHub Actions job cần quyền gì cho OIDC?** `id-token: write` khi dùng identity token.
-33. **Tại sao không dùng wildcard identity verification?** Có thể chấp nhận signer khác policy.
-34. **Phần nào của BuildKit attestation cần đối chiếu với artifact?** Subject/platform/materials theo schema và policy.
-35. **Tiêu chí hoàn thành release có kiểm chứng là gì?** Digest bất biến, signature/identity đúng, provenance/SBOM phù hợp, policy gates pass, deployment và artifact thực tế khớp.
+1. **How do tags and digests differ?** Tags are names that can be repointed; digests identify content-addressed artifacts.
+2. **Does a SHA-256 digest prove who built the image?** No.
+3. **What does a Cosign image signature sign?** It binds the signature to the selected artifact's digest.
+4. **Is a signed image guaranteed CVE-free?** No.
+5. **What does provenance describe?** Source, materials, builder, and artifact creation process per schema/scope.
+6. **What does an SBOM describe?** Software/image components per scanner scope.
+7. **Does an SBOM mean a vulnerability scan passed?** No.
+8. **What are the three prominent info fields in an in-toto statement?** Subject, predicate type, and predicate.
+9. **What must the subject digest be compared against?** The actual artifact digest being verified/deployed.
+10. **What provenance level does BuildKit typically emit by default?** Minimal provenance for eligible builds.
+11. **What extra info does `mode=max` add?** Build details, Dockerfile/LLB/source maps, and potentially build argument values.
+12. **Why not pass secrets via `ARG PASSWORD`?** It can leak via provenance/history/logs/cache.
+13. **What is the right way to supply secrets when a build `RUN` needs a token?** BuildKit `RUN --mount=type=secret`.
+14. **Do `--sbom=true` and `--provenance=...` automatically Cosign-sign the image?** No.
+15. **Why is `--push` needed when storing registry attestations?** The registry exporter preserves metadata alongside the OCI artifact/index.
+16. **Does `--load` into the classic store preserve attestations?** Not in the modern way supporting image indices.
+17. **Why distinguish image ID from manifest/index digest?** They reference different objects.
+18. **Does keyless signing still use keys?** Yes; it uses ephemeral keys and certificates bound to OIDC identities.
+19. **What is Fulcio used for?** Issuing certificates binding signing keys to verified identities.
+20. **What is Rekor used for?** Transparency log for signing activity and verification evidence.
+21. **What rules does keyless `cosign verify` need?** Exact trusted signer identity and issuer, plus artifact digest.
+22. **Is a signature from a different GitHub workflow automatically accepted?** No, if policy restricts workflow/ref.
+23. **Is a signed image index automatically a separate signed in-toto attestation?** No.
+24. **When is `cosign attest` used?** When a predicate needs to be wrapped and signed separately for the artifact.
+25. **Why must deployment use the same digest that was verified?** Prevents TOCTOU and mutated tags.
+26. **Does a signature guarantee Docker Compose automatically enforces trust?** No; a separate verify gate/admission policy is required.
+27. **Why must multi-platform builds check each platform?** Manifests and dependencies differ.
+28. **What is needed after copying an image to another registry?** Verify digest, attestations, and signatures at the destination.
+29. **Does SLSA JSON prove a specific SLSA level was achieved?** No; builder trust and full requirements must also be evaluated.
+30. **Does a signed pipeline still need re-scanning when new CVEs emerge?** Yes.
+31. **Why protect release branches and CI actions?** Anyone able to alter workflows/source can alter the signed artifact.
+32. **What permission does a GitHub Actions job need for OIDC?** `id-token: write` when requesting identity tokens.
+33. **Why avoid wildcard identity verification?** It may accept signers outside policy.
+34. **Which parts of a BuildKit attestation must match the artifact?** Subject/platform/materials per schema and policy.
+35. **What are the completion criteria for a verifiable release?** Immutable digest, valid signature/identity, matching provenance/SBOM, passing policy gates, and matching deployed vs. verified artifact.
 
-## 21. Nguồn tham khảo chính thức
+## 21. Official references
 
-- [Docker Docs – Build attestations](https://docs.docker.com/build/metadata/attestations/): vai trò, storage format, drivers/exporters và default attestations.
+- [Docker Docs – Build attestations](https://docs.docker.com/build/metadata/attestations/): roles, storage format, drivers/exporters, and default attestations.
 - [Docker Docs – Provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): `mode=min`/`max`, SLSA versions, metadata disclosure, `imagetools inspect`.
-- [Docker Docs – SBOM attestations](https://docs.docker.com/build/metadata/attestations/sbom/): SPDX SBOM và scan stages/context.
+- [Docker Docs – SBOM attestations](https://docs.docker.com/build/metadata/attestations/sbom/): SPDX SBOMs and stage/context scanning.
 - [Docker Docs – Image attestation storage](https://docs.docker.com/build/metadata/attestations/attestation-storage/): OCI index, attestation manifests, OCI artifact format.
 - [Docker Docs – docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--sbom`, `--provenance`, `--attest`, `--push`, `--metadata-file`.
 - [Docker Docs – docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): OCI index/manifest inspection.
-- [Docker Docs – Build variables](https://docs.docker.com/build/building/variables/): build args, environment và provenance-related settings.
-- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): cách dùng secret mounts đúng giai đoạn build.
-- [Docker Learn – Build a trusted container delivery pipeline](https://docs.docker.com/learn/content/build-a-trusted-delivery-pipeline/): ví dụ OIDC keyless, CI gates, ký và verify digest.
-- [Docker Learn – Only run trusted images in production](https://docs.docker.com/learn/content/only-run-trusted-images-in-production/): admission policy và signed SBOM attestations.
-- [Sigstore – Cosign quickstart](https://docs.sigstore.dev/quickstart/quickstart-cosign/): sign/verify images và keyless flow.
-- [Sigstore – Verifying signatures](https://docs.sigstore.dev/cosign/verifying/verify/): certificate identities, OIDC issuers và public-key verification.
-- [Sigstore – In-toto attestations](https://docs.sigstore.dev/cosign/verifying/attestation/): signed in-toto predicate và policy verification.
-- [SLSA – Provenance](https://slsa.dev/spec/v1.0/provenance): các trường và ý nghĩa nguồn gốc bản dựng.
-- [in-toto – Attestation framework](https://github.com/in-toto/attestation): mô hình `subject` và `predicate`.
-- [OCI – Image specification](https://github.com/opencontainers/image-spec): manifest/index và digest.
-- [OCI – Distribution specification](https://github.com/opencontainers/distribution-spec): registry API và OCI artifacts/referrers.
+- [Docker Docs – Build variables](https://docs.docker.com/build/building/variables/): build args, environment, and provenance-related settings.
+- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): using secret mounts at the proper build stage.
+- [Docker Learn – Build a trusted container delivery pipeline](https://docs.docker.com/learn/content/build-a-trusted-delivery-pipeline/): OIDC keyless, CI gates, signing, and digest verification example.
+- [Docker Learn – Only run trusted images in production](https://docs.docker.com/learn/content/only-run-trusted-images-in-production/): admission policy and signed SBOM attestations.
+- [Sigstore – Cosign quickstart](https://docs.sigstore.dev/quickstart/quickstart-cosign/): signing/verifying images and keyless flow.
+- [Sigstore – Verifying signatures](https://docs.sigstore.dev/cosign/verifying/verify/): certificate identities, OIDC issuers, and public-key verification.
+- [Sigstore – In-toto attestations](https://docs.sigstore.dev/cosign/verifying/attestation/): signed in-toto predicates and policy verification.
+- [SLSA – Provenance](https://slsa.dev/spec/v1.0/provenance): fields and meanings for build origin.
+- [in-toto – Attestation framework](https://github.com/in-toto/attestation): `subject` and `predicate` model.
+- [OCI – Image specification](https://github.com/opencontainers/image-spec): manifests/indices and digests.
+- [OCI – Distribution specification](https://github.com/opencontainers/distribution-spec): registry API and OCI artifacts/referrers.
 
-**Mô hình ghi nhớ:** **Digest trả lời “chính xác artifact nào”**; **signature trả lời “ai/khóa nào đã ký artifact đó”**; **provenance trả lời “artifact được build như thế nào/từ nguồn gì”**; **SBOM trả lời “artifact chứa thành phần nào”**. BuildKit có thể tạo provenance/SBOM và gắn vào OCI index, **nhưng chưa đồng nghĩa có Cosign-signed attestation**. Hãy **build → scan/duyệt policy → ký đúng digest → verify đúng signer identity/issuer → deploy cùng digest**. Không tin tag mutable, không đưa secret vào build args, không nhầm attestation với chữ ký và không coi một image được ký là đã hết mọi rủi ro bảo mật.
+**Mental model:** **Digests answer “which exact artifact”**; **signatures answer “who/which key signed that artifact”**; **provenance answers “how/from what source was the artifact built”**; **SBOMs answer “which components does the artifact contain”**. BuildKit can generate provenance/SBOMs and attach them to an OCI index, **yet that is not synonymous with having a Cosign-signed attestation**. Always **build → scan/evaluate policy → sign exact digest → verify exact signer identity/issuer → deploy exact digest**. Do not trust mutable tags, do not put secrets in build args, do not confuse attestations with signatures, and do not assume a signed image is free of all security risks.

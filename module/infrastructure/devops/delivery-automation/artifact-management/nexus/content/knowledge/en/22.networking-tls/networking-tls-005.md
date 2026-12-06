@@ -1,25 +1,25 @@
-# Điều chỉnh header chuyển tiếp, đường dẫn ngữ cảnh và chuyển hướng
+# Adjusting Forwarded Headers, Context Paths, and Redirects
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Sonatype Nexus Repository thường được đặt sau reverse proxy hoặc load balancer để cung cấp hostname HTTPS ổn định, áp dụng TLS, kiểm soát truy cập mạng và định tuyến tới Nexus upstream. Client truy cập URL công khai; reverse proxy chuyển request tới Nexus trong mạng nội bộ.
+Sonatype Nexus Repository is typically placed behind a reverse proxy or load balancer to provide a stable HTTPS hostname, enforce TLS, control network access, and route traffic to the upstream Nexus instance. Clients access the public URL; the reverse proxy forwards requests to Nexus on an internal network.
 
-Cấu hình sai có thể tạo ra các lỗi khó nhận biết:
-- Trang đăng nhập hiển thị nhưng sau login chuyển hướng sang hostname nội bộ.
-- URL trong UI, REST response hoặc link tải thiếu context path.
-- Nexus redirect sang HTTP dù client truy cập HTTPS.
-- UI hoạt động nhưng Maven, npm hoặc Docker client gặp 404/401.
-- Static asset/API bị mất prefix do proxy rewrite path.
-- Client gửi header giả mạo làm sai thông tin host, scheme hoặc IP.
-- Upload/download artifact lớn lỗi do proxy buffering hoặc timeout.
+Misconfiguration can produce subtle errors:
+- The login page renders, yet post-login redirects point to an internal hostname.
+- URLs in the UI, REST responses, or download links drop the context path.
+- Nexus redirects to HTTP even though clients connected over HTTPS.
+- The UI works, yet Maven, npm, or Docker clients hit 404/401 errors.
+- Static assets/APIs lose their prefix due to proxy path rewriting.
+- Clients send spoofed headers that falsify host, scheme, or IP details.
+- Large artifact uploads/downloads fail due to proxy buffering or timeouts.
 
-Bài này tập trung vào ba phần cần phối hợp: **forwarded headers**, **context path** và **redirect/base URL** khi Nexus chạy sau reverse proxy. Cần kiểm tra URL của UI, REST API và package clients.
+This lesson focuses on three elements that must work together when Nexus runs behind a reverse proxy: **forwarded headers**, **context paths**, and **redirects/base URLs**. You must verify UI URLs, REST API endpoints, and package clients.
 
-**Phạm vi:** Ví dụ minh họa Nexus Repository 3 sau reverse proxy. Header được tin cậy, cấu hình Base URL/context path và behavior redirect phụ thuộc Nexus version/edition, servlet container và proxy. Ví dụ Nginx chỉ là mẫu khái niệm; đối chiếu tài liệu đúng phiên bản và thử trên staging trước production.
+**Scope:** Examples illustrate Nexus Repository 3 behind a reverse proxy. Trusted headers, Base URL/context path settings, and redirect behavior depend on Nexus version/edition, servlet container, and proxy. Nginx examples are conceptual samples; consult documentation for your exact version and test in staging before production.
 
-## 2. Kiến trúc và luồng request
+## 2. Architecture and Request Flow
 
-Ví dụ hostname công khai là repo.acme.example, reverse proxy lắng nghe HTTPS và chuyển tiếp tới Nexus upstream trong mạng riêng.
+Suppose the public hostname is `repo.acme.example`; the reverse proxy listens on HTTPS and forwards to upstream Nexus on a private network.
 
 ```mermaid
 flowchart LR
@@ -29,50 +29,50 @@ flowchart LR
     P -->|"HTTPS public response"| C
 ```
 
-Client chỉ biết URL công khai. Nexus cần nhận đúng thông tin request gốc hoặc được cấu hình Base URL/context path chính xác để tạo link và redirect có thể truy cập từ client.
+Clients only know the public URL. Nexus must receive accurate original request metadata or have an exact Base URL/context path configured to emit links and redirects reachable by clients.
 
-Ví dụ public URL là https://repo.acme.example/nexus/, còn upstream là http://nexus-internal:8081/nexus/. Hai URL khác scheme, host và port nhưng giữ cùng context path. Nếu proxy bỏ prefix /nexus trong khi Nexus vẫn phục vụ path đó, request có thể 404. Nếu Nexus phục vụ root nhưng proxy giữ prefix mà không rewrite đúng, đường dẫn cũng sai.
+For example, the public URL is `https://repo.acme.example/nexus/`, while the upstream is `http://nexus-internal:8081/nexus/`. The two URLs differ in scheme, host, and port while preserving the same context path. If the proxy strips the `/nexus` prefix while Nexus still serves that path, requests may return 404. If Nexus serves at root while the proxy preserves the prefix without proper rewriting, paths will break as well.
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Public origin | https://repo.acme.example | Scheme, hostname và port client nhìn thấy |
-| Public path prefix | /nexus | Context path công khai nếu có |
-| Upstream origin | http://nexus-internal:8081 | Địa chỉ proxy kết nối tới Nexus |
-| Upstream context path | /nexus hoặc / | Path Nexus thực sự phục vụ |
+| Public origin | https://repo.acme.example | Scheme, hostname, and port seen by clients |
+| Public path prefix | /nexus | Public context path if present |
+| Upstream origin | http://nexus-internal:8081 | Address the proxy connects to for Nexus |
+| Upstream context path | /nexus or / | Path Nexus actually serves |
 
-Không giả định public path và upstream path luôn giống nhau. Quyết định rõ proxy giữ nguyên prefix hay rewrite prefix, sau đó cấu hình Nexus theo cách được version hỗ trợ.
+Do not assume the public path and upstream path always match. Decide explicitly whether the proxy preserves or rewrites the prefix, then configure Nexus in the way supported by your version.
 
-## 3. Forwarded headers dùng để làm gì?
+## 3. What Are Forwarded Headers Used For?
 
-Khi TLS kết thúc ở reverse proxy, request từ proxy tới Nexus có thể dùng HTTP nội bộ. Nếu Nexus chỉ nhìn request upstream, nó có thể nghĩ client truy cập bằng HTTP, host nội bộ và port nội bộ. Proxy có thể chuyển tiếp thông tin request gốc qua header.
+When TLS terminates at a reverse proxy, proxy-to-Nexus requests may use internal HTTP. If Nexus sees only the upstream request, it may think the client connected over HTTP to an internal host and internal port. The proxy can pass original request metadata via headers.
 
-| Header | Thông tin thường biểu diễn | Lưu ý |
+| Header | Information typically represented | Notes |
 | --- | --- | --- |
-| Host | Host/port trong request tới upstream | Proxy có thể giữ Host gốc hoặc đặt host upstream |
-| X-Forwarded-Host | Host công khai ban đầu | Chỉ tin từ proxy đáng tin |
-| X-Forwarded-Proto | Scheme gốc, thường là https | Proxy phải ghi đè theo kết nối client thực tế |
-| X-Forwarded-Port | Port công khai, thường 443 | Tránh port nội bộ xuất hiện trong redirect |
-| X-Forwarded-For | Chuỗi địa chỉ client/proxy | Parse theo danh sách proxy tin cậy |
-| X-Forwarded-Prefix | Prefix path công khai trong một số hệ thống | Không mặc định Nexus tự hỗ trợ hoặc sử dụng header này |
+| Host | Host/port in the request to upstream | Proxy may preserve the original Host or set the upstream host |
+| X-Forwarded-Host | Original public host | Trust only from trusted proxies |
+| X-Forwarded-Proto | Original scheme, typically `https` | Proxy must overwrite based on the actual client connection |
+| X-Forwarded-Port | Public port, typically `443` | Prevents internal ports from leaking into redirects |
+| X-Forwarded-For | Chain of client/proxy addresses | Parse according to the trusted proxy list |
+| X-Forwarded-Prefix | Public path prefix in some systems | Do not assume Nexus automatically supports or uses this header |
 
-Một số nền tảng dùng RFC 7239 Forwarded. Chỉ cấu hình loại header mà Nexus version/proxy integration hỗ trợ. Header có mặt trên request không chứng minh Nexus thực sự đọc hoặc tin nó.
+Some platforms use RFC 7239 `Forwarded`. Configure only the header format supported by your Nexus version/proxy integration. A header's presence on a request does not prove Nexus actually reads or trusts it.
 
-### 3.1. Proxy phải ghi đè header từ client
+### 3.1. The Proxy Must Overwrite Client Headers
 
-Client bên ngoài có thể gửi sẵn X-Forwarded-Host, X-Forwarded-Proto hoặc X-Forwarded-For. Nếu proxy chuyển nguyên các giá trị này, attacker có thể tác động URL redirect, log nguồn hoặc quyết định dựa trên host/scheme.
+External clients can pre-populate `X-Forwarded-Host`, `X-Forwarded-Proto`, or `X-Forwarded-For`. If the proxy passes those values through unmodified, an attacker can manipulate redirect URLs, source logs, or host/scheme-based decisions.
 
-Tại trust boundary:
-- Proxy biên phải xóa hoặc ghi đè forwarded headers do client gửi.
-- Nếu có nhiều proxy, xác định rõ proxy nào được tin và header nào được append.
-- Không để client kết nối trực tiếp upstream Nexus để tự đặt header.
-- Firewall/network policy chỉ cho phép proxy được quản lý gọi upstream.
-- Kiểm tra redirect và access log với header giả mạo trong staging.
+At the trust boundary:
+- The edge proxy must strip or overwrite client-supplied forwarded headers.
+- If multiple proxies exist, explicitly define which proxies are trusted and which headers are appended.
+- Never allow clients to connect directly to upstream Nexus and inject headers themselves.
+- Firewall/network policies must permit only managed proxies to call upstream.
+- Test redirects and access logs with spoofed headers in staging.
 
-Không tin mọi giá trị trong X-Forwarded-For mặc định. Header có thể chứa nhiều hop; xác định IP client theo danh sách proxy tin cậy và cách proxy append/overwrite.
+Do not blindly trust every value in `X-Forwarded-For`. The header may contain multiple hops; derive the client IP using a trusted proxy list and well-defined append/overwrite rules.
 
-## 4. Context path trong Nexus
+## 4. Context Paths in Nexus
 
-Context path là phần path đứng giữa origin và endpoint ứng dụng. Ví dụ:
+The context path is the path segment between the origin and application endpoints. Example:
 
 ```text
 https://repo.acme.example/nexus/
@@ -80,90 +80,90 @@ https://repo.acme.example/nexus/
                           context path
 ```
 
-Nexus Repository có thể được cấu hình phục vụ ở root hoặc dưới context path tùy version/cách triển khai. Tên property, file cấu hình và thời điểm áp dụng phải theo tài liệu Nexus tương ứng; không tự thêm property từ hướng dẫn của bản cũ.
+Nexus Repository can be configured to serve at root or under a context path depending on version/deployment method. Exact property names, config files, and when changes take effect must follow documentation for that Nexus version; do not copy property names from legacy guides if versions differ.
 
-### 4.1. Hai mô hình phổ biến
+### 4.1. Two Common Models
 
-**Mô hình A — Nexus phục vụ cùng prefix**
+**Model A — Nexus serves the same prefix**
 
-Public: https://repo.acme.example/nexus/
+Public: `https://repo.acme.example/nexus/`
 
-Upstream: http://nexus-internal:8081/nexus/
+Upstream: `http://nexus-internal:8081/nexus/`
 
-Proxy chuyển tiếp path /nexus/... giữ nguyên. Nexus được cấu hình phục vụ tại context path /nexus.
+The proxy passes `/nexus/...` paths through intact. Nexus is configured to serve at context path `/nexus`.
 
-**Mô hình B — Proxy rewrite prefix**
+**Model B — Proxy rewrites the prefix**
 
-Public: https://repo.acme.example/nexus/
+Public: `https://repo.acme.example/nexus/`
 
-Upstream: http://nexus-internal:8081/
+Upstream: `http://nexus-internal:8081/`
 
-Proxy loại bỏ /nexus trước khi gửi request tới Nexus root. Response redirect và link trong body vẫn phải được điều chỉnh hoặc Nexus phải được cấu hình Base URL/cơ chế tương ứng để tạo URL công khai đúng. Không giả định rewrite request path một chiều là đủ.
+The proxy strips `/nexus` before forwarding requests to Nexus's root. Response redirects and links inside bodies must still be adjusted, or Nexus must be configured with a Base URL/equivalent mechanism to emit valid public URLs. Do not assume one-way request path rewriting is enough.
 
-Mô hình giữ nguyên prefix thường dễ suy luận hơn, nhưng lựa chọn cuối phụ thuộc topology và tài liệu Nexus version.
+Preserving the prefix is usually easier to reason about, though the final choice depends on your topology and Nexus version documentation.
 
-### 4.2. Tránh prefix kép hoặc mất prefix
+### 4.2. Avoiding Double Prefixes or Missing Prefixes
 
-Các lỗi thường gặp:
-- Proxy thêm /nexus trong khi client URL đã có prefix hai lần.
-- Proxy strip /nexus nhưng Nexus vẫn mong context path /nexus.
-- Nexus redirect về / làm mất prefix.
-- Static assets tải từ /static/... thay vì /nexus/static/...
-- API endpoint UI gọi đúng nhưng pipeline dùng base URL khác.
+Common mistakes:
+- Proxy adds `/nexus` when the client URL already contains the prefix, doubling it.
+- Proxy strips `/nexus` while Nexus still expects context path `/nexus`.
+- Nexus redirects to `/`, dropping the prefix.
+- Static assets load from `/static/...` instead of `/nexus/static/...`.
+- UI API endpoints succeed while pipelines use a different base URL.
 
-Kiểm tra path có slash cuối và không có slash cuối. Reverse proxy cần xử lý redirect từ /nexus sang /nexus/ nhất quán và tránh redirect loop.
+Test paths both with and without a trailing slash. The reverse proxy should handle `/nexus` to `/nexus/` redirects consistently without creating redirect loops.
 
-## 5. Base URL và forwarded headers ảnh hưởng redirect
+## 5. How Base URL and Forwarded Headers Affect Redirects
 
-Khi Nexus tạo redirect, absolute URL hoặc link trong UI/response metadata, nó cần biết URL mà client có thể truy cập. Thông tin này có thể đến từ request/forwarded headers và cấu hình Base URL theo phiên bản.
+When Nexus generates redirects, absolute URLs, or links in UI/response metadata, it needs to know the URL reachable by clients. This information comes from request/forwarded headers and Base URL settings depending on the version.
 
-Nếu Nexus nhìn request nội bộ http://nexus-internal:8081 nhưng client dùng https://repo.acme.example, redirect có thể trỏ sai scheme, hostname, port hoặc context path.
+If Nexus sees an internal request `http://nexus-internal:8081` while the client used `https://repo.acme.example`, redirects may point to the wrong scheme, hostname, port, or context path.
 
-### 5.1. Bảng URL chuẩn
+### 5.1. Standard URL Table
 
-| Thuộc tính | Giá trị public kỳ vọng |
+| Attribute | Expected public value |
 | --- | --- |
 | Scheme | https |
 | Host | repo.acme.example |
-| Port | 443 hoặc ẩn theo URL chuẩn |
-| Context path | /nexus hoặc / |
+| Port | 443 or omitted per standard URLs |
+| Context path | /nexus or / |
 | Canonical URL | https://repo.acme.example/nexus/ |
 
-Nếu Nexus version có cấu hình Base URL/Force Base URL hoặc tương đương, dùng theo tài liệu để cố định canonical public URL khi phù hợp. Không nhập hostname/port nội bộ. Khi thay DNS/domain/context path, cập nhật và test các link tích hợp.
+If your Nexus version includes Base URL/Force Base URL or equivalent settings, use them per documentation to pin the canonical public URL when appropriate. Never enter an internal hostname/port. Whenever DNS/domain/context paths change, update and test integration links.
 
-### 5.2. Kiểm tra redirect response
+### 5.2. Inspecting Redirect Responses
 
-HTTP response có thể chứa header Location. Khi kiểm tra, quan sát:
-- Status code (301/302/303/307/308 tùy luồng).
-- Location là relative hay absolute.
-- Scheme/host/port có đúng public origin.
-- Context path có chính xác.
-- Redirect có tạo vòng lặp không.
-- Client có gửi credential tới host/path tiếp theo đúng cách không.
+HTTP responses may include a `Location` header. When testing, inspect:
+- Status code (`301`/`302`/`303`/`307`/`308` depending on flow).
+- Whether `Location` is relative or absolute.
+- Whether scheme/host/port match the public origin.
+- Whether the context path is accurate.
+- Whether redirects form a loop.
+- Whether clients forward credentials properly to the next host/path.
 
-Không tự động sửa mọi Location bằng regex chung ở proxy. Redirect có thể chứa path/API semantics riêng; dùng cơ chế proxy/Nexus được tài liệu hỗ trợ và test từng luồng.
+Do not blindly rewrite every `Location` header at the proxy with generic regexes. Redirects can carry specific path/API semantics; use documented proxy/Nexus mechanisms and test every flow.
 
-## 6. TLS termination và kết nối nội bộ
+## 6. TLS Termination and Internal Connections
 
-| Mô hình | Luồng | Điều cần kiểm soát |
+| Model | Flow | Controls required |
 | --- | --- | --- |
-| TLS termination tại proxy | Client HTTPS → proxy; proxy HTTP → Nexus | Mạng nội bộ tin cậy, forwarded proto đúng, upstream không public |
-| TLS end-to-end/re-encryption | Client HTTPS → proxy; proxy HTTPS → Nexus | Certificate upstream, hostname/SNI, trust chain và renewal |
+| TLS termination at proxy | Client HTTPS → proxy; proxy HTTP → Nexus | Trusted internal network, accurate forwarded proto, non-public upstream |
+| TLS end-to-end/re-encryption | Client HTTPS → proxy; proxy HTTPS → Nexus | Upstream certificate, hostname/SNI, trust chain, and renewal |
 
-TLS termination tại proxy giảm công việc TLS ở upstream nhưng request nội bộ có thể đi clear-text. Chỉ dùng khi segment nội bộ được bảo vệ phù hợp và policy cho phép. Với môi trường yêu cầu mã hóa end-to-end, bật TLS tới upstream theo hỗ trợ của Nexus và proxy.
+TLS termination at the proxy reduces TLS overhead on upstream, though internal traffic travels in cleartext. Use it only when the internal segment is adequately protected and policy allows it. In environments requiring end-to-end encryption, enable TLS to upstream per Nexus and proxy support.
 
-Trong cả hai mô hình:
-- Public endpoint dùng HTTPS và certificate hợp lệ.
-- Nexus upstream không mở trực tiếp ra Internet.
-- Proxy xác thực certificate upstream nếu dùng HTTPS; không tắt verify.
-- Đồng bộ thời gian hệ thống để log và certificate validation chính xác.
-- Quy trình gia hạn certificate kiểm tra cả public và upstream.
+In both models:
+- The public endpoint uses HTTPS with a valid certificate.
+- Upstream Nexus is never exposed directly to the Internet.
+- The proxy validates the upstream certificate if HTTPS is used; never disable verification.
+- Synchronize system clocks for accurate logs and certificate validation.
+- Certificate renewal workflows cover both public and upstream certificates.
 
-Forwarded proto https chỉ mô tả scheme client; nó không tự mã hóa hop nội bộ.
+`X-Forwarded-Proto: https` only describes the client's scheme; it does not encrypt the internal hop.
 
-## 7. Ví dụ reverse proxy Nginx
+## 7. Nginx Reverse Proxy Example
 
-Ví dụ minh họa public /nexus/ được giữ nguyên tới upstream Nexus cũng phục vụ /nexus/. Đây không phải cấu hình mặc định cho mọi instance; thay host/port/context path và kiểm tra hướng dẫn đúng Nexus version.
+Illustrative example where public `/nexus/` is preserved to an upstream Nexus also serving `/nexus/`. This is not a universal default config for every instance; adapt host/port/context path and verify instructions for your exact Nexus version.
 
 ```nginx
 server {
@@ -193,205 +193,204 @@ server {
 }
 ```
 
-Trong ví dụ, proxy_pass không có URI suffix để giữ request URI theo semantics Nginx cho cấu hình này. Phải xác nhận context path Nexus upstream đang phục vụ. Nếu cần strip prefix, cách viết proxy_pass và rewrite sẽ khác; không copy nguyên block này.
+In this example, `proxy_pass` has no URI suffix so the request URI is preserved according to Nginx semantics for this configuration. You must confirm the context path served by upstream Nexus. If stripping the prefix is needed, `proxy_pass` syntax and rewrites will differ; do not copy this block verbatim.
 
-### 7.1. Các điểm cần review
+### 7.1. Points to Review
 
-- server_name là hostname public chuẩn.
-- TLS certificate khớp hostname và có chain đầy đủ.
-- Proxy ghi đè forwarded headers.
-- Không đặt X-Forwarded-Prefix nếu chưa xác minh Nexus version sử dụng nó.
-- proxy_read_timeout/proxy_send_timeout phù hợp artifact lớn và policy.
-- Upload buffering, request body size và streaming cần đánh giá theo format/client.
-- Upstream port không public.
-- Access/error logs không ghi credential.
+- `server_name` is the canonical public hostname.
+- The TLS certificate matches the hostname and has a complete chain.
+- The proxy overwrites forwarded headers.
+- Do not set `X-Forwarded-Prefix` unless you have verified your Nexus version uses it.
+- `proxy_read_timeout`/`proxy_send_timeout` fit large artifacts and policies.
+- Upload buffering, request body sizes, and streaming are evaluated per format/client.
+- The upstream port is not public.
+- Access/error logs do not record credentials.
 
-Nếu reverse proxy nằm sau load balancer khác, $scheme, $host và $server_port tại Nginx có thể phản ánh hop trước chứ không phải client. Xác định trust chain và cấu hình thông tin proto/host từ load balancer tin cậy; không lấy mọi header vô điều kiện.
+If the reverse proxy sits behind another load balancer, `$scheme`, `$host`, and `$server_port` in Nginx may reflect the prior hop rather than the original client. Establish the trust chain and configure proto/host propagation from trusted load balancers; never accept arbitrary headers unconditionally.
 
-## 8. Cấu hình context path phía Nexus
+## 8. Configuring Context Path on Nexus
 
-Nexus cần biết context path mà nó phục vụ. Property/file chính xác tùy version và packaging; kiểm tra tài liệu cài đặt/networking đúng bản. Một số triển khai Nexus 3 dùng cấu hình context path trong nexus.properties, nhưng không áp dụng tên property hoặc thao tác restart từ tài liệu cũ nếu phiên bản đích khác.
+Nexus must know which context path it serves. Exact properties/files depend on version and packaging; verify installation/networking docs for your exact release. Some Nexus 3 deployments configure context paths in `nexus.properties`, but do not apply property names or restart steps from older docs if the target version differs.
 
-Quy trình an toàn:
-1. Ghi Nexus version và cách cài (archive, container, orchestration).
-2. Xác định context path hiện tại từ cấu hình/tài liệu đúng version.
-3. Quyết định root hay prefix và proxy giữ hay rewrite prefix.
-4. Sao lưu cấu hình theo quy trình quản trị.
-5. Thay đổi trên staging.
-6. Restart/redeploy khi tài liệu yêu cầu.
-7. Test UI, REST API, artifact URL và client protocol.
-8. Chỉ áp production qua change window.
+Safe procedure:
+1. Record the Nexus version and installation method (archive, container, orchestration).
+2. Check the current context path from documentation/configs for that exact version.
+3. Decide between root vs. prefix and whether the proxy preserves or rewrites the prefix.
+4. Back up configs per administrative procedures.
+5. Apply changes in staging.
+6. Restart/redeploy as required by documentation.
+7. Test UI, REST API, artifact URLs, and client protocols.
+8. Roll out to production only through a change window.
 
-Không sửa file runtime hoặc environment variable dựa trên tên property suy đoán. Trong container, kiểm tra mount/config injection để tránh sửa file tạm rồi mất khi redeploy.
+Never modify runtime files or environment variables based on guessed property names. In containers, inspect mounts/config injection to avoid editing ephemeral files that vanish on redeploy.
 
-## 9. Docker/OCI và package clients có yêu cầu riêng
+## 9. Docker/OCI and Package Clients Have Specific Requirements
 
-URL UI hoạt động không chứng minh mọi client hoạt động. Maven, npm, NuGet, PyPI, Docker/OCI và Raw có endpoint/protocol riêng.
+A working UI URL does not prove all clients work. Maven, npm, NuGet, PyPI, Docker/OCI, and Raw have distinct endpoints/protocols.
 
-| Client | Điều cần kiểm tra |
+| Client | What to verify |
 | --- | --- |
-| Browser/UI | Login, static assets, navigation và redirect |
-| REST API | Base path, authentication, pagination và absolute links |
-| Maven | Repository URL, metadata/POM/JAR download và redirect |
-| npm | Registry URL, scope mapping, tarball URL trong metadata |
-| NuGet | Service index và resource URLs trong response |
-| PyPI/pip | Simple index path và artifact links |
-| Docker/OCI | Registry host/port, Bearer challenge, token realm và upload path |
-| Raw/curl | Repository path, redirect, GET/PUT và checksum |
+| Browser/UI | Login, static assets, navigation, and redirects |
+| REST API | Base path, authentication, pagination, and absolute links |
+| Maven | Repository URL, metadata/POM/JAR downloads, and redirects |
+| npm | Registry URL, scope mapping, tarball URLs in metadata |
+| NuGet | Service index and resource URLs in responses |
+| PyPI/pip | Simple index path and artifact links |
+| Docker/OCI | Registry host/port, Bearer challenge, token realm, and upload paths |
+| Raw/curl | Repository path, redirects, GET/PUT, and checksums |
 
-Với Docker Registry, endpoint/port và Bearer token realm có thể có cấu hình riêng. UI dưới context path không có nghĩa Docker connector tự hoạt động dưới cùng path. Xác minh Docker connector/reverse proxy theo hướng dẫn Nexus Docker format; không ép mọi protocol vào một URL path nếu sản phẩm không hỗ trợ.
+For Docker Registry, endpoints/ports and Bearer token realms may have separate configurations. Having the UI under a context path does not mean a Docker connector automatically operates under that same path. Verify Docker connectors/reverse proxies per Nexus Docker format guides; never force all protocols onto one URL path if the product does not support it.
 
-### 9.1. Redirect trong package metadata
+### 9.1. Redirects in Package Metadata
 
-npm, NuGet và PyPI metadata có thể chứa URL resource/tarball/package download. Nếu Nexus/proxy công bố URL nội bộ hoặc scheme HTTP, client có thể lỗi dù index/service index ban đầu tải được. Kiểm URL trong metadata và log đã redaction.
+npm, NuGet, and PyPI metadata can embed resource/tarball/package download URLs. If Nexus/the proxy advertises an internal hostname or HTTP scheme, clients can fail even after fetching the initial index/service index. Inspect URLs inside metadata and redacted logs.
 
-## 10. Bảo vệ proxy trust boundary
+## 10. Protecting the Proxy Trust Boundary
 
-Forwarded headers ảnh hưởng link, redirect và đôi khi audit/logic security. Cần:
-- Chỉ proxy trong allowlist network được kết nối upstream.
-- Proxy biên ghi đè forwarded headers từ client.
-- Nexus không tin forwarded header từ nguồn tùy ý.
-- Upstream port không public.
-- Validate Host; không cho arbitrary Host tạo absolute link sai.
-- Không log Authorization, Cookie hoặc token.
-- Audit thay đổi cấu hình proxy và Nexus.
+Forwarded headers influence links, redirects, and sometimes security audits/logic. Ensure:
+- Only proxies on a network allowlist can connect upstream.
+- Edge proxies overwrite client-sent forwarded headers.
+- Nexus does not trust forwarded headers from arbitrary sources.
+- The upstream port is not public.
+- `Host` is validated; never allow an arbitrary `Host` to generate bogus absolute links.
+- `Authorization`, `Cookie`, and tokens are never logged.
+- Proxy and Nexus configuration changes are audited.
 
-Nếu có CDN/WAF/load balancer nhiều tầng, lập sơ đồ hop và chính sách append/overwrite. Không xác định IP bằng cách chọn phần tử đầu/cuối chuỗi một cách phỏng đoán.
+If a multi-tier CDN/WAF/load balancer exists, diagram the hops and append/overwrite policies. Never extract client IPs by guessing the first or last entry in a header chain.
 
-## 11. Kiểm thử redirect và path
+## 11. Testing Redirects and Paths
 
-### 11.1. Kiểm tra response headers
+### 11.1. Inspecting Response Headers
 
 ```bash
 curl --head --include \
   https://repo.acme.example/nexus/
 ```
 
-Theo dõi Location, Server, Content-Length và header phù hợp; không đưa Cookie hoặc Authorization vào báo cáo. HEAD có thể khác GET tùy endpoint.
+Inspect `Location`, `Server`, `Content-Length`, and relevant headers; omit `Cookie` and `Authorization` from reports. `HEAD` can behave differently from `GET` depending on the endpoint.
 
-Để xem redirect đầu tiên, không tự theo redirect:
+To inspect the first redirect without following it automatically:
 
 ```bash
 curl --silent --show-error --dump-header - --output /dev/null \
   https://repo.acme.example/nexus
 ```
 
-Dùng --location riêng khi muốn theo chuỗi redirect; ghi nhận từng hop để phát hiện loop hoặc host thay đổi.
+Use `--location` explicitly when tracing a redirect chain; record each hop to spot loops or unexpected host changes.
 
-### 11.2. Kiểm thử prefix
+### 11.2. Testing Prefixes
 
-Kiểm:
-- /nexus và /nexus/
-- Trang UI và static assets
-- REST API endpoint được version công bố
-- URL download artifact của repository test
-- Resource/tarball URL do package metadata trả về
+Verify:
+- `/nexus` and `/nexus/`
+- UI pages and static assets
+- Published REST API endpoints for your version
+- Test repository artifact download URLs
+- Resource/tarball URLs returned in package metadata
 
-Nếu context path là root, test tương ứng cho / và endpoint không prefix. Status 200 của trang login không đủ; kiểm nội dung static, authenticated API và artifact bytes.
+If the context path is root, test `/` and unprefixed endpoints accordingly. A `200` status on the login page is insufficient; verify static assets, authenticated APIs, and artifact bytes.
 
-### 11.3. Kiểm thử forwarded header spoofing
+### 11.3. Testing Forwarded Header Spoofing
 
-Trong staging, gửi request có forwarded headers giả mạo từ client. Reverse proxy phải ghi đè để Nexus vẫn tạo redirect đúng hostname/scheme public, không phản ánh host giả. Xác minh access log cũng không nhận diện nhầm IP do header không tin cậy.
+In staging, send requests with spoofed forwarded headers from a client. The reverse proxy must overwrite them so Nexus still emits redirects with the public hostname/scheme rather than reflecting the spoofed host. Confirm access logs also do not misidentify client IPs from untrusted headers.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Common Troubleshooting Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| Login xong redirect HTTP | Forwarded proto/Base URL sai | Proto proxy, canonical Base URL và Location |
-| Redirect tới hostname nội bộ | Host/X-Forwarded-Host hoặc Base URL sai | Proxy headers, host validation, app config |
-| Redirect mất /nexus | Context path không đồng bộ | Nexus context path, proxy rewrite, Base URL |
-| URL thành /nexus/nexus/... | Prefix được thêm hai lần | proxy_pass URI, rewrite và context path |
-| Redirect loop slash/no slash | Quy tắc proxy/app mâu thuẫn | /nexus vs /nexus/, Location từng hop |
-| UI thiếu CSS/JS | Static asset path bị strip/rewrite | Browser network, prefix và base URL |
-| REST API 404 sau proxy | API path bị rewrite/sai prefix | API context path, proxy logs và version |
-| Maven/npm metadata có nhưng artifact 404 | Resource URL sai | URL trong POM/packument/service index |
-| Docker login 401 dù UI login được | Bearer challenge/connector khác | Registry endpoint, realm, service/scope |
-| Upload lớn timeout/413 | Proxy body limit/buffering/timeout | Request size, buffering, timeout, storage |
-| TLS hostname mismatch | Certificate không khớp public host | SAN, chain, SNI và DNS |
-| IP client sai trong audit | X-Forwarded-For chain sai | Trust proxy list, append/overwrite |
-| Host giả xuất hiện trong Location | Proxy không overwrite header | Spoof test, host allowlist, proxy config |
-| Chỉ một node redirect sai | Proxy/backend config không đồng nhất | Load balancer target, config drift, node logs |
+| Post-login redirects to HTTP | Wrong forwarded proto/Base URL | Proxy proto, canonical Base URL, and `Location` |
+| Redirects to internal hostname | Wrong `Host`/`X-Forwarded-Host` or Base URL | Proxy headers, host validation, app config |
+| Redirect drops `/nexus` | Out-of-sync context paths | Nexus context path, proxy rewrite, Base URL |
+| URL becomes `/nexus/nexus/...` | Prefix added twice | `proxy_pass` URI, rewrites, and context path |
+| Trailing slash/no-slash redirect loop | Conflicting proxy/app rules | `/nexus` vs `/nexus/`, `Location` per hop |
+| UI missing CSS/JS | Static asset path stripped/rewritten | Browser network tab, prefix, and base URL |
+| REST API 404 behind proxy | API path rewritten/wrong prefix | API context path, proxy logs, and version |
+| Maven/npm metadata works, artifact 404 | Wrong resource URL | URLs in POM/packument/service index |
+| Docker login 401 despite UI login working | Different Bearer challenge/connector | Registry endpoint, realm, service/scope |
+| Large upload timeout/413 | Proxy body limit/buffering/timeout | Request size, buffering, timeouts, storage |
+| TLS hostname mismatch | Certificate does not match public host | SAN, chain, SNI, and DNS |
+| Wrong client IP in audit logs | Broken `X-Forwarded-For` chain | Trusted proxy list, append/overwrite rules |
+| Spoofed host appears in `Location` | Proxy failed to overwrite header | Spoof test, host allowlist, proxy config |
+| Only one node redirects incorrectly | Inconsistent proxy/backend config | Load balancer targets, config drift, node logs |
 
 Runbook:
-1. Ghi public URL, method, status và Location sau redaction.
-2. Ghi Nexus version, context path và proxy/load balancer chain.
-3. Xác định request có tới đúng upstream không.
-4. So sánh public origin/path với upstream origin/path.
-5. Kiểm Host, X-Forwarded-Host, Proto, Port và For tại trust boundary.
-6. Xác nhận proxy ghi đè header do client gửi.
-7. Kiểm Base URL/context path theo Nexus version.
-8. Kiểm từng redirect hop, static asset/API/package URL.
-9. Test protocol riêng bằng Maven/npm/NuGet/Docker/Raw client.
-10. Thay đổi trên staging, chạy test matrix rồi rollout.
-11. Giữ request ID/log đã redaction và cập nhật runbook.
+1. Record the redacted public URL, method, status, and `Location`.
+2. Record Nexus version, context path, and proxy/load balancer chain.
+3. Confirm requests reach the intended upstream.
+4. Compare public origin/path with upstream origin/path.
+5. Check `Host`, `X-Forwarded-Host`, `Proto`, `Port`, and `For` at the trust boundary.
+6. Confirm the proxy overwrites client-sent headers.
+7. Verify Base URL/context path for the Nexus version.
+8. Check every redirect hop, static asset, API, and package URL.
+9. Test individual protocols with Maven/npm/NuGet/Docker/Raw clients.
+10. Apply changes in staging, run the test matrix, then roll out.
+11. Retain redacted request IDs/logs and update the runbook.
 
-Không khắc phục bằng cách tin arbitrary host, trust mọi forwarded headers hoặc tắt TLS validation.
+Never fix issues by trusting arbitrary hosts, trusting all forwarded headers, or disabling TLS validation.
 
-## 13. Thay đổi cấu hình và triển khai an toàn
+## 13. Safe Configuration Changes and Deployment
 
-Trước khi đổi proxy/context path:
-- Xác định owner Nexus, DNS, load balancer, WAF và certificate.
-- Ghi URL/path hiện tại và mọi integration client.
-- Lưu cấu hình proxy/Nexus đã redaction và backup theo quy trình.
-- Chuẩn bị test identity và artifact test.
-- Chọn maintenance window nếu cần restart hoặc đổi DNS.
-- Có rollback config đã thử và người quyết định rollback.
+Before changing proxy/context path configs:
+- Identify owners for Nexus, DNS, load balancer, WAF, and certificates.
+- Document current URLs/paths and all client integrations.
+- Save redacted proxy/Nexus configs and back them up per procedure.
+- Prepare test identities and test artifacts.
+- Schedule a maintenance window if restarts or DNS updates are required.
+- Prepare a tested rollback config and designate who authorizes rollback.
 
-Sau thay đổi, kiểm UI, login/logout, REST API, package managers, Docker/OCI nếu dùng, Raw download/upload, redirect, TLS và log. Nếu có nhiều proxy node, bảo đảm cùng config/version và reload theo đúng thứ tự.
+After changes, test the UI, login/logout, REST API, package managers, Docker/OCI if used, Raw download/upload, redirects, TLS, and logs. With multiple proxy nodes, verify identical config/versions across nodes and reload in sequence.
 
-Khi đổi domain/context path, cập nhật pipeline config, webhook callback URLs, client settings, firewall allowlist, certificate SAN, monitoring probes và tài liệu vận hành. Tránh duy trì hai canonical URL lâu hơn cần thiết nếu gây cache hoặc token scope khác nhau.
+When changing a domain/context path, update pipeline configs, webhook callback URLs, client settings, firewall allowlists, certificate SANs, monitoring probes, and operational docs. Avoid keeping two canonical URLs active longer than necessary if they cause divergent caches or token scopes.
 
-## 14. Tình huống thực hành
+## 14. Practice Scenarios
 
-**Tình huống A.** User vào https://repo.acme.example/nexus/, login thành công nhưng bị chuyển tới http://nexus-internal:8081.
+**Scenario A.** A user visits `https://repo.acme.example/nexus/`, logs in successfully, and gets redirected to `http://nexus-internal:8081`.
 
-**Đáp án:** Nexus đang thấy origin upstream hoặc Base URL sai. Kiểm forwarded host/proto/port, proxy overwrite và cấu hình Base URL được hỗ trợ. Xác minh Location sau sửa.
+**Answer:** Nexus is seeing the upstream origin or has a wrong Base URL. Check forwarded host/proto/port, proxy overwrites, and supported Base URL settings. Verify `Location` after fixing.
 
-**Tình huống B.** UI tải được nhưng CSS/JS trả 404.
+**Scenario B.** The UI HTML loads, yet CSS/JS return 404.
 
-**Đáp án:** Public prefix và upstream context path không đồng bộ. Kiểm browser network, proxy path rewrite, Nexus context path và link asset. Test /nexus và /nexus/.
+**Answer:** Public prefix and upstream context path are out of sync. Check browser network traces, proxy path rewrites, Nexus context path, and asset links. Test `/nexus` and `/nexus/`.
 
-**Tình huống C.** Redirect thành /nexus/nexus/.
+**Scenario C.** Redirects become `/nexus/nexus/`.
 
-**Đáp án:** Prefix bị thêm cả ở proxy và ứng dụng. Chọn một mô hình path rõ, xác nhận upstream path và điều chỉnh rewrite/Base URL trong staging.
+**Answer:** The prefix is being added at both the proxy and the application. Pick a single clear path model, confirm the upstream path, and adjust rewrites/Base URL in staging.
 
-**Tình huống D.** Client gửi X-Forwarded-Proto=https nhưng request tới proxy thực tế là HTTP.
+**Scenario D.** A client sends `X-Forwarded-Proto=https` even though the connection to the proxy is actually HTTP.
 
-**Đáp án:** Proxy biên phải ghi đè header theo kết nối thực tế. Không tin giá trị client tự gửi; kiểm spoofing và log sau proxy.
+**Answer:** The edge proxy must overwrite the header based on the real incoming connection. Never trust client-supplied values; run spoofing tests and inspect post-proxy logs.
 
-**Tình huống E.** Maven tải POM từ Nexus nhưng JAR URL trong response dùng hostname nội bộ.
+**Scenario E.** Maven downloads a POM from Nexus, yet the JAR URL in the response uses an internal hostname.
 
-**Đáp án:** Xem resource URL và redirect response; kiểm public Base URL, forwarded host/scheme và proxy rewrite. Kiểm hash/source trước khi kết luận lỗi storage.
+**Answer:** Check resource URLs and redirect responses; inspect public Base URL, forwarded host/scheme, and proxy rewrites. Verify hashes/sources before blaming storage.
 
-**Tình huống F.** Docker login hỏng sau khi đặt Nexus dưới /nexus.
+**Scenario F.** Docker login breaks after placing Nexus under `/nexus`.
 
-**Đáp án:** Docker connector/registry challenge có routing riêng. Kiểm endpoint/port, realm/service/scope và hướng dẫn Docker reverse proxy của Nexus version; không giả định UI context path áp dụng cho registry.
+**Answer:** Docker connectors/registry challenges use distinct routing. Check endpoint/port, realm/service/scope, and Docker reverse proxy guidance for your Nexus version; do not assume the UI context path applies to the registry.
 
-**Tình huống G.** Access log ghi IP do attacker gửi trong header.
+**Scenario G.** Access logs record an IP injected by an attacker in a header.
 
-**Đáp án:** Proxy chưa thiết lập trust boundary. Xóa/ghi đè forwarded chain từ client, giới hạn upstream và chỉ tin proxy được quản lý.
+**Answer:** The proxy has not enforced a trust boundary. Strip/overwrite client-supplied forwarded chains, restrict upstream access, and trust only managed proxies.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance Checklist
 
-- [ ] Nexus version/edition và topology proxy đã được ghi nhận.
-- [ ] Public origin, path prefix và upstream path được mô tả rõ.
-- [ ] Context path Nexus khớp cách proxy giữ hoặc rewrite path.
-- [ ] Base URL/canonical URL đúng public HTTPS host nếu version dùng cấu hình này.
-- [ ] Host, X-Forwarded-Host, Proto, Port và For được xử lý theo trust policy.
-- [ ] Proxy biên ghi đè header giả mạo từ client.
-- [ ] Nexus upstream chỉ truy cập qua network/proxy được phép.
-- [ ] TLS certificate, SAN, chain và renewal được quản lý.
-- [ ] Redirect Location đúng scheme/host/port/path, không loop hoặc prefix kép.
-- [ ] UI/static assets và REST API hoạt động dưới context path.
-- [ ] Maven/npm/NuGet/PyPI/Docker/Raw được test theo protocol sử dụng.
-- [ ] Docker connector/Bearer challenge được kiểm tra riêng nếu có.
-- [ ] Upload/download lớn, timeout và body-size limit được test.
-- [ ] Log không ghi credential và nhận diện client IP theo proxy trust.
-- [ ] Có staging test, rollback plan, owner và monitoring sau triển khai.
+- [ ] Nexus version/edition and proxy topology are documented.
+- [ ] Public origin, path prefix, and upstream path are clearly defined.
+- [ ] Nexus context path matches how the proxy preserves or rewrites paths.
+- [ ] Base URL/canonical URL matches the public HTTPS host if used by the version.
+- [ ] `Host`, `X-Forwarded-Host`, `Proto`, `Port`, and `For` are handled per trust policy.
+- [ ] Edge proxy overwrites spoofed client headers.
+- [ ] Upstream Nexus is reachable only via authorized networks/proxies.
+- [ ] TLS certificate, SAN, chain, and renewal are managed.
+- [ ] Redirect `Location` uses the right scheme/host/port/path without loops or double prefixes.
+- [ ] UI/static assets and REST API work under the context path.
+- [ ] Maven/npm/NuGet/PyPI/Docker/Raw are tested for used protocols.
+- [ ] Docker connectors/Bearer challenges are tested separately if applicable.
+- [ ] Large uploads/downloads, timeouts, and body-size limits are tested.
+- [ ] Logs exclude credentials and record client IPs per proxy trust rules.
+- [ ] Staging tests, rollback plan, owner, and post-deploy monitoring are in place.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Khi Nexus chạy sau reverse proxy, URL client nhìn thấy có thể khác request Nexus nhận ở upstream. Forwarded headers cung cấp thông tin host, scheme, port và client IP; context path xác định prefix ứng dụng; Base URL và redirect quyết định link/Location Nexus trả về. Ba lớp này phải thống nhất với cách proxy giữ hoặc rewrite đường dẫn.
+When Nexus runs behind a reverse proxy, the URL clients see can differ from the request Nexus receives upstream. Forwarded headers carry host, scheme, port, and client IP metadata; the context path defines the application prefix; Base URL and redirects determine the links/`Location` headers Nexus returns. All three layers must align with how the proxy preserves or rewrites paths.
 
-Chỉ tin forwarded headers từ proxy được kiểm soát, ghi đè giá trị client gửi, giữ TLS và hostname hợp lệ, đồng thời kiểm thử từng protocol của repository. Một trang UI trả 200 chưa đủ chứng minh cấu hình đúng: hãy xác minh redirect, static assets, REST API, package download/upload và Docker challenge nếu có. Với cấu hình theo đúng version, staging matrix và rollback plan, Nexus có thể được công bố ổn định qua reverse proxy mà không lộ hostname nội bộ hoặc làm sai URL artifact.
-
+Trust forwarded headers only from controlled proxies, overwrite client-supplied values, maintain valid TLS and hostnames, and test every repository protocol. A `200` on a UI page is not enough to prove the configuration is right: verify redirects, static assets, REST APIs, package downloads/uploads, and Docker challenges if applicable. With version-accurate configs, a staging test matrix, and a rollback plan, Nexus can be exposed reliably behind a reverse proxy without leaking internal hostnames or breaking artifact URLs.

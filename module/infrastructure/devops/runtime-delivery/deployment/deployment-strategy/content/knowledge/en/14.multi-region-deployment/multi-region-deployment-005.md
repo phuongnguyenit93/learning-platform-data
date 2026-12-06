@@ -1,12 +1,12 @@
-# Đảm bảo tương thích giữa các vùng đang chạy phiên bản khác nhau
+# Ensuring Compatibility Between Regions Running Different Versions
 
-> **Phạm vi bài học:** Triển khai đa vùng (Multi-Region Deployment) trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn duy trì khả năng giao tiếp và phục vụ nghiệp vụ khi các region đang chạy nhiều phiên bản ứng dụng khác nhau trong giai đoạn rollout, failover hoặc rollback. Trọng tâm là tương thích API, schema dữ liệu, event, cache, cấu hình, replication và quy trình phát hành theo vùng.
+> **Lesson Scope:** Multi-Region Deployment in module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson guides maintaining communication and business serving capability when regions are running different application versions during rollout, failover, or rollback. The focus is on compatibility across APIs, data schemas, events, caches, configuration, replication, and per-region release workflows.
 
-## 1. Vì sao các region có thể chạy phiên bản khác nhau?
+## 1. Why Can Regions Run Different Versions?
 
-Một hệ thống đa vùng thường không cập nhật tất cả region trong cùng một thời điểm. Nhóm vận hành có thể triển khai lần lượt để giảm blast radius, kiểm tra một region trước khi mở rộng, hoặc giữ một vùng ở phiên bản cũ làm phương án dự phòng. Trong thời gian đó, các phiên bản khác nhau phải cùng tham gia một hệ thống phân tán.
+A multi-region system usually does not update all regions at the exact same moment. The operations team may deploy sequentially to reduce blast radius, validate one region before expanding, or keep one region on the old version as a fallback. During that time, different versions must participate together in one distributed system.
 
-Ví dụ dịch vụ checkout có hai region:
+Example of a checkout service with two regions:
 
 ~~~text
                  Global DNS / Traffic Manager
@@ -21,94 +21,94 @@ Ví dụ dịch vụ checkout có hai region:
                     Shared event / data platform
 ~~~
 
-Khi Region A đã lên v2 còn Region B vẫn ở v1, có thể xuất hiện các tình huống:
+When Region A has upgraded to v2 while Region B remains on v1, the following situations can occur:
 
-- Request được xử lý tại Region A nhưng gọi một service ở Region B vẫn chạy v1.
-- Region A phát event có field mới mà consumer v1 chưa hiểu.
-- Người dùng được định tuyến sang Region B sau failover nhưng session/cache đã được tạo bởi v2.
-- Database schema đã được mở rộng bởi release mới trong khi ứng dụng cũ vẫn đọc/ghi.
-- Hai region cùng ghi dữ liệu theo logic khác nhau.
-- Một region rollback về v1 sau khi region khác đã tạo dữ liệu theo format mới.
+- A request processed in Region A calls a service in Region B still running v1.
+- Region A emits an event with a new field that a v1 consumer does not understand yet.
+- A user is routed to Region B after failover, yet their session/cache was created by v2.
+- The database schema has been expanded by the new release while the old application still reads/writes.
+- Two regions write data concurrently using different logic.
+- One region rolls back to v1 after another region has already written data in the new format.
 
-Đây là **version skew**: các thành phần cùng hệ thống không ở cùng một phiên bản tại cùng thời điểm. Version skew không phải lúc nào cũng là lỗi; nó là trạng thái bình thường trong rollout dần, nhưng phải được thiết kế và kiểm soát.
+This is **version skew**: components within the same system are not on the same version at the same point in time. Version skew is not always a bug; it is a normal state during gradual rollout, but it must be designed for and controlled.
 
-Mục tiêu không phải bắt mọi region luôn chạy cùng image trong từng giây. Mục tiêu là đảm bảo mọi tổ hợp phiên bản được phép cùng tồn tại vẫn giao tiếp đúng, xử lý dữ liệu an toàn và có đường phục hồi.
+The goal is not to force every region to always run the exact same image every second. The goal is to guarantee that every version combination permitted to coexist still communicates properly, handles data safely, and has a recovery path.
 
-## 2. Các chiều tương thích cần kiểm soát
+## 2. Compatibility Dimensions to Control
 
-Tương thích đa vùng rộng hơn việc hai API cùng trả HTTP 200. Cần kiểm tra các hợp đồng và trạng thái mà nhiều phiên bản cùng sử dụng.
+Multi-region compatibility is broader than two APIs both returning HTTP 200. You must inspect all contracts and states shared by multiple versions.
 
-| Lớp | Ví dụ khác biệt giữa v1 và v2 | Rủi ro khi không tương thích |
+| Layer | Example difference between v1 and v2 | Risk when incompatible |
 | --- | --- | --- |
-| API/request/response | Thêm field, đổi tên field, đổi enum hoặc ý nghĩa status | Service cũ parse lỗi hoặc diễn giải sai |
-| Database schema | Thêm cột, đổi kiểu, drop cột | Phiên bản cũ không query/ghi được |
-| Event/message | Producer v2 phát schema mới, consumer v1 chưa hỗ trợ | Message bị reject, poison hoặc mất xử lý |
-| Cache/session | Đổi serialization, key format hoặc token claim | Cache miss, deserialize lỗi, logout hoặc sai quyền |
-| Configuration/feature flag | Hai region nhận config khác thời điểm | Hành vi không nhất quán |
-| Protocol/library | TLS, compression, RPC hoặc client library thay đổi | Kết nối giữa các phiên bản thất bại |
-| Business semantics | Cùng field nhưng đổi ý nghĩa hoặc quy tắc tính | Giao dịch sai dù schema vẫn hợp lệ |
-| Background jobs | Hai phiên bản chạy scheduler/consumer cùng lúc | Side effect trùng, xử lý không đúng thứ tự |
-| Replication/consistency | Logic ghi khác nhau, replication lag | Conflict, stale read hoặc split brain |
-| Identity/security | Token claim, key rotation, permission model thay đổi | Region khác không xác thực/ủy quyền được |
+| API/request/response | Adding fields, renaming fields, changing enums or status meanings | Old service fails to parse or misinterprets |
+| Database schema | Adding columns, changing types, dropping columns | Old version cannot query or write |
+| Event/message | v2 producer emits new schema, v1 consumer does not support it | Messages rejected, poisoned, or dropped |
+| Cache/session | Changing serialization, key format, or token claims | Cache misses, deserialization errors, logouts, or wrong permissions |
+| Configuration/feature flag | Two regions receive configs at different times | Inconsistent behavior |
+| Protocol/library | TLS, compression, RPC, or client library changes | Connections between versions fail |
+| Business semantics | Same field but changed meaning or calculation rules | Wrong transactions despite valid schema |
+| Background jobs | Two versions run schedulers/consumers concurrently | Duplicate side effects, out-of-order processing |
+| Replication/consistency | Different write logic, replication lag | Conflicts, stale reads, or split-brain |
+| Identity/security | Token claims, key rotation, permission model changes | Other regions fail authentication/authorization |
 
-Một thay đổi có thể tương thích về cấu trúc nhưng không tương thích về ngữ nghĩa. Ví dụ field \`status\` vẫn là string, nhưng v2 thêm giá trị \`SETTLED_PENDING_RECONCILIATION\`; nếu v1 mặc định mọi giá trị chưa biết là \`FAILED\`, dữ liệu vẫn parse được nhưng nghiệp vụ bị sai.
+A change can be structurally compatible yet semantically incompatible. For instance, the `status` field remains a string, but v2 adds `SETTLED_PENDING_RECONCILIATION`; if v1 defaults every unknown value to `FAILED`, the data still parses yet business logic fails.
 
-Vì vậy, cần đánh giá cả **wire compatibility**, **data compatibility** và **semantic compatibility**.
+Therefore, you must evaluate **wire compatibility**, **data compatibility**, and **semantic compatibility**.
 
-## 3. Xây dựng ma trận version skew được phép
+## 3. Building an Allowed Version Skew Matrix
 
-Trước khi phát hành, liệt kê các tổ hợp phiên bản có thể cùng tồn tại. Không cần hỗ trợ mọi tổ hợp tưởng tượng; cần hỗ trợ những tổ hợp thực tế có thể xuất hiện trong rollout, failover và rollback.
+Before releasing, list the version combinations that can coexist. You do not need to support every imaginable combination; you need to support the real combinations that can appear during rollout, failover, and rollback.
 
-Ví dụ:
+Example:
 
-| Thành phần | Region A | Region B | Tổ hợp cần kiểm chứng |
+| Component | Region A | Region B | Combination to verify |
 | --- | --- | --- | --- |
-| Checkout API | v2 | v1 | API v2 gọi service v1 |
-| Order consumer | v2 | v1 | Event do v2 phát được v1 consume |
-| Database schema | Expanded S2 | Expanded S2 | v1 và v2 cùng đọc/ghi S2 |
-| Cache | key v2 | key v1 | Không deserialize nhầm hoặc mất session |
-| Feature flag | revision 42 | revision 41 | Giá trị khác nhau có an toàn không |
-| Gateway | route policy 2 | route policy 1 | Routing và header tương thích |
-| Token | claim set v2 | validator v1 | Token mới có được region cũ chấp nhận? |
+| Checkout API | v2 | v1 | API v2 calling service v1 |
+| Order consumer | v2 | v1 | Events emitted by v2 consumed by v1 |
+| Database schema | Expanded S2 | Expanded S2 | Both v1 and v2 reading/writing S2 |
+| Cache | key v2 | key v1 | No mis-deserialization or lost sessions |
+| Feature flag | revision 42 | revision 41 | Are differing values safe |
+| Gateway | route policy 2 | route policy 1 | Compatible routing and headers |
+| Token | claim set v2 | validator v1 | Is the new token accepted by the old region? |
 
-Có thể định nghĩa ma trận release:
+You can define a release matrix:
 
-| Producer | Consumer | Hỗ trợ? | Điều kiện |
+| Producer | Consumer | Supported? | Condition |
 | --- | --- | --- | --- |
-| v1 | v1 | Có | Baseline |
-| v1 | v2 | Có | v2 đọc schema cũ |
-| v2 | v1 | Có điều kiện | Chỉ phát field/event cũ cho đến khi consumer v1 được nâng cấp |
-| v2 | v2 | Có | Contract mới |
-| v2 rollback về v1 | Data schema S2 | Có điều kiện | S2 vẫn giữ cấu trúc v1 cần dùng |
-| v2 | consumer v1 sau failover | Có điều kiện | Message format tương thích ngược |
+| v1 | v1 | Yes | Baseline |
+| v1 | v2 | Yes | v2 reads old schema |
+| v2 | v1 | Conditional | Emit only old fields/events until consumer v1 is upgraded |
+| v2 | v2 | Yes | New contract |
+| v2 rollback to v1 | Data schema S2 | Conditional | S2 retains structures required by v1 |
+| v2 | consumer v1 after failover | Conditional | Backward-compatible message format |
 
-Đánh dấu rõ các tổ hợp **được hỗ trợ**, **chỉ hỗ trợ trong thời gian chuyển tiếp** và **không được phép**. Nếu v2 không tương thích v1, không được triển khai v2 tại một region trong khi traffic hoặc event vẫn có thể đi tới consumer v1.
+Clearly mark combinations as **supported**, **supported only during transition**, and **prohibited**. If v2 is incompatible with v1, do not deploy v2 in one region while traffic or events can still reach v1 consumers.
 
-## 4. Tương thích API giữa các phiên bản
+## 4. API Compatibility Across Versions
 
-### 4.1. Ưu tiên thay đổi additive
+### 4.1. Prefer Additive Changes
 
-Các thay đổi thường dễ tương thích hơn:
+Changes that are generally easier to keep compatible:
 
-- Thêm field response optional với default hợp lý.
-- Thêm endpoint mới mà không thay endpoint cũ.
-- Thêm query parameter optional.
-- Mở rộng khả năng xử lý mà vẫn giữ nguyên ý nghĩa field cũ.
-- Cho consumer bỏ qua field chưa biết nếu contract cho phép.
+- Adding optional response fields with sensible defaults.
+- Adding new endpoints without replacing old endpoints.
+- Adding optional query parameters.
+- Expanding handling capability while preserving existing field meanings.
+- Letting consumers ignore unknown fields if the contract permits.
 
-Các thay đổi có rủi ro cao:
+High-risk changes:
 
-- Đổi tên hoặc xóa field đang được sử dụng.
-- Đổi type, format, đơn vị hoặc nullability.
-- Đổi ý nghĩa của status hoặc enum.
-- Chuyển field optional thành required.
-- Thay đổi thứ tự hoặc quy tắc phân trang.
-- Thay đổi authentication/authorization mà không có giai đoạn chuyển tiếp.
-- Đổi mã lỗi hoặc retry semantics khiến client cũ xử lý sai.
+- Renaming or removing fields currently in use.
+- Changing types, formats, units, or nullability.
+- Changing meanings of statuses or enums.
+- Turning an optional field into a required field.
+- Changing ordering or pagination rules.
+- Changing authentication/authorization without a transition phase.
+- Changing error codes or retry semantics such that old clients misbehave.
 
-### 4.2. Ví dụ response tương thích
+### 4.2. Example of a Compatible Response
 
-v1 trả:
+v1 returns:
 
 ~~~json
 {
@@ -118,7 +118,7 @@ v1 trả:
 }
 ~~~
 
-v2 có thể thêm field optional:
+v2 can add optional fields:
 
 ~~~json
 {
@@ -130,331 +130,331 @@ v2 có thể thêm field optional:
 }
 ~~~
 
-Consumer v1 vẫn hoạt động nếu nó bỏ qua field không biết và không có logic xác thực schema cứng yêu cầu đúng số field. Ngược lại, nếu v2 đổi \`totalAmount\` từ đơn vị đồng sang đơn vị xu mà vẫn giữ tên và type, đây là thay đổi ngữ nghĩa phá vỡ contract dù JSON hợp lệ.
+Consumer v1 still works if it ignores unknown fields and lacks strict schema validation requiring an exact field count. Conversely, if v2 changes `totalAmount` from VND dong to cents while keeping the same name and type, that is a semantic change that breaks the contract even though the JSON is valid.
 
-### 4.3. Consumer-driven contract tests
+### 4.3. Consumer-Driven Contract Tests
 
-Mỗi service consumer nên có contract test cho các request/response mà nó phụ thuộc. Trước release, kiểm tra:
+Each service consumer should have contract tests for the requests/responses it depends on. Before release, verify:
 
-- Provider v2 vẫn đáp ứng contract mà consumer v1 yêu cầu.
-- Consumer v2 vẫn xử lý response của provider v1 trong giai đoạn chuyển tiếp.
-- Unknown fields/enum được xử lý theo chính sách rõ ràng.
-- Timeout, retry, pagination, error code và auth vẫn tương thích.
-- Contract test chạy cho các region hoặc deployment profile có cấu hình khác nhau nếu hành vi khác biệt.
+- Provider v2 still satisfies contracts required by consumer v1.
+- Consumer v2 still handles responses from provider v1 during transition.
+- Unknown fields/enums are handled per clear policy.
+- Timeouts, retries, pagination, error codes, and auth remain compatible.
+- Contract tests run for regions or deployment profiles with differing configs if behavior varies.
 
-Không chỉ test v2 gọi v2. Tổ hợp quan trọng nhất trong rollout là v2 ↔ v1.
+Do not test only v2 calling v2. The most critical combination during rollout is v2 ↔ v1.
 
-### 4.4. Version negotiation
+### 4.4. Version Negotiation
 
-Khi không thể giữ một contract duy nhất, có thể dùng versioned endpoint, media type hoặc capability negotiation. Tuy nhiên, phải có chính sách rõ về:
+When a single contract cannot be maintained, you can use versioned endpoints, media types, or capability negotiation. However, define clear policies on:
 
-- Phiên bản mặc định.
-- Thời hạn hỗ trợ phiên bản cũ.
-- Cách client/service chọn version.
-- Hành vi khi peer không hỗ trợ capability.
-- Telemetry để biết còn consumer nào dùng contract cũ.
+- Default version.
+- Deprecation timeline for old versions.
+- How clients/services select versions.
+- Behavior when a peer does not support a capability.
+- Telemetry to see which consumers still use the old contract.
 
-Không tạo version mới chỉ để che giấu một thay đổi có thể làm additive. Versioning làm tăng số contract cần vận hành và kiểm thử.
+Do not create a new version just to hide a change that could be additive. Versioning increases the number of contracts to operate and test.
 
-## 5. Database schema tương thích khi rollout lệch vùng
+## 5. Compatible Database Schemas During Staggered Regional Rollouts
 
-Database là điểm rủi ro lớn vì nhiều region có thể dùng chung database, database cluster replicated hoặc mỗi region có database riêng được đồng bộ.
+Databases are a high-risk point because multiple regions may share a database, use a replicated database cluster, or have separate synchronized databases per region.
 
 ### 5.1. Expand – Migrate – Contract
 
-Một quy trình an toàn thường chia thành ba giai đoạn:
+A safe workflow is typically split into three phases:
 
-1. **Expand:** thêm cột/bảng/index mới theo cách không phá vỡ code cũ.
-2. **Migrate:** deploy code mới có thể đọc/ghi tương thích, backfill dữ liệu và xác minh.
-3. **Contract:** chỉ xóa cấu trúc cũ sau khi mọi region, worker và consumer đã ngừng dùng nó, hết thời hạn rollback và có phê duyệt.
+1. **Expand:** add new columns/tables/indexes in a way that does not break old code.
+2. **Migrate:** deploy new code capable of compatible reads/writes, backfill data, and verify.
+3. **Contract:** remove old structures only after all regions, workers, and consumers have stopped using them, the rollback window has expired, and approval is granted.
 
-Ví dụ đổi \`customer_name\` thành \`display_name\`:
+Example of renaming `customer_name` to `display_name`:
 
-**Giai đoạn Expand**
+**Expand Phase**
 
 ~~~sql
 ALTER TABLE customers ADD COLUMN display_name VARCHAR(200);
 ~~~
 
-Giữ cột \`customer_name\` để v1 vẫn hoạt động.
+Keep the `customer_name` column so v1 continues functioning.
 
-**Giai đoạn chuyển tiếp**
+**Transition Phase**
 
-v2 có thể đọc \`display_name\` nếu có, fallback sang \`customer_name\`; khi ghi, duy trì dữ liệu theo quy tắc tương thích đã thiết kế. Backfill chạy theo batch, có checkpoint và có thể retry.
+v2 can read `display_name` if present, falling back to `customer_name`; on write, maintain data according to designed compatibility rules. Backfills run in batches with checkpoints and retry support.
 
-**Giai đoạn Contract**
+**Contract Phase**
 
-Chỉ xóa \`customer_name\` sau khi xác minh tất cả region đã chạy phiên bản không còn phụ thuộc cột cũ, consumer/job cũ đã hết, dữ liệu đã đối soát và rollback về v1 không còn nằm trong chính sách.
+Drop `customer_name` only after verifying all regions run versions no longer depending on the old column, old consumers/jobs are gone, data is reconciled, and rolling back to v1 is no longer within policy.
 
-Không chạy migration phá hủy chỉ vì một region đã lên v2. Region khác có thể vẫn chạy v1 hoặc cần rollback về v1 sau sự cố.
+Do not run destructive migrations simply because one region has moved to v2. Other regions may still run v1 or need to roll back to v1 after an incident.
 
-### 5.2. Không mặc định DDL replicated giống nhau ở mọi nền tảng
+### 5.2. Do Not Assume DDL Replicates Identically Across All Platforms
 
-Với database replication, cần hiểu cách DDL được áp dụng:
+With database replication, understand how DDL is applied:
 
-- Có hệ thống replicate schema change tự động.
-- Có hệ thống cần chạy migration riêng trên từng cluster/region.
-- Có hệ thống hỗ trợ DDL online nhưng vẫn có lock hoặc replication lag.
-- Có hệ thống có writer chính và read replica; migration phải theo đúng thứ tự của nền tảng.
+- Some systems replicate schema changes automatically.
+- Some systems require running migrations separately on each cluster/region.
+- Some systems support online DDL yet still incur locks or replication lag.
+- Some systems have a primary writer and read replicas; migrations must follow platform ordering rules.
 
-Kiểm tra migration state ở từng database/region. Không chạy migration độc lập song song ở nhiều region nếu nền tảng yêu cầu một migration owner hoặc một primary writer.
+Verify migration state in each database/region. Do not run independent migrations in parallel across multiple regions if the platform requires a single migration owner or single primary writer.
 
-### 5.3. Tránh dual-write thiếu kiểm soát
+### 5.3. Avoid Uncontrolled Dual-Writes
 
-Khi cần ghi cả cột cũ và mới, dual-write có thể tạo inconsistency nếu một thao tác thành công còn thao tác kia thất bại. Cần:
+When needing to write both old and new columns, dual-writes can create inconsistency if one operation succeeds and the other fails. Ensure:
 
-- Transaction nếu hai thay đổi cùng nằm trong một transactional database.
-- Outbox/CDC hoặc workflow có retry và reconciliation nếu ghi qua hệ thống khác.
-- Idempotency và checkpoint cho backfill.
-- Metric đo tỷ lệ bản ghi lệch.
-- Quy tắc xác định nguồn dữ liệu chuẩn trong từng giai đoạn.
+- Transactions if both updates live inside one transactional database.
+- Outbox/CDC or workflows with retries and reconciliation if writing across different systems.
+- Idempotency and checkpoints for backfills.
+- Metrics measuring record mismatch rates.
+- Rules defining the authoritative data source in each phase.
 
-Không bật dual-write ở một region rồi giả định mọi region khác sẽ có dữ liệu mới ngay lập tức.
+Do not enable dual-write in one region and assume every other region has the new data immediately.
 
-## 6. Event và message compatibility giữa các region
+## 6. Event and Message Compatibility Across Regions
 
-Trong hệ thống event-driven, một region có thể publish event còn region khác consume. Producer và consumer thường được nâng cấp ở thời điểm khác nhau.
+In event-driven systems, one region may publish events while another region consumes them. Producers and consumers are frequently upgraded at different times.
 
-### 6.1. Quy tắc thay đổi schema event
+### 6.1. Event Schema Change Rules
 
-Ưu tiên:
+Prefer:
 
-- Thêm field optional có default rõ.
-- Consumer bỏ qua field không biết khi phù hợp.
-- Giữ nguyên type và ý nghĩa field hiện có.
-- Thêm enum value chỉ khi mọi consumer xử lý unknown value an toàn.
-- Dùng schema registry/compatibility check nếu nền tảng hỗ trợ.
-- Version hóa event khi không thể thay đổi additive.
+- Adding optional fields with clear defaults.
+- Consumers ignoring unknown fields where appropriate.
+- Preserving existing field types and meanings.
+- Adding enum values only when all consumers handle unknown values safely.
+- Using schema registry/compatibility checks if supported by the platform.
+- Versioning events when additive changes are not possible.
 
-Tránh:
+Avoid:
 
-- Đổi tên/xóa field đang được consumer dùng.
-- Đổi kiểu dữ liệu hoặc đơn vị.
-- Thay đổi meaning của event type.
-- Đưa field mới thành bắt buộc trước khi consumer được nâng cấp.
-- Publish event v2 mà consumer v1 parse strict và reject.
+- Renaming/removing fields currently used by consumers.
+- Changing data types or units.
+- Changing the meaning of an event type.
+- Making a new field required before consumers are upgraded.
+- Publishing v2 events that v1 consumers strictly parse and reject.
 
-### 6.2. Consumer-first rollout
+### 6.2. Consumer-First Rollout
 
-Một thứ tự thường an toàn:
+A generally safe sequence:
 
-1. Nâng cấp consumer để đọc được cả event cũ và event mới.
-2. Xác minh consumer mới ở mọi region cần xử lý.
-3. Nâng cấp producer để phát event mới theo feature flag hoặc capability.
-4. Quan sát lag, retry và lỗi parse.
-5. Khi hết thời hạn tương thích, dừng phát event cũ và dọn code cũ sau approval.
+1. Upgrade consumers to read both old and new events.
+2. Verify new consumers in every processing region.
+3. Upgrade producers to emit new events behind a feature flag or capability check.
+4. Monitor lag, retries, and parse errors.
+5. Once the compatibility window ends, stop emitting old events and clean up old code after approval.
 
-Nếu producer v2 phát schema mà consumer v1 chưa hiểu, rollout có thể gây lỗi ngay cả khi các API synchronous vẫn hoạt động.
+If a v2 producer emits a schema that a v1 consumer does not understand, rollout can fail even when synchronous APIs appear healthy.
 
-### 6.3. Event replay và retention
+### 6.3. Event Replay and Retention
 
-Sau failover, một region có thể phải replay message từ offset hoặc checkpoint cũ. Cần đảm bảo:
+After failover, a region may need to replay messages from an older offset or checkpoint. Ensure:
 
-- Consumer mới xử lý được message lịch sử.
-- Event schema được giữ tương thích trong toàn bộ retention window.
-- Replay không tạo side effect trùng.
-- Idempotency key và deduplication có hiệu lực giữa region.
-- Ordering theo partition/aggregate được giữ theo contract.
-- Poison message có dead-letter và quy trình xử lý.
+- New consumers can process historical messages.
+- Event schemas remain compatible across the entire retention window.
+- Replay does not cause duplicate side effects.
+- Idempotency keys and deduplication work across regions.
+- Ordering per partition/aggregate is preserved per contract.
+- Poison messages have dead-letter queues and handling procedures.
 
-Không xóa schema cũ khỏi registry hoặc code decoder khi vẫn còn event cũ có thể được replay.
+Do not remove old schemas from the registry or decoder code while old events can still be replayed.
 
-## 7. Dữ liệu ghi đồng thời và consistency đa vùng
+## 7. Concurrent Data Writes and Multi-Region Consistency
 
-Tương thích phiên bản không đủ nếu hai region cùng ghi dữ liệu theo các quy tắc khác nhau.
+Version compatibility is not enough if two regions write data concurrently under different rules.
 
-### 7.1. Single-writer và multi-writer
+### 7.1. Single-Writer and Multi-Writer
 
-**Single-writer:** một region hoặc một database primary chịu trách nhiệm ghi cho một phạm vi dữ liệu. Region khác đọc hoặc nhận failover theo quy trình. Cách này đơn giản hóa conflict nhưng cần thiết kế failover, fencing và replication.
+**Single-writer:** one region or database primary handles writes for a data scope. Other regions read or take over failover per procedure. This simplifies conflicts, but requires designing failover, fencing, and replication.
 
-**Multi-writer:** nhiều region có thể ghi đồng thời. Cần quy tắc conflict resolution, version vector/sequence, ownership theo partition hoặc cơ chế đồng bộ phù hợp. Nếu v1 và v2 áp dụng business rule khác nhau, cùng một input có thể tạo state khác nhau ở hai region.
+**Multi-writer:** multiple regions can write concurrently. This requires conflict resolution rules, version vectors/sequences, partition ownership, or appropriate synchronization mechanisms. If v1 and v2 apply different business rules, the same input can yield different states in two regions.
 
-Không bật multi-writer chỉ vì muốn active-active. Phải xác định dữ liệu nào có thể ghi ở nhiều nơi và cách xử lý conflict.
+Do not enable multi-writer just to achieve active-active. Define which data can be written in multiple locations and how conflicts are resolved.
 
-### 7.2. Version skew trong business logic
+### 7.2. Version Skew in Business Logic
 
-Ví dụ v1 tính phí giao hàng theo khoảng cách đường thẳng; v2 dùng thời gian di chuyển. Khi hai region cùng ghi đơn hàng, một request định tuyến sang A có thể lưu phí theo v2, request retry sang B có thể tính lại theo v1.
+For example, v1 calculates delivery fees by straight-line distance; v2 uses travel time. When two regions both write orders, a request routed to A may store a v2 fee, while a retried request routed to B recalculates using v1.
 
-Để tránh kết quả không nhất quán:
+To prevent inconsistent results:
 
-- Gắn pricing/ruleset version vào giao dịch.
-- Giữ kết quả đã tính ổn định khi retry.
-- Dùng idempotency key để tránh tính lại side effect.
-- Xác định region hoặc service có quyền quyết định giá.
-- Không tính lại dữ liệu đã commit bằng logic phiên bản hiện tại nếu nghiệp vụ yêu cầu giữ kết quả lịch sử.
+- Attach the pricing/ruleset version to the transaction.
+- Keep calculated results immutable across retries.
+- Use idempotency keys to avoid recalculating side effects.
+- Define which region or service has pricing authority.
+- Do not recalculate already-committed data using current-version logic if business rules require preserving historical values.
 
-### 7.3. Replication lag và read-after-write
+### 7.3. Replication Lag and Read-After-Write
 
-Sau khi ghi tại Region A, Region B có thể chưa nhìn thấy dữ liệu mới do replication lag. Nếu request tiếp theo được định tuyến sang B, người dùng có thể thấy dữ liệu cũ.
+After a write in Region A, Region B may not yet see the new data due to replication lag. If the next request routes to B, the user may observe stale data.
 
-Có thể xử lý bằng:
+Handle this using:
 
-- Session affinity theo region trong khoảng thời gian phù hợp.
-- Read-your-writes token hoặc consistency token.
-- Đọc từ primary khi cần consistency mạnh.
-- Retry có backoff đến khi watermark/replication position đạt.
-- Định tuyến thao tác phụ thuộc dữ liệu vừa ghi về owner region.
-- Hiển thị trạng thái pending nếu nghiệp vụ cho phép eventual consistency.
+- Region-level session affinity for an appropriate duration.
+- Read-your-writes tokens or consistency tokens.
+- Reading from the primary when strong consistency is required.
+- Retrying with backoff until a watermark/replication position is reached.
+- Routing operations dependent on recently written data back to the owner region.
+- Displaying a pending status if the business allows eventual consistency.
 
-Không giả định chuyển traffic sang region khác là trong suốt với mọi giao dịch. Cần kiểm tra RPO, replication lag và consistency model.
+Do not assume shifting traffic to another region is transparent for all transactions. Check RPO, replication lag, and consistency models.
 
-### 7.4. Split brain và fencing
+### 7.4. Split-Brain and Fencing
 
-Trong failover, nếu cả hai region cùng tin mình là primary, có thể xảy ra split brain. Cần cơ chế leader election, lease hoặc fencing token để ngăn writer cũ tiếp tục ghi sau khi quyền sở hữu đã chuyển.
+During failover, if both regions believe they are primary, split-brain can occur. You need leader election, leases, or fencing tokens to stop the old writer from continuing writes after ownership transfers.
 
-Một version mới có thể hiểu fencing token hoặc lease format khác phiên bản cũ; đây cũng là một contract cần tương thích trong giai đoạn rollout lệch vùng.
+A new version may interpret fencing tokens or lease formats differently from the old version; this is also a contract that must remain compatible during staggered regional rollouts.
 
-## 8. Cache, session và token compatibility
+## 8. Cache, Session, and Token Compatibility
 
-Cache và session thường bị bỏ qua trong kế hoạch version skew vì không nằm trong database schema chính. Nhưng chúng có thể khiến failover hoặc routing giữa region thất bại.
+Caches and sessions are often overlooked in version skew planning because they sit outside the primary database schema. Yet they can cause cross-region failover or routing to fail.
 
-### 8.1. Cache key và serialization
+### 8.1. Cache Keys and Serialization
 
-Nếu v2 thay đổi cấu trúc cache object, v1 có thể deserialize lỗi hoặc diễn giải sai. Có thể:
+If v2 changes cache object structure, v1 may fail deserialization or misinterpret data. You can:
 
-- Version hóa cache key, ví dụ \`checkout:v1:\` và \`checkout:v2:\`.
-- Dùng serialization format có backward compatibility.
-- Cho v2 đọc cả format cũ và mới trong giai đoạn chuyển tiếp.
-- Tránh ghi format mới vào namespace mà v1 vẫn đọc nếu chưa tương thích.
-- Đặt TTL và kế hoạch invalidation rõ ràng.
+- Version cache keys, e.g., `checkout:v1:` and `checkout:v2:`.
+- Use serialization formats with backward compatibility.
+- Have v2 read both old and new formats during transition.
+- Avoid writing new formats into namespaces still read by v1 if incompatible.
+- Set clear TTLs and invalidation plans.
 
-### 8.2. Session và sticky routing
+### 8.2. Sessions and Sticky Routing
 
-Nếu session được lưu local memory tại một region, failover có thể làm mất session. Nếu session shared, cần kiểm tra hai phiên bản đọc/ghi cùng schema. Sticky routing có thể giảm chuyển region đột ngột nhưng không thay thế khả năng failover.
+If sessions are kept in local memory in one region, failover can lose sessions. If sessions are shared, verify both versions read/write the same schema. Sticky routing can reduce abrupt cross-region switches, but does not replace failover capability.
 
-### 8.3. Token và key rotation
+### 8.3. Tokens and Key Rotation
 
-Nếu v2 thêm claim mới vào token, validator v1 cần bỏ qua claim chưa biết hoặc được nâng cấp trước. Nếu v2 đổi signing key, mọi region cần trust key mới trước khi token mới được phát hành.
+If v2 adds new claims to a token, v1 validators must ignore unknown claims or be upgraded beforehand. If v2 rotates signing keys, all regions must trust the new key before new tokens are issued.
 
-Một trình tự an toàn:
+A safe sequence:
 
-1. Phân phối public key mới đến tất cả region.
-2. Xác minh validator cũ chấp nhận key mới.
-3. Bắt đầu phát token ký bằng key mới.
-4. Giữ key cũ trong thời gian token cũ còn hiệu lực.
-5. Chỉ thu hồi key cũ sau khi hết token lifetime và retention cần thiết.
+1. Distribute the new public key to all regions.
+2. Verify old validators accept the new key.
+3. Begin issuing tokens signed with the new key.
+4. Retain the old key while old tokens remain valid.
+5. Revoke the old key only after token lifetimes and required retention expire.
 
-Không rotate signing key đồng thời với rollout phiên bản mà không có kế hoạch tương thích và kiểm tra failover.
+Do not rotate signing keys concurrently with a version rollout without a compatibility plan and failover check.
 
-## 9. Configuration và feature flag đồng bộ giữa region
+## 9. Synchronizing Configuration and Feature Flags Across Regions
 
-Cùng image không có nghĩa các region có cùng hành vi. Cấu hình hoặc flag khác nhau có thể tạo ra một tổ hợp chưa được kiểm thử.
+Identical images do not mean regions behave identically. Differing configurations or flags can create an untested combination.
 
-Cần quản lý:
+Manage:
 
-- Config revision và thời điểm áp dụng theo region.
-- Flag default và fallback khi control plane mất kết nối.
-- Region targeting và cohort assignment ổn định.
-- Secret/certificate version.
-- Routing weight và maintenance state.
-- Thứ tự rollout config so với application code.
+- Config revisions and application timestamps per region.
+- Flag defaults and fallbacks when the control plane disconnects.
+- Region targeting and stable cohort assignment.
+- Secret/certificate versions.
+- Routing weights and maintenance states.
+- Rollout ordering of configs relative to application code.
 
-Ví dụ v2 chỉ hoạt động khi flag \`checkout.newPricing\` đã được phát đến region. Nếu Region A bật flag trước nhưng Region B còn v1, failover có thể đưa người dùng vào code không hiểu dữ liệu hoặc hành vi mới.
+For instance, v2 only works when the `checkout.newPricing` flag has propagated to the region. If Region A enables the flag first while Region B stays on v1, failover can send users to code that does not understand the new data or behavior.
 
-Một chính sách an toàn là deploy code tương thích trước, đồng bộ config/flag sau, rồi mới bật hành vi theo cohort hoặc region. Khi rollback, phải biết flag nào cần OFF, config revision nào cần quay lại và liệu dữ liệu đã được ghi có tương thích không.
+A safe policy is to deploy compatible code first, sync configs/flags next, and only then turn on behavior by cohort or region. When rolling back, know which flags must go OFF, which config revision to revert to, and whether already-written data remains compatible.
 
-Không để mỗi region tự chỉnh flag production mà không có audit và nguồn cấu hình chuẩn. Nếu có override vùng, ghi rõ owner, thời hạn và precedence.
+Do not let individual regions modify production flags ad hoc without auditing and a canonical configuration source. If regional overrides exist, record owner, expiration, and precedence.
 
-## 10. Chiến lược rollout đa vùng
+## 10. Multi-Region Rollout Strategy
 
-### 10.1. Rollout theo từng region
+### 10.1. Per-Region Rollout
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Mở rộng schema hoặc contract theo hướng tương thích.
-2. Nâng cấp consumer và dependency cần thiết ở tất cả region.
-3. Chọn một region ít rủi ro làm canary region.
-4. Deploy v2 nhưng giữ hành vi mới OFF nếu có feature flag.
-5. Chạy smoke test, contract test và synthetic transaction tại region đó.
-6. Chuyển một phần traffic trong region, theo dõi SLI và business metric.
-7. Mở rộng sang region tiếp theo khi gate đạt.
-8. Giữ các region cũ trong thời hạn tương thích đã định.
-9. Sau khi mọi region và consumer đã chuyển, mới bật tính năng hoặc contract mới.
-10. Chỉ contract/drop cấu trúc cũ khi hết rollback window và mọi consumer đã được xác nhận.
+1. Expand schemas or contracts in a compatible way.
+2. Upgrade required consumers and dependencies across all regions.
+3. Pick a low-risk region as the canary region.
+4. Deploy v2 while keeping new behavior OFF if feature-flagged.
+5. Run smoke tests, contract tests, and synthetic transactions in that region.
+6. Shift a portion of traffic within the region; monitor SLIs and business metrics.
+7. Expand to the next region once gates pass.
+8. Keep old regions within the defined compatibility window.
+9. After all regions and consumers have transitioned, enable the new feature or contract.
+10. Contract/drop old structures only when the rollback window closes and all consumers are confirmed.
 
-### 10.2. Vì sao không nâng tất cả region cùng lúc?
+### 10.2. Why Not Upgrade All Regions Simultaneously?
 
-Nâng đồng thời làm tăng blast radius. Nếu v2 có lỗi schema, routing hoặc dependency, mọi region có thể gặp sự cố cùng lúc và không còn vùng stable để nhận traffic.
+Simultaneous upgrades enlarge blast radius. If v2 has a schema, routing, or dependency bug, all regions can fail together with no stable region left to absorb traffic.
 
-Tuy nhiên, rollout tuần tự cũng tạo giai đoạn version skew dài hơn. Vì vậy, thay đổi phải tương thích trong toàn bộ thời gian chuyển tiếp và có deadline để hoàn tất việc nâng cấp region cũ.
+However, sequential rollout also creates a longer version skew period. Therefore, changes must stay compatible throughout the entire transition and have a deadline to finish upgrading old regions.
 
-### 10.3. Chọn canary region
+### 10.3. Choosing a Canary Region
 
-Region đầu tiên nên có:
+The first region should have:
 
-- Đủ traffic để tạo tín hiệu đại diện.
-- Khả năng quan sát và rollback tốt.
-- Capacity dư để xử lý lỗi.
-- Ít phụ thuộc đặc thù chưa được kiểm thử.
-- Quy trình failover có thể kiểm soát.
-- Người trực và owner sẵn sàng.
+- Enough traffic to produce representative signals.
+- Strong observability and rollback capability.
+- Spare capacity to handle failures.
+- Minimal untested special dependencies.
+- Controllable failover procedures.
+- Ready on-call personnel and owners.
 
-Không nhất thiết chọn region có traffic nhỏ nhất nếu nó có dữ liệu, cấu hình hoặc dependency khác biệt đáng kể. Canary region cần đại diện đủ cho rủi ro mà nhóm muốn kiểm chứng.
+Do not necessarily pick the lowest-traffic region if it has significantly different data, configs, or dependencies. The canary region must sufficiently represent the risks the team aims to validate.
 
-### 10.4. Region rollout matrix
+### 10.4. Region Rollout Matrix
 
-| Giai đoạn | Region A | Region B | Region C | Điều kiện đi tiếp |
+| Stage | Region A | Region B | Region C | Condition to proceed |
 | --- | --- | --- | --- | --- |
-| Baseline | v1 | v1 | v1 | Baseline SLI ổn định |
+| Baseline | v1 | v1 | v1 | Baseline SLIs stable |
 | Canary | v2, flag OFF | v1 | v1 | Smoke/contract pass |
-| Expand 1 | v2, traffic nhỏ | v2, flag OFF | v1 | A ổn định, B tương thích |
-| Expand 2 | v2 | v2 | v2, flag OFF | Tất cả region Ready |
-| Enable | v2 + flag ON theo cohort | v2 + flag ON | v2 + flag ON | Business guardrail đạt |
-| Contract | v2 | v2 | v2 | Hết rollback window, không còn consumer cũ |
+| Expand 1 | v2, small traffic | v2, flag OFF | v1 | A stable, B compatible |
+| Expand 2 | v2 | v2 | v2, flag OFF | All regions Ready |
+| Enable | v2 + flag ON by cohort | v2 + flag ON | v2 + flag ON | Business guardrails pass |
+| Contract | v2 | v2 | v2 | Rollback window ended, no old consumers left |
 
-Đây là mẫu tiến trình. Có thể giữ flag OFF lâu hơn hoặc bật theo region/cohort nếu sản phẩm yêu cầu. Không chuyển sang contract chỉ vì mọi Deployment đều báo Available.
+This is a sample progression. You may keep the flag OFF longer or enable by region/cohort if product requirements dictate. Do not move to contract simply because every Deployment reports Available.
 
-## 11. Failover khi các region chạy khác phiên bản
+## 11. Failover While Regions Run Different Versions
 
-Failover có thể xảy ra đúng lúc rollout chưa hoàn tất. Đây là bài kiểm tra thực tế của compatibility matrix.
+Failover can occur right in the middle of an incomplete rollout. That is the real-world test of the compatibility matrix.
 
-### 11.1. Trước failover
+### 11.1. Before Failover
 
-- Xác định region nào đang nhận traffic và region nào có thể nhận failover.
-- Kiểm tra version, config revision, schema và event consumer ở từng region.
-- Xác định replication lag và RPO hiện tại.
-- Kiểm tra capacity của region dự phòng.
-- Xác minh route, DNS, certificate, token và session tương thích.
-- Đảm bảo region dự phòng không chạy job/worker gây side effect trùng.
+- Identify which region is taking traffic and which regions can receive failover.
+- Check versions, config revisions, schemas, and event consumers in each region.
+- Determine current replication lag and RPO.
+- Verify capacity of the standby region.
+- Verify routes, DNS, certificates, tokens, and sessions are compatible.
+- Ensure the standby region is not running jobs/workers causing duplicate side effects.
 
-### 11.2. Trong failover
+### 11.2. During Failover
 
-- Chuyển traffic theo quy trình đã diễn tập.
-- Xác nhận health check ở region đích.
-- Theo dõi lỗi do version skew, stale data và dependency.
-- Giữ idempotency cho retry và request có thể được gửi lại.
-- Ngăn writer cũ tiếp tục ghi nếu quyền primary đã chuyển.
-- Không đồng thời tiếp tục rollout trong lúc failover chưa ổn định trừ khi incident commander cho phép.
+- Shift traffic following the rehearsed procedure.
+- Confirm health checks in the target region.
+- Monitor errors caused by version skew, stale data, and dependencies.
+- Maintain idempotency for retries and potentially replayed requests.
+- Block the old writer from continuing writes if primary authority moved.
+- Do not continue rolling out simultaneously while failover is unstable unless authorized by the incident commander.
 
-### 11.3. Sau failover
+### 11.3. After Failover
 
-- Xác nhận traffic thực sự đến region đích.
-- Kiểm tra read-after-write và dữ liệu mới nhất có thể nhìn thấy.
-- Đối soát event, queue và giao dịch trong thời gian chuyển vùng.
-- Kiểm tra SLI, saturation và business metric.
-- Quyết định giữ phiên bản hiện tại, rollback hoặc forward fix.
-- Chỉ failback sau khi region ban đầu khỏe và dữ liệu đã đồng bộ.
+- Confirm traffic is actually reaching the target region.
+- Verify read-after-write and visibility of newest data.
+- Reconcile events, queues, and transactions during the region switch.
+- Inspect SLIs, saturation, and business metrics.
+- Decide to keep the current version, roll back, or forward-fix.
+- Fail back only after the original region is healthy and data is synchronized.
 
-### 11.4. Ví dụ failover từ A v2 sang B v1
+### 11.4. Example: Failover From A v2 to B v1
 
-Nếu A đang chạy v2 và B vẫn v1, failover sang B chỉ an toàn khi:
+If A runs v2 and B still runs v1, failover to B is only safe when:
 
-- B hiểu API request của client và dữ liệu đã được A ghi.
-- Database schema dùng chung vẫn tương thích v1.
-- Event do A phát không làm consumer v1 lỗi.
-- Token/session mới vẫn được B xác thực.
-- B có capacity và config cần thiết.
-- Retry không tạo giao dịch trùng.
+- B understands client API requests and data already written by A.
+- The shared database schema remains v1-compatible.
+- Events emitted by A do not break v1 consumers.
+- New tokens/sessions can still be validated by B.
+- B has the required capacity and configuration.
+- Retries do not create duplicate transactions.
 
-Nếu bất kỳ điều kiện nào không đạt, có thể cần giữ maintenance, route tới một region tương thích khác hoặc triển khai v2 vào B trước khi mở traffic. Không chuyển route chỉ vì health check của B trả xanh.
+If any condition fails, it may be necessary to hold maintenance, route to another compatible region, or deploy v2 to B before opening traffic. Do not shift routes simply because B's health check is green.
 
-## 12. Kubernetes: tổ chức deployment và kiểm tra version theo cluster
+## 12. Kubernetes: Organizing Deployments and Checking Versions per Cluster
 
-Kubernetes Deployment quản lý Pod trong một cluster. Multi-region thường có cluster riêng theo region hoặc một nền tảng quản lý nhiều cluster; mỗi cluster cần được cập nhật và quan sát độc lập.
+A Kubernetes Deployment manages Pods inside one cluster. Multi-region typically has separate clusters per region or a platform managing multiple clusters; each cluster must be updated and observed independently.
 
-### 12.1. Gắn version và region label
+### 12.1. Applying Version and Region Labels
 
-Ví dụ Pod template:
+Example Pod template:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -488,9 +488,9 @@ spec:
             failureThreshold: 3
 ~~~
 
-Label \`region\` trong ví dụ là metadata do nhóm gắn; nếu cluster đã có topology labels chuẩn, ưu tiên dùng label node/cluster do nền tảng cung cấp. Không dùng label tự khai báo thay cho xác thực vị trí hạ tầng.
+The `region` label in this example is team-assigned metadata; if clusters already have standard topology labels, prefer platform-provided node/cluster labels. Do not use self-declared labels as a substitute for verifying physical infrastructure placement.
 
-### 12.2. Kiểm tra từng context
+### 12.2. Inspecting Each Context
 
 ~~~bash
 kubectl config get-contexts
@@ -503,244 +503,244 @@ kubectl --context region-b -n production get deployment checkout
 kubectl --context region-b -n production get pods -l app=checkout -L version
 ~~~
 
-Context name chỉ là ví dụ; dùng context đã được tổ chức cấu hình. Trước lệnh thay đổi, xác minh context/cluster để tránh deploy nhầm region.
+Context names are examples; use contexts configured by your organization. Before mutating commands, verify context/cluster to avoid deploying to the wrong region.
 
-### 12.3. Dùng manifest và image digest nhất quán
+### 12.3. Consistent Manifests and Image Digests
 
-- Dùng image digest bất biến thay vì tag mutable.
-- Lưu manifest theo release ID và commit.
-- Tách config theo region nhưng có version/revision.
-- Kiểm tra policy, secret reference và resource profile khác nhau.
-- Dùng GitOps hoặc pipeline có trạng thái theo cluster để biết region nào đã sync.
+- Use immutable image digests rather than mutable tags.
+- Store manifests by release ID and commit.
+- Separate configs per region while keeping versions/revisions.
+- Inspect differing policies, secret references, and resource profiles.
+- Use GitOps or pipelines with per-cluster state to know which regions have synced.
 
-Không giả định \`kubectl apply\` ở một context đã cập nhật tất cả cluster. Mỗi region có tiến độ, lỗi và trạng thái rollout riêng.
+Do not assume `kubectl apply` in one context updates all clusters. Each region has its own progress, errors, and rollout state.
 
-### 12.4. Kiểm tra readiness không đủ để xác nhận tương thích
+### 12.4. Readiness Checks Are Not Enough to Confirm Compatibility
 
-Readiness chỉ xác nhận Pod có thể phục vụ theo logic probe. Cần bổ sung:
+Readiness only confirms a Pod can serve according to probe logic. Supplement with:
 
-- Contract test giữa service v1/v2.
-- Synthetic transaction xuyên region.
-- Event publish/consume test.
-- Kiểm tra schema migration state.
-- Kiểm tra cache/session/token.
-- Kiểm tra replication lag và business consistency.
-- Failover drill có kiểm soát.
+- Contract tests between v1/v2 services.
+- Cross-region synthetic transactions.
+- Event publish/consume tests.
+- Schema migration state verification.
+- Cache/session/token verification.
+- Replication lag and business consistency checks.
+- Controlled failover drills.
 
-## 13. Ví dụ API/event/schema trong giai đoạn chuyển tiếp
+## 13. API/Event/Schema Example During Transition
 
-Giả sử v2 thêm trường \`pricingVersion\` vào response và event \`OrderCreated\`.
+Suppose v2 adds a `pricingVersion` field to responses and `OrderCreated` events.
 
-**Giai đoạn 1 — Consumer-first**
+**Phase 1 — Consumer-first**
 
-- Deploy consumer mới ở mọi region; consumer đọc được event cũ và mới.
-- Không producer nào bắt buộc phát field mới.
-- Contract test xác nhận consumer v1/v2 hiểu schema cũ.
+- Deploy new consumers in all regions; consumers read both old and new events.
+- No producer is required to emit the new field yet.
+- Contract tests confirm v1/v2 consumers understand old schemas.
 
-**Giai đoạn 2 — Expand schema**
+**Phase 2 — Expand schema**
 
-- Thêm cột \`pricing_version\` nullable/default an toàn.
-- Mọi region xác nhận schema đã được áp dụng.
-- v1 tiếp tục chạy mà không cần field này.
+- Add a nullable/safe-default `pricing_version` column.
+- All regions confirm the schema has been applied.
+- v1 continues running without needing this field.
 
-**Giai đoạn 3 — Deploy producer mới**
+**Phase 3 — Deploy new producer**
 
-- Deploy API v2 ở Region A, giữ flag OFF.
-- Kiểm tra API v2 gọi service v1 và event v2 consumer v1/v2 theo compatibility matrix.
-- Deploy v2 ở các region còn lại.
+- Deploy API v2 in Region A, keeping the flag OFF.
+- Verify API v2 calling v1 services and v2 events with v1/v2 consumers against the compatibility matrix.
+- Deploy v2 to remaining regions.
 
-**Giai đoạn 4 — Enable hành vi**
+**Phase 4 — Enable behavior**
 
-- Bật flag theo cohort/region.
-- Theo dõi event parse error, queue lag, data mismatch và business metric.
-- Nếu cần rollback, tắt flag và dùng artifact cũ chỉ khi schema/data còn tương thích.
+- Enable the flag by cohort/region.
+- Monitor event parse errors, queue lag, data mismatches, and business metrics.
+- If rollback is needed, disable the flag and revert to the old artifact only if schema/data remain compatible.
 
-**Giai đoạn 5 — Contract**
+**Phase 5 — Contract**
 
-- Xác nhận không còn producer/consumer v1.
-- Hết rollback retention window.
-- Đối soát dữ liệu và event replay window.
-- Sau approval mới drop cột hoặc gỡ decoder cũ.
+- Confirm no v1 producers/consumers remain.
+- Rollback retention window has expired.
+- Reconcile data and event replay windows.
+- Drop old columns or remove old decoders only after approval.
 
-## 14. Kiểm thử version compatibility trước release
+## 14. Pre-Release Version Compatibility Testing
 
-Một bộ kiểm thử đa vùng nên bao gồm:
+A multi-region test suite should cover:
 
-| Kiểm thử | Cách thực hiện | Điều cần chứng minh |
+| Test | How to run | What must be proven |
 | --- | --- | --- |
-| API contract | Consumer v1 gọi provider v2 và ngược lại nếu được hỗ trợ | Request/response tương thích |
-| Schema compatibility | Chạy migration expand cùng code cũ/mới | Không phá v1 |
-| Event compatibility | Producer v2 phát event cho consumer v1 | Consumer không reject/diễn giải sai |
-| Cache/session | Tạo state ở v2 rồi đọc ở v1 | Serialization/token tương thích |
-| Config skew | Giả lập config revision khác nhau | Hành vi fallback an toàn |
-| Replication lag | Tăng lag trong môi trường test | Retry/read consistency đúng |
-| Failover | Route traffic sang region phiên bản cũ | Request và dữ liệu vẫn hợp lệ |
-| Rollback | Rollback một region sau khi region khác đã ghi dữ liệu mới | Phiên bản cũ đọc được state hoặc có forward plan |
-| Event replay | Replay event lịch sử vào consumer mới | Decoder và idempotency đúng |
-| Load | Tăng traffic tại region nhận failover | Capacity và SLO đạt |
+| API contract | Consumer v1 calls provider v2 and vice versa if supported | Request/response compatibility |
+| Schema compatibility | Run expand migrations alongside old/new code | Does not break v1 |
+| Event compatibility | Producer v2 emits events to consumer v1 | Consumer does not reject or misinterpret |
+| Cache/session | Create state on v2 then read on v1 | Serialization/token compatibility |
+| Config skew | Simulate differing config revisions | Safe fallback behavior |
+| Replication lag | Increase lag in test environment | Correct retry/read consistency |
+| Failover | Route traffic to old-version region | Requests and data remain valid |
+| Rollback | Roll back one region after another region wrote new data | Old version reads state or forward plan exists |
+| Event replay | Replay historical events into new consumer | Correct decoder and idempotency |
+| Load | Increase traffic in failover-receiving region | Capacity and SLOs pass |
 
-### 14.1. Test matrix tối thiểu
+### 14.1. Minimum Test Matrix
 
-Với v1 và v2, kiểm thử tối thiểu các tổ hợp:
+For v1 and v2, test at least these combinations:
 
 - API v1 ↔ API v2.
 - Producer v1 → Consumer v2.
-- Producer v2 → Consumer v1 nếu tổ hợp này có thể tồn tại.
-- App v1 ↔ schema expanded.
-- App v2 ↔ schema expanded.
-- Token/session/cache tạo bởi v2 được v1 đọc nếu failover yêu cầu.
-- Region A v2 ghi dữ liệu, Region B v1 đọc dữ liệu sau replication.
-- Region A v2 fail, traffic chuyển sang Region B v1.
-- Rollback một region trong khi region khác tiếp tục v2.
+- Producer v2 → Consumer v1 if this combination can exist.
+- App v1 ↔ expanded schema.
+- App v2 ↔ expanded schema.
+- Tokens/sessions/caches created by v2 read by v1 if failover requires it.
+- Region A v2 writes data, Region B v1 reads data after replication.
+- Region A v2 fails, traffic shifts to Region B v1.
+- Rolling back one region while another continues on v2.
 
-Không cần test mọi cặp nếu kiến trúc chứng minh không có đường giao tiếp hoặc dữ liệu chung. Nhưng phải ghi rõ vì sao tổ hợp đó không thể xảy ra.
+You do not need to test every pair if the architecture proves there is no shared communication path or data. However, clearly document why such combinations cannot occur.
 
-## 15. Runbook xử lý lỗi tương thích đa vùng
+## 15. Multi-Region Compatibility Incident Runbook
 
-### Trước release
+### Before Release
 
-- Lập compatibility matrix cho app, API, schema, event, cache, token và config.
-- Xác định region canary và thứ tự triển khai.
-- Chạy consumer/provider contract tests.
-- Kiểm tra migration expand và event schema.
-- Xác định RPO/RTO, replication lag và writer ownership.
-- Xác nhận feature flag, routing và rollback.
-- Diễn tập failover khi region chạy phiên bản cũ.
+- Build compatibility matrix for apps, APIs, schemas, events, caches, tokens, and configs.
+- Identify the canary region and deployment order.
+- Run consumer/provider contract tests.
+- Check expand migrations and event schemas.
+- Define RPO/RTO, replication lag, and writer ownership.
+- Verify feature flags, routing, and rollback.
+- Rehearse failover while a region runs the old version.
 
-### Trong rollout
+### During Rollout
 
-- Theo dõi version và config revision theo region.
-- Không bật producer/schema mới trước khi consumer tương thích.
-- Không drop field/cột/event cũ khi còn region dùng.
-- Kiểm tra synthetic transaction xuyên region.
-- Theo dõi error, latency, queue lag, replication lag và business metric.
-- Giữ rollback window và capacity vùng stable.
+- Monitor versions and config revisions per region.
+- Do not enable new producers/schemas before compatible consumers.
+- Do not drop old fields/columns/events while any region still uses them.
+- Check cross-region synthetic transactions.
+- Monitor errors, latency, queue lag, replication lag, and business metrics.
+- Preserve rollback window and stable-region capacity.
 
-### Khi phát hiện incompatibility
+### When Incompatibility Is Detected
 
-1. Dừng mở rộng rollout.
-2. Xác định region và tổ hợp phiên bản bị ảnh hưởng.
-3. Giữ traffic ở region/backend đã xác minh tương thích.
-4. Tắt flag hoặc ngừng producer mới nếu đó là nguồn phát sinh.
-5. Không xóa schema/event/cache cần cho rollback.
-6. Kiểm tra dữ liệu đã ghi và side effect.
-7. Chọn rollback, forward fix hoặc data repair theo compatibility matrix.
-8. Xác minh request, event, replication và nghiệp vụ sau phục hồi.
+1. Halt rollout expansion.
+2. Identify affected regions and version combinations.
+3. Keep traffic on verified compatible regions/backends.
+4. Disable flags or halt new producers if they are the source.
+5. Do not delete schemas/events/caches needed for rollback.
+6. Inspect already-written data and side effects.
+7. Choose rollback, forward fix, or data repair per the compatibility matrix.
+8. Verify requests, events, replication, and business logic after recovery.
 
-### Trước khi kết thúc
+### Before Closing
 
-- Xác nhận tất cả region ở trạng thái version/config mong muốn.
-- Không còn traffic hoặc event tới consumer cũ ngoài kế hoạch.
-- Replication lag và queue backlog trong ngưỡng.
-- Schema/event compatibility window đã hết.
-- Owner phê duyệt contract/decommission.
-- Lưu release matrix, kết quả test, timeline và quyết định.
+- Confirm all regions are at desired version/config states.
+- No unexpected traffic or events reaching old consumers.
+- Replication lag and queue backlogs within thresholds.
+- Schema/event compatibility window has expired.
+- Owners approve contract/decommission.
+- Archive release matrix, test results, timeline, and decisions.
 
-## 16. Sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra v2 ↔ v2 | Bỏ sót v2 gọi service v1 trong rollout | Test tổ hợp version skew thực tế |
-| Drop cột sau khi một region lên v2 | Region v1 còn lại lỗi query | Expand trước, contract sau khi mọi consumer cũ hết |
-| Producer v2 phát event mới trước khi consumer v1 sẵn sàng | Message bị reject hoặc poison | Consumer-first rollout |
-| Cùng field nhưng đổi ý nghĩa | JSON parse được nhưng nghiệp vụ sai | Contract test ngữ nghĩa và version hóa ruleset |
-| Dùng chung cache key cho format không tương thích | Deserialize lỗi hoặc đọc sai state | Version hóa key/serialization |
-| Bật flag không đồng bộ giữa region | Failover tạo hành vi khác nhau | Config revision, propagation metric và fallback |
-| Cho hai region cùng ghi mà không có conflict rule | Lost update hoặc split brain | Single-writer/fencing hoặc thiết kế multi-writer rõ |
-| Bỏ qua replication lag | Read-after-write không nhất quán | Watermark, consistency token và routing |
-| Failover chỉ dựa trên health check | Region khỏe về process nhưng không hiểu dữ liệu mới | Kiểm tra version/schema/event/session trước route |
-| Rollback code nhưng giữ migration phá hủy | Code cũ không chạy được | Kiểm tra data compatibility trước rollback |
-| Rollout đồng thời mọi region | Blast radius toàn hệ thống | Canary region và rollout theo nấc |
-| Không đặt deadline cho version skew | Hệ thống duy trì nhiều contract lâu dài | Đặt sunset date và owner cho từng phiên bản cũ |
+| Testing only v2 ↔ v2 | Missing v2 calling v1 services during rollout | Test actual version-skew combinations |
+| Dropping columns right after one region hits v2 | Remaining v1 regions fail queries | Expand first, contract after all old consumers are gone |
+| v2 producer emitting new events before v1 consumers are ready | Messages rejected or poisoned | Consumer-first rollout |
+| Same field with changed meaning | JSON parses yet business logic fails | Semantic contract tests and versioned rulesets |
+| Sharing cache keys for incompatible formats | Deserialization errors or corrupted state | Version keys/serialization |
+| Enabling flags out of sync across regions | Failover causes differing behavior | Config revisions, propagation metrics, and fallbacks |
+| Letting two regions write without conflict rules | Lost updates or split-brain | Single-writer/fencing or explicit multi-writer design |
+| Ignoring replication lag | Inconsistent read-after-write | Watermarks, consistency tokens, and routing |
+| Failing over based only on health checks | Process-healthy region does not understand new data | Verify versions/schemas/events/sessions before routing |
+| Rolling back code while keeping destructive migrations | Old code cannot run | Check data compatibility before rollback |
+| Rolling out all regions simultaneously | System-wide blast radius | Canary region and stepped rollout |
+| No deadline on version skew | System maintains multiple contracts indefinitely | Set sunset dates and owners for each old version |
 
-## 17. Bài thực hành: rollout v2 khi Region B vẫn chạy v1
+## 17. Practice: Rolling Out v2 While Region B Still Runs v1
 
-### Mục tiêu
+### Objectives
 
-- Triển khai v2 ở Region A trong khi Region B vẫn chạy v1.
-- Kiểm chứng API/event/schema tương thích.
-- Mô phỏng failover từ A sang B.
-- Kiểm tra dữ liệu sau replication.
-- Thực hiện rollback một region mà không phá region còn lại.
+- Deploy v2 in Region A while Region B continues running v1.
+- Verify API/event/schema compatibility.
+- Simulate failover from A to B.
+- Verify data after replication.
+- Perform a single-region rollback without breaking the remaining region.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Hai Kubernetes cluster thử nghiệm hoặc hai namespace/context mô phỏng hai region.
-- Ứng dụng checkout v1/v2 có endpoint version và synthetic transaction.
-- Database sandbox có schema expand.
-- Message broker hoặc event fixture có producer/consumer v1/v2.
-- Global routing giả lập hoặc service gateway có thể đổi backend.
-- Dashboard có metric theo region/version.
-- Không thực hiện migration phá hủy trên dữ liệu production.
+- Two test Kubernetes clusters or two namespaces/contexts simulating two regions.
+- Checkout v1/v2 application with version endpoint and synthetic transactions.
+- Sandbox database with an expanded schema.
+- Message broker or event fixtures with v1/v2 producers/consumers.
+- Simulated global routing or service gateway capable of switching backends.
+- Dashboard with metrics by region/version.
+- Do not perform destructive migrations on production data.
 
-### Thực hành A — API compatibility
+### Practice A — API Compatibility
 
-1. Deploy API v1 tại Region B.
-2. Deploy API v2 tại Region A.
-3. Cho v2 gọi dependency v1 và chạy consumer-driven contract test.
-4. Thêm field optional vào response v2.
-5. Xác nhận consumer v1 vẫn parse và xử lý đúng.
-6. Thử đổi đơn vị/ý nghĩa một field trong lab; xác nhận semantic contract test bắt được lỗi.
+1. Deploy API v1 in Region B.
+2. Deploy API v2 in Region A.
+3. Have v2 call v1 dependencies and run consumer-driven contract tests.
+4. Add an optional field to v2 responses.
+5. Confirm consumer v1 still parses and handles properly.
+6. Try changing a field's unit/meaning in the lab; confirm semantic contract tests catch the error.
 
-### Thực hành B — Schema và event compatibility
+### Practice B — Schema and Event Compatibility
 
-1. Áp dụng migration expand ở database sandbox.
-2. Xác nhận app v1 và v2 đều chạy trên schema expanded.
-3. Deploy consumer mới tại cả hai region.
-4. Phát event v2 từ Region A.
-5. Xác nhận consumer v1 có thể xử lý nếu tổ hợp này được hỗ trợ.
-6. Tăng replication lag giả lập và quan sát watermark/read-after-write.
-7. Không thực hiện contract/drop field trong giai đoạn v1 còn chạy.
+1. Apply the expand migration in the sandbox database.
+2. Confirm both v1 and v2 apps run against the expanded schema.
+3. Deploy new consumers in both regions.
+4. Emit a v2 event from Region A.
+5. Confirm consumer v1 can process it if that combination is supported.
+6. Increase simulated replication lag and observe watermarks/read-after-write.
+7. Do not perform contract/drop fields while v1 is still running.
 
-### Thực hành C — Failover
+### Practice C — Failover
 
-1. Định tuyến traffic chính đến Region A v2.
-2. Tạo một giao dịch thử và ghi nhận transaction ID/version.
-3. Chặn Region A trong môi trường lab.
-4. Chuyển traffic sang Region B v1.
-5. Xác nhận B đọc được dữ liệu và token/session của giao dịch.
-6. Kiểm tra retry không tạo giao dịch trùng.
-7. Đối soát event, queue và replication lag sau failover.
+1. Route primary traffic to Region A v2.
+2. Create a test transaction and record its transaction ID/version.
+3. Block Region A in the lab environment.
+4. Shift traffic to Region B v1.
+5. Confirm B can read the transaction's data and token/session.
+6. Verify retries do not create duplicate transactions.
+7. Reconcile events, queues, and replication lag after failover.
 
-### Thực hành D — Rollback một region
+### Practice D — Single-Region Rollback
 
-1. Cho cả hai region chạy v2 sau khi rollout thành công.
-2. Giữ schema expanded và event consumer tương thích.
-3. Rollback Region A về v1 trong khi Region B vẫn v2.
-4. Xác nhận cả hai phiên bản đọc/ghi state đúng.
-5. Kiểm tra config/flag và traffic routing.
-6. Ghi điều kiện cuối cùng để contract schema cũ sau khi hết rollback window.
+1. Run v2 in both regions after a successful rollout.
+2. Keep the expanded schema and compatible event consumers.
+3. Roll back Region A to v1 while Region B stays on v2.
+4. Confirm both versions read/write state correctly.
+5. Inspect configs/flags and traffic routing.
+6. Document final conditions to contract the old schema after the rollback window ends.
 
-### Nhật ký lab
+### Lab Log
 
-| Mốc | Region A | Region B | Schema | Event consumer | Route | Kết quả |
+| Milestone | Region A | Region B | Schema | Event consumer | Route | Result |
 | --- | --- | --- | --- | --- | --- | --- |
 | Baseline | v1 | v1 | S1 | v1 | A | PASS |
-| Expand | v1 | v1 | S2 | v1 | A | v1 vẫn chạy |
-| Consumer-first | v1 | v1 | S2 | v2 | A | Consumer đọc event cũ |
-| Canary | v2 | v1 | S2 | v2/v1 theo matrix | A | Contract pass |
-| Failover | lỗi/đóng | v1 | S2 | v2 | B | Đọc dữ liệu đúng |
+| Expand | v1 | v1 | S2 | v1 | A | v1 still runs |
+| Consumer-first | v1 | v1 | S2 | v2 | A | Consumer reads old events |
+| Canary | v2 | v1 | S2 | v2/v1 per matrix | A | Contract pass |
+| Failover | failed/closed | v1 | S2 | v2 | B | Reads data correctly |
 | Expand all | v2 | v2 | S2 | v2 | A/B | SLI pass |
-| Rollback drill | v1 | v2 | S2 | v2 | A/B | Mixed version vẫn hợp lệ |
-| Contract | v2 | v2 | S3 | v2 | A/B | Chỉ sau approval |
+| Rollback drill | v1 | v2 | S2 | v2 | A/B | Mixed version remains valid |
+| Contract | v2 | v2 | S3 | v2 | A/B | Only after approval |
 
-Các trạng thái và phiên bản trong bảng là ví dụ. Trong lab thực tế, ghi rõ region, image digest, schema version, event schema ID, config revision và timestamp.
+The states and versions in the table are examples. In a real lab, record region, image digest, schema version, event schema ID, config revision, and timestamp.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-1. Vì sao version skew là trạng thái bình thường trong rollout đa vùng nhưng vẫn cần kiểm soát?
-2. Tổ hợp v2 producer → v1 consumer có thể gây lỗi gì?
-3. Vì sao thêm field optional thường an toàn hơn đổi ý nghĩa field hiện có?
-4. Khi nào được phép contract/drop cột database cũ?
-5. Vì sao cần nâng consumer trước producer trong event-driven system?
-6. Nếu Region A ghi dữ liệu rồi failover sang Region B có replication lag, người dùng có thể gặp vấn đề gì?
-7. Cache/session/token tạo bởi v2 cần kiểm tra gì trước khi route sang region v1?
-8. Vì sao health check xanh không đủ để xác nhận region sẵn sàng nhận traffic sau failover?
-9. Cần cơ chế gì để ngăn hai region cùng ghi khi chỉ một region được phép làm primary?
-10. Khi nào rollback một region về v1 vẫn an toàn dù region khác tiếp tục chạy v2?
+1. Why is version skew a normal state in multi-region rollouts yet still requires control?
+2. What errors can the v2 producer → v1 consumer combination cause?
+3. Why is adding an optional field usually safer than changing an existing field's meaning?
+4. When is it permitted to contract/drop an old database column?
+5. Why must consumers be upgraded before producers in event-driven systems?
+6. If Region A writes data and then fails over to Region B with replication lag, what issues might users encounter?
+7. What must be verified for caches/sessions/tokens created by v2 before routing to a v1 region?
+8. Why is a green health check insufficient to confirm a region is ready to receive traffic after failover?
+9. What mechanisms prevent two regions from writing concurrently when only one is allowed to be primary?
+10. When is rolling back one region to v1 still safe even if another region continues running v2?
 
-**Gợi ý đối chiếu:** (1) rollout tuần tự và failover tạo ra các phiên bản cùng tồn tại; (2) parse error, poison message hoặc diễn giải sai event; (3) consumer cũ thường có thể bỏ qua field mới, còn đổi meaning phá contract; (4) mọi region/consumer cũ đã ngừng dùng, hết rollback window, dữ liệu đã đối soát và có approval; (5) consumer phải hiểu schema mới trước khi producer phát; (6) stale read, thiếu giao dịch vừa ghi hoặc retry trùng; (7) serialization, key, claim, signing key và TTL; (8) health chỉ kiểm tra process, chưa kiểm tra API/schema/data/event/capacity; (9) leader election, lease và fencing token; (10) schema/event/cache vẫn tương thích và mọi dữ liệu do v2 ghi đều đọc được bởi v1 hoặc có forward recovery plan.
+**Reference answers:** (1) sequential rollouts and failovers create coexisting versions; (2) parse errors, poison messages, or misinterpreting events; (3) old consumers can typically ignore new fields, whereas changing meaning breaks contracts; (4) all old regions/consumers have stopped using it, the rollback window has ended, data is reconciled, and approval is granted; (5) consumers must understand new schemas before producers emit them; (6) stale reads, missing recently written transactions, or duplicate retries; (7) serialization, keys, claims, signing keys, and TTLs; (8) health only checks the process, not API/schema/data/event/capacity compatibility; (9) leader election, leases, and fencing tokens; (10) schemas/events/caches remain compatible and all v2-written data is readable by v1 or a forward recovery plan exists.
 
 ---
 
-**Nguyên tắc vận hành:** rollout đa vùng phải coi version skew là điều kiện thiết kế. Giữ API, schema, event, cache, token và business semantics tương thích trong suốt thời gian chuyển tiếp; nâng consumer trước producer, expand trước contract, kiểm tra failover và chỉ loại bỏ phiên bản cũ sau khi mọi region cùng dependency đã qua gate.
+**Operational principle:** multi-region rollouts must treat version skew as a design condition. Keep APIs, schemas, events, caches, tokens, and business semantics compatible throughout the transition; upgrade consumers before producers, expand before contracting, verify failover, and remove old versions only after all regions and dependencies have passed their gates.

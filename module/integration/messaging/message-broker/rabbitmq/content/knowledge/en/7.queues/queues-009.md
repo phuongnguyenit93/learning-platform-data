@@ -1,277 +1,277 @@
-# Xóa queue có điều kiện và purge các thông điệp đang chờ
+# Conditional Queue Deletion and Purging Waiting Messages
 
-> **Chương:** Hàng đợi  
-> **Bài học:** Xóa queue có điều kiện và purge các thông điệp đang chờ  
-> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — xây dựng hệ thống nhắn tin bất đồng bộ bằng RabbitMQ; sử dụng exchange, queue, binding, routing, Java/Spring AMQP, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+> **Chapter:** Queues  
+> **Lesson:** Conditional queue deletion and purging waiting messages  
+> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — building asynchronous messaging systems with RabbitMQ; using exchanges, queues, bindings, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-## 1. Mục tiêu và điều kiện an toàn
+## 1. Objectives and Safety Preconditions
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **purge queue** (xóa các message đang chờ) với **delete queue** (xóa tài nguyên queue cùng các message liên quan).
-2. Hiểu ý nghĩa của hai điều kiện khi xóa queue: **`ifUnused`** và **`ifEmpty`**, bao gồm kết quả khi điều kiện không thỏa.
-3. Giải thích vì sao purge thường chỉ tác động lên message ở trạng thái **Ready**, không thu hồi delivery đang **Unacked**.
-4. Thực hiện thao tác bằng RabbitMQ Java Client, Management UI, CLI hoặc Management HTTP API trên **queue dành riêng cho lab**.
-5. Đọc phản hồi `queue.purge-ok`, `queue.delete-ok`, lỗi `PRECONDITION_FAILED` và xác định khi nào channel đã bị đóng.
-6. Xây dựng quy trình dọn dẹp an toàn trong môi trường có publisher/consumer đồng thời; biết lúc nào nên ngừng, kiểm tra, bảo toàn dữ liệu hoặc dùng DLQ thay vì xóa.
-7. Liên hệ hành vi với Spring AMQP, publisher confirms, ACK/requeue, quorum queue, monitoring, phân quyền và cluster.
+1. Distinguish **purging a queue** (deleting waiting messages) from **deleting a queue** (removing the queue resource and associated messages).
+2. Understand the meaning of both queue-deletion conditions—**`ifUnused`** and **`ifEmpty`**—including what happens when a condition is not met.
+3. Explain why purge normally affects only **Ready** messages and does not revoke **Unacked** deliveries.
+4. Perform these operations via RabbitMQ Java Client, Management UI, CLI, or Management HTTP API on a **dedicated lab queue**.
+5. Read `queue.purge-ok`, `queue.delete-ok`, `PRECONDITION_FAILED` errors, and tell when a channel has been closed.
+6. Build safe cleanup procedures in environments with concurrent publishers/consumers; know when to pause, inspect, preserve data, or use a DLQ instead of deleting.
+7. Relate behavior to Spring AMQP, publisher confirms, ACK/requeue, quorum queues, monitoring, permissions, and clusters.
 
-**Điều kiện nghiệm thu:** chứng minh được hai tình huống bằng queue test: (a) xóa có điều kiện bị từ chối khi queue chưa rỗng, rồi thành công khi không còn message và consumer; (b) purge xóa message Ready nhưng không xóa delivery đã giao mà chưa ACK. Các thao tác có tính phá hủy chỉ chạy trên tài nguyên **`lab.queue.cleanup.009.q`** do người học kiểm soát.
+**Acceptance criteria:** demonstrate two scenarios on a test queue: (a) conditional deletion is rejected while the queue is non-empty, then succeeds once no messages or consumers remain; (b) purge deletes Ready messages without deleting deliveries already sent to a consumer and not yet ACKed. Destructive actions must run only on the learner-controlled **`lab.queue.cleanup.009.q`** resource.
 
-> **Cảnh báo:** `purge` và `delete` không có chức năng hoàn tác. Không chạy các lệnh ví dụ trên queue production, queue dùng chung, DLQ đang chờ điều tra hoặc queue có dữ liệu chưa được xử lý. Trước khi thao tác phải kiểm tra **vhost, tên queue, owner và nhu cầu lưu lại message**.
+> **Warning:** `purge` and `delete` have no undo. Never run example commands on production queues, shared queues, DLQs awaiting investigation, or queues holding unprocessed data. Before executing, verify **vhost, queue name, owner, and whether messages must be preserved**.
 
-## 2. Hai thao tác dễ nhầm: purge và delete
+## 2. Two Easily Confused Operations: Purge and Delete
 
-Trong AMQP 0-9-1, queue là nơi RabbitMQ giữ các message đã được exchange định tuyến đến. Message thường ở một trong hai trạng thái:
+In AMQP 0-9-1, a queue is where RabbitMQ holds messages routed from exchanges. Messages are normally in one of two states:
 
-- **Ready:** còn chờ delivery cho consumer.
-- **Unacked:** đã giao đến consumer qua `basic.consume` hoặc `basic.get` trong chế độ manual acknowledgement, nhưng broker chưa nhận ACK/NACK hoàn tất.
+- **Ready:** still awaiting delivery to a consumer.
+- **Unacked:** already delivered to a consumer via `basic.consume` or `basic.get` in manual acknowledgement mode, while the broker has not yet received a final ACK/NACK.
 
-**Purge** loại bỏ message **đang chờ** khỏi queue nhưng **giữ nguyên queue**, tên, thuộc tính và binding. **Delete** xóa chính queue, kéo theo message còn ở queue và subscription gắn với queue đó.
+**Purge** removes **waiting** messages from the queue while **keeping the queue**, its name, properties, and bindings intact. **Delete** deletes the queue itself along with remaining messages and subscriptions attached to it.
 
-| Tiêu chí | `queue.purge` | `queue.delete` |
+| Criterion | `queue.purge` | `queue.delete` |
 |---|---|---|
-| Tài nguyên queue sau thao tác | **Vẫn tồn tại** | **Không còn tồn tại** nếu thành công |
-| Message Ready | Bị xóa tại thời điểm broker xử lý purge | Không còn cùng queue |
-| Message Unacked | **Không bị purge trực tiếp** | Queue bị xóa; không thể ACK để giữ delivery trong queue đã xóa |
-| Consumer subscription | Vẫn đăng ký nếu channel/queue hoạt động | Không còn queue để subscribe; consumer có thể nhận server cancellation |
-| Binding exchange → queue | Giữ nguyên | Bị xóa theo queue |
-| Cấu hình durable, TTL, DLX, type | Giữ nguyên | Bị xóa cùng queue |
-| Có thể đặt điều kiện `ifUnused`/`ifEmpty`? | **Không** theo API `queue.purge` chuẩn | **Có** theo `queue.delete` |
-| Tự dead-letter các message bị xóa? | **Không** | **Không** |
-| Có phải lệnh di chuyển sang DLQ? | **Không** | **Không** |
-| Phù hợp cho | Làm sạch message **chưa giao** trên queue test | Gỡ tài nguyên queue không còn dùng, có guard phù hợp |
+| Queue resource after operation | **Still exists** | **No longer exists** if successful |
+| Ready messages | Deleted at the moment broker processes purge | Gone along with the queue |
+| Unacked messages | **Not directly purged** | Queue is deleted; cannot ACK to keep delivery in a deleted queue |
+| Consumer subscriptions | Remain registered if channel/queue stays active | No queue left to subscribe to; consumers may receive server cancellation |
+| Exchange → queue bindings | Preserved | Deleted with the queue |
+| Durable, TTL, DLX, type config | Preserved | Deleted with the queue |
+| Can specify `ifUnused`/`ifEmpty` conditions? | **No** in standard `queue.purge` API | **Yes** in `queue.delete` |
+| Automatically dead-letters removed messages? | **No** | **No** |
+| Is it a command to move messages to DLQ? | **No** | **No** |
+| Suitable for | Clearing **undelivered** messages on a test queue | Removing unused queue resources with proper guards |
 
 ```mermaid
 flowchart TB
     E["Exchange"] -->|"Binding"| Q[("Queue: lab.queue.cleanup.009.q")]
-    Q --> R["Ready: 3 message"]
+    Q --> R["Ready: 3 messages"]
     Q --> U["Unacked: 1 delivery"]
-    R -->|"queue.purge"| DROP["Xóa 3 Ready\nQueue vẫn tồn tại"]
-    U -.->|"Purge không trực tiếp xóa"| KEEP["Delivery vẫn Unacked"]
-    Q -->|"queue.delete thành công"| DEL["Queue và bindings bị xóa\nConsumer không còn subscription"]
+    R -->|"queue.purge"| DROP["Deletes 3 Ready\nQueue still exists"]
+    U -.->|"Purge does not directly delete"| KEEP["Delivery stays Unacked"]
+    Q -->|"queue.delete succeeds"| DEL["Queue and bindings deleted\nConsumer loses subscription"]
 ```
 
-Một queue đã được khai báo `durable=true` **không** được bảo vệ khỏi lệnh purge/delete của người dùng có quyền. Durability nói về khả năng tồn tại qua restart, không ngăn các thao tác quản trị có chủ đích.
+A queue declared with `durable=true` is **not** protected against purge/delete by an authorized user. Durability governs survival across restarts, not preventing intentional administrative operations.
 
-### 2.1 Mô hình vòng đời liên quan
+### 2.1 Related Lifecycle Model
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Ready: Publish được định tuyến
-    Ready --> Unacked: Consumer nhận với manual ACK
+    [*] --> Ready: Routed publish
+    Ready --> Unacked: Consumer receives with manual ACK
     Unacked --> Gone: basic.ack
-    Unacked --> Ready: NACK requeue=true hoặc channel/connection mất
+    Unacked --> Ready: NACK requeue=true or channel/connection lost
     Ready --> Gone: queue.purge
     Ready --> Gone: queue.delete
     Unacked --> Gone: queue.delete
-    Ready --> DeadLetter: TTL hoặc reject/overflow có DLX
-    Unacked --> DeadLetter: NACK/Reject requeue=false và có DLX
+    Ready --> DeadLetter: TTL or reject/overflow with DLX
+    Unacked --> DeadLetter: NACK/Reject requeue=false with DLX
     DeadLetter --> [*]
     Gone --> [*]
 ```
 
-Sơ đồ mang tính khái niệm: dead-letter là một cơ chế riêng, tùy DLX/binding và bảo đảm chuyển tiếp. **Purge hoặc delete queue không phải một trigger để tự động chuyển toàn bộ message sang DLX.**
+This diagram is conceptual: dead-lettering is a separate mechanism depending on DLX/bindings and forwarding guarantees. **Purging or deleting a queue is not a trigger to automatically move all messages to a DLX.**
 
-## 3. Xóa queue có điều kiện với `ifUnused` và `ifEmpty`
+## 3. Conditional Deletion with `ifUnused` and `ifEmpty`
 
-RabbitMQ AMQP 0-9-1 hỗ trợ lời gọi:
+RabbitMQ AMQP 0-9-1 supports:
 
 ```java
 channel.queueDelete(queueName, ifUnused, ifEmpty);
 ```
 
-Đây là một cách **yêu cầu broker chỉ xóa khi điều kiện được kiểm tra thỏa mãn**, hữu ích khi dọn tài nguyên hoặc tránh xóa nhầm queue đang hoạt động. Cần hiểu chính xác ý nghĩa:
+This **asks the broker to delete only if the checked conditions hold**, useful when cleaning up resources or preventing accidental deletion of active queues. Understand the exact meanings:
 
-- **`ifUnused=true`:** chỉ xóa queue khi **không có consumer subscription** sử dụng queue tại thời điểm kiểm tra của broker. Không có consumer **không** đồng nghĩa queue không còn message, không còn publisher, hay không còn service cần queue này trong tương lai.
-- **`ifEmpty=true`:** chỉ xóa queue khi **không còn message theo điều kiện queue-empty được broker kiểm tra**. Đừng coi số `Ready=0` trong UI là bằng chứng chắc chắn queue an toàn để xóa: có thể còn Unacked, số liệu trễ hoặc publisher đang gửi.
-- **Cả hai cùng `true`:** yêu cầu queue không được consumer dùng và rỗng tại thời điểm xử lý lệnh. Đây là lựa chọn mặc định an toàn hơn cho **dọn queue lab**.
-- **Cả hai cùng `false`:** yêu cầu xóa không có hai hàng rào trên; rất nguy hiểm với queue còn đang được sử dụng.
+- **`ifUnused=true`:** deletes the queue only when **no consumer subscriptions** are using the queue at the broker's check time. Zero consumers **does not** mean the queue has no messages, no publishers, or no services needing it later.
+- **`ifEmpty=true`:** deletes the queue only when **no messages remain according to the broker's queue-empty check**. Do not treat `Ready=0` in the UI as proof the queue is safe to delete: Unacked messages, delayed stats, or concurrent publishers may exist.
+- **Both `true`:** requires the queue to have no consumers and be empty when the command executes. This is the safer default for **cleaning up lab queues**.
+- **Both `false`:** requests deletion without either guardrail; very dangerous for queues still in use.
 
-### 3.1 Bảng quyết định
+### 3.1 Decision Table
 
-| Queue còn message? | Có consumer subscription? | `ifUnused=true, ifEmpty=true` | Lý do |
+| Queue Has Messages? | Has Consumer Subscriptions? | `ifUnused=true, ifEmpty=true` | Reason |
 |---|---|---|---|
-| Không | Không | **Có thể xóa** | Cả hai điều kiện thỏa tại thời điểm broker xét |
-| Có | Không | **Từ chối** | Không đạt `ifEmpty` |
-| Không | Có | **Từ chối** | Không đạt `ifUnused` |
-| Có | Có | **Từ chối** | Cả hai điều kiện không đạt |
+| No | No | **Can delete** | Both conditions hold at broker evaluation time |
+| Yes | No | **Rejected** | Fails `ifEmpty` |
+| No | Yes | **Rejected** | Fails `ifUnused` |
+| Yes | Yes | **Rejected** | Neither condition met |
 
-**Vì sao viết “có thể xóa” thay vì “luôn xóa”?** Queue phải tồn tại, caller có quyền, channel còn mở và không có thay đổi đồng thời làm điều kiện thất bại. Cách broker đánh giá thông điệp đang in-flight và snapshot thống kê không nên bị suy diễn chỉ từ một giá trị `messages_ready` trên UI.
+**Why say "can delete" instead of "always deletes"?** The queue must exist, the caller must have permission, the channel must stay open, and no concurrent change can violate the condition. How the broker evaluates in-flight messages and stats snapshots should not be inferred from a single `messages_ready` number in the UI.
 
-### 3.2 Lỗi khi queue không đạt điều kiện
+### 3.2 Error When Conditions Are Not Met
 
-Khi gửi `queue.delete` với guard nhưng queue không đạt `ifUnused`/`ifEmpty`, broker thường trả **channel exception** với mã AMQP `406 PRECONDITION_FAILED`. Channel đang thực hiện lệnh bị đóng; **connection có thể vẫn mở**.
+When sending a guarded `queue.delete` and the queue fails `ifUnused`/`ifEmpty`, the broker typically returns a **channel exception** with AMQP code `406 PRECONDITION_FAILED`. The channel executing the command is closed; **the connection can stay open**.
 
 ```text
 Client: queue.delete(name="lab.queue.cleanup.009.q",
                      ifUnused=true, ifEmpty=true)
-Broker: queue còn message hoặc consumer
+Broker: queue still has messages or consumers
 Broker: channel.close(406 PRECONDITION_FAILED)
-Client: ShutdownSignalException / IOException liên quan
+Client: related ShutdownSignalException / IOException
 ```
 
-Tương tự, thao tác trên queue không tồn tại có thể trả `404 NOT_FOUND` và đóng channel. **Không tiếp tục dùng channel đã bị broker đóng.** Nếu cần thử lại sau khi sửa điều kiện, tạo **channel mới** (hoặc chạy một lệnh/tiến trình mới).
+Similarly, operating on a nonexistent queue can return `404 NOT_FOUND` and close the channel. **Do not keep using a channel closed by the broker.** To retry after fixing conditions, create a **new channel** (or run a fresh command/process).
 
-### 3.3 Có được gọi `queueDeclarePassive` để “khóa” điều kiện không?
+### 3.3 Can You Call `queueDeclarePassive` to "Lock" the Condition?
 
-Không. Lời gọi `queueDeclarePassive` giúp xác minh queue tồn tại và trả một số thông tin, nhưng **không** tạo transaction bảo vệ quá trình kiểm tra–xóa. Ví dụ:
+No. `queueDeclarePassive` verifies queue existence and returns some metrics, yet **does not** create a transaction guarding the check-then-delete sequence. For example:
 
 ```text
-T1: Ứng dụng kiểm tra: queue Ready=0
-T2: Publisher gửi message mới
-T3: Ứng dụng gửi queue.delete
+T1: App checks: queue Ready=0
+T2: Publisher sends a new message
+T3: App sends queue.delete
 ```
 
-Giữa T1 và T3, trạng thái có thể đã đổi. Lệnh delete có guard để **broker đánh giá điều kiện tại lúc xử lý**, nhưng không thay thế quy trình bảo trì: dừng publisher, dừng consumer, xử lý Unacked, đối chiếu backlog và quản lý người sở hữu queue.
+Between T1 and T3, state can already change. Guarded delete lets the **broker evaluate conditions atomically at execution time**, yet does not replace a maintenance workflow: stop publishers, stop consumers, settle Unacked messages, verify backlogs, and confirm queue ownership.
 
-### 3.4 “Unused” không có nghĩa “không ai đang publish”
+### 3.4 "Unused" Does Not Mean "Nobody Is Publishing"
 
-Publisher không nhất thiết tạo subscription trên queue. Publisher gửi vào **exchange**; exchange route đến queue qua binding. Do đó, queue có thể có **0 consumers** nhưng vẫn liên tục nhận message từ publisher. `ifUnused=true` một mình không ngăn được việc xóa queue ấy. Nếu cần an toàn, kết hợp `ifEmpty` và phối hợp dừng publisher hoặc chuyển luồng định tuyến trước khi gỡ queue.
+Publishers do not necessarily register subscriptions on a queue. Publishers send to an **exchange**, which routes to queues via bindings. Thus, a queue can have **0 consumers** while continuously receiving messages from publishers. `ifUnused=true` alone does not prevent deleting such a queue. For safety, combine `ifEmpty` and coordinate stopping publishers or rerouting traffic before removing the queue.
 
-## 4. Purge chính xác những message nào?
+## 4. Which Exact Messages Does Purge Remove?
 
-`channel.queuePurge(queueName)` yêu cầu broker xóa các **message chờ nhận (Ready)** còn trong queue tại thời điểm purge được xử lý.
+`channel.queuePurge(queueName)` asks the broker to delete **waiting (Ready) messages** in the queue at the moment purge is processed.
 
-**Không** kỳ vọng purge xóa các delivery đã được giao consumer và đang **Unacked**. Consumer có thể ACK chúng sau khi xử lý hoặc kết nối có thể đóng khiến chúng được requeue và xuất hiện lại ở Ready.
+**Do not** expect purge to delete deliveries already handed to consumers that are currently **Unacked**. Consumers can ACK them after finishing, or a closed connection can cause them to be requeued and reappear in Ready.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Ready | Unacked | Total | Diễn giải |
+| Time | Ready | Unacked | Total | Interpretation |
 |---|---:|---:|---:|---|
-| Publish 3 message, chưa có consumer | 3 | 0 | 3 | Ba message chờ |
-| Consumer nhận 1, chưa ACK | 2 | 1 | 3 | Một delivery in-flight |
-| Gọi purge | 0 | 1 | 1 | Hai message Ready bị xóa; một message Unacked vẫn tồn tại |
-| Consumer ACK message cuối | 0 | 0 | 0 | Queue rỗng nhưng **vẫn tồn tại** |
-| Hoặc consumer mất connection trước ACK | Có thể về 1 | Có thể về 0 | 1 | Delivery chưa ACK được requeue sau khi broker phát hiện connection kết thúc |
+| Publish 3 messages, no consumer | 3 | 0 | 3 | Three waiting messages |
+| Consumer receives 1, not yet ACKed | 2 | 1 | 3 | One in-flight delivery |
+| Call purge | 0 | 1 | 1 | Two Ready messages deleted; one Unacked message still exists |
+| Consumer ACKs last message | 0 | 0 | 0 | Queue is empty yet **still exists** |
+| Or consumer loses connection before ACK | May return to 1 | May drop to 0 | 1 | Unacked delivery is requeued after broker detects connection close |
 
-Bảng giả định không có publisher khác, TTL, overflow, hoặc consumer khác làm thay đổi queue. Management UI lấy mẫu theo chu kỳ nên có thể cập nhật chậm.
+This table assumes no other publishers, TTL, overflow, or consumers alter the queue. Management UI polls periodically, so stats updates can lag.
 
-### 4.1 `PurgeOk.getMessageCount()` nói gì?
+### 4.1 What Does `PurgeOk.getMessageCount()` Report?
 
-Java client nhận phản hồi `AMQP.Queue.PurgeOk`:
+The Java client receives `AMQP.Queue.PurgeOk`:
 
 ```java
 AMQP.Queue.PurgeOk result = channel.queuePurge("lab.queue.cleanup.009.q");
 System.out.println("Purged Ready messages: " + result.getMessageCount());
 ```
 
-Số lượng này là **số message broker báo đã purge**, không phải số message từng publish trong lịch sử và cũng không phải tổng số đã ACK trước đó. Đó là ảnh chụp kết quả tại thời điểm broker thực thi; sau đó publisher/consumer vẫn có thể thay đổi queue.
+This count is **the number of messages the broker reported purging**, not total historical publishes and not previously ACKed messages. It is a point-in-time result snapshot; publishers/consumers can still alter the queue afterward.
 
-### 4.2 Vì sao purge xong mà lại thấy Ready tăng?
+### 4.2 Why Can Ready Increase Right After Purging?
 
-Một trường hợp thường gặp:
+A common case:
 
-1. Consumer A đã nhận message M và để nó **Unacked**.
-2. Operator purge queue: tất cả Ready lúc đó bị xóa.
-3. Connection của A bị đóng trước ACK.
-4. RabbitMQ requeue M. `Ready` lại tăng.
+1. Consumer A received message M and left it **Unacked**.
+2. Operator purges the queue: all current Ready messages are deleted.
+3. A's connection closes before ACK.
+4. RabbitMQ requeues M. `Ready` rises again.
 
-Điều này **không có nghĩa purge thất bại**; purge không nhắm vào M lúc nó còn Unacked. Muốn bảo đảm không còn delivery cũ, phải thiết kế quy trình dừng consumer và quyết định rõ **ACK hoặc requeue** trước khi dọn queue. Không đóng consumer production một cách tùy tiện chỉ để thay đổi dashboard.
+This **does not mean purge failed**; purge did not target M while it was Unacked. To ensure no stale deliveries remain, design a workflow to stop consumers and settle **ACK or requeue** before cleaning up the queue. Never kill production consumers recklessly just to alter dashboard numbers.
 
-### 4.3 Purge không phải dead-letter và không bảo tồn lịch sử
+### 4.3 Purge Is Not Dead-Lettering and Preserves No History
 
-- Purge **không** kích hoạt DLX cho những message bị xóa.
-- Purge không sao lưu nội dung message.
-- Purge không xóa chính queue, exchange hoặc binding.
-- Purge không ngăn publisher gửi thêm message sau thời điểm thao tác.
-- Purge không phải cơ chế quản lý retry hoặc backoff.
+- Purge **does not** trigger DLX for deleted messages.
+- Purge does not back up message payloads.
+- Purge does not delete the queue, exchanges, or bindings.
+- Purge does not stop publishers from sending more messages afterward.
+- Purge is not a retry or backoff management mechanism.
 
-Nếu cần điều tra message lỗi, dùng DLQ/quarantine, replay có kiểm soát hoặc trích xuất dữ liệu hợp lệ trước khi quyết định xóa. Không dùng purge để “giải quyết” nghẽn queue do consumer chậm mà không xử lý nguyên nhân.
+To investigate failing messages, use a DLQ/quarantine, controlled replay, or export valid data before deciding to delete. Never use purge to "fix" queue congestion caused by a slow consumer without addressing the root cause.
 
-## 5. Trình tự vận hành an toàn trước thao tác phá hủy
+## 5. Safe Operational Sequence Before Destructive Actions
 
-Đối với queue quan trọng, coi purge/delete là **thay đổi vận hành**, không phải nút dọn dẹp không ảnh hưởng hệ thống.
+For critical queues, treat purge/delete as an **operational change**, not a harmless cleanup button.
 
-### 5.1 Quy trình khuyến nghị
+### 5.1 Recommended Procedure
 
-1. **Xác định mục tiêu:** queue nào, vhost nào, ai sở hữu, tại sao phải xóa, message hiện còn cần nghiệp vụ không.
-2. **Đánh giá ảnh hưởng:** dịch vụ nào publish, consume, có binding nào, queue có phải quorum, queue có DLX/TTL/retention, có consumer idempotency không.
-3. **Lập kế hoạch bảo toàn:** lưu bằng chứng/backup khi cần; xác nhận queue không chứa message quan trọng; định nghĩa rollback/migration nếu phải tạo lại topology.
-4. **Ngừng dòng message mới:** phối hợp ngừng publisher, thay routing hoặc cắt lưu lượng bằng cơ chế vận hành phù hợp; tránh chủ động xóa một queue trong khi producer vẫn publish.
-5. **Dừng/đưa consumer về trạng thái an toàn:** chờ xử lý hoàn tất và ACK, hoặc chấp nhận việc requeue trong quá trình dừng, rồi đối chiếu `Ready`/`Unacked` và consumer count.
-6. **Thao tác thử với guard:** nếu muốn xóa, ưu tiên `ifUnused=true` và `ifEmpty=true`; nếu thất bại, điều tra lý do thay vì bỏ guard ngay.
-7. **Thực thi theo quyền tối thiểu và ghi log:** ghi operator, change ticket, thời gian, vhost, queue, điều kiện sử dụng và số message bị tác động.
-8. **Xác minh hậu kiểm:** nếu purge, queue và binding vẫn có; nếu delete, queue không còn; kiểm tra publisher returns/connection lỗi và tính nhất quán topology dự kiến.
-9. **Quan sát sau thay đổi:** backlog, DLQ, publish confirms/returns, errors, alarms và việc queue có bị tự tái tạo bởi ứng dụng hay không.
+1. **Identify target:** which queue, which vhost, who owns it, why delete it, and whether remaining messages have business value.
+2. **Assess impact:** which services publish/consume, which bindings exist, whether it is a quorum queue, whether DLX/TTL/retention apply, and consumer idempotency.
+3. **Plan preservation:** capture evidence/backups as needed; confirm the queue holds no critical messages; define rollback/migration if topology must be rebuilt.
+4. **Stop new message inflow:** coordinate stopping publishers, changing routing, or draining traffic operationally; avoid deleting a queue while producers keep publishing to it.
+5. **Stop/drain consumers safely:** wait for in-flight processing and ACKs, or accept requeues during shutdown, then reconcile `Ready`/`Unacked` and consumer counts.
+6. **Operate with guards:** when deleting, prefer `ifUnused=true` and `ifEmpty=true`; if rejected, investigate why rather than immediately dropping guards.
+7. **Execute with least privilege and log:** record operator, change ticket, timestamp, vhost, queue, conditions used, and affected message count.
+8. **Post-check verification:** if purged, queue and bindings still exist; if deleted, queue is gone; check publisher returns/connection errors and expected topology consistency.
+9. **Monitor afterward:** watch backlogs, DLQs, publish confirms/returns, errors, alarms, and whether an application automatically redeclares the deleted queue.
 
-### 5.2 Những trường hợp không nên purge/delete ngay
+### 5.2 Cases Where You Should Not Purge/Delete Immediately
 
-- Queue chứa **unprocessed payment/order events** hoặc tác vụ bắt buộc hoàn tất.
-- Queue đang có nhiều `Unacked` chưa rõ trạng thái giao dịch bên consumer.
-- DLQ còn message chưa được phân loại nguyên nhân.
-- Ứng dụng khác có thể tự khai báo queue, tạo lại sau khi delete.
-- Quorum queue đang có sự cố quorum/replica, operator chưa đánh giá tác động tới HA.
-- Có publisher chạy liên tục và chưa thống nhất phương án chuyển routing.
-- Không biết vhost/owner, thiếu quyền phê duyệt hoặc thiếu phương án kiểm tra hậu quả.
+- Queue holds **unprocessed payment/order events** or mandatory tasks.
+- Queue has many `Unacked` deliveries with unclear consumer transaction state.
+- DLQ still holds untriaged messages.
+- Another application might redeclare and recreate the queue after deletion.
+- Quorum queue is experiencing quorum/replica issues and operators have not assessed HA impact.
+- Publishers run continuously without an agreed routing cutover plan.
+- Vhost/owner is unknown, approval is missing, or post-verification plan is absent.
 
-**Quy tắc quyết định:** khi mục tiêu là “dừng consumer”, không dùng `queue.delete`; khi mục tiêu là “xử lý poison message”, không dùng `queue.purge`; khi mục tiêu là “gỡ queue hết vòng đời”, dùng delete có guard sau khi giải quyết dữ liệu và topology.
+**Decision rule:** when the goal is "stop consumers," do not use `queue.delete`; when the goal is "handle poison messages," do not use `queue.purge`; when the goal is "decommission an end-of-life queue," use guarded delete after settling data and topology.
 
-## 6. Thực hành bằng Management UI
+## 6. Practice Using the Management UI
 
-**Môi trường lab:** RabbitMQ có Management Plugin, ví dụ UI tại `http://127.0.0.1:15672`; dùng vhost thử nghiệm `/` và queue có tên **`lab.queue.cleanup.009.q`**. Cần tài khoản được cấp quyền phù hợp. Giao diện có thể khác đôi chút theo phiên bản.
+**Lab environment:** RabbitMQ with Management Plugin enabled, e.g., UI at `http://127.0.0.1:15672`; use test vhost `/` and queue **`lab.queue.cleanup.009.q`**. Requires an account with suitable permissions. UI layout may vary slightly by version.
 
-### 6.1 Chuẩn bị queue
+### 6.1 Prepare the Queue
 
-1. Đăng nhập Management UI, chọn **Queues and Streams** hoặc **Queues**.
-2. Tạo queue `lab.queue.cleanup.009.q` nếu chưa tồn tại, dùng **Classic**, **Durable**, không exclusive, không auto-delete. Tránh tạo nếu tên này trùng queue có dữ liệu cần giữ.
-3. Nếu đang dùng queue lab từ trước, kiểm tra **Ready**, **Unacked**, **Consumers** và owner; không tự purge chỉ để giả định queue trống.
-4. Publish ba message thông qua **default exchange** (`""`), dùng routing key bằng đúng tên queue. Payload mẫu lần lượt `M1`, `M2`, `M3`.
-5. Đảm bảo không có consumer khác nhận. Sau khi thống kê cập nhật, kỳ vọng `Ready=3, Unacked=0, Total=3`.
+1. Log in to the Management UI and select **Queues and Streams** or **Queues**.
+2. Create `lab.queue.cleanup.009.q` if it does not exist, using **Classic**, **Durable**, non-exclusive, non-auto-delete. Avoid creating it if that name collides with a queue holding data to keep.
+3. If reusing a lab queue from earlier, inspect **Ready**, **Unacked**, **Consumers**, and owner; never purge blindly assuming it is empty.
+4. Publish three messages via the **default exchange** (`""`) with routing key equal to the queue name. Sample payloads: `M1`, `M2`, `M3`.
+5. Ensure no other consumers are reading. Once stats update, expect `Ready=3, Unacked=0, Total=3`.
 
-### 6.2 Quan sát purge
+### 6.2 Observe Purge
 
-1. Mở trang queue, xem mục **Purge messages** hoặc thao tác purge tương đương.
-2. Kiểm tra lại tên queue và vhost trước khi xác nhận.
-3. Chỉ thực hiện khi đã chắc chắn ba message là dữ liệu thử nghiệm có thể bỏ.
-4. Sau purge, quan sát `Ready=0, Unacked=0, Total=0`.
-5. Kiểm tra queue **vẫn còn** và binding tự động từ default exchange theo tên queue vẫn có.
+1. Open the queue page and locate **Purge messages** or the equivalent purge action.
+2. Double-check the queue name and vhost before confirming.
+3. Execute only after verifying the three messages are disposable test data.
+4. After purging, observe `Ready=0, Unacked=0, Total=0`.
+5. Verify the queue **still exists** and the automatic default exchange binding for its name remains.
 
-### 6.3 Quan sát xóa queue
+### 6.3 Observe Queue Deletion
 
-1. Tại trang queue đã rỗng, kiểm tra **Consumers=0**.
-2. Nếu UI hiện các tùy chọn `if-unused`/`if-empty`, bật cả hai trước khi xóa. Nếu UI không hỗ trợ guard rõ ràng, dùng Java/CLI/HTTP API ở phần sau.
-3. Xác nhận xóa queue dành riêng cho lab. Sau thao tác, queue không còn trong danh sách.
-4. Gửi message vào default exchange với routing key cũ khi queue đã bị xóa là một tình huống **unroutable**, không phải message còn được giữ trong exchange để chờ tái tạo queue.
+1. On the empty queue page, verify **Consumers=0**.
+2. If the UI shows `if-unused`/`if-empty` options, enable both before deleting. If the UI lacks explicit guards, use Java/CLI/HTTP API below.
+3. Confirm deletion of the dedicated lab queue. Afterward, the queue disappears from the list.
+4. Publishing to the default exchange with the old routing key after deletion is an **unroutable** publish, not buffered in the exchange waiting for the queue to be recreated.
 
-> **Không thao tác xóa trên Management UI khi vhost hoặc queue chưa được xác định rõ.** Chỉ kiểm tra bằng các lệnh có guard trong bài lab nếu bạn muốn thấy broker từ chối xóa an toàn.
+> **Never perform deletions in the Management UI without clearly identifying the vhost and queue.** Test guarded commands in the lab if you want to see the broker safely reject deletion.
 
-## 7. Thực hành bằng RabbitMQ CLI
+## 7. Practice Using the RabbitMQ CLI
 
-Chạy các lệnh sau **trên node RabbitMQ** hoặc qua `docker exec` bên trong container. Tên vhost `/` là vhost lab; với vhost khác hãy thay nhất quán.
+Run these commands **on the RabbitMQ node** or via `docker exec` inside the container. Vhost `/` is the lab vhost; substitute consistently if using another vhost.
 
-### 7.1 Quan sát trước khi thao tác
+### 7.1 Inspect Before Operating
 
 ```bash
 rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged messages consumers durable
 ```
 
-Với Docker container tên `rabbitmq-lab`:
+With Docker container named `rabbitmq-lab`:
 
 ```bash
 docker exec rabbitmq-lab rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged messages consumers durable
 ```
 
-Khi mới publish ba message và chưa có consumer, kết quả minh họa:
+Right after publishing three messages with no consumer, sample output:
 
 ```text
 name                     messages_ready messages_unacknowledged messages consumers durable
 lab.queue.cleanup.009.q  3              0                       3        0         true
 ```
 
-### 7.2 Thử xóa có điều kiện
+### 7.2 Try Conditional Deletion
 
 ```bash
 rabbitmqctl delete_queue -p / --if-unused --if-empty lab.queue.cleanup.009.q
 ```
 
-Khi queue còn message, broker từ chối thao tác theo điều kiện; CLI trả lỗi thay vì xóa queue. Nếu phiên bản CLI của bạn có cú pháp sắp xếp tham số khác, xem trợ giúp `rabbitmqctl help delete_queue` của **chính phiên bản đang dùng** trước khi chạy.
+While the queue still has messages, the broker rejects the operation per the condition; the CLI returns an error instead of deleting the queue. If your CLI version orders flags differently, check `rabbitmqctl help delete_queue` on **your exact running version** before executing.
 
-### 7.3 Purge rồi xóa
+### 7.3 Purge Then Delete
 
-Sau khi chắc chắn không còn consumer đang xử lý và dữ liệu Ready được phép bỏ:
+After confirming no consumers are processing and Ready data may be discarded:
 
 ```bash
 rabbitmqctl purge_queue -p / lab.queue.cleanup.009.q
@@ -280,26 +280,26 @@ rabbitmqctl list_queues -p / \
 rabbitmqctl delete_queue -p / --if-unused --if-empty lab.queue.cleanup.009.q
 ```
 
-**Không diễn giải sai:** purge chỉ xóa message chờ; nếu sau purge vẫn còn Unacked hoặc có consumer, lệnh delete có guard có thể thất bại. Điều này là **hàng rào an toàn hữu ích**, không phải lý do để chạy lại lệnh delete không guard.
+**Do not misinterpret:** purge only deletes waiting messages; if Unacked messages or consumers remain after purging, the guarded delete will still fail. That is a **helpful safety guardrail**, not a reason to rerun delete without guards.
 
-### 7.4 Trong PowerShell/Windows
+### 7.4 In PowerShell / Windows
 
-Nếu RabbitMQ chạy native Windows, sử dụng `rabbitmqctl.bat` tùy PATH, và viết lệnh trên **một dòng**; các dấu `\` nối dòng ở ví dụ Bash không dùng được như vậy trong PowerShell. Với Docker Desktop, dùng `docker exec rabbitmq-lab rabbitmqctl ...` theo một dòng.
+If RabbitMQ runs natively on Windows, use `rabbitmqctl.bat` per your PATH, and write commands on a **single line**; the `\` line continuations from Bash examples do not work the same way in PowerShell. With Docker Desktop, run `docker exec rabbitmq-lab rabbitmqctl ...` on one line.
 
-## 8. Thực hành bằng Management HTTP API
+## 8. Practice Using the Management HTTP API
 
-Management Plugin cung cấp API quản trị có xác thực. Đối với vhost `/`, encode thành `%2F` trong URL. Ví dụ dưới đây mặc định cổng HTTP `15672` và tài khoản lab `lab-admin`; thay thông tin đúng môi trường.
+The Management Plugin exposes an authenticated admin API. For vhost `/`, encode it as `%2F` in URLs. Examples below assume HTTP port `15672` and lab account `lab-admin`; adapt to your environment.
 
-### 8.1 Kiểm tra queue (đọc, không thay đổi dữ liệu)
+### 8.1 Inspect the Queue (Read-Only, Non-Destructive)
 
 ```bash
 curl -i --user lab-admin \
   "http://127.0.0.1:15672/api/queues/%2F/lab.queue.cleanup.009.q"
 ```
 
-Phản hồi JSON thành công thường chứa `name`, `vhost`, `messages_ready`, `messages_unacknowledged`, `messages`, `consumers`, `durable`, `arguments` và thông tin queue type. Mã `401`/`403` là vấn đề xác thực/quyền, không phải bằng chứng queue rỗng. `404` có thể là queue không tồn tại hoặc đường dẫn sai; xác nhận vhost/encoding trước khi kết luận.
+A successful JSON response typically contains `name`, `vhost`, `messages_ready`, `messages_unacknowledged`, `messages`, `consumers`, `durable`, `arguments`, and queue type info. `401`/`403` indicates authentication/permission issues, not an empty queue. `404` may mean the queue does not exist or the path is wrong; verify vhost/encoding before concluding.
 
-### 8.2 Purge message đang chờ
+### 8.2 Purge Waiting Messages
 
 Endpoint:
 
@@ -307,16 +307,16 @@ Endpoint:
 DELETE /api/queues/{vhost}/{name}/contents
 ```
 
-Ví dụ chỉ cho queue lab:
+Example strictly for the lab queue:
 
 ```bash
 curl -i --user lab-admin -X DELETE \
   "http://127.0.0.1:15672/api/queues/%2F/lab.queue.cleanup.009.q/contents"
 ```
 
-Đây là **lệnh phá hủy**: không gửi HTTP DELETE vào endpoint khi chưa xác minh tên queue, owner và nội dung cần giữ. Sau thao tác, gọi GET để xác nhận `Ready` giảm và queue vẫn tồn tại.
+This is a **destructive command**: never send HTTP DELETE to this endpoint without verifying queue name, owner, and content disposability. Afterward, call GET to confirm `Ready` dropped and the queue still exists.
 
-### 8.3 Xóa queue với guard
+### 8.3 Delete Queue with Guards
 
 Endpoint:
 
@@ -324,28 +324,28 @@ Endpoint:
 DELETE /api/queues/{vhost}/{name}?if-unused=true&if-empty=true
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl -i --user lab-admin -X DELETE \
   "http://127.0.0.1:15672/api/queues/%2F/lab.queue.cleanup.009.q?if-unused=true&if-empty=true"
 ```
 
-**Bắt buộc đặt toàn bộ URL trong dấu nháy kép** để ký tự `&` không bị shell diễn giải thành chạy lệnh khác. Khi điều kiện không đạt, API có thể trả mã lỗi HTTP tương ứng; đọc response body và kiểm tra trạng thái queue thay vì xem mọi phản hồi khác 2xx là “đã xóa”.
+**Always enclose the entire URL in double quotes** so `&` is not interpreted by the shell as starting another command. When conditions fail, the API returns an error HTTP status; read the response body and check queue state rather than assuming every non-2xx response means "deleted."
 
-Trên PowerShell sử dụng `curl.exe` (thay vì alias `curl` của Windows PowerShell); ví dụ:
+In PowerShell, use `curl.exe` (instead of Windows PowerShell's `curl` alias); for example:
 
 ```powershell
 curl.exe -i --user lab-admin -X DELETE "http://127.0.0.1:15672/api/queues/%2F/lab.queue.cleanup.009.q?if-unused=true&if-empty=true"
 ```
 
-**Lưu ý về bảo mật:** `curl --user lab-admin` sẽ yêu cầu mật khẩu tương tác nếu bạn không truyền trực tiếp password. Tránh ghi password vào URL, history hoặc log; Management API nên đặt sau HTTPS/VPN/kiểm soát IP khi dùng từ xa.
+**Security note:** `curl --user lab-admin` prompts interactively for the password if you omit it from the flag. Avoid putting passwords in URLs, shell history, or logs; place the Management API behind HTTPS/VPN/IP allowlists for remote access.
 
-## 9. Lab Java hoàn chỉnh: purge và delete có guard
+## 9. Complete Java Lab: Purge and Guarded Delete
 
-Ví dụ tiếp theo cho phép tái hiện Ready/Unacked, purge và delete bằng RabbitMQ Java Client. Các mode được tách thành **từng lần chạy độc lập** để khi `queue.delete` thất bại và broker đóng channel, chương trình không cố tiếp tục dùng channel đó.
+The following example reproduces Ready/Unacked, purge, and delete using RabbitMQ Java Client. Modes are separated into **independent runs** so that when `queue.delete` fails and the broker closes the channel, the program does not try to keep using that closed channel.
 
-### 9.1 Cấu trúc dự án
+### 9.1 Project Structure
 
 ```text
 rabbitmq-queue-cleanup/
@@ -395,7 +395,7 @@ rabbitmq-queue-cleanup/
 </project>
 ```
 
-Dùng version dependency được dự án quản lý và kiểm tra tính tương thích với broker trong triển khai thực; ví dụ minh họa Java Client 5.x.
+Use dependency versions managed by your project and verify broker compatibility in real deployments; the example illustrates Java Client 5.x.
 
 ### 9.2 `QueueCleanupLab.java`
 
@@ -413,8 +413,8 @@ import java.util.UUID;
 
 public class QueueCleanupLab {
 
-    // Hard-code một queue LAB để tránh truyền nhầm tên production
-    // từ dòng lệnh. Nếu tên trùng tài nguyên đang dùng: KHÔNG chạy.
+    // Hardcode a LAB queue to avoid passing a production name
+    // by mistake on CLI. If name collides with active resource: DO NOT run.
     private static final String QUEUE = "lab.queue.cleanup.009.q";
 
     private static String env(String name, String fallback) {
@@ -470,12 +470,12 @@ public class QueueCleanupLab {
     }
 
     private static void prepare(Channel channel) throws Exception {
-        // Queue durable; không exclusive; không auto-delete.
+        // Durable queue; non-exclusive; non-auto-delete.
         AMQP.Queue.DeclareOk declared =
                 channel.queueDeclare(QUEUE, true, false, false, null);
 
-        // Guard bổ sung cho lab, KHÔNG phải kiểm tra atomic:
-        // messageCount chỉ phản ánh thông tin sẵn có tại lúc declare.
+        // Extra lab guard, NOT an atomic check:
+        // messageCount only reflects info available at declare time.
         if (declared.getMessageCount() != 0
                 || declared.getConsumerCount() != 0) {
             throw new IllegalStateException(
@@ -505,8 +505,8 @@ public class QueueCleanupLab {
     }
 
     private static void inspect(Channel channel) throws IOException {
-        // Passive declare chỉ để đọc; queue không tồn tại -> 404,
-        // channel bị đóng. Không dùng kết quả làm khóa chống race.
+        // Passive declare is read-only; missing queue -> 404,
+        // channel closes. Do not use result as a race lock.
         AMQP.Queue.DeclareOk info = channel.queueDeclarePassive(QUEUE);
         System.out.println("Queue: " + info.getQueue());
         System.out.println("Ready (declared message count): "
@@ -525,7 +525,7 @@ public class QueueCleanupLab {
 
     private static void deleteGuarded(Channel channel) {
         try {
-            // Chỉ xóa nếu queue không còn consumer và rỗng.
+            // Delete only if queue has no consumers and is empty.
             AMQP.Queue.DeleteOk result =
                     channel.queueDelete(QUEUE, true, true);
             System.out.println(
@@ -543,8 +543,8 @@ public class QueueCleanupLab {
     private static void holdConsumer(Channel channel) throws Exception {
         channel.basicQos(1);
 
-        // Không gửi ACK để quan sát Unacked. Bài lab duy nhất,
-        // không dùng kiểu xử lý này trong production.
+        // Intentionally skip ACK to observe Unacked. Lab only,
+        // never use this pattern in production.
         String consumerTag = channel.basicConsume(
                 QUEUE,
                 false,
@@ -565,27 +565,27 @@ public class QueueCleanupLab {
                 "Inspect Ready/Unacked. Press Enter to close connection...");
         System.in.read();
 
-        // Không ACK: khi channel/connection đóng, broker có thể
-        // requeue delivery còn Unacked.
+        // No ACK: when channel/connection closes, broker can
+        // requeue Unacked delivery.
         channel.basicCancel(consumerTag);
     }
 }
 ```
 
-**Điểm đáng chú ý trong code:**
+**Notable points in the code:**
 
-- `prepare` chỉ dùng queue lab cố định, khai báo durable và gửi 3 message persistent có publisher confirms. Điều kiện `getMessageCount()/getConsumerCount()` là **guard hỗ trợ lab**, không phải phép kiểm tra atomic trước thay đổi; đừng dựa vào nó để dọn queue production.
-- `inspect` dùng `queueDeclarePassive`. Nếu queue đã bị xóa, broker có thể trả `404 NOT_FOUND` và đóng channel; chạy lệnh mới để tiếp tục.
-- `purge` nhận `PurgeOk.getMessageCount()` là số message bị purge ở thời điểm xử lý.
-- `delete-guarded` chỉ gọi `queueDelete(QUEUE, true, true)`. Nếu điều kiện không đạt, exception/`406` làm channel không còn dùng được.
-- `hold-consumer` giữ một subscription còn hoạt động và cố ý **không ACK**. `basicQos(1)` giúp chỉ giữ một delivery chưa ACK trong tình huống minh họa. Khi chương trình đóng connection, broker có thể requeue message đó.
-- Một queue có thể bị ứng dụng khác tự khai báo lại; **không** diễn giải “delete thành công” là bảo đảm queue sẽ mãi không tồn tại.
+- `prepare` uses only the fixed lab queue, declares it durable, and sends 3 persistent messages with publisher confirms. The `getMessageCount()/getConsumerCount()` check is a **lab helper guard**, not an atomic check before mutation; never rely on it to clean up production queues.
+- `inspect` uses `queueDeclarePassive`. If the queue was already deleted, the broker can return `404 NOT_FOUND` and close the channel; start a fresh run to continue.
+- `purge` receives `PurgeOk.getMessageCount()` as the message count purged at execution time.
+- `delete-guarded` calls `queueDelete(QUEUE, true, true)`. When conditions fail, the `406` exception makes the channel unusable.
+- `hold-consumer` holds an active subscription and intentionally **does not ACK**. `basicQos(1)` limits it to holding one unacked delivery for illustration. When the program closes its connection, the broker can requeue that message.
+- A deleted queue can be redeclared by another app; **do not** interpret "delete succeeded" as guaranteeing the queue will never exist again.
 
-### 9.3 Cấu hình tài khoản
+### 9.3 Account Configuration
 
-Ví dụ mặc định kết nối `127.0.0.1:5672`, vhost `/`, user `guest`/password `guest`. Chỉ dùng mặc định đó với broker loopback được phép; tài khoản `guest` của RabbitMQ thường bị giới hạn ở loopback interface.
+The example defaults to `127.0.0.1:5672`, vhost `/`, user `guest`/password `guest`. Use that default only with a permitted loopback broker; RabbitMQ's `guest` account is normally restricted to the loopback interface.
 
-Nếu dùng Docker lab có tài khoản `lab-admin`, khai báo biến môi trường tương ứng. Trên Bash:
+If using a Docker lab with account `lab-admin`, export the corresponding environment variables. On Bash:
 
 ```bash
 export RABBITMQ_HOST=127.0.0.1
@@ -597,7 +597,7 @@ echo
 export RABBITMQ_PASS
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $env:RABBITMQ_HOST = "127.0.0.1"
@@ -607,28 +607,28 @@ $env:RABBITMQ_USER = "lab-admin"
 $env:RABBITMQ_PASS = Read-Host "RabbitMQ password"
 ```
 
-Trong ứng dụng thực tế, không lưu secret trong source code và nên dùng TLS/secret manager theo chính sách của môi trường.
+In real applications, never store secrets in source code; use TLS and a secret manager per environment policy.
 
-### 9.4 Chạy kiểm tra `ifEmpty`
+### 9.4 Testing `ifEmpty`
 
-Chạy từ thư mục chứa `pom.xml`:
+Run from the directory containing `pom.xml`:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.QueueCleanupLab -Dexec.args=prepare
 mvn -q compile exec:java -Dexec.mainClass=demo.QueueCleanupLab -Dexec.args=inspect
 ```
 
-Đọc Ready trong Management UI/CLI: kỳ vọng **3**, Unacked **0**, Consumers **0**.
+Check Ready in Management UI/CLI: expect **3**, Unacked **0**, Consumers **0**.
 
-Thử xóa có guard trong khi queue chưa rỗng:
+Attempt a guarded delete while the queue is non-empty:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.QueueCleanupLab -Dexec.args=delete-guarded
 ```
 
-Kỳ vọng: broker **từ chối**, queue vẫn còn. Có thể quan sát `406 PRECONDITION_FAILED`; vì channel bị đóng sau lỗi, lần chạy tiếp theo tạo connection/channel mới.
+Expected: broker **rejects** and the queue remains. You can observe `406 PRECONDITION_FAILED`; because the channel closes on error, the next command opens a fresh connection/channel.
 
-### 9.5 Purge và xóa queue khi đủ điều kiện
+### 9.5 Purging and Deleting the Queue Once Eligible
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.QueueCleanupLab -Dexec.args=purge
@@ -636,14 +636,14 @@ mvn -q compile exec:java -Dexec.mainClass=demo.QueueCleanupLab -Dexec.args=inspe
 mvn -q compile exec:java -Dexec.mainClass=demo.QueueCleanupLab -Dexec.args=delete-guarded
 ```
 
-Nếu không có publisher/consumer khác:
+With no other publishers/consumers:
 
-- `purge` báo đã xóa **3 message Ready**.
-- `inspect` sau purge báo Ready **0**, consumer **0**.
-- `delete-guarded` thành công, queue **không còn tồn tại**.
-- Nếu chạy `inspect` sau delete, passive declare thất bại do queue không tồn tại. Đây là kết quả được mong đợi, không phải dấu hiệu purge lỗi.
+- `purge` reports **3 Ready messages** purged.
+- `inspect` after purge reports Ready **0**, consumers **0**.
+- `delete-guarded` succeeds; the queue **no longer exists**.
+- Running `inspect` after delete fails passive declare because the queue is gone. This is expected, not a sign that purge failed.
 
-**PowerShell:** khi dùng Maven có `exec-maven-plugin`, quote các tham số:
+**PowerShell:** when using Maven with `exec-maven-plugin`, quote the properties:
 
 ```powershell
 mvn -q compile exec:java "-Dexec.mainClass=demo.QueueCleanupLab" "-Dexec.args=prepare"
@@ -651,38 +651,38 @@ mvn -q compile exec:java "-Dexec.mainClass=demo.QueueCleanupLab" "-Dexec.args=de
 mvn -q compile exec:java "-Dexec.mainClass=demo.QueueCleanupLab" "-Dexec.args=purge"
 ```
 
-### 9.6 Lab nâng cao: purge không xóa Unacked
+### 9.6 Advanced Lab: Purge Does Not Delete Unacked
 
-Tái tạo queue sau khi đã xóa, rồi làm theo:
+Recreate the queue after deletion, then follow:
 
-1. Chạy `prepare`: queue có 3 message Ready.
-2. Ở **terminal A**, chạy `hold-consumer` và **không nhấn Enter**. Một message được giao mà chưa ACK; kỳ vọng `Ready=2, Unacked=1, Consumers=1`.
-3. Ở **terminal B**, gọi `purge`. Broker xóa **2 message Ready**. Queue còn `Ready=0, Unacked=1`.
-4. Ở terminal B, thử `delete-guarded`: queue vẫn có consumer nên `ifUnused` không thỏa, thao tác bị từ chối.
-5. Trở lại terminal A, nhấn Enter để đóng subscription/connection. Message đang Unacked có thể được **requeue**: `Ready=1, Unacked=0, Consumers=0`.
-6. Chạy `purge` lần nữa trên queue test để loại message Ready còn lại, sau đó `delete-guarded`. Nếu không có luồng message mới, queue sẽ được xóa.
-7. Đối chiếu UI, CLI hoặc HTTP API để ghi lại các mốc.
+1. Run `prepare`: queue has 3 Ready messages.
+2. In **terminal A**, run `hold-consumer` and **do not press Enter**. One message is delivered without ACK; expect `Ready=2, Unacked=1, Consumers=1`.
+3. In **terminal B**, run `purge`. The broker deletes **2 Ready messages**. Queue has `Ready=0, Unacked=1`.
+4. In terminal B, try `delete-guarded`: the queue still has a consumer, so `ifUnused` fails and the operation is rejected.
+5. Return to terminal A and press Enter to close the subscription/connection. The Unacked message can be **requeued**: `Ready=1, Unacked=0, Consumers=0`.
+6. Run `purge` again on the test queue to clear the remaining Ready message, then `delete-guarded`. With no new message flow, the queue is deleted.
+7. Cross-check UI, CLI, or HTTP API to record each milestone.
 
 ```text
-Sau prepare:
+After prepare:
     Ready=3, Unacked=0, Consumers=0
-Sau hold-consumer:
+After hold-consumer:
     Ready=2, Unacked=1, Consumers=1
-Sau purge:
+After purge:
     Ready=0, Unacked=1, Consumers=1
-Sau đóng connection consumer:
-    Ready=1, Unacked=0, Consumers=0   (sau khi broker requeue)
-Sau purge lần cuối:
+After closing consumer connection:
+    Ready=1, Unacked=0, Consumers=0   (after broker requeues)
+After final purge:
     Ready=0, Unacked=0, Consumers=0
-Sau delete-guarded:
-    Queue không còn tồn tại
+After delete-guarded:
+    Queue no longer exists
 ```
 
-**Lưu ý:** nếu `hold-consumer` không chờ được input trong môi trường chạy Maven của bạn, hãy chạy từ terminal tương tác hỗ trợ stdin hoặc điều chỉnh mã ví dụ để dùng một cơ chế chờ phù hợp. Thời điểm broker phát hiện connection đóng và UI cập nhật có thể khác mốc lý tưởng. Không kết luận thao tác thất bại chỉ từ một lần refresh.
+**Note:** if `hold-consumer` cannot read stdin under your Maven terminal setup, run from an interactive terminal supporting stdin or adjust the example to use an appropriate wait mechanism. Timing for broker connection-loss detection and UI refresh can vary. Do not assume an operation failed from a single refresh.
 
-## 10. Spring AMQP: dùng `AmqpAdmin` đúng phạm vi
+## 10. Spring AMQP: Using `AmqpAdmin` Within Proper Scope
 
-Spring AMQP có các API quản trị queue thông qua `AmqpAdmin`/`RabbitAdmin`. Ví dụ sau chỉ làm việc trên queue thử nghiệm:
+Spring AMQP offers queue management APIs via `AmqpAdmin`/`RabbitAdmin`. The following example acts strictly on a test queue:
 
 ```java
 import org.springframework.amqp.core.AmqpAdmin;
@@ -700,211 +700,210 @@ public class LabQueueMaintenance {
     }
 
     public void purgeLabReadyMessages() {
-        // Cảnh báo: xóa message đang chờ, không phải DLX.
+        // Warning: deletes waiting messages, not DLX.
         admin.purgeQueue(LAB_QUEUE, false);
     }
 
     public void deleteOnlyWhenEmptyAndUnused() {
-        // Không dùng overload deleteQueue(name) không guard.
+        // Do not use unguarded deleteQueue(name) overload.
         admin.deleteQueue(LAB_QUEUE, true, true);
     }
 }
 ```
 
-**Các chú ý quan trọng:**
+**Important caveats:**
 
-- Đọc chữ ký API theo phiên bản Spring AMQP đang dùng; với `deleteQueue(queueName, unused, empty)`, hai boolean tương ứng với điều kiện **unused** và **empty**.
-- `purgeQueue` không thay việc chờ consumer xử lý hoặc xác minh dữ liệu có được phép bỏ.
-- Nếu queue được định nghĩa là `@Bean Queue` và do `RabbitAdmin` tự khai báo, một sự kiện khởi động/kết nối lại có thể khiến queue được **khai báo lại**. Vì vậy thao tác delete cần đi kèm quản lý lifecycle/topology và sở hữu của ứng dụng, không chỉ một lệnh API.
-- Trong `@RabbitListener`, đừng tự ý purge queue mà listener đang xử lý. Listener container quản lý ACK/retry/recovery; bảo trì queue phải được phối hợp ở tầng vận hành.
-- Khi quản lý queue bằng **policy**, đừng nhầm việc cập nhật policy TTL/DLX với purge/delete; đó là các thao tác khác nhau và có hệ quả dữ liệu khác nhau.
+- Check the API signature for your Spring AMQP version; in `deleteQueue(queueName, unused, empty)`, the two booleans correspond to **unused** and **empty** conditions.
+- `purgeQueue` is no substitute for waiting for consumers or verifying data disposability.
+- If a queue is defined as a `@Bean Queue` and auto-declared by `RabbitAdmin`, a startup/reconnect event can cause the queue to be **redeclared**. Deletion must therefore be coordinated with application lifecycle/topology ownership, not just one API call.
+- Inside `@RabbitListener`, never arbitrarily purge the queue the listener is processing. The listener container manages ACK/retry/recovery; queue maintenance belongs at the operational layer.
+- When managing queues via **policies**, do not confuse updating a TTL/DLX policy with purge/delete; they are distinct operations with different data consequences.
 
-### 10.1 Vì sao không xóa ngay khi listener gặp poison message?
+### 10.1 Why Not Purge Immediately When a Listener Hits a Poison Message?
 
-Khi consumer gặp JSON sai schema hoặc lỗi nghiệp vụ:
+When a consumer encounters malformed JSON or a business error:
 
-1. Phân loại lỗi vĩnh viễn hay tạm thời.
-2. Với message lỗi vĩnh viễn, có thể reject/NACK `requeue=false` để dead-letter **nếu** DLX được cấu hình và định tuyến hợp lệ.
-3. Với lỗi tạm thời, dùng retry có backoff, số lần thử giới hạn và idempotency.
-4. Ghi correlation/event ID, lý do xử lý lỗi, giữ dữ liệu để điều tra theo retention.
-5. Không purge queue chứa nhiều message tốt chỉ vì một message xấu.
+1. Classify the error as permanent vs. transient.
+2. For permanent failures, reject/NACK with `requeue=false` to dead-letter **if** a DLX is configured with a valid route.
+3. For transient errors, use bounded retries with backoff and idempotency.
+4. Log correlation/event ID and failure reason, keeping data per retention for investigation.
+5. Never purge a queue holding good messages just because of one bad message.
 
-**Purge là xóa hàng loạt message Ready**, không phải một API “bỏ qua đúng một message lỗi”; **delete** còn phá luôn queue và các subscription.
+**Purge bulk-deletes Ready messages**, not a targeted API to "skip one bad message"; **delete** destroys the queue and subscriptions altogether.
 
-## 11. Tương tác với ACK, retry, dead-letter và confirms
+## 11. Interaction with ACK, Retry, Dead-Lettering, and Confirms
 
-### 11.1 Consumer ACK và message Unacked
+### 11.1 Consumer ACK and Unacked Messages
 
-Với `autoAck=false`, consumer nhận delivery kèm tag:
+With `autoAck=false`, consumers receive deliveries with a tag:
 
 ```java
 channel.basicAck(deliveryTag, false);
 ```
 
-Nếu ACK được broker xử lý, delivery rời queue. Khi `basicNack(deliveryTag, false, true)`, message được đưa lại queue; khi `basicNack(deliveryTag, false, false)`, message có thể đi DLX nếu queue cấu hình phù hợp. **Purge không thực hiện bất kỳ thao tác ACK/NACK thay consumer.**
+Once the broker processes ACK, the delivery leaves the queue. With `basicNack(deliveryTag, false, true)`, the message returns to the queue; with `basicNack(deliveryTag, false, false)`, it can go to the DLX if configured. **Purge never performs any ACK/NACK on behalf of consumers.**
 
-### 11.2 Khi xóa queue, delivery đang xử lý thế nào?
+### 11.2 When Deleting a Queue, What Happens to In-Flight Deliveries?
 
-Xóa queue không phải một cách “xác nhận mọi message đã xử lý”. Một consumer đang giữ delivery nhưng queue bị xóa có thể bị server hủy subscription, channel/connection nhận thay đổi lifecycle, hoặc lệnh ACK tiếp theo không đạt được hiệu quả mà ứng dụng mong muốn. **Không xóa queue khi còn công việc đang xử lý** nếu mục tiêu là bảo toàn nghiệp vụ.
+Deleting a queue is not a way to "confirm all messages were processed." A consumer holding a delivery whose queue gets deleted can have its subscription cancelled by the server, experience channel/connection lifecycle changes, or see subsequent ACKs fail to produce the desired effect. **Do not delete a queue while work is still being processed** if preserving business consistency is the goal.
 
-Vì vậy `ifUnused=true` là một hàng rào quan trọng, nhưng phải kiểm tra cả các delivery đang in-flight và lịch đóng connection; tránh giả định “consumer count=0” trong một snapshot có nghĩa mọi trạng thái đã được xử lý an toàn.
+Hence `ifUnused=true` is a key guardrail, yet you must also verify in-flight deliveries and connection shutdown timing rather than assuming a snapshot showing `consumer count=0` means all states are safely settled.
 
-### 11.3 Publisher confirms và queue bị xóa
+### 11.3 Publisher Confirms and a Deleted Queue
 
-Publisher thường gửi vào **exchange** bằng routing key. Nếu queue từng bind nhưng đã bị xóa, publish tiếp theo có thể không còn đích định tuyến. Với `mandatory=true`, publisher có thể nhận `basic.return` nếu message không được route đến queue nào; broker vẫn có thể gửi **publisher confirm ACK** vì publish đã được xử lý.
+Publishers typically send to an **exchange** with a routing key. If a bound queue was deleted, subsequent publishes may have no matching destination. With `mandatory=true`, the publisher can receive `basic.return` if the message routes to zero queues; the broker may still send a **publisher confirm ACK** because the publish was processed.
 
-Điều cần làm khi xóa queue:
+What to do when retiring a queue:
 
-- Chuyển publisher sang topology mới hoặc ngừng gửi trước khi xóa queue cũ.
-- Dùng `mandatory`/returns và confirms phù hợp để phát hiện thông điệp không định tuyến được.
-- Không coi confirm ACK là chứng minh có consumer đã nhận.
-- Khi publish chưa được confirm trước lỗi kết nối, xử lý trạng thái chưa biết và retry có idempotency.
+- Switch publishers to the new topology or stop sending before deleting the old queue.
+- Use `mandatory`/returns and confirms properly to detect unroutable messages.
+- Do not treat confirm ACK as proof a consumer received the message.
+- When publishes were unconfirmed before a connection error, treat outcome as unknown and retry idempotently.
 
-### 11.4 Dead-letter khác purge/delete
+### 11.4 Dead-Lettering vs. Purge/Delete
 
-| Sự kiện | Có chuyển DLX theo cơ chế dead-letter không? |
+| Event | Forwards to DLX via Dead-Letter Mechanism? |
 |---|---|
-| Consumer reject/NACK với `requeue=false` | Có thể, nếu DLX hợp lệ |
-| Message TTL hết hạn | Có thể, nếu DLX hợp lệ |
-| Queue vượt giới hạn theo hành vi hỗ trợ dead-letter | Có thể, tùy policy/queue type |
-| Quorum queue vượt delivery limit | Có thể, nếu DLX hợp lệ |
-| **Queue purge** | **Không** |
-| **Queue delete** | **Không** |
-| Consumer ACK thành công | Không, message đã được xử lý |
+| Consumer reject/NACK with `requeue=false` | Possibly, if valid DLX exists |
+| Message TTL expired | Possibly, if valid DLX exists |
+| Queue overflow under dead-letter-supporting mode | Possibly, depending on policy/queue type |
+| Quorum queue exceeds delivery limit | Possibly, if valid DLX exists |
+| **Queue purge** | **No** |
+| **Queue delete** | **No** |
+| Consumer ACK succeeds | No, message was processed |
 
-Nếu phải gỡ queue đang có dữ liệu nghiệp vụ, cần xây dựng **kế hoạch drain/migration** hoặc xử lý trước ở consumer; không coi purge/delete là chuyển đổi an toàn sang DLQ.
+If you must retire a queue holding business data, build a **drain/migration plan** or process messages first at consumers; do not treat purge/delete as a safe transfer to a DLQ.
 
-## 12. Quorum queue, clustering và thay đổi topology
+## 12. Quorum Queues, Clustering, and Topology Changes
 
-Queue trong RabbitMQ có thể là classic hoặc quorum. Purge/delete đều cần được hiểu theo **queue type** và điều kiện node/cluster, nhưng **không** nên suy rằng:
+Queues in RabbitMQ can be classic or quorum. Both purge and delete must be understood in light of **queue type** and node/cluster conditions, and you should **never** assume:
 
-- Queue durable hoặc quorum sẽ ngăn thao tác delete của người có quyền.
-- Xóa queue trên một node nghĩa mọi bản sao trong cluster vẫn giữ lại đầy đủ message để khôi phục.
-- Purge là thao tác nhẹ, không ảnh hưởng tải trong queue lớn.
-- Chỉ cần xem trạng thái node hiện tại là biết mọi consumer/queue của cluster đã ngừng.
+- Durable or quorum queues block deletion by an authorized user.
+- Deleting a queue on one node leaves cluster replicas retaining full messages for recovery.
+- Purge is a zero-cost operation with no load impact on huge queues.
+- Checking one node's status tells you all consumers/queues across the cluster have stopped.
 
-**Quorum queue** nhân bản dữ liệu theo consensus, có thể có leader/replicas và yêu cầu quorum để xử lý một số thao tác. Khi gỡ quorum queue phải kiểm tra tình trạng replica/quorum, recovery, backup và ownership của queue, đồng thời hiểu rằng delete là thao tác xóa **tài nguyên logical** chứ không phải chỉ xóa bộ nhớ đệm ở một node.
+**Quorum queues** replicate data via consensus, have a leader/replicas, and require quorum for certain operations. When removing a quorum queue, verify replica/quorum health, recovery, backups, and ownership, and understand delete removes the **logical resource**, not just one node's memory cache.
 
-Trong hệ thống vận hành, topology thường được tạo từ ứng dụng, IaC hoặc deployment script. Nếu người vận hành delete thủ công nhưng ứng dụng vẫn `queueDeclare` khi reconnect, queue có thể **tái xuất hiện**. Đây là vấn đề ownership/deployment, không phải lệnh delete “không hoạt động”.
+In operational systems, topology is often provisioned by applications, IaC, or deployment scripts. If an operator manually deletes a queue while an app still runs `queueDeclare` on reconnect, the queue can **reappear**. That is an ownership/deployment issue, not a broken delete command.
 
-### 12.1 Tác động tới consumer group / competing consumers
+### 12.1 Impact on Consumer Groups / Competing Consumers
 
-Nếu một queue có 5 consumer cùng nhận message, `ifUnused=true` thông thường ngăn xóa khi subscription còn hoạt động. Nhưng một queue có **0 active consumers** vẫn có thể là queue quan trọng đang được dùng để đệm tác vụ lúc service offline. Vì vậy tiêu chí “unused” không thể thay thế kiểm tra chủ sở hữu và dữ liệu.
+If a queue has 5 consumers reading together, `ifUnused=true` normally blocks deletion while subscriptions remain active. However, a queue with **0 active consumers** can still be an important queue buffering tasks while a service is offline. Therefore, "unused" cannot replace checking ownership and data.
 
-### 12.2 Capacity khi purge queue lớn
+### 12.2 Capacity Impact When Purging Huge Queues
 
-Purge một lượng backlog rất lớn có thể tạo tải I/O và ảnh hưởng các tác vụ khác; thời gian hoàn tất phụ thuộc queue type, tải, broker version và môi trường. Với hệ thống đang production:
+Purging a massive backlog can generate heavy I/O and affect other workloads; completion time depends on queue type, load, broker version, and environment. In production systems:
 
-- Đặt maintenance window khi cần.
-- Giới hạn quyền chạy thao tác phá hủy.
-- Quan sát queue metrics, memory/disk và node alarms.
-- Không chạy purge lặp lại liên tục để che backlog tăng do consumer không theo kịp.
-- Nếu cần retention định kỳ, cân nhắc TTL/length limits với chính sách dữ liệu rõ ràng, thay vì lịch purge mù quáng.
+- Schedule a maintenance window if needed.
+- Restrict permissions to run destructive commands.
+- Watch queue metrics, memory/disk, and node alarms.
+- Do not repeatedly purge to hide growing backlogs caused by consumers falling behind.
+- If periodic retention is needed, consider TTL/length limits with explicit data policies instead of blind purge schedules.
 
-## 13. Quyền truy cập, audit và bảo mật
+## 13. Access Control, Auditing, and Security
 
-Các thao tác xem queue, purge và delete đều cần xác thực, phân quyền RabbitMQ thích hợp và có thể bị hạn chế theo vhost. Đối với người vận hành:
+Viewing queues, purging, and deleting all require authentication, proper RabbitMQ permissions, and can be scoped per vhost. For operators:
 
-- Dùng tài khoản chuyên trách, quyền tối thiểu; không chia sẻ mật khẩu admin cho tất cả service.
-- Hạn chế truy cập Management UI và API qua HTTPS/VPN/allowlist.
-- Không đưa secret vào URL, shell history hoặc log.
-- Ghi lại vhost, tên queue, thao tác, điều kiện `ifUnused`/`ifEmpty`, số message xóa, thời gian, kết quả và danh tính người thực hiện theo chính sách audit.
-- Với dữ liệu cần tuân thủ pháp lý, phải bảo đảm việc xóa/retention đúng quy trình dữ liệu, không chỉ nhìn vào khả năng của API.
-- Theo dõi dấu hiệu **purge/delete bất thường** trên môi trường thật; đây là thao tác có thể gây mất công việc và gián đoạn dịch vụ.
+- Use dedicated least-privilege accounts; never share admin passwords across all services.
+- Restrict Management UI and API access behind HTTPS/VPN/allowlists.
+- Never leak secrets in URLs, shell history, or logs.
+- Log vhost, queue name, action, `ifUnused`/`ifEmpty` flags, purged count, timestamp, outcome, and operator identity per audit policy.
+- For regulated data, ensure deletion/retention meets compliance workflows, not merely API calls.
+- Monitor for **unexpected purge/delete actions** in live environments; they can cause work loss and service disruption.
 
-**Tối thiểu hóa dữ liệu:** trước khi sao chép payload để điều tra, xác nhận không vô tình lưu thông tin thanh toán, thông tin cá nhân, API key hoặc dữ liệu nhạy cảm vào log/report.
+**Data minimization:** before copying payloads for investigation, confirm you are not inadvertently storing payment details, personal data, API keys, or sensitive values in logs/reports.
 
-## 14. Xử lý sự cố thường gặp
+## 14. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Purge thành công nhưng vẫn còn message | Có Unacked, message mới được publish hoặc message requeue sau purge | Xem Ready/Unacked, consumer connections, publish rate; phối hợp drain trước khi dọn |
-| Xóa có guard trả `406 PRECONDITION_FAILED` | Queue không đạt `ifEmpty` hoặc `ifUnused` | Đối chiếu consumer count/Ready/Unacked, dừng luồng đúng cách; **không bỏ guard ngay** |
-| Lần gọi tiếp theo trên channel bị lỗi `AlreadyClosedException` | Channel đã bị broker đóng sau lỗi `406`/`404` | Tạo channel mới sau khi sửa nguyên nhân |
-| Purge rồi consumer báo đã nhận một message cũ | Delivery Unacked có trước purge hoặc consumer đã nhận trước thời điểm lệnh chạy | Đây không nhất thiết là purge lỗi; phân biệt thời điểm delivery và purge |
-| Queue bị xóa nhưng lát sau xuất hiện trở lại | Spring RabbitAdmin/IaC/ứng dụng tự khai báo lại | Kiểm tra owner topology và logic auto-declaration |
-| Queue chưa có consumer nhưng vẫn không xóa được | Có message hoặc trạng thái điều kiện khác không đạt | Dùng cả Ready/Unacked và phản hồi broker; đừng suy từ Consumers=0 |
-| HTTP API trả `401`/`403` | Credentials sai hoặc thiếu quyền | Kiểm tra vhost, user tags/permissions và HTTPS/proxy |
-| HTTP API trả `404` | Vhost/queue sai, encoding sai hoặc queue đã bị xóa | Kiểm tra `%2F`, tên queue và trạng thái trong UI/CLI |
-| Sau delete, publisher vẫn báo “đã gửi” | Publish không có route hoặc kết quả return chưa được theo dõi | Bật mandatory/return listener và confirms; kiểm tra exchange/bindings |
-| Không thấy message bị xóa trong DLQ | Purge/delete không kích hoạt DLX | Dùng retry/DLX khi có nhu cầu chuyển message thay vì xóa hàng loạt |
-| Purge chạy chậm hoặc broker bị tăng tải | Backlog quá lớn, I/O và hoạt động node/cluster | Lập maintenance plan, quan sát metrics và cân nhắc retention policy |
-| Queue đã hết nhưng hệ thống vẫn báo xử lý dở | ACK/transaction của consumer và queue state không cùng một transaction | Đối soát nghiệp vụ, transaction log/outbox và idempotency, không phán đoán từ queue depth |
+| Purge succeeded yet messages remain | Unacked deliveries, new publishes, or requeues after purge | Check Ready/Unacked, consumer connections, publish rate; coordinate draining before cleanup |
+| Guarded delete returns `406 PRECONDITION_FAILED` | Queue fails `ifEmpty` or `ifUnused` | Check consumer count/Ready/Unacked and stop flows properly; **do not immediately drop guards** |
+| Next call on channel fails with `AlreadyClosedException` | Broker closed the channel after `406`/`404` | Open a new channel after fixing the root cause |
+| After purge, consumer reports receiving an old message | Delivery was Unacked before purge or received just prior | Not necessarily a purge failure; distinguish delivery time from purge time |
+| Deleted queue reappears shortly afterward | Spring `RabbitAdmin`/IaC/app auto-redeclared it | Check topology owner and auto-declaration config |
+| Queue has zero consumers yet still fails delete | Remaining messages or another unmet condition | Inspect both Ready/Unacked and broker reply; do not judge from `Consumers=0` alone |
+| HTTP API returns `401`/`403` | Bad credentials or insufficient permissions | Check vhost, user tags/permissions, and HTTPS/proxy |
+| HTTP API returns `404` | Wrong vhost/queue, encoding error, or already deleted | Check `%2F`, queue name, and status in UI/CLI |
+| After delete, publisher still reports "sent" | Unroutable publish or return listener not tracked | Enable mandatory/return listener and confirms; inspect exchanges/bindings |
+| Deleted messages not visible in DLQ | Purge/delete does not trigger DLX | Use retry/DLX to move messages rather than bulk deleting |
+| Purge runs slowly or spikes broker load | Massive backlog, disk I/O, and cluster activity | Plan maintenance window, monitor metrics, consider retention policies |
+| Queue is empty yet system reports incomplete work | Consumer ACK/transaction and queue state are not atomic | Reconcile business state, transaction logs/outbox, and idempotency rather than trusting queue depth |
 
-## 15. Checklist nghiệm thu và báo cáo lab
+## 15. Lab Acceptance Checklist and Report
 
-Điền kết quả **thực tế** sau khi chạy lệnh:
+Record **actual** outcomes after running the commands:
 
-| Mốc | Kỳ vọng khi không có luồng cạnh tranh | PASS / FAIL |
+| Milestone | Expectation Without Competing Traffic | PASS / FAIL |
 |---|---|---|
-| W1. Queue test tạo mới | Queue tồn tại, đúng vhost, thuộc tính durable, không có dữ liệu cũ | |
-| W2. Sau `prepare` | Ready 3, Unacked 0, Consumers 0 | |
-| W3. Thử delete có guard trên queue chưa rỗng | Broker từ chối, queue vẫn tồn tại | |
-| W4. Sau `purge` | Ready 0, queue và binding vẫn tồn tại | |
-| W5. Delete có `ifUnused=true` + `ifEmpty=true` | Thành công khi không consumer và rỗng | |
-| W6. Tạo lại và mở `hold-consumer` | Ready 2, Unacked 1, Consumers 1 | |
-| W7. Purge khi consumer còn giữ delivery | Ready 0, Unacked 1 | |
-| W8. Thử delete có guard khi consumer hoạt động | Bị từ chối do queue đang được sử dụng | |
-| W9. Đóng consumer rồi đối chiếu | Message Unacked có thể requeue về Ready | |
-| W10. Dọn queue lab và delete lại | Queue không còn trong danh sách, không ảnh hưởng queue khác | |
+| W1. Test queue freshly created | Queue exists, right vhost, durable properties, no stale data | |
+| W2. After `prepare` | Ready 3, Unacked 0, Consumers 0 | |
+| W3. Try guarded delete on non-empty queue | Broker rejects; queue still exists | |
+| W4. After `purge` | Ready 0; queue and binding still exist | |
+| W5. Delete with `ifUnused=true` + `ifEmpty=true` | Succeeds when unused and empty | |
+| W6. Recreate and run `hold-consumer` | Ready 2, Unacked 1, Consumers 1 | |
+| W7. Purge while consumer holds delivery | Ready 0, Unacked 1 | |
+| W8. Try guarded delete while consumer active | Rejected because queue is in use | |
+| W9. Close consumer then inspect | Unacked message can requeue to Ready | |
+| W10. Clean lab queue and delete again | Queue gone from list; other queues unaffected | |
 
-Mẫu ghi biên bản:
+Report template:
 
 ```text
-Thời điểm thực hiện:
-Môi trường: Native / Docker / VM
+Execution time:
+Environment: Native / Docker / VM
 RabbitMQ node / version:
 Vhost:
 Queue: lab.queue.cleanup.009.q
 Owner:
-Thao tác:
-  Trước thao tác: Ready=..., Unacked=..., Total=..., Consumers=...
-  Điều kiện: ifUnused=..., ifEmpty=...
-  Lệnh/API:
-  Kết quả: Success / Rejected / Error
-  Purged count (nếu có):
-  Sau thao tác: Ready=..., Unacked=..., Total=..., Consumers=...
-  Queue còn tồn tại?: Có / Không
-Bằng chứng từ UI/CLI/API:
-Ảnh hưởng tới publisher/consumer:
-Kết luận: PASS / FAIL
-Ghi chú:
+Operation:
+  Before: Ready=..., Unacked=..., Total=..., Consumers=...
+  Conditions: ifUnused=..., ifEmpty=...
+  Command/API:
+  Result: Success / Rejected / Error
+  Purged count (if applicable):
+  After: Ready=..., Unacked=..., Total=..., Consumers=...
+  Queue still exists?: Yes / No
+Evidence from UI/CLI/API:
+Impact on publishers/consumers:
+Conclusion: PASS / FAIL
+Notes:
 ```
 
-**Điều kiện đạt bài:** mô tả được chính xác khác biệt purge/delete, giải thích hai guards, quan sát phản hồi broker khi điều kiện không đạt, chứng minh Unacked không bị purge trực tiếp, và chỉ sử dụng queue test độc lập.
+**Passing criteria:** accurately describe purge vs. delete, explain both guards, observe broker rejection when conditions fail, demonstrate Unacked messages are not directly purged, and use only the isolated test queue.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Purge xóa những message nào và queue có còn tồn tại không?
-2. Message đã được giao nhưng chưa ACK có bị purge trực tiếp không? Nếu consumer bị đóng sau purge thì sao?
-3. Hai tham số của `channel.queueDelete(queue, true, true)` nghĩa là gì?
-4. `ifUnused=true` có ngăn được xóa queue đang liên tục nhận publish nhưng không có consumer không?
-5. Khi delete có điều kiện bị từ chối với `406`, có thể tiếp tục dùng channel cũ không?
-6. Vì sao `messages_ready=0` trong UI không đủ để kết luận queue an toàn để xóa?
-7. `queuePurge` có phát message sang dead-letter exchange không?
-8. Xóa queue khác gì với `basicReject(requeue=false)` ở mặt xử lý message?
-9. Vì sao queue có thể xuất hiện trở lại sau khi operator đã delete thành công?
-10. Với 3 Ready và 1 Unacked, sau purge theo ví dụ đơn giản còn bao nhiêu Ready/Unacked?
-11. Nếu publisher gửi tiếp message sau purge, điều gì xảy ra?
-12. Tại sao không nên bỏ hai guard chỉ vì lần xóa đầu tiên thất bại?
-13. HTTP API nào dùng để purge và API nào dùng để delete có điều kiện?
-14. Tại sao nên dùng queue lab riêng thay vì thử trên DLQ thật?
-15. Trong Spring AMQP, tầng nào nên chịu trách nhiệm vòng đời của queue khi có `@RabbitListener` và RabbitAdmin?
-16. Khi vận hành quorum queue trong cluster, vì sao delete không thể coi là xóa dữ liệu đệm tạm thời của một node?
+1. Which messages does purge delete, and does the queue remain?
+2. Are delivered but unacked messages directly purged? What happens if the consumer closes after purge?
+3. What do the two parameters of `channel.queueDelete(queue, true, true)` mean?
+4. Does `ifUnused=true` prevent deleting a queue receiving continuous publishes with zero consumers?
+5. When conditional delete is rejected with `406`, can you keep using the same channel?
+6. Why is `messages_ready=0` in the UI insufficient to conclude a queue is safe to delete?
+7. Does `queuePurge` forward messages to a dead-letter exchange?
+8. How does deleting a queue differ from `basicReject(requeue=false)` in message handling?
+9. Why might a queue reappear after an operator successfully deleted it?
+10. With 3 Ready and 1 Unacked, how many Ready/Unacked remain after purge in the simple example?
+11. If publishers keep sending after purge, what happens?
+12. Why should you not immediately drop both guards just because the first delete failed?
+13. Which HTTP API endpoint purges and which deletes conditionally?
+14. Why use a dedicated lab queue instead of testing on a real DLQ?
+15. In Spring AMQP, which layer should own queue lifecycle alongside `@RabbitListener` and `RabbitAdmin`?
+16. When operating a quorum queue in a cluster, why is delete not merely clearing temporary memory on one node?
 
-**Đáp án gợi ý:** (1) Ready, queue vẫn có. (2) Không; sau khi consumer mất connection, delivery có thể requeue. (3) Chỉ xóa nếu không có consumer và queue rỗng. (4) Không; publisher không phải consumer. (5) Không, channel đã bị broker đóng. (6) Có Unacked, số liệu trễ và race với publisher/consumer. (7) Không. (8) Reject có thể kích hoạt DLX; delete phá tài nguyên queue. (9) Auto-declaration/topology owner. (10) 0 Ready, 1 Unacked. (11) Queue còn thì vẫn có thể nhận message mới. (12) Guards phát hiện trạng thái chưa an toàn. (13) DELETE `/contents` và DELETE queue với query `if-unused`/`if-empty`. (14) Tránh mất dữ liệu chưa điều tra. (15) Quy trình quản trị topology phối hợp với listener container. (16) Queue logical có replication/quorum và dữ liệu có giá trị nghiệp vụ, không phải cache riêng của một node.
+**Suggested answers:** (1) Ready; queue remains. (2) No; after the consumer disconnects, the delivery can requeue. (3) Delete only if no consumers and empty. (4) No; publishers are not consumers. (5) No, the broker closed the channel. (6) Unacked deliveries, UI stats lag, and publisher/consumer races exist. (7) No. (8) Reject can trigger DLX; delete destroys the queue resource. (9) Auto-declaration / topology owner. (10) 0 Ready, 1 Unacked. (11) While the queue exists, it keeps receiving new messages. (12) Guards catch unsafe states. (13) DELETE `/contents` and DELETE queue with `if-unused`/`if-empty` query params. (14) Avoid losing uninvestigated data. (15) Topology governance coordinated with listener containers. (16) Logical queue has consensus replication and business-valuable data, not a single-node cache.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [RabbitMQ Queues](https://www.rabbitmq.com/docs/queues) — queue lifecycle, purge/delete và thuộc tính queue.
-- [RabbitMQ AMQP 0-9-1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts) — exchange, queue, binding và routing.
-- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — `Channel.queuePurge`, `queueDelete`, publisher/consumer và lifecycle channel.
-- [RabbitMQ HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference) — API đọc queue, purge và delete có điều kiện.
-- [RabbitMQ CLI — rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8) — `list_queues`, `purge_queue` và `delete_queue`.
-- [RabbitMQ Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — Ready/Unacked, ACK, requeue và publish confirms.
-- [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — các trường hợp dead-letter thực sự và cấu hình DLX.
-- [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — durability, replication, leader/quorum và giới hạn delivery.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — `AmqpAdmin`, RabbitAdmin, topology declaration và listener containers.
+- [RabbitMQ Queues](https://www.rabbitmq.com/docs/queues) — queue lifecycle, purge/delete, and queue properties.
+- [RabbitMQ AMQP 0-9-1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts) — exchanges, queues, bindings, and routing.
+- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — `Channel.queuePurge`, `queueDelete`, publishers/consumers, and channel lifecycle.
+- [RabbitMQ HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference) — APIs for inspecting, purging, and conditionally deleting queues.
+- [RabbitMQ CLI — rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8) — `list_queues`, `purge_queue`, and `delete_queue`.
+- [RabbitMQ Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — Ready/Unacked, ACK, requeue, and publish confirms.
+- [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — actual dead-letter triggers and DLX setup.
+- [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — durability, replication, leader/quorum, and delivery limits.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — `AmqpAdmin`, `RabbitAdmin`, topology declarations, and listener containers.
 
-> **Ghi nhớ:** **`purge` xóa các message Ready nhưng giữ queue**; **`delete` xóa tài nguyên queue**. Hai tùy chọn **`ifUnused`** và **`ifEmpty`** là hàng rào bảo vệ khi delete, không thay thế kiểm tra dữ liệu, phối hợp publisher/consumer và quyền sở hữu topology. Nếu mục tiêu là bảo toàn hoặc xử lý message lỗi, hãy dùng drain/retry/DLX và đối soát, **không** dùng purge/delete như một cơ chế xử lý nghiệp vụ.
-
+> **Takeaway:** **`purge` deletes Ready messages while keeping the queue**; **`delete` removes the queue resource**. **`ifUnused`** and **`ifEmpty`** are safety guardrails on deletion, not replacements for inspecting data, coordinating publishers/consumers, and verifying topology ownership. When the goal is preserving or handling failed messages, use draining, retries, DLX, and reconciliation—**never** use purge/delete as a business-processing mechanism.

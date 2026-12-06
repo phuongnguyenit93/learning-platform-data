@@ -1,74 +1,74 @@
-# Giảm dữ liệu nhạy cảm trong scope, snapshot và log
+# Minimizing Sensitive Data in Scopes, Snapshots, and Logs
 
-*Chương: Bảo vệ flow · Module: SPRING_WEB_FLOW*
+*Chapter: Flow Security · Module: SPRING_WEB_FLOW*
 
-Một flow nhiều bước có thể giữ dữ liệu qua nhiều request để người dùng tiếp tục nhập liệu, quay lại bước trước hoặc xác nhận giao dịch. Dữ liệu đó có thể nằm trong viewScope, flowScope, conversationScope, HTTP session hoặc trạng thái execution do repository quản lý. Nếu đưa quá nhiều thông tin nhạy cảm vào các vùng này, dữ liệu có thể tồn tại lâu hơn mục đích ban đầu và xuất hiện trong snapshot, bản sao session, log, hệ thống giám sát hoặc bản sao lưu.
+A multi-step flow can retain data across requests so users can continue entering data, step back, or confirm transactions. That data may live in `viewScope`, `flowScope`, `conversationScope`, the HTTP session, or repository-managed execution state. Placing too much sensitive information in these areas allows data to outlive its original purpose and appear in snapshots, session replicas, logs, monitoring systems, or backups.
 
-Bảo vệ flow vì vậy bắt đầu từ việc quyết định dữ liệu nào thực sự cần được giữ. Một flow thường chỉ cần ID bản ghi, lựa chọn của người dùng, một DTO nhỏ và tham chiếu tới dữ liệu được lưu ở nơi có kiểm soát. Mật khẩu, mã xác thực, thông tin thanh toán đầy đủ, access token và nội dung bí mật không nên trở thành thuộc tính của model chỉ để thuận tiện cho bước tiếp theo.
+Securing a flow therefore starts with deciding which data genuinely needs to be retained. A flow typically needs only record IDs, user choices, a compact DTO, and references to data stored in a controlled location. Passwords, verification codes, full payment details, access tokens, and secret payloads should not become model properties merely for convenience in the next step.
 
-Module SPRING_WEB_FLOW hướng tới mô hình hóa hành trình web bằng state, event, transition và subflow, đồng thời thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi. Bài học này tập trung vào cách giảm dữ liệu nhạy cảm trong scope, snapshot và log để flow vẫn tiếp tục được qua nhiều bước mà không mở rộng bề mặt rò rỉ dữ liệu.
+The SPRING_WEB_FLOW module covers modeling web journeys using states, events, transitions, and subflows, alongside form binding, validation, scope and session management, Spring MVC integration, testing, and error recovery. This lesson focuses on minimizing sensitive data in scopes, snapshots, and logs so flows continue working across multiple steps without expanding the data-leakage surface.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dữ liệu nhạy cảm có thể đi vào model, scope, snapshot và log.
-- Chọn dữ liệu tối thiểu cần giữ theo từng bước của flow.
-- Lưu ID hoặc tham chiếu có thời hạn thay cho bí mật và object chứa dữ liệu đầy đủ.
-- Hiểu vì sao execution snapshot và session replication cần được xem như nơi lưu dữ liệu.
-- Ghi log theo danh sách trường cho phép, tránh dump request hoặc flow scope.
-- Áp dụng mã hóa, phân quyền, thời hạn lưu giữ và kiểm thử để giảm nguy cơ lộ dữ liệu.
+- Identify sensitive data that can enter models, scopes, snapshots, and logs.
+- Choose the minimal data to retain at each step of a flow.
+- Store IDs or time-limited references instead of secrets and full-data objects.
+- Understand why execution snapshots and session replication must be treated as data storage.
+- Log using an allowlist of fields, avoiding dumping requests or flow scope.
+- Apply encryption, authorization, retention limits, and testing to reduce data exposure risks.
 
-## 1. Dữ liệu nhạy cảm trong một flow nhiều bước
+## 1. Sensitive Data in a Multi-Step Flow
 
-Một quy trình đăng ký, thanh toán, phê duyệt hoặc cập nhật hồ sơ có thể xử lý nhiều loại dữ liệu khác nhau. Không phải mọi dữ liệu đều có mức độ rủi ro giống nhau.
+A registration, payment, approval, or profile update workflow may handle many kinds of data. Not all data carries the same risk level.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý nên ưu tiên |
+| Data Category | Examples | Preferred Handling |
 |---|---|---|
-| Bí mật xác thực | Mật khẩu, mã OTP, recovery code, access token, refresh token | Không giữ trong flow scope hoặc log; chuyển trực tiếp tới thành phần xác thực chuyên trách |
-| Dữ liệu thanh toán | Số thẻ đầy đủ, CVV, thông tin tài khoản ngân hàng | Dùng nhà cung cấp thanh toán hoặc vault; flow chỉ giữ tham chiếu nghiệp vụ cần thiết |
-| Định danh cá nhân | Số giấy tờ, ngày sinh, địa chỉ nhà, dữ liệu hồ sơ | Chỉ giữ trường cần thiết, giới hạn quyền truy cập và thời hạn |
-| Dữ liệu nghiệp vụ | Mã đơn, trạng thái, lựa chọn vận chuyển, số lượng | Giữ trong DTO nhỏ nếu flow cần qua nhiều bước |
-| Tham chiếu kỹ thuật | Flow ID, state ID, correlation ID, execution key | Chỉ ghi trường cần thiết; execution key và token tiếp tục phiên phải được xem là dữ liệu có khả năng cấp quyền |
-| Dữ liệu công khai hoặc ít nhạy cảm | Tên loại sản phẩm, nhãn giao diện | Có thể hiển thị và log theo chính sách thông thường |
+| Authentication secrets | Passwords, OTP codes, recovery codes, access tokens, refresh tokens | Never keep in flow scope or logs; pass directly to dedicated auth components |
+| Payment data | Full card numbers, CVVs, bank account details | Use a payment provider or vault; flow holds only required business references |
+| Personal identifiers | ID numbers, dates of birth, home addresses, profile records | Keep only necessary fields; restrict access rights and retention |
+| Business data | Order ID, status, shipping option, quantity | Keep in a small DTO if needed across steps |
+| Technical references | Flow ID, state ID, correlation ID, execution key | Log only necessary fields; execution keys and continuation tokens must be treated as capability-bearing |
+| Public or low-sensitivity data | Product category names, UI labels | Can be displayed and logged under standard policy |
 
-Mức độ nhạy cảm phải được xác định theo bối cảnh. Một mã khách hàng có thể không phải bí mật khi đứng riêng, nhưng khi ghép với địa chỉ, đơn hàng hoặc thông tin sức khỏe thì có thể nhận diện một cá nhân. Dữ liệu đã che một phần cũng có thể nhạy cảm nếu còn kết hợp được với nguồn khác.
+Sensitivity must be judged in context. A customer code might not be secret on its own, yet combined with an address, order, or health info it can identify an individual. Even partially masked data can remain sensitive if linkable to other sources.
 
-Không nên chỉ tìm những trường có tên password hoặc token. Hãy kiểm tra cả object graph: một DTO có thể tham chiếu tới entity, entity lại có quan hệ tới hồ sơ cá nhân hoặc đối tượng chứa credential. Nếu đưa object graph đó vào scope, toàn bộ phần dữ liệu được tham chiếu có thể trở thành một phần của trạng thái flow.
+Do not look only for fields named `password` or `token`. Inspect the entire object graph: a DTO might reference an entity, which in turn links to a personal profile or a credential-holding object. Putting that object graph in scope turns all referenced data into part of the flow state.
 
-## 2. Vì sao scope và snapshot là bề mặt lưu trữ?
+## 2. Why Are Scopes and Snapshots a Storage Surface?
 
-Scope là nơi flow giữ dữ liệu theo vòng đời. Một số scope thường gặp:
+Scopes are where a flow holds data by lifecycle. Common scopes include:
 
-| Scope | Vòng đời điển hình | Câu hỏi bảo mật |
+| Scope | Typical Lifecycle | Security Question |
 |---|---|---|
-| requestScope | Request hiện tại | Có thể xử lý xong rồi bỏ dữ liệu ngay không? |
-| flashScope | Qua lần chuyển tiếp/render kế tiếp | Thông báo có vô tình chứa dữ liệu cá nhân hoặc bí mật không? |
-| viewScope | Khi view state còn hoạt động | View có thật sự cần toàn bộ object này không? |
-| flowScope | Suốt flow execution | Dữ liệu có cần tồn tại qua tất cả bước không? |
-| conversationScope | Conversation gốc và các subflow liên quan | Những flow con nào có thể nhìn thấy dữ liệu này? |
-| applicationScope | Dùng chung trong ứng dụng | Dữ liệu có thực sự công khai, bất biến và an toàn khi chia sẻ không? |
+| `requestScope` | Current request | Can data be processed and discarded immediately? |
+| `flashScope` | Across the next redirect/render | Could messages accidentally include personal data or secrets? |
+| `viewScope` | While the view state remains active | Does the view truly need this entire object? |
+| `flowScope` | Throughout the flow execution | Does this data need to survive across every step? |
+| `conversationScope` | Parent conversation and related subflows | Which subflows can see this data? |
+| `applicationScope` | Shared across the application | Is the data genuinely public, immutable, and safe to share? |
 
-Đặt một giá trị trong scope có nghĩa là giá trị đó có thể sống lâu hơn request tạo ra nó. Đặt trong flowScope không tự động làm dữ liệu được mã hóa hoặc giới hạn quyền truy cập. Scope chỉ giải quyết vòng đời và khả năng truy cập trong mô hình flow; nó không thay thế cơ chế bảo mật.
+Placing a value in scope means it can outlive the request that created it. Putting something in `flowScope` does not automatically encrypt it or restrict access to it. Scopes solve lifecycle and visibility within the flow model; they do not replace security controls.
 
-Flow execution repository quản lý việc lưu và khôi phục execution. Tùy repository, cấu hình và phiên bản, trạng thái có thể được giữ trong HTTP session phía server, được tạo thành snapshot/continuation hoặc đi qua một cơ chế lưu trữ khác. Khi có session replication, persistence hoặc snapshot, object trong execution có thể được sao chép hoặc lưu lâu hơn request ban đầu.
+The flow execution repository manages saving and restoring executions. Depending on repository, configuration, and version, state may reside in the server-side HTTP session, be serialized into snapshots/continuations, or pass through another storage backend. When session replication, persistence, or snapshots are enabled, objects inside an execution can be copied or persisted longer than the original request.
 
-Vì vậy, hãy coi mọi object trong scope là dữ liệu có khả năng được lưu, sao chép hoặc quan sát bởi thành phần hạ tầng có quyền truy cập tương ứng. Đừng giả định rằng dữ liệu trong flowScope chỉ nằm trong RAM của một request. Cần xác định repository thực tế đang dùng và nơi snapshot/session được lưu, nhưng nguyên tắc an toàn vẫn là không đưa bí mật không cần thiết vào execution.
+Therefore, treat every object in scope as data liable to be persisted, replicated, or inspected by infrastructure components with access to that tier. Never assume `flowScope` data exists solely in RAM for one request. Verify the actual repository in use and where snapshots/sessions are stored, while following the safe rule of keeping unnecessary secrets out of executions.
 
-Một snapshot không phải bản sao chỉ chứa những trường mà view đang hiển thị. Nếu snapshot serialize trạng thái execution, object graph trong scope có thể được đưa vào đó. Việc xóa một trường khỏi giao diện không đồng nghĩa trường đó đã bị loại khỏi snapshot hoặc log.
+A snapshot is not a copy containing only the fields currently rendered in the view. When a snapshot serializes execution state, the entire object graph in scope can be included. Removing a field from the UI does not remove it from snapshots or logs.
 
-## 3. Tối thiểu hóa dữ liệu theo từng bước
+## 3. Minimizing Data Step by Step
 
-Trước khi thêm một thuộc tính vào flow model, hãy xác định bước nào cần nó và trong bao lâu. Nếu chỉ cần để xác minh ở một thao tác, hãy chuyển giá trị cho service trong request đó rồi bỏ đi. Nếu cần qua nhiều bước, cân nhắc giữ một bản nháp đã loại bỏ trường nhạy cảm. Nếu cần dữ liệu đầy đủ, lưu ở hệ thống chuyên trách và giữ một tham chiếu có kiểm soát.
+Before adding a property to a flow model, determine which steps need it and for how long. If needed only for verification in one action, pass it to the service in that request and discard it. If needed across multiple steps, consider keeping a draft stripped of sensitive fields. If full data is required, store it in a specialized backend system and hold a controlled reference.
 
-Ví dụ, một flow thanh toán có thể cần:
+For instance, a checkout flow may need:
 
-- Mã đơn hàng để tải lại dữ liệu nghiệp vụ.
-- Lựa chọn phương thức thanh toán.
-- Nhãn phương thức đã che để người dùng xác nhận.
-- Một tham chiếu thanh toán do nhà cung cấp cấp, nếu quy trình cần tiếp tục trạng thái thanh toán.
+- Order ID to reload business data.
+- Chosen payment method.
+- Masked payment method label for user confirmation.
+- A provider-issued payment reference if the workflow must resume payment status.
 
-Flow không cần giữ số thẻ đầy đủ, CVV, mật khẩu ngân hàng, OTP hoặc access token của nhà cung cấp. Những giá trị này nên được xử lý trực tiếp tại thành phần được phép nhận chúng và không đi qua các bước flow không cần thiết.
+The flow does not need full card numbers, CVVs, banking passwords, OTPs, or provider access tokens. Those values should be handled directly by components authorized to receive them without passing through unrelated flow steps.
 
-Một DTO gọn có thể như sau:
+A lean DTO might look like:
 
 ~~~java
 public class CheckoutDraft {
@@ -78,13 +78,13 @@ public class CheckoutDraft {
     private String maskedPaymentLabel;
     private boolean termsAccepted;
 
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-Đối tượng này giữ mã đơn và thông tin lựa chọn cần thiết cho flow. paymentReferenceId chỉ là tham chiếu tới một giao dịch được quản lý ở hệ thống thanh toán; nó không nên là credential có thể tự do dùng để thực hiện thanh toán. Nếu nhà cung cấp trả về một token có quyền thực hiện giao dịch, hãy coi token đó là bí mật: chỉ giữ trong thời gian ngắn, giới hạn quyền, không ghi log và ưu tiên giữ ở backend vault/service thay vì scope.
+This object holds the order ID and choice fields needed by the flow. `paymentReferenceId` is merely a reference to a transaction managed in the payment system; it should not be a credential usable freely to execute payments. If a provider returns a token granting transaction authority, treat that token as a secret: keep it short-lived, scope its permissions, never log it, and store it in a backend vault/service instead of flow scope.
 
-Flow có thể khởi tạo draft và giữ trong flowScope:
+The flow can initialize the draft and store it in `flowScope`:
 
 ~~~xml
 <on-start>
@@ -104,26 +104,26 @@ Flow có thể khởi tạo draft và giữ trong flowScope:
 </view-state>
 ~~~
 
-Binder chỉ cho phép nhận các trường người dùng được phép thay đổi. Không bind paymentReferenceId, orderId hoặc trạng thái thanh toán đã được server xác định chỉ vì các thuộc tính đó có mặt trong DTO. Service phải tự kiểm tra quyền, trạng thái đơn hàng và tham chiếu thanh toán trước khi thực hiện thao tác.
+The binder permits only fields the user is allowed to change. Never bind `paymentReferenceId`, `orderId`, or server-determined payment status just because those properties exist on the DTO. The service must verify permissions, order status, and payment references itself before acting.
 
-## 4. Giữ tham chiếu thay cho dữ liệu đầy đủ
+## 4. Holding References Instead of Full Data
 
-Khi một bước cần dữ liệu nhạy cảm mà các bước sau vẫn phải tiếp tục, hãy cân nhắc lưu dữ liệu đó trong một hệ thống phía server có kiểm soát. Flow chỉ giữ một ID hoặc handle ngẫu nhiên để tìm lại dữ liệu khi cần.
+When one step requires sensitive data and later steps must continue, store that data in a controlled server-side system. The flow holds only a random ID or handle to look up the data when needed.
 
-Ví dụ, thay vì đưa toàn bộ hồ sơ xác minh vào flowScope, service có thể tạo một verificationRecordId. Khi flow tới bước cần kiểm tra, service tải hồ sơ theo ID, xác minh người dùng hiện tại có quyền truy cập và chỉ trả về những trường view cần hiển thị.
+For example, rather than placing an entire verification dossier into `flowScope`, the service can create a `verificationRecordId`. When the flow reaches the check step, the service loads the record by ID, verifies the current user's access rights, and returns only the fields the view needs to display.
 
-Một tham chiếu an toàn cần có các thuộc tính:
+A safe reference should have these properties:
 
-- Không thể đoán dễ dàng; dùng giá trị ngẫu nhiên đủ mạnh hoặc ID nội bộ không tuần tự.
-- Gắn với người dùng, tenant hoặc chủ thể nghiệp vụ phù hợp.
-- Có thời hạn sử dụng và trạng thái thu hồi.
-- Chỉ cấp quyền cho đúng thao tác cần thiết.
-- Được kiểm tra quyền ở service mỗi lần sử dụng.
-- Không xuất hiện trong log, URL công khai hoặc thông báo lỗi.
+- Hard to guess; use strong randomness or non-sequential internal IDs.
+- Bound to the proper user, tenant, or business subject.
+- Subject to expiration and revocation status.
+- Scoped only to the required operation.
+- Checked for authorization in the service on every use.
+- Absent from logs, public URLs, and error messages.
 
-Một ID khó đoán không thay thế authorization. Người dùng có thể sửa request, gửi ID từ một flow khác hoặc dùng lại ID đã hết hạn. Service cần kiểm tra chủ sở hữu, trạng thái và quyền tại thời điểm thao tác.
+An unpredictable ID does not replace authorization. Users can tamper with requests, submit an ID from another flow, or reuse an expired ID. Services must verify owner, status, and permissions at operation time.
 
-Ví dụ service chỉ trả dữ liệu đã được rút gọn:
+Example service returning only summarized data:
 
 ~~~java
 public VerificationSummary loadSummary(
@@ -143,62 +143,62 @@ public VerificationSummary loadSummary(
 }
 ~~~
 
-Flow giữ VerificationSummary hoặc verificationRecordId. Service không trả toàn bộ entity chứa số giấy tờ và tài liệu đính kèm nếu view chỉ cần nhãn đã che cùng trạng thái.
+The flow holds `VerificationSummary` or `verificationRecordId`. The service never returns the full entity containing document numbers and attachments when the view only needs a masked label and status.
 
-## 5. Giảm dữ liệu trong snapshot và session
+## 5. Reducing Data in Snapshots and Sessions
 
-Snapshot có thể chứa trạng thái flow tại một thời điểm để hỗ trợ tiếp tục, quay lại hoặc khôi phục execution. Nếu object trong flowScope chứa bí mật, snapshot có thể trở thành một bản sao khác của bí mật đó. Tương tự, session replication, cache, persistence store và backup có thể kéo dài thời gian tồn tại của dữ liệu.
+Snapshots can capture flow state at a point in time to support continuation, back navigation, or execution recovery. If objects in `flowScope` contain secrets, snapshots become another copy of those secrets. Similarly, session replication, caches, persistence stores, and backups can extend data retention.
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-1. Không đặt password, OTP, CVV, private key, refresh token hoặc access token dài hạn vào scope.
-2. Không đưa entity graph có dữ liệu nhạy cảm vào flow chỉ để view đọc vài thuộc tính.
-3. Chỉ giữ DTO nhỏ với trường đã được chọn lọc.
-4. Với dữ liệu cần giữ lâu, dùng kho dữ liệu chuyên trách, có mã hóa, quyền truy cập và TTL.
-5. Không serialize request, response, security context hoặc tài nguyên đang mở cùng execution.
-6. Kiểm tra cấu hình repository và nơi snapshot thực sự được lưu trước khi quyết định biện pháp bảo vệ.
+1. Never put passwords, OTPs, CVVs, private keys, refresh tokens, or long-lived access tokens in scope.
+2. Never put entity graphs containing sensitive data into a flow just so a view can read a few fields.
+3. Keep only compact DTOs with curated fields.
+4. For data requiring longer retention, use a dedicated encrypted store with access control and TTLs.
+5. Never serialize requests, responses, security contexts, or open resources alongside executions.
+6. Inspect repository configuration and where snapshots are physically stored before choosing safeguards.
 
-Mã hóa snapshot hoặc session storage có thể giảm nguy cơ khi dữ liệu lưu trữ bị truy cập trái phép, nhưng không thay thế data minimization. Ứng dụng vẫn phải giải mã dữ liệu để xử lý; tài khoản ứng dụng hoặc người có quyền truy cập runtime có thể nhìn thấy nội dung. Giữ ít dữ liệu vẫn là biện pháp giảm tác động hiệu quả nhất.
+Encrypting snapshots or session storage reduces risk if storage is breached, but does not replace data minimization. The application still has to decrypt data for processing; application accounts or users with runtime access can view it. Retaining less data remains the most effective impact-reduction measure.
 
-Nếu snapshot được lưu ở database hoặc cache, hãy áp dụng quyền truy cập tối thiểu, mã hóa at rest, quản lý khóa riêng với dữ liệu và chính sách backup/retention. Nếu trạng thái được truyền qua client theo một cơ chế triển khai cụ thể, phải kiểm tra tính toàn vẹn, xác thực và khả năng đọc nội dung; không đưa bí mật vào client-carried state chỉ vì payload được ký hoặc mã hóa.
+If snapshots are stored in a database or cache, apply least-privilege access, encryption at rest, separate key management, and backup/retention policies. If state is carried by the client under a specific deployment mechanism, verify integrity, authenticity, and confidentiality; never put secrets into client-carried state merely because the payload is signed or encrypted.
 
-## 6. Bảo vệ flashScope và thông báo chuyển bước
+## 6. Protecting `flashScope` and Step-Transition Messages
 
-flashScope thường được dùng để truyền thông báo qua một lần chuyển tiếp. Vì tồn tại ngắn hạn, nó dễ bị xem là nơi an toàn để đặt dữ liệu tạm. Tuy nhiên, thông báo vẫn có thể được render vào HTML, lưu trong session hoặc xuất hiện trong log nếu ứng dụng ghi model.
+`flashScope` is often used to pass messages across a single redirect. Because it is short-lived, it is tempting to treat it as a safe place for temporary data. However, messages can still be rendered into HTML, saved in the session, or appear in logs if the app logs models.
 
-Thông báo phù hợp:
+Appropriate messages:
 
-- Đã lưu thay đổi.
-- Không thể tiếp tục vì phiên đã hết hạn.
-- Thao tác đang được xử lý; vui lòng kiểm tra trạng thái sau.
-- Dữ liệu đã thay đổi; hãy tải lại trước khi xác nhận.
+- Changes saved.
+- Unable to continue because your session has expired.
+- Operation is being processed; please check status shortly.
+- Data has changed; please reload before confirming.
 
-Thông báo không phù hợp:
+Inappropriate messages:
 
-- In lại mã OTP hoặc access token.
-- Hiển thị số giấy tờ đầy đủ hoặc số tài khoản.
-- Chứa toàn bộ nội dung exception hoặc request.
-- Đính kèm URL có token tiếp tục phiên hoặc token reset mật khẩu.
+- Echoing back OTP codes or access tokens.
+- Displaying full document numbers or account numbers.
+- Including full exception details or request dumps.
+- Attaching URLs with session continuation tokens or password reset tokens.
 
-Hãy đưa message code hoặc một câu ngắn đã được kiểm soát vào flashScope. Không đưa đối tượng exception vào scope rồi để view tự gọi getMessage(). Chi tiết kỹ thuật nên ở log bảo vệ, còn người dùng chỉ nhận nội dung cần thiết để tiếp tục.
+Put message codes or controlled short sentences in `flashScope`. Never put an exception object into scope and let views call `getMessage()`. Keep technical details in protected logs, giving users only what they need to proceed.
 
-## 7. Ghi log theo allowlist
+## 7. Allowlist-Based Logging
 
-Log giúp điều tra sự cố và theo dõi flow, nhưng ghi toàn bộ request, model hoặc scope có thể biến log thành kho dữ liệu nhạy cảm. Các câu lệnh debug như in toàn bộ flowScope, request parameters, headers, cookies hoặc DTO bằng toString() đặc biệt nguy hiểm.
+Logs help investigate incidents and trace flows, yet logging entire requests, models, or scopes turns logs into a sensitive data store. Debug statements printing all of `flowScope`, request parameters, headers, cookies, or DTO `toString()` output are especially hazardous.
 
-Thay vì ghi mọi thứ rồi cố che một vài trường, hãy chọn trước những trường an toàn được phép ghi:
+Instead of logging everything and trying to scrub a few fields afterward, pre-select safe fields allowed to be logged:
 
-| Trường có thể ghi theo chính sách | Trường cần tránh hoặc kiểm soát nghiêm ngặt |
+| Fields Permitted per Policy | Fields to Avoid or Strictly Control |
 |---|---|
-| Tên flow đã được phê duyệt, state ID, event name từ danh sách cố định | Toàn bộ request body hoặc model |
-| Kết quả xử lý, loại exception đã chuẩn hóa | Exception message có thể chứa dữ liệu người dùng |
-| Thời gian xử lý, mã correlation nội bộ | Password, OTP, CVV, access/refresh token |
-| ID nghiệp vụ đã pseudonymize hoặc mã tham chiếu không cấp quyền | Số giấy tờ, số tài khoản hoặc dữ liệu thanh toán đầy đủ |
-| Mã lỗi và phiên bản ứng dụng | Cookie, Authorization header, session ID và execution key |
+| Approved flow names, state IDs, event names from fixed lists | Full request bodies or models |
+| Processing outcome, normalized exception type | Exception messages that may contain user data |
+| Processing duration, internal correlation ID | Passwords, OTPs, CVVs, access/refresh tokens |
+| Pseudonymized business IDs or non-privileged reference codes | Document numbers, account numbers, or full payment details |
+| Error codes and application version | Cookies, `Authorization` headers, session IDs, and execution keys |
 
-Flow ID và state ID thường hữu ích cho chẩn đoán, nhưng không nên chứa tên người dùng, email, số đơn có thể nhận diện cá nhân hoặc bí mật. Event name nên lấy từ tập giá trị do ứng dụng định nghĩa, không ghi nội dung tùy ý do client gửi lên.
+Flow IDs and state IDs are useful for diagnostics, but should never embed usernames, emails, personally identifying order numbers, or secrets. Event names should come from application-defined sets rather than logging arbitrary client-sent strings.
 
-Ví dụ log theo allowlist:
+Example allowlist-based logging:
 
 ~~~java
 logger.info(
@@ -210,9 +210,9 @@ logger.info(
         correlationId);
 ~~~
 
-Các giá trị safeFlowId, safeStateId và knownEventName phải được lấy từ metadata đã kiểm soát, không lấy trực tiếp từ chuỗi request tùy ý. correlationId là mã truy vết nội bộ không mang quyền tiếp tục flow. Không thêm toàn bộ DTO hoặc scope vào tham số logger.
+`safeFlowId`, `safeStateId`, and `knownEventName` must come from controlled metadata, never raw untrusted request strings. `correlationId` is an internal tracing ID carrying no flow-continuation authority. Never pass entire DTOs or scopes as logger arguments.
 
-Nếu cần log lỗi:
+When logging errors:
 
 ~~~java
 logger.error(
@@ -223,121 +223,121 @@ logger.error(
         correlationId);
 ~~~
 
-Đoạn mã chỉ ghi loại exception. Với sự cố cần stack trace đầy đủ, hãy gửi chi tiết tới hệ thống chẩn đoán có quyền truy cập giới hạn, redaction, retention và audit phù hợp. Exception message hoặc stack trace có thể chứa SQL, đường dẫn, giá trị đầu vào hoặc dữ liệu nhạy cảm; không tự động đưa chúng vào log có phạm vi truy cập rộng.
+This snippet logs only the exception type. When full stack traces are needed, route details to a restricted diagnostic system with proper access control, redaction, retention, and auditing. Exception messages or stack traces can contain SQL, paths, input values, or sensitive data; never send them automatically to broadly accessible logs.
 
-## 8. Redaction, masking và pseudonymization
+## 8. Redaction, Masking, and Pseudonymization
 
-Ba kỹ thuật này có mục đích khác nhau:
+These three techniques serve distinct purposes:
 
-- **Masking** che một phần giá trị để hiển thị, ví dụ chỉ hiện bốn ký tự cuối của một mã tham chiếu. Masking không làm dữ liệu gốc biến mất khỏi object.
-- **Redaction** loại bỏ trường hoặc thay nội dung bằng ký hiệu trước khi ghi log hay xuất dữ liệu.
-- **Pseudonymization** thay định danh trực tiếp bằng mã thay thế; có thể liên kết lại nếu còn bảng ánh xạ hoặc khóa tương ứng.
+- **Masking** hides part of a value for display, such as showing only the last four characters of a reference code. Masking does not remove the original data from the object.
+- **Redaction** removes a field or replaces content with placeholders before logging or exporting data.
+- **Pseudonymization** replaces direct identifiers with substitute codes; re-identification remains possible if mapping tables or keys exist.
 
-Không nên coi masking là biện pháp bảo vệ storage. Nếu DTO vẫn chứa số tài khoản đầy đủ và chỉ view hiển thị dạng che, snapshot hoặc log object dump vẫn có thể lộ giá trị gốc. Hãy loại trường nhạy cảm khỏi DTO trước khi đưa vào scope.
+Never treat masking as storage protection. If a DTO still holds the full account number and only the view masks it, snapshots or object-dump logs can still expose the raw value. Strip sensitive fields from DTOs before placing them in scope.
 
-Khi cần log một định danh để nối sự kiện, dùng mã tham chiếu nội bộ hoặc pseudonymous identifier. Nếu dùng hash, cân nhắc dữ liệu đầu vào có ít khả năng đoán; hash thuần của email hoặc số điện thoại có thể bị dò bằng từ điển. Có thể dùng HMAC với khóa được quản lý riêng khi cần một định danh ổn định mà không công khai giá trị gốc.
+When logging an identifier to correlate events, use internal reference codes or pseudonymous identifiers. If hashing, watch out for low-entropy inputs; plain hashes of emails or phone numbers can be dictionary-attacked. Use HMAC with a separately managed key when a stable identifier is needed without exposing raw values.
 
-Redaction nên diễn ra trước khi dữ liệu đi vào log appender, trace exporter hoặc hệ thống phân tích. Chỉ lọc ở giao diện dashboard là quá muộn vì bản ghi gốc đã được lưu.
+Redaction should occur before data reaches log appenders, trace exporters, or analytics pipelines. Filtering only in the dashboard UI is too late because raw records are already stored.
 
-## 9. Mã hóa, phân quyền và thời hạn lưu giữ
+## 9. Encryption, Authorization, and Retention Limits
 
-Nếu một dữ liệu nhạy cảm thực sự cần được lưu ở backend, hãy bảo vệ cả khi truyền và khi lưu:
+If sensitive data genuinely must be stored on the backend, protect it both in transit and at rest:
 
-- Dùng TLS cho request và kết nối tới hệ thống lưu trữ.
-- Mã hóa dữ liệu nhạy cảm at rest bằng cơ chế đã được nền tảng hỗ trợ.
-- Quản lý khóa trong secret manager hoặc KMS; không đặt khóa cùng file snapshot hoặc repository.
-- Giới hạn quyền đọc/ghi theo service account và vai trò vận hành.
-- Ghi audit cho thao tác đọc hoặc thay đổi dữ liệu có mức nhạy cảm cao.
-- Xác định TTL và quy trình xóa ở storage, cache, snapshot, log và backup.
+- Use TLS for requests and connections to storage systems.
+- Encrypt sensitive data at rest using platform-supported mechanisms.
+- Manage keys in a secret manager or KMS; never store keys alongside snapshot files or repositories.
+- Restrict read/write permissions by service account and operational role.
+- Audit reads and modifications of highly sensitive data.
+- Define TTLs and deletion procedures across storage, caches, snapshots, logs, and backups.
 
-Mã hóa không ngăn được một ứng dụng đã có quyền giải mã ghi dữ liệu ra log. Vì vậy, vẫn cần allowlist log và kiểm soát đường đi dữ liệu.
+Encryption does not stop an application holding decryption rights from writing plaintext into logs. Thus, allowlist logging and data-flow controls remain essential.
 
-Flow execution timeout và session timeout không tự động xóa bản sao dữ liệu ở mọi nơi. Snapshot, backup, log, cache và kho dữ liệu ngoài có vòng đời riêng. Hãy xác định thời hạn ở từng nơi, cách xóa bản ghi hết hạn và cách xử lý bản backup theo chính sách retention.
+Flow execution timeouts and session timeouts do not automatically purge data copies everywhere. Snapshots, backups, logs, caches, and external stores each have their own lifecycles. Define expiration windows per tier, deletion processes for expired records, and backup handling per retention policy.
 
-Khi người dùng đăng xuất, session cần được vô hiệu hóa theo cấu hình bảo mật của ứng dụng. Cookie phiên nên dùng các thuộc tính phù hợp như Secure, HttpOnly và SameSite theo luồng xác thực. Khi xác thực thành công hoặc thay đổi mức quyền, cần áp dụng chính sách quản lý session để giảm nguy cơ session fixation. Các biện pháp này bổ sung cho việc giảm dữ liệu trong scope.
+When a user logs out, invalidate the session per the application's security configuration. Session cookies should use appropriate attributes such as `Secure`, `HttpOnly`, and `SameSite` matching the authentication flow. Upon successful login or privilege changes, enforce session management policies to mitigate session fixation. These controls complement minimizing data in scope.
 
-## 10. Tránh rò rỉ qua URL, exception và giao diện
+## 10. Avoiding Leaks via URLs, Exceptions, and UI
 
-Dữ liệu nhạy cảm có thể rò rỉ dù không nằm trong flowScope:
+Sensitive data can leak even when outside `flowScope`:
 
-- Query string có thể được lưu trong browser history, access log, proxy log và referrer.
-- Redirect URL có thể vô tình mang token hoặc dữ liệu cá nhân.
-- Trang lỗi có thể render exception message, stack trace hoặc dữ liệu binding.
-- Hidden field vẫn do client kiểm soát và có thể được đọc hoặc sửa.
-- HTML source và JavaScript state có thể chứa giá trị mà người dùng không cần nhìn thấy.
-- Debug log của framework có thể ghi request parameter hoặc model nếu bật quá rộng.
+- Query strings can remain in browser history, access logs, proxy logs, and `Referer` headers.
+- Redirect URLs can accidentally carry tokens or personal data.
+- Error pages can render exception messages, stack traces, or binding inputs.
+- Hidden fields remain client-controlled and can be read or modified.
+- HTML source and JavaScript state can embed values the user does not need to see.
+- Framework debug logs can record request parameters or models if configured too broadly.
 
-Không truyền mật khẩu, OTP, access token hoặc token reset qua URL. Không xem hidden input là vùng lưu bí mật. Dữ liệu nhạy cảm cần được gửi qua kênh phù hợp, xác thực và xử lý ngay tại server.
+Never pass passwords, OTPs, access tokens, or reset tokens in URLs. Never treat hidden inputs as secret storage. Sensitive data should travel over proper channels, be validated, and be processed immediately on the server.
 
-Nếu một giá trị được trả về view, chỉ hiển thị phần người dùng cần xác nhận. Không đưa toàn bộ object vào model khi template chỉ cần một nhãn. Với lỗi binding, hiển thị thông báo đã chuẩn hóa thay vì giá trị nhạy cảm đã nhập lại trong nội dung lỗi.
+If a value is returned to a view, display only the portion the user needs to confirm. Never place an entire object into the model when the template only needs a label. For binding errors, show normalized error messages rather than echoing back sensitive rejected inputs.
 
-## 11. Phân quyền mỗi lần đọc lại dữ liệu
+## 11. Re-Checking Authorization on Every Data Read
 
-Lưu một ID trong flowScope không có nghĩa người dùng được quyền truy cập bản ghi đó mãi mãi. Quyền có thể bị thu hồi, bản ghi có thể chuyển chủ sở hữu hoặc trạng thái có thể thay đổi giữa các bước.
+Storing an ID in `flowScope` does not grant the user permanent access to that record. Permissions can be revoked, records can change owners, or statuses can change between steps.
 
-Khi service tải dữ liệu theo tham chiếu, cần:
+When a service loads data by reference, it must:
 
-1. Xác định người dùng hiện tại từ security context đáng tin cậy.
-2. Tải bản ghi theo ID hoặc handle.
-3. Kiểm tra quyền truy cập và phạm vi tenant.
-4. Kiểm tra trạng thái nghiệp vụ hiện tại.
-5. Chỉ trả DTO với trường cần thiết cho state hiện tại.
-6. Kiểm tra lại trước thao tác ghi hoặc hành động có side effect.
+1. Identify the current user from the trusted security context.
+2. Load the record by ID or handle.
+3. Verify access permissions and tenant scope.
+4. Verify current business status.
+5. Return only a DTO containing fields needed for the current state.
+6. Re-check before writes or actions with side effects.
 
-Không dùng ownerId do form gửi lên làm căn cứ duy nhất cho authorization. Giá trị chủ sở hữu cần được lấy từ bản ghi hoặc security context phía server. Không dựa vào việc flow đã xác thực người dùng ở bước đầu để bỏ qua kiểm tra quyền ở bước sau.
+Never use a form-submitted `ownerId` as the sole basis for authorization. Ownership must come from the record or server-side security context. Never skip permission checks in later steps merely because the flow authenticated the user at the start.
 
-## 12. Kiểm thử dữ liệu nhạy cảm trong scope, snapshot và log
+## 12. Testing for Sensitive Data in Scopes, Snapshots, and Logs
 
-Kiểm thử cần xác minh dữ liệu bí mật không đi vào những nơi không được phép, chứ không chỉ kiểm tra view đã che dữ liệu.
+Tests must confirm secrets never enter disallowed locations, not merely verify that a view masks data.
 
-| Kịch bản | Cách kiểm thử | Kết quả mong muốn |
+| Scenario | How to Test | Expected Result |
 |---|---|---|
-| Form nhận dữ liệu xác thực | Kiểm tra model và scope sau binding | Chỉ giữ trạng thái tối thiểu; không giữ raw secret |
-| Flow tạo snapshot/continuation | Kiểm tra dữ liệu được lưu theo cấu hình repository | Không có bí mật không cần thiết trong object graph |
-| Flow chuyển qua subflow | Kiểm tra input/output và conversation scope | Chỉ chia sẻ dữ liệu được phép |
-| Logging transition | Thu log trong test | Không có request body, cookie, token hoặc dữ liệu nhạy cảm |
-| Exception chứa dữ liệu đầu vào | Kiểm tra log và phản hồi | Người dùng nhận message an toàn; log tuân theo redaction |
-| Tham chiếu bị sửa bởi client | Gọi service với ID của người khác | Authorization từ chối truy cập |
-| Execution hết hạn | Tiếp tục bằng execution key cũ | Không phục hồi dữ liệu của người dùng khác |
-| Dữ liệu tạm hết TTL | Chạy cleanup hoặc truy vấn storage | Bản ghi hết hạn bị xóa hoặc vô hiệu hóa theo chính sách |
-| Session replication/backup | Kiểm tra cấu hình và bản ghi thử nghiệm trong môi trường kiểm soát | Snapshot và backup được bảo vệ, retention rõ ràng |
+| Form receives auth data | Inspect model and scope after binding | Retains minimal state only; no raw secrets kept |
+| Flow creates snapshot/continuation | Inspect persisted data per repository config | No unnecessary secrets in object graph |
+| Flow transitions into subflow | Inspect inputs/outputs and `conversationScope` | Shares only permitted data |
+| Transition logging | Capture logs during test | Contains no request bodies, cookies, tokens, or sensitive data |
+| Exception containing input data | Inspect logs and responses | User receives safe message; logs follow redaction rules |
+| Client tampers with reference | Call service with another user's ID | Authorization denies access |
+| Expired execution | Resume using old execution key | Never restores another user's data |
+| Temporary data exceeds TTL | Run cleanup or query storage | Expired records deleted or invalidated per policy |
+| Session replication/backup | Inspect config and test records in controlled environment | Snapshots and backups protected with clear retention |
 
-Có thể dùng một chuỗi sentinel giả lập, ví dụ SECRET-SHOULD-NOT-APPEAR, trong test để tìm xem giá trị đó có xuất hiện trong log capture hoặc snapshot test hay không. Chỉ dùng dữ liệu giả, không dùng bí mật production để kiểm thử.
+You can use a synthetic sentinel string, such as `SECRET-SHOULD-NOT-APPEAR`, in tests to assert that value never surfaces in captured logs or snapshot tests. Use synthetic dummy data only—never use production secrets in tests.
 
-Kiểm thử cũng nên xác minh rằng masking chỉ áp dụng cho phần trình bày và trường nhạy cảm đã được loại khỏi DTO/scope khi không cần. Một test giao diện cho thấy chỉ hiện bốn ký tự cuối chưa chứng minh snapshot không chứa giá trị đầy đủ.
+Tests should also confirm that masking applies only to presentation while sensitive fields are absent from DTOs/scopes when unneeded. A UI test showing only the last four characters does not prove snapshots lack the full value.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Cách làm | Rủi ro | Cách điều chỉnh |
+| Practice | Risk | Adjustment |
 |---|---|---|
-| Lưu toàn bộ entity hoặc request trong flowScope | Snapshot và log có thể kéo theo nhiều trường nhạy cảm | Dùng DTO nhỏ và chỉ giữ trường cần thiết |
-| Cho rằng flowScope không được lưu lâu dài | Dữ liệu có thể được giữ trong session, snapshot hoặc repository | Kiểm tra cấu hình execution storage và thiết kế theo giả định dữ liệu có thể được lưu |
-| Chỉ che dữ liệu trên giao diện | Giá trị gốc vẫn còn trong model và snapshot | Loại trường nhạy cảm khỏi DTO trước khi bind hoặc lưu |
-| Ghi toàn bộ flowScope để debug | Log trở thành bản sao của dữ liệu người dùng | Ghi theo allowlist và mã tham chiếu |
-| Ghi execution key vào log | Có thể làm lộ khả năng tiếp tục flow | Che hoặc loại khỏi log |
-| Đưa token vào flashScope để dùng ở bước sau | Token có thể xuất hiện trong session, view hoặc snapshot | Giữ ở backend service/vault và chỉ truyền tham chiếu |
-| Chỉ kiểm tra quyền ở bước đầu | Quyền có thể thay đổi trước thao tác cuối | Kiểm tra quyền mỗi lần đọc hoặc ghi dữ liệu |
-| Chỉ dựa vào session timeout để xóa dữ liệu | Snapshot, log và backup có thể tồn tại lâu hơn | Có retention và cleanup riêng cho từng storage |
+| Storing full entities or requests in `flowScope` | Snapshots and logs may pull in sensitive fields | Use small DTOs keeping only required fields |
+| Assuming `flowScope` is never persisted | Data may live in sessions, snapshots, or repositories | Inspect execution storage config and design assuming data may be persisted |
+| Masking data only in the UI | Raw values remain in models and snapshots | Remove sensitive fields from DTOs before binding or storing |
+| Logging entire `flowScope` for debugging | Logs become a replica of user data | Log via allowlist and reference codes |
+| Logging execution keys | Can expose ability to resume flows | Mask or omit from logs |
+| Putting tokens in `flashScope` for next step | Tokens may appear in sessions, views, or snapshots | Keep in backend services/vaults and pass only references |
+| Checking permissions only at first step | Permissions may change before final action | Re-check permissions on every read or write |
+| Relying solely on session timeout to delete data | Snapshots, logs, and backups may outlive sessions | Define independent retention and cleanup per store |
 
-## 14. Quy trình thiết kế an toàn cho một flow
+## 14. Secure Flow Design Process
 
-Khi xây dựng hoặc rà soát flow có dữ liệu nhạy cảm, hãy thực hiện theo thứ tự:
+When building or auditing a flow handling sensitive data, proceed in order:
 
-1. Lập danh sách trường dữ liệu được nhận, tạo ra, đọc lại và ghi log trong từng state.
-2. Phân loại dữ liệu theo mức nhạy cảm và xác định mục đích sử dụng.
-3. Loại bỏ trường không cần thiết; thay dữ liệu đầy đủ bằng ID, summary hoặc tham chiếu có thời hạn.
-4. Giới hạn binder để client chỉ có thể cập nhật những trường được phép.
-5. Xác định scope theo vòng đời ngắn nhất có thể và chỉ chia sẻ dữ liệu qua subflow khi cần.
-6. Kiểm tra execution repository, snapshot, session replication, cache và backup.
-7. Thiết kế log theo allowlist; che hoặc loại các định danh có thể cấp quyền.
-8. Bảo vệ storage bằng mã hóa, phân quyền, audit và retention.
-9. Kiểm tra authorization và trạng thái dữ liệu mỗi lần service sử dụng tham chiếu.
-10. Viết test tìm sentinel trong scope, snapshot và log, đồng thời kiểm tra flow hết hạn và cleanup.
+1. Inventory all fields received, created, re-read, and logged in each state.
+2. Classify data by sensitivity level and define its purpose.
+3. Strip unnecessary fields; replace full data with IDs, summaries, or time-limited references.
+4. Restrict binders so clients can update only permitted fields.
+5. Choose the shortest viable scope lifecycle and share data with subflows only when needed.
+6. Audit the execution repository, snapshots, session replication, caches, and backups.
+7. Design allowlist logging; mask or omit capability-bearing identifiers.
+8. Protect storage with encryption, access control, auditing, and retention policies.
+9. Re-verify authorization and data state every time a service dereferences an ID.
+10. Write tests scanning for sentinels in scopes, snapshots, and logs, and test flow expiration and cleanup.
 
-Một flow được thiết kế tốt cho phép nhóm phát triển trả lời rõ: dữ liệu nào đang được giữ, ai có thể đọc, nó tồn tại bao lâu, được lưu ở đâu và cách xóa là gì. Nếu không trả lời được những câu hỏi này, cần giảm dữ liệu trong model và làm rõ trách nhiệm của storage trước khi mở rộng flow.
+A well-designed flow lets the engineering team answer clearly: what data is kept, who can read it, how long it lives, where it is stored, and how it is deleted. If you cannot answer these questions, shrink the model data and clarify storage responsibilities before expanding the flow.
 
-## Kết luận
+## Conclusion
 
-Scope, execution snapshot, session và log đều có thể trở thành nơi lưu dữ liệu nhạy cảm. Biện pháp quan trọng nhất là chỉ giữ dữ liệu cần thiết cho hành trình: DTO nhỏ, ID và tham chiếu có thời hạn. Bí mật xác thực và dữ liệu thanh toán đầy đủ nên được xử lý bởi thành phần chuyên trách, không đi qua các state không cần chúng.
+Scopes, execution snapshots, sessions, and logs can all become unintended stores of sensitive data. The most important safeguard is retaining only the data necessary for the journey: compact DTOs, IDs, and time-limited references. Authentication secrets and full payment details should be handled by dedicated components rather than passing through states that do not need them.
 
-Kết hợp data minimization với binder giới hạn, authorization ở mỗi lần truy cập, log theo allowlist, mã hóa, retention và kiểm thử rò rỉ sẽ giúp flow tiếp tục được qua nhiều request mà vẫn giảm đáng kể nguy cơ lộ dữ liệu trong scope, snapshot và hệ thống quan sát.
+Combining data minimization with restricted binders, authorization on every access, allowlist logging, encryption, retention policies, and leak tests enables flows to span multiple requests while sharply reducing exposure across scopes, snapshots, and observability systems.

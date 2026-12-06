@@ -1,31 +1,31 @@
 
-# Kiểm tra payload đúng XSD và các trường hợp không hợp lệ
+# Validating XSD-Compliant Payloads and Invalid Cases
 
-> **Chương:** Kiểm thử máy chủ  
-> **Module:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP theo hướng contract-first với Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB và xây dựng endpoint cùng SOAP client; xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích trong tích hợp doanh nghiệp.
+> **Chapter:** Server Testing  
+> **Module:** SPRING_WEB_SERVICES — developing contract-first SOAP services with Spring Web Services, designing XSD/WSDL, JAXB mapping, and building endpoints alongside SOAP clients; handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing in enterprise integrations.
 
-## 1. Vì sao phải kiểm tra XSD ngay tại SOAP server?
+## 1. Why validate XSD right at the SOAP server?
 
-Một SOAP request có thể là XML well-formed, có Envelope đúng chuẩn SOAP và thậm chí JAXB có thể chuyển nó thành Java object, nhưng payload vẫn vi phạm XSD công bố. Ví dụ, XSD yêu cầu orderId, giới hạn quantity là số nguyên dương và quy định orderId xuất hiện trước quantity. Request thiếu orderId, gửi chữ vào quantity hoặc đảo thứ tự element đều không đáp ứng contract.
+A SOAP request can be well-formed XML, have a valid SOAP Envelope, and even unmarshal via JAXB into Java objects, yet its payload can still violate the published XSD. For instance, the XSD may require `orderId`, constrain `quantity` to a positive integer, and mandate that `orderId` precede `quantity`. A request missing `orderId`, sending text in `quantity`, or swapping element order violates the contract.
 
-Nếu server không validate payload theo schema, request sai có thể đi sâu vào endpoint và tạo lỗi khó dự đoán ở business layer. Có hai hệ quả thường gặp: client hợp lệ bị từ chối muộn bằng lỗi nội bộ khó hiểu; hoặc payload sai được chấp nhận một phần, tạo dữ liệu thiếu, sai kiểu hay trạng thái nghiệp vụ không nhất quán.
+If the server does not validate payloads against the schema, bad requests can travel deep into the endpoint and cause unpredictable failures at the business layer. Two common outcomes follow: valid clients get rejected late with confusing internal errors, or malformed payloads are partially accepted, producing missing data, wrong types, or inconsistent business state.
 
-Trong Spring Web Services, có thể kiểm tra payload qua XSD validator hoặc cấu hình interceptor như PayloadValidatingInterceptor. Mục tiêu là chứng minh **payload thỏa schema đúng version trước khi endpoint thực hiện nghiệp vụ**, đồng thời kiểm tra các payload phải bị từ chối.
+In Spring Web Services, payloads can be checked via an XSD validator or an interceptor such as `PayloadValidatingInterceptor`. The goal is to prove **the payload satisfies the right schema version before the endpoint executes business logic**, while also verifying that invalid payloads are rejected.
 
-Sau bài học, bạn có thể phân biệt XML well-formed, SOAP Envelope hợp lệ, XSD-valid payload và business-valid request; thiết kế positive/negative fixtures; kiểm tra QName, sequence, required/optional, occurrence, nil, datatype và facets; cấu hình request/response validation; viết JUnit và Spring-WS integration tests; xác minh request sai schema không tạo side effects; và đưa regression tests vào CI.
+After this lesson, you will be able to distinguish well-formed XML, valid SOAP Envelopes, XSD-valid payloads, and business-valid requests; design positive/negative fixtures; verify QNames, sequences, required/optional fields, occurrences, nil, datatypes, and facets; configure request/response validation; write JUnit and Spring-WS integration tests; verify schema-invalid requests cause no side effects; and integrate regression tests into CI.
 
-**Nguyên tắc:** test một payload hợp lệ chứng minh server có thể xử lý một trường hợp đúng. Test payload không hợp lệ chứng minh server thực sự từ chối các vi phạm contract. Cần cả hai nhóm.
+**Principle:** testing one valid payload proves the server can process a valid case. Testing invalid payloads proves the server actually rejects contract violations. You need both.
 
-## 2. Bốn tầng kiểm tra cần tách biệt
+## 2. Four validation layers to keep separate
 
-| Tầng | Câu hỏi | Ví dụ lỗi |
+| Layer | Question | Example error |
 |---|---|---|
-| XML parsing / well-formedness | XML có cú pháp hợp lệ? | Tag không đóng, attribute quote sai |
-| SOAP protocol | Envelope/Header/Body có đúng SOAP version? | Envelope namespace sai, Body thiếu |
-| XSD payload validation | QName, thứ tự, type, facets, cardinality có đúng? | Thiếu required field, enum lạ |
-| Business validation | Request hợp schema nhưng có được phép/thỏa nghiệp vụ? | Order đã đóng, quota vượt giới hạn |
+| XML parsing / well-formedness | Is the XML syntactically valid? | Unclosed tag, malformed attribute quotes |
+| SOAP protocol | Do Envelope/Header/Body match the SOAP version? | Wrong Envelope namespace, missing Body |
+| XSD payload validation | Are QName, order, types, facets, and cardinality valid? | Missing required field, unknown enum |
+| Business validation | Schema-valid request, but is it permitted/valid in the domain? | Order already closed, quota exceeded |
 
-Một payload có thể vượt tầng trước nhưng fail ở tầng sau. Ví dụ XML sau well-formed nhưng sai XSD nếu quantity được khai báo xs:positiveInteger:
+A payload can pass an earlier layer and fail a later one. For example, the XML below is well-formed yet invalid per XSD if `quantity` is declared as `xs:positiveInteger`:
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -34,7 +34,7 @@ Một payload có thể vượt tầng trước nhưng fail ở tầng sau. Ví 
 </ord:SubmitOrderRequest>
 ~~~
 
-Nếu quantity là 2 và XSD chấp nhận nhưng kho không còn đủ hàng, đó là business validation failure.
+If `quantity` is `2` and passes XSD, yet warehouse stock is insufficient, that is a business validation failure.
 
 ~~~mermaid
 flowchart TD
@@ -51,9 +51,9 @@ flowchart TD
     F -->|Valid| G["Business operation"]
 ~~~
 
-Đây là mô hình khái niệm. Thứ tự chính xác của WS-Security, payload validation và endpoint mapping phụ thuộc cấu hình/version. Điều phải chứng minh bằng test là payload không thỏa XSD không gây business side effect.
+This is a conceptual model. The exact order of WS-Security, payload validation, and endpoint mapping depends on configuration and version. What tests must prove is that XSD-invalid payloads never trigger business side effects.
 
-## 3. XSD contract dùng làm cơ sở kiểm thử
+## 3. XSD contract used as the test baseline
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -87,9 +87,9 @@ flowchart TD
 </xs:schema>
 ~~~
 
-Schema minh họa quy định orderId bắt buộc, dài 1–30 ký tự và chỉ nhận chữ hoa/số/dấu gạch nối; quantity bắt buộc là số nguyên dương; note optional và nillable; tags có thể vắng hoặc xuất hiện tối đa ba lần; local elements thuộc target namespace.
+The sample schema mandates `orderId` (1–30 characters, uppercase letters/digits/hyphens only); `quantity` as a positive integer; `note` as optional and nillable; `tags` absent or appearing at most three times; and local elements qualified in the target namespace.
 
-### 3.1. Payload hợp lệ
+### 3.1. Valid payload
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -101,9 +101,9 @@ Schema minh họa quy định orderId bắt buộc, dài 1–30 ký tự và ch�
 </ord:SubmitOrderRequest>
 ~~~
 
-Đây là positive fixture có đầy đủ thứ tự và values hợp lệ.
+This is a positive fixture with valid ordering and values.
 
-### 3.2. Payload hợp lệ với optional fields vắng mặt
+### 3.2. Valid payload with optional fields absent
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -112,9 +112,9 @@ Schema minh họa quy định orderId bắt buộc, dài 1–30 ký tự và ch�
 </ord:SubmitOrderRequest>
 ~~~
 
-Schema cho phép bỏ note và tags. Test này phát hiện mapping vô tình coi optional field là required.
+The schema allows omitting `note` and `tags`. This test catches mappings that accidentally treat optional fields as required.
 
-### 3.3. Payload hợp lệ với nil
+### 3.3. Valid payload with nil
 
 ~~~xml
 <ord:SubmitOrderRequest
@@ -126,13 +126,13 @@ Schema cho phép bỏ note và tags. Test này phát hiện mapping vô tình co
 </ord:SubmitOrderRequest>
 ~~~
 
-note hiện diện nhưng nil, khác với absence và empty element. JAXB mapping phải được test trên runtime thực.
+`note` is present yet nil, which differs from absence and an empty element. JAXB mapping must be tested against the real runtime.
 
-## 4. Negative fixtures theo từng vi phạm
+## 4. Negative fixtures per violation
 
-Một test tốt thay đổi một điều kiện tại một thời điểm. Nếu một XML vừa sai namespace, thiếu field và sai datatype thì không biết validator phát hiện vi phạm nào trước.
+A good test varies one condition at a time. If an XML document has the wrong namespace, a missing field, and a wrong datatype all at once, you cannot tell which violation the validator caught first.
 
-### 4.1. Thiếu required element
+### 4.1. Missing required element
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -140,9 +140,9 @@ Một test tốt thay đổi một điều kiện tại một thời điểm. N�
 </ord:SubmitOrderRequest>
 ~~~
 
-orderId bắt buộc bị thiếu; payload phải bị từ chối.
+Required `orderId` is missing; the payload must be rejected.
 
-### 4.2. Sai thứ tự sequence
+### 4.2. Wrong sequence order
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -151,9 +151,9 @@ orderId bắt buộc bị thiếu; payload phải bị từ chối.
 </ord:SubmitOrderRequest>
 ~~~
 
-XML well-formed nhưng không theo xs:sequence, vì vậy fail XSD validation.
+The XML is well-formed yet violates `xs:sequence`, so XSD validation fails.
 
-### 4.3. Sai datatype/value space
+### 4.3. Wrong datatype/value space
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -162,9 +162,9 @@ XML well-formed nhưng không theo xs:sequence, vì vậy fail XSD validation.
 </ord:SubmitOrderRequest>
 ~~~
 
-two không phải lexical value hợp lệ của xs:positiveInteger. Cần test riêng 0, số âm, decimal fraction và giá trị ngoài range.
+`two` is not a valid lexical value for `xs:positiveInteger`. Add separate tests for `0`, negative numbers, decimal fractions, and out-of-range values.
 
-### 4.4. Vi phạm facets
+### 4.4. Facet violations
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -173,9 +173,9 @@ two không phải lexical value hợp lệ của xs:positiveInteger. Cần test 
 </ord:SubmitOrderRequest>
 ~~~
 
-orderId vi phạm pattern. Thêm fixtures cho empty value, lowercase, vượt maxLength và ký tự không được phép.
+`orderId` violates the pattern. Add fixtures for empty values, lowercase letters, exceeding `maxLength`, and disallowed characters.
 
-### 4.5. Vượt maxOccurs
+### 4.5. Exceeding maxOccurs
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -188,13 +188,13 @@ orderId vi phạm pattern. Thêm fixtures cho empty value, lowercase, vượt ma
 </ord:SubmitOrderRequest>
 ~~~
 
-Schema cho tối đa ba tags, nên bốn occurrences phải bị reject.
+The schema allows at most three `tags`, so four occurrences must be rejected.
 
-### 4.6. Nil khi không được phép
+### 4.6. Nil when disallowed
 
-Với element khai báo nillable=false hoặc không cho nil, fixture có xsi:nil=true phải bị reject. Không dùng nil test trên note của schema ví dụ vì note được khai báo nillable=true.
+For elements declared `nillable="false"` or non-nillable, fixtures carrying `xsi:nil="true"` must be rejected. Do not test nil rejection on `note` in the example schema because `note` is declared `nillable="true"`.
 
-### 4.7. Sai namespace
+### 4.7. Wrong namespace
 
 ~~~xml
 <SubmitOrderRequest xmlns="urn:example:orders:v2">
@@ -203,9 +203,9 @@ Với element khai báo nillable=false hoặc không cho nil, fixture có xsi:ni
 </SubmitOrderRequest>
 ~~~
 
-Schema v1 yêu cầu urn:example:orders:v1. Cùng local name không làm QName tương đương.
+The v1 schema requires `urn:example:orders:v1`. Sharing the same local name does not make QNames equivalent.
 
-### 4.8. Element không được khai báo
+### 4.8. Undeclared element
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -215,34 +215,34 @@ Schema v1 yêu cầu urn:example:orders:v1. Cùng local name không làm QName t
 </ord:SubmitOrderRequest>
 ~~~
 
-Nếu schema không có wildcard mở rộng, element dư phải bị reject. Đừng giả định mọi JAXB unmarshaller tự từ chối element unknown khi không bật validation.
+Unless the schema has an extensibility wildcard, extra elements must be rejected. Never assume a JAXB unmarshaller automatically rejects unknown elements when validation is disabled.
 
-## 5. Ma trận positive/negative payload
+## 5. Positive/negative payload matrix
 
-| Nhóm | Fixture | Kỳ vọng |
+| Group | Fixture | Expected outcome |
 |---|---|---|
-| Cấu trúc tối thiểu | Required fields đúng | Accept |
-| Optional absent | Bỏ note/tags | Accept |
-| Nillable | note có xsi:nil=true | Accept |
-| Required missing | Bỏ orderId | Reject |
-| Sequence | Đảo orderId/quantity | Reject |
-| Datatype | quantity là chữ | Reject |
-| Value range | quantity bằng 0 | Reject |
-| Pattern | orderId có ký tự cấm | Reject |
-| Length | orderId dài quá 30 | Reject |
-| Cardinality | Bốn tags | Reject |
-| Namespace | QName thuộc v2 | Reject với XSD v1 |
-| Unknown child | Thêm element chưa khai báo | Reject |
-| Nil prohibited | Nil trên element không nillable | Reject |
-| Malformed XML | Tag không đóng | Parse rejection |
-| Wrong SOAP version | Envelope không hỗ trợ | Protocol rejection |
-| Valid XSD, invalid business | Order không tồn tại/đã đóng | Business rejection |
+| Minimal structure | Valid required fields | Accept |
+| Optional absent | Omit `note`/`tags` | Accept |
+| Nillable | `note` with `xsi:nil="true"` | Accept |
+| Required missing | Omit `orderId` | Reject |
+| Sequence | Swap `orderId`/`quantity` | Reject |
+| Datatype | Text in `quantity` | Reject |
+| Value range | `quantity` equals `0` | Reject |
+| Pattern | `orderId` with disallowed characters | Reject |
+| Length | `orderId` longer than 30 | Reject |
+| Cardinality | Four `tags` | Reject |
+| Namespace | QName from v2 | Reject against v1 XSD |
+| Unknown child | Undeclared element added | Reject |
+| Nil prohibited | Nil on non-nillable element | Reject |
+| Malformed XML | Unclosed tag | Parse rejection |
+| Wrong SOAP version | Unsupported Envelope | Protocol rejection |
+| XSD-valid, business-invalid | Non-existent/closed order | Business rejection |
 
-Đặt tên fixture theo mục tiêu: submit-order-valid-minimal.xml, submit-order-missing-order-id.xml, submit-order-wrong-namespace.xml. Không dùng payload sai schema nhưng mong đợi business Fault; đó là tầng kiểm tra khác.
+Name fixtures after their intent: `submit-order-valid-minimal.xml`, `submit-order-missing-order-id.xml`, `submit-order-wrong-namespace.xml`. Do not send a schema-invalid payload while expecting a business Fault; that belongs to a different layer.
 
-## 6. Dùng JAXP Schema/Validator kiểm tra XSD độc lập
+## 6. Using JAXP Schema/Validator to test XSD independently
 
-Trước khi kiểm tra Spring-WS wiring, test schema bằng JAXP. Việc này phân biệt fixture sai với interceptor không được cấu hình.
+Before testing Spring-WS wiring, test the schema directly with JAXP. This distinguishes bad fixtures from unconfigured interceptors.
 
 ### 6.1. Validator helper
 
@@ -275,7 +275,7 @@ public final class OrderSchemaValidator {
 }
 ~~~
 
-Đây là helper minh họa. Production phải quản lý resource lifecycle và schema imports/includes qua resolver đã duyệt. Nếu provider không hỗ trợ security properties bắt buộc, không bỏ qua lỗi cấu hình; chọn provider/configuration phù hợp và kiểm thử behavior theo XML security policy.
+This is an illustrative helper. Production code must manage resource lifecycles and schema imports/includes through an approved resolver. If a provider does not support mandatory security properties, do not ignore configuration errors; select a compliant provider/configuration and test behavior against your XML security policy.
 
 ### 6.2. JUnit positive/negative tests
 
@@ -335,17 +335,17 @@ class OrderSchemaValidatorTest {
 }
 ~~~
 
-Trong suite production, bắt validation exception cụ thể như SAXException thay vì Exception tổng quát để test không vô tình pass do lỗi đọc file, schema setup hoặc lỗi hạ tầng. Có thể tạo helper assertInvalidFixture và ghi diagnostics đã redaction.
+In a production suite, catch a specific validation exception such as `SAXException` instead of generic `Exception`, so tests cannot pass accidentally on file-read errors, schema setup issues, or infrastructure failures. You can build an `assertInvalidFixture` helper and log redacted diagnostics.
 
-### 6.3. Không chia sẻ Validator giữa threads
+### 6.3. Never share Validator across threads
 
-Schema có thể tái sử dụng; Validator là object stateful cho mỗi lần validation và không nên dùng chung đồng thời. Tạo Validator mới theo lần gọi hoặc dùng pool an toàn đã kiểm chứng. Không giữ Validator singleton rồi gọi từ nhiều servlet threads.
+`Schema` is reusable; `Validator` is stateful per validation pass and must not be shared concurrently. Create a new `Validator` per call or use a verified thread-safe pool. Never retain a singleton `Validator` and invoke it from multiple servlet threads.
 
-## 7. Cấu hình PayloadValidatingInterceptor trong Spring-WS
+## 7. Configuring PayloadValidatingInterceptor in Spring-WS
 
-Spring-WS cung cấp PayloadValidatingInterceptor để validate request/response bằng XSD. Interceptor phải được gắn vào đúng EndpointInterceptor chain.
+Spring-WS provides `PayloadValidatingInterceptor` to validate requests and responses against XSD. The interceptor must be attached to the right `EndpointInterceptor` chain.
 
-### 7.1. Bean schema và validator
+### 7.1. Schema and validator beans
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -377,7 +377,7 @@ public class SoapValidationBeans {
 }
 ~~~
 
-Đăng ký chính bean này vào Spring-WS interceptor chain:
+Register this exact bean in the Spring-WS interceptor chain:
 
 ~~~java
 import java.util.List;
@@ -405,26 +405,26 @@ public class SoapEndpointConfiguration implements WsConfigurer {
 }
 ~~~
 
-Hai class minh họa có thể là hai file trong cùng application. Tránh tạo một instance validator khác trong addInterceptors; bean được cấu hình schema phải là bean thực sự được đăng ký. Xác minh đúng MessageDispatcherServlet/application context, tránh nhiều WsConfigurer không rõ thứ tự hoặc mapping thiếu interceptor.
+The two sample classes can live as separate files in the same application. Avoid instantiating another validator inside `addInterceptors`; the bean configured with the schema must be the actual bean registered. Verify the right `MessageDispatcherServlet`/application context and avoid multiple `WsConfigurer` beans with ambiguous ordering or mappings missing interceptors.
 
-### 7.2. Request và response validation là hai hướng riêng
+### 7.2. Request and response validation are two separate directions
 
-- setValidateRequest(true): kiểm tra payload request theo schema trước khi endpoint thực hiện nghiệp vụ, theo interceptor lifecycle của version.
-- setValidateResponse(true): kiểm tra payload response do endpoint tạo trước khi gửi về client.
+- `setValidateRequest(true)`: checks the request payload against the schema before the endpoint executes business logic, per the version's interceptor lifecycle.
+- `setValidateResponse(true)`: checks the response payload produced by the endpoint before sending it back to the client.
 
-Nếu chỉ bật request validation, server có thể nhận request đúng nhưng trả response sai WSDL. Nếu chỉ bật response validation, payload sai từ client có thể đi vào nghiệp vụ. Test cả hai hướng khi contract yêu cầu.
+Enabling only request validation allows the server to accept valid requests yet return responses violating the WSDL. Enabling only response validation allows malformed client payloads to enter business logic. Test both directions when required by the contract.
 
-### 7.3. Nhiều schema/version
+### 7.3. Multiple schemas/versions
 
-Một service có thể nhận nhiều namespaces/contracts. Không giả định một schema duy nhất áp dụng đúng mọi endpoint. Dùng schema set/imports hoặc validator phù hợp endpoint/version; không validate v1 bằng v2. Kiểm tra imports/includes và resolver đúng version.
+A service may accept multiple namespaces/contracts. Never assume a single schema applies cleanly to every endpoint. Use a schema set/imports or per-endpoint/version validators; never validate v1 with v2. Verify imports/includes and version-specific resolvers.
 
-### 7.4. Validator không thay parser hardening
+### 7.4. Validator does not replace parser hardening
 
-PayloadValidatingInterceptor chỉ xử lý payload sau khi SOAP message đã được tạo. Nó không thay thế bảo vệ SOAP MessageFactory/parser chống DTD/XXE hay giới hạn request size. Kiểm soát parser/transport là lớp riêng.
+`PayloadValidatingInterceptor` inspects the payload only after the SOAP message has been constructed. It does not replace hardening `SOAP MessageFactory`/parsers against DTD/XXE or enforcing request size limits. Parser and transport controls belong to a separate layer.
 
-## 8. Kiểm thử qua Spring-WS thay vì chỉ gọi Validator
+## 8. Testing through Spring-WS instead of calling Validator alone
 
-JAXP unit test chứng minh schema và fixtures, chưa chứng minh interceptor được gắn đúng vào Spring-WS server. Cần endpoint integration test.
+A JAXP unit test proves the schema and fixtures, not that the interceptor is properly wired into the Spring-WS server. You need endpoint integration tests.
 
 ### 8.1. MockWebServiceClient
 
@@ -476,91 +476,91 @@ class SubmitOrderEndpointValidationTest {
 }
 ~~~
 
-Imports cần Spring Test/JUnit và static imports phù hợp của MockWebServiceClient, RequestCreators.withPayload, ResponseMatchers.noFault cùng matcher SOAP Fault của version sử dụng. Tên/cách cung cấp fault matcher có thể khác theo Spring-WS release. Nếu version không có soapFault helper, viết ResponseMatcher kiểm tra SoapMessage.getSoapBody().hasFault(), hoặc assert exception/result theo behavior thực.
+Imports require Spring Test/JUnit and the matching static imports for `MockWebServiceClient`, `RequestCreators.withPayload`, `ResponseMatchers.noFault`, and your version's SOAP Fault matcher. Fault matcher names/helpers may vary across Spring-WS releases. If your version lacks a `soapFault` helper, write a `ResponseMatcher` checking `SoapMessage.getSoapBody().hasFault()`, or assert the actual exception/result behavior.
 
-OrderServiceSpy là test helper của dự án, không phải Spring-WS class. Có thể thay bằng spy/mock phù hợp application context. Điều cần chứng minh: valid request gọi nghiệp vụ đúng một lần; invalid request không gọi nghiệp vụ.
+`OrderServiceSpy` is a project test helper, not a Spring-WS class. You can substitute a spy or mock fitting your application context. What must be proved: valid requests invoke business logic exactly once; invalid requests never invoke business logic.
 
-### 8.2. Tránh test pass giả
+### 8.2. Avoiding false-positive passes
 
-Negative fixture chỉ thay một vi phạm schema. Đừng dùng orderId không tồn tại để test XSD sai vì payload có thể hợp schema và bị business service từ chối. Business-invalid test phải dùng payload XSD-valid.
+A negative fixture should alter only one schema violation. Never use a non-existent `orderId` to test invalid XSD, because that payload may be schema-valid and get rejected by the business service instead. Business-invalid tests must use XSD-valid payloads.
 
 ### 8.3. Response validation
 
-Để test setValidateResponse(true), tạo test endpoint trả response vi phạm schema, ví dụ thiếu required response element hoặc sai type. Assert response không được gửi như success hợp lệ. Kiểm behavior/Fault mapping trên Spring-WS version thực; đừng chỉ validate DTO trước marshal vì lỗi có thể xuất hiện ở XML output.
+To test `setValidateResponse(true)`, create a test endpoint returning a schema-invalid response—such as missing a required response element or using a wrong type. Assert the response is not sent as a valid success. Verify actual Fault mapping/behavior on your Spring-WS version; do not only validate DTOs before marshalling, because errors can arise in the marshalled XML output.
 
-## 9. HTTP end-to-end test trên servlet thật
+## 9. HTTP end-to-end tests on a real servlet
 
-MockWebServiceClient hữu ích nhưng không chứng minh toàn HTTP stack: Servlet mapping, SOAP MessageFactory, content type, transport, parser, filter chain và TLS. Với service quan trọng, cần test server HTTP(S) thật hoặc Spring Boot test dùng random port.
+`MockWebServiceClient` is helpful, yet it does not prove the full HTTP stack: servlet mapping, `SOAP MessageFactory`, content types, transport, parsers, filter chains, and TLS. For critical services, run tests against a real HTTP(S) server or a Spring Boot random-port test.
 
-Kiểm tra:
-1. SOAP hợp lệ qua URL công bố đến đúng endpoint.
-2. Payload vi phạm XSD bị từ chối trước side effects.
-3. Content-Type và SOAP version đúng.
-4. SOAPAction/QName/namespace được mapping đúng.
-5. Response/Fault đúng wire contract.
-6. Security interceptors vẫn chạy.
-7. Parser không tải external resources và body/MTOM quotas được áp dụng.
-8. Error response không echo raw XML/PII.
+Verify:
+1. Valid SOAP reaches the right endpoint at the published URL.
+2. XSD-invalid payloads are rejected before side effects.
+3. `Content-Type` and SOAP version are accurate.
+4. `SOAPAction`/QName/namespace route properly.
+5. Responses/Faults conform to the wire contract.
+6. Security interceptors still execute.
+7. The parser never fetches external resources, and body/MTOM quotas are enforced.
+8. Error responses do not echo raw XML or PII.
 
-| Đầu vào | Tầng dự kiến từ chối | Assertion |
+| Input | Expected rejection layer | Assertion |
 |---|---|---|
-| XML malformed | XML parser | Không business call |
-| SOAP Envelope sai version | MessageFactory/protocol | Không business call |
-| Body sai QName | Endpoint mapping/validation | Không gọi operation khác |
-| Thiếu required field | XSD validation | Không side effect |
-| Đúng XSD, sai business | Business validator | Business Fault |
-| Đúng schema/authorization | Endpoint/business | Success |
-| Payload oversized | Proxy/container limits | Reject trước endpoint |
-| WS-Security sai | Security layer | Không endpoint business |
+| Malformed XML | XML parser | No business call |
+| Wrong SOAP Envelope version | `MessageFactory`/protocol | No business call |
+| Wrong Body QName | Endpoint mapping/validation | Wrong operation never called |
+| Missing required field | XSD validation | No side effects |
+| XSD-valid, business-invalid | Business validator | Business Fault |
+| Valid schema/authorization | Endpoint/business | Success |
+| Oversized payload | Proxy/container limits | Rejected before endpoint |
+| Invalid WS-Security | Security layer | Endpoint business logic skipped |
 
-## 10. Assertions chứng minh từ chối đúng cách
+## 10. Assertions proving proper rejection
 
-Không chỉ kiểm tra HTTP 500 hay SOAP Fault. Phải khẳng định lý do ở đúng tầng và endpoint không thực hiện side effects.
+Do not check only for HTTP 500 or any SOAP Fault. Assert the failure reason at the right layer and verify the endpoint produced no side effects.
 
 ### 10.1. Business invocation counter
 
-- Payload hợp lệ: service method gọi đúng một lần.
-- Payload sai XSD: service method không được gọi.
-- Payload hợp XSD nhưng sai nghiệp vụ: business validator từ chối, không ghi thành công.
-- Lỗi parser/protocol: không có business invocation.
+- XSD-valid payload: service method invoked exactly once.
+- XSD-invalid payload: service method never invoked.
+- XSD-valid but business-invalid payload: business validator rejects, nothing committed as success.
+- Parser/protocol error: zero business invocations.
 
-### 10.2. Response theo contract
+### 10.2. Contract-compliant responses
 
-Tùy SOAP version, Spring-WS exception resolver và transport, validation rejection có thể thành SOAP Fault, HTTP error hoặc lỗi transport. Test theo behavior được công bố, tránh hardcode status nếu profile cho phép khác biệt. Tuy nhiên phải assert không trả success giả, không leak stack trace/raw payload, Fault detail đúng contract nếu có, correlation ID dùng được và không side effects.
+Depending on SOAP version, Spring-WS exception resolvers, and transport, validation rejections can surface as a SOAP Fault, an HTTP error, or a transport error. Test against the published behavior, avoiding hardcoded statuses where profiles permit variance. However, always assert no false success is returned, no stack traces or raw payloads leak, Fault details match the contract if present, correlation IDs remain usable, and no side effects occurred.
 
-### 10.3. Tách technical và business outcome
+### 10.3. Separating technical and business outcomes
 
-| Test category | Assertion kỹ thuật | Assertion nghiệp vụ |
+| Test category | Technical assertion | Business assertion |
 |---|---|---|
-| XSD-valid | Validator pass | Operation được phép gọi |
-| XSD-invalid | Validator reject | Không side effect |
-| Business-invalid | Validator pass | Business rule deny |
-| Security-invalid | Schema có thể pass | Security deny trước protected method |
-| Protocol-invalid | Parser/message factory reject | Không dispatch |
+| XSD-valid | Validator passes | Operation allowed to execute |
+| XSD-invalid | Validator rejects | No side effects |
+| Business-invalid | Validator passes | Business rule denies |
+| Security-invalid | Schema may pass | Security denies before protected method |
+| Protocol-invalid | Parser/message factory rejects | Not dispatched |
 
 ## 11. Negative test catalog
 
 ### 11.1. Simple types
 
-Kiểm integer chữ cái, decimal fraction khi cần integer, min/max inclusive/exclusive, decimal totalDigits/fractionDigits, date/time lexical form, boolean value, string empty/length/pattern, enum ngoài tập khai báo và union/list types.
+Test alphabetic characters in integers, decimal fractions where integers are required, `min`/`maxInclusive`/`Exclusive`, decimal `totalDigits`/`fractionDigits`, date/time lexical forms, boolean values, empty strings/lengths/patterns, out-of-enum values, and `union`/`list` types.
 
 ### 11.2. Complex types
 
-Kiểm element required thiếu, unknown element, sai sequence, choice có nhiều nhánh, attribute required thiếu, attribute lạ, type derivation sai, substitution group hoặc xsi:type không được policy chấp nhận.
+Test missing required elements, unknown elements, wrong sequence order, multiple branches in `xs:choice`, missing required attributes, unknown attributes, wrong type derivation, and disallowed substitution groups or `xsi:type`.
 
-### 11.3. Occurrence và nil
+### 11.3. Occurrence and nil
 
-Test số occurrences bằng zero, min, max và max+1; optional absent; required absent; nil hợp lệ và nil bị cấm; empty element; default/fixed semantics trên XML và Java mapping.
+Test occurrence counts of zero, min, max, and max+1; optional absent; required absent; valid nil and prohibited nil; empty elements; and `default`/`fixed` semantics across both XML and Java mappings.
 
-### 11.4. Namespace và schema graph
+### 11.4. Namespaces and schema graph
 
-Test namespace sai dù local name đúng, child element thiếu namespace, attribute qualification sai, import/include thiếu hoặc base URI sai, version schema route nhầm. Prefix khác nhưng cùng namespace URI cần được accept.
+Test wrong namespace even with matching local name, unnamespaced child elements, wrong attribute qualification, missing imports/includes or wrong base URIs, and misrouted schema versions. Different prefixes with the same namespace URI must be accepted.
 
-## 12. Boundary testing và property-based tests
+## 12. Boundary testing and property-based tests
 
-Với maxLength=30: length 0 invalid nếu minLength=1; length 1 và 30 valid; length 31 invalid.
+For `maxLength=30`: length 0 is invalid if `minLength=1`; lengths 1 and 30 are valid; length 31 is invalid.
 
-Với maxOccurs=3: zero occurrences valid nếu minOccurs=0; một và ba valid; bốn invalid.
+For `maxOccurs=3`: zero occurrences are valid if `minOccurs=0`; one and three are valid; four are invalid.
 
 ~~~java
 @ParameterizedTest
@@ -580,26 +580,26 @@ void rejectsOrderIdOutsidePattern(String orderId) {
 }
 ~~~
 
-Các helper phải nối tới đúng schema. Tránh nối raw value trực tiếp vào XML builder; dùng XML builder hoặc escape values để test không vô tình tạo malformed XML thay vì XSD violation.
+Helpers must wire to the real schema. Avoid raw string concatenation into XML builders; use an XML builder or escape values so tests do not accidentally produce malformed XML instead of an XSD violation.
 
-Property-based testing cần seed tái lập, payload size/depth giới hạn, schema/provider versions, phân biệt parser failure với validation failure và shrinking để tạo minimal counterexample. Resource exhaustion tests cần sandbox riêng, không chạy payload lớn trên shared CI.
+Property-based testing requires reproducible seeds, bounded payload size/depth, pinned schema/provider versions, clear separation between parser failures and validation failures, and shrinking to produce minimal counterexamples. Run resource-exhaustion tests in an isolated sandbox, never sending huge payloads on shared CI.
 
-## 13. Schema imports và XML security khi validate
+## 13. Schema imports and XML security during validation
 
-XSD validation có thể nạp imported schemas hoặc external resources. Với schema set nội bộ:
-- Đóng gói dependencies tin cậy cùng artifact.
-- Dùng catalog/resolver whitelist khi cần.
-- Hạn chế ACCESS_EXTERNAL_DTD và ACCESS_EXTERNAL_SCHEMA.
-- Không tin xsi:schemaLocation từ caller để thay schema server.
-- Fail startup nếu schema required không compile/resolve.
-- Test offline để bảo đảm assets đủ.
-- Test DOCTYPE/external entities qua HTTP endpoint thật.
+XSD validation may load imported schemas or external resources. For internal schema sets:
+- Package trusted dependencies alongside the artifact.
+- Use an allowlisted catalog/resolver where needed.
+- Restrict `ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA`.
+- Never trust caller-supplied `xsi:schemaLocation` to override server schemas.
+- Fail startup if a required schema fails to compile or resolve.
+- Test offline to guarantee all assets are self-contained.
+- Test `DOCTYPE`/external entities through a real HTTP endpoint.
 
-PayloadValidatingInterceptor không thay parser hardening của SOAP MessageFactory. Nếu SOAP Envelope được parse trước validator, XML security phải được cấu hình tại parser/message factory tương ứng.
+`PayloadValidatingInterceptor` does not replace hardening `SOAP MessageFactory`/parsers. When a SOAP Envelope is parsed before the validator runs, XML security must be configured on the parser/message factory itself.
 
-## 14. Response validation và contract của server
+## 14. Response validation and server contract
 
-Server phải trả response đúng XSD, không chỉ reject bad request.
+The server must return XSD-compliant responses, not merely reject bad requests.
 
 ~~~xml
 <xs:element name="SubmitOrderResponse">
@@ -612,163 +612,163 @@ Server phải trả response đúng XSD, không chỉ reject bad request.
 </xs:element>
 ~~~
 
-Server trả thiếu accepted hoặc trả boolean lexical value sai sau transformation phải được phát hiện trước khi message gửi nếu response validation được bật.
+If the server omits `accepted` or outputs an invalid boolean lexical value after transformation, response validation must catch it before the message is sent.
 
-Test response đúng, missing field, wrong namespace/order, enum/cardinality boundaries và modeled business Fault nếu WSDL định nghĩa. Validate XML đã marshal qua Spring-WS pipeline, không chỉ Java DTO.
+Test valid responses, missing fields, wrong namespaces/order, enum/cardinality boundaries, and modeled business Faults if defined in the WSDL. Validate the marshalled XML through the Spring-WS pipeline, not just Java DTOs.
 
-## 15. XSD validation không thay kiểm soát khác
+## 15. XSD validation does not replace other controls
 
-| Kiểm tra | XSD xử lý? | Ví dụ |
+| Check | Handled by XSD? | Example |
 |---|---|---|
-| Required element | Có | orderId phải có |
-| XML order | Có nếu sequence | orderId trước quantity |
-| Datatype/facets | Có | positiveInteger, pattern |
-| Cardinality | Có | tối đa ba tags |
-| Nillability | Có | note có thể nil |
-| Authentication | Không | mTLS/UsernameToken |
-| Signature integrity | Không | WSS4J |
-| Tenant authorization | Không | order thuộc partner |
-| Inventory | Không | đủ hàng |
-| Idempotency | Không | không tạo đơn trùng |
-| Database state | Không | orderId đã tồn tại |
+| Required element | Yes | `orderId` must be present |
+| XML ordering | Yes, if `sequence` | `orderId` before `quantity` |
+| Datatypes/facets | Yes | `positiveInteger`, `pattern` |
+| Cardinality | Yes | At most three `tags` |
+| Nillability | Yes | `note` may be `nil` |
+| Authentication | No | mTLS / `UsernameToken` |
+| Signature integrity | No | WSS4J |
+| Tenant authorization | No | Order belongs to partner |
+| Inventory | No | Sufficient stock |
+| Idempotency | No | Prevent duplicate orders |
+| Database state | No | `orderId` already exists |
 
-Payload hợp XSD không có nghĩa được quyền thực hiện operation. Business validation không thay XSD validation vì không kiểm soát đầy đủ cấu trúc, namespace và cardinality.
+An XSD-valid payload does not grant authorization to invoke the operation. Conversely, business validation does not replace XSD validation because it does not enforce full XML structure, namespaces, and cardinality.
 
-## 16. Case study: endpoint chấp nhận payload thiếu required field
+## 16. Case study: endpoint accepts payload missing a required field
 
-### 16.1. Triệu chứng
+### 16.1. Symptom
 
-Endpoint SubmitOrder công bố XSD yêu cầu orderId và quantity. Client gửi chỉ quantity, nhưng server vẫn nhận Java DTO và service ghi order với ID rỗng/null. Nhóm phát triển nghĩ JAXB generate từ XSD thì đương nhiên validate schema.
+The `SubmitOrder` endpoint publishes an XSD requiring `orderId` and `quantity`. A client sends only `quantity`, yet the server still receives a Java DTO and persists an order with an empty/null ID. The team assumed that generating JAXB classes from XSD automatically enforces schema validation.
 
-### 16.2. Nguyên nhân có thể
+### 16.2. Possible causes
 
-1. PayloadValidatingInterceptor chưa đăng ký vào interceptor chain.
-2. Bean được cấu hình schema nhưng chain dùng instance khác.
-3. validateRequest chưa bật.
-4. Endpoint mapping/servlet khác không có interceptor.
-5. Jaxb2Marshaller unmarshal không được gắn schema validation.
-6. Schema resource không phải version WSDL công bố.
-7. Imports/includes không resolve.
-8. Test chỉ gọi endpoint method trực tiếp, bỏ qua server chain.
-9. Business code gán default orderId rỗng, che lỗi mapping.
+1. `PayloadValidatingInterceptor` was not registered in the interceptor chain.
+2. One bean was configured with the schema, while the chain registered a different instance.
+3. `validateRequest` was not enabled.
+4. Another endpoint mapping or servlet lacked the interceptor.
+5. `Jaxb2Marshaller` unmarshalling had no schema validation attached.
+6. The schema resource did not match the version published in the WSDL.
+7. Imports/includes failed to resolve.
+8. Tests only called the endpoint method directly, bypassing the server chain.
+9. Business code defaulted an empty `orderId`, hiding the mapping bug.
 
-### 16.3. Khắc phục dựa trên bằng chứng
+### 16.3. Evidence-based resolution
 
 ~~~mermaid
 flowchart TD
-    A["Payload thiếu orderId"] --> B["Capture SOAP Body"]
-    B --> C["Kiểm schema version/checksum"]
-    C --> D["Kiểm XSD resource/imports"]
-    D --> E{"Validator thực chạy?"}
-    E -->|Không| F["Gắn đúng bean vào chain"]
-    E -->|Có| G["Kiểm request validation và mapping"]
-    F --> H["Gửi lại cùng payload"]
+    A["Payload missing orderId"] --> B["Capture SOAP Body"]
+    B --> C["Check schema version/checksum"]
+    C --> D["Check XSD resource/imports"]
+    D --> E{"Did validator actually run?"}
+    E -->|No| F["Wire the right bean into chain"]
+    E -->|Yes| G["Check request validation and mapping"]
+    F --> H["Resend the same payload"]
     G --> H
-    H --> I{"Business method được gọi?"}
-    I -->|Có| J["Tìm bypass, fail test"]
-    I -->|Không| K["Assert rejection và no side effect"]
+    H --> I{"Was business method called?"}
+    I -->|Yes| J["Find bypass, fail test"]
+    I -->|No| K["Assert rejection and no side effect"]
 ~~~
 
-Không sửa business method để lặng lẽ bỏ request thiếu ID; sửa validation boundary và thêm regression test.
+Do not patch the business method to silently discard requests missing an ID; fix the validation boundary and add a regression test.
 
-### 16.4. Bằng chứng đóng lỗi
+### 16.4. Evidence to close the bug
 
-- Payload hợp lệ vẫn được xử lý.
-- Payload thiếu orderId bị từ chối qua HTTP endpoint thật.
-- Business call counter bằng zero.
-- Schema version và interceptor wiring được xác nhận.
-- Fault không có raw input/stack trace.
-- Regression test chạy trong CI cùng schema version/checksum.
+- Valid payloads continue to succeed.
+- Payloads missing `orderId` are rejected through the real HTTP endpoint.
+- Business invocation counter equals zero.
+- Schema version and interceptor wiring are verified.
+- Fault contains no raw input or stack trace.
+- Regression tests run in CI pinned to the schema version and checksum.
 
-## 17. Bài tập tự luyện kèm đáp án
+## 17. Self-study exercises with answers
 
-**Bài 1 — XML well-formed:** Quantity chứa many nhưng tag đóng đúng. Parser chứng minh payload valid?
+**Exercise 1 — Well-formed XML:** `quantity` contains `many`, yet tags close properly. Does the parser prove the payload is valid?
 
-**Đáp án:** Không. XML well-formed; XSD positiveInteger validation từ chối.
+**Answer:** No. The XML is well-formed, but XSD `positiveInteger` validation rejects it.
 
-**Bài 2 — JAXB tạo object:** Request thiếu orderId vẫn unmarshal. Kết luận XSD sai?
+**Exercise 2 — JAXB constructs object:** A request missing `orderId` still unmarshals. Does that mean the XSD is wrong?
 
-**Đáp án:** Chưa. Unmarshal không mặc định bật schema validation; kiểm interceptor và schema version.
+**Answer:** Not necessarily. Unmarshalling does not enable schema validation by default; check the interceptor and schema version.
 
-**Bài 3 — Đảo sequence:** DOM parse thành công nhưng quantity đứng trước orderId. Có hợp XSD?
+**Exercise 3 — Swapped sequence:** DOM parsing succeeds, yet `quantity` appears before `orderId`. Is it XSD-valid?
 
-**Đáp án:** Không nếu xs:sequence quy định orderId trước quantity.
+**Answer:** No, if `xs:sequence` requires `orderId` before `quantity`.
 
-**Bài 4 — Optional field:** note minOccurs=0 và bị bỏ. Kỳ vọng?
+**Exercise 4 — Optional field:** `note` has `minOccurs="0"` and is omitted. Expected outcome?
 
-**Đáp án:** Accept nếu constraints khác đúng; mapper xử lý absence theo contract.
+**Answer:** Accept if all other constraints pass; the mapper handles absence per contract.
 
-**Bài 5 — Nil và absent:** note optional/nillable. xsi:nil khác vắng mặt?
+**Exercise 5 — Nil vs absent:** `note` is optional/nillable. Does `xsi:nil` differ from absence?
 
-**Đáp án:** Có. Nil là element hiện diện mang nil value; absent là element không xuất hiện.
+**Answer:** Yes. `nil` means the element is present with a nil value; absent means the element does not appear.
 
-**Bài 6 — maxOccurs:** Schema maxOccurs=3, request gửi bốn tags?
+**Exercise 6 — `maxOccurs`:** Schema sets `maxOccurs="3"`, and the request sends four `tags`?
 
-**Đáp án:** Reject tại XSD validation, không gọi business.
+**Answer:** Rejected at XSD validation without invoking business logic.
 
-**Bài 7 — Namespace:** Local name đúng nhưng namespace v2 khi endpoint v1?
+**Exercise 7 — Namespace:** Right local name but v2 namespace sent to a v1 endpoint?
 
-**Đáp án:** QName khác; mapping/validation từ chối.
+**Answer:** Different QName; mapping/validation rejects it.
 
-**Bài 8 — Valid XSD, invalid business:** Kho hết hàng nhưng quantity hợp schema?
+**Exercise 8 — XSD-valid, business-invalid:** Out of stock, yet `quantity` matches the schema?
 
-**Đáp án:** Business validation từ chối, không phải XSD error.
+**Answer:** Rejected by business validation, not an XSD error.
 
-**Bài 9 — JAXP test:** Validator unit test pass chứng minh interceptor Spring-WS chạy?
+**Exercise 9 — JAXP test:** Does a passing `Validator` unit test prove the Spring-WS interceptor runs?
 
-**Đáp án:** Không. Cần endpoint integration test.
+**Answer:** No. You need an endpoint integration test.
 
-**Bài 10 — HTTP 500:** Invalid payload trả 500 là đủ?
+**Exercise 10 — HTTP 500:** Is returning HTTP 500 on an invalid payload enough?
 
-**Đáp án:** Không. Assert rejection, fault contract và no side effects; HTTP status tùy SOAP binding/transport.
+**Answer:** No. Assert rejection, Fault contract, and no side effects; HTTP status depends on SOAP binding and transport.
 
-**Bài 11 — Response validation:** Request đúng nhưng response thiếu required field?
+**Exercise 11 — Response validation:** Request is valid, yet the response omits a required field?
 
-**Đáp án:** Bật response validation và test XML đã marshal qua Spring-WS.
+**Answer:** Enable response validation and test the marshalled XML through Spring-WS.
 
-**Bài 12 — External schema:** Import fail offline, bật external access all?
+**Exercise 12 — External schema:** Imports fail offline—should you enable unrestricted external access?
 
-**Đáp án:** Không. Đóng gói schema hoặc dùng resolver/catalog whitelist.
+**Answer:** No. Package schemas locally or use an allowlisted resolver/catalog.
 
-## 18. Checklist kiểm thử payload XSD tại SOAP server
+## 18. Checklist for XSD payload testing on a SOAP server
 
-### Schema và fixtures
-- [ ] Pin đúng XSD/WSDL version của endpoint.
-- [ ] Xác minh global element, targetNamespace và elementFormDefault.
-- [ ] Có positive fixture tối thiểu và đầy đủ.
-- [ ] Có optional-absent, nil và empty fixtures khi được phép.
-- [ ] Có negative fixtures riêng cho missing required, order, datatype, range, pattern và length.
-- [ ] Test min/maxOccurs boundary và extra element.
-- [ ] Test namespace mismatch và prefix-equivalent QName.
-- [ ] Test enum, attributes, choice, nested types và imports/includes.
+### Schema and fixtures
+- [ ] Pin the endpoint's exact XSD/WSDL version.
+- [ ] Verify global elements, `targetNamespace`, and `elementFormDefault`.
+- [ ] Include minimal and full positive fixtures.
+- [ ] Include optional-absent, nil, and empty fixtures where allowed.
+- [ ] Include dedicated negative fixtures for missing required fields, order, datatypes, ranges, patterns, and lengths.
+- [ ] Test `min`/`maxOccurs` boundaries and unexpected extra elements.
+- [ ] Test namespace mismatches and prefix-equivalent QNames.
+- [ ] Test enums, attributes, `choice`, nested types, and imports/includes.
 
 ### Server configuration
-- [ ] PayloadValidatingInterceptor dùng đúng schema.
-- [ ] Request validation bật.
-- [ ] Response validation bật khi contract yêu cầu.
-- [ ] Đúng interceptor bean được đăng ký vào endpoint chain.
-- [ ] Mọi servlet/mapping/version được kiểm tra, không có bypass.
-- [ ] Validator/provider không bị dùng chung sai giữa concurrent requests.
-- [ ] Schema imports/includes resolve từ packaged artifact và resolver an toàn.
-- [ ] SOAP MessageFactory/parser hardening được test riêng.
+- [ ] `PayloadValidatingInterceptor` uses the right schema.
+- [ ] Request validation is enabled.
+- [ ] Response validation is enabled when required by contract.
+- [ ] The configured interceptor bean is actually registered in the endpoint chain.
+- [ ] Every servlet, mapping, and version is covered with no bypasses.
+- [ ] `Validator`/provider instances are not improperly shared across concurrent requests.
+- [ ] Schema imports/includes resolve from packaged artifacts and safe resolvers.
+- [ ] SOAP `MessageFactory`/parser hardening is tested separately.
 
 ### Assertions
-- [ ] Valid request tới endpoint và business method đúng số lần.
-- [ ] Invalid XSD request bị từ chối trước business side effects.
-- [ ] Business-invalid nhưng XSD-valid được phân loại riêng.
-- [ ] Malformed XML và invalid SOAP Envelope được phân loại riêng.
-- [ ] Response XML được validate theo contract.
-- [ ] SOAP Fault/detail không leak raw XML, stack trace hoặc secrets.
-- [ ] Test assert rejection và không có DB/event/payment side effects.
+- [ ] Valid requests reach the endpoint and business method the expected number of times.
+- [ ] XSD-invalid requests are rejected before any business side effects.
+- [ ] Business-invalid yet XSD-valid requests are classified separately.
+- [ ] Malformed XML and invalid SOAP Envelopes are classified separately.
+- [ ] Response XML is validated against the contract.
+- [ ] SOAP Faults/details leak no raw XML, stack traces, or secrets.
+- [ ] Tests assert rejection and zero DB/event/payment side effects.
 
-### CI và vận hành
-- [ ] Có JAXP schema tests và Spring-WS integration tests.
-- [ ] Có HTTP end-to-end tests cho servlet/message factory/transport.
-- [ ] Lưu fixtures và kết quả theo schema version/checksum.
-- [ ] Chạy lại tests khi nâng JDK, Spring-WS, JAXB hoặc XML provider.
-- [ ] Không dùng production secrets/certificates trong fixtures.
-- [ ] Có body size/depth/attachment limits và XXE tests riêng.
-- [ ] Không chạy resource exhaustion payload lớn trên shared CI/prod.
-- [ ] Theo dõi rejection bằng reason code, không log toàn payload.
+### CI and operations
+- [ ] Both JAXP schema tests and Spring-WS integration tests exist.
+- [ ] HTTP end-to-end tests cover servlets, message factories, and transport.
+- [ ] Fixtures and results are tracked with schema versions/checksums.
+- [ ] Re-run tests when upgrading JDK, Spring-WS, JAXB, or XML providers.
+- [ ] Never put production secrets or certificates in fixtures.
+- [ ] Maintain dedicated tests for body size/depth/attachment limits and XXE.
+- [ ] Never run large resource-exhaustion payloads against shared CI/prod.
+- [ ] Track rejections by reason code rather than logging full payloads.
 
-**Ghi nhớ:** Kiểm thử payload theo XSD phải chứng minh cả hai phía: dữ liệu đúng được chấp nhận và dữ liệu sai bị từ chối đúng tầng. Với Spring Web Services, validate request/response bằng schema đúng version, kiểm namespace, sequence, datatypes, facets, occurrence và nil semantics, rồi gửi payload qua chính interceptor chain/HTTP endpoint thực. Quan trọng nhất, assert request không hợp XSD không thể gọi business method hoặc tạo side effect; đồng thời giữ tests riêng cho parser/SOAP protocol, WS-Security và business rules.
+**Key takeaway:** XSD payload testing must prove both sides: valid data is accepted and invalid data is rejected at the right layer. With Spring Web Services, validate requests and responses against the exact schema version, test namespaces, sequences, datatypes, facets, occurrences, and nil semantics, and route payloads through the real interceptor chain and HTTP endpoint. Most importantly, assert that XSD-invalid requests cannot invoke business methods or trigger side effects, while keeping separate tests for parsers/SOAP protocol, WS-Security, and business rules.

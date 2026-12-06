@@ -1,91 +1,91 @@
-# Thiết kế `group_vars` và `host_vars` tránh sao chép không cần thiết
+# Designing `group_vars` and `host_vars` to Avoid Unnecessary Duplication
 
-## 1. Bài toán: nhiều máy, nhiều môi trường, một nguồn cấu hình đáng tin
+## 1. The Problem: Many Machines, Many Environments, One Reliable Configuration Source
 
-Trong quản trị hạ tầng với Ansible, inventory xác định **máy nào** sẽ được quản lý; `group_vars` và `host_vars` mô tả **cấu hình nào** áp dụng cho từng nhóm hoặc từng máy. Khi số lượng máy tăng, cách dễ làm nhưng khó duy trì là chép cùng một tập biến vào mọi host hoặc mỗi môi trường. Hệ quả là một thay đổi nhỏ, chẳng hạn chuyển cổng ứng dụng hoặc đổi đường dẫn health check, phải sửa hàng chục tệp. Chỉ cần quên một tệp, playbook đã có thể tạo ra trạng thái không nhất quán.
+In infrastructure management with Ansible, the inventory specifies **which machines** will be managed; `group_vars` and `host_vars` describe **which configuration** applies to each group or host. As the number of machines grows, an easy-to-start but hard-to-maintain approach is copying the same set of variables into every host or every environment. Consequently, a small change—such as changing an application port or updating a health check path—requires editing dozens of files. Missing just one file can leave a playbook producing inconsistent state.
 
-Giả sử đội DevOps vận hành ứng dụng `catalog` ở **staging** và **production**:
+Suppose a DevOps team operates the `catalog` application in **staging** and **production**:
 
-- Cả hai môi trường đều chạy dịch vụ web với cổng mặc định `8080` và đường dẫn health check `/health`.
-- Staging dùng mức ghi log `debug`; production dùng `warning`.
-- Riêng một web host trong staging phải chạy ở cổng `8181` do có thử nghiệm tương thích.
-- Các máy database chia sẻ cùng một cổng kết nối, nhưng không cần các biến chỉ dành cho web.
+- Both environments run the web service with default port `8080` and health check path `/health`.
+- Staging uses log level `debug`; production uses `warning`.
+- A single web host in staging must run on port `8181` due to compatibility testing.
+- Database servers share the same connection port, and do not need web-only variables.
 
-Thiết kế tốt là **khai báo mỗi giá trị tại phạm vi hẹp nhất có thể dùng chung hợp lý**, chỉ bổ sung phần khác biệt ở môi trường hoặc host. Đây là nền tảng của việc tổ chức inventory, kết nối, playbook, roles, Jinja2 và kiểm tra thay đổi trước khi chạy trên nhiều máy nhất quán trong module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`.
+Good design means **declaring each value at the narrowest scope that can be reasonably shared**, adding only the differences at the environment or host level. This is the foundation of organizing inventories, connections, playbooks, roles, Jinja2, and pre-run change verification consistently across multiple hosts in module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`.
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Tổ chức `group_vars/all`, biến của nhóm chức năng, biến môi trường và `host_vars`.
-2. Thiết kế cây nhóm để tận dụng quy tắc kế thừa biến thay vì sao chép.
-3. Dự đoán ưu tiên biến khi một host thuộc nhiều nhóm hoặc được khai báo tại nhiều nguồn.
-4. Tránh các lỗi thường gặp như ghi đè nguyên dictionary, trùng tên biến và đặt biến quá rộng.
-5. Kiểm tra cấu hình thực tế theo từng host bằng `ansible-inventory` trước khi chạy playbook.
+1. Organize `group_vars/all`, functional group variables, environment variables, and `host_vars`.
+2. Design group hierarchies to leverage variable inheritance rules instead of copying.
+3. Predict variable precedence when a host belongs to multiple groups or is defined across multiple sources.
+4. Avoid common pitfalls such as overwriting whole dictionaries, colliding variable names, and placing variables too broadly.
+5. Inspect effective per-host configuration with `ansible-inventory` before running a playbook.
 
-## 2. Phân biệt bốn lớp biến trong inventory
+## 2. Distinguishing Four Variable Layers in an Inventory
 
-| Vị trí | Phạm vi | Nên lưu | Ví dụ |
+| Location | Scope | What to Store | Examples |
 | --- | --- | --- | --- |
-| `group_vars/all.yml` | Tất cả host trong inventory được nạp | Giá trị thật sự chung cho mọi máy trong phạm vi dự án | `service_name`, múi giờ chung |
-| `group_vars/webservers.yml` hoặc `group_vars/dbservers.yml` | Các host thuộc nhóm chức năng | Giá trị chung cho một loại máy | `app_listen_port`, `db_listen_port` |
-| `group_vars/staging.yml`, `group_vars/production.yml` | Các host thuộc nhóm môi trường | Giá trị khác nhau theo môi trường | `deploy_env`, `app_log_level` |
-| `host_vars/<inventory_hostname>.yml` | Một host cụ thể | Ngoại lệ có nguyên nhân rõ ràng | Cổng tạm thời của `stage-web-02` |
+| `group_vars/all.yml` | All hosts in the loaded inventory | Values truly common to every machine in the project scope | `service_name`, common timezone |
+| `group_vars/webservers.yml` or `group_vars/dbservers.yml` | Hosts in a functional group | Values shared by one machine role | `app_listen_port`, `db_listen_port` |
+| `group_vars/staging.yml`, `group_vars/production.yml` | Hosts in an environment group | Values that differ by environment | `deploy_env`, `app_log_level` |
+| `host_vars/<inventory_hostname>.yml` | One specific host | Exceptions with a clear justification | Temporary port on `stage-web-02` |
 
-`group_vars` và `host_vars` không phải từ khóa viết bên trong playbook. Đây là quy ước thư mục và tệp do vars plugin `host_group_vars` của Ansible nạp. Tệp có thể dùng phần mở rộng `.yml`, `.yaml`, `.json` hoặc không có phần mở rộng khi phù hợp với cấu hình plugin; ví dụ trong bài dùng YAML.
+`group_vars` and `host_vars` are not keywords written inside a playbook. They are directory and file conventions loaded by Ansible's `host_group_vars` vars plugin. Files can use `.yml`, `.yaml`, `.json`, or no extension when matching plugin configuration; the examples in this lesson use YAML.
 
-Đối với biến cấu hình có thể tùy chỉnh của **role**, thường nên để giá trị mặc định tổng quát ở `roles/<role>/defaults/main.yml`, rồi đặt giá trị phụ thuộc môi trường hoặc inventory vào `group_vars`. Cách này giúp role tái sử dụng ở nhiều dự án mà không buộc mọi inventory sao chép mặc định của role.
+For customizable **role** configuration variables, general defaults should typically live in `roles/<role>/defaults/main.yml`, while environment- or inventory-dependent values go into `group_vars`. This keeps roles reusable across multiple projects without forcing every inventory to duplicate role defaults.
 
-**Nguyên tắc lựa chọn:** nếu cần đổi một giá trị cho tất cả máy thuộc một nhóm, giá trị đó nên nằm trong biến của nhóm; nếu chỉ một máy khác nhóm, dùng `host_vars`; nếu nhiều máy phải chép cùng một ngoại lệ, hãy cân nhắc tạo nhóm mới có tên mang ý nghĩa nghiệp vụ.
+**Selection rule:** if a value needs to change for all machines in a group, it belongs in group variables; if only one machine differs from its group, use `host_vars`; if multiple machines end up copying the same exception, consider creating a new group with a meaningful business/operational name.
 
-## 3. Cấu trúc thư mục giữ phần chung tại một nơi
+## 3. Directory Structure Keeping Shared Values in One Place
 
-Một cấu trúc dự án dễ duy trì:
+A maintainable project layout:
 
 ```text
 ansible-project/
 ├── verify.yml
 ├── site.yml
 ├── group_vars/
-│   ├── all.yml                # Mặc định chung của dự án
-│   ├── webservers.yml         # Chung cho webservers ở mọi môi trường
-│   └── dbservers.yml          # Chung cho dbservers ở mọi môi trường
+│   ├── all.yml                # Project-wide shared defaults
+│   ├── webservers.yml         # Shared for webservers across all environments
+│   └── dbservers.yml          # Shared for dbservers across all environments
 └── inventories/
     ├── staging/
     │   ├── hosts.yml
     │   ├── group_vars/
-    │   │   └── staging.yml    # Chỉ các biến của môi trường staging
+    │   │   └── staging.yml    # Variables for staging environment only
     │   └── host_vars/
     │       └── stage-web-02.yml
     └── production/
         ├── hosts.yml
         └── group_vars/
-            └── production.yml # Chỉ các biến của môi trường production
+            └── production.yml # Variables for production environment only
 ```
 
-Thiết kế này sử dụng **hai nguồn biến hợp lệ**:
+This design uses **two valid variable sources**:
 
-- `group_vars/` đặt cạnh playbook (`verify.yml`, `site.yml`): lưu những cấu hình dùng chung cho nhiều inventory.
-- `group_vars/` và `host_vars/` đặt cạnh tệp inventory: lưu những cấu hình riêng của môi trường hoặc host.
+- `group_vars/` placed next to playbooks (`verify.yml`, `site.yml`): stores configurations shared across multiple inventories.
+- `group_vars/` and `host_vars/` placed next to the inventory file: stores configurations specific to an environment or host.
 
-Theo cơ chế mặc định của `host_group_vars`, `ansible-playbook` có thể tìm biến tương ứng từ vị trí của inventory và từ thư mục chứa playbook. Với các lệnh khác như `ansible-inventory`, khi cần đọc cả biến đặt cạnh playbook, hãy chỉ rõ `--playbook-dir`. Không nên đặt cùng một tên biến ở cả hai nơi rồi mặc nhiên kỳ vọng chúng được cộng gộp: biến có độ ưu tiên cao hơn sẽ ghi đè.
+Under the default behavior of `host_group_vars`, `ansible-playbook` looks up matching variables from both the inventory location and the playbook directory. For other commands like `ansible-inventory`, pass `--playbook-dir` explicitly when you need to load variables placed next to playbooks. Do not define the same variable name in both places expecting them to merge automatically: the higher-precedence variable will override the other.
 
-Sơ đồ kế thừa nhóm trong ví dụ:
+Group inheritance diagram for this example:
 
 ```mermaid
 flowchart TD
-    A["all: cấu hình chung"] --> B["staging hoặc production: cấu hình môi trường"]
-    B --> C["webservers: cấu hình web"]
-    B --> D["dbservers: cấu hình database"]
-    C --> E["Host web: ngoại lệ host_vars nếu có"]
-    D --> F["Host database"]
+    A["all: shared configuration"] --> B["staging or production: environment config"]
+    B --> C["webservers: web configuration"]
+    B --> D["dbservers: database configuration"]
+    C --> E["Web host: host_vars exception if any"]
+    D --> F["Database host"]
 ```
 
-Đường từ `all` đến host mô tả **các lớp áp dụng**. Ansible gom biến inventory về từng host trước khi thực thi các tasks; đối với các giá trị trùng tên, lớp con ghi đè lớp cha theo quy tắc ưu tiên.
+The path from `all` to a host illustrates **inheritance layers**. Ansible collects inventory variables for each host prior to running tasks; for identically named values, child layers override parent layers according to precedence rules.
 
-## 4. Xây dựng inventory staging và production
+## 4. Building Staging and Production Inventories
 
-### 4.1. Inventory staging
+### 4.1. Staging Inventory
 
-Tệp `inventories/staging/hosts.yml`:
+File `inventories/staging/hosts.yml`:
 
 ```yaml
 ---
@@ -105,9 +105,9 @@ all:
               ansible_host: 192.0.2.21
 ```
 
-### 4.2. Inventory production
+### 4.2. Production Inventory
 
-Tệp `inventories/production/hosts.yml`:
+File `inventories/production/hosts.yml`:
 
 ```yaml
 ---
@@ -127,24 +127,24 @@ all:
               ansible_host: 192.0.2.121
 ```
 
-Các địa chỉ `192.0.2.0/24` trong ví dụ thuộc dải được dành cho tài liệu; hãy thay bằng địa chỉ hoặc tên DNS thực khi áp dụng. Trong thực tế, `ansible_host` xác định đích kết nối, còn tên `stage-web-01` là `inventory_hostname` để Ansible tìm đúng `host_vars/stage-web-01.yml` nếu tệp đó tồn tại.
+The `192.0.2.0/24` addresses in these examples belong to a documentation range; replace them with real IP addresses or DNS names when applying. In practice, `ansible_host` determines the connection target, while `stage-web-01` is the `inventory_hostname` used by Ansible to locate `host_vars/stage-web-01.yml` if it exists.
 
-Ở staging, `webservers` là nhóm **con** của `staging`. Vì vậy, một host trong `webservers` nhận biến từ `all`, `staging`, `webservers` và biến riêng của host nếu có. Tương tự ở production, host nhận biến từ `all`, `production` và nhóm chức năng tương ứng.
+In staging, `webservers` is a **child** group of `staging`. Thus, a host in `webservers` receives variables from `all`, `staging`, `webservers`, and its own host vars if present. Similarly in production, a host receives variables from `all`, `production`, and its functional group.
 
-Để tránh vô tình trộn hai môi trường trong một lần chạy, mỗi lần chỉ truyền đúng inventory mong muốn:
+To avoid accidentally mixing two environments in a single run, pass only the intended inventory each time:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
 ansible-inventory -i inventories/production/hosts.yml --graph
 ```
 
-Ansible cho phép nhận nhiều nguồn inventory cùng lúc. Nhưng nếu nạp cả staging và production không chủ đích, các nhóm trùng tên như `webservers` có thể chứa host từ cả hai môi trường; playbook nhắm `hosts: webservers` lúc đó có thể tác động đến cả hai. Hãy kiểm tra `--graph` và `--limit` trong quy trình chạy thực tế.
+Ansible supports reading multiple inventory sources simultaneously. However, if staging and production are loaded together unintentionally, identically named groups such as `webservers` will contain hosts from both environments; a playbook targeting `hosts: webservers` could then impact both. Always verify `--graph` and `--limit` in live workflows.
 
-## 5. Viết biến chung một lần, chỉ khai báo khác biệt
+## 5. Write Shared Variables Once, Declare Only Differences
 
-### 5.1. Biến chung của dự án
+### 5.1. Project-Wide Shared Variables
 
-Tệp `group_vars/all.yml` cạnh playbook:
+File `group_vars/all.yml` next to the playbook:
 
 ```yaml
 ---
@@ -152,11 +152,11 @@ service_name: catalog
 service_timezone: UTC
 ```
 
-Đây là hai giá trị mà mọi host trong cả hai inventory cần dùng. Nếu một biến chỉ có ý nghĩa đối với web, không nên đặt vào `all` chỉ vì muốn tiện quản lý.
+These are two values needed by every host across both inventories. If a variable only makes sense for web servers, do not put it in `all` merely for convenience.
 
-### 5.2. Biến chung của các nhóm chức năng
+### 5.2. Functional Group Shared Variables
 
-Tệp `group_vars/webservers.yml`:
+File `group_vars/webservers.yml`:
 
 ```yaml
 ---
@@ -164,7 +164,7 @@ app_listen_port: 8080
 app_healthcheck_path: /health
 ```
 
-Tệp `group_vars/dbservers.yml`:
+File `group_vars/dbservers.yml`:
 
 ```yaml
 ---
@@ -172,11 +172,11 @@ db_listen_port: 5432
 db_backup_enabled: true
 ```
 
-Như vậy, staging và production đều lấy cùng một cổng web mặc định mà không phải sao chép `app_listen_port: 8080` vào hai thư mục inventory. Máy database không nhận biến `app_listen_port`, vì nó không thuộc nhóm `webservers`.
+Thus, staging and production both inherit the same default web port without duplicating `app_listen_port: 8080` in both inventory folders. Database machines do not receive `app_listen_port` because they do not belong to the `webservers` group.
 
-### 5.3. Biến môi trường
+### 5.3. Environment Variables
 
-Tệp `inventories/staging/group_vars/staging.yml`:
+File `inventories/staging/group_vars/staging.yml`:
 
 ```yaml
 ---
@@ -184,7 +184,7 @@ deploy_env: staging
 app_log_level: debug
 ```
 
-Tệp `inventories/production/group_vars/production.yml`:
+File `inventories/production/group_vars/production.yml`:
 
 ```yaml
 ---
@@ -192,21 +192,21 @@ deploy_env: production
 app_log_level: warning
 ```
 
-Chỉ hai giá trị thực sự khác nhau được khai báo ở từng môi trường. Nếu cả hai đều dùng `/health`, không cần lặp lại biến đó. Nếu có quy tắc bảo mật, thời gian bảo trì hoặc endpoint khác nhau theo môi trường, hãy đặt chúng vào các tệp này khi chúng áp dụng hợp lý cho mọi host thuộc nhóm.
+Only the two values that actually differ are declared per environment. Since both use `/health`, there is no need to repeat that variable. If security rules, maintenance windows, or endpoints differ by environment, place them in these files when they reasonably apply to all hosts in the group.
 
-### 5.4. Ngoại lệ của một host
+### 5.4. Single-Host Exception
 
-Tệp `inventories/staging/host_vars/stage-web-02.yml`:
+File `inventories/staging/host_vars/stage-web-02.yml`:
 
 ```yaml
 ---
-# Ngoại lệ tạm thời: thử nghiệm tương thích với ứng dụng đang chạy song song.
+# Temporary exception: compatibility testing with a side-by-side application.
 app_listen_port: 8181
 ```
 
-Khi thực thi trên `stage-web-02`, giá trị này ghi đè `app_listen_port: 8080` của `webservers`. Không cần sao chép các biến `service_name`, `app_healthcheck_path`, `deploy_env` hay `app_log_level` vào tệp host này.
+When running on `stage-web-02`, this value overrides `app_listen_port: 8080` from `webservers`. There is no need to copy `service_name`, `app_healthcheck_path`, `deploy_env`, or `app_log_level` into this host file.
 
-### Kết quả cấu hình hiệu lực kỳ vọng
+### Expected Effective Configuration
 
 | Host | `service_name` | `deploy_env` | `app_log_level` | `app_listen_port` |
 | --- | --- | --- | --- | ---: |
@@ -215,36 +215,36 @@ Khi thực thi trên `stage-web-02`, giá trị này ghi đè `app_listen_port: 
 | `prod-web-01` | `catalog` | `production` | `warning` | 8080 |
 | `prod-web-02` | `catalog` | `production` | `warning` | 8080 |
 
-Nếu cần đổi đường dẫn health check của **tất cả webservers**, chỉ sửa một chỗ: `group_vars/webservers.yml`. Nếu cần đổi mức log **chỉ tại production**, sửa `inventories/production/group_vars/production.yml`. Nếu ngoại lệ cổng của `stage-web-02` không còn, xóa đúng khai báo ngoại lệ để host tự quay về giá trị chung của nhóm.
+If the health check path needs to change for **all webservers**, edit one place: `group_vars/webservers.yml`. If the log level needs to change **only in production**, edit `inventories/production/group_vars/production.yml`. Once the port exception on `stage-web-02` is no longer needed, delete that exception declaration and the host automatically falls back to the group value.
 
-## 6. Hiểu chính xác thứ tự ưu tiên biến
+## 6. Understanding Exact Variable Precedence
 
-Đối với các biến inventory, Ansible thường chọn giá trị theo thứ tự từ thấp đến cao:
+For inventory variables, Ansible generally resolves values from lowest to highest precedence:
 
 ```text
-all  <  nhóm cha  <  nhóm con  <  host
+all  <  parent group  <  child group  <  host
 ```
 
-Ví dụ với `stage-web-02`:
+For `stage-web-02`:
 
-1. `all` cho biết `service_name: catalog`.
-2. `staging` bổ sung `deploy_env: staging` và `app_log_level: debug`.
-3. `webservers` bổ sung `app_listen_port: 8080`.
-4. `host_vars/stage-web-02.yml` ghi đè riêng `app_listen_port` thành `8181`.
+1. `all` provides `service_name: catalog`.
+2. `staging` adds `deploy_env: staging` and `app_log_level: debug`.
+3. `webservers` adds `app_listen_port: 8080`.
+4. `host_vars/stage-web-02.yml` specifically overrides `app_listen_port` to `8181`.
 
-Đây là **thứ tự của các lớp inventory**. Ngoài inventory, Ansible còn có các nguồn có độ ưu tiên khác: `roles/*/defaults/main.yml` thường thấp hơn biến inventory; `play vars` và nhiều biến ở mức task/role có thể ưu tiên hơn inventory; biến truyền bằng `-e` (`extra vars`) có độ ưu tiên rất cao. Vì vậy, khi debug một biến, đừng chỉ kiểm tra `host_vars` mà phải xem playbook hoặc role có khai báo cùng tên hay không.
+This is the **order of inventory layers**. Beyond inventory, Ansible has other precedence sources: `roles/*/defaults/main.yml` is generally lower than inventory variables; `play vars` and many task/role-level variables can override inventory; variables passed with `-e` (`extra vars`) have very high precedence. Therefore, when debugging a variable, do not only check `host_vars`—also verify whether a playbook or role declares the same name.
 
-### Một host thuộc nhiều nhóm cùng cấp
+### A Host Belonging to Multiple Sibling Groups
 
-Giả sử một host thuộc cả `webservers` và `monitoring_agents` nhưng hai nhóm cùng cấp đều khai báo `app_listen_port`. Trong cấu hình mặc định, Ansible có thứ tự nạp các nhóm cùng cấp và một giá trị có thể ghi đè giá trị kia. Thứ tự này mặc định dựa trên tên nhóm theo ASCII; trong những trường hợp cần chủ động điều khiển, `ansible_group_priority` có thể được thiết lập **trong nguồn inventory**, không đặt nó trong `group_vars/`.
+Suppose a host belongs to both `webservers` and `monitoring_agents`, and both sibling groups declare `app_listen_port`. Under default configuration, Ansible loads sibling groups in a deterministic order where one value overrides the other. By default this order is ASCII order by group name; when explicit control is needed, `ansible_group_priority` can be set **in the inventory source**, not inside `group_vars/`.
 
-Tuy vậy, khi thiết kế mới nên ưu tiên **không khai báo cùng một biến với hai ý nghĩa khác nhau ở các nhóm giao nhau**. Có thể dùng tên cụ thể hơn như `web_app_listen_port` và `monitoring_agent_port`. Nếu cần cấu hình chuyên biệt cho tổ hợp nhóm, tạo nhóm có ý nghĩa rõ hoặc truyền giá trị theo role/host một cách có chủ đích. Chỉ dùng `ansible_group_priority` khi hiểu rõ quan hệ nhóm và phải tài liệu hóa lý do.
+However, in new designs it is better to **avoid declaring the same variable with two different meanings across intersecting groups**. You can use more specific names like `web_app_listen_port` and `monitoring_agent_port`. If specialized configuration is needed for a group combination, create a clearly named group or pass values explicitly per role/host. Only use `ansible_group_priority` when you clearly understand the group relationships and document the reason.
 
-## 7. Cẩn thận với dictionary: mặc định Ansible thay thế, không trộn sâu
+## 7. Watch Out for Dictionaries: Ansible Replaces by Default, Not Deep-Merge
 
-Một lỗi phổ biến là nghĩ rằng Ansible tự ghép từng khóa của mọi dictionary từ `all` và nhóm cụ thể.
+A common mistake is assuming Ansible automatically merges keys across dictionaries from `all` and a specific group.
 
-Giả sử `group_vars/all.yml` có:
+Suppose `group_vars/all.yml` contains:
 
 ```yaml
 ---
@@ -253,7 +253,7 @@ app_settings:
   timeout: 10
 ```
 
-Và `group_vars/webservers.yml` có:
+And `group_vars/webservers.yml` contains:
 
 ```yaml
 ---
@@ -261,9 +261,9 @@ app_settings:
   timeout: 20
 ```
 
-Với thiết lập mặc định `hash_behaviour=replace`, tại web host, giá trị `app_settings` từ nhóm có ưu tiên cao hơn **thay thế toàn bộ dictionary**. Kết quả có thể chỉ còn `timeout: 20`, không giữ `retries: 3` như nhiều người lầm tưởng.
+With the default `hash_behaviour=replace` setting, on web hosts the `app_settings` value from the higher-precedence group **replaces the entire dictionary**. The result can leave only `timeout: 20`, dropping `retries: 3` contrary to common expectations.
 
-### Cách 1: dùng các biến độc lập cho giá trị độc lập
+### Approach 1: Use Independent Variables for Independent Values
 
 `group_vars/all.yml`:
 
@@ -280,11 +280,11 @@ app_request_timeout: 10
 app_request_timeout: 20
 ```
 
-`app_retry_count` vẫn là 3; chỉ `app_request_timeout` được thay đổi. Đây thường là cách ít gây bất ngờ nhất nếu số lượng tham số không quá lớn.
+`app_retry_count` stays `3`; only `app_request_timeout` is changed. This is usually the least surprising approach when the number of parameters is manageable.
 
-### Cách 2: ghép dictionary một cách tường minh
+### Approach 2: Merge Dictionaries Explicitly
 
-Nếu cần tổ chức cấu hình theo dictionary, đặt phần mặc định và phần ghi đè dưới **hai tên khác nhau**:
+If dictionary-based organization is required, place defaults and overrides under **two distinct names**:
 
 `group_vars/all.yml`:
 
@@ -303,10 +303,10 @@ app_settings_overrides:
   timeout: 20
 ```
 
-Tại task hoặc role sử dụng cấu hình:
+At the task or role using the configuration:
 
 ```yaml
-- name: Hiển thị cấu hình ứng dụng đã ghép
+- name: Display merged application configuration
   ansible.builtin.debug:
     var: app_settings_effective
   vars:
@@ -315,19 +315,19 @@ Tại task hoặc role sử dụng cấu hình:
          combine(app_settings_overrides | default({}), recursive=True) }}
 ```
 
-Kết quả có cả `retries: 3` và `timeout: 20`. Cách này cho phép kiểm soát điểm ghép bằng filter Jinja2 `combine(recursive=True)`. Nếu các dictionary còn chứa lists, cần quyết định chính sách xử lý lists (`list_merge`), không mặc nhiên coi mọi danh sách đều được ghép theo mong muốn.
+The result contains both `retries: 3` and `timeout: 20`. This lets you control the merge point explicitly with the Jinja2 `combine(recursive=True)` filter. If dictionaries also contain lists, decide on the list-handling policy (`list_merge`) rather than assuming lists merge as desired.
 
-**Không nên bật `hash_behaviour=merge` toàn cục chỉ để sửa một trường hợp**, vì nó làm thay đổi ý nghĩa kết hợp biến trên diện rộng và khiến playbook khó dự đoán giữa các controller có cấu hình khác nhau. Ưu tiên biểu diễn ý định ghép bằng `combine` tại đúng điểm sử dụng.
+**Avoid enabling `hash_behaviour=merge` globally just to fix one case**, because it alters variable merging semantics broadly and makes playbooks harder to predict across differently configured controllers. Prefer expressing merge intent with `combine` right at the point of use.
 
-## 8. Kiểm tra biến hiệu lực mà chưa thay đổi máy đích
+## 8. Inspecting Effective Variables Without Modifying Target Hosts
 
-Sử dụng `ansible-inventory` để quan sát kết quả sau khi Ansible tải inventory và các tệp biến. Từ thư mục `ansible-project/`:
+Use `ansible-inventory` to inspect the result after Ansible loads the inventory and variable files. From `ansible-project/`:
 
 ```bash
-# Xem phân cấp nhóm trong staging.
+# View group hierarchy in staging.
 ansible-inventory -i inventories/staging/hosts.yml --graph
 
-# Đọc biến host, gồm group_vars ở cạnh playbook nhờ --playbook-dir.
+# Read host variables, including group_vars next to the playbook via --playbook-dir.
 ansible-inventory -i inventories/staging/hosts.yml \
   --playbook-dir . --host stage-web-01 --yaml
 
@@ -338,19 +338,19 @@ ansible-inventory -i inventories/production/hosts.yml \
   --playbook-dir . --host prod-web-01 --yaml
 ```
 
-Đối chiếu `app_listen_port`, `app_log_level` và `deploy_env` với bảng ở mục 5. Cách kiểm tra này không yêu cầu Ansible kết nối SSH đến các managed nodes. Nếu không chỉ rõ `--playbook-dir`, các lệnh kiểm tra inventory có thể không nạp những tệp biến đặt cạnh playbook; khi ấy kết quả hiển thị sẽ thiếu phần chung dù playbook thực tế có đọc được chúng.
+Compare `app_listen_port`, `app_log_level`, and `deploy_env` against the table in Section 5. This check does not require Ansible to open SSH connections to managed nodes. Without `--playbook-dir`, inventory inspection commands may not load variable files located next to playbooks; the output would then omit shared variables even though `ansible-playbook` reads them.
 
-### Playbook xác nhận hợp đồng cấu hình
+### Configuration Contract Verification Playbook
 
-Tạo `verify.yml` ở thư mục gốc dự án:
+Create `verify.yml` at the project root:
 
 ```yaml
 ---
-- name: Xác nhận thiết kế inventory trước khi triển khai
+- name: Verify inventory design before deployment
   hosts: webservers
   gather_facts: false
   tasks:
-    - name: Xác nhận các biến bắt buộc và giá trị hợp lệ
+    - name: Verify required variables and valid values
       ansible.builtin.assert:
         that:
           - deploy_env in ['staging', 'production']
@@ -358,9 +358,9 @@ Tạo `verify.yml` ở thư mục gốc dự án:
           - app_healthcheck_path is defined
           - app_listen_port | int >= 1
           - app_listen_port | int <= 65535
-        fail_msg: "Cấu hình chưa hợp lệ cho {{ inventory_hostname }}"
+        fail_msg: "Invalid configuration for {{ inventory_hostname }}"
 
-    - name: Hiển thị cấu hình không nhạy cảm của từng host
+    - name: Display non-sensitive configuration for each host
       ansible.builtin.debug:
         msg: >-
           host={{ inventory_hostname }}
@@ -370,7 +370,7 @@ Tạo `verify.yml` ở thư mục gốc dự án:
           health={{ app_healthcheck_path }}
 ```
 
-Kiểm tra cú pháp và chạy thử riêng từng môi trường:
+Check syntax and run verification separately per environment:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml verify.yml --syntax-check
@@ -380,15 +380,15 @@ ansible-playbook -i inventories/production/hosts.yml verify.yml --syntax-check
 ansible-playbook -i inventories/production/hosts.yml verify.yml --check
 ```
 
-Hai task trên chỉ xác nhận biến và in thông tin, không sửa cấu hình host. Khi chuyển sang playbook triển khai thật, chạy thêm `--limit` để giới hạn host, `--check` và `--diff` khi modules hỗ trợ, trước khi thực thi thay đổi. Kiểm tra cú pháp không thay thế kiểm tra giá trị runtime; check mode cũng không bảo đảm mọi module đều mô phỏng đầy đủ.
+These two tasks only validate variables and print info without changing host configuration. When moving to a real deployment playbook, run with `--limit` to restrict hosts, plus `--check` and `--diff` where modules support them, before applying changes. Syntax checking does not replace runtime value checks; check mode also does not guarantee every module simulates everything completely.
 
-**Cẩn trọng với bí mật:** `ansible-inventory --host` có thể hiển thị biến nhạy cảm nếu chúng hiện diện trong inventory. Không chia sẻ đầu ra, log CI hoặc ảnh chụp chứa token, mật khẩu. Trong môi trường thật, hãy kiểm soát quyền truy cập và dùng Ansible Vault hoặc secret manager cho dữ liệu bí mật.
+**Caution with secrets:** `ansible-inventory --host` can display sensitive variables if they exist in the inventory. Never share outputs, CI logs, or screenshots containing tokens or passwords. In real environments, control access and use Ansible Vault or a secret manager for secret data.
 
-## 9. Khi nào nên tạo nhóm mới thay vì thêm `host_vars`?
+## 9. When to Create a New Group Instead of Adding `host_vars`?
 
-Giả sử production có 30 web hosts, trong đó 10 hosts phải dùng `app_listen_port: 9090` để phục vụ một ứng dụng phụ. Nếu sao chép giá trị 9090 vào 10 tệp `host_vars`, việc thay đổi về sau lại đòi hỏi 10 lần sửa.
+Suppose production has 30 web hosts, and 10 of them must use `app_listen_port: 9090` to serve a secondary application. If you duplicate `9090` into 10 `host_vars` files, future changes will require 10 edits.
 
-Thay vào đó, tạo **một nhóm có ý nghĩa nghiệp vụ** như `web_api_workers` và đặt:
+Instead, create **a business-meaningful group** such as `web_api_workers` and set:
 
 `group_vars/web_api_workers.yml`:
 
@@ -397,7 +397,7 @@ Thay vào đó, tạo **một nhóm có ý nghĩa nghiệp vụ** như `web_api_
 app_listen_port: 9090
 ```
 
-Đưa những hosts tương ứng vào nhóm này. Khi thiết kế quan hệ nhóm, cần xác định rõ `web_api_workers` là nhóm con của nhóm nào và liệu host còn thuộc nhóm `webservers` hay không; nếu hai nhóm cùng cấp đều định nghĩa `app_listen_port`, áp dụng quy tắc xung đột ở mục 6. Một phương án rõ ràng là tổ chức `web_api_workers` thành nhóm con của `webservers`, để biến của nhóm con chủ động ghi đè biến cha.
+Assign the corresponding hosts to this group. When designing group relationships, clearly define which parent group `web_api_workers` belongs to and whether hosts still belong directly to `webservers`; if two sibling groups both define `app_listen_port`, the conflict rules in Section 6 apply. A clear approach is organizing `web_api_workers` as a child group of `webservers`, so the child group's variable intentionally overrides the parent's.
 
 ```mermaid
 flowchart TD
@@ -408,33 +408,33 @@ flowchart TD
     C --> F[web-frontend-01]
 ```
 
-Ví dụ này nhấn mạnh tiêu chí: **nếu cùng một ngoại lệ áp dụng cho nhiều host theo một đặc điểm ổn định, đặc điểm đó nên trở thành group**. `host_vars` vẫn phù hợp cho khác biệt thật sự cá biệt như địa chỉ kết nối, tên thiết bị hoặc ngoại lệ được ghi nhận trong quá trình bảo trì.
+This example underscores the rule: **if the same exception applies to multiple hosts sharing a stable characteristic, that characteristic should become a group**. `host_vars` remains appropriate for truly individual differences such as connection addresses, device names, or documented maintenance exceptions.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Dấu hiệu | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Remediation |
 | --- | --- | --- |
-| Mọi host có một tệp `host_vars` chứa hàng chục dòng giống nhau | Đặt cấu hình dùng chung ở cấp host | Chuyển phần chung sang `group_vars/all` hoặc nhóm chức năng; chỉ giữ ngoại lệ |
-| Tệp staging và production giống nhau gần hết | Sao chép cấu hình giữa môi trường | Chuyển mặc định chung sang `group_vars` cạnh playbook/role defaults; để lại phần khác biệt |
-| Biến từ `group_vars/webservers.yml` không xuất hiện | Sai tên nhóm, host không thuộc nhóm, sai vị trí tệp hoặc lệnh không nạp playbook vars | Dùng `--graph`, kiểm tra tên chính xác và `--playbook-dir` |
-| Host nhận giá trị không dự kiến | Host thuộc nhiều nhóm có biến trùng tên; play/role/`-e` cũng có thể ghi đè | Xem cây nhóm, từng nguồn khai báo và quy tắc precedence; đổi tên biến nếu có hai ý nghĩa |
-| Biến dictionary bị mất các khóa mặc định | `hash_behaviour=replace` | Dùng biến độc lập hoặc `combine(recursive=True)` tại điểm cần ghép |
-| Chạy staging nhưng ảnh hưởng production | Nạp cùng lúc nhiều inventory hoặc dùng nhóm trùng tên, không giới hạn host | Chọn đúng nguồn `-i`, dùng `--graph`, `--limit`, xác nhận danh sách host |
-| Mật khẩu bị commit trong `group_vars` | Dùng YAML plaintext cho bí mật | Ansible Vault/secret manager, chính sách truy cập, `no_log` khi thích hợp |
-| Sửa giá trị trong inventory mà role không đổi hành vi | Role định nghĩa biến trùng tên trong `vars/main.yml` hoặc task vars có ưu tiên cao | Chuyển tham số có thể tùy chỉnh vào role defaults; kiểm tra thứ tự ưu tiên |
-| Thử `ansible-inventory --host` không thấy biến chung cạnh playbook | Thiếu `--playbook-dir` khi chạy từ CLI không phải `ansible-playbook` | Chỉ rõ `--playbook-dir .` hoặc đặt biến ở vị trí inventory theo chủ đích |
+| Every host has a `host_vars` file with dozens of identical lines | Placing shared configuration at the host level | Move shared settings to `group_vars/all` or functional groups; keep only exceptions |
+| Staging and production files are nearly identical | Copying configuration across environments | Move shared defaults to `group_vars` next to playbooks / role defaults; leave only differences |
+| Variables from `group_vars/webservers.yml` do not appear | Wrong group name, host not in group, wrong file path, or command did not load playbook vars | Use `--graph`, check exact names, and pass `--playbook-dir` |
+| Host receives an unexpected value | Host belongs to multiple groups with colliding variables; play/role/`-e` can also override | Inspect group tree, each declaration source, and precedence rules; rename variables if meanings differ |
+| Dictionary variable loses default keys | `hash_behaviour=replace` | Use independent variables or `combine(recursive=True)` at the merge point |
+| Running staging affects production | Loading multiple inventories at once or using overlapping group names without host restrictions | Select the right `-i` source, use `--graph`, `--limit`, and verify the host list |
+| Passwords committed in `group_vars` | Plaintext YAML used for secrets | Use Ansible Vault / secret manager, access policies, and `no_log` where appropriate |
+| Editing inventory value does not change role behavior | Role defines same-named variable in `vars/main.yml` or high-precedence task vars | Move customizable parameters to role defaults; inspect precedence order |
+| `ansible-inventory --host` does not show shared variables next to the playbook | Missing `--playbook-dir` when running a CLI other than `ansible-playbook` | Specify `--playbook-dir .` or intentionally place variables in the inventory |
 
-### Các điểm nên rà soát định kỳ
+### Points to Review Periodically
 
-1. Tệp `host_vars` nào có hơn một nửa số dòng trùng với các host khác? Đây có thể là dấu hiệu cần tạo nhóm.
-2. Giá trị cấu hình nào xuất hiện giống nhau ở staging và production? Đưa về một chỗ chung nếu đúng là cùng một hợp đồng.
-3. Có biến nào được đặt tên quá chung như `port`, `path`, `user` gây đụng nhau giữa roles không? Đặt tiền tố cụ thể.
-4. Có dictionary nào dựa vào hành vi “merge ngầm” không? Kiểm tra `hash_behaviour` và diễn đạt rõ cách kết hợp biến.
-5. Có tệp biến chứa bí mật dạng plaintext hoặc được in ra trong log/debug không? Thực hiện kiểm soát bí mật trước khi chạy production.
+1. Does any `host_vars` file share more than half its lines with other hosts? That may signal the need for a group.
+2. Which configuration values appear identically in staging and production? Consolidate them into one shared place if they share the same contract.
+3. Are any variables named too generically like `port`, `path`, or `user`, risking collisions between roles? Add specific prefixes.
+4. Do any dictionaries rely on implicit merging behavior? Check `hash_behaviour` and express variable composition explicitly.
+5. Do any variable files contain plaintext secrets or get printed in logs/debug output? Enforce secret controls before running against production.
 
-## 11. Tổ chức file lớn bằng thư mục biến
+## 11. Organizing Large Files Using Variable Directories
 
-Với nhóm có nhiều biến, Ansible cũng hỗ trợ `group_vars/<group_name>/` là một **thư mục** chứa nhiều tệp thay cho một tệp `group_vars/<group_name>.yml`. Ví dụ, sau khi phát triển thêm cấu hình của production, có thể chuyển:
+For groups with many variables, Ansible also supports `group_vars/<group_name>/` as a **directory** containing multiple files instead of a single `group_vars/<group_name>.yml` file. For example, as production configuration grows, you can switch to:
 
 ```text
 inventories/production/group_vars/
@@ -444,40 +444,40 @@ inventories/production/group_vars/
     └── 90-secrets.yml
 ```
 
-Lúc này thay thế `production.yml` bằng thư mục `production/`, tránh duy trì hai nơi cùng khai báo một biến. Các tệp trong thư mục chứa biến của cùng nhóm và được Ansible nạp theo thứ tự tên; tuy vậy, không nên dùng thứ tự tên file làm cơ chế ghi đè những giá trị quan trọng. Hãy phân chia theo trách nhiệm, tránh lặp cùng tên biến.
+At that point, replace `production.yml` with the `production/` directory, avoiding two locations declaring the same variable. Files inside the directory hold variables for the same group and are loaded by Ansible in filename order; however, do not rely on filename ordering as an override mechanism for critical values. Split files by responsibility and avoid repeating the same variable name.
 
-`90-secrets.yml` chỉ nên là **tệp được mã hóa bằng Ansible Vault** hoặc cách tham chiếu bí mật an toàn tùy quy trình của tổ chức. Không commit mật khẩu plaintext rồi mong rằng nó an toàn chỉ vì nằm trong `group_vars`. Vault bảo vệ dữ liệu lúc lưu trữ; khi tác vụ dùng bí mật, vẫn cần bảo vệ log, quyền thực thi và output.
+`90-secrets.yml` should only be an **Ansible Vault-encrypted file** or a secure secret reference pattern aligned with your organization's workflow. Never commit plaintext passwords hoping they are safe simply because they reside in `group_vars`. Vault protects data at rest; when tasks consume secrets, you must still protect logs, execution permissions, and output.
 
-Không cần tách một nhóm thành nhiều tệp quá sớm. Với 5–10 biến dễ đọc, một `group_vars/webservers.yml` thường rõ ràng hơn nhiều tệp nhỏ.
+Do not split a group into many files prematurely. For 5–10 readable variables, a single `group_vars/webservers.yml` is usually clearer than many small files.
 
-## 12. Bài tập tự thực hành
+## 12. Hands-On Exercises
 
-**Bài tập 1 — Phân loại biến.** Với ứng dụng có 3 web hosts staging, 5 web hosts production và 2 database hosts, hãy quyết định vị trí cho các biến: tên ứng dụng, cổng web mặc định, mức log production, địa chỉ một host thử nghiệm, cổng database và token API. Giải thích tại sao mỗi biến thuộc `all`, nhóm, host hoặc kho bí mật.
+**Exercise 1 — Classify Variables.** For an application with 3 staging web hosts, 5 production web hosts, and 2 database hosts, decide where each variable belongs: application name, default web port, production log level, address of one test host, database port, and API token. Explain why each belongs in `all`, a group, a host, or a secret store.
 
-**Bài tập 2 — Tìm nguyên nhân ghi đè.** Bổ sung `app_listen_port: 9000` vào `group_vars/all.yml` nhưng giữ 8080 ở `group_vars/webservers.yml` và 8181 ở `host_vars/stage-web-02.yml`. Dự đoán giá trị cho ba host `stage-web-01`, `stage-web-02`, `prod-web-01`, rồi xác minh bằng `ansible-inventory --host --playbook-dir .`. Giải thích vai trò của nhóm con và host.
+**Exercise 2 — Trace an Override.** Add `app_listen_port: 9000` to `group_vars/all.yml` while keeping `8080` in `group_vars/webservers.yml` and `8181` in `host_vars/stage-web-02.yml`. Predict the values for `stage-web-01`, `stage-web-02`, and `prod-web-01`, then verify with `ansible-inventory --host --playbook-dir .`. Explain the roles of child groups and host vars.
 
-**Bài tập 3 — Loại bỏ sao chép.** Giả định năm host dùng cùng cấu hình retry, timeout và health check nhưng các tệp `host_vars` đều chép giống nhau. Hãy gom biến vào đúng nhóm và để lại chỉ các ngoại lệ; dùng `ansible-inventory` so sánh trước/sau để đảm bảo không làm đổi giá trị hiệu lực.
+**Exercise 3 — Eliminate Duplication.** Suppose five hosts use identical retry, timeout, and health check settings, but their `host_vars` files repeat the same lines. Consolidate the shared variables into the right group and leave only true exceptions; use `ansible-inventory` to compare before/after and confirm effective values did not change.
 
-**Bài tập 4 — Phát hiện lỗi dictionary.** Khai báo `app_settings` trong `all` và `webservers` như mục 7. Quan sát kết quả rồi sửa theo phương án dùng `combine(recursive=True)`. Ghi nhận vì sao kiểu tổ chức mới dễ kiểm tra hơn.
+**Exercise 4 — Spot the Dictionary Pitfall.** Declare `app_settings` in both `all` and `webservers` as in Section 7. Observe the result and fix it using `combine(recursive=True)`. Note why the new structure is easier to verify.
 
-**Bài tập 5 — Bảo vệ phạm vi triển khai.** Chạy `--graph` riêng cho staging và production. Viết lệnh syntax-check và check-mode cho từng môi trường; nêu rủi ro nếu một pipeline đưa cùng lúc cả hai inventory nhưng lại nhắm `hosts: webservers`.
+**Exercise 5 — Protect Deployment Scope.** Run `--graph` separately for staging and production. Write syntax-check and check-mode commands for each environment; explain the risk if a pipeline passes both inventories at once while targeting `hosts: webservers`.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Tại sao một ngoại lệ ảnh hưởng 12 hosts nên được cân nhắc chuyển thành nhóm thay vì giữ 12 bản `host_vars`?
-- Vì sao tệp `group_vars/webservers.yml` chỉ có tác dụng nếu inventory thực sự có nhóm `webservers` phù hợp?
-- Theo quy tắc inventory, khi biến cùng tên xuất hiện ở `all`, `staging`, `webservers` và `stage-web-02`, giá trị nào có ưu tiên cao nhất?
-- Vì sao `group_vars/all.yml` trong thư mục playbook có thể chưa xuất hiện khi chạy `ansible-inventory` nếu thiếu `--playbook-dir`?
-- Khi nào nên dùng nhiều biến scalar và khi nào cần `combine(recursive=True)` để ghép dictionary?
+- Why should an exception affecting 12 hosts be considered for conversion into a group rather than keeping 12 `host_vars` files?
+- Why does `group_vars/webservers.yml` only take effect if the inventory actually contains a matching `webservers` group?
+- According to inventory rules, when the same variable appears in `all`, `staging`, `webservers`, and `stage-web-02`, which value has the highest precedence?
+- Why might `group_vars/all.yml` in the playbook directory not appear when running `ansible-inventory` without `--playbook-dir`?
+- When should you use multiple scalar variables vs. `combine(recursive=True)` to merge dictionaries?
 
-## 13. Kết luận vận hành
+## 13. Operational Conclusion
 
-Một cấu trúc `group_vars` và `host_vars` tốt phản ánh **những điểm giống và khác thực sự của hạ tầng**, không phản ánh thói quen chép file. Hãy đặt giá trị chung trong `all` hoặc nhóm chức năng, giá trị môi trường trong nhóm môi trường và ngoại lệ tại host; tách các vai trò bằng tên biến rõ ràng. Kiểm tra biến đã hợp nhất theo từng host bằng `ansible-inventory`, xác nhận phạm vi host bằng `--graph` và chỉ chuyển sang thực thi thay đổi sau khi chạy các kiểm tra playbook phù hợp. Cách làm này giảm số điểm phải chỉnh sửa, hạn chế sai khác không chủ ý và giúp quản lý nhiều máy nhất quán.
+A good `group_vars` and `host_vars` structure reflects **the actual similarities and differences of your infrastructure**, not file-copying habits. Place shared values in `all` or functional groups, environment values in environment groups, and exceptions at the host level; separate roles using clear variable names. Inspect merged per-host variables with `ansible-inventory`, verify host scope with `--graph`, and proceed to executing changes only after running appropriate playbook checks. This reduces edit points, limits unintended drift, and enables consistent multi-host management.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Ansible: How to build your inventory — group vars, host vars và kế thừa nhóm](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
-- [Ansible: Using variables — precedence và phạm vi biến](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
-- [Ansible: Sample Ansible setup — cấu trúc inventory theo môi trường](https://docs.ansible.com/projects/ansible/latest/tips_tricks/sample_setup.html)
-- [Ansible: Inventory CLI — kiểm tra biến theo host](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html)
-- [Ansible: Vault — bảo vệ biến bí mật](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html)
+- [Ansible: How to build your inventory — group vars, host vars, and group inheritance](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
+- [Ansible: Using variables — precedence and variable scope](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
+- [Ansible: Sample Ansible setup — inventory structure by environment](https://docs.ansible.com/projects/ansible/latest/tips_tricks/sample_setup.html)
+- [Ansible: Inventory CLI — inspecting variables per host](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html)
+- [Ansible: Vault — protecting secret variables](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html)

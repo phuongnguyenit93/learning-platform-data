@@ -1,35 +1,35 @@
-# Giới hạn quyền và bảo vệ kubeconfig khi làm việc nhiều môi trường
+# Restricting Permissions and Protecting Kubeconfig Across Multiple Environments
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenarios
 
-Khi vận hành Kubernetes, một kỹ sư có thể đồng thời truy cập các cluster **development**, **staging** và **production**. Chỉ một lệnh `kubectl apply` hoặc `kubectl delete` chạy nhầm context cũng có thể ảnh hưởng workload ngoài ý muốn. Một tệp kubeconfig bị lộ còn có thể trao cho người khác khả năng xác thực vào cluster với quyền của danh tính nằm trong tệp.
+When operating Kubernetes, an engineer may simultaneously have access to **development**, **staging**, and **production** clusters. A single `kubectl apply` or `kubectl delete` run against the wrong context can impact workloads unexpectedly. An exposed kubeconfig file can also hand someone else the ability to authenticate to the cluster with all permissions of the identity inside that file.
 
-Bài học thuộc chương **kubectl và kubeconfig** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Trong toàn bộ quá trình triển khai, cập nhật, giám sát và khắc phục sự cố Pod, Deployment, Service, networking, storage, scheduling, RBAC và autoscaling, mục tiêu là chỉ tác động lên **đúng cluster, đúng namespace, bằng đúng danh tính và đúng mức quyền**.
+This lesson belongs to the **kubectl and kubeconfig** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. Throughout deploying, updating, monitoring, and troubleshooting Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling, the goal is to act only on **the right cluster, the right namespace, under the right identity, and with the right level of privilege**.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Giải thích kubeconfig gồm `clusters`, `users`, `contexts` và `current-context`; phân biệt lựa chọn đích với quyền được cấp.
-- Dùng `--kubeconfig`, `--context` và `--namespace` để chọn môi trường rõ ràng; nhận biết rủi ro khi ghép nhiều tệp cấu hình hoặc thay context mặc định.
-- Kiểm tra quyền thực tế bằng `kubectl auth can-i`, thiết kế Role/RoleBinding cho ServiceAccount theo nguyên tắc **đặc quyền tối thiểu** (*least privilege*).
-- Bảo vệ thông tin xác thực trong kubeconfig, phát hiện rủi ro từ `exec` credential plugin và kết nối TLS thiếu kiểm chứng.
-- Chuẩn bị quy trình kiểm tra trước thay đổi, xử lý lỗi `Unauthorized` / `Forbidden` / sai context và thu hồi quyền khi cần.
+- Explain kubeconfig components (`clusters`, `users`, `contexts`, and `current-context`), and distinguish target selection from granted permissions.
+- Use `--kubeconfig`, `--context`, and `--namespace` to select environments explicitly; recognize risks of merging multiple config files or changing the default context.
+- Check effective permissions with `kubectl auth can-i`, and design Roles/RoleBindings for ServiceAccounts following **least privilege**.
+- Protect credentials in kubeconfig, spot risks from `exec` credential plugins, and avoid unverified TLS connections.
+- Prepare pre-change checks, diagnose `Unauthorized` / `Forbidden` / wrong-context errors, and revoke permissions when needed.
 
-**Giới hạn thực hành:** Những tên context, cluster, API endpoint, người dùng và namespace dưới đây chỉ là **ví dụ**. Không chạy lệnh ghi/xóa vào môi trường production nếu chưa xác nhận danh tính, đích và quy trình thay đổi của tổ chức. Bạn không cần quyền quản trị cluster để thực hiện phần kiểm tra chỉ đọc.
+**Practice boundary:** Context, cluster, API endpoint, user, and namespace names below are **examples only**. Never run write or delete commands against production without confirming identity, target, and your organization's change process. No cluster-admin privilege is needed for the read-only checks.
 
-## 2. Kubeconfig xác định “đi đâu” và “dùng danh tính nào”
+## 2. Kubeconfig determines "where to go" and "which identity to use"
 
-Kubeconfig là tệp cấu hình để các client như `kubectl` tìm API server, kiểm tra kết nối và lấy thông tin xác thực. Mặc định, `kubectl` tìm cấu hình ở `~/.kube/config` trên Linux/macOS hoặc trong thư mục `.kube` của home người dùng trên Windows, trừ khi được chỉ định cách khác.
+Kubeconfig is the configuration file clients such as `kubectl` use to locate the API server, verify the connection, and obtain authentication credentials. By default, `kubectl` looks at `~/.kube/config` on Linux/macOS or inside the user's `.kube` home directory on Windows unless instructed otherwise.
 
-Một kubeconfig thường có bốn phần chính:
+A kubeconfig typically has four main parts:
 
-| Thành phần | Chức năng | Ví dụ thông tin |
+| Component | Function | Example information |
 | --- | --- | --- |
-| `clusters[]` | Mô tả API endpoint và thông tin kiểm tra chứng chỉ TLS | `server`, `certificate-authority` / `certificate-authority-data` |
-| `users[]` (AuthInfo) | Chỉ ra phương thức xác thực cho client | Client certificate/key, token hoặc `exec` plugin |
-| `contexts[]` | Ghép **cluster + user + namespace mặc định** thành lựa chọn sử dụng | `dev-team-a` → cluster dev, identity dev, namespace team-a |
-| `current-context` | Context được sử dụng khi lệnh không chỉ định `--context` | `dev-team-a` |
+| `clusters[]` | Describes API endpoint and TLS verification details | `server`, `certificate-authority` / `certificate-authority-data` |
+| `users[]` (AuthInfo) | Specifies authentication method for the client | Client certificate/key, token, or `exec` plugin |
+| `contexts[]` | Binds **cluster + user + default namespace** into a selectable profile | `dev-team-a` → dev cluster, dev identity, `team-a` namespace |
+| `current-context` | Context used when a command omits `--context` | `dev-team-a` |
 
-Ví dụ **cấu trúc minh họa**, không phải cấu hình chạy thực tế:
+**Illustrative structural** example, not a live config:
 
 ```yaml
 apiVersion: v1
@@ -55,39 +55,39 @@ contexts:
 current-context: dev-team-a
 ```
 
-`approved-sso-helper` chỉ là tên giả định để minh họa cấu trúc `exec`; **không cài hoặc chạy** một chương trình mang tên này. Trong thực tế, công cụ SSO phải do tổ chức phân phối và được tin cậy.
+`approved-sso-helper` is solely a fictitious name illustrating `exec` structure; **do not install or run** a binary by that name. In practice, SSO tools must be distributed and trusted by your organization.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart LR
     cmd["kubectl + flags"] --> cfg["Kubeconfig"]
-    cfg --> ctx["Context đã chọn"]
+    cfg --> ctx["Selected context"]
     ctx --> clu["Cluster: API server + CA"]
-    ctx --> usr["User/AuthInfo: chứng chỉ, token, SSO"]
-    ctx --> ns["Namespace mặc định"]
-    usr --> authn["API server xác thực: Bạn là ai?"]
+    ctx --> usr["User/AuthInfo: cert, token, SSO"]
+    ctx --> ns["Default namespace"]
+    usr --> authn["API server authenticates: Who are you?"]
     clu --> authn
-    authn --> authz["Authorization/RBAC: Bạn được làm gì?"]
-    ns --> req["Yêu cầu thao tác lên resource"]
+    authn --> authz["Authorization/RBAC: What are you allowed to do?"]
+    ns --> req["Resource operation request"]
     authz --> req
 ```
 
-**Điểm cần nhớ:** Một context là cách client chọn endpoint, danh tính và namespace mặc định; tên context **không phải quyền bảo mật**. Bạn có thể đặt context tên `prod-readonly`, nhưng nếu danh tính thực tế được cấp quyền ghi qua RBAC, tên gọi đó không ngăn được thay đổi. Ngược lại, cấu hình đúng endpoint không bảo đảm bạn có quyền truy cập resource.
+**Key takeaway:** A context is how the client picks an endpoint, identity, and default namespace; a context name **is not a security control**. You can name a context `prod-readonly`, yet if the actual identity holds write permissions via RBAC, that name stops nothing. Conversely, pointing to the right endpoint does not guarantee you have access to resources.
 
-### 2.1. Xác thực và phân quyền là hai bước riêng
+### 2.1. Authentication and authorization are two separate steps
 
-1. **Authentication (xác thực):** API server xác định danh tính request qua chứng chỉ client, bearer token, OIDC/exec credential plugin hoặc cơ chế được cluster cấu hình. Danh tính có thể mang tên user, nhóm hoặc ServiceAccount.
-2. **Authorization (phân quyền):** API server xác định liệu danh tính đó có được thực hiện *verb* cụ thể trên *resource* và *namespace* hay không. RBAC là một cơ chế authorization phổ biến; một số cluster có thể kết hợp cơ chế khác.
-3. **Admission:** Sau xác thực/phân quyền, các policy và admission controller có thể tiếp tục kiểm tra hoặc điều chỉnh một yêu cầu ghi, ví dụ quy tắc Pod Security và validation webhook.
+1. **Authentication:** The API server identifies the request via client certificates, bearer tokens, OIDC/exec credential plugins, or another cluster-configured mechanism. The identity may represent a user, group, or ServiceAccount.
+2. **Authorization:** The API server checks whether that identity is permitted to perform a specific *verb* on a *resource* and *namespace*. RBAC is a common authorization mode; clusters may combine other authorizers.
+3. **Admission:** After authentication/authorization, policies and admission controllers can further validate or mutate write requests, such as Pod Security rules and validation webhooks.
 
-Kubeconfig là đầu vào của client, còn **RBAC được thực thi ở phía API server**. Không thể nâng quyền thực chỉ bằng cách sửa tên context, đổi namespace mặc định hoặc tạo alias kubeconfig.
+Kubeconfig is client input, whereas **RBAC is enforced on the API server**. You cannot elevate real permissions simply by renaming a context, changing a default namespace, or creating a kubeconfig alias.
 
-## 3. Tránh nhầm cluster, context và namespace
+## 3. Avoiding cluster, context, and namespace mix-ups
 
-### 3.1. Kiểm tra trước mọi thao tác
+### 3.1. Check before every operation
 
-Các lệnh chỉ đọc cơ bản:
+Basic read-only commands:
 
 ```bash
 kubectl config get-contexts
@@ -95,21 +95,21 @@ kubectl config current-context
 kubectl config view --minify
 ```
 
-- `get-contexts` cho biết các context và dấu `*` ở context mặc định đang chọn.
-- `current-context` trả về tên context hiện tại.
-- `view --minify` hiển thị phần cấu hình liên quan context được chọn, giúp xác nhận cluster, user và namespace mặc định; **đừng tự động chia sẻ toàn bộ output** vì cấu hình có thể chứa thông tin nội bộ.
+- `get-contexts` lists contexts with `*` marking the active default context.
+- `current-context` returns the active context name.
+- `view --minify` displays configuration relevant to the selected context, confirming cluster, user, and default namespace; **do not blindly share the full output**, as configs may contain internal details.
 
-Để xem **địa chỉ API server** mà context đang trỏ đến:
+To view the **API server address** the active context points to:
 
 ```bash
 kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}'
 ```
 
-Nếu chưa có current context hoặc cấu hình thiếu thông tin, lệnh JSONPath có thể không cho kết quả mong đợi. Trong quy trình an toàn, kiểm tra thêm tên cụm và endpoint đã được tổ chức xác nhận; chỉ dựa vào tên context có thể bị đánh lừa bởi alias đặt sai.
+If no current context is set or the config is incomplete, the JSONPath command may not return expected output. In safe workflows, also verify the cluster name and endpoint confirmed by your organization; relying solely on context names can mislead you if an alias is misnamed.
 
-### 3.2. Ưu tiên chọn đích rõ ràng cho từng lệnh
+### 3.2. Prefer explicit target selection per command
 
-Giả sử tổ chức có các context `dev-team-a`, `staging-team-a` và `prod-team-a`. Khi muốn đọc Deployment trong dev:
+Suppose your organization has contexts `dev-team-a`, `staging-team-a`, and `prod-team-a`. To read Deployments in dev:
 
 ```bash
 kubectl --context=dev-team-a --namespace=team-a get deployments
@@ -117,51 +117,51 @@ kubectl --context=dev-team-a --namespace=team-a get pods -o wide
 kubectl --context=dev-team-a cluster-info
 ```
 
-Khi chỉ kiểm tra production, nêu rõ cả ba tham số liên quan:
+When inspecting production, state all three parameters explicitly:
 
 ```bash
 kubectl --context=prod-team-a --namespace=payments get deployments
 ```
 
-Cú pháp `--context` và `--namespace` là global flags của `kubectl`; bạn có thể đặt chúng trước subcommand để dễ nhận diện đích. Trong tài liệu tự động hóa, việc luôn truyền tường minh context và namespace làm cho các lệnh ít phụ thuộc vào cấu hình mặc định của máy đang chạy.
+`--context` and `--namespace` are global `kubectl` flags; placing them before the subcommand makes the target easy to spot. In automation scripts, always passing context and namespace explicitly avoids depending on the host's default settings.
 
-**Phân biệt ba phạm vi:**
+**Distinguish three scopes:**
 
-- **Cluster:** API server và toàn bộ tài nguyên do cụm quản lý.
-- **Context:** lựa chọn endpoint + danh tính + namespace mặc định cho client.
-- **Namespace:** phạm vi tên và nhiều chính sách truy cập đối với resource *namespaced*. Namespace **không** tự tạo ranh giới cách ly mạng, node hoặc bảo mật tuyệt đối; cần RBAC, NetworkPolicy, admission và các cơ chế khác.
+- **Cluster:** API server and all resources managed by that cluster.
+- **Context:** client selection of endpoint + identity + default namespace.
+- **Namespace:** naming scope and policy boundary for *namespaced* resources. A namespace **does not** by itself create network, node, or strict security isolation; you need RBAC, NetworkPolicy, admission, and related controls.
 
-### 3.3. Tránh thay đổi mặc định ngoài ý muốn
+### 3.3. Avoid unintended default changes
 
-Các lệnh sau **thay cấu hình được lưu** và có thể làm các lệnh tiếp theo tác động sang đích khác:
+These commands **modify saved configuration** and affect subsequent commands:
 
 ```bash
 kubectl config use-context staging-team-a
 kubectl config set-context --current --namespace=team-b
 ```
 
-Chỉ thực hiện khi thực sự muốn đổi lựa chọn mặc định. Với lệnh có tác dụng mạnh hoặc script CI, dùng `--context=...` và `--namespace=...` trực tiếp sẽ minh bạch hơn. Khi phải đổi context, đọc lại `kubectl config current-context` trước lệnh ghi kế tiếp.
+Run them only when you genuinely intend to change the default selection. For impactful commands or CI scripts, passing `--context=...` and `--namespace=...` directly is far more transparent. Whenever you do switch contexts, verify `kubectl config current-context` before the next write command.
 
-Một alias shell chỉ đổi tên lệnh, không phải cơ chế phân quyền. Lệnh `kubectl config rename-context` cũng chỉ thay tên context; không làm thay đổi thực quyền.
+A shell alias only renames a command; it is not an access control. `kubectl config rename-context` likewise only renames the context without changing real permissions.
 
-## 4. Tách kubeconfig giữa development, staging và production
+## 4. Separating kubeconfig across development, staging, and production
 
-### 4.1. Một tệp chung hay nhiều tệp?
+### 4.1. One shared file or separate files?
 
-Có thể tổ chức mỗi môi trường trong một tệp độc lập (ví dụ `config-dev.yaml`, `config-staging.yaml`, `config-prod.yaml`) và chỉ nạp tệp cần thiết trong từng phiên làm việc. Điều này giảm khả năng truy cập nhầm môi trường khi không cần, dù không thay thế RBAC hoặc quản lý credential.
+You can keep each environment in its own standalone file (such as `config-dev.yaml`, `config-staging.yaml`, `config-prod.yaml`) and load only the file needed for a given session. This reduces accidental cross-environment access, though it does not replace RBAC or credential management.
 
-Khi muốn dùng **chính xác một tệp** mà không ghép cấu hình từ các nguồn khác, chỉ định:
+To use **strictly one file** without merging other config sources, pass:
 
 ```bash
 kubectl --kubeconfig=./config-dev.yaml config get-contexts
 kubectl --kubeconfig=./config-dev.yaml --context=dev-team-a --namespace=team-a get pods
 ```
 
-`--kubeconfig` yêu cầu `kubectl` dùng tệp chỉ định. Điều kiện tiên quyết là tệp đó có đủ khai báo cluster, user và context tương ứng; dùng tên tệp có ý nghĩa giúp tránh nhập sai đường dẫn.
+`--kubeconfig` instructs `kubectl` to use that exact file. The file must contain complete declarations for the cluster, user, and context; clear filenames help prevent typing the wrong path.
 
-### 4.2. Hiểu `KUBECONFIG` và cơ chế ghép nhiều tệp
+### 4.2. Understanding `KUBECONFIG` and multi-file merging
 
-Biến môi trường `KUBECONFIG` có thể chứa danh sách nhiều đường dẫn, nối bằng ký tự phân cách của hệ điều hành:
+The `KUBECONFIG` environment variable can hold a list of file paths joined by the OS path separator:
 
 **Linux/macOS (Bash):**
 
@@ -177,50 +177,50 @@ $env:KUBECONFIG = "$HOME\.kube\config-dev;$HOME\.kube\config-staging"
 kubectl config get-contexts
 ```
 
-Trên Linux/macOS dùng dấu `:`, trên Windows dùng dấu `;`. Các tệp được **ghép** theo quy tắc precedence của kubeconfig: khi trùng tên map key hoặc giá trị đã được đặt, mục trong tệp được xử lý trước thường chiếm ưu tiên. Vì vậy, hai tệp có cùng tên `clusters`, `users` hoặc `contexts` có thể cho kết quả khác với điều bạn dự đoán khi nhìn một tệp riêng lẻ.
+Linux/macOS uses `:`; Windows uses `;`. Files are **merged** by kubeconfig precedence rules: when map keys or already-set values collide, entries from earlier files typically take precedence. Thus two files sharing `clusters`, `users`, or `contexts` names can merge differently than expected when inspecting a single file alone.
 
-Khi cần kiểm tra kết quả ghép:
+To inspect the merged result:
 
 ```bash
 kubectl config get-contexts
 kubectl config view --minify
 ```
 
-**Không** suy ra danh tính thực tế chỉ từ tên tệp hoặc tên context. Nếu tổ chức cần cô lập rủi ro chặt chẽ giữa môi trường, ưu tiên dùng `--kubeconfig` trỏ tới **một cấu hình đã kiểm soát**, kèm `--context` và namespace rõ ràng.
+**Do not** infer actual identity from filename or context name alone. Where strict isolation between environments is needed, prefer `--kubeconfig` pointing to **a single controlled config**, paired with explicit `--context` and namespace.
 
-### 4.3. Khác biệt giữa kubeconfig và thông tin xác thực
+### 4.3. Difference between kubeconfig and authentication credentials
 
-Thông tin `users` trong kubeconfig có thể lưu trực tiếp token, chứng chỉ/key hoặc chỉ ra nơi lấy credential qua `exec`/công cụ ngoài. Hai kubeconfig không có cùng cấp độ nhạy cảm: có tệp chứa private key, có tệp chỉ chứa đường dẫn tới plugin, nhưng **cả hai đều cần kiểm soát** vì có thể cung cấp đường dẫn xác thực và lệnh chạy cục bộ.
+The `users` section in kubeconfig may embed tokens, certificates/keys directly, or point to `exec`/external tools that fetch credentials. Not all kubeconfigs hold the same sensitivity—some embed private keys while others only reference plugin paths—yet **both must be controlled**, as they specify authentication paths and local executables.
 
-Khi chia sẻ tệp để hỗ trợ sự cố, tạo bản cấu hình được rà soát và loại bỏ thông tin nhạy cảm theo quy định nội bộ. Đừng giả định rằng việc đổi tên tệp, đổi tên context hoặc mã hóa base64 đồng nghĩa credential đã an toàn.
+When sharing files for incident debugging, produce a reviewed, sanitized snippet stripped of sensitive material per internal policy. Never assume renaming a file, renaming a context, or base64 encoding makes credentials safe.
 
-## 5. Giới hạn quyền bằng RBAC
+## 5. Restricting permissions with RBAC
 
-Kubernetes RBAC ghép **principal** (user, group hoặc ServiceAccount), **verb** (get, list, watch, create, update, patch, delete...) và **resource** trong phạm vi cụ thể.
+Kubernetes RBAC pairs a **principal** (user, group, or ServiceAccount), **verbs** (`get`, `list`, `watch`, `create`, `update`, `patch`, `delete`, etc.), and **resources** within a specific scope.
 
-| Đối tượng RBAC | Ý nghĩa |
+| RBAC object | Meaning |
 | --- | --- |
-| `Role` | Định nghĩa tập quyền trong **một namespace**; đối với resource namespaced |
-| `RoleBinding` | Gắn Role hoặc ClusterRole cho principal trong một namespace |
-| `ClusterRole` | Định nghĩa quyền có thể dùng trên phạm vi cluster hoặc được tham chiếu bởi RoleBinding |
-| `ClusterRoleBinding` | Gắn ClusterRole ở phạm vi toàn cluster |
-| `ServiceAccount` | Danh tính dành cho workload hoặc tự động hóa; tồn tại trong một namespace |
+| `Role` | Defines permissions within **a single namespace** for namespaced resources |
+| `RoleBinding` | Grants a Role or ClusterRole to principals inside a single namespace |
+| `ClusterRole` | Defines permissions usable cluster-wide or referenced by a RoleBinding |
+| `ClusterRoleBinding` | Grants a ClusterRole across the entire cluster |
+| `ServiceAccount` | Identity for workloads or automation; exists within a namespace |
 
-RBAC thường có tính **cộng dồn**: nhiều binding trao quyền bổ sung, không có quy tắc “deny” trong RBAC để trừ đi quyền đã cấp bởi binding khác. Nếu một user được cấp quyền rộng bằng ClusterRoleBinding, thêm Role giới hạn trong namespace **không thu hồi** quyền đã có.
+RBAC is strictly **additive**: multiple bindings add permissions, and there are no "deny" rules in RBAC to subtract permissions granted by another binding. If a user already holds broad access via a `ClusterRoleBinding`, adding a restrictive `Role` in a namespace **does not revoke** their existing permissions.
 
-**Nguyên tắc thiết kế quyền:**
+**Permission design principles:**
 
-1. Cấp đúng *verb* và đúng loại *resource* cần cho công việc; quyền chỉ xem không cần `create/update/patch/delete`.
-2. Ưu tiên RoleBinding theo namespace; chỉ cấp cluster scope khi nhiệm vụ thật sự đòi hỏi.
-3. Tách danh tính đọc/giám sát với danh tính deploy; tách danh tính dev và prod.
-4. Không mặc định cấp quyền đọc `secrets`, `pods/exec`, `pods/attach`, `pods/portforward`, `roles` hoặc `rolebindings` nếu không có nhu cầu cụ thể.
-5. Ghi nhận và rà soát cả quyền **gián tiếp**: người có thể tạo Pod/Deployment trong một namespace đôi khi có thể chạy workload dưới ServiceAccount có quyền mạnh hơn hoặc truy cập các volume/credential được Pod sử dụng. Cần RBAC, thiết kế ServiceAccount, policy admission và cấu hình Pod phù hợp cùng nhau.
+1. Grant only the exact *verbs* and *resource* types needed for the job; read-only roles do not need `create/update/patch/delete`.
+2. Prefer namespace-scoped `RoleBindings`; grant cluster scope only when tasks genuinely require it.
+3. Separate read/monitoring identities from deploy identities; separate dev and prod identities.
+4. Never grant default access to `secrets`, `pods/exec`, `pods/attach`, `pods/portforward`, `roles`, or `rolebindings` without an explicit need.
+5. Account for **indirect privileges**: someone who can create Pods/Deployments in a namespace might run workloads under a higher-privileged ServiceAccount or mount volumes/credentials accessible to Pods. Combine RBAC, ServiceAccount design, admission policies, and Pod security controls together.
 
-Đặc biệt, quyền `list secrets` có thể lộ nhiều credential. Một bản ghi Secret được mã hóa base64 **không phải dữ liệu đã được mã hóa bảo mật** khi xuất ra client.
+In particular, `list secrets` can expose numerous credentials. Base64-encoded Secret data **is not encrypted protection** when returned to a client.
 
-### 5.1. Kiểm tra danh tính và quyền thật sự
+### 5.1. Verifying actual identity and effective permissions
 
-Với một tài khoản đang kết nối dev:
+For an account connected to dev:
 
 ```bash
 kubectl --context=dev-team-a auth whoami
@@ -230,26 +230,26 @@ kubectl --context=dev-team-a --namespace=team-a auth can-i get secrets
 kubectl --context=dev-team-a --namespace=team-a auth can-i create rolebindings
 ```
 
-- `kubectl auth whoami` trả thông tin danh tính do API server nhận diện; lệnh yêu cầu phiên bản `kubectl` và cluster hỗ trợ endpoint tương ứng.
-- `auth can-i` trả `yes` hoặc `no` cho hành động cụ thể; tên context không bảo đảm kết quả.
-- Thêm `--namespace` nếu đang hỏi về resource namespaced. Với resource cluster-scoped, phải kiểm tra đúng scope.
-- Các lệnh trên là **kiểm tra quyền**, không đọc nội dung Secret hay tự tạo RoleBinding.
+- `kubectl auth whoami` returns the identity recognized by the API server; requires a supporting `kubectl` and cluster version.
+- `auth can-i` answers `yes` or `no` for the requested action; context name does not determine the answer.
+- Include `--namespace` when checking namespaced resources. For cluster-scoped resources, check at cluster scope.
+- These commands only **check permissions**; they do not read Secret contents or create RoleBindings.
 
-Có thể dùng `kubectl ... auth can-i --list` để tham khảo các quyền trong namespace, nhưng kết quả liệt kê có thể không mô tả đầy đủ mọi ràng buộc của tất cả authorizer; luôn kiểm tra những thao tác quan trọng bằng câu hỏi cụ thể.
+`kubectl ... auth can-i --list` can be referenced to view permissions in a namespace, though list output may not capture all constraints of every authorizer; always test critical operations explicitly.
 
-Khi điều tra quyền của ServiceAccount khác, quản trị viên có quyền impersonate có thể dùng:
+When investigating permissions of another ServiceAccount, an administrator with impersonation privileges can run:
 
 ```bash
 kubectl --context=dev-team-a --namespace=team-a auth can-i update deployments --as=system:serviceaccount:team-a:release-bot
 ```
 
-`--as` không phải cách vượt RBAC: request impersonation cũng cần được API server cho phép. Nếu không được cấp quyền giả lập danh tính, lệnh có thể trả `Forbidden`.
+`--as` does not bypass RBAC: impersonation itself must be authorized by the API server. If denied impersonation, the command returns `Forbidden`.
 
-### 5.2. Ví dụ: chỉ cấp quyền triển khai Deployment trong namespace
+### 5.2. Example: granting Deployment deploy permissions in one namespace only
 
-Giả sử quản trị viên đã tạo namespace `team-a` và tổ chức muốn một ServiceAccount `release-bot` trong namespace đó có thể triển khai Deployment, đọc Pod/ReplicaSet/Event để kiểm tra rollout nhưng **không có quyền đọc Secret hoặc quản trị RBAC**.
+Suppose an admin created namespace `team-a` and the organization wants ServiceAccount `release-bot` in that namespace to deploy Deployments and read Pods/ReplicaSets/Events to track rollouts, **without reading Secrets or managing RBAC**.
 
-Tệp `rbac-release-bot.yaml` dành riêng cho môi trường học tập/dev:
+File `rbac-release-bot.yaml` strictly for learning/dev environments:
 
 ```yaml
 apiVersion: v1
@@ -289,9 +289,9 @@ roleRef:
   name: deployment-writer
 ```
 
-Bản Role này cố ý không có `delete deployments`, không có quyền xem Secret, sửa RoleBinding, thao tác node hay tài nguyên cluster-scoped. Nó cũng không cấp `pods/log` vì log ứng dụng có thể chứa dữ liệu nhạy cảm; nếu cần log, phải cân nhắc cấp quyền riêng.
+This Role intentionally omits `delete deployments`, viewing Secrets, editing RoleBindings, node operations, and cluster-scoped resources. It also omits `pods/log` because application logs can contain sensitive data; grant log access separately only if needed.
 
-Quản trị viên **đã được ủy quyền tạo ServiceAccount, Role và RoleBinding** có thể kiểm tra manifest bằng dry-run rồi mới áp dụng trong dev:
+An administrator **authorized to create ServiceAccounts, Roles, and RoleBindings** can validate the manifest with dry-run before applying in dev:
 
 ```bash
 kubectl --context=dev-team-a --namespace=team-a apply --dry-run=server -f rbac-release-bot.yaml
@@ -299,83 +299,83 @@ kubectl --context=dev-team-a --namespace=team-a apply -f rbac-release-bot.yaml
 kubectl --context=dev-team-a --namespace=team-a get role,rolebinding,serviceaccount
 ```
 
-`--dry-run=server` gửi yêu cầu kiểm tra tới API server nhưng không lưu object; admission policy, trạng thái cluster và quyền vẫn có thể làm yêu cầu thất bại. Chạy `apply` thực sự là thao tác ghi, chỉ dành cho người có thẩm quyền trong namespace và đã xem xét manifest.
+`--dry-run=server` validates against the API server without saving objects; admission policies, cluster state, and permissions can still cause it to fail. Actual `apply` is a write operation restricted to authorized namespace admins after reviewing the manifest.
 
-**Giới hạn ví dụ:** RoleBinding cấp quyền cho **ServiceAccount** `release-bot`, **không cấp quyền cho kubeconfig hiện tại** chỉ vì người dùng đã tạo binding. Muốn client hoặc workload sử dụng danh tính đó cần thiết lập phương thức xác thực hợp lệ; với Pod, nên dùng ServiceAccount và token dự kiến trong Pod, không xuất token dùng lâu dài ra máy cá nhân.
+**Example limit:** The RoleBinding grants permissions to **ServiceAccount** `release-bot`, **not to the active kubeconfig user** merely for creating the binding. For clients or workloads to use that identity, configure valid authentication; for Pods, use projected/scoped ServiceAccount tokens inside Pods rather than exporting long-lived tokens to personal laptops.
 
-Ngay cả quyền tạo Deployment cũng có rủi ro vì Deployment tạo Pod; do đó mẫu trên chỉ là điểm bắt đầu cho bài thực hành, chưa phải sandbox an toàn cho tenant không tin cậy. Với hệ thống nhiều đội, phối hợp thêm Pod Security Admission, kiểm soát ServiceAccount, giới hạn volume và NetworkPolicy.
+Even creating Deployments carries risk because Deployments create Pods; thus this pattern is a starting point for learning, not a secure sandbox for untrusted tenants. In multi-team clusters, pair it with Pod Security Admission, ServiceAccount controls, volume restrictions, and NetworkPolicies.
 
-### 5.3. RoleBinding tới ClusterRole không giống ClusterRoleBinding
+### 5.3. RoleBinding to a ClusterRole vs. ClusterRoleBinding
 
-Ví dụ ClusterRole `view` (có sẵn trên nhiều cluster) được gắn qua **RoleBinding trong namespace** sẽ cấp các quyền namespaced tương ứng chỉ trong namespace đó. Nếu dùng **ClusterRoleBinding**, quyền của ClusterRole có thể áp dụng ở phạm vi toàn cluster theo định nghĩa role. Cần xem rõ loại binding trước khi duyệt một PR thay đổi RBAC.
+For example, binding the built-in `view` ClusterRole via a **namespace RoleBinding** grants those view permissions only inside that single namespace. Using a **ClusterRoleBinding** grants the ClusterRole's permissions across the entire cluster as defined. Always inspect the binding kind before approving an RBAC PR.
 
-Một Role không thể dùng để cấp quyền lên resource không thuộc namespace như `nodes` hoặc `persistentvolumes`. Đối với resource cluster-scoped, phải xem chính sách cấp quyền cấp cluster thích hợp.
+A `Role` cannot grant permissions on non-namespaced resources such as `nodes` or `persistentvolumes`. For cluster-scoped resources, evaluate cluster-level authorization policies carefully.
 
-## 6. Bảo vệ kubeconfig và credential
+## 6. Protecting kubeconfig and credentials
 
-### 6.1. Xem kubeconfig như một tài liệu nhạy cảm
+### 6.1. Treat kubeconfig as a sensitive document
 
-Một tệp kubeconfig có thể chứa hoặc dẫn tới:
+A kubeconfig file can hold or point to:
 
-- `token`: bearer token; ai sở hữu token hợp lệ có thể xác thực trong phạm vi quyền của danh tính đó.
-- `client-key-data` hoặc `client-key`: private key đi với client certificate; key cần bảo vệ nghiêm ngặt.
-- `exec.command`, `exec.args` và `exec.env`: hướng dẫn client chạy chương trình cục bộ để nhận credential; cấu hình giả mạo có thể thực thi lệnh ngoài ý muốn.
-- `server` và CA: chỉ ra API endpoint tin cậy; thay đổi chúng có thể chuyển request đến endpoint khác.
+- `token`: bearer token; anyone holding a valid token can authenticate with that identity's permissions.
+- `client-key-data` or `client-key`: private key paired with a client certificate; must be strictly protected.
+- `exec.command`, `exec.args`, and `exec.env`: instructs the client to execute a local program to fetch credentials; forged configs can run unintended commands.
+- `server` and CA: identify the trusted API endpoint; altering them can redirect requests elsewhere.
 
-Trên Linux/macOS, với tệp cấu hình người dùng quản lý riêng, thiết lập quyền đọc/ghi tối thiểu:
+On Linux/macOS, for personal config files you manage, set restrictive file permissions:
 
 ```bash
 chmod 600 ~/.kube/config
 ```
 
-Lệnh này chỉ áp dụng cho tệp đó, không bảo vệ tất cả tệp được liệt kê bởi `KUBECONFIG` hoặc các file client key liên quan. Trên Windows, dùng quyền truy cập tệp NTFS/ACL để chỉ cấp quyền cho tài khoản cần thiết; không dùng `chmod` như hướng dẫn chung cho mọi hệ điều hành.
+This applies only to that file, not every file listed in `KUBECONFIG` or referenced client key files. On Windows, use NTFS/ACL file permissions to grant access solely to required accounts; do not treat `chmod` as universal across operating systems.
 
-Áp dụng thêm quy tắc vận hành:
+Apply additional operational rules:
 
-- Không commit kubeconfig chứa credential vào Git, không đính kèm vào ticket/chat công khai và không đưa vào image container.
-- Không lưu token vào biến môi trường hay command-line args được in ra log dài hạn nếu có giải pháp credential provider tốt hơn.
-- Dùng identity provider, cơ chế cấp token ngắn hạn hoặc workload identity được tổ chức hỗ trợ; ưu tiên cơ chế thu hồi và xoay credential rõ ràng.
-- Tách danh tính production khỏi dev và staging. Tài khoản CI không nên tái sử dụng kubeconfig quyền quản trị của con người.
-- Bảo vệ bản sao lưu và workspace tạm; xóa tệp nháp không còn cần theo chính sách lưu giữ của tổ chức.
+- Never commit kubeconfigs holding credentials to Git, attach them to public tickets/chats, or bake them into container images.
+- Avoid passing tokens in environment variables or CLI args printed to persistent logs when better credential providers exist.
+- Use identity providers, short-lived token issuance, or organization-supported workload identity; prefer clear revocation and rotation workflows.
+- Separate production identities from dev and staging. CI accounts must not reuse human admin kubeconfigs.
+- Protect backups and temporary workspaces; delete scratch files per organizational retention policy.
 
-### 6.2. Những tùy chọn dễ vô tình làm lộ thông tin
+### 6.2. Options that can accidentally leak sensitive data
 
-`kubectl config view` thường che một số trường nhạy cảm trong output. Tuy nhiên:
+`kubectl config view` normally redacts certain sensitive fields in output. However:
 
-| Lệnh/tùy chọn | Nguy cơ cần biết |
+| Command/option | Risk to know |
 | --- | --- |
-| `kubectl config view --raw` | Có thể xuất token, client key và dữ liệu credential nguyên gốc; **không đưa output vào log/ticket** |
-| `kubectl config view --flatten` | Có thể nhúng dữ liệu chứng chỉ/key từ tệp tham chiếu vào cấu hình tổng hợp; file kết quả có thể nhạy cảm hơn |
-| `kubectl config view --minify` | Chỉ giới hạn theo context, **không phải tính năng ẩn mọi bí mật** |
-| `kubectl config set-credentials ...` | Có thể ghi credential vào file cấu hình; cần bảo vệ file và lịch sử shell phù hợp |
-| `kubectl get secret -o yaml` | Có thể tiết lộ Secret nếu được cấp quyền; base64 không có tác dụng bảo mật nội dung |
+| `kubectl config view --raw` | Prints raw tokens, client keys, and credential data; **never put output in logs/tickets** |
+| `kubectl config view --flatten` | Embeds referenced certificate/key file contents into the merged config; resulting file can be more sensitive |
+| `kubectl config view --minify` | Only filters by context; **does not redact all secrets** |
+| `kubectl config set-credentials ...` | Writes credentials into config files; protect both files and shell history |
+| `kubectl get secret -o yaml` | Exposes Secrets if authorized; base64 offers no security protection |
 
-Khi điều tra lỗi, chia sẻ **tên context, namespace, loại lỗi, API endpoint đã được phép chia sẻ và quyền cần kiểm tra** trước; chỉ cung cấp credential qua kênh được kiểm soát nếu quy trình bảo mật thực sự yêu cầu.
+When troubleshooting, share **context name, namespace, error type, non-sensitive API endpoint, and permissions checked** first; share credentials only via controlled security channels if genuinely required.
 
-### 6.3. Tệp kubeconfig không tin cậy có thể gây chạy lệnh cục bộ
+### 6.3. Untrusted kubeconfig files can execute local commands
 
-Cấu hình authentication bằng `users[].user.exec` cho phép `kubectl` gọi chương trình do kubeconfig chỉ định. Đây là cơ chế hợp lệ để đăng nhập qua SSO, nhưng cũng là lý do **không mở và sử dụng kubeconfig nhận từ nguồn không tin cậy một cách mù quáng**. Kiểm tra lệnh, đối số, đường dẫn executable, nguồn cung cấp plugin và các biến môi trường trước khi chạy `kubectl` với cấu hình đó.
+Configuring authentication via `users[].user.exec` lets `kubectl` invoke a local program specified in kubeconfig. While standard for SSO login, this is why **you must never blindly open and use a kubeconfig from an untrusted source**. Inspect the command, arguments, executable path, plugin origin, and environment variables before running `kubectl` with it.
 
-Ngoài rủi ro `exec`, kubeconfig lạ có thể chỉ API server của kẻ khác. Xác nhận endpoint và CA theo kênh tin cậy trước khi tương tác. Không tự động sửa lỗi chứng chỉ bằng cách bật `insecure-skip-tls-verify: true` hoặc `--insecure-skip-tls-verify`: thao tác đó bỏ kiểm chứng TLS và tăng nguy cơ nghe lén/giả mạo endpoint.
+Beyond `exec` risks, an unfamiliar kubeconfig may point to an attacker's API server. Verify endpoint and CA via trusted channels before interacting. Never silence certificate errors by setting `insecure-skip-tls-verify: true` or `--insecure-skip-tls-verify`: doing so disables TLS verification and invites interception/spoofing.
 
-### 6.4. Nếu kubeconfig hoặc token bị lộ
+### 6.4. If a kubeconfig or token is exposed
 
-Quy trình ứng phó phụ thuộc phương thức xác thực:
+Incident response depends on the authentication method:
 
-1. Báo cho đội vận hành an toàn thông tin và xác định **danh tính, cluster, khoảng thời gian, mức quyền** có thể bị ảnh hưởng.
-2. Thu hồi/đổi token, chứng chỉ hoặc phiên đăng nhập theo cơ chế provider; chỉ xóa tệp local **không vô hiệu hóa** credential đã sao chép.
-3. Kiểm tra audit log, thay đổi RBAC, workload và tài nguyên nhạy cảm trong khoảng thời gian ảnh hưởng.
-4. Thay thế cấu hình, siết quyền và rà soát pipeline/repository để ngăn lộ lại.
+1. Notify security operations and identify **the identity, cluster, time window, and privilege scope** potentially affected.
+2. Revoke/rotate tokens, certificates, or login sessions through the identity provider; deleting the local file **does not invalidate** copied credentials.
+3. Inspect audit logs, RBAC changes, workloads, and sensitive resources during the exposure window.
+4. Replace configs, tighten permissions, and audit pipelines/repositories to prevent recurrence.
 
-Đối với ServiceAccount, nên ưu tiên token theo cơ chế TokenRequest/được chiếu vào Pod với tuổi thọ hữu hạn thay vì tạo Secret token tĩnh lâu dài. Việc cấp token, thời hạn và quyền gọi TokenRequest tùy cluster và chính sách tổ chức.
+For ServiceAccounts, prefer short-lived TokenRequest/projected Pod tokens over static long-lived Secret tokens. Token issuance, lifetimes, and TokenRequest permissions depend on cluster settings and organizational policy.
 
-## 7. Quy trình vận hành nhiều môi trường có kiểm soát
+## 7. Controlled multi-environment operational workflow
 
-Một thay đổi có thể đúng về mặt YAML nhưng sai môi trường. Hãy đặt bước **xác minh đích và quyền** ngay trước thao tác ghi.
+A change can be valid YAML yet target the wrong environment. Place **target and permission verification** directly before every write.
 
-### 7.1. Trước khi đọc/giám sát
+### 7.1. Before reading/monitoring
 
-Giả sử đang làm trong namespace `team-a` của dev:
+Suppose you are working in dev namespace `team-a`:
 
 ```bash
 kubectl --kubeconfig=./config-dev.yaml config get-contexts
@@ -384,11 +384,11 @@ kubectl --kubeconfig=./config-dev.yaml --context=dev-team-a --namespace=team-a g
 kubectl --kubeconfig=./config-dev.yaml --context=dev-team-a --namespace=team-a get pods -o wide
 ```
 
-Không bắt buộc dùng tệp `config-dev.yaml` nếu tổ chức đã quản lý config chuẩn, nhưng phải biết rõ nguồn cấu hình được nạp. Đối chiếu endpoint API và nhãn môi trường trong hệ thống quản lý cluster của tổ chức trước khi quyết định.
+Using `config-dev.yaml` is optional if your organization manages a standard config, but always know which config source is loaded. Cross-check the API endpoint and environment labels against your organization's cluster inventory before proceeding.
 
-### 7.2. Trước khi triển khai
+### 7.2. Before deploying
 
-Đối với manifest `deployment.yaml` đã được kiểm tra, các bước điển hình trong **dev**:
+For a reviewed `deployment.yaml` manifest, typical checks in **dev**:
 
 ```bash
 kubectl --kubeconfig=./config-dev.yaml --context=dev-team-a --namespace=team-a auth can-i patch deployments
@@ -396,32 +396,32 @@ kubectl --kubeconfig=./config-dev.yaml --context=dev-team-a --namespace=team-a a
 kubectl --kubeconfig=./config-dev.yaml --context=dev-team-a --namespace=team-a diff -f deployment.yaml
 ```
 
-Lệnh `diff` so sánh trạng thái mong muốn với cluster và có thể cần quyền đọc/ghi để thực hiện kiểm tra phía server; output phụ thuộc cách resource được áp dụng. Lệnh `--dry-run=server` không bảo đảm workload sau triển khai sẽ healthy, và có thể bị từ chối nếu admission webhook chưa hỗ trợ dry-run.
+`diff` compares desired state against the cluster and may require read/write permissions to run server-side checks; output depends on apply mode. `--dry-run=server` does not guarantee post-deploy workload health and can be rejected if admission webhooks do not support dry-run.
 
-Chỉ khi **manifest, context, namespace, danh tính, quyền, mục tiêu thay đổi** đã xác nhận và người thực hiện có quyền triển khai, mới chạy lệnh ghi trong môi trường được phép:
+Only once **manifest, context, namespace, identity, permissions, and change target** are confirmed and you are authorized to deploy, run the write command in the permitted environment:
 
 ```bash
 kubectl --kubeconfig=./config-dev.yaml --context=dev-team-a --namespace=team-a apply -f deployment.yaml
 kubectl --kubeconfig=./config-dev.yaml --context=dev-team-a --namespace=team-a rollout status deployment/WEB_NAME --timeout=180s
 ```
 
-Thay `WEB_NAME` bằng tên Deployment thực tế. Kiểm tra thêm readiness, events, logs và giám sát dịch vụ phù hợp; `apply` thành công chỉ cho biết API chấp nhận yêu cầu, không chứng minh ứng dụng hoạt động bình thường.
+Replace `WEB_NAME` with the actual Deployment name. Check readiness, events, logs, and service monitoring; `apply` success only means the API accepted the request, not that the application is operating normally.
 
-### 7.3. Với production
+### 7.3. For production
 
-Áp dụng cùng nguyên tắc nhưng qua quy trình thay đổi của tổ chức: xác nhận người phê duyệt, lịch triển khai, cơ chế rollback, giám sát và phương thức GitOps/CI hiện hành. Tránh thao tác thủ công trực tiếp nếu GitOps đang quản lý trạng thái mong muốn, vì controller có thể đồng bộ lại hoặc tạo xung đột.
+Follow the same principles through your organization's change process: confirm approvers, deployment window, rollback plan, monitoring, and active GitOps/CI workflow. Avoid direct manual edits when GitOps manages desired state, as controllers may reconcile back or conflict.
 
-Thực tế nên tách:
+In practice, separate:
 
-- **Danh tính đọc production:** có thể xem trạng thái cần thiết nhưng không được thay đổi workloads.
-- **Danh tính deploy production:** chỉ được sử dụng trong phạm vi pipeline/quy trình được duyệt, có giới hạn namespace và resource.
-- **Danh tính quản trị cluster:** chỉ dành cho công việc cần thiết được ủy quyền, sử dụng có ghi nhận và rà soát.
+- **Production read identity:** inspects required state without modifying workloads.
+- **Production deploy identity:** restricted to approved pipelines/workflows, scoped to specific namespaces and resources.
+- **Cluster admin identity:** reserved for authorized maintenance tasks, logged and audited.
 
-Đây là cách giảm hậu quả khi nhầm context hoặc lộ credential. Trong cơ chế trạng thái mong muốn của Kubernetes, RBAC giới hạn **ai có thể thay đổi spec**, còn controller mới đảm bảo hệ thống tiến dần đến trạng thái đó.
+This limits blast radius if a context is misused or credentials leak. Under Kubernetes' desired-state model, RBAC restricts **who can modify `spec`**, while controllers work to converge the system toward that state.
 
-## 8. Phân biệt lỗi xác thực, phân quyền và chọn nhầm đích
+## 8. Distinguishing authentication, authorization, and wrong-target errors
 
-Bắt đầu xử lý sự cố bằng các lệnh không làm thay đổi cluster:
+Begin troubleshooting with non-mutating commands:
 
 ```bash
 kubectl config current-context
@@ -431,29 +431,29 @@ kubectl auth whoami
 kubectl --namespace=team-a auth can-i get deployments
 ```
 
-Nếu đang dùng nhiều tệp, thêm đúng `--kubeconfig` và `--context` như phần trên để tránh suy đoán.
+If using multiple files, pass the exact `--kubeconfig` and `--context` explicitly to avoid guessing.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra và xử lý |
+| Symptom | Possible cause | Check and resolution |
 | --- | --- | --- |
-| `error: current-context is not set` | Chưa chọn context hoặc kubeconfig chưa hoàn chỉnh | `kubectl config get-contexts`; chọn context do tổ chức cung cấp |
-| `context ... does not exist` | Tên sai, tệp kubeconfig chưa được nạp hoặc cấu hình merge khác dự kiến | Xem `get-contexts` và nguồn tệp; dùng `--kubeconfig` cụ thể |
-| `Unauthorized` (HTTP 401) | Token hết hạn, không hợp lệ; lỗi đăng nhập hoặc credential provider | Kiểm tra thời hạn và phương thức đăng nhập; xác thực lại qua kênh tin cậy |
-| `Forbidden` (HTTP 403) | Đã xác thực nhưng không có quyền theo authorizer/RBAC | `auth can-i` đúng verb/resource/namespace; rà soát RoleBinding, ClusterRoleBinding và principal |
-| `x509: certificate signed by unknown authority` | CA không đúng hoặc API endpoint không khớp | Kiểm tra endpoint và CA do quản trị xác nhận; không tắt TLS verification |
-| `exec: executable ... not found` | Credential plugin chưa cài, đường dẫn sai hoặc PATH chưa có | Kiểm tra `exec.command` trong cấu hình tin cậy, cài bản chính thức được duyệt |
-| `connection refused` hoặc timeout | API không truy cập được, mạng/VPN/endpoint sai hoặc cluster ngừng hoạt động | Kiểm tra VPN, DNS, firewall, server URL, trạng thái cluster; phân biệt với lỗi RBAC |
-| `No resources found` | Có thể đang xem namespace sai hoặc nơi đó chưa có resource | Kiểm tra namespace trong context và `--namespace`; không xem đó là lỗi kết nối |
-| Lệnh chạy được nhưng thấy workload “không đúng” | Đang trỏ nhầm context, cluster hoặc namespace | Dừng mọi lệnh ghi, đối chiếu `current-context`, endpoint và namespace ngay |
-| User nhìn thấy quá nhiều tài nguyên | Binding hoặc danh tính có quyền rộng ngoài dự kiến | Rà soát toàn bộ RoleBinding/ClusterRoleBinding và source of truth RBAC |
-| CI hoạt động nhưng máy cá nhân báo 403 | ServiceAccount của CI khác user địa phương | Kiểm tra danh tính từng bên; không sao chép credential CI sang máy cá nhân |
+| `error: current-context is not set` | No context selected or incomplete kubeconfig | `kubectl config get-contexts`; select organization-provided context |
+| `context ... does not exist` | Typo, kubeconfig file not loaded, or unexpected merge result | Check `get-contexts` and file sources; pass explicit `--kubeconfig` |
+| `Unauthorized` (HTTP 401) | Expired/invalid token; login failure or credential provider error | Check expiry and login method; re-authenticate via trusted channel |
+| `Forbidden` (HTTP 403) | Authenticated, yet denied by authorizer/RBAC | `auth can-i` with exact verb/resource/namespace; review RoleBinding, ClusterRoleBinding, principal |
+| `x509: certificate signed by unknown authority` | Wrong CA or mismatched API endpoint | Verify endpoint and CA with admins; never disable TLS verification |
+| `exec: executable ... not found` | Credential plugin missing, wrong path, or not in PATH | Check `exec.command` in trusted config; install approved official binary |
+| `connection refused` or timeout | API unreachable, wrong network/VPN/endpoint, or cluster down | Check VPN, DNS, firewall, server URL, cluster status; distinguish from RBAC errors |
+| `No resources found` | Possibly viewing wrong namespace or empty namespace | Check context namespace and `--namespace`; do not confuse with connection error |
+| Command succeeds yet workloads look "wrong" | Pointing at wrong context, cluster, or namespace | Halt all writes; immediately compare `current-context`, endpoint, and namespace |
+| User sees too many resources | Overbroad binding or identity permissions | Audit all RoleBindings/ClusterRoleBindings and RBAC source of truth |
+| CI works yet laptop gets 403 | CI ServiceAccount differs from local user | Compare both identities; never copy CI credentials to personal laptops |
 
-Lưu ý rằng `403` có thể đến từ webhook authorization hoặc cơ chế policy khác ngoài RBAC; không sửa RoleBinding một cách máy móc khi chưa hiểu cluster dùng authorizer nào. Ngược lại, `401` nói về xác thực không hợp lệ, nên thêm quyền RBAC sẽ không chữa được lỗi token hết hạn.
+Note that `403` can come from an authorization webhook or external policy engine beyond RBAC; do not blindly edit RoleBindings before knowing which authorizers the cluster uses. Conversely, `401` means invalid authentication, so adding RBAC permissions will never fix an expired token.
 
-## 9. Bài thực hành chỉ đọc: kiểm tra ranh giới môi trường
+## 9. Read-only practice lab: verifying environment boundaries
 
-Thực hiện với **cluster lab/dev** đã được cấp quyền, namespace sẵn có và thông tin context do người quản trị xác nhận. Nếu chỉ có một context, thay tên ví dụ bằng context được phép dùng; không tạo alias giả để đạt số lượng môi trường.
+Perform against an authorized **lab/dev cluster**, an existing namespace, and context info confirmed by an administrator. If you have only one context, substitute that authorized context for the example names; do not fabricate fake aliases just to simulate multiple environments.
 
-### Bước 1 — Lập bảng phạm vi truy cập
+### Step 1 — Build an access scope table
 
 ```bash
 kubectl config get-contexts
@@ -461,11 +461,11 @@ kubectl config current-context
 kubectl config view --minify
 ```
 
-Ghi vào sổ học tập **tên context, endpoint API được phép ghi nhận, namespace mặc định và loại danh tính**. Không ghi token, client key hoặc thông tin mật.
+Record in your study notes **context name, approved API endpoint, default namespace, and identity type**. Never record tokens, client keys, or secrets.
 
-### Bước 2 — Kiểm tra quyền quan trọng
+### Step 2 — Check key permissions
 
-Thay `dev-team-a` và `team-a` bằng context/namespace thực tế:
+Replace `dev-team-a` and `team-a` with your real context/namespace:
 
 ```bash
 kubectl --context=dev-team-a --namespace=team-a auth can-i get pods
@@ -475,58 +475,58 @@ kubectl --context=dev-team-a --namespace=team-a auth can-i get secrets
 kubectl --context=dev-team-a --namespace=team-a auth can-i create rolebindings
 ```
 
-Lập bảng `yes/no` và giải thích **tại sao** mỗi quyền cần hoặc không cần cho nhiệm vụ. Không dùng kết quả `yes` như lý do để thực hiện thao tác ghi thử.
+Build a `yes/no` table and explain **why** each permission is or is not needed for your role. Never treat a `yes` result as justification to run test writes.
 
-### Bước 3 — So sánh hai cách chỉ định context
+### Step 3 — Compare two ways to specify context
 
-Nếu chỉ có một context hợp lệ, so sánh:
+If you have one valid context, compare:
 
 ```bash
 kubectl --context=dev-team-a --namespace=team-a get pods
 kubectl config current-context
 ```
 
-Quan sát rằng lệnh `get pods` với `--context` **không cần đổi current-context** lưu trong tệp. Trong bài thực hành nhiều môi trường, lặp lại lệnh đọc với context khác **chỉ khi đã được cấp quyền**; không dùng lệnh xóa hoặc triển khai để kiểm tra.
+Notice that running `get pods` with `--context` **does not require changing `current-context`** saved in the file. In multi-environment practice, repeat read checks against another context **only when authorized**; never run delete or deploy commands to test boundaries.
 
-### Bước 4 — Phân tích một thay đổi RBAC
+### Step 4 — Analyze an RBAC manifest
 
-Đọc manifest Role/RoleBinding ở mục 5.2 và trả lời: ServiceAccount có được `get secrets` không? Có thể `delete deployments` không? Có được đọc Pod ở namespace khác không? Có thể tạo Deployment khai báo Pod dùng ServiceAccount khác trong cùng namespace không? Vì sao câu trả lời cuối phụ thuộc thêm admission và chính sách tổ chức?
+Read the Role/RoleBinding manifest in section 5.2 and answer: Can the ServiceAccount `get secrets`? Can it `delete deployments`? Can it read Pods in another namespace? Can it create a Deployment whose Pods use a different ServiceAccount in the same namespace? Why does the last answer also depend on admission and organizational policies?
 
-**Điều kiện đạt:** Bạn xác định được cluster, danh tính, namespace và quyền cụ thể trước khi thao tác. Bạn giải thích được quyền trực tiếp và rủi ro quyền gián tiếp khi có khả năng tạo workload.
+**Completion criteria:** You identify cluster, identity, namespace, and specific permissions before acting. You can explain both direct permissions and indirect privilege risks when allowed to create workloads.
 
-## 10. Tình huống vận hành và câu hỏi tự kiểm tra
+## 10. Operational scenarios and self-check questions
 
-**Tình huống A — Sao chép kubeconfig qua chat:** Một đồng nghiệp yêu cầu bạn gửi nguyên tệp kubeconfig để gỡ lỗi. Bạn sẽ cung cấp những thông tin không nhạy cảm nào trước? Khi nào cần luân chuyển credential, và vì sao dùng `config view --raw` là lựa chọn nguy hiểm?
+**Scenario A — Pasting kubeconfig in chat:** A colleague asks you to send your whole kubeconfig to help debug an error. Which non-sensitive details can you share first? When is credential rotation required, and why is `config view --raw` dangerous?
 
-**Tình huống B — Context tên “staging” nhưng API server khác:** `kubectl config get-contexts` hiển thị `staging-team-a`, song endpoint lại khớp với production. Bạn sẽ xác minh qua kênh nào và nên làm gì trước lệnh `apply`?
+**Scenario B — Context named "staging" pointing elsewhere:** `kubectl config get-contexts` shows `staging-team-a`, yet its endpoint matches production. Which channels should you verify through, and what should you do before running `apply`?
 
-**Tình huống C — Hai RoleBinding cùng tác động:** Một user có RoleBinding `view` namespace `team-a` và ClusterRoleBinding `cluster-admin`. User bị giới hạn quyền bởi RoleBinding `view` hay không? Hãy giải thích tính cộng dồn của RBAC và ảnh hưởng tới thiết kế tài khoản production.
+**Scenario C — Two bindings active together:** A user has a `view` RoleBinding in namespace `team-a` and a `cluster-admin` ClusterRoleBinding. Is the user restricted by the `view` RoleBinding? Explain RBAC's additive nature and its implications for production account design.
 
-**Tình huống D — CI bị lỗi 403:** Pipeline có thể xác thực nhưng không thể `patch deployments` trong namespace `team-a`. Cần xác định ServiceAccount/principal thực tế, verb/resource, namespace và binding nào trước khi yêu cầu thêm quyền? Vì sao không nên giải quyết bằng `cluster-admin`?
+**Scenario D — CI fails with 403:** A pipeline authenticates successfully yet cannot `patch deployments` in namespace `team-a`. Which ServiceAccount/principal, verb/resource, namespace, and bindings must be checked before requesting permissions? Why should you avoid fixing this with `cluster-admin`?
 
-**Tình huống E — File kubeconfig có `exec.command` lạ:** Một tệp lấy từ Internet cấu hình chương trình credential helper không rõ nguồn gốc. Rủi ro nào xuất hiện trước cả khi API server kiểm tra RBAC?
+**Scenario E — Kubeconfig with unfamiliar `exec.command`:** A file downloaded from the Internet configures an unknown credential helper. What risk arises before the API server even evaluates RBAC?
 
-### Bảng kiểm trước thao tác có tác động
+### Pre-impact checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Đang thao tác đúng cluster? | Context và API endpoint khớp môi trường được xác nhận |
-| Đúng namespace? | `--namespace` tường minh hoặc namespace xác minh từ context |
-| Đúng danh tính? | `kubectl auth whoami` hoặc thông tin principal được quản trị xác nhận |
-| Đủ và không quá nhiều quyền? | `kubectl auth can-i` cho đúng verb/resource/scope; rà soát binding |
-| Credential và kết nối có an toàn? | Tệp được bảo vệ, helper tin cậy, TLS xác thực CA, credential còn hiệu lực |
-| Thay đổi có kiểm soát? | Manifest được review, kiểm tra dry-run/diff phù hợp, có rollback và giám sát |
-| Có thể đánh giá trạng thái sau thay đổi? | Rollout, readiness, events và chỉ số vận hành được xác định trước |
+| Targeting the right cluster? | Context and API endpoint match confirmed environment |
+| Right namespace? | Explicit `--namespace` or verified namespace from context |
+| Right identity? | `kubectl auth whoami` or admin-confirmed principal info |
+| Sufficient yet minimal permissions? | `kubectl auth can-i` for exact verb/resource/scope; bindings audited |
+| Safe credentials and connection? | File protected, trusted helper, TLS CA verified, credentials valid |
+| Controlled change? | Manifest reviewed, dry-run/diff checked as appropriate, rollback and monitoring ready |
+| Can evaluate post-change state? | Rollout, readiness, events, and operational metrics defined upfront |
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-- **Kubeconfig chọn endpoint, danh tính và context; RBAC quyết định quyền.** Đổi context hoặc namespace mặc định không cấp thêm hay thu hồi quyền thực.
-- **Mọi lệnh có tác động nên chỉ rõ đích.** Tách file kubeconfig theo môi trường, truyền `--kubeconfig`, `--context`, `--namespace` khi cần tính xác định.
-- **RBAC cấp quyền cộng dồn.** Dùng RoleBinding theo namespace, hạn chế ClusterRoleBinding và đặc biệt thận trọng với quyền tạo workload, Secret và RBAC.
-- **Kubeconfig là tài sản nhạy cảm.** Bảo vệ private key/token, không công bố output `--raw`, kiểm tra `exec` plugin và không bỏ qua TLS.
-- **Xác minh trước khi thay đổi, giám sát sau khi thay đổi.** API chấp nhận manifest không đồng nghĩa Deployment, Service hoặc Pod đã vận hành an toàn.
+- **Kubeconfig chooses endpoint, identity, and context; RBAC enforces permissions.** Switching contexts or default namespaces neither grants nor revokes real privileges.
+- **Every impactful command should specify its target explicitly.** Separate kubeconfig files per environment and pass `--kubeconfig`, `--context`, and `--namespace` for determinism.
+- **RBAC permissions are additive.** Use namespace-scoped RoleBindings, minimize ClusterRoleBindings, and guard permissions over workload creation, Secrets, and RBAC.
+- **Kubeconfig is a sensitive asset.** Protect private keys/tokens, never publish `--raw` output, audit `exec` plugins, and never skip TLS verification.
+- **Verify before changing, monitor after changing.** API acceptance of a manifest does not mean Deployments, Services, or Pods are operating safely.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes: Organizing Cluster Access Using kubeconfig Files](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/)
 - [Kubernetes: Configure Access to Multiple Clusters](https://kubernetes.io/docs/tasks/access-application-cluster/configure-access-multiple-clusters/)

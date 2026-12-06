@@ -1,38 +1,38 @@
-# Cấu hình proxy và đường đi mạng tới Vault
+# Configuring Proxies and Network Paths to Vault
 
-## 1. Xác định đường đi trước khi cấu hình Spring Vault
+## 1. Identify the Network Path Before Configuring Spring Vault
 
-Ứng dụng Java sử dụng **Spring Vault** gọi HTTP API của **HashiCorp Vault** qua `VaultTemplate` để đăng nhập theo workload, đọc KV secrets, quản lý token/lease, gọi Transit encryption hoặc PKI. Tất cả thao tác đó đều cần một đường mạng từ ứng dụng tới **Vault API endpoint**. Khi đường mạng có forward proxy, ingress, load balancer hoặc service mesh, một URL có vẻ đúng vẫn có thể thất bại vì DNS, routing, firewall, TLS hoặc cơ chế chuyển tiếp.
+Java applications using **Spring Vault** call the **HashiCorp Vault** HTTP API via `VaultTemplate` to perform workload login, read KV secrets, manage tokens/leases, invoke Transit encryption, or call PKI. All those operations require a network path from the application to the **Vault API endpoint**. When that path passes through a forward proxy, ingress, load balancer, or service mesh, a seemingly valid URL can still fail due to DNS, routing, firewall, TLS, or forwarding rules.
 
-Ba khái niệm cần phân biệt:
+Distinguish three concepts:
 
-| Thành phần | Đứng ở đâu? | Công việc chính | Ai cấu hình? |
+| Component | Where Does It Sit? | Primary Responsibility | Who Configures It? |
 | --- | --- | --- | --- |
-| **Kết nối trực tiếp (direct)** | Java → Vault API endpoint | Java mở kết nối tới host/port đích. | Endpoint và mạng của ứng dụng. |
-| **Forward proxy (outbound proxy)** | Java → proxy → Vault | Chuyển tiếp các kết nối đi ra từ ứng dụng; thường áp dụng chính sách egress. | HTTP client phía Java và proxy egress. |
-| **Reverse proxy / ingress / load balancer** | Java → điểm vào → Vault | Cung cấp hostname, TLS, cân bằng tải, định tuyến tới Vault. | Đội hạ tầng; Java gọi hostname được công bố. |
+| **Direct connection** | Java → Vault API endpoint | Java opens a connection directly to the target host/port. | Application endpoint and network config. |
+| **Forward proxy (outbound proxy)** | Java → proxy → Vault | Forwards outbound connections from the application; often enforces egress policies. | Java-side HTTP client and egress proxy. |
+| **Reverse proxy / ingress / load balancer** | Java → entry point → Vault | Exposes hostname, TLS, load balancing, and routing to Vault. | Infrastructure team; Java calls the published hostname. |
 
-Forward proxy và reverse proxy có thể cùng hiện diện; chúng không phải hai tên gọi cho cùng một cấu hình.
+A forward proxy and a reverse proxy can both exist on the same path; they are not two names for the same setting.
 
 ```text
 Direct:
 Java ───────────── HTTPS ───────────────────► Vault API :8200
 
-Qua forward proxy:
+Via forward proxy:
 Java ──► Egress proxy ── HTTPS tunnel ──────► Vault API :8200
 
-Qua reverse proxy/ingress:
+Via reverse proxy/ingress:
 Java ─────── HTTPS ──► Ingress/LB ──► Vault API :8200
 
-Kết hợp:
+Combined:
 Java ──► Egress proxy ──► Ingress/LB ──► Vault API :8200
 ```
 
-Địa chỉ mà Spring Vault cấu hình là **địa chỉ logic của Vault API mà ứng dụng cần truy cập** (ví dụ `https://vault.example.internal:8200` hoặc `https://vault.example.com`). Địa chỉ của **forward proxy** được cấu hình **riêng ở HTTP transport**; không thay `spring.cloud.vault.uri` bằng URL proxy.
+The address configured in Spring Vault is the **logical address of the Vault API the application needs to reach** (for example, `https://vault.example.internal:8200` or `https://vault.example.com`). The **forward proxy** address is configured **separately in the HTTP transport**; never replace `spring.cloud.vault.uri` with the proxy URL.
 
-## 2. Đường đi mạng gồm những lớp nào?
+## 2. What Layers Make Up the Network Path?
 
-Một request có thể lần lượt đi qua nhiều lớp:
+A request can pass sequentially through multiple layers:
 
 ```text
 VaultTemplate
@@ -40,10 +40,10 @@ VaultTemplate
     ▼
 Spring HTTP transport
     │
-    ├── DNS / tên dịch vụ
-    ├── Chọn direct hay forward proxy
+    ├── DNS / service name
+    ├── Choose direct or forward proxy
     ├── TCP / NAT / firewall / network policy
-    ├── TLS handshake và xác minh tên máy chủ
+    ├── TLS handshake and hostname verification
     ├── HTTP request: /v1/...
     ▼
 Ingress / LB / Vault listener
@@ -52,91 +52,91 @@ Ingress / LB / Vault listener
 Vault API: authentication → policy → KV / Transit / PKI / token-lease
 ```
 
-Đây là các lớp **khác nhau**:
+These are **distinct** layers:
 
-- **DNS:** tên host trong URL có được phân giải từ môi trường chạy Java không?
-- **Đường mạng:** Pod, máy ảo hoặc container có quyền kết nối tới đúng địa chỉ và cổng không?
-- **Transport:** HTTP client có thật sự dùng proxy hoặc bypass proxy như mong muốn không?
-- **TLS:** endpoint xuất trình chứng chỉ từ CA đáng tin và SAN khớp host trong URI không?
-- **HTTP/Vault:** request có tới đúng `/v1/...`, auth method, mount và policy không?
+- **DNS:** does the hostname in the URL resolve from the Java runtime environment?
+- **Network path:** is the Pod, VM, or container allowed to connect to the exact target address and port?
+- **Transport:** does the HTTP client actually use or bypass the proxy as intended?
+- **TLS:** does the endpoint present a certificate from a trusted CA with a SAN matching the URI host?
+- **HTTP/Vault:** does the request hit the right `/v1/...`, auth method, mount, and policy?
 
-Ví dụ, lỗi TLS certificate và lỗi Vault trả `403` đều có thể xảy ra trên cùng URL nhưng cần xử lý ở hai lớp hoàn toàn khác nhau. Đổi policy không sửa được DNS; đổi proxy không tự cấp quyền cho token.
+For example, a TLS certificate error and a Vault `403` error can occur on the exact same URL but must be resolved at completely different layers. Changing a policy will not fix DNS; changing a proxy will not grant token permissions.
 
-## 3. Truy cập trực tiếp Vault API
+## 3. Direct Access to the Vault API
 
-Khi ứng dụng Java và Vault nằm trong cùng vùng mạng có thể định tuyến, cách đơn giản nhất là gọi thẳng Vault API endpoint:
+When the Java application and Vault live in the same routable network zone, the simplest approach is calling the Vault API endpoint directly:
 
 ```text
 Java Pod ──► Service/DNS: vault.vault.svc.cluster.local:8200
                      └──► Vault API listener
 ```
 
-Ví dụ Vault endpoint nội bộ:
+Example internal Vault endpoint:
 
 ```text
 https://vault.example.internal:8200
 ```
 
-Trước khi triển khai cần xác minh:
+Before deploying, verify:
 
-1. **Scheme** `https` khớp với listener hoặc TLS endpoint thực tế; dev server HTTP trên cùng máy chỉ là tình huống thử nghiệm cô lập.
-2. **Host** phân giải được từ đúng workload; `localhost` trong Pod/container trỏ về chính môi trường mạng cục bộ của nó, không phải một Pod Vault bất kỳ.
-3. **Port** là cổng HTTP API của điểm vào, thường là `8200` khi Vault listener được công bố trực tiếp hoặc `443` với ingress HTTPS; `8201` thường là cổng giao tiếp cụm, không dùng làm HTTP API cho Java.
-4. **Firewall / NetworkPolicy / route** cho phép lưu lượng từ workload tới endpoint, bao gồm chiều trả lời qua kết nối đã thiết lập.
-5. **TLS trust** hợp lệ với host mà Java thực sự gọi.
+1. **Scheme** `https` matches the actual listener or TLS endpoint; an HTTP dev server on the same host is strictly an isolated test case.
+2. **Host** resolves from the actual workload; `localhost` inside a Pod/container points to its own local network namespace, not an arbitrary Vault Pod.
+3. **Port** is the entry point's HTTP API port, typically `8200` when the Vault listener is exposed directly or `443` with an HTTPS ingress; `8201` is typically the cluster communication port, not the HTTP API port for Java.
+4. **Firewall / NetworkPolicy / routes** permit traffic from the workload to the endpoint, including return traffic over established connections.
+5. **TLS trust** is valid for the host Java actually calls.
 
-Không dùng `0.0.0.0` làm đích client: đó là địa chỉ thường dùng để **bind listener phía server**. Đối với Vault HA, nên dùng endpoint có khả năng thích ứng khi node thay đổi, thay vì cố định IP một Pod.
+Do not use `0.0.0.0` as a client target: that address is normally used to **bind a server-side listener**. For Vault HA, use an endpoint capable of adapting when nodes change rather than hardcoding a single Pod IP.
 
-## 4. Forward proxy: ứng dụng đi ra qua proxy egress
+## 4. Forward Proxy: Application Traffic Leaving Through an Egress Proxy
 
-Forward proxy nằm trên **đường đi ra** của ứng dụng. Nó thường thực thi quy tắc cho phép/không cho phép đích đến hoặc yêu cầu xác thực proxy.
+A forward proxy sits on the application's **outbound path**. It typically enforces allowed/disallowed destination rules or requires proxy authentication.
 
-### 4.1. HTTPS qua HTTP forward proxy và phương thức CONNECT
+### 4.1. HTTPS Through an HTTP Forward Proxy and the CONNECT Method
 
-Khi Java gọi `https://vault.example.internal:8200` qua HTTP forward proxy tại `proxy.example.internal:3128`, hành vi thường là:
+When Java calls `https://vault.example.internal:8200` through an HTTP forward proxy at `proxy.example.internal:3128`, the typical flow is:
 
 ```text
 Java ── TCP ──► proxy.example.internal:3128
                  │
                  │ CONNECT vault.example.internal:8200
                  ▼
-           Proxy mở TCP tới Vault
+           Proxy opens TCP to Vault
                  │
-Java ═════════ TLS tới vault.example.internal ═══════► Vault
+Java ═════════ TLS to vault.example.internal ═══════► Vault
                  │
-            HTTP request /v1/... đi trong TLS tunnel
+            HTTP request /v1/... travels inside TLS tunnel
 ```
 
-Trong mô hình **CONNECT tunnel** không giải mã TLS, proxy biết đích kết nối và một số metadata mạng nhưng không đọc được Vault token hay body secret trong HTTPS. **Java vẫn phải xác minh CA, hostname/SAN của Vault** ở đầu bên kia tunnel. Cấu hình proxy không được dùng để bỏ qua xác minh TLS.
+In a **CONNECT tunnel** without TLS decryption, the proxy sees the destination and some network metadata but cannot read Vault tokens or secret bodies inside HTTPS. **Java must still verify Vault's CA and hostname/SAN** at the far end of the tunnel. Proxy configuration must never be used to bypass TLS verification.
 
-Nếu một tổ chức sử dụng **TLS inspection** tại proxy, đây là mô hình khác: proxy chủ động kết thúc TLS và cấp một chứng chỉ thay thế mà Java được cấu hình tin. Khi đó proxy trở thành điểm có thể xem nội dung HTTP và bí mật Vault; phải có phê duyệt kiến trúc, chính sách bảo vệ dữ liệu và cấu hình CA phù hợp. Với Vault, đường hầm TLS không giải mã thường đơn giản hơn về ranh giới tin cậy.
+If an organization uses **TLS inspection** at the proxy, that is a different model: the proxy actively terminates TLS and issues a substitute certificate configured as trusted by Java. The proxy then becomes a point capable of inspecting HTTP contents and Vault secrets; this requires architectural approval, data-protection policies, and proper CA setup. For Vault, an uninspected TLS tunnel usually keeps trust boundaries simpler.
 
-### 4.2. Proxy URL không phải Vault URL
+### 4.2. A Proxy URL Is Not a Vault URL
 
-| Thuộc tính | Ví dụ | Vai trò |
+| Property | Example | Role |
 | --- | --- | --- |
-| Vault URI | `https://vault.example.internal:8200` | Hostname được dùng cho Vault API, HTTP Host và xác minh TLS. |
-| Forward proxy | `proxy.example.internal:3128` | Điểm mà HTTP client thực hiện kết nối mạng đầu tiên. |
-| API path | `/v1/auth/kubernetes/login` | Thao tác của Vault, được client tạo theo auth method. |
+| Vault URI | `https://vault.example.internal:8200` | Hostname used for the Vault API, HTTP Host, and TLS verification. |
+| Forward proxy | `proxy.example.internal:3128` | Where the HTTP client makes its initial network connection. |
+| API path | `/v1/auth/kubernetes/login` | Vault operation constructed by the client for the auth method. |
 
-Khi bật forward proxy, không tự biến URI của Vault thành `http://proxy.example.internal:3128/v1/...`. Proxy là lựa chọn **đường vận chuyển** trong HTTP client, không phải mount/API endpoint của Vault.
+When enabling a forward proxy, do not turn the Vault URI into `http://proxy.example.internal:3128/v1/...`. The proxy is a **transport-routing** setting in the HTTP client, not a Vault mount or API endpoint.
 
-### 4.3. `HTTPS_PROXY`, `NO_PROXY` và Java
+### 4.3. `HTTPS_PROXY`, `NO_PROXY`, and Java
 
-Nhiều công cụ dòng lệnh như `curl` hiểu các biến môi trường về proxy:
+Many command-line tools like `curl` understand proxy environment variables:
 
 ```bash
 export HTTPS_PROXY="http://proxy.example.internal:3128"
 export NO_PROXY="localhost,127.0.0.1,vault.vault.svc.cluster.local"
 ```
 
-Đây là ví dụ cấu hình **môi trường của công cụ hỗ trợ chúng**. HTTP client Java/Spring Vault **không được bảo đảm** tự đọc `HTTPS_PROXY` hoặc `NO_PROXY`; cách xử lý tùy HTTP implementation, JVM properties và các customizer. Do đó, khi `curl` đi qua proxy thành công nhưng `VaultTemplate` không đi qua proxy, cần xem transport thực tế của ứng dụng.
+These illustrate **environment configuration for tools that support them**. Java/Spring Vault HTTP clients are **not guaranteed** to read `HTTPS_PROXY` or `NO_PROXY` automatically; behavior depends on the HTTP implementation, JVM properties, and customizers. Therefore, when `curl` succeeds through a proxy while `VaultTemplate` bypasses it (or vice versa), inspect the application's actual transport.
 
-Quy tắc **bypass proxy** cũng quan trọng: một Pod có thể cần gọi Vault bằng Kubernetes Service DNS trực tiếp, trong khi các endpoint ngoài cluster phải đi qua egress proxy. Cấu hình `NO_PROXY` chỉ có hiệu lực khi client đang dùng thực sự hỗ trợ và áp dụng cú pháp đó.
+**Proxy bypass** rules also matter: a Pod may need to call Vault directly via Kubernetes Service DNS, while off-cluster endpoints go through an egress proxy. `NO_PROXY` rules only take effect if the client in use actually supports and applies that syntax.
 
-## 5. Cấu hình forward proxy trong Spring Vault trực tiếp
+## 5. Configuring a Forward Proxy Directly in Spring Vault
 
-Khi tự khởi tạo `VaultTemplate`, có thể cấu hình proxy trên `ClientHttpRequestFactory`. Ví dụ dưới đây dùng `SimpleClientHttpRequestFactory` (Spring Web, dựa trên HTTP stack của JDK) và **một HTTP forward proxy**:
+When manually constructing `VaultTemplate`, you can configure a proxy on the `ClientHttpRequestFactory`. The example below uses `SimpleClientHttpRequestFactory` (Spring Web, backed by the JDK HTTP stack) and **an HTTP forward proxy**:
 
 ```java
 import java.net.InetSocketAddress;
@@ -171,18 +171,18 @@ class VaultNetworkConfig {
 }
 ```
 
-Ví dụ giả định ứng dụng đã khai báo bean `ClientAuthentication` hợp lệ, chẳng hạn cơ chế đăng nhập Kubernetes/AppRole theo workload. Đây là cấu hình transport/endpoint; phần tạo bean authentication, truststore và các dependency cần được cung cấp riêng.
+This example assumes the application already defines a valid `ClientAuthentication` bean, such as Kubernetes or AppRole workload login. This configures only transport/endpoint; the authentication bean, truststore, and dependencies must be provided separately.
 
-**Hạn chế và lưu ý:**
+**Limitations and notes:**
 
-- `setProxy` là cấu hình của **request factory cụ thể**. Nó không tự bật proxy cho HTTP client khác trong ứng dụng, như client dùng trong login/session manager hoặc token/lease renewal nếu các thành phần đó được cấu hình riêng.
-- Nếu proxy cần **proxy authentication** (thường báo HTTP `407 Proxy Authentication Required`), cần cơ chế credentials an toàn theo HTTP client thực tế. Không nhúng username/password của proxy vào Vault URI, log hoặc Java source.
-- Các nhu cầu như connection pool, proxy authentication phức tạp, TLS tùy chỉnh hoặc bypass theo nhiều route có thể phù hợp hơn với Apache HttpClient. Phải đối chiếu API và phiên bản Spring Framework/Apache HttpClient đang dùng, không giả định code cấu hình proxy của các major version giống nhau.
-- Connect timeout chỉ giới hạn giai đoạn kết nối mà HTTP client kiểm soát; nếu proxy đã nhận CONNECT nhưng chặng sau bị chậm, cần phân biệt proxy timeout, TLS timeout, read timeout và deadline nghiệp vụ.
+- `setProxy` applies only to **that specific request factory**. It does not automatically enable the proxy for other HTTP clients in the application, such as a login/session manager client or token/lease renewal client if configured separately.
+- If the proxy requires **proxy authentication** (often returning HTTP `407 Proxy Authentication Required`), provide credentials securely per your HTTP client's mechanism. Never embed proxy usernames/passwords in the Vault URI, logs, or Java source.
+- Requirements like connection pooling, complex proxy authentication, custom TLS, or multi-route bypass rules may fit Apache HttpClient better. Check the exact APIs of your Spring Framework and Apache HttpClient versions rather than assuming proxy code looks identical across major versions.
+- Connect timeout bounds only the connection phase controlled by the HTTP client; if the proxy accepts CONNECT and the upstream hop stalls, distinguish proxy timeout, TLS timeout, read timeout, and business deadline.
 
-### 5.1. JVM proxy properties: khi nào dùng?
+### 5.1. JVM Proxy Properties: When to Use Them?
 
-Với HTTP stack mặc định của JDK, có thể gặp JVM system properties:
+With the JDK's default HTTP stack, you may encounter JVM system properties:
 
 ```text
 -Dhttps.proxyHost=proxy.example.internal
@@ -190,13 +190,13 @@ Với HTTP stack mặc định của JDK, có thể gặp JVM system properties:
 -Dhttp.nonProxyHosts=localhost|127.*|*.svc.cluster.local
 ```
 
-`https.proxyHost`/`https.proxyPort` chọn forward proxy cho HTTPS của HTTP client **tuân theo cơ chế proxy mặc định của JVM**. `http.nonProxyHosts` là pattern bypass thường được JDK URLConnection dùng cả cho HTTPS; kiểm tra lại với HTTP client/version thực tế. Đây là cấu hình **phạm vi JVM**, có thể tác động đến các HTTP request khác ngoài Vault.
+`https.proxyHost`/`https.proxyPort` select the HTTPS forward proxy for HTTP clients that **honor the JVM's default proxy mechanism**. `http.nonProxyHosts` is a bypass pattern commonly used by JDK `URLConnection` for HTTPS as well; verify with your actual HTTP client/version. These settings are **JVM-wide** and can affect non-Vault HTTP requests too.
 
-Nếu đã truyền `Proxy` trực tiếp cho request factory như ví dụ trước, đừng giả định các JVM properties sẽ ghi đè lựa chọn đó. Chọn **một nguồn cấu hình transport rõ ràng**, kiểm tra request đã đi đúng route và hạn chế xung đột giữa proxy global và proxy riêng của Vault.
+If you explicitly pass a `Proxy` to the request factory as in the earlier example, do not assume JVM properties override it. Pick **one clear source of transport configuration**, verify requests take the right route, and avoid conflicts between global proxy settings and Vault-specific proxy settings.
 
-## 6. Spring Cloud Vault: phân biệt bootstrap và HTTP transport
+## 6. Spring Cloud Vault: Distinguishing Bootstrap from HTTP Transport
 
-Với dự án dùng **Spring Cloud Vault**, URI đến Vault có thể được khai báo:
+In projects using **Spring Cloud Vault**, the Vault URI can be declared as:
 
 ```yaml
 spring:
@@ -207,9 +207,9 @@ spring:
       read-timeout: 10000
 ```
 
-Các thuộc tính trên mô tả **Vault endpoint** và giới hạn chờ ở HTTP client của thành phần Spring Cloud Vault khi được hỗ trợ theo phiên bản. Chúng **không tự khai báo forward proxy**. Không tự đặt tên property kiểu `spring.cloud.vault.proxy-host` rồi giả định Spring Cloud Vault sẽ nhận nếu chưa xác minh tài liệu và khả năng customizer của phiên bản đang triển khai.
+These properties describe the **Vault endpoint** and wait limits on Spring Cloud Vault's HTTP client when supported by your version. They **do not declare a forward proxy**. Never invent property names like `spring.cloud.vault.proxy-host` assuming Spring Cloud Vault will honor them without verifying your deployed version's docs and customizer support.
 
-Đặc biệt khi sử dụng Config Data import:
+Especially when using Config Data import:
 
 ```yaml
 spring:
@@ -217,52 +217,52 @@ spring:
     import: "vault://"
 ```
 
-Vault có thể được truy cập **rất sớm trong quá trình khởi động ứng dụng**, trước khi các bean `VaultTemplate` thông thường do người viết ứng dụng tạo được khởi tạo. Vì thế việc cấu hình proxy cho một `VaultTemplate` sau startup **không nhất thiết** giúp Spring Cloud Vault Config Data lấy được cấu hình từ Vault lúc bootstrap.
+Vault can be contacted **very early during application startup**, before regular application-defined `VaultTemplate` beans are created. Configuring a proxy on a post-startup `VaultTemplate` **will not necessarily** let Spring Cloud Vault Config Data fetch configuration from Vault during bootstrap.
 
-Khi dùng Spring Cloud Vault, hãy xác định chính xác:
+When using Spring Cloud Vault, determine precisely:
 
-1. Thành phần nào đang thực hiện HTTP call tới Vault lúc **bootstrap/config import**?
-2. HTTP request factory/client được thành phần đó sử dụng có nhận **proxy, CA/truststore, timeout** và bypass rule qua cơ chế cấu hình được phiên bản hỗ trợ không?
-3. Các HTTP client phục vụ **workload login, token/lease renewal và VaultTemplate nghiệp vụ** có dùng chung route/proxy hay không?
+1. Which component makes the HTTP call to Vault during **bootstrap/config import**?
+2. Does the HTTP request factory/client used by that component receive **proxy, CA/truststore, timeout**, and bypass rules via configuration mechanisms supported by your version?
+3. Do the HTTP clients used for **workload login, token/lease renewal, and business `VaultTemplate` calls** share the same route/proxy?
 
-Nếu phải cấp proxy cho giai đoạn bootstrap, áp dụng cơ chế HTTP client customization hoặc JVM proxy configuration **được hỗ trợ và kiểm chứng cho bản Spring Cloud Vault cụ thể**. Không suy luận chỉ từ việc `curl` có `HTTPS_PROXY` là ứng dụng Java đã sẵn sàng.
+If a proxy is needed during bootstrap, use HTTP client customization or JVM proxy configuration **supported and verified for your exact Spring Cloud Vault version**. Never infer that Java is ready simply because `curl` works with `HTTPS_PROXY`.
 
-## 7. Reverse proxy, ingress và load balancer
+## 7. Reverse Proxies, Ingresses, and Load Balancers
 
-Khác với forward proxy, **reverse proxy** là một **điểm vào** của dịch vụ Vault. Java không nhất thiết biết proxy nội bộ định tuyến tới node nào.
+Unlike a forward proxy, a **reverse proxy** is an **entry point** to the Vault service. Java does not necessarily know which backend node the proxy routes to internally.
 
-### 7.1. TLS termination hay TLS passthrough?
+### 7.1. TLS Termination or TLS Passthrough?
 
-Hai cách triển khai phổ biến:
+Two common deployment models:
 
 ```text
-TLS termination ở ingress:
-Java ── HTTPS ──► Ingress (chứng chỉ của ingress)
-                            └── HTTP hoặc HTTPS riêng ──► Vault
+TLS termination at ingress:
+Java ── HTTPS ──► Ingress (ingress certificate)
+                            └── HTTP or separate HTTPS ──► Vault
 
 TLS passthrough:
-Java ══════════ TLS tunnel qua L4 LB ═══════════════► Vault listener
-                   (Vault xuất trình chứng chỉ TLS)
+Java ══════════ TLS tunnel via L4 LB ═══════════════► Vault listener
+                   (Vault presents TLS certificate)
 ```
 
-**TLS termination** tạo hai chặng mạng riêng: kết nối Java → ingress và ingress → Vault. Ứng dụng Java chỉ kiểm tra certificate chain/SAN tại điểm kết thúc TLS nó nhìn thấy (ingress); nếu chặng backend dùng HTTPS, ingress phải xác minh chứng thư backend theo chính sách riêng.
+**TLS termination** creates two separate network hops: Java → ingress and ingress → Vault. The Java application validates only the certificate chain/SAN at the TLS endpoint it sees (the ingress); if the backend hop uses HTTPS, the ingress must validate the backend certificate per its own policy.
 
-**TLS passthrough** cho phép Vault listener là nơi thực sự kết thúc TLS, hữu ích khi Vault cần trực tiếp nhận TLS client certificate cho **Vault cert authentication**. Nếu ingress kết thúc mTLS, Vault backend thường **không tự nhìn thấy** client certificate của Java; không mặc định thay thế điều đó bằng HTTP header tùy ý.
+**TLS passthrough** lets the Vault listener terminate TLS directly, which is useful when Vault needs to inspect the TLS client certificate directly for **Vault cert authentication**. If the ingress terminates mTLS, the Vault backend normally **cannot automatically see** Java's client certificate; never blindly substitute an arbitrary HTTP header for it.
 
-Khi cấu hình URI cho Java, chọn **hostname và port được công bố cho client**:
+When configuring the URI for Java, choose the **hostname and port published to clients**:
 
 ```yaml
 spring:
   cloud:
     vault:
-      uri: "https://vault.example.com" # ingress HTTPS cổng 443
+      uri: "https://vault.example.com" # HTTPS ingress on port 443
 ```
 
-Không dùng port backend `:8200` nếu client chỉ được phép gọi ingress ở 443. Khi ingress có nhiều hostname, server certificate phải có SAN khớp **tên trong URI của Java**.
+Do not use backend port `:8200` if clients are only allowed to reach the ingress on port 443. When an ingress serves multiple hostnames, the server certificate must include a SAN matching **the hostname in Java's URI**.
 
-### 7.2. Đường dẫn API, rewrite và Host
+### 7.2. API Paths, Rewrites, and Host Headers
 
-Vault HTTP API sử dụng tiền tố `/v1`; các mount như `secret`, `transit`, `pki` là phần **đường dẫn API**, không phải thành phần của Vault endpoint:
+The Vault HTTP API uses the `/v1` prefix; mounts like `secret`, `transit`, and `pki` are part of the **API path**, not part of the Vault endpoint:
 
 ```text
 https://vault.example.com/v1/sys/health
@@ -270,86 +270,86 @@ https://vault.example.com/v1/secret/data/app/config
 https://vault.example.com/v1/transit/encrypt/payment-key
 ```
 
-Để tránh nhầm path prefix, phương án dễ quản lý là công bố Vault qua **hostname riêng tại gốc URL** và chuyển nguyên `/v1/*` tới Vault. Nếu gateway bắt buộc công bố `https://gateway.example.com/vault`, nó có thể cần rewrite `/vault/v1/*` thành `/v1/*`; đồng thời HTTP client/Spring Vault phải hỗ trợ base path ấy. **Không mặc định** rằng chỉ thêm `/vault` vào `spring.cloud.vault.uri` là mọi bản client sẽ tạo URL đúng.
+To avoid path-prefix confusion, the easiest option to manage is exposing Vault on a **dedicated hostname at the URL root** and forwarding `/v1/*` intact to Vault. If a gateway must publish `https://gateway.example.com/vault`, it may need to rewrite `/vault/v1/*` to `/v1/*`, and the HTTP client/Spring Vault must support that base path. **Do not assume** merely appending `/vault` to `spring.cloud.vault.uri` makes every client version build valid URLs.
 
-Reverse proxy còn phải xử lý đúng `Host`, SNI, địa chỉ chuyển hướng và timeout. Các header `X-Forwarded-For` hoặc `X-Forwarded-Proto` có ý nghĩa khi được đặt bởi **proxy đáng tin**, không nên sử dụng thông tin tự khai báo từ client không tin cậy làm cơ sở cấp quyền Vault.
+A reverse proxy must also handle `Host`, SNI, redirect addresses, and timeouts properly. Headers like `X-Forwarded-For` or `X-Forwarded-Proto` are meaningful only when set by a **trusted proxy**; never use client-supplied values from untrusted callers as a basis for Vault authorization.
 
-### 7.3. Vault HA, health check và redirect
+### 7.3. Vault HA, Health Checks, and Redirects
 
-Một cụm Vault HA có thể có node active, standby và các trạng thái khác. Load balancer cần thiết kế health check tương ứng với cách hệ thống muốn định tuyến request. Vault cung cấp `/v1/sys/health`, có thể trả những HTTP status khác `200` khi node standby, sealed hoặc chưa khởi tạo; có thể cấu hình tham số health check tùy mục tiêu kiểm tra.
+A Vault HA cluster can contain active, standby, and other node states. A load balancer must design health checks to match how the system intends to route requests. Vault exposes `/v1/sys/health`, which can return HTTP statuses other than `200` when a node is standby, sealed, or uninitialized; health-check query parameters can be configured according to check goals.
 
-Ví dụ:
+For example:
 
 ```bash
 curl --include --cacert vault-ca.pem \
   "https://vault.example.internal:8200/v1/sys/health"
 ```
 
-Nếu proxy/LB chỉ xem mọi status không phải `200` là node lỗi, nó có thể loại standby dù standby có cơ chế phục vụ/chuyển tiếp request thích hợp. Ngược lại, chấp nhận mọi response như healthy có thể đẩy traffic vào node sealed hoặc uninitialized. Quy tắc health check phải phù hợp với topology, cách Vault HA vận hành và chính sách dự phòng thực tế.
+If a proxy/LB treats every non-`200` status as unhealthy, it may drop standby nodes even when standbys have proper request-forwarding/handling mechanics. Conversely, accepting every response as healthy can route traffic to sealed or uninitialized nodes. Health-check rules must match your topology, Vault HA behavior, and failover policy.
 
-Vault có cấu hình `api_addr` để quảng bá API address trong những ngữ cảnh như redirect. Khi client nhận redirect đến địa chỉ không phân giải được từ Pod Java, một hostname chỉ hợp lệ trong mạng node, hoặc một endpoint có chứng chỉ không khớp SAN, request có thể thất bại dù initial LB URL hoàn toàn đúng.
+Vault uses `api_addr` to advertise its API address in scenarios such as redirects. When a client receives a redirect to an address unresolvable from the Java Pod, a hostname valid only on the node network, or an endpoint whose certificate fails SAN matching, requests can fail even though the initial LB URL was completely valid.
 
-Hãy kiểm tra **địa chỉ công bố, khả năng truy cập các địa chỉ redirect và xác minh TLS ở mọi bước**; không sửa lỗi bằng cách tắt hostname verification hay tự động theo redirect đến host không được tin cậy.
+Check **advertised addresses, reachability of redirect targets, and TLS verification at every step**; never work around failures by disabling hostname verification or blindly following redirects to untrusted hosts.
 
-## 8. Kubernetes và service mesh: ai đi qua proxy?
+## 8. Kubernetes and Service Mesh: Who Goes Through a Proxy?
 
-Trong Kubernetes, đường đi đến Vault có thể gồm DNS, `Service`, CNI/network policy, egress gateway và sidecar:
+In Kubernetes, the path to Vault may involve DNS, `Service`, CNI/network policies, egress gateways, and sidecars:
 
 ```text
 App Pod ─► DNS vault.vault.svc.cluster.local
    │
-   ├── direct qua ClusterIP Service ───────────► Vault Pods
-   └── qua sidecar/egress gateway (nếu có) ────► Vault/Ingress
+   ├── direct via ClusterIP Service ───────────► Vault Pods
+   └── via sidecar/egress gateway (if present) ─► Vault/Ingress
 ```
 
-Những trường hợp thường gây nhầm lẫn:
+Common points of confusion:
 
-- **Pod DNS:** tên `vault.vault.svc.cluster.local` chỉ đúng khi namespace và Service thực sự có tên như ví dụ. Một Pod ở namespace khác không tự có cùng `localhost` với Vault.
-- **NetworkPolicy:** cho phép đúng lưu lượng egress TCP tới Vault API hoặc egress gateway; nếu dùng forward proxy, cho phép tới **proxy**, đồng thời bảo đảm proxy được phép truy cập Vault.
-- **Service mesh sidecar:** có thể chặn và định tuyến transparent proxy tại cấp Pod. Không suy luận HTTP client Java đã chọn explicit forward proxy chỉ vì mesh route đang hoạt động.
-- **mTLS trong mesh:** mTLS ở chặng sidecar ↔ sidecar/gateway là lớp transport của mesh, **không tự biến thành Vault cert auth** hay cấp Vault token cho workload.
-- **DNS và SNI:** host ứng dụng dùng phải phù hợp SAN ở điểm kết thúc TLS; Service DNS và ingress DNS có thể cần certificate khác nhau.
+- **Pod DNS:** `vault.vault.svc.cluster.local` is only valid when the namespace and Service actually have those names. A Pod in another namespace does not share `localhost` with Vault.
+- **NetworkPolicy:** permit the right outbound TCP traffic to the Vault API or egress gateway; if using a forward proxy, allow traffic to the **proxy**, and ensure the proxy is permitted to reach Vault.
+- **Service mesh sidecar:** can intercept and route traffic transparently at the Pod level. Do not infer that the Java HTTP client selected an explicit forward proxy just because mesh routing is working.
+- **mTLS inside the mesh:** mTLS on the sidecar ↔ sidecar/gateway hop is the mesh's transport layer; it **does not automatically become Vault cert auth** or issue Vault tokens to workloads.
+- **DNS and SNI:** the host used by the application must match the SAN at the TLS termination point; Service DNS and ingress DNS may require different certificates.
 
-Nếu Vault nằm **ngoài** cluster, hãy xác định egress NAT, proxy, firewall và DNS từ chính Pod ứng dụng; kiểm tra từ laptop của quản trị viên không đại diện cho mạng thực của Pod.
+If Vault sits **outside** the cluster, verify egress NAT, proxies, firewalls, and DNS from inside the application Pod itself; testing from an administrator's laptop does not represent the Pod's real network.
 
-## 9. Timeout, connection pool và retry qua nhiều hop
+## 9. Timeouts, Connection Pools, and Retries Across Multiple Hops
 
-Một đường mạng nhiều hop tạo ra nhiều giới hạn chờ:
+A multi-hop network path introduces multiple wait limits:
 
 ```text
 App ──(pool wait)──► Forward proxy ──(connect upstream)──► Ingress
   └───────── client read timeout ──────────────────────────► Vault response
 ```
 
-| Giới hạn | Nơi áp dụng | Biểu hiện khi không phù hợp |
+| Limit | Where Applied | Symptom When Misconfigured |
 | --- | --- | --- |
-| Pool-acquire timeout | Client có connection pool | Request chưa ra mạng đã hết thời gian chờ connection. |
-| Connect timeout | Client khi tạo kết nối theo transport/proxy route | Không mở được kết nối trong ngân sách thời gian. |
-| Proxy CONNECT/upstream timeout | Forward proxy | Proxy không mở được tunnel hoặc trả mã lỗi gateway. |
-| Read/response timeout | HTTP client | Đợi dữ liệu từ Vault/đường truyền quá lâu. |
-| Idle timeout | Proxy, ingress, LB, client pool | Kết nối keep-alive bị đóng, lỗi khi tái sử dụng socket. |
-| Overall deadline | Lớp nghiệp vụ nếu có cơ chế kiểm soát | Cắt tổng ngân sách chờ, gồm cả retry/backoff. |
+| Pool-acquire timeout | Client with a connection pool | Request times out waiting for a connection before hitting the network. |
+| Connect timeout | Client opening a connection along transport/proxy route | Cannot open connection within time budget. |
+| Proxy CONNECT/upstream timeout | Forward proxy | Proxy cannot open tunnel or returns a gateway error code. |
+| Read/response timeout | HTTP client | Waiting too long for data from Vault or the network path. |
+| Idle timeout | Proxy, ingress, LB, client pool | Keep-alive connection closed; error when reusing socket. |
+| Overall deadline | Business layer if deadline control exists | Caps total time budget, including retries/backoff. |
 
-`connectTimeout=3000` và `readTimeout=10000` **không tạo thành deadline cứng 13 giây**. DNS, chờ pool, proxy, TLS, nhiều lần đọc và retry có thể làm tổng thời gian dài hơn.
+`connectTimeout=3000` and `readTimeout=10000` **do not add up to a hard 13-second deadline**. DNS, pool wait, proxy setup, TLS, multiple reads, and retries can extend total duration beyond that.
 
-Khi timeout, không mặc định POST chưa được Vault xử lý. Đặc biệt với cấp chứng chỉ PKI, tạo dynamic secret hoặc thao tác ghi, retry thiếu kiểm soát có thể tạo tài nguyên ngoài ý muốn. Cần phân biệt thao tác lặp an toàn, giới hạn retry/backoff và theo dõi tải của proxy lẫn Vault. Đối với token/lease renewal, tổng thời gian chờ phải đủ ngắn để không bỏ lỡ thời điểm gia hạn.
+On timeout, never assume a POST was not processed by Vault. Especially for PKI certificate issuance, dynamic secret generation, or write operations, uncontrolled retries can create unintended resources. Distinguish idempotent operations, bound retries/backoff, and monitor load on both proxies and Vault. For token/lease renewal, total wait time must be short enough not to miss the renewal window.
 
-## 10. Chẩn đoán theo từng hop
+## 10. Hop-by-Hop Diagnostics
 
-### 10.1. Xác minh DNS và đường đi từ nơi ứng dụng chạy
+### 10.1. Verifying DNS and Paths from Where the Application Runs
 
-Các lệnh sau chỉ để minh họa cách quan sát trong shell/Linux có công cụ tương ứng; hãy chạy trong môi trường có quyền và **cùng vùng mạng với ứng dụng**:
+The commands below illustrate how to observe behavior in a Linux/shell environment with standard tools; run them in an authorized environment **on the same network zone as the application**:
 
 ```bash
-# Phân giải host mà ứng dụng thực sự dùng
+# Resolve the host the application actually uses
 getent hosts vault.example.internal
 
-# Thử trực tiếp, yêu cầu kiểm tra TLS bằng CA tin cậy
+# Test direct connection, enforcing TLS verification with a trusted CA
 curl --verbose --noproxy '*' \
   --cacert vault-ca.pem \
   "https://vault.example.internal:8200/v1/sys/health"
 
-# Thử bằng forward proxy egress
+# Test via an egress forward proxy
 curl --verbose \
   --proxy "http://proxy.example.internal:3128" \
   --noproxy "" \
@@ -357,11 +357,11 @@ curl --verbose \
   "https://vault.example.internal:8200/v1/sys/health"
 ```
 
-`--noproxy '*'` ép thử direct trong curl; `--noproxy ""` bỏ ngoại lệ proxy ở lời gọi minh họa. Các lựa chọn này chỉ chi phối **curl**, không tự thay cấu hình HTTP client của Spring Vault. `--cacert` là CA mà curl sử dụng; Java có thể đang dùng truststore khác.
+`--noproxy '*'` forces a direct attempt in curl; `--noproxy ""` clears proxy exceptions for that illustrative call. These flags control **curl** only and do not change Spring Vault's HTTP client settings. `--cacert` is the CA curl uses; Java may be using a different truststore.
 
-Nếu proxy bị chặn, direct bị chặn hoặc endpoint chỉ cho phép một đường, **chỉ chạy cách kiểm tra mà topology cho phép**. Không coi direct thất bại là lỗi khi kiến trúc bắt buộc egress proxy.
+If proxies are blocked, direct paths are blocked, or the endpoint permits only one path, **run only the check permitted by your topology**. Do not treat a direct failure as a bug when the architecture mandates an egress proxy.
 
-### 10.2. Kiểm tra TLS/SNI ở điểm vào
+### 10.2. Checking TLS/SNI at the Entry Point
 
 ```bash
 openssl s_client \
@@ -372,57 +372,57 @@ openssl s_client \
   -verify_return_error
 ```
 
-Lệnh này thử **kết nối trực tiếp** tới endpoint, hữu ích khi mạng cho phép; nó không đi qua explicit forward proxy theo cấu hình của Java. Trong hệ thống buộc qua proxy, cần công cụ hỗ trợ proxy tunnel hoặc kiểm tra bằng chính HTTP client thực tế.
+This tests a **direct connection** to the endpoint when the network permits; it does not pass through Java's configured explicit forward proxy. Where a proxy is mandatory, use a tool supporting proxy tunneling or test with the actual HTTP client itself.
 
-Khi phân tích lỗi, kiểm tra **chứng chỉ của điểm thực sự kết thúc TLS**, các SAN/CA, SNI, cổng đang gọi và cả `Location` nếu có redirect.
+When analyzing failures, inspect **the certificate of the endpoint actually terminating TLS**, SANs/CAs, SNI, target port, and any `Location` header if redirects occur.
 
-### 10.3. Phân loại lỗi thường gặp
+### 10.3. Common Failure Classification
 
-| Triệu chứng | Lớp dễ liên quan | Hành động nên thực hiện |
+| Symptom | Likely Layer | Recommended Action |
 | --- | --- | --- |
-| `UnknownHostException` | DNS phía client (khi đường đi yêu cầu client resolve) | Kiểm tra DNS và host của runtime Java; phân biệt nơi client hay proxy phân giải đích. |
-| `Connection refused` hoặc connect timeout | TCP/network policy/listener | Xác nhận host, port, route và nơi client đang kết nối trực tiếp (proxy hay Vault). |
-| HTTP `407 Proxy Authentication Required` | Forward proxy | Cấu hình proxy credentials theo transport, không sửa Vault policy. |
-| HTTP `502/503/504` do gateway trả | Reverse proxy/egress proxy/backend | Xem log proxy, khả năng kết nối upstream, health check và timeout. |
-| `PKIX path building failed` | Java TLS trust | CA/truststore của HTTP client Java, chain tại endpoint TLS thật. |
-| Hostname/SAN mismatch | TLS hostname verification | Tên trong URI, SNI, SAN của certificate server/ingress. |
-| HTTP `404` | Gateway path rewrite hoặc Vault API/mount | Kiểm tra `/v1`, mount path, KV version và rule rewrite. |
-| Redirect tới host không truy cập được | HA, `api_addr`, proxy | Kiểm tra `Location`, DNS, route và TLS cho host được quảng bá. |
-| HTTP `403` từ Vault | AuthN/AuthZ | Kiểm tra token, policy, namespace và quyền từng API path. |
-| Chỉ thất bại khi tải cao | Pool, LB, timeout, Vault latency | Đo pending/leased, p95/p99, timeout từng hop và retry rate. |
+| `UnknownHostException` | Client-side DNS (when path requires client resolution) | Check DNS and host from Java runtime; distinguish whether client or proxy resolves target. |
+| `Connection refused` or connect timeout | TCP/network policy/listener | Verify host, port, route, and which target the client connects to directly (proxy or Vault). |
+| HTTP `407 Proxy Authentication Required` | Forward proxy | Configure proxy credentials on the transport; do not edit Vault policies. |
+| HTTP `502/503/504` returned by gateway | Reverse proxy/egress proxy/backend | Check proxy logs, upstream reachability, health checks, and timeouts. |
+| `PKIX path building failed` | Java TLS trust | Check CA/truststore of the Java HTTP client and chain on the real TLS endpoint. |
+| Hostname/SAN mismatch | TLS hostname verification | Check URI host, SNI, and SANs on the server/ingress certificate. |
+| HTTP `404` | Gateway path rewrite or Vault API/mount | Check `/v1`, mount path, KV version, and rewrite rules. |
+| Redirect to unreachable host | HA, `api_addr`, proxy | Check `Location`, DNS, routing, and TLS for the advertised host. |
+| HTTP `403` from Vault | AuthN/AuthZ | Check token, policy, namespace, and permissions per API path. |
+| Fails only under high load | Pool, LB, timeouts, Vault latency | Measure pending/leased, p95/p99, per-hop timeouts, and retry rates. |
 
-HTTP `503` còn có thể do trạng thái Vault (như node sealed) trên health/API endpoint. Cần xem **nơi sinh response**, đường dẫn và response body phù hợp trước khi kết luận `503` luôn do proxy.
+HTTP `503` can also come from Vault's own state (such as a sealed node) on health/API endpoints. Inspect **who generated the response**, the path, and the response body before assuming every `503` comes from a proxy.
 
-Không ghi đầy đủ `X-Vault-Token`, proxy credentials, Vault AppRole secret ID, JWT, private key hoặc nội dung KV/Transit/PKI nhạy cảm vào log. Khi phân tích HTTP request, ghi **loại thao tác**, hostname/route (không chứa bí mật), mã lỗi, độ trễ và root cause là đủ cho phần lớn chẩn đoán.
+Never log full `X-Vault-Token` values, proxy credentials, Vault AppRole secret IDs, JWTs, private keys, or sensitive KV/Transit/PKI payloads. When analyzing HTTP requests, logging **operation type**, hostname/route (without secrets), error code, latency, and root cause is sufficient for most investigations.
 
-## 11. Kiểm thử tích hợp theo đúng topology
+## 11. Integration Testing Matching the Real Topology
 
-Đối với Spring Vault, **kiểm thử phải đi qua HTTP transport và authentication thực tế**, vì một lệnh curl đơn lẻ không chứng minh `VaultTemplate`, session manager hoặc Spring Cloud Vault bootstrap đang dùng đúng proxy.
+For Spring Vault, **tests must exercise the actual HTTP transport and authentication setup**, because a standalone `curl` command does not prove `VaultTemplate`, session managers, or Spring Cloud Vault bootstrap use the right proxy.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Direct từ đúng Pod/VM | DNS, TCP và TLS thành công nếu mạng cho phép; Vault trả response health/API phù hợp. |
-| Bắt buộc forward proxy | Java kết nối tới proxy, proxy tạo CONNECT tunnel, TLS xác minh Vault/điểm kết thúc đúng. |
-| `NO_PROXY`/bypass route | Lưu lượng tới Vault nội bộ đi direct khi cấu hình Java hỗ trợ và yêu cầu kiến trúc như vậy. |
-| Proxy cần authentication | Thử sai/thiếu credentials dẫn đến lỗi proxy được phân loại riêng; không nhầm với Vault `403`. |
-| Reverse proxy thêm path prefix | Request `/v1/*` được chuyển đúng; không nhân đôi `/v1` hoặc `/vault`. |
-| Ingress TLS termination hoặc passthrough | CA/SAN khớp với đúng endpoint; nếu dùng cert auth, Vault có được danh tính client cần thiết. |
-| HA failover/redirect | Ứng dụng có thể truy cập địa chỉ redirect nếu xuất hiện; không bị lặp redirect hoặc lỗi TLS. |
-| Proxy/LB idle connection bị đóng | Connection pool khôi phục hợp lý, không retry vô hạn hay làm mất token/lease renewal. |
-| Vault 403/404/5xx | Tách lỗi policy/mount/backend khỏi lỗi DNS, TCP, proxy và TLS. |
+| Direct from the actual Pod/VM | DNS, TCP, and TLS succeed when permitted by network; Vault returns expected health/API response. |
+| Mandatory forward proxy | Java connects to proxy, proxy opens CONNECT tunnel, TLS verifies Vault/termination endpoint properly. |
+| `NO_PROXY`/bypass route | Traffic to internal Vault goes direct when supported by Java config and required by architecture. |
+| Proxy requiring authentication | Wrong/missing credentials produce a distinct proxy error; not confused with Vault `403`. |
+| Reverse proxy adding a path prefix | `/v1/*` requests are forwarded accurately; neither `/v1` nor `/vault` is duplicated. |
+| Ingress TLS termination or passthrough | CA/SAN matches the right endpoint; if using cert auth, Vault receives the required client identity. |
+| HA failover/redirect | Application can reach redirect targets if issued; no redirect loops or TLS errors. |
+| Proxy/LB closes idle connection | Connection pool recovers cleanly without infinite retries or missed token/lease renewals. |
+| Vault 403/404/5xx | Separates policy/mount/backend errors from DNS, TCP, proxy, and TLS failures. |
 
-Khi thử với KV, Transit hoặc PKI, chỉ sử dụng dữ liệu thử nghiệm và role/key được cho phép. Test retry của các API có tác dụng phụ nên được thiết kế để đối soát tài nguyên đã tạo, đặc biệt nếu phía client timeout nhưng Vault có thể đã xử lý thành công.
+When testing KV, Transit, or PKI, use only test data and authorized roles/keys. Retry tests for side-effecting APIs should reconcile created resources, especially if the client timed out while Vault may have succeeded.
 
-## 12. Bốn tình huống tự suy luận
+## 12. Four Reasoning Scenarios
 
-**Tình huống A — Curl dùng proxy được, Java lỗi timeout:** shell có `HTTPS_PROXY`, nhưng `SimpleClientHttpRequestFactory` trong Spring Vault chưa có proxy và JVM không được cấu hình tương ứng. Hãy kiểm tra route HTTP thực tế, đặt proxy vào request factory hoặc cơ chế JVM/client được phiên bản hỗ trợ; không thay Vault URI bằng proxy URL.
+**Scenario A — Curl works through the proxy, Java times out:** the shell sets `HTTPS_PROXY`, but `SimpleClientHttpRequestFactory` in Spring Vault has no proxy configured and the JVM is not configured accordingly. Inspect the actual HTTP route and configure the proxy on the request factory or via a version-supported JVM/client mechanism; never replace the Vault URI with the proxy URL.
 
-**Tình huống B — Pod đọc Vault nội bộ nhưng luôn đi qua egress proxy:** Vault Service có DNS `vault.vault.svc.cluster.local`, còn Java bị cấu hình global proxy. Nếu kiến trúc yêu cầu direct, cần xác minh bypass pattern **đúng với HTTP client Java**, network policy và DNS. Chỉ thêm `NO_PROXY` trong shell chưa chứng minh Java sẽ áp dụng.
+**Scenario B — Pod reads internal Vault yet always goes through the egress proxy:** the Vault Service has DNS `vault.vault.svc.cluster.local`, while Java has a global proxy configured. If the architecture expects direct traffic, verify bypass patterns **compatible with the Java HTTP client**, network policies, and DNS. Setting `NO_PROXY` in a shell does not prove Java applies it.
 
-**Tình huống C — Ingress trả 404 khi đọc KV v2:** URL ngoài là `https://gateway.example.com/vault`, gateway rewrite chưa bỏ `/vault`; Vault nhận `/vault/v1/secret/data/...` thay vì `/v1/secret/data/...`. Cần sửa hợp đồng định tuyến và xác minh client có hỗ trợ base path, không đổi policy để giải quyết lỗi rewrite.
+**Scenario C — Ingress returns 404 when reading KV v2:** the external URL is `https://gateway.example.com/vault`, and the gateway rewrite fails to strip `/vault`; Vault receives `/vault/v1/secret/data/...` instead of `/v1/secret/data/...`. Fix the routing contract and verify client base-path support rather than editing policies to fix a rewrite bug.
 
-**Tình huống D — Vault HA sau failover gửi redirect ra hostname nội bộ:** request ban đầu tới `https://vault.example.com` được, nhưng redirect chuyển sang `https://vault-node-2.internal:8200` mà Pod Java không phân giải được hoặc certificate không khớp. Cần kiểm tra `api_addr`, chính sách LB, DNS và chứng chỉ cho địa chỉ được client thực sự nhìn thấy.
+**Scenario D — Vault HA sends a redirect to an internal hostname after failover:** the initial call to `https://vault.example.com` succeeds, but a redirect points to `https://vault-node-2.internal:8200`, which the Java Pod cannot resolve or whose certificate fails matching. Check `api_addr`, LB policies, DNS, and certificates for the address the client actually sees.
 
-### Ghi nhớ
+### Key Takeaway
 
-Để Spring Vault kết nối ổn định, hãy tách **Vault endpoint** khỏi **forward proxy**, biết **TLS thực sự kết thúc ở đâu** và xác minh **DNS, TCP/port, policy mạng, /v1 API path, auth và policy Vault** theo từng hop. Khi triển khai qua Kubernetes, ingress hoặc Vault HA, cần kiểm tra đường redirect, bypass proxy, bootstrap client, timeout/pool và mọi luồng `VaultTemplate`, workload login, token/lease, KV, Transit, PKI bằng **đúng transport mà ứng dụng sử dụng**.
+For Spring Vault to connect reliably, separate the **Vault endpoint** from any **forward proxy**, know **where TLS actually terminates**, and verify **DNS, TCP/port, network policies, `/v1` API paths, auth, and Vault policies** hop by hop. When deploying across Kubernetes, ingresses, or Vault HA, test redirects, proxy bypass rules, bootstrap clients, timeouts/pools, and all `VaultTemplate`, workload login, token/lease, KV, Transit, and PKI flows using **the exact transport the application runs**.

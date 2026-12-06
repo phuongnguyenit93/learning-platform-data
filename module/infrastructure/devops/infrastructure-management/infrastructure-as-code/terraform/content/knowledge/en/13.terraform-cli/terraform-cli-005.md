@@ -1,62 +1,62 @@
-# Đọc thông tin cấu hình, state và plan bằng terraform show
+# Reading Configuration, State, and Plans with terraform show
 
-Terraform lưu thông tin về tài nguyên đang quản lý trong state và tạo ra kế hoạch khi so sánh cấu hình với trạng thái hiện tại. Khi cần review hoặc chẩn đoán, người vận hành phải đọc được các thông tin này mà không sửa trực tiếp state. Lệnh `terraform show` cung cấp cách xem state hiện tại hoặc một plan đã lưu dưới dạng dễ đọc cho con người hay JSON để tích hợp với công cụ khác.
+Terraform stores information about managed resources in state and generates a plan when comparing configuration against current state. When reviewing or diagnosing issues, operators need to read this information without editing state directly. The `terraform show` command provides a way to inspect current state or a saved plan in either human-readable form or JSON for integration with other tools.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, Terraform CLI là giao diện để khởi tạo, kiểm tra, lập kế hoạch và quản lý hạ tầng. Bài học tập trung vào cách sử dụng `terraform show` để xem state và plan, hiểu các phần quan trọng của kết quả, phân biệt với những lệnh truy vấn khác và bảo vệ dữ liệu nhạy cảm có thể xuất hiện trong đầu ra.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, the Terraform CLI is the interface to initialize, validate, plan, and manage infrastructure. This lesson focuses on using `terraform show` to view state and plans, understanding key parts of the output, distinguishing it from other query commands, and protecting sensitive data that can appear in its output.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Dùng `terraform show` để xem state hiện tại và plan file đã lưu.
-- Phân biệt đầu ra human-readable với JSON.
-- Nhận diện các phần chính trong state và saved plan.
-- Đọc hành động create, update, delete, replacement và giá trị chưa biết trong plan.
-- Chọn đúng lệnh giữa `terraform show`, `terraform state show` và `terraform output`.
-- Bảo vệ state, plan file và JSON output vì chúng có thể chứa dữ liệu nhạy cảm.
+- Use `terraform show` to inspect current state and saved plan files.
+- Distinguish human-readable output from JSON output.
+- Recognize the main sections of state and a saved plan.
+- Read create, update, delete, replacement actions, and unknown values in a plan.
+- Choose the right command among `terraform show`, `terraform state show`, and `terraform output`.
+- Protect state, plan files, and JSON outputs because they can contain sensitive data.
 
-## 1. terraform show dùng để làm gì?
+## 1. What Is terraform show Used For?
 
-`terraform show` hiển thị thông tin của state hiện tại hoặc nội dung của một plan đã lưu. Lệnh này chỉ đọc dữ liệu để trình bày; nó không apply kế hoạch, không sửa cấu hình HCL và không thay đổi tài nguyên từ hệ thống đích.
+`terraform show` displays information from the current state or the contents of a saved plan. This command only reads data for presentation; it does not apply a plan, edit HCL configuration, or modify resources on the target system.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```bash
 terraform show [options] [path]
 ```
 
-- Không truyền `path`: hiển thị state hiện tại của working directory và backend đã cấu hình.
-- Truyền đường dẫn tới saved plan: hiển thị nội dung của plan file đó.
-- Dùng `-json`: xuất dữ liệu ở định dạng JSON thay vì dạng trình bày cho con người.
-- Dùng `-no-color`: bỏ mã màu trong đầu ra human-readable, thuận tiện khi lưu log hoặc đọc trong CI.
+- Without `path`: displays the current state of the configured working directory and backend.
+- Passing a path to a saved plan: displays the contents of that plan file.
+- Using `-json`: outputs data in JSON format instead of human-readable presentation.
+- Using `-no-color`: omits ANSI color codes in human-readable output, convenient for saving logs or reading in CI.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Xem state hiện tại
+# View current state
 terraform show
 
-# Xem state hiện tại không có mã màu
+# View current state without color codes
 terraform show -no-color
 
-# Xem plan đã lưu
+# View a saved plan
 terraform show review.tfplan
 
-# Xem plan đã lưu dưới dạng JSON
+# View a saved plan as JSON
 terraform show -json review.tfplan
 ```
 
-`terraform show` là lệnh truy vấn cục bộ theo working directory và backend đang chọn. Trước khi đọc state, hãy xác nhận đúng thư mục root module, workspace và backend để tránh xem nhầm môi trường.
+`terraform show` is a local query command scoped to the active working directory and backend. Before reading state, verify the correct root module directory, workspace, and backend to avoid inspecting the wrong environment.
 
-## 2. Xem state hiện tại bằng terraform show
+## 2. Viewing Current State with terraform show
 
-Sau khi đã khởi tạo và apply một cấu hình, Terraform có state ghi nhận các resource mà nó quản lý. Chạy:
+After initializing and applying a configuration, Terraform has state recording the resources it manages. Run:
 
 ```bash
 terraform show
 ```
 
-Đầu ra human-readable thường nhóm thông tin theo resource và module. Ví dụ rút gọn:
+Human-readable output typically groups information by resource and module. Condensed example:
 
 ```text
 # terraform_data.service:
@@ -77,38 +77,38 @@ Outputs:
 service_name = "orders-api"
 ```
 
-Ví dụ cho thấy state đang ghi nhận địa chỉ resource, ID và các thuộc tính đã biết. Đầu ra thực tế phụ thuộc resource, provider, module và phiên bản Terraform.
+The example shows that state records the resource address, ID, and known attributes. Actual output depends on the resource, provider, module, and Terraform version.
 
-State là dữ liệu Terraform dùng để liên kết địa chỉ trong cấu hình với đối tượng thực tế. Nó có thể chứa thuộc tính nhạy cảm, ID tài khoản, endpoint nội bộ hoặc dữ liệu do provider trả về. Vì vậy, không xem state như một file log thông thường.
+State is the data Terraform uses to map configuration addresses to real-world objects. It can contain sensitive attributes, account IDs, internal endpoints, or data returned by providers. Therefore, do not treat state like an ordinary log file.
 
-### State local và remote
+### Local and Remote State
 
-Với local backend mặc định, state thường được lưu trong `terraform.tfstate` tại root module. Với remote backend, state nằm ở dịch vụ lưu trữ từ xa theo cấu hình backend. `terraform show` vẫn có thể hiển thị state hiện tại thông qua backend đang chọn; không cần giả định rằng luôn có một file `terraform.tfstate` cục bộ.
+With the default local backend, state is typically stored in `terraform.tfstate` inside the root module. With a remote backend, state resides in a remote storage service according to the backend configuration. `terraform show` still displays current state through the active backend; do not assume a local `terraform.tfstate` file always exists.
 
-Trước khi chạy lệnh, xác nhận workspace:
+Before running the command, verify the workspace:
 
 ```bash
 terraform workspace show
 terraform workspace list
 ```
 
-Workspace khác nhau có thể trỏ tới state khác nhau. Nếu chạy `terraform show` trong workspace không đúng, kết quả có thể không phải tài nguyên bạn đang tìm.
+Different workspaces can point to different state. Running `terraform show` in the wrong workspace may display resources different from what you are looking for.
 
-## 3. Xem saved plan bằng terraform show
+## 3. Viewing a Saved Plan with terraform show
 
-Khi cần review kế hoạch trước khi apply, lưu plan vào file:
+When you need to review a plan before applying, save the plan to a file:
 
 ```bash
 terraform plan -out=review.tfplan
 ```
 
-Sau đó đọc nội dung bằng:
+Then read its contents with:
 
 ```bash
 terraform show review.tfplan
 ```
 
-Đầu ra hiển thị các hành động Terraform dự kiến thực hiện. Ví dụ rút gọn:
+The output shows the actions Terraform intends to take. Condensed example:
 
 ```text
   # terraform_data.service will be updated in-place
@@ -122,79 +122,79 @@ terraform show review.tfplan
 Plan: 0 to add, 1 to change, 0 to destroy.
 ```
 
-Kết quả cho biết resource được dự kiến cập nhật tại chỗ. Saved plan có thể được dùng ở bước apply:
+The output indicates the resource is planned for an in-place update. The saved plan can then be used in the apply step:
 
 ```bash
 terraform apply review.tfplan
 ```
 
-Khi quy trình yêu cầu review plan, hãy apply đúng plan file đã được duyệt. Nếu state hoặc cấu hình thay đổi khiến plan không còn hợp lệ, Terraform có thể từ chối apply; khi đó cần tạo plan mới và review lại.
+When a workflow requires plan review, apply the exact approved plan file. If state or configuration changes such that the plan is no longer valid, Terraform may refuse to apply it; in that case, generate a new plan and review it again.
 
-`terraform show` chỉ trình bày nội dung saved plan. Nó không xác minh rằng người review đã phê duyệt, không đảm bảo plan còn mới và không thực hiện thay đổi hạ tầng.
+`terraform show` only displays the contents of a saved plan. It does not verify reviewer approval, does not guarantee the plan is still fresh, and does not perform infrastructure changes.
 
-## 4. Đọc ký hiệu thay đổi trong plan
+## 4. Reading Change Symbols in a Plan
 
-Khi xem saved plan, cần nhận diện hành động mà Terraform dự kiến thực hiện:
+When viewing a saved plan, recognize the action Terraform intends to take:
 
-| Ký hiệu | Ý nghĩa | Câu hỏi khi review |
+| Symbol | Meaning | Review Questions |
 | --- | --- | --- |
-| `+` | Tạo resource | Resource mới có đúng môi trường, tên, quyền và chi phí không? |
-| `~` | Cập nhật tại chỗ | Thuộc tính nào thay đổi? API có thể gây gián đoạn không? |
-| `-` | Xóa resource | Có mất dữ liệu hoặc làm gián đoạn dịch vụ không? |
-| `-/+` | Xóa resource cũ rồi tạo resource mới | Có khoảng trống dịch vụ hoặc nguy cơ mất dữ liệu không? |
-| `+/-` | Tạo resource mới rồi xóa resource cũ | Có đủ quota và có xung đột tên/định danh không? |
-| `<=` | Đọc data source | Dữ liệu truy vấn có ảnh hưởng tới resource khác không? |
+| `+` | Create resource | Does the new resource have the right environment, name, permissions, and cost? |
+| `~` | Update in-place | Which attributes change? Could the API cause downtime? |
+| `-` | Delete resource | Will data be lost or service disrupted? |
+| `-/+` | Destroy old resource then create new resource | Will there be a service gap or risk of data loss? |
+| `+/-` | Create new resource then destroy old resource | Are there sufficient quotas and any name/identifier conflicts? |
+| `<=` | Read data source | Does the queried data affect other resources? |
 
-Các dấu này xuất hiện ở đầu block hoặc trong diff thuộc tính. Đọc cả block resource và dòng tổng kết ở cuối plan; đừng chỉ dựa vào số lượng add/change/destroy.
+These symbols appear at the top of a block or in attribute diffs. Read both the resource block and the summary line at the end of the plan; do not rely solely on add/change/destroy counts.
 
-Một replacement thường đóng góp một thao tác tạo và một thao tác xóa. Vì vậy, `Plan: 1 to add, 0 to change, 1 to destroy` có thể là một resource bị thay thế, không nhất thiết là hai resource độc lập.
+A single replacement typically contributes one create action and one delete action. Therefore, `Plan: 1 to add, 0 to change, 1 to destroy` may represent one replaced resource, not necessarily two independent resources.
 
-## 5. Hiểu giá trị known after apply
+## 5. Understanding `known after apply` Values
 
-Một số thuộc tính chỉ được provider xác định trong hoặc sau khi tạo resource, chẳng hạn ID, endpoint, địa chỉ IP hoặc thông tin do API cấp. Khi chưa biết giá trị tại thời điểm plan, Terraform hiển thị:
+Some attributes are only determined by the provider during or after resource creation, such as IDs, endpoints, IP addresses, or API-assigned fields. When a value is unknown at plan time, Terraform displays:
 
 ```text
 id       = (known after apply)
 endpoint = (known after apply)
 ```
 
-Điều này không nhất thiết là lỗi. Nó cho biết giá trị chưa thể xác định trước khi apply. Nếu resource khác tham chiếu giá trị đó, Terraform sử dụng dependency graph để sắp xếp thứ tự thực hiện.
+This is not necessarily an error. It indicates the value cannot be determined before apply. If another resource references that value, Terraform uses the dependency graph to order execution.
 
-Khi review, hãy kiểm tra xem giá trị unknown có hợp lý không và resource phụ thuộc nào sẽ nhận giá trị sau apply. Nếu một thuộc tính quan trọng cho định tuyến, bảo mật hoặc kết nối chưa biết, hãy hiểu cách hệ thống sử dụng giá trị đó trước khi phê duyệt.
+During review, check whether the unknown value makes sense and which dependent resources will receive it after apply. If an attribute critical to routing, security, or connectivity is unknown, understand how the system uses that value before approving.
 
-## 6. Xem cấu trúc state và plan bằng JSON
+## 6. Inspecting State and Plan Structure with JSON
 
-Để tích hợp với công cụ phân tích hoặc pipeline, dùng `-json`:
+To integrate with analysis tools or pipelines, use `-json`:
 
 ```bash
-# State hiện tại
+# Current state
 terraform show -json
 
 # Saved plan
 terraform show -json review.tfplan
 ```
 
-JSON biểu diễn dữ liệu có cấu trúc, thuận tiện để lọc resource, kiểm tra hành động hoặc tạo báo cáo. Một số phần thường gặp:
+JSON represents structured data, convenient for filtering resources, checking actions, or generating reports. Common top-level fields include:
 
-| Trường | Nội dung khái quát |
+| Field | General Contents |
 | --- | --- |
-| `format_version` | Phiên bản định dạng JSON của Terraform. |
-| `terraform_version` | Phiên bản Terraform đã tạo dữ liệu. |
-| `values` | Giá trị state hiện tại theo cấu trúc module/resource. |
-| `planned_values` | Giá trị dự kiến sau khi áp dụng plan. |
-| `resource_changes` | Danh sách resource và hành động thay đổi được lập kế hoạch. |
-| `resource_drift` | Các khác biệt thực tế được phát hiện trong quá trình refresh plan, nếu có. |
-| `prior_state` | State trước khi áp dụng plan. |
-| `configuration` | Biểu diễn cấu hình Terraform liên quan đến plan. |
-| `output_changes` | Thay đổi dự kiến của output. |
-| `variables` | Các giá trị đầu vào liên quan tới plan, khi có trong định dạng. |
-| `checks` | Kết quả hoặc trạng thái các kiểm tra được biểu diễn trong plan. |
+| `format_version` | Terraform JSON output format version. |
+| `terraform_version` | Terraform version that produced the data. |
+| `values` | Current state values structured by module/resource. |
+| `planned_values` | Expected values after applying the plan. |
+| `resource_changes` | List of resources and planned change actions. |
+| `resource_drift` | Real-world differences detected during plan refresh, if any. |
+| `prior_state` | State prior to applying the plan. |
+| `configuration` | Representation of Terraform configuration related to the plan. |
+| `output_changes` | Planned output changes. |
+| `variables` | Input values associated with the plan, when present in the format. |
+| `checks` | Results or statuses of checks represented in the plan. |
 
-Không phải mọi trường đều xuất hiện trong cả state JSON và plan JSON. Cấu trúc cụ thể phụ thuộc loại dữ liệu và phiên bản định dạng. Khi xây dựng công cụ đọc JSON, hãy kiểm tra `format_version` và xử lý trường có thể vắng mặt.
+Not every field appears in both state JSON and plan JSON. Exact structure depends on the data type and format version. When building JSON consumers, check `format_version` and handle optional fields safely.
 
-### Ví dụ cấu trúc plan JSON
+### Plan JSON Structure Example
 
-Một phần `resource_changes` có thể có dạng rút gọn:
+A `resource_changes` entry may look like this condensed example:
 
 ```json
 {
@@ -216,111 +216,111 @@ Một phần `resource_changes` có thể có dạng rút gọn:
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-- `address`: địa chỉ đầy đủ của resource instance.
-- `mode`: resource được quản lý (`managed`) hay data source (`data`).
-- `change.actions`: hành động như `create`, `read`, `update`, `delete`, hoặc chuỗi hành động biểu thị replacement.
-- `change.before`: giá trị trước thay đổi.
-- `change.after`: giá trị dự kiến sau thay đổi.
-- `change.after_unknown`: đánh dấu những phần chỉ biết sau apply.
-- `change.replace_paths`: các đường dẫn thuộc tính dẫn tới replacement nếu có.
+- `address`: full address of the resource instance.
+- `mode`: managed resource (`managed`) or data source (`data`).
+- `change.actions`: actions such as `create`, `read`, `update`, `delete`, or a sequence of actions representing replacement.
+- `change.before`: values before the change.
+- `change.after`: expected values after the change.
+- `change.after_unknown`: marks fields only known after apply.
+- `change.replace_paths`: attribute paths that triggered replacement, if any.
 
-Không nên hard-code một giả định rằng `actions` luôn chỉ có một phần tử. Replacement có thể được biểu diễn bằng nhiều hành động; thứ tự hành động thể hiện trình tự dự kiến. Công cụ tiêu thụ JSON nên xử lý đầy đủ các dạng hành động được tài liệu Terraform quy định.
+Do not hard-code an assumption that `actions` always has only one element. Replacements can be represented by multiple actions; their order reflects the intended execution sequence. JSON consumers should handle all action forms specified by Terraform documentation.
 
-## 7. Phân biệt show với state show và output
+## 7. Distinguishing show from state show and output
 
-Ba lệnh này phục vụ các mục đích khác nhau:
+These three commands serve different purposes:
 
-| Lệnh | Dùng khi | Phạm vi kết quả |
+| Command | When to Use | Output Scope |
 | --- | --- | --- |
-| `terraform show` | Muốn xem toàn bộ state hiện tại hoặc saved plan | Nhiều resource, module và output trong state/plan. |
-| `terraform state show ADDRESS` | Muốn kiểm tra một resource instance cụ thể trong state | Một địa chỉ resource cụ thể. |
-| `terraform output` | Muốn lấy các output đã khai báo trong state | Chỉ các output của root module, hoặc một output được chỉ định. |
+| `terraform show` | Want to inspect the entire current state or a saved plan | Multiple resources, modules, and outputs in state/plan. |
+| `terraform state show ADDRESS` | Want to inspect one specific resource instance in state | One specific resource address. |
+| `terraform output` | Want to retrieve outputs declared in state | Only root module outputs, or a specified output. |
 
-Ví dụ:
+Examples:
 
 ```bash
-# Xem toàn bộ state
+# View entire state
 terraform show
 
-# Xem một resource cụ thể
+# View a specific resource
 terraform state show 'terraform_data.service["api"]'
 
-# Xem toàn bộ output
+# View all outputs
 terraform output
 
-# Xem một output
+# View a single output
 terraform output service_endpoint
 ```
 
-`terraform state show` hữu ích khi biết địa chỉ resource và muốn đọc nhanh các thuộc tính của riêng instance đó. `terraform output` phù hợp khi pipeline hoặc người dùng chỉ cần giá trị đầu ra đã công bố. `terraform show` phù hợp hơn khi cần xem toàn cảnh hoặc đọc một saved plan.
+`terraform state show` is useful when you know the resource address and want to quickly read attributes for that single instance. `terraform output` is suitable when a pipeline or user only needs published output values. `terraform show` is better suited when you need the full picture or want to read a saved plan.
 
-## 8. Đọc state sau refresh và drift
+## 8. Reading State After Refresh and Drift
 
-State có thể thay đổi sau khi Terraform refresh dữ liệu từ provider. Khi chạy plan, Terraform thường truy vấn hệ thống đích để cập nhật hiểu biết về trạng thái thực tế. Nếu phát hiện khác biệt so với state trước đó, plan có thể biểu diễn drift và hành động Terraform dự kiến để đưa hạ tầng về cấu hình.
+State can change after Terraform refreshes data from providers. When running a plan, Terraform normally queries target systems to update its understanding of actual state. If differences from prior state are found, the plan can display drift and the actions Terraform proposes to reconcile infrastructure with configuration.
 
-Để xem những thay đổi state có thể được cập nhật mà không thay đổi hạ tầng, dùng:
+To see what state updates would be recorded without modifying infrastructure, run:
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Sau khi xem xét, có thể dùng `terraform apply -refresh-only` để ghi nhận trạng thái mới vào state mà không thực hiện thay đổi cấu hình trên hạ tầng. Đây là thao tác có tác động tới state, vì vậy vẫn cần review và tuân theo quy trình môi trường.
+After review, you can run `terraform apply -refresh-only` to record the new state without applying configuration changes to infrastructure. This operation modifies state, so it still requires review and adherence to environment procedures.
 
-Sau refresh-only, có thể xem lại state:
+After a refresh-only apply, you can inspect state again:
 
 ```bash
 terraform show
 ```
 
-`terraform show` phản ánh state đang được chọn tại thời điểm chạy. Nó không tự so sánh state với một bản sao lịch sử hoặc cho biết ai đã thay đổi tài nguyên. Để điều tra nguồn drift, cần kết hợp audit log, lịch sử API, log của controller và thông tin từ hệ thống đích.
+`terraform show` reflects the currently selected state at the time it runs. It does not compare state with a historical copy or reveal who modified a resource. To investigate the source of drift, combine audit logs, API history, controller logs, and target system records.
 
-## 9. Cẩn trọng với dữ liệu nhạy cảm
+## 9. Caution with Sensitive Data
 
-State, saved plan và JSON output có thể chứa thông tin nhạy cảm như mật khẩu, token, thuộc tính kết nối, dữ liệu người dùng hoặc cấu hình nội bộ. Đánh dấu variable/output bằng `sensitive = true` giúp Terraform che một số giá trị trong đầu ra human-readable, nhưng không loại bỏ dữ liệu khỏi state hoặc saved plan.
+State, saved plans, and JSON output can contain sensitive information such as passwords, tokens, connection strings, user data, or internal configuration. Marking a variable or output with `sensitive = true` causes Terraform to redact some values in human-readable output, but it does not strip that data from state or saved plans.
 
-Đặc biệt, đầu ra `terraform show -json` có thể chứa giá trị nhạy cảm ở dạng rõ, kể cả khi chúng được đánh dấu sensitive trong HCL. Vì vậy:
+In particular, `terraform show -json` output can contain sensitive values in plaintext, even when marked sensitive in HCL. Therefore:
 
-- Không đăng JSON output hoặc saved plan lên ticket, chat hay kho lưu trữ công khai.
-- Giới hạn quyền đọc state, plan file và log CI/CD.
-- Dùng backend có mã hóa và kiểm soát truy cập phù hợp.
-- Không commit `terraform.tfstate`, state backup hoặc saved plan vào Git.
-- Xóa hoặc lưu trữ plan file theo chính sách bảo mật sau khi hoàn tất review.
-- Khi chia sẻ ví dụ hoặc log, loại bỏ secret và định danh môi trường nhạy cảm.
+- Do not post JSON output or saved plans to tickets, chats, or public repositories.
+- Restrict read permissions on state, plan files, and CI/CD logs.
+- Use backends with encryption and proper access controls.
+- Do not commit `terraform.tfstate`, state backups, or saved plans to Git.
+- Delete or archive plan files per security policy after review completes.
+- When sharing examples or logs, scrub secrets and sensitive environment identifiers.
 
-Một số lệnh có thể ghi toàn bộ JSON ra màn hình hoặc file. Hãy kiểm tra quyền truy cập của nơi lưu trước khi chạy trong pipeline.
+Some commands can print entire JSON structures to the screen or a file. Verify storage access permissions before running them in a pipeline.
 
-## 10. Đọc cấu hình trong JSON plan
+## 10. Reading Configuration in Plan JSON
 
-Khi dùng `terraform show -json` với saved plan, đầu ra có thể chứa phần `configuration` mô tả cấu hình đã được dùng để lập kế hoạch. Phần này giúp công cụ phân tích liên hệ resource trong plan với biểu diễn cấu hình.
+When using `terraform show -json` on a saved plan, the output may include a `configuration` section describing the configuration used to build the plan. This section helps analysis tools map resources in the plan back to configuration definitions.
 
-Tuy nhiên, nếu chỉ muốn đọc mã nguồn HCL, hãy mở các file `.tf` trong root module hoặc module tương ứng. `terraform show` không phải trình định dạng lại toàn bộ source code và không thay thế tài liệu cấu hình.
+However, if you just want to read HCL source code, open the `.tf` files in the root module or corresponding module. `terraform show` is not a general source code formatter and does not replace configuration files.
 
-Phân biệt:
+Distinguish between:
 
-- File `.tf`: nguồn cấu hình do người dùng viết và quản lý bằng Git.
-- State: thông tin Terraform đang lưu về các đối tượng được quản lý.
-- Saved plan: kết quả tính toán cụ thể giữa cấu hình, state và thông tin provider tại thời điểm plan.
-- JSON plan: biểu diễn máy đọc được của saved plan, bao gồm giá trị, hành động và thông tin cấu hình liên quan.
+- `.tf` files: source configuration written by users and managed in Git.
+- State: information Terraform currently stores about managed objects.
+- Saved plan: specific calculation comparing configuration, state, and provider data at plan time.
+- JSON plan: machine-readable representation of a saved plan, including values, actions, and related configuration info.
 
-Không dùng state để suy ra toàn bộ cấu hình nguồn vì state chủ yếu lưu trạng thái tài nguyên, không phải bản sao nguyên vẹn của các file HCL.
+Do not use state to reconstruct full source configuration, because state mainly stores resource state rather than a verbatim copy of HCL files.
 
-## 11. Quy trình review state và plan bằng terraform show
+## 11. State and Plan Review Workflow with terraform show
 
-Một quy trình review cơ bản có thể thực hiện như sau:
+A basic review workflow can follow these steps:
 
-1. Xác nhận đúng root module, workspace, backend và tài khoản/region đích.
-2. Chạy `terraform validate` để kiểm tra cấu hình.
-3. Chạy `terraform plan -out=review.tfplan` để tạo plan có thể review.
-4. Chạy `terraform show review.tfplan` để đọc các hành động dự kiến.
-5. Tìm resource có create, update, delete hoặc replacement; xem các thuộc tính unknown và output changes.
-6. Kiểm tra tác động tới dữ liệu, downtime, chi phí, quyền truy cập và resource phụ thuộc.
-7. Chỉ lưu hoặc chia sẻ JSON output nếu nơi lưu được bảo vệ phù hợp.
-8. Sau khi plan được phê duyệt, apply đúng saved plan theo quy trình của nhóm.
-9. Dùng `terraform show`, `terraform state show` hoặc `terraform output` để xác minh state và output sau triển khai.
+1. Confirm the right root module, workspace, backend, and target account/region.
+2. Run `terraform validate` to check configuration validity.
+3. Run `terraform plan -out=review.tfplan` to create a reviewable plan.
+4. Run `terraform show review.tfplan` to read planned actions.
+5. Check resources with create, update, delete, or replacement actions; inspect unknown attributes and output changes.
+6. Assess impacts on data, downtime, cost, access permissions, and dependent resources.
+7. Only store or share JSON output if storage is properly protected.
+8. Once the plan is approved, apply the exact saved plan per team procedure.
+9. Use `terraform show`, `terraform state show`, or `terraform output` to verify state and outputs after deployment.
 
-Ví dụ lệnh:
+Example commands:
 
 ```bash
 terraform validate
@@ -328,29 +328,29 @@ terraform plan -out=review.tfplan
 terraform show -no-color review.tfplan
 ```
 
-Nếu cần đầu ra máy đọc được:
+If machine-readable output is needed:
 
 ```bash
 terraform show -json review.tfplan
 ```
 
-Kết quả JSON cần được xử lý như dữ liệu nhạy cảm. Không nên dùng `terraform show -json` như một cách thay thế review nội dung; công cụ tự động có thể giúp phân loại nhưng người review vẫn cần hiểu hành động và tác động của plan.
+JSON output must be handled as sensitive data. Do not use `terraform show -json` as a substitute for reviewing content; automated tools can help classify changes, but reviewers still need to understand the plan's actions and impact.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy saved plan | Sai đường dẫn hoặc file chưa được tạo bằng `terraform plan -out` | Kiểm tra working directory và tên file plan. |
-| `terraform show` hiển thị state khác mong đợi | Đang ở sai root module, backend hoặc workspace | Xác nhận thư mục, `terraform workspace show` và cấu hình backend. |
-| Plan file không còn áp dụng được | State hoặc cấu hình thay đổi sau khi plan được tạo | Tạo plan mới, review lại và dùng đúng plan mới. |
-| JSON có nhiều trường hoặc trường vắng mặt | Cấu trúc phụ thuộc loại state/plan và `format_version` | Kiểm tra phiên bản định dạng và xử lý trường tùy chọn. |
-| Giá trị sensitive xuất hiện trong JSON | JSON có thể chứa giá trị thực dù HCL đánh dấu sensitive | Hạn chế quyền truy cập và không phát tán JSON output. |
-| Không thấy một resource trong state | Resource thuộc workspace khác, chưa được import/apply hoặc đã bị xóa | Kiểm tra workspace, `terraform state list` và trạng thái hệ thống đích. |
-| Nhầm state với plan | Hai loại dữ liệu có mục đích và cấu trúc khác nhau | Xác định lệnh đang đọc state hiện tại hay file plan được truyền vào. |
+| Saved plan not found | Wrong path or file was not created with `terraform plan -out` | Check working directory and plan filename. |
+| `terraform show` shows unexpected state | Wrong root module, backend, or workspace | Verify directory, `terraform workspace show`, and backend config. |
+| Plan file can no longer be applied | State or configuration changed after the plan was created | Generate a new plan, re-review, and use the new plan. |
+| JSON has extra or missing fields | Structure depends on state/plan type and `format_version` | Check format version and handle optional fields safely. |
+| Sensitive values appear in JSON | JSON can contain plaintext values even if HCL marks them sensitive | Restrict access and do not distribute JSON output. |
+| Resource missing from state | Resource belongs to another workspace, was not imported/applied, or was deleted | Check workspace, `terraform state list`, and target system status. |
+| Confusing state with a plan | The two data types have different purposes and structures | Check whether the command is reading current state or a passed plan file. |
 
-## 13. Bài thực hành
+## 13. Hands-on Exercise
 
-Tạo một root module nhỏ dùng resource tích hợp `terraform_data`, không cần tài khoản cloud:
+Create a small root module using the built-in `terraform_data` resource, requiring no cloud account:
 
 ```hcl
 terraform {
@@ -379,29 +379,29 @@ output "service_summary" {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete these steps:
 
-1. Chạy `terraform init`, `terraform validate` và `terraform plan`.
-2. Chạy `terraform apply` trong thư mục lab để tạo state ban đầu.
-3. Chạy `terraform show` và xác định địa chỉ resource, ID, input, output.
-4. Chạy `terraform state show terraform_data.service` và so sánh phạm vi với `terraform show`.
-5. Chạy `terraform output` và xác định output root module.
-6. Đổi `service_port` từ `8080` sang `8081`, tạo saved plan bằng `terraform plan -out=review.tfplan`.
-7. Chạy `terraform show review.tfplan`; xác định thuộc tính nào thay đổi và hành động là update hay replacement.
-8. Chạy `terraform show -json review.tfplan`; tìm `resource_changes`, `change.actions`, `before` và `after`.
-9. Apply đúng plan đã lưu, sau đó chạy `terraform show` để xác nhận state mới.
-10. Dùng `terraform destroy` trong thư mục lab để dọn resource thử nghiệm.
+1. Run `terraform init`, `terraform validate`, and `terraform plan`.
+2. Run `terraform apply` in the lab directory to create initial state.
+3. Run `terraform show` and identify the resource address, ID, input, and output.
+4. Run `terraform state show terraform_data.service` and compare its scope with `terraform show`.
+5. Run `terraform output` and identify the root module output.
+6. Change `service_port` from `8080` to `8081` and create a saved plan with `terraform plan -out=review.tfplan`.
+7. Run `terraform show review.tfplan`; identify which attribute changes and whether the action is an update or replacement.
+8. Run `terraform show -json review.tfplan`; locate `resource_changes`, `change.actions`, `before`, and `after`.
+9. Apply the exact saved plan, then run `terraform show` to confirm the updated state.
+10. Use `terraform destroy` in the lab directory to clean up the test resource.
 
-Trong báo cáo, giải thích khác biệt giữa state hiện tại và saved plan, vì sao JSON cần được bảo vệ, và lệnh nào phù hợp khi chỉ cần xem một resource hoặc một output.
+In your report, explain the difference between current state and a saved plan, why JSON must be protected, and which command is best when you only need to inspect one resource or one output.
 
-## Tự kiểm tra
+## Self-Check
 
-- `terraform show` không có đối số hiển thị dữ liệu nào?
-- Làm thế nào để xem nội dung một saved plan?
-- `terraform show -json` khác đầu ra human-readable ở điểm nào?
-- Những trường JSON nào giúp xác định hành động của resource?
-- `known after apply` có nghĩa là gì?
-- `terraform show`, `terraform state show` và `terraform output` khác nhau thế nào?
-- Vì sao state và plan file cần được bảo vệ?
-- Vì sao `sensitive = true` không làm JSON output trở thành an toàn để chia sẻ?
-- Khi nào nên dùng refresh-only plan và cần chú ý điều gì sau đó?
+- What data does `terraform show` display with no arguments?
+- How do you inspect the contents of a saved plan?
+- How does `terraform show -json` differ from human-readable output?
+- Which JSON fields identify resource actions?
+- What does `known after apply` mean?
+- How do `terraform show`, `terraform state show`, and `terraform output` differ?
+- Why must state and plan files be protected?
+- Why does `sensitive = true` not make JSON output safe to share?
+- When should a refresh-only plan be used, and what should you watch out for afterward?

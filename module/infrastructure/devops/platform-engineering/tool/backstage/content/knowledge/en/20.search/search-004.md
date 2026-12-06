@@ -1,44 +1,44 @@
-# Lựa chọn search engine theo tính năng và module được hỗ trợ
+# Selecting a Search Engine Based on Supported Features and Modules
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Backstage Search là lớp tích hợp để tìm nội dung trong Developer Portal. Nó kết nối frontend và các plugin cung cấp dữ liệu với một search engine được lựa chọn cho từng Backstage instance. Khi thiết kế Search, nhóm platform phải quyết định hai việc độc lập: engine nào phù hợp với quy mô và yêu cầu vận hành; collator/module nào sẽ đưa dữ liệu mong muốn vào chỉ mục.
+Backstage Search is an integration layer for searching content in a Developer Portal. It connects the frontend and data-providing plugins to a search engine selected for each Backstage instance. When designing Search, the platform team must make two independent decisions: which engine fits the scale and operational requirements; and which collators/modules will feed the desired data into the index.
 
-Ví dụ, PostgreSQL phù hợp khi Backstage đã sử dụng PostgreSQL và chỉ mục có quy mô vừa. Elasticsearch/OpenSearch phù hợp khi tổ chức cần một cụm tìm kiếm chuyên dụng và muốn tinh chỉnh query hoặc index. Lunr tiện cho phát triển local, nhưng tài liệu Backstage không khuyến nghị dùng làm engine production. Dù chọn engine nào, muốn tìm Software Catalog, TechDocs, Stack Overflow hay wiki nội bộ thì vẫn cần collator tương ứng.
+For example, PostgreSQL fits when Backstage already uses PostgreSQL and the index is medium-sized. Elasticsearch/OpenSearch fits when an organization needs a dedicated search cluster and wants to fine-tune queries or indexes. Lunr is convenient for local development, though Backstage documentation does not recommend using it as a production engine. Regardless of the chosen engine, searching Software Catalog, TechDocs, Stack Overflow, or an internal wiki still requires the corresponding collator.
 
-Bài học thuộc chương **Tìm kiếm** của module **DEVOPS_BACKSTAGE**. Module kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Sau bài này, bạn có thể:
+This lesson belongs to the **Search** chapter of the **DEVOPS_BACKSTAGE** module. The module combines Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. After this lesson, you will be able to:
 
-- Phân biệt Search backend, search engine, collator, document, index và query translator.
-- So sánh Lunr, PostgreSQL và Elasticsearch/OpenSearch theo tính năng, quy mô và chi phí vận hành.
-- Chọn engine theo database hiện có, số lượng tài liệu, yêu cầu relevance và năng lực vận hành.
-- Xác định module lập chỉ mục Software Catalog, TechDocs và Stack Overflow.
-- Phân biệt engine module với collator module.
-- Bổ sung nguồn dữ liệu bằng community collator hoặc custom collator.
-- Cấu hình backend và frontend Search, lịch index, filter và query.
-- Kiểm thử, giám sát và xử lý sự cố của search index.
+- Distinguish between the Search backend, search engine, collator, document, index, and query translator.
+- Compare Lunr, PostgreSQL, and Elasticsearch/OpenSearch by features, scale, and operational cost.
+- Select an engine based on existing databases, document volume, relevance requirements, and operational capacity.
+- Identify modules that index Software Catalog, TechDocs, and Stack Overflow.
+- Distinguish an engine module from a collator module.
+- Add data sources using community collators or custom collators.
+- Configure the Search backend and frontend, index schedules, filters, and queries.
+- Test, monitor, and troubleshoot the search index.
 
-## 2. Kiến trúc Search: engine lưu chỉ mục, collator cung cấp dữ liệu
+## 2. Search Architecture: Engine Stores Indexes, Collators Provide Data
 
-### 2.1. Các thành phần
+### 2.1. Components
 
-Backstage Search không phải một search engine. Đây là lớp tích hợp với các thành phần:
+Backstage Search is not a search engine. It is an integration layer with the following components:
 
-- **Search backend** nhận truy vấn từ frontend, quản lý index và phối hợp các module.
-- **Search engine** lưu trữ chỉ mục và thực hiện truy vấn.
-- **Collator** lấy dữ liệu từ một nguồn, chuyển thành các document có thể tìm kiếm.
-- **Decorator** bổ sung, biến đổi hoặc lọc metadata giữa collator và indexer.
-- **Query translator** chuyển truy vấn trừu tượng của Backstage thành truy vấn mà engine cụ thể hiểu.
-- **Search frontend** hiển thị ô tìm kiếm, bộ lọc, loại kết quả và danh sách kết quả.
+- **Search backend** receives queries from the frontend, manages indexes, and coordinates modules.
+- **Search engine** stores indexes and executes queries.
+- **Collator** fetches data from a source and converts it into searchable documents.
+- **Decorator** adds, transforms, or filters metadata between the collator and the indexer.
+- **Query translator** converts Backstage's abstract query into a query understood by a specific engine.
+- **Search frontend** renders the search bar, filters, result types, and result list.
 
-Một document tối thiểu có các trường title, text và location. Có thể thêm kind, owner, tags, namespace hoặc lifecycle để hiển thị và lọc kết quả.
+A document has at minimum `title`, `text`, and `location` fields. `kind`, `owner`, `tags`, `namespace`, or `lifecycle` can be added to display and filter results.
 
-### 2.2. Luồng dữ liệu
+### 2.2. Data Flow
 
 ```mermaid
 flowchart TD
     A["Software Catalog"] --> C["Catalog collator"]
     B["TechDocs"] --> D["TechDocs collator"]
-    X["Wiki / ADR / API nội bộ"] --> E["Community hoặc custom collator"]
+    X["Wiki / ADR / Internal API"] --> E["Community or custom collator"]
     C --> F["Documents"]
     D --> F
     E --> F
@@ -52,48 +52,48 @@ flowchart TD
     Q --> U
 ```
 
-Ví dụ, Catalog collator có thể tạo document cho Component payments-api; TechDocs collator tạo document cho từng trang tài liệu; custom collator có thể tạo document cho bài viết runbook trong hệ thống nội bộ.
+For example, the Catalog collator can create a document for the `payments-api` Component; the TechDocs collator creates a document for each documentation page; and a custom collator can create documents for runbook articles in an internal system.
 
-### 2.3. Engine module và collator module
+### 2.3. Engine Modules vs. Collator Modules
 
-| Module | Trách nhiệm | Ví dụ |
+| Module | Responsibility | Example |
 | --- | --- | --- |
-| @backstage/plugin-search-backend | Search API và điều phối nền tảng | Backend Search |
-| @backstage/plugin-search-backend-module-pg | Kết nối engine PostgreSQL | Lưu và truy vấn index trong PostgreSQL |
-| @backstage/plugin-search-backend-module-elasticsearch | Kết nối Elasticsearch/OpenSearch | Lưu và truy vấn index trong cụm search |
-| @backstage/plugin-search-backend-module-catalog | Đưa entity Catalog vào index | Component, API, System, Resource |
-| @backstage/plugin-search-backend-module-techdocs | Đưa trang TechDocs vào index | Hướng dẫn, kiến trúc, runbook |
-| @backstage/plugin-search-backend-module-stack-overflow-collator | Đưa câu hỏi Stack Overflow vào index | Câu hỏi kỹ thuật |
+| @backstage/plugin-search-backend | Search API and platform orchestration | Search backend |
+| @backstage/plugin-search-backend-module-pg | Connects to the PostgreSQL engine | Stores and queries indexes in PostgreSQL |
+| @backstage/plugin-search-backend-module-elasticsearch | Connects to Elasticsearch/OpenSearch | Stores and queries indexes in a search cluster |
+| @backstage/plugin-search-backend-module-catalog | Feeds Catalog entities into the index | Component, API, System, Resource |
+| @backstage/plugin-search-backend-module-techdocs | Feeds TechDocs pages into the index | Guides, architecture, runbooks |
+| @backstage/plugin-search-backend-module-stack-overflow-collator | Feeds Stack Overflow questions into the index | Technical questions |
 
-Engine module quyết định nơi lưu và cách truy vấn document. Collator module quyết định document nào được tạo từ nguồn dữ liệu. Cài Elasticsearch module không tự làm cho nội dung Confluence hoặc GitHub Discussions xuất hiện trong kết quả; cần cài collator cho từng nguồn đó.
+The engine module determines where documents are stored and how they are queried. The collator module determines which documents are produced from a data source. Installing the Elasticsearch module does not automatically make Confluence or GitHub Discussions content appear in results; you must install a collator for each of those sources.
 
-## 3. So sánh ba search engine được hỗ trợ
+## 3. Comparing the Three Supported Search Engines
 
-Tài liệu Backstage hiện hành liệt kê Lunr, PostgreSQL và Elasticsearch/OpenSearch. Elasticsearch/OpenSearch và Lunr được đánh dấu hỗ trợ; PostgreSQL được đánh dấu community-supported.
+Current Backstage documentation lists Lunr, PostgreSQL, and Elasticsearch/OpenSearch. Elasticsearch/OpenSearch and Lunr are marked as supported; PostgreSQL is marked as community-supported.
 
-### 3.1. Bảng so sánh
+### 3.1. Comparison Table
 
-| Tiêu chí | Lunr | PostgreSQL | Elasticsearch / OpenSearch |
+| Criterion | Lunr | PostgreSQL | Elasticsearch / OpenSearch |
 | --- | --- | --- | --- |
-| Kiểu triển khai | In-memory trong Search backend | Dùng PostgreSQL đã có của Backstage | Cụm search riêng hoặc dịch vụ managed |
-| Module | Search backend tích hợp sẵn | search-backend-module-pg | search-backend-module-elasticsearch |
-| Hỗ trợ theo docs | Supported | Community supported | Supported |
-| Phiên bản | Đi kèm Search backend | PostgreSQL 12 trở lên | Elasticsearch 8.19 trở lên; OpenSearch 1.x và 2.x |
-| Dịch vụ bổ sung | Không | Không nếu đã có PostgreSQL | Có cluster/service search riêng |
-| Phù hợp | Local development, demo | Portal vừa, muốn tận dụng PostgreSQL | Cần search service chuyên dụng và khả năng tinh chỉnh |
-| Giới hạn | Index trong memory; không khuyến nghị production | Cần PostgreSQL 12+; tài liệu nêu hiệu năng tốt với hàng chục nghìn document | Cần vận hành cluster, xác thực, dung lượng index và nâng cấp tương thích |
+| Deployment model | In-memory inside the Search backend | Uses Backstage's existing PostgreSQL | Dedicated search cluster or managed service |
+| Module | Built into Search backend | search-backend-module-pg | search-backend-module-elasticsearch |
+| Support per docs | Supported | Community supported | Supported |
+| Version | Bundled with Search backend | PostgreSQL 12 or higher | Elasticsearch 8.19+; OpenSearch 1.x and 2.x |
+| Additional service | No | No if PostgreSQL already exists | Dedicated search cluster/service |
+| Best suited for | Local development, demos | Medium portals wanting to leverage PostgreSQL | Dedicated search service and tuning capabilities |
+| Limitations | In-memory index; not recommended for production | Requires PostgreSQL 12+; docs note good performance for tens of thousands of documents | Requires cluster operations, authentication, index storage, and compatibility upgrades |
 
-Không chọn engine chỉ theo số document. Cần đo thời gian index, query latency, concurrency, kích thước document, số backend node, độ mới dữ liệu và khả năng vận hành của đội platform.
+Do not select an engine solely by document count. Measure indexing duration, query latency, concurrency, document size, number of backend nodes, data freshness, and the platform team's operational capacity.
 
-### 3.2. Lunr: phát triển local
+### 3.2. Lunr: Local Development
 
-Lunr là engine in-memory tích hợp trong Search backend và là mặc định trong scaffold app chưa thay đổi cấu hình. Cài Search backend:
+Lunr is an in-memory engine built into the Search backend and is the default in an unmodified scaffolded app. Install the Search backend:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend
 ```
 
-Đăng ký backend:
+Register in the backend:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -103,19 +103,19 @@ backend.add(import('@backstage/plugin-search-backend'));
 backend.start();
 ```
 
-Lunr phù hợp để phát triển UI Search, demo hoặc thử nghiệm collator. Index nằm trong memory của tiến trình và cần được tạo lại khi restart. Khi có nhiều backend node, mỗi node có thể giữ trạng thái index khác nhau nếu lịch refresh không được điều phối. Tài liệu Backstage khuyến cáo dùng PostgreSQL hoặc Elasticsearch/OpenSearch cho production.
+Lunr is suitable for developing the Search UI, demos, or testing collators. The index resides in the process's memory and must be rebuilt on restart. When running multiple backend nodes, each node may hold a different index state if refresh schedules are not coordinated. Backstage documentation recommends using PostgreSQL or Elasticsearch/OpenSearch for production.
 
-### 3.3. PostgreSQL: tận dụng database hiện có
+### 3.3. PostgreSQL: Leveraging an Existing Database
 
-PostgreSQL Search dùng database manager mà các plugin Backstage khác cũng sử dụng. Tài liệu yêu cầu PostgreSQL 12 trở lên và mô tả hiệu năng phù hợp với hàng chục nghìn indexed documents.
+PostgreSQL Search uses the same database manager used by other Backstage plugins. Documentation requires PostgreSQL 12 or higher and describes performance as suitable for tens of thousands of indexed documents.
 
-Cài module:
+Install the module:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend @backstage/plugin-search-backend-module-pg
 ```
 
-Đăng ký backend:
+Register in the backend:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -126,9 +126,9 @@ backend.add(import('@backstage/plugin-search-backend-module-pg'));
 backend.start();
 ```
 
-Nếu ứng dụng đã cấu hình PostgreSQL, module PG có thể dùng cấu hình database đó. Không cần khai báo một PostgreSQL server thứ hai chỉ dành cho Search.
+If the application already configures PostgreSQL, the PG module can reuse that database configuration. You do not need to declare a second PostgreSQL server solely for Search.
 
-Module có tùy chọn highlight:
+The module includes highlighting options:
 
 ```yaml
 search:
@@ -142,7 +142,7 @@ search:
       maxFragments: 0
 ```
 
-Highlight sử dụng ts_headline của PostgreSQL. Nếu việc tạo headline ảnh hưởng hiệu năng, có thể tắt:
+Highlighting uses PostgreSQL's `ts_headline`. If headline generation impacts performance, it can be disabled:
 
 ```yaml
 search:
@@ -151,20 +151,20 @@ search:
       useHighlight: false
 ```
 
-Chọn PostgreSQL khi tổ chức đã có database ổn định, muốn giảm số dịch vụ phải vận hành và chỉ mục ở mức vừa. Nếu index tăng nhanh, query phức tạp hoặc Search ảnh hưởng workload database nghiệp vụ, hãy benchmark và cân nhắc engine chuyên dụng.
+Choose PostgreSQL when the organization already has a stable database, wants to minimize services to operate, and has a moderate index size. If the index grows rapidly, queries become complex, or Search affects the business database workload, benchmark and consider a dedicated engine.
 
-### 3.4. Elasticsearch/OpenSearch: search service chuyên dụng
+### 3.4. Elasticsearch/OpenSearch: Dedicated Search Service
 
-Backstage hỗ trợ Elasticsearch và OpenSearch. Phiên bản hiện hành được tài liệu liệt kê:
+Backstage supports Elasticsearch and OpenSearch. Current versions listed in documentation:
 
-| Engine | Phiên bản |
+| Engine | Version |
 | --- | --- |
-| Elasticsearch | 8.19 trở lên |
-| OpenSearch | 1.x và 2.x |
+| Elasticsearch | 8.19 and higher |
+| OpenSearch | 1.x and 2.x |
 
-Elasticsearch 7.x không còn được hỗ trợ. Từ Backstage v1.55.0, module Elasticsearch dùng client v8 và yêu cầu Elasticsearch tối thiểu 8.19. Provider aws và opensearch dùng OpenSearch client.
+Elasticsearch 7.x is no longer supported. Starting from Backstage v1.55.0, the Elasticsearch module uses the v8 client and requires at least Elasticsearch 8.19. The `aws` and `opensearch` providers use the OpenSearch client.
 
-Cài và đăng ký module:
+Install and register the module:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend @backstage/plugin-search-backend-module-elasticsearch
@@ -179,7 +179,7 @@ backend.add(import('@backstage/plugin-search-backend-module-elasticsearch'));
 backend.start();
 ```
 
-Ví dụ cấu hình OpenSearch self-hosted:
+Self-hosted OpenSearch configuration example:
 
 ```yaml
 search:
@@ -191,7 +191,7 @@ search:
       password: ${SEARCH_PASSWORD}
 ```
 
-Ví dụ Elastic Cloud:
+Elastic Cloud example:
 
 ```yaml
 search:
@@ -203,7 +203,7 @@ search:
       password: ${ELASTIC_PASSWORD}
 ```
 
-Với AWS OpenSearch, cấu hình provider aws và endpoint. Authentication dùng AWS default credential chain hoặc cơ chế IAM phù hợp với runtime:
+With AWS OpenSearch, configure the `aws` provider and endpoint. Authentication uses the AWS default credential chain or an IAM mechanism appropriate for the runtime:
 
 ```yaml
 search:
@@ -212,15 +212,15 @@ search:
     node: https://search-example.eu-west-1.es.amazonaws.com
 ```
 
-Không lưu mật khẩu, API key hoặc AWS secret trong file cấu hình được commit. Dùng environment variables, secret manager hoặc workload identity.
+Do not store passwords, API keys, or AWS secrets in committed configuration files. Use environment variables, a secret manager, or workload identity.
 
-Elasticsearch/OpenSearch phù hợp khi cần tách workload Search khỏi database nghiệp vụ, có nhiều document type hoặc cần tinh chỉnh truy vấn, batch indexing và index lifecycle. Đội platform cần có năng lực vận hành cluster, shard, storage, backup và authentication.
+Elasticsearch/OpenSearch is suited when you need to isolate Search workloads from the business database, have many document types, or need fine-grained control over queries, batch indexing, and index lifecycle. The platform team needs operational capability for clusters, shards, storage, backups, and authentication.
 
-Search backend có abstraction để tích hợp engine khác, nhưng tài liệu Backstage chỉ liệt kê Lunr, PostgreSQL và Elasticsearch/OpenSearch là các engine có module hỗ trợ sẵn. Nếu dùng engine khác như Solr, tổ chức cần tự xây dựng adapter SearchEngine và query translator phù hợp; không nên coi đó là một module built-in.
+The Search backend has an abstraction to integrate other engines, but Backstage documentation only lists Lunr, PostgreSQL, and Elasticsearch/OpenSearch as engines with built-in supported modules. If using another engine such as Solr, the organization must build its own `SearchEngine` adapter and corresponding query translator; do not assume it is a built-in module.
 
-### 3.5. Các tính năng truy vấn riêng
+### 3.5. Engine-Specific Query Features
 
-Elasticsearch cho phép tinh chỉnh fuzzy matching và prefix length:
+Elasticsearch allows tuning fuzzy matching and prefix length:
 
 ```yaml
 search:
@@ -230,10 +230,10 @@ search:
       prefixLength: 3
 ```
 
-- fuzziness điều chỉnh khoảng cách ký tự cho phép trong kết quả gần đúng.
-- prefixLength quy định số ký tự đầu phải khớp chính xác.
+- `fuzziness` adjusts the allowed character edit distance in approximate matches.
+- `prefixLength` specifies the number of leading characters that must match exactly.
 
-Batch size mặc định của Elasticsearch là 1000. Với node nhỏ hoặc thread pool hạn chế, indexing có thể gặp 429 Too Many Requests ở bulk API. Có thể giảm batch size:
+The default Elasticsearch batch size is 1000. On small nodes or constrained thread pools, indexing may hit `429 Too Many Requests` on the bulk API. You can reduce the batch size:
 
 ```yaml
 search:
@@ -241,24 +241,24 @@ search:
     batchSize: 100
 ```
 
-batchKeyField cho phép dùng một field làm _id ổn định cho document khi cần update/lookup thường xuyên. Giá trị này phải duy nhất; nếu hai document dùng cùng giá trị, document sau có thể ghi đè document trước. Hầu hết triển khai không cần tự cấu hình trường này.
+`batchKeyField` allows using a field as a stable `_id` for documents when frequent updates/lookups are needed. This value must be unique; if two documents share the same value, the later document may overwrite the earlier one. Most deployments do not need to configure this field manually.
 
-## 4. Chọn module theo nguồn dữ liệu cần tìm
+## 4. Choosing Modules by Data Source to Search
 
-### 4.1. Các tích hợp được Backstage Search công bố
+### 4.1. Integrations Announced by Backstage Search
 
-Trang Search overview liệt kê Software Catalog, TechDocs và Stack Overflow là các plugin tích hợp với Backstage Search.
+The Search overview page lists Software Catalog, TechDocs, and Stack Overflow as plugins integrated with Backstage Search.
 
-| Nguồn dữ liệu | Collator/module | Nội dung được lập chỉ mục |
+| Data Source | Collator/Module | Indexed Content |
 | --- | --- | --- |
-| Software Catalog | @backstage/plugin-search-backend-module-catalog | Entity metadata và nội dung mô tả |
-| TechDocs | @backstage/plugin-search-backend-module-techdocs | Trang tài liệu của entity có TechDocs annotation |
-| Stack Overflow | @backstage/plugin-search-backend-module-stack-overflow-collator | Câu hỏi từ Stack Exchange API hoặc instance được cấu hình |
-| Nguồn nội bộ khác | Community module hoặc custom collator | ADR, wiki, GitHub Discussions, thông báo, runbook |
+| Software Catalog | @backstage/plugin-search-backend-module-catalog | Entity metadata and description content |
+| TechDocs | @backstage/plugin-search-backend-module-techdocs | Documentation pages of entities with the TechDocs annotation |
+| Stack Overflow | @backstage/plugin-search-backend-module-stack-overflow-collator | Questions from the Stack Exchange API or configured instance |
+| Other internal sources | Community module or custom collator | ADRs, wikis, GitHub Discussions, announcements, runbooks |
 
-Stack Overflow được liệt kê trong tích hợp Search overview; tài liệu Collators xếp package collator của nó trong nhóm community. Community module có thể khác nhau về phiên bản, chất lượng bảo trì, authentication và mức độ tương thích với Backstage release đang dùng. Cần kiểm tra package, repository và lịch phát hành trước khi đưa vào production.
+Stack Overflow is listed among Search overview integrations; the Collators documentation categorizes its collator package under community modules. Community modules may vary in version, maintenance quality, authentication, and compatibility with your Backstage release. Inspect the package, repository, and release history before putting one into production.
 
-Một số community collator được tài liệu liệt kê:
+Some community collators listed in the documentation:
 
 - @backstage-community/plugin-search-backend-module-explore
 - @backstage-community/search-backend-module-adr
@@ -268,11 +268,11 @@ Một số community collator được tài liệu liệt kê:
 - @backstage-community/plugin-search-backend-module-github-discussions
 - @backstage-community/plugin-search-backend-module-report-portal
 
-### 4.2. Catalog collator
+### 4.2. Catalog Collator
 
-Catalog collator đưa entity từ Software Catalog vào index. Người dùng có thể tìm Component, API, System, Resource, Group hoặc entity kind khác theo dữ liệu collator xuất.
+The Catalog collator feeds entities from the Software Catalog into the index. Users can search Components, APIs, Systems, Resources, Groups, or other entity kinds depending on the data emitted by the collator.
 
-Có thể lọc entity được index:
+Indexed entities can be filtered:
 
 ```yaml
 search:
@@ -285,9 +285,9 @@ search:
         spec.lifecycle: production
 ```
 
-Ví dụ này chỉ lấy Component/API có lifecycle production. Filter dùng cú pháp EntityFilterQuery. Có thể dùng nhiều nhánh điều kiện để tạo các nhóm entity khác nhau.
+This example only selects Components/APIs with lifecycle `production`. Filters use `EntityFilterQuery` syntax. Multiple condition branches can be used to include different entity groups.
 
-Lịch mặc định của Catalog collator là 10 phút. Có thể thay đổi:
+The default Catalog collator schedule is 10 minutes. It can be changed:
 
 ```yaml
 search:
@@ -302,13 +302,13 @@ search:
           minutes: 5
 ```
 
-Chỉ lọc entity khi có lý do nghiệp vụ rõ ràng. Nếu loại entity experimental hoặc API khỏi index, người dùng sẽ không tìm thấy chúng bằng Search dù chúng vẫn tồn tại trong Catalog.
+Only filter out entities when there is a clear business reason. If experimental entities or APIs are excluded from the index, users will not find them via Search even though they still exist in the Catalog.
 
-### 4.3. TechDocs collator
+### 4.3. TechDocs Collator
 
-TechDocs collator lập chỉ mục các trang TechDocs thuộc entity trong Catalog. Theo mặc định, collator tìm entity có annotation backstage.io/techdocs-ref.
+The TechDocs collator indexes TechDocs pages belonging to entities in the Catalog. By default, the collator looks for entities with the `backstage.io/techdocs-ref` annotation.
 
-Có thể cấu hình lịch riêng:
+A separate schedule can be configured:
 
 ```yaml
 search:
@@ -323,17 +323,17 @@ search:
           minutes: 10
 ```
 
-Nếu tài liệu đã publish nhưng không xuất hiện trong Search, kiểm tra annotation, TechDocs storage, module collator, lịch index và custom filter.
+If documentation is published but does not appear in Search, check the annotation, TechDocs storage, collator module, index schedule, and custom filters.
 
-### 4.4. Stack Overflow collator
+### 4.4. Stack Overflow Collator
 
-Stack Overflow collator bổ sung câu hỏi từ Stack Exchange API vào Search. Cài package:
+The Stack Overflow collator adds questions from the Stack Exchange API into Search. Install the package:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend-module-stack-overflow-collator
 ```
 
-Đăng ký module:
+Register the module:
 
 ```ts
 backend.add(import('@backstage/plugin-search-backend'));
@@ -342,26 +342,26 @@ backend.add(
 );
 ```
 
-Nguồn API được cấu hình theo môi trường:
+The API source is configured per environment:
 
 ```yaml
 stackoverflow:
   baseUrl: https://api.stackexchange.com/2.2
 ```
 
-Với Stack Overflow for Teams hoặc instance riêng, cần xem hướng dẫn của module về API key hoặc Personal Access Token. Không giả định module công khai có thể truy cập dữ liệu private nếu chưa cấu hình xác thực.
+For Stack Overflow for Teams or a private instance, check the module's guide regarding API keys or Personal Access Tokens. Do not assume the public module configuration can access private data without configuring authentication.
 
-### 4.5. Khi nào cần custom collator?
+### 4.5. When Is a Custom Collator Needed?
 
-Nếu nguồn dữ liệu chưa có module tương ứng, có thể viết custom collator cho runbook nội bộ, change log, deployment history hoặc bài viết kỹ thuật.
+If a data source does not have an existing module, you can write a custom collator for internal runbooks, changelogs, deployment history, or technical articles.
 
-Collator chuyển dữ liệu nguồn thành IndexableDocument với tối thiểu title, text và location. Tạo package bằng template:
+The collator converts source data into `IndexableDocument` objects with at least `title`, `text`, and `location`. Create a package using the template:
 
 ```bash
 yarn new --select search-collator-module
 ```
 
-Template sinh backend module và collator factory. Phần lõi minh họa:
+The template generates a backend module and a collator factory. Illustrative core logic:
 
 ```ts
 import { Readable } from 'node:stream';
@@ -403,23 +403,23 @@ export class RunbookCollatorFactory implements DocumentCollatorFactory {
 }
 ```
 
-Đây là phần lõi minh họa; module thực tế còn cần đăng ký collator với searchIndexRegistryExtensionPoint, inject logger/config/scheduler và viết test. Với nguồn lớn, dùng cursor pagination thay vì tải toàn bộ records vào memory. Thêm timeout, retry có giới hạn và xử lý lỗi API để một nguồn dữ liệu không làm treo toàn bộ indexing.
+This is illustrative core logic; a real module also needs to register the collator with `searchIndexRegistryExtensionPoint`, inject logger/config/scheduler, and include tests. For large sources, use cursor pagination instead of loading all records into memory. Add timeouts, bounded retries, and API error handling so one data source does not hang the entire indexing process.
 
-## 5. Cấu hình Search backend và frontend
+## 5. Configuring the Search Backend and Frontend
 
-### 5.1. Frontend Search
+### 5.1. Search Frontend
 
-Trong frontend system mới, cài hai package:
+In the new frontend system, install the two packages:
 
 ```bash
 yarn --cwd packages/app add @backstage/plugin-search @backstage/plugin-search-react
 ```
 
-Search page được tự động phát hiện và cung cấp route /search, mục Search trên sidebar và search modal. Các plugin frontend như Catalog và TechDocs có thể cung cấp result list item extension tương ứng.
+The Search page is automatically discovered and provides the `/search` route, the Search sidebar item, and the search modal. Frontend plugins such as Catalog and TechDocs can provide their corresponding result list item extensions.
 
-### 5.2. Backend dùng PostgreSQL, Catalog và TechDocs
+### 5.2. Backend with PostgreSQL, Catalog, and TechDocs
 
-Một cấu hình khởi đầu cho portal đã có PostgreSQL:
+A starter configuration for a portal that already has PostgreSQL:
 
 ```bash
 yarn --cwd packages/backend add \
@@ -429,7 +429,7 @@ yarn --cwd packages/backend add \
   @backstage/plugin-search-backend-module-techdocs
 ```
 
-Trong packages/backend/src/index.ts:
+In `packages/backend/src/index.ts`:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -444,13 +444,13 @@ backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 backend.start();
 ```
 
-Nếu dùng Elasticsearch/OpenSearch, thay module pg bằng elasticsearch và khai báo kết nối trong app-config.yaml. Hãy chọn một engine theo kiến trúc và kiểm tra cấu hình của phiên bản đang chạy.
+If using Elasticsearch/OpenSearch, replace the `pg` module with `elasticsearch` and declare the connection in `app-config.yaml`. Select one engine according to your architecture and verify the configuration for the running version.
 
-### 5.3. Frontend result type và filter
+### 5.3. Frontend Result Types and Filters
 
-Search page tự phát hiện result list item extensions được cung cấp bởi plugin đã cài. Có thể bổ sung filter hoặc result renderer riêng bằng blueprint của @backstage/plugin-search-react/alpha trong frontend system mới.
+The Search page automatically discovers result list item extensions provided by installed plugins. You can add custom filters or result renderers using blueprints from `@backstage/plugin-search-react/alpha` in the new frontend system.
 
-Ví dụ tạo renderer cho document type runbooks:
+Example creating a renderer for the `runbooks` document type:
 
 ```ts
 import { SearchResultListItemBlueprint } from '@backstage/plugin-search-react/alpha';
@@ -467,32 +467,32 @@ export const RunbookSearchResult = SearchResultListItemBlueprint.make({
 });
 ```
 
-Đặt predicate đủ cụ thể. Khi nhiều extension cùng khớp, extension đầu tiên được chọn; renderer fallback không có predicate nên đặt cuối. Với ứng dụng dùng frontend system cũ, cách cài đặt và tùy biến khác; hãy theo đúng tài liệu của frontend system đang sử dụng.
+Keep predicates sufficiently specific. When multiple extensions match, the first matching extension is chosen; a fallback renderer without a predicate should be placed last. For applications using the classic frontend system, installation and customization differ; follow the documentation for the frontend system you are using.
 
-## 6. Query, ranking và metadata
+## 6. Queries, Ranking, and Metadata
 
-### 6.1. Query translator tạo lớp tương thích
+### 6.1. Query Translator Provides a Compatibility Layer
 
-Frontend gửi truy vấn trừu tượng gồm search terms, filters và document types. Query translator chuyển các thành phần đó thành truy vấn riêng của engine. Translator đi kèm cung cấp biến đổi cơ bản; tổ chức có thể cần translator riêng để điều chỉnh cách tìm kiếm theo từ vựng nội bộ.
+The frontend sends an abstract query containing search terms, filters, and document types. The query translator converts these components into an engine-specific query. Built-in translators provide basic conversions; organizations may need a custom translator to adjust searching according to internal vocabulary.
 
-Không nên đưa cú pháp query riêng của Elasticsearch hoặc PostgreSQL trực tiếp vào mọi component frontend. Giữ frontend dùng Search API chung giúp đổi engine hoặc tinh chỉnh backend ít ảnh hưởng UI hơn.
+Do not embed Elasticsearch- or PostgreSQL-specific query syntax directly into every frontend component. Keeping the frontend on the shared Search API minimizes UI impact when swapping engines or tuning the backend.
 
-### 6.2. Ranking cần dữ liệu tốt
+### 6.2. Good Ranking Requires Good Data
 
-Kết quả phù hợp phụ thuộc vào cả engine lẫn document mà collator tạo. Các yếu tố có thể cải thiện:
+Relevant results depend on both the engine and the documents produced by collators. Factors that can improve relevance:
 
-- Tiêu đề dùng tên service/API quen thuộc.
-- Text chứa description, tags và từ khóa quan trọng.
-- Document có location đúng để mở nguồn.
-- Owner, kind, lifecycle và namespace được đưa vào metadata khi phù hợp.
-- Loại document được phân biệt rõ để frontend hiển thị đúng.
-- Metadata bổ sung như usage hoặc quality có thể được thêm qua decorator.
+- Titles use familiar service/API names.
+- Text includes descriptions, tags, and important keywords.
+- Documents have valid `location` values to open the source.
+- Owner, kind, lifecycle, and namespace are included in metadata when appropriate.
+- Document types are clearly distinguished so the frontend renders properly.
+- Additional metadata such as usage or quality can be added via decorators.
 
-Decorator chạy giữa collator và indexer, có thể bổ sung field, loại document hoặc thêm document. Ví dụ, có thể thêm thông tin usage vào entity để kết quả service đang được dùng nhiều dễ được nhận biết hơn. Đừng giả định mọi engine sẽ xếp hạng giống nhau; hãy đánh giá bằng bộ truy vấn thực tế của lập trình viên.
+Decorators run between the collator and indexer and can add fields, filter documents, or add documents. For example, usage metrics can be added to entities so heavily used services are easier to recognize. Do not assume all engines rank identically; evaluate with real developer query sets.
 
-### 6.3. Tùy chỉnh document từ Catalog và TechDocs
+### 6.3. Customizing Documents from Catalog and TechDocs
 
-DefaultCatalogCollatorFactory và DefaultTechDocsCollatorFactory hỗ trợ transformer để tùy chỉnh dữ liệu index. Ví dụ thêm tags vào entity:
+`DefaultCatalogCollatorFactory` and `DefaultTechDocsCollatorFactory` support transformers to customize indexed data. Example adding tags to an entity:
 
 ```ts
 const catalogEntityTransformer = (entity: Entity) => ({
@@ -504,30 +504,30 @@ const catalogEntityTransformer = (entity: Entity) => ({
 });
 ```
 
-Với TechDocs có thể thêm metadata từ entity hoặc từ từng document. Tuy nhiên, authorization không thể được sửa bằng entityTransformer; location chỉ có thể tùy chỉnh qua locationTemplate. Không xóa hoặc làm sai metadata liên quan tới quyền truy cập để khiến tài liệu riêng tư xuất hiện với người không có quyền.
+With TechDocs, metadata can be added from the entity or from each document. However, `authorization` cannot be modified via `entityTransformer`; `location` can only be customized via `locationTemplate`. Do not delete or alter access-related metadata to make private documents appear to unauthorized users.
 
-### 6.4. Highlighting và fuzzy search không giống nhau
+### 6.4. Highlighting and Fuzzy Search Are Not Identical
 
-PostgreSQL module cung cấp highlight options thông qua ts_headline. Elasticsearch module có tùy chọn fuzziness và prefix length. Các khả năng này không hoàn toàn giống nhau giữa engine.
+The PostgreSQL module provides highlight options via `ts_headline`. The Elasticsearch module has `fuzziness` and `prefixLength` options. These capabilities are not identical across engines.
 
-Khi lựa chọn engine, lập bộ truy vấn đại diện:
+When selecting an engine, build a representative query set:
 
-- Tên service viết đúng và viết sai một vài ký tự.
-- Từ khóa nằm trong title so với nằm trong body.
-- Tên viết tắt và alias nội bộ.
-- Filter theo kind, owner hoặc lifecycle.
-- Truy vấn tiếng Việt có dấu và không dấu nếu portal cần hỗ trợ cả hai.
-- Truy vấn trả về nhiều document cùng loại và khác loại.
+- Service names spelled accurately and misspelled by a few characters.
+- Keywords appearing in the title versus appearing in the body.
+- Acronyms and internal aliases.
+- Filters by kind, owner, or lifecycle.
+- Vietnamese queries with and without diacritics if the portal needs to support both.
+- Queries returning multiple documents of the same type and across different types.
 
-So sánh precision, recall, thời gian phản hồi và chất lượng snippet trên chính dữ liệu của tổ chức. Không chỉ dựa vào demo với một vài từ khóa tiếng Anh.
+Compare precision, recall, response time, and snippet quality on your organization's actual data. Do not rely solely on a demo with a few English keywords.
 
-## 7. Lịch index và độ mới dữ liệu
+## 7. Index Schedules and Data Freshness
 
-### 7.1. Search index được rebuild theo lịch
+### 7.1. Search Indexes Are Rebuilt on a Schedule
 
-Backstage Search tập trung vào lập chỉ mục bulk theo lịch, không cung cấp event-driven hoặc incremental index management như mục tiêu mặc định của kiến trúc. Mỗi collator có thể có lịch riêng. Catalog thường cần refresh thường xuyên hơn kho tài liệu ít thay đổi.
+Backstage Search focuses on scheduled bulk indexing, rather than providing event-driven or incremental index management as its default architectural goal. Each collator can have its own schedule. Catalog typically needs more frequent refreshes than slowly changing documentation repositories.
 
-Ví dụ:
+Example:
 
 ```yaml
 search:
@@ -546,133 +546,133 @@ search:
           minutes: 15
 ```
 
-Chọn frequency theo tốc độ thay đổi dữ liệu và thời gian hoàn thành một lần indexing. Nếu timeout ngắn hơn thời gian collator thực tế cần, job có thể liên tục thất bại hoặc không hoàn thành.
+Choose `frequency` based on data change velocity and how long an indexing run takes to finish. If `timeout` is shorter than the time a collator actually needs, jobs may repeatedly fail or fail to complete.
 
-### 7.2. Triển khai nhiều backend node
+### 7.2. Multi-Node Backend Deployments
 
-Khi nhiều backend node cùng chạy Search, lịch indexing phải được điều phối để tránh các node đồng thời rebuild một index. Scheduler phân tán của Backstage thường xử lý việc phối hợp này. Với Lunr in-memory, index của từng process không tự chia sẻ; vì vậy triển khai nhiều node có thể tạo kết quả khác nhau nếu mỗi node có lịch và trạng thái riêng.
+When multiple backend nodes run Search simultaneously, indexing schedules must be coordinated to prevent nodes from rebuilding the same index concurrently. Backstage's distributed scheduler normally handles this coordination. With in-memory Lunr, each process's index is not automatically shared; therefore, multi-node deployments can produce inconsistent results if each node keeps its own schedule and state.
 
-Đây là một lý do nữa để chọn engine production có storage dùng chung thay vì Lunr.
+This is another reason to choose a production engine with shared storage instead of Lunr.
 
-### 7.3. Theo dõi độ mới và chất lượng index
+### 7.3. Monitoring Index Freshness and Quality
 
-Nên theo dõi:
+Monitor:
 
-- Lần chạy thành công gần nhất của từng collator.
-- Thời gian chạy và số document được index.
-- Số lỗi khi đọc API nguồn hoặc khi ghi engine.
-- Tỷ lệ truy vấn không có kết quả.
-- Query latency theo document type.
-- Tình trạng dung lượng, memory, connection pool và bulk queue.
-- Độ trễ giữa lúc cập nhật Catalog/TechDocs và lúc kết quả mới xuất hiện.
+- Most recent successful run of each collator.
+- Run duration and number of documents indexed.
+- Errors reading source APIs or writing to the engine.
+- Zero-result query rate.
+- Query latency by document type.
+- Storage capacity, memory, connection pools, and bulk queues.
+- Lag between updating Catalog/TechDocs and new results appearing.
 
-Một Search page phản hồi nhanh nhưng dữ liệu index cũ vẫn là trải nghiệm tìm kiếm kém. Cần theo dõi cả query path và indexing path.
+A fast-responding Search page with stale index data is still a poor search experience. Monitor both the query path and the indexing path.
 
-## 8. Bảo mật và quyền truy cập
+## 8. Security and Access Control
 
-Search có thể gom nhiều nguồn dữ liệu vào một giao diện. Trước khi index một nguồn, xác định người dùng nào được phép đọc nó. Đặc biệt với wiki, issue, Stack Overflow for Teams hoặc runbook private:
+Search can aggregate multiple data sources into a single interface. Before indexing a source, determine which users are permitted to read it. Especially with wikis, issues, Stack Overflow for Teams, or private runbooks:
 
-- Chỉ index nội dung mà Backstage được phép truy cập.
-- Dùng service identity có quyền đọc tối thiểu.
-- Không đưa token, secret, private URL hoặc nội dung nhạy cảm vào text.
-- Xác minh quyền đọc ở nơi đích; link trong Search không tự cấp quyền.
-- Bảo đảm metadata authorization của Search được giữ nguyên.
-- Không coi filter UI là ranh giới bảo mật; quyền cần được kiểm tra ở backend và nguồn dữ liệu.
-- Nếu nguồn hỗ trợ phân quyền theo người dùng, cần thiết kế cách đồng bộ hoặc kiểm tra quyền tương ứng; không index toàn bộ nội dung private bằng một tài khoản service rộng quyền rồi hiển thị cho mọi người.
+- Only index content that Backstage is permitted to access.
+- Use a service identity with least-privilege read access.
+- Do not put tokens, secrets, private URLs, or sensitive content into `text`.
+- Verify read permissions at the destination; a link in Search does not grant access by itself.
+- Ensure Search authorization metadata is preserved.
+- Do not treat UI filters as a security boundary; permissions must be checked in the backend and at the data source.
+- If a source supports user-level permissions, design how permissions are synced or checked accordingly; do not index all private content using a broad-privilege service account and expose it to everyone.
 
-Với Elasticsearch/OpenSearch, bật TLS và authentication. Dùng API key hoặc service credential giới hạn quyền index/query theo nhu cầu. Luân chuyển secret và không commit credential vào repository.
+With Elasticsearch/OpenSearch, enable TLS and authentication. Use API keys or service credentials scoped to indexing/querying needs. Rotate secrets and do not commit credentials to the repository.
 
 ## 9. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Search page không xuất hiện | Frontend plugin chưa cài hoặc frontend system cấu hình khác | Kiểm tra package Search, plugin-search-react và route |
-| Search API trả lỗi | Backend Search chưa đăng ký hoặc engine module thiếu | Kiểm tra backend.add và log startup |
-| Có Catalog nhưng không có TechDocs | Thiếu TechDocs collator hoặc entity chưa có annotation | Kiểm tra module TechDocs và backstage.io/techdocs-ref |
-| Không thấy Stack Overflow | Chưa cài collator, sai base URL hoặc API credential | Kiểm tra module và cấu hình stackoverflow |
-| Kết quả cũ | Lịch collator chưa chạy hoặc job thất bại | Kiểm tra scheduler, timeout và log indexing |
-| Lunr trả kết quả không nhất quán | Nhiều backend node giữ index memory riêng | Dùng engine có storage dùng chung cho production |
-| PostgreSQL connection error | PostgreSQL chưa đạt version hoặc database config sai | Xác nhận PostgreSQL 12+ và database manager |
-| Elasticsearch 401/403 | Credential hoặc role thiếu quyền | Kiểm tra authentication, role index và query |
-| Elasticsearch 429 khi bulk | Batch size lớn so với thread pool | Giảm search.elasticsearch.batchSize và benchmark lại |
-| Elasticsearch 7 không kết nối sau upgrade | Backstage v1.55 yêu cầu Elasticsearch 8.19+ | Nâng cấp cluster hoặc lập kế hoạch migration |
-| Kết quả không được highlight | Highlight config tắt hoặc engine xử lý khác | Kiểm tra search.pg.highlightOptions hoặc query config |
-| Custom collator làm index chậm | Tải toàn bộ dữ liệu, API nguồn chậm hoặc pagination kém | Dùng cursor pagination, timeout và đo thời gian fetch |
-| Kết quả không có snippet | Document thiếu text hoặc transformer thay nội dung sai | Kiểm tra title, text, location |
-| Tài liệu private xuất hiện sai người | Collator không giữ metadata quyền hoặc nguồn index không phù hợp | Rà soát authorization và cách truy cập nguồn |
+| Search page does not appear | Frontend plugin not installed or frontend system configured differently | Check Search packages, `plugin-search-react`, and routes |
+| Search API returns errors | Search backend not registered or engine module missing | Check `backend.add` and startup logs |
+| Catalog works but TechDocs missing | Missing TechDocs collator or entity lacks annotation | Check TechDocs module and `backstage.io/techdocs-ref` |
+| Stack Overflow results missing | Collator not installed, wrong base URL, or missing API credentials | Check module and `stackoverflow` configuration |
+| Stale results | Collator schedule hasn't run or job failed | Check scheduler, timeout, and indexing logs |
+| Lunr returns inconsistent results | Multiple backend nodes hold separate in-memory indexes | Use a shared-storage engine for production |
+| PostgreSQL connection error | PostgreSQL version too old or database config invalid | Confirm PostgreSQL 12+ and database manager |
+| Elasticsearch 401/403 | Credentials or role lack permissions | Check authentication, index roles, and query roles |
+| Elasticsearch 429 on bulk | Batch size too large for thread pool | Lower `search.elasticsearch.batchSize` and re-benchmark |
+| Elasticsearch 7 fails to connect after upgrade | Backstage v1.55 requires Elasticsearch 8.19+ | Upgrade cluster or plan migration |
+| Results not highlighted | Highlight config disabled or engine handles differently | Check `search.pg.highlightOptions` or query config |
+| Custom collator slows indexing | Loading all data at once, slow source API, or poor pagination | Use cursor pagination, timeouts, and measure fetch time |
+| Results lack snippets | Document missing `text` or transformer altered content improperly | Check `title`, `text`, and `location` |
+| Private documents appear to wrong users | Collator did not preserve permission metadata or improper source indexed | Review authorization and source access method |
 
-## 10. Bài thực hành: chọn engine và module cho Developer Portal
+## 10. Hands-On Exercise: Choosing an Engine and Modules for a Developer Portal
 
-### Bối cảnh
+### Scenario
 
-Portal nội bộ hiện có PostgreSQL cho Catalog và Scaffolder. Người dùng cần tìm Component, API và TechDocs. Nhóm platform cũng muốn lập chỉ mục wiki vận hành và câu hỏi Stack Overflow for Teams. Tổng dữ liệu dự kiến ban đầu khoảng 15.000 document, có thể tăng theo số service và tài liệu.
+The internal portal currently uses PostgreSQL for Catalog and Scaffolder. Users need to search Components, APIs, and TechDocs. The platform team also wants to index operational wikis and Stack Overflow for Teams questions. Initial total data is estimated at around 15,000 documents, growing with new services and documentation.
 
-### Các bước thực hiện
+### Steps
 
-1. Ghi nhận số lượng entity, TechDocs page và nguồn dữ liệu cần index.
-2. Xác minh PostgreSQL đang dùng đạt phiên bản 12 trở lên.
-3. Dùng PostgreSQL Search module làm baseline vì portal đã có PostgreSQL và quy mô ban đầu ở mức vừa.
-4. Cài Search backend, PostgreSQL engine module, Catalog collator và TechDocs collator.
-5. Cài frontend Search plugin và kiểm tra route /search.
-6. Đặt lịch Catalog 10 phút và TechDocs 30 phút; theo dõi thời gian thực tế để điều chỉnh.
-7. Tạo bộ truy vấn kiểm thử cho tên service, API, owner, tag và cụm từ trong TechDocs.
-8. Cài Stack Overflow collator và cấu hình API endpoint/credential phù hợp với Teams.
-9. Tạo custom collator cho wiki vận hành; mỗi document có title, text, location và metadata cần thiết.
-10. Lọc dữ liệu wiki theo quyền truy cập và kiểm tra không index nội dung không được phép.
-11. Kiểm tra query latency, indexing duration, số document và chất lượng kết quả.
-12. Nếu workload vượt khả năng PostgreSQL hoặc cần tinh chỉnh search chuyên sâu, benchmark Elasticsearch/OpenSearch bằng cùng bộ dữ liệu và truy vấn.
-13. Nếu chọn Elasticsearch/OpenSearch, xác minh version hỗ trợ, authentication, TLS, batch size, index retention và backup.
-14. Ghi lại quyết định engine/module, lý do chọn, yêu cầu vận hành và cách rollback.
+1. Record the counts of entities, TechDocs pages, and data sources to index.
+2. Verify the running PostgreSQL version is 12 or higher.
+3. Use the PostgreSQL Search module as a baseline because the portal already has PostgreSQL and the initial scale is moderate.
+4. Install the Search backend, PostgreSQL engine module, Catalog collator, and TechDocs collator.
+5. Install the frontend Search plugin and verify the `/search` route.
+6. Set Catalog schedule to 10 minutes and TechDocs to 30 minutes; observe actual duration to tune.
+7. Build a test query suite covering service names, APIs, owners, tags, and phrases inside TechDocs.
+8. Install the Stack Overflow collator and configure API endpoints/credentials suited to Teams.
+9. Create a custom collator for operational wikis; each document has `title`, `text`, `location`, and required metadata.
+10. Filter wiki data by access permissions and verify unauthorized content is not indexed.
+11. Measure query latency, indexing duration, document counts, and result quality.
+12. If workload exceeds PostgreSQL capacity or deep search tuning is needed, benchmark Elasticsearch/OpenSearch with the same dataset and query suite.
+13. If choosing Elasticsearch/OpenSearch, verify supported versions, authentication, TLS, batch size, index retention, and backups.
+14. Document the engine/module decision, rationale, operational requirements, and rollback plan.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Engine được chọn theo workload, tính năng và năng lực vận hành.
-- Module engine và các collator được phân biệt rõ.
-- Catalog và TechDocs xuất hiện trong Search.
-- Stack Overflow hoặc wiki xuất hiện thông qua collator tương ứng.
-- Lịch index phù hợp với độ mới dữ liệu.
-- Bộ truy vấn kiểm thử có kết quả phù hợp và thời gian phản hồi đo được.
-- Không index dữ liệu private vượt quyền.
-- Có quy trình theo dõi lỗi indexing và độ trễ dữ liệu.
-- Có phương án nâng cấp hoặc chuyển engine khi quy mô tăng.
+- Engine selected based on workload, features, and operational capacity.
+- Engine modules and collators clearly distinguished.
+- Catalog and TechDocs appear in Search.
+- Stack Overflow or wiki appears through its respective collator.
+- Index schedule aligns with data freshness.
+- Test query suite returns relevant results with measured response times.
+- Private data is not indexed beyond permitted scope.
+- Procedures exist to monitor indexing errors and data lag.
+- Upgrade or engine migration plan exists as scale grows.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao Backstage Search không đồng nghĩa với một search engine cụ thể?
-2. Collator khác engine module như thế nào?
-3. Vì sao Lunr phù hợp cho local development nhưng không được khuyến nghị cho production?
-4. PostgreSQL Search yêu cầu tối thiểu phiên bản nào?
-5. Khi nào nên dùng Elasticsearch/OpenSearch thay PostgreSQL?
-6. Vì sao cài engine module không làm cho mọi plugin tự động có dữ liệu trong index?
-7. Catalog và TechDocs collator có vai trò gì?
-8. Khi nào cần community collator hoặc custom collator?
-9. Query translator giúp gì khi đổi engine?
-10. Vì sao Search index thường có độ trễ so với dữ liệu nguồn?
-11. batchSize ảnh hưởng ra sao tới Elasticsearch indexing?
-12. Vì sao filter ở frontend không thể thay thế authorization ở backend?
+1. Why is Backstage Search not synonymous with a specific search engine?
+2. How does a collator differ from an engine module?
+3. Why is Lunr suitable for local development but not recommended for production?
+4. What minimum PostgreSQL version does PostgreSQL Search require?
+5. When should Elasticsearch/OpenSearch be used instead of PostgreSQL?
+6. Why does installing an engine module not automatically populate every plugin's data into the index?
+7. What are the roles of the Catalog and TechDocs collators?
+8. When is a community collator or custom collator needed?
+9. How does the query translator help when switching engines?
+10. Why do Search indexes usually lag behind source data?
+11. How does `batchSize` affect Elasticsearch indexing?
+12. Why can frontend filters never replace backend authorization?
 
-## 11. Nguyên tắc lựa chọn search engine và module
+## 11. Principles for Selecting Search Engines and Modules
 
-- Chọn Lunr cho local development và thử nghiệm.
-- Cân nhắc PostgreSQL khi đã có PostgreSQL 12+ và quy mô index vừa.
-- Cân nhắc Elasticsearch/OpenSearch khi cần search cluster chuyên dụng và khả năng tinh chỉnh truy vấn.
-- Kiểm tra Elasticsearch 8.19+ hoặc OpenSearch 1.x/2.x theo tài liệu hiện hành.
-- Chọn engine module riêng với collator module theo từng nguồn dữ liệu.
-- Cài Catalog và TechDocs collator nếu muốn tìm entity và trang tài liệu.
-- Dùng Stack Overflow/community/custom collator cho nguồn ngoài các tích hợp cơ bản.
-- Dùng query translator và decorator để điều chỉnh truy vấn và metadata có căn cứ.
-- Điều chỉnh lịch indexing theo tốc độ thay đổi của nguồn.
-- Đo query latency, indexing duration và độ mới dữ liệu trước khi quyết định mở rộng.
-- Giữ authorization và credential an toàn khi index nội dung nội bộ.
-- Kiểm tra tương thích package và migration notes trước khi nâng cấp Backstage.
+- Choose Lunr for local development and experimentation.
+- Consider PostgreSQL when PostgreSQL 12+ is already available and index scale is moderate.
+- Consider Elasticsearch/OpenSearch when needing a dedicated search cluster and query tuning capabilities.
+- Verify Elasticsearch 8.19+ or OpenSearch 1.x/2.x per current documentation.
+- Select engine modules separately from collator modules per data source.
+- Install Catalog and TechDocs collators if you want to search entities and documentation pages.
+- Use Stack Overflow/community/custom collators for sources outside basic integrations.
+- Use query translators and decorators to tune queries and metadata thoughtfully.
+- Adjust indexing schedules to match source change velocity.
+- Measure query latency, indexing duration, and data freshness before deciding to scale.
+- Keep authorization and credentials secure when indexing internal content.
+- Check package compatibility and migration notes before upgrading Backstage.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Search Documentation](https://backstage.io/docs/features/search/): tính năng và danh sách plugin/engine được hỗ trợ.
-- [Backstage — Search Engines](https://backstage.io/docs/features/search/search-engines/): Lunr, PostgreSQL, Elasticsearch/OpenSearch, phiên bản và cấu hình.
-- [Backstage — Search Concepts](https://backstage.io/docs/features/search/concepts/): engine, query translator, document, collator, decorator và scheduler.
-- [Backstage — Collators](https://backstage.io/docs/features/search/collators/): Catalog, TechDocs, Stack Overflow và community collators.
-- [Backstage — Getting Started with Search](https://backstage.io/docs/features/search/getting-started/): cài frontend/backend và cấu hình module.
-- [Backstage — Writing Custom Collators](https://backstage.io/docs/features/search/custom-collators/): tạo collator module và kiểm thử document.
-- [Backstage — Search How-To Guides](https://backstage.io/docs/features/search/how-to-guides/): tùy chỉnh Catalog/TechDocs index, Search API và frontend.
-- [Backstage — Release v1.55.0](https://backstage.io/docs/releases/v1.55.0/): thay đổi Elasticsearch client và yêu cầu phiên bản tối thiểu.
+- [Backstage — Search Documentation](https://backstage.io/docs/features/search/): supported features, plugins, and engines.
+- [Backstage — Search Engines](https://backstage.io/docs/features/search/search-engines/): Lunr, PostgreSQL, Elasticsearch/OpenSearch, versions, and configuration.
+- [Backstage — Search Concepts](https://backstage.io/docs/features/search/concepts/): engine, query translator, document, collator, decorator, and scheduler.
+- [Backstage — Collators](https://backstage.io/docs/features/search/collators/): Catalog, TechDocs, Stack Overflow, and community collators.
+- [Backstage — Getting Started with Search](https://backstage.io/docs/features/search/getting-started/): installing frontend/backend and configuring modules.
+- [Backstage — Writing Custom Collators](https://backstage.io/docs/features/search/custom-collators/): creating collator modules and testing documents.
+- [Backstage — Search How-To Guides](https://backstage.io/docs/features/search/how-to-guides/): customizing Catalog/TechDocs indexes, Search API, and frontend.
+- [Backstage — Release v1.55.0](https://backstage.io/docs/releases/v1.55.0/): Elasticsearch client changes and minimum version requirements.

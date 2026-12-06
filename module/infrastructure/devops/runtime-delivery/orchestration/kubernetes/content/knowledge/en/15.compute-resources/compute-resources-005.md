@@ -1,83 +1,83 @@
-# Các lớp chất lượng dịch vụ Guaranteed, Burstable và BestEffort trong Kubernetes
+# Guaranteed, Burstable, and BestEffort Quality of Service Classes in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Kubernetes, container cần CPU và bộ nhớ (memory) để hoạt động. Khi nhiều Pod cùng chạy trên một node, scheduler phải đánh giá yêu cầu tài nguyên, còn kubelet và hệ điều hành phải xử lý việc tranh chấp CPU, thiếu bộ nhớ hoặc node bị áp lực tài nguyên. Kubernetes gán cho mỗi Pod một **QoS class (Quality of Service)**: `Guaranteed`, `Burstable` hoặc `BestEffort`. Lớp này phản ánh **cách khai báo CPU/memory requests và limits**, không phải nhãn đánh giá chất lượng ứng dụng.
+In Kubernetes, containers need CPU and memory to run. When multiple Pods share a node, the scheduler evaluates resource requests while kubelet and the OS handle CPU contention, memory scarcity, or node resource pressure. Kubernetes assigns every Pod a **QoS class (Quality of Service)**: `Guaranteed`, `Burstable`, or `BestEffort`. This class reflects **how CPU/memory requests and limits are declared**, not a label rating application code quality.
 
-Đây là bài thuộc chương **Tài nguyên tính toán** của lộ trình vận hành Kubernetes. Kiến thức về QoS kết nối việc triển khai Pod, Deployment, Service, scheduling, giám sát, autoscaling và khắc phục sự cố workload với nguyên tắc **trạng thái mong muốn và vận hành an toàn**.
+This lesson belongs to the **Compute Resources** chapter of the Kubernetes operations track. Understanding QoS connects Pod, Deployment, Service, scheduling, monitoring, autoscaling, and workload troubleshooting with **desired state and safe operations** principles.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ giữa `resources.requests`, `resources.limits` và QoS của **toàn Pod**.
-2. Phân biệt chính xác điều kiện xếp loại `Guaranteed`, `Burstable` và `BestEffort`, kể cả Pod có nhiều container hoặc init container.
-3. Hiểu QoS ảnh hưởng đến xử lý tranh chấp tài nguyên, node-pressure eviction và điểm OOM, nhưng **không phải cam kết tuyệt đối** về hiệu năng hay tính sẵn sàng.
-4. Đọc `status.qosClass`, Pod/Node conditions, Events và metrics để xác minh trạng thái thực tế.
-5. Phân tích trade-off khi chọn requests/limits, tránh CPU throttling, memory OOM, thiếu tài nguyên scheduling và lãng phí capacity.
-6. Thực hành tạo ba Pod thử nghiệm tương ứng ba lớp QoS, quan sát mà không cố tình gây thiếu bộ nhớ trên cluster.
+1. Explain the relationship between `resources.requests`, `resources.limits`, and **Pod-wide** QoS.
+2. Accurately distinguish conditions for `Guaranteed`, `Burstable`, and `BestEffort`, including multi-container Pods and init containers.
+3. Understand how QoS affects resource contention, node-pressure eviction, and OOM scoring, while **not being an absolute guarantee** of performance or availability.
+4. Inspect `status.qosClass`, Pod/Node conditions, Events, and metrics to verify actual state.
+5. Analyze trade-offs when selecting requests/limits to avoid CPU throttling, memory OOM, scheduling shortages, and wasted capacity.
+6. Practice creating three test Pods corresponding to the three QoS classes and observe them without intentionally exhausting cluster memory.
 
-## 1. Bức tranh tổng thể: requests, limits, QoS và node
+## 1. Big Picture: Requests, Limits, QoS, and Nodes
 
-Một Pod có nhiều tầng liên quan đến tài nguyên:
+A Pod involves multiple resource layers:
 
 ~~~mermaid
 flowchart LR
-    A["Manifest Pod / Deployment<br/>CPU & memory requests/limits"]
+    A["Pod / Deployment Manifest<br/>CPU & memory requests/limits"]
     B["Admission<br/>validation, LimitRange, quota"]
-    C["Scheduler<br/>đánh giá requests và node"]
-    D["Kubelet + runtime<br/>thiết lập cgroups và chạy container"]
-    E["Cạnh tranh tài nguyên<br/>CPU throttling, OOM, node pressure"]
+    C["Scheduler<br/>evaluates requests and nodes"]
+    D["Kubelet + runtime<br/>configures cgroups and runs containers"]
+    E["Resource contention<br/>CPU throttling, OOM, node pressure"]
     Q["Pod QoS class<br/>Guaranteed / Burstable / BestEffort"]
     A --> B --> C --> D --> E
     B --> Q
-    Q -.->|"tham gia một số chính sách xử lý áp lực"| E
+    Q -.->|"participates in certain pressure-handling policies"| E
 ~~~
 
-**Requests** và **limits** phục vụ hai mục đích khác nhau:
+**Requests** and **limits** serve two distinct purposes:
 
-| Trường | Ý nghĩa chính | Điều không nên suy diễn |
+| Field | Primary meaning | What must not be assumed |
 |---|---|---|
-| `resources.requests.cpu` | Nhu cầu CPU để scheduler tính khả năng đặt Pod; cũng ảnh hưởng trọng số phân chia CPU dưới cạnh tranh | Không có nghĩa Pod luôn được cấp một core CPU riêng, không bị chia sẻ. |
-| `resources.limits.cpu` | Mức CPU được thực thi giới hạn theo cơ chế runtime/cgroup thông thường | Không bảo đảm ứng dụng không gặp latency; giới hạn có thể gây CPU throttling. |
-| `resources.requests.memory` | Nhu cầu memory được scheduler tính khi bố trí Pod; góp phần vào cơ chế đánh giá khi node thiếu bộ nhớ | Không phải hard cap memory và không phải lượng RAM được giữ riêng tuyệt đối. |
-| `resources.limits.memory` | Giới hạn memory của container theo cgroup | Không đảm bảo container không bị OOM; sử dụng vượt giới hạn có thể dẫn đến OOMKilled. |
+| `resources.requests.cpu` | CPU demand used by the scheduler for Pod placement; also influences CPU sharing weight under contention | Does not mean the Pod always gets an exclusive, unshared CPU core. |
+| `resources.limits.cpu` | Enforced CPU cap under standard runtime/cgroup mechanisms | Does not guarantee zero latency; throttling can occur at the limit. |
+| `resources.requests.memory` | Memory demand evaluated by the scheduler during placement; factors into node memory shortage scoring | Not a hard memory cap and not an exclusively locked RAM reservation. |
+| `resources.limits.memory` | Cgroup memory limit on the container | Does not prevent OOM; exceeding it can result in `OOMKilled`. |
 
-Ký hiệu phổ biến:
+Common notation:
 
-- CPU `1000m` = 1 CPU, `250m` = 0,25 CPU, `100m` = 0,1 CPU.
-- Memory `64Mi` = 64 mebibyte (64 × 2²⁰ byte), `1Gi` = 1024Mi.
-- CPU dùng đại lượng **CPU time**, không phải clock speed; capacity và workload trên từng node có thể khác nhau.
-- Memory tính theo byte, có khác biệt giữa hậu tố thập phân `M`/`G` và nhị phân `Mi`/`Gi`.
+- CPU `1000m` = 1 CPU, `250m` = 0.25 CPU, `100m` = 0.1 CPU.
+- Memory `64Mi` = 64 mebibytes (64 × 2²⁰ bytes), `1Gi` = 1024Mi.
+- CPU measures **CPU time**, not clock speed; capacity and load vary per node.
+- Memory is measured in bytes, with differences between decimal `M`/`G` and binary `Mi`/`Gi` suffixes.
 
-Scheduler chủ yếu dùng **requests** và các điều kiện ràng buộc khác (affinity, taints, topology, volumes...) để quyết định node. Sau khi chạy, CPU/memory thực tế và việc bị giới hạn chịu ảnh hưởng của runtime, cgroups, kernel, QoS và các workload khác.
+The scheduler primarily uses **requests** plus other constraints (affinity, taints, topology, volumes, etc.) to pick a node. At runtime, actual CPU/memory consumption and enforcement depend on the runtime, cgroups, kernel, QoS, and neighboring workloads.
 
-### QoS do ai gán?
+### Who Assigns QoS?
 
-Kubernetes xác định QoS của Pod từ cấu hình CPU/memory liên quan, sau khi xét cấu hình thực tế được API server chấp nhận. Bạn thường đọc được nó tại:
+Kubernetes derives a Pod's QoS from its relevant CPU/memory configuration after inspecting the actual spec accepted by the API server. You normally read it via:
 
 ~~~bash
 kubectl -n qos-lab get pod qos-guaranteed \
   -o jsonpath='{.status.qosClass}'
 ~~~
 
-Lệnh sẽ trả về `Guaranteed`, `Burstable` hoặc `BestEffort` khi trạng thái Pod đã được kubelet ghi nhận. Đây là **thuộc tính của Pod**, không phải một trường bạn đặt trực tiếp kiểu `spec.qosClass: Guaranteed`.
+This returns `Guaranteed`, `Burstable`, or `BestEffort` once Pod status is populated by kubelet. It is a **computed Pod attribute**, not a field you set directly like `spec.qosClass: Guaranteed`.
 
-## 2. Ba lớp QoS: điều kiện nhận diện
+## 2. Three QoS Classes: Identification Criteria
 
-### 2.1. Bảng so sánh nhanh
+### 2.1. Quick Comparison Table
 
-| Lớp QoS | Điều kiện cốt lõi trong mô hình resources cấp container | Đặc điểm vận hành |
+| QoS class | Core requirement in the container-level resource model | Operational characteristics |
 |---|---|---|
-| **Guaranteed** | **Mỗi container** (kể cả init container thường) có request và limit cho **cả CPU lẫn memory**, và request **bằng** limit của từng loại tài nguyên | Khai báo tài nguyên ổn định, có lợi thế về xử lý áp lực tài nguyên theo các chính sách liên quan; đổi lại đặt chỗ scheduling cao. |
-| **Burstable** | Không đạt Guaranteed nhưng có **ít nhất một** CPU/memory request hoặc limit trong Pod | Cho phép request thấp hơn limit để tận dụng dư địa node; có thể bị ảnh hưởng khi dùng vượt request. |
-| **BestEffort** | Không có CPU/memory request và limit cho **bất kỳ container nào** trong Pod | Không dành CPU/memory theo requests; thường chịu nhiều rủi ro hơn khi node bị áp lực. |
+| **Guaranteed** | **Every container** (including regular init containers) has requests and limits for **both CPU and memory**, with request **equal** to limit for each | Consistent resource declaration with advantages in pressure-handling policies; requires higher scheduling reservations. |
+| **Burstable** | Does not qualify for Guaranteed, yet specifies **at least one** CPU/memory request or limit in the Pod | Allows requests below limits to utilize spare node headroom; more exposed when exceeding requests. |
+| **BestEffort** | No CPU/memory requests or limits on **any container** in the Pod | No CPU/memory reserved via requests; typically faces higher risk under node pressure. |
 
-**Phạm vi áp dụng:** đây là quy tắc phổ biến khi khai báo CPU/memory **ở cấp container**. Các phiên bản/tính năng mới hỗ trợ tài nguyên ở **cấp Pod** có thể mở rộng cách xác định QoS; khi dùng `spec.resources` ở cấp Pod hoặc các feature gate đặc biệt, cần đối chiếu tài liệu của đúng phiên bản cluster và quan sát `status.qosClass`. Ví dụ trong bài dùng mô hình khai báo truyền thống ở cấp container.
+**Scope note:** These are the standard rules for **container-level** CPU/memory declarations. Newer versions/features supporting **Pod-level** resources can extend QoS determination; when using `spec.resources` at the Pod level or specialized feature gates, check documentation for your exact cluster version and inspect `status.qosClass`. Examples here use the traditional container-level model.
 
-**Đừng nhầm:** QoS không phải ba loại Service hay ba cấp SLA được Kubernetes tự kiểm thử; nó chỉ là phân loại kỹ thuật từ resource spec.
+**Do not confuse:** QoS does not represent three Service tiers or three Kubernetes-enforced SLAs; it is purely a technical classification derived from the resource spec.
 
-### 2.2. `Guaranteed`: CPU và memory request phải bằng limit
+### 2.2. `Guaranteed`: CPU and Memory Requests Must Equal Limits
 
-Một Pod có **một container** đạt Guaranteed khi:
+A **single-container** Pod qualifies as Guaranteed when:
 
 ~~~yaml
 apiVersion: v1
@@ -99,26 +99,26 @@ spec:
           memory: "64Mi"
 ~~~
 
-Cả hai cặp đều trùng:
+Both pairs match:
 
 ~~~text
 CPU:    request = 100m   limit = 100m
-Memory: request = 64Mi  limit = 64Mi
+Memory: request = 64Mi   limit = 64Mi
 QoS:    Guaranteed
 ~~~
 
-Điều kiện phải đúng cho **tất cả container liên quan trong Pod**, không chỉ container ứng dụng chính. Nếu thêm container phụ hoặc init container không có CPU/memory request/limit tương ứng, Pod có thể mất lớp Guaranteed.
+The rule must hold for **every relevant container in the Pod**, not just the primary app container. Adding a helper container or init container without matching CPU/memory requests/limits drops the Pod out of Guaranteed.
 
-Guaranteed có thể phù hợp cho workload quan trọng, cần tài nguyên khai báo rõ ràng và dự đoán trước capacity. Nhưng:
+Guaranteed can suit critical workloads needing explicit resource declarations and predictable capacity planning. However:
 
-- Request cao có thể khiến Pod **Pending** khi cluster không có node đáp ứng.
-- CPU limit bằng request có thể gây **throttling** khi ứng dụng có nhu cầu burst CPU.
-- Memory limit vẫn có thể gây **OOMKilled** nếu tiến trình vượt giới hạn.
-- Lớp Guaranteed **không miễn nhiễm** với node failure, eviction trong mọi điều kiện, lỗi ứng dụng hoặc mất quorum.
+- High requests can leave the Pod **Pending** when nodes lack room.
+- Setting CPU limit equal to request can cause **throttling** during CPU bursts.
+- A memory limit can still trigger **`OOMKilled`** if the process exceeds its cap.
+- Guaranteed **is not immune** to node failures, eviction under all circumstances, application bugs, or quorum loss.
 
-### 2.3. `Burstable`: khai báo tài nguyên nhưng không đủ điều kiện Guaranteed
+### 2.3. `Burstable`: Declares Resources Without Meeting Guaranteed Criteria
 
-Ví dụ Pod cho phép tăng mức sử dụng trong khoảng request → limit:
+Example of a Pod allowed to scale usage from request → limit:
 
 ~~~yaml
 apiVersion: v1
@@ -140,18 +140,18 @@ spec:
           memory: "128Mi"
 ~~~
 
-Vì `50m < 250m` và `32Mi < 128Mi`, Pod không phải Guaranteed. Nó có request nên không thể là BestEffort; kết quả là **Burstable**.
+Because `50m < 250m` and `32Mi < 128Mi`, the Pod is not Guaranteed. Because it specifies requests, it cannot be BestEffort; the result is **Burstable**.
 
-Burstable còn bao gồm các trường hợp như:
+Burstable also covers cases such as:
 
-- Có CPU request nhưng không đặt CPU limit.
-- Có memory request và memory limit nhưng hai giá trị khác nhau.
-- Chỉ khai báo request của một loại tài nguyên, ví dụ memory mà không có CPU request.
-- Pod có nhiều container, trong đó một container thiếu request/limit khiến cả Pod không đủ điều kiện Guaranteed.
+- Having a CPU request without a CPU limit.
+- Having both memory request and limit, with different values.
+- Declaring requests for only one resource type, e.g., memory without a CPU request.
+- Multi-container Pods where one container lacks matching requests/limits, disqualifying the Pod from Guaranteed.
 
-Đây thường là lựa chọn thực tế cho ứng dụng có mức sử dụng tài nguyên dao động: đặt request đủ sát nhu cầu bền vững/ổn định và limit đủ tránh ảnh hưởng xấu tới node. Tuy nhiên, không phải mọi workload đều nên có memory limit thấp: cần đo peak memory và hành vi OOM.
+This is often the practical choice for applications with fluctuating resource consumption: set requests close to steady-state demand and limits high enough to protect the node. Still, not every workload needs tight memory limits: measure peak memory and OOM behavior.
 
-### 2.4. `BestEffort`: không khai báo CPU/memory requests hoặc limits
+### 2.4. `BestEffort`: No CPU/Memory Requests or Limits Declared
 
 ~~~yaml
 apiVersion: v1
@@ -166,50 +166,50 @@ spec:
       command: ["sh", "-c", "echo 'BestEffort sample started'; sleep 1800"]
 ~~~
 
-Vì Pod này **không có `resources.requests` hay `resources.limits` cho CPU và memory**, nó thuộc BestEffort nếu admission không thêm các giá trị resource.
+Because this Pod **lacks `resources.requests` and `resources.limits` for CPU and memory**, it is classified as BestEffort unless admission injects resource defaults.
 
-BestEffort không đồng nghĩa container luôn bị giới hạn mức CPU/memory bằng 0. Khi node còn tài nguyên, nó vẫn có thể sử dụng CPU/RAM đáng kể. Vấn đề là scheduler không dành capacity theo request CPU/memory của Pod; khi node bị áp lực, Pod BestEffort thường có nguy cơ cao hơn.
+BestEffort does not mean the container is capped at 0 CPU/memory. When the node has spare resources, it can consume substantial CPU/RAM. The catch is that the scheduler reserves no CPU/memory capacity via requests for it; under node pressure, BestEffort Pods face higher eviction/OOM risk.
 
-**Cảnh báo:** một `LimitRange` có default request/limit trong namespace có thể **tự thêm** resources khi tạo Pod, khiến mẫu khai báo không có resources ban đầu trở thành `Burstable` hoặc `Guaranteed`. Vì vậy luôn xem **Pod live** và `status.qosClass`, không chỉ nhìn manifest trước admission.
+**Warning:** A `LimitRange` with default requests/limits in the namespace can **automatically inject** resources on Pod creation, turning a resource-less manifest into `Burstable` or `Guaranteed`. Always inspect the **live Pod** and `status.qosClass`, not just pre-admission YAML.
 
-## 3. Quy tắc phân loại Pod: các tình huống dễ nhầm
+## 3. Pod Classification Rules: Easily Confused Cases
 
-### 3.1. Tổng quát hóa bằng cây quyết định
+### 3.1. Decision Tree Summary
 
 ~~~mermaid
 flowchart TD
-    A["Pod sau admission<br/>xét CPU/memory"]
-    B{"Mỗi container có cả<br/>CPU và memory request=limit?"}
+    A["Post-admission Pod<br/>inspect CPU/memory"]
+    B{"Does every container have both<br/>CPU and memory request=limit?"}
     G["Guaranteed"]
-    C{"Có ít nhất một CPU/memory<br/>request hoặc limit?"}
+    C{"Is there at least one CPU/memory<br/>request or limit?"}
     U["Burstable"]
     E["BestEffort"]
     A --> B
-    B -->|"Có"| G
-    B -->|"Không"| C
-    C -->|"Có"| U
-    C -->|"Không"| E
+    B -->|"Yes"| G
+    B -->|"No"| C
+    C -->|"Yes"| U
+    C -->|"No"| E
 ~~~
 
-Đây là cây quyết định cho các Pod dùng resources cấp container truyền thống. Nhánh đầu đòi hỏi các cặp CPU/memory **có giá trị hợp lệ, không phải chỉ hai trường đều thiếu**. Trong cluster có Pod-level resource declarations được hỗ trợ, cần đọc quy tắc phiên bản tương ứng.
+This decision tree covers traditional container-level resource declarations. The first branch requires **non-empty valid** CPU/memory pairs, not both fields missing. On clusters supporting Pod-level resource declarations, check version-specific rules.
 
-### 3.2. Các cấu hình thường gặp
+### 3.2. Common Configurations
 
-| Khai báo trên một Pod một container | QoS dự kiến | Lý do |
+| Single-container Pod declaration | Expected QoS | Reason |
 |---|---|---|
-| CPU request=limit=200m; memory request=limit=128Mi | Guaranteed | Đủ cả CPU/memory, hai cặp bằng nhau. |
-| CPU request=100m, limit=500m; memory request=limit=128Mi | Burstable | CPU request khác limit. |
-| CPU request=100m; memory request=128Mi; không có limits | Burstable | Có requests nhưng không đủ limit để Guaranteed. |
-| Chỉ memory limit 256Mi, không có CPU resource | Burstable | Không thể Guaranteed vì thiếu cặp CPU. |
-| Không có CPU/memory requests/limits | BestEffort | Không có thông số tài nguyên được tính cho hai loại. |
-| Chỉ đặt CPU limit 500m và memory limit 256Mi, bỏ requests | **Có thể Guaranteed sau API defaulting** | Khi limit được đặt mà request tương ứng không có và không bị cơ chế khác đặt trước, request thường được mặc định bằng limit. Kiểm tra manifest live. |
-| App đầy đủ CPU/memory request=limit, init container không có resources | Burstable | Xét **cả init container**, không chỉ app. |
+| CPU request=limit=200m; memory request=limit=128Mi | Guaranteed | Both CPU and memory present, each pair equal. |
+| CPU request=100m, limit=500m; memory request=limit=128Mi | Burstable | CPU request differs from limit. |
+| CPU request=100m; memory request=128Mi; no limits | Burstable | Has requests, lacks limits required for Guaranteed. |
+| Only memory limit 256Mi, no CPU resources | Burstable | Cannot be Guaranteed without the CPU pair. |
+| No CPU/memory requests or limits | BestEffort | No tracked resource fields for either type. |
+| Only CPU limit 500m and memory limit 256Mi, requests omitted | **May become Guaranteed after API defaulting** | When limits are set without corresponding requests and no other default applies, requests default equal to limits. Check the live manifest. |
+| App has full CPU/memory request=limit, init container has no resources | Burstable | Evaluates **init containers too**, not only app containers. |
 
-Các kết quả giả định **không có mutating admission khác thay spec**, ngoại trừ dòng minh họa defaulting. Cần xác minh `kubectl get pod -o yaml` nếu namespace có LimitRange, webhook hoặc chính sách cấp resource khác.
+These outcomes assume **no other mutating admission webhook modifies the spec**, aside from the defaulting row. Inspect `kubectl get pod -o yaml` whenever a namespace has LimitRanges, webhooks, or resource policies.
 
-### 3.3. Khi chỉ đặt limits mà không đặt requests
+### 3.3. Setting Only Limits Without Requests
 
-Kubernetes có cơ chế defaulting: nếu bạn đặt limit CPU hoặc memory mà không đặt request tương ứng, request **có thể được điền bằng limit** khi không có giá trị request đã được cung cấp bởi cơ chế khác. Ví dụ:
+Kubernetes performs defaulting: if you set a CPU or memory limit without the corresponding request, the request **can be filled in equal to the limit** when no other mechanism already supplied a request. Example:
 
 ~~~yaml
 resources:
@@ -218,7 +218,7 @@ resources:
     memory: "128Mi"
 ~~~
 
-Sau khi API server/admission xử lý, bạn có thể thấy:
+After API server/admission processing, you may observe:
 
 ~~~yaml
 resources:
@@ -230,13 +230,13 @@ resources:
     memory: "128Mi"
 ~~~
 
-Khi đó Pod một container đạt Guaranteed. Đừng coi việc **không khai báo `requests` trong file gốc** là bằng chứng Pod sẽ không được đặt trước tài nguyên. Nếu đã có LimitRange cấp request thấp hơn limit, kết quả có thể khác.
+A single-container Pod then becomes Guaranteed. Do not treat **omitting `requests` in the source file** as proof that no resources are reserved. If a LimitRange already supplied a request lower than the limit, the outcome differs.
 
-**Thực hành tốt:** khai báo **tường minh** request và limit theo quyết định sizing, không dựa vào hiệu ứng defaulting để “vô tình” nhận QoS.
+**Best practice:** **Explicitly** declare requests and limits from sizing decisions rather than relying on defaulting to "accidentally" get a QoS class.
 
-### 3.4. Pod có nhiều container và init container
+### 3.4. Multi-Container Pods and Init Containers
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -274,18 +274,18 @@ spec:
           memory: "16Mi"
 ~~~
 
-Vì cả init và hai app container đều có CPU/memory request=limit, Pod này thuộc **Guaranteed**. Nếu bỏ `limits.memory` của `side-helper`, Pod sẽ **không còn Guaranteed**, dù app chính khai báo đúng.
+Because the init container and both app containers specify CPU/memory request=limit, this Pod is **Guaranteed**. Removing `limits.memory` from `side-helper` drops the Pod **out of Guaranteed**, even if the main app remains properly configured.
 
-**Phân biệt hai phép tính:**
+**Distinguish two calculations:**
 
-- **QoS classification:** xét điều kiện đủ đối với từng container liên quan.
-- **Effective Pod resource request cho scheduling:** với init container thông thường chạy tuần tự, CPU/memory cần xét mức lớn hơn giữa tổng các app container đồng thời và request lớn nhất trong những init container tuần tự, có thể cộng Pod overhead.
+- **QoS classification:** checks eligibility across every relevant container.
+- **Effective Pod resource request for scheduling:** with sequential regular init containers, CPU/memory considers the larger of the sum of concurrent app containers vs. the maximum single sequential init container, plus Pod overhead if any.
 
-Với restartable init container/sidecar `restartPolicy: Always`, phép tính scheduling phức tạp hơn vì sidecar có thể chạy đồng thời với các container phía sau. Không suy từ “init chạy tuần tự” rằng mọi tài nguyên sidecar đều được bỏ qua khi app đã khởi động.
+With restartable init containers/sidecars (`restartPolicy: Always`), scheduling calculations are more complex because the sidecar runs alongside later containers. Do not infer from "init runs sequentially" that every sidecar's resources are ignored once the app starts.
 
-### 3.5. Các tài nguyên không trực tiếp quyết định ba lớp CPU/memory QoS
+### 3.5. Resources That Do Not Directly Determine the Three CPU/Memory QoS Classes
 
-Một Pod có thể đặt:
+A Pod might declare:
 
 ~~~yaml
 resources:
@@ -295,76 +295,76 @@ resources:
     ephemeral-storage: "500Mi"
 ~~~
 
-Các trường về **ephemeral storage** rất quan trọng cho scheduling/eviction/giới hạn lưu trữ, nhưng trong quy tắc phân loại QoS CPU/memory cấp container nêu ở bài này, chỉ đặt chúng **không làm Pod thành Burstable**. Với CPU/memory vẫn không khai báo trên mọi container, Pod vẫn được xem là **BestEffort** theo CPU/memory QoS.
+**Ephemeral storage** fields are critical for scheduling, eviction, and storage bounds, yet under the container-level CPU/memory QoS classification described here, setting them alone **does not make a Pod Burstable**. With CPU/memory still undeclared on all containers, the Pod remains **BestEffort** under CPU/memory QoS.
 
-Tương tự, extended resources, GPU và hugepages có các cơ chế yêu cầu/giới hạn riêng; không đánh đồng chúng với điều kiện CPU/memory Guaranteed.
+Likewise, extended resources, GPUs, and hugepages follow separate request/limit semantics; do not conflate them with CPU/memory Guaranteed criteria.
 
-## 4. QoS có tác động gì khi node bị áp lực tài nguyên?
+## 4. How Does QoS Affect Behavior Under Node Resource Pressure?
 
-### 4.1. CPU không đủ: sharing và throttling
+### 4.1. Insufficient CPU: Sharing and Throttling
 
-CPU là tài nguyên có thể chia sẻ theo thời gian. Khi một node có nhiều container cần CPU:
+CPU is time-shareable. When multiple containers on a node need CPU:
 
-- **CPU request** ảnh hưởng việc scheduler chọn node và trọng số phân bổ CPU khi có cạnh tranh.
-- **CPU limit** tạo giới hạn mức CPU sử dụng theo cơ chế cgroup/runtime thông thường; nếu chương trình muốn dùng vượt limit, nó có thể bị **throttled**, ngay cả khi node còn CPU rảnh.
-- QoS **Guaranteed không có nghĩa ứng dụng luôn chạy nhanh hơn Burstable**. Nếu bạn đặt `requests.cpu=limits.cpu=100m`, một ứng dụng cần burst 500m có thể bị kìm bởi limit 100m.
-- Pod BestEffort có thể tận dụng CPU rảnh, nhưng thường chịu bất lợi khi CPU bị tranh chấp mạnh vì không có CPU request để tham gia bảo đảm trọng số.
+- **CPU request** influences scheduler node selection and CPU sharing weight under contention.
+- **CPU limit** caps CPU consumption via standard cgroup/runtime mechanisms; if the program demands more than its limit, it can be **throttled**, even when the node has spare CPU.
+- **Guaranteed QoS does not mean the application always runs faster than Burstable.** Setting `requests.cpu=limits.cpu=100m` throttles an app needing 500m bursts at 100m.
+- BestEffort Pods can harvest idle CPU, but typically lose out under heavy CPU contention because they have no CPU request backing sharing weights.
 
-Ví dụ: API cần CPU trung bình 100m, burst 600m trong 2 giây. Đặt `request=limit=100m` đạt Guaranteed nhưng có thể khiến latency tăng vì throttling. Một cấu hình Burstable `request=100m, limit=800m` có thể phù hợp hơn nếu workload cần burst và node còn capacity, sau khi đo thực tế.
+Example: an API averages 100m CPU with 2-second bursts to 600m. Setting `request=limit=100m` yields Guaranteed yet can hurt latency via throttling. A Burstable setting `request=100m, limit=800m` may fit better if bursts are needed and nodes have headroom, verified by measurements.
 
-### 4.2. Memory không đủ: limit, OOM và node pressure
+### 4.2. Insufficient Memory: Limits, OOM, and Node Pressure
 
-Memory khác CPU: không thể chia sẻ bằng cách chia thêm thời gian khi tiến trình đã chiếm bộ nhớ. Khi workload vượt memory limit, kernel/cgroup có thể kích hoạt **OOM kill**; kubelet có thể restart container tùy restart policy. Khi **node** thiếu bộ nhớ, kubelet có thể **evict Pod** để giải phóng tài nguyên.
+Memory differs from CPU: you cannot time-slice RAM already held by a process. When a workload exceeds its memory limit, kernel/cgroups can trigger an **OOM kill**; kubelet may restart the container per restartPolicy. When the **node** runs short on memory, kubelet can **evict Pods** to reclaim resources.
 
-| Sự kiện | Dấu hiệu thường thấy | Điều cần hiểu |
+| Event | Common signals | What to understand |
 |---|---|---|
-| **Container OOMKilled** vì memory limit/cgroup | `lastState.terminated.reason: OOMKilled`, restart count tăng | Có thể xảy ra với **mọi QoS class** có limit phù hợp, kể cả Guaranteed. |
-| **Node-pressure eviction** | Pod phase Failed, reason `Evicted`; Events về memory/disk/PID pressure | Kubelet chủ động loại Pod theo chính sách eviction của node; không nhất thiết container đã vượt limit riêng. |
-| **Node `MemoryPressure`** | Condition Node và Events báo pressure | Node cần giải phóng tài nguyên; cần kiểm tra sử dụng tổng, requests, kube/system-reserved và eviction thresholds. |
-| **App tự thoát vì thiếu memory** | Exit code ứng dụng/`CrashLoopBackOff` | Không phải mọi container crash đều là OOM hay eviction. |
+| **Container OOMKilled** due to memory limit/cgroup | `lastState.terminated.reason: OOMKilled`, rising restart count | Can happen to **any QoS class** with a matching limit, including Guaranteed. |
+| **Node-pressure eviction** | Pod phase Failed, reason `Evicted`; Events about memory/disk/PID pressure | Kubelet deliberately evicts Pods per node eviction policy; the container need not have breached its own limit. |
+| **Node `MemoryPressure`** | Node Condition and Events reporting pressure | Node must reclaim resources; check total usage, requests, kube/system-reserved, and eviction thresholds. |
+| **App exits itself due to low memory** | App exit code/`CrashLoopBackOff` | Not every container crash is an OOM or eviction. |
 
-QoS ảnh hưởng đến các cơ chế bảo vệ/trừng phạt tương đối khi tranh chấp bộ nhớ, nhưng **không phải lá chắn tuyệt đối**.
+QoS shapes relative protection/penalties during memory contention, yet it is **no absolute shield**.
 
-### 4.3. Tại sao không nên nói “BestEffort luôn bị evict trước”?
+### 4.3. Why You Should Not Say "BestEffort Is Always Evicted First"
 
-Khi kubelet xử lý **node-pressure eviction**, cách lựa chọn có xét các yếu tố như:
+When kubelet handles **node-pressure eviction**, Pod selection considers factors such as:
 
-1. Pod có đang sử dụng tài nguyên gây áp lực **vượt quá requests** tương ứng không?
-2. **Pod priority** so với các Pod khác.
-3. Mức sử dụng tài nguyên vượt requests so với các Pod còn lại.
+1. Is the Pod consuming the pressured resource **above its corresponding requests**?
+2. **Pod priority** relative to other Pods.
+3. Resource usage exceeding requests compared to other Pods.
 
-Trong các tình huống phổ biến, BestEffort dễ bị xem là sử dụng vượt request vì request CPU/memory bằng 0; Burstable dùng vượt request cũng dễ bị ảnh hưởng; Guaranteed nếu đang trong request thường được bảo vệ hơn. Nhưng **thứ tự tuyệt đối BestEffort → Burstable → Guaranteed cho mọi hoàn cảnh là sai**: Pod priority, mức sử dụng, loại tài nguyên gây áp lực và trạng thái hệ thống còn tham gia lựa chọn.
+In common scenarios, BestEffort is treated as exceeding zero CPU/memory requests; Burstable Pods exceeding requests are also high targets; Guaranteed Pods staying within requests enjoy stronger protection. Yet a **rigid order BestEffort → Burstable → Guaranteed in all circumstances is wrong**: Pod priority, usage levels, the specific pressured resource, and system state all factor in.
 
-Ví dụ, Pod BestEffort có priority cao và một Pod Burstable priority thấp đang dùng vượt memory request có thể không bị xử lý theo thứ tự “BestEffort trước” mà bạn tưởng. Hãy quan sát **sự kiện eviction thật**, không chỉ nhìn `qosClass`.
+For instance, a high-priority BestEffort Pod and a low-priority Burstable Pod exceeding its memory request may not be evicted in the naive "BestEffort first" order you expect. Observe **actual eviction events** rather than assuming from `qosClass` alone.
 
-### 4.4. Kernel OOM score và kubelet eviction là hai cơ chế khác nhau
+### 4.4. Kernel OOM Score and Kubelet Eviction Are Distinct Mechanisms
 
-Đối với OOM ở cấp node, kubelet/runtime có thể thiết lập `oom_score_adj` cho container theo lớp QoS và memory request, khiến kernel có xu hướng chọn process khác nhau khi buộc phải kill. Theo mô hình truyền thống:
+For node-level OOM, kubelet/runtime can configure `oom_score_adj` on containers based on QoS class and memory requests, biasing which process the kernel picks when forced to kill. In the traditional model:
 
-- Guaranteed có `oom_score_adj` rất thấp, giúp giảm khả năng bị chọn bởi kernel OOM killer.
-- BestEffort thường có `oom_score_adj` cao.
-- Burstable được điều chỉnh theo memory request tương đối với capacity và các giới hạn của cơ chế.
+- Guaranteed receives a very low `oom_score_adj`, reducing its likelihood of being chosen by the kernel OOM killer.
+- BestEffort usually receives a high `oom_score_adj`.
+- Burstable is scaled based on memory request relative to capacity and mechanism bounds.
 
-Đó **không** phải bảo đảm rằng Guaranteed không thể OOM, bởi **container memory limit OOM** và **kernel node OOM** là các tình huống khác nhau. Chính sách kernel/cgroup, Pod priority và phiên bản Kubernetes/runtime cũng ảnh hưởng hành vi cụ thể; không nên hard-code một thứ tự sống sót vào runbook.
+That is **not** a guarantee Guaranteed Pods can never OOM, because **container memory-limit OOM** and **kernel node OOM** are distinct scenarios. Kernel/cgroup policies, Pod priority, and Kubernetes/runtime versions also influence exact behavior; do not hard-code a rigid survival ranking into runbooks.
 
-### 4.5. Pod PriorityClass không phải QoS
+### 4.5. Pod PriorityClass Is Not QoS
 
-| Thuộc tính | QoS | PriorityClass |
+| Attribute | QoS | PriorityClass |
 |---|---|---|
-| Phản ánh | CPU/memory request/limit | Mức ưu tiên được khai báo/cấp cho Pod |
-| Xem ở đâu | `status.qosClass` | `spec.priorityClassName` / `spec.priority` |
-| Tác động nổi bật | Một số cơ chế xử lý contention/OOM/eviction | Thứ tự ưu tiên scheduling, preemption và eviction theo chính sách |
-| Có thể thay thế nhau? | **Không** | **Không** |
+| Reflects | CPU/memory request/limit configuration | Assigned priority level for the Pod |
+| Where to inspect | `status.qosClass` | `spec.priorityClassName` / `spec.priority` |
+| Main effect | Certain contention/OOM/eviction handling rules | Scheduling order, preemption, and eviction ranking per policy |
+| Interchangeable? | **No** | **No** |
 
-Pod có `Guaranteed` nhưng priority thấp vẫn có thể bị ảnh hưởng khi cluster thiếu capacity. Pod `BestEffort` priority cao cũng không biến thành Guaranteed. Đừng tự đặt `priorityClassName: system-node-critical` hoặc những lớp dành cho hệ thống để “bảo vệ” workload; chỉ quản trị viên mới nên thiết kế và cấp quyền dùng PriorityClass tương ứng.
+A `Guaranteed` Pod with low priority can still lose out when cluster capacity tightens. A high-priority `BestEffort` Pod does not become Guaranteed. Never attach `priorityClassName: system-node-critical` or system classes to "protect" app workloads; only administrators should design and grant use of such PriorityClasses.
 
-## 5. QoS không đảm bảo hiệu năng hay khả năng schedule
+## 5. QoS Does Not Guarantee Performance or Schedulability
 
-### 5.1. Pod Pending vì requests cao
+### 5.1. Pod Pending Due to High Requests
 
-Giả sử mỗi node chỉ còn 200m CPU allocatable chưa được requests khác sử dụng. Pod Guaranteed yêu cầu `500m` sẽ có thể `Pending` với `FailedScheduling`, dù tổng CPU thực tế các Pod khác đang dùng thấp. Scheduler bảo vệ quyết định **đặt chỗ theo requests**, chứ không tự giảm request chỉ vì hiện tại node rảnh.
+Suppose each node only has 200m of unallocated CPU capacity left. A Guaranteed Pod requesting `500m` can sit `Pending` with `FailedScheduling`, even if actual CPU usage across running Pods is low. The scheduler honors **request reservations**, rather than shrinking requests because nodes happen to be idle right now.
 
-Đọc nguyên nhân trước khi thay đổi:
+Inspect causes before changing specs:
 
 ~~~bash
 kubectl -n qos-lab describe pod qos-guaranteed
@@ -372,29 +372,29 @@ kubectl -n qos-lab get events --sort-by=.lastTimestamp
 kubectl get nodes -o wide
 ~~~
 
-QoS không giải quyết taints/tolerations, node affinity, volume topology, quota hay lỗi image pull. Tăng limit không giúp Pod có đủ request để schedule.
+QoS does not solve taints/tolerations, node affinity, volume topology, quotas, or image pull failures. Raising limits will not help a Pod pass request-based scheduling.
 
-### 5.2. Pod Running nhưng latency cao
+### 5.2. Pod Running Yet High Latency
 
-Nếu ứng dụng chạy chậm:
+If an application runs slowly:
 
-- Kiểm tra CPU throttling, CPU limit và mức sử dụng so với request/limit.
-- Kiểm tra memory working set, GC, memory limit và OOM; không chỉ xem trung bình memory.
-- Kiểm tra thread pool, I/O, mạng, DNS, storage và dependency ngoài.
-- Kiểm tra contention trên node, noise từ container khác và cấu hình scheduling.
-- Kiểm tra readiness/liveness: CPU bị throttled có thể khiến health probe timeout, tạo restart ngoài ý muốn.
+- Check CPU throttling, CPU limits, and usage relative to requests/limits.
+- Check memory working set, GC, memory limits, and OOMs; never look solely at average memory.
+- Check thread pools, I/O, network, DNS, storage, and external dependencies.
+- Check node contention, noisy neighbors, and scheduling placement.
+- Check readiness/liveness probes: throttled CPU can trigger probe timeouts and unintended restarts.
 
-**Không nâng mọi Pod lên Guaranteed như giải pháp chung.** Nếu request=limit không dựa vào số liệu, bạn có thể đổi từ latency do contention sang latency do throttling hoặc làm cluster không còn chỗ đặt Pod.
+**Do not promote every Pod to Guaranteed as a blanket fix.** Setting request=limit without measurements can swap contention latency for throttling latency or prevent the cluster from fitting all Pods.
 
-### 5.3. ResourceQuota và LimitRange cũng ảnh hưởng bài toán
+### 5.3. ResourceQuota and LimitRange Also Shape Outcomes
 
-Namespace có thể áp dụng:
+A namespace may enforce:
 
-- **LimitRange:** tối thiểu/tối đa cho requests/limits, default request/limit và tỉ lệ limit/request trong một số cấu hình.
-- **ResourceQuota:** giới hạn tổng requests/limits, số Pod và các loại tài nguyên khác trong namespace.
-- **Admission policy/webhook:** mặc định hoặc sửa field tài nguyên, có thể từ chối spec không phù hợp.
+- **LimitRange:** min/max requests/limits, default requests/limits, and limit/request ratios in some setups.
+- **ResourceQuota:** caps total requests/limits, Pod counts, and other resources in the namespace.
+- **Admission policies/webhooks:** default or mutate resource fields, or reject non-compliant specs.
 
-Các chính sách đó có thể khiến Pod dự kiến BestEffort nhận resources mặc định, hoặc khiến Pod không được tạo. Do đó, kết luận QoS từ **Pod live sau admission**, không chỉ từ YAML nguồn.
+These policies can inject defaults onto a Pod intended to be BestEffort, or block Pod creation outright. Determine QoS from the **live post-admission Pod**, not just the source YAML.
 
 ~~~bash
 kubectl -n qos-lab get limitrange
@@ -402,15 +402,15 @@ kubectl -n qos-lab get resourcequota
 kubectl -n qos-lab get pod qos-besteffort -o yaml
 ~~~
 
-Nếu namespace không có LimitRange/ResourceQuota, lệnh liệt kê có thể trả “No resources found”; đó không phải lỗi. Khi namespace có admission policy khác, có thể cần phối hợp quản trị viên để biết nguồn mặc định resources.
+If no LimitRange/ResourceQuota exists in the namespace, listing returns "No resources found"; that is not an error. When other admission policies exist, coordinate with administrators to trace where resource defaults originate.
 
-## 6. Thực hành: tạo và quan sát ba lớp QoS trên cluster lab
+## 6. Hands-on: Create and Observe Three QoS Classes on a Lab Cluster
 
-**Mục tiêu:** tạo đúng ba Pod trong namespace riêng, không chạy tác vụ nặng, xác minh QoS mà kubelet gán và so sánh resource spec. Bài lab **không gây OOM, không tạo CPU stress, không chủ động evict Pod và không sửa cấu hình node**.
+**Objective:** Create three Pods in a dedicated namespace with no heavy workload, verify the QoS assigned by kubelet, and compare resource specs. This lab **never triggers OOM, never creates CPU stress, never deliberately evicts Pods, and never alters node settings**.
 
-**Điều kiện:** cluster thử nghiệm (kind, minikube hoặc cluster lab được quản trị cho phép), kubeconfig đúng, quyền tạo namespace và Pod; node có đủ ít nhất vài trăm millicore CPU và memory cho ví dụ. Nếu quota/LimitRange bắt buộc cấu hình tài nguyên cho mọi Pod, ví dụ BestEffort có thể bị từ chối hoặc được mặc định lại; đây là tín hiệu chính sách cluster cần ghi nhận, không phải lý do tắt policy ở production.
+**Prerequisites:** A test cluster (kind, minikube, or an authorized lab cluster), valid kubeconfig, permission to create namespaces and Pods, and nodes with at least a few hundred millicores of CPU and memory available. If quotas/LimitRanges mandate resources on all Pods, the BestEffort example may be rejected or defaulted; treat that as a cluster policy observation rather than disabling policies in production.
 
-### Bước 1 — Xác nhận cluster và phạm vi quyền
+### Step 1 — Confirm Cluster and Permissions Scope
 
 ~~~bash
 kubectl config current-context
@@ -418,7 +418,7 @@ kubectl cluster-info
 kubectl auth can-i create namespaces
 ~~~
 
-Chỉ khi context trỏ đúng cluster lab và bạn được cấp quyền:
+Only once your context points to the right lab cluster and you have permission:
 
 ~~~bash
 kubectl create namespace qos-lab
@@ -426,11 +426,11 @@ kubectl auth can-i create pods -n qos-lab
 kubectl -n qos-lab get limitrange,resourcequota
 ~~~
 
-Nếu không có quyền tạo namespace, dùng namespace lab được cấp và sửa **mọi đường dẫn namespace** trong YAML/lệnh trước khi chạy. Không tự nâng quyền RBAC hoặc xóa LimitRange/ResourceQuota chỉ để có đủ ba kết quả QoS.
+Without namespace creation rights, use your assigned lab namespace and update **every namespace path** in YAML and commands before running. Never escalate RBAC or delete LimitRange/ResourceQuota just to force all three QoS outcomes.
 
-### Bước 2 — Khai báo ba Pod
+### Step 2 — Declare the Three Pods
 
-Lưu file `qos-pods.yaml` trên máy lab:
+Save `qos-pods.yaml` on your lab machine:
 
 ~~~yaml
 apiVersion: v1
@@ -502,11 +502,11 @@ spec:
         - "echo 'BestEffort worker started'; sleep 1800"
 ~~~
 
-**Chú ý:** image tag `busybox:1.36` là ví dụ cho học tập; trong production, cần chọn image/version hoặc digest đã được kiểm soát. `sleep 1800` chỉ giữ Pod chạy để quan sát khoảng 30 phút; sau đó tiến trình kết thúc và Pod có thể được khởi động lại do mặc định Pod `restartPolicy: Always`. Nếu lab kéo dài, có thể thấy restart sau thời gian này; không xem đó là tác động của QoS.
+**Note:** `busybox:1.36` is an educational example; in production, use curated images/versions or digests. `sleep 1800` keeps Pods alive for about 30 minutes of observation; afterward the process exits and Pods may restart under the default `restartPolicy: Always`. If your lab lasts longer, seeing a restart after 30 minutes is unrelated to QoS.
 
-Nếu muốn Pod kết thúc mà **không** khởi động lại sau thời gian chờ, có thể dùng `restartPolicy: Never` trong bản lab của cả ba Pod. `restartPolicy` không quyết định QoS; trong thực hành bên dưới nên quan sát sớm khi Pod đang chạy.
+If you want Pods to exit **without** restarting afterward, you can set `restartPolicy: Never` on all three lab Pods. `restartPolicy` does not alter QoS; in the steps below, observe early while Pods are running.
 
-### Bước 3 — Xem trước và áp dụng
+### Step 3 — Preview and Apply
 
 ~~~bash
 kubectl apply --dry-run=server -f qos-pods.yaml
@@ -515,18 +515,18 @@ kubectl apply -f qos-pods.yaml
 kubectl -n qos-lab get pods -l app=qos-demo -o wide
 ~~~
 
-`kubectl diff` có thể trả exit code `1` khi có khác biệt, đó không nhất thiết là lỗi. `apply` thành công chỉ cho biết API chấp nhận manifest; Pod vẫn có thể Pending vì scheduler hoặc image pulling.
+`kubectl diff` may return exit code `1` when diffs exist; that is not necessarily an error. A successful `apply` only means the API accepted the manifest; Pods can still stay Pending due to scheduling or image pulls.
 
-Chờ Pod Ready nếu cluster đủ tài nguyên:
+Wait for Pods to become Ready if the cluster has capacity:
 
 ~~~bash
 kubectl -n qos-lab wait --for=condition=Ready pod \
   -l app=qos-demo --timeout=180s
 ~~~
 
-Nếu timeout, xem `kubectl describe pod` và Events trước khi thay requests/limits. Với môi trường có chính sách mặc định resource, Pod BestEffort ban đầu có thể không thuộc lớp mong đợi hoặc không được tạo.
+If it times out, inspect `kubectl describe pod` and Events before changing requests/limits. In environments with resource defaulting policies, the intended BestEffort Pod may end up in another class or be rejected.
 
-### Bước 4 — Quan sát QoS trực tiếp
+### Step 4 — Observe Live QoS
 
 ~~~bash
 kubectl -n qos-lab get pods -l app=qos-demo \
@@ -542,7 +542,7 @@ kubectl -n qos-lab get pod qos-besteffort \
   -o jsonpath='{.status.qosClass}'
 ~~~
 
-Kết quả **dự kiến** khi không có admission mutation tác động resource:
+**Expected** output when no admission mutation modifies resources:
 
 ~~~text
 NAME             QOS         PHASE     NODE
@@ -551,9 +551,9 @@ qos-burstable    Burstable   Running   <lab-node>
 qos-guaranteed   Guaranteed  Running   <lab-node>
 ~~~
 
-Đây là đầu ra minh họa, không phải kết quả thật của cluster. Thứ tự dòng, node và trạng thái có thể khác. Phần `<lab-node>` là placeholder trong ví dụ, không phải tên node cụ thể.
+This is illustrative output, not live output from your cluster. Row order, node names, and states may vary. `<lab-node>` is an example placeholder, not a literal node name.
 
-Nếu `qos-besteffort` hiện `Burstable` hoặc `Guaranteed`, mở spec live và kiểm tra chính sách:
+If `qos-besteffort` shows `Burstable` or `Guaranteed`, inspect the live spec and policies:
 
 ~~~bash
 kubectl -n qos-lab get pod qos-besteffort -o yaml
@@ -561,9 +561,9 @@ kubectl -n qos-lab get limitrange -o yaml
 kubectl -n qos-lab get resourcequota -o yaml
 ~~~
 
-Hãy tìm `spec.containers[*].resources`. Đừng kết luận `kubectl` tính sai QoS trước khi xác định có default requests/limits hay mutating webhook nào hoạt động.
+Look under `spec.containers[*].resources`. Never assume `kubectl` miscomputed QoS before checking for default requests/limits or mutating webhooks.
 
-### Bước 5 — So sánh Pod resources và khả năng schedule
+### Step 5 — Compare Pod Resources and Schedulability
 
 ~~~bash
 kubectl -n qos-lab describe pod qos-guaranteed
@@ -572,83 +572,83 @@ kubectl -n qos-lab describe pod qos-besteffort
 kubectl -n qos-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Trong phần `Containers` của `describe pod`, kiểm tra `Requests`, `Limits` và `QoS Class`. Sau đó quan sát một node được Pod sử dụng:
+Under `Containers` in `describe pod`, inspect `Requests`, `Limits`, and `QoS Class`. Next, inspect a node hosting the Pods:
 
 ~~~bash
 kubectl get nodes -o wide
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ~~~
 
-Thay `TEN_NODE` bằng node đã nhìn thấy tại cột `NODE`. Trong `describe node`, xem `Allocated resources`, `Allocatable` và `Conditions`. Cần quyền RBAC đọc node để chạy; nếu bị Forbidden, bạn vẫn có thể hoàn thành phần quan sát trong namespace.
+Replace `NODE_NAME` with the node observed in the `NODE` column. In `describe node`, inspect `Allocated resources`, `Allocatable`, and `Conditions`. Reading nodes requires appropriate RBAC; if `Forbidden`, you can still complete namespace-level observations.
 
-**Không dùng `kubectl describe node` để kết luận memory thực tế bằng memory requests.** Đó là những con số khác nhau: requests phục vụ kế hoạch scheduling, còn memory usage là dữ liệu vận hành tại một thời điểm.
+**Never use `kubectl describe node` to conclude actual memory consumption equals memory requests.** Those are different numbers: requests drive scheduling plans, whereas memory usage is runtime operational data.
 
-### Bước 6 — Quan sát usage, không tự tạo node pressure
+### Step 6 — Observe Usage Without Inducing Node Pressure
 
-Nếu cluster có Metrics Server và tài khoản có quyền phù hợp:
+If the cluster runs Metrics Server and your account has permissions:
 
 ~~~bash
 kubectl -n qos-lab top pods
 kubectl top nodes
 ~~~
 
-Các lệnh có thể báo metrics API chưa sẵn sàng; điều đó không có nghĩa QoS không hoạt động. Chúng hiển thị usage theo phép đo gần đây, **không phải toàn bộ history** và không trực tiếp kết luận Pod có bị CPU throttling hay không.
+These commands may report metrics API unavailable; that does not mean QoS is inactive. They report recent measured usage, **not complete history**, and cannot directly tell whether a Pod experienced CPU throttling.
 
-Ghi lại một bảng so sánh:
+Record a comparison table:
 
 | Pod | CPU request | CPU limit | Memory request | Memory limit | QoS expected |
 |---|---:|---:|---:|---:|---|
 | `qos-guaranteed` | 100m | 100m | 64Mi | 64Mi | Guaranteed |
 | `qos-burstable` | 50m | 250m | 32Mi | 128Mi | Burstable |
-| `qos-besteffort` | Không khai báo | Không khai báo | Không khai báo | Không khai báo | BestEffort* |
+| `qos-besteffort` | Undeclared | Undeclared | Undeclared | Undeclared | BestEffort* |
 
-*Nếu LimitRange hoặc admission khác cấp default requests/limits, kết quả thực tế có thể khác.
+*If a LimitRange or other admission injects default requests/limits, actual results may differ.
 
-### Bước 7 — Dọn dẹp đúng namespace
+### Step 7 — Clean Up the Right Namespace
 
-Kiểm tra context và tài nguyên trước khi xóa:
+Check context and resources before deleting:
 
 ~~~bash
 kubectl config current-context
 kubectl -n qos-lab get pods -l app=qos-demo
 ~~~
 
-Chỉ khi namespace `qos-lab` do bạn tạo riêng cho bài này và **không chứa workload/dữ liệu người khác**:
+Only if you created `qos-lab` solely for this lab and it **contains no other people's workloads or data**:
 
 ~~~bash
 kubectl delete namespace qos-lab
 ~~~
 
-Không dùng các lệnh gây CPU stress, tạo memory leak, sửa kubelet eviction thresholds hay tạo Pod `BestEffort` trên production để “thử bị evict”. Lab đã đủ để xác minh cách phân lớp mà không ảnh hưởng node chung.
+Never run CPU stress commands, create memory leaks, tweak kubelet eviction thresholds, or run `BestEffort` Pods in production to "test eviction." This lab verifies classification safely without disturbing shared nodes.
 
-## 7. Chọn requests/limits và QoS từ số liệu thực tế
+## 7. Choosing Requests/Limits and QoS From Real Measurements
 
-### 7.1. Đặt câu hỏi đúng trước khi chọn lớp
+### 7.1. Ask the Right Questions Before Choosing a Class
 
-Thay vì bắt đầu bằng “ứng dụng này phải Guaranteed”, hãy trả lời:
+Instead of starting with "this app must be Guaranteed," answer:
 
-1. Mức CPU sử dụng **ổn định** và peak/burst trong các khung tải bình thường là bao nhiêu?
-2. Memory working set, heap, cache và mức sử dụng cao nhất trong điều kiện được kiểm thử là bao nhiêu?
-3. Độ nhạy latency với CPU throttling và memory pressure như thế nào?
-4. Có bao nhiêu replicas, mỗi node còn bao nhiêu `allocatable` và đã được request bao nhiêu?
-5. Ứng dụng có cần autoscaling theo CPU utilization, memory hoặc custom metrics không?
-6. Có quota, LimitRange, PriorityClass, topology hoặc ràng buộc storage nào?
-7. Khi Pod bị restart/evict, ứng dụng có dữ liệu stateful, leader/quorum hoặc phiên làm việc cần giữ không?
+1. What are **steady-state** CPU usage and peak/burst levels across normal load windows?
+2. What are memory working set, heap, cache, and peak consumption under tested conditions?
+3. How sensitive is latency to CPU throttling and memory pressure?
+4. How many replicas exist, how much `allocatable` remains per node, and how much is already requested?
+5. Does the app rely on autoscaling via CPU utilization, memory, or custom metrics?
+6. What quotas, LimitRanges, PriorityClasses, topology, or storage constraints apply?
+7. When a Pod restarts/evicts, does it hold stateful data, leader/quorum state, or active sessions?
 
-**Requests là quyết định về capacity**, không phải giá trị chép lại từ limit. **Limits là quyết định bảo vệ/cô lập và cân bằng hiệu năng**, không phải mặc định luôn nên lớn hoặc nhỏ.
+**Requests are capacity decisions**, not values copied from limits. **Limits are protection/isolation and performance trade-off decisions**, not values that should blindly be huge or tiny.
 
-### 7.2. Một cách sizing có kiểm soát
+### 7.2. A Controlled Sizing Approach
 
-Cho một API stateless, giả sử metric trong kỳ quan sát điển hình:
+For a stateless API, suppose metrics over a typical observation period show:
 
 ~~~text
-CPU thường dùng:       120m
-CPU burst ngắn:        500m
+Typical CPU usage:     120m
+Short CPU burst:       500m
 Memory working set:    110Mi
-Memory cao khi tải:    180Mi
+Memory under load:     180Mi
 ~~~
 
-Một cấu hình **khởi điểm để thử trên staging** có thể là:
+A **starting candidate to test in staging** might be:
 
 ~~~yaml
 resources:
@@ -660,94 +660,94 @@ resources:
     memory: "256Mi"
 ~~~
 
-Kết quả QoS: **Burstable**. Request CPU có chỗ dự phòng trên mức trung bình; limit CPU đủ cho burst; memory request/limit có khoảng dự phòng cần kiểm chứng bằng load test, không phải đảm bảo mọi spike đều an toàn.
+Resulting QoS: **Burstable**. The CPU request adds headroom above typical usage; the CPU limit accommodates bursts; memory request/limit leave margin that must still be verified under load testing rather than assumed safe for every spike.
 
-**Đây không phải công thức áp dụng cho mọi workload.** Nếu ứng dụng JVM warm-up cần peak memory 400Mi, memory limit 256Mi sẽ gây OOM dù metric trung bình 110Mi. Nếu ứng dụng latency-critical và cần tránh throttling, có thể cân nhắc CPU limit phù hợp hơn hoặc chính sách khác sau khi đo và đánh giá capacity.
+**This is not a universal formula for every workload.** If a JVM warm-up hits 400Mi peak memory, a 256Mi memory limit causes OOM despite a 110Mi average. If the service is latency-critical and must avoid throttling, evaluate a higher CPU limit or alternative policy after measuring and checking capacity.
 
-### 7.3. Khi nào Guaranteed là lựa chọn hợp lý?
+### 7.3. When Is Guaranteed a Reasonable Choice?
 
-Các tình huống **có thể cân nhắc**:
+Situations **worth considering**:
 
-- Tác vụ quan trọng cần request/limit được kiểm soát sát nhu cầu và cluster có capacity đã dự trù.
-- Ứng dụng có tải tương đối ổn định, đã đo peak và cần kiểm soát rủi ro khi node memory pressure.
-- Hệ thống có quy trình quản lý QoS, PriorityClass và phân bổ node phù hợp với mục tiêu availability.
+- Critical workloads requiring tightly matched requests/limits on a cluster with pre-reserved capacity.
+- Applications with relatively steady load, measured peaks, and a need to manage risk during node memory pressure.
+- Systems with established QoS, PriorityClass, and node-pool allocation policies aligned with availability goals.
 
-Không nên coi Guaranteed là default bắt buộc cho mọi workload. Nếu đặt `CPU request=limit` quá thấp, CPU burst bị throttled; nếu quá cao, scheduler có thể không bố trí đủ replicas, dẫn đến mất khả năng mở rộng hoặc tăng chi phí hạ tầng.
+Do not make Guaranteed mandatory by default for every workload. Setting `CPU request=limit` too low throttles CPU bursts; setting it too high prevents the scheduler from placing all replicas, hurting scalability or inflating infrastructure costs.
 
-### 7.4. Khi nào Burstable là lựa chọn hợp lý?
+### 7.4. When Is Burstable a Reasonable Choice?
 
-Thường phù hợp với:
+Often suits:
 
-- API/worker stateless có CPU usage biến động và cần burst ngắn.
-- Dịch vụ có memory peak lớn hơn steady state nhưng được đo và có limit đủ an toàn.
-- Cluster muốn tận dụng capacity không dùng hết, đồng thời vẫn cung cấp requests tối thiểu cho scheduler.
+- Stateless APIs/workers with variable CPU usage needing short bursts.
+- Services whose peak memory exceeds steady state, measured and bounded safely.
+- Clusters seeking to utilize spare capacity while still providing baseline scheduling requests.
 
-**Không phải Burstable nào cũng có nghĩa có CPU limit.** Một cấu hình có CPU request, **không đặt CPU limit**, cùng memory request/limit vẫn là Burstable. Trong một số môi trường, bỏ CPU limit giúp tránh throttling không cần thiết, nhưng phải có cơ chế giám sát và kiểm soát fair sharing/capacity phù hợp.
+**Not every Burstable configuration includes a CPU limit.** Setting a CPU request **without a CPU limit**, alongside memory request/limit, is still Burstable. In some environments, omitting CPU limits avoids unnecessary throttling, provided fair sharing and capacity monitoring are in place.
 
-### 7.5. Khi nào BestEffort có thể chấp nhận?
+### 7.5. When Is BestEffort Acceptable?
 
-Có thể dùng trong môi trường lab, tác vụ thử ngắn hạn hoặc workload **không quan trọng và có thể mất bất kỳ lúc nào**, khi cluster policy cho phép. Với dịch vụ production có SLO, BestEffort thường không phải lựa chọn tốt do:
+Suitable for labs, short-lived experiments, or **non-critical workloads that can be lost at any time** when cluster policies permit. For production services with SLOs, BestEffort is generally poor because:
 
-- Không đặt trước CPU/memory cho scheduling.
-- Dễ bị ảnh hưởng khi node chịu contention hoặc memory pressure.
-- Khó dự đoán thời gian thực hiện và độ trễ.
-- Khi có autoscaling dựa trên CPU utilization tính theo request, thiếu CPU request làm hệ thống không có mẫu số hợp lệ cho container tương ứng.
+- No CPU/memory is reserved for scheduling.
+- Pods are vulnerable to node contention and memory pressure.
+- Runtime duration and latency become unpredictable.
+- Request-based CPU utilization autoscaling lacks a valid denominator on affected containers.
 
-Đừng đánh đồng BestEffort với “miễn phí tài nguyên”: container vẫn có thể dùng nhiều CPU/RAM khi node rảnh và ảnh hưởng workload khác nếu không có chính sách capacity thích hợp.
+Never equate BestEffort with "free resources": containers can still consume heavy CPU/RAM on idle nodes and disrupt neighbors if proper capacity governance is missing.
 
-## 8. QoS liên quan gì đến HPA, VPA và thay đổi Deployment?
+## 8. How Does QoS Relate to HPA, VPA, and Deployment Updates?
 
-### 8.1. HPA cần hiểu requests khi dùng CPU utilization
+### 8.1. HPA Relies on Requests When Using CPU Utilization
 
-Horizontal Pod Autoscaler có thể dùng mục tiêu như `averageUtilization: 70` cho CPU. Trong cách tính dựa trên utilization, mức sử dụng CPU được so với **CPU request** của Pod/container phù hợp.
+Horizontal Pod Autoscaler may target metrics like `averageUtilization: 70` for CPU. In utilization mode, CPU consumption is compared against the **CPU request** of eligible Pods/containers.
 
-Ví dụ cùng usage 200m:
+Example with fixed 200m usage:
 
-| CPU request | Usage | CPU utilization xấp xỉ |
+| CPU request | Usage | Approximate CPU utilization |
 |---:|---:|---:|
 | 100m | 200m | 200% |
 | 250m | 200m | 80% |
 | 500m | 200m | 40% |
 
-Thay `resources.requests.cpu` có thể thay tín hiệu scale-out dù usage thực tế không đổi. Vì vậy chỉnh resource requests không chỉ ảnh hưởng QoS/scheduling mà còn ảnh hưởng hành vi HPA.
+Changing `resources.requests.cpu` alters scale-out signals even when actual usage is unchanged. Thus editing resource requests affects not only QoS and scheduling, but also HPA behavior.
 
-HPA **không chọn replica dựa riêng vào QoS class**. Với Pod thiếu CPU request, metric CPU utilization có thể không được tính đúng hoặc HPA không thể sử dụng loại metric ấy cho những Pod cần thiết; cần xem HPA conditions/Events và metric API. Nếu dùng custom metrics hoặc CPU averageValue thay vì utilization, cách tính sẽ khác.
+HPA **does not select replicas based on QoS class alone**. On Pods missing CPU requests, CPU utilization may fail to compute or HPA may skip affected metrics; check HPA conditions/Events and metrics APIs. Using custom metrics or CPU `averageValue` instead of utilization behaves differently.
 
-### 8.2. VPA và quá trình thay đổi resources
+### 8.2. VPA and Resource Modification Workflows
 
-Vertical Pod Autoscaler (VPA) là một **thành phần bổ sung** nếu cluster cài đặt. Nó có thể đề xuất hoặc điều chỉnh resource requests/limits theo cấu hình và khả năng phiên bản cluster. Một thay đổi resource có thể kéo theo việc thay Pod hoặc cơ chế cập nhật tài nguyên tại chỗ nếu hỗ trợ.
+Vertical Pod Autoscaler (VPA) is an **optional add-on** if installed in the cluster. It can recommend or modify resource requests/limits per configuration and cluster version. Updating resources may recreate Pods or apply in-place updates if supported.
 
-Đừng giả định VPA mặc định luôn có trong Kubernetes hoặc mọi thay đổi có thể áp dụng mà không gián đoạn. Cần hiểu ai đang quản lý resources (manifest GitOps, VPA, admission, Helm) và tránh những actor ghi đè lẫn nhau.
+Never assume VPA is installed by default or that changes apply without disruption. Clarify who owns resource specs (GitOps manifests, VPA, admission, Helm) so actors do not overwrite each other.
 
-### 8.3. Cập nhật Pod template và QoS
+### 8.3. Updating Pod Templates and QoS
 
-Đối với Deployment/StatefulSet thông thường, khi sửa `spec.template.spec.containers[*].resources` trong manifest:
+In standard Deployments/StatefulSets, editing `spec.template.spec.containers[*].resources`:
 
-- Thay Pod template có thể kích hoạt rollout đến các Pod mới.
-- Pod mới được tạo với resource spec đã được admission xử lý; kubelet gán QoS theo cấu hình thực tế.
-- Pod cũ có thể tiếp tục tồn tại trong lúc rollout; có thể có **hai nhóm Pod QoS khác nhau** trong cùng một Deployment tại thời điểm chuyển tiếp.
-- Nếu rollout bị kẹt do resources mới không schedule được, cần quan sát ReplicaSet/Pod, Events, quorum (nếu stateful) và chiến lược rollout thay vì chỉ nhìn status thành công của `kubectl apply`.
+- Changes the Pod template and triggers a rollout of new Pods.
+- New Pods receive post-admission specs; kubelet assigns QoS based on actual resources.
+- Old Pods continue running during rollout, so **two groups of Pods with different QoS classes** may coexist temporarily in the same Deployment.
+- If a rollout stalls because new requests fail to schedule, inspect ReplicaSet/Pod status, Events, quorum (if stateful), and rollout strategy rather than trusting `kubectl apply`'s exit code.
 
-Trong các cluster hỗ trợ **in-place Pod resource resize** hoặc resource settings cấp Pod, cần xem hành vi cụ thể của phiên bản/tính năng; bài học dùng mô hình rollout thay Pod phổ biến và không giả định mọi tài nguyên đều phải cập nhật bằng xóa Pod thủ công.
+In clusters supporting **in-place Pod resource resizing** or Pod-level resource settings, check version/feature behavior explicitly; this lesson assumes standard Pod-replacement rollouts and never recommends manually deleting Pods as the primary way to update resources.
 
-### 8.4. Tránh “tối ưu QoS” phá vỡ availability
+### 8.4. Avoid "QoS Optimization" That Breaks Availability
 
-Một số thay đổi tưởng như tốt có thể gây vấn đề:
+Changes that sound good on paper can backfire:
 
-| Thay đổi | Mục tiêu | Rủi ro nếu không đo/kiểm chứng |
+| Change | Goal | Risk if unmeasured/unverified |
 |---|---|---|
-| Tăng requests lên bằng limits để đạt Guaranteed | Nâng bảo vệ dưới contention | Không schedule đủ Pod, tăng chi phí đặt chỗ, HPA utilization thay đổi. |
-| Giảm CPU limit thấp sát CPU request | Kiểm soát sử dụng CPU | Tăng throttling, latency và timeout health probe. |
-| Giảm memory limit để tránh memory overcommit | Giới hạn RAM/chi phí | OOMKilled ở peak; restart vòng lặp làm giảm availability. |
-| Bỏ CPU limit, giữ CPU request | Cho phép burst | Pod thành Burstable nếu không đạt Guaranteed; cần theo dõi sự cạnh tranh CPU. |
-| Bỏ mọi requests và limits | Giảm yêu cầu scheduling | BestEffort dễ bị ảnh hưởng, metrics HPA utilization và capacity planning khó ổn định. |
-| Áp LimitRange mặc định cho namespace | Chuẩn hóa tài nguyên | QoS và requests thực tế khác manifest gốc; quota có thể chặn tạo Pod. |
+| Raise requests to match limits for Guaranteed | Stronger protection under contention | Fails to schedule enough Pods, inflates reservation cost, shifts HPA utilization |
+| Tighten CPU limit close to CPU request | Cap CPU usage | Raises throttling, latency, and health probe timeouts |
+| Lower memory limit to avoid memory overcommit | Cap RAM/cost | `OOMKilled` on peaks; restart loops hurt availability |
+| Remove CPU limit, keep CPU request | Allow bursting | Pod becomes Burstable unless Guaranteed criteria still hold; monitor CPU contention |
+| Remove all requests and limits | Reduce scheduling requirements | BestEffort vulnerability; unstable HPA utilization and capacity planning |
+| Enforce default LimitRange on namespace | Standardize resources | Live QoS and requests diverge from source manifests; quotas may block creation |
 
-## 9. Runbook xử lý sự cố liên quan QoS
+## 9. QoS Troubleshooting Runbook
 
-### 9.1. Pod không được schedule
+### 9.1. Pod Fails to Schedule
 
-Triệu chứng: Pod `Pending`, Events chứa `FailedScheduling` hoặc `Insufficient cpu/memory`.
+Symptom: Pod `Pending`, Events include `FailedScheduling` or `Insufficient cpu/memory`.
 
 ~~~bash
 kubectl -n qos-lab get pods -o wide
@@ -756,115 +756,115 @@ kubectl -n qos-lab get events --sort-by=.lastTimestamp
 kubectl get nodes -o wide
 ~~~
 
-Hướng kiểm tra:
+Investigation steps:
 
-1. So sánh CPU/memory **requests** với node `Allocatable` và tài nguyên đã được request.
-2. Kiểm tra node affinity, taints/tolerations, topology, PVC và quota trước khi quy hết cho requests.
-3. Nếu resource requests quá cao so với nhu cầu đo được, xem xét sizing lại ở **nguồn manifest**.
-4. Nếu workload thật sự cần nhiều tài nguyên, cần capacity mới, autoscaling node hoặc lựa chọn node pool phù hợp; không đơn thuần xóa resources để Pod được schedule bằng mọi giá.
-5. Nếu dùng Deployment, theo dõi rollout status, Pod Ready/Available và đảm bảo không làm gián đoạn các replicas khỏe.
+1. Compare CPU/memory **requests** against node `Allocatable` and already-requested resources.
+2. Check node affinity, taints/tolerations, topology, PVCs, and quotas before blaming requests alone.
+3. If resource requests far exceed measured needs, resize them in the **manifest source**.
+4. If the workload genuinely needs those resources, provision capacity, autoscale nodes, or target a suitable node pool; never strip resources just to force scheduling at any cost.
+5. For Deployments, monitor rollout status, Ready/Available Pods, and avoid disrupting healthy replicas.
 
-### 9.2. Container thường xuyên bị OOMKilled
+### 9.2. Container Frequently `OOMKilled`
 
 ~~~bash
-kubectl -n qos-lab get pod TEN_POD -o yaml
-kubectl -n qos-lab describe pod TEN_POD
-kubectl -n qos-lab logs TEN_POD -c TEN_CONTAINER --previous
+kubectl -n qos-lab get pod POD_NAME -o yaml
+kubectl -n qos-lab describe pod POD_NAME
+kubectl -n qos-lab logs POD_NAME -c CONTAINER_NAME --previous
 ~~~
 
-Kiểm tra `status.containerStatuses[*].lastState.terminated.reason`, `exitCode`, memory limit và usage/working set. Có thể tăng memory limit sau khi xác định nhu cầu peak thực, sửa memory leak, điều chỉnh heap hoặc giảm batch size.
+Check `status.containerStatuses[*].lastState.terminated.reason`, `exitCode`, memory limits, and usage/working set. Increase memory limits after measuring true peaks, fix leaks, tune heaps, or shrink batch sizes.
 
-**Không chỉ tăng QoS lên Guaranteed rồi chờ hết OOM.** Một Pod Guaranteed có memory request=limit=128Mi vẫn có thể OOM nếu ứng dụng cần 256Mi.
+**Do not simply switch QoS to Guaranteed and hope OOM stops.** A Guaranteed Pod with memory request=limit=128Mi will still OOM if the app needs 256Mi.
 
-### 9.3. Pod bị evict do node pressure
+### 9.3. Pod Evicted Due to Node Pressure
 
 ~~~bash
 kubectl -n qos-lab get pods -o wide
-kubectl -n qos-lab describe pod TEN_POD
+kubectl -n qos-lab describe pod POD_NAME
 kubectl get nodes
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ~~~
 
-Tìm `Evicted`, Node condition `MemoryPressure`/`DiskPressure`/`PIDPressure`, sự kiện kubelet và các Pod dùng tài nguyên trên node. Dưới `DiskPressure`, ephemeral storage usage/garbage collection có thể quan trọng hơn CPU/memory QoS. Không xem QoS như giải pháp duy nhất cho toàn bộ pressure.
+Check for `Evicted`, Node conditions `MemoryPressure`/`DiskPressure`/`PIDPressure`, kubelet events, and resource-consuming Pods on the node. Under `DiskPressure`, ephemeral storage usage/garbage collection may matter more than CPU/memory QoS. Never treat QoS as a cure-all for every pressure signal.
 
-Thay vì chỉ restart Pod, xử lý **nguyên nhân node pressure**: sizing requests/limits, dọn tài nguyên không còn dùng theo quy trình, giảm log/storage tạm, capacity planning hoặc giới hạn workload. Nếu node có lỗi hạ tầng, cần xử lý node.
+Rather than simply restarting Pods, fix the **root cause of node pressure**: tune requests/limits, clean unused artifacts via proper workflows, trim temporary logs/storage, update capacity planning, or cap workloads. If a node has an infrastructure fault, remediate the node.
 
-### 9.4. CPU throttling và probe timeout
+### 9.4. CPU Throttling and Probe Timeouts
 
-Khi ứng dụng chậm bất thường nhưng không có OOM:
+When an app runs abnormally slowly without OOM:
 
-1. Xem CPU usage hiện tại qua metrics có sẵn và so sánh với CPU request/limit.
-2. Nếu có Prometheus/cAdvisor hoặc hệ thống quan sát cgroups, xem số liệu CPU throttling theo phiên bản/runtime; `kubectl top` đơn thuần thường **không hiển thị đầy đủ** throttling.
-3. Kiểm tra readiness/liveness/startup probe và log thời gian phản hồi.
-4. Đánh giá có đang giới hạn CPU quá thấp, bị contention hoặc có vấn đề từ dependency không.
-5. Kiểm thử thay đổi trên staging, đo latency, error rate, số restart và HPA behavior trước khi rollout production.
+1. Check current CPU usage via available metrics and compare with CPU request/limit.
+2. If Prometheus/cAdvisor or cgroup observability is available, inspect CPU throttling metrics per version/runtime; `kubectl top` alone generally **does not show throttling fully**.
+3. Inspect readiness/liveness/startup probes and response-time logs.
+4. Determine whether CPU is capped too tightly, experiencing contention, or blocked on a dependency.
+5. Test changes in staging and measure latency, error rate, restarts, and HPA behavior before production rollout.
 
-Không tăng `timeoutSeconds` của probe vô hạn để che một workload không đủ CPU. Probe cần chịu được spike hợp lệ nhưng không nên vô hiệu khả năng phát hiện lỗi.
+Never raise probe `timeoutSeconds` indefinitely to mask CPU starvation. Probes should tolerate legitimate spikes without blinding health detection.
 
-### 9.5. Pod có QoS khác với YAML dự kiến
+### 9.5. Pod Has a Different QoS Than Expected From YAML
 
 ~~~bash
-kubectl -n qos-lab get pod TEN_POD -o yaml
-kubectl -n qos-lab describe pod TEN_POD
+kubectl -n qos-lab get pod POD_NAME -o yaml
+kubectl -n qos-lab describe pod POD_NAME
 kubectl -n qos-lab get limitrange,resourcequota
 ~~~
 
-So sánh resources **từng container**, gồm init container, với manifest. Kiểm tra LimitRange/defaulting, admission webhook, server-side apply/field ownership, Pod-level resources nếu có, và có ai đang quản lý resource spec qua VPA/operator hay không.
+Compare **every container's** resources, including init containers, against your manifest. Check LimitRange/defaulting, admission webhooks, server-side apply/field ownership, Pod-level resources if used, and whether VPA/an operator manages resource specs.
 
-Nếu Pod là thành viên Deployment, cần xem **Pod template live** và revision thực tế: đôi khi manifest nguồn đã sửa nhưng Pod cũ chưa được thay vì rollout chưa hoàn thành.
+If the Pod belongs to a Deployment, inspect the **live Pod template** and actual revision: sometimes the source manifest was edited while old Pods remained because the rollout did not finish.
 
-## 10. Checklist vận hành an toàn khi quản lý QoS
+## 10. Safe Operations Checklist When Managing QoS
 
-- [ ] Xác định đúng workload, context, namespace, owner và nguồn manifest/GitOps trước khi sửa.
-- [ ] Đọc cả `requests` và `limits` CPU/memory; không suy QoS chỉ từ một container.
-- [ ] Xác minh `status.qosClass` trên Pod live; kiểm tra defaulting của LimitRange và admission.
-- [ ] Phân biệt QoS với PriorityClass, PDB, scheduling, node affinity và Service readiness.
-- [ ] Đặt CPU request theo nhu cầu cần bố trí, CPU limit theo hành vi burst/throttling đã được đo.
-- [ ] Đặt memory request/limit dựa trên working set, peak và bộ nhớ runtime/heap, không chỉ mức trung bình.
-- [ ] Kiểm tra init container/sidecar và resource effective khi scheduling.
-- [ ] Theo dõi `OOMKilled`, `Evicted`, `MemoryPressure` và các nguyên nhân crash khác nhau.
-- [ ] Không giả định Pod Guaranteed không thể OOM, evict, crash hay mất node.
-- [ ] Không cho rằng BestEffort luôn bị evict trước mà bỏ qua priority và mức usage so với request.
-- [ ] Khi thay resources của Deployment/StatefulSet, lập kế hoạch rollout, Ready/Available và rollback.
-- [ ] Đánh giá tác động lên HPA khi thay CPU request và tương tác với VPA/other controllers.
-- [ ] Có số liệu từ cluster về usage, throttling, restart và latency sau khi triển khai.
-- [ ] Không gây memory pressure/CPU stress có chủ đích trên cluster dùng chung để thử nghiệm.
+- [ ] Verify workload, context, namespace, owner, and manifest/GitOps source before editing.
+- [ ] Check both CPU and memory `requests` and `limits`; never infer QoS from a single container.
+- [ ] Verify `status.qosClass` on the live Pod; check LimitRange and admission defaulting.
+- [ ] Distinguish QoS from PriorityClass, PDBs, scheduling, node affinity, and Service readiness.
+- [ ] Set CPU requests from placement needs and CPU limits from measured burst/throttling behavior.
+- [ ] Set memory requests/limits from working set, peaks, and runtime/heap requirements—not averages alone.
+- [ ] Account for init containers/sidecars and effective resources during scheduling.
+- [ ] Monitor `OOMKilled`, `Evicted`, `MemoryPressure`, and distinct crash reasons.
+- [ ] Never assume Guaranteed Pods cannot OOM, evict, crash, or lose a node.
+- [ ] Never assume BestEffort is always evicted first while ignoring priority and usage above requests.
+- [ ] When updating Deployment/StatefulSet resources, plan rollout, Ready/Available targets, and rollback.
+- [ ] Assess HPA impact when editing CPU requests and interactions with VPA/other controllers.
+- [ ] Gather cluster metrics on usage, throttling, restarts, and latency after deployment.
+- [ ] Never induce memory pressure/CPU stress intentionally on shared clusters for experiments.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Guaranteed nghĩa là Kubernetes bảo đảm ứng dụng luôn nhanh và không thể OOM.” | Nó là lớp QoS do CPU/memory requests/limits quyết định; vẫn có throttling, OOM và node failure. |
-| “Pod có request=limit CPU là Guaranteed.” | **Còn cần cả memory request=limit**, và điều kiện phải đúng cho mọi container liên quan. |
-| “Đặt CPU/memory limit mà không đặt request luôn là BestEffort.” | API defaulting có thể điền request bằng limit; phải xem Pod live. |
-| “Burstable chỉ có khi đặt cả request và limit khác nhau.” | Chỉ cần có CPU/memory request hoặc limit nhưng không đủ điều kiện Guaranteed. |
-| “BestEffort không sử dụng được CPU/RAM.” | Nó vẫn dùng tài nguyên khi khả dụng nhưng không có request làm cơ sở đặt chỗ. |
-| “QoS được đặt riêng cho từng container.” | QoS class được gán **cho toàn Pod** dựa trên các container liên quan. |
-| “Init container chạy ngắn nên không ảnh hưởng QoS/scheduling.” | Resources init container vẫn tham gia tính toán; sidecar restartable có quy tắc tài nguyên riêng. |
-| “BestEffort luôn là Pod đầu tiên bị evict.” | Eviction còn xét usage trên request, priority, loại pressure và trạng thái node. |
-| “`OOMKilled` và `Evicted` là cùng một lỗi.” | OOM kill liên quan memory/cgroup/kernel; eviction do kubelet xử lý node pressure theo policy. |
-| “Guaranteed có nghĩa CPU không bị throttled.” | CPU limit vẫn có thể throttle kể cả khi request=limit. |
-| “Tăng requests không ảnh hưởng HPA.” | HPA CPU utilization dùng requests làm mẫu số trong mode utilization. |
-| “`kubectl top` đủ kết luận không có CPU throttling.” | Cần chỉ số cgroup/monitoring phù hợp; top chủ yếu cho usage hiện thời. |
-| “Bỏ limits luôn tốt vì tránh OOM.” | Không có memory limit có thể tăng rủi ro node pressure; phải đánh giá workload và policy. |
-| “Có `Available=True` thì mọi replica đã áp QoS mới.” | Trong rollout, Pod cũ và mới có thể tồn tại đồng thời với resource spec/QoS khác nhau. |
+| "Guaranteed means Kubernetes guarantees the app stays fast and can never OOM." | It is a QoS class set by CPU/memory requests/limits; throttling, OOM, and node failures still happen. |
+| "A Pod with CPU request=limit is Guaranteed." | **Memory request=limit is also required**, and must hold for all eligible containers. |
+| "Setting CPU/memory limits without requests always produces BestEffort." | API defaulting can populate requests equal to limits; inspect the live Pod. |
+| "Burstable only occurs when request and limit are both set and unequal." | Any CPU/memory request or limit that falls short of Guaranteed criteria yields Burstable. |
+| "BestEffort cannot use CPU/RAM." | It uses available resources on the node, just without request-based reservations. |
+| "QoS is assigned per container." | QoS class is assigned **to the whole Pod** based on eligible containers. |
+| "Init containers are short-lived so they do not affect QoS/scheduling." | Init container resources still enter QoS and scheduling calculations; restartable sidecars have separate resource rules. |
+| "BestEffort is always the very first Pod evicted." | Eviction also weighs usage above requests, priority, pressure type, and node state. |
+| "`OOMKilled` and `Evicted` are the same error." | OOM kill involves memory/cgroups/kernel; eviction is kubelet handling node pressure per policy. |
+| "Guaranteed means CPU cannot be throttled." | CPU limits can still throttle even when request=limit. |
+| "Changing requests does not affect HPA." | HPA CPU utilization uses requests as its denominator in utilization mode. |
+| "`kubectl top` is enough to prove no CPU throttling." | You need proper cgroup/monitoring metrics; `top` mainly shows recent usage. |
+| "Removing limits is always better to prevent OOM." | Omitting memory limits increases node-pressure risk; evaluate workload and policy. |
+| "`Available=True` means all replicas use the new QoS." | During a rollout, old and new Pods with different resource specs/QoS may coexist. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Pod một container có CPU request=limit=200m nhưng memory request=64Mi, limit=128Mi. QoS là gì? Vì sao?
-2. Pod có hai app container: container A có đủ CPU/memory request=limit, container B không khai báo resources. Có còn Guaranteed không?
-3. Tại sao Pod có hai limits CPU/memory nhưng không khai báo requests **có thể** được phân vào Guaranteed sau admission?
-4. Một Pod chỉ khai báo `ephemeral-storage` request/limit nhưng không khai báo CPU/memory. QoS CPU/memory truyền thống của nó là gì?
-5. CPU request khác CPU limit ảnh hưởng scheduling và throttling như thế nào? Tại sao request không phải hard cap?
-6. Vì sao Pod Guaranteed có memory limit 128Mi vẫn có thể bị OOMKilled khi app cần 256Mi?
-7. Phân biệt trường hợp Pod bị `Evicted` do Node `MemoryPressure` với container restart vì `OOMKilled`.
-8. Tại sao không thể khẳng định Pod BestEffort **luôn** bị evict trước mọi Pod Burstable hoặc Guaranteed?
-9. Một Deployment thay resource requests của Pod template và đang rollout. Vì sao có thể thấy cả Pod `Guaranteed` và `Burstable` cùng lúc?
-10. Một namespace có LimitRange mặc định CPU/memory requests/limits. Vì sao Pod không có `resources` trong manifest có thể không còn BestEffort?
-11. Khi một API sử dụng 200m CPU nhưng CPU request tăng từ 100m lên 500m, mức CPU utilization theo HPA thay đổi như thế nào?
-12. Đặt CPU request=limit 100m giúp đạt Guaranteed nhưng có thể khiến p99 latency cao vì sao?
-13. Pod Pending với `Insufficient memory`, trong khi `kubectl top nodes` cho thấy RAM đang dùng chưa cao. Tại sao hai quan sát này không mâu thuẫn?
-14. Khi nghi ngờ CPU throttling, `kubectl top` chưa đủ: bạn cần loại metrics và dữ liệu nào?
-15. Với workload stateful cần quorum, vì sao đổi requests/limits và rollout để “nâng QoS” cần có kế hoạch an toàn hơn việc sửa một Pod thử nghiệm?
+1. A single-container Pod has CPU request=limit=200m, memory request=64Mi, limit=128Mi. What is its QoS? Why?
+2. A Pod has two app containers: container A has matching CPU/memory request=limit, container B declares no resources. Is it still Guaranteed?
+3. Why **can** a Pod declaring CPU/memory limits without requests be classified as Guaranteed after admission?
+4. A Pod declares only `ephemeral-storage` request/limit and omits CPU/memory. What is its traditional CPU/memory QoS?
+5. How do CPU requests vs. CPU limits affect scheduling and throttling? Why is a request not a hard cap?
+6. Why can a Guaranteed Pod with a 128Mi memory limit still be `OOMKilled` if the app needs 256Mi?
+7. Distinguish a Pod `Evicted` due to Node `MemoryPressure` from a container restarting due to `OOMKilled`.
+8. Why can you not claim a BestEffort Pod will **always** be evicted before every Burstable or Guaranteed Pod?
+9. A Deployment modifies resource requests in its Pod template and is rolling out. Why might both `Guaranteed` and `Burstable` Pods appear simultaneously?
+10. A namespace has a LimitRange supplying default CPU/memory requests/limits. Why might a Pod with no `resources` in its manifest fail to become BestEffort?
+11. If an API uses 200m CPU while its CPU request increases from 100m to 500m, how does HPA CPU utilization change?
+12. Why can setting CPU request=limit to 100m achieve Guaranteed yet raise p99 latency?
+13. A Pod is Pending with `Insufficient memory`, while `kubectl top nodes` shows modest RAM usage. Why are these observations not contradictory?
+14. When suspecting CPU throttling, `kubectl top` is insufficient: which metrics and data do you need?
+15. For stateful workloads requiring quorum, why does editing requests/limits and rolling out to "upgrade QoS" require more careful planning than editing a test Pod?
 
-**Ghi nhớ:** `Guaranteed`, `Burstable` và `BestEffort` là **phân loại QoS của Pod** dựa trên khai báo CPU/memory requests/limits (và các cơ chế tài nguyên được phiên bản cluster hỗ trợ), không phải một SLA tự động. `Guaranteed` yêu cầu các cặp CPU/memory request=limit trên tất cả container liên quan; `Burstable` có request/limit nhưng chưa đủ điều kiện Guaranteed; `BestEffort` không khai báo CPU/memory requests/limits. Hãy xác minh `status.qosClass`, đo tài nguyên thực tế, phân biệt throttling/OOM/eviction và lựa chọn cấu hình phục vụ cả **capacity, hiệu năng và khả năng phục hồi**.
+**Key Takeaways:** `Guaranteed`, `Burstable`, and `BestEffort` are **Pod QoS classifications** determined by CPU/memory requests/limits (and cluster-supported resource mechanisms), not automatic SLAs. `Guaranteed` requires equal CPU/memory request=limit pairs across all relevant containers; `Burstable` specifies requests/limits without meeting Guaranteed criteria; `BestEffort` omits CPU/memory requests/limits. Verify `status.qosClass`, measure actual resources, distinguish throttling/OOM/eviction, and choose configurations supporting **capacity, performance, and resilience**.

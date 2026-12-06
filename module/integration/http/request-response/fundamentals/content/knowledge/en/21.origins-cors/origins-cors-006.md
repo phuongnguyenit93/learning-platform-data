@@ -1,44 +1,44 @@
-# Yêu cầu được miễn preflight và các điều kiện cần xem xét
+# Preflight-Exempt Requests and Conditions to Consider
 
-Khi frontend tại `https://app.example.test` gọi API ở `https://api.example.test`, nhiều người nghĩ rằng browser **luôn phải gửi `OPTIONS` trước**. Điều đó không đúng. Một `GET` thông thường hoặc `POST` dùng bộ method và headers phù hợp có thể được gửi thẳng đến API, **không cần CORS preflight**. Nhưng điều này **không có nghĩa response được phép đọc**, cũng không có nghĩa request an toàn hay server đã cho phép thao tác nghiệp vụ.
+When a frontend at `https://app.example.test` calls an API at `https://api.example.test`, many people assume the browser **must always send `OPTIONS` first**. That is incorrect. A plain `GET` or a `POST` using an eligible method and headers can be sent straight to the API **without a CORS preflight**. However, this **does not mean the response is allowed to be read**, nor does it mean the request is safe or that the server permitted the business operation.
 
-Đây là điểm phân biệt quan trọng nhất:
+This is the single most important distinction:
 
-> **Không preflight** = Browser **không cần hỏi trước bằng `OPTIONS`** trong tình huống đó. **Không preflight không đồng nghĩa với không cần CORS**. Sau khi response tới, browser vẫn có thể **chặn JavaScript đọc response** nếu CORS headers không hợp lệ.
+> **No preflight** = The browser **does not need to ask ahead with `OPTIONS`** in that situation. **No preflight does not mean no CORS needed.** After the response arrives, the browser can still **block JavaScript from reading the response** if CORS headers are invalid.
 
-Bài học thuộc chương **Nguồn gốc và CORS** của mô-đun **HTTP request–response fundamentals**. Mục tiêu là biết điều kiện thường khiến request được **miễn CORS preflight**, nhận diện những điểm làm nó **không còn thuộc tập được miễn**, và hiểu tác động trên toàn hành trình **URL → HTTP method → request headers/body → response status/headers/body → cache, redirect, kết nối và xử lý lỗi**.
+This lesson belongs to the **Origins and CORS** chapter of the **HTTP request–response fundamentals** module. The goal is to know the conditions that typically make a request **exempt from CORS preflight**, recognize what removes it from the **exempt set**, and understand the implications across the full path **URL → HTTP method → request headers/body → response status/headers/body → caching, redirects, connections, and error handling**.
 
-Các ví dụ dùng miền `example.test` và các cổng localhost để minh họa, không phải API đang hoạt động. Chúng ta không dùng việc “né preflight” làm mục tiêu bảo mật hay tối ưu mù quáng; điều quan trọng là **gửi request đúng contract và cấu hình server an toàn**.
+Examples use the `example.test` domain and localhost ports for illustration rather than live APIs. We do not treat "evading preflight" as a security goal or blind optimization; what matters is **sending requests true to the contract and configuring the server securely**.
 
-## 1. Trước hết: same-origin hay cross-origin?
+## 1. First: same-origin or cross-origin?
 
-CORS preflight là cơ chế của browser dành cho những **cross-origin requests trong ngữ cảnh Fetch/CORS phù hợp**. Trước khi phân loại method và headers, cần xác định origin của trang và URL đích.
+CORS preflight is a browser mechanism for **cross-origin requests in an eligible Fetch/CORS context**. Before classifying methods and headers, determine the origin of the page and the target URL.
 
-Với URL HTTP(S), origin được nhận diện bằng:
+For HTTP(S) URLs, origin is identified by:
 
-> **Origin = (scheme, host, port hiệu dụng)**.
+> **Origin = (scheme, host, effective port)**.
 
-| URL trang | URL API | Same-origin? | Giải thích |
+| Page URL | API URL | Same-origin? | Explanation |
 |---|---|---|---|
-| `https://app.example.test/a` | `https://app.example.test/b` | **Có** | Khác path không làm khác origin |
-| `https://app.example.test` | `https://app.example.test:443/api` | **Có** | `443` là default port của HTTPS |
-| `http://app.example.test` | `http://app.example.test:80/api` | **Có** | `80` là default port của HTTP |
-| `https://app.example.test` | `http://app.example.test/api` | **Không** | Scheme khác |
-| `https://app.example.test` | `https://api.example.test/api` | **Không** | Host/subdomain khác |
-| `http://localhost:5173` | `http://localhost:8080/api` | **Không** | Port khác |
-| `http://localhost:8080` | `http://127.0.0.1:8080/api` | **Không** | Host khác dù cùng máy |
+| `https://app.example.test/a` | `https://app.example.test/b` | **Yes** | Different paths do not create different origins |
+| `https://app.example.test` | `https://app.example.test:443/api` | **Yes** | `443` is the HTTPS default port |
+| `http://app.example.test` | `http://app.example.test:80/api` | **Yes** | `80` is the HTTP default port |
+| `https://app.example.test` | `http://app.example.test/api` | **No** | Different scheme |
+| `https://app.example.test` | `https://api.example.test/api` | **No** | Different host/subdomain |
+| `http://localhost:5173` | `http://localhost:8080/api` | **No** | Different port |
+| `http://localhost:8080` | `http://127.0.0.1:8080/api` | **No** | Different host despite same machine |
 
-**Request same-origin thông thường không cần CORS preflight**, ngay cả khi ứng dụng gửi `PUT` với `Content-Type: application/json`. Nhưng request vẫn cần tuân thủ authentication, authorization, CSRF và các quy tắc nghiệp vụ khác.
+**Standard same-origin requests do not require CORS preflight**, even when the application sends `PUT` with `Content-Type: application/json`. Yet the request must still satisfy authentication, authorization, CSRF, and other business rules.
 
-### Same-site không được dùng thay same-origin
+### Same-site cannot be substituted for same-origin
 
-`https://app.example.test` và `https://api.example.test` có thể là **same-site** theo mô hình *schemeful site*, nhưng vẫn là **cross-origin** vì host khác nhau. Same-site chủ yếu liên quan những quy tắc như cookie `SameSite`, không tự miễn CORS hoặc preflight.
+`https://app.example.test` and `https://api.example.test` can be **same-site** under the *schemeful site* model, yet remain **cross-origin** because their hosts differ. Same-site primarily relates to rules such as `SameSite` cookies; it does not waive CORS or preflight.
 
-## 2. Preflight dùng để giải quyết vấn đề gì?
+## 2. What problem does preflight solve?
 
-**CORS preflight** là một HTTP request `OPTIONS` do browser tạo trước request chính khi quy tắc Fetch yêu cầu. Browser hỏi server liệu method và request headers dự định có được cho phép **trong cơ chế CORS** hay không.
+A **CORS preflight** is an `OPTIONS` HTTP request generated by the browser before the main request when Fetch rules require it. The browser asks the server whether the intended method and request headers are allowed **under the CORS mechanism**.
 
-Ví dụ một `PUT` JSON kèm `Authorization`:
+Example of a JSON `PUT` carrying `Authorization`:
 
 ```js
 await fetch('https://api.example.test/v1/products/42', {
@@ -47,11 +47,11 @@ await fetch('https://api.example.test/v1/products/42', {
     'Content-Type': 'application/json',
     Authorization: 'Bearer <access-token>'
   },
-  body: JSON.stringify({ name: 'Bút xanh' })
+  body: JSON.stringify({ name: 'Blue pen' })
 });
 ```
 
-Trình duyệt có thể phát:
+The browser may emit:
 
 ```http
 OPTIONS /v1/products/42 HTTP/1.1
@@ -62,7 +62,7 @@ Access-Control-Request-Headers: authorization, content-type
 
 ```
 
-Server chấp thuận:
+The server approves:
 
 ```http
 HTTP/1.1 204 No Content
@@ -74,7 +74,7 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-Sau đó browser mới gửi **`PUT` thực tế** nếu preflight thành công. Server vẫn phải xử lý authentication/authorization và trả **CORS headers phù hợp trên response của `PUT`**.
+Only then does the browser send the **actual `PUT`** if preflight succeeds. The server must still enforce authentication/authorization and return **appropriate CORS headers on the `PUT` response**.
 
 ```mermaid
 sequenceDiagram
@@ -84,71 +84,71 @@ sequenceDiagram
     J->>B: fetch PUT + JSON + Authorization
     B->>S: OPTIONS + Origin + Access-Control-Request-*
     S-->>B: 204 + Access-Control-Allow-*
-    alt Preflight được chấp thuận
+    alt Preflight approved
         B->>S: PUT + JSON + Authorization + Origin
-        S-->>B: 200/4xx/5xx + ACAO phù hợp
-        B-->>J: Cho đọc Response nếu CORS actual response hợp lệ
-    else Preflight không được chấp thuận
+        S-->>B: 200/4xx/5xx + appropriate ACAO
+        B-->>J: Allow reading Response if actual CORS response is valid
+    else Preflight not approved
         B-->>J: Fetch/CORS error
-        Note over B,S: Không phát PUT chính theo luồng này
+        Note over B,S: Main PUT is not sent in this flow
     end
 ```
 
-**Preflight không phải lần thực hiện thử của request chính**; `OPTIONS` không nên tạo đơn hàng, ghi cơ sở dữ liệu hay thay thế endpoint nghiệp vụ.
+**Preflight is not a dry-run execution of the main request**; `OPTIONS` must not create orders, write to databases, or stand in for business endpoints.
 
-## 3. “Simple request” nghĩa là gì?
+## 3. What does "simple request" mean?
 
-Nhiều tài liệu gọi những request cross-origin **không cần preflight trong điều kiện thông thường** là **simple requests**. Thuật ngữ này hữu ích để học nhưng **không có nghĩa request đơn giản về nghiệp vụ, an toàn trước CSRF hoặc luôn được server chấp nhận**.
+Many sources refer to cross-origin requests that **do not require preflight under normal conditions** as **simple requests**. This term is helpful for learning, yet **does not mean the request is business-simple, CSRF-safe, or guaranteed to be accepted by the server**.
 
-Theo mô hình Fetch/CORS, cần xét đồng thời:
+Under the Fetch/CORS model, evaluate simultaneously:
 
-1. **Method** có nằm trong tập **CORS-safelisted methods** không?
-2. **Request headers do ứng dụng thiết lập** có thuộc tập **CORS-safelisted request headers**, với **giá trị cũng hợp lệ** không?
-3. **`Content-Type`**, nếu gửi, có MIME essence phù hợp và đáp ứng các điều kiện giá trị không?
-4. Có **cơ chế đặc biệt ép preflight** như upload event listeners trên `XMLHttpRequestUpload` hoặc body dạng `ReadableStream` không?
-5. Có **chính sách/ngữ cảnh browser bổ sung** cần xem, ví dụ quy tắc mạng riêng, request mode, redirect, hoặc khác biệt triển khai không?
-6. Preflight có thể **đã được cache** từ request trước đó, khiến Network hiện tại không xuất hiện `OPTIONS` dù request thuộc loại thường cần preflight.
+1. Is the **method** in the set of **CORS-safelisted methods**?
+2. Do all **application-set request headers** belong to the **CORS-safelisted request headers**, with **valid values** as well?
+3. Does **`Content-Type`**, if sent, have an eligible MIME essence and meet value constraints?
+4. Is there a **special preflight-forcing mechanism** such as upload event listeners on `XMLHttpRequestUpload` or a `ReadableStream` body?
+5. Are there **additional browser policies/contexts** to consider, such as private network rules, request mode, redirects, or implementation differences?
+6. Could a preflight **already be cached** from an earlier request, causing Network not to show `OPTIONS` now even though the request type normally requires preflight?
 
-### Mô hình quyết định
+### Decision model
 
 ```mermaid
 flowchart TD
-    A["Browser thực hiện Fetch"] --> B{"URL đích same-origin?"}
-    B -->|"Có"| C["Không cần CORS preflight thông thường"]
-    B -->|"Không"| D{"Request ở CORS mode?"}
-    D -->|"Không"| E["Áp dụng quy tắc mode riêng; no-cors không cấp quyền đọc"]
-    D -->|"Có"| F{"Method là GET/HEAD/POST?"}
-    F -->|"Không"| G["Thường cần CORS preflight"]
-    F -->|"Có"| H{"Các author headers và giá trị CORS-safelisted?"}
-    H -->|"Không"| G
-    H -->|"Có"| I{"Có upload listeners/stream hoặc điều kiện ép preflight khác?"}
-    I -->|"Có"| G
-    I -->|"Không"| J["Thông thường gửi request chính trực tiếp"]
-    G --> K["Browser có thể dùng preflight cache hợp lệ hoặc gửi OPTIONS"]
-    K --> L["Nếu được phép: gửi request chính"]
+    A["Browser executes Fetch"] --> B{"Target URL same-origin?"}
+    B -->|"Yes"| C["No standard CORS preflight needed"]
+    B -->|"No"| D{"Request in CORS mode?"}
+    D -->|"No"| E["Apply mode-specific rules; no-cors does not grant read access"]
+    D -->|"Yes"| F{"Method is GET/HEAD/POST?"}
+    F -->|"No"| G["Usually requires CORS preflight"]
+    F -->|"Yes"| H{"Author headers and values CORS-safelisted?"}
+    H -->|"No"| G
+    H -->|"Yes"| I{"Upload listeners/stream or other preflight-forcing condition?"}
+    I -->|"Yes"| G
+    I -->|"No"| J["Normally sends main request directly"]
+    G --> K["Browser may use valid preflight cache or send OPTIONS"]
+    K --> L["If permitted: send main request"]
     J --> L
-    L --> M["Kiểm tra ACAO và các điều kiện CORS trên actual response"]
+    L --> M["Check ACAO and CORS conditions on actual response"]
 ```
 
-Sơ đồ là **quy trình khái niệm**, không mô tả toàn bộ thuật toán Fetch. Đặc biệt, **việc OPTIONS không xuất hiện trong DevTools không tự chứng minh request được miễn preflight**: kết quả preflight trước đó có thể vẫn còn trong cache.
+This diagram is a **conceptual flow**, not the entire Fetch algorithm. Notably, **the absence of `OPTIONS` in DevTools alone does not prove a request is preflight-exempt**: a prior preflight result may still be cached.
 
-## 4. Điều kiện đầu tiên: method phải thuộc tập CORS-safelisted
+## 4. First condition: the method must be CORS-safelisted
 
-Các **CORS-safelisted methods** là:
+The **CORS-safelisted methods** are:
 
-| Method | Được safelist? | Ví dụ | Lưu ý |
+| Method | Safelisted? | Example | Notes |
 |---|---|---|---|
-| **`GET`** | **Có** | Lấy danh sách sản phẩm | Có thể preflight nếu thêm header không safelisted |
-| **`HEAD`** | **Có** | Lấy metadata mà không nhận content body | Có thể preflight nếu thêm header không safelisted |
-| **`POST`** | **Có** | Gửi form/đăng ký | Có thể preflight vì `Content-Type` hoặc headers |
-| **`PUT`** | **Không** | Thay thế tài nguyên | Cross-origin CORS request thông thường cần preflight |
-| **`PATCH`** | **Không** | Cập nhật một phần | Cross-origin CORS request thông thường cần preflight |
-| **`DELETE`** | **Không** | Xóa tài nguyên | Cross-origin CORS request thông thường cần preflight |
-| **`OPTIONS`** | Không thuộc ba method safelisted | Thăm dò capability | Browser có thể dùng làm preflight; đừng nhầm với OPTIONS do app chủ động gọi |
+| **`GET`** | **Yes** | Fetch product list | Can preflight if a non-safelisted header is added |
+| **`HEAD`** | **Yes** | Fetch metadata without content body | Can preflight if a non-safelisted header is added |
+| **`POST`** | **Yes** | Submit form/registration | Can preflight due to `Content-Type` or headers |
+| **`PUT`** | **No** | Replace resource | Standard cross-origin CORS request requires preflight |
+| **`PATCH`** | **No** | Partial update | Standard cross-origin CORS request requires preflight |
+| **`DELETE`** | **No** | Delete resource | Standard cross-origin CORS request requires preflight |
+| **`OPTIONS`** | Not among the three safelisted methods | Probe capabilities | Browser may use it for preflight; do not confuse with app-initiated OPTIONS |
 
-**`POST` được safelist về method không làm nó safe hay idempotent theo HTTP.** `POST` có thể tạo đơn hàng, gửi thanh toán, bắt đầu job hoặc gây side effect. **“Miễn preflight” không phải bằng chứng “an toàn để retry”.**
+**`POST` being safelisted as a method does not make it HTTP-safe or idempotent.** `POST` can create orders, submit payments, start jobs, or cause side effects. **"Preflight-exempt" is not proof of "safe to retry".**
 
-### Vì sao `GET` vẫn có thể preflight?
+### Why can `GET` still preflight?
 
 ```js
 await fetch('https://api.example.test/v1/products', {
@@ -159,13 +159,13 @@ await fetch('https://api.example.test/v1/products', {
 });
 ```
 
-`GET` là method safelisted nhưng `Authorization` không thuộc tập request headers safelisted, nên browser thông thường **gửi preflight** nếu không dùng được kết quả preflight cache.
+`GET` is a safelisted method, yet `Authorization` is not in the safelisted request-header set, so the browser normally **sends a preflight** unless a valid preflight cache entry applies.
 
-### Vì sao `POST` không phải lúc nào cũng preflight?
+### Why doesn't `POST` always preflight?
 
 ```js
 const params = new URLSearchParams({
-  title: 'Bài học HTTP',
+  title: 'HTTP Lesson',
   category: 'network'
 });
 
@@ -175,53 +175,53 @@ await fetch('https://api.example.test/v1/forms', {
 });
 ```
 
-Với `URLSearchParams` và không thêm header không safelisted, browser thường dùng `Content-Type: application/x-www-form-urlencoded;charset=UTF-8`. Request này có thể **không cần preflight** dù là `POST` cross-origin, nhưng response vẫn cần CORS hợp lệ để JavaScript đọc.
+With `URLSearchParams` and no extra non-safelisted headers, the browser typically sets `Content-Type: application/x-www-form-urlencoded;charset=UTF-8`. This request can **skip preflight** despite being a cross-origin `POST`, yet the response still needs valid CORS for JavaScript to read it.
 
-## 5. Điều kiện thứ hai: request headers phải thuộc tập safelisted
+## 5. Second condition: request headers must be safelisted
 
-Không chỉ tên header, **giá trị header** cũng phải đáp ứng điều kiện của Fetch/CORS. Các request headers ứng dụng thường có thể dùng mà không gây preflight, nếu đúng giá trị, gồm:
+Beyond header names, **header values** must also satisfy Fetch/CORS requirements. Application request headers you can typically use without triggering preflight—when values conform—include:
 
-| Header | Ví dụ thường phù hợp | Điểm cần cẩn trọng |
+| Header | Typical eligible example | Caution |
 |---|---|---|
-| **`Accept`** | `application/json` | Có giới hạn byte/ký tự và độ dài; giá trị lạ có thể không được safelist |
-| **`Accept-Language`** | `vi-VN,vi;q=0.9` | Có quy tắc ký tự cho phép, không phải mọi chuỗi đều hợp lệ |
-| **`Content-Language`** | `vi-VN` | Giá trị phải đáp ứng các điều kiện tương ứng |
-| **`Content-Type`** | `text/plain;charset=UTF-8` | MIME essence chỉ được thuộc ba loại safelisted |
-| **`Range`** | `bytes=0-499` | Phải là **một single-byte-range** hợp lệ theo quy tắc Fetch |
+| **`Accept`** | `application/json` | Has byte/character and length limits; unusual values may fail safelist |
+| **`Accept-Language`** | `vi-VN,vi;q=0.9` | Has allowed character rules; not every string is valid |
+| **`Content-Language`** | `vi-VN` | Value must meet corresponding constraints |
+| **`Content-Type`** | `text/plain;charset=UTF-8` | MIME essence must be one of the three safelisted types |
+| **`Range`** | `bytes=0-499` | Must be a valid **single-byte-range** per Fetch rules |
 
-**`Origin`, `Host`, `User-Agent`, `Sec-Fetch-*` và nhiều headers do browser tự quản lý** không phải các headers tự do do ứng dụng đưa vào để quyết định tính “simple”. Browser có thuật toán riêng xác định **CORS-unsafe request-header names**, không chỉ đếm tất cả dòng headers đang thấy trong tab Network.
+**`Origin`, `Host`, `User-Agent`, `Sec-Fetch-*`, and many browser-managed headers** are not application-supplied headers deciding "simplicity". Browsers run a specific algorithm to determine **CORS-unsafe request-header names**, rather than counting every header line visible in the Network tab.
 
-### Header phổ biến dễ kích hoạt preflight
+### Common headers that trigger preflight
 
-| Request header do ứng dụng gửi | Safelisted? | Tác động thông thường |
+| Request header sent by app | Safelisted? | Typical effect |
 |---|---|---|
-| `Authorization: Bearer ...` | **Không** | Preflight |
-| `X-Requested-With: XMLHttpRequest` | **Không** | Preflight |
-| `X-Trace-Id: req-481` | **Không** | Preflight |
-| `If-Match: "v7"` | **Không** | Preflight |
-| `If-None-Match: "v7"` | **Không** | Preflight nếu script chủ động đặt |
-| `X-CSRF-Token: ...` | **Không** | Preflight |
-| `Content-Type: application/json` | **Không** | Preflight |
-| `Content-Type: text/plain` | **Có thể có** | Không preflight nếu tất cả điều kiện khác thỏa |
-| `Accept: application/json` | **Có thể có** | Không preflight nếu giá trị hợp lệ |
-| `Range: bytes=0-499` | **Có thể có** | Một range hợp lệ có thể được safelist |
-| `Range: bytes=0-99,200-299` | **Không** theo quy tắc single range | Preflight |
+| `Authorization: Bearer ...` | **No** | Preflight |
+| `X-Requested-With: XMLHttpRequest` | **No** | Preflight |
+| `X-Trace-Id: req-481` | **No** | Preflight |
+| `If-Match: "v7"` | **No** | Preflight |
+| `If-None-Match: "v7"` | **No** | Preflight if explicitly set by script |
+| `X-CSRF-Token: ...` | **No** | Preflight |
+| `Content-Type: application/json` | **No** | Preflight |
+| `Content-Type: text/plain` | **Potentially yes** | No preflight if all other conditions hold |
+| `Accept: application/json` | **Potentially yes** | No preflight if value is valid |
+| `Range: bytes=0-499` | **Potentially yes** | A valid single range can be safelisted |
+| `Range: bytes=0-99,200-299` | **No** per single-range rule | Preflight |
 
-**Chỉ cần một request header không safelisted** là request thông thường không còn thuộc nhóm được miễn preflight, dù method là `GET` hoặc `POST`.
+**Even a single non-safelisted request header** generally removes the request from the preflight-exempt group, even when the method is `GET` or `POST`.
 
-## 6. `Content-Type`: ba MIME essences được safelist
+## 6. `Content-Type`: the three safelisted MIME essences
 
-Với request cross-origin dùng body, `Content-Type` là nguyên nhân rất thường gặp khiến browser phải preflight.
+For cross-origin requests with a body, `Content-Type` is a very frequent cause of browser preflight.
 
-Theo Fetch, các MIME **essences** được CORS-safelist thường là:
+Per Fetch, the commonly CORS-safelisted MIME **essences** are:
 
 1. **`application/x-www-form-urlencoded`**
 2. **`multipart/form-data`**
 3. **`text/plain`**
 
-Header cần thỏa thêm các hạn chế về **giá trị** chứ không chỉ bắt đầu bằng một trong ba chuỗi. Những tham số như `charset=UTF-8` hoặc `boundary=...` phải được xét trong cú pháp MIME/header; không kết luận một header bất kỳ chứa `text/plain` là luôn safelisted.
+The header must satisfy additional **value** constraints rather than merely starting with one of the three strings. Parameters such as `charset=UTF-8` or `boundary=...` are evaluated within MIME/header syntax; do not assume any header containing `text/plain` is always safelisted.
 
-### Ví dụ form-urlencoded không preflight
+### Non-preflight form-urlencoded example
 
 ```js
 const form = new URLSearchParams({
@@ -235,7 +235,7 @@ await fetch('https://api.example.test/subscribe', {
 });
 ```
 
-Request logic có thể là:
+Logical request:
 
 ```http
 POST /subscribe HTTP/1.1
@@ -246,42 +246,42 @@ Content-Type: application/x-www-form-urlencoded;charset=UTF-8
 email=learner%40example.test&plan=basic
 ```
 
-Trình duyệt có thể gửi `POST` trực tiếp, rồi đánh giá CORS trên response. **Không có preflight không có nghĩa server nên chấp nhận request mà không kiểm tra CSRF.**
+The browser can send `POST` directly and then evaluate CORS on the response. **No preflight does not mean the server should accept the request without checking CSRF.**
 
-### Ví dụ text/plain
+### text/plain example
 
 ```js
 await fetch('https://api.example.test/feedback', {
   method: 'POST',
   headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-  body: 'Nội dung góp ý'
+  body: 'Feedback content'
 });
 ```
 
-Tình huống này thường không preflight nếu không có yếu tố khác. Tuy nhiên server phải **hiểu `text/plain` theo hợp đồng**; không gửi JSON trá hình với `text/plain` chỉ để né preflight.
+This typically skips preflight if no other factor intervenes. However, the server must **expect `text/plain` by contract**; do not disguise JSON as `text/plain` just to dodge preflight.
 
-### Ví dụ multipart/form-data
+### multipart/form-data example
 
 ```js
 const form = new FormData();
-form.append('title', 'Tài liệu');
+form.append('title', 'Document');
 form.append('file', new Blob(['example'], { type: 'text/plain' }), 'note.txt');
 
 await fetch('https://api.example.test/upload', {
   method: 'POST',
   body: form
-  // Không tự gán Content-Type: browser sẽ thêm multipart/form-data; boundary=...
+  // Do not manually set Content-Type: browser adds multipart/form-data; boundary=...
 });
 ```
 
-Browser tự tạo `boundary` để phân tách các phần của multipart body. **Không tự đặt `Content-Type: multipart/form-data` mà thiếu boundary**, vì backend có thể không parse được upload. Một multipart request thuộc tập safelisted **vẫn có thể cần preflight vì các điều kiện khác** (custom header, upload listener, stream...).
+The browser generates the `boundary` separating multipart parts. **Do not manually set `Content-Type: multipart/form-data` without a boundary**, as the backend may fail to parse the upload. A safelisted multipart request **can still require preflight due to other factors** (custom headers, upload listeners, streaming...).
 
-## 7. `application/json` khác `Accept: application/json`
+## 7. `application/json` vs. `Accept: application/json`
 
-Đây là một lỗi phân loại cực kỳ phổ biến:
+This is an extremely common classification mistake:
 
 ```js
-// Accept: client mong muốn response là JSON.
+// Accept: client desires a JSON response.
 await fetch('https://api.example.test/v1/products', {
   headers: {
     Accept: 'application/json'
@@ -289,44 +289,44 @@ await fetch('https://api.example.test/v1/products', {
 });
 ```
 
-`Accept: application/json` với giá trị phù hợp **có thể safelisted** và không tự làm request `GET` phải preflight.
+`Accept: application/json` with an eligible value **can be safelisted** and does not by itself force a `GET` request to preflight.
 
-Ngược lại:
+Conversely:
 
 ```js
-// Content-Type: client đang GỬI một JSON request body.
+// Content-Type: client is SENDING a JSON request body.
 await fetch('https://api.example.test/v1/products', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json'
   },
-  body: JSON.stringify({ name: 'Bút mực' })
+  body: JSON.stringify({ name: 'Fountain pen' })
 });
 ```
 
-`Content-Type: application/json` **không thuộc ba MIME essences CORS-safelisted**, nên request `POST` cross-origin thông thường **cần preflight**.
+`Content-Type: application/json` **is not among the three CORS-safelisted MIME essences**, so a standard cross-origin JSON `POST` **requires preflight**.
 
-| Header | Áp dụng cho | `application/json` có safelisted không? |
+| Header | Applies to | Is `application/json` safelisted? |
 |---|---|---|
-| **`Accept`** | Dạng response client mong muốn | **Có thể**, với giá trị tuân thủ các giới hạn |
-| **`Content-Type`** | Media type của request body | **Không**, vì không thuộc ba MIME essences safelisted |
+| **`Accept`** | Desired response format | **Potentially yes**, with values within limits |
+| **`Content-Type`** | Media type of the request body | **No**, not among the three safelisted MIME essences |
 
-**Không phải “JSON tự gây preflight” ở mức body bytes.** CORS xét các điều kiện request, trong đó có header `Content-Type`. Dù vậy, **đổi tên media type thành text/plain để tránh OPTIONS là cách sai hợp đồng và có thể tạo rủi ro CSRF**.
+**It is not "JSON bytes themselves" that cause preflight.** CORS inspects request conditions, including the `Content-Type` header. Still, **relabeling the media type as `text/plain` to avoid OPTIONS breaks the contract and can create CSRF exposure**.
 
-## 8. Những điều kiện trên giá trị header dễ bị bỏ qua
+## 8. Easily overlooked constraints on header values
 
-CORS-safelisted headers **không được quyết định chỉ bằng tên header**. Fetch còn xét:
+CORS-safelisted headers **are not decided solely by header name**. Fetch also checks:
 
-- **Giới hạn độ dài giá trị** của một số safelisted request headers (thông thường tối đa **128 byte** mỗi giá trị).
-- **Các byte/ký tự không an toàn** trong `Accept` và `Content-Type`.
-- **Tập ký tự hợp lệ** trong `Accept-Language` và `Content-Language`.
-- `Content-Type` phải parse được như MIME type và có **essence** thuộc ba loại cho phép.
-- `Range` phải có cú pháp **một byte range đơn lẻ** theo quy tắc safelisted.
-- Fetch còn có quy tắc **tổng độ dài một số giá trị safelisted vượt ngưỡng** (ví dụ ngưỡng **1024 byte** trong thuật toán xử lý `CORS-unsafe request-header names`) khiến headers không còn được xem đơn giản như ban đầu.
+- **Value length limits** for certain safelisted request headers (typically max **128 bytes** per value).
+- **Unsafe bytes/characters** in `Accept` and `Content-Type`.
+- **Allowed character sets** in `Accept-Language` and `Content-Language`.
+- `Content-Type` must parse as a MIME type whose **essence** is one of the three allowed types.
+- `Range` must have **single-byte-range** syntax per safelist rules.
+- Fetch also enforces a **combined length threshold across safelisted header values** (e.g., a **1024-byte** threshold in the `CORS-unsafe request-header names` algorithm) beyond which headers are no longer treated as simple.
 
-Những chi tiết này được trình bày trong **WHATWG Fetch — CORS-safelisted request-header**, thay vì chỉ học thuộc tên headers.
+These details are specified in **WHATWG Fetch — CORS-safelisted request-header**, rather than just memorizing header names.
 
-### Ví dụ `Accept` có giá trị bất thường
+### Example: `Accept` with an unusual value
 
 ```js
 await fetch('https://api.example.test/v1/products', {
@@ -336,19 +336,19 @@ await fetch('https://api.example.test/v1/products', {
 });
 ```
 
-Giá trị ở đây thông thường phù hợp. Nhưng **không suy ra mọi chuỗi dài tùy ý trong `Accept` đều safelisted**. Browser có thể xem header là CORS-unsafe nếu vi phạm các điều kiện byte/độ dài, làm phát sinh preflight.
+The value here is normally eligible. Yet **do not infer that any arbitrarily long string in `Accept` is safelisted**. The browser can mark the header CORS-unsafe if it violates byte/length rules, triggering a preflight.
 
-### Browser còn có khác biệt triển khai
+### Browsers also have implementation differences
 
-Một số phiên bản WebKit/Safari từng áp dụng thêm hạn chế đối với những giá trị “không chuẩn” của `Accept`, `Accept-Language` và `Content-Language`. Vì vậy **cùng code không nhất thiết có chuỗi preflight giống hệt trên mọi browser/version**.
+Some WebKit/Safari versions previously applied extra restrictions to "non-standard" values of `Accept`, `Accept-Language`, and `Content-Language`. Hence **the same code may not yield the exact same preflight sequence across all browsers/versions**.
 
-**Điều nên làm:** Tuân theo Fetch Standard, dùng giá trị headers thông thường, kiểm tra browser mục tiêu và **không dựa vào việc chỉ một browser không phát `OPTIONS`** để suy ra quy tắc bất biến.
+**What to do:** Follow the Fetch Standard, use normal header values, test target browsers, and **do not infer an invariant rule just because one browser didn't emit `OPTIONS`**.
 
-## 9. Header `Range`: một byte range có thể được miễn preflight
+## 9. The `Range` header: a single byte range can be preflight-exempt
 
-Một điểm ít người biết là **`Range` có thể là CORS-safelisted request header** trong điều kiện giá trị phù hợp.
+A lesser-known detail is that **`Range` can be a CORS-safelisted request header** under eligible values.
 
-Ví dụ:
+Example:
 
 ```js
 await fetch('https://media.example.test/files/video.bin', {
@@ -357,9 +357,9 @@ await fetch('https://media.example.test/files/video.bin', {
 });
 ```
 
-Một **single-byte-range** hợp lệ như `bytes=0-499` thường không tự kích hoạt preflight nếu các điều kiện khác cũng thỏa.
+A valid **single-byte-range** like `bytes=0-499` typically does not trigger preflight if all other conditions also hold.
 
-Ngược lại:
+Conversely:
 
 ```js
 await fetch('https://media.example.test/files/video.bin', {
@@ -368,11 +368,11 @@ await fetch('https://media.example.test/files/video.bin', {
 });
 ```
 
-Giá trị chứa **nhiều byte ranges** không thuộc trường hợp single-range safelisted; một request CORS như vậy thường cần preflight.
+A value containing **multiple byte ranges** does not qualify as a safelisted single range; such a CORS request normally requires preflight.
 
-### Không preflight không có nghĩa nhận toàn bộ tệp
+### No preflight does not mean receiving the whole file
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -383,26 +383,26 @@ ETag: "file-v7"
 Content-Type: application/octet-stream
 Content-Length: 500
 
-[500 byte dữ liệu — ký hiệu minh họa]
+[500 bytes of data — illustrative notation]
 ```
 
-Client xử lý tải từng phần phải kiểm tra `206`, `Content-Range`, validator, kích thước và phiên bản representation. **`Content-Range` không nằm trong CORS-safelisted response headers**, nên cần expose nếu JavaScript phải đọc nó.
+A client handling partial downloads must verify `206`, `Content-Range`, validators, size, and representation version. **`Content-Range` is not among CORS-safelisted response headers**, so it must be exposed if JavaScript needs to read it.
 
-**Đừng tự kết luận “`Range` luôn miễn preflight”**: cú pháp giá trị, byte length, nhiều ranges hoặc các custom headers khác đều có thể thay đổi kết quả.
+**Do not conclude "`Range` is always preflight-exempt"**: value syntax, byte length, multiple ranges, or other custom headers can all change the outcome.
 
-## 10. Những yếu tố không phải method/header vẫn có thể ép preflight
+## 10. Non-method/non-header factors that can still force preflight
 
-Có các tình huống trong Fetch khiến browser dùng **CORS-preflight flag**, ngay cả khi method và các headers có vẻ safelisted.
+Certain Fetch situations cause the browser to set the **use-CORS-preflight flag**, even when method and headers look safelisted.
 
 ### `XMLHttpRequestUpload` event listeners
 
-Một ví dụ với `XMLHttpRequest`:
+Example with `XMLHttpRequest`:
 
 ```js
 const xhr = new XMLHttpRequest();
 xhr.open('POST', 'https://api.example.test/upload');
 
-// Đăng ký upload event listener có thể làm CORS-preflight flag được đặt.
+// Registering an upload event listener can set the CORS-preflight flag.
 xhr.upload.addEventListener('progress', event => {
   if (event.lengthComputable) {
     console.log('Uploaded', event.loaded, '/', event.total);
@@ -410,18 +410,18 @@ xhr.upload.addEventListener('progress', event => {
 });
 
 const form = new FormData();
-form.append('title', 'Tài liệu');
+form.append('title', 'Document');
 xhr.send(form);
 ```
 
-Ngay cả khi `POST` và `FormData` khác các điều kiện vẫn safelisted, **upload event listeners** có thể khiến request phải preflight. Không nên dùng ví dụ `FormData` thông thường rồi khẳng định **mọi `FormData` đều miễn**.
+Even though `POST` and `FormData` are otherwise safelisted, **upload event listeners** can cause the request to require preflight. Do not take an ordinary `FormData` example and claim **every `FormData` upload is exempt**.
 
 ### Streaming request body
 
-Với Fetch và body dạng `ReadableStream`, browser có thể cần CORS preflight theo quy tắc `use-CORS-preflight flag`, ngoài yêu cầu cấu hình streaming upload (chẳng hạn `duplex` khi được hỗ trợ).
+With Fetch and a `ReadableStream` body, the browser may require CORS preflight under `use-CORS-preflight flag` rules, in addition to streaming upload configuration requirements (such as `duplex` where supported).
 
 ```js
-// Chỉ minh họa ý tưởng, không phải snippet tương thích mọi browser:
+// Illustrates the concept only; not a cross-browser compatible snippet:
 const stream = new ReadableStream({
   start(controller) {
     controller.enqueue(new TextEncoder().encode('data'));
@@ -436,47 +436,47 @@ await fetch('https://api.example.test/upload-stream', {
 });
 ```
 
-**Đừng dựa vào ví dụ này để né preflight**. Streaming uploads có hỗ trợ/điều kiện browser riêng, có thể yêu cầu preflight dù method và media type đơn giản.
+**Do not rely on this example to avoid preflight.** Streaming uploads have specific browser support/requirements and can require preflight despite simple methods and media types.
 
-### Những yêu cầu từ môi trường browser
+### Requirements from the browser environment
 
-Các phiên bản browser có thể áp dụng **chính sách mạng riêng** (*Private Network Access/Local Network Access*) hoặc các cơ chế bảo mật bổ sung khi website public truy cập tài nguyên mạng cục bộ. Hành vi và mức triển khai có thể thay đổi theo browser/version. **Không dựa vào mỗi danh sách safelisted methods/headers để khẳng định mọi đường mạng chắc chắn không có request kiểm tra bổ sung**.
+Browser versions may enforce **private network policies** (*Private Network Access/Local Network Access*) or extra security checks when public websites access local network resources. Behavior and rollout vary by browser/version. **Do not rely solely on the safelisted methods/headers list to claim no extra probe requests will occur over the network.**
 
-Đồng thời, **CSP `connect-src`, mixed content, TLS, DNS và quyền truy cập mạng** có thể chặn kết nối trước/ngoài cơ chế CORS; lỗi Fetch không tự có nghĩa browser đã gửi một preflight bị từ chối.
+At the same time, **CSP `connect-src`, mixed content, TLS, DNS, and network permissions** can block connections before/outside CORS; a Fetch error does not automatically mean the browser sent a rejected preflight.
 
-## 11. Bảng 23 tình huống: có thể miễn preflight hay không?
+## 11. Table of 23 scenarios: preflight-exempt or not?
 
-Giả định **trang `https://app.example.test` gọi API `https://api.example.test`** bằng browser Fetch ở CORS mode, không có preflight cache, không có yêu cầu browser đặc biệt và mọi headers không được nêu đều ở giá trị bình thường.
+Assume **page `https://app.example.test` calls API `https://api.example.test`** via browser Fetch in CORS mode, with no preflight cache, no special browser policies, and all unmentioned headers having normal values.
 
-| # | Request | Preflight thông thường? | Lý do |
+| # | Request | Typical preflight? | Reason |
 |---|---|---|---|
-| 1 | `GET` không custom header | **Không** | Method và headers phù hợp |
-| 2 | `HEAD` không custom header | **Không** | Method safelisted |
-| 3 | `GET` với `Accept: application/json` | **Không** | `Accept` ở giá trị phù hợp |
-| 4 | `GET` với `Accept-Language: vi-VN` | **Không** | Giá trị safelisted |
-| 5 | `POST` + `URLSearchParams` | **Không** | Form URL-encoded, nếu không thêm headers khác |
-| 6 | `POST` + `FormData` thông thường | **Không** | Multipart/form-data do browser tạo |
-| 7 | `POST` + `Content-Type: text/plain` | **Không** | MIME essence safelisted |
-| 8 | `POST` + `Content-Type: application/json` | **Có** | Media type không safelisted |
-| 9 | `POST` + `Authorization` | **Có** | Header không safelisted |
-| 10 | `GET` + `Authorization` | **Có** | Method safelisted nhưng header không |
-| 11 | `GET` + `X-Requested-With` | **Có** | Header custom |
-| 12 | `GET` + `X-Trace-Id` | **Có** | Header custom |
-| 13 | `PUT` + `Content-Type: text/plain` | **Có** | Method `PUT` không safelisted |
-| 14 | `PATCH` không body | **Có** | Method `PATCH` không safelisted |
-| 15 | `DELETE` không custom header | **Có** | Method `DELETE` không safelisted |
-| 16 | `GET` + `If-None-Match` do app đặt | **Có** | Header không safelisted |
-| 17 | `PUT` + `If-Match` | **Có** | Method và precondition header |
-| 18 | `GET` + `Range: bytes=0-499` | **Không** | Một byte range hợp lệ |
-| 19 | `GET` + `Range: bytes=0-99,200-299` | **Có** | Không phải single byte range |
-| 20 | `POST` + `FormData` + `xhr.upload progress` listener | **Có thể có** | Upload event listener có thể ép preflight |
-| 21 | `POST` + streaming `ReadableStream` body | **Có/đòi hỏi điều kiện browser** | CORS-preflight flag và hỗ trợ streaming |
-| 22 | `GET` + `credentials: 'include'`, không custom header | **Không** do credentials mode một mình | Cookie khác chính sách preflight |
-| 23 | Same-origin `PUT` JSON | **Không** phải CORS preflight thông thường | Request same-origin không cần CORS |
+| 1 | `GET` without custom headers | **No** | Eligible method and headers |
+| 2 | `HEAD` without custom headers | **No** | Safelisted method |
+| 3 | `GET` with `Accept: application/json` | **No** | `Accept` with eligible value |
+| 4 | `GET` with `Accept-Language: vi-VN` | **No** | Safelisted value |
+| 5 | `POST` + `URLSearchParams` | **No** | Form URL-encoded, if no extra headers added |
+| 6 | `POST` + normal `FormData` | **No** | Browser-generated `multipart/form-data` |
+| 7 | `POST` + `Content-Type: text/plain` | **No** | Safelisted MIME essence |
+| 8 | `POST` + `Content-Type: application/json` | **Yes** | Non-safelisted media type |
+| 9 | `POST` + `Authorization` | **Yes** | Non-safelisted header |
+| 10 | `GET` + `Authorization` | **Yes** | Method safelisted, header is not |
+| 11 | `GET` + `X-Requested-With` | **Yes** | Custom header |
+| 12 | `GET` + `X-Trace-Id` | **Yes** | Custom header |
+| 13 | `PUT` + `Content-Type: text/plain` | **Yes** | Method `PUT` not safelisted |
+| 14 | `PATCH` without body | **Yes** | Method `PATCH` not safelisted |
+| 15 | `DELETE` without custom header | **Yes** | Method `DELETE` not safelisted |
+| 16 | `GET` + app-set `If-None-Match` | **Yes** | Non-safelisted header |
+| 17 | `PUT` + `If-Match` | **Yes** | Method and precondition header |
+| 18 | `GET` + `Range: bytes=0-499` | **No** | Valid single byte range |
+| 19 | `GET` + `Range: bytes=0-99,200-299` | **Yes** | Not a single byte range |
+| 20 | `POST` + `FormData` + `xhr.upload progress` listener | **Potentially yes** | Upload event listener can force preflight |
+| 21 | `POST` + streaming `ReadableStream` body | **Yes / browser conditions apply** | CORS-preflight flag and streaming support |
+| 22 | `GET` + `credentials: 'include'`, no custom header | **No** from credentials mode alone | Cookies differ from preflight policy |
+| 23 | Same-origin JSON `PUT` | **Not** a standard CORS preflight | Same-origin requests do not need CORS |
 
-**Bảng không cho biết response có đọc được hay không.** Ngay cả các hàng ghi **“Không”**, browser vẫn có thể từ chối JavaScript đọc actual response nếu thiếu ACAO/ACAC phù hợp. Một preflight **được cache** cũng có thể khiến các hàng “Có” không hiện `OPTIONS` ở lần gọi hiện tại.
+**The table does not tell you whether the response is readable.** Even on rows marked **"No"**, the browser can still refuse to let JavaScript read the actual response if proper ACAO/ACAC are missing. A **cached** preflight can also cause "Yes" rows not to show `OPTIONS` on the current call.
 
-## 12. Luồng `GET` miễn preflight: server vẫn cần trả ACAO
+## 12. Preflight-exempt `GET` flow: the server still needs to return ACAO
 
 Frontend:
 
@@ -488,7 +488,7 @@ const response = await fetch('https://api.example.test/v1/products', {
 const products = await response.json();
 ```
 
-Browser gửi trực tiếp request chính:
+The browser sends the main request directly:
 
 ```http
 GET /v1/products HTTP/1.1
@@ -498,7 +498,7 @@ Accept: application/json
 
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -507,25 +507,25 @@ Vary: Origin
 Content-Type: application/json
 Cache-Control: public, max-age=60
 
-{"items":[{"id":42,"name":"Bút mực"}]}
+{"items":[{"id":42,"name":"Fountain pen"}]}
 ```
 
-Browser kiểm tra CORS response, sau đó mới cho script đọc JSON khi đạt điều kiện. **Không có `OPTIONS` trong luồng này** không phải lý do bỏ `Access-Control-Allow-Origin`.
+The browser checks the CORS response before letting the script read the JSON when conditions pass. **The absence of `OPTIONS` in this flow** is no reason to omit `Access-Control-Allow-Origin`.
 
-### Nếu response thiếu ACAO?
+### What if the response lacks ACAO?
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"items":[{"id":42,"name":"Bút mực"}]}
+{"items":[{"id":42,"name":"Fountain pen"}]}
 ```
 
-HTTP `200` vẫn có thể đến browser, nhưng JavaScript ở origin khác **không được phép đọc** theo CORS nếu response không đáp ứng check. `fetch()` có thể reject như một network error ở API script. **Không đồng nghĩa server tự trả `403`.**
+HTTP `200` can still reach the browser, yet cross-origin JavaScript **is not permitted to read it** under CORS if the response fails the check. `fetch()` can reject like a network error at the script API. **This does not mean the server returned `403`.**
 
-## 13. Luồng `POST` miễn preflight có thể gây tác dụng phụ
+## 13. Preflight-exempt `POST` flow can cause side effects
 
-Ví dụ một form đăng ký:
+Example subscription form:
 
 ```js
 const form = new URLSearchParams();
@@ -538,7 +538,7 @@ await fetch('https://api.example.test/subscribe', {
 });
 ```
 
-Trong điều kiện thông thường, request `POST` có thể gửi thẳng:
+Under normal conditions, the `POST` request can be sent straight away:
 
 ```http
 POST /subscribe HTTP/1.1
@@ -549,16 +549,16 @@ Content-Type: application/x-www-form-urlencoded;charset=UTF-8
 plan=basic&email=learner%40example.test
 ```
 
-API có thể đã **tạo đăng ký thành công** rồi trả `201 Created`. Nếu response thiếu ACAO, browser có thể **chặn JavaScript đọc kết quả**, dù side effect đã xảy ra.
+The API may have **created the subscription successfully** and returned `201 Created`. If the response lacks ACAO, the browser can **block JavaScript from reading the result**, even though the side effect occurred.
 
-Đây là lý do không được coi **“simple request” = an toàn**, và cũng là lý do **CORS không thay thế CSRF protection**.
+This is why **"simple request" must never be equated with safe**, and why **CORS does not replace CSRF protection**.
 
-### Không dùng `text/plain` để lách contract JSON
+### Do not use `text/plain` to bypass a JSON contract
 
-Giả sử API chỉ nhận JSON với `Content-Type: application/json`. Developer đổi thành `text/plain` nhưng vẫn gửi chuỗi JSON chỉ để tránh preflight:
+Suppose an API only expects JSON with `Content-Type: application/json`. A developer switches to `text/plain` while still sending a JSON string solely to skip preflight:
 
 ```js
-// KHÔNG khuyến nghị: media type không phản ánh hợp đồng dữ liệu.
+// NOT recommended: media type does not reflect the data contract.
 await fetch('https://api.example.test/orders', {
   method: 'POST',
   headers: { 'Content-Type': 'text/plain' },
@@ -566,11 +566,11 @@ await fetch('https://api.example.test/orders', {
 });
 ```
 
-Nếu backend vẫn parse chuỗi như JSON bất chấp MIME type, hệ thống có thể tạo **đường nhận dữ liệu không còn được preflight bảo vệ**, làm tăng rủi ro CSRF hoặc gây sai lệch validation. Cách đúng là **giữ contract và cấu hình CORS/preflight**.
+If the backend parses the string as JSON regardless of MIME type, the system creates a **data ingestion path no longer protected by preflight**, raising CSRF risk or breaking validation. The right way is to **keep the contract and configure CORS/preflight**.
 
-## 14. `Origin`, credentials và browser-controlled headers
+## 14. `Origin`, credentials, and browser-controlled headers
 
-Một request không preflight **vẫn có thể mang cookies**, do browser tự quản lý khi credentials mode và cookie policy cho phép:
+A non-preflight request **can still carry cookies**, managed automatically by the browser when credentials mode and cookie policy allow:
 
 ```js
 await fetch('https://api.example.test/account/me', {
@@ -579,7 +579,7 @@ await fetch('https://api.example.test/account/me', {
 });
 ```
 
-`credentials: 'include'` **không tự kích hoạt CORS preflight**. Tuy nhiên, nếu browser cho phép gửi cookie, request có thể trông như:
+`credentials: 'include'` **does not automatically trigger a CORS preflight**. However, if the browser allows sending cookies, the request can look like:
 
 ```http
 GET /account/me HTTP/1.1
@@ -589,9 +589,9 @@ Cookie: sid=<session-cookie>
 
 ```
 
-`Cookie` là header do browser quản lý theo quy tắc Fetch/cookie, không phải custom header mà JavaScript tùy ý thêm. **Có Cookie trên request không đồng nghĩa browser phải preflight.**
+`Cookie` is a browser-managed header under Fetch/cookie rules, not a custom header arbitrarily added by JavaScript. **Having `Cookie` on the request does not mean the browser must preflight.**
 
-Server cần trả CORS credentials response thích hợp:
+The server must return an appropriate credentialed CORS response:
 
 ```http
 HTTP/1.1 200 OK
@@ -601,24 +601,24 @@ Vary: Origin
 Cache-Control: private, no-store
 Content-Type: application/json
 
-{"id":7,"displayName":"Người dùng"}
+{"id":7,"displayName":"User"}
 ```
 
-### Điều kiện quan trọng
+### Important conditions
 
-| Điều kiện | Kết quả |
+| Condition | Outcome |
 |---|---|
-| `credentials: 'include'`, không custom headers | Không tự gây preflight |
-| ACAO trả `*` với credentials mode `include` | Browser không cho script đọc credentialed response |
-| ACAO khớp origin và ACAC `true` | Có thể cho đọc nếu các điều kiện CORS khác thỏa |
-| Cookie bị `SameSite`/`Secure`/`Domain`/privacy policy chặn | `credentials: include` không ép browser gửi cookie |
-| Server trả `401` vì chưa đăng nhập | CORS có thể vẫn cho frontend đọc `401` nếu cấu hình đúng |
+| `credentials: 'include'`, no custom headers | Does not trigger preflight on its own |
+| ACAO returns `*` with credentials mode `include` | Browser does not allow script to read credentialed response |
+| ACAO matches origin and ACAC `true` | Readable if other CORS conditions pass |
+| Cookie blocked by `SameSite`/`Secure`/`Domain`/privacy policy | `credentials: include` does not force the browser to send cookies |
+| Server returns `401` because unauthenticated | CORS may still let frontend read `401` if configured properly |
 
-**Không nhầm điều kiện gửi cookie với điều kiện miễn preflight.** Chúng thuộc những cơ chế kiểm soát khác nhau.
+**Do not confuse conditions for sending cookies with conditions for preflight exemption.** They belong to different control mechanisms.
 
-## 15. Preflight không mang cookie như request chính
+## 15. Preflight does not carry cookies like the main request
 
-Giả sử một `PUT` có credentials:
+Suppose a `PUT` uses credentials:
 
 ```js
 await fetch('https://api.example.test/account/settings', {
@@ -629,15 +629,15 @@ await fetch('https://api.example.test/account/settings', {
 });
 ```
 
-Browser thường gửi `OPTIONS` preflight **không kèm credentials**, rồi mới gửi request chính có cookie khi preflight hợp lệ và cookie policy cho phép.
+The browser typically sends the `OPTIONS` preflight **without credentials**, and only then sends the main request with cookies if preflight succeeds and cookie policy permits.
 
-### Lỗi thường gặp
+### Common mistake
 
-Một authentication middleware yêu cầu `Cookie: sid=...` trên **mọi request**, kể cả `OPTIONS`, khiến preflight nhận `401` trước khi CORS middleware chạy. Kết quả: browser **không gửi `PUT` thực tế**.
+Authentication middleware requires `Cookie: sid=...` on **every request**, including `OPTIONS`, causing preflight to get `401` before CORS middleware runs. Result: the browser **never sends the actual `PUT`**.
 
-**Giải pháp không phải vô hiệu hóa authentication cho toàn API.** Cần xử lý **preflight riêng đúng thứ tự**, còn request chính phải trải qua authentication, authorization và CSRF protection.
+**The fix is not disabling authentication across the whole API.** Handle **preflight separately in the right order**, while keeping authentication, authorization, and CSRF protection on the main request.
 
-Preflight response cho một credentialed request có thể cần ACAO origin cụ thể và `Access-Control-Allow-Credentials: true`, ngay cả khi **chính OPTIONS không mang cookie**.
+A preflight response for a credentialed request may need a specific ACAO origin and `Access-Control-Allow-Credentials: true`, even though **`OPTIONS` itself carries no cookies**.
 
 ```http
 HTTP/1.1 204 No Content
@@ -650,61 +650,61 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-Không mặc định kết luận mọi preflight cần `Access-Control-Allow-Credentials`; nó phải phù hợp với credentials mode và chính sách API.
+Do not assume by default that every preflight needs `Access-Control-Allow-Credentials`; it must align with the credentials mode and API policy.
 
-## 16. Preflight cache: tại sao lần này không thấy `OPTIONS`?
+## 16. Preflight cache: why don't we see `OPTIONS` this time?
 
-Browser có thể **lưu kết quả CORS preflight** để tái sử dụng cho những requests tương ứng trong khoảng thời gian cho phép.
+Browsers can **store CORS preflight results** for reuse across matching requests during the allowed period.
 
 ```http
 Access-Control-Max-Age: 600
 ```
 
-Header này gợi ý cache kết quả preflight trong **600 giây**, nhưng browser có thể áp dụng **giới hạn thời gian riêng**. Không đảm bảo mỗi phiên bản browser đều giữ đúng 600 giây.
+This header suggests caching the preflight result for **600 seconds**, though browsers can enforce **their own upper cap**. There is no guarantee every browser version retains it for a full 600 seconds.
 
-### Minh họa
+### Illustration
 
 ```text
-Lần 1:
+Attempt 1:
   OPTIONS /products/42  -> 204, CORS allowed
   PUT /products/42      -> 200
 
-Lần 2 gần đó:
-  Preflight cache có thể còn hợp lệ
+Attempt 2 shortly after:
+  Preflight cache may still be valid
   PUT /products/42      -> 200
-  (DevTools không thấy OPTIONS mới)
+  (DevTools shows no new OPTIONS)
 ```
 
-**Không thấy `OPTIONS` không đủ chứng minh request là CORS-safelisted.** Có thể request trước đã preflight thành công.
+**Not seeing `OPTIONS` is not proof that the request is CORS-safelisted.** An earlier request may have already succeeded at preflight.
 
-### Phân biệt preflight cache và HTTP cache
+### Distinguishing preflight cache from HTTP cache
 
-| Cơ chế | Dùng để lưu gì? |
+| Mechanism | What does it store? |
 |---|---|
-| `Access-Control-Max-Age` | Kết quả cho phép **CORS preflight** của browser |
-| `Cache-Control: max-age=60` | Freshness của **HTTP response representation** |
-| `ETag` + `If-None-Match` | Revalidation một representation đã lưu |
-| `Vary: Origin` | HTTP cache xét `Origin` khi lựa chọn response variant |
+| `Access-Control-Max-Age` | Browser **CORS preflight** approval result |
+| `Cache-Control: max-age=60` | Freshness of the **HTTP response representation** |
+| `ETag` + `If-None-Match` | Revalidation of a stored representation |
+| `Vary: Origin` | HTTP cache considering `Origin` when selecting a response variant |
 
-Chúng là những cơ chế khác nhau. Một response `304 Not Modified` do cache revalidation cũng **không phải preflight**.
+They are separate mechanisms. A `304 Not Modified` response from cache revalidation is **also not a preflight**.
 
-### Phương pháp kiểm thử
+### Testing approach
 
-Khi cần quan sát preflight, hãy dùng profile/browser context mới hoặc cơ chế reset phù hợp của browser test để hạn chế ảnh hưởng cache, đồng thời giữ nguyên URL/method/headers để so sánh. **Không suy đoán “Disable cache” trong Network luôn xóa mọi preflight cache**, vì cache preflight có cơ chế riêng.
+When observing preflight behavior, use a fresh browser profile/context or appropriate browser test reset mechanism to minimize cache interference, keeping URL/method/headers identical for comparison. **Do not assume "Disable cache" in Network always clears all preflight caches**, because preflight caching has its own mechanism.
 
-## 17. Server xử lý gì trên `OPTIONS`?
+## 17. What does the server inspect on `OPTIONS`?
 
-Preflight hỏi **“cross-origin request chính có được dùng method và header names này không?”**. Server nên đưa ra quyết định dựa trên:
+Preflight asks **"may the main cross-origin request use this method and these header names?"**. The server should decide based on:
 
-| Dữ liệu ở request preflight | Vai trò |
+| Data in preflight request | Role |
 |---|---|
-| `Origin` | Origin khởi tạo request |
-| `Access-Control-Request-Method` | HTTP method của request chính dự kiến |
-| `Access-Control-Request-Headers` | Tên các request headers ứng dụng dự kiến gửi |
-| URL path | Xác định nhóm route/policy áp dụng |
-| Credentials mode dự kiến | Không nằm nguyên vẹn trong một header của preflight; server phản hồi policy phù hợp |
+| `Origin` | Request-initiating origin |
+| `Access-Control-Request-Method` | Intended HTTP method of the main request |
+| `Access-Control-Request-Headers` | Application request header names intended to be sent |
+| URL path | Identifies the applicable route/policy group |
+| Expected credentials mode | Not fully contained in a single preflight header; server responds with matching policy |
 
-Server có thể trả:
+The server can return:
 
 ```http
 HTTP/1.1 204 No Content
@@ -716,15 +716,15 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-**`204 No Content` là lựa chọn phổ biến, không bắt buộc**: một preflight response thành công có thể là status HTTP `2xx` phù hợp. Browser còn kiểm tra ACAO, ACAM, ACAH và các điều kiện khác.
+**`204 No Content` is a common choice, not mandatory**: a successful preflight response can be an eligible `2xx` HTTP status. The browser still checks ACAO, ACAM, ACAH, and other conditions.
 
-### `Access-Control-Allow-Methods` không phải `Allow`
+### `Access-Control-Allow-Methods` is not `Allow`
 
 ```http
 Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS
 ```
 
-Header này phục vụ **kiểm tra CORS**. Trong response:
+This header serves **CORS checks**. In another response:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -732,13 +732,13 @@ Allow: GET, HEAD
 
 ```
 
-`Allow` có ý nghĩa HTTP khác: liệt kê methods mà target resource hiện hỗ trợ. **Preflight có thể thành công nhưng request chính vẫn bị `401`, `403`, `405`, `409`, `412` hoặc `422`** tùy endpoint và user.
+`Allow` has a different HTTP meaning: it lists the methods the target resource currently supports. **Preflight can succeed while the main request still receives `401`, `403`, `405`, `409`, `412`, or `422`** depending on the endpoint and user.
 
-## 18. Response của request chính vẫn phải vượt qua CORS check
+## 18. The main request's response must still pass the CORS check
 
-Ngay cả khi **không cần preflight** hoặc **preflight đã thành công**, browser vẫn phải kiểm tra actual response.
+Even when **no preflight is needed** or **preflight has succeeded**, the browser still evaluates the actual response.
 
-### Một actual response thành công
+### A successful actual response
 
 ```http
 HTTP/1.1 201 Created
@@ -749,9 +749,9 @@ Content-Type: application/json
 {"id":481,"state":"created"}
 ```
 
-Browser cho script đọc response nếu CORS check hợp lệ. **`Location` ở `201` chỉ URI tài nguyên mới tạo, không tự là redirect**.
+The browser lets the script read the response if the CORS check is valid. **`Location` on `201` indicates the newly created resource URI, not a redirect.**
 
-### Một response lỗi authentication
+### An authentication error response
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -764,9 +764,9 @@ Cache-Control: no-store
 {"title":"Authentication required","status":401}
 ```
 
-CORS cho frontend đọc `401` không có nghĩa authentication thành công. Nếu response `401` thiếu ACAO, JavaScript có thể không đọc được status thực tế dù Network/trace cho thấy status đó.
+CORS letting the frontend read `401` does not mean authentication succeeded. If the `401` response lacks ACAO, JavaScript may fail to read the real status even though Network/traces show it.
 
-### HTTP status và Fetch rejection
+### HTTP status and Fetch rejection
 
 ```js
 try {
@@ -775,15 +775,15 @@ try {
     console.log('HTTP status:', response.status);
   }
 } catch (error) {
-  console.log('Không có Response mà JavaScript đọc được:', error);
+  console.log('No Response readable by JavaScript:', error);
 }
 ```
 
-`fetch()` **không tự reject vì HTTP `4xx`/`5xx`** nếu response được cung cấp cho JS. Promise có thể reject do **CORS check, DNS/TLS, CSP, mixed content, abort hoặc lỗi mạng**. Không tự gán `403` hay `500` khi chưa quan sát status.
+`fetch()` **does not reject merely for HTTP `4xx`/`5xx`** when the response is exposed to JS. The Promise can reject due to **CORS checks, DNS/TLS, CSP, mixed content, abort, or network errors**. Never assign `403` or `500` without observing the actual status.
 
-## 19. `Access-Control-Allow-Origin: *` và dữ liệu công khai
+## 19. `Access-Control-Allow-Origin: *` and public data
 
-Với endpoint công khai, không thiết kế cho credentialed access, server có thể dùng:
+For public endpoints not designed for credentialed access, a server can use:
 
 ```http
 HTTP/1.1 200 OK
@@ -794,9 +794,9 @@ Cache-Control: public, max-age=300
 {"catalog":"public"}
 ```
 
-Wildcard `*` cho phép các origins khác nhau đọc response **trong những điều kiện CORS cho phép**. Nó không chứng nhận nội dung an toàn, cũng không tự cho phép mọi user sửa dữ liệu.
+Wildcard `*` lets arbitrary origins read the response **under permitted CORS conditions**. It does not certify content safety, nor does it automatically allow any user to mutate data.
 
-### Không kết hợp wildcard với credentialed Fetch
+### Do not combine wildcard with credentialed Fetch
 
 ```js
 await fetch('https://api.example.test/account/me', {
@@ -804,16 +804,16 @@ await fetch('https://api.example.test/account/me', {
 });
 ```
 
-Nếu server trả:
+If the server returns:
 
 ```http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ```
 
-Browser **không cấp quyền đọc credentialed response cho script**. Với credentials mode `include`, ACAO phải là một **origin cụ thể phù hợp**, cùng ACAC `true` khi yêu cầu.
+The browser **does not grant script read access to the credentialed response**. With credentials mode `include`, ACAO must be a **specific matching origin**, along with ACAC `true` when required.
 
-### Exact allowlist tốt hơn phản chiếu mọi `Origin`
+### Exact allowlist is better than reflecting every `Origin`
 
 ```js
 const trustedOrigins = new Set([
@@ -826,13 +826,13 @@ function chooseAllowedOrigin(requestOrigin) {
 }
 ```
 
-Đây là mã minh họa **đã giả định origins được canonicalize đúng**. Production server cần kiểm tra scheme/host/port đầy đủ, quản lý tenant và tránh phản chiếu các origins không tin cậy, đặc biệt khi bật credentials.
+This illustrative code **already assumes origins are properly canonicalized**. Production servers must validate full scheme/host/port, manage tenants, and avoid reflecting untrusted origins, especially when credentials are enabled.
 
-## 20. `Access-Control-Expose-Headers` sau một request miễn preflight
+## 20. `Access-Control-Expose-Headers` after a preflight-exempt request
 
-Không cần preflight không có nghĩa script sẽ tự đọc được **tất cả response headers**.
+Skipping preflight does not mean scripts automatically read **all response headers**.
 
-Ví dụ một `GET` lấy `ETag`:
+Example `GET` returning `ETag`:
 
 ```http
 HTTP/1.1 200 OK
@@ -842,7 +842,7 @@ ETag: "product-v7"
 X-Request-ID: req-481
 Content-Type: application/json
 
-{"id":42,"name":"Bút mực"}
+{"id":42,"name":"Fountain pen"}
 ```
 
 JavaScript:
@@ -853,58 +853,58 @@ console.log(response.headers.get('ETag'));
 console.log(response.headers.get('X-Request-ID'));
 ```
 
-Các CORS-safelisted response headers thường được đọc sẵn gồm **`Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified` và `Pragma`**. Những headers như `ETag`, `Retry-After`, `Content-Range` hoặc request ID có thể cần được expose.
+The CORS-safelisted response headers readable by default are **`Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified`, and `Pragma`**. Headers such as `ETag`, `Retry-After`, `Content-Range`, or request IDs may need to be exposed.
 
-**`Set-Cookie` là forbidden response-header name** đối với browser Fetch; JavaScript không đọc được giá trị `Set-Cookie` chỉ nhờ thêm `Access-Control-Expose-Headers: Set-Cookie`.
+**`Set-Cookie` is a forbidden response-header name** in browser Fetch; JavaScript cannot read the `Set-Cookie` value simply by adding `Access-Control-Expose-Headers: Set-Cookie`.
 
-## 21. CORS không ngăn mọi CSRF — nhất là request miễn preflight
+## 21. CORS does not stop all CSRF — especially preflight-exempt requests
 
-Đây là lý do các điều kiện miễn preflight **không phải dấu hiệu an toàn**.
+This is why preflight-exemption conditions **are not a sign of safety**.
 
-Một form cross-site:
+A cross-site form:
 
 ```html
 <form action="https://account.example.test/settings" method="post">
   <input name="setting" value="changed">
-  <button type="submit">Gửi</button>
+  <button type="submit">Submit</button>
 </form>
 ```
 
-Browser có thể gửi form submission **mà không cần CORS preflight theo kiểu Fetch `PUT`/JSON**, tùy ngữ cảnh và cookie policy. Server phải bảo vệ thao tác có tác dụng phụ; SOP/CORS có thể chặn việc **đọc response** nhưng không bảo đảm chặn **việc gửi request**.
+The browser can submit a form **without a CORS preflight like a Fetch `PUT`/JSON request**, depending on context and cookie policy. The server must protect side-effecting operations; SOP/CORS may block **reading the response** but do not guarantee blocking **sending the request**.
 
-### Những lớp bảo vệ cần phối hợp
+### Defense layers that must work together
 
-| Lớp | Vai trò |
+| Layer | Role |
 |---|---|
-| Authentication | Xác minh danh tính/session/token |
-| Authorization | Xác minh quyền trên tài nguyên và thao tác |
-| CSRF token | Bảo vệ thao tác dùng ambient credentials theo mô hình ứng dụng |
-| `SameSite` cookies | Giảm một số trường hợp cookie gửi trong cross-site context |
-| `Origin`/`Referer` checks | Tín hiệu hỗ trợ từ chối request không mong muốn |
-| Fetch Metadata, ví dụ `Sec-Fetch-Site` | Tín hiệu browser về quan hệ site/request context |
-| CORS | Quyết định browser được đọc HTTP response cross-origin trong CORS mode |
+| Authentication | Verifies identity/session/token |
+| Authorization | Verifies permissions on the resource and action |
+| CSRF token | Protects operations using ambient credentials per application model |
+| `SameSite` cookies | Reduces certain cases of cookies sent in cross-site contexts |
+| `Origin`/`Referer` checks | Supporting signal to reject unwanted requests |
+| Fetch Metadata, e.g. `Sec-Fetch-Site` | Browser signal about site/request context |
+| CORS | Decides whether the browser lets scripts read cross-origin HTTP responses in CORS mode |
 
-**CORS không thay thế CSRF protection**, và **CSRF protection không có nghĩa CORS phải chặn mọi request**. Với sibling subdomains cùng site, `SameSite=Strict` không tự bảo đảm mọi origin đều tin cậy.
+**CORS does not replace CSRF protection**, and **CSRF protection does not mean CORS must block every request**. With same-site sibling subdomains, `SameSite=Strict` alone does not guarantee every origin is trustworthy.
 
-### Nguy cơ từ việc lách preflight bằng MIME type
+### Risk of dodging preflight via MIME type
 
-Nếu server nhận `text/plain` nhưng vẫn parse nội dung như JSON và thực hiện thay đổi nhạy cảm, một attacker có thể tận dụng đường nhận dữ liệu không preflight. Vì thế API nên thực thi **`Content-Type`, validation, auth/CSRF và quyền resource** đúng contract, không dựa vào “browser sẽ preflight JSON” như biện pháp bảo vệ duy nhất.
+If a server accepts `text/plain` yet parses the payload as JSON and performs sensitive mutations, an attacker can exploit a non-preflighted ingestion path. APIs should therefore enforce **`Content-Type`, validation, auth/CSRF, and resource authorization** true to contract, rather than relying on "the browser will preflight JSON" as the sole defense.
 
-## 22. Redirects và request cuối có thể khác điều ban đầu
+## 22. Redirects and the final request can differ from the initial one
 
-Giả sử:
+Suppose:
 
 ```text
-Trang: https://app.example.test
+Page: https://app.example.test
 GET https://api.example.test/v1/products
   -> 302 Location: https://api-v2.example.test/v1/products
 ```
 
-Request ban đầu có thể là `GET` safelisted, nhưng **redirect sang origin khác** có thể làm CORS evaluation/credentials/headers trở nên phức tạp hơn. Khi debug phải xem **redirect chain**, origin cuối và actual response headers, không chỉ request đầu.
+The initial request may be a safelisted `GET`, yet a **redirect to another origin** can complicate CORS evaluation, credentials, and headers. When debugging, inspect the **redirect chain**, final origin, and actual response headers—not just the first request.
 
-### Không tự gửi lại dữ liệu nhạy cảm
+### Do not automatically resend sensitive data
 
-Với `307 Temporary Redirect` hoặc `308 Permanent Redirect`, client khi tự theo **phải giữ method**, dẫn tới việc body `POST`/`PUT` có thể cần gửi lại. Không gửi body nhạy cảm sang đích redirect chưa được cho phép. Browser Fetch có chế độ:
+With `307 Temporary Redirect` or `308 Permanent Redirect`, a client following automatically **must preserve the method**, meaning a `POST`/`PUT` body may be re-sent. Do not send sensitive bodies to unapproved redirect destinations. Browser Fetch provides:
 
 ```js
 await fetch('https://api.example.test/v1/products', {
@@ -912,68 +912,68 @@ await fetch('https://api.example.test/v1/products', {
 });
 ```
 
-`redirect: 'error'` phù hợp khi muốn **từ chối redirect ngay**, thay vì kiểm tra `response.redirected` sau khi request tới đích đã xảy ra.
+`redirect: 'error'` is suitable when you want to **reject redirects immediately**, rather than checking `response.redirected` after a request to the destination has already occurred.
 
-### Reverse proxy thay đổi URL browser nhìn thấy
+### Reverse proxies change the URL the browser sees
 
-Frontend chạy `http://localhost:5173` gọi `/api/products` và dev server proxy tới `http://localhost:8080`. Browser thấy request đích **same-origin `:5173`**, nên không có CORS preflight cho hop browser → frontend proxy. Hop proxy → API là **server–server HTTP**, không chịu SOP/CORS của browser theo cùng cách.
+Frontend running at `http://localhost:5173` calls `/api/products`, and the dev server proxies to `http://localhost:8080`. The browser sees the target request as **same-origin `:5173`**, so there is no CORS preflight for the browser → frontend proxy hop. The proxy → API hop is **server-to-server HTTP**, not subject to browser SOP/CORS in the same way.
 
-Đừng nhầm **server-side proxy** với HTTP `302` redirect browser trực tiếp sang `:8080`: trường hợp redirect lại trở thành cross-origin.
+Do not confuse a **server-side proxy** with an HTTP `302` redirecting the browser directly to `:8080`: the redirect case becomes cross-origin again.
 
-## 23. JavaScript Fetch: nhận diện yêu cầu có thể được miễn preflight
+## 23. JavaScript Fetch: recognizing potentially preflight-exempt requests
 
-Đoạn ví dụ sau không thể thay browser Fetch Standard; nó chỉ giúp người học so sánh một số trường hợp:
+The following examples cannot replace the browser Fetch Standard; they only help learners compare cases:
 
 ```js
 const endpoint = 'https://api.example.test/v1/products';
 
-// A. GET với Accept safelisted: thông thường không preflight.
+// A. GET with safelisted Accept: typically no preflight.
 await fetch(endpoint, {
   method: 'GET',
   headers: { Accept: 'application/json' }
 });
 
-// B. GET với Authorization: thông thường preflight.
+// B. GET with Authorization: typically preflight.
 await fetch(endpoint, {
   method: 'GET',
   headers: { Authorization: 'Bearer <access-token>' }
 });
 
-// C. POST form: thông thường không preflight.
+// C. POST form: typically no preflight.
 await fetch(endpoint, {
   method: 'POST',
-  body: new URLSearchParams({ name: 'Bút mực' })
+  body: new URLSearchParams({ name: 'Fountain pen' })
 });
 
-// D. POST JSON: thông thường preflight.
+// D. POST JSON: typically preflight.
 await fetch(endpoint, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ name: 'Bút mực' })
+  body: JSON.stringify({ name: 'Fountain pen' })
 });
 
-// E. DELETE: thông thường preflight.
+// E. DELETE: typically preflight.
 await fetch(endpoint + '/42', {
   method: 'DELETE'
 });
 ```
 
-Những ví dụ này **có thể thay đổi dữ liệu** ở C/D/E. Chỉ chạy trên môi trường thử nghiệm được phép. Không gửi các requests này vào API production để “xem OPTIONS có xuất hiện hay không”.
+Examples C/D/E **can mutate data**. Only run them against authorized test environments. Never send these requests to a production API just to "see if OPTIONS appears".
 
-### Không thể phân loại hoàn hảo bằng một helper tự viết
+### A hand-written helper cannot classify perfectly
 
-Một helper chỉ kiểm tra:
+A helper checking only:
 
 ```js
 const method = init.method || 'GET';
 const looksSimple = ['GET', 'HEAD', 'POST'].includes(method);
 ```
 
-... **không đủ**: còn Content-Type, custom headers, giá trị từng header, body streaming, XHR upload listeners, redirect, preflight cache và browser policies.
+... **is insufficient**: there are also Content-Type, custom headers, individual header values, body streaming, XHR upload listeners, redirects, preflight caches, and browser policies.
 
-## 24. Xử lý response đúng: không gom CORS vào HTTP status
+## 24. Handling responses properly: do not lump CORS into HTTP status
 
-Một hàm client nên tách **HTTP response có thể đọc** khỏi **lỗi không có response mà JS đọc được**:
+A client function should separate **a readable HTTP response** from **having no response readable by JS**:
 
 ```js
 async function requestCatalog() {
@@ -1019,13 +1019,13 @@ async function requestCatalog() {
 }
 ```
 
-**Hàm không tự retry**, vì còn phải xét method/idempotency, response status và API contract. `fetch()` có thể reject vì CORS hoặc network mà không cung cấp HTTP status để JS đọc; không tự gán `408` hoặc `504` cho một client timeout.
+**This function intentionally does not auto-retry**, as retries must consider method/idempotency, response status, and API contract. `fetch()` can reject due to CORS or network errors without exposing an HTTP status to JS; do not assign `408` or `504` to a client timeout.
 
-## 25. Java Spring MVC: cấu hình server thay vì cố né preflight
+## 25. Java Spring MVC: configure the server instead of trying to dodge preflight
 
-Với frontend tại `http://localhost:5173` và API Java ở `http://localhost:8080`, hai origin khác nhau vì port.
+With frontend at `http://localhost:5173` and Java API at `http://localhost:8080`, the two origins differ by port.
 
-Giả sử backend dùng **Spring Web MVC**. Một cấu hình CORS tập trung minh họa:
+Suppose the backend uses **Spring Web MVC**. An illustrative centralized CORS configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -1046,31 +1046,31 @@ public class CorsPolicy implements WebMvcConfigurer {
 }
 ```
 
-Ví dụ không bật credentialed CORS. Nếu API dùng cookies/session cross-origin, cần thiết kế riêng chính sách `allowCredentials(true)` với **origin cụ thể**, cookie attributes và CSRF protection. Không mở `allowedOrigins("*")` với credentials.
+This example does not enable credentialed CORS. If the API uses cross-origin cookies/sessions, design a separate `allowCredentials(true)` policy with **specific origins**, cookie attributes, and CSRF protection. Do not open `allowedOrigins("*")` with credentials.
 
-### Khi dùng Spring Security
+### When using Spring Security
 
-Security filters có thể xử lý request **trước controller**, khiến preflight `OPTIONS` bị chặn nếu tích hợp CORS không đúng thứ tự. Cần cấu hình tích hợp CORS cho security filter chain theo phiên bản framework và ứng dụng.
+Security filters can process requests **before the controller**, causing preflight `OPTIONS` to be blocked if CORS integration is not ordered properly. Configure CORS integration in the security filter chain per your framework version and application.
 
 ```java
-// Ví dụ một phần cấu hình SecurityFilterChain với Spring Security 6:
+// Example SecurityFilterChain configuration snippet with Spring Security 6:
 http.cors(org.springframework.security.config.Customizer.withDefaults());
 
-// Authentication, authorization và CSRF policy vẫn phải cấu hình riêng.
-// Không tắt CSRF chỉ vì preflight lỗi.
+// Authentication, authorization, and CSRF policies must still be configured separately.
+// Do not disable CSRF just because preflight failed.
 ```
 
-**Không giả định annotation `@CrossOrigin` trên controller sẽ luôn sửa được lỗi ở gateway, WAF hoặc authentication filter**, vì response có thể được tạo trước khi tới controller.
+**Do not assume a `@CrossOrigin` annotation on a controller will fix failures at a gateway, WAF, or authentication filter**, because the response can be generated before reaching the controller.
 
-### Tránh cấp CORS quá rộng
+### Avoid granting overly broad CORS
 
-Cấu hình phương thức/headers nên phản ánh **API contract** và origins frontend thực sự cần. Nếu endpoint chỉ dùng `GET`, không tự thêm mọi methods vào CORS chỉ để preflight khỏi thất bại. Tuy nhiên, **cấp CORS không thay authorization**: mọi request chính vẫn phải qua kiểm tra method/resource/user.
+Allowed methods/headers should reflect the **API contract** and the origins the frontend genuinely needs. If an endpoint only uses `GET`, do not blindly add all methods to CORS just so preflight never fails. Still, **granting CORS does not replace authorization**: every main request must pass method/resource/user checks.
 
-## 26. Dùng `curl`: xem response nhưng không chứng minh browser đã miễn preflight
+## 26. Using `curl`: inspecting responses does not prove the browser exempted preflight
 
-`curl` không thực thi Same-Origin Policy/CORS giống JavaScript browser. Nó có thể gửi một request thẳng vào API và đọc response dù CORS header thiếu.
+`curl` does not enforce Same-Origin Policy/CORS like browser JavaScript. It can send a request straight to an API and read the response even when CORS headers are missing.
 
-### Mô phỏng GET safelisted
+### Simulating a safelisted GET
 
 ```bash
 curl -i \
@@ -1079,7 +1079,7 @@ curl -i \
   https://api.example.test/v1/products
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -1090,7 +1090,7 @@ Content-Type: application/json
 {"items":[]}
 ```
 
-### Mô phỏng preflight cho JSON
+### Simulating preflight for JSON
 
 ```bash
 curl -i -X OPTIONS \
@@ -1112,7 +1112,7 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-### Mô phỏng preflight do `Authorization`
+### Simulating preflight triggered by `Authorization`
 
 ```bash
 curl -i -X OPTIONS \
@@ -1122,9 +1122,9 @@ curl -i -X OPTIONS \
   https://api.example.test/v1/private
 ```
 
-**Đây là kiểm thử response preflight của server**, không chứng minh browser có tự phát OPTIONS cho tình huống cụ thể. Cần kiểm chứng với Fetch trong browser và xem DevTools.
+**This tests the server's preflight response**; it does not prove whether a browser will emit `OPTIONS` in a specific scenario. Verify with Fetch in the browser and inspect DevTools.
 
-### Java `HttpClient` cũng không chạy browser CORS
+### Java `HttpClient` also does not run browser CORS
 
 ```java
 import java.net.URI;
@@ -1148,243 +1148,243 @@ public class BasicHttpClientExample {
 }
 ```
 
-Java `HttpClient` không tự áp dụng browser SOP/CORS, nhưng vẫn chịu **DNS/TCP/TLS, HTTP semantics, authentication và authorization** của server. Do đó “Java gọi được” không có nghĩa “browser Fetch sẽ được đọc response”.
+Java `HttpClient` does not apply browser SOP/CORS, yet remains subject to **DNS/TCP/TLS, HTTP semantics, authentication, and server authorization**. Therefore, "Java can call it" does not mean "browser Fetch will be allowed to read the response".
 
-## 27. DevTools: phân biệt được miễn preflight với preflight cache
+## 27. DevTools: distinguishing preflight exemption from preflight caching
 
-Mở **Network** và **Console** trong browser. Chú ý cả request chính và `OPTIONS` nếu có.
+Open **Network** and **Console** in the browser. Inspect both the main request and `OPTIONS` if present.
 
-| Cần quan sát | Câu hỏi |
+| What to observe | Question |
 |---|---|
-| **Page origin** | `window.location.origin` là gì? |
-| **Request URL** | Sau redirect, scheme/host/port đích là gì? |
-| **Request method** | `GET`/`HEAD`/`POST` hay `PUT`/`PATCH`/`DELETE`? |
-| **Author request headers** | Có `Authorization`, `Content-Type` JSON, `X-*`, `If-Match`, `Range`? |
-| **Request body** | `URLSearchParams`, `FormData`, JSON hay streaming? |
-| **XHR upload listeners** | Có đăng ký `xhr.upload` progress/load events? |
-| **Preflight `OPTIONS`** | Có `Access-Control-Request-Method` và `Access-Control-Request-Headers`? |
-| **Preflight cache** | Có thể request trước đã lưu kết quả? |
-| **Preflight response** | Status 2xx, ACAO/ACAM/ACAH/ACAC hợp lệ? |
-| **Actual response** | ACAO/ACAC hợp lệ cho request chính không? |
-| **Cookies** | `credentials`, Domain/Path/SameSite/Secure và privacy rules? |
-| **Console errors** | CORS, CSP, mixed content, TLS, redirect hay network? |
+| **Page origin** | What is `window.location.origin`? |
+| **Request URL** | After redirects, what are the target scheme/host/port? |
+| **Request method** | `GET`/`HEAD`/`POST` or `PUT`/`PATCH`/`DELETE`? |
+| **Author request headers** | Are `Authorization`, JSON `Content-Type`, `X-*`, `If-Match`, `Range` present? |
+| **Request body** | `URLSearchParams`, `FormData`, JSON, or streaming? |
+| **XHR upload listeners** | Are `xhr.upload` progress/load events registered? |
+| **Preflight `OPTIONS`** | Are `Access-Control-Request-Method` and `Access-Control-Request-Headers` present? |
+| **Preflight cache** | Could a prior request have cached the result? |
+| **Preflight response** | 2xx status, valid ACAO/ACAM/ACAH/ACAC? |
+| **Actual response** | Are ACAO/ACAC valid for the main request? |
+| **Cookies** | `credentials`, Domain/Path/SameSite/Secure, and privacy rules? |
+| **Console errors** | CORS, CSP, mixed content, TLS, redirect, or network? |
 
-### Trường hợp A — GET không OPTIONS, nhưng Fetch reject
+### Case A — GET without OPTIONS, yet Fetch rejects
 
-`GET` với `Accept: application/json` có thể được gửi trực tiếp. Nếu server trả `200` **thiếu ACAO**, JavaScript vẫn gặp CORS error. **Miễn preflight không có nghĩa miễn CORS.**
+`GET` with `Accept: application/json` can be sent directly. If the server returns `200` **missing ACAO**, JavaScript still gets a CORS error. **Preflight exemption does not mean CORS exemption.**
 
-### Trường hợp B — GET có OPTIONS
+### Case B — GET with OPTIONS
 
-Kiểm tra **`Authorization`**, custom headers, `Range` bất thường hoặc các điều kiện khác. Một GET có custom request header không còn thuộc nhóm đơn giản.
+Inspect **`Authorization`**, custom headers, unusual `Range`, or other conditions. A `GET` with a custom request header is no longer in the simple set.
 
-### Trường hợp C — PUT lần đầu có OPTIONS, lần sau không
+### Case C — First PUT has OPTIONS, next one does not
 
-Có thể browser đang tái sử dụng **preflight cache**. Đừng sửa server chỉ vì số lượng OPTIONS thay đổi.
+The browser may be reusing the **preflight cache**. Do not alter the server merely because the number of `OPTIONS` requests changed.
 
-### Trường hợp D — OPTIONS `401`, request POST/PUT chưa gửi
+### Case D — OPTIONS `401`, main POST/PUT never sent
 
-Preflight bị authentication filter/gateway chặn. Kiểm tra xử lý CORS trước middleware và không yêu cầu cookie trong preflight thông thường.
+Preflight was blocked by an authentication filter or gateway. Check CORS handling before middleware and avoid requiring cookies on standard preflight.
 
-### Trường hợp E — Không có OPTIONS, response `500`
+### Case E — No OPTIONS, response `500`
 
-API có thể đã xử lý một request safelisted rồi trả `500`; frontend đọc được status nếu CORS hợp lệ, hoặc chỉ thấy CORS error nếu response lỗi thiếu ACAO. **Không lẫn HTTP error với CORS error**.
+The API may have processed a safelisted request and returned `500`; the frontend reads the status if CORS is valid, or sees only a CORS error if the error response lacks ACAO. **Do not confuse HTTP errors with CORS errors.**
 
-### Trường hợp F — Fetch reject, không thấy HTTP response
+### Case F — Fetch rejects, no HTTP response seen
 
-Cần kiểm tra DNS, TCP/TLS, CSP `connect-src`, mixed content, browser permissions, abort hoặc timeout. Không gán lỗi này thành status HTTP `408` hoặc `504` khi không có response.
+Inspect DNS, TCP/TLS, CSP `connect-src`, mixed content, browser permissions, abort, or timeout. Do not assign HTTP `408` or `504` when no response arrived.
 
-## 28. Các nhầm lẫn thường gặp
+## 28. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Incorrect claim | Accurate understanding |
 |---|---|
-| “Mọi cross-origin request đều có OPTIONS.” | Những request CORS-safelisted có thể gửi trực tiếp. |
-| “Không có OPTIONS nghĩa là không cần CORS.” | Actual response vẫn phải vượt qua CORS check để JS đọc. |
-| “Không thấy OPTIONS nghĩa là request safelisted.” | Có thể preflight cache còn hiệu lực. |
-| “GET luôn miễn preflight.” | GET có `Authorization`/custom headers/giá trị không safelisted có thể cần. |
-| “POST luôn preflight.” | POST với form-urlencoded/multipart/text/plain phù hợp có thể không cần. |
-| “GET là safe nên không preflight.” | Safe theo HTTP khác với CORS-safelisted method/headers. |
-| “POST là method safelisted nên không có tác dụng phụ.” | POST có thể tạo đơn/thanh toán; cần CSRF và retry policy. |
-| “`Accept: application/json` khiến preflight.” | Accept có thể safelisted nếu giá trị hợp lệ. |
-| “`Content-Type: application/json` thuộc nhóm miễn.” | Không, JSON không nằm trong ba MIME essences safelisted. |
-| “Đổi Content-Type sang text/plain luôn là cách tối ưu.” | Có thể sai API contract và tạo rủi ro CSRF. |
-| “Chỉ cần tên header safelisted, giá trị tùy ý.” | Giá trị còn có giới hạn byte/ký tự/độ dài/cú pháp. |
-| “`Authorization` có token sẽ bỏ qua CORS.” | Authorization thường kích hoạt preflight; token vẫn cần server xác minh. |
-| “`Range` luôn gây preflight.” | Một single-byte-range hợp lệ có thể safelisted. |
-| “`Range` luôn được miễn.” | Multi-range/giá trị không hợp lệ có thể cần preflight. |
-| “FormData luôn miễn preflight dù dùng XHR upload listeners.” | Upload event listeners có thể ép preflight. |
-| “Streaming POST luôn tương tự POST text/plain.” | ReadableStream body có quy tắc preflight/hỗ trợ riêng. |
-| “`Cookie` xuất hiện thì browser bắt buộc preflight.” | Browser-controlled cookies không tự là custom author header gây preflight. |
-| “`credentials: include` tự làm OPTIONS.” | Credentials mode một mình không tự gây preflight. |
-| “ACAO `*` dùng được với cookie credentials.” | Không hợp lệ cho credentialed CORS response. |
-| “Preflight 204 nghĩa request chính thành công.” | Request chính vẫn cần auth/quyền/validation. |
-| “Preflight phải có cookie để xác thực.” | CORS preflight thông thường không gửi credentials. |
-| “`Access-Control-Allow-Methods` cấp quyền PUT.” | Header chỉ phục vụ CORS; server kiểm tra quyền resource. |
-| “`Access-Control-Max-Age` là thời hạn body API.” | Nó cache kết quả preflight, khác HTTP representation cache. |
-| “CORS ngăn mọi CSRF vì request khác origin bị chặn.” | Một số requests vẫn đến server, có thể gây side effects. |
-| “`no-cors` sửa lỗi và cho JS đọc JSON.” | Response opaque không cung cấp body/status thực tế. |
-| “Curl không có OPTIONS nên browser cũng vậy.” | Curl không thực thi browser CORS, không tự preflight. |
-| “HTTP/2/3 không cần preflight.” | CORS hoạt động độc lập với cách HTTP frames được biểu diễn. |
+| "Every cross-origin request has OPTIONS." | CORS-safelisted requests can be sent directly. |
+| "No OPTIONS means no CORS needed." | Actual response must still pass CORS check for JS to read. |
+| "Seeing no OPTIONS means the request is safelisted." | Preflight cache may still be valid. |
+| "GET is always preflight-exempt." | GET with `Authorization`/custom headers/non-safelisted values can require it. |
+| "POST always preflights." | POST with eligible form-urlencoded/multipart/text/plain may not need it. |
+| "GET is safe so it doesn't preflight." | HTTP safety differs from CORS-safelisted method/headers. |
+| "POST is a safelisted method so it has no side effects." | POST can create orders/payments; CSRF and retry policies are needed. |
+| "`Accept: application/json` causes preflight." | `Accept` can be safelisted if the value is valid. |
+| "`Content-Type: application/json` is in the exempt set." | No, JSON is not among the three safelisted MIME essences. |
+| "Changing Content-Type to text/plain is always an optimization." | Can violate the API contract and introduce CSRF risk. |
+| "Only the header name needs to be safelisted; any value works." | Values also have byte/character/length/syntax/total-length limits. |
+| "`Authorization` with a token bypasses CORS." | `Authorization` usually triggers preflight; the server must still verify the token. |
+| "`Range` always causes preflight." | A valid single-byte-range can be safelisted. |
+| "`Range` is always exempt." | Multi-range/invalid values can require preflight. |
+| "FormData is always preflight-exempt even with XHR upload listeners." | Upload event listeners can force preflight. |
+| "Streaming POST always behaves like text/plain POST." | `ReadableStream` bodies have dedicated preflight/support rules. |
+| "When `Cookie` appears, the browser must preflight." | Browser-controlled cookies do not act as custom author headers triggering preflight. |
+| "`credentials: include` triggers OPTIONS on its own." | Credentials mode alone does not cause preflight. |
+| "ACAO `*` works with cookie credentials." | Invalid for credentialed CORS responses. |
+| "Preflight 204 means the main request succeeded." | The main request still needs auth/permissions/validation. |
+| "Preflight must carry cookies for auth." | Standard CORS preflight does not send credentials. |
+| "`Access-Control-Allow-Methods` grants permission for PUT." | The header serves CORS; the server checks resource permissions. |
+| "`Access-Control-Max-Age` is the API body TTL." | It caches the preflight result, distinct from HTTP representation caching. |
+| "CORS prevents all CSRF because cross-origin requests are blocked." | Some requests still reach the server and can cause side effects. |
+| "`no-cors` fixes the error and lets JS read JSON." | Opaque responses do not provide the real body/status. |
+| "Curl didn't send OPTIONS so neither will the browser." | Curl does not enforce browser CORS and does not auto-preflight. |
+| "HTTP/2/3 do not need preflight." | CORS operates independently of how HTTP frames are represented. |
 
-## 29. Tình huống tự luyện và đáp án
+## 29. Practice scenarios and answers
 
-**Tình huống 1 — Same-origin PUT.** Trang `https://app.example.test` gọi `PUT /api/products/42` cùng origin với body JSON. Browser có cần **CORS** preflight không?
+**Scenario 1 — Same-origin PUT.** Page `https://app.example.test` calls `PUT /api/products/42` on the same origin with a JSON body. Does the browser need a **CORS** preflight?
 
-**Đáp án:** **Không**, vì request same-origin. Server vẫn phải kiểm tra authorization/CSRF theo API.
+**Answer:** **No**, because the request is same-origin. The server must still check authorization/CSRF per the API.
 
-**Tình huống 2 — Cross-origin GET.** Trang `https://app.example.test` gọi `https://api.example.test/v1/products` bằng GET không custom header. Có preflight không?
+**Scenario 2 — Cross-origin GET.** Page `https://app.example.test` calls `https://api.example.test/v1/products` using GET without custom headers. Is there a preflight?
 
-**Đáp án:** **Thông thường không**. Nhưng actual response vẫn cần ACAO phù hợp để JavaScript đọc.
+**Answer:** **Typically no.** Yet the actual response still needs an appropriate ACAO for JavaScript to read it.
 
-**Tình huống 3 — GET với Accept.** Thêm `Accept: application/json` vào GET có tự tạo preflight không?
+**Scenario 3 — GET with Accept.** Does adding `Accept: application/json` to a GET automatically trigger preflight?
 
-**Đáp án:** **Không trong trường hợp giá trị safelisted thông thường**; `Accept` không đồng nghĩa `Content-Type`.
+**Answer:** **No for typical safelisted values**; `Accept` is not `Content-Type`.
 
-**Tình huống 4 — GET với Authorization.** Thêm `Authorization: Bearer ...` vào GET cross-origin thì sao?
+**Scenario 4 — GET with Authorization.** What about adding `Authorization: Bearer ...` to a cross-origin GET?
 
-**Đáp án:** Thường **cần preflight** vì `Authorization` không phải CORS-safelisted author header.
+**Answer:** Usually **requires preflight** because `Authorization` is not a CORS-safelisted author header.
 
-**Tình huống 5 — POST URLSearchParams.** `POST` body từ `new URLSearchParams(...)`, không custom header. Có preflight không?
+**Scenario 5 — POST URLSearchParams.** `POST` body from `new URLSearchParams(...)`, no custom headers. Is there a preflight?
 
-**Đáp án:** **Thông thường không** nếu các điều kiện khác phù hợp. Request vẫn có thể gây side effects.
+**Answer:** **Typically no** if other conditions match. The request can still cause side effects.
 
-**Tình huống 6 — POST JSON.** `POST` với `Content-Type: application/json` nhưng không Authorization. Vì sao có OPTIONS?
+**Scenario 6 — POST JSON.** `POST` with `Content-Type: application/json` and no Authorization. Why is there an OPTIONS?
 
-**Đáp án:** `application/json` không thuộc các MIME essences CORS-safelisted, nên request thường cần preflight.
+**Answer:** `application/json` is not among the CORS-safelisted MIME essences, so the request normally requires preflight.
 
-**Tình huống 7 — POST text/plain.** Client gửi `Content-Type: text/plain` với string body. Có được kết luận API phải chấp nhận JSON trong string không?
+**Scenario 7 — POST text/plain.** Client sends `Content-Type: text/plain` with a string body. Can you assume the API must accept JSON inside the string?
 
-**Đáp án:** **Không.** CORS safelist không thay API contract/media type validation.
+**Answer:** **No.** CORS safelisting does not override the API contract / media type validation.
 
-**Tình huống 8 — FormData.** Browser gửi FormData bình thường, developer tự thêm `Content-Type: multipart/form-data` không có boundary. Sai ở đâu?
+**Scenario 8 — FormData.** Browser sends normal FormData, and a developer manually adds `Content-Type: multipart/form-data` without a boundary. What's wrong?
 
-**Đáp án:** Multipart body cần boundary đúng; nên để browser tạo header. Request có thể lỗi parse dù không preflight.
+**Answer:** A multipart body requires the exact boundary; let the browser generate the header. The request may fail to parse even without preflight.
 
-**Tình huống 9 — POST không preflight nhưng CORS lỗi.** Server trả `201` với body JSON nhưng không ACAO. Đơn hàng đã tạo chưa?
+**Scenario 9 — Non-preflight POST with CORS error.** Server returns `201` with JSON body but no ACAO. Was the order created?
 
-**Đáp án:** **Có thể đã tạo**. JavaScript không đọc được response không chứng minh request chưa thực hiện; cần kiểm tra outcome.
+**Answer:** **Potentially created.** JavaScript's inability to read the response does not prove the request wasn't executed; verify the outcome.
 
-**Tình huống 10 — DELETE.** `DELETE` không body, không custom header, cross-origin. Có preflight không?
+**Scenario 10 — DELETE.** Cross-origin `DELETE` with no body and no custom headers. Is there a preflight?
 
-**Đáp án:** **Có** trong luồng CORS thông thường, vì DELETE không là safelisted method.
+**Answer:** **Yes** in standard CORS flow, because `DELETE` is not a safelisted method.
 
-**Tình huống 11 — PATCH.** `PATCH` với `text/plain` có được miễn không?
+**Scenario 11 — PATCH.** Is `PATCH` with `text/plain` exempt?
 
-**Đáp án:** **Không** theo điều kiện method, vì PATCH không safelisted.
+**Answer:** **No** under method rules, because `PATCH` is not safelisted.
 
-**Tình huống 12 — X-Requested-With.** GET có `X-Requested-With: XMLHttpRequest`. Browser có thể preflight không?
+**Scenario 12 — X-Requested-With.** GET includes `X-Requested-With: XMLHttpRequest`. Might the browser preflight?
 
-**Đáp án:** **Có**, vì custom header này không safelisted.
+**Answer:** **Yes**, because this custom header is not safelisted.
 
-**Tình huống 13 — If-Match.** GET hoặc PUT cross-origin do script thêm `If-Match`. Có preflight không?
+**Scenario 13 — If-Match.** Cross-origin GET or PUT where the script adds `If-Match`. Is there a preflight?
 
-**Đáp án:** **Có** trong trường hợp thông thường vì `If-Match` không safelisted; PUT còn không safelisted theo method.
+**Answer:** **Yes** in typical cases because `If-Match` is not safelisted; PUT is also not method-safelisted.
 
-**Tình huống 14 — Single Range.** GET với `Range: bytes=0-499`, không header khác. Tại sao có thể không preflight?
+**Scenario 14 — Single Range.** GET with `Range: bytes=0-499`, no other headers. Why might it skip preflight?
 
-**Đáp án:** Giá trị là một **single-byte-range** thuộc điều kiện safelisted cho `Range`.
+**Answer:** The value is a **single-byte-range** meeting the safelist condition for `Range`.
 
-**Tình huống 15 — Multi Range.** GET với `Range: bytes=0-99,200-299`. Kết quả?
+**Scenario 15 — Multi Range.** GET with `Range: bytes=0-99,200-299`. Result?
 
-**Đáp án:** Không phải một single byte range; thông thường **cần preflight**.
+**Answer:** Not a single byte range; normally **requires preflight**.
 
-**Tình huống 16 — Value quá dài.** Một header `Accept` có giá trị rất dài hoặc chứa byte bị cấm. Có mặc định miễn preflight không?
+**Scenario 16 — Oversized value.** An `Accept` header has a very long value or contains forbidden bytes. Is it preflight-exempt by default?
 
-**Đáp án:** **Không.** Safelisted headers còn có giới hạn độ dài, ký tự/byte và cú pháp.
+**Answer:** **No.** Safelisted headers also have length, character/byte, and syntax limits.
 
-**Tình huống 17 — XHR upload.** POST FormData có `xhr.upload.addEventListener('progress', ...)`. Có chắc không OPTIONS?
+**Scenario 17 — XHR upload.** POST FormData has `xhr.upload.addEventListener('progress', ...)`. Is it guaranteed not to send OPTIONS?
 
-**Đáp án:** **Không.** Upload event listener có thể đặt CORS-preflight flag.
+**Answer:** **No.** Upload event listeners can set the CORS-preflight flag.
 
-**Tình huống 18 — Streaming body.** POST với `ReadableStream` body là dạng text; chỉ vì POST và text là safelisted có kết luận không preflight?
+**Scenario 18 — Streaming body.** POST with a `ReadableStream` body containing text; just because POST and text are safelisted, can you conclude no preflight?
 
-**Đáp án:** **Không.** Streaming upload có quy tắc preflight và hỗ trợ browser riêng.
+**Answer:** **No.** Streaming uploads have separate preflight rules and browser support.
 
-**Tình huống 19 — Credentials.** GET cross-origin với `credentials: 'include'`, không custom headers. Credentials có tự kích hoạt OPTIONS?
+**Scenario 19 — Credentials.** Cross-origin GET with `credentials: 'include'`, no custom headers. Does `credentials` trigger OPTIONS by itself?
 
-**Đáp án:** **Không**, credentials mode một mình không tự gây CORS preflight; vẫn cần ACAO/ACAC hợp lệ và cookie policy.
+**Answer:** **No**, credentials mode alone does not trigger CORS preflight; valid ACAO/ACAC and cookie policies are still required.
 
-**Tình huống 20 — Wildcard credentials.** Request ở tình huống 19 nhận ACAO `*` và ACAC `true`. Script đọc JSON được không?
+**Scenario 20 — Wildcard credentials.** Request in Scenario 19 receives ACAO `*` and ACAC `true`. Can script read the JSON?
 
-**Đáp án:** **Không**, wildcard ACAO không hợp lệ với credentialed Fetch.
+**Answer:** **No**, wildcard ACAO is invalid with credentialed Fetch.
 
-**Tình huống 21 — Preflight đã cache.** Một PUT lần thứ nhất có OPTIONS, lần thứ hai không có OPTIONS. PUT thứ hai bỗng trở thành safelisted?
+**Scenario 21 — Cached preflight.** First PUT has OPTIONS, second does not. Did the second PUT suddenly become safelisted?
 
-**Đáp án:** **Không.** Có thể browser đang dùng preflight cache; method vẫn không safelisted.
+**Answer:** **No.** The browser may be using its preflight cache; the method remains non-safelisted.
 
-**Tình huống 22 — Preflight 204.** API trả `204` cho OPTIONS rồi `403` cho PUT. Đây có phải CORS sai?
+**Scenario 22 — Preflight 204.** API returns `204` for OPTIONS and then `403` for PUT. Is this a CORS misconfiguration?
 
-**Đáp án:** **Không nhất thiết.** Preflight chỉ cho phép request về mặt CORS; authorization của PUT có thể từ chối.
+**Answer:** **Not necessarily.** Preflight only cleared the request for CORS; PUT authorization may have rejected it.
 
-**Tình huống 23 — OPTIONS bị 401.** Authentication filter yêu cầu session cookie trên preflight. Vì sao browser không gửi request chính?
+**Scenario 23 — OPTIONS returns 401.** An authentication filter requires a session cookie on preflight. Why doesn't the browser send the main request?
 
-**Đáp án:** Preflight thông thường không mang credentials, nên bị chặn; cần cấu hình CORS/filters đúng thứ tự mà vẫn bảo vệ request chính.
+**Answer:** Standard preflight carries no credentials and gets blocked; order CORS/filters properly while still protecting the main request.
 
-**Tình huống 24 — CORS error khác HTTP error.** GET không preflight, DevTools cho thấy HTTP `500` nhưng Fetch reject. Tại sao?
+**Scenario 24 — CORS error vs. HTTP error.** Non-preflight GET; DevTools shows HTTP `500` yet Fetch rejects. Why?
 
-**Đáp án:** Response lỗi có thể thiếu ACAO nên browser chặn đọc; cần xem error handler/gateway và lỗi backend.
+**Answer:** The error response may lack ACAO, causing the browser to block reading; inspect the error handler/gateway and the backend error.
 
-**Tình huống 25 — Curl.** `curl -i` tới API không có OPTIONS và đọc được body. Điều đó chứng minh browser không preflight?
+**Scenario 25 — Curl.** `curl -i` hits the API without OPTIONS and reads the body. Does that prove the browser won't preflight?
 
-**Đáp án:** **Không.** Curl không tự thực thi SOP/CORS như browser Fetch.
+**Answer:** **No.** Curl does not enforce SOP/CORS like browser Fetch.
 
-**Tình huống 26 — no-cors.** Developer thêm `mode: 'no-cors'`, nhận `status === 0`. Đó có phải HTTP status do server trả?
+**Scenario 26 — no-cors.** Developer adds `mode: 'no-cors'` and gets `status === 0`. Is that an HTTP status returned by the server?
 
-**Đáp án:** **Không.** Đây có thể là opaque filtered response, không phải một status HTTP 0 trên mạng.
+**Answer:** **No.** This can be an opaque filtered response, not an HTTP 0 status on the wire.
 
-**Tình huống 27 — CSRF.** Một POST form không preflight được gửi tới endpoint thay đổi session. SOP/CORS đã bảo vệ mọi side effect chưa?
+**Scenario 27 — CSRF.** A non-preflight form POST is sent to an endpoint mutating a session. Have SOP/CORS protected all side effects?
 
-**Đáp án:** **Chưa.** Backend cần auth, authorization, CSRF token/Origin checks/SameSite hoặc các biện pháp phù hợp.
+**Answer:** **Not yet.** The backend needs auth, authorization, CSRF token/Origin checks/SameSite, or appropriate measures.
 
-**Tình huống 28 — Redirect.** GET safelisted bị redirect sang host khác. Có chỉ cần ACAO ở host ban đầu?
+**Scenario 28 — Redirect.** A safelisted GET is redirected to another host. Is ACAO on the initial host alone sufficient?
 
-**Đáp án:** **Không.** Phải xét toàn bộ redirect/CORS flow và origin đích theo quy tắc browser.
+**Answer:** **No.** You must inspect the entire redirect/CORS flow and the final target origin per browser rules.
 
-**Tình huống 29 — localhost.** Frontend `localhost:5173` gọi backend `localhost:8080` bằng GET đơn giản. Browser có thể bỏ OPTIONS nhưng vẫn bị CORS không?
+**Scenario 29 — localhost.** Frontend `localhost:5173` calls backend `localhost:8080` with a plain GET. Can the browser skip OPTIONS yet still fail CORS?
 
-**Đáp án:** **Có.** Khác port là cross-origin; không preflight không miễn actual response CORS check.
+**Answer:** **Yes.** Different ports are cross-origin; skipping preflight does not waive the actual response CORS check.
 
-**Tình huống 30 — Server cần ETag.** GET không preflight trả `ETag` nhưng JS đọc `response.headers.get('ETag')` ra `null`. Vì sao?
+**Scenario 30 — Server needs ETag.** Non-preflight GET returns `ETag`, yet JS reads `response.headers.get('ETag')` as `null`. Why?
 
-**Đáp án:** Response có thể thiếu `Access-Control-Expose-Headers: ETag`, dù body được phép đọc.
+**Answer:** The response may be missing `Access-Control-Expose-Headers: ETag`, even though the body is readable.
 
-## 30. Checklist: phân loại request đúng trước khi kết luận
+## 30. Checklist: classify the request accurately before concluding
 
-1. **So sánh origin trước:** Scheme, host, port có giống nhau không? Nếu same-origin, không cần CORS preflight thông thường.
-2. **Nếu cross-origin, xác định request mode** và những chính sách browser liên quan.
-3. **Kiểm tra method:** Có thuộc `GET`, `HEAD`, `POST` không?
-4. **Kiểm tra tất cả author request headers**, không chỉ `Content-Type`.
-5. **Đừng quên `Authorization`, `If-Match`, `X-Requested-With`, custom `X-*`** — chúng thường kích hoạt preflight.
-6. **Kiểm tra giá trị safelisted headers:** Cú pháp, byte/ký tự, độ dài và quy tắc tổng độ dài.
-7. **Với `Content-Type`**, kiểm tra MIME essence: form-urlencoded, multipart/form-data, text/plain.
-8. **Với `Accept`**, nhớ nó mô tả response mong muốn, không phải media type của body gửi lên.
-9. **Với `Range`**, xét một byte range hợp lệ hay multi-range.
-10. **Với upload**, xét `XMLHttpRequestUpload` listeners, streaming `ReadableStream` và hỗ trợ browser.
-11. **Nếu không thấy OPTIONS**, cân nhắc **preflight cache** thay vì kết luận request safelisted.
-12. **Nếu có OPTIONS**, kiểm tra `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`.
-13. **Kiểm tra preflight response 2xx và ACAO/ACAM/ACAH/ACAC** theo request.
-14. **Đừng yêu cầu session cookie trong preflight thông thường**; auth/quyền của request chính phải được bảo vệ riêng.
-15. **Với actual response**, kiểm tra ACAO và ACAC nếu credentials mode yêu cầu.
-16. **Nếu đọc response headers phụ**, cấu hình `Access-Control-Expose-Headers` phù hợp.
-17. **Không dùng `mode: 'no-cors'` để mong đọc JSON**; opaque response không cho quyền đó.
-18. **Không lách preflight bằng MIME type sai**, hoặc coi preflight như cơ chế chống CSRF.
-19. **Giữ auth, authorization, CSRF và validation** trên mọi endpoint có dữ liệu hoặc tác dụng phụ.
-20. **Kiểm tra redirect, cache, gateway và error paths**: HTTP status thành công không bảo đảm CORS thành công.
-21. **Dùng DevTools để quan sát browser**, dùng curl/Java để kiểm tra HTTP nhưng không lấy chúng làm bằng chứng browser CORS hoạt động.
-22. **Không suy HTTP status từ Fetch rejection** nếu không có `Response` để đọc.
+1. **Compare origins first:** Do scheme, host, and port match? If same-origin, standard CORS preflight is not needed.
+2. **If cross-origin, determine request mode** and relevant browser policies.
+3. **Check the method:** Is it `GET`, `HEAD`, or `POST`?
+4. **Check all author request headers**, not just `Content-Type`.
+5. **Do not overlook `Authorization`, `If-Match`, `X-Requested-With`, custom `X-*`** — they usually trigger preflight.
+6. **Check safelisted header values:** Syntax, bytes/characters, individual length, and total length rules.
+7. **For `Content-Type`**, check the MIME essence: form-urlencoded, multipart/form-data, text/plain.
+8. **For `Accept`**, remember it describes the desired response, not the media type of the uploaded body.
+9. **For `Range`**, check whether it is a valid single byte range or multi-range.
+10. **For uploads**, check `XMLHttpRequestUpload` listeners, streaming `ReadableStream`, and browser support.
+11. **If OPTIONS is absent**, consider **preflight caching** instead of concluding the request is safelisted.
+12. **If OPTIONS is present**, inspect `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`.
+13. **Verify 2xx preflight status and ACAO/ACAM/ACAH/ACAC** matching the request.
+14. **Do not require session cookies on standard preflight**; auth/permissions on the main request must remain separately enforced.
+15. **For actual responses**, check ACAO and ACAC if required by credentials mode.
+16. **When reading extra response headers**, configure `Access-Control-Expose-Headers` appropriately.
+17. **Do not use `mode: 'no-cors'` expecting to read JSON**; opaque responses do not allow it.
+18. **Do not dodge preflight with an inaccurate MIME type**, nor treat preflight as a CSRF defense.
+19. **Maintain auth, authorization, CSRF, and validation** on all endpoints holding data or causing side effects.
+20. **Inspect redirects, caching, gateways, and error paths:** HTTP success status does not guarantee CORS success.
+21. **Use DevTools to observe the browser**, and curl/Java to inspect HTTP—never treating them as proof that browser CORS works.
+22. **Do not infer an HTTP status from a Fetch rejection** when no `Response` is available to read.
 
-**Kết luận:** Một request cross-origin có thể **miễn preflight** nếu method là `GET`/`HEAD`/`POST`, các request headers và giá trị của chúng đều CORS-safelisted, không có điều kiện ép preflight và không vướng chính sách browser bổ sung. **`POST` form và `GET` có thể được gửi thẳng**, còn **`PUT`, `DELETE`, `Authorization`, custom headers hoặc JSON `Content-Type` thường yêu cầu preflight**. Dù có hay không có `OPTIONS`, browser vẫn cần **quyền đọc actual response theo CORS**, còn server vẫn phải thực hiện **authentication, authorization, CSRF protection và xử lý HTTP request đúng hợp đồng**.
+**Conclusion:** A cross-origin request can be **preflight-exempt** if its method is `GET`/`HEAD`/`POST`, its request headers and their values are CORS-safelisted, no preflight-forcing condition applies, and no extra browser policy intervenes. **Form `POST`s and `GET`s can be sent straight away**, whereas **`PUT`, `DELETE`, `Authorization`, custom headers, or JSON `Content-Type` typically require preflight**. With or without `OPTIONS`, the browser still needs **CORS permission to read the actual response**, and the server must still enforce **authentication, authorization, CSRF protection, and contract-compliant HTTP request handling**.
 
-### Tài liệu tham khảo
+### References
 
-- [WHATWG Fetch — CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): cách browser kiểm tra CORS, preflight, credentials và response filtering.
-- [WHATWG Fetch — CORS-safelisted request-header](https://fetch.spec.whatwg.org/#cors-safelisted-request-header): những headers, giới hạn giá trị và single-range được safelist.
-- [WHATWG Fetch — CORS-safelisted method](https://fetch.spec.whatwg.org/#cors-safelisted-method): ba methods `GET`, `HEAD` và `POST`.
-- [WHATWG Fetch — CORS-preflight cache](https://fetch.spec.whatwg.org/#cors-preflight-cache): cơ chế cache kết quả preflight.
-- [WHATWG URL — Origin](https://url.spec.whatwg.org/#origin): xác định origin từ URL.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, headers, content types, status codes và range requests.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary` và HTTP representation caching.
-- [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): hướng dẫn preflight, simple requests và credentials.
-- [MDN — HTTP Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin): response header ACAO và wildcard.
-- [MDN — Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API): request modes, credentials và cách xử lý `Response`.
-- [MDN — XMLHttpRequestUpload](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequestUpload): tác động của upload event listeners với CORS preflight.
-- [Spring Security — CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): tích hợp CORS với security filter chain của ứng dụng Java.
+- [WHATWG Fetch — CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): how browsers perform CORS checks, preflight, credentials, and response filtering.
+- [WHATWG Fetch — CORS-safelisted request-header](https://fetch.spec.whatwg.org/#cors-safelisted-request-header): safelisted headers, value constraints, and single-range rules.
+- [WHATWG Fetch — CORS-safelisted method](https://fetch.spec.whatwg.org/#cors-safelisted-method): the three methods `GET`, `HEAD`, and `POST`.
+- [WHATWG Fetch — CORS-preflight cache](https://fetch.spec.whatwg.org/#cors-preflight-cache): preflight result caching mechanism.
+- [WHATWG URL — Origin](https://url.spec.whatwg.org/#origin): determining origin from a URL.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, headers, content types, status codes, and range requests.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary`, and HTTP representation caching.
+- [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): guide to preflight, simple requests, and credentials.
+- [MDN — HTTP Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin): ACAO response header and wildcards.
+- [MDN — Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API): request modes, credentials, and handling `Response`.
+- [MDN — XMLHttpRequestUpload](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequestUpload): impact of upload event listeners on CORS preflight.
+- [Spring Security — CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): integrating CORS with the security filter chain in Java applications.

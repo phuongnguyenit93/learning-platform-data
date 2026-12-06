@@ -1,12 +1,12 @@
-# Quản lý trạng thái khi đọc đối tượng và mảng lồng nhau
+# Managing State When Reading Nested Objects and Arrays
 
-Khi JSON chỉ có một object phẳng, việc đọc bằng Jackson Streaming API khá đơn giản: parser lần lượt trả về tên trường và giá trị tương ứng. Nhưng payload thực tế thường có object bên trong object, array chứa object hoặc array lồng nhiều tầng. Khi đó, parser vẫn phát token theo thứ tự, còn chương trình phải theo dõi mình đang ở trong container nào, đang đọc property nào và khi nào một object hoặc array đã kết thúc.
+When JSON contains only a flat object, reading with the Jackson Streaming API is straightforward: the parser sequentially returns field names and their corresponding values. However, real-world payloads commonly have objects inside objects, arrays containing objects, or multi-level nested arrays. In these cases, the parser still emits tokens sequentially, while the program must track which container it is currently inside, which property it is reading, and when an object or array has ended.
 
-Đây là bài toán **quản lý trạng thái khi đọc JSON lồng nhau**. Trong Jackson Core, `JsonParser` cung cấp luồng token và parsing context. Ứng dụng có thể dùng đệ quy để đi theo cấu trúc JSON, hoặc dùng stack để quản lý trạng thái tường minh khi cần xử lý tuần tự một cấu trúc sâu hoặc lớn.
+This is the challenge of **managing state when reading nested JSON**. In Jackson Core, `JsonParser` provides the token stream and parsing context. An application can use recursion to follow the JSON structure, or use a stack to manage state explicitly when sequentially processing deep or large structures.
 
-## 1. JSON lồng nhau được đọc thành một chuỗi token
+## 1. Nested JSON Is Read as a Flat Token Sequence
 
-Giả sử đầu vào là một đơn hàng:
+Suppose the input is an order:
 
 ```json
 {
@@ -22,9 +22,9 @@ Giả sử đầu vào là một đơn hàng:
 }
 ```
 
-JSON có cấu trúc cây, nhưng `JsonParser` đọc theo luồng. Parser không trả về toàn bộ cây cùng lúc; mỗi lần gọi `nextToken()` sẽ chuyển đến token kế tiếp.
+JSON has a tree structure, but `JsonParser` reads as a stream. The parser does not return the whole tree at once; each `nextToken()` call advances to the next token.
 
-Chuỗi token khái quát có dạng:
+The conceptual token sequence looks like:
 
 ```text
 START_OBJECT
@@ -55,55 +55,55 @@ START_OBJECT
 END_OBJECT
 ```
 
-Các token mở và đóng (`START_OBJECT`, `END_OBJECT`, `START_ARRAY`, `END_ARRAY`) cho biết ranh giới của container. `FIELD_NAME` cho biết tên property của object hiện tại. Token giá trị cho biết kiểu dữ liệu thực tế.
+Opening and closing tokens (`START_OBJECT`, `END_OBJECT`, `START_ARRAY`, `END_ARRAY`) indicate container boundaries. `FIELD_NAME` indicates the property name of the current object. Value tokens indicate the actual data type.
 
-Khi đi vào `customer`, parser gặp `START_OBJECT`; khi đọc xong customer, parser gặp `END_OBJECT` và quay lại object cha. Tương tự, khi đi vào `items`, parser gặp `START_ARRAY`; mỗi `START_OBJECT` bên trong array mở một phần tử object mới. Việc nhận biết đúng các ranh giới này là nền tảng để không nhầm field của object con với field của object cha.
+Upon entering `customer`, the parser encounters `START_OBJECT`; once `customer` is read, the parser encounters `END_OBJECT` and returns to the parent object. Similarly, upon entering `items`, the parser encounters `START_ARRAY`; each `START_OBJECT` inside the array opens a new object element. Recognizing these boundaries accurately is the foundation for avoiding confusion between child object fields and parent object fields.
 
-## 2. Vòng đời cơ bản của JsonParser
+## 2. Basic Lifecycle of JsonParser
 
-Một parser thường được sử dụng theo mẫu:
+A parser is typically used with this pattern:
 
 ```java
 try (JsonParser parser = factory.createParser(input)) {
     JsonToken token;
     while ((token = parser.nextToken()) != null) {
-        // Xử lý token hiện tại.
+        // Process the current token.
     }
 }
 ```
 
-`nextToken()` vừa di chuyển parser vừa trả về token mới. Khi hết input, phương thức trả về `null`. `currentToken()` cho biết token hiện tại mà parser đang đứng.
+`nextToken()` both advances the parser and returns the new token. At the end of input, it returns `null`. `currentToken()` reports the token the parser is currently positioned on.
 
-Các token quan trọng khi đọc object và array:
+Key tokens when reading objects and arrays:
 
-| Token | Ý nghĩa |
+| Token | Meaning |
 | --- | --- |
-| `START_OBJECT` | Bắt đầu một JSON object `{` |
-| `END_OBJECT` | Kết thúc object `}` |
-| `START_ARRAY` | Bắt đầu một JSON array `[` |
-| `END_ARRAY` | Kết thúc array `]` |
-| `FIELD_NAME` | Tên một property trong object |
-| `VALUE_STRING` | Giá trị string |
-| `VALUE_NUMBER_INT` | Giá trị số nguyên |
-| `VALUE_NUMBER_FLOAT` | Giá trị số thập phân hoặc số mũ |
-| `VALUE_TRUE`, `VALUE_FALSE` | Giá trị boolean |
+| `START_OBJECT` | Start of a JSON object `{` |
+| `END_OBJECT` | End of an object `}` |
+| `START_ARRAY` | Start of a JSON array `[` |
+| `END_ARRAY` | End of an array `]` |
+| `FIELD_NAME` | Name of a property in an object |
+| `VALUE_STRING` | String value |
+| `VALUE_NUMBER_INT` | Integer value |
+| `VALUE_NUMBER_FLOAT` | Decimal or exponential number value |
+| `VALUE_TRUE`, `VALUE_FALSE` | Boolean value |
 | `VALUE_NULL` | JSON null |
-| `VALUE_EMBEDDED_OBJECT` | Giá trị nhúng, tùy format/parser |
+| `VALUE_EMBEDDED_OBJECT` | Embedded value, depending on format/parser |
 
-Trong một object, trình tự thường là `FIELD_NAME` rồi đến token biểu diễn value. Value có thể là scalar, `START_OBJECT` hoặc `START_ARRAY`. Trong array, không có `FIELD_NAME`; mỗi phần tử bắt đầu bằng token giá trị hoặc token mở container.
+Inside an object, the sequence is normally `FIELD_NAME` followed by a token representing the value. The value can be a scalar, `START_OBJECT`, or `START_ARRAY`. Inside an array, there is no `FIELD_NAME`; each element starts with a value token or a container-opening token.
 
-## 3. Quy tắc trạng thái khi đọc object
+## 3. State Rules When Reading an Object
 
-Khi parser đang ở trong object, chương trình cần theo dõi property hiện tại. Quy trình cơ bản:
+When the parser is inside an object, the program must track the current property. The basic steps:
 
-1. Đọc token tiếp theo.
-2. Nếu token là `END_OBJECT`, object hiện tại đã kết thúc.
-3. Nếu token là `FIELD_NAME`, lấy tên trường bằng `getCurrentName()`.
-4. Gọi `nextToken()` lần nữa để đến value của trường.
-5. Nếu value là scalar, xử lý ngay.
-6. Nếu value là `START_OBJECT` hoặc `START_ARRAY`, chuyển sang xử lý container con.
+1. Read the next token.
+2. If the token is `END_OBJECT`, the current object has ended.
+3. If the token is `FIELD_NAME`, retrieve the field name via `getCurrentName()`.
+4. Call `nextToken()` again to reach the field's value.
+5. If the value is a scalar, process it immediately.
+6. If the value is `START_OBJECT` or `START_ARRAY`, transition to processing the child container.
 
-Ví dụ đọc một object phẳng:
+Example reading a flat object:
 
 ```java
 while (parser.nextToken() != JsonToken.END_OBJECT) {
@@ -119,15 +119,15 @@ while (parser.nextToken() != JsonToken.END_OBJECT) {
 }
 ```
 
-Đoạn code này giả định parser hiện đang đứng tại `START_OBJECT` và object có cấu trúc hợp lệ. `skipChildren()` bỏ qua toàn bộ nội dung nếu value hiện tại là object hoặc array. Nó giúp giữ parser ở đúng ranh giới để vòng lặp tiếp tục với property kế tiếp.
+This snippet assumes the parser is currently standing at `START_OBJECT` and the object is structurally valid. `skipChildren()` skips all nested content if the current value is an object or array. It keeps the parser aligned on the proper boundary so the loop can continue with the next property.
 
-Không nên gọi `nextToken()` tùy tiện nhiều lần mà không xác định token hiện tại, vì một lần gọi dư có thể bỏ qua value hoặc token đóng container cần xử lý.
+Do not call `nextToken()` arbitrarily multiple times without verifying the current token, because a single extra call can skip a value or a container-closing token that needed processing.
 
-## 4. Quy tắc trạng thái khi đọc array
+## 4. State Rules When Reading an Array
 
-Trong array, parser không trả về tên trường. Mỗi lần `nextToken()` chuyển đến phần tử kế tiếp. Phần tử có thể là scalar, object hoặc một array khác.
+Inside an array, the parser does not return field names. Each `nextToken()` moves to the next element. An element can be a scalar, an object, or another array.
 
-Ví dụ đọc một array số:
+Example reading an array of integers:
 
 ```java
 if (parser.nextToken() == JsonToken.START_ARRAY) {
@@ -142,9 +142,9 @@ if (parser.nextToken() == JsonToken.START_ARRAY) {
 }
 ```
 
-Với array chứa object, khi gặp `START_OBJECT`, cần chuyển sang logic đọc object con. Khi object con kết thúc, parser đã đứng tại `END_OBJECT`; vòng lặp array tiếp tục gọi `nextToken()` để đọc phần tử kế tiếp.
+For an array containing objects, when `START_OBJECT` is encountered, switch to child-object reading logic. When the child object finishes, the parser is positioned at `END_OBJECT`; the array loop continues by calling `nextToken()` to read the next element.
 
-Ví dụ, với `items` trong payload đơn hàng, trình tự bên trong array là:
+For example, with `items` in the order payload, the sequence inside the array is:
 
 ```text
 START_ARRAY
@@ -153,17 +153,17 @@ START_ARRAY
 END_ARRAY
 ```
 
-Array chỉ kết thúc khi gặp `END_ARRAY` ở đúng mức lồng hiện tại. Nếu chỉ kiểm tra `END_OBJECT` hoặc không phân biệt độ sâu, chương trình có thể dừng sai vị trí.
+An array ends only when `END_ARRAY` is encountered at the current nesting level. Checking only `END_OBJECT` or failing to distinguish nesting depth can cause the program to stop at the wrong point.
 
-## 5. Cách dễ quản lý nhất: dùng hàm đệ quy theo container
+## 5. Easiest Approach to Manage: Recursive Functions per Container
 
-Với JSON lồng nhau, cách tổ chức code rõ ràng là tách hàm đọc object, array và value. Mỗi hàm có một hợp đồng trạng thái:
+For nested JSON, a clean way to organize code is to separate functions for reading objects, arrays, and values. Each function has a state contract:
 
-- `readObject()` được gọi khi parser đang đứng tại `START_OBJECT`; hàm đọc đến và tiêu thụ `END_OBJECT` tương ứng.
-- `readArray()` được gọi khi parser đang đứng tại `START_ARRAY`; hàm đọc đến và tiêu thụ `END_ARRAY` tương ứng.
-- `readValue()` được gọi khi parser đang đứng tại token bắt đầu của một value; nếu value là container, nó gọi hàm phù hợp.
+- `readObject()` is called when the parser is positioned at `START_OBJECT`; it reads up to and consumes the matching `END_OBJECT`.
+- `readArray()` is called when the parser is positioned at `START_ARRAY`; it reads up to and consumes the matching `END_ARRAY`.
+- `readValue()` is called when the parser is positioned at the starting token of a value; if the value is a container, it delegates to the appropriate function.
 
-Ví dụ sau duyệt toàn bộ cấu trúc và in đường dẫn của từng giá trị scalar:
+The following example traverses the entire structure and prints the path of every scalar value:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -187,17 +187,17 @@ public class NestedJsonReader {
     private static void readObject(JsonParser parser, String path) throws IOException {
         while (parser.nextToken() != JsonToken.END_OBJECT) {
             if (parser.currentToken() == null) {
-                throw new IOException("JSON kết thúc khi object chưa đóng");
+                throw new IOException("JSON ended before object was closed");
             }
 
             if (parser.currentToken() != JsonToken.FIELD_NAME) {
-                throw new IOException("Token mong đợi trong object phải là FIELD_NAME");
+                throw new IOException("Expected token in object must be FIELD_NAME");
             }
 
             String fieldName = parser.currentName();
             JsonToken valueToken = parser.nextToken();
             if (valueToken == null) {
-                throw new IOException("Thiếu value cho field " + fieldName);
+                throw new IOException("Missing value for field " + fieldName);
             }
 
             String childPath = path.isEmpty()
@@ -213,7 +213,7 @@ public class NestedJsonReader {
 
         while (parser.nextToken() != JsonToken.END_ARRAY) {
             if (parser.currentToken() == null) {
-                throw new IOException("JSON kết thúc khi array chưa đóng");
+                throw new IOException("JSON ended before array was closed");
             }
 
             String childPath = path + "[" + index + "]";
@@ -235,15 +235,15 @@ public class NestedJsonReader {
         } else if (token == JsonToken.VALUE_NULL) {
             System.out.println(path + " = null");
         } else {
-            throw new IOException("Token value không được hỗ trợ: " + token);
+            throw new IOException("Unsupported value token: " + token);
         }
     }
 }
 ```
 
-Điểm quan trọng là `readValue()` không gọi `nextToken()` trước khi xử lý value. Caller đã di chuyển parser đến token đầu tiên của value. Nếu value là object hoặc array, hàm con chịu trách nhiệm tiêu thụ toàn bộ container, bao gồm token đóng. Khi hàm con trả về, parser đứng ở `END_OBJECT` hoặc `END_ARRAY` của container vừa đọc; caller tiếp tục bằng lần gọi `nextToken()` tiếp theo.
+The key point is that `readValue()` does not call `nextToken()` before processing the value. The caller has already moved the parser to the value's first token. If the value is an object or array, the child function is responsible for consuming the entire container, including its closing token. When the child function returns, the parser stands at `END_OBJECT` or `END_ARRAY` of the container just read; the caller continues with the next `nextToken()` call.
 
-Với JSON đơn hàng, kết quả đường dẫn có dạng:
+For the order JSON, the output paths look like:
 
 ```text
 orderId = ORD-1001
@@ -255,20 +255,20 @@ items[1].sku = PN-02
 items[1].quantity = 5
 ```
 
-Đệ quy phản ánh trực tiếp cấu trúc cây và thường dễ hiểu cho payload có độ sâu vừa phải. Với dữ liệu không tin cậy hoặc có thể lồng rất sâu, cần giới hạn độ sâu để tránh stack overflow.
+Recursion directly mirrors the tree structure and is usually easy to follow for moderate nesting depths. For untrusted data or potentially very deep nesting, bound the nesting depth to avoid a stack overflow.
 
-## 6. Quản lý trạng thái bằng stack tường minh
+## 6. Managing State with an Explicit Stack
 
-Đệ quy dùng call stack của Java để nhớ container cha trong khi xử lý container con. Nếu muốn tự kiểm soát trạng thái, có thể dùng `Deque` làm stack các frame.
+Recursion uses Java's call stack to remember parent containers while processing child containers. If you want to manage state manually, you can use a `Deque` as a stack of frames.
 
-Mỗi frame đại diện cho một container đang mở và có thể giữ:
+Each frame represents an open container and can hold:
 
-- Loại container: object hay array.
-- Đường dẫn đến container.
-- Tên field đang chờ value đối với object.
-- Index phần tử tiếp theo đối với array.
+- Container kind: object or array.
+- Path to the container.
+- Pending field name awaiting a value (for objects).
+- Next element index (for arrays).
 
-Ví dụ cấu trúc frame:
+Example frame structure:
 
 ```java
 enum ContainerKind {
@@ -289,29 +289,29 @@ class Frame {
 }
 ```
 
-Khi parser gặp `START_OBJECT` hoặc `START_ARRAY`, chương trình tạo frame tương ứng và push vào stack. Khi gặp `END_OBJECT` hoặc `END_ARRAY`, chương trình pop frame trên cùng. Nhờ đó, frame trên đỉnh luôn đại diện cho container hiện tại.
+When the parser encounters `START_OBJECT` or `START_ARRAY`, the program creates a matching frame and pushes it onto the stack. When it encounters `END_OBJECT` or `END_ARRAY`, the program pops the top frame. As a result, the top frame always represents the current container.
 
-Sơ đồ trạng thái:
+State diagram:
 
 ```text
-Đọc token
+Read token
    │
-   ├── START_OBJECT ──> push frame OBJECT
+   ├── START_OBJECT ──> push OBJECT frame
    │
-   ├── START_ARRAY  ──> push frame ARRAY
+   ├── START_ARRAY  ──> push ARRAY frame
    │
-   ├── FIELD_NAME   ──> lưu pendingField ở frame OBJECT
+   ├── FIELD_NAME   ──> store pendingField on OBJECT frame
    │
-   ├── VALUE_*      ──> xác định path từ frame trên cùng, xử lý value
+   ├── VALUE_*      ──> determine path from top frame, process value
    │
-   ├── END_OBJECT   ──> kiểm tra frame OBJECT rồi pop
+   ├── END_OBJECT   ──> verify OBJECT frame and pop
    │
-   └── END_ARRAY    ──> kiểm tra frame ARRAY rồi pop
+   └── END_ARRAY    ──> verify ARRAY frame and pop
 ```
 
-Một triển khai stack cần cẩn thận với việc xác định đường dẫn của container con. Khi object cha có `pendingField = "customer"` và token kế tiếp là `START_OBJECT`, đường dẫn frame con là `customer`. Khi array cha mở một phần tử object, đường dẫn frame con là `items[0]`, sau đó tăng index của frame array cha.
+A stack implementation must carefully determine the path of child containers. When a parent object has `pendingField = "customer"` and the next token is `START_OBJECT`, the child frame's path is `customer`. When a parent array opens an object element, the child frame's path is `items[0]`, and then the parent array frame's index is incremented.
 
-Ví dụ xử lý trạng thái ở mức khái quát:
+High-level state handling example:
 
 ```java
 Deque<Frame> stack = new ArrayDeque<>();
@@ -322,7 +322,7 @@ while (parser.nextToken() != null) {
     if (token == JsonToken.FIELD_NAME) {
         Frame current = stack.peek();
         if (current == null || current.kind != ContainerKind.OBJECT) {
-            throw new IOException("FIELD_NAME không nằm trong object");
+            throw new IOException("FIELD_NAME is not inside an object");
         }
         current.pendingField = parser.currentName();
         continue;
@@ -338,24 +338,24 @@ while (parser.nextToken() != null) {
     }
 
     if (token == JsonToken.END_OBJECT || token == JsonToken.END_ARRAY) {
-        // Kiểm tra loại frame tương ứng rồi pop.
+        // Verify matching frame type and pop.
         closeCurrentFrame(stack, token);
         continue;
     }
 
-    // Token scalar: lấy đường dẫn từ frame trên cùng rồi xử lý.
+    // Scalar token: derive path from the top frame and process.
     String valuePath = nextValuePath(stack);
     processScalar(parser, valuePath, token);
 }
 ```
 
-`nextValuePath`, `closeCurrentFrame` và `processScalar` là các hàm hỗ trợ cần được triển khai theo quy ước frame của ứng dụng; đoạn trên minh họa cách phân chia trách nhiệm. Điểm mấu chốt của stack là mỗi token được diễn giải trong ngữ cảnh container đang mở, không chỉ dựa vào tên field toàn cục.
+`nextValuePath`, `closeCurrentFrame`, and `processScalar` are helper methods to implement according to the application's frame conventions; the snippet above illustrates the division of responsibilities. The essence of the stack is that each token is interpreted within the context of the currently open container rather than relying solely on a global field name.
 
-## 7. Dùng JsonStreamContext để quan sát ngữ cảnh parser
+## 7. Using JsonStreamContext to Observe Parser Context
 
-Jackson duy trì parsing context nội bộ và cho phép truy cập qua `parser.getParsingContext()`. Context hiện tại mô tả vị trí parser trong cấu trúc JSON, ví dụ đang ở object hay array, tên field hiện tại, index array và context cha.
+Jackson maintains an internal parsing context and exposes it via `parser.getParsingContext()`. The current context describes the parser's position in the JSON structure, such as whether it is in an object or array, the current field name, array index, and parent context.
 
-Ví dụ quan sát context:
+Example of observing context:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -377,15 +377,15 @@ while (parser.nextToken() != null) {
 }
 ```
 
-`JsonStreamContext` hữu ích để debug hoặc xây dựng logic phụ thuộc vị trí hiện tại. Tuy nhiên, không nên nhầm parser context với trạng thái nghiệp vụ của ứng dụng. Context cho biết parser đang ở đâu trong cấu trúc JSON; ứng dụng vẫn cần tự quyết định field nào cần lưu, array nào cần xử lý và dữ liệu nào cần kiểm tra.
+`JsonStreamContext` is useful for debugging or building position-dependent logic. However, do not confuse parser context with application business state. Context tells you where the parser is in the JSON structure; the application must still decide which fields to retain, which arrays to process, and which data to validate.
 
-Khi token là `FIELD_NAME`, parser đang ở trong object và `getCurrentName()` trả tên field. Khi token là value hoặc container con, context có thể vẫn cho biết tên field mà value đó thuộc về. Với array, `getCurrentIndex()` cung cấp index hiện tại theo context. Cách dùng chính xác nên được xác nhận bằng token flow của cấu trúc mà ứng dụng xử lý.
+When the token is `FIELD_NAME`, the parser is inside an object and `getCurrentName()` returns the field name. When the token is a value or child container, the context may still report the field name that the value belongs to. For arrays, `getCurrentIndex()` provides the current index according to the context. Exact usage should be verified against the token flow of the structure your application handles.
 
-## 8. skipChildren(): bỏ qua container con mà không mất đồng bộ
+## 8. skipChildren(): Skipping Child Containers Without Losing Sync
 
-Không phải lúc nào ứng dụng cũng cần đọc toàn bộ object hoặc array con. Nếu parser đang đứng tại `START_OBJECT` hoặc `START_ARRAY`, `skipChildren()` sẽ bỏ qua toàn bộ nội dung lồng nhau và đặt parser ở token kết thúc container tương ứng.
+You do not always need to read an entire child object or array. If the parser is standing at `START_OBJECT` or `START_ARRAY`, `skipChildren()` skips all nested content and leaves the parser at the matching container-closing token.
 
-Ví dụ chỉ cần đọc `orderId`, bỏ qua các field khác:
+Example reading only `orderId` and skipping other fields:
 
 ```java
 if (parser.nextToken() == JsonToken.START_OBJECT) {
@@ -403,15 +403,15 @@ if (parser.nextToken() == JsonToken.START_OBJECT) {
 }
 ```
 
-Nếu field không quan tâm chứa một object hoặc array nhiều tầng, `skipChildren()` giúp parser đi qua toàn bộ nhánh đó. Nếu value là scalar, phương thức không làm mất token tiếp theo. Đây là cách hữu ích để bỏ qua metadata lớn hoặc phần payload mà consumer không cần.
+If an uninteresting field contains a deeply nested object or array, `skipChildren()` moves the parser past that entire branch. If the value is a scalar, the method does not drop the next token. This is a useful way to bypass large metadata blocks or payload sections that a consumer does not need.
 
-Không gọi `skipChildren()` trước khi xử lý value cần giữ lại. Sau khi skip một container, parser đã ở token đóng container đó; vòng lặp nên tiếp tục gọi `nextToken()` theo đúng cấu trúc cha.
+Do not call `skipChildren()` before processing a value you intend to keep. After skipping a container, the parser is positioned at that container's closing token; the loop should continue calling `nextToken()` according to the parent structure.
 
-## 9. Phân biệt parser state với application state
+## 9. Distinguishing Parser State from Application State
 
-Một lỗi thiết kế phổ biến là dùng một biến `currentField` toàn cục cho mọi cấp object. Ví dụ, object cha và object con đều có trường tên `id`. Nếu biến này bị ghi đè khi đi vào object con, ứng dụng có thể không biết tên field đó thuộc cấp nào.
+A common design mistake is using a single global `currentField` variable across all object levels. For example, both a parent object and a child object may have a field named `id`. If this variable is overwritten upon entering the child object, the application may no longer know which level that field name belongs to.
 
-Với JSON:
+Given the JSON:
 
 ```json
 {
@@ -422,20 +422,20 @@ Với JSON:
 }
 ```
 
-Hai trường `id` có cùng tên nhưng thuộc hai object khác nhau. Chỉ giữ `currentField = "id"` không đủ để phân biệt chúng. Cần có đường dẫn như `id` và `customer.id`, hoặc lưu frame riêng cho từng object.
+The two `id` fields share the same name but belong to different objects. Keeping only `currentField = "id"` is not enough to tell them apart. You need a path such as `id` and `customer.id`, or separate frames per object.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Parser state:** token hiện tại, vị trí trong luồng, parsing context và ranh giới container.
-- **Application state:** dữ liệu đã đọc, đối tượng nghiệp vụ đang xây dựng, đường dẫn field, index và quy tắc xử lý.
+- **Parser state:** current token, stream position, parsing context, and container boundaries.
+- **Application state:** data already read, business objects under construction, field paths, indices, and processing rules.
 
-Parser quản lý luồng token. Ứng dụng quản lý ý nghĩa của token trong nghiệp vụ. Việc trộn hai loại trạng thái vào một vài biến đơn giản thường dẫn đến lỗi khi có object/array lồng nhau.
+The parser manages the token stream. The application manages the business meaning of those tokens. Mixing both into a few simple variables often causes bugs when objects/arrays are nested.
 
-## 10. Xây dựng object Java từ luồng lồng nhau
+## 10. Building Java Objects from Nested Streams
 
-Nếu mục tiêu là tạo DTO hoàn chỉnh, thường không cần tự viết parser state machine. `ObjectMapper`/`ObjectReader` đã có cơ chế databinding để xử lý object và array lồng nhau.
+If the goal is to construct complete DTOs, you usually do not need to write a parser state machine manually. `ObjectMapper`/`ObjectReader` already provides databinding to handle nested objects and arrays.
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public record Customer(String name, boolean active) {}
@@ -449,19 +449,19 @@ public record Order(
 ) {}
 ```
 
-Đọc JSON:
+Reading JSON:
 
 ```java
 Order order = mapper.readValue(json, Order.class);
 ```
 
-Jackson tự xử lý trạng thái object/array và ánh xạ các tầng lồng nhau vào property tương ứng. Streaming API phù hợp hơn khi payload rất lớn, cấu trúc động, hoặc ứng dụng chỉ cần xử lý một phần dữ liệu mà không muốn tạo toàn bộ object graph.
+Jackson automatically handles object/array state and maps nested levels to matching properties. The Streaming API is a better fit when payloads are very large, structures are dynamic, or the application only needs to process part of the data without constructing the entire object graph.
 
-## 11. Xử lý array rất lớn theo từng phần tử
+## 11. Processing Very Large Arrays Element by Element
 
-Một trường hợp quan trọng là JSON có array chứa hàng trăm nghìn hoặc hàng triệu object. Nếu đọc toàn bộ thành `List<Order>`, toàn bộ object graph phải nằm trong bộ nhớ. Với streaming, có thể đọc từng object rồi xử lý ngay.
+An important case is JSON containing an array with hundreds of thousands or millions of objects. If read all at once into `List<Order>`, the entire object graph must reside in memory. With streaming, you can read each object and process it immediately.
 
-Ví dụ JSON cấp gốc là một array:
+Example where the root JSON is an array:
 
 ```json
 [
@@ -471,7 +471,7 @@ Ví dụ JSON cấp gốc là một array:
 ]
 ```
 
-Có thể dùng `ObjectReader.readValue(parser)` để bind từng phần tử khi parser đang đứng tại `START_OBJECT`:
+You can use `ObjectReader.readValue(parser)` to bind each element when the parser is positioned at `START_OBJECT`:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -482,12 +482,12 @@ ObjectReader orderReader = mapper.readerFor(Order.class);
 
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
     if (parser.nextToken() != JsonToken.START_ARRAY) {
-        throw new IOException("Root phải là array");
+        throw new IOException("Root must be an array");
     }
 
     while (parser.nextToken() != JsonToken.END_ARRAY) {
         if (parser.currentToken() != JsonToken.START_OBJECT) {
-            throw new IOException("Mỗi phần tử phải là object");
+            throw new IOException("Each element must be an object");
         }
 
         Order order = orderReader.readValue(parser);
@@ -496,37 +496,37 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ```
 
-`readValue(parser)` đọc một value bắt đầu tại token hiện tại. Nếu value là object, databind tiêu thụ object đó đến hết; khi trả về, parser sẵn sàng để vòng lặp đọc phần tử kế tiếp. Cách này kết hợp streaming ở cấp array với databinding cho từng phần tử, giúp không phải giữ toàn bộ danh sách trong bộ nhớ.
+`readValue(parser)` reads a single value starting at the current token. If the value is an object, databind consumes that object completely; upon return, the parser is ready for the loop to read the next element. This combines array-level streaming with per-element databinding, avoiding holding the entire list in memory.
 
-## 12. Lỗi thường gặp khi quản lý trạng thái
+## 12. Common Mistakes When Managing State
 
-### 12.1. Quên rằng FIELD_NAME chưa phải value
+### 12.1. Forgetting That FIELD_NAME Is Not Yet the Value
 
-Sau `FIELD_NAME`, parser vẫn chưa đứng ở value. Cần gọi `nextToken()` để đến value trước khi dùng `getText()`, `getIntValue()` hoặc gọi hàm đọc container con.
+After `FIELD_NAME`, the parser is not yet positioned on the value. Call `nextToken()` to move to the value before calling `getText()`, `getIntValue()`, or a child-container reading function.
 
-### 12.2. Gọi nextToken() hai lần và bỏ qua dữ liệu
+### 12.2. Calling nextToken() Twice and Skipping Data
 
-Nếu vừa gọi `nextToken()` để lấy value rồi lại gọi thêm lần nữa trước khi xử lý, token value có thể bị bỏ qua. Hãy xác định rõ hàm nào chịu trách nhiệm di chuyển parser.
+If you call `nextToken()` to reach the value and then call it again before processing, the value token may be skipped. Define clearly which function is responsible for advancing the parser.
 
-### 12.3. Dừng ở END_OBJECT sai cấp
+### 12.3. Stopping at an END_OBJECT from the Wrong Level
 
-Trong JSON lồng nhau có nhiều `END_OBJECT`. Hàm đọc object con phải tiêu thụ đúng token đóng của object con; vòng lặp cha chỉ dừng khi gặp token đóng ở cấp của nó. Đệ quy hoặc stack giúp phân biệt các cấp.
+Nested JSON has multiple `END_OBJECT` tokens. A child-object reader must consume the child object's closing token; the parent loop only stops when encountering the closing token at its own level. Recursion or a stack helps separate levels.
 
-### 12.4. Quên tăng index của array
+### 12.4. Forgetting to Increment the Array Index
 
-Khi tạo đường dẫn như `items[0]`, `items[1]`, index phải tăng sau mỗi phần tử, kể cả phần tử là object, array hay scalar. Nếu tăng sai thời điểm, đường dẫn có thể trùng hoặc lệch.
+When constructing paths like `items[0]`, `items[1]`, the index must be incremented after each element—whether the element is an object, array, or scalar. Incrementing at the wrong time causes duplicate or shifted paths.
 
-### 12.5. Không xử lý VALUE_NULL
+### 12.5. Not Handling VALUE_NULL
 
-JSON null là một token value. Không phải mọi field đều có thể chuyển sang string hoặc number. Hãy xử lý `VALUE_NULL` riêng nếu null có ý nghĩa nghiệp vụ.
+JSON null is a value token. Not every field can be converted into a string or number. Handle `VALUE_NULL` explicitly when null has business meaning.
 
-### 12.6. Bỏ qua token container nhưng không đồng bộ lại vòng lặp
+### 12.6. Skipping a Container Token Without Resynchronizing the Loop
 
-Khi dùng `skipChildren()` hoặc hàm đệ quy, hãy nhớ parser đã được di chuyển đến token đóng container. Caller phải tiếp tục từ vị trí đó, không tự giả định parser vẫn đứng ở `START_OBJECT` hoặc `START_ARRAY`.
+When using `skipChildren()` or a recursive function, remember the parser has been moved to the container's closing token. The caller must continue from that position rather than assuming the parser is still at `START_OBJECT` or `START_ARRAY`.
 
-## 13. Giới hạn độ sâu và input không tin cậy
+## 13. Depth Limits and Untrusted Input
 
-JSON có thể được gửi từ client hoặc hệ thống bên ngoài. Một payload lồng quá sâu có thể làm hàm đệ quy sử dụng nhiều call stack, hoặc làm parser tốn tài nguyên. Với Jackson phiên bản hỗ trợ `StreamReadConstraints`, có thể đặt giới hạn độ sâu nesting và các giới hạn đọc phù hợp:
+JSON may be sent from external clients or systems. An overly deeply nested payload can cause recursive functions to consume excessive call stack or cause the parser to exhaust resources. In Jackson versions supporting `StreamReadConstraints`, you can set nesting depth limits and appropriate read limits:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -541,30 +541,30 @@ JsonFactory factory = JsonFactory.builder()
         .build();
 ```
 
-Giá trị giới hạn cần dựa trên hợp đồng dữ liệu và phiên bản Jackson đang dùng. Ngoài nesting depth, hệ thống nên giới hạn kích thước request, độ dài string/number và số phần tử nếu payload có thể gây tiêu tốn tài nguyên. Đừng tăng giới hạn chỉ để chấp nhận payload bất thường mà chưa hiểu lý do.
+Limit values should be based on your data contract and Jackson version. Besides nesting depth, systems should limit request size, string/number length, and element counts if payloads can cause excessive resource consumption. Do not raise limits merely to accept abnormal payloads without understanding why.
 
-## 14. Chọn đệ quy, stack hay databinding?
+## 14. Choosing Recursion, a Stack, or Databinding?
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Requirement | Appropriate Approach |
 | --- | --- |
-| JSON lồng nhau có độ sâu vừa phải, cần xử lý mọi node | Hàm đệ quy theo object/array |
-| Cần tự kiểm soát đường dẫn và trạng thái từng cấp | Stack frame với `Deque` |
-| Chỉ cần bỏ qua một nhánh object/array | `skipChildren()` |
-| Cần tạo DTO hoàn chỉnh theo schema rõ ràng | `ObjectMapper`/`ObjectReader` |
-| Array rất lớn, xử lý từng phần tử | Streaming parser kết hợp databinding từng phần tử |
-| Cần quan sát vị trí parser để debug | `getParsingContext()` / `JsonStreamContext` |
+| Moderately deep nested JSON, all nodes need processing | Recursive functions per object/array |
+| Need explicit control over paths and per-level state | Explicit frame stack with `Deque` |
+| Only need to skip an object/array branch | `skipChildren()` |
+| Need complete DTOs with a clear schema | `ObjectMapper`/`ObjectReader` |
+| Very large array, processing element by element | Streaming parser combined with per-element databinding |
+| Need to inspect parser position for debugging | `getParsingContext()` / `JsonStreamContext` |
 
-Không có một cách duy nhất phù hợp cho mọi payload. Đệ quy dễ đọc, stack tường minh linh hoạt, databinding giảm code thủ công và streaming từng phần tử giúp kiểm soát bộ nhớ.
+No single approach fits every payload. Recursion is readable, an explicit stack is flexible, databinding reduces boilerplate, and per-element streaming controls memory.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- `JsonParser` đọc JSON theo chuỗi token; `nextToken()` di chuyển đến token kế tiếp.
-- Trong object, `FIELD_NAME` đứng trước token value; value có thể là scalar, object hoặc array.
-- `START_OBJECT`/`END_OBJECT` và `START_ARRAY`/`END_ARRAY` đánh dấu ranh giới container ở từng cấp.
-- Khi đọc lồng nhau, cần giữ trạng thái riêng cho mỗi cấp; không dùng một biến tên field toàn cục để đại diện mọi object.
-- Đệ quy phù hợp khi cấu trúc cây cần được duyệt tự nhiên; stack phù hợp khi muốn quản lý frame tường minh.
-- `JsonStreamContext` cho biết vị trí hiện tại của parser; `skipChildren()` bỏ qua một container con và giữ parser đồng bộ.
-- Có thể kết hợp streaming với `ObjectReader` để đọc từng phần tử của array lớn thành DTO mà không giữ cả danh sách.
-- Với JSON không tin cậy, giới hạn độ sâu nesting và kích thước payload để tránh tiêu tốn tài nguyên.
+- `JsonParser` reads JSON as a token sequence; `nextToken()` moves to the next token.
+- Inside an object, `FIELD_NAME` precedes the value token; the value can be a scalar, object, or array.
+- `START_OBJECT`/`END_OBJECT` and `START_ARRAY`/`END_ARRAY` mark container boundaries at each level.
+- When reading nested structures, keep separate state per level; do not use a single global field-name variable to represent all objects.
+- Recursion works well when traversing tree structures naturally; a stack works well when managing frames explicitly.
+- `JsonStreamContext` reports the parser's current position; `skipChildren()` skips a child container while keeping the parser synchronized.
+- You can combine streaming with `ObjectReader` to read each element of a large array as a DTO without retaining the whole list.
+- For untrusted JSON, limit nesting depth and payload size to prevent resource exhaustion.
 
-Khi viết code streaming cho JSON lồng nhau, hãy xác định rõ mỗi hàm bắt đầu ở token nào, hàm tiêu thụ đến token nào và ai chịu trách nhiệm gọi `nextToken()` tiếp theo. Quy ước trạng thái rõ ràng giúp tránh bỏ sót value, dừng sai cấp và gán nhầm field giữa object cha với object con.
+When writing streaming code for nested JSON, clearly define which token each function starts on, which token it consumes up to, and who is responsible for calling the next `nextToken()`. Clear state conventions prevent dropped values, stopping at the wrong level, and mixing up parent and child object fields.

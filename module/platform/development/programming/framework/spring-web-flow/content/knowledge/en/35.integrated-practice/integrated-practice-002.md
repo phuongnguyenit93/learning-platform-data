@@ -1,44 +1,44 @@
-# Đặt chỗ với tìm kiếm, chọn dịch vụ và xác nhận
+# Booking Flow with Search, Service Selection, and Confirmation
 
-Một ứng dụng đặt chỗ có nhiều bước: người dùng **tìm dịch vụ**, **chọn dịch vụ**, **xem lại thông tin** và **xác nhận**. Trong lúc đó, giá có thể đổi, suất cuối cùng có thể bị người khác đặt, người dùng có thể quay lại màn hình trước hoặc gửi nút xác nhận hai lần. Đó là một tình huống thực tế để kết hợp **Spring Web Flow (SWF)** với **Spring MVC, form binding, validation, scope, session, security và transaction**.
+A booking application has multiple steps: the user **searches for services**, **selects a service**, **reviews the details**, and **confirms**. Meanwhile, the price may change, the last available slot may be booked by someone else, the user may navigate back to a previous screen, or they may submit the confirmation button twice. This is a realistic scenario for combining **Spring Web Flow (SWF)** with **Spring MVC, form binding, validation, scopes, sessions, security, and transactions**.
 
-Bài thực hành thuộc chương **Thực hành tổng hợp** của module `SPRING_WEB_FLOW`. Ta xây dựng luồng đặt chỗ cho các dịch vụ có lịch, ví dụ workshop, tư vấn hoặc trải nghiệm trong ngày. Hướng dẫn lấy **Java 17 + Spring Framework 6.x + Spring Web Flow 3.x + Spring MVC/Thymeleaf** làm môi trường minh họa. Các nguyên tắc có thể chuyển sang Web Flow 4.x/Spring 7 khi sử dụng tổ hợp dependency và Servlet API tương thích.
+This exercise belongs to the **Integrated Practice** chapter of the `SPRING_WEB_FLOW` module. We build a booking flow for scheduled services such as workshops, consultations, or day experiences. The guide uses **Java 17 + Spring Framework 6.x + Spring Web Flow 3.x + Spring MVC/Thymeleaf** as the illustrative environment. The principles transfer to Web Flow 4.x/Spring 7 when using a compatible dependency set and Servlet API.
 
-> **Phạm vi:** Bài cung cấp cấu trúc, flow XML, hợp đồng Java, mẫu màn hình và kịch bản kiểm thử. Để chạy thành ứng dụng hoàn chỉnh, bạn cần triển khai catalog/repository, tạo các class được nhắc đến, cấu hình database/Spring Security, bổ sung template đầy đủ và kiểm thử trên bộ dependency thực tế. Không coi các snippet tách rời là một ứng dụng đã biên dịch, đóng gói và triển khai thành công.
+> **Scope:** This guide provides the structure, flow XML, Java contracts, screen templates, and test scenarios. To run it as a complete application, you need to implement the catalog/repository, create the mentioned classes, configure the database/Spring Security, add complete templates, and test against your actual dependency set. Do not treat isolated snippets as an already compiled, packaged, and deployed application.
 
-## 1. Mục tiêu và đầu ra
+## 1. Objectives and Deliverables
 
-Sau khi thực hành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Chuyển hành trình đặt chỗ thành **state, event, transition và end-state**.
-2. Sử dụng `view-state` để nhập form, `action-state` để gọi service, `flowScope` để giữ bản nháp qua các bước.
-3. Tích hợp `FlowRegistry`, `FlowExecutor` và handler của Web Flow vào `DispatcherServlet` của Spring MVC.
-4. Bind và validate **đúng những field người dùng được sửa** ở từng màn hình; chuyển `String` từ request thành `LocalDate` hoặc `Long`.
-5. Truy vấn lại catalog, hiển thị báo giá server tính và kiểm tra giá/chỗ trống lần cuối khi commit.
-6. Tổ chức xác nhận bằng transaction có kiểm soát quyền, cạnh tranh và **idempotency**.
-7. Kiểm thử cả đường đi thành công, sai dữ liệu, đổi giá, hết chỗ, hủy bỏ, quay lại, timeout và submit lặp.
+1. Translate a booking journey into **states, events, transitions, and end-states**.
+2. Use `view-state` for form input, `action-state` for service calls, and `flowScope` to retain the draft across steps.
+3. Integrate `FlowRegistry`, `FlowExecutor`, and Web Flow handlers into Spring MVC's `DispatcherServlet`.
+4. Bind and validate **only the fields the user is permitted to edit** on each screen; convert `String` request values into `LocalDate` or `Long`.
+5. Re-query the catalog, display server-computed quotes, and perform final price/availability verification at commit time.
+6. Orchestrate confirmation inside a transaction with authorization, concurrency control, and **idempotency**.
+7. Test the happy path, invalid inputs, price changes, sold-out scenarios, cancellation, back navigation, timeouts, and duplicate submissions.
 
-**Đầu ra mong muốn:** sau khi nhập từ khóa và ngày, người dùng thấy các dịch vụ phù hợp, chọn một dịch vụ, xem giá và thông tin liên hệ rồi nhận mã đặt chỗ sau xác nhận. Không tạo booking khi hủy hoặc khi kiểm tra nghiệp vụ thất bại.
+**Expected outcome:** after entering a keyword and date, the user sees matching services, selects one, reviews the price and contact information, and receives a booking confirmation code upon confirmation. No booking is created upon cancellation or when business checks fail.
 
-## 2. Yêu cầu nghiệp vụ và giới hạn tin cậy
+## 2. Business Requirements and Trust Boundaries
 
-| Bước | Dữ liệu do client nhập | Dữ liệu server phải kiểm soát | Thành công khi |
+| Step | Client-Entered Data | Server-Controlled Data | Success Condition |
 | --- | --- | --- | --- |
-| Tìm kiếm | `keyword`, `visitDate` | Danh sách dịch vụ, ngày khả dụng | Trả danh sách theo tiêu chí |
-| Chọn | `serviceId` | Quyền xem/chọn, thông tin dịch vụ, chỗ trống tham khảo | ID hợp lệ, chuyển tới báo giá |
-| Xem lại | `fullName`, `email` | Giá, tiền tệ, chính sách và thông tin dịch vụ | Dữ liệu liên hệ hợp lệ |
-| Xác nhận | Event `confirm` | Danh tính, quyền, giá, suất còn lại, transaction | Booking bền vững được tạo đúng một lần |
-| Hủy/quay lại | Event `cancel`/`back` | Vòng đời execution và trạng thái đã lưu | Điều hướng đúng, không tạo giao dịch |
+| Search | `keyword`, `visitDate` | List of services, available dates | Returns matching list |
+| Select | `serviceId` | View/select permissions, service info, reference availability | Valid ID, advances to quote |
+| Review | `fullName`, `email` | Price, currency, policies, and service info | Valid contact information |
+| Confirm | `confirm` event | Identity, permissions, price, remaining slots, transaction | Durable booking created exactly once |
+| Cancel/Back | `cancel`/`back` event | Execution lifecycle and persisted state | Correct navigation, no transaction created |
 
-Những yêu cầu cần chứng minh khi hoàn thành:
+Requirements that must be demonstrated upon completion:
 
-- Một `serviceId` không có trong catalog hoặc không thuộc quyền người dùng **không thể được xác nhận** chỉ vì client tự gửi tham số.
-- Giá hiển thị và giá được lưu đều lấy từ server. Nếu giá mới khác giá người dùng đã xem, phải **yêu cầu xem lại và đồng ý**.
-- Nếu suất cuối đã hết, service từ chối tạo booking; flow đưa người dùng tới danh sách mới.
-- Gửi lại cùng một yêu cầu nghiệp vụ không tạo hai booking. Hai giao dịch song song không vượt số suất còn.
-- Flow execution key, HTTP session cookie, hidden field và event từ client **không phải bằng chứng phân quyền**.
+- A `serviceId` not present in the catalog or not authorized for the user **cannot be confirmed** merely because the client submitted the parameter.
+- Both the displayed price and the persisted price come from the server. If the new price differs from what the user reviewed, the flow must **require re-review and consent**.
+- If the last slot has been taken, the service rejects booking creation; the flow routes the user to an updated list.
+- Resubmitting the same business request does not create two bookings. Two concurrent transactions cannot exceed remaining capacity.
+- The flow execution key, HTTP session cookie, hidden fields, and client events **are not proof of authorization**.
 
-## 3. Phân rã state machine
+## 3. State Machine Decomposition
 
 ~~~mermaid
 stateDiagram-v2
@@ -60,24 +60,24 @@ stateDiagram-v2
     cancelled --> [*]
 ~~~
 
-| State | Loại | Nhiệm vụ | Dữ liệu liên quan |
+| State | Type | Responsibility | Related Data |
 | --- | --- | --- | --- |
-| `search` | `view-state` | Nhập từ khóa và ngày | `draft.keyword`, `draft.visitDate` |
-| `loadResults` | `action-state` | Lấy các dịch vụ từ catalog | `flowScope.options` |
-| `choose` | `view-state` | Chọn một kết quả | `draft.serviceId` |
-| `loadQuote` | `action-state` | Đọc giá mới nhất ở bước xem lại | `flowScope.quote` |
-| `review` | `view-state` | Xem giá, nhập người liên hệ | `draft.fullName`, `draft.email` |
-| `commitBooking` | `action-state` | Ghi booking và trả outcome | `draft.confirmationCode` |
-| `completed` | `end-state` | Kết thúc thành công | Mã xác nhận |
-| `cancelled` | `end-state` | Kết thúc không đặt chỗ | Không có giao dịch |
+| `search` | `view-state` | Enter keyword and date | `draft.keyword`, `draft.visitDate` |
+| `loadResults` | `action-state` | Fetch matching services from catalog | `flowScope.options` |
+| `choose` | `view-state` | Select one result | `draft.serviceId` |
+| `loadQuote` | `action-state` | Fetch latest price before review | `flowScope.quote` |
+| `review` | `view-state` | Review price, enter contact info | `draft.fullName`, `draft.email` |
+| `commitBooking` | `action-state` | Persist booking and return outcome | `draft.confirmationCode` |
+| `completed` | `end-state` | End successfully | Confirmation code |
+| `cancelled` | `end-state` | End without booking | No transaction |
 
-Việc tách `loadResults` và `loadQuote` khỏi các màn hình giúp truy vấn rõ ràng, có thể mock khi test flow. Chúng là hành động **đọc**, có thể trả lại dữ liệu đã thay đổi. `commitBooking` là hành động **ghi**, nên các ràng buộc nghiệp vụ phải được kiểm tra lại tại đây.
+Separating `loadResults` and `loadQuote` from the screens keeps queries explicit and mockable during flow testing. They are **read** actions that can return updated data. `commitBooking` is a **write** action, so business constraints must be re-verified there.
 
-## 4. Sơ đồ thành phần và cấu trúc thư mục
+## 4. Component Diagram and Directory Structure
 
 ~~~mermaid
 flowchart TD
-    Browser["Trình duyệt: form + event"] --> Security["Spring Security filter chain"]
+    Browser["Browser: form + event"] --> Security["Spring Security filter chain"]
     Security --> MVC["DispatcherServlet / FlowHandlerAdapter"]
     MVC --> Flow["FlowExecutor / state machine"]
     Flow --> Actions["BookingFlowActions"]
@@ -89,7 +89,7 @@ flowchart TD
     View --> Browser
 ~~~
 
-Cấu trúc đề xuất:
+Suggested layout:
 
 ~~~text
 src/main/java/com/example/booking/
@@ -113,9 +113,9 @@ src/main/resources/
   messages_vi.properties
 ~~~
 
-Spring Web Flow quản lý hành trình; `BookingFlowActions` xử lý hành động gắn với form; `ServiceCatalog` cung cấp dữ liệu tra cứu; `ReservationService` là chốt kiểm tra quyền, giá, chỗ trống và transaction. Không đặt dữ liệu người dùng trong field mutable của singleton controller/service.
+Spring Web Flow manages the journey; `BookingFlowActions` handles form-bound actions; `ServiceCatalog` provides lookup data; `ReservationService` is the enforcement gate for permissions, pricing, capacity, and transactions. Never store per-user data in mutable fields of singleton controllers or services.
 
-### 4.1. Dependency tham khảo
+### 4.1. Reference Dependencies
 
 ~~~groovy
 dependencies {
@@ -131,21 +131,21 @@ dependencies {
 }
 ~~~
 
-Đây là phần `dependencies` minh họa của dự án Spring Boot 3.x, chưa bao gồm cấu hình plugin, Java toolchain, repository và database. Nếu chọn Spring 7/Boot 4 cần dùng nhánh SWF 4.x và Servlet container tương thích. Khi triển khai thật, kiểm tra lại bản vá SWF, Spring Security và dependency tree.
+This is an illustrative `dependencies` block for a Spring Boot 3.x project and omits plugins, Java toolchain, repositories, and database configuration. If targeting Spring 7/Boot 4, use the SWF 4.x branch and a compatible Servlet container. In real deployments, verify SWF patches, Spring Security, and the dependency tree.
 
-## 5. Model cho bản nháp trong flowScope
+## 5. Draft Model in flowScope
 
-Người dùng chỉ được phép sửa những field thể hiện trong form tương ứng; những field còn lại do server kiểm soát:
+Users may only modify fields exposed in the corresponding form; all remaining fields are server-controlled:
 
-| Thuộc tính | Kiểu | Nguồn | Có cho client bind? |
+| Property | Type | Source | Client-Bindable? |
 | --- | --- | --- | --- |
-| `keyword` | `String` | Form `search` | Có, tại `search` |
-| `visitDate` | `LocalDate` | Form `search` | Có, tại `search` |
-| `serviceId` | `Long` | Form `choose` | Có, tại `choose` |
-| `fullName`, `email` | `String` | Form `review` | Có, tại `review` |
-| `requestId` | `String` | Server tạo khi flow bắt đầu | Không |
-| `confirmationCode`, `notice` | `String` | Server cập nhật | Không |
-| `quote` và `options` | DTO/collection từ catalog | Action của server | Không |
+| `keyword` | `String` | `search` form | Yes, at `search` |
+| `visitDate` | `LocalDate` | `search` form | Yes, at `search` |
+| `serviceId` | `Long` | `choose` form | Yes, at `choose` |
+| `fullName`, `email` | `String` | `review` form | Yes, at `review` |
+| `requestId` | `String` | Generated by server when flow starts | No |
+| `confirmationCode`, `notice` | `String` | Updated by server | No |
+| `quote` and `options` | DTO/collection from catalog | Server actions | No |
 
 ~~~java
 package com.example.booking.flow;
@@ -185,21 +185,21 @@ public class BookingDraft implements Serializable {
 }
 ~~~
 
-`BookingDraft` được tạo cho **mỗi execution**, nên key idempotency sinh một lần ở constructor. Những object đưa vào flow execution repository cần phù hợp chính sách snapshot/serialization; không nhét `EntityManager`, kết nối database, HTTP request hoặc bean service vào bản nháp.
+`BookingDraft` is instantiated **per execution**, so the idempotency key is generated once in the constructor/initializer. Objects placed into the flow execution repository must comply with snapshot/serialization policies; do not put an `EntityManager`, database connections, HTTP requests, or service beans into the draft.
 
-Một HTTP session có thể có nhiều flow executions. Để tránh lẫn dữ liệu hai tab, hãy dùng `flowScope` của từng execution và không ghi lựa chọn vào singleton:
+A single HTTP session can hold multiple flow executions. To prevent mixing data across two tabs, rely on each execution's `flowScope` and never store selections in a singleton:
 
 ~~~java
 @Controller
 class UnsafeController {
-    private Long selectedServiceId; // Sai: shared mutable field
+    private Long selectedServiceId; // Wrong: shared mutable field
 }
 ~~~
 
-### 5.1. Hợp đồng catalog
+### 5.1. Catalog Contract
 
 ~~~java
-// Mỗi public top-level type đặt trong file .java riêng ở dự án thật.
+// Place each public top-level type in its own .java file in a real project.
 public record ServiceOption(
     Long id, String title, int remaining, BigDecimal displayPrice) {}
 
@@ -214,11 +214,11 @@ public interface ServiceCatalog {
 }
 ~~~
 
-Các class record là DTO do server xây dựng. `remaining` và `displayPrice` chỉ mang tính **tham khảo tại thời điểm tìm kiếm**. Service xác nhận phải kiểm tra lại slot và giá đang có trong database; client không được gửi `displayPrice` hoặc `amount` rồi yêu cầu server ghi nguyên như thế.
+These record classes are server-constructed DTOs. `remaining` and `displayPrice` are strictly **informational snapshots at search time**. The confirmation service must re-verify available slots and current prices in the database; the client must never send `displayPrice` or `amount` and expect the server to persist it blindly.
 
-## 6. Flow XML chính
+## 6. Main Flow XML
 
-Tệp `src/main/resources/flows/booking/booking-flow.xml`:
+File `src/main/resources/flows/booking/booking-flow.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -288,29 +288,29 @@ Tệp `src/main/resources/flows/booking/booking-flow.xml`:
 </flow>
 ~~~
 
-Giải thích các chi tiết:
+Explanation of details:
 
-- `<var name="draft">` tạo bản nháp trong flow scope khi execution bắt đầu.
-- `model="draft"` kết nối form với đối tượng Java. `<binder>` tạo **danh sách field được phép** cho riêng state đó; không có field `requestId`, `price` hoặc `confirmationCode`.
-- `validateSearch`, `validateSelection` và `validateContact` trả `boolean`; `false` ở transition action ngăn chuyển bước và cho phép render lỗi từ `messageContext`.
-- `loadResults`/`loadQuote` lưu dữ liệu do server lấy vào `flowScope`; không đọc giá được client gửi.
-- `commitBooking` nhận outcome String: `success`, `unavailable` hoặc `priceChanged`. Các event này có transition rõ ràng.
-- Các event `back`/`cancel` dùng `bind="false"` để không bắt người dùng hoàn thiện form khi rời bước.
-- Hai `end-state` kết thúc execution. Mã biên lai muốn truy cập lâu dài phải lấy từ database bằng endpoint riêng có phân quyền.
+- `<var name="draft">` creates the draft in flow scope when an execution starts.
+- `model="draft"` binds the form to the Java object. `<binder>` creates an **allowed field whitelist** specific to that state; `requestId`, `price`, and `confirmationCode` are excluded.
+- `validateSearch`, `validateSelection`, and `validateContact` return `boolean`; returning `false` in a transition action blocks the transition and lets errors from `messageContext` render.
+- `loadResults`/`loadQuote` store server-fetched data in `flowScope`; no client-submitted price is read.
+- `commitBooking` receives a String outcome: `success`, `unavailable`, or `priceChanged`. These events have explicit transitions.
+- `back`/`cancel` events use `bind="false"` so the user is not forced to complete a form when leaving a step.
+- Both `end-state`s terminate the execution. Long-term receipt access should read from the database via a separate authorized endpoint.
 
-**Nhánh lỗi cần bổ sung:** Khi `catalog.quote` không tìm được dịch vụ, hãy dùng action wrapper trả event `unavailable` và chuyển sang `loadResults`; không để tình huống hợp lệ của nghiệp vụ thành lỗi server không xử lý. Khi thay tiêu chí tìm kiếm, xóa `draft.serviceId` và `quote` cũ trước khi sử dụng lựa chọn mới; với nhánh hết chỗ cũng nên bỏ lựa chọn không còn hợp lệ.
+**Error branch to add:** When `catalog.quote` cannot find the service, use an action wrapper that returns an `unavailable` event and transitions to `loadResults`; do not let a valid business condition turn into an unhandled server error. When search criteria change, clear stale `draft.serviceId` and `quote` before using the new selection; on the sold-out branch, also clear the no-longer-valid selection.
 
-## 7. Cấu hình Web Flow với Spring MVC và Thymeleaf
+## 7. Configuring Web Flow with Spring MVC and Thymeleaf
 
-Flow XML cần được đăng ký để `DispatcherServlet` nhận request. Trình tự tích hợp:
+The flow XML must be registered so `DispatcherServlet` handles requests. Integration steps:
 
-1. `FlowDefinitionRegistry` tải định nghĩa `booking-flow.xml` dưới flow ID `booking`.
-2. `FlowExecutor` quản lý việc bắt đầu, tạm dừng và tiếp tục execution.
-3. `FlowHandlerMapping` ánh xạ request tới flow ID, ví dụ `GET /booking`.
-4. `FlowHandlerAdapter` làm cầu nối từ Spring MVC tới `FlowExecutor`.
-5. `MvcViewFactoryCreator` dùng `ThymeleafViewResolver` để render các logical view IDs `booking/search`, `booking/choose`, `booking/review`.
+1. `FlowDefinitionRegistry` loads `booking-flow.xml` under flow ID `booking`.
+2. `FlowExecutor` manages starting, pausing, and resuming executions.
+3. `FlowHandlerMapping` maps requests to the flow ID, e.g. `GET /booking`.
+4. `FlowHandlerAdapter` bridges Spring MVC to `FlowExecutor`.
+5. `MvcViewFactoryCreator` uses `ThymeleafViewResolver` to render logical view IDs `booking/search`, `booking/choose`, and `booking/review`.
 
-Ví dụ Java Config dựa trên Spring Web Flow 3:
+Java Config example based on Spring Web Flow 3:
 
 ~~~java
 package com.example.booking.config;
@@ -382,13 +382,13 @@ public class BookingWebFlowConfig extends AbstractFlowConfiguration {
 }
 ~~~
 
-Ví dụ giả định Spring Boot đã tạo bean `thymeleafViewResolver` thông qua starter. Nếu trong dự án có nhiều `ViewResolver`, dùng tên/`@Qualifier` đúng với bean thực tế và kiểm tra thứ tự resolver. Với Ajax fragments của Web Flow, Thymeleaf có cấu hình riêng cho `AjaxThymeleafViewResolver`/`FlowAjaxThymeleafView`; bài cơ bản dùng các form full-page.
+This example assumes Spring Boot already created a `thymeleafViewResolver` bean via the starter. If your project has multiple `ViewResolver`s, match the actual bean name/`@Qualifier` and check resolver ordering. For Web Flow Ajax fragments, Thymeleaf provides dedicated configuration for `AjaxThymeleafViewResolver`/`FlowAjaxThymeleafView`; this foundational exercise uses full-page forms.
 
-**Không khai báo controller khác có mapping `/booking` trùng flow một cách vô ý.** Route chính nên do Web Flow handler tiếp nhận, trừ khi ứng dụng đã chủ động thiết kế một `FlowHandler` hoặc route điều phối. Tại startup, nếu bean flow không nạp được, kiểm tra version Spring/SWF, đường dẫn tài nguyên, view resolver và kiểu bean.
+**Do not accidentally declare another controller mapped to `/booking` colliding with the flow.** The primary route should be handled by the Web Flow handler unless the application deliberately uses a `FlowHandler` or coordinating route. At startup, if flow beans fail to load, check Spring/SWF versions, resource paths, view resolvers, and bean types.
 
-### 7.1. URL tiếp tục execution
+### 7.1. Execution Continuation URL
 
-Một chuỗi request mang tính minh họa:
+An illustrative request sequence:
 
 ~~~http
 GET /booking HTTP/1.1
@@ -396,83 +396,83 @@ GET /booking HTTP/1.1
 POST /booking?execution=e1s1 HTTP/1.1
 Content-Type: application/x-www-form-urlencoded
 
-_eventId_find=Tìm&keyword=workshop&visitDate=2027-01-15
+_eventId_find=Search&keyword=workshop&visitDate=2027-01-15
 ~~~
 
-`execution=e1s1` là ví dụ về execution key; định dạng thực tế phụ thuộc repository và `FlowUrlHandler`. Trong template nên dùng **`flowExecutionUrl` do Web Flow cung cấp**, thay vì tự tạo hoặc lấy execution key làm thông tin chứng minh quyền.
+`execution=e1s1` is an example execution key; actual formatting depends on the repository and `FlowUrlHandler`. Templates should use **`flowExecutionUrl` provided by Web Flow**, rather than constructing URLs manually or treating the execution key as proof of authorization.
 
-Theo mô hình phổ biến, Web Flow redirect khi chuyển tới view-state mới theo mẫu **Post/Redirect/Get**. Refresh thường không gửi lại POST do người dùng vừa thực hiện, nhưng vẫn phải chống submit lặp ngay ở service vì có thể có nhiều request đồng thời hoặc retry từ client.
+In the standard model, Web Flow redirects when entering a new view-state following the **Post/Redirect/Get** pattern. A browser refresh usually does not replay the user's POST, yet you must still guard against duplicate submissions in the service because concurrent requests or client retries can occur.
 
-## 8. Kết nối các form Thymeleaf với event của flow
+## 8. Wiring Thymeleaf Forms to Flow Events
 
-Các đoạn HTML dưới đây tập trung vào **form và event**. Chúng cần được bổ sung layout, hiển thị lỗi `MessageContext`, hỗ trợ accessibility, trạng thái loading, format giá và thành phần UI thích hợp trước khi triển khai.
+The HTML snippets below focus on **forms and events**. Before deployment, add layout, `MessageContext` error rendering, accessibility support, loading states, price formatting, and proper UI components.
 
-### 8.1. `booking/search.html` — nhập điều kiện
+### 8.1. `booking/search.html` — Search Criteria Input
 
 ~~~html
-<h1>Tìm dịch vụ có chỗ</h1>
+<h1>Search Available Services</h1>
 <form method="post" th:action="${flowExecutionUrl}" th:object="${draft}">
-    <label for="keyword">Từ khóa</label>
+    <label for="keyword">Keyword</label>
     <input id="keyword" type="text" th:field="*{keyword}"
            maxlength="100" required>
 
-    <label for="visitDate">Ngày tham gia</label>
+    <label for="visitDate">Visit Date</label>
     <input id="visitDate" type="date" th:field="*{visitDate}" required>
 
     <input th:if="${_csrf != null}" type="hidden"
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}">
 
-    <button type="submit" name="_eventId_find">Tìm kiếm</button>
-    <button type="submit" name="_eventId_cancel" formnovalidate>Hủy</button>
+    <button type="submit" name="_eventId_find">Search</button>
+    <button type="submit" name="_eventId_cancel" formnovalidate>Cancel</button>
 </form>
 ~~~
 
-`th:field="*{visitDate}"` bind giá trị vào `LocalDate` nhờ Spring FormattingConversionService và `@DateTimeFormat(iso = ISO.DATE)` trên model. Thuộc tính HTML `required` hoặc `maxlength` không thay được validation trên server.
+`th:field="*{visitDate}"` binds the value to `LocalDate` via Spring's `FormattingConversionService` and `@DateTimeFormat(iso = ISO.DATE)` on the model. HTML attributes like `required` or `maxlength` do not replace server-side validation.
 
-Khi dùng Spring Security cùng Thymeleaf, `th:action` có thể đi qua `RequestDataValueProcessor` để tự chèn token CSRF. Nếu cơ chế view integration đã chèn token thì không thêm field ẩn trùng lặp; kiểm tra HTML được render thực tế. Một request thiếu/sai token phải bị từ chối theo security policy.
+When using Spring Security with Thymeleaf, `th:action` can run through `RequestDataValueProcessor` to automatically inject the CSRF token. If the view integration already emits the token, do not add a duplicate hidden field; inspect the rendered HTML. Requests missing or presenting an invalid token must be rejected per security policy.
 
-### 8.2. `booking/choose.html` — chọn kết quả tìm kiếm
+### 8.2. `booking/choose.html` — Selecting a Search Result
 
 ~~~html
-<h1>Chọn dịch vụ</h1>
+<h1>Select a Service</h1>
 <p th:if="${#lists.isEmpty(options)}">
-    Chưa có dịch vụ phù hợp; hãy quay lại đổi từ khóa hoặc ngày.
+    No matching services found; go back to change your keyword or date.
 </p>
 <form method="post" th:action="${flowExecutionUrl}" th:object="${draft}">
     <div th:each="offer : ${options}">
         <label>
             <input type="radio" th:field="*{serviceId}"
                    th:value="${offer.id}">
-            <span th:text="${offer.title}">Tên dịch vụ</span>
-            <span th:text="${offer.displayPrice}">Giá</span>
-            <span th:text="${offer.remaining}">0</span> suất còn
+            <span th:text="${offer.title}">Service Name</span>
+            <span th:text="${offer.displayPrice}">Price</span>
+            <span th:text="${offer.remaining}">0</span> slots left
         </label>
     </div>
     <input th:if="${_csrf != null}" type="hidden"
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}">
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_back" formnovalidate>Quay lại</button>
-    <button type="submit" name="_eventId_cancel" formnovalidate>Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_back" formnovalidate>Back</button>
+    <button type="submit" name="_eventId_cancel" formnovalidate>Cancel</button>
 </form>
 ~~~
 
-Radio chỉ gửi **ID**, còn tên/giá/suất do catalog trả về. Nếu client cố ý gửi một ID khác với danh sách, `validateSelection` phải phát hiện; service xác nhận vẫn kiểm tra lại quyền, tồn tại và số suất thực tế.
+The radio button submits only the **ID**, while the name/price/slots come from the catalog. If a client deliberately submits an ID outside the result list, `validateSelection` must catch it; the confirmation service still re-checks permissions, existence, and actual availability.
 
-### 8.3. `booking/review.html` — xem báo giá, nhập liên hệ
+### 8.3. `booking/review.html` — Reviewing Quote and Entering Contact Info
 
 ~~~html
-<h1>Xem lại đặt chỗ</h1>
-<p>Dịch vụ ID: <span th:text="${quote.serviceId}"></span></p>
-<p>Ngày: <span th:text="${quote.visitDate}"></span></p>
-<p>Giá đang được báo:
+<h1>Review Booking</h1>
+<p>Service ID: <span th:text="${quote.serviceId}"></span></p>
+<p>Date: <span th:text="${quote.visitDate}"></span></p>
+<p>Quoted Price:
     <strong th:text="${quote.amount}"></strong>
     <span th:text="${quote.currency}"></span>
 </p>
 
 <form method="post" th:action="${flowExecutionUrl}" th:object="${draft}">
-    <label for="fullName">Họ và tên</label>
+    <label for="fullName">Full Name</label>
     <input id="fullName" type="text" th:field="*{fullName}"
            maxlength="120" required>
 
@@ -483,31 +483,31 @@ Radio chỉ gửi **ID**, còn tên/giá/suất do catalog trả về. Nếu cli
     <input th:if="${_csrf != null}" type="hidden"
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}">
-    <button type="submit" name="_eventId_confirm">Xác nhận đặt chỗ</button>
-    <button type="submit" name="_eventId_back" formnovalidate>Đổi dịch vụ</button>
-    <button type="submit" name="_eventId_cancel" formnovalidate>Hủy</button>
+    <button type="submit" name="_eventId_confirm">Confirm Booking</button>
+    <button type="submit" name="_eventId_back" formnovalidate>Change Service</button>
+    <button type="submit" name="_eventId_cancel" formnovalidate>Cancel</button>
 </form>
 ~~~
 
-Người dùng cần biết **tên, ngày, giá, đơn vị tiền tệ và các điều kiện quan trọng** trước xác nhận. Bài chỉ hiển thị ID để giữ ví dụ ngắn; dự án thật nên hiển thị tên dịch vụ do server tra cứu. Giá được lấy từ `quote` trong scope của flow, không có input `price` để client tự sửa.
+Users need to see the **name, date, price, currency, and key terms** before confirming. This snippet displays only the ID to stay concise; a real project should render the server-resolved service title. The price comes from `quote` in flow scope, with no client-editable `price` input.
 
-### 8.4. `booking/completed.html` và `booking/cancelled.html`
+### 8.4. `booking/completed.html` and `booking/cancelled.html`
 
 ~~~html
-<!-- Trong completed.html -->
-<h1>Đặt chỗ thành công</h1>
-<p>Mã đặt chỗ: <strong th:text="${draft.confirmationCode}">MÃ</strong></p>
+<!-- In completed.html -->
+<h1>Booking Confirmed</h1>
+<p>Booking Code: <strong th:text="${draft.confirmationCode}">CODE</strong></p>
 
-<!-- Trong cancelled.html, một template riêng -->
-<h1>Đã hủy thao tác</h1>
-<p>Không có đặt chỗ mới được tạo.</p>
+<!-- In cancelled.html, a separate template -->
+<h1>Operation Cancelled</h1>
+<p>No new booking was created.</p>
 ~~~
 
-Đây là hai **fragment mô tả hai template riêng**, không được dán thành một trang duy nhất trong dự án. Sau khi flow kết thúc, execution có thể không còn. Biên lai muốn mở lại trong tương lai nên là resource riêng như `GET /reservations/{id}`, lấy dữ liệu từ database và kiểm tra quyền của người dùng.
+These are two **fragments representing two separate templates**—do not paste them into a single file in your project. Once the flow ends, the execution may no longer exist. Receipts meant to be reopened later should be a dedicated resource like `GET /reservations/{id}` that reads from the database and checks user authorization.
 
-## 9. BookingFlowActions: validate trước khi chuyển bước
+## 9. BookingFlowActions: Validating Before Transitioning
 
-`BookingFlowActions` là một Spring service thường được dùng chung giữa các request; mọi phương thức nhận `draft` từ flow và không lưu trạng thái phiên trong field của chính bean.
+`BookingFlowActions` is a Spring service typically shared across requests; all methods accept `draft` from the flow and never store session state in fields of the bean itself.
 
 ~~~java
 package com.example.booking.flow;
@@ -547,13 +547,13 @@ public class BookingFlowActions {
         boolean valid = true;
         if (!StringUtils.hasText(draft.getKeyword())) {
             messages.addMessage(new MessageBuilder().error()
-                .source("keyword").defaultText("Nhập từ khóa tìm kiếm").build());
+                .source("keyword").defaultText("Enter a search keyword").build());
             valid = false;
         }
         LocalDate date = draft.getVisitDate();
         if (date == null || date.isBefore(LocalDate.now(clock))) {
             messages.addMessage(new MessageBuilder().error()
-                .source("visitDate").defaultText("Chọn ngày hợp lệ").build());
+                .source("visitDate").defaultText("Select a valid date").build());
             valid = false;
         }
         return valid;
@@ -568,7 +568,7 @@ public class BookingFlowActions {
         if (!valid) {
             messages.addMessage(new MessageBuilder().error()
                 .source("serviceId")
-                .defaultText("Dịch vụ không còn phù hợp").build());
+                .defaultText("Service is no longer eligible").build());
         }
         return valid;
     }
@@ -579,11 +579,11 @@ public class BookingFlowActions {
             && draft.getEmail().contains("@");
         if (!nameOk) {
             messages.addMessage(new MessageBuilder().error()
-                .source("fullName").defaultText("Nhập họ tên").build());
+                .source("fullName").defaultText("Enter full name").build());
         }
         if (!emailOk) {
             messages.addMessage(new MessageBuilder().error()
-                .source("email").defaultText("Email chưa hợp lệ").build());
+                .source("email").defaultText("Email is invalid").build());
         }
         return nameOk && emailOk;
     }
@@ -598,20 +598,20 @@ public class BookingFlowActions {
             draft.setConfirmationCode(receipt.code());
             return "success";
         } catch (NoAvailabilityException expected) {
-            draft.setNotice("Dịch vụ vừa hết chỗ, hãy chọn lại");
+            draft.setNotice("The service just sold out, please choose another");
             draft.setServiceId(null);
             return "unavailable";
         } catch (PriceChangedException expected) {
-            draft.setNotice("Giá đã thay đổi, hãy xem lại");
+            draft.setNotice("The price has changed, please review again");
             return "priceChanged";
         }
     }
 }
 ~~~
 
-Để sử dụng đoạn này, cần có `ServiceCatalog` implementation, `ReservationService`, `ReservationCommand`, `ConfirmationReceipt` và hai kiểu exception nghiệp vụ tương ứng. Ví dụ kiểm tra email bằng `contains("@")` là **rút gọn để minh họa**, chưa đạt chuẩn validation email production; nên dùng `@Email`/`@NotBlank` và kiểm soát độ dài, mã hóa, cách xử lý thông tin cá nhân.
+To use this snippet, you need a `ServiceCatalog` implementation, `ReservationService`, `ReservationCommand`, `ConfirmationReceipt`, and the two corresponding business exception classes. Checking email with `contains("@")` is **simplified for illustration** and not production-grade validation; use `@Email`/`@NotBlank` and enforce length limits, encoding, and proper PII handling.
 
-Trong bài, `Clock` được inject để test ngày tương lai bằng một đồng hồ cố định. Đăng ký ví dụ:
+Here, `Clock` is injected so future-date tests can use a fixed clock. Example registration:
 
 ~~~java
 @Bean
@@ -620,27 +620,27 @@ public Clock clock() {
 }
 ~~~
 
-Nếu ngày dịch vụ theo địa phương (ví dụ chỉ mở theo múi giờ Việt Nam), dùng `Clock` và `ZoneId` nhất quán với quy tắc nghiệp vụ. Không dùng `LocalDate.now()` ở nhiều lớp với múi giờ khác nhau.
+If service dates follow a local timezone (e.g., open only in Vietnam's timezone), use a `Clock` and `ZoneId` consistent with business rules. Avoid calling `LocalDate.now()` across layers with mismatched timezones.
 
-### 9.1. Cơ chế MessageContext và return boolean
+### 9.1. MessageContext Mechanism and Returning boolean
 
-`messageContext` là API ghi thông báo theo field/severity, có thể đi qua redirect của flow. Khi `validateSearch` trả `false` trong transition, Web Flow có thể giữ lại `view-state` và render thông báo lỗi. Nếu parse `visitDate` đã lỗi ngay tại binder, transition không chạy; cần hiển thị **cả lỗi binding tự sinh và lỗi validation**.
+`messageContext` is the API for recording per-field/severity messages that can survive flow redirects. When `validateSearch` returns `false` inside a transition, Web Flow stays in the `view-state` and renders error messages. If parsing `visitDate` fails directly at the binder, the transition does not run; you must display **both auto-generated binding errors and validation errors**.
 
-Đừng biến mọi lỗi thành một thông báo chung không có field: lỗi `visitDate` nên hiện gần ngày, lỗi `serviceId` gần lựa chọn và lỗi email gần input email. Với Thymeleaf, cách truy cập các thông báo phụ thuộc `MvcViewFactoryCreator` và cấu hình binding, vì vậy phải kiểm tra HTML render thực tế.
+Do not collapse every error into a generic unfielded banner: `visitDate` errors should appear near the date input, `serviceId` errors near the options, and email errors near the email field. With Thymeleaf, how messages are accessed depends on `MvcViewFactoryCreator` and binding setup, so verify the rendered HTML.
 
-### 9.2. Điều cần bổ sung ở ứng dụng thật
+### 9.2. Additions Needed in a Real Application
 
-- Khi người dùng đổi tiêu chí `keyword`/`visitDate`, xóa `serviceId`, báo giá và thông báo của lựa chọn cũ. Có thể làm việc này trong một action của transition `find`.
-- Khi `quote(...)` không còn hợp lệ vì dịch vụ biến mất, biến lỗi nghiệp vụ thành một outcome điều hướng an toàn, không để exception không kiểm soát trên màn hình.
-- Nếu catalog bị giới hạn bởi vai trò/vùng địa lý, kiểm tra quyền trong truy vấn catalog và tại service xác nhận.
-- Không bắt `Exception` hoặc `RuntimeException` chung rồi trả `success`; các lỗi database, quyền truy cập và lỗi lập trình phải giữ đúng semantics.
+- When the user changes `keyword`/`visitDate` criteria, clear the old `serviceId`, quote, and notice. You can do this inside an action on the `find` transition.
+- When `quote(...)` becomes invalid because the service disappeared, convert the business error into a safe navigation outcome rather than letting an unhandled exception surface on screen.
+- If the catalog is restricted by role or region, enforce authorization both in catalog queries and in the confirmation service.
+- Do not catch broad `Exception` or `RuntimeException` and return `success`; database errors, access-denied errors, and programming bugs must preserve their semantics.
 
-## 10. Service xác nhận với transaction và idempotency
+## 10. Confirmation Service with Transactions and Idempotency
 
-Hệ thống cần hợp đồng độc lập với Web Flow để đảm bảo một booking chỉ được ghi khi mọi điều kiện cuối cùng đều thỏa. Định nghĩa các kiểu:
+The system needs a contract decoupled from Web Flow to ensure a booking is persisted only when all final conditions hold. Define the types:
 
 ~~~java
-// Mỗi public record/interface bên dưới đặt ở file .java riêng.
+// Place each public record/interface below in its own .java file.
 public record ReservationCommand(
     String requestId,
     Long serviceId,
@@ -656,37 +656,37 @@ public interface ReservationService {
 }
 ~~~
 
-`acceptedPrice` được truyền từ `flowScope.quote` do catalog **phía server** tạo. Nó không phải số tiền tin cậy tuyệt đối: `ReservationService` vẫn phải đọc giá hiện tại tại thời điểm commit và so sánh. Ngoài ra, service phải kiểm tra báo giá gắn với **đúng dịch vụ và đúng ngày** của lệnh, tránh dùng nhầm quote cũ.
+`acceptedPrice` is passed from `flowScope.quote` generated **server-side** by the catalog. It is still not unconditionally trusted: `ReservationService` must read the current price at commit time and compare. In addition, the service must ensure the quote corresponds to the **exact service and date** in the command so stale quotes are never reused.
 
-### 10.1. Lược đồ database gợi ý
+### 10.1. Suggested Database Schema
 
-| Bảng | Trường quan trọng | Ràng buộc cần có |
+| Table | Key Columns | Required Constraints |
 | --- | --- | --- |
-| `service` | `id`, `title`, `status` | ID duy nhất, trạng thái hợp lệ |
-| `service_slot` | `service_id`, `visit_date`, `capacity`, `reserved`, `current_price`, `version` | Một slot duy nhất cho dịch vụ/ngày; `reserved <= capacity` |
+| `service` | `id`, `title`, `status` | Unique ID, valid status |
+| `service_slot` | `service_id`, `visit_date`, `capacity`, `reserved`, `current_price`, `version` | Unique slot per service/date; `reserved <= capacity` |
 | `reservation` | `id`, `user_id`, `request_id`, `service_id`, `visit_date`, `price`, `status` | `UNIQUE(user_id, request_id)` |
 
-Giả sử hai người cùng chọn suất cuối, một truy vấn `search()` không thể đảm bảo độc quyền suất đó trong suốt thời gian họ điền form. Chỉ **transaction lúc xác nhận** mới quyết định ai đặt thành công.
+Suppose two users pick the last slot simultaneously: a `search()` query cannot guarantee exclusive access while they fill out the form. Only the **transaction at confirmation time** decides who succeeds.
 
-### 10.2. Thuật toán nghiệp vụ
+### 10.2. Business Algorithm
 
 ~~~text
-confirm(command) trong transaction:
-  userId = danh tính đã xác thực từ Spring Security
-  kiểm tra người này có được dùng dịch vụ và ngày đã chọn
-  nếu (userId, requestId) đã có reservation:
-      trả cùng confirmationCode, không giảm thêm suất
-  đọc service_slot và khóa/kiểm tra version phù hợp
-  nếu slot đã hết chỗ: báo NoAvailability
-  đọc giá hiện tại từ database
-  nếu giá không khớp acceptedPrice: báo PriceChanged
-  kiểm tra lại thông tin liên hệ, trạng thái dịch vụ và ngày
-  tăng reserved đúng 1, tạo reservation trong cùng transaction
-  commit thành công
-  trả confirmationCode từ database
+confirm(command) inside transaction:
+  userId = authenticated identity from Spring Security
+  verify user is authorized for the selected service and date
+  if (userId, requestId) already has a reservation:
+      return the same confirmationCode, do not decrement slots again
+  read service_slot and lock or check version accordingly
+  if slot has no remaining capacity: throw NoAvailability
+  read current price from database
+  if price does not match acceptedPrice: throw PriceChanged
+  re-validate contact info, service status, and date
+  increment reserved by 1, insert reservation in the same transaction
+  commit succeeds
+  return confirmationCode from database
 ~~~
 
-Một ví dụ Java **mang tính khung**, còn các repository, principal provider, exception và hàm tạo entity do bạn triển khai:
+A **skeleton** Java example; repositories, principal provider, exceptions, and entity builders are left for you to implement:
 
 ~~~java
 @Transactional
@@ -719,124 +719,124 @@ public ConfirmationReceipt confirm(ReservationCommand command) {
 }
 ~~~
 
-**Chú ý về cạnh tranh:** kiểm tra `findByUserIdAndRequestId` rồi `save` **không đủ** để chống hai transaction cùng không thấy dữ liệu cũ. Database phải có unique constraint tương ứng; khi một transaction thất bại vì trùng key, cần rollback transaction lỗi, đọc lại booking đã commit và trả receipt theo chính sách idempotency. Với slot, `findForUpdate` gợi ý khóa bi quan; nếu chọn optimistic locking bằng `@Version`, phải có xử lý xung đột riêng.
+**Concurrency note:** checking `findByUserIdAndRequestId` followed by `save` is **insufficient** to stop two concurrent transactions that both miss the uncommitted row. The database must enforce the corresponding unique constraint; when one transaction fails on key collision, roll back the failed transaction, query the committed booking, and return the receipt per your idempotency policy. For slots, `findForUpdate` suggests pessimistic locking; if you choose optimistic locking with `@Version`, handle version conflicts explicitly.
 
-Không bao toàn bộ hành trình web nhiều bước trong **một transaction database kéo dài qua nhiều HTTP request**. Mỗi lần tra cứu là thao tác ngắn, còn transaction ghi được mở tại bước commit. Nếu cần giữ chỗ trước khi thanh toán, phải thiết kế trạng thái hold có thời hạn, cơ chế giải phóng và xử lý timeout riêng.
+Never wrap an entire multi-step web journey in **one long-running database transaction spanning multiple HTTP requests**. Each lookup is a short operation, while the write transaction opens only at the commit step. If you need pre-payment holds, design a timed hold state, release mechanism, and separate timeout handling.
 
-### 10.3. Đặt chỗ thành công nhưng response bị mất
+### 10.3. Booking Committed but Response Lost
 
-Giả sử database đã commit, nhưng kết nối tới trình duyệt đứt trước khi gửi trang `completed`. Người dùng gửi lại `confirm`. Service phải nhận cùng `requestId`, tìm ra booking đã tạo và **trả lại receipt cũ**. Nếu hệ thống tạo một request ID mới mỗi lần retry, sẽ dễ có booking trùng.
+Suppose the database commits, yet the connection to the browser drops before the `completed` page arrives. The user resubmits `confirm`. The service must receive the same `requestId`, locate the already-created booking, and **return the existing receipt**. Generating a new request ID on every retry easily leads to duplicate bookings.
 
-Trường hợp booking đã commit nhưng flow execution mất hẳn, người dùng có thể cần vào trang **Tra cứu đặt chỗ** theo tài khoản và mã booking. Đây là lý do trạng thái nghiệp vụ bền vững thuộc database, không phụ thuộc tuổi thọ của `flowScope`.
+If the booking committed and the flow execution is completely gone, the user may need a **Lookup Bookings** page scoped by their account and booking code. That is why durable business state belongs in the database rather than depending on `flowScope` lifetime.
 
-## 11. Xử lý nhánh hết chỗ và giá thay đổi
+## 11. Handling Sold-Out and Price-Changed Branches
 
-Một bài thực hành nhiều bước chỉ thành công khi các nhánh lỗi là một phần thiết kế.
+A multi-step exercise succeeds only when failure branches are part of the design.
 
-### 11.1. Hết chỗ khi xác nhận
+### 11.1. Sold Out at Confirmation
 
-Ví dụ:
+Example:
 
-1. `search` trả workshop A có **1 suất**.
-2. Người dùng chọn A và chuyển sang `review`.
-3. Người khác đặt thành công suất cuối.
-4. Người dùng đầu tiên gửi event `confirm`.
-5. `ReservationService.confirm` thấy hết chỗ và ném `NoAvailabilityException`.
-6. `BookingFlowActions.commit` trả `unavailable`, Web Flow chạy `loadResults` rồi về `choose` với danh sách cập nhật.
+1. `search` returns workshop A with **1 slot**.
+2. The user selects A and moves to `review`.
+3. Another user books the last slot.
+4. The first user sends `confirm`.
+5. `ReservationService.confirm` sees zero remaining slots and throws `NoAvailabilityException`.
+6. `BookingFlowActions.commit` returns `unavailable`, Web Flow runs `loadResults`, and returns to `choose` with the updated list.
 
-Ở bước 6, nếu A không còn tồn tại trong options, nên xóa `draft.serviceId` và hiển thị thông báo “Dịch vụ vừa hết chỗ, hãy chọn lại”. Không tự động chọn dịch vụ khác thay người dùng.
+At step 6, if A no longer exists in `options`, clear `draft.serviceId` and display "The service just sold out, please choose another". Never auto-select another service on the user's behalf.
 
-### 11.2. Giá thay đổi sau khi người dùng xem báo giá
+### 11.2. Price Changed After Quote Review
 
-Giả sử người dùng xem dịch vụ B giá **300.000 VND**, nhưng giá ở database đổi thành **350.000 VND** trước khi gửi `confirm`.
+Suppose the user views service B at **300,000 VND**, but the database price updates to **350,000 VND** before `confirm` is sent.
 
-| Thời điểm | Số tiền | Cách xử lý |
+| Moment | Amount | Handling |
 | --- | --- | --- |
-| `loadQuote` | 300.000 VND | Hiển thị báo giá đã biết |
-| `commitBooking` | 350.000 VND | Từ chối commit với `priceChanged` |
-| Chuyển lại `loadQuote` | 350.000 VND | Lấy báo giá mới, hiển thị lại `review` |
-| Lần `confirm` tiếp theo | 350.000 VND nếu không đổi nữa | Service xác minh lại rồi mới commit |
+| `loadQuote` | 300,000 VND | Display known quote |
+| `commitBooking` | 350,000 VND | Reject commit with `priceChanged` |
+| Return to `loadQuote` | 350,000 VND | Fetch new quote, re-render `review` |
+| Next `confirm` | 350,000 VND if unchanged | Service re-verifies before committing |
 
-**Không tự thu tiền theo giá mới** khi người dùng mới đồng ý giá cũ. Nếu hệ thống áp dụng chính sách giữ giá trong một khoảng thời gian, cần mô hình quote có mã, expiry, version và chính sách xác thực ở server; một `BigDecimal` trong flowScope chưa tự tạo cam kết giá bất biến.
+**Do not silently charge the new price** when the user only agreed to the old price. If your system offers a price-lock window, model a quote entity with ID, expiry, version, and server validation policy; a bare `BigDecimal` in `flowScope` does not guarantee an immutable price lock.
 
-### 11.3. Lỗi không xác định
+### 11.3. Unknown Errors
 
-Lỗi mất kết nối database, timeout khi gọi cổng thanh toán hoặc exception lập trình không thuộc nhánh `unavailable`/`priceChanged`. Không bắt mọi exception rồi biến thành event `success` hoặc “hết chỗ”. Cần phân loại lỗi, bảo đảm rollback và trả thông báo phục hồi an toàn. Nếu kết quả commit **chưa rõ**, thao tác kiểm tra lại theo idempotency key phải diễn ra trước khi retry ghi.
+Database connection drops, payment gateway timeouts, or programming bugs do not belong to `unavailable`/`priceChanged`. Never catch all exceptions and turn them into `success` or "sold out". Classify errors, ensure rollback, and display a safe recovery message. If the commit outcome is **uncertain**, verify status via the idempotency key before retrying a write.
 
-## 12. Phạm vi dữ liệu và vòng đời execution
+## 12. Data Scopes and Execution Lifecycle
 
-| Dữ liệu | Scope khuyến nghị | Tại sao |
+| Data | Recommended Scope | Why |
 | --- | --- | --- |
-| `draft` | `flowScope` | Một bản nháp xuyên qua các màn hình của cùng execution |
-| `options` | `flowScope` ở ví dụ này; hoặc `viewScope` nếu tải tại `on-render` | Danh sách tham khảo, có thể tải mới |
-| `quote` | `flowScope` | Cần ở `review` và tại action xác nhận; vẫn phải đối chiếu server |
-| Lỗi field | `messageContext` | Thông báo binding/validation |
-| Thông báo chuyển bước | `flashScope` hoặc `messageContext` | Không cần giữ lâu |
-| `confirmationCode` | Bản nháp để render ngay; database để lưu chính thức | Biên lai lâu dài không phụ thuộc flow |
-| `userId` và quyền | Spring Security/service | Không lấy từ hidden field hoặc flow event |
-| `ServiceCatalog` và `ReservationService` | Spring bean stateless | Được inject dùng chung, không chứa lựa chọn cá nhân |
+| `draft` | `flowScope` | One draft spanning screens of the same execution |
+| `options` | `flowScope` here; or `viewScope` if loaded via `on-render` | Reference list, reloadable |
+| `quote` | `flowScope` | Needed on `review` and at commit; still verified on server |
+| Field errors | `messageContext` | Binding/validation messages |
+| Transition notices | `flashScope` or `messageContext` | Short-lived across steps |
+| `confirmationCode` | Draft for immediate render; database for official storage | Long-term receipt independent of flow |
+| `userId` and permissions | Spring Security/service | Never read from hidden fields or flow events |
+| `ServiceCatalog` and `ReservationService` | Stateless Spring beans | Shared via injection, hold no personal choices |
 
-### 12.1. Khi dùng nút Back hoặc mở nhiều tab
+### 12.1. Back Navigation and Multiple Tabs
 
-Spring Web Flow có thể lưu snapshot để hỗ trợ quay lại trạng thái trước. Nhưng một snapshot cũ có thể chứa giá và lựa chọn lỗi thời. Khi người dùng quay từ `review` về `choose` rồi chọn lại, phải tải báo giá mới; khi xác nhận, service kiểm tra điều kiện tại transaction. Browser Back **không được trở thành đường để tái sử dụng quyền đã hết hạn**.
+Spring Web Flow can save snapshots to support returning to earlier states. However, an old snapshot can contain stale prices and selections. When the user returns from `review` to `choose` and selects again, fetch a fresh quote; at confirmation, the service re-checks conditions inside the transaction. Browser Back **must never become a way to reuse expired permissions**.
 
-Một HTTP session có thể chứa nhiều execution. Nếu hai tab mở hai flow mới, mỗi tab cần `draft` riêng. Hãy thử cả trường hợp hai tab **cố ý dùng chung cùng execution URL**: khi đó cùng một execution có thể có các thay đổi cạnh tranh và phải xử lý bằng snapshot/flow repository cùng kiểm tra ở service.
+One HTTP session can contain multiple executions. If two tabs open two separate flows, each tab gets its own `draft`. Also test the case where two tabs **deliberately share the same execution URL**: concurrent mutations to the same execution must be handled by snapshot/flow repository policies and service-level checks.
 
-### 12.2. Khi session hoặc execution hết hạn
+### 12.2. When a Session or Execution Expires
 
-Flow có thể hết hạn do timeout phiên, repository giới hạn số execution/snapshot hoặc ứng dụng restart. Không giả định URL `execution` cũ luôn tồn tại. Khi không còn execution:
+Flows can expire due to session timeout, repository limits on executions/snapshots, or application restarts. Never assume an old `execution` URL stays valid. When an execution is gone:
 
-1. Không cố tạo booking từ giá trị chưa được xác minh còn nằm trong trình duyệt.
-2. Thông báo flow đã hết hạn và cung cấp đường bắt đầu lại.
-3. Nếu có booking đã commit, cho phép tra cứu từ database sau xác thực.
-4. Không hiển thị dữ liệu của người dùng trước nếu phiên đã chuyển tài khoản.
+1. Never attempt to create a booking from unverified values left in the browser.
+2. Inform the user the flow expired and provide a clear path to start over.
+3. If a booking already committed, allow looking it up from the database after authentication.
+4. Never display a previous user's data if the session switched accounts.
 
-Các tham số `max-executions`, `max-execution-snapshots` phải được chỉnh dựa trên tải, số tab và bộ nhớ; tăng vô hạn có thể làm session phình to. Với hệ nhiều instance, cần kiểm tra cách lưu HTTP session/flow execution và khả năng phục hồi khi đổi node.
+Parameters like `max-executions` and `max-execution-snapshots` must be tuned for load, multi-tab usage, and memory; raising them without bound inflates session memory. In multi-instance deployments, check HTTP session/flow execution storage and failover behavior across nodes.
 
-## 13. Spring Security, CSRF và ranh giới dữ liệu
+## 13. Spring Security, CSRF, and Data Boundaries
 
-Đây là ứng dụng có dữ liệu người dùng và thao tác ghi, nên security cần đi qua từng lớp:
+This application handles user data and write operations, so security must apply at every layer:
 
-- **HTTP/URL:** `SecurityFilterChain` kiểm soát các URL `/booking` và URL tiếp tục flow. Nếu người dùng cần đăng nhập trước commit, chính sách đó phải được thực thi ở server.
-- **CSRF:** các form POST với `_eventId_find`, `_eventId_next`, `_eventId_confirm`, `_eventId_back` và `_eventId_cancel` phải gửi token hợp lệ khi dùng cơ chế session cookie có CSRF protection.
-- **Authorization:** `ReservationService` đọc principal từ Spring Security và kiểm tra người đó được phép đặt trên dịch vụ/ngày đang chọn; không tin `userId` do client gửi.
-- **Binding whitelist:** `search` chỉ nhận `keyword`/`visitDate`, `choose` chỉ nhận `serviceId`, `review` chỉ nhận `fullName`/`email`.
-- **Dữ liệu hiển thị:** dùng `th:text` để escape tên dịch vụ/tên khách; tránh chèn HTML/JS không đáng tin cậy vào trang xem lại.
-- **Giao dịch:** database mới là nơi kiểm tra giá, sức chứa, trạng thái, unique key và commit.
-- **Logs:** tránh ghi session ID, execution key, CSRF token, email nguyên văn hoặc dữ liệu cá nhân nhạy cảm.
+- **HTTP/URL:** `SecurityFilterChain` governs `/booking` and flow continuation URLs. If login is required before commit, enforce that policy on the server.
+- **CSRF:** POST forms carrying `_eventId_find`, `_eventId_next`, `_eventId_confirm`, `_eventId_back`, and `_eventId_cancel` must include a valid token when using cookie-based sessions with CSRF protection.
+- **Authorization:** `ReservationService` reads the principal from Spring Security and verifies permission to book the selected service/date; never trust a client-sent `userId`.
+- **Binding whitelist:** `search` accepts only `keyword`/`visitDate`, `choose` accepts only `serviceId`, and `review` accepts only `fullName`/`email`.
+- **Output encoding:** use `th:text` to escape service titles and customer names; avoid injecting untrusted HTML/JS onto the review page.
+- **Transaction:** the database is the source of truth for verifying prices, capacity, status, unique keys, and committing.
+- **Logs:** avoid logging session IDs, execution keys, CSRF tokens, raw emails, or sensitive personal data.
 
-Những điều kiện trên không thể được thay thế bằng việc ẩn nút trên giao diện. Người dùng có thể tự gửi event `confirm` hoặc một `serviceId` khác trong request. Web Flow chỉ thực hiện transition hợp lệ của state hiện tại; **có transition hợp lệ không đồng nghĩa có quyền giao dịch**.
+None of these controls can be replaced by hiding UI buttons. Users can craft a `confirm` event or a different `serviceId` directly in an HTTP request. Web Flow only executes transitions valid for the current state; **a valid transition does not imply transaction authorization**.
 
-## 14. Kiểm thử đúng các nhánh của state machine
+## 14. Testing Every Branch of the State Machine
 
-Một bài thực hành tích hợp cần kiểm chứng cả logic điều hướng và các bất biến nghiệp vụ. Dùng unit test cho action/validator, flow test với `org.springframework.webflow.test.execution`, HTTP integration test cho MVC/security và database test cho cạnh tranh thực tế.
+An integrated exercise must verify both navigation logic and business invariants. Use unit tests for actions/validators, flow tests via `org.springframework.webflow.test.execution`, HTTP integration tests for MVC/security, and database tests for real concurrency.
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | GET `/booking` | Vào `search`, tạo execution mới |
-| T02 | `keyword` và `visitDate` hợp lệ, event `find` | Vào `choose`, trả options đúng |
-| T03 | Ngày không hợp lệ | Ở `search`, có lỗi theo field |
-| T04 | Không có kết quả | Danh sách trống, người dùng có đường quay lại |
-| T05 | Gửi ID dịch vụ không thuộc kết quả | Ở `choose`, không tới báo giá |
-| T06 | ID dịch vụ hợp lệ | Vào `review`, giá do catalog tính |
-| T07 | Email trống hoặc sai định dạng | Ở `review`, không gọi commit |
-| T08 | Đặt chỗ hợp lệ, còn suất và giá đúng | Một booking, vào `completed` |
-| T09 | Hết suất trước khi confirm | Trả `unavailable`, tải lại options |
-| T10 | Giá đổi trước khi confirm | Trả `priceChanged`, xem quote mới |
-| T11 | Event `back` | Quay lại đúng state, không tạo booking |
-| T12 | Event `cancel` ở ba màn hình | Kết thúc `cancelled`, không có booking |
-| T13 | Hai request confirm cùng idempotency key | Một booking, kết quả retry nhất quán |
-| T14 | Hai request cùng tranh suất cuối | Không vượt capacity, một request có thể bị từ chối |
-| T15 | Client gửi `requestId` hoặc `price` tự sửa | Không bind field server-only, không ảnh hưởng giá thật |
-| T16 | Gửi POST thiếu CSRF token | Security filter chặn request |
-| T17 | Logout/hết session trước confirm | Không giao dịch với quyền đã hết hạn |
-| T18 | Mở hai flow trong hai tab | Không trộn draft và quote |
-| T19 | Service gặp lỗi không dự kiến | Không trả thành công giả, transaction rollback phù hợp |
-| T20 | Mở biên lai sau khi flow kết thúc | Đọc từ DB qua endpoint có kiểm tra quyền |
+| T01 | GET `/booking` | Enters `search`, creates new execution |
+| T02 | Valid `keyword` and `visitDate`, `find` event | Enters `choose`, returns matching options |
+| T03 | Invalid date | Stays in `search`, shows field error |
+| T04 | No results | Empty list, user has a path back |
+| T05 | Submit service ID not in results | Stays in `choose`, does not reach quote |
+| T06 | Valid service ID | Enters `review`, price computed by catalog |
+| T07 | Blank or invalid email | Stays in `review`, commit not called |
+| T08 | Valid booking, available slot, matching price | One booking created, enters `completed` |
+| T09 | Sold out before confirm | Returns `unavailable`, reloads options |
+| T10 | Price changed before confirm | Returns `priceChanged`, shows updated quote |
+| T11 | `back` event | Returns to expected state, no booking created |
+| T12 | `cancel` event on all three screens | Ends in `cancelled`, no booking created |
+| T13 | Two confirm requests with same idempotency key | Single booking, consistent retry response |
+| T14 | Two concurrent requests racing for last slot | Capacity not exceeded, one request may be rejected |
+| T15 | Client tampers with `requestId` or `price` | Server-only fields not bound, real price unaffected |
+| T16 | POST missing CSRF token | Security filter blocks request |
+| T17 | Logout/session expired before confirm | Transaction denied under expired credentials |
+| T18 | Two flows open in two tabs | Drafts and quotes stay isolated |
+| T19 | Service throws unexpected error | No false success returned, transaction rolls back |
+| T20 | View receipt after flow ends | Reads from DB via authorized endpoint |
 
-### 14.1. Unit test xử lý kết quả hết chỗ
+### 14.1. Unit Testing the Sold-Out Outcome
 
-Một ví dụ JUnit Jupiter/Mockito, với `actions` và `reservationService` là các đối tượng được thiết lập trong test:
+A JUnit Jupiter/Mockito example where `actions` and `reservationService` are configured in the test:
 
 ~~~java
 @Test
@@ -861,11 +861,11 @@ void commitReturnsUnavailableWhenCapacityIsGone() {
 }
 ~~~
 
-Đây là trích đoạn method test; thêm import, mock và cấu hình fixture tương ứng. Với `Clock.fixed(...)`, test `validateSearch` không phụ thuộc ngày chạy test. Test `validateSelection` nên mock catalog trả hai options, rồi thử ID hợp lệ và ID giả. Những test này xác nhận logic action, **chưa chứng minh concurrency ở database**.
+This is a test method excerpt; add the corresponding imports, mocks, and fixture setup. With `Clock.fixed(...)`, `validateSearch` tests do not depend on the wall-clock date. `validateSelection` tests should mock the catalog returning two options, then test both a valid ID and a forged ID. These tests verify action logic, **not database concurrency**.
 
-### 14.2. Flow test
+### 14.2. Flow Tests
 
-Ở test flow, tạo bean giả `bookingActions` và `bookingCatalog`, rồi phát event lần lượt:
+In flow tests, provide mock `bookingActions` and `bookingCatalog` beans, then fire events sequentially:
 
 ~~~text
 startFlow() -> search
@@ -876,109 +876,109 @@ next      -> review
 confirm   -> commitBooking -> completed
 ~~~
 
-Chạy thêm các nhánh `cancel`, `unavailable` và `priceChanged`; xác minh một event không thuộc state hiện tại không thể đi thẳng tới `completed`. Có thể sử dụng các lớp hỗ trợ kiểm thử flow của đúng phiên bản Web Flow. Khi các action bị mock, không nên dùng kết quả test flow để tuyên bố service đã an toàn.
+Also test `cancel`, `unavailable`, and `priceChanged` branches; verify that an event invalid for the current state cannot jump straight to `completed`. Use the flow testing support classes matching your Web Flow version. When actions are mocked, do not cite flow test results as proof that the service is concurrency-safe.
 
-### 14.3. HTTP và database integration
+### 14.3. HTTP and Database Integration
 
-Thực hiện request qua `MockMvc` hoặc test HTTP thật để xác minh `FlowHandlerMapping`, `FlowHandlerAdapter`, view resolver, `_eventId_*`, CSRF và cookie. Với database, chạy hai transaction song song cùng tranh suất cuối và kiểm tra số reservation cùng counter cuối cùng. Nếu production dùng PostgreSQL, nên có integration test trên PostgreSQL hoặc hệ có semantics khóa/transaction tương đương.
+Send requests via `MockMvc` or live HTTP tests to verify `FlowHandlerMapping`, `FlowHandlerAdapter`, view resolvers, `_eventId_*`, CSRF, and cookies. For the database, run two concurrent transactions racing for the last slot and verify the resulting reservation count and slot counter. If production uses PostgreSQL, run integration tests on PostgreSQL or an engine with equivalent locking/transaction semantics.
 
-## 15. Chạy thử thủ công từ đầu đến cuối
+## 15. End-to-End Manual Walkthrough
 
-1. Chuẩn bị ít nhất hai dịch vụ còn suất cho một ngày tương lai và một dịch vụ hết suất. Có bảng booking trống.
-2. Khởi động ứng dụng, kiểm tra `FlowRegistry` nạp flow XML và route `/booking` hoạt động.
-3. Mở `/booking`, thử thiếu ngày rồi nhập đúng từ khóa/ngày, bấm **Tìm kiếm**.
-4. Ở `choose`, chọn dịch vụ A, bấm **Tiếp tục** và xác nhận báo giá hiện đúng.
-5. Quay lại, chọn dịch vụ B, rồi tới `review`; kiểm tra draft và quote đã đổi.
-6. Nhập email không hợp lệ, kiểm tra vẫn ở `review` và chưa có booking.
-7. Nhập thông tin hợp lệ, bấm **Xác nhận**; kiểm tra `completed`, mã booking và database có đúng một bản ghi.
-8. Gửi lại cùng lệnh nghiệp vụ, xác minh không có booking thứ hai.
-9. Tạo tình huống dịch vụ hết suất ở transaction khác trước confirm; kiểm tra flow quay lại chọn.
-10. Tạo tình huống giá thay đổi trước confirm; kiểm tra người dùng xem giá mới và phải bấm confirm lần nữa.
-11. Thử `cancel`, Back, nhiều tab, session timeout, logout, sửa `serviceId`/`requestId` và thiếu CSRF token.
+1. Prepare at least two services with available slots on a future date and one sold-out service. Start with an empty bookings table.
+2. Boot the application, verify `FlowRegistry` loads the flow XML, and confirm `/booking` routes properly.
+3. Open `/booking`, test submitting a missing date, then enter a valid keyword/date and click **Search**.
+4. In `choose`, select service A, click **Continue**, and confirm the expected quote renders.
+5. Go back, select service B, and proceed to `review`; verify both draft and quote updated.
+6. Enter an invalid email, verify you stay on `review` and no booking is created.
+7. Enter valid details and click **Confirm**; verify `completed`, the booking code, and exactly one database row.
+8. Replay the same business request and confirm no second booking is created.
+9. Make the service sell out in another transaction before confirm; verify the flow returns to selection.
+10. Change the price before confirm; verify the user sees the new price and must confirm again.
+11. Test `cancel`, Back navigation, multiple tabs, session timeout, logout, tampered `serviceId`/`requestId`, and missing CSRF tokens.
 
-Khi quan sát log, chỉ ghi correlation ID, flow ID, state, event, kết quả nghiệp vụ và thời gian xử lý ở mức cần thiết; không log secret hoặc toàn bộ dữ liệu cá nhân.
+When inspecting logs, record only correlation ID, flow ID, state, event, business outcome, and duration as needed; never log secrets or full personal details.
 
-## 16. Vấn đề thường gặp và hướng chẩn đoán
+## 16. Common Issues and Diagnostics
 
-| Triệu chứng | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| GET `/booking` trả 404 | Flow ID, vị trí XML, `FlowHandlerMapping`, thứ tự handler |
-| POST `find` vẫn ở form | Lỗi binding/validation, event chưa được giải mã, action trả `false` |
-| Không tìm được template | `MvcViewFactoryCreator`, `ThymeleafViewResolver`, logical view ID |
-| Form ngày bị lỗi parse | `@DateTimeFormat`, ConversionService, chuỗi HTTP gửi lên |
-| Chọn dịch vụ A nhưng hiện quote B | `serviceId`/`quote` stale, dữ liệu mutable dùng chung, test nhiều tab |
-| Màn hình có giá mới nhưng booking lưu giá cũ | Service không kiểm tra giá trong transaction |
-| Đặt quá sức chứa | Thiếu locking/version/constraint ở database |
-| Hai booking từ một lần nhấn | Thiếu key idempotency, UNIQUE hoặc xử lý retry |
-| Quay lại bị mất form | Flow scope, snapshot policy hoặc mã làm sạch draft sai |
-| URL execution cũ tạo lỗi | Flow đã kết thúc, timeout hoặc snapshot bị loại |
-| CSRF chặn form | Token không được render hoặc không được gửi ở POST |
-| Exception của service bị coi là success | Action bắt lỗi quá rộng hoặc mapping outcome sai |
+| GET `/booking` returns 404 | Flow ID, XML path, `FlowHandlerMapping`, handler order |
+| POST `find` stays on the form | Binding/validation errors, unresolved event, action returning `false` |
+| Template not found | `MvcViewFactoryCreator`, `ThymeleafViewResolver`, logical view ID |
+| Date field fails parsing | `@DateTimeFormat`, `ConversionService`, submitted HTTP string |
+| Selected service A but shows quote B | Stale `serviceId`/`quote`, shared mutable state, multi-tab test |
+| Screen shows new price but DB saves old price | Service not verifying price inside transaction |
+| Overbooked capacity | Missing database locking/version/constraint |
+| Two bookings from one click | Missing idempotency key, `UNIQUE` constraint, or retry logic |
+| Form cleared on back navigation | Flow scope, snapshot policy, or buggy draft-clearing code |
+| Old execution URL fails | Flow ended, timed out, or snapshot evicted |
+| CSRF blocks form | Token not rendered or missing in POST |
+| Service exception treated as success | Overly broad catch block or wrong outcome mapping |
 
-Lỗi route thường nằm ở MVC config; lỗi chuyển state ở flow XML; lỗi kiểu dữ liệu ở binder/converter; lỗi quyền, giá hoặc booking trùng nằm ở service/database. Đặt log/trace ở lớp phù hợp để không làm rối logic.
+Routing errors usually live in MVC config; state transition issues in flow XML; data type errors in binders/converters; authorization, pricing, or duplicate bookings in the service/database. Add logging/tracing at the appropriate layer without cluttering business logic.
 
-## 17. Bài tập mở rộng
+## 17. Extended Exercises
 
-### Bài A — thêm chọn khung giờ
+### Exercise A — Add Time-Slot Selection
 
-Thêm state `chooseTime` sau `choose`, field `timeSlotId` và binder whitelist riêng. Thay service slot theo ngày bằng slot theo ngày + giờ. Test Back và tình huống khung giờ bị chiếm trước commit.
+Add a `chooseTime` state after `choose`, a `timeSlotId` field, and its own binder whitelist. Replace per-date service slots with date + time slots. Test Back navigation and the case where the time slot is taken before commit.
 
-### Bài B — chuyển phần thông tin liên hệ thành subflow
+### Exercise B — Extract Contact Details into a Subflow
 
-Tạo `subflow-state` gọi `contact-details`, truyền dữ liệu đầu vào cần thiết và nhận output khi subflow hoàn thành. Thử outcome `completed` và `cancelled`, kiểm tra `conversationScope`, quyền truy cập và việc không giữ dữ liệu dư qua các flow.
+Create a `subflow-state` invoking `contact-details`, passing required input and receiving output upon completion. Test both `completed` and `cancelled` outcomes, verifying `conversationScope`, access control, and that no leftover data leaks across flows.
 
-### Bài C — lọc danh sách bằng Ajax
+### Exercise C — Filter Results with Ajax
 
-Cho người dùng lọc theo giá, sắp xếp và phân trang tại `choose`. Tìm hiểu `on-render` và `<render fragments="..."/>`, dùng Thymeleaf ViewResolver có hỗ trợ Ajax/fragment tương ứng. Không làm mất service ID đã chọn khi thay trang.
+Let users filter by price, sort, and paginate inside `choose`. Explore `on-render` and `<render fragments="..."/>`, using a Thymeleaf ViewResolver that supports Ajax/fragments. Preserve the selected `serviceId` across page changes.
 
-### Bài D — bổ sung thanh toán
+### Exercise D — Add Payment
 
-Sau `review`, thêm bước thanh toán với trạng thái pending, paid, failed và expired. Không coi URL quay lại từ cổng thanh toán là bằng chứng đã thanh toán; phải xác minh callback và idempotency ở server, đồng thời có cơ chế giải phóng suất nếu giữ chỗ hết hạn.
+After `review`, add a payment step with pending, paid, failed, and expired states. Never treat a payment gateway return URL as proof of payment; verify callbacks and idempotency server-side, and release holds when reservations expire.
 
-### Bài E — vận hành và theo dõi
+### Exercise E — Operations and Observability
 
-Đề xuất chỉ số: số flow bắt đầu, số tới `choose`/`review`, tỷ lệ xác nhận, tỷ lệ `unavailable`/`priceChanged`, thời gian truy vấn catalog, thời gian commit và số execution hết hạn. Ưu tiên metric tổng hợp, tránh gắn thông tin nhận dạng cá nhân vào nhãn metric.
+Propose metrics: flows started, flows reaching `choose`/`review`, confirmation rate, `unavailable`/`priceChanged` rates, catalog query latency, commit latency, and expired executions. Prefer aggregated metrics and avoid placing PII in metric labels.
 
-## 18. Checklist hoàn thành bài thực hành
+## 18. Practice Completion Checklist
 
-- [ ] Tài liệu có sơ đồ state/event/transition và xử lý các nhánh quay lại, hủy.
-- [ ] `search` bind từ khóa và ngày đúng kiểu, có validation phía server.
-- [ ] `loadResults` truy vấn catalog và xử lý danh sách rỗng.
-- [ ] `choose` chỉ bind `serviceId`, kiểm tra ID được phép.
-- [ ] `loadQuote` lấy báo giá từ server trước khi review.
-- [ ] `review` hiển thị ngày, dịch vụ, giá, thông tin liên hệ và lỗi field.
-- [ ] `commitBooking` có outcome `success`/`unavailable`/`priceChanged`.
-- [ ] `ReservationService` kiểm tra quyền, giá, số suất, trạng thái và transaction.
-- [ ] Unique constraint + idempotency bảo vệ trước các request lặp.
-- [ ] Scope mỗi flow không trộn giữa hai execution; session timeout được xử lý.
-- [ ] Security/CSRF/output encoding được kiểm tra ở HTTP và view.
-- [ ] Có unit tests action, flow tests state và integration tests thực với database.
-- [ ] Hủy hoặc lỗi không tạo booking; commit thành công chỉ tạo một booking.
-- [ ] Có trang biên lai độc lập database và kiểm tra quyền khi xem lại.
+- [ ] Documentation includes a state/event/transition diagram covering back and cancel paths.
+- [ ] `search` binds keyword and date with proper types and server-side validation.
+- [ ] `loadResults` queries the catalog and handles empty results.
+- [ ] `choose` binds only `serviceId` and validates allowed IDs.
+- [ ] `loadQuote` retrieves a server-side quote before review.
+- [ ] `review` displays date, service, price, contact details, and per-field errors.
+- [ ] `commitBooking` defines `success`/`unavailable`/`priceChanged` outcomes.
+- [ ] `ReservationService` enforces permissions, pricing, capacity, status, and transactions.
+- [ ] Unique constraint + idempotency protect against duplicate requests.
+- [ ] Per-flow scopes never leak across executions; session timeouts are handled.
+- [ ] Security/CSRF/output encoding are verified at HTTP and view layers.
+- [ ] Unit tests cover actions, flow tests cover states, and integration tests hit a real database.
+- [ ] Cancellation or errors create zero bookings; successful commit creates exactly one.
+- [ ] A database-backed receipt endpoint exists with authorization checks.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Vì sao cần kiểm tra lại chỗ trống ở lúc commit?** Vì danh sách tìm kiếm và báo giá là ảnh chụp, có thể đã lỗi thời trước khi người dùng hoàn tất form.
+**1. Why must availability be re-checked at commit time?** Because search results and quotes are point-in-time snapshots that can become stale before the user finishes the form.
 
-**2. Vì sao chỉ bind `serviceId` tại `choose`?** Vì tên dịch vụ, giá và các trường đặc quyền phải do server quyết định; binder whitelist giúp ngăn client thay đổi chúng.
+**2. Why bind only `serviceId` at `choose`?** Because service name, price, and privileged fields must be server-controlled; a binder whitelist prevents clients from modifying them.
 
-**3. Vì sao không giữ một transaction database suốt các màn hình?** Vì người dùng có thể chờ lâu, rời trang hoặc hết phiên; transaction dài gây khóa và rủi ro tài nguyên. Chỉ cần transaction ngắn ở thao tác nghiệp vụ quyết định.
+**3. Why not hold a single database transaction open across all screens?** Because users may pause, abandon the page, or time out; long transactions hold locks and exhaust resources. Open a short transaction only at the decisive business step.
 
-**4. Nếu giá thay đổi sau review, có nên tự xác nhận với giá mới không?** Không. Cần hiển thị giá mới và yêu cầu đồng ý lại theo chính sách.
+**4. If the price changes after review, should the system auto-confirm at the new price?** No. It must display the updated price and obtain fresh agreement per policy.
 
-**5. Flow execution key có bảo đảm quyền trên booking không?** Không. Key phục vụ xác định execution/snapshot; service phải kiểm tra danh tính và quyền theo đối tượng.
+**5. Does a flow execution key authorize access to a booking?** No. The key identifies an execution/snapshot; the service must verify identity and object-level permissions.
 
-**6. Web Flow có tự ngăn hai request confirm đồng thời không?** Không đủ để bảo vệ invariant ở database; phải có idempotency key, unique constraint, locking/version và transaction đúng.
+**6. Does Web Flow alone prevent two concurrent confirm requests?** Not enough to protect database invariants; you need an idempotency key, unique constraint, locking/versioning, and proper transactions.
 
-**7. Vì sao test flow chưa đủ?** Test flow chứng minh điều hướng; test service/database chứng minh booking không trùng, không vượt suất, đúng giá và quyền ngay cả khi request cạnh tranh.
+**7. Why aren't flow tests alone sufficient?** Flow tests verify navigation; service/database tests verify no duplicate bookings, no overbooking, accurate pricing, and authorization even under concurrent requests.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-1. [Spring Web Flow 3.0.2 Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — state/event/transition, flow variables, scopes, binding, validation, action-state, cấu hình engine và MVC.
+1. [Spring Web Flow 3.0.2 Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — state/event/transition, flow variables, scopes, binding, validation, action-state, engine and MVC configuration.
 2. [Spring Web Flow API](https://docs.spring.io/spring-webflow/docs/3.0.2/api/) — `FlowDefinitionRegistry`, `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter`, testing support.
-3. [Thymeleaf + Spring — Web Flow Integration](https://www.thymeleaf.org/doc/tutorials/3.1/thymeleafspring.html#spring-webflow-integration) — view factory, Thymeleaf resolver và fragment rendering.
-4. [Spring Framework — Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) và [Validation](https://docs.spring.io/spring-framework/reference/core/validation/validator.html).
-5. [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) — bảo vệ form POST.
-6. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — quyền theo đối tượng và deny-by-default.
+3. [Thymeleaf + Spring — Web Flow Integration](https://www.thymeleaf.org/doc/tutorials/3.1/thymeleafspring.html#spring-webflow-integration) — view factory, Thymeleaf resolver, and fragment rendering.
+4. [Spring Framework — Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) and [Validation](https://docs.spring.io/spring-framework/reference/core/validation/validator.html).
+5. [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) — protecting POST forms.
+6. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — object-level authorization and deny-by-default.
 
-**Kết quả cần nhớ:** Spring Web Flow giúp mô tả hành trình **tìm kiếm → chọn dịch vụ → xem lại → xác nhận** qua các state, event và transition, đồng thời giữ bản nháp đúng phạm vi. **Sự chính xác của đặt chỗ** vẫn do service và database bảo đảm: kiểm tra lại giá, quyền, chỗ trống, transaction và idempotency ở thời điểm xác nhận. Một bài thực hành hoàn chỉnh phải chứng minh được cả đường thành công và các nhánh phục hồi khi dữ liệu thay đổi trong lúc người dùng thao tác.
+**Key takeaway:** Spring Web Flow helps express the **search → select service → review → confirm** journey via states, events, and transitions while keeping drafts properly scoped. **Booking correctness** is still guaranteed by the service and database: re-verifying price, permissions, availability, transactions, and idempotency at confirmation time. A complete exercise must demonstrate both the happy path and recovery paths when data changes mid-flow.

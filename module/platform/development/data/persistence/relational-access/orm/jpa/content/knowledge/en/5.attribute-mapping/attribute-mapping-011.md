@@ -1,97 +1,97 @@
-# Đánh giá các kiểu đặc thù vượt phạm vi ánh xạ chuẩn
+# Evaluating Specialized Types Beyond Standard Mapping
 
-Khi ánh xạ thuộc tính của Java entity vào cơ sở dữ liệu quan hệ bằng Jakarta Persistence (JPA), các kiểu quen thuộc như `String`, `Integer`, `BigDecimal` hoặc `LocalDate` thường không cần nhiều cấu hình. Nhưng dữ liệu thực tế còn có JSON/JSONB, mảng SQL, kiểu enum do database định nghĩa, địa lý (geometry), khoảng thời gian (range), địa chỉ IP, vector, kiểu do người dùng tự định nghĩa, hoặc đối tượng miền dữ liệu có cấu trúc phức tạp.
+When mapping Java entity attributes to relational databases using Jakarta Persistence (JPA), familiar types like `String`, `Integer`, `BigDecimal`, or `LocalDate` usually need little configuration. Yet real-world data also includes JSON/JSONB, SQL arrays, database-defined enum types, geospatial geometry, time ranges, IP addresses, vectors, user-defined types, or complex structured domain objects.
 
-**Vấn đề quan trọng không chỉ là lưu được giá trị.** Một ánh xạ tốt còn phải bảo đảm giá trị đọc lại đúng, có thể truy vấn và lập chỉ mục theo yêu cầu, được phát hiện thay đổi khi cập nhật entity, không làm mất dữ liệu khi migrate và có chi phí phụ thuộc database/provider chấp nhận được.
+**The challenge is not merely getting a value saved.** A sound mapping must also ensure the value reads back accurately, can be queried and indexed as required, participates properly in dirty checking on entity updates, does not lose data during migrations, and incurs an acceptable level of database/provider coupling.
 
-Bài học này trình bày cách xác định giới hạn của ánh xạ thuộc tính chuẩn trong **JPA**, lựa chọn từ `@Embeddable`, `AttributeConverter` tới các extension của Hibernate hoặc SQL trực tiếp, và đánh giá cái giá của từng lựa chọn trong thiết kế hệ thống.
+This lesson explains how to identify the boundaries of standard attribute mapping in **JPA**, choose across options from `@Embeddable` and `AttributeConverter` to Hibernate extensions or direct SQL, and evaluate the trade-offs of each choice in system design.
 
-## 1. “Ánh xạ chuẩn” bao phủ đến đâu?
+## 1. How Far Does "Standard Mapping" Reach?
 
-### 1.1. Các loại thuộc tính trong JPA
+### 1.1. Attribute Mapping Categories in JPA
 
-JPA hỗ trợ nhiều kiểu ánh xạ hơn là “một field = một cột”. Ta cần phân biệt:
+JPA supports more mapping styles than just "one field = one column". Distinguish:
 
-| Cách ánh xạ | Dùng cho | Ví dụ |
+| Mapping Style | Used For | Examples |
 |---|---|---|
-| **Basic attribute** (`@Basic` hoặc mặc định) | Giá trị đơn lẻ được provider ánh xạ bằng JDBC | `String`, `int`, `BigDecimal`, `LocalDate`, `byte[]` |
-| **Enum** (`@Enumerated`) | Giá trị thuộc tập tên enum Java | `EnumType.STRING`, `EnumType.ORDINAL` |
-| **Temporal** | Giá trị ngày/giờ Java | `LocalDate`, `LocalDateTime`, `Instant`, `OffsetDateTime` theo phiên bản/khả năng provider |
-| **LOB** (`@Lob`) | Dữ liệu ký tự hoặc nhị phân lớn | `String` dạng CLOB, `byte[]` dạng BLOB theo mapping/provider |
-| **Embeddable** (`@Embeddable`, `@Embedded`) | Value object có thể trải trên nhiều cột của hàng cha | `Address(street, city, zipCode)` |
-| **Element collection** (`@ElementCollection`) | Tập hợp giá trị hoặc embeddable lưu trong bảng phụ | Danh sách tag, nhiều địa chỉ |
-| **Relationship** | Tham chiếu entity khác | `@ManyToOne`, `@OneToMany` |
-| **Attribute converter** (`@Convert`) | Chuyển đổi một kiểu Java thành kiểu cơ bản khác khi đọc/ghi một thuộc tính | `MoneyStatus ↔ String`, `Preferences ↔ String` |
+| **Basic attribute** (`@Basic` or default) | Single value mapped by provider via JDBC | `String`, `int`, `BigDecimal`, `LocalDate`, `byte[]` |
+| **Enum** (`@Enumerated`) | Values from a Java enum constant set | `EnumType.STRING`, `EnumType.ORDINAL` |
+| **Temporal** | Java date/time values | `LocalDate`, `LocalDateTime`, `Instant`, `OffsetDateTime` per version/provider support |
+| **LOB** (`@Lob`) | Large character or binary data | `String` as CLOB, `byte[]` as BLOB per mapping/provider |
+| **Embeddable** (`@Embeddable`, `@Embedded`) | Value object spanning multiple columns of the parent row | `Address(street, city, zipCode)` |
+| **Element collection** (`@ElementCollection`) | Collection of values or embeddables stored in an auxiliary table | Tag list, multiple addresses |
+| **Relationship** | Reference to another entity | `@ManyToOne`, `@OneToMany` |
+| **Attribute converter** (`@Convert`) | Converts one Java type to another basic type when reading/writing an attribute | `MoneyStatus ↔ String`, `Preferences ↔ String` |
 
-Các kiểu như UUID và API thời gian hiện đại có mức hỗ trợ khác nhau giữa các thế hệ JPA; ví dụ **Jakarta Persistence 3.1** đã chuẩn hóa thêm hỗ trợ UUID và sinh ID kiểu UUID. Điều đó **không bảo đảm mọi database sẽ lưu UUID bằng cùng một kiểu SQL**.
+Types such as UUIDs and modern temporal APIs have varying support across JPA generations; for instance, **Jakarta Persistence 3.1** standardized UUID support and UUID ID generation. That still **does not guarantee every database stores UUIDs using the same SQL type**.
 
-Mỗi khi gặp “kiểu lạ”, hãy phân biệt ba câu hỏi:
+Whenever encountering an "unusual type", separate three questions:
 
-1. **JPA có hiểu kiểu Java không?**
-2. **JDBC/driver có biết truyền giá trị đó bằng kiểu SQL phù hợp không?**
-3. **Database có hỗ trợ phép toán, index và ràng buộc cần thiết cho kiểu đó không?**
+1. **Does JPA understand the Java type?**
+2. **Does JDBC/the driver know how to transmit that value using the matching SQL type?**
+3. **Does the database support the operators, indexes, and constraints needed for that type?**
 
-Có thể câu 1 đúng nhưng câu 2 hoặc câu 3 chưa đáp ứng, và ngược lại.
+Question 1 may be yes while question 2 or 3 is not met, and vice versa.
 
-### 1.2. Năm lớp cần đi qua
+### 1.2. Five Layers to Traverse
 
 ```text
-Thuộc tính Java
+Java Attribute
      │  (Preferences, InetAddress, Geometry, List<String>...)
      ▼
-Metadata JPA
+JPA Metadata
      │  (@Basic, @Convert, @JdbcTypeCode, @Embedded...)
      ▼
-JPA provider / ORM type system
+JPA Provider / ORM Type System
      │  (Java type, mutability plan, JDBC mapping)
      ▼
-JDBC driver
+JDBC Driver
      │  (PreparedStatement binding, ResultSet extraction)
      ▼
-Cơ sở dữ liệu
+Database
         (JSONB, ARRAY, geometry, enum, range, VARCHAR...)
 ```
 
-Không thể chỉ thay `@Column(columnDefinition = "jsonb")` rồi mặc định Java object tự biến thành JSONB. `columnDefinition` chủ yếu mô tả kiểu cột để DDL hoặc metadata; **nó không tự cung cấp serialization, JDBC binding và SQL operator**.
+You cannot simply change `@Column(columnDefinition = "jsonb")` and expect a Java object to turn into JSONB automatically. `columnDefinition` primarily describes the column type for DDL or metadata; **it does not automatically supply serialization, JDBC binding, or SQL operators**.
 
-Ngược lại, nếu dùng `AttributeConverter<Preferences, String>` thì JPA có thể biết chuyển một object thành chuỗi, nhưng điều đó **không có nghĩa** database nhận chuỗi đó làm tham số kiểu JSONB hoặc JPA biết truy vấn các khóa con của JSON.
+Conversely, using `AttributeConverter<Preferences, String>` lets JPA convert an object into a string, yet that **does not mean** the database accepts that string as a JSONB parameter or that JPA can query nested JSON keys.
 
-## 2. Một loại dữ liệu “đặc thù” được đánh giá theo những tiêu chí nào?
+## 2. Criteria for Evaluating a "Specialized" Data Type
 
-Trước khi chọn cách mapping, xác định những yêu cầu sau:
+Before choosing a mapping approach, clarify these requirements:
 
-| Câu hỏi | Tác động đến lựa chọn |
+| Question | Impact on Choice |
 |---|---|
-| Dữ liệu có cấu trúc cố định hay thường thay đổi? | Cấu trúc cố định, có ràng buộc rõ thường hợp với cột/bảng chuẩn hóa; thuộc tính tùy biến có thể hợp JSON. |
-| Chỉ lưu và đọc lại, hay phải lọc/nhóm/sắp xếp theo thuộc tính con? | Nhu cầu query/index mạnh ưu tiên native SQL type hoặc thiết kế quan hệ. |
-| Có cần ràng buộc unique, check, foreign key, exclusion? | Database thường kiểm soát tốt hơn ở các cột quan hệ riêng. |
-| Giá trị có thể sửa từng phần trong bộ nhớ không? | Mutable object làm phức tạp dirty checking và cache. |
-| Dung lượng mỗi giá trị và số hàng là bao nhiêu? | Ảnh hưởng kích thước row, TOAST/LOB, băng thông và chi phí chuyển đổi. |
-| Có cần đổi database hoặc provider không? | Mức phụ thuộc vào dialect và extension phải được chấp nhận. |
-| Có phải cập nhật schema/migrate dữ liệu trong tương lai không? | DDL, đổi tên trường JSON, đổi enum/database type có thể tốn công. |
-| Dữ liệu có cần mã hóa hoặc kiểm soát truy cập riêng không? | Cần thiết kế bảo mật, index và phân quyền phù hợp, không chỉ converter. |
+| Is the data structure fixed or frequently changing? | Fixed structure with clear constraints suits normalized columns/tables; flexible attributes may suit JSON. |
+| Only store and read back, or filter/group/sort by nested fields? | Strong query/index requirements favor native SQL types or relational design. |
+| Are unique, check, foreign key, or exclusion constraints needed? | Databases generally enforce them better on dedicated relational columns. |
+| Can the value be mutated partially in memory? | Mutable objects complicate dirty checking and caching. |
+| What is the size per value and row count? | Affects row width, TOAST/LOB storage, network bandwidth, and conversion cost. |
+| Do we need to switch databases or providers? | Coupling to dialects and extensions must be consciously accepted. |
+| Will schema updates/data migrations be needed in the future? | DDL, renaming JSON fields, or changing DB enum types can be costly. |
+| Does the data need encryption or separate access control? | Requires proper security, indexing, and privilege design—not just a converter. |
 
-Một quyết định mapping cần mô tả **hành vi truy cập dữ liệu**. Ví dụ “profile của khách hàng được đọc toàn bộ, ít thay đổi” rất khác “tìm 100.000 khách có cờ `marketingOptIn` trong JSON và sắp xếp theo hạng thành viên”.
+A mapping decision must describe **data access behavior**. For example, "a customer's preferences are read as a whole and rarely change" differs vastly from "find 100,000 customers with `marketingOptIn` true inside JSON and sort by membership tier."
 
-## 3. Bộ công cụ: từ JPA chuẩn tới extension của nhà cung cấp
+## 3. The Toolkit: From Standard JPA to Provider Extensions
 
-| Giải pháp | Mức phụ thuộc | Thế mạnh | Giới hạn chính |
+| Solution | Coupling Level | Strengths | Main Limitations |
 |---|---|---|---|
-| Basic mapping JPA chuẩn | Thấp | Đơn giản, dễ bảo trì | Không biểu diễn hết các SQL type đặc thù |
-| `@Embeddable` trên nhiều cột | Thấp | Ràng buộc, lọc, index từng thành phần | Cần schema cố định |
-| `@ElementCollection` / entity con | Thấp đến vừa | Truy vấn quan hệ, khóa ngoại/index rõ | Thêm bảng, JOIN và quản lý collection |
-| `AttributeConverter<X,Y>` | Theo JPA | Tự chuyển một giá trị Java sang một kiểu basic hỗ trợ được | Không tự định nghĩa SQL type, operator, JDBC binding đặc thù |
-| Hibernate `@JdbcTypeCode`, `@Type` hoặc hệ Type SPI | Cao hơn | Hỗ trợ JSON, SQL ARRAY, custom JDBC type... | Phụ thuộc phiên bản provider, dialect và driver |
-| Native SQL / SQL builder | Phụ thuộc SQL dialect | Dùng trực tiếp operator, index, hàm database | Cần quản lý mapping kết quả và khả năng di chuyển |
-| Thiết kế lại schema / hệ thống chuyên dụng | Phụ thuộc kiến trúc | Phù hợp query, ràng buộc và quy mô dữ liệu | Thay đổi mô hình, migration và vận hành |
+| Standard JPA basic mapping | Low | Simple, easy to maintain | Cannot express every specialized SQL type |
+| `@Embeddable` across multiple columns | Low | Constraints, filtering, indexing per component | Requires fixed schema |
+| `@ElementCollection` / child entity | Low to medium | Relational querying, clear foreign keys/indexes | Extra tables, JOINs, and collection management |
+| `AttributeConverter<X,Y>` | Standard JPA | Cleanly translates a Java value to a supported basic type | Does not define specialized SQL types, operators, or JDBC bindings |
+| Hibernate `@JdbcTypeCode`, `@Type`, or Type SPI | Higher | Supports JSON, SQL ARRAY, custom JDBC types... | Coupled to provider version, dialect, and driver |
+| Native SQL / SQL builder | Coupled to SQL dialect | Uses database operators, indexes, and functions directly | Requires managing result mapping and portability |
+| Redesign schema / specialized system | Architectural coupling | Fits querying, constraints, and data scale | Modeling changes, migrations, and operational complexity |
 
-**Không có mức “chuẩn” nào bảo đảm tốc độ nhanh hơn.** Lựa chọn phụ thuộc vào thao tác cụ thể, hình dạng dữ liệu và các yêu cầu dài hạn.
+**No "standard" level guarantees faster performance.** The right choice depends on specific operations, data shape, and long-term requirements.
 
-## 4. Trường hợp điển hình: JSON và JSONB
+## 4. Typical Case: JSON and JSONB
 
-### 4.1. Khi nào hợp lý để lưu JSON trong một cột?
+### 4.1. When Does Storing JSON in a Column Make Sense?
 
-Ví dụ bảng `customer_profiles` có những thuộc tính cơ bản như `id`, `email` và một cấu trúc `preferences`:
+Suppose a `customer_profiles` table has core attributes such as `id` and `email`, plus a `preferences` structure:
 
 ```json
 {
@@ -101,16 +101,16 @@ Ví dụ bảng `customer_profiles` có những thuộc tính cơ bản như `id
 }
 ```
 
-JSON phù hợp khi cấu trúc preferences có thể thay đổi, thường được đọc/ghi như một khối và không cần nhiều quan hệ độc lập. Nếu ứng dụng liên tục JOIN theo `language`, tạo báo cáo theo `theme`, yêu cầu unique hoặc ràng buộc phức tạp, cột riêng hoặc bảng quan hệ có thể rõ ràng hơn.
+JSON fits when the preferences structure can evolve, is typically read/written as a single unit, and does not need independent relationships. If the application constantly JOINs on `language`, builds reports by `theme`, or needs unique/complex constraints, dedicated columns or relational tables are cleaner.
 
-Cần phân biệt:
+Distinguish:
 
-- **JSON dạng chuỗi:** nội dung được serialize thành `VARCHAR`/`TEXT`/CLOB; database không nhất thiết hiểu cấu trúc JSON.
-- **Kiểu JSON/JSONB của database:** database hiểu cấu trúc hoặc lưu ở định dạng riêng, hỗ trợ operator/hàm/index đặc thù. PostgreSQL có `json` và `jsonb` với các tính chất khác nhau; các hệ CSDL khác có cú pháp/tính năng khác.
+- **String-stored JSON:** content serialized into `VARCHAR`/`TEXT`/CLOB; the database does not necessarily understand JSON structure.
+- **Database JSON/JSONB types:** the database understands the structure or stores it in a specialized format, supporting dedicated operators/functions/indexes. PostgreSQL offers `json` and `jsonb` with distinct properties; other DBMSs have their own syntax and features.
 
-### 4.2. Hướng A: dùng `AttributeConverter` lưu JSON thành chuỗi
+### 4.2. Approach A: Using `AttributeConverter` to Store JSON as a String
 
-Đây là ví dụ **JPA tương đối độc lập provider**. Java 17 record được dùng làm value object có trường ổn định:
+This is a **relatively provider-independent JPA** example. A Java 17 record serves as a value object with stable fields:
 
 ```java
 package com.example.shop.domain;
@@ -122,7 +122,7 @@ public record Preferences(
 ) {}
 ```
 
-Converter sử dụng Jackson để serialize/deserialize. Thư viện Jackson cần được khai báo trong dependencies:
+The converter uses Jackson to serialize/deserialize. The Jackson library must be declared in project dependencies:
 
 ```java
 package com.example.shop.persistence;
@@ -149,7 +149,7 @@ public class PreferencesJsonConverter
             return JSON.writeValueAsString(value);
         } catch (JsonProcessingException ex) {
             throw new PersistenceException(
-                "Không thể chuyển Preferences thành JSON", ex);
+                "Unable to serialize Preferences to JSON", ex);
         }
     }
 
@@ -162,13 +162,13 @@ public class PreferencesJsonConverter
             return JSON.readValue(raw, Preferences.class);
         } catch (JsonProcessingException ex) {
             throw new PersistenceException(
-                "Dữ liệu Preferences JSON không hợp lệ", ex);
+                "Invalid Preferences JSON data", ex);
         }
     }
 }
 ```
 
-Áp dụng lên entity:
+Applied to the entity:
 
 ```java
 package com.example.shop.domain;
@@ -205,22 +205,22 @@ public class CustomerProfile {
 }
 ```
 
-Với cấu hình này, converter trả về `String` nên cột được xử lý như loại ký tự phù hợp với mapping của provider. `length = 4000` chỉ là giới hạn minh họa, cần chọn loại cột/độ dài thực tế theo dữ liệu và database. Việc dùng CLOB/TEXT hoặc kích thước lớn hơn là quyết định schema riêng.
+With this setup, the converter returns `String`, so the column is treated as a character type matching the provider's mapping. `length = 4000` is only an illustrative cap; choose actual column types/lengths according to data and database. Using CLOB/TEXT or larger sizes is a separate schema decision.
 
-Ưu điểm: dễ triển khai, tập trung logic chuyển đổi, không yêu cầu loại JSON native của một database.
+Advantages: simple to implement, centralizes conversion logic, requires no database-native JSON type.
 
-Giới hạn:
+Limitations:
 
-1. JPA xử lý thuộc tính như **một giá trị**; truy vấn JPQL không tự có cú pháp portable để truy cập `preferences.theme`.
-2. Mọi lần đổi toàn bộ thuộc tính có thể phải serialize/ghi lại chuỗi JSON, tùy cơ chế dirty checking.
-3. Nếu database cần ràng buộc JSON hợp lệ hoặc query theo JSON path, giải pháp chuỗi đơn thuần không tự cung cấp.
-4. Converter chuyển sang `String` không tự bảo đảm JDBC binder dùng kiểu `jsonb` của PostgreSQL. Trỏ cùng field vào cột `jsonb` chỉ bằng `columnDefinition="jsonb"` có thể gây lỗi kiểu tham số; khi đó cần JDBC mapping dành cho JSON hoặc cơ chế ép kiểu phù hợp.
+1. JPA treats the attribute as **a single scalar value**; JPQL has no built-in portable syntax to query `preferences.theme`.
+2. Any change to the attribute may require re-serializing/rewriting the entire JSON string, depending on dirty checking.
+3. If the database needs valid-JSON constraints or JSON-path querying, a plain string approach does not provide them.
+4. A converter mapping to `String` does not ensure the JDBC binder uses PostgreSQL's `jsonb` type. Pointing the same field at a `jsonb` column solely via `columnDefinition="jsonb"` can trigger parameter type errors; in that case you need JSON-aware JDBC mapping or controlled casting.
 
-Không nên bật `@Converter(autoApply = true)` cho mọi `Preferences` nếu các property cùng Java type lại cần SQL representation khác nhau ở từng bảng.
+Do not enable `@Converter(autoApply = true)` for all `Preferences` if different properties of the same Java type need different SQL representations across tables.
 
-### 4.3. Hướng B: JSONB native với Hibernate 6 và PostgreSQL
+### 4.3. Approach B: Native JSONB with Hibernate 6 and PostgreSQL
 
-Nếu muốn database quản lý dữ liệu bằng kiểu JSON thực, Hibernate 6 có thể dùng `@JdbcTypeCode(SqlTypes.JSON)`:
+If you want the database to manage the data as a true JSON type, Hibernate 6 can use `@JdbcTypeCode(SqlTypes.JSON)`:
 
 ```java
 package com.example.shop.domain;
@@ -249,14 +249,14 @@ public class CustomerProfile {
 }
 ```
 
-Cấu hình này có hai phần riêng:
+This configuration has two distinct parts:
 
-- `@JdbcTypeCode(SqlTypes.JSON)` là chỉ dẫn **riêng Hibernate** để provider chọn mapping JDBC loại JSON.
-- `columnDefinition = "jsonb"` là DDL cụ thể **PostgreSQL**; database khác có tên type hoặc cách xử lý khác.
+- `@JdbcTypeCode(SqlTypes.JSON)` is a **Hibernate-specific** directive telling the provider to select JSON JDBC mapping.
+- `columnDefinition = "jsonb"` is **PostgreSQL-specific** DDL; other databases have different type names or handling.
 
-Ứng dụng cần Hibernate phiên bản tương thích, driver PostgreSQL và thư viện serialize JSON mà Hibernate sử dụng (thường Jackson hoặc JSON-B tùy cấu hình). Đoạn mã là lựa chọn cho một stack cụ thể, **không phải annotation chuẩn của Jakarta Persistence**.
+The application needs a compatible Hibernate version, PostgreSQL driver, and a JSON serialization library supported by Hibernate (usually Jackson or JSON-B depending on setup). This snippet targets a specific stack, **not standard Jakarta Persistence annotations**.
 
-Ví dụ lược đồ PostgreSQL:
+PostgreSQL schema example:
 
 ```sql
 CREATE TABLE customer_profiles (
@@ -265,7 +265,7 @@ CREATE TABLE customer_profiles (
 );
 ```
 
-Khi truy vấn theo khóa nằm trong JSON:
+When querying by a key inside JSON:
 
 ```sql
 SELECT id, preferences
@@ -273,41 +273,41 @@ FROM customer_profiles
 WHERE preferences ->> 'theme' = 'dark';
 ```
 
-Đây là **SQL PostgreSQL**: `->>` lấy giá trị JSON theo key dưới dạng text. Nếu truy vấn xuất hiện thường xuyên, cân nhắc expression index:
+This is **PostgreSQL SQL**: `->>` extracts a JSON key value as text. If this query runs frequently, consider an expression index:
 
 ```sql
 CREATE INDEX ix_customer_theme
     ON customer_profiles ((preferences ->> 'theme'));
 ```
 
-Đối với những phép lọc containment JSONB, có thể cân nhắc GIN index tùy operator và workload:
+For JSONB containment filters, consider a GIN index depending on operators and workload:
 
 ```sql
 CREATE INDEX ix_customer_preferences_gin
     ON customer_profiles USING GIN (preferences);
 ```
 
-Hai loại index phục vụ những mẫu truy vấn khác nhau. Không nên tạo cả hai chỉ vì cột là JSONB: index làm chậm thao tác ghi và tốn dung lượng. Cần kiểm tra bằng `EXPLAIN (ANALYZE, BUFFERS)` trên dữ liệu và khối lượng phù hợp.
+These two index types serve different query patterns. Do not create both just because the column is JSONB: indexes slow down writes and consume disk space. Verify with `EXPLAIN (ANALYZE, BUFFERS)` on representative data and volume.
 
-### 4.4. Những chi tiết khó của JSON
+### 4.4. Subtle JSON Edge Cases
 
-**SQL NULL và JSON null khác nhau.** Ở PostgreSQL, `NULL` nghĩa là giá trị cột vắng mặt; `'null'::jsonb` là một giá trị JSON hợp lệ. Trong JSON object, một key không tồn tại cũng khác key có giá trị `null`. Converter và mô hình Java cần xác định rõ hành vi đối với từng trường hợp.
+**SQL `NULL` and JSON `null` differ.** In PostgreSQL, `NULL` means the column value is absent; `'null'::jsonb` is a valid JSON value. Inside a JSON object, a missing key also differs from a key with value `null`. Converters and Java models must define behavior clearly for each case.
 
-**Thứ tự và định dạng:** JSONB có thể chuẩn hóa cách lưu trữ khác văn bản đầu vào. Nếu cần giữ nguyên từng byte, khoảng trắng hoặc thứ tự key ban đầu, phải xét đến định dạng và kiểu lưu.
+**Ordering and formatting:** JSONB may normalize storage differently from raw input text. If preserving exact bytes, whitespace, or original key order is required, consider storage format and type carefully.
 
-**Schema evolution:** sửa tên `notificationsEnabled` trong record không tự di chuyển dữ liệu đã tồn tại. Cần migration, cơ chế đọc tương thích ngược hoặc version payload.
+**Schema evolution:** renaming `notificationsEnabled` in a record does not automatically migrate existing stored data. Migrations, backward-compatible deserialization, or payload versioning are needed.
 
-**Dirty checking:** với object mutable như `Map<String, Object>` hoặc class có setter, thay đổi lồng bên trong có thể không được provider phát hiện như mong đợi nếu cơ chế snapshot/mutability không phù hợp. Dùng value object bất biến và **thay cả reference** thường dễ kiểm soát hơn; vẫn phải kiểm chứng cách provider so sánh giá trị khi flush.
+**Dirty checking:** with mutable objects like `Map<String, Object>` or classes with setters, nested mutations may not be detected by the provider as expected if snapshot/mutability handling is inadequate. Using immutable value objects and **replacing the whole reference** is easier to control; still verify how the provider compares values at flush time.
 
-**Validation:** database chỉ biết chuỗi JSON hoặc cấu trúc JSON hợp lệ chưa chắc biết business rule. Validate giá trị đầu vào trước khi persist, ví dụ theme chỉ thuộc danh sách cho phép. Nếu ràng buộc phải luôn đúng kể cả khi SQL bên ngoài ứng dụng ghi, cần constraint hoặc cơ chế kiểm soát ở database.
+**Validation:** knowing a string or structure is valid JSON does not mean the database knows business rules. Validate input values before persisting, e.g., ensuring `theme` is in an allowed list. If invariants must hold even when external SQL writes to the table, add database constraints or controls.
 
-## 5. SQL ARRAY và tập hợp giá trị
+## 5. SQL `ARRAY` and Value Collections
 
-### 5.1. Mảng của database không giống collection Java
+### 5.1. Database Arrays Are Not Java Collections
 
-Một entity có `Set<String> tags` hoặc `List<Integer> scores` không đương nhiên được JPA chuẩn ánh xạ thành một cột SQL `ARRAY`. Database như PostgreSQL có `text[]`, `integer[]`; cách JDBC gửi/nhận mảng có API riêng (`java.sql.Array`), và Hibernate có thể cung cấp hỗ trợ tùy phiên bản/dialect.
+An entity with `Set<String> tags` or `List<Integer> scores` is not automatically mapped by standard JPA to a SQL `ARRAY` column. Databases like PostgreSQL support `text[]` and `integer[]`; JDBC has its own API (`java.sql.Array`) for sending/receiving arrays, and Hibernate may offer support depending on version/dialect.
 
-Ví dụ cột đặc thù:
+Specialized column example:
 
 ```sql
 CREATE TABLE products (
@@ -316,11 +316,11 @@ CREATE TABLE products (
 );
 ```
 
-PostgreSQL có operator mảng như kiểm tra chứa giá trị và có thể hỗ trợ GIN index. Tuy nhiên, chuyển đoạn này sang một database khác không nhất thiết giữ nguyên cú pháp hay khả năng xử lý mảng.
+PostgreSQL offers array operators such as containment checks and supports GIN indexes. However, moving this to another database does not preserve the same syntax or array capabilities.
 
-### 5.2. Phương án JPA chuẩn: `@ElementCollection`
+### 5.2. Standard JPA Approach: `@ElementCollection`
 
-Nếu tag là các phần tử cần tìm kiếm, ràng buộc hoặc sửa độc lập, có thể lưu trong bảng phụ:
+If tags are elements needing search, constraints, or independent updates, store them in a collection table:
 
 ```java
 @Entity
@@ -340,36 +340,36 @@ public class Product {
 }
 ```
 
-Schema logic:
+Logical schema:
 
 ```text
 products               product_tags
 --------               ---------------------
 id (PK)   ---------->  product_id (FK)
 name                    tag
-                        (product_id, tag) UNIQUE, nếu cần
+                        (product_id, tag) UNIQUE, if needed
 ```
 
-Ưu điểm là SQL quan hệ thông thường dễ index từng tag, có thể đặt ràng buộc unique và truy vấn JOIN. Đánh đổi là thêm bảng và có thể phát sinh truy vấn/batch/collection update nhiều hơn.
+The advantage is standard relational SQL—easy to index per tag, enforce uniqueness, and query with JOINs. The trade-off is an extra table and potentially more queries/batch/collection updates.
 
-Nếu tag thực chất có định danh, metadata và vòng đời riêng, một entity `Tag` cùng quan hệ `@ManyToMany` hoặc association entity có thể thích hợp hơn `@ElementCollection`.
+If tags actually have their own identity, metadata, and lifecycle, a `Tag` entity with `@ManyToMany` or an association entity may be more suitable than `@ElementCollection`.
 
-### 5.3. Chọn ARRAY, JSON array hay bảng phụ?
+### 5.3. Choosing `ARRAY`, JSON Array, or Auxiliary Table?
 
-| Đặc điểm | SQL ARRAY | JSON array | Bảng phụ |
+| Characteristic | SQL ARRAY | JSON Array | Auxiliary Table |
 |---|---|---|---|
-| Dữ liệu | Đồng nhất về kiểu, thường gắn chặt với hàng cha | Linh hoạt, có thể lồng object | Có cấu trúc quan hệ rõ |
-| Portability JPA | Phụ thuộc dialect/type support | Type native cũng phụ thuộc dialect | Tốt hơn với mapping chuẩn |
-| Query từng phần tử | Operator riêng database | JSON path/operator riêng database | JOIN/WHERE SQL thông thường |
-| Unique/FK từng phần tử | Khó hơn | Khó hơn | Rõ ràng hơn |
-| Cập nhật từng phần tử | Có thể phải ghi lại cả mảng/tùy SQL | Có thể cần JSON update đặc thù | UPDATE/INSERT/DELETE từng hàng |
-| Phù hợp | Tập giá trị nhỏ, truy cập theo hàng cha | Payload linh hoạt | Quan hệ cần tìm kiếm/ràng buộc thường xuyên |
+| Data | Homogeneous type, tightly bound to parent row | Flexible, can nest objects | Clear relational structure |
+| JPA portability | Depends on dialect/type support | Native types also depend on dialect | Better with standard mappings |
+| Querying individual elements | DB-specific operators | DB-specific JSON paths/operators | Standard SQL JOIN/WHERE |
+| Uniqueness/FK per element | Harder | Harder | Straightforward |
+| Updating individual elements | May require rewriting whole array/custom SQL | May need vendor-specific JSON update | Row-level UPDATE/INSERT/DELETE |
+| Best suited for | Small value sets accessed with parent row | Flexible payloads | Relationships needing frequent search/constraints |
 
-Một giá trị byte array (`byte[]`) cho nội dung nhị phân **không đồng nghĩa** với SQL ARRAY các giá trị nghiệp vụ. Đây là hai loại mapping khác nhau.
+A byte array (`byte[]`) for binary payloads is **not synonymous** with a SQL `ARRAY` of business values. They are two completely different mapping concepts.
 
-## 6. Enum: tên enum Java và kiểu ENUM native
+## 6. Enums: Java Enum Names vs. Native `ENUM` Types
 
-### 6.1. `@Enumerated` là tính năng JPA chuẩn
+### 6.1. `@Enumerated` Is a Standard JPA Feature
 
 ```java
 public enum ShipmentStatus {
@@ -387,13 +387,13 @@ public class Shipment {
 }
 ```
 
-Sử dụng `EnumType.STRING` để lưu tên hằng giúp tránh việc đổi thứ tự enum Java làm diễn giải sai dữ liệu như cách lưu `ORDINAL`. Nhưng đổi tên hằng `PACKED` thành `READY` vẫn có thể làm dữ liệu cũ không đọc được nếu không migrate tương ứng.
+Using `EnumType.STRING` to store constant names avoids Java enum reordering corrupting data meanings as `ORDINAL` does. Still, renaming `PACKED` to `READY` can break loading of legacy rows unless migrated accordingly.
 
-Trong trường hợp chung, JPA có thể dùng kiểu ký tự hoặc kiểu phù hợp theo provider/dialect. `@Enumerated(EnumType.STRING)` **không phải lời cam kết** rằng cột SQL là PostgreSQL native ENUM.
+In general, JPA uses a character type or suitable type chosen by provider/dialect. `@Enumerated(EnumType.STRING)` **is not a guarantee** that the SQL column is a PostgreSQL native `ENUM`.
 
-### 6.2. PostgreSQL native ENUM đòi hỏi đánh giá riêng
+### 6.2. PostgreSQL Native `ENUM` Requires Separate Evaluation
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TYPE shipment_state AS ENUM (
@@ -406,23 +406,23 @@ CREATE TABLE shipments (
 );
 ```
 
-Kiểu enum ở database giúp ràng buộc tập giá trị và có hành vi so sánh riêng, nhưng ứng dụng phải bind SQL parameter đúng kiểu. Với một số cấu hình, truyền parameter VARCHAR vào cột enum native có thể phát sinh lỗi không tương thích kiểu; cần mapping/dialect phù hợp, ví dụ tính năng enum đặc thù của Hibernate hoặc SQL có cast được kiểm soát.
+A database enum type enforces allowed values and has its own comparison behavior, yet the application must bind SQL parameters with the matching type. In some setups, passing a `VARCHAR` parameter to a native enum column causes type mismatch errors; an appropriate mapping/dialect is required, such as Hibernate's native enum support or controlled SQL casting.
 
-Cần cân nhắc việc **thêm, đổi tên, ngừng sử dụng giá trị enum** qua các lần triển khai. Database migration và ứng dụng phải tương thích trong giai đoạn rolling deployment. Nếu tập giá trị biến động thường xuyên hoặc có metadata, bảng tra cứu với khóa ngoại có thể thích hợp hơn native ENUM.
+Plan carefully for **adding, renaming, and retiring enum values** across deployments. Database migrations and application releases must remain compatible during rolling upgrades. If the value set changes frequently or carries extra metadata, a lookup table with a foreign key may fit better than a native `ENUM`.
 
-### 6.3. Một số enum cần converter, nhưng không phải lúc nào cũng nên dùng
+### 6.3. Some Enums Need Converters, Though Not Always
 
-Nếu cơ sở dữ liệu đã lưu mã `"N"`, `"P"`, `"S"`, có thể tạo converter `ShipmentStatus ↔ String` để tương thích hệ thống cũ. Tuy nhiên, trên cùng thuộc tính, việc phối hợp `@Enumerated` với `AttributeConverter` không phải cách dùng được JPA tiêu chuẩn hóa; nên chọn một chiến lược mapping rõ ràng.
+If the database already stores codes `"N"`, `"P"`, `"S"`, you can build a `ShipmentStatus ↔ String` converter for legacy compatibility. However, combining `@Enumerated` and `AttributeConverter` on the same attribute is not standardized by JPA; pick one explicit mapping strategy.
 
-Khi dùng converter cho enum, phải xử lý giá trị không nhận biết và migration; không nên lặng lẽ trả về default làm che mất dữ liệu không hợp lệ.
+When using an enum converter, handle unrecognized values and migrations explicitly; do not silently return a default that masks invalid data.
 
-## 7. UUID, thời gian, tiền tệ và kiểu “đã hỗ trợ nhưng chưa đủ ngữ nghĩa”
+## 7. UUIDs, Temporal Types, Money, and "Supported Yet Semantically Incomplete" Types
 
-Một kiểu Java có mapping chuẩn không có nghĩa **ngữ nghĩa miền dữ liệu** đã được giải quyết.
+Having a standard JPA mapping for a Java type does not mean **domain semantics** are automatically solved.
 
 ### 7.1. UUID
 
-Trong Jakarta Persistence 3.1, UUID được hỗ trợ như kiểu định danh và có `GenerationType.UUID`:
+In Jakarta Persistence 3.1, UUID is supported as an identifier type along with `GenerationType.UUID`:
 
 ```java
 @Entity
@@ -434,34 +434,34 @@ public class Invoice {
 }
 ```
 
-Cơ sở dữ liệu có thể lưu thành kiểu `uuid` (như PostgreSQL), dạng ký tự hoặc binary tùy provider/dialect. Cần đánh giá:
+Databases may store it as a `uuid` type (such as PostgreSQL), characters, or binary depending on provider/dialect. Evaluate:
 
-- Index và hiệu năng ghi khi ID sinh ngẫu nhiên.
-- Khả năng tương thích UUID format giữa ứng dụng và database.
-- Nhu cầu truyền ID qua API hoặc giữa các dịch vụ.
-- Chiến lược sinh ID khi dữ liệu được import từ hệ thống khác.
+- Index and write performance when IDs are randomly generated.
+- UUID format compatibility between application and database.
+- Requirements for passing IDs via APIs or across services.
+- ID generation strategy when importing data from external systems.
 
-Không nên tự đặt `columnDefinition="uuid"` nếu dự án cần chạy trên database không có kiểu đó.
+Avoid hard-coding `columnDefinition="uuid"` if the project must run on databases lacking that type.
 
-### 7.2. Instant, offset, timezone và khoảng thời gian
+### 7.2. Instant, Offset, Timezone, and Durations
 
-Các kiểu như `Instant`, `LocalDateTime` và `OffsetDateTime` mang ý nghĩa khác nhau:
+Types like `Instant`, `LocalDateTime`, and `OffsetDateTime` carry distinct meanings:
 
-| Java type | Ý nghĩa miền dữ liệu | Câu hỏi khi lưu |
+| Java Type | Domain Semantics | Storage Question |
 |---|---|---|
-| `LocalDate` | Ngày trên lịch không gắn timezone | Database giữ đúng ngày không? |
-| `LocalDateTime` | Ngày/giờ địa phương, không có offset | Nếu sự kiện diễn ra ở nhiều múi giờ, lấy timezone từ đâu? |
-| `Instant` | Một thời điểm trên trục UTC | Cột SQL/provider có giữ đủ độ chính xác cần thiết không? |
-| `OffsetDateTime` | Thời điểm kèm offset | Database có giữ offset gốc hay chỉ giữ instant? |
-| `ZonedDateTime` | Thời điểm kèm timezone region | Database có lưu được zone ID như `Asia/Ho_Chi_Minh` hay không? |
+| `LocalDate` | Calendar date without timezone | Does the database preserve the exact date? |
+| `LocalTime` / `LocalDateTime` | Local date/time, no offset | If events occur across time zones, where does the timezone come from? |
+| `Instant` | A point on the UTC timeline | Does the SQL column/provider preserve the needed precision? |
+| `OffsetDateTime` | Instant with offset | Does the database preserve the original offset or only the instant? |
+| `ZonedDateTime` | Instant with timezone region | Can the database store zone IDs like `Asia/Ho_Chi_Minh`? |
 
-Ví dụ, PostgreSQL `timestamp with time zone` biểu diễn thời điểm và **không lưu nguyên tên timezone region đã nhập**. Nếu lịch họp phải giữ múi giờ của người đặt để áp dụng quy tắc DST trong tương lai, có thể cần cột `zone_id` riêng, không chỉ một timestamp.
+For example, PostgreSQL `timestamp with time zone` represents an instant and **does not retain the entered timezone region name**. If a scheduled meeting must preserve the booker's time zone for future DST rules, a separate `zone_id` column may be needed rather than just a timestamp.
 
-`Duration` và `Period` cũng khác nhau: độ dài thời gian chính xác so với khoảng lịch như “một tháng”. Kiểu SQL `INTERVAL` và mapping của từng provider có thể không bảo toàn mọi cách diễn giải. Với thời hạn nghiệp vụ, lựa chọn schema cần phản ánh ý nghĩa “90 ngày” hay “3 tháng theo lịch”.
+`Duration` and `Period` also differ: exact elapsed time vs. calendar spans such as "one month". SQL `INTERVAL` types and provider mappings may not preserve all interpretations. For business deadlines, schema choices should reflect whether "90 days" or "3 calendar months" is meant.
 
-### 7.3. Money và các giá trị gồm nhiều thành phần
+### 7.3. Money and Multi-Part Values
 
-`BigDecimal` thường dùng để lưu lượng tiền, nhưng “100.00” không đủ mô tả tiền tệ nếu hệ thống hỗ trợ nhiều currency. Thay vì serialize đối tượng `Money` vào chuỗi mơ hồ như `"USD:100.00"`, có thể dùng embeddable trên hai cột:
+`BigDecimal` is commonly used for monetary quantities, yet `"100.00"` does not specify currency in multi-currency systems. Rather than serializing a `Money` object into an ambiguous string like `"USD:100.00"`, use an embeddable across two columns:
 
 ```java
 @Embeddable
@@ -492,11 +492,11 @@ public class Payment {
 }
 ```
 
-Cách này cho phép truy vấn, index và constraint theo tiền tệ và số tiền. Cần bổ sung quy tắc làm tròn, tỷ giá và số chữ số thập phân theo business; `precision`/`scale` của cột không tự thực thi mọi quy tắc tài chính.
+This enables querying, indexing, and constraining by both currency and amount. Add business rounding rules, exchange rates, and decimal places per currency; column `precision`/`scale` does not enforce all financial rules automatically.
 
-## 8. Kiểu không gian địa lý: geometry/geography
+## 8. Geospatial Types: Geometry/Geography
 
-Một ứng dụng giao hàng muốn lưu vùng phục vụ dưới dạng đa giác và tìm cửa hàng nằm trong bán kính khách hàng. Với PostgreSQL + PostGIS, lược đồ có thể dùng:
+A delivery app wants to store service zones as polygons and find stores within customer coverage. With PostgreSQL + PostGIS, the schema can use:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS postgis;
@@ -510,11 +510,11 @@ CREATE INDEX ix_delivery_zones_boundary
     ON delivery_zones USING GIST (boundary);
 ```
 
-`geometry(Polygon, 4326)` là kiểu đặc thù của PostGIS; `4326` biểu diễn một hệ tọa độ phổ biến. Kích hoạt extension có thể cần quyền administrator/database owner.
+`geometry(Polygon, 4326)` is a PostGIS-specific type; `4326` specifies a common coordinate reference system. Enabling extensions may require administrator/database owner privileges.
 
-Ở tầng Java, có thể dùng kiểu geometry của JTS và tích hợp **Hibernate Spatial** tương thích với phiên bản Hibernate đang chạy. Đây không phải một phần mapping cơ bản độc lập provider của JPA.
+At the Java layer, you can use JTS geometry types and integrate **Hibernate Spatial** compatible with your Hibernate version. This is not part of provider-independent standard JPA mapping.
 
-Ví dụ SQL không gian:
+Spatial SQL example:
 
 ```sql
 SELECT id
@@ -525,19 +525,19 @@ WHERE ST_Contains(
 );
 ```
 
-Cần hiểu tọa độ và hệ quy chiếu: `ST_MakePoint(x, y)` ở đây dùng **longitude trước, latitude sau**. Những bài toán đo khoảng cách theo mét có thể cần `geography`, chuyển hệ tọa độ hoặc cách tính thích hợp; không nên coi một độ kinh/vĩ là một mét.
+Understand coordinates and coordinate systems: `ST_MakePoint(x, y)` takes **longitude first, latitude second**. Distance measurements in meters may require `geography`, coordinate projection transforms, or appropriate formulas; never treat one degree of latitude/longitude as one meter.
 
-Cách đánh giá:
+How to evaluate:
 
-- Chỉ cần lưu cặp tọa độ? Hai cột `latitude`/`longitude` với constraint có thể đủ.
-- Cần phép `contains`, `intersects`, khoảng cách, nhiều polygon và spatial index? Native spatial type phù hợp hơn.
-- Cần chạy đa database? Xác định công cụ GIS/ORM và SQL của từng database từ đầu; đừng kỳ vọng JPQL chuẩn biểu diễn mọi toán tử không gian.
+- Only storing coordinate pairs? Two `latitude`/`longitude` columns with constraints may suffice.
+- Need `contains`, `intersects`, distances, complex polygons, and spatial indexes? Native spatial types fit better.
+- Must run across multiple databases? Plan GIS/ORM tooling and per-database SQL upfront; do not expect standard JPQL to express every spatial operator.
 
-## 9. Kiểu range, IP, vector và kiểu tự định nghĩa của database
+## 9. Ranges, IP Addresses, Vectors, and User-Defined Database Types
 
-### 9.1. Range thời gian
+### 9.1. Time Ranges
 
-PostgreSQL có các kiểu như `tsrange`, `tstzrange` và toán tử kiểm tra chồng lấn `&&`. Với bài toán đặt phòng:
+PostgreSQL provides range types like `tsrange` and `tstzrange` plus the overlap operator `&&`. For room reservations:
 
 ```sql
 CREATE TABLE reservations (
@@ -550,7 +550,7 @@ CREATE INDEX ix_reservations_slot
     ON reservations USING GIST (slot);
 ```
 
-Cột `slot` biểu diễn khoảng thời gian có semantics cận dưới/cận trên; không chỉ là chuỗi chứa hai timestamp. Nếu phải ngăn hai lần đặt cùng phòng chồng lấn, PostgreSQL còn hỗ trợ exclusion constraint với GiST và extension thích hợp:
+The `slot` column represents a time interval with lower/upper bound semantics, not merely a string holding two timestamps. To prevent overlapping reservations for the same room, PostgreSQL even supports exclusion constraints with GiST and an extension:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS btree_gist;
@@ -563,33 +563,33 @@ EXCLUDE USING gist (
 );
 ```
 
-Cách biểu diễn `TimeRange(start, end)` bằng `@Embeddable` trên hai cột JPA tương đối portable hơn, nhưng không tự có operator range và constraint chống chồng lấn mạnh như trên. **Độ phù hợp của kiểu dữ liệu liên quan trực tiếp đến ràng buộc nghiệp vụ**.
+Representing `TimeRange(start, end)` via `@Embeddable` over two JPA columns is more portable, yet lacks built-in range operators and strong overlap exclusion constraints like the above. **Data type suitability is tied directly to business constraints.**
 
-### 9.2. Địa chỉ IP và kiểu mạng
+### 9.2. IP Addresses and Network Types
 
-PostgreSQL có `inet` và `cidr`, hỗ trợ cú pháp và phép so sánh mạng đặc thù. Một Java field `InetAddress` không bảo đảm được JDBC tự ánh xạ sang `inet` bởi JPA chuẩn.
+PostgreSQL offers `inet` and `cidr`, supporting specialized network syntax and comparisons. A Java `InetAddress` field is not guaranteed to be mapped to `inet` automatically by standard JPA/JDBC.
 
-Các phương án:
+Options:
 
-- Lưu chuỗi chuẩn hóa khi chỉ hiển thị/tra cứu đơn giản.
-- Dùng type mapping provider hoặc JDBC extension nếu cần phép toán subnet.
-- Dùng cột/kiểu native và native SQL cho truy vấn IP range ở quy mô lớn.
+- Store normalized strings if only simple display/lookup is needed.
+- Use provider type mappings or JDBC extensions if subnet operations are required.
+- Use native columns/types and native SQL for large-scale IP range queries.
 
-Converter thành `String` không tự biến một điều kiện JPQL thành phép kiểm tra mạng như operator PostgreSQL chuyên dụng.
+Converting to `String` will not turn a JPQL condition into a specialized PostgreSQL network check operator.
 
-### 9.3. Vector và full-text
+### 9.3. Vectors and Full-Text
 
-Một số database có extension cho vector embedding hoặc full-text index, ví dụ kiểu `vector` của pgvector hay `tsvector` của PostgreSQL. Những kiểu này thường có toán tử khoảng cách/tìm kiếm và chiến lược index riêng. Nếu một use case phụ thuộc các toán tử đó, dùng native SQL hoặc API của thư viện hỗ trợ chuyên biệt sẽ hợp lý hơn việc ép toàn bộ phép toán vào `AttributeConverter`.
+Some databases offer extensions for vector embeddings or full-text indexing, such as pgvector's `vector` or PostgreSQL's `tsvector`. These types usually have specialized distance/search operators and indexing strategies. When a use case depends on those operators, using native SQL or dedicated library APIs makes more sense than forcing everything through `AttributeConverter`.
 
-### 9.4. Domain type và cấu trúc có ràng buộc riêng
+### 9.4. Domain Types and Custom Constrained Structures
 
-SQL domain hoặc user-defined type có thể ràng buộc một ý nghĩa nghiệp vụ ở tầng database. JPA vẫn cần metadata/JDBC binder tương thích. Nếu chỉ lưu/đọc một giá trị chuyển được sang kiểu basic, converter có thể đủ; nếu cần operator, composite structure hay kiểu parameter native, cần provider extension hoặc truy cập SQL chuyên biệt.
+SQL domains or user-defined types can enforce domain semantics at the database layer. JPA still needs compatible metadata/JDBC binders. If only storing/reading a single value convertible to a basic type, a converter may suffice; if operators, composite structures, or native parameter types are required, use provider extensions or specialized SQL access.
 
-## 10. Giới hạn thực sự của `AttributeConverter`
+## 10. Real Limitations of `AttributeConverter`
 
-### 10.1. Converter chỉ xử lý một thuộc tính
+### 10.1. A Converter Handles Only One Attribute
 
-Interface chuẩn:
+Standard interface:
 
 ```java
 public interface AttributeConverter<X, Y> {
@@ -600,65 +600,65 @@ public interface AttributeConverter<X, Y> {
 }
 ```
 
-`X` là kiểu Java muốn dùng trong entity, `Y` là kiểu đích mà JPA/JDBC có mapping basic thích hợp. Converter **không phải** bộ chuyển đổi tùy ý giữa một object và cả một object graph, nhiều cột hoặc toàn bộ SQL expression.
+`X` is the Java type used in the entity, and `Y` is a target type that JPA/JDBC maps as an appropriate basic type. A converter is **not** an arbitrary mapper between an object and an entire object graph, multiple columns, or full SQL expressions.
 
-Những việc converter **không tự làm**:
+Things a converter **does not automatically do**:
 
-1. Sinh ra hai cột `amount` và `currency` từ một property `Money`; dùng `@Embeddable` nếu cần nhiều cột.
-2. Thiết lập SQL ARRAY/JSONB binder đặc thù chỉ vì nó trả về `String` hoặc `byte[]`.
-3. Thêm SQL operators như `@>`, `&&` hay `ST_Contains` vào JPQL.
-4. Tạo index, CHECK constraint, trigger hoặc migration cho dữ liệu.
-5. Định nghĩa cơ chế dirty checking/mutability của kiểu phức tạp một cách đầy đủ cho mọi provider.
+1. Produce two columns `amount` and `currency` from one `Money` property; use `@Embeddable` when multiple columns are needed.
+2. Configure specialized SQL ARRAY/JSONB binders just because it returns `String` or `byte[]`.
+3. Add SQL operators like `@>`, `&&`, or `ST_Contains` to JPQL.
+4. Create indexes, CHECK constraints, triggers, or data migrations.
+5. Define complete dirty-checking/mutability semantics for complex types across every provider.
 
-Trong JPA, converter không được áp dụng theo cách tiêu chuẩn tới những thuộc tính có loại mapping như `@Id`, `@Version`, relationship, `@Enumerated` hoặc `@Temporal`; cần đọc yêu cầu phiên bản đặc tả/provider trước khi cố cưỡng ép converter vào các trường hợp đó.
+In JPA, converters are not standardly applied to attributes with mappings such as `@Id`, `@Version`, relationships, `@Enumerated`, or `@Temporal`; check specification/provider requirements before forcing a converter into those cases.
 
-### 10.2. Chi phí của serialization
+### 10.2. Serialization Overhead
 
-Serialize JSON, XML hoặc một binary format mang thêm:
+Serializing JSON, XML, or binary formats introduces:
 
-- CPU khi đọc và ghi.
-- Dung lượng kết quả truyền trên mạng.
-- Khả năng lỗi dữ liệu cũ không tương thích với class mới.
-- Chi phí đọc lại toàn bộ object khi chỉ cần một trường.
-- Rủi ro mất dữ liệu nếu converter nuốt lỗi rồi ghi giá trị mặc định.
+- CPU cost on reads and writes.
+- Network payload overhead.
+- Risk of legacy stored data becoming incompatible with updated classes.
+- Cost of deserializing the entire object when only one field is needed.
+- Data loss risks if a converter swallows errors and substitutes default values.
 
-Nếu converter không hiểu payload, **nên phát sinh lỗi rõ** và xử lý migration, thay vì âm thầm thay bằng object rỗng. Với dữ liệu không đáng tin, tránh cơ chế deserialize đa hình cho phép tự chỉ định class tùy ý; dùng cấu trúc và kiểu đầu ra có kiểm soát.
+If a converter cannot parse a payload, **throw a clear error** and handle migration rather than silently returning an empty object. With untrusted data, avoid polymorphic deserialization that allows arbitrary class instantiation; use controlled structures and output types.
 
-## 11. Type system riêng của Hibernate: khi nào cần tới?
+## 11. Hibernate's Custom Type System: When Is It Needed?
 
-Khi `AttributeConverter` không đáp ứng nhu cầu, Hibernate có những extension cho phép điều khiển cách Java value được so sánh, snapshot, bind vào JDBC và trích xuất từ `ResultSet`.
+When `AttributeConverter` falls short, Hibernate provides extensions to control how Java values are compared, snapshotted, bound to JDBC, and extracted from `ResultSet`.
 
-Một số khái niệm:
+Key concepts:
 
-| Khái niệm Hibernate | Trách nhiệm chính |
+| Hibernate Concept | Primary Responsibility |
 |---|---|
-| `JavaType` | Cách hiểu một kiểu Java, equality/hash, unwrap/wrap và semantics giá trị |
-| `JdbcType` | Cách bind/extract giá trị JDBC với SQL type tương ứng |
-| `BasicType` | Phối hợp Java type và JDBC type |
-| `MutabilityPlan` | Cách snapshot/copy trạng thái đối tượng mutable, hữu ích cho dirty checking/cache |
-| `@JdbcTypeCode` | Chỉ định JDBC type code cho thuộc tính trong các phiên bản Hibernate hỗ trợ |
-| `UserType` / custom type | Cơ chế tùy biến sâu hơn, phụ thuộc SPI/version của Hibernate |
+| `JavaType` | How a Java type is understood, equality/hash, unwrap/wrap, and value semantics |
+| `JdbcType` | How JDBC values are bound/extracted with corresponding SQL types |
+| `BasicType` | Pairs a Java type and a JDBC type |
+| `MutabilityPlan` | How mutable object state is snapshotted/copied, helpful for dirty checking/cache |
+| `@JdbcTypeCode` | Specifies the JDBC type code for an attribute in supported Hibernate versions |
+| `UserType` / custom type | Deeper customization mechanism, coupled to Hibernate SPI/version |
 
-Tên API và cách đăng ký có thể khác giữa các phiên bản Hibernate. Không nên sao chép mã custom type của Hibernate 5 vào Hibernate 6 mà cho rằng nó hoạt động nguyên vẹn.
+API names and registration differ across Hibernate versions. Do not copy Hibernate 5 custom type code into Hibernate 6 expecting it to work unchanged.
 
-### 11.1. Ví dụ vấn đề dirty checking
+### 11.1. Dirty-Checking Example Problem
 
-Giả sử một entity giữ:
+Suppose an entity holds:
 
 ```java
 @JdbcTypeCode(SqlTypes.JSON)
 private Map<String, Object> preferences;
 ```
 
-Sau khi load:
+After loading:
 
 ```java
 profile.getPreferences().put("theme", "light");
 ```
 
-Đây là **thay đổi trong object hiện có**, không phải gán reference mới. Provider phải có cách biết trạng thái trước và sau khác nhau, thường thông qua snapshot, equality và mutability logic. Nếu mapping hoặc custom type không định nghĩa đúng, cập nhật có thể không được ghi hoặc bị ghi dư.
+This is an **in-place mutation of an existing object**, not assigning a new reference. The provider needs a way to detect that before and after states differ, typically through snapshots, equality, and mutability logic. If the mapping or custom type does not define this properly, updates may be skipped or rewritten unnecessarily.
 
-Một lựa chọn dễ kiểm soát hơn là value object bất biến:
+An easier-to-control alternative is an immutable value object:
 
 ```java
 public record Preferences(String theme, boolean notificationsEnabled) {}
@@ -666,147 +666,147 @@ public record Preferences(String theme, boolean notificationsEnabled) {}
 profile.setPreferences(new Preferences("light", true));
 ```
 
-Kể cả như vậy, cần hiểu provider phát hiện thay đổi theo mapping hiện hành và xác nhận hành vi ở đường ghi/đọc thực tế.
+Even then, understand how the provider detects changes under the active mapping and verify actual read/write behavior.
 
-### 11.2. Khi nào chọn custom type?
+### 11.2. When to Choose Custom Types?
 
-Chỉ nên đầu tư vào custom type khi **nhiều entity cùng phải dùng một kiểu SQL đặc thù** hoặc khi extension sẵn có không đảm bảo đúng semantics. Trường hợp chỉ có một báo cáo sử dụng operator PostgreSQL đặc biệt, native SQL tập trung ở repository có thể rẻ và minh bạch hơn việc xây Type SPI dùng toàn hệ thống.
+Invest in custom types only when **multiple entities share the same specialized SQL type** or built-in extensions fail to preserve correct semantics. If only a single report uses a special PostgreSQL operator, native SQL encapsulated in a repository can be cheaper and clearer than building a system-wide Type SPI.
 
-Khi custom type trở thành thư viện nội bộ, cần quản lý tương thích phiên bản Hibernate, JDBC driver và database; định nghĩa rõ null, equality, mutability, binary/text representation và hành vi serialization.
+When a custom type becomes an internal library, maintain compatibility across Hibernate, JDBC driver, and database versions; explicitly define null handling, equality, mutability, binary/text representations, and serialization behavior.
 
-## 12. Đánh giá hiệu năng và khả năng truy vấn
+## 12. Evaluating Performance and Queryability
 
-### 12.1. Không suy đoán từ kiểu cột
+### 12.1. Do Not Guess from Column Types Alone
 
-Một cột JSONB có index không đảm bảo mọi filter JSON đều nhanh. Index chỉ hữu ích khi operator, đường truy cập, dữ liệu và độ chọn lọc phù hợp. Một cột `TEXT` có thể nhanh khi chỉ đọc theo ID, nhưng kém phù hợp nếu phải lọc hàng triệu hàng theo trường con trong payload.
+An indexed JSONB column does not guarantee every JSON filter is fast. Indexes only help when operators, access paths, data distribution, and selectivity match. A `TEXT` column can be fast for primary-key lookups yet perform poorly when filtering millions of rows on a nested payload field.
 
-Cần quan sát:
+Observe:
 
-- **Query count**: ORM có tạo nhiều SELECT khi truy cập association không?
-- **Execution plan**: database dùng index, sequential scan, sort hay hash join?
-- **Rows read vs rows returned**: lọc ở SQL hay tải lên Java rồi lọc?
-- **Serialization cost**: phải parse/serialize bao nhiêu payload?
-- **Write amplification**: sửa một phần JSON/array có khiến phải ghi lại cả giá trị không?
-- **Index maintenance**: có quá nhiều index khiến insert/update chậm không?
-- **Memory và cache**: object lớn có làm persistence context và second-level cache tăng đáng kể?
+- **Query count**: does the ORM emit extra SELECTs when accessing associations?
+- **Execution plan**: does the database use indexes, sequential scans, sorts, or hash joins?
+- **Rows read vs. rows returned**: filtering in SQL or loading into Java to filter?
+- **Serialization cost**: how much payload is parsed/serialized?
+- **Write amplification**: does editing one JSON/array element rewrite the entire value?
+- **Index maintenance**: do excessive indexes slow down inserts/updates?
+- **Memory and cache**: do large objects bloat the persistence context and second-level cache?
 
-Ví dụ: nếu một màn hình chỉ cần tên và trạng thái khách hàng, không nhất thiết chọn entity kèm JSON lớn. Dùng projection DTO sẽ giảm dữ liệu truyền và công việc deserialize.
+For example, if a screen only needs customer name and status, avoid loading entities with large JSON payloads. Use DTO projections to reduce data transfer and deserialization work.
 
-### 12.2. Cân nhắc schema và migration
+### 12.2. Schema and Migration Considerations
 
-Khi đổi từ cột `VARCHAR` lưu JSON sang `jsonb`, có thể cần:
+When migrating a JSON-storing `VARCHAR` column to `jsonb`, you may need to:
 
-1. Kiểm tra mọi giá trị cũ có là JSON hợp lệ hay không.
-2. Dọn dữ liệu lỗi, null semantics và giá trị mặc định.
-3. Tạo cột mới hoặc chuyển kiểu bằng migration có kiểm soát.
-4. Tạo index mới đúng mục đích sử dụng.
-5. Triển khai ứng dụng tương thích với cả schema cũ/mới nếu rolling deployment.
-6. Đo thời gian khóa bảng, chi phí cập nhật và kế hoạch rollback.
+1. Verify all existing rows contain valid JSON.
+2. Clean up malformed data, null semantics, and default values.
+3. Add a new column or convert types via controlled migrations.
+4. Create new indexes suited to query patterns.
+5. Deploy application versions compatible with both old/new schemas during rolling upgrades.
+6. Measure table lock duration, update cost, and rollback plans.
 
-Với enum native hoặc spatial type, migration còn liên quan đến extension, quyền database, thay đổi kiểu cột và cấu hình provider. Không nên để Hibernate tự động `create-drop` schema trên môi trường chứa dữ liệu thật.
+For native enums or spatial types, migrations also involve extensions, database privileges, type changes, and provider settings. Never let Hibernate run `create-drop` on environments holding real data.
 
-## 13. Tiêu chí đánh giá tính portable
+## 13. Criteria for Evaluating Portability
 
-Một hệ thống “dùng JPA” không có nghĩa tất cả cách mapping và truy vấn của nó portable như nhau. Có thể đánh giá theo tầng:
+A system "using JPA" does not mean all of its mappings and queries are equally portable. Evaluate by layer:
 
-| Tầng | Portability thường gặp |
+| Layer | Typical Portability |
 |---|---|
-| Java entity và API JPA cơ bản | Tương đối cao giữa các provider tương thích |
-| `@Embeddable` / `@ElementCollection` | Tương đối cao, nhưng DDL, naming và SQL generator khác nhau |
-| `AttributeConverter` đến basic type | Khá cao nếu đích là JDBC type phổ biến |
-| `columnDefinition="jsonb"`, `geometry`, `tstzrange` | Phụ thuộc database |
-| Hibernate `@JdbcTypeCode` và custom Type | Phụ thuộc provider/phiên bản/dialect |
-| Native SQL với `->>`, `&&`, `ST_Contains` | Phụ thuộc database/extension |
-| Index GIN/GiST, exclusion constraint | Phụ thuộc hệ CSDL, phải quản lý migration riêng |
+| Java entities and core JPA API | Relatively high across compliant providers |
+| `@Embeddable` / `@ElementCollection` | Relatively high, though DDL, naming, and SQL generation differ |
+| `AttributeConverter` to basic types | Quite high when targeting common JDBC types |
+| `columnDefinition="jsonb"`, `geometry`, `tstzrange` | Database-dependent |
+| Hibernate `@JdbcTypeCode` and custom Types | Provider/version/dialect-dependent |
+| Native SQL with `->>`, `&&`, `ST_Contains` | Database/extension-dependent |
+| GIN/GiST indexes, exclusion constraints | DBMS-dependent, must manage separate migrations |
 
-Vì thế, yêu cầu “có thể đổi database” cần cụ thể: đổi PostgreSQL sang MySQL thật sự, hay chỉ chạy nhiều môi trường cùng PostgreSQL? Nếu đổi database là mục tiêu bắt buộc, hãy kiểm tra trên cả hai hệ sớm; tránh chọn extension bản địa chỉ vì tiện ở giai đoạn thử nghiệm.
+Therefore, a requirement to "support switching databases" must be concrete: actually switching PostgreSQL to MySQL, or simply running multiple environments all on PostgreSQL? If cross-database portability is mandatory, test on both engines early; avoid choosing native extensions merely for convenience during prototyping.
 
-## 14. Ví dụ ra quyết định trong ứng dụng bán hàng
+## 14. Decision-Making Example in an E-Commerce Application
 
-Một hệ thống bán hàng có bốn thuộc tính mới:
+An e-commerce system has four new attributes:
 
-1. `Customer.preferences`: theme, ngôn ngữ, tùy chọn nhận thông báo; thay đổi ít, thường đọc như một khối.
-2. `Product.tags`: cần tìm kiếm theo tag, đặt unique theo sản phẩm, thỉnh thoảng thêm/xóa.
-3. `DeliveryZone.boundary`: cần tìm cửa hàng phục vụ địa điểm của khách trong không gian địa lý.
-4. `Shipment.status`: vài trạng thái có vòng đời ổn định, phải đảm bảo dữ liệu hợp lệ.
+1. `Customer.preferences`: theme, language, notification settings; changes rarely, usually read as a whole.
+2. `Product.tags`: needs tag search, uniqueness per product, occasional additions/removals.
+3. `DeliveryZone.boundary`: needs geospatial lookup for stores serving a customer location.
+4. `Shipment.status`: a few statuses with a stable lifecycle, must ensure valid data.
 
-### 14.1. Phương án có cơ sở
+### 14.1. Grounded Initial Choices
 
-| Thuộc tính | Phương án khởi đầu | Vì sao |
+| Attribute | Initial Approach | Rationale |
 |---|---|---|
-| `preferences` | `@Convert` sang chuỗi nếu chỉ lưu/đọc; JSONB native nếu query key/index quan trọng | Tránh phụ thuộc database không cần thiết; nâng mức hỗ trợ khi use case thực sự cần |
-| `tags` | `@ElementCollection` hoặc entity `Tag` | JOIN, index và ràng buộc từng tag rõ ràng |
-| `boundary` | PostGIS geometry và Hibernate Spatial/native SQL | Cần toán tử không gian và GiST index |
-| `status` | `@Enumerated(EnumType.STRING)` hoặc code converter phù hợp schema | Dễ hiểu, kiểm soát migration khi đổi tên trạng thái |
+| `preferences` | `@Convert` to string if only storing/reading; native JSONB if key queries/indexes matter | Avoids unnecessary DB coupling; upgrade support when use cases genuinely require it |
+| `tags` | `@ElementCollection` or `Tag` entity | Clear JOINs, indexes, and per-tag constraints |
+| `boundary` | PostGIS geometry and Hibernate Spatial/native SQL | Requires spatial operators and GiST indexing |
+| `status` | `@Enumerated(EnumType.STRING)` or schema-aligned code converter | Readable, manageable migrations on status renames |
 
-**Không nên vội dùng một giải pháp cho mọi field đặc thù.** Một JSON converter duy nhất không phù hợp với vùng địa lý cần spatial operator; một kiểu SQL ARRAY không thay thế tốt quan hệ tags nếu cần khóa ngoại và metadata riêng.
+**Avoid rushing to apply one solution to every specialized field.** A single JSON converter does not fit geographic zones needing spatial operators; a SQL `ARRAY` does not cleanly replace tag associations if foreign keys and tag metadata are required.
 
-### 14.2. Khi thiết kế thay đổi theo yêu cầu
+### 14.2. When Design Evolves with Requirements
 
-Sau vài tháng, sản phẩm cần tìm khách theo `preferences.language` hàng nghìn lần mỗi phút. Có thể cần expression index, generated column hoặc chuyển thành cột quan hệ riêng, tùy khả năng database. Vì vậy thiết kế ban đầu cần dự liệu khả năng **di chuyển một field quan trọng từ JSON sang cột độc lập**.
+Months later, the product needs to search customers by `preferences.language` thousands of times per minute. An expression index, generated column, or promotion to a standalone relational column may be needed depending on database capabilities. Thus, initial designs should anticipate **promoting an important field out of JSON into its own column**.
 
-Nếu đơn vị kinh doanh đổi vùng phục vụ thành polygon lớn phức tạp và truy vấn khoảng cách thường xuyên, spatial indexing và SRID trở nên quan trọng hơn việc Java code có ít annotation hay không.
+If the business changes service zones to complex polygons with holes and frequent distance queries, spatial indexing and SRIDs outweigh keeping Java code free of extra annotations.
 
-Nếu trạng thái vận chuyển được thêm/sửa thường xuyên và phải có bản dịch, quyền chuyển trạng thái, thứ tự hiển thị, bảng `shipment_statuses` có thể phù hợp hơn cả enum Java và native enum.
+If shipment statuses are added/edited frequently and require translations, transition permissions, and display ordering, a `shipment_statuses` table may fit better than both Java enums and native database enums.
 
-## 15. Các nhận định dễ nhầm
+## 15. Common Misconceptions
 
-| Nhận định | Cách hiểu phù hợp |
+| Misconception | Accurate Understanding |
 |---|---|
-| “JPA không map được JSON” | JPA chuẩn có converter để lưu JSON như chuỗi; JSON type/query native thường cần provider/dialect extension. |
-| “Chỉ cần `columnDefinition` là có JDBC binding đúng” | DDL type và binding/extraction là hai trách nhiệm riêng. |
-| “Có `@Convert` là query được field lồng bên trong object” | Converter xử lý giá trị; không tự thêm JSON path/operator vào JPQL. |
-| “`@Enumerated(STRING)` đồng nghĩa native enum trong database” | Nó mô tả cách biểu diễn enum, còn SQL type và binder tùy mapping/provider. |
-| “Map thành JSONB thì mọi UPDATE chỉ sửa key đã đổi” | ORM có thể cập nhật toàn bộ cột; cần xem SQL thực tế và cú pháp partial update nếu bắt buộc. |
-| “`List<String>` tự thành `text[]` vì Java có List” | Collection Java và SQL ARRAY không phải cùng đặc tả ánh xạ JPA. |
-| “JSONB nên dùng cho mọi dữ liệu linh hoạt” | Query, constraint, update, schema evolution và index có thể khiến quan hệ chuẩn hóa phù hợp hơn. |
-| “Native SQL làm hỏng kiến trúc ORM” | Dùng SQL trực tiếp ở đường truy vấn chuyên biệt là lựa chọn thực tế nếu được quản lý rõ ràng. |
-| “Có type extension thì dirty checking mặc nhiên đúng” | Mutable object, snapshot và equality vẫn phải tương thích. |
-| “Provider A chạy được thì provider B chắc chắn chạy” | Extension Hibernate, JDBC driver và dialect có thể khác biệt đáng kể. |
+| "JPA cannot map JSON" | Standard JPA has converters to store JSON as strings; native JSON types/queries usually need provider/dialect extensions. |
+| "Just `columnDefinition` gives the right JDBC binding" | DDL type and parameter binding/extraction are two separate responsibilities. |
+| "`@Convert` lets JPQL query nested object fields" | Converters transform values; they do not add JSON path/operators to JPQL. |
+| "`@Enumerated(STRING)` means a native enum in the database" | It describes enum representation; SQL types and binders depend on mapping/provider. |
+| "Mapping to JSONB means every UPDATE patches only the changed key" | The ORM may rewrite the whole column; inspect generated SQL and use partial update syntax if mandatory. |
+| "`List<String>` automatically becomes `text[]` because Java has List" | Java collections and SQL ARRAYs do not follow the same JPA mapping spec. |
+| "JSONB should be used for all flexible data" | Querying, constraints, updates, schema evolution, and indexing often make normalized relational tables a better fit. |
+| "Native SQL breaks ORM architecture" | Direct SQL on specialized query paths is a practical choice when cleanly encapsulated. |
+| "With a type extension, dirty checking automatically works" | Mutable objects, snapshots, and equality must still align properly. |
+| "If it works on Provider A, Provider B will definitely work" | Hibernate extensions, JDBC drivers, and dialects can differ substantially. |
 
-## 16. Bài thực hành đề xuất
+## 16. Recommended Practice Exercises
 
-### Bài 1: So sánh hai cách lưu Preferences
+### Exercise 1: Compare Two Ways to Store `Preferences`
 
-Tạo entity `CustomerProfile` và thử hai phương án độc lập:
+Create a `CustomerProfile` entity and try two independent approaches:
 
-- `PreferencesJsonConverter` sang `VARCHAR` hoặc `TEXT`.
-- Hibernate 6 `@JdbcTypeCode(SqlTypes.JSON)` với cột `jsonb` của PostgreSQL.
+- `PreferencesJsonConverter` to `VARCHAR` or `TEXT`.
+- Hibernate 6 `@JdbcTypeCode(SqlTypes.JSON)` with a PostgreSQL `jsonb` column.
 
-Lưu cùng dữ liệu, đọc lại, thay `theme` rồi xem câu SQL phát ra. Thử lọc theo `theme` ở database và so sánh khả năng index. Không gộp cả hai annotation vào một field để “chắc ăn”; hãy chọn một cấu hình rõ ràng cho từng phương án.
+Save the same data, read it back, change `theme`, and inspect the emitted SQL. Try filtering by `theme` in the database and compare indexing options. Do not stack both annotations onto one field "just to be safe"; pick one clean setup for each test.
 
-### Bài 2: Đổi cấu trúc JSON
+### Exercise 2: Evolving JSON Structure
 
-Lưu payload cũ có key `notificationsEnabled`. Sau đó đổi DTO sang tên `allowNotifications` và kiểm tra converter đọc dữ liệu cũ ra sao. Xây dựng chính sách backward compatibility hoặc migration rõ ràng.
+Save a legacy payload containing the key `notificationsEnabled`. Then rename the DTO field to `allowNotifications` and observe how the converter reads old records. Establish a clear backward-compatibility or migration policy.
 
-### Bài 3: So sánh ARRAY với bảng phụ
+### Exercise 3: Compare `ARRAY` with an Auxiliary Table
 
-Thiết kế bảng `products` chứa mảng tags trong PostgreSQL và thiết kế bảng `product_tags`. Cho mỗi cách:
+Design a `products` table holding a tags array in PostgreSQL and design a `product_tags` table. For each approach:
 
-1. Tìm mọi sản phẩm có tag `"java"`.
-2. Ngăn một sản phẩm có tag trùng.
-3. Đếm số sản phẩm theo tag.
-4. Thêm/xóa một tag mà không đụng dữ liệu ngoài tag đó.
-5. Ước lượng độ khó nếu đổi sang database khác.
+1. Find all products with tag `"java"`.
+2. Prevent duplicate tags on one product.
+3. Count products per tag.
+4. Add/remove one tag without touching unrelated tags.
+5. Estimate difficulty if switching to another database.
 
-### Bài 4: Chọn kiểu thời gian đúng nghiệp vụ
+### Exercise 4: Choose Time Types Matching Business Rules
 
-Một hệ thống đặt lịch cho phép chọn “9 giờ sáng tại TP. Hồ Chí Minh” và “9 giờ sáng tại Berlin”. Hãy xác định trường nào phải dùng `Instant`, trường nào phải giữ `ZoneId`, và điều gì xảy ra nếu chỉ lưu `LocalDateTime`.
+A booking system lets users pick "9 AM in Ho Chi Minh City" and "9 AM in Berlin". Determine which field must use `Instant`, which must keep `ZoneId`, and what goes wrong if only `LocalDateTime` is saved.
 
-### Bài 5: Đánh giá giới hạn spatial
+### Exercise 5: Evaluate Spatial Limits
 
-Thiết kế vùng giao hàng theo bán kính đơn giản và theo polygon có lỗ. Giải thích vì sao một đôi `latitude/longitude` đủ cho vị trí điểm, nhưng polygon và truy vấn `ST_Contains` cần mô hình dữ liệu và index khác.
+Design delivery zones as simple radii and as polygons with holes. Explain why a `latitude/longitude` pair suffices for point locations, whereas polygons and `ST_Contains` queries require a different data model and index.
 
-## 17. Nguyên tắc lựa chọn cuối cùng
+## 17. Final Selection Principles
 
-Khi gặp một thuộc tính có kiểu dữ liệu đặc thù, hãy đi theo thứ tự:
+When facing an attribute with a specialized data type, follow this order:
 
-1. **Xác định ý nghĩa và nhu cầu truy cập.** Chỉ lưu/đọc nguyên khối, hay truy vấn, index và ràng buộc từng thành phần?
-2. **Ưu tiên mapping đơn giản và chuẩn nếu đáp ứng được.** Các cột basic, `@Embeddable`, bảng phụ hoặc `AttributeConverter` thường dễ bảo trì.
-3. **Chọn kiểu SQL native khi database thực sự tạo lợi ích.** JSONB, ARRAY, geometry, range, vector... phát huy giá trị khi đi kèm operator/index/constraint chuyên dụng.
-4. **Kết nối đúng cả Java–ORM–JDBC–SQL.** Annotation DDL không thay thế serialization và JDBC binder; converter không thay thế dialect extension.
-5. **Đánh giá vòng đời dữ liệu.** Null, mutability, dirty checking, read/write round-trip, migration và provider upgrade đều quan trọng.
-6. **Đo theo use case thực tế.** Số truy vấn, execution plan, serialization, dung lượng và độ trễ quyết định hơn giả định “kiểu native luôn nhanh”.
-7. **Ghi rõ mức phụ thuộc công nghệ.** Khi dùng Hibernate extension hoặc PostgreSQL operator, để ranh giới đó nằm ở repository/mapping có chủ đích và được tài liệu hóa.
+1. **Clarify semantics and access needs.** Store/read as an opaque blob, or query, index, and constrain individual components?
+2. **Prefer simple, standard mappings when sufficient.** Basic columns, `@Embeddable`, auxiliary tables, or `AttributeConverter` are usually easiest to maintain.
+3. **Choose native SQL types when the database delivers real value.** JSONB, ARRAY, geometry, ranges, vectors... shine when paired with specialized operators/indexes/constraints.
+4. **Connect all of Java–ORM–JDBC–SQL cleanly.** DDL annotations do not replace serialization and JDBC binders; converters do not replace dialect extensions.
+5. **Evaluate the full data lifecycle.** Nulls, mutability, dirty checking, read/write round-trips, migrations, and provider upgrades all matter.
+6. **Measure against real use cases.** Query counts, execution plans, serialization, storage size, and latency matter more than assuming "native types are always faster."
+7. **Document technology coupling clearly.** When using Hibernate extensions or PostgreSQL operators, keep that boundary intentional and documented at the repository/mapping layer.
 
-**Kết luận:** Điểm giới hạn của ánh xạ chuẩn JPA không phải là nơi ORM “hết tác dụng”, mà là nơi cần lựa chọn rõ ràng giữa **tính đơn giản/di động của mô hình Java–quan hệ** và **sức mạnh của kiểu dữ liệu đặc thù tại database**. Một thiết kế tốt chọn công cụ theo hành vi truy cập, bảo đảm đúng nghĩa dữ liệu và chấp nhận có kiểm soát những phụ thuộc mà hiệu năng hoặc nghiệp vụ thực sự cần.
+**Conclusion:** The boundary of standard JPA mapping is not where the ORM "stops working", but where you must make an explicit choice between **the simplicity and portability of the Java–relational model** and **the power of database-native specialized types**. Good design picks tools based on access patterns, preserves accurate data semantics, and accepts only controlled dependencies that performance or business rules truly justify.

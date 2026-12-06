@@ -1,31 +1,31 @@
-# HTTP server nhúng và lựa chọn môi trường triển khai phù hợp
+# Embedded HTTP Servers and Choosing the Right Deployment Environment
 
-Một dịch vụ Spring Web Services có thể chạy trong **HTTP server nhúng** (embedded server), đóng gói thành executable JAR; triển khai WAR lên servlet container do platform quản lý; hoặc chạy embedded server phía sau **reverse proxy / ingress / load balancer**. Ba mô hình đều phục vụ SOAP endpoint, nhưng khác nhau về packaging, server lifecycle, TLS, routing, resource limits, scaling, patching và trách nhiệm vận hành.
+A Spring Web Services service can run inside an **embedded HTTP server** packaged as an executable JAR; deploy as a WAR onto a platform-managed servlet container; or run an embedded server behind a **reverse proxy / ingress / load balancer**. All three models serve SOAP endpoints, yet differ in packaging, server lifecycle, TLS, routing, resource limits, scaling, patching, and operational ownership.
 
-Module **SPRING_WEB_SERVICES** học phát triển SOAP theo hướng **contract-first** với XSD/WSDL, JAXB/OXM, endpoint, SOAP client, SOAP Fault, interceptors, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Vì vậy, lựa chọn HTTP server phải giữ đúng URL endpoint, SOAP 1.1/1.2 binding, HTTP method/Content-Type/SOAPAction, WSDL/XSD publication, request limits, timeouts và MIME/MTOM attachments.
+The **SPRING_WEB_SERVICES** module teaches **contract-first** SOAP development with XSD/WSDL, JAXB/OXM, endpoints, SOAP clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. Therefore, your HTTP server choice must preserve endpoint URLs, SOAP 1.1/1.2 bindings, HTTP methods/`Content-Type`/`SOAPAction`, WSDL/XSD publication, request limits, timeouts, and MIME/MTOM attachments.
 
-Các ví dụ dùng Spring Boot 3.x / Spring Framework 6 / Spring-WS 4.x / Java 17+ làm baseline minh họa, không phải khẳng định về version mới nhất. Dự án thực tế phải theo BOM đã chọn và kiểm tương thích API, đặc biệt không trộn Boot 2 / `javax.servlet` với Boot 3 / `jakarta.servlet`.
+Examples use Spring Boot 3.x / Spring Framework 6 / Spring-WS 4.x / Java 17+ as an illustrative baseline, not a claim about the latest version. Real projects must follow their chosen BOM and verify API compatibility — especially never mixing Boot 2 / `javax.servlet` with Boot 3 / `jakarta.servlet`.
 
-> **Nguyên tắc:** embedded server là quyết định đóng gói và vận hành. Nó không tự thay Spring-WS message processing, SOAP security, TLS trust policy, XML parser hardening hay kiến trúc triển khai.
+> **Principle:** an embedded server is a packaging and operational choice. It does not replace Spring-WS message processing, SOAP security, TLS trust policies, XML parser hardening, or deployment architecture.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vai trò servlet container, embedded HTTP server và `MessageDispatcherServlet`.
-- So sánh executable JAR, WAR/external container và embedded server sau proxy.
-- Chọn Tomcat, Jetty hoặc servlet container được platform hỗ trợ theo nhu cầu thực tế.
-- Cấu hình dependency, servlet mapping và SOAP endpoint path.
-- Phân biệt Boot auto-configuration với đăng ký dispatcher thủ công.
-- Thiết kế TLS/mTLS, forwarded headers và trust boundary.
-- Giới hạn request size, MIME parts, connections, threads và timeouts.
-- Công bố WSDL/XSD qua context path/reverse proxy.
-- Thiết kế health checks, graceful shutdown và rolling deployment.
-- Kiểm thử endpoint, WSDL, Fault, TLS và MTOM trên HTTP server thật.
+- Describe the roles of the servlet container, embedded HTTP server, and `MessageDispatcherServlet`.
+- Compare executable JARs, WAR/external containers, and embedded servers behind proxies.
+- Choose Tomcat, Jetty, or a platform-supported servlet container based on real needs.
+- Configure dependencies, servlet mappings, and SOAP endpoint paths.
+- Distinguish Boot auto-configuration from manual dispatcher registration.
+- Design TLS/mTLS, forwarded headers, and trust boundaries.
+- Enforce limits on request size, MIME parts, connections, threads, and timeouts.
+- Publish WSDL/XSD across context paths and reverse proxies.
+- Design health checks, graceful shutdown, and rolling deployments.
+- Test endpoints, WSDLs, Faults, TLS, and MTOM against a real HTTP server.
 
-## 2. Đường đi của một SOAP request
+## 2. Path of a SOAP Request
 
-Spring-WS xử lý nội dung SOAP bên trong ứng dụng web. Embedded servlet container nhận HTTP request, filter chain xử lý transport policies, rồi `MessageDispatcherServlet` dispatch SOAP payload tới endpoint.
+Spring-WS processes SOAP contents inside the web application. The embedded servlet container receives the HTTP request, the filter chain applies transport policies, and `MessageDispatcherServlet` dispatches the SOAP payload to the endpoint.
 
 ~~~mermaid
 flowchart TD
@@ -40,22 +40,22 @@ flowchart TD
     I --> J["SOAP response / SOAP Fault"]
 ~~~
 
-| Lớp | Trách nhiệm | Ví dụ lỗi |
+| Layer | Responsibility | Example error |
 |---|---|---|
 | Proxy/load balancer | Routing, TLS termination, headers, edge limits | 502/504, 413 |
-| Embedded server | HTTP parsing, socket, connector, Servlet lifecycle | 400, reset, timeout |
+| Embedded server | HTTP parsing, sockets, connectors, Servlet lifecycle | 400, reset, timeout |
 | Servlet filters | HTTP authentication/authorization, tracing | 401/403 |
-| `MessageDispatcherServlet` | Dispatch SOAP tới Spring-WS | Không tìm endpoint |
-| Message factory | Parse SOAP Envelope/MIME | XML/MIME malformed |
-| Interceptors | WS-Security, validation, audit | Security/validation Fault |
+| `MessageDispatcherServlet` | Dispatches SOAP into Spring-WS | Endpoint not found |
+| Message factory | Parses SOAP Envelope/MIME | Malformed XML/MIME |
+| Interceptors | WS-Security, validation, auditing | Security/validation Fault |
 | `@Endpoint` | SOAP operation mapping | Contract/business Fault |
 | Application service | Business rules, DB, idempotency | Receiver Fault |
 
-Một HTTP 413 từ proxy có thể xảy ra trước khi SOAP Envelope được parse, vì vậy endpoint không có cơ hội tạo SOAP Fault. Client phải xử lý transport errors song song với SOAP Fault.
+An HTTP 413 from a proxy can occur before the SOAP Envelope is ever parsed, leaving the endpoint no chance to build a SOAP Fault. Clients must handle transport errors alongside SOAP Faults.
 
-## 3. Embedded server là gì và không phải là gì?
+## 3. What Is an Embedded Server — and What Is It Not?
 
-Embedded servlet container được đóng gói trong runtime của ứng dụng. Khi chạy executable JAR, Spring Boot khởi tạo application context và server factory; server mở connector rồi phục vụ Servlet.
+An embedded servlet container is packaged directly inside the application runtime. When running an executable JAR, Spring Boot initializes the application context and server factory; the server opens a connector and serves the Servlet.
 
 ~~~text
 java -jar payments-soap-service.jar
@@ -67,22 +67,22 @@ java -jar payments-soap-service.jar
   -> Spring-WS endpoints
 ~~~
 
-Embedded server giúp service tự quản lý start/stop, port, context path và connector configuration. Nhưng nó **không tự**:
+An embedded server lets the service manage its own start/stop, port, context path, and connector configuration. However, it **does not automatically**:
 
-- Tạo contract XSD/WSDL hoặc kiểm tương thích payload.
-- Xác thực UsernameToken, XML Signature hoặc cấp quyền tenant.
-- Bảo vệ parser khỏi XXE nếu message factory chưa harden.
-- Chuyển HTTP 413/502 thành SOAP Fault.
-- Làm endpoint stateless/idempotent.
-- Tự scale ngang hay quản lý DB/outbound HTTP pools.
+- Generate XSD/WSDL contracts or verify payload compatibility.
+- Authenticate `UsernameToken`, verify XML Signatures, or authorize tenants.
+- Protect parsers against XXE if the message factory is unhardened.
+- Convert HTTP 413/502 into SOAP Faults.
+- Make endpoints stateless or idempotent.
+- Horizontally scale itself or manage DB/outbound HTTP pools.
 
-Đây là lớp HTTP runtime trong kiến trúc SOAP.
+It is strictly the HTTP runtime layer in the SOAP architecture.
 
-## 4. Ba mô hình deployment
+## 4. Three Deployment Models
 
 ~~~mermaid
 flowchart TB
-    subgraph A["A. Embedded trực tiếp"]
+    subgraph A["A. Direct embedded"]
       A1["SOAP client"] --> A2["Java process + embedded server"]
       A2 --> A3["Spring-WS endpoint"]
     end
@@ -91,29 +91,29 @@ flowchart TB
       B2 --> B3["payments.war"]
       B3 --> B4["Spring-WS endpoint"]
     end
-    subgraph C["C. Embedded sau proxy"]
+    subgraph C["C. Embedded behind proxy"]
       C1["SOAP client"] --> C2["Ingress / API gateway"]
       C2 --> C3["Java container + embedded server"]
       C3 --> C4["Spring-WS endpoint"]
     end
 ~~~
 
-| Tiêu chí | Embedded trực tiếp | WAR/external | Embedded sau proxy |
+| Criterion | Direct embedded | WAR/external | Embedded behind proxy |
 |---|---|---|---|
 | Packaging | Executable JAR | WAR | JAR/container image |
-| Server lifecycle | Ứng dụng | Platform/container | App và proxy chia trách nhiệm |
+| Server lifecycle | Application | Platform/container | Shared between app and proxy |
 | Connector config | App properties/beans | Container admin | Proxy + app |
-| TLS | Embedded connector hoặc edge | Container/proxy | Thường ingress, có thể mTLS nội bộ |
+| TLS | Embedded connector or edge | Container/proxy | Usually ingress, optionally internal mTLS |
 | Scaling | Process/orchestrator | Container cluster | Orchestrator/LB |
-| Phù hợp | Service độc lập | App server fleet chuẩn hóa | Kubernetes/edge gateway |
+| Best suited for | Standalone services | Standardized app server fleets | Kubernetes/edge gateways |
 
-Không có lựa chọn tốt nhất cho mọi nơi. Chọn theo năng lực vận hành, trách nhiệm patching, certificate lifecycle, routing và deployment platform.
+No single option fits everywhere. Choose based on operational capability, patching ownership, certificate lifecycles, routing, and deployment platform.
 
-## 5. Tomcat, Jetty và dependency baseline
+## 5. Tomcat, Jetty, and Dependency Baseline
 
-Spring Boot hỗ trợ embedded servlet containers qua dependency và auto-configuration. Tomcat là lựa chọn thường gặp; Jetty có thể phù hợp với platform đã chuẩn hóa Jetty. Chọn theo support matrix/BOM, servlet API, tuning, observability và integration tests, không chỉ benchmark chung.
+Spring Boot supports embedded servlet containers via dependencies and auto-configuration. Tomcat is the common default; Jetty may fit platforms standardized on Jetty. Choose based on support matrices/BOMs, Servlet APIs, tuning, observability, and integration tests — not generic benchmarks alone.
 
-Với Maven và Spring Boot dependency management, baseline có thể gồm:
+With Maven and Spring Boot dependency management, a baseline can include:
 
 ~~~xml
 <dependencies>
@@ -132,18 +132,18 @@ Với Maven và Spring Boot dependency management, baseline có thể gồm:
 </dependencies>
 ~~~
 
-Đây là fragment, version do BOM quản lý. Nếu thay Tomcat bằng Jetty, làm theo hướng dẫn của đúng Boot release: exclude starter mặc định và thêm starter tương ứng. Kiểm dependency tree để chỉ có container implementation mong muốn và không có xung đột Servlet/JAXB/SAAJ/WSS4J.
+This is a fragment; versions are managed by the BOM. To swap Tomcat for Jetty, follow the instructions for your exact Boot release: exclude the default starter and add the Jetty starter. Inspect the dependency tree to confirm only the intended container implementation is present with no Servlet/JAXB/SAAJ/WSS4J conflicts.
 
 ~~~bash
 mvn dependency:tree
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Chạy lệnh tương ứng với build tool thật. Không copy dependency snippet từ Boot release khác mà không kiểm Jakarta Servlet version và compatibility.
+Run the command for your actual build tool. Never copy dependency snippets from a different Boot release without checking Jakarta Servlet versions and compatibility.
 
-## 6. MessageDispatcherServlet và endpoint mapping
+## 6. `MessageDispatcherServlet` and Endpoint Mapping
 
-`MessageDispatcherServlet` là Servlet trung tâm của Spring-WS. Servlet mapping xác định path HTTP được dispatch tới Spring-WS; endpoint mapping dựa trên SOAP payload QName.
+`MessageDispatcherServlet` is Spring-WS's central Servlet. Servlet mapping defines which HTTP paths dispatch into Spring-WS; endpoint mapping relies on SOAP payload QNames.
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -164,22 +164,22 @@ public class HealthEndpoint {
 }
 ~~~
 
-Generated JAXB classes `CheckStatusRequest` và `CheckStatusResponse` được sinh từ XSD theo contract-first. SOAP endpoint mapping là **QName của payload root**, không phải Java method name hoặc URL path.
+Generated JAXB classes `CheckStatusRequest` and `CheckStatusResponse` are created from XSD via contract-first design. SOAP endpoint mapping is based on the **payload root QName**, not the Java method name or URL path.
 
 ~~~text
 Servlet mapping:       /ws/*
 Endpoint URI:          /ws/payments
 Context path:          /
-WSDL publication URL:  phụ thuộc WsdlDefinition và servlet mapping
+WSDL publication URL:  depends on WsdlDefinition and servlet mapping
 ~~~
 
-Không mặc định mọi ứng dụng publish WSDL ở hậu tố .wsdl. Phải GET URL thực, kiểm service/port/binding/operation và XSD imports.
+Never assume every app publishes WSDLs at a `.wsdl` suffix. Fetch the actual URL and verify `service`/`port`/`binding`/`operation` and XSD imports.
 
-## 7. Boot auto-configuration hay servlet registration thủ công?
+## 7. Boot Auto-Configuration or Manual Servlet Registration?
 
-Chọn **một chiến lược rõ ràng**. Nếu Boot starter đã đăng ký Spring-WS servlet, sử dụng auto-configuration. Nếu muốn kiểm soát mapping/name/load-on-startup hoặc có nhiều dispatcher, đăng ký thủ công và tắt/điều chỉnh auto-config theo đúng Boot version. Không cấu hình cả hai trùng path.
+Pick **one clear strategy**. If the Boot starter already registers the Spring-WS servlet, use auto-configuration. If you need custom mapping/name/`load-on-startup` or multiple dispatchers, register manually and disable/adjust auto-config per your Boot version. Never configure both on the same path.
 
-### 7.1. Boot auto-configuration
+### 7.1. Boot Auto-Configuration
 
 ~~~yaml
 server:
@@ -192,9 +192,9 @@ spring:
     path: /ws
 ~~~
 
-Property này phụ thuộc Boot version. Kiểm configuration properties/BOM của dự án, startup logs và integration tests để xác nhận servlet mapping thực tế.
+Properties depend on the Boot version. Verify your project's configuration properties/BOM, startup logs, and integration tests to confirm the actual servlet mapping.
 
-### 7.2. Đăng ký thủ công
+### 7.2. Manual Registration
 
 ~~~java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -223,15 +223,15 @@ public class SoapServletConfiguration {
 }
 ~~~
 
-Đây là **phương án thay thế** auto-configuration cùng path. `setTransformWsdlLocations(true)` hỗ trợ điều chỉnh location trong WSDL dựa URL request; sau proxy phải kiểm forwarded headers/public host. Nó không thay proxy trust policy.
+This is an **alternative** to same-path auto-configuration. `setTransformWsdlLocations(true)` helps rewrite WSDL locations based on the request URL; behind a proxy, verify forwarded headers/public hosts. It does not replace a proxy trust policy.
 
-### 7.3. Nhiều servlet mappings
+### 7.3. Multiple Servlet Mappings
 
-Nhiều dispatcher có thể hữu ích khi cần tách contract families, URL hoặc security chain. Cần mapping không overlap, WSDL URLs duy nhất, security bảo vệ mọi path và tests cho cả route cũ/mới. Nếu chỉ có một contract family, một dispatcher thường dễ vận hành hơn.
+Multiple dispatchers can help separate contract families, URLs, or security chains. Ensure non-overlapping mappings, unique WSDL URLs, security covering all paths, and tests for both old and new routes. For a single contract family, a single dispatcher is usually simpler to operate.
 
-## 8. Port, context path và profiles
+## 8. Port, Context Path, and Profiles
 
-Một ứng dụng thường cấu hình:
+An application commonly configures:
 
 ~~~yaml
 server:
@@ -248,9 +248,9 @@ management:
     port: 8081
 ~~~
 
-Port management riêng không có nghĩa Actuator được public. Bảo vệ network binding, ingress, authentication và endpoint exposure.
+A dedicated management port does not mean Actuator is safe to expose publicly. Protect network bindings, ingress, authentication, and endpoint exposure.
 
-Production profile có thể bật graceful shutdown:
+Production profiles can enable graceful shutdown:
 
 ~~~yaml
 server:
@@ -262,19 +262,19 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-30 giây chỉ là ví dụ; chọn theo request deadlines và platform termination grace period. Không lưu private key/password/truststore credentials plaintext trong YAML đã commit. Dùng secrets injection, mounted secret hoặc platform secret manager.
+30 seconds is merely an example; size it around request deadlines and platform termination grace periods. Never store private keys, passwords, or truststore credentials in plaintext inside committed YAML. Use secret injection, mounted secrets, or a platform secret manager.
 
-## 9. Executable JAR so với WAR
+## 9. Executable JAR vs. WAR
 
-| Đặc điểm | Executable JAR | WAR/external container |
+| Characteristic | Executable JAR | WAR/external container |
 |---|---|---|
-| Start | SpringApplication.run | Container deploy WAR |
-| Server | Embedded trong runtime | Platform cung cấp |
-| Lifecycle | Process/app quản lý | External container quản lý |
+| Startup | `SpringApplication.run` | Container deploys WAR |
+| Server | Embedded in runtime | Provided by platform |
+| Lifecycle | Managed by process/app | Managed by external container |
 | Connector/TLS | App configuration | Container admin/proxy |
-| Patch | Rebuild/deploy app image | Platform patch container và app |
+| Patching | Rebuild/redeploy app image | Platform patches container and app |
 | Context path | App/server config | WAR/container config |
-| Tài nguyên | Theo process/container | Có thể chia sẻ container resources |
+| Resources | Per process/container | Can share container resources |
 
 Executable JAR entry point:
 
@@ -290,7 +290,7 @@ public class PaymentsSoapApplication {
 }
 ~~~
 
-External WAR thường cần Servlet initializer:
+External WARs typically need a Servlet initializer:
 
 ~~~java
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -306,11 +306,11 @@ public class PaymentsSoapWarInitializer
 }
 ~~~
 
-Packaging và dependency scope `provided` phụ thuộc build plugin/BOM. Trong external deployment, không đồng thời khởi tạo embedded connector khác nếu kiến trúc không chủ đích yêu cầu.
+Packaging and `provided` dependency scopes depend on your build plugin/BOM. In external deployments, do not simultaneously start another embedded connector unless the architecture deliberately requires it.
 
-## 10. Reverse proxy và forwarded headers
+## 10. Reverse Proxies and Forwarded Headers
 
-Production thường đặt ingress/gateway trước embedded server để quản lý public TLS, routing, WAF, rate limits và DNS.
+Production typically places an ingress/gateway in front of embedded servers for public TLS, routing, WAF, rate limits, and DNS.
 
 ~~~mermaid
 flowchart LR
@@ -320,15 +320,15 @@ flowchart LR
     S --> W["Spring-WS /ws/*"]
 ~~~
 
-Kiểm proxy terminate TLS hay pass-through; backend dùng HTTP/HTTPS/mTLS; ai ghi Host/X-Forwarded-Proto/X-Forwarded-Host; backend chỉ nhận traffic từ proxy tin cậy; proxy có rewrite HTTP status/SOAP Fault hay không; WSDL `soap:address` có public hostname đúng không.
+Check whether the proxy terminates TLS or passes through; whether backend traffic uses HTTP/HTTPS/mTLS; who writes `Host`/`X-Forwarded-Proto`/`X-Forwarded-Host`; whether the backend accepts traffic only from trusted proxies; whether the proxy rewrites HTTP statuses/SOAP Faults; and whether WSDL `soap:address` advertises the right public hostname.
 
-Nếu backend port 8080 mở rộng, caller có thể bỏ qua WAF/rate limits bằng cách gọi trực tiếp. Dùng network policy/firewall/service mesh để giới hạn nguồn. Chỉ tin forwarded headers từ proxy đã strip/rewrite header do caller gửi; nếu không, WSDL có thể lộ host nội bộ hoặc chịu host-header injection.
+If backend port 8080 is left wide open, callers can bypass WAF/rate limits by calling it directly. Use network policies/firewalls/service meshes to restrict sources. Trust forwarded headers only from proxies that strip/overwrite caller-supplied headers; otherwise WSDLs could leak internal hosts or suffer host-header injection.
 
-## 11. TLS termination và mTLS
+## 11. TLS Termination and mTLS
 
-**TLS tại embedded server:** app sở hữu server certificate/private key; certificate lifecycle phải quản lý trên từng service/replica.
+**TLS at the embedded server:** the app owns the server certificate/private key; certificate lifecycles must be managed per service/replica.
 
-**TLS tại proxy:** edge sở hữu public certificate, backend nhận traffic nội bộ. Cần đánh giá TLS/mTLS từ proxy tới app để bảo vệ trust boundary nội bộ.
+**TLS at the proxy:** the edge owns the public certificate while the backend receives internal traffic. Evaluate TLS/mTLS from proxy to app to protect the internal trust boundary.
 
 ~~~yaml
 server:
@@ -340,68 +340,68 @@ server:
     key-alias: soap-server
 ~~~
 
-Ví dụ chỉ nêu server keystore; password phải inject từ secret source. Client certificate authentication cần truststore/client-auth policy cụ thể và test handshake.
+This example shows only the server keystore; passwords must be injected from a secret source. Client certificate authentication needs explicit truststore/client-auth policies and handshake tests.
 
-mTLS xác thực peer của TLS connection; WS-Security UsernameToken xác thực message credential; XML Signature bảo vệ XML elements được ký. Không mặc định client certificate đã được proxy xác minh thì Spring app tự biết identity ấy. Cần identity propagation channel tin cậy hoặc end-to-end mTLS.
+mTLS authenticates the TLS connection peer; WS-Security `UsernameToken` authenticates message credentials; XML Signature protects signed XML elements. Do not assume a client certificate verified by the proxy automatically informs the Spring app of that identity. Use a trusted identity propagation channel or end-to-end mTLS.
 
-## 12. Timeout và deadline budget
+## 12. Timeouts and Deadline Budgets
 
-| Timeout | Ý nghĩa | Rủi ro khi cấu hình sai |
+| Timeout | Meaning | Misconfiguration risk |
 |---|---|---|
-| Client connect | Thiết lập connection | Chờ lâu khi server down |
-| Client read | Chờ response | Client timeout trước xử lý hợp lệ |
-| Proxy upstream | Gateway chờ backend | Gateway đóng trước app hoàn tất |
-| Server keep-alive/idle | Giữ connection nhàn rỗi | Cạn connection |
-| DB/downstream | Chờ dependency | Giữ request thread và pool |
-| Graceful shutdown | Chờ in-flight work | Kill process quá sớm |
+| Client connect | Connection establishment | Long hangs when server is down |
+| Client read | Waiting for response | Client times out before valid processing finishes |
+| Proxy upstream | Gateway waiting on backend | Gateway closes before app finishes |
+| Server keep-alive/idle | Holding idle connections | Connection exhaustion |
+| DB/downstream | Waiting on dependencies | Ties up request threads and pools |
+| Graceful shutdown | Waiting on in-flight work | Kills process too early |
 
-Không đặt mọi timeout bằng nhau. Xây deadline budget xuyên client→proxy→server→DB/downstream và chừa thời gian trả response. Với payment/upload, timeout **không chứng minh** server chưa commit; cần idempotency/reconciliation.
+Do not set every timeout to the same value. Build a deadline budget across client→proxy→server→DB/downstream leaving headroom to return the response. For payments/uploads, a timeout **does not prove** the server did not commit; use idempotency/reconciliation.
 
-## 13. Request limits và MTOM attachments
+## 13. Request Limits and MTOM Attachments
 
-SOAP request có thể là XML đơn hoặc multipart/related. Cần giới hạn độc lập:
+A SOAP request can be plain XML or `multipart/related`. Independently bound:
 
-- HTTP request body bytes, kể cả chunked transfer thực tế.
-- SOAP XML bytes, XML depth/nodes/text length.
-- MIME part count, per-part bytes và total attachment bytes.
-- MIME headers/Content-ID length.
-- Upload duration/read-idle timeout.
-- Temp disk quota và cleanup.
-- Số upload lớn chạy đồng thời.
+- HTTP request body bytes, including real chunked transfers.
+- SOAP XML bytes, XML depth/nodes/text lengths.
+- MIME part count, per-part bytes, and total attachment bytes.
+- MIME headers/`Content-ID` lengths.
+- Upload duration/read-idle timeouts.
+- Temporary disk quotas and cleanup.
+- Concurrent large uploads.
 
-Không giả định một property Spring Boot áp lên mọi proxy, servlet connector và MIME parser. Cấu hình giới hạn ở ingress, container/message factory và application attachment handling. Với file lớn, stream tới storage có giới hạn; không mặc định copy toàn bộ vào `byte[]`.
+Never assume a single Spring Boot property governs every proxy, servlet connector, and MIME parser. Configure limits at ingress, container/message factory, and application attachment handling. For large files, stream to bounded storage; never copy whole payloads into `byte[]` by default.
 
-Proxy có thể buffer toàn body, chặn 413 hoặc timeout upload chậm. Integration test phải gửi MTOM body qua ingress production; mock trong process không chứng minh behavior của ingress. Không log raw SOAP Envelope/attachments trong production vì lộ credentials/PII và tạo log I/O lớn.
+Proxies may buffer entire bodies, return 413, or time out slow uploads. Integration tests must send MTOM payloads through the production-style ingress; in-process mocks do not prove ingress behavior. Never log raw SOAP Envelopes/attachments in production, as that leaks credentials/PII and creates heavy log I/O.
 
-## 14. Thread pools và outbound connection pools
+## 14. Thread Pools and Outbound Connection Pools
 
-Endpoint đồng bộ thường chiếm HTTP request thread trong khi JAXB, WS-Security, DB và outbound SOAP calls chạy. Nếu downstream chậm, server có thể bão hòa dù CPU chưa 100%.
+Synchronous endpoints typically occupy an HTTP request thread while JAXB, WS-Security, DB, and outbound SOAP calls execute. If downstream services slow down, the server can saturate even below 100% CPU.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Active/max request threads | Concurrency server |
-| Queued/busy connections | Áp lực connector |
-| DB pool active/pending | Nghẽn database |
-| Outbound HTTP pool leased/pending | Nghẽn SOAP client/downstream |
+| Active/max request threads | Server concurrency |
+| Queued/busy connections | Connector pressure |
+| DB pool active/pending | Database bottleneck |
+| Outbound HTTP pool leased/pending | SOAP client/downstream bottleneck |
 | P95/P99 latency | Tail latency |
 | Rejections/timeouts | Saturation/backpressure |
-| Heap/GC | XML/DOM/JAXB/attachments allocation |
+| Heap/GC | XML/DOM/JAXB/attachment allocations |
 
-Không tăng max threads để che DB chậm. Nếu DB pool chỉ có 30 connections, 500 request threads có thể cùng chờ DB. Dùng bounded concurrency, rate limit, timeout và backpressure. `WebServiceTemplate` outbound dùng message sender/HTTP client riêng; tuning pool inbound không tự cấu hình outbound SOAP client.
+Never raise max threads to mask a slow DB. If the DB pool holds only 30 connections, 500 request threads will simply pile up waiting on the DB. Use bounded concurrency, rate limits, timeouts, and backpressure. Outbound `WebServiceTemplate` uses its own message sender/HTTP client; tuning inbound pools does not configure the outbound SOAP client.
 
-Endpoint beans thường singleton. Không lưu current username, tenant, request DTO hoặc SoapMessage trong field. Request state nằm ở local variables; shared dependencies phải thread-safe.
+Endpoint beans are typically singletons. Never store current usernames, tenants, request DTOs, or `SoapMessage` in instance fields. Keep request state in local variables; shared dependencies must be thread-safe.
 
-## 15. WSDL/XSD publication qua context path và proxy
+## 15. WSDL/XSD Publication Across Context Paths and Proxies
 
-WSDL có thể chứa `soap:address`, XSD imports/includes và locations. Khi chạy sau proxy, không để URL backend nội bộ như http://payments:8080/ws bị publish cho partner.
+WSDLs can contain `soap:address`, XSD imports/includes, and locations. Behind a proxy, ensure internal backend URLs like `http://payments:8080/ws` are never published to partners.
 
-Kiểm canonical public URL/scheme; trusted forwarded headers; dispatcher transform WSDL locations; XSD imports resolve từ client network; management/debug endpoints không lẫn public route; soap:address khớp endpoint public. Giữ QName/XSD/WSDL operations ổn định giữa môi trường và chỉ thay endpoint address theo cấu hình. Khi đổi path, cần versioning/deprecation plan.
+Verify canonical public URL/scheme; trusted forwarded headers; dispatcher WSDL location transformation; XSD imports resolving from client networks; management/debug endpoints excluded from public routes; and `soap:address` matching the public endpoint. Keep QNames/XSD/WSDL operations stable across environments and vary only the configured endpoint address. When changing paths, establish a versioning/deprecation plan.
 
-Partner tải WSDL thành công không chứng minh SOAP operation, database hay WS-Security hoạt động. Actuator health UP cũng không chứng minh WSDL publication và SOAP invocation pass. Cần smoke test cả hai.
+A partner successfully downloading the WSDL does not prove SOAP operations, the database, or WS-Security work. Actuator health `UP` likewise does not prove WSDL publication or SOAP invocation works. Smoke test both.
 
-## 16. Liveness, readiness và graceful shutdown
+## 16. Liveness, Readiness, and Graceful Shutdown
 
-**Liveness** cho biết process còn sống; **readiness** cho biết instance có nên nhận traffic mới. Health check không nên gọi business operation có side effect. Không expose actuator diagnostics rộng ra Internet.
+**Liveness** indicates the process is alive; **readiness** indicates whether the instance should receive new traffic. Health checks must never trigger side-effecting business operations. Never expose broad actuator diagnostics to the public Internet.
 
 ~~~yaml
 management:
@@ -415,9 +415,9 @@ management:
         include: health,info
 ~~~
 
-Cấu hình phụ thuộc Boot version; chỉ expose endpoints cần thiết và bảo vệ management port/path.
+Configuration depends on Boot version; expose only required endpoints and secure the management port/path.
 
-Rolling shutdown mong muốn:
+Target rolling shutdown sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -432,9 +432,9 @@ sequenceDiagram
     A-->>P: Shutdown complete
 ~~~
 
-Spring Boot hỗ trợ graceful shutdown trên embedded server tương thích. Readiness/drain phối hợp với timeout-per-shutdown-phase và platform grace period. Long-running SOAP uploads cần deadline, durable state, idempotency và status/reconciliation; không kéo dài shutdown vô hạn.
+Spring Boot supports graceful shutdown on compatible embedded servers. Readiness/draining must align with `timeout-per-shutdown-phase` and the platform grace period. Long-running SOAP uploads need deadlines, durable state, idempotency, and status/reconciliation rather than stretching shutdowns indefinitely.
 
-## 17. Container image, orchestration và horizontal scaling
+## 17. Container Images, Orchestration, and Horizontal Scaling
 
 ~~~dockerfile
 FROM eclipse-temurin:17-jre
@@ -445,51 +445,51 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Base image theo patch policy; `EXPOSE` chỉ là metadata, không public firewall/port. Chạy non-root nếu tương thích, cấp temp disk quota và không dùng container memory toàn bộ làm heap.
+Follow patching policies for base images; `EXPOSE` is metadata only and does not open firewalls/ports. Run non-root where compatible, provision temporary disk quotas, and never assign the entire container memory limit to the JVM heap.
 
-Nhiều replica cần externalize replay/nonce cache, idempotency records, business data, file storage, quota state và certificates/secrets. Nếu replay cache chỉ local JVM, cùng token có thể tới replica khác và lọt replay. Nếu idempotency chỉ in-memory, restart có thể tạo payment trùng.
+Multiple replicas require externalizing replay/nonce caches, idempotency records, business data, file storage, quota state, and certificates/secrets. If the replay cache lives only in local JVM memory, the same token can hit another replica and bypass replay protection. If idempotency is purely in-memory, restarts can cause duplicate payments.
 
-## 18. External servlet container: trách nhiệm và rủi ro
+## 18. External Servlet Containers: Responsibilities and Risks
 
-WAR phù hợp khi tổ chức có servlet-container fleet, patching, certificate lifecycle và monitoring tập trung. Cần làm rõ ai quản lý JDK/Servlet versions, connectors, TLS, request size, thread pools, graceful redeploy và incident response.
+WARs fit organizations with centralized servlet-container fleets, patching, certificate lifecycles, and monitoring. Clarify who manages JDK/Servlet versions, connectors, TLS, request sizes, thread pools, graceful redeploys, and incident response.
 
-Shared container có thể gặp dependency/classloader conflicts giữa JAXB, SAAJ, XML Security và WSS4J. JNDI DataSource/transactions có thể chỉ tồn tại ở production. Cần integration tests trên đúng external container; local embedded tests không đủ chứng minh WAR deployment tương thích.
+Shared containers risk dependency/classloader conflicts across JAXB, SAAJ, XML Security, and WSS4J. JNDI `DataSource`/transactions may exist only in production. Run integration tests on the exact external container; local embedded tests alone do not prove WAR deployment compatibility.
 
-## 19. Spring Security và routing
+## 19. Spring Security and Routing
 
-HTTP filter chain và Spring-WS EndpointInterceptor là hai lớp riêng:
+The HTTP filter chain and Spring-WS `EndpointInterceptor` are two distinct layers:
 
 ~~~text
 SOAP servlet path:  /ws/*
 Management path:    /actuator/*
-Internal admin:     /admin/* (nếu có)
+Internal admin:     /admin/* (if present)
 ~~~
 
-Nếu UsernameToken là cơ chế xác thực chính, HTTP route có thể cho request đến SOAP dispatcher theo policy, nhưng WSS4J phải bắt buộc token và business authorization. `permitAll()` ở HTTP layer không có nghĩa SOAP operation public. Mọi dispatcher mapping phải đi qua đúng filter/interceptor chain.
+If `UsernameToken` is the primary authentication mechanism, HTTP routes may allow requests to reach the SOAP dispatcher per policy while WSS4J enforces token validation and business authorization. `permitAll()` at the HTTP layer does not make SOAP operations public. Every dispatcher mapping must traverse the right filter/interceptor chain.
 
-Kiểm HTTP methods, CSRF nếu dùng browser cookies, CORS nếu có browser use case, context paths và alternate routes. Không tắt CSRF toàn ứng dụng chỉ để SOAP client server-to-server hoạt động.
+Verify HTTP methods, CSRF if browser cookies are used, CORS if browser use cases exist, context paths, and alternate routes. Never disable CSRF application-wide merely to let server-to-server SOAP clients work.
 
-## 20. HTTP/2, keep-alive và SOAP interoperability
+## 20. HTTP/2, Keep-Alive, and SOAP Interoperability
 
-SOAP stacks thường dùng HTTP/1.1; hỗ trợ HTTP/2 ở proxy không có nghĩa SOAP clients phải dùng HTTP/2. Kiểm ALPN, TLS, gateway và client stack trước khi bật.
+SOAP stacks commonly use HTTP/1.1; HTTP/2 support at the proxy does not require SOAP clients to speak HTTP/2. Check ALPN, TLS, gateway, and client stacks before enabling it.
 
-Keep-alive/idle timeout cần đồng bộ giữa client, proxy và server. Giải phóng outbound HTTP connections đúng lifecycle; không để slow client upload giữ threads vô hạn. SOAP request có thể dùng Content-Length hoặc chunked transfer; enforce actual stream bytes, không chỉ tin header Content-Length. Với MTOM multipart, test framing thực tế.
+Keep-alive/idle timeouts must align across client, proxy, and server. Release outbound HTTP connections properly; never let slow client uploads pin threads indefinitely. SOAP requests may use `Content-Length` or chunked transfer; enforce limits on actual stream bytes rather than trusting the `Content-Length` header alone. For MTOM multipart, test actual wire framing.
 
 | HTTP result | Client behavior |
 |---|---|
-| 200 + SOAP response | Parse và kiểm QName/contract |
-| 500 + SOAP Fault | Parse Fault theo SOAP version |
+| 200 + SOAP response | Parse and verify QName/contract |
+| 500 + SOAP Fault | Parse Fault per SOAP version |
 | 401/403 | Transport authentication/authorization |
-| 413 | Body quá lớn; có thể không có SOAP Envelope |
-| 502/503/504 | Proxy/upstream failure; retry có idempotency |
-| 400 | HTTP/parser/framing/content type |
-| Connection timeout/reset | Outcome có thể chưa rõ; reconcile side effects |
+| 413 | Body too large; may contain no SOAP Envelope |
+| 502/503/504 | Proxy/upstream failure; retry with idempotency |
+| 400 | HTTP/parser/framing/content-type error |
+| Connection timeout/reset | Outcome may be unknown; reconcile side effects |
 
-Không mặc định mọi HTTP 500 là SOAP Fault; proxy có thể trả HTML. Kiểm Content-Type và SOAP Envelope trước khi phân loại.
+Never assume every HTTP 500 is a SOAP Fault; proxies can return HTML. Inspect `Content-Type` and the SOAP Envelope before classifying.
 
-## 21. Observability và secret management
+## 21. Observability and Secret Management
 
-Log metadata-only có thể theo mẫu:
+Metadata-only log format example:
 
 ~~~text
 event=soap_request_completed
@@ -506,25 +506,25 @@ partnerId=partner-a
 correlationId=corr-7f13
 ~~~
 
-Không log raw SOAP Body, PasswordText, UsernameToken, certificate private material, XML Signature secrets/tokens hoặc PDF. Metrics nên gồm request status, SOAP Fault categories, connector busy threads, connections/queues, attachment bytes/count, WS-Security failures, DB/outbound pool, P95/P99 latency, heap/GC, readiness transitions và shutdown duration.
+Never log raw SOAP Bodies, `PasswordText`, `UsernameToken`, private certificate material, XML Signature secrets/tokens, or PDFs. Metrics should cover request status, SOAP Fault categories, connector busy threads, connections/queues, attachment bytes/counts, WS-Security failures, DB/outbound pools, P95/P99 latency, heap/GC, readiness transitions, and shutdown duration.
 
-Không dùng requestId/accountId làm metric tags có cardinality cao. Dùng operation/normalized route/partner tier; chi tiết correlation để ở logs/audit có access controls.
+Never use `requestId`/`accountId` as high-cardinality metric tags. Use normalized operation/route/partner tier; keep correlation details in access-controlled logs/audits.
 
-Secrets (keystore/truststore passwords, WS-Security callbacks, DB passwords) phải inject từ platform Secrets/Vault/KMS hoặc file mount được bảo vệ. Làm rõ quyền đọc, rotation/reload, audit, dev/stage/prod separation và diagnostics redaction. Không commit credentials vào YAML hay image.
+Secrets (keystore/truststore passwords, WS-Security callbacks, DB passwords) must be injected from platform Secrets/Vault/KMS or protected file mounts. Clarify read permissions, rotation/reloading, auditing, dev/stage/prod separation, and diagnostic redaction. Never commit credentials into YAML or container images.
 
-## 22. Kiểm thử server nhúng từ unit đến wire
+## 22. Testing Embedded Servers from Unit to Wire
 
-| Test | Điều cần chứng minh |
+| Test | What it proves |
 |---|---|
-| Unit test endpoint/service | Business behavior |
-| `MockWebServiceClient` | Spring-WS server endpoint/interceptors trong mock context |
+| Endpoint/service unit test | Business behavior |
+| `MockWebServiceClient` | Spring-WS server endpoints/interceptors in a mock context |
 | `MockWebServiceServer` | Outbound `WebServiceTemplate` |
-| `@SpringBootTest(RANDOM_PORT)` | Boot context và embedded HTTP route |
-| HTTP integration | Actual status, headers, Content-Type, POST và SOAP envelope |
-| TLS integration | Certificate, hostname, mTLS |
-| Proxy integration | Public URL, forwarded headers, limits/timeouts |
+| `@SpringBootTest(RANDOM_PORT)` | Boot context and embedded HTTP routing |
+| HTTP integration | Actual status codes, headers, `Content-Type`, POST, and SOAP envelopes |
+| TLS integration | Certificates, hostnames, mTLS |
+| Proxy integration | Public URLs, forwarded headers, limits/timeouts |
 | Load/concurrency | Thread/DB pools, latency, resource budgets |
-| Shutdown test | Readiness, drain, in-flight requests |
+| Shutdown test | Readiness, draining, in-flight requests |
 
 Random-port test skeleton:
 
@@ -542,160 +542,160 @@ class SoapHttpIntegrationTest {
     @Test
     void soapEndpointIsReachable() {
         String endpoint = "http://localhost:" + port + "/ws/payments";
-        // Gửi SOAP Envelope synthetic với Content-Type/SOAPAction đúng.
-        // Assert response QName/status và không có Fault ngoài dự kiến.
+        // Send a synthetic SOAP Envelope with valid Content-Type/SOAPAction.
+        // Assert response QName/status and no unexpected Fault.
     }
 }
 ~~~
 
-Đây là skeleton; endpoint URL phải khớp context path + servlet path thực tế. Test GET WSDL và kiểm definitions/binding/operation/imports/public soap:address. Test riêng SOAP POST, HTTP 500 Fault, SOAP 1.1/1.2, WS-Security và MIME/MTOM. Không chỉ GET root path rồi kết luận SOAP service hoạt động.
+This is a skeleton; the endpoint URL must match your actual context path + servlet path. Test `GET` WSDL and verify definitions/bindings/operations/imports/public `soap:address`. Separately test SOAP POST, HTTP 500 Faults, SOAP 1.1/1.2, WS-Security, and MIME/MTOM. Never just `GET` the root path and conclude the SOAP service works.
 
-## 23. Quy trình triển khai và rollback
+## 23. Deployment and Rollback Workflow
 
-1. Build artifact/image bất biến theo commit/version.
-2. Kiểm dependency tree và Java/Servlet/JAXB/SAAJ/WSS4J compatibility.
-3. Chạy unit, contract, security, HTTP và TLS tests.
-4. Kiểm WSDL/XSD public locations và soap:address.
-5. Deploy canary, probe liveness/readiness.
-6. Gửi synthetic SOAP request không có side effect hoặc test transaction.
-7. Quan sát connector, DB/outbound pools, Fault rates và latency.
-8. Route traffic dần qua load balancer.
-9. Drain instance cũ và chờ in-flight requests trong shutdown budget.
-10. Xác nhận attachment temp files đã cleanup và không có transaction trùng.
+1. Build immutable artifact/image tied to commit/version.
+2. Verify dependency tree and Java/Servlet/JAXB/SAAJ/WSS4J compatibility.
+3. Run unit, contract, security, HTTP, and TLS tests.
+4. Verify public WSDL/XSD locations and `soap:address`.
+5. Deploy canary and probe liveness/readiness.
+6. Send a side-effect-free synthetic SOAP request or test transaction.
+7. Watch connectors, DB/outbound pools, Fault rates, and latency.
+8. Gradually shift traffic through the load balancer.
+9. Drain old instances and await in-flight requests within the shutdown budget.
+10. Verify attachment temporary files are cleaned up and no duplicate transactions occurred.
 
-Rollback không chỉ chạy image cũ. Nếu release mới thay WSDL/XSD, signed SOAP policy hoặc endpoint path, client có thể đã đổi generated code/certificate/config. Phải xét contract version, DB compatibility, idempotency records, partner rollout và address migration.
+Rollback is not simply running an old image. If a new release changed WSDL/XSD, signed SOAP policies, or endpoint paths, clients may already have updated generated code, certificates, or configs. Account for contract versions, DB compatibility, idempotency records, partner rollouts, and address migrations.
 
-## 24. Chọn môi trường triển khai: ma trận quyết định
+## 24. Choosing a Deployment Environment: Decision Matrix
 
-| Điều kiện | Phương án thường phù hợp | Lý do |
+| Condition | Typically fitting option | Reason |
 |---|---|---|
-| Microservice độc lập/container | Embedded JAR sau ingress | Artifact tự chứa, rollout theo service |
-| App-server fleet chuẩn hóa | WAR/external | Connector/runtime tập trung |
-| Cần WAF, public TLS, rate limit chung | Embedded sau proxy | Chính sách edge tập trung |
-| Cần mTLS đến process | Embedded TLS hoặc mTLS proxy→backend | Đúng trust boundary |
-| Dùng JNDI/shared resources legacy | WAR/external | Tận dụng platform-managed resources |
-| MTOM file lớn | Cả hai đều có thể | Streaming/limits/tests quyết định |
-| Nhiều contract families | Multiple dispatcher có chủ đích | Tách routing/security |
+| Standalone microservice/container | Embedded JAR behind ingress | Self-contained artifact, per-service rollout |
+| Standardized app-server fleet | WAR/external | Centralized connector/runtime management |
+| Needs shared WAF, public TLS, rate limits | Embedded behind proxy | Centralized edge policies |
+| Needs mTLS down to the process | Embedded TLS or mTLS proxy→backend | Accurate trust boundary |
+| Uses legacy JNDI/shared resources | WAR/external | Leverages platform-managed resources |
+| Large MTOM files | Either can work | Streaming/limits/tests decide |
+| Multiple contract families | Intentional multiple dispatchers | Separates routing/security |
 
-Quyết định phải làm rõ ai chịu trách nhiệm patching, TLS, scaling, routing, limits, WSDL, restart và incident response; không chỉ dựa tên container.
+The decision must clarify who owns patching, TLS, scaling, routing, limits, WSDL publication, restarts, and incident response — never choose by container name alone.
 
-## 25. Troubleshooting thường gặp
+## 25. Common Troubleshooting
 
-| Triệu chứng | Khả năng | Hướng kiểm |
+| Symptom | Likely cause | Where to check |
 |---|---|---|
-| App start nhưng /ws 404 | Servlet mapping sai/chưa register | Boot auto-config vs custom bean |
-| Hai servlet cùng path | Auto-config + registration thủ công | Chọn một chiến lược |
-| WSDL address lộ hostname nội bộ | Forwarded headers/transform sai | Trusted proxy/public URL |
-| Không tìm endpoint | QName/namespace không khớp | PayloadRoot và XSD |
-| SOAP 1.2 unsupported media type | Server bind SOAP 1.1 | Envelope namespace/Content-Type/binding |
-| HTTP 413 trước endpoint | Proxy/connector limit | Kiểm mọi layer |
-| MTOM upload OOM | Buffering/byte[]/raw logging | Streaming/storage quotas |
-| Threads bão hòa | DB/downstream chậm | Bounded pools/backpressure |
-| TLS direct works, proxy fails | Termination/forwarding/trust | Proxy→backend TLS and host |
-| Shutdown làm request fail | Readiness/drain/timeouts lệch | Graceful shutdown sequence |
-| WSDL imports fail ở client | Relative path/rewrite | Resolve locations qua public route |
-| HTTP 500 trả HTML | Gateway error page | Content-Type/Envelope |
-| Duplicate request sau timeout | Idempotency không atomic | requestId + reconciliation |
-| WAR fail nhưng JAR pass | Classloader/dependency/JNDI | Test external container |
-| Health UP nhưng SOAP fail | Health probe quá nông | SOAP contract smoke test |
+| App starts, `/ws` returns 404 | Wrong/missing servlet mapping | Boot auto-config vs. custom bean |
+| Two servlets on same path | Auto-config + manual registration | Pick one strategy |
+| WSDL address exposes internal hostname | Misconfigured forwarded headers/transform | Trusted proxy/public URL |
+| Endpoint not found | Mismatched QName/namespace | `PayloadRoot` and XSD |
+| SOAP 1.2 unsupported media type | Server bound to SOAP 1.1 | Envelope namespace/`Content-Type`/binding |
+| HTTP 413 before endpoint | Proxy/connector limit | Check every layer |
+| MTOM upload OOM | Buffering/`byte[]`/raw logging | Streaming/storage quotas |
+| Thread saturation | Slow DB/downstream | Bounded pools/backpressure |
+| Direct TLS works, proxy fails | Termination/forwarding/trust issue | Proxy→backend TLS and host |
+| Shutdown breaks requests | Mismatched readiness/drain/timeouts | Graceful shutdown sequence |
+| Client WSDL imports fail | Relative paths/rewrites | Resolve locations via public route |
+| HTTP 500 returns HTML | Gateway error page | `Content-Type`/Envelope |
+| Duplicate request after timeout | Non-atomic idempotency | `requestId` + reconciliation |
+| WAR fails while JAR passes | Classloader/dependency/JNDI issue | Test on external container |
+| Health UP yet SOAP fails | Health probe too shallow | SOAP contract smoke test |
 
-## 26. Bài thực hành: đóng gói SOAP service thành executable JAR
+## 26. Practice Lab: Packaging a SOAP Service as an Executable JAR
 
-**Bối cảnh:** dịch vụ chứng từ có /ws/documents và /ws/partners, dùng JAXB contract-first, WS-Security UsernameToken, XML Signature và MTOM cho file lớn. Platform deploy container image qua ingress HTTPS; embedded server chỉ nghe mạng nội bộ.
+**Context:** A documents service exposes `/ws/documents` and `/ws/partners`, using contract-first JAXB, WS-Security `UsernameToken`, XML Signature, and MTOM for large files. The platform deploys container images behind an HTTPS ingress; the embedded server listens only on the internal network.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chọn Boot BOM/Java/Jakarta baseline tương thích Spring-WS/WSS4J.
-2. Chọn embedded container được BOM/platform hỗ trợ.
-3. Chọn auto-config hoặc custom dispatcher, không đăng ký trùng.
-4. Cấu hình servlet path, endpoint URL và WSDL/XSD publication.
-5. Kiểm public soap:address sau ingress.
-6. Đặt HTTP/MIME limits, timeout và pools.
-7. Chọn TLS termination ở ingress hoặc end-to-end/mTLS.
-8. Tin forwarded headers chỉ từ ingress được kiểm soát.
-9. Bảo vệ actuator/management network.
-10. Định nghĩa readiness, liveness, graceful shutdown và drain.
-11. Quản lý key/truststore qua secrets.
-12. Dùng replay cache/idempotency bền giữa replicas.
-13. Tạo image non-root và resource limits.
-14. Test SOAP 1.1/1.2, Fault, WSDL, WS-Security và MTOM.
-15. Test qua ingress với HTTP 413/502/504.
-16. Load test uploads, concurrency và shutdown.
-17. Canary, quan sát metrics và rollback theo contract version.
-18. Viết runbook certificate rotation và endpoint path migration.
+1. Choose a Boot BOM/Java/Jakarta baseline compatible with Spring-WS/WSS4J.
+2. Pick an embedded container supported by the BOM/platform.
+3. Choose either auto-config or a custom dispatcher — never register both.
+4. Configure servlet paths, endpoint URLs, and WSDL/XSD publication.
+5. Verify public `soap:address` behind ingress.
+6. Set HTTP/MIME limits, timeouts, and pools.
+7. Choose TLS termination at ingress or end-to-end/mTLS.
+8. Trust forwarded headers only from controlled ingress.
+9. Lock down actuator/management network access.
+10. Define readiness, liveness, graceful shutdown, and draining.
+11. Manage keystores/truststores via secrets.
+12. Use a durable replay cache and idempotency across replicas.
+13. Build a non-root container image with resource limits.
+14. Test SOAP 1.1/1.2, Faults, WSDL, WS-Security, and MTOM.
+15. Test through ingress with HTTP 413/502/504 scenarios.
+16. Load test uploads, concurrency, and shutdowns.
+17. Canary deploy, observe metrics, and plan rollback by contract version.
+18. Write runbooks for certificate rotation and endpoint path migration.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Embedded server khác `MessageDispatcherServlet` thế nào?
-2. Hai servlet cùng path có thể gây vấn đề gì?
-3. Vì sao GET WSDL không chứng minh SOAP POST hoạt động?
-4. Tại sao forwarded headers cần trust proxy?
-5. TLS terminate ở proxy có nghĩa backend đã xác thực partner certificate không?
-6. HTTP 413 có luôn tạo SOAP Fault không?
-7. Vì sao tăng max threads có thể làm DB overload?
-8. Inbound server pool có tự cấu hình outbound `WebServiceTemplate` không?
-9. WSDL public address sai ảnh hưởng client thế nào?
-10. Liveness khác readiness ra sao?
-11. Drain cần xảy ra trước bước nào của shutdown?
-12. MTOM upload cần quota ở các lớp nào?
-13. Vì sao embedded JAR vẫn cần NetworkPolicy?
-14. WAR có thể gặp classloader conflicts nào?
-15. Health UP có chứng minh WS-Security hoạt động không?
-16. Timeout sau SubmitPayment có chứng minh chưa commit không?
-17. SOAP 1.2 client gọi SOAP 1.1 endpoint cần kiểm gì?
-18. Vì sao không log raw SOAP Envelope production?
+1. How does an embedded server differ from `MessageDispatcherServlet`?
+2. What problems can two servlets registered on the same path cause?
+3. Why does `GET` WSDL not prove SOAP `POST` works?
+4. Why do forwarded headers require trusting the proxy?
+5. Does TLS termination at the proxy mean the backend authenticated the partner certificate?
+6. Does HTTP 413 always produce a SOAP Fault?
+7. Why can raising max threads overload the database?
+8. Does the inbound server pool automatically configure outbound `WebServiceTemplate`?
+9. How does an incorrect WSDL public address affect clients?
+10. How does liveness differ from readiness?
+11. Which shutdown step must draining precede?
+12. At which layers does an MTOM upload need quotas?
+13. Why does an embedded JAR still need a `NetworkPolicy`?
+14. What classloader conflicts can a WAR encounter?
+15. Does health `UP` prove WS-Security works?
+16. Does a timeout after `SubmitPayment` prove it did not commit?
+17. What must be checked when a SOAP 1.2 client calls a SOAP 1.1 endpoint?
+18. Why should raw SOAP Envelopes never be logged in production?
 
-### Đáp án tham khảo
+### Reference Answers
 
-| Câu | Trả lời |
+| Question | Answer |
 |---|---|
-| 1 | Embedded server nhận HTTP/Servlet; dispatcher dispatch SOAP vào Spring-WS. |
-| 2 | Registration trùng/ambiguous, endpoint path không rõ. |
-| 3 | WSDL route chỉ kiểm metadata, không kiểm runtime POST/security. |
-| 4 | Caller có thể giả header nếu proxy không strip/rewrite. |
-| 5 | Không; TLS ở proxy xác thực peer của proxy. |
-| 6 | Không; request có thể bị chặn trước SOAP parse. |
-| 7 | Nhiều request cùng chờ DB, tăng queue/memory. |
-| 8 | Không; outbound message sender có pool riêng. |
-| 9 | Client gọi host private/sai URL hoặc không resolve WSDL. |
-| 10 | Liveness process còn sống; readiness có nhận traffic được không. |
-| 11 | Mark not-ready/drain trước khi ngừng connector. |
-| 12 | Ingress, connector, MIME parser, attachment storage và app quotas. |
-| 13 | Chỉ cho phép dependencies/ingress cần thiết, chặn bypass port. |
-| 14 | JAXB/SAAJ/XML Security/WSS4J version conflict và JNDI assumptions. |
-| 15 | Không; probe có thể không gọi SOAP endpoint/security. |
-| 16 | Không; response có thể mất sau commit. Dùng idempotency/reconcile. |
-| 17 | Envelope namespace, Content-Type, WSDL binding, message factory. |
-| 18 | Lộ credentials/PII/binary và tăng log I/O/storage. |
+| 1 | The embedded server handles HTTP/Servlets; the dispatcher routes SOAP inside Spring-WS. |
+| 2 | Duplicate/ambiguous registration and unclear endpoint paths. |
+| 3 | The WSDL route checks metadata only, not runtime `POST` or security. |
+| 4 | Callers can spoof headers unless the proxy strips/rewrites them. |
+| 5 | No; TLS at the proxy authenticates the proxy's peer. |
+| 6 | No; requests may be rejected before SOAP parsing. |
+| 7 | More concurrent requests wait on DB connections, inflating queues and memory. |
+| 8 | No; the outbound message sender maintains its own pool. |
+| 9 | Clients call private hosts/wrong URLs or fail to resolve WSDLs. |
+| 10 | Liveness checks whether the process is alive; readiness checks whether it can accept traffic. |
+| 11 | Mark not-ready/drain before stopping the connector. |
+| 12 | Ingress, connector, MIME parser, attachment storage, and application quotas. |
+| 13 | Allows only required dependencies/ingress and blocks port bypass. |
+| 14 | JAXB/SAAJ/XML Security/WSS4J version conflicts and JNDI assumptions. |
+| 15 | No; probes typically bypass SOAP endpoints and security interceptors. |
+| 16 | No; the response may be lost after commit. Use idempotency/reconciliation. |
+| 17 | Envelope namespace, `Content-Type`, WSDL binding, and message factory. |
+| 18 | Exposes credentials/PII/binaries and spikes log I/O and storage. |
 
-## 27. Checklist trước khi chọn môi trường
+## 27. Pre-Selection Environment Checklist
 
-- [ ] Đã xác định JAR, WAR hay embedded server sau proxy.
-- [ ] Boot/Framework/Spring-WS/JAXB/SAAJ/WSS4J/Servlet API tương thích.
-- [ ] Một chiến lược register dispatcher cho mỗi path.
-- [ ] Endpoint, context path, WSDL/XSD imports và public soap:address đã test.
-- [ ] Container selection dựa BOM/support/integration tests.
-- [ ] HTTP methods, Content-Type, SOAPAction và SOAP versions đúng.
-- [ ] TLS/mTLS, hostname validation, truststore và proxy trust boundary rõ.
-- [ ] Forwarded headers chỉ tin từ proxy được kiểm soát.
-- [ ] Body/MIME/XML depth/timeouts/temp storage có giới hạn.
-- [ ] Inbound, outbound SOAP client và DB pools tuning riêng.
-- [ ] Không tăng thread count khi chưa đo downstream capacity.
-- [ ] HTTP filters và WSS4J interceptors bảo vệ tất cả SOAP paths.
-- [ ] WSDL publication tách management/debug routes.
-- [ ] Liveness/readiness không tạo business side effects.
-- [ ] Graceful shutdown/drain khớp platform grace period.
-- [ ] Image non-root, patched base image, JVM memory budget phù hợp.
-- [ ] Secrets/certificates inject/rotate có audit.
-- [ ] Replay cache/idempotency nhất quán giữa replicas.
-- [ ] Logs/metrics metadata-only, không raw SOAP/token/attachment.
-- [ ] Có unit, mock, random-port HTTP, TLS, proxy và load tests.
-- [ ] Rollback/contract version/deployment runbook đã kiểm thử.
+- [ ] Decided between JAR, WAR, or embedded server behind a proxy.
+- [ ] Boot/Framework/Spring-WS/JAXB/SAAJ/WSS4J/Servlet APIs are compatible.
+- [ ] Single dispatcher registration strategy per path.
+- [ ] Endpoints, context path, WSDL/XSD imports, and public `soap:address` tested.
+- [ ] Container selected via BOM/support/integration tests.
+- [ ] HTTP methods, `Content-Type`, `SOAPAction`, and SOAP versions accurate.
+- [ ] TLS/mTLS, hostname validation, truststores, and proxy trust boundaries clear.
+- [ ] Forwarded headers trusted only from controlled proxies.
+- [ ] Body/MIME/XML depth/timeouts/temp storage bounded.
+- [ ] Inbound, outbound SOAP client, and DB pools tuned independently.
+- [ ] Thread counts never increased without measuring downstream capacity.
+- [ ] HTTP filters and WSS4J interceptors protect all SOAP paths.
+- [ ] WSDL publication isolated from management/debug routes.
+- [ ] Liveness/readiness probes cause no business side effects.
+- [ ] Graceful shutdown/drain aligned with platform grace periods.
+- [ ] Non-root image, patched base image, and right-sized JVM memory budget.
+- [ ] Secrets/certificates injected and rotated with auditing.
+- [ ] Replay cache/idempotency consistent across replicas.
+- [ ] Logs/metrics metadata-only, with no raw SOAP/tokens/attachments.
+- [ ] Unit, mock, random-port HTTP, TLS, proxy, and load tests in place.
+- [ ] Rollback, contract versioning, and deployment runbooks tested.
 
-## 28. Tổng kết
+## 28. Summary
 
-Embedded HTTP server giúp SOAP service được đóng gói và vận hành như ứng dụng độc lập: executable JAR khởi động servlet container, server nhận HTTP, rồi `MessageDispatcherServlet` dispatch SOAP vào Spring-WS endpoint/interceptors. Đây là phương án phù hợp với nhiều microservices/container platforms. **WAR trên external servlet container** vẫn phù hợp khi tổ chức quản lý app server tập trung; **embedded server sau reverse proxy** phù hợp khi cần routing, public TLS, WAF, rate limits và quản trị edge.
+An embedded HTTP server lets a SOAP service be packaged and operated as an independent application: an executable JAR starts the servlet container, the server handles HTTP, and `MessageDispatcherServlet` dispatches SOAP into Spring-WS endpoints and interceptors. This fits many microservices and container platforms well. **WARs on external servlet containers** still fit organizations managing app servers centrally; **embedded servers behind reverse proxies** fit setups needing centralized routing, public TLS, WAF, rate limits, and edge governance.
 
-Không nên chọn theo tên Tomcat/Jetty hay benchmark đơn lẻ. Hãy quyết định ai sở hữu lifecycle, patching, connector/TLS, WSDL publication, scaling và incident response. Kiểm cả đường đi SOAP: **endpoint mapping, SOAP 1.1/1.2 Content-Type, public WSDL/XSD URLs, UsernameToken/Signature validation, MIME/MTOM limits, SOAP Fault và retry semantics**. Reverse proxy không thay XML/WS-Security; health probe không thay SOAP smoke test; timeout không chứng minh giao dịch chưa commit.
+Never pick based on Tomcat/Jetty names or isolated benchmarks. Decide who owns lifecycle, patching, connectors/TLS, WSDL publication, scaling, and incident response. Verify the entire SOAP path: **endpoint mapping, SOAP 1.1/1.2 `Content-Type`, public WSDL/XSD URLs, `UsernameToken`/Signature validation, MIME/MTOM limits, SOAP Faults, and retry semantics**. A reverse proxy does not replace XML/WS-Security; a health probe does not replace a SOAP smoke test; a timeout does not prove a transaction never committed.
 
-Một môi trường production ổn định kết hợp **container được hỗ trợ**, **một chiến lược servlet registration rõ**, **TLS/trust boundary đúng**, **request/thread/connection limits**, **graceful shutdown/readiness**, **idempotency/replay state dùng chung giữa replicas** và **integration tests qua chính ingress**. Khi trách nhiệm giữa application, servlet container, proxy và platform được phân định, dịch vụ Spring Web Services có thể triển khai độc lập mà vẫn giữ contract SOAP và mức bảo mật vận hành nhất quán.
+A stable production environment combines a **supported container**, **one clear servlet registration strategy**, **accurate TLS/trust boundaries**, **request/thread/connection limits**, **graceful shutdown/readiness**, **shared idempotency/replay state across replicas**, and **integration tests running through the actual ingress**. When responsibilities across the application, servlet container, proxy, and platform are clearly divided, a Spring Web Services service can deploy independently while preserving its SOAP contract and consistent operational security.

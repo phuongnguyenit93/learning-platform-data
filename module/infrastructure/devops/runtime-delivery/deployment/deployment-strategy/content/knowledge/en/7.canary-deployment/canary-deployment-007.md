@@ -1,40 +1,40 @@
-# So sánh lỗi, độ trễ, tải và chỉ báo nghiệp vụ giữa hai phiên bản
+# Comparing Errors, Latency, Load, and Business Indicators Between Two Versions
 
-## 1. Mục tiêu của việc so sánh Stable và Canary
+## 1. Goal of comparing Stable and Canary
 
-Trong triển khai **Canary**, phiên bản đang phục vụ chính được gọi là **Stable**; phiên bản mới nhận một phần traffic được gọi là **Canary**. Đội vận hành chuyển một tỷ lệ nhỏ request tới Canary, đo chất lượng phục vụ và tác động nghiệp vụ, rồi quyết định giữ nguyên, tăng traffic, dừng phát hành hay quay về Stable.
+In a **Canary** deployment, the primary serving version is called **Stable**; the new version receiving a slice of traffic is called **Canary**. The operations team shifts a small percentage of requests to Canary, measures service quality and business impact, and then decides whether to hold, ramp up traffic, halt the release, or revert to Stable.
 
-Mục tiêu của việc so sánh là trả lời một câu hỏi cụ thể: **với loại request và điều kiện tải tương đương, phiên bản mới có phục vụ an toàn và hiệu quả ít nhất như phiên bản đang chạy hay không?**
+The goal of comparison is to answer a specific question: **for equivalent request classes and load conditions, does the new version serve at least as safely and effectively as the currently running version?**
 
-Không thể kết luận Canary tốt chỉ vì Pod Ready hoặc tỷ lệ lỗi tổng của toàn hệ thống không tăng. Nếu Canary nhận 5% traffic, lỗi của nó có thể bị che khuất trong số liệu tổng. Ngược lại, một đợt tăng lỗi toàn hệ thống có thể do database hoặc dependency dùng chung chứ không phải code Canary. Cần phân tách số liệu theo phiên bản và đặt chúng trong cùng bối cảnh thời gian, loại request, vùng triển khai và tải.
+You cannot conclude Canary is healthy merely because Pods are Ready or the system-wide error rate did not rise. If Canary receives 5% of traffic, its errors can be masked inside aggregate numbers. Conversely, a system-wide error spike might stem from a shared database or dependency rather than Canary code. Metrics must be segmented by version and placed in the same context of time, request type, deployment region, and load.
 
-Các nhóm tín hiệu cần so sánh:
+Signal groups to compare:
 
-| Nhóm | Câu hỏi chính | Ví dụ chỉ báo |
+| Group | Core question | Example indicators |
 | --- | --- | --- |
-| **Lỗi** | Canary có thất bại thường xuyên hơn Stable không? | HTTP 5xx, timeout, exception, retry, lỗi dependency |
-| **Độ trễ** | Canary xử lý request chậm hơn không? | p50, p90, p95, p99 latency |
-| **Tải** | Hai phiên bản đang nhận loại và lượng request tương đương không? | RPS, concurrency, payload size, queue lag, request theo route |
-| **Tài nguyên** | Canary tiêu tốn nhiều tài nguyên hơn để xử lý cùng tải không? | CPU, memory, throttling, restart, connection pool |
-| **Nghiệp vụ** | Người dùng có hoàn tất tác vụ đúng và an toàn không? | Tỷ lệ checkout, tạo đơn, thanh toán, giao dịch trùng, hoàn tiền |
+| **Errors** | Does Canary fail more often than Stable? | HTTP 5xx, timeouts, exceptions, retries, dependency errors |
+| **Latency** | Does Canary process requests slower? | p50, p90, p95, p99 latency |
+| **Load** | Do both versions receive comparable request types and volume? | RPS, concurrency, payload size, queue lag, requests per route |
+| **Resources** | Does Canary consume more resources for the same load? | CPU, memory, throttling, restarts, connection pools |
+| **Business** | Do users complete workflows accurately and safely? | Checkout rate, order creation, payments, duplicate transactions, refunds |
 
-Một quyết định phát hành đáng tin cậy cần kết hợp cả năm nhóm. Chỉ số kỹ thuật giúp phát hiện suy giảm sớm; chỉ số nghiệp vụ cho biết hệ thống có còn tạo ra kết quả đúng cho người dùng hay không.
+A reliable release decision combines all five groups. Technical metrics catch early degradation; business indicators confirm the system still produces correct outcomes for users.
 
-## 2. Thiết kế phép so sánh công bằng
+## 2. Designing a fair comparison
 
-### 2.1. Gắn định danh phiên bản vào telemetry
+### 2.1. Tagging version identity in telemetry
 
-Mỗi request, metric, log và trace cần cho biết request đi qua phiên bản nào. Nên có các thuộc tính như:
+Every request, metric, log, and trace must identify which version handled it. Include attributes such as:
 
-- service và environment.
-- release ID, image digest hoặc build ID.
-- track: stable hay canary.
-- route/API, region/zone và loại client nếu cần phân tích.
-- status class, kết quả nghiệp vụ và dependency quan trọng.
+- service and environment.
+- release ID, image digest, or build ID.
+- track: stable or canary.
+- route/API, region/zone, and client type if needed for analysis.
+- status class, business outcome, and critical dependencies.
 
-Trong Kubernetes, có thể gắn label track và app-version vào Pod, đồng thời thêm annotation release ID và config revision vào Pod template. Ứng dụng hoặc telemetry collector cần đưa các thuộc tính đó vào metric/log/trace. Không dùng tag có độ phân giải quá cao như user ID, order ID hoặc request ID làm label metric Prometheus vì sẽ tạo cardinality lớn; các định danh chi tiết nên nằm trong log/trace có kiểm soát.
+In Kubernetes, attach `track` and `app-version` labels to Pods, and add `release-id` and `config-revision` annotations to the Pod template. Applications or telemetry collectors must propagate those attributes into metrics/logs/traces. Never use ultra-high-resolution tags like user ID, order ID, or request ID as Prometheus metric labels, as they cause high cardinality; detailed identifiers belong in access-controlled logs/traces.
 
-Ví dụ label của hai Deployment:
+Example labels for two Deployments:
 
 ~~~yaml
 metadata:
@@ -47,106 +47,106 @@ metadata:
     config-revision: orders-prod-r17
 ~~~
 
-Stable cần có nhãn tương ứng. Hãy xác nhận metric thực sự có nhãn này bằng cách truy vấn một vài series trước khi mở traffic. Nếu chỉ gắn label trên Pod nhưng collector không chuyển label vào metric, dashboard vẫn có thể không phân biệt được hai nhóm.
+Stable must carry corresponding labels. Confirm metrics actually include these labels by querying a few series before opening traffic. If labels are set on Pods but the collector does not transfer them into metrics, dashboards still cannot separate the two groups.
 
-### 2.2. So sánh trong cùng cửa sổ thời gian
+### 2.2. Comparing within the same time window
 
-Không nên so sánh Canary lúc cao điểm với Stable ở một khung giờ ít tải. Hai nhóm cần được quan sát trong các cửa sổ có điều kiện gần nhau:
+Do not compare Canary during peak hours against Stable during an off-peak window. Both groups should be observed in closely matched conditions:
 
-- Cùng thời gian hoặc cùng chu kỳ tải.
-- Cùng region/zone và loại request nếu có thể.
-- Cùng tập dependency và cấu hình liên quan.
-- Cùng cách tính metric, đơn vị, bộ lọc và thời gian lấy mẫu.
-- Cùng khoảng thời gian đủ dài để bao phủ chu kỳ nghiệp vụ quan trọng.
+- Same time window or load cycle.
+- Same region/zone and request types when possible.
+- Same set of dependencies and related configurations.
+- Identical metric definitions, units, filters, and sampling intervals.
+- Duration long enough to span critical business cycles.
 
-Ví dụ, so sánh checkout của Canary trong 10 phút đầu với checkout của Stable trong 10 phút ngay trước đó có thể sai lệch nếu lưu lượng thay đổi theo giờ. Tốt hơn là quan sát hai nhóm đồng thời, sau đó phân tầng theo route, region, client type hoặc mức tải.
+For example, comparing Canary checkouts in the first 10 minutes with Stable checkouts in the preceding 10 minutes can skew results if traffic fluctuates by hour. Observing both groups concurrently, then stratifying by route, region, client type, or load level, is far better.
 
-### 2.3. Kiểm tra Canary có nhận mẫu request đại diện
+### 2.3. Checking whether Canary receives a representative request sample
 
-Traffic 5% không có nghĩa Canary nhận đúng 5% của mọi loại request. Bộ định tuyến có thể phân phối theo connection, cookie, session, user, header hoặc hash key. Nếu người dùng có session dài, một nhóm người dùng có thể ở lại Canary trong toàn bộ hành trình.
+5% traffic does not mean Canary gets exactly 5% of every request type. Routers may distribute by connection, cookie, session, user, header, or hash key. With long-lived sessions, a subset of users may stay on Canary for an entire journey.
 
-Kiểm tra:
+Verify:
 
-- Tỷ lệ traffic thực tế theo request và theo user/session.
-- Phân bố route, method, payload size, region, client version và loại giao dịch.
-- Tỷ lệ request đọc/ghi, request nhẹ/nặng và request có dependency ngoài.
-- Tỷ lệ request retry hoặc bị cache.
-- Canary có vô tình chỉ nhận request nội bộ hoặc synthetic test không.
+- Actual traffic shares by request and by user/session.
+- Distribution across routes, methods, payload sizes, regions, client versions, and transaction types.
+- Mix of read/write requests, light/heavy requests, and requests hitting external dependencies.
+- Rate of retried or cached requests.
+- Whether Canary accidentally receives only internal requests or synthetic tests.
 
-Nếu Canary chỉ nhận các request đơn giản trong khi Stable xử lý phần lớn giao dịch phức tạp, latency và error rate của hai nhóm không thể so sánh trực tiếp. Cần phân tầng hoặc điều chỉnh cách định tuyến để tạo nhóm mẫu đại diện.
+If Canary receives only simple requests while Stable handles most complex transactions, raw latency and error rates cannot be compared directly. Stratify or adjust routing to achieve a representative sample.
 
-### 2.4. Dùng cùng định nghĩa và mẫu số
+### 2.4. Using identical definitions and denominators
 
-Một metric phải có định nghĩa rõ ràng. Ví dụ error rate có thể là số response 5xx chia tổng request đã xử lý, hoặc số request thất bại chia số request hợp lệ. Hai cách có thể cho kết quả khác nhau.
+Every metric needs an unambiguous definition. For example, error rate might mean 5xx responses divided by total processed requests, or failed requests divided by valid requests. The two formulas can produce different numbers.
 
-Trước khi so sánh, chốt:
+Before comparing, lock down:
 
-- Request nào nằm trong mẫu số: health check, bot, retry nội bộ và synthetic test có được tính không?
-- Lỗi nào được tính: 4xx do người dùng, 5xx của server, timeout, cancel, lỗi nghiệp vụ?
-- Latency bắt đầu/kết thúc ở đâu: gateway, server handler hay toàn bộ hành trình?
-- Đơn vị là request, transaction, user hay session?
-- Metric được tổng hợp theo trung bình, percentile, tỷ lệ hay tổng số?
+- Which requests enter the denominator: are health checks, bots, internal retries, and synthetic tests counted?
+- Which errors count: user 4xx, server 5xx, timeouts, cancellations, business failures?
+- Where latency starts/ends: gateway, server handler, or end-to-end journey?
+- Whether the unit is request, transaction, user, or session.
+- Whether metrics aggregate via average, percentile, rate, or sum.
 
-Không thay định nghĩa metric giữa Stable và Canary. Khi thay instrumentation, phải ghi nhận thay đổi và xác minh dữ liệu trước khi dùng làm gate tự động.
+Never alter metric definitions between Stable and Canary. When instrumentation changes, document the change and verify data before using it as an automated gate.
 
-## 3. So sánh tỷ lệ lỗi
+## 3. Comparing error rates
 
-### 3.1. Những lỗi cần theo dõi
+### 3.1. Errors to monitor
 
-Phân loại lỗi giúp xác định Canary có vấn đề ở code, cấu hình hay dependency:
+Categorizing errors helps pinpoint whether Canary has a code, configuration, or dependency issue:
 
-| Loại lỗi | Cần theo dõi | Cách diễn giải |
+| Error type | What to monitor | Interpretation |
 | --- | --- | --- |
-| HTTP 5xx | 500, 502, 503, 504 theo route | Lỗi server, gateway hoặc backend |
-| Timeout | Request timeout, deadline exceeded | Có thể do xử lý chậm, dependency hoặc pool cạn |
-| Exception | Exception theo loại và stack group | Phát hiện nhánh code mới lỗi |
-| Retry | Retry count, retry success/failure | Retry tăng có thể che giấu lỗi gốc và tạo tải phụ |
-| Dependency | DB, cache, queue, payment, API ngoài | Phân biệt lỗi ứng dụng với sự cố dùng chung |
-| Pod/process | Restart, OOMKilled, crash, probe failure | Phát hiện lỗi khởi động hoặc cạn tài nguyên |
-| Lỗi nghiệp vụ | Tạo đơn thất bại, thanh toán bị từ chối ngoài dự kiến | Có thể không xuất hiện dưới dạng HTTP 5xx |
+| HTTP 5xx | 500, 502, 503, 504 by route | Server, gateway, or backend failures |
+| Timeouts | Request timeouts, deadline exceeded | Possible slow processing, dependency issues, or pool exhaustion |
+| Exceptions | Exceptions by type and stack group | Surfaces bugs in new code paths |
+| Retries | Retry count, retry success/failure | Rising retries can mask root errors and add load |
+| Dependencies | DB, cache, queue, payment, external APIs | Distinguishes app bugs from shared incidents |
+| Pod/process | Restarts, OOMKilled, crashes, probe failures | Catches startup failures or resource exhaustion |
+| Business errors | Failed order creation, unexpected payment declines | May not appear as HTTP 5xx |
 
-4xx cần được phân tích riêng. Một tỷ lệ 4xx tăng có thể phản ánh request không hợp lệ, thay đổi validation hoặc client không tương thích. Không nên gộp mọi 4xx vào lỗi server, nhưng cũng không được bỏ qua nếu v2 thay đổi contract khiến client hợp lệ bị từ chối.
+4xx responses must be analyzed separately. A spike in 4xx can reflect invalid client requests, validation changes, or incompatible clients. Do not lump all 4xx into server errors, yet do not ignore them if v2 broke a contract and started rejecting valid clients.
 
-### 3.2. Tính error rate và chênh lệch
+### 3.2. Calculating error rate and differences
 
-Với một phiên bản:
+For a given version:
 
-[
+\[
 ErrorRate = \frac{FailedRequests}{TotalEligibleRequests} \times 100\%
 \]
 
-So sánh hai phiên bản bằng chênh lệch tuyệt đối:
+Compare the two versions via absolute difference:
 
-[
+\[
 \Delta_{pp} = ErrorRate_{canary} - ErrorRate_{stable}
 \]
 
-và tỷ lệ tương đối:
+and relative change:
 
-[
+\[
 RelativeChange = \frac{ErrorRate_{canary} - ErrorRate_{stable}}{ErrorRate_{stable}}
 \]
 
-Chênh lệch theo điểm phần trăm giúp hiểu mức tăng thực tế. Ví dụ Stable có 0,4% lỗi và Canary có 0,8%: chênh lệch là 0,4 điểm phần trăm, nhưng error rate đã tăng gấp đôi. Cần xem cả hai cách, vì tỷ lệ tương đối có thể rất lớn khi baseline gần 0.
+Percentage-point differences clarify real-world magnitude. For instance, Stable at 0.4% and Canary at 0.8% is a 0.4 percentage-point difference, yet the error rate doubled. Examine both measures, since relative change can look huge when baseline is near 0.
 
-Nếu Stable có 0 lỗi trong mẫu nhỏ, không chia cho 0 để kết luận Canary xấu gấp vô hạn. Hãy xem số request, số lỗi tuyệt đối, khoảng tin cậy và ngưỡng SLO.
+If Stable has 0 errors in a small sample, do not divide by 0 to conclude Canary is infinitely worse. Inspect request counts, absolute error counts, confidence intervals, and SLO thresholds.
 
-### 3.3. Phân biệt lỗi do Canary và lỗi dùng chung
+### 3.3. Distinguishing Canary bugs from shared failures
 
-Khi error rate tăng, kiểm tra:
+When error rates climb, check:
 
-1. Lỗi có tập trung ở nhãn track=canary không?
-2. Lỗi có bắt đầu đúng thời điểm mở traffic Canary không?
-3. Chỉ route hoặc loại request nào bị ảnh hưởng?
-4. Stable có tăng lỗi cùng lúc không?
-5. Database, queue, DNS, gateway hoặc dịch vụ ngoài có sự cố không?
-6. Canary có tạo tải phụ làm dependency chung quá tải không?
+1. Are errors concentrated under `track=canary`?
+2. Did errors begin precisely when Canary traffic opened?
+3. Are only specific routes or request classes affected?
+4. Did Stable's error rate rise at the same time?
+5. Are databases, queues, DNS, gateways, or external services experiencing issues?
+6. Is Canary generating extra load that overwhelms a shared dependency?
 
-Nếu Stable và Canary cùng tăng lỗi, nguyên nhân có thể nằm ở dependency hoặc hạ tầng dùng chung. Tuy nhiên, Canary vẫn có thể là tác nhân gây quá tải dependency. Cần đối chiếu connection, query, retry và request rate theo track trước khi kết luận.
+If both Stable and Canary experience rising errors simultaneously, the root cause may lie in a shared dependency or infrastructure layer. However, Canary might still be the trigger overloading that dependency. Cross-check connections, queries, retries, and request rates by track before concluding.
 
-### 3.4. PromQL minh họa cho error rate
+### 3.4. Illustrative PromQL for error rate
 
-Giả sử ứng dụng xuất metric http_requests_total với label service, track và status:
+Assuming the application exports `http_requests_total` with `service`, `track`, and `status` labels:
 
 ~~~promql
 sum by (track) (
@@ -158,27 +158,27 @@ sum by (track) (
 )
 ~~~
 
-Query trả về tỷ lệ response 5xx theo track trong cửa sổ 5 phút. Điều chỉnh bộ lọc theo metric thực tế; loại health check hoặc traffic nội bộ nếu định nghĩa SLO không tính chúng. Nếu mẫu số bằng 0, kết quả không có ý nghĩa và cần đánh dấu thiếu traffic thay vì xem là 0% lỗi.
+This query returns the 5xx response ratio by track over a 5-minute window. Adjust filters to match real metrics; exclude health checks or internal traffic if your SLO definition omits them. If the denominator is 0, the result is undefined—flag insufficient traffic rather than reporting 0% errors.
 
-## 4. So sánh độ trễ
+## 4. Comparing latency
 
-### 4.1. Không chỉ nhìn latency trung bình
+### 4.1. Do not look solely at average latency
 
-Latency trung bình có thể che khuất một nhóm request rất chậm. Ví dụ phần lớn request mất 50 ms nhưng một số request mất 5 giây; trung bình có thể vẫn trông chấp nhận được trong khi người dùng gặp timeout.
+Average latency can mask a subset of very slow requests. For example, most requests finish in 50 ms while a few take 5 seconds; the average may still look acceptable while users suffer timeouts.
 
-Nên theo dõi:
+Monitor:
 
-- **p50:** trải nghiệm của request ở giữa phân bố.
-- **p90:** 90% request nhanh hơn mức này.
-- **p95:** chỉ báo thường dùng cho latency tail.
-- **p99:** phản ánh nhóm request chậm nhất và dễ phát hiện tail latency.
-- **Max:** hữu ích để điều tra sự cố, nhưng nhạy với một điểm bất thường.
+- **p50:** experience of the median request.
+- **p90:** 90% of requests finish faster than this.
+- **p95:** standard indicator for tail latency.
+- **p99:** reflects the slowest tier and catches tail-latency spikes.
+- **Max:** helpful for incident debugging, though sensitive to single outliers.
 
-So sánh cùng percentile, cùng đơn vị và cùng histogram bucket giữa Stable và Canary. Không so p95 của Canary với average của Stable.
+Compare identical percentiles, units, and histogram buckets between Stable and Canary. Never compare Canary's p95 against Stable's average.
 
-### 4.2. Dùng histogram để tính percentile
+### 4.2. Using histograms to compute percentiles
 
-Với Prometheus histogram, có thể truy vấn p95 theo track:
+With Prometheus histograms, query p95 by track:
 
 ~~~promql
 histogram_quantile(
@@ -189,34 +189,34 @@ histogram_quantile(
 )
 ~~~
 
-Tương tự, thay 0.95 bằng 0.99 để xem p99. Histogram cần có bucket đủ chi tiết ở vùng latency quan trọng. Nếu tất cả bucket đều quá rộng, percentile ước lượng sẽ thiếu chính xác. Kiểm tra unit: metric duration có thể tính bằng giây, mili giây hoặc một đơn vị khác tùy instrumentation.
+Similarly, replace 0.95 with 0.99 for p99. Histograms need granular buckets around critical latency bands. If buckets are too wide, estimated percentiles lose accuracy. Verify units: duration metrics may be in seconds, milliseconds, or another unit depending on instrumentation.
 
-Không lấy trung bình p95 của nhiều Pod để tạo p95 toàn nhóm. Cần tổng hợp histogram bucket rồi tính quantile như ví dụ. Quantile là thống kê phi tuyến; percentile của từng nhóm không thể cộng hoặc trung bình một cách tùy tiện.
+Never average per-Pod p95 values to derive a group-wide p95. Aggregate histogram buckets first, then compute quantiles as shown above. Quantiles are non-linear statistics; subgroup percentiles cannot be arbitrarily summed or averaged.
 
-### 4.3. Tách latency theo từng đoạn
+### 4.3. Breaking down latency by segment
 
-Latency đầu cuối tăng có thể đến từ nhiều nơi:
+End-to-end latency increases can originate in many places:
 
-- Gateway/load balancer queue và TLS handshake.
-- Thời gian xử lý trong application handler.
-- Database query, lock và connection pool.
-- Cache miss hoặc cache cold sau khi Green/Canary khởi động.
-- Gọi API ngoài, DNS, retry và circuit breaker.
-- Queue hoặc tác vụ xử lý bất đồng bộ.
+- Gateway/load balancer queuing and TLS handshakes.
+- Processing time inside application handlers.
+- Database queries, locks, and connection pools.
+- Cache misses or cold caches right after Green/Canary startup.
+- External API calls, DNS, retries, and circuit breakers.
+- Queues or asynchronous processing tasks.
 
-Trace giúp phân biệt đoạn nào chậm hơn. Nếu chỉ thấy tổng latency, đội vận hành có thể rollback ứng dụng trong khi nguyên nhân thực tế là cache cold hoặc dependency đang quá tải.
+Traces help isolate which segment slowed down. Looking only at total latency may push teams to roll back the app when the real culprit is a cold cache or an overloaded dependency.
 
-### 4.4. Đánh giá latency theo loại request
+### 4.4. Evaluating latency by request class
 
-Tách p95/p99 theo route, method hoặc loại giao dịch. Một endpoint đọc danh mục có thể nhanh, trong khi checkout cần nhiều lần gọi database và payment. Gộp hai loại request có tỷ lệ phân bố khác nhau giữa Stable và Canary có thể tạo kết luận sai.
+Split p95/p99 by route, method, or transaction type. A catalog read endpoint may be fast, whereas checkout makes multiple database and payment calls. Pooling two request types whose distribution differs between Stable and Canary leads to false conclusions.
 
-Kiểm tra thêm timeout budget và deadline end-to-end. Nếu Canary xử lý nội bộ nhanh hơn nhưng gọi dependency chậm hơn, request tổng thể vẫn có thể thất bại.
+Also check timeout budgets and end-to-end deadlines. Even if Canary runs faster internally, slower dependency calls can still push overall requests past deadlines.
 
-## 5. So sánh tải và khả năng chịu tải
+## 5. Comparing load and load capacity
 
-### 5.1. Request rate và phân phối traffic
+### 5.1. Request rate and traffic distribution
 
-Đo request per second (RPS) theo track:
+Measure requests per second (RPS) by track:
 
 ~~~promql
 sum by (track) (
@@ -224,34 +224,34 @@ sum by (track) (
 )
 ~~~
 
-Đối chiếu tỷ lệ traffic thực tế với trọng số đã cấu hình. Nếu đặt Canary 5% nhưng quan sát thấy 12%, kiểm tra thuật toán phân phối, sticky session, retry, route rule và cách tính mẫu số.
+Compare actual traffic ratios against configured weights. If Canary is set to 5% yet receives 12%, check distribution algorithms, sticky sessions, retries, route rules, and denominator definitions.
 
-RPS không phản ánh toàn bộ độ khó của tải. Hai nhóm cùng nhận 100 request/giây nhưng một nhóm có payload lớn hơn, query nặng hơn hoặc nhiều request ghi hơn thì mức tải không tương đương.
+RPS alone does not capture load difficulty. Two groups both handling 100 requests/second do not carry equal load if one processes larger payloads, heavier queries, or more write operations.
 
-### 5.2. Concurrency, queue và connection
+### 5.2. Concurrency, queues, and connections
 
-Theo dõi:
+Monitor:
 
-- Request đang xử lý đồng thời và thời gian chờ trong server queue.
-- Worker concurrency, số thread/goroutine đang hoạt động.
-- Queue lag, số message chờ, tốc độ consume và dead-letter.
-- Database active connections, pool wait time, transaction và lock.
-- Cache operation rate, hit/miss, eviction và connection.
-- External API rate limit, retry và thời gian phản hồi.
+- Concurrent in-flight requests and server queue wait times.
+- Worker concurrency and active thread/goroutine counts.
+- Queue lag, pending message counts, consumption rates, and dead-letters.
+- Active database connections, pool wait times, transactions, and locks.
+- Cache operation rates, hit/miss ratios, evictions, and connections.
+- External API rate limits, retries, and response times.
 
-Nếu Canary có RPS thấp nhưng concurrency hoặc queue lag cao, có thể request mới bị giữ lâu hơn. Nếu cả hai track cùng chậm, kiểm tra dependency dùng chung và tổng tải do hai nhóm tạo ra.
+If Canary shows low RPS yet high concurrency or queue lag, requests may be stalling longer. If both tracks slow down simultaneously, inspect shared dependencies and combined load from both groups.
 
-### 5.3. Tài nguyên trên mỗi đơn vị công việc
+### 5.3. Resources per unit of work
 
-So sánh CPU, memory, throttling và restart, nhưng nên chuẩn hóa theo request hoặc transaction thành công. Ví dụ:
+Compare CPU, memory, throttling, and restarts, normalized per request or successful transaction. For example:
 
-[
+\[
 CPUPerRequest = \frac{CPUSeconds}{SuccessfulRequests}
 \]
 
-Một phiên bản có CPU cao hơn chưa chắc kém nếu nó hoàn thành nhiều công việc hơn. Ngược lại, CPU thấp có thể do request bị chặn hoặc lỗi sớm. Luôn đọc tài nguyên cùng throughput, latency và kết quả nghiệp vụ.
+Higher CPU usage does not automatically mean a version is worse if it completes more work. Conversely, low CPU might result from blocked requests or early failures. Always read resource metrics alongside throughput, latency, and business outcomes.
 
-Các query PromQL minh họa sau giả định telemetry đã gắn track vào container metrics:
+The illustrative PromQL queries below assume telemetry attaches `track` to container metrics:
 
 ~~~promql
 sum by (track) (
@@ -265,58 +265,58 @@ sum by (track) (
 )
 ~~~
 
-Nếu metric container không có nhãn track, cần bổ sung relabeling hoặc join với metadata Pod theo cách phù hợp với hệ thống giám sát. Không giả định mọi Prometheus setup đều có cùng label.
+If container metrics lack a `track` label, add relabeling or join with Pod metadata as appropriate for your monitoring stack. Do not assume every Prometheus setup exposes identical labels.
 
-## 6. So sánh chỉ báo nghiệp vụ
+## 6. Comparing business indicators
 
-### 6.1. Vì sao chỉ số nghiệp vụ quan trọng?
+### 6.1. Why do business metrics matter?
 
-Một phiên bản có thể trả HTTP 200 nhưng vẫn xử lý sai nghiệp vụ. Ví dụ:
+A version can return HTTP 200 and still fail business logic. Examples:
 
-- Checkout trả thành công nhưng không tạo đơn.
-- Đơn được tạo hai lần do retry hoặc xử lý trùng.
-- Thanh toán bị từ chối nhiều hơn do request signature sai.
-- Người dùng không thể áp mã giảm giá hoặc không nhận được xác nhận.
-- Hệ thống ghi nhận doanh thu sai hoặc tạo hoàn tiền ngoài ý muốn.
+- Checkout returns success without creating an order.
+- Orders get duplicated due to retries or double processing.
+- Payments fail more often due to wrong request signatures.
+- Users cannot apply promo codes or never receive confirmations.
+- Revenue is recorded inaccurately or unintended refunds are triggered.
 
-Vì vậy, Canary cần được so sánh theo các bước quan trọng trong hành trình người dùng, không chỉ theo HTTP status.
+Therefore, Canary must be compared across key steps of the user journey, not HTTP status codes alone.
 
-### 6.2. Chọn KPI và mẫu số phù hợp
+### 6.2. Choosing appropriate KPIs and denominators
 
-| Hành trình | Chỉ báo cần so sánh | Mẫu số gợi ý |
+| Journey | Indicators to compare | Suggested denominator |
 | --- | --- | --- |
-| Đăng nhập | Login success rate, token issue failure | Số lần đăng nhập hợp lệ được thử |
-| Tìm kiếm | Search success, kết quả rỗng bất thường, latency | Số truy vấn tìm kiếm hợp lệ |
-| Checkout | Checkout completion rate, validation failure | Số phiên checkout bắt đầu |
-| Tạo đơn | Order creation success, duplicate order | Số yêu cầu tạo đơn hợp lệ hoặc idempotency key |
-| Thanh toán | Authorization/capture success, timeout, duplicate charge | Số payment attempt hợp lệ |
-| Giao hàng | Tỷ lệ tạo shipment, cập nhật trạng thái đúng | Số đơn đủ điều kiện giao |
-| Hỗ trợ | Refund, cancellation, ticket phát sinh sau release | Số giao dịch/đơn tương ứng |
+| Login | Login success rate, token issuance failures | Valid login attempts |
+| Search | Search success, anomalous empty results, latency | Valid search queries |
+| Checkout | Checkout completion rate, validation failures | Initiated checkout sessions |
+| Order creation | Order creation success, duplicate orders | Valid order requests or idempotency keys |
+| Payment | Authorization/capture success, timeouts, duplicate charges | Valid payment attempts |
+| Fulfillment | Shipment creation rate, accurate status updates | Eligible orders for shipment |
+| Support | Post-release refunds, cancellations, support tickets | Corresponding transactions/orders |
 
-Chỉ số phải có định nghĩa thống nhất giữa hai phiên bản. Ví dụ checkout completion có thể tính theo user session, checkout attempt hoặc order; không trộn các mẫu số này.
+Metrics must share consistent definitions across both versions. For example, checkout completion might be measured per user session, checkout attempt, or order; never mix denominators.
 
-### 6.3. Đo chuyển đổi theo cohort
+### 6.3. Measuring conversion by cohort
 
-Nếu Canary được phân theo user/session, nên giữ cùng một user trong cùng cohort trong suốt hành trình. Nếu request đầu tiên đi vào Stable nhưng bước thanh toán sau đó lại đi vào Canary, việc quy kết kết quả cuối cùng cho một phiên bản sẽ khó chính xác.
+When Canary is split by user/session, keep the same user in the same cohort throughout the entire journey. If the first request hits Stable and the subsequent payment step hits Canary, attributing the final outcome to one version becomes inaccurate.
 
-Một cách làm là gắn cohort hoặc release assignment vào session, sau đó ghi nhận kết quả cuối hành trình. Cần bảo vệ dữ liệu cá nhân và tránh đưa định danh người dùng vào metric label có cardinality cao; dùng hệ thống phân tích hoặc log/warehouse được kiểm soát cho phân tích cohort.
+One approach binds the cohort or release assignment to the session, then records the journey's final outcome. Protect personal data and avoid putting user identifiers into high-cardinality metric labels; use access-controlled analytics systems or log/warehouse pipelines for cohort analysis.
 
-### 6.4. Theo dõi lỗi nghiệp vụ và side effect
+### 6.4. Monitoring business errors and side effects
 
-Đặt guardrail cho:
+Set guardrails for:
 
-- Giao dịch trùng hoặc số tiền bị tính sai.
-- Đơn hàng thiếu bản ghi hoặc trạng thái không hợp lệ.
-- Tỷ lệ payment failure và timeout.
-- Refund/cancel tăng bất thường.
-- Event bị phát hai lần, message vào dead-letter.
-- Sai lệch giữa order, payment và ledger.
+- Duplicate transactions or miscalculated monetary amounts.
+- Orders missing records or stuck in invalid states.
+- Payment failure and timeout rates.
+- Unusual spikes in refunds/cancellations.
+- Duplicate event emissions or messages landing in dead-letter queues.
+- Mismatches across orders, payments, and ledgers.
 
-Một lỗi nghiêm trọng như charge trùng hoặc mất dữ liệu có thể cần dừng Canary ngay cả khi sample size còn nhỏ. Không chờ đủ thời gian thống kê nếu đã có bằng chứng về rủi ro không thể chấp nhận.
+A single severe failure such as a double charge or data loss can justify stopping Canary even when sample size is still small. Do not wait for statistical significance when unacceptable risk is already proven.
 
-### 6.5. Ví dụ metric nghiệp vụ
+### 6.5. Business metric example
 
-Giả sử ứng dụng phát các counter orders_created_total và checkout_attempts_total có nhãn track. Có thể tính tỷ lệ tạo đơn trên số checkout attempt:
+Suppose the app emits `orders_created_total` and `checkout_attempts_total` counters tagged with `track`. Order creation ratio per checkout attempt can be queried as:
 
 ~~~promql
 sum by (track) (
@@ -328,209 +328,209 @@ sum by (track) (
 )
 ~~~
 
-Metric minh họa cần được thiết kế cẩn thận: counter orders_created_total có thể tăng ở thời điểm tạo đơn, còn checkout_attempts_total có thể tính theo attempt đã retry. Nếu hai metric không dùng cùng một định nghĩa đơn vị, tỷ lệ này không phải conversion rate chính xác. Với hành trình nhiều bước, phân tích event theo session/transaction trong hệ thống analytics có thể phù hợp hơn một phép chia counter đơn giản.
+Illustrative metrics must be designed carefully: `orders_created_total` might increment upon creation while `checkout_attempts_total` might count retried attempts. If both counters do not share the same unit definition, this ratio is not an accurate conversion rate. For multi-step journeys, event analysis by session/transaction in an analytics platform is often more suitable than dividing raw counters.
 
-## 7. Thống kê, sample size và tránh kết luận sai
+## 7. Statistics, sample size, and avoiding false conclusions
 
-### 7.1. Canary nhỏ có thể có quá ít mẫu
+### 7.1. Small Canaries can have too few samples
 
-Nếu dịch vụ chỉ có 20 request mỗi phút, 5% traffic tương đương khoảng một request mỗi phút. Quan sát 5 phút sẽ có quá ít mẫu để đánh giá error rate hoặc p99 đáng tin cậy. Không nên tăng traffic chỉ vì chưa thấy lỗi.
+If a service handles only 20 requests per minute, 5% traffic equals roughly one request per minute. Observing for 5 minutes yields far too few samples to reliably assess error rates or p99. Do not increase traffic merely because no errors have surfaced.
 
-Trước rollout, ước tính:
+Before rollout, estimate:
 
-- RPS tổng và số request Canary nhận trong cửa sổ.
-- Số giao dịch nghiệp vụ hoàn tất, không chỉ số request.
-- Tần suất sự kiện hiếm như thanh toán, refund hoặc tạo shipment.
-- Thời gian cần để một user/session hoàn tất hành trình.
-- Chu kỳ tải cao/thấp và các tác vụ định kỳ.
+- Total RPS and Canary requests received per window.
+- Completed business transactions, not just HTTP requests.
+- Frequency of rare events such as payments, refunds, or shipments.
+- Time needed for a user/session to complete a journey.
+- Peak/off-peak cycles and periodic tasks.
 
-Với sự kiện hiếm, có thể cần traffic cao hơn, thời gian quan sát dài hơn hoặc kiểm thử có kiểm soát riêng. Không tăng traffic production vượt ngưỡng an toàn chỉ để đạt sample size.
+For rare events, higher traffic, longer observation windows, or separate controlled tests may be needed. Never push production traffic past safety bounds solely to gather samples.
 
-### 7.2. Khoảng tin cậy và mức chênh lệch có ý nghĩa
+### 7.2. Confidence intervals and meaningful deltas
 
-Error rate là tỷ lệ trên một số lượng request. Khi số mẫu nhỏ, khoảng bất định lớn. Ví dụ 1 lỗi trong 20 request tương ứng 5%, nhưng 1 lỗi trong 20.000 request tương ứng 0,005%. Chỉ nhìn số lỗi tuyệt đối hoặc tỷ lệ mà không nhìn sample size đều dễ gây hiểu nhầm.
+Error rate is a proportion over a sample count. At low sample counts, uncertainty is wide. For example, 1 error in 20 requests is 5%, whereas 1 error in 20,000 requests is 0.005%. Looking at absolute error counts or rates without sample size easily misleads.
 
-Với metric tỷ lệ, có thể dùng khoảng tin cậy nhị thức hoặc phương pháp phù hợp với số mẫu nhỏ. Với latency, có thể dùng phân bố histogram, bootstrap hoặc so sánh percentile trên các mẫu đủ lớn. Cần xác định trước mức suy giảm có ý nghĩa thực tế thay vì thay ngưỡng sau khi đã nhìn kết quả.
+For proportion metrics, use binomial confidence intervals or small-sample methods. For latency, inspect histogram distributions, bootstrapping, or percentile comparisons on adequately sized samples. Predefine practically significant degradation rather than shifting thresholds after seeing results.
 
-Không nhất thiết mọi lần phát hành phải chạy kiểm định thống kê phức tạp. Nhưng nhóm vận hành cần biết kết quả hiện tại có đủ dữ liệu để kết luận hay chưa.
+Not every release requires complex statistical hypothesis testing. However, the operations team must know whether current data is sufficient to support a decision.
 
-### 7.3. Tránh các bẫy phân tích
+### 7.3. Avoiding analytical traps
 
-- **Simpson's paradox:** tỷ lệ request giữa route/region khác nhau có thể khiến số liệu tổng đảo ngược kết luận theo từng nhóm. Hãy phân tầng khi phân bố tải không cân bằng.
-- **Survivorship bias:** chỉ nhìn request hoàn tất sẽ bỏ qua request timeout hoặc bị drop trước khi ghi metric. Đếm cả request được nhận và request thất bại ở gateway.
-- **Retry masking:** retry thành công có thể che lỗi lần đầu. Theo dõi cả retry rate và tỷ lệ thành công cuối.
-- **Cache bias:** Canary vừa khởi động có cache lạnh, còn Stable đã warm; phân biệt tác động warm-up với regression lâu dài.
-- **Time-of-day bias:** so sánh hai thời điểm tải khác nhau có thể làm lệch kết quả.
-- **Multiple comparisons:** xem quá nhiều metric rồi chỉ chọn metric đẹp có thể dẫn tới kết luận sai. Chốt trước các guardrail chính.
-- **Low denominator:** một giao dịch lỗi trên vài giao dịch tạo tỷ lệ rất cao nhưng chưa đủ để suy rộng; vẫn phải đánh giá mức độ nghiêm trọng.
+- **Simpson's paradox:** differing request shares across routes/regions can reverse conclusions when aggregated. Stratify whenever load distribution is unbalanced.
+- **Survivorship bias:** looking only at completed requests misses timeouts or drops before metrics are recorded. Count both accepted requests and gateway-level failures.
+- **Retry masking:** successful retries can hide initial failures. Track both retry rate and final success rate.
+- **Cache bias:** a newly started Canary has a cold cache while Stable is warm; distinguish warm-up effects from lasting regressions.
+- **Time-of-day bias:** comparing two windows with different traffic profiles skews outcomes.
+- **Multiple comparisons:** inspecting dozens of metrics and cherry-picking favorable ones leads to false conclusions. Lock in core guardrails upfront.
+- **Low denominator:** one failed transaction out of a few produces a huge percentage yet lacks statistical power; still evaluate its severity.
 
-## 8. Dashboard so sánh Stable và Canary
+## 8. Stable vs. Canary comparison dashboard
 
-Một dashboard hữu ích nên cho phép nhìn song song hai nhóm trên cùng cửa sổ thời gian. Gợi ý bố cục:
+A useful dashboard places both groups side by side over the same time window. Suggested layout:
 
-| Panel | Cách hiển thị | Mục đích |
+| Panel | Display | Purpose |
 | --- | --- | --- |
-| Traffic share | RPS và phần trăm request theo track | Xác nhận route weight thực tế |
-| Error rate | 5xx/timeout/retry theo track, kèm số request | Phát hiện lỗi mới và xem sample size |
-| Latency | p50/p95/p99 theo track và route | Phát hiện suy giảm tail latency |
-| Saturation | CPU, memory, throttling, restart, connection | Phát hiện cạn tài nguyên |
-| Dependency | DB latency, pool wait, queue lag, API ngoài | Tìm nguyên nhân dùng chung hoặc do phiên bản |
-| Business funnel | Checkout, order, payment success theo cohort | Xác nhận hành trình người dùng |
-| Data integrity | Duplicate, invalid state, reconciliation mismatch | Phát hiện lỗi nghiệp vụ nghiêm trọng |
-| Release context | Release ID, digest, config revision, thời điểm đổi weight | Liên hệ tín hiệu với thay đổi phát hành |
+| Traffic share | RPS and request percentage by track | Confirm actual route weights |
+| Error rate | 5xx/timeouts/retries by track, with request counts | Catch new bugs and show sample size |
+| Latency | p50/p95/p99 by track and route | Catch tail-latency regressions |
+| Saturation | CPU, memory, throttling, restarts, connections | Detect resource exhaustion |
+| Dependencies | DB latency, pool wait, queue lag, external APIs | Isolate shared vs. version-specific issues |
+| Business funnel | Checkout, order, payment success by cohort | Validate user journeys |
+| Data integrity | Duplicates, invalid states, reconciliation mismatches | Catch severe business logic bugs |
+| Release context | Release ID, digest, config revision, weight-change timestamps | Correlate signals with release events |
 
-Dashboard phải hiển thị số mẫu. Một đường error rate 0% với 4 request không có cùng ý nghĩa với 0% trên một triệu request. Nên có chú thích thời điểm thay đổi tỷ trọng traffic và các sự kiện như migration, config update hoặc sự cố dependency.
+Dashboards must display sample counts. A 0% error line over 4 requests does not mean the same thing as 0% over a million requests. Add annotations for traffic weight changes and events like migrations, config updates, or dependency incidents.
 
-## 9. Quy trình tăng traffic và ra quyết định
+## 9. Traffic ramp-up and decision workflow
 
-### 9.1. Tăng traffic theo từng nấc
+### 9.1. Stepping up traffic
 
-Một ví dụ rollout có thể là:
+An example rollout could be:
 
 ~~~text
 Stable 100% / Canary 0%
         |
-Stable 99% / Canary 1%   → kiểm tra routing và health cơ bản
+Stable 99% / Canary 1%   → verify basic routing and health
         |
-Stable 95% / Canary 5%   → so sánh lỗi, latency, tài nguyên
+Stable 95% / Canary 5%   → compare errors, latency, resources
         |
-Stable 90% / Canary 10%  → xác nhận mẫu request và business KPI
+Stable 90% / Canary 10%  → confirm request samples and business KPIs
         |
-Stable 75% / Canary 25%  → đánh giá capacity và dependency
+Stable 75% / Canary 25%  → assess capacity and dependencies
         |
-Stable 50% / Canary 50%  → kiểm tra tải gần cân bằng
+Stable 50% / Canary 50%  → test near-balanced load
         |
-Stable 0% / Canary 100%  → hoàn tất chuyển đổi, tiếp tục quan sát
+Stable 0% / Canary 100%  → complete cutover, continue observing
 ~~~
 
-Tỷ lệ và thời gian giữ mỗi nấc phụ thuộc traffic, SLO, độ rủi ro và khả năng routing. Không cần dùng tất cả nấc nếu release nhỏ và dữ liệu đủ nhanh; cũng không được tăng nấc chỉ vì đã hết một khoảng thời gian nếu guardrail chưa đạt.
+Percentages and hold times depend on traffic, SLOs, risk, and routing capability. Skipping intermediate steps is acceptable for small releases with fast data; never step up simply because time elapsed if guardrails have not passed.
 
-### 9.2. Ma trận quyết định
+### 9.2. Decision matrix
 
-| Tín hiệu | Điều kiện tiếp tục | Điều kiện giữ hoặc dừng | Hành động |
+| Signal | Condition to continue | Condition to hold or stop | Action |
 | --- | --- | --- | --- |
-| Error rate | Canary nằm trong SLO và không suy giảm đáng kể so với Stable | 5xx/timeout vượt ngưỡng hoặc có lỗi nghiêm trọng | Giữ weight; nếu vượt guardrail thì giảm về 0 |
-| Latency | p95/p99 trong ngân sách và chênh lệch chấp nhận được | Tail latency tăng kéo dài hoặc vượt deadline | Điều tra route/dependency; dừng tăng traffic |
-| Traffic/load | Canary nhận đúng tỷ lệ và loại request đại diện | Routing lệch, sample quá ít hoặc concurrency tăng bất thường | Sửa phân phối hoặc kéo dài cửa sổ quan sát |
-| Resource | CPU/memory/connection có headroom | Throttling, OOM, queue lag hoặc dependency saturation | Không tăng traffic; tối ưu hoặc rollback |
-| Business KPI | Funnel và tỷ lệ hoàn tất đạt baseline/SLO | Payment/order failure, duplicate hoặc data integrity issue | Dừng ngay với lỗi nghiêm trọng; đối soát dữ liệu |
-| Telemetry | Metrics/log/trace đầy đủ theo track | Thiếu nhãn, mất metric hoặc dashboard không đáng tin | Không promotion cho tới khi có quan sát đủ |
+| Error rate | Canary within SLO with no significant regression vs. Stable | 5xx/timeouts breach thresholds or critical bugs occur | Hold weight; drop to 0 if guardrails fail |
+| Latency | p95/p99 within budget and acceptable delta | Sustained tail-latency jump or deadline breaches | Investigate route/dependencies; halt traffic increase |
+| Traffic/load | Canary receives expected ratio and representative request mix | Skewed routing, too few samples, or abnormal concurrency spike | Fix distribution or extend observation window |
+| Resources | CPU/memory/connections retain headroom | Throttling, OOM, queue lag, or dependency saturation | Do not add traffic; optimize or roll back |
+| Business KPIs | Funnel and completion rates meet baseline/SLO | Payment/order failures, duplicates, or data integrity bugs | Stop immediately on severe bugs; reconcile data |
+| Telemetry | Complete metrics/logs/traces tagged by track | Missing labels, dropped metrics, or untrusted dashboards | Do not promote until observability is restored |
 
-### 9.3. Ngưỡng minh họa, không phải chuẩn chung
+### 9.3. Illustrative thresholds, not universal standards
 
-Một nhóm có thể định nghĩa ví dụ:
+A team might define examples such as:
 
-- Canary 5xx không cao hơn Stable quá 0,3 điểm phần trăm trong cửa sổ 10 phút có đủ mẫu.
-- p95 không tăng quá 15% và vẫn nằm trong SLO.
-- Tỷ lệ checkout thành công không giảm quá mức đã được chủ nghiệp vụ chấp thuận.
-- Không có duplicate payment, mất đơn hoặc trạng thái dữ liệu bất hợp lệ.
-- CPU throttling, memory và DB connection còn headroom cho nấc traffic kế tiếp.
+- Canary 5xx does not exceed Stable by more than 0.3 percentage points over a 10-minute window with adequate samples.
+- p95 increases by no more than 15% and remains within SLO.
+- Checkout completion rate does not fall past the business owner's approved limit.
+- Zero duplicate payments, lost orders, or invalid data states.
+- CPU throttling, memory, and DB connections retain headroom for the next traffic step.
 
-Các con số này chỉ minh họa cách tạo guardrail. Hãy đặt ngưỡng dựa trên baseline, SLO, mức biến động bình thường, số lượng mẫu và tác động kinh doanh của dịch vụ. Một lỗi thanh toán trùng có thể là điều kiện dừng ngay, dù tỷ lệ tổng chưa vượt ngưỡng thống kê.
+These numbers only illustrate how guardrails are structured. Set thresholds from your service's baseline, SLOs, normal variance, sample volumes, and business impact. A single duplicate payment can be an immediate stop trigger even if aggregate rates haven't tripped statistical limits.
 
-### 9.4. Tự động hóa promotion và rollback
+### 9.4. Automating promotion and rollback
 
-Pipeline có thể đánh giá các guardrail đã định trước:
+Pipelines can evaluate predefined guardrails:
 
-1. Xác minh Canary có đủ traffic và sample size.
-2. Đọc error rate, latency, saturation và business KPI.
-3. So sánh với Stable trong cùng cửa sổ và cùng phân tầng.
-4. Nếu tất cả điều kiện đạt, yêu cầu phê duyệt hoặc tăng tỷ trọng theo chính sách.
-5. Nếu một guardrail quan trọng thất bại, giữ hoặc giảm traffic Canary.
-6. Ghi lại metric, release ID, thời điểm và lý do quyết định.
+1. Verify Canary has sufficient traffic and sample size.
+2. Read error rate, latency, saturation, and business KPIs.
+3. Compare against Stable over the same window and strata.
+4. If all conditions pass, request approval or step up weight per policy.
+5. If a critical guardrail fails, hold or decrease Canary traffic.
+6. Log metrics, release ID, timestamps, and decision rationale.
 
-Không tự động promotion khi metric bị thiếu, stale hoặc không có mẫu. “Không có dữ liệu” không đồng nghĩa “không có lỗi”. Với rollback tự động, cần kiểm soát false positive, ngưỡng thời gian và cơ chế chống dao động tăng/giảm weight liên tục.
+Never auto-promote when metrics are missing, stale, or lack samples. "No data" does not equal "no errors." For automated rollback, guard against false positives, short window noise, and weight oscillation loops.
 
-## 10. Ví dụ phân tích: Canary của dịch vụ orders
+## 10. Analysis example: Canary for the orders service
 
-Giả sử Stable nhận 95% traffic, Canary nhận 5%. Trong 15 phút:
+Suppose Stable receives 95% traffic and Canary receives 5%. Over 15 minutes:
 
-| Chỉ số | Stable | Canary | Nhận xét |
+| Metric | Stable | Canary | Notes |
 | --- | ---: | ---: | --- |
-| Request | 180.000 | 9.400 | Canary gần tỷ lệ dự kiến nhưng cần kiểm tra loại request |
-| HTTP 5xx | 0,25% | 0,70% | Canary cao hơn 0,45 điểm phần trăm |
-| p95 latency | 180 ms | 245 ms | Canary chậm hơn khoảng 36% |
-| CPU trung bình | 42% | 61% | Canary dùng CPU cao hơn, cần chuẩn hóa theo request |
-| Checkout success | 98,2% | 96,1% | Chỉ báo nghiệp vụ suy giảm |
-| Duplicate order | 0 | 3 | Tín hiệu toàn vẹn dữ liệu cần dừng và điều tra |
+| Requests | 180,000 | 9,400 | Canary is near target ratio, though request mix needs checking |
+| HTTP 5xx | 0.25% | 0.70% | Canary is 0.45 percentage points higher |
+| p95 latency | 180 ms | 245 ms | Canary is roughly 36% slower |
+| Average CPU | 42% | 61% | Canary uses more CPU; normalize per request |
+| Checkout success | 98.2% | 96.1% | Business metric degraded |
+| Duplicate orders | 0 | 3 | Data integrity signal requiring stop and investigation |
 
-Kết luận: không tăng traffic. Duplicate order là lỗi nghiệp vụ nghiêm trọng; cần giảm Canary về 0 hoặc chuyển route về Stable theo runbook, đồng thời đối soát ba đơn bị trùng. Sau đó kiểm tra idempotency, retry và transaction logic. Error rate và latency cũng cho thấy regression nhưng không giải thích hết tác động dữ liệu.
+Conclusion: do not increase traffic. Duplicate orders are a severe business error; drop Canary to 0 or shift routing back to Stable per the runbook, and reconcile the three duplicate orders. Next, inspect idempotency, retries, and transaction logic. Error rate and latency also indicate regressions, though they alone do not capture the full data impact.
 
-Nếu chỉ nhìn dashboard tổng, error rate toàn hệ thống có thể chỉ tăng nhẹ do Canary chiếm 5%. Vì vậy, dashboard phải tách track và hiển thị số mẫu, không chỉ một đường tổng.
+Looking only at an aggregate dashboard might show just a slight overall error uptick because Canary is only 5%. Thus, dashboards must separate tracks and show sample counts rather than a single combined line.
 
-Ví dụ thứ hai: Canary có p95 cao hơn Stable trong 3 phút đầu nhưng cache hit rate thấp, sau warm-up thì p95 trở lại baseline, trong khi error rate và business KPI ổn định. Có thể giữ nguyên tỷ trọng và quan sát thêm thay vì rollback ngay, miễn là cache cold đã được dự tính, không vượt SLO và không gây tải nguy hiểm cho dependency.
+Second example: Canary shows higher p95 than Stable during the first 3 minutes alongside a low cache hit rate, then after warm-up p95 returns to baseline while error rate and business KPIs remain stable. Holding weight and observing further rather than rolling back immediately is reasonable, provided cold caches were anticipated, SLOs are not breached, and dependencies are not endangered.
 
-## 11. Bài thực hành: xây dựng dashboard và quyết định Canary
+## 11. Practice: building dashboards and making Canary decisions
 
-**Bối cảnh:** dịch vụ orders có hai Deployment stable và canary, một gateway hỗ trợ weighted routing, Prometheus/Grafana thu thập metrics. Ứng dụng phát request counter, duration histogram và business counters theo track.
+**Context:** the `orders` service has `stable` and `canary` Deployments, a gateway supporting weighted routing, and Prometheus/Grafana collecting metrics. The app emits request counters, duration histograms, and business counters tagged by `track`.
 
-### Phần A – Instrumentation
+### Part A – Instrumentation
 
-1. Gắn release ID, app-version và track vào Pod/telemetry.
-2. Xác nhận request metric có status, route và track.
-3. Xác nhận duration histogram có bucket phù hợp với SLO.
-4. Xác nhận metric nghiệp vụ có định nghĩa và mẫu số rõ ràng.
-5. Kiểm tra metric cardinality; không dùng user ID/order ID làm label.
+1. Tag `release-id`, `app-version`, and `track` on Pods/telemetry.
+2. Verify request metrics include `status`, `route`, and `track`.
+3. Verify duration histograms have buckets aligned with SLOs.
+4. Verify business metrics have explicit definitions and denominators.
+5. Audit metric cardinality; never use user ID/order ID as labels.
 
-### Phần B – Dashboard
+### Part B – Dashboard
 
-1. Tạo panel RPS và traffic share theo track.
-2. Tạo panel error rate 5xx/timeout kèm số request.
-3. Tạo panel p50/p95/p99 theo track và route.
-4. Tạo panel CPU/memory/throttling/restart và dependency saturation.
-5. Tạo panel checkout/order/payment success và duplicate/data integrity.
-6. Thêm annotation khi traffic weight hoặc release config thay đổi.
+1. Build panels for RPS and traffic share by track.
+2. Build panels for 5xx/timeout error rates alongside request counts.
+3. Build panels for p50/p95/p99 by track and route.
+4. Build panels for CPU/memory/throttling/restarts and dependency saturation.
+5. Build panels for checkout/order/payment success and duplicates/data integrity.
+6. Add annotations whenever traffic weights or release configs change.
 
-### Phần C – Thực hiện Canary
+### Part C – Executing Canary
 
-1. Mở 1% traffic vào Canary và xác nhận tỷ lệ thực tế.
-2. Giữ nấc đủ lâu để có sample đại diện; so sánh stable/canary cùng thời gian.
-3. Tăng lên 5% rồi 10% chỉ khi guardrail đạt.
-4. Mô phỏng lỗi latency, lỗi 5xx hoặc duplicate order trong môi trường lab.
-5. Quan sát pipeline giữ weight hay rollback theo điều kiện đã đặt.
+1. Open 1% traffic to Canary and confirm actual share.
+2. Hold long enough for representative samples; compare stable/canary concurrently.
+3. Step to 5% then 10% only when guardrails pass.
+4. Simulate latency spikes, 5xx errors, or duplicate orders in the lab environment.
+5. Observe the pipeline holding weight or rolling back per configured rules.
 
-### Phần D – Viết quyết định phát hành
+### Part D – Documenting the release decision
 
-Ghi:
+Record:
 
-- Release ID, digest, config revision và thời điểm.
-- Tỷ lệ traffic thực tế, số request và cohort.
-- Chênh lệch error rate, p95/p99, CPU/request và business KPI.
-- Dependency hoặc sự kiện môi trường có thể ảnh hưởng kết quả.
-- Quyết định tiếp tục, giữ, dừng hay rollback và lý do.
+- Release ID, digest, config revision, and timestamps.
+- Actual traffic share, request counts, and cohorts.
+- Deltas in error rate, p95/p99, CPU/request, and business KPIs.
+- Dependencies or environmental events that may have influenced outcomes.
+- Decision to continue, hold, stop, or roll back and rationale.
 
-**Tiêu chí hoàn thành:** người học tạo được phép so sánh công bằng giữa hai phiên bản; giải thích được sai lệch do mẫu, traffic mix và dependency; đọc được lỗi, latency, tải và business KPI; thiết lập guardrail có căn cứ; và đưa ra quyết định promotion/rollback có bằng chứng.
+**Completion criteria:** learners construct fair comparisons between both versions; explain skew from sample size, traffic mix, and dependencies; interpret errors, latency, load, and business KPIs; define justified guardrails; and make evidence-backed promotion/rollback decisions.
 
-## 12. Checklist so sánh trước khi tăng traffic
+## 12. Comparison checklist before ramping traffic
 
-### Chất lượng dữ liệu đo
+### Measurement data quality
 
-- [ ] Stable và Canary có nhãn track, release ID và config revision.
-- [ ] Cùng định nghĩa metric, đơn vị, mẫu số và cửa sổ thời gian.
-- [ ] Traffic mix, route, region và cohort đủ đại diện.
-- [ ] Dashboard hiển thị sample size và thời điểm đổi weight.
-- [ ] Không có metric stale, mất dữ liệu hoặc cardinality bất thường.
+- [ ] Stable and Canary carry `track`, `release-id`, and `config-revision` labels.
+- [ ] Identical metric definitions, units, denominators, and time windows.
+- [ ] Representative traffic mix, routes, regions, and cohorts.
+- [ ] Dashboards show sample sizes and weight-change timestamps.
+- [ ] No stale metrics, missing data, or abnormal cardinality.
 
-### Kỹ thuật
+### Technical
 
-- [ ] Error rate 5xx, timeout, retry và exception được so sánh theo track.
-- [ ] p50/p95/p99 được so sánh từ histogram phù hợp.
-- [ ] RPS, concurrency, queue lag và dependency load được quan sát.
-- [ ] CPU, memory, throttling, restart và connection pool còn headroom.
+- [ ] 5xx, timeout, retry, and exception rates compared by track.
+- [ ] p50/p95/p99 compared from properly bucketed histograms.
+- [ ] RPS, concurrency, queue lag, and dependency load observed.
+- [ ] CPU, memory, throttling, restarts, and connection pools retain headroom.
 
-### Nghiệp vụ
+### Business
 
-- [ ] Checkout/order/payment KPI dùng mẫu số và cohort nhất quán.
-- [ ] Duplicate, invalid state, refund và side effect được theo dõi.
-- [ ] Các lỗi nghiêm trọng có điều kiện dừng ngay.
-- [ ] Có người sở hữu và phê duyệt ngưỡng nghiệp vụ.
+- [ ] Checkout/order/payment KPIs use consistent denominators and cohorts.
+- [ ] Duplicates, invalid states, refunds, and side effects tracked.
+- [ ] Severe bugs have immediate stop triggers.
+- [ ] Business thresholds have designated owners and approvals.
 
-### Quyết định
+### Decision
 
-- [ ] Guardrail và mức suy giảm chấp nhận được được chốt trước rollout.
-- [ ] Sample size đủ hoặc có ghi rõ kết quả chưa kết luận.
-- [ ] Có ngưỡng giữ, tăng, giảm và rollback traffic.
-- [ ] Promotion không diễn ra khi thiếu telemetry.
-- [ ] Quyết định và bằng chứng được lưu cùng release record.
+- [ ] Guardrails and acceptable degradation agreed prior to rollout.
+- [ ] Sample size sufficient or explicitly marked inconclusive.
+- [ ] Thresholds defined to hold, increase, reduce, and roll back traffic.
+- [ ] Promotion blocked when telemetry is missing.
+- [ ] Decisions and evidence saved with the release record.
 
-**Ghi nhớ:** so sánh Canary với Stable là phép đo có kiểm soát. Cần phân tách đúng phiên bản, so sánh trong điều kiện tải tương đương, dùng cùng định nghĩa metric và nhìn đồng thời lỗi, latency, tải, tài nguyên lẫn kết quả nghiệp vụ. Chỉ tăng traffic khi dữ liệu đủ tin cậy và mọi guardrail quan trọng đạt; nếu thiếu mẫu hoặc thiếu quan sát, hãy giữ nguyên tỷ trọng và thu thập thêm bằng chứng.
+**Key takeaway:** comparing Canary with Stable is a controlled measurement. Separate versions cleanly, compare under equivalent load, use identical metric definitions, and inspect errors, latency, load, resources, and business outcomes together. Increase traffic only when data is trustworthy and critical guardrails pass; if samples or observability are lacking, hold the current weight and gather more evidence.

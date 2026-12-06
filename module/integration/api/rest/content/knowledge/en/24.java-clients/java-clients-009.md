@@ -1,8 +1,8 @@
-# HTTP Service Interface với @HttpExchange
+# HTTP Service Interfaces with @HttpExchange
 
-## 1. Vì sao viết HTTP client bằng interface?
+## 1. Why write an HTTP client as an interface?
 
-Một ứng dụng Java gọi dịch vụ Orders API:
+A Java application calls the Orders API:
 
 ```http
 GET /api/orders/o-42 HTTP/1.1
@@ -11,18 +11,18 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Nếu mỗi service tự ghép URL, thêm headers, serialize JSON và kiểm tra status, các lời gọi nhanh chóng không nhất quán. **HTTP Service Interface** của Spring cho phép mô tả outbound HTTP calls bằng **Java interface có annotation** rồi tạo proxy thực thi bằng HTTP client đã cấu hình. Spring Framework 6+ hỗ trợ cơ chế này; ví dụ `RestClient` trong bài giả định Spring Framework **6.1+**.
+If every service manually builds URLs, adds headers, serializes JSON, and inspects statuses, calls quickly become inconsistent. Spring's **HTTP Service Interface** lets you declare outbound HTTP calls using an **annotated Java interface** and generate a proxy backed by a configured HTTP client. Spring Framework 6+ supports this mechanism; `RestClient` examples in this lesson assume Spring Framework **6.1+**.
 
-- `@HttpExchange` đặt URI prefix và các thuộc tính chung.
-- `@GetExchange`, `@PostExchange`, `@PutExchange`, `@PatchExchange`, `@DeleteExchange` biểu diễn HTTP method.
-- `HttpServiceProxyFactory` tạo implementation động của interface.
-- `RestClientAdapter` dùng client đồng bộ; `WebClientAdapter` dùng WebClient cho reactive calls.
+- `@HttpExchange` sets a URI prefix and shared attributes.
+- `@GetExchange`, `@PostExchange`, `@PutExchange`, `@PatchExchange`, and `@DeleteExchange` express HTTP methods.
+- `HttpServiceProxyFactory` creates a dynamic implementation of the interface.
+- `RestClientAdapter` uses the synchronous client; `WebClientAdapter` uses WebClient for reactive calls.
 
-Bài thuộc chương **Client Java**, module **INTEGRATION_API_REST**: thiết kế REST bằng resource/URI, HTTP methods/status, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử Java/Spring. Trọng tâm bài là **HTTP client khai báo và sự chính xác của request trên wire**, không thay thế lý thuyết REST.
+This lesson belongs to the **Java Clients** chapter of module **INTEGRATION_API_REST**: designing REST with resources/URIs, HTTP methods/statuses, data contracts, pagination, caching, idempotency, OpenAPI, authentication/authorization, error handling, and Java/Spring testing. The focus here is **declarative HTTP clients and wire-level request accuracy**, not replacing REST fundamentals.
 
-**Sau bài học:** bạn có thể mô tả request bằng interface, tạo proxy blocking/reactive, đọc response headers/status, xử lý 4xx/5xx và retry an toàn, cấu hình token/timeout, rồi kiểm thử URI, query, body, headers và compatibility.
+**After this lesson:** you will be able to declare requests via interfaces, create blocking/reactive proxies, read response headers/statuses, handle 4xx/5xx and safe retries, configure tokens/timeouts, and test URIs, queries, bodies, headers, and compatibility.
 
-## 2. Từ method Java tới network request
+## 2. From Java method to network request
 
 ```mermaid
 sequenceDiagram
@@ -35,30 +35,30 @@ sequenceDiagram
   A->>N: Request + Accept + credentials
   N-->>A: 200 + JSON
   A-->>P: Decode OrderView
-  P-->>S: OrderView hoặc Mono<OrderView>
+  P-->>S: OrderView or Mono<OrderView>
 ```
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
 | **HTTP interface** | Method, URI template, query/header/body, return type |
-| **Proxy/adapter** | Encode request, gửi HTTP, nhận/giải mã response, báo lỗi |
-| **Domain service** | Quyết định khi nào gọi, retry budget, business invariants |
-| **Server API** | Xác thực và phân quyền thật, trả HTTP contract đã công bố |
+| **Proxy/adapter** | Encode request, send HTTP, receive/decode response, report errors |
+| **Domain service** | Decide when to call, retry budget, business invariants |
+| **Server API** | Real authentication and authorization, returning the published HTTP contract |
 
-`@HttpExchange` **không tự tạo server controller**, tự cài JWT, tự xác thực domain hay bảo đảm OpenAPI khớp triển khai. Java method trông giống lời gọi local, nhưng thực chất có độ trễ, timeout, mất kết nối, response sai schema và lỗi authorization.
+`@HttpExchange` **does not generate a server controller**, configure JWTs, enforce domain validation, or guarantee OpenAPI matches implementation. Java methods look like local calls, yet in reality involve latency, timeouts, dropped connections, off-schema responses, and authorization failures.
 
-## 3. HTTP contract dùng xuyên suốt
+## 3. HTTP contract used throughout
 
-Ta thiết kế client cho các operations:
+We design a client for these operations:
 
-| Request | Response thành công | Quy tắc quan trọng |
+| Request | Success response | Key rules |
 |---|---|---|
-| `GET /api/orders/{id}` | 200 + JSON `OrderView` | Có thể 404 nếu không thấy |
-| `GET /api/orders?status=PAID&page=0&size=20` | 200 + JSON `OrderPage` | Encode query, pagination rõ |
-| `POST /api/orders` | 201 + Location + JSON | Request body và `Idempotency-Key` |
-| `DELETE /api/orders/{id}` | 204 No Content | Không mong đợi body |
+| `GET /api/orders/{id}` | 200 + JSON `OrderView` | May return 404 if not found |
+| `GET /api/orders?status=PAID&page=0&size=20` | 200 + JSON `OrderPage` | Encode query, explicit pagination |
+| `POST /api/orders` | 201 + Location + JSON | Request body and `Idempotency-Key` |
+| `DELETE /api/orders/{id}` | 204 No Content | No body expected |
 
-DTO phía client:
+Client-side DTOs:
 
 ```java
 import java.util.List;
@@ -69,9 +69,9 @@ record OrderView(String id, String status, long totalMinor, String currency) {}
 record OrderPage(List<OrderView> items, int page, int size, boolean hasNext) {}
 ```
 
-Đây là **DTO truyền qua HTTP**, không phải JPA entities. Trong dự án thật, schema phải công bố validation, nullability, date-time/enum, lỗi `400/401/403/404/409/429/503` và contract phân quyền. Client không có quyền coi body parse được là dữ liệu chắc chắn đúng nghĩa nghiệp vụ.
+These are **HTTP transport DTOs**, not JPA entities. In a real project, schemas must publish validation, nullability, date-time/enums, `400/401/403/404/409/429/503` errors, and authorization contracts. The client has no right to treat any successfully parsed body as guaranteed business truth.
 
-## 4. Khai báo interface đồng bộ
+## 4. Declaring a synchronous interface
 
 ```java
 import org.springframework.http.MediaType;
@@ -100,20 +100,20 @@ interface OrdersBlockingApi {
 }
 ```
 
-`@HttpExchange` cấp interface cung cấp URI prefix; `@GetExchange("/{id}")` ghép vào `/api/orders/{id}`. Tránh thêm cùng lúc nhiều exchange annotations lên một method. **Tên path/query phải khai tường minh**, ví dụ `@PathVariable("id")`, để không phụ thuộc Java compiler parameter metadata.
+Interface-level `@HttpExchange` sets the URI prefix; `@GetExchange("/{id}")` appends to `/api/orders/{id}`. Avoid placing multiple exchange annotations on the same method. **Declare path/query names explicitly**, e.g., `@PathVariable("id")`, to avoid relying on Java compiler parameter metadata.
 
-| Annotation | Ý nghĩa outbound |
+| Annotation | Outbound meaning |
 |---|---|
-| `@PathVariable` | Thay biến trong URI template |
-| `@RequestParam` | Thêm query parameters |
-| `@RequestHeader` | Thêm HTTP header |
-| `@RequestBody` | Serialize DTO theo content type |
-| `@Get/Post/Put/Patch/DeleteExchange` | Chọn HTTP method |
-| `@HttpExchange` | Cấu hình method/URL/media types/headers chung |
+| `@PathVariable` | Substitutes variables in the URI template |
+| `@RequestParam` | Appends query parameters |
+| `@RequestHeader` | Adds an HTTP header |
+| `@RequestBody` | Serializes DTO per content type |
+| `@Get/Post/Put/Patch/DeleteExchange` | Selects HTTP method |
+| `@HttpExchange` | Configures shared method/URL/media types/headers |
 
-Một interface khai báo GET không có nghĩa backend triển khai đúng GET. Cần đối chiếu với **published OpenAPI contract và response thật**, kể cả lỗi. Interface client không nên bị coi như server implementation.
+Declaring GET on a client interface does not mean the backend implements GET properly. Verify against the **published OpenAPI contract and real responses**, including errors. Never mistake a client interface for a server implementation.
 
-## 5. Tạo proxy blocking với RestClientAdapter
+## 5. Creating a blocking proxy with RestClientAdapter
 
 Spring Framework **6.1+**:
 
@@ -134,9 +134,9 @@ OrdersBlockingApi orders = HttpServiceProxyFactory
 OrderView order = orders.find("o-42");
 ```
 
-`find` ở trên là lời gọi **đồng bộ/blocking**. Proxy gửi GET, client chờ HTTP response và deserialize thành `OrderView`. Không xây lại `RestClient` và proxy mỗi request: tái sử dụng client, connection pool, configuration và observability.
+`find` above is a **synchronous/blocking** call. The proxy sends GET, the client waits for the HTTP response, and deserializes into `OrderView`. Do not rebuild `RestClient` and the proxy per request: reuse the client, connection pool, configuration, and observability.
 
-Ví dụ tích hợp Spring Boot configuration:
+Spring Boot configuration example:
 
 ```java
 @Configuration
@@ -155,11 +155,11 @@ class OrdersClientConfig {
 }
 ```
 
-Fragment trên cần import Spring `@Configuration` và `@Bean`. Trong production, **base URL là cấu hình tin cậy** và timeouts/credentials được cấu hình riêng. Không nhận base URL tùy ý từ request người dùng: dễ dẫn tới **SSRF**.
+The fragment requires Spring `@Configuration` and `@Bean` imports. In production, **base URL comes from trusted configuration** and timeouts/credentials are configured explicitly. Never accept arbitrary base URLs from user requests: that risks **SSRF**.
 
-## 6. Proxy reactive với WebClientAdapter
+## 6. Reactive proxy with WebClientAdapter
 
-Một interface trả reactive types:
+An interface returning reactive types:
 
 ```java
 import org.springframework.http.MediaType;
@@ -181,7 +181,7 @@ interface OrdersReactiveApi {
 }
 ```
 
-Cấu hình proxy:
+Configuring the proxy:
 
 ```java
 import org.springframework.web.reactive.function.client.WebClient;
@@ -199,26 +199,26 @@ OrdersReactiveApi orders = HttpServiceProxyFactory
 Mono<OrderView> result = orders.find("o-42");
 ```
 
-Tạo `Mono` **chưa chắc đã gửi request**: quá trình I/O thường bắt đầu khi subscribe. Trong WebFlux, compose và **trả publisher** cho framework, không `subscribe()` thủ công trong controller hoặc `block()` trên event-loop.
+Creating a `Mono` **does not guarantee a request was sent**: I/O normally starts upon subscription. In WebFlux, compose and **return the publisher** to the framework; never call `subscribe()` manually inside a controller or `block()` on the event loop.
 
-`RestClientAdapter` là lựa chọn cho API blocking; `WebClientAdapter` hỗ trợ reactive return types. **Không mang `Mono<T>` sang adapter đồng bộ rồi giả định nó có cùng hành vi.** Reactive cũng không biến JDBC hoặc code blocking bên dưới thành non-blocking.
+`RestClientAdapter` fits blocking APIs; `WebClientAdapter` supports reactive return types. **Never move `Mono<T>` onto a synchronous adapter expecting identical behavior.** Reactive also does not turn underlying JDBC or blocking code into non-blocking I/O.
 
-## 7. Return types: body hay toàn bộ HTTP response?
+## 7. Return types: body or full HTTP response?
 
-| Return type | Mục đích |
+| Return type | Purpose |
 |---|---|
-| `OrderView` | Chỉ cần body thành công, blocking |
-| `ResponseEntity<OrderView>` | Cần status/Location/ETag, blocking |
-| `void` | Response thành công không có body |
-| `Mono<OrderView>` | Một body reactive hoặc empty |
-| `Mono<ResponseEntity<OrderView>>` | Reactive và cần headers/status |
-| `Flux<T>` | Luồng nhiều phần tử khi server thực sự stream |
+| `OrderView` | Need only success body, blocking |
+| `ResponseEntity<OrderView>` | Need status/Location/ETag, blocking |
+| `void` | Bodyless success response |
+| `Mono<OrderView>` | Single reactive body or empty |
+| `Mono<ResponseEntity<OrderView>>` | Reactive and need headers/status |
+| `Flux<T>` | Multi-item stream when server actually streams |
 
-`ResponseEntity` nên dùng khi client cần kiểm tra `201 Created` và `Location`, hoặc `ETag` và các cache headers. **Một response 204 không có body; 304 cũng không có body**. Không suy rằng `Mono.empty()` luôn là 404: phản hồi 4xx/5xx thường phát sinh exception theo mặc định của adapter.
+Use `ResponseEntity` when the client needs to inspect `201 Created` and `Location`, or `ETag` and cache headers. **A 204 response has no body; 304 also has no body.** Never assume `Mono.empty()` always means 404: 4xx/5xx responses normally raise exceptions under default adapter settings.
 
-Kiểu Java không tự diễn đạt business error protocol. Nếu server trả 202 + job status URI thay vì 201 + OrderView, **client cũ có thể compile nhưng xử lý sai**. Hãy xem status, headers và body shape là một hợp đồng duy nhất.
+Java types alone cannot express business error protocols. If a server switches POST from `201 + OrderView` to `202 + job status URI`, **the old client may still compile yet execute the wrong workflow**. Treat status, headers, and body shape as one unified contract.
 
-## 8. Arguments, encoding và optional parameters
+## 8. Arguments, encoding, and optional parameters
 
 Method:
 
@@ -228,21 +228,20 @@ OrderPage list(@RequestParam("status") String status,
                @RequestParam("size") int size);
 ```
 
-Lời gọi `orders.list("PAID", 0, 20)` cần tạo:
+Calling `orders.list("PAID", 0, 20)` should produce:
 
 ```http
 GET /api/orders?status=PAID&page=0&size=20 HTTP/1.1
 Accept: application/json
 ```
 
-Không tự ghép query/path bằng chuỗi để tránh sai **percent encoding** và path manipulation. `@RequestParam` null/vắng, multi-value query hoặc collection encoding có thể có khác biệt theo contract/version: **kiểm thử wire request**, đừng đoán null sẽ thành `status=` hay bị bỏ qua.
+Never build queries/paths by string concatenation to avoid broken **percent encoding** and path manipulation. Null/missing `@RequestParam`, multi-value queries, or collection encoding can vary by contract/version: **test the wire request**, never guess whether null becomes `status=` or is omitted.
 
-`@RequestPart` và multipart/streaming request có thể hỗ trợ tùy adapter và version: cần xác minh format, converter, size và test riêng. Cookie/token/`X-Tenant-ID` không nên bị ghép vào URL; giữ credential ở cơ chế xác thực/header thích hợp.
+`@RequestPart` and multipart/streaming requests are supported depending on adapter and version: verify format, converters, size limits, and test separately. Cookies/tokens/`X-Tenant-ID` must not be concatenated into URLs; keep credentials in proper authentication/header mechanisms.
 
+## 9. Classifying HTTP errors and Problem Details
 
-## 9. Phân loại lỗi HTTP và Problem Details
-
-Ví dụ server từ chối một POST:
+Example of a server rejecting a POST:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -252,9 +251,9 @@ Content-Type: application/problem+json
  "title":"Order conflict","status":409,"code":"ORDER_CONFLICT"}
 ```
 
-Với các adapter mặc định, 4xx/5xx thường trở thành `RestClientResponseException` (blocking) hoặc `WebClientResponseException` (reactive), **không phải một OrderView rỗng**. Đừng dùng `onErrorResume(e -> Mono.empty())` cho mọi lỗi: server 503 có thể bị hiểu nhầm là đơn không tồn tại.
+With default adapters, 4xx/5xx usually become `RestClientResponseException` (blocking) or `WebClientResponseException` (reactive), **not an empty OrderView**. Never use `onErrorResume(e -> Mono.empty())` for all errors: a 503 server error would be misread as a non-existent order.
 
-Ví dụ chỉ ánh xạ 404:
+Example mapping only 404:
 
 ```java
 Mono<OrderView> findForUi(String id) {
@@ -266,31 +265,31 @@ Mono<OrderView> findForUi(String id) {
 }
 ```
 
-`OrderNotVisibleException` là domain exception do ứng dụng định nghĩa. Xử lý các nhóm lỗi theo contract:
+`OrderNotVisibleException` is an application-defined domain exception. Handle error groups per contract:
 
-| HTTP status | Cách phản ứng |
+| HTTP status | Reaction |
 |---|---|
-| `400/422` | Sửa request; không retry mù |
-| `401` | Chính sách đăng nhập/refresh token |
-| `403` | Quyền không đủ; không đổi danh tính để thử lại |
-| `404` | Resource không thấy theo hợp đồng |
+| `400/422` | Fix request; do not retry blindly |
+| `401` | Login/token refresh policy |
+| `403` | Insufficient permissions; do not swap identities to retry |
+| `404` | Resource not found per contract |
 | `409` | Business/idempotency conflict |
-| `429` | Quota, cân nhắc `Retry-After` |
-| `503`/timeout | Có thể tạm thời; đánh giá retry và idempotency |
+| `429` | Quota exceeded, respect `Retry-After` |
+| `503`/timeout | Possibly transient; evaluate retry and idempotency |
 
-Phần `detail` của Problem Details có thể dịch hoặc chứa nội dung nhạy cảm. Client nên phân nhánh theo **status và mã lỗi ổn định**, không theo chuỗi thông báo; không log token, raw body hoặc headers chứa PII.
+The `detail` field of Problem Details may be localized or contain sensitive data. Clients should branch on **status and stable error codes**, not message strings; never log tokens, raw bodies, or headers containing PII.
 
-## 10. Timeouts, pool và business deadline
+## 10. Timeouts, pooling, and business deadlines
 
-HTTP proxy là **lời gọi mạng**, có thể bị treo nếu không có giới hạn:
+An HTTP proxy makes **network calls**, which can hang without limits:
 
-- **Connect timeout:** thời gian mở kết nối.
-- **Response/read timeout:** giới hạn chờ/đọc response.
-- **Pool wait:** thời gian đợi connection rảnh.
-- **Business deadline:** tổng thời gian cho thao tác gồm các lần retry.
-- **Cancellation:** client dừng chờ, không có nghĩa server rollback side effect.
+- **Connect timeout:** time to open a connection.
+- **Response/read timeout:** limit for waiting/reading a response.
+- **Pool wait:** time waiting for an available connection.
+- **Business deadline:** total time for the operation including retries.
+- **Cancellation:** the client stops waiting, which does not mean the server rolls back side effects.
 
-Ví dụ WebClient + Reactor Netty:
+WebClient + Reactor Netty example:
 
 ```java
 import java.time.Duration;
@@ -307,11 +306,11 @@ WebClient client = WebClient.builder()
     .build();
 ```
 
-`responseTimeout` **không đồng nghĩa tổng deadline**: connect timeout, pool wait và retry cần cấu hình riêng. `Mono.timeout(Duration)` có thể giới hạn pipeline reactive, nhưng khi POST timeout, server **có thể đã tạo đơn**. Với RestClient, dùng request factory/timeouts của blocking client, không dùng các option Reactor Netty.
+`responseTimeout` **does not equal the overall deadline**: connect timeout, pool wait, and retries need separate configuration. `Mono.timeout(Duration)` can bound a reactive pipeline, yet when a POST times out, the server **may already have created the order**. With RestClient, use the blocking client's request factory/timeouts, not Reactor Netty options.
 
-## 11. Retry và idempotency: hai lớp khác nhau
+## 11. Retries and idempotency: two distinct layers
 
-`retryWhen` trong Reactor **resubscribe** publisher, thường gửi thêm HTTP request. Ví dụ GET có retry 503 giới hạn:
+`retryWhen` in Reactor **resubscribes** to the publisher, usually sending another HTTP request. Example GET with bounded 503 retry:
 
 ```java
 Mono<OrderView> findWithRetry(String id) {
@@ -325,47 +324,47 @@ Mono<OrderView> findWithRetry(String id) {
 }
 ```
 
-Đây chỉ là chính sách minh họa. Trong production, cần `Retry-After`, jitter, overall budget, circuit breaker, concurrency/rate limits. Nhiều tầng tự retry có thể tạo **retry storm**.
+This is only an illustrative policy. Production requires `Retry-After`, jitter, an overall budget, circuit breakers, and concurrency/rate limits. Multiple layers retrying independently can cause a **retry storm**.
 
-**Không retry POST tùy tiện:** key phải ổn định cho cùng logical operation, cùng payload; server phải lưu kết quả idempotency trong retention window/transaction và từ chối key với payload khác. Một timeout không chứng minh POST chưa commit. HTTP interface chỉ **gửi** `Idempotency-Key`; nó không tự bảo vệ ghi trùng tại database.
+**Never retry POST arbitrarily:** the key must stay stable for the same logical operation and payload; the server must store the idempotency outcome within a retention window/transaction and reject key reuse with a different payload. A timeout does not prove a POST failed to commit. An HTTP interface only **sends** `Idempotency-Key`; it does not prevent duplicate writes in the database by itself.
 
-## 12. Xác thực và token đúng identity
+## 12. Authentication and identity-scoped tokens
 
-`@HttpExchange` không cấp JWT, không kiểm tra audience/scope và không enforce ownership. Có hai use cases:
+`@HttpExchange` does not issue JWTs, verify audience/scope, or enforce ownership. There are two use cases:
 
-- **Service-to-service:** machine identity hoặc OAuth2 client credentials, secret được lưu an toàn.
-- **On behalf of user:** delegation/token exchange theo chính sách; không gửi token cho upstream sai audience.
+- **Service-to-service:** machine identity or OAuth2 client credentials with securely stored secrets.
+- **On behalf of user:** delegation/token exchange per policy; never send a token to an upstream with the wrong audience.
 
-Ưu tiên OAuth2 Client integration, filter/interceptor tương ứng với `WebClient`/`RestClient` để gắn credential **theo request**. Không hard-code:
+Prefer OAuth2 Client integration and appropriate filters/interceptors on `WebClient`/`RestClient` to attach credentials **per request**. Never hard-code:
 
 ```java
-// Phản mẫu: credential tĩnh lộ trong code và dùng nhầm tenant.
+// Anti-pattern: static credential exposed in code and misused across tenants.
 RestClient.builder()
     .defaultHeader("Authorization", "Bearer hardcoded-token")
     .build();
 ```
 
-Cũng không đặt token trong `@RequestParam`, URL hay mutable singleton field. Nếu dùng `@RequestHeader("Authorization")`, caller phải lấy đúng credential từ security context tin cậy. **Server vẫn phải kiểm tra quyền theo resource/tenant**; test 401, 403/404, token hết hạn và cross-tenant. CORS không phải authorization.
+Likewise, never pass tokens in `@RequestParam`, URLs, or mutable singleton fields. If using `@RequestHeader("Authorization")`, the caller must obtain the right credential from a trusted security context. **The server must still enforce resource/tenant permissions**; test 401, 403/404, expired tokens, and cross-tenant calls. CORS is not authorization.
 
-## 13. TLS, redirects và SSRF
+## 13. TLS, redirects, and SSRF
 
-Một outbound client có thể gửi credential/dữ liệu đến sai server nếu không kiểm soát điểm đến:
+An outbound client can send credentials/data to the wrong server if destinations are unchecked:
 
-| Nguy cơ | Quy tắc |
+| Risk | Rule |
 |---|---|
-| Base URL nhận từ input bất kỳ | Allowlist/configuration, chặn SSRF |
-| Bỏ TLS hostname verification | Sử dụng CA trust và hostname validation |
-| Redirect sang host ngoài | Kiểm soát redirect; không chuyển token ngoài policy |
-| Tự ghép URL có ký tự đặc biệt | URI template + percent-encoding |
-| Token dùng chung nhiều user | Request-scoped authentication |
-| Logs toàn bộ URL/header/body | Redaction token, PII, sensitive query |
-| Response lạ, enum ngoài contract | Schema/semantic validation và size limits |
+| Base URL taken from arbitrary input | Allowlist/configuration, block SSRF |
+| Disabling TLS hostname verification | Enforce CA trust and hostname validation |
+| Redirect to external host | Control redirects; never forward tokens outside policy |
+| String-concatenating URLs with special chars | URI templates + percent-encoding |
+| Token shared across users | Request-scoped authentication |
+| Logging full URLs/headers/bodies | Redact tokens, PII, sensitive queries |
+| Unexpected responses, off-contract enums | Schema/semantic validation and size limits |
 
-`@HttpExchange` giải quyết **request mapping**, không tự làm SSRF protection. Kiểm thử redirect cross-host và proxy/DNS behavior trong môi trường phù hợp; không mặc định HTTP library sẽ luôn drop Authorization khi đổi origin.
+`@HttpExchange` solves **request mapping**, not SSRF protection. Test cross-host redirects and proxy/DNS behavior in an appropriate environment; never assume an HTTP library always drops Authorization when the origin changes.
 
-## 14. ETag, Location và các response headers
+## 14. ETag, Location, and response headers
 
-Nếu cần status/header chứ không chỉ body, dùng `ResponseEntity`:
+When status/headers are needed rather than just the body, use `ResponseEntity`:
 
 ```java
 @HttpExchange(url = "/api/orders")
@@ -376,32 +375,31 @@ interface OrdersWithHeadersApi {
 }
 ```
 
-Client có thể đọc `get(...).getHeaders().getETag()` hoặc `getHeaders().getLocation()` với response phù hợp. `ETag`/`Last-Modified` giúp conditional requests, nhưng `304 Not Modified` **không có body**; muốn dùng bản lưu phải có cache hợp lệ và đã xác thực quyền. Không dùng `Cache-Control: no-store` rồi phụ thuộc vào body cache cũ.
+The client can read `get(...).getHeaders().getETag()` or `getHeaders().getLocation()` on matching responses. `ETag`/`Last-Modified` enable conditional requests, yet `304 Not Modified` **has no body**; reusing a stored entry requires a valid cache with verified permissions. Never combine `Cache-Control: no-store` with reliance on a stale cached body.
 
-`ResponseEntity` cũng cần cho `201 + Location` và khi đọc `Retry-After` từ response thành công đặc thù. Với lỗi 429/503 mặc định phát exception, headers lỗi nên được đọc từ exception/status handler nếu retry policy cần chúng.
+`ResponseEntity` is also needed for `201 + Location` and when reading `Retry-After` from specific successful responses. For 429/503 errors that raise exceptions by default, read error headers from the exception or status handler if the retry policy needs them.
 
-## 15. Pagination, filter và optional parameters
+## 15. Pagination, filters, and optional parameters
 
-`orders.list("PAID", 0, 20)` cần tạo query đúng; server phải công bố page base (0 hay 1), max size, default sort, `hasNext` hoặc cursor. Với optional filters cần phân biệt **null, vắng, rỗng**; đừng đoán adapter sẽ gửi `status=null`, `status=` hay bỏ param. Kiểm thử wire request theo đúng Spring version.
+`orders.list("PAID", 0, 20)` must produce the right query; the server must publish page base (0 or 1), max size, default sort, `hasNext`, or cursor. For optional filters, distinguish **null, absent, and empty**; never guess whether the adapter sends `status=null`, `status=`, or omits the parameter. Test wire requests against your exact Spring version.
 
-Query collection có thể encode thành nhiều key lặp hoặc chuỗi comma-separated tùy hợp đồng. Cursor là **opaque token** và phải được URL-encode như giá trị thông thường, không tự parse. Dù JSON `OrderPage` deserialize tốt, client vẫn phải tuân quy tắc ordering và cursor/next-page do server trả.
+Query collections may encode as repeated keys or comma-separated strings depending on contract. Cursors are **opaque tokens** and must be URL-encoded as ordinary values without client-side parsing. Even if `OrderPage` JSON deserializes cleanly, the client must follow server-returned ordering and cursor/next-page rules.
 
-## 16. Đừng nhầm interface client với OpenAPI/server
+## 16. Do not confuse the client interface with OpenAPI/server
 
-| Nguồn | Điều được mô tả |
+| Source | What it describes |
 |---|---|
-| `@GetExchange` trên client | Request outbound proxy sẽ gửi |
-| OpenAPI được công bố | Contract mà các consumers kỳ vọng |
-| Spring MVC/Jakarta REST server | Behavior thật, lỗi và security |
+| `@GetExchange` on client | Outbound request the proxy will send |
+| Published OpenAPI | Contract consumers expect |
+| Spring MVC/Jakarta REST server | Actual behavior, errors, and security |
 
-Nếu server thay POST `201 + Location + OrderView` thành `202 + JobView`, Java client có thể **vẫn compile nhưng sai workflow**. Thêm response enum mới cũng có thể phá decoder cũ. Đánh giá mọi thay đổi bằng **OpenAPI diff + wire-level client tests + server contract tests**, kể cả error behavior và business semantics.
+If the server changes POST from `201 + Location + OrderView` to `202 + JobView`, the Java client **still compiles yet runs the wrong workflow**. Adding a new response enum can also break old decoders. Evaluate every change with **OpenAPI diff + wire-level client tests + server contract tests**, including error behavior and business semantics.
 
-Đừng chia sẻ JPA/domain entities làm client DTO chỉ để “dùng chung một class”: khiến triển khai và tiến hóa hai dịch vụ bị coupling. Gói client nên mô tả **hợp đồng HTTP**, không sở hữu business rules phía server.
+Do not share JPA/domain entities as client DTOs merely to "reuse one class": doing so couples the implementation and evolution of two services. The client package should describe the **HTTP contract**, not own server-side business rules.
 
+## 17. Testing blocking clients with MockRestServiceServer
 
-## 17. Kiểm thử blocking client bằng MockRestServiceServer
-
-**Đừng chỉ mock `OrdersBlockingApi` bằng Mockito:** test đó không chứng minh request đã tạo đúng URL, method, headers hay content type. Với Spring Test + RestClient (6.1+), gắn `MockRestServiceServer` vào builder **trước khi build**:
+**Do not only mock `OrdersBlockingApi` with Mockito:** such tests do not prove the request builds the right URL, method, headers, or content type. With Spring Test + RestClient (6.1+), bind `MockRestServiceServer` to the builder **before building**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -444,13 +442,13 @@ class OrdersBlockingApiTest {
 }
 ```
 
-Test trên chứng minh **method, URI, header và JSON decoding** của proxy. Cần dependencies JUnit/Spring Test/Jackson đúng với Spring version. Bổ sung POST test cho `Content-Type: application/json`, `Idempotency-Key`, JSON body, `201 + Location`; query test cho `page=0&size=20`.
+This test proves the proxy's **method, URI, headers, and JSON decoding**. It requires JUnit/Spring Test/Jackson dependencies matching your Spring version. Add POST tests for `Content-Type: application/json`, `Idempotency-Key`, JSON body, `201 + Location`; and query tests for `page=0&size=20`.
 
-Một lỗi chỉ xuất hiện khi gọi **qua gateway** (prefix, auth, TLS) cần integration test thực hơn; test mock transport chỉ kiểm tra request formation phía client.
+Failures that occur only **through a gateway** (prefixes, auth, TLS) require fuller integration tests; mock transport tests only verify client-side request formation.
 
-## 18. Kiểm thử reactive bằng HTTP stub và StepVerifier
+## 18. Testing reactive clients with an HTTP stub and StepVerifier
 
-Reactive proxy trả `Mono`, vì vậy kiểm tra vừa **Reactor signals** vừa request được gửi tới HTTP server giả. Ví dụ với **OkHttp MockWebServer** (dependency test riêng, phiên bản phù hợp):
+Reactive proxies return `Mono`, so verify both **Reactor signals** and the request sent to a mock HTTP server. Example using **OkHttp MockWebServer** (separate test-only dependency, matching version):
 
 ```java
 try (MockWebServer upstream = new MockWebServer()) {
@@ -481,69 +479,69 @@ try (MockWebServer upstream = new MockWebServer()) {
 }
 ```
 
-Đây là fragment JUnit cần imports `MockWebServer`, `MockResponse`, `RecordedRequest`, `WebClient`, `WebClientAdapter`, `StepVerifier` và assertions. API/package của MockWebServer có thể thay đổi giữa phiên bản, nên chọn dependency phù hợp. **Không dùng token production** trong fixtures.
+This is a JUnit fragment requiring imports for `MockWebServer`, `MockResponse`, `RecordedRequest`, `WebClient`, `WebClientAdapter`, `StepVerifier`, and assertions. MockWebServer packages/APIs can vary across versions, so pick a compatible dependency. **Never use production tokens** in fixtures.
 
-`StepVerifier` kiểm tra Publisher phát đúng một value và complete; `RecordedRequest` kiểm tra method/path **trên wire**. Nếu test muốn chứng minh một Publisher cold gửi hai requests khi subscribe hai lần, enqueue **hai responses** và đếm requests; tránh vô tình làm treo test vì thiếu stub.
+`StepVerifier` verifies the Publisher emits exactly one value and completes; `RecordedRequest` verifies method/path **on the wire**. If testing that a cold Publisher sends two requests when subscribed twice, enqueue **two responses** and count requests; avoid accidentally hanging tests due to missing stubs.
 
-## 19. Ma trận kiểm thử lỗi, quyền và HTTP contract
+## 19. Error, permission, and HTTP contract test matrix
 
-| Kịch bản | Assertion quan trọng |
+| Scenario | Key assertion |
 |---|---|
-| GET 200 | Method/URI/Accept đúng, DTO đúng schema |
-| GET query params | Encode đúng `status`, `page`, `size`, cursor |
-| POST 201 | Body/Content-Type/key đúng, `Location` tồn tại |
-| GET 404 | Có lỗi/mapping domain rõ, không 200 rỗng giả |
-| POST 400/409 | Không tự retry, giữ mã lỗi nghiệp vụ |
-| 401/token hết hạn | Auth policy áp đúng, không log token |
-| 403 / user sai tenant | Không nhận dữ liệu của tenant khác |
-| 429 | `Retry-After` và quota được tôn trọng |
-| 503/network timeout | Deadline, bounded retries và call count đúng |
-| Query có ký tự `&`, space, `/` | URI encoding đúng, không path injection |
-| 204/304 | Không cố parse body JSON không tồn tại |
-| Response thiếu required field | Báo contract violation an toàn |
-| Redirect cross-origin | Không chuyển credential ngoài policy |
-| Concurrent calls | Token, tenant và idempotency key không bị lẫn |
+| GET 200 | Correct method/URI/Accept, DTO matches schema |
+| GET query params | Properly encodes `status`, `page`, `size`, cursor |
+| POST 201 | Correct body/Content-Type/key, `Location` present |
+| GET 404 | Clear domain error/mapping, no fake empty 200 |
+| POST 400/409 | No auto-retry, preserves business error code |
+| 401/expired token | Auth policy enforced properly, token not logged |
+| 403 / cross-tenant user | Cannot read another tenant's data |
+| 429 | `Retry-After` and quota respected |
+| 503/network timeout | Deadline, bounded retries, and exact call count |
+| Query with `&`, space, `/` | Proper URI encoding, no path injection |
+| 204/304 | Does not try to parse non-existent JSON body |
+| Response missing required field | Reports contract violation safely |
+| Cross-origin redirect | Does not forward credentials outside policy |
+| Concurrent calls | Tokens, tenants, and idempotency keys never mix |
 
-**Test client không thay test server authorization:** HTTP stub có thể trả 403 như giả lập, nhưng chỉ integration test với security/backend thực mới chứng minh tenant A không xem được đơn B. Đối với client library nhiều consumer, nên duy trì consumer contract fixtures từ OpenAPI và kiểm tra backward compatibility khi nâng phiên bản server.
+**Client tests do not replace server authorization tests:** an HTTP stub can simulate 403, yet only integration tests against real security/backend logic prove tenant A cannot view tenant B's orders. For client libraries with multiple consumers, maintain consumer contract fixtures from OpenAPI and verify backward compatibility on server upgrades.
 
-## 20. Observability và kiểm soát tài nguyên
+## 20. Observability and resource control
 
-Lời gọi qua HTTP cần số liệu như một dependency bên ngoài:
+HTTP calls need telemetry like any external dependency:
 
-- **Metrics:** RPS theo operation, status groups, p95/p99 latency, errors, timeouts, số retries.
-- **Pool:** active/pending connections, connect errors, saturation và queue wait.
-- **Tracing:** correlation/trace IDs đi qua client đúng policy; không lấy raw query/token làm metric labels.
-- **Circuit breaker/bulkhead:** ngăn một downstream chậm làm cạn thread/pool của cả hệ thống.
-- **Payload size:** decoder buffer cap và response limits; export lớn cần streaming/job thay vì deserialize `List<OrderView>` vô hạn.
-- **Deploy:** base URL, TLS trust, credentials, quota và timeout theo môi trường, có kiểm thử integration/gateway.
-- **Fallback:** chỉ trả stale cache khi domain cho phép; không dùng fallback mặc định cho thanh toán/quyền.
+- **Metrics:** RPS per operation, status groups, p95/p99 latency, errors, timeouts, retry counts.
+- **Pool:** active/pending connections, connect errors, saturation, and queue wait.
+- **Tracing:** propagate correlation/trace IDs per policy; never use raw queries/tokens as metric labels.
+- **Circuit breaker/bulkhead:** prevent a slow downstream from exhausting threads/pools system-wide.
+- **Payload size:** decoder buffer caps and response limits; large exports need streaming/jobs rather than unbounded `List<OrderView>` deserialization.
+- **Deploy:** per-environment base URL, TLS trust, credentials, quotas, and timeouts, verified by integration/gateway tests.
+- **Fallback:** return stale cache only when the domain permits; never use default fallbacks for payments/permissions.
 
-Một proxy trông giống Java local call nhưng phải luôn xem network failure là **kết quả có thể xảy ra**. Log HTTP client chỉ nên giữ thông tin cần chẩn đoán; tránh `Authorization`, PII, raw body và URL chứa thông tin nhạy cảm.
+A proxy looks like a local Java call, yet network failures must always be treated as **expected outcomes**. HTTP client logs should keep only diagnostic details; exclude `Authorization`, PII, raw bodies, and URLs with sensitive data.
 
-## 21. Các phản mẫu đáng tránh
+## 21. Anti-patterns to avoid
 
-| Phản mẫu | Sửa bằng |
+| Anti-pattern | Fix with |
 |---|---|
-| Dùng `@HttpExchange` rồi tin server tự có endpoint | Test backend route/OpenAPI |
-| Dựng client/proxy mỗi request | Reuse bean/connection pool |
-| Gọi `block()` trong WebFlux event-loop | Compose reactive Publisher |
-| Hard-code bearer token | OAuth2 Client/credential manager theo caller |
-| Base URL lấy từ user input | Allowlist endpoint, chặn SSRF |
-| Ghép URL bằng chuỗi | URI template và encoding |
-| Retry POST vô điều kiện | Idempotency key + policy server |
-| Biến mọi 404/503 thành empty | Error mapping theo status |
-| Không cấu hình timeout/deadline | Connect/read/pool/business timeouts |
-| Chỉ Mockito mock interface | HTTP stub/MockRestServiceServer |
-| Bỏ qua `Location`/`ETag` | `ResponseEntity` khi cần metadata |
-| Gửi token qua query | Authorization header/filter |
-| Share cache/token giữa tenants | Request/tenant scoped policy |
-| Không test response 204/304 | Xử lý body rỗng đúng contract |
+| Using `@HttpExchange` and assuming the server already has the endpoint | Test backend routes/OpenAPI |
+| Building a new client/proxy per request | Reuse beans/connection pools |
+| Calling `block()` inside WebFlux event loop | Compose reactive Publishers |
+| Hard-coding bearer tokens | OAuth2 Client/per-caller credential manager |
+| Taking base URL from user input | Endpoint allowlist, block SSRF |
+| Concatenating URLs as strings | URI templates and encoding |
+| Retrying POST unconditionally | Idempotency key + server policy |
+| Turning every 404/503 into empty | Error mapping by status |
+| Omitting timeouts/deadlines | Connect/read/pool/business timeouts |
+| Mocking only the interface with Mockito | HTTP stub/MockRestServiceServer |
+| Ignoring `Location`/`ETag` | `ResponseEntity` when metadata is needed |
+| Sending tokens in query params | Authorization header/filter |
+| Sharing cache/tokens across tenants | Request/tenant-scoped policy |
+| Not testing 204/304 responses | Handle empty bodies per contract |
 
-## 22. Bài tập: xây client Orders API có bảo mật
+## 22. Exercise: building a secure Orders API client
 
-### Yêu cầu
+### Requirements
 
-Nhóm đang gọi HTTP bằng chuỗi và bỏ qua response status:
+The team is making HTTP calls via string concatenation and ignoring response statuses:
 
 ```java
 String json = restClient.get()
@@ -551,43 +549,40 @@ String json = restClient.get()
     .retrieve().body(String.class);
 ```
 
-Chuyển thành HTTP Service Interface hỗ trợ đọc đơn, phân trang, tạo đơn theo `Idempotency-Key`, và đọc `Location`. Backend có 404, 409, 429, 503, bảo vệ bằng bearer authentication và quyền theo tenant.
+Convert this into an HTTP Service Interface supporting order lookup, pagination, order creation with `Idempotency-Key`, and reading `Location`. The backend can return 404, 409, 429, 503, and is protected by bearer authentication and tenant authorization.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Khai báo interface blocking `OrdersBlockingApi`, có `@HttpExchange` cấp interface và `@GetExchange`/`@PostExchange`.
-2. Tạo proxy `HttpServiceProxyFactory` + `RestClientAdapter`; lấy base URL từ cấu hình tin cậy.
-3. Viết interface reactive `OrdersReactiveApi` trả `Mono<OrderView>` và `Mono<ResponseEntity<OrderView>>`, tạo proxy `WebClientAdapter`.
-4. Phân biệt 200/201/204/404, giải thích khi nào cần `ResponseEntity`.
-5. Thiết kế authentication không hard-code token; nêu cách phòng cross-tenant và redirect credential leaks.
-6. Đặt connect/response/business timeout; lập retry policy cho GET và POST với idempotency.
-7. Viết `MockRestServiceServer` tests xác minh method/URI/query/headers/body và 201 Location.
-8. Viết `StepVerifier` + HTTP stub tests cho 200, 404, 503, kiểm đếm số HTTP requests sau retry.
-9. So với OpenAPI published contract, xác định breaking changes nếu server đổi enum/status/schema.
-10. Liệt kê log redaction, metrics, size limits và các kiểm thử trước release.
+1. Declare a blocking interface `OrdersBlockingApi` with interface-level `@HttpExchange` and `@GetExchange`/`@PostExchange`.
+2. Create a proxy with `HttpServiceProxyFactory` + `RestClientAdapter`; load the base URL from trusted config.
+3. Write a reactive interface `OrdersReactiveApi` returning `Mono<OrderView>` and `Mono<ResponseEntity<OrderView>>`, creating a `WebClientAdapter` proxy.
+4. Distinguish 200/201/204/404 and explain when `ResponseEntity` is needed.
+5. Design authentication without hard-coding tokens; state how to prevent cross-tenant and redirect credential leaks.
+6. Set connect/response/business timeouts; define a retry policy for GET and POST with idempotency.
+7. Write `MockRestServiceServer` tests verifying method/URI/query/headers/body and 201 Location.
+8. Write `StepVerifier` + HTTP stub tests for 200, 404, 503, asserting HTTP request counts after retries.
+9. Compare against the published OpenAPI contract and identify breaking changes if the server alters enums/statuses/schemas.
+10. List log redaction, metrics, size limits, and pre-release checks.
 
-**Gợi ý:** Interface mô tả **HTTP contract client**; adapter cấu hình transport, TLS và codec; security component cấp credentials, domain service quyết định retry/validation. Kiểm thử cả **Java method result** lẫn request thực tế trên wire.
+**Hints:** The interface describes the **client HTTP contract**; the adapter configures transport, TLS, and codecs; security components supply credentials; domain services decide retries/validation. Test both **Java method outputs** and actual requests on the wire.
 
-## 23. Checklist phát hành
+## 23. Release checklist
 
-- [ ] URI prefix, HTTP methods, query/path/header/body annotations chính xác.
-- [ ] Return type phù hợp `RestClientAdapter` blocking hoặc `WebClientAdapter` reactive.
-- [ ] HTTP client/proxy được reuse; base URL allowlisted, TLS và redirects an toàn.
-- [ ] Token/audience/scope hợp lệ theo caller; không lộ credential trong URL/logs.
-- [ ] Timeouts, pool limits, deadlines và retry budget được cấu hình.
-- [ ] 201/Location, 204/304, 400/401/403/404/409/429/503 được kiểm thử.
-- [ ] Retry POST có idempotency key/transaction policy; GET retry có giới hạn.
-- [ ] DTO và JSON serialization/enum khớp OpenAPI, không expose JPA entity.
-- [ ] URI encoding và optional/multi-value query đã kiểm tra trên wire.
-- [ ] `MockRestServiceServer`/HTTP stub tests kiểm method, URL, headers, body.
-- [ ] Integration tests xác minh server security và tenant isolation thực sự.
-- [ ] Observability, redaction, payload size, connection pooling và version compatibility đạt.
+- [ ] URI prefix, HTTP methods, and query/path/header/body annotations are accurate.
+- [ ] Return types match blocking `RestClientAdapter` or reactive `WebClientAdapter`.
+- [ ] HTTP client/proxy is reused; base URL is allowlisted; TLS and redirects are secure.
+- [ ] Tokens/audience/scope match the caller; no credentials leak in URLs/logs.
+- [ ] Timeouts, pool limits, deadlines, and retry budgets are configured.
+- [ ] 201/Location, 204/304, and 400/401/403/404/409/429/503 are tested.
+- [ ] POST retries use idempotency keys/transaction policies; GET retries are bounded.
+- [ ] DTOs and JSON serialization/enums match OpenAPI without exposing JPA entities.
+- [ ] URI encoding and optional/multi-value queries are verified on the wire.
+- [ ] `MockRestServiceServer`/HTTP stub tests verify method, URL, headers, and body.
+- [ ] Integration tests verify real server security and tenant isolation.
+- [ ] Observability, redaction, payload limits, connection pooling, and version compatibility pass.
 
-## 24. Kết luận
+## 24. Conclusion
 
-**`@HttpExchange` biến một Java interface thành bản khai outbound HTTP requests**. `HttpServiceProxyFactory` cùng `RestClientAdapter`/`WebClientAdapter` thực thi lời gọi, nhưng không tự mang lại authentication, authorization, idempotency, business retry hay tương thích với backend.
+**`@HttpExchange` turns a Java interface into a declarative specification of outbound HTTP requests.** `HttpServiceProxyFactory` with `RestClientAdapter`/`WebClientAdapter` executes calls, yet does not automatically bring authentication, authorization, idempotency, business retries, or backend compatibility.
 
-Muốn HTTP Service Interface bền vững, hãy giữ **URI/method/headers/body/status** sát hợp đồng công bố, cấu hình endpoint và token an toàn, xem timeout/network error là điều bình thường, và kiểm chứng bằng **wire-level tests** thay vì chỉ mock Java method. Khi đó code client gọn hơn mà vẫn giữ được tính đúng đắn và an toàn của REST API.
-
-
-
+To keep HTTP Service Interfaces maintainable, align **URI/method/headers/body/status** closely with the published contract, configure endpoints and tokens securely, treat timeouts/network failures as normal occurrences, and verify with **wire-level tests** rather than merely mocking Java methods. Client code becomes cleaner while preserving the correctness and security of the REST API.

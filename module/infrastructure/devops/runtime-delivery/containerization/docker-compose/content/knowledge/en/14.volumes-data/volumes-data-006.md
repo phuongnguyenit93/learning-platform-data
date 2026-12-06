@@ -1,8 +1,8 @@
-# Đánh giá nội dung ban đầu khi gắn volume vào đường dẫn trong image
+# Evaluating Initial Contents When Mounting a Volume onto an Image Path
 
-## 1. Câu hỏi cốt lõi: dữ liệu nào xuất hiện sau khi mount?
+## 1. Core Question: Which Data Appears After Mounting?
 
-Giả sử một Docker image đã có sẵn file `/opt/app/seed/version.txt` với nội dung `v1`. Trong Docker Compose, bạn khai báo:
+Suppose a Docker image already contains `/opt/app/seed/version.txt` with content `v1`. In Docker Compose, you declare:
 
 ```yaml
 services:
@@ -15,73 +15,73 @@ volumes:
   app_data:
 ```
 
-Khi container được tạo, bạn sẽ nhìn thấy file `version.txt` với nội dung `v1`, một thư mục trống, hay dữ liệu đã được ghi từ lần chạy trước?
+When the container is created, will you see `version.txt` containing `v1`, an empty directory, or data written from a previous run?
 
-**Câu trả lời phụ thuộc vào loại mount và trạng thái dữ liệu của nguồn mount:**
+**The answer depends on the mount type and the data state of the mount source:**
 
-- Với **named volume đang rỗng**, Docker thông thường **sao chép nội dung có sẵn tại đường dẫn đích trong filesystem của container vào volume khi mount lần đầu**, trừ khi bạn tắt hành vi này bằng `nocopy`.
-- Với **named volume đã có dữ liệu**, dữ liệu trong volume được hiển thị tại đường dẫn mount; nội dung ở cùng đường dẫn trong image bị **che khuất**. Docker không tự ghi đè dữ liệu cũ bằng file mới từ image.
-- Với **bind mount** từ thư mục host, nội dung của thư mục host được hiển thị; nội dung tại cùng đường dẫn trong image bị **che khuất**, kể cả khi thư mục host đang trống. Không có cơ chế tự sao chép file image sang thư mục host như mặc định của empty named volume.
-- Với **volume rỗng nhưng `nocopy: true`**, Docker **không** sao chép nội dung có sẵn trong image vào volume; đường dẫn đích có thể hiện ra trống.
+- With an **empty named volume**, Docker normally **copies existing contents at the target path in the container filesystem into the volume on first mount**, unless you disable this behavior with `nocopy`.
+- With a **non-empty named volume**, the volume's contents are displayed at the mount path; the image's contents at that same path are **masked (hidden)**. Docker does not automatically overwrite old data with new files from the image.
+- With a **bind mount** from a host directory, the host directory's contents are displayed; the image's contents at that same path are **masked**, even if the host directory is empty. There is no automatic copying of image files into the host directory like the default behavior of an empty named volume.
+- With an **empty volume with `nocopy: true`**, Docker **does not** copy existing image contents into the volume; the target path may appear empty.
 
-Phân biệt bốn tình huống này là mục tiêu của bài thuộc chương **Volume và dữ liệu** trong module **DEVOPS_DOCKER_COMPOSE**. Bạn sẽ thực hành dựng stack có thể tái tạo, đối chiếu image với dữ liệu bền vững, phân tích dữ liệu cũ khi nâng cấp image, và biết cách tránh xóa nhầm dữ liệu hoặc làm lộ secrets.
+Distinguishing these four scenarios is the goal of this lesson in the **Volumes and Data** chapter of the **DEVOPS_DOCKER_COMPOSE** module. You will practice building a reproducible stack, comparing image contents against persistent data, analyzing stale data during image upgrades, and learning how to avoid accidentally deleting data or leaking secrets.
 
-Sau bài này, bạn cần làm được năm việc:
+After this lesson, you should be able to do five things:
 
-1. Dự đoán nội dung tại một đường dẫn trước và sau khi gắn named volume, bind mount hoặc volume có `nocopy`.
-2. Giải thích chính xác **copy-up/initial population** so với **mount che khuất filesystem của image**.
-3. Chứng minh bằng thực nghiệm rằng rebuild image **không tự cập nhật** nội dung trong named volume đã có dữ liệu.
-4. Phân biệt dữ liệu được **Docker sao chép khi mount** với dữ liệu được **entrypoint hoặc ứng dụng khởi tạo khi chạy**.
-5. Quyết định cách giữ dữ liệu, migration, backup và dọn volume cho dev, kiểm thử tích hợp hoặc triển khai một máy chủ.
+1. Predict the contents at a path before and after attaching a named volume, bind mount, or volume with `nocopy`.
+2. Accurately explain **copy-up/initial population** versus **a mount masking the image filesystem**.
+3. Prove experimentally that rebuilding an image **does not automatically update** contents in a named volume that already holds data.
+4. Distinguish data **copied by Docker on mount** from data **initialized by an entrypoint or application at runtime**.
+5. Decide how to handle data retention, migrations, backups, and volume cleanup for dev, integration testing, or single-host deployment.
 
-> **Lưu ý:** Ví dụ dùng Docker Compose V2. Các image, project, đường dẫn và volume của lab chỉ dành cho thử nghiệm. Không chạy `down --volumes` hoặc xóa volume trên hệ thống có dữ liệu thật khi chưa xác nhận backup.
+> **Note:** Examples use Docker Compose V2. The images, projects, paths, and volumes in the lab are strictly for experimentation. Never run `down --volumes` or delete volumes on systems holding real data without verifying backups.
 
-## 2. Bốn kết quả có thể xảy ra tại cùng một đường dẫn
+## 2. Four Possible Outcomes at the Exact Same Path
 
-Giả sử image `demo-image:v1` có:
+Suppose image `demo-image:v1` contains:
 
 ```text
-Filesystem của image
+Image filesystem
 └── /opt/app/seed/
     ├── version.txt        # "from-image=v1"
     └── settings.conf      # "default-config=on"
 ```
 
-Khi mount volume vào chính `/opt/app/seed`, kết quả cần dự đoán:
+When mounting onto `/opt/app/seed` itself, expected outcomes are:
 
-| Loại nguồn mount | Trạng thái nguồn trước khi mount | Có copy file từ image vào nguồn? | Nội dung container nhìn thấy tại `/opt/app/seed` |
+| Mount source type | Source state before mount | Copies files from image to source? | Contents visible to container at `/opt/app/seed` |
 | --- | --- | --- | --- |
-| Named volume | **Rỗng**, mặc định | **Có**, Docker có thể copy nội dung sẵn có tại đích vào volume | `version.txt`, `settings.conf` từ image ở lần populate |
-| Named volume | **Đã có dữ liệu** | **Không thực hiện copy-up mới** | Nội dung của volume; file cùng đường dẫn trong image bị che |
-| Named volume | Rỗng, `nocopy: true` | **Không** | Rỗng hoặc dữ liệu do ứng dụng viết sau khi start |
-| Bind mount | Thư mục host rỗng | **Không** | Thư mục trống từ host; file có trong image bị che |
-| Bind mount | Thư mục host có file | **Không** | File của host; file image cùng đường dẫn bị che |
-| Không mount gì | — | Không cần copy | Nội dung đã được đóng vào image, trừ thay đổi phát sinh trên writable layer của container |
+| Named volume | **Empty**, default | **Yes**, Docker can copy existing target contents into the volume | `version.txt`, `settings.conf` populated from the image |
+| Named volume | **Already has data** | **No new copy-up occurs** | Volume contents; image files at the same path are masked |
+| Named volume | Empty, `nocopy: true` | **No** | Empty, or data written by the application after start |
+| Bind mount | Empty host directory | **No** | Empty directory from host; image files are masked |
+| Bind mount | Host directory with files | **No** | Host files; image files at the same path are masked |
+| No mount | — | No copy needed | Contents baked into the image, minus changes in the container's writable layer |
 
-**Điểm tinh tế:** Docker có hành vi *populate* đối với **volume trống**, không phải một quy tắc “mọi mount đều tự lấy file từ image”. Ngoài ra, việc copy-up diễn ra ở thời điểm **tạo container và gắn volume đủ điều kiện**, chứ không phải ở mọi lần ứng dụng khởi động hoặc mỗi khi image thay đổi.
+**Subtle detail:** Docker performs *population* for **empty volumes**, not as a blanket rule that "every mount pulls files from the image". Moreover, copy-up happens at **container creation and eligible volume attachment time**, not on every application restart or whenever an image changes.
 
-### Sơ đồ trực quan
+### Visual Flowchart
 
 ```mermaid
 flowchart TD
-    A["Image có /opt/app/seed/version.txt = v1"] --> B{"Mount gì vào /opt/app/seed?"}
-    B -->|Không mount| C["Đọc file v1 trong image"]
-    B -->|Named volume trống| D{"nocopy?"}
-    D -->|false mặc định| E["Copy nội dung image sang volume<br/>Container đọc v1 từ volume"]
-    D -->|true| F["Không copy<br/>Container thấy volume rỗng"]
-    B -->|Named volume đã có dữ liệu| G["Giữ nội dung volume<br/>Che dữ liệu image"]
-    B -->|Bind mount| H["Hiển thị dữ liệu host<br/>Che dữ liệu image"]
+    A["Image has /opt/app/seed/version.txt = v1"] --> B{"What is mounted at /opt/app/seed?"}
+    B -->|No mount| C["Reads v1 file from image"]
+    B -->|Empty named volume| D{"nocopy?"}
+    D -->|false default| E["Copies image contents to volume<br/>Container reads v1 from volume"]
+    D -->|true| F["Does not copy<br/>Container sees empty volume"]
+    B -->|Non-empty named volume| G["Keeps volume contents<br/>Masks image data"]
+    B -->|Bind mount| H["Shows host data<br/>Masks image data"]
 ```
 
-Ở nhánh named volume, sau khi Docker populate, `version.txt` đã **nằm trong volume**; đó không còn là việc container đang trực tiếp đọc file từ layer image tại đường dẫn bị mount. Khác biệt này giải thích nhiều sự cố “image đã update nhưng file vẫn cũ”.
+In the named volume branch, after Docker populates it, `version.txt` **resides inside the volume**; the container is no longer reading the file directly from the image layer at that mounted path. This distinction explains many "we updated the image yet the files stayed old" incidents.
 
-## 3. Vì sao mount có thể che nội dung image?
+## 3. Why Can a Mount Mask Image Contents?
 
-Một container được tạo từ image có filesystem gồm những file đã được build và các lớp thay đổi runtime. Khi mount một nguồn lên đường dẫn `/opt/app/seed`, Docker trình bày **filesystem của nguồn mount tại vị trí đó**.
+A container created from an image has a filesystem composed of built image layers and a runtime writable layer. When a source is mounted onto `/opt/app/seed`, Docker presents **the mount source's filesystem at that location**.
 
-Tưởng tượng đặt một tấm bảng lên trang giấy: phần chữ dưới bảng chưa bị xóa nhưng **không nhìn thấy từ cùng đường dẫn** khi bảng còn ở đó. Với bind mount hoặc volume không được populate, đây là cách dễ hiểu nhất để hình dung hành vi.
+Imagine placing a sheet of cardboard over a printed page: the text underneath is not erased, yet it is **invisible at that path** while the cardboard sits on top. For bind mounts or non-populated volumes, this is the clearest mental model.
 
-Ví dụ image có:
+For example, suppose an image has:
 
 ```text
 /opt/app/
@@ -91,37 +91,37 @@ Ví dụ image có:
     └── settings.conf
 ```
 
-Bạn bind mount thư mục host trống vào `/opt/app/seed`. Khi container chạy:
+You bind-mount an empty host directory onto `/opt/app/seed`. When the container runs:
 
-- `/opt/app/binary` vẫn nhìn thấy vì **nằm ngoài đường dẫn mount**.
-- `/opt/app/seed/version.txt` không nhìn thấy vì **đã bị nội dung thư mục host che**.
-- Nếu ứng dụng tìm `/opt/app/seed/settings.conf` khi khởi động, nó có thể báo thiếu file dù Dockerfile đã `COPY` file đó vào image.
+- `/opt/app/binary` remains visible because it **lies outside the mount path**.
+- `/opt/app/seed/version.txt` is invisible because it **is masked by the host directory's contents**.
+- If the app looks for `/opt/app/seed/settings.conf` on startup, it may report a missing file even though the Dockerfile executed `COPY` for it.
 
-Việc đổi tên container, đổi `hostname` hoặc thêm `expose` không xử lý được lỗi này. Phải xem **`volumes`, nguồn mount và đường dẫn đích**.
+Renaming the container, changing `hostname`, or adding `expose` will not fix this error. You must inspect **`volumes`, the mount source, and the target path**.
 
-### File trong image có bị xóa khỏi image không?
+### Are Files Deleted from the Image?
 
-**Không.** Mount che đường dẫn trong container đang chạy; nó không sửa image đã build. Bạn có thể chạy một **container khác từ cùng image nhưng không gắn volume** để nhìn nội dung file ban đầu. Trong lab, chúng ta sẽ kiểm tra theo cách đó.
+**No.** A mount hides the path inside the running container; it does not modify the built image. You can launch **another container from the same image without mounting the volume** to see the original files. In the lab, we will verify this exact behavior.
 
-### Đường dẫn đích phải được chọn cẩn thận
+### Target Paths Must Be Chosen Carefully
 
-Gắn volume vào đúng thư mục chứa toàn bộ ứng dụng như `/app` có thể vô tình che cả executable, thư viện hoặc cấu hình bắt buộc. Với ứng dụng thật, nên phân tách:
+Mounting a volume onto the entire application directory like `/app` can accidentally mask executables, libraries, or required config files. In real applications, separate:
 
 ```text
-/opt/app/bin/          # Binary/asset bất biến từ image
-/opt/app/config/       # Cấu hình mặc định; có thể được override có chủ đích
-/var/lib/myapp/        # Dữ liệu runtime cần tồn tại bền vững
+/opt/app/bin/          # Immutable binaries/assets from the image
+/opt/app/config/       # Default config; can be intentionally overridden
+/var/lib/myapp/        # Runtime data requiring persistence
 ```
 
-Nếu ứng dụng yêu cầu “mẫu cấu hình từ image rồi cho phép chỉnh sửa bền vững”, hãy thiết kế cơ chế populate/migrate rõ ràng thay vì dựa vào thao tác mount không được kiểm chứng.
+If an application needs "default config templates from the image that can later be edited persistently", design an explicit populate/migrate mechanism rather than relying on unverified mount behavior.
 
-## 4. Named volume trống: Docker sao chép những gì và khi nào?
+## 4. Empty Named Volumes: What Does Docker Copy and When?
 
-### 4.1. Cơ chế initial population (copy-up)
+### 4.1. Initial Population Mechanism (Copy-Up)
 
-Khi Docker tạo container với **volume đang rỗng** gắn tới một đường dẫn **đã có file hoặc thư mục trong container**, Docker thông thường sao chép nội dung hiện có tại đích vào volume, trừ khi cấu hình yêu cầu `nocopy`.
+When Docker creates a container with an **empty volume** mounted to a path that **already contains files or directories in the container**, Docker normally copies the existing target contents into the volume, unless `nocopy` is configured.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -134,68 +134,68 @@ volumes:
   app_seed:
 ```
 
-Nếu `app_seed` chưa tồn tại, Compose yêu cầu Docker tạo named volume đó. Khi container được tạo và gắn volume:
+If `app_seed` does not exist yet, Compose instructs Docker to create that named volume. When the container is created and the volume is attached:
 
-1. Docker nhìn thấy đường dẫn `/opt/app/seed` với nội dung có sẵn từ filesystem container/image.
-2. Nguồn volume trống và không bật `nocopy`.
-3. Docker populate dữ liệu ban đầu vào volume.
-4. Container nhìn thấy dữ liệu **qua volume mount** ở cùng đường dẫn.
+1. Docker sees `/opt/app/seed` containing existing files from the container/image filesystem.
+2. The volume source is empty and `nocopy` is not enabled.
+3. Docker populates the initial data into the volume.
+4. The container sees the data **through the volume mount** at the same path.
 
-Tên thực của named volume thường gồm prefix project, ví dụ project `seed-lab` + key `seed_data` thành `seed-lab_seed_data`. Nếu cấu hình dùng `name:` cố định hoặc `external: true` thì tên và vòng đời khác; không được suy ra mọi volume luôn tách theo project.
+The actual named volume name normally includes a project prefix, e.g. project `seed-lab` + key `seed_data` becomes `seed-lab_seed_data`. If the config uses a fixed `name:` or `external: true`, naming and lifecycle differ; never assume every volume is always project-isolated.
 
-### 4.2. Volume trống không nhất thiết là volume vừa được tạo
+### 4.2. An Empty Volume Does Not Have to Be Brand New
 
-Điều kiện quan trọng là **volume trống tại thời điểm mount**, không chỉ tuổi của volume. Một named volume đã tồn tại nhưng được làm rỗng hoàn toàn cũng có thể được populate khi gắn vào đường dẫn chứa dữ liệu trong container mới, nếu không dùng `nocopy`.
+The determining condition is **whether the volume is empty at mount time**, not just the age of the volume. An existing named volume that has been completely emptied can also be populated when attached to a path holding data in a new container, unless `nocopy` is set.
 
-Do đó, đừng mô tả quy tắc một cách quá đơn giản rằng “chỉ lần đầu tạo volume mới copy”. Hãy kiểm tra **nội dung volume và tùy chọn mount thực tế**.
+Therefore, do not oversimplify the rule as "copy only happens the very first time a volume is created". Always check **actual volume contents and mount options**.
 
-### 4.3. Dữ liệu được sinh sau khi container chạy là chuyện khác
+### 4.3. Data Generated After the Container Starts Is Different
 
-Nếu đường dẫn đích trong image vốn rỗng, Docker không có file ban đầu nào để sao chép. Sau đó entrypoint hoặc tiến trình ứng dụng có thể tạo file mới tại đường dẫn được mount; các file ấy được ghi **trực tiếp vào volume**.
+If the target path in the image is originally empty, Docker has no initial files to copy. Afterward, the entrypoint or application process may create new files at the mounted path; those files are written **directly into the volume**.
 
-Hai quá trình phải phân biệt:
+Two processes must be distinguished:
 
-| Quá trình | Khi nào xảy ra? | Ai thực hiện? |
+| Process | When does it happen? | Who performs it? |
 | --- | --- | --- |
-| Docker populate volume rỗng | Khi tạo container và gắn volume đủ điều kiện | Docker Engine |
-| Entrypoint tạo cấu hình/db lần đầu | Khi tiến trình khởi động và logic ứng dụng quyết định | Script entrypoint hoặc chương trình |
-| Migration/schema update | Khi job migration được chạy | Công cụ migration/ứng dụng |
-| Ghi dữ liệu người dùng | Trong quá trình xử lý request | Ứng dụng trong container |
+| Docker populates empty volume | At container creation and eligible volume mount | Docker Engine |
+| Entrypoint creates initial config/DB | At process startup per application logic | Entrypoint script or program |
+| Migration/schema update | When a migration job runs | Migration tool or application |
+| User data writes | During request handling | Application inside the container |
 
-Một volume có sẵn file từ image không đồng nghĩa database đã initialize xong, dữ liệu đã migrate thành công hoặc healthcheck đã đạt `healthy`.
+A volume holding image-copied files does not mean a database finished initializing, migrations succeeded, or the healthcheck is `healthy`.
 
-## 5. Volume không rỗng: không cập nhật file chỉ vì image mới
+## 5. Non-Empty Volumes: Files Are Not Updated Simply by a New Image
 
-Giả sử ở lượt chạy đầu, image `v1` tạo file:
+Suppose on the first run, image `v1` creates:
 
 ```text
 /opt/app/seed/version.txt = from-image=v1
 ```
 
-Docker đã populate file đó vào `app_seed`. Sau đó bạn build image mới `v2` với:
+Docker populated that file into `app_seed`. Later you build a new image `v2` containing:
 
 ```text
 /opt/app/seed/version.txt = from-image=v2
 /opt/app/seed/new-default.conf = enabled
 ```
 
-Khi tạo lại container **vẫn gắn cùng named volume có dữ liệu**:
+When recreating the container **while still attaching the same populated named volume**:
 
-- `/opt/app/seed/version.txt` trong container **vẫn có thể là `from-image=v1`**, vì volume chứa bản sao cũ.
-- `new-default.conf` chỉ có ở image `v2` cũng **có thể không xuất hiện** trong container qua đường dẫn đã mount, bởi Docker không tự trộn file mới vào volume đã có dữ liệu.
-- File người dùng đã ghi trong volume tiếp tục tồn tại, miễn là volume không bị xóa và ứng dụng không ghi đè nó.
+- `/opt/app/seed/version.txt` inside the container **can still be `from-image=v1`**, because the volume holds the old copy.
+- `new-default.conf`, present only in image `v2`, **may not appear** in the container at the mounted path, because Docker does not merge new image files into a non-empty volume.
+- User-written files in the volume remain intact, provided the volume is not removed and the application does not overwrite them.
 
-**Kết luận:** Nâng cấp image **không phải** thao tác cập nhật dữ liệu đã được mount. Nếu cần thay đổi format/schema/default files trong volume, phải có chiến lược migration, đồng bộ có điều kiện hoặc bootstrap idempotent có chủ đích.
+**Conclusion:** Upgrading an image **is not** an operation that updates already-mounted data. If formats, schemas, or default files inside a volume must change, you need an explicit migration strategy, conditional sync, or idempotent bootstrap logic.
 
-### Tại sao đây vừa là ưu điểm vừa là rủi ro?
+### Why Is This Both a Strength and a Risk?
 
-Ưu điểm: người dùng có thể giữ trạng thái, tệp upload, dữ liệu database hoặc cấu hình được chỉnh riêng qua những lần container bị tạo lại. Rủi ro: dữ liệu “mặc định” được copy từ image cũ có thể trở nên **lỗi thời** hoặc **không tương thích** với ứng dụng trong image mới.
+Strength: users retain state, uploaded files, database records, or customized configuration across container recreations. Risk: "default" data copied from an older image can become **stale** or **incompatible** with the application in the new image.
 
-Vì vậy, đừng sửa lỗi “file trong volume cũ” bằng cách xóa volume ngay. Việc xóa có thể đồng thời xóa dữ liệu thật mà người dùng cần giữ.
+Consequently, never "fix" stale volume files by immediately deleting the volume. Deleting it may wipe real user data that must be preserved.
 
-## 6. `nocopy`: tắt copy-up của volume rỗng
+## 6. `nocopy`: Disabling Copy-Up on Empty Volumes
 
-Với Compose, có thể dùng cú pháp dài cho volume để bật `nocopy`:
+In Compose, you can use long syntax for volumes to enable `nocopy`:
 
 ```yaml
 services:
@@ -212,28 +212,28 @@ volumes:
   clean_data:
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `type: volume`: nguồn là Docker volume, không phải bind mount.
-- `source: clean_data`: key volume ở cấp Compose project.
-- `target: /opt/app/seed`: đường dẫn trong container.
-- `volume.nocopy: true`: không sao chép file đã có tại đường dẫn đích trong image/container vào volume rỗng.
+- `type: volume`: source is a Docker volume, not a bind mount.
+- `source: clean_data`: volume key at the Compose project level.
+- `target: /opt/app/seed`: path inside the container.
+- `volume.nocopy: true`: do not copy existing files at the target path in the image/container into an empty volume.
 
-Nếu `clean_data` đang trống, container không tự nhìn thấy `/opt/app/seed/version.txt` từ image tại đường dẫn đã mount. Ứng dụng cần tự chuẩn bị dữ liệu trong volume, hoặc bạn phải seed/migrate bằng bước riêng.
+If `clean_data` is empty, the container will not see `/opt/app/seed/version.txt` from the image at the mounted path. The application must prepare volume data itself, or you must seed/migrate in a separate step.
 
-**`nocopy` không xóa dữ liệu sẵn có.** Nếu volume đã chứa file, mount vẫn hiển thị file đó. Tùy chọn này chỉ điều khiển hành vi tự sao chép dữ liệu ban đầu vào volume; nó không phải lệnh reset hay cơ chế ngăn ứng dụng ghi.
+**`nocopy` does not delete existing data.** If the volume already contains files, the mount still shows those files. This option strictly controls initial population into an empty volume; it is neither a reset command nor a write-blocking mechanism.
 
-Khi nào cân nhắc `nocopy`?
+When should you consider `nocopy`?
 
-- Thư mục trong image có file mẫu nhưng bạn **không muốn** chúng được sao chép ngầm vào dữ liệu runtime.
-- Bạn dùng một quy trình seed/migration riêng, có version và kiểm tra lỗi rõ ràng.
-- Thư mục chứa dữ liệu lớn, và việc copy mặc định không phù hợp với thiết kế.
+- The image directory holds sample files you **do not want** silently copied into runtime data.
+- You run a dedicated, versioned seed/migration workflow with explicit error checking.
+- The directory holds large assets and default copying does not fit your architecture.
 
-Không nên bật `nocopy` bừa bãi nếu ứng dụng đang **trông chờ** file mặc định có sẵn tại mount target. Hãy kiểm tra trên volume **mới** và dữ liệu **cũ** trước khi triển khai.
+Do not turn on `nocopy` casually if the application **expects** default files to be present at the mount target. Test against both **fresh** volumes and **existing** data before deploying.
 
-## 7. Bind mount: nội dung của host che nội dung image
+## 7. Bind Mounts: Host Contents Mask Image Contents
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -245,23 +245,23 @@ services:
         target: /opt/app/seed
 ```
 
-Khi `./host-data` là thư mục rỗng trên máy host, container nhìn thấy **thư mục rỗng** ở `/opt/app/seed`. Docker không tự copy `version.txt` của image sang `./host-data`. Nếu thư mục host có file `version.txt` riêng, nội dung file từ host sẽ xuất hiện tại đường dẫn đích.
+When `./host-data` is an empty directory on the host, the container sees an **empty directory** at `/opt/app/seed`. Docker does not automatically copy `version.txt` from the image to `./host-data`. If the host directory contains its own `version.txt`, the host file's contents appear at the target path.
 
-Một số khác biệt quan trọng với named volume:
+Key differences from named volumes:
 
-| Tiêu chí | Named volume | Bind mount |
+| Criterion | Named volume | Bind mount |
 | --- | --- | --- |
-| Dữ liệu nguồn nằm ở đâu? | Do Docker quản lý trong volume store của Engine | Tại đường dẫn chỉ định của host |
-| Nguồn rỗng, đích trong image có file | Docker mặc định có thể **populate** dữ liệu từ đích | Nội dung image bị **che**, không tự populate |
-| Di chuyển project sang máy khác | Cần backup/restore hoặc cách chuyển volume | Phải chuẩn bị đường dẫn và dữ liệu host tương ứng |
-| Phụ thuộc đường dẫn máy chủ | Ít hơn ở khai báo Compose | Cao hơn, nhất là đường dẫn tương đối và quyền file |
-| Thích hợp | Database/state, cache cần bền vững, dữ liệu ứng dụng | Source code dev, file cấu hình host, thư mục chia sẻ có chủ đích |
+| Where does source data live? | Managed by Docker in the Engine volume store | At the specified host path |
+| Source empty, image target has files | Docker can **populate** target data by default | Image contents are **masked**, not auto-populated |
+| Moving project to another machine | Needs backup/restore or volume transfer method | Must prepare corresponding host path and data |
+| Dependency on host path layout | Lower in Compose declaration | Higher, especially relative paths and file permissions |
+| Best suited for | Databases/state, persistent caches, app data | Dev source code, host config files, intentionally shared directories |
 
-Với cú pháp ngắn bind mount, một số trường hợp Compose/Docker có thể tạo đường dẫn host còn thiếu dưới dạng directory. Cú pháp dài cho phép kiểm soát hành vi tạo đường dẫn như `bind.create_host_path` nếu được hỗ trợ. **Nên chủ động tạo/kiểm tra đường dẫn host trước**, đặc biệt khi mount file cấu hình, để tránh container thấy một thư mục thay cho file mong đợi.
+With short-syntax bind mounts, Compose/Docker may create a missing host path as a directory in some cases. Long syntax lets you control path creation with `bind.create_host_path` where supported. **Proactively create and verify host paths beforehand**, especially when mounting a single config file, so the container does not see an empty directory instead of the expected file.
 
-### Rủi ro khi bind mount toàn bộ mã ứng dụng
+### Risk of Bind-Mounting the Entire Application Source Tree
 
-Trong development, một cấu hình như:
+In development, a configuration such as:
 
 ```yaml
 services:
@@ -271,23 +271,23 @@ services:
       - ./:/app
 ```
 
-giúp mã nguồn host hiện diện trong container. Nhưng nó cũng có thể **che** các file đã được image build vào `/app`, chẳng hạn dependency, bundle hoặc binary. Nếu thiếu `node_modules`, `dist` hoặc tệp cấu hình, nguyên nhân đôi khi là bind mount, không phải Dockerfile không chạy.
+makes host source code available in the container. Yet it can also **mask** artifacts the image built inside `/app`, such as dependencies, bundles, or binaries. If `node_modules`, `dist`, or config files go missing, the culprit is sometimes the bind mount rather than a failed Dockerfile step.
 
-Không có quy tắc rằng **mọi** thư mục build artifact đều nên được mount. Thiết kế đường dẫn image, bind mount và named volume theo từng loại dữ liệu.
+There is no rule that **every** build-artifact directory should be bind-mounted. Design image paths, bind mounts, and named volumes according to data type.
 
-## 8. Lab: quan sát copy-up, dữ liệu cũ, `nocopy` và bind mount
+## 8. Lab: Observing Copy-Up, Stale Data, `nocopy`, and Bind Mounts
 
-Lab được tổ chức để **không cần database** và tránh biến động bởi entrypoint khởi tạo phức tạp. Bạn sẽ tạo image Alpine với hai file mẫu, dùng named volume để quan sát, build lại image `v2` rồi xác minh dữ liệu cũ vẫn được giữ.
+This lab is structured to **avoid databases** and prevent variability from complex init entrypoints. You will build an Alpine image with two sample files, observe a named volume, rebuild a `v2` image, and verify the old data remains intact.
 
-### 8.1. Yêu cầu và phạm vi
+### 8.1. Requirements and Scope
 
-- Docker Engine đang chạy và Docker Compose V2 hoạt động.
-- Có thể tải `alpine:3.20` khi build lần đầu.
-- Dùng **thư mục thực hành mới**, ví dụ `compose-volume-seed-lab/`.
-- Các command chỉ dùng project `seed-lab`. Không sử dụng tên volume hoặc container của ứng dụng đang vận hành.
-- Không cần publish cổng host; phần lớn phép thử diễn ra qua `docker compose exec`.
+- Docker Engine running and Docker Compose V2 working.
+- Ability to pull `alpine:3.20` on first build.
+- Use a **fresh practice directory**, e.g. `compose-volume-seed-lab/`.
+- Commands strictly use project `seed-lab`. Never target volume or container names of running applications.
+- No host ports need to be published; most checks use `docker compose exec`.
 
-### 8.2. Tạo `Dockerfile` — hai file mẫu được đóng vào image
+### 8.2. Create `Dockerfile` — Two Sample Files Baked into the Image
 
 ```dockerfile
 FROM alpine:3.20
@@ -302,16 +302,16 @@ WORKDIR /opt/app
 CMD ["sh", "-c", "while :; do sleep 3600; done"]
 ```
 
-Khi image build với `SEED_VERSION=v1`:
+When built with `SEED_VERSION=v1`:
 
 ```text
 /opt/app/seed/version.txt    → from-image=v1
 /opt/app/seed/settings.conf  → default-config=on
 ```
 
-`CMD` chỉ giữ container chạy để bạn có thể dùng `exec`; đây không phải một ứng dụng production. Không khai báo `VOLUME` trong Dockerfile, để Compose kiểm soát chính xác mount được dùng trong từng phép thử.
+`CMD` simply keeps the container running so you can use `exec`; this is not a production app. Do not declare `VOLUME` in the Dockerfile so Compose explicitly controls mounts in every test.
 
-### 8.3. Tạo `compose.yaml` — gắn named volume mặc định
+### 8.3. Create `compose.yaml` — Default Named Volume Mount
 
 ```yaml
 services:
@@ -328,16 +328,16 @@ volumes:
   seed_data:
 ```
 
-Cấu hình:
+Configuration:
 
-- Build image local `compose-volume-seed:lab` từ Dockerfile, với `ARG SEED_VERSION=v1`.
-- Gắn named volume `seed_data` vào **đúng thư mục đã có hai file trong image**.
-- Không khai báo `nocopy`, tức để Docker dùng hành vi populate mặc định khi volume trống.
-- Dùng project name từ `-p seed-lab`; volume thực tế thường được đặt tên `seed-lab_seed_data`.
+- Builds local image `compose-volume-seed:lab` from Dockerfile with `ARG SEED_VERSION=v1`.
+- Mounts named volume `seed_data` onto **the exact directory holding the two files in the image**.
+- Omits `nocopy`, leaving Docker's default empty-volume population active.
+- Uses project name `-p seed-lab`; the actual volume is typically named `seed-lab_seed_data`.
 
-### 8.4. Lần A — named volume trống nhận dữ liệu ban đầu
+### 8.4. Run A — Empty Named Volume Receives Initial Data
 
-Trong thư mục chứa hai file:
+In the directory holding both files:
 
 ```bash
 docker compose -p seed-lab config --quiet
@@ -350,27 +350,27 @@ docker compose -p seed-lab exec -T app cat /opt/app/seed/version.txt
 docker compose -p seed-lab exec -T app cat /opt/app/seed/settings.conf
 ```
 
-Nếu `seed_data` chưa tồn tại, Compose tạo nó khi dựng service. Kết quả lần đầu **dự kiến**:
+If `seed_data` does not exist yet, Compose creates it when starting the service. **Expected** initial output:
 
 ```text
 from-image=v1
 default-config=on
 ```
 
-Kiểm tra volume đã được Compose tạo:
+Inspect the volume Compose created:
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=seed-lab
 docker volume inspect seed-lab_seed_data
 ```
 
-Lệnh `docker volume inspect` trả metadata như tên, driver và mountpoint; nó **không** tự in nội dung của file `version.txt`. Nếu cấu hình có tên volume tùy chỉnh, đừng dùng cứng `seed-lab_seed_data` mà hãy đọc tên thật từ Compose/Docker.
+`docker volume inspect` returns metadata like name, driver, and mountpoint; it **does not** print the contents of `version.txt`. If your setup uses a custom volume name, do not hard-code `seed-lab_seed_data`—read the actual name from Compose/Docker.
 
-**Tại sao file xuất hiện?** Không phải vì Docker bỏ qua volume. Ngược lại, Docker **đã sao chép** dữ liệu đầu tiên vào named volume trống, rồi container thấy file thông qua mount volume.
+**Why did the files appear?** Not because Docker ignored the volume. On the contrary, Docker **copied** the initial data into the empty named volume, and the container now reads those files via the volume mount.
 
-### 8.5. Ghi dữ liệu mới vào volume, sau đó tạo lại container
+### 8.5. Write New Data to the Volume, Then Recreate the Container
 
-Ghi một file do “người dùng” tạo trong lab:
+Write a "user-created" file in the lab:
 
 ```bash
 docker compose -p seed-lab exec -T app \
@@ -379,26 +379,26 @@ docker compose -p seed-lab exec -T app \
 docker compose -p seed-lab exec -T app cat /opt/app/seed/user-state.txt
 ```
 
-Giá trị mong đợi: `written-at-runtime`. File nằm trong **volume**, không chỉ trong writable layer của container.
+Expected value: `written-at-runtime`. The file resides in the **volume**, not merely in the container's writable layer.
 
-Dừng và gỡ container/network nhưng **giữ named volume**:
+Stop and remove the container and network while **keeping the named volume**:
 
 ```bash
 docker compose -p seed-lab down
 
-# Cùng project name và cùng Compose file
+# Same project name and same Compose file
 docker compose -p seed-lab up -d --no-build app
 docker compose -p seed-lab exec -T app cat /opt/app/seed/version.txt
 docker compose -p seed-lab exec -T app cat /opt/app/seed/user-state.txt
 ```
 
-Kết quả dự kiến: `from-image=v1` và `written-at-runtime` vẫn xuất hiện. `down` thông thường **không xóa named volume**; khi dựng container mới, volume đã có dữ liệu nên Docker không cần copy lại từ image.
+Expected output: `from-image=v1` and `written-at-runtime` still appear. Regular `down` **does not delete named volumes**; when bringing up the new container, the volume is already populated, so Docker does not re-copy from the image.
 
-Chú ý, lệnh `docker compose restart app` **không tạo container mới** và không làm volume bị reset. Để chứng minh persistence, thao tác `down` rồi `up` ở trên rõ ràng hơn.
+Note that `docker compose restart app` **does not create a new container** and does not reset the volume. To prove persistence, `down` then `up` above is much clearer.
 
-### 8.6. Lần B — build image v2 nhưng volume vẫn giữ nội dung v1
+### 8.6. Run B — Build `v2` Image, Yet Volume Keeps `v1` Contents
 
-Tạo file override **`compose.v2.yaml`**:
+Create override file **`compose.v2.yaml`**:
 
 ```yaml
 services:
@@ -408,7 +408,7 @@ services:
         SEED_VERSION: v2
 ```
 
-Sau đó build image mới và áp dụng:
+Then build the new image and apply it:
 
 ```bash
 docker compose -p seed-lab \
@@ -424,40 +424,40 @@ docker compose -p seed-lab \
   -f compose.yaml -f compose.v2.yaml exec -T app cat /opt/app/seed/user-state.txt
 ```
 
-Nếu volume đã có dữ liệu từ lần A, kết quả **trong container đang mount volume** vẫn dự kiến:
+Because the volume already holds data from Run A, the output **inside the volume-mounted container** is still expected to be:
 
 ```text
 from-image=v1
 written-at-runtime
 ```
 
-Tại sao không phải `v2`? Image mới chứa file `version.txt` phiên bản mới, nhưng khi container gắn **cùng volume đã có dữ liệu**, nội dung volume vẫn được ưu tiên hiển thị. Docker không tự ghi đè volume bằng file đã thay đổi trong image.
+Why not `v2`? The new image contains the updated `version.txt`, yet when the container attaches **the same already-populated volume**, the volume's contents take precedence. Docker does not overwrite volume files with changed files from the image.
 
-Để chứng minh image **thật sự đã là v2**, chạy **container one-off không gắn volume** từ image vừa build:
+To prove the image **truly is `v2`**, run a **one-off container without mounting the volume** from the newly built image:
 
 ```bash
 docker run --rm --entrypoint cat \
   compose-volume-seed:lab /opt/app/seed/version.txt
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 from-image=v2
 ```
 
-**Hai phép đọc đối lập này là trọng tâm của bài:**
+**These two contrasting reads are the centerpiece of the lesson:**
 
-| Đường đọc | Image đang dùng | Có volume mount tại `/opt/app/seed`? | Kết quả |
+| Read path | Active image | Volume mounted at `/opt/app/seed`? | Result |
 | --- | --- | --- | --- |
-| `docker compose exec app cat ...` | Image v2 | Có, volume `seed_data` đã có dữ liệu | `from-image=v1` |
-| `docker run --rm --entrypoint cat ...` | Image v2 | **Không** | `from-image=v2` |
+| `docker compose exec app cat ...` | Image v2 | Yes, populated `seed_data` volume | `from-image=v1` |
+| `docker run --rm --entrypoint cat ...` | Image v2 | **No** | `from-image=v2` |
 
-Việc một container báo `v1` **không đủ kết luận** rằng lệnh build v2 thất bại. Cần kiểm tra xem đường dẫn đang đọc thuộc image hay volume.
+Seeing a container print `v1` is **insufficient to conclude** that the `v2` build failed. Check whether the inspected path comes from the image or a volume.
 
-### 8.7. Lần C — mount volume trống với `nocopy: true`
+### 8.7. Run C — Mount an Empty Volume with `nocopy: true`
 
-Tạo file **`compose.nocopy.yaml`**:
+Create **`compose.nocopy.yaml`**:
 
 ```yaml
 services:
@@ -476,7 +476,7 @@ volumes:
   nocopy_data:
 ```
 
-Sau khi image đã build ở lượt B, chạy service thử nghiệm:
+With the image built in Run B, launch the test service:
 
 ```bash
 docker compose -p seed-lab \
@@ -493,23 +493,23 @@ docker compose -p seed-lab \
   sh -c 'if test -e /opt/app/seed/version.txt; then echo FOUND; else echo NOT_COPIED; fi'
 ```
 
-Nếu `nocopy_data` là volume mới đang trống, kết quả dự kiến: **`NOT_COPIED`**. File `version.txt` vẫn có trong image v2, nhưng không được copy vào volume mới vì `nocopy: true`.
+If `nocopy_data` is a new empty volume, expected output is: **`NOT_COPIED`**. `version.txt` still exists inside the `v2` image, yet it was not copied into the new volume because of `nocopy: true`.
 
-Lệnh `docker run --rm --entrypoint cat compose-volume-seed:lab /opt/app/seed/version.txt` vẫn in `from-image=v2`, cho thấy file image không hề bị xóa.
+`docker run --rm --entrypoint cat compose-volume-seed:lab /opt/app/seed/version.txt` still prints `from-image=v2`, confirming the image file was never deleted.
 
-**Lưu ý:** Không được gắn volume `nocopy_data` đã chứa dữ liệu từ một phép thử cũ rồi kết luận `nocopy` “không hiệu quả”. Một volume có dữ liệu vẫn hiển thị dữ liệu sẵn có; `nocopy` không làm sạch nó.
+**Note:** Never attach a `nocopy_data` volume left over with data from a previous test and conclude `nocopy` "does not work". A populated volume continues showing its existing data; `nocopy` does not wipe it.
 
-### 8.8. Lần D — bind mount thư mục host trống
+### 8.8. Run D — Bind-Mount an Empty Host Directory
 
-Trong thư mục lab, tạo thư mục host **`host-empty`** và bảo đảm nó **không chứa file**:
+Inside the lab directory, create host directory **`host-empty`** and ensure it **contains no files**:
 
 ```bash
 mkdir host-empty
 ```
 
-Lệnh tạo thư mục có thể báo đã tồn tại nếu bạn làm lại lab; khi đó hãy kiểm tra nội dung thư mục trước. Không xóa thư mục host có dữ liệu công việc chỉ để biến nó thành “trống”.
+`mkdir` may report the directory already exists if you are repeating the lab; check its contents first. Never delete a host directory containing real work data just to make it "empty".
 
-Tạo file **`compose.bind.yaml`**:
+Create **`compose.bind.yaml`**:
 
 ```yaml
 services:
@@ -523,7 +523,7 @@ services:
         target: /opt/app/seed
 ```
 
-Chạy:
+Run:
 
 ```bash
 docker compose -p seed-lab \
@@ -540,80 +540,80 @@ docker compose -p seed-lab \
   sh -c 'if test -e /opt/app/seed/version.txt; then echo FOUND; else echo HIDDEN_BY_BIND; fi'
 ```
 
-Nếu `./host-empty` thực sự trống, kết quả dự kiến: **`HIDDEN_BY_BIND`**. Docker không sao chép nội dung image vào thư mục host. File v2 trong image vẫn tồn tại, nhưng bị bind mount che tại đường dẫn đích của container.
+If `./host-empty` is truly empty, expected output is: **`HIDDEN_BY_BIND`**. Docker does not copy image contents into the host directory. The `v2` file in the image still exists, yet is masked by the bind mount at the container's target path.
 
-Bạn có thể thêm một file thử nghiệm vào thư mục `host-empty` bằng editor rồi kiểm tra `ls` trong container: nội dung host sẽ xuất hiện ở `/opt/app/seed`. Đây là hành vi chia sẻ filesystem, không phải quá trình build image.
+You can add a test file to `host-empty` with an editor and run `ls` inside the container: the host content immediately appears under `/opt/app/seed`. That is filesystem sharing, not an image build step.
 
-### 8.9. Bảng kết quả đầy đủ của lab
+### 8.9. Complete Lab Results Table
 
-| Phép thử | Image hiện có | Nguồn gắn tại `/opt/app/seed` | Dữ liệu container thấy |
+| Test | Active image | Source mounted at `/opt/app/seed` | Data seen by container |
 | --- | --- | --- | --- |
-| A | v1 | Named volume `seed_data` **trống** lúc tạo | File mặc định từ v1 được copy vào volume |
-| Sau A | v1 | `seed_data` đã có file runtime | `version=v1` + `user-state.txt` |
-| B | v2 | **Cùng `seed_data` đã có dữ liệu** | Vẫn `version=v1` + `user-state.txt` |
-| Kiểm tra image B | v2 | **Không mount** | `version=v2` |
-| C | v2 | Named volume `nocopy_data` trống, `nocopy: true` | File image bị che; không được populate |
-| D | v2 | Bind mount `./host-empty` trống | File image bị che; không copy sang host |
+| A | v1 | Named volume `seed_data`, **empty** at creation | Default files from v1 copied into volume |
+| After A | v1 | `seed_data` holding runtime file | `version=v1` + `user-state.txt` |
+| B | v2 | **Same populated `seed_data`** | Still `version=v1` + `user-state.txt` |
+| Check image B | v2 | **No mount** | `version=v2` |
+| C | v2 | Empty named volume `nocopy_data`, `nocopy: true` | Image files masked; not populated |
+| D | v2 | Empty bind mount `./host-empty` | Image files masked; not copied to host |
 
-Nếu thấy kết quả khác, **đừng vội sửa Dockerfile**. Kiểm tra tên project, file override, volume cũ, trạng thái build và mount thực sự trước.
+If you observe different results, **do not rush to edit the Dockerfile**. Check project name, override files, old volumes, build state, and actual mounts first.
 
-## 9. Dùng `inspect` để chứng minh dữ liệu đến từ đâu
+## 9. Using `inspect` to Prove Where Data Comes From
 
-Các lệnh dưới đây giúp quan sát nguồn mount của container thay vì chỉ đoán qua tên file.
+These commands inspect the container's mount sources rather than guessing from filenames.
 
-### 9.1. Compose và Docker nhìn thấy những tài nguyên nào?
+### 9.1. What Resources Do Compose and Docker See?
 
 ```bash
-# Model Compose hiệu lực
+# Effective Compose model
 docker compose -p seed-lab -f compose.yaml config
 
-# Danh sách container, kể cả container đã dừng
+# Container list, including stopped containers
 docker compose -p seed-lab -f compose.yaml ps -a
 
-# Tìm volume có nhãn project
+# Find volumes labeled for the project
 docker volume ls --filter label=com.docker.compose.project=seed-lab
 
-# Xem metadata của một named volume đã tạo
+# Inspect metadata of a created named volume
 docker volume inspect seed-lab_seed_data
 ```
 
-Nếu sử dụng override `compose.v2.yaml` để chạy container hiện tại, hãy thêm cùng file đó vào lệnh `config` hoặc `ps`. Việc dùng một bộ file khác khi chẩn đoán dễ khiến bạn tưởng Compose đang đọc sai image hoặc volume.
+If the running container was launched with override `compose.v2.yaml`, pass that same file to `config` or `ps`. Using a different set of files during troubleshooting makes it easy to think Compose is reading the wrong image or volume.
 
-### 9.2. Kiểm tra Mounts của container
+### 9.2. Inspecting Container Mounts
 
-Trong bash/zsh:
+In bash/zsh:
 
 ```bash
 cid="$(docker compose -p seed-lab -f compose.yaml ps -q app)"
 docker inspect --format '{{json .Mounts}}' "$cid"
 ```
 
-Với Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 $cid = docker compose -p seed-lab -f compose.yaml ps -q app
 docker inspect --format '{{json .Mounts}}' $cid
 ```
 
-Thông tin mount thường gồm:
+Mount details usually include:
 
-- `Type`: `volume` hoặc `bind`.
-- `Name`: tên volume khi nguồn là Docker volume.
-- `Source`: đường dẫn nguồn mà Docker Engine quản lý hoặc host path với bind.
-- `Destination`: đường dẫn trong container, ví dụ `/opt/app/seed`.
-- `RW`: mount được ghi hay chỉ đọc.
+- `Type`: `volume` or `bind`.
+- `Name`: volume name when the source is a Docker volume.
+- `Source`: Docker Engine-managed source path or host path for bind mounts.
+- `Destination`: path inside the container, e.g. `/opt/app/seed`.
+- `RW`: whether the mount is writable or read-only.
 
-Nếu `Type=volume` và `Destination=/opt/app/seed`, nội dung đang đọc trong `app` đến từ volume này, không phải trực tiếp từ cùng đường dẫn trong image. `docker inspect .Mounts` **không cho biết file nào đã được copy lúc tạo**; để xác định, cần đối chiếu dữ liệu trong volume với nội dung image và thời điểm dựng container.
+If `Type=volume` and `Destination=/opt/app/seed`, contents read in `app` come from that volume rather than directly from the same path in the image. `docker inspect .Mounts` **does not show which files were copied at creation time**; to determine that, compare volume contents against image contents and container creation timing.
 
-### 9.3. Đừng sửa dữ liệu qua đường dẫn nội bộ của Docker
+### 9.3. Do Not Edit Data via Docker's Internal Path
 
-Đầu ra `docker volume inspect` có thể cung cấp `Mountpoint` của volume trên Engine. Trên Docker Desktop, đường dẫn ấy còn có thể nằm trong máy ảo thay vì là thư mục thông thường của hệ điều hành host.
+`docker volume inspect` can output a volume's `Mountpoint` on the Engine. On Docker Desktop, that path may even reside inside the virtual machine rather than a regular host OS folder.
 
-**Không nên chỉnh sửa trực tiếp** file trong volume store bằng cách truy cập mountpoint của Docker. Thay vào đó, dùng container chuyên để xem/backup, script ứng dụng hoặc quy trình quản lý dữ liệu rõ ràng. Sửa trực tiếp mountpoint có thể gây lỗi ownership, quyền, đồng bộ hoặc làm hỏng database.
+**Do not directly edit** files in the volume store by accessing Docker's mountpoint. Instead, use a dedicated inspection/backup container, an application script, or an explicit data-management workflow. Direct mountpoint edits risk breaking ownership, permissions, synchronization, or corrupting databases.
 
-## 10. Dữ liệu database: Docker copy-up khác khởi tạo ứng dụng
+## 10. Database Data: Docker Copy-Up Differs from Application Initialization
 
-Ví dụ một service PostgreSQL:
+Example PostgreSQL service:
 
 ```yaml
 services:
@@ -635,90 +635,90 @@ volumes:
   db_data:
 ```
 
-Đoạn YAML này **minh họa cách mount**; mật khẩu dễ đoán không được dùng cho môi trường thật. Cơ chế PostgreSQL image có logic entrypoint khởi tạo data directory khi chưa có database, thực hiện bước `initdb`, tạo user/database và chạy script khởi tạo theo chính sách image.
+This YAML **illustrates mount configuration**; trivial passwords must never be used in real environments. The PostgreSQL image includes entrypoint logic that initializes the data directory when no database exists yet, runs `initdb`, creates the user/database, and executes init scripts per image policy.
 
-Điều đó **khác** với Docker copy-up:
+That is **different** from Docker copy-up:
 
-- Docker copy-up là quá trình **filesystem mount** dựa trên volume trống và nội dung đã có tại đường dẫn đích khi tạo container.
-- PostgreSQL initialization là quá trình **entrypoint/ứng dụng chạy sau đó**, dựa trên trạng thái data directory và quy tắc riêng của image.
-- Nếu `db_data` có database cũ, image mới không tự tạo lại database sạch chỉ vì YAML đổi.
-- Thay `POSTGRES_DB` hoặc `POSTGRES_PASSWORD` trong Compose **không mặc nhiên** tạo thêm database hay đổi password của user đã tồn tại trong data directory cũ.
+- Docker copy-up is a **filesystem mount** step triggered by an empty volume and existing target contents when creating the container.
+- PostgreSQL initialization is an **entrypoint/application process running afterward**, driven by data directory state and image-specific rules.
+- If `db_data` holds an old database, a new image does not re-create a clean database just because YAML changed.
+- Changing `POSTGRES_DB` or `POSTGRES_PASSWORD` in Compose **does not automatically** create an additional database or change an existing user's password in an already-initialized data directory.
 
-Với Redis cũng tương tự: mount `/data` chứa AOF hoặc RDB là cách giữ trạng thái, không phải cam kết Docker sẽ tự migrate nội dung khi image Redis đổi. Các bước migration/backup/compatibility phải được thiết kế riêng.
+The same holds for Redis: mounting `/data` for AOF or RDB preserves state, not a promise that Docker will automatically migrate contents when the Redis image changes. Migration, backup, and compatibility steps must be designed separately.
 
-**Không dùng `down --volumes` như một cách xử lý lỗi khởi tạo database trên production.** Thao tác đó có thể xóa dữ liệu quan trọng; trước tiên phải xác định nguyên nhân và có bản backup/restore kiểm chứng.
+**Never run `down --volumes` as a way to fix database startup errors in production.** That command can wipe critical data; first diagnose the cause and ensure verified backups/restores exist.
 
-## 11. Copy-up và bảo mật: điều gì không nên nằm trong image/volume?
+## 11. Copy-Up and Security: What Should Not Be Inside Images or Volumes?
 
-### 11.1. Secrets có thể bị sao chép ngoài ý muốn
+### 11.1. Secrets Can Be Copied Unintentionally
 
-Nếu image chứa file nhạy cảm bên trong thư mục mà sau đó được mount bởi **empty named volume**, cơ chế populate có thể **sao chép cả file nhạy cảm** sang dữ liệu bền vững. Xóa file khỏi image ở phiên bản sau hoặc sửa Dockerfile **không tự xóa** bản sao còn trong volume.
+If an image contains a sensitive file inside a directory later mounted with an **empty named volume**, initial population can **copy that sensitive file** into persistent storage. Removing the file from the image in a later release or editing the Dockerfile **does not delete** the copy sitting inside the volume.
 
-Ví dụ không nên thiết kế:
+Anti-pattern to avoid:
 
 ```text
-Image chứa /opt/app/seed/production-token.txt
+Image contains /opt/app/seed/production-token.txt
          |
          v
-Empty named volume ở /opt/app/seed
+Empty named volume mounted at /opt/app/seed
          |
          v
-Token được copy vào volume và có thể tồn tại qua nhiều lần up/down
+Token is copied into volume and can persist across many up/down cycles
 ```
 
-Tốt hơn: **không đưa secret thật vào Docker image ngay từ đầu**. Dùng cơ chế runtime secrets phù hợp hoặc secret manager và giới hạn quyền đọc. Nếu phát hiện secret đã bị bake vào image hoặc volume, cần quy trình thu hồi/xoay vòng, loại bỏ bản sao và đánh giá log/cache/backup bị ảnh hưởng.
+Better: **never bake real secrets into a Docker image in the first place**. Use proper runtime secrets or a secret manager with restricted read access. If you discover a secret was baked into an image or copied into a volume, revoke/rotate it, purge copies, and audit affected logs, caches, and backups.
 
-### 11.2. Quyền file và ownership
+### 11.2. File Permissions and Ownership
 
-Khi file từ image được đưa vào volume, quyền file và owner/group có thể ảnh hưởng tới tiến trình trong container, đặc biệt nếu image chạy với user không phải root. Trong lab Alpine, container chạy root theo mặc định nên việc ghi file đơn giản; **không suy rộng** hành vi này cho image sản xuất chạy non-root.
+When image files are populated into a volume, file permissions and owner/group can affect container processes, especially if the image runs as a non-root user. In the Alpine lab, the container runs as root by default so file writes work simply; **do not generalize** this behavior to non-root production images.
 
-Nếu ứng dụng báo `Permission denied`, kiểm tra:
+If an app reports `Permission denied`, check:
 
-- UID/GID mà ứng dụng chạy trong container.
-- Ownership và mode của thư mục đã mount.
-- Trạng thái read-only/read-write của mount.
-- Khác biệt quyền filesystem host với bind mount, nhất là Docker Desktop/rootless.
+- The UID/GID the app runs under inside the container.
+- Ownership and mode of the mounted directory.
+- Read-only/read-write state of the mount.
+- Host filesystem permission differences with bind mounts, especially Docker Desktop/rootless.
 
-Không giải quyết lỗi quyền bằng `chmod 777` hoặc chạy root một cách mặc định. Điều chỉnh ownership, quyền và chính sách lưu dữ liệu theo nguyên tắc tối thiểu.
+Never resolve permission errors with `chmod 777` or by defaulting to root. Adjust ownership, permissions, and storage policy following least privilege.
 
-### 11.3. Image, secrets và volume có các vòng đời riêng
+### 11.3. Images, Secrets, and Volumes Have Separate Lifecycles
 
-| Tài nguyên | Thường được thay đổi bởi | Không tự bảo đảm |
+| Resource | Typically updated by | Does not automatically guarantee |
 | --- | --- | --- |
-| Image | `docker compose build`, `pull`, phát hành tag/digest mới | Dữ liệu volume được cập nhật |
-| Container | `docker compose up`, `restart`, `down` | Named volume bị xóa khi container bị xóa |
-| Named volume | Ứng dụng ghi dữ liệu, migration, thao tác quản trị volume | File mới từ image tự đè dữ liệu cũ |
-| Runtime secret | Quy trình cấp/rotate secret | Secret cũ tự biến mất khỏi image/volume đã từng chứa |
+| Image | `docker compose build`, `pull`, publishing a new tag/digest | Volume data gets updated |
+| Container | `docker compose up`, `restart`, `down` | Named volume gets deleted when container is removed |
+| Named volume | Application writes, migrations, volume admin operations | New image files overwrite old data |
+| Runtime secret | Secret provisioning/rotation workflows | Old secrets vanish from images/volumes that previously captured them |
 
-Khi lên kế hoạch deploy một máy chủ, phải quản lý bốn vòng đời này có chủ đích.
+When planning a single-host deployment, manage all four lifecycles deliberately.
 
-## 12. CI và môi trường phát triển: tránh dữ liệu thử nghiệm “bị dính”
+## 12. CI and Development Environments: Preventing Test Data from "Sticking"
 
-Trong kiểm thử tích hợp, bạn có thể mong muốn một database/cache **sạch ở mỗi lần chạy**. Nhưng nếu hai job tái sử dụng cùng project name và cùng named volume, dữ liệu cũ có thể làm test sai hoặc không ổn định.
+In integration testing, you often want a **clean** database/cache on every run. Yet if two jobs reuse the same project name and named volume, stale data can break tests or cause flakiness.
 
-Ví dụ:
+Example:
 
 ```bash
-# Mỗi lượt CI dùng một project name riêng
+# Each CI run uses a dedicated project name
 docker compose -p ci-4821 up -d
 docker compose -p ci-4821 ps
 ```
 
-Với volume mặc định namespace theo project, `ci-4821_data` và `ci-4822_data` thường là hai volume độc lập. Tuy vậy, điều đó **không đúng** nếu cấu hình cố ý dùng `volumes.<name>.name` cố định hoặc `external: true` để chia sẻ một volume.
+With volumes namespaced by project by default, `ci-4821_data` and `ci-4822_data` are two independent volumes. However, this **does not hold** if the config intentionally uses a fixed `volumes.<name>.name` or `external: true` to share a volume.
 
-### Ba chiến lược quản lý dữ liệu test
+### Three Test Data Management Strategies
 
-| Chiến lược | Cách làm | Lưu ý |
+| Strategy | How it works | Notes |
 | --- | --- | --- |
-| Test sạch mỗi lượt | Project name riêng, volume mới, seed/migration có kiểm soát | Cần cleanup sau khi lưu artifact và kiểm tra test |
-| Test tái sử dụng dữ liệu | Giữ named volume qua nhiều lần `up/down` | Dữ liệu dễ trở nên cũ hoặc ảnh hưởng kết quả |
-| Snapshot/fixture chuẩn | Seed dataset cụ thể bằng script/version được kiểm thử | Cần kiểm chứng fixture, schema, tính idempotent và thời điểm sẵn sàng |
+| Clean test per run | Unique project name, fresh volume, controlled seed/migration | Clean up after saving artifacts and checking tests |
+| Reused test data | Keep named volume across multiple `up/down` runs | Data easily grows stale or skews results |
+| Standard snapshot/fixture | Seed specific dataset via versioned, tested scripts | Verify fixtures, schema, idempotency, and readiness timing |
 
-Đừng coi “Docker volume trống” là bảo đảm “DB đã sẵn sàng cho test”. Test runner phải chờ healthcheck phù hợp, chạy migration/seed cần thiết, rồi lấy **exit code** của bài kiểm thử. Không dùng `depends_on` như sự thay thế hoàn toàn cho retry và kiểm soát lỗi runtime.
+Do not treat an "empty Docker volume" as a guarantee that "the DB is ready for tests". Test runners must wait for an appropriate healthcheck, run required migrations/seeds, and inspect the test **exit code**. Never rely on `depends_on` as a full substitute for retries and runtime error handling.
 
-### Nếu bạn muốn reset lab để quan sát copy-up từ đầu
+### If You Want to Reset the Lab to Observe Copy-Up Again
 
-Sau khi đã xác nhận **đúng project và volume là dữ liệu thử nghiệm**, bạn có thể dọn sạch:
+After confirming the **exact project and volumes hold only test data**, you can clean up:
 
 ```bash
 docker compose -p seed-lab \
@@ -727,117 +727,117 @@ docker compose -p seed-lab \
   --profile nocopy --profile bind down --volumes
 ```
 
-Lệnh trên có thể gỡ **named volumes được khai báo trong project** và anonymous volumes liên quan. Nó **không xóa nội dung thư mục host `./host-empty`** của bind mount; nếu muốn dọn thư mục đó, phải quyết định riêng và xác nhận không chứa dữ liệu cần giữ.
+This removes **project-declared named volumes** and related anonymous volumes. It **does not delete the host directory `./host-empty`** of the bind mount; to clean that directory, inspect it separately and confirm it holds nothing worth keeping.
 
-Sau cleanup, chạy lại `docker compose -p seed-lab up -d --no-build app` với file `compose.yaml` để quan sát volume mới nhận dữ liệu theo image/tag **đang hiện có**, không nhất thiết là image v1. Vì bạn đã build lại tag `compose-volume-seed:lab` thành v2 ở lab, muốn quan sát đúng `v1` như lúc đầu thì **build lại** theo cấu hình v1 trước.
+After cleanup, running `docker compose -p seed-lab up -d --no-build app` with `compose.yaml` populates the new volume from whichever image/tag **currently exists**, not necessarily `v1`. Because you rebuilt tag `compose-volume-seed:lab` as `v2` during the lab, to observe `v1` again you must **rebuild** under the `v1` configuration first.
 
-**Cẩn trọng:** Nếu project có volume dùng chung hoặc cấu hình thay đổi, đừng chỉ dựa vào `-p` để quyết định xóa. Kiểm tra danh sách volume và dữ liệu trước khi chạy lệnh phá hủy. `down --volumes` không phải lựa chọn mặc định cho app có database thật.
+**Caution:** If a project uses shared volumes or evolving configs, never decide to delete solely from `-p`. Inspect the volume list and data before running destructive commands. `down --volumes` is not the default choice for apps with real databases.
 
-## 13. Chẩn đoán khi nội dung ban đầu không như dự đoán
+## 13. Diagnosing Unexpected Initial Contents
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Named volume mới mà không thấy file trong image | Đường dẫn image không có file ở thời điểm mount, bật `nocopy`, hoặc mount vào đường dẫn khác | Kiểm tra Dockerfile, `docker run` không mount, `docker compose config` và `.Mounts` |
-| Sau build v2 vẫn đọc file v1 | Volume đã có nội dung được populate ở lần v1 | Đọc nội dung image bằng container **không mount**; kiểm tra volume đang gắn |
-| Dùng bind mount thì file mặc định “biến mất” | Thư mục host che nội dung image | Kiểm tra đường dẫn `source`, tồn tại file ở host, `.Mounts.Type=bind` |
-| `nocopy: true` nhưng vẫn thấy file cũ | Volume không rỗng, có file từ lần chạy trước hoặc ứng dụng tự tạo | Kiểm tra volume nguồn và lệnh entrypoint; thử volume mới được phép bỏ |
-| Dữ liệu biến mất sau khi `up` project khác | Hai project có named volumes khác nhau; gắn sai project | Kiểm tra `-p`, volume thực tế và mount `Destination` |
-| Hai project cùng thấy một dữ liệu | Cùng volume external hoặc volume có `name:` cố định | Kiểm tra `external`, `name`, `docker volume inspect` |
-| Dữ liệu mất sau `down --volumes` | Named/anonymous volumes đã bị xóa | Khôi phục từ backup nếu có; không dùng lệnh này ngoài lab |
-| Database không init lại khi đổi `POSTGRES_DB` | Entrypoint chỉ init khi data directory chưa được khởi tạo | Kiểm tra database hiện có, cần migration/SQL phù hợp; không xóa volume |
-| App báo `Permission denied` ở thư mục mount | UID/GID, mode, bind/volume quyền không phù hợp | Kiểm tra user, ownership, mount RW, chính sách bảo mật |
-| File mẫu có trong image nhưng app lỗi khởi động | Mount đã che executable/config bắt buộc | Kiểm tra phạm vi target, tránh mount cả thư mục ứng dụng |
-| File vừa seed xuất hiện lại sau khi “xóa sạch” | Volume đã trở về trạng thái rỗng và Docker populate lại khi mount | Phân biệt xóa file trong volume, xóa volume, và `nocopy` |
-| Nội dung volume khác các service mong đợi | Nhiều container cùng mount volume, ứng dụng ghi đồng thời hoặc thiếu lock | Kiểm tra thiết kế chia sẻ, concurrency và format dữ liệu |
+| New named volume lacks image files | Image path had no files at mount time, `nocopy` enabled, or mounted to a different path | Check Dockerfile, `docker run` without mount, `docker compose config`, and `.Mounts` |
+| After building v2, container still reads v1 file | Volume already contained data populated during v1 run | Read image contents via container **with no mount**; check attached volume |
+| Using bind mount makes default files "disappear" | Host directory masks image contents | Check `source` path, host file existence, `.Mounts.Type=bind` |
+| `nocopy: true` yet old files still appear | Volume was not empty—held prior-run files or app generated them | Check source volume and entrypoint commands; test with a disposable fresh volume |
+| Data disappears after `up` on another project | Two projects have distinct named volumes; wrong project targeted | Check `-p`, actual volume name, and mount `Destination` |
+| Two projects see identical data | Shared `external` volume or fixed `name:` | Check `external`, `name`, `docker volume inspect` |
+| Data lost after `down --volumes` | Named/anonymous volumes were removed | Restore from backup if available; never use this command outside labs |
+| Database does not re-init after changing `POSTGRES_DB` | Entrypoint initializes only when data directory is uninitialized | Inspect existing DB, run appropriate SQL/migration; do not delete volume |
+| App reports `Permission denied` on mounted folder | Mismatched UID/GID, mode, or bind/volume permissions | Check user, ownership, mount RW, security policies |
+| Sample files exist in image yet app fails to start | Mount masked required executables/configs | Inspect target scope; avoid mounting over the whole app directory |
+| Seeded files reappear after "deleting everything" | Volume became empty and Docker re-populated on mount | Distinguish deleting files inside volume, deleting volume, and `nocopy` |
+| Volume contents differ from what services expect | Multiple containers mounting volume, concurrent writes, or missing locks | Review sharing design, concurrency, and data format |
 
-### Bộ lệnh xác minh không phá hủy
+### Non-Destructive Verification Command Set
 
 ```bash
-# Kiểm tra model cấu hình, không tạo container
+# Check config model without creating containers
 docker compose -p seed-lab -f compose.yaml config
 
-# Xem container và image trong project
+# View containers and images in the project
 docker compose -p seed-lab -f compose.yaml ps -a
 docker compose -p seed-lab -f compose.yaml images
 
-# Đọc dữ liệu từ service đang chạy
+# Read data from the running service
 docker compose -p seed-lab -f compose.yaml exec -T app ls -la /opt/app/seed
 docker compose -p seed-lab -f compose.yaml exec -T app cat /opt/app/seed/version.txt
 
-# Đọc bản bên trong image không mount volume
+# Read the version inside the image with no volume mounted
 docker run --rm --entrypoint cat compose-volume-seed:lab /opt/app/seed/version.txt
 
-# Kiểm tra tên/metadata volume
+# Inspect volume names/metadata
 docker volume ls --filter label=com.docker.compose.project=seed-lab
 docker volume inspect seed-lab_seed_data
 ```
 
-Nếu container đã được tạo bằng override `compose.v2.yaml`, thêm override đó vào các lệnh Compose khi kiểm tra model hiệu lực. `docker run` ở trên chạy container mới **không gắn volume**, chỉ để xem nội dung image. Các lệnh này không chứng minh dữ liệu runtime an toàn nếu nhiều writer hoặc transaction còn đang hoạt động; backup database cần phương pháp nhất quán với ứng dụng.
+If containers were started with override `compose.v2.yaml`, include that override in Compose commands when inspecting the effective model. `docker run` above starts a new container **with no volume attached**, solely to inspect image contents. These commands do not guarantee runtime data safety if multiple writers or transactions are active; database backups require application-consistent methods.
 
-## 14. Bài tập dự đoán kết quả
+## 14. Outcome Prediction Exercises
 
-### Câu 1. Named volume rỗng và file có sẵn trong image
+### Q1. Empty Named Volume and Files Present in the Image
 
-Image chứa `/usr/share/app/welcome.txt = hello`. Compose mount named volume `site_data` rỗng vào `/usr/share/app`, không bật `nocopy`. Trong điều kiện thông thường, container có nhìn thấy `welcome.txt` không?
+An image contains `/usr/share/app/welcome.txt = hello`. Compose mounts an empty named volume `site_data` at `/usr/share/app`, without `nocopy`. Under normal conditions, does the container see `welcome.txt`?
 
-**Đáp án:** Có, Docker mặc định có thể populate file từ đích trong container/image vào volume trống. Sau đó file nằm trong volume; không nên coi đó là đọc trực tiếp từ image.
+**Answer:** Yes, Docker can populate files from the container/image target into the empty volume by default. Afterward, the file resides in the volume; do not regard it as reading directly from the image.
 
-### Câu 2. Tạo lại container sau khi người dùng ghi dữ liệu
+### Q2. Recreating the Container After User Data Writes
 
-Sau lần đầu, volume `site_data` có `welcome.txt = edited` và `user.txt`. Bạn `down` rồi `up` cùng project, không có `--volumes`. File nào còn lại?
+After the first run, volume `site_data` holds `welcome.txt = edited` and `user.txt`. You run `down` then `up` on the same project without `--volumes`. Which files remain?
 
-**Đáp án:** Thường cả `welcome.txt = edited` và `user.txt` vẫn còn vì named volume vẫn được giữ. Docker không mặc định thay dữ liệu volume bằng file ban đầu trong image.
+**Answer:** Typically both `welcome.txt = edited` and `user.txt` remain because the named volume is preserved. Docker does not overwrite volume data with initial image files by default.
 
-### Câu 3. Thay image nhưng giữ volume
+### Q3. Changing the Image While Keeping the Volume
 
-Image v2 chứa `welcome.txt = new` và `new-feature.txt`, nhưng `site_data` vẫn chứa dữ liệu từ v1. Hai file v2 có tự động xuất hiện trong container không?
+Image v2 contains `welcome.txt = new` and `new-feature.txt`, while `site_data` still holds data from v1. Do those two v2 files appear automatically in the container?
 
-**Đáp án:** Không thể giả định như vậy. Nội dung volume không rỗng che đường dẫn image và không được tự đồng bộ với file mới từ image. Muốn cập nhật dữ liệu, cần chiến lược migration/copy có điều kiện.
+**Answer:** You cannot assume so. A non-empty volume masks the image path and is not automatically synced with new image files. To update data, you need a migration or conditional copy strategy.
 
-### Câu 4. Thay bằng bind mount host rỗng
+### Q4. Replacing with an Empty Host Bind Mount
 
-Thay `site_data:/usr/share/app` bằng `./empty-dir:/usr/share/app`, trong khi thư mục host trống. File `welcome.txt` trong image có tự copy sang thư mục host không?
+You replace `site_data:/usr/share/app` with `./empty-dir:/usr/share/app`, where the host directory is empty. Is `welcome.txt` from the image automatically copied into the host directory?
 
-**Đáp án:** Không. Bind mount hiển thị nội dung thư mục host ở đường dẫn đích, che file image. Docker không thực hiện initial population vào bind mount như empty Docker volume mặc định.
+**Answer:** No. A bind mount exposes the host directory's contents at the target path, masking image files. Docker does not perform initial population into bind mounts like it does by default for empty Docker volumes.
 
-### Câu 5. Tác dụng thật của `nocopy`
+### Q5. True Effect of `nocopy`
 
-Named volume mới trống gắn vào `/usr/share/app` với `volume.nocopy: true`. Image có file `welcome.txt`. Sau khi container chạy, file này có tồn tại trong volume chỉ nhờ Docker không?
+A new empty named volume is mounted at `/usr/share/app` with `volume.nocopy: true`. The image has `welcome.txt`. After the container starts, does that file exist in the volume solely due to Docker?
 
-**Đáp án:** Không. `nocopy` tắt việc Docker sao chép nội dung ban đầu. Nếu file xuất hiện, cần xem ứng dụng hoặc script khác có tạo nó không.
+**Answer:** No. `nocopy` disables Docker's initial copy behavior. If the file appears, check whether the application or another script created it.
 
-### Câu 6. Volume cũ được làm rỗng
+### Q6. An Old Volume That Was Emptied
 
-Một volume đã tồn tại từ hôm qua nhưng hiện rỗng hoàn toàn. Bạn gắn nó vào đường dẫn image chứa file, không bật `nocopy`. “Volume cũ nên chắc chắn không copy” có đúng không?
+A volume created yesterday is now completely empty. You mount it to an image path containing files, without `nocopy`. Is "since it's an old volume, it definitely won't copy" accurate?
 
-**Đáp án:** Không. Điều kiện liên quan là **nguồn volume có rỗng tại thời điểm mount không**. Volume rỗng có thể được populate khi tạo container mới dù không vừa được tạo.
+**Answer:** No. The relevant condition is **whether the volume source is empty at mount time**. An empty volume can still be populated on new container creation even if the volume itself was not freshly created.
 
-### Câu 7. Khởi tạo PostgreSQL có giống copy-up không?
+### Q7. Is PostgreSQL Initialization the Same as Copy-Up?
 
-DB image được mount `db_data:/var/lib/postgresql/data`; khi data dir rỗng, script entrypoint chạy `initdb`. Có thể kết luận Docker Engine đã sao chép toàn bộ database mẫu từ image vào volume không?
+A DB image mounts `db_data:/var/lib/postgresql/data`; when the data dir is empty, the entrypoint script runs `initdb`. Can you conclude Docker Engine copied an entire sample database from the image into the volume?
 
-**Đáp án:** Không. `initdb` là hành vi của **entrypoint/ứng dụng**, không đồng nghĩa cơ chế copy-up của Docker. Cần xem dữ liệu ban đầu trong image, volume và logic của entrypoint để xác định nguồn gốc file.
+**Answer:** No. `initdb` is **entrypoint/application** behavior, not Docker's copy-up mechanism. Inspect initial image contents, volume contents, and entrypoint logic to determine where files originated.
 
-### Câu 8. Secrets bị lưu trong volume
+### Q8. Secrets Captured in a Volume
 
-Image v1 vô tình chứa `/opt/app/seed/token.txt` và volume rỗng đã được populate. Image v2 xóa token khỏi Dockerfile. Container mới vẫn đọc thấy token. Cần làm gì?
+Image v1 accidentally contained `/opt/app/seed/token.txt`, and an empty volume was populated from it. Image v2 removes the token from the Dockerfile. The new container still reads the token. What should you do?
 
-**Đáp án:** Xem volume và artifact đã bị ảnh hưởng, **thu hồi/xoay token**, loại bỏ dữ liệu nhạy cảm theo quy trình an toàn, kiểm tra image cache/log/backup và tránh bake secret vào image ngay từ đầu. Việc đổi image không tự xóa file đã sao chép vào volume.
+**Answer:** Inspect affected volumes and artifacts, **revoke/rotate the token**, purge sensitive data securely, check image caches/logs/backups, and avoid baking secrets into images in the first place. Changing the image does not remove files already copied into a volume.
 
-## 15. Checklist trước khi gắn volume vào đường dẫn có dữ liệu
+## 15. Checklist Before Mounting a Volume onto a Populated Path
 
-- [ ] Tôi xác định đúng **loại mount**: named volume, anonymous volume hay bind mount.
-- [ ] Tôi biết **đường dẫn đích trong image** có những file/thư mục nào trước khi mount.
-- [ ] Tôi kiểm tra volume là **trống hay đã có dữ liệu**, không chỉ dựa vào tên volume.
-- [ ] Tôi hiểu named volume trống mặc định có thể **được populate từ filesystem ở đích**.
-- [ ] Tôi biết `nocopy: true` **tắt copy-up**, không làm sạch dữ liệu cũ.
-- [ ] Tôi hiểu bind mount **không copy file image sang host** và có thể che cả cấu hình/binary.
-- [ ] Tôi không giả định image mới tự làm mới nội dung trong volume đã có dữ liệu.
-- [ ] Tôi đã phân biệt Docker copy-up với entrypoint/ứng dụng khởi tạo database hoặc seed dữ liệu.
-- [ ] Tôi biết tên volume thực tế, project name, source, destination và các file `-f` hiệu lực.
-- [ ] Tôi đã kiểm tra file permission, UID/GID và sự phù hợp của mount path với user chạy app.
-- [ ] Tôi không đặt secrets trong image hoặc thư mục có thể được copy sang volume bền vững.
-- [ ] Tôi có kế hoạch migration/backup/restore trước khi nâng cấp image chứa ứng dụng dùng dữ liệu cũ.
-- [ ] Tôi chỉ dùng `down --volumes` khi đã xác nhận **đúng dữ liệu test được phép xóa**.
+- [ ] I have identified the exact **mount type**: named volume, anonymous volume, or bind mount.
+- [ ] I know which files/directories exist at the **image target path** prior to mounting.
+- [ ] I checked whether the volume is **empty or already populated**, rather than guessing from its name.
+- [ ] I understand an empty named volume can **be populated from the target filesystem** by default.
+- [ ] I know `nocopy: true` **disables copy-up**, and does not wipe pre-existing data.
+- [ ] I understand bind mounts **do not copy image files to the host** and can mask configs/binaries.
+- [ ] I do not assume a new image refreshes contents inside a volume that already has data.
+- [ ] I distinguish Docker copy-up from entrypoint/application database initialization or seeding.
+- [ ] I know the actual volume name, project name, source, destination, and effective `-f` files.
+- [ ] I verified file permissions, UID/GID, and mount path compatibility with the app user.
+- [ ] I do not place secrets inside images or directories that could be copied into persistent volumes.
+- [ ] I have a migration/backup/restore plan before upgrading an image that uses existing volume data.
+- [ ] I only run `down --volumes` after confirming **the target is disposable test data**.
 
-**Ghi nhớ:** Khi Docker gắn **named volume trống** vào một đường dẫn đã có dữ liệu trong container, nội dung ban đầu thường được **copy vào volume**, trừ khi bật `nocopy`. Khi volume **đã có dữ liệu**, hoặc khi dùng **bind mount**, nguồn mount **che** nội dung ở cùng đường dẫn trong image và không tự đồng bộ khi image thay đổi. Đánh giá đúng **nguồn mount + độ rỗng + đường dẫn đích + thời điểm tạo container** là chìa khóa để dữ liệu bền vững, cấu hình mặc định và các bước nâng cấp Docker Compose hoạt động an toàn.
+**Key Takeaway:** When Docker mounts an **empty named volume** to a path that already has data in the container, initial contents are normally **copied into the volume**, unless `nocopy` is enabled. When the volume **already contains data**, or when using a **bind mount**, the mount source **masks** image contents at that path and does not auto-sync when the image changes. Evaluating **mount source + emptiness + target path + container creation timing** accurately is the key to keeping persistent data, default configs, and Docker Compose upgrades safe.

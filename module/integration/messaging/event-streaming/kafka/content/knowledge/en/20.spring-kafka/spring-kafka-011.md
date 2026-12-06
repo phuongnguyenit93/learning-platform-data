@@ -1,97 +1,97 @@
-# @RetryableTopic và giới hạn của retry không chặn
+# @RetryableTopic and the Limits of Non-Blocking Retries
 
-Spring Kafka cung cấp cơ chế non-blocking retry bằng annotation @RetryableTopic. Khi listener xử lý một record và gặp lỗi cần retry, framework chuyển record sang retry topic có thời điểm xử lý tiếp theo. Consumer của topic gốc có thể tiếp tục đọc các record khác thay vì chờ record lỗi. Sau số lần thử đã cấu hình, record được chuyển sang Dead Letter Topic (DLT) để điều tra hoặc xử lý riêng.
+Spring Kafka provides a non-blocking retry mechanism via the @RetryableTopic annotation. When a listener processes a record and encounters a retryable error, the framework forwards the record to a retry topic scheduled for a later attempt. The main topic consumer can continue reading subsequent records instead of blocking on the failing record. After the configured number of attempts, the record is sent to a Dead Letter Topic (DLT) for investigation or separate handling.
 
-Cơ chế này tăng khả năng tiếp tục tiêu thụ partition khi lỗi downstream kéo dài, nhưng có một đánh đổi quan trọng: record phía sau có thể được xử lý trước record đang chờ retry. Vì vậy, non-blocking retry không giữ thứ tự nghiệp vụ nghiêm ngặt. Nếu cần thứ tự theo aggregate hoặc partition, phải chọn blocking retry hoặc thiết kế sequence guard, reorder buffer và idempotency ở tầng nghiệp vụ.
+This mechanism keeps partition consumption moving during prolonged downstream errors, at an important trade-off: later records can be processed before an earlier record awaiting retry. Consequently, non-blocking retries do not preserve strict business ordering. When ordering by aggregate or partition is required, choose blocking retries or implement sequence guards, reorder buffers, and idempotency at the business layer.
 
-Bài này hướng dẫn cấu hình @RetryableTopic, attempts, backoff, phân loại exception, retry topics, DLT, partition/key, replay và monitoring trong Java/Spring Kafka. Phần cuối có lab để quan sát event bị lỗi đi qua retry topic trong khi event kế tiếp vẫn được xử lý trên topic chính.
+This lesson explains how to configure @RetryableTopic, attempts, backoff, exception classification, retry topics, DLT, partition/key handling, replay, and monitoring in Java/Spring Kafka. At the end is a lab observing a failing event traverse a retry topic while subsequent events continue processing on the main topic.
 
-## 1. Blocking retry và non-blocking retry
+## 1. Blocking Retry vs. Non-Blocking Retry
 
-Spring Kafka có hai cách tiếp cận thường gặp:
+Spring Kafka offers two common approaches:
 
-| Cơ chế | Cách hoạt động | Tác động tới ordering |
+| Mechanism | How It Works | Impact on Ordering |
 |---|---|---|
-| Blocking retry | Listener/container thử lại record lỗi ngay trên luồng xử lý hiện tại; partition bị chặn trong thời gian retry | Giữ thứ tự trên partition tốt hơn vì record sau phải chờ |
-| Non-blocking retry | Chuyển record lỗi sang retry topic; consumer topic gốc tiếp tục đọc | Record sau có thể hoàn tất trước record đang retry |
+| Blocking retry | The listener/container retries the failing record in the current processing thread; the partition pauses during retries | Better preserves per-partition ordering because later records wait |
+| Non-blocking retry | Moves the failing record to a retry topic; the main topic consumer keeps reading | Later records can complete before the retrying record |
 
-Ví dụ topic orders.events có ba record cùng partition:
+Example: topic orders.events has three records on the same partition:
 
-1. Sequence 10: cập nhật đơn hàng bị lỗi do database tạm thời không kết nối.
-2. Sequence 11: thanh toán đơn hàng.
-3. Sequence 12: đóng gói đơn hàng.
+1. Sequence 10: order update fails due to temporary database disconnection.
+2. Sequence 11: order payment.
+3. Sequence 12: order packing.
 
-Với blocking retry, consumer giữ partition ở record sequence 10 cho đến khi thành công hoặc chuyển DLT. Sequence 11 và 12 phải chờ.
+With blocking retry, the consumer holds the partition at sequence 10 until it succeeds or moves to the DLT. Sequences 11 and 12 wait.
 
-Với non-blocking retry, sequence 10 được chuyển sang retry topic. Consumer topic chính tiếp tục xử lý sequence 11 và 12. Khi retry topic đến thời điểm xử lý, sequence 10 mới được thử lại. Trạng thái nghiệp vụ có thể quan sát theo thứ tự 11, 12, 10.
+With non-blocking retry, sequence 10 is moved to a retry topic. The main topic consumer continues processing sequences 11 and 12. Once the retry topic reaches the scheduled time, sequence 10 is retried. Business state may observe the completion order 11, 12, 10.
 
 ~~~mermaid
 flowchart TD
-    A[orders.events: sequence 10] --> B{Listener xử lý}
-    B -- Thành công --> C[Commit offset topic chính]
-    B -- Lỗi cần retry --> D[Publish retry topic]
-    D --> E[Commit offset topic chính]
-    E --> F[Consumer topic chính đọc sequence 11, 12]
-    D --> G[Đến thời điểm retry]
-    G --> H{Thử lại}
-    H -- Thành công --> I[Hoàn tất sequence 10]
-    H -- Hết attempts --> J[Dead Letter Topic]
+    A[orders.events: sequence 10] --> B{Listener processes}
+    B -- Success --> C[Commit main topic offset]
+    B -- Retryable error --> D[Publish to retry topic]
+    D --> E[Commit main topic offset]
+    E --> F[Main topic consumer reads sequence 11, 12]
+    D --> G[Retry time reached]
+    G --> H{Retry}
+    H -- Success --> I[Complete sequence 10]
+    H -- Attempts exhausted --> J[Dead Letter Topic]
 ~~~
 
-Non-blocking retry có nghĩa partition topic gốc không bị giữ lại bởi record lỗi trong thời gian backoff. Nó không có nghĩa việc xử lý record retry là tức thời, không có duplicate, hoặc bảo đảm ordering xuyên suốt các topic.
+Non-blocking retry means the original topic partition is not held back by the failing record during backoff. It does not mean retry processing is instantaneous, free of duplicates, or ordered across topics.
 
-## 2. Luồng hoạt động của @RetryableTopic
+## 2. How @RetryableTopic Works
 
-Với một listener dùng @RetryableTopic, Spring Kafka thiết lập các listener container cho topic chính, các retry topic và DLT. Khi listener chính ném exception thuộc nhóm cần retry:
+For a listener annotated with @RetryableTopic, Spring Kafka sets up listener containers for the main topic, retry topics, and DLT. When the main listener throws a retryable exception:
 
-1. Framework xác định retry policy và số lần đã thử.
-2. Framework publish record sang retry topic phù hợp với backoff.
-3. Record retry mang theo metadata/header về lần thử, topic gốc, partition, offset và thời điểm được phép xử lý.
-4. Offset của record trên topic gốc được xác nhận sau khi việc chuyển tiếp được thực hiện thành công theo cơ chế framework.
-5. Consumer topic chính tiếp tục nhận record tiếp theo.
-6. Retry listener chỉ xử lý record khi backoff timestamp đã đến.
-7. Nếu retry thất bại, record được chuyển sang retry topic tiếp theo hoặc DLT khi hết attempts.
+1. The framework determines the retry policy and current attempt count.
+2. The framework publishes the record to the appropriate retry topic for the backoff interval.
+3. The retry record carries metadata/headers for attempt count, original topic, partition, offset, and earliest processing timestamp.
+4. The offset on the main topic is confirmed once forwarding succeeds per framework mechanics.
+5. The main topic consumer continues reading subsequent records.
+6. The retry listener processes the record only once its backoff timestamp is reached.
+7. If retries fail, the record moves to the next retry topic or to the DLT once attempts are exhausted.
 
-Retry topics là Kafka topics bình thường. Spring Kafka dùng header thời gian backoff và cơ chế pause/resume partition để tránh xử lý record trước thời điểm cho phép; Kafka không tự có một loại topic delay riêng trong mô hình này.
+Retry topics are ordinary Kafka topics. Spring Kafka uses backoff timestamp headers and partition pause/resume mechanics to avoid processing records before their due time; Kafka itself does not provide a native delay topic type in this model.
 
-Tên topic được tạo phụ thuộc naming strategy và phiên bản Spring Kafka. Với Spring Kafka 3.3, exponential backoff thường tạo retry topic có suffix theo delay; fixed-delay với nhiều topic có thể dùng suffix theo index. Có thể cấu hình chiến lược suffix tường minh. Một cấu hình minh họa có thể tạo các topic dạng:
+Generated topic names depend on naming strategies and the Spring Kafka version. In Spring Kafka 3.3, exponential backoff typically generates retry topics suffixed by delay; fixed-delay with multiple topics can use index suffixes. Explicit suffix strategies can be configured. An illustrative configuration might create topics like:
 
-| Vai trò | Tên minh họa |
+| Role | Illustrative Name |
 |---|---|
-| Topic gốc | orders.events |
-| Retry sau 1 giây | orders.events-retry-1000 |
-| Retry sau 2 giây | orders.events-retry-2000 |
-| Retry sau 4 giây | orders.events-retry-4000 |
+| Original topic | orders.events |
+| Retry after 1 second | orders.events-retry-1000 |
+| Retry after 2 seconds | orders.events-retry-2000 |
+| Retry after 4 seconds | orders.events-retry-4000 |
 | DLT | orders.events-dlt |
 
-Đây là tên minh họa theo exponential delay; tên thực tế có thể là retry-0, retry-1... nếu dùng index suffix hoặc naming strategy tùy chỉnh. Hãy kiểm tra tên topic do ứng dụng tạo ra trước khi provision ACL, retention và dashboard.
+These names illustrate exponential delay suffixes; actual names may be retry-0, retry-1, etc., when using index suffixes or custom naming strategies. Verify the exact topic names your application generates before provisioning ACLs, retention, and dashboards.
 
-## 3. Ý nghĩa của attempts và backoff
+## 3. Meaning of attempts and backoff
 
-Thuộc tính attempts biểu thị tổng số lần giao thử, bao gồm lần gọi listener đầu tiên. Ví dụ attempts = 4 có nghĩa:
+The attempts attribute specifies the total number of delivery attempts, including the initial listener invocation. For example, attempts = 4 means:
 
-- Lần 1: listener trên topic chính.
-- Lần 2: retry lần thứ nhất.
-- Lần 3: retry lần thứ hai.
-- Lần 4: retry lần thứ ba.
-- Nếu lần 4 vẫn thất bại, record được chuyển DLT.
+- Attempt 1: listener on the main topic.
+- Attempt 2: first retry.
+- Attempt 3: second retry.
+- Attempt 4: third retry.
+- If attempt 4 fails, the record goes to the DLT.
 
-Backoff xác định khoảng chờ giữa các lần thử. Một số kiểu thường dùng:
+Backoff defines the wait interval between attempts. Common types:
 
-| Kiểu | Ví dụ khoảng chờ | Khi dùng |
+| Type | Example Intervals | When to Use |
 |---|---|---|
-| Fixed | 1s, 1s, 1s | Lỗi tạm thời có thời gian phục hồi ngắn và ổn định |
-| Exponential | 1s, 2s, 4s, 8s | Downstream cần thời gian phục hồi tăng dần |
-| Exponential có max delay | 1s, 2s, 4s, 8s, 10s, 10s | Cần tăng khoảng chờ nhưng không muốn vượt ngưỡng |
-| Random/jitter | Khoảng chờ có dao động | Tránh nhiều consumer cùng retry tại một thời điểm |
+| Fixed | 1s, 1s, 1s | Transient errors with short, predictable recovery times |
+| Exponential | 1s, 2s, 4s, 8s | Downstream needs progressively longer recovery windows |
+| Exponential with max delay | 1s, 2s, 4s, 8s, 10s, 10s | Growing intervals capped at an upper bound |
+| Random/jitter | Variable wait intervals | Avoid multiple consumers retrying simultaneously |
 
-Với exponential backoff, khoảng chờ cơ bản sau lần thử thứ n tăng theo multiplier. Ví dụ delay 1.000 ms và multiplier 2 tạo chuỗi 1.000, 2.000, 4.000 ms, cho đến maxDelay nếu có cấu hình giới hạn.
+With exponential backoff, the base wait after attempt n grows by the multiplier. For example, delay 1,000 ms and multiplier 2 yield 1,000, 2,000, and 4,000 ms, capped at maxDelay if configured.
 
-Backoff chỉ quyết định thời điểm thử lại. Nó không sửa lỗi dữ liệu, không bảo đảm downstream đã phục hồi và không thay thế timeout/circuit breaker của HTTP hoặc database client.
+Backoff only decides when to retry. It does not fix bad data, guarantee downstream recovery, or replace HTTP or database client timeouts and circuit breakers.
 
-## 4. Thêm dependency Spring Kafka
+## 4. Adding Spring Kafka Dependencies
 
-Trong ứng dụng Spring Boot, thường dùng starter:
+In Spring Boot applications, typically use the starter:
 
 ~~~xml
 <dependency>
@@ -104,13 +104,13 @@ Trong ứng dụng Spring Boot, thường dùng starter:
 </dependency>
 ~~~
 
-Nếu dùng Spring Boot, để dependency management của Boot chọn phiên bản Spring Kafka tương thích. Không tự nâng riêng kafka-clients hoặc Spring Retry mà không kiểm tra ma trận tương thích.
+When using Spring Boot, let Boot dependency management select compatible Spring Kafka versions. Do not upgrade kafka-clients or Spring Retry independently without checking the compatibility matrix.
 
-Các ví dụ trong bài dùng API Spring Kafka 3.x và Kafka client hiện đại. Với phiên bản khác, xác minh import, annotation attributes và giới hạn tính năng trong tài liệu của đúng phiên bản.
+Examples in this lesson use Spring Kafka 3.x APIs and modern Kafka clients. For other versions, verify imports, annotation attributes, and feature limits against that version's documentation.
 
-## 5. Định nghĩa event và exception
+## 5. Defining Events and Exceptions
 
-Event cần có eventId ổn định và aggregate key để hỗ trợ deduplication và ordering guard:
+Events need a stable eventId and aggregate key to support deduplication and ordering guards:
 
 ~~~java
 package com.example.orders.event;
@@ -129,9 +129,9 @@ public record OrderEvent(
 }
 ~~~
 
-eventId không được tạo mới mỗi lần retry. Cùng một sự kiện nghiệp vụ phải giữ nguyên eventId qua producer retry, retry topic và DLT.
+eventId must never be regenerated on retries. The same business event must keep the exact same eventId across producer retries, retry topics, and the DLT.
 
-Tạo exception để phân loại lỗi:
+Create exceptions to classify failures:
 
 ~~~java
 package com.example.orders.error;
@@ -149,13 +149,13 @@ public class InvalidOrderException extends RuntimeException {
 }
 ~~~
 
-TemporaryPaymentException đại diện lỗi tạm thời như timeout hoặc downstream unavailable. InvalidOrderException đại diện dữ liệu nghiệp vụ không hợp lệ, thường không nên retry vì thử lại cùng payload không làm dữ liệu tự hợp lệ.
+TemporaryPaymentException represents transient errors such as timeouts or downstream unavailability. InvalidOrderException represents invalid business data, which generally should not be retried because retrying the same payload will not make it valid.
 
-Trong Java, mỗi public top-level class cần file riêng. Tách TemporaryPaymentException.java và InvalidOrderException.java nếu đặt cả hai là public.
+In Java, each public top-level class requires its own file. Split TemporaryPaymentException.java and InvalidOrderException.java if both are public.
 
-## 6. Cấu hình Kafka consumer và JSON
+## 6. Configuring Kafka Consumer and JSON
 
-Ví dụ application.yml:
+Example application.yml:
 
 ~~~yaml
 spring:
@@ -174,13 +174,13 @@ spring:
       ack-mode: record
 ~~~
 
-Trong production, cấu hình trusted packages càng hẹp càng tốt; không dùng wildcard nếu không cần. Thay bootstrap-servers bằng external configuration hoặc environment override của Spring khi triển khai từng môi trường. Với serializer/deserializer JSON, thống nhất schema và version giữa producer, consumer, retry topic và DLT consumer.
+In production, keep trusted packages as narrow as possible; avoid wildcards unless necessary. Replace bootstrap-servers with externalized configuration or Spring environment overrides for each deployment environment. With JSON serializers/deserializers, align schemas and versions across producers, consumers, retry topics, and DLT consumers.
 
-Retry topic chứa payload được chuyển tiếp từ record gốc. Vì vậy các topic retry và DLT cần tương thích serializer/deserializer với topic chính.
+Retry topics hold payloads forwarded from the original record. Therefore, retry and DLT topics must share compatible serializers/deserializers with the main topic.
 
-## 7. Cấu hình @RetryableTopic cơ bản
+## 7. Basic @RetryableTopic Configuration
 
-Ví dụ listener retry khi gặp lỗi tạm thời, tối đa bốn lần giao thử tổng cộng:
+Example listener retrying on transient errors for up to four total delivery attempts:
 
 ~~~java
 package com.example.orders.listener;
@@ -233,32 +233,32 @@ public class OrderEventListener {
 }
 ~~~
 
-OrderService là service nghiệp vụ do ứng dụng cung cấp. Trong ví dụ, chỉ TemporaryPaymentException thuộc nhóm retry được khai báo; InvalidOrderException bị loại trừ. Nếu một exception không thuộc nhóm retry được cấu hình, hành vi sẽ theo exception classification của cấu hình retry và có thể chuyển thẳng đến DLT. Hãy khai báo rõ các exception có thể retry và các exception không retry thay vì để mọi lỗi đều được thử lại.
+OrderService is an application-provided business service. In this example, only TemporaryPaymentException is included for retry; InvalidOrderException is excluded. If an exception outside the configured retryable group is thrown, behavior follows the retry configuration's exception classification and may route straight to the DLT. Explicitly declare retryable and non-retryable exceptions instead of retrying every error.
 
-autoCreateTopics = false yêu cầu topic retry và DLT đã được tạo trước. numPartitions và replicationFactor chỉ dùng cho cơ chế tạo topic tự động; nếu topic được provision ngoài ứng dụng, bảo đảm retry topic có số partition và replication phù hợp với topic gốc.
+autoCreateTopics = false requires retry and DLT topics to be pre-created. numPartitions and replicationFactor apply only to automatic topic creation; when topics are provisioned externally, ensure retry topics have partition counts and replication matching the source topic.
 
-Với ví dụ topic gốc có ba partition, retry topic nên có tối thiểu ba partition nếu muốn giữ mapping partition theo đường retry. DLT cũng nên được provision theo throughput và yêu cầu điều tra. replicationFactor = 1 chỉ dành cho lab một broker, không phải cấu hình production.
+With a three-partition source topic, retry topics should have at least three partitions if preserving partition mapping across retries. The DLT should also be provisioned according to throughput and investigation needs. replicationFactor = 1 is only for single-broker labs, not production.
 
-Spring Kafka mặc định dùng group ID retry/DLT được tạo từ groupId của @KafkaListener kết hợp với suffix topic. Nên khai báo groupId rõ ràng như ví dụ để consumer retry không vô tình dùng chung group ID với consumer topic chính; nếu dùng chung group ID, rebalance ở retry topic có thể gây rebalance không cần thiết ở topic gốc.
+Spring Kafka derives default retry/DLT group IDs from the @KafkaListener groupId combined with topic suffixes. Declare groupId explicitly as shown so retry consumers do not accidentally share the main topic consumer's group ID; sharing a group ID can cause rebalances on retry topics to trigger unnecessary rebalances on the main topic.
 
-## 8. Exception classification: lỗi nào nên retry?
+## 8. Exception Classification: Which Errors Should Retry?
 
-Không nên retry tất cả exception. Phân loại theo khả năng lỗi tự phục hồi:
+Do not retry every exception. Classify errors by whether they can self-recover:
 
-| Loại lỗi | Ví dụ | Chính sách gợi ý |
+| Error Type | Examples | Recommended Policy |
 |---|---|---|
-| Lỗi tạm thời | HTTP 503, timeout, connection reset, database failover ngắn | Retry với backoff và giới hạn attempts |
-| Lỗi giới hạn tốc độ | HTTP 429, quota exceeded | Retry theo Retry-After nếu ứng dụng hỗ trợ; backoff có jitter |
-| Lỗi dữ liệu | JSON sai, thiếu trường bắt buộc, amount âm | Không retry; chuyển DLT hoặc quarantine |
-| Lỗi nghiệp vụ vĩnh viễn | Order đã hủy, trạng thái không hợp lệ | Không retry tự động; ghi nhận kết quả nghiệp vụ |
-| Lỗi cấu hình/quyền | Authentication failed, topic authorization denied | Dừng/alert và sửa cấu hình; retry liên tục thường không hữu ích |
-| Lỗi không xác định | RuntimeException không phân loại | Chính sách rõ ràng; tránh vô hạn retry |
+| Transient errors | HTTP 503, timeouts, connection resets, brief DB failover | Retry with backoff and bounded attempts |
+| Rate-limiting errors | HTTP 429, quota exceeded | Retry per Retry-After if supported; backoff with jitter |
+| Data errors | Invalid JSON, missing required fields, negative amounts | Do not retry; move to DLT or quarantine |
+| Permanent business errors | Order already canceled, invalid state | Do not auto-retry; record business outcome |
+| Config/permission errors | Authentication failed, topic authorization denied | Stop/alert and fix configuration; repeated retries rarely help |
+| Unclassified errors | Uncategorized RuntimeException | Explicit policy; avoid infinite retries |
 
-Một HTTP timeout không luôn chứng minh request chưa được thực hiện. Downstream có thể đã commit side effect nhưng response bị mất. Khi retry, gửi idempotency key hoặc eventId để downstream không áp dụng tác động hai lần.
+An HTTP timeout does not always prove the request failed to execute. Downstream may have committed side effects while the response was lost. When retrying, pass an idempotency key or eventId so downstream does not apply the effect twice.
 
-## 9. Topic retry và DLT phải được provision đúng
+## 9. Retry and DLT Topics Must Be Properly Provisioned
 
-Khi không dùng auto-create, tạo topic chính, retry và DLT trước khi triển khai listener. Tên chính xác phụ thuộc naming strategy, suffix và backoff intervals. Với ví dụ delay 1s, 2s và 4s, có thể provision các topic minh họa:
+When auto-create is disabled, create main, retry, and DLT topics before deploying the listener. Exact names depend on naming strategy, suffixes, and backoff intervals. With 1s, 2s, and 4s delays, illustrative provisioning commands look like:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -277,111 +277,111 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --create --topic orders.events-dlt --partitions 3 --replication-factor 1
 ~~~
 
-Các tên topic trên chỉ là ví dụ. Trước khi tạo thủ công, chạy ứng dụng trên môi trường lab hoặc kiểm tra naming strategy để biết chính xác tập retry topics cần có; tránh thiếu topic hoặc tạo nhầm tên.
+These topic names are only examples. Before provisioning manually, run the application in a lab environment or check the naming strategy to confirm the exact set of retry topics needed; avoid missing topics or creating wrong names.
 
-Mỗi retry topic và DLT cần được cấu hình:
+Each retry topic and DLT needs:
 
-- Partition count tương thích với topic gốc và yêu cầu routing.
-- Replication factor/min.insync.replicas phù hợp durability.
-- Retention đủ dài cho thời gian lỗi và điều tra.
-- ACL cho principal của listener publish/consume.
-- Monitoring cho incoming rate, retry age, consumer lag và DLT count.
-- Quy trình replay có kiểm soát sau khi khắc phục nguyên nhân.
+- Partition counts compatible with the source topic and routing rules.
+- Replication factor and min.insync.replicas matching durability needs.
+- Retention long enough to cover outage and investigation durations.
+- ACLs for the listener principal to publish and consume.
+- Monitoring for incoming rates, retry age, consumer lag, and DLT counts.
+- A controlled replay process once root causes are resolved.
 
-Retry topic không nên có retention quá ngắn. Nếu record chưa được xử lý do backlog hoặc downtime kéo dài hơn retention, dữ liệu có thể hết hạn trước khi retry.
+Retry topics should not have overly short retention. If records remain unprocessed due to backlog or downtime longer than retention, data can expire before retrying.
 
-## 10. Giữ key và partition qua retry
+## 10. Preserving Keys and Partitions Across Retries
 
-Key của record thường được giữ khi chuyển sang retry topic, giúp event của cùng aggregate tiếp tục dùng key tương ứng. Tuy nhiên, điều đó không khôi phục thứ tự tổng thể vì record bị lỗi nằm ở topic retry trong khi record sau vẫn được xử lý ở topic chính.
+Record keys are normally preserved when forwarding to retry topics, keeping events for the same aggregate on matching keys. However, this does not restore overall order because the failing record sits in a retry topic while later records keep processing on the main topic.
 
-Nếu retry topic có số partition khác topic gốc hoặc partitioner khác, mapping có thể thay đổi. Khi cần đối chiếu thứ tự, giữ các metadata gốc:
+If a retry topic has a different partition count or partitioner than the source topic, partition mapping can change. When order correlation is needed, preserve original metadata:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| eventId | Nhận diện cùng event qua mọi lần retry |
-| aggregateId/orderId | Key nghiệp vụ |
-| sequence | Thứ tự logic của aggregate |
-| original-topic | Topic phát sinh record |
-| original-partition | Partition ban đầu |
-| original-offset | Offset ban đầu |
-| delivery-attempt | Số lần giao thử |
-| exception class/message | Lý do retry |
-| backoff timestamp | Thời điểm được phép thử lại |
+| eventId | Identify the same event across all retry attempts |
+| aggregateId/orderId | Business key |
+| sequence | Logical sequence within the aggregate |
+| original-topic | Originating topic |
+| original-partition | Original partition |
+| original-offset | Original offset |
+| delivery-attempt | Delivery attempt count |
+| exception class/message | Reason for retry |
+| backoff timestamp | Earliest time eligible for retry |
 
-Không dựa riêng vào offset của retry topic để suy ra thứ tự với topic chính. Offset chỉ có ý nghĩa trong phạm vi một partition của một topic.
+Never rely solely on a retry topic's offset to infer ordering relative to the main topic. Offsets are meaningful only within a single partition of a single topic.
 
-## 11. Giới hạn ordering của non-blocking retry
+## 11. Ordering Limits of Non-Blocking Retries
 
-Non-blocking retry không giữ thứ tự nghiêm ngặt trên partition gốc. Ví dụ:
+Non-blocking retries do not preserve strict ordering on the original partition. Example:
 
-| Thời điểm | Topic | Event | Kết quả |
+| Time | Topic | Event | Outcome |
 |---|---|---|---|
-| T0 | orders.events | sequence 20 | Thất bại, chuyển retry |
-| T1 | orders.events | sequence 21 | Thành công |
-| T2 | orders.events | sequence 22 | Thành công |
-| T3 | orders.events-retry | sequence 20 | Retry thành công |
+| T0 | orders.events | sequence 20 | Failed, sent to retry |
+| T1 | orders.events | sequence 21 | Succeeded |
+| T2 | orders.events | sequence 22 | Succeeded |
+| T3 | orders.events-retry | sequence 20 | Retry succeeded |
 
-Downstream đã quan sát sequence 21 và 22 trước sequence 20. Key giống nhau không thay đổi kết quả này vì record đã đi qua các topic khác nhau và được consumer khác xử lý.
+Downstream observed sequences 21 and 22 before sequence 20. Sharing the same key does not change this outcome because the records traveled through different topics and were handled by different consumers.
 
-Non-blocking retry phù hợp khi:
+Non-blocking retries fit when:
 
-- Event độc lập hoặc thứ tự hoàn tất không quan trọng.
-- Consumer dùng sequence/version guard để từ chối event stale.
-- Có thể buffer event đến sai thứ tự trong một khoảng giới hạn.
-- Kết quả là trạng thái có thể reconcile từ source of truth.
-- Throughput và khả năng tiếp tục xử lý quan trọng hơn strict ordering.
+- Events are independent or completion order does not matter.
+- Consumers use sequence/version guards to reject stale events.
+- Out-of-order events can be buffered within bounded limits.
+- Results represent state that can be reconciled from a source of truth.
+- Throughput and continued progress outweigh strict ordering.
 
-Không phù hợp nếu mọi event của một aggregate bắt buộc được áp dụng theo đúng sequence và event sau không được vượt event trước.
+They are unsuitable if every event for an aggregate must be applied strictly in sequence and later events must never overtake earlier ones.
 
-## 12. Cách giữ thứ tự khi nghiệp vụ yêu cầu
+## 12. Ways to Preserve Ordering When Required by Business Rules
 
-Có một số lựa chọn:
+Options include:
 
-### 12.1. Dùng blocking retry
+### 12.1. Using Blocking Retries
 
-Listener/container giữ partition tại record lỗi trong thời gian retry. Record sau cùng partition phải chờ. Đây là lựa chọn đơn giản khi strict ordering quan trọng và thời gian retry được kiểm soát.
+The listener/container holds the partition at the failing record during retries. Subsequent records on that partition wait. This is straightforward when strict ordering is critical and retry durations are bounded.
 
-Đánh đổi: một poison record có thể chặn tất cả key khác cùng partition. Tăng partition có thể giảm phạm vi ảnh hưởng nhưng không giải quyết ordering cho cùng key.
+Trade-off: a single poison record blocks all other keys on that partition. Adding partitions narrows the blast radius but does not change ordering for records sharing the same key.
 
-### 12.2. Kiểm tra sequence theo aggregate
+### 12.2. Per-Aggregate Sequence Checks
 
-Lưu lastAppliedSequence cho mỗi orderId. Khi event mới đến:
+Store lastAppliedSequence for each orderId. When a new event arrives:
 
-| Sequence nhận | Sequence hiện tại | Hành động |
+| Received Sequence | Current Sequence | Action |
 |---:|---:|---|
-| 11 | 10 | Áp dụng event 11 |
-| 11 | 11 | Duplicate; bỏ qua theo eventId/sequence |
-| 10 | 11 | Stale event; audit và bỏ qua theo chính sách |
-| 13 | 11 | Gap sequence 12; buffer, retry hoặc reconcile |
+| 11 | 10 | Apply event 11 |
+| 11 | 11 | Duplicate; skip by eventId/sequence |
+| 10 | 11 | Stale event; audit and skip per policy |
+| 13 | 11 | Sequence gap at 12; buffer, retry, or reconcile |
 
-Sequence phải được cấp tại nguồn có thẩm quyền. Không dùng timestamp làm sequence nếu đồng hồ giữa producer có thể lệch.
+Sequences must be issued at an authoritative source. Do not use timestamps as sequences if producer clocks can skew.
 
-### 12.3. Reorder buffer
+### 12.3. Reorder Buffer
 
-Lưu event đến sớm vào buffer theo aggregateId và sequence. Chỉ phát event kế tiếp khi sequence trước đã có mặt. Buffer cần giới hạn:
+Buffer early-arriving events by aggregateId and sequence. Emit the next event only once the preceding sequence has arrived. Bound the buffer by:
 
-- Số event tối đa cho mỗi aggregate.
-- Tổng dung lượng và số aggregate đang chờ.
-- Thời gian chờ tối đa.
-- Chính sách khi gap không được lấp: alert, reconcile hoặc DLT.
+- Maximum events per aggregate.
+- Total buffer capacity and waiting aggregates.
+- Maximum wait timeout.
+- Policy when a gap is never filled: alert, reconcile, or DLT.
 
-Nếu không có giới hạn, một event bị mất có thể khiến buffer tăng vô hạn.
+Without bounds, a missing event can cause the buffer to grow indefinitely.
 
-### 12.4. Tách luồng theo loại nghiệp vụ
+### 12.4. Splitting Flows by Business Type
 
-Nếu một số event cần strict ordering còn các event khác độc lập, có thể tách topic hoặc consumer flow theo aggregate/lifecycle. Thiết kế partition key ổn định và quy tắc retry tương ứng cho từng luồng.
+If some events require strict ordering while others are independent, split topics or consumer flows by aggregate/lifecycle. Design stable partition keys and tailored retry rules for each flow.
 
-## 13. DLT là gì và xử lý thế nào?
+## 13. What Is a DLT and How Is It Handled?
 
-Dead Letter Topic nhận record đã hết retry attempts hoặc được phân loại không retry. DLT không phải nơi tự động sửa dữ liệu. Nó là vùng cách ly để:
+The Dead Letter Topic receives records that exhausted retry attempts or were classified non-retryable. A DLT does not fix data automatically. It is a quarantine area to:
 
-- Lưu event không xử lý được.
-- Ghi nhận exception và nguồn gốc record.
-- Phát cảnh báo và tạo ticket xử lý.
-- Phân tích schema, dữ liệu hoặc dependency lỗi.
-- Replay sau khi nguyên nhân đã được sửa.
+- Store unprocessable events.
+- Record exceptions and record origin.
+- Trigger alerts and operational tickets.
+- Analyze schema, data, or dependency bugs.
+- Replay after the root cause is fixed.
 
-Ví dụ handler:
+Example handler:
 
 ~~~java
 @DltHandler
@@ -397,19 +397,19 @@ public void onDlt(
 }
 ~~~
 
-DLT handler cần idempotent vì DLT record cũng có thể được giao lại nếu handler xử lý xong nhưng chưa commit offset. Không ghi credential hoặc payload nhạy cảm đầy đủ vào log; lưu dữ liệu theo chính sách bảo mật và retention.
+DLT handlers must be idempotent because DLT records can also be redelivered if the handler finishes processing before committing the offset. Never log credentials or full sensitive payloads; retain data in line with security and retention policies.
 
-Nếu DLT handler thất bại, hành vi tiếp theo phụ thuộc DLT strategy. Cần quyết định rõ có retry xử lý DLT, dừng consumer để giữ record chưa commit hay bỏ qua theo chính sách. Không nuốt exception rồi commit như thể event đã được xử lý thành công.
+If the DLT handler fails, subsequent behavior depends on the DLT strategy. Decide explicitly whether to retry DLT processing, stop the consumer to leave the record uncommitted, or skip per policy. Never swallow exceptions and commit as if the event succeeded.
 
-Spring Kafka 3.3 cung cấp các lựa chọn DLT failure:
+Spring Kafka 3.3 provides DLT failure options:
 
-| Strategy | Hành vi khi DLT handler ném lỗi |
+| Strategy | Behavior When DLT Handler Throws |
 |---|---|
-| ALWAYS_RETRY_ON_ERROR | Forward record trở lại DLT để không chặn các record DLT khác; đây là mặc định |
-| FAIL_ON_ERROR | Không forward record lỗi trở lại DLT; consumer dừng xử lý record đó và cần được vận hành/recovery theo chính sách offset |
-| NO_DLT | Không cấu hình DLT; sau khi hết retry attempts, luồng xử lý kết thúc theo cấu hình này |
+| ALWAYS_RETRY_ON_ERROR | Forwards the record back to the DLT so other DLT records are not blocked; this is the default |
+| FAIL_ON_ERROR | Does not forward the failing record back to the DLT; the consumer stops processing that record and requires operator/offset recovery |
+| NO_DLT | No DLT configured; once retry attempts exhaust, processing ends under this setting |
 
-Cấu hình ví dụ:
+Configuration example:
 
 ~~~java
 import org.springframework.kafka.retrytopic.DltStrategy;
@@ -423,64 +423,64 @@ public void onOrderEvent(OrderEvent event) {
 }
 ~~~
 
-Import DltStrategy từ org.springframework.kafka.retrytopic. Nếu cùng một class có nhiều listener gắn @RetryableTopic, một phương thức @DltHandler trong class đó được dùng chung cho các listener; nếu cần xử lý DLT khác nhau, tách listener class hoặc cấu hình handler bằng RetryTopicConfigurationBuilder.
+Import DltStrategy from org.springframework.kafka.retrytopic. When a single class has multiple @RetryableTopic listeners, one @DltHandler method in that class serves all of them; if distinct DLT handling is needed, split listener classes or configure handlers via RetryTopicConfigurationBuilder.
 
-## 14. Replay record từ DLT
+## 14. Replaying Records from the DLT
 
-Replay là một thao tác vận hành có thể tạo side effect lần nữa. Trước khi replay:
+Replay is an operational action that can execute side effects again. Before replaying:
 
-1. Xác định nguyên nhân ban đầu đã được sửa.
-2. Kiểm tra eventId, key, sequence và schema.
-3. Quyết định replay vào topic gốc hay topic phục hồi riêng.
-4. Giữ nguyên eventId và metadata gốc.
-5. Kiểm tra consumer idempotency để tránh áp dụng lại side effect.
-6. Ghi audit ai replay, lúc nào, số lượng bao nhiêu và từ DLT nào.
-7. Theo dõi lag và kết quả sau replay.
+1. Confirm the original root cause has been fixed.
+2. Verify eventId, key, sequence, and schema.
+3. Decide whether to replay to the original topic or a dedicated recovery topic.
+4. Preserve original eventId and metadata.
+5. Verify consumer idempotency to avoid reapplying side effects.
+6. Audit who replayed, when, how many records, and from which DLT.
+7. Monitor lag and outcomes after replay.
 
-Không replay toàn bộ DLT nhiều lần bằng cách copy record thủ công mà không có manifest. Cần lưu danh sách eventId đã replay để có thể đối chiếu và tránh lặp ngoài ý muốn.
+Never manually copy and replay an entire DLT repeatedly without a manifest. Record the list of replayed eventIds for reconciliation and to prevent accidental repeats.
 
-## 15. Retry topic và consumer concurrency
+## 15. Retry Topics and Consumer Concurrency
 
-Retry topics có listener container riêng. Concurrency của topic chính và retry listener có thể được cấu hình theo năng lực xử lý, nhưng tăng concurrency không đảm bảo ordering. Với retry topic có nhiều partition, các member chia partition theo consumer group của framework.
+Retry topics have their own listener containers. Concurrency for main and retry listeners can be tuned to processing capacity, though increasing concurrency does not guarantee ordering. For multi-partition retry topics, members share partitions via the framework's consumer groups.
 
-Điều cần chú ý:
+Points to watch:
 
-- Đừng để retry consumer có concurrency lớn hơn khả năng downstream; retry có thể tạo một đợt tải dồn khi dependency phục hồi.
-- Dùng backoff/jitter để tránh retry storm.
-- Theo dõi retry topic lag và tuổi record cũ nhất.
-- Bảo đảm partition count và key routing phù hợp.
-- Giới hạn max.poll.records và thời gian xử lý để tránh rebalance không cần thiết.
-- Không giả định record cùng key ở main và retry topic được xử lý tuần tự bởi cùng một thread.
+- Do not give retry consumers higher concurrency than downstream can handle; retries can create a load spike when a dependency recovers.
+- Use backoff and jitter to avoid retry storms.
+- Monitor retry topic lag and oldest record age.
+- Ensure partition counts and key routing align.
+- Bound max.poll.records and processing duration to avoid unnecessary rebalances.
+- Do not assume records with the same key on main and retry topics execute sequentially on the same thread.
 
-## 16. Các giới hạn kỹ thuật của non-blocking retry
+## 16. Technical Limits of Non-Blocking Retries
 
-@RetryableTopic có những giới hạn cần kiểm tra trước khi chọn:
+@RetryableTopic has limitations to check before choosing it:
 
-| Giới hạn | Tác động |
+| Limitation | Impact |
 |---|---|
-| Không giữ ordering của topic gốc | Record sau có thể vượt record đang retry |
-| Không hỗ trợ batch listener | Không dùng trực tiếp cho listener nhận cả batch ConsumerRecords/List payload |
-| Không kết hợp với container transactions | Không dùng non-blocking retry như một phần của container transaction consume-process-commit |
-| Cần retry/DLT topics | Tăng số topic, partition, ACL, retention và chi phí vận hành |
-| Có thể tạo retry storm | Downstream phục hồi có thể nhận nhiều retry cùng lúc |
-| Retry có thể phát lại side effect | Consumer/service phải idempotent |
-| Delay phụ thuộc scheduler/backoff và tải consumer | Thời gian thực tế có thể muộn hơn delay cấu hình |
-| Replay DLT không tự bảo đảm ordering | Cần quy trình replay và sequence guard |
+| Does not preserve original topic ordering | Later records can overtake retrying records |
+| Does not support batch listeners | Cannot be applied directly to listeners receiving ConsumerRecords/List batches |
+| Does not combine with container transactions | Non-blocking retry cannot participate in consume-process-commit container transactions |
+| Requires retry/DLT topics | Increases topics, partitions, ACLs, retention, and operational overhead |
+| Can cause retry storms | A recovering dependency may face simultaneous retries |
+| Retries can replay side effects | Consumers/services must be idempotent |
+| Delays depend on scheduler/backoff and consumer load | Actual retry timing may trail configured delay |
+| DLT replay does not preserve ordering | Requires replay workflow and sequence guards |
 
-Non-blocking retry được thiết kế cho record listener. Nếu ứng dụng dùng batch listener, container transaction hoặc cần strict ordering, chọn chiến lược khác hoặc thiết kế riêng sau khi xác minh khả năng của phiên bản Spring Kafka đang chạy.
+Non-blocking retry is built for record listeners. If your application uses batch listeners, container transactions, or requires strict ordering, choose another strategy or design a custom flow after verifying your running Spring Kafka version's capabilities.
 
-## 17. Phân biệt @RetryableTopic với DefaultErrorHandler
+## 17. Comparing @RetryableTopic and DefaultErrorHandler
 
-| Tiêu chí | @RetryableTopic | DefaultErrorHandler blocking retry |
+| Criterion | @RetryableTopic | DefaultErrorHandler Blocking Retry |
 |---|---|---|
-| Cách retry | Chuyển record sang retry topic | Thử lại trong container hiện tại |
-| Partition gốc | Tiếp tục đọc sau khi chuyển record | Bị chặn trong lúc retry |
-| Ordering | Có thể thay đổi | Giữ thứ tự partition tốt hơn |
-| Hạ tầng | Cần retry topics và DLT | Có thể dùng recoverer/DLT nhưng không cần delay topics cho retry |
-| Backoff dài | Không giữ partition gốc trong thời gian chờ | Partition bị chặn |
-| Phù hợp | Event độc lập, throughput cần tiếp tục | Strict ordering hoặc lỗi ngắn hạn |
+| Retry mechanism | Forwards failing record to retry topics | Retries inside the current container |
+| Original partition | Continues reading after forwarding record | Blocked during retries |
+| Ordering | May change | Better preserves partition order |
+| Infrastructure | Requires retry topics and DLT | Can use a recoverer/DLT without separate delay topics for retries |
+| Long backoff | Does not hold original partition while waiting | Partition remains blocked |
+| Best suited for | Independent events where throughput must keep moving | Strict ordering or short-lived errors |
 
-Ví dụ blocking retry với DefaultErrorHandler:
+Example blocking retry with DefaultErrorHandler:
 
 ~~~java
 import com.example.orders.event.OrderEvent;
@@ -518,19 +518,19 @@ public class BlockingRetryConfiguration {
 }
 ~~~
 
-Đoạn code minh họa thử lại hai lần sau lần giao đầu, mỗi lần chờ một giây; sau đó recoverer gửi record sang topic có hậu tố .DLT theo resolver mặc định. Listener muốn dùng factory này khai báo containerFactory = "orderListenerFactory". Kiểm tra exception classification và seek/ack behavior theo phiên bản Spring Kafka.
+This snippet retries twice after initial delivery, waiting one second each time; afterward the recoverer routes the record to a `.DLT`-suffixed topic under the default resolver. Listeners using this factory declare containerFactory = "orderListenerFactory". Check exception classification and seek/ack behavior for your Spring Kafka version.
 
-## 18. Retry và idempotency
+## 18. Retries and Idempotency
 
-Một record có thể được giao lại vì:
+A record can be redelivered when:
 
-- Listener thất bại và Spring Kafka chuyển record sang retry topic.
-- Retry listener xử lý xong nhưng chết trước khi commit offset.
-- DLT handler xử lý xong nhưng chết trước khi commit.
-- Consumer group rebalance hoặc process restart.
-- Người vận hành replay DLT.
+- The listener fails and Spring Kafka moves the record to a retry topic.
+- A retry listener finishes processing yet dies before committing the offset.
+- A DLT handler finishes processing yet dies before committing.
+- Consumer group rebalance or process restart occurs.
+- Operators replay the DLT.
 
-Vì vậy, handler phải idempotent. Một mẫu phổ biến là lưu eventId trong bảng inbox với unique constraint, rồi cập nhật dữ liệu nghiệp vụ trong cùng database transaction:
+Handlers must therefore be idempotent. A common pattern stores eventId in an inbox table with a unique constraint and updates business data in the same database transaction:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -539,62 +539,62 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Trong transaction:
+Within the transaction:
 
-1. Insert eventId bằng INSERT ... ON CONFLICT DO NOTHING.
-2. Nếu insert thành công, thực hiện side effect.
-3. Nếu eventId đã tồn tại, bỏ qua side effect.
-4. Commit database transaction rồi để listener hoàn tất acknowledgement.
+1. Insert eventId using INSERT ... ON CONFLICT DO NOTHING.
+2. If the insert succeeds, apply the side effect.
+3. If eventId already exists, skip the side effect.
+4. Commit the database transaction, then let the listener complete acknowledgment.
 
-Không tách insert inbox và cập nhật nghiệp vụ thành hai transaction. Nếu event được đánh dấu processed trước nhưng side effect chưa commit, retry sau có thể bị bỏ qua dù nghiệp vụ chưa hoàn tất.
+Do not split inbox insertion and business updates into two transactions. If an event is marked processed before the side effect commits, later retries would skip it even though business state was never updated.
 
-## 19. Retry với external service và circuit breaker
+## 19. Retries with External Services and Circuit Breakers
 
-Retry topic không nên là cơ chế duy nhất để bảo vệ downstream. Nếu HTTP service đang lỗi diện rộng, mọi event chuyển sang retry có thể tạo đợt gọi lại lớn khi service phục hồi.
+Retry topics should not be the sole protection for downstream dependencies. During a widespread HTTP service outage, retrying events can trigger a massive wave of calls once the service recovers.
 
-Kết hợp:
+Combine:
 
-- Timeout hữu hạn cho HTTP/database.
-- Circuit breaker để ngừng gọi dependency đang lỗi.
-- Backoff exponential và jitter.
-- Giới hạn concurrency và bulkhead.
-- Idempotency key theo eventId.
-- Retry budget và DLT khi vượt ngưỡng.
-- Rate limit khi drain retry backlog.
+- Bounded timeouts for HTTP/databases.
+- Circuit breakers to stop calling failing dependencies.
+- Exponential backoff and jitter.
+- Concurrency limits and bulkheads.
+- Idempotency keys per eventId.
+- Retry budgets and DLT routing when thresholds are exceeded.
+- Rate limits when draining retry backlogs.
 
-Không retry lỗi authentication, invalid payload hoặc lỗi cấu hình vô hạn. Các lỗi này cần alert và can thiệp thay vì tăng số lần gọi.
+Never retry authentication errors, invalid payloads, or configuration errors indefinitely. Those require alerts and remediation rather than more attempts.
 
-## 20. Quan sát retry pipeline
+## 20. Observing the Retry Pipeline
 
-Dashboard nên có metric riêng cho từng topic chính, retry topic và DLT:
+Dashboards should track separate metrics for the main topic, retry topics, and DLT:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| main_listener_success_total | Số record xử lý thành công trên topic chính |
-| main_listener_failure_total | Số record lỗi trên topic chính |
-| retry_publish_total | Số record được chuyển sang retry |
-| retry_consume_total | Số lần retry listener nhận record |
-| retry_topic_lag | Khoảng cách offset của retry consumer |
-| retry_record_age | Tuổi của record retry lâu nhất |
-| retry_attempt_count | Phân bố số lần thử |
-| dlt_publish_total | Số record chuyển DLT |
-| dlt_consumer_lag | DLT backlog chưa được xử lý/audit |
-| dlt_handler_failure_total | Lỗi trong DLT handler |
-| processing_latency | Thời gian xử lý nghiệp vụ |
-| duplicate_event_total | Số eventId đã xử lý trước đó |
-| sequence_gap_total | Số lần phát hiện sequence gap |
+| main_listener_success_total | Records processed successfully on the main topic |
+| main_listener_failure_total | Failed records on the main topic |
+| retry_publish_total | Records forwarded to retry |
+| retry_consume_total | Records consumed by retry listeners |
+| retry_topic_lag | Offset lag of retry consumers |
+| retry_record_age | Age of the oldest retrying record |
+| retry_attempt_count | Distribution of attempt counts |
+| dlt_publish_total | Records moved to DLT |
+| dlt_consumer_lag | Unprocessed/unaudited DLT backlog |
+| dlt_handler_failure_total | Failures inside DLT handler |
+| processing_latency | Business processing time |
+| duplicate_event_total | Previously processed eventIds encountered |
+| sequence_gap_total | Detected sequence gaps |
 
-Consumer lag của topic chính có thể thấp trong khi retry backlog đang tăng. Vì vậy, không chỉ theo dõi group của topic gốc; cần theo dõi cả retry topics và DLT. Cảnh báo theo tuổi record và tốc độ tăng backlog, không chỉ theo tổng số offset.
+Main topic consumer lag may appear low while retry backlogs grow. Do not monitor only the main topic's group; monitor retry topics and the DLT as well. Alert on record age and backlog growth rate, not just raw offset totals.
 
-## 21. Lab: chứng minh non-blocking retry làm thay đổi thứ tự
+## 21. Lab: Proving Non-Blocking Retries Alter Ordering
 
-Mục tiêu: tạo một event lỗi tạm thời, xác nhận nó được chuyển retry topic và event tiếp theo vẫn được xử lý trên topic chính.
+Objective: create a transiently failing event, verify it moves to a retry topic, and observe subsequent events still processing on the main topic.
 
-### Bước 1: tạo topic
+### Step 1: Create Topics
 
-Tạo orders.events và các retry/DLT topics theo tên thực tế mà ứng dụng sinh ra. Trong lab một broker, replication factor có thể là 1; môi trường nhiều broker cần replication factor phù hợp.
+Create orders.events and the retry/DLT topics matching the exact names your application generates. In a single-broker lab, replication factor can be 1; multi-broker environments require an appropriate replication factor.
 
-### Bước 2: viết service mô phỏng lỗi
+### Step 2: Write a Failure-Simulating Service
 
 ~~~java
 import com.example.orders.event.OrderEvent;
@@ -620,54 +620,54 @@ public class OrderService {
 }
 ~~~
 
-Trong lab, failedOnce mô phỏng event chỉ lỗi một lần trong cùng process. Restart ứng dụng có thể reset set này; nếu muốn mô phỏng lỗi bền vững hoặc nhiều lần, dùng database/test stub với trạng thái rõ ràng.
+In this lab, failedOnce simulates an event failing once within the same process. Restarting the application resets this set; to simulate persistent or multi-attempt failures, use a database/test stub with explicit state.
 
-### Bước 3: gửi event cùng key
+### Step 3: Send Events Sharing a Key
 
-Gửi sequence 10, 11 và 12 cho cùng orderId. Bảo đảm producer dùng orderId làm Kafka key và gửi theo thứ tự.
+Send sequences 10, 11, and 12 for the same orderId. Ensure the producer uses orderId as the Kafka key and sends in order.
 
-### Bước 4: quan sát listener
+### Step 4: Observe the Listener
 
-Kết quả mong đợi:
+Expected output:
 
-- Sequence 10 lỗi ở lần đầu và được chuyển retry topic.
-- Topic chính tiếp tục xử lý sequence 11 và 12.
-- Sau backoff, sequence 10 được retry và xử lý thành công.
-- Log thể hiện thứ tự hoàn tất 11, 12, 10.
+- Sequence 10 fails initially and moves to the retry topic.
+- The main topic proceeds to process sequences 11 and 12.
+- After backoff, sequence 10 is retried and succeeds.
+- Logs show completion order 11, 12, 10.
 
-### Bước 5: thử strict ordering
+### Step 5: Test Strict Ordering
 
-Thay @RetryableTopic bằng blocking retry phù hợp và chạy lại. Khi sequence 10 lỗi, partition topic chính chờ retry; sequence 11 và 12 không được xử lý trước khi sequence 10 thành công hoặc được recover.
+Replace @RetryableTopic with an appropriate blocking retry setup and re-run. When sequence 10 fails, the main topic partition waits for retries; sequences 11 and 12 are not processed until sequence 10 succeeds or recovers.
 
-### Bước 6: kiểm tra DLT
+### Step 6: Verify DLT
 
-Thay service để sequence 10 luôn lỗi. Sau khi hết attempts, xác nhận record xuất hiện ở DLT cùng eventId, key và metadata gốc. Sửa dependency rồi replay có kiểm soát.
+Modify the service so sequence 10 always fails. After attempts exhaust, confirm the record appears on the DLT with its original eventId, key, and metadata. Fix the dependency and run a controlled replay.
 
-### Bước 7: kiểm tra duplicate
+### Step 7: Verify Duplicate Protection
 
-Cho listener thực hiện side effect thành công rồi mô phỏng process dừng trước khi offset được xác nhận. Khi record được giao lại, xác nhận inbox/idempotency ngăn side effect bị áp dụng lần hai.
+Allow the listener to complete its side effect, then simulate stopping the process before offset confirmation. When the record redelivers, verify inbox/idempotency prevents applying the side effect twice.
 
 ## 22. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Retry topic không được tạo | autoCreateTopics=false hoặc thiếu quyền Create | Provision topic trước và cấp ACL đúng |
-| Listener không nhận retry record | Retry topic thiếu partition, group/container chưa khởi động hoặc backoff chưa đến hạn | Kiểm tra topic, assignment, header thời gian và retry lag |
-| Record đi thẳng DLT | Exception bị phân loại non-retryable hoặc attempts đã hết | Kiểm tra include/exclude và cause traversal |
-| Event sau xử lý trước event lỗi | Non-blocking retry giải phóng partition gốc | Dùng blocking retry hoặc sequence-aware consumer |
-| Retry backlog tăng đột biến | Downstream phục hồi và nhiều record đến hạn cùng lúc | Thêm jitter, giới hạn concurrency/rate và theo dõi retry age |
-| DLT handler lặp lại | Handler thất bại trước commit hoặc side effect không idempotent | Dùng inbox/audit idempotency và xử lý lỗi DLT rõ ràng |
-| Duplicate side effect | Replay/retry nhưng nghiệp vụ không idempotent | Dùng eventId và unique constraint |
-| Retry topic không giữ đúng partition mapping | Partition count hoặc routing không tương thích | Kiểm tra số partition, key và naming/topology |
-| Listener startup báo lỗi cấu hình | Phiên bản Spring Kafka không hỗ trợ thuộc tính hoặc loại listener đang dùng | Đối chiếu API version và giới hạn batch/transaction |
+| Retry topic not created | autoCreateTopics=false or missing Create ACL | Pre-provision topics and grant proper ACLs |
+| Listener does not receive retry record | Retry topic missing partitions, group/container not started, or backoff not yet due | Inspect topics, assignments, timestamp headers, and retry lag |
+| Record goes straight to DLT | Exception classified non-retryable or attempts exhausted | Check include/exclude and cause traversal |
+| Later events process before failing event | Non-blocking retry freed the main partition | Switch to blocking retry or sequence-aware consumers |
+| Retry backlog spikes | Dependency recovered and many records came due simultaneously | Add jitter, cap concurrency/rate, and monitor retry age |
+| DLT handler loops | Handler failed before commit or side effect not idempotent | Add inbox/audit idempotency and explicit DLT error handling |
+| Duplicate side effects | Replay/retry with non-idempotent business logic | Use eventId and unique constraints |
+| Retry topic loses partition mapping | Incompatible partition counts or routing | Check partition counts, keys, and naming/topology |
+| Listener startup fails with config error | Spring Kafka version does not support attribute or listener type | Check API version and batch/transaction restrictions |
 
-## 23. Cấu hình nâng cao và tài liệu chính thức
+## 23. Advanced Configuration and Official Documentation
 
-Với cấu hình đơn giản, gắn @RetryableTopic trực tiếp vào phương thức @KafkaListener là đủ để Spring Kafka tạo retry infrastructure và các listener tương ứng. Khi cần cấu hình dùng chung hoặc tùy chỉnh component, có thể dùng RetryTopicConfiguration bean hoặc mở rộng RetryTopicConfigurationSupport. Trong Spring Kafka 3.3, @EnableKafkaRetryTopic có thể được dùng để đưa retry infrastructure vào application context; nếu chọn cách mở rộng RetryTopicConfigurationSupport thì không đồng thời bật @EnableKafkaRetryTopic để tránh tạo bean trùng.
+For simple cases, placing @RetryableTopic directly on a @KafkaListener method suffices for Spring Kafka to create retry infrastructure and listeners. When shared configuration or custom components are needed, use a RetryTopicConfiguration bean or extend RetryTopicConfigurationSupport. In Spring Kafka 3.3, @EnableKafkaRetryTopic can bring retry infrastructure into the application context; if extending RetryTopicConfigurationSupport, do not also enable @EnableKafkaRetryTopic to avoid duplicate beans.
 
-Chỉ chọn một cơ chế cấu hình global. Với nhiều listener cùng topic, thống nhất retry configuration và naming để tránh nhiều annotation xung đột hoặc cùng dùng chung retry topics ngoài ý muốn.
+Pick only one global configuration mechanism. With multiple listeners on the same topic, standardize retry configurations and naming so annotations do not conflict or unintentionally share retry topics.
 
-Tài liệu đối chiếu theo Spring Kafka 3.3:
+Reference documentation for Spring Kafka 3.3:
 
 - [Non-Blocking Retries](https://docs.spring.io/spring-kafka/reference/3.3/retrytopic.html)
 - [How the Pattern Works](https://docs.spring.io/spring-kafka/reference/3.3/retrytopic/how-the-pattern-works.html)
@@ -675,32 +675,32 @@ Tài liệu đối chiếu theo Spring Kafka 3.3:
 - [Topic Naming](https://docs.spring.io/spring-kafka/reference/3.3/retrytopic/topic-naming.html)
 - [DLT Strategies](https://docs.spring.io/spring-kafka/reference/3.3/retrytopic/dlt-strategies.html)
 
-## 24. Tiêu chí hoàn thành
+## 24. Completion Criteria
 
-- Giải thích được khác biệt giữa blocking và non-blocking retry.
-- Cấu hình @RetryableTopic với attempts và backoff.
-- Phân loại exception retryable và non-retryable.
-- Tạo và cấu hình retry topics cùng DLT.
-- Giữ eventId, key, sequence và metadata gốc qua retry.
-- Giải thích vì sao non-blocking retry không giữ ordering.
-- Chọn blocking retry hoặc sequence guard khi nghiệp vụ yêu cầu strict ordering.
-- Xử lý DLT và replay có audit.
-- Thiết kế consumer idempotent và giám sát retry backlog.
-- Nêu được giới hạn batch listener và container transaction của non-blocking retry.
+- Explain the difference between blocking and non-blocking retries.
+- Configure @RetryableTopic with attempts and backoff.
+- Classify retryable and non-retryable exceptions.
+- Create and configure retry topics and DLTs.
+- Preserve eventId, key, sequence, and original metadata across retries.
+- Explain why non-blocking retries do not preserve ordering.
+- Choose blocking retries or sequence guards when business rules require strict ordering.
+- Handle DLT records and perform audited replays.
+- Design idempotent consumers and monitor retry backlogs.
+- State the batch listener and container transaction limitations of non-blocking retries.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| @RetryableTopic | Chuyển record lỗi sang retry topic để xử lý sau |
-| attempts | Tổng số lần giao thử, bao gồm lần đầu |
-| Backoff | Khoảng chờ giữa các lần thử |
-| Retry topic | Nơi lưu record chờ lần thử tiếp theo |
-| DLT | Nơi cách ly record hết retry hoặc không retry |
-| Non-blocking | Topic gốc tiếp tục xử lý record sau khi record lỗi được chuyển đi |
-| Ordering limit | Event sau có thể hoàn tất trước event đang retry |
-| Idempotency | Ngăn side effect lặp khi event được giao lại |
-| Sequence guard | Bảo vệ thứ tự nghiệp vụ theo aggregate |
-| Blocking retry | Giữ partition chờ xử lý record lỗi, phù hợp hơn với strict ordering |
+| @RetryableTopic | Routes failing records to retry topics for deferred processing |
+| attempts | Total delivery attempts, including the initial attempt |
+| Backoff | Wait interval between attempts |
+| Retry topic | Holds records waiting for the next attempt |
+| DLT | Isolates records that exhausted retries or are non-retryable |
+| Non-blocking | Main topic continues processing subsequent records once a failing record is forwarded |
+| Ordering limit | Later events can complete before a retrying event |
+| Idempotency | Prevents duplicate side effects when events are redelivered |
+| Sequence guard | Protects business ordering per aggregate |
+| Blocking retry | Holds the partition while retrying failing records, better suiting strict ordering |
 
-@RetryableTopic giúp ứng dụng tiếp tục tiêu thụ khi một record gặp lỗi tạm thời, nhưng đổi lại record có thể được xử lý ngoài thứ tự ban đầu. Hãy phân loại exception, đặt attempts/backoff hợp lý, provision retry/DLT topics, giữ eventId và sequence, rồi chọn blocking retry hoặc cơ chế ordering riêng khi nghiệp vụ yêu cầu thứ tự nghiêm ngặt.
+@RetryableTopic lets an application keep consuming when a record hits a transient error, at the trade-off that records may be processed out of their original order. Classify exceptions, set sensible attempts/backoff, provision retry/DLT topics, preserve eventId and sequence, and choose blocking retries or explicit ordering guards whenever strict ordering is required.

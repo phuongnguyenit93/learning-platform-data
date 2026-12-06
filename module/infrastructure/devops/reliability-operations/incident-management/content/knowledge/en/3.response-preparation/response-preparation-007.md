@@ -1,268 +1,268 @@
-# Chuẩn bị quyền truy cập, tài khoản khẩn cấp và cơ chế kiểm soát
+# Preparing Access Permissions, Emergency Accounts, and Control Mechanisms
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Response Preparation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-Lúc 02:13, hệ thống đăng nhập tập trung (SSO) của tổ chức gặp sự cố. Khách hàng bắt đầu không đăng nhập được; đồng thời người trực không thể mở dashboard, truy cập nền tảng quản lý cloud hoặc đọc runbook vì tất cả đều phụ thuộc cùng hệ thống định danh. Một kỹ sư biết cách khôi phục dịch vụ nhưng chỉ có quyền xem; người có quyền thay đổi đang nghỉ và phải chờ người khác phê duyệt qua chính SSO đã lỗi. **Không có đường truy cập hợp lệ, năng lực kỹ thuật không chuyển thành hành động khôi phục được.**
+At 02:13, the organization's centralized login system (SSO) suffers an outage. Customers begin failing to log in; at the same time, on-call engineers cannot open dashboards, access the cloud management platform, or read runbooks because everything depends on the same identity system. One engineer knows how to restore the service but only holds read-only permissions; the person with change permissions is on leave and must approve requests through that very broken SSO. **Without a valid access path, technical capability cannot translate into recovery actions.**
 
-Ngược lại, cấp sẵn quyền quản trị toàn hệ thống cho mọi người trực có thể tạo rủi ro nghiêm trọng: thao tác nhầm, lộ thông tin khách hàng, thay đổi không có dấu vết hoặc tài khoản bị chiếm đoạt. Vì vậy, chuẩn bị ứng phó cần giải quyết **hai mục tiêu đồng thời**:
+Conversely, granting permanent full-admin rights to every on-call engineer creates severe risks: accidental mistakes, customer data exposure, untraceable changes, or account compromise. Therefore, response preparation must solve **two simultaneous objectives**:
 
-1. **Availability of access:** Khi xảy ra incident, đúng người có thể nhanh chóng sử dụng quyền cần thiết để xác minh, giảm thiểu và khôi phục.
-2. **Security and accountability:** Quyền được giới hạn theo nhu cầu, có định danh người sử dụng, phê duyệt thích hợp, thời hạn, ghi nhật ký, giám sát và thu hồi.
+1. **Availability of access:** When an incident strikes, the right person can rapidly use needed permissions to verify, mitigate, and recover.
+2. **Security and accountability:** Access is scoped to need, tied to an identified user, appropriately approved, time-bounded, logged, monitored, and revoked.
 
-Bài này hướng dẫn cách thiết kế **quyền vận hành bình thường**, **quyền nâng tạm thời** và **tài khoản/cơ chế khẩn cấp (break-glass)** trong học phần DEVOPS_INCIDENT_MANAGEMENT. Những cơ chế này hỗ trợ tổ chức Incident Command, điều tra, xử lý sự cố an toàn, truyền thông khẩn, xác nhận khôi phục và cải tiến runbook, chứ không cho phép bỏ qua chính sách bảo mật hay nghĩa vụ bảo vệ dữ liệu.
+This lesson explains how to design **standing operational access**, **temporary elevated access**, and **emergency accounts/mechanisms (break-glass)** in the DEVOPS_INCIDENT_MANAGEMENT module. These mechanisms support Incident Command organization, investigation, safe incident handling, emergency communication, recovery verification, and runbook improvement—never bypassing security policies or data protection obligations.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt danh tính, vai trò, quyền, chứng thực, phiên và các đường cấp quyền trong vận hành production.
-2. Xây dựng ma trận quyền theo công việc thực sự cần làm trong phát hiện, điều tra, giảm thiểu và khôi phục.
-3. Thiết kế cơ chế cấp quyền tạm thời (just-in-time) và break-glass an toàn khi SSO, PAM hoặc hệ thống liên quan không khả dụng.
-4. Đặt điều kiện kích hoạt, người có thẩm quyền, cơ chế xác thực, thời hạn, ghi nhận và thu hồi quyền khẩn.
-5. Ngăn rủi ro do quyền quá rộng, tài khoản dùng chung, thao tác dữ liệu nhạy cảm và phụ thuộc vòng giữa hệ thống ứng phó với hệ thống bị lỗi.
-6. Diễn tập toàn bộ hành trình **nhận cảnh báo → có quyền → thực hiện biện pháp được phép → ghi chứng cứ → thu hồi quyền → hậu kiểm**.
+1. Distinguish identity, role, permission, authentication, session, and access-granting paths in production operations.
+2. Build a permission matrix aligned to actual tasks required in detection, investigation, mitigation, and recovery.
+3. Design safe just-in-time (JIT) elevation and break-glass mechanisms when SSO, PAM, or related systems are unavailable.
+4. Set activation criteria, authorized approvers, authentication methods, expirations, auditing, and emergency access revocation.
+5. Prevent risks from over-broad permissions, shared accounts, sensitive data handling, and circular dependencies between response tools and failing systems.
+6. Drill the complete chain: **receive alert → gain access → execute authorized measure → record evidence → revoke access → post-use review**.
 
-## 1. Các thuật ngữ phải được thống nhất
+## 1. Terminology That Must Be Aligned
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Identity / Principal** | Danh tính có thể xác thực và được cấp quyền; có thể là người hoặc workload | Nhân sự trực A, service account của automation |
-| **Authentication (AuthN)** | Xác minh chủ thể thực sự là ai | Khóa bảo mật, MFA, đăng nhập qua identity provider |
-| **Authorization (AuthZ)** | Quyết định chủ thể đã xác thực được phép làm gì | Quyền đọc log, rollback deployment, quản lý khóa |
-| **Role / Permission** | Tập quyền gắn với một chức năng hoặc thao tác cụ thể | incident-observer, deployment-rollback-operator |
-| **Session / Token** | Phiên hoặc chứng thực có thời hạn được dùng để truy cập tài nguyên | Session quản trị tạm thời có TTL và audit |
-| **Least privilege** | Chỉ cấp quyền và phạm vi cần thiết để hoàn thành nhiệm vụ | Được rollback một dịch vụ, không được quản trị toàn tài khoản cloud |
-| **Just-in-time access (JIT)** | Quyền được nâng tạm thời khi có nhu cầu hợp lệ, sau đó hết hạn/thu hồi | Nâng quyền 30 phút để khôi phục một cluster |
-| **Privileged Access Management (PAM)** | Cơ chế quản lý truy cập đặc quyền: cấp, kiểm soát, ghi nhận, thu hồi | Phê duyệt phiên đặc quyền, truy xuất chứng thực từ vault |
-| **Break-glass** | Đường truy cập khẩn đã được phê duyệt và bảo vệ cho trường hợp đường thông thường bị chặn | Danh tính dự phòng độc lập với SSO gặp lỗi |
-| **Separation of duties / dual control** | Phân chia trách nhiệm và kiểm soát quyết định nhạy cảm | Một người đề xuất chuyển primary DB, người đủ thẩm quyền khác phê duyệt |
-| **Audit trail** | Dữ kiện đủ để tái dựng ai yêu cầu, ai phê duyệt, thao tác gì và kết quả ra sao | Request ID, incident ID, principal, role, thời gian, hành động |
+| **Identity / Principal** | An entity that can be authenticated and granted rights; human or workload | On-call engineer A, automation service account |
+| **Authentication (AuthN)** | Verifying who the actor truly is | Security key, MFA, login via identity provider |
+| **Authorization (AuthZ)** | Deciding what an authenticated actor may do | Read logs, roll back deployment, manage keys |
+| **Role / Permission** | Set of rights bound to a specific function or operation | incident-observer, deployment-rollback-operator |
+| **Session / Token** | Time-bounded session or credential used to access resources | Temporary admin session with TTL and audit |
+| **Least privilege** | Grant only the rights and scope needed for the task | Roll back one service, not administer the whole cloud account |
+| **Just-in-time access (JIT)** | Temporarily elevated rights when valid need arises, then expired/revoked | 30-minute elevation to recover one cluster |
+| **Privileged Access Management (PAM)** | Mechanism to manage privileged access: grant, control, record, revoke | Approve privileged sessions, fetch credentials from vault |
+| **Break-glass** | Pre-approved, protected emergency access path when normal paths are blocked | Backup identity independent of the failing SSO |
+| **Separation of duties / dual control** | Splitting responsibility and checking sensitive decisions | One person proposes primary DB failover, another authorized person approves |
+| **Audit trail** | Evidence sufficient to reconstruct who requested, approved, did what, and the outcome | Request ID, incident ID, principal, role, timestamp, action |
 
-**Phân biệt quan trọng:** Một tài khoản khẩn cấp không đồng nghĩa một tài khoản quản trị root toàn năng. Tùy kiến trúc, break-glass có thể là **một danh tính dự phòng**, **một vai trò khôi phục giới hạn** hoặc **quy trình tiếp cận chứng thực bảo vệ đặc biệt**. Quyền càng rộng thì điều kiện kích hoạt và kiểm soát càng phải nghiêm ngặt.
+**Key distinction:** An emergency account is not synonymous with an all-powerful root admin account. Depending on architecture, break-glass may be **a backup identity**, **a scoped recovery role**, or **a procedure for accessing specially protected credentials**. The broader the rights, the stricter the activation conditions and controls must be.
 
-### 1.1. Quyền truy cập khác năng lực thao tác
+### 1.1. Access Permissions Differ from Operational Capability
 
-Một người có quyền xem dashboard chưa chắc có quyền đọc log chứa dữ liệu nhạy cảm. Người có thể chạy lệnh rollback chưa chắc hiểu migration của database có tương thích phiên bản cũ hay không. Ngược lại, người có đủ kiến thức nhưng thiếu route truy cập cũng không thể khôi phục hệ thống.
+Someone permitted to view dashboards may lack rights to read logs containing sensitive data. Someone able to run a rollback command may not know whether database migrations are backward-compatible. Conversely, someone with full expertise who lacks an access route cannot recover the system either.
 
-Do đó cần kiểm tra **ba yếu tố cùng lúc**:
+Thus check **all three factors together**:
 
-- **Được phép:** Quyền được cấp đúng tài nguyên và hành động.
-- **Có khả năng:** Đã được đào tạo, có runbook và biết điều kiện an toàn.
-- **Có thể truy cập khi cần:** AuthN, mạng, thiết bị, công cụ, chứng thực và kênh phê duyệt vẫn hoạt động hoặc có đường dự phòng.
+- **Authorized:** Permissions granted for the right resource and action.
+- **Capable:** Trained, equipped with runbooks, and aware of safety preconditions.
+- **Reachable when needed:** AuthN, network, devices, tools, credentials, and approval channels still work or have backups.
 
-## 2. Bắt đầu từ công việc ứng phó, không bắt đầu từ quyền admin
+## 2. Start from Response Tasks, Not Admin Rights
 
-Một cách chuẩn bị yếu là hỏi “ai cần quyền administrator?”. Cách tốt hơn là liệt kê những **tác vụ cần thiết trong incident** rồi xác định mức quyền tối thiểu, thời hạn và người được ủy quyền.
+A weak preparation approach asks "who needs administrator rights?". A better way lists **tasks needed during incidents**, then determines least-privilege rights, durations, and authorized roles.
 
-| Tác vụ trong incident | Đối tượng cần truy cập | Quyền tối thiểu gợi ý | Rủi ro cần kiểm soát |
+| Incident task | Target to access | Suggested least privilege | Risks to control |
 | --- | --- | --- | --- |
-| Xác minh ảnh hưởng người dùng | SLI, dashboard, synthetic test | Đọc telemetry theo dịch vụ/vùng | Không nhìn đủ phân đoạn, dữ liệu có thể chứa PII |
-| Điều tra lỗi | Log, trace, metric, config đang chạy | Đọc có giới hạn, che/mã hóa thông tin nhạy cảm | Truy cập dữ liệu cá nhân và bí mật qua log |
-| Xác minh thay đổi gần đây | Audit, deployment history, feature flags | Đọc lịch sử và trạng thái config | Đọc nhầm môi trường hoặc thiếu thông tin rollout |
-| Rollback dịch vụ | Hệ thống deploy/cluster | Quyền rollback trên đúng dịch vụ/môi trường | Schema không tương thích, rollback gây lỗi dữ liệu |
-| Chỉnh giới hạn tải | Gateway, queue, autoscaler | Quyền đổi tham số được runbook cho phép | Gây cạn tài nguyên hoặc chặn người dùng |
-| Failover hạ tầng | DNS, load balancer, database, region | Quyền thay đổi cụ thể với phê duyệt phù hợp | Split-brain, replication lag, mất dữ liệu |
-| Đối soát dữ liệu | Kho giao dịch, hệ thống reconciliation | Đọc xác minh có kiểm toán, chạy tác vụ chuẩn đã phê duyệt | Lộ dữ liệu, ghi trùng, xóa nhầm |
-| Thu hồi chứng thực bị lộ | IAM, secrets, key management | Quyền thu hồi/rotate theo quy trình | Khóa dịch vụ đang hoạt động, gián đoạn dây chuyền |
-| Cập nhật người dùng/đối tác | Status page, hệ thống truyền thông | Quyền soạn/phê duyệt/công bố được phân biệt | Công bố thông tin chưa xác minh hoặc nhạy cảm |
-| Lưu chứng cứ sau incident | Incident tracker, kho bằng chứng | Ghi vào nơi có audit và thời gian lưu | Mất dấu vết hoặc phát tán bí mật |
+| Verify user impact | SLIs, dashboards, synthetic tests | Read telemetry scoped by service/region | Missing segments; data may contain PII |
+| Investigate errors | Logs, traces, metrics, live configs | Scoped read, mask/encrypt sensitive fields | Exposing personal data and secrets via logs |
+| Verify recent changes | Audit logs, deploy history, feature flags | Read config history and state | Reading wrong environment or missing rollout context |
+| Roll back service | Deploy system / cluster | Rollback rights on exact service/environment | Incompatible schema; rollback corrupts data |
+| Adjust load limits | Gateway, queue, autoscaler | Rights to tune runbook-permitted parameters | Resource exhaustion or blocking legitimate users |
+| Infrastructure failover | DNS, load balancer, database, region | Specific change rights with proper approval | Split-brain, replication lag, data loss |
+| Reconcile data | Transaction store, reconciliation tool | Audited verification read, run approved standard jobs | Data exposure, duplicate writes, accidental deletion |
+| Revoke exposed credentials | IAM, secrets, key management | Revoke/rotate rights per procedure | Locking live services, cascading outage |
+| Update users / partners | Status page, comms tools | Separate draft / approve / publish rights | Publishing unverified or sensitive info |
+| Preserve post-incident evidence | Incident tracker, evidence store | Write to audited, retention-managed store | Lost trails or secret leakage |
 
-Quyền được xác định theo **action + resource + environment + conditions**. Ví dụ “cho phép rollback *checkout-api* tại *production-region-A* khi có incident ID hợp lệ và phiên được phê duyệt” hẹp hơn nhiều so với “quản trị Kubernetes production”.
+Permissions are defined as **action + resource + environment + conditions**. For example, "allow rolling back *checkout-api* in *production-region-A* with a valid incident ID and approved session" is far narrower than "production Kubernetes admin".
 
-### 2.1. Ba cấp truy cập vận hành
+### 2.1. Three Operational Access Tiers
 
-Có thể dùng khung ba cấp để làm rõ:
+A three-tier framework clarifies boundaries:
 
-| Cấp | Đặc điểm | Khi sử dụng |
+| Tier | Characteristics | When used |
 | --- | --- | --- |
-| **Đọc thường trực có kiểm soát** | Xem dashboard, log đã che dữ liệu, catalog và runbook; được quản lý theo vai trò trực | Điều tra ban đầu, phân cấp ảnh hưởng, xác nhận khôi phục |
-| **Quyền thao tác nâng tạm thời (JIT)** | Chỉ cấp khi phát sinh nhiệm vụ; thời hạn và phạm vi hẹp; có audit | Rollback, thay cấu hình, xử lý một nguồn tài nguyên |
-| **Quyền khẩn cấp (break-glass)** | Đường đi dự phòng khi cơ chế bình thường bị lỗi hoặc không đáp ứng đủ nhanh trước rủi ro lớn | SSO không hoạt động; quy trình PAM bị chặn; tình huống khôi phục đặc biệt |
+| **Controlled standing read** | View dashboards, masked logs, catalog, and runbooks; managed by on-call role | Initial investigation, impact triage, recovery verification |
+| **Temporary elevated rights (JIT)** | Granted only on task need; narrow duration and scope; audited | Rollback, config change, targeted resource remediation |
+| **Emergency rights (break-glass)** | Backup path when normal mechanisms fail or cannot respond fast enough to major risk | SSO down; PAM blocked; exceptional recovery scenarios |
 
-Không phải mọi hành động trong một incident đều cần break-glass. **Ưu tiên đường bình thường còn hoạt động** để giảm quyền thừa. Break-glass là ngoại lệ có kiểm soát, không phải đường làm việc hằng ngày nhằm tiết kiệm thao tác phê duyệt.
+Not every action in an incident needs break-glass. **Prefer working normal paths** to minimize excess privilege. Break-glass is a controlled exception, never a daily shortcut to avoid approvals.
 
-### 2.2. Từ SLO/RTO đến chuẩn bị quyền
+### 2.2. From SLO/RTO to Access Readiness
 
-Dịch vụ có mục tiêu phục hồi nhanh nhưng chỉ người quản trị đang nghỉ phép mới đủ quyền thực hiện thao tác an toàn thì kế hoạch khôi phục chưa khả thi. Khi lập kế hoạch phục hồi, phải đo cả **thời gian có được quyền phù hợp**, không chỉ thời gian thao tác sau khi đăng nhập.
+If a service has a fast recovery target yet only an on-leave admin holds rights to act safely, the recovery plan is unworkable. When planning recovery, measure **time to obtain appropriate access**, not just command execution time after login.
 
-Ví dụ, mục tiêu RTO theo kịch bản mất vùng là 60 phút; nếu thời gian trung bình huy động người phê duyệt 45 phút và truy cập vault cần SSO đang lỗi, phương án failover có thể không khả thi. Cần diễn tập đường cấp quyền, xác thực, phê duyệt và quyền dữ liệu cùng quy trình failover kỹ thuật.
+For example, if regional-loss RTO is 60 minutes, yet mobilizing an approver averages 45 minutes and vault access requires the failing SSO, failover may be infeasible. Drill access-granting, authentication, approval, and data permissions alongside technical failover procedures.
 
-## 3. Ma trận quyền theo vai trò
+## 3. Role-Based Permission Matrix
 
-Một ma trận quyền giúp tránh vừa **cấp quá rộng** vừa **không ai làm được việc** trong ca trực.
+A permission matrix prevents both **over-privileging** and **operational gridlock** on shift.
 
-| Vai trò | Đọc telemetry | Đọc log nhạy cảm | Rollback ứng dụng | Thay đổi dữ liệu/DB | Duyệt thông báo ngoài |
+| Role | Read telemetry | Read sensitive logs | App rollback | Data / DB mutation | Approve external comms |
 | --- | --- | --- | --- | --- | --- |
-| **On-call dịch vụ** | Theo phạm vi sở hữu | Khi có nhu cầu và quyền phù hợp | Qua quyền thường trực giới hạn hoặc JIT | Không mặc định | Không |
-| **Technical Lead** | Theo phạm vi điều tra | Theo quyền được cấp | Đề xuất/điều phối thao tác | Đề xuất, phối hợp owner dữ liệu | Không |
-| **Đội nền tảng/DB** | Theo hạ tầng sở hữu | Khi phù hợp vai trò | Chỉ với tài nguyên được giao | Qua quy trình có kiểm soát | Không |
-| **Incident Commander** | Đọc bức tranh ảnh hưởng | Không mặc định | Điều phối/phê duyệt theo quy trình, không tự động có quyền thực thi | Không mặc định | Điều phối với Communications theo chính sách |
-| **Communications Lead** | Đọc impact đã xác minh | Không | Không | Không | Soạn/duyệt/công bố theo phân quyền |
-| **Security/privacy** | Theo nhiệm vụ điều tra | Khi được ủy quyền | Theo phạm vi chuyên trách | Có cơ chế kiểm soát riêng | Tham gia kiểm tra nội dung liên quan dữ liệu/bảo mật |
-| **Người quản trị break-glass** | Theo tài nguyên được ủy quyền | Chỉ khi cần | Quyền khôi phục đặc biệt có thời hạn và kiểm toán | Quyền cực nhạy cảm cần kiểm soát bổ sung | Không tự động |
+| **Service on-call** | Within owned scope | On need and proper rights | Via scoped standing or JIT | Not by default | No |
+| **Technical Lead** | Within investigation scope | Per granted rights | Propose / coordinate action | Propose, coordinate with data owner | No |
+| **Platform / DB team** | Within owned infra | When role-appropriate | Only on assigned resources | Via controlled workflow | No |
+| **Incident Commander** | View impact picture | Not by default | Coordinate/approve per workflow, no auto execution rights | Not by default | Coordinate with Comms per policy |
+| **Communications Lead** | Read verified impact | No | No | No | Draft/approve/publish per delegation |
+| **Security / privacy** | Per investigation duty | When authorized | Within specialized scope | Separate control mechanisms | Review content touching data/security |
+| **Break-glass operator** | On authorized resources | Only when needed | Time-bound, audited special recovery rights | Ultra-sensitive rights with extra controls | Not automatically |
 
-Bảng chỉ là **mẫu thiết kế**, không phải một chính sách phân quyền bắt buộc. Ở tổ chức nhỏ, một người có thể kiêm vai trò; tuy vậy cần ghi rõ khi nào người đó **đang điều phối**, khi nào **đang thực thi** và ai đóng vai trò kiểm soát độc lập cho thay đổi rủi ro cao.
+This table is a **design template**, not a mandatory permission policy. In small orgs, one person may wear multiple hats; still record when they are **coordinating**, when **executing**, and who provides independent checks for high-risk changes.
 
-### 3.1. Nguyên tắc kỹ thuật khi cấp quyền
+### 3.1. Technical Principles for Granting Access
 
-- **Role-based access control (RBAC):** Gắn quyền với vai trò, không gán thủ công rộng cho từng cá nhân.
-- **Attribute/condition-based controls:** Giới hạn theo tài nguyên, môi trường, thời hạn, trạng thái incident hoặc dấu hiệu xác thực phù hợp khi nền tảng hỗ trợ.
-- **Just-in-time / just-enough access:** Chỉ cấp thời gian và tập hành động đủ để hoàn thành nhiệm vụ.
-- **Separation of duties:** Với thao tác nguy cơ cao, phân biệt người đề xuất, người chấp thuận và người kiểm chứng khi điều kiện cho phép.
-- **Strong authentication:** Sử dụng xác thực mạnh, ưu tiên phương thức chống lừa đảo khi hạ tầng hỗ trợ; bảo vệ chứng thực dự phòng tương xứng độ đặc quyền.
-- **No shared daily admin account:** Không dùng chung một tài khoản quản trị làm công cụ trực hằng ngày; truy vết cần gắn danh tính cá nhân hoặc có phương án quy trách nhiệm được kiểm chứng.
-- **Default deny:** Quyền nhạy cảm không được cấp chỉ vì người dùng thuộc một kênh chat hoặc biết URL nội bộ.
+- **Role-based access control (RBAC):** Bind rights to roles rather than broad manual grants to individuals.
+- **Attribute/condition-based controls:** Restrict by resource, environment, duration, incident status, or auth assurance where supported.
+- **Just-in-time / just-enough access:** Grant only the time and action set needed to finish the task.
+- **Separation of duties:** For high-risk actions, separate proposer, approver, and verifier where feasible.
+- **Strong authentication:** Use strong auth, favoring phishing-resistant methods where supported; protect backup credentials proportional to privilege.
+- **No shared daily admin accounts:** Never share one admin account for daily shifts; audit trails must tie to individual identities or verified accountability mechanisms.
+- **Default deny:** Sensitive rights are never granted just because someone is in a chat channel or knows an internal URL.
 
-## 4. Kiểm tra các phụ thuộc của chính đường truy cập
+## 4. Auditing Dependencies of the Access Path Itself
 
-Người vận hành thường kiểm tra tính sẵn sàng của dịch vụ khách hàng nhưng bỏ qua **chuỗi phụ thuộc để mình đăng nhập và khôi phục**.
+Operators regularly check availability of customer-facing services while ignoring **their own login and recovery dependency chain**.
 
-### 4.1. Sơ đồ một đường truy cập bình thường
+### 4.1. Diagram of a Normal Access Path
 
 ~~~mermaid
 flowchart LR
-    USER["On-call / Technical Lead"] --> DEVICE["Thiết bị & mạng được phê duyệt"]
+    USER["On-call / Technical Lead"] --> DEVICE["Approved device & network"]
     DEVICE --> SSO["SSO / Identity Provider"]
-    SSO --> MFA["Xác thực mạnh"]
-    MFA --> PAM["PAM / cấp quyền JIT"]
+    SSO --> MFA["Strong authentication"]
+    MFA --> PAM["PAM / JIT elevation"]
     PAM --> TOOL["Cloud / Cluster / DB console"]
-    TOOL --> SERVICE["Dịch vụ cần xử lý"]
-    PAM --> AUDIT["Audit và cảnh báo truy cập"]
+    TOOL --> SERVICE["Target service"]
+    PAM --> AUDIT["Audit and access alerting"]
 ~~~
 
-Đây là đường logic, không phải thứ tự bắt buộc của mọi nền tảng IAM. Khi SSO, mạng riêng, PAM, MFA provider, vault, DNS, certificate hoặc logging cùng phụ thuộc một vùng gặp lỗi, đội trực có thể mất đường điều khiển ngay cả khi hạ tầng phục vụ traffic vẫn hoạt động.
+This is a logical path, not a mandatory sequence for every IAM platform. When SSO, private networks, PAM, MFA providers, vaults, DNS, certificates, or logging share a failing region, on-call teams can lose control paths even while traffic-serving infrastructure runs.
 
-### 4.2. Đặt câu hỏi về lỗi chung (common-mode failure)
+### 4.2. Asking About Common-Mode Failures
 
-| Phụ thuộc | Nếu hỏng, người trực mất gì? | Điều cần chuẩn bị |
+| Dependency | If it fails, what does on-call lose? | What to prepare |
 | --- | --- | --- |
-| **SSO/IdP** | Không thể đăng nhập dashboard, cloud console, chat và runbook | Danh tính dự phòng không cùng điểm lỗi, đường chứng thực có kiểm soát |
-| **PAM/JIT approval** | Không cấp được quyền nâng tạm thời | Luồng phê duyệt khẩn độc lập hoặc quyền dự phòng được thiết kế trước |
-| **Secret vault/KMS** | Không thể lấy chứng thực cần cho recovery | Phương án khôi phục theo kiến trúc và custody được bảo vệ |
-| **MFA provider hoặc thiết bị** | Người có quyền không hoàn tất xác thực | Hệ số xác thực dự phòng đủ mạnh đã đăng ký và thử trước |
-| **DNS/VPN/bastion/network** | Không đến được control plane | Đường mạng quản trị thay thế được phê duyệt và bảo vệ |
-| **Cloud control plane / IAM** | Không sửa cấu hình hoặc cấp quyền qua API quản trị | Runbook theo kịch bản control plane hỏng; biết giới hạn phương án dự phòng |
-| **Logging/SIEM** | Mất hoặc trễ khả năng ghi audit | Bản ghi cục bộ/bù sau khi khôi phục theo chính sách; cảnh báo khi audit gián đoạn |
-| **Paging/chat/tracker** | Không lấy phê duyệt, không gọi được người giữ quyền | Kênh liên lạc thay thế đã được kiểm thử, mẫu record dự phòng |
+| **SSO / IdP** | Cannot log into dashboards, cloud console, chat, runbooks | Backup identity avoiding shared SPOF, controlled auth path |
+| **PAM / JIT approval** | Cannot grant temporary elevation | Independent emergency approval flow or pre-designed backup rights |
+| **Secret vault / KMS** | Cannot retrieve credentials needed for recovery | Architecture-aligned recovery plan and protected custody |
+| **MFA provider or device** | Authorized person cannot complete AuthN | Pre-registered and tested strong backup auth factors |
+| **DNS / VPN / bastion / network** | Cannot reach control plane | Approved, protected alternate admin network path |
+| **Cloud control plane / IAM** | Cannot edit configs or grant rights via admin API | Runbook for control-plane outage; know backup limits |
+| **Logging / SIEM** | Audit logging lost or delayed | Local/backfill logging per policy; alert on audit disruption |
+| **Paging / chat / tracker** | Cannot obtain approvals or reach right holders | Tested alternate comms channels, backup record template |
 
-**Tránh vòng phụ thuộc:** Nếu hệ thống IAM đang lỗi mà muốn sửa IAM phải đăng nhập qua IAM, đường khôi phục không còn khả dụng. Tương tự, nếu khóa truy cập khẩn được giữ trong vault bắt buộc SSO đang gặp sự cố, nó không thực sự là đường dự phòng.
+**Avoid circular dependencies:** If IAM is broken and fixing IAM requires logging in via IAM, the recovery path is dead. Likewise, if emergency keys live inside a vault requiring the failing SSO, it is not truly a backup path.
 
-### 4.3. Không đồng nghĩa “độc lập” là “không có kiểm soát”
+### 4.3. "Independent" Does Not Mean "Uncontrolled"
 
-Một đường truy cập khẩn cần **độc lập vừa đủ** so với những điểm lỗi dự kiến, nhưng vẫn phải có xác thực mạnh, quyền giới hạn, giám sát và người chịu trách nhiệm. Không nên giải quyết bài toán phụ thuộc SSO bằng cách tạo một tài khoản không MFA, mật khẩu dùng chung và không ghi log.
+An emergency access path must be **sufficiently independent** of expected failure points, yet still enforce strong authentication, scoped rights, monitoring, and named accountability. Never solve an SSO dependency by creating a no-MFA account with a shared password and zero logging.
 
-Nếu không thể giữ toàn bộ kiểm soát trực tuyến khi công cụ giám sát lỗi, cần thiết kế **bằng chứng bổ sung, custody nhiều người hoặc quy trình ghi chép và kiểm tra hậu kỳ**, được phê duyệt từ trước. Mục tiêu là duy trì khả năng khôi phục mà không mở một đường truy cập vô hình.
+If full online controls cannot run while monitoring tools are broken, design **compensating evidence, multi-party custody, or pre-approved manual logging and post-incident audits**. The goal is preserving recovery capability without opening an invisible backdoor.
 
-## 5. Thiết kế cơ chế nâng quyền tạm thời (JIT)
+## 5. Designing Just-In-Time (JIT) Elevation
 
-### 5.1. Chuỗi cấp quyền bình thường
+### 5.1. Normal Elevation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Người trực phát hiện nhu cầu thao tác"] --> B["Định danh incident ID, mục đích, phạm vi và thời hạn"]
-    B --> C{"Có quyền thường trực đủ và an toàn?"}
-    C -->|"Có"| D["Thực hiện theo runbook và quyền hiện có"]
-    C -->|"Không"| E["Yêu cầu JIT với role và resource cụ thể"]
-    E --> F{"Đã qua xác thực, chính sách và phê duyệt phù hợp?"}
-    F -->|"Không"| G["Bổ sung bằng chứng hoặc chuyển cấp thẩm quyền"]
-    F -->|"Có"| H["Cấp phiên tạm thời; audit và giám sát"]
-    H --> I["Thực hiện thao tác đã duyệt; ghi kết quả"]
-    I --> J["Hết TTL hoặc hoàn tất: thu hồi / đóng phiên"]
-    D --> K["Xác minh hiệu quả và cập nhật timeline"]
+    A["On-call identifies operational need"] --> B["Specify incident ID, goal, scope, and duration"]
+    B --> C{"Are standing permissions sufficient and safe?"}
+    C -->|"Yes"| D["Execute per runbook and existing permissions"]
+    C -->|"No"| E["Request JIT with specific role and resource"]
+    E --> F{"Passed auth, policy, and proper approval?"}
+    F -->|"No"| G["Add evidence or escalate authority"]
+    F -->|"Yes"| H["Grant temporary session; audit and monitor"]
+    H --> I["Execute approved action; record result"]
+    I --> J["TTL expires or task done: revoke / close session"]
+    D --> K["Verify effect and update timeline"]
     J --> K
 ~~~
 
-**TTL (time to live)** là thời hạn quyền/phiên được cấp. Chọn TTL đủ để thực hiện việc cần làm, nhưng không dài hơn cần thiết; phải xác định cách xử lý khi nhiệm vụ kéo dài. Tăng TTL hoặc cấp lại quyền cần được ghi và đánh giá, không âm thầm chuyển quyền tạm thành quyền thường trực.
+**TTL (time to live)** is the granted duration of the permission/session. Pick a TTL long enough to do the work, no longer; define how extensions work if tasks overrun. Extending TTL or re-granting must be logged and reviewed, never silently turning temporary rights into permanent ones.
 
-### 5.2. Trường tối thiểu của một yêu cầu JIT
+### 5.2. Minimum Fields of a JIT Request
 
-| Trường | Nội dung gợi ý |
+| Field | Suggested content |
 | --- | --- |
-| **request_id / incident_id** | Liên kết yêu cầu với sự cố và bản ghi điều phối |
-| **requester identity** | Người thực sự cần thao tác; xác minh theo chính sách |
-| **role / permissions** | Tập thao tác tối thiểu cần nâng |
-| **resource scope** | Dịch vụ, môi trường, region, cluster, tài nguyên cụ thể |
-| **business justification** | Tác động, lý do cấp quyền và phương án thay thế đã cân nhắc |
-| **duration / expiry** | Thời hạn dự kiến và thời điểm hết hiệu lực |
-| **approver / approval evidence** | Vai trò có thẩm quyền, thời điểm và phạm vi duyệt |
-| **constraints** | Điểm truy cập, phiên được giám sát, điều kiện cần dừng |
-| **audit reference** | Log của cấp quyền, phiên và thao tác |
-| **revoke / verification** | Người xác nhận đã thu hồi và kiểm tra kết quả |
+| **request_id / incident_id** | Links request to incident and coordination record |
+| **requester identity** | Actual person needing to act; verified per policy |
+| **role / permissions** | Minimal set of actions requiring elevation |
+| **resource scope** | Specific service, environment, region, cluster, resource |
+| **business justification** | Impact, reason for access, and alternatives weighed |
+| **duration / expiry** | Expected duration and expiration timestamp |
+| **approver / approval evidence** | Authorized role, timestamp, and approved scope |
+| **constraints** | Access point, monitored session, stop conditions |
+| **audit reference** | Grant, session, and action logs |
+| **revoke / verification** | Who confirmed revocation and checked results |
 
-Trong một incident gấp, biểu mẫu phải **ngắn và dễ hoàn thành**, nhưng không được thiếu thông tin khiến về sau không thể biết ai đã thao tác vào production.
+During urgent incidents, forms must be **short and easy to fill**, without omitting details needed later to reconstruct who changed production.
 
-### 5.3. Khi JIT không đủ
+### 5.3. When JIT Is Not Enough
 
-JIT có thể thất bại khi công cụ phê duyệt, SSO, PAM hoặc mạng đang lỗi. Khi đó người trực cần xác định:
+JIT can fail if approval tools, SSO, PAM, or networks are down. Responders must check:
 
-1. Có **quyền đọc thông thường** để tiếp tục điều tra trong lúc chờ không?
-2. Có **người khác đã có quyền hợp lệ** mà việc huy động nhanh hơn và ít rủi ro hơn?
-3. Mức ảnh hưởng/rủi ro có đáp ứng **điều kiện kích hoạt break-glass** không?
-4. Đường break-glass có độc lập với chính thành phần bị lỗi không?
-5. Người có thẩm quyền hoặc cơ chế khẩn nào sẽ phê duyệt và ghi nhận việc sử dụng?
+1. Do **standing read rights** allow continuing investigation meanwhile?
+2. Does **someone else already hold valid rights** whose mobilization is faster and lower-risk?
+3. Does impact/risk meet **break-glass activation criteria**?
+4. Is the break-glass path independent of the failing component?
+5. Which authorized role or emergency mechanism will approve and log usage?
 
-Chỉ chuyển sang break-glass khi có lý do phù hợp. Không dùng vì “JIT phải điền thêm một biểu mẫu” nếu hệ thống bình thường vẫn hoạt động.
+Switch to break-glass only with valid cause. Never use it just because "JIT makes me fill out a form" when normal systems work.
 
-## 6. Break-glass: Quy tắc trước khi có sự cố
+## 6. Break-Glass: Rules Before Any Incident
 
-**Break-glass** là quyền khẩn được chuẩn bị, bảo vệ và kiểm thử để xử lý những tình huống không thể dùng đường truy cập bình thường, đặc biệt khi tiếp tục chờ có thể làm tăng thiệt hại hoặc cản trở khôi phục dịch vụ.
+**Break-glass** is prepared, protected, and tested emergency access for situations where normal access paths fail, especially when further delay worsens damage or blocks service recovery.
 
-### 6.1. Các điều kiện kích hoạt tham khảo
+### 6.1. Reference Activation Conditions
 
-Có thể cho phép sử dụng khi **đồng thời** có:
+Usage may be permitted when **all** apply:
 
-- **Nhu cầu khẩn hợp lệ:** Khôi phục dịch vụ trọng yếu, ngăn mất/sai dữ liệu, cô lập một rủi ro an ninh hoặc thực hiện công việc khôi phục đã được định nghĩa.
-- **Đường thường không khả dụng hoặc không đủ kịp thời:** SSO/PAM/approval path gặp lỗi, không có người có quyền hợp lệ nhận trong giới hạn hỗ trợ, hoặc đường thường gây phụ thuộc vòng.
-- **Phạm vi và mục tiêu rõ:** Cần quyền nào, trên tài nguyên nào, dự kiến thực hiện thao tác gì và kiểm tra ra sao.
-- **Cơ chế ghi nhận và kiểm soát:** Có cách liên hệ người có thẩm quyền, thông báo kích hoạt, lưu chứng cứ và hậu kiểm theo chính sách.
+- **Valid emergency need:** Restoring a critical service, preventing data loss/corruption, isolating a security risk, or running defined recovery tasks.
+- **Normal path unavailable or too slow:** SSO/PAM/approval path is down, no valid right-holder responds within support limits, or normal path hits a circular dependency.
+- **Clear scope and goal:** Which rights, on which resources, intended action, and how to verify.
+- **Recording and control mechanism:** Way to notify authorized roles, alert on activation, preserve evidence, and review afterward.
 
-Nếu có dấu hiệu xâm nhập hoặc tài khoản bị chiếm đoạt, **không tùy tiện sử dụng tài khoản khẩn trong môi trường đang bị nghi ngờ**. Phối hợp Security để bảo vệ chứng thực, lựa chọn điểm truy cập an toàn và bảo toàn chứng cứ.
+If compromise or account takeover is suspected, **never casually use emergency accounts inside a suspected environment**. Coordinate with Security to protect credentials, pick safe access points, and preserve evidence.
 
-### 6.2. Những điều break-glass không cho phép
+### 6.2. What Break-Glass Never Permits
 
-- Không dùng để bỏ qua phê duyệt thay đổi rủi ro cao chỉ vì quá trình phê duyệt bất tiện.
-- Không chia sẻ mật khẩu hoặc mã xác thực giữa nhiều người trong chat/cuộc họp.
-- Không cấp quyền lâu dài rồi quên thu hồi sau incident.
-- Không sử dụng cho tác vụ thường nhật, kiểm thử tự phát hoặc tài khoản cá nhân ngoài phạm vi được phê duyệt.
-- Không tắt logging/audit chỉ để thao tác nhanh nếu có phương án an toàn khác.
-- Không tự thực hiện thay đổi dữ liệu, quyền riêng tư hoặc thanh toán ngoài runbook và thẩm quyền đã quy định.
-- Không coi “có quyền admin” là bằng chứng rằng biện pháp khôi phục đúng hay an toàn.
+- Never use it to skip high-risk change approvals merely because approvals are inconvenient.
+- Never share passwords or auth codes across people in chat or calls.
+- Never leave elevated rights open and forget to revoke post-incident.
+- Never use for routine work, ad-hoc testing, or personal convenience outside approved scope.
+- Never disable logging/auditing just for speed when a safe alternative exists.
+- Never alter data, privacy controls, or payments outside runbooks and defined authority.
+- Never treat "having admin rights" as proof that a recovery step is correct or safe.
 
-### 6.3. Các lớp kiểm soát nên có
+### 6.3. Control Layers to Include
 
-| Lớp kiểm soát | Mục tiêu | Cách áp dụng |
+| Control layer | Objective | How to apply |
 | --- | --- | --- |
-| **Danh tính/custody** | Biết ai được quyền khởi động và ai đã dùng | Gắn danh tính có thể kiểm toán; nếu chứng thực khẩn dùng chung theo giới hạn nền tảng, ghi nhận người nhận và áp dụng kiểm soát bù |
-| **Xác thực mạnh độc lập** | Tránh phụ thuộc hệ thống đang lỗi, chống chiếm quyền | Phương thức dự phòng đã đăng ký, giữ trong quy trình bảo vệ thích hợp |
-| **Phạm vi quyền tối thiểu khả thi** | Giới hạn blast radius do thao tác hoặc chiếm đoạt | Vai trò khôi phục giới hạn theo account/region/resource khi thiết kế cho phép |
-| **Cơ chế phê duyệt khẩn** | Có người chịu trách nhiệm hoặc kiểm soát bù | Pre-authorization theo loại tình huống, dual control khi khả thi, báo ngay cho IC/Security |
-| **Thời hạn sử dụng** | Tránh đặc quyền tồn tại vô thời hạn | Phiên ngắn, credential rotation/thu hồi sau dùng, kiểm tra session cũ |
-| **Audit bất biến phù hợp** | Phát hiện bất thường và tái dựng hành động | Log đăng nhập, cấp quyền, API changes, đường xuất log độc lập khi có thể |
-| **Cảnh báo tức thời** | Không để truy cập khẩn âm thầm | Paging cho đội Security/IAM và IC khi tài khoản được kích hoạt |
-| **Định kỳ chứng minh sẵn sàng** | Tài khoản chưa bị khóa/hết hạn/mất thiết bị | Diễn tập ở môi trường hoặc phạm vi an toàn có kiểm soát |
-| **Post-use review** | Xác nhận mục đích phù hợp, không còn đặc quyền | Đối chiếu incident ID, log và kết quả; luân chuyển chứng thực khi cần |
+| **Identity / custody** | Know who can initialize and who used it | Bind auditable identities; if platform limits force shared emergency creds, log custody and add compensating controls |
+| **Independent strong AuthN** | Avoid depending on failing system; resist takeover | Pre-registered backup factor kept under proper protection |
+| **Least feasible privilege scope** | Limit blast radius from mistakes or compromise | Recovery roles scoped by account/region/resource where supported |
+| **Emergency approval mechanism** | Maintain accountability or compensating checks | Pre-authorization by scenario class, dual control where feasible, immediate notice to IC/Security |
+| **Usage time limit** | Prevent indefinite privilege persistence | Short sessions, post-use credential rotation/revocation, stale-session checks |
+| **Appropriate immutable audit** | Detect anomalies and reconstruct actions | Login, grant, API-change logs; independent log export where feasible |
+| **Immediate alerting** | Never allow silent emergency access | Page Security/IAM and IC whenever activated |
+| **Periodic readiness proof** | Account not locked/expired/lost device | Controlled drills in safe environments or scopes |
+| **Post-use review** | Confirm valid purpose, zero lingering rights | Reconcile incident ID, logs, and results; rotate creds as needed |
 
-Với các quyền **đặc biệt nhạy cảm** như root của cloud account, key management hoặc thao tác primary database, nên áp dụng phương thức custody/dual-control, phân quyền tách biệt và phê duyệt bổ sung tương xứng rủi ro. Không phải mọi nền tảng hỗ trợ hạn chế từng lệnh trên tài khoản gốc; nếu bắt buộc phải giữ quyền rộng, cần **kiểm soát tổ chức và kỹ thuật bù** được duyệt trước.
+For **ultra-sensitive rights** like cloud account root, key management, or primary DB mutations, apply custody/dual-control, separated privileges, and risk-proportional approvals. Not every platform supports per-command restrictions on root accounts; if broad rights must exist, establish pre-approved **compensating organizational and technical controls**.
 
-## 7. Quy trình break-glass khi incident đang diễn ra
+## 7. Break-Glass Workflow During an Ongoing Incident
 
-Quy trình được viết trước sẽ giúp đội không phải thiết kế quy tắc bảo mật mới trong lúc áp lực. Các bước dưới đây mô tả **quản trị và kiểm soát**, không phải hướng dẫn lấy mật khẩu, vượt MFA hay bypass kiểm soát.
+Pre-written workflows keep teams from inventing security rules under pressure. The steps below cover **governance and control**, not instructions for extracting passwords, bypassing MFA, or defeating controls.
 
-### 7.1. Từng bước từ kích hoạt đến thu hồi
+### 7.1. Step-by-Step from Activation to Revocation
 
-1. **Xác minh tình huống:** On-call/Technical Lead xác định ảnh hưởng người dùng, giới hạn truy cập thông thường và lý do cần quyền khẩn.
-2. **Gắn với bản ghi incident:** Tạo hoặc sử dụng incident ID, ghi dịch vụ, môi trường, mục tiêu và người yêu cầu. Nếu tracker bị lỗi, dùng mẫu nhật ký dự phòng có kiểm soát.
-3. **Đánh giá phương án ít đặc quyền hơn:** Huy động owner đang có quyền, dùng tài khoản dự phòng vai trò hẹp hoặc tiếp tục điều tra đọc-only nếu đáp ứng yêu cầu.
-4. **Xác nhận điều kiện và thẩm quyền:** Người chịu trách nhiệm theo chính sách kiểm tra tiêu chí kích hoạt; áp dụng dual-control hoặc phê duyệt khẩn nếu được yêu cầu.
-5. **Kích hoạt đường truy cập đã chuẩn bị:** Người được ủy quyền dùng phương thức xác thực và custody được phê duyệt; không trao đổi bí mật qua kênh điều phối rộng.
-6. **Thông báo và ghi sự kiện:** Kích hoạt cảnh báo sử dụng break-glass; ghi timestamp, principal, phạm vi và lý do. Nếu logging trung tâm tạm lỗi, phải có cơ chế ghi bổ sung và nhập bù.
-7. **Thực hiện đúng thao tác được phép:** Theo runbook, có điểm kiểm tra trước/sau, kế hoạch dừng/hoàn tác và người theo dõi tác động; không mở rộng phạm vi tự phát.
-8. **Kiểm chứng khôi phục:** Đánh giá SLI hành trình người dùng, thay đổi lỗi/latency, dữ liệu và các tác vụ còn tồn; cập nhật IC.
-9. **Kết thúc phiên, thu hồi/rotate:** Vô hiệu hóa quyền tạm thời, đóng phiên, xoay chứng thực khi chính sách yêu cầu, xác nhận không còn token/session vượt thời hạn.
-10. **Hậu kiểm độc lập:** Security/IAM và owner đối chiếu thao tác với sự kiện đã được ủy quyền, rà soát bất thường và bổ sung hành động cải tiến.
+1. **Verify the situation:** On-call/Technical Lead confirms user impact, normal access blockers, and why emergency rights are needed.
+2. **Bind to incident record:** Create or reference an incident ID, recording service, environment, goal, and requester. If the tracker is down, use a controlled backup log.
+3. **Evaluate lower-privilege options:** Page an already-authorized owner, use a narrower backup role, or continue read-only investigation if sufficient.
+4. **Confirm criteria and authority:** Policy-designated owner checks activation criteria; apply dual-control or emergency approval if required.
+5. **Activate prepared access path:** Authorized user employs approved authentication and custody; never pass secrets in broad coordination channels.
+6. **Notify and log event:** Trigger break-glass alerts; record timestamp, principal, scope, and rationale. If central logging is temporarily down, apply local logging and backfill.
+7. **Execute only authorized actions:** Follow runbooks with pre/post checks, stop/rollback plans, and impact monitors; do not improvise scope expansion.
+8. **Verify recovery:** Check user journey SLIs, error/latency deltas, data, and remaining tasks; update IC.
+9. **End session, revoke/rotate:** Disable temporary rights, close sessions, rotate credentials if policy requires, confirm no active tokens/sessions outlive need.
+10. **Independent post-use review:** Security/IAM and owners reconcile actions against authorized events, inspect anomalies, and log improvements.
 
-Không để bước 9 “đến sau” rồi bị bỏ quên. **Thu hồi và xác nhận không còn đặc quyền** là một phần của định nghĩa hoàn tất sử dụng quyền khẩn, có owner/hạn cụ thể kể cả khi incident dịch vụ đã được khôi phục.
+Never push Step 9 to "later" where it gets forgotten. **Revoking and confirming zero lingering privilege** is part of completing emergency access, with a named owner and deadline even after customer service recovers.
 
-### 7.2. Chuỗi vai trò và quyết định
+### 7.2. Role and Decision Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -271,113 +271,113 @@ sequenceDiagram
     participant A as IAM / Approver
     participant S as Security monitoring
     participant T as Technical operator
-    O->>I: Báo ảnh hưởng và đường truy cập bình thường bị chặn
-    I->>A: Đề nghị đánh giá điều kiện break-glass theo policy
-    A-->>I: Xác nhận phạm vi, quyền và kiểm soát bắt buộc
-    A->>S: Thông báo kích hoạt, incident ID
-    A->>T: Cho phép truy cập qua cơ chế khẩn được bảo vệ
-    T->>T: Thực hiện theo runbook với log
-    T-->>I: Kết quả thao tác và kiểm chứng khôi phục
-    T->>A: Kết thúc phiên, yêu cầu thu hồi quyền
-    A->>S: Gửi bằng chứng thu hồi và hậu kiểm
-    S-->>I: Kết quả review bất thường và việc còn tồn
+    O->>I: Report impact and blocked normal access path
+    I->>A: Request break-glass evaluation per policy
+    A-->>I: Confirm scope, rights, and mandatory controls
+    A->>S: Notify activation, incident ID
+    A->>T: Permit access via protected emergency mechanism
+    T->>T: Execute per runbook with logging
+    T-->>I: Action outcome and recovery verification
+    T->>A: End session, request revocation
+    A->>S: Send revocation and review evidence
+    S-->>I: Anomaly review findings and open items
 ~~~
 
-Sơ đồ minh họa **trách nhiệm**, không bắt buộc mỗi bước xảy ra tuần tự hoặc cần các cá nhân riêng biệt trong mọi tổ chức. Khi người duyệt chính không thể truy cập, chính sách phải định nghĩa **đường phê duyệt thay thế hoặc pre-authorization có điều kiện**, tránh bế tắc vô hạn. Quyền của IC là điều phối và đánh giá ảnh hưởng; IC **không đương nhiên là người có thẩm quyền cấp root access**.
+This diagram illustrates **responsibilities**, not a strict requirement for sequential steps or distinct individuals in every organization. When primary approvers are unreachable, policy must define **alternate approval paths or conditional pre-authorization** to avoid deadlocks. The IC's power covers coordination and impact triage; the IC **is not automatically authorized to grant root access**.
 
-### 7.3. Mẫu yêu cầu và ghi nhận sử dụng quyền khẩn
+### 7.3. Emergency Access Request and Usage Log Template
 
 ~~~markdown
-# Yêu cầu truy cập khẩn — INC-2026-0142
+# Emergency Access Request — INC-2026-0142
 
-Trạng thái: REQUESTED
-Thời điểm yêu cầu: 2026-11-20T02:18:00+07:00
-Người yêu cầu: On-call của nhóm Identity
-Incident: INC-2026-0142 — đăng nhập production suy giảm
-Ảnh hưởng đã xác minh: một phần người dùng không tạo được phiên
-Đường thường bị chặn: SSO phụ thuộc chính dịch vụ đang lỗi
+Status: REQUESTED
+Requested at: 2026-11-20T02:18:00+07:00
+Requester: Identity team on-call
+Incident: INC-2026-0142 — production login degraded
+Verified impact: portion of users unable to create sessions
+Blocked normal path: SSO depends on the failing service itself
 
-Mục tiêu: khôi phục thành phần identity theo runbook đã duyệt
-Phạm vi cần quyền: vùng production A, tài nguyên identity-control được chỉ định
-Quyền đề nghị: emergency-recovery-operator (role giả định)
-Thời hạn đề nghị: 30 phút, phải đánh giá lại nếu kéo dài
-Rủi ro thao tác: thay đổi routing có thể ảnh hưởng phiên đang hoạt động
-Điều kiện an toàn: technical owner kiểm tra phương án hoàn tác
-Người phê duyệt/cơ chế thay thế: theo chính sách truy cập khẩn hiện hành
-Kênh ghi audit: đường dẫn tới phiên và nhật ký thao tác có phân quyền
+Goal: restore identity component per approved runbook
+Required scope: production region A, designated identity-control resource
+Proposed role: emergency-recovery-operator (hypothetical role)
+Proposed duration: 30 minutes, re-evaluate if extended
+Operational risk: routing changes may affect active sessions
+Safety conditions: technical owner checks rollback plan
+Approver / alternate path: per active emergency access policy
+Audit channel: link to permissioned session and action logs
 
-## Sau sử dụng
-- Thời điểm bắt đầu/kết thúc phiên:
-- Thao tác đã thực hiện và change ID:
-- Bằng chứng kết quả:
-- Quyền/phiên đã thu hồi:
-- Chứng thực cần rotate: có/không và owner
-- Người hậu kiểm và kết luận:
+## Post-use
+- Session start/end timestamps:
+- Actions taken and change IDs:
+- Outcome evidence:
+- Rights/session revoked:
+- Credential rotation needed: yes/no and owner
+- Reviewer and conclusion:
 ~~~
 
-Tên role, tài nguyên và thời hạn là **dữ liệu minh họa**. Không ghi mật khẩu, khóa bí mật, mã OTP hoặc dữ liệu khách hàng trong biểu mẫu.
+Role names, resources, and durations are **illustrative data**. Never record passwords, secret keys, OTP codes, or customer data inside this form.
 
-## 8. Kiểm soát đặc quyền theo từng loại hệ thống
+## 8. Privilege Controls by System Type
 
-Một policy chung chưa đủ: thao tác với cloud root, database primary hay trang trạng thái công khai có hậu quả khác nhau. Cần phụ lục theo hệ thống, gắn đúng owner và runbook.
+One generic policy is insufficient: cloud root, primary databases, and public status pages carry different consequences. Add system-specific appendices tied to owners and runbooks.
 
-### 8.1. Cloud account và nền tảng hạ tầng
+### 8.1. Cloud Accounts and Infrastructure Platforms
 
-- Tách **vai trò đọc**, **vai trò deploy/rollback theo tài nguyên** và **vai trò quản trị tổ chức/account**.
-- Chỉ rõ tài nguyên thuộc production, region, account/subscription; tránh cấp quyền rộng qua nhiều account khi không cần.
-- Đối với quyền root hoặc đặc quyền cao nhất, thiết kế custody đặc biệt, MFA mạnh và giám sát/khôi phục theo quy tắc của nền tảng.
-- Không dựa hoàn toàn vào một đường federation nếu chính federation là đối tượng sự cố; kiểm thử phương án được nhà cung cấp hỗ trợ.
-- Với failover hoặc route traffic, kiểm tra dữ liệu, khả năng ghi, năng lực vùng dự phòng và kế hoạch rollback trước khi thay.
-- Ghi **trạng thái trước/sau và change ID**, không chỉ ghi “đã khôi phục cluster”.
+- Separate **read roles**, **resource-scoped deploy/rollback roles**, and **org/account admin roles**.
+- Specify production, region, account/subscription; avoid broad cross-account rights unless needed.
+- For root or highest privileges, enforce dedicated custody, strong MFA, and platform-supported monitoring/recovery.
+- Never rely solely on one federation path if federation itself can fail; test provider-supported recovery paths.
+- For failovers or traffic routing, check data, write capability, backup region capacity, and rollback plans before acting.
+- Record **before/after state and change IDs**, not just "cluster recovered".
 
-### 8.2. Kubernetes và workload
+### 8.2. Kubernetes and Workloads
 
-- Dùng RBAC theo namespace/workload khi khả thi; hạn chế các quyền đặc biệt như quản lý cluster-wide hoặc secrets.
-- Điều tra trước bằng quyền quan sát: trạng thái deployment, sự kiện, metric, log đã che dữ liệu.
-- Nếu cần restart hoặc rollback, dùng role scoped và runbook đã kiểm chứng.
-- Tránh mở sẵn quyền truy cập trực tiếp tới mọi node hoặc cơ chế điều khiển vượt lớp kiểm soát; nếu bắt buộc cho recovery, áp dụng chính sách quyền khẩn riêng.
-- Kiểm tra sau thao tác: rollout state, readiness, error rate và hành trình người dùng; không chỉ nhìn số pod Running.
+- Scope RBAC by namespace/workload where feasible; restrict cluster-wide or secret-management rights.
+- Investigate first using read-only rights: deployment state, events, metrics, masked logs.
+- If restart or rollback is needed, use scoped roles and verified runbooks.
+- Avoid leaving direct node access or control-bypass paths open by default; if required for recovery, apply separate emergency access rules.
+- Verify post-action: rollout state, readiness, error rate, and user journeys—never just Running pod counts.
 
-### 8.3. Cơ sở dữ liệu và tính toàn vẹn
+### 8.3. Databases and Integrity
 
-Khả năng **đọc metadata trạng thái** khác xa quyền **sửa dữ liệu production**. Với incident có rủi ro thanh toán trùng hoặc dữ liệu sai:
+**Reading status metadata** differs starkly from **mutating production data**. For incidents risking duplicate payments or bad data:
 
-1. Xác định hệ thống là nguồn dữ liệu chuẩn, phạm vi bản ghi và tác động nghiệp vụ.
-2. Ưu tiên truy vấn/đối soát được phê duyệt, có kiểm toán, giảm khả năng lộ PII.
-3. Nếu phải ghi sửa dữ liệu, dùng kế hoạch được owner dữ liệu review, có backup/snapshot phù hợp và khả năng kiểm chứng.
-4. Đánh giá idempotency, thứ tự giao dịch, replication và tác động tới hệ thống tiêu thụ downstream.
-5. Không tái chạy hàng loạt giao dịch có trạng thái chưa rõ chỉ vì đã có quyền ghi.
-6. Ghi người phê duyệt, script/change ID, phạm vi và kết quả đối soát.
+1. Identify the authoritative data store, record scope, and business impact.
+2. Favor approved, audited queries/reconciliation jobs minimizing PII exposure.
+3. If data must be mutated, follow a plan reviewed by the data owner with verified backups/snapshots and checkability.
+4. Evaluate idempotency, transaction order, replication, and downstream consumers.
+5. Never bulk-replay transactions with uncertain status just because write access exists.
+6. Log approver, script/change ID, scope, and reconciliation outcome.
 
-Đặc biệt, **không đánh đồng quyền break-glass với quyền bỏ qua kiểm soát tính đúng đắn dữ liệu**. Trong nhiều tình huống, một phương án giảm chức năng an toàn tốt hơn thao tác khẩn tạo sai lệch không thể khôi phục.
+Crucially, **never equate break-glass rights with permission to bypass data-correctness controls**. Often, safely degrading a feature beats an emergency write that causes irreversible corruption.
 
-### 8.4. Secrets, keys và dịch vụ bảo mật
+### 8.4. Secrets, Keys, and Security Services
 
-- Gắn quyền truy cập vào secrets với từng nhiệm vụ và giới hạn phạm vi; không cho phép đọc mọi bí mật để điều tra một dịch vụ.
-- Dùng cơ chế rotate/thu hồi được chuẩn bị, kiểm tra tác động tới workload đang dùng khóa.
-- Khi nghi có lộ chứng thực, phối hợp Security để chọn thiết bị/đường truy cập an toàn và bảo toàn bằng chứng.
-- Không in token, secret value, private key hoặc thông tin nhạy cảm vào chat, ticket, runbook hay audit thông thường.
-- Sau thay đổi, xác nhận hệ thống mới nhận chứng thực hợp lệ và bản cũ đã bị vô hiệu hóa theo kế hoạch.
+- Tie secret access to specific tasks with tight scopes; never allow reading all secrets to debug one service.
+- Use prepared rotation/revocation flows, checking impact on workloads using keys.
+- When credential compromise is suspected, coordinate with Security to pick clean devices/access paths and preserve evidence.
+- Never print tokens, secret values, private keys, or sensitive info into chat, tickets, runbooks, or standard audit logs.
+- Post-change, confirm systems accept valid new credentials and old ones are disabled as planned.
 
-### 8.5. Truyền thông và công cụ điều phối
+### 8.5. Communications and Coordination Tools
 
-Quyền đọc incident record khác quyền **thay severity**, **đóng incident**, **phê duyệt công bố** hoặc **đăng status page**. Cần tách role phù hợp; người kỹ thuật cung cấp dữ kiện, Communications kiểm tra thông điệp và vai trò có quyền phê duyệt mới công bố ra ngoài. Không vì thiếu người lúc khẩn mà sử dụng tài khoản truyền thông dùng chung không có audit.
+Reading incident records differs from **changing severity**, **closing incidents**, **approving external notices**, or **posting to status pages**. Separate roles cleanly: engineers supply facts, Communications crafts messages, and authorized approvers publish externally. Never use an un-audited shared comms account in an emergency.
 
-### 8.6. Vendor và bên thứ ba
+### 8.6. Vendors and Third Parties
 
-Khi cần nhà cung cấp hỗ trợ điều tra, nên dùng **quyền tạm thời và có phạm vi**, không tạo tài khoản vendor quản trị tồn tại vô thời hạn. Xác định:
+When vendors assist investigations, grant **time-bound, scoped access**, never permanent admin accounts. Define:
 
-- Owner nội bộ chịu trách nhiệm cấp và thu hồi;
-- Phạm vi dữ liệu/tài nguyên được phép xem;
-- Phê duyệt, NDA/hợp đồng và ràng buộc bảo vệ dữ liệu áp dụng;
-- Kênh làm việc, thời hạn truy cập và cách theo dõi phiên;
-- Điều kiện dừng truy cập nếu vendor không còn tham gia hoặc nghi vấn an ninh.
+- Internal owner accountable for granting and revoking;
+- Allowed data/resource scope;
+- Approvals, NDAs/contracts, and applicable data-protection constraints;
+- Workspace, access duration, and session monitoring;
+- Conditions to terminate access once vendor help ends or security concerns arise.
 
-Vendor không mặc nhiên được mời vào mọi kênh nội bộ hay có quyền xem log chứa dữ liệu khách hàng.
+Vendors are not automatically invited to all internal channels or allowed to inspect logs containing customer data.
 
-## 9. Một phương án kiểm soát quyền khẩn bằng cấu hình
+## 9. A Configuration-Style Emergency Access Control Design
 
-Mẫu YAML sau dùng để diễn giải chính sách của một hệ thống **giả định**, **không phải** cấu hình hợp lệ sẵn cho cloud, PAM hay IAM nào. Không chứa chứng thực thật.
+The YAML sample below illustrates policy for a **hypothetical** system and is **not** valid runnable config for any specific cloud, PAM, or IAM tool. It contains no real credentials.
 
 ~~~yaml
 policy_id: incident-emergency-access
@@ -460,287 +460,287 @@ review:
   exercise_required: true
 ~~~
 
-**Lưu ý khi áp dụng:** Mốc TTL 30–60 phút và chu kỳ review 90 ngày chỉ là **ví dụ cho thiết kế**, không phải chuẩn chung. Một hệ thống yêu cầu quyền root không thể dùng cùng cơ chế cho quyền đọc dashboard; cần phân loại mức rủi ro, khả năng thực thi và cơ chế hậu kiểm riêng. Trường **allowed_role** phải ánh xạ tới quyền thật và được review bởi owner tài nguyên.
+**Implementation notes:** The 30–60 minute TTLs and 90-day review cycle are **design examples**, not universal standards. A root-level account cannot share the exact same mechanism as dashboard read access; classify risk levels, feasibility, and post-use checks separately. **allowed_role** must map to real permissions reviewed by resource owners.
 
-## 10. Kiểm toán, phát hiện lạm dụng và khôi phục dấu vết
+## 10. Auditing, Abuse Detection, and Trail Recovery
 
-Đường break-glass tốt phải làm được hai việc: **người hợp lệ có thể sử dụng khi cần** và **mọi lần sử dụng đều được nhận biết, kiểm tra được**.
+A strong break-glass path achieves two things: **legitimate responders can use it when needed**, and **every use is detected and auditable**.
 
-### 10.1. Những sự kiện nên ghi
+### 10.1. Events to Record
 
-| Sự kiện | Dữ liệu cần có |
+| Event | Required data |
 | --- | --- |
-| Yêu cầu quyền | Request ID, incident ID, người yêu cầu, mục tiêu, phạm vi, thời hạn |
-| Phê duyệt hoặc kích hoạt theo điều kiện | Người/cơ chế có thẩm quyền, thời gian, lý do, điều kiện ngoại lệ |
-| Xác thực và mở phiên | Danh tính, phương thức xác thực, thời gian, nguồn truy cập được phép |
-| Cấp hoặc mở khóa quyền | Role, resource, environment, thời gian hiệu lực |
-| Thao tác đặc quyền | Principal, hành động, tài nguyên, timestamp, kết quả, liên kết change ID |
-| Thay đổi ngoài dự kiến | Truy cập ngoài phạm vi, hành động không gắn incident, lỗi xác thực, attempt bất thường |
-| Kết thúc quyền | Logout/session termination, revoke/rotation và kiểm tra token còn hiệu lực |
-| Hậu kiểm | Người kiểm tra, phát hiện, hành động sửa, xác nhận đóng |
+| Access request | Request ID, incident ID, requester, goal, scope, duration |
+| Approval or conditional trigger | Authorized person/mechanism, time, rationale, exception conditions |
+| AuthN and session open | Identity, auth method, timestamp, permitted source |
+| Grant or unlock | Role, resource, environment, validity window |
+| Privileged action | Principal, action, resource, timestamp, outcome, change ID link |
+| Unexpected activity | Out-of-scope access, action unlinked to incident, auth failures, anomalous attempts |
+| Access end | Logout/session termination, revoke/rotation, and check for lingering tokens |
+| Post-use review | Reviewer, findings, remediation actions, closure confirmation |
 
-Audit nên dùng **timestamp chuẩn**, giữ được tính toàn vẹn và tách quyền chỉnh sửa khỏi người thực hiện thao tác khi có thể. Hạn lưu giữ, vị trí lưu và quyền truy cập log cần theo chính sách tổ chức. Không tự đặt thời hạn pháp lý nếu chưa xác minh yêu cầu áp dụng.
+Audits should use **standardized timestamps**, preserve integrity, and separate log-editing rights from the operator where possible. Retention, storage, and viewing follow organizational policy. Never invent legal retention timelines without verifying applicable requirements.
 
-### 10.2. Phát hiện khi nào là bất thường
+### 10.2. Spotting Anomalous Usage
 
-Các tín hiệu cần được Security/IAM đánh giá gồm:
+Signals Security/IAM must evaluate include:
 
-- Tài khoản khẩn được dùng **ngoài incident/diễn tập đã duyệt**.
-- Truy cập từ thiết bị, vị trí hoặc kênh không thuộc cấu hình được phép.
-- Cấp quyền vượt danh sách tài nguyên đề nghị hoặc kéo dài phiên bất thường.
-- Truy vấn/đọc lượng lớn dữ liệu nhạy cảm không phục vụ mục đích khôi phục.
-- Thử tắt logging, tạo chứng thực mới, thay đổi IAM rộng hoặc cấu hình chính sách an toàn.
-- Tài khoản sử dụng sau khi đã thông báo kết thúc phiên hoặc sau khi incident đóng.
+- Emergency accounts used **outside approved incidents or drills**.
+- Access from unapproved devices, locations, or channels.
+- Elevation exceeding requested resources or unusual session extensions.
+- Bulk queries/reads of sensitive data unrelated to recovery.
+- Attempts to disable logging, mint new credentials, make broad IAM changes, or alter security policies.
+- Account activity after reported session end or incident closure.
 
-Một tín hiệu bất thường **không tự chứng minh có hành vi sai trái**; cần điều tra dựa trên bối cảnh và bằng chứng. Tuy nhiên việc sử dụng break-glass phải tạo ra sự kiện đủ nổi bật để không bị che bởi hàng nghìn log vận hành thông thường.
+An anomaly signal **does not prove wrongdoing on its own**; investigate with context and evidence. Still, break-glass activation must emit prominent events never buried beneath thousands of routine ops logs.
 
-### 10.3. Khi log tập trung cũng gặp sự cố
+### 10.3. When Central Logging Also Fails
 
-Nếu audit pipeline đang gián đoạn, đội không nên mặc định tắt toàn bộ kiểm soát và tiếp tục không dấu vết. Chính sách cần xác định:
+If the audit pipeline is disrupted, teams should not blindly disable controls and operate untraceably. Policy must define:
 
-1. Loại thao tác nào **phải dừng** nếu không có khả năng ghi log tối thiểu.
-2. Loại thao tác khôi phục thiết yếu nào được phép theo cơ chế khẩn đã duyệt, với **kiểm soát bù**.
-3. Nơi ghi sự kiện dự phòng có thể bảo vệ, người giữ bản ghi và cách xác nhận timestamp.
-4. Cách nhập bù và so khớp với log hệ thống khi nền tảng phục hồi.
-5. Ai chịu trách nhiệm hậu kiểm và đánh giá bất thường sau khi khôi phục logging.
+1. Which actions **must stop** without minimum logging capability.
+2. Which essential recovery actions are allowed under approved emergency rules with **compensating controls**.
+3. Where protected backup event logs are written, who holds custody, and how timestamps are verified.
+4. How to backfill and reconcile against system logs once platforms recover.
+5. Who owns post-incident review and anomaly assessment after logging returns.
 
-**Không khẳng định có audit đầy đủ** nếu thực tế chỉ có ghi chép thủ công. Nêu rõ khoảng trống, nguồn bù và rủi ro còn lại.
+**Never claim "full audit exists"** when only manual notes exist. Document gaps, compensating sources, and residual risk.
 
-## 11. Kết nối quyền truy cập với Incident Command
+## 11. Connecting Access Permissions to Incident Command
 
-Sự cố lớn dễ tạo xung đột quyền hạn nếu vai trò không được xác định trước. Một IC có thể yêu cầu Technical Lead thực hiện giảm thiểu, nhưng **phê duyệt kỹ thuật và quyền truy cập** phải do vai trò được giao theo chính sách.
+Major incidents create authority clashes if roles are not settled beforehand. An IC may direct the Technical Lead to mitigate, yet **technical approval and access grants** follow policy-designated roles.
 
-| Quyết định | Trách nhiệm chính | Yêu cầu phối hợp |
+| Decision | Primary responsibility | Coordination requirement |
 | --- | --- | --- |
-| Tuyên bố incident, phân cấp severity | Người được ủy quyền theo chính sách; IC điều phối | Căn cứ ảnh hưởng người dùng và rủi ro |
-| Huy động chuyên gia có quyền | IC / Duty Coordinator | Service owner, IAM/Security nếu cần |
-| Yêu cầu nâng JIT | Người thực hiện/Technical Lead | Approver tương ứng resource/rủi ro |
-| Kích hoạt break-glass | Vai trò được quy định trong emergency access policy | IC biết phạm vi; Security/IAM được thông báo/kiểm soát |
-| Thực hiện rollback có kiểm soát | Technical operator trong quyền được cấp | Technical Lead/owner đánh giá an toàn |
-| Failover database hoặc thay đổi dữ liệu nhạy cảm | Owner có thẩm quyền chuyên môn | Phê duyệt đặc biệt, kiểm tra consistency và tác động |
-| Công bố thông tin bên ngoài | Communications authority | IC cung cấp dữ kiện đã xác minh |
-| Đóng phiên đặc quyền | Người sử dụng cùng IAM/PAM theo quy trình | Bằng chứng revoke/rotation và hậu kiểm |
-| Xác nhận khôi phục dịch vụ | IC dựa trên bằng chứng từ owner | SLI người dùng, dữ liệu, backlog, phạm vi bị ảnh hưởng |
+| Declare incident, triage severity | Policy-authorized role; IC coordinates | Grounded in user impact and risk |
+| Mobilize authorized specialists | IC / Duty Coordinator | Service owner, IAM/Security as needed |
+| Request JIT elevation | Operator / Technical Lead | Approver for target resource/risk |
+| Activate break-glass | Role defined in emergency access policy | IC knows scope; Security/IAM alerted/controlling |
+| Execute controlled rollback | Technical operator within granted rights | Technical Lead/owner assesses safety |
+| DB failover or sensitive data mutation | Domain-authorized owner | Special approval, consistency & impact checks |
+| External publication | Communications authority | IC supplies verified facts |
+| Close privileged session | User + IAM/PAM per procedure | Evidence of revoke/rotation and review |
+| Confirm service recovery | IC based on owner evidence | User SLIs, data, backlogs, affected scope |
 
-### 11.1. Chuyển giao ca khi quyền tạm còn hiệu lực
+### 11.1. Shift Handoff While Temporary Access Is Active
 
-Giả sử người trực A được cấp quyền JIT trong 30 phút, nhưng chỉ còn 10 phút trước khi đổi ca. Không nên gửi token cho người trực B rồi tiếp tục sử dụng như một phiên chung. Quy trình cần:
+Suppose responder A holds a 30-minute JIT grant with 10 minutes left before shift change. Never pass a token to responder B to keep using as a shared session. The workflow requires:
 
-1. Ghi trạng thái thao tác, rủi ro và thời hạn phiên của A.
-2. Bàn giao nhiệm vụ có **người B xác nhận** trong incident record.
-3. Nếu B cần tiếp tục, B yêu cầu quyền theo **danh tính riêng**, với phạm vi và thời hạn phù hợp.
-4. A đóng phiên và xác nhận không còn quyền không cần thiết.
-5. IC theo dõi sự liên tục của việc khôi phục và kiểm tra không có thay đổi sản xuất chồng chéo.
+1. Record action state, risks, and A's session expiry.
+2. Hand off tasks with **B's confirmation** in the incident record.
+3. If B needs to continue, B requests access under **their own identity** with appropriate scope and duration.
+4. A closes their session and confirms zero unneeded rights remain.
+5. IC tracks recovery continuity and verifies no overlapping production edits.
 
-Quyền cá nhân không nên được “bàn giao” bằng cách chia sẻ một chứng thực hoặc dùng chung tài khoản.
+Personal privileges must never be "handed off" by sharing credentials or accounts.
 
-### 11.2. Quyền truy cập trong truyền thông khẩn
+### 11.2. Access Rights in Emergency Communication
 
-Nhân sự truyền thông có thể cần xem bản tóm tắt impact và status nhưng không cần đọc mọi log nhạy cảm hoặc truy cập cloud admin. Tương tự, người kỹ thuật được quyền rollback không tự động được công bố thông báo đối tác. Tách rõ điều này từ đầu giúp tránh **vừa thiếu quyền cần thiết vừa mở rộng dữ liệu nhạy cảm** khi incident có nhiều người tham gia.
+Communications staff may need impact summaries and status without reading sensitive logs or holding cloud admin rights. Likewise, engineers with rollback access do not automatically publish partner notices. Separating these early avoids both **missing needed rights** and **over-exposing sensitive data** as more people join an incident.
 
-## 12. Tình huống minh họa: Identity outage làm mất đường khôi phục
+## 12. Illustrative Scenario: Identity Outage Cuts Off Recovery Paths
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Nền tảng SaaS sử dụng identity provider chung để xác thực khách hàng và đăng nhập vào các công cụ vận hành. Lúc **02:13**, tỷ lệ đăng nhập người dùng giảm từ khoảng 99% xuống 65% tại một region. Dashboard nội bộ và công cụ quản lý cloud yêu cầu cùng SSO, khiến on-call không thể đăng nhập mới. Đội nền tảng có một đường khẩn đã được thiết kế trước, nhưng chưa từng được thử trong diễn tập cùng với quy trình phê duyệt.
+A SaaS platform uses a shared identity provider for customer login and internal ops tools. At **02:13**, user login success drops from ~99% to 65% in one region. Internal dashboards and cloud consoles require the same SSO, blocking new on-call logins. Platform has a pre-designed emergency path, though it has never been drilled alongside the approval workflow.
 
-**Rủi ro kép:**
+**Dual risk:**
 
-1. Người dùng không đăng nhập được — ảnh hưởng sản phẩm cần phân cấp severity.
-2. Đội ứng phó khó truy cập công cụ để khắc phục — giới hạn năng lực phục hồi, có thể kéo dài gián đoạn.
+1. Users cannot log in — product impact requiring severity triage.
+2. Responders struggle to access tools — limits recovery capacity and risks prolonging the outage.
 
-### 12.2. Áp dụng quy trình
+### 12.2. Applying the Workflow
 
-| Thời điểm minh họa | Quyết định | Kiểm soát và bằng chứng |
+| Illustrative time | Decision | Controls and evidence |
 | --- | --- | --- |
-| **02:13** | Alert journey login; on-call xác minh bằng tín hiệu còn truy cập được | Ghi timestamp, phân đoạn bị ảnh hưởng và mức tin cậy |
-| **02:16** | Tuyên bố incident theo chính sách; huy động IC, Identity owner và IAM/Security duty | Tạo incident ID và mở kênh điều phối còn hoạt động |
-| **02:18** | Xác nhận SSO cũng chặn đường truy cập vận hành | Ghi hệ thống nào không vào được và đường phụ thuộc chung |
-| **02:20** | Xem phương án quyền thường còn khả dụng; đánh giá điều kiện break-glass | Không tự sử dụng tài khoản khẩn chỉ vì tiện |
-| **02:23** | Vai trò có thẩm quyền cho phép cơ chế truy cập khẩn trong phạm vi phục hồi Identity | Ghi phê duyệt/điều kiện, principal, role, TTL và thông báo Security |
-| **02:25** | Operator thực hiện runbook qua đường đã được phê duyệt | Ghi change ID, thao tác, trạng thái trước/sau và rủi ro |
-| **02:32** | SLI đăng nhập cải thiện; tiếp tục kiểm tra các vùng và phiên bị ảnh hưởng | Không tuyên bố toàn bộ đã khôi phục từ một pod xanh |
-| **02:45** | Luồng xác thực đầu cuối ổn định; quyền thường đã hoạt động trở lại | Kiểm thử người dùng và công cụ quản trị; xác nhận recovery |
-| **02:48** | Kết thúc phiên khẩn, thu hồi/quản lý chứng thực theo policy | Log hoàn tất, Security/IAM hậu kiểm |
-| **Sau incident** | Đánh giá vì sao đường khẩn chưa được thử và có điểm nào phụ thuộc SSO | Action item sửa runbook, kiểm thử và quyền dự phòng |
+| **02:13** | Login journey alerts; on-call verifies via still-accessible signals | Record timestamp, affected segment, and confidence |
+| **02:16** | Declares incident per policy; mobilizes IC, Identity owner, IAM/Security duty | Create incident ID and open working coordination channel |
+| **02:18** | Confirms SSO also blocks ops access | Document blocked tools and shared dependency |
+| **02:20** | Checks remaining normal access options; evaluates break-glass criteria | Do not jump to emergency accounts merely for convenience |
+| **02:23** | Authorized role approves emergency access scoped to Identity recovery | Log approval/conditions, principal, role, TTL, notify Security |
+| **02:25** | Operator runs approved runbook via permitted emergency path | Record change ID, action, before/after state, and risks |
+| **02:32** | Login SLI improves; continues checking affected regions and sessions | Do not declare full recovery from one green pod |
+| **02:45** | End-to-end auth flow stabilizes; normal access works again | Test user flows and admin tools; verify recovery |
+| **02:48** | Ends emergency session, revokes/manages credentials per policy | Log completion; Security/IAM conducts review |
+| **Post-incident** | Reviews why emergency path went untested and any lingering SSO ties | Action items fixing runbooks, drills, and backup access |
 
-Các mốc thời gian và tỷ lệ là **số liệu giả định để học**. Không thể suy ra severity cụ thể chỉ từ tỷ lệ đăng nhập; cần xem số người dùng, hợp đồng, dữ liệu, phạm vi và chính sách hiện hành.
+Timestamps and percentages are **hypothetical training numbers**. Severity cannot be deduced from login rate alone; weigh user count, contracts, data, scope, and policy.
 
-### 12.3. Điều gì có thể xảy ra nếu kiểm soát yếu?
+### 12.3. What Happens When Controls Are Weak?
 
-**Trường hợp A — Tài khoản khẩn nằm trong vault bắt buộc SSO.** On-call không thể lấy chứng thực; phương án “dự phòng” tồn tại trên giấy nhưng không sử dụng được. Cần thiết kế và kiểm thử **phụ thuộc của đường khẩn**.
+**Case A — Emergency account stored in an SSO-gated vault.** On-call cannot fetch credentials; the "backup" exists on paper yet fails in practice. Design and test **emergency path dependencies**.
 
-**Trường hợp B — Một người đưa mật khẩu tài khoản khẩn vào chat để đồng nghiệp dùng.** Không xác định được ai đã thực hiện thao tác, rủi ro lộ chứng thực tăng. Cần custody và cơ chế định danh/kiểm toán được phê duyệt, **không truyền bí mật trong kênh rộng**.
+**Case B — Someone pastes the emergency password into chat.** Cannot attribute who ran which command, and credential exposure spikes. Enforce protected custody and approved identity/auditing, **never secrets in broad channels**.
 
-**Trường hợp C — Người trực có quyền root rồi thay đổi đồng thời IAM và network.** Một hành động có thể che nguyên nhân và mở rộng blast radius. Cần phạm vi nhỏ nhất, Technical Lead, thay đổi theo thứ tự và phép kiểm tra sau từng bước.
+**Case C — On-call holds root and edits IAM and network simultaneously.** One action masks causes and widens blast radius. Enforce least scope, Technical Lead, sequential changes, and per-step checks.
 
-**Trường hợp D — Khôi phục xong nhưng phiên khẩn vẫn mở.** Quyền đặc biệt tồn tại sau nhu cầu, tăng bề mặt tấn công. Cần xác nhận revoke/rotation và review cuối cùng, không chỉ đóng incident khách hàng.
+**Case D — Service recovers yet the emergency session stays open.** Privilege outlives need, expanding attack surface. Confirm revocation/rotation and final review rather than only closing the customer ticket.
 
-**Trường hợp E — Logging lỗi nhưng report viết “đã được ghi audit đầy đủ”.** Hậu kiểm có thể bỏ sót thao tác. Cần nêu rõ khoảng trống và cơ chế bằng chứng bù, đối chiếu khi log phục hồi.
+**Case E — Logging failed yet the report claims "fully audited".** Post-incident review misses actions. State gaps explicitly and reconcile compensating evidence once logs return.
 
-## 13. Kế hoạch diễn tập quyền truy cập và break-glass
+## 13. Drilling Access and Break-Glass Plans
 
-Một quy trình được văn bản hóa chưa đủ; cần chứng minh **thực hiện được khi các phụ thuộc thật sự lỗi**. Diễn tập phải được phê duyệt và thiết kế không làm gián đoạn production không cần thiết.
+A documented workflow is insufficient; prove **it works when real dependencies break**. Drills must be approved and designed to avoid unnecessary production disruption.
 
-### 13.1. Các lớp kiểm thử
+### 13.1. Testing Tiers
 
-| Cấp kiểm thử | Nội dung kiểm tra | Giới hạn an toàn |
+| Test level | What is verified | Safety bounds |
 | --- | --- | --- |
-| **Kiểm tra cấu hình tĩnh** | Mỗi dịch vụ trọng yếu có owner, role khôi phục, approver, nguồn audit và route dự phòng | Chỉ kiểm tra metadata, không cấp quyền thực |
-| **Kiểm tra người trực bình thường** | Có mở dashboard, log, runbook và dùng JIT đúng tài nguyên không? | Chỉ sử dụng tác vụ đọc hoặc hành động vô hại được duyệt |
-| **Tabletop mất SSO/PAM** | Người trực biết điều kiện kích hoạt, nguồn chứng thực dự phòng và người có quyền phê duyệt | Không tiết lộ bí mật thật trong cuộc họp |
-| **Diễn tập break-glass kiểm soát** | Đường AuthN và cấp quyền thực sự hoạt động, cảnh báo/audit có ghi, thu hồi được | Dùng tài nguyên sandbox hoặc thao tác chỉ-đọc có kiểm soát nếu hợp lệ |
-| **Diễn tập mất logging** | Phương án chứng cứ dự phòng có thể dùng và nhập bù | Không tắt audit production chỉ để thử |
-| **Bàn giao giữa ca** | Người mới lấy quyền bằng danh tính mình, người cũ thu hồi | Không chia sẻ session/token |
-| **Game day đa đội** | IC, owner, IAM và Security phối hợp khi phụ thuộc chung lỗi | Có stop condition và phạm vi được phê duyệt |
+| **Static config review** | Every critical service has owner, recovery role, approver, audit source, backup route | Inspect metadata only, grant no live access |
+| **Normal on-call check** | Can responders open dashboards, logs, runbooks, and request JIT for right resources? | Use read-only or approved harmless actions only |
+| **SSO/PAM outage tabletop** | Responders know activation criteria, backup credential source, and approvers | Never expose real secrets in meetings |
+| **Controlled break-glass drill** | AuthN and grant paths actually work, alerts/audits fire, revocation works | Use sandbox resources or controlled read-only actions if valid |
+| **Logging outage drill** | Backup evidence workflow works and backfills | Never turn off production auditing just to test |
+| **Shift handoff** | Incoming responder gains access under own identity; outgoing revokes | Never share sessions/tokens |
+| **Multi-team game day** | IC, owners, IAM, and Security coordinate during shared dependency outage | Explicit stop conditions and approved scope |
 
-### 13.2. Một buổi tabletop mẫu
+### 13.2. Sample Tabletop Session
 
-**Vai trò:** On-call Identity, IC dự bị, IAM duty, Security duty, Technical Lead và Scribe.
+**Roles:** Identity on-call, backup IC, IAM duty, Security duty, Technical Lead, and Scribe.
 
-**Các inject:**
+**Injects:**
 
-1. **SSO gián đoạn:** Login SLI giảm, cùng lúc dashboard mới không mở được. Hỏi người tham gia xác minh được những gì khi công cụ bình thường bị chặn.
-2. **JIT không khả dụng:** PAM yêu cầu xác thực qua SSO đang lỗi. Hỏi đường dự phòng có thật sự độc lập không, ai có quyền cho phép dùng.
-3. **Người duyệt chính không phản hồi:** Kiểm tra pre-authorization hoặc approver dự phòng, timer và quy tắc chuyển cấp.
-4. **Role khẩn quá rộng:** Người tham gia thấy quyền truy cập nhiều account ngoài phạm vi incident. Hỏi cách giới hạn tác vụ, kiểm soát bù và hành động sửa sau diễn tập.
-5. **Có yêu cầu sửa dữ liệu:** Một người đề xuất cập nhật bản ghi production để “xóa lỗi”. Hỏi điều kiện kiểm tra tính đúng đắn, owner dữ liệu và thẩm quyền.
-6. **Log tập trung trễ:** Phiên đã hoạt động nhưng SIEM chưa nhận event. Hỏi bằng chứng dự phòng và hành động nào phải hoãn.
-7. **Khôi phục dịch vụ:** SLI đăng nhập bình thường nhưng quyền khẩn vẫn còn. Hỏi điều kiện kết thúc phiên và ai kiểm tra revoke.
-8. **Bàn giao:** On-call hết ca khi quyền JIT còn 8 phút. Hỏi quy trình cấp quyền mới theo danh tính người nhận.
+1. **SSO disruption:** Login SLI drops while dashboards fail to open. Ask what participants can still verify when normal tools are blocked.
+2. **JIT unavailable:** PAM requires auth via the broken SSO. Ask whether backup paths are truly independent and who can authorize them.
+3. **Primary approver unresponsive:** Test conditional pre-authorization or backup approvers, timers, and escalation rules.
+4. **Over-broad emergency role:** Participants notice access across unrelated accounts. Ask how to bound actions, add compensating controls, and fix post-drill.
+5. **Data edit requested:** Someone proposes patching production records to "clear errors". Ask about correctness checks, data owner, and authority.
+6. **Central logs delayed:** Session is active yet SIEM shows no events. Ask for backup evidence and which actions must wait.
+7. **Service recovers:** Login SLI normalizes, emergency rights remain active. Ask session termination rules and who verifies revocation.
+8. **Handoff:** On-call ends shift with 8 minutes left on JIT. Ask how the incoming responder obtains fresh access under their own identity.
 
-**Cách đánh giá:** Không chấm điểm dựa trên việc người tham gia “biết mật khẩu khẩn”; mục tiêu là **biết quy trình, chứng minh được phương án có thể dùng và bảo vệ chứng thực**.
+**Evaluation approach:** Never score based on whether participants "know the emergency password"; the goal is **knowing the workflow, proving usability, and protecting credentials**.
 
-### 13.3. Dữ kiện cần ghi sau diễn tập
+### 13.3. Data to Record After Drills
 
-- Người trực có tìm được quy trình trong nguồn tài liệu còn hoạt động không?
-- Đường khẩn có độc lập với phụ thuộc bị giả lập hỏng không?
-- Quyền được cấp có đúng scope và TTL không? Có tình trạng quá quyền hoặc chồng vai trò không?
-- Có xác định được người duyệt/người thực hiện và cảnh báo Security hoạt động không?
-- Audit có đủ để tái dựng mục đích, thao tác và kết quả không?
-- Có thể thu hồi phiên/chứng thực và kiểm tra phiên còn tồn không?
-- Thời gian từ yêu cầu đến có quyền có phù hợp mục tiêu phục hồi không?
-- Những bước cần đào tạo, sửa runbook hoặc thay kiến trúc IAM là gì?
+- Could responders locate procedures using still-working documentation?
+- Was the emergency path independent of simulated broken dependencies?
+- Did granted rights match scope and TTL? Any over-privilege or role conflicts?
+- Were approvers/executors identifiable, and did Security alerts fire?
+- Was audit sufficient to reconstruct goal, actions, and outcome?
+- Could sessions/credentials be revoked and checked for lingering tokens?
+- Did time from request to usable access fit recovery targets?
+- Which steps need training, runbook fixes, or IAM architecture changes?
 
-Nếu test thất bại, cần tạo action item có **owner, độ ưu tiên theo rủi ro, hạn, bằng chứng kiểm tra lại**, không chỉ cập nhật một dòng “đã lưu ý”.
+If a test fails, create action items with **owner, risk-based priority, due date, and re-test evidence**, not just a vague note.
 
-## 14. Chỉ số đánh giá khả năng truy cập an toàn
+## 14. Metrics for Safe Access Readiness
 
-| Chỉ số | Cách tính/kiểm tra | Cần đọc trong bối cảnh nào? |
+| Metric | Calculation / check | Context for interpretation |
 | --- | --- | --- |
-| **Độ phủ quyền vận hành** | Tỷ lệ dịch vụ trọng yếu có bộ role đọc, thao tác JIT và approver được xác nhận | Có dịch vụ nào khôi phục phụ thuộc một người? |
-| **Độ phủ đường khẩn** | Tỷ lệ luồng khôi phục quan trọng có phương án khi AuthN/PAM bình thường lỗi | Đường khẩn có cùng điểm lỗi không? |
-| **Thời gian tới quyền hợp lệ** | Từ khi xác định nhu cầu đến khi operator có phiên đúng scope | Chậm do cấp quyền, approval, thiết bị hay mạng? |
-| **Tỷ lệ cấp đúng phạm vi** | Yêu cầu JIT/break-glass đúng resource, role, TTL / tổng yêu cầu được kiểm tra | Có overprivilege không? |
-| **Tỷ lệ ghi audit đầy đủ** | Phiên đặc quyền có liên kết request/incident, hành động, kết thúc / tổng phiên | Có vùng mù cần khắc phục? |
-| **Thời gian thu hồi sau dùng** | Từ hoàn tất nhiệm vụ đến thời điểm quyền/phiên không còn hiệu lực | Có phiên đặc quyền tồn đọng không? |
-| **Tỷ lệ cảnh báo kích hoạt thành công** | Lần sử dụng emergency access tạo cảnh báo tới đội được giao / tổng lần sử dụng | Có thể phát hiện dùng sai hoặc tài khoản bị chiếm đoạt không? |
-| **Tỷ lệ hậu kiểm hoàn thành** | Các phiên khẩn đã được review và đóng action / tổng phiên khẩn | Có vấn đề lặp lại không? |
-| **Chất lượng diễn tập** | Bài test hoàn thành đầy đủ: có quyền, có audit, thực hiện an toàn, thu hồi | Kết quả có tái lập được mà không dùng người thiết kế? |
-| **Số phụ thuộc chưa giải quyết** | Đường recovery còn phụ thuộc vào đúng dịch vụ đang cần sửa | Nên ưu tiên giảm phụ thuộc nào? |
+| **Operational access coverage** | % of critical services with confirmed read roles, JIT actions, and approvers | Does recovery of any service depend on one person? |
+| **Emergency path coverage** | % of key recovery flows with backup plans when normal AuthN/PAM fails | Do emergency paths share SPOFs? |
+| **Time to valid access** | From identifying need to operator holding properly scoped session | Slow due to provisioning, approval, device, or network? |
+| **Properly scoped grant rate** | JIT/break-glass requests matching resource, role, TTL / total audited requests | Is there over-privilege? |
+| **Audit completeness rate** | Privileged sessions linking request/incident, actions, termination / total sessions | Are there blind spots to fix? |
+| **Post-use revocation time** | From task completion to rights/session fully inactive | Are privileged sessions lingering? |
+| **Successful alert trigger rate** | Emergency access uses alerting designated teams / total uses | Can misuse or compromise be detected? |
+| **Post-use review completion** | Emergency sessions reviewed and actions closed / total emergency sessions | Are issues recurring? |
+| **Drill quality** | Tests completing full chain: access, audit, safe execution, revocation | Reproducible without the system designer? |
+| **Unresolved circular dependencies** | Recovery paths still tied to the very service needing repair | Which dependencies to break first? |
 
-Một mục tiêu chỉ nhắm tới “cấp quyền càng nhanh càng tốt” có thể tạo áp lực bỏ kiểm soát. Nên đánh giá **thời gian cùng với độ đúng phạm vi, audit, khả năng thu hồi và mức độ phục hồi người dùng**. Tương tự, không dùng số lần sử dụng break-glass làm KPI cá nhân: ít sử dụng có thể tốt do JIT hiệu quả, nhưng cũng có thể là dấu hiệu đội không dám báo thiếu quyền.
+Targeting only "fastest possible access" creates pressure to drop controls. Evaluate **speed alongside proper scoping, auditing, revocation, and user recovery**. Likewise, never use break-glass usage count as an individual KPI: low usage might reflect effective JIT, or fear of reporting access gaps.
 
-## 15. Quy trình quản trị và duy trì
+## 15. Governance and Maintenance Process
 
-### 15.1. Chủ sở hữu và vòng đời quyền
+### 15.1. Owners and Access Lifecycle
 
-| Nhóm | Trách nhiệm |
+| Group | Responsibility |
 | --- | --- |
-| **Service Owner** | Liệt kê tác vụ phục hồi cần quyền nào, ai trực và phụ thuộc nào có thể chặn |
-| **Platform/IAM** | Thiết kế role, cấp JIT, bảo đảm danh tính, TTL, revoke, khả năng truy cập dự phòng |
-| **Security** | Đánh giá rủi ro, giám sát sử dụng khẩn, audit và hậu kiểm |
-| **SRE/Incident Management** | Nối policy quyền với severity, IC, runbook và diễn tập |
-| **Data/Business Owner** | Phê duyệt rủi ro liên quan dữ liệu, thanh toán hoặc nghĩa vụ nghiệp vụ |
-| **Risk/Compliance/Legal** | Tư vấn nghĩa vụ lưu giữ và kiểm soát theo quy định áp dụng khi có liên quan |
+| **Service Owner** | List recovery tasks needing access, who is on-call, and potential blocking dependencies |
+| **Platform / IAM** | Design roles, JIT grants, identities, TTLs, revocation, backup reachability |
+| **Security** | Assess risk, monitor emergency usage, audit, and post-use reviews |
+| **SRE / Incident Management** | Connect access policies to severity, IC, runbooks, and drills |
+| **Data / Business Owner** | Approve risks touching data, payments, or business obligations |
+| **Risk / Compliance / Legal** | Advise on retention and control obligations under applicable rules |
 
-Quy trình phải có thay đổi chủ động khi:
+Trigger proactive reviews whenever:
 
-1. Nhân sự chuyển đội, nghỉ việc, thay vai trò trực hoặc mất thiết bị xác thực.
-2. Service tách/gộp, chuyển region/cloud account hoặc có database mới.
-3. Công cụ SSO, PAM, vault, bastion, network hoặc logging thay đổi.
-4. Một runbook yêu cầu thao tác chưa có quyền tương ứng.
-5. Incident/postmortem phát hiện truy cập chậm, overprivilege hoặc đường khẩn không hoạt động.
-6. Chính sách security/privacy và yêu cầu hợp đồng thay đổi.
+1. Staff change teams, leave, change on-call roles, or lose auth devices.
+2. Services split/merge, change regions/cloud accounts, or add databases.
+3. SSO, PAM, vault, bastion, network, or logging tools change.
+4. A runbook demands an action lacking matching permissions.
+5. Incidents/postmortems uncover slow access, over-privilege, or broken emergency paths.
+6. Security/privacy policies or contractual duties change.
 
-Quyền thường trực, JIT, tài khoản khẩn và tài khoản vendor cần được rà soát **theo rủi ro**, không chỉ theo một kỳ kiểm kê chung.
+Standing, JIT, emergency, and vendor access should be reviewed **by risk level**, not merely on one generic annual calendar.
 
-### 15.2. Những thông tin phải được lưu ở đâu?
+### 15.2. Where Must Information Live?
 
-- **Service catalog:** service_id, owner, những tác vụ vận hành quan trọng và link tới access runbook.
-- **IAM/PAM:** role, quyền thực, đối tượng được cấp, điều kiện AuthN, TTL, approve/revoke.
-- **On-call directory:** tuyến gọi người có thẩm quyền và người dự phòng; không đưa chứng thực vào danh bạ.
-- **Runbook:** điều kiện sử dụng quyền, thao tác an toàn, phạm vi và phép kiểm tra khôi phục.
-- **Incident tracker:** lý do, quyết định, request/session reference, kết quả và hậu kiểm.
-- **Audit/Security monitoring:** sự kiện đăng nhập, nâng quyền, thao tác và dấu hiệu bất thường.
+- **Service catalog:** service_id, owner, critical ops tasks, and links to access runbooks.
+- **IAM / PAM:** actual roles, permissions, grantees, AuthN rules, TTLs, approve/revoke logic.
+- **On-call directory:** routes to reach approvers and backups; never store credentials in directories.
+- **Runbooks:** preconditions for using access, safe steps, scope, and recovery checks.
+- **Incident tracker:** rationale, decisions, request/session references, outcomes, and post-use reviews.
+- **Audit / Security monitoring:** login, elevation, action, and anomaly events.
 
-Tránh duy trì nhiều bản sao mâu thuẫn. Tài liệu hướng dẫn chỉ nên **trỏ tới nguồn quyền thực**, không chứa mật khẩu, token hoặc bí mật được cập nhật bằng tay.
+Avoid maintaining conflicting copies. Guidance docs should **point to live permission sources**, never containing manually updated passwords, tokens, or secrets.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-| Sai lầm | Hậu quả | Điều chỉnh |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Cấp quyền admin vĩnh viễn cho toàn bộ on-call | Tăng blast radius do nhầm lẫn hoặc chiếm đoạt | Đọc có kiểm soát, JIT theo resource, break-glass cho ngoại lệ |
-| Break-glass lại yêu cầu đúng SSO đang lỗi | Không thể truy cập khi cần nhất | Phân tích phụ thuộc của đường khẩn và diễn tập độc lập |
-| Giữ mật khẩu khẩn trong wiki/chat | Lộ chứng thực, mất quy trách nhiệm | Custody được bảo vệ, phân quyền và kiểm toán |
-| Tài khoản khẩn không MFA hoặc không audit | Dễ chiếm quyền và không có bằng chứng | Xác thực mạnh, cảnh báo và kiểm soát bù phù hợp |
-| Không có approver dự phòng | Incident lớn bị bế tắc chờ một người | Đường phê duyệt thay thế hoặc pre-authorization theo điều kiện |
-| Role khẩn luôn có quyền root mọi account | Một thao tác gây ảnh hưởng diện rộng | Role scoped, kiểm soát đặc biệt cho quyền tối cao |
-| Đã được cấp quyền nhưng thiếu runbook | Có thể thực hiện thay đổi sai hoặc vượt quyền | Đào tạo/kiểm thử thao tác an toàn và quyền trong một workflow |
-| Không ghi change ID, kết quả hoặc người thực hiện | Postmortem khó tái dựng hành động | Timeline với actor, approval, audit ref và verification |
-| Đóng incident rồi quên thu hồi phiên | Đặc quyền tồn tại lâu hơn cần thiết | Checklist revoke/rotation với owner/hạn |
-| Chia sẻ phiên/token khi đổi ca | Không phân biệt được ai thao tác, tăng rủi ro | Người nhận tự xác thực và yêu cầu quyền riêng |
-| Dùng quyền DB để thử sửa sai ngay | Giao dịch trùng, mất dữ liệu, khó đối soát | Quyền/approval riêng cho data mutation và kiểm tra tính đúng đắn |
-| Tự cho rằng audit đầy đủ khi SIEM lỗi | Có vùng mù không được giải thích | Ghi nhận khoảng trống, chứng cứ bù và đối soát |
-| Chỉ diễn tập kỹ thuật mà không diễn tập truy cập | Khôi phục trên giấy nhưng không làm được thật | Game day bao gồm AuthN, approval, quyền, audit, revoke |
+| Granting permanent admin to all on-call staff | Expands blast radius from mistakes or compromise | Scoped read, per-resource JIT, break-glass for exceptions |
+| Break-glass requires the very failing SSO | Unreachable when needed most | Analyze emergency dependencies and drill independently |
+| Storing emergency passwords in wiki/chat | Credential exposure, lost attribution | Protected custody, access controls, and auditing |
+| Emergency account without MFA or audit | Easy takeover with zero evidence | Strong auth, alerting, and compensating controls |
+| No backup approver | Major incident stalls waiting on one person | Alternate approval paths or conditional pre-authorization |
+| Emergency role always has org-wide root | One mistake causes widespread impact | Scoped roles, special controls for highest privileges |
+| Granted permissions without runbooks | Wrong or out-of-bounds changes | Train/test safe actions and permissions in one workflow |
+| Missing change IDs, outcomes, or executors | Postmortem cannot reconstruct actions | Timeline with actor, approval, audit ref, and verification |
+| Closing incident yet forgetting to revoke sessions | Privileges persist past need | Revoke/rotation checklist with owner/due date |
+| Sharing sessions/tokens on shift handoff | Unclear attribution, higher risk | Incoming responder authenticates and requests own grant |
+| Using DB rights to "quick-fix" data directly | Duplicate charges, data loss, hard reconciliation | Separate data-mutation approval and correctness checks |
+| Assuming full audit while SIEM is down | Unexplained blind spots | Log gaps, compensating evidence, and backfill reconciliation |
+| Drilling only technical steps, not access paths | Recovery works on paper yet fails live | Game days covering AuthN, approval, access, audit, revoke |
 
-## 17. Bài tập thực hành
+## 17. Practical Exercise
 
-**Bối cảnh:** Một hệ thống đặt lịch y tế gồm Appointment API, Identity, Slot Database, Payment Adapter, Notification Worker và các công cụ cloud quản trị. Mọi nhân viên dùng SSO để mở dashboard, ticket, chat và PAM. Người trực Appointment có quyền đọc metric nhưng phải yêu cầu JIT để rollback. Slot Database chỉ cho đội Data Platform truy cập ghi. Tổ chức có một tài khoản khẩn quyền rất rộng nhưng chưa kiểm tra trong sáu tháng.
+**Context:** A medical booking system includes Appointment API, Identity, Slot Database, Payment Adapter, Notification Worker, and cloud admin tools. Staff use SSO for dashboards, tickets, chat, and PAM. Appointment on-call holds metric read rights but needs JIT to roll back. Slot Database allows writes only by Data Platform. The organization has one overly broad emergency account untested for six months.
 
-Trong đêm xảy ra ba tình huống:
+Three events occur overnight:
 
-- **A — 02:05:** Đăng nhập người dùng ở region A thất bại; SSO nội bộ đồng thời không cấp phiên mới cho on-call.
-- **B — 02:10:** Appointment API báo lỗi commit dữ liệu; có bằng chứng một số lịch hẹn được thanh toán nhưng không có mã lịch.
-- **C — 02:20:** IAM/PAM hoạt động trở lại, nhưng một phiên break-glass vẫn còn mở và người trực chính sắp hết ca.
+- **A — 02:05:** Region A user logins fail; internal SSO simultaneously stops issuing new on-call sessions.
+- **B — 02:10:** Appointment API reports DB commit errors; evidence shows some bookings were paid without receiving appointment codes.
+- **C — 02:20:** IAM/PAM recovers, yet a break-glass session remains open and primary on-call is nearing shift end.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Lập ma trận vai trò tối thiểu cho Appointment on-call, Identity owner, Data Platform, IC, IAM/Security và Communications. Phân biệt đọc telemetry, rollback ứng dụng, thay đổi dữ liệu và công bố thông tin.
-2. Vẽ chuỗi phụ thuộc **người trực → SSO/MFA → PAM → công cụ quản trị** và đánh dấu nơi có thể gây phụ thuộc vòng trong tình huống A.
-3. Định nghĩa điều kiện chính xác để **cân nhắc break-glass**, đồng thời nêu khi nào nên tiếp tục dùng đường bình thường hoặc huy động người đã có quyền.
-4. Thiết kế một **yêu cầu quyền khẩn** gồm incident ID, người yêu cầu, scope, mục tiêu, TTL, approver, bằng chứng và điều kiện thu hồi; không sử dụng chứng thực thật.
-5. Trong tình huống B, giải thích vì sao **có quyền ghi database không đồng nghĩa được phép tự sửa dữ liệu**. Đề xuất cách kiểm tra idempotency, đối soát giao dịch và kiểm soát người phê duyệt.
-6. Đối với tình huống C, trình bày cách bàn giao ca mà không chia sẻ token, cách kết thúc phiên khẩn và bằng chứng revoke.
-7. Thiết kế cảnh báo khi tài khoản khẩn được dùng ngoài incident hoặc thay đổi quyền rộng không đúng scope.
-8. Nếu SIEM đồng thời lỗi, viết kế hoạch chứng cứ bổ sung và điều kiện dừng đối với thao tác nguy cơ cao.
-9. Đề xuất một buổi game day có phạm vi an toàn để kiểm thử đường truy cập khi SSO hỏng và các bước hậu kiểm.
-10. Chọn ít nhất năm KPI để đánh giá tốc độ và **an toàn** của quy trình access, không dùng KPI nhằm quy trách nhiệm cá nhân.
+1. Build a minimal role matrix for Appointment on-call, Identity owner, Data Platform, IC, IAM/Security, and Communications. Distinguish reading telemetry, app rollback, data mutation, and public notices.
+2. Diagram the chain **on-call → SSO/MFA → PAM → admin tools** and mark potential circular dependencies in scenario A.
+3. Define exact conditions to **consider break-glass**, plus when to stick to normal paths or summon an already-authorized person.
+4. Draft an **emergency access request** with incident ID, requester, scope, goal, TTL, approver, evidence, and revocation criteria; use no real credentials.
+5. For scenario B, explain why **having DB write access does not authorize ad-hoc data edits**. Propose idempotency checks, transaction reconciliation, and approval controls.
+6. For scenario C, show how to hand off shifts without sharing tokens, terminate the emergency session, and prove revocation.
+7. Design alerts for emergency accounts used outside incidents or out-of-scope broad permission edits.
+8. If SIEM is also down, write a compensating evidence plan and stop conditions for high-risk actions.
+9. Propose a safely scoped game day testing access paths during SSO loss and post-use review steps.
+10. Pick at least five KPIs evaluating speed and **safety** of access workflows without using KPIs to blame individuals.
 
-**Gợi ý tự đối chiếu:**
+**Self-check hints:**
 
-- Incident A là ví dụ rõ của **phụ thuộc vòng** giữa sản phẩm và công cụ khôi phục; đường break-glass phải được kiểm thử độc lập vừa đủ.
-- Incident B có rủi ro **toàn vẹn dữ liệu và giao dịch trùng**; không nên sửa bản ghi production hoặc retry thanh toán khi trạng thái chưa rõ.
-- Incident C yêu cầu **thu hồi phiên cũ**, người nhận ca xin quyền theo danh tính riêng và IAM/Security kiểm tra sự kiện đặc quyền.
-- IC điều phối quyết định và severity, không tự động có toàn bộ quyền kỹ thuật hoặc quyền công bố.
-- Nhật ký cần phân biệt yêu cầu, chấp thuận, thao tác, kết quả, thu hồi; không ghi token, mật khẩu hoặc dữ liệu bệnh nhân vào kênh rộng.
+- Incident A clearly illustrates a **circular dependency** between product and recovery tools; break-glass paths must be tested as sufficiently independent.
+- Incident B carries **data integrity and duplicate transaction** risks; do not edit production rows or retry charges while status is unclear.
+- Incident C requires **revoking the old session**, the incoming responder requesting access under their own identity, and IAM/Security reviewing privileged events.
+- IC coordinates decisions and severity, without automatically holding all technical or publishing powers.
+- Logs must separate request, approval, action, outcome, and revocation; never post tokens, passwords, or patient data in broad channels.
 
-## 18. Checklist nghiệm thu năng lực truy cập khi có incident
+## 18. Acceptance Checklist for Incident Access Readiness
 
-- [ ] Có **ma trận công việc và quyền** cho hành trình/dịch vụ trọng yếu, phân biệt đọc, thao tác và thay đổi dữ liệu.
-- [ ] Quyền thường trực tuân theo **least privilege**, JIT cho tác vụ nâng quyền, break-glass cho ngoại lệ được phê duyệt.
-- [ ] Đã xác định **owner, approver, IC, IAM/Security, người thực thi và người hậu kiểm** cho mỗi loại thao tác.
-- [ ] Đường đăng nhập quản trị đã được phân tích phụ thuộc vào **SSO, MFA, PAM, vault, network, DNS, cloud control plane và audit**.
-- [ ] Cơ chế khẩn **độc lập vừa đủ với điểm lỗi cần xử lý**, nhưng vẫn có xác thực mạnh, scope và kiểm soát truy cập.
-- [ ] Tài khoản/chứng thực khẩn được **bảo vệ theo custody**, không lưu trong chat/wiki hoặc chia sẻ token giữa người trực.
-- [ ] Có điều kiện rõ ràng cho **kích hoạt break-glass, quyền phê duyệt thay thế, thông báo và giám sát**.
-- [ ] Mỗi yêu cầu đặc quyền gắn **incident ID, mục tiêu, phạm vi, TTL, thẩm quyền và audit reference**.
-- [ ] Runbook mô tả **điều kiện an toàn, giới hạn thao tác và phép kiểm tra khôi phục**; quyền truy cập không thay thế phê duyệt rủi ro dữ liệu.
-- [ ] Khi kết thúc, có **thu hồi phiên/quyền, rotate chứng thực khi cần, kiểm tra trạng thái và hậu kiểm độc lập**.
-- [ ] Có phương án khi **SSO/PAM/secret vault/logging/pager** lỗi, không tự tạo quyền không kiểm soát để xử lý.
-- [ ] Đường vendor access và quyền dữ liệu nhạy cảm được quản trị riêng, có phạm vi, hạn và cơ chế revoke.
-- [ ] Đã **diễn tập** đường đọc bình thường, cấp JIT, truy cập khẩn có kiểm soát, audit, thu hồi và bàn giao ca.
-- [ ] Các điểm yếu được đưa vào **postmortem không đổ lỗi**, có owner/hạn và kiểm tra lại.
-- [ ] Chỉ tuyên bố khôi phục khi có **bằng chứng từ hành trình người dùng và dữ liệu**, không chỉ vì operator đã đăng nhập được.
+- [ ] **Task-and-permission matrix** exists for critical journeys/services, distinguishing read, ops actions, and data mutation.
+- [ ] Standing rights follow **least privilege**, JIT handles elevated tasks, and break-glass covers approved exceptions.
+- [ ] **Owners, approvers, IC, IAM/Security, executors, and reviewers** are defined per action class.
+- [ ] Admin login paths analyzed for dependencies on **SSO, MFA, PAM, vault, network, DNS, cloud control plane, and audit**.
+- [ ] Emergency mechanisms are **sufficiently independent of target failure points**, yet retain strong AuthN, scoping, and controls.
+- [ ] Emergency accounts/credentials are **protected under custody**, never stored in chat/wikis or shared as tokens across shifts.
+- [ ] Clear criteria govern **break-glass activation, alternate approvers, alerting, and monitoring**.
+- [ ] Every privileged request links **incident ID, goal, scope, TTL, authority, and audit reference**.
+- [ ] Runbooks detail **safety preconditions, action bounds, and recovery checks**; access rights never replace data-risk approvals.
+- [ ] Closure includes **session/privilege revocation, credential rotation when required, state checks, and independent review**.
+- [ ] Plans cover **SSO/PAM/secret vault/logging/pager** outages without ad-hoc uncontrolled access.
+- [ ] Vendor access and sensitive data permissions are governed separately with bounds, expirations, and revocation.
+- [ ] Practiced **standing reads, JIT elevation, controlled emergency access, auditing, revocation, and shift handoffs**.
+- [ ] Weaknesses feed into **blameless postmortems** with owners/due dates and re-tests.
+- [ ] Recovery is declared only with **user-journey and data evidence**, never simply because an operator managed to log in.
 
-**Ghi nhớ:** Quyền truy cập sẵn sàng ứng phó không có nghĩa “mọi người luôn có quyền cao nhất”. Nó có nghĩa là **người đúng vai trò có thể được xác thực, được cấp đủ quyền trong phạm vi cần thiết, thực hiện hành động an toàn, để lại dấu vết và thu hồi quyền khi xong** — kể cả khi một phần hạ tầng định danh đang gặp sự cố. Đây là nền tảng để Incident Command điều phối nhanh mà vẫn bảo vệ hệ thống, dữ liệu và niềm tin của người dùng.
+**Key takeaway:** Response-ready access does not mean "everyone always holds maximum privileges". It means **the right role-holder can authenticate, receive scoped permissions for the needed work, act safely, leave an audit trail, and revoke access afterward**—even when part of the identity infrastructure is failing. That foundation enables fast Incident Command while safeguarding systems, data, and user trust.

@@ -1,24 +1,24 @@
-# Group coordinator và các topic nội bộ
+# Group coordinator and internal topics
 
-## Mục tiêu
+## Objectives
 
-Kafka consumer group cho phép nhiều consumer cùng chia sẻ việc đọc một topic. Để quản lý thành viên, phân phối partition và lưu vị trí đã đọc, Kafka cần một broker điều phối nhóm và một số topic nội bộ lưu trạng thái vận hành. Những thành phần này hoạt động phía sau API consumer, nhưng ảnh hưởng trực tiếp đến rebalance, offset commit, khả năng phục hồi và độ trễ của ứng dụng.
+A Kafka consumer group allows multiple consumers to share reading a topic. To manage membership, distribute partitions, and store read positions, Kafka needs a broker to coordinate the group and several internal topics to store operational state. These components operate behind the consumer API, yet directly affect rebalances, offset commits, recovery capability, and application latency.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của group coordinator và phân biệt nó với group leader, partition leader và transaction coordinator.
-- Mô tả cách Kafka ánh xạ `group.id` tới partition của `__consumer_offsets` và tìm broker điều phối.
-- Giải thích vòng đời join group, heartbeat, rebalance, offset commit và offset fetch.
-- Nhận biết dữ liệu được lưu trong `__consumer_offsets` và `__transaction_state`.
-- Quan sát consumer group, committed offset, lag, thành viên và trạng thái nhóm bằng Kafka CLI.
-- Nhận diện các topic nội bộ do Kafka Streams và Kafka Connect tạo ra, cùng các yêu cầu cấu hình của chúng.
-- Chẩn đoán lỗi coordinator, rebalance kéo dài, offset hết hạn và replication của topic nội bộ.
+- Explain the role of the group coordinator and distinguish it from the group leader, partition leader, and transaction coordinator.
+- Describe how Kafka maps `group.id` to a partition of `__consumer_offsets` and locates the coordinating broker.
+- Explain the lifecycle of joining a group, heartbeats, rebalancing, offset commits, and offset fetches.
+- Identify the data stored in `__consumer_offsets` and `__transaction_state`.
+- Inspect consumer groups, committed offsets, lag, members, and group state using the Kafka CLI.
+- Identify internal topics created by Kafka Streams and Kafka Connect, along with their configuration requirements.
+- Diagnose coordinator errors, prolonged rebalances, expired offsets, and internal topic replication issues.
 
-## 1. Consumer group cần một bộ điều phối
+## 1. A consumer group needs a coordinator
 
-Một consumer group là tập hợp các consumer cùng dùng một `group.id` để đọc topic. Kafka phân các partition được subscribe cho các thành viên trong group. Trong cùng một group, một partition tại một thời điểm chỉ được giao cho tối đa một consumer member đang hoạt động. Nếu có nhiều consumer hơn số partition, một số consumer sẽ không được giao partition.
+A consumer group is a set of consumers sharing a `group.id` to read topics. Kafka distributes subscribed partitions among members of the group. Within the same group, a partition at any given time is assigned to at most one active consumer member. If there are more consumers than partitions, some consumers will not be assigned any partition.
 
-Ví dụ topic `orders` có sáu partition và group `billing-service` có ba consumer. Mỗi consumer có thể nhận hai partition. Nếu một consumer dừng, group thực hiện rebalance để các thành viên còn lại nhận lại partition của thành viên đã rời nhóm.
+For example, topic `orders` has six partitions and group `billing-service` has three consumers. Each consumer may receive two partitions. If one consumer stops, the group performs a rebalance so the remaining members take over the partitions of the departed member.
 
 ```mermaid
 flowchart TB
@@ -45,33 +45,33 @@ flowchart TB
     P5 --> C3
 ```
 
-Consumer cần phối hợp để biết ai đang tham gia, partition nào được giao cho ai và offset nào đã được commit. Kafka giao trách nhiệm phối hợp này cho một broker được gọi là **group coordinator**. Coordinator quản lý một group cụ thể; nhiều group khác nhau có thể được điều phối bởi các broker khác nhau.
+Consumers must coordinate to know who is participating, which partition is assigned to whom, and which offsets have been committed. Kafka assigns this coordination responsibility to a broker called the **group coordinator**. A coordinator manages a specific group; different groups can be coordinated by different brokers.
 
-### Phân biệt bốn vai trò dễ nhầm
+### Distinguishing four easily confused roles
 
-| Vai trò | Là ai? | Trách nhiệm |
+| Role | Who is it? | Responsibility |
 |---|---|---|
-| Group coordinator | Một broker được chọn cho một `group.id` | Quản lý thành viên, heartbeat, rebalance, offset commit và offset fetch của group |
-| Group leader (classic protocol) | Một consumer member do coordinator chọn | Tính toán assignment rồi gửi kết quả cho coordinator phân phối |
-| Partition leader | Một broker dẫn đầu replica của một partition dữ liệu | Nhận request đọc/ghi của partition đó và phối hợp replication |
-| Transaction coordinator | Một broker phụ trách một `transactional.id` | Quản lý trạng thái transaction của producer và commit/abort transaction |
+| Group coordinator | A broker selected for a `group.id` | Manages membership, heartbeats, rebalances, offset commits, and offset fetches of the group |
+| Group leader (classic protocol) | A consumer member selected by the coordinator | Computes assignments and sends the result to the coordinator for distribution |
+| Partition leader | A broker leading the replicas of a data partition | Receives read/write requests for that partition and coordinates replication |
+| Transaction coordinator | A broker responsible for a `transactional.id` | Manages producer transaction state and commits/aborts transactions |
 
-Group coordinator là broker; group leader trong classic consumer group protocol là một consumer process. Hai vai trò này không phải cùng một thành phần. Với classic protocol, coordinator chọn một member làm group leader để member đó tính assignment. Consumer protocol mới có thể dùng server-side assignor nên cơ chế assignment khác đi, nhưng group vẫn có coordinator chịu trách nhiệm quản lý vòng đời và trạng thái của nó.
+The group coordinator is a broker; the group leader in the classic consumer group protocol is a consumer process. These two roles are not the same component. With the classic protocol, the coordinator picks one member as the group leader so that member computes assignments. The new consumer protocol can use server-side assignors so assignment mechanics differ, yet the group still has a coordinator responsible for managing its lifecycle and state.
 
-Group coordinator cũng không nhất thiết là partition leader của topic `orders`. Coordinator được xác định từ partition tương ứng của topic nội bộ `__consumer_offsets`; partition leader của `orders-0` được xác định độc lập theo replica assignment của `orders`.
+The group coordinator is also not necessarily the partition leader of topic `orders`. The coordinator is determined from the corresponding partition of the internal `__consumer_offsets` topic; the partition leader of `orders-0` is determined independently by the replica assignment of `orders`.
 
-## 2. Kafka tìm group coordinator như thế nào?
+## 2. How does Kafka locate the group coordinator?
 
-Kafka dùng `group.id` để xác định một partition trong topic nội bộ `__consumer_offsets`. Broker đang làm leader của partition đó sẽ là group coordinator cho group tương ứng. Vì thế, nhiều group có thể dùng chung một coordinator nếu các group ID ánh xạ tới cùng partition.
+Kafka uses `group.id` to determine a partition in the internal `__consumer_offsets` topic. The broker currently acting as leader of that partition becomes the group coordinator for the corresponding group. Thus, multiple groups can share the same coordinator if their group IDs map to the same partition.
 
-Quy trình khái quát:
+Overview process:
 
-1. Consumer kết nối tới một broker bất kỳ trong `bootstrap.servers`.
-2. Consumer gửi yêu cầu `FindCoordinator` với `group.id`.
-3. Broker tra cứu partition tương ứng của `__consumer_offsets` và xác định broker leader của partition đó.
-4. Broker trả địa chỉ coordinator cho consumer.
-5. Consumer gửi các request quản lý group và commit/fetch offset tới coordinator này.
-6. Nếu coordinator thay đổi do broker dừng hoặc partition chuyển leader, consumer phát hiện lỗi coordinator, tìm lại coordinator và tiếp tục theo giao thức.
+1. The consumer connects to any broker in `bootstrap.servers`.
+2. The consumer sends a `FindCoordinator` request with `group.id`.
+3. The broker looks up the corresponding partition of `__consumer_offsets` and identifies the leader broker of that partition.
+4. The broker returns the coordinator's address to the consumer.
+5. The consumer sends group management and offset commit/fetch requests to this coordinator.
+6. If the coordinator changes due to a broker stopping or the partition changing leaders, the consumer detects a coordinator error, rediscovers the coordinator, and continues per protocol.
 
 ```mermaid
 sequenceDiagram
@@ -80,184 +80,184 @@ sequenceDiagram
     participant G as Group coordinator
     participant O as __consumer_offsets
     C->>B: FindCoordinator(group.id)
-    B->>O: Xác định partition của group
-    O-->>B: Leader của partition
-    B-->>C: Địa chỉ coordinator
+    B->>O: Determine partition for group
+    O-->>B: Leader of partition
+    B-->>C: Coordinator address
     C->>G: JoinGroup / Heartbeat / OffsetCommit
-    G->>O: Ghi metadata group và committed offset
+    G->>O: Write group metadata and committed offset
     O-->>G: Replication / commit log
-    G-->>C: Kết quả request
+    G-->>C: Request result
 ```
 
-Phép ánh xạ được phân tán theo số partition của `__consumer_offsets`; client không tự chọn broker coordinator và không nên hard-code địa chỉ broker này. Việc bootstrap qua một broker chỉ là bước tìm cluster metadata và coordinator. Sau đó client gửi request quản lý group đến đúng broker được trả về.
+The mapping is distributed across the number of partitions in `__consumer_offsets`; clients do not choose the coordinator broker themselves and should not hard-code its address. Bootstrapping through a broker is only the step to obtain cluster metadata and discover the coordinator. Afterward, the client sends group management requests to the returned broker.
 
-Nếu broker coordinator ngừng hoạt động, cluster sẽ bầu leader mới cho partition `__consumer_offsets` tương ứng nếu còn replica đủ điều kiện. Consumer có thể tạm nhận lỗi như `NOT_COORDINATOR` hoặc `COORDINATOR_NOT_AVAILABLE`, sau đó tìm lại coordinator. Trong khoảng chuyển tiếp, join group và commit offset có thể thất bại hoặc retry; ứng dụng cần có chính sách retry phù hợp.
+If the coordinator broker stops, the cluster elects a new leader for the corresponding `__consumer_offsets` partition if eligible replicas remain. The consumer may temporarily receive errors such as `NOT_COORDINATOR` or `COORDINATOR_NOT_AVAILABLE`, then rediscover the coordinator. During the transition, joining the group and committing offsets may fail or retry; applications need an appropriate retry policy.
 
-## 3. Vòng đời của một consumer group
+## 3. Lifecycle of a consumer group
 
-### 3.1. Gia nhập group
+### 3.1. Joining the group
 
-Khi consumer khởi động, nó đăng ký subscription và gửi yêu cầu tham gia group. Coordinator kiểm tra thành viên, protocol, subscription và trạng thái group. Khi cần thay đổi assignment, group bước vào quá trình rebalance.
+When a consumer starts, it registers its subscription and sends a request to join the group. The coordinator checks members, protocol, subscriptions, and group state. When assignments need to change, the group enters a rebalance process.
 
-Với classic protocol, quy trình thường gồm:
+With the classic protocol, the process typically includes:
 
-1. `FindCoordinator`: tìm broker điều phối.
-2. `JoinGroup`: consumer đăng ký tham gia group và khai báo metadata subscription/assignor.
-3. Coordinator xác định thành viên và chọn group leader.
-4. Group leader tính toán partition assignment theo assignor đã thương lượng rồi gửi assignment.
-5. `SyncGroup`: coordinator phân phối assignment cho các member.
-6. Các consumer bắt đầu đọc partition được giao.
+1. `FindCoordinator`: locate the coordinating broker.
+2. `JoinGroup`: consumer registers to join the group and declares subscription/assignor metadata.
+3. Coordinator identifies members and selects the group leader.
+4. Group leader calculates partition assignments per the negotiated assignor and sends the assignments.
+5. `SyncGroup`: coordinator distributes assignments to members.
+6. Consumers begin reading their assigned partitions.
 
-Tên request và chi tiết trao đổi có thể khác khi dùng consumer group protocol mới, nhưng mục tiêu vẫn là xác lập thành viên và assignment nhất quán.
+Request names and exchange details can differ when using the new consumer group protocol, yet the goal remains establishing consistent membership and assignments.
 
-### 3.2. Heartbeat và phát hiện thành viên rời nhóm
+### 3.2. Heartbeats and detecting departed members
 
-Consumer gửi heartbeat định kỳ tới coordinator để xác nhận còn hoạt động. Nếu heartbeat không đến trong khoảng thời gian được cấu hình hoặc consumer chủ động rời nhóm, coordinator có thể loại member và khởi tạo rebalance. Thời gian phát hiện lỗi phụ thuộc cấu hình timeout, trạng thái mạng và protocol đang sử dụng.
+Consumers send periodic heartbeats to the coordinator to confirm they are still active. If heartbeats fail to arrive within the configured interval or a consumer explicitly leaves the group, the coordinator can remove the member and initiate a rebalance. Failure detection time depends on timeout configurations, network conditions, and the protocol in use.
 
-Không nên đặt timeout quá thấp chỉ để phát hiện lỗi nhanh. Consumer đang xử lý record lâu, JVM pause, CPU quá tải hoặc network chập chờn có thể khiến heartbeat trễ và gây rebalance liên tục. Hãy phân biệt thời gian xử lý record với thời gian giữ nhịp của consumer; Spring Kafka có cơ chế listener/container riêng để phối hợp polling và heartbeat.
+Do not set timeouts too low solely to detect failures quickly. Consumers processing records for a long time, experiencing JVM pauses, high CPU load, or flaky networks can delay heartbeats and cause continuous rebalances. Distinguish record processing time from consumer liveness heartbeats; Spring Kafka has its own listener/container mechanisms to coordinate polling and heartbeats.
 
 ### 3.3. Rebalance
 
-Rebalance là quá trình phân phối lại partition giữa các member. Nó xảy ra khi member gia nhập/rời nhóm, subscription thay đổi, partition được thêm hoặc khi coordinator cần khôi phục group sau sự cố.
+Rebalancing is the process of redistributing partitions among members. It occurs when members join/leave the group, subscriptions change, partitions are added, or when the coordinator needs to recover the group after a failure.
 
-| Kiểu rebalance | Đặc điểm | Tác động |
+| Rebalance style | Characteristics | Impact |
 |---|---|---|
-| Eager | Thu hồi assignment hiện tại trước khi cấp assignment mới | Có thể làm toàn bộ group tạm ngừng xử lý trong thời gian rebalance |
-| Cooperative/incremental | Chỉ thu hồi những partition cần chuyển giao theo từng bước | Giảm số partition phải dừng xử lý, nhưng cần assignor và client hỗ trợ |
+| Eager | Revokes current assignments before granting new assignments | Can cause the entire group to pause processing during the rebalance |
+| Cooperative/incremental | Revokes only partitions that need to be transferred incrementally | Reduces the number of partitions that must stop processing, but requires assignor and client support |
 
-Trong thời gian rebalance, consumer có thể tạm ngừng nhận record. Nếu rebalance xảy ra liên tục, throughput giảm và lag tăng. Những nguyên nhân thường gặp gồm consumer khởi động/dừng liên tục, xử lý một batch quá lâu, timeout không phù hợp, thay đổi subscription hoặc broker/network không ổn định.
+During a rebalance, consumers may temporarily stop receiving records. If rebalances happen continuously, throughput drops and lag rises. Common causes include consumers frequently restarting/stopping, taking too long to process a batch, unsuitable timeouts, subscription changes, or unstable brokers/networks.
 
-### 3.4. Commit và fetch offset
+### 3.4. Committing and fetching offsets
 
-Sau khi xử lý record, consumer commit offset để Kafka biết vị trí sẽ tiếp tục đọc khi consumer khởi động lại hoặc partition được giao cho member khác. Offset commit được group coordinator quản lý và lưu trong `__consumer_offsets`.
+After processing records, consumers commit offsets so Kafka knows where to resume reading when a consumer restarts or a partition is handed to another member. Offset commits are managed by the group coordinator and stored in `__consumer_offsets`.
 
-Committed offset thường là vị trí của record kế tiếp cần đọc. Nếu consumer xử lý thành công record offset `41`, nó thường commit `42`. Vì vậy khi xem trạng thái group, `CURRENT-OFFSET` là vị trí tiếp tục đọc, không phải số thứ tự của record cuối cùng đã xử lý.
+A committed offset is normally the position of the next record to read. If a consumer successfully processes the record at offset `41`, it typically commits `42`. Therefore, when inspecting group status, `CURRENT-OFFSET` is the position to continue reading from, not the sequence number of the last processed record.
 
-Consumer có thể commit tự động hoặc commit tường minh:
+Consumers can commit automatically or explicitly:
 
-- `enable.auto.commit=true`: client commit offset định kỳ theo cấu hình. Cách này đơn giản nhưng ứng dụng cần cân nhắc khoảng cách giữa thời điểm xử lý record và thời điểm commit.
-- `enable.auto.commit=false`: ứng dụng chủ động commit sau khi xử lý thành công, thường phù hợp hơn khi cần kiểm soát rõ ràng thời điểm xác nhận.
+- `enable.auto.commit=true`: the client commits offsets periodically per configuration. This approach is simple, but applications must account for the gap between record processing time and commit time.
+- `enable.auto.commit=false`: the application explicitly commits after successful processing, usually more appropriate when clear control over acknowledgment timing is required.
 
-Nếu commit trước khi xử lý xong rồi ứng dụng bị dừng, record có thể bị bỏ qua khi đọc lại vì offset đã tiến lên. Nếu xử lý xong nhưng commit chưa thành công, record có thể được đọc lại sau restart/rebalance. Đây là lý do consumer thường phải hỗ trợ idempotency và phối hợp cập nhật dữ liệu với offset commit khi cần bảo đảm nghiệp vụ.
+If committing before processing finishes and the application stops, records may be skipped on re-read because the offset already advanced. If processing finishes but the commit fails to complete, records may be re-read after a restart/rebalance. This is why consumers often must support idempotency and coordinate data updates with offset commits when business guarantees are required.
 
-## 4. Topic nội bộ `__consumer_offsets`
+## 4. Internal topic `__consumer_offsets`
 
-`__consumer_offsets` là topic nội bộ Kafka dùng để lưu thông tin consumer group và committed offset. Kafka tự quản lý topic này; ứng dụng không tạo topic thay thế hoặc ghi record trực tiếp vào đây.
+`__consumer_offsets` is an internal Kafka topic used to store consumer group information and committed offsets. Kafka manages this topic automatically; applications must not create a substitute topic or write records directly into it.
 
-Về mặt khái niệm, topic chứa hai nhóm dữ liệu quan trọng:
+Conceptually, the topic holds two important groups of data:
 
-| Dữ liệu | Nội dung điển hình | Mục đích |
+| Data | Typical contents | Purpose |
 |---|---|---|
-| Group metadata | Group ID, thành viên, generation/protocol metadata, subscription và assignment liên quan | Khôi phục trạng thái group và phối hợp các member |
-| Offset commit | Group ID, topic, partition, committed offset, metadata và thời điểm commit | Khôi phục vị trí đọc của consumer |
+| Group metadata | Group ID, members, generation/protocol metadata, subscriptions, and related assignments | Recover group state and coordinate members |
+| Offset commits | Group ID, topic, partition, committed offset, metadata, and commit timestamp | Recover consumer read positions |
 
-Kafka partition hóa dữ liệu theo group để các thao tác của một group được điều phối nhất quán qua một partition và một coordinator. Đây là cơ sở để coordinator được tìm thấy từ `group.id`.
+Kafka partitions data by group so operations for a given group are coordinated consistently via a single partition and a single coordinator. This is the basis for locating the coordinator from `group.id`.
 
-### 4.1. Log compaction và retention
+### 4.1. Log compaction and retention
 
-`__consumer_offsets` sử dụng log compaction để giữ trạng thái mới nhất theo key thay vì phải giữ mọi lần commit offset như một lịch sử bất tận. Khi consumer commit offset mới cho cùng group/topic/partition, record mới thay thế trạng thái cũ trong quá trình compaction. Tombstone có thể đánh dấu key cần xóa.
+`__consumer_offsets` uses log compaction to retain the latest state per key instead of keeping every offset commit as an unbounded history. When a consumer commits a new offset for the same group/topic/partition, the new record supersedes the old state during compaction. Tombstones can mark keys for deletion.
 
-Ngoài compaction, Kafka có chính sách retention cho offset của group không còn hoạt động. Nếu group không commit offset trong thời gian đủ dài, offset có thể hết hạn theo `offsets.retention.minutes`. Khi group quay lại, consumer có thể không còn committed offset và hành vi khởi đầu phụ thuộc `auto.offset.reset`.
+In addition to compaction, Kafka has a retention policy for offsets of inactive groups. If a group does not commit offsets for a long enough period, offsets can expire according to `offsets.retention.minutes`. When the group returns, the consumer may no longer have committed offsets and initial behavior depends on `auto.offset.reset`.
 
-`auto.offset.reset` chỉ được dùng khi không có offset hợp lệ (ví dụ group mới, offset hết hạn hoặc offset không còn nằm trong log). Các giá trị thường gặp:
+`auto.offset.reset` is used only when there is no valid offset (for example, a new group, expired offsets, or offsets no longer in the log). Common values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `earliest` | Bắt đầu từ offset sớm nhất còn được giữ trong partition |
-| `latest` | Bắt đầu từ record mới được ghi sau thời điểm consumer thiết lập vị trí đọc |
-| `none` | Báo lỗi nếu không có committed offset hợp lệ |
+| `earliest` | Start from the earliest offset still retained in the partition |
+| `latest` | Start from new records written after the consumer establishes its read position |
+| `none` | Raise an error if no valid committed offset exists |
 
-Không nhầm `auto.offset.reset` với thao tác reset offset của một group đã có offset. Khi group đã có committed offset hợp lệ, Kafka tiếp tục từ offset đó; thay đổi `auto.offset.reset` không tự tua group về đầu topic.
+Do not confuse `auto.offset.reset` with resetting offsets for a group that already has offsets. When a group already has a valid committed offset, Kafka resumes from that offset; changing `auto.offset.reset` does not automatically rewind the group to the beginning of the topic.
 
-### 4.2. Cấu hình broker liên quan
+### 4.2. Related broker configurations
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `offsets.topic.num.partitions` | Số partition của topic lưu consumer offsets; ảnh hưởng phân tán coordinator giữa các broker |
-| `offsets.topic.replication.factor` | Replication factor của `__consumer_offsets` |
-| `offsets.retention.minutes` | Thời gian giữ offset của group không hoạt động theo quy tắc retention |
-| `offsets.topic.segment.bytes` | Kích thước segment của topic offsets |
-| `group.initial.rebalance.delay.ms` | Khoảng trì hoãn ban đầu để consumer có thời gian gia nhập trước lần rebalance đầu |
+| `offsets.topic.num.partitions` | Number of partitions for the consumer offsets topic; affects coordinator distribution across brokers |
+| `offsets.topic.replication.factor` | Replication factor of `__consumer_offsets` |
+| `offsets.retention.minutes` | Duration to retain offsets of inactive groups per retention rules |
+| `offsets.topic.segment.bytes` | Segment size of the offsets topic |
+| `group.initial.rebalance.delay.ms` | Initial delay giving consumers time to join before the first rebalance |
 
-Các giá trị này là cấu hình broker và một số được áp dụng khi topic nội bộ được tạo lần đầu. Không tùy tiện thay đổi số partition của `__consumer_offsets` trên cluster đang hoạt động: việc thay đổi có thể làm thay đổi ánh xạ group tới coordinator và cần thực hiện theo hướng dẫn vận hành của đúng phiên bản Kafka.
+These values are broker configurations, and some are applied when the internal topic is first created. Do not arbitrarily change the partition count of `__consumer_offsets` on a running cluster: changing it can alter group-to-coordinator mappings and must follow the operational guide for your exact Kafka version.
 
-Replication factor của topic nội bộ phải phù hợp với số broker. Trong cluster production có nhiều broker, thường cần replication để chịu lỗi. Trong lab một broker, nếu để replication factor lớn hơn số broker, Kafka có thể không tạo được topic nội bộ; môi trường phát triển một broker cần đặt `offsets.topic.replication.factor=1` trước khi group được sử dụng. Không dùng cấu hình một replica cho môi trường production chỉ để tránh lỗi khởi động.
+The replication factor of internal topics must match the broker count. In a multi-broker production cluster, replication is normally needed for fault tolerance. In a single-broker lab, if the replication factor exceeds the broker count, Kafka may fail to create the internal topic; a single-broker dev environment needs `offsets.topic.replication.factor=1` set before consumer groups are used. Do not use a replication factor of 1 in production merely to avoid startup errors.
 
-## 5. Topic nội bộ `__transaction_state`
+## 5. Internal topic `__transaction_state`
 
-Kafka transaction cho phép producer ghi dữ liệu lên nhiều partition và phối hợp commit/abort theo transaction. Transaction coordinator quản lý một `transactional.id`; nó là vai trò riêng với group coordinator.
+Kafka transactions allow producers to write data across multiple partitions and coordinate commit/abort atomically per transaction. The transaction coordinator manages a `transactional.id`; it is a separate role from the group coordinator.
 
-`__transaction_state` là topic nội bộ lưu trạng thái transaction và metadata liên quan tới transactional producer. Broker transaction coordinator sử dụng topic này để phục hồi trạng thái transaction sau sự cố. Khi producer gửi dữ liệu trong transaction, Kafka ghi transaction marker vào các partition liên quan sau khi commit hoặc abort. Consumer dùng `isolation.level=read_committed` chỉ đọc các record thuộc transaction đã commit và bỏ qua record thuộc transaction bị abort.
+`__transaction_state` is the internal topic storing transaction state and metadata related to transactional producers. Broker transaction coordinators use this topic to recover transaction state after failures. When a producer sends data in a transaction, Kafka writes transaction markers to the involved partitions after commit or abort. Consumers using `isolation.level=read_committed` read only records belonging to committed transactions and skip records belonging to aborted transactions.
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `transaction.state.log.num.partitions` | Số partition của topic trạng thái transaction |
-| `transaction.state.log.replication.factor` | Replication factor của topic trạng thái transaction |
-| `transaction.state.log.min.isr` | ISR tối thiểu để ghi vào topic trạng thái transaction |
+| `transaction.state.log.num.partitions` | Number of partitions of the transaction state topic |
+| `transaction.state.log.replication.factor` | Replication factor of the transaction state topic |
+| `transaction.state.log.min.isr` | Minimum ISR required to write to the transaction state topic |
 
-Trong cluster nhiều broker, replication và min ISR cần được cấu hình để transaction coordinator có thể phục hồi trạng thái khi broker gặp sự cố. Với cluster lab một broker, cần đặt replication factor và min ISR phù hợp với số broker trước khi khởi tạo transaction; các giá trị giảm xuống một chỉ phục vụ local development.
+In a multi-broker cluster, replication and min ISR must be configured so the transaction coordinator can recover state when a broker fails. For a single-broker lab cluster, set replication factor and min ISR matching the broker count before initiating transactions; reducing values to 1 is only for local development.
 
-**Không nhầm hai coordinator:** group coordinator quản lý thành viên và offset của consumer group; transaction coordinator quản lý transaction theo `transactional.id`. Một consumer có thể vừa tham gia consumer group vừa đọc dữ liệu ở chế độ `read_committed`, nhưng hai cơ chế điều phối vẫn có mục đích và metadata riêng.
+**Do not confuse the two coordinators:** the group coordinator manages consumer group membership and offsets; the transaction coordinator manages transactions by `transactional.id`. A consumer can simultaneously belong to a consumer group and read data in `read_committed` mode, yet the two coordination mechanisms still have separate purposes and metadata.
 
-## 6. Topic nội bộ của Kafka Streams và Kafka Connect
+## 6. Internal topics of Kafka Streams and Kafka Connect
 
-Ngoài các topic nội bộ do broker tự quản lý, thư viện và nền tảng Kafka có thể tạo topic nội bộ phục vụ trạng thái ứng dụng. Những topic này thường mang tên theo application ID hoặc tên connector và được quản lý bởi cấu hình của ứng dụng.
+Beyond internal topics managed directly by brokers, Kafka libraries and platforms can create internal topics for application state. These topics are typically named after the application ID or connector name and managed by the application's configuration.
 
 ### 6.1. Kafka Streams
 
-Kafka Streams tạo các topic nội bộ khi topology cần lưu trạng thái hoặc phân phối lại dữ liệu:
+Kafka Streams creates internal topics when the topology needs to store state or redistribute data:
 
-| Loại topic | Ví dụ tên | Mục đích |
+| Topic type | Example name | Purpose |
 |---|---|---|
-| Changelog | `orders-enricher-customer-store-changelog` | Ghi lại thay đổi state store để phục hồi trạng thái sau restart hoặc chuyển task |
-| Repartition | `orders-enricher-repartition` | Phân phối lại record theo key mới để thực hiện phép join/groupBy/aggregation |
+| Changelog | `orders-enricher-customer-store-changelog` | Records state store changes to recover state after restart or task migration |
+| Repartition | `orders-enricher-repartition` | Redistributes records by new key to perform joins/groupBy/aggregations |
 
-Tên thực tế phụ thuộc `application.id`, tên store và topology. Replication factor cho topic nội bộ của Streams được điều khiển bằng cấu hình `replication.factor`; cấu hình này cần phù hợp với số broker và yêu cầu chịu lỗi. Các topic này là một phần của trạng thái ứng dụng Streams, nên xóa chúng có thể làm mất khả năng phục hồi state hoặc buộc ứng dụng tái xử lý dữ liệu đầu vào.
+Actual names depend on `application.id`, store names, and topology. The replication factor for Streams internal topics is controlled by the `replication.factor` setting; this setting must fit the broker count and fault-tolerance requirements. These topics are part of the Streams application's state, so deleting them can lose state recovery capability or force the application to reprocess input data.
 
 ### 6.2. Kafka Connect
 
-Kafka Connect distributed mode dùng ba topic nội bộ để chia sẻ cấu hình, offset của connector/task và trạng thái worker:
+Kafka Connect distributed mode uses three internal topics to share configurations, connector/task offsets, and worker status:
 
-| Cấu hình Connect | Nội dung lưu |
+| Connect configuration | Stored content |
 |---|---|
-| `config.storage.topic` | Cấu hình connector và task |
-| `offset.storage.topic` | Offset mà source connector đã đọc từ hệ thống nguồn |
-| `status.storage.topic` | Trạng thái connector và task |
+| `config.storage.topic` | Connector and task configurations |
+| `offset.storage.topic` | Offsets that source connectors have read from source systems |
+| `status.storage.topic` | Connector and task statuses |
 
-Các topic này phải có replication và cleanup policy phù hợp. Trong distributed mode, chúng thường được cấu hình compacted để giữ trạng thái mới nhất theo key. Không dùng chung một topic nội bộ cho các Connect cluster độc lập nếu không muốn chúng chia sẻ metadata và trạng thái. Với các connector quan trọng, xóa `offset.storage.topic` có thể khiến source connector đọc lại dữ liệu hoặc thay đổi vị trí tiếp tục, tùy connector.
+These topics must have appropriate replication and cleanup policies. In distributed mode, they are normally configured as compacted to retain the latest state per key. Do not share a single internal topic across independent Connect clusters unless you want them sharing metadata and state. For critical connectors, deleting `offset.storage.topic` can cause source connectors to re-read data or change their resume position, depending on the connector.
 
-### 6.3. Phân biệt topic nội bộ theo chủ sở hữu
+### 6.3. Distinguishing internal topics by owner
 
-| Topic | Chủ sở hữu | Không nên làm |
+| Topic | Owner | What not to do |
 |---|---|---|
-| `__consumer_offsets` | Kafka broker / group coordinator | Ghi tay, xóa hoặc đổi cleanup policy tùy tiện |
-| `__transaction_state` | Kafka broker / transaction coordinator | Xóa để “reset” transaction khi cluster đang hoạt động |
-| Streams changelog/repartition | Kafka Streams application | Xóa khi chưa hiểu tác động tới state và topology |
-| Connect config/offset/status | Kafka Connect cluster | Đổi tên hoặc xóa khi connector còn phụ thuộc vào metadata đó |
+| `__consumer_offsets` | Kafka broker / group coordinator | Manually write, delete, or arbitrarily change cleanup policy |
+| `__transaction_state` | Kafka broker / transaction coordinator | Delete to "reset" transactions while the cluster is active |
+| Streams changelog/repartition | Kafka Streams application | Delete without understanding the impact on state and topology |
+| Connect config/offset/status | Kafka Connect cluster | Rename or delete while connectors still depend on that metadata |
 
-KRaft metadata log cũng là dữ liệu nội bộ quan trọng của cluster, nhưng nó thuộc controller quorum và được quản lý theo cơ chế metadata log riêng. Không coi metadata log KRaft là một topic ứng dụng để thao tác bằng `kafka-topics.sh`.
+The KRaft metadata log is also critical internal cluster data, yet it belongs to the controller quorum and is managed via a separate metadata log mechanism. Do not treat the KRaft metadata log as an application topic to manipulate with `kafka-topics.sh`.
 
-## 7. Thực hành quan sát group coordinator và internal topics
+## 7. Hands-on observation of the group coordinator and internal topics
 
-Phần lab dùng cluster Kafka KRaft đã khởi động và có ít nhất một broker. Các lệnh chạy từ broker container trong Docker Compose; nếu dùng môi trường khác, thay `broker-1:19092` bằng bootstrap address phù hợp.
+The lab uses a running KRaft Kafka cluster with at least one broker. Commands run from a broker container in Docker Compose; if using another environment, replace `broker-1:19092` with an appropriate bootstrap address.
 
-### 7.1. Tạo topic và gửi dữ liệu thử nghiệm
+### 7.1. Create a topic and send test data
 
-Tạo topic `orders` với ba partition:
+Create topic `orders` with three partitions:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server broker-1:19092 --create --if-not-exists --topic orders --partitions 3 --replication-factor 1
 ```
 
-Trong lab một broker, replication factor bằng một là phù hợp. Trong cluster nhiều broker, hãy dùng replication factor theo mục tiêu chịu lỗi.
+In a single-broker lab, a replication factor of 1 is appropriate. In a multi-broker cluster, use a replication factor matching fault-tolerance goals.
 
-Mở producer:
+Open a producer:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server broker-1:19092 --topic orders --property parse.key=true --property key.separator=:
 ```
 
-Nhập các dòng sau, mỗi dòng là một record có key:
+Enter the following lines, each being a keyed record:
 
 ```text
 order-1001:created
@@ -266,113 +266,113 @@ order-1001:paid
 order-1003:created
 ```
 
-Nhấn `Ctrl+C` để đóng producer.
+Press `Ctrl+C` to close the producer.
 
-### 7.2. Tạo group và đọc record
+### 7.2. Create a group and read records
 
-Mở console consumer với group ID `billing-service`:
+Open a console consumer with group ID `billing-service`:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server broker-1:19092 --topic orders --group billing-service --from-beginning --property print.key=true --property key.separator=:
 ```
 
-Consumer sẽ đọc các record và tham gia group `billing-service`. Để quan sát offset được commit, hãy để consumer chạy đủ lâu cho chu kỳ auto commit, sau đó nhấn `Ctrl+C`. Console consumer có thể dùng auto commit theo cấu hình mặc định của nó; trong ứng dụng thật, cần cấu hình rõ thời điểm commit theo cách xử lý record.
+The consumer reads the records and joins group `billing-service`. To observe committed offsets, let the consumer run long enough for an auto-commit cycle, then press `Ctrl+C`. The console consumer may use auto-commit per its default configuration; in real applications, configure commit timing explicitly based on how records are processed.
 
-### 7.3. Liệt kê và mô tả group
+### 7.3. List and describe groups
 
-Liệt kê các group đã biết:
+List known groups:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server broker-1:19092 --list
 ```
 
-Xem committed offset, log end offset và lag:
+Inspect committed offsets, log end offsets, and lag:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server broker-1:19092 --describe --group billing-service
 ```
 
-Các cột thường gặp:
+Common columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
 | `GROUP` | Consumer group |
-| `TOPIC`, `PARTITION` | Partition mà group theo dõi |
-| `CURRENT-OFFSET` | Offset đã commit, tức vị trí dự kiến đọc tiếp |
-| `LOG-END-OFFSET` | Vị trí cuối log mà broker báo cho partition tại thời điểm truy vấn |
-| `LAG` | Khoảng cách giữa log end offset và committed offset |
-| `CONSUMER-ID`, `HOST`, `CLIENT-ID` | Thông tin member đang được giao partition nếu group đang hoạt động |
+| `TOPIC`, `PARTITION` | Partition tracked by the group |
+| `CURRENT-OFFSET` | Committed offset, i.e., the expected next read position |
+| `LOG-END-OFFSET` | End-of-log position reported by the broker for the partition at query time |
+| `LAG` | Distance between log end offset and committed offset |
+| `CONSUMER-ID`, `HOST`, `CLIENT-ID` | Information about the member assigned the partition if the group is active |
 
-Lag bằng không không luôn có nghĩa nghiệp vụ đã hoàn tất mọi tác vụ bên ngoài Kafka; nó chỉ phản ánh khoảng cách giữa log end offset và committed offset mà Kafka quan sát được. Nếu consumer commit trước khi hoàn tất ghi database hoặc gọi dịch vụ khác, lag vẫn có thể bằng không trong khi tác vụ nghiệp vụ chưa hoàn thành.
+Zero lag does not always mean business processing has completed all external tasks outside Kafka; it only reflects the gap between the log end offset and committed offset observed by Kafka. If a consumer commits before finishing a database write or calling another service, lag can still be zero while business work remains incomplete.
 
-### 7.4. Quan sát member và trạng thái group
+### 7.4. Inspect members and group state
 
-Khi consumer đang chạy, dùng:
+While the consumer is running, run:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server broker-1:19092 --describe --group billing-service --members --verbose
 ```
 
-Xem trạng thái group:
+Inspect group state:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server broker-1:19092 --describe --group billing-service --state
 ```
 
-Một group có thể ở trạng thái `Stable`, `PreparingRebalance`, `CompletingRebalance`, `Empty` hoặc trạng thái khác tùy thời điểm và phiên bản. Nếu muốn thấy member, hãy chạy lệnh khi consumer còn đang hoạt động; khi tất cả member dừng, group có thể ở trạng thái `Empty` nhưng vẫn còn committed offset.
+A group can be in `Stable`, `PreparingRebalance`, `CompletingRebalance`, `Empty`, or other states depending on timing and version. To see members, run the command while consumers are still running; once all members stop, the group may be in `Empty` state while still retaining committed offsets.
 
-### 7.5. Xem topic nội bộ
+### 7.5. Inspect internal topics
 
-Liệt kê topic và mô tả topic offsets:
+List topics and describe the offsets topic:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server broker-1:19092 --list
 docker compose exec broker-1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server broker-1:19092 --describe --topic __consumer_offsets
 ```
 
-Trong cluster đã dùng consumer group, bạn có thể thấy `__consumer_offsets`. Một số CLI hoặc cấu hình quyền có thể ẩn hoặc hạn chế thao tác với internal topic; đây là hành vi cần thiết để bảo vệ metadata của Kafka. Có thể xem cấu hình topic bằng:
+In a cluster that has used consumer groups, you can see `__consumer_offsets`. Some CLI or permission settings may hide or restrict operations on internal topics; this is necessary behavior to protect Kafka metadata. You can view topic configuration with:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-configs.sh --bootstrap-server broker-1:19092 --entity-type topics --entity-name __consumer_offsets --describe
 ```
 
-Không dùng console producer để ghi vào `__consumer_offsets`, không xóa topic này và không thay cleanup policy của nó bằng lệnh quản trị topic thông thường. Hãy để coordinator quản lý cấu trúc record và vòng đời dữ liệu.
+Do not use a console producer to write to `__consumer_offsets`, do not delete this topic, and do not alter its cleanup policy with normal topic administration commands. Let the coordinator manage record structure and data lifecycle.
 
-### 7.6. Reset offset trong môi trường thử nghiệm
+### 7.6. Reset offsets in a test environment
 
-Chỉ reset offset khi tất cả consumer thuộc group đã dừng. Trước hết chạy dry run để xem offset sẽ thay đổi:
+Only reset offsets when all consumers belonging to the group have stopped. First run a dry run to see what offsets will change:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server broker-1:19092 --group billing-service --topic orders --reset-offsets --to-earliest --dry-run
 ```
 
-Nếu kết quả đúng với mục tiêu lab, thực hiện:
+If the result matches the lab goal, execute:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server broker-1:19092 --group billing-service --topic orders --reset-offsets --to-earliest --execute
 ```
 
-Sau đó khởi động lại consumer group và quan sát record được đọc lại. Reset offset có thể khiến ứng dụng áp dụng lại tác động nghiệp vụ; chỉ thực hiện trong lab hoặc khi đã có kế hoạch replay và idempotency phù hợp.
+Then restart the consumer group and observe records being re-read. Resetting offsets can cause the application to re-apply business side effects; perform only in a lab or when an appropriate replay and idempotency plan is in place.
 
-## 8. Quan sát sự cố coordinator
+## 8. Observing coordinator failure
 
-Trong cluster nhiều broker có replication cho `__consumer_offsets`, có thể mô phỏng broker đang làm leader của partition offsets dừng. Trước khi thử, hãy xác định broker leader của partition nội bộ và bảo đảm replication/ISR đủ để partition bầu leader mới.
+In a multi-broker cluster with replication for `__consumer_offsets`, you can simulate stopping the broker acting as the leader of the offsets partition. Before testing, identify the leader broker of the internal partition and ensure replication/ISR is sufficient for the partition to elect a new leader.
 
-Kịch bản quan sát:
+Observation scenario:
 
-1. Ghi lại output `kafka-consumer-groups.sh --describe --group billing-service` và danh sách broker đang chạy.
-2. Dừng broker đang làm coordinator của group (broker đang dẫn đầu partition `__consumer_offsets` tương ứng).
-3. Quan sát consumer nhận lỗi coordinator hoặc retry request; group có thể rebalance tùy thời điểm và protocol.
-4. Khi partition `__consumer_offsets` có leader mới, consumer tìm coordinator mới và tiếp tục commit/fetch offset.
-5. Chạy lại `--describe` để xác nhận committed offset và lag.
+1. Record the output of `kafka-consumer-groups.sh --describe --group billing-service` and the list of running brokers.
+2. Stop the broker acting as the group's coordinator (the broker leading the corresponding `__consumer_offsets` partition).
+3. Observe consumers receiving coordinator errors or retrying requests; the group may rebalance depending on timing and protocol.
+4. Once the `__consumer_offsets` partition has a new leader, consumers discover the new coordinator and resume committing/fetching offsets.
+5. Re-run `--describe` to verify committed offsets and lag.
 
-Không thể suy ra broker coordinator chỉ từ broker leader của partition `orders`. Cần kiểm tra leader của partition `__consumer_offsets` mà group ID ánh xạ tới. Trong lab, nếu CLI không hiển thị được internal topic, hãy dùng log broker và metadata/quản trị phù hợp; không đoán coordinator theo tên broker.
+You cannot infer the coordinator broker solely from the leader broker of the `orders` partition. You must check the leader of the `__consumer_offsets` partition that the group ID maps to. In a lab, if the CLI cannot display internal topics, use broker logs and appropriate metadata/admin tools; do not guess the coordinator by broker name.
 
-Nếu `__consumer_offsets` không có replica còn sống trong ISR hoặc cluster mất quorum cần thiết, group có thể không commit/fetch offset cho đến khi metadata và partition phục hồi. Broker leader mới không thể tự tái tạo offset đã mất nếu toàn bộ bản sao chứa dữ liệu đó đều mất.
+If `__consumer_offsets` has no surviving replicas in ISR or the cluster loses necessary quorum, the group may be unable to commit/fetch offsets until metadata and partitions recover. A new leader broker cannot reconstruct lost offsets on its own if all copies containing that data are lost.
 
-## 9. Cấu hình Spring Kafka liên quan đến group và offset
+## 9. Spring Kafka configuration related to groups and offsets
 
-Ví dụ cấu hình consumer Spring Boot:
+Example Spring Boot consumer configuration:
 
 ```yaml
 spring:
@@ -388,15 +388,15 @@ spring:
       ack-mode: record
 ```
 
-`group-id` xác định group coordinator được tìm thấy. `enable-auto-commit: false` cho phép Spring Kafka container quản lý thời điểm commit dựa trên acknowledgment mode. `ack-mode: record` yêu cầu commit sau khi listener xử lý từng record thành công, với điều kiện container và transaction được cấu hình tương ứng. Nếu listener ném exception, xử lý retry/recovery được quyết định bởi error handler và cấu hình container.
+`group-id` determines which group coordinator is discovered. `enable-auto-commit: false` allows the Spring Kafka container to manage commit timing based on the acknowledgment mode. `ack-mode: record` instructs committing after the listener processes each record successfully, provided the container and transactions are configured accordingly. If the listener throws an exception, retry/recovery handling is determined by the error handler and container configuration.
 
-Ví dụ listener:
+Listener example:
 
 ```java
 @KafkaListener(topics = "orders", groupId = "billing-service")
 public void handle(ConsumerRecord<String, String> record) {
-    // Thực hiện xử lý nghiệp vụ có idempotency.
-    // Container sẽ quản lý acknowledgment/commit theo cấu hình.
+    // Perform idempotent business processing.
+    // Container manages acknowledgment/commit per configuration.
     System.out.printf(
             "topic=%s partition=%d offset=%d key=%s value=%s%n",
             record.topic(),
@@ -408,53 +408,53 @@ public void handle(ConsumerRecord<String, String> record) {
 }
 ```
 
-Nếu dùng `@KafkaListener` với `groupId` riêng, hãy bảo đảm nó khớp với mục đích subscription. Mỗi service cần nhận độc lập toàn bộ event stream thường dùng group ID riêng; các instance của cùng service chia sẻ một group ID để chia partition.
+When using `@KafkaListener` with a specific `groupId`, ensure it matches the subscription intent. Each service needing to independently receive the full event stream typically uses its own group ID; instances of the same service share one group ID to divide partitions.
 
-## 10. Lỗi thường gặp và hướng chẩn đoán
+## 10. Common errors and diagnostic guidance
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `NOT_COORDINATOR` hoặc `COORDINATOR_NOT_AVAILABLE` | Coordinator vừa đổi, client đang dùng địa chỉ cũ hoặc broker chưa sẵn sàng | Kiểm tra broker log, partition leader của `__consumer_offsets`; để client refresh coordinator và retry |
-| Group liên tục rebalance | Consumer restart, heartbeat trễ, xử lý quá lâu hoặc subscription thay đổi | Kiểm tra member, group state, log client và cấu hình timeout/poll |
-| `CURRENT-OFFSET` không tiến | Listener lỗi, consumer không poll/commit hoặc offset commit thất bại | Kiểm tra exception, acknowledgment mode, coordinator và log broker |
-| Lag tăng dù consumer còn chạy | Throughput xử lý thấp hơn tốc độ ghi, partition phân bố không đều hoặc downstream chậm | So sánh lag theo partition, thời gian xử lý, số consumer và số partition |
-| Group trở lại nhưng đọc từ đầu hoặc cuối | Không còn committed offset hợp lệ hoặc group ID thay đổi | Kiểm tra group ID, offset retention và `auto.offset.reset` |
-| Không tạo được `__consumer_offsets` | Replication factor lớn hơn số broker khả dụng hoặc cluster chưa sẵn sàng | Kiểm tra cấu hình `offsets.topic.replication.factor`, broker log và ISR |
-| Consumer nhận record lặp | Xử lý xong nhưng commit chưa hoàn tất, rebalance hoặc retry | Dùng event ID/idempotency và commit sau khi xử lý thành công |
-| Topic nội bộ Connect/Streams mất dữ liệu | Topic bị xóa, replication yếu hoặc cleanup policy sai | Khôi phục từ backup/nguồn phù hợp; kiểm tra config, offsets và changelog trước khi restart |
+| `NOT_COORDINATOR` or `COORDINATOR_NOT_AVAILABLE` | Coordinator just changed, client is using a stale address, or broker is not ready | Check broker logs, partition leader of `__consumer_offsets`; let client refresh coordinator and retry |
+| Group continuously rebalances | Consumers restarting, delayed heartbeats, slow processing, or subscription changes | Check members, group state, client logs, and timeout/poll configurations |
+| `CURRENT-OFFSET` does not advance | Listener failing, consumer not polling/committing, or offset commits failing | Check exceptions, acknowledgment mode, coordinator, and broker logs |
+| Lag grows while consumers are still running | Processing throughput lower than write rate, uneven partition distribution, or slow downstream | Compare lag per partition, processing duration, consumer count, and partition count |
+| Group returns and reads from earliest or latest | No valid committed offset remains or group ID changed | Check group ID, offset retention, and `auto.offset.reset` |
+| Cannot create `__consumer_offsets` | Replication factor larger than available brokers or cluster not ready | Check `offsets.topic.replication.factor`, broker logs, and ISR |
+| Consumer receives duplicate records | Processing finished before commit completed, rebalance, or retry | Use event ID/idempotency and commit after successful processing |
+| Connect/Streams internal topic loses data | Topic deleted, weak replication, or wrong cleanup policy | Restore from appropriate backup/source; verify config, offsets, and changelog before restarting |
 
-## 11. Checklist vận hành
+## 11. Operational checklist
 
-- [ ] Mỗi ứng dụng có `group.id` ổn định và có chủ đích; tránh thay group ID ngoài kế hoạch replay.
-- [ ] Số partition, số consumer và chiến lược assignor phù hợp với throughput.
-- [ ] Heartbeat, session/poll timeout và thời gian xử lý được cân đối để tránh rebalance liên tục.
-- [ ] Commit offset sau khi xử lý thành công; consumer có idempotency cho tình huống nhận lại.
-- [ ] `__consumer_offsets` có replication factor và ISR phù hợp với cluster.
-- [ ] Theo dõi group state, committed offset, lag, rebalance và lỗi coordinator.
-- [ ] Có kế hoạch cho offset retention, replay và reset offset.
-- [ ] Topic nội bộ Streams/Connect được bảo vệ, backup và cấu hình cleanup policy đúng mục đích.
-- [ ] Không ghi tay, xóa hoặc thay đổi tùy tiện các topic nội bộ của Kafka.
+- [ ] Each application has a stable, intentional `group.id`; avoid changing group IDs outside planned replays.
+- [ ] Partition count, consumer count, and assignor strategy match throughput requirements.
+- [ ] Heartbeat, session/poll timeouts, and processing duration are balanced to avoid continuous rebalances.
+- [ ] Offsets are committed after successful processing; consumers have idempotency for redelivery scenarios.
+- [ ] `__consumer_offsets` has a replication factor and ISR suitable for the cluster.
+- [ ] Monitor group state, committed offsets, lag, rebalances, and coordinator errors.
+- [ ] Plans exist for offset retention, replays, and offset resets.
+- [ ] Streams/Connect internal topics are protected, backed up, and configured with the right cleanup policies.
+- [ ] Do not manually write to, delete, or arbitrarily modify Kafka's internal topics.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao consumer group cần group coordinator? Tại sao client không tự chọn một broker cố định để điều phối?
-2. Kafka xác định broker coordinator từ `group.id` và `__consumer_offsets` như thế nào?
-3. Group coordinator khác group leader trong classic protocol ở vai trò nào?
-4. Vì sao group coordinator có thể khác broker đang làm leader của partition dữ liệu mà consumer đọc?
-5. `CURRENT-OFFSET` thường chỉ record cuối cùng đã xử lý hay record tiếp theo cần đọc?
-6. Điều gì xảy ra nếu commit offset trước khi cập nhật database hoàn tất?
-7. `__consumer_offsets` lưu những loại metadata nào và vì sao cần log compaction?
-8. `auto.offset.reset` có tự tua một group đang có committed offset hợp lệ về đầu topic không?
-9. Transaction coordinator khác group coordinator ở mục đích và khóa định danh nào?
-10. Kafka Streams changelog/repartition topic và Kafka Connect config/offset/status topic phục vụ những nhu cầu nào?
+1. Why does a consumer group need a group coordinator? Why don't clients simply pick a fixed broker to coordinate?
+2. How does Kafka determine the coordinator broker from `group.id` and `__consumer_offsets`?
+3. How does the group coordinator differ in role from the group leader in the classic protocol?
+4. Why can the group coordinator be a different broker from the leader of the data partition the consumer reads?
+5. Does `CURRENT-OFFSET` normally indicate the last processed record or the next record to be read?
+6. What happens if an offset is committed before a database update completes?
+7. What kinds of metadata does `__consumer_offsets` store, and why is log compaction needed?
+8. Does `auto.offset.reset` automatically rewind a group that already has a valid committed offset to the start of the topic?
+9. How does the transaction coordinator differ from the group coordinator in purpose and identifying key?
+10. What needs do Kafka Streams changelog/repartition topics and Kafka Connect config/offset/status topics serve?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Consumer configurations](https://kafka.apache.org/documentation/#consumerconfigs): cấu hình group ID, auto commit, reset offset và consumer protocol.
-- [Apache Kafka — Broker configurations](https://kafka.apache.org/documentation/#brokerconfigs): cấu hình topic offsets, retention, group và transaction state log.
-- [Apache Kafka — Design: Consumer Position](https://kafka.apache.org/documentation/#design_consumerposition): vị trí đọc, committed offset và cách consumer tiếp tục sau restart.
-- [Apache Kafka — Kafka Streams configuration](https://kafka.apache.org/documentation/#streamsconfigs): cấu hình topic và replication cho state store/changelog.
-- [Apache Kafka — Kafka Connect configuration](https://kafka.apache.org/documentation/#connectconfigs): cấu hình các topic nội bộ của Connect distributed mode.
-- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): listener container, acknowledgment, commit và xử lý lỗi.
+- [Apache Kafka — Consumer configurations](https://kafka.apache.org/documentation/#consumerconfigs): group ID, auto commit, offset reset, and consumer protocol configurations.
+- [Apache Kafka — Broker configurations](https://kafka.apache.org/documentation/#brokerconfigs): offsets topic, retention, group, and transaction state log configurations.
+- [Apache Kafka — Design: Consumer Position](https://kafka.apache.org/documentation/#design_consumerposition): read positions, committed offsets, and how consumers resume after restart.
+- [Apache Kafka — Kafka Streams configuration](https://kafka.apache.org/documentation/#streamsconfigs): topic and replication configurations for state stores/changelogs.
+- [Apache Kafka — Kafka Connect configuration](https://kafka.apache.org/documentation/#connectconfigs): internal topic configurations for Connect distributed mode.
+- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): listener containers, acknowledgments, commits, and error handling.
 
-> Bài học tập trung vào cơ chế điều phối consumer group và các topic nội bộ. Trong production, hãy kiểm soát ACL, replication, backup, retention và quy trình thay đổi cấu hình theo đúng phiên bản Kafka đang vận hành.
+> This lesson focuses on consumer group coordination mechanics and internal topics. In production, control ACLs, replication, backups, retention, and configuration change procedures according to the exact Kafka version in operation.

@@ -1,236 +1,236 @@
-# Ưu tiên phép kiểm tra theo tác động, thời gian và độ an toàn
+# Prioritize Checks by Impact, Time, and Safety
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Ưu tiên phép kiểm tra khi chẩn đoán sự cố dựa trên **tác động đến người dùng**, **thời gian để có thông tin giúp ra quyết định** và **độ an toàn đối với hệ thống đang suy giảm**.
-- Phân biệt hành động **thu thập bằng chứng**, **kiểm định giả thuyết** và **giảm thiểu/phục hồi**; biết khi nào các luồng này nên diễn ra song song.
-- Sàng lọc phép kiểm tra theo rủi ro: tải hệ thống, tính toàn vẹn dữ liệu, phạm vi ảnh hưởng, khả năng hoàn tác, quyền vận hành và nguy cơ khiến sự cố nặng hơn.
-- Lập thứ tự thử nghiệm có dự đoán, điều kiện dừng, bằng chứng đối chiếu và người phụ trách; đánh giá lại ưu tiên khi phạm vi sự cố hoặc mức độ chắc chắn thay đổi.
-- Áp dụng phương pháp trong **Incident Command**, cập nhật truyền thông khẩn cấp, xác nhận khôi phục và ghi nhận bài học cho postmortem không đổ lỗi, runbook và diễn tập ứng phó.
+- Prioritize diagnostic checks during an incident based on **user impact**, **time to actionable decision**, and **safety for a degraded system**.
+- Distinguish **evidence gathering**, **hypothesis testing**, and **mitigation/recovery** actions; know when these streams should run in parallel.
+- Screen checks for risk: system load, data integrity, blast radius, reversibility, operational authority, and the risk of worsening the incident.
+- Sequence tests with predictions, stop conditions, comparison evidence, and owners; re-prioritize when incident scope or confidence changes.
+- Apply the method within **Incident Command**, update urgent communications, verify recovery, and capture lessons for blameless postmortems, runbooks, and response drills.
 
-## 1. Vì sao không thể kiểm tra mọi giả thuyết theo thứ tự ngẫu nhiên?
+## 1. Why Can't We Run Every Check in Random Order?
 
-Khi dịch vụ đang lỗi, danh sách khả năng có thể rất dài: DNS, CDN, phiên bản mới, database, cache, message broker, network, một API bên ngoài, hay chính client. Mỗi phép kiểm tra tiêu tốn thời gian và tài nguyên; một số thao tác còn có thể làm tăng tải hoặc thay đổi dữ liệu. Trong lúc đó, người dùng tiếp tục chịu ảnh hưởng.
+When a service is failing, the list of suspects can be long: DNS, CDN, new release, database, cache, message broker, network, an external API, or the client itself. Every check consumes time and resources; some operations can also add load or mutate data. Meanwhile, users continue to be impacted.
 
-Giả sử đơn hàng không được xác nhận. Đội có các lựa chọn: xem tỷ lệ hoàn thành hành trình (2 phút), kiểm tra consumer lag trên dashboard (3 phút), đọc log lỗi của worker (5 phút), truy vấn toàn bộ bảng đơn hàng trên production (30 phút và có nguy cơ gây tải), hay phát lại hàng nghìn message từ dead-letter queue (nguy cơ xử lý trùng). Nếu chọn theo sở thích hoặc sự quen tay của người trực, đội có thể bỏ lỡ tín hiệu mạnh và thực hiện một bước rủi ro trước khi hiểu tác động.
+Suppose orders are not being confirmed. The team has options: check journey completion rate (2 minutes), inspect consumer lag on a dashboard (3 minutes), read worker error logs (5 minutes), query the entire orders table in production (30 minutes and risk load), or replay thousands of dead-letter queue messages (risk duplicate processing). Choosing by preference or habit risks missing strong signals and performing risky steps before understanding impact.
 
-Trong phạm vi **DEVOPS_INCIDENT_MANAGEMENT**, chẩn đoán phục vụ mục tiêu lớn hơn: phát hiện và phân cấp sự cố, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục và truyền thông. Vì thế, **phép kiểm tra tốt nhất không nhất thiết là phép kiểm tra chi tiết nhất**. Đó là phép kiểm tra giúp đội đưa ra **quyết định có ích** sớm, với **rủi ro được kiểm soát** và phù hợp với mức tác động đang xảy ra.
+Within **DEVOPS_INCIDENT_MANAGEMENT**, diagnostics serves a broader goal: detecting and classifying incidents, organizing Incident Command, investigating, mitigating, verifying recovery, and communicating. Therefore, **the best check is not necessarily the most detailed check**. It is the check that helps the team make a **useful decision** early, with **controlled risk**, proportionate to the ongoing impact.
 
-> **Nguyên tắc:** Chọn câu hỏi cần trả lời trước, xác định bằng chứng nào sẽ đổi quyết định, rồi mới chọn công cụ và cách thu thập. Không kéo dài tác động đến người dùng chỉ để đạt sự chắc chắn tuyệt đối về nguyên nhân gốc.
+> **Principle:** Pick the question to answer first, define what evidence will change a decision, and only then choose the tool and collection method. Do not prolong user impact just to achieve absolute certainty about root cause.
 
-### 1.1. Ba hoạt động có thể phối hợp nhưng phải gọi đúng tên
+### 1.1. Three Activities That Coordinate but Must Be Named Properly
 
-| Hoạt động | Mục tiêu | Ví dụ | Cách đánh giá |
+| Activity | Goal | Example | How to Evaluate |
 | --- | --- | --- | --- |
-| **Quan sát/thu thập bằng chứng** | Đo triệu chứng, phạm vi, sự biến đổi hoặc điểm nghẽn | Xem metric consumer lag theo topic | Dữ liệu có trả lời câu hỏi và đủ tin cậy không? |
-| **Kiểm định giả thuyết** | Phân biệt các cơ chế nhân quả cạnh tranh | So sánh queue lag, worker error và lịch sử cấu hình | Dự đoán nào được ủng hộ/bác bỏ? |
-| **Giảm thiểu/khôi phục** | Giảm tác động đến người dùng, phục hồi hành trình | Rollback bản worker lỗi theo runbook | Tỷ lệ hoàn thành và tính đúng đắn nghiệp vụ có phục hồi không? |
+| **Observation / evidence gathering** | Measure symptoms, scope, variation, or bottlenecks | View consumer lag metric by topic | Does the data answer the question and is it trustworthy? |
+| **Hypothesis testing** | Differentiate competing causal mechanisms | Compare queue lag, worker errors, and config history | Which prediction is supported or weakened? |
+| **Mitigation / recovery** | Reduce user impact and restore the journey | Roll back faulty worker release per runbook | Have completion rate and business correctness recovered? |
 
-Rollback có thể đồng thời đem lại bằng chứng về một thay đổi liên quan, nhưng **khôi phục sau rollback không tự động chứng minh nguyên nhân gốc duy nhất**. Với incident nghiêm trọng, Incident Commander có thể ưu tiên biện pháp giảm thiểu đã biết an toàn trước khi hoàn thành mọi bước chẩn đoán.
+Rollback can simultaneously provide evidence about a related change, but **recovery after rollback does not automatically prove a single root cause**. In severe incidents, the Incident Commander may prioritize known-safe mitigations before all diagnostic steps are finished.
 
-## 2. Ba tiêu chí ưu tiên: tác động, thời gian và độ an toàn
+## 2. Three Prioritization Criteria: Impact, Time, and Safety
 
-### 2.1. Tác động: phép kiểm tra có giúp xử lý điều đang làm hại người dùng?
+### 2.1. Impact: Does the Check Address What Is Harming Users?
 
-Trước khi xem dashboard kỹ thuật, xác định:
+Before opening technical dashboards, establish:
 
-1. **Hành trình hỏng:** người dùng không đăng nhập, không thanh toán, không nhận xác nhận đơn, hay không truy cập được sản phẩm?
-2. **Mức độ và phạm vi:** bao nhiêu người dùng, request hoặc giao dịch bị ảnh hưởng; kênh, khu vực, tenant, tính năng nào?
-3. **Mức độ khẩn cấp:** sự cố đang lan rộng, gây rủi ro mất dữ liệu, sai lệch giao dịch, an toàn thông tin hay vi phạm mục tiêu dịch vụ?
-4. **Khả năng đổi quyết định:** kết quả phép kiểm tra có giúp phân cấp severity, chọn giảm thiểu hoặc xác nhận phục hồi không?
+1. **Broken journey:** are users unable to log in, pay, receive order confirmation, or browse products?
+2. **Severity and scope:** how many users, requests, or transactions are affected; which channels, regions, tenants, or features?
+3. **Urgency:** is the incident spreading, risking data loss, transaction corruption, security exposure, or service objective breaches?
+4. **Decision leverage:** will the check result change severity classification, mitigation choice, or recovery verification?
 
-Tác động phải được đo bằng kết quả người dùng, không chỉ bởi một CPU graph. Ví dụ, API trả HTTP `202 Accepted` nhưng hàng nghìn đơn hàng nằm ở trạng thái `pending` vẫn là một vấn đề nghiệp vụ nghiêm trọng. Ngược lại, CPU tăng trong khi hành trình và SLI ổn định có thể cần điều tra nhưng không nhất thiết là incident cùng mức ưu tiên.
+Impact must be measured by user outcomes, not a CPU graph alone. For instance, an API returning HTTP `202 Accepted` while thousands of orders stay `pending` is still a serious business issue. Conversely, elevated CPU while user journeys and SLIs remain steady may merit investigation without equal incident priority.
 
-Mức severity và ngưỡng kích hoạt Incident Command **phụ thuộc chính sách của tổ chức**. Không tự gán SEV1 hay SEV2 chỉ dựa trên một ngưỡng phần trăm phổ quát.
+Severity levels and Incident Command activation thresholds **depend on organizational policy**. Do not assign SEV1 or SEV2 solely from a generic percentage threshold.
 
-**Tác động của chính phép kiểm tra** cũng cần xét: truy vấn log quá rộng có thể đẩy tải lên observability backend; chạy thử một payment transaction thật có thể phát sinh tiền hoặc trạng thái trùng. Một phép thử tưởng nhỏ vẫn có thể gây ảnh hưởng lớn nếu nó vượt qua ranh giới nghiệp vụ nhạy cảm.
+The **impact of the check itself** also matters: overly broad log queries can overload the observability backend; running a real test payment transaction can charge money or create duplicate state. A seemingly small check can cause major damage if it crosses sensitive business boundaries.
 
-### 2.2. Thời gian: tính đến thời điểm có thể ra quyết định
+### 2.2. Time: Count Until a Decision Can Be Made
 
-Tổng thời gian cần thiết không chỉ là thời gian gõ câu lệnh:
+Total time required is not just command execution time:
 
 ```text
-Thời gian đến quyết định
-  = chuẩn bị + chờ quyền truy cập/phối hợp
-  + chạy phép kiểm tra + chờ telemetry cập nhật
-  + đọc/đối chiếu kết quả + quyết định bước tiếp
+Time to decision
+  = preparation + waiting for access/coordination
+  + running the check + waiting for telemetry updates
+  + reading/cross-checking results + deciding next step
 ```
 
-Ví dụ giả định: một truy vấn metrics có thể chạy trong 10 giây nhưng cần thêm 3 phút để cửa sổ đo ổn định; một cuộc kiểm tra cấu hình có thể mất 2 phút nếu dashboard sẵn có, hoặc lâu hơn nếu chưa xác định owner. Hãy ước tính **thời gian để có thông tin đủ hành động**, không quảng bá thời gian thực thi lệnh như toàn bộ thời gian chẩn đoán.
+Hypothetical example: a metrics query might execute in 10 seconds yet need 3 more minutes for the measurement window to stabilize; a configuration check might take 2 minutes if a dashboard exists, or longer if the owner is unknown. Estimate **time to actionable information**, rather than advertising command runtime as total diagnostic time.
 
-Ba khái niệm quan trọng:
+Three key concepts:
 
-- **Time to evidence:** bao lâu có được tín hiệu có thể kiểm chứng?
-- **Time to mitigation:** bao lâu có thể giảm tác động sau khi có tín hiệu?
-- **Opportunity cost:** trong lúc kiểm tra, có bao nhiêu người dùng/giao dịch tiếp tục bị ảnh hưởng, và có bỏ lỡ hành động giảm thiểu rõ ràng hơn không?
+- **Time to evidence:** how soon do we get a verifiable signal?
+- **Time to mitigation:** how soon can we reduce impact once we have the signal?
+- **Opportunity cost:** while checking, how many users/transactions remain impacted, and are we delaying a clearer mitigation?
 
-Nếu một phép đo thụ động 2 phút giúp phân biệt database với hàng đợi, nó thường đáng làm trước phép kiểm tra cấu hình mất 20 phút. Nhưng nếu nhiều giao dịch đang thất bại và có rollback an toàn đã được chuẩn hóa, giảm thiểu có thể được ưu tiên **song song** với đọc metrics, thay vì chờ tất cả dữ liệu.
+If a 2-minute passive measurement distinguishes database issues from queue issues, it is usually worth doing before a 20-minute configuration audit. But if many transactions are failing and a standardized safe rollback exists, mitigation can be prioritized **in parallel** with reading metrics rather than waiting for all data.
 
-### 2.3. Độ an toàn: hỏi “nếu phép kiểm tra sai thì chuyện gì xảy ra?”
+### 2.3. Safety: Ask "What Happens If This Check Goes Wrong?"
 
-Đánh giá độ an toàn theo các chiều:
+Evaluate safety across dimensions:
 
-| Chiều rủi ro | Câu hỏi trước khi làm |
+| Risk Dimension | Question Before Acting |
 | --- | --- |
-| **Tải và độ ổn định** | Phép thử làm tăng CPU, I/O, kết nối, log volume, queue depth hoặc request rate bao nhiêu? |
-| **Tính toàn vẹn dữ liệu** | Có tạo đơn, thu tiền, gửi thông báo, thay đổi trạng thái hay tạo side effect khó hoàn tác không? |
-| **Blast radius** | Một instance/cohort nhỏ hay toàn bộ production, nhiều khu vực và khách hàng? |
-| **Reversibility** | Có rollback/abort được không? Việc hoàn tác có khôi phục dữ liệu và trạng thái nghiệp vụ không? |
-| **Quyền hạn và phối hợp** | Ai có quyền thao tác, ai chịu trách nhiệm, Incident Commander có biết không? |
-| **Bảo mật và riêng tư** | Dữ liệu thu thập có lộ token, thông tin cá nhân, chi tiết thanh toán hoặc bí mật không? |
-| **Khả năng quan sát** | Có metric/guardrail đủ nhanh để phát hiện tác dụng phụ và dừng kịp thời không? |
+| **Load and stability** | How much CPU, I/O, connections, log volume, queue depth, or request rate will the test add? |
+| **Data integrity** | Could it create orders, charge money, send notifications, mutate state, or cause hard-to-reverse side effects? |
+| **Blast radius** | One instance/small cohort or all of production, multiple regions, and all customers? |
+| **Reversibility** | Can it be rolled back or aborted? Does undoing restore business data and state? |
+| **Authority and coordination** | Who has permission to operate, who is accountable, and is the Incident Commander aware? |
+| **Security and privacy** | Could collected data expose tokens, personal information, payment details, or secrets? |
+| **Observability** | Are metrics/guardrails fast enough to detect side effects and stop in time? |
 
-**Read-only không đồng nghĩa zero-risk.** Một truy vấn `SELECT` không giới hạn trên bảng lớn vẫn có thể chiếm CPU, I/O và kết nối; bật debug logging cho mọi request có thể làm đầy ổ đĩa hoặc tăng độ trễ. Do đó, kể cả quan sát thụ động cũng nên giới hạn thời gian, số mẫu và phạm vi.
+**Read-only does not mean zero-risk.** An unbounded `SELECT` on a large table still consumes CPU, I/O, and connections; enabling debug logging for all requests can fill disks or add latency. Therefore, even passive observation should bound time range, sample size, and scope.
 
-### 2.4. Điều kiện an toàn là cổng bắt buộc, không phải điểm trừ nhỏ
+### 2.4. Safety Conditions Are a Hard Gate, Not a Minor Penalty
 
-Một phép thử hứa hẹn nhiều thông tin nhưng có thể thu tiền thật hai lần, làm mất dữ liệu hoặc tăng tải lên hệ thống đã bão hòa **không được phép đứng đầu chỉ vì “rất nhanh”**. Trước khi so sánh lợi ích và thời gian, phải loại hoặc hoãn những thao tác vượt quá mức rủi ro chấp nhận được.
+An informative test that could double-charge real money, lose data, or add load to a saturated system **must never rank first just because it is "very fast."** Before comparing benefit and time, eliminate or defer actions exceeding acceptable risk.
 
-Ví dụ không nên tự thực hiện trong incident:
+Examples not to improvise during an incident:
 
-- Phát lại toàn bộ message tồn mà chưa xác minh idempotency và giới hạn tốc độ.
-- Tăng lưu lượng kiểm thử lên dịch vụ đang bão hòa hoặc chủ động cắt mạng để “xem có tái hiện không”.
-- Chạy migration, xóa cache toàn vùng, sửa dữ liệu trực tiếp để kiểm định suy đoán.
-- Truy vấn dữ liệu nhạy cảm ngoài phạm vi cần thiết, chia sẻ trace chứa credential trong kênh chung.
+- Replaying all backlogged messages without verifying idempotency and rate limits.
+- Increasing test traffic against a saturated service or intentionally severing networks to "see if it reproduces."
+- Running migrations, flushing regional caches, or editing data directly to test guesses.
+- Querying sensitive data beyond necessary scope, or sharing traces containing credentials in public channels.
 
-Khi thực sự cần thao tác trên production, chỉ dùng thủ tục đã được đánh giá, quyền hạn phù hợp, người thực hiện rõ ràng, giám sát và điều kiện dừng. Những thử nghiệm chủ động có tác động lớn phù hợp hơn với **staging hoặc diễn tập đã thiết kế an toàn** sau incident.
+When production changes are truly required, use only vetted procedures, proper authority, clear operators, monitoring, and stop conditions. High-impact active tests belong in **staging or safely designed drills** after the incident.
 
-## 3. Khung chọn phép kiểm tra có thể dùng trên cầu incident
+## 3. A Practical Test-Selection Framework for the Incident Bridge
 
-### Bước 1. Đặt câu hỏi gắn với quyết định
+### Step 1. Frame a Decision-Linked Question
 
-Không bắt đầu bằng “Tôi biết một lệnh để xem database”. Hãy hỏi: “Kết quả nào quyết định chúng ta nên rollback worker hay chuyển nguồn lực sang điều tra queue?”
+Do not start with "I know a command to inspect the database." Ask: "What result determines whether we roll back the worker or shift focus to investigating the queue?"
 
-Một câu hỏi tốt mô tả hai hoặc nhiều hướng quyết định khác nhau:
+A good question describes two or more distinct decision paths:
 
-> Nếu consumer đã ngừng xử lý, cần kiểm tra trạng thái worker và khả năng rollback. Nếu consumer vẫn xử lý bình thường nhưng queue nhập nhanh hơn đầu ra, cần xem tải, tốc độ xử lý, downstream và giới hạn capacity.
+> If consumers stopped processing, check worker health and rollback readiness. If consumers are still processing normally while queue arrivals outpace output, check load, processing speed, downstream health, and capacity limits.
 
-Câu hỏi đó cho thấy **consumer throughput, lag và error** có giá trị thông tin cao. Còn cấu hình DNS của frontend không trực tiếp phân biệt hai hướng trên nếu hành trình đặt đơn đã vào API thành công.
+That question shows **consumer throughput, lag, and errors** have high information value. Frontend DNS configuration does not directly distinguish these two paths if order creation requests already reached the API.
 
-### Bước 2. Liệt kê giả thuyết và dự đoán phân biệt
+### Step 2. List Hypotheses and Differentiating Predictions
 
-Không cần một danh sách vô hạn. Với mỗi giả thuyết cạnh tranh, ghi *nếu đúng sẽ thấy gì* và *điều gì làm yếu nó*.
+You do not need an infinite list. For each competing hypothesis, note *what you should see if true* and *what weakens it*.
 
-| Giả thuyết | Dự đoán quan sát được | Phép kiểm tra ứng viên |
+| Hypothesis | Observable Prediction | Candidate Check |
 | --- | --- | --- |
-| Worker không chạy sau rollout | Số consumer active giảm, deployment có restart/crash tăng, enqueue vẫn có | Dashboard consumer, trạng thái rollout, log worker |
-| Downstream của worker chậm | Consumer active vẫn có, spans chờ downstream dài, throughput giảm | Traces và latency/error của downstream |
-| Producer phát message quá nhiều | Enqueue rate tăng đột biến, consumer throughput có thể giữ nguyên | Producer rate, queue depth theo thời gian |
-| Chỉ dashboard sai | SLI nghiệp vụ và order state vẫn hoàn thành, chỉ metric hoặc nhãn thay đổi | Đối chiếu một nguồn quan sát độc lập |
+| Worker stopped running after rollout | Active consumer count drops, deployment restarts/crashes rise, enqueues continue | Consumer dashboard, rollout status, worker logs |
+| Worker's downstream is slow | Active consumers remain, downstream wait spans lengthen, throughput drops | Downstream traces and latency/error metrics |
+| Producer emitting too many messages | Enqueue rate spikes abruptly, consumer throughput may remain unchanged | Producer rate, queue depth over time |
+| Dashboard-only error | Business SLI and order states still complete; only metrics or labels changed | Cross-check an independent observation source |
 
-Một phép kiểm tra **phân biệt được nhiều giả thuyết** thường đáng ưu tiên hơn phép kiểm tra chỉ trả lời một câu hỏi hiếm, nếu độ an toàn tương đương.
+A check that **differentiates multiple hypotheses** usually outranks a check answering only a niche question, given equal safety.
 
-### Bước 3. Loại thao tác không đủ an toàn
+### Step 3. Filter Out Unsafe Actions
 
-Xác định tác động tiềm tàng, yêu cầu phê duyệt, reversibility, dữ liệu có thể bị ảnh hưởng và guardrails. Nếu rủi ro vượt ngưỡng cho phép, chọn cách quan sát an toàn hơn hoặc hoãn sang môi trường riêng. Không cộng điểm “thông tin” để vượt qua cổng an toàn này.
+Identify potential impact, required approvals, reversibility, affected data, and guardrails. If risk exceeds acceptable thresholds, pick a safer observation or defer to an isolated environment. Never let "information score" override the safety gate.
 
-### Bước 4. Xếp hạng những phép kiểm tra còn lại
+### Step 4. Rank the Remaining Checks
 
-Có thể dùng một bảng gọn trên incident channel:
+Use a concise table in the incident channel:
 
-| Phép kiểm tra | Quyết định được hỗ trợ | Thời gian giả định | Độ an toàn | Ưu tiên lý giải |
+| Check | Decision Supported | Hypothetical Time | Safety | Priority Rationale |
 | --- | --- | --- | --- | --- |
-| Dashboard tỷ lệ hoàn thành đơn và queue lag | Xác định ảnh hưởng thực và điểm nghẽn bất đồng bộ | 2–3 phút | Cao khi dashboard sẵn có | **Đầu tiên:** tác động trực tiếp, nhanh, không thay đổi production |
-| Quan sát consumer throughput/restart theo phiên bản | Phân biệt worker dừng, thiếu capacity và lỗi xử lý | 3–5 phút | Cao khi dùng telemetry sẵn có | **Tiếp theo:** giúp chọn nhánh điều tra |
-| Lọc log lỗi có giới hạn theo thời gian và worker | Tìm lỗi cấu hình, kết nối hoặc dữ liệu đầu vào | 4–6 phút | Cao nếu truy vấn được giới hạn | **Tiếp theo:** kiểm chứng cơ chế |
-| Đối chiếu bản release và config | Xem thay đổi nào liên quan, chuẩn bị giảm thiểu | 5–8 phút | Cao nếu chỉ đọc cấu hình | **Song song:** hữu ích khi lỗi bắt đầu gần rollout |
-| Rollback worker theo runbook | Giảm thiểu ảnh hưởng nếu có bằng chứng phù hợp | Tùy hệ thống | Cần đánh giá rủi ro và quyền hạn | **Hành động khôi phục:** IC quyết định theo tác động; theo dõi kết quả |
-| Quét toàn bộ bảng order trên primary DB | Tìm order pending bằng truy vấn rộng | Khó dự đoán | Có thể gây tải | **Hoãn:** ưu tiên dashboard, replica hoặc truy vấn có giới hạn |
-| Replay toàn bộ dead-letter queue | Thử tăng số đơn hoàn thành | Khó dự đoán | Nguy cơ xử lý trùng và quá tải | **Không dùng để chẩn đoán trực tiếp:** chỉ làm theo quy trình phục hồi an toàn |
+| Order completion rate and queue lag dashboard | Confirm true user impact and async bottleneck location | 2–3 min | High when dashboard exists | **First:** direct impact, fast, touches no production data |
+| Consumer throughput/restarts by version | Separate stopped worker, capacity shortage, and processing errors | 3–5 min | High using existing telemetry | **Next:** selects investigation branch |
+| Bounded worker error log filter by time/worker | Find config, connection, or input data errors | 4–6 min | High if query is bounded | **Next:** verifies mechanism |
+| Release and config diff | Spot related changes, prepare mitigation | 5–8 min | High if read-only | **Parallel:** useful when errors started near rollout |
+| Roll back worker per runbook | Mitigate impact when evidence supports it | System-dependent | Requires risk/authority check | **Recovery action:** IC decides based on impact; monitor outcome |
+| Full scan of orders table on primary DB | Count pending orders via broad query | Unpredictable | Can induce heavy load | **Defer:** prefer dashboards, replicas, or bounded queries |
+| Replay entire dead-letter queue | Attempt to increase completed orders | Unpredictable | Risk of duplicates and overload | **Do not use for diagnostics:** only execute per safe recovery procedure |
 
-**Các khoảng thời gian là ví dụ giả định để luyện cách xếp hạng, không phải SLO hoặc thời gian thao tác chuẩn.** Thứ tự có thể đổi nếu telemetry không đáng tin, sự cố lan rộng, hay có biện pháp giảm thiểu khẩn cấp tốt hơn.
+**Timeframes are hypothetical examples for ranking practice, not standard SLOs or operation times.** Order may change if telemetry is untrustworthy, impact is spreading, or a better emergency mitigation exists.
 
-### Bước 5. Ghi kết quả, dừng đúng lúc và xếp hạng lại
+### Step 5. Record Results, Stop on Time, and Re-Rank
 
-Một phép kiểm tra cần có **điều kiện kết thúc** trước khi bắt đầu. Ví dụ: “Trong tối đa 5 phút, lấy được consumer lag và restart count. Nếu nguồn metric bị trễ hoặc thiếu, chuyển sang log đã giới hạn và trạng thái deployment; không tiếp tục truy vấn vô hạn.”
+Every check needs a **stop condition** before starting. Example: "Within at most 5 minutes, pull consumer lag and restart counts. If metrics are delayed or missing, switch to bounded logs and deployment status; do not query indefinitely."
 
-Sau mỗi kết quả, ghi:
+After each result, record:
 
-1. **Quan sát thực tế** kèm nguồn, mốc thời gian, tập dữ liệu và chất lượng.
-2. **Giả thuyết được ủng hộ/bị làm yếu** và phần vẫn chưa biết.
-3. **Quyết định hoặc bước tiếp theo**; ai chịu trách nhiệm.
-4. **Tác động mới** đối với người dùng và hệ thống, có cần thay severity không.
+1. **Actual observation** with source, timestamp, dataset, and quality.
+2. **Hypotheses supported/weakened** and remaining unknowns.
+3. **Decision or next step**; who owns it.
+4. **Updated impact** on users and system, and whether severity needs adjustment.
 
-Các phép kiểm tra cũ không mặc nhiên giữ ưu tiên. Nếu phát hiện mất dữ liệu, cần đổi hướng từ tối ưu latency sang bảo toàn tính nhất quán; nếu rollback đã phục hồi luồng chính, có thể chuyển các phân tích chuyên sâu sang postmortem.
+Old checks do not keep their priority by default. If data loss is discovered, shift from latency optimization to consistency preservation; if rollback restores the main flow, deep analyses can move to the postmortem.
 
-## 4. Quy tắc ra quyết định nhanh dưới áp lực thời gian
+## 4. Fast Decision Rules Under Time Pressure
 
-Một cách nhớ hữu ích là **An toàn → Tác động → Thông tin → Thời gian → Quyết định**.
+A helpful mnemonic is **Safety → Impact → Information → Time → Decision**.
 
 ```mermaid
 flowchart TD
-    A[Quan sát incident và đo tác động người dùng] --> B{Có nguy cơ đang lan rộng hoặc mất dữ liệu?}
-    B -- Có --> C[IC ưu tiên giảm thiểu và bảo toàn dữ liệu theo runbook]
-    B -- Chưa rõ/Không --> D[Viết câu hỏi quyết định và giả thuyết cạnh tranh]
+    A[Observe incident and measure user impact] --> B{Risk of spreading or data loss?}
+    B -- Yes --> C[IC prioritizes mitigation and data preservation per runbook]
+    B -- Unclear/No --> D[Write decision question and competing hypotheses]
     C --> D
-    D --> E[Liệt kê phép kiểm tra và dấu hiệu phân biệt]
-    E --> F{Đủ an toàn và trong quyền hạn?}
-    F -- Không --> G[Hoãn, thay bằng quan sát an toàn hoặc diễn tập sau]
-    F -- Có --> H[Ưu tiên tác động, giá trị thông tin và thời gian]
+    D --> E[List candidate checks and differentiating signals]
+    E --> F{Safe enough and within authority?}
+    F -- No --> G[Defer, replace with safe observation or post-incident drill]
+    F -- Yes --> H[Rank by impact, information value, and time]
     G --> H
-    H --> I[Chạy phép kiểm tra có giới hạn và owner]
-    I --> J{Dữ liệu có đủ tin cậy?}
-    J -- Không --> K[Ghi điểm mù, đổi nguồn đo]
+    H --> I[Run bounded check with owner]
+    I --> J{Data reliable enough?}
+    J -- No --> K[Note blind spot, switch measurement source]
     K --> H
-    J -- Có --> L[Đưa ra quyết định, giảm thiểu nếu phù hợp]
-    L --> M[Đo phục hồi end-to-end và cập nhật ưu tiên]
+    J -- Yes --> L[Make decision, mitigate if appropriate]
+    L --> M[Measure end-to-end recovery and re-rank priorities]
 ```
 
-### 4.1. Tránh “chấm điểm khoa học giả”
+### 4.1. Avoid "Pseudo-Scientific Scoring"
 
-Một bảng số có thể giúp so sánh nhiều lựa chọn, nhưng điểm số như 8,2/10 thường tạo ấn tượng chính xác mà chưa có dữ liệu. Trong incident, ưu tiên cách xếp hạng định tính minh bạch: **nguy cơ không chấp nhận được** (loại), **trả lời quyết định hiện tại hay không**, **nhanh/chậm**, **giá trị phân biệt cao/thấp**.
+A numeric table can help compare options, but scores like 8.2/10 often project false precision without hard data. During an incident, favor transparent qualitative ranking: **unacceptable risk** (exclude), **answers current decision or not**, **fast/slow**, **high/low differentiating value**.
 
-Nếu tổ chức có khung điểm riêng, có thể dùng **ma trận quyết định** với quy tắc và trọng số đã nhất trí trước, nhưng phải công bố giả định. Ví dụ, một phép kiểm tra kéo dài 1 phút nhưng chỉ cho biết “CPU cao” có thể kém hữu ích hơn phép kiểm tra 3 phút cho biết “worker không chạy từ sau rollout”; giá trị nằm ở **quyết định được hỗ trợ**, không chỉ tốc độ.
+If your organization uses its own scoring framework, a **decision matrix** with pre-agreed rules and weights works if assumptions are stated. For example, a 1-minute check that only reports "CPU high" may be less valuable than a 3-minute check showing "workers stopped running after rollout"; value lies in the **decision supported**, not raw speed.
 
-### 4.2. Khi nào làm song song, khi nào làm tuần tự?
+### 4.2. When to Run in Parallel vs. Sequentially?
 
-**Làm song song** các thao tác quan sát độc lập, giới hạn tải và không làm thay đổi hệ thống, ví dụ:
+**Run in parallel** independent, load-bounded, non-mutating observations, such as:
 
-- Investigator A đo tỷ lệ hoàn thành hành trình và queue lag.
-- Investigator B kiểm tra release/config timeline.
-- Investigator C xem log worker đã lọc theo thời gian và phiên bản.
+- Investigator A checks journey completion rate and queue lag.
+- Investigator B reviews release/config timeline.
+- Investigator C inspects worker logs filtered by time and version.
 
-**Làm tuần tự có điều phối** với các thay đổi có thể xung đột, ví dụ rollback service, tăng replica, chuyển lưu lượng, bật tắt feature flag, chỉnh policy timeout. Nếu làm cùng lúc, khó biết thay đổi nào có tác dụng và tăng nguy cơ sự cố phụ. Incident Commander cần nhìn thấy thay đổi nào đang thực hiện và điều kiện dừng.
+**Run sequentially with coordination** potentially conflicting changes, such as service rollback, scaling replicas, shifting traffic, toggling feature flags, or tuning timeouts. Changing multiple things simultaneously makes it hard to tell what helped and increases secondary incident risk. The Incident Commander needs visibility into active changes and stop conditions.
 
-Một đội nhỏ có thể cùng một người làm nhiều vai trò; điều quan trọng là **một nguồn sự thật về quyết định** và tránh thao tác không rõ người sở hữu.
+In small teams, one person may hold multiple roles; what matters is **a single source of truth for decisions** and avoiding unowned actions.
 
-## 5. Phân loại phép kiểm tra theo rủi ro thực tế
+## 5. Classifying Checks by Real-World Risk
 
-| Nhóm kiểm tra | Ví dụ | Điều kiện để phù hợp |
+| Check Category | Examples | Conditions for Appropriateness |
 | --- | --- | --- |
-| **Quan sát đã có sẵn** | SLI, error budget, latency, consumer lag, traces đã lấy mẫu, log chuẩn | Đầu tiên trong đa số sự cố; xác minh dữ liệu đủ mới và đúng nhãn |
-| **Đọc có giới hạn** | Lọc log theo trace ID, xem config diff, kiểm tra một số order mẫu đã ẩn dữ liệu | Giới hạn cửa sổ, kích thước truy vấn, quyền truy cập và dữ liệu nhạy cảm |
-| **Synthetic/kiểm tra đầu-cuối đã chuẩn hóa** | Transaction trên sandbox, probe đã được thiết kế không tạo side effect | Chỉ dùng dữ liệu thử, tốc độ giới hạn và kết quả không làm hỏng nghiệp vụ |
-| **Thay đổi có thể hoàn tác** | Rollback phiên bản, tắt feature flag, chuyển traffic theo runbook | Có owner, IC phối hợp, guardrails và kế hoạch khôi phục/trở lại |
-| **Thay đổi dữ liệu hoặc tạo tải chủ động** | Replay message, sửa order state, load test trên production | Rủi ro cao; cần quy trình phục hồi/diễn tập riêng, đánh giá idempotency và khả năng ảnh hưởng |
+| **Existing observations** | SLIs, error budget, latency, consumer lag, sampled traces, standard logs | First choice in most incidents; verify freshness and correct labels |
+| **Bounded reads** | Filter logs by trace ID, config diff, inspect anonymized sample orders | Bound time window, query size, access rights, and sensitive data |
+| **Standardized synthetic/E2E checks** | Sandbox transactions, non-side-effect probes | Use test data only, rate-limited, no business state corruption |
+| **Reversible changes** | Version rollback, disable feature flag, traffic shift per runbook | Has owner, IC coordination, guardrails, and reversion plan |
+| **Data mutation or active load** | Message replay, manual order state edits, production load tests | High risk; requires dedicated recovery/drill procedures, idempotency and impact review |
 
-Bảng không phải “cấp quyền” mặc định. Độ an toàn phụ thuộc hạ tầng thật, ví dụ một truy vấn nhỏ nhưng thiếu index vẫn có thể quét toàn bộ bảng; hoặc rollback có thể gây lệch schema. Luôn kiểm tra giới hạn của môi trường trước khi áp dụng.
+This table is not blanket authorization. Safety depends on real infrastructure: a small query without an index can still full-scan a table; a rollback can hit schema incompatibility. Always verify environment limits before acting.
 
-### 5.1. Một số câu hỏi kỹ thuật cụ thể
+### 5.1. Specific Technical Questions
 
-**Metrics có đủ để hành động?** Nếu metric cho thấy consumer count về 0 ngay sau rollout và order backlog tăng, đó là tín hiệu mạnh để kiểm tra worker health; chưa đủ để quy kết lỗi do rollout.
+**Are metrics enough to act?** If metrics show consumer count dropping to 0 right after a rollout and order backlog climbing, that is a strong signal to check worker health; it is not yet enough to blame the rollout alone.
 
-**Traces có đại diện không?** Tracing thường lấy mẫu. Một trace có lỗi downstream không chứng minh đó là cơ chế cho toàn bộ sự cố. Đối chiếu số lượng tổng thể và các nhóm request.
+**Are traces representative?** Tracing is typically sampled. A single trace showing downstream errors does not prove that mechanism accounts for the entire incident. Cross-check aggregate counts and request cohorts.
 
-**Logs có thể bị trễ không?** Có. So thời điểm sự kiện với thời điểm ingest; “chưa thấy log” chỉ thành phản chứng khi đường logging thực sự đủ bao phủ.
+**Can logs be delayed?** Yes. Compare event time against ingest time; "no logs seen" becomes counter-evidence only when the logging path has verified coverage.
 
-**Truy vấn DB có cần thiết?** Chỉ khi câu hỏi nghiệp vụ không thể trả lời từ các nguồn ít tác động hơn. Ưu tiên truy vấn có index, giới hạn row/cửa sổ, replica được phép sử dụng hoặc báo cáo đã chuẩn hóa. Không tự đoán rằng replica luôn nhất quán tức thời.
+**Is a DB query necessary?** Only when the business question cannot be answered from lower-impact sources. Prefer indexed queries, row/window limits, approved replicas, or pre-built reports. Never assume a replica is instantaneously consistent.
 
-**Rollback có đồng nghĩa an toàn?** Không luôn. Cần xem tính tương thích schema, hợp đồng message, trạng thái đang xử lý, thay đổi dữ liệu, bộ nhớ đệm, phiên bản client và khả năng rollback từng phần.
+**Is rollback always safe?** Not always. Check schema compatibility, message contracts, in-flight states, data changes, caches, client versions, and partial rollback behavior.
 
-## 6. Ca thực hành: API trả thành công nhưng đơn hàng không được xác nhận
+## 6. Practice Case: API Returns Success While Orders Go Unconfirmed
 
-> **Toàn bộ số liệu, tên hệ thống và mốc thời gian trong ca này đều giả định**, dùng để minh họa việc ưu tiên phép kiểm tra trong một incident.
+> **All metrics, system names, and timestamps in this case are hypothetical**, illustrating check prioritization during an incident.
 
-### 6.1. Bối cảnh và tác động
+### 6.1. Context and Impact
 
-Một nền tảng thương mại điện tử có chuỗi xử lý:
+An e-commerce platform has the following processing chain:
 
 ```mermaid
 flowchart LR
-    U[Khách hàng] --> A[POST /orders]
+    U[Customer] --> A[POST /orders]
     A --> D[(order-db)]
     A --> Q[[order-events queue]]
     Q --> W[order-worker]
@@ -240,189 +240,188 @@ flowchart LR
     N --> U
 ```
 
-API trả `202 Accepted` sau khi ghi nhận yêu cầu và đưa sự kiện vào queue. **Thành công nghiệp vụ** chỉ được xác nhận khi worker xử lý xong, trạng thái đơn hợp lệ và khách hàng nhận xác nhận phù hợp.
+The API returns `202 Accepted` after recording the request and publishing an event to the queue. **Business success** is achieved only when the worker completes processing, the order state is valid, and the customer receives proper confirmation.
 
-Lúc **14:06**, bộ phận hỗ trợ báo nhiều đơn vẫn ở trạng thái `pending`. Tỷ lệ đơn được hoàn tất trong khung theo dõi 5 phút giảm từ khoảng **99,2% xuống 76%**, trong khi HTTP `202` của `POST /orders` không tăng lỗi. Queue lag tăng nhanh. Một bản phát hành `order-worker` đã bắt đầu lúc **14:00**.
+At **14:06**, support reports many orders stuck in `pending`. The order completion rate in the 5-minute monitoring window fell from around **99.2% to 76%**, while `POST /orders` HTTP `202` responses show no error spike. Queue lag is growing rapidly. An `order-worker` release began at **14:00**.
 
-Người điều phối chưa biết sự cố do worker dừng, do downstream chậm hay do producer gửi message tăng. Một số kỹ sư đề xuất phát lại queue, người khác muốn truy vấn toàn bộ cơ sở dữ liệu.
+The coordinator does not yet know if workers stopped, downstream slowed down, or producer traffic surged. Some engineers propose replaying the queue; others want to query the entire database.
 
-### 6.2. Ưu tiên ban đầu
+### 6.2. Initial Prioritization
 
-Nhóm lập bảng trước khi thao tác:
+The team builds a table before acting:
 
-| Thứ tự | Phép kiểm tra | Lý do về tác động – thời gian – an toàn |
+| Rank | Check | Impact – Time – Safety Rationale |
 | --- | --- | --- |
-| **1** | Đối chiếu order completion SLI, enqueue rate, consume rate và queue lag trên dashboard hiện có | Kiểm tra ngay ảnh hưởng người dùng và vị trí nghẽn; nhanh, không chạm dữ liệu |
-| **2** | Kiểm tra consumer active, restart/ready và deploy timeline của `order-worker` | Phân biệt worker dừng với backlog do tải; ít rủi ro |
-| **3** | Lọc log lỗi worker trong 10 phút gần sự cố, lấy mẫu vài trace/correlation ID | Kiểm chứng cơ chế; giới hạn tải truy vấn và dữ liệu |
-| **4** | Kiểm tra cấu hình mới so với bản trước và điều kiện rollback | Chuẩn bị giảm thiểu khi có bằng chứng; chỉ đọc |
-| **Hoãn** | Full scan `order-db` để đếm mọi trạng thái | Nặng trên production, có thể không cần để phân biệt nguyên nhân ban đầu |
-| **Không thử trực tiếp** | Replay toàn bộ DLQ hoặc sửa trạng thái `pending` hàng loạt | Có nguy cơ xử lý trùng, thu tiền lặp và làm tải xấu đi |
+| **1** | Compare order completion SLI, enqueue rate, consume rate, and queue lag on existing dashboards | Immediately checks real user impact and async bottleneck location; fast, touches no data |
+| **2** | Check active consumers, restarts/readiness, and `order-worker` deploy timeline | Separates stopped workers from load backlog; low risk |
+| **3** | Filter worker error logs within 10 minutes around the incident; sample a few traces/correlation IDs | Verifies mechanism; bounds query load and data exposure |
+| **4** | Compare new config vs. previous version and rollback readiness | Prepares mitigation once evidence aligns; read-only |
+| **Defer** | Full scan of `order-db` to count all statuses | Heavy on production, likely unnecessary to separate initial causes |
+| **Do not test directly** | Replay entire DLQ or bulk-update `pending` statuses | Risks duplicate processing, double charging, and worsening load |
 
-Không có phép kiểm tra nào được mặc định “chắc chắn chỉ mất 2 phút”. Người điều phối đánh giá lại theo nguồn telemetry sẵn có và lưu lượng thực.
+No check is assumed "guaranteed to take only 2 minutes." The coordinator re-evaluates based on available telemetry sources and real traffic.
 
-### 6.3. Kết quả và lần xếp hạng thứ hai
+### 6.3. Results and Second Ranking Pass
 
-**14:09:** Dashboard cho thấy enqueue rate vẫn gần **200 message/phút**, consume rate giảm xuống gần **0**, consumer active từ **4 xuống 0**. Điều này làm giả thuyết “producer tăng lưu lượng” yếu đi và hướng điều tra sang consumer.
+**14:09:** Dashboards show enqueue rate steady near **200 messages/min**, consume rate near **0**, and active consumers dropped from **4 to 0**. This weakens the "producer traffic surge" hypothesis and points toward consumers.
 
-**14:11:** Trạng thái deployment cho thấy các pod worker mới liên tục không đạt readiness. Log có cấu trúc của worker ghi lỗi khởi tạo vì thiếu biến cấu hình `PAYMENT_STATUS_ENDPOINT` trong phiên bản mới. Bản cấu hình trước có giá trị tương ứng; phạm vi thay đổi khớp với thời điểm consumer ngừng hoạt động. Giả thuyết “worker không chạy sau rollout” được ủng hộ mạnh, nhưng vẫn cần kiểm tra rằng thiếu cấu hình chính là cơ chế khiến process không ready.
+**14:11:** Deployment status shows new worker pods repeatedly failing readiness. Structured worker logs record a startup error due to missing configuration variable `PAYMENT_STATUS_ENDPOINT` in the new release. The previous configuration contained the value; the change scope aligns with when consumers stopped. The "worker failed to start after rollout" hypothesis is strongly supported, though we still verify the missing config is the actual mechanism preventing readiness.
 
-**14:12:** Vì số đơn pending tăng, Incident Commander chọn một biện pháp **rollback worker về phiên bản/cấu hình đã biết tương thích**, theo quy trình đã kiểm chứng. Người vận hành kiểm tra schema/message compatibility và thông số triển khai trước khi thực hiện. Nhóm khác tiếp tục đo tác động người dùng; việc đọc traces chuyên sâu không còn ở đầu danh sách, vì đã có quyết định giảm thiểu rõ ràng.
+**14:12:** With pending orders rising, the Incident Commander selects **rolling back the worker to a known-compatible version/config** per verified procedure. Operations checks schema/message compatibility and rollout settings first. Another team member continues monitoring user impact; deep trace reading drops from the top of the list because a clear mitigation decision is made.
 
-**14:19:** Consumer active trở lại, consume rate tăng và queue lag bắt đầu giảm; tỷ lệ hoàn tất đơn cũng cải thiện. Tuy nhiên, còn những đơn `pending` và có khả năng message đang retry. Đội **chưa tuyên bố phục hồi hoàn toàn**.
+**14:19:** Active consumers return, consume rate rises, and queue lag begins dropping; order completion rate also improves. However, `pending` orders remain and retries may be occurring. The team **does not declare full recovery yet**.
 
-**14:30:** Sau một khoảng theo dõi phù hợp với lưu lượng, backlog được xử lý có kiểm soát. Đội đối soát trạng thái đơn và lịch sử xử lý, kiểm tra idempotency, các giao dịch chưa rõ kết quả và khách hàng chưa nhận xác nhận. Chỉ sau khi kết quả nghiệp vụ ổn định và các trường hợp tồn được xử lý theo runbook, đội mới xác nhận mức độ khôi phục.
+**14:30:** After an observation window suited to traffic, the backlog drains cleanly. The team reconciles order states and processing history, checks idempotency, indeterminate transactions, and unnotified customers. Only once business outcomes stabilize and backlogged cases are handled per runbook does the team confirm recovery level.
 
-### 6.4. Vì sao thứ tự này hiệu quả?
+### 6.4. Why Did This Order Work?
 
-Các phép kiểm tra đầu tiên trả lời **có cần hành động ngay không**, **chuỗi xử lý dừng ở đâu**, và **cơ chế nào được ủng hộ**, trong khi không làm xấu thêm backlog. Truy vấn DB rộng hoặc replay toàn bộ queue không giúp quyết định rollback nhanh bằng consumer metrics và lỗi khởi tạo, lại có rủi ro lớn hơn.
+The first checks answered **whether immediate action is needed**, **where the pipeline stopped**, and **which mechanism is supported**, without worsening the backlog. Broad DB queries or full queue replays would not support a rollback decision as quickly as consumer metrics and startup errors, while carrying far higher risk.
 
-Bằng chứng trước/sau rollback hỗ trợ kết luận rằng thiếu cấu hình là **yếu tố trực tiếp làm worker không ready** trong ví dụ. Phần điều tra sâu sau incident vẫn cần trả lời: tại sao pipeline không phát hiện cấu hình thiếu, vì sao không có cảnh báo consumer count/queue lag sớm hơn, và liệu runbook có hướng dẫn kiểm tra compatibility trước rollback hay không.
+Pre- and post-rollback evidence supports the conclusion that the missing config was a **direct factor keeping workers unready** in this example. Deeper post-incident investigation must still answer: why the pipeline did not catch the missing config, why consumer count/queue lag alerts did not fire sooner, and whether runbooks instruct compatibility checks before rollback.
 
-## 7. Mẫu đánh giá phép kiểm tra trên thực tế
+## 7. Practical Check Evaluation Template
 
-Ghi ngắn cho mỗi candidate, đủ để người trực khác hiểu tại sao nên thực hiện:
+Write a short entry per candidate, clear enough for another responder to see why to run it:
 
 ```yaml
-# Ví dụ bản ghi trong sổ incident; không phải cấu hình production
+# Example entry in incident notebook; not a production configuration
 test_id: T-03
-question: "Consumer dừng do rollout hay bị chậm vì downstream?"
-hypotheses: ["worker không ready", "downstream chậm"]
+question: "Did consumers stop due to rollout or slow down due to downstream?"
+hypotheses: ["worker not ready", "slow downstream"]
 predicted_signal: >
-  Nếu worker không ready, active consumers giảm,
-  restart/readiness lỗi và logs có startup errors.
-source: "Dashboard worker health + log đã lọc theo service/time"
-impact_relevance: "Cao: liên quan trực tiếp đến order completion"
-time_to_decision: "Khoảng vài phút nếu telemetry sẵn có"
-production_risk: "Thấp, truy vấn quan sát có giới hạn"
+  If worker is not ready, active consumers drop,
+  restarts/readiness fail, and logs show startup errors.
+source: "Worker health dashboard + service/time-filtered logs"
+impact_relevance: "High: directly tied to order completion"
+time_to_decision: "A few minutes if telemetry is available"
+production_risk: "Low, bounded read-only observation"
 safety_conditions:
-  - "Không bật debug logging toàn bộ"
-  - "Lọc thời gian, số mẫu và che dữ liệu nhạy cảm"
-stop_condition: "Đủ bằng chứng phân biệt hoặc nguồn dữ liệu không đáng tin"
+  - "Do not enable global debug logging"
+  - "Filter time, sample count, and mask sensitive data"
+stop_condition: "Sufficient differentiating evidence or untrustworthy data source"
 owner: "Investigator A"
-next_decision: "Xem điều kiện rollback nếu worker không ready"
+next_decision: "Check rollback readiness if worker is not ready"
 ```
 
-Mẫu có thể rút gọn trong incident gấp. Điều cốt lõi là mỗi phép kiểm tra có một **câu hỏi quyết định**, **dự đoán**, **rủi ro được nhận biết**, **điểm dừng** và **người chịu trách nhiệm**.
+The template can be shortened during urgent incidents. What matters is that every check has a **decision question**, **prediction**, **identified risk**, **stop point**, and **owner**.
 
-### 7.1. Ví dụ truy vấn đọc metrics có mục tiêu
+### 7.1. Targeted Metrics Query Examples
 
-Giả sử metric Prometheus có tên và nhãn như bên dưới. Đây là **truy vấn minh họa**, cần điều chỉnh theo loại metric, instrumentation, đơn vị và nhãn của hệ thống thật:
+Assume Prometheus metrics with the names and labels below. These are **illustrative queries** and must be adapted to actual metric types, instrumentation, units, and labels:
 
 ```promql
-# Rate message được producer đưa vào queue trong 5 phút
+# Rate of messages published to queue by producers over 5 minutes
 sum(rate(queue_messages_published_total{
   queue="order-events"
 }[5m]))
 ```
 
 ```promql
-# Rate message consumer xử lý thành công
+# Rate of messages successfully processed by consumers
 sum(rate(queue_messages_processed_total{
   queue="order-events", result="success"
 }[5m]))
 ```
 
 ```promql
-# Số message chờ xử lý (giả định gauge có sẵn)
+# Messages waiting to be processed (assuming gauge exists)
 sum(queue_messages_ready{
   queue="order-events"
 })
 ```
 
-Đừng dùng phép trừ published rate và successful processed rate như phép đo tuyệt đối số message đang tồn nếu hệ thống còn retry, requeue, dead-letter, message trùng, batch hoặc số liệu bị trễ. Cần hiểu ngữ nghĩa của broker và định nghĩa metric; ở một số hệ thống, message `in-flight` không nằm trong `ready` nhưng vẫn đang chờ hoàn thành.
+Do not subtract `published` rate and `successful processed` rate as an exact measure of pending messages if the system has retries, requeues, dead-lettering, duplicates, batching, or telemetry lag. Understand broker semantics and metric definitions; in some systems, `in-flight` messages are excluded from `ready` yet still awaiting completion.
 
-Nếu dashboard metrics bị gián đoạn, có thể dùng log/telemetry của broker và worker với phạm vi truy vấn nhỏ. Nếu cả hai thiếu, ghi “chưa biết” và cập nhật mức tin cậy thay vì khẳng định consumer đã ngừng chỉ vì không thấy metric.
+If metric dashboards fail, use broker and worker logs/telemetry with small query scopes. If both are missing, record "unknown" and update confidence rather than claiming consumers stopped solely because a metric is absent.
 
-## 8. Ưu tiên trong Incident Command và truyền thông
+## 8. Prioritization in Incident Command and Communications
 
-Trong sự cố nghiêm trọng, có thể phân vai:
+In severe incidents, roles can be divided as follows:
 
-| Vai trò | Trách nhiệm về thứ tự kiểm tra |
+| Role | Responsibility for Check Sequencing |
 | --- | --- |
-| **Incident Commander (IC)** | Giữ ưu tiên theo tác động người dùng, phân công người, quyết định hướng giảm thiểu, tránh thay đổi xung đột. |
-| **Investigator** | Đề xuất giả thuyết, lựa chọn phép kiểm tra có giá trị phân biệt, báo mức chắc chắn và dữ kiện thiếu. |
-| **Operations/Remediation lead** | Xem rủi ro, quyền hạn, compatibility, thực thi thay đổi theo runbook, giám sát guardrails và đường rollback. |
-| **Communications lead** | Thông báo tác động, hành động, điều đã biết/chưa biết, cập nhật định kỳ mà không phóng đại nguyên nhân. |
-| **Scribe** | Lưu timeline, phép đo, quyết định chọn/hoãn phép kiểm tra, thời điểm thay đổi và kết quả trước/sau. |
+| **Incident Commander (IC)** | Keep focus on user impact, assign responders, decide mitigation direction, prevent conflicting changes. |
+| **Investigator** | Propose hypotheses, select high-differentiation checks, report confidence and missing data. |
+| **Operations/Remediation lead** | Review risk, authority, compatibility, execute changes per runbook, monitor guardrails and rollback path. |
+| **Communications lead** | Report impact, actions, knowns/unknowns, provide periodic updates without overstating cause. |
+| **Scribe** | Log timeline, measurements, decisions to run/defer checks, change timestamps, and before/after outcomes. |
 
-Khi ít người, một cá nhân có thể kiêm vai trò. Vẫn cần chỉ rõ **ai được thay đổi production** và **ai quyết định khi phép kiểm tra hoặc biện pháp giảm thiểu phải dừng**.
+When staffing is small, one person may hold multiple roles. Still specify **who is allowed to alter production** and **who decides when a check or mitigation must stop**.
 
-Ví dụ thông báo lúc đang phân loại:
+Example update during triage:
 
-> **14:10 – Đang điều tra và giảm thiểu:** Người dùng có thể nhận xác nhận đơn chậm từ khoảng 14:06, dù API tạo đơn vẫn phản hồi. Dữ liệu cho thấy tốc độ xử lý hàng đợi giảm rõ rệt; đội đang kiểm tra trạng thái consumer và các thay đổi triển khai gần đây. Chưa có kết luận nguyên nhân gốc. Đội ưu tiên khôi phục luồng xử lý đơn an toàn và sẽ tiếp tục cập nhật tình trạng giao dịch đang chờ.
+> **14:10 – Investigating and mitigating:** Users may experience delayed order confirmations since around 14:06, even though the order creation API still responds. Data shows queue processing speed dropped sharply; the team is checking consumer status and recent deployment changes. No root cause is concluded yet. The team is prioritizing safe restoration of the order pipeline and will continue updating on pending transactions.
 
-Ví dụ sau giảm thiểu:
+Example after mitigation:
 
-> **14:21 – Đang xác nhận khôi phục:** Consumer đã hoạt động trở lại sau biện pháp rollback, backlog bắt đầu giảm và tỷ lệ hoàn tất đơn cải thiện. Một số giao dịch còn chờ đối soát; đội tiếp tục theo dõi trạng thái cuối và đảm bảo không xử lý trùng trước khi công bố phục hồi hoàn toàn.
+> **14:21 – Verifying recovery:** Consumers are active again following rollback, backlog is beginning to drain, and order completion rate is improving. Some transactions remain pending reconciliation; the team continues tracking final states and ensuring no duplicate processing before declaring full recovery.
 
-Mục tiêu truyền thông là để các bên hiểu **ảnh hưởng**, **việc đang làm**, **mức độ chắc chắn** và **bước xác nhận tiếp theo**. Không công bố “đã sửa xong” chỉ vì health check xanh nếu người dùng vẫn chưa hoàn thành hành trình.
+Communication aims to align stakeholders on **impact**, **ongoing actions**, **certainty**, and **next verification steps**. Never announce "fixed" solely because health checks are green if users still cannot complete the journey.
 
-## 9. Điều gì khiến thứ tự ưu tiên phải thay đổi?
+## 9. What Triggers Re-Prioritization?
 
-Thứ tự kiểm tra cần được làm mới khi xuất hiện một trong các tín hiệu:
+Check ordering must be refreshed whenever one of these signals appears:
 
-- **Tác động đổi mức:** tỷ lệ lỗi tăng nhanh, thêm nhóm khách hàng bị ảnh hưởng, xuất hiện khả năng thất thoát dữ liệu hoặc sai lệch giao dịch.
-- **Thời gian kéo dài:** phép thử chờ quá lâu, không đủ mẫu, metric pipeline trễ hoặc một hướng có lợi ích quyết định thấp.
-- **Rủi ro thay đổi:** hệ thống gần mức bão hòa; một truy vấn trước đó an toàn giờ có thể tạo tải không chấp nhận được.
-- **Có biện pháp giảm thiểu tốt hơn:** một rollback/traffic switch đã được chuẩn hóa có thể giảm tác động nhanh hơn tiếp tục điều tra toàn diện.
-- **Bằng chứng trái dự đoán:** một giả thuyết yếu đi và hướng mới có độ phân biệt cao hơn.
-- **Đã khôi phục phần lớn:** chuyển trọng tâm sang backlog, trạng thái giao dịch, tính nhất quán và phân tích sâu sau sự cố.
+- **Impact changes:** error rate climbs rapidly, more customer segments are affected, or signs of data loss or transaction corruption emerge.
+- **Duration stretches:** a test waits too long, sample size is insufficient, metric pipelines lag, or a path yields low decision value.
+- **Risk changes:** the system approaches saturation; a previously safe query now creates unacceptable load.
+- **Better mitigation appears:** a standardized rollback or traffic shift can reduce impact faster than continuing exhaustive diagnostics.
+- **Evidence contradicts prediction:** a hypothesis weakens and a new direction offers higher differentiation.
+- **Substantial recovery achieved:** shift focus to backlog, transaction states, consistency, and post-incident deep dive.
 
-Với mỗi lần đổi ưu tiên, lưu lý do và người ra quyết định. Điều này vừa giảm nhầm lẫn trên bridge call, vừa giúp postmortem sau đó xem đội đã có thông tin gì ở từng thời điểm.
+For every reprioritization, log the reason and decision maker. This reduces confusion on the bridge call and helps the postmortem see what information the team had at each point.
 
-### 9.1. Các sai lầm thường gặp
+### 9.1. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chọn phép thử theo công cụ quen tay | Bỏ qua dữ liệu tác động trực tiếp, mất thời gian vào vùng không liên quan | Bắt đầu với hành trình người dùng và câu hỏi cần quyết định |
-| Ưu tiên phép thử nhanh nhất | Có kết quả sớm nhưng không đổi hành động | Xem giá trị phân biệt và thời gian đến quyết định |
-| Xem thử nghiệm chủ động là bằng chứng tốt hơn | Gây thêm lỗi và biến nhiều điều kiện cùng lúc | Ưu tiên metrics, traces, logs và config diff trước |
-| Tin rằng “read-only” luôn vô hại | Tăng tải DB/observability, lộ dữ liệu | Giới hạn truy vấn, phân quyền và xem tác dụng phụ |
-| Chạy nhiều thay đổi sản xuất cùng lúc | Khó quy kết tác dụng, tăng rủi ro chồng chéo | Phối hợp qua IC, một thay đổi có owner và timeline rõ |
-| Chọn một trace để đại diện toàn bộ incident | Sai lệch do sampling, route và vùng | Đối chiếu metric và đủ nhóm request |
-| Tập trung tìm root cause khi ảnh hưởng đang tăng | Phục hồi chậm dù có biện pháp đã biết an toàn | Giảm thiểu song song với điều tra theo severity |
-| Xem dashboard xanh là đã phục hồi | Bỏ sót backlog, giao dịch đang treo và lỗi nghiệp vụ | Đo SLI đầu-cuối, đối soát dữ liệu và theo dõi ổn định |
+| Picking checks by favorite tool | Misses direct impact data; wastes time in unrelated areas | Start with user journey and decision question |
+| Always picking the fastest check | Early results that do not change actions | Weigh differentiating value and time to decision |
+| Treating active experiments as better evidence | Induces extra errors and changes multiple conditions | Check metrics, traces, logs, and config diffs first |
+| Believing "read-only" is always harmless | Overloads DB/observability, leaks data | Bound queries, permissions, and check side effects |
+| Running multiple production changes concurrently | Cannot attribute effects; raises collision risk | Coordinate via IC; one change with clear owner and timeline |
+| Treating one trace as representative of the whole incident | Biased by sampling, route, and region | Cross-check aggregate metrics and diverse cohorts |
+| Focusing on root cause while impact grows | Slow recovery despite known-safe actions | Mitigate in parallel with investigation per severity |
+| Treating green dashboards as recovered | Misses backlogs, stuck transactions, and business errors | Measure end-to-end SLIs, reconcile data, and monitor stability |
 
-## 10. Checklist trực on-call
+## 10. On-Call Checklist
 
-Trước khi thực hiện một phép kiểm tra hoặc biện pháp giảm thiểu:
+Before running a check or mitigation action:
 
-- [ ] Đã mô tả **hành trình người dùng bị ảnh hưởng**, phạm vi, thời điểm và severity theo quy trình của tổ chức.
-- [ ] Đã nêu rõ **quyết định nào phụ thuộc kết quả** phép kiểm tra.
-- [ ] Đã viết giả thuyết, dự đoán và bằng chứng có thể ủng hộ hoặc làm yếu giả thuyết.
-- [ ] Đã xem phép kiểm tra giúp phân biệt những giả thuyết nào, hay chỉ cung cấp thêm dữ liệu không hành động được.
-- [ ] Đã ước tính thời gian đến **quyết định**, bao gồm chuẩn bị, telemetry lag và đánh giá kết quả.
-- [ ] Đã rà rủi ro về tải, dữ liệu, blast radius, privacy, quyền hạn và khả năng rollback; **không vượt cổng an toàn**.
-- [ ] Đã chọn phép kiểm tra có phạm vi hẹp nhất đủ trả lời câu hỏi; có owner và điều kiện dừng.
-- [ ] Các phép quan sát độc lập được phân công song song khi phù hợp; các thay đổi production được điều phối.
-- [ ] Đã cập nhật bảng bằng chứng và thứ tự ưu tiên khi tác động, thời gian hoặc độ chắc chắn thay đổi.
-- [ ] Sau giảm thiểu, đã xác nhận **kết quả nghiệp vụ đầu-cuối**, backlog, giao dịch tồn và độ ổn định trong khoảng quan sát phù hợp.
-- [ ] Đã ghi timeline, phép kiểm tra bị hoãn, nguyên nhân hoãn, giới hạn telemetry và cải tiến cần đưa vào runbook/postmortem.
+- [ ] Described the **affected user journey**, scope, timestamp, and severity per organizational policy.
+- [ ] Stated explicitly **which decision depends on the check result**.
+- [ ] Wrote a hypothesis, predictions, and evidence that would support or weaken it.
+- [ ] Checked which hypotheses the test differentiates, versus merely producing non-actionable data.
+- [ ] Estimated time to **decision**, including setup, telemetry lag, and evaluation.
+- [ ] Reviewed risks to load, data, blast radius, privacy, permissions, and rollback capability; **did not bypass the safety gate**.
+- [ ] Selected the narrowest check sufficient to answer the question; assigned owner and stop condition.
+- [ ] Parallelized independent observations where appropriate; coordinated production mutations.
+- [ ] Updated evidence log and priorities whenever impact, time, or certainty changed.
+- [ ] After mitigation, verified **end-to-end business outcomes**, backlog, pending transactions, and stability over an adequate window.
+- [ ] Recorded timeline, deferred checks, deferral reasons, telemetry limits, and improvements for runbooks/postmortems.
 
-## 11. Bài tập thực hành và gợi ý
+## 11. Practice Exercises and Hints
 
-**Bài 1 – Chọn phép kiểm tra đầu tiên.** Một API báo lỗi 2% nhưng khách hàng không thể hoàn tất thanh toán trên mobile. Bạn có 5 phút để xác định phạm vi. Chọn giữa: đọc CPU toàn cluster, xem funnel thanh toán theo mobile/web và HTTP/transaction state, hoặc stress test payment gateway.
+**Exercise 1 – Pick the first check.** An API reports 2% errors, yet mobile customers cannot complete checkout. You have 5 minutes to determine scope. Choose between: checking cluster-wide CPU, reviewing the payment funnel by mobile/web and HTTP/transaction state, or stress-testing the payment gateway.
 
-**Gợi ý:** Ưu tiên funnel và trạng thái giao dịch để định vị tác động đầu-cuối; so mobile/web để giới hạn phạm vi. Stress test có rủi ro cao khi chưa biết tình hình, CPU cluster tổng hợp ít phân biệt lỗi nghiệp vụ.
+**Hint:** Prioritize the funnel and transaction states to locate end-to-end impact; compare mobile vs. web to bound scope. Stress testing carries high risk before knowing the situation, and aggregate cluster CPU poorly differentiates business logic failures.
 
-**Bài 2 – Phép kiểm tra nhanh nhưng không hữu ích.** Một truy vấn có thể trả về 10.000 log trong 30 giây, còn một dashboard mất 3 phút để phân biệt queue consumer dừng và downstream chậm. Chọn gì?
+**Exercise 2 – Fast but unhelpful check.** A query returns 10,000 log lines in 30 seconds, while a dashboard takes 3 minutes to distinguish stopped queue consumers from slow downstream dependencies. Which do you pick?
 
-**Gợi ý:** Nếu dashboard có dữ liệu đủ tin cậy và giúp đổi quyết định, nó có thể có giá trị cao hơn. Truy vấn log rộng dễ tạo nhiễu và tải; giới hạn truy vấn vào thời gian, service, error type và correlation ID khi cần.
+**Hint:** If the dashboard has reliable data and changes the decision, it likely has higher value. Broad log queries easily create noise and load; restrict log queries by time, service, error type, and correlation ID when needed.
 
-**Bài 3 – An toàn là cổng bắt buộc.** Để xác định retry có gây backlog hay không, một người đề xuất replay toàn bộ message từ DLQ trên production. Có nên làm ngay?
+**Exercise 3 – Safety as a hard gate.** To test whether retries caused a backlog, someone proposes replaying all DLQ messages in production. Should you do this right away?
 
-**Gợi ý:** Không. Replay có thể tạo side effect trùng và đẩy tải lên hệ thống đang suy giảm. Đầu tiên kiểm tra attempts, enqueue/consume rate, log retry và idempotency. Chỉ replay phục hồi theo runbook có giới hạn, quan sát, quyền hạn và điều kiện dừng, nếu thật sự cần thiết.
+**Hint:** No. Replay can cause duplicate side effects and push load onto a degraded system. First inspect attempt counts, enqueue/consume rates, retry logs, and idempotency. Run recovery replays only per runbook with rate limits, monitoring, authority, and stop conditions, if truly necessary.
 
-**Bài 4 – Ưu tiên sau rollback.** Sau rollback worker, consume rate tăng nhưng hàng nghìn đơn vẫn `pending`. Nên tiếp tục điều tra config diff sâu hay xác nhận trạng thái đơn?
+**Exercise 4 – Post-rollback priorities.** After rolling back the worker, consume rate rises, yet thousands of orders stay `pending`. Should you dig deeper into the config diff or verify order states first?
 
-**Gợi ý:** Với mục tiêu phục hồi, trước hết theo dõi backlog drain và hoàn thành trạng thái nghiệp vụ, đối soát giao dịch chưa chắc chắn. Phân tích chi tiết tại sao config bị thiếu có thể triển khai sau khi người dùng được bảo vệ; ghi rõ cả hai luồng công việc.
+**Hint:** For recovery goals, first monitor backlog drain and business state completion, and reconcile uncertain transactions. Detailed analysis of why the config was missing can proceed once users are protected; track both workstreams explicitly.
 
-**Bài 5 – Thay đổi mức độ tác động.** Ban đầu chỉ 0,2% request lỗi; trong khi đang đọc log, có bằng chứng mất dữ liệu ở một nhóm khách hàng. Điều gì phải đổi?
+**Exercise 5 – Impact escalates.** Initially only 0.2% of requests failed; while reading logs, evidence of data loss appears for one customer group. What must change?
 
-**Gợi ý:** Báo IC, đánh giá lại severity và đặt mục tiêu bảo toàn dữ liệu lên trước. Tạm dừng các phép thử có nguy cơ ghi thêm, cô lập theo runbook nếu phù hợp, thu thập bằng chứng thiết yếu và mở hướng khôi phục theo chính sách hiện hành.
+**Hint:** Notify the IC, re-evaluate severity, and put data preservation first. Pause checks that risk additional writes, isolate per runbook if appropriate, preserve essential evidence, and initiate recovery per current policy.
 
 ---
 
-**Ghi nhớ:** Khi chẩn đoán hệ thống, hãy chọn phép kiểm tra theo **tác động mà nó giúp xử lý**, **thời gian để ra quyết định** và **độ an toàn đối với dịch vụ đang suy giảm**. Loại các thao tác vượt rủi ro cho phép, ưu tiên thông tin phân biệt được giả thuyết, điều phối thay đổi qua Incident Command và liên tục cập nhật ưu tiên theo tình trạng người dùng. Chỉ xác nhận khôi phục khi kết quả nghiệp vụ đã ổn định; giữ lại bằng chứng và quyết định để cải tiến runbook, postmortem không đổ lỗi và diễn tập ứng phó.
-
+**Remember:** In system diagnostics, choose checks by the **impact they help resolve**, **time to decision**, and **safety for degraded services**. Exclude operations exceeding acceptable risk, prioritize hypothesis-differentiating information, coordinate changes through Incident Command, and continuously update priorities as user state evolves. Declare recovery only after business outcomes stabilize; retain evidence and decisions to improve runbooks, blameless postmortems, and drills.

@@ -1,34 +1,34 @@
-# Chuẩn bị kiến thức Linux, container, mạng và YAML cần cho thực hành Kubernetes
+# Preparing Linux, Container, Networking, and YAML Knowledge Needed for Kubernetes Practice
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trước khi thiết lập một cụm Kubernetes hoặc triển khai workload, người học cần nhận diện được các lớp hệ thống mà Kubernetes sử dụng: **Linux** cung cấp tiến trình, hệ thống tệp, tài nguyên và cơ chế cô lập; **container** đóng gói ứng dụng để chạy; **mạng** kết nối node, Pod, Service và người dùng; **YAML** biểu diễn tài nguyên cùng trạng thái mong muốn để Kubernetes điều phối.
+Before setting up a Kubernetes cluster or deploying workloads, learners need to recognize the system layers that Kubernetes relies on: **Linux** provides processes, filesystems, resources, and isolation mechanisms; **containers** package applications to run; **networking** connects nodes, Pods, Services, and users; and **YAML** represents resources along with their desired state for Kubernetes to orchestrate.
 
-Đây là nền tảng để tiếp tục học Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling, rồi thực hành triển khai, cập nhật, giám sát và khắc phục sự cố trên cluster một cách an toàn.
+This is the foundation for continuing to learn Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling, and then practicing deploying, updating, monitoring, and troubleshooting on a cluster safely.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc thông tin một máy Linux, kiểm tra tiến trình/dịch vụ, CPU, RAM, đĩa và log cơ bản.
-2. Phân biệt image, container, container runtime, Pod và vai trò của các tính năng cô lập trong nhân Linux.
-3. Giải thích IP, port, DNS, CIDR, định tuyến và đường đi kết nối giữa Pod với Service.
-4. Đọc và tự viết một manifest YAML hợp lệ, phân biệt *apiVersion*, *kind*, *metadata*, *spec*, *status*.
-5. Thực hiện một bài kiểm tra trước khi tạo cluster và dùng công cụ Kubernetes để quan sát lỗi theo từng lớp.
+1. Read information about a Linux machine and inspect processes/services, CPU, RAM, disk, and basic logs.
+2. Distinguish between image, container, container runtime, Pod, and the role of isolation features in the Linux kernel.
+3. Explain IP, port, DNS, CIDR, routing, and the connection path between a Pod and a Service.
+4. Read and write a valid YAML manifest on your own, distinguishing *apiVersion*, *kind*, *metadata*, *spec*, and *status*.
+5. Perform a pre-cluster-creation check and use Kubernetes tools to observe errors by layer.
 
-**Điều kiện thực hành:** dùng máy Linux/VM hoặc môi trường lab có quyền phù hợp; phần cuối cần thêm một cluster Kubernetes thử nghiệm và *kubectl*. Không cần quyền quản trị trên môi trường production để hoàn thành phần kiến thức nền.
+**Practice prerequisites:** use a Linux machine/VM or lab environment with appropriate permissions; the final part also requires a test Kubernetes cluster and *kubectl*. Administrative privileges on a production environment are not required to complete this foundational knowledge section.
 
-## 1. Bản đồ từ hệ điều hành đến workload Kubernetes
+## 1. Map from Operating System to Kubernetes Workload
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng / CI-CD<br/>kubectl, manifest YAML"]
-    A["Kubernetes API<br/>ghi nhận desired state"]
-    C["Control plane<br/>controller và scheduler"]
+    U["User / CI-CD<br/>kubectl, YAML manifests"]
+    A["Kubernetes API<br/>records desired state"]
+    C["Control plane<br/>controllers and scheduler"]
     N["Worker node"]
     K["kubelet"]
-    R["Container runtime<br/>qua CRI"]
-    P["Pod: một hoặc nhiều container"]
-    L["Linux kernel<br/>process, namespaces, cgroups, networking"]
-    NET["CNI / DNS / Service dataplane<br/>kết nối workload"]
+    R["Container runtime<br/>via CRI"]
+    P["Pod: one or more containers"]
+    L["Linux kernel<br/>processes, namespaces, cgroups, networking"]
+    NET["CNI / DNS / Service dataplane<br/>connects workloads"]
     U --> A
     A <--> C
     C --> N
@@ -39,35 +39,35 @@ flowchart TB
     P <--> NET
 ~~~
 
-Các khái niệm phải được tách bạch:
+These concepts must be kept distinct:
 
-- **Node:** một máy vật lý hoặc máy ảo làm thành viên cluster; thường chạy kubelet và container runtime.
-- **Container:** tiến trình ứng dụng chạy trong môi trường có cơ chế cô lập và giới hạn tài nguyên; container thường chia sẻ nhân Linux của host.
-- **Pod:** đơn vị triển khai nhỏ nhất Kubernetes quản lý; container trong cùng Pod chia sẻ không gian mạng và có thể giao tiếp qua *localhost*.
-- **Deployment:** khai báo cách duy trì và cập nhật một tập Pod qua ReplicaSet.
-- **Service:** cung cấp địa chỉ/điểm truy cập ổn định đến các Pod phù hợp với selector; khả năng phục vụ còn phụ thuộc endpoint và readiness.
-- **Kubernetes Namespace:** phạm vi logic cho nhiều đối tượng API. Khác với **Linux namespace**, là cơ chế nhân Linux cô lập tài nguyên của tiến trình.
+- **Node:** a physical or virtual machine that is a cluster member; typically runs kubelet and a container runtime.
+- **Container:** an application process running in an environment with isolation mechanisms and resource limits; containers usually share the host's Linux kernel.
+- **Pod:** the smallest deployable unit managed by Kubernetes; containers in the same Pod share a network namespace and can communicate over *localhost*.
+- **Deployment:** declares how to maintain and update a set of Pods via a ReplicaSet.
+- **Service:** provides a stable address/access point to Pods matching a selector; actual serving capability also depends on endpoints and readiness.
+- **Kubernetes Namespace:** a logical scope for many API objects. Different from a **Linux namespace**, which is a Linux kernel mechanism that isolates process resources.
 
-Kubernetes áp dụng mô hình **trạng thái mong muốn**: manifest mô tả mục tiêu, còn scheduler, controller và kubelet phối hợp làm trạng thái quan sát tiến gần mục tiêu. Vì vậy, khi một Pod chưa Ready, hãy tìm nguyên nhân ở lớp tương ứng thay vì chỉ gửi lại lệnh *apply*.
+Kubernetes uses a **desired state** model: manifests describe the target, while the scheduler, controllers, and kubelet coordinate to bring the observed state closer to the target. Therefore, when a Pod is not Ready, look for the cause at the corresponding layer instead of simply re-running *apply*.
 
-## 2. Linux: các thao tác cần biết trước khi làm việc với node
+## 2. Linux: Essential Operations Before Working with Nodes
 
-### 2.1. Shell, quyền truy cập và hệ thống tệp
+### 2.1. Shell, Permissions, and the Filesystem
 
-Các thao tác cơ bản nên thực hiện được:
+Basic operations you should be able to perform:
 
-| Kiến thức | Lệnh ví dụ | Mục đích |
+| Topic | Example Commands | Purpose |
 |---|---|---|
-| Nhận diện môi trường | *pwd*, *whoami*, *id*, *uname -r* | Biết thư mục hiện tại, danh tính, nhóm và phiên bản kernel. |
-| Xem thông tin hệ điều hành | *cat /etc/os-release* | Phân biệt bản phân phối Linux và cơ chế quản lý gói. |
-| Duyệt tệp và xem quyền | *ls -la*, *stat ten-tep*, *cat ten-tep* | Hiểu owner/group và các bit *rwx*. |
-| Tìm và lọc nội dung | *find*, *grep*, *less*, *tail* | Lần tìm cấu hình và log. |
-| Thống kê tài nguyên | *free -h*, *df -h*, *lsblk* | Kiểm tra RAM, dung lượng và ổ đĩa. |
-| Xem tiến trình | *ps aux*, *top* | Phân tích tiến trình tiêu thụ CPU/RAM. |
-| Xem dịch vụ | *systemctl status ten-dich-vu* | Kiểm tra dịch vụ khi host sử dụng systemd. |
-| Xem log | *journalctl -u ten-dich-vu* | Đọc log của dịch vụ systemd. |
+| Identify environment | *pwd*, *whoami*, *id*, *uname -r* | Know the current directory, identity, groups, and kernel version. |
+| View OS information | *cat /etc/os-release* | Distinguish the Linux distribution and package management mechanism. |
+| Browse files and permissions | *ls -la*, *stat filename*, *cat filename* | Understand owner/group and *rwx* bits. |
+| Search and filter content | *find*, *grep*, *less*, *tail* | Trace configurations and logs. |
+| Resource statistics | *free -h*, *df -h*, *lsblk* | Check RAM, disk space, and block devices. |
+| Inspect processes | *ps aux*, *top* | Analyze processes consuming CPU/RAM. |
+| Inspect services | *systemctl status service-name* | Check services when the host uses systemd. |
+| View logs | *journalctl -u service-name* | Read logs of a systemd service. |
 
-Ví dụ khảo sát một node Linux:
+Example of inspecting a Linux node:
 
 ~~~bash
 whoami
@@ -81,78 +81,78 @@ ip -br address
 ip route
 ~~~
 
-Hãy tự trả lời: máy đang dùng hệ điều hành gì, có bao nhiêu RAM còn khả dụng, phân vùng chứa dữ liệu còn bao nhiêu dung lượng, địa chỉ IP nào thuộc giao diện mạng chính và default route đi qua đâu?
+Answer for yourself: what OS is the machine running, how much RAM is available, how much free space remains on the data partition, which IP address belongs to the primary network interface, and where does the default route go?
 
-**Quyền Linux:** người dùng thường có thể đọc thông tin cơ bản, nhưng thay đổi dịch vụ, mạng, firewall hoặc thư mục hệ thống cần quyền quản trị. *sudo* nâng quyền cho một lệnh, vì vậy chỉ dùng khi thật sự cần và đã hiểu tác động. Cấu hình *kubeconfig* có thể chứa chứng thư, khóa hoặc token; không đăng công khai tệp này hay log lộ credential.
+**Linux permissions:** regular users can usually read basic information, but modifying services, networking, firewalls, or system directories requires administrative privileges. *sudo* elevates privileges for a single command, so use it only when truly necessary and after understanding its impact. A *kubeconfig* file may contain certificates, keys, or tokens; never publicly post this file or logs that expose credentials.
 
-### 2.2. Tiến trình, systemd và log
+### 2.2. Processes, systemd, and Logs
 
-Trên node Kubernetes cài theo mô hình truyền thống, *kubelet* chạy như một dịch vụ host, còn các container được runtime quản lý. Tùy bản phân phối và cách cài, thành phần hoặc tên dịch vụ có thể khác.
+On a Kubernetes node installed using a traditional model, *kubelet* runs as a host service, while containers are managed by the runtime. Depending on the distribution and installation method, components or service names may differ.
 
 ~~~bash
-# Chỉ có ý nghĩa trên máy có cài kubelet và dùng systemd
+# Only meaningful on a machine with kubelet installed and using systemd
 systemctl status kubelet
 systemctl status containerd
 
-# Xem log khi được cấp quyền truy cập
+# View logs when granted access permissions
 journalctl -u kubelet --since "15 minutes ago" --no-pager
 ~~~
 
-Khi kubelet không hoạt động, câu hỏi cần kiểm tra là dịch vụ có đang chạy không, có lỗi kết nối API server không, container runtime có sẵn sàng không và máy có thiếu tài nguyên không. Không nên khởi động lại hàng loạt dịch vụ khi chưa hiểu log lỗi.
+When kubelet is not working, the questions to check are whether the service is running, whether there are errors connecting to the API server, whether the container runtime is ready, and whether the machine is out of resources. Do not restart services en masse before understanding the error logs.
 
-### 2.3. Tài nguyên và các cơ chế Linux đứng sau container
+### 2.3. Resources and the Linux Mechanisms Behind Containers
 
-Hai khả năng của nhân Linux đóng vai trò quan trọng:
+Two capabilities of the Linux kernel play an important role:
 
-- **Namespaces** cô lập góc nhìn của tiến trình đối với PID, mạng, mount, hostname, người dùng... Tùy cấu hình, container có thể không nhìn thấy toàn bộ tiến trình hay giao diện mạng của host.
-- **cgroups** theo dõi và giới hạn tài nguyên của một nhóm tiến trình, đặc biệt là CPU và bộ nhớ. Trong Kubernetes, *resources.requests* hỗ trợ quyết định scheduling; *resources.limits* ảnh hưởng cách runtime/kernel thực thi giới hạn khi được áp dụng. Request và limit là hai khái niệm khác nhau.
+- **Namespaces** isolate a process's view of PIDs, networking, mounts, hostname, users, etc. Depending on configuration, a container may not see all host processes or network interfaces.
+- **cgroups** track and limit resources of a group of processes, especially CPU and memory. In Kubernetes, *resources.requests* assists scheduling decisions; *resources.limits* affects how the runtime/kernel enforces limits when applied. Request and limit are two different concepts.
 
-Ví dụ, CPU request *100m* nghĩa là 0,1 CPU; memory request *128Mi* tương ứng 128 mebibyte. Khi bộ nhớ chạm giới hạn, container có thể bị kết thúc do OOM; nếu node thiếu tài nguyên, scheduler có thể không bố trí được Pod và Pod ở trạng thái Pending.
+For example, a CPU request of *100m* means 0.1 CPU; a memory request of *128Mi* corresponds to 128 mebibytes. When memory hits its limit, a container may be terminated due to OOM; if a node lacks resources, the scheduler may not be able to place the Pod and the Pod stays in the Pending state.
 
-Ổ đĩa cũng quan trọng: image/container layers, log và dữ liệu tạm tiêu thụ dung lượng node. PersistentVolume cung cấp cách gắn lưu trữ cho workload nhưng không có nghĩa dữ liệu ứng dụng được lưu trong etcd.
+Disk space is also important: image/container layers, logs, and temporary data consume node disk capacity. A PersistentVolume provides a way to attach storage for workloads, but that does not mean application data is stored in etcd.
 
-### 2.4. Các điều kiện host cần kiểm tra trước khi dựng cluster
+### 2.4. Host Conditions to Check Before Building a Cluster
 
-Trước một bài thực hành với *kubeadm*, *kind* hay *minikube*, hãy xác định:
+Before a lab with *kubeadm*, *kind*, or *minikube*, determine:
 
-- CPU, RAM, dung lượng đĩa và khả năng kết nối mạng phù hợp quy mô bài lab.
-- Phiên bản Linux/kernel, kiến trúc CPU và khả năng chạy container/ảo hóa tương ứng với công cụ đã chọn.
-- Hostname, địa chỉ IP, phân giải DNS và đồng bộ thời gian đáng tin cậy.
-- Runtime và driver được hỗ trợ; với *kubeadm*, kiểm tra container runtime tương thích CRI và cấu hình kubelet.
-- Cơ chế firewall và các cổng cần thiết theo **đúng** công cụ triển khai, network plugin và chính sách mạng.
-- Phương án swap và cgroups theo phiên bản Kubernetes/kubelet đang sử dụng. Không áp dụng máy móc quy tắc cũ “mọi cluster luôn phải tắt swap”: khả năng sử dụng swap phụ thuộc cấu hình và phiên bản.
+- CPU, RAM, disk capacity, and network connectivity suited to the lab's scale.
+- Linux/kernel version, CPU architecture, and container/virtualization capabilities corresponding to the chosen tool.
+- Reliable hostname, IP address, DNS resolution, and time synchronization.
+- Supported runtime and driver; with *kubeadm*, verify a CRI-compatible container runtime and kubelet configuration.
+- Firewall mechanisms and required ports according to the **exact** deployment tool, network plugin, and network policy.
+- Swap and cgroups approach according to the Kubernetes/kubelet version in use. Do not mechanically apply the old rule "every cluster must always disable swap": swap usage depends on configuration and version.
 
-Không tự thay đổi iptables, sysctl, swap hoặc vô hiệu hóa firewall trên một máy dùng chung chỉ để “cho lab chạy được”. Trước hết đọc yêu cầu của công cụ triển khai và xác minh nguyên nhân.
+Do not arbitrarily modify iptables, sysctl, swap, or disable the firewall on a shared machine just "to make the lab run." First read the requirements of the deployment tool and verify the cause.
 
-## 3. Container: từ image đến tiến trình được quản lý
+## 3. Containers: From Image to Managed Process
 
-### 3.1. Image, registry, container và runtime
+### 3.1. Image, Registry, Container, and Runtime
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Image | Gói bất biến theo nội dung, chứa filesystem và metadata cần chạy ứng dụng; thường được phân phối theo các layer. | Image Nginx trên registry. |
-| Registry | Dịch vụ lưu trữ/phân phối image. | Registry nội bộ hoặc registry công khai. |
-| Container | Một thể hiện đang chạy hoặc đã dừng được tạo từ image, với phần trạng thái ghi riêng. | Tiến trình Nginx đang phục vụ HTTP. |
-| Container runtime | Thành phần quản lý vòng đời container và phối hợp với kernel. | containerd, CRI-O, runtime cấp thấp như runc. |
-| CRI | Giao diện Kubernetes dùng để kubelet giao tiếp với runtime. | Kubelet làm việc với containerd qua CRI. |
+| Image | Content-addressable immutable package containing the filesystem and metadata needed to run an application; usually distributed in layers. | Nginx image on a registry. |
+| Registry | Service that stores/distributes images. | Private registry or public registry. |
+| Container | A running or stopped instance created from an image, with its own writable state layer. | Nginx process serving HTTP. |
+| Container runtime | Component that manages container lifecycle and coordinates with the kernel. | containerd, CRI-O, lower-level runtimes such as runc. |
+| CRI | Interface Kubernetes uses for kubelet to communicate with the runtime. | Kubelet works with containerd via CRI. |
 
 ~~~mermaid
 flowchart LR
-    D["Nguồn ứng dụng + Dockerfile"]
-    I["Build thành image"]
+    D["Application source + Dockerfile"]
+    I["Build into image"]
     G["Registry"]
     K["Kubelet"]
     R["Runtime (CRI)"]
-    P["Container trong Pod"]
+    P["Container in Pod"]
     D --> I --> G
     G -->|"pull"| R
-    K -->|"yêu cầu tạo / dừng"| R
+    K -->|"request create / stop"| R
     R --> P
 ~~~
 
-Kubernetes hiện đại giao tiếp với runtime qua CRI; **không nên mặc định mọi node phải có Docker Engine** hoặc cho rằng lệnh *docker ps* sẽ hiện đầy đủ Pod khi node sử dụng containerd. Trên node do bạn quản trị, *crictl* có thể giúp chẩn đoán CRI nếu được cấu hình; trên cluster quản lý, nên bắt đầu với Kubernetes API.
+Modern Kubernetes communicates with runtimes via CRI; **do not assume every node must have Docker Engine** or assume *docker ps* will list all Pods when a node uses containerd. On a node you administer, *crictl* can help diagnose CRI if configured; on a managed cluster, start with the Kubernetes API.
 
-### 3.2. Đọc Dockerfile ở mức nền tảng
+### 3.2. Reading a Dockerfile at a Foundational Level
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -163,18 +163,18 @@ EXPOSE 8080
 CMD ["python", "/app/app.py"]
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- *FROM* chọn image nền; *WORKDIR* đặt thư mục làm việc; *COPY* đưa tệp vào image.
-- *USER* chọn danh tính chạy tiến trình. Môi trường production nên tránh chạy root khi không cần.
-- *CMD* khai báo lệnh mặc định; ứng dụng cần tồn tại trong image và thực sự khởi động được.
-- *EXPOSE* là metadata mô tả cổng ứng dụng thường lắng nghe, **không tự công bố cổng lên host**.
+- *FROM* selects the base image; *WORKDIR* sets the working directory; *COPY* places files into the image.
+- *USER* chooses the identity running the process. Production environments should avoid running as root when unnecessary.
+- *CMD* declares the default command; the application must exist inside the image and actually be able to start.
+- *EXPOSE* is metadata describing the port the application typically listens on; **it does not automatically publish the port to the host**.
 
-Đây là ví dụ đọc Dockerfile, không phải ứng dụng hoàn chỉnh: cần có tệp *app.py* thực sự lắng nghe trên cổng 8080. Trong workload thật, cần quan tâm quản lý secret, image provenance, quét lỗ hổng, quyền filesystem và tag/digest rõ ràng.
+This is an example for reading a Dockerfile, not a complete application: an *app.py* file actually listening on port 8080 is needed. In real workloads, you also need to pay attention to secret management, image provenance, vulnerability scanning, filesystem permissions, and explicit tags/digests.
 
-### 3.3. Phân biệt thao tác local và thao tác trên cluster
+### 3.3. Distinguishing Local Operations from Cluster Operations
 
-Trên máy thực hành có Docker Engine, các lệnh sau giúp hiểu vòng đời container độc lập với Kubernetes:
+On a practice machine with Docker Engine, the following commands help illustrate the container lifecycle independently of Kubernetes:
 
 ~~~bash
 docker image ls
@@ -185,59 +185,59 @@ docker logs web-demo
 docker stop web-demo
 ~~~
 
-Nếu Docker chưa được cài hoặc không có quyền dùng daemon, bỏ qua bài thử này. Cổng 8080 phải chưa bị chiếm; phép ánh xạ *-p 127.0.0.1:8080:80* chỉ xuất bản lên loopback host để giảm phạm vi truy cập.
+If Docker is not installed or you lack permission to use the daemon, skip this exercise. Port 8080 must be free; the mapping *-p 127.0.0.1:8080:80* publishes only to host loopback to reduce access scope.
 
-Với Kubernetes, quá trình tương ứng diễn ra qua manifest Pod/Deployment, kubelet và runtime. Khi debug một ứng dụng, cần phân biệt ba trạng thái:
+With Kubernetes, the corresponding process happens through Pod/Deployment manifests, kubelet, and the runtime. When debugging an application, distinguish three states:
 
-- **ImagePullBackOff:** kubelet chưa kéo được image (tên/tag, registry, chứng thực hoặc kết nối).
-- **CrashLoopBackOff:** container đã được thử khởi chạy nhưng tiến trình thất bại lặp lại; xem log và cấu hình, không kết luận lỗi mạng ngay.
-- **Running nhưng chưa Ready:** tiến trình container có thể vẫn chạy nhưng readiness probe hoặc điều kiện sẵn sàng chưa đạt.
+- **ImagePullBackOff:** kubelet has not been able to pull the image (name/tag, registry, authentication, or connectivity).
+- **CrashLoopBackOff:** the container was attempted to start, but the process repeatedly fails; inspect logs and configuration rather than immediately concluding a network error.
+- **Running but not Ready:** the container process may still be running, but the readiness probe or readiness conditions have not been met.
 
-### 3.4. Những điều khác nhau giữa Pod và container
+### 3.4. Differences Between a Pod and a Container
 
-Một Pod có thể chứa một container chính và các container hỗ trợ. Container trong cùng Pod thường có chung IP và network namespace, vì vậy nếu hai container cùng lắng nghe một cổng TCP trên cùng IP, chúng có thể xung đột cổng. Chúng có thể dùng *localhost* để gọi nhau, nhưng hai Pod khác nhau **không** dùng *localhost* để giao tiếp với nhau.
+A Pod can contain a primary container and helper containers. Containers in the same Pod typically share an IP and network namespace, so if two containers listen on the same TCP port on the same IP, they can have a port conflict. They can use *localhost* to call each other, whereas two different Pods **cannot** use *localhost* to communicate with each other.
 
-Pod có vòng đời riêng; khi Pod bị thay thế, địa chỉ IP của Pod mới có thể khác. Ứng dụng cần liên lạc ổn định với một nhóm Pod nên dùng Service thay vì hard-code Pod IP.
+A Pod has its own lifecycle; when a Pod is replaced, the new Pod's IP address may be different. Applications needing stable communication with a group of Pods should use a Service instead of hard-coding Pod IPs.
 
-## 4. Mạng: kiến thức tối thiểu để hiểu Pod và Service
+## 4. Networking: Minimal Knowledge to Understand Pods and Services
 
-### 4.1. IP, subnet, CIDR, gateway và routing
+### 4.1. IP, Subnet, CIDR, Gateway, and Routing
 
-Địa chỉ IP nhận diện một giao diện ở lớp mạng. Prefix CIDR xác định phần mạng, ví dụ:
+An IP address identifies an interface at the network layer. A CIDR prefix defines the network portion, for example:
 
-| Ví dụ | Cách đọc |
+| Example | How to Read |
 |---|---|
-| 192.168.56.10/24 | Một địa chỉ thuộc mạng 192.168.56.0/24. |
-| 10.244.0.0/16 | Một dải thường được chọn làm ví dụ cho mạng Pod; không phải giá trị mặc định chung của Kubernetes. |
-| 10.96.0.0/12 | Một dải ví dụ thường gặp cho Service; cấu hình thực tế có thể khác. |
-| 127.0.0.1 | Loopback của network namespace đang chạy lệnh; trong container không mặc nhiên là host. |
+| 192.168.56.10/24 | An address belonging to the 192.168.56.0/24 network. |
+| 10.244.0.0/16 | A range commonly chosen as an example for a Pod network; not a universal Kubernetes default. |
+| 10.96.0.0/12 | A common example range for Services; actual configuration may vary. |
+| 127.0.0.1 | Loopback of the network namespace running the command; inside a container it is not the host by default. |
 
-Trên Linux:
+On Linux:
 
 ~~~bash
-ip -br address     # IP gắn với giao diện
-ip route           # bảng định tuyến, gồm default route
-ss -lnt            # các TCP port đang lắng nghe
+ip -br address     # IPs bound to interfaces
+ip route           # routing table, including default route
+ss -lnt            # listening TCP ports
 getent hosts localhost
 ~~~
 
-**Gateway** là điểm chuyển tiếp khi đích nằm ngoài subnet trực tiếp. **Routing** quyết định gói tin đi qua giao diện hoặc next hop nào. **NAT** có thể biến đổi địa chỉ/port khi lưu lượng đi qua một điểm chuyển tiếp; đó là cơ chế thường gặp ở các lớp ra/vào mạng và một số cách triển khai Service.
+A **Gateway** is the forwarding point when the destination lies outside the directly connected subnet. **Routing** decides which interface or next hop a packet traverses. **NAT** can translate addresses/ports as traffic passes through an intermediary point; this is a common mechanism at network ingress/egress layers and in some Service implementations.
 
-Khi lên kế hoạch dựng cluster, mạng node, Pod CIDR, Service CIDR và các mạng công ty/VPN phải được chọn để tránh xung đột hoặc chồng lấn gây định tuyến mơ hồ. Dải Pod/Service cụ thể phụ thuộc CNI và cách thiết lập cluster, không phải thông số cố định cho mọi môi trường.
+When planning a cluster build, the node network, Pod CIDR, Service CIDR, and corporate/VPN networks must be chosen to avoid conflicts or overlaps that cause ambiguous routing. Specific Pod/Service ranges depend on the CNI and cluster setup method, not fixed parameters for every environment.
 
-### 4.2. TCP, UDP, port và cách tìm lỗi
+### 4.2. TCP, UDP, Ports, and Troubleshooting
 
-IP xác định đích mạng; **port** giúp hướng lưu lượng tới dịch vụ. TCP hỗ trợ kết nối có trạng thái và truyền tin đáng tin cậy; UDP không có cơ chế đảm bảo tương tự ở lớp transport. HTTP có thể chạy qua nhiều transport/protocol stack khác nhau; HTTPS thường bảo vệ bằng TLS.
+IP identifies the network destination; **port** directs traffic to the service. TCP supports stateful connections and reliable delivery; UDP does not have a similar guarantee mechanism at the transport layer. HTTP can run over multiple transport/protocol stacks; HTTPS is typically protected with TLS.
 
-Khi một ứng dụng “không truy cập được”, hỏi lần lượt:
+When an application is "unreachable", ask in order:
 
-1. Tên miền có phân giải được IP không (*DNS*)?
-2. IP đích có tuyến đường đi đến được không (*routing* và network policies/firewall)?
-3. Dịch vụ có lắng nghe trên địa chỉ/port phù hợp không (*bind* và *listen*)?
-4. Kết nối có được thiết lập không, TLS có hợp lệ không?
-5. Ứng dụng trả HTTP status gì, có lỗi backend hoặc readiness không?
+1. Does the domain name resolve to an IP (*DNS*)?
+2. Is there a route to the destination IP (*routing* and network policies/firewalls)?
+3. Is the service listening on the appropriate address/port (*bind* and *listen*)?
+4. Is the connection established, and is TLS valid?
+5. What HTTP status does the application return, and is there a backend or readiness issue?
 
-Ví dụ các lệnh thăm dò trên một máy đã có công cụ:
+Example probing commands on a machine that already has the tools:
 
 ~~~bash
 getent hosts example.com
@@ -246,52 +246,52 @@ ss -lnt
 curl -v --max-time 5 https://example.com/
 ~~~
 
-Kết quả phụ thuộc mạng lab. Lệnh *curl* lỗi có thể phản ánh proxy, DNS, TLS, kết nối hoặc HTTP; cần đọc thông báo cụ thể. Không nên tự động diễn giải mọi timeout là “Kubernetes bị lỗi”.
+Results depend on the lab network. A failing *curl* command may reflect proxy, DNS, TLS, connectivity, or HTTP issues; read the specific message. Do not automatically interpret every timeout as "Kubernetes is broken."
 
-### 4.3. Mạng Kubernetes: Pod, CNI, DNS, Service
+### 4.3. Kubernetes Networking: Pod, CNI, DNS, Service
 
-Các lớp quan trọng:
+Important layers:
 
-- **Node network:** các máy control-plane/worker cần giao tiếp theo yêu cầu của mô hình triển khai.
-- **Pod network:** các Pod nhận IP từ cấu hình networking của cluster. **CNI plugin** thiết lập phần mạng cho Pod; chi tiết định tuyến/overlay và khả năng NetworkPolicy phụ thuộc plugin.
-- **Service:** thường cung cấp ClusterIP và cổng ảo để các client kết nối tới các Pod backend phù hợp; dataplane có thể do kube-proxy hoặc giải pháp khác thực thi.
-- **EndpointSlice:** ghi các endpoint được Service sử dụng; khi selector sai hoặc backend chưa đủ điều kiện nhận lưu lượng, Service có thể không có endpoint khả dụng.
-- **DNS:** dịch vụ DNS của cluster (thường là CoreDNS) giúp phân giải tên Service, ví dụ *web.foundations-lab.svc.cluster.local*.
-- **Ingress/Gateway/LoadBalancer/NodePort:** các cơ chế đưa lưu lượng từ bên ngoài tới ứng dụng, với cấu hình và hạ tầng bổ sung tùy loại. Không đồng nhất ClusterIP với IP truy cập từ Internet.
+- **Node network:** control-plane/worker machines need to communicate according to the deployment model's requirements.
+- **Pod network:** Pods receive IPs from the cluster's networking configuration. The **CNI plugin** sets up networking for Pods; routing/overlay details and NetworkPolicy capabilities depend on the plugin.
+- **Service:** typically provides a ClusterIP and virtual port for clients to connect to matching backend Pods; the dataplane may be implemented by kube-proxy or another solution.
+- **EndpointSlice:** records endpoints used by a Service; when the selector is wrong or backends do not yet qualify to receive traffic, the Service may have no available endpoints.
+- **DNS:** the cluster DNS service (commonly CoreDNS) resolves Service names, such as *web.foundations-lab.svc.cluster.local*.
+- **Ingress/Gateway/LoadBalancer/NodePort:** mechanisms for bringing external traffic to applications, with additional configuration and infrastructure depending on type. Do not equate a ClusterIP with an Internet-accessible IP.
 
 ~~~mermaid
 flowchart LR
-    C["Pod client<br/>DNS lookup: web"]
-    DNS["DNS cluster<br/>web.foundations-lab.svc.cluster.local"]
+    C["Client Pod<br/>DNS lookup: web"]
+    DNS["Cluster DNS<br/>web.foundations-lab.svc.cluster.local"]
     S["Service web<br/>ClusterIP:80"]
     E["EndpointSlice"]
     P1["Pod web-1:80"]
     P2["Pod web-2:80"]
-    C -.->|"truy vấn tên"| DNS
-    DNS -.->|"trả về Service IP"| C
-    C -->|"HTTP tới Service IP:80"| S
-    E -.->|"các backend"| S
+    C -.->|"name query"| DNS
+    DNS -.->|"returns Service IP"| C
+    C -->|"HTTP to Service IP:80"| S
+    E -.->|"backends"| S
     S --> P1
     S --> P2
 ~~~
 
-Ví dụ một Service *web* trong namespace *foundations-lab* có thể được truy cập bằng tên ngắn *web* từ Pod cùng namespace; từ namespace khác thường dùng *web.foundations-lab* hoặc FQDN phù hợp. Một Pod khác không thể gọi ứng dụng bằng *localhost:80* trừ khi ứng dụng nằm ngay trong network namespace của Pod đó.
+For example, a Service *web* in namespace *foundations-lab* can be accessed using the short name *web* from a Pod in the same namespace; from another namespace, *web.foundations-lab* or the appropriate FQDN is typically used. Another Pod cannot call the application using *localhost:80* unless the application resides in that exact Pod's network namespace.
 
-### 4.4. Ba kiểu cổng dễ nhầm lẫn
+### 4.4. Three Easily Confused Port Types
 
-| Trường hoặc khái niệm | Nói về điều gì? |
+| Field or Concept | What Is It About? |
 |---|---|
-| *containerPort* trong Pod spec | Khai báo cổng dự kiến container dùng; không tự công bố cổng ra ngoài cluster. |
-| *port* trong Service | Cổng client gọi trên địa chỉ Service. |
-| *targetPort* trong Service | Cổng đích trên Pod backend (hoặc tên port được khai báo). |
+| *containerPort* in Pod spec | Declares the port the container is expected to use; does not automatically publish the port outside the cluster. |
+| *port* in Service | The port clients call on the Service address. |
+| *targetPort* in Service | The destination port on the backend Pod (or a declared port name). |
 
-Ví dụ Service nhận TCP trên cổng 80 và chuyển tới cổng 8080 của Pod thì *port: 80*, *targetPort: 8080*. Một Deployment có *containerPort: 8080* chỉ mô tả cổng container, không tự tạo Service.
+For example, if a Service receives TCP on port 80 and forwards to port 8080 on the Pod, then *port: 80*, *targetPort: 8080*. A Deployment with *containerPort: 8080* only describes the container port and does not create a Service.
 
-## 5. YAML: cách khai báo tài nguyên để Kubernetes hiểu đúng
+## 5. YAML: Declaring Resources So Kubernetes Understands Them Correctly
 
-### 5.1. Nguyên tắc cú pháp
+### 5.1. Syntax Principles
 
-YAML thể hiện cấu trúc theo **thụt lề bằng dấu cách**. Dùng nhất quán hai dấu cách mỗi cấp, tránh tab; dấu *-* tạo phần tử trong danh sách và dấu *:* ngăn khóa với giá trị.
+YAML expresses structure through **indentation with spaces**. Consistently use two spaces per level, avoiding tabs; *-* creates a list item and *:* separates a key from its value.
 
 ~~~yaml
 app:
@@ -305,28 +305,28 @@ app:
     team: learning
     tier: frontend
   description: |
-    Ứng dụng minh họa.
-    Dòng thứ hai được giữ nguyên khi phân tích cú pháp.
+    Sample application.
+    The second line is preserved when parsed.
 ~~~
 
-Các lưu ý thực tế:
+Practical notes:
 
-- *replicas: 2* là số; *enabled: true* là boolean; *"true"* là chuỗi. Field của Kubernetes có kiểu dữ liệu xác định, không thể thay tùy tiện.
-- Nên đặt dấu ngoặc kép cho các giá trị chủ định là chuỗi mà YAML có thể hiểu nhầm, chẳng hạn *"yes"*, *"on"*, số có số 0 đầu hoặc biến môi trường mang giá trị boolean dạng chữ.
-- Dùng *#* để ghi chú; dấu *---* tách nhiều tài liệu YAML trong cùng một file.
-- YAML hợp lệ về cú pháp **chưa chắc hợp lệ với Kubernetes schema**: tên field sai, kiểu dữ liệu sai hoặc selector không khớp vẫn gây lỗi hoặc tạo workload không như mong đợi.
+- *replicas: 2* is a number; *enabled: true* is a boolean; *"true"* is a string. Kubernetes fields have defined data types and cannot be substituted arbitrarily.
+- Quote values intended as strings that YAML might misinterpret, such as *"yes"*, *"on"*, numbers with leading zeros, or environment variables holding string boolean values.
+- Use *#* for comments; *---* separates multiple YAML documents in the same file.
+- Syntactically valid YAML **is not necessarily valid against the Kubernetes schema**: wrong field names, wrong data types, or mismatched selectors will still cause errors or create unexpected workloads.
 
-Ví dụ sai thường gặp:
+Common mistake example:
 
 ~~~yaml
-# SAI: labels nằm sai cấp thụt lề của metadata
+# WRONG: labels is at the wrong indentation level for metadata
 metadata:
   name: web
 labels:
   app: web
 ~~~
 
-Để đặt label cho chính đối tượng, cần viết:
+To place labels on the object itself, write:
 
 ~~~yaml
 metadata:
@@ -335,23 +335,23 @@ metadata:
     app: web
 ~~~
 
-### 5.2. Bộ khung đối tượng Kubernetes
+### 5.2. Kubernetes Object Skeleton
 
-Đa số manifest đối tượng Kubernetes có những trường sau:
+Most Kubernetes object manifests contain the following fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| *apiVersion* | Nhóm API và phiên bản của loại đối tượng, ví dụ *apps/v1*. |
-| *kind* | Loại đối tượng, ví dụ Deployment, Service, ConfigMap. |
-| *metadata* | Tên, namespace, labels, annotations và thông tin định danh. |
-| *spec* | Trạng thái mong muốn được khai báo. |
-| *status* | Trạng thái quan sát do các thành phần Kubernetes cập nhật; thường không tự viết khi tạo tài nguyên. |
+| *apiVersion* | API group and version of the object type, e.g., *apps/v1*. |
+| *kind* | Object type, e.g., Deployment, Service, ConfigMap. |
+| *metadata* | Name, namespace, labels, annotations, and identifying information. |
+| *spec* | Declared desired state. |
+| *status* | Observed state updated by Kubernetes components; usually not written manually when creating resources. |
 
-Labels là cặp khóa–giá trị để phân loại/nhóm đối tượng; Service và controller có thể dùng **selector** để chọn Pod. Namespace giúp phân nhóm tài nguyên API, nhưng không phải ranh giới bảo mật tuyệt đối nếu thiếu RBAC và chính sách phù hợp.
+Labels are key–value pairs for categorizing/grouping objects; Services and controllers can use a **selector** to pick Pods. Namespaces help group API resources, but are not an absolute security boundary without RBAC and appropriate policies.
 
-### 5.3. Manifest hoàn chỉnh: Deployment và Service
+### 5.3. Complete Manifest: Deployment and Service
 
-Ví dụ tạo hai Pod Nginx và một Service nội bộ. Trước khi áp dụng cần tạo namespace *foundations-lab*; bài lab phải chạy trên cluster thử nghiệm mà bạn có quyền thao tác.
+Example creating two Nginx Pods and an internal Service. Before applying, create the *foundations-lab* namespace; the lab must run on a test cluster where you have permission to operate.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -406,20 +406,20 @@ spec:
       protocol: TCP
 ~~~
 
-Đọc mối liên hệ trong manifest:
+Reading the relationships in the manifest:
 
-1. *Deployment.spec.replicas: 2* yêu cầu hai Pod, không khẳng định tức thời hai Pod đã Ready.
-2. *spec.selector.matchLabels.app: web* phải khớp nhãn ở *spec.template.metadata.labels*. Với Deployment, selector không thể thay đổi tùy tiện sau khi tạo.
-3. *Service.spec.selector.app: web* tìm Pod cùng namespace có nhãn phù hợp; nó không trỏ tới Deployment bằng tên.
-4. *readinessProbe* cho biết ứng dụng đã sẵn sàng nhận lưu lượng hay chưa; ứng dụng có thể Running trước khi Ready.
-5. *requests* giúp scheduler xét tài nguyên; *limits* ràng buộc mức dùng tài nguyên theo cơ chế của runtime/kernel. Đơn vị *m* dùng cho CPU, *Mi* dùng cho bộ nhớ.
-6. Tag *nginx:stable* phù hợp để minh họa nhưng có thể trỏ tới image khác theo thời gian. Với môi trường cần tái lập chặt chẽ, dùng phiên bản hoặc digest được kiểm soát.
+1. *Deployment.spec.replicas: 2* requests two Pods; it does not assert that two Pods are immediately Ready.
+2. *spec.selector.matchLabels.app: web* must match the labels in *spec.template.metadata.labels*. For a Deployment, the selector cannot be arbitrarily changed after creation.
+3. *Service.spec.selector.app: web* finds Pods in the same namespace with matching labels; it does not point to the Deployment by name.
+4. *readinessProbe* indicates whether the application is ready to receive traffic; an application can be Running before it is Ready.
+5. *requests* helps the scheduler evaluate resources; *limits* constrains resource usage via runtime/kernel mechanisms. Unit *m* is used for CPU, and *Mi* is used for memory.
+6. The *nginx:stable* tag is suitable for illustration, but may point to different images over time. For environments requiring strict reproducibility, use a controlled version or digest.
 
-## 6. Thực hành theo từng mức sẵn sàng
+## 6. Hands-On Practice by Readiness Level
 
-### Bài A — Kiểm tra host, không cần cluster
+### Exercise A — Inspecting a Host, No Cluster Needed
 
-Trên một máy Linux mà bạn được phép kiểm tra:
+On a Linux machine you are permitted to inspect:
 
 ~~~bash
 cat /etc/os-release
@@ -432,22 +432,22 @@ ip route
 ss -lnt
 ~~~
 
-Lập một bảng nhỏ ghi lại: bản phân phối/kernel, quyền hiện tại, RAM khả dụng, dung lượng đĩa trống, IP chính, default gateway và các port đang lắng nghe. Nếu một lệnh không có sẵn, tìm công cụ tương đương trên bản phân phối đó; không cần thay đổi cấu hình máy.
+Make a small table recording: distribution/kernel, current privileges, available RAM, free disk space, primary IP, default gateway, and listening ports. If a command is unavailable, find an equivalent tool on that distribution; there is no need to change machine configuration.
 
-### Bài B — Quan sát DNS và HTTP, không cần cluster
+### Exercise B — Observing DNS and HTTP, No Cluster Needed
 
 ~~~bash
 getent hosts example.com
 curl -I --max-time 5 https://example.com/
 ~~~
 
-Đặt câu hỏi: nếu *getent* không trả địa chỉ thì nhóm lỗi nào cần kiểm tra? Nếu có IP nhưng kết nối HTTPS thất bại thì cần xem tiếp routing, proxy, firewall, TLS hay dịch vụ đích? Nếu HTTP trả 403/404, kết nối mạng có nhất thiết lỗi không?
+Ask yourself: if *getent* does not return an address, which error category should be checked? If an IP is returned but the HTTPS connection fails, should you check routing, proxy, firewall, TLS, or the target service next? If HTTP returns 403/404, is network connectivity necessarily broken?
 
-### Bài C — Đọc và triển khai YAML trên cluster lab
+### Exercise C — Reading and Deploying YAML on a Lab Cluster
 
-**Chuẩn bị:** đã có kubeconfig phù hợp, *kubectl* và một cluster dùng cho học tập. Lưu manifest ở mục 5.3 vào file *web.yaml* trên máy thực hành.
+**Preparation:** have an appropriate kubeconfig, *kubectl*, and a cluster for learning. Save the manifest in section 5.3 as *web.yaml* on your practice machine.
 
-Trước khi tạo tài nguyên, xác nhận đang kết nối đúng cluster:
+Before creating resources, confirm you are connected to the right cluster:
 
 ~~~bash
 kubectl config current-context
@@ -456,9 +456,9 @@ kubectl auth can-i create namespaces
 kubectl auth can-i create deployments.apps --namespace=foundations-lab
 ~~~
 
-Lệnh kiểm tra quyền với namespace chưa tồn tại có thể chỉ mang tính tham khảo và phụ thuộc chính sách cluster; nếu thiếu quyền, nhờ quản trị viên cấp namespace lab sẵn hoặc thực hành trong namespace được cho phép.
+Permission checks against a namespace that does not yet exist may be informational only and depend on cluster policy; if you lack permissions, ask an administrator to provision a lab namespace or practice in an allowed namespace.
 
-Nếu có quyền tạo namespace:
+If you have permission to create the namespace:
 
 ~~~bash
 kubectl create namespace foundations-lab
@@ -468,9 +468,9 @@ kubectl -n foundations-lab get deployments,pods,services -o wide
 kubectl -n foundations-lab rollout status deployment/web
 ~~~
 
-*kubectl diff* có thể trả mã thoát khác 0 khi phát hiện khác biệt; đó không nhất thiết là lỗi thực thi. Với một số môi trường, lệnh *diff* cần quyền truy cập API và quyền tương ứng. Nếu Pod chưa Ready, xem *kubectl describe pod* và *kubectl get events* trước khi thay cấu hình.
+*kubectl diff* may return a non-zero exit code when it detects differences; that is not necessarily an execution error. In some environments, *diff* requires API access and corresponding permissions. If Pods are not Ready, inspect *kubectl describe pod* and *kubectl get events* before changing configuration.
 
-Quan sát rõ labels, selector và endpoint:
+Observe labels, selectors, and endpoints clearly:
 
 ~~~bash
 kubectl -n foundations-lab get pods --show-labels
@@ -479,19 +479,19 @@ kubectl -n foundations-lab get endpointslices -l kubernetes.io/service-name=web
 kubectl -n foundations-lab describe deployment web
 ~~~
 
-Một Service *ClusterIP* thường không truy cập được trực tiếp từ Internet. Để thử cục bộ, trên máy có *kubectl* chạy:
+A *ClusterIP* Service is normally not directly accessible from the Internet. To test locally, run on a machine with *kubectl*:
 
 ~~~bash
-# Terminal 1: giữ lệnh này chạy
+# Terminal 1: keep this command running
 kubectl -n foundations-lab port-forward service/web 8080:80
 
 # Terminal 2:
 curl -I http://127.0.0.1:8080/
 ~~~
 
-Nếu cổng 8080 đã bị chiếm, thay bằng cổng local khác. Lệnh *port-forward* yêu cầu API server và một Pod backend phù hợp có thể truy cập được; nó phục vụ chẩn đoán/lab, không thay thế cơ chế công bố dịch vụ production.
+If port 8080 is already in use, replace it with another local port. *port-forward* requires a reachable API server and a suitable backend Pod; it is for diagnostics/labs and does not replace a production service exposure mechanism.
 
-Thử thay đổi trạng thái mong muốn:
+Try changing the desired state:
 
 ~~~bash
 kubectl -n foundations-lab scale deployment/web --replicas=3
@@ -500,49 +500,49 @@ kubectl -n foundations-lab get pods
 kubectl -n foundations-lab get deployment web -o yaml
 ~~~
 
-So sánh *spec.replicas* và *status.readyReplicas*. Nếu không đạt ba replica, hãy đọc lý do Pending/NotReady trước. Khi xong, dừng *port-forward* bằng Ctrl+C, rồi xóa riêng namespace lab nếu chính bạn đã tạo và không có workload nào khác cần giữ:
+Compare *spec.replicas* and *status.readyReplicas*. If three replicas are not reached, read the Pending/NotReady reason first. When finished, stop *port-forward* with Ctrl+C, then delete only the lab namespace if you created it yourself and there are no other workloads to keep:
 
 ~~~bash
 kubectl delete namespace foundations-lab
 ~~~
 
-## 7. Quy trình chẩn đoán nhanh theo lớp
+## 7. Quick Layered Diagnostic Workflow
 
-Một lỗi hiển thị ở Kubernetes có thể bắt nguồn từ Linux, image, runtime, mạng, YAML hoặc quyền API.
+An error displayed in Kubernetes can originate from Linux, image, runtime, networking, YAML, or API permissions.
 
-| Triệu chứng | Lớp kiểm tra đầu tiên | Lệnh/quan sát gợi ý |
+| Symptom | First Layer to Check | Suggested Commands/Observations |
 |---|---|---|
-| Không gọi được *kubectl* hoặc không tới API server | kubeconfig, context, mạng, TLS, API server | *kubectl config current-context*, *kubectl cluster-info* |
-| Không tạo/sửa được object dù API có phản hồi | RBAC, admission, schema | *kubectl auth can-i*, thông báo từ *kubectl apply* |
-| Pod Pending | Scheduling, requests, taints, volume | *kubectl describe pod*, sự kiện gần nhất |
-| ImagePullBackOff | Image/registry/DNS/chứng thực | *kubectl describe pod*, tên image, imagePullSecrets |
-| CrashLoopBackOff | Tiến trình ứng dụng, lệnh khởi động, cấu hình, probe | *kubectl logs POD*, *kubectl logs POD --previous*, *kubectl describe pod* |
-| Container Running nhưng Pod chưa Ready | Readiness probe, ứng dụng, phụ thuộc | *kubectl describe pod*, log ứng dụng |
-| Service không chuyển lưu lượng tới Pod | Selector, EndpointSlice, readiness, targetPort, NetworkPolicy/CNI | *kubectl get pods --show-labels*, *kubectl get endpointslices*, kiểm tra port |
-| Node NotReady | Kubelet, runtime, tài nguyên hoặc mạng node | *kubectl describe node*; nếu có quyền, xem *journalctl -u kubelet* |
+| Cannot invoke *kubectl* or reach API server | kubeconfig, context, network, TLS, API server | *kubectl config current-context*, *kubectl cluster-info* |
+| Cannot create/update objects even though API responds | RBAC, admission, schema | *kubectl auth can-i*, messages from *kubectl apply* |
+| Pod Pending | Scheduling, requests, taints, volumes | *kubectl describe pod*, latest events |
+| ImagePullBackOff | Image/registry/DNS/authentication | *kubectl describe pod*, image name, imagePullSecrets |
+| CrashLoopBackOff | Application process, startup command, config, probes | *kubectl logs POD*, *kubectl logs POD --previous*, *kubectl describe pod* |
+| Container Running but Pod not Ready | Readiness probe, application, dependencies | *kubectl describe pod*, application logs |
+| Service does not route traffic to Pod | Selector, EndpointSlice, readiness, targetPort, NetworkPolicy/CNI | *kubectl get pods --show-labels*, *kubectl get endpointslices*, check ports |
+| Node NotReady | Kubelet, runtime, node resources or networking | *kubectl describe node*; if permitted, view *journalctl -u kubelet* |
 
-Khi debug, đi từ **thông báo lỗi cụ thể → tài nguyên Kubernetes → node/runtime → mạng và ứng dụng**. Giữ lại lệnh đã chạy, thời điểm và các thông điệp lỗi liên quan; tránh đăng credentials hoặc toàn bộ cấu hình nhạy cảm.
+When debugging, go from **specific error message → Kubernetes resources → node/runtime → networking and application**. Keep the commands run, timestamps, and relevant error messages; avoid posting credentials or full sensitive configurations.
 
-## 8. Checklist sẵn sàng cho các bài thiết lập cluster
+## 8. Readiness Checklist for Cluster Setup Lessons
 
-Trước bài lab tiếp theo, bạn nên tự kiểm tra:
+Before the next lab, check yourself on:
 
-- [ ] Tôi biết cách xác định Linux distribution, phiên bản kernel, CPU/RAM/đĩa và quyền của mình.
-- [ ] Tôi phân biệt Linux namespace, cgroups và Kubernetes Namespace.
-- [ ] Tôi hiểu image khác container, container khác Pod, và kubelet làm việc với runtime qua CRI.
-- [ ] Tôi đọc được IP, subnet/CIDR, default route, DNS, TCP port; hiểu *localhost* là theo network namespace.
-- [ ] Tôi biết Pod IP có thể thay đổi, Service cung cấp điểm truy cập ổn định và selector phải khớp nhãn Pod.
-- [ ] Tôi đọc được YAML với *apiVersion*, *kind*, *metadata*, *spec*; biết *status* là trạng thái quan sát và kiểm tra đúng kiểu dữ liệu/thụt lề.
-- [ ] Tôi xác nhận *kubectl current-context* và namespace trước khi chạy lệnh tạo/xóa.
-- [ ] Tôi biết bắt đầu từ *get*, *describe*, *logs*, *events* để chẩn đoán, thay vì chỉnh cấu hình mù quáng.
+- [ ] I know how to determine the Linux distribution, kernel version, CPU/RAM/disk, and my permissions.
+- [ ] I distinguish Linux namespaces, cgroups, and Kubernetes Namespaces.
+- [ ] I understand that an image differs from a container, a container differs from a Pod, and kubelet works with the runtime via CRI.
+- [ ] I can read IPs, subnets/CIDRs, default routes, DNS, and TCP ports; I understand *localhost* is per network namespace.
+- [ ] I know Pod IPs can change, Services provide stable access points, and selectors must match Pod labels.
+- [ ] I can read YAML with *apiVersion*, *kind*, *metadata*, *spec*; I know *status* is observed state and check proper data types/indentation.
+- [ ] I verify *kubectl current-context* and namespace before running create/delete commands.
+- [ ] I know to start with *get*, *describe*, *logs*, and *events* to diagnose rather than blindly editing configuration.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Tại sao hai container trong cùng Pod có thể giao tiếp qua *localhost*, còn hai Pod trên cùng node không thể mặc định làm như vậy?
-2. Một Deployment yêu cầu bốn replica nhưng chỉ hai Pod Ready. Số nào là trạng thái mong muốn, số nào là trạng thái quan sát, và cần kiểm tra lớp nào trước?
-3. Một Service trên port 80 tới Pod chạy ứng dụng trên port 8080 cần khai báo *port* và *targetPort* thế nào? Vì sao chỉ có *containerPort* chưa đủ?
-4. *kubectl* báo Forbidden khi tạo Deployment. Đây là dấu hiệu của lỗi YAML, lỗi mạng hay có thể là lỗi phân quyền nào? Bạn dùng lệnh nào để xác nhận?
-5. Pod ở ImagePullBackOff khác CrashLoopBackOff ở giai đoạn nào trong vòng đời container?
-6. Vì sao cần xem *kubectl config current-context* trước khi dùng *kubectl delete*? Điều gì có thể xảy ra khi hai mạng có CIDR chồng lấn?
+1. Why can two containers in the same Pod communicate via *localhost*, while two Pods on the same node cannot do so by default?
+2. A Deployment requests four replicas, but only two Pods are Ready. Which number is desired state, which is observed state, and which layer should be checked first?
+3. A Service on port 80 targeting a Pod running an application on port 8080 needs what values for *port* and *targetPort*? Why is *containerPort* alone not enough?
+4. *kubectl* reports Forbidden when creating a Deployment. Is this a sign of a YAML error, a network error, or what kind of authorization error? Which command do you use to confirm?
+5. At which stage in the container lifecycle does a Pod in ImagePullBackOff differ from CrashLoopBackOff?
+6. Why should you check *kubectl config current-context* before using *kubectl delete*? What can happen when two networks have overlapping CIDRs?
 
-**Tóm lược:** Linux là lớp thực thi; container là cách đóng gói và chạy ứng dụng; mạng tạo đường đi giữa các workload; YAML biểu diễn trạng thái mong muốn. Nắm bốn nền tảng này giúp người học dựng cluster có kiểm soát, triển khai/cập nhật workload đúng cách và khoanh vùng sự cố Kubernetes theo bằng chứng.
+**Summary:** Linux is the execution layer; containers package and run applications; networking creates paths between workloads; YAML represents desired state. Mastering these four foundations helps learners build clusters with control, deploy/update workloads properly, and isolate Kubernetes issues based on evidence.

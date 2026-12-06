@@ -1,49 +1,49 @@
-# Ghi theo nút lãnh đạo và chuyển đổi khi nút lỗi
+# Leader-Based Writes and Failover
 
-## 1. Vì sao một hệ lưu trữ phân tán cần nút lãnh đạo?
+## 1. Why Does a Distributed Storage System Need a Leader?
 
-Một ứng dụng Java lưu đơn hàng trên một database duy nhất có thể đọc và ghi qua cùng một kết nối. Khi tăng nhu cầu sẵn sàng, hệ thống triển khai thêm các bản sao dữ liệu trên nhiều máy. Lúc này xuất hiện câu hỏi quan trọng: **nếu hai máy cùng nhận lệnh cập nhật một bản ghi, ai quyết định thứ tự và kết quả cuối cùng?**
+A Java application storing orders on a single database can read and write over the same connection. As availability demands grow, the system deploys additional data copies across multiple machines. This raises a critical question: **if two machines both receive an update for the same record, who decides the order and final outcome?**
 
-Trong kiến trúc **leader–follower** (còn gọi là primary–replica), một nút **leader** được trao quyền xử lý ghi cho một phạm vi dữ liệu. Các nút **follower** nhận những thay đổi theo cơ chế sao chép. Khi leader lỗi, hệ thống có thể chọn một follower phù hợp làm leader mới, cập nhật định tuyến và tiếp tục phục vụ ghi.
+In a **leader–follower** architecture (also called primary–replica), one **leader** node is granted authority to process writes for a scope of data. **Follower** nodes receive those changes via replication. When the leader fails, the system can select an eligible follower as the new leader, update routing, and continue serving writes.
 
-Chủ đề này nằm trong chương **Nền tảng phân tán** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu là hiểu cách một quyết định ghi đi từ Java tới hệ lưu trữ, dữ liệu đã xác nhận tồn tại ở đâu, vì sao failover có thể mất dữ liệu hoặc gây ghi trùng, và cách kết hợp transaction, kiểm soát đồng thời, retry và quan sát hệ thống.
+This topic sits in the **Distributed Foundations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The goal is to understand how a write travels from Java to storage, where acknowledged data resides, why failover can lose data or cause duplicate writes, and how to combine transactions, concurrency control, retries, and observability.
 
-> **Câu hỏi nền tảng:** Khi API trả “ghi thành công”, hệ thống đã bảo vệ thay đổi ấy trước **loại lỗi nào**, và leader mới có chắc chắn mang theo những ghi đã được xác nhận hay không?
+> **Foundational question:** When the API returns "write succeeded," against **which failure modes** has the system protected that change, and is the new leader guaranteed to carry previously acknowledged writes?
 
-Sau bài học, người học cần có khả năng mô tả đường ghi, phân biệt replication bất đồng bộ/đồng bộ với giao thức đồng thuận, giải thích **split-brain**, **fencing**, **quorum**, **term/epoch**, thiết kế retry bằng định danh thao tác và lập bài kiểm thử failover có thể đối chiếu kết quả.
+After this lesson, learners should be able to describe the write path, distinguish async/sync replication from consensus protocols, explain **split-brain**, **fencing**, **quorum**, and **term/epoch**, design retries with operation identifiers, and construct verifiable failover tests.
 
-## 2. Vai trò leader, follower, client và bộ điều phối
+## 2. Roles of Leader, Follower, Client, and Coordinator
 
-| Thành phần | Vai trò chính | Điều không được ngầm giả định |
+| Component | Primary role | What must not be silently assumed |
 | --- | --- | --- |
-| **Leader / primary** | Nhận lệnh ghi có thẩm quyền, sắp xếp/thực thi thay đổi trong phạm vi nó sở hữu | Chỉ vì node tự nhận mình là leader thì quyền ghi vẫn còn hợp lệ |
-| **Follower / replica** | Nhận, lưu và có thể áp dụng thay đổi từ leader | Đã nhận bản ghi nghĩa là đã flush, apply hoặc có thể phục vụ đọc mới nhất |
-| **Client / Java service** | Gửi lệnh, nhận kết quả, giữ operation ID và xử lý timeout | Timeout chứng minh transaction chưa commit |
-| **Router / proxy / discovery** | Đưa ghi tới endpoint leader hiện tại | Router luôn đổi tuyến tức thời và không thể trỏ nhầm leader cũ |
-| **Failover controller** | Quan sát lỗi, quyết định hoặc điều phối promotion, cấu hình lại node/định tuyến | Nhìn thấy mất kết nối là biết chắc node trước đó đã chết |
-| **Kho lưu trạng thái điều phối** | Có thể lưu nhiệm kỳ, quyền sở hữu hoặc cấu hình cluster tùy kiến trúc | Mọi sản phẩm đều dùng cùng một giao thức bầu chọn |
+| **Leader / primary** | Accepts authoritative writes, orders/executes changes within its owned scope | Simply claiming to be leader means write authority is still valid |
+| **Follower / replica** | Receives, stores, and optionally applies changes from the leader | Having received a record means flushed, applied, or ready to serve latest reads |
+| **Client / Java service** | Sends commands, receives results, keeps operation IDs, handles timeouts | A timeout proves the transaction did not commit |
+| **Router / proxy / discovery** | Directs writes to the current leader endpoint | Routing updates instantaneously and can never point to an old leader |
+| **Failover controller** | Observes failures, decides or coordinates promotion, reconfigures nodes/routing | Seeing a lost connection means the prior node is definitely dead |
+| **Coordination state store** | May store terms, ownership, or cluster config depending on architecture | All products use the same election protocol |
 
 ```mermaid
 flowchart LR
     A["Java API / client"] --> R["Router / leader discovery"]
-    R --> L["Leader: nhận ghi"]
-    L --> W["WAL / log + dữ liệu"]
+    R --> L["Leader: accepts writes"]
+    L --> W["WAL / log + data"]
     L --> F1["Follower A"]
     L --> F2["Follower B"]
-    F1 --> Q["Đọc từ replica nếu hợp đồng cho phép"]
+    F1 --> Q["Read from replica if contract allows"]
     F2 --> Q
     M["Monitor / failover controller"] -.-> L
     M -.-> F1
     M -.-> F2
 ```
 
-Với **single-leader replication**, các lệnh ghi cho cùng một phạm vi được gửi về leader. Hệ thống có thể chia dữ liệu thành nhiều **partition/shard**, mỗi phần có leader riêng; “một leader” là **một leader cho một phạm vi dữ liệu**, không nhất thiết là một leader duy nhất cho toàn cluster.
+With **single-leader replication**, writes for the same scope go to the leader. Systems may split data into multiple **partitions/shards**, each with its own leader; "single leader" means **one leader per data scope**, not necessarily one single leader for the entire cluster.
 
-Không nên nhầm **leader** của hệ lưu trữ với leader của ứng dụng hoặc lock leader trong một cron job. Chỉ định một pod làm leader để chạy batch **không tự trao quyền ghi** lên mọi bản sao database hoặc bảo đảm không có hai node cùng thực hiện side effect.
+Do not confuse a storage **leader** with an application leader or a cron-job lock leader. Electing one pod as leader to run a batch job **does not grant write authority** across database copies or guarantee two nodes never execute side effects concurrently.
 
-## 3. Đường đi của một lệnh ghi bình thường
+## 3. Path of a Normal Write Command
 
-Giả sử client gửi yêu cầu tạo đơn với `operation_id = K`:
+Suppose a client sends an order-creation request with `operation_id = K`:
 
 ```mermaid
 sequenceDiagram
@@ -51,188 +51,188 @@ sequenceDiagram
     participant L as Leader
     participant A as Follower A
     participant B as Follower B
-    C->>L: Tạo đơn K
-    L->>L: Kiểm tra transaction, ghi WAL/log
-    L-->>A: Sao chép bản ghi
-    L-->>B: Sao chép bản ghi
-    A-->>L: ACK ở một mốc write/flush/apply
-    B-->>L: ACK nếu thuộc điều kiện chờ
-    L->>L: Đủ điều kiện commit/ACK của cấu hình
-    L-->>C: Thành công, order_id=O1
+    C->>L: Create order K
+    L->>L: Validate transaction, write WAL/log
+    L-->>A: Replicate record
+    L-->>B: Replicate record
+    A-->>L: ACK at a write/flush/apply milestone
+    B-->>L: ACK if part of wait condition
+    L->>L: Configured commit/ACK condition met
+    L-->>C: Success, order_id=O1
 ```
 
-Sơ đồ trên chỉ là **luồng khái niệm**. Thứ tự ghi local, gửi replica, flush, commit và trả ACK phụ thuộc DBMS/giao thức. Có hệ thống cho leader trả thành công sau khi WAL cục bộ được flush, trong khi follower chưa nhận gì; có hệ thống phải đợi một tập replica; có hệ dùng quorum replication log và chỉ công bố commit khi đạt quy tắc đa số.
+This diagram is a **conceptual flow**. The exact order of local writes, sending to replicas, flushing, committing, and returning ACKs depends on the DBMS/protocol. Some systems let the leader return success once local WAL flushes while followers have received nothing yet; others wait for a set of replicas; others replicate logs via quorum and declare commit only upon satisfying majority rules.
 
-Một **request thành công ở lớp HTTP** cũng không mô tả đầy đủ độ bền. Để đánh giá đúng, cần tách:
+An **HTTP-level success** also fails to fully describe durability. To evaluate accurately, separate:
 
-1. **Statement executed:** câu `INSERT`/`UPDATE` đã chạy trên leader nhưng transaction có thể chưa commit.
-2. **Local commit/flush:** leader xác nhận transaction theo chính sách độ bền local.
-3. **Replication write/flush/apply:** replica nhận, ghi tới bộ đệm, flush bền vững hoặc áp dụng WAL/log, tùy hệ thống.
-4. **Cluster commit:** một giao thức hoặc chính sách đã đạt điều kiện cần trước khi công bố kết quả.
-5. **API response:** ứng dụng Java nhận ACK từ database và trả lời client; phản hồi có thể mất trên mạng dù commit đã xảy ra.
+1. **Statement executed:** `INSERT`/`UPDATE` ran on the leader, yet the transaction may not have committed.
+2. **Local commit/flush:** the leader confirmed the transaction per local durability policy.
+3. **Replication write/flush/apply:** replicas received, buffered, durably flushed, or applied WAL/logs, depending on the system.
+4. **Cluster commit:** a protocol or policy met its required conditions before publishing the outcome.
+5. **API response:** the Java application received DB ACK and replied to the client; the response can drop on the network even when commit occurred.
 
-**Không suy luận “replica có bản ghi” từ việc leader đã ACK** nếu cấu hình chỉ chờ local. Cũng không đồng nhất ACK nhận qua mạng với ACK đã flush bền vững.
+**Never infer "replicas have the record" from "leader ACKed"** if configured to wait locally only. Nor equate a network-receive ACK with a durable flush ACK.
 
-## 4. Ba chính sách sao chép và đánh đổi độ bền
+## 4. Three Replication Policies and Durability Trade-offs
 
-| Chính sách minh họa | Điều kiện thường được dùng để ACK ghi | Lợi ích | Rủi ro, đánh đổi |
+| Illustrative policy | Typical condition used to ACK writes | Benefits | Risks, trade-offs |
 | --- | --- | --- | --- |
-| **Asynchronous replication** | Leader đã hoàn tất cam kết local, không đợi follower | Độ trễ ghi thấp, chịu được replica chậm | Nếu leader mất trước khi bản ghi sang follower được promote, một ghi đã ACK có thể mất |
-| **Synchronous replication** | Chờ một hoặc nhiều follower đạt mốc đã cấu hình | Giảm cửa sổ mất ghi qua failover khi chọn đúng bản sao | Tăng latency, có thể chặn ghi khi thiếu follower đủ điều kiện |
-| **Consensus/quorum commit** | Giao thức yêu cầu log được chấp nhận/ghi nhận bởi quorum theo điều kiện của hệ | Giúp xác định một lịch ghi thống nhất qua chuyển leader theo giả định của giao thức | Chi phí phối hợp, phụ thuộc quorum, yêu cầu election và leader fencing đúng |
+| **Asynchronous replication** | Leader completes local commit without waiting for followers | Low write latency, tolerates slow replicas | If leader is lost before records reach the promoted follower, acknowledged writes can be lost |
+| **Synchronous replication** | Waits for one or more followers to reach a configured milestone | Shrinks write-loss window across failover when choosing the right copy | Raises latency; can block writes when eligible followers are missing |
+| **Consensus/quorum commit** | Protocol requires log acceptance/recording by a quorum under system rules | Helps maintain one consistent write history across leader changes under protocol assumptions | Coordination overhead, quorum dependency, requires proper election and leader fencing |
 
-“Đồng bộ” vẫn chưa đủ để kết luận đã an toàn. Cần hỏi **đồng bộ đến mốc nào**: replica mới *receive*, *write*, *flush*, hay *apply*? Chỉ ACK khi nhận byte chưa chắc giữ được byte đó nếu hệ điều hành replica crash trước flush.
+"Synchronous" alone is insufficient to conclude safety. Ask **synchronous to which milestone**: did the replica merely *receive*, *write*, *flush*, or *apply*? ACKing upon receiving bytes does not keep those bytes safe if the replica's OS crashes before flushing.
 
-### Vì sao replication bất đồng bộ có thể mất ghi đã ACK?
+### Why Can Asynchronous Replication Lose Acknowledged Writes?
 
 ```text
-T0  Leader L đang có order_count = 10, Follower F cũng = 10
-T1  Client gửi tạo đơn K tới L
-T2  L ghi và COMMIT đơn K, trả ACK thành công; count = 11
-T3  WAL/log chứa K chưa tới F; F vẫn có count = 10
-T4  L mất hoàn toàn, không thể phục hồi
-T5  Controller promote F thành leader mới
-T6  Client đọc leader mới: không thấy đơn K
+T0  Leader L has order_count = 10, Follower F also = 10
+T1  Client sends create order K to L
+T2  L writes and COMMITs order K, returns ACK success; count = 11
+T3  WAL/log for K has not reached F; F still has count = 10
+T4  L is permanently lost, unrecoverable
+T5  Controller promotes F to new leader
+T6  Client reads new leader: order K is missing
 ```
 
-Đây là **mất dữ liệu qua failover so với trạng thái đã xác nhận**, không phải dirty read. Ghi K có thể đã thật sự commit và bền vững trên đĩa L, nhưng node duy nhất giữ nó đã mất. Nếu L chỉ tạm mất kết nối rồi quay lại, hệ thống còn phải giải quyết việc lịch log của L và leader mới có thể đã phân nhánh.
+This is **failover data loss relative to acknowledged state**, not a dirty read. Write K may have genuinely committed and persisted to L's disk, yet the sole node holding it vanished. If L only disconnected temporarily and later returns, the system must also resolve the fact that L's log history and the new leader's may have diverged.
 
-### Replication đồng bộ vẫn cần failover đúng
+### Synchronous Replication Still Needs Proper Failover
 
-Giả sử leader chỉ ACK sau khi follower F1 đã **flush** log K. Nếu L chết và controller promote **F2** chưa có K thay vì F1, dữ liệu K vẫn có thể biến mất khỏi đường phục vụ. Chính sách đồng bộ chỉ có ích cho mục tiêu RPO khi **quy tắc chọn leader mới bảo toàn các bản ghi được xem là đã commit**.
+Suppose the leader ACKs only after follower F1 **flushes** log K. If L dies and the controller promotes **F2** (lacking K) instead of F1, record K can still disappear from active service. Synchronous policy only helps RPO targets when **new-leader selection rules preserve records considered committed**.
 
-Quy trình failover, quyền promote, fencing và tiêu chí log của ứng viên là một phần của cam kết độ bền — không phải chi tiết vận hành có thể bỏ qua.
+Failover workflows, promotion authority, fencing, and candidate log criteria are integral to the durability commitment—not optional operational details.
 
-## 5. Khi nào cần bầu chọn leader mới?
+## 5. When Must a New Leader Be Elected?
 
-Một hệ thống có thể xem xét failover khi:
+A system may consider failover when:
 
-- Leader crash, không còn tiến trình phục vụ hoặc phần cứng mất điện.
-- Leader bị cô lập khỏi mạng kết nối tới phần lớn cluster.
-- Nút còn chạy nhưng không phản hồi ghi trong ngưỡng timeout.
-- Bảo trì chủ động muốn chuyển vai trò primary sang node khác.
-- Node leader mất quyền sử dụng storage hoặc bị hệ điều phối thu hồi quyền sở hữu.
+- The leader crashes, its process dies, or hardware loses power.
+- The leader is network-isolated from most of the cluster.
+- The node stays up yet fails to respond to writes within a timeout threshold.
+- Planned maintenance intentionally transfers primary ownership to another node.
+- The leader node loses storage access or has ownership revoked by the coordinator.
 
-**Không có phản hồi không có nghĩa chắc chắn đã chết.** Network partition, GC pause dài, nghẽn I/O hoặc chậm scheduler có thể khiến một leader khỏe mạnh bị phía khác xem như không sống. Nếu hai phía của mạng đồng thời tự cho mình quyền ghi, trạng thái có thể phân nhánh.
+**Unresponsiveness does not prove death.** Network partitions, long GC pauses, I/O stalls, or scheduler delays can make a healthy leader look dead to peers. If two sides of the network simultaneously assume write authority, state can diverge.
 
 ```mermaid
 flowchart TD
-    A["Leader không đáp ứng"] --> B{"Phát hiện crash hay chỉ mất liên lạc?"}
-    B --> C["Đánh giá khả năng còn ghi của leader cũ"]
-    C --> D["Thu hồi quyền ghi / fencing nếu cần"]
-    D --> E["Chọn ứng viên đủ điều kiện về log/dữ liệu"]
-    E --> F["Bầu/promote leader mới theo giao thức"]
-    F --> G["Cập nhật router và đường ghi"]
-    G --> H["Xác minh read/write + đối soát các ACK cũ"]
+    A["Leader unresponsive"] --> B{"Crashed or merely unreachable?"}
+    B --> C["Assess whether old leader can still write"]
+    C --> D["Revoke write authority / fence if needed"]
+    D --> E["Pick candidate eligible by log/data"]
+    E --> F["Elect/promote new leader per protocol"]
+    F --> G["Update router and write path"]
+    G --> H["Verify read/write + reconcile prior ACKs"]
 ```
 
-Các bước là **checklist mục tiêu**, không hàm ý mọi sản phẩm tự động đi theo đúng thứ tự tuần tự này. Giao thức consensus có thể tích hợp nhiều bước thành election và quy tắc commit. Với database có streaming replication, một controller ngoài và cơ chế quản trị quyền ghi có thể là thành phần bắt buộc.
+These steps are a **target checklist**, not an implication that every product executes them sequentially in that order. Consensus protocols may unify several steps into election and commit rules. For streaming-replicated databases, an external controller and write-authority governance may be mandatory.
 
-## 6. Split-brain: hai nút cùng tưởng mình là leader
+## 6. Split-Brain: Two Nodes Both Think They Are Leader
 
-**Split-brain** xảy ra khi hai thực thể có thể đồng thời tự nhận quyền ghi đối với cùng phạm vi dữ liệu, ví dụ primary cũ L vẫn phục vụ request trong lúc follower F đã được promote thành primary mới.
+**Split-brain** occurs when two entities can concurrently claim write authority over the same data scope—for example, old primary L keeps serving requests while follower F has been promoted as the new primary.
 
 ```text
                  NETWORK PARTITION
 
-Client A -> L cũ -> COMMIT order O1
-           [không thấy controller/F]
+Client A -> old L -> COMMIT order O1
+           [cannot see controller/F]
 
-Client B -> F mới -> COMMIT order O2
-           [được promote]
+Client B -> new F -> COMMIT order O2
+           [promoted]
 
-Khi mạng trở lại:
-L có lịch ghi ... O1
-F có lịch ghi ... O2
-Hai lịch không tự gộp thành một thứ tự giao dịch hợp lệ.
+When network heals:
+L has write history ... O1
+F has write history ... O2
+The two histories do not automatically merge into one valid transaction order.
 ```
 
-Nếu hai bên cùng nhận ghi thì:
+If both sides accept writes:
 
-- `UNIQUE`, khóa ngoại và các ràng buộc DB chỉ áp dụng **trong từng nhánh dữ liệu**, không tự phân xử giữa hai leader độc lập.
-- Hai node có thể tạo cùng mã đơn nhưng payload khác nhau.
-- Việc đồng bộ lại không nhất thiết là “lấy bản mới hơn” theo timestamp; thời gian thực không đủ để quyết định quyền sở hữu đúng.
-- Có nguy cơ mất hoặc ghi đè dữ liệu khi chọn một nhánh làm chuẩn, cùng các tác động ngoài DB đã phát sinh ở nhánh kia.
+- `UNIQUE`, foreign keys, and DB constraints apply **within each branch**, never arbitrating across two independent leaders.
+- Two nodes may create the same order ID with different payloads.
+- Re-syncing is not simply "keep the newer one" by timestamp; wall-clock time cannot reliably determine rightful ownership.
+- Data loss or overwrites risk occurring when picking one branch as authoritative, alongside external side effects emitted by the discarded branch.
 
-Không thể sửa split-brain chỉ bằng cách tăng timeout. Timeout quá dài làm failover chậm, timeout quá ngắn làm tăng khả năng false positive. Cần một **quy tắc cấp quyền ghi duy nhất** trong phạm vi cần bảo vệ.
+Split-brain cannot be fixed merely by increasing timeouts. Timeouts too long slow down failover; timeouts too short raise false positives. You need a **single-writer authorization rule** within the protected scope.
 
-### Fencing — ngăn leader cũ tiếp tục ghi
+### Fencing — Stopping the Old Leader from Writing
 
-**Fencing** là cơ chế chặn một actor không còn quyền sở hữu khỏi thực hiện ghi, kể cả khi actor ấy không nhận được thông báo mình đã bị thay thế. Có những hình thức:
+**Fencing** prevents an actor that lost ownership from performing writes, even if that actor never received notice it was replaced. Forms include:
 
-1. **Tắt/khóa nguồn ghi cũ:** cô lập thiết bị, hạ tầng hoặc quyền truy cập của primary cũ trước khi promote node mới (cơ chế cụ thể phụ thuộc hạ tầng).
-2. **Lease có điều kiện và hạn sử dụng:** quyền ghi chỉ hợp lệ nếu actor còn lease; cần đặc biệt cẩn trọng với pause dài, clock và network partition.
-3. **Fencing token / epoch tăng dần:** mỗi lần cấp quyền ghi sinh token lớn hơn; nơi thực thi tác động **kiểm tra token** và từ chối token cũ.
-4. **Giao thức consensus:** election và commit rule bảo đảm node cũ không thể tiếp tục **commit hợp lệ** sau khi mất quyền theo nhiệm kỳ và quorum, nếu mọi bên tuân thủ giao thức.
+1. **Powering off / blocking the old writer:** isolating the old primary's machine, infrastructure, or access before promoting the new node (exact mechanism depends on infrastructure).
+2. **Conditional expiring leases:** write authority holds only while the actor's lease remains valid; be extremely careful with long pauses, clocks, and network partitions.
+3. **Monotonically increasing fencing tokens / epochs:** each grant of write authority issues a higher token; the execution target **checks the token** and rejects stale ones.
+4. **Consensus protocols:** election and commit rules ensure an old node can no longer **validly commit** after losing its term and quorum, provided all participants obey the protocol.
 
-Token chỉ có tác dụng nếu **nơi nhận lệnh ghi thật sự kiểm tra token**. Một client chỉ giữ biến `epoch=42` nhưng database hoặc storage không xác minh epoch thì không bảo vệ được dữ liệu.
+A token only works if **the target receiving write commands actually verifies the token**. If a client merely holds `epoch=42` in memory while the database or storage ignores epochs, data remains unprotected.
 
-## 7. Term/epoch, log position và quorum khác nhau thế nào?
+## 7. How Term/Epoch, Log Position, and Quorum Differ
 
-Đối với các hệ thống dùng một giao thức bầu chọn tương tự Raft, **term** là số nhiệm kỳ tăng dần. Một leader thuộc term mới có quyền phục vụ theo điều kiện của giao thức; request mang term cũ có thể bị từ chối.
+In systems using a Raft-like election protocol, a **term** is a monotonically increasing election era. A leader from a newer term serves under protocol conditions; requests carrying stale terms can be rejected.
 
-| Khái niệm | Ý nghĩa | Điều cần lưu ý |
+| Concept | Meaning | Key caution |
 | --- | --- | --- |
-| **Term / epoch** | Thế hệ quyền sở hữu hoặc nhiệm kỳ leader | Không phải timestamp của bản ghi nghiệp vụ |
-| **Log index / position** | Vị trí của một bản ghi trong nhật ký có thứ tự | Cần kết hợp cơ chế bảo đảm bản ghi đã commit |
-| **Commit index** | Vị trí tới đó log được xem là committed theo giao thức | Không tương đương chỉ “leader đã viết tới vị trí này” |
-| **Quorum** | Tập node đủ phiếu/ACK theo quy tắc | Kích thước và tính giao nhau giữa các quorum rất quan trọng |
-| **Fencing token** | Giá trị/điều kiện chặn chủ thể đã hết quyền | Chỉ hiệu quả nếu tài nguyên được bảo vệ kiểm tra nó |
+| **Term / epoch** | Generation of ownership or leadership era | Not a business record timestamp |
+| **Log index / position** | Position of an entry in an ordered log | Must pair with mechanisms guaranteeing the entry is committed |
+| **Commit index** | Position up to which the log is considered committed per protocol | Not equivalent to merely "leader wrote up to here" |
+| **Quorum** | Set of nodes with sufficient votes/ACKs per rules | Quorum size and quorum intersection are critical |
+| **Fencing token** | Value/condition blocking an actor whose authority expired | Effective only if the protected resource checks it |
 
-Với **đa số quorum** trong một cấu hình cố định có N thành viên, mọi tập đa số có giao nhau. Đó là một yếu tố giúp hai leader khác nhau không thể cùng có quorum hợp lệ để commit các log xung đột theo giao thức. Nhưng giao nhau **không tự đủ**: vẫn phải có quy tắc vote, election, cập nhật term và tính hợp lệ của log ứng viên.
+With **majority quorum** in a fixed membership of N nodes, any two majorities intersect. That helps prevent two different leaders from both obtaining valid quorums to commit conflicting logs under the protocol. Yet intersection **is not sufficient on its own**: you still need voting rules, elections, term updates, and candidate log-completeness checks.
 
-Ví dụ cụm 3 node dùng consensus:
+Example 3-node consensus cluster:
 
 ```text
 Node A: leader term 12
 Node B: follower term 12
 Node C: follower term 12
 
-A ghi entry K vào log.
-A và B lưu entry theo điều kiện giao thức: đạt đa số 2/3.
+A appends entry K to log.
+A and B persist entry per protocol conditions: 2/3 majority reached.
 
-A mất kết nối.
-B được bầu trong term 13 theo quy tắc election/log phù hợp.
-Cập nhật đã committed không được biến mất khỏi lịch sử hợp lệ.
+A loses connectivity.
+B is elected in term 13 per proper election/log rules.
+Committed updates must not disappear from the valid history.
 ```
 
-Ví dụ này diễn giải một **giao thức consensus có điều kiện**, không mô tả cách PostgreSQL streaming replication mặc định vận hành. Thêm nữa, việc “ghi vào log” phải thỏa hợp đồng bền vững của hệ và lớp storage để chịu được loại crash đang xét.
+This example explains a **conditional consensus protocol**, not how default PostgreSQL streaming replication operates. Furthermore, "persisting to log" must honor system durability contracts and storage layers to survive the targeted crash class.
 
-### Không đánh đồng PostgreSQL streaming replication với Raft
+### Do Not Equate PostgreSQL Streaming Replication with Raft
 
-PostgreSQL primary–standby phổ biến dùng **physical WAL streaming replication** và cơ chế đồng bộ cấu hình qua standby. PostgreSQL không tự biến mỗi lệnh `COMMIT` thành một commit Raft chỉ vì có thêm replica.
+Standard PostgreSQL primary–standby uses **physical WAL streaming replication** and standby-configured sync settings. PostgreSQL does not turn every `COMMIT` into a Raft commit simply by adding replicas.
 
-Một công cụ điều phối failover có thể dùng một kho trạng thái/consensus bên ngoài để ra quyết định leadership, nhưng điều đó không tự bảo đảm một WAL record đã ACK xuất hiện trên node được promote. Cần kiểm tra **cả quy tắc replication/commit của PostgreSQL lẫn quy tắc chọn primary mới/fencing**.
+A failover orchestrator may use an external state/consensus store to make leadership decisions, yet that does not guarantee an ACKed WAL record exists on the promoted node. Inspect **both PostgreSQL's replication/commit rules and promotion/fencing rules**.
 
-## 8. PostgreSQL: trạng thái primary, WAL và synchronous standby
+## 8. PostgreSQL: Primary Status, WAL, and Synchronous Standbys
 
-### Trên nút có kết nối SQL
+### On a Node with an SQL Connection
 
 ```sql
--- true: node đang trong recovery/standby; false: không ở recovery.
+-- true: node is in recovery/standby; false: not in recovery.
 SELECT pg_is_in_recovery();
 
--- Các thiết lập về điều kiện chờ commit (tùy quyền đọc).
+-- Commit wait settings (subject to read permissions).
 SHOW synchronous_commit;
 SHOW synchronous_standby_names;
 ```
 
-Với PostgreSQL, `synchronous_commit` có một số chế độ:
+In PostgreSQL, `synchronous_commit` has several modes:
 
-| Chế độ | Điều kiện ACK về mặt khái niệm | Giới hạn |
+| Mode | Conceptual ACK condition | Limits |
 | --- | --- | --- |
-| `off` | Cho phép phản hồi commit không đợi local WAL flush | Có rủi ro mất các commit gần đây nếu database/OS crash trước flush |
-| `local` | Chờ WAL flush trên primary | Không đợi standby |
-| `remote_write` | Có synchronous standby: chờ bản ghi đến mốc write trên standby | Write ở standby chưa nhất thiết là flush bền vững |
-| `on` | Chờ local flush; nếu cấu hình synchronous standby, chờ flush WAL trên standby theo điều kiện | Không tự có bảo đảm qua failover nếu chọn nhầm node |
-| `remote_apply` | Với synchronous standby, chờ dữ liệu được apply để có thể thấy trên standby tương ứng | Độ trễ apply có thể đáng kể; không đồng nghĩa mọi standby đều bắt kịp |
+| `off` | Allows returning commit without waiting for local WAL flush | Risk of losing recent commits if DB/OS crashes before flush |
+| `local` | Waits for WAL flush on primary | Does not wait for standbys |
+| `remote_write` | With sync standby: waits until record reaches write stage on standby | Standby write is not necessarily a durable flush |
+| `on` | Waits for local flush; if sync standby configured, waits for WAL flush on standby per rules | Does not guarantee across failover if wrong node is promoted |
+| `remote_apply` | With sync standby, waits until data is applied so it is visible on that standby | Apply latency can be significant; does not mean all standbys caught up |
 
-**Quan trọng:** nếu không cấu hình synchronous standby phù hợp, một giá trị như `on` chủ yếu cho biết cam kết local flush; không thể suy ra đã đồng bộ WAL xuyên node.
+**Important:** without an appropriate synchronous standby configured, a setting like `on` mainly indicates local flush commitment; never assume cross-node WAL synchronization.
 
-### Quan sát từ primary
+### Observing from the Primary
 
 ```sql
--- Trên primary, xem tiến độ các kết nối replica gửi WAL.
+-- On primary, inspect connected streaming replica progress.
 SELECT application_name,
        state,
        sync_state,
@@ -242,13 +242,13 @@ SELECT application_name,
        replay_lsn
 FROM pg_stat_replication;
 
--- Vị trí WAL của primary (dùng để quan sát cùng mốc thời gian).
+-- Primary WAL position (observe in the same timeframe).
 SELECT pg_current_wal_lsn();
 ```
 
-`pg_stat_replication` phản ánh những standby/streaming connection mà primary đang quan sát; không phải danh sách mọi node được phép failover. Các vị trí `write_lsn`, `flush_lsn` và `replay_lsn` biểu thị những mốc khác nhau. Cần kiểm tra quyền truy cập, tần suất cập nhật thống kê và trạng thái kết nối.
+`pg_stat_replication` reflects streaming standby connections currently observed by the primary; it is not a list of every node eligible for failover. `write_lsn`, `flush_lsn`, and `replay_lsn` denote distinct milestones. Check permissions, stat refresh frequency, and connection state.
 
-### Quan sát từ standby
+### Observing from a Standby
 
 ```sql
 SELECT pg_is_in_recovery(),
@@ -257,73 +257,73 @@ SELECT pg_is_in_recovery(),
        pg_last_xact_replay_timestamp();
 ```
 
-Giá trị `pg_last_xact_replay_timestamp()` hữu ích để quan sát thời điểm replay transaction gần nhất nhưng **không phải độ trễ sao chép tuyệt đối**. Nếu primary không có giao dịch mới, timestamp có thể cũ dù standby hoàn toàn bắt kịp. So sánh LSN cùng với trạng thái primary và các mốc timestamp/lag phù hợp để tránh cảnh báo sai.
+`pg_last_xact_replay_timestamp()` helps observe when the most recent transaction replayed, yet **is not absolute replication lag**. If the primary has no new transactions, the timestamp ages even when the standby is completely caught up. Compare LSNs alongside primary status and lag/timestamp signals to avoid false alerts.
 
-**LSN không phải transaction ID nghiệp vụ**; nó là vị trí trong luồng WAL. Khi chuyển primary, timeline và lịch sử WAL có thể thay đổi; không so sánh tùy tiện các vị trí từ hai timeline độc lập như một số thứ tự ứng dụng toàn cục.
+**LSN is not a business transaction ID**; it is a position in the WAL stream. When switching primaries, timelines and WAL histories can diverge; never arbitrarily compare positions from two independent timelines as a global application sequence number.
 
-### Điều kiện failover
+### Failover Requirements
 
-Một triển khai PostgreSQL cần quyết định:
+A PostgreSQL deployment must decide:
 
-1. Có dùng asynchronous hay synchronous standby, và đợi mốc nào (`write`, `flush`, `apply`)?
-2. Ứng viên nào đủ dữ liệu để giữ các commit đã ACK?
-3. Ai có quyền promote node mới; ai khóa primary cũ nếu nó chỉ mất mạng?
-4. Router/pool sẽ ngắt kết nối cũ và định tuyến lệnh ghi sang primary mới như thế nào?
-5. Khi primary cũ trở lại, nó được đồng bộ/khởi tạo lại theo timeline mới ra sao thay vì tiếp tục ghi độc lập?
+1. Use asynchronous or synchronous standbys, and wait for which milestone (`write`, `flush`, `apply`)?
+2. Which candidate holds enough data to retain acknowledged commits?
+3. Who is authorized to promote a new node; what fences the old primary if it only lost network?
+4. How will routers/pools drop old connections and route writes to the new primary?
+5. When the old primary returns, how is it re-synced/rebuilt onto the new timeline instead of writing independently?
 
-Đây là bài toán **giao thức và vận hành**, không chỉ một câu `SELECT pg_is_in_recovery()` hay một thao tác đổi DNS.
+This is a **protocol and operations** problem, not a single `SELECT pg_is_in_recovery()` or a DNS edit.
 
-## 9. RPO, RTO và tính sẵn sàng dưới network partition
+## 9. RPO, RTO, and Availability Under Network Partitions
 
-Một kiến trúc failover phải làm rõ hai mục tiêu:
+A failover architecture must state two explicit targets:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận khi phục hồi, thường được diễn đạt theo thời gian hoặc giao dịch đã xác nhận.
-- **RTO (Recovery Time Objective):** thời gian tối đa mong muốn để khôi phục khả năng phục vụ sau sự cố.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss upon recovery, usually expressed in time or acknowledged transactions.
+- **RTO (Recovery Time Objective):** maximum desired time to restore service capability after an incident.
 
-Với replication bất đồng bộ, RPO khi primary mất hoàn toàn có thể lớn hơn 0 vì follower chưa nhận đủ các giao dịch đã ACK. Với synchronous replication, khả năng đạt RPO=0 **theo một phạm vi sự cố định nghĩa rõ** đòi điều kiện ACK, lưu trữ, lựa chọn standby và failover/fencing phù hợp.
+With asynchronous replication, RPO on permanent primary loss can be greater than 0 because followers may miss acknowledged transactions. With synchronous replication, achieving `RPO=0` **within a clearly defined failure scope** requires matching ACK rules, storage, standby selection, and failover/fencing.
 
-| Ưu tiên | Hệ quả thiết kế thường gặp | Điều phải thử nghiệm |
+| Priority | Common design consequence | What must be tested |
 | --- | --- | --- |
-| Ghi rất nhanh | Ít chờ mạng/replica hơn | Số giao dịch ACK bị mất khi failover |
-| Hạn chế mất ghi đã ACK | Chờ bản sao/quorum đủ điều kiện | p95/p99 commit, trạng thái khi replica chậm |
-| RTO thấp | Tự động health check, leader election, routing | False failover, split-brain, client reconnect |
-| Không nhận ghi phân nhánh | Fencing hoặc điều kiện quorum chặt | Trường hợp network partition/leader cũ trở lại |
-| Cho phép đọc từ follower | Tách tải đọc khỏi leader | Replica lag, read-your-writes, đọc không đơn điệu |
+| Very fast writes | Less waiting on network/replicas | Count of ACKed transactions lost during failover |
+| Minimize loss of ACKed writes | Wait for eligible replicas/quorum | p95/p99 commit latency, behavior when replicas slow down |
+| Low RTO | Automated health checks, leader election, routing | False failovers, split-brain, client reconnects |
+| No diverged writes | Fencing or strict quorum conditions | Network partitions / old leader returning |
+| Allow follower reads | Offload reads from leader | Replica lag, read-your-writes, non-monotonic reads |
 
-Khi network partition, một hệ yêu cầu quorum cho ghi có thể **từ chối hoặc treo ghi** ở phân vùng không đạt quorum. Đây là lựa chọn nhằm tránh lịch ghi không thể hợp nhất, không nhất thiết là “database bị hỏng”. Hệ cho phép cả hai phân vùng ghi độc lập cần định nghĩa rõ cách phát hiện và giải quyết xung đột, tức đang vận hành một mô hình nhất quán khác.
+During a network partition, a system requiring write quorum may **reject or stall writes** in the non-quorum partition. That is an intentional choice to avoid unmergeable write histories, not necessarily "the database broke." A system letting both partitions write independently must explicitly define conflict detection and resolution, operating a different consistency model.
 
-Không nên dùng “CAP” như một câu trả lời thay cho đặc tả: cần nói rõ **loại thao tác**, **phạm vi dữ liệu**, **lỗi mạng**, **loại read**, **cam kết về ACK** và **quy tắc sau failover**.
+Do not use "CAP" as a substitute for specification: state clearly **operation types**, **data scope**, **network faults**, **read types**, **ACK commitments**, and **post-failover rules**.
 
-## 10. Failover ảnh hưởng gì tới Java/JDBC?
+## 10. How Does Failover Affect Java/JDBC?
 
-Khi primary đổi, ứng dụng Java có thể gặp:
+When the primary changes, Java applications may hit:
 
-1. Connection đang dùng bị ngắt giữa một transaction.
-2. Connection pool còn giữ các socket cũ hoặc endpoint cũ.
-3. Lệnh ghi trên một standby mới được route nhầm trả lỗi read-only.
-4. Việc đổi DNS/proxy có độ trễ, khiến một số request tiếp tục gửi tới node cũ.
-5. `COMMIT` đã thành công nhưng response thất lạc; caller không biết outcome.
-6. Read replica đang chậm, trả “không có bản ghi” dù primary trước đó đã ghi.
+1. Active connections severed mid-transaction.
+2. Connection pools holding stale sockets or old endpoints.
+3. Writes routed mistakenly to a standby returning read-only errors.
+4. DNS/proxy propagation delays sending some requests to the old node.
+5. `COMMIT` succeeded while the response dropped; caller has an unknown outcome.
+6. Lagging read replicas returning "record not found" even though the primary wrote it earlier.
 
-**Đừng dùng mã lỗi “connection refused” để kết luận mọi transaction đã rollback.** Nếu lỗi xảy ra **trước khi gửi thao tác**, rủi ro khác với lỗi xảy ra **sau khi gửi COMMIT**. Khi commit outcome chưa rõ, một retry tạo lệnh mới có thể ghi trùng.
+**Do not use "connection refused" to conclude every transaction rolled back.** Failing **before sending operations** carries different risk from failing **after sending `COMMIT`**. When commit outcome is unknown, retrying with a fresh command can cause duplicate writes.
 
-### Một bảng xử lý theo giai đoạn
+### Stage-by-Stage Handling Table
 
-| Giai đoạn lỗi | Điều caller có thể biết | Cách xử lý |
+| Failure stage | What caller can know | Handling |
 | --- | --- | --- |
-| Không lấy được connection | Chưa gửi SQL bằng connection đó | Chờ leader mới sẵn sàng, lấy connection mới, giới hạn retry |
-| Đang chạy transaction, trước commit | Chưa có xác nhận commit; connection có thể hỏng | Bỏ connection lỗi, kiểm tra trạng thái/rollback nếu có thể, retry an toàn theo nghiệp vụ |
-| Sau khi gửi COMMIT, mất phản hồi | **Commit có thể đã xảy ra** | Tra cứu theo operation ID hoặc retry idempotent với cùng định danh |
-| Nhận được phản hồi commit thành công, sau đó failover | Ghi được ACK theo cấu hình cũ | Đối chiếu cam kết durability/failover, không giả định replica nào cũng có dữ liệu |
-| Đọc từ follower sau failover | Có thể gặp snapshot cũ hoặc node chưa được định tuyến đúng | Dùng đường đọc có thẩm quyền/token nếu cần read-your-writes |
+| Cannot acquire connection | No SQL sent on that connection | Wait for new leader readiness, get a fresh connection, bound retries |
+| Mid-transaction, before commit | No commit confirmation; connection may be broken | Discard bad connection, verify state/rollback if possible, retry safely per business rules |
+| After sending `COMMIT`, response lost | **Commit may have occurred** | Look up by operation ID or retry idempotently with the same ID |
+| Received commit success, then failover | Write was ACKed under prior config | Verify against durability/failover contract; do not assume every replica has it |
+| Reading from follower after failover | May hit old snapshot or misrouted node | Use authoritative read path/token if read-your-writes is required |
 
-Trong mọi trường hợp, việc **tự động retry vô hạn** có thể làm quá tải cluster vừa failover. Nên có retry budget, exponential backoff với jitter, timeout tổng và circuit breaker; đồng thời phân biệt lỗi cố định như sai credentials/schema với lỗi tạm thời do chuyển leader.
+In all cases, **unbounded automatic retries** can overwhelm a freshly failed-over cluster. Enforce retry budgets, exponential backoff with jitter, total timeouts, and circuit breakers; distinguish permanent errors like bad credentials/schemas from transient leader-switch errors.
 
-## 11. Ví dụ PostgreSQL/JDBC: tạo đơn với operation ID ổn định
+## 11. PostgreSQL/JDBC Example: Creating Orders with a Stable Operation ID
 
-Để retry an toàn khi chuyển leader, ứng dụng cần một **định danh thao tác** không thay đổi giữa các lần gửi lại cùng ý định. Nó không thay thế chính sách durability, nhưng ngăn một thao tác được **thực hiện hai lần trên cùng lịch dữ liệu có thẩm quyền**.
+To retry safely across leader changes, the application needs a **stable operation identifier** unchanged across retries of the same intent. It does not replace durability policies, yet prevents an operation from being **executed twice on the same authoritative data history**.
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE inventory (
@@ -346,15 +346,15 @@ CREATE TABLE created_orders (
 );
 ```
 
-Điều kiện nghiệp vụ:
+Business conditions:
 
-- Cùng `tenant_id` + `operation_id` + cùng payload chuẩn hóa chỉ tạo **một đơn**, kể cả retry sau timeout.
-- Cùng operation ID nhưng payload khác bị từ chối; không dùng lại ID ấy cho một ý định mới.
-- Trừ kho và chèn đơn ở **cùng transaction**.
-- `UPDATE inventory` có điều kiện `available >= quantity` để bảo vệ khi nhiều client cạnh tranh.
-- `tenant_id` phải lấy từ principal được xác thực ở API, không tin trường client tự gửi.
+- Same `tenant_id` + `operation_id` + canonicalized payload creates **one order**, even on post-timeout retries.
+- Same operation ID with a different payload is rejected; never reuse that ID for a new intent.
+- Deduct inventory and insert order in **the same transaction**.
+- `UPDATE inventory` enforces `available >= quantity` to guard against concurrent clients.
+- `tenant_id` must come from the API's authenticated principal, never trusting client-supplied fields.
 
-Đoạn Java 17+ dùng `DataSource` trỏ tới một endpoint **được cấu hình để truy cập primary có thẩm quyền hiện tại**. Khả năng failover của router/datasource phải được xây dựng và kiểm chứng riêng.
+Java 17+ snippet using a `DataSource` configured to **route to the current authoritative primary**. Router/datasource failover must be built and verified separately.
 
 ```java
 import java.sql.Connection;
@@ -483,207 +483,207 @@ public final class OrderWriter {
 }
 ```
 
-**Diễn giải:** nếu lần đầu đã commit và dữ liệu còn nằm trong lịch phục vụ của primary hiện tại, lần retry dùng cùng operation ID sẽ đọc `order_id` cũ mà không trừ kho lần nữa. Nếu lần đầu rollback, claim insert cũng rollback, lần retry có thể thực hiện lại.
+**Explanation:** if the first attempt committed and the data remains in the current primary's serving history, a retry with the same operation ID reads back the existing `order_id` without deducting inventory again. If the first attempt rolled back, the claim insert also rolled back, so the retry executes cleanly.
 
-Với PostgreSQL ở `READ COMMITTED`, `ON CONFLICT DO NOTHING` có thể không trả dòng khi gặp một transaction cạnh tranh; việc `SELECT` tiếp theo là **statement mới** sẽ nhìn trạng thái đã commit theo snapshot mới sau khi tranh chấp được giải quyết.
+In PostgreSQL at `READ COMMITTED`, `ON CONFLICT DO NOTHING` may return no rows when racing with a concurrent transaction; the subsequent `SELECT` is a **new statement** that sees committed state under a new snapshot once contention resolves.
 
-**Giới hạn quan trọng:** code trên **không** tự bầu leader, không đảm bảo được RPO=0 và không xử lý mọi trường hợp failover. Nếu một commit đã ACK trước đó **bị mất qua failover bất đồng bộ**, bản ghi operation ID cũng có thể mất; lần retry trên leader mới sẽ tạo lại thao tác theo lịch mới. Điều đó không xóa được side effect bên ngoài đã xảy ra từ lần commit cũ. Nếu nghiệp vụ cần bảo toàn tác động xuyên failover, phải chọn chính sách durability/replication và đối soát phù hợp.
+**Important limitations:** this code **does not** elect leaders, guarantee `RPO=0`, or handle all failover cases. If an earlier ACKed commit **is lost during asynchronous failover**, the operation ID record may also disappear; retrying on the new leader re-executes the operation on the new history. That does not erase external side effects emitted during the old commit. If effects must survive failover, choose matching durability/replication policies and reconciliation.
 
-Khi `connection.commit()` ném lỗi do mất phản hồi, phần `rollback()` trong `catch` chỉ là nỗ lực dọn dẹp connection còn khả dụng; nó **không thể hoàn tác một commit đã được server thực hiện**. Tầng API nên đánh dấu kết quả **chưa rõ**, tái kết nối tới primary có thẩm quyền và tra cứu/retry **cùng operation ID**, thay vì tự tạo một ID mới.
+When `connection.commit()` throws due to a lost response, the `rollback()` in `catch` only attempts to clean up a still-usable connection; it **cannot undo a commit already executed on the server**. The API layer should mark the outcome **indeterminate**, reconnect to the authoritative primary, and look up/retry with **the same operation ID** rather than generating a new ID.
 
-`payloadHash` cần được tạo từ payload **chuẩn hóa** (bao gồm loại thao tác, tenant, SKU, quantity và các trường nghiệp vụ khác). Không dùng hash trực tiếp của chuỗi JSON tùy thứ tự field, cũng không coi hash là cơ chế xác thực.
+`payloadHash` must be computed from a **canonicalized** payload (covering operation type, tenant, SKU, quantity, and other business fields). Do not hash raw JSON strings with arbitrary field order, nor treat the hash as an authentication mechanism.
 
-## 12. Từ leader tới read replica: read-your-writes có còn không?
+## 12. From Leader to Read Replicas: Does Read-Your-Writes Hold?
 
-Ứng dụng có thể gửi ghi tới leader rồi gửi câu đọc tiếp theo tới follower:
+An application may send writes to the leader and subsequent reads to a follower:
 
 ```text
-T0 Client gửi tạo đơn K tới leader L
-T1 L COMMIT K và trả 201
-T2 Client gửi GET /orders/K tới follower F
-T3 F chưa replay WAL K
-T4 F trả 404
-T5 F replay K; lần đọc sau mới thấy đơn
+T0 Client sends create order K to leader L
+T1 L COMMITs K and returns 201
+T2 Client sends GET /orders/K to follower F
+T3 F has not replayed K's WAL yet
+T4 F returns 404
+T5 F replays K; subsequent reads see the order
 ```
 
-Đây là hiện tượng **read-after-write không bảo đảm**, không phải bằng chứng database đã rollback. Nếu sản phẩm yêu cầu người dùng luôn thấy đơn vừa tạo:
+This is an **unfulfilled read-after-write**, not proof the database rolled back. If the product requires users to always see newly created orders:
 
-- Đọc từ **leader/primary có thẩm quyền** trong phiên sau ghi, với điều kiện leader đó đã bảo toàn commit được ACK.
-- Dùng **commit token, log position hoặc session watermark** nếu hệ thống hỗ trợ; chỉ đọc từ replica đã apply ít nhất tới mốc tương ứng.
-- Chờ replica đủ mới hoặc chuyển về primary khi quá thời gian; phải định nghĩa timeout và UX.
-- Tránh nạp một kết quả stale từ follower vào cache dùng chung khiến độ trễ hiển thị còn kéo dài sau khi follower đã theo kịp.
+- Read from the **authoritative leader/primary** for post-write sessions, provided that leader preserved ACKed commits.
+- Use **commit tokens, log positions, or session watermarks** if supported; read only from replicas that applied at least up to the corresponding mark.
+- Wait for a fresh enough replica or fall back to primary on timeout; define explicit timeouts and UX.
+- Avoid populating shared caches with stale follower misses so display lag does not persist after the follower catches up.
 
-**Tăng isolation level trên replica không tự làm replica bắt kịp.** `REPEATABLE READ` có thể giữ ổn định một snapshot cũ; nó không bảo đảm read-your-writes qua tuyến đọc bất đồng bộ.
+**Raising isolation levels on a replica does not make it catch up.** `REPEATABLE READ` locks in an old snapshot; it does not guarantee read-your-writes across asynchronous read paths.
 
-Sau failover, cần đặc biệt thận trọng với token/LSN phát sinh ở timeline cũ. Việc diễn giải token phải theo chính sách lịch sử và định danh cluster, không so số nguyên vị trí một cách mù quáng giữa các nhánh dữ liệu.
+After failover, be extra cautious with tokens/LSNs issued on an old timeline. Interpret tokens per history policies and cluster identity rather than blindly comparing integer positions across data branches.
 
-## 13. Hai lớp nhất quán: transaction trong leader và lịch sử của cluster
+## 13. Two Consistency Layers: Leader Transactions vs. Cluster History
 
-Một transaction trên leader có thể được thực thi với `SERIALIZABLE`, bảo vệ bất biến theo ngữ nghĩa của DBMS. Nhưng nếu commit chỉ tồn tại trên một primary cũ rồi bị mất khi promote replica khác, hệ thống vẫn có vấn đề **durability và lịch sử commit xuyên failover**.
+A transaction on a leader can execute under `SERIALIZABLE`, enforcing DBMS-semantic invariants. Yet if commits live only on an old primary and vanish when promoting another replica, the system still suffers **durability and cross-failover commit history** failures.
 
-Ngược lại, một cluster dùng consensus có thể duy trì một lịch ghi committed nhất quán giữa các nhiệm kỳ, nhưng một transaction nghiệp vụ thiết kế sai vẫn có thể **trừ tồn kho âm** nếu database không có constraint hoặc kiểm tra phù hợp.
+Conversely, a consensus cluster can maintain a consistent committed write history across terms, yet a poorly designed business transaction can still **drive inventory negative** without database constraints or proper checks.
 
-| Câu hỏi | Bảo đảm liên quan |
+| Question | Related guarantee |
 | --- | --- |
-| Hai request cùng giảm tồn kho có làm âm không? | Transaction, isolation, cập nhật nguyên tử, constraint |
-| Bản ghi đã ACK có còn khi primary mất không? | Durability, replication ACK, failover selection |
-| Cùng một request retry sau timeout có tạo hai đơn không? | Idempotency key và unique business constraint |
-| Đọc follower có thấy ghi vừa commit không? | Read consistency, replication lag, session token |
-| Hai node có đồng thời nhận ghi hợp lệ không? | Election, quorum, leader fencing |
-| Lỗi xóa nhầm lan sang replica thì phục hồi sao? | Backup độc lập, PITR, restore/runbook |
+| Can two concurrent requests drive inventory negative? | Transactions, isolation, atomic updates, constraints |
+| Does an ACKed record survive primary loss? | Durability, replication ACKs, failover selection |
+| Does retrying the same request after timeout create two orders? | Idempotency keys and unique business constraints |
+| Does reading a follower see just-committed writes? | Read consistency, replication lag, session tokens |
+| Can two nodes concurrently accept valid writes? | Election, quorum, leader fencing |
+| How to recover if an accidental delete replicates? | Independent backups, PITR, restore/runbook |
 
-**Replication không thay thế backup.** Một lệnh xóa nhầm hoặc dữ liệu bị sửa sai trên leader có thể được sao chép rất nhanh. Muốn khôi phục trước một lỗi nghiệp vụ đã commit, cần backup, nhật ký phục hồi theo thời điểm và quy trình đối soát.
+**Replication does not replace backups.** An accidental delete or corrupted edit on the leader replicates rapidly. To recover before a committed business mistake, you need backups, point-in-time recovery logs, and reconciliation workflows.
 
-## 14. Hiệu năng: leader là một điểm phối hợp, không phải vô hạn
+## 14. Performance: The Leader Is a Coordination Point, Not Infinite
 
-Single-leader có ưu điểm làm rõ nơi quyết định thứ tự ghi, nhưng cũng tạo ra những giới hạn:
+Single-leader architectures clarify write ordering, yet introduce clear bounds:
 
-- **Write throughput:** leader xử lý cập nhật và có thể trở thành nút nghẽn CPU, I/O, khóa hoặc mạng.
-- **Commit latency:** nếu chờ remote flush hoặc quorum ở miền khác, độ trễ mạng ảnh hưởng p95/p99.
-- **Hot key / hot shard:** nhiều request ghi cùng hàng/tập khóa có thể xung đột dù cụm có nhiều follower.
-- **Replication lag:** follower phải nhận và replay log; khi truy vấn nặng hoặc I/O chậm, dữ liệu đọc có thể cũ.
-- **Failover pause:** trong khoảng leader mới chưa được xác định/routed đúng, ứng dụng có thể không ghi được.
-- **Connection churn:** failover khiến pool kết nối lại hàng loạt; quá nhiều retry đồng thời làm quá tải primary mới.
+- **Write throughput:** the leader handles all updates and can bottleneck on CPU, I/O, locks, or network.
+- **Commit latency:** waiting on remote flushes or cross-region quorums adds network latency to p95/p99.
+- **Hot keys / hot shards:** many concurrent writes to the same rows/keys contend regardless of follower count.
+- **Replication lag:** followers must receive and replay logs; heavy queries or slow I/O make read data stale.
+- **Failover pause:** while a new leader is being elected/routed, writes may be unavailable.
+- **Connection churn:** failover forces pools to reconnect en masse; simultaneous retries can overwhelm the new primary.
 
-Thêm follower thường giúp **tăng khả năng phục vụ đọc và dự phòng**, nhưng không tự tăng throughput ghi trên cùng một leader. Sharding có nhiều leader riêng cho từng partition có thể mở rộng ghi, đổi lại tăng độ phức tạp giao dịch nhiều shard, đặt khóa và vận hành.
+Adding followers usually **increases read capacity and redundancy**, without increasing write throughput on the same leader. Sharding with separate leaders per partition scales writes at the cost of cross-shard transactions, locking, and operational complexity.
 
-Chọn hệ thống theo workload: tỷ lệ đọc/ghi, hot key, kích thước transaction, yêu cầu p99, phân bố địa lý và khoảng downtime/mất dữ liệu được phép. **Không chọn asynchronous replication chỉ vì benchmark một lệnh commit nhanh hơn** mà chưa lượng hóa số ghi đã ACK có thể mất qua failover.
+Choose architectures by workload: read/write ratio, hot keys, transaction sizes, p99 targets, geographic spread, and allowed downtime/data-loss bounds. **Never choose asynchronous replication solely because a single-commit benchmark is faster** without quantifying ACKed writes exposed to loss on failover.
 
-## 15. Quan sát hệ thống: cần đo gì để biết failover an toàn?
+## 15. Observability: What to Measure to Know Failover Is Safe?
 
-| Nhóm | Metric / dữ kiện | Câu hỏi |
+| Group | Metrics / facts | Question |
 | --- | --- | --- |
-| Leadership | Node leader hiện tại, term/epoch hoặc timeline tùy hệ, thời điểm chuyển vai | Có đổi leader bất thường hay có hai bên cùng nhận ghi? |
-| Routing | Tỷ lệ lỗi read-only/stale leader, kết nối tới endpoint cũ | Client đã tới đúng leader chưa? |
-| Replication | Log sent/write/flush/apply lag, replica health | Ứng viên failover đã bắt kịp những commit cần bảo toàn chưa? |
-| Durability | Số operation ID đã ACK nhưng không còn sau promotion | RPO thực đo là bao nhiêu? |
-| Availability | Thời gian từ lỗi tới ghi lại thành công | RTO quan sát được là bao lâu? |
-| Latency | p50/p95/p99 commit latency, WAL flush/network wait | Bước nào gây chậm ghi? |
-| Safety | Số lần fencing thất bại, ghi trên leader cũ, lịch phân nhánh | Có vi phạm single-writer không? |
-| Retry | SQLSTATE/network timeout, retry budget, duplicate/conflict | Failover có tạo retry storm hoặc ghi trùng? |
-| Data correctness | Bất biến đơn hàng/tồn kho, kết quả reconciliation | Dữ liệu cuối có còn đúng nghiệp vụ không? |
+| Leadership | Current leader node, term/epoch or timeline per system, role-switch times | Are unexpected leader switches happening, or are two writers active? |
+| Routing | Read-only/stale-leader error rate, connections to old endpoints | Are clients hitting the right leader? |
+| Replication | Log sent/write/flush/apply lag, replica health | Have failover candidates caught up on commits that must survive? |
+| Durability | Count of ACKed operation IDs missing post-promotion | What is the measured RPO? |
+| Availability | Time from failure to next successful write | What is the observed RTO? |
+| Latency | p50/p95/p99 commit latency, WAL flush/network waits | Which stage slows down writes? |
+| Safety | Fencing failures, writes on old leader, diverged histories | Was single-writer violated? |
+| Retries | SQLSTATE/network timeouts, retry budgets, duplicates/conflicts | Did failover trigger a retry storm or duplicate writes? |
+| Data correctness | Order/inventory invariants, reconciliation results | Is final data still business-valid? |
 
-Metric cần **gắn với thời điểm ACK thực tế của API**. Nếu chỉ đếm record đã được server xử lý trước khi trả HTTP, không thể suy ra số giao dịch đã được client nhìn nhận là thành công. Với mục tiêu không mất ghi đã ACK, cần một danh sách ID độc lập đủ bền vững để đối chiếu sau sự cố.
+Metrics must **align with actual API ACK timing**. Counting records processed server-side before returning HTTP cannot reveal how many transactions clients perceived as succeeded. For zero-lost-ACK targets, maintain a durable independent list of IDs to reconcile after incidents.
 
-## 16. Thiết kế thí nghiệm failover có thể lặp lại
+## 16. Designing Repeatable Failover Experiments
 
-Các thí nghiệm sau chỉ nên chạy trong **môi trường cô lập**, có dữ liệu giả và phương án phục hồi. Không tự ý tắt node production hoặc gây phân vùng mạng trên hệ thống đang phục vụ người dùng.
+Run these experiments only in **isolated environments** with synthetic data and recovery plans. Never power off production nodes or induce network partitions on live user-serving systems.
 
-### Thí nghiệm A: primary mất sau ACK với replication bất đồng bộ
+### Experiment A: Primary Lost After ACK Under Async Replication
 
-1. Tạo cluster thử nghiệm primary L và follower F, xác định mode replication đang dùng.
-2. Gửi một chuỗi request có `operation_id` duy nhất; ghi **bên ngoài cluster bị thử** những ID đã được client nhận ACK.
-3. Tạo một cửa sổ follower trễ WAL, sau đó mô phỏng sự cố primary không thể phục hồi.
-4. Promote F theo runbook và chuyển đường ghi/đọc tới node mới.
-5. Đối chiếu danh sách ID đã ACK với dữ liệu còn tồn tại; tính **số ghi đã ACK bị thiếu** và phạm vi thời gian của chúng.
+1. Set up a test cluster with leader L and follower F; verify the active replication mode.
+2. Send a stream of requests with unique `operation_id`s; log client-ACKed IDs **outside the tested cluster**.
+3. Introduce a follower WAL-lag window, then simulate permanent primary loss.
+4. Promote F per runbook and shift write/read paths to the new node.
+5. Reconcile ACKed IDs against surviving data; compute **missing ACKed writes** and their time window.
 
-Nếu không mất dữ liệu ở một lần chạy, đó **không** chứng minh replication bất đồng bộ luôn đạt RPO=0. Cần lặp lại nhiều lịch và kiểm chứng đặc tả cấu hình.
+Zero lost data in a single run **does not** prove async replication always achieves `RPO=0`. Repeat across schedules and verify configuration specs.
 
-### Thí nghiệm B: synchronous standby và mất một node
+### Experiment B: Synchronous Standby and Single-Node Loss
 
-1. Cấu hình synchronous standby, kiểm tra được mốc `flush` hoặc điều kiện ACK tương đương.
-2. Xác minh node dự kiến promote đã có đủ log của các transaction được ACK.
-3. Gây lỗi primary theo loại sự cố được phép thử; cho failover controller chọn node theo chính sách đã thiết kế.
-4. Đo downtime, commit latency trước/sau lỗi, đối chiếu tập ID đã ACK.
-5. Thử cả khi synchronous standby **mất kết nối trước commit**: hệ thống chờ, từ chối ghi hay hạ mức bảo đảm? Nếu tự động hạ cấp async, hợp đồng RPO có thay đổi không?
+1. Configure a synchronous standby, verifying `flush` or equivalent ACK milestone.
+2. Verify the promotion candidate holds logs for ACKed transactions.
+3. Induce primary failure for the allowed fault class; let the failover controller select a node per policy.
+4. Measure downtime, commit latency before/after failure, and reconcile ACKed IDs.
+5. Also test when the synchronous standby **disconnects before commit**: does the system block, reject writes, or downgrade guarantees? If it auto-downgrades to async, does the RPO contract shift?
 
-### Thí nghiệm C: network partition và fencing
+### Experiment C: Network Partition and Fencing
 
-1. Giả lập mạng làm controller/ứng viên không nhìn thấy primary cũ, nhưng primary cũ vẫn có một số client kết nối.
-2. Thực hiện election/promotion theo cơ chế được kiểm thử.
-3. Gửi lệnh ghi tới **cả endpoint cũ lẫn endpoint mới** sau mốc failover.
-4. Khẳng định chỉ node giữ quyền hợp lệ được commit ghi mới, hoặc lệnh từ leader cũ bị từ chối/fenced.
-5. Khi mạng phục hồi, kiểm tra node cũ không tự nhập vai leader và không thể áp lịch ghi phân nhánh.
+1. Partition the network so the controller/candidates cannot see the old primary, while some clients still reach the old primary.
+2. Execute election/promotion via the tested mechanism.
+3. Send writes to **both old and new endpoints** post-failover.
+4. Verify only the validly authorized node commits new writes, or old-leader commands are rejected/fenced.
+5. Once the network heals, verify the old node does not reclaim leadership or inject a diverged write history.
 
-Thử nghiệm này không thể thay bằng việc chỉ kill tiến trình primary: kill tiến trình làm mất khả năng ghi của primary cũ, còn network partition mới bộc lộ nguy cơ split-brain.
+This test cannot be replaced by merely killing the primary process: killing the process stops the old primary from writing, whereas a network partition exposes split-brain risk.
 
-### Thí nghiệm D: kết quả COMMIT chưa rõ
+### Experiment D: Indeterminate COMMIT Outcome
 
-1. Cho API ghi đơn với operation ID K; tạo lỗi kết nối **giữa lúc gửi COMMIT và nhận phản hồi**.
-2. Kiểm tra client không tự tạo operation ID mới.
-3. Sau khi có leader có thẩm quyền, tra cứu hoặc retry với **cùng K**, cùng payload chuẩn hóa.
-4. Khẳng định không có hai đơn/trừ kho hai lần khi giao dịch đầu đã được bảo toàn.
-5. Nếu chính sách replication cho phép mất commit sau failover, ghi rõ giới hạn kết luận và kế hoạch reconciliation với tác động ngoài DB.
+1. Have the API write an order with operation ID K; inject a connection fault **between sending `COMMIT` and receiving the response**.
+2. Verify the client does not generate a new operation ID.
+3. Once an authoritative leader is up, look up or retry with **the same K** and canonical payload.
+4. Assert no duplicate order or double inventory deduction occurred if the first transaction survived.
+5. If replication policy allows commit loss across failover, document conclusion limits and reconciliation plans for external side effects.
 
-### Thí nghiệm E: read-your-writes qua follower
+### Experiment E: Read-Your-Writes via Followers
 
-1. Commit một order K trên leader.
-2. Ngay sau ACK, đọc từ follower và ghi nhận trường hợp còn chậm.
-3. Thử cơ chế routing về leader hoặc chờ watermark/apply position trước khi phục vụ.
-4. Đối chiếu cả cache: một lần miss không được nạp kết quả “chưa có K” vào cache dài hạn khi đường đọc không đáp ứng ngưỡng mới cần thiết.
+1. Commit order K on the leader.
+2. Immediately after ACK, read from a follower and record lagging observations.
+3. Test leader routing or waiting for watermark/apply position before serving.
+4. Verify caches too: a cache miss must not store "K not found" long-term when the read path did not meet required freshness.
 
-Trong tất cả thí nghiệm, lưu lại **trình tự sự kiện, term/timeline hoặc LSN khi thích hợp, transaction outcome, endpoint client dùng và trạng thái node sau failover**. Chỉ nhìn HTTP 200 hoặc việc hai node đang chạy sẽ bỏ sót những vi phạm nghiêm trọng nhất.
+Across all experiments, record **event order, term/timeline or LSN as appropriate, transaction outcomes, client endpoints used, and post-failover node states**. Checking only HTTP 200 or seeing two nodes running misses the gravest violations.
 
-## 17. Runbook khi leader bị lỗi
+## 17. Leader Failure Runbook
 
-Một runbook cho tổ chức vận hành có thể theo các bước:
+An operational runbook can follow these steps:
 
-1. **Phát hiện và đánh giá:** leader thật sự hỏng hay chỉ tạm mất network? Có request ghi đang xử lý và commit outcome chưa rõ không?
-2. **Ngăn split-brain:** xác nhận cơ chế fencing/thu hồi quyền ghi cũ hoạt động trước hoặc cùng điều kiện promotion theo giao thức.
-3. **Kiểm tra ứng viên:** xác định follower đủ điều kiện theo mốc WAL/log được ACK, không chỉ chọn node có CPU rảnh.
-4. **Thực hiện election/promotion có kiểm soát:** tránh để hai controller thực hiện hai quyết định xung đột.
-5. **Cập nhật đường ghi:** router, service discovery, pool và các endpoint phải phản ánh leader mới; cắt hoặc xác minh connection cũ.
-6. **Xác nhận ứng dụng hoạt động:** tạo/đọc một thao tác test, kiểm tra transaction, constraint và retry an toàn.
-7. **Đối soát đã ACK:** truy vấn operation ID đã thành công với client, kiểm tra khoảng mất dữ liệu so với mục tiêu RPO.
-8. **Khôi phục dự phòng:** khi node cũ trở lại, không bật lại như primary chỉ vì dịch vụ sống; đưa vào lịch dữ liệu chính thức theo quy trình rejoin/restore.
-9. **Đánh giá sau sự cố:** RTO thực tế, replica lag, lỗi reconnect, số retry, lỗi fencing, số bản ghi cần reconciliation.
+1. **Detect and assess:** is the leader truly dead or temporarily network-isolated? Are in-flight writes having unknown commit outcomes?
+2. **Prevent split-brain:** verify fencing/revoking old write authority executes before or alongside promotion conditions per protocol.
+3. **Inspect candidates:** identify followers eligible by ACKed WAL/log position, not merely idle CPU.
+4. **Execute controlled election/promotion:** avoid two controllers making conflicting decisions.
+5. **Update write paths:** routers, service discovery, pools, and endpoints must reflect the new leader; sever or verify stale connections.
+6. **Verify application health:** run a test write/read, checking transactions, constraints, and safe retries.
+7. **Reconcile ACKed writes:** query client-confirmed operation IDs and check data-loss gap against RPO targets.
+8. **Restore redundancy:** when the old node returns, never re-enable it as primary just because the service is up; rejoin/rebuild onto the official data history via safe procedures.
+9. **Post-incident review:** actual RTO, replica lag, reconnect errors, retry counts, fencing failures, and records needing reconciliation.
 
-Các thao tác promote/fence mang tính phá vỡ dịch vụ hoặc có thể làm mất dữ liệu nếu sai; cần công cụ quản trị và quy trình được kiểm thử riêng cho sản phẩm DBMS, hạ tầng và topology đang vận hành.
+Promote/fence actions can disrupt service or lose data if mishandled; use administrative tools and procedures specifically tested for the DBMS, infrastructure, and topology in production.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-1. **“Có replica thì không bao giờ mất ghi đã ACK.”** Sai nếu replication async hoặc failover chọn replica chưa đủ log.
-2. **“Leader mất phản hồi chắc chắn đã chết.”** Sai; có thể chỉ là network partition hoặc pause dài.
-3. **“Chỉ cần đổi DNS sang follower là xong.”** Sai; còn promotion, fencing, connection, recovery và tính đúng lịch sử WAL/log.
-4. **“Synchronous replication tự giải quyết split-brain.”** Không có bảo đảm chung như vậy; cần cơ chế quyền ghi và failover tương ứng.
-5. **“PostgreSQL physical replication chính là Raft.”** Sai; physical WAL streaming và quorum consensus là hai cơ chế khác nhau.
-6. **“Đã write log trên follower nghĩa là đã flush bền vững.”** Write và flush có ý nghĩa khác nhau.
-7. **“Chỉ số WAL LSN chính là thứ tự giao dịch nghiệp vụ xuyên mọi timeline.”** Sai; phải hiểu lịch sử/timeline và hợp đồng log.
-8. **“Tăng isolation level sẽ làm follower có ghi mới ngay.”** Isolation không đồng nghĩa đồng bộ replication.
-9. **“Kết nối Java timeout nghĩa là đơn chưa được tạo.”** Commit có thể đã xảy ra nhưng ACK thất lạc.
-10. **“Retry bằng order ID mới chắc không trùng.”** Có thể tạo hai tác động nghiệp vụ cho cùng ý định.
-11. **“Fencing token do client tự giữ là đủ.”** Nơi ghi phải xác minh token và từ chối actor hết quyền.
-12. **“Thêm nhiều follower sẽ tuyến tính tăng write throughput.”** Một leader của cùng shard vẫn có giới hạn riêng.
-13. **“Leader election thay thế constraint và transaction.”** Không; bất biến nghiệp vụ vẫn cần được bảo vệ.
-14. **“Replication là backup.”** Lỗi xóa nhầm vẫn có thể lan tới mọi replica.
+1. **"Having replicas means never losing ACKed writes."** False under async replication or if failover picks a replica missing logs.
+2. **"An unresponsive leader is definitely dead."** False; it may be a network partition or long pause.
+3. **"Just point DNS to a follower and you're done."** False; promotion, fencing, connections, recovery, and WAL/log history correctness all matter.
+4. **"Synchronous replication automatically prevents split-brain."** No such blanket guarantee; proper write-authority and failover mechanisms are required.
+5. **"PostgreSQL physical replication is Raft."** False; physical WAL streaming and quorum consensus are different mechanisms.
+6. **"Writing log on a follower means durably flushed."** Write and flush carry different guarantees.
+7. **"WAL LSN is a global business transaction order across all timelines."** False; understand timeline history and log contracts.
+8. **"Raising isolation level makes followers see new writes immediately."** Isolation is not replication synchronization.
+9. **"A Java connection timeout means the order was not created."** Commit may have succeeded while the ACK dropped.
+10. **"Retrying with a new order ID avoids duplicates."** It can create two business effects for the same intent.
+11. **"A client holding a fencing token is enough."** The write target must validate the token and reject expired actors.
+12. **"Adding followers scales write throughput linearly."** One leader for a shard still has single-node limits.
+13. **"Leader election replaces constraints and transactions."** No; business invariants still need protection.
+14. **"Replication is backup."** Accidental deletes can still spread to every replica.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Câu 1.** Leader L đã ACK đơn K sau local commit nhưng follower F chưa nhận log. L bị hỏng hoàn toàn, F được promote. K biến mất. Đây là lỗi gì, có phải dirty read không?
+**Question 1.** Leader L ACKed order K after local commit while follower F had not received the log. L fails permanently and F is promoted. K vanishes. What failure is this, and is it a dirty read?
 
-**Câu 2.** Hệ có hai follower; leader chờ F1 flush WAL rồi ACK, nhưng controller khi failover promote F2 chưa có K. Chính sách synchronous commit có đủ bảo đảm RPO=0 không?
+**Question 2.** A cluster has two followers; the leader waits for F1 to flush WAL before ACKing, yet during failover the controller promotes F2 which lacks K. Does synchronous commit guarantee `RPO=0`?
 
-**Câu 3.** Khi mạng chia đôi, primary cũ vẫn nhận một số lệnh ghi, trong khi follower ở nhánh khác đã được promote. Tên rủi ro là gì và cần cơ chế bảo vệ nào?
+**Question 3.** When the network splits in half, the old primary keeps accepting some writes while a follower on the other side gets promoted. What is the risk named, and what protection is required?
 
-**Câu 4.** Một token epoch tăng từ 7 lên 8 được cấp cho leader mới. Nếu database không kiểm tra epoch của request, token có tự ngăn được leader cũ ghi không?
+**Question 4.** An epoch token incremented from 7 to 8 is granted to the new leader. If the database does not check request epochs, does the token stop the old leader from writing?
 
-**Câu 5.** Một cụm Raft ba node có log entry được commit theo giao thức bởi quorum hợp lệ. Vì sao không thể tùy tiện bầu một node có log thiếu entry đã commit làm leader?
+**Question 5.** A three-node Raft cluster has a log entry committed by a valid quorum per protocol. Why can't you arbitrarily elect a node whose log lacks that committed entry as leader?
 
-**Câu 6.** Trên PostgreSQL, `synchronous_commit=remote_write` với synchronous standby. Có thể kết luận standby đã flush bền vững WAL không?
+**Question 6.** On PostgreSQL, `synchronous_commit=remote_write` with a synchronous standby. Can you conclude the standby durably flushed WAL?
 
-**Câu 7.** Java gửi `COMMIT` rồi socket reset trước phản hồi. API nên retry với operation ID mới hay giữ ID cũ? Kết quả nào chưa thể biết ngay?
+**Question 7.** Java sends `COMMIT` and hits a socket reset before receiving a response. Should the API retry with a new operation ID or reuse the old ID? Which outcome cannot be known immediately?
 
-**Câu 8.** Client tạo đơn trên leader rồi GET từ follower nhận 404. Điều này đủ chứng minh đơn đã rollback hay chưa tồn tại không?
+**Question 8.** A client creates an order on the leader and then gets 404 reading from a follower. Is this enough to prove the order rolled back or does not exist?
 
-**Câu 9.** Một kiến trúc ưu tiên RTO rất ngắn tự động promote khi timeout 100 ms, nhưng thiếu fencing. Vì sao có thể nguy hiểm dù failover có vẻ nhanh?
+**Question 9.** An architecture chasing very short RTO auto-promotes after a 100 ms timeout without fencing. Why can this be dangerous even though failover looks fast?
 
-**Câu 10.** Một tổ chức muốn không mất bút toán đã ACK khi mất một node. Ngoài tăng số replica, cần xác định và thử nghiệm những gì?
+**Question 10.** An organization wants zero lost ACKed ledger entries upon single-node loss. Beyond adding replicas, what must be specified and tested?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-1. Đây là **mất commit đã ACK qua failover với replication bất đồng bộ**; không phải đọc dữ liệu chưa commit.
-2. **Không.** Failover phải chọn node mang được các commit đã ACK; đồng bộ với F1 nhưng promote F2 thiếu K vẫn làm K biến mất khỏi lịch phục vụ.
-3. **Split-brain.** Cần fencing/thu hồi quyền ghi hoặc giao thức election/quorum ngăn hai leader commit hợp lệ.
-4. **Không.** Token phải được tài nguyên lưu trữ hoặc nơi thực hiện tác động kiểm tra.
-5. Quy tắc election/log safety phải bảo toàn entry đã committed qua nhiệm kỳ; candidate thiếu log tương ứng không được vi phạm điều kiện an toàn của giao thức.
-6. **Không.** Remote write có thể chỉ ghi vào bộ đệm OS của standby; khác với flush.
-7. Dùng **cùng operation ID và cùng payload** để tra cứu hoặc retry idempotent sau khi xác định primary có thẩm quyền. Commit outcome lúc mất ACK có thể chưa rõ.
-8. **Không.** Follower có thể bị replication lag; cần đọc primary hoặc đợi vị trí apply phù hợp.
-9. Timeout quá ngắn có thể nhận nhầm leader khỏe thành lỗi, dẫn tới hai bên cùng ghi nếu không có fencing, phá tính đúng dữ liệu.
-10. Cần xác định ACK local/remote flush/quorum, miền lỗi, tiêu chí chọn node promote, fencing, mức RPO/RTO, kiểm thử phân vùng mạng, mất primary, retry/đối soát và backup/PITR.
+1. This is **loss of an ACKed commit across failover under asynchronous replication**; not reading uncommitted data.
+2. **No.** Failover must select a node carrying ACKed commits; syncing with F1 while promoting F2 without K still drops K from active history.
+3. **Split-brain.** Requires fencing/revoking write authority or an election/quorum protocol preventing two leaders from validly committing.
+4. **No.** The token must be verified by the storage resource or execution target.
+5. Election/log safety rules must preserve committed entries across terms; candidates missing committed logs cannot satisfy protocol safety checks.
+6. **No.** `remote_write` may only write into the standby's OS buffer, distinct from flushing.
+7. Reuse **the same operation ID and canonical payload** to look up or retry idempotently after identifying the authoritative primary. The commit outcome when the ACK dropped may be indeterminate.
+8. **No.** The follower may suffer replication lag; read the primary or wait for the appropriate apply position.
+9. Too-short timeouts can mistake a healthy leader for dead, causing dual writes without fencing and corrupting data correctness.
+10. Specify local/remote flush/quorum ACKs, failure domains, candidate promotion criteria, fencing, RPO/RTO bounds, network partition tests, primary loss tests, retry/reconciliation, and backup/PITR.
 
-## Kết luận
+## Conclusion
 
-Ghi theo **nút lãnh đạo** cung cấp một nơi có thẩm quyền sắp xếp cập nhật cho một phạm vi dữ liệu. Nhưng khi leader bị lỗi, việc chuyển sang node mới **không chỉ là đổi địa chỉ kết nối**: phải bảo toàn lịch sử những ghi đã được xác nhận, ngăn leader cũ tiếp tục ghi, chọn bản sao đủ dữ liệu và bảo đảm client xử lý được kết quả commit chưa rõ.
+**Leader-based writes** provide an authoritative place to order updates for a data scope. Yet when a leader fails, switching to a new node **is more than swapping a connection string**: it must preserve acknowledged write history, block the old leader from writing, choose a sufficiently caught-up copy, and ensure clients handle indeterminate commit outcomes.
 
-Trong **DATA_PERSISTENCE_FUNDAMENTALS**, hãy gắn mọi quyết định về replication và failover với **điều kiện ACK**, **RPO/RTO**, **giao thức lãnh đạo**, **fencing**, **bất biến transaction**, **đường đọc có độ mới yêu cầu** và **retry idempotent ở ranh giới Java**. Chỉ khi kiểm thử được các lịch lỗi thực tế, hệ thống phân tán mới có thể vừa phục hồi nhanh vừa duy trì độ tin cậy của dữ liệu bền vững.
+In **DATA_PERSISTENCE_FUNDAMENTALS**, tie every replication and failover decision to **ACK conditions**, **RPO/RTO**, **leadership protocols**, **fencing**, **transaction invariants**, **freshness-appropriate read paths**, and **idempotent retries at Java boundaries**. Only when realistic failure schedules have been tested can a distributed system both recover fast and preserve durable data integrity.

@@ -1,23 +1,23 @@
-# Bản ghi, thuộc tính, kiểu dữ liệu và lược đồ
+# Records, Fields, Data Types, and Schemas
 
-> **Mô hình dữ liệu · DATA_PROCESSING** — Khi thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, `join` và tổng hợp, trước hết phải trả lời: **mỗi bản ghi đại diện cho điều gì, có những thuộc tính nào, kiểu dữ liệu ra sao và lược đồ bảo đảm những điều kiện gì?** Trong Java, Collections và Stream API giúp diễn đạt các phép xử lý. Nhưng nếu mô hình dữ liệu thiếu rõ ràng, cùng một đoạn `filter` hay `groupingBy` vẫn có thể tạo báo cáo sai. Bài này đặt nền tảng cho cả xử lý `batch`, `streaming` lẫn xử lý phân tán.
+> **Data Models · DATA_PROCESSING** — When designing pipelines for normalization, filtering, transformation, grouping, `join`, and aggregation, you must first answer: **what does each record represent, what fields does it have, what are their data types, and what conditions does the schema guarantee?** In Java, Collections and the Stream API help express processing operations. However, if the data model lacks clarity, the exact same `filter` or `groupingBy` snippet can still produce incorrect reports. This lesson lays the foundation for `batch`, `streaming`, and distributed processing alike.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **bản ghi** (*record*), **thuộc tính** (*field/attribute*), **kiểu dữ liệu** (*data type*), **lược đồ** (*schema*) và **giá trị thực tế**.
-2. Thiết kế một lược đồ có kiểu và điều kiện hợp lệ rõ ràng cho đầu vào, dữ liệu sau chuẩn hóa, dữ liệu sau `join` và đầu ra tổng hợp.
-3. Ánh xạ các kiểu dữ liệu thường gặp giữa JSON/CSV, Java 17 và cơ sở dữ liệu; chọn `BigDecimal` cho tiền, `LocalDate` cho ngày và `Instant` cho thời điểm.
-4. Xác định khóa định danh, thuộc tính bắt buộc hoặc tùy chọn, quy tắc `null`, miền giá trị và quan hệ giữa các bảng/bản ghi.
-5. Nhận ra thay đổi lược đồ ảnh hưởng thế nào đến bộ lọc, phép `join`, cửa sổ thời gian, trạng thái lưu giữ và khả năng chạy lại pipeline.
-6. Viết và kiểm tra ví dụ Java Collections/Stream API dựa trên hợp đồng dữ liệu có thể đối soát.
+1. Distinguish between a **record**, a **field/attribute**, a **data type**, a **schema**, and **actual values**.
+2. Design a schema with clear types and validity constraints for input data, normalized data, post-`join` data, and aggregated output.
+3. Map common data types across JSON/CSV, Java 17, and databases; choose `BigDecimal` for money, `LocalDate` for calendar dates, and `Instant` for points in time.
+4. Identify identifiers, required or optional fields, `null` rules, value domains, and relationships between tables/records.
+5. Recognize how schema changes affect filters, `join` operations, time windows, retained state, and pipeline replayability.
+6. Write and verify Java Collections/Stream API examples based on a reconcilable data contract.
 
-## 2. Bản ghi và thuộc tính là gì?
+## 2. What Are Records and Fields?
 
-**Bản ghi** là một đơn vị dữ liệu có ý nghĩa trong ngữ cảnh bài toán: một đơn hàng, một khách hàng, một giao dịch hoặc một sự kiện thanh toán. **Thuộc tính** là một thông tin được đặt tên trong bản ghi, chẳng hạn `orderId`, `amount`, `status`. **Giá trị** là nội dung cụ thể của thuộc tính trong một bản ghi.
+A **record** is a meaningful unit of data in the problem domain: an order, a customer, a transaction, or a payment event. A **field** (attribute) is a named piece of information within a record, such as `orderId`, `amount`, or `status`. A **value** is the concrete content of a field in a specific record.
 
-Ví dụ một thông điệp đơn hàng thô ở dạng JSON:
+For example, a raw order message in JSON format:
 
 ```json
 {
@@ -30,57 +30,57 @@ Ví dụ một thông điệp đơn hàng thô ở dạng JSON:
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- **Một bản ghi**: toàn bộ đối tượng JSON nói về một đơn hàng.
-- **Tên thuộc tính**: `orderId`, `customerId`, `amountText`, `status`, `occurredAt`, `promoCode`.
-- **Giá trị**: `" o-101 "` là giá trị thô của `orderId`; `"150000"` là chuỗi, chưa phải số tiền được kiểm tra.
-- **Kiểu dữ liệu ở biểu diễn nguồn**: `amountText` hiện là chuỗi JSON; sau chuẩn hóa có thể trở thành `BigDecimal` trong Java.
-- **Quy tắc nghiệp vụ**: `orderId` không được rỗng; `status` chỉ nhận những giá trị đã công bố; tiền phải hợp lệ; ngày báo cáo phải có múi giờ xác định.
+- **One record**: the entire JSON object describing a single order.
+- **Field names**: `orderId`, `customerId`, `amountText`, `status`, `occurredAt`, `promoCode`.
+- **Values**: `" o-101 "` is the raw value of `orderId`; `"150000"` is a string, not yet a validated monetary amount.
+- **Data type in the source representation**: `amountText` is currently a JSON string; after normalization it may become a `BigDecimal` in Java.
+- **Business rules**: `orderId` must not be empty; `status` only accepts published values; money must be valid; the reporting date must have a defined time zone.
 
-Cùng bản ghi đó có thể xuất hiện dưới nhiều biểu diễn:
+The same record can appear in multiple representations:
 
-| Biểu diễn | Bản ghi thường xuất hiện như | Thuộc tính thường xuất hiện như |
+| Representation | How a record typically appears | How fields typically appear |
 |---|---|---|
-| JSON | Một object | Các cặp khóa/giá trị |
-| CSV | Một dòng theo quy ước header | Các ô/cột; nhiều giá trị được đọc ban đầu là chuỗi |
-| Bảng SQL | Một hàng (*row*) | Các cột có kiểu và ràng buộc |
-| Java | Đối tượng, ví dụ một `record` hoặc class | Các thành phần `record`, trường hoặc getter |
-| Event log | Một thông điệp/sự kiện có khóa và metadata | Trường payload cùng timestamp, offset hoặc các thuộc tính khác |
+| JSON | An object | Key/value pairs |
+| CSV | A row following header conventions | Cells/columns; many values are initially read as strings |
+| SQL table | A row | Columns with types and constraints |
+| Java | An object, such as a `record` or class | `record` components, fields, or getters |
+| Event log | A message/event with a key and metadata | Payload fields along with timestamp, offset, or other attributes |
 
-**Cần phân biệt hai nghĩa của “record”:** *record dữ liệu* là khái niệm chung; `record` trong Java là một cấu trúc ngôn ngữ để khai báo lớp mang dữ liệu. Bản ghi nguồn không bắt buộc phải được mô hình hóa bằng Java `record`.
+**Distinguish two meanings of "record":** a *data record* is a general concept; `record` in Java is a language construct for declaring data-carrying classes. Source records do not have to be modeled using a Java `record`.
 
-### Bản ghi thực thể và bản ghi sự kiện
+### Entity Records vs. Event Records
 
-Hai bản ghi có vẻ giống nhau nhưng có ý nghĩa rất khác:
+Two records may look similar yet carry very different meanings:
 
-- **Thực thể/ảnh chụp trạng thái**: một hàng `orders` mô tả trạng thái hiện hành của đơn `O-101`.
-- **Sự kiện**: một thông điệp `OrderPaid` nói rằng đơn `O-101` đã thanh toán tại thời điểm xác định.
+- **Entity / state snapshot**: an `orders` row describing the current state of order `O-101`.
+- **Event**: an `OrderPaid` message stating that order `O-101` was paid at a specific point in time.
 
-Nếu một đơn có hai sự kiện khác nhau thì **hai sự kiện hợp lệ** có thể cùng `orderId`. Vì vậy, khóa `orderId` có thể là duy nhất ở bảng trạng thái đơn hàng, nhưng **không nhất thiết duy nhất ở luồng sự kiện**. Event thường cần `eventId` riêng, `eventType`, thời điểm xảy ra và có thể có `version` hoặc số thứ tự.
+If an order has two distinct events, then **two valid events** can share the same `orderId`. Therefore, the `orderId` key may be unique in the order-state table, but it is **not necessarily unique in an event stream**. Events typically require their own `eventId`, `eventType`, occurrence timestamp, and possibly a `version` or sequence number.
 
-Khi quyết định “khử trùng”, “đếm số đơn”, “cập nhật trạng thái” hoặc “tổng hợp doanh thu”, phải ghi rõ đang tính trên **đơn**, **sự kiện** hay **dòng giao dịch tài chính**.
+When deciding how to "deduplicate", "count orders", "update state", or "aggregate revenue", you must explicitly state whether you are computing over **orders**, **events**, or **financial transaction lines**.
 
-## 3. Kiểu dữ liệu: hình dạng và ý nghĩa
+## 3. Data Types: Shape and Meaning
 
-Kiểu dữ liệu mô tả những giá trị có thể biểu diễn và các phép toán hợp lệ. Tuy nhiên, **đúng kiểu chưa đủ để đúng nghiệp vụ**: số `-100` có thể hợp lệ với kiểu số, nhưng không hợp lệ nếu trường `amount` yêu cầu số tiền dương.
+A data type describes the values that can be represented and the valid operations on them. However, **having the right type is not enough to be business-valid**: the number `-100` may be valid for a numeric type, yet invalid if the `amount` field requires a positive monetary amount.
 
-| Ý nghĩa | Java thường dùng | SQL/nguồn thường gặp | Lưu ý |
+| Meaning | Common Java type | Common SQL/source type | Notes |
 |---|---|---|---|
-| Khóa định danh | `String`, đôi khi `UUID` | `VARCHAR`, `UUID` tùy DB | Là mã, không phải đại lượng để cộng/trừ |
-| Số lượng/đếm | `int`, `long` | `INTEGER`, `BIGINT` | Kiểm tra giới hạn và nguy cơ tràn số |
-| Tiền | `BigDecimal` | `DECIMAL(p,s)` / `NUMERIC` | Đơn vị tiền, scale, quy tắc làm tròn phải rõ |
-| Tỷ lệ/xác suất | `BigDecimal` hoặc `double` theo yêu cầu | `DECIMAL` / `DOUBLE` | `double` là xấp xỉ nhị phân; cần cân nhắc độ chính xác |
-| Trạng thái hữu hạn | Java `enum` | `VARCHAR` + `CHECK` hoặc enum DB | Giá trị lạ phải có chính sách xử lý |
-| Ngày theo lịch | `LocalDate` | `DATE` | Không tự mang múi giờ hay giờ trong ngày |
-| Thời điểm tuyệt đối | `Instant` | Timestamp có thông tin múi giờ theo DB | Cần quy ước định dạng, độ chính xác và cách chuyển ngày |
-| Boolean | `boolean`/`Boolean` | `BOOLEAN` | `Boolean` có thể `null`, `boolean` không |
-| Dữ liệu tùy chọn | Kiểu tham chiếu có thể `null`, hoặc mô hình riêng | Cột nullable | Thiếu, rỗng, `null` và không áp dụng có thể khác nghĩa |
-| Danh sách/đối tượng lồng | `List<T>`, lớp/`record` | JSON/ARRAY/STRUCT tùy engine | Cần mô hình hóa kiểu phần tử, bậc lồng và giá trị thiếu |
+| Identifier key | `String`, sometimes `UUID` | `VARCHAR`, `UUID` depending on DB | It is a code, not a quantity to add/subtract |
+| Quantity/count | `int`, `long` | `INTEGER`, `BIGINT` | Check bounds and overflow risk |
+| Money | `BigDecimal` | `DECIMAL(p,s)` / `NUMERIC` | Currency unit, scale, and rounding rules must be explicit |
+| Ratio/probability | `BigDecimal` or `double` as required | `DECIMAL` / `DOUBLE` | `double` is a binary approximation; consider precision requirements |
+| Finite status | Java `enum` | `VARCHAR` + `CHECK` or DB enum | Unknown values must have a handling policy |
+| Calendar date | `LocalDate` | `DATE` | Does not carry a time zone or time of day by itself |
+| Absolute point in time | `Instant` | Timestamp with time zone info depending on DB | Requires conventions for format, precision, and date conversion |
+| Boolean | `boolean`/`Boolean` | `BOOLEAN` | `Boolean` can be `null`, `boolean` cannot |
+| Optional data | Nullable reference type, or dedicated model | Nullable column | Missing, empty, `null`, and not applicable can have different meanings |
+| Nested list/object | `List<T>`, class/`record` | JSON/ARRAY/STRUCT depending on engine | Must model element types, nesting depth, and missing values |
 
-### 3.1. Vì sao tiền cần `BigDecimal`?
+### 3.1. Why Does Money Need `BigDecimal`?
 
-Ví dụ:
+For example:
 
 ```java
 BigDecimal a = new BigDecimal("0.10");
@@ -88,13 +88,13 @@ BigDecimal b = new BigDecimal("0.20");
 BigDecimal total = a.add(b); // 0.30
 ```
 
-`double` thường không biểu diễn chính xác nhiều số thập phân, nên có thể gây sai lệch khi cộng hoặc so sánh tiền. Ngược lại, `BigDecimal` lưu giá trị thập phân nhưng vẫn cần công bố **đơn vị tiền**, **số chữ số thập phân chấp nhận** và **quy tắc làm tròn**.
+`double` often cannot represent many decimal fractions exactly, which can cause discrepancies when adding or comparing monetary values. In contrast, `BigDecimal` stores exact decimal values, though you still need to declare the **currency unit**, **accepted decimal places**, and **rounding rules**.
 
-Trong bài thực hành bên dưới, `amount` là **VND nguyên đơn vị**, do đó chuỗi hợp lệ chỉ gồm chữ số và giá trị phải lớn hơn 0. Đây là quy tắc **của ví dụ**, không phải quy tắc áp dụng cho mọi giao dịch tiền tệ. Nếu hệ thống nhận nhiều loại tiền tệ, `currency` phải là một thuộc tính bắt buộc và không được cộng trực tiếp các loại tiền khác nhau.
+In the hands-on example below, `amount` is in **whole VND units**, so a valid string consists only of digits and the value must be greater than 0. This is a rule **of the example**, not a rule applicable to all monetary transactions. If a system accepts multiple currencies, `currency` must be a required field and different currencies must not be added directly together.
 
-### 3.2. `Instant` khác `LocalDate` thế nào?
+### 3.2. How Does `Instant` Differ from `LocalDate`?
 
-`Instant` biểu diễn một mốc thời gian trên trục UTC, ví dụ `2026-11-01T01:00:00Z`. `LocalDate` là một ngày lịch như `2026-11-01`, không chứa giờ hoặc múi giờ. Khi tính báo cáo theo ngày tại Việt Nam:
+`Instant` represents a point on the UTC timeline, such as `2026-11-01T01:00:00Z`. `LocalDate` is a calendar date such as `2026-11-01`, containing no time of day or time zone. When computing daily reports in Vietnam:
 
 ```java
 Instant occurredAt = Instant.parse("2026-11-01T17:30:00Z");
@@ -104,123 +104,123 @@ LocalDate businessDate = occurredAt
 // businessDate = 2026-11-02
 ```
 
-Nếu lấy ngày UTC trực tiếp, kết quả là `2026-11-01`, khác ngày kinh doanh tại Việt Nam. Việc chọn múi giờ ảnh hưởng đến **khóa nhóm**, **cửa sổ thời gian** và số liệu báo cáo.
+If you take the UTC date directly, the result is `2026-11-01`, which differs from the business date in Vietnam. Time zone selection affects **grouping keys**, **time windows**, and reported figures.
 
-### 3.3. Kiểu dữ liệu nguồn không phải kiểu dữ liệu đã xác minh
+### 3.3. Source Data Type Is Not Verified Data Type
 
-Một giá trị JSON `"150000"` là chuỗi dù nhìn giống số. CSV cũng có thể chứa `"00123"` — có thể đó là **mã bưu chính**, không phải số 123. Vì vậy, chuyển kiểu phải dựa trên lược đồ và ý nghĩa trường, không dựa vào việc một chuỗi “trông giống số”.
+A JSON value `"150000"` is a string even though it looks like a number. CSV files can also contain `"00123"` — which might be a **postal code**, not the number 123. Therefore, type conversion must be driven by the schema and field semantics, not by whether a string "looks numeric".
 
-Quy tắc chuẩn hóa cần quyết định rõ khi nào được tự sửa khoảng trắng hoặc chữ hoa/thường, khi nào phải trả lỗi. Đặc biệt, không tự chuyển ngày sai thành ngày hiện tại hoặc tiền sai thành `0` chỉ để pipeline chạy tiếp.
+Normalization rules must clearly decide when whitespace trimming or case normalization is allowed automatically and when an error must be returned. In particular, never silently turn an invalid date into the current date or an invalid amount into `0` just to keep the pipeline running.
 
-## 4. Lược đồ là một hợp đồng dữ liệu
+## 4. Schema as a Data Contract
 
-**Lược đồ (schema)** mô tả cấu trúc dự kiến của bản ghi: tên trường, kiểu, bắt buộc/tùy chọn, đôi khi cả trường lồng nhau. Trong một pipeline đáng tin cậy, **hợp đồng dữ liệu** còn ghi rõ ý nghĩa nghiệp vụ, miền hợp lệ, khóa, quy tắc chuẩn hóa, cách xử lý lỗi và phiên bản.
+A **schema** describes the expected structure of a record: field names, types, required/optional flags, and sometimes nested fields. In a reliable pipeline, a **data contract** also specifies business meaning, valid domains, keys, normalization rules, error handling, and versioning.
 
-Có thể phân thành ba cấp độ bổ sung cho nhau:
+It can be divided into three complementary levels:
 
-1. **Lược đồ nguồn:** dữ liệu đến từ JSON/CSV/SQL có những trường nào và được mã hóa ra sao.
-2. **Lược đồ logic:** ứng dụng hiểu dữ liệu theo nghĩa nào, ví dụ `amount: BigDecimal` theo VND, `occurredAt: Instant` theo UTC.
-3. **Lược đồ vật lý/đầu ra:** cấu trúc bảng, record, partition, index, hoặc kết quả `(businessDate, region, orderCount, revenue)`.
+1. **Source schema:** what fields data arriving from JSON/CSV/SQL contains and how it is encoded.
+2. **Logical schema:** how the application interprets the data, e.g. `amount: BigDecimal` in VND, `occurredAt: Instant` in UTC.
+3. **Physical/output schema:** table structure, record, partition, index, or result `(businessDate, region, orderCount, revenue)`.
 
-Ví dụ hợp đồng **sau chuẩn hóa** cho thực thể đơn hàng:
+Example **post-normalization** contract for an order entity:
 
-| Thuộc tính | Kiểu logic | Bắt buộc? | Ràng buộc và ý nghĩa |
+| Field | Logical type | Required? | Constraints and meaning |
 |---|---|---|---|
-| `orderId` | `String` | Có | Không rỗng; chuẩn hóa mã; duy nhất theo đơn trong snapshot |
-| `customerId` | `String` | Có | Không rỗng; dùng làm khóa tra cứu khách hàng |
-| `amount` | `BigDecimal` | Có | Số VND nguyên dương; không cộng khi chưa được xác minh |
-| `status` | `Status` enum | Có | Trong ví dụ chỉ `PAID` hoặc `CANCELLED` |
-| `occurredAt` | `Instant` | Có | Thời điểm xảy ra theo UTC; dùng quy tắc múi giờ khi tạo ngày báo cáo |
-| `promoCode` | `String` hoặc `null` | Không | `null` nghĩa là không có mã khuyến mại; không ảnh hưởng phép cộng |
+| `orderId` | `String` | Yes | Non-empty; normalized code; unique per order in snapshot |
+| `customerId` | `String` | Yes | Non-empty; used as customer lookup key |
+| `amount` | `BigDecimal` | Yes | Positive whole VND amount; do not sum before validation |
+| `status` | `Status` enum | Yes | In this example, only `PAID` or `CANCELLED` |
+| `occurredAt` | `Instant` | Yes | Occurrence timestamp in UTC; apply time zone rule when deriving report date |
+| `promoCode` | `String` or `null` | No | `null` means no promo code; does not affect summation |
 
-Bảng này là **schema + các điều kiện ngữ nghĩa**, chứ không chỉ danh sách tên cột.
+This table is **schema + semantic conditions**, not merely a list of column names.
 
-### 4.1. Bắt buộc, `null`, vắng mặt và rỗng
+### 4.1. Required, `null`, Absent, and Empty
 
-Các trường hợp này cần được mô tả riêng khi nguồn hỗ trợ phân biệt:
+These cases should be described separately when the source supports distinguishing them:
 
-- **Vắng mặt:** JSON không có khóa `promoCode`.
-- **`null`:** JSON chứa `"promoCode": null`.
-- **Chuỗi rỗng:** `"promoCode": ""`.
-- **Khoảng trắng:** `"promoCode": "   "`.
-- **Giá trị thật:** `"promoCode": "SALE10"`.
+- **Absent:** JSON does not contain the `promoCode` key.
+- **`null`:** JSON contains `"promoCode": null`.
+- **Empty string:** `"promoCode": ""`.
+- **Whitespace:** `"promoCode": "   "`.
+- **Actual value:** `"promoCode": "SALE10"`.
 
-Nếu hợp đồng quy định cả bốn tình huống đầu đều có nghĩa **không áp dụng khuyến mại**, có thể chuẩn hóa thành `null`. Nhưng không nên áp dụng quy tắc đó cho `orderId` hoặc `amount` vì sẽ làm mất định danh hoặc tiền giao dịch.
+If the contract specifies that all four initial situations mean **no promotion applied**, they can be normalized to `null`. However, that rule must not be applied to `orderId` or `amount`, because doing so would lose the identifier or transaction amount.
 
-Lưu ý: một số hệ quản trị dữ liệu xử lý chuỗi rỗng và `NULL` khác nhau; trình đọc CSV/JSON cũng có chính sách mặc định riêng. Pipeline phải công bố cách chuyển đổi để tránh cho cùng dữ liệu nhiều kết quả.
+Note: different data management systems handle empty strings and `NULL` differently; CSV/JSON readers also have their own default policies. A pipeline must publish its conversion rules to avoid producing multiple outcomes for the same data.
 
-### 4.2. Cấp độ ràng buộc
+### 4.2. Constraint Levels
 
-Ràng buộc nên được phân loại để tránh trộn nhiệm vụ:
+Constraints should be categorized to avoid mixing responsibilities:
 
-| Loại | Ví dụ | Vị trí thường kiểm tra |
+| Category | Example | Where typically checked |
 |---|---|---|
-| **Cấu trúc** | Có `orderId`, `amountText`; kiểu nguồn hợp lệ | Parser, schema validator |
-| **Miền giá trị** | `amount > 0`, `status ∈ {PAID, CANCELLED}` | Validate sau parse |
-| **Khóa** | `orderId` duy nhất trong bảng trạng thái đơn | Bộ chống trùng, ràng buộc bảng |
-| **Tham chiếu** | `customerId` tồn tại trong tập khách hàng chọn làm chuẩn | `JOIN`/lookup hoặc ràng buộc DB |
-| **Liên trường** | `refundedAmount ≤ paidAmount` nếu mô hình có hoàn tiền | Kiểm tra nghiệp vụ |
-| **Thời gian** | `occurredAt` có thể diễn giải; cửa sổ dùng event time | Ingestion và window logic |
-| **Đầu ra** | Một nhóm duy nhất cho mỗi `(businessDate, region)` | Aggregator và sink |
+| **Structural** | `orderId`, `amountText` present; valid source types | Parser, schema validator |
+| **Domain** | `amount > 0`, `status ∈ {PAID, CANCELLED}` | Post-parse validation |
+| **Key** | `orderId` unique in the order-state table | Deduplicator, table constraints |
+| **Referential** | `customerId` exists in the authoritative customer set | `JOIN`/lookup or DB constraint |
+| **Cross-field** | `refundedAmount ≤ paidAmount` if the model includes refunds | Business validation |
+| **Temporal** | `occurredAt` is parseable; windows use event time | Ingestion and window logic |
+| **Output** | One unique row per `(businessDate, region)` | Aggregator and sink |
 
-Lược đồ không thể luôn tự bảo đảm tất cả ràng buộc: một khai báo `String customerId` không chứng minh khách hàng tồn tại. Cần kiểm tra ở đúng tầng xử lý.
+A schema cannot always enforce all constraints by itself: declaring `String customerId` does not prove the customer exists. Checks must be placed at the appropriate processing layer.
 
-## 5. Bản ghi biến đổi qua từng chặng của pipeline
+## 5. Records Transform Across Pipeline Stages
 
-Một pipeline thường không dùng **cùng một lược đồ** từ đầu đến cuối. Mỗi phép toán tạo nên một lớp dữ liệu với điều kiện mạnh hơn hoặc hình dạng khác.
+A pipeline usually does not use the **same schema** from start to finish. Each operation produces a data layer with stronger guarantees or a different shape.
 
 ```mermaid
 flowchart LR
-    R["RawOrder<br/>chuỗi nguồn"] --> V["ValidatedOrder<br/>kiểu và quy tắc hợp lệ"]
-    V --> F["PAID<br/>lọc theo nghiệp vụ"]
-    F --> J["EnrichedOrder<br/>thêm khu vực bằng join"]
-    J --> G["GroupKey + Totals<br/>ngày, khu vực, số đơn, doanh thu"]
-    V -->|không hợp lệ| E["Dòng lỗi + mã lý do"]
-    J -->|thiếu tham chiếu| E
+    R["RawOrder<br/>source strings"] --> V["ValidatedOrder<br/>valid types and rules"]
+    V --> F["PAID<br/>business filter"]
+    F --> J["EnrichedOrder<br/>add region via join"]
+    J --> G["GroupKey + Totals<br/>date, region, order count, revenue"]
+    V -->|invalid| E["Error row + reason code"]
+    J -->|missing reference| E
 ```
 
-| Chặng | Bản ghi mang theo | Điều kiện cần giữ |
+| Stage | What the record carries | Invariants to preserve |
 |---|---|---|
-| **Nguồn** `RawOrder` | Các chuỗi và thông tin như xuất hiện từ nguồn | Chưa kết luận là hợp lệ |
-| **Chuẩn hóa/kiểm tra** `ValidatedOrder` | ID chuẩn hóa; tiền, trạng thái, thời điểm đã có kiểu | Không có trường bắt buộc bị thiếu/sai |
-| **Lọc** | Chỉ các `ValidatedOrder` thỏa `status = PAID` | Không biến bản ghi hợp lệ nhưng bị lọc thành “bản ghi lỗi” |
-| **Join** `EnrichedOrder` | Bổ sung `region` từ khách hàng tham chiếu | Khóa join đúng; số bản ghi thay đổi phải giải thích được |
-| **Gom nhóm/tổng hợp** `(GroupKey, Totals)` | `businessDate`, `region`, `orderCount`, `revenue` | Một dòng cho mỗi khóa nhóm; không đếm nhầm hoặc cộng sai |
+| **Source** `RawOrder` | Strings and details as emitted by source | Not yet concluded valid |
+| **Normalize/validate** `ValidatedOrder` | Normalized IDs; typed amount, status, timestamp | No required fields missing or invalid |
+| **Filter** | Only `ValidatedOrder` satisfying `status = PAID` | Do not turn valid but filtered-out records into "error records" |
+| **Join** `EnrichedOrder` | Adds `region` from reference customer | Correct join key; record count changes must be explainable |
+| **Group/aggregate** `(GroupKey, Totals)` | `businessDate`, `region`, `orderCount`, `revenue` | One row per group key; no miscounting or incorrect sums |
 
-### 5.1. Khóa và lực lượng quan hệ (*cardinality*)
+### 5.1. Keys and Relationship Cardinality
 
-Mỗi `orderId` có thể định danh một đơn duy nhất; nhiều đơn có thể thuộc cùng `customerId`. Khi nối đơn với khu vực:
+Each `orderId` may identify a single order; many orders may belong to the same `customerId`. When joining orders with regions:
 
 ```text
-orders.customerId  --(n:1 dự kiến)--> customers.customerId
-       nhiều đơn                          một khách
+orders.customerId  --(expected n:1)--> customers.customerId
+      many orders                          one customer
 ```
 
-Nếu bảng khách hàng có **hai dòng** cho cùng mã và thực hiện join một-nhiều, một đơn có thể sinh **hai dòng sau join**, làm tổng tiền bị nhân lên. Nếu khóa khách không khớp trong `inner join`, đơn sẽ biến mất khỏi báo cáo. Trước khi cộng tiền, cần xác định số dòng trước/sau join, tỷ lệ không khớp và tính duy nhất của khóa tham chiếu.
+If the customer table has **two rows** for the same ID and a one-to-many join occurs, one order can produce **two rows after the join**, multiplying total revenue. If the customer key does not match in an `inner join`, the order disappears from the report. Before summing money, check row counts before/after the join, mismatch rate, and uniqueness of the reference key.
 
-Với dữ liệu khách hàng có lịch sử thay đổi khu vực, chỉ join theo `customerId` có thể chưa đủ: cần quy định dùng khu vực hiện tại hay khu vực **có hiệu lực tại `occurredAt`**. Đó là thay đổi về **ngữ nghĩa mô hình dữ liệu**, không chỉ thay cú pháp SQL/Java.
+For customer data with historical region changes, joining solely on `customerId` may be insufficient: you must specify whether to use the current region or the region **effective at `occurredAt`**. That is a change in **data model semantics**, not merely SQL/Java syntax.
 
-### 5.2. Đầu ra cũng cần schema riêng
+### 5.2. Outputs Also Need Their Own Schema
 
-Ví dụ báo cáo doanh thu theo ngày và khu vực:
+Example revenue report by date and region:
 
 ```text
 GroupKey:
-  businessDate : LocalDate  (ngày theo Asia/Ho_Chi_Minh)
-  region       : String     (không rỗng)
+  businessDate : LocalDate  (date in Asia/Ho_Chi_Minh)
+  region       : String     (non-empty)
 
 Totals:
   orderCount   : long       (>= 0)
   revenue      : BigDecimal (VND, >= 0)
 ```
 
-**Khóa duy nhất đầu ra** thường là `(businessDate, region)`, có thể kèm `runId`, `snapshotId` hoặc phiên bản nếu báo cáo cho phép lưu lịch sử nhiều lần chạy. Khi ghi vào database, khóa này liên quan trực tiếp đến xử lý chạy lại an toàn (`UPSERT` hoặc ghi đè phiên bản đúng).
+The **unique output key** is typically `(businessDate, region)`, optionally accompanied by `runId`, `snapshotId`, or version if the report stores history across multiple runs. When writing to a database, this key directly relates to safe re-runs (`UPSERT` or overwriting the right version).
 
-## 6. Thực hành Java 17: dùng kiểu dữ liệu để bảo vệ hợp đồng
+## 6. Java 17 Practice: Using Types to Protect the Contract
 
-Ví dụ này dùng **Java Collections và Stream API** để triển khai một phần pipeline `DATA_PROCESSING`. Mỗi lần biến đổi tạo một kiểu bản ghi rõ ràng.
+This example uses **Java Collections and the Stream API** to implement part of a `DATA_PROCESSING` pipeline. Each transformation produces an explicit record type.
 
-**Chính sách của ví dụ:** ID được `strip()` và viết hoa; số tiền là VND nguyên dương; thời gian nguồn là ISO-8601 UTC; trạng thái có hai giá trị; `promoCode` là tùy chọn. Đơn thiếu khóa khách hàng tham chiếu không được tính vào báo cáo và phải được đối soát riêng. Dữ liệu ví dụ không chứa `orderId` trùng; ở dữ liệu thực, cần thêm hợp đồng chống trùng/phiên bản trước khi tổng hợp.
+**Example policy:** IDs are stripped with `strip()` and uppercased; amounts are positive whole VND; source timestamps are ISO-8601 UTC; status has two values; `promoCode` is optional. Orders missing a reference customer key are excluded from the report and must be reconciled separately. The sample dataset contains no duplicate `orderId`; in real data, a deduplication/versioning contract must be added before aggregation.
 
 ```java
 import java.math.BigDecimal;
@@ -263,7 +263,7 @@ public class DataModelDemo {
         String orderId = normalizeCode(raw.orderId());
         String customerId = normalizeCode(raw.customerId());
         String statusText = normalizeCode(raw.status());
-        String promoCode = normalizeCode(raw.promoCode()); // có thể null
+        String promoCode = normalizeCode(raw.promoCode()); // may be null
 
         if (orderId == null) return new Rejected("MISSING_ORDER_ID");
         if (customerId == null) return new Rejected("MISSING_CUSTOMER_ID");
@@ -274,7 +274,7 @@ public class DataModelDemo {
         }
         if (raw.amountText() == null) return new Rejected("MISSING_AMOUNT");
 
-        // Ví dụ quy định VND nguyên đơn vị; các đồng tiền khác cần schema khác.
+        // Example specifies whole VND units; other currencies require a different schema.
         String money = raw.amountText().strip();
         if (!money.matches("[0-9]+"))
             return new Rejected("INVALID_AMOUNT");
@@ -316,7 +316,7 @@ public class DataModelDemo {
         List<ValidatedOrder> valid = new ArrayList<>();
         List<String> rejected = new ArrayList<>();
 
-        // Parse và kiểm tra từng bản ghi, giữ mã lỗi để đối soát.
+        // Parse and validate each record, retaining error codes for reconciliation.
         for (int i = 0; i < input.size(); i++) {
             ParseResult result = parse(input.get(i));
             if (result instanceof Accepted accepted) {
@@ -374,7 +374,7 @@ public class DataModelDemo {
 }
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ```text
 raw=6 valid=4 invalid=2 paid=3 joined=2 unmatched=1 groups=2
@@ -384,37 +384,37 @@ row=5 INVALID_AMOUNT
 row=6 INVALID_TIMESTAMP
 ```
 
-Nhìn theo các lược đồ kế tiếp:
+Viewing across the successive schemas:
 
-- `RawOrder` chứa sáu bản ghi; nhiều thuộc tính vẫn ở dạng chuỗi chưa được xác minh.
-- `ValidatedOrder` chứa bốn bản ghi. `O-105` sai kiểu/định dạng tiền, `O-106` sai thời gian nên được ghi nhận vào danh sách lỗi.
-- Lọc trạng thái giữ ba bản ghi `PAID`; `O-103` là đơn hợp lệ nhưng không thuộc báo cáo này.
-- `EnrichedOrder` có hai bản ghi sau `join`; `O-104` không có `customerId=C99` trong dữ liệu tham chiếu và được đếm là `unmatched=1`.
-- `Map<GroupKey, Totals>` có hai nhóm: Bắc `150000` VND và Nam `90000` VND.
+- `RawOrder` holds six records; many fields are still unverified strings.
+- `ValidatedOrder` holds four records. `O-105` has an invalid money type/format and `O-106` has an invalid timestamp, so they are recorded in the error list.
+- Status filtering keeps three `PAID` records; `O-103` is a valid order but does not belong in this report.
+- `EnrichedOrder` has two records after `join`; `O-104` has no `customerId=C99` in the reference data and is counted as `unmatched=1`.
+- `Map<GroupKey, Totals>` has two groups: `Bắc` `150000` VND and `Nam` `90000` VND.
 
-**Đối soát số lượng**: `6 = 2 bản ghi lỗi + 1 đơn không PAID + 1 thiếu tham chiếu + 2 đơn được tổng hợp`. **Đối soát doanh thu**: `SUM(revenue) = 150000 + 90000 = 240000`. Số tiền `40000` của `O-104` chưa được tính vì hợp đồng ví dụ dùng `inner join` với khu vực có tham chiếu. Trong sản phẩm thật, bản ghi thiếu tham chiếu cần được ghi vào luồng lỗi hoặc nhóm chờ xử lý, kèm thông tin truy nguyên.
+**Count reconciliation**: `6 = 2 invalid records + 1 non-PAID order + 1 missing reference + 2 aggregated orders`. **Revenue reconciliation**: `SUM(revenue) = 150000 + 90000 = 240000`. The `40000` amount for `O-104` is not included because the example contract uses an `inner join` against referenced regions. In production, records missing a reference should be written to an error stream or pending-review queue along with lineage details.
 
-**Giới hạn:** `record` Java là lớp mang dữ liệu tiện lợi nhưng không tự thực thi đầy đủ các ràng buộc schema. `ValidatedOrder` chỉ an toàn khi được tạo thông qua hàm `parse` hoặc một factory/constructor có kiểm tra; mã khác vẫn có thể gọi constructor trực tiếp với giá trị không hợp lệ. Ở hệ thống sản xuất, cần bảo đảm bất biến tại ranh giới tạo đối tượng, tránh cho code bỏ qua validation.
+**Limitation:** A Java `record` is a convenient data-carrier class, but it does not automatically enforce all schema constraints. `ValidatedOrder` is only safe when constructed via `parse` or a validating factory/constructor; other code can still invoke the constructor directly with invalid values. In production systems, enforce invariants at the object creation boundary so code cannot bypass validation.
 
-## 7. Khi dữ liệu không khớp lược đồ
+## 7. When Data Does Not Match the Schema
 
-Các bất thường cần được xử lý **trước khi** phép tính làm mất dấu bản ghi:
+Anomalies must be handled **before** calculations lose track of the record:
 
-| Trường hợp | Ví dụ | Hành động có thể chọn | Tác động cần ghi nhận |
+| Case | Example | Possible actions | Impact to record |
 |---|---|---|---|
-| Thiếu bắt buộc | `orderId=null` | Cách ly, trả mã lỗi | Không nhận diện được đơn |
-| Sai định dạng | `amountText="abc"` | Cách ly, không tự gán `0` | Có thể mất doanh thu nếu âm thầm bỏ |
-| Giá trị ngoài miền | `status="UNKNOWN"` | Cách ly hoặc mở rộng schema có kiểm soát | Tránh lọc nhầm trạng thái |
-| Trùng khóa | Hai bản cùng `orderId` | Chống trùng/chọn version theo hợp đồng | Không cộng hai lần một đơn |
-| Thiếu tham chiếu | `C99` chưa có trong bảng khách | Cách ly hoặc nhóm `UNKNOWN` nếu hợp đồng cho phép | `inner join` có thể làm giảm số dòng |
-| Cột mới ở nguồn | Có thêm `currency` | Kiểm tra tương thích, cập nhật parser | Có thể đổi ý nghĩa tiền và cách tổng hợp |
-| Thời gian có định dạng mới | ISO UTC sang chuỗi giờ địa phương | Nâng phiên bản parser và quy tắc múi giờ | Nguy cơ sai ngày/cửa sổ |
+| Missing required field | `orderId=null` | Quarantine, return error code | Order cannot be identified |
+| Invalid format | `amountText="abc"` | Quarantine, do not auto-assign `0` | Revenue could be lost if silently dropped |
+| Out-of-domain value | `status="UNKNOWN"` | Quarantine or extend schema under control | Avoid misfiltering statuses |
+| Duplicate key | Two records with the same `orderId` | Deduplicate/pick version per contract | Do not double-count an order |
+| Missing reference | `C99` not yet in customer table | Quarantine or group under `UNKNOWN` if contract permits | `inner join` may reduce row count |
+| New column at source | Added `currency` | Check compatibility, update parser | May change monetary meaning and aggregation |
+| New timestamp format | ISO UTC changed to local time string | Bump parser version and time zone rule | Risk of wrong dates/windows |
 
-Không nên gom mọi lỗi vào một hàm trả `null` rồi bỏ đi bằng `filter(Objects::nonNull)` mà không có số liệu. Với dữ liệu lớn, nên giữ **mã lỗi**, định danh nguồn, thời điểm nhận, phiên bản schema, vị trí bản ghi và chính sách phát lại. Luồng lỗi phải được giám sát; việc bỏ dữ liệu có thể làm số liệu báo cáo khác thực tế.
+Do not lump all errors into a function returning `null` and drop them via `filter(Objects::nonNull)` without metrics. At scale, retain the **error code**, source identifier, ingestion time, schema version, record position, and replay policy. Error streams must be monitored; dropping data can cause reported numbers to diverge from reality.
 
-## 8. Tiến hóa lược đồ và tương thích phiên bản
+## 8. Schema Evolution and Version Compatibility
 
-Lược đồ có thể thay đổi khi nghiệp vụ mở rộng. Ví dụ phiên bản đầu chỉ xử lý VND; phiên bản tiếp theo cần trường `currency`.
+Schemas evolve as business requirements expand. For example, an initial version only handles VND; the next version needs a `currency` field.
 
 ```text
 Schema v1:
@@ -424,67 +424,67 @@ Schema v2:
   orderId, customerId, amount, currency, status, occurredAt, promoCode?
 ```
 
-Đây không chỉ là “thêm cột”: nếu `amount` bây giờ có thể là USD và VND, pipeline **không được `SUM(amount)` qua nhiều đơn vị tiền** nếu chưa đổi hoặc chuẩn hóa đơn vị theo tỷ giá và thời điểm quy định. Đối với bản ghi v1, chỉ có thể gán `currency=VND` mặc định nếu hợp đồng v1 **bảo đảm toàn bộ số tiền trước đó đều là VND**.
+This is not just "adding a column": if `amount` can now be USD or VND, the pipeline **must not `SUM(amount)` across multiple currencies** without converting or normalizing units using the specified exchange rate and effective time. For v1 records, defaulting `currency=VND` is only valid if the v1 contract **guarantees all prior amounts were in VND**.
 
-| Thay đổi | Rủi ro | Phương án kiểm soát |
+| Change | Risk | Control measure |
 |---|---|---|
-| Thêm trường tùy chọn | Consumer cũ không nhận trường mới hoặc parser nghiêm ngặt từ chối | Kiểm tra khả năng bỏ qua trường lạ, dùng default phù hợp |
-| Thêm trường bắt buộc | Bản ghi cũ thiếu trường và không parse được | Mở phiên bản, migration hoặc giai đoạn chuyển tiếp |
-| Đổi tên trường | Consumer vẫn tìm tên cũ | Thêm alias/adapter hoặc triển khai song song theo phiên bản |
-| Đổi kiểu `String` → `Decimal` | Dữ liệu cũ có dấu phân cách, chuỗi sai định dạng | Chuẩn hóa được kiểm soát, thống kê lỗi chuyển đổi |
-| Đổi ý nghĩa của trường | Tên/kiểu không đổi nhưng số tiền chuyển từ đơn vị đồng sang xu | Cần version hợp đồng và migration rõ ràng |
-| Đổi khóa nhóm | Báo cáo trước và sau có số nhóm khác nhau | Version hóa kết quả và giải thích kỳ so sánh |
+| Add optional field | Old consumer does not recognize new field or strict parser rejects it | Verify unknown-field tolerance, use appropriate defaults |
+| Add required field | Old records lack the field and fail to parse | Version bump, migration, or transition period |
+| Rename field | Consumer still looks for the old name | Add alias/adapter or run parallel deployment by version |
+| Change type `String` → `Decimal` | Old data contains separators or malformed strings | Controlled normalization, conversion error statistics |
+| Change field meaning | Name/type unchanged, but amount shifts from dollars/dong to cents/minor units | Explicit contract versioning and migration |
+| Change grouping key | Reports before and after have different group counts | Version results and explain comparison periods |
 
-**Backward compatibility** và **forward compatibility** là quan hệ giữa **phiên bản schema, writer và reader**, không thể kết luận chỉ từ việc có thêm hoặc bớt một trường. Với JSON, Avro, Protobuf, schema registry hoặc SQL, chi tiết tương thích phụ thuộc định dạng, quy tắc default và cấu hình của hệ thống. Phải kiểm tra **consumer thực tế**, không chỉ kiểm tra file schema cú pháp hợp lệ.
+**Backward compatibility** and **forward compatibility** are relationships among **schema versions, writers, and readers**; they cannot be concluded merely from adding or removing a field. With JSON, Avro, Protobuf, a schema registry, or SQL, compatibility details depend on the format, default rules, and system configuration. You must test **actual consumers**, not just syntactic validity of schema files.
 
-Trong luồng streaming chạy lâu, có thể tồn tại **nhiều phiên bản thông điệp cùng lúc** vì sự kiện cũ còn trong log. Consumer cần biết cách đọc dữ liệu theo version hoặc có giai đoạn chuyển đổi, tránh crash khi replay. Khi viết lại kết quả batch, nên ghi `schemaVersion` và `contractVersion` để nhận diện quy tắc nào đã tạo báo cáo.
+In long-running streaming pipelines, **multiple message versions may coexist** because older events remain in the log. Consumers must know how to read versioned data or support a transition period to avoid crashing on replay. When writing batch outputs, record `schemaVersion` and `contractVersion` to identify which rules produced the report.
 
-## 9. Mô hình dữ liệu trong batch, streaming và xử lý phân tán
+## 9. Data Models in Batch, Streaming, and Distributed Processing
 
-**Cùng một bản ghi và lược đồ logic** có thể được vận hành theo những cách khác nhau. Mỗi môi trường bổ sung ràng buộc riêng:
+**The same record and logical schema** can be operated under different execution models. Each environment adds its own constraints:
 
-| Khía cạnh | Batch | Streaming | Phân tán |
+| Aspect | Batch | Streaming | Distributed |
 |---|---|---|---|
-| **Đầu vào** | Tập hữu hạn, thường theo file/snapshot | Sự kiện đến liên tục, có thể mang nhiều phiên bản | Dữ liệu được phân vùng qua nhiều worker/nút |
-| **Khóa bản ghi** | Khử trùng theo snapshot đã chọn | Phân biệt `eventId` và khóa thực thể; phải quản lý replay | Cần định tuyến cùng khóa nhất quán |
-| **Thời gian** | Chọn phạm vi ngày của lô, xác định snapshot | Event time, processing time, window, dữ liệu đến trễ | Phải thống nhất múi giờ, clock và cửa sổ giữa các nút |
-| **Trạng thái** | Có thể giữ `Map` trong một lần chạy | State theo khóa và cửa sổ; cần retention/checkpoint | State chia theo partition; cần khôi phục và xử lý skew |
-| **Lỗi** | Tập bản ghi sai cho mỗi `runId` | Side output/dead-letter, retry, replay | Gom báo cáo lỗi từ các phân vùng |
-| **Tính đúng** | Kết quả tái lập với cùng snapshot/schema | Xử lý sự kiện trùng và kết quả cập nhật muộn | Kết hợp kết quả phải giữ đúng phép cộng/đếm và khóa nhóm |
+| **Input** | Finite set, usually files/snapshots | Continuous events, potentially multiple versions | Data partitioned across many workers/nodes |
+| **Record key** | Deduplicate against chosen snapshot | Distinguish `eventId` and entity key; manage replay | Consistent routing by the same key required |
+| **Time** | Select batch date range, fix snapshot | Event time, processing time, windows, late data | Time zones, clocks, and windows must align across nodes |
+| **State** | Can hold a `Map` within one run | State by key and window; retention/checkpoint required | State split by partition; recovery and skew handling needed |
+| **Errors** | Invalid-record set per `runId` | Side output/dead-letter, retry, replay | Aggregate error reports across partitions |
+| **Correctness** | Reproducible results for same snapshot/schema | Handle duplicate events and late-updated results | Combining results must preserve addition/counting and group keys |
 
-### 9.1. Event time và cửa sổ
+### 9.1. Event Time and Windows
 
-Nếu muốn tính doanh thu mỗi năm phút, cần ghi trong schema đầu vào trường thời gian đáng tin cậy như `occurredAt`. Một bản ghi có `occurredAt=08:59` nhưng được xử lý lúc `09:03` nên thuộc cửa sổ `[08:55,09:00)` khi dùng **event time**, không tự động thuộc cửa sổ của thời điểm xử lý.
+To compute revenue every five minutes, the input schema must carry a reliable timestamp field such as `occurredAt`. A record with `occurredAt=08:59` processed at `09:03` should belong to the `[08:55,09:00)` window when using **event time**, not automatically to the processing-time window.
 
-**Watermark** và chính sách *late events* xác định điều kiện công bố, cập nhật hoặc loại dữ liệu đến muộn. `LocalDate` đơn thuần không đủ để chia cửa sổ năm phút; phải có timestamp đủ độ chính xác và múi giờ/giờ hệ thống nhất quán.
+**Watermarks** and *late events* policies determine when window results are emitted, updated, or dropped. A plain `LocalDate` is insufficient for five-minute windowing; you need a sufficiently precise timestamp and consistent time zone/clock conventions.
 
-### 9.2. State và backpressure
+### 9.2. State and Backpressure
 
-Một `Map<GroupKey, Totals>` tăng theo số nhóm, không nhất thiết theo số bản ghi. Tuy nhiên, khi số khách hàng/khóa/cửa sổ tăng liên tục, state có thể lớn đến mức vượt giới hạn RAM. Streaming engine có thể dùng state backend, checkpoint hoặc lưu trữ ngoài bộ nhớ; chính sách TTL có thể loại state cũ nhưng cũng thay đổi khả năng xử lý sự kiện trễ.
+A `Map<GroupKey, Totals>` grows with the number of groups, not necessarily the number of records. However, when the number of customers/keys/windows grows continuously, state can exceed RAM limits. Streaming engines may use a state backend, checkpoints, or out-of-core storage; TTL policies can evict old state, but also alter the ability to handle late events.
 
-Nếu sự kiện đến nhanh hơn tốc độ validate/join/aggregate, hệ thống cần **backpressure hoặc điều tiết nguồn**, theo dõi queue lag, độ trễ xử lý, số khóa trạng thái và tỷ lệ lỗi. Một API Java `Stream<T>` hoặc `parallelStream()` tự nó không có cơ chế phân phối checkpoint, replay và state qua nhiều máy.
+If events arrive faster than validate/join/aggregate throughput, the system needs **backpressure or source throttling**, monitoring queue lag, processing latency, state key count, and error rate. A Java `Stream<T>` or `parallelStream()` does not by itself distribute checkpoints, replay, and state across multiple machines.
 
-### 9.3. Kiểu dữ liệu quyết định phép tổng hợp phân tán
+### 9.3. Data Types Govern Distributed Aggregation
 
-Các phép tổng hợp như `COUNT` và cộng `BigDecimal` có thể tính từng phần rồi kết hợp, miễn là các nút dùng **cùng đơn vị, quy tắc lọc, khóa nhóm và độ chính xác**. Nếu một nút dùng UTC còn nút khác dùng giờ Việt Nam, kết quả nhóm ngày có thể sai dù mỗi nút tính đúng tại chỗ.
+Aggregations such as `COUNT` and `BigDecimal` summation can be computed partially and merged, provided all nodes use the **same unit, filtering rules, grouping keys, and precision**. If one node uses UTC while another uses Vietnam time, daily group results can be wrong even though each node computes accurately locally.
 
-Với `AVG`, cần truyền **(sum, count)** để hợp nhất, thay vì lấy trung bình các giá trị trung bình của từng partition khi kích thước partition khác nhau. Với join lớn, dữ liệu thường phải shuffle theo khóa và cần kiểm tra khóa tham chiếu không nhân bản dòng.
+For `AVG`, you must pass **(sum, count)** to merge, rather than averaging per-partition averages when partition sizes differ. For large joins, data usually must be shuffled by key and checked to ensure reference keys do not duplicate rows.
 
-## 10. Kiểm chứng mô hình dữ liệu trước khi xuất kết quả
+## 10. Verifying the Data Model Before Outputting Results
 
-Để báo cáo có thể giải thích và chạy lại, nên kiểm tra cả **schema**, **ý nghĩa bản ghi** và **bất biến của pipeline**:
+To make reports explainable and repeatable, verify the **schema**, **record semantics**, and **pipeline invariants**:
 
-1. **Kiểu trường:** parse `amount`, `occurredAt` và `status` theo quy tắc; thử `null`, rỗng, sai định dạng và ngoài miền giá trị.
-2. **Định danh:** `orderId`, `eventId` và `customerId` có phạm vi duy nhất được công bố; thống kê bản ghi trùng hoặc xung đột phiên bản.
-3. **Múi giờ:** thử thời điểm sát nửa đêm UTC và Việt Nam để xác minh `businessDate`.
-4. **Sau filter:** bản ghi được giữ đều thỏa `PAID`; bản hợp lệ không PAID được đếm riêng.
-5. **Sau join:** thống kê số khóa không khớp và có nhiều kết quả; số tiền biến mất hoặc nhân lên phải giải thích được.
-6. **Sau group:** tổng `orderCount` bằng số bản ghi đã đưa vào tổng hợp; tổng `revenue` bằng tổng tiền trên chính tập bản ghi ấy.
-7. **Phiên bản:** thử bản ghi theo schema cũ/mới; đọc và replay được dữ liệu đã lưu.
-8. **Ghi đầu ra:** khóa nhóm duy nhất, lựa chọn `UPSERT`/ghi đè phù hợp, không nhân đôi kết quả khi chạy lại.
-9. **Vận hành:** theo dõi `input_count`, `invalid_count`, `unmatched_count`, lag, state size, backpressure và lỗi sink; gắn với `runId`/snapshot/schema version.
+1. **Field types:** parse `amount`, `occurredAt`, and `status` per rules; test `null`, empty, malformed, and out-of-domain values.
+2. **Identifiers:** `orderId`, `eventId`, and `customerId` have published uniqueness scopes; track duplicates or version conflicts.
+3. **Time zones:** test timestamps near midnight UTC and Vietnam time to verify `businessDate`.
+4. **After filter:** all retained records satisfy `PAID`; valid non-PAID records are counted separately.
+5. **After join:** track unmatched keys and multi-match keys; any disappeared or multiplied monetary amounts must be explainable.
+6. **After group:** total `orderCount` equals the number of records fed into aggregation; total `revenue` equals the sum of amounts over that exact set of records.
+7. **Versioning:** test records under old/new schemas; stored data can be read and replayed.
+8. **Output writes:** unique group keys, appropriate `UPSERT`/overwrite choice, no duplicate results on re-run.
+9. **Operations:** track `input_count`, `invalid_count`, `unmatched_count`, lag, state size, backpressure, and sink errors; tag with `runId`/snapshot/schema version.
 
-Ví dụ ở phần Java có các đẳng thức:
+The Java example satisfies these identities:
 
 ```text
 raw_count = invalid_count + valid_count
@@ -500,30 +500,30 @@ SUM(output.orderCount) = joined_count = 2
 SUM(output.revenue) = 150000 + 90000 = 240000 VND
 ```
 
-Các phép kiểm trên đúng theo hợp đồng ví dụ vì `join` là n:1 với khóa khách hàng duy nhất và các nhánh xử lý không chồng nhau. Nếu dùng `left join`, join một-nhiều hoặc tách một đơn thành nhiều dòng, công thức đối soát phải thay đổi theo mô hình.
+These checks hold under the example contract because the `join` is n:1 with unique customer keys and the processing branches are mutually exclusive. If you use a `left join`, one-to-many join, or split one order into multiple rows, the reconciliation formulas must change to match the model.
 
-## 11. Các lỗi mô hình dữ liệu dễ gặp
+## 11. Common Data Modeling Pitfalls
 
-- **Chỉ mô tả trường mà không mô tả ý nghĩa:** `amount` là số nhưng không rõ VND hay USD, số trước hay sau thuế.
-- **Lấy kiểu nguồn làm kiểu chuẩn:** giữ ngày và tiền ở dạng `String` suốt pipeline khiến lỗi chỉ lộ ra khi tổng hợp.
-- **Nhầm khóa sự kiện với khóa đơn hàng:** khử trùng mọi bản ghi theo `orderId` có thể làm mất các sự kiện cập nhật hợp lệ.
-- **Tự thay thiếu bằng mặc định:** biến giá trị `null` của tiền thành `0` làm báo cáo thiếu doanh thu.
-- **Bỏ qua `NULL` trong join:** inner join có thể làm mất bản ghi mà không có cảnh báo.
-- **Trộn thời điểm và ngày:** nhóm `Instant` theo ngày UTC trong khi yêu cầu báo cáo theo giờ địa phương.
-- **Đổi schema mà không đổi hợp đồng:** thêm tiền tệ hoặc thay ý nghĩa trường nhưng tiếp tục `SUM` như cũ.
-- **Mặc định dữ liệu cùng khóa chỉ có một dòng:** join với bảng tham chiếu không duy nhất có thể nhân doanh thu.
-- **Cho rằng kiểu Java bảo vệ mọi bất biến:** constructor, nguồn dữ liệu khác hoặc serialization có thể tạo trạng thái chưa qua kiểm tra.
-- **Quên lưu phiên bản nguồn và lược đồ:** không thể giải thích vì sao hai lần chạy cho số liệu khác nhau.
+- **Describing fields without describing meaning:** `amount` is numeric, but unclear whether VND or USD, pre-tax or post-tax.
+- **Treating the source type as the canonical type:** keeping dates and money as `String` throughout the pipeline so errors only surface during aggregation.
+- **Confusing an event key with an order key:** deduplicating every record by `orderId` can drop valid update events.
+- **Silently replacing missing values with defaults:** turning a `null` monetary value into `0` under-reports revenue.
+- **Ignoring `NULL` in joins:** an inner join can silently drop records without warning.
+- **Mixing instants and calendar dates:** grouping `Instant` by UTC date when reports require local business time.
+- **Changing schemas without updating the contract:** adding currencies or changing field semantics while continuing to `SUM` as before.
+- **Assuming one row per key:** joining against a non-unique reference table can multiply revenue.
+- **Assuming Java types enforce all invariants:** constructors, external sources, or serialization can create unvalidated state.
+- **Forgetting to record source and schema versions:** making it impossible to explain why two runs produced different numbers.
 
-## 12. Câu hỏi và bài tập
+## 12. Questions and Exercises
 
-1. Phân biệt **bản ghi**, **thuộc tính**, **giá trị**, **kiểu dữ liệu** và **lược đồ** bằng ví dụ đơn hàng có `orderId=O-101`.
-2. Một nguồn gửi `amountText="00123"` và `customerId="00123"`. Vì sao hai chuỗi có cùng ký tự nhưng nên được xử lý thành các kiểu/ý nghĩa khác nhau?
-3. `"promoCode": null` khác gì JSON thiếu hẳn `promoCode`? Trong hoàn cảnh nào có thể chuẩn hóa cả hai về cùng một trạng thái?
-4. Tại sao `2026-11-01T17:30:00Z` thuộc ngày `2026-11-02` khi báo cáo theo giờ Việt Nam?
-5. Nếu bảng tham chiếu chứa hai bản khách hàng có cùng `customerId`, phép join và doanh thu sẽ thay đổi thế nào? Cần bổ sung ràng buộc nào?
-6. Nếu schema v2 bổ sung `currency`, pipeline v1 đang cộng toàn bộ `amount` cần sửa những hợp đồng và phép kiểm nào?
-7. Một hệ thống streaming nhận lại sự kiện sau khi checkpoint. Phải phân biệt `eventId`, `orderId` và phiên bản ra sao để vừa tránh đếm trùng vừa không bỏ cập nhật hợp lệ?
-8. Viết thêm một trường `sourceId` cho `RawOrder`, cập nhật hợp đồng và mô tả cách thống kê lỗi theo từng nguồn mà không làm thay đổi số tiền hợp lệ.
+1. Distinguish **record**, **field**, **value**, **data type**, and **schema** using an order example with `orderId=O-101`.
+2. A source sends `amountText="00123"` and `customerId="00123"`. Why do these two identical character strings need to be handled as different types and meanings?
+3. How does `"promoCode": null` differ from JSON omitting `promoCode` completely? Under what circumstances can both be normalized to the same state?
+4. Why does `2026-11-01T17:30:00Z` belong to `2026-11-02` when reporting in Vietnam time?
+5. If a reference table contains two customer records with the same `customerId`, how will the join and revenue change? What constraints should be added?
+6. If schema v2 adds `currency`, what contracts and checks must be updated in a v1 pipeline that currently sums all `amount` values?
+7. A streaming system receives events again after a checkpoint. How must `eventId`, `orderId`, and version be distinguished to both avoid double-counting and preserve valid updates?
+8. Add a `sourceId` field to `RawOrder`, update the contract, and describe how to track errors per source without altering valid monetary totals.
 
-**Ghi nhớ:** **Bản ghi** là đơn vị dữ liệu; **thuộc tính** là thông tin của bản ghi; **kiểu dữ liệu** quy định cách biểu diễn; **lược đồ** quy định cấu trúc và là nền tảng để đặt **hợp đồng xử lý**. Mỗi bước chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp có thể đổi lược đồ hoặc điều kiện hợp lệ. Dù dùng Java Collections/Stream API, batch, streaming hay hệ thống phân tán, hãy giữ nguyên định nghĩa nghiệp vụ, quản lý phiên bản và kiểm chứng kết quả theo từng ranh giới dữ liệu.
+**Key takeaway:** A **record** is a unit of data; a **field** is a piece of information in the record; a **data type** defines representation; and a **schema** defines structure and serves as the foundation for a **processing contract**. Every normalization, filter, transformation, join, grouping, and aggregation step can alter the schema or validity constraints. Whether using Java Collections/Stream API, batch, streaming, or distributed systems, keep business definitions consistent, manage versions, and verify results at each data boundary.

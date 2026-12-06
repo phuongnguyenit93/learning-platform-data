@@ -1,49 +1,49 @@
-# Cluster chia sẻ metadata khác sao chép dữ liệu queue như thế nào
+# How Cluster Metadata Sharing Differs from Queue Data Replication
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Bài này thuộc chương **Cụm và tính sẵn sàng** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**: xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ; hiểu exchange, queue, binding, routing; gửi nhận qua Java hoặc Spring AMQP; thực hành publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Clustering and Availability** chapter of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module: building asynchronous messaging systems with RabbitMQ; understanding exchanges, queues, bindings, and routing; sending and receiving via Java or Spring AMQP; practicing publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-Một hiểu lầm phổ biến là: **“Đã có ba RabbitMQ nodes trong cùng cluster thì mỗi message tự có ba bản sao.”** Điều này **sai**. Cluster giúp các node chia sẻ **metadata**, như định nghĩa vhost, exchange, queue, binding, policy, users và permissions. **Nội dung message và trạng thái queue** chỉ được sao chép nếu **loại queue/stream được chọn có cơ chế replication riêng**.
+A common misconception is: **"Having three RabbitMQ nodes in the same cluster means every message automatically has three copies."** This is **false**. A cluster lets nodes share **metadata**, such as vhost, exchange, queue, binding, policy, user, and permission definitions. **Message contents and queue state** are replicated only if the **chosen queue/stream type has its own replication mechanism**.
 
-Hãy tưởng tượng hệ thống xử lý đơn hàng:
+Imagine an order-processing system:
 
-- Ba node: `rabbit@node1`, `rabbit@node2`, `rabbit@node3`.
-- Exchange `shop.events` loại `topic`.
-- Queue `orders.fast` loại **classic**.
-- Queue `orders.critical` loại **quorum** với ba members.
-- Stream `orders.audit` có ba replicas để lưu lịch sử sự kiện.
+- Three nodes: `rabbit@node1`, `rabbit@node2`, `rabbit@node3`.
+- A `topic` exchange `shop.events`.
+- A **classic** queue `orders.fast`.
+- A **quorum** queue `orders.critical` with three members.
+- A stream `orders.audit` with three replicas to store event history.
 
-Khi `node2` tắt đột ngột, tất cả queue có tiếp tục phục vụ không? **Không thể trả lời nếu chỉ biết rằng cluster vẫn còn hai node.** Cần xác định **queue nào, leader ở node nào, có bao nhiêu replicas và những replicas nào còn trực tuyến**.
+If `node2` shuts down unexpectedly, will all queues continue serving? **You cannot answer that knowing only that the cluster still has two nodes.** You need to identify **which queue, which node holds its leader, how many replicas it has, and which replicas remain online**.
 
-### Sau bài học, bạn có thể
+### After this lesson, you will be able to
 
-1. Phân biệt chính xác **metadata replication** và **message/queue state replication**.
-2. Giải thích ý nghĩa của RabbitMQ **cluster**, **node**, **virtual host**, **queue leader**, **replica/member**, **quorum** và **availability**.
-3. Nhận biết **classic queue** không được nhân bản nội dung message trong RabbitMQ 4.x; **quorum queue** và **stream** có cơ chế replica riêng.
-4. Mô tả **Khepri** là metadata store dùng Raft từ RabbitMQ 4.3 và vì sao cluster majority khác với queue majority.
-5. Phân tích phản ứng khi một node dừng, leader queue hỏng, node bị chia mạng, mất đa số thành viên hoặc kết nối client bị cắt.
-6. Khai báo quorum queue qua Java Client hoặc Spring AMQP, quan sát leader/member và kiểm thử failover.
-7. Giải thích vì sao **durable**, **persistent message**, **publisher confirm** và **consumer ack** không thay thế cho **replicated queue**.
-8. Thiết kế topology, replica placement, client recovery, monitoring và runbook phù hợp với yêu cầu HA và an toàn dữ liệu.
+1. Accurately distinguish **metadata replication** from **message/queue state replication**.
+2. Explain the meaning of a RabbitMQ **cluster**, **node**, **virtual host**, **queue leader**, **replica/member**, **quorum**, and **availability**.
+3. Recognize that **classic queues** do not replicate message contents in RabbitMQ 4.x; **quorum queues** and **streams** have their own replica mechanisms.
+4. Describe **Khepri** as the Raft-based metadata store starting in RabbitMQ 4.3 and why cluster majority differs from queue majority.
+5. Analyze system behavior when a node stops, a queue leader fails, a node is network-partitioned, member majority is lost, or a client connection is severed.
+6. Declare quorum queues via Java Client or Spring AMQP, observe leaders/members, and test failover.
+7. Explain why **durable**, **persistent messages**, **publisher confirms**, and **consumer acks** do not replace a **replicated queue**.
+8. Design topology, replica placement, client recovery, monitoring, and runbooks suited to HA and data-safety requirements.
 
-> **Giới hạn:** Ví dụ tập trung vào RabbitMQ 4.3+ (Khepri là metadata store duy nhất). Những cluster chạy 4.2 hoặc cũ hơn có thể còn dùng Mnesia, có semantics partition handling khác. Không sao chép những cấu hình xử lý partition thời Mnesia sang RabbitMQ 4.3+.
+> **Scope note:** Examples focus on RabbitMQ 4.3+ (where Khepri is the sole metadata store). Clusters running 4.2 or earlier may still use Mnesia, which has different partition-handling semantics. Do not copy Mnesia-era partition-handling configurations into RabbitMQ 4.3+.
 
-## 2. Sơ đồ tổng quát: metadata chia sẻ, message có nơi lưu riêng
+## 2. Overview Diagram: Shared Metadata, Separate Message Storage
 
 ```mermaid
 flowchart TB
     P["Publisher"] --> A["RabbitMQ node A"]
     C["Consumer"] --> B["RabbitMQ node B"]
-    subgraph CL["RabbitMQ cluster 3 nodes"]
+    subgraph CL["3-node RabbitMQ cluster"]
         A
         B
         D["RabbitMQ node C"]
-        M["Metadata Khepri: vhosts, exchanges, bindings, queue definitions"]
+        M["Khepri metadata: vhosts, exchanges, bindings, queue definitions"]
         A <-->|"metadata Raft"| M
         B <-->|"metadata Raft"| M
         D <-->|"metadata Raft"| M
-        QC["Classic queue: chỉ một node lưu message data"]
+        QC["Classic queue: only one node stores message data"]
         QQ["Quorum queue: leader + follower + follower"]
         ST["Stream: leader + data replicas"]
         A --> QC
@@ -56,24 +56,24 @@ flowchart TB
     end
 ```
 
-Sơ đồ là **mô hình khái niệm**, không đại diện cho cách lưu metadata thành một tiến trình Khepri duy nhất. Trong thực tế, mỗi node tham gia metadata store của cluster. Vị trí leader/replica của từng queue/stream được quyết định riêng, và các node có thể lưu nhiều loại queue khác nhau.
+This diagram is a **conceptual model**, not a representation of metadata being stored in a single Khepri process. In practice, every node participates in the cluster's metadata store. Leader/replica placement for each queue/stream is decided independently, and nodes can host different queue types.
 
-### 2.1. Hai thứ được đồng bộ vì hai lý do khác nhau
+### 2.1. Two Things Synchronized for Two Different Reasons
 
-| Đối tượng | Cần đồng bộ để làm gì? | Ai quản lý? | Bao nhiêu bản sao? |
+| Object | Why synchronize it? | Who manages it? | How many copies? |
 | --- | --- | --- | --- |
-| **Metadata của cluster** | Mọi node biết vhost, exchange, queue, binding, users, policies và route | Metadata store (Khepri từ 4.3) | Phân phối/replicate trên các cluster nodes |
-| **Message trong classic queue** | Duy trì thứ tự/đọc/xử lý tại một queue | Classic queue process và storage trên node chứa queue | **Một bản**, không replica sang node khác trong 4.x |
-| **Message và state của quorum queue** | Giữ message, thứ tự, trạng thái xử lý khi một replica hỏng | Nhóm queue members bằng Raft | Theo **membership của queue**, thường 3 khi mặc định và đủ nodes |
-| **Stream log/data** | Lưu và đọc lại lịch sử event, replication/retention | Stream leader và replicas | Theo **replication factor**/members của từng stream |
-| **Client connection/channel** | Giữ phiên giao tiếp client | Node mà client đang kết nối | Không được replicate như queue data |
-| **Delivery chưa ack** | Theo dõi message đang được consumer xử lý | Queue và channel/protocol lifecycle | Không có “bản sao callback đang chạy” ở node khác |
+| **Cluster metadata** | Every node knows vhosts, exchanges, queues, bindings, users, policies, and routes | Metadata store (Khepri from 4.3) | Distributed/replicated across cluster nodes |
+| **Messages in a classic queue** | Maintain ordering/reading/processing on a single queue | Classic queue process and storage on the node hosting the queue | **One copy**, not replicated to other nodes in 4.x |
+| **Quorum queue messages and state** | Preserve messages, ordering, and processing state when a replica fails | Queue member group via Raft | Per **queue membership**, typically 3 by default when enough nodes exist |
+| **Stream log/data** | Store and replay event history, replication/retention | Stream leader and replicas | Per each stream's **replication factor**/members |
+| **Client connection/channel** | Maintain the client communication session | The node the client is connected to | Not replicated like queue data |
+| **Unacked deliveries** | Track messages currently being processed by a consumer | Queue and channel/protocol lifecycle | No "in-flight callback copy" on another node |
 
-Vì vậy, **replication của metadata** giúp node biết **queue Q tồn tại**, không đồng nghĩa node đó có dữ liệu của **Q** hoặc có thể phục vụ Q khi thành viên đang giữ dữ liệu bị mất.
+Therefore, **metadata replication** lets a node know **that queue Q exists**; it does not mean that node holds **Q**'s data or can serve Q when the member holding the data is lost.
 
-### 2.2. Tên queue có trên mọi node, nội dung queue không nhất thiết có
+### 2.2. Queue Names Exist on Every Node; Queue Contents Do Not Necessarily Exist Everywhere
 
-Giả sử classic queue `orders.fast` nằm trên node B:
+Suppose classic queue `orders.fast` resides on node B:
 
 ```text
              RabbitMQ cluster /shop
@@ -86,98 +86,98 @@ Giả sử classic queue `orders.fast` nằm trên node B:
           |        [M1, M2, M3]         |
           +-----------------------------+
 
-Publisher --> Node A --> nội bộ định tuyến --> Node B queue
-Consumer  --> Node C --> nội bộ truy cập   --> Node B queue
+Publisher --> Node A --> internal routing --> Node B queue
+Consumer  --> Node C --> internal access  --> Node B queue
 ```
 
-Nếu node B mất, A và C vẫn có thể biết rằng `orders.fast` tồn tại trong metadata; **không vì thế mà chúng có bản sao M1–M3 để tự thay B phục vụ**.
+If node B is lost, A and C can still know from metadata that `orders.fast` exists; **that does not give them copies of M1–M3 to take over serving from B**.
 
-Điều này là chìa khóa để giải thích tình huống **“cluster còn sống nhưng queue không sẵn sàng”**.
+This is the key to explaining the **"cluster is alive but the queue is unavailable"** scenario.
 
-## 3. Cluster RabbitMQ thực sự cung cấp những gì?
+## 3. What Does a RabbitMQ Cluster Actually Provide?
 
-### 3.1. Cluster là tập các broker nodes cùng chia sẻ metadata
+### 3.1. A Cluster Is a Set of Broker Nodes Sharing Metadata
 
-Một RabbitMQ node là một Erlang runtime/Broker instance với node name (ví dụ `rabbit@node1`). Khi join cluster, các node trao đổi thông tin thành viên và metadata. Từ góc nhìn AMQP 0-9-1:
+A RabbitMQ node is an Erlang runtime/broker instance with a node name (for example `rabbit@node1`). When joining a cluster, nodes exchange membership information and metadata. From an AMQP 0-9-1 perspective:
 
-- Publisher có thể kết nối node A rồi publish vào exchange được khai báo trong cluster.
-- Node A dùng topology để route message tới queue có leader/process ở node B.
-- Consumer có thể kết nối node C và nhận message từ queue ở B qua giao tiếp liên node.
-- Người dùng quản trị có thể truy vấn definitions/topology qua node bất kỳ còn hoạt động đủ điều kiện.
-- **Nhưng** node A/C không tự giữ bản sao của message chỉ vì chúng route traffic đến B.
+- A publisher can connect to node A and publish to an exchange declared in the cluster.
+- Node A uses the topology to route the message to a queue whose leader/process lives on node B.
+- A consumer can connect to node C and receive messages from the queue on B over inter-node communication.
+- Administrators can query definitions/topology via any eligible running node.
+- **However**, nodes A and C do not automatically keep copies of messages just because they route traffic to B.
 
-Đây là **distributed broker**, không phải “ba broker độc lập đồng bộ mọi message với nhau”.
+This is a **distributed broker**, not "three independent brokers synchronizing every message with each other."
 
-### 3.2. Cluster nodes là peers; leader là theo từng cấu phần
+### 3.2. Cluster Nodes Are Peers; Leaders Are Per Component
 
-Không có một **cluster-wide message leader** duy nhất phục vụ mọi queue. Cần phân biệt:
+There is no single **cluster-wide message leader** serving all queues. Distinguish among:
 
-- **Khepri metadata leader:** Raft leader phục vụ consensus của metadata store.
-- **Quorum queue leader:** leader của **một quorum queue cụ thể**; queue khác có thể có leader khác.
-- **Stream leader:** leader/writer của **một stream cụ thể**; stream khác có membership/leader riêng.
-- **Classic queue leader:** node lưu bản copy duy nhất của queue đó (không có follower).
-- **Client entry node:** node nhận TCP/AMQP connection; không nhất thiết là leader của queue mà client dùng.
+- **Khepri metadata leader:** the Raft leader serving metadata store consensus.
+- **Quorum queue leader:** the leader of **a specific quorum queue**; another queue may have a different leader.
+- **Stream leader:** the leader/writer of **a specific stream**; another stream has its own membership/leader.
+- **Classic queue leader:** the node storing the sole copy of that queue (no followers).
+- **Client entry node:** the node accepting the TCP/AMQP connection; not necessarily the leader of the queue the client uses.
 
-Một node có thể vừa phục vụ client connections, vừa là leader cho hàng trăm queues, vừa là follower của nhiều queues khác. Vì thế **cân bằng connection** và **cân bằng queue leaders** là hai bài toán khác nhau.
+One node may simultaneously serve client connections, act as leader for hundreds of queues, and act as follower for many others. Hence **balancing connections** and **balancing queue leaders** are two separate problems.
 
-### 3.3. Peer discovery và network không tự replicate messages
+### 3.3. Peer Discovery and Networking Do Not Automatically Replicate Messages
 
-Để hình thành cluster, các node cần hostname/node name phân giải được, Erlang cookie phù hợp, mạng liên node và peer discovery. Các cổng thường gặp gồm:
+To form a cluster, nodes need resolvable hostnames/node names, matching Erlang cookies, inter-node networking, and peer discovery. Common ports include:
 
-| Cổng | Vai trò |
+| Port | Role |
 | --- | --- |
-| `5672` / `5671` | AMQP 0-9-1/1.0 client listener, không TLS/TLS theo cấu hình |
-| `4369` | Erlang EPMD giữa các node |
-| `25672` | Erlang distribution, cluster/CLI liên node trong cấu hình mặc định |
-| `6000–6500` | Stream replication trong cấu hình thông thường |
-| `5552` / `5551` | RabbitMQ Stream protocol client, không TLS/TLS theo cấu hình |
-| `15672` | Management UI/HTTP API nếu plugin được bật |
+| `5672` / `5671` | AMQP 0-9-1/1.0 client listener, non-TLS/TLS as configured |
+| `4369` | Erlang EPMD between nodes |
+| `25672` | Erlang distribution, inter-node cluster/CLI communication in default configuration |
+| `6000–6500` | Stream replication in typical configuration |
+| `5552` / `5551` | RabbitMQ Stream protocol client, non-TLS/TLS as configured |
+| `15672` | Management UI/HTTP API if the plugin is enabled |
 
-Đây là các giá trị thường gặp, có thể thay đổi. Việc mở được cổng `25672` hay chạy thành công `join_cluster` **chỉ đáp ứng điều kiện clustering**, chưa chỉ ra queue nào có replica.
+These are common defaults and can be changed. Opening port `25672` or successfully running `join_cluster` **only satisfies clustering prerequisites**; it does not indicate which queues have replicas.
 
-### 3.4. Trạng thái hiện có trên node vẫn phải tách riêng
+### 3.4. Node-Local State Must Still Be Managed Separately
 
-| Dữ liệu | Có được chia sẻ giống definitions không? |
+| Data | Shared like definitions? |
 | --- | --- |
-| Users, permissions, vhosts | Có, trong cluster metadata nếu dùng internal backend |
-| Exchanges, queues (tên/type/arguments), bindings | Có, trong metadata |
-| Policies và runtime parameters | Có, trong metadata theo phạm vi |
-| `rabbitmq.conf`, TLS certificates, Erlang cookie | **Không qua definitions replication**; cần provision node |
-| Plugins đã enabled trên từng node | **Không tự đồng nhất chỉ nhờ metadata**; phải quản lý deployment |
-| TCP connections và AMQP channels | Không; client reconnect khi node lỗi |
-| Message data trong classic queue | Không replicate sang peer |
-| Message state của quorum/stream | Có replica riêng nếu membership được cấu hình |
-| Message ở DLQ classic | Không replicate chỉ vì là DLQ |
-| App database/outbox và consumer business state | Không phải dữ liệu RabbitMQ cluster |
+| Users, permissions, vhosts | Yes, in cluster metadata if using the internal backend |
+| Exchanges, queues (names/types/arguments), bindings | Yes, in metadata |
+| Policies and runtime parameters | Yes, in metadata according to scope |
+| `rabbitmq.conf`, TLS certificates, Erlang cookie | **Not via definitions replication**; nodes must be provisioned |
+| Plugins enabled on each node | **Not automatically identical via metadata alone**; must be managed in deployment |
+| TCP connections and AMQP channels | No; clients reconnect when a node fails |
+| Message data in classic queues | Not replicated to peers |
+| Quorum/stream message state | Has dedicated replicas if membership is configured |
+| Messages in a classic DLQ | Not replicated just because it is a DLQ |
+| App database/outbox and consumer business state | Not RabbitMQ cluster data |
 
-## 4. Metadata replication: Khepri, Mnesia và phạm vi đồng thuận
+## 4. Metadata Replication: Khepri, Mnesia, and Consensus Scope
 
-### 4.1. Metadata gồm những gì?
+### 4.1. What Does Metadata Include?
 
-RabbitMQ metadata store giữ dữ liệu về:
+The RabbitMQ metadata store holds data about:
 
-- **Virtual hosts** và namespaces.
-- **Users, tags, permissions** của internal authentication backend.
-- **Exchanges, queue/stream definitions, bindings**, arguments và queue types.
-- **Policies**, operator policies.
-- **Runtime parameters** và các phần metadata của plugins.
-- **Cluster membership** và thông tin cần để nodes phối hợp topology.
+- **Virtual hosts** and namespaces.
+- **Users, tags, and permissions** for the internal authentication backend.
+- **Exchanges, queue/stream definitions, bindings**, arguments, and queue types.
+- **Policies** and operator policies.
+- **Runtime parameters** and plugin metadata.
+- **Cluster membership** and information needed for nodes to coordinate topology.
 
-Metadata store **không lưu message bodies**, classic queue message store, quorum queue log hoặc stream log như một bản sao nội dung payload.
+The metadata store **does not store message bodies**, classic queue message stores, quorum queue logs, or stream logs as payload copies.
 
-### 4.2. Sự thay đổi quan trọng theo phiên bản
+### 4.2. Key Changes Across Versions
 
-| RabbitMQ version | Metadata store | Cần lưu ý |
+| RabbitMQ version | Metadata store | Notes |
 | --- | --- | --- |
-| 3.x và một số cluster 4.0/4.1 | Mnesia thường được dùng; Khepri có quá trình đưa vào hệ thống | Partition handling kiểu Mnesia là chủ đề của các release cũ |
-| 4.2 | Khepri mặc định cho cluster mới; có thể có cluster được nâng cấp từ Mnesia | Đọc migration guide/feature flags cho release đang dùng |
-| **4.3+** | **Khepri là metadata store duy nhất được hỗ trợ** | Dùng Raft consensus; **Mnesia và các cấu hình partition handling cũ đã bị loại bỏ** |
+| 3.x and some 4.0/4.1 clusters | Mnesia commonly used; Khepri was introduced progressively | Mnesia-style partition handling applies to older releases |
+| 4.2 | Khepri default for new clusters; upgraded clusters might still run Mnesia | Read the migration guide/feature flags for your release |
+| **4.3+** | **Khepri is the only supported metadata store** | Uses Raft consensus; **Mnesia and old partition-handling settings have been removed** |
 
-**Không** sao chép cấu hình `cluster_partition_handling = pause_minority`, `autoheal` hoặc `pause_if_all_down` từ runbook Mnesia vào RabbitMQ 4.3+. Quy trình xử lý network partition đã thay đổi theo mô hình Raft.
+**Do not** copy `cluster_partition_handling = pause_minority`, `autoheal`, or `pause_if_all_down` from Mnesia runbooks into RabbitMQ 4.3+. Network partition handling follows the Raft model.
 
-### 4.3. Khepri đồng thuận metadata bằng Raft
+### 4.3. Khepri Reaches Consensus on Metadata Using Raft
 
-Trong một cluster ba node A, B, C:
+In a three-node cluster A, B, C:
 
 ```mermaid
 flowchart LR
@@ -192,42 +192,42 @@ flowchart LR
     U["Declare queue / Add binding / Change user"] --> A
 ```
 
-Khepri yêu cầu **đa số nodes** để commit các thay đổi metadata hoặc cluster membership. Nếu A chết, B+C còn đa số `2/3`: metadata có thể tiếp tục được cập nhật theo quy tắc Raft, sau election/khôi phục nếu cần. Nếu chỉ còn A, thiếu đa số: **không thể an toàn cam kết những thay đổi metadata mới**.
+Khepri requires a **majority of nodes** to commit metadata or cluster membership changes. If A dies, B+C still hold a `2/3` majority: metadata can continue to be updated under Raft rules, after election/recovery if needed. If only A remains, lacking a majority: **new metadata changes cannot be safely committed**.
 
-Tính sẵn sàng của mọi hoạt động client trong trạng thái metadata mất quorum còn phụ thuộc vào luồng truy cập và cache/authentication/topology; **không suy ra** rằng mọi publish đã tồn tại vẫn sẽ hoạt động bình thường khi metadata quorum đã mất.
+Client operation availability during metadata quorum loss also depends on access paths and cache/authentication/topology state; **do not assume** all existing publish flows will continue working normally once metadata quorum is lost.
 
-### 4.4. Metadata majority không phải message majority
+### 4.4. Metadata Majority Is Not Message Majority
 
-Đây là hai cấu phần **Raft độc lập**:
+These are two **independent Raft components**:
 
 ```text
-Cluster 5 nodes: A B C D E
+5-node cluster: A B C D E
 
 Khepri metadata group:
-  A B C D E   -> cần ít nhất 3/5 nodes hoạt động.
+  A B C D E   -> requires at least 3/5 active nodes.
 
 Quorum queue orders.critical:
-  members = A B C   -> cần ít nhất 2/3 queue members.
+  members = A B C   -> requires at least 2/3 queue members.
 
-Giả sử A và B hỏng:
-  Metadata group: C D E = 3/5  => vẫn có metadata majority.
-  Queue group:    C     = 1/3  => mất queue majority.
-=> Cluster metadata có quorum, riêng queue orders.critical không có quorum.
+Suppose A and B fail:
+  Metadata group: C D E = 3/5  => still has metadata majority.
+  Queue group:    C     = 1/3  => loses queue majority.
+=> Cluster metadata has quorum, while queue orders.critical lacks quorum.
 ```
 
-Tương tự, thành viên của queue có thể đủ đa số ở một phía network partition nhưng metadata store thiếu đa số nodes toàn cluster; lúc đó không nên tuyên bố cả hệ thống hoàn toàn sẵn sàng.
+Similarly, a queue's members might hold a majority on one side of a network partition while the cluster-wide metadata store lacks a majority of nodes; in that case, the system as a whole should not be declared fully available.
 
-### 4.5. Replication metadata không thay cho replication payload
+### 4.5. Metadata Replication Does Not Replace Payload Replication
 
-Thay đổi `queue.declare` đưa tên/type/arguments vào metadata. Nó **không gửi các message** từ queue có sẵn ở node B sang node A/C. Với classic queue, metadata replica có thể vẫn biết queue tồn tại nhưng leader không thể hoạt động trên node mới không có message store của queue.
+A `queue.declare` places name/type/arguments into metadata. It **does not send existing messages** from the queue on node B to nodes A/C. For a classic queue, metadata replicas may still know the queue exists, but a leader cannot operate on a new node that lacks the queue's message store.
 
-**Definitions Export/Import** cũng chỉ lưu metadata/schema. Không dùng file `definitions.json` để khôi phục hàng triệu message cũ, stream segments hoặc trạng thái consumer đang ack.
+**Definitions Export/Import** also saves only metadata/schema. Do not use `definitions.json` to restore millions of old messages, stream segments, or in-flight consumer ack state.
 
-## 5. Classic queue: chỉ một bản dữ liệu trong RabbitMQ 4.x
+## 5. Classic Queue: Only One Data Copy in RabbitMQ 4.x
 
-### 5.1. “Durable” khác “replicated”
+### 5.1. "Durable" Is Not "Replicated"
 
-Một classic queue được khai báo:
+A classic queue is declared as:
 
 ```java
 channel.queueDeclare(
@@ -239,25 +239,25 @@ channel.queueDeclare(
 );
 ```
 
-`durable=true` nghĩa là **định nghĩa queue tồn tại qua node restart** theo semantics broker. Nếu publisher gửi message có `deliveryMode=2` (persistent), broker có thể khôi phục message từ disk **trên node lưu dữ liệu đó** sau khi node restart bình thường và disk còn nguyên.
+`durable=true` means **the queue definition survives a node restart** per broker semantics. If a publisher sends a message with `deliveryMode=2` (persistent), the broker can recover the message from disk **on the node storing that data** after a normal node restart with its disk intact.
 
-Nhưng:
+However:
 
-**Durable classic queue không được replicated sang các node còn lại chỉ vì nằm trong cluster.**
+**A durable classic queue is not replicated to other nodes just because it lives in a cluster.**
 
-| Tính năng | Classic queue durable, message persistent |
+| Aspect | Durable classic queue, persistent message |
 | --- | --- |
-| Node chứa queue restart với disk còn nguyên | Có khả năng khôi phục nội dung theo durability semantics |
-| Node khác biết queue tồn tại | Có, từ metadata |
-| Node khác có bản sao message | **Không** trong RabbitMQ 4.x |
-| Leader/node chứa queue hỏng nhưng sẽ quay lại | Queue có thể tạm không sẵn sàng đến khi node phục hồi |
-| Node chứa queue mất vĩnh viễn cùng disk | Message còn trong queue đó có nguy cơ mất; cluster peers không có replica để cứu |
-| Load balancer trỏ tới node còn sống | **Không giải quyết việc thiếu dữ liệu của classic queue** |
-| Classic queue mirroring | Đã bị loại bỏ từ RabbitMQ 4.0; không dùng `ha-mode`/`ha-sync-mode` làm HA |
+| Hosting node restarts with intact disk | Capable of recovering contents per durability semantics |
+| Other nodes know the queue exists | Yes, from metadata |
+| Other nodes hold a message copy | **No** in RabbitMQ 4.x |
+| Leader/hosting node fails temporarily and returns | Queue may be temporarily unavailable until the node recovers |
+| Hosting node and its disk are permanently lost | Messages remaining in that queue are at risk of loss; cluster peers have no replica to rescue them |
+| Load balancer pointing to surviving nodes | **Does not solve missing data of a classic queue** |
+| Classic queue mirroring | Removed as of RabbitMQ 4.0; do not use `ha-mode`/`ha-sync-mode` for HA |
 
-Lưu ý transient messages, expiry, queue policy và consumer ack có thể ảnh hưởng dữ liệu còn tồn tại sau restart. `durable` không phải cam kết rằng mọi publish chưa confirm đều bền vững.
+Note that transient messages, expiry, queue policies, and consumer acks can affect what data remains after a restart. `durable` is not a guarantee that every unconfirmed publish is durable.
 
-### 5.2. Minh họa classic queue node failure
+### 5.2. Classic Queue Node Failure Illustration
 
 ```mermaid
 sequenceDiagram
@@ -268,33 +268,33 @@ sequenceDiagram
     P->>A: Publish orders.fast
     A->>B: Route message to queue leader
     B-->>A: Queue operation result
-    Note over B: Disk/message store nằm trên B
-    Note over B: Node B tắt đột ngột
-    P->>A: Publish/consume orders.fast tiếp
-    A--xB: Không thể dùng classic queue leader
-    Note over A,C: A và C có metadata, không có queue data của B
+    Note over B: Disk/message store resides on B
+    Note over B: Node B shuts down abruptly
+    P->>A: Continue publish/consume on orders.fast
+    A--xB: Cannot reach classic queue leader
+    Note over A,C: A and C have metadata, not B's queue data
 ```
 
-Cách khôi phục phụ thuộc node B và data directory có thể phục hồi hay không. Không giả định “A tự lên leader rồi tiếp tục xử lý như quorum”.
+Recovery depends on whether node B and its data directory can be recovered. Do not assume "A promotes itself to leader and continues serving like a quorum queue."
 
-### 5.3. Classic queue phù hợp lúc nào?
+### 5.3. When Is a Classic Queue Appropriate?
 
-Classic queue có thể phù hợp:
+Classic queues can be appropriate for:
 
-- Công việc tạm, tái tạo được hoặc mất một backlog có thể chấp nhận theo SLA.
-- Queue cần các tính năng riêng của classic, như một số trường hợp priorities hoặc exclusive/auto-delete.
-- Workload tối ưu độ trễ và resource footprint, biết rõ trade-off về failure domain.
+- Ephemeral, regenerable work, or backlogs whose loss is acceptable under the SLA.
+- Queues needing classic-specific features, such as certain priority cases or exclusive/auto-delete behavior.
+- Workloads optimizing latency and resource footprint with well-understood failure-domain trade-offs.
 
-Nếu **mất message là vấn đề nghiêm trọng** (đơn hàng, thanh toán, workflow quan trọng), cân nhắc **quorum queue** hoặc stream phù hợp hơn.
+If **message loss is critical** (orders, payments, vital workflows), consider **quorum queues** or streams instead.
 
-## 6. Quorum queue: bản sao dữ liệu và state theo từng queue
+## 6. Quorum Queue: Per-Queue Data and State Replication
 
-### 6.1. Khác biệt cơ bản
+### 6.1. Fundamental Difference
 
-Quorum queue là queue durable, replicated dựa trên **Raft**. Mỗi queue có một **nhóm members**: một leader và các followers, đặt trên **những node khác nhau**. Leader nhận thay đổi state (publish, delivery, ack...) và phối hợp replication. Khi leader hỏng, các members còn lại có thể bầu leader mới **nếu vẫn còn đa số members**.
+A quorum queue is a durable, replicated queue built on **Raft**. Each queue has a **member group**: one leader and followers, placed on **different nodes**. The leader handles state changes (publish, delivery, ack, etc.) and coordinates replication. When the leader fails, the remaining members can elect a new leader **if a majority of members remain**.
 
 ```text
-RabbitMQ cluster 3 nodes
+3-node RabbitMQ cluster
 
             Quorum queue: orders.critical
              ┌───────────────────────┐
@@ -305,21 +305,21 @@ Node B        │ FOLLOWER              │   replicated log [M1,M2,M3]
 Node C        │ FOLLOWER              │   replicated log [M1,M2,M3]
              └───────────────────────┘
 
-Node A lỗi -> B+C còn 2/3 -> election leader -> queue có thể tiếp tục.
-Node A và B lỗi -> C còn 1/3 -> không thể cam kết state mới.
+Node A fails -> B+C have 2/3 -> leader election -> queue can continue.
+Nodes A and B fail -> C has 1/3 -> cannot commit new state.
 ```
 
-Không phải lúc nào cả ba bản sao đều có cùng độ tiến triển ở **mọi thời điểm**: follower có thể đang catch-up. Raft dùng majority và commit index để bảo đảm các thay đổi đã được cam kết theo semantics queue.
+All three copies are not necessarily at the exact same progress at **every instant**: a follower may be catching up. Raft uses majority and commit index to guarantee committed changes follow queue semantics.
 
-### 6.2. Công thức quorum
+### 6.2. Quorum Formula
 
-Với `N` thành viên của một queue:
+For `N` members of a queue:
 
 \[
 \mathrm{majority}(N) = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-| Số members của queue | Majority cần | Số member failures tối đa vẫn có majority |
+| Queue members | Majority required | Max member failures tolerated while keeping majority |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -328,182 +328,182 @@ Với `N` thành viên của một queue:
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-**Đây là bảng cho một quorum group, không phải số node toàn cluster.** Một cluster năm node nhưng quorum queue chỉ có ba members vẫn cần `2/3` cho queue đó, không cần `3/5` của cả cluster cho replication payload.
+**This table is for a single quorum group, not total cluster node count.** In a five-node cluster, a quorum queue with only three members still needs `2/3` for that queue, not `3/5` of the entire cluster for payload replication.
 
-Thường chọn **3 hoặc 5 queue members**, vì nhóm có số lượng chẵn không tăng khả năng chịu lỗi so với số lẻ liền trước.
+Typically **3 or 5 queue members** are chosen, because an even-sized group adds no fault tolerance over the preceding odd number.
 
-### 6.3. Mặc định có bao nhiêu members?
+### 6.3. How Many Members by Default?
 
-Khi khai báo một quorum queue trong cluster đủ lớn, RabbitMQ thường mặc định **group size tối đa ba members**. Ví dụ:
+When declaring a quorum queue in a sufficiently large cluster, RabbitMQ typically defaults to a **maximum group size of three members**. For example:
 
-- Cluster 3 nodes → quorum queue mới thường có 3 members, mỗi node một member.
-- Cluster 5 nodes → quorum queue mới thường chỉ có 3 members; **2 node còn lại không giữ bản sao dữ liệu queue đó**.
-- Cluster có 1 node → có thể tạo quorum queue một member, nhưng **không có HA**.
-- Group size có thể cấu hình khi khai báo bằng `x-quorum-initial-group-size`; topology và số node đang hoạt động giới hạn placement thực tế.
+- 3-node cluster → a new quorum queue typically gets 3 members, one per node.
+- 5-node cluster → a new quorum queue typically gets only 3 members; **the other 2 nodes do not hold data replicas for that queue**.
+- 1-node cluster → a single-member quorum queue can be created, but **has no HA**.
+- Group size can be configured at declaration time via `x-quorum-initial-group-size`; topology and active node count constrain actual placement.
 
-**Tạo thêm một RabbitMQ node không tự thêm replica cho các quorum queues hiện có.** Replica membership phải được quản lý theo cơ chế broker/version, ví dụ `rabbitmq-queues add_member` hoặc reconciliation nếu được cấu hình.
+**Adding a RabbitMQ node does not automatically add replicas to existing quorum queues.** Replica membership must be managed via broker/version mechanisms, such as `rabbitmq-queues add_member` or reconciliation if configured.
 
-### 6.4. Publisher confirms và consensus
+### 6.4. Publisher Confirms and Consensus
 
-Với quorum queue, publisher confirms được phát khi message đã được replicate và commit tới **quorum members** theo bảo đảm của queue. Đây là lý do producer quan trọng nên bật **publisher confirms**; chỉ gọi `basicPublish` không ném lỗi không đủ chứng minh an toàn.
+With quorum queues, publisher confirms are issued once a message has been replicated and committed to **quorum members** per the queue's guarantees. This is why critical producers should enable **publisher confirms**; calling `basicPublish` without an exception is not proof of safety.
 
-**Chuỗi ngữ nghĩa cần phân biệt:**
+**Semantic chain to distinguish:**
 
 ```text
-Publisher gửi basic.publish
+Publisher sends basic.publish
      |
-Exchange route tới quorum queue
+Exchange routes to quorum queue
      |
-Queue leader append và replicate
+Queue leader appends and replicates
      |
-Raft majority đồng thuận/commit
+Raft majority reaches consensus/commit
      |
-Broker gửi publisher confirm
+Broker sends publisher confirm
      |
-Consumer nhận delivery
+Consumer receives delivery
      |
-DB transaction commit
+DB transaction commits
      |
 Consumer basicAck / Spring AUTO ack
 ```
 
-- **Publisher confirm:** xác nhận ở phía broker; với quorum queue thể hiện cam kết theo majority. Không chứng minh consumer đã xử lý nghiệp vụ.
-- **Consumer ack:** xác nhận delivery đã được xử lý; không thay publisher confirm.
-- **Manual ack / AUTO ack sau thành công:** cho phép unacked delivery redeliver nếu connection hỏng.
-- **Idempotency:** bảo vệ database/side effect khi consumer commit rồi ack bị mất.
-- **Returns + mandatory:** vẫn cần nếu exchange có thể không route tới queue nào; confirm `ack=true` không tự chứng minh đã có queue phù hợp.
+- **Publisher confirm:** broker-side acknowledgement; with quorum queues it reflects majority commit. Does not prove the consumer processed the business logic.
+- **Consumer ack:** confirms the delivery was handled; does not replace publisher confirm.
+- **Manual ack / AUTO ack after success:** allows unacked deliveries to be redelivered if the connection drops.
+- **Idempotency:** protects the database/side effects when a consumer commits and the ack is lost.
+- **Returns + mandatory:** still needed if an exchange might not route to any queue; confirm `ack=true` alone does not prove a matching queue existed.
 
-### 6.5. Khi quorum queue không có đa số
+### 6.5. When a Quorum Queue Lacks a Majority
 
-Nếu quorum group ba members chỉ còn một:
+If a three-member quorum group drops to one member:
 
-- Không thể bầu/cam kết state mới đúng semantics majority.
-- Publish/consume liên quan có thể tạm dừng, lỗi hoặc timeout tùy tình huống và phía client.
-- **Không** ép minority replica làm leader rồi chấp nhận writes chỉ để đạt `100% availability`; điều đó đánh đổi tính nhất quán.
-- Cần phục hồi đủ members, sửa partition hoặc thực hiện quy trình disaster recovery được tài liệu RabbitMQ hướng dẫn.
-- Khi restart nodes, followers có thể catch up từ leader mới.
+- It cannot elect a leader or commit new state under majority semantics.
+- Related publishes/consumes may stall, error, or time out depending on the scenario and client.
+- **Do not** force a minority replica to act as leader and accept writes just to chase `100% availability`; that sacrifices consistency.
+- Restore enough members, repair the partition, or follow the disaster recovery procedure documented by RabbitMQ.
+- When nodes restart, followers can catch up from the new leader.
 
-**Raft mang đến an toàn khi có đa số, không mang đến phép màu nếu mất đa số.**
+**Raft provides safety when a majority exists, not miracles when majority is lost.**
 
-## 7. Streams và super streams: cũng replicate data, nhưng semantics khác queues
+## 7. Streams and Super Streams: Also Replicate Data, Different Semantics from Queues
 
-RabbitMQ streams lưu **append-only log** với retention và replay bằng offsets thay vì xóa message sau consumer ack theo kiểu work queue. Một stream có **leader** và một nhóm **replicas** trên các nodes khác nhau.
+RabbitMQ streams store an **append-only log** with retention and offset-based replay instead of deleting messages after consumer ack like a work queue. A stream has a **leader** and a set of **replicas** across different nodes.
 
 ```text
-Classic queue:      message được tiêu thụ/ack → không còn trong queue.
-Quorum queue:       replicated state machine → ack ảnh hưởng queue state.
-RabbitMQ stream:    append-only log → reader giữ offset, data theo retention.
-Super stream:       nhiều stream partitions → mỗi partition có replica set riêng.
+Classic queue:      message consumed/acked → removed from queue.
+Quorum queue:       replicated state machine → ack updates queue state.
+RabbitMQ stream:    append-only log → readers track offsets, data follows retention.
+Super stream:       multiple stream partitions → each partition has its own replica set.
 ```
 
-### 7.1. Stream replication có những gì?
+### 7.1. What Does Stream Replication Provide?
 
-- Stream có leader chịu trách nhiệm ghi, replicas nhận data và catch up.
-- Cần đa số members để giữ consensus/availability theo cơ chế stream.
-- Publisher confirms chỉ phát sau khi dữ liệu được replicate tới quorum stream replicas theo tài liệu RabbitMQ.
-- Stream dùng disk và retention; một message thường còn đọc lại được cho tới khi retention loại bỏ, không biến mất vì một consumer đã đọc.
-- **Khác biệt về fsync:** Tài liệu RabbitMQ nêu stream không chủ động fsync dữ liệu vào thiết bị lưu trữ trước confirm theo cùng cách quorum queue. Vì vậy **không tuyên bố stream confirm có độ bền disk giống hệt quorum queue confirm** dưới mọi kịch bản crash/power loss.
-- Super stream có nhiều partitions; **mỗi partition** có leader và replica group, không phải toàn super stream chỉ có một leader chung.
+- A stream has a leader responsible for writes; replicas receive data and catch up.
+- Requires a majority of members to maintain consensus/availability per stream mechanics.
+- Publisher confirms are sent only after data is replicated to a quorum of stream replicas per RabbitMQ documentation.
+- Streams use disk and retention; a message generally remains readable until retention evicts it, rather than disappearing because one consumer read it.
+- **Fsync difference:** RabbitMQ documentation notes that streams do not proactively fsync data to storage before confirming in the same way quorum queues do. Therefore **do not claim stream confirms provide identical disk durability guarantees to quorum queue confirms** under all crash/power-loss scenarios.
+- A super stream has multiple partitions; **each partition** has its own leader and replica group, rather than the entire super stream sharing a single leader.
 
-### 7.2. Bổ sung node không tự bổ sung stream replicas
+### 7.2. Adding Nodes Does Not Automatically Add Stream Replicas
 
-Tương tự quorum queues, stream membership được quản lý theo từng stream. Các công cụ hỗ trợ gồm:
+Like quorum queues, stream membership is managed per stream. Supporting tools include:
 
 ```bash
-# Ví dụ quan sát, không sửa dữ liệu:
+# Read-only observation example, does not modify data:
 rabbitmq-streams stream_status -p /shop orders.audit
 
-# Thao tác thay đổi membership CHỈ trên môi trường có phê duyệt:
+# Membership-changing operations ONLY in approved environments:
 # rabbitmq-streams add_replica -p /shop orders.audit rabbit@node4
 # rabbitmq-streams delete_replica -p /shop orders.audit rabbit@node1
 ```
 
-Một stream có thể được khai báo với `x-queue-type=stream` và `x-initial-cluster-size` để chỉ định replication factor lúc ban đầu; không suy từ số nodes trong cluster ra số replicas của stream.
+A stream can be declared with `x-queue-type=stream` and `x-initial-cluster-size` to specify the initial replication factor; do not infer a stream's replica count from cluster node count.
 
-### 7.3. Lưu ý định tuyến đến stream
+### 7.3. Stream Routing Note
 
-Với queue AMQP thông thường, client kết nối **node bất kỳ** và broker route nội bộ tới queue leader. RabbitMQ streams là ngoại lệ về locality: **stream client/protocol có yêu cầu kết nối tới node đang host leader/follower của stream** (các thư viện thường có topology discovery). Không thay một load balancer ngẫu nhiên bằng bảo đảm stream-client có thể truy cập mọi stream từ mọi node.
+For standard AMQP queues, a client connects to **any node** and the broker routes internally to the queue leader. RabbitMQ streams are an exception regarding locality: **the stream client/protocol requires connecting to a node hosting a leader/follower of the stream** (libraries typically perform topology discovery). Do not assume a random load balancer guarantees stream clients can access every stream from any node.
 
-## 8. So sánh toàn diện classic queue, quorum queue và stream
+## 8. Comprehensive Comparison: Classic Queue, Quorum Queue, and Stream
 
-| Thuộc tính | Classic queue (RabbitMQ 4.x) | Quorum queue | Stream |
+| Property | Classic queue (RabbitMQ 4.x) | Quorum queue | Stream |
 | --- | --- | --- | --- |
-| Metadata được chia sẻ trong cluster | Có | Có | Có |
-| Message data được replicate | **Không** | **Có**, Raft per queue | **Có**, stream replicas |
-| Leader và followers | 1 leader, không follower | 1 leader + followers | 1 leader/writer + followers |
-| Số replicas mới sau `join_cluster` | Không thay | **Không tự tăng** | **Không tự tăng** |
-| Tolerate mất queue leader khi còn majority | Không có follower tự takeover | Có, leader election | Có, leader election |
-| Đọc lại cùng event nhiều lần | Không còn sau ack | Không còn sau ack | Có, trong retention window |
+| Metadata shared across cluster | Yes | Yes | Yes |
+| Message data replicated | **No** | **Yes**, Raft per queue | **Yes**, stream replicas |
+| Leader and followers | 1 leader, no followers | 1 leader + followers | 1 leader/writer + followers |
+| New replicas after `join_cluster` | Unchanged | **Does not auto-increase** | **Does not auto-increase** |
+| Tolerates queue leader loss with majority | No follower to take over | Yes, leader election | Yes, leader election |
+| Re-read the same event multiple times | Gone after ack | Gone after ack | Yes, within retention window |
 | Consumer progress | Delivery tags + ack/nack | Delivery tags + ack/nack | Offsets/checkpoints |
-| Độ bền khi một node disk mất vĩnh viễn | Không có bản sao queue để phục hồi | Tùy còn quorum members/disk | Tùy replica/retention và commit semantics |
-| Phù hợp | Tạm thời, mất backlog có thể chấp nhận | Work queue quan trọng, cần HA/data safety | Audit/replay, event history, high-throughput log |
-| Đổi type tại chỗ | **Không** | **Không** | **Không** |
-| QoS/feature differences | Classic priority, exclusive... | Delivery limit, quorum-specific DLX/retry... | Stream retention/offsets và protocol khác |
+| Durability on permanent single-node disk loss | No queue replica to recover | Depends on remaining quorum members/disks | Depends on replicas/retention and commit semantics |
+| Best suited for | Temporary work, acceptable backlog loss | Critical work queues needing HA/data safety | Audit/replay, event history, high-throughput logs |
+| Change type in place | **No** | **No** | **No** |
+| QoS/feature differences | Classic priority, exclusive... | Delivery limit, quorum-specific DLX/retry... | Stream retention/offsets and different protocol |
 
-**Lưu ý:** `durable=true` và `deliveryMode=2` hữu ích nhưng không biến classic queue thành replicated. `x-queue-type` là thuộc tính định danh queue khi khai báo; không thể đổi classic ↔ quorum ↔ stream bằng policy/import rồi mong backlog tự chuyển.
+**Note:** `durable=true` and `deliveryMode=2` are useful, but they do not make a classic queue replicated. `x-queue-type` is an immutable property at declaration time; you cannot switch classic ↔ quorum ↔ stream via policy/import and expect the backlog to migrate automatically.
 
-## 9. Hai quorum độc lập: phân tích sự cố bằng bảng cụ thể
+## 9. Two Independent Quorums: Failure Analysis Tables
 
-### 9.1. Cluster ba node, queue ba members
+### 9.1. Three-Node Cluster, Three-Member Queue
 
-Giả sử metadata Khepri và quorum queue `orders.critical` cùng trải trên A/B/C:
+Suppose Khepri metadata and quorum queue `orders.critical` both span A/B/C:
 
-| Tình huống | Metadata majority | Queue majority | Kết quả |
+| Scenario | Metadata majority | Queue majority | Outcome |
 | --- | --- | --- | --- |
-| Cả A, B, C hoạt động | 3/3 | 3/3 | Bình thường |
-| A ngừng, B và C còn | 2/3 | 2/3 | Có thể tiếp tục sau failover/election, client kết nối A phải reconnect |
-| A, B ngừng, C còn | 1/3 | 1/3 | Không đủ quorum cho metadata lẫn queue |
-| Network split A / (B,C) | B+C là majority | B+C là majority | Majority side có thể tiếp tục; minority không được commit tùy chức năng |
-| Queue đó chỉ có member A | Khepri vẫn có 2/3 nếu A mất | Queue 0/1 | Queue mất availability dù metadata majority còn |
+| All A, B, C active | 3/3 | 3/3 | Normal |
+| A stops, B and C remain | 2/3 | 2/3 | Can continue after failover/election; clients connected to A must reconnect |
+| A and B stop, C remains | 1/3 | 1/3 | Lacks quorum for both metadata and queue |
+| Network split A / (B,C) | B+C is majority | B+C is majority | Majority side can continue; minority cannot commit depending on operation |
+| Queue only has member A | Khepri still has 2/3 if A is lost | Queue 0/1 | Queue loses availability even though metadata majority remains |
 
-Cần phân biệt **node shutdown** và **mất kết nối client tới node**. Khi client nối A chết, TCP connection A không được copy sang B; Java/Spring cần **tạo connection/channel mới** hoặc automatic recovery trên broker còn chạy.
+Distinguish **node shutdown** from **losing a client connection to a node**. When a client connected to failed node A drops, its TCP connection on A is not copied to B; Java/Spring must **open a new connection/channel** or use automatic recovery against a surviving broker.
 
-### 9.2. Cluster năm node, queue ba members
+### 9.2. Five-Node Cluster, Three-Member Queue
 
-Giả sử A/B/C chứa queue, D/E chỉ là peers của cluster không giữ message queue này.
+Suppose A/B/C host the queue, while D/E are cluster peers that do not hold replicas for this queue.
 
-| Node còn hoạt động | Khepri majority 3/5 | Queue majority 2/3 | Diễn giải |
+| Remaining active nodes | Khepri majority 3/5 | Queue majority 2/3 | Interpretation |
 | --- | --- | --- | --- |
-| B,C,D,E | Có | Có | A mất; queue còn B,C |
-| C,D,E | Có | **Không** | A+B mất; metadata vẫn hoạt động, queue không có quorum |
-| A,B,D | Có | Có | Queue còn A+B, metadata còn 3 nodes |
-| A,B (C,D,E mất) | Không | Có | Queue membership có majority nhưng metadata thiếu majority; cluster không thể được coi là hoàn toàn sẵn sàng |
-| D,E | Không | Không | Không thể phục vụ queue bằng hai nodes không chứa replicas |
+| B,C,D,E | Yes | Yes | A lost; queue still has B,C |
+| C,D,E | Yes | **No** | A+B lost; metadata still works, queue lacks quorum |
+| A,B,D | Yes | Yes | Queue has A+B, metadata has 3 nodes |
+| A,B (C,D,E lost) | No | Yes | Queue membership has majority, but metadata lacks majority; cluster cannot be considered fully available |
+| D,E | No | No | Cannot serve the queue from two nodes that hold no replicas |
 
-**Bài học:** HA của một queue được tính theo **membership của queue**, không phải chỉ đếm số nodes xanh trên dashboard.
+**Takeaway:** A queue's HA is determined by **that queue's membership**, not by counting green nodes on a dashboard.
 
-### 9.3. Cụm hai node không phù hợp cho fault tolerance bằng Raft
+### 9.3. Two-Node Clusters Are Unsuitable for Raft Fault Tolerance
 
-Metadata Khepri trên hai nodes cần `2/2`. Một node mất → không còn majority để ghi metadata. Một quorum queue hai members cũng cần `2/2`; không chịu được lỗi một member. **Ba nodes** là lựa chọn tối thiểu phổ biến để chịu lỗi một node bằng majority.
+Khepri metadata on two nodes requires `2/2`. Losing one node leaves no majority to write metadata. A two-member quorum queue also needs `2/2`; it cannot tolerate losing one member. **Three nodes** is the common minimum to tolerate one node failure via majority.
 
-Không đặt ba replicas trên cùng một máy vật lý rồi kết luận chịu được mất máy: replicas phải nằm trên các nodes và failure domains phù hợp.
+Do not place three replicas on the same physical machine and conclude it tolerates host loss: replicas must reside on separate nodes and appropriate failure domains.
 
-## 10. Từ topology metadata đến đường đi thật của message
+## 10. From Metadata Topology to the Actual Message Path
 
-### 10.1. Exchange và binding được biết ở toàn cluster
+### 10.1. Exchanges and Bindings Are Known Cluster-Wide
 
-Giả sử vhost `/shop` có topic exchange `shop.events`, hai bindings:
+Suppose vhost `/shop` has topic exchange `shop.events` with two bindings:
 
 ```text
 Exchange shop.events
   |
-  +-- orders.fast      --> classic queue trên Node A
+  +-- orders.fast      --> classic queue on Node A
   |
   +-- orders.critical  --> quorum queue, members A/B/C
 ```
 
-Với routing key phù hợp, exchange có thể gửi một message đến cả hai queue. Những định nghĩa exchange/binding được chia sẻ trong metadata, nhưng:
+With a matching routing key, the exchange can route a message to both queues. Exchange/binding definitions are shared in metadata, but:
 
-- Bản message trong `orders.fast` nằm trên **node chứa classic queue**, không được tự gửi sang mọi node khác.
-- Bản message của `orders.critical` được replicate **theo các members của chính quorum queue**.
-- Publisher nối tới node C vẫn có thể gửi, do broker chuyển operation đến nơi thích hợp trong cluster.
-- Nếu classic queue mất availability, khả năng publish/trả confirms cho event định tuyến tới cả hai queue còn phụ thuộc ngữ nghĩa publish, target queues và phản hồi lỗi: **không nên giả định quorum queue còn khỏe là mọi publish đều thành công như cũ**.
+- The copy in `orders.fast` resides on **the node hosting the classic queue**, not automatically sent to all other nodes.
+- The copy in `orders.critical` is replicated **across the members of that quorum queue**.
+- A publisher connected to node C can still publish, as the broker forwards operations to the right places in the cluster.
+- If the classic queue loses availability, whether publishing/confirms succeed for events routed to both queues depends on publish semantics, target queues, and error responses: **do not assume that because the quorum queue is healthy, all publishes will succeed as before**.
 
-Cần quan sát từng queue đích và kết quả publisher confirm/returns chứ không chỉ nhìn dashboard có bao nhiêu nodes đang chạy.
+Observe each target queue and publisher confirm/return results rather than only checking how many nodes are running on the dashboard.
 
-### 10.2. Một publish có thể route tới nhiều queue với mức an toàn khác nhau
+### 10.2. One Publish Can Route to Multiple Queues with Different Safety Levels
 
-Với exchange fanout:
+With a fanout exchange:
 
 ```text
                   fanout exchange notifications
@@ -515,38 +515,38 @@ Với exchange fanout:
          (1 copy)          (3 members)
 ```
 
-Publisher có thể nhận confirm theo ngữ nghĩa broker cho các queues được route đến, nhưng **độ chịu lỗi lâu dài của mỗi queue vẫn khác nhau**. Đừng nghĩ confirm đã biến classic queue thành replicated.
+The publisher may receive a confirm per broker semantics for the routed queues, yet **each queue's long-term fault tolerance remains different**. Never think a confirm turns a classic queue into a replicated one.
 
-Nếu cần bảo đảm mỗi sự kiện quan trọng được lưu bền vững ở một nơi có HA, hãy thiết kế **queue type của chính nơi nhận**; không chỉ cấu hình publisher confirms hoặc chọn nhiều client endpoints.
+If you need to guarantee every critical event is durably stored in an HA destination, design the **queue type of the receiving queue itself**; do not rely solely on publisher confirms or multiple client endpoints.
 
-### 10.3. Queue metadata tồn tại nhưng node leader không sẵn sàng
+### 10.3. Queue Metadata Exists, but the Leader Node Is Unavailable
 
-Khi một classic queue leader mất, thao tác queue có thể timeout/bị từ chối dù cluster metadata còn thấy queue. Khi quorum queue mất leader nhưng majority còn, một leader mới có thể được bầu và việc gửi/nhận được phục hồi; trong khoảng election, các delivery/publish có thể tạm dừng hoặc cần client recover.
+When a classic queue leader is lost, queue operations can time out or be rejected even though cluster metadata still lists the queue. When a quorum queue loses its leader while retaining a majority, a new leader can be elected and messaging resumes; during election, deliveries/publishes may pause briefly or require client recovery.
 
-Điều vận hành cần đo không chỉ là **queue tồn tại**, mà còn:
+Operations should measure not only whether **the queue exists**, but also:
 
-- Leader của queue có đang online?
-- Số members và số in-sync/online của quorum/stream?
-- Queue có majority không?
-- Publisher confirm latency có tăng không?
-- Consumer có đang nhận message và ack không?
-- Có message redelivery hoặc outbox backlog tăng không?
+- Is the queue's leader online?
+- How many members and in-sync/online replicas does the quorum/stream have?
+- Does the queue have a majority?
+- Is publisher confirm latency rising?
+- Are consumers receiving messages and acking?
+- Is message redelivery or outbox backlog growing?
 
-## 11. Java Client: khai báo classic và quorum queue đúng mục tiêu
+## 11. Java Client: Declaring Classic and Quorum Queues for Their Intended Purpose
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Các ví dụ Java dưới đây giả định:
+The Java examples below assume:
 
-- Cluster **test riêng** đã có ba RabbitMQ nodes và vhost `/shop`.
-- Có user được cấp quyền khai báo queue và binding trong `/shop`.
-- AMQP listener bật trên những host giả định `rabbit1`, `rabbit2`, `rabbit3`.
-- Java 17+ và thư viện `com.rabbitmq:amqp-client` phù hợp broker.
-- Không có queue cùng tên nhưng queue type khác, vì `x-queue-type` là immutable.
+- An **isolated test cluster** with three RabbitMQ nodes and vhost `/shop`.
+- A user granted permissions to declare queues and bindings in `/shop`.
+- AMQP listeners enabled on example hosts `rabbit1`, `rabbit2`, `rabbit3`.
+- Java 17+ and a compatible `com.rabbitmq:amqp-client` library.
+- No existing queue with the same name and a different queue type, as `x-queue-type` is immutable.
 
-**Không chạy các lệnh tạo/xóa queue trên production chỉ để thử nghiệm.**
+**Do not run queue creation/deletion commands in production just to experiment.**
 
-### 11.2. Tạo classic và quorum với Java Client
+### 11.2. Creating Classic and Quorum Queues with Java Client
 
 ```java
 package example.cluster;
@@ -567,8 +567,8 @@ public class QueueTypeDemo {
         factory.setUsername(System.getenv("RABBITMQ_USERNAME"));
         factory.setPassword(System.getenv("RABBITMQ_PASSWORD"));
 
-        // Demo không dùng TLS. Production nên bật TLS, hostname verification
-        // và các thông số mạng bảo mật cho từng endpoint.
+        // Demo without TLS. Production should enable TLS, hostname verification,
+        // and secure network settings for each endpoint.
         List<Address> nodes = List.of(
             new Address("rabbit1", 5672),
             new Address("rabbit2", 5672),
@@ -579,7 +579,7 @@ public class QueueTypeDemo {
                  factory.newConnection(nodes, "cluster-queue-type-demo");
              Channel channel = connection.createChannel()) {
 
-            // Hai queue đều durable, nhưng mức data replication khác nhau.
+            // Both queues are durable, but their data replication levels differ.
             channel.queueDeclare(
                 "lab.orders.classic", true, false, false, null
             );
@@ -592,7 +592,7 @@ public class QueueTypeDemo {
                 )
             );
 
-            // Metadata exchanges/bindings được chia sẻ trong cluster.
+            // Exchange/binding metadata is shared across the cluster.
             channel.exchangeDeclare("lab.orders.exchange", "direct", true);
 
             channel.queueBind(
@@ -609,15 +609,15 @@ public class QueueTypeDemo {
 }
 ```
 
-Lưu ý:
+Notes:
 
-1. Mỗi queue có tên riêng để tránh xung đột; **không đổi type của queue hiện hữu bằng redeclare**.
-2. `x-quorum-initial-group-size=3` yêu cầu có đủ nodes/điều kiện để có ba members như dự kiến; sau declare phải **đọc quorum status**, không chỉ tin vào cấu hình mong muốn.
-3. Tạo quorum queue trong cluster ba node chưa chứng minh được failover đã được thử. Cần dừng một replica có kiểm soát rồi xác minh tiếp tục hoạt động.
-4. `ConnectionFactory.newConnection(List<Address>)` cho Java Client lựa chọn endpoint khi tạo connection. Điều đó **không biến classic queue thành replicated**.
-5. Nếu client đang nối node bị mất, TCP connection cũ bị cắt. Khi reconnect, vẫn phải khôi phục channel, consumer registration và publisher state theo driver/library hoặc application code.
+1. Each queue has its own name to avoid conflicts; **never change an existing queue's type by redeclaring it**.
+2. `x-quorum-initial-group-size=3` requires enough eligible nodes to form three members as expected; after declaring, you must **inspect quorum status**, not blindly trust the desired configuration.
+3. Creating a quorum queue in a three-node cluster does not prove failover has been tested. Perform a controlled replica stop and verify continued operation.
+4. `ConnectionFactory.newConnection(List<Address>)` lets the Java Client choose an endpoint when establishing a connection. That **does not make a classic queue replicated**.
+5. If the node the client is connected to is lost, the existing TCP connection drops. On reconnect, channels, consumer registrations, and publisher state must still be restored by the driver/library or application code.
 
-### 11.3. Publish persistent và đợi confirm
+### 11.3. Publishing Persistent Messages and Waiting for Confirms
 
 ```java
 package example.cluster;
@@ -647,12 +647,12 @@ public class ConfirmedPublishExample {
             channel.basicPublish(
                 "lab.orders.exchange",
                 "quorum",
-                true, // mandatory, dùng returns để phát hiện unroutable
+                true, // mandatory, use returns to detect unroutable messages
                 properties,
                 json.getBytes(StandardCharsets.UTF_8)
             );
 
-            // Scoped publisher confirm của channel dùng trong ví dụ.
+            // Channel-scoped publisher confirm used in this example.
             channel.waitForConfirmsOrDie(10_000);
             System.out.println("Broker confirmed eventId=" + eventId);
         }
@@ -660,34 +660,34 @@ public class ConfirmedPublishExample {
 }
 ```
 
-**Quan trọng:** `waitForConfirmsOrDie` kiểm tra publisher confirms, nhưng nếu `mandatory=true` mà exchange không có binding khớp, broker có thể **return message rồi vẫn ack publish**. Production cần đăng ký `ReturnListener`/correlation tracking và **kiểm tra return**, không coi confirm một mình là bằng chứng message đã vào queue nghiệp vụ.
+**Important:** `waitForConfirmsOrDie` checks publisher confirms, but if `mandatory=true` and the exchange has no matching binding, the broker can **return the message and still ack the publish**. Production code must register a `ReturnListener`/correlation tracking and **check returns**, never treating an ack alone as proof the message entered a business queue.
 
-Nếu connection chết trước confirm, trạng thái có thể **UNKNOWN** (broker đã lưu nhưng confirm mất). Dùng outbox để retry an toàn và idempotency ở consumer. Không cố đọc lại message từ `definitions.json` như cơ chế phục hồi.
+If the connection dies before confirm, the outcome may be **UNKNOWN** (the broker stored it, but the confirm was lost). Use an outbox for safe retries and idempotency on the consumer. Never try to read messages back from `definitions.json` as a recovery mechanism.
 
-### 11.4. Manual ack sau DB commit
+### 11.4. Manual Ack After DB Commit
 
 ```java
-// Trích đoạn trong consumer callback, dùng đúng channel nhận delivery.
+// Snippet inside a consumer callback, using the same channel that received the delivery.
 // long tag = envelope.getDeliveryTag();
 try {
     orderService.commitIdempotently(eventId, body);
     channel.basicAck(tag, false);
 } catch (PermanentValidationException invalid) {
-    // Phải có DLX/DLQ đúng topology để giữ dữ liệu lỗi.
+    // Requires a properly configured DLX/DLQ topology to retain failed payloads.
     channel.basicReject(tag, false);
 } catch (RuntimeException transientFailure) {
-    // Demo: requeue có thể gây hot loop; production cần retry/backoff.
+    // Demo: requeue can cause a hot loop; production needs retry/backoff.
     channel.basicNack(tag, false, true);
 }
 ```
 
-`orderService` và `PermanentValidationException` là thành phần nghiệp vụ minh họa. Mẫu này chỉ nhằm khẳng định: quorum queue replication bảo vệ broker data, còn **ack/idempotency** bảo vệ ranh giới xử lý nghiệp vụ.
+`orderService` and `PermanentValidationException` are illustrative business components. This pattern underscores that quorum queue replication protects broker data, while **ack/idempotency** protects the business-processing boundary.
 
-Một crash sau DB commit nhưng trước `basicAck` có thể tạo **redelivery hợp lệ**. Không có exactly-once side effect chỉ nhờ quorum queue.
+A crash after DB commit but before `basicAck` can produce a **valid redelivery**. Quorum queues alone do not provide exactly-once side effects.
 
-## 12. Spring AMQP: khai báo quorum queue và giới hạn của auto-declare
+## 12. Spring AMQP: Declaring Quorum Queues and Auto-Declare Limits
 
-### 12.1. Spring Boot và `QueueBuilder.quorum()`
+### 12.1. Spring Boot and `QueueBuilder.quorum()`
 
 ```java
 package example.cluster;
@@ -735,9 +735,9 @@ public class ClusterTopology {
 }
 ```
 
-Bean definitions cho RabbitAdmin khai báo **metadata** ở broker. `.quorum()` khiến queue type là quorum, để RabbitMQ tạo **replica group** theo điều kiện lúc khai báo. Spring Boot không tự sao chép message bằng ứng dụng; broker thực hiện replication.
+Bean definitions let RabbitAdmin declare **metadata** on the broker. `.quorum()` sets the queue type to quorum so RabbitMQ creates a **replica group** according to conditions at declaration time. Spring Boot does not replicate messages at the application layer; the broker handles replication.
 
-### 12.2. Cấu hình kết nối runtime
+### 12.2. Runtime Connection Configuration
 
 ```yaml
 spring:
@@ -745,7 +745,7 @@ spring:
     addresses: rabbit1:5672,rabbit2:5672,rabbit3:5672
     virtual-host: /shop
     username: lab-worker
-    # password: secret injected qua SPRING_RABBITMQ_PASSWORD
+    # password: secret injected via SPRING_RABBITMQ_PASSWORD
 
     publisher-confirm-type: correlated
     publisher-returns: true
@@ -759,270 +759,270 @@ spring:
         concurrency: 2
 ```
 
-- `addresses` chỉ là danh sách các AMQP endpoints; **không bảo đảm HA cho mọi queue**.
-- `publisher-confirm-type=correlated` giúp track kết quả theo từng `CorrelationData`; `publisher-returns + mandatory` kiểm tra unroutable messages.
-- `AcknowledgeMode.AUTO` của Spring AMQP có nghĩa container ack sau listener xử lý thành công (theo cấu hình), không phải broker autoAck.
-- Production nên dùng TLS, secret manager và hạn chế quyền runtime. Nếu topology đã provision bởi IaC, có thể tắt Boot auto-AmqpAdmin qua `spring.rabbitmq.dynamic=false` và không tạo Bean RabbitAdmin riêng.
-- Đăng ký listener với queue đã sẵn sàng; khi failover leader, listener có thể bị gián đoạn ngắn và cần xử lý redelivery.
+- `addresses` is merely a list of AMQP endpoints; **it does not guarantee HA for every queue**.
+- `publisher-confirm-type=correlated` tracks results per `CorrelationData`; `publisher-returns + mandatory` detects unroutable messages.
+- Spring AMQP's `AcknowledgeMode.AUTO` means the container acks after the listener succeeds (per configuration), not broker autoAck.
+- Production should use TLS, a secret manager, and restricted runtime permissions. If topology is provisioned via IaC, you can disable Boot's auto-AmqpAdmin with `spring.rabbitmq.dynamic=false` and avoid defining a separate RabbitAdmin bean.
+- Register listeners against already-ready queues; during leader failover, listeners may experience brief interruptions and must handle redeliveries.
 
-### 12.3. Tách quyền topology và runtime
+### 12.3. Separating Topology and Runtime Permissions
 
-Khi ứng dụng tự tạo queue/binding, identity runtime có thể cần `configure`, `write` và `read` trên resources liên quan. Với hệ thống nghiêm ngặt:
+When applications auto-create queues/bindings, the runtime identity may need `configure`, `write`, and `read` on the involved resources. In strict environments:
 
-1. Provision vhost/exchange/classic/quorum/stream và bindings bằng CI/IaC identity riêng.
-2. Xác nhận quorum queue có members thực tế ở những nodes mong muốn.
-3. Chạy runtime publisher chỉ có write exchange và consumer chỉ có read queue.
-4. Test failover và quyền trên **từng node entrypoint**.
-5. Không cấp `administrator` chỉ để giải quyết lỗi `RabbitAdmin` redeclare queue sai type.
+1. Provision vhosts/exchanges/classic/quorum/streams and bindings via a separate CI/IaC identity.
+2. Verify quorum queues actually have members on the intended nodes.
+3. Run the runtime publisher with write permission only on the exchange and the consumer with read permission only on the queue.
+4. Test failover and permissions against **each entry node**.
+5. Never grant `administrator` just to work around a `RabbitAdmin` wrong-type queue redeclaration error.
 
-### 12.4. Spring container recovery không phải queue replication
+### 12.4. Spring Container Recovery Is Not Queue Replication
 
-`@RabbitListener`, `SimpleMessageListenerContainer` và `DirectMessageListenerContainer` có cơ chế khôi phục consumer khi kết nối bị gián đoạn. Cơ chế này **khác** việc queue có replicas:
+`@RabbitListener`, `SimpleMessageListenerContainer`, and `DirectMessageListenerContainer` provide consumer recovery when a connection is interrupted. This mechanism is **different** from having queue replicas:
 
 ```text
 Client recovery:
-  - Tái tạo TCP connection/channel/consumer subscription.
-  - Không thể cứu classic queue payload nếu node chứa disk mất vĩnh viễn.
+  - Recreates TCP connection/channel/consumer subscription.
+  - Cannot rescue classic queue payloads if the node holding the disk is permanently lost.
 
 Queue replication:
-  - Dữ liệu nằm trên nhiều members; leader election nếu có majority.
-  - Không thể tự chuyển TCP connection của client đang nối node hỏng.
+  - Data lives across multiple members; leader election occurs if majority exists.
+  - Cannot automatically migrate a client's TCP connection attached to a failed node.
 ```
 
-Muốn HA end-to-end cần **cả** broker data replication phù hợp **và** client reconnection/recovery, cộng xác nhận và idempotency.
+End-to-end HA requires **both** appropriate broker data replication **and** client reconnection/recovery, plus confirmations and idempotency.
 
-## 13. Dùng CLI phân biệt trạng thái cluster và replica
+## 13. Using the CLI to Distinguish Cluster State from Replica State
 
-Các lệnh dưới đây dành cho **lab hoặc kiểm tra chỉ đọc trên môi trường được cấp quyền**. Một cluster có health tốt trên metadata chưa đủ chứng minh mọi queue khỏe.
+The commands below are for **labs or read-only inspection in authorized environments**. Healthy cluster metadata alone does not prove every queue is healthy.
 
-### 13.1. Xem cluster nodes
+### 13.1. Viewing Cluster Nodes
 
 ```bash
-# Tình trạng cluster và running nodes
+# Cluster status and running nodes
 rabbitmq-diagnostics cluster_status
 
-# Hoặc:
+# Or:
 rabbitmqctl cluster_status
 
-# Kiểm tra một node trước bảo trì có phải là điểm quorum-critical không
+# Check before maintenance whether a node is quorum-critical
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-`check_if_node_is_quorum_critical` cảnh báo nếu việc dừng node có thể khiến **quorum queue/stream** mất majority theo tài liệu. Kết quả kiểm tra này không thay thế kế hoạch giám sát leader, metadata quorum và tải dịch vụ.
+`check_if_node_is_quorum_critical` warns if stopping the node could cause a **quorum queue/stream** to lose majority, per the documentation. This check does not replace monitoring leaders, metadata quorum, and service load.
 
-### 13.2. Xem từng queue theo vhost
+### 13.2. Inspecting Each Queue per Vhost
 
 ```bash
-# Tên, loại queue, độ bền, số Ready/Unacked (không tự chứng minh replication)
+# Name, queue type, durability, Ready/Unacked counts (does not prove replication)
 rabbitmqctl list_queues -p /shop \
   name type durable messages_ready messages_unacknowledged
 
-# Trạng thái leader, followers/members và replication của một quorum queue
+# Leader, followers/members, and replication status of a quorum queue
 rabbitmq-queues quorum_status --vhost /shop lab.orders.quorum
 
-# Tình trạng stream members/replication
+# Stream members/replication status
 rabbitmq-streams stream_status -p /shop orders.audit
 ```
 
-**Điểm phân biệt:** `list_queues` có thể hiển thị tên và type khi cluster metadata còn, nhưng `quorum_status`/`stream_status` mới giúp kiểm tra thành viên replica và trạng thái của **đúng đối tượng**. Cũng không dùng `messages_ready=0` để suy “không có message”: có thể message đang `Unacked`.
+**Key distinction:** `list_queues` can show names and types as long as cluster metadata remains, whereas `quorum_status`/`stream_status` inspect replica members and the status of the **specific resource**. Also do not conclude "no messages" from `messages_ready=0`: messages may be `Unacked`.
 
-### 13.3. Thêm node không tự thêm queue member
+### 13.3. Adding a Node Does Not Automatically Add Queue Members
 
-Trong một cluster đã có thêm node `rabbit@node4`:
+In a cluster where a new node `rabbit@node4` has been added:
 
 ```bash
-# Thao tác thay đổi membership, KHÔNG chạy production nếu chưa review:
+# Membership-changing operation, DO NOT run in production without review:
 rabbitmq-queues add_member --vhost /shop \
   lab.orders.quorum rabbit@node4
 
-# Đọc lại trạng thái queue sau membership change:
+# Re-check queue status after the membership change:
 rabbitmq-queues quorum_status --vhost /shop lab.orders.quorum
 ```
 
-Chỉ được thêm member khi đủ quorum hiện tại và không vi phạm ràng buộc đặt replica. Sau khi thêm, follower mới cần đồng bộ dữ liệu. Nếu mục tiêu chuyển từ ba members sang bốn members thì **không tăng số lỗi node chịu được** (4 cần 3); cân nhắc group size 3/5 phù hợp hơn.
+Only add a member when current quorum is healthy and replica placement rules are respected. After adding, the new follower must synchronize data. Going from three members to four **does not increase tolerated node failures** (4 requires 3); prefer group sizes of 3 or 5 as appropriate.
 
-`rabbitmq-queues rebalance quorum` chỉ cân bằng **queue leaders**, **không tự thay đổi danh sách members**. Để chuyển replicas sang node mới, dùng `add_member`/`delete_member`, `grow`/`shrink` hoặc reconciliation theo chính sách vận hành.
+`rabbitmq-queues rebalance quorum` only balances **queue leaders**; **it does not alter member lists**. To move replicas to a new node, use `add_member`/`delete_member`, `grow`/`shrink`, or reconciliation per operational policy.
 
-### 13.4. Metadata changes cũng cần quorum
+### 13.4. Metadata Changes Also Require Quorum
 
-Trên RabbitMQ 4.3+, thao tác tạo binding/vhost hoặc thêm node liên quan đến Khepri; phải có metadata majority.
+On RabbitMQ 4.3+, operations like creating bindings/vhosts or adding nodes involve Khepri; a metadata majority must exist.
 
 ```bash
-# Chỉ minh họa trong LAB; không chạy tùy tiện trên cluster có dữ liệu.
-# Từ RabbitMQ 4.1+, join_cluster không yêu cầu stop/reset node trước như các guide cũ:
+# Lab illustration only; do not run casually on a cluster with data.
+# From RabbitMQ 4.1+, join_cluster no longer requires stopping/resetting the node first as in older guides:
 rabbitmqctl join_cluster rabbit@node1
 
-# Sau join, phải kiểm tra cluster status và từng queue membership.
+# After joining, verify cluster status and individual queue memberships.
 rabbitmq-diagnostics cluster_status
 rabbitmq-queues quorum_status --vhost /shop lab.orders.quorum
 ```
 
-**Không** dùng `reset`/`force_reset`/`forget_cluster_node` như lệnh “thử nhanh” trên cluster production. Chúng có thể xóa/ảnh hưởng state hoặc membership; recovery của Khepri phải theo runbook chính thức đúng release.
+**Do not** use `reset`/`force_reset`/`forget_cluster_node` as "quick tests" on a production cluster. They can delete or alter state and membership; Khepri recovery must follow the official runbook for your release.
 
-## 14. Thử nghiệm failover: kiểm tra điều gì, không chỉ nhìn node xanh
+## 14. Failover Testing: What to Verify Beyond Green Nodes
 
-### 14.1. Chuẩn bị phòng lab ba node
+### 14.1. Preparing a Three-Node Lab
 
-Tạo **cluster test hoàn toàn tách khỏi production**, có dữ liệu không nhạy cảm. Yêu cầu:
+Create a **test cluster completely isolated from production**, with non-sensitive data. Requirements:
 
-- Node A/B/C đã join thành một cluster và đều hiển thị Running.
-- Mỗi node có disk/data directory riêng, Erlang cookie đồng nhất và network liên node.
-- Vhost `/shop`, exchange `lab.orders.exchange`, queue classic `lab.orders.classic` và quorum `lab.orders.quorum`.
-- Quorum queue có **đủ ba members** và leader/followers healthy theo `quorum_status`.
-- Client có danh sách endpoints, publisher confirms/returns, consumer manual ack hoặc Spring AUTO ack.
-- Mỗi message có `eventId` riêng, để kiểm tra số lần xử lý và duplicate.
-- Không có consumer thứ hai ngoài ý muốn trong test đo Ready/Unacked.
+- Nodes A/B/C joined into one cluster and all showing Running.
+- Separate disks/data directories per node, consistent Erlang cookie, and inter-node networking.
+- Vhost `/shop`, exchange `lab.orders.exchange`, classic queue `lab.orders.classic`, and quorum queue `lab.orders.quorum`.
+- Quorum queue has **all three members** with healthy leader/followers per `quorum_status`.
+- Client configured with endpoint list, publisher confirms/returns, and manual ack or Spring AUTO ack.
+- Each message has a unique `eventId` to check processing counts and duplicates.
+- No unintended second consumer active during tests measuring Ready/Unacked.
 
-### 14.2. Lab A — Metadata vẫn tồn tại trên node khác
+### 14.2. Lab A — Metadata Still Exists on Other Nodes
 
-1. Trên node A, tạo exchange, queue và binding bằng provisioning user.
-2. Kết nối node B, chạy `list_queues` hoặc Management API để xác nhận nhìn thấy cùng topology.
-3. Kết nối node C và publish vào exchange; consume từ queue theo giao thức.
-4. Xác nhận client không cần connect đúng node đang giữ queue leader để thao tác AMQP 0-9-1 với classic/quorum queue.
-5. Không kết luận “message đã được replicate” chỉ từ việc tên queue xuất hiện trên node B và C.
+1. On node A, create the exchange, queues, and bindings using the provisioning user.
+2. Connect to node B, run `list_queues` or query the Management API to confirm the same topology is visible.
+3. Connect to node C and publish to the exchange; consume from the queues per protocol.
+4. Confirm clients do not need to connect directly to the node hosting a queue leader for AMQP 0-9-1 classic/quorum operations.
+5. Do not conclude "messages have been replicated" simply because the queue name appears on nodes B and C.
 
-**Tiêu chí đạt:** giải thích được sự hiện diện của metadata khác với sự hiện diện của message data.
+**Pass criterion:** ability to explain why metadata presence differs from message data presence.
 
-### 14.3. Lab B — Classic queue và node chứa queue ngừng hoạt động
+### 14.3. Lab B — Classic Queue and Its Hosting Node Stopping
 
-1. Xác định node chứa `lab.orders.classic` (queue leader).
-2. Publish một nhóm message **persistent** và đợi broker confirms (nếu có chính sách test tương ứng).
-3. Đảm bảo chưa ack/consume hết message, ghi danh sách event IDs.
-4. Tắt **đúng node leader của classic queue** theo runbook lab (không tác động node khác).
-5. Kết nối broker qua node còn sống, quan sát queue có thể còn **metadata nhưng không phục vụ được như trước**.
-6. Khởi động lại node classic queue với data directory còn nguyên, xác minh message còn theo durability semantics.
-7. Ghi rõ **không thử phá hủy disk production**; nếu disk mất vĩnh viễn thì metadata cluster không tạo lại các payload đã mất.
+1. Identify the node holding `lab.orders.classic` (the queue leader).
+2. Publish a batch of **persistent** messages and wait for broker confirms (if configured in the test policy).
+3. Ensure not all messages are consumed/acked yet; record the event IDs.
+4. Stop **only the classic queue leader node** per the lab runbook (leave other nodes untouched).
+5. Connect to the broker via a surviving node; observe that the queue may still have **metadata but can no longer serve as before**.
+6. Restart the classic queue node with its data directory intact; verify messages remain per durability semantics.
+7. Explicitly note **never test destroying a production disk**; if the disk is permanently lost, cluster metadata cannot recreate the lost payloads.
 
-**Tiêu chí đạt:** vẫn thấy queue definition không có nghĩa peer node sở hữu message của classic queue.
+**Pass criterion:** still seeing the queue definition does not mean peer nodes own the classic queue's messages.
 
-### 14.4. Lab C — Quorum queue failover sau khi leader hỏng
+### 14.4. Lab C — Quorum Queue Failover After Leader Failure
 
-1. Đọc `rabbitmq-queues quorum_status` và xác nhận queue có 3 members/healthy.
-2. Publish các sự kiện `E-001..E-100` vào quorum queue, chờ publisher confirms; lưu danh sách IDs đã confirmed.
-3. Chọn node đang là **leader** của quorum queue để ngừng trong lab, bảo đảm hai followers khác còn online.
-4. Quan sát election và thay đổi leader; trong khoảng election, publisher/consumer có thể bị gián đoạn hoặc timeout.
-5. Reconnect nếu client entry node bị mất; không giả định TCP socket tự migrate.
-6. Consume những message đã được confirm, ack **sau** khi business-side idempotency/DB commit; có thể có redelivery nhưng không mất event IDs đã committed theo guarantees.
-7. Khởi động lại node cũ, quan sát follower catch-up.
-8. Đối chiếu danh sách `eventIds`, số duplicate deliveries và tính đúng đắn của DB.
+1. Read `rabbitmq-queues quorum_status` and confirm the queue has 3 healthy members.
+2. Publish events `E-001..E-100` to the quorum queue, await publisher confirms, and save the confirmed ID list.
+3. Choose the node currently acting as **leader** of the quorum queue to stop in the lab, keeping the other two followers online.
+4. Observe the election and leader change; during election, publishers/consumers may experience pauses or timeouts.
+5. Reconnect if the client's entry node was lost; do not assume TCP sockets migrate automatically.
+6. Consume confirmed messages, acking **after** business-side idempotency/DB commit; redeliveries may occur, but no committed event IDs are lost within guarantees.
+7. Restart the old node and observe follower catch-up.
+8. Reconcile the `eventIds` list, duplicate delivery counts, and DB correctness.
 
-**Tiêu chí đạt:** HA được chứng minh bằng **message safety + khả năng tiếp tục xử lý sau election**, không chỉ bằng việc leader có tên mới.
+**Pass criterion:** HA is proven by **message safety + continued processing after election**, not merely by a new leader name appearing.
 
-### 14.5. Lab D — Mất majority của một queue
+### 14.5. Lab D — Losing Queue Majority
 
-**Chỉ làm trên cluster test.**
+**Run only on a test cluster.**
 
-1. Với quorum queue 3 members, chủ động ngắt hai members của queue theo kịch bản an toàn của lab.
-2. Dùng endpoint còn hoạt động thử publish/consume/declare phù hợp.
-3. Ghi nhận queue không thể cam kết state mới do thiếu majority (timeout/unavailable tùy operation và client).
-4. Kiểm tra cluster metadata quorum cũng có thể mất khi chính cluster chỉ có 3 nodes.
-5. Khôi phục đủ members, đợi leader election/catch-up, đối soát message IDs.
-6. Không cưỡng ép một minority replica “thành leader” để tiếp tục nhận writes mà không có hướng dẫn recovery chính thức.
+1. For a 3-member quorum queue, intentionally shut down two queue members per the safe lab scenario.
+2. Using a surviving endpoint, attempt appropriate publish/consume/declare operations.
+3. Record that the queue cannot commit new state due to lack of majority (timeouts/unavailable depending on operation and client).
+4. Check that cluster metadata quorum may also be lost if the cluster itself has only 3 nodes.
+5. Restore enough members, wait for leader election/catch-up, and reconcile message IDs.
+6. Never force a minority replica to "become leader" to keep accepting writes without official recovery guidance.
 
-**Tiêu chí đạt:** hiểu quorum là điều kiện an toàn, không phải nút bật HA tuyệt đối.
+**Pass criterion:** understanding quorum as a safety condition, not an unconditional HA switch.
 
-### 14.6. Lab E — Metadata vẫn có majority, riêng queue mất majority
+### 14.6. Lab E — Metadata Keeps Majority While the Queue Loses Majority
 
-Trên cluster **5 nodes**, tạo quorum queue **3 members trên A/B/C** (kiểm chứng placement thực tế trước khi test), D/E không chứa queue replicas.
+On a **5-node** cluster, create a **3-member quorum queue on A/B/C** (verify actual placement before testing), with D/E holding no queue replicas.
 
-1. Giữ C/D/E online, ngắt A/B trong lab.
-2. Khepri có thể còn majority `3/5`.
-3. Queue chỉ còn C `1/3` nên **không thể cam kết queue writes**.
-4. Thử tạo một metadata object nhỏ trong lab và kiểm tra queue `orders.critical` vẫn unavailable.
-5. Khôi phục A/B, xác minh queue tiếp tục sau khi majority phục hồi.
+1. Keep C/D/E online and shut down A/B in the lab.
+2. Khepri still has a `3/5` majority.
+3. The queue has only C (`1/3`) and therefore **cannot commit queue writes**.
+4. Try creating a small metadata object in the lab and verify `orders.critical` remains unavailable.
+5. Restore A/B and verify the queue resumes once majority returns.
 
-**Tiêu chí đạt:** phân biệt được **metadata quorum độc lập với queue quorum** bằng sự cố cụ thể.
+**Pass criterion:** clearly distinguish **metadata quorum as independent from queue quorum** via a concrete failure.
 
-### 14.7. Lab F — Stream replication và offset
+### 14.7. Lab F — Stream Replication and Offsets
 
-1. Tạo stream `orders.audit` với replication factor thích hợp trên cluster test.
-2. Publish các event IDs và lưu offset/confirm.
-3. Kiểm tra `rabbitmq-streams stream_status`.
-4. Dừng leader stream khi vẫn còn đa số members.
-5. Kiểm tra election, publisher recovery và reader reconnect/topology discovery.
-6. Đọc lại từ offset đã lưu và đối chiếu thứ tự trong stream/partition.
-7. Ghi nhận semantics stream retention/offset **khác** consumer ack của classic/quorum queue.
+1. Create stream `orders.audit` with an appropriate replication factor in the test cluster.
+2. Publish event IDs and record offsets/confirms.
+3. Inspect `rabbitmq-streams stream_status`.
+4. Stop the stream leader while a majority of members remain.
+5. Verify election, publisher recovery, and reader reconnect/topology discovery.
+6. Read again from the saved offset and verify ordering within the stream/partition.
+7. Record how stream retention/offset semantics **differ** from classic/quorum queue consumer acks.
 
-**Tiêu chí đạt:** biết stream replication không đồng nghĩa “work queue ack”, và client routing cho stream khác AMQP queue thông thường.
+**Pass criterion:** recognize that stream replication does not mean "work-queue ack," and stream client routing differs from regular AMQP queues.
 
-## 15. Test matrix theo failure domain
+## 15. Failure-Domain Test Matrix
 
-| Test | Thay đổi / sự cố | Metadata Khepri | Classic queue | Quorum queue | Stream |
+| Test | Change / failure | Khepri metadata | Classic queue | Quorum queue | Stream |
 | --- | --- | --- | --- | --- | --- |
-| F01 | Một client TCP bị cắt | Không liên quan trực tiếp | Data vẫn ở node queue nếu khỏe | Data ở replica group | Stream data ở replica group |
-| F02 | Node chỉ làm client entrypoint hỏng | Cluster có thể còn majority | Queue trên node khác có thể còn | Queue có thể còn nếu majority | Stream còn nếu replica majority |
-| F03 | Node chứa classic queue leader hỏng | Cluster metadata có thể còn | **Queue unavailable** đến khi node phục hồi | Queue khác có thể tiếp tục | Stream khác tùy membership |
-| F04 | Một quorum queue leader hỏng trong nhóm 3 | Có thể còn majority | Không liên quan | **Election với 2/3** | Không liên quan nếu stream khác |
-| F05 | Mất 2/3 quorum members | Phụ thuộc cluster size | Không liên quan | **Không có majority** | Không liên quan |
-| F06 | Cluster 5 nodes còn 3 nhưng queue còn 1/3 | Metadata majority có thể còn | Tùy node chứa classic data | **Queue unavailable** | Tùy stream group |
-| F07 | Thêm node thứ tư | Metadata membership có thể cập nhật | Không tự thêm classic copy | **Không tự thêm member** | **Không tự thêm replica** |
-| F08 | Rolling restart từng node | Raft metadata cần majority | Queue leader có downtime khi restart | Có thể phục hồi/elect | Có thể phục hồi/elect |
-| F09 | Consumer commit DB rồi disconnect trước ack | Metadata không giải quyết | Có thể redelivery | Có thể redelivery | Stream reader có thể replay theo offset |
-| F10 | Publisher mất connection trước confirm | Metadata không quyết định thành công publish | Outcome UNKNOWN | Outcome UNKNOWN | Outcome UNKNOWN |
-| F11 | Export rồi import definitions vào cluster mới | Schema/topology được tái tạo | **Không khôi phục message** | **Không khôi phục queue log** | **Không khôi phục stream segments** |
-| F12 | Network partition chia 1/2 trong cluster 3 | Majority side có quorum | Classic queue phụ thuộc node chứa data | Majority replica side có thể tiếp tục | Majority replica side có thể tiếp tục |
-| F13 | Disk của node classic queue mất vĩnh viễn | Metadata không chứa message body | **Không có queue replica cứu data** | Tùy members/quorum còn lại | Tùy replicas còn lại |
-| F14 | Cluster báo healthy, một queue chỉ 1 member | Metadata healthy | Single-copy classic bình thường | **Không có HA thực sự** nếu quorum member=1 | Một replica không HA |
-| F15 | Rebalance leader giữa các nodes | Metadata cập nhật state | Không tự thêm copy | Chỉ leader placement đổi | Leader placement theo stream tools |
+| F01 | A single client TCP connection drops | Not directly affected | Data stays on queue node if healthy | Data stays in replica group | Stream data stays in replica group |
+| F02 | Node acting only as client entrypoint fails | Cluster may retain majority | Queues on other nodes may remain up | Queues continue if majority holds | Stream continues if replica majority holds |
+| F03 | Node holding classic queue leader fails | Cluster metadata may remain | **Queue unavailable** until node recovers | Other queues may continue | Other streams depend on membership |
+| F04 | A quorum queue leader fails in a 3-member group | May retain majority | Unrelated | **Election with 2/3** | Unrelated for separate streams |
+| F05 | Loss of 2/3 quorum members | Depends on cluster size | Unrelated | **No majority** | Unrelated |
+| F06 | 5-node cluster has 3 up, queue down to 1/3 | Metadata majority may hold | Depends on classic data node | **Queue unavailable** | Depends on stream group |
+| F07 | Adding a fourth node | Metadata membership may update | Does not add classic copy | **Does not auto-add member** | **Does not auto-add replica** |
+| F08 | Rolling restart node by node | Raft metadata needs majority | Queue leader has downtime during restart | Can recover/elect | Can recover/elect |
+| F09 | Consumer commits DB then disconnects before ack | Metadata cannot resolve | May redeliver | May redeliver | Stream reader can replay from offset |
+| F10 | Publisher loses connection before confirm | Metadata does not determine publish success | Outcome UNKNOWN | Outcome UNKNOWN | Outcome UNKNOWN |
+| F11 | Export then import definitions into a new cluster | Schema/topology recreated | **Does not restore messages** | **Does not restore queue log** | **Does not restore stream segments** |
+| F12 | Network partition splits 1/2 in a 3-node cluster | Majority side has quorum | Classic queue depends on data-holding node | Majority replica side can continue | Majority replica side can continue |
+| F13 | Classic queue node disk permanently lost | Metadata has no message bodies | **No queue replica to save data** | Depends on remaining members/quorum | Depends on remaining replicas |
+| F14 | Cluster reports healthy, a queue has only 1 member | Metadata healthy | Single-copy classic is normal | **No real HA** when quorum member=1 | Single replica has no HA |
+| F15 | Rebalancing leaders across nodes | Metadata updates state | Does not add copies | Only leader placement changes | Leader placement per stream tools |
 
-**Không khẳng định “pass/fail” giống nhau cho mọi operation**. Publish, consume, declare, authentication và status API có thể có hành vi khác nhau khi partition hoặc recovery diễn ra.
+**Never assume identical "pass/fail" behavior across all operations.** Publish, consume, declare, authentication, and status APIs can behave differently during partitions or recovery.
 
-## 16. Vận hành: HA cần placement theo failure domains
+## 16. Operations: HA Requires Failure-Domain Placement
 
-### 16.1. Ba nodes trên cùng một host không phải chịu được host failure
+### 16.1. Three Nodes on One Host Do Not Tolerate Host Failure
 
-Giả sử A/B/C đều chạy trên một physical host và dùng cùng ổ disk hoặc power supply. RabbitMQ thấy ba nodes, quorum queue thấy ba members, nhưng **một lỗi host** có thể làm hỏng cả ba cùng lúc.
+Suppose A/B/C all run on one physical host sharing the same disk or power supply. RabbitMQ sees three nodes and the quorum queue sees three members, yet **a single host failure** can take down all three simultaneously.
 
-Để có fault tolerance thực tế:
+For real fault tolerance:
 
-- Đặt replicas trên hosts/VMs có failure domain khác nhau.
-- Phân tán qua các Availability Zones nếu mạng latency/ổn định cho phép và chính sách nền tảng đáp ứng.
-- Không đặt tất cả replica data directories trên cùng một shared storage failure point.
-- Tránh network connectivity liên node quá chậm khiến Raft election/consensus thường xuyên timeout.
-- Đo độ trễ fsync/storage/network để ước lượng publisher confirms p95/p99.
-- Có kế hoạch cho AZ failure, node replacement và anti-affinity khi dùng Kubernetes.
+- Place replicas on hosts/VMs in different failure domains.
+- Spread across Availability Zones when network latency/stability permits and platform policy supports it.
+- Do not place all replica data directories on a single shared storage failure point.
+- Avoid overly slow inter-node network links that cause frequent Raft election/consensus timeouts.
+- Measure fsync/storage/network latency to estimate publisher confirm p95/p99.
+- Plan for AZ failure, node replacement, and anti-affinity when using Kubernetes.
 
-### 16.2. Replica placement không luôn tự hiểu AZ
+### 16.2. Replica Placement Is Not Always Automatically AZ-Aware
 
-Trong nhiều phiên bản RabbitMQ, mặc định chọn replica nodes **không nhận biết** topology của infrastructure. RabbitMQ 4.4 đưa vào cơ chế **AZ-aware member placement** cho quorum queues dựa trên node tags và cấu hình phù hợp. Nếu không cấu hình tính năng được hỗ trợ, **đừng giả định** broker sẽ tự đặt mỗi member ở một AZ.
+In many RabbitMQ versions, default replica node selection **is unaware** of infrastructure topology. RabbitMQ 4.4 introduces **AZ-aware member placement** for quorum queues based on node tags and appropriate configuration. Unless a supported feature is configured, **do not assume** the broker automatically places each member in a separate AZ.
 
-Bài học này không thay thế hướng dẫn phiên bản về `member-placement-tag`; cần kiểm tra thực tế với `quorum_status`, node tags và Kubernetes scheduler/affinity.
+This lesson does not replace version-specific guidance on `member-placement-tag`; verify actual layout with `quorum_status`, node tags, and Kubernetes scheduler/affinity.
 
-### 16.3. Leader balancing khác replica balancing
+### 16.3. Leader Balancing Differs from Replica Balancing
 
-| Thao tác | Nó thay đổi gì? | Không nên hiểu là |
+| Operation | What does it change? | Do not mistake it for |
 | --- | --- | --- |
-| `rabbitmq-queues rebalance quorum` | Cân bằng leader locations giữa các members hiện có | Tự thêm members hoặc sao lưu message lên nodes mới |
-| `rabbitmq-queues add_member` | Thêm replica vào queue cụ thể | Chỉ đổi tên leader |
-| `rabbitmq-queues delete_member` | Gỡ replica đã chọn theo điều kiện quorum | Xóa node khỏi cluster ngay |
-| `rabbitmq-queues grow/shrink` | Quản lý members cho một tập queues | Thêm nodes mới vào cluster |
-| `rabbitmqctl join_cluster` | Cho node tham gia cluster metadata | Sao chép tất cả queue data sang node mới |
-| `rabbitmq-streams add_replica` | Thêm member cho một stream | Thêm tất cả streams/superstreams trên cluster |
-| `rabbitmqctl forget_cluster_node` | Loại bỏ node khỏi cluster metadata/membership theo quy trình | Lệnh “sửa nhanh” vô hại |
+| `rabbitmq-queues rebalance quorum` | Balances leader locations among existing members | Automatically adding members or backing up messages to new nodes |
+| `rabbitmq-queues add_member` | Adds a replica to a specific queue | Merely renaming a leader |
+| `rabbitmq-queues delete_member` | Removes a selected replica under quorum conditions | Immediately removing the node from the cluster |
+| `rabbitmq-queues grow/shrink` | Manages members across a set of queues | Adding new nodes to the cluster |
+| `rabbitmqctl join_cluster` | Joins a node into cluster metadata | Copying all queue data to the new node |
+| `rabbitmq-streams add_replica` | Adds a member for a stream | Adding all streams/superstreams on the cluster |
+| `rabbitmqctl forget_cluster_node` | Removes a node from cluster metadata/membership per procedure | A harmless "quick fix" command |
 
-Mọi thay đổi membership cần lên kế hoạch giữ quorum trong quá trình chuyển, backup phù hợp và theo dõi in-sync status.
+All membership changes require planning to preserve quorum during transition, taking appropriate backups, and monitoring in-sync status.
 
-## 17. Quan sát cluster và queue data replication
+## 17. Observing the Cluster and Queue Data Replication
 
-### 17.1. Metric quan trọng
+### 17.1. Key Metrics
 
-| Metric / nguồn | Mục đích | Tín hiệu bất thường |
+| Metric / source | Purpose | Abnormal signal |
 | --- | --- | --- |
-| Cluster running/known nodes | Theo dõi peer membership | Node expected không trong running nodes |
-| Khepri metadata quorum/leader health | Bảo vệ khả năng cập nhật metadata | Update/declare timeout, majority thiếu |
-| Quorum queue online member count | Kiểm tra thành viên thực sự online | Online < majority |
-| Queue/stream leader state | Biết leader có sẵn sàng không | Leader election kéo dài, queue unavailable |
-| In-sync replica lag / catch-up status | Bảo vệ message availability | Follower không bắt kịp, replica bị lag |
-| Publisher confirm latency, nack, timeout | Chất lượng publish end-to-end | Confirm time tăng, UNKNOWN outcomes |
-| Consumer unacked/redelivery rate | Đo tác động node crash/ack thất lạc | Redeliver tăng đột biến sau failover |
-| Ready/Unacked/DLQ depth | Backlog và xử lý lỗi | Queue tồn đọng dù cluster nodes healthy |
-| Disk space/memory alarms | Broker resource safety | Publishers bị backpressure/block |
-| Connection/channel reconnects | Client resilience | Reconnect liên tục, sai endpoint |
-| Placement per node/AZ | Tránh single failure domain | Cả ba members trong một AZ |
+| Cluster running/known nodes | Track peer membership | Expected node missing from running nodes |
+| Khepri metadata quorum/leader health | Protect metadata updates | Update/declare timeouts, missing majority |
+| Quorum queue online member count | Check truly online members | Online < majority |
+| Queue/stream leader state | Know whether leader is available | Prolonged leader election, queue unavailable |
+| In-sync replica lag / catch-up status | Protect message availability | Follower failing to catch up, lagging replica |
+| Publisher confirm latency, nack, timeout | End-to-end publish quality | Confirm time spikes, UNKNOWN outcomes |
+| Consumer unacked/redelivery rate | Measure crash/lost-ack impact | Redelivery spike after failover |
+| Ready/Unacked/DLQ depth | Backlog and error handling | Queue piling up even when cluster nodes are healthy |
+| Disk space/memory alarms | Broker resource safety | Publishers hit backpressure/blocked |
+| Connection/channel reconnects | Client resilience | Continuous reconnects, wrong endpoint |
+| Placement per node/AZ | Avoid single failure domain | All three members in one AZ |
 
-Không dùng **chỉ một số “cluster nodes up = 3”** làm SLO availability. Cần biết **queue nào đang có leader/majority**, bởi chính queue là đối tượng phục vụ business workload.
+Never use **"cluster nodes up = 3" alone** as an availability SLO. You need to know **which queues have a leader and majority**, because queues are what serve business workloads.
 
-### 17.2. Log minh họa
+### 17.2. Illustrative Log
 
 ```text
 cluster.member.down node=rabbit@node1
@@ -1035,207 +1035,204 @@ cluster.member.up node=rabbit@node1
 queue.replica.caught_up queue=orders.critical node=node1
 ```
 
-Đây là **log ứng dụng/vận hành minh họa**, không phải nguyên văn output của RabbitMQ. Không in password, Erlang cookie, message bodies nhạy cảm hoặc dữ liệu PII trong log.
+This is an **illustrative application/operational log**, not literal RabbitMQ output. Do not log passwords, Erlang cookies, sensitive message bodies, or PII.
 
-### 17.3. Health checks cần nhiều tầng
+### 17.3. Health Checks Must Be Multi-Layered
 
-- **Liveness**: broker process có chạy hay không?
-- **Readiness**: node có đủ điều kiện phục vụ **loại client traffic** được route đến?
-- **Cluster membership**: peers kỳ vọng có đang online?
-- **Queue/stream health**: leaders/members đang có majority?
-- **Application end-to-end**: publish có confirm, consume có ack và nghiệp vụ đã commit?
+- **Liveness**: is the broker process running?
+- **Readiness**: is the node eligible to serve the **type of client traffic** routed to it?
+- **Cluster membership**: are expected peers online?
+- **Queue/stream health**: do leaders/members have a majority?
+- **Application end-to-end**: are publishes confirmed, consumes acked, and business transactions committed?
 
-Một node có thể pass liveness nhưng một quorum queue vẫn thiếu majority. Một queue có majority nhưng application producer đang dùng hostname chết cũng không phục vụ được user.
+A node can pass liveness while a quorum queue still lacks a majority. A queue can have a majority while an application producer pointing to a dead hostname still fails to serve users.
 
-## 18. Dừng node, rolling upgrade và disaster recovery
+## 18. Stopping Nodes, Rolling Upgrades, and Disaster Recovery
 
-### 18.1. Trước khi bảo trì một node
+### 18.1. Before Maintaining a Node
 
-1. Xác định RabbitMQ version, Khepri/Mnesia metadata backend và quorum/stream memberships.
-2. Kiểm tra `rabbitmq-diagnostics cluster_status` và `check_if_node_is_quorum_critical`.
-3. Kiểm tra mọi quorum queues/streams có replicas đủ majority và không đang catch-up quá chậm.
-4. Cân nhắc **classic queues** có leader trên node định dừng: queue đó có thể bị downtime ngay cả khi cluster còn đủ peers.
-5. Đảm bảo ứng dụng có nhiều endpoints/recovery và không chỉ kết nối đúng node định bảo trì.
-6. Bật/kiểm tra publisher confirms, mandatory returns, ack, idempotency và outbox.
-7. Phân chia ngân sách thời gian dừng, xác định impact với consumer in-flight.
-8. Bảo đảm có rollback/data safety plan, không reset node trong quá trình bình thường.
+1. Identify the RabbitMQ version, Khepri/Mnesia metadata backend, and quorum/stream memberships.
+2. Run `rabbitmq-diagnostics cluster_status` and `check_if_node_is_quorum_critical`.
+3. Verify all quorum queues/streams have enough replicas for majority and are not lagging badly in catch-up.
+4. Account for **classic queues** whose leader is on the node to be stopped: those queues will suffer downtime even if enough cluster peers remain.
+5. Ensure applications have multiple endpoints/recovery and are not pinned exclusively to the node under maintenance.
+6. Enable/verify publisher confirms, mandatory returns, acks, idempotency, and outbox.
+7. Budget downtime windows and assess impact on in-flight consumers.
+8. Ensure a rollback/data-safety plan is ready; never reset nodes during normal maintenance.
 
-### 18.2. Sau khi node khởi động lại
+### 18.2. After a Node Restarts
 
-- Xác minh node rejoin metadata cluster đúng, không vô tình tạo cluster độc lập.
-- Quan sát queues/streams còn leader và majority.
-- Đợi followers catch-up trước khi bảo trì node tiếp theo.
-- Đối soát publisher UNKNOWN events và outbox.
-- Quan sát consumer redelivery/duplicate effects.
-- Theo dõi queue readiness, DLQ, disk alarms, memory alarms.
-- Chỉ công bố khôi phục xong khi bài test publish/consume nghiệp vụ đã pass.
+- Verify the node rejoins the metadata cluster properly instead of accidentally forming an isolated cluster.
+- Observe that queues/streams retain leaders and majorities.
+- Wait for followers to catch up before maintaining the next node.
+- Reconcile UNKNOWN publisher events and the outbox.
+- Watch consumer redeliveries/duplicate effects.
+- Monitor queue readiness, DLQs, disk alarms, and memory alarms.
+- Declare recovery complete only after business publish/consume tests pass.
 
-### 18.3. Không lạm dụng reset/force boot để chữa thiếu quorum
+### 18.3. Do Not Abuse Reset/Force Boot to Fix Missing Quorum
 
-RabbitMQ 4.3+ dùng Khepri, có quy trình recovery riêng. Những thao tác `force_boot`/`force_reset` trong tài liệu Mnesia đời cũ **không áp dụng** hoặc không được hỗ trợ như trước. Không thay thế sự mất đa số bằng cách ép minority nhận writes mà không hiểu nguy cơ an toàn dữ liệu.
+RabbitMQ 4.3+ uses Khepri, which has its own recovery procedures. Operations like `force_boot`/`force_reset` from legacy Mnesia docs **do not apply** or are not supported as before. Never compensate for lost majority by forcing a minority to accept writes without understanding data-safety risks.
 
-Nếu cluster mất nhiều nodes và không thể tạo majority:
+If a cluster loses multiple nodes and cannot form a majority:
 
-- Dùng **runbook Khepri metadata recovery** chính thức đúng release.
-- Bảo tồn data directories và bằng chứng hệ thống.
-- Xác định node nào thật sự còn message logs/quorum members.
-- Không tạo lại queue trùng tên rồi coi đó là khôi phục backlog.
-- Ưu tiên phục hồi nodes gốc và members có dữ liệu, nếu an toàn và khả thi.
-- Nếu phải tái xây, dùng outbox/DR/backups phù hợp và đối soát message IDs.
+- Follow the official **Khepri metadata recovery runbook** for your release.
+- Preserve data directories and system evidence.
+- Identify which nodes still hold the actual message logs/quorum members.
+- Do not recreate a queue with the same name and treat that as backlog recovery.
+- Prefer recovering the original nodes and data-holding members when safe and feasible.
+- If rebuilding is unavoidable, use outbox/DR/backups appropriately and reconcile message IDs.
 
-### 18.4. Cluster replication vẫn không phải backup
+### 18.4. Cluster Replication Is Still Not a Backup
 
-Replication bảo vệ một số **lỗi node hoặc disk** trong phạm vi majority còn hoạt động. Nó không tự cứu:
+Replication protects against certain **node or disk failures** while a majority remains active. It does not save you from:
 
-- Xóa nhầm queue hoặc purge trên toàn cluster.
-- TTL/retention policy xóa message theo thiết kế.
-- Event nghiệp vụ sai đã được publish hợp lệ.
-- Một tài khoản admin có quyền xóa resources.
-- Toàn bộ cluster/AZ bị phá hủy cùng lúc.
-- Producer publish sai exchange/routing hoặc consumer ack quá sớm.
-- Mất application database/outbox nằm ngoài RabbitMQ.
+- Accidental queue deletion or cluster-wide purge.
+- TTL/retention policies expiring messages as designed.
+- Validly published incorrect business events.
+- An admin account deleting resources.
+- Simultaneous destruction of the entire cluster/AZ.
+- Producers publishing to the wrong exchange/routing key or consumers acking too early.
+- Loss of the application database/outbox outside RabbitMQ.
 
-Để làm disaster recovery cần quản lý definitions, node data/stream log theo khả năng backup được hỗ trợ, snapshots/DR plan, outbox/inbox, data consistency và kiểm thử khôi phục toàn bộ pipeline. **Không** xem definitions export như backup của message payload.
+Disaster recovery requires managing definitions, node data/stream logs via supported backup capabilities, snapshots/DR plans, outbox/inbox patterns, data consistency checks, and full-pipeline restore drills. **Never** treat definitions export as a backup of message payloads.
 
-## 19. Các ngộ nhận cần bỏ
+## 19. Misconceptions to Drop
 
-| Phát biểu sai | Sự thật |
+| False statement | Reality |
 | --- | --- |
-| “Có 3 RabbitMQ nodes nên mọi queue đều có 3 bản sao” | Metadata được replicate; chỉ quorum/stream có cơ chế data replicas riêng |
-| “Cluster còn 2/3 node thì mọi queue đều healthy” | Classic leader có thể nằm trên node chết; quorum queue có membership riêng |
-| “Durable queue nghĩa là high availability” | Durable bảo vệ khởi động lại trên storage của node, không tạo bản sao khác |
-| “Persistent message luôn không mất kể cả disk/node bị phá hủy” | Classic queue single-copy không có replica; durability không chống mất disk |
-| “Publisher confirm nghĩa consumer đã xử lý” | Confirm do broker phát; consumer ack/DB commit là giai đoạn riêng |
-| “Quorum queue không thể giao trùng message” | Ack thất lạc hoặc retry có thể gây redelivery; cần idempotent consumer |
-| “Khepri đã replicate metadata thì quorum queue không cần Raft nữa” | Metadata Raft và quorum queue Raft là hai consensus groups khác nhau |
-| “Queue type chọn bằng policy bất cứ lúc nào cũng được” | Type là thuộc tính khi khai báo, không thể đổi tại chỗ bằng policy |
-| “Thêm node mới sẽ sao chép hết queue data sang nó” | Replica membership phải được quản lý riêng |
-| “Rebalance quorum tự tạo follower trên node mới” | Rebalance chỉ chuyển vai trò leader giữa members đã có |
-| “Mất một leader thì client TCP tự chuyển node” | Client phải reconnect/recover; broker chỉ xử lý leader election của queue |
-| “Stream reader dùng consumer ack giống quorum queue” | Streams dùng offsets/retention, không xóa ngay khi read |
-| “Stream confirms có fsync guarantee y hệt quorum” | Độ bền disk/flush semantics khác nhau |
-| “Cluster 2 node có thể chịu 1 node hỏng khi dùng Raft” | Majority của 2 là 2, không chịu được một member failure |
-| “Ba replicas trong một VM là HA” | Một lỗi host có thể làm mất cả ba replicas |
-| “Mnesia pause_minority dùng được trên RabbitMQ 4.3+” | Mnesia/partition handling strategies cũ đã bị loại bỏ |
-| “Quorum queues thay thế luôn backup” | Replication không phục hồi mọi sự cố logic hoặc mất toàn cluster |
-| “Monitor thấy queue name là đã có message data trên node đó” | Metadata visibility khác với location/replication của message payload |
+| "We have 3 RabbitMQ nodes, so every queue has 3 copies" | Metadata is replicated; only quorum/stream have dedicated data replicas |
+| "The cluster still has 2/3 nodes, so all queues are healthy" | A classic leader may be on the dead node; quorum queues have their own membership |
+| "A durable queue means high availability" | Durable protects restarts on the node's own storage; it creates no extra replicas |
+| "Persistent messages are never lost even if disk/node is destroyed" | A single-copy classic queue has no replica; durability does not survive disk loss |
+| "Publisher confirm means the consumer processed it" | Confirms come from the broker; consumer ack/DB commit is a separate stage |
+| "Quorum queues cannot deliver duplicate messages" | Lost acks or retries can cause redelivery; idempotent consumers are still required |
+| "Since Khepri replicates metadata, quorum queues don't need Raft" | Metadata Raft and quorum queue Raft are two separate consensus groups |
+| "Queue type can be changed via policy at any time" | Type is set at declaration time and cannot be changed in place via policy |
+| "Adding a new node copies all queue data onto it" | Replica membership must be managed separately |
+| "Rebalance quorum automatically creates followers on new nodes" | Rebalance only moves the leader role among existing members |
+| "When a leader fails, client TCP connections migrate automatically" | Clients must reconnect/recover; the broker only handles queue leader election |
+| "Stream readers use consumer ack like quorum queues" | Streams use offsets/retention and do not delete immediately upon read |
+| "Stream confirms have identical fsync guarantees to quorum" | Disk durability/flush semantics differ |
+| "A 2-node cluster can tolerate 1 node failure with Raft" | Majority of 2 is 2; it cannot tolerate a single member failure |
+| "Three replicas on one VM equals HA" | One host failure can wipe out all three replicas |
+| "Mnesia pause_minority works on RabbitMQ 4.3+" | Mnesia and legacy partition-handling strategies were removed |
+| "Quorum queues replace backups" | Replication cannot recover from logical mistakes or total cluster loss |
+| "Monitoring shows the queue name, so message data is on that node" | Metadata visibility differs from payload location/replication |
 
-## 20. Bài tập đánh giá kiến trúc
+## 20. Architecture Evaluation Exercises
 
-### 20.1. Case study — Đơn hàng tài chính
+### 20.1. Case Study — Financial Orders
 
-Một ứng dụng nhận payment events, cần:
+An application receives payment events and needs:
 
-- Không mất event đã được broker xác nhận khi một node hỏng.
-- Consumer có thể được giao lại nhưng side effect DB không được trùng.
-- Có thể bảo trì từng node mà không dừng xử lý mọi payment messages.
-- Có DLQ và khả năng xác định event thất bại.
+- No loss of broker-confirmed events when a single node fails.
+- Consumers may receive redeliveries, but DB side effects must never duplicate.
+- Ability to maintain nodes one by one without halting all payment message processing.
+- A DLQ and visibility into failed events.
 
-**Thiết kế đề xuất để phân tích:** Cluster ít nhất ba nodes ở failure domains độc lập, payment work queue loại quorum với đủ members, publisher confirms/returns, manual/Spring AUTO acknowledgements sau DB commit, transactional outbox, inbox/idempotency và DLX/DLQ được cấu hình phù hợp.
+**Proposed design to analyze:** Cluster of at least three nodes in independent failure domains, quorum-type payment work queue with sufficient members, publisher confirms/returns, manual/Spring AUTO acknowledgements after DB commit, transactional outbox, inbox/idempotency, and properly configured DLX/DLQ.
 
-Nhiệm vụ của người học:
+Learner tasks:
 
-1. Giải thích vì sao dùng classic durable queue trong cluster ba node **chưa đáp ứng** mục tiêu mất một node.
-2. Chứng minh quorum queue có `2/3` available trước/sau khi tắt một node.
-3. Thử kill consumer sau DB commit trước ack và xác nhận payment không được áp dụng hai lần.
-4. Kiểm tra DLQ cũng có queue type/replication policy phù hợp với độ quan trọng của dữ liệu lỗi.
-5. Trình bày hậu quả nếu 2/3 quorum members cùng nằm trên một AZ bị mất.
+1. Explain why using a durable classic queue in a three-node cluster **fails** the single-node-loss requirement.
+2. Demonstrate that the quorum queue has `2/3` availability before/after stopping one node.
+3. Try killing a consumer after DB commit before ack and confirm the payment is not applied twice.
+4. Verify the DLQ also has a queue type/replication policy matching the criticality of failed data.
+5. Present the consequences if 2/3 quorum members happen to sit in one AZ that fails.
 
-### 20.2. Case study — Audit streaming
+### 20.2. Case Study — Audit Streaming
 
-Ứng dụng cần giữ sự kiện audit để nhiều consumer replay sau vài ngày, với throughput lớn. So sánh:
+An application needs to retain audit events for multiple consumers to replay days later at high throughput. Compare:
 
-- Một classic queue: không có replication trên 4.x, event bị xóa theo ack.
-- Một quorum queue: replicated nhưng dùng như work queue, không phải append-only log cho nhiều nhóm đọc lại tùy ý.
-- Một stream/super stream: retention, replay theo offsets, replica sets cho mỗi stream/partition; cân nhắc latency, fsync semantics và storage/retention plan.
+- A classic queue: no replication in 4.x, events deleted upon ack.
+- A quorum queue: replicated, but behaves as a work queue, not an append-only log for arbitrary multi-group replay.
+- A stream/super stream: retention, offset-based replay, per-stream/partition replica sets; consider latency, fsync semantics, and storage/retention plans.
 
-Nhiệm vụ: viết bảng yêu cầu về replay window, số consumer groups, replication factor, disk budget, AZ placement và backup/DR rồi chọn queue type phù hợp.
+Task: build a table of requirements covering replay window, number of consumer groups, replication factor, disk budget, AZ placement, and backup/DR, then select the appropriate queue type.
 
-### 20.3. Bài kiểm tra tính toán
+### 20.3. Calculation Quiz
 
-1. Một quorum queue có 3 members: A/B/C. A chết. Còn mấy members cần để queue tiếp tục? **2/3; B và C đủ**.
-2. Cluster có 5 nodes A/B/C/D/E, queue có members A/B/C. A+B chết. Khepri còn đa số không? **Có thể có 3/5 (C,D,E)**. Queue còn đa số không? **Không, còn 1/3**.
-3. Quorum queue có 5 members, cần tối thiểu bao nhiêu để commit? **3**.
-4. Cluster hai nodes dùng Khepri, ngừng một node. Có thể cập nhật metadata an toàn theo majority không? **Không, chỉ còn 1/2**.
-5. Thêm node D vào cluster 3 nodes có tự tạo replica queue ở D không? **Không**.
-6. `durable=true` trên classic queue tạo mấy bản dữ liệu? **Một bản dữ liệu queue ở node leader** trong 4.x.
-7. Hai stream partitions, mỗi partition có ba replicas. Có bao nhiêu independent stream leaders? **Mỗi partition có leader riêng**, tổng hai leaders phân biệt theo partition (không nhất thiết trên hai nodes khác nhau).
+1. A quorum queue has 3 members: A/B/C. A dies. How many members are needed for the queue to continue? **2/3; B and C suffice**.
+2. A cluster has 5 nodes A/B/C/D/E; a queue has members A/B/C. A+B die. Does Khepri still have a majority? **Yes, 3/5 (C,D,E)**. Does the queue still have a majority? **No, only 1/3 remains**.
+3. A quorum queue has 5 members; what is the minimum needed to commit? **3**.
+4. A two-node cluster uses Khepri; one node stops. Can metadata still be updated safely by majority? **No, only 1/2 remains**.
+5. Does adding node D to a 3-node cluster automatically create queue replicas on D? **No**.
+6. How many data copies does `durable=true` on a classic queue create? **One queue data copy on the leader node** in 4.x.
+7. Two stream partitions, each with three replicas. How many independent stream leaders exist? **Each partition has its own leader**, totaling two distinct per-partition leaders (not necessarily on two different nodes).
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **Điểm khác nhau cốt lõi giữa metadata replication và queue data replication?** Metadata mô tả topology/auth; data replication nhân bản message/state của queue/stream.
-2. **Trong RabbitMQ 4.3+, metadata store nào được hỗ trợ?** Khepri.
-3. **Metadata store Khepri có chứa message bodies không?** Không.
-4. **Classic queue trong RabbitMQ 4.x có bao nhiêu dữ liệu replicas?** Một; classic queue mirroring đã bị loại bỏ.
-5. **Một queue `durable=true` có bảo đảm chống mất node không?** Không; durable và replicated là hai trục khác nhau.
-6. **Quorum queue với 3 members chịu được mấy member failures?** Một member.
-7. **Có phải tất cả quorum queues dùng cùng một leader?** Không, mỗi queue có leader và membership riêng.
-8. **Một node join cluster có tự giữ bản sao của mọi quorum/stream không?** Không.
-9. **Khepri 5 nodes còn đa số nhưng queue 3 members mất 2, queue còn phục vụ được không?** Không, queue thiếu majority.
-10. **Publisher confirm giúp gì với quorum queue?** Cho publisher biết broker đã cam kết message theo quorum replication semantics.
-11. **Consumer ack có bảo đảm DB transaction và queue ack nguyên tử không?** Không.
-12. **Tại sao consumer có thể thấy duplicate sau failover?** Ack hoặc confirm có thể thất lạc; redelivery/retry là hợp lệ.
-13. **Streams khác quorum work queues ở consumer progress?** Stream reader dùng offsets/retention thay vì loại bỏ message khi ack delivery.
-14. **Có nên dùng `pause_minority` trên RabbitMQ 4.3+?** Không, thuộc Mnesia/partition handling đời cũ.
-15. **`rabbitmq-queues rebalance quorum` có chuyển replicas sang node mới không?** Không, chỉ rebalance leaders.
-16. **Ba nodes cùng một host có đủ chống lỗi host không?** Không.
-17. **Cần monitor thông tin nào ngoài cluster_status?** Queue/stream leaders, members, majority, replica lag, confirms, redeliveries và backlog.
-18. **Tại sao client nối node A chết dù quorum queue vẫn phục vụ được qua B/C?** TCP connection không được replicated; client phải reconnect.
-19. **Definitions export có chứa quorum log hoặc stream segments không?** Không.
-20. **Khi node leader classic queue mất vĩnh viễn cùng disk, peers có copy message không?** Không.
-21. **Một quorum queue membership 2 có chịu một node failure không?** Không, majority của 2 là 2.
-22. **Khi dùng quorum/stream có còn cần outbox và idempotency không?** Có, broker replication không bao trùm commit DB/consumer side effects.
+1. **What is the core difference between metadata replication and queue data replication?** Metadata describes topology/auth; data replication replicates queue/stream messages and state.
+2. **In RabbitMQ 4.3+, which metadata store is supported?** Khepri.
+3. **Does the Khepri metadata store contain message bodies?** No.
+4. **How many data replicas does a classic queue have in RabbitMQ 4.x?** One; classic queue mirroring was removed.
+5. **Does a `durable=true` queue guarantee survival against node loss?** No; durable and replicated are two different axes.
+6. **How many member failures can a 3-member quorum queue tolerate?** One member.
+7. **Do all quorum queues share the same leader?** No, each queue has its own leader and membership.
+8. **Does a node joining a cluster automatically hold copies of all quorum queues/streams?** No.
+9. **Khepri on 5 nodes keeps majority, but a 3-member queue loses 2; can the queue still serve?** No, the queue lacks a majority.
+10. **What do publisher confirms provide for a quorum queue?** They tell the publisher the broker committed the message per quorum replication semantics.
+11. **Does a consumer ack make the DB transaction and queue ack atomic?** No.
+12. **Why might a consumer see duplicates after failover?** Acks or confirms can be lost; redelivery/retry is valid behavior.
+13. **How do streams differ from quorum work queues in consumer progress?** Stream readers use offsets/retention instead of removing messages upon delivery ack.
+14. **Should `pause_minority` be used on RabbitMQ 4.3+?** No, that belongs to legacy Mnesia/partition handling.
+15. **Does `rabbitmq-queues rebalance quorum` move replicas to a new node?** No, it only rebalances leaders.
+16. **Are three nodes on the same host enough to tolerate host failure?** No.
+17. **What should be monitored besides `cluster_status`?** Queue/stream leaders, members, majorities, replica lag, confirms, redeliveries, and backlog.
+18. **Why does a client connected to dead node A fail even though the quorum queue still serves via B/C?** TCP connections are not replicated; the client must reconnect.
+19. **Does a definitions export contain quorum logs or stream segments?** No.
+20. **When a classic queue leader node is permanently lost along with its disk, do peers have a copy of the messages?** No.
+21. **Can a quorum queue with membership 2 tolerate a single node failure?** No, majority of 2 is 2.
+22. **When using quorum queues/streams, are outbox and idempotency still needed?** Yes, broker replication does not cover DB commits or consumer side effects.
 
-## 22. Checklist trước khi đưa cluster vào production
+## 22. Pre-Production Cluster Checklist
 
-- [ ] Biết broker release; RabbitMQ 4.3+ dùng Khepri, không dùng cấu hình partition handling Mnesia cũ.
-- [ ] Phân biệt metadata topology với actual message data trên từng loại queue.
-- [ ] Kiểm kê tất cả classic, quorum và stream queues, vhost, owners, SLAs.
-- [ ] Queue quan trọng cần HA được khai báo đúng loại/quorum membership thay vì chỉ durable.
-- [ ] Replica groups có 3/5 members khi yêu cầu chịu lỗi tương ứng; kiểm tra members thực tế.
-- [ ] Replicas phân tán trên hosts/AZ/failure domains phù hợp, không cùng disk/host.
-- [ ] Không giả định thêm node sẽ tự thêm replicas; có runbook member reconciliation.
-- [ ] Leader placement/balancing được giám sát riêng với replica placement.
-- [ ] Cluster inter-node DNS, Erlang cookie, TLS, network ports và storage hoạt động đáng tin.
-- [ ] Có alerts Khepri quorum loss, quorum queue/stream majority loss và disk alarms.
-- [ ] Java/Spring clients có nhiều endpoints, retry/reconnect, timeout và quan sát recovery.
-- [ ] Publisher confirms và mandatory returns giúp phân biệt publish/route; có outbox xử lý UNKNOWN.
-- [ ] Consumer ack sau transaction; có idempotency khi redelivery.
-- [ ] Quorum/stream membership và status được kiểm tra trước rolling node maintenance.
-- [ ] DLQ của dữ liệu quan trọng cũng được chọn queue type/replication phù hợp.
-- [ ] Đã test mất một node, mất leader, mất majority, restart, follower catch-up.
-- [ ] Không dùng force/reset/forget node tùy tiện để sửa partition.
-- [ ] Có kế hoạch backup/DR độc lập với replication và definitions export.
-- [ ] Có báo cáo end-to-end: message IDs, confirmations, consumer ack, DB state và duplicate count.
+- [ ] Know the broker release; RabbitMQ 4.3+ uses Khepri, never legacy Mnesia partition-handling configs.
+- [ ] Distinguish metadata topology from actual message data for every queue type.
+- [ ] Inventory all classic, quorum, and stream queues, vhosts, owners, and SLAs.
+- [ ] Critical queues needing HA are declared with the proper type/quorum membership rather than merely `durable`.
+- [ ] Replica groups have 3 or 5 members per fault-tolerance requirements; verify actual members.
+- [ ] Replicas are spread across appropriate hosts/AZs/failure domains, never sharing the same disk/host.
+- [ ] Do not assume adding a node automatically adds replicas; maintain a member reconciliation runbook.
+- [ ] Leader placement/balancing is monitored separately from replica placement.
+- [ ] Cluster inter-node DNS, Erlang cookie, TLS, network ports, and storage operate reliably.
+- [ ] Alerts exist for Khepri quorum loss, quorum queue/stream majority loss, and disk alarms.
+- [ ] Java/Spring clients have multiple endpoints, retry/reconnect, timeouts, and recovery observability.
+- [ ] Publisher confirms and mandatory returns distinguish publish vs. route; outbox handles UNKNOWN outcomes.
+- [ ] Consumers ack after transactions; idempotency handles redeliveries.
+- [ ] Quorum/stream membership and status are checked prior to rolling node maintenance.
+- [ ] DLQs for critical data also use an appropriate queue type/replication policy.
+- [ ] Tested single-node loss, leader loss, majority loss, restarts, and follower catch-up.
+- [ ] Do not run arbitrary force/reset/forget-node commands to fix partitions.
+- [ ] Maintain a backup/DR plan independent of replication and definitions export.
+- [ ] Produce an end-to-end report: message IDs, confirmations, consumer acks, DB state, and duplicate counts.
 
-## 23. Tóm tắt
+## 23. Summary
 
-**RabbitMQ cluster không đồng nghĩa với mọi message được nhân bản lên tất cả nodes.** Cluster chia sẻ **metadata** (vhosts, exchanges, queue definitions, bindings, users và policies) nhờ metadata store; trong RabbitMQ 4.3+ đó là **Khepri dựa trên Raft**.
+**A RabbitMQ cluster does not mean every message is replicated to all nodes.** A cluster shares **metadata** (vhosts, exchanges, queue definitions, bindings, users, and policies) via a metadata store; in RabbitMQ 4.3+ this is **Raft-based Khepri**.
 
-**Dữ liệu queue là câu chuyện riêng:**
+**Queue data is a separate story:**
 
-- **Classic queue (4.x):** một bản dữ liệu ở node chứa queue; durable chỉ hỗ trợ phục hồi từ storage của chính node ấy, không tạo replica.
-- **Quorum queue:** leader và followers cùng duy trì replicated queue state bằng Raft, đòi majority của **những members của queue**.
-- **Stream/super stream:** log dữ liệu có replicas/retention/offset riêng; mỗi stream hoặc partition có membership/leader và cơ chế xác nhận khác queue work model.
+- **Classic queue (4.x):** one data copy on the node hosting the queue; `durable` only supports recovery from that node's own storage and creates no replicas.
+- **Quorum queue:** leader and followers maintain replicated queue state via Raft, requiring a majority of **that queue's members**.
+- **Stream/super stream:** a data log with its own replicas/retention/offsets; each stream or partition has its own membership/leader and different confirmation semantics from the work-queue model.
 
-Muốn hệ thống sẵn sàng và tin cậy cần tính **hai quorum độc lập** (metadata vs queue), hiểu **node entrypoint vs queue leader**, xác minh **replica placement thực tế**, dùng **publisher confirms, consumer acknowledgements, outbox, idempotency** và kiểm thử failover. Đừng dùng số nodes đang xanh hoặc file definitions làm bằng chứng đã có message replication.
+To achieve availability and reliability, you must account for **two independent quorums** (metadata vs. queue), understand **entry node vs. queue leader**, verify **actual replica placement**, use **publisher confirms, consumer acknowledgements, outbox, and idempotency**, and test failover. Never treat green node counts or a definitions file as proof of message replication.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): phạm vi cluster, leader placement, clients và sự khác nhau giữa metadata và data.
-- [RabbitMQ — Metadata Store](https://www.rabbitmq.com/docs/metadata-store): những gì Khepri lưu và không lưu, Raft metadata.
-- [RabbitMQ — Clustering and Khepri](https://www.rabbitmq.com/docs/metadata-store/clustering): thành viên metadata, majority, restart và cluster formation.
-- [RabbitMQ — Khepri Everyday Operations](https://www.rabbitmq.com/docs/metadata-store/everyday-operations): yêu cầu quorum khi sửa metadata và giới hạn trong runtime.
-- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): Khepri 4.3+, majority và công cụ nhận biết partition.
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): classic không replicate, durability/storage.
+- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): cluster scope, leader placement, clients, and the difference between metadata and data.
+- [RabbitMQ — Metadata Store](https://www.rabbitmq.com/docs/metadata-store): what Khepri stores and does not store, metadata Raft.
+- [RabbitMQ — Clustering and Khepri](https://www.rabbitmq.com/docs/metadata-store/clustering): metadata members, majority, restarts, and cluster formation.
+- [RabbitMQ — Khepri Everyday Operations](https://www.rabbitmq.com/docs/metadata-store/everyday-operations): quorum requirements for metadata edits and runtime limits.
+- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): Khepri 4.3+, majority, and partition-detection tools.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): non-replicated classic queues, durability/storage.
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft replication, publisher confirms, members, leader failover.
 - [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): stream leaders, replicas, data retention, stream client routing.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, leader routing, durability và visibility.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): cluster queue content replication, confirms, acknowledgements và recovery.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, leader routing, durability, and visibility.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): cluster queue content replication, confirms, acknowledgements, and recovery.
 - [RabbitMQ — rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status`, `add_member`, `rebalance`, members.
-- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs message data và nguyên tắc phục hồi.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `QueueBuilder.quorum()`, container recovery, publisher confirms và RabbitAdmin.
+- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs. message data and recovery principles.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `QueueBuilder.quorum()`, container recovery, publisher confirms, and RabbitAdmin.
 - [Spring Boot — RabbitMQ Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): RabbitMQ addresses, credentials, confirms/returns, listener config.
-
-
-

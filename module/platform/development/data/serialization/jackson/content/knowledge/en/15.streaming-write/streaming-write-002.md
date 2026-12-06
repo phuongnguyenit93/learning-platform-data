@@ -1,19 +1,19 @@
-# Ghi đối tượng, mảng, tên trường và giá trị đúng cấu trúc
+# Writing Objects, Arrays, Field Names, and Values with Proper Structure
 
-Jackson Core cung cấp `JsonGenerator` để ghi JSON theo luồng. Thay vì tạo toàn bộ object tree rồi serialize, ứng dụng lần lượt phát ra các token như bắt đầu object, tên field, giá trị, bắt đầu array và kết thúc cấu trúc. Cách này phù hợp khi tạo payload lớn, xuất dữ liệu tuần tự hoặc khi ứng dụng đã biết cấu trúc đầu ra và không cần giữ cả tài liệu JSON trong bộ nhớ.
+Jackson Core provides `JsonGenerator` for streaming JSON output. Instead of building an entire object tree and serializing it, the application emits tokens one by one—such as start object, field name, value, start array, and end structure. This approach fits large payloads, sequential data exports, or situations where the application already knows the output structure and does not need to keep the entire JSON document in memory.
 
-Để ghi JSON đúng, cần phân biệt ba thao tác: **mở/đóng cấu trúc**, **ghi tên trường** và **ghi giá trị**. Tên trường chỉ xuất hiện bên trong object; giá trị có thể là scalar, object hoặc array. `JsonGenerator` theo dõi ngữ cảnh hiện tại và kiểm tra thứ tự token, giúp tránh nhiều lỗi cú pháp khi xây dựng JSON thủ công.
+To write JSON correctly, distinguish three operations: **opening/closing structures**, **writing field names**, and **writing values**. Field names only appear inside objects; values can be scalars, objects, or arrays. `JsonGenerator` tracks the current context and checks token order, helping avoid many syntax errors when constructing JSON manually.
 
-## 1. JSON được tạo từ những cấu trúc nào?
+## 1. What structures make up JSON?
 
-JSON có hai loại container:
+JSON has two container types:
 
-- **Object** dùng cặp tên trường và giá trị, đặt trong `{` và `}`.
-- **Array** chứa một dãy giá trị có thứ tự, đặt trong `[` và `]`.
+- **Object** uses field name and value pairs, enclosed in `{` and `}`.
+- **Array** holds an ordered sequence of values, enclosed in `[` and `]`.
 
-Giá trị JSON có thể là string, number, boolean, null, object hoặc array. Một object gồm các cặp field/value; một array gồm các giá trị. Tên field của JSON object luôn là string.
+A JSON value can be a string, number, boolean, null, object, or array. An object consists of field/value pairs; an array consists of values. Field names in a JSON object are always strings.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -29,22 +29,22 @@ Ví dụ:
 }
 ```
 
-Để tạo tài liệu này bằng streaming API, ứng dụng phải:
+To produce this document with the streaming API, the application must:
 
-1. Mở object gốc.
-2. Ghi tên field `id`, sau đó ghi number `101`.
-3. Ghi tên field `name`, sau đó ghi string `An`.
-4. Ghi các field scalar còn lại.
-5. Khi đến `address`, mở object con, ghi các field bên trong rồi đóng object con.
-6. Khi đến `roles`, mở array, ghi từng phần tử rồi đóng array.
-7. Ghi `manager` với giá trị null.
-8. Đóng object gốc.
+1. Open the root object.
+2. Write the field name `id`, then write the number `101`.
+3. Write the field name `name`, then write the string `An`.
+4. Write the remaining scalar fields.
+5. When reaching `address`, open a nested object, write the fields inside it, and then close the nested object.
+6. When reaching `roles`, open an array, write each element, and then close the array.
+7. Write `manager` with a null value.
+8. Close the root object.
 
-## 2. Tạo JsonGenerator
+## 2. Creating a JsonGenerator
 
-`JsonGenerator` thuộc Jackson Core (`com.fasterxml.jackson.core`). Có thể tạo generator từ `JsonFactory` hoặc từ `ObjectMapper`.
+`JsonGenerator` belongs to Jackson Core (`com.fasterxml.jackson.core`). You can create a generator from `JsonFactory` or from `ObjectMapper`.
 
-Ví dụ dùng `JsonFactory` và ghi ra byte stream:
+Example using `JsonFactory` and writing to a byte stream:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -54,34 +54,34 @@ JsonFactory factory = new JsonFactory();
 
 try (OutputStream output = Files.newOutputStream(Path.of("result.json"));
      JsonGenerator generator = factory.createGenerator(output)) {
-    // Ghi các token JSON tại đây.
+    // Write JSON tokens here.
 }
 ```
 
-Ví dụ dùng `ObjectMapper`:
+Example using `ObjectMapper`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 
 try (OutputStream output = Files.newOutputStream(Path.of("result.json"));
      JsonGenerator generator = mapper.createGenerator(output)) {
-    // Generator được gắn codec của mapper để có thể ghi POJO hoặc JsonNode.
+    // The generator has the mapper's codec attached so it can write POJOs or JsonNodes.
 }
 ```
 
-`ObjectMapper.createGenerator(...)` hữu ích khi cần kết hợp streaming với cơ chế serialize POJO hoặc tree của Databind. Nếu tạo generator trực tiếp từ `JsonFactory`, generator không nhất thiết biết `ObjectMapper`; muốn dùng `writeObject(...)` hoặc `writeTree(...)`, hãy gắn codec phù hợp bằng `generator.setCodec(mapper)`.
+`ObjectMapper.createGenerator(...)` is useful when combining streaming with Databind's POJO or tree serialization mechanisms. If you create a generator directly from `JsonFactory`, the generator does not necessarily know about `ObjectMapper`; to use `writeObject(...)` or `writeTree(...)`, attach an appropriate codec via `generator.setCodec(mapper)`.
 
-Trong các ví dụ dưới đây, giả sử đã có:
+In the examples below, assume:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 ```
 
-và generator được tạo qua `mapper.createGenerator(output)`.
+and the generator is created via `mapper.createGenerator(output)`.
 
-## 3. Ghi một JSON object
+## 3. Writing a JSON object
 
-Object bắt đầu bằng `writeStartObject()` và kết thúc bằng `writeEndObject()`. Mỗi thuộc tính được ghi bằng một tên field rồi đến đúng một giá trị.
+An object starts with `writeStartObject()` and ends with `writeEndObject()`. Each property is written as a field name followed by exactly one value.
 
 ```java
 try (JsonGenerator gen = mapper.createGenerator(output)) {
@@ -100,17 +100,17 @@ try (JsonGenerator gen = mapper.createGenerator(output)) {
 }
 ```
 
-Kết quả JSON tương đương:
+Equivalent JSON output:
 
 ```json
 {"id":101,"name":"An","active":true}
 ```
 
-`writeFieldName("id")` chỉ ghi tên field. Nó chưa ghi giá trị `101`. Lệnh tiếp theo phải ghi một giá trị hợp lệ. Nếu gọi tiếp `writeFieldName("name")` trước khi ghi value cho `id`, thứ tự token không hợp lệ và generator sẽ báo lỗi trong các chế độ kiểm tra tương ứng.
+`writeFieldName("id")` writes only the field name. It has not written the value `101` yet. The next call must write a valid value. If you call `writeFieldName("name")` next before writing a value for `id`, the token order is invalid and the generator will report an error under the corresponding validation modes.
 
-### 3.1. Dùng các phương thức tiện ích cho field
+### 3.1. Using convenience field methods
 
-Jackson có các phương thức kết hợp tên field và giá trị scalar, giúp code ngắn hơn:
+Jackson provides methods that combine the field name and scalar value, making code shorter:
 
 ```java
 gen.writeStartObject();
@@ -120,22 +120,22 @@ gen.writeBooleanField("active", true);
 gen.writeEndObject();
 ```
 
-Một số phương thức tiện ích thường dùng:
+Commonly used convenience methods:
 
-| Phương thức | JSON được ghi |
+| Method | JSON written |
 |---|---|
-| `writeStringField(name, value)` | Field có giá trị string |
-| `writeNumberField(name, value)` | Field có giá trị number |
-| `writeBooleanField(name, value)` | Field có giá trị boolean |
-| `writeNullField(name)` | Field có giá trị null |
-| `writeObjectFieldStart(name)` | Field có object value và mở object đó |
-| `writeArrayFieldStart(name)` | Field có array value và mở array đó |
+| `writeStringField(name, value)` | Field with a string value |
+| `writeNumberField(name, value)` | Field with a number value |
+| `writeBooleanField(name, value)` | Field with a boolean value |
+| `writeNullField(name)` | Field with a null value |
+| `writeObjectFieldStart(name)` | Field with an object value and opens that object |
+| `writeArrayFieldStart(name)` | Field with an array value and opens that array |
 
-Các phương thức tiện ích không thay đổi cấu trúc JSON; chúng chỉ gộp thao tác `writeFieldName(...)` với việc ghi giá trị hoặc mở container.
+These convenience methods do not alter the JSON structure; they simply combine `writeFieldName(...)` with writing a value or opening a container.
 
-## 4. Ghi array và các phần tử
+## 4. Writing arrays and elements
 
-Array bắt đầu bằng `writeStartArray()` và kết thúc bằng `writeEndArray()`. Bên trong array, generator ghi các giá trị theo đúng thứ tự. Không ghi tên field trực tiếp trong array.
+An array starts with `writeStartArray()` and ends with `writeEndArray()`. Inside an array, the generator writes values in order. Do not write field names directly inside an array.
 
 ```java
 gen.writeStartArray();
@@ -147,13 +147,13 @@ gen.writeNumber(30);
 gen.writeEndArray();
 ```
 
-Kết quả:
+Result:
 
 ```json
 [10,20,30]
 ```
 
-Một array có thể chứa các kiểu giá trị khác nhau về mặt cú pháp JSON:
+Syntactically in JSON, an array can hold values of different types:
 
 ```java
 gen.writeStartArray();
@@ -164,19 +164,19 @@ gen.writeNull();
 gen.writeEndArray();
 ```
 
-Kết quả:
+Result:
 
 ```json
 ["An",25,true,null]
 ```
 
-Trong một hợp đồng API, thông thường nên chọn một kiểu phần tử nhất quán nếu array đại diện cho một collection có kiểu, ví dụ `List<User>` hoặc `List<Integer>`. Ví dụ nhiều kiểu ở trên chỉ minh họa những giá trị mà JSON cho phép.
+In an API contract, it is normally best to choose a consistent element type when the array represents a typed collection, such as `List<User>` or `List<Integer>`. The mixed-type example above only illustrates the values JSON allows.
 
-## 5. Ghi object và array lồng nhau
+## 5. Writing nested objects and arrays
 
-Một giá trị của field có thể là object hoặc array. Generator hỗ trợ mở container ngay sau tên field.
+A field's value can be an object or an array. The generator supports opening a container immediately after a field name.
 
-### 5.1. Ghi object con
+### 5.1. Writing a child object
 
 ```java
 gen.writeStartObject();
@@ -186,12 +186,12 @@ gen.writeNumberField("id", 101);
 gen.writeObjectFieldStart("address");
 gen.writeStringField("city", "Ho Chi Minh City");
 gen.writeStringField("country", "Vietnam");
-gen.writeEndObject(); // Kết thúc address
+gen.writeEndObject(); // End address
 
-gen.writeEndObject(); // Kết thúc object gốc
+gen.writeEndObject(); // End root object
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -203,9 +203,9 @@ Kết quả:
 }
 ```
 
-Mỗi `writeStartObject()` phải có một `writeEndObject()` tương ứng. Đóng object con trước khi tiếp tục ghi các field tiếp theo của object cha.
+Every `writeStartObject()` must have a matching `writeEndObject()`. Close the child object before continuing to write subsequent fields of the parent object.
 
-### 5.2. Ghi array con
+### 5.2. Writing a child array
 
 ```java
 gen.writeStartObject();
@@ -218,13 +218,13 @@ gen.writeEndArray();
 gen.writeEndObject();
 ```
 
-Kết quả:
+Result:
 
 ```json
 {"roles":["STUDENT","AUTHOR"]}
 ```
 
-### 5.3. Ghi array chứa object
+### 5.3. Writing an array of objects
 
 ```java
 gen.writeStartObject();
@@ -244,7 +244,7 @@ gen.writeEndArray();
 gen.writeEndObject();
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -255,11 +255,11 @@ Kết quả:
 }
 ```
 
-Đây là mẫu thường dùng khi xuất dữ liệu theo batch: mở array một lần, đọc từng record từ nguồn dữ liệu, ghi một object, rồi chuyển sang record kế tiếp. Ứng dụng không cần tạo một `List` chứa toàn bộ kết quả trước khi ghi.
+This is a common pattern for batch data exports: open the array once, read each record from the data source, write an object, and move to the next record. The application does not need to construct a `List` containing the entire result set before writing.
 
-## 6. Ghi đúng kiểu giá trị
+## 6. Writing proper value types
 
-Jackson cung cấp các phương thức riêng cho từng kiểu JSON scalar. Chọn phương thức tương ứng để output giữ đúng kiểu dữ liệu.
+Jackson provides separate methods for each JSON scalar type. Choose the corresponding method so the output preserves the intended data type.
 
 ### 6.1. String
 
@@ -267,17 +267,17 @@ Jackson cung cấp các phương thức riêng cho từng kiểu JSON scalar. Ch
 gen.writeStringField("name", "An");
 ```
 
-`writeString(...)` tự escape dấu ngoặc kép, dấu gạch chéo ngược và các ký tự điều khiển theo quy tắc JSON. Ví dụ:
+`writeString(...)` automatically escapes double quotes, backslashes, and control characters according to JSON rules. For example:
 
 ```java
 gen.writeStringField("message", "He said: \"Hello\"\\done");
 ```
 
-Jackson tạo một JSON string hợp lệ. Không cần tự thêm dấu ngoặc kép hoặc tự thay thế các ký tự escape trước khi truyền string vào generator.
+Jackson generates a valid JSON string. You do not need to add outer quotes manually or escape characters before passing the string to the generator.
 
 ### 6.2. Number
 
-Có thể ghi các kiểu số phổ biến:
+Common numeric types can be written directly:
 
 ```java
 gen.writeNumberField("count", 12);
@@ -286,35 +286,35 @@ gen.writeNumberField("ratio", 0.85d);
 gen.writeNumberField("amount", new BigDecimal("1250.75"));
 ```
 
-`BigDecimal` phù hợp khi cần giữ giá trị thập phân chính xác, chẳng hạn số tiền. Với `double` và `float`, cần nhớ rằng biểu diễn nhị phân có thể có sai số làm tròn.
+`BigDecimal` is suitable when exact decimal values are required, such as monetary amounts. With `double` and `float`, keep in mind that binary representation can introduce rounding errors.
 
-JSON không có giá trị số chuẩn cho `NaN`, `Infinity` hoặc `-Infinity`. Hãy kiểm tra các giá trị dấu phẩy động trước khi ghi và quyết định cách biểu diễn theo hợp đồng, ví dụ từ chối, ghi null nếu được phép, hoặc dùng một string có quy ước riêng. Không giả định mọi consumer JSON đều chấp nhận các giá trị không hữu hạn.
+JSON has no standard numeric values for `NaN`, `Infinity`, or `-Infinity`. Check floating-point values before writing and decide how to represent them according to the contract—for example, rejecting them, writing null if permitted, or using a conventional string. Do not assume every JSON consumer accepts non-finite values.
 
-### 6.3. Boolean và null
+### 6.3. Boolean and null
 
 ```java
 gen.writeBooleanField("enabled", true);
 gen.writeNullField("deletedAt");
 ```
 
-`false` và `null` khác nhau. `false` là một giá trị boolean; `null` thể hiện không có giá trị theo hợp đồng JSON. Nếu field không được phép null, ứng dụng cần kiểm tra trước khi ghi hoặc bỏ field theo đúng chính sách đã thống nhất.
+`false` and `null` are different. `false` is a boolean value; `null` indicates the absence of a value in the JSON contract. If a field is not allowed to be null, the application must check before writing or omit the field per the agreed policy.
 
-### 6.4. Field có giá trị null
+### 6.4. Fields with a null value
 
-Có thể ghi null bằng hai cách:
+Null can be written in two ways:
 
 ```java
 gen.writeFieldName("middleName");
 gen.writeNull();
 ```
 
-hoặc:
+or:
 
 ```java
 gen.writeNullField("middleName");
 ```
 
-Không nhầm việc ghi field với giá trị null và bỏ hẳn field. Hai payload sau có thể mang ý nghĩa khác nhau với consumer:
+Do not confuse writing a field with a null value and omitting the field entirely. The following two payloads can carry different meanings for a consumer:
 
 ```json
 {"middleName":null}
@@ -324,31 +324,31 @@ Không nhầm việc ghi field với giá trị null và bỏ hẳn field. Hai p
 {}
 ```
 
-Hãy quyết định rõ API cần biểu diễn “không có giá trị” bằng null hay bằng việc không xuất field.
+Decide clearly whether the API should represent "no value" with null or by omitting the field.
 
-## 7. Ghi tên field và giá trị đúng ngữ cảnh
+## 7. Writing field names and values in the right context
 
-Generator theo dõi trạng thái hiện tại: đang ở root, trong object hay trong array; object đang chờ tên field hay đang chờ giá trị. Một số quy tắc quan trọng:
+The generator tracks the current state: at the root, inside an object, or inside an array; whether an object is expecting a field name or expecting a value. Key rules:
 
-| Ngữ cảnh | Token hợp lệ tiếp theo |
+| Context | Next valid token |
 |---|---|
-| Sau `writeStartObject()` | Tên field hoặc `writeEndObject()` |
-| Sau `writeFieldName(name)` | Một giá trị: scalar, object hoặc array |
-| Sau `writeStartArray()` | Một giá trị hoặc `writeEndArray()` |
-| Sau một giá trị trong array | Giá trị tiếp theo hoặc `writeEndArray()` |
-| Sau khi đóng container con | Tiếp tục trong container cha |
+| After `writeStartObject()` | Field name or `writeEndObject()` |
+| After `writeFieldName(name)` | A value: scalar, object, or array |
+| After `writeStartArray()` | A value or `writeEndArray()` |
+| After a value in an array | Next value or `writeEndArray()` |
+| After closing a child container | Continue in the parent container |
 
-Ví dụ sai về thứ tự:
+Incorrect ordering example:
 
 ```java
 gen.writeStartObject();
 gen.writeFieldName("id");
-gen.writeFieldName("name"); // Sai: field id chưa có giá trị
+gen.writeFieldName("name"); // Wrong: field id has no value yet
 gen.writeString("An");
 gen.writeEndObject();
 ```
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 gen.writeStartObject();
@@ -359,15 +359,15 @@ gen.writeString("An");
 gen.writeEndObject();
 ```
 
-Nếu bật chế độ kiểm tra cấu trúc của generator, lỗi thứ tự token thường được phát hiện ngay tại lời gọi gây sai. Dù vậy, hãy viết code theo đúng grammar JSON thay vì dựa vào việc một cấu hình runtime có phát hiện lỗi hay không.
+If generator structural validation is enabled, token-ordering errors are typically caught immediately at the offending call. Even so, write code that conforms to JSON grammar rather than relying on whether a runtime setting catches the mistake.
 
-## 8. Ghi POJO hoặc JsonNode bên trong luồng
+## 8. Writing a POJO or JsonNode inside a stream
 
-Không phải mọi phần của tài liệu đều cần được ghi thủ công. Có thể kết hợp token streaming với Databind để ghi một object Java hoặc một cây `JsonNode`.
+Not every part of a document needs to be written manually. You can combine token streaming with Databind to write a Java object or a `JsonNode` tree.
 
-### 8.1. Dùng writeObject cho POJO
+### 8.1. Using writeObject for POJOs
 
-Khi generator có codec là `ObjectMapper`, `writeObject(...)` ủy quyền phần serialize object cho Databind:
+When the generator has an `ObjectMapper` as its codec, `writeObject(...)` delegates object serialization to Databind:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -383,13 +383,13 @@ try (JsonGenerator gen = mapper.createGenerator(output)) {
 }
 ```
 
-`user` được serialize theo serializer, annotation và module mà mapper đã cấu hình. Generator tiếp tục quản lý cấu trúc JSON bên ngoài.
+`user` is serialized according to the serializers, annotations, and modules configured on the mapper. The generator continues managing the outer JSON structure.
 
-Nếu generator được tạo trực tiếp từ `JsonFactory` và chưa gắn codec, `writeObject(...)` có thể không hoạt động như mong đợi. Khi cần Databind, tạo generator qua `mapper.createGenerator(...)` hoặc gọi `gen.setCodec(mapper)` trước khi dùng.
+If the generator was created directly from `JsonFactory` without a codec attached, `writeObject(...)` may not work as expected. When Databind is needed, create the generator via `mapper.createGenerator(...)` or call `gen.setCodec(mapper)` before use.
 
-### 8.2. Dùng writeTree cho JsonNode
+### 8.2. Using writeTree for JsonNode
 
-Nếu một phần payload đã có sẵn dưới dạng cây:
+If part of the payload is already available as a tree:
 
 ```java
 JsonNode metadata = mapper.readTree(metadataJson);
@@ -405,11 +405,11 @@ try (JsonGenerator gen = mapper.createGenerator(output)) {
 }
 ```
 
-`writeTree(...)` ghi nội dung của node vào vị trí value hiện tại. Nó cần codec phù hợp để chuyển tree thành token. Nếu payload có thể được xử lý trực tiếp bằng streaming, không cần tạo `JsonNode` chỉ để ghi lại ngay sau đó.
+`writeTree(...)` writes the node's contents at the current value position. It requires an appropriate codec to convert the tree into tokens. If the payload can be processed directly via streaming, there is no need to build a `JsonNode` only to write it right back out.
 
-## 9. Ghi một array lớn theo từng phần tử
+## 9. Writing a large array element by element
 
-Một ưu điểm quan trọng của streaming là có thể xuất dữ liệu lớn mà không cần xây dựng một collection kết quả khổng lồ.
+A major advantage of streaming is exporting large datasets without building a huge result collection.
 
 ```java
 public void writeUsers(
@@ -433,13 +433,13 @@ public void writeUsers(
 }
 ```
 
-Nếu `users` lấy dữ liệu theo cursor hoặc iterator từ database, ứng dụng có thể ghi từng bản ghi ngay khi đọc. Bộ nhớ dùng cho kết quả JSON khi đó chủ yếu là buffer của generator và dữ liệu của record hiện tại, thay vì phải giữ cả danh sách.
+If `users` pulls data from a database via a cursor or iterator, the application can write each record as it is read. Memory used for the JSON output is then mainly the generator's buffer and the current record's data, instead of retaining the entire list.
 
-Trong ví dụ trên, generator được đóng khi kết thúc. Cần xác định rõ ai sở hữu `OutputStream`: tùy cấu hình mặc định, đóng generator có thể đóng stream đích. Nếu stream do caller quản lý và cần tiếp tục sử dụng sau khi ghi, hãy cấu hình hành vi auto-close target phù hợp trước khi tạo generator hoặc dùng API quản lý tài nguyên theo quy ước của ứng dụng. Tránh đóng cùng một tài nguyên từ nhiều tầng mà không có quy ước rõ ràng.
+In the example above, the generator is closed when finished. Clarify who owns the `OutputStream`: depending on default configuration, closing the generator may close the target stream. If the stream is managed by the caller and must remain usable after writing, configure the auto-close target behavior appropriately before creating the generator or use resource-management APIs following application conventions. Avoid closing the same resource from multiple layers without a clear convention.
 
-## 10. Định dạng dễ đọc bằng PrettyPrinter
+## 10. Readable formatting with PrettyPrinter
 
-Mặc định, generator thường ghi JSON compact. Nếu cần output có xuống dòng và thụt lề, gọi `useDefaultPrettyPrinter()` trước khi ghi token:
+By default, generators usually write compact JSON. If output with line breaks and indentation is needed, call `useDefaultPrettyPrinter()` before writing tokens:
 
 ```java
 try (JsonGenerator gen = mapper.createGenerator(output)) {
@@ -452,7 +452,7 @@ try (JsonGenerator gen = mapper.createGenerator(output)) {
 }
 ```
 
-Kết quả có thể có dạng:
+The output may look like:
 
 ```json
 {
@@ -461,22 +461,22 @@ Kết quả có thể có dạng:
 }
 ```
 
-Pretty printer chỉ thay đổi khoảng trắng định dạng quanh cấu trúc JSON. Nó không thay đổi kiểu dữ liệu, tên field hoặc giá trị. Nếu cần định dạng riêng, có thể cung cấp một `PrettyPrinter` tùy chỉnh cho generator.
+A pretty printer only changes formatting whitespace around JSON structures. It does not change data types, field names, or values. If custom formatting is required, you can supply a custom `PrettyPrinter` to the generator.
 
-Đối với API response hoặc payload lớn truyền giữa các dịch vụ, compact output thường tiết kiệm byte hơn. Pretty output hữu ích cho file export, fixture hoặc dữ liệu cần kiểm tra bằng mắt.
+For API responses or large payloads transmitted between services, compact output usually saves bytes. Pretty output is helpful for exported files, fixtures, or data that needs visual inspection.
 
-## 11. Escape string và tránh ghi raw JSON tùy tiện
+## 11. Escaping strings and avoiding arbitrary raw JSON
 
-Luôn ưu tiên các API có kiểu như `writeString`, `writeFieldName`, `writeNumber`, `writeBoolean` và `writeNull`. Jackson chịu trách nhiệm escape chuỗi và tạo dấu phân cách hợp lệ.
+Always prefer typed APIs such as `writeString`, `writeFieldName`, `writeNumber`, `writeBoolean`, and `writeNull`. Jackson handles string escaping and produces valid delimiters.
 
-Không nên ghép JSON bằng nối chuỗi:
+Do not assemble JSON via string concatenation:
 
 ```java
-// Không an toàn nếu name chứa dấu ngoặc kép hoặc ký tự điều khiển.
+// Unsafe if name contains double quotes or control characters.
 String json = "{\"name\":\"" + name + "\"}";
 ```
 
-Hãy dùng generator:
+Use a generator instead:
 
 ```java
 gen.writeStartObject();
@@ -484,13 +484,13 @@ gen.writeStringField("name", name);
 gen.writeEndObject();
 ```
 
-`writeRaw(...)` ghi nội dung thô mà không áp dụng đầy đủ quy tắc cấu trúc/escape như các API typed. `writeRawValue(...)` cũng yêu cầu đoạn nội dung đưa vào đã là JSON hợp lệ. Chỉ dùng các phương thức raw khi ứng dụng kiểm soát và xác thực chính xác chuỗi JSON; không truyền trực tiếp dữ liệu người dùng vào raw output.
+`writeRaw(...)` writes raw content without applying the full structural/escaping rules of typed APIs. `writeRawValue(...)` also requires that the supplied fragment already be valid JSON. Use raw methods only when the application strictly controls and validates the JSON string; never pass user input directly into raw output.
 
-## 12. Thứ tự field, field trùng tên và hợp đồng JSON
+## 12. Field ordering, duplicate fields, and JSON contracts
 
-Generator ghi field theo đúng thứ tự lời gọi. Điều này hữu ích khi muốn output dễ đọc hoặc tạo fixture ổn định. Tuy nhiên, thứ tự member của JSON object thường không nên được dùng làm ý nghĩa nghiệp vụ; consumer nên truy cập field theo tên.
+The generator writes fields in the exact order of calls. This is helpful for producing readable output or stable test fixtures. However, JSON object member order should generally not carry business meaning; consumers should access fields by name.
 
-Tránh ghi cùng một tên field nhiều lần:
+Avoid writing the same field name multiple times:
 
 ```java
 gen.writeStartObject();
@@ -499,19 +499,19 @@ gen.writeStringField("status", "ACTIVE");
 gen.writeEndObject();
 ```
 
-JSON object với duplicate member name có thể được các parser xử lý khác nhau. Một số consumer giữ giá trị đầu, số khác giữ giá trị cuối hoặc báo lỗi. Nếu cần nhiều giá trị, dùng array hoặc đổi tên field theo đúng schema thay vì lặp tên.
+JSON objects with duplicate member names can be handled differently across parsers. Some consumers keep the first value, others keep the last, and others report an error. If multiple values are needed, use an array or distinct field names according to the schema instead of repeating names.
 
-Hãy bảo đảm mỗi object có cấu trúc field/value đúng hợp đồng, kiểu value ổn định và cách biểu diễn null nhất quán. Nếu API có schema hoặc DTO rõ ràng, generator cần tuân thủ schema đó.
+Ensure every object conforms to the contract's field/value structure, stable value types, and consistent null representation. When an API has an explicit schema or DTO, the generator must adhere to that schema.
 
-## 13. Nhiều root value và một tài liệu JSON
+## 13. Multiple root values vs. a single JSON document
 
-Một generator có thể ghi các root value liên tiếp theo một số định dạng streaming, nhưng một JSON document thông thường chỉ có một root value. Ví dụ hai object liên tiếp:
+A generator can write consecutive root values in certain streaming formats, but a standard JSON document has only a single root value. For example, two consecutive objects:
 
 ```text
 {"id":1}{"id":2}
 ```
 
-không phải một JSON document đơn theo hợp đồng API thông thường. Nếu cần xuất nhiều record trong một tài liệu, hãy đặt chúng trong array:
+is not a single JSON document under typical API contracts. To export multiple records in one document, place them inside an array:
 
 ```json
 [
@@ -520,11 +520,11 @@ không phải một JSON document đơn theo hợp đồng API thông thường.
 ]
 ```
 
-Nếu hệ thống thực sự dùng JSON Lines (mỗi dòng là một JSON value độc lập) hoặc JSON text sequence, hãy xem đó là một định dạng truyền tải riêng và ghi rõ framing/newline separator trong contract. Đừng vô tình ghi nhiều root value rồi gọi kết quả là một JSON object/array duy nhất.
+If the system genuinely uses JSON Lines (each line is an independent JSON value) or JSON text sequences, treat that as a distinct transport format and document the framing/newline separator explicitly in the contract. Do not accidentally write multiple root values and treat the result as a single JSON object or array.
 
-## 14. Đóng cấu trúc và quản lý tài nguyên
+## 14. Closing structures and managing resources
 
-Khi ghi JSON, mọi container đã mở phải được đóng đúng thứ tự:
+When writing JSON, every opened container must be closed in the proper order:
 
 ```java
 gen.writeStartObject();
@@ -536,23 +536,23 @@ gen.writeEndArray();
 gen.writeEndObject();
 ```
 
-Trình tự đóng là ngược với trình tự mở: object con đóng trước, array cha đóng sau, cuối cùng object gốc đóng. Không đóng object gốc trước khi array hoặc object con kết thúc.
+The closing sequence is the reverse of the opening sequence: the child object closes first, the parent array closes next, and finally the root object closes. Do not close the root object before the child array or child object is finished.
 
-Dùng try-with-resources để generator được đóng ngay cả khi một thao tác ghi ném exception:
+Use try-with-resources so the generator is closed even if a write operation throws an exception:
 
 ```java
 try (JsonGenerator gen = mapper.createGenerator(output)) {
     gen.writeStartArray();
-    // Ghi các phần tử.
+    // Write elements.
     gen.writeEndArray();
 }
 ```
 
-Nếu ghi lỗi giữa chừng, output stream có thể chứa JSON chưa hoàn chỉnh. Không nên công bố file hoặc payload đó như một tài liệu hoàn tất. Với file cần tính nguyên tử, có thể ghi ra file tạm rồi đổi tên sau khi ghi thành công và đóng generator.
+If writing fails midway, the output stream may contain incomplete JSON. Never publish that file or payload as a finished document. For files requiring atomicity, write to a temporary file and rename it only after writing succeeds and the generator is closed.
 
-## 15. Ví dụ tổng hợp: ghi event theo cấu trúc cố định
+## 15. Combined example: writing an event with a fixed structure
 
-Ví dụ sau kết hợp object, array, field name, scalar value và một POJO được serialize bằng Databind:
+The following example combines objects, arrays, field names, scalar values, and a POJO serialized via Databind:
 
 ```java
 public void writeEvent(
@@ -589,39 +589,39 @@ public void writeEvent(
 }
 ```
 
-Ví dụ minh họa cách phối hợp streaming với Databind. Trong ứng dụng thực tế, `occurredAt` nên được khai báo theo kiểu ngày giờ phù hợp trong DTO và serialize bằng Java Time module nếu hợp đồng yêu cầu định dạng chuẩn; việc gọi `toString()` ở đây chỉ làm rõ rằng giá trị đang được ghi như một string.
+The example illustrates how to combine streaming with Databind. In a real application, `occurredAt` should be declared with an appropriate date-time type in a DTO and serialized using the Java Time module if the contract requires a standard format; calling `toString()` here simply makes clear that the value is being written as a string.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Ghi field name trong array | Array chỉ nhận value | Ghi value trực tiếp hoặc mở object bên trong array |
-| Ghi hai field name liên tiếp | Field trước chưa có value | Ghi đúng một value sau mỗi field name |
-| Quên đóng object/array | Cấu trúc JSON chưa hoàn chỉnh | Đóng container theo thứ tự ngược với lúc mở |
-| Ghi string bằng cách tự nối dấu ngoặc kép | Không escape ký tự đúng cách | Dùng `writeString` hoặc `writeStringField` |
-| Dùng `writeObject` nhưng không có codec | Generator không biết Databind mapper | Tạo generator qua mapper hoặc gọi `setCodec` |
-| Ghi nhiều root object trong một JSON document | Không có container root chung | Đặt các object trong một array |
-| Ghi cùng field name nhiều lần | Duplicate object member | Dùng tên riêng hoặc array theo schema |
-| Đóng stream ngoài ý muốn | Generator đóng target theo cấu hình | Xác định ownership và cấu hình auto-close phù hợp |
-| Output bị cắt khi có exception | Ghi dở dang rồi công bố file | Chỉ publish sau khi ghi/đóng thành công; cân nhắc file tạm |
+| Writing a field name inside an array | Arrays accept only values | Write values directly or open an object inside the array |
+| Writing two consecutive field names | The first field has no value yet | Write exactly one value after each field name |
+| Forgetting to close an object/array | Incomplete JSON structure | Close containers in reverse order of opening |
+| Writing a string by manually concatenating quotes | Characters are not properly escaped | Use `writeString` or `writeStringField` |
+| Using `writeObject` without a codec | Generator is unaware of a Databind mapper | Create the generator via the mapper or call `setCodec` |
+| Writing multiple root objects in one JSON document | No common root container | Wrap the objects inside an array |
+| Writing the same field name multiple times | Duplicate object member | Use distinct names or an array per schema |
+| Unintentionally closing the stream | Generator closes the target per configuration | Clarify ownership and configure auto-close appropriately |
+| Truncated output on exception | Publishing a partially written file | Publish only after writing/closing succeeds; consider a temp file |
 
-## 17. Quy trình ghi JSON bằng JsonGenerator
+## 17. Workflow for writing JSON with JsonGenerator
 
-Khi triển khai một writer, có thể đi theo trình tự:
+When implementing a writer, you can follow this sequence:
 
-1. Xác định root JSON là object hay array.
-2. Liệt kê field và kiểu value theo hợp đồng.
-3. Mở generator từ `JsonFactory` hoặc `ObjectMapper` với encoding/target phù hợp.
-4. Mở container root.
-5. Với object, ghi từng field name rồi đúng một value; với array, ghi từng value theo thứ tự.
-6. Với dữ liệu lồng nhau, mở và đóng container con đúng vị trí.
-7. Dùng typed write methods để Jackson tự escape và tạo token hợp lệ.
-8. Dùng `writeObject`/`writeTree` cho phần POJO/tree nếu generator đã có codec phù hợp.
-9. Đóng container và generator; chỉ xem output là hoàn tất khi ghi thành công.
-10. Kiểm tra payload bằng parser hoặc test contract khi đây là một đường ghi quan trọng.
+1. Determine whether the JSON root is an object or an array.
+2. List the fields and value types according to the contract.
+3. Open a generator from `JsonFactory` or `ObjectMapper` with the right encoding and target.
+4. Open the root container.
+5. For an object, write each field name followed by one value; for an array, write values in order.
+6. For nested data, open and close child containers in the right places.
+7. Use typed write methods so Jackson handles escaping and produces valid tokens.
+8. Use `writeObject`/`writeTree` for POJO/tree portions if the generator has a suitable codec.
+9. Close containers and the generator; treat the output as complete only after writing succeeds.
+10. Verify the payload with a parser or contract tests when this is a critical write path.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-`JsonGenerator` ghi JSON theo thứ tự token. `writeStartObject`/`writeEndObject` tạo object; `writeStartArray`/`writeEndArray` tạo array; `writeFieldName` ghi tên thuộc tính trong object; các phương thức `writeString`, `writeNumber`, `writeBoolean`, `writeNull` ghi giá trị. Sau mỗi field name phải có đúng một value, và mọi container đã mở phải được đóng đúng thứ tự.
+`JsonGenerator` writes JSON in token order. `writeStartObject`/`writeEndObject` create objects; `writeStartArray`/`writeEndArray` create arrays; `writeFieldName` writes property names in objects; `writeString`, `writeNumber`, `writeBoolean`, and `writeNull` write values. Every field name must be followed by exactly one value, and every opened container must be closed in the proper order.
 
-Dùng typed API để Jackson tự xử lý dấu phân cách và escape string. Dùng `writeObject` hoặc `writeTree` khi cần phối hợp Databind và bảo đảm generator có codec. Với dữ liệu lớn, ghi array theo từng phần tử giúp tránh giữ toàn bộ kết quả trong heap. Cuối cùng, quản lý rõ vòng đời generator/output stream và chỉ phát hành tài liệu sau khi cấu trúc đã được ghi hoàn chỉnh.
+Use typed APIs so Jackson handles delimiters and string escaping automatically. Use `writeObject` or `writeTree` when combining with Databind and ensure the generator has a codec. For large data, writing an array element by element avoids keeping the entire result on the heap. Finally, manage the generator/output stream lifecycle explicitly and publish the document only after the entire structure has been written completely.

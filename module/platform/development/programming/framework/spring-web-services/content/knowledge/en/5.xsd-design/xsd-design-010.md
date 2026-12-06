@@ -1,46 +1,46 @@
-# Kiểu mở rộng, kiểu hạn chế và đánh đổi khi dùng kế thừa trong schema
+# Extension Types, Restriction Types, and Trade-offs of Schema Inheritance
 
-> **Chương:** Thiết kế XSD  
-> **Bối cảnh:** Thiết kế hợp đồng SOAP theo hướng contract-first với Spring Web Services (Spring-WS), XSD/WSDL, JAXB, endpoint, SOAP client và yêu cầu tương thích doanh nghiệp.
+> **Chapter:** XSD Design  
+> **Context:** Designing contract-first SOAP services with Spring Web Services (Spring-WS), XSD/WSDL, JAXB, endpoints, SOAP clients, and enterprise compatibility requirements.
 
-## 1. Mục tiêu và bản chất của kế thừa trong XSD
+## 1. Purpose and Nature of Inheritance in XSD
 
-XML Schema Definition (XSD) cho phép định nghĩa kiểu mới dựa trên kiểu đã có, gọi là **type derivation**. Hai cơ chế cốt lõi:
+XML Schema Definition (XSD) allows defining new types based on existing ones, called **type derivation**. Two core mechanisms exist:
 
-- **`xs:extension` (mở rộng):** giữ nội dung của kiểu cơ sở rồi bổ sung nội dung được phép, chẳng hạn một request có `requestId` và request chuyên biệt bổ sung `orderId`.
-- **`xs:restriction` (hạn chế):** thu hẹp tập giá trị hoặc cấu trúc XML được phép, chẳng hạn một số nguyên dương bị giới hạn từ 1 đến 100, hoặc một field vốn tùy chọn trở thành bắt buộc.
+- **`xs:extension` (extension):** keeps the base type's content and appends permitted content—for example, a base request with `requestId` and a specialized request adding `orderId`.
+- **`xs:restriction` (restriction):** narrows the allowed value set or XML structure—for example, bounding a positive integer between 1 and 100, or turning an optional field into a required one.
 
-Kế thừa kiểu trong XSD **không đồng nhất** với Java `extends`. XSD mô tả tập XML instance hợp lệ; JAXB ánh xạ schema thành Java object; còn Spring-WS và SOAP client trao đổi XML thực tế qua WSDL contract. Một model Java biên dịch thành công không bảo đảm XML thỏa schema hoặc client cũ tương thích.
+Type inheritance in XSD is **not identical** to Java `extends`. XSD describes sets of valid XML instances; JAXB maps schemas to Java objects; Spring-WS and SOAP clients exchange real XML over a WSDL contract. A Java model that compiles cleanly does not guarantee XML satisfies the schema or that legacy clients remain compatible.
 
-Bài học nhằm giúp bạn đọc, thiết kế và kiểm thử kiểu dẫn xuất; hiểu quy tắc về thứ tự phần tử, ràng buộc giá trị, namespace, đa hình XML; đánh giá lợi ích tái sử dụng so với chi phí versioning và tương thích.
+This lesson helps you read, design, and test derived types; understand element ordering, value constraints, namespaces, and XML polymorphism; and weigh reuse benefits against versioning and compatibility costs.
 
-## 2. Phân loại simple type và complex type
+## 2. Classifying Simple Types and Complex Types
 
-| Nhóm | Nội dung | Dẫn xuất thường gặp |
+| Category | Content | Common Derivation |
 |---|---|---|
-| **Simple type** | Một giá trị text như chuỗi, số, ngày, enum; không có phần tử con hay attribute riêng | `xs:restriction` với facet, hoặc `xs:list`, `xs:union` |
-| **Complex type có complex content** | Các phần tử con và attribute | `xs:complexContent` chứa `xs:extension` hoặc `xs:restriction` |
-| **Complex type có simple content** | Một giá trị text có thể kèm attribute | `xs:simpleContent` chứa `xs:extension` hoặc `xs:restriction` |
+| **Simple type** | A single text value such as string, number, date, or enum; no child elements or attributes | `xs:restriction` with facets, or `xs:list`, `xs:union` |
+| **Complex type with complex content** | Child elements and attributes | `xs:complexContent` containing `xs:extension` or `xs:restriction` |
+| **Complex type with simple content** | A single text value optionally accompanied by attributes | `xs:simpleContent` containing `xs:extension` or `xs:restriction` |
 
-Không dùng `xs:extension` trực tiếp trên simple type để thêm một child element. Ví dụ cần số tiền đi kèm thuộc tính currency thì dùng complex type có **simple content**; nếu cần hai element `amount` và `currency` thì dùng **complex content**.
+Do not use `xs:extension` directly on a simple type to add a child element. For example, if an amount needs a currency attribute, use a complex type with **simple content**; if it needs two child elements `amount` and `currency`, use **complex content**.
 
 ~~~mermaid
 flowchart TD
     A["XSD named type"] --> B["Simple type"]
     A --> C["Complex type"]
     B --> D["Restriction: pattern, enum, min/max"]
-    C --> E["Complex content extension: thêm cấu trúc"]
-    C --> F["Complex content restriction: siết cấu trúc"]
-    B --> G["Simple content extension: giá trị + attribute"]
+    C --> E["Complex content extension: add structure"]
+    C --> F["Complex content restriction: tighten structure"]
+    B --> G["Simple content extension: value + attribute"]
 ~~~
 
-Phân biệt **global element** (phần tử khai báo trực tiếp trong `xs:schema` và có thể được WSDL tham chiếu), **named type** (kiểu có `name` để tái sử dụng), và **QName** (namespace URI + local name). Type và element có thể có tên khác nhau; prefix XML chỉ là bí danh namespace.
+Distinguish **global elements** (elements declared directly under `xs:schema` and referenceable by WSDL), **named types** (types with `name` for reuse), and **QNames** (namespace URI + local name). Types and elements can carry different names; XML prefixes are merely namespace aliases.
 
-## 3. Mở rộng complex type bằng xs:extension
+## 3. Extending Complex Types with xs:extension
 
-### 3.1. Ví dụ XSD từ một SOAP request
+### 3.1. XSD Example from a SOAP Request
 
-Giả sử mọi request cần `requestId`; request tra cứu đơn hàng có thêm `orderId`. Schema XSD 1.0:
+Suppose every request requires `requestId`; an order lookup request adds `orderId`. XSD 1.0 schema:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -72,7 +72,7 @@ Giả sử mọi request cần `requestId`; request tra cứu đơn hàng có th
 </xs:schema>
 ~~~
 
-XML payload hợp lệ:
+Valid XML payload:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:demo:orders:v1"
@@ -82,29 +82,29 @@ XML payload hợp lệ:
 </ord:GetOrderRequest>
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `GetOrderRequest` là **global element**, mang type `GetOrderRequestType`. Không cần thêm `xsi:type` vì element đã khai báo trực tiếp kiểu dẫn xuất.
-2. Derived type có nội dung từ base, rồi **nối thêm** `orderId`. Trong `xs:sequence`, thứ tự phải là `requestId` trước `orderId`; đảo ngược có thể khiến XML bị từ chối.
-3. Với `elementFormDefault="qualified"`, element con là `ord:requestId` và `ord:orderId`. Attribute `apiVersion` vẫn không mang namespace theo mặc định khi `attributeFormDefault` chưa được đổi.
-4. Extension chỉ thay đổi **type content**, không tự tạo SOAP operation mới hoặc làm đổi QName của element root.
+1. `GetOrderRequest` is a **global element** typed as `GetOrderRequestType`. There is no need to add `xsi:type` because the element directly declares the derived type.
+2. The derived type inherits the base content and **appends** `orderId`. In `xs:sequence`, `requestId` must precede `orderId`; reversing them causes XML rejection.
+3. With `elementFormDefault="qualified"`, child elements are `ord:requestId` and `ord:orderId`. Attribute `apiVersion` remains unnamespaced by default when `attributeFormDefault` is not changed.
+4. Extension modifies only **type content**; it does not automatically create a new SOAP operation or alter the root element QName.
 
-### 3.2. Extension có gì và không có gì?
+### 3.2. What Extension Can and Cannot Do
 
-| Mong muốn | Extension có làm trực tiếp được không? | Vì sao |
+| Goal | Can Extension Do It Directly? | Why |
 |---|---|---|
-| Thêm `orderId` sau `requestId` | Có | Nối thêm cấu trúc derived type |
-| Thêm attribute `apiVersion` | Có | Theo quy tắc attribute của extension |
-| Xóa `requestId` bắt buộc | Không | Derived type vẫn mang nội dung từ base |
-| Đổi `requestId` thành tùy chọn | Không | Extension không làm yếu ràng buộc base |
-| Đổi type của một field inherited theo kiểu override Java | Không | Phải cân nhắc restriction hoặc schema mới |
-| Chèn phần tử trước các phần tử của base trong sequence | Không theo extension thông thường | Nội dung bổ sung đứng sau base sequence |
+| Add `orderId` after `requestId` | Yes | Appends derived type structure |
+| Add attribute `apiVersion` | Yes | Allowed by extension attribute rules |
+| Remove required `requestId` | No | Derived type still retains base content |
+| Make `requestId` optional | No | Extension cannot weaken base constraints |
+| Override an inherited field's type Java-style | No | Must consider restriction or a new schema |
+| Insert an element before base elements in a sequence | Not with standard extension | Extended content follows base sequence |
 
-Một base chứa nhiều field bắt buộc trở thành gánh nặng đối với mọi kiểu dẫn xuất. Base nên nhỏ, mang ý nghĩa nghiệp vụ rõ và ít thay đổi.
+A base type packed with required fields becomes a burden for every derived type. Base types should stay small, carry clear business meaning, and change rarely.
 
-### 3.3. Simple content extension: giá trị có thuộc tính
+### 3.3. Simple Content Extension: Value Plus Attributes
 
-Dữ liệu giá tiền có thể là một số thập phân kèm mã tiền tệ:
+A monetary price can be a decimal number paired with a currency code attribute:
 
 ~~~xml
 <xs:complexType name="PriceType">
@@ -126,11 +126,11 @@ Instance:
            currency="VND">250000</ord:price>
 ~~~
 
-Đây là text `250000` nằm trực tiếp trong element `price`, **khác** cấu trúc có child `<amount>`. Nếu hợp đồng yêu cầu element con, phải định nghĩa complex content riêng.
+Here text `250000` sits directly inside `price`, **unlike** a structure with a child `<amount>`. If the contract requires child elements, define complex content separately.
 
-## 4. Hạn chế simple type bằng xs:restriction
+## 4. Restricting Simple Types with xs:restriction
 
-Restriction làm tập giá trị được chấp nhận **chặt hơn**. Ví dụ mã đơn hàng dài 4–24 ký tự, chỉ dùng chữ Latin in hoa, số hoặc dấu gạch nối:
+Restriction makes the accepted value set **stricter**. For example, an order ID 4–24 characters long using only uppercase Latin letters, digits, or hyphens:
 
 ~~~xml
 <xs:simpleType name="OrderIdType">
@@ -142,16 +142,16 @@ Restriction làm tập giá trị được chấp nhận **chặt hơn**. Ví d�
 </xs:simpleType>
 ~~~
 
-| Giá trị | Hợp lệ? | Lý do |
+| Value | Valid? | Reason |
 |---|---|---|
-| `ORD-1001` | Có | Đủ độ dài, đúng bộ ký tự |
-| `A12` | Không | Quá ngắn |
-| `ord-1001` | Không | Chứa chữ thường |
-| `ORD 1001` | Không | Chứa khoảng trắng |
+| `ORD-1001` | Yes | Meets length and character set |
+| `A12` | No | Too short |
+| `ord-1001` | No | Contains lowercase letters |
+| `ORD 1001` | No | Contains whitespace |
 
-Regex XSD có cú pháp và quy tắc matching riêng, không nhất thiết giống biểu thức Java regex. Test bằng XML Schema validator đúng phiên bản.
+XSD regex has its own syntax and matching rules, not identical to Java regex. Test against the target XML Schema validator version.
 
-Hạn chế giá trị trạng thái:
+Restricting status values:
 
 ~~~xml
 <xs:simpleType name="OrderStatusType">
@@ -163,7 +163,7 @@ Hạn chế giá trị trạng thái:
 </xs:simpleType>
 ~~~
 
-Hạn chế số nguyên dương:
+Restricting positive integers:
 
 ~~~xml
 <xs:simpleType name="PageSizeType">
@@ -173,17 +173,17 @@ Hạn chế số nguyên dương:
 </xs:simpleType>
 ~~~
 
-`PageSizeType` chỉ nhận 1–100. **Không thể thêm giá trị enum mới bằng restriction** nếu giá trị ấy vốn không hợp lệ với enum base: restriction là thu hẹp, không phải mở rộng miền giá trị.
+`PageSizeType` accepts only 1–100. **You cannot add a new enum value via restriction** if it was not already valid in the base enum: restriction narrows, never widens, the value domain.
 
-Một lưu ý quan trọng với JAXB: setter Java có thể chấp nhận chuỗi sai pattern hoặc số 200 dù schema giới hạn 100. **Marshalling/unmarshalling thành công chưa chứng minh XML đã qua schema validation.**
+An important note with JAXB: Java setters can accept a pattern-violating string or `200` even though the schema caps at `100`. **Successful marshaling/unmarshaling does not prove XML passed schema validation.**
 
-## 5. Hạn chế complex type bằng xs:restriction
+## 5. Restricting Complex Types with xs:restriction
 
-Với complex content, restriction tạo một biến thể XML chặt hơn nhưng phải tuân thủ **quy tắc dẫn xuất cấu trúc của XSD**, phức tạp hơn việc thêm facet cho simple type.
+With complex content, restriction creates a stricter XML variant that must obey **XSD structural derivation rules**, which is more involved than adding facets to a simple type.
 
-### 5.1. Ví dụ: field tùy chọn thành bắt buộc, số có giới hạn
+### 5.1. Example: Turning an Optional Field Required with Bounded Numbers
 
-Schema XSD 1.0:
+XSD 1.0 schema:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -225,7 +225,7 @@ Schema XSD 1.0:
 </xs:schema>
 ~~~
 
-XML hợp lệ:
+Valid XML:
 
 ~~~xml
 <s:SearchOrdersRequest xmlns:s="urn:demo:search:v1">
@@ -234,36 +234,36 @@ XML hợp lệ:
 </s:SearchOrdersRequest>
 ~~~
 
-Base `SearchCriteriaType` cho phép bỏ `pageSize`; derived yêu cầu field và chỉ chấp nhận giá trị 1–100. XML thiếu `pageSize` hoặc có `pageSize=200` không hợp lệ theo derived type. Khi khai báo restriction, cần **tái khai báo phần cấu trúc được giữ lại** theo quy tắc phù hợp với base; khác extension, không thể chỉ ghi một field muốn đổi rồi mong phần base tự nối vào.
+Base `SearchCriteriaType` allows omitting `pageSize`; the derived type requires it and accepts only 1–100. XML missing `pageSize` or carrying `pageSize=200` is invalid against the derived type. When writing a restriction, you must **redeclare the retained structure** consistently with the base; unlike extension, you cannot write only the changed field and expect the rest of the base to merge automatically.
 
-### 5.2. Các ràng buộc cơ bản
+### 5.2. Core Constraints
 
-- Có thể tăng `minOccurs` hoặc giảm `maxOccurs` khi vẫn tạo một particle restriction hợp lệ; không được làm ngược lại tùy tiện.
-- Có thể dùng kiểu của phần tử được **dẫn xuất hạn chế hợp lệ** từ kiểu phần tử tương ứng trong base.
-- Không thể bỏ field bắt buộc của base, tự thêm field không được base cho phép, hoặc tùy tiện thay thứ tự `xs:sequence`.
-- Restriction trên cấu trúc có `xs:choice`, wildcard, nested model groups và attributes có nhiều quy tắc bổ sung. Một cấu trúc nhìn “giống tập con” vẫn có thể bị XSD validator báo lỗi *not a valid restriction of base type*.
+- You may raise `minOccurs` or lower `maxOccurs` while forming a valid particle restriction; you cannot do the reverse arbitrarily.
+- An element's type may be **validly derived by restriction** from the corresponding element's type in the base.
+- You cannot drop a required base field, add fields disallowed by the base, or reorder an `xs:sequence`.
+- Restrictions over `xs:choice`, wildcards, nested model groups, and attributes carry many extra rules. A structure that looks "like a subset" can still trigger *not a valid restriction of base type* from an XSD validator.
 
-Vì complex content restriction có khả năng làm mã sinh JAXB khó hiểu hoặc không như mong đợi, cần biên dịch schema và sinh client thử trước khi chọn nó cho hợp đồng doanh nghiệp. Với yêu cầu đơn giản, **simple type restriction cho giá trị cụ thể** thường dễ bảo trì hơn.
+Because complex content restriction can produce confusing or unexpected JAXB classes, compile the schema and test client generation before adopting it in enterprise contracts. For simple needs, **simple type restrictions on specific values** are usually easier to maintain.
 
-## 6. Đa hình XML qua xsi:type
+## 6. XML Polymorphism via xsi:type
 
-Trường hợp phổ biến ở SOAP contract-first: element được khai báo với kiểu dẫn xuất cụ thể, như:
+The typical pattern in contract-first SOAP: an element is declared directly with a concrete derived type, such as:
 
 ~~~xml
 <xs:element name="GetOrderRequest"
             type="tns:GetOrderRequestType"/>
 ~~~
 
-Khi đó XML có thẻ `GetOrderRequest`, không cần khai báo kiểu động bằng `xsi:type`.
+Then the XML carries `<GetOrderRequest>` with no need for dynamic typing via `xsi:type`.
 
-Trường hợp khác: element được khai báo theo base type, nhưng một instance muốn chứa nội dung derived. Nếu schema ở mục 3 bổ sung:
+Another case: an element is declared with a base type, yet an instance carries derived content. If the Section 3 schema adds:
 
 ~~~xml
 <xs:element name="GenericRequest"
             type="tns:BaseRequestType"/>
 ~~~
 
-thì một XML instance có thể chỉ định derived type:
+then an XML instance can specify the derived type:
 
 ~~~xml
 <ord:GenericRequest
@@ -275,20 +275,20 @@ thì một XML instance có thể chỉ định derived type:
 </ord:GenericRequest>
 ~~~
 
-Điều kiện cần: schema phía nhận **biết** `GetOrderRequestType`, nó hợp lệ khi dẫn xuất từ `BaseRequestType`, quá trình thay thế kiểu không bị chặn và XML thỏa các ràng buộc của derived type. Nếu bỏ `xsi:type` trong trường hợp `GenericRequest` khai báo type base, phần tử `orderId` bổ sung không tự động được chấp nhận.
+Prerequisites: the receiver's schema **knows** `GetOrderRequestType`, it is validly derived from `BaseRequestType`, type substitution is not blocked, and the XML satisfies the derived type's constraints. If `xsi:type` is omitted when `GenericRequest` has the base type, the extra `orderId` element is rejected.
 
-| Cơ chế | Đặt ở đâu? | Công dụng |
+| Mechanism | Placed On | Purpose |
 |---|---|---|
-| `final` | Khai báo type | Hạn chế cách **dẫn xuất kiểu mới** từ type đó |
-| `block` | Khai báo element | Ngăn một số cách thay thế type/substitution tại vị trí element |
-| `abstract="true"` | Type hoặc element theo quy tắc của XSD | Không dùng trực tiếp kiểu/phần tử trừu tượng |
-| `xsi:type` | XML instance | Chọn kiểu động dẫn xuất khi schema và ràng buộc cho phép |
+| `final` | Type declaration | Restricts how **new types may derive** from that type |
+| `block` | Element declaration | Prevents certain type/substitution replacements on the element |
+| `abstract="true"` | Type or element per XSD rules | Forbids direct use of an abstract type or element |
+| `xsi:type` | XML instance | Selects a dynamic derived type when schema and constraints allow |
 
-**Không mặc định dùng xsi:type chỉ vì Java có subclass.** Client JAXB hoặc .NET đã sinh mã từ WSDL cũ có thể không biết derived type mới; cần thực nghiệm với đúng công cụ và contract phía đối tác.
+**Never assume `xsi:type` works safely just because Java has subclasses.** JAXB or .NET clients generated from an older WSDL may not know new derived types; test empirically with your partners' exact tools and contracts.
 
-## 7. Từ XSD type sang WSDL message và SOAP Body
+## 7. From XSD Types to WSDL Messages and SOAP Body
 
-WSDL 1.1 trong thiết kế document/literal thường tham chiếu **global element**:
+In document/literal design, WSDL 1.1 typically references a **global element**:
 
 ~~~xml
 <wsdl:message name="GetOrderRequestMessage">
@@ -297,7 +297,7 @@ WSDL 1.1 trong thiết kế document/literal thường tham chiếu **global ele
 </wsdl:message>
 ~~~
 
-Payload SOAP 1.1 tương ứng với XSD extension:
+The SOAP 1.1 payload corresponding to the XSD extension:
 
 ~~~xml
 <soapenv:Envelope
@@ -312,23 +312,23 @@ Payload SOAP 1.1 tương ứng với XSD extension:
 </soapenv:Envelope>
 ~~~
 
-Quan hệ cần nắm:
+Key relationships:
 
-1. **Global element** `GetOrderRequest` quyết định QName của payload root: `{urn:demo:orders:v1}GetOrderRequest`.
-2. **Derived type** `GetOrderRequestType` quyết định field và thứ tự hợp lệ bên trong payload.
-3. **WSDL operation** quy định thao tác của dịch vụ; tên operation không tự tạo kiểu dẫn xuất hoặc thay QName của element.
-4. **Java/JAXB model** mô tả nội dung XML bằng các class/property nhưng không thay thế XSD contract.
+1. **Global element** `GetOrderRequest` defines the payload root QName: `{urn:demo:orders:v1}GetOrderRequest`.
+2. **Derived type** `GetOrderRequestType` defines valid inner fields and order.
+3. **WSDL operation** defines the service action; operation names do not create derived types or alter element QNames.
+4. **Java/JAXB models** represent XML content as classes/properties, but do not replace the XSD contract.
 
-Một thay đổi ở `BaseRequestType` có thể ảnh hưởng **nhiều SOAP operation** vốn dùng các derived type từ nó, dù các tên operation và tên element trong WSDL không đổi. Khi review contract, cần xem cả các file XSD được `xs:include` hoặc `xs:import`, không chỉ diff của WSDL chính.
+Changing `BaseRequestType` can affect **multiple SOAP operations** using types derived from it, even if operation names and WSDL element names remain untouched. During contract review, inspect all `xs:include`d and `xs:import`ed XSD files, not merely the main WSDL diff.
 
-## 8. JAXB mapping và endpoint Spring-WS
+## 8. JAXB Mapping and Spring-WS Endpoints
 
-### 8.1. Schema inheritance có thể thành Java inheritance
+### 8.1. Schema Inheritance Can Become Java Inheritance
 
-Bộ sinh JAXB/XJC có thể ánh xạ complex content extension sang các lớp như sau:
+JAXB/XJC generators can map complex content extension to classes like:
 
 ~~~java
-// Minh họa hình dạng class, không phải mã sinh đầy đủ.
+// Illustrates class shape, not complete generated code.
 public class BaseRequestType {
     protected String requestId;
 
@@ -344,11 +344,11 @@ public class GetOrderRequestType extends BaseRequestType {
 }
 ~~~
 
-Trong thực tế, JAXB bổ sung annotation như `@XmlType`, `@XmlElement`, `@XmlAttribute`; tùy XSD và tool có thể sinh `JAXBElement` qua `ObjectFactory` thay vì class có `@XmlRootElement`. **Complex content restriction không bảo đảm biến thành Java subclass theo cách giống extension**. Không suy ra cấu trúc Java từ XML bằng tưởng tượng; hãy sinh mã và kiểm tra interface, annotation cùng XML được marshal.
+In practice, JAXB adds annotations such as `@XmlType`, `@XmlElement`, and `@XmlAttribute`; depending on the XSD and tool, it may emit `JAXBElement` via `ObjectFactory` instead of `@XmlRootElement` classes. **Complex content restriction is not guaranteed to map into Java subclasses the same way extension does.** Never guess Java shapes from XML; run codegen and inspect generated interfaces, annotations, and marshaled XML.
 
-Ví dụ với `PageSizeType`, generated setter có thể nhận `200` mà không ném exception: JAXB unmarshalling/marshalling thành công chưa đồng nghĩa **schema validation** thành công. Facet về pattern, enum, độ dài, giá trị tối đa và cấu trúc phức tạp cần được kiểm chứng bằng validator.
+For example, with `PageSizeType`, a generated setter may accept `200` without throwing: successful JAXB unmarshaling/marshaling does not equal **schema validation**. Pattern, enum, length, upper bound, and structural facets must be verified by a validator.
 
-### 8.2. Spring-WS dispatch theo payload element
+### 8.2. Spring-WS Dispatch by Payload Element
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -369,15 +369,15 @@ public class OrderEndpoint {
 }
 ~~~
 
-Đây là phần minh họa ranh giới endpoint: `orderService`, response schema và các class JAXB cần định nghĩa trong ứng dụng thực; một số thiết kế XSD sẽ sinh `GetOrderRequestType` và `JAXBElement<GetOrderRequestType>` thay cho class `GetOrderRequest`. Cần dùng đúng signature, endpoint adapter và cấu hình XML binding của phiên bản Spring-WS đang chạy.
+This illustrates the endpoint boundary: `orderService`, the response schema, and JAXB classes must be defined in a real app; some XSD designs generate `GetOrderRequestType` and `JAXBElement<GetOrderRequestType>` instead of a `GetOrderRequest` class. Match signatures, endpoint adapters, and XML binding config to your Spring-WS version.
 
-`@PayloadRoot` nhận diện **QName của element SOAP Body root**, không dựa trên tên type hay tên Java method. Nếu đổi tên global element mà giữ type thì giá trị `localPart` vẫn phải cập nhật theo contract.
+`@PayloadRoot` matches the **SOAP Body root element QName**, not the type name or Java method name. If you rename the global element while keeping the same type, `localPart` must still be updated to match the contract.
 
-Phía SOAP client dùng `WebServiceTemplate` hoặc proxy JAX-WS/CXF đều cần gửi XML có QName và schema đúng. Spring-WS không buộc mọi client phải viết bằng Spring; CXF/JAX-WS và .NET vẫn có thể giao tiếp nếu thống nhất WSDL/XSD và các chính sách vận hành.
+SOAP clients using `WebServiceTemplate` or JAX-WS/CXF proxies must all emit XML with the right QName and schema. Spring-WS does not force clients to use Spring; CXF/JAX-WS and .NET interoperate cleanly when WSDL/XSD and operational policies align.
 
-### 8.3. XSD validation trong Spring-WS
+### 8.3. XSD Validation in Spring-WS
 
-Spring-WS hỗ trợ `PayloadValidatingInterceptor`, ví dụ cấu hình minh họa:
+Spring-WS provides `PayloadValidatingInterceptor`; illustrative configuration:
 
 ~~~java
 @Configuration
@@ -402,13 +402,13 @@ public class WsConfig implements WsConfigurer {
 }
 ~~~
 
-Cần import lớp, khai báo dependency và đăng ký servlet đúng phiên bản Spring Framework/Spring-WS. Đây chưa phải ứng dụng chạy độc lập. Nếu schema được chia nhiều file hoặc namespace, phải bảo đảm các import/include được giải quyết đúng. Khi bật response validation, mọi response/fault hợp lệ cần được kiểm tra và xử lý lỗi phù hợp.
+You must supply imports, dependencies, and servlet registration appropriate to your Spring Framework/Spring-WS version. This is not a standalone runnable app. If the schema spans multiple files or namespaces, ensure all imports/includes resolve properly. When enabling response validation, test every valid response and fault and handle errors appropriately.
 
-**Schema validation** giúp kiểm tra cấu trúc, kiểu, facet và thứ tự XML; **validation nghiệp vụ** như đơn hàng tồn tại, hạn mức hoặc quyền truy cập thuộc business service. Chúng bổ sung, không thay thế nhau.
+**Schema validation** checks structure, types, facets, and XML order; **business validation** (order existence, credit limits, authorization) belongs in business services. They complement rather than replace each other.
 
-## 9. Khi nào composition tốt hơn kế thừa?
+## 9. When Is Composition Better Than Inheritance?
 
-Nếu nhiều nghiệp vụ chỉ chia sẻ nhóm metadata, chưa chắc nên tạo một cây `BaseRequestType` nhiều tầng. **Composition** là nhúng type chung như một element con:
+When multiple operations share only a group of metadata fields, building a deep `BaseRequestType` hierarchy is often unwarranted. **Composition** embeds the shared type as a child element:
 
 ~~~xml
 <xs:complexType name="RequestMetadataType">
@@ -428,7 +428,7 @@ Nếu nhiều nghiệp vụ chỉ chia sẻ nhóm metadata, chưa chắc nên t�
 </xs:complexType>
 ~~~
 
-XML tương ứng:
+Corresponding XML:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:demo:orders:v1">
@@ -440,139 +440,139 @@ XML tương ứng:
 </ord:GetOrderRequest>
 ~~~
 
-| Tiêu chí | Extension / restriction | Composition |
+| Criterion | Extension / Restriction | Composition |
 |---|---|---|
-| Ý nghĩa | “A là biến thể của B” | “A có thành phần B” |
-| XML on the wire | Field inherited thường cùng cấp field mới | Dữ liệu dùng chung nằm dưới element lồng nhau |
-| JAXB mapping | Có thể biểu diễn Java inheritance | Thường biểu diễn bằng một property object |
-| Phụ thuộc | Tuân theo quy tắc type derivation | Tuân theo kiểu được nhúng |
-| Trường hợp tốt | Subtype ổn định về ngữ nghĩa | Tái sử dụng metadata, địa chỉ hoặc nhóm field chung |
+| Meaning | "A is a variant of B" | "A has component B" |
+| XML on the wire | Inherited fields usually sit flat alongside new fields | Shared data sits inside a nested element |
+| JAXB mapping | May produce Java inheritance | Usually produces a nested object property |
+| Coupling | Subject to type-derivation rules | Coupled to the embedded type |
+| Best fit | Semantically stable subtypes | Reusing metadata, addresses, or shared field blocks |
 
-Composition cũng có phụ thuộc: nếu `RequestMetadataType` đổi, mọi message dùng nó đều có thể bị ảnh hưởng. Ưu điểm là ranh giới dữ liệu rõ, dễ hiểu hơn khi không thực sự có quan hệ subtype.
+Composition still introduces coupling: changing `RequestMetadataType` affects every message embedding it. Its advantage is clear data boundaries that are easier to reason about when no true subtype relationship exists.
 
-**Không tự chuyển inheritance ↔ composition ở một service đang hoạt động.** Hình dạng XML thay đổi, nên phải đánh giá là thay đổi hợp đồng và phối hợp nâng version với client.
+**Never switch inheritance ↔ composition on a live service.** The wire XML shape changes, so treat it as a breaking contract change and coordinate version upgrades with clients.
 
-## 10. Đánh đổi khi dùng kế thừa trong schema doanh nghiệp
+## 10. Trade-Offs of Schema Inheritance in Enterprise Contracts
 
-### Lợi ích
+### Benefits
 
-- **Tái sử dụng:** không phải định nghĩa lại các field ổn định của request/response.
-- **Nhất quán:** ràng buộc tại một base type có thể áp dụng cho nhiều derived type.
-- **Mô hình rõ quan hệ:** type derivation diễn đạt subtype mạnh hơn việc copy-paste XML fields.
-- **Hỗ trợ tooling:** validator có thể xác minh quan hệ base/derived theo XSD.
+- **Reuse:** avoids redeclaring stable request/response fields.
+- **Consistency:** constraints on one base type apply across derived types.
+- **Clearer modeling:** type derivation expresses subtype relationships more cleanly than copy-pasting XML fields.
+- **Tooling support:** validators verify base/derived compatibility per XSD rules.
 
-### Chi phí
+### Costs
 
-- **Coupling lan rộng:** sửa base có thể thay đổi nhiều request/response vốn dùng derived type khác nhau.
-- **Thứ tự sequence cố định:** extension đặt field bổ sung sau phần nội dung base, gây khó khăn khi muốn thêm field vào giữa.
-- **Complex restriction khó bảo trì:** định nghĩa lại particle và tuân thủ quy tắc dẫn xuất không đơn giản; công cụ code generation có thể khác nhau.
-- **Đa hình XML phức tạp:** `xsi:type` đòi hỏi client biết kiểu dẫn xuất; client cũ có thể không hiểu.
-- **Khó versioning:** không dễ nâng một operation mà không tác động các operation còn lại dùng base.
-- **Khó lần theo contract:** người đọc phải theo chuỗi type, import/include schema mới biết XML instance thực.
+- **Wide coupling:** modifying a base type can ripple through multiple requests/responses using different derived types.
+- **Rigid sequence order:** extension appends fields after base content, making mid-sequence insertions awkward.
+- **Complex restriction maintenance:** redeclaring particles and obeying derivation rules is error-prone, and code generators vary.
+- **Complex XML polymorphism:** `xsi:type` requires clients to know derived types; older clients may reject or fail on unknown ones.
+- **Harder versioning:** hard to evolve one operation without touching others sharing the base.
+- **Harder contract tracing:** readers must follow type chains and imported/included schemas to know the real XML shape.
 
-Đây là lý do không nên tạo một `EnterpriseBaseRequest` chứa rất nhiều field tùy tiện chỉ để giảm lặp. Base type tốt cần có **ý nghĩa nghiệp vụ rõ, phạm vi ổn định và chủ sở hữu**. Composition hoặc type độc lập phù hợp hơn khi các operation không có quan hệ “is-a” thật.
+This is why you should never create an `EnterpriseBaseRequest` packed with arbitrary fields merely to cut repetition. A good base type has **clear business semantics, stable scope, and clear ownership**. Composition or independent types fit better when operations lack a genuine "is-a" relationship.
 
-## 11. Khả năng tương thích và thay đổi phiên bản
+## 11. Compatibility and Version Changes
 
-Giả sử schema v1 có base chỉ gồm `requestId`. Schema v2 thêm `tenantId` vào cuối sequence:
+Suppose v1 has a base with only `requestId`. Schema v2 appends `tenantId` at the end of the sequence:
 
 ~~~xml
 <xs:element name="tenantId" type="xs:string"
             minOccurs="0"/>
 ~~~
 
-Field optional có thể giúp client cũ vẫn gửi request không có `tenantId` đến server dùng schema mới. Tuy nhiên, nếu server gửi response **có** field mới, client dùng schema cũ có thể từ chối element lạ. Vì vậy, **optional không tự động bảo đảm tương thích hai chiều**.
+An optional field lets old clients continue sending requests without `tenantId` to a server on the new schema. However, if a server sends a response **containing** the new field, a client running the old schema may reject the unknown element. Hence, **optionality does not automatically guarantee two-way compatibility**.
 
-| Thay đổi | Tác động thường gặp |
+| Change | Common Impact |
 |---|---|
-| Thêm field **bắt buộc** vào base | Request cũ thiếu field không hợp lệ với schema mới |
-| Thêm field **tùy chọn** vào base | Request cũ có thể hợp lệ; response mới vẫn có thể gây lỗi ở client cũ |
-| Siết `minLength`, `maxInclusive`, `pattern` | Giá trị đã hợp lệ có thể bị từ chối |
-| Thay enum hoặc thêm giá trị trạng thái | Client có thể không xử lý được trạng thái mới; xóa giá trị phá hợp đồng cũ |
-| Đổi thứ tự `xs:sequence` | XML theo thứ tự cũ có thể không qua schema validation |
-| Đổi global element hoặc namespace | Thay QName payload, có thể làm endpoint không dispatch |
-| Đổi inheritance sang composition | Đổi cấu trúc XML trên wire |
-| Thêm kiểu động qua `xsi:type` | Client cũ có thể chưa biết derived type |
+| Add a **required** field to base | Old requests missing the field fail the new schema |
+| Add an **optional** field to base | Old requests may pass; new responses can still break old clients |
+| Tighten `minLength`, `maxInclusive`, `pattern` | Previously valid values may be rejected |
+| Change enum or add status values | Clients may fail on new values; removing values breaks existing contracts |
+| Reorder `xs:sequence` | XML in the old order fails schema validation |
+| Change global element or namespace | Alters payload QName, risking endpoint dispatch failures |
+| Switch inheritance to composition | Changes wire XML structure |
+| Introduce dynamic types via `xsi:type` | Legacy clients may not recognize new derived types |
 
-**Nguyên tắc:** version cả XSD/WSDL như một hợp đồng công khai. Nếu bắt buộc thay đổi breaking, công bố phiên bản mới (namespace, operation, endpoint tùy thỏa thuận), duy trì v1 trong giai đoạn migration, và test với client thật. Đừng đánh giá thay đổi schema qua số dòng diff; phải xem ảnh hưởng lên mọi derived type và XML đã ký kết.
+**Rule:** version XSD/WSDL together as a public contract. If a breaking change is unavoidable, publish a new version (namespace, operation, or endpoint per policy), maintain v1 during migration, and test with real clients. Never gauge schema changes by diff line count; assess impact across every derived type and signed XML payload.
 
-## 12. SOAP Fault, XML security, WS-Security và chứng chỉ
+## 12. SOAP Faults, XML Security, WS-Security, and Certificates
 
-Type derivation ảnh hưởng trực tiếp đến XML validation nhưng **không tự giải quyết** bảo mật và lỗi ở mức SOAP. Các yêu cầu thường gặp:
+Type derivation directly impacts XML validation, yet **does not automatically solve** SOAP-level security or error handling. Common requirements:
 
-- **Schema validation:** restriction có thể khiến XML bị từ chối trước khi vào endpoint. Cần chuyển lỗi phù hợp thành SOAP Fault và không phơi bày Java stack trace.
-- **SOAP Fault:** mã lỗi, reason và detail cần ổn định theo WSDL và quy ước đối tác. Mô hình lỗi nghiệp vụ phải được phân biệt với lỗi XML không hợp lệ.
-- **EndpointInterceptor / validation:** Spring-WS cung cấp interceptor và fault resolver để xử lý các quan tâm xuyên suốt. Luồng xử lý lỗi phải được thử thực tế.
-- **XML security:** bảo vệ parser khỏi XXE, external entity, schema import không tin cậy; đặt giới hạn kích thước, độ sâu, số lượng phần tử và thời gian xử lý. XSD hợp lệ không đồng nghĩa an toàn tài nguyên.
-- **WS-Security:** chữ ký XML, mã hóa, timestamp và token ở cấp SOAP message. Đổi cấu trúc phần tử có thể tác động phần tham chiếu chữ ký/canonicalization.
-- **Chứng chỉ và HTTPS:** cấu hình keystore, truststore, xác minh chứng chỉ, thời hạn và rotation. TLS bảo vệ kênh truyền, còn WS-Security bảo vệ nội dung thông điệp theo policy phù hợp.
-- **Client tương thích:** dùng một client độc lập như JAX-WS/CXF hoặc .NET để thử đúng XML, SOAP Fault và WS-SecurityPolicy mà đối tác yêu cầu.
+- **Schema validation:** restrictions can reject XML before reaching endpoints. Map failures cleanly to SOAP Faults without exposing Java stack traces.
+- **SOAP Faults:** fault codes, reasons, and details must remain stable per WSDL and partner agreements. Separate business error models from invalid-XML errors.
+- **EndpointInterceptor / validation:** Spring-WS provides interceptors and fault resolvers for cross-cutting concerns. Test error flows end to end.
+- **XML security:** harden parsers against XXE, external entities, and untrusted schema imports; enforce size, depth, element count, and timeout limits. Valid XSD does not guarantee resource safety.
+- **WS-Security:** XML signatures, encryption, timestamps, and tokens operate at SOAP message level. Changing element structures can invalidate signature references or canonicalization.
+- **Certificates and HTTPS:** configure keystores, truststores, certificate verification, expiration, and rotation. TLS secures transport, while WS-Security secures message payloads per policy.
+- **Client interoperability:** test with an independent client like JAX-WS/CXF or .NET to verify exact XML, SOAP Faults, and WS-SecurityPolicy required by partners.
 
-Ví dụ: server đổi một base response để thêm field required trong SOAP Body. Dù server và client đều dùng JAXB, request/response mới có thể không hợp lệ với schema cũ, khiến lỗi validation hoặc chữ ký XML thất bại. Không được coi đó chỉ là thay đổi Java class.
+Example: a server modifies a base response type to add a required field in the SOAP Body. Even if both server and client use JAXB, new responses can fail old-schema validation or break XML signature verification. Never treat it as "just a Java class change."
 
-## 13. Quy trình chọn extension, restriction hoặc composition
+## 13. Process for Choosing Extension, Restriction, or Composition
 
-1. **Chốt hợp đồng XML trước:** xác định global element, QName, thứ tự, field bắt buộc/tùy chọn, SOAP version và WSDL.
-2. **Tìm quan hệ nghiệp vụ:** nếu type mới thật sự là biến thể của base ổn định, xem extension; nếu chỉ muốn dùng lại metadata, xem composition.
-3. **Giới hạn miền giá trị bằng facet:** ưu tiên simple type restriction cho pattern, enum, khoảng số; dùng complex content restriction khi cần thật và tooling hỗ trợ.
-4. **Biên dịch XSD 1.0:** validate schema và các file import/include; không dựa trên suy đoán khi có choice, wildcard, group hay mixed content.
-5. **Kiểm thử XML instance:** tạo mẫu đúng/sai cho missing field, min/max, sequence, enum, `xsi:type` và attribute namespace.
-6. **Sinh Java binding:** kiểm tra JAXB class, `JAXBElement`, marshalling/unmarshalling, tương thích `javax.*`/`jakarta.*` và runtime Spring-WS/CXF.
-7. **Kiểm thử tích hợp:** thử với client độc lập, SOAP fault, WS-Security, TLS, chứng chỉ, endpoint URI và schema validation thực tế.
-8. **Lập phương án versioning:** đánh giá mọi operation và đối tác dùng base/shared type trước khi thay đổi hợp đồng.
+1. **Lock down the XML contract first:** define global elements, QNames, ordering, required/optional fields, SOAP version, and WSDL.
+2. **Identify the business relationship:** if the new type is truly a variant of a stable base, consider extension; if you only want to reuse metadata, consider composition.
+3. **Constrain value domains with facets:** prefer simple type restriction for patterns, enums, and numeric ranges; use complex content restriction only when truly needed and verified across tooling.
+4. **Compile as XSD 1.0:** validate the schema and all imports/includes; never guess when using choice, wildcards, groups, or mixed content.
+5. **Test XML instances:** create valid/invalid samples covering missing fields, min/max bounds, sequence order, enums, `xsi:type`, and attribute namespaces.
+6. **Generate Java bindings:** inspect JAXB classes, `JAXBElement`, marshaling/unmarshaling, `javax.*`/`jakarta.*` compatibility, and Spring-WS/CXF runtime behavior.
+7. **Run integration tests:** test with independent clients, SOAP faults, WS-Security, TLS, certificates, endpoint URIs, and live schema validation.
+8. **Plan versioning:** evaluate every operation and partner using the base/shared type before altering the contract.
 
-| Bài toán | Giải pháp nên cân nhắc |
+| Problem | Design to Consider |
 |---|---|
-| Một request chuyên biệt cần thêm `orderId` sau `requestId` | `complexContent/extension` |
-| Mã đơn hàng phải đúng pattern/độ dài | `simpleType/restriction` |
-| Request chuyên biệt buộc `pageSize` có mặt và ≤100 | `complexContent/restriction` với type số hạn chế |
-| Nhiều dịch vụ dùng metadata chung, không có quan hệ subtype | Composition với `RequestMetadataType` |
-| Đối tác đã có WSDL/XSD chính thức | Giữ contract hiện hữu, không tự viết lại hierarchy |
-| Cần thêm trạng thái nghiệp vụ ngoài enum cũ | Đánh giá tác động client và version, không dùng restriction để mở rộng tập |
+| A specialized request adds `orderId` after `requestId` | `complexContent/extension` |
+| Order ID must match a pattern/length | `simpleType/restriction` |
+| A specialized request requires `pageSize` present and ≤100 | `complexContent/restriction` with a restricted numeric type |
+| Multiple services share metadata without a subtype relationship | Composition with `RequestMetadataType` |
+| Partner already published official WSDL/XSD | Preserve the existing contract instead of rewriting the hierarchy |
+| Need to add new business statuses beyond an existing enum | Evaluate client compatibility and versioning; do not use restriction to expand a value set |
 
-## 14. Bài tập thực hành có đáp án
+## 14. Practice Exercises with Answers
 
-### Bài 1 — Thứ tự phần tử
+### Exercise 1 — Element Ordering
 
-Base type có `requestId`; derived extension thêm `customerId` rồi `orderId` trong `xs:sequence`. Client gửi thứ tự `orderId`, `requestId`, `customerId`. Request hợp lệ không?
+A base type contains `requestId`; a derived extension adds `customerId` then `orderId` in `xs:sequence`. A client sends `orderId`, `requestId`, `customerId`. Is the request valid?
 
-**Đáp án:** Không. Cấu trúc derived gồm sequence base trước, sau đó sequence extension, nên phải là `requestId`, `customerId`, `orderId`.
+**Answer:** No. The derived structure consists of the base sequence first, followed by the extension sequence, so the required order is `requestId`, `customerId`, `orderId`.
 
-### Bài 2 — Hạn chế số
+### Exercise 2 — Numeric Restriction
 
-Base cho phép `pageSize` là `xs:positiveInteger` tùy chọn. Derived yêu cầu field đó bắt buộc và ≤100. Cách nào phù hợp?
+The base type allows optional `pageSize` as `xs:positiveInteger`. The derived type requires it to be mandatory and ≤100. Which approach fits?
 
-**Đáp án:** Complex content restriction có thể siết `minOccurs` từ 0 thành 1 và dùng simple type dẫn xuất từ `xs:positiveInteger` với facet `maxInclusive="100"`. Phải khai báo lại đúng các particle và dùng validator kiểm tra schema.
+**Answer:** Complex content restriction can tighten `minOccurs` from 0 to 1 and narrow the type to a simple type derived from `xs:positiveInteger` with `maxInclusive="100"`. Redeclare particles accurately and verify with a schema validator.
 
-### Bài 3 — JAXB và facet
+### Exercise 3 — JAXB and Facets
 
-Java setter nhận `pageSize=200` dù XSD hạn chế tối đa 100. Điều này chứng minh XSD sai?
+A Java setter accepts `pageSize=200` even though the XSD caps it at 100. Does that prove the XSD is broken?
 
-**Đáp án:** Không. Setter không bảo đảm facet validation. Cần chạy XSD validation cho XML nhận/gửi và kiểm tra nghiệp vụ riêng.
+**Answer:** No. Setters do not enforce facet validation. Run XSD validation on incoming/outgoing XML and add separate business validation.
 
-### Bài 4 — Tương thích hai chiều
+### Exercise 4 — Two-Way Compatibility
 
-Schema v2 thêm `tenantId` optional vào base type. Client v1 vẫn gửi được request cho server v2. Đã có thể tuyên bố hoàn toàn tương thích chưa?
+Schema v2 adds an optional `tenantId` to the base type. Client v1 can still send requests to server v2. Can you declare full compatibility?
 
-**Đáp án:** Chưa. Client v1 có thể từ chối response v2 chứa field lạ, hoặc gặp lỗi với derived type/`xsi:type` mới. Cần kiểm thử wire format, schema cũ/mới, SOAP Fault và WS-Security.
+**Answer:** Not yet. Client v1 may reject v2 responses carrying the unknown field, or fail on new derived types/`xsi:type`. Test wire formats, old/new schemas, SOAP Faults, and WS-Security.
 
-### Bài 5 — Tránh kế thừa không cần thiết
+### Exercise 5 — Avoiding Unnecessary Inheritance
 
-Ba SOAP service thanh toán, CRM và kho cùng có `traceId` nhưng không cùng bản chất nghiệp vụ. Có nhất thiết tạo `EnterpriseBaseRequest`?
+Three SOAP services—payments, CRM, and inventory—all include `traceId` but represent unrelated business concepts. Must you create `EnterpriseBaseRequest`?
 
-**Đáp án:** Không. Composition qua `RequestMetadataType` thường diễn đạt quan hệ “has-a” rõ hơn và giúp quản lý cấu trúc XML trực quan, dù việc thay đổi shared type vẫn cần versioning.
+**Answer:** No. Composition via `RequestMetadataType` expresses "has-a" more cleanly and keeps XML structure intuitive, though changing the shared type still requires versioning discipline.
 
-## 15. Checklist trước khi công bố XSD/WSDL
+## 15. Pre-Release Checklist for XSD/WSDL
 
-- [ ] Global element và named type có QName, namespace rõ ràng; `wsdl:part` trỏ đúng payload element.
-- [ ] Extension giữ cấu trúc inherited, đúng thứ tự `xs:sequence` và attribute namespace.
-- [ ] Restriction siết ràng buộc hợp lệ, không thêm dữ liệu ngoài phần base cho phép.
-- [ ] XSD validator chấp nhận mẫu hợp lệ và từ chối mẫu sai về enum, facet, occurrence, thứ tự.
-- [ ] Mọi schema import/include được giải quyết đúng, đặc biệt khi hợp đồng chia nhiều file.
-- [ ] JAXB model và SOAP client được sinh từ đúng phiên bản schema; marshal/unmarshal đúng XML.
-- [ ] Spring-WS endpoint dispatch theo QName của payload root, validation và SOAP Fault hoạt động.
-- [ ] Đã kiểm tra mọi derived type khi base type thay đổi; có kế hoạch migration/version nếu breaking.
-- [ ] Có thử tích hợp với client độc lập, WS-SecurityPolicy, chứng chỉ, TLS và giới hạn XML parser.
-- [ ] Không nhầm schema validation với business authorization hoặc các kiểm tra nghiệp vụ khác.
+- [ ] Global elements and named types have clear QNames and namespaces; `wsdl:part` points to the right payload element.
+- [ ] Extensions preserve inherited structure, `xs:sequence` order, and attribute namespaces.
+- [ ] Restrictions tighten constraints validly without adding content outside what the base permits.
+- [ ] XSD validator accepts valid samples and rejects violations of enum, facet, occurrence, and order.
+- [ ] All schema imports/includes resolve cleanly, especially across multi-file contracts.
+- [ ] JAXB models and SOAP clients are generated from the exact schema version and marshal/unmarshal valid XML.
+- [ ] Spring-WS endpoint dispatches on payload root QName, with validation and SOAP Fault handling verified.
+- [ ] Every derived type was checked when base types changed, with a migration/versioning plan for breaking edits.
+- [ ] Integration tested with independent clients, WS-SecurityPolicy, certificates, TLS, and XML parser limits.
+- [ ] Schema validation is never confused with business authorization or domain checks.
 
-**Ghi nhớ:** `xs:extension` thêm cấu trúc vào một kiểu cơ sở; `xs:restriction` làm chặt tập XML được chấp nhận. Trong Spring Web Services, mục tiêu cao nhất của thiết kế XSD không phải giảm lặp Java, mà là bảo toàn một **hợp đồng SOAP rõ ràng, kiểm chứng được và tương thích với client** qua nhiều vòng phát triển.
+**Key takeaway:** `xs:extension` adds structure to a base type; `xs:restriction` tightens the set of valid XML instances. In Spring Web Services, the primary goal of XSD design is not reducing Java boilerplate, but preserving a **clear, verifiable, and client-compatible SOAP contract** across releases.

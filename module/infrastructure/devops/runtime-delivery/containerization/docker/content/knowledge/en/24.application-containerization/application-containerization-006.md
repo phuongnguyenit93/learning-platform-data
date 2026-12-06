@@ -1,74 +1,74 @@
-# Đóng gói dịch vụ Java: môi trường chạy, bộ nhớ và tín hiệu dừng
+# Packaging Java Services: Runtime Environment, Memory, and Stop Signals
 
-Đóng gói một dịch vụ Java vào Docker không chỉ là đặt file `.jar` vào image rồi chạy `java -jar`. Một image có thể build thành công nhưng vẫn gặp lỗi production vì **JVM không nhận đúng giới hạn RAM**, **tiến trình Java không nhận được SIGTERM**, **ứng dụng chưa kịp hoàn tất request trước SIGKILL**, hoặc image runtime thiếu chứng chỉ CA, native library hay quyền ghi thư mục tạm.
+Packaging a Java service into Docker takes more than dropping a `.jar` into an image and running `java -jar`. An image can build cleanly yet fail in production because **the JVM does not see accurate RAM limits**, **the Java process never receives `SIGTERM`**, **requests fail to drain before `SIGKILL`**, or the runtime image lacks CA certificates, native libraries, or writable temp directory permissions.
 
-Ba câu hỏi quyết định chất lượng container Java là:
+Three questions decide the quality of a Java container:
 
-1. **Môi trường chạy:** Ta cần JDK để biên dịch hay chỉ cần JRE/custom runtime để thực thi? JAR, Java version, kiến trúc CPU, CA certificates và quyền người dùng đã phù hợp chưa?
-2. **Bộ nhớ:** Docker giới hạn bộ nhớ của **toàn bộ container**, còn `-Xmx` và `-XX:MaxRAMPercentage` chỉ điều chỉnh một phần đáng kể là **Java heap**. Những vùng native memory còn lại sẽ lấy từ đâu?
-3. **Dừng ứng dụng:** Khi Docker gửi `SIGTERM`, Java có trực tiếp nhận tín hiệu không? Shutdown hook, kết nối đang xử lý, thread pool và `stop_grace_period` có phối hợp để dừng an toàn không?
+1. **Runtime environment:** Do we need a JDK to compile or only a JRE/custom runtime to execute? Are the JAR, Java version, CPU architecture, CA certificates, and user permissions aligned?
+2. **Memory:** Docker constrains the memory of **the entire container**, whereas `-Xmx` and `-XX:MaxRAMPercentage` tune primarily the **Java heap**. Where does the rest of the JVM's native memory come from?
+3. **Stopping the app:** When Docker sends `SIGTERM`, does Java receive the signal directly? Do shutdown hooks, active connections, thread pools, and `stop_grace_period` work together for a safe stop?
 
-Bài thuộc chương **Container hóa ứng dụng** của module Docker, kết nối Dockerfile, multi-stage builds, Docker Engine, cgroups, port publishing, Compose và bảo mật vận hành. Bạn sẽ xây một **dịch vụ HTTP Java 21 hoàn chỉnh chỉ dùng thư viện chuẩn**, biên dịch thành JAR trong Docker, quan sát RAM và thực hành dừng container đang có request.
+This lesson belongs to the **Application Containerization** chapter of the Docker module, linking Dockerfiles, multi-stage builds, Docker Engine, cgroups, port publishing, Compose, and operational security. You will build a **complete Java 21 HTTP service using only the standard library**, compile it into a JAR inside Docker, inspect RAM limits, and practice stopping a container with in-flight requests.
 
-> **Phạm vi bài lab:** Docker Engine/Docker Desktop chạy Linux containers; dùng shell Bash trên máy có Docker CLI. Ví dụ chọn `eclipse-temurin:21-jdk-jammy` và `eclipse-temurin:21-jre-jammy` để có cùng Java major version. Chỉ thao tác trên image/container mang tiền tố `java-lab-`. Không cần Maven, Gradle hay tài khoản registry riêng để làm lab tự chứa.
+> **Lab scope:** Docker Engine / Docker Desktop running Linux containers; Bash shell with Docker CLI. Examples select `eclipse-temurin:21-jdk-jammy` and `eclipse-temurin:21-jre-jammy` to match major Java versions. Operate strictly on images/containers prefixed with `java-lab-`. Neither Maven, Gradle, nor private registry accounts are required for this self-contained lab.
 
-## 1. Mô hình build và runtime của ứng dụng Java
+## 1. Build and Runtime Model for Java Applications
 
-Trong hệ sinh thái Java, code thường được biên dịch bằng **JDK** thành bytecode (`.class`), sau đó đóng gói thành JAR/WAR hoặc các artifact tương ứng. Để **chạy** ứng dụng, cần JVM và những module/runtime libraries mà bytecode và thư viện phụ thuộc sử dụng.
+In the Java ecosystem, source code is compiled by the **JDK** into bytecode (`.class`), then packaged into a JAR/WAR or equivalent artifact. To **run** the app, you need a JVM plus the modules and runtime libraries used by your bytecode and dependencies.
 
 ```mermaid
 flowchart LR
-    SRC["Source Java<br/>.java + dependencies"] --> B["Build stage<br/>JDK 21, compiler, jar tool"]
-    B --> TEST["Compile, test,<br/>đóng gói artifact"]
-    TEST --> JAR["service.jar<br/>bytecode và resources"]
+    SRC["Java source<br/>.java + dependencies"] --> B["Build stage<br/>JDK 21, compiler, jar tool"]
+    B --> TEST["Compile, test,<br/>package artifact"]
+    TEST --> JAR["service.jar<br/>bytecode and resources"]
     JAR --> RT["Runtime stage<br/>JRE 21 + CA + OS libs"]
     RT --> APP["java -jar /app/service.jar<br/>container process"]
-    APP --> OBS["Logs, health, metrics,<br/>SIGTERM và shutdown"]
+    APP --> OBS["Logs, health, metrics,<br/>SIGTERM and shutdown"]
 ```
 
-Điểm cần giữ tách biệt: **build-time dependencies** (compiler, Maven/Gradle, test tooling, caches) không nhất thiết phải có trong final image. Docker multi-stage cho phép `COPY --from=build` đúng artifact sang runtime stage, giảm bề mặt tấn công và dung lượng tải xuống.
+Key boundary: **build-time dependencies** (compiler, Maven/Gradle, test tools, caches) do not belong in the final image. Docker multi-stage builds let you `COPY --from=build` only the runnable artifact into the runtime stage, shrinking attack surface and download size.
 
-### 1.1. JDK, JRE, custom runtime khác nhau ở đâu?
+### 1.1. How Do JDK, JRE, and Custom Runtimes Differ?
 
-| Loại môi trường | Có gì? | Dùng trong trường hợp |
+| Environment Type | Contents | When to Use |
 | --- | --- | --- |
-| JDK image | JVM, compiler `javac`, `jar` và công cụ phát triển/chẩn đoán | Stage biên dịch, test, debug có chủ đích |
-| JRE image | JVM, runtime libraries để thực thi ứng dụng; không giả định có compiler/đầy đủ công cụ JDK | Final runtime cho phần lớn JAR tương thích |
-| Runtime thu gọn bằng `jlink` | Những Java modules được chọn cho ứng dụng | Image nhỏ hơn khi đã phân tích module dependencies và kiểm thử đủ |
-| Native executable | Binary biên dịch ahead-of-time bằng công nghệ hỗ trợ | Có đặc điểm startup/heap/GC khác JVM thông thường; ngoài phạm vi lab |
+| JDK image | JVM, `javac` compiler, `jar`, dev/diagnostic tools | Compile, test, and intentional debug stages |
+| JRE image | JVM and runtime libraries to execute apps; do not assume compiler/full JDK tools exist | Final runtime for most compatible JARs |
+| `jlink` custom runtime | Only the Java modules needed by the app | Smaller images after analyzing module dependencies and testing thoroughly |
+| Native executable | Ahead-of-time compiled binary via supported tooling | Different startup/heap/GC characteristics from standard JVM; outside lab scope |
 
-**Cùng major Java version chưa đủ:** Cần kiểm tra bytecode target, thư viện native và kiến trúc `linux/amd64`/`linux/arm64`. Ví dụ bytecode biên dịch cho Java 21 không thể chạy trên Java 17; lỗi điển hình là `UnsupportedClassVersionError`. Không dùng `latest` mà thiếu kiểm soát version trong pipeline production.
+**Matching major Java versions alone is not enough:** check bytecode targets, native libraries, and `linux/amd64` vs. `linux/arm64`. Bytecode compiled for Java 21 cannot run on Java 17 (producing `UnsupportedClassVersionError`). Never use unpinned `latest` tags in production pipelines.
 
-### 1.2. Vì sao không nên ship nguyên build environment?
+### 1.2. Why Avoid Shipping the Full Build Environment?
 
-Nếu final image chứa JDK, Maven cache, source, test reports và credentials từng dùng tải dependency, image có thể lớn và tăng nguy cơ lộ thông tin. Multi-stage giúp **chỉ chuyển artifact cần chạy**. Tuy nhiên, builder cache, build logs và registry vẫn cần kiểm soát; không nhúng private token vào `ARG`/`ENV` hay Dockerfile layers.
+Shipping the JDK, Maven caches, source code, test reports, and dependency-fetch credentials bloats images and increases information-disclosure risk. Multi-stage builds **transfer only the runtime artifact**. Still, builder caches, build logs, and registries require access controls; never bake private tokens into `ARG`, `ENV`, or Dockerfile layers.
 
-## 2. Docker image Java tốt cần đáp ứng những gì?
+## 2. Requirements for a Well-Built Java Docker Image
 
-| Nhóm | Tiêu chí |
+| Area | Criterion |
 | --- | --- |
-| Runtime | Base image có Java version/OS/architecture phù hợp, runtime modules và CA trust store cần thiết |
-| Artifact | JAR đã build và kiểm thử; đường dẫn rõ, không dùng wildcard mơ hồ khi khởi động |
-| Quyền | Chạy ứng dụng bằng **user không phải root**, chỉ cho phép ghi nơi thực sự cần |
-| Process | Java nhận được signal: dùng `ENTRYPOINT` dạng JSON/exec, tránh shell đứng giữa |
-| Memory | Docker memory limit + JVM heap/native memory được đo và điều chỉnh cùng nhau |
-| Startup/health | Cổng lắng nghe đúng interface, readiness/health probe thích hợp |
-| Shutdown | SIGTERM → ngừng nhận việc mới → hoàn tất việc đang làm → thoát trước SIGKILL |
-| Logs | Ghi stdout/stderr để Docker logging driver thu thập; không dựa vào filesystem tạm cho log quan trọng |
-| Supply chain | Base image được cập nhật, dependency audit, SBOM/provenance theo quy trình và pin digest khi phát hành |
-| Operations | Kiểm thử `docker stop`, restart, OOM, resource constraints, Compose và rollback |
+| Runtime | Base image with matching Java version/OS/architecture, required modules, and CA trust store |
+| Artifact | Built and tested JAR; explicit launch path without ambiguous wildcards |
+| Permissions | Run as a **non-root user**, granting writes strictly where needed |
+| Process | Java receives signals: use JSON/exec-form `ENTRYPOINT`, avoiding intermediate shells |
+| Memory | Docker memory limit and JVM heap + native memory measured and tuned together |
+| Startup/health | Listen on the right interface; add appropriate readiness/health probes |
+| Shutdown | `SIGTERM` → stop accepting new work → drain in-flight work → exit before `SIGKILL` |
+| Logs | Stream to stdout/stderr for Docker logging driver; avoid relying on temp files for critical logs |
+| Supply chain | Patched base images, dependency audits, SBOM/provenance per workflow, digest pinning on release |
+| Operations | Test `docker stop`, restarts, OOMs, resource constraints, Compose, and rollbacks |
 
-**Quan trọng:** `EXPOSE` chỉ khai báo metadata cổng. Nó **không làm Java tự listen trên interface** và **không tự publish port ra host**. Trong container, server cần bind `0.0.0.0` (hoặc interface phù hợp) để container khác truy cập qua Docker network.
+**Important:** `EXPOSE` only documents port metadata. It **does not make Java listen on an interface** and **does not publish ports to the host**. Inside containers, servers normally bind `0.0.0.0` (or the target interface) so peers on Docker networks can connect.
 
-## 3. Dự án lab: một dịch vụ Java HTTP nhỏ có graceful shutdown
+## 3. Lab Project: A Small Java HTTP Service with Graceful Shutdown
 
-Ta sẽ viết class `GracefulServer` dùng **Java standard library `java.base`**. Nó nhận request `/health` và `/slow` qua `ServerSocket`, dùng thread pool xử lý, đăng ký shutdown hook và ngừng chấp nhận kết nối khi JVM nhận tín hiệu dừng.
+We will write `GracefulServer` using the **Java standard library (`java.base`)**. It serves `/health` and `/slow` over `ServerSocket`, processes requests on a thread pool, registers a shutdown hook, and stops accepting connections when the JVM receives a stop signal.
 
-**Lưu ý phạm vi kỹ thuật:** HTTP parser ở đây cố ý tối giản cho lab: chỉ phục vụ GET, không triển khai đầy đủ HTTP/1.1, TLS, request body, keep-alive, backpressure hoặc security hardening. Trong dịch vụ thật, dùng framework/server đã được kiểm thử như Spring Boot, Jetty, Undertow, Netty hoặc Java HTTP server phù hợp.
+**Technical scope note:** This HTTP parser is deliberately minimal for learning: GET only, without full HTTP/1.1 compliance, TLS, request bodies, keep-alive, backpressure, or security hardening. Production services must use proven servers/frameworks such as Spring Boot, Jetty, Undertow, Netty, or full HTTP servers.
 
-### 3.1. Tạo file GracefulServer.java
+### 3.1. Create `GracefulServer.java`
 
-Trong **một thư mục mới chỉ dành cho lab**, tạo `GracefulServer.java`:
+In **a new directory dedicated to this lab**, create `GracefulServer.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -186,17 +186,17 @@ public final class GracefulServer {
 }
 ```
 
-**Đọc ý nghĩa của đoạn code:**
+**Code walkthrough:**
 
-- `ServerSocket` bind `0.0.0.0` để service có thể nhận kết nối qua network của container.
-- `ExecutorService` xử lý request ở worker threads. `/slow` cố ý chờ khoảng 4 giây để mô phỏng một request chưa hoàn tất.
-- `addShutdownHook` đăng ký công việc thực thi khi JVM bắt đầu shutdown, trong đó **ngừng nhận request mới**, đóng listener và đợi các worker chạy xong tối đa **8 giây**.
-- Shutdown hook chạy khi JVM xử lý shutdown bình thường/SIGTERM theo cơ chế hỗ trợ. **SIGKILL không chạy hook**; kernel OOM kill cũng có thể cắt ngang công việc.
-- Pool đơn giản `newFixedThreadPool` có hàng đợi không giới hạn; **không bê nguyên cách quản lý tải của demo sang production**. Production cần giới hạn queue/concurrency, request timeout, overload control và graceful drain của HTTP framework.
+- `ServerSocket` binds `0.0.0.0` so the service accepts traffic over the container network.
+- `ExecutorService` dispatches requests onto worker threads; `/slow` intentionally sleeps ~4 seconds to simulate an in-flight request.
+- `addShutdownHook` runs when the JVM begins shutting down, **stopping new accepts**, closing the listener, and waiting up to **8 seconds** for workers to finish.
+- Shutdown hooks run on normal shutdown or `SIGTERM` where supported. **`SIGKILL` skips hooks**, and kernel OOM kills also interrupt work abruptly.
+- Simple `newFixedThreadPool` uses an unbounded queue; **never copy this demo's load handling to production**. Production needs bounded queues/concurrency, request timeouts, overload protection, and framework-managed graceful draining.
 
-### 3.2. .dockerignore tránh đưa rác vào build context
+### 3.2. `.dockerignore` Keeps Clutter Out of the Build Context
 
-Tạo file `.dockerignore` **trong thư mục bài lab của người học** với nội dung minh họa:
+Create `.dockerignore` **in your lab directory** with illustrative rules:
 
 ```dockerignore
 .git
@@ -209,11 +209,11 @@ build/
 .env
 ```
 
-`.dockerignore` giúp tránh đưa file không cần thiết vào build context. Nó **không** thay việc kiểm soát secrets ở source/CI và không bảo đảm mọi credential đều được lọc; hãy dùng secret mounts/SSH mounts của BuildKit khi thật sự cần xác thực ở bước build.
+`.dockerignore` prevents unnecessary files from entering the build context. It **does not** replace secret scanning in source/CI or guarantee filtering all credentials; use BuildKit secret or SSH mounts when builds genuinely require authentication.
 
-## 4. Dockerfile multi-stage: JDK để build, JRE để chạy
+## 4. Multi-Stage Dockerfile: JDK to Build, JRE to Run
 
-Tạo `Dockerfile` cùng thư mục với `GracefulServer.java`:
+Create `Dockerfile` alongside `GracefulServer.java`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -231,40 +231,40 @@ FROM eclipse-temurin:21-jre-jammy AS runtime
 WORKDIR /app
 COPY --from=build /out/service.jar /app/service.jar
 
-# UID/GID cố định, không cần root để chạy HTTP ở cổng 8080.
+# Fixed UID/GID; root is unnecessary for HTTP on port 8080.
 USER 10001:10001
 
-# Chỉ là metadata; docker run -p mới publish cổng.
+# Metadata only; docker run -p publishes the host port.
 EXPOSE 8080/tcp
 STOPSIGNAL SIGTERM
 
-# Java trực tiếp là tiến trình container; tránh shell đứng giữa.
+# Java runs directly as main container process; avoid an intermediate shell.
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=65.0", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/service.jar"]
 ```
 
-**Giải thích các dòng then chốt:**
+**Key lines explained:**
 
-| Cấu hình | Tác dụng | Điều cần nhớ |
+| Setting | Effect | Remember |
 | --- | --- | --- |
-| `FROM ...:21-jdk-jammy AS build` | Có `javac` và `jar` | Dùng để tạo artifact, không nhất thiết ship |
-| `jar --main-class GracefulServer` | Tạo manifest xác định main class | Để `java -jar` khởi chạy đúng |
-| `FROM ...:21-jre-jammy` | Image cuối có Java runtime 21 | Không phụ thuộc có compiler hoặc debug tools |
-| `COPY --from=build` | Chỉ mang JAR sang runtime | Không mang source/compiler vào final image |
-| `USER 10001:10001` | Chạy bằng non-root UID/GID | App phải đọc được JAR, ghi được nơi cần |
-| `-XX:MaxRAMPercentage=65.0` | Tham khảo giới hạn maximum heap theo memory JVM thấy | **Không giới hạn toàn bộ RSS ở 65%** |
-| `-XX:+ExitOnOutOfMemoryError` | Yêu cầu JVM thoát khi phát sinh Java OOME | Không ngăn kernel OOM kill; app cần giám sát/restart policy |
-| `STOPSIGNAL SIGTERM` | Xác định stop signal dự kiến | Không thay thế shutdown hook/app cleanup |
-| `ENTRYPOINT ["java", ...]` | Exec form, không có shell bao | Java có cơ hội nhận signal trực tiếp |
+| `FROM ...:21-jdk-jammy AS build` | Provides `javac` and `jar` | Builds the artifact; not shipped |
+| `jar --main-class GracefulServer` | Writes `Main-Class` into manifest | Lets `java -jar` launch directly |
+| `FROM ...:21-jre-jammy` | Final image has Java 21 runtime | Does not assume compiler or debug tools exist |
+| `COPY --from=build` | Transfers only the JAR to runtime | Keeps source and compiler out of final image |
+| `USER 10001:10001` | Runs as non-root UID/GID | App must be able to read JAR and write needed paths |
+| `-XX:MaxRAMPercentage=65.0` | Guides max heap sizing from JVM-visible memory | **Does not cap total RSS at 65%** |
+| `-XX:+ExitOnOutOfMemoryError` | Exits JVM on Java OOME | Does not stop kernel OOM kills; needs monitoring/restart policy |
+| `STOPSIGNAL SIGTERM` | Declares expected stop signal | Does not replace shutdown hooks or app cleanup |
+| `ENTRYPOINT ["java", ...]` | Exec form, no wrapper shell | Lets Java receive signals directly |
 
-**Vì sao chọn JRE 21?** Image build và image chạy dùng cùng Java major 21 để tránh lỗi bytecode version. Đây là **tag ví dụ**, tag có thể được cập nhật theo thời gian. Trong production nên quản trị bản vá Java/OS, xác minh multi-architecture và **pin image digest đã được duyệt** để build có tính tái lập. Đừng pin mãi một digest không vá lỗ hổng.
+**Why JRE 21?** Both build and runtime use Java major version 21 to avoid bytecode version mismatches. These tags are **examples** that update over time. In production, manage Java/OS patching, verify multi-architecture manifests, and **pin approved digests** for reproducible builds—while avoiding pinning an unpatched digest forever.
 
-### 4.1. Kiểm tra artifact không chỉ kiểm tra build xanh
+### 4.1. Verifying Artifacts Means More Than a Green Build
 
-Dockerfile tạo một JAR chứa class/resources đã biên dịch, có `Main-Class` trong manifest; không cần Maven vì demo không có dependencies bên ngoài. Nếu dùng Spring Boot, cách đóng gói sẽ khác: Maven/Gradle tạo executable JAR chứa dependencies, đôi khi dùng layered JAR và plugin riêng; không thay `jar` của bài lab vào project Spring Boot mà bỏ mất dependencies.
+This Dockerfile packages compiled classes into a JAR with a manifest `Main-Class`, needing no Maven since there are no external libraries. Spring Boot projects differ: Maven/Gradle produce executable fat or layered JARs bundling dependencies via dedicated plugins; never replace Spring Boot's packaging plugin with plain `jar` and drop dependencies.
 
-## 5. Build, chạy container và kiểm tra môi trường Java
+## 5. Build, Run Container, and Inspect the Java Environment
 
-Trong thư mục chứa ba file bài lab:
+From the directory holding the three lab files:
 
 ```bash
 docker build -t java-lab-service:1 .
@@ -280,15 +280,15 @@ docker logs java-lab-service
 curl --max-time 5 http://127.0.0.1:18088/health
 ```
 
-Kỳ vọng endpoint trả:
+Expected endpoint response:
 
 ```text
 ok
 ```
 
-`--memory=512m` đặt hard memory limit cho container (nếu backend hỗ trợ); `--cpus=1` đặt ngân sách CPU; `--stop-timeout=15` là thời gian chờ shutdown trước khi Docker buộc dừng container. Cổng host `18088` được bind **chỉ loopback** để hạn chế tiếp cận trong lab; bên trong container, app vẫn lắng nghe `8080`.
+`--memory=512m` sets a container hard memory limit (where supported); `--cpus=1` sets CPU budget; `--stop-timeout=15` sets the graceful stop window before forced termination. Host port `18088` binds **loopback only** for lab safety, while inside the container the app listens on `8080`.
 
-### 5.1. Kiểm tra JVM, UID và PID 1
+### 5.1. Inspect JVM, UID, and PID 1
 
 ```bash
 docker exec java-lab-service java -version
@@ -298,59 +298,59 @@ docker inspect --format '{{json .Config.Entrypoint}}' java-lab-service
 docker inspect --format 'memory={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}}' java-lab-service
 ```
 
-Kết quả dự kiến: Java 21 trong final image; UID/GID là `10001`; PID 1 có tên chương trình `java` khi không có init wrapper; `.Config.Entrypoint` là mảng JSON bắt đầu bằng `java`. Cấu hình CPU và memory hiển thị ở đơn vị Docker API (bytes, nanocpus).
+Expected: Java 21 in the final image; UID/GID `10001`; PID 1 command name `java` without an init wrapper; `.Config.Entrypoint` as a JSON array starting with `java`. CPU and memory appear in Docker API units (bytes and nanocpus).
 
-**Không cần shell để chạy ứng dụng**, nhưng image Ubuntu/Jammy được chọn có thể có shell cho bước kiểm tra. Nếu chuyển sang distroless hoặc `scratch`, lệnh `docker exec ... sh` có thể không hoạt động; đó không phải bằng chứng JVM bị lỗi.
+**No shell is needed to run the app**, though this Ubuntu/Jammy image happens to include one for inspection. If switching to distroless or `scratch`, `docker exec ... sh` will fail—not because the JVM is broken.
 
-### 5.2. Java runtime cần những thứ gì khác?
+### 5.2. What Else Does a Java Runtime Need?
 
-Tùy ứng dụng, cần kiểm tra:
+Depending on your app, verify:
 
-- **CA trust store và TLS:** HTTPS client trong Java cần certificates/truststore phù hợp; không tắt certificate verification để sửa lỗi.
-- **Timezone/locale/charset:** Ứng dụng nên xác định rõ cách lưu timestamp (thường UTC), mã hóa UTF-8 và timezone cần hiển thị.
-- **Native dependencies:** JNI, font libraries, OpenSSL/native transport, image processing có thể phụ thuộc Linux distro, glibc/musl và architecture.
-- **Writable directories:** Java/JVM hoặc framework có thể cần `/tmp`, heap dump path, cache, upload directories. User không phải root phải có quyền với từng path.
-- **Signals & PID 1:** Khi dùng shell wrapper, supervisor hay `init: true`, phải kiểm tra signal forwarding và reaping; không suy từ Dockerfile rằng Java luôn là PID 1 trong mọi cách deploy.
+- **CA trust store and TLS:** HTTPS clients need valid certificates/truststores; never disable certificate verification to bypass errors.
+- **Timezone/locale/charset:** Standardize timestamp storage (usually UTC), UTF-8 encoding, and display timezones.
+- **Native dependencies:** JNI, font packages, OpenSSL/native transports, and image libraries can depend on Linux distro, glibc vs. musl, and CPU architecture.
+- **Writable directories:** JVM/frameworks may write to `/tmp`, heap dump paths, caches, or uploads; the non-root user must have permissions on each.
+- **Signals & PID 1:** When using shell wrappers, supervisors, or `init: true`, verify signal forwarding and reaping rather than assuming Java is always PID 1 in every deployment.
 
-## 6. Docker memory limit khác Java heap limit
+## 6. Docker Memory Limit Is Not Java Heap Limit
 
-**Docker giới hạn cgroup memory của toàn bộ workload**, bao gồm nhiều vùng memory mà JVM sử dụng. `-Xmx` hoặc `-XX:MaxRAMPercentage` chỉ liên quan chủ yếu đến **Java heap**. Heap thấp hơn Docker limit không chứng minh container không thể OOM.
+**Docker caps cgroup memory for the entire workload**, covering every memory region the JVM allocates. `-Xmx` and `-XX:MaxRAMPercentage` govern primarily the **Java heap**. A heap smaller than the Docker limit does not prove the container cannot OOM.
 
 ```mermaid
 flowchart TB
-    C["Container memory hard limit<br/>ví dụ 512 MiB"] --> H["Java heap<br/>-Xmx hoặc MaxRAMPercentage"]
+    C["Container memory hard limit<br/>e.g. 512 MiB"] --> H["Java heap<br/>-Xmx or MaxRAMPercentage"]
     C --> M["Metaspace + class metadata"]
     C --> T["Thread stacks"]
     C --> N["Code cache / JIT / GC native structures"]
     C --> D["Direct buffers / JNI / native libraries"]
-    C --> F["Page cache, tmpfs, process phụ..."]
-    H --> G["Cộng dồn memory/cgroup accounting<br/>có thể đạt giới hạn trước khi heap đầy"]
+    C --> F["Page cache, tmpfs, auxiliary processes..."]
+    H --> G["Combined memory / cgroup accounting<br/>can hit limit before heap fills"]
     M --> G
     T --> G
     N --> G
     D --> G
     F --> G
-    G --> O["Memory pressure / kernel OOM kill<br/>nếu không reclaim được"]
+    G --> O["Memory pressure / kernel OOM kill<br/>if unreclaimable"]
 ```
 
-| Vùng/khái niệm | Điều chỉnh/thước đo | Vì sao quan trọng |
+| Region / Concept | Flag / Measurement | Why It Matters |
 | --- | --- | --- |
 | Java heap | `-Xms`, `-Xmx`, `-XX:MaxRAMPercentage` | Object allocations, GC |
-| Metaspace | `-XX:MaxMetaspaceSize` khi có lý do | Class metadata, classloaders, framework/plugin |
-| Thread stacks | `-Xss`, số lượng threads | Nhiều threads có thể tăng native memory đáng kể |
-| Direct buffers | `-XX:MaxDirectMemorySize`, thư viện NIO/Netty | Off-heap memory không nằm trong heap budget |
-| Code cache & GC structures | JVM tuning và profiling | JIT, compiler, GC cần native memory |
-| JNI/native libraries | OS/native allocations | Không thể thấy toàn bộ chỉ từ heap dump |
-| OS/container cache | cgroup metrics, RSS, file cache | Cách tính có thể khác cột `docker stats` |
-| Tmpfs/log buffers | Giới hạn tmpfs, cgroup, logging | Cũng sử dụng tài nguyên bộ nhớ theo cơ chế host |
+| Metaspace | `-XX:MaxMetaspaceSize` when warranted | Class metadata, classloaders, frameworks/plugins |
+| Thread stacks | `-Xss`, thread count | High thread counts consume substantial native memory |
+| Direct buffers | `-XX:MaxDirectMemorySize`, NIO/Netty libs | Off-heap memory outside the heap budget |
+| Code cache & GC structures | JVM tuning and profiling | JIT, compilers, and GC require native memory |
+| JNI/native libraries | OS/native allocations | Invisible in Java heap dumps |
+| OS/container cache | Cgroup metrics, RSS, page cache | Accounting can differ from `docker stats` column |
+| Tmpfs/log buffers | Tmpfs, cgroup, logging limits | Also charged to container memory |
 
-**Heap dump** chỉ phản ánh đối tượng và thông tin JVM liên quan heap, không phải bản đồ đầy đủ mọi vùng native memory. Khi kernel kill process vì cgroup OOM, JVM có thể **không có cơ hội tạo heap dump hoặc chạy shutdown hook**.
+**Heap dumps** capture heap objects, not a full map of native allocations. When the Linux kernel kills a process for cgroup OOM, the JVM may get **no chance to write a heap dump or run shutdown hooks**.
 
-### 6.1. Cgroup-aware JVM
+### 6.1. Cgroup-Aware JVM
 
-OpenJDK/HotSpot hiện đại (bao gồm Java 21) **bật `-XX:+UseContainerSupport` theo mặc định** trên Linux, để JVM đọc giới hạn memory/CPU được container cung cấp khi có hỗ trợ phù hợp. Không cần thêm cờ này như một cách “bật Docker” trong Java 21; quan trọng là **xác minh JVM và runtime đang thấy limit đúng**.
+Modern OpenJDK/HotSpot (including Java 21) **enables `-XX:+UseContainerSupport` by default** on Linux so the JVM detects container memory and CPU limits where supported. You do not add this flag to "turn on Docker" in Java 21; what matters is **verifying the JVM actually sees the expected limits**.
 
-Kiểm tra trong image/runtime đang dùng:
+Check in your target image/runtime:
 
 ```bash
 docker run --rm --memory=512m \
@@ -364,42 +364,42 @@ docker run --rm --memory=512m \
   | grep -E 'MaxHeapSize|MaxRAMPercentage|UseContainerSupport'
 ```
 
-`-XshowSettings:vm` có thể in **Max. Heap Size (Estimated)**. `-XX:+PrintFlagsFinal` cho thấy giá trị JVM flags theo thực tế. Không biến một con số trong ví dụ thành cam kết trên mọi JDK/architecture/heap mode; kiểm tra trên **đúng image và memory limit production**.
+`-XshowSettings:vm` prints **Max. Heap Size (Estimated)**. `-XX:+PrintFlagsFinal` prints effective JVM flag values. Never generalize a single number across every JDK, architecture, or heap mode; measure on **your exact image and production memory limit**.
 
-### 6.2. Công thức tham khảo để lập ngân sách RAM
+### 6.2. Preliminary RAM Budgeting Formula
 
-Ví dụ container được giới hạn `512 MiB`, cấu hình `-XX:MaxRAMPercentage=65.0`:
+Suppose a container has a `512 MiB` limit and `-XX:MaxRAMPercentage=65.0`:
 
 ```text
-Container memory limit (ví dụ): 512 MiB
-Java maximum heap ước tính:      512 × 65% = 332.8 MiB
-Phần chênh lý thuyết:             512 − 332.8 = 179.2 MiB
+Container memory limit (example): 512 MiB
+Estimated Java maximum heap:      512 × 65% = 332.8 MiB
+Theoretical headroom:             512 − 332.8 = 179.2 MiB
 
-Phần chênh KHÔNG phải RAM dành sẵn/bảo đảm cho native memory.
+Headroom is NOT reserved or guaranteed exclusively for native memory.
 ```
 
-Đây là **phép tính lập ngân sách sơ bộ**, không phải số liệu JVM đã đo. JVM sizing còn chịu ergonomics/đặc điểm nhỏ của heap, hệ điều hành, limit từ cgroup cha, library allocations và tình trạng tải. **65% chỉ là giá trị minh họa, không phải khuyến nghị cố định** cho mọi dịch vụ.
+This is a **rough budgeting estimate**, not measured JVM telemetry. JVM sizing also reflects ergonomics, small-heap heuristics, OS/parent cgroup limits, library allocations, and load. **65% is an illustrative value, not a fixed recommendation** for every service.
 
-Nếu ứng dụng dùng nhiều threads, Metaspace lớn, direct buffers hoặc JNI, phần native có thể vượt mức còn lại. Nếu chọn `-Xmx=480m` với container limit `512m`, native overhead rất dễ khiến cgroup OOM trước khi JVM báo `Java heap space`.
+If an app spawns many threads or uses heavy Metaspace, direct buffers, or JNI, native usage can exceed the remaining headroom. Setting `-Xmx=480m` inside a `512m` container almost invites a cgroup OOM kill before the JVM ever throws `Java heap space`.
 
-### 6.3. Xmx, Xms và MaxRAMPercentage
+### 6.3. `Xmx`, `Xms`, and `MaxRAMPercentage`
 
-| Thiết lập | Ý nghĩa | Khi nào dùng |
+| Setting | Meaning | When to Use |
 | --- | --- | --- |
-| Không đặt `-Xmx` hoặc percent | JVM chọn dựa trên ergonomics/container-aware memory | Thử nghiệm/khởi đầu nhưng cần quan sát thực |
-| `-Xmx384m` | Giới hạn heap tuyệt đối khoảng 384 MiB | Muốn kiểm soát heap rõ theo kích thước container |
-| `-Xms128m` | Mức heap ban đầu/tối thiểu theo JVM | Khi cần cân bằng startup và footprint |
-| `-XX:MaxRAMPercentage=65.0` | Maximum heap dựa trên % memory JVM thấy | Triển khai nhiều memory tiers nếu đã đo native headroom |
-| `-XX:InitialRAMPercentage=...` | Heap ban đầu theo % memory | Khi không ghi đè bằng `-Xms` |
-| `-XX:ActiveProcessorCount=2` | Điều chỉnh số CPU JVM dùng để tính ergonomics | Khi cần kiểm soát pool/GC threads theo benchmark |
+| Neither `-Xmx` nor percentage | JVM chooses via ergonomics/container-aware memory | Initial testing, paired with live monitoring |
+| `-Xmx384m` | Absolute max heap ~384 MiB | Explicit heap control per container size |
+| `-Xms128m` | Initial/minimum heap size | Balancing startup and memory footprint |
+| `-XX:MaxRAMPercentage=65.0` | Max heap as % of JVM-detected memory | Multi-tier sizing once native headroom is measured |
+| `-XX:InitialRAMPercentage=...` | Initial heap as % of memory | When not overridden by `-Xms` |
+| `-XX:ActiveProcessorCount=2` | Overrides CPU count for JVM ergonomics | Constraining pool/GC threads per benchmarks |
 
-Nếu đặt `-Xmx` cố định, nó sẽ **ghi đè việc suy maximum heap từ MaxRAMPercentage**. Đừng đặt cả hai rồi giả định JVM sẽ tự chọn giá trị nhỏ hơn theo một chính sách bạn chưa xác minh. Tương tự, `-Xms` điều khiển initial heap thay vì percent tương ứng.
+Setting an explicit `-Xmx` **overrides `MaxRAMPercentage`**. Never set both assuming the JVM picks the smaller one under some unverified rule. Likewise, `-Xms` overrides `InitialRAMPercentage`.
 
-**Memory limit ≠ reservation:** `--memory=512m` là hard limit; `--memory-reservation` là soft threshold khi có memory pressure. `--memory-swap` lại quản lý giới hạn RAM+swap theo giao diện Docker, phụ thuộc kernel và host swap; không dùng swap để thay RAM cho API cần độ trễ ổn định.
+**Memory limit ≠ reservation:** `--memory=512m` is a hard cap; `--memory-reservation` is a soft threshold under memory contention. `--memory-swap` governs combined RAM+swap via Docker flags depending on kernel/host swap; never rely on swap as RAM for latency-sensitive APIs.
 
-## 7. Quan sát RAM, GC và nguyên nhân container bị kill
+## 7. Observing RAM, GC, and Why Containers Get Killed
 
-### 7.1. Các lớp số liệu cần đối chiếu
+### 7.1. Metrics to Cross-Check
 
 ```bash
 docker stats --no-stream java-lab-service
@@ -411,7 +411,7 @@ docker inspect --format \
 docker logs --tail 100 java-lab-service
 ```
 
-Trong Linux cgroup v2, có thể đọc **nếu các file tồn tại**:
+On Linux cgroup v2, inspect **if these files exist**:
 
 ```bash
 docker exec java-lab-service sh -c '
@@ -422,47 +422,47 @@ docker exec java-lab-service sh -c '
   done'
 ```
 
-Cgroup v1 dùng tên file khác, Docker Desktop có Linux VM, rootless/parent cgroup cũng có thể hạn chế các controller. Không coi việc file `memory.peak` không có là “Docker không giới hạn bộ nhớ”.
+Cgroup v1 uses different paths; Docker Desktop uses a Linux VM; rootless/parent cgroups can restrict controllers. Absence of `memory.peak` does not mean "Docker isn't limiting memory."
 
-`docker stats` cung cấp tổng quan nhưng **không thay thế JVM heap/GC metrics**. Cột memory của Docker CLI trên Linux có thể được điều chỉnh cho cache; cgroup memory.current/RSS/heap used là những đại lượng khác nhau.
+`docker stats` gives an overview yet **does not replace JVM heap/GC metrics**. Docker's reported memory column on Linux adjusts for page cache; `memory.current`, RSS, and heap used measure different quantities.
 
-### 7.2. Bật log JVM để chẩn đoán trong môi trường thử nghiệm
+### 7.2. Enabling JVM Diagnostic Logs in Test Environments
 
-Cấu hình tham khảo bổ sung khi cần:
+Reference flags when needed:
 
 ```bash
-# Ví dụ dùng JVM trong container lab, không khởi chạy server.
+# Container lab example without starting the HTTP server.
 docker run --rm --memory=512m \
   eclipse-temurin:21-jre-jammy \
   java -Xlog:os+container=info -Xlog:gc*=info -version
 ```
 
-Trong ứng dụng thật, có thể điều chỉnh `-Xlog:gc*:stdout:time,uptime,level,tags` (cú pháp phụ thuộc version) để thu thập GC logs mà không cần ghi file không có quyền. Nếu bật Java Flight Recorder/JFR hoặc Native Memory Tracking, phải cân nhắc chi phí tài nguyên, quyền và nơi lưu artifact.
+In real apps, tune `-Xlog:gc*:stdout:time,uptime,level,tags` (syntax varies by Java version) to emit GC logs without needing writable files. Before enabling Java Flight Recorder (JFR) or Native Memory Tracking (NMT), evaluate overhead, permissions, and artifact storage.
 
-**Native Memory Tracking (NMT)** có thể giúp phân tích một phần memory native của HotSpot:
+**Native Memory Tracking (NMT)** helps break down HotSpot native regions:
 
 ```text
 -XX:NativeMemoryTracking=summary
 ```
 
-Nhưng công cụ `jcmd` thường thuộc **JDK**, không được bảo đảm có trong JRE runtime image tối giản. Để chẩn đoán chuyên sâu, dùng debug image/tooling đúng phiên bản/namespace và cơ chế hỗ trợ; không phải vì cần debug mà ship JDK/compiler vào tất cả production images.
+Remember `jcmd` usually ships in the **JDK**, not minimal JRE runtime images. Use approved debug images/tooling in the matching namespace rather than shipping JDK compilers into all production images.
 
-### 7.3. Phân biệt Java OOME với kernel OOM kill
+### 7.3. Distinguishing Java OOME from Kernel OOM Kill
 
-| Tình huống | Tín hiệu thường thấy | Hành động |
+| Scenario | Typical Signal | Action |
 | --- | --- | --- |
-| Java heap thiếu | `OutOfMemoryError: Java heap space`, JVM log/exception | Heap profiling, memory leak, GC, size/tải |
-| Direct buffer/native allocation thiếu | `OutOfMemoryError: Direct buffer memory` hoặc native allocation failure | Phân tích NIO/Netty/JNI/off-heap |
-| Thread stack/native memory | Không tạo được thread, native OOME hoặc resource error | Kiểm tra số thread, `-Xss`, ulimit/pids |
-| Kernel cgroup OOM kill | Container có thể thoát `137`, `OOMKilled=true`, memory.events OOM counter | Đọc memory events/host logs; rà soát **toàn bộ** RSS/native/heap |
-| Container bị `docker kill` / SIGKILL | Cũng có thể exit `137` | Không kết luận OOM chỉ từ 137 |
-| JVM có `ExitOnOutOfMemoryError` | JVM tự thoát khi gặp Java OOME | Restart policy có thể chạy lại nhưng không sửa memory leak |
+| Java heap exhausted | `OutOfMemoryError: Java heap space`, JVM logs/exceptions | Heap profiling, leak hunting, GC, sizing vs. load |
+| Direct buffer / native failure | `OutOfMemoryError: Direct buffer memory` or native alloc error | Analyze NIO/Netty/JNI/off-heap allocations |
+| Thread stack / native memory | Cannot spawn threads, native OOME, or resource error | Check thread count, `-Xss`, ulimit/pids |
+| Kernel cgroup OOM kill | Container exits `137`, `OOMKilled=true`, `memory.events` OOM count | Check memory events/host logs; audit **total** RSS/native/heap |
+| Killed via `docker kill` / `SIGKILL` | Can also exit `137` | Never conclude OOM from exit `137` alone |
+| JVM with `ExitOnOutOfMemoryError` | JVM exits on Java OOME | Restart policy revives container, does not fix memory leak |
 
-**Không dùng `--oom-kill-disable` hoặc tăng `-Xmx` vô điều kiện để “chữa” mọi OOM**. Cần đo working set, peak memory, native allocations, CPU/GC pressure và đặc điểm concurrency. Trên CI/shared host, không chạy stress test gây OOM chỉ để kiểm chứng điều này.
+**Never use `--oom-kill-disable` or blindly raise `-Xmx` to "cure" every OOM.** Measure working set, peak memory, native allocations, CPU/GC pressure, and concurrency. Never run OOM-inducing stress tests on shared hosts or CI runners.
 
-## 8. Tín hiệu dừng: từ docker stop đến Java shutdown hook
+## 8. Stop Signals: From `docker stop` to Java Shutdown Hooks
 
-Khi bạn gọi `docker stop` hoặc `docker compose stop`, Docker yêu cầu tiến trình container dừng bằng một stop signal (mặc định thường là `SIGTERM`, có thể được đổi bởi `STOPSIGNAL`/`stop_signal`). Sau một khoảng grace period, nếu container chưa thoát, Docker có thể dùng **`SIGKILL`** để kết thúc cưỡng bức.
+When you run `docker stop` or `docker compose stop`, Docker sends a stop signal to the container process (default `SIGTERM`, configurable via `STOPSIGNAL`/`stop_signal`). After a grace period, if the container has not exited, Docker can send **`SIGKILL`** to terminate it forcibly.
 
 ```mermaid
 sequenceDiagram
@@ -473,65 +473,65 @@ sequenceDiagram
     participant W as Worker threads
     O->>D: docker stop --time 15
     D->>J: SIGTERM
-    J->>H: JVM bắt đầu shutdown
-    H->>J: Đóng ServerSocket<br/>ngừng nhận request
+    J->>H: JVM begins shutdown
+    H->>J: Close ServerSocket<br/>stop accepting requests
     H->>W: ExecutorService.shutdown()
-    W-->>H: Hoàn tất request còn chạy
-    H-->>J: Hook kết thúc trước deadline
-    J-->>D: Process thoát
-    alt Quá timeout hoặc treo
-      D->>J: SIGKILL (không chạy hook)
+    W-->>H: Finish in-flight requests
+    H-->>J: Hook finishes before deadline
+    J-->>D: Process exits
+    alt Exceeds timeout or hangs
+      D->>J: SIGKILL (hooks do not run)
     end
 ```
 
-**Graceful shutdown** cần hai phía cùng đúng: Docker cho đủ thời gian và ứng dụng chủ động dừng hợp lệ. Chỉ tăng `stop_grace_period` nhưng app không xử lý shutdown hoặc không forward signal thì không giải quyết nguyên nhân.
+**Graceful shutdown** takes both sides working properly: Docker must grant enough grace time, and the app must actively drain and exit. Raising `stop_grace_period` alone accomplishes nothing if the app ignores signals or never receives them.
 
-### 8.1. Vì sao PID 1 quan trọng?
+### 8.1. Why Does PID 1 Matter?
 
-Trong container, tiến trình chính ở **PID 1 của PID namespace** có cách nhận signal và thu hoạch zombie processes đặc biệt. Ví dụ trong Dockerfile:
+Inside a container, the main process at **PID 1 of its PID namespace** has special signal and zombie-reaping behavior. In a Dockerfile:
 
 ```dockerfile
-# NÊN: exec form, Java chạy trực tiếp.
+# RECOMMENDED: exec form, Java runs directly.
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ```
 
-So với:
+Compared with:
 
 ```dockerfile
-# DỄ GÂY LỖI: shell form tạo /bin/sh -c ở giữa.
+# ERROR-PRONE: shell form inserts /bin/sh -c in between.
 ENTRYPOINT java -jar /app/service.jar
 ```
 
-Ở shell form, shell có thể trở thành PID 1 và **không forward SIGTERM** đúng cách cho Java con, khiến Docker phải đợi hết timeout rồi kill. Tương tự trong script entrypoint:
+With shell form, the shell can become PID 1 and **fail to forward `SIGTERM`** cleanly to the child Java process, leaving Docker to wait out the timeout and kill it. Similarly, in an entrypoint script:
 
 ```sh
 #!/bin/sh
 set -e
-# Thực hiện setup thật ngắn, rồi thay shell bằng Java.
+# Minimal setup, then replace the shell with Java.
 exec java -jar /app/service.jar
 ```
 
-`exec` thay shell bằng Java trong **cùng process**, nên Java nhận signal trực tiếp. Nếu dùng init wrapper (`docker run --init` hoặc Compose `init: true`), init có thể làm PID 1 và forward signal/reap zombie; đây cũng là cách hợp lệ nhưng phải kiểm tra setup thực tế.
+`exec` replaces the shell with Java in the **same process**, so Java receives signals directly. If using an init wrapper (`docker run --init` or Compose `init: true`), init becomes PID 1 to forward signals and reap zombies; that is also valid when verified in your setup.
 
-### 8.2. STOPSIGNAL, stop timeout và shutdown hook
+### 8.2. `STOPSIGNAL`, Stop Timeout, and Shutdown Hooks
 
-| Mảnh ghép | Vị trí cấu hình | Vai trò |
+| Piece | Where Configured | Role |
 | --- | --- | --- |
-| `STOPSIGNAL SIGTERM` | Dockerfile | Chọn signal khi Docker yêu cầu stop |
-| `--stop-timeout 15` | `docker run` | Thời gian chờ container stop theo cấu hình tạo container |
-| `docker stop -t 15` | Docker CLI | Timeout cho lần stop cụ thể |
-| `stop_signal: SIGTERM` | Compose service | Chọn stop signal |
-| `stop_grace_period: 15s` | Compose service | Thời gian chờ trước khi cưỡng bức |
-| `Runtime.addShutdownHook` | Java application | Đóng server, drain công việc, cleanup |
-| Framework shutdown hook | Spring Boot/Netty/Jetty/... | Cơ chế lifecycle đã tích hợp cần cấu hình/đo thời gian |
+| `STOPSIGNAL SIGTERM` | Dockerfile | Selects signal sent when Docker stops the container |
+| `--stop-timeout 15` | `docker run` | Container stop grace timeout configured at creation |
+| `docker stop -t 15` | Docker CLI | Timeout for a specific stop invocation |
+| `stop_signal: SIGTERM` | Compose service | Selects stop signal |
+| `stop_grace_period: 15s` | Compose service | Wait time before forced termination |
+| `Runtime.addShutdownHook` | Java application | Closes server, drains work, runs cleanup |
+| Framework shutdown hook | Spring Boot/Netty/Jetty/... | Built-in lifecycle hooks requiring config and timing measurement |
 
-Ví dụ bài lab: hook chờ worker tối đa **8 giây**, Docker đợi **15 giây** để có thời gian đệm cho JVM khởi động hook, log flush và thoát. Đây không phải SLA universal: các request đang xử lý có thể dài hơn 8 giây, và việc dừng khi có phụ thuộc bên ngoài treo cần giới hạn timeout riêng.
+In this lab, the hook waits up to **8 seconds** for workers, while Docker waits **15 seconds**, leaving buffer for JVM hook startup, log flushing, and exit. This is not a universal SLA: real requests can exceed 8 seconds, and hanging external dependencies require bounded timeouts.
 
-## 9. Bài lab dừng Java khi request vẫn đang xử lý
+## 9. Lab: Stopping Java While Requests Are In Flight
 
-### 9.1. Quan sát stop bình thường
+### 9.1. Observe a Normal Stop
 
-Khi `java-lab-service` đang chạy:
+With `java-lab-service` running:
 
 ```bash
 docker stop -t 15 java-lab-service
@@ -541,46 +541,46 @@ docker inspect --format \
   java-lab-service
 ```
 
-Trong log thường có:
+Logs typically show:
 
 ```text
 shutdown requested: stop accepting
 shutdown hook complete
 ```
 
-Kết quả thời gian và exit code phụ thuộc nền tảng/JVM/signal; **đừng ép kết luận graceful chỉ từ mã thoát 0 hoặc 143**. Đối chiếu log của hook, thời gian stop, request còn đang xử lý, Docker inspect và ứng dụng.
+Timing and exit codes vary by platform, JVM, and signal; **never judge graceful shutdown solely from exit code `0` or `143`**. Cross-check hook logs, stop duration, in-flight requests, `docker inspect`, and application state.
 
-Khởi động lại container cũ để thử lần nữa:
+Start the existing container again for the next test:
 
 ```bash
 docker start java-lab-service
 curl --max-time 5 http://127.0.0.1:18088/health
 ```
 
-`docker start` dùng lại container đã tạo; không cần build lại image và không cập nhật Dockerfile. Nếu cần áp dụng image/cấu hình mới, phải recreate container hoặc dùng Compose `up` theo quy trình.
+`docker start` reuses the existing container without rebuilding the image or rereading Dockerfile edits. To apply a new image or config, recreate the container or use Compose `up`.
 
-### 9.2. Thử một request /slow và dừng có kiểm soát
+### 9.2. Send a `/slow` Request and Stop Cleanly
 
-Mở **hai terminal**.
+Open **two terminals**.
 
-Terminal A (gửi request tốn khoảng 4 giây):
+Terminal A (sends a ~4-second request):
 
 ```bash
 curl --max-time 10 -v http://127.0.0.1:18088/slow
 ```
 
-Trong khi request đang xử lý, terminal B:
+While the request is in flight, in Terminal B:
 
 ```bash
 docker stop -t 15 java-lab-service
 docker logs --tail 50 java-lab-service
 ```
 
-Nếu `curl` đã kết nối và request đi vào worker **trước khi SIGTERM**, hook đợi worker hoàn tất (tối đa 8 giây trong ví dụ), nên client **có cơ hội nhận** `slow-work-complete`. Nếu dừng quá sớm trước khi server nhận request hoặc hệ thống chậm bất thường, kết quả có thể là connection failure; đây là race timing cần ghi nhận, không nên tô vẽ thành bảo đảm tuyệt đối.
+If `curl` connected and the worker picked up the request **before `SIGTERM`**, the hook waits for the worker (up to 8 seconds here), giving the client a chance to receive `slow-work-complete`. If you stop too early before the server accepts the connection or the host stalls, the connection can fail; note this timing race rather than treating it as an absolute guarantee.
 
-**Câu hỏi kiểm tra:** Vì sao `docker kill --signal=SIGKILL` lại khác `docker stop`? Vì SIGKILL không cho JVM chạy shutdown hooks hoặc flush trạng thái một cách có kiểm soát.
+**Check question:** Why does `docker kill --signal=SIGKILL` differ from `docker stop`? Because `SIGKILL` prevents the JVM from running shutdown hooks or flushing state gracefully.
 
-### 9.3. Xác minh exit code và nguyên nhân
+### 9.3. Verify Exit Code and Cause
 
 ```bash
 docker inspect --format \
@@ -589,11 +589,11 @@ docker inspect --format \
 docker logs java-lab-service
 ```
 
-`137` thường biểu diễn SIGKILL, có thể do OOM kill **hoặc** dừng cưỡng bức. `143` thường liên quan SIGTERM trong nhiều môi trường Java/Linux, không tự chứng minh hook đã làm xong mọi công việc. Để đánh giá graceful shutdown, cần nhìn **request success, logs, transaction state, deadline và Docker/kernel events**.
+`137` typically denotes `SIGKILL`, either from an OOM kill **or** a forced stop. `143` typically relates to `SIGTERM` in many Java/Linux setups without proving hooks finished everything. Judge graceful shutdown by **request completion, logs, transaction state, deadlines, and Docker/kernel events**.
 
-## 10. Docker Compose cho dịch vụ Java
+## 10. Docker Compose for Java Services
 
-Tạo `compose.yaml` trong **cùng thư mục bài lab có Dockerfile**:
+Create `compose.yaml` in the **same lab directory as `Dockerfile`**:
 
 ```yaml
 services:
@@ -611,9 +611,9 @@ services:
     restart: unless-stopped
 ```
 
-**Lưu ý:** Dịch vụ Compose này dùng host port `18089`, khác `18088` của container chạy bằng `docker run`, để tránh xung đột nếu cả hai đang chạy. `mem_limit: 512m` là hard memory limit theo Compose/Engine support; `cpus` ràng buộc CPU; `stop_grace_period` chỉ đặt khoảng chờ trước khi Docker cưỡng bức dừng.
+**Note:** This Compose service binds host port `18089`, distinct from `18088` used in `docker run`, avoiding collisions if both run. `mem_limit: 512m` sets the hard memory limit per Compose/Engine support; `cpus` caps CPU; `stop_grace_period` sets the graceful stop window before forced kill.
 
-Chạy:
+Run:
 
 ```bash
 docker compose -p java-lab-compose config
@@ -624,18 +624,18 @@ curl --max-time 5 http://127.0.0.1:18089/health
 docker compose -p java-lab-compose stop
 docker compose -p java-lab-compose logs --tail 30 java-api
 
-# Sau stop, start lại đúng container đã tồn tại.
+# After stop, start the existing container again.
 docker compose -p java-lab-compose start
 
-# Khi hoàn tất lab, dỡ đúng project.
+# When finished, tear down only this project.
 docker compose -p java-lab-compose down
 ```
 
-**Phân biệt hành vi:** `stop` chỉ dừng container đang chạy, `start` dùng lại container hiện có; `down` xóa container/network Compose quản lý, thường vẫn giữ named volume nếu có; `up` tạo lại container và áp dụng cấu hình mới khi cần.
+**Distinguish commands:** `stop` halts running containers and `start` resumes them; `down` removes Compose-managed containers and networks while preserving named volumes by default; `up` recreates containers and applies updated configurations when needed.
 
-### 10.1. Các tùy chọn hardening nên cân nhắc
+### 10.1. Hardening Options Worth Considering
 
-Với dịch vụ Java không cần ghi vào root filesystem, có thể thử cấu hình bổ sung **sau khi đã kiểm chứng thư viện/runtime**:
+For Java services that do not write to the root filesystem, evaluate extra hardening **after testing libraries and runtime behavior**:
 
 ```yaml
 services:
@@ -649,30 +649,30 @@ services:
     pids_limit: 128
 ```
 
-Đây là **mảnh cấu hình riêng để thảo luận**, không phải file thay thế tự chạy của lab vì không khai báo lại các trường build/ports/stop_grace. `read_only: true` cấm ghi vào root filesystem; `/tmp` có tmpfs để đáp ứng những ứng dụng cần file tạm. Tmpfs tiêu thụ bộ nhớ theo cơ chế kernel và có thể tương tác swap; không đặt heap dumps hoặc uploads cần giữ lâu dài ở đó.
+This is a **discussion snippet**, not a drop-in replacement for the lab file since it omits `build`/`ports`/`stop_grace_period`. `read_only: true` blocks rootfs writes; `/tmp` tmpfs serves apps needing temporary files. Tmpfs uses kernel memory and can interact with swap; never store large heap dumps or persistent uploads there.
 
-`pids_limit` là giới hạn số tiến trình/threads theo cơ chế pids controller, phải xét thread pool và JVM native threads. Quá thấp có thể khiến Java không tạo được thread ngay khi khởi động.
+`pids_limit` caps processes/threads via the pids controller—size it for your thread pools and JVM native threads. Setting it too low prevents Java from spawning threads at startup.
 
-### 10.2. Healthcheck phải có executable trong final image
+### 10.2. Healthchecks Require an Executable Present in the Final Image
 
-Đừng sao chép máy móc:
+Never copy blindly:
 
 ```dockerfile
-# Ví dụ SAI nếu final image không cài curl.
+# WRONG if the final image does not include curl.
 HEALTHCHECK CMD curl -f http://127.0.0.1:8080/health || exit 1
 ```
 
-Nhiều runtime images không chứa `curl`, `wget` hay shell. Nếu cần HEALTHCHECK, dùng **health subcommand trong ứng dụng**, helper executable tối giản được kiểm thử hoặc một công cụ được bổ sung có chủ đích trong final image. Healthcheck cần nhẹ, có timeout, không lộ secret trong stdout/stderr và kiểm tra đúng mục tiêu readiness/liveness.
+Many runtime images lack `curl`, `wget`, or even a shell. Use an **in-app health subcommand**, a small tested probe binary, or an intentionally included tool in the final image. Healthchecks should be lightweight, bounded by timeouts, leak no secrets to stdout/stderr, and measure true readiness/liveness.
 
-Compose `depends_on: condition: service_healthy` chỉ có ý nghĩa khi dependency có healthcheck hoạt động. Nó không thay thế việc Java client reconnect nếu dependency lỗi **sau** khi hệ thống đã lên.
+Compose `depends_on: condition: service_healthy` works only when the dependency defines a working healthcheck, and does not replace Java client reconnects if the dependency fails **after** startup.
 
-## 11. Đóng gói Spring Boot/Maven và Gradle trong dự án thật
+## 11. Packaging Spring Boot / Maven and Gradle in Real Projects
 
-Demo dùng `javac` và `jar` trực tiếp vì không có dependencies ngoài JDK. Một dịch vụ Spring Boot hay Java backend có dependencies thường dùng Maven/Gradle trong **builder stage**, tạo executable JAR đã qua test, sau đó chuyển artifact sang runtime stage.
+The demo uses `javac` and `jar` directly because it has zero third-party dependencies. Real Spring Boot or Java backends normally run Maven or Gradle in a **builder stage**, produce a tested executable JAR, and copy only the artifact to the runtime stage.
 
-### 11.1. Mẫu Maven multi-stage có artifact name xác định
+### 11.1. Multi-Stage Maven Pattern with Explicit Artifact Name
 
-Giả sử project đã có Maven Wrapper `mvnw`, thư mục `.mvn/`, `pom.xml`, `src/`, và build thực sự tạo **`target/app.jar`** (ví dụ thông qua cấu hình finalName/plugin):
+Suppose the project includes Maven Wrapper `mvnw`, `.mvn/`, `pom.xml`, `src/`, and actually builds **`target/app.jar`** (e.g., configured via `finalName`/plugin):
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -683,7 +683,7 @@ COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw
 
-# Cache Maven artifacts của BuildKit; không copy cache vào runtime.
+# BuildKit cache for Maven artifacts; never copy cache into runtime.
 RUN --mount=type=cache,target=/root/.m2 \
     ./mvnw -B -DskipTests dependency:go-offline
 
@@ -699,179 +699,179 @@ EXPOSE 8080/tcp
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=65.0", "-jar", "/app/app.jar"]
 ```
 
-**Tiền điều kiện bắt buộc:** Build plugin phải thực sự sinh file `target/app.jar`; đây **không phải tên mà mọi Maven project mặc định sinh ra**. Đừng dùng wildcard `target/*.jar` không kiểm soát nếu thư mục có cả `original-*.jar` hoặc nhiều artifact. Nếu app không dùng Spring Boot executable JAR, cách khởi chạy và classpath có thể khác.
+**Mandatory precondition:** Your build plugin must actually emit `target/app.jar`; that **is not the default filename** for every Maven project. Avoid uncontrolled wildcards like `target/*.jar` if `original-*.jar` or multiple artifacts exist. Non-Spring-Boot JARs may also need different launch commands and classpaths.
 
-Trong một pipeline production, việc chạy test không nên bị bỏ qua: lệnh `./mvnw package` ở trên **không dùng `-DskipTests`**; nếu project thiết kế test ở stage khác phải ghi rõ bằng chứng và điều kiện gate. Để build lại đúng dependencies, cần Maven Wrapper, dependency locking/versioning, repository policies và quản lý artifact cache theo tiêu chuẩn nhóm.
+Production pipelines should not skip tests: `./mvnw package` above **omits `-DskipTests`**; if tests run in a separate stage, record explicit test gates. Reproducible dependency resolution requires Maven Wrapper, dependency locking/versioning, repository policies, and governed artifact caches.
 
-### 11.2. Gradle: nguyên tắc tương tự
+### 11.2. Gradle: Same Principles
 
-Với Gradle Wrapper, có thể build ở stage JDK:
+With Gradle Wrapper, build in the JDK stage:
 
 ```bash
 ./gradlew --no-daemon clean test bootJar
 ```
 
-Rồi copy **đúng JAR do `bootJar` tạo ra** sang final image. Cần kiểm tra tên file thực tế và Gradle toolchain compatibility với Java 21. Không copy cả `.gradle`, `build/classes`, source hoặc caches vào runtime nếu ứng dụng chỉ cần executable JAR.
+Then copy **the exact JAR generated by `bootJar`** to the final image. Verify the filename and Gradle toolchain compatibility with Java 21. Never copy `.gradle`, `build/classes`, source, or caches into runtime if only the executable JAR is needed.
 
-### 11.3. Layered JAR và jlink
+### 11.3. Layered JARs and `jlink`
 
-**Layered Spring Boot JAR** có thể giúp tách dependencies khỏi application classes để Docker build cache hiệu quả hơn; phải dùng đúng layertools/layer tooling và version của Spring Boot. **`jlink`** tạo custom Java runtime nhỏ hơn bằng cách chọn module set; muốn dùng an toàn phải phân tích cả reflection, service loaders, crypto, charsets, JDBC/native modules và kiểm thử end-to-end.
+**Layered Spring Boot JARs** separate dependencies from application classes to improve Docker build caching; use the matching `layertools` support for your Spring Boot version. **`jlink`** builds smaller custom Java runtimes from selected modules, requiring thorough testing of reflection, service loaders, crypto, charsets, JDBC/native modules, and end-to-end flows.
 
-Đừng tối ưu kích thước image bằng cách bỏ module hay CA certificates trước khi xác minh chức năng, TLS và observability. Image “nhỏ nhất” không nhất thiết là image **dễ vận hành và an toàn nhất**.
+Never shrink an image by stripping modules or CA certificates before verifying functionality, TLS, and observability. The "smallest" image is not always the **easiest to operate or safest**.
 
-## 12. Bảo mật chuỗi cung ứng và runtime
+## 12. Supply-Chain and Runtime Security
 
-- **Chọn base image đáng tin và cập nhật:** kiểm soát Java major/minor, distro (Jammy/Alpine), security patch, multi-arch; pin digest khi phát hành và có quy trình bump digest định kỳ.
-- **Không chạy root:** `USER 10001:10001` cho runtime. Nếu ứng dụng phải bind privileged port, mount system files hoặc thay quyền host, cân nhắc thay kiến trúc thay vì cấp `--privileged`.
-- **Không đưa secrets vào image:** Không `COPY .env`, service-account key hoặc token truy cập repository vào source/image layers. Docker build secrets/SSH mounts chỉ cần bật ở đúng lệnh build được tin cậy.
-- **Tách build/run:** Compiler, wrapper, test tools và Maven/Gradle caches thuộc builder, không phải runtime.
-- **Quyền filesystem:** JAR/config chỉ đọc, tạo thư mục ghi riêng nếu cần. `read_only` + `tmpfs` có thể phù hợp nhưng phải test.
-- **TLS và CA:** Java truststore có thể khác OS CA store; nếu dùng corporate CA, cần tích hợp trust chain được quản lý, không dùng `-Djavax.net.ssl.trustStore` trỏ file không tồn tại hoặc tắt verify.
-- **Image scanning/SBOM:** Kiểm tra CVEs của OS/JRE/libraries, license, provenance và dependency graph. Không đánh giá image “an toàn” chỉ dựa trên tag hoặc việc không chứa JDK.
-- **Network:** Chỉ publish port cần thiết, dùng Docker network/service DNS giữa các services; xác thực/TLS ở tầng ứng dụng vẫn cần.
-- **Health/readiness:** Healthcheck đánh giá có điều kiện; `EXPOSE` không tạo probe, restart policy không tự restart chỉ vì `unhealthy`.
-- **Logs/data:** Ghi logs ra stdout/stderr, thiết kế volume cho dữ liệu cần persist và giới hạn retention. Heap dumps và JFR có thể chứa dữ liệu nhạy cảm.
+- **Trusted, patched base images:** control Java major/minor versions, distro (Jammy/Alpine), security patches, and multi-arch support; pin digests on release and bump regularly.
+- **No root at runtime:** `USER 10001:10001`. If the app needs privileged ports, host files, or host permissions, fix the architecture rather than adding `--privileged`.
+- **No secrets in images:** never `COPY .env`, service-account keys, or repo tokens into source/image layers. Enable BuildKit secret/SSH mounts strictly on trusted build steps.
+- **Separate build and run:** compilers, wrappers, test tools, and Maven/Gradle caches belong in the builder, not runtime.
+- **Filesystem permissions:** keep JARs and configs read-only, carving out explicit writable paths if needed. Test `read_only` + `tmpfs` thoroughly.
+- **TLS and CAs:** the Java truststore can differ from the OS CA store; integrate corporate CAs cleanly instead of pointing `-Djavax.net.ssl.trustStore` to missing files or disabling verification.
+- **Scanning and SBOMs:** scan OS/JRE/library CVEs, track licenses, provenance, and dependency graphs. Never call an image "safe" merely from its tag or absence of a JDK.
+- **Networking:** publish only required ports; use Docker networks and service DNS between services alongside app-layer auth/TLS.
+- **Health and readiness:** evaluate healthchecks conditionally; `EXPOSE` adds no probe, and restart policies do not auto-restart `unhealthy` containers.
+- **Logs and data:** write logs to stdout/stderr, persist data in volumes, and enforce retention. Heap dumps and JFR files can contain sensitive data.
 
-## 13. Những lỗi thường gặp và hướng xử lý
+## 13. Common Failures and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Likely Cause | Inspection / Fix |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Build bằng Java mới hơn runtime | `java -version`, build target/release, dùng runtime compatible |
-| `no main manifest attribute` | JAR thiếu `Main-Class` | Kiểm tra artifact/plugin; dùng executable JAR đúng |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Thiếu dependency hoặc classpath | Kiểm tra fat JAR/layered JAR, Maven/Gradle packaging |
-| `exec: java: not found` | Final image không có Java hoặc PATH sai | Kiểm tra runtime base image và ENTRYPOINT |
-| JVM bị OOM dù `-Xmx` nhỏ hơn memory limit | Native/thread/direct/Metaspace + heap vượt cgroup | Kiểm tra memory.current/events, native allocations, thread counts |
-| Exit code `137` | Có thể kernel OOM kill hoặc SIGKILL khác | `.State.OOMKilled`, kernel/cgroup logs, sự kiện stop |
-| `OutOfMemoryError: Java heap space` | Heap thiếu hoặc leak | Heap/GC metrics, profiling, sizing dựa trên tải |
-| Java dừng chậm khoảng 10–15 giây rồi bị kill | SIGTERM không tới Java, shutdown hook treo hoặc grace quá ngắn | Kiểm tra PID 1, exec form, logs, stop_grace_period |
-| Request /slow bị cắt | Request chưa được accept trước stop, grace ngắn hoặc worker chưa drain | Graceful server design, drain timeout, client retry |
-| Container running nhưng host không vào cổng | Thiếu `-p`, bind sai interface hoặc firewall | `docker port`, app logs, listener `0.0.0.0` |
-| `permission denied` khi ghi file | `USER` non-root hoặc rootfs read-only | Tạo writable path/volume đúng ownership, không bật root vô cớ |
-| HTTPS/SSL handshake lỗi | CA/truststore, SNI, TLS version hoặc proxy | Kiểm tra truststore và đường TLS, không tắt verify |
-| Final image thiếu native library | Base distro/arch khác builder hoặc JNI dependencies | So sánh glibc/musl và platform/ABI, build đúng architecture |
-| Heap dump không thấy sau OOM kill | Kernel SIGKILL không cho JVM tạo dump | Giám sát metrics liên tục và thiết kế dump path/volume |
-| `docker exec ... jcmd` không có | JRE tối giản không chứa JDK debug tool | Dùng debug tooling phù hợp, không tự ship JDK mọi nơi |
-| Build chậm vì tải Maven/Gradle mỗi lần | Cache invalidation hoặc không có BuildKit cache | Multi-stage, phân lớp dependencies và cache mounts |
-| Compose restart không nhận JVM flags mới | `restart` không recreate container config | `docker compose up -d` sau review thay đổi |
-| Healthcheck luôn unhealthy | Probe phụ thuộc `curl` không có trong final image | Kiểm tra executable và quyền trong runtime image |
+| `UnsupportedClassVersionError` | Compiled with newer Java than runtime | Check `java -version`, build target/release, align runtime |
+| `no main manifest attribute` | JAR lacks `Main-Class` | Inspect build plugin/artifact; produce proper executable JAR |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Missing dependencies or classpath | Inspect fat/layered JAR and Maven/Gradle packaging |
+| `exec: java: not found` | Final image lacks Java or has wrong `PATH` | Verify runtime base image and `ENTRYPOINT` |
+| JVM OOMs even with `-Xmx` below container limit | Native/threads/direct buffers/Metaspace + heap exceed cgroup | Inspect `memory.current`/`events`, native allocations, thread counts |
+| Exit code `137` | Kernel OOM kill or another `SIGKILL` | Check `.State.OOMKilled`, kernel/cgroup logs, stop events |
+| `OutOfMemoryError: Java heap space` | Undersized heap or memory leak | Collect heap/GC metrics, profile, size for load |
+| Java hangs ~10–15s then gets killed | `SIGTERM` never reached Java, hook hung, or grace too short | Check PID 1, exec form, logs, `stop_grace_period` |
+| `/slow` request cut off | Arrived after stop, grace too short, or worker did not drain | Fix graceful server drain timeout and client retries |
+| Container running, host port unreachable | Missing `-p`, bound wrong interface, or firewall | Check `docker port`, app logs, `0.0.0.0` bind |
+| `permission denied` writing files | Non-root `USER` or read-only rootfs | Add writable path/volume with proper ownership; avoid root |
+| HTTPS/SSL handshake failure | CA/truststore, SNI, TLS version, or proxy issue | Inspect truststore and TLS chain; never disable verify |
+| Final image missing native library | Builder vs. runtime distro/arch mismatch or JNI deps | Compare glibc/musl and platform/ABI; build for target arch |
+| No heap dump after OOM kill | Kernel `SIGKILL` prevents JVM dump generation | Monitor continuous metrics and configure dump volume/path |
+| `docker exec ... jcmd` missing | Slim JRE lacks JDK debug tools | Use approved debug tooling; avoid shipping JDK everywhere |
+| Slow builds redownloading Maven/Gradle | Cache invalidation or missing BuildKit cache | Use multi-stage builds, layered deps, and cache mounts |
+| Compose `restart` ignores new JVM flags | `restart` does not recreate container config | Run `docker compose up -d` after reviewing changes |
+| Healthcheck always `unhealthy` | Probe uses `curl` missing from runtime image | Verify probe executable and permissions in final image |
 
-### 13.1. Quy trình chẩn đoán theo tầng
+### 13.1. Layered Troubleshooting Flowchart
 
 ```mermaid
 flowchart TD
-    A["Java service lỗi trong container"] --> B{"Container có chạy?"}
-    B -->|"Không"| C["inspect exit code/OOMKilled,<br/>docker logs, JVM startup errors"]
-    B -->|"Có"| D{"HTTP/health trả kết quả?"}
-    D -->|"Không"| E["Process PID 1, port, bind interface,<br/>Docker network, logs"]
-    D -->|"Có"| F{"RAM/latency/GC ổn?"}
-    F -->|"Không"| G["Heap + native + cgroup metrics,<br/>GC logs, threads"]
-    F -->|"Có"| H{"Dừng graceful được?"}
-    H -->|"Không"| I["SIGTERM routing, shutdown hook,<br/>grace period, in-flight requests"]
-    H -->|"Có"| J["Kiểm thử deployment, scaling,<br/>security, backup"]
+    A["Java service failing in container"] --> B{"Is container running?"}
+    B -->|"No"| C["Inspect exit code / OOMKilled,<br/>docker logs, JVM startup errors"]
+    B -->|"Yes"| D{"Do HTTP/health respond?"}
+    D -->|"No"| E["PID 1, port, bind interface,<br/>Docker network, logs"]
+    D -->|"Yes"| F{"Are RAM/latency/GC stable?"}
+    F -->|"No"| G["Heap + native + cgroup metrics,<br/>GC logs, thread counts"]
+    F -->|"Yes"| H{"Does it stop gracefully?"}
+    H -->|"No"| I["SIGTERM delivery, shutdown hook,<br/>grace period, in-flight requests"]
+    H -->|"Yes"| J["Test deployment, scaling,<br/>security, backups"]
 ```
 
-## 14. Checklist trước khi đưa Java service vào production
+## 14. Pre-Production Checklist for Java Services
 
-| Kiểm tra | Tiêu chí tối thiểu |
+| Check | Minimum Criterion |
 | --- | --- |
-| JDK/JRE compatibility | Build và runtime cùng Java major phù hợp, target bytecode xác nhận |
-| Final artifact | JAR đã được build/test và đủ dependencies; copy đúng artifact |
-| Reproducibility | Base images và dependencies được pin/kiểm soát, có patch cadence |
-| Non-root | Runtime user không phải root, chỉ cấp quyền file cần thiết |
-| Signal delivery | Java PID 1 hoặc init/wrapper forward SIGTERM được xác minh |
-| Graceful shutdown | Đã thử stop khi có request/job; drain và timeout đủ, có rollback |
-| Memory budget | Hard container limit, heap target, native overhead, OOM signals được đo |
-| CPU | `--cpus`/Compose cpus tương xứng JVM pool/GC/thread behavior |
-| Observability | stdout/stderr, health metrics, GC/memory/latency, restart events |
-| Security | TLS/CA, secrets không trong image, scan CVE/SBOM, least privilege |
-| Filesystem | Config/read-only, `/tmp`, dumps/uploads/logs có storage policy |
-| Port/network | Bind đúng interface, `EXPOSE` đúng ngữ nghĩa, publish có kiểm soát |
-| Compose | Project name rõ, `stop_grace_period`, resource limits và restart policy được kiểm chứng |
-| CI/CD | Build/test, scan, ký/publish artifact, deploy staged/canary và rollback |
+| JDK/JRE compatibility | Build and runtime match compatible Java major versions and bytecode targets |
+| Final artifact | Tested JAR with all dependencies; exact artifact copied |
+| Reproducibility | Base images and dependencies pinned/controlled with regular patch cadence |
+| Non-root | Non-root runtime user with minimal file permissions |
+| Signal delivery | Verified Java PID 1 or signal-forwarding init delivers `SIGTERM` |
+| Graceful shutdown | Tested stopping under active requests/jobs; sufficient drain timeout and rollback |
+| Memory budget | Hard container limit, heap target, native headroom, and OOM signals measured |
+| CPU | `--cpus`/Compose CPU matched to JVM pool/GC/thread ergonomics |
+| Observability | stdout/stderr logs, health metrics, GC/memory/latency, restart tracking |
+| Security | TLS/CAs, zero image secrets, CVE/SBOM scans, least privilege |
+| Filesystem | Read-only config, `/tmp`, dump/upload/log storage policies |
+| Ports/network | Right bind interface, accurate `EXPOSE`, controlled port publishing |
+| Compose | Explicit project name, `stop_grace_period`, resource limits, restart policy verified |
+| CI/CD | Build/test, scan, sign/publish artifact, staged/canary deploy, rollback |
 
-## 15. Bài tập thực hành và câu hỏi tự đánh giá
+## 15. Hands-On Exercises and Self-Check Questions
 
-### 15.1. Bài tập từng bước
+### 15.1. Step-by-Step Exercises
 
-1. Tạo `GracefulServer.java`, `Dockerfile` và `.dockerignore` như mục 3–4; build `java-lab-service:1`.
-2. Chạy container bằng `--memory=512m --cpus=1 --stop-timeout=15` và kiểm thử `curl /health` từ host.
-3. Kiểm tra Java version trong final image, UID/GID, `/proc/1/comm`, Docker ENTRYPOINT và hard memory limit.
-4. Đọc `-XshowSettings:vm` và `-XX:+PrintFlagsFinal` ở môi trường `--memory=512m`. So sánh heap sizing với phép tính sơ bộ 65%.
-5. Dùng `docker stats` và cgroup memory.current/events (nếu v2) để phân biệt container memory với Java heap.
-6. Gọi `docker stop -t 15`, xác minh shutdown hook ghi log và container stopped; start lại cùng container.
-7. Mở hai terminal: gửi request `/slow` rồi stop giữa lúc xử lý. Ghi lại request completion, log và thời gian stop.
-8. Sửa Dockerfile thành shell-form ENTRYPOINT **chỉ trong bản thử**, phân tích vì sao signal forwarding có thể khác. Không áp dụng lên production.
-9. Thêm Compose `stop_grace_period: 15s` và `mem_limit: 512m`, dùng `config/up/stop/start/down` theo đúng project.
-10. Giả sử app cần 1 GiB heap và nhiều native threads, lập bảng budget container memory có dự phòng native, GC và system pressure; không chạy stress test gây OOM trên host dùng chung.
-11. Thiết kế Dockerfile Maven/Gradle riêng cho một project Spring Boot đã có tests và executable JAR; nêu vì sao cần xác định artifact name.
-12. Viết checklist triển khai update Java patch version, base digest, CVE scans, non-root runtime và rollback.
+1. Create `GracefulServer.java`, `Dockerfile`, and `.dockerignore` per Sections 3–4; build `java-lab-service:1`.
+2. Run with `--memory=512m --cpus=1 --stop-timeout=15` and verify `curl /health` from host.
+3. Check the Java version in the final image, UID/GID, `/proc/1/comm`, Docker `ENTRYPOINT`, and hard memory limit.
+4. Inspect `-XshowSettings:vm` and `-XX:+PrintFlagsFinal` under `--memory=512m`; compare heap sizing against the preliminary 65% calculation.
+5. Use `docker stats` and cgroup `memory.current`/`events` (if v2) to distinguish container memory from Java heap.
+6. Run `docker stop -t 15`, confirm the shutdown hook logs and the container stops; start the same container again.
+7. In two terminals, send `/slow` and stop mid-request. Record request outcome, logs, and stop duration.
+8. Temporarily test a shell-form `ENTRYPOINT` **in a local test copy only** and analyze how signal forwarding changes. Never ship to production.
+9. Add Compose `stop_grace_period: 15s` and `mem_limit: 512m`, exercising `config`/`up`/`stop`/`start`/`down` on the lab project.
+10. Suppose an app needs 1 GiB heap and many native threads: draft a container memory budget reserving native, GC, and system headroom—without running OOM stress tests on shared hosts.
+11. Design a Maven/Gradle Dockerfile for a Spring Boot project with tests and an executable JAR; explain why explicit artifact names matter.
+12. Draft a rollout checklist covering Java patch updates, base digests, CVE scans, non-root runtime, and rollback.
 
-### 15.2. Câu hỏi suy luận
+### 15.2. Conceptual Questions
 
-1. Vì sao stage build Java dùng JDK nhưng runtime image có thể dùng JRE?
-2. Nếu build trên Java 21 và runtime là Java 17, lỗi nào có thể xuất hiện? Vì sao?
-3. Vì sao `COPY --from=build` hữu ích cho bảo mật chuỗi cung ứng?
-4. `EXPOSE 8080` có làm Java tự bind cổng hoặc publish cổng ra host không?
-5. Vì sao `-XX:MaxRAMPercentage=65` không giới hạn **toàn bộ** container memory ở 65%?
-6. `-Xmx` và `--memory` bảo vệ những lớp tài nguyên nào khác nhau?
-7. Metaspace, thread stacks, direct buffers và JNI có làm container OOM dù heap chưa đầy không?
-8. Java 21 có tự nhận biết cgroup memory/CPU không? Làm sao kiểm chứng trên đúng runtime?
-9. Vì sao `ENTRYPOINT java -jar app.jar` có thể gặp vấn đề khi Docker gửi SIGTERM?
-10. Khi nào `Runtime.addShutdownHook` chạy, và vì sao không chạy với SIGKILL?
-11. Vì sao hook chờ 8 giây và Docker chờ 15 giây trong bài lab, thay vì đặt cùng 8 giây?
-12. Khi `/slow` bị gián đoạn, ta cần phân biệt request chưa được accept, worker drain timeout và kernel kill ra sao?
-13. Exit code `137` có đủ chứng minh Java OOME không? Exit code `143` có đủ chứng minh graceful không?
-14. Tại sao `docker compose restart` không tự nhận giá trị `mem_limit` hoặc `stop_grace_period` mới?
-15. Vì sao app chạy non-root đôi khi cần writable `/tmp` hoặc volume ngay cả khi JAR chỉ đọc?
-16. Vì sao một Spring Boot JAR có dependencies không thể được đóng gói như class-only JAR của lab?
+1. Why does the Java build stage use a JDK while runtime can use a JRE?
+2. If built on Java 21 and run on Java 17, what error occurs and why?
+3. How does `COPY --from=build` improve supply-chain security?
+4. Does `EXPOSE 8080` make Java bind a port or publish a host port?
+5. Why doesn't `-XX:MaxRAMPercentage=65` cap **total** container memory at 65%?
+6. Which distinct resource boundaries do `-Xmx` and `--memory` enforce?
+7. Can Metaspace, thread stacks, direct buffers, and JNI OOM a container before the heap fills?
+8. Does Java 21 detect cgroup memory/CPU automatically, and how do you verify on the live runtime?
+9. Why can `ENTRYPOINT java -jar app.jar` break `SIGTERM` handling on `docker stop`?
+10. When does `Runtime.addShutdownHook` execute, and why does `SIGKILL` bypass it?
+11. Why did the lab hook wait 8 seconds while Docker waited 15 seconds, rather than setting both to 8 seconds?
+12. When `/slow` breaks mid-stop, how do you distinguish unaccepted requests, worker drain timeout, and kernel kills?
+13. Does exit code `137` prove a Java OOME? Does exit code `143` prove graceful shutdown?
+14. Why doesn't `docker compose restart` pick up updated `mem_limit` or `stop_grace_period` values?
+15. Why might a non-root Java app still need a writable `/tmp` or volume even when the JAR is read-only?
+16. Why can't a Spring Boot JAR with dependencies be packaged with the lab's class-only `jar` command?
 
-## 16. Dọn lab đúng phạm vi
+## 16. Scoped Lab Cleanup
 
-Sau khi đã hoàn tất thử nghiệm và chắc chắn không cần giữ log/container:
+Once testing is complete and logs/containers are no longer needed:
 
 ```bash
-# Nếu vẫn còn container chạy bằng docker run.
+# If the docker run container still exists.
 docker rm -f java-lab-service
 
-# Nếu đã chạy thử Compose ở mục 10, dùng đúng project name.
+# If you ran the Compose stack in Section 10, target that project name.
 docker compose -p java-lab-compose down
 
-# Chỉ xóa image này nếu chắc chắn không có container khác sử dụng.
+# Remove this image only after confirming no other container uses it.
 docker image rm java-lab-service:1
 ```
 
-Các lệnh có thể báo `No such container` hoặc image đang được sử dụng nếu bạn chưa tạo/đã xóa đối tượng. Không chạy `docker system prune` hoặc `docker image prune -a` trên shared host để dọn bài thực hành.
+Commands may print `No such container` or report an image in use if already removed or referenced. Never run `docker system prune` or `docker image prune -a` on shared hosts to clean up a lab.
 
-Thư mục chứa source lab do người học tạo trên máy host có thể giữ lại để ôn tập; Docker `down` không tự xóa thư mục đó. Nếu thêm heap dump/JFR/volume trong các biến thể lab, chỉ dọn đúng dữ liệu đã kiểm kê và không còn cần.
+You may keep the lab source directory for review; `docker compose down` does not delete host directories. If you added heap dumps, JFR files, or volumes in lab variants, clean up only inventoried artifacts you no longer need.
 
-## 17. Tổng kết các quyết định kỹ thuật
+## 17. Summary of Technical Decisions
 
-| Quyết định | Lựa chọn ưu tiên trong bài | Điều kiện cần xác minh |
+| Decision | Preferred Choice in Lesson | What to Verify |
 | --- | --- | --- |
-| Java build | Temurin 21 JDK | Compiler/build tool/JAR target |
-| Java runtime | Temurin 21 JRE | Modules, CA, native libraries, architecture |
-| Image layout | Multi-stage, chỉ copy JAR | Artifact, digest, scan và layer cache |
-| User | UID/GID 10001 | Filesystem ownership, temporary writes |
-| Heap | MaxRAMPercentage 65% **ví dụ** | Cgroup limit, native headroom, tải thực |
-| Container memory | `--memory=512m` **ví dụ** | Peak working set, OOM/GC/latency |
-| Java process | Exec-form ENTRYPOINT | PID 1 hoặc signal-forwarding init |
-| Graceful stop | SIGTERM + shutdown hook | Ngừng accept, drain worker, timeout |
-| Docker stop | 15s **ví dụ** | Thời gian job/transaction thực tế |
-| Connectivity | Bind `0.0.0.0:8080`, publish loopback host trong lab | Firewall, TLS và service network |
-| Compose | `mem_limit` + `stop_grace_period` | Recreate policy, runtime support |
+| Java build | Temurin 21 JDK | Compiler, build tool, JAR target |
+| Java runtime | Temurin 21 JRE | Modules, CAs, native libs, architecture |
+| Image layout | Multi-stage, copy JAR only | Artifact, digest, scans, layer cache |
+| User | UID/GID 10001 | Filesystem ownership, temp writes |
+| Heap | `MaxRAMPercentage` 65% **example** | Cgroup limit, native headroom, real load |
+| Container memory | `--memory=512m` **example** | Peak working set, OOM/GC/latency |
+| Java process | Exec-form `ENTRYPOINT` | PID 1 or signal-forwarding init |
+| Graceful stop | `SIGTERM` + shutdown hook | Stop accepting, worker drain, timeouts |
+| Docker stop | 15s **example** | Actual job/transaction durations |
+| Connectivity | Bind `0.0.0.0:8080`, host loopback in lab | Firewalls, TLS, service network |
+| Compose | `mem_limit` + `stop_grace_period` | Recreation policy, runtime support |
 
-**Kết luận:** Đóng gói dịch vụ Java tốt cần đúng **runtime**, đúng **ngân sách memory cho cả JVM lẫn native**, và một đường **SIGTERM → graceful shutdown → process exit** có thể kiểm thử. Khi ba lớp này được kiểm soát cùng Dockerfile, resource limits và Compose, image mới thực sự là đơn vị triển khai có thể dự đoán và vận hành lâu dài.
+**Conclusion:** Packaging Java services well requires the right **runtime**, a **memory budget covering both JVM heap and native regions**, and a testable **`SIGTERM` → graceful shutdown → process exit** path. When those three layers align with your Dockerfile, resource limits, and Compose config, your image becomes a predictable, operable deployment unit.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Java language-specific guide](https://docs.docker.com/guides/java/): multi-stage Java builds, Maven/Spring Boot và runtime image.
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): tách builder/runtime và `COPY --from`.
-- [Eclipse Temurin official Docker image](https://hub.docker.com/_/eclipse-temurin): JDK/JRE tags, cấu trúc image và custom runtime/jlink.
-- [Oracle JDK 21 — The java Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `UseContainerSupport`, `MaxRAMPercentage`, `Xmx`, `XshowSettings`, `NativeMemoryTracking` và Java flags.
-- [Docker Docs — Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): hard memory limit, CPU constraints và OOM.
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): exec/shell ENTRYPOINT, `USER`, `EXPOSE`, `STOPSIGNAL`.
-- [Docker CLI — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signal, grace timeout và SIGKILL.
+- [Docker Docs — Java language-specific guide](https://docs.docker.com/guides/java/): multi-stage Java builds, Maven/Spring Boot, runtime images.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separating builder/runtime and `COPY --from`.
+- [Eclipse Temurin official Docker image](https://hub.docker.com/_/eclipse-temurin): JDK/JRE tags, image layout, custom runtimes/`jlink`.
+- [Oracle JDK 21 — The java Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `UseContainerSupport`, `MaxRAMPercentage`, `Xmx`, `XshowSettings`, `NativeMemoryTracking`, JVM flags.
+- [Docker Docs — Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): hard memory limits, CPU constraints, OOM behavior.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): exec/shell `ENTRYPOINT`, `USER`, `EXPOSE`, `STOPSIGNAL`.
+- [Docker CLI — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signals, grace timeouts, `SIGKILL`.
 - [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--memory`, `--cpus`, `--stop-timeout`, port publishing.
 - [Docker Compose Specification — Container](https://docs.docker.com/reference/compose-file/container-spec/): `stop_grace_period`, `stop_signal`, `read_only`, resource limits.
-- [Docker Docs — Compose FAQ](https://docs.docker.com/compose/support-and-feedback/faq/): exec-form PID 1 và signal forwarding.
+- [Docker Docs — Compose FAQ](https://docs.docker.com/compose/support-and-feedback/faq/): exec-form PID 1 and signal forwarding.
 - [Linux kernel documentation — cgroup v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html): `memory.max`, `memory.current`, `memory.events`.

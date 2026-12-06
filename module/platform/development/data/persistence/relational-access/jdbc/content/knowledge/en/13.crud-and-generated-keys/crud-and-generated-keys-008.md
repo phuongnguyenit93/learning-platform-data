@@ -1,29 +1,29 @@
-# Lưu bản ghi cha-con với khóa được sinh trong cùng giao dịch JDBC
+# Saving Parent-Child Records with Generated Keys in the Same JDBC Transaction
 
-Trong một hệ thống bán hàng, đơn hàng (*cha*) thường được tạo trước các dòng hàng (*con*). Cơ sở dữ liệu có thể tự sinh `order_id` khi thêm đơn hàng, trong khi từng dòng hàng phải dùng đúng `order_id` đó làm khóa ngoại. Nếu chỉ lưu được đơn hàng mà không lưu được các dòng hàng, dữ liệu sẽ không còn phản ánh một thao tác nghiệp vụ hoàn chỉnh.
+In a sales system, an order (*parent*) is usually created before its line items (*children*). The database may auto-generate `order_id` when inserting the order, while each line item must use that exact `order_id` as its foreign key. If only the order is saved without its line items, the data no longer reflects a complete business operation.
 
-Với **JDBC**, cách giải quyết là thực hiện toàn bộ thao tác trên **cùng một `Connection`**, tắt chế độ tự động commit, lấy khóa vừa sinh bằng `PreparedStatement.getGeneratedKeys()`, dùng khóa ấy khi thêm các bản ghi con, rồi chỉ `commit()` khi mọi bước thành công. Nếu xảy ra lỗi, `rollback()` đưa những thay đổi thuộc giao dịch chưa commit về trạng thái trước thao tác, trong phạm vi khả năng giao dịch của cơ sở dữ liệu.
+With **JDBC**, the solution is to run all operations on the **same `Connection`**, disable auto-commit mode, retrieve the newly generated key via `PreparedStatement.getGeneratedKeys()`, use that key when inserting child records, and call `commit()` only when every step succeeds. If an error occurs, `rollback()` restores uncommitted transactional changes to their pre-operation state, within the database's transactional capabilities.
 
-Bài học thuộc chương **CRUD và khóa sinh** của JDBC, tập trung vào việc phối hợp các API chuẩn `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, `Statement` và `SQLException`. Sau bài, bạn sẽ biết cách viết một thao tác lưu cha-con có tính nguyên tử, xử lý được lỗi khi tạo bản ghi hoặc truy xuất khóa sinh, và nhận diện những khác biệt giữa các hệ quản trị cơ sở dữ liệu.
+This lesson belongs to the **CRUD and Generated Keys** chapter of JDBC, focusing on coordinating the standard APIs `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, `Statement`, and `SQLException`. Afterward, you will know how to write an atomic parent-child save operation, handle failures when creating records or retrieving generated keys, and recognize differences among database management systems.
 
-## 1. Bài toán: một đơn hàng, nhiều dòng hàng
+## 1. The Problem: One Order, Many Line Items
 
-Giả sử một đơn hàng có hai dòng hàng:
+Suppose an order has two line items:
 
 ```text
-Đơn hàng (purchase_order)
-  order_id = 501 (DB tự sinh)
+Order (purchase_order)
+  order_id = 501 (DB-generated)
   customer_id = 42
   status = NEW
          |
-         +-- Dòng 1 (order_item): order_id = 501, product_id = 10, quantity = 2
+         +-- Line 1 (order_item): order_id = 501, product_id = 10, quantity = 2
          |
-         +-- Dòng 2 (order_item): order_id = 501, product_id = 11, quantity = 1
+         +-- Line 2 (order_item): order_id = 501, product_id = 11, quantity = 1
 ```
 
-Điều kiện nghiệp vụ là **hoặc cả đơn hàng và toàn bộ dòng hàng được lưu, hoặc không bản ghi nào của thao tác này được commit**. Khóa ngoại giúp ngăn một dòng hàng tham chiếu tới đơn hàng không tồn tại; giao dịch giúp không để lại đơn hàng thiếu dòng hàng nếu bước ghi con thất bại.
+The business rule is that **either both the order and all its line items are saved, or no record from this operation is committed**. Foreign keys prevent a line item from referencing a nonexistent order; transactions prevent leaving behind an order missing its line items if a child write fails.
 
-Một lược đồ SQL minh họa:
+An illustrative SQL schema:
 
 ```sql
 CREATE TABLE purchase_order (
@@ -43,53 +43,53 @@ CREATE TABLE order_item (
 );
 ```
 
-`purchase_order.order_id` là **khóa chính được sinh bởi cơ sở dữ liệu**. `order_item.order_id` là **khóa ngoại**, còn `(order_id, line_no)` là khóa chính ghép của dòng hàng. Mỗi đơn hàng có thể có dòng số 1, số 2, số 3 mà không trùng khóa với dòng thuộc đơn hàng khác.
+`purchase_order.order_id` is a **database-generated primary key**. `order_item.order_id` is a **foreign key**, and `(order_id, line_no)` is the composite primary key of each line item. Every order can have lines 1, 2, 3 without colliding with lines belonging to another order.
 
-> Cú pháp `GENERATED ALWAYS AS IDENTITY` minh họa cơ chế identity theo SQL chuẩn; hỗ trợ và cú pháp thực tế khác nhau giữa PostgreSQL, MySQL, SQL Server, Oracle và các cơ sở dữ liệu khác. Ví dụ Java bên dưới dựa vào hợp đồng “lệnh `INSERT` tạo một hàng cha và driver có thể trả khóa sinh”, không dựa vào cách hiện thực identity nội bộ. Khả năng hỗ trợ giao dịch còn phụ thuộc engine hoặc kiểu bảng được sử dụng.
+> `GENERATED ALWAYS AS IDENTITY` illustrates standard SQL identity generation; actual support and syntax vary across PostgreSQL, MySQL, SQL Server, Oracle, and other databases. The Java example below relies on the contract "the `INSERT` creates one parent row and the driver can return the generated key," rather than internal identity implementation details. Transaction support also depends on the storage engine or table type used.
 
-Ở đây chúng ta giả định mỗi đơn hàng phải có **ít nhất một** dòng, giá đơn vị cần lưu chính xác tới hai chữ số thập phân, và phương thức lưu trả về `order_id` vừa được cơ sở dữ liệu sinh.
+Here we assume every order must have **at least one** line item, unit prices must be stored accurately to two decimal places, and the save method returns the `order_id` generated by the database.
 
-## 2. Vì sao phải dùng cùng một giao dịch?
+## 2. Why Must the Same Transaction Be Used?
 
-Mặc định, một kết nối JDBC thông thường có `autoCommit = true`: mỗi câu lệnh SQL hoàn tất sẽ được commit theo quy tắc JDBC. Khi đó, mã sau có thể để lại dữ liệu dở dang:
+By default, a typical JDBC connection has `autoCommit = true`: each completed SQL statement commits according to JDBC rules. Under that setting, code like the following can leave partial data:
 
 ```java
-// Minh họa cách làm không đáp ứng yêu cầu nguyên tử.
-long orderId = insertParentOnOneConnection(); // Đã commit riêng.
-insertFirstChildOnAnotherConnection(orderId); // Đã commit riêng.
-insertSecondChild(orderId);                    // Có thể lỗi ở đây.
+// Illustrates an approach that fails the atomicity requirement.
+long orderId = insertParentOnOneConnection(); // Committed separately.
+insertFirstChildOnAnotherConnection(orderId); // Committed separately.
+insertSecondChild(orderId);                    // Could fail here.
 ```
 
-Nếu dòng thứ hai bị lỗi vì vi phạm `CHECK`, `FOREIGN KEY`, lỗi kết nối hoặc bất kỳ nguyên nhân nào khác, các thay đổi đã commit trước đó sẽ không bị thu hồi bởi một lệnh `rollback()` ở kết nối khác.
+If the second line fails due to a `CHECK` or `FOREIGN KEY` violation, connection drop, or any other reason, previously committed changes will not be undone by a `rollback()` on another connection.
 
-Quy trình đúng về nguyên tắc:
+The right principle and flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu tạo đơn hàng] --> B[Mở một Connection]
+    A[Receive create-order request] --> B[Open one Connection]
     B --> C[setAutoCommit false]
-    C --> D[INSERT cha]
-    D --> E{Nhận được khóa sinh?}
-    E -- Không --> R[rollback]
-    E -- Có --> F[INSERT từng dòng con với khóa cha]
-    F --> G{Tất cả dòng hợp lệ?}
-    G -- Không --> R
-    G -- Có --> H[commit]
-    R --> I[Đóng Connection và báo lỗi]
-    H --> J[Đóng Connection và trả khóa cha]
+    C --> D[INSERT parent]
+    D --> E{Got generated key?}
+    E -- No --> R[rollback]
+    E -- Yes --> F[INSERT each child line with parent key]
+    F --> G{All lines valid?}
+    G -- No --> R
+    G -- Yes --> H[commit]
+    R --> I[Close Connection and report error]
+    H --> J[Close Connection and return parent key]
 ```
 
-Ba yêu cầu phải được thỏa mãn đồng thời:
+Three requirements must hold simultaneously:
 
-1. **Một kết nối** phục vụ câu lệnh thêm cha, lấy khóa và các câu lệnh thêm con.
-2. **Một ranh giới giao dịch** bao trùm toàn bộ các lệnh ghi; không `commit` sớm sau `INSERT` cha.
-3. **Một quyết định cuối cùng**: thành công thì `commit`; có lỗi trước khi commit thì thử `rollback` và truyền lỗi tới tầng gọi.
+1. **One connection** serves the parent insert, key retrieval, and child inserts.
+2. **One transaction boundary** encompasses all write statements; do not `commit` early after the parent `INSERT`.
+3. **One final outcome**: on success, `commit`; on error before commit, attempt `rollback` and propagate the error to the caller.
 
-Khóa sinh có thể được đọc và dùng trong các lệnh tiếp theo **trước `commit()`**, miễn thao tác diễn ra trên cùng kết nối/giao dịch. Không cần commit cha để dòng con tham chiếu được khóa cha trong giao dịch ấy. Việc một phiên giao dịch khác có nhìn thấy thay đổi chưa commit hay không phụ thuộc mức cô lập và hệ quản trị; ví dụ không dựa vào khả năng nhìn thấy từ kết nối khác.
+The generated key can be read and used in subsequent statements **before `commit()`**, provided operations occur on the same connection/transaction. You do not need to commit the parent for child lines to reference the parent key inside that transaction. Whether another session sees uncommitted changes depends on the isolation level and DBMS; the example does not rely on visibility from other connections.
 
-## 3. Lấy khóa sinh với `RETURN_GENERATED_KEYS`
+## 3. Retrieving the Generated Key with `RETURN_GENERATED_KEYS`
 
-`PreparedStatement` có dạng tạo câu lệnh yêu cầu driver trả khóa sinh:
+`PreparedStatement` has a factory variant asking the driver to return generated keys:
 
 ```java
 String sql = "INSERT INTO purchase_order (customer_id, status) VALUES (?, ?)";
@@ -114,38 +114,38 @@ try (PreparedStatement statement = connection.prepareStatement(
             throw new SQLException("Generated key was NULL");
         }
 
-        // newOrderId được dùng để insert các dòng con trên cùng Connection.
+        // newOrderId is used to insert child lines on the same Connection.
     }
 }
 ```
 
-Các thành phần giữ vai trò riêng:
+Each component plays a distinct role:
 
-| Thành phần | Tác dụng |
+| Component | Purpose |
 | --- | --- |
-| `Statement.RETURN_GENERATED_KEYS` | Yêu cầu trả các khóa sinh khi tạo `PreparedStatement` |
-| `executeUpdate()` | Thực thi `INSERT`; trả số hàng bị tác động với câu lệnh này |
-| `getGeneratedKeys()` | Trả `ResultSet` chứa khóa mà driver thông báo đã được sinh |
-| `keys.next()` | Di chuyển đến hàng khóa đầu tiên, nếu có |
-| `keys.getLong(1)` | Đọc cột đầu tiên của kết quả khóa; ví dụ giả định đó là `order_id` kiểu `BIGINT` |
+| `Statement.RETURN_GENERATED_KEYS` | Requests generated keys when creating `PreparedStatement` |
+| `executeUpdate()` | Executes `INSERT`; returns the affected row count for this statement |
+| `getGeneratedKeys()` | Returns a `ResultSet` containing keys reported as generated by the driver |
+| `keys.next()` | Advances to the first key row, if present |
+| `keys.getLong(1)` | Reads the first column of the key result; the example assumes it is `order_id` of type `BIGINT` |
 
-`executeUpdate() == 1` xác nhận lệnh thêm cha báo một hàng bị tác động; **không bảo đảm khóa đã được trả**. Vì vậy phải kiểm tra cả kết quả `getGeneratedKeys()`. Nếu không có khóa, mã không được âm thầm thay bằng `0` hoặc tiếp tục thêm con với khóa giả.
+`executeUpdate() == 1` confirms the parent insert affected one row; it **does not guarantee a key was returned**. Always check `getGeneratedKeys()` as well. If no key is present, the code must never silently fall back to `0` or proceed to insert children with a dummy key.
 
-Khi cần nêu rõ cột khóa, JDBC còn cung cấp biến thể:
+When you need to name the key column explicitly, JDBC also provides:
 
 ```java
 connection.prepareStatement(sql, new String[] { "order_id" });
 ```
 
-Một số driver hỗ trợ biến thể chỉ định tên cột tốt hơn `RETURN_GENERATED_KEYS`, trong khi một số driver có hạn chế về tên cột, kiểu câu lệnh hoặc số cột được trả. Ví dụ hoàn chỉnh bên dưới dùng `RETURN_GENERATED_KEYS` và cột đầu tiên vì mô hình chỉ có một khóa sinh. **Hãy xác minh hình dạng `ResultSet` khóa sinh với driver thực tế**. Có thể tham khảo `DatabaseMetaData.supportsGetGeneratedKeys()`, nhưng integration test vẫn cần thiết để xác minh hành vi cụ thể.
+Some drivers support the column-name variant better than `RETURN_GENERATED_KEYS`, while others have restrictions on column names, statement types, or number of columns returned. The complete example below uses `RETURN_GENERATED_KEYS` and column 1 because the model has a single generated key. **Verify the shape of the generated-key `ResultSet` with your actual driver**. `DatabaseMetaData.supportsGetGeneratedKeys()` can be consulted, though integration tests remain essential to verify exact behavior.
 
-Đừng dùng `SELECT MAX(order_id)` để xác định ID vừa tạo: một giao dịch khác có thể thêm hàng giữa các bước. Cũng đừng tự ghép khóa dựa vào giả định “ID trước đó + 1”; sequence/identity có thể bỏ số, nhất là khi rollback hoặc có giao dịch đồng thời.
+Do not use `SELECT MAX(order_id)` to determine the newly created ID: another transaction may insert a row in between steps. Nor should you synthesize keys assuming "previous ID + 1"; sequences and identities can skip numbers, especially on rollbacks or concurrent transactions.
 
-## 4. Ví dụ đầy đủ: lưu cha và con trong một `Connection`
+## 4. Complete Example: Saving Parent and Children on One `Connection`
 
-Ví dụ sau dùng Java 17 trở lên, `DataSource` có sẵn, `record` cho dữ liệu đầu vào, `BigDecimal` cho giá tiền và **batch** để thêm các dòng con. Các bản ghi đầu vào được kiểm tra trước khi mở kết nối, giúp lỗi dữ liệu thông thường được phát hiện sớm.
+The example below uses Java 17+, a pre-configured `DataSource`, `record` types for input data, `BigDecimal` for prices, and **batching** to insert child lines. Input records are validated before opening a connection so common data errors are caught early.
 
-Tệp minh họa `OrderWriter.java`:
+Sample file `OrderWriter.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -161,7 +161,7 @@ import javax.sql.DataSource;
 
 public final class OrderWriter {
 
-    // Dữ liệu của một dòng hàng. Yêu cầu tương ứng DECIMAL(12, 2).
+    // Line-item data. Requirements correspond to DECIMAL(12, 2).
     public record Line(long productId, int quantity, BigDecimal unitPrice) {
         public Line {
             if (productId <= 0 || quantity <= 0) {
@@ -171,7 +171,7 @@ public final class OrderWriter {
 
             Objects.requireNonNull(unitPrice, "unitPrice");
             try {
-                // Chấp nhận 12.340 -> 12.34; từ chối 12.345.
+                // Accepts 12.340 -> 12.34; rejects 12.345.
                 unitPrice = unitPrice.setScale(2, RoundingMode.UNNECESSARY);
             } catch (ArithmeticException ex) {
                 throw new IllegalArgumentException(
@@ -185,7 +185,7 @@ public final class OrderWriter {
         }
     }
 
-    // Sao chép danh sách để caller không sửa nội dung trong lúc đang lưu.
+    // Copies list so caller cannot mutate contents while saving.
     public record NewOrder(long customerId, List<Line> lines) {
         public NewOrder {
             if (customerId <= 0) {
@@ -218,7 +218,7 @@ public final class OrderWriter {
     public long save(NewOrder order) throws SQLException {
         Objects.requireNonNull(order, "order");
 
-        // Connection thuộc quyền sở hữu của một lần gọi save.
+        // Connection is owned by a single save invocation.
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
@@ -230,7 +230,7 @@ public final class OrderWriter {
                 try {
                     connection.rollback();
                 } catch (SQLException rollbackFailure) {
-                    // Giữ nguyên nguyên nhân gốc để dễ chẩn đoán.
+                    // Preserve original cause for easier diagnostics.
                     failure.addSuppressed(rollbackFailure);
                 }
                 throw failure;
@@ -290,7 +290,7 @@ public final class OrderWriter {
             }
 
             for (int count : counts) {
-                // SUCCESS_NO_INFO nghĩa là thành công nhưng DB không báo số hàng.
+                // SUCCESS_NO_INFO means success without DB reporting exact row count.
                 if (count != 1 && count != Statement.SUCCESS_NO_INFO) {
                     throw new SQLException(
                             "Unexpected child INSERT result: " + count);
@@ -301,7 +301,7 @@ public final class OrderWriter {
 }
 ```
 
-Cách gọi từ tầng ứng dụng:
+Calling from the application layer:
 
 ```java
 import java.math.BigDecimal;
@@ -319,128 +319,128 @@ long orderId = writer.save(request);
 System.out.println("Created order: " + orderId);
 ```
 
-Đoạn mã trên giả định `dataSource` đã được cấu hình để kết nối với cơ sở dữ liệu chứa hai bảng tương ứng, DB và driver hỗ trợ cơ chế trả khóa sinh, và các cột sử dụng đúng kiểu như DDL minh họa. Đây là phần mã tác nghiệp đầy đủ của một thao tác ghi; cách cấu hình `DataSource` và chuẩn bị schema phụ thuộc môi trường triển khai.
+This code assumes `dataSource` is configured to connect to a database containing the two tables, that the DB and driver support generated-key retrieval, and that columns match the illustrative DDL types. This is the complete operational code for one write action; configuring `DataSource` and preparing the schema depend on the deployment environment.
 
-### Tại sao ví dụ dùng những API này?
+### Why Does the Example Use These APIs?
 
-| Dòng xử lý | Ý nghĩa |
+| Processing Step | Purpose |
 | --- | --- |
-| `dataSource.getConnection()` | Mở một kết nối dành riêng cho thao tác tạo đơn |
-| `connection.setAutoCommit(false)` | Tự quản lý transaction, tránh commit riêng từng lệnh |
-| `insertOrder(connection, ...)` | Thêm cha, lấy khóa sinh từ chính lệnh `INSERT` |
-| `insertLines(connection, orderId, ...)` | Dùng **cùng kết nối** và cùng khóa cha cho mọi dòng con |
-| `statement.addBatch()` | Gom các lệnh thêm con có cùng cấu trúc SQL |
-| `connection.commit()` | Xác nhận toàn bộ các thay đổi nếu không có lỗi |
-| `connection.rollback()` | Cố gắng thu hồi các thay đổi chưa commit khi có lỗi |
-| `try-with-resources` | Đóng `ResultSet`, `PreparedStatement` và `Connection` |
+| `dataSource.getConnection()` | Opens a dedicated connection for creating the order |
+| `connection.setAutoCommit(false)` | Manages the transaction manually, preventing individual statement auto-commits |
+| `insertOrder(connection, ...)` | Inserts parent and reads the generated key from that `INSERT` |
+| `insertLines(connection, orderId, ...)` | Uses the **same connection** and parent key for all child lines |
+| `statement.addBatch()` | Groups child inserts sharing the same SQL structure |
+| `connection.commit()` | Confirms all changes when no errors occur |
+| `connection.rollback()` | Attempts to undo uncommitted changes on error |
+| `try-with-resources` | Closes `ResultSet`, `PreparedStatement`, and `Connection` |
 
-Không có câu lệnh `commit()` trong `insertOrder` hoặc `insertLines`: hai hàm này chỉ làm việc trên `Connection` được truyền vào, còn `save()` giữ quyền quyết định kết thúc giao dịch. Cách chia trách nhiệm ấy cũng giúp mở rộng thao tác: thêm một dòng audit, cập nhật tồn kho hoặc ghi trạng thái phụ trợ trong **cùng giao dịch** nếu đó là yêu cầu nghiệp vụ và cùng cơ sở dữ liệu hỗ trợ.
+There is no `commit()` inside `insertOrder` or `insertLines`: those two methods operate solely on the passed-in `Connection`, while `save()` retains responsibility for ending the transaction. Separating responsibilities this way also makes it easy to extend the operation: adding an audit row, updating inventory, or writing auxiliary status in the **same transaction** if required by business rules and supported by the same database.
 
-## 5. Mốc commit, rollback và vòng đời Connection
+## 5. Commit Points, Rollback, and Connection Lifecycle
 
-### Commit chính xác tại ranh giới nghiệp vụ
+### Committing Precisely at the Business Boundary
 
-Một đơn hàng được xem là lưu thành công **sau khi `connection.commit()` trả về thành công**. Chỉ `executeUpdate()` trả `1` hoặc nhận được `orderId` chưa chứng minh toàn bộ thao tác đã hoàn tất. Nếu không thể thêm con, `save()` phải báo lỗi; không trả ID như thể đã tạo xong đơn.
+An order is considered successfully saved **only after `connection.commit()` returns normally**. `executeUpdate()` returning `1` or receiving `orderId` alone does not prove the overall operation completed. If children cannot be inserted, `save()` must fail; never return the ID as if order creation succeeded.
 
-Với `autoCommit = false`, các lệnh thêm cha và thêm con thuộc cùng transaction trên kết nối đó. Cần tránh những thao tác có thể commit ngầm, ví dụ một số loại DDL tùy hệ quản trị, bên trong giao dịch CRUD đang thực hiện. Ví dụ dùng **chỉ các lệnh DML** (`INSERT`) và không mở kết nối khác ở hàm con.
+With `autoCommit = false`, parent and child inserts belong to the same transaction on that connection. Avoid operations that can implicitly commit, such as certain DDL statements depending on DBMS, inside an ongoing CRUD transaction. The example uses **only DML statements** (`INSERT`) and never opens another connection inside child methods.
 
-### Rollback khi bất kỳ bước nào thất bại
+### Rolling Back When Any Step Fails
 
-Những nguyên nhân điển hình làm thao tác dừng trước commit:
+Typical causes that halt the operation before commit:
 
-- `INSERT` cha vi phạm khóa ngoại hoặc ràng buộc của bảng cha.
-- Driver không hỗ trợ trả khóa hoặc `getGeneratedKeys()` không có hàng khóa.
-- `INSERT` con vi phạm `CHECK`, `FOREIGN KEY`, khóa chính ghép hoặc ràng buộc dữ liệu.
-- `executeBatch()` trả kết quả bất thường hoặc ném `BatchUpdateException`.
-- Các thao tác JDBC gặp `SQLException` vì kết nối, quyền hoặc loại dữ liệu.
-- Mã Java ném `RuntimeException` trong vùng giao dịch.
+- Parent `INSERT` violates a foreign key or parent table constraint.
+- Driver does not support returning keys or `getGeneratedKeys()` yields no key row.
+- Child `INSERT` violates `CHECK`, `FOREIGN KEY`, composite primary key, or data constraints.
+- `executeBatch()` returns an abnormal result or throws `BatchUpdateException`.
+- JDBC calls throw `SQLException` due to connection, permission, or data type issues.
+- Java code throws a `RuntimeException` inside the transactional block.
 
-Trong ví dụ, `catch (SQLException | RuntimeException)` thử rollback và giữ nguyên lỗi ban đầu. Nếu rollback cũng gặp lỗi, ngoại lệ rollback được gắn qua `addSuppressed`, giúp người vận hành xem cả hai nguyên nhân. Lỗi rollback hoặc lỗi ở **`commit()`** có thể khiến trạng thái giao dịch không xác định từ góc nhìn client; không nên mặc nhiên khẳng định dữ liệu chắc chắn đã hoặc chưa được lưu. Khi đó cần kiểm tra trạng thái qua khóa nghiệp vụ duy nhất hoặc cơ chế đối soát an toàn trước khi thử lại.
+In the example, `catch (SQLException | RuntimeException)` attempts rollback while preserving the original error. If rollback also fails, the rollback exception is attached via `addSuppressed`, allowing operators to inspect both causes. Rollback failures or failures during **`commit()`** can leave the transaction outcome indeterminate from the client's perspective; do not assume data definitely was or was not saved. Inspect state via a unique business key or safe reconciliation mechanism before retrying.
 
-Việc `rollback()` không làm bộ đếm identity/sequence nhất thiết quay về giá trị cũ. Vì vậy, thấy `order_id` nhảy từ 501 lên 503 **không** đồng nghĩa đơn 502 phải đang tồn tại; khóa định danh không nên được dùng làm số thứ tự liên tục mang ý nghĩa nghiệp vụ.
+A `rollback()` does not necessarily reset identity/sequence counters to prior values. Thus, seeing `order_id` jump from 501 to 503 does **not** mean order 502 must exist; identifier keys should never be treated as contiguous business sequence numbers.
 
-### Đóng kết nối và connection pool
+### Closing Connections and Connection Pools
 
-`try-with-resources` đóng `Connection` dù thành công hay thất bại; với `DataSource` dùng pool, `close()` thông thường trả kết nối về pool. Ví dụ sở hữu trọn vòng đời kết nối của `save()` và luôn kết thúc transaction qua `commit()` hoặc cố gắng `rollback()` trước khi đóng.
+`try-with-resources` closes `Connection` on both success and failure; with a pooled `DataSource`, `close()` normally returns the connection to the pool. The example owns the full connection lifecycle of `save()` and always finishes the transaction via `commit()` or an attempted `rollback()` before closing.
 
-Nếu ứng dụng đã có **transaction manager** hoặc kết nối do tầng gọi quản lý, không nên để repository tự gọi `getConnection()`, `commit()` hoặc `close()` tùy ý. Thay vào đó, truyền **cùng `Connection`** tới những hàm ghi cha và con, còn tầng gọi quyết định commit/rollback. Khi tái sử dụng kết nối do nơi khác sở hữu, cần tôn trọng chế độ `autoCommit` và quyền quản lý tài nguyên của nơi đó. Đừng đặt `setAutoCommit(true)` trong `finally` một cách vô điều kiện khi giao dịch có thể còn dang dở: theo JDBC, thay đổi từ `false` sang `true` có thể commit giao dịch đang hoạt động. Với pool, cần xác minh cơ chế reset trạng thái và loại bỏ kết nối hỏng theo hợp đồng của pool.
+If the application already uses a **transaction manager** or caller-managed connections, repositories should not arbitrarily call `getConnection()`, `commit()`, or `close()`. Instead, pass the **same `Connection`** to parent and child writers while the caller decides commit/rollback. When reusing an externally owned connection, respect its `autoCommit` setting and resource ownership. Do not unconditionally call `setAutoCommit(true)` inside `finally` when a transaction might still be active: per JDBC, switching from `false` to `true` can commit an active transaction. With pools, verify state-reset behavior and broken-connection eviction per the pool's contract.
 
-## 6. Tối ưu ghi nhiều bản ghi con bằng batching
+## 6. Optimizing Multi-Child Writes with Batching
 
-Nếu đơn hàng có nhiều dòng, `PreparedStatement` thường được dùng lại với `addBatch()` và `executeBatch()` để giảm chi phí gọi từng lệnh. Nhưng **batch không tự tạo transaction**: khi `autoCommit = true`, cách xử lý một phần batch lỗi phụ thuộc driver/DB và có thể để lại hàng đã được commit. Batching và transaction có nhiệm vụ khác nhau:
+When an order has many lines, `PreparedStatement` is commonly reused with `addBatch()` and `executeBatch()` to reduce per-statement overhead. However, **batching does not create a transaction**: when `autoCommit = true`, partial batch failure behavior depends on the driver/DB and may leave committed rows behind. Batching and transactions solve different problems:
 
-| Cơ chế | Giải quyết vấn đề nào? | Có thay thế cho cơ chế kia không? |
+| Mechanism | Problem Solved | Does It Replace the Other? |
 | --- | --- | --- |
-| `addBatch` / `executeBatch` | Giảm lượt gửi hoặc chi phí thực thi nhiều lệnh cùng cấu trúc | Không đảm bảo toàn bộ thao tác nguyên tử |
-| `setAutoCommit(false)` + `commit` / `rollback` | Kiểm soát ranh giới nguyên tử của thao tác ghi | Không tự tối ưu số lần gửi lệnh |
+| `addBatch` / `executeBatch` | Reduces round-trips or execution overhead for identically structured statements | Does not guarantee the whole operation is atomic |
+| `setAutoCommit(false)` + `commit` / `rollback` | Controls the atomic boundary of write operations | Does not automatically optimize command round-trips |
 
-Với `executeBatch()` trả `int[]`, từng phần tử thường là số hàng bị tác động. JDBC còn định nghĩa:
+With `executeBatch()` returning `int[]`, each element is typically the affected row count. JDBC also defines:
 
-- `Statement.SUCCESS_NO_INFO` (`-2`): câu lệnh đã thành công, nhưng không biết chính xác số hàng tác động.
-- `Statement.EXECUTE_FAILED` (`-3`): phần tử bị lỗi; tùy driver, kết quả này có thể xuất hiện trong mảng đếm của `BatchUpdateException` khi driver tiếp tục chạy những lệnh còn lại.
+- `Statement.SUCCESS_NO_INFO` (`-2`): the statement succeeded, though the exact affected row count is unknown.
+- `Statement.EXECUTE_FAILED` (`-3`): the element failed; depending on the driver, this value may appear in the update counts array of `BatchUpdateException` when the driver continues executing remaining items.
 
-Ví dụ chỉ chấp nhận `1` hoặc `SUCCESS_NO_INFO` cho mỗi `INSERT` con. Bất kỳ kết quả khác đều bị coi là lỗi và kích hoạt rollback. `BatchUpdateException.getUpdateCounts()` có thể giúp chẩn đoán hàng nào bị lỗi, nhưng **không nên dùng để quyết định giữ lại những hàng “thành công”** trong yêu cầu lưu cha-con nguyên tử. Toàn bộ giao dịch vẫn cần rollback.
+The example accepts only `1` or `SUCCESS_NO_INFO` for each child `INSERT`. Any other value is treated as a failure and triggers rollback. `BatchUpdateException.getUpdateCounts()` helps diagnose which item failed, but **must not be used to decide to keep "successful" rows** under an atomic parent-child requirement. The entire transaction must still roll back.
 
-Khi danh sách con rất lớn, cân nhắc chia thành **nhiều batch có kích thước giới hạn trên cùng một giao dịch**, tránh tích lũy số lượng tham số và bộ nhớ quá lớn. Chia batch không đồng nghĩa chia transaction: chỉ commit sau batch cuối cùng. Chi phí khóa, log giao dịch và thời gian giữ kết nối cũng tăng khi transaction quá dài, nên cần đo đạc trên hệ quản trị và driver đích.
+When the child list is very large, consider splitting into **bounded-size batches within the same transaction** to avoid accumulating excessive parameters and memory. Splitting batches does not mean splitting transactions: commit only after the last batch. Locking overhead, transaction log usage, and connection hold times also grow when transactions run too long, so measure against your target DBMS and driver.
 
-### Có thể dùng `executeUpdate()` từng dòng thay batch không?
+### Can You Use Row-by-Row `executeUpdate()` Instead of Batching?
 
-Có. Thay `addBatch`/`executeBatch` bằng vòng lặp `setXxx` rồi `executeUpdate()`, kiểm tra kết quả mỗi dòng. Chừng nào mọi lệnh dùng **cùng `Connection` có `autoCommit = false`**, toàn bộ thao tác vẫn có thể rollback. Với ít dòng và cần xác định lỗi theo từng dòng, phiên bản không batch thậm chí dễ quan sát hơn.
+Yes. Replace `addBatch`/`executeBatch` with a loop calling `setXxx` and `executeUpdate()`, verifying each row's result. As long as all commands share the **same `Connection` with `autoCommit = false`**, the entire operation can still roll back. With few lines and a need to pinpoint per-row errors, the non-batched version can even be easier to observe.
 
-## 7. Những chi tiết dễ sai khi làm việc với khóa sinh
+## 7. Common Pitfalls When Working with Generated Keys
 
-| Cách làm hoặc tình huống | Hệ quả | Cách xử lý |
+| Practice or Situation | Consequence | Fix |
 | --- | --- | --- |
-| Chạy `INSERT` cha và con trên hai kết nối | Không có cùng ranh giới transaction, cha chưa commit có thể chưa được kết nối kia nhìn thấy | Truyền cùng `Connection` vào cả hai hàm |
-| Quên `setAutoCommit(false)` | Mỗi lệnh có thể commit độc lập và để lại dữ liệu một phần | Tắt auto-commit trước lệnh ghi đầu tiên |
-| `commit()` ngay sau lệnh thêm cha | Rollback sau đó không thể thu hồi cha đã commit | Chỉ commit sau khi hoàn thành toàn bộ con |
-| Gọi `getGeneratedKeys()` nhưng không yêu cầu trả khóa khi tạo statement | Driver có thể không trả khóa | Dùng `RETURN_GENERATED_KEYS` hoặc danh sách tên cột được hỗ trợ |
-| Dùng `SELECT MAX(order_id)` | Có thể lấy khóa thuộc giao dịch khác | Lấy khóa từ kết quả của chính `INSERT` |
-| Đọc cột khóa mà không gọi `next()` | Con trỏ chưa đứng ở hàng hợp lệ | Kiểm tra `keys.next()` trước khi đọc |
-| Mặc định `keys.getLong(1)` luôn phù hợp mọi schema | Có DB/driver trả nhiều cột hoặc khóa không phải `BIGINT` | Xác minh metadata, thứ tự cột, kiểu khóa và hỗ trợ driver |
-| Dùng lại ID đã sinh dù transaction rollback | ID không tương ứng đơn hàng đã commit | Chỉ trả ID khi `commit()` thành công; không coi ID là bằng chứng đã lưu |
-| Chỉ dựa vào foreign key để bảo đảm đầy đủ đơn hàng | FK không bảo đảm có đủ các dòng hàng được yêu cầu | Dùng một giao dịch, xác nhận số dòng đã thêm và điều kiện nghiệp vụ |
-| Bắt exception rồi trả kết quả thành công | Caller không biết thao tác đã thất bại | Rollback, giữ nguyên nguyên nhân và truyền lỗi |
+| Running parent and child `INSERT`s on two connections | No shared transaction boundary; uncommitted parent may be invisible to the other connection | Pass the same `Connection` into both methods |
+| Forgetting `setAutoCommit(false)` | Each command may commit independently and leave partial data | Disable auto-commit before the first write statement |
+| Calling `commit()` immediately after parent insert | Later rollback cannot undo the committed parent | Commit only after all children finish |
+| Calling `getGeneratedKeys()` without requesting keys at statement creation | Driver may return no keys | Use `RETURN_GENERATED_KEYS` or a supported column-name array |
+| Using `SELECT MAX(order_id)` | Can pick up a key from another transaction | Read the key from the `INSERT` statement's own result |
+| Reading key column without calling `next()` | Cursor is not positioned on a valid row | Check `keys.next()` before reading |
+| Assuming `keys.getLong(1)` fits every schema | Some DBs/drivers return multiple columns or non-`BIGINT` keys | Verify metadata, column order, key type, and driver support |
+| Reusing generated ID after transaction rollback | ID does not match a committed order | Return the ID only after `commit()` succeeds; never treat the ID as proof of persistence |
+| Relying solely on foreign keys to ensure order completeness | FKs do not enforce presence of required child lines | Use one transaction, check inserted row counts, and validate business rules |
+| Catching exceptions and returning success | Caller never knows the operation failed | Roll back, preserve root cause, and propagate the error |
 
-Một số hệ quản trị có cơ chế lấy khóa riêng như `INSERT ... RETURNING` hoặc mệnh đề trả dữ liệu của lệnh `INSERT`. Chúng có thể hữu ích khi cần lấy nhiều cột hoặc thêm nhiều cha cùng lúc, nhưng cú pháp và API thực thi không hoàn toàn giống nhau. Khi dạy hoặc xây dựng mã JDBC dùng chung cho nhiều DB, `RETURN_GENERATED_KEYS` là điểm bắt đầu hợp lý; khi yêu cầu cụ thể của DB đòi hỏi cơ chế khác, nên gói khác biệt đó trong tầng truy cập dữ liệu và viết integration test cho driver tương ứng.
+Some DBMSs have dedicated key-returning clauses such as `INSERT ... RETURNING` or output clauses on `INSERT`. These are useful when retrieving multiple columns or inserting multiple parents at once, though syntax and execution APIs differ. When teaching or writing portable JDBC code across databases, `RETURN_GENERATED_KEYS` is a reasonable starting point; when DB-specific requirements call for another mechanism, encapsulate that difference in the data access layer and write integration tests for the target driver.
 
-### Khi phải tạo nhiều cha trong một batch
+### When You Must Create Multiple Parents in One Batch
 
-Đừng suy đoán rằng mảng khóa do `getGeneratedKeys()` trả về luôn tương ứng một-một và đúng thứ tự với các câu lệnh chèn cha trong mọi driver. Nếu cần gán khóa chính xác cho **nhiều cha cùng lúc**, phải xác minh hợp đồng của driver và dạng SQL được dùng, hoặc chèn từng cha để đọc khóa rồi gắn con tương ứng. Ví dụ chính chỉ tạo **một cha** trước khi batch các con, nên tránh được sự mơ hồ về ghép cặp khóa.
+Do not assume the key array returned by `getGeneratedKeys()` always maps 1-to-1 and in exact order to parent insert statements across every driver. If you need exact key assignment for **multiple parents at once**, verify the driver's contract and SQL form used, or insert parents one by one to read each key and attach matching children. The main example creates only **one parent** before batching children, avoiding ambiguity in key pairing.
 
-## 8. Tính nhất quán, cạnh tranh đồng thời và thử lại
+## 8. Consistency, Concurrency, and Retries
 
-Transaction giúp đảm bảo các thay đổi trong **một** thao tác không bị commit một phần; nó không tự giải quyết mọi tình huống cạnh tranh. Ví dụ, hai lời gọi `save()` đồng thời có thể tạo hai đơn cho cùng một yêu cầu API nếu client gửi lại sau khi hết thời gian chờ. Vì vậy:
+Transactions ensure changes within **one** operation are not partially committed; they do not automatically solve every concurrency scenario. For example, two concurrent `save()` calls can create two orders for the same API request if a client retries after a timeout. Therefore:
 
-- Nếu nghiệp vụ yêu cầu “một yêu cầu chỉ tạo tối đa một đơn”, cần **khóa nghiệp vụ duy nhất** hoặc idempotency key với ràng buộc `UNIQUE` phù hợp, không dựa vào ID identity.
-- Nếu sau lỗi mạng ở thời điểm `commit()` không rõ transaction đã thành công hay chưa, không tự động thử lại một cách mù quáng: có thể tạo đơn trùng. Hãy kiểm tra bằng mã yêu cầu/idempotency key hoặc quy trình đối soát.
-- Nếu cập nhật tồn kho, hạn mức hoặc trạng thái có khả năng tranh chấp, phải kiểm tra mức cô lập transaction, khóa hàng, điều kiện `UPDATE` và số hàng cập nhật theo nghiệp vụ.
-- Nếu ghi sang hệ thống ngoài cơ sở dữ liệu (gửi email, gọi API thanh toán, phát thông điệp), `rollback()` JDBC không tự thu hồi được các tác động ngoài DB. Có thể cần mẫu **transactional outbox** hoặc quy trình đồng bộ chuyên biệt.
+- If business rules require "at most one order per request," use a **unique business key** or idempotency key with an appropriate `UNIQUE` constraint rather than relying on identity IDs.
+- If a network error at `commit()` leaves it unclear whether the transaction succeeded, do not blindly retry: you could create a duplicate order. Check status using a request/idempotency key or safe reconciliation process.
+- If updating inventory, quotas, or status under contention, check transaction isolation levels, row locking, `UPDATE` conditions, and affected row counts per business rules.
+- If writing to external systems (sending emails, calling payment APIs, publishing messages), JDBC `rollback()` cannot undo effects outside the DB. You may need the **transactional outbox** pattern or dedicated synchronization workflows.
 
-Đối với ví dụ chỉ thêm cha-con trong cùng một DB có hỗ trợ transaction, `commit`/`rollback` là ranh giới chính. Khi yêu cầu mở rộng sang nhiều hệ thống, cần thiết kế rõ điều gì nằm trong cùng giao dịch và điều gì không thể đảm bảo bằng JDBC đơn thuần.
+For the example adding only parent and children in a single transaction-capable DB, `commit`/`rollback` form the primary boundary. When requirements span multiple systems, explicitly design what sits inside the database transaction and what plain JDBC alone cannot guarantee.
 
-## 9. Kiểm thử thao tác lưu cha-con
+## 9. Testing Parent-Child Saves
 
-Đừng chỉ kiểm tra `save()` có trả về ID. Cần dùng **integration test với DB và driver thực tế** để xác nhận ràng buộc, generated keys, batch và rollback hoạt động đúng như thiết kế. Một bộ tình huống tiêu biểu:
+Do not test only whether `save()` returns an ID. Use **integration tests with a real DB and driver** to confirm constraints, generated keys, batching, and rollback behave as designed. Representative cases:
 
-| Tình huống | Kỳ vọng sau thao tác |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Một cha, hai con hợp lệ | `save` trả ID; tìm thấy đúng một cha và hai con cùng `order_id` |
-| Dòng đầu hợp lệ, dòng sau vi phạm `CHECK (quantity > 0)` ở DB | Thao tác thất bại; không có cha hoặc con nào của yêu cầu được commit |
-| `INSERT` cha bị lỗi | Không thực hiện thêm con; transaction được rollback nếu đã bắt đầu |
-| Driver không trả khóa sinh | Thao tác thất bại có thông báo rõ; không ghi con với khóa `0` |
-| Thất bại giữa batch | Dù một số dòng được thực thi trước lỗi, toàn bộ transaction phải rollback |
-| Có nhiều yêu cầu tạo đơn đồng thời | Các con của mỗi đơn dùng đúng khóa cha của đơn đó; không ghép nhầm |
-| `commit()` hoặc mạng thất bại | Caller nhận lỗi; trạng thái commit có thể chưa rõ và phải được đối soát khi cần |
-| Lưu xong rồi đọc lại bằng kết nối khác | Sau commit thành công, dữ liệu cha-con hiện diện theo điều kiện đọc thông thường |
+| One valid parent, two valid children | `save` returns ID; finds one parent and two children with matching `order_id` |
+| First line valid, second violates DB `CHECK (quantity > 0)` | Operation fails; neither parent nor any child of the request commits |
+| Parent `INSERT` fails | Child inserts are not executed; transaction rolls back if started |
+| Driver returns no generated key | Operation fails with clear error; never writes children with key `0` |
+| Mid-batch failure | Even if some lines executed prior to error, entire transaction rolls back |
+| Concurrent order-creation requests | Each order's children use that order's parent key; no cross-wiring |
+| `commit()` or network failure | Caller receives error; commit status may be uncertain and requires reconciliation if needed |
+| Save then read from another connection | After successful commit, parent-child data is visible under normal read conditions |
 
-Để kiểm tra rollback thực sự, có thể cố ý gây lỗi ở một lệnh `INSERT` con **trong DB**; ví dụ cho `quantity` không hợp lệ ở tầng thử nghiệm trực tiếp hoặc dùng một khóa ngoại không tồn tại. Tuy nhiên, constructor `Line` trong ví dụ chặn giá trị sai trước khi mở kết nối, nên một bài test chỉ truyền `quantity = 0` vào `new Line(...)` **không kiểm chứng rollback**: nó kiểm chứng validation đầu vào. Muốn thử rollback sau khi đã thêm cha, hãy bố trí lỗi phát sinh tại DB, chẳng hạn một `product_id` không tồn tại nếu schema có FK tương ứng, một ràng buộc riêng được cấu hình trong môi trường test, hoặc một failure injection có kiểm soát sau bước thêm cha.
+To genuinely test rollback, trigger a failure during a child `INSERT` **inside the DB**—for instance, supplying an invalid `quantity` at a direct test layer or referencing a nonexistent foreign key. Note that the `Line` constructor in the example rejects invalid values before opening a connection, so a test merely passing `quantity = 0` to `new Line(...)` **does not test rollback**: it tests input validation. To test rollback after inserting the parent, arrange for a DB-side failure such as a nonexistent `product_id` (if the schema has a matching FK), a test-configured constraint, or controlled failure injection after the parent insert.
 
-Một trường hợp khác cần phân biệt: giả sử cơ sở dữ liệu phát hành ID 501 cho cha rồi xảy ra lỗi, rollback thành công. Việc bản ghi `order_id = 501` không tồn tại sau đó mới là điều phải kiểm tra; **không** bắt hệ thống cấp ID 501 lần nữa ở lần gọi kế tiếp.
+Another case to distinguish: suppose the database issues ID 501 for the parent, an error occurs, and rollback succeeds. Verify that `order_id = 501` does not exist afterward—**do not** require the system to reissue ID 501 on the next call.
 
-### Kiểm tra bằng các truy vấn xác nhận
+### Verifying with Confirmation Queries
 
-Sau khi `save()` trả `orderId`, có thể truy vấn:
+After `save()` returns `orderId`, you can query:
 
 ```sql
 SELECT order_id, customer_id, status
@@ -453,26 +453,26 @@ WHERE order_id = ?
 ORDER BY line_no;
 ```
 
-Ở các truy vấn xác nhận, dùng `PreparedStatement` và `setLong(1, orderId)` như các truy vấn tham số hóa JDBC khác. Việc đọc lại sau commit bằng một kết nối riêng giúp kiểm tra rằng dữ liệu thực sự đã được commit và có thể truy cập từ bên ngoài giao dịch tạo đơn.
+In confirmation queries, use `PreparedStatement` and `setLong(1, orderId)` just like other parameterized JDBC queries. Re-reading after commit from a separate connection verifies that the data actually committed and is accessible outside the creation transaction.
 
-## 10. Bài tập ứng dụng
+## 10. Applied Exercises
 
-**Bài 1 — Xác định ranh giới giao dịch.** Một lập trình viên viết `insertOrder(connection); connection.commit(); insertItems(connection);`. Nếu bước thêm con thất bại, một lệnh `rollback()` có xóa được cha đã commit không? Hãy sửa thứ tự thao tác.
+**Exercise 1 — Identifying the transaction boundary.** A developer writes `insertOrder(connection); connection.commit(); insertItems(connection);`. If adding child items fails, will a `rollback()` delete the already-committed parent? Fix the order of operations.
 
-**Gợi ý:** Không. Thực hiện `insertOrder` → lấy khóa → `insertItems` → `commit`; nếu có lỗi trước commit thì rollback.
+**Hint:** No. Execute `insertOrder` → read key → `insertItems` → `commit`; roll back if an error occurs before commit.
 
-**Bài 2 — Bắt buộc có khóa sinh.** Vì sao kiểm tra `executeUpdate() == 1` chưa đủ? Chuyện gì xảy ra nếu `getGeneratedKeys()` trả `ResultSet` rỗng?
+**Exercise 2 — Requiring generated keys.** Why is checking `executeUpdate() == 1` insufficient? What happens if `getGeneratedKeys()` returns an empty `ResultSet`?
 
-**Gợi ý:** Thành công của câu lệnh và khả năng lấy khóa là hai điều khác nhau. Khi không có khóa, phải báo lỗi và rollback thay vì ghi con bằng giá trị suy đoán.
+**Hint:** Statement success and key retrieval are two separate things. When no key is returned, fail and roll back rather than inserting children with a guessed value.
 
-**Bài 3 — Thêm con không dùng batch.** Thay `insertLines` bằng vòng lặp `statement.executeUpdate()` cho từng dòng và kiểm tra mỗi lệnh thêm đúng một hàng. Những thành phần nào của `save()` vẫn giữ nguyên?
+**Exercise 3 — Inserting children without batching.** Replace `insertLines` with a loop calling `statement.executeUpdate()` for each line and verifying each command inserts one row. Which parts of `save()` remain unchanged?
 
-**Gợi ý:** Giữ `Connection`, `setAutoCommit(false)`, khóa sinh, `commit`, `rollback` và `try-with-resources`.
+**Hint:** Keep `Connection`, `setAutoCommit(false)`, generated keys, `commit`, `rollback`, and `try-with-resources`.
 
-**Bài 4 — Thiết kế kiểm thử rollback.** Constructor `Line` từ chối `quantity = 0` trước khi mở kết nối. Hãy thiết kế một integration test thực sự làm phát sinh lỗi **sau khi cha được thêm** và chứng minh không có hàng nào của yêu cầu được commit.
+**Exercise 4 — Designing a rollback test.** The `Line` constructor rejects `quantity = 0` before opening a connection. Design an integration test that genuinely triggers an error **after the parent is inserted** and proves zero rows from the request were committed.
 
-**Bài 5 — Thử lại an toàn.** Client gọi API tạo đơn hàng và mất kết nối đúng lúc server gửi câu trả lời. Vì sao gọi lại ngay với nội dung giống hệt nhau có thể tạo đơn thứ hai? Hãy mô tả cách dùng `request_id` duy nhất và ràng buộc `UNIQUE` để nhận biết một yêu cầu đã xử lý.
+**Exercise 5 — Safe retries.** A client calls the create-order API and loses connection right as the server sends the response. Why might immediately retrying with identical payload create a second order? Describe how to use a unique `request_id` and `UNIQUE` constraint to recognize an already-processed request.
 
-## Tổng kết
+## Summary
 
-Trong JDBC, lưu bản ghi cha-con với khóa sinh là một **thao tác nhiều câu lệnh nhưng một ranh giới giao dịch**. Thứ tự thiết yếu là: mở một `Connection`, tắt `autoCommit`, thực thi `INSERT` cha và đọc khóa sinh qua `getGeneratedKeys()`, thêm toàn bộ con bằng khóa ấy trên chính kết nối đó, cuối cùng `commit()` nếu mọi bước thành công hoặc thử `rollback()` khi lỗi. `PreparedStatement` đảm bảo tham số hóa SQL; `DataSource` cung cấp kết nối; `executeBatch()` có thể tối ưu khi có nhiều con nhưng không thay thế transaction. Khi triển khai thật, cần xác minh hỗ trợ khóa sinh, DDL, hành vi batch và rollback của driver/DB, cùng phương án xử lý nếu kết quả commit chưa rõ hoặc yêu cầu có thể được gửi lại.
+In JDBC, saving parent-child records with generated keys is a **multi-statement operation within a single transaction boundary**. The essential order is: open one `Connection`, disable `autoCommit`, execute the parent `INSERT` and read the generated key via `getGeneratedKeys()`, insert all children using that key on the same connection, and finally `commit()` if all steps succeed or attempt `rollback()` on error. `PreparedStatement` ensures SQL parameterization; `DataSource` supplies connections; `executeBatch()` can optimize many child inserts without replacing transactions. In production implementations, verify your driver/DB's generated-key support, DDL, batching, and rollback behavior, along with strategies for uncertain commit outcomes or retried requests.

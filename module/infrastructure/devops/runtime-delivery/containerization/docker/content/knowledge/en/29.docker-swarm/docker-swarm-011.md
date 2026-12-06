@@ -1,28 +1,28 @@
-# Giữ quorum manager và giới hạn sẵn sàng của cụm
+# Maintaining Manager Quorum and Cluster Availability Limits
 
-Một nhóm chạy ứng dụng Java cùng Redis, PostgreSQL và reverse proxy trên Docker Swarm. Cụm có ba manager và một số worker. Khi một manager tắt để bảo trì, dịch vụ vẫn hoạt động. Nhưng sau khi manager thứ hai mất kết nối, người vận hành không thể cập nhật service, tạo secret mới hay mở rộng replicas, dù một số container tiếp tục trả HTTP 200. Nhóm kỹ thuật lầm tưởng rằng “vẫn còn một manager nên Swarm phải tự hoạt động”.
+A team runs a Java app alongside Redis, PostgreSQL, and a reverse proxy on Docker Swarm. The cluster has three managers and several workers. When one manager shuts down for maintenance, services continue operating. Yet after a second manager loses connectivity, operators can no longer update services, create new secrets, or scale replicas—even though some containers still return HTTP 200. The team mistakenly assumes: “One manager is still up, so Swarm should keep working.”
 
-Nguyên nhân cốt lõi là **Docker Swarm manager sử dụng cơ chế đồng thuận Raft**. Những thay đổi trạng thái quản trị của cụm cần được **đa số manager trong thành phần quản lý đã được cấu hình** đồng thuận. Ba manager yêu cầu ít nhất hai manager tham gia; còn một manager không đủ quorum. Mất quorum không đồng nghĩa mọi container dừng ngay lập tức, nhưng có thể khiến các thao tác điều phối và khôi phục dịch vụ không thực hiện được — một giới hạn rất quan trọng khi đánh giá tính sẵn sàng.
+The root cause is that **Docker Swarm managers use Raft consensus**. Administrative state changes in the cluster require agreement from a **strict majority of the configured manager membership**. Three managers require at least two participating; one remaining manager lacks quorum. Losing quorum does not immediately stop running containers, yet blocks orchestration and service recovery—a critical limit when assessing high availability.
 
-Bài nằm trong chương **Docker Swarm** của module Docker, kết nối kiến thức Docker Engine, image/container, network, volume, BuildKit, Compose, kiểm soát tài nguyên và bảo mật triển khai. Chủ đề tập trung vào **giữ quorum manager và hiểu các giới hạn sẵn sàng của cụm**, thay vì chỉ đếm số container đang chạy.
+This lesson sits in the **Docker Swarm** chapter of the Docker module, connecting Docker Engine, images/containers, networking, volumes, BuildKit, Compose, resource controls, and deployment security. The focus is **preserving manager quorum and understanding cluster availability boundaries** rather than merely counting running containers.
 
-**Sau bài học**, bạn có thể giải thích manager/worker/Raft, tính quorum và số lỗi chịu được cho cụm 1–7 manager, lên kế hoạch phân bố manager theo failure domain, phân biệt control-plane availability và application availability, thực hiện kiểm tra chỉ đọc trước bảo trì, biết khi nào `drain` không giúp quorum, nhận diện rủi ro network partition, lập kế hoạch backup và khôi phục quorum an toàn, và thiết kế runbook phản ứng khi cụm mất quyền điều phối.
+**After this lesson**, you will be able to explain manager/worker/Raft roles, calculate quorum and fault tolerance for 1–7 managers, plan manager placement across failure domains, distinguish control-plane availability from application availability, run read-only pre-maintenance checks, understand why `drain` does not help quorum, recognize network partition risks, plan safe quorum backups and recovery, and design incident runbooks when a cluster loses orchestration authority.
 
-> **Nguyên tắc:** Quorum là điều kiện để phần quản lý Swarm tiếp tục đưa ra quyết định nhất quán; nó **không phải bảo đảm** container, mạng, dữ liệu hay SLA ứng dụng vẫn sẵn sàng. Hệ thống có quorum vẫn có thể mất dịch vụ; hệ thống không có quorum có thể vẫn giữ một số tiến trình đang chạy, nhưng không thể tin vào khả năng tái lập trạng thái mong muốn.
+> **Principle:** Quorum enables Swarm's management plane to make consistent decisions; it **does not guarantee** that containers, networks, data, or application SLOs stay available. A cluster with quorum can still suffer app outages; a cluster lacking quorum may leave some running processes up while losing the ability to reconcile desired state.
 
-## 1. Docker Swarm điều phối những thành phần nào?
+## 1. Which components does Docker Swarm orchestrate?
 
-### 1.1. Node, manager, worker, service và task
+### 1.1. Node, manager, worker, service, and task
 
-Docker Swarm mode gom nhiều Docker Engines thành một cụm, với hai vai trò chính:
+Docker Swarm mode unifies multiple Docker Engines into a cluster with two core node roles:
 
-- **Manager node:** duy trì trạng thái mong muốn của cụm, thực hiện các API quản trị và điều phối scheduling; các manager cùng quản lý trạng thái phân tán bằng Raft.
-- **Worker node:** nhận nhiệm vụ từ manager và chạy những **task** được gán. Worker không trực tiếp tham gia bỏ phiếu Raft.
-- **Service:** khai báo trạng thái mong muốn, ví dụ image, 4 replicas, mạng, tài nguyên và chiến lược update.
-- **Task:** đơn vị công việc được scheduler gán cho một node, thường tương ứng một container theo vòng đời task.
-- **Stack:** nhóm các service/network/secret/config được triển khai theo mô hình Swarm bằng `docker stack deploy`, khác cách chạy local `docker compose up`.
+- **Manager nodes:** maintain desired cluster state, serve management APIs, and orchestrate scheduling; managers replicate state via Raft consensus.
+- **Worker nodes:** accept assignments from managers and execute assigned **tasks**. Workers do not vote in Raft.
+- **Service:** declares desired state—image, 4 replicas, networks, resources, and update policies.
+- **Task:** scheduled unit assigned to a node, usually backed by one container across the task's lifecycle.
+- **Stack:** group of services/networks/secrets/configs deployed via `docker stack deploy`, distinct from local `docker compose up`.
 
-Một manager cũng có thể chạy task nếu trạng thái availability cho phép. **Manager role** và **task scheduling availability** là hai trục độc lập.
+Managers can also execute tasks if their availability allows. **Manager role** and **task scheduling availability** are two independent axes.
 
 ~~~mermaid
 flowchart TB
@@ -38,40 +38,40 @@ flowchart TB
     W3 --> DB["Worker task"]
 ~~~
 
-**Lưu ý sơ đồ:** giao tiếp quản lý thực tế gồm nhiều luồng TLS/mạng và trạng thái phân tán; không phải mọi API request hoặc task update đều bắt buộc đi qua manager A theo đúng một tuyến dây vật lý. Điểm quan trọng là **chỉ một leader đang được Raft bầu trong thành phần có quorum** có thể điều phối những thay đổi trạng thái yêu cầu đồng thuận.
+**Diagram note:** real management traffic uses multiple TLS/network flows and distributed state; not every API call or task update travels strictly through Manager A along one physical wire. What matters is that **only a Raft-elected leader backed by quorum** can commit consensus-requiring state changes.
 
-### 1.2. Điều gì nằm trong trạng thái Swarm manager?
+### 1.2. What lives inside Swarm manager state?
 
-Raft manager duy trì metadata/trạng thái quản lý như:
+Raft managers store administrative metadata such as:
 
-- Danh sách node, role và thông tin về sự hiện diện của cụm.
-- Khai báo service, task desired state, replicas và các đối tượng orchestration.
-- Network, config, secret metadata cần cho quản trị Swarm.
-- Trạng thái liên quan đến điều phối và thay đổi cấu hình cụm.
+- Node inventories, roles, and cluster membership.
+- Service specs, task desired states, replicas, and orchestration objects.
+- Network, config, and secret metadata needed for Swarm administration.
+- Orchestration and cluster configuration state.
 
-Không suy rằng Raft sao chép **toàn bộ dữ liệu ứng dụng**. Ví dụ volume PostgreSQL nằm trên một host không tự được Raft nhân bản sang host khác. **Raft của Swarm không thay thế database replication, distributed storage hoặc backup.**
+Never assume Raft replicates **all application data**. A PostgreSQL volume sitting on one host is not copied by Raft to other hosts. **Swarm Raft never replaces database replication, distributed storage, or backups.**
 
-### 1.3. Vai trò của leader
+### 1.3. The role of the leader
 
-Các manager duy trì consensus và bầu **leader**; leader phối hợp các quyết định trong cụm. Nếu leader hiện tại hỏng nhưng số manager còn lại vẫn đủ quorum, các manager còn lại có thể **bầu leader mới** và tiếp tục quản lý sau một khoảng gián đoạn.
+Managers maintain consensus and elect a **leader** to coordinate cluster decisions. If the current leader fails while enough managers survive to keep quorum, survivors can **elect a new leader** and resume administration after a brief election pause.
 
-Nếu không còn đa số, hệ thống **không thể hợp thức hóa một leader có thẩm quyền cho thay đổi mới**. Điều này cố ý tránh để hai phần mạng bị chia cắt cùng tự nhận mình là cụm điều khiển hợp lệ.
+Without a majority, the system **cannot validate an authoritative leader for new writes**. This intentionally prevents two partitioned halves of a network from both claiming control.
 
-## 2. Công thức quorum và mức chịu lỗi
+## 2. Quorum formula and fault tolerance
 
-### 2.1. Quorum là đa số tuyệt đối của manager
+### 2.1. Quorum is an absolute majority of managers
 
-Với `N` manager là thành viên của cấu hình Raft hiện tại:
+Given `N` managers configured as members of the current Raft set:
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Trong đó:
+Where:
 
-- `N`: tổng số **manager được cấu hình là thành viên** của cụm Raft, không phải chỉ số manager đang online.
-- `Q`: số manager tối thiểu phải có khả năng trao đổi/đồng thuận để hình thành đa số.
-- `F = N - Q`: số manager lỗi lớn nhất mà cụm có thể chịu trước khi mất quorum, giả sử những manager còn lại kết nối được với nhau và hệ thống không gặp lỗi khác.
+- `N`: total **configured manager members** in Raft, not merely those currently online.
+- `Q`: minimum managers able to communicate/agree to form a majority.
+- `F = N - Q`: maximum manager failures tolerated before losing quorum, assuming survivors stay connected with no other faults.
 
 ~~~text
 N = 3 managers
@@ -79,79 +79,79 @@ Q = floor(3 / 2) + 1 = 2
 F = 3 - 2 = 1
 ~~~
 
-**Không tính lại N thành 2 chỉ vì một manager của cụm ba node đã tắt.** Thành viên bị mất vẫn nằm trong cấu hình quorum cho tới khi được thay đổi hợp lệ qua cơ chế quản trị có quorum hoặc quy trình khôi phục đặc biệt.
+**Never recount N as 2 simply because one manager in a 3-node cluster powered off.** An unreachable member remains part of the quorum denominator until explicitly removed via an authorized quorum-backed membership change or disaster recovery procedure.
 
-### 2.2. Bảng quorum từ 1 đến 7 manager
+### 2.2. Quorum table for 1 to 7 managers
 
-| Manager thành viên (N) | Quorum (Q) | Chịu lỗi tối đa (F) | Nhận xét |
+| Configured managers (N) | Quorum required (Q) | Max failures tolerated (F) | Notes |
 |---:|---:|---:|---|
-| 1 | 1 | 0 | Phù hợp lab/không có HA manager |
-| 2 | 2 | 0 | Không chịu được mất một manager |
-| 3 | 2 | 1 | Phổ biến cho HA nhỏ, tiết kiệm tài nguyên |
-| 4 | 3 | 1 | Không chịu lỗi hơn 3 managers |
-| 5 | 3 | 2 | Có thể chịu mất hai manager nếu còn liên thông |
-| 6 | 4 | 2 | Không chịu lỗi hơn 5 managers |
-| 7 | 4 | 3 | Tăng chịu lỗi nhưng tăng chi phí Raft |
+| 1 | 1 | 0 | Fits labs; zero manager HA |
+| 2 | 2 | 0 | Tolerates zero manager losses |
+| 3 | 2 | 1 | Common for compact, resource-efficient HA |
+| 4 | 3 | 1 | Tolerates no more failures than 3 managers |
+| 5 | 3 | 2 | Survives losing two managers if remaining three stay connected |
+| 6 | 4 | 2 | Tolerates no more failures than 5 managers |
+| 7 | 4 | 3 | Higher tolerance at higher Raft overhead |
 
-Docker thường khuyến nghị **số manager lẻ**, điển hình 3 hoặc 5; với Swarm nên tránh mở rộng số manager quá mức (tài liệu Docker thường khuyến nghị tối đa khoảng 7 manager). Các số trong bảng là **mức chịu lỗi manager về mặt quorum**, không phải xác suất uptime hay SLA định lượng.
+Docker recommends an **odd number of managers**, typically 3 or 5, and advises against excessive manager counts (official docs commonly recommend capping around 7 managers). Table values reflect **manager quorum fault tolerance**, not quantified uptime percentages or SLAs.
 
-### 2.3. Vì sao số lẻ hiệu quả hơn số chẵn?
+### 2.3. Why odd counts beat even counts
 
-Từ 3 lên 4 manager:
-
-~~~text
-3 → quorum 2 → chịu lỗi 1
-4 → quorum 3 → chịu lỗi 1
-~~~
-
-Thêm một manager nhưng **không tăng số lỗi chịu được**. Từ 4 lên 5:
+Moving from 3 to 4 managers:
 
 ~~~text
-4 → quorum 3 → chịu lỗi 1
-5 → quorum 3 → chịu lỗi 2
+3 → quorum 2 → tolerates 1 failure
+4 → quorum 3 → tolerates 1 failure
 ~~~
 
-Mức chịu lỗi tăng. Vì vậy nếu không có lý do tổ chức cụ thể, **đừng thêm manager chỉ để số lượng trông lớn hơn**.
+Adding a fourth manager **adds zero failure tolerance**. Moving from 4 to 5:
 
-Một manager đã đủ cho môi trường học nhưng **không có HA control plane**. Hai manager vẫn cần cả hai online cho quorum, nên không phải thiết kế HA tốt hơn theo tiêu chí chịu lỗi manager.
+~~~text
+4 → quorum 3 → tolerates 1 failure
+5 → quorum 3 → tolerates 2 failures
+~~~
 
-### 2.4. Đừng nhầm lỗi node với phân hoạch mạng
+Fault tolerance rises. Therefore, never add an even-numbered manager just to “have more managers.”
 
-Công thức F giả định những manager sống còn có thể trao đổi với nhau. Nếu 5 manager đều còn chạy nhưng network partition chia thành nhóm 2 và 3:
+One manager works for learning labs, providing **zero control-plane HA**. Two managers require both online for quorum, offering worse availability than one manager if either drops!
 
-- Phần có **3/5** có thể có quorum và tiếp tục quản trị.
-- Phần có **2/5** không có quorum và không được tự tạo leader hợp lệ cho các thay đổi.
-- Nếu partition chia **2–2–1**, không phần nào đạt 3/5 mặc dù không manager nào nhất thiết bị tắt.
+### 2.4. Never confuse node crashes with network partitions
 
-Quorum phụ thuộc **khả năng liên lạc và đồng thuận**, không chỉ việc máy vẫn ping được hoặc process `dockerd` còn chạy.
+Formula `F` assumes surviving managers can reach each other. If 5 healthy managers partition into groups of 2 and 3:
 
-## 3. Manager hỏng: điều gì tiếp tục chạy và điều gì bị chặn?
+- The **3/5** side holds quorum and keeps administering.
+- The **2/5** side lacks quorum and cannot elect an authoritative leader for state writes.
+- A **2–2–1** three-way split leaves **no group** reaching 3/5 even though zero managers crashed.
 
-### 3.1. Khi vẫn còn quorum
+Quorum depends on **connectivity and consensus**, not whether VMs answer pings or `dockerd` stays up.
 
-Ví dụ cụm 3 manager mất một manager, 2 manager còn lại đủ quorum. Nếu leader hỏng, cụm có thể bầu leader khác. Các thao tác quản trị có thể có gián đoạn trong quá trình phát hiện lỗi/bầu leader, nhưng có khả năng tiếp tục sau khi ổn định.
+## 3. Manager failures: what keeps running and what gets blocked?
 
-- Có thể quản lý service, scale/update và điều phối task khi control plane bình thường trở lại.
-- Worker tiếp tục chạy những task đang hoạt động.
-- Nếu một worker lỗi, scheduler có thể lên kế hoạch khôi phục desired state trên node đủ điều kiện.
-- Manager bị hỏng **không tự được thay thế vật lý**; người vận hành vẫn phải sửa/thay node và khôi phục mức chịu lỗi ban đầu.
+### 3.1. When quorum survives
 
-**Còn quorum không có nghĩa vừa mất manager mà toàn hệ thống không có gián đoạn.** Độ trễ bầu leader, mạng và tài nguyên có thể gây tác động thực tế.
+Suppose a 3-manager cluster loses one manager, leaving 2/3 reachable. If the leader died, survivors elect a new leader. Management calls pause briefly during detection/election, then resume once stable.
 
-### 3.2. Khi mất quorum
+- Services can be managed, scaled, updated, and tasks scheduled once the control plane stabilizes.
+- Workers continue running active tasks.
+- If a worker fails, the scheduler can reconcile desired state onto remaining eligible nodes.
+- The dead manager **does not replace itself physically**; operators must repair/replace the node to restore fault tolerance.
 
-Ví dụ cụm 3 manager còn một manager đủ liên lạc:
+**Keeping quorum does not guarantee zero impact when a manager drops.** Election delays, network hiccups, and resource shifts still cause real effects.
 
-- Không thể tin cậy vào khả năng commit thay đổi quản trị mới bằng Raft.
-- Các thao tác `docker service update`, `docker service scale`, thay secret/config, thêm node hoặc cập nhật định nghĩa có thể thất bại/không khả dụng.
-- Lệnh quản trị như `docker node ls`/`docker service ls` có thể lỗi hoặc không có trạng thái đáng tin cậy nếu control plane không hoạt động.
-- **Những task đã chạy trên worker hoặc manager còn hoạt động có thể tiếp tục chạy** và nhận lưu lượng nếu network/storage vẫn hoạt động.
-- **Khả năng tự phục hồi khi task/node hỏng không được bảo đảm**, vì scheduling cần control plane.
-- Ingress routing, service discovery, overlay network và storage có thể bị ảnh hưởng tùy topology và biến cố đang xảy ra; không suy chúng luôn tiếp tục 100%.
+### 3.2. When quorum is lost
 
-**Tuyệt đối không diễn giải “container vẫn trả 200” thành “Swarm có thể tự khôi phục”.** Dịch vụ có thể còn sống nhưng việc thay thế replica lỗi hoặc cập nhật cấu hình đã bị chặn.
+Suppose a 3-manager cluster drops to one reachable manager:
 
-### 3.3. Control plane khác data plane
+- New administrative changes cannot be committed reliably via Raft.
+- `docker service update`, `docker service scale`, secret/config edits, node joins, and spec updates fail or stall.
+- Read commands like `docker node ls`/`docker service ls` may fail or report stale/untrusted results when control plane stalls.
+- **Tasks already running on workers or surviving managers can keep running** and serving traffic if networks and storage hold.
+- **Self-healing on task/node failures is not guaranteed**, since rescheduling requires control-plane consensus.
+- Ingress routing, discovery, overlays, and storage may also suffer depending on the underlying outage—never assume 100% survivability.
+
+**Never interpret “containers still return 200” as “Swarm can self-heal.”** Running apps can stay alive while replica replacement and config updates are completely frozen.
+
+### 3.3. Control plane vs. data plane
 
 ~~~mermaid
 flowchart LR
@@ -160,68 +160,68 @@ flowchart LR
       M2 --- M3["Manager C"]
       M3 --- M1
     end
-    subgraph DATA["Data plane / ứng dụng"]
+    subgraph DATA["Data plane / application"]
       W1["Worker: api replica 1"] --- IN["Routing mesh / overlay"]
       W2["Worker: api replica 2"] --- IN
       DB["Stateful database / volume"] --- IN
     end
-    CTRL -.->|"Đồng bộ desired state và task assignments"| DATA
+    CTRL -.->|"Syncs desired state and task assignments"| DATA
     CLIENT["Client"] --> IN
 ~~~
 
-- **Control-plane availability:** manager Raft có quorum, leader và API quản lý phản hồi đúng.
-- **Data-plane availability:** traffic có thể tới container thật, network route còn hoạt động, app và dependencies đáp ứng.
-- **Business-service availability:** request nghiệp vụ hoàn tất đúng kết quả và độ trễ/SLO, bao gồm database, secrets, auth và persistence.
+- **Control-plane availability:** Raft managers hold quorum, an active leader, and working management APIs.
+- **Data-plane availability:** traffic reaches live containers over working network routes and healthy dependencies.
+- **Business-service availability:** end-to-end transactions succeed within SLOs, including databases, secrets, auth, and persistence.
 
-Ba điều kiện **liên quan nhưng không đồng nhất**. Mất quorum có thể không làm mọi request dừng tức thì; đủ quorum cũng không cứu một database chỉ có một bản dữ liệu trên disk đã hỏng.
+These three layers are **related yet independent**. Losing quorum might not drop HTTP requests instantly; having full quorum cannot rescue a single-disk database after disk corruption.
 
-## 4. Những giới hạn sẵn sàng thường bị đánh giá sai
+## 4. Availability limits frequently misjudged
 
-### 4.1. Swarm không tự làm ứng dụng “high availability”
+### 4.1. Swarm never makes an app “highly available” by itself
 
-Một service có `replicas: 3` là một desired state, chưa phải bằng chứng HA:
+A service declaring `replicas: 3` states desired count, not proven HA:
 
-- Scheduler có thể đặt nhiều task trên cùng một node nếu không có placement rule/capacity phù hợp.
-- Một số replica có thể cùng phụ thuộc một database duy nhất.
-- Cả ba có thể dùng cùng một shared storage lỗi hoặc cấu hình DNS/TLS sai.
-- Healthcheck có thể chỉ kiểm localhost, không chứng minh end-to-end.
-- Published port/routing mesh có thể không tới được từ client do firewall/ingress.
-- Update policy sai có thể làm gián đoạn mọi replica cùng lúc.
+- The scheduler can place multiple tasks on one node without anti-co-location rules and capacity.
+- All replicas might hit one single-point-of-failure database.
+- All three might rely on one broken shared storage mount or misconfigured DNS/TLS.
+- Shallow healthchecks probing localhost miss end-to-end breakage.
+- Published ports/routing mesh might be blocked from clients by firewalls.
+- Aggressive update policies can knock out all replicas simultaneously.
 
-Do đó, cần **quorum manager** và **thiết kế HA ứng dụng** riêng.
+Thus both **manager quorum** and **application-level HA design** are mandatory.
 
-### 4.2. Mất worker khác mất manager
+### 4.2. Worker loss vs. manager loss
 
-| Sự cố | Tác động chính | Nếu manager quorum còn |
+| Event | Primary impact | While manager quorum remains |
 |---|---|---|
-| Một worker xuống | Task trên worker đó có thể mất | Scheduler có thể tái lập task trên node đủ điều kiện |
-| Manager không chạy task xuống | Giảm năng lực Raft/management | Cụm có thể vẫn có quorum nếu số còn lại đạt đa số |
-| Manager đồng thời chạy task xuống | Vừa mất vote Raft, vừa mất application task | Có thể phải reschedule task và xử lý leader nếu cần |
-| Mất quorum manager | Không còn quản trị nhất quán của Swarm | Không thể dựa vào scheduler để tái lập desired state |
-| Database volume trên một host hỏng | Dữ liệu nghiệp vụ bị ảnh hưởng | Raft quorum không phục hồi dữ liệu ứng dụng |
-| Mạng ingress/load balancer hỏng | Client không tới task dù task chạy | Cần sửa data-plane path; quorum không tự bảo đảm HTTP |
+| One worker goes down | Tasks on that worker stop | Scheduler can replace tasks on other eligible nodes |
+| Workload-free manager goes down | Reduces Raft/management redundancy | Quorum holds if survivors form a majority |
+| Workload-running manager goes down | Loses both a Raft vote and app tasks | Replacement tasks schedule; leader failover runs if needed |
+| Manager quorum lost | Consistent Swarm administration stops | Scheduler cannot reliably restore desired state |
+| DB volume on one host corrupts | Business data impacted | Raft quorum cannot restore application records |
+| Ingress/LB network breaks | Clients fail despite running tasks | Fix data-plane paths; quorum never ensures HTTP reachability |
 
-### 4.3. SLA không thể suy ra từ công thức quorum
+### 4.3. SLAs cannot be derived from the quorum formula
 
-Quorum Q là thuộc tính đồng thuận, **không phải uptime phần trăm**. Để tính/đo SLA thực tế phải xét:
+Quorum `Q` is a consensus threshold, **not an uptime percentage**. Real SLA modeling requires evaluating:
 
-- Availability, fault domains, MTTR và chất lượng network.
-- Tốc độ phát hiện node failure/election/scheduling.
-- Số worker và placement của replicas.
-- Readiness, graceful shutdown, service update policy.
-- Persistence, database replication, backup và khôi phục.
-- Khả năng ingress/VIP/load balancer.
-- Runbook on-call, giám sát và khả năng triển khai an toàn.
+- Component availability, fault domains, MTTR, and network quality.
+- Failure detection, leader election, and task scheduling latency.
+- Worker headroom and actual replica distribution.
+- Readiness checks, graceful shutdown, and update policies.
+- Persistence, DB replication, backups, and restore speeds.
+- Ingress/VIP/load-balancer resilience.
+- On-call runbooks, monitoring, and safe deployment practices.
 
-Không ghi “5 managers = 99,99% uptime” nếu không có mô hình rủi ro, số liệu sự cố và kiến trúc ứng dụng hỗ trợ.
+Never claim “5 managers = 99.99% uptime” without failure models, incident data, and supporting app architecture.
 
-## 5. Bố trí manager theo failure domain
+## 5. Placing managers across failure domains
 
-### 5.1. Tách manager khỏi một điểm lỗi chung
+### 5.1. Eliminate shared single points of failure among managers
 
-Failure domain có thể là rack, nguồn điện, hypervisor, availability zone (AZ), switch, subnet, disk/controller hoặc storage backend. **Ba manager trên cùng một máy vật lý/host hypervisor** không tương đương ba manager độc lập khi host đó hỏng.
+Failure domains include racks, power circuits, hypervisors, availability zones (AZs), switches, subnets, disk controllers, and storage backends. **Three managers hosted on one physical server/hypervisor** fail together when that hypervisor crashes.
 
-Ví dụ 3 manager trên 3 AZ:
+Three managers across three AZs:
 
 ~~~text
 Zone A       Zone B       Zone C
@@ -229,9 +229,9 @@ Manager 1    Manager 2    Manager 3
    1            1            1
 ~~~
 
-Mất một AZ có thể để lại **2/3 manager**, đủ quorum, nếu mạng liên kết giữa hai AZ còn lại hoạt động.
+Losing one AZ leaves **2/3 managers**, retaining quorum if links between the two surviving AZs stay up.
 
-### 5.2. Ví dụ 5 manager trên 3 AZ
+### 5.2. Five managers across three AZs
 
 ~~~text
 Zone A       Zone B       Zone C
@@ -239,226 +239,226 @@ M1, M2       M3, M4       M5
   2             2          1
 ~~~
 
-Mất Zone A hoặc B: còn **3/5**, vẫn đạt quorum. Mất Zone C: còn **4/5**, cũng đạt. Nhưng nếu có sự cố **liên vùng kéo dài hoặc đường mạng phân hoạch khác** dẫn đến không thể liên lạc giữa ba manager còn lại, khả năng có quorum vẫn có thể mất.
+Losing Zone A or B leaves **3/5** (quorum holds). Losing Zone C leaves **4/5** (quorum holds). However, a **prolonged cross-zone outage or network partition** preventing three survivors from reaching each other still breaks quorum.
 
-| Bố trí năm manager | Lỗi AZ nghiêm trọng | Quorum sau lỗi |
+| Five-manager placement | Severe AZ outage | Post-outage quorum |
 |---|---|---|
-| 3 + 2 trên hai AZ | Mất AZ chứa 3 manager | 2/5 → **mất quorum** |
-| 2 + 2 + 1 trên ba AZ | Mất AZ chứa 2 manager | 3/5 → **còn quorum** |
-| 1 + 1 + 1 + 1 + 1 trên năm AZ | Mất một AZ | 4/5 → **còn quorum** |
+| 3 + 2 across two AZs | Lose AZ holding 3 managers | 2/5 → **quorum lost** |
+| 2 + 2 + 1 across three AZs | Lose AZ holding 2 managers | 3/5 → **quorum holds** |
+| 1 + 1 + 1 + 1 + 1 across five AZs | Lose one AZ | 4/5 → **quorum holds** |
 
-Không chọn bố trí chỉ theo số AZ: cần xem latency, network reliability, chi phí, quyền truy cập/DR và các phụ thuộc hạ tầng chung.
+Don't optimize solely for AZ counts: weigh inter-AZ latency, network reliability, cost, access/DR paths, and hidden shared infrastructure.
 
-### 5.3. Manager latency và đường truyền quan trọng
+### 5.3. Manager latency and link stability matter
 
-Raft cần các manager trao đổi đủ ổn định. Một thiết kế manager trải khắp những khu vực địa lý có network delay lớn hoặc mạng dễ mất kết nối có thể tạo **độ trễ election/commit và nguy cơ mất quorum**. Không ép manager trải nhiều khu vực chỉ để gọi đó là HA khi inter-region link không phù hợp.
+Raft needs steady inter-manager communication. Spreading managers across high-latency or lossy WAN regions causes **election churn, commit delays, and quorum drops**. Never stretch one Raft set across distant regions just to check an “HA” box over unreliable links.
 
-Đối với DR xa địa lý, có thể cần kiến trúc **nhiều cụm độc lập** và chiến lược dữ liệu/traffic chuyển vùng riêng, thay vì kéo một Raft quorum qua network không ổn định.
+For geographic DR, prefer **multiple independent clusters** paired with dedicated data/traffic failover strategies rather than stretching Raft over unstable links.
 
-### 5.4. Anti-affinity của manager là trách nhiệm hạ tầng
+### 5.4. Manager anti-affinity is an infrastructure responsibility
 
-Docker Swarm **không thể tự cứu một manager node nếu toàn bộ VM manager cùng đặt trên một hypervisor hỏng**. Việc phân tán VM, disk và network phải do tầng máy chủ/cloud/hạ tầng bảo đảm. Với service replicas, Swarm placement preferences/constraints bổ sung phân bố workload, nhưng **khác với việc bầu quorum**.
+Docker Swarm **cannot protect managers if all manager VMs share one failing hypervisor**. Separate VMs, disks, and networks at the cloud/virtualization/physical layer. Placement constraints/preferences guide service workloads, **never Raft quorum hosting**.
 
-## 6. Số lượng manager khuyến nghị theo quy mô rủi ro
+## 6. Recommended manager counts by risk profile
 
-| Loại môi trường | Bố trí cân nhắc | Đánh đổi |
+| Environment | Topology to consider | Trade-offs |
 |---|---|---|
-| Lab một máy | 1 manager, có thể là node duy nhất | Không có chịu lỗi manager |
-| Cụm nhỏ cần HA control plane | 3 managers phân tán failure domains | Chịu 1 lỗi manager, cần ít nhất 2 sống |
-| Cụm quan trọng nhiều failure domains | 5 managers khi có năng lực vận hành | Chịu 2 lỗi manager, chi phí/tài nguyên nhiều hơn |
-| Cụm cần chịu 3 lỗi manager | 7 managers trong trường hợp đặc biệt | Consensus overhead/tổ chức/quản lý tăng |
-| 2 hoặc 4 managers chỉ vì “dễ chia đều” | Nên xem lại topology | Không tăng fault tolerance như kỳ vọng |
-| >7 manager trong một Swarm | Thông thường tránh | Quorum/consensus có thêm độ phức tạp và overhead |
+| Single-machine lab | 1 manager (can be sole node) | Zero manager fault tolerance |
+| Small cluster needing control-plane HA | 3 managers across separate failure domains | Tolerates 1 failure; needs ≥2 online |
+| Critical cluster across ≥3 failure domains | 5 managers if ops capacity supports | Tolerates 2 failures; higher resource/ops cost |
+| Clusters requiring 3-manager loss tolerance | 7 managers in special cases | Higher consensus overhead and complexity |
+| 2 or 4 managers just to “split evenly” | Reconsider topology | Wastes resources without improving fault tolerance |
+| >7 managers in one Swarm | Generally avoid | Raft consensus overhead degrades stability |
 
-**Không cần “mỗi worker là một manager”.** Worker có thể mở rộng số lượng theo workload trong khi manager set giữ gọn và ổn định. Quá nhiều manager không làm app có thêm CPU/RAM hữu ích và có thể làm Raft chậm hơn.
+**Never make “every worker a manager.”** Scale workers freely with workload demand while keeping the manager set small and steady. Extra managers add zero usable app capacity while slowing Raft.
 
-## 7. `drain` manager khác với `demote` manager
+## 7. `drain`ing a manager vs. `demote`ing a manager
 
 ### 7.1. Manager role
 
-Một node là **manager** khi nó tham gia manager consensus và điều phối. Nó có thể đồng thời mang trạng thái scheduling:
+A node is a **manager** whenever it participates in Raft consensus and orchestration. Simultaneously, its task-scheduling availability can be:
 
-- `active`: scheduler có thể đặt task lên node.
-- `pause`: không nhận task mới, các task đang có thường giữ lại theo semantics quản lý task.
-- `drain`: scheduler di chuyển/ngừng những task có thể di dời khỏi node theo desired state.
+- `active`: scheduler can place tasks on it.
+- `pause`: rejects new tasks while keeping running tasks per lifecycle rules.
+- `drain`: evicts/stops relocatable tasks off the node per desired state.
 
-Cả ba **không tự thay đổi role manager** hoặc số phiếu Raft.
+None of these three **alter the manager role** or Raft vote count.
 
-### 7.2. `drain` có tác dụng gì?
+### 7.2. What does `drain` do?
 
 ~~~bash
-# Chỉ là ví dụ cú pháp; phải có quorum và quyền trên cụm lab.
+# Illustrative syntax only; requires quorum and authorization on lab cluster.
 docker node update --availability drain MANAGER_NODE
 ~~~
 
-Lệnh yêu cầu **không giữ/schedule service tasks** trên node đó, còn node vẫn là manager cho Raft nếu chưa bị demote/remove. Điều này hữu ích để manager tập trung control plane hoặc chuẩn bị bảo trì workload, nhưng:
+Instructs Swarm **not to schedule/keep service tasks** on that node while leaving it in Raft unless demoted/removed. Useful for dedicating managers to control-plane duties or evacuating workloads pre-maintenance, yet:
 
-**`drain` không xóa node khỏi manager quorum, không làm giảm N, không bảo đảm có thể tắt máy manager mà vẫn đủ vote.**
+**`drain` never removes a manager from quorum, never lowers N, and never proves you can power off that manager safely.**
 
-Khi node không có capacity khác cho tasks, drain có thể làm service replicas mất hoặc Pending. Do đó đừng thực hiện trên cluster đang quá tải mà không tính capacity.
+When workers lack spare capacity, draining managers drops replicas or stalls tasks `Pending`. Never drain on overloaded clusters without checking capacity first.
 
-### 7.3. `demote` thay role, tác động đến Raft
+### 7.3. `demote` alters role and Raft membership
 
 ~~~bash
-# MẪU: chỉ làm trong cửa sổ bảo trì sau khi kiểm quorum.
+# EXAMPLE: perform only in a maintenance window after verifying quorum.
 docker node demote MANAGER_NODE
 ~~~
 
-Demote một manager thành worker làm thay đổi manager membership. Đây là thao tác **control plane quan trọng**, cần cụm có quorum và quản lý số manager sau thay đổi.
+Demoting a manager to worker modifies Raft membership—a **high-impact control-plane change** requiring quorum and careful post-change manager sizing.
 
-Ví dụ cụm 3 manager:
+Example in a 3-manager cluster:
 
-- Demote một manager hợp lệ → còn 2 manager thành viên.
-- Với N=2, quorum mới là **2**, không có khả năng chịu lỗi manager.
-- Nếu sau đó một trong hai manager còn lại mất, cụm sẽ **mất quorum**.
-- Bởi vậy không “demote để giảm quorum” mà không có topology thay thế.
+- Demote one healthy manager → 2 manager members remain.
+- With N=2, new quorum is **2**, leaving zero manager fault tolerance.
+- Losing either remaining manager afterward **breaks quorum**.
+- Therefore, never “demote to lower quorum” without replacing capacity cleanly.
 
-### 7.4. `promote` một worker lên manager không tự bảo đảm HA
+### 7.4. `promote`ing a worker doesn't create instant HA
 
 ~~~bash
-# MẪU: chỉ làm khi swarm vẫn đủ quorum, node đủ điều kiện.
+# EXAMPLE: run only while quorum holds and target node qualifies.
 docker node promote WORKER_NODE
 ~~~
 
-Promote cần quyền quản trị trên cluster có quorum và điều kiện network/host/cert phù hợp. Trước khi promote phải kiểm failure domain, disk, resources, network và số manager dự kiến. Thêm một manager 3→4 **không tăng mức chịu lỗi**; kế hoạch thêm manager thứ năm có thể có ý nghĩa hơn nếu cần chịu hai lỗi.
+Promoting requires quorum, manager permissions, and healthy host/network/cert states. Check failure domains, disks, resources, networking, and target manager count beforehand. Promoting 3→4 **adds zero fault tolerance**; adding a fifth manager only makes sense if targeting two-failure tolerance.
 
-**Manager role không phải công tắc “mở cho node khỏe hơn”**. Chỉ cấp manager role cho node đáng tin cậy, được harden và giám sát.
+**Manager role is not a “boost node health” switch.** Promote only trusted, hardened, monitored nodes.
 
-## 8. Kết nối mạng và bảo mật Raft/overlay
+## 8. Networking and security for Raft and overlays
 
-### 8.1. Phân biệt các luồng Swarm
+### 8.1. Separating Swarm traffic flows
 
-Docker Swarm mode sử dụng một số cổng/lưu lượng quan trọng theo cấu hình phổ biến:
+Docker Swarm mode typically relies on these ports/protocols:
 
-| Cổng/protocol | Vai trò chính | Lưu ý bảo mật |
+| Port / protocol | Primary role | Security note |
 |---|---|---|
-| TCP 2377 | Cluster management/control traffic tới manager | Chỉ cho các node được phép, không phơi public |
-| TCP/UDP 7946 | Node discovery và giao tiếp giữa các node | Kiểm kết nối hai chiều theo topology |
-| UDP 4789 | VXLAN overlay data-plane traffic | Chỉ mạng node tin cậy; không mở Internet |
-| Published service ports | Client ingress vào service | Phụ thuộc load balancer/firewall/port publishing |
-| SSH/TLS Engine API từ admin | Quản trị Docker host/cluster | Giới hạn identity, network và audit |
+| TCP 2377 | Cluster management/control traffic to managers | Permitted nodes only; never public |
+| TCP/UDP 7946 | Node discovery and inter-node gossip | Bidirectional access per topology |
+| UDP 4789 | VXLAN overlay data-plane traffic | Trusted node network only; never Internet |
+| Published service ports | Client ingress to services | Governed by LB/firewall/port publishing |
+| Admin SSH/TLS Engine API | Docker host/cluster administration | Strict identity, network, and audit controls |
 
-Các số port trên thuộc cấu hình Swarm phổ biến; có thể khác theo flags/daemon/network setup. **Đừng mở toàn bộ nhóm cổng Swarm ra Internet** để “chữa quorum”. Nhất là VXLAN/overlay traffic cần mạng quản trị giữa các node phù hợp và chính sách phân đoạn.
+Ports reflect common defaults and can change with custom flags/network configurations. **Never open Swarm ports to the public Internet** trying to “fix quorum.” VXLAN/overlay paths especially belong strictly inside segmented node management networks.
 
-### 8.2. Raft và TLS
+### 8.2. Raft and TLS
 
-Swarm mode có cơ chế nhận dạng node/certificate và bảo vệ giao tiếp quản lý theo Docker Engine. Quản trị viên vẫn phải kiểm:
+Swarm handles node certificates and encrypted management communications by default per Docker Engine design. Operators must still govern:
 
-- Ai có thể lấy join token và quyền join manager.
-- Firewall chỉ cho host/node hợp lệ kết nối management/overlay.
-- Đồng bộ thời gian và quản lý vòng đời certificate để tránh sự cố xác thực.
-- Rotation của credentials, CA và join tokens theo runbook.
-- Host hardening, SSH/MFA và quyền Docker socket.
+- Who can view join tokens and join new managers.
+- Firewall rules restricting management/overlay access to valid hosts.
+- Time synchronization and certificate rotation lifecycles.
+- Scheduled rotation of credentials, CAs, and join tokens per runbook.
+- Host hardening, SSH/MFA, and Docker socket permissions.
 
-**Join token manager là bí mật quyền cao**; không paste output `docker swarm join-token manager` vào ticket công khai. Không tự cấp manager token cho một host chưa được kiểm định chỉ để có “thêm người vote”.
+**Manager join tokens are high-privilege secrets**; never paste `docker swarm join-token manager` into public tickets. Never hand manager tokens to unvetted hosts just to “add another voter.”
 
-### 8.3. Mạng lỗi có thể giống manager chết
+### 8.3. Network faults can mimic dead managers
 
-Một manager `dockerd` vẫn còn chạy nhưng:
+A manager whose `dockerd` process is healthy still drops out of consensus if:
 
-- TCP 2377 bị chặn giữa managers.
-- NIC/network partition gây gián đoạn Raft traffic.
-- DNS/advertise address sai.
-- Clock/certificate hoặc routing lỗi.
-- CPU/disk quá tải khiến manager không phản hồi kịp.
+- TCP 2377 is blocked between managers.
+- NIC/network partitions drop Raft traffic.
+- DNS/advertise addresses point wrongly.
+- Clock skew or expired certificates break mutual TLS.
+- CPU/disk saturation starves timely Raft responses.
 
-Từ góc nhìn consensus, manager đó có thể **không đóng góp vào quorum**. Việc xử lý đúng là tìm đường lỗi và khôi phục communication, không tự khởi tạo một cụm khác cạnh cụm cũ.
+To consensus, that manager **contributes zero votes**. Fix the broken network or resource fault—never initialize a competing cluster alongside the existing one.
 
-## 9. Tài nguyên manager và độ bền của Raft state
+## 9. Manager resources and Raft state durability
 
-### 9.1. Manager cần tài nguyên ổn định
+### 9.1. Managers need steady resources
 
-Một manager quá tải có thể trở nên chậm dù host không tắt. Các yếu tố nên theo dõi:
+An overloaded manager stalls even without powering off. Monitor:
 
-- CPU/memory, độ trễ scheduler và process `dockerd`.
-- Disk I/O latency, dung lượng trống và trạng thái filesystem lưu Raft.
-- Network RTT, packet loss và trạng thái port/route giữa managers.
-- Docker Engine version compatibility theo kế hoạch update.
-- Thời gian hệ thống, certificates, log và cảnh báo lỗi manager.
-- Số services/tasks/nodes và tốc độ thay đổi desired state.
+- CPU/memory usage, scheduler latency, and `dockerd` responsiveness.
+- Disk I/O latency, free disk space, and filesystem health backing Raft.
+- Network RTT, packet loss, and port/route stability between managers.
+- Docker Engine version compatibility during upgrades.
+- System clocks, certificates, logs, and manager error alerts.
+- Service/task/node scale and desired-state churn rate.
 
-**Quorum về mặt số học không đủ khi manager không thể xử lý Raft log hoặc giao tiếp ổn định.**
+**Mathematical quorum means little if managers cannot flush Raft logs or talk reliably.**
 
-### 9.2. Có nên để manager chạy workload ứng dụng?
+### 9.2. Should managers run application workloads?
 
-Docker có thể schedule tasks lên manager khi node ở trạng thái `active`. Tuy nhiên service nặng CPU/RAM/disk có thể cạnh tranh tài nguyên với Raft/control plane.
+Swarm schedules tasks onto managers while `active`. Heavy CPU/RAM/disk workloads can starve Raft and the control plane.
 
-Với cụm có worker đủ tài nguyên, có thể dùng `drain` trên managers **sau khi đánh giá** để hạn chế đặt app tasks. Điều này giúp quản lý ổn định hơn, nhưng không sửa những lỗi có nguyên nhân ở network/disk/daemon và không tăng quorum.
+When workers hold enough headroom, you can **evaluate and `drain` managers** to keep app tasks off them. That stabilizes control-plane resources, though it never fixes network/disk faults or adds quorum redundancy.
 
-Đặc biệt **không drain tất cả manager rồi phát hiện service DB quan trọng chỉ được placement trên managers**. Rà soát constraint, capacity và persistent volumes trước.
+**Never drain all managers before checking whether a critical DB service is pinned to managers.** Audit constraints, capacity, and persistent volumes first.
 
-### 9.3. Raft state không phải image/data backup
+### 9.3. Raft state is not an image or data backup
 
-Đường dữ liệu Swarm trên Docker Engine Linux thường nằm trong vùng dữ liệu Docker ở thư mục `/var/lib/docker/swarm` hoặc đường tương ứng với cấu hình daemon. Nội dung bao gồm dữ liệu quản lý nhạy cảm; **không sửa/xóa bằng tay** hoặc đồng bộ nửa chừng không nhất quán.
+Swarm stores cluster data inside Docker's state directory on Linux (commonly `/var/lib/docker/swarm` or daemon-configured data root). It holds sensitive management metadata—**never edit/delete files manually** or copy them inconsistently mid-write.
 
-Một bản backup Swarm manager state **không sao chép image store, named volumes và dữ liệu database** của tất cả workers. Kế hoạch DR cần cả **cluster metadata** lẫn **application state** và registry artifacts.
+Backing up Swarm manager state **never backs up worker image caches, named volumes, or database files**. Complete DR requires **cluster metadata** plus **application state** and registry artifacts.
 
-## 10. Bảo trì manager khi cluster vẫn có quorum
+## 10. Maintaining managers while quorum holds
 
-### 10.1. Trước bảo trì, hãy tính lại “ngưỡng an toàn”
+### 10.1. Recalculate your “safety margin” before maintenance
 
-Ví dụ cụm 3 manager:
-
-~~~text
-Trước bảo trì: 3/3 reachable, Q=2, F=1
-Đưa một manager offline: 2/3 reachable, Q=2, F còn lại=0
-Bất kỳ manager thứ hai lỗi: 1/3 < Q → mất quorum
-~~~
-
-Vì thế **bảo trì tuần tự** từng manager với health checks giữa mỗi bước thường an toàn hơn việc reboot đồng thời nhiều manager. Nếu Swarm đã mất một manager, **không** bảo trì tiếp manager thứ hai mà không khôi phục quorum/failure budget.
-
-### 10.2. Quy trình bảo trì tuần tự ở mức thiết kế
-
-1. Kiểm đúng Docker context/manager cluster identity.
-2. Kiểm membership N, quorum Q và số manager `Reachable`.
-3. Kiểm leader và manager nào sẽ được bảo trì.
-4. Kiểm network, disk, Raft/daemon logs và backup/rollback.
-5. Kiểm service tasks trên manager và sức chứa workers; drain nếu được phép và phù hợp.
-6. Dùng quy trình OS/Docker update đã duyệt trên **một manager tại một thời điểm**.
-7. Đợi manager trở lại `Reachable` hoặc leader ổn định sau election.
-8. Xác nhận quorum/cluster control và kiểm business endpoints.
-9. Chỉ khi đã phục hồi fault budget mới bảo trì manager tiếp theo.
-
-Không đưa lệnh reboot/force removal vào checklist lab để người học vô tình tác động tới cluster chung.
-
-### 10.3. Thời điểm nguy hiểm với manager leader
-
-Bảo trì leader có thể kích hoạt bầu leader mới. Nếu vẫn còn quorum, Raft có thể phục hồi, nhưng control-plane API có thể bị gián đoạn ngắn. Với automation CI/CD, cần retry/backoff theo loại lỗi, tránh gửi nhiều thay đổi trùng lặp trong lúc leader chuyển giao.
-
-Không cố giữ một leader cố định bằng mọi giá: leader election là cơ chế thiết kế của Raft. Quan trọng là **còn quorum và healthy manager set**.
-
-## 11. Thay một manager bị lỗi: không làm giảm HA vô tình
-
-### 11.1. Thay thế có kế hoạch khi còn quorum
-
-Ví dụ cụm có 3 manager, một manager cũ cần thay. Có thể cân nhắc đưa một worker/host mới khỏe lên làm manager để duy trì số lượng và phân bố fault domain, sau đó demote/remove manager cũ theo quy trình. Nhưng **thứ tự cụ thể** cần xét kỹ sự chuyển tiếp số lượng N.
+Three-manager example:
 
 ~~~text
-3 managers → add/promote một manager mới → 4 managers
-4 managers → demote manager cũ → 3 managers
+Before maintenance:  3/3 reachable, Q=2, F=1
+Take one offline:    2/3 reachable, Q=2, remaining fault budget=0
+Any second failure:  1/3 < Q → quorum lost
 ~~~
 
-Trong giai đoạn 4 managers, quorum là **3**, nghĩa là phải có **ít nhất 3 manager liên thông**. Nếu manager cũ đang unreachable và chỉ hai manager cũ có thể bỏ phiếu, thay đổi 3→4 có thể là kế hoạch nguy hiểm nếu manager mới chưa hoàn thành membership và reachable đúng cách. Không chạy các bước khi chưa xác định tình trạng thực và có runbook phù hợp.
+Therefore, **maintain managers sequentially** one at a time with health checks between steps rather than rebooting simultaneously. If one manager is already down, **never** take a second manager down for maintenance before restoring quorum and fault budget.
 
-### 11.2. Không remove manager mất kết nối theo phản xạ
+### 10.2. Sequential maintenance design workflow
 
-`docker node rm --force` hoặc các thao tác remove member có ý nghĩa riêng và có thể thay đổi cluster membership/metadata. Không dùng nó như câu lệnh “sửa lỗi manager down” chung. Cần phân biệt:
+1. Confirm Docker context and cluster identity.
+2. Verify membership `N`, quorum `Q`, and `Reachable` manager count.
+3. Identify leader and target manager for maintenance.
+4. Check networking, disks, Raft/daemon logs, and backups/rollback.
+5. Inspect tasks running on the manager and worker headroom; drain if authorized and appropriate.
+6. Apply approved OS/Docker updates on **one manager at a time**.
+7. Wait for the manager to return `Reachable` and election to stabilize.
+8. Verify quorum, cluster control, and business endpoints.
+9. Proceed to the next manager only once fault budget is restored.
 
-- Node không đến được do mạng tạm thời.
-- Node hỏng hẳn và đã bị cô lập.
-- Cụm còn đủ quorum để thay đổi membership hợp lệ.
-- Node có thể quay lại với state/certificate cũ.
-- Một manager cũ sau khôi phục có nguy cơ xuất hiện cùng một manager replacement nếu không kiểm soát identity.
+Never include reboot or force-removal commands in shared lab checklists where learners might touch live clusters.
 
-**Trước mọi thay đổi manager membership**, kiểm trạng thái Raft, logs, quyền host, nguồn dữ liệu backup và kế hoạch tránh hai nguồn quản trị cùng tồn tại.
+### 10.3. Special caution with the manager leader
 
-### 11.3. Vì sao không đổi tất cả manager đồng thời?
+Maintaining the leader triggers a leader election. With quorum intact, Raft recovers smoothly, though control-plane API calls briefly fail/pause during handoff. Configure CI/CD automation with bounded retries/backoff to handle transient errors without sending duplicate mutating requests mid-election.
 
-Đổi certificate/Engine/VM trên toàn bộ managers cùng lúc có thể khiến cụm mất quorum, thậm chí khi mỗi thay đổi riêng lẻ đều hoạt động. Với cụm 3, maintenance budget chỉ một manager. Cần **rolling operation**, monitor leader/quorum và rollback.
+Never try pinning leadership permanently to one host: leader election is normal Raft design. What matters is **quorum and a healthy manager set**.
 
-## 12. Quan sát trạng thái manager bằng CLI (chỉ đọc)
+## 11. Replacing a failed manager without accidentally shrinking HA
 
-### 12.1. Chạy từ một manager có quyền phù hợp
+### 11.1. Planned replacement while quorum holds
+
+In a 3-manager cluster needing to replace one manager, consider promoting/adding a healthy node first to preserve topology and fault domains, then demoting/removing the old manager per procedure—paying close attention to transitional quorum math (`N`):
+
+~~~text
+3 managers → add/promote new manager → 4 managers
+4 managers → demote old manager      → 3 managers
+~~~
+
+During the 4-manager window, quorum rises to **3**, requiring **at least 3 connected managers**. If the old manager is already unreachable leaving only two voting managers, jumping 3→4 can stall or threaten quorum if the new manager hasn't fully synced/joined cleanly. Never execute membership swaps without assessing live state and following an exact runbook.
+
+### 11.2. Never reflexively force-remove a disconnected manager
+
+`docker node rm --force` and membership removals carry major consequences for cluster metadata. Never treat them as generic “fix down manager” buttons. Check first:
+
+- Is the node merely unreachable over a transient network blip?
+- Is the node permanently destroyed and isolated?
+- Does the cluster hold enough quorum to commit membership edits?
+- Could the old node return with stale state/certificates?
+- Could an old recovered manager collide with its replacement if identity isn't isolated?
+
+**Before changing manager membership**, check Raft health, logs, host privileges, backups, and isolation plans preventing split control authority.
+
+### 11.3. Why never change all managers simultaneously?
+
+Rotating certificates, Engines, or VMs across every manager at once drops the whole cluster out of quorum—even when every individual change works cleanly. A 3-manager cluster has a maintenance budget of one manager at a time. Always execute **rolling operations** checking leader/quorum and rollback between nodes.
+
+## 12. Inspecting manager state via CLI (read-only)
+
+### 12.1. Run from an authorized manager
 
 ~~~bash
 docker context show
@@ -466,9 +466,9 @@ docker info --format 'localNode={{.Swarm.LocalNodeState}} control={{.Swarm.Contr
 docker node ls
 ~~~
 
-`docker node ls` yêu cầu chạy qua một **manager có khả năng đáp ứng Engine API/Swarm control**. Nếu hiện tại bạn đang điều khiển worker, lệnh có thể bị từ chối dù worker vẫn chạy tasks bình thường. Đừng coi điều đó là bằng chứng duy nhất Swarm đã mất quorum.
+`docker node ls` requires a **reachable manager capable of serving Engine/Swarm control APIs**. Targeting a worker fails even while the worker runs tasks fine. Never treat a worker refusal alone as proof Swarm lost quorum.
 
-### 12.2. Đọc output mẫu
+### 12.2. Reading sample output
 
 ~~~text
 ID          HOSTNAME   STATUS  AVAILABILITY  MANAGER STATUS
@@ -478,19 +478,19 @@ ID          HOSTNAME   STATUS  AVAILABILITY  MANAGER STATUS
 ...         worker-1   Ready   Active
 ~~~
 
-Đây là **ví dụ diễn giải**, không phải output thật từ cụm người học. Trong cụm ba manager, manager-c mất nhưng manager-a/b liên thông → **2/3 đạt quorum**. Cột `AVAILABILITY=Active` của manager-c chỉ nói đến scheduling policy, **không có nghĩa manager-c đang có mặt hoặc bỏ phiếu**.
+**Illustrative example**, not live output. In this 3-manager cluster, `manager-c` is down yet `manager-a` and `manager-b` remain reachable → **2/3 holds quorum**. `manager-c` showing `AVAILABILITY=Active` merely reflects scheduling config—**never that `manager-c` is online or voting**.
 
-### 12.3. Chi tiết một node
+### 12.3. Detailed node inspection
 
 ~~~bash
-# MẪU chỉ đọc, thay tên bằng node ID/hostname thực.
+# Read-only EXAMPLE; substitute real node ID or hostname.
 docker node inspect MANAGER_NODE --pretty
 docker node ps MANAGER_NODE
 ~~~
 
-`docker node ps` giúp xem task assignments trên node đó; không dùng output này để đo quorum. Nếu control plane mất quorum, cả lệnh inspect/list có thể lỗi, cần kết hợp host logs/monitoring hoặc out-of-band access theo runbook.
+`docker node ps` shows task assignments on that node; never use it to measure quorum. If control-plane quorum is lost, inspect/list commands can fail altogether, requiring host logs, monitoring, or out-of-band access per runbook.
 
-### 12.4. Kiểm service và tasks
+### 12.4. Inspecting services and tasks
 
 ~~~bash
 docker service ls
@@ -498,28 +498,28 @@ docker service ps SERVICE_NAME --no-trunc
 docker info --format 'swarm={{.Swarm.LocalNodeState}}'
 ~~~
 
-`SERVICE_NAME` là placeholder. Kiểm desired replicas vs running tasks và trạng thái errors. Một service báo `3/3` qua cache/quan sát cũ không thể thay cho end-to-end health và kiểm quorum.
+`SERVICE_NAME` is a placeholder. Check desired replicas vs. running tasks and error columns. Cached `3/3` observations never replace end-to-end health checks and quorum verification.
 
-### 12.5. Mẫu thông tin cảnh báo
+### 12.5. Alerting thresholds
 
-| Chỉ số/sự kiện | Khi nào cảnh báo? | Tại sao? |
+| Metric / event | When to alert? | Why? |
 |---|---|---|
-| Reachable managers vs quorum | Số reachable ≤ Q hoặc gần ngưỡng Q | Nguy cơ mất control plane |
-| Leader thay đổi nhiều lần | Election churn bất thường | Network/disk/CPU hoặc manager instability |
-| Manager offline kéo dài | Fault budget không được khôi phục | Lần lỗi tiếp theo có thể mất quorum |
-| Disk đầy / I/O cao | Raft log và daemon bị chậm | Có thể không commit state |
-| TCP 2377 loss/latency | Manager communication không ổn định | Reachable không còn tương ứng máy “Up” |
-| Certificate hết hạn/clock drift | Xác thực node gián đoạn | Manager không tham gia ổn định |
-| Service replicas thiếu | Desired ≠ running kéo dài | App HA có thể đã suy giảm |
-| External endpoint lỗi | Business SLO fail | Cụm có quorum nhưng dịch vụ có thể down |
+| Reachable managers vs. quorum | Reachable ≤ Q or near Q | Imminent control-plane outage risk |
+| Frequent leader changes | Abnormal election churn | Network/disk/CPU or manager instability |
+| Prolonged manager offline | Fault budget unrecovered | Next failure breaks quorum |
+| Full disk / high I/O | Raft log and daemon stall | State commits may fail |
+| TCP 2377 loss/latency | Unstable manager links | `Reachable` status flaps |
+| Expiring certs / clock drift | Broken node mTLS auth | Managers fail to participate reliably |
+| Missing service replicas | Desired ≠ running persistently | App HA may be degraded |
+| External endpoint errors | Business SLO failing | Quorum exists yet service is down |
 
-**Nếu reachable == quorum**, cluster đang hoạt động nhưng **không còn fault budget cho lỗi manager bổ sung**. Nếu reachable nhỏ hơn quorum, đã mất quorum. Đây là ngưỡng cảnh báo đáng chú ý hơn việc chỉ kiểm toàn bộ node “Ready” hay không.
+**When reachable == quorum**, the cluster stays functional with **zero fault budget left for another manager failure**. Below quorum means quorum is lost. Track that margin more closely than merely checking whether nodes report `Ready`.
 
-## 13. Lab A — Xem quorum trên một Swarm lab mà không thay đổi cluster
+## 13. Lab A — Inspecting quorum on a lab Swarm without mutating the cluster
 
-Lab chỉ dùng lệnh đọc thông tin. **Không khởi tạo, rời cụm, tắt máy, demote/promote manager hoặc cập nhật service**. Nếu không có cụm lab được cấp phép, làm phần tính toán ở Lab B và đọc output mẫu.
+This lab uses strictly read-only commands. **Never initialize, leave, shut down hosts, demote/promote managers, or update services.** Without an authorized lab cluster, complete the calculations in Lab B and review sample outputs.
 
-### 13.1. Xác nhận đúng Docker Engine trước
+### 13.1. Confirm target Docker Engine first
 
 ~~~bash
 docker context show
@@ -527,50 +527,50 @@ docker version
 docker info --format 'swarm={{.Swarm.LocalNodeState}} control={{.Swarm.ControlAvailable}}'
 ~~~
 
-Nếu `swarm=inactive`, không tự chạy `docker swarm init` trên Docker host dùng chung. Nếu `control=false`, bạn có thể đang ở worker hoặc một Engine không có quyền quản trị; chuyển sang một manager context **được cấp phép**.
+If `swarm=inactive`, never run `docker swarm init` on shared Docker hosts. If `control=false`, you are on a worker or unprivileged Engine; switch to an **authorized manager context**.
 
-### 13.2. Quan sát members và leader
+### 13.2. Observe members and leader
 
 ~~~bash
 docker node ls
 docker info --format 'managers={{.Swarm.Managers}} nodes={{.Swarm.Nodes}}'
 ~~~
 
-Ghi N và tính `Q=floor(N/2)+1`. Đối chiếu cột `MANAGER STATUS` để biết leader và những manager reachable. Cẩn trọng nếu output được đọc trong thời điểm election/partition; dùng monitoring/logs bổ sung để đánh giá ổn định.
+Record `N` and compute `Q=floor(N/2)+1`. Check `MANAGER STATUS` for leader and reachable managers. Be cautious if querying mid-election or mid-partition; cross-check monitoring and logs for stability.
 
-### 13.3. Kiểm service để tách control và application
+### 13.3. Inspect services to separate control plane from app state
 
 ~~~bash
 docker service ls
 docker service ps SERVICE_NAME --no-trunc
 ~~~
 
-Chỉ dùng tên service thực được quyền quan sát. Không dùng `docker service scale` hoặc `docker service update` để “thử xem quorum còn không”: đó là thao tác **ghi trạng thái** có thể tác động workload.
+Substitute an authorized existing service name. Never run `docker service scale` or `docker service update` just to “test if quorum still works”—those are **write operations** impacting live workloads.
 
-### 13.4. Mẫu phiếu thu thập
+### 13.4. Collection worksheet
 
 ~~~text
-Cluster / Docker context: [điền]
-Ngày giờ đo: [điền]
-Manager membership (N): [điền]
-Quorum cần (Q): [điền]
-Manager reachable: [điền]
-Leader observed: [điền]
-Fault budget còn: reachable - Q
-Workers/tasks healthy?: [điền]
-Business endpoint test: [điền]
-Kết luận: control plane / data plane / service availability
+Cluster / Docker context: [fill in]
+Measurement timestamp: [fill in]
+Manager membership (N): [fill in]
+Required quorum (Q): [fill in]
+Reachable managers: [fill in]
+Observed leader: [fill in]
+Remaining fault budget: reachable - Q
+Workers/tasks healthy?: [fill in]
+Business endpoint test: [fill in]
+Conclusion: control plane / data plane / service availability
 ~~~
 
-**Fault budget còn** tại thời điểm quan sát là số reachable managers có thể mất thêm trước khi xuống dưới Q trong một membership không đổi; không phải F của cấu hình nguyên vẹn nếu đã có lỗi trước đó.
+**Remaining fault budget** at observation time is how many more reachable managers can fail before dropping below `Q` for fixed `N`—not the full healthy-cluster `F` if failures already exist.
 
-## 14. Lab B — Tính quorum và diễn tập các kịch bản lỗi trên giấy
+## 14. Lab B — Computing quorum and tabletop failure drills
 
-Lab này **không cần cụm Swarm** và không chạy bất kỳ lệnh nào thay đổi Docker Engine. Mục tiêu là kiểm tra tư duy “N là membership đã cấu hình, không phải số máy còn chạy”.
+This lab **needs no Swarm cluster** and runs zero Engine-mutating commands. It drills the rule: “`N` is configured membership, not surviving machines.”
 
-### 14.1. Tính bằng shell POSIX ở môi trường học
+### 14.1. Calculate with POSIX shell in a learning terminal
 
-Trong shell có cú pháp POSIX (Linux/macOS, hoặc Bash/WSL trên Windows):
+In POSIX-compatible shells (Linux/macOS, or Bash/WSL on Windows):
 
 ~~~sh
 for N in 1 2 3 4 5 6 7; do
@@ -580,7 +580,7 @@ for N in 1 2 3 4 5 6 7; do
 done
 ~~~
 
-Dự kiến:
+Expected:
 
 ~~~text
 managers=1 quorum=1 max_failures=0
@@ -592,112 +592,112 @@ managers=6 quorum=4 max_failures=2
 managers=7 quorum=4 max_failures=3
 ~~~
 
-**Đây là tính toán thuần túy**, không liên hệ tới cluster đang chạy. Nếu dùng PowerShell, có thể tính thủ công theo công thức hoặc viết expression theo cú pháp PowerShell riêng.
+**Pure arithmetic**, touching zero clusters. In PowerShell, compute manually or write PowerShell syntax expressions.
 
-### 14.2. Kịch bản A: ba manager, một manager mất
+### 14.2. Scenario A: three managers, one manager lost
 
 ~~~text
-Membership ban đầu: A, B, C   → N=3, Q=2
+Initial membership: A, B, C   → N=3, Q=2
 A=Leader, B=Reachable, C=Down
-Reachable: A, B = 2           → có quorum
-Fault budget còn: 2 - 2 = 0
+Reachable: A, B = 2           → quorum intact
+Remaining fault budget: 2 - 2 = 0
 ~~~
 
-Hỏi: có nên reboot A ngay để thử update Docker Engine không? **Không**. Khi A offline, chỉ B còn vote, xuống dưới quorum. Cần khôi phục C trước hoặc dùng kế hoạch bảo trì được phê duyệt.
+Question: should you reboot A now to test a Docker Engine upgrade? **No.** With A offline, only B votes—dropping below quorum. Recover C first or follow an approved maintenance plan.
 
-### 14.3. Kịch bản B: năm manager, hai manager mất
+### 14.3. Scenario B: five managers, two managers lost
 
 ~~~text
 Membership: A, B, C, D, E  → N=5, Q=3
-Reachable: A, C, E         → 3/5, còn quorum
-Fault budget còn: 3 - 3 = 0
+Reachable: A, C, E         → 3/5, quorum intact
+Remaining fault budget: 3 - 3 = 0
 ~~~
 
-Cụm còn quản trị được nhưng **sát ngưỡng mất quorum**. Không bảo trì thêm manager; ưu tiên khôi phục redundancy.
+The cluster remains administrable yet sits **on the edge of quorum loss**. Freeze additional manager maintenance and prioritize restoring redundancy.
 
-### 14.4. Kịch bản C: năm manager bị partition 2–2–1
+### 14.4. Scenario C: five managers split 2–2–1
 
 ~~~text
 Partition 1: A, B  → 2/5
 Partition 2: C, D  → 2/5
 Partition 3: E     → 1/5
-Quorum cần: 3
+Required quorum: 3
 ~~~
 
-Không phần nào đạt quorum, mặc dù cả năm VM có thể vẫn chạy. Điều tra network trước; không tạo nhiều cluster mới từ những partition.
+Zero partitions reach quorum even though all five VMs are running. Repair networking first; never spin up new clusters inside isolated partitions.
 
-### 14.5. Kịch bản D: mất một AZ nhưng worker còn chạy
+### 14.5. Scenario D: losing one AZ while workers survive
 
 ~~~text
-5 managers trên 3 AZ: 2 / 2 / 1
-Mất AZ chứa 2 manager → còn 3/5 quorum
-Worker apps còn nằm trong các AZ khác
+5 managers across 3 AZs: 2 / 2 / 1
+Lose AZ holding 2 managers → 3/5 quorum remains
+Worker apps still run in surviving AZs
 ~~~
 
-Control plane có thể còn quorum, nhưng **business service không tự bảo đảm HA** nếu load balancer hoặc database primary nằm trong AZ lỗi.
+The control plane keeps quorum, yet **business services aren't guaranteed HA** if the load balancer or primary database lived inside the failed AZ.
 
-### 14.6. Bảng ghi kết quả
+### 14.6. Summary results table
 
-| Kịch bản | N | Q | Reachable cùng partition | Quorum? | Có thể scheduling? | App chắc còn phục vụ? |
+| Scenario | N | Q | Reachable in same partition | Quorum? | Scheduling possible? | App guaranteed serving? |
 |---|---:|---:|---:|---|---|---|
-| A: 3 managers, mất 1 | 3 | 2 | 2 | Có | Có thể khi control plane ổn định | Không chắc |
-| B: 5 managers, mất 2 | 5 | 3 | 3 | Có | Có thể nếu còn tài nguyên | Không chắc |
-| C: 5 managers, 2–2–1 | 5 | 3 | Nhóm lớn nhất 2 | Không | Không nên kỳ vọng | Task có thể còn chạy |
-| D: 5 managers mất AZ chứa 2 | 5 | 3 | 3 | Có | Có thể | Còn tùy dependencies |
-| E: 3 managers, mất 2 | 3 | 2 | 1 | Không | Không | Task có thể còn chạy |
+| A: 3 managers, 1 lost | 3 | 2 | 2 | Yes | Possible once control stabilizes | Uncertain |
+| B: 5 managers, 2 lost | 5 | 3 | 3 | Yes | Possible if capacity exists | Uncertain |
+| C: 5 managers, 2–2–1 | 5 | 3 | Largest group 2 | No | Do not expect | Running tasks may continue |
+| D: 5 managers lose 2-manager AZ | 5 | 3 | 3 | Yes | Possible | Depends on dependencies |
+| E: 3 managers, 2 lost | 3 | 2 | 1 | No | No | Running tasks may continue |
 
-**“Có thể” không đồng nghĩa chắc chắn.** Ứng dụng còn phụ thuộc worker, overlay, ingress, storage và chính bản thân tiến trình.
+**“Possible” does not mean guaranteed.** Applications also rely on workers, overlays, ingress, storage, and process health.
 
-## 15. Lab C — Diễn tập bảo trì manager, không tắt node thật
+## 15. Lab C — Tabletop manager maintenance drill without touching real nodes
 
-Lab này dùng sơ đồ cụm giả lập **A/B/C**, mỗi manager ở một failure domain. Mọi bước là tabletop exercise. Không chạy `docker node demote`, `docker swarm leave`, `docker node rm` hoặc stop service trên cluster chung.
+This drill models hypothetical cluster **A/B/C** across separate failure domains. Every step is a tabletop exercise—never run `docker node demote`, `docker swarm leave`, `docker node rm`, or stop services on shared clusters.
 
-### 15.1. Trạng thái ban đầu
+### 15.1. Initial state
 
 ~~~text
 Manager A: Leader,     Ready, reachable
 Manager B: Reachable,  Ready
 Manager C: Reachable,  Ready
-Worker W1/W2/W3: Ready
+Workers W1/W2/W3: Ready
 Quorum: 2/3
 Maintenance target: B
 ~~~
 
-Phiếu chuẩn bị:
+Preparation ticket:
 
 ~~~text
 Change ID: SWARM-MAINT-EXAMPLE
-Cluster / owner: [điền]
+Cluster / owner: [fill in]
 Target manager: B
 Raft N/Q: 3 / 2
 Reachable before: 3
 Fault budget before: 3 - 2 = 1
-Manager roles and scheduling availability: [điền]
-Services on B: [điền]
-Backup and rollback: [điền]
-Approval: [điền]
+Manager roles and scheduling availability: [fill in]
+Services on B: [fill in]
+Backup and rollback: [fill in]
+Approval: [fill in]
 ~~~
 
-Đây là mẫu ghi nhận, không phải bằng chứng đã hoàn thành bảo trì.
+This is a worksheet template, not proof of completed maintenance.
 
-### 15.2. Đánh giá khi B cần reboot
+### 15.2. Evaluating B's reboot
 
-| Thời điểm | A | B | C | Quorum và hành động |
+| Stage | A | B | C | Quorum & action |
 |---|---|---|---|---|
-| Trước bảo trì | Reachable | Reachable | Reachable | 3/3, fault budget 1 |
-| Trong bảo trì B | Reachable | Offline | Reachable | 2/3, đủ quorum nhưng budget 0 |
-| Khi B phục hồi | Reachable | Reachable | Reachable | 3/3, có thể xét node khác |
-| Nếu A mất lúc B offline | Offline | Offline | Reachable | 1/3, mất quorum; dừng thay đổi |
+| Before maintenance | Reachable | Reachable | Reachable | 3/3, fault budget 1 |
+| During B maintenance | Reachable | Offline | Reachable | 2/3, quorum intact, budget 0 |
+| After B recovers | Reachable | Reachable | Reachable | 3/3, safe to evaluate next node |
+| If A fails while B offline | Offline | Offline | Reachable | 1/3, quorum lost; halt changes |
 
-Nếu trước bảo trì đã thấy C `Unavailable`, **không bắt đầu reboot B**; ưu tiên điều tra C.
+If C already showed `Unavailable` pre-maintenance, **do not reboot B**; investigate C first.
 
-### 15.3. `drain` giúp điều gì?
+### 15.3. What does `drain` help with?
 
-Nếu B đang chạy API tasks, có thể lập kế hoạch drain trước reboot **nếu đủ capacity trên các node còn lại**. Nhưng drain chỉ tác động scheduling tasks, **không loại B khỏi Raft membership**. B vẫn được tính trong N khi tính quorum.
+If B runs API tasks, you can plan draining B before reboot **provided surviving nodes have capacity**. Yet drain alters only task scheduling—**it never removes B from Raft membership**. B still counts toward `N` in quorum math.
 
-### 15.4. Kiểm chứng sau khi B quay lại
+### 15.4. Post-recovery verification
 
-Ở môi trường lab được cấp quyền:
+In an authorized lab:
 
 ~~~bash
 docker node ls
@@ -705,150 +705,150 @@ docker info --format 'managers={{.Swarm.Managers}} nodes={{.Swarm.Nodes}}'
 docker service ls
 ~~~
 
-Ngoài các lệnh chỉ đọc, cần theo dõi application endpoints, task replica health, overlay và logs. Chỉ hoàn tất change khi control plane, business service và fault budget đã phục hồi.
+Beyond read-only commands, verify application endpoints, task health, overlays, and logs. Close the change only after control plane, business services, and fault budgets recover.
 
-### 15.5. Quy tắc dừng ngay
+### 15.5. Mandatory stop rules
 
-Dừng maintenance nếu:
+Halt maintenance immediately if:
 
-- Reachable managers đang bằng quorum và thao tác sẽ làm mất một vote.
-- Leader election kéo dài hoặc manager status bất ổn.
-- Có lỗi certificate, disk I/O hoặc network giữa managers.
-- Ứng dụng thiếu replicas/vượt SLO.
-- Không còn phương án rollback hoặc backup được xác nhận.
+- Reachable managers equal `Q` and the next action drops another vote.
+- Leader election stalls or manager status flaps.
+- Certificate, disk I/O, or inter-manager network errors appear.
+- App replicas drop or SLOs breach.
+- Rollback paths or verified backups are missing.
 
-**Lịch bảo trì không cho phép bỏ qua quorum.**
+**Maintenance schedules never override quorum safety.**
 
-## 16. Khi mất quorum: chẩn đoán trước khi khôi phục
+## 16. When quorum is lost: diagnose before recovering
 
-### 16.1. Phân biệt sự cố tạm thời và mất đa số thực sự
+### 16.1. Separating transient faults from true majority loss
 
-Nếu `docker node ls` lỗi, chưa thể kết luận mất quorum. Có thể:
+If `docker node ls` errors, quorum isn't necessarily gone yet. Possible causes:
 
-- CLI đang kết nối worker thay vì manager hoặc context sai.
-- Manager đang bầu lại leader tạm thời.
-- Daemon restart, CPU/disk quá tải hoặc host mất kết nối.
-- TCP 2377/route/firewall hỏng giữa managers.
-- Certificate/clock/identity làm node không chấp nhận nhau.
-- Manager VM hỏng nhưng có node khác vẫn chạy.
-- Cả nhóm VM còn hoạt động nhưng network bị phân hoạch.
+- CLI targets a worker or wrong context.
+- Managers are mid-election temporarily.
+- Daemon restarting, CPU/disk saturated, or host rebooting.
+- TCP 2377, routes, or firewalls broken between managers.
+- Expired certs, clock drift, or node identity mismatch.
+- One manager VM crashed while others still run.
+- All VMs remain up across a network partition.
 
-Đầu tiên kiểm **out-of-band** ở các manager host được cấp quyền: daemon status, disk, CPU/RAM, Raft/network logs, TLS/certificate, network và hạ tầng.
+Check **out-of-band** on authorized manager hosts first: daemon status, disk, CPU/RAM, Raft/network logs, TLS/certs, and infrastructure health.
 
-### 16.2. Quy trình ưu tiên
+### 16.2. Priority workflow
 
-1. **Ngừng thay đổi cụm** và dừng rolling maintenance.
-2. Xác nhận cluster identity và manager membership từ inventory/log trước lỗi.
-3. Tính quorum trên **membership trước sự cố**, không chỉ số host reachable.
-4. Xác định manager sống và kết nối thực sự giữa chúng.
-5. Ưu tiên khôi phục network/firewall/route hoặc manager tạm dừng.
-6. Bảo vệ các task/dữ liệu còn chạy, kiểm business health.
-7. **Không demote/remove/promote ngẫu nhiên** khi Raft không commit được.
-8. Nếu không thể phục hồi đa số cũ, dùng quy trình DR được phê duyệt.
-9. Sau khôi phục, xây lại manager redundancy và kiểm app/volumes/ingress.
+1. **Freeze cluster changes** and halt rolling maintenance.
+2. Confirm cluster identity and configured manager membership from pre-outage records.
+3. Compute quorum using **pre-outage membership**, not just reachable hosts.
+4. Identify surviving managers and actual inter-manager connectivity.
+5. Prioritize restoring networking/firewalls/routes or stopped managers.
+6. Protect running tasks/data and monitor business health.
+7. **Never randomly demote, remove, or promote** while Raft cannot commit.
+8. If the old majority is permanently unrecoverable, initiate an approved DR plan.
+9. Post-recovery, rebuild manager redundancy and verify apps, volumes, and ingress.
 
-### 16.3. Partition: nguy cơ tạo hai nguồn quản lý
+### 16.3. Partitions: risk of dual control authorities
 
-Khi mạng bị phân hoạch, nhóm có **đa số** nếu tồn tại là nhóm có thể tiếp tục theo Raft. **Không tạo cụm mới từ phía thiểu số khi phía đa số còn hoạt động**.
+During a partition, whichever side holds a **majority** (if any) keeps Raft authority. **Never initialize a new cluster from a minority side while the majority side may still be running.**
 
-Nếu khởi tạo khẩn cấp từ phần thiểu số mà không cô lập phần còn lại, có nguy cơ hai nguồn control plane cùng thao tác những workload/volumes, gây trạng thái không nhất quán và ảnh hưởng dữ liệu. Recovery đòi hỏi **một nguồn thẩm quyền duy nhất**.
+Forcing recovery from a minority without isolating the rest risks two control planes scheduling conflicting workloads/volumes simultaneously, corrupting state. Recovery demands **one single source of authority**.
 
-## 17. `--force-new-cluster`: chỉ là phương án DR cuối cùng
+## 17. `--force-new-cluster`: strictly a last-resort DR option
 
-### 17.1. Lệnh có ý nghĩa gì?
+### 17.1. What does the command mean?
 
-Docker hỗ trợ phục hồi Swarm từ **manager survivor** trong kịch bản mất quorum không thể sửa bằng cách khôi phục managers cũ. Một cú pháp được Docker tài liệu hóa là:
+Docker supports recovering a Swarm from a **surviving manager** when lost quorum cannot be restored via recovering old managers. Documented syntax:
 
 ~~~bash
-# CHỈ MINH HỌA LỆNH QUẢN TRỊ NGUY HIỂM — KHÔNG CHẠY TRONG LAB.
+# ILLUSTRATES A DANGEROUS ADMIN COMMAND — NEVER RUN IN LABS.
 docker swarm init --force-new-cluster
 ~~~
 
-Tùy cấu hình, admin có thể cần truyền advertise address đúng. Lệnh đặt lại membership/quorum management dựa trên state của manager còn sống, **không phục hồi database volume, không tự sửa app và không chứng minh cluster mới nhất quán với nguồn cũ**.
+Depending on setup, an explicit advertise address may be needed. It resets manager membership/quorum around the survivor's stored state—**never restoring database volumes, fixing apps, or proving the new cluster matches every prior external change**.
 
-### 17.2. Điều kiện trước khi cân nhắc
+### 17.2. Prerequisites before considering it
 
-- Quorum cũ đã mất thực sự và **không thể khôi phục đúng hạn** qua sửa network/managers.
-- Survivor còn state phù hợp, đã kiểm khả năng bảo toàn/backup dữ liệu.
-- **Không có nhóm managers khác vẫn giữ quorum/leader hợp lệ**.
-- Các manager cũ được cô lập, tránh trở lại gây hai hướng quản trị.
-- Có inventory service, secrets, configs, images, certificates và dữ liệu ứng dụng.
-- Có incident/change approval, người ra quyết định và runbook từng bước.
-- Có kế hoạch **khôi phục 3/5 managers** và xác minh nghiệp vụ sau DR.
+- Prior quorum is genuinely lost and **cannot recover in time** via network/manager repair.
+- The survivor holds intact state with verified data preservation/backups.
+- **No other manager group retains valid quorum/leadership.**
+- Old managers are fenced/isolated so they cannot rejoin and split control.
+- Complete inventory of services, secrets, configs, images, certs, and app data exists.
+- Incident/change approval, decision owner, and step-by-step runbook are in place.
+- Plan ready to **rebuild 3/5 managers** and verify business integrity post-DR.
 
-### 17.3. Những ngộ nhận cần tránh
+### 17.3. Misconceptions to avoid
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Force-new-cluster chỉ restart Docker” | Là thao tác DR thay đổi manager membership/quorum |
-| “Một manager đủ HA lâu dài” | Một manager chịu lỗi 0 |
-| “Cứ partition là force” | Có thể tạo hai nguồn quản trị nếu cluster cũ còn chạy |
-| “Worker đã có toàn bộ dữ liệu” | Volumes/database cần cơ chế riêng |
-| “Raft replicated thì không cần backup” | Replication không thay backup/DR |
-| “Chạy trên worker bất kỳ” | Cần manager survivor có state phù hợp |
-| “Sau recovery mọi service sẽ khỏe” | Phải test tasks, ingress, secrets, DB và storage |
+| “Force-new-cluster just restarts Docker” | It is a DR command rewriting manager membership/quorum |
+| “One surviving manager is enough long-term HA” | One manager has zero fault tolerance |
+| “Force on any partition immediately” | Creates dual control authorities if majority still runs |
+| “Workers already hold all data” | Volumes/databases require independent handling |
+| “Raft replicates state, so skip backups” | Replication never replaces backups/DR |
+| “Run it on any worker” | Requires a manager survivor with valid state |
+| “Once recovered, all services work automatically” | Must verify tasks, ingress, secrets, DBs, and storage |
 
-### 17.4. Sơ đồ trình tự DR
+### 17.4. DR decision flow
 
 ~~~mermaid
 flowchart TD
-    NOQ["Phát hiện mất quorum"] --> CHECK["Xác minh membership, network và survivor"]
-    CHECK --> RESTORE{"Có thể phục hồi đa số cũ an toàn?"}
-    RESTORE -->|"Có"| REPAIR["Sửa mạng hoặc manager, xác minh quorum"]
-    RESTORE -->|"Không"| APPROVAL["Duyệt DR, bảo toàn state, cô lập manager cũ"]
-    APPROVAL --> RECOVER["Khôi phục trên survivor<br/>theo runbook"]
-    RECOVER --> TEST["Đối chiếu services, tasks, secrets, network và DB"]
-    TEST --> REDUNDANCY["Khôi phục manager redundancy"]
-    REDUNDANCY --> BUSINESS["Kiểm SLO, ingress, backup và alerts"]
+    NOQ["Quorum loss detected"] --> CHECK["Verify membership, network, and survivors"]
+    CHECK --> RESTORE{"Can old majority restore safely?"}
+    RESTORE -->|"Yes"| REPAIR["Fix network or managers; confirm quorum"]
+    RESTORE -->|"No"| APPROVAL["Approve DR, preserve state, isolate old managers"]
+    APPROVAL --> RECOVER["Recover on survivor<br/>per runbook"]
+    RECOVER --> TEST["Audit services, tasks, secrets, network, and DBs"]
+    TEST --> REDUNDANCY["Rebuild manager redundancy"]
+    REDUNDANCY --> BUSINESS["Verify SLOs, ingress, backups, and alerts"]
 ~~~
 
-Sơ đồ là **khung ra quyết định**, không phải checklist được phép thực thi trên production bằng cách copy trực tiếp.
+This diagram is a **decision framework**, not a checklist to copy-paste straight into production.
 
-## 18. Sao lưu, autolock và Raft state
+## 18. Backups, autolock, and Raft state
 
-### 18.1. Hai loại dữ liệu phải bảo vệ riêng
+### 18.1. Two data classes requiring separate protection
 
-**Control-plane state:** thông tin Swarm/Raft manager tại vùng dữ liệu Docker (trên Linux thường liên quan `/var/lib/docker/swarm`), gồm metadata quản lý và vật liệu mật mã nhạy cảm.
+**Control-plane state:** Swarm/Raft manager data inside Docker's directory (on Linux commonly `/var/lib/docker/swarm`), holding management metadata and sensitive cryptographic material.
 
-**Application data:** named volumes, bind mounts, PostgreSQL/Redis state, artifacts/registry, cấu hình ứng dụng và secrets trong các hệ thống khác.
+**Application data:** named volumes, bind mounts, PostgreSQL/Redis state, registry artifacts, app configs, and external secrets.
 
-Chỉ backup Raft directory mà không backup PostgreSQL **không thể khôi phục toàn bộ ứng dụng**.
+Backing up Raft without backing up PostgreSQL **cannot restore the application**.
 
-### 18.2. Cần bản backup nhất quán
+### 18.2. Backups must be consistent
 
-Tài liệu Docker hướng dẫn backup Swarm manager state, thường yêu cầu tạo bản sao **nhất quán** bằng cách dừng Docker Engine trên **một manager được chọn** trong kế hoạch phù hợp, tùy phiên bản và storage setup.
+Docker's backup guidance for Swarm manager state typically requires taking a **consistent** copy by stopping Docker Engine on **one selected manager** per plan, depending on version and storage setup.
 
-Với cluster ba managers, dừng một manager để backup giảm còn **2/3 reachable** và fault budget bằng 0. Không tiến hành thêm maintenance manager trong cùng cửa sổ.
+In a 3-manager cluster, stopping one manager for backup drops reachable managers to **2/3** with zero remaining fault budget—never run concurrent manager maintenance during that backup window.
 
-**Không copy tùy tiện Raft state khi daemon đang ghi rồi gọi là backup an toàn.** Cần kiểm consistency, encryption/key handling và thực hành restore trên cụm cách ly.
+**Never blindly copy live Raft directories while the daemon writes and call it a safe backup.** Verify consistency, encryption/key handling, and test restores on isolated clusters.
 
-### 18.3. Autolock và unlock key
+### 18.3. Autolock and unlock keys
 
-Swarm hỗ trợ **autolock** nhằm yêu cầu unlock key khi restart manager, giảm rủi ro khóa quản lý được dùng tự động sau khi máy khởi động. Cần lưu unlock key bằng secret management/escrow đúng chính sách và có phương án người được ủy quyền lấy lại khi khẩn cấp.
+Swarm **autolock** requires an unlock key after manager restarts, limiting automatic key access if offline host disks are stolen. Escrow unlock keys in secure secret management per policy with clear emergency access for on-call responders.
 
-Những công cụ như `docker swarm unlock-key` có thể **hiển thị giá trị rất nhạy cảm**; không đưa output lên CI logs, ticket công khai, image, chat hoặc source. Thao tác bật autolock như `docker swarm update --autolock=true` cũng làm thay đổi chính sách cụm, cần runbook và approval riêng.
+Commands like `docker swarm unlock-key` print **highly sensitive secrets**; never paste outputs into CI logs, public tickets, images, chat, or repos. Enabling autolock (`docker swarm update --autolock=true`) alters cluster policy and requires separate runbooks and approvals.
 
-Nếu autolock đã bật mà mất unlock key, phục hồi có thể khó khăn ngay cả khi ổ đĩa còn nguyên.
+Losing the unlock key while autolock is enabled makes recovery hard even with intact disks.
 
-### 18.4. Diễn tập restore cô lập
+### 18.4. Isolated restore drills
 
-Một backup chỉ có giá trị khi có thể restore:
+A backup matters only if you can restore it:
 
-- Lên môi trường DR độc lập, không nối nhầm production cluster.
-- Bằng phiên bản Engine/storage và keys tương thích.
-- Đúng service/secret/config/node membership theo hồ sơ cần khôi phục.
-- Có image digests và bản sao data volumes riêng.
-- Có kế hoạch cấp lại node identity/cert và xử lý node cũ.
-- Đo được RTO/RPO và ghi kết quả tập diễn tập.
+- Onto an isolated DR environment never colliding with production.
+- Using compatible Engine/storage versions and keys.
+- Verifying expected services, secrets, configs, and node membership.
+- Pairing with retained image digests and separate volume restores.
+- Including plans to re-issue node certs/identities and decommission stale nodes.
+- Measuring actual RTO/RPO and archiving drill logs.
 
-**Không restore Raft state cũ đè lên manager production đang chạy** chỉ để kiểm backup.
+**Never restore an old Raft state directly over a live production manager** just to test a backup.
 
-## 19. Quorum manager và service high availability
+## 19. Manager quorum and service high availability
 
-### 19.1. Replicas là desired state, chưa phải chứng nhận HA
+### 19.1. Replicas express desired state, not certified HA
 
 ~~~yaml
-# MẪU Docker Swarm stack; không chạy nếu image/topology chưa được phê duyệt.
+# Docker Swarm stack EXAMPLE; never deploy without approved images/topology.
 version: "3.8"
 services:
   api:
@@ -872,56 +872,56 @@ services:
         mode: ingress
 ~~~
 
-Giải thích:
+Explanation:
 
-- `replicas: 3` yêu cầu scheduler duy trì ba tasks khi control plane có quorum và các nodes đủ điều kiện.
-- `spread: node.labels.zone` là placement **preference** theo nhãn zone đã gán, **không bảo đảm** mỗi replica ở AZ khác nhau.
-- `parallelism: 1` kiểm số tasks được update cùng lúc theo cơ chế Swarm.
-- `failure_action: rollback` có thể rollback nếu Swarm phát hiện update failure theo policy/monitoring; **không thay readiness test end-to-end**.
-- `order: start-first` có thể tăng task count tạm thời, nên cần capacity dư và phù hợp published-port/placement constraints.
-- `mode: ingress` dùng Swarm ingress routing mesh theo network và firewall, **không tự bảo đảm client ingress hay app healthy**.
+- `replicas: 3` asks the scheduler to maintain three tasks when quorum holds and nodes qualify.
+- `spread: node.labels.zone` is a **placement preference** on assigned zone labels—**not a guarantee** every replica lands in a separate AZ.
+- `parallelism: 1` caps concurrent task updates.
+- `failure_action: rollback` triggers rollback on policy-detected failures, **never replacing end-to-end readiness tests**.
+- `order: start-first` temporarily raises task count, requiring spare headroom and compatible ports/constraints.
+- `mode: ingress` uses Swarm's ingress routing mesh per network/firewall config, **without guaranteeing client ingress or app health**.
 
-Image reference trong mẫu không phải artifact đã kiểm duyệt; production cần pin digest, scanning/signatures, user/secret/capability controls và thử trên phiên bản Engine thật.
+The image reference is unverified example text; production needs pinned digests, scanning/signatures, user/secret/capability hardening, and real Engine testing.
 
-### 19.2. `docker stack deploy` khác `docker compose up`
+### 19.2. `docker stack deploy` vs. `docker compose up`
 
 ~~~bash
-# MẪU THAO TÁC GHI — KHÔNG CHẠY TRONG LAB QUORUM.
+# WRITE OPERATION EXAMPLE — DO NOT RUN IN QUORUM LABS.
 docker stack deploy -c stack.yaml appstack
 ~~~
 
-`docker stack deploy` khai báo Swarm services bằng một tập tính năng Compose mà stack hỗ trợ; `docker compose up` quản lý project containers trên một Engine và không tự là Swarm deployment. Stack deploy **không tự build images từ Dockerfile**: nên build bằng CI/BuildKit, scan/sign/push registry đã duyệt, rồi deploy artifact đúng digest.
+`docker stack deploy` declares Swarm services using Swarm's supported Compose subset; `docker compose up` manages containers on one Engine and is not a Swarm deployment. Stack deploy **never builds Dockerfiles**: build with CI/BuildKit, scan/sign/push to an approved registry, then deploy pinned digests.
 
-### 19.3. Nếu mất quorum giữa rolling update
+### 19.3. Losing quorum mid-rolling-update
 
-Update là chuỗi thay đổi task desired state. Nếu mất quorum khi đang update, một số tasks đã chuyển version có thể còn chạy, còn các bước chưa schedule không hoàn thành. **Không giả định rollback sẽ tự chạy trọn vẹn** khi control plane bị gián đoạn.
+Updates apply sequential desired-state changes. Losing quorum mid-update leaves some tasks on the new version while unscheduled steps stall. **Never assume auto-rollback completes cleanly** when the control plane is broken.
 
-Cần khôi phục quorum, sau đó xem **actual task versions, replicas, ingress và application health**; chỉ reconcile tiếp dưới runbook.
+Restore quorum first, then inspect **actual task versions, replicas, ingress, and app health** before reconciling under a runbook.
 
-### 19.4. Placement theo failure domains
+### 19.4. Placement across failure domains
 
-Có ba API replicas nhưng tất cả trên cùng worker/hypervisor/storage không tạo HA. Cần:
+Three API replicas all sitting on one worker, hypervisor, or storage box provide zero HA. Ensure:
 
-- Đặt worker labels/placement phù hợp fault domains.
-- Có spare capacity/reservations cho rescheduling.
-- Thiết kế ingress/load balancer và kiểm readiness.
-- CPU/memory/PIDs limits phù hợp (limits không cấp riêng tài nguyên vật lý).
-- Graceful shutdown và connection drain khi update.
-- Quy trình secrets/config changes, rollback image/schema.
-- Data storage và replication riêng nếu stateful.
+- Worker labels and placement match real fault domains.
+- Spare capacity/reservations exist for rescheduling.
+- Ingress/load balancers and readiness probes work end-to-end.
+- CPU/memory/PID limits are tuned (remembering limits don't reserve hardware).
+- Graceful shutdown and connection draining run during updates.
+- Secrets/configs and image/schema rollbacks are coordinated.
+- Stateful storage uses dedicated replication.
 
-**Quorum giữ khả năng điều phối; deployment topology và dependencies quyết định tính sẵn sàng nghiệp vụ.**
+**Quorum keeps orchestration alive; deployment topology and dependencies decide business availability.**
 
-## 20. Stateful workload: Raft không tự làm PostgreSQL hay Redis HA
+## 20. Stateful workloads: Raft does not make PostgreSQL or Redis HA
 
-### 20.1. Swarm Raft metadata khác database replication
+### 20.1. Swarm Raft metadata vs. database replication
 
-PostgreSQL container gắn named volume cục bộ trên worker W1 **không tự có bản sao dữ liệu** khi Swarm đặt task lên worker W2. Khi PostgreSQL được reschedule:
+A PostgreSQL container mounting a local named volume on worker W1 **has zero data copies** if Swarm reschedules the task onto worker W2. On relocation:
 
-- Volume cùng tên ở W2 có thể là **một volume khác**.
-- App có thể không tìm thấy dữ liệu hoặc tạo một database trống nếu cấu hình không bảo vệ.
-- PostgreSQL promotion/failover cần cơ chế replication và storage riêng.
-- Kể cả manager quorum 5/5, điều đó **không bảo đảm RPO bằng 0**.
+- A same-named volume on W2 is a **separate volume**.
+- The app sees missing data or initializes an empty DB unless blocked by safety gates.
+- PostgreSQL failover/promotion requires dedicated replication and storage architecture.
+- Even 5/5 manager quorum **never guarantees RPO = 0**.
 
 ~~~mermaid
 flowchart LR
@@ -932,224 +932,224 @@ flowchart LR
     API1 --> DB["Primary database"]
     API2 --> DB
     API3 --> DB
-    DB --> DISK["Một volume / storage domain"]
+    DB --> DISK["Single volume / storage domain"]
     M["Swarm manager Raft quorum"] -.->|"Schedules tasks"| API1
     M -.-> API2
     M -.-> API3
 ~~~
 
-Nếu database hoặc storage domain hỏng, tất cả API replicas có thể trả 500/timeout. Kết quả `docker service ls` báo `3/3` vẫn không đủ chứng minh nghiệp vụ đạt SLO.
+If that database or storage domain breaks, every API replica returns 500/timeouts. `docker service ls` showing `3/3` never proves business SLOs are met.
 
-### 20.2. Những biện pháp bổ sung
+### 20.2. Essential complementary measures
 
-- Database replication/failover phù hợp yêu cầu consistency/RPO.
-- Volume placement, node identity, storage driver/plugin được tổ chức hỗ trợ.
-- Backup và **restore test**, không chỉ backup job thành công.
-- Phân vùng network và secrets đúng vai trò.
-- Graceful shutdown và schema migration tương thích với rollback.
-- Kiểm ứng dụng thật qua request nghiệp vụ, không chỉ số task đang chạy.
+- Native DB replication/failover aligned with consistency and RPO targets.
+- Controlled volume placement, node identity, and supported storage drivers/plugins.
+- Regular backups plus **tested restores**, not just green backup jobs.
+- Network segmentation and role-scoped secrets.
+- Graceful shutdown and rollback-compatible schema migrations.
+- Live business transaction tests, not just task counts.
 
-Đừng sửa vấn đề DB bằng cách thêm manager. **Manager HA và data HA là hai bài toán khác nhau.**
+Never try fixing DB reliability by adding Swarm managers. **Manager HA and data HA are completely separate problems.**
 
-## 21. Quorum, bảo mật và khả năng phục hồi là những lớp khác nhau
+## 21. Quorum, security, and resilience are distinct layers
 
-| Lớp | Mục tiêu | Không suy ra |
+| Layer | Purpose | What NOT to infer |
 |---|---|---|
-| Manager Raft quorum | Control plane đồng thuận trạng thái | Business SLA |
-| Scheduler/replicas | Duy trì desired tasks | Replication dữ liệu |
-| Overlay/routing mesh | Định tuyến network giữa tasks | Cloud firewall/ingress đúng |
-| Image provenance/signature | Có bằng chứng nguồn artifact | Mã không có lỗi |
-| UID/capabilities/seccomp | Giới hạn hành động process | Database HA |
-| Secrets/certificates | Xác thực và bảo vệ credentials | Không mất manager |
-| Cgroup CPU/memory/PIDs | Hạn chế tiêu thụ tài nguyên | Có capacity dự phòng |
-| Backup/DR | Khôi phục sau lỗi lớn | Không cần quorum khi bình thường |
+| Manager Raft quorum | Control-plane state consensus | Business SLA |
+| Scheduler/replicas | Maintain desired task counts | Data replication |
+| Overlay/routing mesh | Inter-task network routing | Cloud firewall/ingress correctness |
+| Image provenance/signatures | Verified artifact origin | Bug-free code |
+| UID/capabilities/seccomp | Confined process actions | Database HA |
+| Secrets/certificates | Auth and credential protection | Manager survival |
+| Cgroup CPU/memory/PIDs | Cap resource consumption | Spare cluster headroom |
+| Backups/DR | Recover from major disasters | No need for normal quorum |
 
-### 21.1. Quorum tốt không cho phép nới quyền bảo mật
+### 21.1. Strong quorum never justifies weak security
 
-Manager có quyền điều khiển Docker Engine là thành phần nhạy cảm. Không:
+Managers hold broad Engine control. Never:
 
-- Cấp SSH hoặc Docker socket cho mọi ứng dụng vì cụm “có HA”.
-- Đưa join-token manager hoặc Swarm unlock key vào image/Compose environment.
-- Mở TCP 2377 hoặc UDP VXLAN ra Internet.
-- Dùng Docker Engine API plaintext và token quản trị không rotate.
-- Đặt mọi manager cùng hypervisor hoặc shared disk không có fault isolation.
-- Thêm manager node từ image/host chưa được harden và kiểm duyệt.
+- Grant SSH or Docker sockets to arbitrary apps just because the cluster “has HA.”
+- Bake manager join tokens or unlock keys into images or Compose env vars.
+- Expose TCP 2377 or UDP VXLAN to the Internet.
+- Run plaintext Docker Engine APIs or unrotated admin tokens.
+- Co-locate all managers on one hypervisor or shared disk without fault isolation.
+- Admit unhardened or unvetted hosts as managers.
 
-Cần IAM, giới hạn network, bảo vệ certificate/key lifecycle, audit, separation of duties và backup an toàn.
+Enforce IAM, network boundaries, cert/key lifecycles, auditing, separation of duties, and secure backups.
 
-### 21.2. Multi-cluster DR không phải nhân manager vô hạn
+### 21.2. Multi-cluster DR beats stretching managers indefinitely
 
-Đối với hệ thống rất quan trọng hoặc cần disaster recovery ở vùng địa lý khác, có thể cân nhắc **nhiều Swarm clusters độc lập** thay vì trải một Raft quorum qua đường mạng xa có latency/partition lớn. Kiến trúc nhiều cụm cần quản lý:
+For mission-critical systems needing cross-region DR, consider **independent Swarm clusters** rather than stretching one Raft quorum over high-latency/partition-prone WAN links. Multi-cluster designs manage:
 
-- Promotion image digest, config và secrets giữa cụm.
-- Data replication và conflict resolution khi cùng truy cập state.
-- DNS/load balancer failover và health checking.
-- Mô hình single-writer/fencing để tránh ghi dữ liệu song song khi partition.
-- Runbook chuyển lưu lượng, kiểm RTO/RPO và rollback.
+- Image digest, config, and secret promotion across clusters.
+- Data replication and conflict handling across shared state.
+- DNS/LB failover and health probing.
+- Single-writer/fencing models preventing dual writes during partitions.
+- Traffic cutover, RTO/RPO drills, and rollback runbooks.
 
-Đó là thiết kế hệ thống cấp cao, không chỉ thay đổi giá trị N.
+This is full systems architecture—not simply bumping `N`.
 
-## 22. Bảng sự cố thường gặp: triệu chứng và cách xử lý
+## 22. Common incident table: symptoms and responses
 
-| Triệu chứng | Giải thích có thể | Nên kiểm tra | Không làm ngay |
+| Symptom | Possible explanation | What to check | What NOT to do immediately |
 |---|---|---|---|
-| `docker node ls` lỗi | CLI gọi worker, manager unreachable hoặc quorum issue | Context, role, logs, membership | Force-new-cluster |
-| Manager ping được nhưng `Unavailable` | Raft/TLS/network/disk/daemon bất ổn | TCP 2377, cert, clock, CPU/disk | Mở toàn bộ firewall |
-| 3 managers, 1 Down | 2/3 vẫn có quorum; budget 0 | Leader và remaining reachable | Reboot manager tiếp |
-| 3 managers, 2 Down | Mất quorum | Network/host restoration trước | Scale/promote ngẫu nhiên |
-| 5 managers chia 2–2–1 | Không có nhóm đạt 3/5 | Network partition | Khởi tạo nhiều cluster |
-| Còn quorum nhưng API lỗi | Worker/app/network/database/ingress | Service tasks, logs và business probes | Thêm manager vô điều kiện |
-| Service 3/3, DB unavailable | Stateful dependency lỗi | Volume, DB health/replication | Tin Raft đã copy database |
-| Drain manager làm thiếu replicas | Tasks bị constraint hoặc thiếu capacity | Placement, reservations, worker health | Demote manager |
-| `docker service update` đứng | Raft/election hoặc update constraints | Quorum, task states, rollout health | Restart đồng loạt nodes |
-| Leader thay liên tục | Network/CPU/disk/cert instability | Raft/daemon logs và hạ tầng | Cố chỉ định leader thủ công |
-| Disk Raft đầy/chậm | Manager không commit ổn định | Disk space/latency, engine logs | Xóa `/var/lib/docker/swarm` |
-| Sau DR chỉ còn 1 manager | Control phục hồi nhưng mất HA | Tái dựng 3/5 managers | Duy trì một node mãi |
-| Key/backup bị mất | Autolock/state recovery có vấn đề | Key escrow/restore test | Vô hiệu hóa bảo mật tùy tiện |
-| Stack deploy không build image | `docker stack deploy` không tự build | CI/registry và image reference | Nghĩ `build:` chạy như Compose local |
-| Mất quorum giữa update | Update có thể dở dang | Quorum và versions tasks thực | Tin rollback tự hoàn tất |
+| `docker node ls` fails | Targeting worker, manager unreachable, or quorum lost | Context, role, logs, membership | `--force-new-cluster` |
+| Manager pings yet `Unavailable` | Raft/TLS/network/disk/daemon instability | TCP 2377, certs, clocks, CPU/disk | Open all firewalls |
+| 3 managers, 1 `Down` | 2/3 keeps quorum; budget 0 | Leader and remaining reachables | Reboot another manager |
+| 3 managers, 2 `Down` | Quorum lost | Restore network/hosts first | Random scale/promote |
+| 5 managers split 2–2–1 | No group reaches 3/5 | Network partition | Init multiple new clusters |
+| Quorum intact yet API fails | Worker/app/network/DB/ingress fault | Service tasks, logs, business probes | Add managers blindly |
+| Service `3/3`, DB unavailable | Stateful dependency down | Volumes, DB health/replication | Assume Raft copied DB |
+| Draining manager drops replicas | Tasks constrained or capacity short | Placement, reservations, worker health | Demote manager |
+| `docker service update` hangs | Raft election or update constraints | Quorum, task states, rollout health | Reboot nodes en masse |
+| Leader flaps constantly | Network/CPU/disk/cert instability | Raft/daemon logs and infrastructure | Try pinning leader manually |
+| Raft disk full/slow | Managers fail committing cleanly | Disk space/latency, engine logs | Delete `/var/lib/docker/swarm` |
+| Post-DR leaves 1 manager | Control restored without HA | Rebuild 3/5 managers | Leave single-node forever |
+| Keys/backups missing | Autolock/state recovery broken | Key escrow/restore tests | Disable security casually |
+| `stack deploy` skips `build` | `docker stack deploy` doesn't build | CI/registry and image refs | Expect `build:` to act like Compose |
+| Quorum lost mid-update | Update stranded half-done | Quorum and live task versions | Assume rollback finishes alone |
 
-## 23. Runbook vận hành quorum và phản ứng sự cố
+## 23. Quorum operations and incident response runbook
 
-### 23.1. Trong trạng thái bình thường
+### 23.1. Steady-state operations
 
-1. Có 3 hoặc 5 managers theo mục tiêu chịu lỗi, phân bố failure domains.
-2. Monitor leader election, reachable managers, disk, certificate và network.
-3. Bảo vệ manager join tokens, Swarm unlock key và các bản backup.
-4. Test application endpoints, dữ liệu dependencies và worker capacity.
-5. Ghi N/Q/failure budget và ownership của cụm.
-6. Kiểm backup/restore và bài diễn tập thay manager định kỳ.
-7. Giữ maintenance tuần tự; không thay đổi nhiều managers vượt fault budget.
+1. Run 3 or 5 managers per fault-tolerance targets across independent failure domains.
+2. Monitor leader elections, reachable managers, disks, certificates, and networking.
+3. Protect manager join tokens, Swarm unlock keys, and backups.
+4. Test app endpoints, data dependencies, and worker capacity.
+5. Document `N`, `Q`, fault budget, and cluster owners.
+6. Run periodic backup/restore and manager replacement drills.
+7. Perform manager maintenance strictly sequentially within fault budgets.
 
-### 23.2. Checklist trước bảo trì
-
-~~~text
-[ ] Xác nhận Swarm/context/host và change ID
-[ ] Kiểm N, Q, reachable, leader và fault budget
-[ ] Kiểm failure domains, manager network và Docker daemon
-[ ] Rà soát services trên manager, worker capacity, cần drain không?
-[ ] Có backup/restore và out-of-band access đã kiểm
-[ ] Có stop conditions, rollback và người chịu trách nhiệm
-[ ] Có approval và giám sát business SLO
-~~~
-
-Nếu reachable == Q, **không còn budget để bảo trì thêm một manager**. Đây là một cảnh báo vận hành thực tế, ngay cả khi CLI báo cluster vẫn còn quorum.
-
-### 23.3. Khi mất manager nhưng còn quorum
+### 23.2. Pre-maintenance checklist
 
 ~~~text
-1. Ghi incident và manager/failure domain bị lỗi
-2. Xác minh reachable >= Q, leader ổn định
-3. Dừng các bảo trì manager còn lại
-4. Kiểm host, network, disk, certificate và daemon
-5. Khôi phục manager cũ hoặc thay thế theo runbook
-6. Đảm bảo membership và fault-domain balance trở lại đúng mức
-7. Kiểm task replicas, ingress, volume và business requests
-8. Đóng incident với before/after evidence
+[ ] Verified Swarm, context, host, and change ID
+[ ] Checked N, Q, reachable count, leader, and fault budget
+[ ] Checked failure domains, manager networking, and Docker daemon
+[ ] Reviewed services on manager, worker capacity, and drain need
+[ ] Verified backups/restore and out-of-band host access
+[ ] Defined stop conditions, rollback, and accountable owner
+[ ] Obtained approval and enabled business SLO monitoring
 ~~~
 
-### 23.4. Khi mất quorum
+When `reachable == Q`, **zero budget remains for maintaining another manager**—treat this as an active operational warning even while CLI calls succeed.
+
+### 23.3. Manager lost while quorum holds
 
 ~~~text
-1. Đóng băng deployment và membership changes
-2. Giữ workload/data còn chạy, không prune hoặc xóa volume
-3. Xác minh cluster membership, network partition và survivors
-4. Ưu tiên phục hồi kết nối/manager cũ an toàn
-5. Nếu không thể, yêu cầu approval DR trên manager survivor
-6. Cô lập managers cũ theo runbook, tránh hai authority
-7. Khôi phục control plane từ state/backup được duyệt
-8. Kiểm desired state vs actual tasks, secrets, ingress, DB
-9. Tái lập 3/5 manager và kiểm failure-domain independence
-10. Kiểm alerts, backup, SLO, cập nhật nguyên nhân gốc
+1. Log incident and identify failed manager/failure domain
+2. Confirm reachable >= Q and stable leader
+3. Halt all other manager maintenance
+4. Inspect host, network, disk, certificates, and daemon
+5. Restore old manager or replace per runbook
+6. Confirm membership count and failure-domain balance restored
+7. Verify task replicas, ingress, volumes, and business requests
+8. Close incident with before/after evidence
 ~~~
 
-Không thực hiện DR chỉ bằng cách copy một lệnh từ bài học lên production khi chưa có bằng chứng và phê duyệt.
+### 23.4. Quorum lost
 
-## 24. Bài tập tình huống tổng hợp
+~~~text
+1. Freeze deployments and membership changes
+2. Keep running workloads/data alive; never prune or wipe volumes
+3. Verify membership, network partitions, and survivors
+4. Prioritize safely restoring connectivity / old managers
+5. If impossible, request DR approval on surviving manager
+6. Isolate old managers per runbook to prevent dual authorities
+7. Restore control plane from approved state/backups
+8. Verify desired state vs. live tasks, secrets, ingress, DBs
+9. Rebuild 3/5 managers across independent failure domains
+10. Verify alerts, backups, SLOs, and conduct root-cause analysis
+~~~
 
-**Bối cảnh:** công ty có Swarm 5 managers và 10 workers. Managers phân bố tại ba AZ theo mô hình 2–2–1. Workers chạy Spring Boot API 4 replicas, Redis và PostgreSQL. PostgreSQL dùng một named volume cục bộ trên worker. Ingress công bố HTTPS qua reverse proxy. Hai managers cùng một AZ được lên lịch nâng cấp Docker Engine; trước đó một manager thuộc AZ khác đã mất liên lạc 20 phút nhưng API vẫn trả HTTP 200. Developer cần `docker service update` để triển khai bản vá bảo mật; một người đề xuất tắt tiếp hai managers rồi dùng `--force-new-cluster` nếu CLI lỗi.
+Never run DR commands in production by blindly pasting snippets from lessons without evidence and approvals.
 
-### 24.1. Phân tích quorum và quyết định
+## 24. Comprehensive scenario exercise
+
+**Context:** A company runs Swarm with 5 managers and 10 workers. Managers span three AZs in a `2–2–1` layout. Workers run a 4-replica Spring Boot API, Redis, and PostgreSQL (using a worker-local named volume). Ingress terminates HTTPS via a reverse proxy. Two managers in one AZ are scheduled for a Docker Engine upgrade; meanwhile, a manager in another AZ has been unreachable for 20 minutes, yet the API still returns HTTP 200. A developer needs `docker service update` for a security patch; someone suggests shutting down the two scheduled managers anyway and running `--force-new-cluster` if the CLI errors.
+
+### 24.1. Quorum analysis and decision
 
 ~~~text
 Membership: 5 managers
 Quorum Q: 3
 Fault tolerance F: 2
-Hiện mất một manager → reachable = 4
-Fault budget còn: 4 - 3 = 1
-Nếu bảo trì đồng thời hai managers nữa → reachable = 2 < 3 → mất quorum
+One manager already down → reachable = 4
+Remaining fault budget: 4 - 3 = 1
+Taking two more managers down concurrently → reachable = 2 < 3 → quorum lost
 ~~~
 
-**Quyết định:** không bảo trì đồng thời hai managers khi fault budget chỉ còn 1. Ưu tiên phục hồi manager mất liên lạc, sau đó thực hiện maintenance từng node với kiểm quorum/health. Không lấy API HTTP 200 làm bằng chứng cụm có thể chịu thêm sự cố quản trị.
+**Decision:** block taking two managers down together while fault budget is 1. Recover the unreachable manager first, then upgrade one manager at a time with quorum/health verification between steps. Never cite HTTP 200 as proof the cluster can tolerate extra control-plane losses.
 
-### 24.2. Nhiệm vụ người học
+### 24.2. Learner tasks
 
-| Bước | Minh chứng cần nộp | Câu hỏi |
+| Step | Deliverable | Question |
 |---|---|---|
-| 1 | Sơ đồ manager/worker/AZ và Raft | Node nào có vote? |
-| 2 | Tính N/Q/F và current fault budget | Còn mất được bao nhiêu managers? |
-| 3 | Phân biệt control/data plane | Vì sao API còn chạy khi manager lỗi? |
-| 4 | Danh sách read-only commands | `docker node ls` cần quyền manager không? |
-| 5 | Kế hoạch bảo trì tuần tự | Stop conditions là gì? |
-| 6 | Chẩn đoán partition | Có thể mọi VM Up mà vẫn mất quorum không? |
-| 7 | Phân tích `drain`, `demote`, `promote` | Tác động scheduling/membership khác nhau ra sao? |
-| 8 | Phân tích worker capacity | Khi worker hỏng, tasks có được reschedule không? |
-| 9 | Phân tích DB local volume | Raft có tạo replica PostgreSQL không? |
-| 10 | Thiết kế policy các port 2377/7946/4789 | Có nên mở Internet không? |
-| 11 | Runbook mất quorum và DR | Khi nào `force-new-cluster` mới hợp lệ? |
-| 12 | Backup/restore test | Có những lớp dữ liệu nào? |
-| 13 | Đề xuất alert và business probes | Quorum ≠ uptime như thế nào? |
-| 14 | Kế hoạch release patch an toàn | Giữ đúng image digest và rollback ra sao? |
+| 1 | Manager/worker/AZ and Raft diagram | Which nodes vote? |
+| 2 | Compute N/Q/F and current fault budget | How many more managers can fail? |
+| 3 | Separate control vs. data planes | Why did the API stay up despite manager loss? |
+| 4 | List read-only commands | Does `docker node ls` need manager access? |
+| 5 | Sequential maintenance plan | What are stop conditions? |
+| 6 | Partition analysis | Can all VMs be Up yet lack quorum? |
+| 7 | Compare `drain`, `demote`, `promote` | How do scheduling vs. membership impacts differ? |
+| 8 | Worker capacity analysis | When a worker dies, do tasks reschedule? |
+| 9 | DB local volume analysis | Does Raft replicate PostgreSQL? |
+| 10 | Port policy for `2377/7946/4789` | Should they open to the Internet? |
+| 11 | Quorum-loss and DR runbook | When is `--force-new-cluster` valid? |
+| 12 | Backup/restore drill plan | Which distinct data classes exist? |
+| 13 | Propose alerts and business probes | Why is quorum ≠ uptime? |
+| 14 | Safe patch release plan | How to pin image digests and plan rollback? |
 
-### 24.3. Bài tập mở rộng: ba managers trên hai AZ
+### 24.3. Extended exercise: three managers across two AZs
 
 ~~~text
 Zone A: 2 managers
 Zone B: 1 manager
 ~~~
 
-Mất Zone A chỉ còn **1/3**, mất quorum. Dù có đúng ba managers, bố trí **2–1** trên hai AZ không chịu được sự cố của AZ có hai nodes. Hãy so sánh mô hình 1–1–1 trên ba AZ độc lập nếu network/latency và vận hành cho phép; nếu chỉ có hai AZ, cần thừa nhận giới hạn đó trong thiết kế thay vì coi cụm là AZ-failure tolerant.
+Losing Zone A drops to **1/3**, breaking quorum. Despite having three managers, a **2–1** split across two AZs cannot survive losing the 2-manager AZ. Compare `1–1–1` across three independent AZs where network latency and operations allow; if limited to two AZs, explicitly document that limitation rather than claiming AZ-failure tolerance.
 
-### 24.4. Câu hỏi tự đánh giá
+### 24.4. Self-check quiz
 
-- **Worker có bỏ phiếu Raft không?** Không; chỉ manager.
-- **Quorum của 3/5/7 manager lần lượt là bao nhiêu?** 2/3/4.
-- **3/5/7 managers chịu tối đa bao nhiêu lỗi manager?** 1/2/3 khi phần còn lại liên thông.
-- **Hai managers có chịu mất một manager không?** Không.
-- **Bốn managers chịu nhiều lỗi hơn ba không?** Không; cả hai chịu lỗi một manager.
-- **Mất một manager trong cụm ba có làm N giảm ngay còn 2 không?** Không; N là membership hiện tại.
-- **Manager VM đều chạy có đảm bảo còn quorum không?** Không; network partition có thể làm không có đa số liên thông.
-- **Nếu leader mất nhưng còn quorum, có thể bầu leader mới không?** Có.
-- **API HTTP 200 có chứng minh control plane khỏe không?** Không.
-- **Mất quorum có lập tức dừng mọi container không?** Không nhất thiết.
-- **Khi mất quorum, scheduler có thể tự khôi phục như bình thường không?** Không nên kỳ vọng.
-- **`drain` manager có giảm số phiếu Raft không?** Không.
-- **`demote` có đổi manager membership không?** Có.
-- **Thêm manager từ 3 lên 4 có tăng fault tolerance không?** Không.
-- **Ba managers trên cùng hypervisor có HA trước lỗi hypervisor không?** Không.
-- **Có nên mở TCP 2377 ra Internet?** Không.
-- **Raft có nhân bản named volume PostgreSQL không?** Không.
-- **`docker compose up` và `docker stack deploy` có giống nhau không?** Không; Stack deploy dùng Swarm services.
-- **`docker stack deploy` có tự build Dockerfile không?** Không; cần image đã build/push.
-- **Mất quorum khi update có thể khiến rollout dở dang không?** Có.
-- **Khi nào cân nhắc `--force-new-cluster`?** Chỉ khi DR đã phê duyệt, không thể phục hồi quorum cũ, survivor và authority cũ được kiểm soát.
-- **Backup Swarm manager có thay database backup không?** Không.
-- **Autolock đặt ra yêu cầu gì?** Lưu và bảo vệ unlock key để phục hồi manager.
-- **Theo dõi gì để biết cụm thật sự sẵn sàng?** Quorum, tasks, worker/network, ingress, dữ liệu dependencies và request nghiệp vụ.
+- **Do workers vote in Raft?** No; managers only.
+- **What is quorum for 3 / 5 / 7 managers?** 2 / 3 / 4.
+- **How many manager losses do 3 / 5 / 7 managers tolerate?** 1 / 2 / 3 while survivors stay connected.
+- **Can two managers tolerate losing one manager?** No.
+- **Do four managers tolerate more losses than three?** No; both tolerate one manager failure.
+- **Does losing one manager in a 3-node cluster immediately drop `N` to 2?** No; `N` stays 3 per configured membership.
+- **Do all manager VMs being up guarantee quorum?** No; network partitions can prevent a connected majority.
+- **If the leader dies while quorum remains, can a new leader be elected?** Yes.
+- **Does API HTTP 200 prove the control plane is healthy?** No.
+- **Does quorum loss immediately kill all running containers?** Not necessarily.
+- **Can the scheduler reconcile normally without quorum?** Do not expect it.
+- **Does `drain`ing a manager reduce Raft votes?** No.
+- **Does `demote` alter manager membership?** Yes.
+- **Does growing from 3 to 4 managers raise fault tolerance?** No.
+- **Do three managers on one hypervisor survive hypervisor failure?** No.
+- **Should TCP 2377 open to the Internet?** No.
+- **Does Raft replicate a PostgreSQL named volume?** No.
+- **Are `docker compose up` and `docker stack deploy` identical?** No; stack deploy targets Swarm services.
+- **Does `docker stack deploy` build Dockerfiles?** No; images must be built and pushed beforehand.
+- **Can losing quorum mid-update strand a rollout half-done?** Yes.
+- **When is `--force-new-cluster` considered?** Only in approved DR when old quorum cannot recover, with survivor and old authorities strictly controlled.
+- **Does backing up Swarm managers replace database backups?** No.
+- **What requirement does autolock add?** Securely storing and protecting the unlock key for manager recovery.
+- **What must you monitor to confirm true cluster readiness?** Quorum, tasks, workers/networking, ingress, data dependencies, and business requests.
 
-**Kết luận:** **Giữ quorum manager trong Docker Swarm là bảo đảm có đa số Raft để cụm tiếp tục quản lý trạng thái nhất quán.** Cụm 3/5/7 managers lần lượt chịu lỗi 1/2/3 manager khi các member còn lại liên thông; failure domains và bảo trì tuần tự quan trọng không kém số lượng. `drain` không giảm quorum, còn `demote`/`promote` thay đổi membership cần kế hoạch. Khi mất quorum, ưu tiên khôi phục network/managers cũ và chỉ cân nhắc `--force-new-cluster` trong DR có phê duyệt, cô lập authority cũ và bảo toàn state. Đồng thời **đủ quorum không đồng nghĩa dịch vụ đạt HA**: ứng dụng, ingress, worker, volumes/database, backups và business SLO đều cần thiết kế riêng.
+**Conclusion:** **Maintaining manager quorum in Docker Swarm preserves the Raft majority required for consistent cluster administration.** Clusters of 3/5/7 managers tolerate 1/2/3 manager losses respectively while survivors remain connected; failure domains and sequential maintenance matter as much as node counts. `drain` does not reduce quorum, whereas `demote`/`promote` mutate membership and require careful planning. When quorum breaks, prioritize restoring networking and old managers, reserving `--force-new-cluster` strictly for approved DR with isolated old authorities and preserved state. Above all, **quorum does not equal application HA**: apps, ingress, workers, volumes/databases, backups, and business SLOs all require dedicated engineering.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Docker Docs — Administer and maintain a swarm of Docker Engines](https://docs.docker.com/engine/swarm/admin_guide/): quorum, redundancy, maintenance, recovery và backup/restore.
-- [Docker Docs — Raft consensus in swarm mode](https://docs.docker.com/engine/swarm/raft/): đồng thuận Raft và số lượng managers.
-- [Docker Docs — How nodes work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/nodes/): manager, worker, availability và scheduler.
-- [Docker Docs — How services work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): desired state, tasks, scheduling và replicas.
-- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): rolling updates, task health và placement.
-- [Docker Docs — Manage nodes in a swarm](https://docs.docker.com/engine/swarm/manage-nodes/): manager role, drain/pause và node management.
-- [Docker Docs — Overlay network driver](https://docs.docker.com/engine/network/drivers/overlay/): network giữa các node, giao thức và giới hạn an toàn.
-- [Docker Docs — Lock your swarm to protect encryption keys](https://docs.docker.com/engine/swarm/swarm_manager_locking/): autolock/unlock key.
-- [Docker Docs — Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): Stack deploy khác Compose local.
-- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): Docker Engine management/host trust boundaries.
+- [Docker Docs — Administer and maintain a swarm of Docker Engines](https://docs.docker.com/engine/swarm/admin_guide/): quorum, redundancy, maintenance, recovery, and backups/restore.
+- [Docker Docs — Raft consensus in swarm mode](https://docs.docker.com/engine/swarm/raft/): Raft consensus and manager counts.
+- [Docker Docs — How nodes work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/nodes/): manager, worker, availability, and scheduler.
+- [Docker Docs — How services work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): desired state, tasks, scheduling, and replicas.
+- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): rolling updates, task health, and placement.
+- [Docker Docs — Manage nodes in a swarm](https://docs.docker.com/engine/swarm/manage-nodes/): manager role, drain/pause, and node management.
+- [Docker Docs — Overlay network driver](https://docs.docker.com/engine/network/drivers/overlay/): inter-node networking, protocols, and security boundaries.
+- [Docker Docs — Lock your swarm to protect encryption keys](https://docs.docker.com/engine/swarm/swarm_manager_locking/): autolock and unlock keys.
+- [Docker Docs — Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): Stack deploy vs. local Compose.
+- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): Docker Engine management and host trust boundaries.
 
-Hành vi leader election, commands, service task restart, routing mesh, firewall và khôi phục phụ thuộc Docker Engine version, cluster topology, network, storage và policy tổ chức. Khi triển khai thực tế, **đối chiếu tài liệu phù hợp phiên bản đang chạy, xác minh Raft membership thực và diễn tập DR trong hạ tầng cách ly**; không dùng lệnh thay đổi quorum trong bài học như thử nghiệm trực tiếp trên production.
+Leader election, CLI behavior, task restarts, routing mesh, firewalls, and recovery depend on Docker Engine version, cluster topology, networking, storage, and organizational policy. In real deployments, **consult documentation matching your running Engine version, verify live Raft membership, and rehearse DR in isolated infrastructure**—never treat quorum-mutating commands in this lesson as live production experiments.

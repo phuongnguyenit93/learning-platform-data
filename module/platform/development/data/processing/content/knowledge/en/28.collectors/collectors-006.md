@@ -1,43 +1,43 @@
-# Kết hợp mapping, filtering và flatMapping
+# Combining mapping, filtering, and flatMapping
 
-Trong module **DATA_PROCESSING**, một pipeline thường đọc dữ liệu, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp thành các kết quả phục vụ báo cáo hoặc xử lý tiếp. Với Java Collections và Stream API, ta thường viết các stage `map`, `filter` và `flatMap` trước `collect`. Nhưng khi cần **lọc, biến đổi hoặc trải phẳng ngay trong từng nhóm**, Java còn cung cấp ba *collector adapter* tương ứng: **`Collectors.mapping`, `Collectors.filtering` và `Collectors.flatMapping`**.
+In the **DATA_PROCESSING** module, a pipeline typically reads data, normalizes, filters, transforms, groups, joins, and aggregates results for reporting or downstream processing. With Java Collections and the Stream API, we normally write `map`, `filter`, and `flatMap` stages before `collect`. However, when you need to **filter, transform, or flatten directly inside each group**, Java provides three corresponding *collector adapters*: **`Collectors.mapping`, `Collectors.filtering`, and `Collectors.flatMapping`**.
 
-Bài học thuộc chương **Collector** này hướng dẫn cách kết hợp ba adapter thành các **downstream collector**, đặc biệt bên trong `groupingBy`, `partitioningBy` hoặc một collector lồng nhau. Trọng tâm là **đặt thao tác đúng vị trí**, vì lọc trước khi nhóm và lọc **bên trong** nhóm có thể tạo kết quả khác nhau; tương tự, trải phẳng một đơn hàng thành nhiều dòng hàng khác với chuyển đổi một-đối-một. Nội dung áp dụng Java 17, đồng thời bàn về nguồn dữ liệu, bộ nhớ, song song, batch, streaming phân tán, lỗi và kiểm chứng kết quả.
+This lesson in the **Collector** chapter explains how to combine these three adapters into **downstream collectors**, especially inside `groupingBy`, `partitioningBy`, or another nested collector. The focus is on **placing each operation at the right position**, since filtering before grouping and filtering **inside** groups can produce different key sets; similarly, flattening an order into multiple line items differs from a one-to-one transformation. The material uses Java 17 while also covering data sources, memory, parallelism, batch, distributed streaming, errors, and result verification.
 
-**Ý chính cần nhớ:** ba adapter không phải terminal operation độc lập. Chúng **nhận một collector ở tầng sau (downstream)**, biến đổi cách đưa phần tử vào collector đó, rồi tạo thành **một collector mới**. Khi đặt sau `groupingBy`, việc **tạo nhóm** diễn ra ở tầng ngoài; `mapping`, `filtering` và `flatMapping` chỉ quyết định phần tử nào được chuyển vào kết quả của **nhóm đã được tạo**.
+**Key takeaway:** the three adapters are not standalone terminal operations. They **wrap a downstream collector**, transform how elements are fed into it, and return **a new collector**. When placed inside `groupingBy`, **group creation** happens at the outer level; `mapping`, `filtering`, and `flatMapping` only decide what elements pass into the result of **an already-created group**.
 
-## 1. Bài toán: một đơn hàng có nhiều dòng sản phẩm
+## 1. Problem Statement: One Order Has Multiple Line Items
 
-Giả sử mỗi đơn hàng có vùng, trạng thái thanh toán và danh sách dòng hàng:
+Suppose each order has a region, payment status, and list of line items:
 
-| Đơn | Vùng | Đã thanh toán? | Dòng hàng |
+| Order | Region | Paid? | Line Items |
 |---|---|---|---|
-| O1 | VN | Có | A: 120, B: 30 (không hợp lệ) |
-| O2 | VN | Không | C: 90 |
-| O3 | SG | Có | D: 200, A: 120 |
-| O4 | TH | Không | Không có dòng hàng |
-| O5 | SG | Có | E: 50 (không hợp lệ) |
+| O1 | VN | Yes | A: 120, B: 30 (invalid) |
+| O2 | VN | No | C: 90 |
+| O3 | SG | Yes | D: 200, A: 120 |
+| O4 | TH | No | No line items |
+| O5 | SG | Yes | E: 50 (invalid) |
 
-Bộ phận phân tích cần nhiều kết quả khác nhau:
+Analytics needs several distinct outputs:
 
-- Mọi **mã đơn** theo vùng.
-- Chỉ **mã đơn đã thanh toán** theo vùng, nhưng vẫn hiển thị vùng có đơn mà không có đơn đạt yêu cầu.
-- Mọi **mã SKU hợp lệ** từ các dòng hàng theo vùng, loại trùng.
-- SKU hợp lệ **của những đơn đã thanh toán** theo vùng.
-- Tổng tiền hợp lệ **từ những đơn đã thanh toán** theo vùng.
+- All **order IDs** per region.
+- Only **paid order IDs** per region, while still displaying regions that have orders even if none meet the condition.
+- All **valid SKUs** from line items per region, deduplicated.
+- Valid SKUs **from paid orders** per region.
+- Total valid amount **from paid orders** per region.
 
-Nếu chỉ viết `orders.stream().filter(...).collect(groupingBy(...))`, một vùng chỉ có đơn không đạt điều kiện **có thể biến mất** khỏi Map kết quả. Nếu viết `flatMap(order -> order.lines().stream())` trước khi nhóm, ta phải mang theo vùng của đơn để phân nhóm các dòng hàng. Ba downstream adapters giúp biểu đạt những nhu cầu này chính xác và dễ tổ hợp hơn.
+Writing only `orders.stream().filter(...).collect(groupingBy(...))` can cause a region whose orders all fail the filter to **disappear** from the resulting Map. Writing `flatMap(order -> order.lines().stream())` before grouping forces you to carry the order's region along to group the line items. The three downstream adapters express these requirements accurately and composably.
 
-## 2. Collector và downstream collector là gì?
+## 2. What Are Collectors and Downstream Collectors?
 
-Một terminal operation phổ biến:
+A common terminal operation:
 
 ~~~java
 Map<String, List<Order>> byRegion = orders.stream()
         .collect(Collectors.groupingBy(Order::region));
 ~~~
 
-`groupingBy` phân loại mỗi `Order` bằng `Order::region` rồi thu những phần tử cùng vùng vào một `List`. Có thể thay collector mặc định bằng collector khác:
+`groupingBy` classifies each `Order` by `Order::region` and gathers elements of the same region into a `List`. You can replace the default list collector with another collector:
 
 ~~~java
 Map<String, Long> countByRegion = orders.stream()
@@ -46,9 +46,9 @@ Map<String, Long> countByRegion = orders.stream()
                 Collectors.counting()));
 ~~~
 
-Ở đây `counting()` là **downstream collector**: mỗi nhóm được đếm thay vì lưu danh sách toàn bộ đơn.
+Here `counting()` is the **downstream collector**: each group is counted instead of storing a list of all orders.
 
-Ký hiệu khái niệm:
+Conceptual diagram:
 
 ~~~text
 Stream<Order>
@@ -62,11 +62,11 @@ collect( groupingBy(Order::region,
       +-- TH -> downstream result
 ~~~
 
-Nếu downstream là `mapping`, `filtering` hoặc `flatMapping`, ta còn có một bước chuyển đổi/trung chuyển phần tử **bên trong** quá trình thu thập của từng vùng.
+When the downstream is `mapping`, `filtering`, or `flatMapping`, we add an intermediate transform/filter/flatten step **inside** each region's collection process.
 
-### Vì sao nên biết cách nhìn theo kiểu dữ liệu?
+### Why Think in Terms of Types?
 
-Ví dụ:
+Example:
 
 ~~~java
 Collector<Order, ?, List<String>> ids =
@@ -75,34 +75,34 @@ Collector<Order, ?, List<String>> ids =
                 Collectors.toList());
 ~~~
 
-Collector này **nhận `Order`**, nhưng tạo ra `List<String>`; mapper chuyển `Order → String` và downstream `toList` lưu những chuỗi được chuyển đổi.
+This collector **accepts `Order`** yet produces `List<String>`; the mapper converts `Order → String`, and downstream `toList` stores the converted strings.
 
-Dấu `?` là kiểu accumulator trung gian do thư viện quản lý; người dùng không cần tự định nghĩa tên lớp accumulator để dùng collector adapter.
+The `?` is the library-managed intermediate accumulator type; users do not need to name an accumulator class to use a collector adapter.
 
-### Các khái niệm không được nhầm
+### Concepts That Must Not Be Confused
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **Stream source** | Tập phần tử được duyệt, ví dụ `List<Order>` |
-| **Intermediate operation** | `map/filter/flatMap` trên `Stream`, tạo pipeline mới |
-| **Terminal operation** | `collect(...)` bắt đầu duyệt và tạo kết quả |
-| **Collector** | Hợp đồng tích lũy, gộp kết quả và hoàn thiện kết quả |
-| **Downstream collector** | Collector nhận phần tử sau bước phân loại/biến đổi/lọc |
-| **Collector adapter** | Hàm tạo collector mới từ một downstream collector |
+| **Stream source** | Collection/sequence being traversed, e.g. `List<Order>` |
+| **Intermediate operation** | `map/filter/flatMap` on a `Stream`, building a lazy pipeline |
+| **Terminal operation** | `collect(...)`, which triggers traversal and produces the result |
+| **Collector** | Contract for accumulating, combining, and finishing results |
+| **Downstream collector** | Collector receiving elements after classification/mapping/filtering |
+| **Collector adapter** | Factory building a new collector around a downstream collector |
 
-`Collectors.mapping(...)`, `Collectors.filtering(...)` và `Collectors.flatMapping(...)` **không tự duyệt dữ liệu tại thời điểm được khai báo**. Lambda tương ứng được gọi khi terminal `collect` thực sự xử lý các phần tử, theo chiến lược thực thi của pipeline.
+`Collectors.mapping(...)`, `Collectors.filtering(...)`, and `Collectors.flatMapping(...)` **do not traverse data when declared**. Their lambdas execute only when terminal `collect` processes elements according to the pipeline's execution strategy.
 
-## 3. Ba adapter và phiên bản Java
+## 3. Three Adapters and Java Versions
 
-| Adapter | Chuyển đổi trước downstream | Cardinality mỗi phần tử nguồn | Từ Java |
+| Adapter | Transformation Before Downstream | Cardinality per Source Element | Since Java |
 |---|---|---|---|
-| `Collectors.mapping(mapper, downstream)` | Ánh xạ một phần tử sang một giá trị | Thường **1 → 1** | Java 8 |
-| `Collectors.filtering(predicate, downstream)` | Chỉ chuyển phần tử thỏa điều kiện | **1 → 0 hoặc 1** | Java 9 |
-| `Collectors.flatMapping(mapper, downstream)` | Chuyển một phần tử thành `Stream` và chuyển mọi phần tử trong stream con | **1 → 0..N** | Java 9 |
+| `Collectors.mapping(mapper, downstream)` | Maps one element to one value | Typically **1 → 1** | Java 8 |
+| `Collectors.filtering(predicate, downstream)` | Passes only matching elements | **1 → 0 or 1** | Java 9 |
+| `Collectors.flatMapping(mapper, downstream)` | Turns one element into a `Stream` and forwards all elements | **1 → 0..N** | Java 9 |
 
-Bài sử dụng **Java 17**, nên cả ba adapter đều có sẵn. Với project chỉ hỗ trợ Java 8, `Collectors.filtering` và `Collectors.flatMapping` chưa tồn tại trong API chuẩn; không thể sao chép ví dụ này nguyên trạng rồi biên dịch với `--release 8`.
+This lesson uses **Java 17**, so all three adapters are available. In projects targeting Java 8, `Collectors.filtering` and `Collectors.flatMapping` do not exist in the standard API; you cannot copy these examples verbatim and compile with `--release 8`.
 
-### Cấu trúc tổng quát
+### General Forms
 
 ~~~java
 Collectors.mapping(mapper, downstream)
@@ -110,20 +110,20 @@ Collectors.filtering(predicate, downstream)
 Collectors.flatMapping(streamMapper, downstream)
 ~~~
 
-Phần tử gửi **vào** mỗi adapter có thể khác kiểu với phần tử gửi **đến downstream**:
+Elements entering each adapter may have a different type from elements **reaching the downstream**:
 
 ~~~text
 mapping:
     Order -> String -> toList()
 
 filtering:
-    Order -> (giữ hoặc loại) -> toList()
+    Order -> (keep or drop) -> toList()
 
 flatMapping:
     Order -> Stream<LineItem> -> toSet()
 ~~~
 
-Các adapter có thể **lồng nhau**:
+Adapters can be **nested**:
 
 ~~~java
 Collectors.filtering(
@@ -135,11 +135,11 @@ Collectors.filtering(
                         Collectors.toSet())))
 ~~~
 
-Đọc từ ngoài vào trong: giữ **đơn đã thanh toán** → trải mỗi đơn thành **các dòng hàng** → lấy **SKU** → thu vào **Set**. Nếu cần loại dòng hàng không hợp lệ, có thể đặt thêm một `filtering(LineItem::valid, ...)` sau `flatMapping`.
+Reading outside-in: keep **paid orders** → flatten each order into **line items** → extract **SKU** → collect into a **Set**. To exclude invalid line items, insert another `filtering(LineItem::valid, ...)` after `flatMapping`.
 
-## 4. `Collectors.mapping`: biến đổi phần tử trong collector
+## 4. `Collectors.mapping`: Transforming Elements Inside a Collector
 
-Ví dụ chỉ muốn mã đơn theo vùng:
+Suppose we only want order IDs by region:
 
 ~~~java
 Map<String, List<String>> idsByRegion =
@@ -151,14 +151,14 @@ Map<String, List<String>> idsByRegion =
                                 Collectors.toList())));
 ~~~
 
-Diễn giải:
+Walkthrough:
 
-1. `orders.stream()` tạo pipeline trên các đơn.
-2. `groupingBy(Order::region, ...)` quyết định vùng nhận từng đơn.
-3. `mapping(Order::id, ...)` lấy ID từ mỗi đơn **sau khi đã có vùng**.
-4. `toList()` lưu các ID của vùng đó.
+1. `orders.stream()` builds a pipeline over orders.
+2. `groupingBy(Order::region, ...)` determines which region receives each order.
+3. `mapping(Order::id, ...)` extracts the ID from each order **after region assignment**.
+4. `toList()` stores the IDs for that region.
 
-Kết quả có thể hiển thị (theo thứ tự region được sắp lúc xuất):
+Logical result (shown sorted by region for readability):
 
 ~~~text
 SG -> [O3, O5]
@@ -166,25 +166,25 @@ TH -> [O4]
 VN -> [O1, O2]
 ~~~
 
-**Chú ý Map order:** `groupingBy` mặc định **không cam kết Map key iteration order**. Bảng phía trên sắp theo vùng để đọc; không lấy `map.toString()` làm định dạng serialized ổn định nếu chưa đặt Map supplier hoặc sort key.
+**Map ordering note:** `groupingBy` by default **does not guarantee Map key iteration order**. The output above is ordered by region for readability; never treat `map.toString()` as a stable serialized format without specifying a Map supplier or sorting keys.
 
-### Biến đổi ở Stream trước `groupingBy` có khác không?
+### Is Mapping on the Stream Before `groupingBy` Different?
 
-Thử:
+Try writing:
 
 ~~~java
 orders.stream()
         .map(Order::id)
-        .collect(Collectors.groupingBy(/* làm sao lấy region? */));
+        .collect(Collectors.groupingBy(/* how to get region? */));
 ~~~
 
-Sau `map(Order::id)`, pipeline chỉ còn `String`, không thể gọi `Order::region` nếu không còn metadata vùng. Có thể tạo một DTO chứa `(region,id)` rồi nhóm, nhưng `mapping` downstream giúp **giữ đối tượng gốc ở tầng classifier** và chỉ biến đổi phần tử gửi vào collector của từng nhóm.
+After `map(Order::id)`, the pipeline holds only `String`, so it can no longer access `Order::region` without preserving region metadata. You could wrap `(region,id)` in a DTO before grouping, yet downstream `mapping` keeps the **original object at the classifier layer** and transforms elements only when passing them into each group's collector.
 
-Đây là lý do điển hình để chọn `mapping` thay vì map trước toàn bộ pipeline.
+That is the classic reason to pick `mapping` instead of mapping the entire pipeline upfront.
 
-### `mapping` không tự tạo ra nhiều kết quả
+### `mapping` Does Not Flatten Multiple Results
 
-Nếu mapper trả một `List<String>`:
+If the mapper returns a `List<String>`:
 
 ~~~java
 Collectors.mapping(
@@ -192,11 +192,11 @@ Collectors.mapping(
         Collectors.toList())
 ~~~
 
-thì downstream nhận **mỗi phần tử là một List** và kết quả có dạng `List<List<String>>`, không phải danh sách SKU đã trải phẳng. Nếu muốn lấy từng SKU, cần `flatMapping`.
+the downstream receives **each element as a List**, producing `List<List<String>>` rather than a flattened SKU list. To extract individual SKUs, use `flatMapping`.
 
-## 5. `Collectors.filtering`: lọc bên trong nhóm
+## 5. `Collectors.filtering`: Filtering Inside Groups
 
-Bài toán: vùng TH có O4 nhưng O4 chưa thanh toán; vẫn muốn vùng TH xuất hiện với một danh sách rỗng.
+Problem: region `TH` has `O4`, which is unpaid; we still want region `TH` to appear with an empty list.
 
 ~~~java
 Map<String, List<String>> paidIdsByRegion =
@@ -210,7 +210,7 @@ Map<String, List<String>> paidIdsByRegion =
                                         Collectors.toList()))));
 ~~~
 
-Kết quả khi sắp Map key để hiển thị:
+Result (with sorted Map keys for display):
 
 ~~~text
 SG -> [O3, O5]
@@ -218,9 +218,9 @@ TH -> []
 VN -> [O1]
 ~~~
 
-Tại tầng ngoài, **mọi Order đều được classifier `region` xử lý**. Khi phân loại tới TH, nhóm TH được tạo, dù predicate downstream không chuyển O4 vào danh sách kết quả.
+At the outer layer, **every `Order` is processed by the `region` classifier**. When `O4` is classified into `TH`, the `TH` group is created even though the downstream predicate forwards nothing for `O4` into the list.
 
-### Khác biệt quan trọng: lọc trước khi grouping
+### Critical Difference: Filtering Before Grouping
 
 ~~~java
 Map<String, List<String>> preFiltered =
@@ -233,23 +233,23 @@ Map<String, List<String>> preFiltered =
                                 Collectors.toList())));
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 SG -> [O3, O5]
 VN -> [O1]
 ~~~
 
-Vùng TH **không tồn tại**, vì O4 đã bị loại **trước khi classifier nhìn thấy**. Đây là sự khác biệt **về hợp đồng kết quả**, không phải chuyện viết cú pháp tương đương.
+Region `TH` **does not exist**, because `O4` was dropped **before the classifier ever saw it**. This is a **result-contract difference**, not merely syntactic sugar.
 
-| Vị trí filter | Nhóm chỉ có bản ghi bị loại | Ý nghĩa |
+| Filter Placement | Group With Only Rejected Records | Meaning |
 |---|---|---|
-| `stream.filter(...).collect(groupingBy(...))` | Nhóm có thể **không được tạo** | “Nhóm nào có record đạt điều kiện?” |
-| `collect(groupingBy(..., filtering(...)))` | Nhóm được tạo từ record đầu vào; downstream có thể **rỗng** | “Với mỗi nhóm xuất hiện trong nguồn, record nào đạt điều kiện?” |
+| `stream.filter(...).collect(groupingBy(...))` | Group **is not created** | "Which groups have records passing the condition?" |
+| `collect(groupingBy(..., filtering(...)))` | Group is created from input record; downstream may be **empty** | "For every group observed in the source, which records pass the condition?" |
 
-Nếu nguồn **không có bất kỳ record TH nào**, cả hai cách **không tự tạo TH**. `filtering` downstream chỉ giữ lại những **nhóm thực sự được classifier nhìn thấy**, chứ không sinh mọi vùng trong danh mục.
+If the source contains **no `TH` records at all**, neither approach **fabricates `TH`**. Downstream `filtering` preserves only **groups actually seen by the classifier**, not every region in a catalog.
 
-### Lọc ở hai cấp khác nhau
+### Filtering at Two Distinct Levels
 
 ~~~java
 orders.stream()
@@ -261,11 +261,11 @@ orders.stream()
                         Collectors.counting())));
 ~~~
 
-Ở đây filter trước grouping định nghĩa **phạm vi kỳ báo cáo**, còn downstream filtering định nghĩa **số đơn đã thanh toán trong mỗi vùng có dữ liệu thuộc kỳ báo cáo**. Muốn hiển thị cả vùng không có đơn trong kỳ, cần một **dimension table/danh mục vùng** hoặc bước điền nhóm mặc định bên ngoài, không chỉ một collector.
+Here pre-grouping `filter` defines the **reporting period scope**, while downstream `filtering` counts **paid orders within each region present in the reporting period**. To display regions with zero orders in the period, join against a **region dimension table/catalog** or fill missing groups externally rather than relying on one collector.
 
-## 6. `Collectors.flatMapping`: trải một phần tử thành 0..N phần tử cho downstream
+## 6. `Collectors.flatMapping`: Expanding One Element into 0..N Elements Downstream
 
-Một đơn có nhiều dòng hàng. Thay vì tự trải toàn bộ đơn ra thành nguồn mới, có thể giữ phép phân nhóm theo vùng rồi trải phần dòng hàng **trong từng nhóm**:
+Each order has multiple line items. Rather than flattening all orders into a brand-new stream first, keep grouping by region and flatten line items **inside each group**:
 
 ~~~java
 Map<String, List<LineItem>> linesByRegion =
@@ -277,7 +277,7 @@ Map<String, List<LineItem>> linesByRegion =
                                 Collectors.toList())));
 ~~~
 
-Định nghĩa:
+Inputs:
 
 ~~~text
 Order O1 / VN -> [Line A, Line B]
@@ -287,7 +287,7 @@ Order O4 / TH -> []
 Order O5 / SG -> [Line E]
 ~~~
 
-`flatMapping` không tạo `List<List<LineItem>>`. Nó chuyển lần lượt **các phần tử của stream con** tới downstream `toList()`:
+`flatMapping` does not create `List<List<LineItem>>`. It feeds **each substream element** into downstream `toList()`:
 
 ~~~text
 VN -> [Line A, Line B, Line C]
@@ -295,30 +295,30 @@ SG -> [Line D, Line A, Line E]
 TH -> []
 ~~~
 
-Một điểm quan trọng: **TH vẫn có nhóm**, dù O4 không có dòng hàng. Tầng ngoài `groupingBy` vẫn thấy O4; downstream `flatMapping` không gửi phần tử nào vào `toList` của nhóm TH.
+Important detail: **`TH` still gets a group** even though `O4` has zero line items. Outer `groupingBy` still sees `O4`; downstream `flatMapping` simply passes zero elements to `TH`'s `toList`.
 
-### So sánh với `flatMap` trước grouping
+### Comparison with `flatMap` Before Grouping
 
-Nếu xử lý trước:
+If you flatten beforehand:
 
 ~~~java
 orders.stream()
         .flatMap(order -> order.lines().stream())
         .collect(Collectors.groupingBy(
-                LineItem::region)); // Không có region nếu LineItem không chứa
+                LineItem::region)); // No region if LineItem does not carry it
 ~~~
 
-Tại thời điểm đã trải thành `LineItem`, dữ liệu dòng hàng có thể không còn trường `region`. Ta phải tạo một record `(region,line)` hoặc mang metadata bằng cách khác. `flatMapping` giữ `Order` cho classifier ở ngoài và chỉ trải các dòng **ở trong nhóm**.
+Once flattened into `LineItem`, line-item objects may not carry `region`. You must construct a `(region,line)` wrapper or carry metadata another way. `flatMapping` preserves `Order` for the outer classifier and flattens lines **inside the group**.
 
-### Lifecycle của stream con
+### Substream Lifecycle
 
-`Collectors.flatMapping` lấy `Stream` từ mapper; theo hợp đồng Java API, **mỗi stream con được đóng sau khi các phần tử của nó đã được đưa đến downstream collector**. Điều này hữu ích với stream con có close handler hoặc tài nguyên, nhưng **không có nghĩa** mọi file/network lookup nên mở tùy tiện trong từng record.
+`Collectors.flatMapping` obtains a `Stream` from the mapper; per the Java API contract, **each substream is closed after its elements are fed to the downstream collector**. That helps with substreams carrying close handlers or resources, yet **does not mean** opening files or network calls per record is safe.
 
-Dùng `order.lines().stream()` là ví dụ dễ hiểu, không giữ tài nguyên bên ngoài. Với file-backed stream, vẫn phải cân nhắc chi phí mở file nhiều lần, lỗi I/O, quyền sở hữu resource và cách khôi phục khi collector thất bại.
+`order.lines().stream()` is a simple in-memory example holding no external resources. For file-backed streams, you must still consider repeated file-open overhead, I/O errors, resource ownership, and recovery if the collector fails.
 
-## 7. Ghép `flatMapping` với `mapping` và `filtering`
+## 7. Combining `flatMapping` with `mapping` and `filtering`
 
-Yêu cầu: theo vùng, chỉ lấy **SKU hợp lệ** từ các dòng hàng của đơn đã thanh toán, và loại trùng SKU.
+Requirement: per region, collect only **valid SKUs** from line items of paid orders, deduplicated.
 
 ~~~java
 Map<String, Set<String>> validPaidSkus =
@@ -336,19 +336,19 @@ Map<String, Set<String>> validPaidSkus =
                                                         Collectors.toSet()))))));
 ~~~
 
-Đọc biểu thức theo dòng chảy:
+Reading the data flow:
 
 ~~~text
 Order
-  -> classifier: region (tạo nhóm)
+  -> classifier: region (create group)
   -> filtering: paid orders
   -> flatMapping: Order -> Stream<LineItem>
   -> filtering: valid line items
   -> mapping: LineItem -> sku
-  -> toSet(): loại trùng SKU trong từng vùng
+  -> toSet(): deduplicate SKUs within each region
 ~~~
 
-Kết quả logic:
+Logical output:
 
 ~~~text
 SG -> {A, D}
@@ -356,15 +356,15 @@ TH -> {}
 VN -> {A}
 ~~~
 
-Ký hiệu ngoặc nhọn là **Set**, không phải một danh sách có thứ tự. Nếu xuất bản báo cáo/CSV theo thứ tự xác định, dùng `toCollection(TreeSet::new)` hoặc sort lúc serialize.
+Curly braces denote a **Set**, not an ordered list. For deterministic reports/CSVs, use `toCollection(TreeSet::new)` or sort at serialization time.
 
-### Phải đặt filter đúng cấp phần tử
+### Filters Must Sit at the Right Element Level
 
-`Order::paid` nhận `Order` nên được đặt **trước `flatMapping`**.
+`Order::paid` takes an `Order`, so it sits **before `flatMapping`**.
 
-`LineItem::valid` nhận `LineItem` nên đặt **sau `flatMapping`**.
+`LineItem::valid` takes a `LineItem`, so it sits **after `flatMapping`**.
 
-Nếu nhầm:
+If misplaced:
 
 ~~~java
 Collectors.flatMapping(
@@ -373,34 +373,33 @@ Collectors.flatMapping(
                 Collectors.toSet()))
 ~~~
 
-thì kiểu đầu vào của downstream là `LineItem`, không phải `Order`; phương thức `Order::paid` sai kiểu và **không biên dịch**. Lỗi kiểu này là tín hiệu hữu ích về việc đặt operation sai mức dữ liệu.
+the downstream input type is `LineItem`, not `Order`; `Order::paid` has the wrong type and **fails to compile**. This compile-time error is a helpful signal that an operation sits at the wrong data grain.
 
-## 8. Kết quả với nhóm rỗng, tập rỗng và không có nhóm
+## 8. Outcomes for Empty Groups, Empty Sets, and Absent Groups
 
-Các cách thu thập khác nhau tạo các trạng thái cần phân biệt:
+Different collector combinations produce distinct states to distinguish:
 
-| Input/điều kiện | `groupingBy + filtering` | `groupingBy + flatMapping` |
+| Input / Condition | `groupingBy + filtering` | `groupingBy + flatMapping` |
 |---|---|---|
-| Một vùng có order nhưng tất cả không đạt predicate | Có key, downstream có thể là `[]`, `0`, `0.00` | Tùy mapper có sinh dòng không |
-| Một vùng có order nhưng không có line item | Có thể có key, nếu predicate tùy cấp | Có key, downstream từ stream rỗng |
-| Không hề có order thuộc vùng | **Không tự sinh key** | **Không tự sinh key** |
-| Source orders rỗng hoàn toàn | Map rỗng | Map rỗng |
-| Outer group được tạo, mapper trả Stream rỗng | Kết quả downstream identity/empty | Giữ key, không có giá trị trải vào |
+| Region has orders, none pass predicate | Key present; downstream is `[]`, `0`, `0.00` | Depends on whether mapper emits items |
+| Region has an order with zero line items | Key may exist depending on predicate level | Key present; downstream fed empty stream |
+| Zero orders exist for a region | **Does not fabricate key** | **Does not fabricate key** |
+| Source orders completely empty | Empty Map | Empty Map |
+| Outer group created, mapper returns empty Stream | Downstream identity/empty result | Key retained, no flattened elements fed |
 
-**Không đồng nhất “key không tồn tại” và “key có downstream rỗng”.** Trong sản phẩm dữ liệu:
+**Never equate "absent key" with "key with empty downstream."** In data products:
 
-- `TH -> []` có thể diễn đạt “TH có đơn trong kỳ, nhưng không có đơn đạt điều kiện”.
-- Không có `TH` có thể diễn đạt “không quan sát thấy record TH trong nguồn được xét”.
-- `TH -> 0` cần định nghĩa xem số 0 là **thống kê đã kiểm chứng**, hay là **giá trị mặc định do lấp dữ liệu thiếu**.
+- `TH -> []` can express "TH had orders in this period, but none qualified."
+- Absent `TH` can express "no TH records were observed in the scanned source."
+- `TH -> 0` requires defining whether `0` is a **verified statistic** or a **default placeholder for missing data**.
 
-Nếu contract phải hiển thị toàn bộ vùng từ dimension table, tạo tập vùng từ catalog rồi điền kết quả đã tính với trạng thái missing/zero rõ ràng. Không mong `groupingBy` sinh tự động một key mà không hề thấy trong source.
+If the contract requires every region in catalog `{SG,TH,VN,MY}` while input has only `VN/SG/TH`, reconcile with the catalog afterward and mark `MY` as **NO_SOURCE_RECORDS**, rather than silently equating `MY` with `TH`.
 
+## 9. Java 17: Standalone Program Combining All Three Adapters
 
-## 9. Java 17: chương trình chạy độc lập kết hợp cả ba adapter
+The following program uses the lesson's running dataset, covering **unpaid orders**, **invalid line items**, **a region with only filtered orders**, **an order with an empty line list**, and **duplicate SKUs**. It contrasts upstream stream filtering against downstream filtering, then uses nested collectors for SKU sets and monetary totals.
 
-Chương trình sau dùng đúng bộ dữ liệu xuyên suốt của bài, có những trường hợp **đơn chưa thanh toán**, **dòng hàng không hợp lệ**, **vùng chỉ có đơn bị lọc**, **đơn có danh sách dòng trống** và **SKU trùng**. Nó đối chiếu lọc ngoài stream với lọc ở downstream, sau đó dùng collector lồng nhau để tạo tập SKU và tổng tiền.
-
-Lưu toàn bộ nội dung thành `CollectorAdaptersDemo.java`:
+Save the complete code as `CollectorAdaptersDemo.java`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -468,7 +467,7 @@ public final class CollectorAdaptersDemo {
                                 Order::id,
                                 Collectors.toList())));
 
-        // filtering ở downstream: TH vẫn được tạo.
+        // filtering downstream: TH is still created.
         var paidIds = orders.stream()
                 .collect(Collectors.groupingBy(
                         Order::region,
@@ -478,7 +477,7 @@ public final class CollectorAdaptersDemo {
                                         Order::id,
                                         Collectors.toList()))));
 
-        // Stream.filter trước grouping: không có TH.
+        // Stream.filter before grouping: TH is absent.
         var filteredFirst = orders.stream()
                 .filter(Order::paid)
                 .collect(Collectors.groupingBy(
@@ -488,7 +487,7 @@ public final class CollectorAdaptersDemo {
                                 Collectors.toList())));
 
         // flatMapping: Order -> Stream<LineItem>.
-        // Sau đó filtering valid -> mapping sku -> TreeSet.
+        // Then filtering valid -> mapping sku -> TreeSet.
         var allValidSkus = orders.stream()
                 .collect(Collectors.groupingBy(
                         Order::region,
@@ -501,7 +500,7 @@ public final class CollectorAdaptersDemo {
                                                 Collectors.toCollection(
                                                         TreeSet::new))))));
 
-        // Lọc ở hai tầng: Order phải PAID, LineItem phải VALID.
+        // Two-level filtering: Order must be PAID, LineItem must be VALID.
         var paidValidSkus = orders.stream()
                 .collect(Collectors.groupingBy(
                         Order::region,
@@ -516,8 +515,8 @@ public final class CollectorAdaptersDemo {
                                                         Collectors.toCollection(
                                                                 TreeSet::new)))))));
 
-        // Mỗi nhóm có tổng bằng identity 0 nếu không
-        // có dòng nào vượt qua các downstream predicates.
+        // Each group gets identity 0 if no lines
+        // pass the downstream predicates.
         var paidValidTotal = orders.stream()
                 .collect(Collectors.groupingBy(
                         Order::region,
@@ -538,7 +537,7 @@ public final class CollectorAdaptersDemo {
                         Order::paid,
                         Collectors.counting()));
 
-        // TreeMap chỉ phục vụ hiển thị kết quả có thứ tự key.
+        // TreeMap used purely to display keys in sorted order.
         System.out.println(
                 "ALL_IDS=" + new TreeMap<>(allIds));
         System.out.println(
@@ -557,14 +556,14 @@ public final class CollectorAdaptersDemo {
 }
 ~~~
 
-Chạy theo Java 17 khi lưu đúng tên file:
+Run with Java 17 once saved under the matching filename:
 
 ~~~text
 javac --release 17 CollectorAdaptersDemo.java
 java CollectorAdaptersDemo
 ~~~
 
-Output logic mong đợi:
+Expected logical output:
 
 ~~~text
 ALL_IDS={SG=[O3, O5], TH=[O4], VN=[O1, O2]}
@@ -576,26 +575,26 @@ PAID_VALID_TOTAL={SG=320.00, TH=0, VN=120.00}
 PAID_PARTITION={false=2, true=3}
 ~~~
 
-### Đọc kết quả theo hợp đồng
+### Interpreting Results Against the Contract
 
-- `TH=[]` tồn tại trong `PAID_DOWNSTREAM` nhưng **không có key TH** trong `PAID_UPSTREAM`: đây chính là khác biệt giữa filter ngoài và downstream.
-- `ALL_VALID_SKUS` của VN chứa **C** từ O2, dù O2 chưa thanh toán, vì collector này chỉ lọc **dòng hàng hợp lệ**, không lọc đơn đã trả tiền.
-- `PAID_VALID_SKUS` của VN không có C vì đã lọc `Order::paid` ở tầng trước `flatMapping`.
-- `SG=[A,D]` là một **`TreeSet` đã sắp xếp SKU**; List/Set không hàm ý thứ tự xử lý hay thứ tự doanh thu.
-- `PAID_VALID_TOTAL` có TH bằng `BigDecimal.ZERO` (hiển thị `0`, không phải `0.00`). Nếu report yêu cầu hai chữ số thập phân, phải áp scale/rounding policy khi xuất bản.
-- `PAID_PARTITION` có hai nhánh `true` và `false`. Trong ví dụ, ba order đã thanh toán và hai order chưa thanh toán.
-- Mỗi lời gọi `orders.stream()` tạo **Stream mới**. Không tái sử dụng một Stream đã được `collect` tiêu thụ.
-- `List.copyOf` chốt danh sách dòng hàng không chỉnh sửa được qua tham chiếu đó; các `record` trong ví dụ chứa giá trị bất biến. Hệ thật phải cẩn trọng nếu elements là objects mutable.
+- `TH=[]` appears in `PAID_DOWNSTREAM` while **no `TH` key exists** in `PAID_UPSTREAM`: this is the exact difference between upstream and downstream filtering.
+- `ALL_VALID_SKUS` for `VN` includes **C** from `O2`, even though `O2` is unpaid, because that collector filters only for **valid line items**, not paid orders.
+- `PAID_VALID_SKUS` for `VN` omits `C` because `Order::paid` filters before `flatMapping`.
+- `SG=[A,D]` is a **`TreeSet` sorted by SKU**; List/Set order does not imply processing order or revenue ranking.
+- `PAID_VALID_TOTAL` has `TH` equal to `BigDecimal.ZERO` (printing `0`, not `0.00`). If the report requires two decimal places, apply scale/rounding policy at publication.
+- `PAID_PARTITION` holds both `true` and `false` branches: three paid orders and two unpaid orders.
+- Each `orders.stream()` call opens a **fresh Stream**. Never reuse a Stream already consumed by `collect`.
+- `List.copyOf` makes the line-item list unmodifiable via that reference; the `record`s hold immutable values. Real systems must be cautious if elements are mutable objects.
 
-### Mã này bảo đảm và không bảo đảm gì?
+### What Does This Code Guarantee and Not Guarantee?
 
-Ví dụ minh họa **ngữ nghĩa Collector và kết quả trong một JVM**. Nó không tự đọc message broker, commit checkpoint, ghi output transaction hoặc tạo audit trails. Dữ liệu được lập bằng `List.of` nên dùng nhiều stream mới là hợp lệ. Với nguồn live thay đổi, “tạo stream mới” không bảo đảm đầu vào vẫn giống trước.
+This example proves **Collector semantics and results within a single JVM**. It does not read message brokers, commit checkpoints, write transactional outputs, or record audit trails. Because the data is built with `List.of`, opening multiple fresh streams is valid. With live mutating sources, "opening a new stream" does not guarantee identical inputs across reads.
 
-## 10. Một chương trình Java 17 nữa: grouping lồng nhau theo tenant và loại sự kiện
+## 10. Another Java 17 Program: Nested Grouping by Tenant and Event Type
 
-Một pipeline thực tế thường nhóm qua nhiều tầng. Giả sử event có `tenant`, `eventType`, `valid` và tập tags. Mục tiêu: trong **mỗi tenant và mỗi loại sự kiện có quan sát trong nguồn**, thu **tags từ các event hợp lệ**, chuẩn hóa uppercase, loại trùng và sắp xếp.
+A realistic pipeline often groups across multiple levels. Suppose an event has `tenant`, `eventType`, `valid`, and a list of tags. Goal: for **each tenant and event type observed in the source**, collect **tags from valid events**, uppercase them, deduplicate, and sort.
 
-Chương trình `NestedCollectorAdaptersDemo.java`:
+Program `NestedCollectorAdaptersDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -665,20 +664,20 @@ Output:
 {T1={CLICK=[A, B], VIEW=[]}, T2={CLICK=[], VIEW=[B]}}
 ~~~
 
-Những chi tiết quan trọng:
+Important details:
 
-1. `groupingBy(Event::tenant, TreeMap::new, ...)` tạo Map tenant có thứ tự khóa.
-2. `groupingBy(Event::type, TreeMap::new, ...)` tạo Map loại event có thứ tự trong từng tenant.
-3. `filtering(Event::valid, ...)` giữ cặp `T1/VIEW` dù event VIEW duy nhất không hợp lệ.
-4. `flatMapping(event -> event.tags().stream(), ...)` không xóa cặp `T2/CLICK` dù event có danh sách tags rỗng.
-5. `mapping(tag -> tag.toUpperCase(Locale.ROOT), ...)` chuẩn hóa tag thành chữ hoa không phụ thuộc locale mặc định của máy.
-6. `toCollection(TreeSet::new)` loại tags trùng và xuất theo comparator của String.
-7. Vì khóa tenant/type đã được group trước, không phải gắn tenant/type vào từng tag tạm thời để nhóm lại.
-8. Kết quả **không** tự chứng minh source sự kiện đầy đủ hoặc mọi tag đều hợp lệ về nghiệp vụ; các thuộc tính đó cần contract riêng.
+1. `groupingBy(Event::tenant, TreeMap::new, ...)` builds a tenant Map with sorted keys.
+2. `groupingBy(Event::type, TreeMap::new, ...)` builds an event-type Map with sorted keys inside each tenant.
+3. `filtering(Event::valid, ...)` preserves `T1/VIEW` even though the sole `VIEW` event is invalid.
+4. `flatMapping(event -> event.tags().stream(), ...)` preserves `T2/CLICK` even though the event has an empty tag list.
+5. `mapping(tag -> tag.toUpperCase(Locale.ROOT), ...)` normalizes tags to uppercase independently of the machine's default locale.
+6. `toCollection(TreeSet::new)` deduplicates tags and orders them by `String` comparator.
+7. Because tenant and type are grouped upfront, you do not have to attach tenant/type to every tag temporarily just to re-group them.
+8. The result does **not** prove source event completeness or business validity of tags; those require separate contracts.
 
-## 11. Sơ đồ kiểu dữ liệu giúp đọc Collector lồng nhau
+## 11. Type Flow Diagram for Reading Nested Collectors
 
-Các collector adapters thay đổi kiểu phần tử ở mỗi tầng; ký hiệu `T -> R` ở đây chỉ là **ý nghĩa dữ liệu**, không phải đầy đủ generic signatures của Java API.
+Collector adapters change element types at each layer; the `T -> R` notation below shows **data flow meaning**, not full Java generic signatures.
 
 ~~~text
 Stream<Order>
@@ -688,7 +687,7 @@ Stream<Order>
           downstream input: Order
                 |
                 +-- filtering(Order::paid)
-                      downstream input: Order (hoặc không có)
+                      downstream input: Order (or none)
                             |
                             +-- flatMapping(Order -> Stream<LineItem>)
                                   downstream input: LineItem
@@ -702,17 +701,17 @@ Stream<Order>
                                                                 +-- toCollection(TreeSet::new)
                                                                       result: TreeSet<String>
 
-Kết quả cuối:
-Map<String, TreeSet<String>> (được suy luận bởi compiler)
+Final result:
+Map<String, TreeSet<String>> (inferred by the compiler)
 ~~~
 
-### Cách phân tích một lỗi compiler về lambda
+### How to Debug a Lambda Compiler Error
 
-Nếu IDE báo kiểu dữ liệu không khớp khi dùng `Order::paid` bên trong `filtering` sau `flatMapping`, đừng ép kiểu để “qua lỗi”. Hãy hỏi **collector tại vị trí đó nhận `Order` hay `LineItem`?**. Cách tiếp cận an toàn là vẽ lại dạng dữ liệu đi qua từng adapter.
+If the IDE reports a type mismatch when passing `Order::paid` inside `filtering` after `flatMapping`, do not cast blindly to "silence the error." Ask: **does the collector at this position receive `Order` or `LineItem`?** A reliable method is sketching the data type flowing through each adapter.
 
-### Khi nào tách collector ra biến?
+### When to Extract Collectors into Named Variables
 
-Một biểu thức dài nhiều tầng có thể khó đọc:
+Deeply nested expressions can be hard to read:
 
 ~~~java
 var validSkus = Collectors.filtering(
@@ -726,7 +725,7 @@ var validSkus = Collectors.filtering(
                                 Collectors.toSet()))));
 ~~~
 
-Vì inference generic của Java cần đủ ngữ cảnh, tách ở chỗ có kiểu tường minh có thể giúp code rõ hơn:
+Because Java generic type inference needs sufficient context, extracting at explicitly typed boundaries improves readability:
 
 ~~~java
 Collector<LineItem, ?, Set<String>> skuCollector =
@@ -744,29 +743,29 @@ Collector<Order, ?, Set<String>> orderCollector =
                         skuCollector));
 ~~~
 
-Ở đây downstream `skuCollector` nhận `LineItem`; outer `orderCollector` nhận `Order`. Với `java.util.stream.Collector`, `java.util.Set` và `java.util.stream.Collectors` đã import, cả hai có thể được truyền vào `groupingBy(Order::region, orderCollector)`. Cách này giúp đặt tên một bước nghiệp vụ như “valid SKU collector” mà không phải đọc 10 dấu ngoặc liền nhau.
+Here downstream `skuCollector` accepts `LineItem`; outer `orderCollector` accepts `Order`. With `java.util.stream.Collector`, `java.util.Set`, and `java.util.stream.Collectors` imported, both pass cleanly into `groupingBy(Order::region, orderCollector)`. This names a business stage like "valid SKU collector" without reading ten closing parentheses in a row.
 
-## 12. Giữ group rỗng là lựa chọn nghiệp vụ, không chỉ là chi tiết API
+## 12. Retaining Empty Groups Is a Business Choice, Not Just an API Detail
 
-Tại sao phải quan tâm một `TH=[]`?
+Why care about `TH=[]`?
 
-- Báo cáo vận hành có thể cần **mọi vùng có phát sinh đơn**, kể cả chưa có đơn thanh toán.
-- Hệ kiểm chứng có thể phân biệt “không có dữ liệu vùng TH” với “có đơn TH nhưng không đạt điều kiện”.
-- Mô hình phân quyền hoặc data quality cần báo **số nhóm quan sát được** khác với **số nhóm có kết quả hợp lệ**.
-- Giao diện người dùng có thể yêu cầu hiển thị hàng `TH | 0` hoặc `TH | Không đủ điều kiện`.
-- Bộ đo chất lượng có thể kiểm tra “tỷ lệ nhóm chỉ có failures” nếu group keys vẫn tồn tại.
+- Operations reports may require **every region with orders**, even if none are paid yet.
+- Reconciliation checks may distinguish "no data for region TH" from "TH had orders, none qualified."
+- Authorization or data-quality models may report **observed groups** separately from **groups with valid outputs**.
+- User interfaces may require rendering row `TH | 0` or `TH | Ineligible`.
+- Quality metrics can measure "fraction of groups with only failures" when group keys remain present.
 
-**Nhưng** giữ group với `0` cũng có thể gây hiểu nhầm nếu không ghi rõ rằng kết quả được tính từ tập các record đã lọc, không chứng minh toàn nguồn không có record nào khác. Thêm metadata `inputCount`, `acceptedCount`, `rejectedCount` hoặc status theo từng nhóm có thể làm kết quả dễ giải thích hơn.
+**However**, keeping a group with `0` can also mislead if you do not document that counts came from filtered records and do not prove the entire source lacks other records. Adding `inputCount`, `acceptedCount`, `rejectedCount`, or per-group status metadata makes results easier to interpret.
 
-### Giới hạn của việc giữ nhóm rỗng
+### Limits of Retaining Empty Groups
 
-`Collectors.filtering` chỉ tạo downstream result **sau khi tầng grouping ngoài đã chạm đến ít nhất một phần tử thuộc nhóm**. Nó không sinh các key không xuất hiện trong dữ liệu, không khôi phục source rows bị thiếu, không tự phát hiện group có dữ liệu bị xóa do upstream filter.
+`Collectors.filtering` creates a downstream result **only after the outer grouping layer sees at least one element belonging to that group**. It does not synthesize keys absent from the dataset, recover missing source rows, or resurrect groups removed by an upstream filter.
 
-Nếu business contract yêu cầu mọi vùng trong catalog `{SG,TH,VN,MY}` nhưng input chỉ có VN/SG/TH, cần bước đối chiếu catalog rồi thêm MY với trạng thái **NO_SOURCE_RECORDS**, không lén đánh đồng MY với TH có đơn nhưng không thanh toán.
+If the business contract requires every region in catalog `{SG,TH,VN,MY}` while input has only `VN/SG/TH`, run a catalog reconciliation step afterward and populate `MY` with status **NO_SOURCE_RECORDS**, rather than conflating `MY` with `TH` (which had unpaid orders).
 
-## 13. `partitioningBy` và kết quả luôn có hai nhánh boolean
+## 13. `partitioningBy` and Results Always Containing Two Boolean Branches
 
-Một ứng dụng khác của `filtering` và `mapping` downstream là phân nhóm theo true/false:
+Another use of downstream `filtering` and `mapping` is true/false partitioning:
 
 ~~~java
 Map<Boolean, List<String>> byPayment =
@@ -778,11 +777,11 @@ Map<Boolean, List<String>> byPayment =
                                 Collectors.toList())));
 ~~~
 
-`Collectors.partitioningBy` cung cấp cả hai nhánh boolean, với các kết quả downstream tương ứng kể cả khi một nhánh không có record. Đây là khác biệt với `groupingBy` theo một key tùy ý không xuất hiện ở nguồn.
+`Collectors.partitioningBy` always provides both boolean branches with their downstream results even if one branch has no records. This contrasts with `groupingBy` on an arbitrary key absent from the source.
 
-Có thể thêm `filtering` trong từng nhánh để tính một điều kiện khác, nhưng cần hỏi xem việc lọc **trước hay sau partition** có thay ý nghĩa hay không.
+You can place `filtering` inside each branch to check another condition, but ask whether filtering **before or after partitioning** alters the meaning.
 
-Ví dụ chỉ đếm đơn có ít nhất một dòng hợp lệ theo trạng thái thanh toán:
+For example, counting orders having at least one valid line item, split by payment status:
 
 ~~~java
 Map<Boolean, Long> counts =
@@ -795,12 +794,11 @@ Map<Boolean, Long> counts =
                                 Collectors.counting())));
 ~~~
 
-Ý nghĩa: với mỗi trạng thái `paid`, đếm số **Order** có ít nhất một dòng hợp lệ, không phải số **LineItem** hợp lệ. `anyMatch` tạo và tiêu thụ một stream con mới từ List của từng order. Với payload lớn, tránh duyệt list nhiều lần nếu còn cần chính các dòng hợp lệ; có thể chọn một phép aggregate kết hợp hoặc materialize kết quả.
+Meaning: for each `paid` state, count **Orders** with at least one valid line, not valid **LineItems**. `anyMatch` creates and consumes a new substream from each order's List. For large payloads, avoid re-traversing lists multiple times if you also need the valid lines themselves; combine metrics in one aggregation or materialize carefully.
 
+## 14. Downstream Output Types and Choosing `toList`, `toSet`, or `toCollection`
 
-## 14. Kiểu đầu ra của downstream và cách lựa chọn `toList`, `toSet`, `toCollection`
-
-Cùng một chuỗi adapters có thể tạo những kiểu kết quả khác nhau:
+The same adapter chain can yield different output types:
 
 ~~~java
 Collectors.mapping(
@@ -816,43 +814,43 @@ Collectors.mapping(
         Collectors.toCollection(TreeSet::new))
 ~~~
 
-| Downstream cuối | Kết quả | Tác động tới nghiệp vụ |
+| Final Downstream | Result | Business Impact |
 |---|---|---|
-| `toList()` | Danh sách phần tử; có thể giữ SKU trùng | Phù hợp khi cần từng occurrence và thứ tự encounter |
-| `toSet()` | Tập không trùng theo `equals/hashCode` | Không dùng số phần tử làm **số dòng gốc** |
-| `toCollection(TreeSet::new)` | `TreeSet` có thứ tự comparator | Vừa loại trùng theo comparator, vừa sắp khóa |
-| `counting()` | `Long` | Đếm phần tử đã vượt qua các adapter, không đếm input khác cấp |
-| `summingInt(... )` | Số nguyên tổng | Phải kiểm tra overflow và đơn vị |
-| `reducing(identity, op)` | Kết quả gộp | Cần phép gộp phù hợp khi chạy song song |
-| `collectingAndThen(...)` | Kết quả sau finisher | Thích hợp đóng băng/sắp xếp định dạng output |
+| `toList()` | List of elements; may retain duplicate SKUs | Suitable when every occurrence and encounter order matter |
+| `toSet()` | Deduplicated set per `equals/hashCode` | Do not use size as **raw row count** |
+| `toCollection(TreeSet::new)` | `TreeSet` ordered by comparator | Both deduplicates per comparator and sorts keys |
+| `counting()` | `Long` | Counts elements surviving adapters, not inputs at a different grain |
+| `summingInt(...)` | Integer sum | Must check overflow and units |
+| `reducing(identity, op)` | Folded result | Merge operator must support parallel execution |
+| `collectingAndThen(...)` | Post-finisher result | Ideal for freezing/sorting/formatting output |
 
-**Chọn đúng grain.** `mapping(Order::id, counting())` đếm **đơn**; `flatMapping(Order::lines, counting())` đếm **dòng hàng**; `mapping(LineItem::sku, toSet())` đếm **SKU phân biệt** nếu sau đó lấy `size()`. Các con số khác nhau đều có thể đúng nhưng không thể thay thế nhau.
+**Choose the right grain.** `mapping(Order::id, counting())` counts **orders**; `flatMapping(Order::lines, counting())` counts **line items**; `mapping(LineItem::sku, toSet())` yields **distinct SKUs** when taking `size()`. Each metric can be valid yet non-interchangeable.
 
-### Tập hợp kết quả có thứ tự
+### Ordered Result Sets
 
-`Collectors.toSet()` không cam kết kiểu Set cụ thể hoặc encounter order. Nếu cần deterministic serialized output, dùng `toCollection(TreeSet::new)` với comparator rõ, hoặc sort ở ranh giới xuất bản. Lưu ý comparator ảnh hưởng **đồng nhất phần tử** của `TreeSet`:
+`Collectors.toSet()` guarantees neither concrete Set class nor encounter order. When deterministic serialized output is needed, use `toCollection(TreeSet::new)` with an explicit comparator, or sort at the publication boundary. Remember the comparator governs **element identity** in `TreeSet`:
 
-- `Comparator.naturalOrder()` với SKU là String phân biệt `"a"` và `"A"`.
-- Comparator case-insensitive có thể coi hai SKU khác chữ hoa/thường là cùng một phần tử.
-- Nếu business key có quy tắc normalization, chuẩn hóa có version trước khi dedup; không để comparator vô tình thay thế identity contract.
+- `Comparator.naturalOrder()` on `String` SKUs distinguishes `"a"` from `"A"`.
+- A case-insensitive comparator treats two differing-case SKUs as the same element.
+- If business keys have normalization rules, normalize with a versioned rule before deduplicating; never let a comparator accidentally replace the identity contract.
 
-### List không sửa được là hợp đồng riêng
+### Unmodifiable Lists Are a Separate Contract
 
-`Stream.toList()` trong Java 17 tạo List không thể sửa trực tiếp; còn `Collectors.toList()` **không có cam kết** về implementation, mutability hay thread-safety của List trả về. Nếu cần List có thể sửa, chọn `toCollection(ArrayList::new)`. Nếu muốn collection kết quả không sửa được, cân nhắc `toUnmodifiableList()`/`collectingAndThen(..., List::copyOf)` với chính sách `null` và sao chép rõ ràng.
+`Stream.toList()` in Java 17 produces a directly unmodifiable List, whereas `Collectors.toList()` **makes no guarantees** on implementation, mutability, or thread safety. If a mutable List is needed, pick `toCollection(ArrayList::new)`. If an unmodifiable collection is needed, consider `toUnmodifiableList()` or `collectingAndThen(..., List::copyOf)` with explicit `null` and copy policies.
 
-## 15. `null`, dữ liệu thiếu và các điều kiện lọc cần được định nghĩa
+## 15. `null`, Missing Data, and Filter Conditions Must Be Defined
 
-Null có thể phát sinh ở **nhiều tầng**:
+Nulls can arise at **several levels**:
 
-1. `Order.region == null`: `groupingBy` không chấp nhận classifier trả null làm key; có thể ném `NullPointerException`.
-2. `Order.lines == null`: `order.lines().stream()` ném lỗi khi mapper được gọi.
-3. Trong `List<LineItem>` chứa phần tử null: `LineItem::valid` ném lỗi.
-4. `LineItem.sku == null`: mapper có thể gửi null vào downstream; một số collector cho phép, một số từ chối.
-5. Predicate `valid` bỏ qua record lỗi mà không có reason: số lượng downstream giảm nhưng không còn chứng cứ.
+1. `Order.region == null`: `groupingBy` rejects classifiers returning null keys and throws `NullPointerException`.
+2. `Order.lines == null`: `order.lines().stream()` throws when the mapper runs.
+3. A null element inside `List<LineItem>`: `LineItem::valid` throws.
+4. `LineItem.sku == null`: the mapper can pass null downstream; some collectors allow it, others reject it.
+5. Predicate `valid` silently drops bad records without reasons: downstream counts shrink leaving no audit trail.
 
-### Khác nhau giữa `null` và empty stream
+### Difference Between `null` and an Empty Stream
 
-Với `Collectors.flatMapping`, đặc tả quy định nếu mapper trả **`null` stream**, nó được xử lý như stream rỗng. Tuy vậy, việc trả `Stream.empty()` một cách rõ ràng thường dễ hiểu và dễ kiểm tra hơn:
+For `Collectors.flatMapping`, the specification states that if the mapper returns a **`null` stream**, it is treated as an empty stream. Still, returning `Stream.empty()` explicitly is clearer and easier to inspect:
 
 ~~~java
 Collectors.flatMapping(
@@ -862,9 +860,9 @@ Collectors.flatMapping(
         Collectors.toList())
 ~~~
 
-Ví dụ trên chỉ phù hợp nếu business contract **cho phép coi danh sách null như không có dòng hàng**. Nếu `null` nghĩa là nguồn bị hỏng hoặc parser bỏ mất dữ liệu, việc đổi null thành empty sẽ âm thầm biến **lỗi dữ liệu** thành **đơn hợp lệ không có dòng**. Khi đó nên validate/quarantine trước collector.
+This works only if the business contract **allows treating a null list as having zero lines**. If `null` means a corrupt source or parser drop, turning null into empty silently converts a **data error** into a **valid order with no lines**. In that case, validate and quarantine before the collector.
 
-### Không dùng `filtering(Objects::nonNull, ...)` như một chính sách âm thầm
+### Do Not Use `filtering(Objects::nonNull, ...)` as a Silent Policy
 
 ~~~java
 Collectors.filtering(
@@ -872,35 +870,35 @@ Collectors.filtering(
         Collectors.toList())
 ~~~
 
-Cách này bỏ mọi phần tử null. Nó có thể phù hợp với dữ liệu tùy chọn, nhưng nếu null là record lỗi bắt buộc được kiểm toán, hãy tạo `ValidationResult` chứa reason hoặc failure envelope rồi phân nhánh/đối soát. Không tự tuyên bố input đầy đủ chỉ vì collector không ném exception.
+This drops all null elements. It suits optional data, yet if null is an auditable error record, produce a `ValidationResult` with a reason or failure envelope and branch/reconcile explicitly. Never claim the input is complete just because the collector did not throw.
 
-### `mapping` có thể trả null
+### `mapping` Can Return Null
 
-Một mapper `LineItem::sku` có thể trả null khi dữ liệu thiếu. Downstream `toUnmodifiableList()` và `toUnmodifiableSet()` từ chối phần tử null. Với những downstream khác, vẫn cần contract null rõ ràng; không dựa vào chi tiết implementation của collector để quyết định nghĩa nghiệp vụ.
+A mapper like `LineItem::sku` can return null on missing data. Downstream `toUnmodifiableList()` and `toUnmodifiableSet()` reject null elements. With other downstreams, still define an explicit null contract instead of relying on collector implementation details for business semantics.
 
-## 16. Ngữ nghĩa `flatMapping` khi source stream rỗng hoặc có tài nguyên
+## 16. `flatMapping` Semantics with Empty or Resource-Backed Source Streams
 
-Một `Order` có thể có `lines = List.of()`. `flatMapping(order -> order.lines().stream(), ...)` sẽ chuyển **0 phần tử** tới downstream, song outer `groupingBy` vẫn thấy order đó.
+An `Order` may have `lines = List.of()`. `flatMapping(order -> order.lines().stream(), ...)` feeds **0 elements** downstream while outer `groupingBy` still sees the order.
 
-Một mapper tạo stream có tài nguyên:
+A mapper returning a resource-backed stream:
 
 ~~~java
 Collectors.flatMapping(
-        order -> openLinesForOrder(order), // trả Stream<LineItem>
+        order -> openLinesForOrder(order), // returns Stream<LineItem>
         Collectors.toList())
 ~~~
 
-Với `flatMapping`, stream con được đóng khi các phần tử của nó được đưa vào downstream theo hợp đồng API. Nhưng thiết kế này đặt ra các câu hỏi khác:
+With `flatMapping`, the substream is closed once its elements are fed to the downstream per API contract. Still, that design raises important operational questions:
 
-- Một Order có mở một kết nối/file riêng không? Nếu hàng triệu Order, overhead rất lớn.
-- Có giới hạn số file handles/kết nối đồng thời khi parallel không?
-- Nếu stream con bị lỗi đọc giữa chừng, output partial đã ghi ngoài collector chưa?
-- Có bảo đảm file/object version, schema và quyền đọc đúng để replay không?
-- Mapper có hiệu ứng ngoài như ghi log, gửi request hay checkpoint không?
+- Does each Order open a separate connection or file? Across millions of Orders, overhead is massive.
+- Are concurrent file handles/connections bounded under parallel execution?
+- If a substream throws mid-read, were partial outputs already written outside the collector?
+- Are file/object versions, schemas, and read permissions pinned for replay?
+- Does the mapper trigger external effects like logging, API requests, or checkpoints?
 
-**Collector adapter không thay thế cơ chế sở hữu tài nguyên và xử lý lỗi cấp pipeline.** Nếu cần đóng file khi outer pipeline kết thúc, dùng API/tầng bao ngoài quản trị tài nguyên; tránh giữ một stream file-backed rời khỏi scope sở hữu nó.
+**Collector adapters do not replace pipeline-level resource ownership and error handling.** If files must close when the outer pipeline finishes, use an outer resource-management layer and avoid letting a file-backed stream escape its owning scope.
 
-### Không nên làm I/O bên trong mapper nếu không có ngân sách rõ
+### Avoid Unbounded I/O Inside Mappers
 
 ~~~java
 Collectors.flatMapping(
@@ -908,14 +906,14 @@ Collectors.flatMapping(
         Collectors.toList())
 ~~~
 
-Đoạn giả định này có thể gây **N+1 API requests**, áp lực retry, timeout, quota và tính bất định khi nguồn tham chiếu thay đổi giữa các lần chạy. Với xử lý dữ liệu lớn, cân nhắc bulk fetch, join reference snapshot, prefetch bounded hoặc materialize đầu vào theo manifest. Nếu vẫn làm I/O, cần version/provenance, timeout, backpressure và lỗi được đưa vào luồng xử lý có kiểm toán.
+This hypothetical snippet can cause **N+1 API requests**, retry pressure, timeouts, quota exhaustion, and non-determinism if reference data shifts between runs. At scale, prefer bulk fetches, reference snapshot joins, bounded prefetching, or manifest-backed materialized inputs. If I/O is unavoidable, enforce versioning/provenance, timeouts, backpressure, and audited error routing.
 
-## 17. Thứ tự adapters thay đổi nghĩa phép tính
+## 17. Adapter Order Changes the Meaning of the Computation
 
-Xét hai cách tổ hợp:
+Compare two compositions:
 
 ~~~java
-// A: chỉ lấy dòng hàng thuộc Order đã PAID.
+// A: keep only line items belonging to PAID Orders.
 Collectors.filtering(
         Order::paid,
         Collectors.flatMapping(
@@ -924,7 +922,7 @@ Collectors.filtering(
 ~~~
 
 ~~~java
-// B: lấy mọi dòng hàng, sau đó chỉ giữ LineItem hợp lệ.
+// B: take all line items, then keep only valid LineItems.
 Collectors.flatMapping(
         order -> order.lines().stream(),
         Collectors.filtering(
@@ -932,21 +930,21 @@ Collectors.flatMapping(
                 Collectors.toList()))
 ~~~
 
-**A và B không tương đương**: một cái lọc theo thuộc tính **Order**, một cái lọc theo thuộc tính **LineItem**. Khi cần cả hai phải tổ hợp đủ hai lần filtering.
+**A and B are not equivalent**: one filters by an **Order** property, the other by a **LineItem** property. When both are required, compose both `filtering` layers.
 
-### Kiểu đối tượng tại mỗi tầng
+### Object Types at Each Layer
 
-| Trước adapter | Kiểu input | Sau adapter | Kiểu downstream |
+| Adapter | Input Type | Action | Downstream Type |
 |---|---|---|---|
-| `filtering(Order::paid, ...)` | `Order` | Giữ/loại cùng Order | `Order` |
-| `flatMapping(o -> o.lines().stream(), ...)` | `Order` | Trải line items | `LineItem` |
-| `filtering(LineItem::valid, ...)` | `LineItem` | Giữ/loại line item | `LineItem` |
-| `mapping(LineItem::sku, ...)` | `LineItem` | Lấy SKU | `String` |
-| `toSet()` | `String` | Gộp vào tập | `Set<String>` |
+| `filtering(Order::paid, ...)` | `Order` | Keep/drop entire Order | `Order` |
+| `flatMapping(o -> o.lines().stream(), ...)` | `Order` | Flatten line items | `LineItem` |
+| `filtering(LineItem::valid, ...)` | `LineItem` | Keep/drop line item | `LineItem` |
+| `mapping(LineItem::sku, ...)` | `LineItem` | Extract SKU | `String` |
+| `toSet()` | `String` | Collect into set | `Set<String>` |
 
-### Mapping rồi filtering có thể dùng được nhưng khác mục tiêu
+### Mapping Then Filtering Can Work, Yet Serves a Different Goal
 
-Nếu ánh xạ trước:
+Mapping first:
 
 ~~~java
 Collectors.mapping(
@@ -956,7 +954,7 @@ Collectors.mapping(
                 Collectors.toList()))
 ~~~
 
-predicate hoạt động trên **String SKU đã biến đổi**. Nếu lọc trước:
+runs the predicate on the **transformed SKU String**. Filtering first:
 
 ~~~java
 Collectors.filtering(
@@ -966,9 +964,9 @@ Collectors.filtering(
                 Collectors.toList()))
 ~~~
 
-predicate hoạt động trên **LineItem gốc**. Chọn thứ tự dựa trên field cần kiểm tra; có thể hợp nhất các bước khi được chứng minh tương đương nhưng không đổi meaning chỉ để rút ngắn code.
+runs the predicate on the **original LineItem**. Choose order based on which fields the predicate needs; merge steps only when proven equivalent without changing semantics just to shorten code.
 
-### Một phép tính giá sau khi map
+### Price Aggregation After Mapping
 
 ~~~java
 Collectors.mapping(
@@ -978,11 +976,11 @@ Collectors.mapping(
                 BigDecimal::add))
 ~~~
 
-Downstream nhìn thấy `BigDecimal`, không còn `sku` hay `valid`. Nếu cần filter theo `LineItem::valid`, đặt filter **trước** mapping; nếu cần filter số tiền không âm, có thể đặt filtering **sau** mapping với predicate trên `BigDecimal`.
+Downstream sees `BigDecimal`, no longer `sku` or `valid`. To filter by `LineItem::valid`, place the filter **before** mapping; to filter non-negative amounts, you may place `filtering` **after** mapping with a predicate on `BigDecimal`.
 
-## 18. Collectors cho xử lý nhiều tầng không phải thư viện “join” tự động
+## 18. Multi-Level Collectors Are Not an Automatic "Join" Library
 
-Một pattern:
+A pattern like:
 
 ~~~java
 orders.stream().collect(
@@ -995,9 +993,9 @@ orders.stream().collect(
                                 Collectors.toSet()))))
 ~~~
 
-đã có sẵn mối quan hệ `Order → List<LineItem>` ở **bên trong object graph**. `flatMapping` trải quan hệ đó để gom SKU theo region. Đây **không phải** relational join giữa hai tập độc lập chưa có khóa.
+already has the `Order → List<LineItem>` relationship **inside the object graph**. `flatMapping` expands that relationship to gather SKUs per region. It is **not** a relational join between two independent unjoined datasets.
 
-Nếu cần làm giàu với bảng giá:
+If enriching with a price table:
 
 ~~~text
 Orders + Lines
@@ -1011,19 +1009,19 @@ Orders + Lines
            mapping(revenue, reducing(...))))
 ~~~
 
-Cần chỉ định:
+You must specify:
 
-- Join key đầy đủ (tenant + SKU/price version).
-- Cardinality 1–1, 1–N hay missing match.
-- Chính sách as-of theo event time, valid time/knowledge cutoff.
-- Xử lý giá thiếu, duplicate temporal intervals và bản sửa hồi tố.
-- Cách không nhân đôi contribution khi một reference có nhiều bản trùng.
+- Full join key (tenant + SKU/price version).
+- Cardinality: 1–1, 1–N, or missing match.
+- As-of policy by event time, valid time, or knowledge cutoff.
+- Handling for missing prices, overlapping temporal intervals, and retroactive corrections.
+- Preventing duplicate contributions when a reference record has duplicates.
 
-Chỉ đặt `flatMapping` quanh một remote lookup không giải quyết các vấn đề join semantics hoặc historical consistency.
+Wrapping a remote lookup in `flatMapping` solves neither join semantics nor historical consistency.
 
-## 19. Parallel Stream và đặc tính collector
+## 19. Parallel Streams and Collector Characteristics
 
-Khi dùng:
+When running:
 
 ~~~java
 var result = orders.parallelStream()
@@ -1036,87 +1034,86 @@ var result = orders.parallelStream()
                                 Collectors.toList()))));
 ~~~
 
-Java có thể tạo nhiều **partial accumulators**, rồi **kết hợp** chúng bằng combiner của collector. Để kết quả đúng:
+Java may create multiple **partial accumulators** and **merge** them via the collector's combiner. For correctness:
 
-- Mapper/predicate nên **stateless, non-interfering và deterministic** trong ngữ nghĩa cần thiết.
-- Không ghi vào một `ArrayList` dùng chung bên ngoài collector trong lambda.
-- Downstream collector phải có combiner phù hợp; một `Collector.of` tự viết cần thỏa associativity và identity/finisher contracts.
-- `groupingBy` không có nghĩa cùng một mutable Map được mọi worker chỉnh an toàn thiếu đồng bộ; framework quản trị accumulator/merge theo collector protocol.
-- Encounter order của result List có thể được giữ khi source ordered và collector không đánh dấu UNORDERED, nhưng đừng dựa vào thứ tự **thực thi side effects** của lambdas.
-- `groupingByConcurrent` có những đặc tính và tradeoffs khác; không dùng nó chỉ để “chạy nhanh” nếu cần order/group value semantics nhất định.
+- Mappers and predicates must be **stateless, non-interfering, and deterministic** for required semantics.
+- Never write into a shared external `ArrayList` inside a lambda.
+- Downstream collectors must have valid combiners; custom `Collector.of` implementations must satisfy associativity, identity, and finisher contracts.
+- `groupingBy` does not let all workers mutate a single unsynchronized Map; the framework manages accumulators and merging per the collector protocol.
+- Result List encounter order can be preserved when the source is ordered and the collector is not `UNORDERED`, yet never rely on the **execution order of side effects** inside lambdas.
+- `groupingByConcurrent` has different characteristics and trade-offs; do not pick it merely for "speed" when specific ordering or group-value semantics are needed.
 
-### `groupingByConcurrent` không đồng nghĩa downstream nào cũng concurrent
+### `groupingByConcurrent` Does Not Make Every Downstream Concurrent
 
-Một collector có `CONCURRENT` cho phép triển khai tích lũy song song vào result container theo điều kiện của đặc tính. Điều đó **không** cho phép người dùng tự thay downstream bằng một shared mutable accumulator thiếu bảo vệ bên ngoài collector contract.
+A `CONCURRENT` collector allows parallel accumulation into a shared result container per the characteristic's contract. It does **not** let users swap in an unprotected shared mutable accumulator outside the collector contract.
 
-### Rủi ro thứ tự và tính chính xác
+### Ordering and Precision Risks
 
-Một pipeline parallel có thể tính tổng `double` theo thứ tự gộp khác với sequential. Phép cộng floating point có sai số theo thứ tự. Với dữ liệu tiền tệ nên dùng `BigDecimal` hoặc minor units cùng quy tắc scale/overflow và merge phù hợp. `forEachOrdered` không làm phép `reduce` tự trở thành bitwise deterministic.
+A parallel pipeline can sum `double` values in a different combine order from a sequential run. Floating-point addition suffers order-dependent rounding error. For currency, use `BigDecimal` or integer minor units with consistent scale/overflow rules and valid merges. `forEachOrdered` does not make `reduce` bitwise deterministic.
 
-### Stateful downstream và memory pressure
+### Stateful Downstreams and Memory Pressure
 
-`groupingBy + toList()` giữ mọi phần tử đã chuyển vào mỗi nhóm: RAM có thể tăng O(N). `toSet()` có thể giữ O(distinct keys), `toCollection(TreeSet::new)` còn có chi phí cấu trúc cây và phép so sánh. `flatMapping` tạo fanout, có thể làm số phần tử downstream **lớn hơn** rất nhiều số Order ban đầu.
+`groupingBy + toList()` retains every element entering each group: RAM can grow O(N). `toSet()` retains O(distinct keys), while `toCollection(TreeSet::new)` adds tree-node and comparison overhead. `flatMapping` introduces fanout, potentially making downstream element counts **much larger** than the original Order count.
 
-## 20. Chi phí và độ phức tạp: một câu lệnh ngắn vẫn có thể rất nặng
+## 20. Cost and Complexity: A Short Expression Can Still Be Heavy
 
-Giả sử:
+Let:
 
-- `N`: số đơn;
-- `L`: tổng số dòng hàng trên mọi đơn;
-- `G`: số vùng hoặc nhóm;
-- `U`: số SKU phân biệt trong toàn bộ kết quả;
-- `K`: số phần tử giữ trong output List.
+- `N`: number of orders;
+- `L`: total number of line items across all orders;
+- `G`: number of regions or groups;
+- `U`: distinct SKUs in the overall result;
+- `K`: elements retained in output Lists.
 
-Một pipeline `groupingBy(region, flatMapping(lines, filtering(valid, mapping(sku, toSet()))))` thường cần xét `N` đơn và `L` dòng hàng, chưa kể chi phí hashing/equality, allocation, boxing và output serialization:
-
-~~~text
-Time:  O(N + L) expected, nếu các phép hash/mapper/predicate trung bình O(1).
-State: O(G + U) cho các Set SKU theo nhóm, cộng overhead Map/collector.
-~~~
-
-**Không phải upper bound tuyệt đối**: hash collision, chi phí so comparator, hot key, source I/O hoặc mapper phức tạp có thể làm khác. Nếu lưu `toList()` tất cả dòng hàng, state có thể O(L); nếu dùng `TreeSet`, insertion mang chi phí so sánh O(log U_group) theo quy mô set của nhóm.
-
-### Bounded memory không có nghĩa là dùng Collector bất kỳ
-
-`Collectors.reducing` có thể giữ accumulator nhỏ cho mỗi nhóm khi phép gộp thích hợp, nhưng `groupingBy` vẫn cần giữ mỗi key khác nhau; nếu `G` lớn như số record, memory có thể tăng rất lớn. `flatMapping` không tự cấp spill-to-disk hoặc streaming checkpoint.
-
-### Khi số lượng lớn
-
-- Giảm input từ sớm khi semantics cho phép, ví dụ filter record chắc chắn không cần trước grouping.
-- Dùng downstream `counting/reducing` thay vì `toList` nếu chỉ cần số.
-- Thực hiện local aggregation theo chunk rồi merge với phép kết hợp đúng.
-- Dùng engine external group/sort, shuffle/spill hoặc batch partition khi RAM không đủ.
-- Giới hạn fanout của một input, phát hiện một order có danh sách hàng trăm nghìn dòng.
-- Đo per-group cardinality và hot key; `VN` lớn bất thường có thể chiếm phần lớn state.
-
-## 21. Bài toán dedup và tính đúng của việc đếm
-
-Kết quả `toSet(SKU)` loại trùng SKU nhưng không tương đương dedup business event:
+A pipeline `groupingBy(region, flatMapping(lines, filtering(valid, mapping(sku, toSet()))))` normally touches `N` orders and `L` line items, plus hashing/equality, allocations, boxing, and output serialization:
 
 ~~~text
-Order O1 có LineItem SKU=A, amount=120
-Order O3 có LineItem SKU=A, amount=120
+Time:  O(N + L) expected, assuming O(1) average hash/mapper/predicate cost.
+State: O(G + U) for per-group SKU Sets, plus Map/collector overhead.
 ~~~
 
-Nếu muốn **tập SKU khác nhau**, kết quả `{A}` là hợp lệ. Nhưng nếu muốn **doanh thu từ hai dòng hợp lệ**, tổng là `240`, không phải `120`. Dedupe theo SKU cho tổng doanh thu sẽ **bỏ sai các giao dịch hợp lệ**.
+**Not a hard upper bound**: hash collisions, comparator costs, hot keys, source I/O, or heavy mappers alter actual runtime. If storing `toList()` for all line items, state can reach O(L); with `TreeSet`, insertions incur O(log U_group) comparison cost per group set.
 
-Các khóa có thể khác:
+### Bounded Memory Does Not Hold for Arbitrary Collectors
 
-| Mục đích | Đơn vị/khóa |
+`Collectors.reducing` can keep per-group accumulators small when the merge operator cooperates, yet `groupingBy` still keeps one entry per distinct key; when `G` approaches record count, memory grows large. `flatMapping` provides neither spill-to-disk nor streaming checkpoints.
+
+### At High Volume
+
+- Shrink inputs early when semantics permit, e.g. filter clearly excluded records before grouping.
+- Use `counting`/`reducing` downstreams instead of `toList` when only numbers are needed.
+- Perform chunk-local aggregation and merge with a valid associative operator.
+- Use external group/sort, shuffle/spill, or partitioned batches when RAM is insufficient.
+- Cap single-input fanout to detect an order carrying hundreds of thousands of lines.
+- Measure per-group cardinality and hot keys; an unusually huge `VN` group can dominate state.
+
+## 21. Deduplication and Counting Accuracy
+
+`toSet(SKU)` deduplicates SKUs, which is not equivalent to business-event deduplication:
+
+~~~text
+Order O1 has LineItem SKU=A, amount=120
+Order O3 has LineItem SKU=A, amount=120
+~~~
+
+If you want the **set of distinct SKUs**, `{A}` is valid. If you want **revenue from both valid lines**, the sum is `240`, not `120`. Deduplicating by SKU before summing revenue **wrongly discards legitimate transactions**.
+
+Distinct keys vary by goal:
+
+| Goal | Unit / Key |
 |---|---|
-| SKU phân biệt | `(tenantId, sku)` hay SKU toàn hệ theo catalog |
-| Order phân biệt | `(tenantId, orderId)` |
-| Dòng hàng phân biệt | `(tenantId, orderId, lineId)` |
-| Event replay idempotency | `(sourceId, partition, offset)` hoặc stable event ID |
-| Contribution của báo cáo | `(reportId, ruleRevision, eventId, lineId)` |
-| Latest version của entity | `(tenantId, entityId, entityVersion)` và conflict policy |
+| Distinct SKU | `(tenantId, sku)` or system-wide catalog SKU |
+| Distinct Order | `(tenantId, orderId)` |
+| Distinct Line Item | `(tenantId, orderId, lineId)` |
+| Event replay idempotency | `(sourceId, partition, offset)` or stable event ID |
+| Report contribution | `(reportId, ruleRevision, eventId, lineId)` |
+| Latest entity version | `(tenantId, entityId, entityVersion)` plus conflict policy |
 
-`Set`/`distinct` dùng `equals/hashCode` hoặc comparator, nhưng **business identity** cần được xác định từ mô hình dữ liệu. Không bỏ bản ghi trùng chỉ bằng cách lấy `toSet()` khi nghiệp vụ cần đếm các occurrences.
+`Set`/`distinct` operates via `equals/hashCode` or comparators, while **business identity** must come from the data model. Never discard duplicates via `toSet()` when business logic must count occurrences.
 
+## 22. Batch Processing: Collectors Compute Inside a Work Unit, Not a Publication Protocol
 
-## 22. Batch processing: Collector là phép tính trong một đơn vị công việc, không phải giao thức công bố
-
-Trong một batch job, có thể:
+In a batch job, you might run:
 
 ~~~text
 Immutable input snapshot
@@ -1132,18 +1129,18 @@ Immutable input snapshot
     -> publish result snapshot
 ~~~
 
-Một Collector rất tiện cho **local aggregation**, nhưng nó không tự bảo đảm:
+A Collector works well for **local aggregation**, yet does not guarantee:
 
-- Source snapshot đã đầy đủ hay chưa.
-- Các chunk/partition có được xử lý đúng một lần logic.
-- Reference version của join có nhất quán trong toàn batch.
-- Output đã được ghi bền vững chưa.
-- Retry của task có tạo trùng partial result hay không.
-- Có thể phục hồi từ checkpoint sau khi job crash hay không.
+- Whether the source snapshot is complete.
+- Whether chunks/partitions were processed logically once.
+- Whether join reference versions stayed consistent across the whole batch.
+- Whether outputs were durably persisted.
+- Whether task retries duplicated partial results.
+- Whether recovery from a checkpoint works after a crash.
 
-### Ví dụ kết hợp partial results
+### Merging Partial Results Example
 
-Giả sử mỗi chunk dùng collector để trả **tổng tiền theo region**:
+Suppose each chunk uses a collector to return **regional totals**:
 
 ~~~text
 C0: VN=120, SG=200
@@ -1151,34 +1148,34 @@ C1: VN=50,  SG=120
 C2: TH=0
 ~~~
 
-Nếu phép merge là cộng đúng các đóng góp độc lập, global result:
+When merging sums independent contributions, the global result is:
 
 ~~~text
 VN=170, SG=320, TH=0
 ~~~
 
-Nhưng nếu C1 attempt 1 và attempt 2 đều được merge như hai chunk khác nhau, tổng bị đếm đôi. Coordinator cần stable `chunkId`, committed attempt identity và barrier “mọi chunk bắt buộc đã sẵn sàng” trước công bố.
+Yet if both attempt 1 and attempt 2 of `C1` are merged as two chunks, totals double-count. The coordinator needs stable `chunkId`, committed attempt identity, and a "all mandatory chunks ready" barrier before publishing.
 
-### Kết quả 0 khi không có phần tử qua filter
+### Result `0` When Zero Elements Pass a Filter
 
-`reducing(BigDecimal.ZERO, BigDecimal::add)` dùng giá trị `BigDecimal.ZERO` cho downstream không nhận phần tử. Đây là **identity của phép tổng hợp**; nó không nhất thiết xác nhận business total bằng 0 khi có dữ liệu chưa đọc hoặc bị lỗi. Khi báo cáo cần độ đầy đủ, kết hợp total với `inputCount`, `acceptedCount` và `errorCount` hoặc provenance ngoài collector.
+`reducing(BigDecimal.ZERO, BigDecimal::add)` uses `BigDecimal.ZERO` when a downstream receives zero elements. That is the **aggregation identity**; it does not verify zero business revenue when unread or invalid data exists. For completeness reporting, pair totals with `inputCount`, `acceptedCount`, `errorCount`, or provenance outside the collector.
 
-### Atomic publication nằm ngoài Stream API
+### Atomic Publication Lives Outside the Stream API
 
-Một cách công bố:
+One publication flow:
 
-1. Tính kết quả từng chunk trong staging có `runId/chunkId/attemptId`.
-2. Merge đúng một committed partial cho mỗi chunk.
-3. Đối soát input counts, totals và required side outputs.
-4. Serialize Map theo thứ tự key, kiểu số và schema có version.
-5. Ghi immutable output objects, kiểm tra checksum/row count.
-6. Chuyển published manifest/alias atomically có điều kiện nếu storage hỗ trợ.
+1. Compute per-chunk results in staging keyed by `runId/chunkId/attemptId`.
+2. Merge exactly one committed partial per chunk.
+3. Reconcile input counts, totals, and required side outputs.
+4. Serialize the Map with deterministic key order, numeric types, and versioned schema.
+5. Write immutable output objects and verify checksums/row counts.
+6. Conditionally flip the published manifest/alias atomically if storage supports it.
 
-Việc `collect(...)` trả một Map **không** có nghĩa bước 5–6 đã hoàn thành.
+`collect(...)` returning a Map **does not** mean steps 5–6 have occurred.
 
-## 23. Streaming và window: downstream collector không có watermark hay checkpoint
+## 23. Streaming and Windows: Downstream Collectors Lack Watermarks and Checkpoints
 
-Cùng một công thức grouping/filtering/flatMapping có thể được áp dụng cho **một micro-batch hữu hạn** đã lấy từ broker:
+The same `groupingBy`/`filtering`/`flatMapping` pattern can run over **a finite micro-batch** fetched from a broker:
 
 ~~~java
 Map<String, Long> validCountByRegion =
@@ -1190,45 +1187,45 @@ Map<String, Long> validCountByRegion =
                                 Collectors.counting())));
 ~~~
 
-Tuy nhiên **Java Stream API** không tự cung cấp:
+However, the **Java Stream API** does not provide:
 
-- Event-time windows, session windows hay allowed lateness.
-- Watermarks và idle-partition handling.
-- Trạng thái bền vững giữa các micro-batches.
-- Offset vector theo topic/partition, commit protocol và replay log.
-- Exactly-once sink effects sau crash.
-- Keyed-state checkpoint và restore.
-- Retraction/update của kết quả cửa sổ đã publish.
+- Event-time windows, session windows, or allowed lateness.
+- Watermarks or idle-partition handling.
+- Durable state across micro-batches.
+- Per-topic/partition offset vectors, commit protocols, or replay logs.
+- Exactly-once sink effects across crashes.
+- Keyed-state checkpoints and restores.
+- Retractions/updates to already-published window results.
 
-### Ví dụ vấn đề tính 0 trong một cửa sổ
+### Example: Computing `0` Inside a Window
 
-Một window `[10:00,10:05)` có một event của vùng VN nhưng `valid=false`:
+Window `[10:00,10:05)` receives one event for `VN` with `valid=false`:
 
 ~~~text
-Input window: VN -> [E1 invalid]
+Window input: VN -> [E1 invalid]
 groupingBy(region, filtering(valid, counting()))
   -> VN=0
 ~~~
 
-Nếu chưa hề nhận event của vùng SG trong window, map không có SG. Nhưng một SG event có `eventTime=10:02` đến muộn ở 10:10 có thể cần được bổ sung/correct theo policy. **Không có key SG tại lúc này** không có nghĩa SG không bao giờ có event trong window.
+If no event for `SG` arrived yet in the window, the map lacks `SG`. Yet a late `SG` event with `eventTime=10:02` arriving at `10:10` may need to update/correct the window per policy. **No `SG` key right now** does not mean `SG` had no events in that window.
 
-### Trải phẳng event và tác động tới grain
+### Flattening Events and Grain Impact
 
-Một order event chứa ba line items. `flatMapping` có thể biến **1 event thành 3 contributions** trong một window. Khi replay cùng event do retry:
+An order event carries three line items. `flatMapping` turns **1 event into 3 contributions** in a window. When replaying the same event on retry:
 
-- Phải xác định stable event ID và line ID;
-- không áp lại cả ba contributions nếu đã commit;
-- cập nhật/retract đúng khi event được sửa;
-- giữ source time/window assignment bất biến theo policy;
-- đối soát input event count **khác** output line count.
+- Identify stable event ID and line ID;
+- Never re-apply all three contributions if already committed;
+- Update/retract properly when an event is revised;
+- Keep source time/window assignment immutable per policy;
+- Reconcile input event count **separately from** output line count.
 
-### Phân biệt Stream API với event stream
+### Distinguishing Stream API from Event Streams
 
-`Collectors.flatMapping` xử lý **Stream con hữu hạn trong một phép collect** theo dữ liệu có sẵn ở source. Nó không phải operator `flatMap` của một engine phân tán có state/checkpoint/shuffle; các khái niệm giống về chuyển đổi cardinality nhưng **khác phạm vi bảo đảm vận hành**.
+`Collectors.flatMapping` processes **finite substreams within a single collect pass** over available source data. It is not the `flatMap` operator of a distributed streaming engine with state, checkpoints, and shuffles; the cardinality concept is similar, while **operational guarantees differ**.
 
-## 24. Xử lý phân tán: groupingBy local và shuffle toàn cục
+## 24. Distributed Processing: Local `groupingBy` vs. Global Shuffle
 
-Nếu dữ liệu nằm trên nhiều worker:
+When data spans multiple workers:
 
 ~~~text
 Worker A: region=VN, amount=100
@@ -1236,7 +1233,7 @@ Worker B: region=VN, amount=120
 Worker C: region=SG, amount=90
 ~~~
 
-Mỗi worker có thể dùng Java Collector để tính local result:
+Each worker can use a Java Collector to compute a local result:
 
 ~~~text
 A -> VN=100
@@ -1244,31 +1241,31 @@ B -> VN=120
 C -> SG=90
 ~~~
 
-Để có global report, phải **gộp các partials theo key** bằng một giao thức phân tán hoặc reducer:
+To build a global report, **partials must be merged by key** via a distributed protocol or reducer:
 
 ~~~text
 VN=220
 SG=90
 ~~~
 
-Chạy `groupingBy` trong từng JVM **không tự thực hiện network shuffle**. Nếu mỗi worker output một Map và không có bước merge toàn cục, báo cáo có thể có nhiều kết quả VN rời rạc mà vẫn trông “đúng” ở từng task.
+Running `groupingBy` inside each JVM **does not perform network shuffling**. If each worker outputs a Map without a global merge step, the report ends up with multiple fragmented `VN` entries that look "valid" locally on each task.
 
-### Khi phân phối tải theo group key
+### Load Balancing by Group Key
 
-Nếu 90% đơn thuộc một vùng, một key nóng có thể tập trung phần lớn state/CPU. Có thể cần partial aggregation, salting hoặc partitioning nâng cao; nhưng phải bảo đảm phép merge đúng theo business contract.
+If 90% of orders belong to one region, a hot key concentrates state and CPU on one worker. You may need partial aggregation, salting, or advanced partitioning while ensuring the merge complies with the business contract:
 
-- Sum/count có thể merge partials.
-- Average cần merge `sum + count`, không average of averages khi chunks khác kích thước.
-- Exact distinct SKU cần merge các tập hoặc cấu trúc có đủ chứng cứ, không cộng local distinct counts.
-- Min/max có thể merge cực trị từ partials, nhưng correction/retraction có thể cần state bổ sung.
-- Sorted output cần sort ở bước final, không chỉ sort từng partition.
-- Dedupe source event ID cần phạm vi global/partition theo identity, không chỉ trong worker.
+- Sum/count can merge partials.
+- Average must merge `sum + count`, never average of averages across unequal chunks.
+- Exact distinct SKUs must merge sets or provable structures, never sum local distinct counts.
+- Min/max can merge extrema from partials, though corrections/retractions may need extra state.
+- Sorted output must sort at the final step, not merely per partition.
+- Source event-ID dedup must be global or identity-partitioned, not worker-local.
 
-**Collector adapters định nghĩa phép tính bên trong một unit of work.** Network partitioning, shuffle, state ownership, checkpoint và sink publication thuộc tầng engine/kiến trúc ngoài.
+**Collector adapters define computation inside a unit of work.** Network partitioning, shuffling, state ownership, checkpoints, and sink publication belong to external engine and architecture layers.
 
-## 25. Lỗi và khôi phục: collector thất bại giữa chừng thì sao?
+## 25. Errors and Recovery: What If a Collector Fails Mid-Way?
 
-Một lambda có thể ném exception khi terminal `collect` bắt đầu duyệt:
+A lambda can throw an exception once terminal `collect` begins traversal:
 
 ~~~java
 Map<String, List<String>> result =
@@ -1280,16 +1277,16 @@ Map<String, List<String>> result =
                                 Collectors.toList())));
 ~~~
 
-Nếu `parseAndNormalize` gặp dữ liệu sai, `collect` có thể thất bại sau khi đã tích lũy một phần dữ liệu vào accumulator **trong RAM**.
+If `parseAndNormalize` encounters bad data, `collect` fails after partially populating accumulators **in RAM**.
 
-- Không coi collector đã trả kết quả thành công nếu terminal ném exception.
-- Không được tái sử dụng Stream đã thất bại; muốn thử lại phải có nguồn còn đọc được.
-- Nếu mapper từng ghi ra API/DB bên ngoài, những side effects **có thể đã xảy ra** trước exception.
-- Khi chạy parallel, một số tasks có thể đang thực hiện hoặc đã hoàn tất; không giả định “tất cả hoặc không gì” ở bên ngoài JVM.
-- Nếu dùng nguồn file-backed hoặc stream con có tài nguyên, quản lý close/cleanup theo scope và API contract.
-- Không cho một lỗi parser khiến pipeline biến record không hợp lệ thành `null`/`0` âm thầm.
+- Never treat the collector as having succeeded if the terminal op threw.
+- Never reuse the failed Stream; retrying requires a re-readable source.
+- If the mapper called an external API or DB, those side effects **may already have happened** before the exception.
+- Under parallelism, some tasks may still be running or already finished; never assume "all or nothing" outside the JVM.
+- With file-backed sources or resource-owning substreams, manage close/cleanup per scope and API contract.
+- Never let a parser catch block silently turn invalid records into `null` or `0`.
 
-### Khuyến nghị: phân loại lỗi thành dữ liệu có hợp đồng
+### Recommendation: Model Errors as Typed Data Decisions
 
 ~~~java
 record ValidationResult<T>(
@@ -1300,26 +1297,26 @@ record ValidationResult<T>(
 }
 ~~~
 
-Có thể parse thành `ValidationResult<Order>`, rồi thu accepted/errors theo một collector phù hợp và **đối soát số record**. Nếu lỗi cần chuyển tới DLQ, ghi durable failure envelope với source identity, schema/rule version và checkpoint/ACK trước khi coi source record đã được chuyển tuyến an toàn.
+Parse into `ValidationResult<Order>`, collect accepted and error branches with an appropriate collector, and **reconcile record counts**. If errors go to a DLQ, write a durable failure envelope with source identity and schema/rule version, and checkpoint/ACK only after routing safely.
 
-### Không dùng `peek`/mapper như nơi commit nghiệp vụ
+### Never Use `peek` or Mappers for Business Commits
 
-Collector thực thi mapper/predicate khi tiêu thụ stream. Không nên viết:
+A Collector runs mappers and predicates while consuming the stream. Avoid:
 
 ~~~java
 Collectors.mapping(
         order -> {
-            billingApi.charge(order.id()); // tác động ngoài
+            billingApi.charge(order.id()); // external effect
             return order.id();
         },
         Collectors.toList())
 ~~~
 
-Một lần retry, parallel execution hoặc duplicate source event có thể phát sinh charge lặp. Tính toán nên là **hàm thuần** trong collector; side effects quan trọng đặt ở sink layer có idempotency key, transaction/receipt và audit.
+A retry, parallel execution, or duplicate source event can trigger duplicate charges. Keep collector computations **pure**; place critical side effects in a sink layer with idempotency keys, transactions/receipts, and auditing.
 
-## 26. Kiểm chứng tính đúng: số input, số đơn và số dòng hàng không giống nhau
+## 26. Verifying Accuracy: Input Count, Order Count, and Line-Item Count Are Not Equal
 
-Với dataset minh họa:
+For the lesson's sample dataset:
 
 ~~~text
 source orders = 5
@@ -1337,23 +1334,23 @@ sum valid paid amount:
     TH -> 0
 ~~~
 
-Kiểm tra lại chi tiết:
+Detailed check:
 
-- O1: A 120 hợp lệ, B 30 không hợp lệ; paid.
-- O2: C 90 hợp lệ nhưng order chưa paid.
-- O3: D 200 và A 120 hợp lệ; paid.
-- O4: không dòng, chưa paid.
-- O5: E 50 không hợp lệ; paid.
+- `O1`: `A` 120 valid, `B` 30 invalid; paid.
+- `O2`: `C` 90 valid, order unpaid.
+- `O3`: `D` 200 and `A` 120 valid; paid.
+- `O4`: zero lines, unpaid.
+- `O5`: `E` 50 invalid; paid.
 
-Tổng **dòng hàng**: O1=2, O2=1, O3=2, O4=0, O5=1 ⇒ **6**.
+Total **line items**: `O1=2, O2=1, O3=2, O4=0, O5=1 ⇒ 6`.
 
-Tổng dòng hợp lệ toàn nguồn: A(O1), C(O2), D(O3), A(O3) ⇒ **4**.
+Total valid lines across entire source: `A(O1), C(O2), D(O3), A(O3) ⇒ 4`.
 
-Tổng dòng hợp lệ thuộc đơn đã paid: A(O1), D(O3), A(O3) ⇒ **3**.
+Total valid lines on paid orders: `A(O1), D(O3), A(O3) ⇒ 3`.
 
-Tổng tiền hợp lệ đã paid: 120 + 200 + 120 = **440**. Tổng theo vùng VN=120, SG=320, TH=0.
+Total valid paid revenue: `120 + 200 + 120 = 440`. By region: `VN=120, SG=320, TH=0`.
 
-### Bất biến theo phạm vi
+### Scope Invariants
 
 ~~~text
 sourceOrders = paidOrders + unpaidOrders
@@ -1369,63 +1366,63 @@ sum(regionalValidPaidTotals) = 440
 sum(VN=120, SG=320, TH=0) = 440
 ~~~
 
-**Không** suy `paidIdsByRegion` có tổng phần tử bằng `allValidSkusByRegion`: một cái đếm **Order**, cái kia là **SKU phân biệt**, hoàn toàn khác grain.
+**Never** expect `paidIdsByRegion` element counts to equal `allValidSkusByRegion`: one counts **Orders**, the other holds **distinct SKUs**—completely different grains.
 
-**Đếm số nhóm có key không phải số dòng kết quả không rỗng.** Ví dụ có 3 vùng trong `paidValidSkus` nhưng chỉ 2 vùng có SKU hợp lệ.
+**The count of keys in the map is not the count of non-empty result groups.** For instance, `paidValidSkus` has 3 region keys while only 2 regions contain valid SKUs.
 
-## 27. Ma trận kiểm thử kết hợp adapters
+## 27. Test Matrix for Adapter Combinations
 
-| Tình huống | Thao tác | Kỳ vọng |
+| Scenario | Operation | Expected Result |
 |---|---|---|
-| Mapping cơ bản | `groupingBy(region, mapping(id,toList()))` | SG 2 ID, TH 1, VN 2 |
-| Filtering downstream | `groupingBy(region,filtering(paid,mapping(id,toList())))` | TH tồn tại và `[]` |
-| Filtering upstream | `stream.filter(paid).collect(groupingBy(...))` | TH không có key |
-| FlatMapping đơn có 0 dòng | O4 thuộc TH, lines rỗng | TH có key, downstream rỗng |
-| FlatMapping nhiều dòng | O1 có A/B | Hai LineItem đi vào downstream trước lọc |
-| Filtering ở cấp dòng | `LineItem::valid` sau flatMapping | B/E bị loại, A/C/D còn |
-| Filtering ở cấp đơn | `Order::paid` trước flatMapping | O2/C bị loại khỏi paid result |
-| Mapping SKU | `mapping(LineItem::sku,toSet())` | Các SKU trùng được loại theo identity |
-| Cùng SKU ở hai order | O1/A và O3/A | Region SG/VN mỗi bên vẫn có A, không dedup xuyên nhóm |
+| Basic mapping | `groupingBy(region, mapping(id,toList()))` | SG 2 IDs, TH 1, VN 2 |
+| Downstream filtering | `groupingBy(region,filtering(paid,mapping(id,toList())))` | TH present with `[]` |
+| Upstream filtering | `stream.filter(paid).collect(groupingBy(...))` | TH key absent |
+| FlatMapping order with 0 lines | O4 in TH, empty lines | TH key present, downstream empty |
+| FlatMapping multiple lines | O1 has A/B | Both LineItems enter downstream before filtering |
+| Line-level filtering | `LineItem::valid` after flatMapping | B/E dropped, A/C/D kept |
+| Order-level filtering | `Order::paid` before flatMapping | O2/C excluded from paid result |
+| Mapping SKU | `mapping(LineItem::sku,toSet())` | Duplicate SKUs collapsed by identity |
+| Same SKU in two orders | O1/A and O3/A | Both SG and VN keep A; no cross-group dedup |
 | Total revenue | `mapping(amount,reducing(ZERO,add))` | VN=120, SG=320, TH=0 |
-| Count các Order paid | `filtering(paid,counting())` | VN=1, SG=2, TH=0 |
-| Count valid lines | `flatMapping(lines,filtering(valid,counting()))` | VN=2, SG=2, TH=0 |
-| Count valid lines from paid | Hai filtering ở hai cấp | VN=1, SG=2, TH=0 |
-| Source rỗng | `List.of().stream().collect(groupingBy(...))` | Map rỗng, không tự thêm vùng |
-| Missing catalog region | MY không có Order | Không có MY trong Map |
-| Catalog join | Catalog thêm MY sau tính | MY có trạng thái NO_SOURCE_RECORDS, không tự gán verified zero |
-| PartitioningBy | `partitioningBy(paid,counting())` | true=3, false=2 |
-| Partitioning empty branch | Tất cả Order paid | `false=0` vẫn có key |
-| Nested tenant/type | Event T1/VIEW invalid | `T1/VIEW=[]` tồn tại |
-| Empty tags | T2/CLICK hợp lệ nhưng tags rỗng | `T2/CLICK=[]` |
-| Duplicate tags | T2/VIEW có ["b","b"] | Sau TreeSet chỉ [B] |
-| Case normalization | Tags a/b | Uppercase A/B với `Locale.ROOT` |
-| Key region null | Order::region trả null | Fail/validate, không silently tạo null group |
-| Lines null | order.lines()==null | Fail hoặc explicit missing policy |
-| Mapper stream null | flatMapping mapper trả null | Được xem như stream rỗng theo API, nhưng cần contract |
-| Mapped SKU null | Downstream `toUnmodifiableList` | Không hợp lệ, reject/validate |
-| TreeSet comparator khác equals | Case-insensitive comparator | Dedup semantics có thể đổi, cần test |
-| Java 8 compile | `Collectors.filtering` | Không tồn tại trước Java 9 |
-| Java 17 compile | Cả ba adapters | Hợp lệ về API version |
-| Short-circuit ở mapper | `anyMatch` trên Order.lines | Không cần duyệt hết lines khi tìm được |
-| Large cardinality | Nhiều region/SKU | Đo RAM/latency, không giả O(1) |
-| Parallel source | `orders.parallelStream().collect(...)` | Semantic multiset/total đúng; không phụ thuộc mapper order |
-| groupingByConcurrent | Concurrent collector | Không dựa vào group-list encounter order |
-| Retry input | E1 xuất hiện lại | Business dedup/identity chặn double count trước tổng |
-| Remote lookup thay đổi | Mapping gọi latest API | Kết quả có thể không tái hiện; pin ref snapshot |
-| Collector lambda ném lỗi | Parser gặp invalid data | Terminal fail, không coi partial result là committed |
-| Sink ghi sau collector | Staging chưa publish | Không báo durable completion |
-| Java CollectorAdaptersDemo | Chạy bộ 5 orders | Đúng 7 dòng output minh họa |
-| Java NestedCollectorAdaptersDemo | T1/T2 types | Giữ hai cặp group downstream rỗng |
+| Paid order count | `filtering(paid,counting())` | VN=1, SG=2, TH=0 |
+| Valid line count | `flatMapping(lines,filtering(valid,counting()))` | VN=2, SG=2, TH=0 |
+| Valid paid line count | Two filtering levels | VN=1, SG=2, TH=0 |
+| Empty source | `List.of().stream().collect(groupingBy(...))` | Empty Map, no fabricated regions |
+| Missing catalog region | MY has no Orders | MY absent from Map |
+| Catalog join | Join catalog adding MY afterward | MY gets `NO_SOURCE_RECORDS`, not verified zero |
+| PartitioningBy | `partitioningBy(paid,counting())` | `true=3, false=2` |
+| Partitioning empty branch | All Orders paid | `false=0` key still exists |
+| Nested tenant/type | Event T1/VIEW invalid | `T1/VIEW=[]` exists |
+| Empty tags | T2/CLICK valid with empty tags | `T2/CLICK=[]` |
+| Duplicate tags | T2/VIEW has `["b","b"]` | TreeSet yields `[B]` |
+| Case normalization | Tags `a/b` | Uppercase `A/B` with `Locale.ROOT` |
+| Null region key | `Order::region` returns null | Fail/validate, never silently create null group |
+| Null lines | `order.lines()==null` | Fail or explicit missing policy |
+| Null stream from mapper | `flatMapping` mapper returns null | Treated as empty stream per API, needs contract |
+| Null mapped SKU | Downstream `toUnmodifiableList` | Invalid; reject/validate |
+| TreeSet comparator differs from equals | Case-insensitive comparator | Dedup semantics change; must test |
+| Java 8 compile | `Collectors.filtering` | Does not exist prior to Java 9 |
+| Java 17 compile | All three adapters | Valid API version |
+| Short-circuit in mapper | `anyMatch` on `Order.lines` | Stops scanning lines once matched |
+| Large cardinality | Many regions/SKUs | Measure RAM/latency, never assume O(1) |
+| Parallel source | `orders.parallelStream().collect(...)` | Multiset/total semantics right; no mapper order reliance |
+| `groupingByConcurrent` | Concurrent collector | Do not rely on per-group List encounter order |
+| Retry input | E1 reappears | Business dedup/identity blocks double count before sum |
+| Changing remote lookup | Mapping calls live API | Results non-reproducible; pin ref snapshot |
+| Collector lambda throws | Parser hits invalid data | Terminal fails, partial not treated as committed |
+| Sink write after collector | Staging unpublished | Do not report durable completion |
+| Java `CollectorAdaptersDemo` | Run 5-order dataset | Exact 7 illustration output lines |
+| Java `NestedCollectorAdaptersDemo` | T1/T2 types | Retains both empty downstream group entries |
 
-### Property-based/invariant tests
+### Property-Based and Invariant Tests
 
-Với input snapshot bất biến và rule thuần, có thể kiểm chứng:
+With immutable input snapshots and pure rules, you can assert:
 
 ~~~text
 GroupKeys(groupingBy(classifier,
                       filtering(predicate, downstream)))
    = distinct classifier keys of ALL INPUT records
-   (với downstream có identity/empty result hợp lệ)
+   (when downstream has a valid identity/empty result)
 
 GroupKeys(stream.filter(predicate)
                 .collect(groupingBy(classifier)))
@@ -1437,128 +1434,123 @@ For region R:
   Count(R) = count accepted line items
 ~~~
 
-Các thuộc tính phải được điều chỉnh nếu một collector tùy biến có lỗi, classifier ném exception, upstream filter cố ý thay phạm vi, hoặc input bao gồm dữ liệu thiếu không có contract. Với việc tính tổng tiền, dùng số học và chính sách scale/rounding đã chốt.
+Adjust properties if a custom collector errors, classifiers throw, upstream filters intentionally alter scope, or inputs include uncontracted missing data. For monetary sums, apply pinned arithmetic and scale/rounding rules.
 
+## 28. Common Pitfalls When Combining mapping, filtering, and flatMapping
 
-## 28. Những sai lầm phổ biến khi kết hợp mapping, filtering và flatMapping
+1. **Assuming `Collectors.mapping` runs immediately upon declaration.** It only describes a collector adapter; terminal `collect` consumes input.
+2. **Confusing `map` with `Collectors.mapping` everywhere.** Mapping before grouping can discard metadata needed by the classifier.
+3. **Confusing pre-grouping `filter` with downstream `Collectors.filtering`.** The latter keeps groups with empty results.
+4. **Expecting downstream `filtering` to materialize every group in a catalog.** It sees only groups created by the outer classifier.
+5. **Using `mapping` on `List<LineItem>` expecting a flat `List<LineItem>`.** `mapping` keeps nested collections; use `flatMapping`.
+6. **Placing an `Order` predicate after `flatMapping` into `LineItem`.** Fails type checking or breaks semantics; verify types at each level.
+7. **Filtering only valid `LineItem`s while forgetting unpaid `Order`s.** Revenue from `O2` gets counted wrongly.
+8. **Filtering only paid `Order`s while forgetting invalid lines.** Revenue can include invalid `LineItem`s.
+9. **Using `toSet(SKU)` and treating its size as transaction count.** Distinct SKUs do not equal occurrence or line-item counts.
+10. **Deduplicating by SKU before summing money.** Two valid orders with the same SKU must not lose a contribution.
+11. **Believing `groupingBy` automatically sorts the Map by key.** No Map ordering is guaranteed by default.
+12. **Believing `toSet` returns a sorted `TreeSet`.** No such contract exists; use `toCollection(TreeSet::new)` when needed.
+13. **Failing to define SKU normalization/comparators.** Can merge distinct SKUs or keep duplicates that business rules consider identical.
+14. **Treating `List.copyOf` as a deep copy.** Inner elements remain mutable unless the model itself is immutable.
+15. **Forgetting `Collectors.filtering/flatMapping` arrived in Java 9.** Java 8 targets will not compile.
+16. **Unconditionally turning `null` into `Stream.empty()`.** Can mask parser bugs or missing sources.
+17. **Using `groupingBy` with a classifier returning `null` without validating.** Throws instead of creating a null-key group.
+18. **Treating `BigDecimal.ZERO` as proof of zero business revenue.** It is only the reduction identity over elements reaching downstream.
+19. **Failing to separate Order count, LineItem count, and distinct SKU count.** Reconciling across mismatched grains fails.
+20. **Streaming a live collection mutated during `collect`.** Results lack a consistent snapshot.
+21. **Sharing an external mutable accumulator on a parallel Stream.** Causes races and corrupted results.
+22. **Assuming parallel is always faster.** Hot keys, many `TreeSet`s, allocations, and combiners can slow it down.
+23. **Assuming `groupingByConcurrent` preserves per-group List order.** Do not rely on encounter order there.
+24. **Ignoring `flatMapping` fanout.** One Order can expand into thousands of LineItems, spiking RAM and downstream load.
+25. **Running unbounded remote lookups per record inside a mapper.** Causes N+1 calls, timeouts, backpressure, and non-reproducible results.
+26. **Emitting side effects or ACKs inside mappers or predicates.** Under errors, retries, or parallelism, there is no end-to-end transaction.
+27. **Treating `collect` completion as sink commit.** Results may sit only in RAM.
+28. **Grouping locally on each worker and calling it a global report.** Distributed jobs require key-based shuffle and merge.
+29. **Averaging local averages to compute a global average.** Must merge `sum + count` or weighted statistics.
+30. **Summing partition-local distinct counts when SKUs overlap.** Exact distinct requires merging sets or provable methods.
+31. **Forgetting required side outputs when filtering invalids.** Dropped records may need DLQ/quarantine/audit and checkpoints.
+32. **Assuming an empty group means future records can never arrive.** In streaming, late events and corrections update results.
+33. **Reusing a collected Stream to compute a second metric.** Streams are one-shot; open a new stream or use one multi-metric collector.
+34. **Omitting source/rule/reference versions on replay.** Two reruns can diverge despite identical pipeline code.
+35. **Checking only global totals instead of reconciling per region.** One region short and another over can cancel out, hiding bugs.
+36. **Confusing "absent key" with "key having empty downstream result."** Breaks API/data contracts.
 
-1. **Cho rằng `Collectors.mapping` tự chạy ngay lúc khai báo.** Nó chỉ mô tả collector adapter, terminal `collect` mới tiêu thụ input.
-2. **Nhầm `map` với `Collectors.mapping` ở mọi vị trí.** Map trước grouping có thể làm mất metadata cần cho classifier.
-3. **Nhầm `filter` trước grouping với `Collectors.filtering` ở downstream.** Trường hợp sau có thể giữ group với kết quả rỗng.
-4. **Mong downstream filtering tạo ra mọi group trong danh mục.** Nó chỉ thấy group đã được outer classifier tạo.
-5. **Biến `List<LineItem>` bằng mapping rồi mong ra `List<LineItem>` phẳng.** `mapping` giữ nested collection; cần `flatMapping`.
-6. **Đặt predicate Order sau khi đã flatMapping thành LineItem.** Sai kiểu hoặc sai nghĩa; xác định type từng tầng.
-7. **Chỉ lọc LineItem hợp lệ mà quên lọc Order chưa thanh toán.** Tổng từ O2 có thể bị tính sai.
-8. **Chỉ lọc Order đã thanh toán mà quên dòng hàng lỗi.** Doanh thu có thể chứa LineItem không hợp lệ.
-9. **Dùng `toSet(SKU)` rồi coi kết quả là số giao dịch.** SKU phân biệt không phải số occurrences/order lines.
-10. **Dedupe theo SKU trước khi cộng tiền.** Hai đơn hợp lệ có cùng SKU không được tự bỏ một đóng góp.
-11. **Tin `groupingBy` tự sắp Map theo key.** Không có thứ tự Map được cam kết mặc định.
-12. **Tin `toSet` trả TreeSet theo thứ tự.** Không có contract đó; dùng `toCollection(TreeSet::new)` nếu cần.
-13. **Không định nghĩa comparator/normalization của SKU.** Có thể nhập hai SKU khác nhau hoặc giữ hai giá trị mà nghiệp vụ coi trùng.
-14. **Coi `List.copyOf` là deep-copy dữ liệu.** Các phần tử bên trong vẫn có thể mutable nếu model không bất biến.
-15. **Quên `Collectors.filtering/flatMapping` chỉ có từ Java 9.** Project target Java 8 sẽ không biên dịch.
-16. **Biến `null` thành `Stream.empty()` vô điều kiện.** Có thể che parser bug hoặc nguồn thiếu.
-17. **Dùng `groupingBy` với classifier trả null mà không validate.** Có thể ném lỗi, không tự có null-key group.
-18. **Coi `BigDecimal.ZERO` là bằng chứng không có doanh thu.** Nó chỉ là identity của reduction với những phần tử đã được chuyển tới downstream.
-19. **Không phân biệt count Order, count LineItem và count SKU distinct.** Đối soát sai grain.
-20. **Tạo stream từ collection live thay đổi trong lúc collect.** Kết quả không có snapshot nhất quán.
-21. **Chia sẻ mutable accumulator bên ngoài collector với parallel Stream.** Có nguy cơ race và sai kết quả.
-22. **Giả sử parallel luôn nhanh.** Group hot key, nhiều TreeSet, memory allocation và combiner có thể chậm.
-23. **Tin `groupingByConcurrent` giữ order List trong từng group.** Không nên dựa vào encounter order đó.
-24. **Không tính fanout của flatMapping.** Một Order có thể sinh hàng nghìn LineItem, tăng RAM và tải downstream.
-25. **Chạy remote lookup trong mapper cho mọi record không giới hạn.** Gây N+1 requests, timeout, backpressure và kết quả thiếu tính tái hiện.
-26. **Gửi side effects/ACK từ mapper hoặc predicate.** Khi lỗi/retry/parallel, hành vi không có transaction end-to-end.
-27. **Coi `collect` thành công là sink đã commit.** Kết quả có thể mới ở RAM.
-28. **Chỉ gom nhóm local ở mỗi worker rồi coi là global report.** Cần shuffle/merge theo key ở hệ phân tán.
-29. **Cộng local averages để lấy global average.** Phải merge sum + count hoặc weighted statistics.
-30. **Cộng local distinct counts của các phân vùng có SKU trùng.** Exact distinct cần merge sets hoặc phương pháp khác có chứng cứ.
-31. **Quên required side outputs khi filter invalid.** Bản ghi bị loại có thể cần DLQ/quarantine/audit và checkpoint.
-32. **Cho rằng empty group có nghĩa không bao giờ có record tương lai.** Trong streaming, late event và correction có thể thay kết quả.
-33. **Tái dùng Stream đã collect để tính chỉ số thứ hai.** Stream one-shot; tạo stream mới hoặc một collector đủ số liệu.
-34. **Không xác định source/rule/reference version khi replay.** Hai lần chạy lại có thể cho kết quả khác dù code pipeline giống nhau.
-35. **Chỉ so tổng toàn hệ, không đối soát từng vùng.** Một vùng thiếu và vùng khác thừa có thể bù trừ, che lỗi.
-36. **Không phân biệt “không có key” với “key có empty downstream result”.** Dễ làm sai API/data contract.
+## 29. Pre-Use Checklist for Collector Adapters in DATA_PROCESSING
 
-## 29. Checklist trước khi dùng các collector adapters trong DATA_PROCESSING
+- [ ] Defined **business problem, input grain, and output grain**.
+- [ ] Confirmed target Java supports `mapping` (Java 8) and `filtering/flatMapping` (Java 9+).
+- [ ] Mapped out the type flow at each layer: `Order → LineItem → SKU/amount`.
+- [ ] Identified what metadata `groupingBy`'s classifier needs before mapping.
+- [ ] Decided between **pre-grouping filter** and **downstream `filtering`** based on keeping/dropping empty groups.
+- [ ] If all dimension keys must appear, added an explicit catalog join or missing-key fill step.
+- [ ] Used `mapping` only for **1→1**, never instead of `flatMapping` on nested lists.
+- [ ] Used `flatMapping` for **0..N** with clear substream lifecycle/resource handling.
+- [ ] Placed Order-level predicates before `flatMapping` and LineItem-level predicates after.
+- [ ] When both are required, composed **two `filtering` levels** cleanly.
+- [ ] Selected the right final downstream: `toList`, `toSet`, `TreeSet`, `counting`, or `reducing`.
+- [ ] Defined null/missing/invalid handling without silently dropping auditable errors.
+- [ ] Established source identity and business dedup keys; never used distinct SKUs as event dedup.
+- [ ] Versioned comparators/normalizers and tested equivalent-looking pairs.
+- [ ] Enforced deterministic Map key, Set key, and serialization ordering for report exports.
+- [ ] Tested empty sources, groups with all records filtered, and groups with empty nested lists.
+- [ ] Wrote tests proving the difference between `stream.filter` and `Collectors.filtering`.
+- [ ] Wrote tests for `flatMapping` where an Order yields 0, 1, and multiple lines.
+- [ ] Wrote tests confirming duplicate SKUs still sum all valid line amounts.
+- [ ] Verified numeric types, scale/rounding/overflow, and reducer identities.
+- [ ] Pinned source/input snapshots, rules, and reference versions for replayability.
+- [ ] Kept mappers/predicates free of business side effects and pure where required.
+- [ ] Verified parallel collectors obey accumulator/combiner semantics without unsafe shared mutable state.
+- [ ] Budgeted RAM for grouping, `Set`/`TreeSet`, `List`, and `flatMapping` fanout.
+- [ ] Bounded in-flight I/O, timeouts, backpressure, and retry policies when I/O exists.
+- [ ] Distinguished JVM-local collectors from global distributed grouping/shuffle/merge.
+- [ ] For batch, published only after required chunks/side outputs finished and committed.
+- [ ] For streaming, handled event time, windows, checkpoints, and late/correction policies outside Java Collectors.
+- [ ] Tracked data-quality counts across layers: orders, lines, valid lines, distinct SKUs, and output groups.
+- [ ] Reconciled per region/tenant, not solely global totals.
+- [ ] Verified Java 17 examples plus empty/null/duplicate/invalid inputs against expected outcomes.
+- [ ] Avoided marking pipelines complete merely because a collector produced an in-RAM Map.
 
-- [ ] Đã xác định **đề bài nghiệp vụ, grain của input và output**.
-- [ ] Biết target Java hỗ trợ `mapping` (Java 8) và `filtering/flatMapping` (Java 9+).
-- [ ] Có sơ đồ type của từng tầng `Order → LineItem → SKU/amount`.
-- [ ] Classifier của `groupingBy` cần những metadata nào trước khi mapping?
-- [ ] Đã quyết định filter **trước grouping** hay **ở downstream** theo yêu cầu giữ/loại nhóm.
-- [ ] Nếu phải hiển thị tất cả dimension keys, có bước join catalog hoặc fill missing rõ ràng.
-- [ ] `mapping` dùng cho **1→1**, không dùng thay thế flatMapping của List lồng nhau.
-- [ ] `flatMapping` dùng cho **0..N** và nguồn stream con có lifecycle/resource rõ.
-- [ ] Các predicate cấp Order đặt trước `flatMapping`; predicate cấp LineItem đặt sau.
-- [ ] Nếu cần cả hai, đã kết hợp **hai tầng filtering** đúng nghĩa.
-- [ ] Downstream cuối đúng kiểu: `toList`, `toSet`, `TreeSet`, `counting` hay `reducing`.
-- [ ] Đã định nghĩa null/missing/invalid handling, không im lặng bỏ lỗi bắt buộc phải kiểm toán.
-- [ ] Có source identity và business dedup key; không dùng SKU distinct thay cho event dedup.
-- [ ] Nếu dùng comparator/normalizer, định nghĩa version và thử các cặp giá trị tương đương.
-- [ ] Map key, Set key và output serialization có thứ tự deterministic khi cần xuất report.
-- [ ] Đã kiểm tra empty source, group có record bị lọc hết, group có empty nested list.
-- [ ] Có tests chứng minh khác biệt giữa `stream.filter` và `Collectors.filtering`.
-- [ ] Có tests cho `flatMapping` một Order sinh 0, 1 và nhiều dòng.
-- [ ] Có tests cho duplicate SKU nhưng các line amounts vẫn phải được cộng nếu hợp lệ.
-- [ ] Có kiểm tra kiểu số, scale/rounding/overflow và identity của reducer.
-- [ ] Source/input snapshot, rule và reference versions được chốt nếu cần replay.
-- [ ] Mapper/predicate không làm side effects nghiệp vụ và có tính thuần khi cần.
-- [ ] Parallel collectors tuân thủ accumulator/combiner semantics; không ghi shared mutable state sai cách.
-- [ ] Có ngân sách RAM cho grouping, Set/TreeSet, List và fanout của flatMapping.
-- [ ] Nếu pipeline có I/O, có hạn mức in-flight/timeout/backpressure và chính sách retry rõ.
-- [ ] Đã phân biệt collector local trong JVM với global distributed grouping/shuffle/merge.
-- [ ] Với batch, chỉ publish khi đủ chunk/side outputs và kết quả đã commit.
-- [ ] Với streaming, có event time, window, checkpoint, late/correction policy riêng ngoài Java Collector.
-- [ ] Có data quality counts theo các cấp: orders, lines, valid lines, distinct SKU và output groups.
-- [ ] Có validation/reconciliation theo từng region/tenant, không chỉ global total.
-- [ ] Java 17 example và các trường hợp đầu vào rỗng/null/duplicate/invalid đều có expected outcomes rõ.
-- [ ] Không đánh dấu pipeline hoàn tất chỉ vì collector đã tạo một Map trong RAM.
+## 30. Quick Selection Map and Summary
 
-## 30. Bản đồ lựa chọn nhanh và tổng kết
+When facing a new requirement, pick using this table:
 
-Khi gặp một yêu cầu mới, có thể chọn theo câu hỏi sau:
-
-| Câu hỏi | Hướng giải quyết |
+| Question | Approach |
 |---|---|
-| “Tôi muốn lấy trường `id` thay vì cả Order trong mỗi group.” | `groupingBy(region, mapping(Order::id, toList()))` |
-| “Tôi muốn lọc Order trước khi có bất kỳ group nào.” | `stream.filter(predicate).collect(groupingBy(...))` |
-| “Tôi muốn các group có Order nhưng không đạt điều kiện vẫn xuất hiện rỗng.” | `groupingBy(region, filtering(predicate, downstream))` |
-| “Mỗi Order có nhiều LineItem; tôi muốn gộp LineItem trực tiếp.” | `groupingBy(region, flatMapping(o -> o.lines().stream(), downstream))` |
-| “Chỉ lấy LineItem hợp lệ của Order đã thanh toán.” | `filtering(Order::paid, flatMapping(..., filtering(LineItem::valid, ...)))` |
-| “Tôi cần một Set SKU có thứ tự theo mỗi vùng.” | `flatMapping(..., mapping(LineItem::sku, toCollection(TreeSet::new)))` |
-| “Tôi cần tổng tiền theo vùng, không cần giữ từng line item.” | `filtering + flatMapping + mapping(amount, reducing(ZERO, add))` |
-| “Tôi cần mọi vùng kể cả không xuất hiện trong nguồn.” | Tính bằng collector rồi **join/fill từ dimension catalog**, không chỉ groupingBy |
-| “Tôi cần đếm dòng hợp lệ và đếm đơn riêng.” | Dùng các downstream tương ứng hoặc một collector tích lũy nhiều metrics theo đúng grain |
-| “Tôi cần kết quả toàn cluster và exactly-once sau crash.” | Collector **không đủ**; thêm partition/shuffle, checkpoint, state, idempotent sink và publication |
-| “Tôi cần truy ra vì sao record bị loại.” | Validate thành kết quả có reason, durable side output/audit và đối soát |
-| “Tôi muốn replay cùng báo cáo.” | Chốt source snapshot, schema/rule/reference versions và result manifest |
+| "I want only the `id` field instead of the whole `Order` per group." | `groupingBy(region, mapping(Order::id, toList()))` |
+| "I want to filter `Order`s before any group is created." | `stream.filter(predicate).collect(groupingBy(...))` |
+| "I want groups with `Order`s that fail the condition to still appear empty." | `groupingBy(region, filtering(predicate, downstream))` |
+| "Each `Order` has multiple `LineItem`s; I want to collect `LineItem`s directly." | `groupingBy(region, flatMapping(o -> o.lines().stream(), downstream))` |
+| "Keep only valid `LineItem`s of paid `Order`s." | `filtering(Order::paid, flatMapping(..., filtering(LineItem::valid, ...)))` |
+| "I need a sorted SKU `Set` per region." | `flatMapping(..., mapping(LineItem::sku, toCollection(TreeSet::new)))` |
+| "I need total amount per region without retaining individual line items." | `filtering + flatMapping + mapping(amount, reducing(ZERO, add))` |
+| "I need every region even if absent from the source." | Collect first, then **join/fill from dimension catalog**, not `groupingBy` alone |
+| "I need separate counts for valid lines and orders." | Use corresponding downstreams or one collector tracking multiple metrics at right grains |
+| "I need cluster-wide results and exactly-once across crashes." | Collectors are **not enough**; add partitioning/shuffle, checkpoints, state, idempotent sinks, and publication |
+| "I need to trace why records were dropped." | Validate into typed results with reasons, durable side-output/audit, and reconcile |
+| "I want to replay the exact same report." | Pin source snapshot, schema/rule/reference versions, and result manifest |
 
-Một cách đọc dễ nhớ:
+Easy-to-remember guide:
 
 ~~~text
-NƠI TẠO NHÓM?
+WHERE ARE GROUPS CREATED?
   groupingBy(...) / partitioningBy(...)
 
-GIỮ PHẦN TỬ NÀO?
+WHICH ELEMENTS ARE KEPT?
   filtering(predicate, downstream)
 
-MỖI PHẦN TỬ SINH BAO NHIÊU PHẦN TỬ?
+HOW MANY ELEMENTS DOES EACH PRODUCE?
   mapping     -> 1
   flatMapping -> 0..N
 
-LẤY GIÁ TRỊ GÌ?
+WHAT VALUE IS EXTRACTED?
   mapping(valueExtractor, downstream)
 
-TÍCH LŨY BẰNG GÌ?
+HOW ARE THEY ACCUMULATED?
   toList / toSet / toCollection / counting / reducing
 
-CÔNG BỐ VÀ KHÔI PHỤC THẾ NÀO?
+HOW ARE THEY PUBLISHED AND RECOVERED?
   source snapshot + validation + durable sink + idempotency
-  + checkpoint/commit + output version (ngoài Collector)
+  + checkpoint/commit + output version (outside Collector)
 ~~~
 
-**Ghi nhớ:** `Collectors.mapping` giúp **biến đổi** giá trị ở tầng downstream, `Collectors.filtering` giúp **lọc trong một nhóm đã được nhận diện**, và `Collectors.flatMapping` giúp **trải một phần tử thành nhiều giá trị** trước khi tích lũy. Sức mạnh của chúng nằm ở **tổ hợp theo đúng cấp dữ liệu**: nhóm theo Order, lọc Order, trải thành LineItem, lọc LineItem, lấy SKU hoặc amount rồi gom theo business contract. Trong **DATA_PROCESSING**, hãy luôn nối cách viết Collector với **định danh sự kiện, trạng thái rỗng/thiếu, tài nguyên, khả năng replay, tính kết hợp của aggregate và điều kiện công bố kết quả**. Viết ngắn bằng Stream API là hữu ích, nhưng **tính đúng của dữ liệu và khả năng kiểm chứng** mới là điều quyết định.
-
-
-
-
+**Key takeaway:** `Collectors.mapping` **transforms** values at the downstream layer, `Collectors.filtering` **filters within an already-identified group**, and `Collectors.flatMapping` **expands one element into multiple values** before accumulation. Their power lies in **composing at the exact data level**: group by `Order`, filter `Order`, flatten to `LineItem`, filter `LineItem`, extract SKU or amount, and aggregate per business contract. In **`DATA_PROCESSING`**, always connect Collector code to **event identity, empty/missing states, resources, replayability, aggregate associativity, and publication gates**. Concise Stream code is helpful, yet **data correctness and verifiability** are what truly matter.

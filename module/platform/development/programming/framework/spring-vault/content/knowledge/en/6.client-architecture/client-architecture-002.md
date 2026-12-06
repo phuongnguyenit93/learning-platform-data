@@ -1,24 +1,24 @@
-# VaultTemplate và các nhóm thao tác chuyên biệt
+# VaultTemplate and Specialized Operation Groups
 
-Trong **Spring Vault**, `VaultTemplate` là hiện thực đồng bộ phổ biến của interface `VaultOperations`, giúp ứng dụng Java gọi **HashiCorp Vault** mà không phải tự xây dựng từng HTTP request. Điểm đáng chú ý của template là ngoài các thao tác tổng quát như `read`, `write`, `list` và `delete`, nó còn cung cấp **những nhóm thao tác chuyên biệt** cho từng loại chức năng Vault: KV secrets, Transit encryption, PKI, token và quản trị hệ thống.
+In **Spring Vault**, `VaultTemplate` is the standard synchronous implementation of the `VaultOperations` interface, enabling Java applications to call **HashiCorp Vault** without building individual HTTP requests by hand. A key strength of the template is that beyond general-purpose operations such as `read`, `write`, `list`, and `delete`, it also provides **specialized operation groups** for specific Vault capabilities: KV secrets, Transit encryption, PKI, tokens, and system administration.
 
-Bài này thuộc chương **Kiến trúc client**. Nó đặt việc sử dụng `VaultTemplate` vào bối cảnh xác thực theo workload, chính sách phân quyền, secrets có phiên bản, vòng đời token/lease, xử lý lỗi, giám sát và kiểm thử tích hợp. Nội dung tập trung vào việc **chọn đúng nhóm API**, hiểu ranh giới trách nhiệm và tổ chức mã Java để ít phụ thuộc vào cấu trúc HTTP thô của Vault.
+This lesson belongs to the **Client Architecture** chapter. It places `VaultTemplate` in the context of workload authentication, authorization policies, versioned secrets, token/lease lifecycles, error handling, observability, and integration testing. The focus is on **choosing the right API group**, understanding responsibility boundaries, and structuring Java code to minimize coupling to Vault's raw HTTP structure.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao một `VaultTemplate` có thể phục vụ nhiều secrets engine nhưng mỗi nhóm operations có hợp đồng riêng.
-- Chọn giữa `VaultOperations.read/write` và `opsForKeyValue`, `opsForVersionedKeyValue`, `opsForTransit`, `opsForPki`.
-- Viết mã Java đọc KV v2 và mã hóa/giải mã qua Transit mà không tự ghép body JSON hoặc endpoint.
-- Phân biệt thao tác của ứng dụng với việc cấp/gia hạn token, quản lý lease và cấu hình policy.
-- Thiết kế lớp truy cập Vault có thể kiểm thử và hạn chế lộ dữ liệu nhạy cảm.
+- Explain why a single `VaultTemplate` can serve multiple secrets engines while each operation group enforces its own contract.
+- Choose between `VaultOperations.read/write` and `opsForKeyValue`, `opsForVersionedKeyValue`, `opsForTransit`, and `opsForPki`.
+- Write Java code to read KV v2 secrets and encrypt/decrypt via Transit without manually constructing JSON bodies or endpoints.
+- Distinguish application operations from token issuance/renewal, lease management, and policy configuration.
+- Design a testable Vault access layer that limits exposure of sensitive data.
 
-## 1. Từ VaultOperations đến các nhóm operations
+## 1. From VaultOperations to operation groups
 
-`VaultOperations` là hợp đồng mà mã ứng dụng có thể phụ thuộc vào; `VaultTemplate` triển khai hợp đồng đó. Các phương thức `opsFor...` trên template trả về các đối tượng cung cấp API sát với miền nghiệp vụ hơn. Chúng vẫn sử dụng hạ tầng kết nối, cấu hình endpoint và thông tin xác thực của client, nhưng nắm thêm quy tắc đặc thù của từng engine.
+`VaultOperations` is the contract that application code can depend on; `VaultTemplate` implements that contract. The `opsFor...` methods on the template return objects that expose APIs closer to the domain. They still reuse the client's connection infrastructure, endpoint configuration, and authentication credentials, while encapsulating engine-specific rules.
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng Java / service nghiệp vụ"] --> VOPS["VaultOperations"]
+    APP["Java application / business service"] --> VOPS["VaultOperations"]
     VOPS -.-> VT["VaultTemplate: HTTP, token, response, error mapping"]
     VOPS --> RAW["read / write / list / delete"]
     VOPS --> KV["opsForKeyValue / opsForVersionedKeyValue"]
@@ -32,23 +32,23 @@ flowchart TB
     ADMIN --> VAULT
 ```
 
-Từ góc nhìn ứng dụng, các đối tượng operations này là **những cổng truy cập** đến API của Vault; chúng không phải một bản sao của dữ liệu bí mật và không mặc nhiên thực thi cache. Mỗi lần gọi vẫn là một thao tác đồng bộ có thể chờ mạng, bị từ chối do policy hoặc thất bại vì timeout.
+From the application's perspective, these operation objects are **access gateways** to Vault's API; they are neither local replicas of secret data nor implicit caches. Every call remains a synchronous operation that may wait on the network, be rejected by policy, or fail with a timeout.
 
-| API | Mục đích điển hình | Điểm mạnh | Lưu ý quan trọng |
+| API | Typical purpose | Strengths | Important notes |
 |---|---|---|---|
-| `read/write/list/delete` | Endpoint tùy biến hoặc engine chưa có API riêng | Linh hoạt, truy cập sát Vault HTTP API | Tự hiểu path, HTTP semantics, envelope JSON |
-| `opsForKeyValue(mount, backend)` | KV v1/v2 thông thường | Tự xử lý khác biệt đường dẫn và dữ liệu giữa hai phiên bản KV | Phải khai báo đúng mount và `KV_1`/`KV_2` |
-| `opsForVersionedKeyValue(mount)` | KV v2 có version/CAS | Làm việc với phiên bản và metadata cụ thể | Chỉ phù hợp KV v2 |
-| `opsForTransit()` | Encrypt/decrypt, thao tác khóa mã hóa theo Transit API | Không cần mang khóa mã hóa gốc về ứng dụng | Vault vẫn kiểm tra quyền tại path Transit |
-| `opsForPki(...)` | Phát hành/quản lý certificate từ PKI engine | Trình bày thao tác bằng khái niệm certificate, role | Role, mount, TTL và chính sách PKI quyết định kết quả |
-| `opsForToken()` | Các endpoint token do Vault hỗ trợ | Phân biệt nghiệp vụ token với request thông thường | Quyền tạo, tra cứu, gia hạn, thu hồi không mặc định được cấp |
-| `opsForSys()` | Endpoint quản trị hệ thống Vault | Phục vụ tác vụ quản trị/cấu hình có chủ đích | Thường cần quyền cao, không nên đưa vào service nghiệp vụ |
+| `read/write/list/delete` | Custom endpoints or engines without a dedicated API | Flexible, close to the Vault HTTP API | Must understand paths, HTTP semantics, and JSON envelopes |
+| `opsForKeyValue(mount, backend)` | Standard KV v1/v2 | Handles path and payload differences between KV versions | Must declare the right mount and `KV_1`/`KV_2` |
+| `opsForVersionedKeyValue(mount)` | KV v2 with versions/CAS | Works with specific versions and metadata | Suitable for KV v2 only |
+| `opsForTransit()` | Encrypt/decrypt and key operations via the Transit API | Avoids bringing raw encryption keys into the app | Vault still checks permissions on Transit paths |
+| `opsForPki(...)` | Issue/manage certificates from the PKI engine | Expresses operations in terms of certificates and roles | Role, mount, TTL, and PKI policy determine outcomes |
+| `opsForToken()` | Vault-supported token endpoints | Separates token operations from regular requests | Create, lookup, renew, and revoke permissions are not granted by default |
+| `opsForSys()` | Vault system administration endpoints | Supports intentional administrative/configuration tasks | Often requires elevated privileges; avoid in business services |
 
-Danh sách phương thức và overload cụ thể có thể khác nhau giữa các phiên bản Spring Vault. Khi dùng API mới hoặc đặc thù, hãy kiểm tra Javadoc của **phiên bản dependency đang chạy**.
+Exact method lists and overloads may vary across Spring Vault versions. When using newer or specialized APIs, check the Javadoc for the **dependency version currently running**.
 
-## 2. VaultTemplate chịu trách nhiệm đến đâu?
+## 2. Where do VaultTemplate's responsibilities end?
 
-Một `VaultTemplate` cần có thông tin kết nối và một cơ chế cung cấp token cho các request. Khi ứng dụng gọi một nhóm operations, template sử dụng những thành phần này để gửi yêu cầu đến Vault và ánh xạ kết quả.
+A `VaultTemplate` requires connection settings and a mechanism for supplying tokens on requests. When the application calls an operation group, the template uses these components to dispatch requests to Vault and map the results.
 
 ```mermaid
 sequenceDiagram
@@ -59,30 +59,30 @@ sequenceDiagram
     participant A as SessionManager
     participant V as Vault server
     S->>K: get("inventory/db")
-    K->>T: thao tác KV v2 trên mount "secret"
-    T->>A: lấy session token
+    K->>T: KV v2 operation on mount "secret"
+    T->>A: obtain session token
     A-->>T: Vault token
     T->>V: GET /v1/secret/data/inventory/db
     Note over T,V: TLS, X-Vault-Token
     V-->>T: status + JSON
-    T-->>K: response hoặc exception
-    K-->>S: VaultResponse hoặc null
+    T-->>K: response or exception
+    K-->>S: VaultResponse or null
 ```
 
-Cần tách rạch ròi những trách nhiệm sau:
+Keep the following responsibilities strictly separated:
 
-1. **`VaultTemplate` và các nhóm operations** chịu trách nhiệm gọi API, chuẩn hóa một phần request/response và phát sinh lỗi tương ứng.
-2. **`ClientAuthentication` và `SessionManager`** quyết định cách lấy, giữ và (tùy hiện thực/cấu hình) gia hạn token phiên cho request. Một token tĩnh không tự trở thành token có khả năng renew.
-3. **Vault server** xác thực token, áp policy và thực thi engine. Việc client có phương thức `put`, `encrypt` hoặc `issueCertificate` không chứng minh workload được cấp quyền tương ứng.
-4. **Quản lý lease** của dynamic secrets/chứng chỉ có vòng đời riêng; một lần `get` hoặc `issue` thành công không làm client tự đổi mới secret tại nơi sử dụng.
+1. **`VaultTemplate` and operation groups** are responsible for invoking the API, normalizing parts of requests/responses, and raising corresponding exceptions.
+2. **`ClientAuthentication` and `SessionManager`** determine how session tokens are acquired, retained, and (depending on implementation/configuration) renewed for requests. A static token does not automatically become renewable.
+3. **The Vault server** validates tokens, enforces policies, and executes engines. Having a `put`, `encrypt`, or `issueCertificate` method on the client does not mean the workload is authorized for it.
+4. **Lease management** for dynamic secrets/certificates has its own lifecycle; a successful `get` or `issue` call does not automatically rotate secrets at the consumption site.
 
-Các phương thức `VaultTemplate` là **blocking**. Nếu Vault phản hồi chậm, luồng Java gọi phương thức vẫn phải chờ đến khi request hoàn tất hoặc hết timeout. Với ứng dụng có lưu lượng cao, cần cấu hình timeout/pool kết nối và giới hạn đồng thời; không nên để mỗi request người dùng thực hiện tùy ý nhiều lời gọi Vault.
+`VaultTemplate` methods are **blocking**. If Vault responds slowly, the calling Java thread waits until the request completes or times out. For high-traffic applications, configure timeouts, connection pools, and concurrency limits; avoid letting each user request trigger arbitrary numbers of Vault calls.
 
-## 3. Tổ chức client và dependency theo vai trò
+## 3. Organizing clients and dependencies by role
 
-Trong Spring, phần hạ tầng sở hữu bean `VaultOperations` hoặc `VaultTemplate`, còn service nghiệp vụ chỉ cần nhận interface đã cấu hình. Nếu ứng dụng dùng Spring Cloud Vault để tự cấu hình Vault client, nên tái sử dụng bean tương ứng thay vì vô tình tạo nhiều client với cấu hình token khác nhau.
+In Spring, the infrastructure layer owns the `VaultOperations` or `VaultTemplate` bean, while business services only accept the configured interface. If the application uses Spring Cloud Vault auto-configuration, reuse the auto-configured bean instead of accidentally creating multiple clients with different token configurations.
 
-Ví dụ xây dựng một adapter chuyên trách KV. Mã sau giả định đã có bean `VaultOperations` hoạt động và KV v2 được mount ở `secret`:
+The following example builds a dedicated KV adapter. It assumes a working `VaultOperations` bean and KV v2 mounted at `secret`:
 
 ```java
 import java.util.Map;
@@ -119,26 +119,26 @@ public class InventorySecretRepository {
 }
 ```
 
-**Vì sao nên dùng adapter?** Service xử lý nghiệp vụ không cần biết mount `secret`, phiên bản KV, đường dẫn `data/` hoặc cấu trúc `VaultResponse`. Khi thêm kiểm tra schema, kiểm soát lỗi, cache có giới hạn hoặc thay engine, bạn sửa ở một điểm. Trong ứng dụng chỉ cần **đọc** secret, nên bỏ phương thức `saveDbConfig` khỏi interface nghiệp vụ và cấp token policy chỉ có quyền đọc.
+**Why use an adapter?** Business services do not need to know the `secret` mount, the KV version, the `data/` path segment, or the `VaultResponse` structure. When adding schema validation, error handling, bounded caching, or switching engines, you change one place. In an application that only needs to **read** secrets, omit `saveDbConfig` from the business interface and issue a token policy with read-only permissions.
 
-Ví dụ minh họa dùng `Map<String, Object>` cho dữ liệu KV. Với cấu trúc ổn định, có thể ánh xạ trực tiếp sang DTO và kiểm tra các trường bắt buộc trước khi trả về cho service.
+The example uses `Map<String, Object>` for KV data. For stable schemas, map directly to a DTO and validate required fields before returning to services.
 
-## 4. Nhóm KV: hai phiên bản và hai mức trừu tượng
+## 4. The KV group: two versions and two abstraction levels
 
-KV là nơi dễ nhầm nhất giữa **đường dẫn logic của secret** và **đường dẫn HTTP thật sự**. Giả sử Vault mount KV ở `secret`, secret logic là `inventory/db`:
+KV is where the **logical secret path** and the **actual HTTP path** are most commonly confused. Suppose Vault mounts KV at `secret` and the logical secret is `inventory/db`:
 
-| Phương án | Lời gọi Java (minh họa) | Đường dẫn HTTP liên quan |
+| Approach | Java call (illustrative) | Relevant HTTP path |
 |---|---|---|
 | KV v1 | `opsForKeyValue("secret", KV_1).get("inventory/db")` | `secret/inventory/db` |
 | KV v2 | `opsForKeyValue("secret", KV_2).get("inventory/db")` | `secret/data/inventory/db` |
-| Mức thấp, KV v2 | `read("secret/data/inventory/db")` | Phải tự chỉ ra `data/` |
-| Liệt kê tên khóa, KV v2 | API metadata/list của KV v2 | `secret/metadata/inventory` |
+| Low-level, KV v2 | `read("secret/data/inventory/db")` | Must specify `data/` explicitly |
+| List key names, KV v2 | KV v2 metadata/list API | `secret/metadata/inventory` |
 
-Trong bảng trên, `secret` là **mount path**, còn `inventory/db` là **đường dẫn logic**. Không truyền `secret/data/inventory/db` vào `opsForKeyValue("secret", KV_2)`, vì nhóm này đã biết quy tắc path của KV v2.
+In this table, `secret` is the **mount path**, and `inventory/db` is the **logical path**. Do not pass `secret/data/inventory/db` into `opsForKeyValue("secret", KV_2)`, because this group already applies KV v2 path rules.
 
-### 4.1. API KV thông thường
+### 4.1. Standard KV API
 
-Các thao tác hay dùng:
+Common operations:
 
 ```java
 VaultKeyValueOperations kv =
@@ -147,26 +147,26 @@ VaultKeyValueOperations kv =
 VaultResponse response = kv.get("inventory/db");
 if (response != null) {
     Object jdbcUrl = response.getData().get("jdbcUrl");
-    // Chỉ sử dụng giá trị cần thiết; không log cả response.
+    // Use only needed values; never log the entire response.
 }
 
 kv.put("inventory/db", Map.of("jdbcUrl", "jdbc:postgresql://db.local/inventory"));
 kv.delete("inventory/db");
 ```
 
-*Các import chính trong đoạn mã trên:* `org.springframework.vault.core.VaultKeyValueOperations`, `org.springframework.vault.core.VaultKeyValueOperationsSupport.KeyValueBackend`, `org.springframework.vault.support.VaultResponse` và `java.util.Map`. Biến `vaultOperations` biểu diễn bean được inject.
+*Main imports in the snippet above:* `org.springframework.vault.core.VaultKeyValueOperations`, `org.springframework.vault.core.VaultKeyValueOperationsSupport.KeyValueBackend`, `org.springframework.vault.support.VaultResponse`, and `java.util.Map`. The `vaultOperations` variable represents an injected bean.
 
-Với KV v2, cần hiểu semantics của thao tác xóa: **xóa phiên bản hiện hành (soft delete)**, **xóa vĩnh viễn các phiên bản cụ thể** và **xóa metadata/toàn bộ lịch sử** là những endpoint khác nhau. Đừng suy luận rằng gọi `delete` thông thường sẽ xóa không thể khôi phục tất cả phiên bản của secret.
+With KV v2, understand delete semantics: **deleting the current version (soft delete)**, **permanently destroying specific versions**, and **deleting metadata/all history** are separate endpoints. Do not assume that calling standard `delete` irreversibly destroys all versions of a secret.
 
-### 4.2. KV v2 có version và CAS
+### 4.2. Versioned KV v2 and CAS
 
-Khi cần đọc một phiên bản cụ thể, dùng các thao tác chuyên biệt của `VaultVersionedKeyValueOperations` thay cho việc tự thêm query parameter vào URL. API này mô hình hóa secret bằng dữ liệu và metadata phiên bản, thường qua kiểu `Versioned<T>`. Nó hữu ích khi:
+When you need to read a specific version, use the dedicated operations on `VaultVersionedKeyValueOperations` instead of manually appending query parameters to URLs. This API models secrets with data and version metadata, typically via `Versioned<T>`. It is useful when you want to:
 
-- Xem phiên bản trước của cấu hình nhạy cảm.
-- Chỉ cho phép ghi khi phiên bản hiện tại vẫn là phiên bản đã đọc (**check-and-set**, CAS).
-- Phân biệt secret không tồn tại, phiên bản đã bị xóa hoặc metadata đang ở trạng thái khác.
+- Inspect a previous version of sensitive configuration.
+- Allow writes only when the current version matches the version you read (**check-and-set**, CAS).
+- Distinguish a nonexistent secret, a deleted version, or metadata in another state.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 VaultVersionedKeyValueOperations versioned =
@@ -174,20 +174,20 @@ VaultVersionedKeyValueOperations versioned =
 
 Versioned<Map<String, Object>> current = versioned.get("inventory/db");
 if (current != null) {
-    // Kiểm tra dữ liệu và metadata/version theo hợp đồng Versioned.
-    // Với cập nhật cạnh tranh, dùng API ghi có CAS tương ứng.
+    // Inspect data and metadata/version per the Versioned contract.
+    // For concurrent updates, use the corresponding CAS write API.
 }
 ```
 
-*Các import bổ sung:* `org.springframework.vault.core.VaultVersionedKeyValueOperations` và `org.springframework.vault.support.Versioned`.
+*Additional imports:* `org.springframework.vault.core.VaultVersionedKeyValueOperations` and `org.springframework.vault.support.Versioned`.
 
-**Điểm quan trọng:** thao tác `get` rồi `put` thông thường **không phải transaction**. Nếu hai instance cùng đọc cấu hình rồi cùng ghi, bản ghi sau có thể ghi đè bản ghi trước. KV v2 hỗ trợ CAS ở phía Vault; ứng dụng phải sử dụng đúng API và cách truyền expected version nếu cần chống lost update.
+**Key point:** a plain `get` followed by `put` is **not a transaction**. If two instances read configuration and both write back, the second write can overwrite the first. KV v2 supports server-side CAS; the application must use the appropriate API and supply the expected version when preventing lost updates.
 
-## 5. Nhóm Transit: mã hóa mà không xuất khóa gốc
+## 5. The Transit group: encrypting without exporting root keys
 
-**Transit secrets engine** cung cấp dịch vụ mật mã qua Vault: encrypt, decrypt và những khả năng khác tùy cấu hình key/engine. Thay vì tải khóa bí mật về ứng dụng, workload gửi dữ liệu cần xử lý tới Vault và nhận ciphertext hoặc plaintext theo quyền được cấp.
+The **Transit secrets engine** provides cryptography as a service through Vault: encrypt, decrypt, and additional capabilities depending on key/engine configuration. Instead of downloading secret keys to the application, the workload sends data to Vault and receives ciphertext or plaintext according to its permissions.
 
-`VaultTransitOperations` ẩn các chi tiết của request Transit như encoding và cấu trúc payload:
+`VaultTransitOperations` hides Transit request details such as encoding and payload structure:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -210,7 +210,7 @@ public final class FieldCipher {
 }
 ```
 
-Ví dụ giả định đã tồn tại Transit key `customer-pii` tại mount mặc định `transit` và token có quyền cần thiết. Ciphertext Transit thường mang tiền tố phiên bản khóa, chẳng hạn `vault:v1:...`; cần lưu nguyên ciphertext để có thể giải mã về sau. Đừng cố tự tách hoặc sửa chuỗi này.
+This example assumes a Transit key named `customer-pii` already exists at the default `transit` mount and the token has the required permissions. Transit ciphertext typically carries a key-version prefix such as `vault:v1:...`; store the ciphertext intact so it can be decrypted later. Do not try to split or modify this string.
 
 ```mermaid
 sequenceDiagram
@@ -221,79 +221,79 @@ sequenceDiagram
     Transit->>Vault: transit/encrypt/customer-pii
     Vault-->>Transit: ciphertext (vault:vN:...)
     Transit-->>App: ciphertext
-    App->>App: Lưu ciphertext vào database
+    App->>App: Store ciphertext in database
     App->>Transit: decrypt("customer-pii", ciphertext)
     Transit->>Vault: transit/decrypt/customer-pii
     Vault-->>Transit: plaintext
     Transit-->>App: plaintext
 ```
 
-**Phạm vi bảo vệ:** Transit giúp giảm nhu cầu quản lý khóa mã hóa gốc ở ứng dụng. Nhưng plaintext vẫn xuất hiện trong bộ nhớ ứng dụng khi encrypt/decrypt, và payload đi qua kết nối đến Vault. Vì vậy vẫn phải dùng TLS, giới hạn quyền decrypt, không ghi payload vào log/trace và cân nhắc mức độ nhạy cảm của dữ liệu gửi đi.
+**Protection scope:** Transit reduces the need to manage raw encryption keys inside the application. However, plaintext still exists in application memory during encryption/decryption, and payloads traverse the connection to Vault. Therefore, still enforce TLS, restrict decrypt permissions, exclude payloads from logs/traces, and evaluate the sensitivity of outbound data.
 
-**Thiết kế policy:** với workload chỉ mã hóa, cấp quyền `update` tại `transit/encrypt/customer-pii`. Chỉ workload thật sự cần giải mã mới được cấp thêm `update` tại `transit/decrypt/customer-pii`. Tạo, thay đổi, xoay vòng hoặc xuất khóa là quyền khác và không cần thiết cho luồng encrypt/decrypt thông thường.
+**Policy design:** for workloads that only encrypt, grant `update` on `transit/encrypt/customer-pii`. Grant `update` on `transit/decrypt/customer-pii` only to workloads that genuinely need decryption. Creating, modifying, rotating, or exporting keys are separate permissions and unnecessary for normal encrypt/decrypt flows.
 
-Không phải mọi phương thức Transit đều có cùng ngữ nghĩa: hash/HMAC, sign/verify, rewrap và quản trị key cần được xem riêng theo phiên bản Spring Vault và engine đã bật. `opsForTransit` giúp diễn đạt thao tác mật mã, nhưng không thay thế việc xác định chính xác thuật toán, định dạng và chính sách rotation.
+Not all Transit methods share the same semantics: hash/HMAC, sign/verify, rewrap, and key management must be reviewed individually against your Spring Vault version and enabled engine features. `opsForTransit` expresses cryptographic operations clearly, but does not replace explicitly specifying algorithms, formats, and rotation policies.
 
-## 6. Nhóm PKI: làm việc với certificate và role
+## 6. The PKI group: working with certificates and roles
 
-**PKI secrets engine** của Vault cho phép cấp chứng chỉ ngắn hạn dựa trên role và cấu hình CA. Nhóm `VaultPkiOperations` giúp ứng dụng biểu diễn thao tác qua các đối tượng certificate/request thay vì tự ghép JSON tới endpoint `pki/issue/{role}`.
+Vault's **PKI secrets engine** issues short-lived certificates based on roles and CA configuration. `VaultPkiOperations` lets applications express operations using certificate/request objects rather than building JSON manually for `pki/issue/{role}`.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Nhóm vận hành cấu hình PKI mount, CA và role; role quy định domain được phép cấp, TTL tối đa và các ràng buộc cấp chứng chỉ.
-2. Ứng dụng xác thực dưới danh tính workload; token có policy cho endpoint issue/sign phù hợp.
-3. Ứng dụng gọi nhóm PKI operations để xin certificate theo role, nhận certificate, chain, private key hoặc metadata tùy loại API và cấu hình.
-4. Ứng dụng nạp certificate vào TLS client/server theo cách bảo vệ private key, theo dõi thời hạn và thay chứng chỉ trước khi hết hạn.
+1. Operations configures the PKI mount, CA, and roles; a role defines allowed domains, maximum TTL, and issuance constraints.
+2. The application authenticates under its workload identity; its token holds policies for the appropriate issue/sign endpoints.
+3. The application calls PKI operations to request a certificate for a role, receiving the certificate, chain, private key, or metadata depending on the API and configuration.
+4. The application loads the certificate into its TLS client/server while protecting the private key, monitors expiration, and rotates certificates before they expire.
 
 ```mermaid
 flowchart LR
     WORKLOAD["Workload + Vault token"] --> CLIENT["VaultPkiOperations"]
     CLIENT --> ROLE["PKI mount + role"]
     ROLE --> CERT["Certificate + chain / key material"]
-    CERT --> TLS["TLS của ứng dụng"]
-    TLS --> RENEW["Theo dõi hạn dùng / cấp lại"]
+    CERT --> TLS["Application TLS"]
+    TLS --> RENEW["Monitor expiry / re-issue"]
     RENEW --> CLIENT
 ```
 
-Ví dụ về cách lấy đúng nhóm operations:
+Example of obtaining the right operation group:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.core.VaultPkiOperations;
 
 VaultPkiOperations pki = vaultOperations.opsForPki("pki-internal");
-// Sử dụng API issueCertificate/sign... tương ứng với role,
-// VaultCertificateRequest và cấu hình PKI của phiên bản Spring Vault.
-// Xử lý certificate, chain, private key và thời hạn theo response thực tế.
+// Use issueCertificate/sign... APIs matching the role,
+// VaultCertificateRequest, and PKI setup for your Spring Vault version.
+// Handle certificate, chain, private key, and expiration per the actual response.
 ```
 
-Đoạn trên cố ý tập trung vào điểm truy cập; các overload của lệnh cấp certificate và kiểu request/response cần đối chiếu Javadoc theo phiên bản thư viện. Không nên đưa trực tiếp key material nhận được vào log, telemetry hoặc biến môi trường tồn tại lâu. PKI certificate có TTL **khác** TTL của token dùng để phát hành; token hết hạn không đồng nghĩa certificate đã cấp lập tức hết hạn, và certificate hết hạn không tự được gia hạn chỉ nhờ token vẫn hợp lệ.
+The snippet intentionally focuses on the entry point; check the library Javadoc for certificate issuance method overloads and request/response types in your version. Never place received key material directly into logs, telemetry, or long-lived environment variables. A PKI certificate's TTL is **independent** of the TTL of the token used to issue it; an expired token does not immediately invalidate issued certificates, and an expired certificate will not renew automatically just because the token remains valid.
 
-Khi cần vòng đời certificate, hãy thiết kế **cấp lại và triển khai lại certificate** vào TLS stack theo một cơ chế chủ động. Tránh mặc định rằng `VaultTemplate` hoặc `VaultPkiOperations` sẽ tự thay keystore/TLS context của ứng dụng.
+When certificate lifecycle management is required, design an active **re-issuance and redeployment** mechanism into your TLS stack. Avoid assuming `VaultTemplate` or `VaultPkiOperations` will automatically swap your application's keystore or TLS context.
 
-## 7. Token operations, Sys operations và các nhóm liên quan
+## 7. Token operations, Sys operations, and related groups
 
-Hai nhóm dễ được sử dụng nhầm trong mã nghiệp vụ:
+Two groups frequently misused in business code:
 
-**`opsForToken()`:** truy cập các chức năng token mà server cho phép, chẳng hạn tra cứu thông tin, tạo token con, renew/revoke theo quyền của caller. Đây là API để **gọi chức năng token của Vault**; nó không đồng nhất với `SessionManager` đang cung cấp token xác thực cho mọi request.
+**`opsForToken()`:** accesses server-permitted token features, such as inspecting token info, creating child tokens, or renewing/revoking tokens per caller permissions. This API **invokes Vault's token endpoints**; it is not the `SessionManager` supplying authentication tokens for every request.
 
-**`opsForSys()`:** dành cho endpoint hệ thống, ví dụ quản lý mount hoặc kiểm tra cấu hình của Vault theo phạm vi quyền tương ứng. Nhiều thao tác system yêu cầu quyền quản trị cao; không nên chèn vào service chạy theo mỗi HTTP request người dùng.
+**`opsForSys()`:** targets system endpoints, such as managing mounts or inspecting Vault configuration within permitted bounds. Many system operations require high privileges and should not be embedded in services handling per-user HTTP requests.
 
-Bảng sau giúp phân biệt những khái niệm thường bị trộn lẫn:
+The following table clarifies commonly confused concepts:
 
-| Nhu cầu | Thành phần phù hợp | Ranh giới |
+| Need | Appropriate component | Boundary |
 |---|---|---|
-| Đưa token hợp lệ vào mỗi request | `SessionManager`/`ClientAuthentication` được cấu hình | Đây là luồng xác thực client |
-| Tạo/tra cứu/thu hồi token qua API Vault | `VaultTokenOperations` | Cần policy riêng; không thay thế session management |
-| Đọc thông tin cấu hình hệ thống hoặc quản lý mount | `VaultSysOperations` | Chủ yếu cho ứng dụng quản trị/automation |
-| Theo dõi và gia hạn lease của dynamic secret | Cơ chế lease lifecycle, ví dụ `SecretLeaseContainer` | Không tự xảy ra khi chỉ gọi `VaultOperations.read` |
-| Dùng dynamic database credentials | Đọc đúng endpoint database secret engine hoặc dùng tích hợp phù hợp | TTL/lease và cách xoay credentials phải được quản lý |
+| Attach a valid token to every request | Configured `SessionManager`/`ClientAuthentication` | Client authentication flow |
+| Create/lookup/revoke tokens via Vault API | `VaultTokenOperations` | Requires dedicated policies; does not replace session management |
+| Read system configuration or manage mounts | `VaultSysOperations` | Primarily for administrative/automation apps |
+| Track and renew dynamic secret leases | Lease lifecycle mechanism, e.g., `SecretLeaseContainer` | Does not happen automatically from `VaultOperations.read` |
+| Use dynamic database credentials | Read the database secret engine endpoint or use a dedicated integration | TTL/lease and credential rotation must be managed |
 
-Khi một engine chưa có nhóm operations riêng cho nhu cầu cụ thể, vẫn có thể sử dụng `read`/`write` mức thấp với path API và body đúng. Không nên cố ép mọi endpoint vào `opsForKeyValue`, vì KV chỉ xử lý KV engine.
+When an engine lacks a dedicated operation group for a specific need, low-level `read`/`write` with the right API path and request body remains valid. Do not force every endpoint through `opsForKeyValue`, because KV handles only the KV engine.
 
-## 8. Khi nào dùng API mức thấp?
+## 8. When to use the low-level API?
 
-Giả sử cần đọc dynamic database credentials từ endpoint `database/creds/reporting` và ứng dụng chưa dùng tích hợp chuyên biệt. API mức thấp có thể phù hợp:
+Suppose you need to read dynamic database credentials from `database/creds/reporting` and the application does not use a specialized integration. The low-level API can fit well:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -312,23 +312,23 @@ public final class ReportingLeaseClient {
 }
 ```
 
-Response có thể chứa `data`, `lease_id`, `lease_duration` và `renewable`. Khi credentials được cấp động, **mỗi request có thể tạo ra cặp thông tin mới** cùng lease riêng. Lớp gọi phải quyết định ai giữ chúng, sử dụng đến khi nào và cách renew/revoke; không chỉ đọc `username/password` rồi bỏ qua hạn dùng.
+The response may contain `data`, `lease_id`, `lease_duration`, and `renewable`. When credentials are generated dynamically, **each request may produce a new credential pair** with its own lease. The caller must decide who holds them, how long they are used, and how to renew/revoke them—never just read `username/password` and ignore expiration.
 
-Đối với những API mức thấp, hãy kiểm tra:
+For low-level API calls, verify:
 
-- Endpoint thuộc engine nào, nằm dưới mount nào và có hỗ trợ phương thức HTTP tương ứng không?
-- Body cần những trường nào và response có bao nhiêu lớp `data`?
-- Có tạo tài nguyên, lease hoặc side effect không? Nếu request timeout, retry có thể tạo trùng tài nguyên?
-- Những capability nào của Vault policy áp dụng tại **path thật**?
-- Secret/lease nào không được phép hiển thị trong log?
+- Which engine and mount own the endpoint, and whether the corresponding HTTP method is supported?
+- What fields the request body requires, and how many `data` layers the response contains?
+- Does it create a resource, lease, or side effect? If a request times out, could retrying duplicate resources?
+- Which Vault policy capabilities apply at the **actual path**?
+- Which secrets or leases must never appear in logs?
 
-API chuyên biệt thường làm rõ hợp đồng và giảm lỗi định dạng, nhưng API mức thấp vẫn là công cụ hợp lệ cho các endpoint mà wrapper chưa bao phủ. Việc chọn API cần dựa trên semantics của engine, không chỉ dựa trên việc một method có vẻ ngắn hơn.
+Specialized APIs clarify contracts and reduce formatting errors, yet the low-level API remains a valid tool for endpoints not covered by wrappers. Choose an API based on engine semantics rather than whether a method signature looks shorter.
 
-## 9. Chính sách quyền gắn trực tiếp với nhóm thao tác
+## 9. Policies tie directly to operation groups
 
-Một instance `VaultTemplate` có thể lấy token dùng chung cho nhiều nhóm operations. **Quyền thực tế không nằm ở đối tượng Java**, mà nằm trong policy gắn với token và identity của workload.
+A single `VaultTemplate` instance can use one token across multiple operation groups. **Actual permissions do not live in the Java object**; they reside in the policies attached to the token and workload identity.
 
-Ví dụ service `reporting` cần đọc một secret KV v2, mã hóa dữ liệu qua Transit và cấp chứng chỉ TLS từ PKI. Mẫu policy giới hạn:
+For example, suppose a `reporting` service needs to read a KV v2 secret, encrypt data via Transit, and issue a TLS certificate from PKI. Sample least-privilege policy:
 
 ```hcl
 path "secret/data/reporting/app" {
@@ -344,63 +344,63 @@ path "pki-internal/issue/reporting-service" {
 }
 ```
 
-Policy trên **không** cấp quyền giải mã Transit, ghi KV hay quản trị mount. Nếu service cần decrypt, phải xét nhu cầu riêng và mở đúng `transit/decrypt/reporting-fields`. Nếu service cần list tên secret KV v2, phải xét policy cho endpoint `secret/metadata/...`; cấp `read` dưới `data/` không tự cấp `list` ở metadata.
+This policy does **not** allow Transit decryption, KV writes, or mount administration. If the service needs decryption, evaluate the requirement separately and explicitly grant `transit/decrypt/reporting-fields`. If it needs to list KV v2 secret names, evaluate policies on `secret/metadata/...`; granting `read` under `data/` does not implicitly grant `list` on metadata.
 
-Không nên tạo một workload token có toàn bộ quyền `sys`, `token`, KV, Transit và PKI chỉ vì `VaultTemplate` có thể truy cập tất cả các nhóm này. Có thể sử dụng một template cho những thao tác cùng trust boundary, hoặc tách danh tính/workload với policy riêng nếu các tác vụ có mức nhạy cảm khác nhau.
+Never create a single workload token with blanket `sys`, `token`, KV, Transit, and PKI privileges simply because `VaultTemplate` can reach all of them. You can share one template for operations within the same trust boundary, or separate workload identities and policies when tasks carry different sensitivity levels.
 
-## 10. Kết quả, ngoại lệ và độ tin cậy
+## 10. Results, exceptions, and reliability
 
-Một lỗi thiết kế thường gặp là coi mọi lần gọi Vault không trả dữ liệu là "không tìm thấy". Cần phân biệt:
+A common design mistake is treating any Vault call that yields no data as "not found". Distinguish clearly:
 
-| Tình huống | Cách hiểu | Cách xử lý ứng dụng |
+| Situation | Interpretation | Application handling |
 |---|---|---|
-| KV `get` trả `null` | Secret/path không có dữ liệu theo hợp đồng API đó | Trả `Optional.empty()` hoặc báo thiếu cấu hình bắt buộc |
-| KV trả dữ liệu nhưng thiếu key bắt buộc | Secret tồn tại nhưng sai schema | Báo lỗi cấu hình, không tự tạo giá trị nhạy cảm mặc định |
-| `403` hoặc lỗi xác thực | Token, policy, identity hoặc path không hợp lệ | Đưa về lỗi truy cập/cấu hình; không chuyển thành "không tồn tại" |
-| `404` ở endpoint mức thấp | Sai mount/path/engine hoặc resource không có | Kiểm tra path logic và API engine, đặc biệt KV v1/v2 |
-| Timeout, lỗi TLS, kết nối, `429`, `5xx` | Sự cố client, mạng hoặc Vault | Timeout rõ ràng, retry có giới hạn khi phù hợp, metrics |
-| Timeout sau lệnh PKI issue hoặc tạo dynamic creds | Server có thể đã xử lý request dù client chưa nhận response | Xem là kết quả chưa xác định; tránh retry mù tạo thêm tài nguyên |
+| KV `get` returns `null` | Secret/path has no data under that API contract | Return `Optional.empty()` or report missing required configuration |
+| KV returns data but required key is missing | Secret exists but violates schema | Report configuration error; do not fabricate default sensitive values |
+| `403` or authentication error | Invalid token, policy, identity, or path | Surface as access/configuration error; do not convert to "not found" |
+| `404` on low-level endpoint | Wrong mount/path/engine or resource missing | Check logical path and engine API, especially KV v1/v2 |
+| Timeout, TLS error, connection failure, `429`, `5xx` | Client, network, or Vault issue | Explicit timeouts, bounded retries when appropriate, metrics |
+| Timeout after PKI issue or dynamic credential creation | Server may have processed the request even though the client missed the response | Treat as indeterminate outcome; avoid blind retries creating extra resources |
 
-Các ngoại lệ cụ thể phụ thuộc phiên bản Spring Vault và HTTP client. Phân loại ít nhất thành **thiếu dữ liệu**, **từ chối truy cập**, **lỗi cấu hình** và **sự cố tạm thời**; giữ nguyên nguyên nhân gốc để chẩn đoán. Không sử dụng `catch (Exception)` rồi trả `null`/chuỗi rỗng cho mọi tình huống.
+Exact exception types depend on the Spring Vault and HTTP client versions. Classify failures at least into **missing data**, **access denied**, **configuration error**, and **transient failure**, preserving the root cause for diagnostics. Never use `catch (Exception)` to return `null` or an empty string across all situations.
 
-### Timeout, retry, cache
+### Timeouts, retries, and caching
 
-Vì các method của `VaultTemplate` là blocking, độ trễ mạng ảnh hưởng trực tiếp tới luồng đang gọi. Cấu hình thời gian chờ kết nối và phản hồi ở HTTP client; đo p50/p95/p99 latency theo nhóm operations (KV, Transit, PKI) và theo mã lỗi. Chỉ dùng dimension an toàn cho metrics, tránh đặt secret path có chứa thông tin nhạy cảm hoặc payload làm label.
+Because `VaultTemplate` methods are blocking, network latency directly impacts the calling thread. Configure connect and read timeouts on the HTTP client, and measure p50/p95/p99 latency by operation group (KV, Transit, PKI) and status code. Use only safe metric dimensions—avoid using secret paths containing sensitive details or payloads as labels.
 
-- Lệnh **đọc KV** thường có thể retry ngắn khi lỗi tạm thời, với backoff, jitter và tổng thời gian chờ được giới hạn.
-- Lệnh **Transit encrypt/decrypt** và các lệnh có side effect cần xem xét ngữ nghĩa operation và khả năng idempotent trước khi retry.
-- Lệnh **PKI issue**, **token create**, **dynamic credential issue** có thể tạo ra đối tượng/lease mới; timeout không chứng minh server chưa chạy.
-- Cache chỉ nên được dùng khi có yêu cầu rõ về TTL, bảo vệ dữ liệu trong bộ nhớ, vòng đời thu hồi và cách ứng dụng phản ứng khi secret thay đổi.
+- **KV reads** can typically perform brief retries on transient errors with backoff, jitter, and a capped total wait time.
+- **Transit encrypt/decrypt** and calls with side effects require checking operation semantics and idempotency before retrying.
+- **PKI issue**, **token create**, and **dynamic credential issue** can create new objects or leases; a timeout does not prove the server did not execute them.
+- Caching should only be used with explicit requirements for TTL, in-memory data protection, revocation lifecycle, and how the application reacts when a secret changes.
 
-## 11. Kiểm thử cấu trúc các nhóm operations
+## 11. Testing operation group architecture
 
-**Unit test cho adapter:** giả lập `VaultOperations` và nhóm operations được trả về. Xác nhận adapter gọi đúng mount, backend và path; kiểm tra dữ liệu hợp lệ, thiếu dữ liệu và lỗi quyền/timeout. Không cần Vault thật để test logic ánh xạ DTO hoặc quyết định nghiệp vụ.
+**Unit tests for adapters:** mock `VaultOperations` and the returned operation groups. Verify the adapter targets the expected mount, backend, and path; test valid data, missing data, and permission/timeout failures. A live Vault instance is not needed to verify DTO mapping or business decisions.
 
-**Integration test với Vault riêng:** tạo mount KV v2, Transit key và PKI role dành cho bài test; nạp secret giả, tạo policy tối thiểu và thực hiện theo các kịch bản:
+**Integration tests with a dedicated Vault instance:** set up a KV v2 mount, Transit key, and PKI role for tests; seed dummy secrets, create least-privilege policies, and test these scenarios:
 
-1. Dùng `opsForKeyValue("secret", KV_2)` đọc secret có sẵn, sau đó thử path không tồn tại.
-2. Dùng `opsForVersionedKeyValue` xác nhận version; thử ghi CAS sai expected version và quan sát Vault từ chối.
-3. Dùng `opsForTransit` encrypt/decrypt với key cho phép; thử token chỉ có encrypt để xác nhận decrypt bị từ chối.
-4. Cấp chứng chỉ PKI bằng role test, kiểm tra các trường certificate/TTL theo policy role, không lưu private key vào báo cáo test.
-5. Thử token không có quyền `write` KV, path mount sai, token hết hạn và Vault không phản hồi.
+1. Use `opsForKeyValue("secret", KV_2)` to read an existing secret, then try a nonexistent path.
+2. Use `opsForVersionedKeyValue` to verify versions; attempt a CAS write with a mismatched expected version and observe Vault rejecting it.
+3. Use `opsForTransit` to encrypt/decrypt with an allowed key; try an encrypt-only token to confirm decryption is denied.
+4. Issue a PKI certificate using the test role, inspect certificate/TTL fields against role policy, and do not save private keys into test reports.
+5. Test a token lacking KV `write` permission, a wrong mount path, an expired token, and an unresponsive Vault instance.
 
-**Kiểm thử vận hành:** giới hạn timeout để kiểm chứng ứng dụng thoát khỏi request bị treo; kiểm tra số retry, cảnh báo và hệ thống log. Đảm bảo dữ liệu `password`, plaintext Transit, private key PKI và `X-Vault-Token` không xuất hiện trong test output, log hoặc tracing.
+**Operational testing:** enforce tight timeouts to verify the application breaks free from hung requests; verify retry counts, alerts, and logs. Ensure `password` values, Transit plaintext, PKI private keys, and `X-Vault-Token` never appear in test output, logs, or traces.
 
-## 12. Bài thực hành: chọn nhóm thao tác theo yêu cầu
+## 12. Practice exercise: choosing operation groups by requirement
 
-Bạn cần triển khai `ReportingService` với ba yêu cầu:
+You need to implement `ReportingService` with three requirements:
 
-- Đọc `reporting/app` từ KV v2 mount `secret` để lấy địa chỉ dịch vụ phụ trợ.
-- Mã hóa một định danh khách hàng trước khi ghi database bằng Transit key `reporting-fields`.
-- Xin chứng chỉ TLS ngắn hạn từ PKI mount `pki-internal`, role `reporting-service`.
+- Read `reporting/app` from KV v2 mount `secret` to retrieve a downstream service address.
+- Encrypt a customer identifier before writing to the database using Transit key `reporting-fields`.
+- Request a short-lived TLS certificate from PKI mount `pki-internal`, role `reporting-service`.
 
-Hãy tổ chức ba adapter: `ReportingConfigRepository` dùng `VaultKeyValueOperations`; `ReportingFieldCipher` dùng `VaultTransitOperations`; `ReportingCertificateProvider` dùng `VaultPkiOperations`. Mỗi adapter chỉ lộ API nghiệp vụ và kiểm soát những lỗi mà tầng gọi cần biết. Đặt cấu hình endpoint, xác thực workload và TLS của client ở tầng hạ tầng; cấp policy chỉ cho các Vault path thật sự cần thiết.
+Organize three adapters: `ReportingConfigRepository` using `VaultKeyValueOperations`; `ReportingFieldCipher` using `VaultTransitOperations`; `ReportingCertificateProvider` using `VaultPkiOperations`. Each adapter exposes only domain methods and handles errors relevant to callers. Place endpoint configuration, workload authentication, and client TLS in the infrastructure layer; grant policies only for the Vault paths genuinely required.
 
-Sau khi chạy tích hợp, trả lời bốn câu hỏi:
+After running integration tests, answer four questions:
 
-1. Vì sao `opsForKeyValue("secret", KV_2).get("reporting/app")` không cần tiền tố `data/`, còn `read(...)` mức thấp phải dùng đúng API path?
-2. Vì sao `encrypt` thành công không đồng nghĩa cùng token gọi được `decrypt`?
-3. Vì sao chứng chỉ PKI sắp hết hạn không được giải quyết chỉ bằng việc gia hạn token Vault?
-4. Khi một request cấp certificate timeout, vì sao phải kiểm soát retry và theo dõi tài nguyên đã cấp?
+1. Why does `opsForKeyValue("secret", KV_2).get("reporting/app")` omit the `data/` prefix while low-level `read(...)` requires the exact API path?
+2. Why does successful `encrypt` not imply the same token can call `decrypt`?
+3. Why is an expiring PKI certificate not resolved simply by renewing the Vault token?
+4. When a certificate issuance request times out, why must retries be controlled and issued resources tracked?
 
-Nắm được các điểm này, bạn đã có thể dùng `VaultTemplate` như một **cổng truy cập thống nhất** nhưng vẫn giữ đúng semantics, phân quyền và vòng đời riêng của từng nhóm thao tác Spring Vault.
+Once you grasp these points, you can use `VaultTemplate` as a **unified access gateway** while preserving the distinct semantics, authorization boundaries, and lifecycles of every Spring Vault operation group.

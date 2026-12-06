@@ -1,129 +1,129 @@
-# Lộ trình từ kho Maven đầu tiên đến dịch vụ artifact dùng chung
+# Roadmap from Your First Maven Repository to a Shared Artifact Service
 
-## 1. Điểm xuất phát: vì sao cần một dịch vụ artifact?
+## 1. Starting Point: Why Do You Need an Artifact Service?
 
-Trong một dự án Java nhỏ, nhóm có thể chạy Maven, tạo tệp JAR rồi chuyển trực tiếp cho nhóm khác. Cách làm này sớm phát sinh vấn đề: không biết bản JAR nào đang chạy, không thể tái tạo bản phát hành, phụ thuộc vào Internet khi build, khó kiểm soát quyền tải lên và không có nơi lưu bản đã được kiểm thử. Khi nhiều ứng dụng cùng dùng thư viện, **artifact repository** trở thành một thành phần hạ tầng chung của quy trình build và phát hành.
+In a small Java project, a team might run Maven, produce a JAR file, and hand it directly to another team. This approach quickly causes problems: nobody knows which JAR version is running, releases cannot be reproduced, builds depend on Internet connectivity, upload permissions are hard to control, and there is nowhere to keep verified builds. When multiple applications share libraries, an **artifact repository** becomes a shared infrastructure component of the build and release process.
 
-**Sonatype Nexus Repository** giải quyết bài toán đó bằng cách lưu, phân phối và kiểm soát các gói phần mềm theo định dạng mà công cụ phát triển đã hiểu, trước hết là Maven, sau đó có thể mở rộng sang npm và Docker/OCI. Nexus không biên dịch mã nguồn thay cho CI và cũng không thay thế Git: Git quản lý mã nguồn, CI tạo artifact, Nexus quản lý sản phẩm build, còn hệ thống triển khai lấy đúng artifact đã được phê duyệt.
+**Sonatype Nexus Repository** solves that problem by storing, distributing, and controlling software packages in formats development tools already understand—starting with Maven, then optionally expanding to npm and Docker/OCI. Nexus does not compile source code in place of CI, nor does it replace Git: Git manages source code, CI builds artifacts, Nexus manages build outputs, and deployment systems pull the exact approved artifacts.
 
-Mục tiêu của bài là đi từ **một kho Maven dùng được** tới **dịch vụ artifact có nhiều nhóm sử dụng**, có bảo mật, tính ổn định, khả năng khôi phục và quy tắc vận hành rõ ràng.
+The goal of this lesson is to go from **a working Maven repository** to **a multi-team shared artifact service** with security, stability, recoverability, and clear operational rules.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt kho **hosted**, **proxy** và **group** trong Nexus Repository 3, và biết khi nào dùng từng loại.
-- Cấu hình Maven để tải dependency qua Nexus và phát hành JAR vào đúng kho releases/snapshots.
-- Thiết kế lộ trình đưa CI/CD, phân quyền, retention và sao lưu vào dịch vụ dùng chung.
-- Nhận biết các sai lệch thường gặp trong vận hành, kiểm tra bằng bằng chứng và xử lý theo thứ tự hợp lý.
+- Distinguish **hosted**, **proxy**, and **group** repositories in Nexus Repository 3 and know when to use each type.
+- Configure Maven to download dependencies through Nexus and publish JARs into the appropriate releases/snapshots repositories.
+- Design a roadmap to bring CI/CD, access control, retention, and backups into a shared service.
+- Recognize common operational deviations, verify them with evidence, and troubleshoot in a logical order.
 
-## 2. Kiến trúc đích và các nguyên tắc thiết kế
+## 2. Target Architecture and Design Principles
 
-### 2.1. Artifact và tọa độ Maven
+### 2.1. Artifacts and Maven Coordinates
 
-Một Maven artifact thường được nhận diện bằng bộ tọa độ **groupId:artifactId:version**. Ví dụ:
+A Maven artifact is normally identified by the coordinate tuple **groupId:artifactId:version**. For example:
 
 ~~~text
 com.example.platform:billing-client:1.4.0
 com.example.platform:billing-client:1.5.0-SNAPSHOT
 ~~~
 
-Bản `1.4.0` là bản phát hành ổn định; bản kết thúc bằng `-SNAPSHOT` phục vụ vòng lặp phát triển. Ngoài tệp JAR, Maven thường cần tệp POM, metadata, checksum và có thể có sources hoặc Javadoc. Chỉ sao chép riêng một JAR vào thư mục chia sẻ không tạo ra một Maven repository đúng nghĩa.
+Version `1.4.0` is a stable release; versions ending in `-SNAPSHOT` serve the development loop. Besides the JAR file, Maven typically requires a POM file, metadata, checksums, and optionally sources or Javadoc. Simply copying a standalone JAR into a shared folder does not create a proper Maven repository.
 
-Một artifact dùng chung cần có tối thiểu: tọa độ duy nhất, nội dung có thể tải lại, nguồn gốc build, phiên bản, mức độ tin cậy và chính sách lưu giữ. **Không ghi đè bản release đã phát hành** là quy tắc quan trọng: cùng một tọa độ phiên bản phải dẫn tới cùng nội dung theo thời gian.
+A shared artifact needs at minimum: unique coordinates, re-downloadable content, build provenance, versioning, trust status, and a retention policy. **Never overwriting a published release** is a critical rule: the same version coordinates must resolve to the same content over time.
 
-### 2.2. Ba loại repository
+### 2.2. Three Repository Types
 
-| Loại kho | Vai trò | Ví dụ |
+| Repository type | Role | Examples |
 | --- | --- | --- |
-| **Hosted** | Nexus lưu artifact do tổ chức phát hành lên | maven-releases, maven-snapshots, npm-hosted, docker-hosted |
-| **Proxy** | Nexus tải và cache artifact từ upstream theo yêu cầu | maven-central, npm-proxy, docker-hub-proxy |
-| **Group** | Cung cấp một URL đọc thống nhất cho nhiều hosted/proxy cùng định dạng | maven-public, npm-group, docker-group |
+| **Hosted** | Nexus stores artifacts published by the organization | maven-releases, maven-snapshots, npm-hosted, docker-hosted |
+| **Proxy** | Nexus fetches and caches artifacts from upstream on demand | maven-central, npm-proxy, docker-hub-proxy |
+| **Group** | Provides a single unified read URL across multiple hosted/proxy repos of the same format | maven-public, npm-group, docker-group |
 
-Group là **điểm đọc**, không phải nơi Maven deploy hoặc Docker push trực tiếp. Pipeline phải phát hành tới **hosted repository** thích hợp. Group chỉ kết hợp các thành viên cùng định dạng, và thứ tự thành viên có thể ảnh hưởng việc chọn artifact khi tồn tại bản trùng nhau.
+A group is a **read point**, not a destination for Maven `deploy` or Docker `push` directly. Pipelines must publish to the appropriate **hosted repository**. A group only combines members of the same format, and member ordering can affect artifact selection when duplicates exist.
 
 ~~~mermaid
 flowchart LR
-  Dev["Lập trình viên / CI"] -->|"Resolve dependencies"| G["maven-public (group)"]
+  Dev["Developers / CI"] -->|"Resolve dependencies"| G["maven-public (group)"]
   G --> R["maven-releases (hosted)"]
   G --> S["maven-snapshots (hosted)"]
   G --> P["maven-central (proxy)"]
   P --> C["Maven Central (upstream)"]
   CI["CI publish"] -->|"Release"| R
   CI -->|"Snapshot"| S
-  App["CI/CD hoặc ứng dụng khác"] -->|"Resolve phiên bản đã chọn"| G
+  App["CI/CD or other apps"] -->|"Resolve selected version"| G
 ~~~
 
-Trong ví dụ này, nhóm ứng dụng chỉ cần nhớ URL của `maven-public` để tải dependency; riêng pipeline phát hành biết URL `maven-releases` và `maven-snapshots`.
+In this example, application teams only need to know the `maven-public` URL to download dependencies; only release pipelines need to know the `maven-releases` and `maven-snapshots` URLs.
 
-### 2.3. Ranh giới trách nhiệm
+### 2.3. Responsibility Boundaries
 
-| Thành phần | Chịu trách nhiệm chính |
+| Component | Primary responsibility |
 | --- | --- |
-| Git | Lưu source, lịch sử thay đổi, nhãn phát hành |
-| Build tool (Maven/npm/Docker) | Tạo và đóng gói artifact |
-| CI/CD | Kiểm thử, cấp phiên bản, phát hành và ghi nhận bằng chứng build |
-| Nexus | Lưu trữ, phân phối, cache, phân quyền, thực thi chính sách kho |
-| Runtime/deployment | Chạy đúng phiên bản artifact đã được lựa chọn |
+| Git | Stores source code, change history, release tags |
+| Build tools (Maven/npm/Docker) | Builds and packages artifacts |
+| CI/CD | Runs tests, assigns versions, publishes, and records build evidence |
+| Nexus | Stores, distributes, caches, enforces permissions, and applies repository policies |
+| Runtime/deployment | Runs the exact selected artifact version |
 
-Nexus không tự bảo đảm một gói là an toàn. Kiểm tra lỗ hổng, SBOM, ký artifact, phê duyệt và chặn gói không đạt chuẩn cần được thiết kế như các kiểm soát riêng; khả năng tích hợp sẵn tùy phiên bản, bản quyền và công cụ đang sử dụng.
+Nexus does not automatically guarantee a package is safe. Vulnerability scanning, SBOMs, artifact signing, approvals, and blocking non-compliant packages must be designed as separate controls; built-in integration options depend on version, licensing, and tools in use.
 
-## 3. Lộ trình triển khai theo từng cột mốc
+## 3. Milestone-Based Implementation Roadmap
 
-Một lộ trình thực tế có thể chia thành năm giai đoạn. Mỗi giai đoạn có **đầu ra kiểm chứng được**, thay vì chỉ tính là hoàn thành khi giao diện Nexus đã mở được.
+A practical roadmap can be divided into five phases. Each phase has **verifiable outputs**, rather than counting completion as simply opening the Nexus UI.
 
-| Giai đoạn | Việc cần làm | Điều kiện hoàn thành |
+| Phase | Tasks | Completion criteria |
 | --- | --- | --- |
-| **0. Xác định nhu cầu** | Xác định nhóm sử dụng, định dạng gói, nhịp build, nhu cầu lưu giữ, mô hình mạng | Có danh sách producer/consumer và chuẩn tọa độ, phiên bản, URL |
-| **1. Maven đầu tiên** | Tạo hosted releases/snapshots, proxy Maven Central, group đọc và cấu hình Maven | Một thư viện được deploy; ứng dụng khác tải được qua group |
-| **2. Dùng chung có kiểm soát** | TLS, DNS, tài khoản dịch vụ, quyền đọc/ghi, tiêu chuẩn phát hành | Nhóm thứ hai onboard mà không dùng tài khoản admin |
-| **3. Tích hợp delivery** | CI publish tự động, kiểm thử, khóa release, provenance, retention, giám sát | Commit/tag phù hợp tạo đúng artifact và được kiểm soát |
-| **4. Dịch vụ đa định dạng, tin cậy** | Bổ sung npm/Docker, năng lực lưu trữ, sao lưu/khôi phục, kịch bản sự cố | Phục hồi thử thành công và có quy trình hỗ trợ các nhóm |
+| **0. Identify needs** | Identify consuming teams, package formats, build cadence, retention needs, network model | Producer/consumer inventory and standards for coordinates, versions, and URLs |
+| **1. First Maven setup** | Create hosted releases/snapshots, Maven Central proxy, read group, and Maven config | One library deployed; another application downloads it via the group |
+| **2. Controlled sharing** | TLS, DNS, service accounts, read/write permissions, release standards | A second team onboarded without using admin credentials |
+| **3. Delivery integration** | Automated CI publish, testing, release locking, provenance, retention, monitoring | Valid commits/tags produce proper controlled artifacts |
+| **4. Reliable multi-format service** | Add npm/Docker, storage sizing, backup/recovery, incident playbooks | Restore test passed and team support process in place |
 
-Các cột mốc có thể triển khai dần, nhưng nên thiết kế **quy tắc đặt tên và phân quyền** từ đầu để tránh phải đổi URL hoặc di chuyển artifact khi số lượng nhóm tăng.
+Milestones can roll out incrementally, but design **naming and permission conventions** upfront to avoid changing URLs or migrating artifacts as team counts grow.
 
-## 4. Giai đoạn 0 — Chuẩn bị trước khi mở Nexus
+## 4. Phase 0 — Preparation Before Opening Nexus
 
-Trả lời những câu hỏi sau bằng số liệu hoặc quyết định rõ ràng:
+Answer the following questions with concrete numbers or clear decisions:
 
-1. **Ai tạo artifact?** Ví dụ: pipeline của nhóm nền tảng phát hành `com.example.platform:billing-client`.
-2. **Ai tải artifact?** Có nhóm nội bộ, runner CI, hệ thống triển khai hoặc người dùng bên ngoài hay không?
-3. **Định dạng và tần suất?** Maven đang là ưu tiên; npm và Docker sẽ mở rộng sau. Xác định số build/ngày và kích thước trung bình.
-4. **Cần giữ bao lâu?** SNAPSHOT có thể dọn theo thời gian sử dụng; release đang phục vụ production phải được bảo vệ.
-5. **Mục tiêu dịch vụ?** Xác định RPO (mất dữ liệu tối đa chấp nhận được), RTO (thời gian khôi phục tối đa), dung lượng và tăng trưởng.
-6. **Nexus được đặt ở đâu?** Nên có DNS ổn định, HTTPS hợp lệ, kho lưu trữ bền vững, backup và đường mạng từ runner.
+1. **Who produces artifacts?** Example: the platform team's pipeline publishes `com.example.platform:billing-client`.
+2. **Who downloads artifacts?** Are there internal teams, CI runners, deployment systems, or external users?
+3. **Formats and frequency?** Maven is the immediate priority; npm and Docker will follow later. Estimate builds/day and average size.
+4. **How long to retain?** SNAPSHOTs can be cleaned up by usage age; releases serving production must be protected.
+5. **Service targets?** Define RPO (maximum acceptable data loss), RTO (maximum recovery time), disk capacity, and growth.
+6. **Where is Nexus hosted?** Needs stable DNS, valid HTTPS, durable storage, backups, and network reachability from runners.
 
-Ví dụ quy ước ban đầu:
+Example initial conventions:
 
-| Hạng mục | Quy ước minh họa |
+| Item | Illustrative convention |
 | --- | --- |
-| DNS chung | https://nexus.example.internal |
-| Kho release | maven-releases |
-| Kho snapshot | maven-snapshots |
-| Proxy Maven Central | maven-central |
-| Group tải dependency | maven-public |
-| GroupId nội bộ | com.example.platform |
-| Nguyên tắc phiên bản | Phiên bản release bất biến; bản phát triển kết thúc bằng -SNAPSHOT |
-| Chủ sở hữu dịch vụ | Nhóm platform/devops; nhóm ứng dụng sở hữu artifact mình phát hành |
+| Shared DNS | https://nexus.example.internal |
+| Release repository | maven-releases |
+| Snapshot repository | maven-snapshots |
+| Maven Central proxy | maven-central |
+| Dependency download group | maven-public |
+| Internal GroupId | com.example.platform |
+| Versioning rule | Release versions are immutable; development versions end in -SNAPSHOT |
+| Service ownership | Platform/DevOps team; application teams own the artifacts they publish |
 
-Các địa chỉ thuộc miền `example.internal` trong bài chỉ là mẫu; khi triển khai phải thay bằng hostname thực tế có DNS và chứng chỉ TLS phù hợp.
+Addresses under `example.internal` in this lesson are samples only; during deployment, replace them with real hostnames backed by DNS and valid TLS certificates.
 
-## 5. Giai đoạn 1 — Tạo kho Maven đầu tiên
+## 5. Phase 1 — Creating Your First Maven Repositories
 
-### 5.1. Chuẩn bị Nexus
+### 5.1. Preparing Nexus
 
-Dùng bản **Nexus Repository 3** phù hợp với tổ chức và kiểm tra yêu cầu triển khai của bản đang sử dụng. Với môi trường vận hành dài hạn, cần có lưu trữ bền vững cho blob store và dữ liệu metadata, tài khoản quản trị riêng, kết nối HTTPS qua Nexus hoặc reverse proxy, giám sát dung lượng và quy trình nâng cấp.
+Use a **Nexus Repository 3** release suitable for your organization and check the deployment requirements of your version. For long-term operations, ensure durable storage for blob stores and metadata, a dedicated admin account, HTTPS via Nexus or a reverse proxy, disk monitoring, and an upgrade procedure.
 
-Sau khi cài đặt và đổi mật khẩu quản trị ban đầu, vào phần quản lý **Repositories** để tạo các repository. Tên menu và lựa chọn cụ thể có thể khác nhau giữa phiên bản/phân phối. Chọn định dạng **maven2** cho cả bốn kho dưới đây:
+After installing and changing the initial admin password, navigate to **Repositories** management to create repositories. Exact menu names and options may vary across versions/distributions. Select the **maven2** format for all four repositories below:
 
-| Tên | Loại | Thiết lập cốt lõi |
+| Name | Type | Core settings |
 | --- | --- | --- |
 | maven-releases | hosted | Version policy **Release**, deployment policy **Disable redeploy** |
-| maven-snapshots | hosted | Version policy **Snapshot**; cho phép publish snapshot theo quy định |
-| maven-central | proxy | Remote storage là Maven Central qua HTTPS; cache có cấu hình phù hợp |
-| maven-public | group | Chứa maven-releases, maven-snapshots và maven-central |
+| maven-snapshots | hosted | Version policy **Snapshot**; allow snapshot publishing per policy |
+| maven-central | proxy | Remote storage set to Maven Central over HTTPS; appropriate cache config |
+| maven-public | group | Contains maven-releases, maven-snapshots, and maven-central |
 
-Một số cài đặt có lựa chọn **Mixed**. Ở quy mô nhóm, tách release và snapshot thường giúp triển khai quyền, cleanup và hạn chế ghi đè rõ ràng hơn. Không nên bật redeploy cho release chỉ để khắc phục lỗi version; hãy xuất bản phiên bản mới.
+Some setups offer a **Mixed** option. At multi-team scale, separating releases and snapshots makes permissions, cleanup, and overwrite restrictions much clearer. Never enable redeploy on releases just to fix a versioning mistake; publish a new version instead.
 
-Các URL điển hình:
+Typical URLs:
 
 ~~~text
 https://nexus.example.internal/repository/maven-releases/
@@ -132,9 +132,9 @@ https://nexus.example.internal/repository/maven-central/
 https://nexus.example.internal/repository/maven-public/
 ~~~
 
-### 5.2. Cấu hình Maven tải dependency qua group
+### 5.2. Configuring Maven to Download Dependencies via Group
 
-Maven đọc **settings.xml** của người dùng hoặc một tệp riêng mà CI chỉ định bằng `-s`. Ví dụ tệp `.mvn/ci-settings.xml` chứa cấu hình chung cho dự án:
+Maven reads a user's **settings.xml** or a dedicated file specified to CI with `-s`. Example `.mvn/ci-settings.xml` containing shared project configuration:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -166,18 +166,18 @@ Maven đọc **settings.xml** của người dùng hoặc một tệp riêng mà
 </settings>
 ~~~
 
-**Giải thích cấu hình:**
+**Configuration breakdown:**
 
-- `mirrorOf=*` đưa việc resolve repository của Maven qua group. Điều này chỉ phù hợp khi group/proxy có thể cung cấp tất cả repository được dự án yêu cầu; repository đặc biệt cần cấu hình riêng thay vì vô tình chặn đường tải.
-- `nexus-maven-public` là server ID dùng cho xác thực **tải xuống** nếu không cho phép anonymous read. Nếu cho phép đọc ẩn danh, có thể bỏ thông tin đăng nhập đọc.
-- Hai server ID còn lại khớp với khai báo **distributionManagement** để xác thực **phát hành**; dùng tài khoản có quyền upload tới đúng hosted repository.
-- Các biến môi trường trong settings được cấp từ nơi quản lý secrets của CI hoặc phiên làm việc được ủy quyền; không commit mật khẩu thật vào Git và không ghi thông tin xác thực vào log.
+- `mirrorOf=*` routes Maven repository resolution through the group. This is only suitable when the group/proxy can serve every repository required by the project; special-case repositories need explicit configuration rather than accidentally blocking download paths.
+- `nexus-maven-public` is the server ID used for **download** authentication if anonymous read is disabled. If anonymous read is allowed, read credentials can be omitted.
+- The other two server IDs match **distributionManagement** declarations for **publish** authentication; use an account authorized to upload to the exact hosted repositories.
+- Environment variables in settings are injected from CI secret management or an authorized session; never commit real passwords to Git and never print credentials in logs.
 
-**Maven mirror xử lý dependency resolution**, còn địa chỉ deploy phải được khai báo riêng. Không trỏ `distributionManagement` vào `maven-public`.
+**Maven mirrors handle dependency resolution**, whereas deploy destinations must be declared separately. Do not point `distributionManagement` to `maven-public`.
 
-### 5.3. Cấu hình POM để publish đúng kho
+### 5.3. Configuring the POM to Publish to the Right Repository
 
-Trong tệp **pom.xml** của dự án thư viện:
+In the library project's **pom.xml**:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -202,15 +202,15 @@ Trong tệp **pom.xml** của dự án thư viện:
 </project>
 ~~~
 
-Đây là POM rút gọn để minh họa tọa độ và đích phát hành. Dự án thực tế còn khai báo compiler, dependencies, kiểm thử và plugin cần thiết. Maven dựa trên hậu tố phiên bản: `1.5.0-SNAPSHOT` được deploy tới `snapshotRepository`, còn `1.5.0` tới `repository`.
+This is an abbreviated POM to illustrate coordinates and publish targets. Real projects also declare compilers, dependencies, tests, and required plugins. Maven inspects the version suffix: `1.5.0-SNAPSHOT` deploys to `snapshotRepository`, while `1.5.0` deploys to `repository`.
 
-Chạy từ môi trường có quyền truy cập Nexus và đã cấp biến môi trường phù hợp:
+Run from an environment with Nexus connectivity and appropriate environment variables set:
 
 ~~~bash
 mvn -B -ntp -s .mvn/ci-settings.xml clean deploy
 ~~~
 
-Lệnh chạy lifecycle bao gồm build, test (nếu cấu hình) rồi deploy. Cần kiểm tra lệnh kết thúc thành công và artifact xuất hiện tại hosted repository tương ứng. Một ứng dụng khác có thể khai báo dependency:
+The command runs lifecycle phases including build, test (if configured), and deploy. Verify the command succeeds and the artifact appears in the corresponding hosted repository. Another application can then declare the dependency:
 
 ~~~xml
 <dependency>
@@ -220,97 +220,97 @@ Lệnh chạy lifecycle bao gồm build, test (nếu cấu hình) rồi deploy. 
 </dependency>
 ~~~
 
-Ứng dụng dùng cùng mirror group để resolve. Với bản snapshot, metadata và cơ chế cập nhật cache của Maven quyết định thời điểm nhìn thấy bản mới; khi điều tra một sự cố cache cụ thể có thể dùng `mvn -U` để yêu cầu kiểm tra bản cập nhật. Không dùng lệnh này như biện pháp chữa mọi lỗi tải dependency.
+The consuming application uses the same group mirror to resolve. For snapshots, Maven's metadata and cache update interval determine when new builds become visible; when investigating a specific cache issue, you can use `mvn -U` to force update checks. Do not treat this flag as a cure-all for every dependency download error.
 
-### 5.4. Phép thử hoàn thành giai đoạn 1
+### 5.4. Phase 1 Completion Test
 
-Kiểm chứng đường đi trọn vẹn bằng hai dự án hoặc hai môi trường Maven độc lập:
+Verify the full path with two independent Maven projects or environments:
 
-1. Dự án **producer** có phiên bản `1.5.0-SNAPSHOT`, chạy `clean deploy` thành công và thấy POM/JAR trong `maven-snapshots`.
-2. Dự án **consumer** dùng dependency trên, tải được thông qua `maven-public` với Maven cache local sạch.
-3. Chuyển producer sang một phiên bản release mới, publish vào `maven-releases` và kiểm tra hành vi từ chối ghi đè phiên bản release cũ.
-4. Ngắt đường tải trực tiếp Maven Central đối với máy thử nghiệm (nếu môi trường cho phép) và xác nhận dependency đã có trong proxy cache vẫn được phục vụ. **Cache không đồng nghĩa có thể chạy offline với mọi dependency chưa từng tải.**
+1. The **producer** project at version `1.5.0-SNAPSHOT` runs `clean deploy` successfully and its POM/JAR appear in `maven-snapshots`.
+2. The **consumer** project using that dependency downloads it through `maven-public` with a clean local Maven cache.
+3. Switch producer to a new release version, publish to `maven-releases`, and verify attempts to overwrite an existing release are rejected.
+4. Cut direct Maven Central access for the test machine (if the environment permits) and confirm dependencies already in the proxy cache are still served. **Caching does not mean running offline works for dependencies never downloaded before.**
 
-Đầu ra là URL đọc ổn định, hai URL phát hành và một ví dụ producer-consumer đã kiểm chứng. Khi đó kho Maven đã thật sự có ích cho nhóm phát triển.
+Outputs are one stable read URL, two publish URLs, and a verified producer-consumer example. At this point, the Maven repository is genuinely useful to development teams.
 
-## 6. Giai đoạn 2 — Chuyển từ kho của một nhóm sang dịch vụ dùng chung
+## 6. Phase 2 — Moving from One Team's Repository to a Shared Service
 
-### 6.1. Chuẩn hóa danh tính, quyền và kết nối
+### 6.1. Standardizing Identities, Permissions, and Connectivity
 
-Dịch vụ dùng chung phải loại bỏ việc truyền tài khoản admin cho mỗi pipeline. Thiết lập vai trò theo nhu cầu thực tế, sử dụng người dùng/nhóm ngoài Nexus (ví dụ LDAP/SSO) nếu phiên bản, chính sách và hạ tầng hỗ trợ. Chỉ cấp quyền cho đúng định dạng, repository và thao tác cần thiết.
+A shared service must eliminate passing admin accounts to every pipeline. Define roles matching real needs, leveraging external users/groups (such as LDAP/SSO) if supported by version, policy, and infrastructure. Grant permissions strictly for the required format, repository, and actions.
 
-| Vai trò | Quyền cần thiết | Không cần |
+| Role | Required permissions | Not needed |
 | --- | --- | --- |
-| Consumer / runner build | Đọc các hosted/proxy/group được phép | Publish hoặc thay chính sách kho |
-| CI publisher của nhóm A | Đọc dependency; tạo/upload artifact trong hosted được cấp | Ghi vào kho nhóm B, xóa release |
-| Maintainer / release engineer | Duyệt và thực hiện công việc phát hành được ủy quyền | Toàn quyền quản trị nền tảng |
-| Nexus administrator | Quản lý repository, blob store, backup, cấu hình dịch vụ | Sử dụng hàng ngày để build ứng dụng |
+| Consumer / build runner | Read approved hosted/proxy/group repositories | Publish or change repository policies |
+| Team A CI publisher | Read dependencies; create/upload artifacts in granted hosted repo | Write to Team B's repo, delete releases |
+| Maintainer / release engineer | Approve and execute authorized release tasks | Full platform admin rights |
+| Nexus administrator | Manage repositories, blob stores, backups, service config | Daily use for building applications |
 
-**Quyền xóa và quyền thay deployment policy** cần hạn chế mạnh hơn quyền upload. Với release bất biến, tài khoản CI chỉ nên được cấp quyền cần để publish một phiên bản mới; không dùng chung tài khoản với quyền quản trị. Tùy phiên bản Nexus, tên privilege/role và mức độ phân tách quyền có thể khác nhau: kiểm tra các thao tác thực tế bằng tài khoản thử trước khi đưa vào sản xuất.
+**Delete permissions and deployment-policy modification rights** must be restricted far more tightly than upload permissions. For immutable releases, CI accounts should only get permissions needed to publish a new version; never share accounts with admin privileges. Depending on Nexus version, privilege/role names and permission granularity may differ: verify actual operations using test accounts before production rollout.
 
-Hạ tầng mạng tối thiểu: DNS ổn định, TLS hợp lệ với runner và máy trạm, kiểm soát inbound/outbound, kho dữ liệu có đủ dung lượng và log truy cập/audit phù hợp. Nếu Nexus đứng sau reverse proxy, phải bảo đảm URL bên ngoài, header chuyển tiếp, giới hạn upload và timeout phù hợp với artifact lớn.
+Minimum network infrastructure: stable DNS, valid TLS for runners and workstations, inbound/outbound controls, sufficiently sized storage, and appropriate access/audit logs. If Nexus sits behind a reverse proxy, verify external URLs, forwarded headers, upload size limits, and timeouts handle large artifacts.
 
-### 6.2. Ban hành hợp đồng sử dụng cho các nhóm
+### 6.2. Publishing a Service Usage Contract for Teams
 
-Công bố một trang hướng dẫn ngắn gồm:
+Publish a concise guide covering:
 
-- **URL đọc chuẩn** theo định dạng, ví dụ Maven dùng `/repository/maven-public/`.
-- **Quy tắc đặt tên**: namespace `groupId`, owner, phiên bản, tag, nguồn mã và pipeline tạo artifact.
-- **URL ghi** cho từng loại artifact; bản release không được overwrite và không đổi nội dung sau khi phát hành.
-- **Cách xin quyền** qua nhóm sở hữu dịch vụ; secret nằm trong CI secret manager, có quy trình thu hồi/luân chuyển.
-- **Retention** tách snapshot và release; đường liên hệ khi cần khôi phục hoặc điều tra một gói.
-- **Trách nhiệm của producer**: build ổn định, kiểm thử, lưu thông tin commit và công bố các breaking change.
+- **Standard read URLs** per format, e.g., Maven uses `/repository/maven-public/`.
+- **Naming conventions:** `groupId` namespaces, owners, versions, tags, source repos, and producing pipelines.
+- **Write URLs** for each artifact type; releases cannot be overwritten and never change content after publication.
+- **How to request access** via the service-owning team; secrets reside in CI secret managers with revocation/rotation procedures.
+- **Retention** separating snapshots and releases; contact path for restoring or investigating a package.
+- **Producer responsibilities:** stable builds, testing, recording commit info, and announcing breaking changes.
 
-Ví dụ thay đổi hành vi: trước đây mỗi nhóm sửa `pom.xml` để thêm URL tải thư viện từ một máy cá nhân; sau khi dùng dịch vụ, máy trạm và CI resolve qua group thống nhất, còn pipeline phát hành tới hosted repository theo quyền đã cấp.
+Example behavior shift: previously, each team edited `pom.xml` to add download URLs pointing to individual machines; with the shared service, workstations and CI resolve through the unified group, while pipelines publish to hosted repositories under granted permissions.
 
-### 6.3. Onboarding theo nhóm thử nghiệm
+### 6.3. Onboarding via a Pilot Team
 
-Chọn một thư viện nội bộ ít rủi ro, có một producer và ít nhất hai consumer. Với mỗi consumer, kiểm tra đường truy cập, truststore/chứng chỉ, settings, credential đọc và hiện tượng cache. Khi thêm nhóm, không đổi các tọa độ Maven đang được dùng để tránh kéo theo sửa mã nguồn không cần thiết.
+Pick a low-risk internal library with one producer and at least two consumers. For each consumer, verify network paths, truststores/certificates, settings, read credentials, and caching behavior. When onboarding teams, keep existing Maven coordinates unchanged to avoid unnecessary source code edits.
 
-Không nên di chuyển hàng loạt mọi artifact cũ trong một bước. Cần thống kê bản nào còn được sử dụng, bản nào có thể được build lại có kiểm soát, bản nào cần giữ nguyên byte và checksum. Việc chuyển kho phải có ánh xạ tọa độ rõ ràng và kế hoạch quay lại nếu dependency resolution bị gián đoạn.
+Do not migrate all legacy artifacts in one big bang. Inventory which versions are still actively used, which can be rebuilt cleanly under control, and which must retain exact bytes and checksums. Migrations must have explicit coordinate mappings and a fallback plan if dependency resolution breaks.
 
-## 7. Giai đoạn 3 — Tích hợp CI/CD và bảo đảm đường phát hành
+## 7. Phase 3 — CI/CD Integration and Securing the Release Path
 
-### 7.1. Từ lệnh thủ công sang pipeline
+### 7.1. From Manual Commands to Pipelines
 
-Một pipeline Maven khả dụng thường đi qua các bước sau:
+A workable Maven pipeline typically follows these steps:
 
 ~~~mermaid
 flowchart TD
-  A["Commit hoặc tag"] --> B["Checkout và xác định phiên bản"]
-  B --> C["Resolve dependency qua Nexus group"]
+  A["Commit or tag"] --> B["Check out and determine version"]
+  B --> C["Resolve dependencies via Nexus group"]
   C --> D["Build + unit/integration tests"]
-  D --> E{"Kiểm tra chất lượng đạt?"}
-  E -->|"Không"| F["Dừng, ghi log và báo lỗi"]
-  E -->|"Có"| H{"Loại phiên bản"}
-  H -->|"SNAPSHOT"| S["Publish vào maven-snapshots"]
-  H -->|"Release"| R["Publish vào maven-releases"]
-  S --> V["Xác minh artifact và metadata"]
+  D --> E{"Quality checks passed?"}
+  E -->|"No"| F["Stop, log, and report failure"]
+  E -->|"Yes"| H{"Version type"}
+  H -->|"SNAPSHOT"| S["Publish to maven-snapshots"]
+  H -->|"Release"| R["Publish to maven-releases"]
+  S --> V["Verify artifact and metadata"]
   R --> V
-  V --> K["Triển khai theo artifact/version đã lưu"]
+  V --> K["Deploy using saved artifact/version"]
 ~~~
 
-Trong CI, cấu hình Maven `-s .mvn/ci-settings.xml` có thể được commit nếu tệp chỉ tham chiếu tới biến môi trường; username/password thực tế được inject dưới dạng secrets. Khóa/tag phát hành và quyền deploy cần bảo vệ ở hệ thống CI. Nếu CI và mạng hỗ trợ, giới hạn quyền publish theo nhánh/tag đáng tin cậy.
+In CI, a Maven config `-s .mvn/ci-settings.xml` can be committed if it only references environment variables; actual usernames/passwords are injected as secrets. Release branches/tags and deploy rights must be protected in the CI system. Where CI and networking support it, restrict publish rights to trusted branches/tags.
 
-Có hai rủi ro cần giải quyết sớm:
+Two risks to address early:
 
-- **Build lại sau khi phê duyệt** có thể tạo ra byte khác (dependency động, timestamp, môi trường). Phát hành artifact đã qua kiểm thử và triển khai theo đúng tọa độ/checksum; không dựng lại một bản mới chỉ vì chuyển môi trường.
-- **Ghi đè release** làm mất khả năng truy xuất. Tạo phiên bản mới khi có thay đổi, và giữ dấu vết từ commit tới pipeline run, artifact và môi trường triển khai.
+- **Rebuilding after approval** can yield different bytes (dynamic dependencies, timestamps, environment). Publish the tested artifact and deploy by exact coordinates/checksum; do not build a new artifact just because you are moving environments.
+- **Overwriting releases** destroys traceability. Bump to a new version whenever changes occur, and preserve the trail from commit to pipeline run, artifact, and deployment environment.
 
-Với bản snapshot, nhiều build có thể chia sẻ cùng version logic nhưng Maven triển khai các snapshot được gắn timestamp và metadata theo cấu hình. Điều này phục vụ phát triển; không nên dùng một tọa độ snapshot trôi nổi làm tham chiếu cố định cho môi trường production.
+For snapshots, multiple builds can share a logical version while Maven deploys timestamped snapshots and metadata per configuration. This supports development; never use a floating snapshot coordinate as a fixed reference for production.
 
-### 7.2. Ví dụ quy tắc pipeline tối thiểu
+### 7.2. Example Minimum Pipeline Rules
 
-| Tín hiệu đầu vào | Yêu cầu | Kết quả |
+| Trigger signal | Requirement | Result |
 | --- | --- | --- |
-| Pull request | Resolve từ group; build và test | Không publish release |
-| Merge nhánh phát triển | POM là phiên bản SNAPSHOT và test đạt | Publish snapshot nếu chính sách cho phép |
-| Tag phát hành đã được bảo vệ | POM là phiên bản release tương ứng, test/quality gate đạt | Publish một lần vào maven-releases |
-| Deploy lên staging/production | Có tọa độ và checksum của bản được chọn | Tải đúng artifact, ghi nhận phiên bản triển khai |
+| Pull request | Resolve from group; build and test | Do not publish release |
+| Merge to development branch | POM has SNAPSHOT version and tests pass | Publish snapshot if policy permits |
+| Protected release tag | POM matches release version; tests/quality gates pass | Publish once to maven-releases |
+| Deploy to staging/production | Selected artifact coordinates and checksum recorded | Pull exact artifact, record deployed version |
 
-Những quy tắc này có thể diễn đạt bằng Jenkins, GitLab CI, GitHub Actions hoặc hệ thống tương đương. CI chỉ quyết định **khi nào** được publish; Nexus thực thi **tài khoản nào** được ghi và **kho nào** tiếp nhận gói.
+These rules can be expressed in Jenkins, GitLab CI, GitHub Actions, or equivalent systems. CI decides **when** publishing happens; Nexus enforces **which account** may write and **which repository** accepts the package.
 
-Một ví dụ logic ở mức nền tảng:
+A platform-level logic example:
 
 ~~~text
 if pull_request:
@@ -326,51 +326,51 @@ else:
     stop_with_clear_reason()
 ~~~
 
-Đây là mã giả về điều kiện vận hành, không phải cú pháp triển khai sẵn của một CI cụ thể.
+This is pseudocode illustrating operational conditions, not ready-to-run syntax for a specific CI tool.
 
-### 7.3. Nguồn gốc và tính toàn vẹn
+### 7.3. Provenance and Integrity
 
-Mỗi artifact quan trọng nên truy được tới commit SHA, repository nguồn, job/run ID, phiên bản công cụ build, thời điểm publish, kết quả kiểm thử và checksum. Có thể bổ sung SBOM, chữ ký và quét lỗ hổng theo yêu cầu tổ chức. Những thông tin này có thể được ghi trong metadata/POM, hệ thống CI hoặc sổ đăng ký phát hành; không giả định Nexus tự thu thập đầy đủ mọi trường.
+Every important artifact should trace back to its commit SHA, source repository, job/run ID, build tool versions, publish timestamp, test results, and checksum. Add SBOMs, signatures, and vulnerability scans per organizational requirements. This data can be recorded in metadata/POMs, the CI system, or a release registry; do not assume Nexus collects all fields automatically.
 
-Nguyên tắc triển khai an toàn: **xây dựng một lần, đánh giá artifact đó, rồi triển khai chính artifact đó**. Nếu cần đưa một bản từ môi trường thử nghiệm sang môi trường production, quy trình phải bảo toàn nội dung và nguồn gốc; khả năng staging/promotion tự động phụ thuộc phiên bản Nexus và công cụ bổ trợ.
+Safe deployment principle: **build once, evaluate that artifact, then deploy that exact artifact**. When promoting a build from test environments to production, the process must preserve content and provenance; automated staging/promotion capabilities depend on the Nexus version and supporting tools.
 
-## 8. Giai đoạn 4 — Mở rộng sang npm và Docker
+## 8. Phase 4 — Expanding to npm and Docker
 
-Khi Maven đã ổn định, cùng một dịch vụ Nexus có thể dùng cho các hệ sinh thái khác. Mỗi định dạng có protocol và xác thực riêng; không áp dụng nguyên xi thiết lập Maven.
+Once Maven is stable, the same Nexus service can serve other ecosystems. Each format has its own protocol and authentication; do not copy Maven settings verbatim.
 
-### 8.1. npm: hosted, proxy, group
+### 8.1. npm: Hosted, Proxy, Group
 
-Một bố cục thường dùng:
+A common layout:
 
-| Repository | Loại | Dùng cho |
+| Repository | Type | Used for |
 | --- | --- | --- |
-| npm-hosted | hosted | Package nội bộ do nhóm publish |
-| npm-proxy | proxy | Cache registry npm upstream |
-| npm-group | group | Registry chung để `npm install` |
+| npm-hosted | hosted | Internal packages published by teams |
+| npm-proxy | proxy | Caching the upstream npm registry |
+| npm-group | group | Shared registry for `npm install` |
 
-Ví dụ cấu hình registry tải dependency:
+Example download registry configuration:
 
 ~~~ini
 registry=https://nexus.example.internal/repository/npm-group/
 ~~~
 
-Khi publish package nội bộ, dùng endpoint **npm-hosted**, chẳng hạn:
+When publishing internal packages, target the **npm-hosted** endpoint, for example:
 
 ~~~bash
 npm publish --registry=https://nexus.example.internal/repository/npm-hosted/
 ~~~
 
-Cần đăng nhập hoặc cấu hình token dành cho npm theo cơ chế mà Nexus và phiên bản npm hỗ trợ. Token phải được bảo vệ trong CI; không để credential nằm trực tiếp trong `.npmrc` được commit. Nếu dùng package scope, có thể đặt registry riêng cho scope để chỉ các package nội bộ đi qua đường mong muốn.
+Log in or configure an npm token using mechanisms supported by your Nexus and npm versions. Protect tokens in CI; never leave credentials directly inside a committed `.npmrc`. If using scoped packages, set a scope-specific registry so only internal packages follow the intended path.
 
-### 8.2. Docker/OCI: registry và endpoint riêng
+### 8.2. Docker/OCI: Registries and Dedicated Endpoints
 
-Với Docker, cần phân biệt:
+For Docker, distinguish:
 
-- **docker-hosted**: nơi đẩy image nội bộ.
-- **docker-proxy**: cache image từ registry upstream.
-- **docker-group**: đầu mối pull image từ nhiều member.
+- **docker-hosted**: where internal images are pushed.
+- **docker-proxy**: caches images from upstream registries.
+- **docker-group**: pull endpoint aggregating multiple members.
 
-Docker client dùng endpoint registry dạng `host[:port]`, khác cách Maven/npm sử dụng đường dẫn `/repository/<name>/`. Nhiều triển khai Nexus cấu hình **Docker repository connector** với cổng riêng hoặc reverse proxy theo tên miền. Ví dụ dưới đây giả định đã cấu hình endpoint TLS `registry.example.internal` trỏ tới docker-hosted:
+The Docker client uses registry endpoints formatted as `host[:port]`, unlike Maven/npm's `/repository/<name>/` path style. Many Nexus deployments configure a **Docker repository connector** on a dedicated port or a domain-based reverse proxy. The example below assumes a TLS endpoint `registry.example.internal` routing to docker-hosted:
 
 ~~~bash
 docker login registry.example.internal
@@ -378,141 +378,141 @@ docker tag billing-api:1.4.0 registry.example.internal/billing-api:1.4.0
 docker push registry.example.internal/billing-api:1.4.0
 ~~~
 
-Để pull qua docker-group, tổ chức có thể cấp endpoint khác, ví dụ `registry-read.example.internal`. Kiểm tra Docker Bearer Token Realm, chứng chỉ TLS, thiết lập reverse proxy và giới hạn kích thước upload trước khi onboarding nhóm. Không suy ra rằng một URL Maven group cũng dùng được cho Docker.
+To pull via docker-group, organizations can expose another endpoint, such as `registry-read.example.internal`. Verify the Docker Bearer Token Realm, TLS certificates, reverse proxy settings, and upload size limits before onboarding teams. Do not assume a Maven group URL works for Docker.
 
-**Lưu ý về quản trị:** tránh tái sử dụng tag có ý nghĩa phát hành như `1.4.0` để chỉ nhiều nội dung image khác nhau; ở khâu triển khai cần cân nhắc pin bằng digest để giữ đúng nội dung đã xét duyệt.
+**Governance note:** avoid reusing release-meaningful tags like `1.4.0` to point to different image contents; at deployment time, consider pinning by digest to preserve the exact approved content.
 
-## 9. Chính sách lưu giữ, dung lượng và dọn dẹp
+## 9. Retention, Capacity, and Cleanup Policies
 
-Kho artifact tăng theo số pipeline, số phiên bản, kích thước package và các bản tải qua proxy. Trước khi đặt cleanup policy, đo mức tăng dung lượng, nhu cầu rollback và mức sử dụng thực tế. Quy tắc ví dụ:
+Artifact stores grow with pipeline counts, versions, package sizes, and proxy downloads. Before setting cleanup policies, measure storage growth, rollback needs, and actual usage. Example rules:
 
-| Đối tượng | Chính sách gợi ý | Rủi ro cần kiểm soát |
+| Target | Suggested policy | Risks to control |
 | --- | --- | --- |
-| Maven SNAPSHOT | Giữ bản gần đây theo thời gian/số phiên bản; xóa bản cũ không còn sử dụng | Một môi trường kiểm thử còn pin snapshot cũ sẽ thất bại |
-| Maven release | Giữ theo vòng đời sản phẩm; cần duyệt trước khi xóa | Mất khả năng rollback và tái dựng |
-| npm package nội bộ | Giữ phiên bản được tham chiếu; dọn bản thử theo chính sách | Package trong lockfile không còn tải được |
-| Docker tags/images | Dọn tag không sử dụng và xét kỹ phần layer còn chia sẻ | Triển khai/rollback bị thiếu image |
-| Proxy cache | Điều chỉnh tuổi cache và dung lượng theo nhu cầu | Cache miss gây phụ thuộc upstream; eviction quá mức tăng tải mạng |
+| Maven SNAPSHOT | Keep recent builds by age/count; delete old unused builds | A test environment still pinned to an old snapshot will fail |
+| Maven release | Retain per product lifecycle; require approval before deletion | Loss of rollback and rebuild capability |
+| Internal npm packages | Keep referenced versions; clean test builds per policy | Packages in lockfiles become unresolvable |
+| Docker tags/images | Clean unused tags and account carefully for shared layers | Deployments/rollbacks fail due to missing images |
+| Proxy cache | Tune cache age and capacity to demand | Cache misses increase upstream dependency; aggressive eviction raises network load |
 
-Với Nexus, cleanup policy và tác vụ dọn dẹp được cấu hình theo khả năng của **phiên bản đang chạy**. Cần kiểm tra tiêu chí lọc, repository đích, công việc định kỳ và tác động đến dung lượng blob store thực tế. Việc xóa component và việc thu hồi dung lượng lưu trữ có thể là các bước khác nhau; không giả định xóa một bản ghi làm dung lượng ổ đĩa giảm ngay.
+In Nexus, cleanup policies and cleanup tasks are configured according to the **running version's** capabilities. Verify filter criteria, target repositories, scheduled jobs, and impact on actual blob store usage. Component deletion and physical storage reclamation can be separate steps; do not assume deleting a record shrinks disk usage immediately.
 
-Một công thức ước lượng sơ bộ:
+A rough estimation formula:
 
 ~~~text
-Dung lượng artifact mới / tháng
-  ≈ số build publish / ngày × kích thước trung bình × 30
+New artifact size / month
+  ≈ published builds / day × average size × 30
 
-Nhu cầu lưu trữ
-  ≈ artifact còn giữ + proxy cache + metadata + khoảng trống vận hành
+Storage demand
+  ≈ retained artifacts + proxy cache + metadata + operational headroom
 ~~~
 
-Đây chỉ là ước lượng đầu vào; lớp/layer chia sẻ ở Docker, nhiều loại asset, cơ chế deduplication và mức nén có thể làm số liệu thực tế khác đáng kể. Theo dõi tốc độ tăng và cảnh báo sớm thay vì đợi ổ đầy.
+This is only an initial estimate; shared Docker layers, diverse asset types, deduplication, and compression can make actual figures differ significantly. Monitor growth rates and alert early rather than waiting for full disks.
 
-## 10. Sao lưu, khôi phục và vận hành dịch vụ dùng chung
+## 10. Backup, Recovery, and Operating a Shared Service
 
-### 10.1. Sao lưu đủ thành phần
+### 10.1. Backing Up All Required Components
 
-Một bản backup chỉ gồm thư mục JAR **chưa đủ** để khôi phục Nexus. Theo hướng dẫn của phiên bản/kiến trúc đã cài, cần bảo vệ đồng bộ:
+A backup containing only the JAR folder is **insufficient** to restore Nexus. Following the documentation for your installed version/architecture, protect in sync:
 
-- **Blob stores** chứa nội dung package.
-- **Metadata/database** mô tả repository, component, asset và trạng thái ứng dụng.
-- **Cấu hình và secrets** cần thiết để tái tạo dịch vụ: kết nối, TLS, tích hợp định danh và chính sách hạ tầng, với quy trình lưu bí mật an toàn.
-- **Thông tin khôi phục**: phiên bản Nexus tương thích, sơ đồ đường dẫn/dung lượng, thứ tự khôi phục và cách xác minh.
+- **Blob stores** holding package contents.
+- **Metadata/database** describing repositories, components, assets, and application state.
+- **Configuration and secrets** needed to recreate the service: connectors, TLS, identity integrations, and infrastructure policies, stored with secure secret handling.
+- **Recovery runbook**: compatible Nexus version, path/volume layouts, restore ordering, and verification steps.
 
-Phương pháp snapshot/backup phải cho trạng thái nhất quán giữa blob và metadata; quy trình phù hợp phụ thuộc backend đang sử dụng và hướng dẫn chính thức của bản triển khai. Cần lưu backup ở vị trí tách biệt với máy Nexus, bảo vệ quyền truy cập và kiểm tra khả năng đọc lại.
+Snapshot/backup methods must capture a consistent state between blobs and metadata; the right procedure depends on your backend and official deployment guidance. Store backups off the Nexus host, protect access permissions, and verify readability.
 
-**Bài thử restore:** dựng môi trường cô lập, khôi phục dữ liệu nhất quán, khởi động Nexus với phiên bản tương thích, rồi kiểm tra download một release và một snapshot tiêu biểu, xác thực tài khoản, quyền, checksum và các repository đang hoạt động. Ghi lại thời gian thực tế để biết RTO có đáp ứng yêu cầu hay không. Không dùng bản backup chưa từng phục hồi thử làm bằng chứng duy nhất cho khả năng khôi phục.
+**Restore drill:** stand up an isolated environment, restore consistent data, start Nexus on a compatible version, then verify downloading a representative release and snapshot, account logins, permissions, checksums, and active repositories. Record elapsed time to verify RTO meets requirements. Never treat an untested backup as sole proof of recoverability.
 
-### 10.2. Giám sát và cảnh báo
+### 10.2. Monitoring and Alerting
 
-Ít nhất nên giám sát: tỷ lệ lỗi HTTP khi tải/publish, latency, dung lượng khả dụng và tốc độ tăng của blob store, sức khỏe tiến trình, tài nguyên máy, kết quả các scheduled tasks, thời hạn chứng chỉ và kết quả backup/restore test. Kết hợp log ứng dụng, access log và log reverse proxy để xác định lỗi nằm ở client, network hay Nexus.
+Monitor at minimum: HTTP error rates on downloads/publishes, latency, available space and growth rate of blob stores, process health, host resources, scheduled task outcomes, certificate expiration, and backup/restore test results. Combine application logs, access logs, and reverse proxy logs to isolate whether faults lie in the client, network, or Nexus.
 
-Định nghĩa chỉ tiêu dịch vụ dựa trên nhu cầu thực, ví dụ độ sẵn sàng tải dependency trong giờ làm việc hoặc thời gian phản hồi publish với artifact cỡ điển hình. Không áp đặt một SLO chung cho mọi tổ chức khi chưa có đường cơ sở đo lường.
+Define service targets based on real needs, such as dependency download availability during business hours or publish response time for typical artifact sizes. Do not impose an arbitrary universal SLO without baseline measurements.
 
-### 10.3. Bảng xử lý sự cố thường gặp
+### 10.3. Common Troubleshooting Table
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý đầu tiên |
+| Symptom | Possibilities to check | First remediation steps |
 | --- | --- | --- |
-| HTTP **401** | Thiếu/sai credential, token hết hạn | Kiểm tra server ID Maven, secret CI, cơ chế xác thực của client |
-| HTTP **403** | Tài khoản đã nhận diện nhưng thiếu privilege | Kiểm tra quyền trên hosted/group tương ứng; không cấp admin để thử |
-| HTTP **404** khi resolve | Sai group URL, tọa độ, phiên bản; cache/metadata chưa đồng bộ | Kiểm tra đường dẫn, tên version và artifact có thực tại hosted/upstream |
-| HTTP **400/409** khi deploy | Sai repository policy, cố ghi đè release hoặc dữ liệu không hợp lệ | Đối chiếu POM version, hosted repo đích và deployment policy |
-| HTTP **502/504** qua reverse proxy | Backend chậm/không kết nối được, timeout, upload lớn | So khớp log proxy và Nexus, kiểm tra sức khỏe backend |
-| TLS handshake/certificate error | CA, hostname, chuỗi chứng chỉ hoặc truststore sai | Xác minh chứng chỉ từ chính runner/client gặp lỗi |
-| Build thỉnh thoảng thất bại | Upstream rate-limit, mạng, cache miss, tài nguyên thiếu | Đối chiếu thời điểm lỗi với log, metrics và trạng thái proxy |
-| Dung lượng tăng nhanh | Snapshot publish dày, cache mở rộng, cleanup chưa hoàn tất | Phân tích theo kho, đặt retention đúng trước khi xóa dữ liệu |
+| HTTP **401** | Missing/wrong credentials, expired token | Check Maven server ID, CI secrets, client auth mechanism |
+| HTTP **403** | Authenticated account lacks privilege | Check permissions on corresponding hosted/group; do not grant admin to test |
+| HTTP **404** on resolve | Wrong group URL, coordinates, version; out-of-sync cache/metadata | Check path, version name, and whether artifact exists in hosted/upstream |
+| HTTP **400/409** on deploy | Wrong repository policy, release overwrite attempt, or invalid data | Cross-check POM version, target hosted repo, and deployment policy |
+| HTTP **502/504** via reverse proxy | Slow/unreachable backend, timeout, large upload | Correlate proxy and Nexus logs, check backend health |
+| TLS handshake/certificate error | Wrong CA, hostname, cert chain, or truststore | Verify certificate directly from the failing runner/client |
+| Intermittent build failures | Upstream rate-limit, network, cache miss, resource exhaustion | Correlate failure timestamps with logs, metrics, and proxy status |
+| Rapid storage growth | Frequent snapshot publishes, growing cache, incomplete cleanup | Analyze per repository, set proper retention before deleting data |
 
-Chọn một lần chạy thất bại cụ thể làm mốc điều tra: lưu URL, mã HTTP, thời điểm, repository, client, tọa độ và request ID nếu có. Thử bằng tài khoản với quyền tương đương để tái hiện; không công khai header Authorization hay token trong báo cáo.
+Pick one concrete failing run as an investigation anchor: record the URL, HTTP status, timestamp, repository, client, coordinates, and request ID if available. Reproduce with an account holding equivalent permissions; never expose Authorization headers or tokens in reports.
 
-### 10.4. Nâng cấp và thay đổi cấu hình
+### 10.4. Upgrades and Configuration Changes
 
-Nexus là dịch vụ chung nên phải có bảo trì có kiểm soát. Trước khi nâng cấp: đọc ghi chú phát hành và yêu cầu tương thích của phiên bản đích; lưu backup có thể phục hồi; kiểm tra plugin, Java/runtime, database, blob store và dung lượng; thông báo cửa sổ bảo trì; thực hiện smoke test Maven/npm/Docker sau nâng cấp.
+Because Nexus is a shared service, maintenance must be controlled. Before upgrading: read release notes and compatibility requirements for the target version; take a restorable backup; verify plugins, Java/runtime, database, blob stores, and free space; announce maintenance windows; execute Maven/npm/Docker smoke tests afterward.
 
-Thay đổi repository member, thứ tự group hoặc policy cache có thể ảnh hưởng việc resolve dependency ngay cả khi hostname không đổi. Ghi lại cấu hình trước/sau và thử trên workload đại diện.
+Changing repository members, group ordering, or cache policies can affect dependency resolution even when the hostname stays unchanged. Document before/after configurations and test against representative workloads.
 
-## 11. Đưa nhiều nhóm lên Nexus mà không làm gián đoạn phát hành
+## 11. Onboarding Multiple Teams Without Disrupting Releases
 
-Một kế hoạch chuyển đổi an toàn có thứ tự sau:
+A safe migration plan follows this sequence:
 
-1. **Lập danh mục hiện trạng:** nhóm nào đang publish đâu, ứng dụng đang lấy dependency từ đâu, phiên bản nào cần giữ, đường mạng và credentials.
-2. **Chuẩn bị endpoint mới:** tạo hosted/proxy/group, kiểm thử TLS, quyền, logging và backup; thống nhất quy ước `groupId` và version.
-3. **Chạy pilot:** chọn thư viện dùng chung, đưa producer vào CI publish, chuyển một consumer sang `maven-public`, xác minh tải thành công trên runner sạch.
-4. **Mở rộng có theo dõi:** chuyển các consumer theo đợt, so sánh tốc độ build, lỗi resolution, cache hit/miss và quyền truy cập.
-5. **Ngừng đường phát hành cũ:** sau khi đã đối chiếu artifact/checksum và xác minh không còn consumer phụ thuộc đích cũ; lưu hướng dẫn rollback.
+1. **Inventory current state:** which teams publish where, where apps fetch dependencies, which versions must be kept, network paths, and credentials.
+2. **Prepare new endpoints:** create hosted/proxy/group repositories, test TLS, permissions, logging, and backups; align on `groupId` and version rules.
+3. **Run a pilot:** pick a shared library, move its producer to CI publish, switch one consumer to `maven-public`, and verify clean-runner downloads.
+4. **Expand in waves:** migrate consumers in batches while comparing build speed, resolution failures, cache hits/misses, and access logs.
+5. **Decommission old paths:** only after reconciling artifacts/checksums and confirming no consumers depend on legacy targets; keep rollback instructions.
 
-**Lưu ý:** nếu có cùng tọa độ Maven ở kho cũ và kho mới nhưng checksum khác nhau, phải giải quyết xung đột trước khi group hoặc mirror được đưa vào sử dụng rộng rãi. Không cho hai pipeline độc lập publish những byte khác nhau dưới cùng một release version.
+**Note:** if identical Maven coordinates exist in both old and new repositories with different checksums, resolve the conflict before putting the group or mirror into broad use. Never let two independent pipelines publish different bytes under the same release version.
 
-### Ví dụ tình huống
+### Scenario Example
 
-Nhóm **Billing** phát hành `com.example.platform:billing-client:1.4.0`. Nhóm **Checkout** đang chép thủ công JAR vào CI. Sau khi chuyển đổi:
+The **Billing** team releases `com.example.platform:billing-client:1.4.0`. The **Checkout** team had been copying the JAR manually into CI. After migrating:
 
-- Billing publish `1.4.0` một lần vào `maven-releases` bằng CI account của nhóm.
-- Checkout khai báo dependency `com.example.platform:billing-client:1.4.0` trong POM và resolve qua `maven-public`.
-- Khi Billing chuẩn bị `1.5.0-SNAPSHOT`, Checkout có thể thử nghiệm riêng mà không ảnh hưởng bản `1.4.0` đang triển khai.
-- Nếu release `1.5.0` gặp sự cố, nhóm triển khai chọn lại `1.4.0`; không cần build lại nhánh cũ để tạo artifact cùng tên.
-- Nhóm platform quản lý quyền, backup, dung lượng và khôi phục; Billing chịu trách nhiệm độ đúng của thư viện và thông tin phát hành.
+- Billing publishes `1.4.0` once to `maven-releases` using its team CI account.
+- Checkout declares dependency `com.example.platform:billing-client:1.4.0` in its POM and resolves through `maven-public`.
+- When Billing prepares `1.5.0-SNAPSHOT`, Checkout can test it separately without disturbing the deployed `1.4.0`.
+- If release `1.5.0` has issues, the deployment team re-selects `1.4.0`; no rebuilding an old branch to regenerate an artifact with the same name.
+- The platform team manages permissions, backups, storage, and recovery; Billing owns library correctness and release notes.
 
-Đây là thời điểm Nexus chuyển từ một nơi đặt JAR thành **dịch vụ dùng chung có hợp đồng sử dụng**.
+This is the point where Nexus transitions from a place to drop JARs into a **shared service with a usage contract**.
 
-## 12. Checklist nghiệm thu dịch vụ artifact
+## 12. Acceptance Checklist for the Artifact Service
 
-Đánh dấu các hạng mục bằng bằng chứng thực tế (pipeline run, log, URL hoặc biên bản khôi phục), không chỉ bằng ảnh màn hình cấu hình.
+Sign off items with real evidence (pipeline runs, logs, URLs, or restore reports), not merely configuration screenshots.
 
-| Kiểm tra | Bằng chứng kỳ vọng |
+| Check | Expected evidence |
 | --- | --- |
-| Producer publish SNAPSHOT | Job thành công; POM/JAR/metadata nằm trong maven-snapshots |
-| Producer publish release | Job thành công; release bất biến và bị từ chối khi cố overwrite |
-| Consumer sạch resolve qua group | Build thành công; artifact được lấy từ maven-public |
-| Tài khoản publish đúng phạm vi | CI nhóm A ghi được kho được cấp, bị chặn ở kho không được cấp |
-| Secret và TLS | Không có credential thật trong repo/log; kết nối được xác thực |
-| Cache/proxy | Dependency hợp lệ được tải từ upstream và cache theo chính sách |
-| CI/CD và truy vết | Artifact liên hệ được với commit, phiên bản, pipeline run và checksum |
-| Cleanup | Có policy khác nhau cho snapshot và release, đã đánh giá tác động |
-| Backup/restore | Restore thử được, có log thời gian và kiểm tra checksum |
-| Giám sát và xử lý sự cố | Có cảnh báo dung lượng, lỗi, kết quả backup và người nhận trách nhiệm |
-| npm/Docker (nếu triển khai) | Publish/pull qua đúng hosted/group endpoint, xác thực và TLS hoạt động |
+| Producer publishes SNAPSHOT | Job succeeds; POM/JAR/metadata present in maven-snapshots |
+| Producer publishes release | Job succeeds; release is immutable and overwrite attempts fail |
+| Clean consumer resolves via group | Build succeeds; artifact fetched from maven-public |
+| Properly scoped publish accounts | Team A CI writes to its granted repo and is blocked from ungranted repos |
+| Secrets and TLS | No real credentials in repos/logs; connections verified |
+| Cache/proxy | Valid dependencies fetched from upstream and cached per policy |
+| CI/CD and traceability | Artifacts link to commit, version, pipeline run, and checksum |
+| Cleanup | Separate policies for snapshots and releases, with impact assessed |
+| Backup/restore | Restore drill succeeded with timing logs and checksum verification |
+| Monitoring and incident handling | Alerts for disk, errors, backup status, and clear ownership |
+| npm/Docker (if deployed) | Publish/pull via proper hosted/group endpoints with working auth and TLS |
 
-**Tiêu chí thành công cốt lõi:** nhóm phát triển khác có thể tự tích hợp Maven bằng tài liệu chuẩn, pipeline publish an toàn bằng quyền tối thiểu, artifact đã phát hành có thể truy lại và dịch vụ có khả năng được khôi phục khi có sự cố.
+**Core success criterion:** another development team can onboard Maven independently using standard documentation, pipelines publish safely with least privilege, released artifacts remain traceable, and the service can be recovered during an incident.
 
-## 13. Bài thực hành cuối bài
+## 13. End-of-Lesson Lab
 
-**Bối cảnh:** một công ty có ba nhóm Java. Trước đây nhóm A chép JAR qua thư mục mạng; nhóm B lấy dependency trực tiếp từ Maven Central; nhóm C muốn triển khai tự động hàng ngày. Công ty cần xây một dịch vụ Nexus dùng chung trước khi bổ sung npm và Docker.
+**Context:** a company has three Java teams. Previously, Team A copied JARs over a network share; Team B pulled dependencies directly from Maven Central; Team C wants daily automated deployments. The company needs a shared Nexus service before adding npm and Docker.
 
-**Yêu cầu thực hành:**
+**Lab requirements:**
 
-1. Thiết kế bốn repository Maven gồm hai hosted (releases/snapshots), một proxy và một group; vẽ sơ đồ client đọc/publish.
-2. Tạo một thư viện `com.example.training:shared-api:0.1.0-SNAPSHOT`, publish vào snapshot hosted bằng tài khoản CI, rồi dùng project khác resolve qua group.
-3. Phát hành `0.1.0` vào releases; thử publish lại cùng version để chứng minh policy bất biến.
-4. Tạo vai trò consumer và publisher; chứng minh consumer không có quyền publish.
-5. Đề xuất retention cho snapshots, quy trình backup/restore và ít nhất ba tín hiệu cảnh báo.
-6. Mô tả cách thêm npm-hosted/npm-proxy/npm-group, sau đó lập phương án endpoint Docker registry qua TLS mà không lẫn lộn URL Maven.
+1. Design four Maven repositories—two hosted (releases/snapshots), one proxy, and one group; draw the client read/publish diagram.
+2. Create a library `com.example.training:shared-api:0.1.0-SNAPSHOT`, publish it to snapshot hosted using a CI account, then resolve it from another project via the group.
+3. Release `0.1.0` to releases; attempt to republish the same version to prove the immutability policy.
+4. Create consumer and publisher roles; prove the consumer lacks publish permissions.
+5. Propose retention for snapshots, a backup/restore procedure, and at least three alerting signals.
+6. Describe how to add npm-hosted/npm-proxy/npm-group, then plan a TLS Docker registry endpoint without mixing up Maven URLs.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao chỉ có hosted repository chưa giải quyết đầy đủ bài toán dependency từ upstream?
-- Vì sao ứng dụng nên tải qua group, trong khi pipeline phải publish tới hosted?
-- Có thể dùng `maven-public` làm đích `distributionManagement` không? Vì sao?
-- Tại sao giữ nguyên checksum của release có ý nghĩa quan trọng cho rollback?
-- Những thành phần nào cần được khôi phục cùng nhau để Nexus thực sự sử dụng được?
+- Why does having only hosted repositories fail to fully solve upstream dependency management?
+- Why should applications download via a group while pipelines must publish to hosted?
+- Can `maven-public` be used as the `distributionManagement` target? Why or why not?
+- Why is preserving a release's checksum critical for rollbacks?
+- Which components must be restored together for Nexus to be genuinely usable again?
 
-Nếu người học trả lời được các câu hỏi và hoàn tất phép thử producer-consumer, họ đã có nền tảng để vận hành Nexus theo mô hình một dịch vụ artifact dùng chung và tiếp tục mở rộng hệ thống theo nhu cầu phát hành thực tế.
+If learners can answer these questions and complete the producer-consumer test, they have the foundation to operate Nexus as a shared artifact service and continue scaling the system to real release demands.

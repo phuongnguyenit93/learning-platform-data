@@ -1,136 +1,136 @@
-# Timeout gửi, buffer cạn và kết quả ghi không xác định
+# Send timeouts, buffer exhaustion, and uncertain write outcomes
 
-Producer Kafka nhận record từ ứng dụng, gom chúng vào buffer, gửi theo batch đến broker và chờ phản hồi theo cấu hình giao nhận. Khi broker chậm, mạng chập chờn hoặc lưu lượng tăng đột ngột, ứng dụng có thể gặp timeout, buffer đầy hoặc không biết chắc record đã được ghi hay chưa. Đây là nhóm sự cố nguy hiểm vì một lần gửi thất bại ở phía ứng dụng không phải lúc nào cũng đồng nghĩa record chưa xuất hiện trong Kafka.
+A Kafka producer accepts records from the application, accumulates them into buffers, sends them in batches to brokers, and waits for responses according to delivery settings. When brokers slow down, networks jitter, or traffic spikes abruptly, applications can experience timeouts, full buffers, or uncertainty about whether a record was written. This is a dangerous class of failure because a failed send on the application side does not always mean the record never reached Kafka.
 
-Bài học này thuộc chương **Chẩn đoán sự cố** của module **KAFKA**. Mục tiêu là phân biệt đúng các loại timeout, tìm nguyên nhân khiến producer không giải phóng được buffer, xử lý kết quả ghi không xác định và cấu hình Java/Spring Kafka để hệ thống chịu được tải cũng như lỗi mạng.
+This lesson belongs to the **Troubleshooting** chapter of the **KAFKA** module. The goal is to properly distinguish timeout types, find why the producer cannot drain its buffer, handle uncertain write outcomes, and configure Java/Spring Kafka so the system withstands load and network errors.
 
-## 1. Phân biệt ba loại timeout
+## 1. Distinguishing the three timeout types
 
-Trước khi thay đổi cấu hình, cần xác định timeout xảy ra ở giai đoạn nào. Kafka producer có nhiều giới hạn thời gian với ý nghĩa khác nhau.
+Before changing configuration, determine which stage timed out. A Kafka producer has multiple time limits with distinct meanings.
 
-| Dấu hiệu | Thời điểm xảy ra | Ý nghĩa |
+| Symptom | When it occurs | Meaning |
 |---|---|---|
-| send() ném TimeoutException trước khi trả về future | Producer chờ metadata hoặc chờ cấp phát buffer quá thời gian max.block.ms | Lời gọi chưa đưa record vào luồng gửi thành công; kiểm tra metadata và áp lực buffer |
-| Future gửi record hoàn tất với TimeoutException | Record đã được tiếp nhận vào accumulator nhưng không hoàn tất giao nhận trong delivery.timeout.ms | Ứng dụng không nhận được xác nhận thành công; kết quả ghi có thể không xác định |
-| Future.get(timeout) ném TimeoutException | Luồng ứng dụng chờ future quá thời gian tự đặt | Chỉ thời gian chờ của luồng gọi đã hết; producer vẫn có thể tiếp tục gửi và future vẫn có thể hoàn tất sau đó |
+| `send()` throws `TimeoutException` before returning a future | Producer waited for metadata or buffer allocation longer than `max.block.ms` | Call failed to enqueue the record into the send pipeline; check metadata and buffer pressure |
+| Send future completes with `TimeoutException` | Record entered the accumulator, but delivery did not finish within `delivery.timeout.ms` | Application did not receive a success acknowledgement; write outcome may be uncertain |
+| `Future.get(timeout)` throws `TimeoutException` | Application thread waited on the future longer than its own timeout | Only the caller thread's wait expired; the producer may still continue sending and the future may still complete later |
 
-Ba tình huống trên không thể xử lý bằng cùng một cách. Đặc biệt, không tự động gửi lại record chỉ vì luồng gọi bị timeout khi chờ future.
+These three situations cannot be handled the same way. In particular, do not automatically resend a record simply because the caller thread timed out waiting on a future.
 
 ### max.block.ms
 
-send() là API bất đồng bộ sau khi record được chấp nhận, nhưng bản thân lời gọi send() vẫn có thể chặn trong một số tình huống. Producer cần metadata để xác định partition và cần vùng nhớ trong buffer để lưu record. Nếu metadata chưa sẵn sàng hoặc buffer không còn chỗ trống, producer chờ tối đa theo max.block.ms.
+`send()` is an asynchronous API once the record is accepted, yet the `send()` call itself can still block in certain scenarios. The producer needs metadata to determine the partition and buffer space to store the record. If metadata is not ready or the buffer has no free space, the producer waits up to `max.block.ms`.
 
-Nếu thời gian chờ này hết trước khi send() trả về, ứng dụng nhận exception ngay tại lời gọi. Đây là lỗi ở giai đoạn tiếp nhận record vào producer. Cần kiểm tra kết nối metadata, topic/partition và tình trạng buffer; không nhầm nó với timeout khi chờ broker xác nhận một record đã gửi.
+If this wait expires before `send()` returns, the application receives an exception directly at the call site. This is an error during record acceptance into the producer. Inspect metadata connectivity, topic/partition readiness, and buffer state; do not confuse it with timing out while waiting for a broker to acknowledge a sent record.
 
 ### request.timeout.ms
 
-Đây là thời gian producer chờ phản hồi cho một request gửi đến broker. Request có thể thất bại do broker xử lý chậm, mạng mất gói, broker quá tải hoặc thời gian chờ phản hồi vượt giới hạn. Producer có thể thử lại theo chính sách retry nếu record vẫn còn trong thời hạn giao nhận.
+This is how long the producer waits for a response to a single request sent to a broker. A request can fail due to a slow broker, packet loss, broker overload, or response latency exceeding the limit. The producer can retry according to its retry policy if the record is still within its delivery deadline.
 
-request.timeout.ms không phải tổng thời gian tối đa của toàn bộ record. Một record có thể trải qua nhiều request/retry trước khi kết quả cuối cùng được báo cho ứng dụng.
+`request.timeout.ms` is not the total maximum time for the entire record. A record can go through multiple requests and retries before the final result is reported to the application.
 
 ### delivery.timeout.ms
 
-Đây là giới hạn tổng thời gian để producer báo kết quả thành công hoặc thất bại cho một record sau khi send() đã tiếp nhận record. Khoảng thời gian này bao gồm chờ batch, thời gian request và các lần retry. Khi hết thời hạn, producer hoàn tất future với lỗi.
+This is the total time limit for the producer to report success or failure for a record after `send()` accepts it. This window covers batch waiting, request time, and retries. When the limit expires, the producer completes the future with an error.
 
-Nếu broker đã ghi record nhưng phản hồi ACK bị mất hoặc đến muộn, producer có thể không biết chắc kết quả. Vì vậy, delivery timeout là một giới hạn giao nhận ở phía client, không phải bằng chứng tuyệt đối rằng broker chưa lưu record.
+If the broker already wrote the record but the ACK response was lost or delayed, the producer cannot know the outcome for sure. Thus, delivery timeout is a client-side delivery bound, not definitive proof that the broker did not store the record.
 
-### Timeout khi chờ future ở ứng dụng
+### Timeout waiting on the future in the application
 
-Ví dụ, ứng dụng gọi future.get(2, TimeUnit.SECONDS) trong khi delivery.timeout.ms được đặt là 120 giây. Nếu hai giây trôi qua, Future.get() ném TimeoutException cho luồng đang chờ. Điều đó không tự hủy request của Kafka producer và không chứng minh record thất bại.
+For instance, an application calls `future.get(2, TimeUnit.SECONDS)` while `delivery.timeout.ms` is set to 120 seconds. If two seconds pass, `Future.get()` throws `TimeoutException` to the waiting thread. That does not cancel the Kafka producer's request and does not prove the record failed.
 
-Hãy phân biệt rõ timeout do Kafka client báo với timeout do mã ứng dụng tự đặt khi chờ kết quả. Nếu dùng CompletableFuture.orTimeout() làm giới hạn ở tầng ứng dụng, cần nhớ thao tác này làm future hoàn tất ngoại lệ theo bộ đếm thời gian của ứng dụng; nó không phải lệnh hủy việc gửi ở Kafka broker.
+Clearly distinguish timeouts reported by the Kafka client from timeouts the application sets when waiting for results. If using `CompletableFuture.orTimeout()` as an application-level bound, remember this completes the future exceptionally on the application's timer; it does not cancel the send at the Kafka broker.
 
-## 2. Theo dõi vòng đời của một record
+## 2. Tracing a record's lifecycle
 
-Luồng gửi đơn giản có thể hình dung như sau:
+A simplified send flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng gọi send] --> B[Serialize và xác định partition]
-    B --> C{Có metadata và buffer?}
-    C -- Không --> D[Chờ tối đa max.block.ms]
-    D --> E{Được cấp tài nguyên?}
-    E -- Không --> F[send ném exception đồng bộ]
-    E -- Có --> G[Đưa record vào accumulator]
-    C -- Có --> G
-    G --> H[Sender gom batch và gửi request]
-    H --> I{Broker phản hồi ACK?}
-    I -- Có --> J[Future thành công]
-    I -- Chưa có hoặc lỗi tạm thời --> K{Còn thời hạn giao nhận?}
-    K -- Có --> H
-    K -- Không --> L[Hết delivery.timeout.ms]
-    L --> M[Future thất bại; kết quả ghi có thể chưa xác định]
+    A[Application calls send] --> B[Serialize and determine partition]
+    B --> C{Metadata and buffer ready?}
+    C -- No --> D[Wait up to max.block.ms]
+    D --> E{Resources granted?}
+    E -- No --> F[send throws synchronous exception]
+    E -- Yes --> G[Append record to accumulator]
+    C -- Yes --> G
+    G --> H[Sender batches and sends request]
+    H --> I{Broker returns ACK?}
+    I -- Yes --> J[Future succeeds]
+    I -- Missing or transient error --> K{Within delivery deadline?}
+    K -- Yes --> H
+    K -- No --> L[delivery.timeout.ms expired]
+    L --> M[Future fails; write outcome may be uncertain]
 ~~~
 
-Trong thực tế, serializer, partitioner, interceptor, nhiều partition và nhiều request có thể làm luồng phức tạp hơn. Sơ đồ nhấn mạnh điểm quan trọng: lỗi trước khi record được đưa vào accumulator khác với lỗi sau khi producer đã bắt đầu giao nhận.
+In practice, serializers, partitioners, interceptors, multiple partitions, and multiple requests add complexity. The diagram highlights a key point: errors before a record enters the accumulator differ from errors after the producer has started delivery.
 
-Khi điều tra, ghi nhận loại exception, stack trace, thời điểm gọi send(), thời điểm future hoàn tất, topic, key, event ID và nếu có thì partition/offset. Đừng chỉ ghi một dòng “Kafka timeout” vì thông tin đó không đủ để xác định record đã được tiếp nhận hay chưa.
+When investigating, record the exception type, stack trace, `send()` call timestamp, future completion timestamp, topic, key, event ID, and partition/offset if available. Do not just log a single line saying "Kafka timeout," as that is insufficient to tell whether the record was even accepted.
 
-## 3. Vì sao producer bị cạn buffer?
+## 3. Why does a producer exhaust its buffer?
 
-Kafka producer dùng buffer.memory để giữ các record đang chờ được gửi. Record thường được gom theo partition thành batch. Sender nền lấy batch, gửi đến broker và giải phóng vùng nhớ khi batch được xử lý xong.
+The Kafka producer uses `buffer.memory` to hold records waiting to be sent. Records are typically grouped into batches per partition. The background Sender takes batches, sends them to brokers, and frees memory once batches are processed.
 
-Buffer có thể cạn khi tốc độ ứng dụng tạo record cao hơn tốc độ producer gửi và broker xác nhận. Một số nguyên nhân thường gặp:
+The buffer can exhaust when the application produces records faster than the producer sends and brokers acknowledge them. Common causes include:
 
-- Broker chậm hoặc mất kết nối, khiến batch tồn tại lâu trong accumulator.
-- Replication bị chậm, ISR thay đổi hoặc broker phải throttle producer.
-- Mạng có độ trễ cao, mất gói hoặc thường xuyên tái kết nối.
-- Lưu lượng tăng đột biến, nhiều partition đồng thời có batch đang chờ.
-- Batch quá nhỏ hoặc linger.ms quá thấp khiến số request tăng và giảm hiệu quả gửi theo lô.
-- Serialization hoặc nén tiêu tốn CPU, làm tốc độ tạo/gửi batch giảm.
-- Callback của producer thực hiện công việc nặng hoặc chặn luồng gửi.
-- Có quá nhiều producer instance cùng tồn tại, mỗi instance giữ một vùng buffer riêng.
+- Slow or disconnected brokers, keeping batches in the accumulator longer.
+- Slow replication, shifting ISRs, or broker-side producer throttling.
+- High network latency, packet loss, or frequent reconnects.
+- Traffic bursts where many partitions have pending batches simultaneously.
+- Batches that are too small or `linger.ms` too low, increasing request count and reducing batching efficiency.
+- CPU-heavy serialization or compression slowing down batch creation/sending.
+- Heavy or blocking work inside producer callbacks blocking the sender thread.
+- Too many producer instances coexisting, each reserving its own buffer pool.
 
-Một dấu hiệu điển hình là buffer-available-bytes giảm dần, waiting-threads tăng và record-queue-time tăng. Khi buffer hết chỗ, các lời gọi send() mới có thể phải đợi cấp phát bộ nhớ; nếu quá max.block.ms, chúng thất bại ngay tại lời gọi.
+Typical symptoms are `buffer-available-bytes` steadily dropping, `waiting-threads` rising, and `record-queue-time` climbing. When the buffer fills up, new `send()` calls must wait for memory allocation; if that exceeds `max.block.ms`, they fail right at the call site.
 
-Không nên kết luận rằng chỉ cần tăng buffer.memory là hết sự cố. Nếu broker chỉ xử lý được 10 MB/s trong khi ứng dụng liên tục tạo 50 MB/s, buffer lớn hơn chỉ kéo dài thời gian trước khi áp lực quay trở lại và có thể làm tăng mức sử dụng heap.
+Do not conclude that simply increasing `buffer.memory` fixes the issue. If brokers can only sustain 10 MB/s while the application continuously generates 50 MB/s, a larger buffer only delays when pressure returns and increases heap usage.
 
-## 4. Đọc các metric của producer
+## 4. Reading producer metrics
 
-Ưu tiên đọc metric theo chuỗi từ buffer đến broker:
+Prioritize reading metrics along the path from buffer to broker:
 
-| Metric | Điều cần quan sát | Gợi ý chẩn đoán |
+| Metric | What to observe | Diagnostic hint |
 |---|---|---|
-| buffer-available-bytes | Dung lượng buffer còn trống | Giảm liên tục cho thấy producer không giải phóng buffer kịp |
-| buffer-total-bytes | Tổng dung lượng buffer | Giúp đặt buffer còn trống trong bối cảnh tổng dung lượng |
-| waiting-threads | Số luồng đang đợi buffer | Tăng cùng lúc buffer trống giảm là dấu hiệu áp lực cấp phát |
-| record-queue-time-avg / max | Thời gian record nằm trong queue trước khi gửi | Tăng cho thấy backlog ở phía producer |
-| request-latency-avg / max | Độ trễ phản hồi request | Tăng cho thấy broker hoặc đường mạng phản hồi chậm |
-| record-retry-rate | Tần suất record/request phải retry | Tăng cho thấy lỗi tạm thời, timeout hoặc broker/network không ổn định |
-| record-error-rate | Tần suất gửi thất bại | Đối chiếu với exception và delivery timeout |
-| batch-size-avg | Kích thước batch trung bình | Quá thấp có thể làm giảm hiệu quả gửi theo lô |
-| records-per-request-avg | Số record trung bình trong mỗi request | Giúp đánh giá hiệu quả batching |
+| `buffer-available-bytes` | Free buffer capacity | Steady decline shows the producer cannot drain the buffer fast enough |
+| `buffer-total-bytes` | Total buffer capacity | Puts available buffer in context of total allocation |
+| `waiting-threads` | Threads waiting for buffer | Rising alongside dropping free buffer signals allocation pressure |
+| `record-queue-time-avg` / `max` | Time records spend queued before sending | Increase indicates producer-side backlog |
+| `request-latency-avg` / `max` | Request response latency | Increase indicates slow broker or network path |
+| `record-retry-rate` | Rate of retried records/requests | Increase indicates transient errors, timeouts, or broker/network instability |
+| `record-error-rate` | Rate of failed sends | Cross-check against exceptions and delivery timeouts |
+| `batch-size-avg` | Average batch size | Too low can reduce batching efficiency |
+| `records-per-request-avg` | Average records per request | Helps evaluate batching efficiency |
 
-Tên metric cụ thể và cách xuất chúng phụ thuộc phiên bản Kafka client, JMX, Micrometer và cấu hình quan sát. Hãy xác nhận metric có được xuất từ đúng producer instance. Không so sánh số liệu trung bình của toàn dịch vụ với một producer đơn lẻ đang bị nghẽn.
+Exact metric names and how they are exported depend on Kafka client version, JMX, Micrometer, and observability setup. Verify metrics are exported from the right producer instance. Never compare a service-wide average against a single bottlenecked producer.
 
-Đối chiếu metric producer với broker:
+Cross-check producer metrics with broker metrics:
 
-- Produce request latency và request queue time của broker.
-- Tỷ lệ request bị throttle do quota.
-- ISR thay đổi, partition under-replicated và thời gian xử lý replication.
-- CPU, disk latency, network throughput và số kết nối của broker.
-- Lỗi xác thực, phân quyền hoặc metadata khi topic/partition không truy cập được.
+- Broker Produce request latency and request queue time.
+- Rate of requests throttled by quotas.
+- ISR changes, under-replicated partitions, and replication processing time.
+- Broker CPU, disk latency, network throughput, and connection counts.
+- Auth, authorization, or metadata errors when topics/partitions are unreachable.
 
-Nếu request latency tăng cùng lúc ISR co lại, cần điều tra replication và broker trước khi tăng buffer. Nếu broker ổn định nhưng waiting-threads tăng trong các đợt tải cao, tập trung vào tốc độ đầu vào, batching và dung lượng buffer.
+If request latency rises at the same time ISR shrinks, investigate replication and brokers before increasing buffers. If brokers are healthy yet `waiting-threads` climbs during load spikes, focus on input rate, batching, and buffer sizing.
 
-## 5. Chọn cấu hình timeout và batching
+## 5. Choosing timeout and batching configs
 
-Các tham số chính có quan hệ với nhau:
+Key parameters are interrelated:
 
-| Tham số | Vai trò | Khi điều chỉnh |
+| Parameter | Role | When adjusting |
 |---|---|---|
-| max.block.ms | Thời gian send() chờ metadata hoặc buffer | Tăng khi hệ thống cần chịu khoảng chờ dài hơn và luồng gọi có thể chặn tương ứng |
-| request.timeout.ms | Thời gian chờ phản hồi một request | Điều chỉnh theo độ trễ mạng/broker và chính sách retry |
-| delivery.timeout.ms | Tổng thời hạn giao nhận record | Phải đủ cho batching, request và retry dự kiến |
-| buffer.memory | Dung lượng buffer cho record đang chờ gửi | Tăng khi có burst ngắn và heap còn ngân sách |
-| batch.size | Kích thước batch mục tiêu cho mỗi partition | Tăng nếu cần batch lớn hơn và mức trễ cho phép |
-| linger.ms | Thời gian chờ thêm record để gom batch | Tăng nhẹ khi throughput quan trọng hơn độ trễ tức thời |
-| compression.type | Thuật toán nén batch | Chọn theo cân bằng CPU, băng thông và kích thước payload |
-| max.in.flight.requests.per.connection | Số request chưa được xác nhận trên một kết nối | Cân bằng throughput và bảo toàn thứ tự theo cấu hình idempotence |
+| `max.block.ms` | How long `send()` waits for metadata or buffer | Increase when the system must tolerate longer waits and caller threads may block accordingly |
+| `request.timeout.ms` | Time waiting for a single request response | Tune based on network/broker latency and retry policy |
+| `delivery.timeout.ms` | Total record delivery deadline | Must cover expected batching, requests, and retries |
+| `buffer.memory` | Buffer capacity for pending records | Increase for short bursts when heap budget allows |
+| `batch.size` | Target batch size per partition | Increase if larger batches are needed and latency allows |
+| `linger.ms` | Time to wait for more records to fill a batch | Increase slightly when throughput matters more than immediate latency |
+| `compression.type` | Batch compression algorithm | Choose by balancing CPU, bandwidth, and payload size |
+| `max.in.flight.requests.per.connection` | Unacknowledged requests per connection | Balance throughput and ordering per idempotence config |
 
-delivery.timeout.ms nên lớn hơn hoặc bằng request.timeout.ms cộng linger.ms để có đủ khoảng thời gian cho request và batching. Cần kiểm tra tài liệu của phiên bản Kafka client đang dùng khi đặt các giá trị liên quan; một cấu hình không hợp lệ có thể khiến producer không khởi tạo được.
+`delivery.timeout.ms` should be greater than or equal to `request.timeout.ms` plus `linger.ms` to leave enough room for requests and batching. Check documentation for your exact Kafka client version when setting related values; invalid configurations can prevent the producer from initializing.
 
-Một cấu hình khởi đầu cho ứng dụng Spring Boot có thể như sau:
+A starting configuration for a Spring Boot application might look like:
 
 ~~~properties
 spring.kafka.producer.acks=all
@@ -147,26 +147,26 @@ spring.kafka.producer.properties.linger.ms=5
 spring.kafka.producer.properties.compression.type=zstd
 ~~~
 
-Đây chỉ là bộ giá trị minh họa để bắt đầu đo đạc, không phải cấu hình tối ưu cho mọi workload. Cần kiểm tra phiên bản Kafka client có hỗ trợ thuật toán nén đã chọn hay không, đồng thời đo CPU, độ trễ và throughput dưới tải thực tế. Dung lượng buffer 64 MiB cũng cần được tính vào tổng heap của mỗi producer instance.
+This is only an illustrative baseline for measurement, not an optimal configuration for every workload. Verify whether your Kafka client version supports the chosen compression codec, and measure CPU, latency, and throughput under realistic load. A 64 MiB buffer must also be accounted for in the heap budget of each producer instance.
 
-Không dùng max.block.ms như cách chữa broker chậm. Tăng tham số này chỉ cho phép lời gọi send() chờ lâu hơn khi thiếu metadata hoặc buffer; nó không tăng tốc độ broker và có thể làm nhiều luồng ứng dụng bị giữ lại lâu hơn. Tương tự, tăng delivery.timeout.ms có thể kéo dài thời gian record nằm trong buffer, nên phải cân nhắc dung lượng và yêu cầu độ trễ đầu cuối.
+Do not use `max.block.ms` as a fix for slow brokers. Increasing this setting only allows `send()` calls to wait longer when metadata or buffer space is missing; it does not speed up brokers and can hold more application threads blocked longer. Likewise, increasing `delivery.timeout.ms` can keep records in the buffer longer, so evaluate buffer capacity and end-to-end latency requirements.
 
-### Bảo đảm giao nhận
+### Delivery guarantees
 
-Với dữ liệu nghiệp vụ quan trọng, cấu hình thường dùng:
+For critical business data, typical settings include:
 
-- acks=all để producer chờ xác nhận từ các replica đang nằm trong ISR.
-- min.insync.replicas ở broker/topic để đặt ngưỡng replica tối thiểu cho ghi với acks=all.
-- enable.idempotence=true để Kafka deduplicate các lần retry nội bộ của producer trong phạm vi session/producer identity.
-- retries đủ để client thử lại lỗi tạm thời, trong giới hạn delivery.timeout.ms.
+- `acks=all` so the producer waits for acknowledgement from replicas currently in the ISR.
+- `min.insync.replicas` on the broker/topic to set the minimum ISR threshold for `acks=all` writes.
+- `enable.idempotence=true` so Kafka deduplicates internal producer retries within a session/producer identity.
+- Sufficient `retries` for the client to retry transient errors within `delivery.timeout.ms`.
 
-Idempotence yêu cầu các cấu hình liên quan phù hợp. Với Kafka client hiện đại, bật idempotence sẽ áp dụng hoặc xác thực một số ràng buộc như acks=all, retries lớn hơn 0 và max.in.flight.requests.per.connection không vượt quá 5. Không nên tắt idempotence chỉ để né lỗi cấu hình khi chưa hiểu tác động đến duplicate và ordering.
+Idempotence requires compatible settings. In modern Kafka clients, enabling idempotence enforces or validates constraints such as `acks=all`, `retries > 0`, and `max.in.flight.requests.per.connection <= 5`. Do not disable idempotence just to bypass a config error without understanding the impact on duplicates and ordering.
 
-acks=all không có nghĩa là mọi replica được cấu hình cho partition đều phải xác nhận. Broker chờ các replica hiện thuộc ISR; min.insync.replicas xác định ngưỡng tối thiểu để chấp nhận ghi. Khi ISR thấp hơn ngưỡng, producer có thể nhận lỗi thay vì ghi với mức độ bền vững thấp hơn.
+`acks=all` does not mean every replica configured for a partition must acknowledge. The broker waits for replicas currently in the ISR; `min.insync.replicas` defines the minimum threshold to accept a write. When the ISR drops below the threshold, the producer receives an error rather than writing with lower durability.
 
-## 6. Gửi bất đồng bộ trong Java và Spring Kafka
+## 6. Asynchronous sending in Java and Spring Kafka
 
-Trong ứng dụng web hoặc service xử lý nhiều request, tránh chặn thread nghiệp vụ bằng cách gọi future.get() ngay sau send(). Hãy đăng ký callback để xử lý kết quả khi producer hoàn tất:
+In web applications or high-throughput services, avoid blocking business threads by calling `future.get()` immediately after `send()`. Register a callback to handle completion:
 
 ~~~java
 CompletableFuture<SendResult<String, OrderCreated>> sendFuture =
@@ -194,9 +194,9 @@ sendFuture.whenComplete((result, error) -> {
 });
 ~~~
 
-Ví dụ dùng API CompletableFuture của Spring Kafka hiện đại. Các phiên bản Spring Kafka cũ có thể trả về ListenableFuture; cần dùng API tương ứng với phiên bản dự án. Callback nên ngắn gọn: ghi log có cấu trúc, cập nhật trạng thái nhẹ hoặc đẩy công việc tiếp theo sang executor phù hợp. Không gọi HTTP chậm, chờ database hoặc thực hiện tác vụ blocking trong callback của producer.
+This example uses modern Spring Kafka's `CompletableFuture` API. Older Spring Kafka versions may return `ListenableFuture`; use the API matching your project version. Callbacks should be lightweight: structured logging, lightweight state updates, or handing off follow-up work to an appropriate executor. Never make slow HTTP calls, wait on databases, or perform blocking work inside a producer callback.
 
-Nếu một luồng đặc biệt cần chờ kết quả đồng bộ, hãy đặt giới hạn chờ riêng và xử lý đúng trường hợp kết quả chưa xác định:
+If a special flow must wait synchronously, set an explicit wait limit and handle uncertain outcomes properly:
 
 ~~~java
 try {
@@ -210,10 +210,10 @@ try {
         result.getRecordMetadata().offset()
     );
 } catch (TimeoutException e) {
-    // Luồng này đã hết thời gian chờ; producer vẫn có thể hoàn tất việc gửi.
+    // This thread's wait timed out; the producer may still complete sending.
     log.warn("Timed out waiting for Kafka result; outcome is not confirmed", e);
 } catch (ExecutionException e) {
-    // Xem exception gốc để phân loại lỗi gửi.
+    // Inspect the root cause to classify the send failure.
     log.error("Kafka send failed", e.getCause());
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
@@ -221,84 +221,84 @@ try {
 }
 ~~~
 
-Nếu đã gắn whenComplete trước đó, callback vẫn là nơi quan sát kết quả cuối cùng của future. Khi Future.get() hết thời gian chờ, không gọi cancel() hoặc gửi lại ngay theo phản xạ. Hãy để kết quả gửi tiếp tục được theo dõi và chuyển trạng thái nghiệp vụ sang “đang xác minh” nếu chưa thể kết luận.
+If `whenComplete` was already attached, the callback remains the place to observe the final outcome of the future. When `Future.get()` times out, do not call `cancel()` or reflexively resend immediately. Let delivery tracking continue and transition business state to "verifying" if you cannot conclude yet.
 
-## 7. Kết quả ghi không xác định và nguy cơ gửi trùng
+## 7. Uncertain write outcomes and duplicate risks
 
-Giả sử producer gửi event OrderCreated:
+Suppose a producer sends an `OrderCreated` event:
 
-1. Broker nhận request và ghi record vào partition.
-2. Broker gửi ACK về producer.
-3. Mạng bị đứt trước khi ACK đến client.
-4. Producer hết thời gian chờ và báo lỗi.
-5. Ứng dụng thấy lỗi nhưng không biết record đã được ghi hay chưa.
+1. The broker receives the request and writes the record to the partition.
+2. The broker sends an ACK back to the producer.
+3. The network drops before the ACK reaches the client.
+4. The producer times out and reports an error.
+5. The application sees an error and does not know whether the record was written.
 
-Đây là kết quả ghi không xác định. Nếu ứng dụng tạo một lần send() mới với cùng nội dung, Kafka có thể lưu cả record cũ và record mới. Khi idempotence bị tắt, retry nội bộ sau khi ACK thất lạc cũng có thể tạo duplicate. Idempotent producer xử lý retry nội bộ của cùng một producer sequence; nó không tự nhận biết rằng hai lời gọi send() độc lập từ ứng dụng là cùng một sự kiện nghiệp vụ.
+This is an uncertain write outcome. If the application issues a brand-new `send()` with the same content, Kafka may store both the old record and the new one. When idempotence is off, internal retries after a lost ACK can also create duplicates. An idempotent producer handles internal retries for the same producer sequence; it does not automatically know that two separate `send()` calls from the application represent the same business event.
 
-Phân biệt hai loại retry:
+Distinguish two types of retries:
 
-- **Retry nội bộ của producer:** client gửi lại request/batch theo protocol. Idempotence giúp broker nhận diện sequence và tránh ghi trùng do retry trong phạm vi được bảo vệ.
-- **Retry ở tầng ứng dụng:** mã nghiệp vụ gọi kafkaTemplate.send() lần nữa sau timeout. Lời gọi mới có thể được xem là record mới và gây duplicate.
+- **Internal producer retries:** the client resends requests/batches at the protocol level. Idempotence lets the broker recognize sequence numbers and prevent duplicate writes from retries within its protected scope.
+- **Application-level retries:** business code calls `kafkaTemplate.send()` again after a timeout. The new call can be treated as a new record and cause duplicates.
 
-Vì vậy, mỗi sự kiện nghiệp vụ nên có eventId ổn định. Consumer cần có cơ chế idempotency, ví dụ lưu eventId đã xử lý cùng với thay đổi nghiệp vụ trong một transaction ở hệ thống đích. Nếu nhận lại eventId, consumer nhận biết và không thực hiện tác động lần hai.
+Therefore, every business event should carry a stable `eventId`. Consumers need idempotency mechanisms, such as storing processed `eventId`s alongside business state changes in the same target-system transaction. If the same `eventId` arrives again, the consumer detects it and does not apply the effect a second time.
 
-Với luồng phát sự kiện từ database, Transactional Outbox giúp lưu thay đổi nghiệp vụ và bản ghi cần phát trong cùng transaction database. Một relay đọc outbox và gửi sang Kafka; nếu relay gặp timeout và phát lại, eventId ổn định cùng consumer idempotency giúp xử lý duplicate. Outbox không tự làm cho Kafka và database trở thành một transaction phân tán duy nhất, nhưng giúp tránh mất sự kiện giữa commit database và thao tác publish.
+For database-driven event publishing, Transactional Outbox saves business changes and outbound event records in the same database transaction. A relay reads the outbox and publishes to Kafka; if the relay times out and republishes, a stable `eventId` plus consumer idempotency handles duplicates. Outbox does not turn Kafka and the database into a single distributed transaction, but it prevents losing events between database commits and publish calls.
 
-Khi kết quả chưa xác định, quy trình xử lý nên là:
+When the outcome is uncertain, the handling workflow should be:
 
-1. Giữ eventId và thông tin nghiệp vụ của lần gửi.
-2. Theo dõi callback/future gốc nếu producer vẫn còn hoạt động.
-3. Nếu cần xác minh sau khi ứng dụng khởi động lại, đối chiếu trạng thái nghiệp vụ hoặc hệ thống downstream bằng eventId/correlation ID.
-4. Nếu chính sách yêu cầu phát lại, dùng cùng eventId và bảo đảm consumer idempotent.
-5. Ghi nhận trạng thái cuối cùng để vận hành có thể phân biệt đã xác nhận, thất bại chắc chắn và chưa xác định.
+1. Preserve the `eventId` and business context of the send attempt.
+2. Observe the original callback/future if the producer is still alive.
+3. If verification is needed after an application restart, reconcile business state or downstream systems by `eventId`/correlation ID.
+4. If policy requires re-publishing, reuse the same `eventId` and ensure idempotent consumers.
+5. Record the final status so operations can distinguish confirmed, definitively failed, and uncertain states.
 
-Không thể chỉ dựa vào offset hiện tại của một consumer group để kết luận một event cụ thể đã được ghi hay chưa nếu không biết partition, key và offset tương ứng. Kafka cũng không cung cấp một API chung để hỏi broker “eventId này đã được lưu chưa” khi eventId chỉ là trường payload tùy ý. Thiết kế quy trình xác minh ngay từ contract sẽ giúp giảm việc dò tìm thủ công.
+You cannot determine solely from a consumer group's current offset whether a specific event was written if you do not know its partition, key, and offset. Kafka also provides no general broker API to ask "was this `eventId` stored?" when `eventId` is merely an arbitrary payload field. Designing verification into the event contract avoids manual searching.
 
-## 8. Xử lý riêng các lỗi do broker và replication
+## 8. Handling broker and replication errors specifically
 
-Khi producer dùng acks=all, thời gian xác nhận phụ thuộc tình trạng ISR và khả năng replication. Nếu follower replica chậm, broker quá tải hoặc ISR liên tục thay đổi, request có thể tăng latency hoặc thất bại.
+When a producer uses `acks=all`, acknowledgement latency depends on ISR health and replication speed. If follower replicas fall behind, brokers overload, or ISRs churn continuously, requests can see high latency or fail.
 
-Kiểm tra:
+Check:
 
-- Partition nào đang under-replicated và broker nào đang mất kết nối.
-- ISR có giảm xuống dưới min.insync.replicas hay không.
-- Broker có log lỗi disk, network, quota hoặc request queue hay không.
-- Producer có nhận lỗi NotEnoughReplicas hoặc NotEnoughReplicasAfterAppend hay không.
-- Topic có cấu hình replication factor và min.insync.replicas phù hợp yêu cầu độ bền vững không.
+- Which partitions are under-replicated and which brokers are disconnected.
+- Whether ISR has dropped below `min.insync.replicas`.
+- Whether brokers log disk, network, quota, or request queue errors.
+- Whether producers receive `NotEnoughReplicas` or `NotEnoughReplicasAfterAppend`.
+- Whether the topic's replication factor and `min.insync.replicas` fit durability requirements.
 
-NotEnoughReplicasAfterAppend cần được xem xét cẩn thận: tên lỗi cho biết tình trạng replica sau khi append, nên không thể suy ra đơn giản rằng record chắc chắn chưa được ghi. Lưu exception gốc, timestamp, partition và kiểm tra theo cơ chế vận hành của cụm trước khi quyết định phát lại.
+`NotEnoughReplicasAfterAppend` must be treated carefully: its name indicates replica status after appending, so you cannot simply assume the record was definitely not written. Save the original exception, timestamp, and partition, and check per cluster operational procedures before deciding to re-publish.
 
-Nếu chỉ một số partition gặp sự cố, xem key distribution và broker leader của các partition đó. Một key nóng có thể dồn lượng lớn record vào một partition, tạo nghẽn cục bộ dù throughput trung bình toàn cụm vẫn thấp. Tăng số producer thread không giải quyết được partition nóng nếu tất cả record vẫn có cùng key.
+If only certain partitions suffer, inspect key distribution and leader brokers for those partitions. A hot key can funnel heavy traffic onto one partition, causing local congestion even while cluster-wide average throughput looks low. Adding producer threads will not resolve a hot partition if all records share the same key.
 
-## 9. Trình tự xử lý sự cố trong môi trường thực tế
+## 9. Incident response sequence in production
 
-Khi cảnh báo timeout hoặc buffer cạn xuất hiện, xử lý theo thứ tự sau:
+When timeout or buffer exhaustion alerts fire, proceed in this order:
 
-**Bước 1 — Xác định vị trí timeout.** Kiểm tra exception được ném đồng bộ từ send(), lỗi hoàn tất future hay TimeoutException từ Future.get() do ứng dụng tự đặt. Đối chiếu timestamp với max.block.ms, request.timeout.ms và delivery.timeout.ms.
+**Step 1 — Locate the timeout.** Check whether the exception was thrown synchronously from `send()`, completed the future exceptionally, or came from an application-imposed `Future.get()` timeout. Correlate timestamps against `max.block.ms`, `request.timeout.ms`, and `delivery.timeout.ms`.
 
-**Bước 2 — Đo áp lực buffer.** Quan sát buffer-available-bytes, waiting-threads, record-queue-time và batch-size. Nếu buffer cạn, kiểm tra tốc độ đầu vào so với tốc độ gửi và thời gian broker phản hồi.
+**Step 2 — Measure buffer pressure.** Inspect `buffer-available-bytes`, `waiting-threads`, `record-queue-time`, and `batch-size`. If the buffer is exhausted, compare ingress rate against send rate and broker response times.
 
-**Bước 3 — Kiểm tra broker và mạng.** Đối chiếu request latency, throttle, ISR, under-replicated partitions, CPU, disk và network. Kiểm tra log kết nối, DNS, TLS, authentication và ACL nếu producer không lấy được metadata hoặc không gửi được.
+**Step 3 — Check brokers and network.** Review request latency, throttling, ISR, under-replicated partitions, CPU, disk, and network. Check connection, DNS, TLS, auth, and ACL logs if the producer cannot fetch metadata or send.
 
-**Bước 4 — Bảo toàn kết quả chưa xác định.** Không retry mù. Lưu eventId, topic, key, exception và trạng thái future. Nếu producer còn sống, tiếp tục quan sát kết quả cuối cùng; nếu phải phát lại, dùng eventId ổn định và consumer idempotency.
+**Step 4 — Preserve uncertain outcomes.** Do not retry blindly. Store `eventId`, topic, key, exception, and future status. If the producer is still alive, continue observing the final outcome; if re-publishing is required, reuse a stable `eventId` with consumer idempotency.
 
-**Bước 5 — Khôi phục lưu lượng có kiểm soát.** Nếu đầu vào vượt năng lực xử lý, áp dụng backpressure hoặc giới hạn tốc độ phát. Khi broker hồi phục, tăng tải dần và theo dõi queue time, buffer và request latency. Tránh khởi động đồng loạt nhiều producer có backlog lớn nếu điều đó tạo thêm burst.
+**Step 5 — Restore traffic in a controlled way.** If input exceeds processing capacity, apply backpressure or rate-limit publishing. As brokers recover, ramp load gradually while watching queue time, buffer, and request latency. Avoid restarting many backlogged producers simultaneously if that causes another burst.
 
-**Bước 6 — Chỉ điều chỉnh tham số sau khi có số liệu.** Tăng buffer khi burst ngắn và heap còn đủ; điều chỉnh batch/linger/compression để cải thiện hiệu quả; thay đổi timeout theo SLA và độ trễ thực tế. Sau thay đổi, kiểm tra cả p95/p99 latency, throughput, lỗi và mức sử dụng bộ nhớ.
+**Step 6 — Tune parameters only with data.** Increase buffers for short bursts when heap permits; tune batch/linger/compression to improve efficiency; adjust timeouts based on SLAs and measured latency. After changes, check p95/p99 latency, throughput, errors, and memory usage.
 
-## 10. Checklist phòng ngừa
+## 10. Prevention checklist
 
-- [ ] Phân biệt max.block.ms, request.timeout.ms, delivery.timeout.ms và timeout do Future.get().
-- [ ] Có metric buffer, waiting threads, queue time, request latency, retry và error rate.
-- [ ] Theo dõi ISR, under-replicated partitions, quota và tình trạng broker.
-- [ ] Dùng idempotent producer cho luồng cần bảo vệ khỏi retry nội bộ gây duplicate.
-- [ ] Mỗi event có eventId ổn định; consumer xử lý idempotent.
-- [ ] Không tự động gửi lại một event mới chỉ vì luồng gọi hết thời gian chờ.
-- [ ] Callback producer không thực hiện tác vụ blocking hoặc xử lý nặng.
-- [ ] Buffer memory được tính vào ngân sách heap của từng producer instance.
-- [ ] delivery.timeout.ms đủ cho request timeout và batching theo phiên bản client.
-- [ ] acks, min.insync.replicas và replication factor phù hợp yêu cầu dữ liệu.
-- [ ] Có backpressure khi tốc độ tạo record vượt năng lực gửi.
-- [ ] Có cách đối soát hoặc phát lại sự kiện chưa xác định, dựa trên eventId.
+- [ ] Distinguish `max.block.ms`, `request.timeout.ms`, `delivery.timeout.ms`, and `Future.get()` timeouts.
+- [ ] Collect metrics for buffer, waiting threads, queue time, request latency, retries, and error rates.
+- [ ] Monitor ISR, under-replicated partitions, quotas, and broker health.
+- [ ] Use an idempotent producer for streams needing protection against internal retry duplicates.
+- [ ] Give every event a stable `eventId`; ensure consumers process idempotently.
+- [ ] Never automatically emit a new event solely because a caller thread timed out.
+- [ ] Keep producer callbacks free of blocking operations or heavy processing.
+- [ ] Account for `buffer.memory` in the heap budget of every producer instance.
+- [ ] Size `delivery.timeout.ms` sufficiently for request timeouts and batching per client version.
+- [ ] Align `acks`, `min.insync.replicas`, and replication factor with data durability needs.
+- [ ] Apply backpressure when record generation outpaces send capacity.
+- [ ] Maintain a reconciliation or replay procedure for uncertain outcomes based on `eventId`.
 
-Timeout và buffer cạn thường là biểu hiện của sự mất cân bằng giữa tốc độ tạo record, năng lực producer và khả năng xác nhận của broker. Chẩn đoán đúng giai đoạn lỗi giúp tránh tăng timeout một cách mù quáng. Quan trọng hơn, eventId ổn định, idempotent producer, consumer idempotency và quy trình xử lý kết quả chưa xác định giúp hệ thống phục hồi mà không làm mất hoặc nhân đôi tác động nghiệp vụ.
+Timeouts and buffer exhaustion usually signal an imbalance between record generation rate, producer capacity, and broker acknowledgement capacity. Diagnosing the exact stage avoids blindly raising timeouts. More importantly, a stable `eventId`, idempotent producers, idempotent consumers, and a procedure for uncertain outcomes enable recovery without losing or duplicating business side effects.

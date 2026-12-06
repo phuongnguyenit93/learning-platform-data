@@ -1,78 +1,78 @@
-# Liên kết commit, bản triển khai, cấu hình và thay đổi hạ tầng
+# Linking Commits, Deployments, Configurations, and Infrastructure Changes
 
-Một báo động lỗi HTTP 5xx xuất hiện ngay sau đợt phát hành. Trong kênh ứng phó có người hỏi “commit nào vừa lên?”, người khác nói “CI/CD báo deploy xanh”, còn kỹ sư trực thấy một nhóm pod vẫn chạy image cũ. Cùng lúc đó, feature flag vừa được bật, policy của load balancer bị chỉnh và cơ sở dữ liệu đang thay đổi số kết nối. Nếu ghi đơn giản “lỗi do release mới”, đội có thể rollback nhầm thành phần và bỏ qua thay đổi thực sự ảnh hưởng đến luồng người dùng.
+An HTTP 5xx error alert triggers right after a release. In the response channel, someone asks "which commit just went out?", someone else replies "CI/CD shows deploy green," while the on-call engineer sees one group of pods still running the old image. At the same time, a feature flag was toggled on, a load balancer policy was adjusted, and the database is seeing connection count changes. Simply logging "bug from new release" risks rolling back the wrong component and missing the change that actually affected user traffic.
 
-Trong mô-đun **DEVOPS_INCIDENT_MANAGEMENT**, người học xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra và giảm thiểu đến xác nhận khôi phục. Truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó đều dựa trên bằng chứng về **điều gì đã thay đổi trong hệ thống, thay đổi đó thực sự có hiệu lực tại đâu, vào lúc nào và kết quả ra sao**. Bài học thuộc chương **Thông tin và bằng chứng** sẽ hướng dẫn xây dựng chuỗi liên kết giữa mã nguồn, bản phát hành, cấu hình runtime và hạ tầng để điều tra có kiểm chứng.
+In the **DEVOPS_INCIDENT_MANAGEMENT** module, learners build service incident management capabilities from detection, impact classification, Incident Command organization, investigation, and mitigation through recovery verification. Emergency communications, blameless postmortems, runbook improvements, and response drills all depend on evidence of **what changed in the system, where that change actually took effect, when, and with what outcome**. This lesson in the **Communications and Evidence** chapter teaches how to link source code, release artifacts, runtime configurations, and infrastructure for verifiable investigations.
 
-> **Nguyên tắc:** “Đã merge”, “đã build”, “job deploy thành công”, “tài nguyên đã được cập nhật” và “100% request đang chạy thay đổi mới” là **những sự kiện khác nhau**. Mỗi nhận định cần nguồn, phạm vi, thời gian và trạng thái thực tế. Thay đổi xảy ra trước lỗi là một gợi ý điều tra, **chưa tự chứng minh quan hệ nhân quả**.
+> **Principle:** "Merged," "built," "deploy job succeeded," "resource updated," and "100% of requests are executing the new change" are **distinct events**. Every claim needs a source, scope, timestamp, and actual runtime state. A change preceding an error is an investigation lead—**not automatic proof of causation**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt commit, pull request, bản build, artifact, release, deployment, rollout thực tế, cấu hình, feature flag và thay đổi hạ tầng.
-2. Tạo chuỗi truy vết từ **commit/PR → build và artifact digest → deployment/run → workload runtime**, kể cả trường hợp một release chứa nhiều commit hoặc một commit đi tới nhiều môi trường.
-3. Gắn cấu hình hiệu lực, feature flag, bản IaC, thao tác thủ công và cloud audit event vào **Incident ID**, timeline và evidence log.
-4. Xác minh thay đổi **đã được áp dụng** cho đúng môi trường, khu vực, instance và tập người dùng; không chỉ dựa vào trạng thái pipeline.
-5. Dựng cửa sổ thay đổi so với khoảng bắt đầu triệu chứng, phân biệt tương quan thời gian với giả thuyết nhân quả.
-6. Ghi quyết định rollback, tắt flag hoặc khôi phục cấu hình cùng điều kiện an toàn, owner và phép đo trước/sau.
-7. Bảo toàn liên kết và metadata của thay đổi phục vụ bàn giao ca, truyền thông phù hợp, postmortem không đổ lỗi và cải tiến runbook.
+1. Distinguish commits, pull requests, builds, artifacts, releases, deployments, actual rollouts, configurations, feature flags, and infrastructure changes.
+2. Trace provenance from **commit/PR → build & artifact digest → deployment/run → runtime workload**, including multi-commit releases or commits promoted across environments.
+3. Attach effective configurations, feature flags, IaC runs, manual operations, and cloud audit events to the **Incident ID**, timeline, and evidence log.
+4. Verify that a change **took effect** in the right environment, region, instances, and user cohort—not just relying on pipeline status.
+5. Align the change window with symptom onset, distinguishing temporal correlation from causal hypotheses.
+6. Log rollback, flag-off, or config-revert decisions with safety conditions, owners, and before/after measurements.
+7. Preserve change links and metadata for shift handoffs, proper communications, blameless postmortems, and runbook updates.
 
-## 2. Nhận diện đúng từng loại thay đổi
+## 2. Correctly Identifying Each Type of Change
 
-Trong một nền tảng DevOps, đường đi từ “kỹ sư viết mã” tới “người dùng nhìn thấy hành vi mới” có nhiều chặng. Khi điều tra sự cố, cần gọi tên đúng chặng.
+In a DevOps platform, the path from "engineer writes code" to "users see new behavior" has multiple stages. During incident investigation, name the exact stage accurately.
 
-| Đối tượng | Nó xác nhận điều gì? | Nó **không** tự xác nhận điều gì? |
+| Object | What it confirms | What it does **not** confirm by itself |
 | --- | --- | --- |
-| **Commit** | Một snapshot thay đổi trong hệ quản lý mã nguồn, có SHA, tác giả và thời gian commit | Mã đã được build, triển khai hoặc đang phục vụ người dùng |
-| **PR/MR và merge** | Thay đổi đã được đề xuất, review/merge vào một nhánh | Commit đã đi vào image hoặc runtime của production |
-| **Build/pipeline** | Một job chạy với source revision và cấu hình build cụ thể | Artifact cuối cùng là phiên bản tất cả runtime đang sử dụng |
-| **Artifact/image** | Gói thực thi có version và định danh nội dung như container image digest | Artifact đã được triển khai ở mọi vùng |
-| **Release** | Một tập artifact/changelog được gắn version hoặc được phê duyệt phát hành | Release đã được bật cho mọi người dùng |
-| **Deployment record** | Hệ triển khai đã chạy một lần phát hành trên target nào, trạng thái job ra sao | Mọi pod/instance đã sẵn sàng và nhận traffic mới |
-| **Rollout/runtime state** | Workload nào đang chạy version/digest nào, được route traffic ra sao | Một version nhất định là nguyên nhân triệu chứng |
-| **Runtime configuration** | Giá trị cấu hình hiệu lực tại service/pod hoặc snapshot theo phiên bản | Config trong Git đã chắc chắn được áp dụng đúng |
-| **Feature flag** | Rule, phần trăm rollout và trạng thái bật/tắt của một tính năng | Mọi request đều đi qua cùng một nhánh tính năng |
-| **Infrastructure as Code (IaC)** | Desired state của hạ tầng trong repo/plan/apply | Hạ tầng thực tế không có drift hay thao tác ngoài IaC |
-| **Cloud/Kubernetes audit event** | Chủ thể nào yêu cầu thay đổi tài nguyên, lúc nào, thông qua API nào | Hành động được phản ánh tức thời tới toàn bộ luồng dữ liệu |
-| **Thay đổi dependency** | Phiên bản, endpoint, quyền, policy hoặc trạng thái ở hệ phụ thuộc đã thay đổi | Tác động đó bắt nguồn từ mã của service đang lỗi |
+| **Commit** | A change snapshot in SCM, with SHA, author, and commit time | Code was built, deployed, or serving users |
+| **PR/MR & merge** | Change was proposed, reviewed/merged into a branch | Commit entered a production image or runtime |
+| **Build/pipeline** | A job ran with a specific source revision and build config | Final artifact is what all runtime workloads are running |
+| **Artifact/image** | Executable package with version and content ID such as container image digest | Artifact was deployed across all regions |
+| **Release** | Set of artifacts/changelogs tagged or approved for release | Release is enabled for all users |
+| **Deployment record** | Deploy system ran a release against which targets, with job status | All pods/instances are ready and receiving new traffic |
+| **Rollout/runtime state** | Which workloads run which version/digest, and how traffic is routed | A given version caused the symptom |
+| **Runtime configuration** | Effective config values on services/pods or versioned config snapshot | Config in Git was accurately applied |
+| **Feature flag** | Rules, rollout percentage, and on/off state of a feature | All requests enter the same feature branch |
+| **Infrastructure as Code (IaC)** | Desired infrastructure state in repo/plan/apply | Live infra has no drift or out-of-band edits |
+| **Cloud/Kubernetes audit event** | Which principal requested a resource change, when, via which API | Change is reflected immediately across the entire data plane |
+| **Dependency change** | Version, endpoint, permission, policy, or state changed in a dependency | Impact originated in the failing service's own code |
 
-Một commit có thể chứa code chưa được build, trong khi một image đang chạy có thể được build từ nhiều commit. Một release có thể bao gồm thư viện, base image, schema migration và cấu hình build. Vì vậy, **không nối trực tiếp một request lỗi với commit gần nhất theo thời gian** nếu chưa kiểm tra chuỗi provenance.
+A commit may contain unbuilt code, while a running image may bundle multiple commits. A release may include libraries, base images, schema migrations, and build settings. Therefore, **never link a failing request directly to the latest commit by time alone** without verifying provenance.
 
-### 2.1. Phân biệt các mốc “đã xảy ra”
+### 2.1. Distinguishing "Happened" Milestones
 
-Ví dụ:
+Example:
 
-| Thời gian UTC giả định | Mốc | Điều cần kiểm chứng |
+| Hypothetical UTC time | Milestone | What to verify |
 | --- | --- | --- |
-| 09:40 | PR được merge | SHA/branch, review và tập commit thật |
-| 09:46 | CI build thành công | Run ID, SHA nguồn, artifact digest |
-| 09:51 | CD bắt đầu rollout | Deployment ID, target, strategy, owner |
-| 09:54 | Job rollout báo hoàn tất | Đã quan sát đủ ready replicas, image digest, health gates chưa? |
-| 09:56 | Ingress bắt đầu route phần lớn traffic vào version mới | Traffic split/canary, region, target thực tế |
-| 10:01 | Feature flag bật cho 50% người dùng | Rule version, audience, evaluation time; không nhất thiết mọi request thấy flag |
-| 10:04 | Metric checkout 5xx tăng | Query, cửa sổ, phạm vi và timestamp telemetry |
+| 09:40 | PR merged | SHA/branch, review, and actual commit set |
+| 09:46 | CI build succeeded | Run ID, source SHA, artifact digest |
+| 09:51 | CD started rollout | Deployment ID, targets, strategy, owner |
+| 09:54 | Rollout job reported complete | Were ready replicas, image digests, and health gates verified? |
+| 09:56 | Ingress began routing most traffic to new version | Traffic split/canary, region, actual targets |
+| 10:01 | Feature flag enabled for 50% of users | Rule version, audience, evaluation time; not all requests see flag |
+| 10:04 | Checkout 5xx metric increased | Query, window, scope, and telemetry timestamps |
 
-Commit lúc 09:40 không có nghĩa thay đổi bắt đầu tác động lúc 09:40. Ngay cả khi “deploy hoàn tất” lúc 09:54, một số request có thể còn đi qua instance cũ do drain, cache, sidecar, service discovery, routing hoặc session affinity. Feature flag bật 50% cũng có thể phân phối theo user ID, tenant, region hoặc tỷ lệ request. Phải kiểm tra **tập thực sự được tiếp xúc với thay đổi** (*exposure*).
+A 09:40 commit does not mean impact began at 09:40. Even after "deploy completed" at 09:54, requests may still hit old instances due to draining, caches, sidecars, service discovery, routing, or session affinity. A 50% feature flag may also target by user ID, tenant, region, or request share. Always verify **actual exposure** to the change.
 
-### 2.2. Không phải mọi thay đổi đều nằm trong Git
+### 2.2. Not Every Change Lives in Git
 
-Các nguyên nhân khả dĩ của một thay đổi hành vi gồm:
+Potential causes of a behavior change include:
 
-- Bật/tắt flag hoặc chỉnh tỷ lệ rollout trong hệ quản lý tính năng.
-- Sửa ConfigMap, environment variable, secret reference hoặc dynamic config.
-- Thay autoscaling policy, node pool, instance size, storage, load balancer, DNS, firewall hoặc network policy.
-- Rotate certificate/credential hoặc cập nhật trust store.
-- Thực hiện database schema migration, index change, parameter group, connection pool limit.
-- Thay API contract, quota, endpoint hoặc tính sẵn sàng của dependency bên ngoài.
-- Chỉnh thay đổi thủ công qua UI/CLI và tạo **configuration drift** ngoài quy trình IaC.
-- Rollout tự động của platform component, sidecar, agent hoặc base image.
+- Toggling a feature flag or adjusting rollout percentage in a feature management platform.
+- Editing ConfigMaps, environment variables, secret references, or dynamic configs.
+- Changing autoscaling policies, node pools, instance sizes, storage, load balancers, DNS, firewalls, or network policies.
+- Rotating certificates/credentials or updating trust stores.
+- Running database schema migrations, index changes, parameter groups, or connection pool limits.
+- Changing API contracts, quotas, endpoints, or availability in an external dependency.
+- Manual edits via UI/CLI creating **configuration drift** outside IaC.
+- Automated rollouts of platform components, sidecars, agents, or base images.
 
-Một “change search” chỉ nhìn lịch sử merge và deployment của ứng dụng sẽ bỏ lỡ các nguồn này. Phạm vi tìm kiếm phải đi theo **đường đi của request bị lỗi**, không chỉ theo repo mà đội on-call sở hữu.
+A "change search" looking only at application merge and deployment history misses all of these. Search scope must follow the **path of the failing request**, not just the repo owned by the on-call team.
 
-## 3. Chuỗi liên kết từ mã nguồn tới runtime
+## 3. Provenance Chain from Source Code to Runtime
 
-Mục tiêu của change provenance là trả lời: “Mã/giá trị nào thực sự xử lý request tại thời điểm lỗi?” Đường truy vết nên có định danh **đọc lại được** và mốc thời gian rõ ràng.
+The goal of change provenance is answering: "Which code/values actually handled requests at the time of failure?" The trace chain needs **reproducible identifiers** and explicit timestamps.
 
 ~~~mermaid
 flowchart TD
@@ -80,8 +80,8 @@ flowchart TD
     B --> C["Artifact/image digest + build metadata"]
     C --> D["Release manifest + approval"]
     D --> E["Deployment run / target env-region"]
-    E --> F["Rollout: version, pod, traffic split"]
-    F --> G["Request và telemetry: version/instance/trace ID"]
+    E --> F["Rollout: version, pods, traffic split"]
+    F --> G["Requests & telemetry: version/instance/trace ID"]
     H["Config revision / feature flag rule"] --> F
     I["IaC revision / apply event / cloud audit"] --> F
     G --> J["Incident timeline + Evidence IDs"]
@@ -90,62 +90,62 @@ flowchart TD
     I --> J
 ~~~
 
-### 3.1. Tại sao cần cả tag và digest?
+### 3.1. Why Both Tag and Digest Are Needed
 
-Container image tag như `checkout-api:2.7.1` là tên dễ đọc, nhưng trong nhiều registry, tag có thể bị dịch chuyển hoặc được build lại. **Image digest** như `sha256:...` định danh nội dung artifact cụ thể. Khi có thể, ghi cả:
+A container image tag like `checkout-api:2.7.1` is human-readable, yet in many registries tags can move or be rebuilt. An **image digest** like `sha256:...` uniquely identifies the exact artifact contents. Whenever possible, capture:
 
 - Registry/repository, image tag, image digest.
-- Source commit SHA và build run ID được gắn với artifact.
-- Build time và thông tin nguồn của base image/dependency nếu hệ thống có sẵn.
-- Environment, region, namespace, workload và rollout/deploy ID.
-- Image digest **thực tế của container đang chạy**, khác với desired image nếu rollout chưa đồng bộ.
+- Source commit SHA and build run ID bound to the artifact.
+- Build time and base image/dependency provenance if available.
+- Environment, region, namespace, workload, and rollout/deploy ID.
+- **Actual running container image digest**, which differs from desired image if a rollout hasn't converged.
 
-Digest xác định **artifact**, chưa đủ xác định runtime config, secrets, feature flags hoặc hạ tầng. Hai instance có cùng digest vẫn có thể có hành vi khác nhau do cấu hình, dữ liệu, dependency hoặc traffic. Vì vậy, ghi provenance theo chuỗi thay vì chỉ một SHA.
+A digest identifies the **artifact**, not runtime configs, secrets, feature flags, or infrastructure. Two instances with identical digests can behave differently due to config, data, dependencies, or traffic. Record provenance across the chain rather than a single SHA.
 
-### 3.2. Một commit có thể thuộc nhiều artifact, một artifact có thể chứa nhiều commit
+### 3.2. One Commit Can Span Many Artifacts; One Artifact Can Hold Many Commits
 
-Khi CI build sử dụng source revision từ một nhánh, có thể có cherry-pick, merge commit, submodule, lockfile, generated code hoặc build argument. Hãy lấy **source revision theo build metadata thực tế**, không suy từ “latest commit trên main” tại thời điểm đang điều tra.
+When CI builds from a branch's source revision, there may be cherry-picks, merge commits, submodules, lockfiles, generated code, or build arguments. Take the **source revision from actual build metadata**, never inferring from `"latest commit on main"` during the investigation.
 
-Nếu deploy một release bundle gồm ba service, mỗi service cần artifact digest riêng. Nếu có nhiều vùng/cụm, cùng một release có thể rollout lệch thời gian. Khi chỉ một vùng lỗi, câu hỏi “vùng đó có nhận artifact và config nào khác không?” có thể giá trị hơn việc xem toàn bộ changelog.
+If a release bundle deploys three services, each needs its own artifact digest. Across multiple regions/clusters, the same release may roll out at staggered times. When only one region fails, asking "did that region receive a different artifact or config?" can be more valuable than reading the entire changelog.
 
-### 3.3. Chuỗi liên kết tối thiểu cho một thay đổi
+### 3.3. Minimum Traceability Chain for a Change
 
-Một change record có thể có dạng:
+A change record can take this form:
 
-| Lớp | Dữ liệu minh họa |
+| Layer | Illustrative data |
 | --- | --- |
 | Source | Repo `platform/checkout`, PR `#842`, merge SHA `9e3f1a...` |
 | Build | CI run `build-3172`, source SHA `9e3f1a...` |
 | Artifact | Image `checkout-api:2.7.1`, digest `sha256:abc...` |
 | Release | Release manifest `rel-20261014-09` |
-| Deploy | CD run `deploy-541` tới `prod/sg`, bắt đầu `09:51Z` |
-| Runtime | Workload version `2.7.1`, digest trùng artifact; bắt đầu nhận traffic theo quan sát lúc `09:56Z` |
-| Config/flag | Config revision `cfg-18`; flag `new-payment-routing` đang bật 50% ở `sg` |
-| Incident link | `INC-20261014-042`, evidence `E12`, timeline `T08`, giả thuyết `H03` |
+| Deploy | CD run `deploy-541` to `prod/sg`, started `09:51Z` |
+| Runtime | Workload version `2.7.1`, digest matches artifact; observed serving traffic at `09:56Z` |
+| Config/flag | Config revision `cfg-18`; flag `new-payment-routing` enabled 50% in `sg` |
+| Incident link | `INC-20261014-042`, evidence `E12`, timeline `T08`, hypothesis `H03` |
 
-Các ID trên hoàn toàn **giả định**. Khi làm thực tế, không được tự điền digest, link hay thời điểm “first serving” nếu không có dữ liệu từ runtime/ingress/telemetry.
+All IDs above are **hypothetical**. In practice, never fill in digests, links, or `"first serving"` times without runtime/ingress/telemetry data.
 
-## 4. Mẫu change evidence record có thể dùng lại
+## 4. Reusable Change Evidence Record Template
 
-Một bản ghi nên tách **thông tin được quan sát**, **trạng thái áp dụng thực tế** và **giả thuyết về sự cố**. Không để bản ghi thay đổi trở thành một kết luận nhân quả không có kiểm chứng.
+A record should separate **observed information**, **actual applied state**, and **incident hypotheses**. Never let a change record turn into an unverified causal conclusion.
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `incident_id` và `change_id` | Liên kết ổn định giữa sự cố và thay đổi |
+| `incident_id` and `change_id` | Stable link between incident and change |
 | `change_type` | CODE, BUILD, DEPLOY, FEATURE_FLAG, CONFIG, IAC, MANUAL, DEPENDENCY… |
-| `what_changed` | Mô tả ngắn nội dung thay đổi mà người đọc hiểu được |
-| `source_ref` | Repo/PR/commit, audit event, config revision hoặc IaC run |
-| `build_and_artifact` | Build ID, source SHA, digest, version nếu phù hợp |
-| `deployment_and_runtime` | CD run, environment/region, trạng thái rollout, exposure |
-| `event_times_utc` | Merge/build/deploy/start serving/config effective, theo những mốc thực có |
-| `captured_at_utc` | Lúc người điều tra thu thập bằng chứng |
-| `scope` | Service, cluster, namespace, region, traffic cohort, tenant nếu có |
-| `actor_or_automation` | Ai hoặc hệ thống nào thực hiện thay đổi, không mặc định là thủ phạm |
-| `verification_source` | Link pipeline, audit log, runtime query, config snapshot |
-| `confidence_and_gaps` | Bằng chứng đã xác nhận đến mức nào, dữ liệu còn thiếu |
-| `related_evidence_ids` | Metric, log, trace, timeline, action, decision và hypothesis liên quan |
+| `what_changed` | Concise human-readable description of the change |
+| `source_ref` | Repo/PR/commit, audit event, config revision, or IaC run |
+| `build_and_artifact` | Build ID, source SHA, digest, version if applicable |
+| `deployment_and_runtime` | CD run, environment/region, rollout status, exposure |
+| `event_times_utc` | Merge/build/deploy/start serving/config effective, per available timestamps |
+| `captured_at_utc` | When investigator collected the evidence |
+| `scope` | Service, cluster, namespace, region, traffic cohort, tenant if any |
+| `actor_or_automation` | Who or what executed the change—not assumed culprit |
+| `verification_source` | Pipeline link, audit log, runtime query, config snapshot |
+| `confidence_and_gaps` | How far evidence is confirmed, what data is missing |
+| `related_evidence_ids` | Related metrics, logs, traces, timeline, actions, decisions, and hypotheses |
 
-### 4.1. Ví dụ YAML cho nguồn thay đổi
+### 4.1. YAML Example for a Change Source
 
 ~~~yaml
 incident_id: INC-20261014-042
@@ -177,8 +177,8 @@ runtime_verification:
   status: "CONFIRMED_FOR_OBSERVED_INSTANCES"
   reference: "E12: workload imageID plus traffic split"
 assumptions_and_gaps:
-  - "Chua doi chieu tat ca request da phuc vu tren canary"
-  - "Feature flag va runtime config duoc ghi o evidence rieng"
+  - "Not all requests served on canary have been cross-checked yet"
+  - "Feature flag and runtime config recorded in separate evidence"
 related:
   timeline: [T04]
   hypotheses: [H01]
@@ -186,74 +186,74 @@ related:
 access: INTERNAL
 ~~~
 
-Đây là **mẫu minh họa**, không phải schema bắt buộc của công cụ nào. SHA và digest giả trong ví dụ cố ý **không phải giá trị định danh hợp lệ**; ở production phải chép chính xác từ nguồn được xác minh. Nếu thiếu một trường, ghi `UNKNOWN` hoặc bỏ trống có chú thích; không giả lập ID cho đủ bảng.
+This is an **illustrative template**, not a mandatory tool schema. The fake SHAs and digests are intentionally **invalid identifiers**; in production, copy exact values from verified sources. If a field is missing, write `UNKNOWN` or leave blank with an annotation; never fabricate IDs to complete a table.
 
-### 4.2. Phân biệt thời điểm thay đổi và lúc phát hiện thay đổi
+### 4.2. Distinguishing Change Time from Change Discovery Time
 
-Một thay đổi có thể được áp dụng lúc 09:56 nhưng đội chỉ tìm thấy audit event lúc 10:21. Ghi:
+A change may take effect at 09:56 yet the team only finds the audit event at 10:21. Record:
 
-- `effective_at_utc`: thời điểm có căn cứ cho rằng thay đổi hiệu lực ở runtime.
-- `captured_at_utc`: thời điểm mở và lưu event.
-- `recorded_at_utc`: thời điểm Scribe thêm vào tài liệu.
-- `source_time_raw` và timezone gốc: cần giữ khi công cụ hiển thị giờ local.
+- `effective_at_utc`: time supported by evidence that the change became active at runtime.
+- `captured_at_utc`: time the event was opened and saved.
+- `recorded_at_utc`: time the Scribe added it to the document.
+- `source_time_raw` and original timezone: retain when tools show local time.
 
-Một log backend chậm ingest không làm thay đổi **thời gian xảy ra sự kiện**. Ngược lại, nếu chưa chắc server clock đồng bộ, cần chú thích clock skew; không xếp các mốc khác host cách vài giây như quan hệ nhân quả đã xác nhận.
+Slow log backend ingestion does not alter **when the event occurred**. Conversely, if server clock sync is uncertain, annotate clock skew; never treat cross-host events a few seconds apart as confirmed causal order.
 
-## 5. Liên kết commit, PR và bản build
+## 5. Linking Commits, PRs, and Builds
 
-Từ mặt quản lý mã nguồn, một change có thể liên quan nhiều PR, review, squash/cherry-pick và merge. Người điều tra cần trả lời ba câu hỏi:
+On the source-control side, a change may involve multiple PRs, reviews, squashes/cherry-picks, and merges. Investigators must answer three questions:
 
-1. **Thay đổi mã nào?** Repo, PR link, source commit SHA, commit diff, đường dẫn file và mục đích được mô tả.
-2. **Artifact nào thực sự được build từ source nào?** CI run, source revision, manifest, dependency lock, digest.
-3. **Artifact đó có được triển khai và phục vụ lưu lượng bị lỗi không?** CD run và trạng thái workload/traffic.
+1. **What code changed?** Repo, PR link, source commit SHA, commit diff, file paths, and stated intent.
+2. **Which artifact was built from which source?** CI run, source revision, manifest, dependency lock, digest.
+3. **Was that artifact deployed and serving failing traffic?** CD run and workload/traffic state.
 
-### 5.1. Ví dụ truy vấn đọc lịch sử Git
+### 5.1. Read-Only Git History Query Examples
 
-Lệnh mẫu chỉ nhằm **đọc**, giả định đã có quyền vào repository tương ứng:
+Sample commands are **read-only**, assuming access to the corresponding repository:
 
 ~~~bash
-# Kiểm tra thông tin commit, danh sách file và thời điểm.
+# Inspect commit metadata, changed files, and timestamps.
 git show --no-patch --format=fuller <COMMIT_SHA>
 git show --stat --format=short <COMMIT_SHA>
 
-# So sánh hai revision được xác nhận từ build metadata.
+# Compare two revisions confirmed from build metadata.
 git diff --stat <OLD_REVISION>..<NEW_REVISION>
 git log --oneline <OLD_REVISION>..<NEW_REVISION>
 ~~~
 
-Các lệnh này giúp mô tả **code diff**, nhưng tự chúng không trả lời artifact đang chạy ở production có build từ revision nào. Nếu `<COMMIT_SHA>` là SHA từ chat không đối chiếu được với build, hãy ghi nguồn đó là “đang xác minh”.
+These commands describe the **code diff**, yet cannot tell by themselves which revision production artifacts were built from. If `<COMMIT_SHA>` came from chat and hasn't been matched to a build, mark that source `"verifying"`.
 
-Không dùng `git log -1 main` tại thời điểm điều tra để tự xác định “đang chạy commit mới nhất”. Đội phải lấy commit từ metadata của build/artifact, vì production có thể đang ở revision cũ, cherry-pick hoặc release branch riêng.
+Never run `git log -1 main` during an investigation and assume `"running latest commit"`. Pull the commit from build/artifact metadata, since production may be on an older revision, cherry-pick, or separate release branch.
 
-### 5.2. Những chi tiết hay bị bỏ sót
+### 5.2. Commonly Overlooked Details
 
-- **Build flags** có thể thay đổi behavior mà source SHA giống nhau.
-- Base image, package lock, dependency resolution có thể khác nếu build không hoàn toàn tái lập.
-- Database migration, schema change hoặc sidecar được triển khai qua pipeline riêng.
-- PR merge không chứng minh tất cả phần code đã bật: feature flag có thể vô hiệu nhánh mới.
-- Một change có thể được canary ở 5% traffic; kiểm tra phân nhóm `version` hoặc `flag variant` thay vì chỉ tổng quan.
-- Release notes do con người viết có thể thiếu hotfix; artifact manifest và provenance từ pipeline thường giúp xác minh chính xác hơn.
+- **Build flags** can alter behavior with the exact same source SHA.
+- Base images, package locks, and dependency resolution can differ if builds are not fully reproducible.
+- Database migrations, schema changes, or sidecars deploy through separate pipelines.
+- PR merge does not prove all code paths are active: feature flags may disable the new branch.
+- A change may be canarying at 5% traffic; check `version` or `flag variant` segments instead of overall aggregates.
+- Human-written release notes can omit hotfixes; pipeline artifact manifests and provenance are usually more reliable.
 
-Khi một PR có vẻ đáng ngờ, tạo giả thuyết rõ điều kiện kiểm tra: “Nếu thay đổi xử lý timeout trong commit X gây 5xx, lỗi phải tập trung ở các instance dùng image digest Y khi gọi dependency Z”. Sau đó thu thập metric/log/trace theo version để kiểm tra, không gán nguyên nhân chỉ từ nội dung PR.
+When a PR looks suspicious, write a testable hypothesis: "If the timeout-handling change in commit X causes 5xx, errors should concentrate on instances running image digest Y when calling dependency Z." Then collect per-version metrics/logs/traces to test it, rather than blaming the PR from reading the diff alone.
 
-## 6. Xác minh deployment và rollout ở môi trường thật
+## 6. Verifying Deployment and Rollout in the Real Environment
 
-Một pipeline báo `SUCCESS` có thể có nghĩa manifest đã áp dụng, workflow đã chạy xong hoặc rollout health gate đã đạt, tùy công cụ. Cần đọc chính xác semantic của status và xác minh bên **runtime**.
+A pipeline reporting `SUCCESS` may mean manifests were applied, workflow steps finished, or rollout health gates passed, depending on the tool. Read the exact status semantics and verify **runtime**.
 
-### 6.1. Những thứ cần đối chiếu
+### 6.1. What to Cross-Check
 
-| Nguồn | Điều cần xem | Ví dụ giới hạn |
+| Source | What to inspect | Example limitation |
 | --- | --- | --- |
-| CD release/job | Run ID, source/artifact, environment, target, strategy, started/completed | Job thành công không bảo đảm mọi request đã chuyển |
-| Kubernetes Deployment/ReplicaSet | Desired/updated/available replicas, rollout history, image template | Template có thể khác imageID của pod cũ |
-| Pod/container state | Image ID/digest, restart count, ready status, node và config refs | Ready không đồng nghĩa một luồng nghiệp vụ thành công |
-| Ingress/service mesh/load balancer | Traffic split, backend endpoints, region/route, weight | Route mới chưa chắc nhận đúng tỷ lệ nếu cache/session affinity |
-| Application metric/log/trace | Version/instance labels của request thật | Chỉ đúng phần đã instrument và telemetry thu được |
-| Synthetic/business checks | Hoàn thành hành trình người dùng qua route đã chọn | Một điểm kiểm thử không đại diện mọi đối tượng |
+| CD release/job | Run ID, source/artifact, environment, target, strategy, started/completed | Job success does not guarantee all requests shifted |
+| Kubernetes Deployment/ReplicaSet | Desired/updated/available replicas, rollout history, image template | Template can differ from old pods' `imageID` |
+| Pod/container state | Image ID/digest, restart count, ready status, node and config refs | Ready does not guarantee business flow succeeds |
+| Ingress/service mesh/load balancer | Traffic split, backend endpoints, region/route, weights | New route may not receive exact share if cache/session affinity applies |
+| Application metrics/logs/traces | Version/instance labels on real requests | Accurate only for instrumented paths and collected telemetry |
+| Synthetic/business checks | End-to-end user journey through target route | One test probe does not represent all cohorts |
 
-### 6.2. Ví dụ câu lệnh Kubernetes chỉ đọc
+### 6.2. Read-Only Kubernetes Command Examples
 
-Đoạn dưới minh họa cách **xem trạng thái**, không phải runbook áp dụng cho mọi cluster. Thay placeholders bằng giá trị được xác nhận từ incident:
+The snippet below illustrates **state inspection**, not a universal cluster runbook. Replace placeholders with confirmed incident values:
 
 ~~~bash
 kubectl -n <NAMESPACE> get deployment <WORKLOAD> -o wide
@@ -264,468 +264,467 @@ kubectl -n <NAMESPACE> get pods -l app=<APP_LABEL> -o wide
 kubectl -n <NAMESPACE> get pods -l app=<APP_LABEL> -o json
 ~~~
 
-Khi kiểm tra bản đang chạy, xem `imageID` hoặc container status từ pod thực tế, không chỉ trường template `image`. Tham số revision của Deployment hay lịch sử ReplicaSet giúp định vị quá trình rollout nhưng không tự tương ứng 1:1 với Git commit; cần liên kết qua artifact digest/build metadata.
+When verifying the running version, inspect `imageID` or container statuses on actual pods, not just the `image` template field. Deployment revision numbers or ReplicaSet history track rollouts yet do not map 1:1 to Git commits; link via artifact digest/build metadata.
 
-Kubernetes event có retention hữu hạn, nên link hoặc snapshot event/rollout state khi phù hợp. Không sao chép toàn bộ output `-o json` vào incident document nếu nó có dữ liệu cấu hình nhạy cảm; giữ trích dẫn an toàn trong kho phân quyền.
+Kubernetes events have finite retention, so link or snapshot event/rollout states when appropriate. Do not paste full `-o json` output into the incident document if it holds sensitive configuration data; store safe excerpts in restricted storage.
 
-### 6.3. Canary, blue-green và rolling update
+### 6.3. Canary, Blue-Green, and Rolling Updates
 
-- **Rolling update:** cùng lúc có thể có pod cũ/mới; lưu tỷ lệ updated/ready và traffic thực.
-- **Canary:** chỉ một nhóm request/user nhận phiên bản mới; cần metric theo version/cohort và số lượng request thực tế.
-- **Blue-green:** chuyển traffic giữa hai môi trường; ghi thời gian cutover, routing state và tính đúng đắn của data/schema.
-- **Progressive delivery:** nhiều bước nâng tỷ lệ; mỗi bước có thời điểm, guardrail và decision/action owner riêng.
+- **Rolling update:** old and new pods coexist; record updated/ready counts and actual traffic.
+- **Canary:** only a subset of requests/users hits the new version; track metrics by version/cohort and actual request count.
+- **Blue-green:** traffic switches between two environments; record cutover time, routing state, and data/schema correctness.
+- **Progressive delivery:** multi-step ramp-ups; each step has its own timestamp, guardrails, and decision/action owner.
 
-Nếu 5xx tăng ở một cohort nhỏ nhưng aggregate vẫn bình thường, chỉ xem biểu đồ tổng hợp sẽ bỏ qua tín hiệu. Ngược lại, nếu canary ít request, tỷ lệ lỗi có thể biến động mạnh; cần ghi mẫu số và mức độ bất định.
+If 5xx spikes in a small cohort while the aggregate looks normal, viewing only aggregate charts misses the signal. Conversely, low canary traffic makes error rates noisy; always record denominators and uncertainty.
 
-### 6.4. Rollback không chỉ là “deploy lại tag cũ”
+### 6.4. Rollback Is More Than "Redeploying the Old Tag"
 
-Khi cân nhắc rollback, Technical Lead phải đánh giá:
+When weighing a rollback, the Technical Lead must evaluate:
 
-- Artifact cũ có **digest xác định** và đường khôi phục hợp lệ không?
-- Database schema, migrations và format dữ liệu có tương thích ngược không?
-- Config/flag/secret refs có phải đổi cùng hay có thể giữ nguyên?
-- Có state/backlog/giao dịch cần đối soát hay không?
-- Điểm dừng, điều kiện quay lui khỏi rollback, người phê duyệt và phạm vi giảm thiểu là gì?
-- Đo kết quả theo SLI/synthetic nào và trong bao lâu?
+- Does the old artifact have a **confirmed digest** and valid recovery path?
+- Are database schemas, migrations, and data formats backward-compatible?
+- Must configs/flags/secret refs revert alongside, or can they stay?
+- Is there state/backlog/transactions requiring reconciliation?
+- What are the stop point, rollback-reversal conditions, approver, and mitigation scope?
+- By which SLIs/synthetics and for how long will effectiveness be measured?
 
-Trường hợp rollback code không khôi phục config hoặc schema, số lỗi có thể tiếp tục cao. **Job rollback hoàn tất** là một sự kiện triển khai; **dịch vụ phục hồi theo tiêu chí** là một đánh giá riêng với bằng chứng thực tế.
+If code rolls back without reverting config or schema, errors may stay high. **Rollback job complete** is a deployment event; **service recovered per criteria** is a separate assessment backed by real evidence.
 
-## 7. Liên kết cấu hình runtime và feature flag
+## 7. Linking Runtime Configuration and Feature Flags
 
-Nhiều thay đổi không cần phát hành binary mới. Đội có thể chỉnh timeout, pool size, cache TTL, routing rules hoặc feature flag và thấy triệu chứng ngay sau khi cấu hình được áp dụng.
+Many changes ship without deploying a new binary. Teams adjust timeouts, pool sizes, cache TTLs, routing rules, or feature flags and see symptoms immediately after the config takes effect.
 
-### 7.1. Ghi desired config và effective config riêng
+### 7.1. Recording Desired Config vs. Effective Config Separately
 
-| Lớp | Ví dụ | Cách xác minh |
+| Layer | Example | How to verify |
 | --- | --- | --- |
-| Git config | Repo ghi `PAYMENT_TIMEOUT_MS=800` tại revision R1 | Diff/config file và commit |
-| Configuration service | Phiên bản `cfg-18` được publish lúc 10:01 UTC | Audit event, config revision |
-| Runtime process/pod | Instance thực tế đã load `cfg-18` hay vẫn giữ `cfg-17`? | Metric/log config version hoặc trạng thái runtime an toàn |
-| Routing/feature rule | `new-payment-routing` bật cho `region=sg`, cohort 50% | Flag audit, rule version, evaluated variation theo context |
-| Observed behavior | Timeout trên trace nhóm `flag_on` nhiều hơn nhóm khác? | Metric/trace phân đoạn theo version và cohort |
+| Git config | Repo sets `PAYMENT_TIMEOUT_MS=800` at revision R1 | Diff/config file and commit |
+| Configuration service | Revision `cfg-18` published at 10:01 UTC | Audit event, config revision |
+| Runtime process/pod | Did live instances load `cfg-18` or stay on `cfg-17`? | Config version metric/log or safe runtime state |
+| Routing/feature rule | `new-payment-routing` enabled for `region=sg`, 50% cohort | Flag audit, rule version, evaluated variation by context |
+| Observed behavior | Are timeouts higher in `flag_on` traces than other cohorts? | Metrics/traces segmented by version and cohort |
 
-**Thời gian publish config không nhất thiết là thời gian hiệu lực trên từng instance.** Dịch vụ có thể refresh theo chu kỳ, cache cục bộ, watch event bị chậm hoặc chỉ đọc config khi khởi động. Lưu bằng chứng runtime nếu cần kết luận một cohort thật sự dùng giá trị mới.
+**Config publish time is not necessarily effective time on every instance.** Services may refresh periodically, cache locally, lag on watch events, or read config only at startup. Capture runtime evidence if concluding a cohort actually used the new value.
 
-### 7.2. Không lưu bí mật khi so cấu hình
+### 7.2. Never Store Secrets When Comparing Configs
 
-Khác biệt cần lưu là **tên trường, phiên bản và ý nghĩa thay đổi**, không phải raw secret. Ví dụ:
+Record **field names, revisions, and semantic meaning of changes**, not raw secrets. Example:
 
-> “Config revision `cfg-18` điều chỉnh payment timeout từ 1200 ms xuống 800 ms tại vùng sg; giá trị được kiểm chứng qua metric config version; không sao chép nội dung credential.”
+> "Config revision `cfg-18` lowered payment timeout from 1200 ms to 800 ms in sg; value verified via config-version metric; credential contents omitted."
 
-Với secret rotation, nên ghi secret identifier, version, thời gian rotation và các service sử dụng nếu được phép, **không** đưa giá trị secret vào tài liệu. Các lệnh dump environment hoặc ConfigMap có thể chứa dữ liệu nhạy cảm; phải phân quyền đầu ra và chỉ chụp phần an toàn.
+For secret rotations, record secret identifier, version, rotation time, and consuming services if permitted—**never** put secret values in the document. Dumping environment variables or ConfigMaps can expose sensitive data; restrict outputs and capture only safe fields.
 
-### 7.3. Feature flag phải đi kèm cohort và rule version
+### 7.3. Feature Flags Must Include Cohort and Rule Version
 
-Một flag “ON” có thể thực chất là:
+A flag showing "ON" may actually be:
 
-- Chỉ áp dụng cho region `sg`, nhóm internal users hoặc tenant thử nghiệm.
-- Dựa trên hash của user ID, account ID, session hoặc request.
-- Có prerequisites, percentage rollout và fallback variant.
-- Được evaluate ở client, gateway hoặc backend khác nhau.
-- Thay đổi tỷ lệ theo nhiều thời điểm, trong khi cache làm chậm hiệu lực.
+- Scoped only to `region=sg`, internal users, or beta tenants.
+- Hashed by user ID, account ID, session, or request.
+- Gated by prerequisites, percentage rollouts, and fallback variants.
+- Evaluated differently at client, gateway, or backend tiers.
+- Adjusted across multiple timestamps while client caches delay propagation.
 
-Evidence record nên giữ **flag key, rule/flag revision, environment, cohort, phần trăm dự kiến, người chỉnh, audit timestamp, effective exposure được quan sát**. Khi đánh giá tác động, so error rate theo **actual evaluated variant** nếu instrumentation cho phép; đừng mặc định nhóm `flag_off` và `flag_on` có cùng phân bố traffic để tuyên bố quan hệ nhân quả ngay.
+Evidence records should retain **flag key, rule/flag revision, environment, cohort, target percentage, actor, audit timestamp, and observed effective exposure**. When assessing impact, compare error rates by **actual evaluated variant** if instrumentation supports it; never assume `flag_off` and `flag_on` share identical traffic distributions to jump straight to causation.
 
-## 8. Hạ tầng: IaC, audit log và drift
+## 8. Infrastructure: IaC, Audit Logs, and Drift
 
-Thay đổi hạ tầng có thể xảy ra ngoài đường CI/CD của ứng dụng. Một policy mạng, node image, storage class hoặc autoscaling rule có thể tác động nhiều service dù không có commit mới trong repo ứng dụng.
+Infrastructure changes can occur outside application CI/CD pipelines. A network policy, node image, storage class, or autoscaling rule can impact multiple services with zero commits in the app repo.
 
-### 8.1. Chuỗi liên kết IaC
+### 8.1. IaC Traceability Chain
 
-Với công cụ như Terraform, một đường ghi nhận minh họa là:
+With tools like Terraform, an illustrative traceability path is:
 
 ~~~mermaid
 flowchart TD
-    A["IaC commit / pull request"] --> B["Plan run và bản diff dự kiến"]
+    A["IaC commit / pull request"] --> B["Plan run and expected diff"]
     B --> C["Apply run / actor / approval"]
     C --> D["Cloud API audit event"]
-    D --> E["Resource thực tế: ID, version, properties"]
-    E --> F["Runtime impact và telemetry"]
+    D --> E["Actual resource: ID, version, properties"]
+    E --> F["Runtime impact and telemetry"]
     F --> G["Incident timeline / change record"]
-    H["Thao tác thủ công hoặc drift"] --> D
+    H["Manual change or drift"] --> D
 ~~~
 
-Cần phân biệt **plan được tạo** với **apply đã chạy**, và **apply thành công** với **resource thực tế đã hội tụ về trạng thái mong muốn**. Audit event có thể xác nhận một API call được gửi nhưng hệ thống downstream vẫn đang xử lý thay đổi. Một thay đổi ngoài IaC có thể tạo drift mà không có commit tương ứng.
+Distinguish **plan generated** from **apply executed**, and **apply succeeded** from **actual resources converged to desired state**. An audit event confirms an API call was issued, while downstream systems may still be propagating the change. Out-of-band edits create drift without any matching commit.
 
-### 8.2. Trường bằng chứng cho thay đổi hạ tầng
+### 8.2. Evidence Fields for Infrastructure Changes
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| Resource ID/ARN/UID | Tài nguyên nào thay đổi? |
-| Environment/region/account | Tài nguyên thuộc phạm vi nào và có liên quan request bị lỗi không? |
-| IaC commit/plan/apply ID | Desired state từ phiên bản nào, ai phê duyệt, apply khi nào? |
-| Cloud/K8s audit event | Ai/automation nào gọi API, thao tác và kết quả gì? |
-| Before/after properties | Thuộc tính nào thay đổi, có giá trị bí mật nào cần che? |
-| Effective at / observed at | Khi nào thay đổi được thấy có hiệu lực, khi nào ghi nhận? |
-| Drift status | Trạng thái thực tế có trùng IaC hay đã bị chỉnh ngoài hệ quản lý? |
-| Downstream impact | Thành phần nào dùng tài nguyên và telemetry nào chứng minh tác động? |
+| Resource ID/ARN/UID | Which resource changed? |
+| Environment/region/account | Which scope does it belong to and does it touch failing requests? |
+| IaC commit/plan/apply ID | Desired state from which version, who approved, when applied? |
+| Cloud/K8s audit event | Which actor/automation called the API, what action and result? |
+| Before/after properties | Which properties changed; are any secrets requiring redaction? |
+| Effective at / observed at | When was the change seen taking effect, when was it recorded? |
+| Drift status | Does live state match IaC or was it edited out-of-band? |
+| Downstream impact | Which components use the resource and which telemetry shows impact? |
 
-### 8.3. Ví dụ sự cố từ network policy
+### 8.3. Network Policy Incident Example
 
-Giả sử `payments-api` timeout khi gọi datastore. Có một Kubernetes NetworkPolicy cập nhật 10:00 UTC, và deployment của ứng dụng không thay đổi. Một change record phù hợp:
+Suppose `payments-api` times out calling its datastore. A Kubernetes NetworkPolicy updated at 10:00 UTC while the app deployment did not change. An appropriate change record reads:
 
-> “CHG-NET-04: API audit xác nhận policy `payments-egress` được cập nhật ở namespace payments lúc 10:00 UTC theo apply run `infra-331`. Config diff cho thấy danh sách đích egress đổi; hiện chưa xác nhận đường lưu lượng tới datastore có bị chặn hay không. SRE kiểm tra network telemetry, effective policy và kết quả synthetic connectivity. Bằng chứng: E21–E23.”
+> "CHG-NET-04: API audit confirms `payments-egress` policy updated in namespace payments at 10:00 UTC via apply run `infra-331`. Config diff shows egress destination list changed; not yet confirmed whether datastore traffic path is blocked. SRE checking network telemetry, effective policy, and synthetic connectivity checks. Evidence: E21–E23."
 
-Đây là **giả thuyết cần kiểm tra**. Nếu trace chỉ ra timeout nhưng không có network flow/drop logs, chưa thể kết luận policy là nguyên nhân. Có thể so sánh namespace/cluster không đổi policy, xác minh effective dataplane, rồi mới đánh giá bằng chứng nhân quả.
+This is a **hypothesis to test**. If traces show timeouts yet no network flow/drop logs exist, you cannot conclude the policy is root cause. Compare unaffected namespaces/clusters, inspect effective dataplane rules, and then evaluate causal evidence.
 
-### 8.4. Những thay đổi hạ tầng thường bị quên
+### 8.4. Frequently Overlooked Infrastructure Changes
 
-- Cluster autoscaler hoặc HPA tự thay số replica và vị trí pod.
-- Rolling node pool update hoặc OS/kernel change.
-- Thay DNS records/TTL, cert rotation hoặc certificate expiration.
-- Storage/network throughput limits và điều chỉnh database parameter.
-- Load balancer/backend health check/routing, WAF/firewall rule.
-- Quota, IAM role/policy hoặc secret permissions.
-- Thiết bị phụ trợ/agent/service mesh được update ngoài release ứng dụng.
-- Sự cố hoặc maintenance của provider bên ngoài với lịch và bằng chứng riêng.
+- Cluster autoscaler or HPA changing replica counts and pod placement.
+- Rolling node pool updates or OS/kernel changes.
+- DNS record/TTL edits, certificate rotations, or certificate expirations.
+- Storage/network throughput limits and database parameter adjustments.
+- Load balancer / backend health checks / routing, WAF / firewall rules.
+- Quotas, IAM roles/policies, or secret permissions.
+- Sidecars, agents, or service mesh components updated outside app releases.
+- External provider outages or maintenance with separate schedules and evidence.
 
-Lưu bằng chứng theo **đường ảnh hưởng của triệu chứng**, không dồn mọi thay đổi trong toàn tổ chức vào danh sách làm nhiễu việc điều tra.
+Record changes along the **symptom's impact path**, rather than dumping every change across the whole company and adding noise to the investigation.
 
+## 9. Investigation Workflow Linking Changes to Symptoms
 
-## 9. Quy trình điều tra thay đổi gắn với triệu chứng
+The cause does not always lie in the most recent deployment. A sound investigation starts from the measured symptom and **narrows the time window, scope, and candidate changes**, rather than scanning all change history and picking whatever looks suspicious.
 
-Không phải lúc nào nguyên nhân cũng nằm trong lần deploy gần nhất. Một quy trình điều tra tốt bắt đầu từ triệu chứng đã được đo, sau đó **thu hẹp cửa sổ, phạm vi và các thay đổi có thể tác động**, thay vì mở mọi lịch sử thay đổi rồi chọn điều trông đáng ngờ.
+### Step 1: Lock Down Symptom Description and Observation Window
 
-### Bước 1: Chốt mô tả triệu chứng và cửa sổ quan sát
+Example:
 
-Ví dụ:
+> "From ~10:04 UTC on 2026-10-14, `checkout-api` metrics in `prod/sg` show elevated 5xx, primarily on `POST /checkout`. First bucket with anomalous data is 10:04–10:05 UTC (1-minute bucket); exact timestamp of first error is **undetermined**."
 
-> “Từ khoảng 10:04 UTC ngày 14/10/2026, metric `checkout-api` ở `prod/sg` cho thấy tỷ lệ 5xx tăng, chủ yếu ở `POST /checkout`. Cửa sổ đầu tiên có dữ liệu bất thường là 10:04–10:05 UTC theo bucket một phút; thời điểm lỗi đầu tiên **chưa được xác định chính xác**.”
+Save metric/log/trace queries and detection times. Without a pre-incident baseline, claiming an "increase" lacks grounding. Record **request count** to avoid reading a 0 error rate when traffic vanished.
 
-Cần lưu truy vấn metric/log/trace và thời gian nhận biết. Nếu không có baseline trước sự cố, việc khẳng định “tăng” có thể thiếu căn cứ. Cần ghi **request count**, tránh hiểu tỷ lệ lỗi bằng 0 khi luồng giao dịch đã mất traffic.
+### Step 2: Identify What Changed Within the Impacted Area
 
-### Bước 2: Xác định những gì đã thay đổi trong vùng ảnh hưởng
+Collect across tracks:
 
-Thu thập theo các nhánh:
-
-| Nhánh | Hệ thống cần tra | Đối tượng cần lấy |
+| Track | Systems to check | Items to capture |
 | --- | --- | --- |
-| Code/build | Git hosting, CI, artifact registry | Source SHA, PR, build ID, artifact digest, SBOM/provenance nếu có |
+| Code/build | Git hosting, CI, artifact registry | Source SHA, PR, build ID, artifact digest, SBOM/provenance if available |
 | Release/deployment | CD/GitOps, cluster, platform runtime | Release/run ID, version, rollout phase, healthy replicas, traffic split |
-| Config/flag | Configuration service, secrets audit, feature platform | Revision, key/rule version, thời gian publish/effective, cohort |
-| Infrastructure | IaC runs, cluster events, cloud API audit | Plan/apply, resource ID, policy diff, actor, drift và trạng thái hiệu lực |
-| Dependencies | Service catalog, provider status, connectivity tests | Endpoint/version/contract, health/latency, thay đổi phù hợp phạm vi |
-| Thao tác khẩn cấp khác | Change ticket, incident log, audit | Ai chỉnh gì, lúc nào, vì sao và phạm vi |
+| Config/flag | Configuration service, secrets audit, feature platform | Revision, key/rule version, publish/effective time, cohort |
+| Infrastructure | IaC runs, cluster events, cloud API audit | Plan/apply, resource ID, policy diff, actor, drift, and effective state |
+| Dependencies | Service catalog, provider status, connectivity tests | Endpoint/version/contract, health/latency, scope-relevant changes |
+| Other emergency actions | Change tickets, incident logs, audits | Who changed what, when, why, and scope |
 
-Chỉ nhìn các thay đổi từ vài phút trước alert là một **điểm khởi đầu**, không phải giới hạn cứng. Thay đổi có thể tác động chậm vì cache TTL, batch job, traffic ramp, quá trình warm-up, migration, certificate rotation hoặc giá trị cấu hình chỉ được đọc khi request đầu tiên đến.
+Looking only at changes minutes before an alert is a **starting point**, not a hard cutoff. Changes can take delayed effect via cache TTLs, batch jobs, traffic ramps, warm-ups, migrations, certificate rotations, or lazy config reads on first request.
 
-### Bước 3: Chuẩn hóa thời gian và đặt các mốc lên một timeline
+### Step 3: Normalize Timestamps and Plot Milestones on One Timeline
 
-Một bảng nên có:
+A table should show:
 
-| Thời gian UTC | Loại | Mô tả | Nguồn | Đã xác minh điều gì? |
+| UTC time | Type | Description | Source | What is verified? |
 | --- | --- | --- | --- | --- |
-| 09:54 | DEPLOY | CD job báo hoàn tất | E10 | Trạng thái job |
-| 09:56 | RUNTIME | Route traffic bắt đầu tăng tới digest mới | E11 | Exposure theo vùng/cohort đã đo |
-| 10:01 | FEATURE_FLAG | Rule revision được bật | E12 | Audit event; cần xác minh evaluation |
-| 10:04–10:05 | OBSERVATION | 5xx tăng trong bucket | E13 | Metric scope, không phải root cause |
-| 10:07 | ALERT | Alert trigger | E14 | Phát hiện qua monitoring |
-| 10:09 | INCIDENT | IC khai báo và phân cấp | D01 | Mốc điều phối |
+| 09:54 | DEPLOY | CD job reported complete | E10 | Job status |
+| 09:56 | RUNTIME | Traffic routing began shifting to new digest | E11 | Measured exposure by region/cohort |
+| 10:01 | FEATURE_FLAG | Rule revision enabled | E12 | Audit event; need to check evaluation |
+| 10:04–10:05 | OBSERVATION | 5xx rose in bucket | E13 | Metric scope, not root cause |
+| 10:07 | ALERT | Alert triggered | E14 | Monitoring detection |
+| 10:09 | INCIDENT | IC declared and classified | D01 | Coordination milestone |
 
-Ghi đủ ngày và timezone, ưu tiên `YYYY-MM-DDTHH:mm:ssZ`. Nếu một nguồn có timestamp chưa rõ timezone hoặc clock skew, đánh dấu `UNVERIFIED_TIME` và giữ chuỗi gốc. Không ép sắp thứ tự chính xác đến giây khi nguồn chỉ có bucket một phút.
+Include full dates and timezones, preferring `YYYY-MM-DDTHH:mm:ssZ`. If a source lacks timezone info or shows clock skew, mark `UNVERIFIED_TIME` and preserve the raw string. Do not force second-level ordering when a source only has 1-minute buckets.
 
-### Bước 4: So sánh **phạm vi tiếp xúc** thay đổi
+### Step 4: Compare **Change Exposure Scope**
 
-Một phương pháp hữu ích là tìm những nhóm khác nhau về exposure:
+A productive technique is comparing cohorts differing in exposure:
 
-- Có và không có image digest mới.
-- Có và không có feature flag variant mới.
-- Vùng đã rollout và vùng chưa rollout.
-- Service gọi cùng dependency nhưng không thuộc release vừa triển khai.
-- Request thành công và request lỗi với cùng route, tải, region, khoảng thời gian.
+- With vs. without the new image digest.
+- With vs. without the new feature flag variant.
+- Rolled-out regions vs. unrolled-out regions.
+- Services calling the same dependency but outside the recent release.
+- Successful vs. failed requests on the same route, load, region, and time window.
 
-Cần cảnh giác **nhiễu**: nhóm canary có thể là người dùng nội bộ, traffic thấp, dữ liệu khác hoặc tần suất retry khác. Nếu lỗi tập trung ở `flag_on`, ghi “có tương quan với nhóm được bật flag” rồi kiểm tra cơ chế bằng trace/log; không lập tức kết luận flag là nguyên nhân gốc.
+Watch out for **confounders**: canary groups may consist of internal users, low traffic, distinct payloads, or different retry behavior. If errors cluster in `flag_on`, write "correlated with flag-enabled cohort" and inspect traces/logs for mechanism; do not immediately declare the flag root cause.
 
-### Bước 5: Viết giả thuyết có dự đoán phân biệt
+### Step 5: Write Hypotheses with Discriminating Predictions
 
-| Giả thuyết | Nếu đúng, dự đoán thấy | Phép kiểm tra ít rủi ro |
+| Hypothesis | Predicted observation if true | Low-risk check |
 | --- | --- | --- |
-| H1: Image mới làm gateway lỗi | Lỗi tăng trên instance chạy digest mới, kể cả flag off | Truy vấn lỗi theo image/version và variant |
-| H2: Rule feature flag mở đường gọi mới tới dependency chậm | Lỗi tập trung ở nhóm evaluate flag on, trace đi qua dependency mới | Đối chiếu trace/log theo variant, xem audit rule revision |
-| H3: Network policy thay đổi chặn dependency | Cả version cũ/mới trong namespace bị ảnh hưởng, flow/drop metric bất thường | Đối chiếu audit/IaC, network observability và caller độc lập |
-| H4: Tăng tải cạn pool | Queue, connection utilization và p95 tăng theo RPS ở nhiều nhóm | So thời gian, RPS, saturation metrics và capacity |
+| H1: New image breaks gateway | Errors rise on instances running new digest even when flag is off | Query errors by image/version and variant |
+| H2: Flag rule opens new path to slow dependency | Errors cluster on requests evaluating flag on, with traces hitting new dependency | Compare traces/logs by variant; check rule revision audit |
+| H3: Changed network policy blocks dependency | Both old and new versions in namespace fail; anomalous flow/drop metrics | Cross-check audit/IaC, network observability, and independent callers |
+| H4: Load surge exhausts pool | Queue, connection utilization, and p95 climb with RPS across cohorts | Compare timestamps, RPS, saturation metrics, and capacity |
 
-Một giả thuyết chỉ có giá trị khi có thể thu thập dữ liệu khiến độ tin cậy của nó **giảm**. Nên ghi bằng chứng phản bác cùng với bằng chứng ủng hộ.
+A hypothesis is useful only if data can **lower** its credibility. Record refuting evidence alongside supporting evidence.
 
-### Bước 6: Ra quyết định giảm thiểu có kiểm soát
+### Step 6: Make Controlled Mitigation Decisions
 
-IC có thể chọn rollback, tắt flag, giảm tỷ lệ rollout hoặc khôi phục IaC state **trước khi kết luận root cause**, dựa trên tác động, khả năng đảo ngược, rủi ro dữ liệu và thẩm quyền. Ghi Decision ID, owner, preconditions, stop trigger và verification owner.
+The IC may choose rollback, disabling a flag, reducing rollout percentage, or reverting IaC state **before concluding root cause**, based on impact, reversibility, data risk, and authority. Log Decision ID, owner, preconditions, stop triggers, and verification owner.
 
-Khi quyết định có nhiều hành động (chẳng hạn rollback và failover cùng lúc), cần lưu rõ từng mốc để biết yếu tố nào thay đổi; nếu không thể tách hiệu ứng, **ghi đó là giới hạn trong kết luận**.
+When a decision bundles multiple actions (e.g., rollback and failover together), log each timestamp separately to know what changed; when effects cannot be disentangled, **explicitly record that as a limitation**.
 
-### Bước 7: Đo lại sau thao tác và cập nhật mức tin cậy
+### Step 7: Re-Measure Post-Action and Update Confidence
 
-So sánh cùng metric, cùng labels và số request trước/sau. Đối với failover, kiểm tra cả vùng/đường đích; đối với flag, xác minh **actual evaluation** đã đổi; đối với config, xác minh instance đã reload; đối với IaC, kiểm tra resource effective state. Một thao tác hoàn tất mà lỗi vẫn cao là thông tin cần giữ, không phải lỗi cần giấu.
+Compare identical metrics, labels, and request counts before and after. For failover, check both source and destination regions/paths; for flags, verify **actual evaluation** changed; for configs, verify instances reloaded; for IaC, check effective resource state. An action completing while errors stay elevated is valuable data to retain, not an embarrassment to hide.
 
-## 10. Ví dụ xuyên suốt: deploy, feature flag và checkout 5xx
+## 10. End-to-End Example: Deployment, Feature Flag, and Checkout 5xx
 
-Tình huống sau **hoàn toàn giả định** để thực hành. Checkout API tại vùng Singapore có HTTP 5xx tăng. Mã sự cố là `INC-20261014-042`; mức `SEV-2` trong ví dụ chỉ để mô phỏng phân loại theo tác động, không phải chuẩn chung.
+The following scenario is **entirely hypothetical** for practice. The Checkout API in Singapore sees elevated HTTP 5xx. Incident ID is `INC-20261014-042`; `SEV-2` is used purely to simulate impact classification, not as a universal standard.
 
-### 10.1. Các nguồn thay đổi ban đầu
+### 10.1. Initial Change Sources
 
-| Mã | Event time UTC | Thông tin tìm được | Kết luận có căn cứ tại thời điểm phát hiện |
+| ID | Event time UTC | Finding | Supported conclusion at discovery time |
 | --- | --- | --- | --- |
-| CHG-01 | 09:40 | PR `#842` merge vào release branch, commit SHA theo Git | Code đã merge; chưa chứng minh production dùng |
-| CHG-02 | 09:46 | CI run `build-3172` tạo image digest mới | Artifact được build; chưa chứng minh runtime exposure |
-| CHG-03 | 09:51–09:54 | CD run `deploy-541` tới `prod/sg` báo rollout complete | Job báo hoàn tất; cần xem pod/digest và traffic |
-| CHG-04 | 09:56 | Workload/ingress cho thấy khoảng 80% request đi qua bản mới | Runtime exposure trong phạm vi đã đo |
-| CHG-05 | 10:01 | Rule `new-payment-routing` được bật cho cohort mục tiêu ~50% tại sg | Audit xác nhận rule publish; cần đối chiếu actual variant |
-| CHG-06 | 10:02 | IaC audit ghi một apply điều chỉnh policy logging/metrics | Có thay đổi hạ tầng; chưa chứng minh liên quan checkout |
+| CHG-01 | 09:40 | PR `#842` merged to release branch, commit SHA in Git | Code merged; does not prove production usage |
+| CHG-02 | 09:46 | CI run `build-3172` produced new image digest | Artifact built; does not prove runtime exposure |
+| CHG-03 | 09:51–09:54 | CD run `deploy-541` to `prod/sg` reported rollout complete | Job reported done; check pod/digest and traffic |
+| CHG-04 | 09:56 | Workload/ingress shows ~80% requests hitting new version | Runtime exposure within measured scope |
+| CHG-05 | 10:01 | Rule `new-payment-routing` enabled for ~50% target cohort in sg | Audit confirms rule publish; verify actual variant |
+| CHG-06 | 10:02 | IaC audit logs an apply adjusting logging/metrics policy | Infra change occurred; checkout link unverified |
 
-Scribe gắn CHG-01…CHG-06 vào mục “Recent Changes” của incident document, mỗi dòng có Evidence ID và link nguồn. **Không tự bỏ CHG-06** chỉ vì đây là thay đổi hạ tầng hoặc chọn CHG-03 là nguyên nhân chỉ vì deploy gần thời điểm lỗi.
+The Scribe adds CHG-01…CHG-06 to the incident document's "Recent Changes" section, each row with an Evidence ID and source link. **Never drop CHG-06** just because it is infrastructure, nor crown CHG-03 as root cause simply because deploy was close to error onset.
 
-### 10.2. Tín hiệu và giả thuyết
+### 10.2. Signals and Hypotheses
 
-| Thời gian UTC | Sự kiện | Bằng chứng/nhận định |
+| UTC time | Event | Evidence / assessment |
 | --- | --- | --- |
-| 10:04–10:05 | Monitoring thấy tỷ lệ 5xx checkout tăng | E20: query có bucket một phút và cửa sổ tuyệt đối |
-| 10:07 | Cảnh báo 5xx kích hoạt | E21: alert rule và trigger time |
-| 10:09 | IC khai báo SEV-2 tạm thời, chỉ định Scribe và Technical Lead | D01 |
-| 10:12 | SRE xác nhận image digest mới đang phục vụ ở vùng sg | E22: pod/runtime + traffic exposure |
-| 10:14 | Flag audit xác nhận rule mới được publish lúc 10:01 | E23 |
-| 10:17 | Dashboard phân nhóm cho thấy `flag_on` 5xx khoảng 34%, `flag_off` khoảng 1% trong cửa sổ được xét, với lưu lượng ở hai nhóm cùng cỡ | E24: query, numerator/denominator, window và giới hạn selection bias |
+| 10:04–10:05 | Monitoring shows checkout 5xx rising | E20: query with 1-minute bucket and absolute window |
+| 10:07 | 5xx alert triggers | E21: alert rule and trigger time |
+| 10:09 | IC declares provisional SEV-2, assigns Scribe and Technical Lead | D01 |
+| 10:12 | SRE confirms new image digest serving in sg | E22: pod/runtime + traffic exposure |
+| 10:14 | Flag audit confirms new rule published at 10:01 | E23 |
+| 10:17 | Segmented dashboard shows `flag_on` 5xx ~34%, `flag_off` ~1% in window, with comparable traffic sizes | E24: query, numerator/denominator, window, and selection-bias caveats |
 
-Với hai nhóm chiếm lưu lượng gần tương đương, tỷ lệ lỗi tổng có thể khoảng 17–18%, phù hợp một tín hiệu aggregate tăng. **Các tỷ lệ này là số liệu giả định**, không phải dữ liệu thật và không bảo đảm hai cohort so sánh công bằng.
+With both groups holding comparable traffic, the aggregate error rate sits around 17–18%, matching a rising aggregate signal. **These percentages are hypothetical figures**, not real data and do not guarantee both cohorts are strictly comparable.
 
-Nhóm tạo ba giả thuyết:
+The team forms three hypotheses:
 
-- **H1:** artifact mới có lỗi xử lý checkout độc lập với flag; dự đoán `flag_off` trên digest mới cũng lỗi nhiều.
-- **H2:** đường gọi thanh toán chỉ được bật bởi flag mới gặp timeout; dự đoán lỗi tập trung ở những request đã evaluate `flag_on` và trace đi vào nhánh mới.
-- **H3:** policy hạ tầng mới làm mất connectivity hoặc telemetry; dự đoán các caller cùng scope chịu ảnh hưởng ngay cả khi flag off.
+- **H1:** new artifact fails checkout regardless of flag; predicts `flag_off` on new digest also fails heavily.
+- **H2:** payment path enabled only by new flag times out; predicts errors concentrate on requests evaluating `flag_on` with traces entering the new branch.
+- **H3:** new infra policy drops connectivity or telemetry; predicts callers in the same scope suffer even with flag off.
 
-Đến 10:19, Technical Lead tìm thấy trace mẫu của nhóm `flag_on` timeout ở lời gọi mới; nhóm `flag_off` có nhiều request thành công trong cùng cửa sổ. Dữ kiện **ủng hộ H2**, làm yếu H1 ở dạng “tất cả request trên image mới đều lỗi”, nhưng vẫn chưa đủ kết luận dependency bên ngoài là nguồn gốc cuối cùng.
+By 10:19, Technical Lead finds sample `flag_on` traces timing out on the new call; `flag_off` shows many successful requests in the same window. Data **supports H2**, weakens H1 in its `"all requests on new image fail"` form, yet still cannot conclude the external dependency is the ultimate root cause.
 
-### 10.3. Quyết định giảm thiểu D02
+### 10.3. Mitigation Decision D02
 
-IC và Payments Lead đánh giá phương án:
+IC and Payments Lead evaluate options:
 
-| Phương án | Ưu điểm | Rủi ro/cần kiểm tra |
+| Option | Pros | Risks / checks needed |
 | --- | --- | --- |
-| Rollback toàn image | Trở về binary trước thay đổi | Có thể ảnh hưởng các tính năng khác, schema/config tương thích |
-| Tắt `new-payment-routing` trong scope `prod/sg` | Tác động trực tiếp tới nhánh nghi vấn, phạm vi rõ | Phải kiểm tra cách xử lý giao dịch đang chạy và thời gian propagate |
-| Chuyển toàn bộ traffic tới dependency khác | Có thể cách ly nhánh lỗi | Cần chứng minh idempotency, tương thích và năng lực tuyến dự phòng |
-| Chờ thêm telemetry | Giữ nguyên hệ thống | Kéo dài ảnh hưởng khách hàng |
+| Full image rollback | Reverts binary prior to change | May affect other features, schema/config compatibility |
+| Disable `new-payment-routing` in `prod/sg` | Targets suspected branch directly with narrow scope | Must verify in-flight transaction handling and propagation time |
+| Shift all traffic to another dependency | Isolates failing branch | Must prove idempotency, compatibility, and backup capacity |
+| Wait for more telemetry | Keeps system unchanged | Prolongs customer impact |
 
-**D02, 10:20 UTC (giả định):** IC phê duyệt tắt flag trong scope `prod/sg` sau khi Payments Lead xác nhận không làm phát sinh giao dịch trùng hoặc sai trạng thái cho request đang xử lý. Action owner: Feature Platform Owner phối hợp Payments Lead. Verification owner: On-call SRE. Tiêu chí: xác nhận actual flag evaluation chuyển về nhánh cũ, tỷ lệ 5xx/latency/checkout success về ngưỡng runbook, synthetic thành công và không có backlog bất thường. Nếu xuất hiện lỗi dữ liệu hoặc tăng tác động, báo IC để kích hoạt phương án dự phòng.
+**D02, 10:20 UTC (hypothetical):** IC approves disabling the flag in `prod/sg` after Payments Lead confirms no duplicate transactions or corrupted states for in-flight requests. Action owner: Feature Platform Owner coordinating with Payments Lead. Verification owner: On-call SRE. Criteria: confirm actual flag evaluation reverts to old branch, 5xx/latency/checkout success return to runbook thresholds, synthetics pass, and no abnormal backlog. If data errors appear or impact worsens, alert IC to activate fallback.
 
-Thời điểm **quyết định** khác thời điểm **thay đổi có hiệu lực**.
+**Decision time** differs from **effective change time**.
 
-### 10.4. Kết quả sau thay đổi
+### 10.4. Post-Change Results
 
-| Thời gian UTC | Mốc | Loại bằng chứng |
+| UTC time | Milestone | Evidence type |
 | --- | --- | --- |
-| 10:20 | IC phê duyệt tắt flag có điều kiện | D02, decision log |
-| 10:21 | Owner publish rule revision mới | CHG-07, audit event |
-| 10:22 | Runtime telemetry cho thấy actual variant trở về nhánh cũ ở scope kiểm tra | E25, query/log theo variant |
-| 10:28 | 5xx giảm dưới ngưỡng 1% trong cửa sổ theo dõi đầu | E26, cùng phép đo và mẫu số |
-| 10:38 | Đã có 10 phút chỉ số ổn định theo tiêu chí mô phỏng | E27, dashboard fixed time range |
-| 10:40 | IC chuyển `MONITORING`, yêu cầu đối soát tồn đọng | D03 |
-| 10:52 | Synthetic checkout và kiểm tra backlog đạt tiêu chí; IC xác nhận `RESOLVED` | E28, D04 |
+| 10:20 | IC conditionally approves disabling flag | D02, decision log |
+| 10:21 | Owner publishes new rule revision | CHG-07, audit event |
+| 10:22 | Runtime telemetry shows actual variant reverted to old branch in checked scope | E25, variant query/logs |
+| 10:28 | 5xx drops below 1% threshold in initial observation window | E26, identical measurement and denominator |
+| 10:38 | 10 minutes of metric stability achieved per simulation criteria | E27, fixed time-range dashboard |
+| 10:40 | IC transitions to `MONITORING`, requests backlog reconciliation | D03 |
+| 10:52 | Synthetic checkout and backlog checks pass criteria; IC confirms `RESOLVED` | E28, D04 |
 
-Ngưỡng dưới 1% và cửa sổ 10 phút **chỉ là ví dụ học tập**. Hệ thống thực cần dùng SLO, đường cơ sở và runbook đã phê duyệt.
+The sub-1% threshold and 10-minute window are **learning examples only**. Real systems must use approved SLOs, baselines, and runbooks.
 
-Tắt flag có kết quả thuận lợi trong dữ liệu mô phỏng, nhưng điều đó không chứng minh “chỉ flag có lỗi”. Nhánh code phía sau flag có thể gặp dependency chậm, logic retry hoặc cấu hình timeout sai. Postmortem cần kiểm tra điều kiện góp phần, cách rollout và khả năng phát hiện sớm. Đội giữ CHG-03, CHG-05, CHG-06 cùng bằng chứng phản bác để dựng lại nguyên nhân một cách công bằng.
+Disabling the flag yielded a favorable outcome in the simulation data, yet does not prove `"only the flag had a bug."` The code branch behind the flag may have hit a slow dependency, faulty retry logic, or misconfigured timeout. The postmortem must examine contributing conditions, rollout practices, and early detection. Retain CHG-03, CHG-05, CHG-06, and any refuting evidence to reconstruct cause fairly.
 
-### 10.5. Một bản ghi Change-to-Incident Summary
+### 10.5. A Change-to-Incident Summary Record
 
 ~~~markdown
 ## Change evidence — INC-20261014-042
 
-- Triệu chứng: Checkout 5xx tăng ở prod/sg, từ khoảng 10:04–10:05 UTC.
-- Mốc cảnh báo: 10:07 UTC, E21; thời điểm bắt đầu tác động chính xác chưa rõ.
-- Artifact đang phục vụ: image digest từ build-3172, E22, ~80% traffic lúc 09:56.
-- Thay đổi flag: new-payment-routing, rule revision mới lúc 10:01, E23.
-- Thay đổi hạ tầng khác: logging policy apply lúc 10:02, chưa xác minh liên quan.
-- Quan sát phân nhóm: E24, flag_on có 5xx cao hơn flag_off;
-  cohort và mẫu số phải được kiểm tra.
-- Quyết định: D02, IC duyệt tắt flag trong prod/sg lúc 10:20 UTC.
-- Hiệu lực: E25 xác nhận variant cũ lúc 10:22 UTC trong scope theo dõi.
-- Kết quả: E26–E28; SLI/synthetic/backlog đạt tiêu chí theo runbook ví dụ.
-- Root cause: CHƯA KẾT LUẬN; điều tra cơ chế timeout trong nhánh mới.
-- Owner follow-up: Technical Lead + Payments SME; link postmortem khi có.
+- Symptom: Checkout 5xx elevated in prod/sg, from ~10:04–10:05 UTC.
+- Alert milestone: 10:07 UTC, E21; exact impact start time unknown.
+- Serving artifact: image digest from build-3172, E22, ~80% traffic at 09:56.
+- Flag change: new-payment-routing, new rule revision at 10:01, E23.
+- Other infra change: logging policy apply at 10:02, relevance unverified.
+- Cohort observation: E24, flag_on shows higher 5xx than flag_off;
+  cohorts and denominators must be verified.
+- Decision: D02, IC approved disabling flag in prod/sg at 10:20 UTC.
+- Effective: E25 confirms old variant at 10:22 UTC in monitored scope.
+- Outcome: E26–E28; SLI/synthetics/backlog met example runbook criteria.
+- Root cause: UNCONCLUDED; investigating timeout mechanism in new branch.
+- Follow-up owner: Technical Lead + Payments SME; postmortem link when ready.
 ~~~
 
-Bản tóm tắt cần có URL hoặc mã tham chiếu thật của từng CHG/E/D. Không đưa placeholder vào thông báo thật như thể link đã tồn tại. Những dữ kiện mới chỉ được **tìm ra sau sự cố** phải có `captured_at` để không đánh giá quyết định cũ bằng thông tin chưa có khi đó.
+The summary needs real URLs or reference IDs for each CHG/E/D. Never put placeholders into real communications as if links exist. Facts **discovered only post-incident** must carry `captured_at` so past decisions are not judged with hindsight data.
 
-## 11. Gắn thay đổi với quyết định và kiểm chứng khôi phục
+## 11. Linking Changes to Decisions and Recovery Verification
 
-Quá trình tìm ra thay đổi không tự đưa ra giải pháp. IC phải phân biệt **có thể đảo ngược**, **có rủi ro mất dữ liệu** và **cần phê duyệt chuyên trách**.
+Finding a change does not automatically prescribe the fix. The IC must distinguish **reversible**, **data-loss risky**, and **specialist approval required**.
 
-### 11.1. Các cách giảm tác động thường gặp
+### 11.1. Common Impact-Reduction Options
 
-| Biện pháp | Điều kiện cần kiểm tra | Bằng chứng hoàn tất thao tác | Bằng chứng dịch vụ phục hồi |
+| Measure | Preconditions to verify | Action completion evidence | Service recovery evidence |
 | --- | --- | --- | --- |
-| Rollback image | Version/digest cũ còn sẵn, tương thích schema và config | CD job, runtime imageID, rollout state | SLI, synthetic, business success, backlog |
-| Tắt feature flag | Rule/cohort, propagation, giao dịch đang chạy, hiệu ứng fallback | Flag audit + actual evaluation | Metric theo variant, luồng người dùng |
-| Khôi phục config | Revision trước hợp lệ, quá trình reload và dependency | Config audit, instance effective revision | Error/latency theo instance, synthetic |
-| Revert IaC | Plan được review, trạng thái thực tế, dependency giữa tài nguyên | Apply audit, resource properties/effective dataplane | Connectivity và ứng dụng end-to-end |
-| Failover | Capacity, data consistency, idempotency, vùng/đường đích | Routing state và traffic thực | SLI cả nguồn/đích, business transaction |
-| Rate limit/degraded mode | Priority traffic, phạm vi khách hàng và khả năng quay lại | Rule version và applied scope | Tác động người dùng, latency, lỗi, load |
+| Image rollback | Old version/digest available, schema and config compatible | CD job, runtime `imageID`, rollout state | SLIs, synthetics, business success, backlog |
+| Disable feature flag | Rule/cohort, propagation, in-flight transactions, fallback effect | Flag audit + actual evaluation | Metrics by variant, user flows |
+| Revert config | Prior revision valid, reload behavior, and dependencies | Config audit, effective instance revision | Errors/latency per instance, synthetics |
+| Revert IaC | Reviewed plan, live state, resource dependencies | Apply audit, resource properties/effective dataplane | Connectivity and end-to-end app checks |
+| Failover | Capacity, data consistency, idempotency, target region/path | Routing state and actual traffic | Source/target SLIs, business transactions |
+| Rate limit / degraded mode | Priority traffic, customer scope, and reversal path | Rule version and applied scope | User impact, latency, errors, load |
 
-Không thể coi tất cả thao tác là “rollback được”. Database migration, phát lại giao dịch, thay đổi dữ liệu hoặc chuyển quyền truy cập có thể có hậu quả khó đảo ngược. Những quyết định này phải tuân theo giới hạn quyền, đánh giá rủi ro và cơ chế phê duyệt của tổ chức.
+Not every action is "rollbackable." Database migrations, transaction replays, data edits, or permission switches can have hard-to-reverse consequences. Such decisions must follow organizational authority limits, risk assessments, and approval gates.
 
-### 11.2. Tiêu chí phục hồi phải đo kết quả, không chỉ đo thay đổi
+### 11.2. Recovery Criteria Must Measure Outcomes, Not Just Changes
 
-Một bộ câu hỏi khôi phục:
+A recovery checklist:
 
-1. **Đã áp dụng đúng trạng thái mục tiêu chưa?** Image digest, config revision, flag variant, network policy hoặc routing state thực tế.
-2. **Lỗi và độ trễ có giảm trong cùng phạm vi không?** SLI cùng bộ lọc, traffic count, baseline và cửa sổ ổn định.
-3. **Người dùng thực sự hoàn tất luồng chính chưa?** Synthetic transaction, canary và business success.
-4. **Có tồn đọng hay sai lệch dữ liệu không?** Queue, retries, dead-letter, giao dịch cần đối soát.
-5. **Các cohort/vùng khác có bị ảnh hưởng bởi biện pháp không?** Kiểm tra phạm vi đích và những nhánh traffic không đi qua thay đổi.
-6. **Ai xác nhận và lúc nào?** Verification Owner ghi bằng chứng; IC chốt trạng thái theo quy trình.
+1. **Is the target state actually applied?** Image digest, config revision, flag variant, network policy, or actual routing state.
+2. **Did errors and latency drop in the same scope?** SLIs with matching filters, traffic counts, baselines, and stability window.
+3. **Are users actually completing key flows?** Synthetic transactions, canary, and business success.
+4. **Are there backlogs or data inconsistencies?** Queues, retries, dead-letter queues, transactions needing reconciliation.
+5. **Were other cohorts/regions impacted by the action?** Check target scope and traffic branches untouched by the change.
+6. **Who confirmed and when?** Verification Owner logs evidence; IC locks status per procedure.
 
-Một lỗi phổ biến là “image cũ chạy lại, dashboard ở vùng cũ 5xx = 0” trong khi toàn bộ traffic đã chuyển đi. Khi đó kết quả chỉ nói về **phạm vi có rất ít request**; không được tuyên bố người dùng đã hết lỗi.
+A classic trap is `"old image running again, old-region dashboard shows 5xx = 0"` when all traffic was shifted elsewhere. In that case, the result reflects **a scope with almost zero requests**; do not declare users error-free.
 
-### 11.3. Chọn một phép kiểm tra giúp phân biệt nguyên nhân
+### 11.3. Choosing a Check That Separates Causes
 
-Nếu hai thay đổi diễn ra gần nhau, việc đảo đồng thời cả hai khiến khó tách nguyên nhân. Khi an toàn và khả thi, nhóm có thể:
+When two changes occur close together, reverting both at once makes isolating cause difficult. When safe and feasible, teams can:
 
-- Thu thập phân đoạn theo version và flag trước khi can thiệp.
-- Ưu tiên thay đổi có phạm vi nhỏ, điều kiện đảo ngược rõ.
-- Chốt metric thành công trước thao tác.
-- Kiểm tra có biến số đồng thời như traffic, dependency, autoscaling hay không.
-- Giữ lịch sử từng hành động và kết quả theo thời gian UTC.
+- Collect version- and flag-segmented telemetry before intervening.
+- Prefer small-scope changes with clear reversal conditions.
+- Lock success metrics before acting.
+- Check for concurrent confounders like traffic, dependencies, or autoscaling.
+- Maintain a UTC log of every action and outcome.
 
-**Không hy sinh phục hồi an toàn để làm thí nghiệm nhân quả trên production.** Khi cần thay nhiều thứ cùng lúc để cứu hệ thống, ghi rõ giới hạn: “Sau các thay đổi A, B và C, lỗi giảm; chưa thể tách hiệu quả riêng của từng bước.” Phần phân tích chi tiết có thể thực hiện sau sự cố bằng kiểm thử an toàn.
+**Never sacrifice safe recovery to run causal experiments on production.** When multiple changes must happen together to save the system, state the limit explicitly: "After changes A, B, and C, errors fell; individual effects cannot be separated." Detailed isolation can wait for safe post-incident testing.
 
-## 12. Bàn giao và truyền thông khi có nhiều thay đổi liên quan
+## 12. Handoffs and Communications When Multiple Changes Are Involved
 
-### 12.1. Gói bàn giao cho IC tiếp theo
+### 12.1. Handoff Package for the Next IC
 
-Một gói bàn giao ngắn nên trả lời:
+A concise handoff package should answer:
 
-- Triệu chứng hiện tại, severity, phạm vi ảnh hưởng và bằng chứng E mới nhất.
-- Những change ID nào **đã xác minh có hiệu lực** ở runtime, và change ID nào chỉ mới được đề xuất/merge/publish.
-- Phần nào là giả thuyết nguyên nhân, mức tin cậy và phép kiểm tra phản bác.
-- Quyết định D đang có hiệu lực, action owner, stop trigger, phương án quay lui và mốc kiểm tra.
-- Các thay đổi đã giảm tác động ở đâu, còn cohort/vùng nào chưa kiểm tra.
-- Kênh liên hệ, lịch cập nhật tiếp theo, nguồn audit/log sắp hết retention.
+- Current symptom, severity, impact scope, and latest evidence E.
+- Which change IDs are **verified active** at runtime, and which are merely proposed/merged/published.
+- Which elements are causal hypotheses, confidence levels, and falsifying checks.
+- Active decision D, action owner, stop trigger, reversal plan, and check deadline.
+- Where changes reduced impact, and which cohorts/regions remain unverified.
+- Contact channels, next update schedule, and audit/log sources nearing retention expiry.
 
-Scribe nên ghim một URL tài liệu chuẩn, liên kết tới pipeline, Git PR, flag revision, IaC plan/apply và snapshot metric. Nếu có bản dự phòng do công cụ chính lỗi, ghi rõ bản nào đang có hiệu lực và hợp nhất khi khôi phục.
+The Scribe should pin one canonical document URL linking to pipelines, Git PRs, flag revisions, IaC plans/applies, and metric snapshots. If a fallback record was used due to primary tool failure, mark which record is authoritative and merge once restored.
 
-### 12.2. Cách nói với các bên liên quan
+### 12.2. Tailoring Messaging to Stakeholders
 
-| Người nhận | Điều cần truyền đạt | Điều cần tránh |
+| Audience | What to communicate | What to avoid |
 | --- | --- | --- |
-| Nhóm ứng phó | Change IDs, trạng thái rollout, config/flag/IaC, bằng chứng và hành động | Nói “deploy gây lỗi” khi mới thấy tương quan |
-| Lãnh đạo/đội nghiệp vụ | Tác động, tiến độ giảm thiểu, rủi ro, quyết định cần hỗ trợ, mốc cập nhật | Cam kết ETA thiếu bằng chứng |
-| Khách hàng | Tính năng/vùng bị ảnh hưởng, đang xử lý hay đã khôi phục, lịch cập nhật | Công bố chi tiết nội bộ, secrets hoặc quy trách nhiệm chưa xác nhận |
+| Response team | Change IDs, rollout status, config/flag/IaC, evidence, and actions | Calling "deploy caused errors" from correlation alone |
+| Leadership / business teams | Impact, mitigation progress, risks, decisions needing support, update schedule | Unsourced ETA commitments |
+| Customers | Affected feature/region, mitigating vs. recovered status, update schedule | Exposing internal details, secrets, or unconfirmed blame |
 
-Ví dụ bản cập nhật nội bộ:
+Example internal update:
 
-> “10:20 UTC — 5xx checkout vùng sg còn cao. Chúng tôi xác nhận image mới đang phục vụ một phần lưu lượng và flag định tuyến vừa được bật. Số liệu phân nhóm cho thấy lỗi tập trung ở `flag_on`, nhưng nguyên nhân gốc chưa kết luận. IC đã phê duyệt tắt flag có điều kiện; owner đang triển khai và SRE sẽ kiểm tra actual variant, 5xx, synthetic và backlog. Cập nhật tiếp 10:30 UTC.”
+> "10:20 UTC — sg checkout 5xx remains high. We confirmed the new image is serving part of traffic and a routing flag was recently enabled. Segmented metrics show higher errors in `flag_on`, though root cause is unconcluded. IC conditionally approved disabling the flag; owner is deploying and SRE will verify actual variant, 5xx, synthetics, and backlog. Next update 10:30 UTC."
 
-Khi gửi thông báo ra ngoài, thường chỉ cần ảnh hưởng và hướng xử lý đã được xác nhận. Communications Lead ghi bản đã phát, thời điểm, người duyệt và đính chính khi cần; không tự gửi changelog hoặc thông tin hạ tầng nhạy cảm cho khách hàng.
+External notices generally only need confirmed impact and handling direction. The Communications Lead logs sent messages, timestamps, approvers, and corrections when needed; never send internal changelogs or sensitive infrastructure details to customers.
 
-### 12.3. Lưu bằng chứng cho postmortem không đổ lỗi
+### 12.3. Preserving Evidence for Blameless Postmortems
 
-Postmortem cần trả lời:
+Postmortems need to answer:
 
-- Tại thời điểm D02, đội biết chắc về image, flag và hạ tầng đến đâu?
-- Có khoảng trống telemetry nào khiến đội khó phân biệt version và cohort?
-- Pipeline hoặc policy nào cho phép config/flag được publish quá nhanh hoặc thiếu guardrail?
-- Phép kiểm tra canary có phát hiện lỗi trước khi rollout rộng hay không?
-- Runbook có hướng dẫn quay lui flag/config, kiểm chứng trạng thái runtime và xử lý giao dịch tồn đọng không?
-- Có thể cải tiến tự động gắn metadata commit/build/digest/flag/IaC vào log/trace và alert không?
+- At decision D02, how much did the team know for sure about images, flags, and infrastructure?
+- Which telemetry gaps made separating versions and cohorts hard?
+- Which pipeline or policy allowed configs/flags to publish too fast or without guardrails?
+- Could canary checks have caught the error before broader rollout?
+- Did runbooks explain flag/config rollback, runtime state verification, and backlog handling?
+- Can commit/build/digest/flag/IaC metadata be automatically attached to logs/traces and alerts?
 
-Kết quả mong đợi là những cải tiến hệ thống cụ thể: thêm version labels an toàn, guardrail theo SLO, quy trình approval cho thay đổi ảnh hưởng dữ liệu, dashboard cohort, snapshot audit có retention đủ dùng, và diễn tập rollback/flag/infra. Không dùng audit trail để mặc định người thay đổi cấu hình là “nguyên nhân”; con người hành động trong giới hạn hệ thống, công cụ và thông tin lúc đó.
+Expected outputs are concrete system improvements: safe version labels, SLO-based guardrails, approval workflows for data-impacting changes, cohort dashboards, retention-safe audit snapshots, and rollback/flag/infra drills. Never use an audit trail to default to blaming the person who changed a config; humans act within the limits of tools, systems, and information available then.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common Pitfalls and How to Fix Them
 
-| Dấu hiệu | Hệ quả | Cách khắc phục |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ ghi commit gần nhất | Bỏ qua build/release khác hoặc cherry-pick | Liên kết source SHA theo build ID và artifact digest |
-| Đồng nhất merge với deploy | Sai thời điểm exposure của người dùng | Giữ mốc merge, build, deploy, runtime riêng |
-| Dựa duy nhất vào “CD success” | Một số instance vẫn chạy bản cũ/không nhận traffic | Xác minh imageID, ready state, ingress và request version |
-| Chỉ ghi image tag, không có digest | Không biết artifact chính xác khi tag bị đổi | Ghi tag + digest và provenance |
-| Gắn deploy với root cause ngay vì gần alert | Bỏ sót config, flag, dependency hoặc thay đổi hạ tầng | Lập nhiều giả thuyết và phép kiểm chứng phân biệt |
-| Chỉ tra Git, bỏ qua console/IaC audit | Không thấy thay đổi thủ công, autoscaling, policy | Tra change management, config/flag, cloud audit và drift |
-| Coi config publish = effective trên mọi instance | Sai khoảng thời gian tác động | Đo actual config revision/runtime evaluation |
-| Tắt flag mà không kiểm tra giao dịch đang chạy | Có thể gây mất/trùng transaction hoặc mất nhất quán | Kiểm tra idempotency, fallback, owner và stop trigger |
-| Rollback code mà quên schema/config | Sự cố kéo dài hoặc nặng thêm | Đánh giá tương thích trạng thái và dữ liệu |
-| Chỉ nhìn 5xx của vùng đã mất traffic | Báo khôi phục giả | Xem traffic nguồn/đích, business success và synthetic |
-| Chỉ giữ change link động hoặc link riêng tư | Hậu kiểm không mở được | Lưu ID, metadata, snapshot theo quyền và retention |
-| Chỉnh bản ghi cũ khi có dữ kiện mới | Mất bối cảnh quyết định lúc sự cố | Thêm correction/decision mới với thời gian và nguồn |
-| Dump ConfigMap/secret vào tài liệu rộng | Rò rỉ thông tin nhạy cảm | Giữ key/revision và tham chiếu có phân quyền |
-| Quên event time và timezone | Sắp thứ tự thay đổi với triệu chứng sai | UTC, source time, captured_at/recorded_at riêng |
-| Xóa bằng chứng trái giả thuyết | Postmortem bị thiên lệch | Lưu dữ kiện ủng hộ/phản bác và mức tin cậy |
+| Recording only the latest commit | Misses other builds/releases or cherry-picks | Link source SHA via build ID and artifact digest |
+| Equating merge with deploy | Wrong user exposure timing | Keep merge, build, deploy, and runtime milestones separate |
+| Relying solely on `"CD success"` | Some instances still run old build or receive no traffic | Verify `imageID`, ready state, ingress, and request version |
+| Recording image tag without digest | Unknown exact artifact if tag moves | Save tag + digest and provenance |
+| Attributing root cause to deploy just because it was near alert | Misses configs, flags, dependencies, or infra edits | Form competing hypotheses and discriminating checks |
+| Checking Git only, skipping console/IaC audits | Misses manual edits, autoscaling, policies | Check change management, config/flags, cloud audits, and drift |
+| Treating config publish = active on all instances | Wrong impact window | Measure actual config revision / runtime evaluation |
+| Disabling flag without checking in-flight transactions | Risks lost/duplicate transactions or inconsistency | Verify idempotency, fallback, owner, and stop trigger |
+| Rolling back code while forgetting schema/config | Outage drags on or worsens | Assess state and data compatibility |
+| Checking only 5xx on a region that lost traffic | False recovery report | Check source/destination traffic, business success, and synthetics |
+| Keeping only dynamic or private change links | Unopenable during postmortem | Save IDs, metadata, snapshots per permissions and retention |
+| Overwriting old records as new facts arrive | Loses incident decision context | Add corrections/new decisions with timestamps and sources |
+| Dumping ConfigMaps/secrets into broad docs | Sensitive info leak | Keep keys/revisions and access-controlled references |
+| Omitting event times and timezones | Misorders changes against symptoms | Separate UTC, source time, `captured_at`/`recorded_at` |
+| Deleting evidence contradicting hypothesis | Biased postmortem | Retain supporting/refuting facts and confidence levels |
 
-## 14. Bài tập thực hành: từ “deploy gần nhất” tới chuỗi bằng chứng
+## 14. Hands-On Exercise: From "Latest Deploy" to an Evidence Chain
 
-### 14.1. Tình huống
+### 14.1. Scenario
 
-Bạn là Scribe của một incident đăng nhập trong hệ thống nhiều vùng. Các nguồn sau là **dữ kiện giả định**:
+You are the Scribe for a login incident in a multi-region system. The following sources are **hypothetical data**:
 
 ~~~text
-08:50 UTC | Git: PR #912 merged, thay request timeout trong auth-api.
-08:57 UTC | CI: build-980 hoàn tất, tạo image auth-api:3.4.1.
-09:01 UTC | CD: deploy-410 bắt đầu rollout auth-api:3.4.1 ở region=sg.
-09:04 UTC | CD: deploy-410 báo SUCCESS.
-09:06 UTC | Flag service: bật new-auth-flow cho 30% cohort sg.
-09:08 UTC | Monitoring: /login 5xx tăng.
+08:50 UTC | Git: PR #912 merged, changing request timeout in auth-api.
+08:57 UTC | CI: build-980 completed, creating image auth-api:3.4.1.
+09:01 UTC | CD: deploy-410 started rollout of auth-api:3.4.1 in region=sg.
+09:04 UTC | CD: deploy-410 reported SUCCESS.
+09:06 UTC | Flag service: enabled new-auth-flow for 30% sg cohort.
+09:08 UTC | Monitoring: /login 5xx increased.
 09:10 UTC | Alert engine: error-rate alert triggered.
-09:12 UTC | IC: khai báo incident, phân công SRE và Auth SME.
-09:14 UTC | Auth SME: nhóm flag_on 5xx cao hơn flag_off theo dashboard.
-09:16 UTC | Infra audit: security group thay đổi lúc 09:05,
-          phạm vi và tính liên quan chưa xác minh.
-09:18 UTC | On-call: "Chắc do deploy, hãy rollback".
+09:12 UTC | IC: declared incident, assigned SRE and Auth SME.
+09:14 UTC | Auth SME: flag_on cohort shows higher 5xx than flag_off on dashboard.
+09:16 UTC | Infra audit: security group changed at 09:05,
+          scope and relevance unverified.
+09:18 UTC | On-call: "Must be the deploy, let's roll back."
 ~~~
 
-### 14.2. Nhiệm vụ
+### 14.2. Tasks
 
-1. Tạo danh sách ít nhất **bốn change IDs**: source/build/deploy, feature flag và security group; ghi rõ ai biết điều gì từ nguồn nào.
-2. Nêu những **đường dẫn còn thiếu** để xác minh CI artifact thực sự chạy ở pod/instance nhận request lỗi. Có cần image digest, source SHA, runtime version và tỷ lệ traffic không?
-3. Viết ít nhất **ba giả thuyết cạnh tranh**, mỗi giả thuyết có một dự đoán nếu đúng và một phép kiểm tra ít rủi ro.
-4. Tách các mốc **merge, build, deploy complete, actual serving, flag effective, alert trigger**. Mốc nào chưa có dữ liệu thì đánh dấu cần xác minh.
-5. Soạn một decision log ngắn cho IC cân nhắc **tắt flag trước**, nói rõ điều kiện an toàn, người phê duyệt, owner và cách xác nhận hiệu quả. Không tự ghi quyết định đã được duyệt khi đề chưa cung cấp.
-6. Nêu bằng chứng cần lưu trước/sau can thiệp để xác nhận luồng đăng nhập đã phục hồi. Có thể dùng chỉ số 5xx một mình không?
-7. Viết hai câu cho bản cập nhật nội bộ mà **không gán root cause** cho deployment hoặc security group.
+1. Create a list of at least **four change IDs**: source/build/deploy, feature flag, and security group; record who knows what from which source.
+2. List the **missing links** needed to verify the CI artifact is actually running on pods/instances handling failed requests. Are image digest, source SHA, runtime version, and traffic share needed?
+3. Write at least **three competing hypotheses**, each with a prediction if true and a low-risk check.
+4. Separate **merge, build, deploy complete, actual serving, flag effective, alert trigger**. Mark any milestone lacking data as needing verification.
+5. Draft a brief decision log entry for the IC considering **disabling the flag first**, stating safety conditions, approver, owner, and effectiveness checks. Do not mark the decision approved since the prompt does not state approval.
+6. List evidence to save pre/post-intervention to verify login flow recovery. Can 5xx metrics be used alone?
+7. Write two sentences for an internal update that **do not assign root cause** to deployment or security group.
 
-### 14.3. Đáp án gợi ý
+### 14.3. Suggested Answer Key
 
-| Change ID | Loại | Bằng chứng hiện có | Điểm còn phải xác minh |
+| Change ID | Type | Available evidence | Still to verify |
 | --- | --- | --- | --- |
-| CHG-01 | Source code | PR #912 merged 08:50 | Commit SHA thực và source revision build dùng |
-| CHG-02 | Build/artifact | build-980 hoàn tất 08:57, tag `auth-api:3.4.1` | Digest, source SHA, base/build metadata |
-| CHG-03 | Deployment | deploy-410 started 09:01, SUCCESS 09:04 | Pod imageID/ready, actual serving by region, % traffic |
-| CHG-04 | Feature flag | new-auth-flow bật cohort dự kiến 30% lúc 09:06 | Rule revision, evaluated variant, effective time thực |
-| CHG-05 | Hạ tầng | Security group audit có change 09:05 | Resource/scope, before-after rule, dataplane và traffic thực |
+| CHG-01 | Source code | PR #912 merged 08:50 | Exact commit SHA and source revision used by build |
+| CHG-02 | Build/artifact | build-980 finished 08:57, tag `auth-api:3.4.1` | Digest, source SHA, base/build metadata |
+| CHG-03 | Deployment | deploy-410 started 09:01, SUCCESS 09:04 | Pod `imageID`/ready, actual serving by region, traffic % |
+| CHG-04 | Feature flag | new-auth-flow enabled target 30% cohort at 09:06 | Rule revision, evaluated variant, actual effective time |
+| CHG-05 | Infrastructure | Security group audit change at 09:05 | Resource/scope, before–after rules, dataplane, and actual traffic |
 
-Giả thuyết:
+Hypotheses:
 
-- **H1:** Image 3.4.1 gây lỗi ở mọi request đi qua bản mới. Kiểm tra 5xx theo runtime digest và flag variant. Nếu `flag_off` ở cùng digest không lỗi đáng kể trong mẫu đủ đại diện, H1 dạng tổng quát yếu đi.
-- **H2:** Nhánh `new-auth-flow` bị lỗi khi bật. Kiểm tra metric/trace theo actual variant, route và điều kiện người dùng. Nếu lỗi giống nhau giữa variant on/off sau khi kiểm soát phạm vi, H2 yếu đi.
-- **H3:** Security group mới hạn chế đường tới dependency. Kiểm tra resource ID, rule diff, effective connectivity và các caller/version cùng mạng. Nếu lưu lượng bị lỗi không đi qua resource bị đổi, H3 yếu đi.
+- **H1:** Image 3.4.1 fails all requests hitting the new build. Check 5xx by runtime digest and flag variant. If `flag_off` on the same digest has negligible errors in a representative sample, broad H1 weakens.
+- **H2:** Branch `new-auth-flow` fails when enabled. Check metrics/traces by actual variant, route, and user conditions. If errors match across on/off variants after controlling for scope, H2 weakens.
+- **H3:** New security group restricts path to a dependency. Check resource ID, rule diff, effective connectivity, and callers/versions on the same network. If failing traffic does not traverse the changed resource, H3 weakens.
 
-**Các khoảng trống cần ghi:** chưa có mốc actual serving, image digest, rule revision, kết quả cấu hình security group thực sự có hiệu lực. `09:04 CD SUCCESS` không tự chứng minh 100% request chạy 3.4.1; `09:06 flag publish` không tự chứng minh mọi target đã nhận rule.
+**Gaps to log:** missing actual serving time, image digest, rule revision, and effective security group state. `09:04 CD SUCCESS` does not prove 100% of requests run 3.4.1; `09:06 flag publish` does not prove every target received the rule.
 
-**Quyết định D02 đề xuất, chưa được phê duyệt:** “IC cân nhắc tắt `new-auth-flow` tại sg nếu Auth SME xác nhận nhánh cũ tương thích session và không gây lỗi dữ liệu. Feature Platform Owner thực hiện sau khi được duyệt; SRE xác minh actual evaluation, 5xx theo cohort, login success, latency và retry/backlog. Nếu không đạt hoặc xuất hiện vấn đề session, dừng và báo IC.” Khi có quyết định thật, mới điền `decided_at_utc`, tên người chốt và điều kiện cụ thể.
+**Proposed Decision D02, not yet approved:** "IC is considering disabling `new-auth-flow` in sg provided Auth SME confirms old branch is session-compatible and causes no data errors. Feature Platform Owner executes upon approval; SRE verifies actual evaluation, 5xx by cohort, login success, latency, and retries/backlog. If checks fail or session issues emerge, halt and notify IC." Fill in `decided_at_utc`, approver name, and concrete terms only once an actual decision occurs.
 
-Bản cập nhật nội bộ mẫu:
+Sample internal update:
 
-> “09:18 UTC — HTTP 5xx của luồng đăng nhập tại vùng sg đang tăng; nhóm xác nhận vừa có deployment, cập nhật feature flag và thay đổi security group trong cửa sổ gần triệu chứng. Dữ liệu phân nhóm bước đầu cho thấy lỗi cao hơn ở cohort bật flag, nhưng nguyên nhân gốc chưa xác nhận; đội đang kiểm chứng phạm vi runtime, đánh giá biện pháp giảm tác động và sẽ cập nhật tiếp theo lịch IC.”
+> "09:18 UTC — Login HTTP 5xx in region sg is rising; team confirmed a recent deployment, feature flag update, and security group change near symptom onset. Initial segmented data shows higher errors in the flag-enabled cohort, though root cause is unconfirmed; team is verifying runtime scope, evaluating mitigation options, and will update per IC schedule."
 
-### 14.4. Tiêu chí đánh giá
+### 14.4. Assessment Criteria
 
-Một bài thực hành đạt yêu cầu nếu:
+A solution meets expectations if it:
 
-- Không viết “image 3.4.1 đang phục vụ toàn bộ người dùng” chỉ vì CD báo success.
-- Có chuỗi commit/build/digest/runtime rõ trạng thái đã xác minh và điều còn thiếu.
-- Có cả config/flag/infra và các thay đổi ngoài Git trong phạm vi điều tra.
-- Không đánh đồng tương quan, giả thuyết và kết luận nhân quả.
-- Đề xuất giảm thiểu có owner, phạm vi, điều kiện an toàn, phép đo kiểm chứng.
-- Thông báo khẩn cấp nêu sự thật đã biết, chưa khẳng định nguyên nhân.
-- Gói bằng chứng giúp ca sau mở lại được nguồn theo quyền được cấp.
+- Does not write `"image 3.4.1 is serving all users"` merely because CD reported success.
+- Builds a commit/build/digest/runtime chain stating verified status and missing links.
+- Includes config/flag/infra and non-Git changes within investigation scope.
+- Does not conflate correlation, hypotheses, and causal conclusions.
+- Proposes mitigation with owner, scope, safety conditions, and verification metrics.
+- Sends emergency notices stating known facts without asserting cause.
+- Leaves an evidence package allowing the next shift to reopen sources per granted permissions.
 
-## 15. Mẫu bảng “Recent Changes” đặt trong tài liệu sự cố
+## 15. "Recent Changes" Table Template for Incident Documents
 
-Đây là **mẫu thực dụng** để sắp các thay đổi cạnh timeline và phần trạng thái hiện tại. Có thể thêm cột phù hợp hệ thống nhưng giữ một Incident ID chuẩn.
+This is a **practical template** to place alongside the timeline and current status. Add system-appropriate columns while keeping one canonical Incident ID.
 
 ~~~markdown
 ## Recent changes — INC-<YYYYMMDD-NNN>
 
-Quy ước thời gian: UTC; phân biệt source time, effective time và captured time.
+Time convention: UTC; separate source time, effective time, and captured time.
 
 | Change ID | Type | Event/effective time UTC | Scope | Source/ref | Runtime verified? | Hypothesis |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -735,35 +734,35 @@ Quy ước thời gian: UTC; phân biệt source time, effective time và captur
 | CHG-04 | FLAG | ... | cohort, variant, region | Flag audit/rule rev | YES/UNKNOWN | H02 |
 | CHG-05 | IAC | ... | resource ID/region | Apply + cloud audit | YES/UNKNOWN | H03 |
 
-### Câu hỏi còn mở
-- CHG-03: imageID thật trên pod nhận traffic lỗi? Owner / thời hạn...
-- CHG-04: variant đã evaluate ở request lỗi hay chỉ mới publish? ...
-- CHG-05: policy thực tế có áp dụng tới đường đi dependency? ...
+### Open questions
+- CHG-03: actual imageID on pods serving failing traffic? Owner / deadline...
+- CHG-04: evaluated variant on failing requests or merely published? ...
+- CHG-05: did effective policy reach dependency path? ...
 
-### Quyết định có liên quan
-- D01: ... (owner, đã chốt lúc nào, evidence, điều kiện dừng)
-- A01: ... (started/completed riêng, kết quả quan sát)
+### Related decisions
+- D01: ... (owner, when locked in, evidence, stop conditions)
+- A01: ... (separate started/completed, observed outcome)
 ~~~
 
-Nếu bảng quá dài, giữ năm thay đổi có khả năng liên quan nhất ở phần đầu, còn danh sách đầy đủ đặt liên kết tới change search. **Không bỏ các thay đổi đã được kiểm tra và bác bỏ** khỏi lịch sử: nêu “đã đánh giá, không phù hợp với phạm vi lỗi” kèm căn cứ giúp nhóm khác không lặp lại công việc.
+If the table grows long, keep the five likeliest related changes near the top and link to a full change search. **Never strip checked and ruled-out changes** from history: marking `"evaluated, inconsistent with error scope"` with basis prevents other responders from duplicating work.
 
-## 16. Checklist cuối bài
+## 16. End-of-Lesson Checklist
 
-Trước khi bàn giao hoặc viết postmortem, kiểm tra:
+Before handing off or writing a postmortem, verify:
 
-- **Nguồn:** Có repo/PR/commit SHA và build ID thực tế, không lấy latest main thay cho revision production?
-- **Artifact:** Có tag và digest, source/build provenance đủ để xác định gói được chạy?
-- **Deployment:** Có CD run, release/version, environment, region, bắt đầu/kết thúc và trạng thái đúng nghĩa?
-- **Runtime:** Có pod/instance imageID, rollout/ready state, traffic split và cohort exposure thực tế?
-- **Cấu hình:** Có revision publish **và** giá trị hiệu lực đã xác minh, flag rule/variant/cohort, không lưu secrets?
-- **Hạ tầng:** Có IaC plan/apply, resource ID, cloud audit và trạng thái drift hoặc thao tác thủ công khi liên quan?
-- **Thời gian:** Merge/build/deploy/serving/flag effective/alert/incident/captured at được tách và chuẩn hóa UTC?
-- **Chứng cứ:** Change IDs có liên kết với Evidence IDs, timeline, query metric/log/trace và decision/action?
-- **Nhân quả:** Có giả thuyết cạnh tranh, điều kiện kiểm chứng/phản bác; không suy nguyên nhân từ “xảy ra gần nhau”?
-- **An toàn:** Rollback/config/flag/IaC change có thẩm quyền, preconditions, owner và stop trigger phù hợp?
-- **Khôi phục:** Có SLI, traffic count, synthetic/business success, backlog và khoảng ổn định; không chỉ dựa trên job success?
-- **Truyền thông:** Người nhận được thông tin đúng phạm vi đã xác nhận, có mốc cập nhật và không lộ chi tiết nhạy cảm?
-- **Hậu kiểm:** Lưu cả dữ kiện ủng hộ và phản bác, chỗ còn thiếu, thời gian bằng chứng được biết và quyết định khi đó?
-- **Cải tiến:** Có action item để gắn version/config metadata vào telemetry, cải thiện canary/guardrails, runbook và diễn tập?
+- **Source:** Actual repo/PR/commit SHA and build ID recorded, rather than reading latest main as production revision?
+- **Artifact:** Tag and digest, plus source/build provenance sufficient to identify the running package?
+- **Deployment:** CD run, release/version, environment, region, start/end, and accurately interpreted status?
+- **Runtime:** Pod/instance `imageID`, rollout/ready state, traffic split, and actual cohort exposure?
+- **Configuration:** Published revision **and** verified effective value, flag rules/variants/cohorts, with no secrets stored?
+- **Infrastructure:** IaC plan/apply, resource ID, cloud audit, and drift or manual changes when relevant?
+- **Timestamps:** Merge/build/deploy/serving/flag-effective/alert/incident/`captured_at` separated and UTC-normalized?
+- **Evidence:** Change IDs linked to Evidence IDs, timeline, metric/log/trace queries, and decisions/actions?
+- **Causation:** Competing hypotheses with verification/falsifying conditions; no causal inference from proximity alone?
+- **Safety:** Rollback/config/flag/IaC changes carry proper authority, preconditions, owners, and stop triggers?
+- **Recovery:** SLIs, traffic counts, synthetic/business success, backlog, and stability window checked—not just job success?
+- **Communications:** Recipients get confirmed scope, update milestones, and zero sensitive details?
+- **Postmortem:** Supporting and refuting facts, gaps, discovery times, and point-in-time decisions preserved?
+- **Improvements:** Action items to attach version/config metadata to telemetry, improve canary/guardrails, runbooks, and drills?
 
-**Ghi nhớ:** commit, deployment, cấu hình và hạ tầng là những tầng khác nhau trong một chuỗi thay đổi. Muốn điều tra sự cố đáng tin, phải biết **điều gì được viết, điều gì được build, điều gì đã được áp dụng, request nào thực sự tiếp xúc với thay đổi và triệu chứng đã phản ứng thế nào**. Chuỗi bằng chứng đó giúp Incident Command chọn cách giảm tác động có kiểm soát, xác nhận khôi phục bằng kết quả người dùng, truyền thông trung thực và học hỏi từ postmortem không đổ lỗi.
+**Remember:** commits, deployments, configurations, and infrastructure are distinct layers in a change chain. Reliable incident investigation requires knowing **what was written, what was built, what was applied, which requests actually encountered the change, and how symptoms responded**. That evidence chain enables Incident Command to choose controlled mitigations, verify recovery via user outcomes, communicate honestly, and learn from blameless postmortems.

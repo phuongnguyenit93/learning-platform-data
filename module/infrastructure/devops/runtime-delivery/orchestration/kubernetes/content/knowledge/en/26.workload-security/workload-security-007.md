@@ -1,165 +1,165 @@
-# Pod Security Admission với chế độ enforce, audit và warn
+# Pod Security Admission with enforce, audit, and warn Modes
 
-Một nhóm phát triển muốn giảm rủi ro container chiếm quyền trên node. Họ dự định áp dụng **Pod Security Standards (PSS)** mức **restricted** cho namespace sản xuất. Nhưng namespace đang có Deployment sử dụng image cũ chạy root và một DaemonSet gắn hostPath. Nếu chuyển thẳng sang restricted mà không kiểm tra, controller có thể tạo Deployment object nhưng **không tạo được Pod mới** vì admission từ chối. Việc dán nhãn namespace cũng **không tự xóa những Pod đang chạy**.
+A development team wants to reduce the risk of containers taking control of a node. They plan to apply the **restricted** level of **Pod Security Standards (PSS)** to the production namespace. However, the namespace already has a Deployment using an older image that runs as root and a DaemonSet mounting `hostPath`. If they switch directly to `restricted` without checking, the controller may create the Deployment object but **fail to create new Pods** because admission rejects them. Labeling the namespace also **does not automatically delete running Pods**.
 
-Kubernetes cung cấp **Pod Security Admission (PSA)** để đánh giá Pod và những workload templates liên quan theo các mức bảo mật chuẩn. PSA có **ba chế độ độc lập**: **enforce** từ chối Pod không tuân thủ; **audit** ghi nhận vi phạm trong audit events; **warn** trả cảnh báo cho người/công cụ gửi request. Nhờ đó platform team có thể **quan sát trước, sửa workload rồi mới nâng mức enforcement**, giảm nguy cơ gián đoạn.
+Kubernetes provides **Pod Security Admission (PSA)** to evaluate Pods and related workload templates against standard security levels. PSA has **three independent modes**: **enforce** rejects non-compliant Pods; **audit** records violations in audit events; and **warn** returns a warning to the user or tool sending the request. This allows the platform team to **observe first, remediate workloads, and only then raise enforcement**, reducing the risk of disruption.
 
-Bài thuộc chương **Bảo mật workload** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Chủ đề kết nối Pod, Deployment/DaemonSet/Job, scheduling, Service, networking, volumes, RBAC và autoscaling; hướng tới triển khai, cập nhật, giám sát và xử lý sự cố theo **trạng thái mong muốn** và vận hành an toàn.
+This lesson belongs to the **Workload Security** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. The topic connects Pods, Deployment/DaemonSet/Job, scheduling, Service, networking, volumes, RBAC, and autoscaling—aiming toward deploying, updating, monitoring, and troubleshooting according to **desired state** and safe operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của PSA trong luồng Kubernetes API request và những giới hạn của nó.
-- Phân biệt ba mức PSS: **privileged**, **baseline**, **restricted**; không nhầm mức PSS privileged với trường container **privileged: true**.
-- Phân biệt **enforce**, **audit**, **warn** về kết quả, tín hiệu quan sát và khả năng chặn.
-- Thiết lập sáu namespace labels gồm ba mode và ba **-version**.
-- Hiểu lý do dùng **enforce=baseline**, **audit=restricted**, **warn=restricted** khi chuẩn bị nâng mức bảo mật.
-- Phân biệt hành vi với Pod mới, Pod đã tồn tại và Deployment/Job/DaemonSet chứa Pod template.
-- Viết **Pod manifest tuân thủ restricted trên Linux** bằng securityContext, capabilities và seccomp.
-- Biết PSA **không mutate/default** các trường Pod còn thiếu.
-- Phân biệt lỗi PSA với **RBAC Forbidden**, ResourceQuota, image policy, NetworkPolicy và lỗi scheduler/kubelet.
-- Lập kế hoạch triển khai theo thứ tự **warn/audit trước enforce** có rollback và quan sát.
-- Thực hành **server-side dry-run** với Pod không đạt baseline hoặc restricted mà **không thực sự tạo Pod đặc quyền**.
-- Hiểu **namespace/user/RuntimeClass exemptions** cấp API server và rủi ro sử dụng.
-- Áp dụng checklist kiểm tra Pod security khi CI/CD, GitOps hoặc controller tạo workload.
+- Explain the role of PSA in the Kubernetes API request flow and its limitations.
+- Distinguish the three PSS levels: **privileged**, **baseline**, and **restricted**; and avoid confusing the `privileged` PSS level with the container field **privileged: true**.
+- Distinguish **enforce**, **audit**, and **warn** in terms of outcomes, observability signals, and blocking behavior.
+- Configure the six namespace labels consisting of the three modes and three **-version** labels.
+- Understand why **enforce=baseline**, **audit=restricted**, and **warn=restricted** are used when preparing to raise security levels.
+- Distinguish behavior for new Pods, existing Pods, and Deployments/Jobs/DaemonSets containing a Pod template.
+- Write a **restricted-compliant Pod manifest on Linux** using `securityContext`, capabilities, and seccomp.
+- Know that PSA **does not mutate/default** missing Pod fields.
+- Distinguish PSA errors from **RBAC Forbidden**, ResourceQuota, image policy, NetworkPolicy, and scheduler/kubelet errors.
+- Plan a rollout following the order **warn/audit before enforce** with rollback and observability.
+- Practice **server-side dry-run** with Pods that do not meet baseline or restricted **without actually creating a privileged Pod**.
+- Understand API server-level **namespace/user/RuntimeClass exemptions** and the risks of using them.
+- Apply a Pod security verification checklist when CI/CD, GitOps, or controllers create workloads.
 
-## 2. Vị trí Pod Security Admission trong API request
+## 2. Where Pod Security Admission Fits in an API Request
 
 ~~~mermaid
 flowchart TD
     C["kubectl / GitOps / controller"] --> A["API Server: Authentication"]
     A --> Z{"Authorization / RBAC"}
-    Z -->|Không cho phép| D["403 Forbidden theo RBAC"]
-    Z -->|Cho phép| M["Admission chain"]
+    Z -->|Not allowed| D["403 Forbidden by RBAC"]
+    Z -->|Allowed| M["Admission chain"]
     M --> P{"Pod Security Admission"}
-    P -->|Enforce vi phạm| E["Từ chối Pod"]
-    P -->|Warn vi phạm| W["Trả Warning header"]
-    P -->|Audit vi phạm| U["Gắn audit annotation"]
-    W --> V["Các kiểm tra admission / validation khác"]
+    P -->|Enforce violation| E["Reject Pod"]
+    P -->|Warn violation| W["Return Warning header"]
+    P -->|Audit violation| U["Add audit annotation"]
+    W --> V["Other admission / validation checks"]
     U --> V
-    P -->|Enforce đạt| V
-    V --> S["API object và controllers"]
+    P -->|Enforce pass| V
+    V --> S["API object and controllers"]
 ~~~
 
-Sơ đồ là **mô hình khái niệm**, không mô tả chính xác thứ tự tất cả admission plugins. **Warn/audit không bảo đảm request được chấp nhận**, vì enforce hoặc policy khác vẫn có thể từ chối.
+This diagram is a **conceptual model** and does not depict the exact ordering of all admission plugins. **Warn/audit does not guarantee a request will be accepted**, because enforce or another policy can still reject it.
 
-| Lớp | Câu hỏi | Dấu hiệu |
+| Layer | Question | Signal |
 | --- | --- | --- |
-| Authentication | Ai gửi request? | 401 khi credential không hợp lệ |
-| Authorization/RBAC | Identity được create Pod trong namespace không? | 403 thiếu create pods |
-| Pod Security Admission | Pod có tuân thủ PSS đang áp dụng không? | Enforce từ chối Pod chạy root |
-| Admission khác | Có vi phạm quota, image/signature, policy tổ chức? | Validation/admission errors |
-| Scheduler | Có node phù hợp với requests, taints, PVC topology? | FailedScheduling |
-| Kubelet/CNI/CSI | Node có chạy được container, mount volume? | ImagePullBackOff, FailedMount |
-| Ứng dụng | Process có chạy đúng, probes có đạt? | CrashLoopBackOff, NotReady |
+| Authentication | Who sent the request? | 401 when credentials are invalid |
+| Authorization/RBAC | Is the identity allowed to create Pods in the namespace? | 403 missing `create pods` |
+| Pod Security Admission | Does the Pod comply with the applied PSS? | Enforce rejects a Pod running as root |
+| Other Admission | Does it violate quota, image/signature, or org policies? | Validation/admission errors |
+| Scheduler | Is there a node matching requests, taints, and PVC topology? | FailedScheduling |
+| Kubelet/CNI/CSI | Can the node run the container and mount volumes? | ImagePullBackOff, FailedMount |
+| Application | Does the process run properly and pass probes? | CrashLoopBackOff, NotReady |
 
-**PSA kiểm tra cấu hình bảo mật của Pod, không scan image CVE, không tạo NetworkPolicy, không cấp RBAC và không kiểm soát CPU usage.**
+**PSA validates a Pod's security configuration; it does not scan images for CVEs, create NetworkPolicies, grant RBAC, or control CPU usage.**
 
-### 2.1. Admission khác runtime
+### 2.1. Admission Is Different from Runtime
 
-Một Pod có đủ requests.cpu/memory vẫn có thể bị PSA chặn nếu không có securityContext phù hợp. Một Pod tuân thủ restricted vẫn có thể Pending vì thiếu node, PVC không bind hoặc image không pull được. Không dùng một tín hiệu để kết luận nguyên nhân ở tầng khác.
+A Pod with sufficient `requests.cpu`/`memory` can still be blocked by PSA if it lacks an appropriate `securityContext`. A restricted-compliant Pod can still stay `Pending` due to insufficient nodes, unbound PVCs, or an unpullable image. Never use a signal from one layer to conclude the root cause in another layer.
 
-### 2.2. PSA là API server admission plugin
+### 2.2. PSA Is an API Server Admission Plugin
 
-PSA hoạt động khi API server có bật **PodSecurity admission plugin** với cấu hình và namespace labels thích hợp. Không cần thêm sidecar agent vào mỗi Pod. Tuy nhiên cluster tự quản và managed clusters có thể có defaults, exemptions và admission plugins khác nhau; phải kiểm tra cấu hình thật thay vì suy từ phiên bản Kubernetes.
+PSA operates when the API server has the **PodSecurity admission plugin** enabled with appropriate configuration and namespace labels. No extra sidecar agent is needed in every Pod. However, self-managed and managed clusters may have different defaults, exemptions, and admission plugins; always verify the actual configuration instead of assuming from the Kubernetes version.
 
-## 3. Pod Security Standards: ba mức
+## 3. Pod Security Standards: Three Levels
 
-**Pod Security Standards (PSS)** là các tập ràng buộc được Kubernetes xác định sẵn, được PSA sử dụng.
+**Pod Security Standards (PSS)** are predefined sets of constraints defined by Kubernetes and used by PSA.
 
-| Mức | Mục tiêu | Đặc điểm |
+| Level | Goal | Characteristics |
 | --- | --- | --- |
-| **privileged** | Không hạn chế theo PSS | Mức mở nhất, cần governance bằng lớp khác |
-| **baseline** | Chặn các hình thức leo thang đặc quyền phổ biến | Hạn chế privileged containers, host namespaces, hostPath, host ports và một số cấu hình nhạy cảm |
-| **restricted** | Hardening chặt hơn, xây trên baseline | Thêm yêu cầu non-root, seccomp, capabilities, privilege escalation và giới hạn volume types theo OS/version |
+| **privileged** | No PSS restrictions | Most permissive level; requires governance via other layers |
+| **baseline** | Block common privilege escalation paths | Restricts privileged containers, host namespaces, `hostPath`, host ports, and certain sensitive settings |
+| **restricted** | Stricter hardening, building on baseline | Adds requirements for non-root, seccomp, capabilities, privilege escalation, and volume type restrictions by OS/version |
 
-### 3.1. Privileged profile không tự tạo privileged container
+### 3.1. The privileged Profile Does Not Automatically Create Privileged Containers
 
-Nhãn:
+The label:
 
 ~~~yaml
 pod-security.kubernetes.io/enforce: privileged
 ~~~
 
-là **mức PSS không áp đặt kiểm tra bổ sung**. Nó không tự sửa Pod thành **securityContext.privileged: true**, không cấp hostPath, không vượt RBAC và không bỏ qua các admission policies khác. Không chọn mức privileged chỉ để né lỗi mà chưa đánh giá rủi ro workload.
+is **the PSS level that imposes no additional checks**. It does not rewrite a Pod to `securityContext.privileged: true`, does not grant `hostPath`, does not bypass RBAC, and does not bypass other admission policies. Do not choose `privileged` just to dodge an error without assessing workload risk.
 
 ### 3.2. Baseline
 
-Baseline nhằm hạn chế các thực hành dễ dẫn tới node compromise:
+Baseline aims to restrict practices that easily lead to node compromise:
 
-- Container **privileged: true**.
+- **privileged: true** containers.
 - **hostNetwork**, **hostPID**, **hostIPC**.
-- Sử dụng volume **hostPath**.
-- Host ports không được phép theo policy.
-- Một số Linux capabilities nguy hiểm.
-- Các giá trị không an toàn của AppArmor, SELinux, seccomp, procMount và sysctls theo phiên bản chuẩn.
+- **hostPath** volume usage.
+- Host ports disallowed by the policy.
+- Certain dangerous Linux capabilities.
+- Unsafe values for AppArmor, SELinux, seccomp, `procMount`, and sysctls according to the standard version.
 
-Baseline **không bắt buộc mọi ứng dụng chạy non-root**, nên một Pod tối giản có thể đạt baseline nhưng bị restricted cảnh báo.
+Baseline **does not require every application to run as non-root**, so a minimal Pod can pass baseline while still triggering restricted warnings.
 
 ### 3.3. Restricted
 
-Restricted bổ sung những yêu cầu đáng chú ý cho Linux Pods:
+Restricted adds notable requirements for Linux Pods:
 
-- **runAsNonRoot: true** tại Pod/container scope phù hợp.
-- **runAsUser**, nếu khai báo, không được bằng **0**.
-- **allowPrivilegeEscalation: false** cho containers Linux.
-- **capabilities.drop: ["ALL"]**; chỉ một số capabilities bổ sung được cho phép theo chuẩn, thường **NET_BIND_SERVICE**.
-- **seccompProfile.type** phù hợp **RuntimeDefault** hoặc **Localhost**, không dùng **Unconfined**.
-- Giới hạn loại volume được phép, ví dụ **configMap**, **secret**, **emptyDir**, **persistentVolumeClaim**, **projected**, **downwardAPI**, **csi** và những loại chuẩn hỗ trợ.
-- Những hạn chế của baseline vẫn có hiệu lực.
+- **runAsNonRoot: true** at the appropriate Pod/container scope.
+- **runAsUser**, if declared, must not equal **0**.
+- **allowPrivilegeEscalation: false** for Linux containers.
+- **capabilities.drop: ["ALL"]**; only a few additional capabilities are permitted by the standard, typically **NET_BIND_SERVICE**.
+- **seccompProfile.type** set to **RuntimeDefault** or **Localhost**, not **Unconfined**.
+- Restricts allowed volume types, such as **configMap**, **secret**, **emptyDir**, **persistentVolumeClaim**, **projected**, **downwardAPI**, **csi**, and other supported standard types.
+- All baseline restrictions remain in effect.
 
-**Quy tắc thay đổi theo Kubernetes minor version và OS container**. Các trường Linux không áp dụng giống hệt cho Windows Pods. Cần so bảng PSS của phiên bản cluster trước khi viết policy đa nền tảng.
+**Rules vary by Kubernetes minor version and container OS.** Linux fields do not apply identically to Windows Pods. Check the PSS specification for your cluster version before writing cross-platform policies.
 
-### 3.4. Hardening tốt không đồng nghĩa requirement bắt buộc của restricted
+### 3.4. Good Hardening Is Not Always a Mandatory Restricted Requirement
 
-Những thực hành sau thường hữu ích, nhưng **không phải điều kiện bắt buộc của PSS restricted**:
+The following practices are often useful, but **are not mandatory requirements of PSS restricted**:
 
 - **readOnlyRootFilesystem: true**.
-- **automountServiceAccountToken: false** khi workload không cần Kubernetes API.
-- Image scanning/signing và registry allowlist.
+- **automountServiceAccountToken: false** when the workload does not need the Kubernetes API.
+- Image scanning/signing and registry allowlists.
 - NetworkPolicy/mTLS.
-- CPU/memory requests/limits, liveness/readiness probes.
+- CPU/memory requests/limits and liveness/readiness probes.
 
-Phải phân biệt các lớp kiểm soát để không báo sai nguyên nhân khi Pod bị từ chối.
+You must distinguish these control layers so you do not misreport the cause when a Pod is rejected.
 
-## 4. Enforce, audit và warn
+## 4. Enforce, Audit, and Warn
 
-PSA cho phép **mỗi chế độ sử dụng một mức PSS khác nhau**.
+PSA allows **each mode to use a different PSS level**.
 
-| Chế độ | Nếu cấu hình vi phạm | Quan sát | Vai trò |
+| Mode | If configuration violates policy | Observability | Role |
 | --- | --- | --- | --- |
-| **enforce** | Chặn yêu cầu tạo/cập nhật Pod thuộc phạm vi enforcement | API client hoặc controller nhận lỗi | Phòng ngừa vi phạm mới |
-| **audit** | Không tự từ chối chỉ vì audit mode | Vi phạm được đánh dấu trong audit event khi logging phù hợp | Tổng hợp mức độ tuân thủ |
-| **warn** | Không tự từ chối chỉ vì warn mode | Client nhận cảnh báo (nếu hiển thị Warning header) | Giúp người triển khai sửa từ sớm |
+| **enforce** | Blocks Pod create/update requests within enforcement scope | API client or controller receives an error | Prevents new violations |
+| **audit** | Does not reject solely because of audit mode | Violations are marked in audit events when logging is configured | Aggregates compliance posture |
+| **warn** | Does not reject solely because of warn mode | Client receives a warning (if it displays Warning headers) | Helps deployers fix issues early |
 
-### 4.1. enforce: rào cản bắt buộc
+### 4.1. enforce: Mandatory Barrier
 
 ~~~yaml
 pod-security.kubernetes.io/enforce: restricted
 ~~~
 
-Pod không đạt restricted có thể bị admission từ chối khi tạo hoặc thực hiện những cập nhật bị policy kiểm tra. Controller không thể sửa lỗi chỉ bằng cách chờ node mới.
+A Pod that fails `restricted` can be rejected at admission when created or when making policy-checked updates. A controller cannot fix this error merely by waiting for a new node.
 
-**Enforce không quét và xóa mọi Pod đang chạy**. Chính sách áp dụng cho các API requests liên quan chứ không thay thế cơ chế migration/rollout workload.
+**Enforce does not scan and delete all running Pods.** The policy applies to relevant API requests and does not replace workload migration/rollout workflows.
 
-### 4.2. audit: ghi nhận qua audit pipeline
+### 4.2. audit: Recording via the Audit Pipeline
 
 ~~~yaml
 pod-security.kubernetes.io/audit: restricted
 ~~~
 
-PSA có thể gắn annotation vi phạm trong **audit events**. Kubernetes audit logs là một hệ thống khác **Kubernetes Event objects** hiển thị qua **kubectl get events**. Việc xem audit phụ thuộc audit policy/sink và quyền của security/platform team.
+PSA can attach violation annotations in **audit events**. Kubernetes audit logs are a separate system from **Kubernetes Event objects** shown by `kubectl get events`. Viewing audit logs depends on the audit policy/sink and the permissions of the security/platform team.
 
-Audit mode **không chặn Pod**; Pod có thể vượt enforce baseline và vẫn bị audit restricted vì chưa đạt.
+Audit mode **does not block Pods**; a Pod can pass `enforce=baseline` and still be audited under `restricted` as non-compliant.
 
-### 4.3. warn: cảnh báo tại thời điểm request
+### 4.3. warn: Request-Time Warnings
 
 ~~~yaml
 pod-security.kubernetes.io/warn: restricted
 ~~~
 
-Client có thể hiển thị thông báo tương tự:
+Clients may display output similar to:
 
 ~~~text
 Warning: would violate PodSecurity "restricted:latest":
@@ -167,9 +167,9 @@ allowPrivilegeEscalation != false, unrestricted capabilities,
 runAsNonRoot != true, seccompProfile
 ~~~
 
-Đây là ví dụ minh họa, không phải log thật. Nội dung khác nhau theo version và trường vi phạm. **Warning không đồng nghĩa request thất bại**; cần tách kết quả nhận warning với enforce/validation.
+This is an illustrative example, not real log output. Exact wording varies by version and violating fields. **A warning does not mean the request failed**; distinguish receiving a warning from enforce/validation rejection.
 
-### 4.4. Dùng nhiều mode cùng lúc
+### 4.4. Using Multiple Modes Simultaneously
 
 ~~~yaml
 pod-security.kubernetes.io/enforce: baseline
@@ -177,25 +177,25 @@ pod-security.kubernetes.io/audit: restricted
 pod-security.kubernetes.io/warn: restricted
 ~~~
 
-Tác dụng:
+Effect:
 
-1. Pod phải đạt **baseline** để vượt enforce.
-2. Workload chưa đạt **restricted** có thể tạo warning.
-3. Audit pipeline có thể ghi nhận các vi phạm restricted.
-4. Platform thống kê và sửa workload trước khi nâng enforce.
+1. Pods must meet **baseline** to pass `enforce`.
+2. Workloads not yet meeting **restricted** can emit warnings.
+3. The audit pipeline can record `restricted` violations.
+4. The platform team inventories and fixes workloads before raising `enforce`.
 
-**Enforce, audit, warn là hành vi; privileged, baseline, restricted là tập tiêu chí.** Đó là hai trục cấu hình khác nhau.
+**Enforce, audit, and warn are actions; privileged, baseline, and restricted are criteria sets.** These are two distinct configuration axes.
 
-## 5. Sáu nhãn namespace dùng cho PSA
+## 5. Six Namespace Labels Used for PSA
 
-Namespace labels có dạng:
+Namespace labels follow the format:
 
 ~~~text
 pod-security.kubernetes.io/<mode>
 pod-security.kubernetes.io/<mode>-version
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -211,25 +211,25 @@ metadata:
     pod-security.kubernetes.io/warn-version: latest
 ~~~
 
-| Label | Chức năng |
+| Label | Function |
 | --- | --- |
-| **pod-security.kubernetes.io/enforce** | PSS level bắt buộc |
-| **pod-security.kubernetes.io/enforce-version** | PSS version khi enforce |
-| **pod-security.kubernetes.io/audit** | PSS level ghi audit |
-| **pod-security.kubernetes.io/audit-version** | PSS version khi audit |
-| **pod-security.kubernetes.io/warn** | PSS level tạo warning |
-| **pod-security.kubernetes.io/warn-version** | PSS version khi warn |
+| **pod-security.kubernetes.io/enforce** | Enforced PSS level |
+| **pod-security.kubernetes.io/enforce-version** | PSS version for `enforce` |
+| **pod-security.kubernetes.io/audit** | Audited PSS level |
+| **pod-security.kubernetes.io/audit-version** | PSS version for `audit` |
+| **pod-security.kubernetes.io/warn** | Warned PSS level |
+| **pod-security.kubernetes.io/warn-version** | PSS version for `warn` |
 
-### 5.1. latest và phiên bản được pin
+### 5.1. latest vs. Pinned Versions
 
-- **latest** dùng bộ PSS mới nhất mà API server hiện tại hỗ trợ. Kubernetes nâng minor version có thể làm tiêu chí thay đổi.
-- **v1.N** trong tài liệu tượng trưng cho minor version thực, ví dụ **v1.30**, chứ không được copy nguyên giá trị v1.N.
-- Với production, nên xem xét **pin phiên bản đã kiểm thử** và chủ động nâng sau khi xác minh tính tương thích.
-- Có thể dùng warn/audit version mới để chuẩn bị migration, giữ enforce ở version đang hỗ trợ nếu được platform phê duyệt.
+- **latest** uses the newest PSS specification supported by the current API server. Upgrading Kubernetes minor versions can change the criteria.
+- **v1.N** in documentation represents an actual minor version, such as **v1.30**, and must not be copied literally as `v1.N`.
+- For production, consider **pinning a tested version** and upgrading intentionally after verifying compatibility.
+- You can use newer `warn`/`audit` versions to prepare for migration while keeping `enforce` on a supported version if approved by the platform team.
 
-### 5.2. Namespace labels khác Pod annotation
+### 5.2. Namespace Labels Differ from Pod Annotations
 
-Một annotation giả định:
+A hypothetical annotation:
 
 ~~~yaml
 metadata:
@@ -237,9 +237,9 @@ metadata:
     example.com/psa-exception: "true"
 ~~~
 
-**không tạo miễn trừ PSA**. Exemptions của PSA nằm ở cấu hình admission plugin cấp API server; không được bật bằng annotation tùy ý do Pod tự khai báo.
+**does not create a PSA exemption**. PSA exemptions live in the API server admission plugin configuration; they cannot be enabled via arbitrary annotations declared on a Pod.
 
-### 5.3. Kiểm tra trước khi thay namespace
+### 5.3. Checking Before Modifying a Namespace
 
 ~~~bash
 kubectl get namespace shop-staging --show-labels
@@ -247,17 +247,17 @@ kubectl get namespace shop-staging -o yaml
 kubectl auth can-i patch namespaces
 ~~~
 
-**patch namespaces là quyền nhạy cảm** vì có thể đổi enforcement cho nhiều workloads. Nếu không được cấp, phải nhờ platform team thay đổi qua source of truth, không tự yêu cầu cluster-admin để làm bài.
+**`patch namespaces` is a sensitive permission** because it can change enforcement for many workloads. If you are not granted it, ask the platform team to update it through the source of truth—do not request `cluster-admin` just to complete an exercise.
 
-### 5.4. Namespace chưa có nhãn không chứng minh PSA tắt
+### 5.4. A Namespace Without Labels Does Not Prove PSA Is Off
 
-Khi namespace không có nhãn PSA, API server có thể dùng **defaults** do quản trị viên cấu hình. Cluster có thể có exemptions hoặc admission policies khác. Không suy **không có labels = được phép mọi Pod**. Để biết thực tế, xem platform policy hoặc kiểm tra server-side admission trong namespace lab được phép.
+When a namespace has no PSA labels, the API server may apply **defaults** configured by administrators. The cluster may also have exemptions or other admission policies. Do not assume **no labels = all Pods allowed**. To know what actually applies, check platform policy or run server-side admission checks in an authorized lab namespace.
 
-## 6. Những trường securityContext quan trọng của restricted
+## 6. Key securityContext Fields for Restricted
 
-PSA không cung cấp một trường chung kiểu **securityLevel: restricted** trong Pod. Thay vào đó, PodSpec phải có các field phù hợp với **Pod Security Standards**.
+PSA does not provide a single umbrella field like `securityLevel: restricted` on a Pod. Instead, the `PodSpec` must include fields conforming to **Pod Security Standards**.
 
-### 6.1. runAsNonRoot và runAsUser
+### 6.1. runAsNonRoot and runAsUser
 
 ~~~yaml
 spec:
@@ -266,14 +266,14 @@ spec:
     runAsUser: 10001
 ~~~
 
-- **runAsNonRoot: true** yêu cầu container không chạy dưới UID 0 theo cơ chế runtime/kubelet.
-- **runAsUser: 10001** chỉ định UID non-root cụ thể trên Linux.
-- Restricted yêu cầu biểu đạt đúng ý định non-root và không khai báo UID 0; đặt **runAsUser: 10001** là cách làm rõ, nhưng số 10001 **không phải giá trị bắt buộc của PSS**.
-- Với image không xác định UID hoặc startup script cần root, Pod có thể qua API validation nhưng container không khởi động được do runtime xác minh user hoặc quyền filesystem.
+- **runAsNonRoot: true** requires the container not to run as UID 0 via the runtime/kubelet check.
+- **runAsUser: 10001** specifies a concrete non-root UID on Linux.
+- Restricted requires explicitly expressing non-root intent and not setting UID 0; setting **runAsUser: 10001** makes it explicit, though `10001` **is not a mandatory PSS value**.
+- For images with an unspecified UID or startup scripts requiring root, a Pod may pass API validation yet fail container startup when the runtime verifies user or filesystem permissions.
 
-**PSA admission chỉ kiểm tra Pod spec**, không đảm bảo image thực sự chạy thành công với UID vừa đặt. Phải kiểm thử image, writable directories và UID/GID ở runtime.
+**PSA admission only inspects the Pod spec**; it does not guarantee the image actually runs successfully under that UID. Always test the image, writable directories, and UID/GID at runtime.
 
-### 6.2. Pod scope và container scope
+### 6.2. Pod Scope vs. Container Scope
 
 ~~~yaml
 spec:
@@ -290,11 +290,11 @@ spec:
             - ALL
 ~~~
 
-Một số field có thể nằm tại **Pod securityContext** và được container kế thừa nếu không override. Những field khác (như **allowPrivilegeEscalation** và **capabilities**) nằm ở **container securityContext**.
+Some fields can sit in **Pod `securityContext`** and are inherited by containers unless overridden. Other fields (such as **allowPrivilegeEscalation** and **capabilities**) live in **container `securityContext`**.
 
-Nếu Pod có nhiều containers, phải đánh giá **tất cả containers có liên quan**, bao gồm init containers và ephemeral containers theo policy/version. Một sidecar yếu có thể khiến toàn Pod bị từ chối dù container chính đã hardened.
+If a Pod has multiple containers, **all relevant containers** must be evaluated, including init containers and ephemeral containers per policy/version. One weak sidecar can cause the entire Pod to be rejected even if the main container is hardened.
 
-**Không đặt allowPrivilegeEscalation vào Pod-level securityContext rồi giả định policy đã đạt**; cần đúng schema của trường.
+**Do not place `allowPrivilegeEscalation` at Pod-level `securityContext` and assume policy passes**; fields must follow the proper schema.
 
 ### 6.3. allowPrivilegeEscalation: false
 
@@ -303,13 +303,13 @@ securityContext:
   allowPrivilegeEscalation: false
 ~~~
 
-Trường này hạn chế đường tăng đặc quyền khi thực thi process trên Linux, liên quan cơ chế **no_new_privs**. Đây là một phần quan trọng của restricted.
+This field restricts privilege escalation paths during Linux process execution, tied to the **no_new_privs** mechanism. It is a key part of `restricted`.
 
-**Không đồng nghĩa** container không thể bị tấn công qua ứng dụng hay kernel; đây chỉ là một lớp phòng vệ. Trường này cũng có tương tác với privileged containers hoặc CAP_SYS_ADMIN theo runtime, nhưng restricted không cho phép dùng các cấu hình đặc quyền đó để hợp thức hóa workload.
+**It does not mean** the container cannot be exploited through the application or kernel; it is simply one defense layer. It also interacts with privileged containers or `CAP_SYS_ADMIN` at runtime, though `restricted` prohibits using those privileged settings to legitimize a workload.
 
-### 6.4. Linux capabilities
+### 6.4. Linux Capabilities
 
-Ví dụ container phù hợp:
+Compliant container example:
 
 ~~~yaml
 securityContext:
@@ -318,7 +318,7 @@ securityContext:
       - ALL
 ~~~
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~yaml
 securityContext:
@@ -327,9 +327,9 @@ securityContext:
       - SYS_ADMIN
 ~~~
 
-Restricted yêu cầu **drop ALL** và chỉ cho phép thêm lại một tập rất nhỏ theo PSS/version (thường **NET_BIND_SERVICE**). **SYS_ADMIN** không phù hợp restricted, và thường là một capability rủi ro cao.
+Restricted requires **drop ALL** and only allows adding back a very small set per PSS/version (typically **NET_BIND_SERVICE**). **SYS_ADMIN** does not comply with `restricted` and is generally a high-risk capability.
 
-Một ứng dụng Java chỉ lắng nghe port **8080** thường không cần thêm Linux capabilities. Trên môi trường yêu cầu bind privileged port, ưu tiên đổi port/Service mapping hoặc dùng khả năng được PSS cho phép theo security review, không chuyển cả container sang privileged.
+A Java application listening on port **8080** typically needs no added Linux capabilities. In environments requiring binding a privileged port, prefer changing the port/Service mapping or using a PSS-permitted capability after security review rather than making the entire container privileged.
 
 ### 6.5. seccompProfile
 
@@ -339,7 +339,7 @@ securityContext:
     type: RuntimeDefault
 ~~~
 
-**RuntimeDefault** yêu cầu runtime sử dụng seccomp profile mặc định. Một cấu hình **Localhost** có thể được phép khi profile đã được platform cung cấp, nhưng đòi quản lý node-specific và kiểm thử.
+**RuntimeDefault** instructs the runtime to use its default seccomp profile. A **Localhost** configuration may be allowed when the profile is provisioned by the platform, though it requires node-specific management and testing.
 
 ~~~yaml
 securityContext:
@@ -347,11 +347,11 @@ securityContext:
     type: Unconfined
 ~~~
 
-thường không phù hợp restricted. Một Pod không khai báo seccomp cũng có thể bị restricted từ chối theo phiên bản PSS áp dụng, ngay cả nếu kubelet có default seccomp riêng. **PSA không tự thêm seccompProfile vào PodSpec**.
+is generally disallowed by `restricted`. A Pod that omits seccomp can also be rejected by `restricted` depending on the applied PSS version, even if kubelet has its own default seccomp setting. **PSA does not automatically inject `seccompProfile` into `PodSpec`.**
 
-### 6.6. Host namespaces
+### 6.6. Host Namespaces
 
-Những trường này tạo quyền truy cập rộng tới namespaces của node:
+These fields grant broad access to the node's namespaces:
 
 ~~~yaml
 spec:
@@ -360,13 +360,13 @@ spec:
   hostIPC: true
 ~~~
 
-Baseline/restricted không cho phép bật các trường như trên theo các quy tắc hiện hành. Với ứng dụng HTTP Java bình thường, dùng **Service** và CNI networking; không cần hostNetwork hoặc hostPID.
+Baseline/restricted do not allow enabling these fields under current rules. For a normal Java HTTP application, use a **Service** and CNI networking; `hostNetwork` and `hostPID` are unnecessary.
 
-**DaemonSet không mặc định phải dùng hostNetwork**. Nhưng một số DaemonSets cấp hệ thống, ví dụ network/plugin/security agents, có thể thực sự cần quyền nhạy cảm và phải do platform quản lý với exemption/namespace chính sách riêng.
+**A DaemonSet does not inherently require `hostNetwork`.** However, certain system DaemonSets—such as network plugins or security agents—genuinely need sensitive privileges and must be platform-managed with dedicated policy namespaces or exemptions.
 
-### 6.7. hostPath và volume types
+### 6.7. hostPath and Volume Types
 
-Một volume hostPath:
+A `hostPath` volume:
 
 ~~~yaml
 volumes:
@@ -375,11 +375,11 @@ volumes:
       path: /
 ~~~
 
-là ví dụ rủi ro cao: nó có thể expose filesystem của node vào container. **Không thực thi** mẫu này trong lab. Baseline và restricted hạn chế hostPath theo chuẩn.
+is a high-risk example: it can expose the node's filesystem inside the container. **Do not execute** this sample in a lab. Baseline and restricted constrain `hostPath` per the standard.
 
-Các loại volume dùng phổ biến và được restricted cho phép ở phiên bản phù hợp gồm **configMap, secret, emptyDir, persistentVolumeClaim, projected, downwardAPI, csi** và những nguồn được chính sách liệt kê. Cho phép **PVC** không đồng nghĩa Pod tự có quyền mount mọi PV, hay dữ liệu Secret an toàn khi người có quyền exec vào container.
+Common volume types permitted by `restricted` in appropriate versions include **configMap, secret, emptyDir, persistentVolumeClaim, projected, downwardAPI, csi**, and other listed policy-approved sources. Allowing **PVC** does not mean a Pod automatically has rights to mount any PV, or that Secret data stays safe if someone has `exec` access into the container.
 
-### 6.8. readOnlyRootFilesystem và fsGroup
+### 6.8. readOnlyRootFilesystem and fsGroup
 
 ~~~yaml
 spec:
@@ -391,13 +391,13 @@ spec:
         readOnlyRootFilesystem: true
 ~~~
 
-Đây là **hardening/permission settings hữu ích**, nhưng **readOnlyRootFilesystem** và một giá trị **fsGroup** cụ thể không phải điều kiện bắt buộc của restricted.
+These are **useful hardening/permission settings**, but **readOnlyRootFilesystem** and a specific **fsGroup** value are not mandatory requirements of `restricted`.
 
-Với image Java, read-only root filesystem có thể yêu cầu tạo **emptyDir** cho thư mục temp cần ghi; đồng thời phải cấu hình memory/disk usage của temp phù hợp. Không sửa bằng cách mount **hostPath** vào một namespace restricted.
+For Java images, a read-only root filesystem may require mounting an **emptyDir** for writable temp directories while appropriately sizing memory/disk usage for temp space. Never work around this by mounting **hostPath** into a `restricted` namespace.
 
-## 7. Manifest Pod đạt restricted cho Linux
+## 7. Restricted-Compliant Pod Manifest for Linux
 
-Ví dụ Pod thử nghiệm dùng BusyBox không cần Kubernetes API, không tạo Service/LoadBalancer, không có storage bền vững:
+Example test Pod using BusyBox that does not need the Kubernetes API, creates no Service/LoadBalancer, and uses no persistent storage:
 
 ~~~yaml
 apiVersion: v1
@@ -441,31 +441,31 @@ spec:
             - ALL
 ~~~
 
-### 7.1. Những trường đáp ứng restricted
+### 7.1. Fields That Satisfy Restricted
 
-| Trường | Giá trị | Ý nghĩa |
+| Field | Value | Meaning |
 | --- | --- | --- |
-| **runAsNonRoot** | true | Ngăn UID root theo Pod security policy |
-| **runAsUser** | 10001 | Chỉ rõ Linux UID không phải 0 |
-| **seccompProfile.type** | RuntimeDefault | Dùng seccomp profile runtime |
-| **allowPrivilegeEscalation** | false | Không cho process nâng đặc quyền theo cơ chế runtime |
-| **capabilities.drop** | ALL | Bỏ Linux capabilities mặc định |
-| **privileged** | false | Container không được yêu cầu privileged |
-| **hostNetwork/hostPID/hostIPC** | Omitted/false | Không dùng host namespaces |
-| **hostPath** | Không có | Không expose host filesystem |
+| **runAsNonRoot** | true | Prevents root UID under Pod security policy |
+| **runAsUser** | 10001 | Explicitly sets a non-zero Linux UID |
+| **seccompProfile.type** | RuntimeDefault | Uses the runtime's default seccomp profile |
+| **allowPrivilegeEscalation** | false | Prevents processes from gaining privileges via runtime mechanisms |
+| **capabilities.drop** | ALL | Drops default Linux capabilities |
+| **privileged** | false | Container does not request privileged mode |
+| **hostNetwork/hostPID/hostIPC** | Omitted/false | Does not share host namespaces |
+| **hostPath** | None | Does not expose the host filesystem |
 
-### 7.2. Những trường hardening bổ sung, không phải yêu cầu PSS
+### 7.2. Additional Hardening Fields That Are Not PSS Requirements
 
-- **automountServiceAccountToken: false** hạn chế token tự động vì Pod không cần gọi API.
-- **readOnlyRootFilesystem: true** hạn chế việc ghi image filesystem.
-- **requests/limits** giúp scheduler và runtime, không phải điều kiện PSA restricted.
-- **kubernetes.io/os: linux** giữ ví dụ đúng nền tảng đã kiểm thử, tránh suy áp dụng tự động cho Windows.
+- **automountServiceAccountToken: false** limits automatic token mounting because the Pod does not call the API.
+- **readOnlyRootFilesystem: true** prevents writes to the image filesystem.
+- **requests/limits** assist the scheduler and runtime, not PSA `restricted` conditions.
+- **kubernetes.io/os: linux** keeps the example scoped to the tested platform and avoids assuming it applies automatically to Windows.
 
-**Mẫu này không chứng minh image đã được scan, tag cố định an toàn hoặc đáp ứng mọi admission policy của tổ chức.** Production nên pin image digest, có nguồn image được phê duyệt, probes và resource/security review riêng.
+**This sample does not prove the image was scanned, uses an immutable safe tag, or satisfies every organizational admission policy.** Production workloads should pin image digests, use approved image sources, define probes, and undergo separate resource/security review.
 
-### 7.3. Mẫu Pod có nhiều containers
+### 7.3. Multi-Container Pod Pattern
 
-Nếu thêm init container hoặc sidecar:
+If adding an init container or sidecar:
 
 ~~~yaml
 initContainers:
@@ -486,116 +486,116 @@ containers:
         drop: ["ALL"]
 ~~~
 
-Cả hai có thể kế thừa runAsNonRoot/seccomp từ Pod scope, nhưng mỗi container vẫn cần những trường riêng ở container scope. Nếu initContainer thiếu **allowPrivilegeEscalation: false** hoặc **drop ALL**, restricted có thể báo vi phạm cho **toàn Pod**.
+Both can inherit `runAsNonRoot`/`seccomp` from Pod scope, but each container still needs its own container-scoped fields. If an `initContainer` omits **allowPrivilegeEscalation: false** or **drop ALL**, `restricted` can reject the **entire Pod**.
 
-Đoạn YAML chỉ minh họa trường **Pod.spec**; không phải Pod hoàn chỉnh để apply. Khi dùng ephemeral debug containers, phải xem policy và API path riêng, không mặc định có thể tạo container đặc quyền trong namespace restricted.
+This YAML snippet only illustrates **Pod.spec** fields; it is not a complete Pod manifest to apply. When using ephemeral debug containers, check separate policies and API paths—do not assume you can spawn a privileged debug container inside a `restricted` namespace.
 
-## 8. Deployment, Job và controller: enforce tác động khi nào?
+## 8. Deployments, Jobs, and Controllers: When Does Enforce Take Effect?
 
-Đây là một nguồn nhầm lẫn lớn: **enforce** chủ yếu áp trên **Pods** thực sự được tạo/cập nhật, không có nghĩa mọi resource **Deployment/Job** với template sai đều bị API server từ chối ngay lúc tạo.
+This is a major source of confusion: **enforce** primarily targets **actual Pods** being created/updated; it does not mean every **Deployment/Job** resource with a bad template is immediately rejected by the API server on creation.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as CI/CD hoặc kubectl
+    participant U as CI/CD or kubectl
     participant API as API Server
     participant CTRL as Deployment controller
     participant PSA as Pod Security Admission
     participant K as Kubelet
-    U->>API: Create Deployment có Pod template sai
-    API-->>U: Có thể nhận Deployment (warn/audit template)
-    CTRL->>API: Create ReplicaSet và Pod
-    API->>PSA: Đánh giá Pod theo enforce
-    PSA-->>CTRL: Reject Pod nếu không đạt
-    Note over CTRL,K: Deployment tồn tại nhưng không có Pod Ready
-    CTRL->>API: Retry/reconcile cho đến khi spec/policy được sửa
+    U->>API: Create Deployment with invalid Pod template
+    API-->>U: May accept Deployment (warn/audit template)
+    CTRL->>API: Create ReplicaSet and Pod
+    API->>PSA: Evaluate Pod against enforce
+    PSA-->>CTRL: Reject Pod if non-compliant
+    Note over CTRL,K: Deployment exists but has no Ready Pods
+    CTRL->>API: Retry/reconcile until spec or policy is fixed
 ~~~
 
-### 8.1. Vì sao Deployment có thể tồn tại nhưng Pods không tạo được?
+### 8.1. Why Can a Deployment Exist When Pods Cannot Be Created?
 
-Giả sử namespace enforce=restricted, Deployment Pod template thiếu seccomp và allowPrivilegeEscalation. **Deployment object có thể được chấp nhận**, nhưng ReplicaSet controller khi tạo Pod nhận thông báo **violates PodSecurity**. Hậu quả:
+Suppose a namespace has `enforce=restricted`, and a Deployment Pod template lacks seccomp and `allowPrivilegeEscalation`. **The Deployment object may be accepted**, but when the ReplicaSet controller creates Pods it receives a **violates PodSecurity** rejection. Consequences:
 
-- Deployment desired replicas không đạt.
-- ReplicaSet có Events **FailedCreate** hoặc thông báo admission rejection.
-- Không có Pod mới để scheduler đặt.
-- HPA có thể tiếp tục tăng desired replicas nhưng vẫn không giải quyết được thiếu quyền Pod spec.
-- Service/EndpointSlice không có backend Ready mới.
+- The Deployment never reaches its desired replicas.
+- The ReplicaSet has **FailedCreate** events or admission rejection messages.
+- No new Pods exist for the scheduler to place.
+- HPA may continue increasing `desiredReplicas` without resolving missing Pod spec security fields.
+- Service/EndpointSlice receives no new Ready backends.
 
-**Không tăng node autoscaler hoặc requests** để sửa lỗi thuộc admission.
+**Do not scale up the node autoscaler or resource requests** to fix an admission failure.
 
-### 8.2. warn/audit cũng hữu ích trên workload templates
+### 8.2. warn/audit Are Also Useful on Workload Templates
 
-PSA có thể kiểm tra những **workload objects chứa Pod template** để cung cấp **warn/audit**, giúp CI/CD phát hiện spec sai trước khi controller tạo Pods thật. Enforce không được hiểu là tương đương từ chối mọi Deployment object.
+PSA can inspect **workload objects containing a Pod template** to emit **warn/audit** signals, helping CI/CD catch bad specs before controllers create real Pods. Do not interpret `enforce` as equivalent to rejecting every Deployment object.
 
-Chi tiết hỗ trợ các loại workload template, API versions và cách hiển thị Warning có thể phụ thuộc implementation. Cần kiểm tra **Pod admission kết quả cuối**, nhất là với custom controllers/CRDs có template riêng mà PSA không nhận diện được theo cách giống built-in workloads.
+Exact support across workload template types, API versions, and how Warnings surface can depend on implementation. Verify **final Pod admission results**, especially with custom controllers/CRDs whose templates PSA may not recognize like built-in workloads.
 
-### 8.3. Job/CronJob và DaemonSet
+### 8.3. Job/CronJob and DaemonSet
 
-- **Job:** controller tạo Pod; nếu Pod bị enforce từ chối, Job không đạt completions dù Job object đã có thể tạo.
-- **CronJob:** tạo Job theo lịch, sau đó Job tạo Pod; mỗi lần mới vẫn chịu policy tại thời điểm tương ứng.
-- **DaemonSet:** controller tạo Pod trên những node phù hợp, nhưng Pod có thể bị PSA chặn nếu dùng hostNetwork/hostPath hoặc privilege không được phép.
-- **StatefulSet:** tạo Pod có identity ổn định; restricted rejection có thể làm rollout/scale bị kẹt và ảnh hưởng service stateful.
-- **Deployment:** rollout strategy, maxSurge/maxUnavailable và readiness chịu ảnh hưởng khi Pods mới bị từ chối.
+- **Job:** the controller creates Pods; if Pods are rejected by `enforce`, the Job cannot complete even though the Job object exists.
+- **CronJob:** spawns Jobs on a schedule, which then create Pods; each run is evaluated under the active policy at that time.
+- **DaemonSet:** the controller creates Pods on eligible nodes, but Pods can be blocked by PSA if they use disallowed `hostNetwork`/`hostPath` or privileges.
+- **StatefulSet:** creates Pods with stable identity; `restricted` rejections can stall rollouts/scaling and impact stateful services.
+- **Deployment:** rollout strategy, `maxSurge`/`maxUnavailable`, and readiness are impacted when new Pods are rejected.
 
-**Đừng để một policy migration làm toàn bộ rollout kẹt** rồi xử lý bằng force delete Pods cũ. Hãy sửa Pod templates theo desired state hoặc rollback namespace policy qua quy trình có phê duyệt.
+**Do not let a policy migration stall every rollout** and respond by force-deleting old Pods. Fix Pod templates via desired state or roll back namespace policy through an approved process.
 
-## 9. Pod đã tồn tại và việc đổi labels namespace
+## 9. Existing Pods and Changing Namespace Labels
 
-PSA không phải một controller liên tục quét rồi evict Pods vi phạm. Nếu Pod đang chạy trước khi enforce bị nâng:
+PSA is not a continuous controller that scans and evicts violating Pods. If a Pod was already running before `enforce` was raised:
 
 ~~~text
 T0: namespace enforce=baseline
-T1: Pod-legacy được tạo, phù hợp baseline nhưng chưa đạt restricted
-T2: namespace enforce đổi thành restricted
-T3: Pod-legacy có thể tiếp tục chạy
-T4: ReplicaSet tạo Pod-legacy-thay-thế
-T5: Pod thay thế bị từ chối nếu spec chưa đạt restricted
+T1: Pod-legacy is created, passes baseline but fails restricted
+T2: namespace enforce changes to restricted
+T3: Pod-legacy can continue running
+T4: ReplicaSet creates replacement Pod-legacy
+T5: replacement Pod is rejected if spec still fails restricted
 ~~~
 
-### 9.1. Không thấy Pod bị xóa không có nghĩa policy vô hiệu
+### 9.1. Seeing No Pods Deleted Does Not Mean the Policy Is Inactive
 
-Một Pod hiện hữu tiếp tục Running sau khi gắn enforce=restricted có thể là hành vi kỳ vọng. Enforcement ảnh hưởng **Pod mới và những cập nhật thuộc phạm vi kiểm tra**, không tự xóa hoặc sửa tất cả Pods cũ.
+An existing Pod remaining `Running` after setting `enforce=restricted` can be expected behavior. Enforcement applies to **new Pods and checked updates**, not by deleting or patching all old Pods automatically.
 
-Đổi nhãn enforce namespace có thể phát sinh warnings khi cluster kiểm tra Pods đang tồn tại, nhưng nó **không tự chứng minh sẽ xóa/evict** chúng.
+Updating a namespace `enforce` label may generate warnings when the cluster evaluates existing Pods, but it **does not automatically evict/delete** them.
 
-### 9.2. Pod update semantics có ngoại lệ
+### 9.2. Pod Update Semantics Have Exceptions
 
-Không nên khẳng định **mọi** update Pod sai restricted đều bị chặn như tạo Pod mới. Kubernetes PSA có những quy tắc xử lý cập nhật, bao gồm **một số metadata-only updates** nhằm không làm Pod đang chạy bị kẹt vô ích. Những trường security-sensitive khi thay đổi được kiểm tra theo policy/version.
+Do not claim that **every** update to a non-restricted-compliant Pod is blocked identically to creating a new Pod. Kubernetes PSA has specific update rules, including allowing **certain metadata-only updates** so running Pods are not needlessly wedged. Security-sensitive field changes are validated per policy/version.
 
-Nếu ứng dụng cần sửa Pod template, cách đúng là **sửa controller template** rồi rollout Pod mới. Đừng dựa vào việc edit một trường trên Pod cũ để né enforce.
+If an application needs its Pod template updated, the proper fix is **updating the controller template** and rolling out new Pods—not trying to edit a field on an old Pod to bypass `enforce`.
 
-### 9.3. Cập nhật labels namespace là thay đổi ảnh hưởng nhiều workloads
+### 9.3. Updating Namespace Labels Impacts Many Workloads
 
-Một thao tác:
+An operation like:
 
 ~~~bash
 kubectl label namespace production \
   pod-security.kubernetes.io/enforce=restricted --overwrite
 ~~~
 
-là ví dụ **thay đổi rất nhạy cảm**, không phải lệnh dành cho lab. Chỉ chạy qua quy trình review/approval/rollout trong production. Một Namespace dùng bởi nhiều teams có thể chứa workloads không đồng nhất; nâng enforce đột ngột có thể làm **system components hoặc controllers** không tạo lại Pods được.
+is an example of a **highly sensitive change**, not a casual lab command. Run it only through production review/approval/rollout workflows. A namespace shared across teams may hold heterogeneous workloads; abruptly raising `enforce` can prevent **system components or controllers** from recreating Pods.
 
-### 9.4. Chiến lược chuyển từng namespace
+### 9.4. Per-Namespace Migration Strategy
 
-Thay vì cập nhật tất cả namespaces cùng lúc, có thể:
+Instead of updating all namespaces at once, you can:
 
-1. Kiểm kê workload và danh sách owners.
-2. Gắn **warn/audit restricted**, giữ enforce hiện tại.
-3. Sửa manifests và thử dry-run ở staging.
-4. Chọn một namespace canary ít ảnh hưởng.
-5. Theo dõi Warning/audit và ReplicaSet FailedCreate.
-6. Nâng enforce restricted ở namespace đã đạt.
-7. Tiếp tục theo nhóm namespaces sau khi có số liệu và rollback.
-8. Pin version theo chính sách đã kiểm thử để tránh bất ngờ khi Kubernetes upgrade.
+1. Inventory workloads and owner lists.
+2. Apply **warn/audit restricted** while keeping current `enforce`.
+3. Fix manifests and test with `dry-run` in staging.
+4. Choose a low-impact canary namespace.
+5. Monitor Warnings/audit logs and ReplicaSet `FailedCreate` events.
+6. Raise `enforce=restricted` on compliant namespaces.
+7. Expand across groups of namespaces once metrics and rollback plans are ready.
+8. Pin versions to tested policies to avoid surprises during Kubernetes upgrades.
 
-**Đơn vị rollout chủ yếu là namespace**, không phải một Pod annotation cá nhân.
+**The primary rollout unit is the namespace**, not an individual Pod annotation.
 
-## 10. Quan sát warn và audit đúng cách
+## 10. Observing Warn and Audit Properly
 
-Một chiến dịch nâng cấp chính sách sẽ thất bại nếu team chỉ gắn **audit=restricted** rồi không thu thập hoặc phân loại những vi phạm được ghi nhận.
+A policy upgrade campaign will fail if a team simply attaches **audit=restricted** and never collects or triages the recorded violations.
 
-### 10.1. Warning trả về cho client
+### 10.1. Warnings Returned to Clients
 
-Ví dụ một client gửi Pod spec không đủ restricted vào namespace có **warn=restricted** nhưng **enforce=baseline**. Client có thể hiển thị:
+Suppose a client submits a non-restricted Pod spec to a namespace with **warn=restricted** and **enforce=baseline**. The client may display:
 
 ~~~text
 Warning: would violate PodSecurity "restricted:latest":
@@ -606,19 +606,19 @@ seccompProfile
 pod/legacy-demo created
 ~~~
 
-Hai dòng kết quả không mâu thuẫn:
+The two output lines do not contradict each other:
 
-- **Warning** báo Pod không đạt mục tiêu restricted.
-- **Created** cho biết request vượt enforce hiện tại và các validation/admission khác.
-- Điều kiện **chạy thành công** sau create vẫn phụ thuộc scheduler, image, storage và runtime.
+- **Warning** reports that the Pod fails the `restricted` target.
+- **Created** means the request passed the current `enforce` level and other validation/admission checks.
+- **Successful execution** after creation still depends on scheduling, image pull, storage, and runtime.
 
-Một hệ thống GitOps có thể ghi warnings trong controller logs hoặc API responses thay vì hiển thị trực tiếp trên terminal. Cần xác minh logging của controller đang chạy.
+A GitOps system may record warnings in controller logs or API responses rather than printing directly to a terminal. Verify how your active controller logs warnings.
 
-### 10.2. Audit annotation và audit events
+### 10.2. Audit Annotations and Audit Events
 
-PSA ở chế độ audit có thể bổ sung metadata kiểu **pod-security.kubernetes.io/audit-violations** trong sự kiện audit tương ứng, theo phiên bản và admission behavior. Không suy rằng annotation xuất hiện trên **Pod.metadata.annotations** của object đang chạy.
+In audit mode, PSA can add metadata such as **pod-security.kubernetes.io/audit-violations** to the corresponding audit event, depending on version and admission behavior. Do not expect that annotation to appear in **Pod.metadata.annotations** on the running object.
 
-Audit pipeline gồm:
+The audit pipeline consists of:
 
 ~~~mermaid
 flowchart LR
@@ -629,52 +629,52 @@ flowchart LR
     DASH --> TEAM["Owner remediation + reporting"]
 ~~~
 
-Muốn báo cáo vi phạm có giá trị, cần biết:
+To make violation reports actionable, check:
 
-- Audit policy của API server có ghi các request/metadata liên quan không?
-- Audit sink đang hoạt động và giữ logs đủ lâu không?
-- Có quyền truy cập audit backend theo chính sách dữ liệu không?
-- Có lọc theo **namespace**, **workload owner**, **kind**, **security violation** và **version** không?
-- Có tính trùng lặp khi controller retry tạo Pod hay không?
-- Có loại trừ những namespaces/system identities được **exempt** không?
+- Does the API server audit policy capture the relevant requests and metadata?
+- Is the audit sink operational and retaining logs long enough?
+- Do authorized teams have access to the audit backend under data governance rules?
+- Can reports filter by **namespace**, **workload owner**, **kind**, **security violation**, and **version**?
+- Are duplicates deduplicated when controllers retry Pod creation?
+- Are **exempt** namespaces/system identities excluded cleanly?
 
-**kubectl get events** không phải giao diện tra cứu đầy đủ API audit log. Pod/ReplicaSet Events hữu ích khi enforce chặn, còn audit mode cần hệ thống audit của platform.
+**`kubectl get events` is not a full query interface for API audit logs.** Pod/ReplicaSet Events help when `enforce` blocks creation, whereas audit mode relies on the platform audit pipeline.
 
-### 10.3. Chỉ số nên theo dõi
+### 10.3. Metrics to Track
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần chú ý |
+| Metric | Meaning | What to Watch |
 | --- | --- | --- |
-| Số workload templates bị warn restricted | Mức độ chưa tương thích trước enforcement | Có xu hướng giảm dần theo từng release không? |
-| Audit violations theo namespace | Phân bố nợ bảo mật | Namespace nào còn nhiều violations? |
-| Pod create bị PSA deny | Tác động enforcement thật | Có tăng đột biến sau khi đổi label không? |
-| ReplicaSet FailedCreate | Deployment template bị chặn | AvailableReplicas có giảm không? |
-| Thời gian phục hồi sau policy rollout | Khả năng xử lý sự cố | Có vượt SLO ứng dụng không? |
-| Tỷ lệ Pod templates có securityContext phù hợp | Độ trưởng thành manifests | Init/sidecars có bị bỏ quên không? |
-| Số exemptions | Bề mặt bỏ qua kiểm soát | Có quá nhiều ngoại lệ kéo dài không? |
+| Workload templates triggering `warn=restricted` | Pre-enforcement incompatibility level | Is it trending down release over release? |
+| Audit violations by namespace | Distribution of security debt | Which namespaces still have many violations? |
+| Pod creates denied by PSA | Actual enforcement impact | Did denials spike right after a label change? |
+| ReplicaSet `FailedCreate` | Blocked Deployment template | Did `AvailableReplicas` drop? |
+| Recovery time after policy rollout | Incident response capability | Did it breach application SLOs? |
+| Share of Pod templates with valid `securityContext` | Manifest maturity | Are init containers or sidecars overlooked? |
+| Count of exemptions | Surface area bypassing controls | Are too many temporary exemptions lingering? |
 
-Không chỉ đếm **vi phạm theo số Pod**: một Deployment có 50 replicas cùng lỗi tạo 50 occurrences, trong khi nguyên nhân cần sửa là **một Pod template**. Nên tổng hợp theo owner và template version.
+Do not count **violations only by Pod count**: a Deployment with 50 replicas failing for the same reason emits 50 occurrences while the root fix is **one Pod template**. Aggregate by owner and template version.
 
-### 10.4. Cảnh báo không phản ánh toàn bộ rủi ro runtime
+### 10.4. No Warning Does Not Reflect All Runtime Risk
 
-Một Pod không có warning restricted **không chứng minh ứng dụng không chứa CVEs, image được ký, network cô lập hoặc token an toàn**. Điều này chỉ nói về tập fields được PSS kiểm tra ở API admission và version tương ứng.
+A Pod with zero `restricted` warnings **does not prove the application has no CVEs, uses signed images, is network-isolated, or protects tokens safely**. It only reflects the fields checked by PSS at API admission for that version.
 
-Đừng dùng PSA compliance làm chỉ số duy nhất để kết luận hệ thống đã đạt security baseline toàn diện.
+Never use PSA compliance as the sole metric to declare a system meets a comprehensive security baseline.
 
-## 11. Exemptions: ai được bỏ qua PSA và tại sao nguy hiểm?
+## 11. Exemptions: Who Can Bypass PSA and Why It Is Dangerous
 
-PSA hỗ trợ các **exemptions ở cấp API server admission configuration**; không phải người sở hữu Pod tự thêm một annotation để bỏ qua kiểm tra.
+PSA supports **exemptions in API server admission configuration**; Pod owners cannot add an annotation to opt themselves out of checks.
 
-Các loại exemptions chủ yếu:
+Main exemption types:
 
-- **Namespace exemption**: mọi requests thuộc namespace được miễn có thể bỏ qua enforcement/audit/warn tương ứng.
-- **Username exemption**: requests từ danh tính được liệt kê được miễn theo cấu hình; rất nhạy cảm nếu định danh đó có quyền tạo Pods ở nhiều nơi.
-- **RuntimeClass exemption**: Pods sử dụng RuntimeClass name được miễn theo cấu hình.
+- **Namespace exemption**: requests in listed namespaces can bypass corresponding enforcement/audit/warn checks.
+- **Username exemption**: requests from listed identities are exempted per config; very sensitive if that identity can create Pods across many namespaces.
+- **RuntimeClass exemption**: Pods using a listed `RuntimeClass` name are exempted per config.
 
-**Exemptions thường bỏ qua toàn bộ các hành vi PSA tương ứng**, không phải “chỉ bỏ qua một điều kiện allowPrivilegeEscalation” của restricted. Vì vậy ngoại lệ quá rộng có thể tạo khoảng trống đáng kể.
+**Exemptions typically bypass all corresponding PSA checks**, rather than "only ignoring `allowPrivilegeEscalation` in restricted." Overly broad exemptions therefore create significant gaps.
 
-### 11.1. Cấu hình admission do platform quản lý
+### 11.1. Platform-Managed Admission Configuration
 
-Ví dụ **minh họa cấu trúc**, tuyệt đối không coi là cấu hình production khuyến nghị:
+Example **illustrating structure only**, strictly not a recommended production configuration:
 
 ~~~yaml
 apiVersion: pod-security.admission.config.k8s.io/v1
@@ -692,132 +692,132 @@ exemptions:
   namespaces: []
 ~~~
 
-Đây **không phải ConfigMap để namespace owner apply**. Cấu hình PodSecurityConfiguration được sử dụng bởi API server/plugin theo cơ chế triển khai cluster. Quyền thay plugin/flags/admission config thuộc **cluster/platform administrators**.
+This is **not a ConfigMap for namespace owners to apply**. `PodSecurityConfiguration` is consumed by the API server/plugin via cluster deployment configuration. Changing plugin flags or admission config belongs to **cluster/platform administrators**.
 
-Trong managed Kubernetes, người dùng ứng dụng có thể không truy cập hoặc thay trực tiếp cấu hình plugin. Cần xác minh từ platform policy.
+In managed Kubernetes, application users may not have access to view or modify plugin settings directly. Verify against platform policy.
 
-### 11.2. Namespace hệ thống và DaemonSet hạ tầng
+### 11.2. System Namespaces and Infrastructure DaemonSets
 
-Một số pods hệ thống thực sự cần quyền không phù hợp restricted (ví dụ CNI agent có host networking, CSI node plugin cần host mounts hoặc security agent cần quan sát host). Có thể cần platform-specific exceptions và namespace separation.
+Some system Pods genuinely need privileges incompatible with `restricted` (e.g., CNI agents needing host networking, CSI node plugins needing host mounts, or security agents inspecting the host). Platform-specific exceptions and namespace separation may be needed.
 
-Nhưng:
+However:
 
-- **Không mặc định miễn toàn bộ kube-system** nếu chưa có security review.
-- Không chuyển workload ứng dụng sang namespace “được miễn” để né chính sách.
-- Không gắn privileged namespace cho đa số team chỉ vì một daemon có hostPath.
-- Nếu một workload đặc biệt cần quyền nhạy cảm, cân nhắc **namespace chuyên dụng**, giới hạn ai được create Pods trong namespace đó và các lớp bù trừ (RBAC, NetworkPolicy, node isolation, audit).
+- **Do not exempt all of `kube-system` by default** without security review.
+- Do not move application workloads into an "exempt" namespace to dodge policy.
+- Do not label most team namespaces `privileged` simply because one daemon uses `hostPath`.
+- If a special workload needs sensitive rights, consider a **dedicated namespace**, strict limits on who can create Pods there, and compensating controls (RBAC, NetworkPolicy, node isolation, audit).
 
-### 11.3. RuntimeClass không phải quyền mặc định của ứng dụng
+### 11.3. RuntimeClass Is Not an Automatic Application Right
 
-RuntimeClass có thể được dùng để chọn một runtime sandbox khác, và PSA exemption theo RuntimeClass là một tính năng cấp plugin. Nhưng:
+`RuntimeClass` can select an alternative sandbox runtime, and RuntimeClass-based PSA exemption is a plugin-level feature. Still:
 
-- Không phải mọi cluster có RuntimeClass exemption.
-- Không tự đặt **runtimeClassName** vào Pod để bypass enforcement.
-- Người có quyền create Pods cùng khả năng chọn RuntimeClass được miễn có thể tăng rủi ro nếu không có admission/authorization bổ sung.
-- Cần quản lý allowlist RuntimeClass và node/runtime security thật sự.
+- Not every cluster configures `RuntimeClass` exemptions.
+- Do not add `runtimeClassName` to a Pod merely to bypass enforcement.
+- Users able to create Pods and pick an exempt `RuntimeClass` can increase risk without extra admission/authorization controls.
+- Manage `RuntimeClass` allowlists alongside genuine node/runtime isolation.
 
-### 11.4. Đánh giá ngoại lệ trước khi chấp nhận
+### 11.4. Evaluating Exemptions Before Approval
 
-Với mỗi ngoại lệ, cần ghi rõ:
+For every exemption, document:
 
-1. Workload/owner nào cần?
-2. Vi phạm PSS cụ thể là gì?
-3. Có cách sửa image/securityContext để đạt restricted không?
-4. Nếu cần hostPath/hostNetwork, phạm vi tối thiểu là gì?
-5. Tại sao baseline hoặc namespace riêng phù hợp hơn một exemption rộng?
-6. Tài khoản nào được create/patch Pod trong namespace ngoại lệ?
-7. Có node isolation, policy, audit và giới hạn egress không?
-8. Ngoại lệ có ngày hết hiệu lực và lịch review không?
-9. Nếu một credential bị lộ, mức độ tác động tới node/cluster là bao nhiêu?
+1. Which workload/owner needs it?
+2. What exact PSS rule is violated?
+3. Can the image/`securityContext` be changed to meet `restricted`?
+4. If `hostPath`/`hostNetwork` is needed, what is the minimal scope?
+5. Why is `baseline` or a dedicated namespace better than a broad exemption?
+6. Which accounts can create/patch Pods in the exempt namespace?
+7. Are node isolation, policies, auditing, and egress limits in place?
+8. Does the exemption have an expiration date and review schedule?
+9. If a credential is compromised, what is the blast radius on the node/cluster?
 
-**Exemption là quyết định quản trị bảo mật**, không phải giải pháp tạm thời không cần ghi nhận.
+**An exemption is a security governance decision**, not an undocumented temporary workaround.
 
-## 12. PSA so với PodSecurityPolicy và các admission policies khác
+## 12. PSA vs. PodSecurityPolicy and Other Admission Policies
 
-### 12.1. PodSecurityPolicy cũ đã bị loại bỏ
+### 12.1. Legacy PodSecurityPolicy Was Removed
 
-**PodSecurityPolicy (PSP)** là cơ chế cũ, được loại bỏ khỏi Kubernetes từ phiên bản **v1.25**. **PSA/PSS** cung cấp một hướng thay thế tiêu chuẩn để áp mức Pod security theo namespace nhưng **không phải bản chuyển đổi một-một** cho mọi PSP tùy biến.
+**PodSecurityPolicy (PSP)** was the legacy mechanism removed from Kubernetes in **v1.25**. **PSA/PSS** offers a standard replacement for applying namespace-level Pod security levels, but **it is not a one-to-one migration** for every custom PSP.
 
-Những môi trường từng dùng PSP có thể cần:
+Environments migrating from PSP may need to:
 
-- Map các mục tiêu PSP sang **baseline/restricted**.
-- Thêm **ValidatingAdmissionPolicy**, Kyverno, Gatekeeper hoặc một admission framework được platform chấp nhận cho các yêu cầu tùy biến.
-- Kiểm tra mutate/defaults mà PSP hoặc webhook cũ từng bổ sung.
-- Đánh giá workload nào thực sự cần ngoại lệ.
-- Kiểm thử upgrades trước khi loại bỏ controller/policy cũ.
+- Map PSP goals to **baseline/restricted**.
+- Add **ValidatingAdmissionPolicy**, Kyverno, Gatekeeper, or a platform-approved admission framework for custom constraints.
+- Check mutations/defaults that legacy PSP or webhooks used to apply.
+- Audit which workloads genuinely require exceptions.
+- Test upgrades before retiring legacy controllers/policies.
 
-**Không copy một PSP manifest cũ sang PSA và kỳ vọng có đầy đủ defaults, custom hostPath allowlist hoặc serviceAccount-specific rules giống trước.**
+**Do not copy a legacy PSP manifest expecting PSA to provide identical defaults, custom `hostPath` allowlists, or ServiceAccount-specific rules.**
 
-### 12.2. PSA không mutate Pod
+### 12.2. PSA Does Not Mutate Pods
 
-Nếu restricted yêu cầu một trường như:
+If `restricted` requires a field such as:
 
 ~~~yaml
 securityContext:
   allowPrivilegeEscalation: false
 ~~~
 
-PSA **không tự thêm trường còn thiếu** vào Pod. Nó đánh giá spec hiện tại sau các bước mutation/validation trong admission chain theo cấu hình và từ chối nếu không đáp ứng.
+PSA **does not automatically insert the missing field** into the Pod. It evaluates the resulting spec after mutation/validation steps in the admission chain per configuration and rejects non-compliant Pods.
 
-Muốn mặc định hóa securityContext, cần sửa Pod template/source manifest hoặc dùng **mutating admission policy** được platform phê duyệt. Nhưng dùng mutation không thay trách nhiệm người phát triển hiểu Pod đang chạy dưới quyền nào.
+To default `securityContext` fields, update the Pod template/source manifests or use a platform-approved **mutating admission policy**. Even with mutation, developers remain responsible for understanding the privileges their Pods run under.
 
-### 12.3. PSA khác RBAC
+### 12.3. PSA Differs from RBAC
 
-RBAC kiểm tra **identity có quyền tạo Pod không**. PSA kiểm tra **Pod spec có đạt PSS không**. Cả hai cần đạt:
+RBAC checks **whether the identity may create Pods**. PSA checks **whether the Pod spec complies with PSS**. Both must pass:
 
 ~~~text
-User có create pods = yes
-Pod không đạt enforce restricted = admission deny
+User has create pods = yes
+Pod fails enforce restricted = admission deny
 
-User có create pods = no
-Pod đạt restricted = authorization deny
+User has create pods = no
+Pod passes restricted = authorization deny
 ~~~
 
-Không cấp **cluster-admin** để sửa Pod không đạt restricted. Cluster-admin có thể được phép thao tác nhiều API resources, nhưng request không được miễn PSA chỉ vì account cao quyền nếu không có exemption tương ứng.
+Never grant **cluster-admin** to fix a Pod failing `restricted`. `cluster-admin` grants broad API permissions, yet requests are not exempted from PSA just for being high-privilege unless configured in exemptions.
 
-### 12.4. PSA khác ResourceQuota/LimitRange
+### 12.4. PSA Differs from ResourceQuota/LimitRange
 
-**ResourceQuota** kiểm soát quotas cho Pods/requests/storage và các objects; **LimitRange** áp default/min/max cho tài nguyên trong namespace. Chúng có thể làm Pod bị từ chối hoặc thay resource fields qua admission nhưng không thay thế các kiểm tra privilege của PSA.
+**ResourceQuota** caps Pod/request/storage counts and totals; **LimitRange** sets default/min/max resource bounds in a namespace. They can reject Pods or default resource fields at admission, but they do not replace PSA privilege checks.
 
-Pod chạy non-root mà vượt ResourceQuota vẫn có thể bị từ chối. Pod đủ CPU quota mà bật hostNetwork vẫn có thể bị baseline/restricted từ chối.
+A non-root Pod exceeding `ResourceQuota` is still rejected. A Pod within CPU quota that enables `hostNetwork` can still be rejected by `baseline`/`restricted`.
 
-### 12.5. PSA khác NetworkPolicy, image security và runtime sandbox
+### 12.5. PSA Differs from NetworkPolicy, Image Security, and Runtime Sandboxes
 
-| Kiểm soát | Trách nhiệm chính |
+| Control | Primary Responsibility |
 | --- | --- |
-| **PSA/PSS** | Kiểm tra PodSpec theo levels chuẩn |
-| **RBAC** | Ai được gọi API resource/verb nào |
-| **NetworkPolicy** | Kiểm soát traffic theo CNI implementation và policy |
-| **Image signing/scanning** | Nguồn gốc image, lỗ hổng và supply chain |
-| **Admission policy tùy biến** | Kiểm tra image registry, labels, volumes, custom constraints... |
-| **Seccomp/AppArmor/SELinux** | Cơ chế cô lập và giảm quyền ở node runtime |
-| **RuntimeClass/sandbox** | Chọn runtime và ranh giới thực thi theo nền tảng |
-| **Secret encryption/RBAC** | Bảo vệ credential tại API layer và lifecycle |
-| **ServiceAccount controls** | Danh tính Pod khi gọi Kubernetes API |
-| **Audit/monitoring** | Theo dõi hành động và phục vụ điều tra |
+| **PSA/PSS** | Validates `PodSpec` against standard levels |
+| **RBAC** | Controls who may invoke which API resources/verbs |
+| **NetworkPolicy** | Controls traffic per CNI implementation and policy |
+| **Image signing/scanning** | Verifies image provenance, vulnerabilities, and supply chain |
+| **Custom admission policy** | Enforces image registries, labels, volumes, custom constraints, etc. |
+| **Seccomp/AppArmor/SELinux** | Node runtime isolation and privilege reduction mechanisms |
+| **RuntimeClass/sandbox** | Selects runtime and execution boundary per platform |
+| **Secret encryption/RBAC** | Protects credentials at the API layer and across lifecycle |
+| **ServiceAccount controls** | Governs Pod identity when calling the Kubernetes API |
+| **Audit/monitoring** | Tracks actions and supports investigation |
 
-PSA là **một lớp** trong defense in depth, không phải điều kiện duy nhất bảo đảm workload an toàn.
+PSA is **one layer** in defense in depth, not a standalone guarantee of workload security.
 
-## 13. Lập kế hoạch migration trước khi bật enforce restricted
+## 13. Planning Migration Before Enabling enforce=restricted
 
-### 13.1. Kiểm kê toàn bộ workload tạo Pods
+### 13.1. Inventory Every Workload That Creates Pods
 
-Cần xem:
+Review:
 
-- Deployment, StatefulSet, DaemonSet Pod templates.
-- Job và CronJob templates.
-- Standalone Pods và debug Pods.
-- Helm charts/Kustomize overlays có ảnh hưởng securityContext.
-- Operator/controller tự tạo Pods, including CRDs liên quan.
-- Init containers, sidecars, ephemeral debugging flows.
-- Những system workloads cần host mounts, host namespace hoặc capabilities.
-- Các workload Java cũ cần root để cài package hoặc ghi vào thư mục image.
+- Deployment, StatefulSet, and DaemonSet Pod templates.
+- Job and CronJob templates.
+- Standalone Pods and debug Pods.
+- Helm charts/Kustomize overlays affecting `securityContext`.
+- Operators/controllers spawning Pods, including related CRDs.
+- Init containers, sidecars, and ephemeral debugging workflows.
+- System workloads requiring host mounts, host namespaces, or capabilities.
+- Legacy Java workloads needing root to install packages or write to image directories.
 
-Cần có owner và version cho từng Pod template; không chỉ xem một Pod hiện tại.
+Track an owner and version for every Pod template—not just currently running Pods.
 
-### 13.2. Bắt đầu với warn/audit
+### 13.2. Start with warn/audit
 
-Một phương án:
+One approach:
 
 ~~~yaml
 pod-security.kubernetes.io/enforce: baseline
@@ -825,107 +825,107 @@ pod-security.kubernetes.io/audit: restricted
 pod-security.kubernetes.io/warn: restricted
 ~~~
 
-Giữ mức chặn đủ để loại các rủi ro baseline, đồng thời phát hiện vi phạm restricted trước. Đo violations theo namespace, loại template và owner.
+Keep enough blocking in place to prevent baseline risks while surfacing `restricted` violations early. Measure violations by namespace, template type, and owner.
 
-Nếu cluster đang thực sự enforce=privileged hoặc chưa bật mức nào, **việc đổi thẳng sang baseline** cũng có thể chặn Pods đang tạo; cần kiểm tra trước ngay cả khi baseline nhẹ hơn restricted.
+If a cluster currently runs `enforce=privileged` or has no active enforcement, **switching straight to `baseline`** can also break Pod creation; always pre-check even though `baseline` is looser than `restricted`.
 
-### 13.3. Sửa Pod templates ở nguồn
+### 13.3. Fix Pod Templates at the Source
 
-Khi warning báo thiếu **runAsNonRoot**, **allowPrivilegeEscalation**, **drop ALL**, **seccomp**, nên sửa:
+When warnings report missing **runAsNonRoot**, **allowPrivilegeEscalation**, **drop ALL**, or **seccomp**, fix:
 
-- Helm **values.yaml** hoặc chart template.
-- Kustomize patches/base.
+- Helm **values.yaml** or chart templates.
+- Kustomize bases/patches.
 - Deployment/DaemonSet/Job manifests.
-- Operator/custom resource Pod template fields, nếu operator cho phép.
-- Dockerfile/image USER và paths mà process ghi.
-- Container startup scripts và file ownership.
+- Operator/custom resource Pod template fields, if supported by the operator.
+- `Dockerfile`/image `USER` and writable paths.
+- Container startup scripts and file ownership.
 
-Không patch trực tiếp một Pod do ReplicaSet tạo rồi hy vọng controller giữ thay đổi. **Pod template và image** là nguồn desired state.
+Never patch a ReplicaSet-created Pod directly expecting the controller to preserve it. **The Pod template and image** are the source of desired state.
 
-### 13.4. Kiểm thử runtime sau khi sửa securityContext
+### 13.4. Test Runtime After Fixing securityContext
 
-Một Pod có thể vượt restricted nhưng Java app vẫn thất bại:
+A Pod can pass `restricted` while the Java app still fails:
 
-- **Permission denied** khi ghi /tmp, /var/cache hoặc log files.
-- Image entrypoint cần root để chown thư mục.
-- Bind cổng thấp hoặc sử dụng capability không được phép.
-- Seccomp RuntimeDefault chặn syscall đặc biệt.
-- PersistentVolume ownership/fsGroup khác kỳ vọng.
-- Một initContainer cũ vẫn chạy root hoặc cần hostPath.
-- Debug/ephemeral container không được tạo sau khi policy thay.
+- **Permission denied** writing `/tmp`, `/var/cache`, or log files.
+- Image entrypoint expects root to `chown` directories.
+- Binding low ports or requiring disallowed capabilities.
+- `RuntimeDefault` seccomp blocking an unusual syscall.
+- PersistentVolume ownership/`fsGroup` mismatch.
+- Legacy `initContainer` still running as root or expecting `hostPath`.
+- Debug/ephemeral containers failing to spawn under the new policy.
 
-Cần kiểm tra **application logs, readiness, storage permissions, volume mounts, network và probes**. Không kết luận policy an toàn cho production chỉ vì API server cho tạo Pod.
+Verify **application logs, readiness, storage permissions, volume mounts, networking, and probes**. Never conclude a policy is production-safe solely because the API server admits the Pod.
 
-### 13.5. Nâng enforce qua canary namespace
+### 13.5. Raise enforce via a Canary Namespace
 
-Một checklist chuyển đổi:
+Transition checklist:
 
 ~~~text
-Audit/Warn restricted có dữ liệu
-  -> owner sửa tất cả Pod templates
-  -> server-side dry-run ở staging
-  -> chạy thử workload thực, kiểm tra readiness và securityContext
-  -> chọn namespace canary
-  -> enforce restricted trên namespace canary
-  -> theo dõi FailedCreate/Pod readiness/SLO
-  -> mở rộng sang namespaces khác
-  -> pin version, giám sát upgrade compatibility
+Audit/Warn restricted data collected
+  -> owners fix all Pod templates
+  -> server-side dry-run in staging
+  -> run real workload, verify readiness and securityContext
+  -> select canary namespace
+  -> enable enforce=restricted on canary namespace
+  -> monitor FailedCreate/Pod readiness/SLO
+  -> roll out to remaining namespaces
+  -> pin version, monitor upgrade compatibility
 ~~~
 
-Phải có rollback plan cho namespace labels và manifests, đồng thời **không lạm dụng rollback xuống privileged**. Nếu việc nâng policy làm app không phục vụ, ưu tiên sửa đúng template hoặc rollback release, cân nhắc hạ enforcement trong thời gian ngắn chỉ khi được security/platform owner phê duyệt.
+Have a rollback plan for namespace labels and manifests, and **avoid habitually rolling back to `privileged`**. If a policy bump breaks traffic, prefer fixing the template or rolling back the release, and only lower enforcement briefly with security/platform owner approval.
 
-### 13.6. Kết hợp nâng Kubernetes version
+### 13.6. Coordinate with Kubernetes Version Upgrades
 
-Khi Kubernetes cluster nâng minor version, **latest** có thể đánh giá PSS mới. Với namespace production:
+When a Kubernetes cluster upgrades its minor version, **latest** evaluates against the newer PSS rules. For production namespaces:
 
-- Kiểm kê version labels.
-- Chạy warn/audit theo version sắp dùng trong staging khi cluster hỗ trợ.
-- Xác minh rules theo OS, đặc biệt Windows vs Linux.
-- Thử tất cả container types và rollout scenarios.
-- Pin version có chủ đích, ghi lịch nâng policy.
-- Sau upgrade, chạy regression tests cho Pods được phép và Pods phải bị chặn.
+- Inventory version labels.
+- Run `warn`/`audit` against the upcoming version in staging when supported.
+- Verify OS-specific rules, especially Windows vs. Linux.
+- Test all container types and rollout scenarios.
+- Pin versions intentionally and schedule policy upgrades.
+- After upgrading, run regression tests for both allowed Pods and Pods that must be rejected.
 
-**Version pin không phải giấy phép bỏ qua lỗi bảo mật dài hạn**. Nó giúp làm thay đổi có kiểm soát, còn roadmap phải cập nhật theo tiêu chuẩn tổ chức.
+**Version pinning is not an excuse to ignore security flaws long-term.** It makes changes controlled while following the org's upgrade roadmap.
 
-## 14. Lab an toàn: minh họa enforce, audit, warn
+## 14. Safe Lab: Demonstrating enforce, audit, and warn
 
-Lab sử dụng **một namespace riêng tên psa-lab** và ba Pod manifests để so sánh:
+This lab uses **a dedicated namespace named `psa-lab`** and three Pod manifests to compare outcomes:
 
-1. **psa-baseline-only.yaml**: không khai báo những trường restricted yêu cầu, nhưng không dùng privileged, hostPath hoặc host namespaces. Chỉ thử **server-side dry-run**, không chạy Pod.
-2. **psa-privileged-denied.yaml**: có một container yêu cầu **privileged: true**, bị baseline hoặc restricted chặn. Chỉ thử **server-side dry-run**, tuyệt đối **không apply thật**.
-3. **psa-safe.yaml**: Pod Linux có securityContext phù hợp restricted. Có thể **apply thật trong namespace lab** nếu được phép, rồi kiểm tra trạng thái và dọn sạch.
+1. **psa-baseline-only.yaml**: omits `restricted`-required fields, without using `privileged`, `hostPath`, or host namespaces. Test **server-side dry-run only**—do not run the Pod.
+2. **psa-privileged-denied.yaml**: includes a container requesting **privileged: true**, blocked by `baseline` or `restricted`. Test **server-side dry-run only**—**never apply it for real**.
+3. **psa-safe.yaml**: a Linux Pod with `restricted`-compliant `securityContext`. You may **apply it for real in the lab namespace** if authorized, inspect its state, and clean up.
 
-Mục tiêu:
+Goal:
 
 ~~~mermaid
 flowchart TD
     LAB["Namespace psa-lab"] --> BASE["enforce baseline"]
     BASE --> WARN["warn restricted"]
     BASE --> AUD["audit restricted"]
-    WARN --> DRY1["Dry-run Pod baseline-only: có thể warning"]
-    BASE --> DRY2["Dry-run privileged: phải bị từ chối"]
-    BASE --> HARD["Pod restricted-compatible: được xét bình thường"]
-    HARD --> UPG["Nâng enforce restricted trong lab"]
-    UPG --> DRY3["Dry-run baseline-only: bị từ chối"]
-    UPG --> APP["Apply Pod an toàn và quan sát"]
+    WARN --> DRY1["Dry-run baseline-only Pod: may emit warning"]
+    BASE --> DRY2["Dry-run privileged Pod: must be rejected"]
+    BASE --> HARD["Restricted-compatible Pod: evaluated normally"]
+    HARD --> UPG["Raise enforce=restricted in lab"]
+    UPG --> DRY3["Dry-run baseline-only Pod: rejected"]
+    UPG --> APP["Apply safe Pod and observe"]
     APP --> CLEAN["Cleanup lab"]
 ~~~
 
-**Không tạo Pod privileged thật, không chỉnh namespace production, không tắt admission plugin và không cần cloud infrastructure privileges.**
+**Never create a real privileged Pod, never modify production namespaces, never disable admission plugins, and do not require cloud infrastructure privileges.**
 
-### 14.1. Điều kiện thực hành
+### 14.1. Prerequisites
 
-- Cluster **lab/staging** được cấp phép và context đã xác minh.
-- Có quyền tạo namespace riêng hoặc namespace thử nghiệm thực sự thuộc quyền của bạn.
-- Có quyền **patch namespace labels** được platform cho phép; đây là cluster-scoped permission, không mặc định ai cũng có.
-- Cluster đã bật PSA theo nền tảng hỗ trợ, và không có **exemption** khiến namespace lab bỏ qua kiểm tra.
-- Có một Linux node đủ capacity để chạy BusyBox image cho Pod an toàn (nếu chọn phần tạo Pod).
-- Các lệnh **server dry-run** được API server/admission hỗ trợ; output có thể bị ảnh hưởng bởi webhooks khác.
-- Không dùng credentials thật, host mounts, external Services, LoadBalancer hoặc PVC.
+- An authorized **lab/staging** cluster with verified kubeconfig context.
+- Permission to create your own namespace or an assigned test namespace that truly belongs to you.
+- Platform-approved permission to **patch namespace labels**; this is cluster-scoped and not granted by default.
+- Cluster has PSA enabled as supported by the platform, with no **exemption** bypassing checks for the lab namespace.
+- A Linux node with enough capacity to run the BusyBox image for the safe Pod (if applying it).
+- **Server dry-run** supported by the API server/admission chain; output may reflect additional webhooks.
+- No real credentials, host mounts, external Services, LoadBalancers, or PVCs.
 
-**Giới hạn:** nếu không có quyền quản lý namespaces hoặc PSA không bật, **dừng ở việc phân tích manifest**, không tự cài admission controller hoặc cấp cluster-admin.
+**Scope limit:** if you lack namespace management permissions or PSA is disabled, **stop at manifest analysis**—do not install admission controllers or request `cluster-admin`.
 
-### 14.2. Bước 1 — Kiểm tra context và quyền
+### 14.2. Step 1 — Check Context and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -936,11 +936,11 @@ kubectl auth can-i create pods -n default
 kubectl get nodes -l kubernetes.io/os=linux -o wide
 ~~~
 
-Kết quả **can-i create pods -n default** chỉ là phép thử sơ bộ quyền user; nó **không** chứng minh bạn có quyền tạo Pods trong namespace lab sắp tạo. Sau khi tạo namespace cần hỏi lại đúng namespace.
+The result of **`can-i create pods -n default`** is only a preliminary check of your user identity; it **does not** prove you can create Pods in the lab namespace you plan to create. Recheck permissions specifically against the target namespace once created.
 
-Nếu không có quyền tạo/patch namespace, nhờ platform cấp một namespace lab đã được gắn policy theo đúng kế hoạch. **Không đổi nhãn namespace đang chứa workloads thật để thử PSA.**
+If you cannot create/patch namespaces, ask the platform team for a lab namespace already labeled per plan. **Never relabel a namespace holding live workloads to test PSA.**
 
-### 14.3. Bước 2 — Lưu psa-namespace.yaml
+### 14.3. Step 2 — Save psa-namespace.yaml
 
 ~~~yaml
 apiVersion: v1
@@ -957,9 +957,9 @@ metadata:
     pod-security.kubernetes.io/warn-version: latest
 ~~~
 
-Đây là **namespace chỉ dành cho bài học**, không phải manifest production. Nếu psa-lab đã tồn tại và không thuộc quyền bạn, không dùng **kubectl apply** ghi đè nhãn sẵn có; chọn namespace được cấp khác và sửa đồng bộ namespace trong ba Pod manifests.
+This is a **training-only namespace**, not a production manifest. If `psa-lab` already exists and does not belong to you, do not overwrite existing labels with `kubectl apply`; use an assigned namespace and update the namespace field across all three Pod manifests accordingly.
 
-Chạy nếu đã có phê duyệt:
+Run if authorized:
 
 ~~~bash
 kubectl apply --dry-run=server -f psa-namespace.yaml
@@ -970,7 +970,7 @@ kubectl auth can-i create pods -n psa-lab
 kubectl auth can-i get pods -n psa-lab
 ~~~
 
-Tại thời điểm này, namespace:
+At this point, the namespace has:
 
 ~~~text
 enforce=baseline
@@ -978,9 +978,9 @@ audit=restricted
 warn=restricted
 ~~~
 
-Vì vậy **Pod đạt baseline nhưng chưa đạt restricted** có thể được admission cho qua nhưng phát cảnh báo; Pod bật privileged sẽ bị baseline chặn.
+Therefore a **Pod meeting baseline but failing restricted** can pass admission while emitting warnings; a `privileged` Pod will be blocked by `baseline`.
 
-### 14.4. Bước 3 — Lưu psa-baseline-only.yaml
+### 14.4. Step 3 — Save psa-baseline-only.yaml
 
 ~~~yaml
 apiVersion: v1
@@ -1005,24 +1005,24 @@ spec:
           memory: 96Mi
 ~~~
 
-**Pod này chỉ dành cho dry-run.** Nó không bật hostNetwork/hostPath/privileged, nhưng thiếu các cấu hình restricted quan trọng:
+**This Pod is for dry-run only.** It does not enable `hostNetwork`/`hostPath`/`privileged`, but lacks critical `restricted` settings:
 
 - **runAsNonRoot: true**.
-- **seccompProfile.type: RuntimeDefault** hoặc lựa chọn hợp lệ.
+- **seccompProfile.type: RuntimeDefault** or another permitted option.
 - **allowPrivilegeEscalation: false**.
 - **capabilities.drop: ["ALL"]**.
 
-Vì enforce=baseline, policy có thể chấp nhận spec này ở mức baseline, nhưng **warn=restricted** có thể báo thiếu trường. Các admission policies khác có thể từ chối thêm; không suy kết quả giống nhau trên mọi cluster.
+With `enforce=baseline`, policy can admit this spec at baseline while **warn=restricted** flags the missing fields. Other admission policies might still reject it; do not assume identical behavior on every cluster.
 
-Chạy **chỉ server dry-run**:
+Run **server dry-run only**:
 
 ~~~bash
 kubectl apply --dry-run=server -f psa-baseline-only.yaml
 ~~~
 
-Không chạy **kubectl apply -f psa-baseline-only.yaml** trong lab này. Việc chạy Pod không tuân thủ không cần thiết để quan sát PSA warn.
+Do not run `kubectl apply -f psa-baseline-only.yaml` in this lab. Running non-compliant Pods is unnecessary to observe PSA warnings.
 
-### 14.5. Bước 4 — Lưu psa-privileged-denied.yaml
+### 14.5. Step 4 — Save psa-privileged-denied.yaml
 
 ~~~yaml
 apiVersion: v1
@@ -1049,14 +1049,14 @@ spec:
           memory: 96Mi
 ~~~
 
-**Tuyệt đối không triển khai Pod này thật.** Mục tiêu là kiểm chứng API server từ chối ngay trên **dry-run**, nên container privileged **không được tạo và không chạy trên node**.
+**Never deploy this Pod for real.** The goal is to verify the API server rejects it on **dry-run**, ensuring no privileged container is created or scheduled onto a node.
 
 ~~~bash
-# Chỉ chạy server dry-run, KHÔNG chạy apply thật:
+# Run server dry-run ONLY, do NOT apply for real:
 kubectl apply --dry-run=server -f psa-privileged-denied.yaml
 ~~~
 
-Kỳ vọng khi PSA hoạt động và không có exemption:
+Expected result when PSA is active without exemptions:
 
 ~~~text
 Error from server (Forbidden):
@@ -1064,9 +1064,9 @@ pods "psa-privileged-denied" is forbidden:
 violates PodSecurity "baseline:latest": privileged ...
 ~~~
 
-Câu chữ là ví dụ. Đây là **kết quả thất bại có chủ đích** của dry-run. Nếu request được chấp nhận bất ngờ, **không apply thật**; kiểm tra namespace labels, PSA defaults/exemptions, cluster/admission version và thông tin do platform cung cấp.
+Text is illustrative. This is an **intentional dry-run failure**. If the request is unexpectedly accepted, **do not apply for real**; inspect namespace labels, PSA defaults/exemptions, cluster/admission version, and platform documentation.
 
-### 14.6. Bước 5 — Lưu psa-safe.yaml
+### 14.6. Step 5 — Save psa-safe.yaml
 
 ~~~yaml
 apiVersion: v1
@@ -1110,23 +1110,23 @@ spec:
             - ALL
 ~~~
 
-Manifest **chạy non-root**, không mount token, không thêm capabilities, seccomp RuntimeDefault. Pod chỉ in một dòng logs không nhạy cảm.
+This manifest **runs as non-root**, disables token automounting, adds no capabilities, and sets `RuntimeDefault` seccomp. The Pod prints a single non-sensitive log line.
 
-Lưu ý **readOnlyRootFilesystem: true** và **automountServiceAccountToken: false** là hardening bổ sung, không phải điều kiện PSS restricted. Cấu hình này không cần Service, network ingress, hostPath hay cluster-admin.
+Note that **readOnlyRootFilesystem: true** and **automountServiceAccountToken: false** are extra hardening rather than PSS `restricted` requirements. This setup requires no Service, network ingress, `hostPath`, or `cluster-admin`.
 
-### 14.7. Bước 6 — Dry-run Pod đạt restricted
+### 14.7. Step 6 — Dry-Run the Restricted-Compliant Pod
 
 ~~~bash
 kubectl apply --dry-run=server -f psa-safe.yaml
 ~~~
 
-Nếu dry-run thành công mà không có warning restricted, có nghĩa **PodSpec thỏa những kiểm tra được thực thi đối với request này**. Nó **không chứng minh app/runtime sẽ chạy**, image đủ an toàn hoặc namespace không có policies khác.
+If dry-run succeeds with no `restricted` warnings, **the `PodSpec` satisfies the checks executed for this request**. It **does not prove the app/runtime will start cleanly**, that the image is secure, or that no other namespace policies apply.
 
-Nếu dry-run bị từ chối, đọc **violation names cụ thể**. Không bỏ hết securityContext để đạt thành công; sửa đúng trường hoặc kiểm tra liệu một webhook/platform policy đang áp tiêu chí bổ sung.
+If dry-run is rejected, read the **specific violation names**. Never strip out `securityContext` just to pass; fix the exact field or verify whether a webhook/platform policy enforces additional rules.
 
-### 14.8. Bước 7 — Nâng enforce trong namespace lab
+### 14.8. Step 7 — Raise enforce in the Lab Namespace
 
-Sau các dry-runs, **chỉ trong namespace lab thuộc quyền sở hữu**:
+After the dry-runs, **only within your owned lab namespace**:
 
 ~~~bash
 kubectl label namespace psa-lab \
@@ -1135,7 +1135,7 @@ kubectl label namespace psa-lab \
 kubectl get namespace psa-lab --show-labels
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 enforce=restricted
@@ -1143,19 +1143,19 @@ audit=restricted
 warn=restricted
 ~~~
 
-Không đổi các version labels trong lúc so kết quả để tránh xuất hiện thêm biến số.
+Keep version labels unchanged while comparing results to avoid introducing extra variables.
 
-Thử lại Pod baseline-only:
+Retry the baseline-only Pod:
 
 ~~~bash
 kubectl apply --dry-run=server -f psa-baseline-only.yaml
 ~~~
 
-Lúc này, nếu cluster thực thi đúng và không có exemptions, Pod thiếu non-root/seccomp/capability restrictions sẽ bị **enforce=restricted từ chối**. Điều đó minh họa sự khác biệt giữa **warn** và **enforce**: cùng manifest nhưng chính sách chặn đã tăng.
+Now, if the cluster enforces PSA without exemptions, the Pod lacking non-root/seccomp/capability constraints is **rejected by `enforce=restricted`**. This demonstrates the difference between **warn** and **enforce**: same manifest, stricter blocking policy.
 
-### 14.9. Bước 8 — Chỉ tạo Pod an toàn
+### 14.9. Step 8 — Create Only the Safe Pod
 
-Nếu có quyền, namespace riêng và image được phép:
+If authorized, using your own namespace and an approved image:
 
 ~~~bash
 kubectl apply -f psa-safe.yaml
@@ -1168,15 +1168,15 @@ kubectl -n psa-lab describe pod psa-safe
 kubectl -n psa-lab logs pod/psa-safe --tail=20
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PSA lab: restricted-compliant container
 ~~~
 
-Nếu Pod Pending do CPU, taints hoặc image pull, đó không phải bằng chứng PSA từ chối. Nếu API **apply** đã thành công, kiểm tra **Pod Events** để phân biệt scheduling/runtime errors. Không giảm mức enforce chỉ để chữa ImagePullBackOff.
+If the Pod stays `Pending` due to CPU, taints, or image pull errors, that is not evidence of a PSA rejection. Once API **apply** succeeds, check **Pod Events** to separate scheduling from runtime errors. Never lower `enforce` just to work around `ImagePullBackOff`.
 
-### 14.10. Bước 9 — Kiểm tra Pod spec thực
+### 14.10. Step 9 — Inspect the Live Pod Spec
 
 ~~~bash
 kubectl -n psa-lab get pod psa-safe \
@@ -1186,57 +1186,57 @@ kubectl -n psa-lab get pod psa-safe \
   -o jsonpath='{.spec.containers[0].securityContext}{"\n"}'
 ~~~
 
-So runAsNonRoot, seccomp, allowPrivilegeEscalation, capabilities. Không cần exec hoặc in Secret để xác minh. Một container image không có shell vẫn có thể kiểm tra PodSpec qua API.
+Compare `runAsNonRoot`, `seccomp`, `allowPrivilegeEscalation`, and `capabilities`. There is no need to `exec` or print Secrets to verify. Even a shell-less container image can have its `PodSpec` verified via the API.
 
-### 14.11. Bước 10 — Cleanup không ảnh hưởng tài nguyên khác
+### 14.11. Step 10 — Clean Up Without Affecting Other Resources
 
 ~~~bash
 kubectl -n psa-lab delete pod psa-safe --ignore-not-found
 kubectl -n psa-lab get pods
 ~~~
 
-Nếu namespace **psa-lab** do bạn tạo riêng, không có tài nguyên khác của người dùng/nhóm khác và được phép xóa:
+If **psa-lab** was created exclusively by you, holds no other users' or teams' resources, and you are authorized to delete it:
 
 ~~~bash
 kubectl delete namespace psa-lab
 ~~~
 
-**Xóa namespace có thể kéo theo xóa mọi resources bên trong**. Chỉ thực hiện nếu đã kiểm tra ownership. Đừng xóa namespace production hoặc hạ mức enforce chỉ để dọn Pod.
+**Deleting a namespace deletes every resource inside it.** Only do this after verifying ownership. Never delete a production namespace or downgrade `enforce` just to clean up Pods.
 
-### 14.12. Điều lab chứng minh và không chứng minh
+### 14.12. What the Lab Proves and Does Not Prove
 
-| Quan sát | Chứng minh được | Chưa chứng minh được |
+| Observation | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| Baseline-only dry-run thành công có warning | Enforce baseline cho phép, warn restricted phát tín hiệu | Workload an toàn theo mọi tiêu chí |
-| Privileged dry-run bị từ chối | Enforce đang chặn một mẫu cấu hình nguy hiểm | Cluster không có mọi hình thức privilege escalation |
-| Baseline-only dry-run bị từ chối sau nâng enforce | Restricted enforcement có tác dụng đối với request | Mọi Pods cũ đã bị diệt |
-| psa-safe API apply thành công | Admission chấp nhận PodSpec | Runtime/image/network hoàn toàn an toàn |
-| psa-safe Running/Ready | Pod có thể schedule và chạy ở node trong lab | App production có thể chạy non-root |
-| Namespace label được thay | API nhận thay đổi chính sách namespace | Tất cả namespace khác cũng có chính sách đó |
-| Không thấy audit qua kubectl get events | Không thể kết luận audit mode tắt | API audit logs cần pipeline khác |
+| Baseline-only dry-run succeeds with warnings | `enforce=baseline` admits it; `warn=restricted` signals violations | Workload is safe by every criterion |
+| Privileged dry-run is rejected | `enforce` blocks a dangerous configuration pattern | Cluster is free of all privilege escalation paths |
+| Baseline-only dry-run is rejected after raising `enforce` | `restricted` enforcement takes effect on requests | Existing old Pods were terminated |
+| `psa-safe` API apply succeeds | Admission accepts the `PodSpec` | Runtime/image/network are fully secure |
+| `psa-safe` reaches Running/Ready | Pod can schedule and run on a lab node | Production apps can run non-root |
+| Namespace labels changed | API accepts namespace policy updates | All other namespaces share that policy |
+| No audit events seen in `kubectl get events` | Cannot conclude audit mode is disabled | API audit logs use a separate pipeline |
 
-**Tuyệt đối không cần chạy Pod privileged thật hoặc phá node để hiểu PSA.**
+**You never need to run a real privileged Pod or break a node to understand PSA.**
 
-## 15. Runbook xử lý Pod bị PSA từ chối
+## 15. Runbook for Pods Rejected by PSA
 
-Khi một Deployment không có Pods mới, đừng chỉ kiểm tra Node CPU/memory hoặc HPA. Hãy xác định **request bị chặn tại API server hay Pod đã được tạo rồi mới thất bại ở runtime**.
+When a Deployment produces no new Pods, do not check only node CPU/memory or HPA. Determine **whether requests are blocked at the API server or Pods are created and fail at runtime**.
 
 ~~~mermaid
 flowchart TD
-    A["Workload không Ready"] --> B{"Pod object đã được tạo?"}
-    B -->|Chưa| C["Xem ReplicaSet/Job/DaemonSet events"]
-    C --> D{"Có thông báo violates PodSecurity?"}
-    D -->|Có| E["Đọc namespace PSA labels + violation"]
-    D -->|Không| F["RBAC, quota, admission, controller spec"]
-    E --> G["Sửa Pod template theo PSS level/version"]
-    G --> H["Server dry-run và rollout canary"]
-    B -->|Có| I{"Pod được schedule?"}
-    I -->|Không| J["FailedScheduling / affinity / requests / PVC"]
-    I -->|Có| K["Image pull, CNI, CSI, runtime, app"]
-    H --> L["Theo dõi Ready, SLO, audit/warn"]
+    A["Workload not Ready"] --> B{"Was the Pod object created?"}
+    B -->|No| C["Check ReplicaSet/Job/DaemonSet events"]
+    C --> D{"Message contains violates PodSecurity?"}
+    D -->|Yes| E["Inspect namespace PSA labels + violation"]
+    D -->|No| F["RBAC, quota, admission, controller spec"]
+    E --> G["Fix Pod template per PSS level/version"]
+    G --> H["Server dry-run and canary rollout"]
+    B -->|Yes| I{"Was the Pod scheduled?"}
+    I -->|No| J["FailedScheduling / affinity / requests / PVC"]
+    I -->|Yes| K["Image pull, CNI, CSI, runtime, app"]
+    H --> L["Monitor Ready, SLO, audit/warn"]
 ~~~
 
-### 15.1. Bước 1 — Xác định lỗi tại tầng nào
+### 15.1. Step 1 — Identify Which Layer Failed
 
 ~~~bash
 kubectl -n production get deployments,replicasets,pods -o wide
@@ -1245,9 +1245,9 @@ kubectl -n production describe replicaset <replicaset-name>
 kubectl -n production get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu Controller nhận từ chối khi tạo Pod, **có thể không tồn tại Pod object** để bạn chạy **kubectl describe pod**. Khi đó xem **ReplicaSet Events**, Job/DaemonSet/StatefulSet controller events và logs theo quyền được cấp.
+If the controller is rejected when creating Pods, **no Pod object may exist** for `kubectl describe pod`. Instead inspect **ReplicaSet Events**, Job/DaemonSet/StatefulSet controller events, and logs per your permissions.
 
-Một Event ví dụ:
+Example Event:
 
 ~~~text
 Warning  FailedCreate  replicaset-controller
@@ -1255,9 +1255,9 @@ Error creating: pods "checkout-..." is forbidden:
 violates PodSecurity "restricted:latest": ...
 ~~~
 
-Đây là văn bản minh họa; actual reason, controller name và chi tiết error phụ thuộc version.
+This text is illustrative; actual reasons, controller names, and error details depend on version.
 
-### 15.2. Bước 2 — Đọc chính sách namespace
+### 15.2. Step 2 — Read Namespace Policy
 
 ~~~bash
 kubectl get namespace production --show-labels
@@ -1266,74 +1266,74 @@ kubectl get namespace production \
   -o jsonpath='{.metadata.labels}{"\n"}'
 ~~~
 
-Xác định đủ sáu nhãn:
+Identify all six labels:
 
-- enforce level và enforce-version.
-- audit level và audit-version.
-- warn level và warn-version.
+- `enforce` level and `enforce-version`.
+- `audit` level and `audit-version`.
+- `warn` level and `warn-version`.
 
-Nếu không có labels, hỏi platform team về **PSA defaults/exemptions**. Không cho rằng lack of labels nghĩa policy không chặn.
+If no labels exist, ask the platform team about **PSA defaults/exemptions**. Never assume missing labels mean no policy blocks Pods.
 
-### 15.3. Bước 3 — Tìm Pod template source
+### 15.3. Step 3 — Locate the Pod Template Source
 
 ~~~bash
 kubectl -n production get deployment <deployment-name> -o yaml
 kubectl -n production get replicaset <replicaset-name> -o yaml
 ~~~
 
-Các tình huống quan trọng:
+Key cases to check:
 
-- Deployment template được sửa nhưng ReplicaSet mới chưa được tạo?
-- Một **initContainer** thiếu securityContext trong khi app container đã đúng?
-- Helm/GitOps đã ghi đè cấu hình ở overlay production?
-- Sidecar được admission webhook inject sau khi bạn chạy local validation?
-- Operator có tự sinh Pod template khác với object người dùng chỉnh?
-- Có container dùng **hostPath** hoặc **hostNetwork** bắt buộc?
-- Image mới có chạy được với non-root UID, seccomp, capabilities đã drop không?
+- Was the Deployment template updated while a new ReplicaSet still failed to spawn Pods?
+- Is an **initContainer** missing `securityContext` while the main app container is valid?
+- Did Helm/GitOps overwrite settings in a production overlay?
+- Did an admission webhook inject a sidecar after your local validation?
+- Does an operator generate a Pod template differing from what users edit?
+- Does a container genuinely require `hostPath` or `hostNetwork`?
+- Can the new image actually run with non-root UID, seccomp, and dropped capabilities?
 
-Không chỉnh Pod đã bị chặn (nó có thể chưa tồn tại). **Sửa nguồn template**, áp dụng đúng pipeline và xác minh ReplicaSet/Pod mới.
+Do not try to edit a rejected Pod (it may not exist). **Fix the source template**, deploy through the pipeline, and verify the new ReplicaSet/Pod.
 
-### 15.4. Bước 4 — So field vi phạm với PSS
+### 15.4. Step 4 — Match Violated Fields Against PSS
 
-| Vi phạm báo bởi admission | Nguyên nhân có thể | Sửa an toàn |
+| Admission Violation Reported | Possible Cause | Safe Fix |
 | --- | --- | --- |
-| **allowPrivilegeEscalation != false** | Container thiếu/đặt true | Đặt false tại container securityContext |
-| **unrestricted capabilities** | Chưa drop ALL | Drop ALL, tránh add không được phép |
-| **runAsNonRoot != true** | Pod/container không yêu cầu non-root | Bổ sung runAsNonRoot true, kiểm tra image |
-| **runAsUser=0** | Image/workload yêu cầu UID root hoặc YAML đặt 0 | Sửa image/UID và ownership |
-| **seccompProfile** | Không khai báo hoặc Unconfined | Đặt RuntimeDefault hoặc profile hợp lệ |
-| **privileged** | Container yêu cầu privileged=true | Thiết kế lại workload để bỏ đặc quyền |
-| **hostNetwork/hostPID/hostIPC** | Chia sẻ host namespaces | Dùng CNI/Service hoặc tách thành system component được review |
-| **hostPath** | Mount filesystem của node | Dùng emptyDir, PVC, CSI volume phù hợp hoặc exception có kiểm soát |
-| **hostPort** | Tác động trực tiếp port node | Dùng Service/Ingress/Gateway nếu phù hợp |
-| **unsafe sysctls** | Cần kernel setting không được chuẩn cho phép | Sửa ứng dụng hoặc xử lý ngoại lệ theo platform |
-| **procMount Unmasked** | Mở rộng khả năng truy cập proc | Dùng procMount mặc định |
-| **AppArmor/SELinux options** | Profile/options không phù hợp PSS | Dùng profile được platform phê duyệt |
-| **multiple containers** | Init/sidecar không đạt PSS | Kiểm tra từng container trong Pod template |
+| **allowPrivilegeEscalation != false** | Container omitted it or set `true` | Set `false` in container `securityContext` |
+| **unrestricted capabilities** | Did not drop `ALL` | Drop `ALL`, avoid disallowed `add` entries |
+| **runAsNonRoot != true** | Pod/container omits non-root requirement | Set `runAsNonRoot: true`, test image |
+| **runAsUser=0** | Image/workload asks for root UID or YAML sets `0` | Fix image/UID and file ownership |
+| **seccompProfile** | Unset or `Unconfined` | Set `RuntimeDefault` or an approved profile |
+| **privileged** | Container requests `privileged=true` | Redesign workload to drop privilege |
+| **hostNetwork/hostPID/hostIPC** | Sharing host namespaces | Use CNI/Service or isolate as a reviewed system component |
+| **hostPath** | Mounting node filesystem | Use `emptyDir`, PVC, CSI volume, or controlled exception |
+| **hostPort** | Binding directly to node ports | Use Service/Ingress/Gateway where appropriate |
+| **unsafe sysctls** | Needs kernel parameter outside standard allowlist | Fix app or handle exception via platform review |
+| **procMount Unmasked** | Expands `/proc` access | Use default `procMount` |
+| **AppArmor/SELinux options** | Profile/options disallowed by PSS | Use platform-approved profiles |
+| **multiple containers** | Init/sidecar fails PSS | Inspect every container in the Pod template |
 
-**Không xóa các field securityContext chỉ để admission bớt báo lỗi.** Nếu thiếu field bắt buộc, PSA sẽ không tự điền và vấn đề có thể tăng lên.
+**Never remove `securityContext` fields just to silence admission errors.** If a required field is missing, PSA will not fill it in and issues may worsen.
 
-### 15.5. Bước 5 — Kiểm tra server dry-run trước khi rollout
+### 15.5. Step 5 — Validate with Server Dry-Run Before Rollout
 
-Nếu manifest được quản lý trong repository của tổ chức, dùng API dry-run theo môi trường được phép:
+If manifests live in an organizational repository, run API dry-run against an authorized environment:
 
 ~~~bash
 kubectl apply --dry-run=server -f <approved-manifest.yaml>
 ~~~
 
-Dry-run giúp kiểm tra admission theo context/namespace/cluster ở thời điểm request. Nhưng:
+Dry-run validates admission against the context/namespace/cluster at request time. However:
 
-- Không chứng minh Pod chạy non-root thành công.
-- Không pull image hoặc mount volume thật.
-- Một số webhook có cấu hình side effects và chính sách dry-run riêng.
-- Thay đổi namespace labels/version giữa dry-run và apply có thể làm kết quả đổi.
-- Không thay thế kiểm thử Deployment/Job controller tạo Pods sau đó.
+- It does not prove the Pod runs successfully as non-root.
+- It does not pull images or mount real volumes.
+- Some webhooks have side-effect flags and separate dry-run behavior.
+- Changes to namespace labels/versions between dry-run and apply can alter outcomes.
+- It does not replace testing subsequent Pod creation by Deployment/Job controllers.
 
-**Mọi thay đổi phải qua GitOps/CI/CD source of truth khi workload do controller quản lý.**
+**All changes must flow through the GitOps/CI/CD source of truth for controller-managed workloads.**
 
-### 15.6. Bước 6 — Kiểm tra Pod đã tạo nhưng không chạy
+### 15.6. Step 6 — Inspect Created Pods That Fail to Run
 
-Nếu Pod object đã tồn tại:
+If the Pod object exists:
 
 ~~~bash
 kubectl -n production get pod <pod-name> -o wide
@@ -1341,107 +1341,107 @@ kubectl -n production describe pod <pod-name>
 kubectl -n production logs pod/<pod-name> -c <container-name> --tail=100
 ~~~
 
-Phân loại:
+Classify the failure:
 
-- **Create bị admission deny:** Pod chưa được tạo, không có Node name.
-- **FailedScheduling:** Pod đã tạo nhưng chưa chọn node.
-- **CreateContainerConfigError/permission errors:** Pod đã qua admission, runtime còn vấn đề.
-- **ImagePullBackOff:** registry/image.
-- **FailedMount:** Secret/PVC/CSI.
-- **CrashLoopBackOff:** ứng dụng/entrypoint.
-- **Readiness failed:** HTTP/TCP/exec probes, dependencies, warm-up.
+- **Create denied by admission:** Pod does not exist and has no Node name.
+- **FailedScheduling:** Pod exists but no node was selected.
+- **CreateContainerConfigError/permission errors:** Pod passed admission; runtime failed.
+- **ImagePullBackOff:** registry/image issue.
+- **FailedMount:** Secret/PVC/CSI issue.
+- **CrashLoopBackOff:** application/entrypoint failure.
+- **Readiness failed:** HTTP/TCP/exec probes, dependencies, or warm-up.
 
-**Không chuyển enforce xuống privileged** chỉ vì một image non-root đang báo permission denied; hãy sửa image/writable paths.
+**Never switch `enforce` to `privileged`** simply because a non-root image hits `Permission denied`; fix the image or writable paths.
 
-### 15.7. Bước 7 — Escalation đúng owner
+### 15.7. Step 7 — Escalate to the Right Owner
 
-Khi cần hỗ trợ, gửi cho platform/security:
+When requesting help, share with platform/security:
 
 ~~~text
 Cluster / environment:
-Namespace và 6 PSA labels:
+Namespace and 6 PSA labels:
 Workload type/name:
 Pod template image/version:
-Thời điểm lỗi:
+Failure timestamp:
 Exact Pod admission violation / warning:
-Controller event, nếu Pod chưa tồn tại:
+Controller event, if Pod does not exist:
 API request/CLI operation:
-Quy tắc PSS level/version cần đạt:
-Init/sidecars/hostPath/hostNetwork liên quan:
-Kết quả server dry-run staging:
-Mức độ ảnh hưởng SLO / replicas Ready:
-Phương án sửa template / rollback:
+Target PSS level/version:
+Related init/sidecars/hostPath/hostNetwork:
+Staging server dry-run output:
+SLO / Ready replicas impact:
+Template fix / rollback plan:
 ~~~
 
-Không chia Secrets, SA tokens, Kubeconfig hoặc dump toàn bộ Pod environment chứa credentials vào tickets không an toàn.
+Never share Secrets, SA tokens, kubeconfigs, or full Pod environment dumps containing credentials in insecure tickets.
 
-## 16. Bảng xử lý sự cố thường gặp
+## 16. Common Troubleshooting Table
 
-| Triệu chứng | Khả năng chính | Hướng kiểm tra |
+| Symptom | Primary Possibility | Investigation Direction |
 | --- | --- | --- |
-| Deployment được tạo, không có Pod Ready | Controller không tạo được Pods do enforce | ReplicaSet FailedCreate, namespace labels |
-| Pod privileged dry-run được chấp nhận bất ngờ | PSA tắt/defaults khác/exemption | Xác minh plugin, namespace và policy |
-| Pod baseline-only có warning nhưng được tạo | enforce baseline, warn restricted | Kiểm tra đúng phân biệt mode |
-| Pod baseline-only bị deny sau đổi namespace | enforce restricted | Expected nếu chưa hardened |
-| Không thấy warning trong GitOps log | Controller/client không hiển thị Warning header | API response/audit/controller logging |
-| kubectl get events không có vi phạm audit | Audit API khác Kubernetes Events | Audit sink/policy cấp cluster |
-| Pod đang chạy sau đổi enforce | Không có retroactive eviction | Kiểm tra Pod mới khi rollout |
-| Một initContainer gây vi phạm restricted | Init container thiếu securityContext | Review tất cả containers |
-| Thêm sidecar làm Pod không tạo được | Sidecar template thiếu fields | Sửa sidecar image/template/injector |
-| 403 cannot create pods | RBAC chưa cho create pods | Role/RoleBinding, user identity |
-| 403 violates PodSecurity | Admission PSS enforcement | Namespace label, Pod spec |
-| Pod chạy dưới non-root nhưng Permission denied | Image/filesystem quyền không phù hợp | UID/GID, PVC/emptyDir, writable paths |
-| Pod chạy rồi CrashLoopBackOff | Startup/entrypoint cần quyền root hoặc lỗi app | Logs/probes/image design |
-| seccompProfile báo vi phạm | Missing hoặc Unconfined | RuntimeDefault/Localhost theo policy |
-| Drop ALL làm app không bind port thấp | Capability/port binding | Dùng unprivileged port, review NET_BIND_SERVICE |
-| Root filesystem read-only làm /tmp không ghi được | Hardening bổ sung của image | emptyDir phù hợp, không dùng hostPath |
-| DaemonSet bị chặn hostNetwork/hostPath | Hạ tầng cần quyền đặc biệt | Platform namespace/exception design |
-| Job không tạo Pod | Job controller nhận admission reject | Job Events và template |
-| Pods mới bị chặn sau Kubernetes upgrade | PSA latest thay policy semantics | Version labels, PSS change log |
-| Production enforce label bị thay trái ý | Người có patch namespaces | RBAC/audit/admission governance |
-| App namespace không label vẫn bị deny | PSA default enforcement | API server config hoặc managed platform policy |
-| HPA desired tăng nhưng Pod count không tăng | Controller Pod creates bị PSA chặn | ReplicaSet events, không chỉ Node autoscaler |
-| Container có privileged=false vẫn bị reject | Thiếu các trường restricted khác | Đọc toàn bộ violation list |
-| Trường securityContext đặt sai scope | Cấu trúc PodSpec không hợp lệ/không đạt | Pod vs container-level fields |
-| Pod đạt PSA nhưng image có lỗ hổng | PSA không scan image | Supply chain vulnerability scanning |
-| NetworkPolicy không có hiệu lực | CNI/policy khác | CNI implementation và network rules |
-| Pod đạt restricted nhưng quá quyền API | RBAC/ServiceAccount/token | RoleBindings, automount policy |
-| Một namespace cần một DaemonSet đặc biệt | Phân tách workload và exception chưa chuẩn | Dedicated namespace, security review |
-| RuntimeClass exempt làm policy bị bỏ qua | API server exemption | Exemption inventory và access controls |
-| Nhiều Pods bị báo vi phạm lặp lại | Controller retry từ cùng template | Gom theo owner/template version |
-| Version pin cũ quá lâu | Security policy drift | Schedule migration theo minor version |
+| Deployment created, zero Ready Pods | Controller blocked creating Pods by `enforce` | ReplicaSet `FailedCreate`, namespace labels |
+| Privileged Pod dry-run unexpectedly passes | PSA off / different defaults / exemption | Verify plugin, namespace, and policy |
+| Baseline-only Pod warns yet is created | `enforce=baseline`, `warn=restricted` | Confirm distinction between modes |
+| Baseline-only Pod denied after namespace change | `enforce=restricted` | Expected if not yet hardened |
+| No warnings in GitOps logs | Controller/client omits Warning headers | API response, audit logs, controller logs |
+| `kubectl get events` shows no audit violations | Audit API differs from Kubernetes Events | Cluster audit sink/policy |
+| Old Pods keep running after raising `enforce` | No retroactive eviction | Inspect new Pods during rollout |
+| An `initContainer` triggers `restricted` violation | Init container missing `securityContext` | Review all containers |
+| Adding a sidecar breaks Pod creation | Sidecar template missing fields | Fix sidecar image/template/injector |
+| `403 cannot create pods` | RBAC lacks `create pods` | Role/RoleBinding, user identity |
+| `403 violates PodSecurity` | Admission PSS enforcement | Namespace labels, Pod spec |
+| Pod runs non-root then hits `Permission denied` | Image/filesystem permissions mismatch | UID/GID, PVC/`emptyDir`, writable paths |
+| Pod starts then enters `CrashLoopBackOff` | Startup/entrypoint needs root or app bug | Logs, probes, image design |
+| `seccompProfile` reports violation | Missing or `Unconfined` | Set `RuntimeDefault`/`Localhost` per policy |
+| `drop ALL` blocks binding low ports | Capability/port binding | Use unprivileged port; review `NET_BIND_SERVICE` |
+| Read-only rootfs blocks writes to `/tmp` | Additional image hardening | Use `emptyDir`, not `hostPath` |
+| DaemonSet blocked for `hostNetwork`/`hostPath` | Infra requires special permissions | Platform namespace/exception design |
+| Job creates no Pods | Job controller receives admission rejection | Job Events and template |
+| New Pods blocked after Kubernetes upgrade | `latest` PSS changed policy semantics | Version labels, PSS changelog |
+| Production `enforce` label changed unexpectedly | User with `patch namespaces` | RBAC/audit/admission governance |
+| Unlabeled app namespace still denies Pods | PSA default enforcement | API server config or managed platform policy |
+| HPA raises `desiredReplicas` without new Pods | Controller Pod creates blocked by PSA | ReplicaSet events, not just Node autoscaler |
+| Container with `privileged=false` still rejected | Missing other `restricted` fields | Read full violation list |
+| `securityContext` placed at wrong scope | Invalid or non-matching `PodSpec` structure | Pod vs. container-level fields |
+| Pod passes PSA but image has vulnerabilities | PSA does not scan images | Supply chain vulnerability scanning |
+| NetworkPolicy has no effect | CNI/other policy issue | CNI implementation and network rules |
+| Pod passes `restricted` yet holds broad API rights | RBAC/ServiceAccount/token | RoleBindings, automount policy |
+| One namespace needs a special DaemonSet | Workload/exception separation unclear | Dedicated namespace, security review |
+| Exempt `RuntimeClass` bypasses policy | API server exemption | Exemption inventory and access controls |
+| Many Pods emit repeated violations | Controller retries same template | Group by owner/template version |
+| Pinned version kept too long | Security policy drift | Schedule minor-version migration |
 
-### 16.1. Không đưa các thao tác sau vào runbook mặc định
+### 16.1. Operations Never to Put in Default Runbooks
 
-- Không dùng **kubectl label namespace production ... enforce=privileged** như cách chữa lỗi nhanh không phê duyệt.
-- Không tắt **PodSecurity admission plugin** ở API server chỉ để một chart cũ triển khai.
-- Không thêm một exemption cho **toàn bộ usernames** hoặc một RuntimeClass tự do để né restricted.
-- Không gắn **hostPath: /** vào Pod lab hoặc chạy privileged container thật để “xác minh deny”.
-- Không cấp cluster-admin cho application CI/CD nhằm chữa lỗi **violates PodSecurity**.
-- Không xóa hàng loạt Pods đang Running khi nâng policy; Pods mới có thể bị chặn và gây outage.
-- Không bỏ seccomp/capability restrictions chỉ vì image chưa tương thích.
-- Không coi **warn/audit** là đủ bảo vệ production nếu **enforce** vẫn mở rộng.
-- Không dùng **PDB/HPA/node autoscaler** để giải quyết một Pod bị chặn bởi admission.
+- Never run `kubectl label namespace production ... enforce=privileged` as an unapproved quick fix.
+- Never disable the **PodSecurity admission plugin** on the API server just to deploy an old chart.
+- Never add an exemption for **all usernames** or an unrestricted `RuntimeClass` to dodge `restricted`.
+- Never attach **`hostPath: /`** to a lab Pod or run a real privileged container to "verify denial."
+- Never grant `cluster-admin` to application CI/CD to fix **violates PodSecurity**.
+- Never bulk-delete running Pods during a policy bump; replacement Pods may be blocked and cause an outage.
+- Never drop seccomp/capability restrictions solely because an image is incompatible.
+- Never treat **warn/audit** as sufficient production protection if **enforce** stays permissive.
+- Never use **PDB/HPA/node autoscaler** to resolve an admission-blocked Pod.
 
-## 17. Tích hợp PSA với ứng dụng Java
+## 17. Integrating PSA with Java Applications
 
-### 17.1. Những điểm khó khi Java container chuyển sang non-root
+### 17.1. Pain Points When Moving Java Containers to Non-Root
 
-Một image Java cũ có thể:
+An older Java image may:
 
-- Dùng root trong Dockerfile/entrypoint để tạo thư mục và chown.
-- Ghi logs vào **/var/log/app** trong image thay vì stdout/stderr.
-- Dùng **/tmp**, cache, heap dumps hoặc JFR files tại một path không ghi được dưới UID 10001.
-- Đọc certificate/truststore ở vị trí chỉ root đọc được.
-- Kết nối tới privileged ports hoặc cần capabilities đặc biệt.
-- Mount PVC với ownership không phù hợp UID/GID.
-- Có init container chạy root để copy/permission-fix files.
+- Use root in the `Dockerfile`/entrypoint to create directories and run `chown`.
+- Write logs to `/var/log/app` inside the image instead of `stdout`/`stderr`.
+- Write `/tmp`, caches, heap dumps, or JFR files to a path unwritable by UID `10001`.
+- Read certificates/truststores at locations readable only by root.
+- Bind privileged ports or rely on special capabilities.
+- Mount PVCs with ownership incompatible with the UID/GID.
+- Include an init container running as root to copy or fix file permissions.
 
-Chuyển sang restricted phải xem cả **image build**, **Pod securityContext**, **filesystem/mounts** và **Java runtime flags**, không chỉ thêm ba dòng YAML.
+Migrating to `restricted` requires examining **image builds**, **Pod `securityContext`**, **filesystems/mounts**, and **Java runtime flags**, not just adding three YAML lines.
 
-### 17.2. Thiết kế writable paths rõ ràng
+### 17.2. Designing Explicit Writable Paths
 
-Ví dụ một container Java đọc image root filesystem nhưng cần temp cache:
+Example Java container with a read-only root filesystem that needs a temp cache:
 
 ~~~yaml
 spec:
@@ -1470,99 +1470,99 @@ spec:
           drop: ["ALL"]
 ~~~
 
-Đây là đoạn **Pod.spec minh họa**. Image URI là placeholder; không apply trực tiếp. Trong runtime thật, ownership/mode của emptyDir phải được kiểm chứng để UID 10001 ghi được; có thể cần Pod **fsGroup**, phù hợp với storage semantics.
+This is an illustrative **Pod.spec** snippet. The image URI is a placeholder; do not apply directly. In real runtime tests, verify `emptyDir` ownership/permissions so UID `10001` can write to it; Pod `fsGroup` may be needed depending on storage semantics.
 
-Lưu ý:
+Notes:
 
-- **emptyDir** là một trong các loại volume PSS restricted cho phép.
-- **emptyDir.sizeLimit** giới hạn không gian tạm theo cơ chế của kubelet/storage, nhưng không thay limit về memory hoặc ephemeral-storage theo Pod và node.
-- **readOnlyRootFilesystem** là hardening bổ sung, không phải điều kiện restricted.
-- Không dùng hostPath mount chỉ để có thư mục ghi.
-- Đừng tạo heap dumps ở volume chứa Secret/token hoặc nơi dễ lộ dữ liệu nhạy cảm.
+- **emptyDir** is one of the volume types permitted by PSS `restricted`.
+- **emptyDir.sizeLimit** caps temporary space per kubelet/storage behavior, but does not replace Pod/node memory or `ephemeral-storage` limits.
+- **readOnlyRootFilesystem** is extra hardening, not a `restricted` requirement.
+- Never mount `hostPath` solely to obtain a writable directory.
+- Never write heap dumps to volumes storing Secrets/tokens or anywhere sensitive data could leak.
 
-### 17.3. Đọc logs qua stdout/stderr
+### 17.3. Logging to stdout/stderr
 
-Đưa log ứng dụng ra **stdout/stderr** giảm nhu cầu ghi file vào image root filesystem và tận dụng logging của platform. Nhưng **logs vẫn có thể chứa dữ liệu nhạy cảm**; cần redaction, retention, RBAC **pods/log** và logging backend policy.
+Sending application logs to **stdout/stderr** eliminates writing files to the image root filesystem and integrates with platform logging. However, **logs can still contain sensitive data**; enforce redaction, retention, `pods/log` RBAC, and logging backend policies.
 
-### 17.4. Non-root và readiness
+### 17.4. Non-Root and Readiness
 
-Một Pod có thể qua PSA nhưng không Ready vì app không tạo được temp file, không mở cert, hoặc database client thất bại. Kiểm tra:
+A Pod can pass PSA yet fail Readiness if the app cannot create temp files, open certificates, or reach its database. Check:
 
-1. Container status/exit code.
-2. Logs và stack traces đã được redacted.
-3. UID/GID, file modes, PVC/ConfigMap/Secret ownership.
-4. Java temporary directory path, trust store, JVM memory.
-5. Probe endpoint và dependencies.
-6. Startup/termination behavior dưới securityContext mới.
+1. Container status and exit code.
+2. Redacted logs and stack traces.
+3. UID/GID, file modes, and PVC/ConfigMap/Secret ownership.
+4. Java temp directory path, truststore, and JVM memory.
+5. Probe endpoints and upstream dependencies.
+6. Startup/termination behavior under the new `securityContext`.
 
-**Lỗi ở JVM không đồng nghĩa cần hạ PSA**. Sửa image/path hoặc triển khai một volume writable hợp lệ.
+**A JVM error does not mean PSA must be relaxed.** Fix the image/path or provision a valid writable volume.
 
-## 18. Những workload đặc biệt cần kế hoạch riêng
+## 18. Special Workloads Requiring Dedicated Planning
 
-### 18.1. CNI/CSI/monitoring DaemonSets
+### 18.1. CNI/CSI/Monitoring DaemonSets
 
-Các system-level DaemonSets đôi khi cần host namespaces, hostPath hoặc capabilities để vận hành node. Chúng có thể không đạt restricted. Chuyển cả namespace hạ tầng sang enforce restricted mà không có thiết kế riêng có thể khiến node plugin không được tạo lại, dẫn tới lỗi networking/storage trên toàn cluster.
+System-level DaemonSets sometimes need host namespaces, `hostPath`, or capabilities to operate nodes and may not satisfy `restricted`. Switching an entire infrastructure namespace to `enforce=restricted` without dedicated planning can prevent node plugins from recreating Pods, breaking cluster networking or storage.
 
-Hướng tiếp cận:
+Approach:
 
-- Giữ system components trong namespace và ownership do platform quản lý.
-- Review quyền tối thiểu, mục đích từng host mount/capability.
-- Dùng exemptions hoặc policy level riêng khi thật sự cần, với kiểm soát RBAC và audit.
-- Không để ứng dụng tenant tự deploy vào namespace system có policy lỏng.
+- Keep system components in platform-managed namespaces under platform ownership.
+- Review least privilege and justify every host mount/capability.
+- Use exemptions or a separate policy level only when genuinely required, paired with RBAC and auditing.
+- Never allow tenant applications to deploy into loosely restricted system namespaces.
 
-### 18.2. CI/CD và Jobs dùng build tools
+### 18.2. CI/CD and Build Tool Jobs
 
-Một Job build image có thể đòi quyền node/container runtime đặc biệt; trong khi một Job compile Java bình thường có thể chạy non-root với emptyDir. Không cấp privileged chỉ vì workflow có tên “build”.
+An image-build Job might require specialized container runtime/node privileges, whereas a normal Java compilation Job can run non-root with `emptyDir`. Never grant `privileged` simply because a workflow is named "build."
 
-Đánh giá các phương án builder không cần privileged/daemonless/sandboxed đã được security team cho phép. Nếu cần quyền đặc biệt, cô lập namespace, node pools và image supply chain.
+Evaluate unprivileged, daemonless, or sandboxed builders approved by the security team. When elevated privileges are truly required, isolate namespaces, node pools, and the image supply chain.
 
-### 18.3. StatefulSet/PVC
+### 18.3. StatefulSets/PVCs
 
-Restricted không cấm **persistentVolumeClaim**, nhưng UID non-root có thể không ghi được dữ liệu do ownership cũ, đặc biệt khi migrate database stateful. Cần backup/restore, kiểm tra fsGroup, CSI volume mount group behavior và recovery trước khi rollout securityContext.
+`Restricted` allows **persistentVolumeClaim**, yet a non-root UID may fail to write existing data due to legacy ownership, especially when migrating stateful databases. Plan backups/restores, verify `fsGroup`, CSI volume mount group behavior, and recovery before rolling out `securityContext` changes.
 
-Không tự **chown -R** trên một PVC database lớn trong production mà không có kế hoạch downtime/backup; thay đổi ownership đệ quy có thể kéo dài, gây contention hoặc sai ACLs.
+Never run an ad-hoc **`chown -R`** across a large production database PVC without a maintenance window and backups; recursive ownership changes can take a long time, cause contention, or break ACLs.
 
-### 18.4. HPA, Cluster Autoscaler và policy failure
+### 18.4. HPA, Cluster Autoscaler, and Policy Failures
 
-Một workload có Pod template không đạt enforce không được chữa bằng cách tăng số replicas hoặc thêm nodes. Đầu tiên sửa **admission failure**; chỉ sau khi Pod được tạo hợp lệ mới xét scheduler/resource constraints.
+A workload whose Pod template fails `enforce` cannot be fixed by scaling replicas or adding nodes. Fix the **admission failure** first; only after Pods are validly admitted should you analyze scheduler/resource constraints.
 
-Trong hệ thống HPA, việc tăng replicas liên tục khi Pod tạo thất bại có thể làm **desiredReplicas cao nhưng availableReplicas thấp**, gây hiểu nhầm là thiếu capacity. Hãy xem ReplicaSet FailedCreate trước khi tăng node autoscaling limits.
+With HPA, continually raising target replicas while Pod creation fails leaves **`desiredReplicas` high and `availableReplicas` low**, misleading operators into thinking capacity is exhausted. Check ReplicaSet `FailedCreate` events before raising node autoscaling limits.
 
-### 18.5. Debug ephemeral containers
+### 18.5. Debug Ephemeral Containers
 
-Ephemeral containers được thêm qua **pods/ephemeralcontainers** subresource với RBAC riêng. Trong namespace restricted, debug container cũng phải đáp ứng những policy rules áp dụng; không thể coi “ephemeral” là miễn trừ bảo mật.
+Ephemeral containers are added via the **`pods/ephemeralcontainers`** subresource under separate RBAC. In a `restricted` namespace, debug containers must also meet active policy rules—never assume "ephemeral" implies a security bypass.
 
-Một số phiên bản/điều kiện Pod update có xử lý riêng. Cần kiểm tra API version/platform và chỉ dùng image debug được duyệt, không tự bật privileged/host namespace để xem process của workload.
+Some Kubernetes versions/conditions handle Pod updates distinctly. Verify API version/platform behavior and use only approved debug images rather than enabling privileged mode or host namespaces to inspect processes.
 
-## 19. Phiên bản Kubernetes, hệ điều hành và khả năng tương thích
+## 19. Kubernetes Versions, Operating Systems, and Compatibility
 
-PSA/PSS không nên được mô tả như một tập kiểm tra bất biến qua mọi Kubernetes releases.
+PSA/PSS must not be treated as an immutable set of checks across all Kubernetes releases.
 
-### 19.1. PSS theo minor version
+### 19.1. PSS Varies by Minor Version
 
-Các chính sách **baseline/restricted** được định nghĩa trong Kubernetes documentation theo phiên bản. Khi cluster nâng cấp, đặc biệt nếu namespace dùng **-version: latest**, những trường hoặc giá trị được kiểm tra có thể thay đổi.
+The **baseline/restricted** specifications are versioned in Kubernetes documentation. During cluster upgrades—especially when namespaces use **`-version: latest`**—checked fields or allowed values may change.
 
-Ví dụ hai namespaces:
+Example comparing two namespaces:
 
 ~~~yaml
-# Namespace A: policy theo bản PSS cố định đã được thử nghiệm
+# Namespace A: policy pinned to a tested PSS version
 pod-security.kubernetes.io/enforce: restricted
 pod-security.kubernetes.io/enforce-version: v1.30
 
-# Namespace B: policy theo phiên bản mới nhất API server hỗ trợ
+# Namespace B: policy tracking the latest version supported by the API server
 pod-security.kubernetes.io/enforce: restricted
 pod-security.kubernetes.io/enforce-version: latest
 ~~~
 
-Đây là **hai đoạn labels**, không phải manifest để apply độc lập. Không mặc định cluster bất kỳ đều hỗ trợ mọi version cũ; cần xác minh minor versions mà API server phục vụ.
+These are **two label snippets**, not standalone manifests to apply. Never assume every cluster supports all older minor versions; check which minor versions your API server serves.
 
-**Điều quan trọng:** pin version giảm rủi ro **policy tự thay đổi do cluster upgrade**, nhưng không cản việc image/CSI/CNI/runtime thay đổi hành vi hoặc rủi ro từ CVE mới.
+**Key takeaway:** pinning versions lowers the risk of **policy changing unexpectedly during a cluster upgrade**, but does not eliminate behavioral changes in images, CSI, CNI, runtimes, or new CVEs.
 
-### 19.2. Windows Pods có tiêu chí khác Linux
+### 19.2. Windows Pods Differ from Linux
 
-PSS restricted có những kiểm soát Linux-specific. Kể từ các phiên bản hỗ trợ phân biệt theo **Pod.spec.os.name**, một số kiểm tra như seccomp, capabilities, privilege escalation có xử lý khác khi Pod được khai báo Windows.
+PSS `restricted` contains Linux-specific controls. In versions supporting **`Pod.spec.os.name`** discrimination, checks like seccomp, capabilities, and privilege escalation behave differently when a Pod targets Windows.
 
-Với Pod Windows, không copy mù quáng:
+For Windows Pods, do not blindly copy:
 
 ~~~yaml
 securityContext:
@@ -1570,30 +1570,30 @@ securityContext:
     type: RuntimeDefault
 ~~~
 
-từ ví dụ Linux. Kiểm tra bảng PSS dành cho phiên bản cluster và Windows runtime support. Những kiểm soát Windows-specific như **hostProcess** cũng có thể bị PSS hạn chế.
+from Linux examples. Consult the PSS matrix for your cluster version and Windows runtime support. Windows-specific settings such as **`hostProcess`** may also be restricted by PSS.
 
-**Không dán label privileged cho toàn namespace đa hệ điều hành chỉ vì chưa biết cấu hình Windows**; nên tách namespace/chính sách theo platform và kiểm thử.
+**Never label an entire mixed-OS namespace `privileged` just because Windows settings are unclear**; separate namespaces/policies by platform and test explicitly.
 
-### 19.3. Admission plugin và managed clusters
+### 19.3. Admission Plugins and Managed Clusters
 
-Các môi trường tự quản hoặc managed Kubernetes có thể khác nhau ở:
+Self-managed and managed Kubernetes environments can differ in:
 
-- PodSecurity admission plugin enabled/disabled và cấu hình defaults.
-- Exempt namespaces/users/RuntimeClasses.
-- Admission webhooks hoặc policies bổ sung.
-- Audit policy/sink và khả năng thấy warning từ controller.
-- Kubernetes minor version, PSS version labels, image/runtime.
-- Enforcement ở namespace dùng chung với system addons.
+- Whether the PodSecurity admission plugin is enabled/disabled and its configured defaults.
+- Exempt namespaces, users, and `RuntimeClasses`.
+- Additional admission webhooks or policy engines.
+- Audit policy/sink and visibility of controller warnings.
+- Kubernetes minor version, PSS version labels, images, and runtimes.
+- Enforcement behavior in namespaces shared with system addons.
 
-Không suy chỉ từ Kubernetes version rằng **namespace X chắc chắn chặn Pod Y**; phải đối chiếu namespace labels, plugin configuration/exemptions và kiểm tra trên môi trường thử nghiệm.
+Never deduce solely from a Kubernetes version that **namespace X definitely blocks Pod Y**; check namespace labels, plugin configuration/exemptions, and verify in a test environment.
 
-## 20. Bảo mật theo nhiều lớp: điều PSA không làm
+## 20. Defense in Depth: What PSA Does Not Do
 
-### 20.1. PSA không cấp RBAC
+### 20.1. PSA Does Not Grant or Limit RBAC
 
-Một Pod đạt restricted vẫn có thể dùng ServiceAccount có quyền đọc nhiều Secrets, patch Deployments hoặc request tokens nếu bindings đã cấp. Ngược lại, một Pod có RBAC tối thiểu vẫn có thể bị restricted từ chối vì thiếu securityContext.
+A `restricted`-compliant Pod can still use a `ServiceAccount` authorized to read Secrets, patch Deployments, or request tokens if bindings exist. Conversely, a Pod with minimal RBAC can still be rejected by `restricted` for lacking `securityContext` settings.
 
-Kiểm tra riêng:
+Inspect separately:
 
 ~~~bash
 kubectl -n production get serviceaccount <sa-name>
@@ -1601,78 +1601,78 @@ kubectl -n production get rolebindings,roles
 kubectl auth can-i get secrets -n production
 ~~~
 
-Lệnh **kubectl auth can-i** không dùng **--as** thì kiểm tra danh tính hiện tại của người chạy, **không tự kiểm tra ServiceAccount trong Pod**. Kiểm tra identity khác cần impersonation permission hoặc một access review có thẩm quyền.
+Running `kubectl auth can-i` without `--as` checks the caller's own identity, **not the Pod's `ServiceAccount`**. Checking another identity requires impersonation permissions or an authorized access review.
 
-### 20.2. PSA không kiểm soát network egress
+### 20.2. PSA Does Not Control Network Egress
 
-Restricted không tạo NetworkPolicy, không chặn truy cập internet hay database, không cấp mTLS. Muốn giới hạn egress:
+`Restricted` creates no `NetworkPolicy`, blocks neither internet nor database access, and provides no mTLS. To restrict egress:
 
-- Định nghĩa NetworkPolicy theo CNI được triển khai.
-- Kiểm tra namespace/service selectors.
-- Đảm bảo DNS và các endpoints bắt buộc vẫn được phép.
-- Dùng TLS và service identity thực.
-- Bổ sung cloud firewall/egress gateway khi mô hình yêu cầu.
+- Define `NetworkPolicy` objects supported by your deployed CNI.
+- Verify namespace/service selectors.
+- Ensure DNS and required endpoints remain permitted.
+- Use TLS and real service identities.
+- Add cloud firewalls or egress gateways where required by architecture.
 
-**NetworkPolicy chỉ có hiệu lực đúng nếu plugin dataplane hỗ trợ triển khai policy**. Không suy một namespace enforce=restricted đã được network isolation.
+**`NetworkPolicy` only enforces rules if the dataplane CNI plugin implements them.** Never assume an `enforce=restricted` namespace is network-isolated.
 
-### 20.3. PSA không bảo đảm Secret an toàn trong runtime
+### 20.3. PSA Does Not Protect Secrets at Runtime
 
-Pod đạt restricted vẫn có thể mount Secret, projected serviceAccountToken và config files. Người có quyền exec/debug vào container hoặc code bị compromise vẫn có thể đọc dữ liệu trong phạm vi quyền filesystem.
+A `restricted`-compliant Pod can still mount Secrets, projected `serviceAccountToken`s, and config files. Users with `exec`/debug access or compromised app code can read whatever is accessible via filesystem permissions.
 
-Cần:
+Still needed:
 
-- RBAC/namespace separation cho Secret và Pod creation.
-- Không in secrets vào logs/traces.
-- Encryption at rest/secret manager/rotation.
-- Không cho sidecar không cần thiết mount token/Secret.
-- Token audience, TTL, ServiceAccount RBAC tối thiểu.
-- Kiểm soát quyền exec/port-forward/ephemeralcontainers.
+- RBAC and namespace separation for Secrets and Pod creation.
+- Never printing secrets to logs/traces.
+- Encryption at rest, secret managers, and rotation.
+- Preventing unnecessary sidecars from mounting tokens/Secrets.
+- Token audience scoping, TTLs, and least-privilege `ServiceAccount` RBAC.
+- Tight controls on `exec`, `port-forward`, and `ephemeralcontainers`.
 
-### 20.4. PSA không validate image provenance
+### 20.4. PSA Does Not Validate Image Provenance
 
-Một Pod dùng image chứa lỗ hổng vẫn có thể qua PSA nếu PodSpec đạt restricted. Thêm:
+A Pod using a vulnerable image still passes PSA if its `PodSpec` meets `restricted`. Add:
 
-- Image registry allowlist.
-- Pin digest và signed provenance khi policy yêu cầu.
-- Vulnerability scanning/SBOM.
+- Image registry allowlists.
+- Digest pinning and signed provenance per policy.
+- Vulnerability scanning and SBOMs.
 - Runtime monitoring.
-- Admission policy về image/security patches.
-- Patching Dockerfile và dependencies Java.
+- Admission policies covering image/security patch compliance.
+- Regular patching of Dockerfiles and Java dependencies.
 
-### 20.5. PSA không thay thế backup hoặc isolation ở storage
+### 20.5. PSA Does Not Replace Backups or Storage Isolation
 
-Restricted cho phép một số volume types như **PVC**. Nhưng nó không ngăn:
+`Restricted` permits volume types like **PVC**, yet it does not prevent:
 
-- Xóa nhầm tệp trong PVC.
-- Database corruption do hai writers.
-- Pod không đọc được dữ liệu sau khi chạy non-root.
-- Storage backend mất dữ liệu.
-- CSI driver thiếu quyền hoặc mount sai.
+- Accidental file deletion inside a PVC.
+- Database corruption caused by dual writers.
+- Pods failing to read data after switching to non-root.
+- Storage backend data loss.
+- CSI driver permission gaps or mis-mounts.
 
-Với stateful workloads, phải có backup/restore, CSI/PV topology, read/write permissions và application recovery riêng.
+For stateful workloads, maintain separate backup/restore procedures, CSI/PV topology, read/write permissions, and application recovery plans.
 
-## 21. Tích hợp kiểm tra PSA vào CI/CD và GitOps
+## 21. Integrating PSA Checks into CI/CD and GitOps
 
-### 21.1. Validate trong pipeline trước khi rollout
+### 21.1. Validate in the Pipeline Before Rollout
 
-Một pipeline có thể thực hiện:
+A pipeline can execute:
 
 ~~~text
 Pull Request / Helm values / Kustomize overlays
-  -> Render tất cả Pod templates
-  -> Kiểm tra fields restricted theo version mục tiêu
-  -> Server-side dry-run trong staging có PSA labels phù hợp
+  -> Render all Pod templates
+  -> Validate restricted fields against target version
+  -> Server-side dry-run in staging with matching PSA labels
   -> Review warnings
-  -> Deploy canary và quan sát readiness
+  -> Deploy canary and observe readiness
   -> Approve production rollout
-  -> Kiểm tra ReplicaSet/Job Events và SLO
+  -> Monitor ReplicaSet/Job Events and SLOs
 ~~~
 
-Nếu source là Helm chart, cần render các Pod templates mà chart thực sự tạo với **values của từng environment**, không chỉ lint file Deployment base. Sidecar injectors và controllers có thể thêm containers vào lúc admission; kiểm tra deployment trên cluster vẫn cần thiết.
+When using Helm charts, render the actual Pod templates generated with **each environment's values**, rather than only linting a base Deployment file. Sidecar injectors and controllers may also add containers at admission, so cluster-level verification remains essential.
 
-### 21.2. Warnings là tín hiệu, không phải test pass/fail phổ quát
+### 21.2. Warnings Are Signals, Not a Universal Pass/Fail Gate
 
-Ví dụ staging dùng:
+Suppose staging uses:
 
 ~~~text
 enforce=baseline
@@ -1680,280 +1680,279 @@ warn=restricted
 audit=restricted
 ~~~
 
-Server dry-run của Pod legacy có thể thành công về exit code **nhưng hiển thị warning**. Nếu CI/CD muốn chặn merge do chưa đạt restricted, phải có **quy tắc đánh giá warning hoặc policy validation riêng** được kiểm thử, không suy exit code 0 nghĩa compliant.
+A server dry-run of a legacy Pod can exit `0` **while still emitting warnings**. If CI/CD must fail merges that are not `restricted`-compliant, configure **explicit warning evaluation or separate policy validation tests** rather than treating exit code `0` as full compliance.
 
-Khi pipeline đẩy tới production **enforce=restricted**, những Pod specs còn warnings có thể bị từ chối tại bước controller tạo Pod. Cần kiểm soát consistency của namespace labels/version giữa các môi trường.
+When the pipeline promotes to production with **enforce=restricted**, Pod specs still carrying warnings will be rejected when controllers spawn Pods. Keep namespace labels/versions aligned across environments.
 
-### 21.3. GitOps quản lý namespace labels
+### 21.3. Managing Namespace Labels via GitOps
 
-Khi platform quản lý namespace labels qua GitOps:
+When a platform manages namespace labels through GitOps:
 
-- Thay labels bằng pull request có người review.
-- Ghi scope namespaces/teams, version và lý do tăng mức policy.
-- Chạy báo cáo violations hiện tại.
-- Thử ở môi trường canary.
-- Phê duyệt cửa sổ rollout nếu có Pod churn.
-- Giám sát sự cố và có commit rollback được review.
-- Tránh patch namespace bằng tay gây **configuration drift** hoặc bị reconciler đảo ngược.
+- Modify labels via peer-reviewed pull requests.
+- Document namespace/team scope, target version, and rationale for tightening policy.
+- Generate a report of active violations first.
+- Validate in a canary environment.
+- Approve a rollout window if Pod churn is expected.
+- Monitor incidents and maintain a reviewed rollback commit.
+- Avoid manual namespace patches that cause **configuration drift** or get reverted by the reconciler.
 
-**Nhãn namespace là một phần của desired state**; không nên để hai controllers sở hữu cùng labels mà không có ranh giới rõ.
+**Namespace labels are part of desired state**; avoid having two controllers manage the same labels without clear boundaries.
 
-### 21.4. Đừng quên charts do bên thứ ba quản lý
+### 21.4. Do Not Overlook Third-Party Charts
 
-Một Helm chart của vendor có thể tự tạo:
+A vendor Helm chart may generate:
 
-- initContainer chạy root để set permissions.
-- hostPath logs directory.
-- DaemonSet dùng hostNetwork hoặc hostPID.
-- PodSecurityContext bị ghi đè bởi values.
-- Post-install/upgrade Job không đạt restricted.
-- Ephemeral debug behavior cần quyền riêng.
+- An `initContainer` running as root to adjust permissions.
+- A `hostPath` logs directory.
+- A DaemonSet using `hostNetwork` or `hostPID`.
+- A `PodSecurityContext` overridden via values.
+- A post-install/upgrade Job failing `restricted`.
+- Ephemeral debug workflows needing special rights.
 
-Nâng policy có thể làm **Helm release có resources tạo thành công nhưng hooks/Pods fail**. Đọc toàn bộ rendered manifests, release status, controller Events và owner của vendor chart.
+Raising policy can leave a **Helm release whose top-level resources exist while hooks/Pods fail**. Inspect all rendered manifests, release status, controller Events, and vendor chart ownership.
 
-### 21.5. Regression test theo modes
+### 21.5. Regression Testing Across Modes
 
-Một bộ tests hiệu quả cần gồm:
+An effective test suite covers:
 
-| Trường hợp | enforce=baseline | warn=restricted | enforce=restricted |
+| Scenario | enforce=baseline | warn=restricted | enforce=restricted |
 | --- | --- | --- | --- |
-| Pod Linux đã hardened đúng | Cho phép theo PSA | Không có restricted warning | Cho phép theo PSA |
-| Pod thiếu seccomp/drop ALL/non-root | Có thể cho phép | Cảnh báo | Từ chối |
-| Pod có privileged=true | Từ chối | Cảnh báo theo policy | Từ chối |
-| Pod dùng hostPath | Từ chối | Cảnh báo theo policy | Từ chối |
-| Pod đã tồn tại trước nâng policy | Không bị tự xóa | Có thể có đánh giá khi update | Không tự evict chỉ vì nhãn đổi |
-| Deployment template thiếu fields | Deployment có thể được nhận | Warn/audit template nếu hỗ trợ | Pod mới do controller tạo bị chặn |
-| Pod dùng ServiceAccount quá quyền | PSA không đánh giá RBAC | Không tự cảnh báo quyền API | Vẫn có thể qua PSA nếu spec đạt |
+| Properly hardened Linux Pod | Allowed by PSA | No restricted warning | Allowed by PSA |
+| Pod missing seccomp/drop ALL/non-root | May be allowed | Warning | Rejected |
+| Pod with `privileged=true` | Rejected | Warning per policy | Rejected |
+| Pod using `hostPath` | Rejected | Warning per policy | Rejected |
+| Pod created before policy bump | Not automatically deleted | May be evaluated on updates | Not evicted solely by label change |
+| Deployment template missing fields | Deployment may be accepted | Warn/audit template if supported | New Pods spawned by controller are blocked |
+| Pod using overly broad `ServiceAccount` | PSA ignores RBAC | Does not warn on API rights | Can pass PSA if spec complies |
 
-Mọi kết quả là **kỳ vọng theo policy semantics**, không thay thế thực thi test trên cluster có thể có admission plugins và exemptions khác.
+All outcomes reflect **expected policy semantics** and do not replace running tests against real clusters that may have additional admission plugins and exemptions.
 
-## 22. Mô phỏng sự cố sau một policy rollout
+## 22. Incident Simulation After a Policy Rollout
 
-Giả sử namespace **payments** được nâng:
+Suppose the **payments** namespace is upgraded:
 
 ~~~text
-Trước:
+Before:
   enforce=baseline
   audit=restricted
   warn=restricted
 
-Sau:
+After:
   enforce=restricted
 
 Deployment payment-api:
   replicas=4
-  Pod template cũ:
+  Legacy Pod template:
     runAsNonRoot: unset
     seccompProfile: unset
     capabilities.drop: unset
 ~~~
 
-### 22.1. Timeline sự cố
+### 22.1. Incident Timeline
 
 ~~~text
-09:00: Platform thay namespace enforce sang restricted
-09:10: CI/CD rollout payment-api image mới
-09:11: API Server nhận Deployment spec
-09:12: ReplicaSet controller cố tạo Pods mới
-09:12: Pod create bị deny do restricted violations
-09:13: Deployment availableReplicas không hội tụ
-09:15: On-call thấy Service có ít endpoints Ready
+09:00: Platform changes namespace enforce to restricted
+09:10: CI/CD rolls out new payment-api image
+09:11: API Server accepts Deployment spec
+09:12: ReplicaSet controller attempts to create new Pods
+09:12: Pod create denied due to restricted violations
+09:13: Deployment availableReplicas fails to converge
+09:15: On-call observes fewer Ready endpoints on Service
 ~~~
 
-Các thời điểm chỉ minh họa. Kubernetes có thể tạo/reconcile theo nhịp khác và Deployment có thể vẫn giữ Pods cũ.
+Timestamps are illustrative. Kubernetes may reconcile on different intervals, and the Deployment may retain its older Pods.
 
-### 22.2. Cách phản ứng hợp lý
+### 22.2. Appropriate Incident Response
 
-1. Ghi lại **namespace labels và version** đã được đổi.
-2. Đọc **ReplicaSet FailedCreate/PodSecurity violations**, không chỉ nhìn Pod Pending.
-3. Xác định **Pod template** đang được deploy, bao gồm sidecars/init.
-4. Kiểm tra warning/audit restricted từ trước, xem vấn đề đã biết nhưng chưa được sửa.
-5. Sửa securityContext trong source manifests hoặc rollback ứng dụng sang phiên bản đã tuân thủ.
-6. Server dry-run trong namespace staging tương ứng.
-7. Rollout canary, kiểm tra Ready/SLO.
-8. Nếu mức độ ảnh hưởng nghiêm trọng và cần hạ enforce tạm, yêu cầu platform/security approval, có thời hạn và audit.
-9. Rà soát quy trình chuyển policy để không lặp lại.
+1. Record which **namespace labels and versions** changed.
+2. Read **ReplicaSet `FailedCreate`/PodSecurity violations** rather than looking only for Pending Pods.
+3. Inspect the **Pod template** being rolled out, including sidecars and init containers.
+4. Review prior `warn`/`audit` `restricted` signals to see known unresolved issues.
+5. Fix `securityContext` in source manifests or roll back the application to an already compliant version.
+6. Verify with server dry-run in the matching staging namespace.
+7. Roll out via canary and check Ready state/SLOs.
+8. If impact is severe and temporary `enforce` downgrade is necessary, require platform/security approval with an expiration window and audit trail.
+9. Review the policy transition process to prevent recurrence.
 
-**Không mặc định xóa Pods cũ ngay**: chúng có thể là những replicas cuối cùng còn Ready trong khi Pods mới bị chặn. Không dùng node autoscaling để giải quyết admission failure.
+**Never reflexively delete old Pods**: they may be the last Ready replicas while new Pods remain blocked. Never use node autoscaling to solve an admission failure.
 
-### 22.3. Sau sự cố
+### 22.3. Post-Incident Review
 
-Thực hiện postmortem về:
+Conduct a postmortem examining:
 
-- Vì sao warn/audit restricted chưa được xử lý trước khi enforce?
-- Có thiếu rendered manifests của initContainer/sidecar hoặc hook Jobs không?
-- CI/CD có coi warning như thành công tuyệt đối không?
-- Namespace labels/version có được kiểm soát qua GitOps?
-- Có cảnh báo ReplicaSet FailedCreate/PSA rejection không?
-- Có quy trình canary namespace và rollback rõ không?
-- Ứng dụng Java đã sẵn sàng non-root, seccomp và filesystem permissions chưa?
+- Why were `warn`/`audit` `restricted` violations left unresolved before raising `enforce`?
+- Were rendered manifests for `initContainer`/sidecars or hook Jobs missed?
+- Did CI/CD treat exit code `0` with warnings as full compliance?
+- Are namespace labels/versions governed through GitOps?
+- Are alerts wired for ReplicaSet `FailedCreate` and PSA rejections?
+- Is there a clear canary namespace and rollback procedure?
+- Are Java apps verified for non-root, seccomp, and filesystem permissions?
 
-**Thành công phải được đo ở ứng dụng Ready và SLO, không chỉ ở việc nhãn restricted đã xuất hiện.**
+**Success is measured by Ready applications and SLOs, not merely the presence of the `restricted` label.**
 
-## 23. Checklist áp dụng Pod Security Admission an toàn
+## 23. Checklist for Safe Pod Security Admission Adoption
 
-### Xác nhận nền tảng và chính sách
+### Confirm Platform and Policy Baseline
 
-- [ ] Cluster/API server đang dùng Kubernetes version nào và **PodSecurity admission plugin** có được bật không?
-- [ ] Pod Security Standards của phiên bản đó có những yêu cầu khác biệt nào?
-- [ ] Đã biết **defaults** khi namespace thiếu PSA labels chưa?
-- [ ] Có namespace/user/RuntimeClass **exemptions** nào cần kiểm kê?
-- [ ] Có admission webhook, image policy, ResourceQuota, LimitRange hay policy engine khác đang áp dụng không?
-- [ ] Ai có quyền **patch namespaces** và ai phê duyệt thay PSA labels?
-- [ ] Namespace có owner và danh sách workloads rõ ràng không?
-- [ ] Version labels đang dùng **latest** hay minor version đã kiểm thử?
-- [ ] Chính sách Windows/Linux và RuntimeClass đã được phân tích riêng chưa?
+- [ ] Which Kubernetes version do the cluster and API server run, and is the **PodSecurity admission plugin** enabled?
+- [ ] What unique **Pod Security Standards** requirements apply to that version?
+- [ ] Are **defaults** known for namespaces lacking PSA labels?
+- [ ] Have all namespace/user/`RuntimeClass` **exemptions** been inventoried?
+- [ ] Are other admission webhooks, image policies, `ResourceQuota`, `LimitRange`, or policy engines active?
+- [ ] Who holds **`patch namespaces`** permission and who approves PSA label changes?
+- [ ] Does each namespace have clear ownership and workload inventories?
+- [ ] Are version labels set to **`latest`** or a tested minor version?
+- [ ] Have Windows vs. Linux and `RuntimeClass` policies been analyzed separately?
 
-### Thiết kế ba chế độ
+### Design the Three Modes
 
-- [ ] **enforce** phản ánh mức tối thiểu hiện có thể áp dụng mà không gây downtime ngoài dự kiến?
-- [ ] Đã đặt **warn=restricted** để người triển khai thấy lỗi sớm?
-- [ ] Đã đặt **audit=restricted** và xác minh audit sink thực sự ghi được events?
-- [ ] Có dashboard hoặc report violation theo namespace/owner/template không?
-- [ ] Có kế hoạch sửa violations trước khi nâng enforce không?
-- [ ] Có kế hoạch canary namespace và rollback labels có phê duyệt không?
-- [ ] Đã kiểm thử việc thay **-version** trong giai đoạn Kubernetes upgrade chưa?
-- [ ] Không nhầm warning-only với enforcement thực tế?
+- [ ] Does **enforce** reflect the strongest level currently safe without unintended downtime?
+- [ ] Is **warn=restricted** enabled so deployers see errors early?
+- [ ] Is **audit=restricted** enabled and verified to write events to the audit sink?
+- [ ] Is there a violation dashboard or report broken down by namespace/owner/template?
+- [ ] Is there a remediation plan before raising `enforce`?
+- [ ] Are canary namespace rollout and approved label rollback plans documented?
+- [ ] Have **`-version`** updates been tested for Kubernetes upgrades?
+- [ ] Are warning-only checks clearly distinguished from active enforcement?
 
-### Kiểm tra tất cả Pod templates
+### Audit All Pod Templates
 
-- [ ] Đã kiểm tra Deployment, StatefulSet, Job, CronJob, DaemonSet và standalone Pods?
-- [ ] Mọi **containers**, **initContainers** và debug/ephemeral container workflows được xét?
-- [ ] Đã đặt **runAsNonRoot: true** và loại UID 0 ở nơi restricted yêu cầu?
-- [ ] Đã đặt **allowPrivilegeEscalation: false** đúng container scope?
-- [ ] Đã cấu hình **capabilities.drop: ["ALL"]** và không thêm capabilities trái policy?
-- [ ] **seccompProfile** phù hợp RuntimeDefault/Localhost, không Unconfined?
-- [ ] Không dùng privileged, hostNetwork/hostPID/hostIPC và hostPath ngoài chính sách?
-- [ ] Đã kiểm tra hostPorts, sysctls, procMount, SELinux/AppArmor theo version?
-- [ ] Những volume types được chọn có hợp lệ với restricted?
-- [ ] Không nhầm **readOnlyRootFilesystem** với yêu cầu restricted bắt buộc?
-- [ ] Không nhầm **automountServiceAccountToken=false** với việc đã giải quyết RBAC/Secret safety?
+- [ ] Have Deployment, StatefulSet, Job, CronJob, DaemonSet, and standalone Pods all been checked?
+- [ ] Have all **containers**, **initContainers**, and debug/ephemeral container workflows been reviewed?
+- [ ] Is **runAsNonRoot: true** set and UID `0` removed wherever `restricted` requires it?
+- [ ] Is **allowPrivilegeEscalation: false** set at container scope?
+- [ ] Is **capabilities.drop: ["ALL"]** configured with no disallowed additions?
+- [ ] Is **seccompProfile** set to `RuntimeDefault`/`Localhost` rather than `Unconfined`?
+- [ ] Are `privileged`, `hostNetwork`/`hostPID`/`hostIPC`, and non-compliant `hostPath` avoided?
+- [ ] Have `hostPorts`, `sysctls`, `procMount`, SELinux, and AppArmor been checked against the target version?
+- [ ] Are all chosen volume types permitted under `restricted`?
+- [ ] Is **readOnlyRootFilesystem** understood as extra hardening rather than a `restricted` requirement?
+- [ ] Is **automountServiceAccountToken=false** not mistaken for solving RBAC/Secret security?
 
-### Kiểm tra runtime và khả năng phục vụ
+### Verify Runtime and Serviceability
 
-- [ ] Image Dockerfile/entrypoint chạy non-root mà không cần chown lúc startup?
-- [ ] Java app có writable paths hợp lệ cho **/tmp**, cache, logs và heap dumps?
-- [ ] PersistentVolume/ConfigMap/Secret file permissions phù hợp UID/GID/fsgroup?
-- [ ] Có đủ requests/limits, storage và node capacity, độc lập với PSA?
-- [ ] Readiness/startup probes phản ánh ứng dụng thật sự có thể phục vụ?
-- [ ] Có security review khi cần bind port thấp hoặc quyền node đặc biệt?
-- [ ] Có audit/log redaction để không lộ Secret/token?
-- [ ] Có backup/restore nếu thay ownership trên stateful PVC?
+- [ ] Do image Dockerfiles/entrypoints run non-root without needing `chown` at startup?
+- [ ] Do Java apps have valid writable paths for `/tmp`, caches, logs, and heap dumps?
+- [ ] Do PersistentVolume/ConfigMap/Secret permissions align with UID/GID/`fsGroup`?
+- [ ] Are sufficient resource requests/limits, storage, and node capacity provisioned independently of PSA?
+- [ ] Do readiness/startup probes accurately reflect application readiness?
+- [ ] Has binding low ports or requesting special node permissions undergone security review?
+- [ ] Is audit/log redaction active so Secrets/tokens do not leak?
+- [ ] Are backups/restores planned before altering ownership on stateful PVCs?
 
-### CI/CD, rollout và xử lý sự cố
+### CI/CD, Rollout, and Troubleshooting
 
-- [ ] Manifests/Helm overlays được render theo values của đúng môi trường?
-- [ ] Có **kubectl apply --dry-run=server** trước áp dụng?
-- [ ] CI/CD ghi nhận và phân loại Warning headers?
-- [ ] Không coi Deployment object được tạo là bằng chứng Pods đã qua enforce?
-- [ ] Có theo dõi **ReplicaSet FailedCreate** hoặc Job controller failures?
-- [ ] Có giám sát SLO sau policy rollout và alert khi Ready replicas giảm?
-- [ ] GitOps/source of truth quản lý namespace labels và Pod templates?
-- [ ] Có quyền quay về bản phát hành Pod template compliant trước đó?
-- [ ] Không force delete Pods đang phục vụ cuối cùng hoặc tắt PSA không phê duyệt?
-- [ ] Runbook có phân biệt PSA denial với RBAC, quota, scheduler và kubelet errors?
-- [ ] Exemptions, nếu có, có owner, hạn dùng và bù trừ bảo mật?
-- [ ] Đã kiểm tra cả positive test (Pod compliant được tạo) và negative test (Pod privileged bị chặn) bằng dry-run an toàn?
+- [ ] Are manifests/Helm overlays rendered using environment-specific values?
+- [ ] Does the pipeline run **`kubectl apply --dry-run=server`** before applying?
+- [ ] Does CI/CD capture and triage Warning headers?
+- [ ] Do teams avoid treating Deployment object creation as proof that Pods passed `enforce`?
+- [ ] Are **ReplicaSet `FailedCreate`** and Job controller failures monitored?
+- [ ] Are SLOs and Ready replica drops monitored after policy rollouts?
+- [ ] Does GitOps/source of truth manage namespace labels and Pod templates?
+- [ ] Can teams roll back to a previously compliant Pod template release?
+- [ ] Do runbooks forbid force-deleting the last live Pods or disabling PSA without approval?
+- [ ] Do runbooks separate PSA denials from RBAC, quota, scheduler, and kubelet errors?
+- [ ] Do any exemptions have an owner, expiration date, and compensating security controls?
+- [ ] Have both positive tests (compliant Pod admitted) and negative tests (privileged Pod denied) been verified safely via dry-run?
 
-## 24. Những nhầm lẫn phổ biến cần tránh
+## 24. Common Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “PSA là một sidecar phải cài vào Pod” | PSA là admission plugin ở API server |
-| “PSS và PSA là cùng một khái niệm” | PSS là mức chuẩn; PSA là cơ chế đánh giá/thực thi |
-| “privileged level bật privileged cho mọi container” | PSS privileged là mức không hạn chế theo chuẩn, không tự sửa spec |
-| “baseline giống restricted” | Restricted bổ sung non-root, seccomp, capabilities, privilege escalation và các điều kiện khác |
-| “enforce, warn, audit là ba mức độ bảo mật” | Chúng là ba hành vi; mức là privileged/baseline/restricted |
-| “warn restricted sẽ chặn Pod” | Warn chỉ tạo cảnh báo, không tự từ chối |
-| “audit restricted có nghĩa get events sẽ thấy tất cả vi phạm” | Audit API server khác Kubernetes Event objects |
-| “enforce=baseline thì audit không thể restricted” | Các chế độ có thể dùng các mức riêng |
-| “latest nghĩa dùng chính sách không bao giờ thay đổi” | Latest có thể thay theo API server upgrade |
-| “v1.N là literal hợp lệ trong namespace label” | Phải dùng minor version thật được hỗ trợ |
-| “PSA không có nhãn nghĩa hoàn toàn tắt” | API server có thể dùng plugin defaults |
-| “annotation trên Pod có thể yêu cầu PSA exception” | Exemptions được cấu hình cấp API server |
-| “một exemption chỉ bỏ qua một rule riêng” | Exemptions PSA có thể bỏ qua toàn cơ chế kiểm tra cho request tương ứng |
-| “kube-system luôn phải exempt hoàn toàn” | Tùy platform, cần security review và phân tách system workloads |
-| “PSA có thể tự thêm runAsNonRoot khi thiếu” | PSA validate, không mutate/default các field |
-| “readOnlyRootFilesystem là bắt buộc ở restricted” | Đây là hardening hữu ích nhưng không phải PSS restricted requirement |
-| “automountServiceAccountToken=false là PSS restricted rule” | Đó là kiểm soát credential bổ sung |
-| “CPU requests/limits quyết định restricted pass” | PSS kiểm tra Pod security fields, không phải resource scheduling |
-| “chỉ đặt securityContext cho container chính là đủ” | Init containers/sidecars cũng được xét |
-| “runAsNonRoot=true luôn làm Java app chạy” | Còn image USER, permissions, writable paths, truststore |
-| “drop ALL làm Kubernetes tự cấp NET_BIND_SERVICE” | Capability bổ sung phải rõ và được policy cho phép |
-| “RuntimeDefault seccomp làm ứng dụng không thể bị khai thác” | Chỉ là một lớp hardening |
-| “restricted cấm tất cả volumes” | Restricted cho phép nhiều loại volume an toàn hơn, như PVC/emptyDir/projected |
-| “PSA cũng tự tạo NetworkPolicy” | Networking isolation là cơ chế khác |
-| “restricted đảm bảo images không có CVE” | Cần image scanning/signing và supply chain policy |
-| “Pod đạt restricted đồng nghĩa ServiceAccount không có quyền rộng” | RBAC là lớp khác |
-| “RBAC create pods cho phép bỏ qua PSA” | Authorization thành công vẫn chịu admission |
-| “cluster-admin luôn tự động được exempt PSA” | Chỉ theo exemptions được cấu hình, không suy từ quyền RBAC |
-| “Deployment tạo thành công nghĩa mọi Pods đã hợp lệ” | Controller tạo Pods sau và có thể bị enforce từ chối |
-| “Job object được tạo thì Job Pod sẽ chạy” | Job controller Pod creation có thể bị deny |
-| “PSA sẽ tự xóa mọi Pods cũ khi tăng enforce” | Không có retroactive eviction như vậy |
-| “Pod cũ Running nghĩa policy restricted không hoạt động” | Enforcement ảnh hưởng requests mới, không tự xóa Pod cũ |
-| “Tăng HPA replicas sửa lỗi PodSecurity” | Cần sửa template/admission violation |
-| “Thêm node sửa lỗi PodSecurity” | Node capacity chỉ liên quan scheduling sau admission |
-| “Một warning trong CI nghĩa lệnh apply phải fail” | Warning và exit status không nhất thiết tương đương |
-| “Có quyền sửa namespace thì có thể đổi enforce tùy ý” | Cần governance, approval và audit vì ảnh hưởng nhiều workloads |
-| “Bỏ hostPath trong YAML nhưng dùng PVC là chắc chắn dữ liệu an toàn” | Storage backend, file permissions, backups còn là vấn đề riêng |
-| “PSP có thể dùng y nguyên trên Kubernetes mới” | PSP đã bị loại bỏ từ v1.25; cần migration |
-| “PSS restricted áp mọi field Linux lên Windows như nhau” | Có khác biệt theo OS/phiên bản |
-| “Pod safe dry-run thành công nghĩa runtime chắc chắn Ready” | Dry-run không chạy image, CNI, CSI, JVM |
-| “Tắt PSA là cách nhanh nhất sửa chart cũ” | Làm mất kiểm soát cho nhiều workloads; sửa template và policy có review |
-| “Một Pod không warning bảo đảm đạt toàn bộ bảo mật tổ chức” | PSS chỉ một tập controls; cần defense in depth |
+| "PSA is a sidecar that must be installed into Pods" | PSA is an admission plugin inside the API server |
+| "PSS and PSA are the same thing" | PSS defines the standard levels; PSA is the evaluation/enforcement mechanism |
+| "The privileged level turns on privileged for every container" | PSS `privileged` imposes no PSS restrictions; it does not mutate specs |
+| "baseline is the same as restricted" | `restricted` adds non-root, seccomp, capabilities, privilege escalation, and extra restrictions |
+| "enforce, warn, audit are three security levels" | They are three behaviors; levels are `privileged`/`baseline`/`restricted` |
+| "warn=restricted blocks Pods" | `warn` only emits warnings; it never rejects on its own |
+| "audit=restricted means `get events` shows every violation" | API server audit logs differ from Kubernetes Event objects |
+| "If enforce=baseline, audit cannot be restricted" | Each mode can independently specify a different level |
+| "latest means a policy that never changes" | `latest` tracks changes across API server upgrades |
+| "`v1.N` is a literal valid label value" | You must use a real supported minor version |
+| "No PSA labels means PSA is completely disabled" | The API server may enforce plugin defaults |
+| "A Pod annotation can request a PSA exemption" | Exemptions are configured at the API server plugin level |
+| "An exemption skips only a single rule" | PSA exemptions generally bypass all PSA checks for matching requests |
+| "`kube-system` must always be completely exempt" | Depends on platform; requires security review and system workload separation |
+| "PSA automatically adds `runAsNonRoot` when missing" | PSA validates; it does not mutate/default fields |
+| "`readOnlyRootFilesystem` is mandatory for restricted" | It is useful hardening, not a PSS `restricted` requirement |
+| "`automountServiceAccountToken=false` is a PSS restricted rule" | It is a separate credential control |
+| "CPU requests/limits determine if restricted passes" | PSS checks Pod security fields, not resource scheduling |
+| "Setting `securityContext` on the main container alone is enough" | Init containers and sidecars are checked too |
+| "`runAsNonRoot=true` guarantees a Java app runs" | Also depends on image `USER`, permissions, writable paths, truststore |
+| "`drop ALL` makes Kubernetes auto-add `NET_BIND_SERVICE`" | Any added capability must be explicit and policy-allowed |
+| "`RuntimeDefault` seccomp makes apps unexploitable" | It is only one hardening layer |
+| "restricted forbids all volumes" | `restricted` permits safer volume types like PVC/`emptyDir`/`projected` |
+| "PSA also auto-creates NetworkPolicies" | Network isolation is a separate mechanism |
+| "restricted guarantees images have no CVEs" | Image scanning/signing and supply chain policy are still required |
+| "A restricted-compliant Pod means its `ServiceAccount` lacks broad access" | RBAC is a separate layer |
+| "RBAC `create pods` lets you bypass PSA" | Passed authorization is still subject to admission |
+| "`cluster-admin` is automatically exempt from PSA" | Only via configured exemptions, never inferred from RBAC alone |
+| "Deployment created successfully means all Pods are valid" | Controllers create Pods afterward and can be denied by `enforce` |
+| "Job created means Job Pods will run" | Job controller Pod creation can still be denied |
+| "PSA automatically kills old Pods when raising enforce" | No such retroactive eviction occurs |
+| "Old Running Pods mean restricted is broken" | Enforcement affects new requests, not deleting old Pods |
+| "Scaling HPA replicas fixes PodSecurity errors" | Fix the template or admission violation instead |
+| "Adding nodes fixes PodSecurity errors" | Node capacity only affects scheduling after admission |
+| "A warning in CI means `apply` must fail" | Warnings and command exit status are not inherently coupled |
+| "Having namespace edit rights lets you change enforce freely" | Needs governance, approval, and auditing because many workloads are impacted |
+| "Dropping `hostPath` and using PVC guarantees data safety" | Storage backends, file permissions, and backups remain separate concerns |
+| "Legacy PSP works unchanged on modern Kubernetes" | PSP was removed in v1.25; migration is required |
+| "PSS restricted applies all Linux fields identically to Windows" | Rules vary by OS and Kubernetes version |
+| "Safe Pod dry-run success guarantees Ready runtime" | Dry-run does not execute the image, CNI, CSI, or JVM |
+| "Disabling PSA is the fastest way to fix an old chart" | Drops protections across workloads; fix templates and review policy instead |
+| "Zero warnings guarantees full organizational security compliance" | PSS covers one set of controls; defense in depth is required |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. **Pod Security Standards** khác **Pod Security Admission** như thế nào?
-2. Ba mức PSS là gì? Mức **privileged** có tự bật **securityContext.privileged** không?
-3. Ba chế độ PSA **enforce**, **audit**, **warn** có hành vi gì khi Pod vi phạm?
-4. Vì sao có thể cấu hình cùng lúc **enforce=baseline**, **warn=restricted**, **audit=restricted**?
-5. Sáu namespace labels của PSA gồm những nhãn nào?
-6. **enforce-version: latest** khác **enforce-version: v1.30** như thế nào?
-7. Vì sao nâng Kubernetes minor version cần kiểm tra PSS labels/version?
-8. Khi namespace không có PSA labels, có chắc không có chính sách nào không? Vì sao?
-9. PSA và RBAC hoạt động ở những tầng nào của API server?
-10. PSA có mutate Pod để tự thêm securityContext phù hợp không?
-11. Vì sao **runAsNonRoot: true** chưa bảo đảm image Java chạy thành công?
-12. **runAsUser: 0** có phù hợp restricted Linux không?
-13. Vai trò của **allowPrivilegeEscalation: false** là gì?
-14. Vì sao restricted yêu cầu **drop ALL** Linux capabilities?
-15. Capability nào thường được phép bổ sung lại theo restricted và cần review thêm?
-16. Seccomp **RuntimeDefault**, **Localhost**, **Unconfined** khác nhau thế nào trong PSS?
-17. Vì sao đặt **readOnlyRootFilesystem: true** là hữu ích nhưng không phải điều kiện restricted?
-18. Có cần **automountServiceAccountToken: false** mới đạt PSS restricted không?
-19. Những trường **hostNetwork/hostPID/hostIPC** tạo rủi ro nào?
-20. Vì sao **hostPath** thường không đạt baseline/restricted?
-21. **emptyDir**, **PVC** và **projected volume** có thể dùng với restricted không? Có nghĩa storage tự an toàn không?
-22. Nếu container chính đã hardened nhưng initContainer không drop ALL, chuyện gì có thể xảy ra?
-23. Vì sao một Deployment object có thể được tạo thành công nhưng không tạo được Pod mới?
-24. Bạn sẽ tìm sự kiện **FailedCreate** ở tài nguyên nào nếu Pod chưa tồn tại?
-25. Policy warning trên Deployment template và enforce trên Pod thực tế khác nhau ra sao?
-26. Một Job hoặc CronJob có thể bị ảnh hưởng PSA vào thời điểm nào?
-27. Nếu enforce tăng từ baseline lên restricted, Pod đang chạy có bị xóa tự động không?
-28. Tại sao Pod được tạo thay thế có thể bị chặn dù Pod cũ vẫn Running?
-29. Audit violation có mặc định xuất hiện trong **kubectl get events** không?
-30. Vì sao warning có thể xuất hiện cùng thông báo **created**?
-31. Ba nhóm exemption PSA gồm những gì và ai có quyền cấu hình?
-32. Vì sao không nên dùng một Pod annotation để tự miễn trừ?
-33. Vì sao RuntimeClass exemption cần được giới hạn chặt chẽ?
-34. PodSecurityPolicy cũ còn là API chuẩn trên Kubernetes v1.25 trở lên không?
-35. Với Java image cần ghi **/tmp**, làm sao duy trì root filesystem read-only mà vẫn chạy được?
-36. Khi thấy lỗi **Forbidden: violates PodSecurity**, có nên cấp cluster-admin không?
-37. Nếu Pod đạt PSA nhưng FailedScheduling, cần xem những điều kiện nào?
-38. Nếu Pod qua PSA nhưng CrashLoopBackOff vì Permission denied, cần điều tra gì?
-39. Trong lab, vì sao Pod privileged chỉ được thử bằng **server-side dry-run**?
-40. Vì sao baseline-only dry-run có thể warning nhưng không bị chặn?
-41. Sau khi nâng enforce restricted trong namespace lab, kết quả của cùng baseline-only Pod thay đổi thế nào?
-42. Vì sao **PSA compliant** không đồng nghĩa NetworkPolicy, Secret RBAC và image scanning đều đạt?
-43. Với HPA, vì sao availableReplicas thấp do PSA không được chữa bằng node autoscaling?
-44. Pipeline CI/CD nên xử lý warnings như thế nào trước khi enforce strict ở production?
-45. Khi đổi namespace PSA labels, cần những bước canary/rollback/audit nào?
-46. Tại sao phải kiểm tra **Windows vs Linux** theo policy version?
-47. Khi gặp vi phạm trong namespace hệ thống, vì sao cần namespace isolation/exemption review riêng?
-48. Những điều gì cần gửi security/platform team khi PSA deny một Pod?
-49. Vì sao phiên bản PSS được pin giúp giảm rủi ro rollout nhưng không thay security updates?
-50. Những phương pháp nào giúp kiểm chứng cả Pod phải **được phép** và Pod phải **bị từ chối** mà không tạo workload nguy hiểm thật?
+1. How do **Pod Security Standards** differ from **Pod Security Admission**?
+2. What are the three PSS levels? Does the **privileged** level enable `securityContext.privileged` automatically?
+3. How do the three PSA modes **enforce**, **audit**, and **warn** behave when a Pod violates policy?
+4. Why might you configure **enforce=baseline**, **warn=restricted**, and **audit=restricted** together?
+5. What are the six PSA namespace labels?
+6. How does **enforce-version: latest** differ from **enforce-version: v1.30**?
+7. Why do Kubernetes minor version upgrades require checking PSS labels/versions?
+8. When a namespace has no PSA labels, is no policy guaranteed to apply? Why or why not?
+9. At which layers of the API server do PSA and RBAC operate?
+10. Does PSA mutate Pods to auto-fill missing `securityContext` settings?
+11. Why does **runAsNonRoot: true** alone not guarantee a Java image runs successfully?
+12. Is **runAsUser: 0** allowed under Linux `restricted`?
+13. What is the role of **allowPrivilegeEscalation: false**?
+14. Why does `restricted` require **drop ALL** Linux capabilities?
+15. Which capability is commonly allowed to be added back under `restricted`, and needs extra review?
+16. How do seccomp **RuntimeDefault**, **Localhost**, and **Unconfined** differ under PSS?
+17. Why is **readOnlyRootFilesystem: true** useful yet not a `restricted` requirement?
+18. Is **automountServiceAccountToken: false** required to pass PSS `restricted`?
+19. What risks do **hostNetwork/hostPID/hostIPC** introduce?
+20. Why is **hostPath** generally disallowed by `baseline`/`restricted`?
+21. Can **emptyDir**, **PVC**, and **projected volumes** be used under `restricted`? Does that make storage automatically secure?
+22. If the main container is hardened but an `initContainer` omits `drop ALL`, what can happen?
+23. Why can a Deployment object be created yet produce no new Pods?
+24. On which resource should you look for **FailedCreate** events when no Pod exists?
+25. How do policy warnings on Deployment templates differ from `enforce` on actual Pods?
+26. When can PSA affect a Job or CronJob?
+27. If `enforce` rises from `baseline` to `restricted`, are running Pods deleted automatically?
+28. Why can a replacement Pod be blocked even while the older Pod keeps `Running`?
+29. Do audit violations appear by default in **`kubectl get events`**?
+30. Why can a warning appear alongside a **`created`** message?
+31. What are the three PSA exemption groups and who is authorized to configure them?
+32. Why shouldn't a Pod annotation be used to self-exempt from PSA?
+33. Why must `RuntimeClass` exemptions be tightly restricted?
+34. Is legacy `PodSecurityPolicy` still a standard API in Kubernetes v1.25 and later?
+35. For a Java image needing to write `/tmp`, how can you keep a read-only root filesystem working?
+36. When seeing **Forbidden: violates PodSecurity**, should you grant `cluster-admin`?
+37. If a Pod passes PSA yet hits `FailedScheduling`, what conditions should you inspect?
+38. If a Pod passes PSA yet enters `CrashLoopBackOff` with `Permission denied`, what should you investigate?
+39. In the lab, why is the privileged Pod tested via **server-side dry-run** only?
+40. Why can a baseline-only dry-run emit warnings without being blocked?
+41. After raising `enforce=restricted` in the lab namespace, how does the outcome change for the same baseline-only Pod?
+42. Why does **PSA compliance** not imply NetworkPolicy, Secret RBAC, and image scanning are satisfied?
+43. With HPA, why shouldn't low `availableReplicas` caused by PSA be treated via node autoscaling?
+44. How should a CI/CD pipeline handle warnings before enforcing `restricted` in production?
+45. When changing namespace PSA labels, what canary/rollback/audit steps are needed?
+46. Why must **Windows vs. Linux** differences be checked by policy version?
+47. When encountering violations in system namespaces, why are dedicated namespace isolation and exemption reviews required?
+48. What details should you send to the security/platform team when PSA denies a Pod?
+49. Why do pinned PSS versions reduce rollout risk without replacing security updates?
+50. Which methods let you verify both Pods that **must be allowed** and Pods that **must be rejected** without creating real dangerous workloads?
 
-**Ghi nhớ:** **Pod Security Admission đánh giá PodSpec theo Pod Security Standards**, với ba mức **privileged, baseline, restricted** và ba hành vi **enforce, audit, warn**. **Enforce chặn Pod không tuân thủ; warn báo trước cho người triển khai; audit hỗ trợ quan sát có hệ thống**, và mỗi chế độ có thể dùng level/version riêng qua **namespace labels**. Enforce **không tự xóa Pods cũ** và **không nhất thiết từ chối Deployment object trước khi controller tạo Pod**. Một Pod muốn đạt **restricted Linux** phải cấu hình non-root, privilege escalation, capabilities, seccomp và volumes đúng chuẩn; PSA **không tự sửa manifest** hoặc thay RBAC, NetworkPolicy, image scanning, storage safety. Hãy **warn/audit trước, sửa Pod templates, thử server dry-run, rollout canary, theo dõi FailedCreate/Ready/SLO rồi mới nâng enforce**. Ngoại lệ phải do platform/security review, không chạy Pod privileged thật chỉ để thử chính sách.
-
+**Key Takeaway:** **Pod Security Admission evaluates `PodSpec` against Pod Security Standards**, featuring three levels (**privileged, baseline, restricted**) and three behaviors (**enforce, audit, warn**). **Enforce blocks non-compliant Pods; warn alerts deployers ahead of time; audit supports systematic observability**, with each mode configurable to its own level/version via **namespace labels**. Enforce **does not delete older running Pods** and **does not necessarily reject Deployment objects before controllers create Pods**. To pass **restricted on Linux**, Pods must configure non-root execution, privilege escalation, capabilities, seccomp, and approved volumes properly; PSA **does not auto-mutate manifests** or replace RBAC, NetworkPolicy, image scanning, or storage safety. Always **warn/audit first, fix Pod templates, test with server dry-run, roll out via canary, monitor `FailedCreate`/Ready/SLOs, and only then raise `enforce`**. Exemptions require platform/security review, and real privileged Pods should never be run solely to test policy.

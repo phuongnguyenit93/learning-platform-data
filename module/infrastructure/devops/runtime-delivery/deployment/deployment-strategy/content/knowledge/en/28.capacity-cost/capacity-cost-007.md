@@ -1,191 +1,191 @@
-# Tránh thu hẹp nhóm đối chứng quá sớm làm mất khả năng quay lui
+# Avoiding Prematurely Shrinking the Control Group and Losing Rollback Capability
 
-## 1. Vì sao phải giữ nhóm đối chứng trong suốt quá trình phát hành?
+## 1. Why Must the Control Group Be Retained Throughout the Release?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; and practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud platforms.
 
-Khi triển khai dần một phiên bản mới, nhóm vận hành thường chia traffic thành hai phần:
+When gradually rolling out a new version, operations teams typically split traffic into two parts:
 
-- **Nhóm candidate:** nhận phiên bản mới để kiểm tra hành vi dưới traffic thật nhưng có giới hạn.
-- **Nhóm đối chứng stable/control:** tiếp tục nhận phiên bản đang được xác nhận là ổn định để làm mốc so sánh và duy trì đường quay lui.
+- **Candidate group:** receives the new version to test behavior under live yet bounded traffic.
+- **Stable/control group:** continues receiving the verified stable version as a comparison baseline and to preserve a rollback path.
 
-Nếu chuyển quá nhiều traffic sang candidate hoặc thu nhỏ nhóm stable quá sớm, hệ thống có thể mất hai khả năng quan trọng:
+If too much traffic shifts to the candidate or the stable pool is shrunk too early, the system can lose two critical capabilities:
 
-1. **Mất khả năng đánh giá:** nhóm đối chứng còn quá ít request hoặc không còn đại diện cho traffic thật. Khi đó, so sánh error rate, latency và business outcome giữa hai phiên bản trở nên thiếu tin cậy.
-2. **Mất khả năng phục hồi nhanh:** pool stable bị scale down hoặc terminate quá sớm. Nếu candidate gặp lỗi, route có thể chuyển về stable nhưng stable không còn đủ capacity; phải khởi động lại instance, scale up hoặc dựng lại máy, làm tăng thời gian phục hồi.
+1. **Loss of evaluation capability:** the control group retains too few requests or is no longer representative of real traffic. Comparing error rates, latency, and business outcomes between the two versions becomes unreliable.
+2. **Loss of fast recovery capability:** the stable pool is scaled down or terminated too soon. If the candidate fails, routing can switch back to stable, yet stable lacks sufficient capacity; instances must be restarted, scaled up, or reprovisioned, lengthening recovery time.
 
-Hai rủi ro này liên quan nhưng khác nhau. Nhóm đối chứng về mặt thống kê cần đủ mẫu và đại diện để so sánh. Pool stable về mặt vận hành cần đủ instance, capacity, artifact, cấu hình và trạng thái để nhận traffic khi rollback. Có thể giữ traffic control ở mức nhỏ nhưng vẫn duy trì warm capacity dự phòng; cũng có thể giữ nhiều VM stable nhưng không còn đủ request control để đánh giá thống kê. Thiết kế release phải quản lý cả hai.
+These two risks are related yet distinct. Statistically, the control cohort needs sufficient samples and representativeness for comparison. Operationally, the stable capacity pool needs sufficient instances, capacity, artifacts, configuration, and state to absorb traffic on rollback. You can keep control traffic small while still holding warm standby capacity; conversely, you can keep many stable VMs yet lack enough control requests for statistical comparison. Release design must manage both.
 
-**Không thu hẹp nhóm đối chứng chỉ vì candidate đã chạy được một khoảng thời gian hoặc vì chi phí overlap đang tăng.** Chỉ giảm nhóm stable khi đã đạt điều kiện về bằng chứng, độ ổn định, khả năng rollback và chi phí rủi ro chấp nhận được.
+**Do not shrink the control group merely because the candidate has been running for some time or because overlap costs are rising.** Reduce the stable pool only after meeting criteria for evidence, stability, rollback readiness, and acceptable risk cost.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt control cohort dùng để so sánh với stable capacity pool dùng để rollback.
-2. Giải thích hậu quả khi giảm traffic control hoặc scale down stable quá sớm.
-3. Xác định minimum sample, observation window và segment cần giữ.
-4. Thiết kế traffic split có tính đại diện và tránh contamination.
-5. Duy trì capacity stable đủ để nhận traffic khi rollback.
-6. Chọn điều kiện promote, pause, abort và đóng rollback window.
-7. Tính chi phí overlap so với rủi ro phục hồi chậm.
-8. Áp dụng nguyên tắc cho Canary, Blue-Green, Rolling Update, VM fleet và Serverless.
-9. Viết runbook giữ nhóm đối chứng và xác minh rollback readiness.
+1. Distinguish the control cohort used for comparison from the stable capacity pool used for rollback.
+2. Explain the consequences of reducing control traffic or scaling down stable prematurely.
+3. Determine minimum samples, observation windows, and segments to retain.
+4. Design representative traffic splits and avoid contamination.
+5. Maintain stable capacity sufficient to absorb traffic during a rollback.
+6. Define separate conditions for promote, pause, abort, and closing the rollback window.
+7. Weigh overlap cost against the risk of slow recovery.
+8. Apply these principles to Canary, Blue-Green, Rolling Update, VM fleets, and Serverless.
+9. Write a runbook for retaining the control group and verifying rollback readiness.
 
-## 2. Hai ý nghĩa của nhóm đối chứng cần quản lý riêng
+## 2. Two Aspects of the Control Group That Must Be Managed Separately
 
-### 2.1. Control cohort để đo lường
+### 2.1. Control Cohort for Measurement
 
-Control cohort là tập request, user, tenant, region hoặc transaction tiếp tục đi qua phiên bản stable trong khi candidate được thử nghiệm. Nhóm này cung cấp baseline cùng thời điểm để trả lời:
+The control cohort is the set of requests, users, tenants, regions, or transactions that continue routing through the stable version while the candidate is tested. This group provides a contemporaneous baseline to answer:
 
-- Candidate có làm tăng error rate không?
-- Latency có xấu hơn stable không?
-- Tỷ lệ hoàn tất nghiệp vụ có giảm không?
-- Tác động có chỉ xuất hiện ở một route, tenant hoặc khu vực không?
-- Một thay đổi có cải thiện chỉ số hay chỉ trùng với biến động traffic?
+- Does the candidate increase error rates?
+- Is latency worse than stable?
+- Does business completion rate drop?
+- Does an impact appear only on a specific route, tenant, or region?
+- Did a change improve metrics, or did it simply coincide with traffic fluctuations?
 
-Control cohort cần được chọn theo cách có thể so sánh. Nếu candidate nhận toàn request đơn giản còn stable nhận request phức tạp, kết quả so sánh sẽ sai lệch.
+The control cohort must be selected so that comparisons remain valid. If the candidate receives only simple requests while stable receives complex requests, comparison results will be skewed.
 
-### 2.2. Stable capacity pool để phục hồi
+### 2.2. Stable Capacity Pool for Recovery
 
-Stable capacity pool là các Pod, VM, function version, container instance hoặc backend thuộc phiên bản trước, có thể phục vụ lại traffic khi candidate cần bị rút khỏi production.
+The stable capacity pool consists of Pods, VMs, function versions, container instances, or backends belonging to the prior version that can serve traffic again if the candidate must be pulled from production.
 
-Pool này cần:
+This pool needs:
 
-- Artifact cũ còn tồn tại và có thể khởi động.
-- Cấu hình và secret reference còn hợp lệ.
-- Health check đạt.
-- Đủ replica hoặc có thể scale lên trong thời gian RTO cho phép.
-- Database, event, session và cache vẫn tương thích.
-- Route hoặc alias có thể chuyển về.
-- Có dashboard và log phân biệt stable với candidate.
+- Old artifacts still available and launchable.
+- Valid configurations and secret references.
+- Passing health checks.
+- Sufficient replicas, or ability to scale up within the allowed RTO.
+- Compatible databases, events, sessions, and caches.
+- Routes or aliases that can switch back.
+- Dashboards and logs distinguishing stable from candidate.
 
-Một pool chỉ còn tồn tại trên manifest nhưng không còn instance đang chạy chưa chắc đáp ứng yêu cầu rollback nhanh. Nếu cần provisioning 10 phút, tải image 3 phút và warm-up 2 phút, thời gian phục hồi không thể được xem là tức thời.
+A pool that exists only in manifests with no running instances cannot be assumed to support fast rollback. If provisioning takes 10 minutes, pulling images takes 3 minutes, and warm-up takes 2 minutes, recovery time cannot be considered instantaneous.
 
-### 2.3. Vì sao không thể dùng một tỷ lệ traffic làm đại diện cho cả hai?
+### 2.3. Why Cannot One Traffic Ratio Represent Both?
 
-Ví dụ, candidate nhận 90% traffic và stable nhận 10%. Tỷ lệ 10% có thể đủ để giữ một nhóm so sánh nếu traffic rất lớn, nhưng không đủ để giữ capacity phục vụ 100% traffic khi candidate lỗi.
+For example, the candidate receives 90% of traffic and stable receives 10%. That 10% share may suffice for a comparison cohort if total traffic is huge, yet fail to provide enough capacity to serve 100% of traffic if the candidate breaks.
 
-Ngược lại, stable có thể được giữ 6 VM sẵn sàng nhưng chỉ nhận 1% traffic. Pool có thể đủ capacity để rollback, nhưng nhóm đối chứng 1% có thể không đủ sample cho một business metric hiếm.
+Conversely, stable may keep 6 ready VMs while receiving only 1% of traffic. The pool may have enough capacity for rollback, yet the 1% control cohort may lack sufficient samples for a rare business metric.
 
-Do đó cần đặt hai ngưỡng riêng:
+Therefore, set two separate thresholds:
 
-- **Minimum control sample:** số request/transaction hoặc thời gian tối thiểu để so sánh đáng tin cậy.
-- **Minimum rollback capacity:** lượng capacity stable phải còn sẵn sàng hoặc có thể khôi phục trong RTO.
+- **Minimum control sample:** minimum requests/transactions or duration needed for reliable comparison.
+- **Minimum rollback capacity:** stable capacity that must stay ready or be recoverable within RTO.
 
-Không gộp hai ngưỡng thành một tỷ lệ phần trăm duy nhất.
+Do not collapse both thresholds into a single percentage.
 
-## 3. Hậu quả khi thu hẹp control group quá sớm
+## 3. Consequences of Shrinking the Control Group Too Early
 
-### 3.1. Mất độ tin cậy của phép so sánh
+### 3.1. Loss of Comparison Reliability
 
-Khi stable nhận quá ít traffic:
+When stable receives too little traffic:
 
-- Số request trong nhóm control giảm.
-- Tỷ lệ lỗi có độ bất định cao.
-- Một vài request lỗi có thể làm tỷ lệ tăng đột biến.
-- Business conversion hiếm có thể không xuất hiện trong cửa sổ quan sát.
-- Khó phân biệt regression thật với nhiễu ngẫu nhiên.
-- So sánh theo route, region hoặc tenant không còn đủ mẫu.
+- Request volume in the control cohort drops.
+- Error rates have high uncertainty.
+- A handful of failed requests can make rates spike dramatically.
+- Rare business conversions may not appear within the observation window.
+- Real regressions become hard to distinguish from random noise.
+- Per-route, per-region, or per-tenant comparisons lack sufficient samples.
 
-Candidate có 0 lỗi trong 100 request chưa chứng minh rằng tỷ lệ lỗi thực sự thấp. Nếu stable cũng chỉ có 100 request, việc hai nhóm cùng không thấy lỗi không phải bằng chứng mạnh rằng candidate an toàn.
+Zero errors out of 100 requests on the candidate does not prove the true error rate is low. If stable also has only 100 requests, seeing zero errors in both groups is not strong evidence that the candidate is safe.
 
-### 3.2. Mất baseline đồng thời
+### 3.2. Loss of Contemporaneous Baseline
 
-Dùng số liệu stable từ tuần trước làm baseline có thể không phù hợp nếu traffic, campaign, ngày trong tuần, khu vực hoặc dependency đã thay đổi.
+Using last week's stable metrics as a baseline may fail if traffic, campaigns, day of week, regions, or dependencies have changed.
 
-Control group chạy đồng thời giúp giảm ảnh hưởng của:
+A live concurrent control group reduces the confounding effects of:
 
-- Thay đổi traffic theo giờ.
-- Sự kiện marketing hoặc mùa vụ.
-- Biến động dependency.
-- Thay đổi hành vi người dùng.
-- Tác động của một incident khác.
+- Hourly traffic shifts.
+- Marketing events or seasonality.
+- Dependency fluctuations.
+- Changes in user behavior.
+- Impact from another concurrent incident.
 
-Nếu bỏ control group quá sớm, nhóm phát hành phải dựa vào baseline lịch sử hoặc synthetic test. Các nguồn này vẫn hữu ích nhưng không thay thế hoàn toàn phép so sánh cùng thời điểm.
+Dropping the control group too early forces the release team to fall back on historical baselines or synthetic tests. Those remain useful, yet cannot fully replace simultaneous comparison.
 
-### 3.3. Mất khả năng phát hiện regression theo phân khúc
+### 3.3. Loss of Ability to Detect Segment-Level Regressions
 
-Candidate có thể hoạt động tốt ở phần lớn traffic nhưng lỗi với:
+The candidate may behave fine on most traffic while failing on:
 
-- Tenant lớn.
-- Một region hoặc availability zone.
-- Một API route ít phổ biến.
-- User có session cũ.
-- Request có payload lớn.
-- Một loại payment hoặc workflow hiếm.
+- Large tenants.
+- A specific region or availability zone.
+- An infrequent API route.
+- Users with older sessions.
+- Large payloads.
+- A rare payment method or workflow.
 
-Khi control group quá nhỏ hoặc bị phân bổ lệch, phân tích theo segment không đủ mẫu. Tổng metric toàn hệ thống có thể che khuất regression cục bộ.
+When the control group is too small or skewed, segment-level analysis lacks samples. Global aggregate metrics can mask localized regressions.
 
-### 3.4. Mất khả năng rollback nhanh
+### 3.4. Loss of Fast Rollback Capability
 
-Nếu stable pool bị thu hẹp cùng lúc với traffic control:
+If the stable pool is shrunk alongside control traffic:
 
-- Backend cũ có thể không đủ replica.
-- Autoscaler có thể cần thời gian để scale up.
-- Node hoặc VM quota có thể không còn.
-- Image cũ có thể đã bị xóa khỏi registry.
-- Function version cũ có thể không còn provisioned capacity.
-- Connection pool hoặc cache warm-up cần khởi tạo lại.
-- Route rollback có thể thành công nhưng backend không chịu được tải.
+- Old backends may lack sufficient replicas.
+- The autoscaler may take time to scale up.
+- Node or VM quotas may no longer be available.
+- Old images may have been pruned from the registry.
+- Old function versions may lack provisioned capacity.
+- Connection pools or cache warm-up must be reinitialized.
+- A route rollback may succeed in configuration yet leave the backend unable to absorb the load.
 
-Khi đó rollback chỉ đúng về mặt cấu hình, nhưng không phục hồi được service trong thời gian yêu cầu.
+In that case, rollback succeeds on paper only and fails to restore the service within target time.
 
-## 4. Thiết kế control cohort đại diện
+## 4. Designing a Representative Control Cohort
 
-### 4.1. Randomization và cohort assignment
+### 4.1. Randomization and Cohort Assignment
 
-Nếu có thể, phân bổ request/user vào stable hoặc candidate bằng một cơ chế ổn định và có thể kiểm toán:
+Whenever possible, assign requests/users to stable or candidate via a stable, auditable mechanism:
 
-- Hash theo user hoặc tenant key.
-- Sticky assignment theo session.
-- Routing theo header/cohort.
-- Random assignment tại gateway hoặc experiment platform.
-- Phân bổ theo region/segment khi mục tiêu kiểm thử là regional behavior.
+- Hashing on user or tenant key.
+- Sticky assignment per session.
+- Routing by header/cohort.
+- Random assignment at the gateway or experimentation platform.
+- Allocation by region/segment when the test targets regional behavior.
 
-Cách chọn phụ thuộc kiến trúc và yêu cầu dữ liệu. Cần tránh cùng một user bị chuyển qua lại giữa hai version trong một workflow nếu session hoặc transaction state không tương thích.
+The choice depends on architecture and data requirements. Avoid bouncing the same user back and forth between two versions within one workflow if session or transaction state is incompatible.
 
-### 4.2. Giữ cơ cấu traffic tương đương
+### 4.2. Keeping Traffic Composition Equivalent
 
-Control và candidate nên có phân phối tương tự về:
+Control and candidate should share similar distributions of:
 
-- Route/API operation.
-- Region và zone.
-- Tenant size hoặc tier.
-- Device/client type.
-- Request size.
-- Authentication state.
-- Loại nghiệp vụ.
-- Thời gian trong ngày.
+- Route/API operations.
+- Regions and zones.
+- Tenant sizes or tiers.
+- Device/client types.
+- Request sizes.
+- Authentication states.
+- Business transaction types.
+- Time of day.
 
-Nếu candidate nhận 20% tổng request nhưng chỉ 2% request checkout, không thể dùng metric tổng để kết luận checkout an toàn.
+If the candidate gets 20% of total requests yet only 2% of checkout requests, aggregate metrics cannot prove checkout is safe.
 
-Có thể dùng stratified assignment hoặc phân tích riêng từng segment. Không nên tạo quá nhiều segment nhỏ tới mức mỗi segment không còn đủ sample.
+You can use stratified assignment or analyze each segment separately. Avoid creating so many tiny segments that none retain enough samples.
 
-### 4.3. Tránh contamination
+### 4.3. Avoiding Contamination
 
-Contamination xảy ra khi control và candidate không còn là hai nhóm độc lập hoặc hành vi của một nhóm ảnh hưởng sang nhóm kia.
+Contamination occurs when control and candidate are no longer independent or one group's behavior leaks into the other.
 
-Ví dụ:
+Examples:
 
-- Hai version ghi chung cache key nhưng serialization khác nhau.
-- Candidate thay đổi schema khiến stable đọc dữ liệu khác.
-- User trong control nhận feature flag của candidate.
-- Event do candidate phát được consumer stable xử lý theo logic mới.
-- Hai nhóm dùng chung rate limit hoặc connection pool khiến candidate làm chậm control.
-- Một nhóm tạo side effect làm thay đổi trạng thái nghiệp vụ của nhóm kia.
+- Both versions write to the same cache key with incompatible serialization.
+- Candidate alters schemas in a way that changes what stable reads.
+- Users in control receive candidate feature flags.
+- Events emitted by the candidate are processed by stable consumers using new assumptions.
+- Both groups share a rate limit or connection pool, causing the candidate to slow down control.
+- One group creates side effects that mutate business state for the other.
 
-Trước khi chạy control/candidate song song, cần xác minh database, event, cache, session và shared dependency tương thích. Nếu dùng chung resource, đo cả tác động tổng thể lên dependency.
+Before running control and candidate concurrently, verify compatibility across databases, events, caches, sessions, and shared dependencies. If resources are shared, measure overall dependency impact as well.
 
-### 4.4. Đừng loại bỏ request khó
+### 4.4. Do Not Discard Difficult Requests
 
-Không loại bỏ các request lỗi, timeout hoặc request chậm khỏi phân tích chỉ vì chúng làm candidate trông xấu. Quy tắc lọc dữ liệu phải được xác định trước khi xem kết quả và áp dụng đồng nhất cho hai nhóm.
+Do not filter failed, timed-out, or slow requests out of analysis simply because they make the candidate look worse. Filtering rules must be defined before viewing results and applied identically to both groups.
 
-Nếu loại bỏ bot, test traffic hoặc request không hợp lệ, cần có tiêu chí rõ. Lưu số lượng request bị loại và lý do để tránh chọn lọc kết quả.
+If bots, test traffic, or invalid requests are excluded, define explicit criteria. Log excluded counts and reasons to prevent cherry-picking results.
 
-## 5. Xác định minimum sample và observation window
+## 5. Determining Minimum Sample and Observation Window
 
-### 5.1. Sample count phụ thuộc traffic và tỷ lệ control
+### 5.1. Sample Count Depends on Traffic and Control Ratio
 
-Số request dự kiến trong control cohort có thể ước lượng:
+Expected requests in the control cohort can be estimated as:
 
 ~~~text
 control_samples =
@@ -194,147 +194,147 @@ control_samples =
   × observation_duration
 ~~~
 
-Ví dụ:
+Example:
 
-- Tổng traffic: 200 request/giây.
+- Total traffic: 200 requests/second.
 - Stable control share: 10%.
-- Observation window: 10 phút.
+- Observation window: 10 minutes.
 
-Số request control dự kiến:
+Expected control requests:
 
 ~~~text
 200 × 0.10 × 600 = 12,000 requests
 ~~~
 
-Nếu control share giảm xuống 1%, cùng cửa sổ chỉ còn khoảng 1.200 request. Với một route hiếm hoặc một business event chỉ xuất hiện ở 0,1% request, số mẫu hữu ích còn nhỏ hơn nhiều.
+If the control share drops to 1%, the same window yields only about 1,200 requests. For a rare route or a business event occurring in only 0.1% of requests, useful samples are far smaller.
 
-Đây là ước lượng số lượng, không phải chứng minh đủ statistical power. Cần xét event rate, effect size, biến động và mức độ quan trọng của metric.
+This is a volume estimate, not proof of statistical power. Consider event rates, effect sizes, variance, and metric criticality.
 
-### 5.2. Minimum sample không giống minimum duration
+### 5.2. Minimum Sample Is Not the Same as Minimum Duration
 
-Một canary có thể nhận đủ 1.000 request trong vài giây nhưng chưa trải qua:
+A canary may collect 1,000 requests in seconds yet never experience:
 
 - Peak traffic.
-- Một chu kỳ refresh token.
-- Một batch job.
-- Một chu kỳ thanh toán.
-- Một lần retry hoặc replay event.
-- Hành vi của user quay lại.
+- A token refresh cycle.
+- A batch job.
+- A billing/settlement cycle.
+- A retry or event replay.
+- Returning user behavior.
 
-Ngược lại, một service ít traffic có thể chạy 30 phút mà chỉ có vài request. Vì vậy gate thường cần cả minimum sample và minimum duration.
+Conversely, a low-traffic service may run 30 minutes with only a few requests. Gates therefore typically need both a minimum sample count and a minimum duration.
 
-### 5.3. Business metric cần nhiều mẫu hơn technical metric
+### 5.3. Business Metrics Need More Samples Than Technical Metrics
 
-HTTP 5xx có thể xuất hiện thường xuyên và dễ đo. Tỷ lệ refund, payment failure hoặc checkout completion có thể hiếm hơn và cần nhiều mẫu hơn.
+HTTP 5xx errors appear frequently and are easy to measure. Refund rates, payment failures, or checkout completions may be rarer and need larger samples.
 
-Đặt riêng ngưỡng cho:
+Set separate thresholds for:
 
-- Reliability metric: error, timeout, availability.
-- Performance metric: p95/p99 latency, throughput.
-- Business metric: success/conversion/completion.
-- Data integrity metric: duplicate, missing event, reconciliation mismatch.
-- Security metric: authorization failure, tenant leakage.
+- Reliability metrics: errors, timeouts, availability.
+- Performance metrics: p95/p99 latency, throughput.
+- Business metrics: success/conversion/completion.
+- Data integrity metrics: duplicates, missing events, reconciliation mismatches.
+- Security metrics: authorization failures, tenant leakage.
 
-Không kết luận business correctness chỉ từ error rate.
+Do not conclude business correctness solely from error rates.
 
-### 5.4. Minimum sample và confidence
+### 5.4. Minimum Samples and Confidence
 
-Đối với tỷ lệ lỗi hoặc conversion, cần xem xét:
+For error or conversion rates, consider:
 
 - Baseline rate.
-- Mức regression tối thiểu cần phát hiện (minimum detectable effect).
-- Mức tin cậy và statistical power theo policy.
-- Tỷ lệ traffic mỗi nhóm.
-- Số mẫu mỗi nhóm.
-- Sự khác biệt giữa các segment.
-- Sequential analysis hoặc multiple-look correction nếu liên tục kiểm tra kết quả.
+- Minimum regression size to detect (minimum detectable effect).
+- Confidence level and statistical power per policy.
+- Traffic split across groups.
+- Sample counts in each group.
+- Differences across segments.
+- Sequential analysis or multiple-look corrections if results are checked repeatedly.
 
-Không cần biến mọi rollout thành nghiên cứu thống kê phức tạp. Tuy nhiên, nếu quyết định promote dựa trên một tỷ lệ nhỏ, cần biết sample đó có đủ để phát hiện mức regression mà tổ chức quan tâm hay không.
+You do not need to turn every rollout into a complex statistical study. However, if promotion relies on a small share, verify whether those samples can actually detect regressions the organization cares about.
 
-### 5.5. Khi traffic thấp
+### 5.5. When Traffic Is Low
 
-Nếu không đủ sample:
+If samples are insufficient:
 
-- Giữ control và candidate lâu hơn nếu RTO/cost cho phép.
-- Dùng synthetic transaction cho luồng kỹ thuật.
-- Chạy load test trong môi trường phù hợp.
-- Tăng tỷ lệ traffic candidate chỉ khi risk policy cho phép, không phải để ép đủ mẫu.
-- Dùng business event hoặc cohort lớn hơn nếu vẫn bảo đảm tính đại diện.
-- Đánh dấu WAIT khi bằng chứng chưa đủ.
+- Retain control and candidate longer if RTO/cost permits.
+- Use synthetic transactions for technical flows.
+- Run load tests in an appropriate environment.
+- Increase candidate traffic share only when risk policy permits—not solely to force sample counts.
+- Use broader business events or larger cohorts while preserving representativeness.
+- Mark the gate `WAIT` while evidence is incomplete.
 
-Synthetic test không chứng minh đầy đủ hành vi user thật. Không đổi WAIT thành PASS chỉ vì hết thời gian chờ.
+Synthetic tests do not prove full real-user behavior. Never flip `WAIT` to `PASS` simply because a timeout expired.
 
-## 6. Giữ stable capacity cho rollback
+## 6. Maintaining Stable Capacity for Rollback
 
-### 6.1. Capacity phải tính theo RTO
+### 6.1. Capacity Must Be Sized Against RTO
 
-RTO là thời gian mục tiêu để phục hồi service sau sự cố. Nếu rollback cần chuyển route trong 30 giây, stable pool phải còn warm và đủ capacity gần như ngay lập tức. Nếu chấp nhận RTO 10 phút, có thể cho phép scale-up hoặc dựng instance trước khi chuyển toàn bộ traffic.
+RTO is the target maximum time to restore the service after an incident. If rollback requires switching routes within 30 seconds, the stable pool must stay warm with full capacity nearly instantaneously. If a 10-minute RTO is acceptable, scaling up or provisioning instances before shifting all traffic may be permitted.
 
-Thiết kế cần trả lời:
+The design must answer:
 
-- Bao nhiêu traffic stable có thể nhận ngay?
-- Bao lâu để scale từ capacity hiện tại lên full capacity?
-- Image pull và bootstrap mất bao lâu?
-- Connection pool và cache warm-up mất bao lâu?
-- Backend registration và route propagation mất bao lâu?
-- Có quota/instance limit ngăn scale-up không?
-- Trong thời gian scale-up, candidate có thể tiếp tục phục vụ một phần traffic an toàn không?
+- How much traffic can stable absorb immediately?
+- How long does it take to scale from current capacity to full capacity?
+- How long do image pulls and bootstrapping take?
+- How long do connection pools and cache warm-up take?
+- How long do backend registration and route propagation take?
+- Could quotas or instance limits block scale-up?
+- During scale-up, can the candidate safely continue serving part of the traffic?
 
-Không thể tuyên bố rollback nhanh nếu chưa đo thời gian khôi phục capacity.
+You cannot claim fast rollback without measuring capacity recovery duration.
 
-### 6.2. Minimum warm capacity
+### 6.2. Minimum Warm Capacity
 
-Một policy có thể giữ:
+A policy may require keeping:
 
-- Tối thiểu một số replica stable đang Ready.
-- Một tỷ lệ capacity stable so với peak traffic.
-- Một pool VM stable không bị terminate.
-- Provisioned concurrency cho version cũ.
-- Image và launch template cũ đã được giữ.
-- Autoscaling minimum hoặc warm pool đủ cho RTO.
+- A minimum number of Ready stable replicas.
+- A percentage of stable capacity relative to peak traffic.
+- A non-terminated pool of stable VMs.
+- Provisioned concurrency for the old version.
+- Retained old images and launch templates.
+- An autoscaling minimum or warm pool meeting RTO.
 
-Con số cần dựa trên workload và RTO. Một replica có thể đủ cho service nội bộ ít tải nhưng không đủ cho API có traffic lớn hoặc cần chịu lỗi zone.
+Exact figures depend on workload and RTO. One replica may suffice for a low-load internal service, yet fail for a high-traffic API or zone-resilience requirement.
 
-### 6.3. Phân biệt warm capacity với desired capacity
+### 6.3. Distinguishing Warm Capacity from Desired Capacity
 
-Một VM đang tồn tại nhưng chưa healthy không phải warm capacity. Một Pod ở Pending không phải rollback capacity. Một function version đã publish nhưng không có provisioned capacity có thể vẫn cold start khi nhận traffic.
+An existing VM that is not healthy is not warm capacity. A `Pending` Pod is not rollback capacity. A published function version without provisioned concurrency may still cold start when receiving traffic.
 
-Theo dõi:
+Monitor:
 
-- Instance/Pod state.
-- Readiness và target health.
-- Available replica.
+- Instance/Pod states.
+- Readiness and target health.
+- Available replicas.
 - CPU/memory headroom.
-- Database connection budget.
-- Autoscaling cooldown và warm-up.
-- Quota và subnet capacity.
+- Database connection budgets.
+- Autoscaling cooldowns and warm-up.
+- Quotas and subnet capacity.
 
-### 6.4. Không scale down stable chỉ vì traffic share thấp
+### 6.4. Do Not Scale Down Stable Merely Because Its Traffic Share Is Low
 
-Khi candidate nhận phần lớn traffic, stable có thể đang nhàn rỗi. Nếu scale down theo CPU hoặc request count mà không có rollback floor, autoscaler có thể loại bỏ chính capacity cần thiết để phục hồi.
+When the candidate takes most of the traffic, stable may sit idle. If autoscaling scales down on CPU or request count without a rollback floor, the autoscaler can destroy the very capacity needed for recovery.
 
-Có thể dùng minimum replica, scheduled capacity, warm pool hoặc policy riêng cho rollback window. Không để autoscaler scale stable về 0 trước khi release được đóng và rollback window hết hiệu lực.
+Use minimum replicas, scheduled capacity, warm pools, or dedicated rollback-window policies. Never allow the autoscaler to scale stable to 0 before the release closes and the rollback window expires.
 
-## 7. Chi phí giữ nhóm đối chứng và capacity dự phòng
+## 7. Cost of Retaining the Control Group and Reserve Capacity
 
-### 7.1. Chi phí overlap
+### 7.1. Overlap Cost
 
-Trong giai đoạn stable và candidate cùng tồn tại, tổ chức có thể phải trả:
+While stable and candidate coexist, the organization may pay for:
 
-- Compute cho cả hai pool.
-- Memory/CPU provisioned.
+- Compute for both pools.
+- Provisioned memory/CPU.
 - Storage/image retention.
-- Database connection và cache overhead.
+- Database connection and cache overhead.
 - Network traffic.
 - Logging/metrics/tracing.
-- Quota hoặc reserved capacity.
-- Chi phí vận hành và quan sát.
+- Quotas or reserved capacity.
+- Operational and observation effort.
 
-Chi phí overlap tăng theo thời gian và số lượng phiên bản giữ lại. Tuy nhiên, scale down quá sớm có thể làm tăng thời gian phục hồi và expected incident cost.
+Overlap costs rise with duration and the number of retained versions. However, scaling down too early can lengthen recovery and raise expected incident costs.
 
-### 7.2. So sánh chi phí với rủi ro
+### 7.2. Weighing Cost Against Risk
 
-Có thể đánh giá theo khung:
+Evaluate with this framework:
 
 ~~~text
 expected_rollback_loss =
@@ -346,54 +346,54 @@ rollback_readiness_cost =
   × rollback_window_hours
 ~~~
 
-Hai đại lượng không nhất thiết cùng đơn vị nếu chưa quy đổi. Mục tiêu là so sánh chi phí giữ capacity với chi phí kỳ vọng do downtime, mất giao dịch, SLA penalty và nhân lực incident.
+The two quantities do not necessarily share identical units without conversion. The goal is comparing retention cost against expected costs from downtime, lost transactions, SLA penalties, and incident labor.
 
-Một service thanh toán có thể chấp nhận giữ stable pool lâu hơn vì downtime có tác động lớn. Một job nội bộ ít quan trọng có thể dùng RTO dài hơn và scale stable từ image cũ khi cần.
+A payment service may accept retaining the stable pool longer because downtime has severe impact. A low-priority internal job may use a longer RTO and scale stable back up from old images when needed.
 
-### 7.3. Tối ưu theo mức rủi ro
+### 7.3. Optimizing by Risk Level
 
-Có thể phân loại:
+You can classify:
 
-- **Low risk:** giữ control sample đủ cho metric, giữ artifact cũ và một mức capacity phục hồi phù hợp RTO.
-- **Medium risk:** giữ stable pool warm trong stability window và có checkpoint trước khi scale down.
-- **High risk:** giữ full hoặc near-full rollback capacity trong rollback window, kiểm tra data compatibility và yêu cầu owner phê duyệt khi giảm.
-- **Critical:** không scale down old pool cho tới khi business/data gates và recovery criteria được xác nhận.
+- **Low risk:** retain sufficient control samples for metrics, old artifacts, and recovery capacity aligned with RTO.
+- **Medium risk:** keep the stable pool warm through the stability window with a checkpoint before scaling down.
+- **High risk:** keep full or near-full rollback capacity during the rollback window, verify data compatibility, and require owner sign-off to reduce.
+- **Critical:** do not scale down the old pool until business/data gates and recovery criteria are verified.
 
-Đây là khung tham khảo; service owner cần đặt policy cụ thể.
+This is a reference framework; service owners must establish concrete policies.
 
-## 8. Đặt điều kiện promote và scale-down riêng biệt
+## 8. Separating Promotion Conditions from Scale-Down Conditions
 
-Một lỗi thiết kế phổ biến là dùng cùng một điều kiện “candidate healthy” để vừa tăng traffic, vừa giảm stable capacity. Hai quyết định có rủi ro khác nhau.
+A common design mistake is using the same "candidate healthy" condition to both ramp up traffic and shrink stable capacity. These two decisions carry different risks.
 
-### 8.1. Điều kiện promote traffic
+### 8.1. Traffic Promotion Criteria
 
-Có thể yêu cầu:
+May require:
 
-- Candidate startup/readiness/target health đạt.
-- Smoke test và synthetic transaction đạt.
-- Minimum sample và observation window đạt.
-- Error rate, latency và business guardrail đạt.
-- Không có regression nghiêm trọng theo route/tenant/region.
-- Database, event và session tương thích.
-- Stable vẫn đủ capacity trong khi candidate tăng traffic.
+- Candidate startup/readiness/target health passing.
+- Smoke tests and synthetic transactions passing.
+- Minimum samples and observation window met.
+- Error rates, latency, and business guardrails passing.
+- No severe regressions across routes/tenants/regions.
+- Database, event, and session compatibility.
+- Stable retaining sufficient capacity while candidate ramps up.
 
-### 8.2. Điều kiện scale-down stable
+### 8.2. Stable Scale-Down Criteria
 
-Cần thêm các điều kiện:
+Additionally require:
 
-- Candidate đã nhận đủ phạm vi traffic dự kiến.
-- Post-deployment stability window đạt.
-- Business cycle quan trọng đã được quan sát.
-- Data integrity và background job được xác minh.
-- Không còn incident hoặc alert liên quan release.
-- Rollback window đã hết hoặc có phê duyệt chấp nhận RTO mới.
-- Artifact và config cũ vẫn có thể được dựng lại nếu cần.
-- Có kế hoạch scale-up và thời gian phục hồi đã đo.
-- Database/session/event compatibility đã được xác nhận trong trạng thái hiện tại.
+- Candidate has taken the full expected traffic scope.
+- Post-deployment stability window has passed.
+- Key business cycles have been observed.
+- Data integrity and background jobs verified.
+- No open incidents or alerts tied to the release.
+- Rollback window expired or owner approved accepting the new RTO.
+- Old artifacts and configs remain rebuildable if needed.
+- Scale-up plan and measured recovery duration exist.
+- Database/session/event compatibility verified in the current state.
 
-Candidate khỏe trong 5 phút có thể đủ để tăng từ 1% lên 5%, nhưng không đủ để terminate stable pool.
+A candidate being healthy for 5 minutes may justify moving from 1% to 5%, yet is insufficient to terminate the stable pool.
 
-### 8.3. Promote và scale-down là hai state transition
+### 8.3. Promotion and Scale-Down Are Two Distinct State Transitions
 
 ~~~mermaid
 flowchart TD
@@ -416,346 +416,346 @@ flowchart TD
     L -->|Yes| M["Scale down old pool"]
 ~~~
 
-Sơ đồ nhấn mạnh stable pool vẫn được giữ trong khi release đang được quan sát. Chỉ sau khi release được chấp nhận và rollback window đóng mới tiến hành dọn capacity cũ theo policy.
+The diagram emphasizes that the stable pool stays retained while the release is observed. Only after the release is accepted and the rollback window closes does old capacity get cleaned up per policy.
 
-## 9. Canary: giữ control traffic trong quá trình tăng candidate
+## 9. Canary: Keeping Control Traffic While Ramping Candidate
 
-### 9.1. Ví dụ traffic progression
+### 9.1. Traffic Progression Example
 
-Một kế hoạch Canary minh họa:
+An illustrative Canary plan:
 
-| Bước | Stable control | Candidate | Quyết định |
+| Step | Stable Control | Candidate | Decision |
 |---|---:|---:|---|
-| Baseline | 100% | 0% | Ghi baseline và xác minh dashboard |
-| Canary 1 | 99% | 1% | Kiểm tra health, sample và error |
-| Canary 2 | 95% | 5% | So sánh latency và business metric |
-| Canary 3 | 90% | 10% | Kiểm tra theo route/segment |
-| Canary 4 | 75% | 25% | Xác nhận capacity và dependency |
-| Canary 5 | 50% | 50% | Đánh giá regression với đủ mẫu |
-| Full candidate | 0% traffic control | 100% | Chỉ khi gate đạt; vẫn giữ stable capacity trong rollback window |
+| Baseline | 100% | 0% | Record baseline and verify dashboards |
+| Canary 1 | 99% | 1% | Check health, samples, and errors |
+| Canary 2 | 95% | 5% | Compare latency and business metrics |
+| Canary 3 | 90% | 10% | Check per route/segment |
+| Canary 4 | 75% | 25% | Confirm capacity and dependencies |
+| Canary 5 | 50% | 50% | Evaluate regressions with adequate samples |
+| Full candidate | 0% control traffic | 100% | Only when gates pass; still keep stable capacity during rollback window |
 
-Tỷ lệ và số bước chỉ là ví dụ. Không phải service nào cũng cần 1%, 5%, 10%, 25%, 50%. Traffic split phải dựa trên volume, sample requirement, risk và khả năng rollback.
+Shares and step counts are illustrative only. Not every service needs 1%, 5%, 10%, 25%, 50%. Traffic splits must reflect volume, sample requirements, risk, and rollback capability.
 
-Ở bước 100% candidate, nhóm control có thể không còn request thật. Khi đó khả năng so sánh trực tiếp giảm hoặc kết thúc. Tuy vậy, stable pool vẫn cần được giữ sẵn sàng theo rollback window.
+At 100% candidate, the control cohort no longer receives live user requests, ending or reducing direct live comparison. Even then, the stable pool must stay ready through the rollback window.
 
-### 9.2. Không tăng candidate để làm control sample nhỏ đi
+### 9.2. Do Not Ramp Candidate in Ways That Starve Control Samples
 
-Một kế hoạch tăng candidate theo thời gian có thể khiến control sample giảm. Nếu stable sample chưa đạt yêu cầu, không nên tiếp tục promote chỉ vì candidate hiện không có lỗi.
+A schedule that raises candidate traffic over time shrinks control samples. If stable samples have not met requirements, do not keep promoting solely because candidate currently shows no errors.
 
-Có thể:
+You can:
 
-- Giữ nguyên traffic split thêm một khoảng.
-- Tăng observation window.
-- Tập trung phân tích route hoặc segment quan trọng.
-- Dùng traffic replay/synthetic để kiểm tra kỹ thuật.
-- Giữ nhóm control tối thiểu theo policy.
+- Hold the current traffic split longer.
+- Extend the observation window.
+- Focus analysis on critical routes or segments.
+- Use traffic replay/synthetic checks for technical validation.
+- Enforce a minimum control group share per policy.
 
-Không nên để candidate chiếm 100% trước khi đạt minimum evidence nếu quyết định rollout phụ thuộc phép so sánh control/candidate.
+Do not let candidate reach 100% before minimum evidence is gathered if rollout decisions rely on control/candidate comparisons.
 
-### 9.3. Canary có thể bị nhiễm bởi shared dependency
+### 9.3. Canary Can Be Contaminated by Shared Dependencies
 
-Stable và candidate có thể dùng chung database, cache, queue hoặc rate limit. Candidate có thể làm dependency chậm, khiến cả stable lẫn candidate đều xấu. Khi đó so sánh tương đối có thể không phát hiện được tác động toàn hệ thống.
+Stable and candidate may share databases, caches, queues, or rate limits. Candidate can slow down a shared dependency, degrading both stable and candidate simultaneously. Relative comparison alone may miss system-wide degradation.
 
-Theo dõi thêm metric toàn service và dependency. Với thay đổi có khả năng gây side effect dùng chung, có thể cần test ở môi trường riêng hoặc giới hạn concurrency/traffic candidate.
+Monitor service-wide and dependency metrics as well. For changes capable of impacting shared state, isolated environment testing or candidate concurrency/traffic caps may be required.
 
-## 10. Blue-Green: giữ old pool tới khi rollback window đóng
+## 10. Blue-Green: Retaining the Old Pool Until the Rollback Window Closes
 
-### 10.1. Blue không chỉ là một route cũ
+### 10.1. Blue Is Not Just an Old Route
 
-Blue-Green có thể giữ hai fleet:
+Blue-Green maintains two fleets:
 
-- Blue đang hoặc đã từng phục vụ production.
-- Green là fleet candidate.
+- Blue, which is serving or previously served production.
+- Green, the candidate fleet.
 
-Sau cutover, Blue có thể không nhận traffic nhưng vẫn phải healthy và có đủ capacity để nhận lại traffic. Nếu Blue bị scale down về 0, route switch về Blue không còn là rollback nhanh.
+After cutover, Blue may receive no traffic yet must remain healthy and sized to take traffic back. If Blue is scaled to 0, switching routes back to Blue is no longer a fast rollback.
 
-### 10.2. Điều kiện giữ Blue
+### 10.2. Conditions for Retaining Blue
 
-- VM/Pod/function version cũ còn sẵn sàng.
-- Config/secret references còn hợp lệ.
-- Health check được duy trì.
-- Database schema và event tương thích.
-- Stable capacity có thể nhận full load hoặc scale theo RTO.
-- Load balancer target không bị deregister/terminate.
-- Image/artifact cũ vẫn còn trong registry.
-- Monitoring vẫn phân biệt Blue và Green.
+- Old VMs/Pods/function versions remain ready.
+- Config/secret references remain valid.
+- Health checks remain active.
+- Database schemas and events are compatible.
+- Stable capacity can handle full load or scale within RTO.
+- Load balancer targets are not deregistered/terminated.
+- Old images/artifacts remain in the registry.
+- Monitoring continues distinguishing Blue from Green.
 
-### 10.3. Khi nào được xóa Blue?
+### 10.3. When Can Blue Be Deleted?
 
-Chỉ dọn Blue khi:
+Clean up Blue only when:
 
-- Green đã qua stability window.
-- Business metrics đạt.
-- Data integrity và reconciliation đạt.
-- Không còn background job hoặc session phụ thuộc Blue.
-- Rollback window đã hết hoặc được owner đóng.
-- Có artifact và quy trình dựng lại Blue nếu cần.
-- Chi phí giữ pool vượt lợi ích rollback đã được chấp nhận.
+- Green has passed the stability window.
+- Business metrics pass.
+- Data integrity and reconciliation pass.
+- No background jobs or sessions still depend on Blue.
+- The rollback window has expired or been closed by the owner.
+- Artifacts and procedures exist to rebuild Blue if needed.
+- The cost of keeping the pool outweighs accepted rollback benefit.
 
-Nếu cần giữ RTO rất ngắn, có thể giữ Blue warm lâu hơn hoặc giữ một phần capacity cùng khả năng scale nhanh.
+If a very short RTO is required, Blue may stay warm longer or retain partial capacity alongside fast scale-up.
 
-## 11. Rolling Update: không giảm old replicas trước khi new capacity đủ ổn định
+## 11. Rolling Update: Do Not Reduce Old Replicas Before New Capacity Stabilizes
 
-Rolling Update không nhất thiết có một pool control riêng, nhưng các replica cũ đang phục vụ đóng vai trò stable trong quá trình thay thế.
+Rolling Update does not necessarily have a dedicated control cohort, yet serving old replicas act as stable capacity during replacement.
 
-### 11.1. maxSurge và maxUnavailable
+### 11.1. `maxSurge` and `maxUnavailable`
 
-- maxSurge cho phép tạo thêm Pod mới vượt desired replicas.
-- maxUnavailable giới hạn số Pod Available có thể thiếu trong rollout.
-- Readiness quyết định Pod có thể nhận traffic.
-- minReadySeconds yêu cầu Pod giữ Ready liên tục trước khi được tính Available.
+- `maxSurge` allows creating new Pods above desired replicas.
+- `maxUnavailable` caps how many Available Pods may be missing during rollout.
+- Readiness determines whether a Pod can receive traffic.
+- `minReadySeconds` requires a Pod to stay continuously Ready before counting as Available.
 
-Nếu maxUnavailable quá cao hoặc capacity không đủ, rollout có thể giảm quá nhiều replica cũ trước khi candidate ổn định. Nếu minReadySeconds bằng 0, Pod có thể được tính Available gần như ngay sau Ready; điều đó không thay thế canary analysis hoặc business gate.
+If `maxUnavailable` is too high or cluster capacity is short, the rollout can remove too many old replicas before the candidate stabilizes. Setting `minReadySeconds: 0` marks Pods Available almost immediately upon Readiness; that does not replace canary analysis or business gates.
 
-### 11.2. Giữ revision cũ và rollback capacity
+### 11.2. Retaining Old Revisions and Rollback Capacity
 
-Khi rollout mới tiến triển:
+As a new rollout progresses:
 
-- Giữ ReplicaSet revision trước theo retention phù hợp.
-- Không scale old ReplicaSet về 0 trước khi gate yêu cầu.
-- Bảo đảm node capacity cho rollout ngược.
-- Kiểm tra image cũ còn pull được.
-- Kiểm tra schema compatibility trong giai đoạn mixed-version.
+- Retain prior ReplicaSet revisions per appropriate history limits.
+- Do not scale old ReplicaSets to 0 before gates permit.
+- Ensure node capacity exists for a reverse rollout.
+- Verify old images can still be pulled.
+- Verify schema compatibility during mixed-version execution.
 
-Kubernetes rollout undo có thể tạo Pod từ revision cũ, nhưng nếu node thiếu tài nguyên hoặc image đã bị xóa, việc quay lui sẽ chậm hoặc thất bại.
+`kubectl rollout undo` can recreate Pods from an old revision, yet if nodes lack resources or images were deleted, rollback will be slow or fail.
 
-## 12. VM fleet và Serverless: cùng nguyên tắc, khác cách giữ capacity
+## 12. VM Fleets and Serverless: Same Principles, Different Capacity Retention
 
-### 12.1. VM fleet
+### 12.1. VM Fleets
 
-Với VM hoặc autoscaling group:
+For VMs or autoscaling groups:
 
-- Giữ old instance trong rollback window.
-- Dùng instance refresh checkpoint.
-- Không terminate batch cũ trước khi batch mới qua health gate.
-- Duy trì minimum healthy percentage.
-- Giữ launch template và image version cũ.
-- Kiểm tra quota, subnet IP và thời gian bootstrap.
+- Retain old instances during the rollback window.
+- Use instance refresh checkpoints.
+- Do not terminate an old batch before the new batch passes health gates.
+- Maintain a minimum healthy percentage.
+- Retain old launch templates and machine images.
+- Check quotas, subnet IPs, and bootstrap times.
 
-Nếu old fleet đã terminate, phải dựng lại từ image. RTO sẽ bao gồm provisioning, bootstrap, registration và warm-up.
+Once the old fleet terminates, rebuilding from images is required. RTO will include provisioning, bootstrapping, registration, and warm-up.
 
-### 12.2. Serverless function
+### 12.2. Serverless Functions
 
-Với function version và alias:
+For function versions and aliases:
 
-- Giữ version cũ đã publish.
-- Giữ alias có thể chuyển về.
-- Nếu cần cold-start thấp, duy trì provisioned concurrency cho version cũ hoặc có kế hoạch chấp nhận cold start.
-- Kiểm tra concurrency quota khi hai version cùng tồn tại.
-- Đảm bảo alias rollback không đưa traffic về version không còn config/permission hợp lệ.
+- Keep the old published version.
+- Keep the alias switchable back to it.
+- If low cold-start latency is needed, keep provisioned concurrency on the old version or plan to absorb cold starts.
+- Check concurrency quotas while both versions exist.
+- Ensure alias rollback does not route traffic to a version whose configs/permissions were revoked.
 
-Version cũ còn tồn tại không đồng nghĩa có warm capacity. Cần tách artifact retention khỏi provisioned capacity.
+An existing old version does not equate to warm capacity. Separate artifact retention from provisioned capacity.
 
-### 12.3. Serverless container
+### 12.3. Serverless Containers
 
-Với serverless container revision:
+For serverless container revisions:
 
-- Giữ revision cũ và traffic route.
-- Duy trì minimum instances nếu RTO yêu cầu.
-- Kiểm tra scale-to-zero behavior.
-- Đo thời gian khởi động lại revision cũ.
-- Kiểm tra quota và concurrency.
-- Không giả định revision cũ nhận traffic ngay nếu platform cần tạo instance mới.
+- Retain the old revision and traffic routing.
+- Maintain minimum instances if RTO requires it.
+- Verify scale-to-zero behavior.
+- Measure restart time for the old revision.
+- Check quotas and concurrency.
+- Do not assume an old revision serves instantaneously if the platform must spin up new instances.
 
-### 12.4. Bài học chung
+### 12.4. Common Principle
 
-Dù chạy trên Kubernetes, VM hay Serverless, cần giữ ba loại khả năng:
+Whether on Kubernetes, VMs, or Serverless, preserve three capabilities:
 
-1. **Khả năng tái tạo:** artifact, manifest và config cũ còn tồn tại.
-2. **Khả năng nhận traffic:** backend cũ healthy và có capacity theo RTO.
-3. **Khả năng so sánh:** control sample còn đủ và đại diện cho quyết định đang cần đưa ra.
+1. **Reproducibility:** old artifacts, manifests, and configs still exist.
+2. **Traffic readiness:** old backends are healthy and sized per RTO.
+3. **Comparability:** control samples remain sufficient and representative for the decision at hand.
 
-## 13. Database, event và session trong rollback window
+## 13. Databases, Events, and Sessions During the Rollback Window
 
-### 13.1. Schema compatibility
+### 13.1. Schema Compatibility
 
-Stable version có thể không đọc được schema mà candidate đã thay đổi. Nếu candidate đã ghi dữ liệu mới, route về stable có thể gây lỗi.
+The stable version may fail to read schemas altered by the candidate. If the candidate already wrote new-format data, routing back to stable can cause errors.
 
-Trước khi giảm stable hoặc đóng rollback window, xác nhận:
+Before shrinking stable or closing the rollback window, verify:
 
-- Schema mới backward compatible.
-- Code stable đọc được dữ liệu candidate đã ghi.
-- Migration không có destructive change sớm.
-- Backfill có thể tiếp tục hoặc dừng an toàn.
-- Rollback code không yêu cầu down migration nguy hiểm.
+- New schemas are backward-compatible.
+- Stable code can read data written by candidate.
+- Migrations contain no premature destructive changes.
+- Backfills can safely continue or stop.
+- Code rollback requires no dangerous down-migrations.
 
-### 13.2. Event và queue
+### 13.2. Events and Queues
 
-Candidate có thể đã phát event schema mới. Consumer stable có thể không hiểu event đó.
+Candidate may have emitted events with a new schema. Stable consumers might not understand those events.
 
-Cần kiểm tra:
+Check:
 
-- Event contract tương thích.
-- Consumer stable xử lý unknown field an toàn.
-- Queue backlog và retry không chứa message không tương thích.
-- Có adapter hoặc consumer roll forward.
-- Replay có idempotency.
+- Event contract compatibility.
+- Stable consumers safely ignore unknown fields.
+- Queue backlogs and retries contain no incompatible messages.
+- Adapters exist or consumers can roll forward.
+- Replays are idempotent.
 
-### 13.3. Session và cache
+### 13.3. Sessions and Caches
 
-Session/cookie/cache key mới có thể không tương thích với stable. Nếu rollback cần giữ session, dùng shared format hoặc hỗ trợ đọc cả version cũ và mới trong cửa sổ tương thích.
+New session/cookie/cache keys may be incompatible with stable. If rollback must preserve user sessions, use a shared format or support reading both old and new versions during the compatibility window.
 
-Không flush cache/session để đơn giản hóa rollback nếu điều đó làm user logout hoặc mất state.
+Do not flush caches/sessions just to simplify rollback if doing so logs users out or loses state.
 
-### 13.4. Side effect và reconciliation
+### 13.4. Side Effects and Reconciliation
 
-Payment, email, webhook và external API không tự rollback khi chuyển route. Cần idempotency, compensation hoặc reconciliation. Đừng đóng rollback window chỉ vì HTTP metric đã ổn định nếu business workflow còn pending.
+Payments, emails, webhooks, and external API calls do not automatically roll back when routing switches. Implement idempotency, compensation, or reconciliation. Do not close the rollback window just because HTTP metrics look stable while business workflows remain pending.
 
-## 14. Điều kiện đóng rollback window
+## 14. Exit Criteria for Closing the Rollback Window
 
-Rollback window là khoảng thời gian sau khi candidate được promote mà old version/pool vẫn được giữ để phục hồi nhanh.
+The rollback window is the post-promotion period during which the old version/pool is retained for fast recovery.
 
-Có thể đóng khi:
+Close it only when:
 
-- Stability window đã đạt.
-- Business cycle liên quan đã được quan sát.
-- Error/latency/SLO ổn định.
-- Không còn critical alert.
-- Data integrity và event reconciliation đạt.
-- Session và background job không còn phụ thuộc phiên bản cũ.
-- Không có migration đang trong trạng thái chưa xác định.
-- Roll-forward hoặc rebuild path đã sẵn sàng.
-- Owner chấp nhận thay đổi RTO nếu old pool được scale down.
-- Release record ghi rõ thời điểm và người quyết định.
+- Stability window has elapsed.
+- Relevant business cycles have been observed.
+- Errors/latency/SLOs are stable.
+- No critical alerts remain active.
+- Data integrity and event reconciliation pass.
+- Sessions and background jobs no longer rely on the old version.
+- No migrations are stuck in an indeterminate state.
+- Roll-forward or rebuild paths are ready.
+- The owner accepts the updated RTO once the old pool scales down.
+- The release record logs the timestamp and decision maker.
 
-Rollback window không nhất thiết có cùng độ dài cho mọi service. API nhiều traffic có thể đủ mẫu nhanh nhưng batch hoặc workflow kéo dài cần cửa sổ dài hơn.
+Rollback windows do not have a single fixed length for every service. High-traffic APIs may collect enough samples quickly, whereas batch jobs or multi-step workflows need longer windows.
 
-### 14.1. Đừng dùng thời gian cố định thay cho bằng chứng
+### 14.1. Do Not Substitute Fixed Timers for Evidence
 
-“Giữ stable 30 phút” không đủ nếu một job chạy mỗi giờ. “Giữ stable 24 giờ” cũng không đảm bảo nếu payment settlement diễn ra mỗi ngày hoặc mỗi tuần.
+"Keep stable 30 minutes" is insufficient if a critical job runs hourly. "Keep stable 24 hours" is still insufficient if payment settlement runs daily or weekly.
 
-Chọn cửa sổ dựa trên:
+Choose the window based on:
 
-- Traffic và minimum sample.
-- Chu kỳ nghiệp vụ.
-- Queue/event delay.
-- Background job schedule.
+- Traffic and minimum samples.
+- Business cycles.
+- Queue/event delays.
+- Background job schedules.
 - SLA/RTO.
 - Data migration state.
-- Khả năng tái tạo phiên bản cũ.
+- Ability to rebuild the old version.
 
-### 14.2. Quyết định scale-down có audit
+### 14.2. Auditable Scale-Down Decisions
 
-Khi scale down hoặc terminate stable pool, lưu:
+When scaling down or terminating the stable pool, record:
 
-- Release ID và version stable.
-- Capacity trước/sau.
-- Control sample đã thu thập.
-- Guardrail và stability result.
+- Release ID and stable version.
+- Before/after capacity.
+- Collected control samples.
+- Guardrail and stability results.
 - Data/session compatibility evidence.
 - Rollback window start/end.
-- RTO sau scale-down.
-- Người phê duyệt hoặc policy tự động.
+- Post-scale-down RTO.
+- Approver or automated policy used.
 
-Điều này giúp biết vì sao rollback nhanh còn khả thi hay đã chuyển sang rebuild/roll-forward.
+This records why fast rollback remained feasible or shifted to rebuild/roll-forward.
 
-## 15. Runbook khi candidate có dấu hiệu regression
+## 15. Runbook When Candidate Shows Signs of Regression
 
-Khi metric xấu xuất hiện:
+When bad metrics emerge:
 
-1. Pause bước promote tiếp theo.
-2. Xác định release ID, candidate version, route và segment bị ảnh hưởng.
-3. Kiểm tra telemetry có mới và đủ mẫu không.
-4. So sánh candidate với control cùng thời điểm.
-5. Kiểm tra metric toàn service và shared dependency.
-6. Giữ nguyên stable control traffic trong khi điều tra nếu an toàn.
-7. Nếu hard guardrail vi phạm, đưa candidate weight về 0 hoặc route về stable.
-8. Xác minh stable health và capacity trước khi chuyển toàn traffic.
-9. Drain candidate connection và xử lý request đang chạy.
-10. Kiểm tra database, event, session và side effect.
-11. Xác nhận error rate, latency và business outcome đã phục hồi.
-12. Giữ candidate để thu thập log/trace nếu cần.
-13. Ghi quyết định rollback, owner và bằng chứng.
-14. Chỉ bắt đầu release mới sau khi nguyên nhân được xử lý.
+1. Pause the next promotion step.
+2. Identify release ID, candidate version, affected routes, and segments.
+3. Verify telemetry freshness and sufficient sample counts.
+4. Compare candidate against the contemporaneous control cohort.
+5. Inspect service-wide metrics and shared dependencies.
+6. Keep stable control traffic running during investigation if safe.
+7. If hard guardrails breach, set candidate weight to 0 or route back to stable.
+8. Verify stable health and capacity before shifting all traffic back.
+9. Drain candidate connections and finish in-flight requests.
+10. Inspect databases, events, sessions, and side effects.
+11. Confirm error rates, latency, and business outcomes recover.
+12. Retain candidate logs/traces for investigation if needed.
+13. Record the rollback decision, owner, and evidence.
+14. Start a new release only after addressing the root cause.
 
-Nếu stable capacity không đủ, không route toàn bộ traffic về pool chưa sẵn sàng. Có thể cần scale stable trước, giới hạn traffic hoặc ưu tiên luồng nghiệp vụ critical trong lúc phục hồi.
+If stable capacity is insufficient, do not dump 100% of traffic onto an unprepared pool. You may need to scale stable first, throttle traffic, or prioritize critical business flows during recovery.
 
-## 16. Ma trận quyết định giữ hay giảm control và stable capacity
+## 16. Decision Matrix for Retaining or Reducing Control and Stable Capacity
 
-| Tình huống | Control sample | Stable capacity | Quyết định |
+| Situation | Control Samples | Stable Capacity | Decision |
 |---|---|---|---|
-| Candidate mới nhận 1%, sample chưa đủ | Giữ | Giữ đủ rollback capacity | Tiếp tục quan sát |
-| Candidate đạt technical health nhưng business metric chưa đủ mẫu | Giữ | Giữ | WAIT, chưa promote rộng |
-| Candidate đạt canary gates ở vài segment nhưng một segment còn lỗi | Giữ ở segment chưa kết luận | Giữ | Giới hạn promotion |
-| Candidate nhận 100%, stability window chưa hết | Control traffic có thể giảm theo policy nhưng lưu ý mất so sánh trực tiếp | Giữ | Chờ post-deploy gates |
-| Candidate đạt business/data gates, rollback window còn mở | Có thể kết thúc control traffic | Giữ capacity theo RTO | Duy trì rollback readiness |
-| Rollback window đóng, owner chấp nhận RTO mới | Không cần giữ control traffic | Có thể scale down | Dọn stable theo policy |
-| Stable backend không healthy | Control không còn baseline tin cậy | Không đủ rollback capacity | Pause promotion, khôi phục stable hoặc roll forward |
-| Shared dependency làm cả hai nhóm cùng chậm | So sánh tương đối chưa đủ | Giữ stable | Điều tra metric toàn hệ thống |
-| Telemetry thiếu hoặc stale | Không thể kết luận | Giữ | WAIT/PAUSE |
-| Data schema không tương thích stable | Control code cũ không an toàn | Không route về stable nếu chưa có adapter | Roll forward hoặc repair |
+| Candidate at 1%, insufficient samples | Keep | Keep full rollback capacity | Continue observing |
+| Candidate passes technical health, business metric lacks samples | Keep | Keep | `WAIT`, do not promote broadly |
+| Candidate passes canary gates in some segments, fails in one | Keep in inconclusive segment | Keep | Limit promotion |
+| Candidate at 100%, stability window still open | Control traffic may drop per policy, noting loss of live comparison | Keep | Wait for post-deploy gates |
+| Candidate passes business/data gates, rollback window still open | Control traffic can end | Keep capacity per RTO | Maintain rollback readiness |
+| Rollback window closed, owner accepts new RTO | No need to keep control traffic | Can scale down | Retire stable per policy |
+| Stable backend unhealthy | Control is no longer a reliable baseline | Insufficient rollback capacity | Pause promotion, restore stable or roll forward |
+| Shared dependency slows both groups | Relative comparison is insufficient | Keep stable | Investigate system-wide metrics |
+| Missing or stale telemetry | Inconclusive | Keep | `WAIT`/`PAUSE` |
+| Data schema incompatible with stable | Old control code unsafe | Do not route to stable without adapter | Roll forward or repair |
 
-## 17. Bài thực hành: kiểm soát nhóm đối chứng và rollback readiness
+## 17. Lab Exercise: Controlling the Control Group and Rollback Readiness
 
-### Mục tiêu
+### Objectives
 
-Triển khai orders-api theo Canary với stable V1 và candidate V2. Người học phải duy trì control sample đủ lớn, giữ stable capacity theo RTO, phát hiện tình huống không đủ bằng chứng và quyết định khi nào được scale down old pool.
+Deploy `orders-api` using Canary with stable V1 and candidate V2. Learners must maintain sufficient control samples, retain stable capacity per RTO, detect insufficient-evidence situations, and decide when the old pool can be scaled down.
 
-### Chuẩn bị
+### Prerequisites
 
-- Kubernetes cluster hoặc môi trường cloud thử nghiệm.
-- Stable V1 và candidate V2 có image digest riêng.
-- Gateway/Ingress hoặc service mesh hỗ trợ traffic split.
-- Hai pool backend có metric phân biệt version.
-- Dashboard error rate, latency, throughput và business success.
+- Kubernetes cluster or cloud sandbox environment.
+- Stable V1 and candidate V2 with distinct image digests.
+- Gateway/Ingress or service mesh supporting traffic splitting.
+- Two backend pools with version-labeled metrics.
+- Dashboards for error rate, latency, throughput, and business success.
 - Synthetic checkout test.
-- Database/event schema tương thích V1/V2.
-- Capacity dashboard và RTO mục tiêu.
-- Release record và runbook rollback.
+- Database/event schemas compatible between V1 and V2.
+- Capacity dashboard and target RTO.
+- Release record and rollback runbook.
 
-### Kịch bản A — Thu hẹp control sample quá sớm
+### Scenario A — Shrinking Control Samples Too Early
 
-1. Đặt stable 90%, candidate 10%.
-2. Tạo traffic ổn định và ghi sample mỗi nhóm.
-3. Tăng candidate lên 90%, stable còn 10%.
-4. Chọn một business event hiếm để theo dõi.
-5. Quan sát control sample không đủ trong cửa sổ hiện tại.
-6. So sánh độ bất định của metric hai nhóm.
-7. Quyết định giữ tỷ lệ hiện tại và kéo dài observation window.
-8. Ghi rõ vì sao chưa promote 100%.
+1. Set stable 90%, candidate 10%.
+2. Generate steady traffic and record samples per group.
+3. Increase candidate to 90%, leaving stable at 10%.
+4. Pick a rare business event to monitor.
+5. Observe insufficient control samples in the current window.
+6. Compare metric uncertainty across both groups.
+7. Decide to hold the split and extend the observation window.
+8. Document why 100% promotion is blocked.
 
-Câu hỏi: Vì sao 0 lỗi ở candidate không đủ để kết luận an toàn nếu số mẫu nhỏ?
+Question: Why is 0 errors on the candidate insufficient to conclude safety when samples are small?
 
-### Kịch bản B — Stable pool bị scale down
+### Scenario B — Stable Pool Scaled Down
 
-1. Deploy Blue/Green hoặc stable/candidate.
-2. Để candidate nhận phần lớn traffic.
-3. Scale stable từ 6 replica xuống 1 replica.
-4. Mô phỏng candidate error rate tăng.
-5. Thử route toàn bộ traffic về stable.
-6. Quan sát CPU, latency, queue và database connection.
-7. Khôi phục stable capacity trước khi chuyển traffic toàn bộ.
-8. Đo thời gian từ lúc phát hiện tới khi service phục hồi.
-9. So sánh với RTO mục tiêu.
+1. Deploy Blue/Green or stable/candidate.
+2. Route most traffic to candidate.
+3. Scale stable down from 6 replicas to 1 replica.
+4. Simulate rising candidate error rates.
+5. Attempt to route all traffic back to stable.
+6. Observe CPU, latency, queues, and database connections.
+7. Restore stable capacity before shifting all traffic.
+8. Measure elapsed time from detection to service recovery.
+9. Compare against target RTO.
 
-Câu hỏi: Vì sao route rollback thành công về cấu hình nhưng service vẫn có thể quá tải?
+Question: Why can a configurationally successful route rollback still overload the service?
 
-### Kịch bản C — Chỉ số kỹ thuật tốt, business chưa đủ bằng chứng
+### Scenario C — Good Technical Metrics, Insufficient Business Evidence
 
-1. Candidate có 5xx và latency trong ngưỡng.
-2. Business success event xuất hiện ít.
-3. Control group vẫn đang nhận traffic nhưng chưa đủ sample.
-4. Đánh dấu gate WAIT.
-5. Kéo dài observation window hoặc dùng synthetic transaction bổ sung.
-6. Chỉ promote khi evidence đạt policy.
-7. Giữ stable pool trong rollback window.
+1. Candidate keeps 5xx and latency within thresholds.
+2. Business success events occur rarely.
+3. Control group continues taking traffic without enough samples yet.
+4. Mark the gate `WAIT`.
+5. Extend the observation window or add synthetic transactions.
+6. Promote only when evidence meets policy.
+7. Retain the stable pool during the rollback window.
 
-Câu hỏi: Synthetic test chứng minh được gì và không chứng minh được gì?
+Question: What do synthetic tests prove, and what do they fail to prove?
 
-### Kịch bản D — Đóng rollback window
+### Scenario D — Closing the Rollback Window
 
-1. Candidate đạt 100% traffic.
-2. Theo dõi stability window.
-3. Chạy data reconciliation và kiểm tra queue/background jobs.
-4. Xác nhận session/event/schema tương thích.
-5. Đánh giá RTO nếu old pool đã scale down.
-6. Ghi owner, evidence và quyết định đóng rollback window.
-7. Scale down stable pool theo policy.
-8. Xác minh artifact/config cũ vẫn có thể được dựng lại.
+1. Candidate reaches 100% traffic.
+2. Monitor the stability window.
+3. Run data reconciliation and check queues/background jobs.
+4. Confirm session/event/schema compatibility.
+5. Assess RTO once the old pool scales down.
+6. Record owner, evidence, and decision to close the rollback window.
+7. Scale down the stable pool per policy.
+8. Verify old artifacts/configs remain rebuildable.
 
-### Bảng ghi kết quả
+### Results Table
 
-| Bước | Control traffic | Candidate traffic | Stable capacity | Sample đạt? | Rollback RTO đo được | Quyết định |
+| Step | Control Traffic | Candidate Traffic | Stable Capacity | Samples Met? | Measured Rollback RTO | Decision |
 |---|---:|---:|---:|---|---|---|
 | Baseline | 100% | 0% |  |  |  |  |
 | Canary 1 |  |  |  |  |  |  |
@@ -765,63 +765,62 @@ Câu hỏi: Synthetic test chứng minh được gì và không chứng minh đ�
 | Rollback test |  |  |  |  |  |  |
 | Window closed | 0% | 100% |  |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Control cohort và stable capacity pool khác nhau thế nào?
-- Tại sao control group cần đủ mẫu và cơ cấu traffic đại diện?
-- Tại sao một tỷ lệ traffic nhỏ không bảo đảm đủ capacity rollback?
-- Khi nào nên giữ stable ở 10%, 5% hoặc 0% traffic nhưng vẫn giữ instance warm?
-- Làm sao tính sample dự kiến theo request rate và observation duration?
-- Metric nào cần phân tích theo tenant, region và route?
-- Shared database có thể làm nhiễm control/candidate comparison như thế nào?
-- Khi nào được scale down old pool?
-- RTO thay đổi thế nào nếu stable đã bị terminate?
-- Vì sao business cycle có thể cần cửa sổ quan sát dài hơn health check?
-- Nếu control sample đủ nhưng stable capacity không đủ, release có thể promote không?
-- Nếu stable capacity đủ nhưng control sample quá nhỏ, có thể kết luận candidate an toàn không?
+- How do the control cohort and the stable capacity pool differ?
+- Why does the control group require sufficient samples and representative traffic composition?
+- Why does a small traffic ratio not guarantee sufficient rollback capacity?
+- When should stable stay at 10%, 5%, or 0% traffic while keeping instances warm?
+- How are expected samples calculated from request rate and observation duration?
+- Which metrics must be segmented by tenant, region, and route?
+- How can a shared database contaminate control/candidate comparisons?
+- When is it safe to scale down the old pool?
+- How does RTO change once stable is terminated?
+- Why can a business cycle require a longer observation window than health checks?
+- If control samples are sufficient yet stable capacity is not, can the release promote?
+- If stable capacity is sufficient yet control samples are tiny, can candidate safety be concluded?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Phân biệt control sample và rollback capacity.
-- Có minimum sample và observation window cho các metric quan trọng.
-- Có traffic assignment ổn định và tránh contamination.
-- Có minimum stable capacity theo RTO.
-- Có điều kiện promote khác điều kiện scale-down.
-- Đã mô phỏng rollback khi stable pool thiếu capacity.
-- Đã đo thời gian phục hồi và so với RTO.
-- Có kiểm tra schema, event, session và side effect.
-- Có release record cho quyết định đóng rollback window.
-- Có kế hoạch rebuild old version sau khi scale down.
+- Control samples and rollback capacity separated.
+- Minimum samples and observation windows defined for key metrics.
+- Stable traffic assignment configured and contamination avoided.
+- Minimum stable capacity aligned with RTO.
+- Promotion criteria separated from scale-down criteria.
+- Rollback simulated when the stable pool lacked capacity.
+- Recovery time measured and compared against RTO.
+- Schema, event, session, and side-effect checks executed.
+- Release record logged for closing the rollback window.
+- Plan documented to rebuild the old version after scale-down.
 
-## 18. Checklist trước khi thu hẹp nhóm đối chứng
+## 18. Checklist Before Shrinking the Control Group
 
-- [ ] Xác định control cohort dùng để đo lường.
-- [ ] Xác định stable capacity pool dùng để rollback.
-- [ ] Hai mục tiêu có threshold riêng.
-- [ ] Control cohort được phân bổ ổn định và đại diện.
-- [ ] Có minimum sample cho reliability và business metrics.
-- [ ] Có observation window phù hợp traffic và business cycle.
-- [ ] Không promote chỉ vì hết thời gian nếu sample chưa đủ.
-- [ ] Có phân tích theo route, region, tenant hoặc segment quan trọng.
-- [ ] Không loại request lỗi khỏi sample nếu không có policy định trước.
-- [ ] Đã kiểm tra contamination qua database, cache, event và session.
-- [ ] Stable pool còn healthy và có capacity theo RTO.
-- [ ] Autoscaler không thể scale stable xuống dưới rollback floor.
-- [ ] Artifact, image, package và config stable còn được giữ.
-- [ ] Secret reference và IAM permission của stable còn hợp lệ.
-- [ ] Database/event/session tương thích trong rollback window.
-- [ ] Đã đo scale-up, warm-up, route propagation và rollback duration.
-- [ ] Candidate đã qua technical, business và data gates.
-- [ ] Stability window và rollback window được định nghĩa riêng.
-- [ ] Có owner phê duyệt khi scale down hoặc terminate stable.
-- [ ] Release record lưu sample, capacity, RTO và quyết định.
-- [ ] Có kế hoạch dựng lại stable sau khi old pool bị xóa.
+- [ ] Control cohort for measurement identified.
+- [ ] Stable capacity pool for rollback identified.
+- [ ] Separate thresholds defined for both goals.
+- [ ] Control cohort assigned consistently and representatively.
+- [ ] Minimum samples set for reliability and business metrics.
+- [ ] Observation window matched to traffic and business cycles.
+- [ ] Never promote solely on timer expiration when samples are insufficient.
+- [ ] Analysis performed across critical routes, regions, tenants, or segments.
+- [ ] Failed requests not dropped from samples without a pre-defined policy.
+- [ ] Contamination checked across databases, caches, events, and sessions.
+- [ ] Stable pool remains healthy and sized per RTO.
+- [ ] Autoscaler cannot scale stable below the rollback floor.
+- [ ] Stable artifacts, images, packages, and configs retained.
+- [ ] Stable secret references and IAM permissions remain valid.
+- [ ] Database/event/session compatibility holds during the rollback window.
+- [ ] Scale-up, warm-up, route propagation, and rollback durations measured.
+- [ ] Candidate passed technical, business, and data gates.
+- [ ] Stability window and rollback window defined separately.
+- [ ] Owner approval required to scale down or terminate stable.
+- [ ] Release record stores samples, capacity, RTO, and decisions.
+- [ ] Plan exists to rebuild stable after the old pool is deleted.
 
-## 19. Tự đánh giá
+## 19. Self-Assessment
 
-Người học hoàn thành bài khi có thể giải thích vì sao nhóm đối chứng cần được giữ đủ lâu để đưa ra kết luận đáng tin cậy và vì sao stable capacity cần được giữ đủ để phục hồi theo RTO. Người học phải phân biệt được quyết định tăng traffic candidate với quyết định scale down phiên bản cũ.
+Learners complete the lesson when they can explain why the control group must be retained long enough for reliable conclusions and why stable capacity must be retained for recovery within RTO. Learners must distinguish the decision to ramp candidate traffic from the decision to scale down the old version.
 
-**Sai lầm cần tránh:** coi 0 lỗi ở một sample nhỏ là bằng chứng an toàn; giảm control share mà không tính minimum sample; giữ request control nhưng scale stable về 0 rồi nghĩ có thể rollback tức thời; dùng metric tổng che khuất segment lỗi; coi candidate healthy là điều kiện đủ để xóa stable; và đóng rollback window khi migration, queue hoặc business workflow chưa hoàn tất.
+**Mistakes to avoid:** treating 0 errors in a small sample as proof of safety; shrinking control share without checking minimum samples; keeping control requests while scaling stable to 0 and assuming instant rollback; using aggregate metrics that hide broken segments; treating "candidate healthy" as sufficient to delete stable; and closing the rollback window while migrations, queues, or business workflows remain unfinished.
 
-Kết quả cuối cùng là một quy trình progressive delivery cân bằng giữa bằng chứng và khả năng phục hồi: control cohort đủ đại diện để so sánh, stable pool đủ capacity để nhận traffic khi cần, candidate chỉ được promote khi gate đạt và stable chỉ được scale down sau khi rollback window được đóng có chủ đích.
-
+The end result is a progressive delivery workflow balanced between evidence and recoverability: a control cohort representative enough for comparison, a stable pool sized to take traffic back when needed, promotion only when gates pass, and scale-down only after the rollback window is deliberately closed.

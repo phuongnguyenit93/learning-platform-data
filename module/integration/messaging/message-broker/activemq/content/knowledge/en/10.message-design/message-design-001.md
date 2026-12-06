@@ -1,64 +1,64 @@
-# Cấu trúc header, properties và body của JMS Message
+# Structure of JMS Message Headers, Properties, and Body
 
-> **Chương:** Thiết kế thông điệp  
-> **Bối cảnh:** Apache ActiveMQ Classic/Artemis, producer và consumer Java dùng JMS/Jakarta Messaging để trao đổi thông điệp qua queue/topic. Bài này tập trung vào **cấu trúc và hợp đồng dữ liệu của từng message**, không đi sâu vào cách cấu hình routing, acknowledgment hay DLQ.
+> **Chapter:** Message Design  
+> **Context:** Apache ActiveMQ Classic/Artemis, Java producers and consumers using JMS/Jakarta Messaging to exchange messages via queues/topics. This lesson focuses on **the structure and data contract of an individual message**, without going deep into routing configuration, acknowledgments, or DLQs.
 
-## 1. Một message được tổ chức thành ba phần
+## 1. A message is organized into three parts
 
-Khi gửi sự kiện `OrderCreated`, ứng dụng cần mô tả **gửi đi đâu**, **metadata nào giúp broker/client xử lý**, và **dữ liệu nghiệp vụ thực sự là gì**. Trong JMS, đối tượng `Message` có ba vùng thông tin:
+When sending an `OrderCreated` event, an application needs to describe **where it is sent**, **what metadata helps the broker/client process it**, and **what the actual business data is**. In JMS, a `Message` object has three information regions:
 
 ```text
 JMS Message
-├── Headers (trường JMS được chuẩn hóa)
+├── Headers (standardized JMS fields)
 │   ├── JMSMessageID, JMSTimestamp, JMSDestination
 │   ├── JMSDeliveryMode, JMSPriority, JMSExpiration, JMSDeliveryTime
 │   └── JMSCorrelationID, JMSReplyTo, JMSType, JMSRedelivered
-├── Properties (metadata có tên, kiểu giá trị đơn giản)
+├── Properties (named metadata with simple value types)
 │   ├── eventType = "OrderCreated"          (String)
 │   ├── schemaVersion = 2                   (int)
 │   ├── region = "VN"                       (String)
-│   └── JMSXDeliveryCount = 1               (do provider cung cấp)
+│   └── JMSXDeliveryCount = 1               (supplied by provider)
 └── Body (payload)
     └── TextMessage: {"eventId":"evt-1001","orderId":"O-1001",...}
 ```
 
-- **Headers** có ý nghĩa chuẩn của JMS. Một số do producer chỉ định, một số do **JMS provider** gán khi gửi hoặc giao thông điệp.
-- **Properties** là cặp *tên → giá trị có kiểu*, tiện để lọc message bằng **message selector** và chuyển metadata nhẹ giữa producer/consumer.
-- **Body** chứa nội dung nghiệp vụ: văn bản, bytes, map, stream, đối tượng Java serializable hoặc không có body.
+- **Headers** have standard JMS semantics. Some are specified by the producer, while others are assigned by the **JMS provider** when sending or delivering the message.
+- **Properties** are *name → typed value* pairs, convenient for filtering messages using a **message selector** and passing lightweight metadata between producer/consumer.
+- **Body** contains the business content: text, bytes, map, stream, serializable Java object, or no body.
 
-Ví dụ, `JMSMessageID` là định danh do provider cấp cho lần gửi; `eventId` bên trong JSON là định danh **sự kiện nghiệp vụ** do ứng dụng quản lý. Hai ID có thể cùng xuất hiện nhưng **không thay thế nhau**.
+For example, `JMSMessageID` is an identifier assigned by the provider for a send operation; `eventId` inside the JSON is the **business event** identifier managed by the application. Both IDs can appear together, but **they do not replace each other**.
 
-## 2. Headers: ý nghĩa, nguồn gốc và thời điểm có giá trị
+## 2. Headers: meaning, origin, and when values are populated
 
-Các tên header JMS viết hoa theo chuẩn; không thể tự tạo header mới chỉ bằng cách đặt tên biến `JMSFoo`. Metadata riêng của ứng dụng phải nằm trong **properties** hoặc **body**.
+JMS header names are uppercase by standard; you cannot invent a new header merely by naming a variable `JMSFoo`. Application-specific metadata must reside in **properties** or the **body**.
 
-| Header | Chức năng chính | Ai thường quyết định? | Lưu ý khi đọc |
+| Header | Primary function | Who typically decides? | Reading notes |
 | --- | --- | --- | --- |
-| `JMSDestination` | Destination mà message được gửi đến | Provider thiết lập khi `send` | Là `Destination`, không nhất thiết là chuỗi queue name |
-| `JMSDeliveryMode` | `PERSISTENT` hoặc `NON_PERSISTENT` | Producer chọn; provider đặt lên message | Chỉ thể hiện delivery mode, không thay thế kiểm thử độ bền |
-| `JMSExpiration` | Thời điểm hết hạn (epoch milliseconds) | Provider tính từ TTL khi gửi | `0` nghĩa là không có expiration theo JMS |
-| `JMSPriority` | Độ ưu tiên từ `0` đến `9` | Producer chọn; mặc định `4` | Broker không bắt buộc luôn giao đúng thứ tự ưu tiên tuyệt đối |
-| `JMSMessageID` | Định danh message do provider tạo | Provider khi gửi | Có thể `null` nếu chức năng tạo ID bị tắt có chủ đích |
-| `JMSTimestamp` | Thời điểm provider gửi message (epoch milliseconds) | Provider khi gửi | Không nhất thiết là thời gian tạo sự kiện nghiệp vụ |
-| `JMSCorrelationID` | Liên hệ message với request/transaction ở tầng ứng dụng | Ứng dụng gửi | Thường dùng cho request–reply; không phải cơ chế khớp tự động |
-| `JMSReplyTo` | Destination mà ứng dụng nhận muốn gửi phản hồi về | Ứng dụng gửi | Provider không tự tạo reply hay tự trả lời |
-| `JMSType` | Chuỗi phân loại message tùy quy ước ứng dụng | Ứng dụng gửi | Không tự bảo đảm schema, routing hay Java type |
-| `JMSRedelivered` | Message có khả năng đã được giao trước đó | Provider khi phân phối | Một chỉ dấu redelivery, không phải định danh lần xử lý |
-| `JMSDeliveryTime` | Mốc sớm nhất message đủ điều kiện giao (JMS 2.0+) | Provider tính từ delivery delay khi gửi | Không bảo đảm được giao đúng chính xác tại mốc đó |
+| `JMSDestination` | Destination to which the message was sent | Set by provider on `send` | It is a `Destination`, not necessarily a queue name string |
+| `JMSDeliveryMode` | `PERSISTENT` or `NON_PERSISTENT` | Chosen by producer; set on message by provider | Indicates delivery mode only; does not replace durability testing |
+| `JMSExpiration` | Expiration time (epoch milliseconds) | Computed by provider from TTL on send | `0` means no JMS expiration |
+| `JMSPriority` | Priority from `0` to `9` | Chosen by producer; defaults to `4` | Broker is not required to always deliver in strict priority order |
+| `JMSMessageID` | Provider-generated message identifier | Provider on send | Can be `null` if ID generation is intentionally disabled |
+| `JMSTimestamp` | Time the provider sent the message (epoch milliseconds) | Provider on send | Not necessarily the time the business event was created |
+| `JMSCorrelationID` | Associates a message with an application-level request/transaction | Sending application | Commonly used for request–reply; not an automatic matching mechanism |
+| `JMSReplyTo` | Destination where the receiving application should send a response | Sending application | Provider does not automatically create or send a reply |
+| `JMSType` | Application-convention message classification string | Sending application | Does not automatically enforce schema, routing, or Java type |
+| `JMSRedelivered` | Message was likely delivered previously | Provider during delivery | A redelivery indicator, not a processing-attempt identifier |
+| `JMSDeliveryTime` | Earliest time the message is eligible for delivery (JMS 2.0+) | Computed by provider from delivery delay on send | Does not guarantee delivery at that exact millisecond |
 
-### 2.1. Header do ứng dụng chủ động đặt và header do provider quản lý
+### 2.1. Application-set headers vs. provider-managed headers
 
-Những header ứng dụng thường **đặt trực tiếp** trước `send`:
+Headers that applications typically **set directly** before `send`:
 
 ```java
-// message là một jakarta.jms.TextMessage đã được tạo.
+// message is a jakarta.jms.TextMessage that has already been created.
 message.setJMSCorrelationID("request-42");
 message.setJMSType("OrderCreated");
-// Nếu có cơ chế request–reply:
+// If a request–reply mechanism is used:
 // message.setJMSReplyTo(replyQueue);
 ```
 
-Những trường được thiết lập bằng **cấu hình producer**, thay vì tùy tiện gọi setter header:
+Fields configured via **producer configuration**, rather than arbitrarily calling header setters:
 
 ```java
 context.createProducer()
@@ -69,35 +69,35 @@ context.createProducer()
        .send(queue, message);
 ```
 
-Ví dụ này dùng `JMSProducer` của JMS 2.0+/Jakarta Messaging. Nó yêu cầu provider gửi dạng persistent, priority `7`, TTL `60 giây` và delivery delay `2 giây`. Provider tính các header như `JMSTimestamp`, `JMSExpiration`, `JMSDeliveryTime` khi thực hiện `send`.
+This example uses `JMSProducer` from JMS 2.0+/Jakarta Messaging. It instructs the provider to send as persistent, with priority `7`, TTL `60 seconds`, and delivery delay `2 seconds`. The provider computes headers such as `JMSTimestamp`, `JMSExpiration`, and `JMSDeliveryTime` when executing `send`.
 
-**Không đặt `JMSMessageID` bằng tay để làm định danh nghiệp vụ.** Nếu cần tracking xuyên retry, hãy dùng `eventId` hoặc `idempotencyKey` trong body/properties. Một message nghiệp vụ được gửi lại có thể nhận **`JMSMessageID` mới**.
+**Do not set `JMSMessageID` manually to act as a business identifier.** If you need tracking across retries, use `eventId` or `idempotencyKey` in the body/properties. A resent business message can receive a **new `JMSMessageID`**.
 
-### 2.2. Phân biệt ba mốc thời gian
+### 2.2. Distinguishing the three timestamps
 
-Giả sử producer gửi lúc **12:00:00**, delay **2 giây**, TTL **60 giây**:
+Suppose a producer sends at **12:00:00**, with a **2-second** delay and a **60-second** TTL:
 
-| Trường | Giá trị minh họa | Ý nghĩa |
+| Field | Illustrative value | Meaning |
 | --- | --- | --- |
-| `JMSTimestamp` | 12:00:00 | Mốc gửi do provider gán |
-| `JMSDeliveryTime` | 12:00:02 | Message chưa nên được giao trước mốc này |
-| `JMSExpiration` | 12:01:00 | Message không còn hợp lệ để giao sau thời hạn |
+| `JMSTimestamp` | 12:00:00 | Send timestamp assigned by the provider |
+| `JMSDeliveryTime` | 12:00:02 | Message should not be delivered before this time |
+| `JMSExpiration` | 12:01:00 | Message is no longer valid for delivery after this deadline |
 
-Đây là ví dụ lý tưởng để phân biệt trường, **không phải bảo đảm scheduling theo mili giây**. Nếu đặt TTL ngắn hơn delivery delay, message có thể hết hạn trước khi được giao. Thời điểm business event xảy ra có thể sớm hơn `JMSTimestamp`, nên có thể ghi `occurredAt` trong body.
+This is an idealized example to distinguish the fields, **not a millisecond-accurate scheduling guarantee**. If you set TTL shorter than the delivery delay, the message can expire before being delivered. The time a business event occurred can be earlier than `JMSTimestamp`, so you can record `occurredAt` in the body.
 
-Khi message đến consumer, `JMSRedelivered` và property `JMSXDeliveryCount` (nếu provider cung cấp theo đặc tả/phiên bản) phản ánh lịch sử giao ở broker, chứ không nói consumer đã commit nghiệp vụ bên ngoài.
+When the message arrives at the consumer, `JMSRedelivered` and the `JMSXDeliveryCount` property (if supplied by the provider per specification/version) reflect broker delivery history, not whether the consumer already committed the external business operation.
 
-### 2.3. Header không phải nội dung tùy ý
+### 2.3. Headers are not arbitrary content
 
-Không đưa JSON hoặc dữ liệu nhạy cảm vào `JMSType`, `JMSCorrelationID` hay tên queue chỉ để tiện debug. Header có semantics chuẩn và có thể xuất hiện trong logging/management. Hợp đồng ứng dụng nên quy định rõ:
+Do not put JSON or sensitive data into `JMSType`, `JMSCorrelationID`, or queue names just for debugging convenience. Headers have standard semantics and may appear in logging/management tools. Your application contract should clearly define:
 
-- **`eventId`:** ID của sự kiện nghiệp vụ (ổn định khi retry).
-- **`JMSCorrelationID`:** ID liên kết một chuỗi request–reply hoặc trace theo quy ước đã thống nhất.
-- **`JMSMessageID`:** ID của message trên broker, dùng quan sát và chẩn đoán, không là business key mặc định.
+- **`eventId`:** ID of the business event (stable across retries).
+- **`JMSCorrelationID`:** ID linking a request–reply chain or trace according to an agreed convention.
+- **`JMSMessageID`:** Broker message ID used for observability and diagnostics, not as the default business key.
 
-## 3. Properties: metadata có kiểu, có tên và có thể lọc
+## 3. Properties: typed, named, filterable metadata
 
-Properties được truy cập qua `Message.set<Type>Property` và `get<Type>Property`:
+Properties are accessed via `Message.set<Type>Property` and `get<Type>Property`:
 
 ```java
 message.setStringProperty("eventType", "OrderCreated");
@@ -107,35 +107,35 @@ message.setBooleanProperty("requiresReview", false);
 message.setLongProperty("amountVnd", 125_000L);
 ```
 
-JMS property hỗ trợ các kiểu giá trị cơ bản: `boolean`, `byte`, `short`, `int`, `long`, `float`, `double` và `String`. `setObjectProperty` chỉ chấp nhận những kiểu wrapper tương ứng hoặc `String` được đặc tả hỗ trợ; không dùng nó để nhét tùy ý `List`, `Map`, `BigDecimal`, DTO hay byte array. Những dữ liệu phức tạp thuộc về **body**.
+JMS properties support primitive value types: `boolean`, `byte`, `short`, `int`, `long`, `float`, `double`, and `String`. `setObjectProperty` only accepts the corresponding wrapper types or `String` supported by the specification; do not use it to stuff arbitrary `List`, `Map`, `BigDecimal`, DTOs, or byte arrays. Complex data belongs in the **body**.
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. Tên property tuân theo quy tắc định danh của JMS selector (kiểu Java identifier) và phải tránh những từ khóa/tên dành riêng. Ưu tiên tên đơn giản như `eventType`, `schemaVersion`, `tenantId`.
-2. Phân biệt chữ hoa/chữ thường: `region` và `Region` là hai tên khác nhau.
-3. Property không tồn tại khác với giá trị rỗng. Dùng `message.propertyExists("region")` trước khi xử lý trường tùy chọn.
-4. Getter typed chỉ có một số phép chuyển kiểu được JMS cho phép. Ví dụ property chuỗi `"12"` không nên dùng thay cho `int 12` trong hợp đồng selector.
-5. Đừng dùng properties làm nơi chứa toàn bộ JSON. Metadata lớn gây chi phí serialize, index/filter và truyền mạng không cần thiết.
-6. Tên bắt đầu `JMSX` được dành cho nhóm properties JMS-defined; `JMS_<provider>` và một số tên đặc biệt thuộc phạm vi provider. Ứng dụng không nên tự chiếm tên đó để chứa dữ liệu riêng.
+1. Property names follow JMS selector identifier rules (Java identifier style) and must avoid reserved keywords/names. Prefer simple names such as `eventType`, `schemaVersion`, `tenantId`.
+2. Case sensitivity: `region` and `Region` are two different names.
+3. A non-existent property differs from an empty value. Use `message.propertyExists("region")` before handling optional fields.
+4. Typed getters only allow specific JMS-permitted type conversions. For example, a string property `"12"` should not be used in place of `int 12` in a selector contract.
+5. Do not use properties to hold an entire JSON payload. Large metadata adds unnecessary serialization, indexing/filtering, and network transmission overhead.
+6. Names starting with `JMSX` are reserved for JMS-defined properties; `JMS_<provider>` and certain special names belong to the provider scope. Applications should not hijack those names for custom data.
 
-### 3.1. Properties chuẩn mở rộng và properties của provider
+### 3.1. Standard extended properties and provider properties
 
-Bên cạnh thuộc tính ứng dụng, JMS có nhóm **`JMSX...`**:
+Besides application properties, JMS defines the **`JMSX...`** group:
 
-| Property | Dùng để làm gì | Lưu ý |
+| Property | Purpose | Notes |
 | --- | --- | --- |
-| `JMSXDeliveryCount` | Đếm số lần message được giao | JMS 2.0+ chuẩn hóa yêu cầu provider cung cấp; quan sát số lần giao, không dùng làm business ID |
-| `JMSXGroupID` | Nhóm các message liên quan để hỗ trợ message grouping | Cách pin group vào consumer và rebalance tùy provider |
-| `JMSXGroupSeq` | Số thứ tự/báo hiệu trong nhóm | Quy ước kết thúc nhóm có thể có phần mở rộng của provider |
-| `JMSXUserID` | Thông tin định danh producer theo khả năng/provider | Không nên coi giá trị tùy chọn này là bằng chứng xác thực độc lập |
+| `JMSXDeliveryCount` | Counts how many times the message was delivered | JMS 2.0+ standardizes requiring providers to supply it; observes delivery count, not a business ID |
+| `JMSXGroupID` | Groups related messages to support message grouping | How groups are pinned to consumers and rebalanced depends on the provider |
+| `JMSXGroupSeq` | Sequence number/signal within a group | Group-termination conventions may have provider-specific extensions |
+| `JMSXUserID` | Producer identity information depending on capability/provider | Should not treat this optional value as standalone authentication proof |
 
-Trong ActiveMQ Classic/Artemis, `JMSXGroupID` thường được dùng khi muốn cùng nhóm công việc được một consumer xử lý có thứ tự tương đối. Đây là cơ chế dispatch của broker, không phải khả năng serialize object Java.
+In ActiveMQ Classic/Artemis, `JMSXGroupID` is commonly used when you want the same group of work to be processed by one consumer in relative order. This is a broker dispatch mechanism, not a Java object serialization feature.
 
-Một số tên property riêng của broker, ví dụ thuộc tính scheduling/duplicate detection, **không thuộc hợp đồng JMS portable**. Khi dùng chúng, ghi rõ phiên bản Classic/Artemis và protocol; không kỳ vọng một JMS provider khác sẽ hiểu.
+Certain broker-specific property names, such as scheduling or duplicate-detection properties, **are not part of the portable JMS contract**. When using them, document the Classic/Artemis version and protocol; do not expect another JMS provider to understand them.
 
-### 3.2. Message selectors chỉ đọc header/properties, không phân tích body
+### 3.2. Message selectors only read headers/properties, never parse the body
 
-Consumer có thể yêu cầu broker chỉ giao message có metadata phù hợp:
+A consumer can ask the broker to deliver only messages with matching metadata:
 
 ```sql
 eventType = 'OrderCreated'
@@ -143,7 +143,7 @@ AND schemaVersion >= 2
 AND region = 'VN'
 ```
 
-Tạo selector bằng JMS:
+Creating a selector in JMS:
 
 ```java
 String selector =
@@ -151,30 +151,30 @@ String selector =
 JMSConsumer consumer = context.createConsumer(queue, selector);
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Selector dùng một tập cú pháp tương tự SQL, với so sánh, `AND`/`OR`/`NOT`, `IS NULL`, `IN`, `LIKE`… nhưng **không phải một câu SQL chạy trên database**.
-- Selector làm việc với **properties** và các header được JMS cho phép; không tự parse JSON trong `TextMessage`. Nếu cần lọc theo `region`, producer phải đặt property `region` hoặc kiến trúc phải có bước phân loại riêng.
-- So sánh có quan hệ với **kiểu**: `schemaVersion = 2` so sánh số; `schemaVersion = '2'` so sánh chuỗi và không tương đương.
-- Property chưa đặt được coi là `NULL` trong biểu thức selector, khiến biểu thức như `region = 'VN'` không khớp; dùng `IS NULL` khi muốn bắt trường hợp thiếu.
-- Selector chỉ lọc **delivery** đến consumer. Với queue, message không khớp có thể **vẫn nằm chờ** consumer khác, dẫn đến backlog. Selector không phải ACL hay cơ chế phân quyền tenant.
+- A selector uses an SQL-like syntax subset with comparisons, `AND`/`OR`/`NOT`, `IS NULL`, `IN`, `LIKE`, etc., but it is **not an SQL query executed on a database**.
+- Selectors operate on **properties** and JMS-allowed headers; they do not automatically parse JSON inside a `TextMessage`. If filtering by `region` is needed, the producer must set a `region` property or the architecture must include a dedicated classification step.
+- Comparisons are **type-sensitive**: `schemaVersion = 2` compares numbers; `schemaVersion = '2'` compares strings and does not match.
+- An unset property evaluates to `NULL` in a selector expression, causing expressions like `region = 'VN'` not to match; use `IS NULL` when catching missing fields.
+- A selector only filters **delivery** to a consumer. On a queue, non-matching messages may **remain waiting** for other consumers, leading to a backlog. A selector is not an ACL or a tenant-authorization mechanism.
 
-Khi có yêu cầu lọc phức tạp hoặc lưu lượng lớn, nên đo độ trễ thực tế: nhiều selector trên một queue có thể tạo gánh nặng xét điều kiện và khó vận hành hơn phân tách queue/routing rõ ràng.
+When filtering requirements are complex or traffic is high, measure actual latency: many selectors on a single queue can create evaluation overhead and be harder to operate than cleanly separated queues/routing.
 
-## 4. Body: chọn kiểu message theo hợp đồng dữ liệu
+## 4. Body: choosing the message type based on the data contract
 
-JMS hỗ trợ các kiểu message sau; lựa chọn ảnh hưởng tới cách đọc/ghi trong Java và tính tương thích giữa producer/consumer.
+JMS supports the following message types; your choice affects how Java reads/writes data and compatibility between producers and consumers.
 
-| Kiểu | Body chứa | Khi nên dùng | Rủi ro/cân nhắc |
+| Type | Body contains | When to use | Risks/considerations |
 | --- | --- | --- | --- |
-| `TextMessage` | `String` | JSON, XML, văn bản có schema | JMS không tự kiểm tra JSON/schema/encoding trên wire |
-| `BytesMessage` | Chuỗi byte và dữ liệu primitive ghi/đọc tuần tự | Protobuf, Avro binary, file chunk, codec tùy chọn | Hai đầu phải thống nhất codec, version và cách giải mã |
-| `MapMessage` | Map tên → giá trị primitive, `String`, `byte[]` | Payload nhỏ có cấu trúc đơn giản trong hệ sinh thái JMS | Không phải JSON; kiểu và tương thích cross-protocol có thể khác |
-| `StreamMessage` | Dãy giá trị primitive/`String` theo thứ tự | Các format theo luồng legacy | Cần biết đúng thứ tự/kiểu đọc; ít phù hợp schema thay đổi |
-| `ObjectMessage` | Java `Serializable` object | Tương thích hệ thống Java legacy kiểm soát hoàn toàn | Java deserialization có nguy cơ bảo mật và lệ thuộc class/version; tránh cho tích hợp ngoài |
-| `Message` | Không có body | Tín hiệu/trigger mà chỉ metadata có ý nghĩa | Phải quy định ý nghĩa rõ ràng để tránh “empty message” mơ hồ |
+| `TextMessage` | `String` | JSON, XML, schema-defined text | JMS does not validate JSON/schema/encoding on the wire |
+| `BytesMessage` | Byte sequence and sequentially written/read primitives | Protobuf, binary Avro, file chunks, custom codecs | Both ends must agree on codec, version, and decoding |
+| `MapMessage` | Map of name → primitive, `String`, `byte[]` | Small, simply structured payloads within the JMS ecosystem | Not JSON; types and cross-protocol compatibility may differ |
+| `StreamMessage` | Ordered sequence of primitive/`String` values | Legacy stream-based formats | Must know exact read order/types; poorly suited for evolving schemas |
+| `ObjectMessage` | Java `Serializable` object | Fully controlled legacy Java systems | Java deserialization poses security risks and class/version coupling; avoid for external integrations |
+| `Message` | No body | Signals/triggers where only metadata matters | Must define clear meaning to avoid ambiguous "empty messages" |
 
-### 4.1. `TextMessage` với JSON: lựa chọn dễ quản lý hợp đồng
+### 4.1. `TextMessage` with JSON: the easiest contract to manage
 
 ```java
 TextMessage event = context.createTextMessage(
@@ -187,14 +187,14 @@ event.setStringProperty("contentType", "application/json");
 event.setIntProperty("schemaVersion", 2);
 ```
 
-`contentType` ở đây là **property do ứng dụng quy ước**, không phải một header chuẩn bắt buộc của JMS. JMS không tự parse JSON; consumer phải dùng thư viện JSON tương ứng và xác thực schema. Không đặt dữ liệu như số tài khoản, token hay secret trong properties chỉ để lọc.
+Here `contentType` is an **application-defined property**, not a mandatory standard JMS header. JMS does not parse JSON automatically; the consumer must use a JSON library and validate the schema. Do not place data such as account numbers, tokens, or secrets into properties solely for filtering.
 
-Cần định nghĩa ý nghĩa của `occurredAt` trong JSON và phân biệt với `JMSTimestamp`: timestamp nghiệp vụ có thể được tạo trước khi bắt đầu gửi broker, ví dụ khi lưu transaction log hoặc outbox.
+Define the meaning of `occurredAt` in JSON and distinguish it from `JMSTimestamp`: the business timestamp may be generated before sending to the broker begins, for example when saving to a transaction log or outbox.
 
-### 4.2. `BytesMessage` khi payload có codec riêng
+### 4.2. `BytesMessage` when the payload has a dedicated codec
 
 ```java
-byte[] encoded = encodeOrderEvent(); // Ví dụ: serialize Protobuf.
+byte[] encoded = encodeOrderEvent(); // Example: Protobuf serialization.
 
 BytesMessage binary = context.createBytesMessage();
 binary.writeBytes(encoded);
@@ -202,7 +202,7 @@ binary.setStringProperty("contentType", "application/x-protobuf");
 binary.setIntProperty("schemaVersion", 3);
 ```
 
-Ở phía consumer:
+On the consumer side:
 
 ```java
 if (message instanceof BytesMessage) {
@@ -223,9 +223,9 @@ if (message instanceof BytesMessage) {
 }
 ```
 
-`readBytes` đọc theo vị trí hiện tại của stream. Trong ứng dụng thật, kiểm tra giới hạn message size, codec, dữ liệu lỗi và hành vi khi payload vượt bộ nhớ; với message lớn, cân nhắc truyền object storage URI và checksum thay vì đẩy blob không giới hạn qua broker.
+`readBytes` reads from the current stream position. In real applications, enforce message-size limits, codec checks, malformed-data handling, and out-of-memory protection; for large messages, consider passing an object-storage URI and checksum instead of pushing unbounded blobs through the broker.
 
-### 4.3. `MapMessage` và `ObjectMessage` khác nhau căn bản
+### 4.3. `MapMessage` and `ObjectMessage` differ fundamentally
 
 ```java
 MapMessage map = context.createMapMessage();
@@ -234,23 +234,23 @@ map.setLong("totalVnd", 125_000L);
 map.setBoolean("paid", false);
 ```
 
-`MapMessage` định nghĩa tập field có kiểu đơn giản, **không tạo instance một Java DTO** ở consumer. Ngược lại, `ObjectMessage` thực sự liên quan tới Java `Serializable` và cơ chế serialize/deserialize của Java. Vì rủi ro deserialization, thay đổi package/class và classloader, nên tránh `ObjectMessage` với message từ nguồn không hoàn toàn tin cậy. ActiveMQ Classic/Artemis có chính sách và tùy chọn kiểm soát trusted/allowlisted class theo phiên bản; đừng tắt cơ chế bảo vệ chỉ để deserialize một object cũ.
+`MapMessage` defines a set of fields with simple types; **it does not instantiate a Java DTO** on the consumer. Conversely, `ObjectMessage` directly involves Java `Serializable` and Java's serialize/deserialize mechanism. Because of deserialization risks, package/class changes, and classloader issues, avoid `ObjectMessage` for messages from untrusted sources. ActiveMQ Classic/Artemis provide policies and options to control trusted/allowlisted classes depending on version; never disable those protections just to deserialize an old object.
 
-### 4.4. Body và properties sau khi nhận
+### 4.4. Body and properties after receiving
 
-Với nhiều provider, message được nhận sẽ có body/properties ở trạng thái **read-only** theo JMS. Gọi setter trên dữ liệu này có thể ném `MessageNotWriteableException`. JMS cung cấp:
+With many providers, a received message has its body/properties in a **read-only** state per JMS. Calling setters on this data can throw `MessageNotWriteableException`. JMS provides:
 
-- `clearBody()`: xóa body và cho phép ghi lại body theo kiểu message.
-- `clearProperties()`: xóa properties và cho phép đặt lại properties.
-- Hai phương thức **không được hiểu là xóa toàn bộ header chuẩn** hoặc tự tạo một message nghiệp vụ mới.
+- `clearBody()`: clears the body and makes it writable again according to the message type.
+- `clearProperties()`: clears properties and allows resetting them.
+- Neither method **should be understood as clearing all standard headers** or automatically creating a new business message.
 
-Trong hệ thống có forwarding/enrichment, cách rõ ràng hơn thường là **tạo message mới** và sao chép những trường có chủ đích, để không vô tình mang theo routing, reply-to, correlation hay thông tin dành riêng của provider.
+In systems that perform forwarding/enrichment, the cleaner approach is usually to **create a new message** and explicitly copy intended fields so you do not accidentally carry over routing, reply-to, correlation, or provider-specific information.
 
-## 5. Ví dụ thực hành: Artemis Jakarta JMS producer/consumer
+## 5. Practical example: Artemis Jakarta JMS producer/consumer
 
-Giả định broker **Artemis** đang lắng nghe `tcp://localhost:61616`, có queue `orders.events` và tài khoản được cấp quyền gửi/nhận. Nếu broker không auto-create, operator phải tạo queue theo cấu hình trước khi chạy.
+Assume an **Artemis** broker is listening on `tcp://localhost:61616`, has a queue `orders.events`, and an account is granted send/consume permissions. If auto-create is disabled on the broker, an operator must configure the queue beforehand.
 
-Maven dependency minh họa (dùng phiên bản được quản lý tương thích với broker của dự án):
+Illustrative Maven dependency (use a managed version compatible with your project's broker):
 
 ```xml
 <dependency>
@@ -260,9 +260,9 @@ Maven dependency minh họa (dùng phiên bản được quản lý tương thí
 </dependency>
 ```
 
-Các ví dụ dùng `jakarta.jms`; nếu dùng Classic 5.x với `javax.jms`, thay artifact bằng `activemq-client` tương ứng và đổi import theo đúng API, còn khái niệm header/properties/body vẫn giữ.
+These examples use `jakarta.jms`; if using Classic 5.x with `javax.jms`, replace the artifact with the corresponding `activemq-client` and update imports to match the API—the header/properties/body concepts remain the same.
 
-### 5.1. Producer: cấu hình header, properties và body một cách tường minh
+### 5.1. Producer: explicitly configuring headers, properties, and body
 
 File `OrderEventProducer.java`:
 
@@ -305,7 +305,7 @@ public final class OrderEventProducer {
                    .setTimeToLive(60_000L)
                    .send(queue, message);
 
-            // Provider thường đặt các header phát sinh sau send.
+            // The provider typically populates generated headers after send.
             System.out.println("Message ID: " + message.getJMSMessageID());
             System.out.println("Timestamp: " + message.getJMSTimestamp());
             System.out.println("Expiration: " + message.getJMSExpiration());
@@ -322,17 +322,17 @@ public final class OrderEventProducer {
 }
 ```
 
-Cấu hình môi trường ví dụ:
+Example environment configuration:
 
 ```text
 ARTEMIS_URL=tcp://localhost:61616
 ARTEMIS_USER=orders_app
-ARTEMIS_PASSWORD=<secret do môi trường cung cấp>
+ARTEMIS_PASSWORD=<secret provided by environment>
 ```
 
-Đoạn code cho thấy ba việc riêng biệt: `TextMessage` tạo **body** JSON, các `set...Property` tạo metadata có thể lọc, còn `setDeliveryMode`/`setPriority`/`setTimeToLive` điều khiển **headers/behavior khi gửi**. `JMSType` mang nhãn do ứng dụng chọn, không làm Artemis tự validate JSON theo `OrderCreated`.
+The code demonstrates three distinct tasks: `TextMessage` creates the JSON **body**, `set...Property` calls create filterable metadata, and `setDeliveryMode`/`setPriority`/`setTimeToLive` control **headers/behavior on send**. `JMSType` carries an application-chosen label and does not make Artemis automatically validate the JSON against `OrderCreated`.
 
-### 5.2. Consumer: lọc theo properties, đọc header và body
+### 5.2. Consumer: filtering by properties, reading headers and body
 
 File `OrderEventConsumer.java`:
 
@@ -390,8 +390,8 @@ public final class OrderEventConsumer {
             System.out.println("Schema version: " + version);
             System.out.println("JSON body: " + text.getText());
 
-            // Bước thực tế tiếp theo: parse JSON, validate schema và
-            // kiểm tra eventId trước khi cập nhật dữ liệu nghiệp vụ.
+            // Next practical steps: parse JSON, validate schema, and
+            // check eventId before updating business data.
         }
     }
 
@@ -405,13 +405,13 @@ public final class OrderEventConsumer {
 }
 ```
 
-Ở đây `AUTO_ACKNOWLEDGE` mặc định giúp tập trung vào cấu trúc message; ứng dụng thật cần thiết kế xử lý lỗi và commit/ack phù hợp. Không suy ra “consumer không nhận” là lỗi kết nối: một selector không khớp vẫn khiến `receive(timeout)` trả `null`.
+Here the default `AUTO_ACKNOWLEDGE` keeps the focus on message structure; real applications must design proper error handling and commit/ack semantics. Do not assume "consumer received nothing" means a connection failure: a non-matching selector also causes `receive(timeout)` to return `null`.
 
-**Lưu ý thiết kế:** Vì có cả `JMSType="OrderCreated"` và property `eventType="OrderCreated"`, hai giá trị dễ lệch nếu được set độc lập. Chọn một quy ước thống nhất cho contract và kiểm thử nhất quán; chỉ duy trì cả hai khi có nhu cầu tích hợp cụ thể.
+**Design note:** Because both `JMSType="OrderCreated"` and property `eventType="OrderCreated"` are present, the two values can easily drift if set independently. Choose one consistent convention for the contract and test consistency; only maintain both when a specific integration requires it.
 
-## 6. Hợp đồng message bền vững qua nhiều phiên bản
+## 6. Durable message contracts across versions
 
-Khi producer và consumer được triển khai độc lập, các trường message là một **API contract**. Ví dụ hợp đồng đề xuất:
+When producers and consumers are deployed independently, message fields form an **API contract**. Recommended contract example:
 
 ```json
 {
@@ -422,88 +422,88 @@ Khi producer và consumer được triển khai độc lập, các trường mes
 }
 ```
 
-| Vùng | Trường | Mục đích | Quy ước khuyến nghị |
+| Region | Field | Purpose | Recommended convention |
 | --- | --- | --- | --- |
-| Header | `JMSMessageID` | Chẩn đoán/tracing ở tầng broker | Do provider cấp, không dùng làm business ID |
-| Header | `JMSCorrelationID` | Liên kết request/trace | Có định nghĩa rõ (ví dụ `trace-42`) |
-| Property | `eventType` | Selector và nhận dạng loại event | Enum/string ổn định |
-| Property | `schemaVersion` | Định tuyến/giải mã đúng schema | **Số nguyên**, tăng khi thay contract |
-| Property | `region` | Lọc message theo vùng | String chuẩn hóa, có danh sách giá trị |
-| Property | `contentType` | Gợi ý codec | `application/json` hoặc MIME type quy ước |
-| Body | `eventId` | Chống xử lý trùng nghiệp vụ | ID ổn định khi producer retry |
-| Body | `orderId`, `totalVnd` | Dữ liệu nghiệp vụ | Có ràng buộc kiểu, đơn vị và validation |
-| Body | `occurredAt` | Thời gian sự kiện phát sinh | Chuẩn UTC ISO 8601 |
+| Header | `JMSMessageID` | Broker-level diagnostics/tracing | Assigned by provider; do not use as business ID |
+| Header | `JMSCorrelationID` | Correlating requests/traces | Clearly defined (e.g., `trace-42`) |
+| Property | `eventType` | Selector and event-type identification | Stable enum/string |
+| Property | `schemaVersion` | Routing/decoding with the right schema | **Integer**, incremented when the contract changes |
+| Property | `region` | Filtering messages by region | Standardized string with a defined value list |
+| Property | `contentType` | Codec hint | `application/json` or an agreed MIME type |
+| Body | `eventId` | Business-level deduplication | Stable ID across producer retries |
+| Body | `orderId`, `totalVnd` | Business data | Enforce type, unit, and validation constraints |
+| Body | `occurredAt` | Time the event occurred | UTC ISO 8601 standard |
 
-Nguyên tắc tiến hóa schema:
+Schema evolution principles:
 
-1. Đừng đổi âm thầm nghĩa hoặc kiểu của field đã phát hành. Ví dụ `totalVnd` là số tiền **VND nguyên**, không đổi thành giá trị thập phân USD nhưng giữ tên cũ.
-2. Khi thêm field tùy chọn, định nghĩa giá trị mặc định ở consumer và xử lý message phiên bản cũ.
-3. Với thay đổi không tương thích, tăng `schemaVersion` và cung cấp consumer/codec cho nhiều phiên bản trong giai đoạn chuyển đổi.
-4. Không dùng thứ tự JSON object fields hoặc kiểu Java DTO cụ thể như một phần hợp đồng xuyên service.
-5. Đừng coi `JMSTimestamp` hoặc `JMSMessageID` là dữ liệu nguồn duy nhất; dữ liệu nghiệp vụ có thể được phát lại từ outbox hoặc migrate sang broker khác.
+1. Never silently change the meaning or type of a published field. For example, `totalVnd` is an **integer VND amount**—do not change it to decimal USD while keeping the old name.
+2. When adding optional fields, define default values in the consumer and handle older-version messages.
+3. For breaking changes, increment `schemaVersion` and provide multi-version consumers/codecs during the transition period.
+4. Never rely on JSON object field order or specific Java DTO types as part of a cross-service contract.
+5. Do not treat `JMSTimestamp` or `JMSMessageID` as the sole source of truth; business data may be replayed from an outbox or migrated to another broker.
 
-### 6.1. Những gì nên để trong property và body
+### 6.1. What belongs in properties vs. body
 
-Một quy tắc áp dụng tốt:
+A sound rule of thumb:
 
-- **Property:** field nhỏ, ổn định, có thể dùng để chọn consumer/routing/quan sát; ví dụ `eventType`, `schemaVersion`, `region`.
-- **Body:** dữ liệu cần để thực thi nghiệp vụ; ví dụ danh sách sản phẩm, địa chỉ giao hàng, số tiền, thời gian sự kiện.
-- **Header chuẩn:** chỉ dùng đúng semantics JMS; không ghi đè bằng một quy ước riêng không tương thích.
+- **Properties:** small, stable fields usable for consumer selection, routing, or observability; e.g., `eventType`, `schemaVersion`, `region`.
+- **Body:** data needed to execute business logic; e.g., item list, shipping address, monetary amounts, event timestamp.
+- **Standard headers:** use strictly according to JMS semantics; never override them with an incompatible custom convention.
 
-Không nên đưa dữ liệu cá nhân hoặc secret vào metadata chỉ vì nó dễ hiển thị trong công cụ quản trị. Với body cũng cần kiểm soát access, thời hạn lưu và logging.
+Do not place personal data or secrets in metadata just because management tools display it easily. For the body as well, control access, retention duration, and logging.
 
-## 7. Các lỗi phổ biến khi thiết kế message
+## 7. Common message-design mistakes
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Consumer selector không thấy message | `schemaVersion` gửi dạng `String` nhưng selector so sánh số, hoặc property sai chữ hoa/thường | Dùng setter typed nhất quán và kiểm tra `propertyExists` |
-| JMS ID thay đổi sau retry | `JMSMessageID` là ID của mỗi lần gửi | Dùng `eventId` nghiệp vụ ổn định để deduplicate |
-| Mở message thấy body JSON nhưng selector `orderId = ...` không lọc | `orderId` chỉ nằm trong body | Đưa metadata cần lọc vào property có kiểu, hoặc thay thiết kế routing |
-| JSON bị parse sai | Hai phía không thống nhất schema/field/version | `schemaVersion`, schema validation và contract test |
-| Message hết hạn trước khi worker đọc | TTL ngắn; delivery delay hoặc backlog kéo dài | Điều chỉnh TTL theo nghiệp vụ và latency thực đo |
-| Topic/queue xuất hiện message không đúng loại | `JMSType`/`eventType` không tự quyết định routing trong mọi provider | Kiểm tra destination/routing và các rule cụ thể |
-| Consumer lỗi khi đọc `ObjectMessage` | Class khác phiên bản, thiếu class hoặc trusted class policy | Đổi sang format dữ liệu có schema; kiểm soát deserialization |
-| Chuyển provider thì custom property không còn tác dụng | Dựa trên thuộc tính mở rộng của Classic/Artemis | Phân biệt portable JMS properties và provider extensions |
-| Forward message và mang theo metadata cũ | Tái sử dụng message nhận mà không chủ động chọn headers/properties | Tạo message mới, copy dữ liệu có chủ đích |
+| Consumer selector misses messages | `schemaVersion` sent as `String` while selector compares numerically, or wrong property case | Use typed setters consistently and check `propertyExists` |
+| JMS ID changes after retry | `JMSMessageID` is a per-send ID | Use a stable business `eventId` for deduplication |
+| Message shows JSON body, yet selector `orderId = ...` fails to filter | `orderId` only exists inside the body | Put filterable metadata in typed properties, or redesign routing |
+| JSON parsing fails | Two sides disagree on schema/fields/version | Use `schemaVersion`, schema validation, and contract tests |
+| Message expires before worker reads it | Short TTL; delivery delay or long backlog | Tune TTL according to business requirements and measured latency |
+| Wrong message types appear in topic/queue | `JMSType`/`eventType` does not automatically control routing in every provider | Check destination/routing configuration and specific rules |
+| Consumer fails reading `ObjectMessage` | Class version mismatch, missing class, or trusted-class policy | Switch to a schema-based format; strictly control deserialization |
+| Custom property stops working after switching providers | Relied on Classic/Artemis-specific extended properties | Separate portable JMS properties from provider extensions |
+| Forwarding a message carries over stale metadata | Reused received message without explicitly selecting headers/properties | Create a new message and copy fields intentionally |
 
-## 8. Bài thực hành kiểm chứng
+## 8. Hands-on verification exercises
 
-**Chuẩn bị:** một Artemis broker test, queue `orders.events`, hai chương trình Java ở mục 5 và tài khoản có quyền gửi/nhận. Ghi lại cả log của producer/consumer và những trường hiển thị trong console broker.
+**Setup:** a test Artemis broker, queue `orders.events`, the two Java programs from Section 5, and an account with send/consume permissions. Capture both producer/consumer logs and the fields shown in the broker console.
 
-1. **Kiểm tra ba phần:** chạy producer rồi consumer; phân biệt `JMSMessageID`/`JMSTimestamp` thuộc header, `schemaVersion`/`region` thuộc properties, và `eventId`/`orderId` thuộc body.
-2. **Thay kiểu property:** sửa producer thành `setStringProperty("schemaVersion", "2")`, giữ selector `schemaVersion >= 2`; quan sát message không khớp hoặc kết quả provider theo type semantics. Khôi phục `setIntProperty` sau thử nghiệm.
-3. **Kiểm tra selector:** đổi `region` thành `SG` ở producer; consumer đang lọc `VN` sẽ không nhận. Kiểm tra queue backlog để thấy message có thể vẫn còn đó.
-4. **Kiểm tra TTL:** đặt TTL rất ngắn, dừng consumer đủ lâu rồi chạy lại; so sánh kết quả và `JMSExpiration`. Thử delivery delay lớn hơn TTL để hiểu thông điệp có thể hết hạn trước khi đủ điều kiện giao.
-5. **Kiểm tra version:** gửi một message `schemaVersion=1` và một message `schemaVersion=2`; dùng hai selector khác nhau, quan sát nhận đúng phiên bản.
-6. **Đối chiếu JMS ID với event ID:** gửi lại cùng JSON `eventId` trong một message JMS mới; kiểm tra ID do provider sinh khác nhau, từ đó giải thích vai trò idempotency key.
-7. **Kiểm tra dạng body:** thay `TextMessage` bằng `MapMessage`, sau đó dùng consumer mong đợi TextMessage để nhận ra vì sao contract type phải rõ ràng.
+1. **Inspect the three parts:** run the producer then the consumer; distinguish `JMSMessageID`/`JMSTimestamp` in headers, `schemaVersion`/`region` in properties, and `eventId`/`orderId` in the body.
+2. **Change property type:** modify the producer to `setStringProperty("schemaVersion", "2")` while keeping selector `schemaVersion >= 2`; observe the non-matching message or provider behavior per type semantics. Restore `setIntProperty` afterward.
+3. **Test selector filtering:** change `region` to `SG` in the producer; the consumer filtering on `VN` will not receive it. Inspect the queue backlog to see that the message can still remain there.
+4. **Test TTL:** set a very short TTL, stop the consumer long enough, then restart it; compare the outcome and `JMSExpiration`. Try a delivery delay greater than TTL to see that a message can expire before becoming eligible for delivery.
+5. **Test versioning:** send one `schemaVersion=1` message and one `schemaVersion=2` message; use two different selectors and observe each receiving the right version.
+6. **Compare JMS ID vs. event ID:** resend the same JSON `eventId` in a new JMS message; verify that the provider-generated IDs differ, illustrating the role of an idempotency key.
+7. **Test body type:** replace `TextMessage` with `MapMessage`, then run the consumer expecting `TextMessage` to see why the contract type must be explicit.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- **`JMSMessageID` và `eventId` có cùng mục đích không?** Không; một do provider cấp, một do nghiệp vụ định nghĩa.
-- **Có thể dùng selector lọc trường JSON chỉ nằm trong `TextMessage` không?** Không trực tiếp theo JMS selector chuẩn.
-- **`JMSExpiration=0` nghĩa là gì?** Không có thời hạn hết hạn JMS.
-- **`JMSReplyTo` có làm broker tự gửi câu trả lời không?** Không; responder phải tự thực hiện gửi reply.
-- **`JMSDeliveryTime` có nghĩa broker bắt buộc giao đúng giây đó không?** Không; đó là mốc sớm nhất đủ điều kiện.
-- **`setObjectProperty("x", new OrderDto())` có phải cách gửi object JMS hợp lệ?** Không; property không hỗ trợ DTO tùy ý. Body `ObjectMessage` có cơ chế riêng nhưng nên tránh cho tích hợp mới.
-- **Dùng `MapMessage` có tương đương gửi JSON không?** Không; `MapMessage` là JMS-defined body với các kiểu dữ liệu riêng.
+- **Do `JMSMessageID` and `eventId` serve the same purpose?** No; one is assigned by the provider, the other is defined by the business domain.
+- **Can a selector filter a JSON field that only exists in a `TextMessage` body?** Not directly under standard JMS selectors.
+- **What does `JMSExpiration=0` mean?** No JMS expiration time.
+- **Does `JMSReplyTo` make the broker send a reply automatically?** No; the responder must send the reply itself.
+- **Does `JMSDeliveryTime` mean the broker is required to deliver at that exact second?** No; it is the earliest time eligible for delivery.
+- **Is `setObjectProperty("x", new OrderDto())` a valid way to send a JMS object?** No; properties do not support arbitrary DTOs. `ObjectMessage` body has its own mechanism but should be avoided for new integrations.
+- **Is using `MapMessage` equivalent to sending JSON?** No; `MapMessage` is a JMS-defined body with its own data types.
 
-## 9. Checklist thiết kế JMS Message
+## 9. JMS Message design checklist
 
-- [ ] Đã phân biệt header chuẩn, property metadata và payload body.
-- [ ] Không dùng `JMSMessageID` như business ID duy nhất cho retry/dedup.
-- [ ] Đã quy định type/đơn vị/ý nghĩa của properties và các field body.
-- [ ] Các property cần filter là kiểu đơn giản, tên ổn định và không chứa secret.
-- [ ] Selector đã kiểm tra trường thiếu, type mismatch và ảnh hưởng backlog.
-- [ ] Đã chọn `TextMessage`/`BytesMessage`/`MapMessage` theo codec và consumer thực tế.
-- [ ] Có `schemaVersion` và chiến lược đọc message cũ khi thay contract.
-- [ ] TTL, priority và delivery delay có ý nghĩa nghiệp vụ, không đặt tùy tiện.
-- [ ] Đã kiểm thử dữ liệu nhận qua broker, gồm header provider tự sinh.
-- [ ] Đã xác định những properties mở rộng phụ thuộc ActiveMQ Classic/Artemis.
+- [ ] Clearly separated standard headers, property metadata, and payload body.
+- [ ] Not using `JMSMessageID` as the sole business ID for retry/dedup.
+- [ ] Defined types, units, and meanings for properties and body fields.
+- [ ] Filterable properties use simple types, stable names, and contain no secrets.
+- [ ] Selectors account for missing fields, type mismatches, and backlog impact.
+- [ ] Selected `TextMessage`/`BytesMessage`/`MapMessage` based on actual codecs and consumers.
+- [ ] Included `schemaVersion` and a strategy for reading older messages during contract changes.
+- [ ] TTL, priority, and delivery delay reflect business intent, not arbitrary values.
+- [ ] Verified received data through the broker, including provider-generated headers.
+- [ ] Identified any extended properties dependent on ActiveMQ Classic/Artemis.
 
-## Tài liệu tham khảo
+## References
 
-1. [Jakarta Messaging 3.1 — đặc tả JMS Message, headers, properties và body](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html).
+1. [Jakarta Messaging 3.1 — JMS Message, headers, properties, and body specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html).
 2. [Jakarta Messaging 3.1 API — `Message`](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message).
 3. [Jakarta Messaging 3.1 API — `TextMessage`](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/textmessage).
 4. [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html).

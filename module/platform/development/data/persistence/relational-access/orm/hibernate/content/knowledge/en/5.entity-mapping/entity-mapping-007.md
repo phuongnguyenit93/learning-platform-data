@@ -1,17 +1,17 @@
-# Record, lớp bất biến và lựa chọn phù hợp cho thực thể hoặc dữ liệu chiếu trong Hibernate
+# Records, Immutable Classes, and Choosing the Right Model for Entities or Projections in Hibernate
 
-## 1. Vấn đề kiến trúc: không phải đối tượng nào lấy từ database cũng là entity
+## 1. Architectural Question: Not Every Object Fetched from the Database Is an Entity
 
-Trong ứng dụng dùng Hibernate ORM, cùng một bản ghi `books` có thể được biểu diễn bởi nhiều loại đối tượng Java:
+In an application using Hibernate ORM, the same `books` record can be represented by several kinds of Java objects:
 
-- **Entity:** đối tượng biểu diễn một thực thể có định danh và vòng đời được `Session`/`EntityManager` quản lý. Hibernate có thể theo dõi thay đổi và đồng bộ chúng xuống database.
-- **DTO/projection:** đối tượng chỉ chứa những giá trị cần cho một truy vấn, báo cáo hoặc response. Nó không được quản lý như entity và không tự phát sinh SQL khi dữ liệu trong đối tượng thay đổi.
-- **Value object/embeddable:** đối tượng mô tả một giá trị thuộc về entity khác, chẳng hạn địa chỉ giao hàng hoặc khoảng ngày. Nó thường không có định danh và vòng đời độc lập.
-- **Immutable entity:** entity được Hibernate xem là chỉ đọc về mặt cập nhật trạng thái, dù vẫn có định danh và có thể được truy vấn như entity.
+- **Entity:** an object representing an entity with an identity and lifecycle managed by `Session`/`EntityManager`. Hibernate can track changes and synchronize them to the database.
+- **DTO/projection:** an object holding only the values needed for a query, report, or response. It is not managed as an entity and does not automatically emit SQL when its data changes.
+- **Value object/embeddable:** an object describing a value belonging to another entity, such as a shipping address or date range. It typically lacks an independent identity and lifecycle.
+- **Immutable entity:** an entity treated by Hibernate as read-only with respect to state updates, though it still has an identity and can be queried as an entity.
 
-Java `record`, lớp Java bất biến và annotation `@Immutable` đều liên quan đến ý tưởng “không được sửa”, nhưng **không có cùng ý nghĩa**. Chọn sai kiểu biểu diễn có thể dẫn tới entity không ánh xạ được, cơ chế lazy loading hỏng, việc cập nhật bị bỏ qua, hoặc projection vô tình kéo theo quá nhiều dữ liệu.
+Java `record`, immutable Java classes, and the `@Immutable` annotation all relate to the idea of "not modifiable," yet **they do not mean the same thing**. Choosing the wrong representation can cause entities to fail mapping, break lazy loading, silently skip updates, or cause projections to pull far too much data.
 
-Ví dụ một màn hình danh sách sách chỉ cần mã, tiêu đề và tên tác giả. Không nhất thiết phải tải toàn bộ các entity `Book`, `Author` và những quan hệ khác:
+For example, a book list screen only needs the ID, title, and author name. It does not necessarily need to load full `Book`, `Author`, and other associated entities:
 
 ```text
 Database
@@ -19,65 +19,65 @@ Database
   authors(id, name, ...)
            │
            ├── Entity query
-           │     → Book managed trong persistence context
-           │     → có identity, dirty checking, lifecycle
+           │     → Managed Book in persistence context
+           │     → has identity, dirty checking, lifecycle
            │
            └── Projection query
                  → BookSummary(id, title, authorName)
-                 → snapshot dữ liệu thuần, không managed
+                 → plain data snapshot, not managed
 ```
 
-Chương này tập trung vào cách chọn giữa **record, immutable class, mutable entity có đóng gói** và **Hibernate immutable entity** trong ánh xạ thực thể và đọc dữ liệu.
+This chapter focuses on choosing among **records, immutable classes, encapsulated mutable entities**, and **Hibernate immutable entities** for entity mapping and data retrieval.
 
-## 2. Bốn nghĩa khác nhau của tính bất biến
+## 2. Four Different Meanings of Immutability
 
-Một kiểu Java có thể bất biến ở tầng này nhưng vẫn có thể bị cập nhật ở tầng khác.
+A Java type can be immutable at one layer while still remaining updatable at another layer.
 
-| Khái niệm | Phạm vi bảo đảm | Ví dụ | Điều không được bảo đảm |
+| Concept | Scope of guarantee | Example | What is not guaranteed |
 |---|---|---|---|
-| Java record | Các field thành phần của record là `final`; không gán lại được sau khởi tạo | `record BookSummary(Long id, String title) {}` | Đối tượng được tham chiếu bên trong record có thể vẫn mutable |
-| Immutable Java class | API/thiết kế không cho sửa trạng thái sau khởi tạo | Class `final`, field `private final`, copy dữ liệu mutable | Không tự chặn SQL cập nhật bản ghi ở database |
-| Hibernate `@Immutable` entity | Hibernate không thực hiện cập nhật trạng thái entity thông qua dirty checking thông thường | Entity danh mục `CurrencyCode` chỉ đọc | Không phải ràng buộc database chống mọi `UPDATE`, bulk DML hay tác nhân bên ngoài |
-| Bất biến nghiệp vụ/database | Quy tắc “đã phát hành hóa đơn thì không được sửa” được cưỡng chế theo thiết kế | Permission, constraint, trigger, audit, mô hình version | Không tự xuất hiện chỉ nhờ Java `final` hoặc `@Immutable` |
+| Java record | Record component fields are `final`; cannot be reassigned after construction | `record BookSummary(Long id, String title) {}` | Objects referenced inside the record may still be mutable |
+| Immutable Java class | API/design disallows mutating state after construction | `final` class, `private final` fields, defensive copies of mutable data | Does not prevent SQL updates to database records |
+| Hibernate `@Immutable` entity | Hibernate skips updating entity state via normal dirty checking | Read-only `CurrencyCode` catalog entity | Not a database constraint blocking all `UPDATE`s, bulk DML, or external actors |
+| Business/database immutability | Rule "once an invoice is issued, it cannot be edited" enforced by design | Permissions, constraints, triggers, auditing, versioning model | Does not emerge automatically from Java `final` or `@Immutable` alone |
 
-Tính bất biến của **đối tượng Java** trả lời “code có sửa trạng thái object này được không?”. Tính bất biến của **ánh xạ Hibernate** trả lời “Hibernate có coi trạng thái entity này là thứ cần theo dõi để update không?”. Tính bất biến **nghiệp vụ** trả lời “dữ liệu có được phép thay đổi trong toàn hệ thống không?”.
+**Java object** immutability answers "can code mutate this object's state?" **Hibernate mapping** immutability answers "does Hibernate treat this entity's state as something to track for updates?" **Business** immutability answers "is data allowed to change anywhere in the system?"
 
-Không nên dùng ba tầng ấy thay thế nhau.
+Do not treat those three layers as interchangeable.
 
-## 3. Java record là gì và nó cung cấp điều gì?
+## 3. What Is a Java Record and What Does It Provide?
 
-Java `record` là cú pháp gọn để mô tả một tập dữ liệu có cấu trúc. Record chính thức xuất hiện trong Java 16. Với:
+A Java `record` is concise syntax for describing a structured data aggregate. Records became an official feature in Java 16. Given:
 
 ```java
 public record BookSummary(Long id, String title, String authorName) {}
 ```
 
-Java sinh ra các thành phần tương đương:
+Java generates the equivalent members:
 
-- Các field chứa ba component với quyền truy cập `private final`.
-- Canonical constructor nhận ba tham số theo đúng thứ tự khai báo.
-- Accessor `id()`, `title()`, `authorName()`, không phải các getter JavaBean `getId()`.
-- `equals()` và `hashCode()` dựa trên component; `toString()` biểu diễn dữ liệu.
+- Fields holding the three components with `private final` access.
+- A canonical constructor accepting the three parameters in declaration order.
+- Accessors `id()`, `title()`, `authorName()`, rather than JavaBean getters `getId()`.
+- Value-based `equals()` and `hashCode()` over components; `toString()` displaying the data.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 BookSummary first = new BookSummary(
-        42L, "Hibernate căn bản", "Linh");
+        42L, "Hibernate Fundamentals", "Linh");
 BookSummary second = new BookSummary(
-        42L, "Hibernate căn bản", "Linh");
+        42L, "Hibernate Fundamentals", "Linh");
 
-System.out.println(first.title());  // Hibernate căn bản
-System.out.println(first.equals(second)); // true: bằng nhau theo giá trị
+System.out.println(first.title());  // Hibernate Fundamentals
+System.out.println(first.equals(second)); // true: equal by value
 System.out.println(first);
-// BookSummary[id=42, title=Hibernate căn bản, authorName=Linh]
+// BookSummary[id=42, title=Hibernate Fundamentals, authorName=Linh]
 ```
 
-**Record phù hợp khi:** đối tượng chỉ truyền tải một tập giá trị có ý nghĩa, không cần identity/lifecycle riêng, không cần proxy/entity enhancement và không cần thay đổi field sau khởi tạo. Vì code gọn và constructor mang đầy đủ thành phần, record đặc biệt hữu ích cho read model và query projection.
+**Records fit when:** an object simply carries a meaningful set of values, needs no independent identity/lifecycle, needs no proxying/entity enhancement, and needs no field mutation after creation. Because the code is concise and the constructor takes all components, records are especially useful for read models and query projections.
 
-### 3.1. Record có thể có validation
+### 3.1. Records Can Include Validation
 
-Record không bắt buộc phải hoàn toàn thụ động. Có thể kiểm tra invariant trong compact canonical constructor:
+Records do not have to be completely passive. Invariants can be checked in a compact canonical constructor:
 
 ```java
 import java.util.Objects;
@@ -89,17 +89,17 @@ public record BookSummary(Long id, String title, String authorName) {
         Objects.requireNonNull(authorName, "authorName");
 
         if (title.isBlank()) {
-            throw new IllegalArgumentException("Tên sách không được rỗng");
+            throw new IllegalArgumentException("Book title must not be blank");
         }
     }
 }
 ```
 
-Các phép kiểm tra trên thực thi **mỗi khi record được tạo**, kể cả khi Hibernate dựng projection qua constructor. Nếu một cột database có `NULL` nhưng constructor từ chối `null`, query có thể thất bại. Hợp đồng nullability của projection phải tương thích dữ liệu thực tế và phép `LEFT JOIN`.
+The checks above execute **every time the record is constructed**, including when Hibernate instantiates a projection via constructor expression. If a database column contains `NULL` while the constructor rejects `null`, the query will fail. Projection nullability contracts must match actual data and `LEFT JOIN` semantics.
 
-### 3.2. Bất biến của record là bất biến nông
+### 3.2. Record Immutability Is Shallow
 
-Field của record là `final` nhưng nếu field tham chiếu tới `List`, `Map`, mảng hoặc một object mutable, nội dung của object đó vẫn có thể đổi:
+Record fields are `final`, yet if a field references a `List`, `Map`, array, or mutable object, the contents of that object can still change:
 
 ```java
 import java.util.ArrayList;
@@ -113,10 +113,10 @@ UnsafeBookCard card = new UnsafeBookCard(5L, source);
 source.add("Hibernate");
 System.out.println(card.tags()); // [JPA, Hibernate]
 
-card.tags().add("ORM");          // Vẫn sửa được List gốc!
+card.tags().add("ORM");          // Still mutates the underlying List!
 ```
 
-Có thể sao chép dữ liệu đầu vào để tránh chia sẻ mutable collection:
+Copy input data to avoid sharing mutable collections:
 
 ```java
 import java.util.List;
@@ -130,28 +130,28 @@ public record BookCard(Long id, List<String> tags) {
 }
 ```
 
-`List.copyOf()` tạo danh sách không cho sửa, đồng thời từ chối phần tử `null`. Nếu phần tử bên trong List vẫn là object mutable, cần cân nhắc **deep copy** ở mức thích hợp. Mảng và kiểu ngày cũ như `java.util.Date` cũng cần defensive copy nếu xuất hiện trong DTO bất biến.
+`List.copyOf()` produces an unmodifiable list while also rejecting `null` elements. If elements inside the List are themselves mutable objects, consider **deep copying** where appropriate. Arrays and legacy date types such as `java.util.Date` also require defensive copying when used inside immutable DTOs.
 
-Record có thể chứa method, static field và implement interface, nhưng **không thể extends một class khác**, mọi record đều là final và không thể khai báo thêm instance field ngoài các component. Đây là giới hạn quan trọng khi đặt cạnh entity của JPA.
+A record can contain methods, static fields, and implement interfaces, yet **cannot extend another class**; every record is `final` and cannot declare additional instance fields beyond its components. This is a crucial limitation when compared with JPA entities.
 
-## 4. Vì sao record thường không thích hợp để làm @Entity?
+## 4. Why Are Records Usually Unsuitable as `@Entity`?
 
-Một entity JPA tiêu chuẩn thường cần:
+A standard JPA entity typically requires:
 
-1. Một class không `final`, có constructor không tham số `public` hoặc `protected`.
-2. Một định danh `@Id` hoặc `@EmbeddedId`.
-3. Khả năng Hibernate dựng instance từ kết quả SQL, quản lý trạng thái và liên kết association.
-4. Khả năng thực hiện lazy loading/proxy phù hợp với cấu hình, dirty checking và thay đổi trạng thái.
+1. A non-`final` class with a `public` or `protected` no-argument constructor.
+2. An `@Id` or `@EmbeddedId` identifier.
+3. The ability for Hibernate to instantiate from SQL results, manage state, and bind associations.
+4. Support for lazy loading/proxying per configuration, dirty checking, and state mutation.
 
-Record xung đột với các yêu cầu truyền thống đó: record là `final`, component field là `final`, canonical constructor cần đủ tham số; record cũng không có constructor rỗng theo dạng thông thường của JPA entity. Một số khả năng runtime đặc thù của Hibernate có thể nới lỏng vài yêu cầu JavaBean, nhưng **không nên suy diễn rằng record được hỗ trợ làm entity chỉ vì Hibernate hỗ trợ record trong những ngữ cảnh khác**.
+Records conflict with those traditional requirements: records are `final`, component fields are `final`, the canonical constructor requires all parameters, and records lack a standard empty constructor as expected for JPA entities. Certain Hibernate runtime capabilities may relax some JavaBean requirements, but **do not infer that records are supported as entities merely because Hibernate supports records in other contexts**.
 
-Đoạn sau là ví dụ **không nên dùng làm entity portable**:
+The following example should **not be used as a portable entity**:
 
 ```java
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 
-// Ví dụ phản diện: không phải entity JPA chuẩn.
+// Anti-pattern: not a standard JPA entity.
 @Entity
 public record BookRecord(
         @Id Long id,
@@ -159,20 +159,20 @@ public record BookRecord(
 }
 ```
 
-Ngay cả nếu một version/provider có thể tạo instance qua cơ chế riêng, một record vẫn không phù hợp tự nhiên với cập nhật trạng thái của managed entity:
+Even if a specific version/provider can instantiate it via special mechanisms, a record still fits poorly with managed entity state updates:
 
-- Không có setter/field mutable để Hibernate áp dụng state transition như entity thông thường.
-- Loại final cản trở các cách tạo proxy bằng subclass; lazy associations cần cơ chế phù hợp.
-- Record dùng value equality theo mọi component, khác với định danh entity được ánh xạ bởi khóa chính.
-- Một bản ghi trong database có thể đổi theo thời gian; một record hiện có giữ snapshot giá trị cũ, không phải object sống đang được theo dõi để phản ánh cập nhật.
+- No setters or mutable fields for Hibernate to apply state transitions like a normal entity.
+- Being `final` hinders subclass-based proxying; lazy associations require suitable mechanisms.
+- Records use value equality across all components, unlike entity identity mapped by primary key.
+- A database record can change over time; an existing record instance holds a snapshot of old values, not a live tracked object reflecting updates.
 
-**Lựa chọn mặc định:** dùng class JPA thông thường cho entity; dùng record cho projection/DTO. Với value object được nhúng, một số phiên bản Hibernate hỗ trợ record dạng `@Embeddable`, được giải thích ở phần sau.
+**Default choice:** use a regular JPA class for entities; use records for projections/DTOs. For embedded value objects, some Hibernate versions support records as `@Embeddable`, explained in a later section.
 
-## 5. Entity có thể đóng gói chặt mà vẫn mutable với Hibernate
+## 5. Entities Can Be Tightly Encapsulated While Remaining Mutable to Hibernate
 
-Không phải entity nào cũng cần public setter cho mọi field. Có thể thiết kế API theo nghiệp vụ, giấu thay đổi trạng thái đằng sau method có kiểm tra invariant.
+Not every entity needs public setters for every field. You can design a business-oriented API, hiding state mutations behind methods that enforce invariants.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.library.domain;
@@ -209,15 +209,15 @@ public class Book {
     private Author author;
 
     protected Book() {
-        // Constructor dành cho JPA/Hibernate.
+        // Constructor for JPA/Hibernate.
     }
 
     public Book(String title, Author author) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         if (author == null) {
-            throw new IllegalArgumentException("Thiếu tác giả");
+            throw new IllegalArgumentException("Missing author");
         }
         this.title = title;
         this.author = author;
@@ -232,21 +232,21 @@ public class Book {
 
     public void rename(String newTitle) {
         if (newTitle == null || newTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = newTitle;
     }
 
     public void markBorrowed() {
         if (!available) {
-            throw new IllegalStateException("Sách đã được mượn");
+            throw new IllegalStateException("Book is already borrowed");
         }
         available = false;
     }
 }
 ```
 
-Entity liên quan:
+Related entity:
 
 ```java
 package com.example.library.domain;
@@ -279,7 +279,7 @@ public class Author {
 }
 ```
 
-Sử dụng `@Id` trên field chọn **field access**; Hibernate có thể truy cập field phù hợp thay vì phụ thuộc vào public setter. Khi một `Book` ở trạng thái managed, gọi `book.rename(...)` vẫn được Hibernate quan sát qua dirty checking và đồng bộ khi flush trong transaction.
+Placing `@Id` on a field selects **field access**; Hibernate can access fields directly rather than depending on public setters. When a `Book` is managed, calling `book.rename(...)` is still observed by Hibernate via dirty checking and synchronized upon flush inside a transaction.
 
 ```java
 import org.hibernate.Session;
@@ -290,10 +290,10 @@ try (Session session = sessionFactory.openSession()) {
     try {
         Book book = session.get(Book.class, 42L);
         if (book == null) {
-            throw new IllegalArgumentException("Không có sách 42");
+            throw new IllegalArgumentException("Book 42 not found");
         }
-        book.rename("Hibernate từ cơ bản đến nâng cao");
-        tx.commit(); // Dirty checking → UPDATE khi cần.
+        book.rename("Hibernate from Basics to Advanced");
+        tx.commit(); // Dirty checking → UPDATE when needed.
     } catch (RuntimeException | Error error) {
         if (tx.isActive()) {
             try {
@@ -307,17 +307,17 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Entity trên **không bất biến** ở mức Java state: nó chỉ hạn chế cách sửa trạng thái qua API nghiệp vụ. Thiết kế này rất phù hợp cho entity nghiệp vụ có chuyển trạng thái. Không nên đánh đồng “không có setter public” với “Hibernate sẽ không update”.
+The entity above is **not immutable** at the Java state level: it simply restricts how state is modified via the business API. This design fits business entities that undergo state transitions well. Do not equate "no public setters" with "Hibernate will not update."
 
-### Identity của entity khác equality của record
+### Entity Identity Differs from Record Equality
 
-Record `BookSummary(42, "A")` và `BookSummary(42, "B")` không bằng nhau vì `title` khác nhau, dù chúng mô tả cùng ID. Trong Hibernate, hai entity được truy xuất cùng ID trong cùng persistence context thường có cùng Java object identity. Entity có thể thay đổi thuộc tính mà vẫn đại diện cho một thực thể.
+Records `BookSummary(42, "A")` and `BookSummary(42, "B")` are unequal because `title` differs, even though they describe the same ID. In Hibernate, two entity retrievals with the same ID in the same persistence context typically share the same Java object identity. An entity can change attributes while still representing the same entity.
 
-Do đó, không nên tự động sinh `equals()/hashCode()` của entity dựa trên tất cả các field mutable theo cách record thực hiện. Khi định nghĩa equality cho entity, phải cân nhắc ID được sinh sau `persist()`, transient entity, proxy và các hash-based collection. Không nên chọn record cho entity chỉ để “có sẵn equals/hashCode”.
+Therefore, do not auto-generate `equals()/hashCode()` on entities based on all mutable fields the way records do. When defining entity equality, consider IDs generated after `persist()`, transient entities, proxies, and hash-based collections. Do not choose a record for an entity just to get "built-in `equals/hashCode`."
 
-## 6. Immutable class: khi cần lớp bất biến nhưng không muốn dùng record
+## 6. Immutable Class: When You Need an Immutable Class Without Using Record
 
-Một DTO bất biến có thể là class Java thông thường với `private final` fields và chỉ cung cấp constructor/getters:
+An immutable DTO can be a regular Java class with `private final` fields exposing only constructors and getters:
 
 ```java
 package com.example.library.readmodel;
@@ -342,21 +342,21 @@ public final class BookDetails {
 }
 ```
 
-Lựa chọn này hữu ích nếu cần:
+This option is useful when you need to:
 
-- Tuân theo convention JavaBean `getXxx()` của một thư viện hoặc serializer cụ thể.
-- Cung cấp nhiều constructor/factory method mang ý nghĩa nghiệp vụ.
-- Tự quản lý cách triển khai `equals()/hashCode()` hoặc identity cho read model.
-- Ẩn cách biểu diễn bên trong và giữ API public ổn định qua thời gian.
-- Hỗ trợ những Java version chưa có record.
+- Follow JavaBean `getXxx()` conventions expected by a specific library or serializer.
+- Provide multiple constructors or semantically named factory methods.
+- Customize `equals()/hashCode()` or read-model identity logic.
+- Hide internal representation and keep a stable public API over time.
+- Support Java versions prior to records.
 
-Immutable class không tự động trở thành Hibernate entity. Nếu class ở trên được dùng làm projection, Hibernate chỉ gọi constructor tương ứng. Nếu muốn class tương tự làm entity, các điều kiện JPA về non-final class, constructor rỗng, persistent fields và cách Hibernate khởi tạo state vẫn cần được xét. Một “immutable Java DTO” và một “immutable Hibernate entity” là hai thiết kế khác nhau.
+An immutable class does not automatically become a Hibernate entity. When used as a projection, Hibernate simply invokes the matching constructor. If a similar class is intended as an entity, JPA requirements regarding non-final classes, empty constructors, persistent fields, and state hydration still apply. An "immutable Java DTO" and an "immutable Hibernate entity" are two distinct designs.
 
-Record thường ngắn và rõ cho dữ liệu phẳng; class bất biến hữu ích khi API hoặc logic khởi tạo cần tùy biến hơn. Cả hai đều có thể dùng làm projection.
+Records are usually concise and clear for flat data; immutable classes help when APIs or initialization logic require extra customization. Both work well as projections.
 
-## 7. Hibernate @Immutable: entity chỉ đọc từ góc nhìn ORM
+## 7. Hibernate `@Immutable`: A Read-Only Entity from the ORM Perspective
 
-Hibernate cung cấp `org.hibernate.annotations.Immutable` để đánh dấu một entity là bất biến đối với việc theo dõi thay đổi. Ví dụ một bảng danh mục gần như không thay đổi trong runtime:
+Hibernate provides `org.hibernate.annotations.Immutable` to mark an entity as immutable for change tracking. Example of a catalog table that rarely changes at runtime:
 
 ```java
 package com.example.library.domain;
@@ -385,68 +385,68 @@ public class LanguageCode {
 }
 ```
 
-Các entity `LanguageCode` vẫn có định danh, được nạp và tham gia persistence context. Khác biệt là Hibernate **không dirty-check/flush UPDATE** từ các thay đổi trạng thái thông thường của entity được đánh dấu immutable. Điều này có thể giảm chi phí giữ snapshot phục vụ dirty checking đối với dữ liệu chỉ đọc.
+`LanguageCode` entities still have identity, are loaded, and participate in the persistence context. The difference is that Hibernate **does not dirty-check/flush `UPDATE`s** from normal state changes on an entity marked immutable. This can reduce snapshot-retention overhead for dirty checking on read-only data.
 
-Ví dụ minh họa hành vi cần tránh hiểu sai:
+Example illustrating behavior not to misunderstand:
 
 ```java
 LanguageCode language = session.get(LanguageCode.class, "vi");
-// Không có setter được công khai trong thiết kế trên.
-// Nếu reflection hay một method nội bộ thay đổi displayName,
-// @Immutable vẫn khiến Hibernate bỏ qua việc UPDATE entity ấy
-// qua cơ chế dirty checking thông thường.
+// No public setter exists in the design above.
+// Even if reflection or an internal method mutates displayName,
+// @Immutable still causes Hibernate to skip updating that entity
+// via standard dirty checking.
 ```
 
-**`@Immutable` không có nghĩa:**
+**`@Immutable` does NOT mean:**
 
-- Hibernate tự khóa bảng ở database hoặc thu hồi quyền `UPDATE` của tài khoản JDBC.
-- Mọi `INSERT`, `DELETE`, native SQL hoặc bulk DML đều bị chặn tuyệt đối.
-- Mọi object mà entity tham chiếu đều trở thành bất biến sâu.
-- Dữ liệu không thể bị sửa bởi tác nhân khác như migration, admin tool hoặc dịch vụ độc lập.
+- Hibernate locks the database table or revokes `UPDATE` privileges from the JDBC user.
+- All `INSERT`s, `DELETE`s, native SQL, or bulk DML are completely blocked.
+- Every object referenced by the entity becomes deeply immutable.
+- Data cannot be modified by other actors such as migrations, admin tools, or independent services.
 
-Với HQL/JPQL bulk update nhằm vào immutable entity, hành vi và mức cảnh báo/lỗi phụ thuộc cấu hình và phiên bản Hibernate. Không dựa vào `@Immutable` làm cơ chế bảo mật dữ liệu. Nếu một bảng phải bất biến ở mức hệ thống, cần thêm database privileges, constraint/trigger hoặc thiết kế nghiệp vụ append-only phù hợp.
+For HQL/JPQL bulk updates targeting an immutable entity, behavior and warning/error levels depend on Hibernate configuration and version. Do not rely on `@Immutable` as a data security mechanism. If a table must be immutable system-wide, add database privileges, constraints/triggers, or an append-only business design.
 
-### 7.1. Tại sao vẫn là class bình thường?
+### 7.1. Why Is It Still a Regular Class?
 
-Entity `LanguageCode` vẫn:
+The `LanguageCode` entity still:
 
-- Có `@Entity` và `@Id`.
-- Có protected no-arg constructor.
-- Không khai báo class là `final`.
-- Cho phép Hibernate dựng object theo mapping thông thường.
+- Has `@Entity` and `@Id`.
+- Has a protected no-arg constructor.
+- Does not declare the class `final`.
+- Allows Hibernate to instantiate objects via standard mapping rules.
 
-Annotation `@Immutable` quản lý **chính sách update** của ORM, không biến entity thành một Java record. Vì vậy hai thiết kế sau khác nhau về bản chất:
+The `@Immutable` annotation governs the ORM's **update policy**; it does not turn the entity into a Java record. Therefore, these two designs are fundamentally different:
 
 ```java
 @Entity
 @Immutable
-class LanguageCode { /* Entity có identity, được Session quản lý */ }
+class LanguageCode { /* Entity with identity, managed by Session */ }
 
 record LanguageOption(String code, String label) {
-    // Projection thuần, không phải entity.
+    // Plain projection, not an entity.
 }
 ```
 
-### 7.2. Đặc biệt cẩn thận với cache cấp hai
+### 7.2. Be Especially Careful with the Second-Level Cache
 
-Dữ liệu tham chiếu ít thay đổi có thể phù hợp với Hibernate second-level cache, nhưng `@Immutable` **không tự bật second-level cache**. Cache cần cấu hình provider và region; với entity thật sự không bị thay đổi, chiến lược cache dạng read-only có thể phù hợp.
+Slowly changing reference data can fit Hibernate's second-level cache, yet `@Immutable` **does not automatically enable second-level caching**. Caching requires configuring a provider and region; for entities that truly never change, a read-only cache strategy may be appropriate.
 
-Nếu bảng được cập nhật ngoài ứng dụng, ngay cả entity `@Immutable` cũng có thể trở nên stale trong cache. Cần chiến lược invalidation/expiry phù hợp, hoặc không dùng cache cho dữ liệu đó. Chính sách bất biến ở ORM không biến database thành nguồn dữ liệu bất động.
+If the table is updated outside the application, even `@Immutable` entities can become stale in cache. Use an appropriate invalidation/expiry strategy, or avoid caching that data. An ORM immutability policy does not turn the database into a frozen data source.
 
-## 8. Đừng nhầm @Immutable với read-only session và updatable=false
+## 8. Do Not Confuse `@Immutable` with Read-Only Sessions and `updatable=false`
 
-Hibernate/JPA có nhiều cơ chế ảnh hưởng tới cập nhật, nhưng ở các mức độ khác nhau:
+Hibernate/JPA offers several mechanisms affecting updates, operating at different scopes:
 
-| Cơ chế | Tác động chính | Phạm vi điển hình | Thích hợp khi |
+| Mechanism | Primary effect | Typical scope | Appropriate when |
 |---|---|---|---|
-| `@Immutable` trên entity | Hibernate bỏ qua update state qua dirty checking | Mapping của cả entity | Dữ liệu tham chiếu/đối tượng đọc gần như cố định |
-| `session.setReadOnly(entity, true)` | Đánh dấu một managed instance là read-only trong session hiện tại | Một entity cụ thể | Một query/workload chỉ cần đọc |
-| `session.setDefaultReadOnly(true)` | Mặc định load entity tiếp theo dưới dạng read-only | Một session | Xử lý các khối đọc có kiểm soát |
-| `@Column(updatable = false)` | Không đưa cột đó vào SQL `UPDATE` do entity mapping tạo | Một cột | Cột chỉ được ghi khi insert, ví dụ createdAt |
-| `@Transactional(readOnly = true)` | Hint/chính sách transaction của framework | Một method/transaction | Tối ưu hóa công việc đọc trong Spring |
-| Quyền DB/constraint | Ngăn các thao tác trái phép tại database | Database/table/column | Bảo vệ dữ liệu độc lập với ứng dụng |
+| `@Immutable` on entity | Hibernate skips state updates via dirty checking | Mapping of the entire entity | Reference data / objects treated as virtually fixed |
+| `session.setReadOnly(entity, true)` | Marks one managed instance read-only in the current session | A specific entity instance | A query/workload only needs to read |
+| `session.setDefaultReadOnly(true)` | Defaults subsequent entity loads to read-only | A session | Processing controlled read-heavy blocks |
+| `@Column(updatable = false)` | Excludes that column from entity-mapping SQL `UPDATE` | A single column | Column written only on insert, e.g., `createdAt` |
+| `@Transactional(readOnly = true)` | Framework transaction hint/policy | A method/transaction | Optimizing read workloads in Spring |
+| DB permissions/constraints | Prevents unauthorized operations at the database | Database/table/column | Protecting data independently of applications |
 
-Với `@Column(updatable = false)`:
+With `@Column(updatable = false)`:
 
 ```java
 import jakarta.persistence.Column;
@@ -456,17 +456,17 @@ import java.time.Instant;
 private Instant createdAt;
 ```
 
-Hibernate không đưa `createdAt` vào SQL `UPDATE` được tạo từ mapping thông thường, nhưng các field khác của entity vẫn có thể cập nhật. Điều này không tự làm đối tượng Java bất biến.
+Hibernate omits `createdAt` from SQL `UPDATE` generated from normal mappings, while other entity fields can still update. This does not make the Java object itself immutable.
 
-Với `session.setDefaultReadOnly(true)` hoặc `setReadOnly(entity, true)`, không nên nhầm mục tiêu với “đọc nhất quán theo snapshot isolation”. Quy tắc nhất quán phụ thuộc transaction isolation của database. Cũng cần chú ý read-only flag có thể ảnh hưởng cách Hibernate dirty-check entity, không phải hệ thống quyền database.
+With `session.setDefaultReadOnly(true)` or `setReadOnly(entity, true)`, do not confuse their goal with "consistent reads under snapshot isolation." Consistency guarantees depend on database transaction isolation. Also note that read-only flags affect how Hibernate dirty-checks entities, not database permissions.
 
-Trong Spring, `@Transactional(readOnly = true)` thường là hint tối ưu cho transaction manager/ORM; tùy cấu hình nó có thể thay đổi flush mode hoặc hint với JDBC. Nó không phải một rào chắn chắc chắn chặn mọi SQL ghi. Nếu yêu cầu read-only là quy tắc an toàn, cần thiết kế quyền database và tầng nghiệp vụ thích hợp.
+In Spring, `@Transactional(readOnly = true)` is typically an optimization hint for the transaction manager/ORM; depending on configuration, it may alter flush mode or pass JDBC hints. It is not a hard barrier blocking all SQL writes. If read-only enforcement is a safety rule, design proper database permissions and business-layer checks.
 
-## 9. Record làm projection: mô hình đọc gọn và rõ
+## 9. Records as Projections: Clean and Clear Read Models
 
-**Projection** là kết quả truy vấn chỉ bao gồm các trường cần thiết. Hibernate có thể tạo class hoặc record thông qua constructor expression của JPQL/HQL. Projection hữu ích cho danh sách, báo cáo, kết quả tổng hợp và response API.
+A **projection** is a query result containing only the needed fields. Hibernate can instantiate classes or records via JPQL/HQL constructor expressions. Projections work well for lists, reports, aggregations, and API responses.
 
-Giả sử các entity `Book` và `Author` ở phần 5 đã mapping quan hệ `Book.author`. Một read model:
+Assume the `Book` and `Author` entities from section 5 have the `Book.author` association mapped. A read model:
 
 ```java
 package com.example.library.readmodel;
@@ -477,7 +477,7 @@ public record BookSummary(
         String authorName) {}
 ```
 
-Truy vấn theo JPA `EntityManager`:
+Querying with JPA `EntityManager`:
 
 ```java
 import com.example.library.readmodel.BookSummary;
@@ -499,27 +499,27 @@ public List<BookSummary> findAvailableBooks(EntityManager em) {
 }
 ```
 
-HQL/JPQL constructor expression `select new ...` yêu cầu tên class **đủ package** và constructor tương thích với thứ tự, kiểu dữ liệu của các expression. Với record, đó thường là canonical constructor. Nếu đổi `BookSummary(Long id, String title, String authorName)` thành thứ tự khác mà quên sửa query, Hibernate có thể báo lỗi xây dựng kết quả khi tạo/thực thi query.
+HQL/JPQL constructor expression `select new ...` requires the **fully qualified** class name and a constructor matching the order and types of the expressions. For a record, that is typically the canonical constructor. If you reorder `BookSummary(Long id, String title, String authorName)` and forget to update the query, Hibernate can throw a result-construction error when creating or executing the query.
 
-Dòng dữ liệu:
+Data flow:
 
 ```text
 SELECT b.id, b.title, a.name
 FROM ...
       │
       ▼
-Hibernate đọc các scalar values
+Hibernate reads scalar values
       │
       ▼
 new BookSummary(id, title, authorName)
       │
       ▼
-Record chỉ giữ giá trị; không nằm trong persistence context
+Record holds values only; not in persistence context
 ```
 
-Ví dụ trên **không yêu cầu** load toàn bộ `Book` hoặc toàn bộ `Author` thành managed entity chỉ để lấy ba giá trị, nếu truy vấn thực sự chỉ chọn ba scalar expression. Hibernate vẫn phải sử dụng SQL/join theo query. Projection không đảm bảo mọi truy vấn đều nhanh hơn: hiệu quả còn phụ thuộc index, bộ lọc, join, pagination và volume dữ liệu.
+The example above **does not require** loading entire `Book` or `Author` managed entities just to extract three values, provided the query truly selects only those three scalar expressions. Hibernate still executes the SQL/joins implied by the query. Projections do not guarantee every query is faster: performance also depends on indexes, predicates, joins, pagination, and data volume.
 
-### 9.1. DTO projection là snapshot, không tự cập nhật
+### 9.1. DTO Projections Are Snapshots and Do Not Self-Update
 
 ```java
 BookSummary dto = em.createQuery(
@@ -531,23 +531,23 @@ BookSummary dto = em.createQuery(
         .getSingleResult();
 
 String title = dto.title();
-// Không thể dto.setTitle(...); record không có setter.
-// Hibernate không theo dõi BookSummary để UPDATE database.
+// Cannot call dto.setTitle(...); records have no setters.
+// Hibernate does not track BookSummary to UPDATE the database.
 ```
 
-Muốn đổi tiêu đề sách, hãy tải managed entity trong transaction và gọi method nghiệp vụ:
+To rename a book, load the managed entity in a transaction and invoke the business method:
 
 ```java
 Book managed = em.find(Book.class, dto.id());
-managed.rename("Tiêu đề mới");
-// Commit/flush trong transaction sẽ đồng bộ entity khi cần.
+managed.rename("New Title");
+// Commit/flush in transaction synchronizes the entity when needed.
 ```
 
-Projection không tự động trở thành managed entity nếu component tên là `id`. Việc nó chứa khóa chính chỉ giúp người dùng đọc dữ liệu hoặc dùng khóa đó để tải lại entity khi thực hiện lệnh ghi.
+A projection does not automatically become a managed entity merely because a component is named `id`. Having the primary key only lets callers read it or use it to load the real entity when executing a write command.
 
-### 9.2. DTO record cũng phù hợp cho aggregate query
+### 9.2. Record DTOs Also Fit Aggregate Queries
 
-Một projection không bắt buộc tương ứng một row/entity. Có thể dùng cho báo cáo:
+A projection does not have to correspond one-to-one with a table row or entity. It works well for reporting:
 
 ```java
 package com.example.library.readmodel;
@@ -569,13 +569,13 @@ List<AuthorBookCount> counts = em.createQuery(
         .getResultList();
 ```
 
-Query `a.books` giả định `Author` có collection `@OneToMany(mappedBy = "author")`; lớp `Author` đơn giản ở phần 5 chưa khai báo collection này. Không có mapping `a.books`, cần viết query từ `Book` rồi join sang `Author` theo mô hình thực tế.
+Querying `a.books` assumes `Author` has a `@OneToMany(mappedBy = "author")` collection; the simple `Author` class in section 5 did not declare that collection. Without mapping `a.books`, query from `Book` and join to `Author` according to your actual model.
 
-Khi dùng `count()`, kiểu kết quả JPQL phổ biến là `Long`. Với `sum`, `avg`, `coalesce` hoặc phép ép kiểu, phải kiểm tra loại giá trị của expression để constructor record khớp. Nếu bài toán dùng native SQL, có thể cần cơ chế result mapping riêng; không giả định mọi native query tự gọi constructor của record giống JPQL constructor expression.
+With `count()`, the typical JPQL result type is `Long`. For `sum`, `avg`, `coalesce`, or casts, check the expression's return type so the record constructor matches. When using native SQL, dedicated result mapping may be required; do not assume every native query automatically invokes a record constructor like a JPQL constructor expression.
 
-### 9.3. Projection có thể trả về class bất biến
+### 9.3. Projections Can Return Immutable Classes
 
-Không có quy định projection bắt buộc là record. Class bất biến có constructor phù hợp cũng dùng được:
+There is no requirement that projections must be records. An immutable class with a matching constructor also works:
 
 ```java
 package com.example.library.readmodel;
@@ -602,20 +602,20 @@ List<BookRow> rows = em.createQuery(
         .getResultList();
 ```
 
-Chọn record khi cần data carrier ngắn gọn; chọn class khi cần API getter, tương thích tool cũ hoặc constructor/factory tùy biến.
+Choose records for concise data carriers; choose classes when you need getter APIs, compatibility with older tools, or custom constructors/factories.
 
-## 10. Truy vấn chọn entity so với chọn projection
+## 10. Queries Selecting Entities vs. Selecting Projections
 
-Hai query dưới đây có ý nghĩa khác nhau:
+These two queries have different semantics:
 
 ```java
-// Query A: lấy entity được Session quản lý.
+// Query A: fetches Session-managed entities.
 List<Book> entities = em.createQuery(
         "select b from Book b where b.available = true",
         Book.class)
         .getResultList();
 
-// Query B: chỉ lấy các trường cần hiển thị.
+// Query B: fetches only the fields needed for display.
 List<BookSummary> summaries = em.createQuery(
         "select new com.example.library.readmodel.BookSummary(" +
         "  b.id, b.title, b.author.name" +
@@ -625,31 +625,31 @@ List<BookSummary> summaries = em.createQuery(
         .getResultList();
 ```
 
-| Đặc tính | Entity query | DTO/record projection |
+| Characteristic | Entity query | DTO/record projection |
 |---|---|---|
-| Kết quả | Managed entity (khi session còn mở) | Object mới chỉ mang giá trị |
-| Có persistence context identity | Có, với entity theo ID | Không cho DTO |
-| Dirty checking | Có với entity mutable | Không |
-| Lazy association | Có thể là proxy/collection lazy | Chỉ có dữ liệu được chọn vào DTO |
-| Update nghiệp vụ | Tốt: tải entity và gọi domain method | Không cập nhật trực tiếp |
-| Chỉ chọn một vài cột | Thường tải các cột cơ bản cần mapping entity; tùy fetch plan | Chủ động chọn expression/cột |
-| Dùng ngoài transaction/session | Entity detached có rủi ro lazy loading | Thường thuận tiện nếu DTO chứa toàn scalar values |
-| Equality | Cần quyết định theo identity/domain semantics | Record mặc định so sánh theo tất cả component |
-| Mục đích | Domain model và thay đổi trạng thái | Read model, UI/API, báo cáo |
+| Result | Managed entity (while session is open) | New object carrying only values |
+| Persistence context identity | Yes, per entity by ID | No for DTO |
+| Dirty checking | Yes for mutable entities | No |
+| Lazy associations | May be proxies/lazy collections | Only contains data selected into the DTO |
+| Business updates | Ideal: load entity and call domain methods | Does not update directly |
+| Selecting only a few columns | Usually loads basic mapped columns of the entity; depends on fetch plan | Explicitly selects expressions/columns |
+| Use outside transaction/session | Detached entities carry lazy loading risks | Usually safe if DTO contains only scalar values |
+| Equality | Decided by identity/domain semantics | Record defaults to comparing all components |
+| Purpose | Domain model and state changes | Read models, UI/API, reports |
 
-Khi một endpoint chỉ hiển thị 20 sách mới nhất, query projection và phân trang thường tạo hợp đồng dữ liệu gọn hơn. Khi xử lý “mượn sách”, “đổi tác giả” hay “hủy đơn”, entity managed và transaction bảo đảm thay đổi qua nghiệp vụ được Hibernate đồng bộ.
+When an endpoint only displays the 20 newest books, a projection query with pagination typically creates a cleaner data contract. When handling "borrow book," "change author," or "cancel order," managed entities and transactions ensure business mutations are synchronized by Hibernate.
 
-### Không đặt entity managed vào trong record rồi tưởng đã tách khỏi persistence context
+### Do Not Wrap a Managed Entity Inside a Record Thinking It Is Detached
 
-Ví dụ:
+Example:
 
 ```java
 public record BookWrapper(Book book) {}
 ```
 
-`BookWrapper` là record, nhưng component `book` vẫn là entity mutable. Nếu object `Book` còn managed trong session, sửa nó vẫn có thể phát sinh SQL. Nếu detached, association lazy chưa khởi tạo vẫn có thể gây lỗi khi truy cập. Record chỉ bất biến đối với **tham chiếu**, không làm đối tượng được tham chiếu bất biến hoặc detached.
+`BookWrapper` is a record, yet component `book` is still a mutable entity. If the `Book` object remains managed in the session, mutating it can still trigger SQL. If detached, accessing uninitialized lazy associations can still throw errors. A record is only immutable with respect to its **references**; it does not make referenced objects immutable or detached.
 
-Để DTO độc lập với Hibernate, nên chọn scalar values hoặc các value object bất biến thích hợp:
+To keep DTOs independent of Hibernate, choose scalar values or appropriate immutable value objects:
 
 ```java
 public record BookResponse(Long id,
@@ -658,13 +658,13 @@ public record BookResponse(Long id,
                            boolean available) {}
 ```
 
-Nếu cần nested DTO, chuyển dữ liệu trước khi đóng session. Cẩn thận tránh phát sinh N+1 query trong vòng lặp mapping entity sang DTO.
+If nested DTOs are needed, map data before closing the session. Be careful not to trigger N+1 queries inside a loop converting entities to DTOs.
 
-## 11. Record làm @Embeddable: trường hợp khác với @Entity
+## 11. Records as `@Embeddable`: A Different Case from `@Entity`
 
-Một **embeddable** là value object được lưu như một phần của entity sở hữu nó. Không giống entity, embeddable thường không có ID và không có persistence lifecycle độc lập.
+An **embeddable** is a value object stored as part of its owning entity. Unlike an entity, an embeddable typically has no ID and no independent persistence lifecycle.
 
-Từ các phiên bản Hibernate ORM 6.2 trở lên, Hibernate có hỗ trợ Java record dùng làm embeddable trong những mapping phù hợp. Ví dụ:
+Starting with Hibernate ORM 6.2+, Hibernate supports using Java records as embeddables in supported mappings. Example:
 
 ```java
 package com.example.library.domain;
@@ -675,7 +675,7 @@ import jakarta.persistence.Embeddable;
 public record PostalAddress(String street, String city) {}
 ```
 
-Entity sở hữu:
+Owning entity:
 
 ```java
 package com.example.library.domain;
@@ -718,7 +718,7 @@ public class Member {
 }
 ```
 
-Lược đồ có thể là:
+The schema might be:
 
 ```sql
 CREATE TABLE members (
@@ -728,25 +728,25 @@ CREATE TABLE members (
 );
 ```
 
-Tại thời điểm Hibernate đọc bản ghi, nó dựng `PostalAddress` từ các cột tương ứng. Vì record không cho sửa `street` hay `city`, thao tác nghiệp vụ thường **thay toàn bộ giá trị**:
+When Hibernate reads the record, it constructs `PostalAddress` from the corresponding columns. Because a record does not allow mutating `street` or `city`, business operations typically **replace the entire value**:
 
 ```java
 Member member = em.find(Member.class, memberId);
 member.changeShippingAddress(
         "123 Nguyen Trai", "Ha Noi");
-// Flush/commit sẽ xét thay đổi của entity Member.
+// Flush/commit evaluates changes on the Member entity.
 ```
 
-Điểm mấu chốt:
+Key takeaways:
 
-- `Member` vẫn là managed entity bình thường; `PostalAddress` chỉ là giá trị thuộc entity.
-- Record `PostalAddress` không có `@Id` riêng, không cần identity map theo khóa riêng.
-- Quy tắc record embeddable là **khả năng của Hibernate/version**. Nếu dự án cần chạy trên nhiều JPA provider hoặc phiên bản cũ, hãy kiểm tra hỗ trợ thực tế hoặc dùng embeddable class với no-arg constructor.
-- Không mặc định mọi kiểu dùng `@Embeddable` đều có thể biến thành record, nhất là trường hợp composite identifier, association lồng nhau hoặc cấu hình đặc thù của provider. Cần xác định hỗ trợ theo phiên bản đang dùng.
+- `Member` remains a normal managed entity; `PostalAddress` is simply a value belonging to the entity.
+- Record `PostalAddress` has no `@Id` of its own and needs no separate identity map by key.
+- Record embeddable support is a **Hibernate/version capability**. If the project must run across multiple JPA providers or older versions, verify actual support or use an embeddable class with a no-arg constructor.
+- Do not assume every `@Embeddable` usage can become a record, especially composite identifiers, nested associations, or provider-specific configurations. Verify support for your exact version.
 
-### 11.1. Embeddable class khi cần tính portable
+### 11.1. Embeddable Class When Portability Is Required
 
-Một kiểu truyền thống:
+A traditional version:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -768,23 +768,23 @@ public class PostalAddressValue {
 }
 ```
 
-Đây là class không có setter public, nhưng Hibernate vẫn có thể điền các field theo field access. Tính bất biến ở mức API khác với việc class có mọi field `final`. Cần chấp nhận ràng buộc khởi tạo của ORM nếu muốn mapping portable.
+This class has no public setters, yet Hibernate can populate fields via field access. API-level immutability differs from making every field `final`. You must respect the ORM's instantiation constraints when portable mappings are required.
 
-### 11.2. Tránh nhầm embeddable với JSON/serialized value
+### 11.2. Avoid Confusing Embeddables with JSON/Serialized Values
 
-`@Embedded` thường ánh xạ các thuộc tính của value object thành các cột trong **bảng của entity sở hữu**. Nó không tự động tạo một cột JSON hoặc serialize cả record vào một blob. Nếu dùng JSON mapping, custom type hoặc converter, đó là cơ chế khác với cấu trúc `@Embeddable` thông thường và cần cấu hình tương ứng.
+`@Embedded` typically maps value-object attributes into columns on the **owning entity's table**. It does not automatically create a JSON column or serialize the entire record into a blob. Using JSON mappings, custom types, or converters is a different mechanism from ordinary `@Embeddable` structures and requires corresponding configuration.
 
-## 12. Có nên dùng record làm identifier?
+## 12. Should Records Be Used as Identifiers?
 
-Một composite identifier biểu diễn nhiều cột khóa, ví dụ `OrderLineId(orderId, lineNumber)`. Record có value equality tiện lợi, nên dễ nảy sinh ý tưởng dùng record làm ID.
+A composite identifier represents multiple key columns, such as `OrderLineId(orderId, lineNumber)`. Records offer convenient value equality, making it tempting to use a record as an ID.
 
-Tuy nhiên, composite ID là phần giao giữa specification của JPA và cách Hibernate hỗ trợ các loại embeddable/identifier:
+However, composite IDs sit at the intersection of the JPA specification and Hibernate's support for embeddables/identifiers:
 
-- Đối với mã cần **portable JPA**, dạng ID class hoặc embeddable class theo yêu cầu specification và provider đích là lựa chọn dễ dự đoán hơn.
-- Một số phiên bản Hibernate hỗ trợ record trong những dạng embeddable, nhưng không suy ra mọi loại `@EmbeddedId`, `@IdClass` hay composite key record đều chạy được trên mọi version.
-- Identifier phải **ổn định** trong vòng đời entity. Thay đổi thành phần khóa sau khi entity đã managed là một vấn đề khác hoàn toàn với thay toàn bộ embeddable địa chỉ.
+- For **portable JPA** code, an ID class or embeddable class following specification and target-provider rules is a more predictable choice.
+- Some Hibernate versions support records in certain embeddable forms, but do not assume every `@EmbeddedId`, `@IdClass`, or composite-key record works across all versions.
+- Identifiers must remain **stable** across the entity lifecycle. Mutating key components after an entity is managed is an entirely different matter from replacing an embedded address.
 
-Ví dụ lựa chọn truyền thống:
+Traditional example:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -821,74 +821,74 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Class này đáp ứng mẫu thông dụng cho embeddable composite key: có no-arg constructor, `Serializable`, `equals()`/`hashCode()` theo các thành phần khóa. Việc chọn chính xác giữa `@EmbeddedId` và `@IdClass` còn phụ thuộc quan hệ và schema của bài toán.
+This class satisfies the common pattern for embeddable composite keys: no-arg constructor, `Serializable`, and `equals()`/`hashCode()` based on key components. The exact choice between `@EmbeddedId` and `@IdClass` also depends on the domain's associations and schema.
 
-## 13. Vòng đời dữ liệu: chọn kiểu nào cho từng use case?
+## 13. Data Lifecycle: Choosing Which Type for Each Use Case
 
-Sơ đồ quyết định:
+Decision tree:
 
 ```text
-Đối tượng có định danh và cần Hibernate quản lý vòng đời?
+Does the object have identity and need Hibernate lifecycle management?
                   │
            ┌──────┴──────┐
            │             │
-          Có            Không
+          Yes            No
            │             │
            ▼             ▼
-     @Entity class   Có là giá trị thuộc về entity?
+     @Entity class   Is it a value belonging to an entity?
            │             │
            │       ┌─────┴─────┐
            │       │           │
-           │      Có          Không
+           │      Yes          No
            │       │           │
            │       ▼           ▼
            │   @Embeddable    Projection / DTO
            │   class/record      │
-           │   (tùy version)    ├── record: data carrier gọn
-           │                    └── immutable class: API linh hoạt
+           │   (version-dep.)    ├── record: concise data carrier
+           │                     └── immutable class: flexible API
            ▼
-   Có cần thay đổi trạng thái qua transaction?
+   Does state need to mutate across transactions?
            │
       ┌────┴────┐
       │         │
-     Có        Không
+     Yes        No
       │         │
       ▼         ▼
  Managed       @Immutable entity
- mutable       nếu DB row là dữ liệu chỉ đọc
- entity        đối với Hibernate
+ mutable       if DB row is read-only data
+ entity        for Hibernate
 ```
 
-Một số tình huống cụ thể:
+Some concrete scenarios:
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Typically appropriate choice | Reason |
 |---|---|---|
-| Sách có trạng thái còn/mượn, thay đổi theo nghiệp vụ | `Book @Entity` dạng class mutable có method kiểm tra invariant | Có ID, version, dirty checking và transaction |
-| Danh sách sách với ID, title, authorName | `record BookSummary(...)` | Chỉ đọc vài cột, không cần entity tracking |
-| Bảng mã ngôn ngữ, quốc gia rất ít thay đổi | `@Entity @Immutable` dạng class | Vẫn tham chiếu bằng ID, ánh xạ quan hệ; giảm dirty checking |
-| Địa chỉ giao hàng là giá trị của Member | `@Embeddable` class hoặc record khi Hibernate/version hỗ trợ | Không có identity độc lập, thay theo toàn bộ giá trị |
-| Báo cáo số sách theo tác giả | `record AuthorBookCount(...)` | Kết quả aggregate, không đại diện entity |
-| Command yêu cầu thay trạng thái đơn hàng | Entity managed với domain method và `@Version` | Cần commit, rollback và kiểm soát cạnh tranh |
-| Payload API bất biến, cần getter JavaBean/serializer cũ | Immutable Java class | Điều khiển API và khả năng tương thích |
-| Bản snapshot/audit phải lưu nhiều phiên bản | Entity riêng cho từng audit row hoặc mô hình append-only | Bất biến nghiệp vụ cần quy tắc ghi/lưu lâu dài |
-| Dữ liệu cập nhật bên ngoài nhưng ứng dụng chỉ xem | Projection hoặc entity read-only với chiến lược refresh/cache thích hợp | Tránh đồng bộ nhầm và giữ freshness có chủ đích |
+| Books with available/borrowed state changing per business rules | Mutable `Book @Entity` class with invariant-checking methods | Has ID, version, dirty checking, and transactions |
+| Book listing with ID, title, authorName | `record BookSummary(...)` | Reads only a few columns; no entity tracking needed |
+| Language or country code tables that rarely change | `@Entity @Immutable` class | Still referenced by ID and mapped in associations; reduces dirty checking |
+| Member's shipping address | `@Embeddable` class, or record when Hibernate/version supports it | No independent identity; replaced as a whole value |
+| Report of book counts per author | `record AuthorBookCount(...)` | Aggregate result; does not represent an entity |
+| Command changing order state | Managed entity with domain methods and `@Version` | Requires commit, rollback, and concurrency control |
+| Immutable API payload needing JavaBean getters/legacy serializer | Immutable Java class | Controls API and compatibility |
+| Snapshots/audits requiring multiple persisted versions | Dedicated entity per audit row or append-only model | Business immutability requires long-term write/storage rules |
+| Data updated externally that the app only views | Projection or read-only entity with proper refresh/cache strategy | Avoids unintended synchronization and keeps freshness intentional |
 
-Lựa chọn này không phải quy tắc tuyệt đối. Ví dụ danh mục rất nhỏ có thể lấy qua DTO record nếu chỉ hiển thị. `@Immutable` có ích khi chính bảng danh mục còn được tham chiếu bởi entity khác qua relationship hoặc cần truy vấn như entity.
+These choices are not rigid rules. For instance, a tiny lookup table can be fetched as a DTO record if used purely for display. `@Immutable` is helpful when other entities reference that lookup table via associations or need to query it as an entity.
 
-## 14. Immutable entity trong hệ thống có transaction và concurrency
+## 14. Immutable Entities in Transactional and Concurrent Systems
 
-Một entity đọc-only không tự bảo đảm tính nhất quán của một nghiệp vụ đọc và ghi nhiều bước.
+A read-only entity does not by itself guarantee consistency across a multi-step read-and-write workflow.
 
-Ví dụ người dùng mở màn hình sửa sách:
+For example, a user opens a book edit screen:
 
-1. Transaction A query `BookSummary(42, "Tên cũ", "Linh")`.
-2. Transaction B thay đổi tên sách và commit.
-3. Người dùng ở transaction A gửi yêu cầu sửa theo dữ liệu đã xem.
-4. Application phải tải entity hiện tại và quyết định có cho sửa dựa trên version/điều kiện nghiệp vụ.
+1. Transaction A queries `BookSummary(42, "Old Title", "Linh")`.
+2. Transaction B changes the book's title and commits.
+3. The user in Transaction A submits an edit request based on the data they saw.
+4. The application must load the current entity and decide whether to permit the edit based on version/business conditions.
 
-Record ở bước 1 là một **snapshot giá trị của kết quả truy vấn**; nó không tự theo dõi thay đổi từ database. Không dùng “record immutable” như lời bảo đảm database không đổi trong khoảng thời gian người dùng đang xem.
+The record in step 1 is a **value snapshot of a query result**; it does not track database changes. Do not treat an "immutable record" as a guarantee that the database did not change while the user was viewing the screen.
 
-Trong entity `Book` ở phần 5, `@Version` hỗ trợ optimistic locking khi entity được update. Nếu client cần phát hiện stale update qua request riêng, ứng dụng có thể trả cả version trong DTO:
+In the `Book` entity from section 5, `@Version` supports optimistic locking when the entity is updated. If the client needs to detect stale updates across separate requests, the application can also return the version in the DTO:
 
 ```java
 public record BookEditView(Long id,
@@ -896,21 +896,21 @@ public record BookEditView(Long id,
                            Long version) {}
 ```
 
-Sau đó service kiểm tra phiên bản hợp lệ khi xử lý command và dùng transaction phù hợp. Hệ thống vẫn phải xử lý optimistic-lock exception hoặc xung đột cập nhật. Việc chỉ đọc version trong record không tự kích hoạt khóa.
+Then the service checks the expected version when processing the command and uses an appropriate transaction. The system must still handle optimistic-lock exceptions or update conflicts. Merely reading `version` into a record does not trigger locking by itself.
 
-Ngược lại, `@Immutable` trên entity `LanguageCode` có ý nghĩa “ứng dụng không cập nhật danh mục này qua dirty checking”. Nó không chặn migration/admin sửa bảng. Khi database thay đổi bên ngoài, persistence context hoặc second-level cache có thể giữ dữ liệu cũ đến khi refresh/evict hoặc tạo session mới theo chính sách cache.
+Conversely, `@Immutable` on `LanguageCode` means "the application does not update this catalog via dirty checking." It does not prevent migrations/admins from editing the table. When the database changes externally, the persistence context or second-level cache may hold stale data until refreshed, evicted, or a new session is created according to cache policy.
 
-## 15. Ranh giới giữa entity, DTO và API response
+## 15. Boundaries Between Entities, DTOs, and API Responses
 
-Một lỗi kiến trúc phổ biến là đưa entity trực tiếp vào JSON response, rồi phụ thuộc vào serializer truy cập lazy association. Điều đó có thể kéo theo:
+A common architectural mistake is returning entities directly in JSON responses and letting the serializer touch lazy associations. That can cause:
 
-- `LazyInitializationException` nếu session đã đóng.
-- N+1 query nếu serializer lặp qua nhiều association khi session vẫn mở.
-- Vòng tham chiếu hai chiều trong đồ thị entity.
-- Lộ field nội bộ mà API không có ý định công bố.
-- Client vô tình phụ thuộc cấu trúc mapping của database.
+- `LazyInitializationException` if the session has already closed.
+- N+1 queries if the serializer iterates across associations while the session is open.
+- Bidirectional reference cycles in the entity graph.
+- Exposing internal fields the API never intended to publish.
+- Tightly coupling clients to database mapping structure.
 
-Record DTO giúp xác định hợp đồng response:
+Record DTOs help define clear response contracts:
 
 ```java
 public record BookListItem(
@@ -920,7 +920,7 @@ public record BookListItem(
         boolean available) {}
 ```
 
-Trong tầng truy vấn, lấy đúng trường cần rồi trả dữ liệu:
+In the query layer, fetch only the needed fields and return the data:
 
 ```java
 public List<BookListItem> listBookItems(EntityManager em) {
@@ -934,13 +934,13 @@ public List<BookListItem> listBookItems(EntityManager em) {
 }
 ```
 
-`BookListItem` cần được đặt đúng package `com.example.library.readmodel` như tên HQL. Kết quả chứa giá trị thuần, nên phần JSON không cần truy cập thêm relationship lazy. Trong hệ thống có nhiều dữ liệu, bổ sung filter, phân trang ổn định và index tương ứng thay vì luôn trả tất cả row.
+`BookListItem` must be placed in the exact package `com.example.library.readmodel` specified in HQL. The result holds plain values, so JSON serialization does not need to touch additional lazy relationships. In large datasets, add filters, stable pagination, and matching indexes instead of returning every row.
 
-Không bắt buộc dùng record chung cho tầng persistence và public API. API contract có thể cần versioning, field name riêng hoặc mapping từ internal read model sang response model khác. Đặc biệt, thêm một component vào record làm thay đổi canonical constructor và các chỗ khởi tạo theo vị trí, nên cần cân nhắc compatibility của query và consumer.
+You do not have to share the exact same record across the persistence layer and public API. API contracts may require versioning, custom field names, or mapping from internal read models to separate response models. In particular, adding a component to a record alters its canonical constructor and positional instantiations, so consider query and consumer compatibility.
 
-### 15.1. N+1 không tự biến mất vì chọn record
+### 15.1. N+1 Does Not Disappear Just by Choosing Records
 
-Nếu làm theo cách:
+If you write:
 
 ```java
 List<Book> books = em.createQuery(
@@ -955,44 +955,44 @@ List<BookListItem> results = books.stream()
         .toList();
 ```
 
-Thì `b.getAuthor().getName()` có thể kích hoạt các query bổ sung cho association lazy. Có record ở kết quả không khắc phục được việc dữ liệu đầu vào đã được tải theo cách gây N+1.
+then `b.getAuthor().getName()` can trigger extra queries for lazy associations. Having a record as the output cannot fix input data that was loaded in an N+1 pattern.
 
-Query constructor projection với join chủ động chọn `a.name` thường rõ hơn cho use case danh sách. Tuy nhiên join qua quan hệ collection, phân trang và aggregate cần được thiết kế cẩn thận để tránh duplicate rows hoặc kết quả page sai.
+Constructor-expression projection queries with explicit joins selecting `a.name` are generally clearer for list use cases. However, joining across collection associations, pagination, and aggregations must be designed carefully to avoid duplicate rows or broken page results.
 
-### 15.2. Projection có thể chứa null
+### 15.2. Projections Can Contain Nulls
 
-Giả sử quan hệ `Book.author` là optional và query dùng `left join`, `a.name` có thể là `null`. Nếu record constructor yêu cầu non-null, query sẽ thất bại khi gặp sách không có tác giả. Giải pháp nằm ở hợp đồng dữ liệu: cho phép null có chủ đích, dùng `coalesce(a.name, 'Chưa rõ')` hoặc loại bản ghi không phù hợp bằng predicate. Không xóa validation chỉ để che lỗi schema không mong muốn.
+Suppose `Book.author` is optional and the query uses a `left join`; `a.name` can be `null`. If the record constructor requires non-null values, the query will fail when encountering a book without an author. The solution lies in the data contract: allow nulls intentionally, use `coalesce(a.name, 'Unknown')`, or filter out unmatched records with a predicate. Do not remove validation merely to hide unexpected schema errors.
 
-## 16. Tối ưu bộ nhớ và hiệu năng: đừng chọn theo cú pháp ngắn nhất
+## 16. Memory and Performance Optimization: Do Not Choose by Shortest Syntax
 
-Chi phí của một query Hibernate gồm SQL, network, JDBC row materialization, entity hydration, persistence context, dirty checking và serialization. Projection có thể giảm một số chi phí đó, nhưng tối ưu còn phụ thuộc loại query.
+The cost of a Hibernate query includes SQL, network, JDBC row materialization, entity hydration, persistence context overhead, dirty checking, and serialization. Projections can reduce some of those costs, though optimization depends on query type.
 
-| Yếu tố | Khi tải entity | Khi dùng projection scalar → record |
+| Factor | Loading entities | Scalar projection → record |
 |---|---|---|
-| Cột được chọn | Theo mapping/fetch plan entity | Chỉ expression được yêu cầu |
-| Entity state tracking | Có với managed entity | Không cho bản thân DTO |
-| First-level cache | Được quản lý theo identity | Record không đặt vào identity map |
-| Dirty checking | Có với entity mutable | Không cho record |
-| Quan hệ lazy | Có thể tạo proxy và bị truy cập sau đó | Chỉ chứa dữ liệu đã truyền vào constructor |
-| DTO allocation | Có thể cần bước mapping thêm | Record được tạo trực tiếp từ query |
-| SQL join | Phụ thuộc fetch plan/query | Phụ thuộc HQL/JPQL expression |
-| Dùng cho update | Phù hợp | Cần tải entity mới cho command |
+| Selected columns | Per entity mapping/fetch plan | Only requested expressions |
+| Entity state tracking | Yes for managed entities | None for the DTO itself |
+| First-level cache | Managed by identity | Records are not placed in the identity map |
+| Dirty checking | Yes for mutable entities | None for records |
+| Lazy associations | May create proxies and be accessed later | Contains only data passed to constructor |
+| DTO allocation | May require an extra mapping step | Record instantiated directly from query |
+| SQL joins | Depends on fetch plan/query | Depends on HQL/JPQL expressions |
+| Suitable for updates | Yes | Requires loading entity for commands |
 
-Những lưu ý thực tế:
+Practical notes:
 
-- Projection chỉ tiết kiệm khi query thật sự chọn ít dữ liệu hơn hoặc tránh managed entities không cần thiết.
-- Entity có lợi nếu cùng transaction đã tải entity đó và cần thực hiện nhiều thao tác liên quan; identity map tránh tạo nhiều managed instances cho cùng định danh.
-- Projection trả về số lượng lớn vẫn tiêu tốn bộ nhớ cho mỗi record; hãy phân trang, stream/chunk hoặc batch phù hợp.
-- Record với nhiều string, list, nested DTO không miễn phí. Deep copy làm tăng allocation nhưng cần thiết khi yêu cầu immutable thật.
-- Không đưa `List<Book>` managed entity vào record rồi kỳ vọng loại bỏ chi phí persistence context.
+- Projections save resources only when the query actually selects less data or avoids unnecessary managed entities.
+- Entities are advantageous when the same transaction has already loaded that entity and performs multiple related operations; the identity map avoids creating multiple managed instances for the same identifier.
+- Projections returning large volumes still consume memory per record; paginate, stream/chunk, or batch appropriately.
+- Records holding many strings, lists, or nested DTOs are not free. Deep copies increase allocations yet remain necessary when true immutability is required.
+- Do not put `List<Book>` of managed entities inside a record expecting to eliminate persistence context overhead.
 
-Đối với dữ liệu chỉ đọc hiếm thay đổi, entity `@Immutable` và second-level cache có thể là một tối ưu khác với projection. Chọn dựa trên nhu cầu truy vấn, tần suất cập nhật và consistency, không dựa trên việc loại nào “mới” hơn.
+For read-only data that rarely changes, `@Immutable` entities with second-level caching can be a different optimization from projections. Choose based on query patterns, update frequency, and consistency needs, rather than which construct is "newer."
 
-## 17. Một luồng hoàn chỉnh: đọc bằng record, ghi bằng entity
+## 17. A Complete Flow: Reading with Records, Writing with Entities
 
-Đây là cách kết hợp hai loại biểu diễn trong service của ứng dụng.
+Here is how both representations combine in application services.
 
-**Đọc danh sách** dùng projection:
+**Reading lists** uses projections:
 
 ```java
 package com.example.library.service;
@@ -1023,7 +1023,7 @@ public class BookQueryService {
 }
 ```
 
-**Ghi thay đổi** dùng entity managed:
+**Writing mutations** uses managed entities:
 
 ```java
 package com.example.library.service;
@@ -1043,15 +1043,15 @@ public class BookCommandService {
     public void borrow(Long bookId) {
         Book book = em.find(Book.class, bookId);
         if (book == null) {
-            throw new IllegalArgumentException("Không tìm thấy sách");
+            throw new IllegalArgumentException("Book not found");
         }
         book.markBorrowed();
-        // Khi transaction commit, Hibernate flush khi cần.
+        // When the transaction commits, Hibernate flushes as needed.
     }
 }
 ```
 
-Hai service này cùng sử dụng mapping `Book` nhưng có nhiệm vụ khác nhau:
+Both services use the same `Book` mapping yet have distinct responsibilities:
 
 ```text
 GET /books
@@ -1063,65 +1063,65 @@ GET /books
 POST /books/42/borrow
     → BookCommandService
     → EntityManager.find(Book.class, 42)
-    → Book managed, book.markBorrowed()
+    → Managed Book, book.markBorrowed()
     → Transaction commit → UPDATE books ...
 ```
 
-Ví dụ dùng Spring `@Transactional` để trình bày ranh giới nghiệp vụ. Ứng dụng Hibernate thuần có thể thực hiện tương tự bằng `SessionFactory.openSession()` và `Transaction`, quản lý commit/rollback/close bằng try/finally. Lựa chọn record hay entity không thay thế chính sách transaction của ứng dụng.
+This example uses Spring `@Transactional` to show business boundaries. Plain Hibernate applications can do the same with `SessionFactory.openSession()` and `Transaction`, managing commit/rollback/close with try/finally. Choosing records or entities does not replace the application's transaction policy.
 
-## 18. Sai lầm hay gặp và cách suy nghĩ đúng
+## 18. Common Mistakes and Correct Mental Models
 
-| Quan niệm hoặc cách viết | Vì sao có vấn đề | Hướng xử lý |
+| Misconception or practice | Why it is problematic | Right approach |
 |---|---|---|
-| “Record là immutable nên dùng ngay làm `@Entity`” | Record final, final fields, constructor và lifecycle không phù hợp yêu cầu entity JPA thông thường | Entity dùng class; record cho DTO/projection hoặc embeddable được hỗ trợ |
-| “Không có setter thì Hibernate không update” | Với field access, dirty checking vẫn quan sát field thay đổi qua method nghiệp vụ | Phân biệt đóng gói API với `@Immutable` |
-| “`@Immutable` bảo vệ database khỏi mọi update” | Native SQL, bulk DML, admin và dịch vụ khác có thể thay dữ liệu | Thêm ràng buộc và quyền DB nếu bất biến là quy tắc bắt buộc |
-| “Record giữ một List thì cả List bất biến” | Record chỉ đóng băng tham chiếu | Defensive copy; cân nhắc deep copy |
-| “Projection có ID nên Hibernate quản lý như entity” | DTO không được gắn vào persistence context | Muốn ghi, tải entity managed trong transaction |
-| “Record tránh mọi N+1” | N+1 phụ thuộc cách query/fetch association | Chọn scalar projection và join/fetch phù hợp |
-| “`@Transactional(readOnly=true)` cấm update ở DB” | Thường là hint tối ưu hóa, không phải cơ chế authorization | Thiết kế quyền và transaction/database policy |
-| “`@Embeddable` record dùng được trên mọi JPA provider” | Hỗ trợ phụ thuộc JPA/Hibernate version và kiểu mapping | Kiểm tra compatibility hoặc dùng embeddable class |
-| “Projection snapshot luôn phản ánh database mới nhất” | Giá trị có thể cũ ngay khi transaction khác commit | Xác định freshness; re-query/locking/version khi cần |
-| “Entity `@Immutable` luôn hợp cho bảng ít cập nhật” | Có thể cần update định kỳ, invalidate cache, bulk maintenance | Thiết kế lifecycle cập nhật dữ liệu tham chiếu rõ ràng |
-| “Chỉ đổi tên component record, query không ảnh hưởng” | Constructor expression dựa vào thứ tự/kiểu, Java API phụ thuộc accessor | Đồng bộ read model, HQL và response contract |
+| "Records are immutable, so use them directly as `@Entity`" | Final record, final fields, constructor, and lifecycle do not fit standard JPA entity requirements | Use classes for entities; records for DTOs/projections or supported embeddables |
+| "Without setters, Hibernate cannot update" | Under field access, dirty checking still observes fields modified via business methods | Distinguish API encapsulation from `@Immutable` |
+| "`@Immutable` protects the database from all updates" | Native SQL, bulk DML, admins, and other services can still alter data | Add DB constraints and permissions if immutability is a hard rule |
+| "A record holding a List makes the whole List immutable" | Records only freeze the reference | Defensive copy; consider deep copying |
+| "A projection has an ID, so Hibernate manages it as an entity" | DTOs are not attached to the persistence context | To write, load the managed entity inside a transaction |
+| "Records prevent every N+1 issue" | N+1 depends on how queries/associations are fetched | Use scalar projections and appropriate joins/fetches |
+| "`@Transactional(readOnly=true)` forbids DB updates" | Typically an optimization hint, not an authorization mechanism | Design proper permissions and transaction/database policies |
+| "`@Embeddable` records work on every JPA provider" | Support depends on JPA/Hibernate version and mapping style | Verify compatibility or use an embeddable class |
+| "Projection snapshots always reflect the latest database" | Values can become stale as soon as another transaction commits | Define freshness requirements; re-query/lock/version as needed |
+| "`@Immutable` entities always fit low-write tables" | Periodic updates, cache invalidation, and bulk maintenance may still be needed | Design explicit reference-data update lifecycles |
+| "Renaming a record component alone leaves queries unaffected" | Constructor expressions depend on order/types; Java callers depend on accessors | Synchronize read models, HQL, and response contracts |
 
-## 19. Tự xây mô hình lựa chọn từ yêu cầu nghiệp vụ
+## 19. Choosing Models from Business Requirements
 
-Giả sử hệ thống thư viện có bốn nhu cầu:
+Suppose a library system has four requirements:
 
-**Nhu cầu A — Thay đổi trạng thái mượn/trả.** Sách có ID, version và trạng thái thay đổi trong transaction. Chọn entity class `Book`, API nghiệp vụ `markBorrowed()`/`markReturned()`, `@Version` khi cần kiểm soát xung đột. Không dùng record làm entity.
+**Requirement A — Changing borrow/return status.** Books have an ID, version, and status changing inside transactions. Choose mutable entity class `Book`, business API `markBorrowed()`/`markReturned()`, and `@Version` when conflict detection is needed. Do not use a record as the entity.
 
-**Nhu cầu B — Hiển thị 20 sách mới nhất.** Giao diện chỉ cần ID, tiêu đề, tác giả. Chọn `BookSummary` record thông qua constructor projection và phân trang có thứ tự ổn định. Không truyền nguyên entity graph tới HTTP response.
+**Requirement B — Displaying the 20 newest books.** The UI only needs ID, title, and author. Choose a `BookSummary` record via constructor projection with stably ordered pagination. Do not pass raw entity graphs to HTTP responses.
 
-**Nhu cầu C — Mã ngôn ngữ xuất bản.** Bảng `language_codes` có ID và thường chỉ đọc. Nếu nhiều entity cần tham chiếu nó như một entity, có thể dùng `LanguageCode @Entity @Immutable`. Nếu chỉ cần danh sách chọn, projection `LanguageOption` cũng có thể đủ.
+**Requirement C — Publication language codes.** The `language_codes` table has an ID and is generally read-only. If multiple entities reference it as an entity, `LanguageCode @Entity @Immutable` works well. If only a dropdown list is needed, a `LanguageOption` projection may suffice.
 
-**Nhu cầu D — Địa chỉ thành viên.** Địa chỉ không có ID riêng, được lưu thành các cột trong bảng `members` và thường được thay theo toàn bộ giá trị. Dùng `@Embeddable` class, hoặc record khi stack Hibernate hỗ trợ mapping đó. Không cần lập một entity riêng chỉ vì muốn dùng record.
+**Requirement D — Member address.** Addresses have no separate ID, are stored as columns in `members`, and are usually replaced as a whole value. Use an `@Embeddable` class, or a record when your Hibernate stack supports that mapping. Do not create a separate entity just to use a record.
 
-Từ bốn nhu cầu ấy có thể rút ra tiêu chí quan trọng nhất: **vai trò của đối tượng trong persistence lifecycle**, sau đó mới tới mong muốn bất biến và cú pháp Java.
+From those four requirements emerges the primary criterion: **the object's role in the persistence lifecycle**, followed by immutability needs and Java syntax.
 
-## 20. Ghi nhớ ranh giới trách nhiệm
+## 20. Remembering Responsibility Boundaries
 
 ```text
 JAVA RECORD / IMMUTABLE DTO CLASS
-  ├─ Giữ giá trị cho read model / API / báo cáo
-  ├─ Có constructor và API bất biến theo thiết kế
-  └─ Không được Hibernate quản lý như entity
+  ├─ Holds values for read models / APIs / reports
+  ├─ Has immutable constructor and API by design
+  └─ Not managed by Hibernate as an entity
 
 JPA / HIBERNATE ENTITY CLASS
-  ├─ Có định danh, mapping, lifecycle
-  ├─ Có thể managed trong Session / EntityManager
-  ├─ Có thể dirty-check và UPDATE trong transaction
-  └─ Có thể giới hạn API sửa thông qua domain method
+  ├─ Has identity, mapping, lifecycle
+  ├─ Can be managed inside Session / EntityManager
+  ├─ Supports dirty checking and UPDATEs in transactions
+  └─ Can restrict mutation API via domain methods
 
 @IMMUTABLE ENTITY
-  ├─ Vẫn là entity có ID và mapping
-  ├─ Hibernate xem trạng thái entity là read-only cho dirty checking
-  └─ Không tự tạo ràng buộc bất biến toàn database
+  ├─ Still an entity with ID and mapping
+  ├─ Hibernate treats entity state as read-only for dirty checking
+  └─ Does not create database-wide immutability constraints
 
 @EMBEDDABLE VALUE OBJECT
-  ├─ Thuộc về entity khác; không có lifecycle entity độc lập
-  ├─ Class thường là lựa chọn portable
-  └─ Record hỗ trợ trong một số Hibernate version/mapping
+  ├─ Belongs to another entity; has no independent entity lifecycle
+  ├─ Regular class is the portable choice
+  └─ Record supported in certain Hibernate versions/mappings
 ```
 
-Khi thiết kế Hibernate, hãy hỏi lần lượt: **Đây có phải một thực thể được quản lý theo định danh không? Trạng thái của nó có cần được cập nhật qua transaction không? Nó chỉ là giá trị thuộc thực thể khác hay là dữ liệu chiếu của một truy vấn?** Trả lời ba câu hỏi này sẽ giúp chọn giữa entity class, immutable entity, embeddable và record DTO một cách nhất quán.
+When designing with Hibernate, ask in sequence: **Is this an entity managed by identity? Does its state need to be updated across transactions? Is it merely a value belonging to another entity or projected data from a query?** Answering these three questions helps you choose consistently among entity classes, immutable entities, embeddables, and record DTOs.

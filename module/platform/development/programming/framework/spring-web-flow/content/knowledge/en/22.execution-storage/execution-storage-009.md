@@ -1,95 +1,95 @@
-# Ảnh hưởng của việc tắt snapshot đến lịch sử điều hướng
+# Impact of Disabling Snapshots on Navigation History
 
-Trong Spring Web Flow, một flow execution có thể được tiếp tục qua nhiều HTTP request. Sau mỗi lần xử lý, framework cần lưu trạng thái đủ để request kế tiếp tiếp tục đúng state, scope và dữ liệu của hành trình. Ngoài trạng thái hiện tại, repository có thể giữ các snapshot của những thời điểm trước đó. Các snapshot này cho phép khôi phục execution về một điểm đã lưu, hỗ trợ hành vi quay lại bằng lịch sử trình duyệt.
+In Spring Web Flow, a flow execution can span multiple HTTP requests. After each processing cycle, the framework needs to store enough state so the next request resumes the right state, scopes, and journey data. Beyond the current state, the repository can retain snapshots of earlier points in time. These snapshots allow restoring an execution to a previously saved checkpoint, supporting back navigation via browser history.
 
-Tắt snapshot làm thay đổi cách ứng dụng xử lý các request quay về trạng thái cũ. Trình duyệt vẫn có thể hiển thị một trang trước đó từ bộ nhớ cache, nhưng điều đó không bảo đảm server còn snapshot tương ứng để tiếp tục flow từ trang ấy. Vì vậy, cần hiểu rõ sự khác nhau giữa lịch sử hiển thị của trình duyệt, lịch sử snapshot của flow execution và điều hướng nghiệp vụ được mô hình hóa bằng transition.
+Disabling snapshots changes how the application handles requests that return to an older state. The browser may still display a prior page from its local cache, yet that does not guarantee the server still holds a corresponding snapshot to resume the flow from that page. Therefore, it is important to understand the distinction between browser display history, flow execution snapshot history, and business navigation modeled with transitions.
 
-Bài học thuộc chương **Lưu trữ execution** của module **Spring Web Flow**. Module này hướng dẫn mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng khi gặp lỗi.
+This lesson belongs to the **Execution Storage** chapter of the **Spring Web Flow** module. The module teaches how to model multi-step web journeys using states, events, transitions, and subflows; practice form binding, validation, scope and session management, Spring MVC integration, testing, and flow recovery on failure.
 
-## 1. Snapshot trong Spring Web Flow là gì?
+## 1. What Is a Snapshot in Spring Web Flow?
 
-Một flow execution lưu trạng thái của một lần chạy flow: state hiện tại, dữ liệu trong các scope, trạng thái subflow và các thông tin cần thiết để xử lý request tiếp theo. Khi flow tạm dừng để chờ người dùng tương tác, execution repository lưu trạng thái đó để có thể khôi phục ở request sau.
+A flow execution stores the state of a running flow: current state, data in scopes, subflow state, and metadata required to process the next request. When the flow pauses to await user interaction, the execution repository stores that state so it can be restored on a subsequent request.
 
-**Snapshot** là ảnh chụp trạng thái execution tại một thời điểm. Repository có thể giữ nhiều snapshot của cùng một execution. Mỗi snapshot đại diện cho một điểm mà flow đã đạt tới trong quá trình tương tác.
+A **Snapshot** is a point-in-time capture of execution state. The repository can retain multiple snapshots of the same execution. Each snapshot represents a checkpoint the flow reached during interaction.
 
-Ví dụ một hành trình đặt lịch:
+Consider a booking journey:
 
-1. Người dùng chọn dịch vụ.
-2. Người dùng chọn ngày và giờ.
-3. Người dùng nhập thông tin liên hệ.
-4. Người dùng xem lại và xác nhận.
+1. The user selects a service.
+2. The user chooses a date and time.
+3. The user enters contact details.
+4. The user reviews and confirms.
 
-Sau mỗi lần flow xử lý request và tạm dừng chờ người dùng, framework có thể lưu snapshot tương ứng. Khi người dùng dùng nút Back của trình duyệt để quay lại một URL execution cũ, repository có thể dùng snapshot cũ để khôi phục trạng thái trước đó, nếu snapshot đó vẫn còn và repository hỗ trợ hành vi này.
+After each request cycle when the flow pauses for the user, the framework can save a corresponding snapshot. When the user clicks the browser Back button to return to an older execution URL, the repository can use the old snapshot to restore the prior state, provided that snapshot still exists and the repository supports it.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Nội dung | Ai quản lý? |
+| Concept | Content | Managed By? |
 |---|---|---|
-| Lịch sử trình duyệt | Danh sách URL và tài liệu mà trình duyệt đã truy cập | Trình duyệt |
-| Snapshot history | Các trạng thái flow execution đã được lưu để có thể khôi phục | Flow execution repository |
-| Điều hướng nghiệp vụ | Các bước được mô hình hóa bằng state, event và transition | Flow definition và flow engine |
+| Browser history | List of URLs and documents visited by the browser | Browser |
+| Snapshot history | Saved flow execution states available for restoration | Flow execution repository |
+| Business navigation | Steps modeled using states, events, and transitions | Flow definition and flow engine |
 
-Ba loại lịch sử có liên quan nhưng không đồng nhất. Trình duyệt có thể giữ một trang cũ trong cache ngay cả khi snapshot phía server đã bị xóa. Ngược lại, ứng dụng có thể chủ động chuyển người dùng về bước trước bằng một transition mà không cần khôi phục snapshot lịch sử của trình duyệt.
+These three histories are related but not identical. The browser may keep an old page cached even after the server-side snapshot has been deleted. Conversely, the application can deliberately move a user back to an earlier step using a transition without restoring a browser-history snapshot.
 
-## 2. Snapshot hỗ trợ điều hướng quay lại như thế nào?
+## 2. How Do Snapshots Support Back Navigation?
 
-Trong chế độ lưu snapshot, URL của flow execution thường mang thông tin nhận diện execution và điểm snapshot tương ứng. Khi trình duyệt gửi lại một URL cũ, repository có thể xác định snapshot cần khôi phục, tái tạo trạng thái flow tại thời điểm đó rồi xử lý request tiếp theo.
+In snapshot storage mode, the flow execution URL usually carries information identifying both the execution and the corresponding snapshot checkpoint. When the browser resubmits an old URL, the repository can locate the target snapshot, reconstruct flow state at that point, and process the incoming request.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant W as FlowExecutor
     participant R as ExecutionRepository
     participant S as SnapshotStore
 
-    U->>W: Gửi request với execution key hiện tại
-    W->>R: Khôi phục flow execution
-    R->>S: Tìm snapshot được chỉ ra bởi key
-    S-->>R: Trạng thái snapshot
-    R-->>W: Execution đã được khôi phục
-    W->>W: Xử lý event và transition
-    W->>R: Lưu trạng thái mới / snapshot mới
-    R-->>U: Trả view và URL tiếp tục mới
+    U->>W: Send request with current execution key
+    W->>R: Restore flow execution
+    R->>S: Find snapshot pointed to by key
+    S-->>R: Snapshot state
+    R-->>W: Restored execution
+    W->>W: Process event and transition
+    W->>R: Save new state / new snapshot
+    R-->>U: Return view and new continuation URL
 ~~~
 
-Ví dụ, người dùng đang ở màn hình xác nhận. Họ nhấn Back của trình duyệt và gửi lại URL gắn với snapshot trước đó. Nếu snapshot còn tồn tại, flow có thể được khôi phục về màn hình nhập thông tin liên hệ.
+For example, the user is on the confirmation screen. They click browser Back and resubmit the URL associated with the earlier snapshot. If that snapshot still exists, the flow can be restored to the contact-entry screen.
 
-Khả năng khôi phục này phụ thuộc vào loại repository, cách cấu hình snapshot và thời gian snapshot được giữ lại. Không nên giả định mọi cấu hình repository đều hỗ trợ cùng một hành vi browser back.
+This restoration capability depends on the repository type, snapshot configuration, and how long snapshots are retained. Never assume every repository setup supports the exact same browser back behavior.
 
-Snapshot cũng không phải bản sao của trang HTML. Nó lưu trạng thái thực thi phía server theo cơ chế của repository. Khi khôi phục snapshot, view có thể được render lại từ trạng thái đã lưu; nội dung hiển thị vẫn có thể khác nếu dữ liệu bên ngoài đã thay đổi hoặc view gọi service lấy dữ liệu mới.
+Nor is a snapshot a copy of the HTML page. It stores server-side execution state according to the repository's mechanism. When restoring a snapshot, the view may be re-rendered from saved state; displayed content can still differ if external data changed or the view invokes a service fetching fresh data.
 
-## 3. Tắt snapshot ảnh hưởng thế nào?
+## 3. How Does Disabling Snapshots Affect Behavior?
 
-Khi snapshot bị tắt hoặc số snapshot được giữ lại được cấu hình bằng không, repository không còn lịch sử trạng thái cũ để khôi phục theo cách snapshot thông thường. Flow vẫn cần lưu trạng thái hiện tại để tiếp tục request tiếp theo; tắt snapshot history không đồng nghĩa với việc flow không còn khả năng tiếp tục qua nhiều request.
+When snapshots are disabled or the retained snapshot count is configured to zero, the repository no longer keeps older historical state to restore via normal snapshot lookup. The flow still needs to store the current state to continue the next request; disabling snapshot history does **not** mean the flow loses the ability to span multiple requests.
 
-Tác động thường thấy:
+Common effects:
 
-- Request mới nhất vẫn có thể tiếp tục execution hiện tại nếu key và trạng thái hiện tại còn hợp lệ.
-- Nút Back của trình duyệt có thể hiển thị trang cũ từ cache, nhưng request gửi từ trang cũ có thể không khôi phục được snapshot đã bị tắt hoặc loại bỏ.
-- Người dùng có thể gặp lỗi execution không còn khả dụng, lỗi khôi phục hoặc được chuyển tới trang xử lý hết hạn tùy cấu hình ứng dụng.
-- Nhiều tab cùng giữ các URL cũ có nguy cơ gửi request dựa trên trạng thái đã lỗi thời.
-- Ứng dụng giảm chi phí lưu trữ nhiều bản sao execution, nhưng phải thiết kế điều hướng và phục hồi rõ ràng hơn.
+- The latest request can still resume the current execution as long as the current key and state remain valid.
+- The browser Back button may show a cached older page, yet submitting a request from that old page may fail to restore a disabled or evicted snapshot.
+- Users may encounter an unavailable-execution error, a restoration failure, or be routed to an expiration page depending on app configuration.
+- Multiple tabs holding older URLs risk sending requests based on stale state.
+- The application lowers the cost of storing multiple execution copies, but must design explicit navigation and error recovery.
 
-So sánh hai lựa chọn:
+Comparing the two options:
 
-| Hành vi | Có giữ snapshot | Tắt snapshot history |
+| Behavior | Retaining Snapshots | Disabling Snapshot History |
 |---|---|---|
-| Tiếp tục execution mới nhất | Có | Có, nếu repository vẫn lưu trạng thái hiện tại |
-| Khôi phục execution từ URL cũ | Có thể, khi snapshot còn tồn tại | Không thể dựa vào snapshot cũ |
-| Browser Back | Có thể khôi phục trạng thái flow trước đó | Có thể chỉ hiển thị trang cache; submit có thể thất bại |
-| Dùng nhiều tab | Có thể quay lại các điểm snapshot còn giữ | Request từ tab cũ dễ trở thành request lỗi thời |
-| Chi phí lưu trạng thái | Cao hơn khi giữ nhiều snapshot | Thấp hơn do không giữ lịch sử snapshot |
-| Điều hướng nghiệp vụ bằng transition | Vẫn hoạt động | Vẫn hoạt động |
+| Resume the latest execution | Yes | Yes, while the repository still stores current state |
+| Restore execution from an old URL | Possible, while snapshot still exists | Cannot rely on old snapshots |
+| Browser Back | Can restore earlier flow state | May only display cached page; submission may fail |
+| Multiple tabs | Can return to retained snapshot checkpoints | Requests from old tabs easily become stale requests |
+| State storage cost | Higher when retaining many snapshots | Lower by not keeping snapshot history |
+| Business navigation via transitions | Still works | Still works |
 
-Điểm quan trọng là tắt snapshot history không tự động xóa lịch sử URL của trình duyệt và cũng không thay thế các transition trong flow definition. Nó chỉ thay đổi khả năng khôi phục các phiên bản trạng thái execution đã lưu.
+The critical point is that disabling snapshot history does not automatically clear the browser's URL history and does not replace transitions in the flow definition. It only changes the ability to restore older saved versions of execution state.
 
-## 4. Cấu hình số lượng snapshot
+## 4. Configuring Snapshot Count
 
-Trong cấu hình Spring Web Flow, giới hạn snapshot thường được điều khiển bằng thuộc tính **max-execution-snapshots** của flow executor. Giá trị này biểu thị số snapshot tối đa được giữ cho mỗi flow execution. Khi giới hạn bị vượt quá, các snapshot cũ nhất có thể bị loại bỏ để giữ số lượng trong giới hạn.
+In Spring Web Flow configuration, the snapshot limit is typically controlled via the **`max-execution-snapshots`** attribute on the flow executor or repository config. This value specifies the maximum number of snapshots retained per flow execution. When the limit is exceeded, the oldest snapshots can be evicted to stay within the cap.
 
-Ví dụ cấu hình XML minh họa:
+Illustrative XML configuration:
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor"
@@ -97,9 +97,9 @@ Ví dụ cấu hình XML minh họa:
                        max-execution-snapshots="10" />
 ~~~
 
-Với cấu hình này, repository được yêu cầu giữ tối đa 10 snapshot cho mỗi execution theo cơ chế của phiên bản Spring Web Flow đang dùng. Khi người dùng tiếp tục flow qua nhiều request hơn, snapshot cũ có thể không còn trong lịch sử.
+With this configuration, the repository is instructed to retain at most 10 snapshots per execution under the active Spring Web Flow version's mechanism. When the user advances through more requests, older snapshots may drop out of history.
 
-Nếu muốn tắt việc giữ snapshot history, một số phiên bản/cấu hình cho phép đặt giới hạn này thành 0:
+If you want to disable snapshot history retention, some versions/configurations allow setting this limit to 0:
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor"
@@ -107,29 +107,29 @@ Nếu muốn tắt việc giữ snapshot history, một số phiên bản/cấu 
                        max-execution-snapshots="0" />
 ~~~
 
-Hãy xác minh ý nghĩa của giá trị 0 và vị trí cấu hình trong đúng phiên bản Spring Web Flow của dự án trước khi triển khai. Không nên suy luận rằng mọi implementation repository tùy chỉnh đều diễn giải giá trị này giống repository mặc định. Nếu ứng dụng tự cung cấp FlowExecutionRepository hoặc snapshot factory, hành vi có thể do implementation đó quyết định.
+Verify the exact meaning of `0` and attribute placement in your project's Spring Web Flow version before deploying. Never assume every custom repository implementation interprets this value identically to the default repository. If the application supplies its own `FlowExecutionRepository` or snapshot factory, behavior is governed by that implementation.
 
-Khi giảm giới hạn snapshot từ một giá trị lớn xuống một giá trị nhỏ, ứng dụng cũng giảm độ sâu lịch sử có thể khôi phục. Đặt giới hạn nhỏ không giống hoàn toàn với tắt snapshot: repository vẫn có thể giữ một số điểm gần nhất, trong khi các điểm xa hơn bị loại bỏ.
+Reducing the snapshot limit from a large value to a small one also reduces recoverable history depth. Setting a small limit is not identical to disabling snapshots completely: the repository can still retain a few most recent checkpoints while evicting older ones.
 
-## 5. Tắt snapshot không phải tắt lưu trạng thái hiện tại
+## 5. Disabling Snapshots Is Not Disabling Current State Storage
 
-Đây là nhầm lẫn cần tránh. Một flow execution phải có cơ chế lưu và khôi phục trạng thái hiện tại qua các request. Snapshot history là lớp lưu các phiên bản trạng thái trước đó để hỗ trợ khôi phục về quá khứ.
+This is a misconception to avoid. A flow execution must still have a mechanism to save and restore current state across requests. Snapshot history is the layer that stores previous state versions to support traveling backward.
 
-Nếu ứng dụng vô tình thay repository hoặc tắt luôn cơ chế lưu execution hiện tại, request tiếp theo có thể không tìm thấy execution và flow không thể tiếp tục. Đó là lỗi cấu hình lưu trữ execution, không chỉ là tác động của việc tắt snapshot history.
+If an application accidentally swaps the repository or disables current execution persistence altogether, the next request cannot locate the execution and the flow cannot continue. That is an execution-storage misconfiguration, not simply the effect of disabling snapshot history.
 
-Có thể phân biệt:
+You can distinguish:
 
-- **Lưu trạng thái hiện tại:** cần thiết để tiếp tục flow sau mỗi request.
-- **Lưu snapshot lịch sử:** tùy chọn theo repository và chính sách ứng dụng, hỗ trợ khôi phục trạng thái trước.
-- **Lưu dữ liệu nghiệp vụ bền vững:** do database hoặc hệ thống lưu trữ nghiệp vụ đảm nhiệm, phục vụ khôi phục sau khi flow/session kết thúc.
+- **Current state storage:** required to continue the flow after each request.
+- **Historical snapshot storage:** optional per repository and app policy, supporting restoration to prior states.
+- **Durable business data storage:** handled by a database or business storage system, supporting recovery after the flow/session ends.
 
-Không dùng snapshot làm bản lưu hồ sơ nghiệp vụ. Snapshot có vòng đời gắn với execution và repository; nó có thể bị giới hạn, xóa hoặc mất khi session hết hạn. Nếu người dùng cần tiếp tục một đơn hàng vào ngày hôm sau, hãy lưu bản nháp bằng ID nghiệp vụ trong database.
+Never use snapshots as business record storage. Snapshots have a lifecycle tied to the execution and repository; they can be capped, evicted, or lost when a session expires. If a user needs to resume an order the next day, persist a draft keyed by a business ID in the database.
 
-## 6. Browser Back khác với transition quay lại trong flow
+## 6. Browser Back Differs from a Back Transition in the Flow
 
-Nếu sản phẩm cần người dùng quay lại bước trước một cách ổn định, hãy mô hình hóa hành động đó thành transition rõ ràng trong flow definition.
+If the product requires users to return to an earlier step reliably, model that action as an explicit transition in the flow definition.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <view-state id="enterContact" view="booking/contact">
@@ -142,126 +142,126 @@ Ví dụ:
 </view-state>
 ~~~
 
-View có thể cung cấp nút “Quay lại” gửi event **back** tới flow execution hiện tại. Flow engine xử lý transition từ **enterContact** sang **chooseSlot**. Đây là điều hướng nghiệp vụ được định nghĩa rõ ràng và không phụ thuộc vào việc trình duyệt có thể khôi phục một snapshot cũ hay không.
+The view can provide a "Back" button that sends the **`back`** event to the running flow execution. The flow engine executes the transition from **`enterContact`** to **`chooseSlot`**. This is explicitly defined business navigation and does not depend on whether the browser can restore an old snapshot.
 
-Khi chuyển về state trước, cần quyết định dữ liệu nào được giữ:
+When transitioning back to a prior state, decide which data should be kept:
 
-- Lựa chọn dịch vụ đã xác nhận có thể nằm trong flow scope.
-- Ngày và giờ đang chọn có thể được giữ hoặc khởi tạo lại theo quy tắc nghiệp vụ.
-- Dữ liệu nhập ở màn hình liên hệ có thể được giữ để người dùng sửa, nếu phù hợp.
-- Dữ liệu xem trước chỉ phục vụ màn hình cũ có thể được tính lại.
+- A confirmed service selection may remain in flow scope.
+- The selected date and time may be preserved or reinitialized according to business rules.
+- Data entered on the contact screen may be preserved for editing, if appropriate.
+- Preview data used solely by the old screen can be recomputed.
 
-Transition không tự động đảo ngược mọi tác động đã xảy ra ở hệ thống bên ngoài. Nếu một bước trước đã giữ chỗ, tạo đơn hoặc thu tiền, quay lại state trước không đồng nghĩa với việc database hay hệ thống thanh toán được hoàn tác. Hãy dùng transaction, trạng thái nghiệp vụ và thao tác bù trừ khi cần.
+A transition does not automatically reverse side effects already applied in external systems. If an earlier step reserved inventory, created an order, or charged a payment, transitioning back does not roll back the database or payment gateway. Use transactions, business status states, and compensating operations when needed.
 
-## 7. Snapshot, nhiều tab và request lỗi thời
+## 7. Snapshots, Multiple Tabs, and Stale Requests
 
-Khi người dùng mở cùng một flow trong hai tab, mỗi tab có thể giữ một URL execution key được render ở thời điểm khác nhau. Nếu một tab tiếp tục flow, tab còn lại có thể vẫn chứa key hoặc snapshot cũ.
+When a user opens the same flow in two tabs, each tab may hold an execution key URL rendered at a different time. If one tab advances the flow, the other tab may still hold an old key or snapshot reference.
 
-Khi snapshot history còn được giữ, repository có thể khôi phục một điểm cũ nếu snapshot đó vẫn tồn tại. Tuy nhiên, việc quay lại snapshot có thể làm trạng thái flow lùi về quá khứ, nên ứng dụng phải cân nhắc liệu dữ liệu nghiệp vụ bên ngoài đã thay đổi hay chưa.
+When snapshot history is retained, the repository may restore an earlier checkpoint if that snapshot still exists. However, reverting to a snapshot rolls flow state back into the past, so the application must verify whether external business data changed in the meantime.
 
-Khi snapshot bị tắt, request từ tab cũ có thể không còn điểm khôi phục. Ứng dụng nên:
+When snapshots are disabled, a request from an older tab may have no restorable checkpoint. The application should:
 
-1. Nhận diện lỗi execution key hoặc snapshot không còn khả dụng.
-2. Không tiếp tục xử lý event như thể dữ liệu form vẫn thuộc trạng thái mới nhất.
-3. Hiển thị thông báo cho biết hành trình đã thay đổi hoặc hết hạn.
-4. Cung cấp đường dẫn quay về trang bắt đầu hoặc khởi tạo lại flow.
-5. Nếu có bản nháp nghiệp vụ bền vững, cho phép người dùng tải lại bản nháp sau khi xác thực và kiểm tra quyền.
+1. Detect errors caused by an unavailable execution key or snapshot.
+2. Never blindly process the event as if the form data belonged to the latest state.
+3. Display a message explaining that the journey has changed or expired.
+4. Provide a link to return to the start page or restart the flow.
+5. If durable business drafts exist, let the user reload the draft after authentication and authorization checks.
 
-Không nên tự động chạy lại request cũ trên trạng thái mới nhất. Request đó có thể mang dữ liệu form được tạo ra từ một state cũ và dẫn tới hành vi ngoài ý muốn.
+Never replay an old request automatically onto the latest state. That request may carry form payload constructed for an earlier state and cause unintended behavior.
 
-## 8. Tác động đến hiệu năng và tài nguyên
+## 8. Impact on Performance and Resources
 
-Mỗi snapshot có thể chứa một phần đáng kể trạng thái execution, gồm flow scope, dữ liệu form, thông tin subflow và các object mà ứng dụng giữ trong scope. Giữ nhiều snapshot làm tăng bộ nhớ hoặc dung lượng lưu trữ tùy implementation repository.
+Each snapshot can contain a substantial portion of execution state, including flow scope, form data, subflow info, and objects kept in scopes by the app. Retaining many snapshots increases memory or storage footprint depending on the repository implementation.
 
-Lợi ích khi giảm hoặc tắt snapshot:
+Benefits of reducing or disabling snapshots:
 
-- Giảm số phiên bản execution cần lưu.
-- Giảm chi phí tạo, tuần tự hóa và khôi phục snapshot.
-- Giảm nguy cơ giữ nhiều bản sao của object lớn trong session hoặc repository.
-- Giảm thời gian dọn dẹp các snapshot cũ.
+- Fewer execution versions need to be stored.
+- Lower cost for snapshot creation, serialization, and restoration.
+- Lower risk of retaining multiple copies of large objects in the session or repository.
+- Less time spent cleaning up old snapshots.
 
-Đổi lại, người dùng ít khả năng khôi phục trạng thái cũ bằng browser back. Nếu flow có nhiều bước và người dùng thường xuyên cần quay lại, tắt snapshot có thể làm trải nghiệm kém thuận tiện và tăng số lần phải bắt đầu lại.
+In return, users have less ability to restore prior state via browser Back. If a flow has many steps and users frequently backtrack, disabling snapshots can hurt UX and increase restarts.
 
-Không nên dùng việc tắt snapshot như giải pháp duy nhất cho vấn đề bộ nhớ. Trước tiên, hãy rà soát dữ liệu trong flow scope và conversation scope. Tránh giữ entity lớn, collection không giới hạn, file upload hoặc object có thể truy vấn lại. Chỉ lưu ID hoặc DTO tối thiểu khi có thể, và phân trang dữ liệu hiển thị.
+Never treat disabling snapshots as the sole fix for memory issues. First inspect what lives in flow scope and conversation scope. Avoid storing large entities, unbounded collections, uploaded files, or re-queryable objects. Keep only IDs or minimal DTOs where possible, and paginate displayed lists.
 
-## 9. Ảnh hưởng đến bảo mật và dữ liệu nhạy cảm
+## 9. Impact on Security and Sensitive Data
 
-Snapshot có thể giữ lại dữ liệu mà flow đang mang trong các scope. Nếu form chứa thông tin cá nhân hoặc dữ liệu nhạy cảm, giữ nhiều snapshot đồng nghĩa với việc có nhiều phiên bản của dữ liệu đó tồn tại trong thời gian execution còn sống.
+Snapshots can retain data carried by the flow across scopes. If a form holds personal details or sensitive data, keeping many snapshots means multiple copies of that data persist for as long as the execution stays alive.
 
-Khi thiết kế chính sách snapshot:
+When designing a snapshot policy:
 
-- Chỉ đưa dữ liệu cần thiết vào flow scope và conversation scope.
-- Không lưu mật khẩu, token bí mật dài hạn hoặc dữ liệu thanh toán nhạy cảm trong trạng thái flow.
-- Xác định thời hạn lưu snapshot và session theo yêu cầu bảo mật.
-- Kiểm tra repository có lưu dữ liệu trong session, bộ nhớ hay cơ chế khác và áp dụng biện pháp bảo vệ phù hợp.
-- Bảo đảm người dùng chỉ khôi phục execution thuộc phiên và quyền truy cập hợp lệ.
-- Không ghi execution key, payload snapshot hoặc dữ liệu nhạy cảm vào log không được bảo vệ.
+- Place only essential data in flow scope and conversation scope.
+- Never store passwords, long-lived secret tokens, or sensitive payment credentials in flow state.
+- Define snapshot and session lifetimes according to security requirements.
+- Verify whether the repository stores data in the session, heap, or another backend and apply appropriate protections.
+- Ensure users can only restore executions belonging to their valid session and authorization scope.
+- Never log execution keys, snapshot payloads, or sensitive data in unprotected logs.
 
-Tắt snapshot có thể giảm số bản sao dữ liệu, nhưng không thay thế việc giới hạn dữ liệu lưu trong execution và kiểm soát quyền truy cập.
+Disabling snapshots reduces duplicate data copies, yet does not replace minimizing stored execution data and enforcing access control.
 
-## 10. Kiểm thử khi thay đổi chính sách snapshot
+## 10. Testing When Changing Snapshot Policy
 
-Trước khi tắt snapshot trong môi trường thật, hãy kiểm thử cả hành vi bình thường lẫn các đường quay lại.
+Before disabling snapshots in production, test both normal progress and backward navigation paths.
 
-| Kịch bản | Khi giữ snapshot | Khi tắt snapshot history |
+| Scenario | With Snapshots Retained | With Snapshot History Disabled |
 |---|---|---|
-| Tiếp tục từ view hiện tại | Execution được khôi phục và xử lý event | Execution hiện tại vẫn được tiếp tục nếu repository hỗ trợ lưu trạng thái |
-| Nhấn Back của trình duyệt | Có thể khôi phục snapshot trước nếu còn | Trang cache có thể hiện, nhưng request cũ có thể thất bại |
-| Submit form từ trang cũ | Có thể khôi phục snapshot tương ứng | Cần xử lý lỗi execution/snapshot cũ |
-| Mở hai tab và gửi request lần lượt | Kiểm tra chính sách snapshot và truy cập đồng thời | Tab cũ cần được nhận diện và hướng dẫn làm mới |
-| Snapshot vượt giới hạn | Snapshot cũ bị loại theo chính sách | Không có lịch sử snapshot để khôi phục |
-| Session hết hạn | Snapshot gắn với session/execution có thể không còn | Execution cũng không còn; cần luồng bắt đầu lại hoặc phục hồi bản nháp |
-| Tác động nghiệp vụ đã ghi database | Snapshot không tự hoàn tác dữ liệu bên ngoài | Transition quay lại cũng không tự hoàn tác dữ liệu bên ngoài |
+| Continue from current view | Execution restores and handles event | Current execution still resumes if repository stores current state |
+| Click browser Back | Can restore prior snapshot if still retained | Cached page may appear, yet old request may fail |
+| Submit form from old page | Can restore matching snapshot | Must handle stale execution/snapshot error |
+| Open two tabs and submit sequentially | Test snapshot policy and concurrent access | Stale tab should be detected and guided to refresh |
+| Snapshots exceed limit | Old snapshots evicted per policy | No snapshot history to restore |
+| Session expires | Snapshots tied to session/execution are gone | Execution is gone too; requires restart or draft recovery flow |
+| Business side effects written to DB | Snapshots do not auto-undo external data | Back transitions also do not auto-undo external data |
 
-Một bộ kiểm thử nên bao gồm:
+A test suite should include:
 
-1. Khởi chạy flow và xác nhận request đầu tiên tạo execution.
-2. Tiếp tục qua ít nhất hai view-state và lưu các giá trị phân biệt được ở từng bước.
-3. Kiểm tra URL execution hoặc key mà view nhận được theo cơ chế của phiên bản đang dùng.
-4. Khi bật snapshot, thử gửi lại URL của snapshot trước và xác nhận hành vi khôi phục.
-5. Khi tắt snapshot, thử gửi lại URL cũ và xác nhận ứng dụng xử lý lỗi một cách có kiểm soát.
-6. Kiểm tra nút transition **back** trong flow vẫn hoạt động độc lập với browser back.
-7. Kiểm tra session timeout, nhiều tab, request trùng và request đến từ tab cũ.
-8. Xác nhận thao tác nghiệp vụ không bị lặp hoặc hoàn tác sai khi người dùng quay lại.
+1. Launch the flow and confirm the initial request creates an execution.
+2. Advance through at least two view-states and store distinct values at each step.
+3. Inspect the execution URL or key received by the view according to your version's mechanism.
+4. With snapshots enabled, replay an earlier snapshot URL and verify restoration behavior.
+5. With snapshots disabled, replay an old URL and verify the app handles the error cleanly.
+6. Verify the flow's **`back`** transition continues working independently of browser Back.
+7. Test session timeouts, multiple tabs, duplicate submissions, and requests from stale tabs.
+8. Confirm business actions are not duplicated or wrongly undone when users go back.
 
-Kiểm thử phải chạy qua repository và cấu hình thực tế của ứng dụng. Mock một flow engine đơn giản có thể xác nhận transition, nhưng không đủ để chứng minh hành vi snapshot của repository.
+Tests must run against the application's real repository and configuration. Mocking a simple flow engine verifies transitions, but cannot prove repository snapshot behavior.
 
-## 11. Chọn chính sách snapshot phù hợp
+## 11. Choosing the Right Snapshot Policy
 
-Giữ snapshot thường hữu ích khi:
+Keeping snapshots is usually helpful when:
 
-- Hành trình có nhiều bước và người dùng cần quay lại bằng nút Back của trình duyệt.
-- Các view-state có dữ liệu nhập cần được khôi phục theo đúng thời điểm.
-- Ứng dụng muốn hỗ trợ nhiều điểm quay lại trong giới hạn rõ ràng.
-- Chi phí lưu trữ snapshot có thể chấp nhận được.
+- The journey has many steps and users expect browser Back to work.
+- View-states hold entered data that needs point-in-time restoration.
+- The app wants multiple backtrack checkpoints within a clear bound.
+- Snapshot storage overhead is acceptable.
 
-Giảm số lượng snapshot có thể phù hợp khi:
+Reducing snapshot count fits when:
 
-- Flow dài nhưng chỉ cần quay lại một vài bước gần nhất.
-- Execution chứa dữ liệu tương đối lớn.
-- Ứng dụng cần cân bằng giữa khả năng quay lại và tài nguyên session.
-- Sản phẩm có điều hướng nghiệp vụ riêng và không phụ thuộc nhiều vào browser back.
+- The flow is long, yet users only need to back up a few recent steps.
+- Execution payloads are relatively large.
+- The app needs to balance back-navigation with session resources.
+- The product provides explicit business navigation and relies little on browser Back.
 
-Tắt snapshot history có thể phù hợp khi:
+Disabling snapshot history may fit when:
 
-- Hành trình được thiết kế theo hướng tiến về phía trước.
-- Ứng dụng có transition quay lại rõ ràng hoặc cho phép bắt đầu lại có kiểm soát.
-- Request từ URL cũ được xử lý bằng thông báo và đường phục hồi phù hợp.
-- Việc giảm chi phí lưu trữ quan trọng hơn khả năng khôi phục các trạng thái trước đó.
+- The journey is designed strictly as forward-only.
+- The app defines explicit back transitions or controlled restarts.
+- Requests from old URLs are handled with clear messaging and recovery paths.
+- Reducing storage overhead matters more than restoring older checkpoints.
 
-Không có một giá trị giới hạn snapshot phù hợp cho mọi ứng dụng. Hãy dựa vào kích thước dữ liệu execution, thời lượng flow, hành vi điều hướng mong muốn, tải đồng thời và chính sách lưu dữ liệu để quyết định.
+No single snapshot limit fits every application. Decide based on execution payload size, flow duration, desired navigation UX, concurrent load, and data persistence policy.
 
-## 12. Quy trình triển khai thay đổi snapshot
+## 12. Rollout Process for Snapshot Changes
 
-Khi thay đổi cấu hình snapshot, hãy làm theo trình tự:
+When modifying snapshot settings, follow this sequence:
 
-1. Xác định repository đang được flow executor sử dụng và xác nhận implementation hỗ trợ snapshot ra sao.
-2. Xác định giá trị giới hạn snapshot hiện tại và ý nghĩa của giá trị mới trong phiên bản đang dùng.
-3. Đo kích thước dữ liệu execution và số snapshot được giữ dưới tải thực tế.
-4. Xác định hành vi mong muốn cho browser back, nhiều tab và URL execution cũ.
-5. Thiết kế transition quay lại hoặc đường bắt đầu lại cho các trường hợp không thể khôi phục snapshot.
-6. Bảo đảm dữ liệu cần phục hồi lâu dài được lưu trong tầng nghiệp vụ.
-7. Kiểm thử trên cấu hình repository thực tế trước khi triển khai.
-8. Theo dõi lỗi khôi phục execution, session timeout, bộ nhớ và phản hồi người dùng sau khi phát hành.
+1. Identify the repository used by the flow executor and verify how that implementation supports snapshots.
+2. Check the current snapshot limit and what the new value means in your active Spring Web Flow version.
+3. Measure execution payload size and retained snapshot counts under realistic load.
+4. Define expected behavior for browser Back, multiple tabs, and stale execution URLs.
+5. Design explicit back transitions or restart paths when snapshots cannot be restored.
+6. Ensure data requiring long-term recovery is stored in the business layer.
+7. Test against the real repository setup prior to rollout.
+8. Monitor execution restoration errors, session timeouts, memory, and user feedback after release.
 
-Tắt snapshot làm giảm khả năng quay lại các trạng thái execution cũ, nhưng không loại bỏ việc lưu trạng thái hiện tại để tiếp tục flow. Khi phân biệt snapshot history với browser history và transition nghiệp vụ, đồng thời thiết kế đường phục hồi cho URL cũ, ứng dụng Spring Web Flow có thể kiểm soát tài nguyên lưu trữ mà vẫn giữ hành trình người dùng rõ ràng và nhất quán.
+Disabling snapshots reduces the ability to revert to older execution states, without eliminating current-state storage needed to continue the flow. By distinguishing snapshot history from browser history and business transitions—and designing recovery paths for stale URLs—a Spring Web Flow application can control storage resources while keeping user journeys clear and consistent.

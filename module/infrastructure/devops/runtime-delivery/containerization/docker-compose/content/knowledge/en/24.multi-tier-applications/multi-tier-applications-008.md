@@ -1,83 +1,83 @@
-# Quản lý dữ liệu lưu bền vững riêng theo từng thành phần
+# Managing Persistent Data Separately by Component
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Ứng dụng nhiều tầng** của module **DEVOPS_DOCKER_COMPOSE**, một ứng dụng thường gồm nhiều container có chức năng rất khác nhau: reverse proxy đón HTTP, API xử lý nghiệp vụ, PostgreSQL lưu bản ghi, Redis giữ cache và một thư mục chứa file người dùng tải lên. Docker Compose giúp khai báo các service, network, volume, biến môi trường, secret và healthcheck trong cùng một mô hình.
+In the **Multi-tier Applications** chapter of the **DEVOPS_DOCKER_COMPOSE** module, an application typically consists of multiple containers with very different responsibilities: a reverse proxy handling HTTP, an API running business logic, PostgreSQL storing records, Redis holding cache entries, and a directory holding user-uploaded files. Docker Compose declares these services, networks, volumes, environment variables, secrets, and healthchecks in a single model.
 
-Vấn đề cốt lõi: **không phải thành phần nào cũng cần lưu dữ liệu bền vững, và những thành phần cần lưu dữ liệu không nên dùng chung một vùng lưu trữ tùy tiện**.
+The core issue: **not every component needs persistent storage, and components that do need persistence should not casually share a single storage area**.
 
-Nếu gắn cùng một thư mục host vào database và API, hoặc để file upload chỉ nằm trong writable layer của container, hệ thống có thể gặp những lỗi khó phát hiện:
+If you mount the same host directory into both the database and the API, or let uploaded files sit only inside a container's writable layer, the system runs into hard-to-spot failures:
 
-- Recreate API làm mất file người dùng đã tải lên.
-- Reset Redis để thử cache lại vô tình xóa luôn dữ liệu giao dịch PostgreSQL.
-- Backup PostgreSQL thành công nhưng mất file đính kèm vì chúng nằm ở volume khác.
-- Nâng image database mà quên kiểm tra đường dẫn data directory.
-- Dùng `down --volumes` để dọn môi trường rồi xóa cả dữ liệu cần giữ.
-- Chạy hai bản sao cùng Compose file với tên volume cố định và khiến dữ liệu test dùng lẫn dữ liệu thật.
+- Recreating the API wipes user-uploaded files.
+- Resetting Redis to test caching accidentally deletes PostgreSQL transactional data.
+- PostgreSQL backups succeed, yet file attachments are lost because they sit in another volume.
+- Upgrading a database image fails to check the data directory path.
+- Running `down --volumes` to clean up an environment deletes data that needed to be kept.
+- Running two copies of the same Compose file with a fixed volume name causes test data to collide with real data.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân loại dữ liệu theo tầng: **stateless, dữ liệu nghiệp vụ bền vững, file bền vững, cache có thể tái tạo, log và secrets**.
-2. Thiết kế **volume riêng cho từng owner** thay vì chia sẻ tùy tiện giữa các container.
-3. Phân biệt writable layer, named volume, bind mount, anonymous volume, external volume và dữ liệu được lưu ở dịch vụ ngoài Docker.
-4. Hiểu vòng đời dữ liệu khi `stop`, `restart`, `up --force-recreate`, `down` và `down --volumes`.
-5. Dựng stack bốn service **Nginx gateway → Python API → PostgreSQL + Redis**, dùng hai named volume tách biệt.
-6. Chứng minh bằng phép thử rằng bản ghi database và file upload vẫn còn sau recreate/down, còn cache Redis trong lab sẽ mất khi restart.
-7. Kiểm tra project name, đường dẫn volume, quyền ghi, backup, restore và mức độ nhất quán giữa các tầng.
-8. Nhận biết tại sao **volume là cơ chế lưu dữ liệu, không tự là backup, replication hoặc migration**.
+1. Classify data by tier: **stateless, durable business data, durable files, rebuildable cache, logs, and secrets**.
+2. Design **separate volumes per owner** instead of sharing storage arbitrarily across containers.
+3. Distinguish container writable layers, named volumes, bind mounts, anonymous volumes, external volumes, and external storage services.
+4. Understand data lifecycles across `stop`, `restart`, `up --force-recreate`, `down`, and `down --volumes`.
+5. Stand up a four-service stack (**Nginx gateway → Python API → PostgreSQL + Redis**) with two separate named volumes.
+6. Prove via tests that database records and uploaded files survive `recreate`/`down`, while the lab's Redis cache clears on restart.
+7. Verify project names, volume paths, write permissions, backups, restores, and cross-tier consistency.
+8. Recognize why **a volume is a persistence mechanism, not automatically a backup, replication, or migration strategy**.
 
-**Nguyên tắc thiết kế:** Hãy hỏi `ai là chủ sở hữu dữ liệu?`, `dữ liệu có thể tạo lại không?`, `khi xóa/recreate một service thì dữ liệu nào phải còn?` trước khi viết từng dòng `volumes:`.
+**Design principle:** Ask `who owns this data?`, `can this data be rebuilt?`, and `which data must survive if a service is deleted or recreated?` before writing a single line under `volumes:`.
 
-## 1. Nhìn theo luồng dữ liệu, không chỉ danh sách container
+## 1. Think in Data Flows, Not Just a List of Containers
 
-Một kiến trúc nhiều tầng đơn giản:
+A simple multi-tier architecture:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> G["gateway / Nginx<br/>không giữ state nghiệp vụ"]
+    U["User"] --> G["gateway / Nginx<br/>holds no business state"]
     G --> A["app / Python API"]
-    A --> D["db / PostgreSQL<br/>dữ liệu giao dịch"]
-    A --> R["cache / Redis<br/>dữ liệu có thể tạo lại"]
-    A --> F["uploads_data<br/>file do người dùng gửi"]
-    D --> V["postgres_data<br/>named volume độc lập"]
+    A --> D["db / PostgreSQL<br/>transactional data"]
+    A --> R["cache / Redis<br/>rebuildable data"]
+    A --> F["uploads_data<br/>user-submitted files"]
+    D --> V["postgres_data<br/>independent named volume"]
 ~~~
 
-Trong sơ đồ, **PostgreSQL** là tác giả có thẩm quyền đối với bản ghi, **uploads volume** giữ nội dung file, còn **Redis** chỉ lưu dữ liệu đệm có thể tạo lại. Gateway không sở hữu dữ liệu nghiệp vụ.
+In the diagram, **PostgreSQL** is the authoritative owner of records, the **uploads volume** holds file contents, and **Redis** holds only ephemeral, rebuildable cache entries. The gateway owns no business data.
 
-Một tên Compose project có thể quản lý cả bốn service, nhưng điều đó **không đồng nghĩa chúng phải dùng chung một volume**.
+One Compose project name manages all four services, yet that **does not mean they should share a single volume**.
 
-| Thành phần | Dữ liệu điển hình | Có cần giữ qua recreate? | Nơi lưu gợi ý | Điều không nên làm |
+| Component | Typical data | Must survive recreate? | Suggested storage | What NOT to do |
 | --- | --- | --- | --- | --- |
-| Gateway/reverse proxy | Cấu hình route, trạng thái kết nối ngắn hạn | Không cần lưu state nghiệp vụ | Cấu hình từ image hoặc bind/config read-only | Lưu file upload hay database vào writable layer của gateway |
-| API/worker | Code, biến cấu hình, bộ nhớ xử lý | Code có thể build lại; state nghiệp vụ phải ở nơi khác | Image + configs/secrets + kết nối DB | Giữ bản ghi giao dịch trong RAM hoặc writable layer |
-| Database | Bảng, index, WAL, metadata | **Có, bắt buộc** | Named volume hoặc dịch vụ DB có lưu trữ được quản trị | Dùng chung PGDATA với container khác, xóa volume để sửa lỗi app |
-| File upload | Ảnh, PDF, tệp người dùng | **Có, nếu chưa chuyển sang object storage** | Named volume riêng, bind mount có quản lý hoặc object storage | Để file trong `/tmp` hay filesystem ephemeral của API |
-| Cache Redis | Key/TTL/session cache có thể tái tạo | Tùy yêu cầu nghiệp vụ | Không persistence cho cache thuần; volume riêng nếu cần giữ | Dùng cache làm nguồn duy nhất của dữ liệu quan trọng |
-| Log/metrics | Log request, số liệu, trace | Có chính sách lưu giữ riêng | Docker logging driver/collector/monitoring | Coi container logs là backup dữ liệu |
-| Secrets | Mật khẩu, token, private key | Có vòng đời quản trị riêng | Secret manager hoặc Compose secrets được bảo vệ | Đưa vào Git, cùng volume public uploads hoặc log |
+| Gateway / reverse proxy | Routing config, short-lived connection state | No business state needs keeping | Image config or read-only bind/config | Store uploads or DB files in the gateway's writable layer |
+| API / worker | Code, config vars, in-memory processing | Code rebuilds; business state must live elsewhere | Image + configs/secrets + DB connection | Hold transactional records in RAM or writable layer |
+| Database | Tables, indexes, WAL, metadata | **Yes, mandatory** | Named volume or managed DB storage | Share PGDATA with another container or wipe volumes to fix app bugs |
+| File uploads | Images, PDFs, user files | **Yes, unless moved to object storage** | Dedicated named volume, managed bind mount, or object storage | Leave files in `/tmp` or API's ephemeral filesystem |
+| Redis cache | Rebuildable keys/TTL/session cache | Depends on business rules | No persistence for pure cache; separate volume if persistence is needed | Use cache as the sole source of critical data |
+| Logs / metrics | Request logs, metrics, traces | Separate retention policy | Docker logging driver/collector/monitoring | Treat container logs as data backups |
+| Secrets | Passwords, tokens, private keys | Dedicated governance lifecycle | Secret manager or protected Compose secrets | Commit to Git, place in public uploads volume, or log |
 
-**Một chú ý quan trọng:** Redis không phải lúc nào cũng là cache có thể xóa. Nếu dùng Redis làm queue, stream, session store quan trọng hoặc primary datastore, nó có thể **cần persistence và backup riêng**. Trong bài lab, Redis được chủ động cấu hình là **cache có thể tạo lại**, không dùng để giữ dữ liệu có giá trị duy nhất.
+**Important caveat:** Redis is not always disposable cache. If you use Redis as a queue, stream, critical session store, or primary datastore, it may **need its own persistence and backups**. In this lab, Redis is intentionally configured as a **rebuildable cache**, not for storing unique data.
 
-## 2. Các lớp lưu trữ trong Docker khác nhau thế nào?
+## 2. How Docker Storage Layers Differ
 
-### 2.1. Writable layer của container
+### 2.1. Container Writable Layer
 
-Khi ứng dụng chạy:
+When an app runs:
 
 ~~~python
 with open("/tmp/upload.bin", "wb") as f:
     f.write(b"example")
 ~~~
 
-và `/tmp` không nằm trên mount bền vững, file thường vào **writable layer của container**. Nó tồn tại qua việc stop/start cùng container nhưng **có thể mất khi container bị xóa hoặc recreate**.
+and `/tmp` is not backed by a persistent mount, the file goes into the **container's writable layer**. It survives stop/start of the same container, yet **is lost when the container is deleted or recreated**.
 
-Đây là nơi phù hợp cho dữ liệu tạm, không phải dữ liệu người dùng cần giữ.
+This fits temporary scratch data, never user data you need to keep.
 
-Một câu hỏi kiểm thử quan trọng: *Nếu tôi chạy `docker compose up -d --force-recreate app` thì file này còn không?* Nếu không chắc, thiết kế lưu trữ chưa đủ rõ.
+A key test question: *If I run `docker compose up -d --force-recreate app`, does this file still exist?* If you aren't sure, your storage design is not explicit enough.
 
-### 2.2. Named volume
+### 2.2. Named Volume
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -90,13 +90,13 @@ volumes:
   postgres_data:
 ~~~
 
-`postgres_data` là tên **logical volume** của model. Docker Engine quản lý vùng dữ liệu này bên ngoài writable layer của container. Sau khi thay container DB nhưng gắn lại đúng volume, dữ liệu **vẫn còn**, miễn database và format dữ liệu tương thích.
+`postgres_data` is a **logical volume** name in the model. Docker Engine manages this storage outside the container's writable layer. After replacing the DB container and reattaching the same volume, data **remains intact** as long as the database and data format are compatible.
 
-Named volume có thể được dùng lại qua nhiều lần `up/down` của **cùng project**, nhưng không tự có backup hoặc replication sang host khác.
+Named volumes can be reused across multiple `up/down` cycles of the **same project**, though they do not automatically provide backups or replication to other hosts.
 
-### 2.3. Bind mount
+### 2.3. Bind Mount
 
-Ví dụ:
+For example:
 
 ~~~yaml
 services:
@@ -106,19 +106,19 @@ services:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
 ~~~
 
-Đây là **bind mount** file host để cung cấp cấu hình cho Nginx. Phần `:ro` giới hạn việc ghi từ container vào mount. Đường dẫn tương đối thường được giải quyết theo cơ chế base path của Compose file.
+This is a **bind mount** of a host file supplying Nginx configuration. `:ro` prevents the container from writing into the mount. Relative paths resolve relative to the Compose file's base path.
 
-Bind mount cũng có thể chứa dữ liệu nghiệp vụ, nhưng bạn phải tự quản lý quyền host, bố cục thư mục, backup, security và khả năng di chuyển môi trường. Không nên dùng bind mount tùy tiện nếu một named volume đơn giản đã đáp ứng lab.
+Bind mounts can also hold business data, but then you must manage host permissions, directory layouts, backups, security, and cross-environment portability yourself. Do not use bind mounts casually where a simple named volume fits the lab.
 
-### 2.4. Anonymous volume
+### 2.4. Anonymous Volume
 
-Một volume không có tên logical rõ ràng có thể được tạo bởi khai báo mount hoặc chỉ thị `VOLUME` của image. Nó có thể còn trên Docker Engine sau một số thao tác, nhưng **không có tên ổn định dễ dùng lại theo Compose project như named volume**.
+A volume without an explicit logical name can be created by a mount declaration or an image `VOLUME` directive. It may persist on Docker Engine after certain operations, yet **lacks a stable Compose-project name for clean reuse like a named volume**.
 
-Vì vậy, dữ liệu cần bảo toàn nên có tên và ownership rõ. **Đừng dựa vào anonymous volume để bảo vệ database** chỉ vì nó tồn tại sau `down`.
+Therefore, data worth keeping should have clear naming and ownership. **Do not rely on anonymous volumes to protect a database** simply because one happens to linger after `down`.
 
-### 2.5. External volume và storage bên ngoài
+### 2.5. External Volumes and External Storage
 
-Một volume đã được tạo/được quản lý ở ngoài project có thể khai báo:
+An externally created/managed volume can be declared as:
 
 ~~~yaml
 volumes:
@@ -127,13 +127,13 @@ volumes:
     name: explicitly-managed-volume
 ~~~
 
-Compose sử dụng tài nguyên có sẵn; `down --volumes` **không xóa external volume** theo quy tắc Compose. Nhưng `external: true` không đồng nghĩa volume đã được backup, mã hóa hoặc an toàn khi nhiều service cùng ghi.
+Compose attaches to the existing resource; `down --volumes` **does not delete external volumes** per Compose rules. Still, `external: true` does not mean the volume is backed up, encrypted, or safe for concurrent writes from multiple services.
 
-Ngoài Docker volumes, một ứng dụng thật có thể lưu file trên object storage (S3-compatible, cloud blob storage), database trên dịch vụ managed DB, hoặc dữ liệu trên storage driver được quản trị riêng. Khi đó Compose quản lý **client/config/network**, không nhất thiết sở hữu vòng đời dữ liệu.
+Beyond Docker volumes, real applications often store files in object storage (S3-compatible or cloud blob storage), databases in managed DB services, or data on centrally managed storage drivers. Compose then manages **clients/configs/networks**, without necessarily owning the data lifecycle.
 
-## 3. Nguyên tắc một chủ sở hữu cho mỗi vùng dữ liệu
+## 3. Principle of One Owner per Storage Area
 
-Tách storage theo **mục đích và quyền ghi**:
+Separate storage by **purpose and write authority**:
 
 ~~~yaml
 volumes:
@@ -141,23 +141,23 @@ volumes:
   uploads_data:
 ~~~
 
-- `db` mount **`postgres_data`** vào đúng data directory PostgreSQL.
-- `app` mount **`uploads_data`** vào thư mục file do ứng dụng sở hữu.
-- `gateway` **không** mount hai volume ấy.
-- `cache` **không** mount một trong hai; cache trong lab có thể được tái tạo.
+- `db` mounts **`postgres_data`** at the exact PostgreSQL data directory.
+- `app` mounts **`uploads_data`** at the application-owned upload directory.
+- `gateway` mounts **neither** volume.
+- `cache` mounts **neither**; the lab cache is rebuildable.
 
-| Vùng lưu trữ | Writer hợp lệ trong lab | Reader hợp lệ | Cách backup | Reset độc lập? |
+| Storage area | Valid writer in lab | Valid reader | Backup method | Independent reset? |
 | --- | --- | --- | --- | --- |
-| `postgres_data` | PostgreSQL process | Ứng dụng qua SQL/TCP, không đọc file PGDATA trực tiếp | `pg_dump`, backup phù hợp DB, snapshot nhất quán | Chỉ khi xác nhận được phép phá hủy dữ liệu DB |
-| `uploads_data` | Python API | API; gateway chỉ truy cập qua HTTP API | Archive/snapshot file có kiểm soát | Chỉ khi file upload không còn giá trị |
-| Redis RAM | Redis server | API qua giao thức Redis | Không cần backup nếu cache tạo lại được | Có, dự kiến khi Redis restart |
-| Config `nginx.conf` | Người quản trị/source control | Nginx read-only | Git/release artifacts đã review | Deploy lại từ nguồn đáng tin |
+| `postgres_data` | PostgreSQL process | App via SQL/TCP; never read PGDATA files directly | `pg_dump`, DB-native backup, consistent snapshot | Only when authorized to destroy DB data |
+| `uploads_data` | Python API | API; gateway accesses only via HTTP API | Controlled file archive/snapshot | Only when uploaded files have no value |
+| Redis RAM | Redis server | API via Redis protocol | No backup needed if rebuildable | Yes, expected on Redis restart |
+| `nginx.conf` config | Operator / source control | Nginx read-only | Reviewed Git/release artifacts | Redeploy from trusted source |
 
-Một network dùng chung **không cấp quyền ghi trực tiếp lên volume**. API nên trao đổi với PostgreSQL qua `db:5432`, **không mount `postgres_data` vào app** rồi tự mở/sửa các file database. Nhiều tiến trình sửa PGDATA ngoài cơ chế PostgreSQL có thể gây hỏng dữ liệu.
+A shared network **does not grant direct filesystem write access to another service's volume**. The API talks to PostgreSQL via `db:5432`—**never mount `postgres_data` into `app`** to inspect or edit database files directly. Multiple processes touching PGDATA outside PostgreSQL's own engine can corrupt the database.
 
-### Không chia sẻ volume chỉ để “tiện truy cập”
+### Do Not Share Volumes Just for "Convenience"
 
-Ví dụ **không nên làm**:
+An example of what **NOT to do**:
 
 ~~~yaml
 services:
@@ -175,63 +175,63 @@ volumes:
   all_data:
 ~~~
 
-Nếu hai service mount **cùng một volume root** vào các đường dẫn khác nhau, chúng có thể thấy/sửa những file của nhau. Trong ví dụ này, API có thể vô tình ghi vào dữ liệu PostgreSQL, làm sai ownership và tăng rủi ro mất dữ liệu.
+When two services mount **the same volume root** at different container paths, they can see and overwrite each other's files. Here, the API could accidentally write into PostgreSQL files, break ownership, and increase data-loss risk.
 
-**Giải pháp:** dùng `postgres_data` và `uploads_data` riêng, hoặc một kiến trúc storage có subpath và chính sách ownership được thiết kế có chủ đích. Với database, tốt nhất là tránh chia sẻ data directory cho một service không phải database.
+**Fix:** use separate `postgres_data` and `uploads_data` volumes, or an intentional storage architecture with isolated subpaths and ownership policies. For databases, never share the data directory with a non-database service.
 
-## 4. Gắn storage với vòng đời đúng của từng tầng
+## 4. Matching Storage to Each Tier's Lifecycle
 
-| Lệnh/tác động | Gateway/App container | PostgreSQL data trên named volume | File trên uploads named volume | Cache không persistence trong lab |
+| Command / action | Gateway / App containers | PostgreSQL data on named volume | Files on uploads named volume | Non-persistent cache in lab |
 | --- | --- | --- | --- | --- |
-| `docker compose stop` | Dừng, container còn | Giữ | Giữ | Bộ nhớ RAM mất khi cache process dừng |
-| `docker compose start` | Chạy lại container cũ | Giữ | Giữ | Redis khởi động với cache rỗng |
-| `docker compose restart app` | Restart process app | Không đụng volume DB | Giữ file upload | Redis không bị reset nếu không restart nó |
-| `docker compose up -d --force-recreate app` | App container mới | Vẫn trên DB service/volume | Vẫn mount đúng volume | Không mất nếu Redis không bị recreate |
-| `docker compose down` rồi `up -d` | Container mới | **Giữ named volume** mặc định | **Giữ named volume** mặc định | Redis RAM được tạo mới nên cache rỗng |
-| `docker compose down --volumes` | Gỡ container/network | **Có thể xóa** named volume DB | **Có thể xóa** named volume uploads | Cache rỗng vì container bị gỡ |
-| Đổi project name `-p` | Thường là tập container khác | Thường là **volume khác** nếu không dùng tên external/fixed | Thường là **volume khác** | Cache độc lập |
+| `docker compose stop` | Stopped, containers remain | Preserved | Preserved | RAM lost when cache process stops |
+| `docker compose start` | Existing containers resume | Preserved | Preserved | Redis boots with empty cache |
+| `docker compose restart app` | App process restarts | DB volume untouched | Uploads preserved | Redis unaffected if not restarted |
+| `docker compose up -d --force-recreate app` | New app container | Still on DB service/volume | Reattaches same volume | Unaffected if Redis is not recreated |
+| `docker compose down` then `up -d` | New containers | **Named volume preserved** by default | **Named volume preserved** by default | Fresh Redis RAM starts empty |
+| `docker compose down --volumes` | Removes containers/networks | **Deletes** DB named volume | **Deletes** uploads named volume | Cache empty as container is removed |
+| Changing project name `-p` | Separate container set | Typically **different volume** unless external/fixed name | Typically **different volume** | Independent cache |
 
-**Không gọi `down --volumes` chỉ vì cần triển khai phiên bản API mới.** Nó là thao tác có khả năng xóa dữ liệu chứ không phải cách “restart sạch” vô hại.
+**Never run `down --volumes` just to deploy a new API version.** It is a data-destroying operation, not a harmless "clean restart".
 
-### Vấn đề đường dẫn và version của image
+### Image Path and Version Considerations
 
-Trong bài lab dùng `postgres:17-alpine` với `postgres_data:/var/lib/postgresql/data`. Với những **major version** khác, đường dẫn mặc định/PGDATA hoặc chiến lược nâng cấp có thể thay đổi. Đặc biệt image PostgreSQL 18+ có quy ước volume khác mà bạn cần đối chiếu tài liệu của tag cụ thể.
+This lab uses `postgres:17-alpine` with `postgres_data:/var/lib/postgresql/data`. Across different **major versions**, default paths/PGDATA or upgrade procedures can change. In particular, PostgreSQL 18+ images adopt different volume conventions that you must check in the specific tag's documentation.
 
-Dữ liệu trong volume **không tự được nâng schema hoặc định dạng** chỉ vì image được đổi tag. Cần quy trình migration/upgrade riêng, backup và kiểm thử khôi phục.
+Data inside a volume **does not automatically upgrade its schema or on-disk format** just because you bumped the image tag. You need a dedicated migration/upgrade plan, backups, and restore testing.
 
-## 5. Những ranh giới cần bảo vệ ngoài volume
+## 5. Boundaries to Protect Beyond Volumes
 
-Một thiết kế nhiều tầng thường nên có:
+A solid multi-tier design normally looks like:
 
 ~~~mermaid
 flowchart LR
-    H["Host: 127.0.0.1:18241"] --> G["gateway<br/>network edge"]
-    G --> A["app<br/>network edge + data"]
-    A --> D["db<br/>network data"]
-    A --> C["cache<br/>network data"]
+    H["Host: 127.0.0.1:18241"] --> G["gateway<br/>edge network"]
+    G --> A["app<br/>edge + data networks"]
+    A --> D["db<br/>data network"]
+    A --> C["cache<br/>data network"]
     D --- V["postgres_data"]
     A --- U["uploads_data"]
 ~~~
 
-Trong đó:
+Where:
 
-- `gateway` được publish lên **loopback của Docker host** (lab).
-- `app` ở cả `edge` và `data`; gọi `db` và `cache` bằng **service name**.
-- `db` và `cache` chỉ ở mạng `data`, không publish cổng ra host.
-- Mạng `data` có thể dùng `internal: true` để giảm kết nối mặc định ra bên ngoài.
-- Password PostgreSQL được cấp qua `secrets`, không đặt trực tiếp trong YAML.
+- `gateway` publishes only to the **Docker host's loopback** (for the lab).
+- `app` joins both `edge` and `data`, calling `db` and `cache` by **service name**.
+- `db` and `cache` sit only on `data` with no host ports published.
+- `data` can set `internal: true` to limit default outbound connectivity.
+- The PostgreSQL password is supplied via `secrets`, not written directly in YAML.
 
-**Giới hạn:** `internal: true` không phải tường bảo mật tuyệt đối. Service `app` có hai network vẫn có thể dùng mạng không internal `edge` để egress; quyền Docker Engine/host vẫn phải được quản lý. Các network cũng **không thay thế** chính sách database user, file permissions, secrets và firewall.
+**Limitation:** `internal: true` is not an absolute security wall. The multi-homed `app` service still has `edge` (non-internal) for potential egress, and Docker Engine/host access must still be governed. Networks also **do not replace** database user policies, file permissions, secrets management, and firewalls.
 
-## 6. Lab bốn service: dữ liệu DB, uploads và cache có vòng đời khác nhau
+## 6. Four-Service Lab: DB Data, Uploads, and Cache with Different Lifecycles
 
-Bài lab tạo một API nhỏ với **chỉ Python standard library**. API dùng PostgreSQL client `psql` cho truy vấn SQL demo và giao thức Redis đơn giản qua socket; Nginx reverse proxy đưa HTTP từ host tới app. Chương trình **không dùng thư viện framework hoặc connection pool**, để dễ thấy dữ liệu nằm ở đâu.
+The lab creates a small API using **only the Python standard library**. The API invokes the PostgreSQL client `psql` for demo SQL queries and speaks minimal Redis protocol over a raw socket; Nginx reverse-proxies HTTP from host to app. The program **avoids frameworks or connection pools** so it stays obvious where data resides.
 
-**Mục tiêu của lab:** tạo một bản ghi PostgreSQL, lưu một file nhỏ và đặt một cache key; sau đó recreate/dừng từng tầng để kiểm tra loại dữ liệu nào còn.
+**Lab goal:** create a PostgreSQL record, save a small file, and set a cache key; then recreate/stop individual tiers to observe which data survives.
 
-**Điều kiện:** Docker Engine/Desktop, Docker Compose V2, có thể pull `nginx:stable-alpine`, `python:3.12-alpine`, `postgres:17-alpine`, `redis:7-alpine`; build image app cần tải package Alpine `postgresql-client`. Cổng TCP `18241` trên Docker host còn trống. Chỉ dùng dữ liệu/mật khẩu demo, không triển khai lab công khai lên Internet.
+**Prerequisites:** Docker Engine/Desktop, Docker Compose V2, ability to pull `nginx:stable-alpine`, `python:3.12-alpine`, `postgres:17-alpine`, and `redis:7-alpine`; building the app image requires installing the Alpine `postgresql-client` package. TCP port `18241` on the Docker host must be free. Use demo data/passwords only, and never expose this lab publicly to the Internet.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ~~~text
 tiered-data-lab/
@@ -247,14 +247,14 @@ tiered-data-lab/
     └── app.py
 ~~~
 
-Ở thư mục gốc lab, có thể tạo các thư mục bằng shell POSIX:
+From the lab root, create directories on a POSIX shell:
 
 ~~~bash
 mkdir -p .private initdb app
 printf '%s\n' 'demo-password-only-never-production' > .private/db_password
 ~~~
 
-Trên PowerShell, dùng editor để tạo file UTF-8 và đảm bảo không sinh khoảng trắng/ký tự khác ngoài ý muốn. File demo dùng cho bài này **không phải credential production**.
+In PowerShell, use an editor to create a UTF-8 file and verify no unexpected whitespace or extra characters are inserted. The demo file in this lesson **is not a production credential**.
 
 `.gitignore`:
 
@@ -264,9 +264,9 @@ Trên PowerShell, dùng editor để tạo file UTF-8 và đảm bảo không si
 backups/
 ~~~
 
-`.gitignore` chỉ giảm nguy cơ commit nhầm file chưa được track; nó **không xóa secret đã commit** khỏi lịch sử Git và không mã hóa dữ liệu trên host.
+`.gitignore` only reduces accidental commits of untracked files; it **does not purge already-committed secrets** from Git history and does not encrypt files on the host.
 
-### 6.2. SQL bootstrap: `initdb/01_schema.sql`
+### 6.2. SQL Bootstrap: `initdb/01_schema.sql`
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS lab;
@@ -277,11 +277,11 @@ CREATE TABLE IF NOT EXISTS lab.notes (
 );
 ~~~
 
-Image `postgres:17-alpine` chính thức chạy các file SQL được hỗ trợ trong `/docker-entrypoint-initdb.d` **khi khởi tạo một cluster mới**. Khi named volume đã có PostgreSQL cluster, đổi file này **không tự áp dụng thay đổi schema** lên dữ liệu cũ.
+The official `postgres:17-alpine` image executes supported SQL files in `/docker-entrypoint-initdb.d` **when initializing a brand-new cluster**. Once the named volume already contains a PostgreSQL cluster, modifying this file **does not apply schema changes** to existing data.
 
-Trong hệ thống thật, dùng migration có version thay vì sửa init script rồi mong nó chạy lại khi recreate.
+In real systems, use versioned migrations instead of editing init scripts and expecting them to re-run on recreate.
 
-### 6.3. Cấu hình Nginx: `nginx.conf`
+### 6.3. Nginx Config: `nginx.conf`
 
 ~~~nginx
 server {
@@ -298,11 +298,11 @@ server {
 }
 ~~~
 
-Nginx chuyển request tới service name `app` qua network `edge`. File cấu hình được bind **read-only**; không cần một named volume để lưu state HTTP gateway.
+Nginx forwards requests to service name `app` over `edge`. The config file is bind-mounted **read-only**; no named volume is needed for HTTP gateway state.
 
-**Lưu ý:** Nginx có thể giữ địa chỉ IP đã resolve cho upstream khi khởi động. Trong lab, nếu recreate `app`, ta sẽ tạo lại `gateway` để tránh upstream trỏ vào IP cũ. Trong hệ thống thật, nên dùng cấu hình DNS/re-resolution hoặc mô hình service discovery phù hợp với proxy đã chọn.
+**Note:** Nginx may cache the resolved upstream IP at startup. In the lab, whenever we recreate `app`, we will also recreate `gateway` so the proxy does not hold an outdated IP. Real systems should configure dynamic DNS re-resolution or service discovery compatible with their chosen proxy.
 
-### 6.4. Image API: `app/Dockerfile`
+### 6.4. API Image: `app/Dockerfile`
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -316,9 +316,9 @@ EXPOSE 8000
 CMD ["python", "-u", "/opt/demo/app.py"]
 ~~~
 
-`postgresql-client` cung cấp `psql`. API gọi `psql` một lần cho mỗi truy vấn của lab. Cách này **không tối ưu cho production** vì tạo process mới, khó tối ưu transaction và connection pooling; ứng dụng thật nên dùng driver PostgreSQL hỗ trợ **parameterized queries, pooling, quyền DB tối thiểu, retry và transaction**.
+`postgresql-client` provides `psql`. The API spawns `psql` once per lab query. This approach is **not suited for production** because spawning processes hinders transaction control and connection pooling; real apps should use a PostgreSQL driver with **parameterized queries, pooling, least-privilege DB roles, retries, and transactions**.
 
-### 6.5. API Python: `app/app.py`
+### 6.5. Python API: `app/app.py`
 
 ~~~python
 import os
@@ -387,7 +387,7 @@ def redis_command(*parts):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        # Không in header, cookie hoặc request body trong lab.
+        # Do not log headers, cookies, or request bodies in the lab.
         pass
 
     def reply(self, status, message):
@@ -427,7 +427,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             if self.path == "/db":
-                # UUID sinh ở server, không lấy SQL từ request.
+                # Server-generated UUID; no SQL constructed from request input.
                 note_id = str(uuid.uuid4())
                 db_query(
                     "INSERT INTO lab.notes (note_id) VALUES "
@@ -450,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(400, "incomplete-body\n")
                     return
 
-                # Tên file do server sinh, không dùng path từ client.
+                # Server-generated filename; ignore any client-supplied path.
                 target = UPLOAD_DIR / (uuid.uuid4().hex + ".bin")
                 with target.open("xb") as output:
                     output.write(body)
@@ -468,17 +468,17 @@ print("app: HTTP listening on :8000", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Chú thích kỹ thuật:
+Technical notes:
 
-- `POST /db` tạo một hàng chỉ gồm UUID do **server sinh**, không ghép dữ liệu người dùng vào SQL. Đây vẫn chỉ là code demo; production phải dùng **SQL parameter binding** và driver chuyên dụng.
-- `POST /uploads` giới hạn body tối đa **4 KiB**, tạo tên file ngẫu nhiên từ server rồi ghi vào **`/srv/uploads`**. Không chấp nhận filename hoặc path từ request nên tránh dạng path traversal đơn giản.
-- `POST /cache` đặt một key cố định `demo:marker` trong Redis. Đây là dữ liệu **có thể tạo lại**.
-- `GET /db`, `GET /uploads`, `GET /cache` dùng để quan sát độc lập từng lớp storage.
-- `/healthz` chỉ báo tiến trình còn phục vụ HTTP; `/readyz` truy vấn bảng PostgreSQL để xác minh DB/schema cần thiết.
-- `psql` nhận password qua **environment của process con**, lấy từ file secret, không từ query string hay command argument. Đây là mức minh họa; process có quyền cao vẫn có thể quan sát environment. Với production, sử dụng driver và cơ chế credentials an toàn.
-- Code không có authentication, rate limit, transaction giữa database và file, quét virus, quota hay cơ chế backup. **Không sử dụng như server upload production.**
+- `POST /db` inserts a row containing only a **server-generated UUID**, never user input in SQL. Still, this is demo code only; production must use **SQL parameter binding** with a proper driver.
+- `POST /uploads` caps bodies at **4 KiB**, generates a random server-side filename, and writes to **`/srv/uploads`**. Rejecting client-provided filenames avoids basic path traversal.
+- `POST /cache` sets a fixed key `demo:marker` in Redis. This is **rebuildable** data.
+- `GET /db`, `GET /uploads`, and `GET /cache` observe each storage layer independently.
+- `/healthz` only checks that the process serves HTTP; `/readyz` queries the PostgreSQL table to confirm DB/schema readiness.
+- `psql` receives the password via child process **environment**, read from the secret file rather than query strings or CLI args. This is purely illustrative; privileged processes can still inspect environment variables. Production should use a native driver and secure credential handling.
+- The code has no authentication, rate limits, cross-DB-and-file transactions, virus scanning, quotas, or backups. **Never use this as a production upload server.**
 
-### 6.6. Tạo `compose.yaml` tách storage theo service
+### 6.6. Creating `compose.yaml` with Per-Service Storage Isolation
 
 ~~~yaml
 name: tiered-data-lab
@@ -561,7 +561,7 @@ services:
 
   cache:
     image: redis:7-alpine
-    # Cache thuần: không ghi snapshot RDB, không ghi AOF.
+    # Pure cache: disable RDB snapshots and AOF.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     networks:
       - data
@@ -585,24 +585,24 @@ secrets:
     file: ./.private/db_password
 ~~~
 
-Đọc lại sơ đồ quyền lưu trữ:
+Reviewing the storage ownership map:
 
-| Service | Mount chứa dữ liệu nghiệp vụ | Biến/secret quan trọng | Network |
+| Service | Business data mount | Key env / secrets | Networks |
 | --- | --- | --- | --- |
-| `gateway` | **Không**; chỉ `nginx.conf` read-only | Không cần mật khẩu DB | `edge` |
-| `app` | **`uploads_data:/srv/uploads`** | Được cấp `db_password` để kết nối SQL | `edge` + `data` |
-| `db` | **`postgres_data:/var/lib/postgresql/data`**, init SQL read-only | Được cấp cùng `db_password` | `data` |
-| `cache` | **Không có named volume cho cache** | Không nhận DB secret | `data` |
+| `gateway` | **None**; read-only `nginx.conf` only | Needs no DB password | `edge` |
+| `app` | **`uploads_data:/srv/uploads`** | Receives `db_password` for SQL | `edge` + `data` |
+| `db` | **`postgres_data:/var/lib/postgresql/data`**, read-only init SQL | Receives same `db_password` | `data` |
+| `cache` | **No named volume for cache** | Receives no DB secret | `data` |
 
-**Quan trọng:** Có cùng file secret password giữa `app` và `db` không có nghĩa cả hai dùng chung **volume dữ liệu**. Secret là dữ liệu cấu hình nhạy cảm được cấp theo service; `postgres_data` và `uploads_data` là vùng lưu trữ nghiệp vụ với vòng đời riêng.
+**Important:** Sharing the same password secret between `app` and `db` does not mean they share a **data volume**. Secrets are sensitive configuration supplied per service; `postgres_data` and `uploads_data` are separate business storage areas with independent lifecycles.
 
-**Nên biết:** Redis image có thể khai báo vị trí `/data` dưới dạng volume của image, từ đó Docker tạo **anonymous volume** tùy cấu hình. Nhưng ở lab này RDB và AOF đều đã tắt, nên Redis không lưu key cache xuống đó. Kết quả `demo:marker` không được bảo toàn qua restart process.
+**Good to know:** The Redis image may declare a `/data` `VOLUME`, causing Docker to create an **anonymous volume** depending on setup. Since both RDB and AOF are disabled here, Redis writes no cache keys there, so `demo:marker` does not survive process restarts.
 
-## 7. Thực hành kiểm chứng từng loại dữ liệu
+## 7. Hands-on Verification of Each Data Tier
 
-### Bước 1: Kiểm tra cấu hình trước khi khởi động
+### Step 1: Validate Config Before Starting
 
-Trong thư mục `tiered-data-lab`:
+Inside `tiered-data-lab`:
 
 ~~~bash
 docker compose version
@@ -612,22 +612,22 @@ docker compose config --volumes
 docker compose config
 ~~~
 
-Xác nhận:
+Confirm:
 
-- Có `gateway`, `app`, `db`, `cache`.
-- Có đúng hai **named volume chủ đích**: `postgres_data`, `uploads_data`.
-- Database có data mount tại `/var/lib/postgresql/data` theo **PostgreSQL 17**.
-- App chỉ có upload data mount, không mount PGDATA.
-- Redis **không gắn** một trong hai named volume này.
-- Chỉ `gateway` publish cổng `127.0.0.1:18241`.
-- `db`, `cache` không publish host port.
-- `gateway` chỉ ở `edge`, `db` và `cache` chỉ ở `data`.
-- `app` ở cả hai network, giúp kết nối các tầng.
-- File secret và script init thực sự tồn tại ở các đường dẫn host phù hợp.
+- Services are `gateway`, `app`, `db`, `cache`.
+- There are exactly two **intentional named volumes**: `postgres_data`, `uploads_data`.
+- `db` mounts data at `/var/lib/postgresql/data` for **PostgreSQL 17**.
+- `app` mounts only upload data, never PGDATA.
+- Redis mounts **neither** of those two named volumes.
+- Only `gateway` publishes `127.0.0.1:18241`.
+- `db` and `cache` publish no host ports.
+- `gateway` is only on `edge`; `db` and `cache` are only on `data`.
+- `app` spans both networks to connect the tiers.
+- The secret file and init script exist at the expected host paths.
 
-`config` hợp lệ không bảo đảm rằng image build được, quyền mount hợp lệ hoặc cổng host còn trống. Những lỗi này phải được kiểm tra khi `up`.
+A valid `config` does not guarantee the image builds, mount permissions succeed, or the host port is free—those are checked on `up`.
 
-### Bước 2: Build và chạy stack
+### Step 2: Build and Start the Stack
 
 ~~~bash
 docker compose up -d --build
@@ -635,9 +635,9 @@ docker compose ps
 docker compose logs --tail=40 db app gateway cache
 ~~~
 
-Trình tự dự kiến: Redis khởi động; PostgreSQL init cluster/schema và đạt healthy; app chạy sau các dependency; gateway chờ app healthcheck trước khi start.
+Expected order: Redis starts; PostgreSQL initializes cluster/schema and turns healthy; `app` starts after dependencies; `gateway` waits for `app`'s healthcheck before starting.
 
-Kiểm tra qua gateway trên **Docker host**:
+Check through the gateway on the **Docker host**:
 
 ~~~bash
 curl -i http://127.0.0.1:18241/healthz
@@ -647,7 +647,7 @@ curl -i http://127.0.0.1:18241/uploads
 curl -i http://127.0.0.1:18241/cache
 ~~~
 
-Nếu đây là volume mới và chưa có dữ liệu:
+With fresh volumes and no data yet:
 
 ~~~text
 /db       -> notes=0
@@ -655,22 +655,22 @@ Nếu đây là volume mới và chưa có dữ liệu:
 /cache    -> cache=missing
 ~~~
 
-Các endpoint trả chuỗi đơn giản, không dùng JSON hay HTTP authentication. Nếu thấy `503`, đọc `docker compose ps` và log để phân biệt database chưa sẵn sàng, schema chưa tạo hay cache chưa thể kết nối.
+Endpoints return plain text with no JSON or HTTP auth. If you get `503`, check `docker compose ps` and logs to distinguish unready DB, missing schema, or unreachable cache.
 
-### Bước 3: Ghi một dữ liệu ở mỗi tầng
+### Step 3: Write One Entry at Each Tier
 
 ~~~bash
-# 1. Một bản ghi transaction trong PostgreSQL
+# 1. One transactional record in PostgreSQL
 curl -i -X POST http://127.0.0.1:18241/db
 
-# 2. Một file upload lưu trên named volume của app
+# 2. One uploaded file stored on the app's named volume
 curl -i -X POST --data-binary 'hello-file'   http://127.0.0.1:18241/uploads
 
-# 3. Một giá trị cache cố ý không bền vững
+# 3. One intentionally non-durable cache value
 curl -i -X POST http://127.0.0.1:18241/cache
 ~~~
 
-Kiểm tra lại:
+Check again:
 
 ~~~bash
 curl http://127.0.0.1:18241/db
@@ -678,7 +678,7 @@ curl http://127.0.0.1:18241/uploads
 curl http://127.0.0.1:18241/cache
 ~~~
 
-Kết quả kỳ vọng, nếu bạn chỉ gọi mỗi lệnh POST **một lần**:
+Expected output if each `POST` ran **once**:
 
 ~~~text
 notes=1
@@ -686,19 +686,19 @@ uploads=1
 cache=warm
 ~~~
 
-Nếu chạy POST nhiều lần, số bản ghi/file sẽ tăng tương ứng. API sinh UUID riêng cho mỗi lần ghi. Đây là **dữ liệu test**, không chứa thông tin người dùng thật.
+Running `POST` multiple times increments the record/file counts accordingly. The API generates a unique UUID per write. This is **test data**, containing no real user information.
 
-Xác minh trực tiếp database mà không mount PGDATA vào app:
+Verify the database directly without mounting PGDATA into `app`:
 
 ~~~bash
 docker compose exec db psql -U labuser -d labdb -Atc   "SELECT COUNT(*) FROM lab.notes;"
 ~~~
 
-Kết quả kỳ vọng `1`. Trong lab, kết nối `psql` từ bên trong container PostgreSQL qua Unix socket cục bộ dùng cấu hình xác thực của image; app vẫn kết nối từ container khác qua TCP với password.
+Expected output: `1`. In the lab, running `psql` inside the PostgreSQL container over the local Unix socket uses the image's default local auth; `app` still connects from another container via TCP with its password.
 
-### Bước 4: Kiểm tra named volumes và mount thực tế
+### Step 4: Inspect Named Volumes and Actual Mounts
 
-Liệt kê:
+List them:
 
 ~~~bash
 docker compose config --volumes
@@ -707,27 +707,27 @@ docker compose ps -q db
 docker compose ps -q app
 ~~~
 
-Dùng **container ID thật** từ `ps -q`, rồi xem mount:
+Use the **actual container IDs** from `ps -q` to inspect mounts:
 
 ~~~bash
 docker inspect --format '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}' <DB_ID>
 docker inspect --format '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}' <APP_ID>
 ~~~
 
-Trên Docker Engine thông dụng, named volumes sẽ có tên vật lý theo project, ví dụ:
+On standard Docker Engine, named volumes take physical names prefixed by project, such as:
 
 ~~~text
 tiered-data-lab_postgres_data -> /var/lib/postgresql/data
 tiered-data-lab_uploads_data  -> /srv/uploads
 ~~~
 
-Đường dẫn vật lý thật khác tùy Docker context/volume driver; đừng giả định dữ liệu nằm dưới thư mục hiện hành của Compose trên host.
+Actual host storage paths vary by Docker context/volume driver; never assume data sits under the Compose file's current host directory.
 
-**Kiểm tra ownership:** DB chỉ mount `postgres_data`; app chỉ mount `uploads_data`. Đó là điểm kiểm chứng quan trọng hơn việc hai volume có tên gần giống nhau.
+**Check ownership:** `db` mounts only `postgres_data`; `app` mounts only `uploads_data`. Verifying this separation matters more than the names looking similar.
 
-### Bước 5: Tạo lại **app** và **gateway**, giữ DB và cache
+### Step 5: Recreate `app` and `gateway` While Keeping DB and Cache
 
-Để chứng minh code/app container có thể thay đổi mà không xóa dữ liệu:
+To prove code/app containers can change without losing data:
 
 ~~~bash
 docker compose up -d --no-deps --force-recreate app
@@ -735,9 +735,9 @@ docker compose up -d --no-deps --force-recreate gateway
 docker compose ps
 ~~~
 
-`--no-deps` ở đây ngăn việc `up` thêm các dependency không được target vào lần recreate. Gateway được recreate sau app để làm mới việc resolve service name `app` nếu proxy đã lưu IP cũ.
+`--no-deps` prevents `up` from pulling untargeted dependencies into the recreate. `gateway` is recreated after `app` to refresh `app` name resolution if the proxy cached the old IP.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 curl http://127.0.0.1:18241/db
@@ -745,7 +745,7 @@ curl http://127.0.0.1:18241/uploads
 curl http://127.0.0.1:18241/cache
 ~~~
 
-Dự kiến vẫn có:
+Expect:
 
 ~~~text
 notes=1
@@ -753,15 +753,15 @@ uploads=1
 cache=warm
 ~~~
 
-Vì:
+Because:
 
-- PostgreSQL và `postgres_data` không bị recreate/xóa.
-- Container app mới gắn lại **cùng `uploads_data`**.
-- Redis vẫn chạy và chưa mất key trong RAM.
+- PostgreSQL and `postgres_data` were neither recreated nor deleted.
+- The new `app` container reattached the **same `uploads_data`**.
+- Redis kept running and preserved RAM keys.
 
-Nếu DB count hoặc uploads count về 0, kiểm tra **project name**, tên volume, mount target và việc bạn có vô tình dùng `down -v` hoặc Compose context khác không.
+If DB or upload counts drop to 0, check the **project name**, volume names, mount targets, and whether `down -v` or another Compose context was used by mistake.
 
-### Bước 6: Restart riêng Redis để chứng minh cache mất mà dữ liệu bền vững vẫn còn
+### Step 6: Restart Only Redis to Prove Cache Clears While Durable Data Remains
 
 ~~~bash
 docker compose restart cache
@@ -771,9 +771,9 @@ curl http://127.0.0.1:18241/db
 curl http://127.0.0.1:18241/uploads
 ~~~
 
-Redis của lab chạy với `--save ""` và `--appendonly no`, vì vậy key `demo:marker` chỉ ở RAM và sẽ mất khi Redis process restart.
+The lab's Redis runs with `--save ""` and `--appendonly no`, so `demo:marker` lives solely in RAM and vanishes on Redis restart.
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 cache=missing
@@ -781,18 +781,18 @@ notes=1
 uploads=1
 ~~~
 
-Nếu request đến quá sớm khi Redis chưa sẵn sàng, endpoint cache có thể tạm trả HTTP 503. Hãy kiểm tra `docker compose ps`/healthcheck và thử lại sau khi Redis healthy. **Không xóa PostgreSQL volume để khắc phục cache connection error.**
+If requests arrive too quickly before Redis is ready, `/cache` may briefly return HTTP 503. Check `docker compose ps`/healthcheck and retry once Redis is healthy. **Never delete the PostgreSQL volume to fix a cache connection error.**
 
-Thử lại:
+Repopulate:
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:18241/cache
 curl http://127.0.0.1:18241/cache
 ~~~
 
-Giá trị `cache=warm` xuất hiện trở lại. Đó là ý nghĩa “**cache có thể tạo lại**”.
+`cache=warm` returns. That is what **"cache is rebuildable"** means.
 
-### Bước 7: `down` toàn bộ stack rồi `up` lại
+### Step 7: `down` the Whole Stack and `up` Again
 
 ~~~bash
 docker compose down
@@ -801,7 +801,7 @@ docker compose up -d
 docker compose ps
 ~~~
 
-`down` gỡ container/network nhưng mặc định **không xóa named volumes**. Kiểm tra:
+`down` removes containers/networks while **preserving named volumes** by default. Verify:
 
 ~~~bash
 curl http://127.0.0.1:18241/db
@@ -809,7 +809,7 @@ curl http://127.0.0.1:18241/uploads
 curl http://127.0.0.1:18241/cache
 ~~~
 
-Dự kiến:
+Expected:
 
 ~~~text
 notes=1
@@ -817,26 +817,26 @@ uploads=1
 cache=missing
 ~~~
 
-Hãy hiểu kết quả theo **vòng đời lưu trữ**, không theo việc container ID đã đổi:
+Interpret this by **storage lifecycle**, not container IDs:
 
-- Database có cluster cũ trên `postgres_data`, nên bảng và bản ghi còn.
-- API có thể mới nhưng mount lại `uploads_data`, nên file còn.
-- Redis process mới có RAM rỗng và không được cấu hình ghi key ra storage.
+- `db` reuses the existing cluster on `postgres_data`, preserving tables and rows.
+- `app` is a new container reattaching `uploads_data`, preserving uploaded files.
+- The fresh Redis process starts with empty RAM and no persistence configured.
 
-Nếu bạn đã tạo thêm dữ liệu ở bước trước, các số đếm DB/uploads lớn hơn 1 là đúng.
+If you created extra records/files earlier, counts greater than 1 are expected.
 
-### Bước 8: Điều gì xảy ra khi cố ý xóa named volumes?
+### Step 8: What Happens When Intentionally Deleting Named Volumes?
 
-**Chỉ trong lab mà bạn chấp nhận mất toàn bộ dữ liệu**, có thể dùng:
+**Only in a lab where you accept losing all data**, run:
 
 ~~~bash
 docker compose down --volumes
 docker compose up -d
 ~~~
 
-Lệnh `down --volumes` có thể xóa cả `postgres_data` và `uploads_data`, không chỉ cache. PostgreSQL sẽ khởi tạo cluster mới theo init SQL, còn thư mục uploads gắn volume mới trống.
+`down --volumes` removes both `postgres_data` and `uploads_data`, not just cache. PostgreSQL initializes a fresh cluster from init SQL, and uploads start with a new empty volume.
 
-Kết quả sau reset thường trở về:
+After resetting, results return to:
 
 ~~~text
 notes=0
@@ -844,131 +844,131 @@ uploads=0
 cache=missing
 ~~~
 
-**Không chạy bước này trên dữ liệu cần giữ.** Đây là thao tác có tính phá hủy. Nó cũng không xóa file nguồn `./initdb/01_schema.sql`, `./nginx.conf`, source app hay `.private/db_password` trên host. Muốn xóa/thu hồi credential cần quy trình riêng.
+**Never run this step on data you need to keep.** It is destructive. It also does not delete `./initdb/01_schema.sql`, `./nginx.conf`, app source, or `.private/db_password` on the host; revoking/deleting credentials requires its own process.
 
-## 8. Chính sách lưu bền vững phải tách theo yêu cầu nghiệp vụ
+## 8. Persistence Policies Must Match Business Requirements
 
-Một thành phần “có dữ liệu” chưa chắc cần lưu bền vững; một thành phần “cache” chưa chắc có thể mất dữ liệu. Hãy phân loại theo tác động thật:
+A component that "holds data" does not automatically require durable storage; a component called "cache" cannot always afford data loss. Classify by real impact:
 
-| Loại dữ liệu | Nếu mất thì sao? | Chính sách phù hợp |
+| Data type | Impact if lost | Appropriate policy |
 | --- | --- | --- |
-| Bản ghi thanh toán/đơn hàng | Sai lệch nghiệp vụ, không thể tạo lại dễ dàng | Database bền vững, backup, PITR/replication khi cần |
-| File người dùng tải lên | Mất nội dung gốc nếu không còn ở client | Storage bền vững, backup, checksum, quy trình khôi phục |
-| Cache giá sản phẩm được tính lại từ DB | Tăng latency khi cache miss nhưng có thể nạp lại | TTL, cache warming, có thể không cần persistence |
-| Redis queue chứa job chưa xác nhận | Có thể mất công việc và trạng thái xử lý | Redis persistence/queue store bền vững phù hợp; idempotency |
-| Phiên đăng nhập chỉ nằm trong Redis | Người dùng có thể bị logout khi mất session | Đánh giá SLA; có thể cần persistence hoặc cơ chế stateless session |
-| File tạm khi upload đang dở | Có thể yêu cầu client retry | Temp storage có quota và cleanup |
-| Log điều tra sự cố | Mất bằng chứng sự cố, vi phạm retention | Thu thập log bên ngoài container và lưu theo chính sách |
-| Secret/token | Lộ quyền hoặc không khôi phục được hệ thống | Secret manager, rotation, kiểm soát truy cập, không cùng volume upload |
+| Payment / order records | Business discrepancy, not easily regenerated | Durable DB, backups, PITR/replication as needed |
+| User-uploaded files | Original content lost if client no longer has it | Durable storage, backups, checksums, restore procedure |
+| Product price cache derived from DB | Higher latency on cache miss, yet rebuildable | TTL, cache warming, persistence optional |
+| Redis queue holding unacked jobs | Lost jobs and processing state | Durable persistence/queue store; idempotency |
+| Login sessions stored only in Redis | Users logged out on session loss | Evaluate SLA; may need persistence or stateless sessions |
+| Temporary chunk files mid-upload | Client can be asked to retry | Temp storage with quotas and cleanup |
+| Incident investigation logs | Missing forensic evidence, compliance violation | Off-container log shipping and retention policy |
+| Secrets / tokens | Unauthorized access or inability to recover system | Secret manager, rotation, access controls, never in upload volume |
 
-Trong production, **RPO** (mất dữ liệu tối đa chấp nhận) và **RTO** (thời gian khôi phục tối đa) cần được xác định cho từng loại dữ liệu. Dữ liệu PostgreSQL có thể yêu cầu RPO vài phút, file upload yêu cầu lưu đủ bản sao, còn cache có thể chấp nhận RPO “mất toàn bộ”.
+In production, **RPO** (max acceptable data loss) and **RTO** (max acceptable recovery time) must be defined per data class. PostgreSQL data might require an RPO of minutes, uploads require durable redundancy, while cache may accept an RPO of "total loss".
 
-Đừng chọn volumes chỉ theo câu “cần chạy lại container mà không mất file”; hãy chọn **loại storage, backup, retention và phương án khôi phục** đáp ứng yêu cầu tương ứng.
+Never pick volumes merely on "I want files to survive container restarts"; choose the **storage type, backup strategy, retention, and recovery plan** matching the requirement.
 
-## 9. Backup hai nơi không đồng nghĩa khôi phục nhất quán
+## 9. Backing Up Two Places Does Not Guarantee Consistent Restores
 
-Khi API vừa cập nhật bản ghi PostgreSQL vừa ghi file uploads, ta có **hai vùng dữ liệu bền vững riêng**. Chúng độc lập về storage, nhưng **có thể liên quan về nghiệp vụ**.
+When the API updates a PostgreSQL record and writes an uploaded file, you have **two separate persistent storage areas**. They are storage-independent, yet **business-coupled**.
 
-Ví dụ một ứng dụng thật:
+Real-world example:
 
 ~~~text
-DB: attachment_id=123, file_path=/srv/uploads/123.pdf
+DB:     attachment_id=123, file_path=/srv/uploads/123.pdf
 Volume: /srv/uploads/123.pdf
 ~~~
 
-Nếu backup DB ở 10:00 nhưng backup volume uploads ở 10:15, một thay đổi giữa hai thời điểm có thể khiến:
+If the DB backup runs at 10:00 and the uploads volume backup runs at 10:15, writes occurring in between cause:
 
-- DB tham chiếu file **chưa có** trong backup uploads.
-- Backup uploads chứa file **không có metadata** tương ứng trong DB.
-- Quy trình restore tạo “orphan files” hoặc “broken references”.
+- The DB referencing files **missing** from the uploads backup.
+- The uploads backup holding files **with no matching metadata** in the DB.
+- Restores producing "orphan files" or "broken references".
 
-**Tách volume để quản lý đúng ownership; không tách trách nhiệm khôi phục nghiệp vụ.**
+**Separate volumes for proper ownership; do not split business recovery responsibility.**
 
-### 9.1. Mẫu backup lab tối thiểu
+### 9.1. Minimal Lab Backup Example
 
-Ở thư mục root lab, tạo thư mục backup:
+From the lab root, create a backups directory:
 
 ~~~bash
 mkdir -p backups
 ~~~
 
-Để tránh API đang ghi trong lúc snapshot file, với lab đơn giản ta có thể **tạm ngừng ghi**:
+To stop the API from writing during a simple lab file snapshot, **quiesce writes briefly**:
 
 ~~~bash
 docker compose stop gateway app
 ~~~
 
-Database vẫn chạy, nên có thể dump schema và dữ liệu qua client trong DB:
+The database remains up, so dump schema and data through the DB client:
 
 ~~~bash
 docker compose exec -T db pg_dump -U labuser -d labdb -Fc   > backups/labdb.dump
 ~~~
 
-`-T` tắt pseudo-TTY cho binary dump; `-Fc` tạo PostgreSQL custom-format archive. Kiểm tra **exit code và kích thước file**; không coi file tồn tại là backup chắc chắn hợp lệ.
+`-T` disables pseudo-TTY for binary output; `-Fc` produces a PostgreSQL custom-format archive. Verify **exit code and file size**; never assume a non-empty file is a valid backup.
 
-Với uploads named volume, xác minh **tên volume vật lý** qua:
+For the uploads named volume, confirm the **physical volume name**:
 
 ~~~bash
 docker volume ls --filter "label=com.docker.compose.project=tiered-data-lab"
 docker volume inspect tiered-data-lab_uploads_data
 ~~~
 
-Trong lab dùng project name cố định, ví dụ POSIX shell:
+In a lab with a fixed project name, on a POSIX shell:
 
 ~~~bash
 docker run --rm   -v tiered-data-lab_uploads_data:/source:ro   -v "$PWD/backups:/backup"   alpine:3.21   tar -czf /backup/uploads.tar.gz -C /source .
 ~~~
 
-Lệnh archive chạy trên helper container, chỉ mount uploads **read-only**. Không mount PostgreSQL data directory và `tar` nó khi DB đang ghi để coi là backup database nhất quán.
+The archive runs inside a helper container mounting uploads **read-only**. Never mount a live PostgreSQL data directory and `tar` it while the DB is writing and call it a consistent database backup.
 
-Khôi phục hai service đã tạm dừng:
+Start the paused services again:
 
 ~~~bash
 docker compose start app gateway
 docker compose ps
 ~~~
 
-**Đây chỉ là minh họa backup trong lab.** Với production cần kiểm tra restore vào môi trường độc lập, lưu trữ bản backup an toàn, mã hóa, kiểm soát quyền, retention, version compatibility và tính nhất quán giữa dữ liệu DB/files. Tạm dừng API không đảm bảo mọi hệ thống khác đã ngừng ghi nếu có worker khác, scheduler hoặc client truy cập DB trực tiếp.
+**This is a lab backup illustration only.** Production requires test-restoring into an isolated environment, off-host storage, encryption, access controls, retention, version compatibility, and DB/file consistency. Stopping the API does not guarantee all writes stopped if workers, schedulers, or other DB clients exist.
 
-### 9.2. Khi cần restore thật
+### 9.2. When You Need a Real Restore
 
-Một quy trình khôi phục an toàn về nguyên tắc:
+A sound recovery procedure generally follows these steps:
 
-1. **Xác định đúng project, Docker context, volume và dữ liệu cần phục hồi.**
-2. Chuẩn bị **môi trường restore cô lập**, không đè database production đang chạy.
-3. Tạo một cluster PostgreSQL hợp lệ với phiên bản/extension phù hợp, rồi dùng công cụ như `pg_restore` cho dump `-Fc`; không copy file PGDATA giữa các phiên bản tùy tiện.
-4. Khôi phục file uploads vào volume/đường dẫn có quyền sở hữu đúng.
-5. Chạy kiểm tra schema, số bản ghi, file có tồn tại, checksum và các liên kết DB ↔ file.
-6. Chỉ sau khi kiểm chứng mới chuyển traffic hoặc chạy các bước release theo kế hoạch.
-7. Lưu lại bằng chứng kết quả restore, thời gian, checksum và quyền truy cập backup.
+1. **Identify the exact project, Docker context, volumes, and target data.**
+2. Prepare an **isolated restore environment**—never overwrite a live production DB in place.
+3. Stand up a compatible PostgreSQL cluster version/extensions, then restore `-Fc` dumps with `pg_restore`; never copy raw PGDATA files across versions carelessly.
+4. Restore upload files into a volume/path with proper ownership and permissions.
+5. Verify schema, row counts, file existence, checksums, and DB ↔ file referential integrity.
+6. Only after verification, switch traffic or proceed with planned release steps.
+7. Record restore evidence: timestamps, checksums, and backup access audit.
 
-**Một backup chưa từng được thử restore không phải bảo đảm khôi phục.** Named volume chỉ cho dữ liệu tồn tại ở Docker host hiện tại; nếu host hỏng hoặc volume driver lỗi, bạn vẫn có thể mất dữ liệu.
+**An untested backup is not a recovery guarantee.** Local named volumes only keep data on the current Docker host; if that host or volume driver fails, data can still be lost.
 
-## 10. Những lỗi thiết kế storage thường gặp trong ứng dụng nhiều tầng
+## 10. Common Storage Design Mistakes in Multi-Tier Applications
 
-### 10.1. Lưu uploads vào writable layer của app
+### 10.1. Storing Uploads in the App's Writable Layer
 
 ~~~yaml
 services:
   app:
     image: example/app:dev
-    # Không mount thư mục ứng dụng ghi file.
+    # Missing volume mount on the app's upload directory.
 ~~~
 
-Nếu app ghi file dưới `/srv/uploads` mà đường dẫn đó không có mount bền vững, recreate container có thể mất file. **Sửa:** mount named volume đúng đường dẫn hoặc chuyển uploads sang object storage.
+If the app writes to `/srv/uploads` without a persistent mount, recreating the container wipes files. **Fix:** mount a dedicated named volume at that path or store uploads in object storage.
 
-### 10.2. Dùng cùng một named volume cho database và upload
+### 10.2. Using the Same Named Volume for Database and Uploads
 
-Nếu app và PostgreSQL cùng được cấp một volume, file của hai owner có thể chồng lấp về đường dẫn/quyền, gây hỏng dữ liệu và mở rộng phạm vi quyền. **Sửa:** hai volume riêng, DB truy cập qua giao thức SQL.
+If both `app` and PostgreSQL mount one shared volume, files from both owners overlap in paths and permissions, risking corruption and excessive access. **Fix:** use two separate volumes and have the app access the DB strictly over SQL.
 
-### 10.3. Nghĩ có `volumes:` ở top-level là đủ
+### 10.3. Thinking Top-Level `volumes:` Is Enough
 
 ~~~yaml
 volumes:
   uploads_data:
 ~~~
 
-Định nghĩa logical volume ở top-level **không tự đưa volume vào container**. Phải khai báo dưới đúng service:
+Declaring a logical volume at the top level **does not attach it to any container**. You must also mount it under the target service:
 
 ~~~yaml
 services:
@@ -980,27 +980,27 @@ volumes:
   uploads_data:
 ~~~
 
-Tương tự, tạo volume trong Compose không tự làm ứng dụng ghi đúng thư mục đó. Cần kiểm tra đường dẫn app cấu hình và mount thực tế.
+Likewise, mounting a volume in Compose does not automatically force the app to write to that directory. Verify both the app's configured path and the runtime mount.
 
-### 10.4. Mount sai đường dẫn database
+### 10.4. Mounting the Wrong Database Path
 
-Với `postgres:17-alpine`, lab dùng `/var/lib/postgresql/data`. Một image/tag khác có thể dùng `PGDATA` khác. Mount sai có thể khiến database tạo dữ liệu **ngoài volume dự định**, làm mất dữ liệu sau recreate hoặc phát sinh anonymous volume bất ngờ.
+For `postgres:17-alpine`, the lab uses `/var/lib/postgresql/data`. Other images/tags may use a different `PGDATA`. Mounting the wrong target causes the database to store data **outside the intended volume**, losing data on recreate or creating unexpected anonymous volumes.
 
-**Sửa:** đối chiếu tài liệu image/tag, `docker compose config`, `docker inspect .Mounts`, `SHOW data_directory` trong PostgreSQL và kế hoạch backup/upgrade.
+**Fix:** check the image/tag docs, `docker compose config`, `docker inspect .Mounts`, `SHOW data_directory` in PostgreSQL, and your backup/upgrade plan.
 
-### 10.5. Thấy dữ liệu Redis “mất” rồi mount Redis vào volume PostgreSQL
+### 10.5. Seeing Redis Data "Vanish" and Mounting Redis to the PostgreSQL Volume
 
-Redis và PostgreSQL **không thể chia sẻ data directory** để tự phục hồi cache. Nếu Redis cần bền vững, cấu hình **volume Redis riêng** tại vị trí phù hợp và bật RDB/AOF với yêu cầu durability đã chọn. Nếu Redis chỉ là cache, mất key sau restart là hành vi dự kiến.
+Redis and PostgreSQL **cannot share a data directory** to restore caches. If Redis needs durability, configure a **dedicated Redis volume** at its proper path with RDB/AOF enabled per requirements. If Redis is purely a cache, keys disappearing on restart is expected.
 
-### 10.6. Dùng `docker commit` làm backup database
+### 10.6. Using `docker commit` as a Database Backup
 
-`docker commit` tạo image từ trạng thái filesystem của container nhưng **không bao gồm dữ liệu của mounted volumes** theo cách có thể dùng làm backup đầy đủ. Với PostgreSQL nên dùng công cụ backup database, với uploads dùng backup file/object storage phù hợp.
+`docker commit` snapshots a container's filesystem layer, **excluding mounted volume data** from a complete backup. Use database backup tools for PostgreSQL and file/object-storage backups for uploads.
 
-### 10.7. Trùng project name hoặc tên volume cố định
+### 10.7. Colliding Project Names or Fixed Volume Names
 
-Với project `tiered-data-lab`, Docker thường tạo volume có tên kiểu `tiered-data-lab_postgres_data`. Nếu một project khác dùng **cùng project name** trên cùng Engine, hai lần triển khai có thể cùng quản lý resource.
+For project `tiered-data-lab`, Docker names volumes like `tiered-data-lab_postgres_data`. If another project uses the **same project name** on the same Engine, both deployments share resources.
 
-Nếu đặt:
+If you hardcode:
 
 ~~~yaml
 volumes:
@@ -1008,172 +1008,172 @@ volumes:
     name: shared-postgres-data
 ~~~
 
-thì tên vật lý cố định **không được tự prefix bởi project**. Đây có thể là điều mong muốn cho tài nguyên được quản trị chung, nhưng cũng tăng nguy cơ hai bản sao dev/test dùng chung dữ liệu ngoài ý muốn.
+the physical name **is not prefixed by the project**. That may be intentional for centrally managed shared resources, yet greatly increases the chance that two dev/test stacks overwrite each other's data.
 
-**Sửa:** đặt project name riêng cho mỗi môi trường, tránh tên vật lý cố định khi không có thiết kế chia sẻ rõ ràng; kiểm tra `docker volume ls` và labels trước khi thay/xóa.
+**Fix:** use distinct project names per environment, avoid fixed physical names without explicit sharing design, and check `docker volume ls` and labels before modifying or deleting.
 
-## 11. Dữ liệu bền vững không đồng nghĩa availability cao
+## 11. Persistent Data Does Not Mean High Availability
 
-Một named volume theo driver `local` thường gắn với **Docker Engine host hiện tại**. Nó không tự:
+A `local`-driver named volume is tied to the **current Docker Engine host**. It does not automatically:
 
-- Sao chép dữ liệu sang máy khác.
-- Tự chuyển failover khi host chết.
-- Tạo snapshot hoặc backup có lịch.
-- Bảo đảm nhất quán khi hai writer cùng sửa file.
-- Mã hóa hoặc đặt chính sách retention.
-- Nâng schema khi ứng dụng/database đổi phiên bản.
+- Replicate data to another machine.
+- Fail over if the host dies.
+- Take scheduled snapshots or backups.
+- Maintain consistency if two writers edit files concurrently.
+- Encrypt data or enforce retention policies.
+- Upgrade schemas when app/database versions change.
 
-Vì vậy, production có thể cần **managed database, object storage, replication, snapshot nhất quán, backup theo lịch, giám sát dung lượng và kế hoạch disaster recovery**. Docker Compose vẫn có ích trong dev/test và một số deployment, nhưng không tự trở thành hệ thống storage HA.
+Production therefore often requires **managed databases, object storage, replication, consistent snapshots, scheduled backups, capacity monitoring, and disaster recovery plans**. Docker Compose remains valuable for dev/test and select deployments, but does not become an HA storage platform.
 
-### Dung lượng và quyền ghi của volume
+### Volume Capacity and Write Permissions
 
-Nếu app không ghi được vào `/srv/uploads`, kiểm tra:
+If `app` cannot write to `/srv/uploads`, check:
 
-- Process chạy bằng UID/GID nào?
-- Volume có được tạo từ lần trước với owner khác không?
-- Host/volume driver có đặt quyền ACL/SELinux/AppArmor khiến ghi lỗi không?
-- Filesystem còn dung lượng/inode không?
-- Container đang mount `ro` thay vì `rw` không?
-- Ứng dụng có đang ghi nhầm sang thư mục khác không?
+- Which UID/GID does the process run as?
+- Was the volume created earlier with a different owner?
+- Do host/volume driver ACLs, SELinux, or AppArmor block writes?
+- Does the filesystem still have free space and inodes?
+- Is the container mounting `:ro` instead of `:rw`?
+- Is the application accidentally writing to a different directory?
 
-Trong lab, app dùng user mặc định của image để giản lược quyền. **Production nên chạy non-root**, chuẩn bị ownership cho named volume có kiểm soát và kiểm tra quyền thực tế, tránh `chmod 777` hoặc cấp privileged chỉ để chữa lỗi mount.
+In the lab, `app` runs as the image default user to keep permissions simple. **Production should run non-root**, initialize named-volume ownership cleanly, and verify permissions—never apply `chmod 777` or `privileged` just to silence mount permission errors.
 
-## 12. Bảng chẩn đoán nhanh
+## 12. Quick Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra và xử lý |
+| Symptom | Likely cause | How to inspect and resolve |
 | --- | --- | --- |
-| Recreate app làm mất file upload | File nằm trong writable layer hoặc mount sai target | `docker inspect .Mounts`, xác minh `uploads_data:/srv/uploads` và đường dẫn app ghi |
-| Database mất dữ liệu sau deploy | Dùng nhầm volume/project, `down -v`, mount sai PGDATA hoặc data chưa được lưu | Kiểm tra `docker compose config`, volume thật, DB logs và backup |
-| PostgreSQL healthy nhưng app SQL lỗi | Schema chưa có, password sai, network hoặc migration thiếu | `pg_isready`, `psql`, SQL schema, `depends_on` và logs |
-| Redis key mất sau restart | Cache lab tắt RDB/AOF | Hành vi đúng; nếu Redis giữ dữ liệu quan trọng, thiết kế persistence riêng |
-| Cache restart khiến `/db` cũng lỗi | App xử lý lỗi cache thành lỗi toàn hệ thống hoặc readiness phụ thuộc cache quá mức | Phân biệt dependency bắt buộc/tùy chọn, kiểm tra logic ứng dụng |
-| Gateway trả 502 sau recreate app | Proxy giữ IP upstream cũ hoặc app chưa ready | Kiểm tra DNS/network; recreate/reload gateway trong lab |
-| `docker compose config --volumes` có volume nhưng app không thấy data | Volume chỉ khai báo top-level hoặc mount target sai | Kiểm tra `services.app.volumes` và runtime Mounts |
-| Hai project nhìn thấy cùng DB | Dùng cùng `-p`, `external: true` hoặc `volumes.name` cố định | Kiểm tra tên volume vật lý và chính sách ownership |
-| `down` xong volume vẫn còn | Named volume mặc định không bị xóa | Đây là hành vi bảo toàn dữ liệu; không tự xóa nếu còn cần |
-| `down --volumes` làm mất uploads | Upload volume thuộc project và bị xóa | Phải restore backup; không dùng `-v` trong cleanup dữ liệu cần giữ |
-| File SQL mới không chạy trên DB cũ | Image PostgreSQL chỉ init data directory chưa có cluster | Dùng migration có version, không xóa volume để áp schema |
-| App không kết nối `db` qua `localhost` | `localhost` là chính container app | Dùng service name `db`, container port 5432, network chung |
-| Nginx không đọc được `nginx.conf` | Bind source sai hoặc quyền file host | Kiểm tra đường dẫn, Compose config, Nginx logs, read-only mount |
-| `pg_dump` thành công nhưng file uploads thiếu | Chỉ backup DB, không backup `uploads_data` | Lập lịch/snapshot nhất quán cho cả DB và uploads |
-| Sau đổi image PostgreSQL, volume dữ liệu không được nhận | Tag/major thay PGDATA hoặc data format không tương thích | Kiểm tra docs đúng tag, backup và kế hoạch upgrade |
-| `docker volume prune` xóa tài nguyên không mong muốn | Dọn phạm vi Engine thay vì đúng project/volume | Kiểm kê tài nguyên trước mọi cleanup; dùng thao tác có phạm vi |
-| File bí mật còn trên host sau `down -v` | Secret nguồn là file bind/host, không phải Docker named volume | Quản lý rotation/xóa credential theo quy trình riêng |
-| Backup nằm trên cùng host bị hỏng | Không có bản sao off-host hoặc kiểm thử restore | Backup off-host, kiểm tra checksum, thực hiện restore drill |
+| Recreating `app` loses uploaded files | Files written to writable layer or wrong mount target | `docker inspect .Mounts`, verify `uploads_data:/srv/uploads` and app write path |
+| Database loses data after deploy | Wrong volume/project, `down -v`, wrong PGDATA mount, or data never saved | Check `docker compose config`, actual volumes, DB logs, and backups |
+| PostgreSQL healthy yet app SQL errors | Missing schema, wrong password, wrong network, or missing migration | Check `pg_isready`, `psql`, SQL schema, `depends_on`, and logs |
+| Redis key disappears after restart | Lab disabled RDB/AOF | Expected behavior; if Redis holds critical data, design persistence separately |
+| Restarting cache also breaks `/db` | App treats cache errors as fatal or ties readiness too tightly to cache | Separate mandatory vs. optional dependencies and inspect app logic |
+| Gateway returns 502 after recreating `app` | Proxy cached old upstream IP or `app` not yet ready | Check DNS/network; reload/recreate `gateway` in lab |
+| `docker compose config --volumes` shows volume yet app sees no data | Declared top-level only or wrong mount target | Check `services.app.volumes` and runtime `Mounts` |
+| Two projects see the same DB | Same `-p`, `external: true`, or fixed `volumes.name` | Inspect physical volume names and ownership policies |
+| Volumes still exist after `down` | Named volumes are preserved by default | Data-preservation behavior; do not delete if still needed |
+| `down --volumes` wiped uploads | Upload volume belonged to project and was deleted | Restore from backup; never pass `-v` when keeping data |
+| New SQL file doesn't run on existing DB | PostgreSQL image only runs init scripts on uninitialized clusters | Use versioned migrations; never wipe volumes to apply schemas |
+| App cannot reach `db` via `localhost` | `localhost` refers to `app` container | Use service name `db`, container port 5432, shared network |
+| Nginx cannot read `nginx.conf` | Wrong bind source or host file permissions | Check path, Compose config, Nginx logs, read-only mount |
+| `pg_dump` succeeds yet uploads are missing | Backed up DB only, forgot `uploads_data` | Schedule/snapshot DB and uploads consistently |
+| Upgrading PostgreSQL image fails to load volume | Major/tag changed PGDATA or incompatible data format | Read tag docs, back up, and follow upgrade plan |
+| `docker volume prune` deleted unrelated resources | Engine-wide cleanup instead of scoped project/volume | Inventory resources before cleanup; always scope operations |
+| Secret file remains on host after `down -v` | Source secret is a host bind file, not a Docker named volume | Rotate/remove credentials via dedicated process |
+| Backups lost when host died | No off-host copies or restore drills | Store backups off-host, verify checksums, run restore drills |
 
-### Bộ lệnh kiểm tra theo lớp
+### Layered Verification Command Set
 
 ~~~bash
-# 1. Mô hình và tên volume logical
+# 1. Model and logical volume names
 docker compose config --quiet
 docker compose config --volumes
 docker compose config --services
 
-# 2. Project/container và healthcheck
+# 2. Project/containers and healthchecks
 docker compose ps -a
 docker compose logs --tail=50 db app gateway cache
 
-# 3. Named volumes thực tế do project quản lý
+# 3. Actual named volumes managed by project
 docker volume ls --filter "label=com.docker.compose.project=tiered-data-lab"
 
-# 4. SQL còn bản ghi không?
+# 4. Are SQL records still there?
 docker compose exec db psql -U labuser -d labdb -Atc   "SELECT COUNT(*) FROM lab.notes;"
 
-# 5. API còn file upload không?
+# 5. Are uploaded files still available via API?
 curl http://127.0.0.1:18241/uploads
 
-# 6. Redis còn key demo không?
+# 6. Does Redis still hold the demo key?
 docker compose exec cache redis-cli GET demo:marker
 ~~~
 
-Đừng suy ra dữ liệu đã mất chỉ từ `curl` gặp 503. Phải phân biệt **service không sẵn sàng**, **network không thông**, **mount sai**, **volume khác**, **bảng không tồn tại** và **dữ liệu thật đã bị xóa**.
+Never conclude data is lost merely because `curl` returns 503. Distinguish **unready service**, **broken network**, **wrong mount**, **different volume**, **missing table**, and **actual data deletion**.
 
-## 13. Checklist review storage cho một stack nhiều tầng
+## 13. Storage Review Checklist for a Multi-Tier Stack
 
-1. **Phân loại từng loại dữ liệu:** transaction, upload, cache, session, queue, log, secret, file tạm.
-2. **Chỉ định owner:** service nào được ghi, service nào chỉ dùng qua API/protocol?
-3. **Tách vùng lưu:** DB có volume riêng; uploads có volume hoặc object storage riêng; cache có chính sách persistence riêng.
-4. **Gắn đúng mount target:** theo docs image/tag và đường dẫn ứng dụng thật sự sử dụng.
-5. **Chọn scope và naming:** project name, external volume và tên vật lý có thể làm môi trường chia sẻ dữ liệu không?
-6. **Tránh direct file sharing với DB:** app kết nối PostgreSQL qua SQL, không sửa PGDATA.
-7. **Xác định vòng đời:** stop/start/recreate/down/down -v ảnh hưởng từng loại dữ liệu ra sao?
-8. **Thiết kế backup/restore:** RPO/RTO, retention, snapshot nhất quán khi DB và uploads liên quan.
-9. **Kiểm tra permissions:** UID/GID, quyền ghi, read-only mounts và mức sử dụng đĩa.
-10. **Bảo vệ secrets:** file nguồn không trong Git, chỉ cấp đúng service, không in vào log.
-11. **Chia network hợp lý:** gateway không cần truy cập DB; app là tầng trung gian, DB không publish cổng host.
-12. **Kiểm chứng bằng dữ liệu mẫu:** tạo row/file/key rồi recreate từng service và so sánh kết quả.
-13. **Kiểm thử mất cache:** ứng dụng có chịu được cache miss và tự tạo lại giá trị không?
-14. **Lập kế hoạch upgrade:** DB schema/major version và app code không thể chỉ nâng tag rồi hy vọng dữ liệu tương thích.
-15. **Dọn lab có chủ đích:** không chạy `down -v`, `volume prune` hoặc xóa thư mục host khi chưa xác định dữ liệu.
-16. **Kiểm tra khôi phục vào môi trường độc lập** thay vì chỉ xác nhận đã tạo file backup.
+1. **Classify each data type:** transactions, uploads, cache, sessions, queues, logs, secrets, temp files.
+2. **Assign owners:** which service writes directly, and which services access only via API/protocol?
+3. **Separate storage areas:** dedicated volume for DB; dedicated volume or object storage for uploads; explicit persistence policy for cache.
+4. **Mount exact targets:** match image/tag docs and the path the app actually uses.
+5. **Check scope and naming:** can project names, external volumes, or fixed physical names cause environments to share data?
+6. **Avoid direct DB file sharing:** the app connects to PostgreSQL via SQL, never touching PGDATA.
+7. **Trace lifecycles:** how do `stop`, `start`, `recreate`, `down`, and `down -v` affect each data class?
+8. **Design backups/restores:** RPO/RTO, retention, and consistent snapshots when DB and uploads relate.
+9. **Verify permissions:** UID/GID, write rights, read-only mounts, and disk usage.
+10. **Protect secrets:** source files excluded from Git, scoped to right services, never logged.
+11. **Segment networks cleanly:** gateway needs no DB access; app mediates; DB publishes no host port.
+12. **Verify with sample data:** write row/file/key, recreate individual services, and compare results.
+13. **Test cache loss:** does the app tolerate cache misses and rebuild values?
+14. **Plan upgrades:** DB schemas/major versions and app code cannot rely on bumping a tag and hoping formats match.
+15. **Clean up intentionally:** never run `down -v`, `volume prune`, or delete host folders without confirming data status.
+16. **Test restores into an isolated environment** rather than just confirming a backup file was created.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Check
 
-**Câu 1.** Một API ghi file người dùng vào `/tmp` mà không mount volume. `--force-recreate app` có bảo đảm file còn không?  
-**Đáp án:** Không. File có thể nằm trong writable layer bị xóa theo container. Cần named volume/bind mount có quản lý hoặc object storage.
+**Question 1.** An API writes user files to `/tmp` without mounting a volume. Does `--force-recreate app` guarantee the files survive?  
+**Answer:** No. Files sit in the container's writable layer and are lost with the container. Use a named volume, managed bind mount, or object storage.
 
-**Câu 2.** Vì sao PostgreSQL và thư mục uploads nên dùng hai named volume khác nhau?  
-**Đáp án:** Khác owner, định dạng, quyền ghi, backup, retention và cách restore; không nên chia sẻ PGDATA với app.
+**Question 2.** Why should PostgreSQL and uploads use two separate named volumes?  
+**Answer:** Different owners, formats, write permissions, backup methods, retention, and restore procedures; never share PGDATA with the app.
 
-**Câu 3.** Nếu `volumes: {uploads_data: {}}` chỉ xuất hiện top-level, app tự mount volume đó không?  
-**Đáp án:** Không. Cần khai báo `services.app.volumes` với đúng target.
+**Question 3.** If `volumes: {uploads_data: {}}` appears only at the top level, does `app` mount it automatically?  
+**Answer:** No. You must declare `services.app.volumes` with the target path.
 
-**Câu 4.** `docker compose down` mặc định có xóa `postgres_data` không?  
-**Đáp án:** Không; named volume được giữ theo mặc định.
+**Question 4.** Does `docker compose down` delete `postgres_data` by default?  
+**Answer:** No; named volumes are preserved by default.
 
-**Câu 5.** `docker compose down --volumes` có thể xóa những gì trong lab?  
-**Đáp án:** Cả named volume `postgres_data` và `uploads_data`, gây mất bản ghi và file; không chỉ cache.
+**Question 5.** What can `docker compose down --volumes` delete in the lab?  
+**Answer:** Both `postgres_data` and `uploads_data` named volumes, losing records and files—not just cache.
 
-**Câu 6.** Vì sao Redis key `demo:marker` mất sau `docker compose restart cache`?  
-**Đáp án:** Lab cố ý tắt RDB/AOF, nên key chỉ ở RAM của process Redis.
+**Question 6.** Why does Redis key `demo:marker` vanish after `docker compose restart cache`?  
+**Answer:** The lab deliberately disabled RDB/AOF, so keys exist solely in the Redis process's RAM.
 
-**Câu 7.** Có thể dùng cache Redis **không persistence** làm nguồn duy nhất cho đơn hàng đã thanh toán không?  
-**Đáp án:** Không. Dữ liệu có giá trị duy nhất cần nguồn bền vững và chính sách backup phù hợp.
+**Question 7.** Can an **unpersisted** Redis cache act as the sole source of truth for paid orders?  
+**Answer:** No. Unique business data requires durable storage and an appropriate backup policy.
 
-**Câu 8.** Đổi project name `-p` có thể làm PostgreSQL thấy database rỗng dù volume cũ vẫn còn không?  
-**Đáp án:** Có. Project name khác thường tạo tên named volume khác, khiến DB dùng cluster mới.
+**Question 8.** Can changing project name `-p` make PostgreSQL appear empty even though the old volume still exists?  
+**Answer:** Yes. A different project name normally creates different named volume names, initializing a fresh cluster.
 
-**Câu 9.** Chỉ `pg_dump` PostgreSQL có bảo đảm khôi phục đầy đủ hệ thống chứa file đính kèm trên `uploads_data` không?  
-**Đáp án:** Không. Cần backup uploads và bảo đảm các bản sao có tính nhất quán về thời điểm/nghiệp vụ.
+**Question 9.** Does running `pg_dump` on PostgreSQL alone guarantee full recovery of a system storing attachments in `uploads_data`?  
+**Answer:** No. You must also back up uploads and ensure backups are consistent across time/business references.
 
-**Câu 10.** Một named volume local có tự replication/backup sang Docker host khác không?  
-**Đáp án:** Không. Cần storage/backup/replication độc lập.
+**Question 10.** Does a local named volume automatically replicate or back up to another Docker host?  
+**Answer:** No. Separate storage, backups, or replication are required.
 
-**Câu 11.** API muốn truy cập PostgreSQL trên network Compose, nên dùng `localhost:5432` hay `db:5432`?  
-**Đáp án:** `db:5432` theo service name nếu cùng network. `localhost` trong app là chính container app.
+**Question 11.** When the API connects to PostgreSQL over a Compose network, should it use `localhost:5432` or `db:5432`?  
+**Answer:** `db:5432` by service name on the shared network. `localhost` inside `app` is the `app` container itself.
 
-**Câu 12.** Có nên mount trực tiếp `postgres_data` vào app để đọc các file table không?  
-**Đáp án:** Không. Truy cập dữ liệu qua PostgreSQL protocol/SQL, không sửa hoặc đọc file PGDATA như dữ liệu ứng dụng.
+**Question 12.** Should you mount `postgres_data` directly into `app` to read table files?  
+**Answer:** No. Access data through the PostgreSQL protocol/SQL, never read or alter PGDATA files directly from app code.
 
-**Câu 13.** App recreate và gateway trả 502 dù app đã chạy. Một nguyên nhân có thể là gì?  
-**Đáp án:** Proxy còn giữ IP upstream cũ; cần kiểm tra DNS và chính sách resolve/reload, hoặc recreate gateway trong lab.
+**Question 13.** After recreating `app`, `gateway` returns 502 even though `app` is running. What is one likely cause?  
+**Answer:** The proxy still holds the old upstream IP; check DNS and resolution/reload configuration, or recreate `gateway` in the lab.
 
-**Câu 14.** Thêm tệp SQL init mới vào `/docker-entrypoint-initdb.d` có tự nâng database PostgreSQL đã tồn tại không?  
-**Đáp án:** Không. Init scripts image thường chỉ chạy khi tạo cluster mới; dùng migration cho DB cũ.
+**Question 14.** Does adding a new SQL file to `/docker-entrypoint-initdb.d` automatically upgrade an existing PostgreSQL database?  
+**Answer:** No. Image init scripts normally run only when creating a new cluster; use migrations for existing DBs.
 
-**Câu 15.** Bind mount `./nginx.conf:...:ro` có phải nơi lưu bền vững file upload không?  
-**Đáp án:** Không. Nó cấp cấu hình Nginx read-only từ host, không thuộc ownership dữ liệu upload.
+**Question 15.** Is the bind mount `./nginx.conf:...:ro` durable storage for uploaded files?  
+**Answer:** No. It provides read-only Nginx config from the host and has nothing to do with upload ownership.
 
-**Câu 16.** Tại sao `docker volume ls` còn volume không đủ để nói dữ liệu đã an toàn?  
-**Đáp án:** Volume có thể chứa dữ liệu lỗi, nằm ở một host duy nhất, chưa được backup, không có restore test hoặc thiếu quyền đọc.
+**Question 16.** Why is seeing a volume in `docker volume ls` insufficient to prove data is safe?  
+**Answer:** The volume may hold corrupted data, live on a single host, have no backups, lack restore tests, or have wrong permissions.
 
-**Câu 17.** Lợi ích của `-p` khác nhau cho các bản sao lab là gì, và giới hạn?  
-**Đáp án:** Tách tên container/network/named volume thông thường; **không tự tách host port cố định**, nên hai lab vẫn có thể tranh cổng.
+**Question 17.** What is the benefit of using different `-p` values for lab copies, and what is the limitation?  
+**Answer:** Isolates default container/network/named-volume names; **does not isolate static host ports**, so two stacks can still collide on the same port.
 
-**Câu 18.** Nếu upload metadata ở PostgreSQL và file ở một volume riêng, tại sao cần backup nhất quán?  
-**Đáp án:** Vì DB và file có thể thay đổi ở hai thời điểm khác nhau; restore lệch snapshot sẽ tạo file mồ côi hoặc DB tham chiếu file không tồn tại.
+**Question 18.** If upload metadata lives in PostgreSQL and files live in a separate volume, why are consistent backups needed?  
+**Answer:** Because DB and files can change at different times; restoring mismatched snapshots creates orphan files or broken DB references.
 
-**Ghi nhớ:** Trong ứng dụng nhiều tầng, hãy **lưu bền vững theo từng loại dữ liệu và từng chủ sở hữu**, không theo số container hay theo sự tiện lợi của một thư mục chia sẻ. PostgreSQL, file uploads và cache có thể có vòng đời hoàn toàn khác nhau; Docker Compose giúp khai báo các ranh giới đó, còn backup, migration và khôi phục vẫn cần được thiết kế rõ.
+**Key takeaway:** In multi-tier applications, **persist data by data class and owner**, not by container count or the convenience of a shared folder. PostgreSQL, uploads, and caches can have completely different lifecycles; Docker Compose declares those boundaries, while backups, migrations, and recovery still need explicit design.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Use volumes in Docker Compose](https://docs.docker.com/compose/how-tos/volumes/): khai báo top-level volumes, gắn vào service, reuse và external volumes.
-- Docker Docs — [Compose Specification: Volumes](https://docs.docker.com/reference/compose-file/volumes/): named volume, driver, `external`, `name`.
-- Docker Docs — [Volumes in Docker Engine](https://docs.docker.com/engine/storage/volumes/): dữ liệu ngoài writable layer, volume lifecycle và backup/migration.
-- Docker Docs — [Compose networking](https://docs.docker.com/compose/how-tos/networking/): service-name DNS, mạng mặc định và custom networks.
-- Docker Docs — [Compose network specification](https://docs.docker.com/reference/compose-file/networks/): service network attachments và `internal: true`.
-- Docker Docs — [PostgreSQL guide](https://docs.docker.com/guides/postgresql/): volume cho DB, mount path theo phiên bản và lưu dữ liệu.
-- Docker Official Image — [PostgreSQL initialization](https://github.com/docker-library/docs/blob/master/postgres/README.md): init scripts, `POSTGRES_PASSWORD_FILE` và điều kiện cluster mới.
-- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): cấp bí mật cho service qua file thay vì hard-code.
-- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): gỡ container/network, giữ volume mặc định và tác động của `--volumes`.
-- PostgreSQL Docs — [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) và [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html): logical backup và khôi phục database.
+- Docker Docs — [Use volumes in Docker Compose](https://docs.docker.com/compose/how-tos/volumes/): top-level volume declarations, service mounts, reuse, and external volumes.
+- Docker Docs — [Compose Specification: Volumes](https://docs.docker.com/reference/compose-file/volumes/): named volumes, drivers, `external`, `name`.
+- Docker Docs — [Volumes in Docker Engine](https://docs.docker.com/engine/storage/volumes/): data outside writable layers, volume lifecycle, and backups/migrations.
+- Docker Docs — [Compose networking](https://docs.docker.com/compose/how-tos/networking/): service-name DNS, default vs. custom networks.
+- Docker Docs — [Compose network specification](https://docs.docker.com/reference/compose-file/networks/): service network attachments and `internal: true`.
+- Docker Docs — [PostgreSQL guide](https://docs.docker.com/guides/postgresql/): DB volumes, version-specific mount paths, and persistence.
+- Docker Official Image — [PostgreSQL initialization](https://github.com/docker-library/docs/blob/master/postgres/README.md): init scripts, `POSTGRES_PASSWORD_FILE`, and fresh cluster conditions.
+- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): providing secrets to services via files instead of hardcoding.
+- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): removing containers/networks, preserving volumes by default, and `--volumes` behavior.
+- PostgreSQL Docs — [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) and [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html): logical database backups and restoration.

@@ -1,61 +1,61 @@
-# Công bố XSD qua XsdSchema và tập hợp nhiều schema
+# Publishing XSD via XsdSchema and Multi-Schema Collections
 
-## 1. Vai trò của XSD khi công bố một dịch vụ SOAP
+## 1. The Role of XSD When Publishing a SOAP Service
 
-Trong mô hình **contract-first** của Spring Web Services (Spring-WS), hợp đồng XML Schema (XSD) xác định QName, kiểu dữ liệu, thứ tự phần tử và các ràng buộc của SOAP request/response. WSDL mô tả thao tác, message, SOAP binding và địa chỉ mà client gọi. Đối tác tích hợp thường tải WSDL và những XSD liên quan để sinh mã JAXB/JAX-WS, .NET hoặc kiểm tra thông điệp trước khi gọi dịch vụ.
+In Spring Web Services (Spring-WS)'s **contract-first** model, XML Schema (XSD) contracts define QNames, data types, element ordering, and constraints of SOAP requests/responses. WSDL describes operations, messages, SOAP bindings, and the address clients call. Integration partners typically fetch the WSDL and related XSDs to generate JAXB/JAX-WS or .NET code, or validate messages before calling the service.
 
-Bài học thuộc chương **Đọc và công bố WSDL** của module **SPRING_WEB_SERVICES**. Trọng tâm là cách sử dụng **XsdSchema** và **XsdSchemaCollection** để công bố XSD đơn lẻ hoặc tập hợp nhiều schema, rồi kết nối chúng với **DefaultWsdl11Definition**, SOAP endpoint và quá trình kiểm thử tương thích.
+This lesson belongs to the **Reading and Publishing WSDL** chapter of the **SPRING_WEB_SERVICES** module. The focus is on using **XsdSchema** and **XsdSchemaCollection** to publish single XSDs or multi-schema collections, then connecting them with **DefaultWsdl11Definition**, SOAP endpoints, and compatibility testing.
 
-Sau bài học, bạn cần thực hiện được các việc sau:
+After this lesson, you should be able to:
 
-- Biết XsdSchema và SimpleXsdSchema biểu diễn điều gì trong Spring.
-- Công bố một XSD theo URL từ MessageDispatcherServlet.
-- Phân biệt việc công bố XSD, sinh WSDL và xác thực SOAP payload.
-- Chia hợp đồng thành nhiều XSD với xs:include và xs:import mà không làm sai namespace.
-- Tạo tập hợp nhiều schema bằng CommonsXsdSchemaCollection và cung cấp cho DefaultWsdl11Definition.
-- Kiểm tra toàn bộ các tài liệu mà client cần tải, kể cả schema phụ thuộc, khi hệ thống ở sau reverse proxy.
-- Đánh giá nguy cơ tương thích và an toàn XML khi thay đổi cấu trúc hợp đồng.
+- Understand what `XsdSchema` and `SimpleXsdSchema` represent in Spring.
+- Publish an XSD at a URL from `MessageDispatcherServlet`.
+- Distinguish publishing XSDs, generating WSDL, and validating SOAP payloads.
+- Split a contract across multiple XSDs with `xs:include` and `xs:import` without breaking namespaces.
+- Build a multi-schema collection using `CommonsXsdSchemaCollection` and supply it to `DefaultWsdl11Definition`.
+- Verify all documents a client needs to download, including dependent schemas, when behind a reverse proxy.
+- Assess compatibility and XML security risks when changing contract structures.
 
-## 2. Bốn trách nhiệm khác nhau trong Spring-WS
+## 2. Four Distinct Responsibilities in Spring-WS
 
-Một XSD nằm trong classpath của ứng dụng không tự biến thành một tài liệu công khai trên Internet. Ngược lại, việc công bố WSDL thành công không có nghĩa mọi request SOAP đều được kiểm tra theo XSD.
+An XSD sitting on the application's classpath does not automatically become a public document on the Internet. Conversely, successfully publishing a WSDL does not mean every SOAP request is validated against the XSD.
 
-| Trách nhiệm | Thành phần thường dùng | Kết quả |
+| Responsibility | Typical Component | Result |
 |---|---|---|
-| Đọc một XSD | XsdSchema, SimpleXsdSchema | Quản lý XML Schema như một tài nguyên Spring |
-| Tổ chức nhiều XSD | XsdSchemaCollection, CommonsXsdSchemaCollection | Kết hợp các schema entrypoint và giải quyết phụ thuộc |
-| Công bố WSDL | DefaultWsdl11Definition hoặc SimpleWsdl11Definition | Tài liệu mô tả operation, binding, service, port |
-| Nhận và kiểm tra SOAP | MessageDispatcherServlet, PayloadValidatingInterceptor, @Endpoint | Xử lý HTTP/SOAP, xác thực payload và nghiệp vụ |
+| Reading one XSD | `XsdSchema`, `SimpleXsdSchema` | Manages an XML Schema as a Spring resource |
+| Organizing multiple XSDs | `XsdSchemaCollection`, `CommonsXsdSchemaCollection` | Combines entrypoint schemas and resolves dependencies |
+| Publishing WSDL | `DefaultWsdl11Definition` or `SimpleWsdl11Definition` | Document describing operations, bindings, services, ports |
+| Receiving and validating SOAP | `MessageDispatcherServlet`, `PayloadValidatingInterceptor`, `@Endpoint` | Handles HTTP/SOAP, payload validation, and business logic |
 
 ~~~mermaid
 flowchart TD
-    A["XSD trong resources"] --> B["XsdSchema"]
+    A["XSD in resources"] --> B["XsdSchema"]
     A --> C["XsdSchemaCollection"]
     B --> D["WSDL definition"]
     C --> D
-    B --> E["URL .xsd nếu công bố"]
-    D --> F["URL .wsdl"]
-    E --> G["SOAP client / công cụ sinh mã"]
+    B --> E[".xsd URL if published"]
+    D --> F[".wsdl URL"]
+    E --> G["SOAP client / codegen tool"]
     F --> G
     G --> H["HTTP SOAP request"]
     H --> I["MessageDispatcherServlet"]
-    I --> J["Schema validation và JAXB"]
+    I --> J["Schema validation and JAXB"]
     J --> K["Spring-WS Endpoint"]
 ~~~
 
-**XsdSchema** là abstraction đại diện cho một XML Schema, cung cấp metadata như target namespace và nguồn tài liệu. **SimpleXsdSchema** là implementation phổ biến cho một file. **XsdSchemaCollection** biểu diễn một tập các schema; **CommonsXsdSchemaCollection** hỗ trợ tập hợp nhiều schema và xử lý import/include theo cấu hình.
+**`XsdSchema`** is an abstraction representing an XML Schema, providing metadata such as target namespace and resource source. **`SimpleXsdSchema`** is the common single-file implementation. **`XsdSchemaCollection`** represents a set of schemas; **`CommonsXsdSchemaCollection`** supports combining multiple schemas and handling imports/includes per configuration.
 
-**DefaultWsdl11Definition** dùng XSD để tạo WSDL động. MessageDispatcherServlet, khi nhận diện những bean metadata thích hợp, phục vụ tài liệu WSDL và XSD theo tên bean. Những công việc này vẫn độc lập với việc @Endpoint có xử lý một SOAP request cụ thể hay không.
+**`DefaultWsdl11Definition`** uses XSDs to dynamically generate WSDL. `MessageDispatcherServlet`, when detecting appropriate metadata beans, serves WSDL and XSD documents by bean name. These tasks remain independent of whether an `@Endpoint` handles a given SOAP request.
 
-## 3. Ví dụ hợp đồng có ba tài liệu XSD
+## 3. Contract Example with Three XSD Documents
 
-Hãy thiết kế một dịch vụ tra cứu đơn hàng trong đó:
+Let us design an order lookup service where:
 
-1. orders-v1.xsd chứa hai global elements GetOrderRequest và GetOrderResponse.
-2. orders-model-v1.xsd chứa kiểu OrderSummaryType cùng miền nghiệp vụ orders.
-3. common-types-v1.xsd chứa RequestMetaType thuộc namespace dùng chung.
+1. `orders-v1.xsd` contains two global elements `GetOrderRequest` and `GetOrderResponse`.
+2. `orders-model-v1.xsd` contains `OrderSummaryType` in the same orders business domain.
+3. `common-types-v1.xsd` contains `RequestMetaType` in a shared namespace.
 
-Sơ đồ phụ thuộc:
+Dependency diagram:
 
 ~~~mermaid
 flowchart TD
@@ -63,9 +63,9 @@ flowchart TD
     A -->|"xs:import"| C["common-types-v1.xsd\nurn:example:common:v1"]
 ~~~
 
-### 3.1. Schema kiểu đơn hàng cùng namespace
+### 3.1. Same-Namespace Order Model Schema
 
-File src/main/resources/xsd/orders-model-v1.xsd:
+File `src/main/resources/xsd/orders-model-v1.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -84,15 +84,15 @@ File src/main/resources/xsd/orders-model-v1.xsd:
 </xs:schema>
 ~~~
 
-OrderSummaryType có QName:
+`OrderSummaryType` has QName:
 
 ~~~text
 {urn:example:orders:v1}OrderSummaryType
 ~~~
 
-### 3.2. Schema kiểu dùng chung khác namespace
+### 3.2. Shared-Types Schema in a Different Namespace
 
-File src/main/resources/xsd/common-types-v1.xsd:
+File `src/main/resources/xsd/common-types-v1.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -113,15 +113,15 @@ File src/main/resources/xsd/common-types-v1.xsd:
 </xs:schema>
 ~~~
 
-RequestMetaType thuộc QName:
+`RequestMetaType` belongs to QName:
 
 ~~~text
 {urn:example:common:v1}RequestMetaType
 ~~~
 
-### 3.3. Schema gốc dùng cả include và import
+### 3.3. Root Schema Using Both Include and Import
 
-File src/main/resources/xsd/orders-v1.xsd:
+File `src/main/resources/xsd/orders-v1.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -160,14 +160,14 @@ File src/main/resources/xsd/orders-v1.xsd:
 </xs:schema>
 ~~~
 
-XSD gốc có hai element công khai:
+The root XSD exposes two public elements:
 
 ~~~text
 {urn:example:orders:v1}GetOrderRequest
 {urn:example:orders:v1}GetOrderResponse
 ~~~
 
-Nội dung SOAP Body hợp lệ có thể là:
+A valid SOAP Body payload might look like:
 
 ~~~xml
 <ord:GetOrderRequest
@@ -180,27 +180,27 @@ Nội dung SOAP Body hợp lệ có thể là:
 </ord:GetOrderRequest>
 ~~~
 
-Lý do dùng hai prefix trong đoạn XML này là trường meta thuộc namespace orders, còn các phần tử con được định nghĩa trong kiểu common với elementFormDefault="qualified". Client và server so QName, không so tên prefix theo chuỗi ký tự.
+The reason two prefixes appear in this XML snippet is that `meta` belongs to the orders namespace, while its child elements are defined in the common type with `elementFormDefault="qualified"`. Client and server compare QNames, not prefix strings.
 
-## 4. Phân biệt xs:include và xs:import
+## 4. Distinguishing `xs:include` and `xs:import`
 
-Cả hai là khai báo của XML Schema, nhưng điều kiện áp dụng khác nhau.
+Both are XML Schema declarations, yet their conditions of use differ.
 
-| Tiêu chí | xs:include | xs:import |
+| Criterion | `xs:include` | `xs:import` |
 |---|---|---|
-| Quan hệ namespace | Tài liệu cùng targetNamespace; có thể include schema không có targetNamespace theo cơ chế chameleon | Dùng để tham chiếu namespace khác |
-| Thuộc tính chính | schemaLocation | namespace và schemaLocation (có thể tùy chọn theo đặc tả/khả năng resolver) |
-| Ví dụ | orders-v1.xsd include orders-model-v1.xsd | orders-v1.xsd import common-types-v1.xsd |
-| Nguy cơ hay gặp | Include tài liệu có targetNamespace khác | Khai báo namespace không khớp type QName hoặc đường dẫn gãy |
+| Namespace relationship | Document with same `targetNamespace`; can include a schema with no `targetNamespace` via chameleon mechanism | Used to reference a different namespace |
+| Key attributes | `schemaLocation` | `namespace` and `schemaLocation` (optional depending on spec/resolver capabilities) |
+| Example | `orders-v1.xsd` includes `orders-model-v1.xsd` | `orders-v1.xsd` imports `common-types-v1.xsd` |
+| Common pitfall | Including a document with a different `targetNamespace` | Import namespace mismatches type QName or broken path |
 
-**Sai cách dùng:**
+**Wrong usage:**
 
 ~~~xml
-<!-- Sai nếu common-types-v1.xsd có namespace urn:example:common:v1 -->
+<!-- Wrong if common-types-v1.xsd has namespace urn:example:common:v1 -->
 <xs:include schemaLocation="common-types-v1.xsd"/>
 ~~~
 
-**Đúng cách dùng:**
+**Correct usage:**
 
 ~~~xml
 <xs:import
@@ -208,13 +208,13 @@ Cả hai là khai báo của XML Schema, nhưng điều kiện áp dụng khác 
     schemaLocation="common-types-v1.xsd"/>
 ~~~
 
-schemaLocation là gợi ý vị trí để tìm schema, không thay thế việc kiểm tra namespace. Hai file cùng tên local type nhưng khác namespace vẫn là hai định nghĩa khác nhau. Ngược lại, nạp hai định nghĩa global type cùng QName vào một bộ schema có thể tạo lỗi trùng.
+`schemaLocation` is a hint for locating the schema, not a substitute for namespace checking. Two files with the same local type name in different namespaces remain two distinct definitions. Conversely, loading two global type definitions with the same QName into one schema set can cause a duplicate definition error.
 
-Đặc biệt, không được mặc định mọi file dưới cùng thư mục sẽ thuộc cùng namespace. Cần đọc targetNamespace và chuỗi import/include.
+In particular, never assume every file in the same directory shares the same namespace. Always inspect `targetNamespace` and the import/include chain.
 
-## 5. Công bố XSD đơn qua SimpleXsdSchema
+## 5. Publishing a Single XSD via `SimpleXsdSchema`
 
-Với Spring-WS, có thể tạo các bean XsdSchema trỏ đến file trong classpath:
+With Spring-WS, you can define `XsdSchema` beans pointing to classpath files:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -249,11 +249,11 @@ public class OrderSchemaConfig {
 }
 ~~~
 
-Các file resources phải được đóng gói trong artifact chạy, chứ không chỉ tồn tại ở thư mục nguồn của IDE. Spring sẽ quản lý vòng đời bean và có thể nạp tài nguyên schema theo cấu hình.
+Resource files must be packaged in the runnable artifact, not merely present in an IDE source folder. Spring manages bean lifecycle and loads schema resources per configuration.
 
-### 5.1. Vì sao đăng ký cả schema phụ thuộc?
+### 5.1. Why Register Dependent Schemas Too?
 
-Nếu MessageDispatcherServlet map vào /ws/* và tìm thấy các XsdSchema beans trong context, các URL phục vụ schema thường có dạng:
+If `MessageDispatcherServlet` maps to `/ws/*` and finds `XsdSchema` beans in the context, the URLs serving those schemas typically look like:
 
 ~~~text
 GET https://api.example.test/ws/orders-v1.xsd
@@ -261,7 +261,7 @@ GET https://api.example.test/ws/orders-model-v1.xsd
 GET https://api.example.test/ws/common-types-v1.xsd
 ~~~
 
-Trong orders-v1.xsd, các schemaLocation tương đối:
+Inside `orders-v1.xsd`, the relative `schemaLocation` attributes:
 
 ~~~xml
 <xs:include schemaLocation="orders-model-v1.xsd"/>
@@ -271,42 +271,42 @@ Trong orders-v1.xsd, các schemaLocation tương đối:
     schemaLocation="common-types-v1.xsd"/>
 ~~~
 
-được một client tải từ /ws/orders-v1.xsd giải tương đối thành /ws/orders-model-v1.xsd và /ws/common-types-v1.xsd. Cách đặt tên bean trùng basename trong ví dụ giúp liên kết URL tương đối nhất quán.
+are resolved by a client fetching `/ws/orders-v1.xsd` relatively to `/ws/orders-model-v1.xsd` and `/ws/common-types-v1.xsd`. Naming beans after their base filenames in the example keeps relative URL links consistent.
 
-URL chính xác phụ thuộc tên bean, servlet mapping, context path, proxy và quy tắc viết lại schema location. Đăng ký bean **không miễn kiểm thử HTTP**; muốn chắc chắn, phải thử tải từ máy client bên ngoài ứng dụng.
+Exact URLs depend on bean names, servlet mapping, context path, proxies, and schema location rewriting rules. Registering a bean **does not exempt you from HTTP testing**; to be certain, fetch them from a client machine outside the application.
 
-### 5.2. Namespace khác URL schema
+### 5.2. Namespace Differs from Schema URL
 
-Địa chỉ:
+The address:
 
 ~~~text
 https://api.example.test/ws/orders-v1.xsd
 ~~~
 
-chỉ vị trí có thể tải file. Còn namespace:
+indicates where the file can be downloaded. Meanwhile the namespace:
 
 ~~~text
 urn:example:orders:v1
 ~~~
 
-là định danh của QName. Di chuyển endpoint hoặc chuyển máy chủ cung cấp WSDL/XSD không bắt buộc đổi namespace. Nếu tự ý đổi targetNamespace, các client đã sinh JAXB binding trước đó có thể không còn nhận đúng phần tử.
+is the QName identifier. Moving endpoints or migrating the server hosting WSDL/XSD does not require changing namespaces. Arbitrarily changing `targetNamespace` can prevent clients that already generated JAXB bindings from recognizing elements.
 
-### 5.3. Có schema trên classpath nhưng trả HTTP 404
+### 5.3. Schema Exists on Classpath Yet Returns HTTP 404
 
-Khi GET /ws/orders-v1.xsd trả 404, kiểm tra theo thứ tự:
+When `GET /ws/orders-v1.xsd` returns 404, check in order:
 
-1. MessageDispatcherServlet đã được đăng ký chưa, và mapping có bao gồm /ws/* không?
-2. Bean có đúng tên orders-v1 và đúng kiểu XsdSchema không?
-3. Bean có nằm trong context mà servlet tìm kiếm không?
-4. Context path/proxy có thêm tiền tố đường dẫn khác không?
-5. Tài nguyên ClassPathResource có thực sự được đóng gói trong ứng dụng không?
-6. Cấu hình bảo mật có chặn GET đến các URL metadata không?
+1. Is `MessageDispatcherServlet` registered, and does its mapping include `/ws/*`?
+2. Does the bean have the exact name `orders-v1` and type `XsdSchema`?
+3. Does the bean live in the context searched by the servlet?
+4. Do context path/proxy settings add another path prefix?
+5. Was the `ClassPathResource` actually packaged into the application?
+6. Is security configuration blocking GET requests to metadata URLs?
 
-Không nên kết luận Spring-WS không hỗ trợ công bố XSD chỉ vì một đường dẫn thử thủ công chưa đúng.
+Do not conclude Spring-WS cannot publish XSDs merely because a manually tested path was wrong.
 
-## 6. Sinh WSDL động từ một XsdSchema
+## 6. Dynamically Generating WSDL from an `XsdSchema`
 
-Sau khi có schema gốc, bạn có thể tạo WSDL 1.1 với DefaultWsdl11Definition:
+Once you have the root schema, you can generate WSDL 1.1 with `DefaultWsdl11Definition`:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -336,7 +336,7 @@ public class OrderWsdlConfig {
 }
 ~~~
 
-Một cách cấu hình servlet trong ứng dụng Spring Boot tương thích:
+A compatible Spring Boot servlet configuration:
 
 ~~~java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -363,47 +363,47 @@ public class SoapServletConfig {
 }
 ~~~
 
-Với servlet trên và bean WSDL có tên orders, URL metadata điển hình là:
+With the servlet above and the WSDL bean named `orders`, the typical metadata URL is:
 
 ~~~text
 GET https://api.example.test/ws/orders.wsdl
 ~~~
 
-Tên bean quyết định phần tên URL tài liệu, còn setPortTypeName, setServiceName và setTargetNamespace xác định các tên quan trọng bên trong WSDL.
+The bean name determines the document URL name, while `setPortTypeName`, `setServiceName`, and `setTargetNamespace` determine key names inside the WSDL.
 
-### 6.1. DefaultWsdl11Definition suy luận operation từ đâu?
+### 6.1. Where Does `DefaultWsdl11Definition` Infer Operations From?
 
-Với hai global elements:
+With two global elements:
 
 ~~~text
 GetOrderRequest
 GetOrderResponse
 ~~~
 
-generator có thể suy ra operation GetOrder bằng cách bỏ các hậu tố Request và Response. Các hậu tố có thể được cấu hình phù hợp quy ước dự án.
+the generator can infer operation `GetOrder` by stripping `Request` and `Response` suffixes. Suffixes can be configured to match project conventions.
 
-Hệ quả:
+Consequences:
 
-- Thay tên GetOrderRequest thành FindOrderRequest có thể làm thay đổi operation xuất hiện trong WSDL.
-- Thêm global element có hậu tố Request/Response có thể tạo thêm operation ngoài ý định.
-- Method Java của @Endpoint không tự quyết định WSDL operation trong mô hình này.
-- Một file XSD chỉ chứa named complex types, không có global request/response elements, chưa đủ để suy luận các operation mong muốn.
+- Renaming `GetOrderRequest` to `FindOrderRequest` can change the operation appearing in WSDL.
+- Adding a global element with a `Request`/`Response` suffix can create an unintended operation.
+- Java methods on `@Endpoint` do not dictate WSDL operations in this model.
+- An XSD containing only named complex types without global request/response elements is insufficient to infer the desired operations.
 
-Vì vậy, sau khi sinh WSDL phải kiểm tra thực tế các thành phần wsdl:types, wsdl:message, wsdl:portType, wsdl:binding và wsdl:service. Đừng chỉ kiểm tra rằng GET URL WSDL trả HTTP 200.
+Therefore, after generating the WSDL, inspect the live `wsdl:types`, `wsdl:message`, `wsdl:portType`, `wsdl:binding`, and `wsdl:service` sections. Do not merely check that GET on the WSDL URL returns HTTP 200.
 
-### 6.2. WSDL động và WSDL tĩnh
+### 6.2. Dynamic WSDL vs. Static WSDL
 
-Nếu hợp đồng đã công bố cho nhiều đối tác và cần giữ từng operation, binding hoặc fault ổn định, có thể chọn WSDL đã chuẩn bị sẵn và công bố qua SimpleWsdl11Definition trong các phiên bản Spring-WS hỗ trợ.
+If the contract is already published to multiple partners and individual operations, bindings, or faults must stay stable, you can choose a pre-prepared WSDL and publish it via `SimpleWsdl11Definition` in supported Spring-WS versions.
 
-WSDL động thuận tiện khi hợp đồng XSD là nguồn sinh operation theo quy ước. WSDL tĩnh cho phép kiểm soát chi tiết hơn, nhưng phải quản lý tham chiếu XSD và bảo đảm runtime vẫn đáp ứng hợp đồng.
+Dynamic WSDL is convenient when XSD contracts serve as the source for convention-based operation generation. Static WSDL offers finer control, though you must manage XSD references and ensure the runtime still satisfies the contract.
 
-Cả hai cách đều đòi hỏi quy trình versioning. Không được thay đổi schema một cách tùy ý chỉ vì công cụ sinh WSDL tự động.
+Both approaches require versioning governance. Never modify schemas casually just because WSDL generation is automatic.
 
-## 7. Tập hợp nhiều schema với XsdSchemaCollection
+## 7. Grouping Multiple Schemas with `XsdSchemaCollection`
 
-Một XsdSchema trỏ đến một tài liệu XSD cụ thể. Khi dịch vụ có nhiều schema entrypoint, có thể dùng XsdSchemaCollection. Spring-WS/Spring XML cung cấp CommonsXsdSchemaCollection để tổng hợp nhiều tài liệu và xử lý inlining theo cấu hình.
+One `XsdSchema` points to a single concrete XSD document. When a service has multiple schema entrypoints, `XsdSchemaCollection` can be used. Spring-WS/Spring XML provides `CommonsXsdSchemaCollection` to aggregate multiple documents and handle inlining per configuration.
 
-Giả sử ngoài GetOrderRequest/GetOrderResponse, dịch vụ còn có CancelOrderRequest/CancelOrderResponse trong một file thứ tư: orders-commands-v1.xsd.
+Suppose besides `GetOrderRequest`/`GetOrderResponse`, the service also has `CancelOrderRequest`/`CancelOrderResponse` in a fourth file: `orders-commands-v1.xsd`.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -431,7 +431,7 @@ Giả sử ngoài GetOrderRequest/GetOrderResponse, dịch vụ còn có CancelO
 </xs:schema>
 ~~~
 
-File này thuộc cùng namespace orders, nhưng là một schema entrypoint độc lập cho nhóm operation khác. Muốn sinh WSDL từ cả hai nhóm, có thể đưa chúng vào collection:
+This file belongs to the same `orders` namespace, yet is an independent entrypoint schema for a different group of operations. To generate WSDL from both groups, place them in a collection:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -474,26 +474,26 @@ public class MultiSchemaWsdlConfig {
 }
 ~~~
 
-Các đoạn cấu hình một-schema và collection trên minh họa **hai lựa chọn triển khai**. Nếu chỉ cần một WSDL công khai, chọn phương án thích hợp và thống nhất tên bean; không cần phát hành nhiều bản WSDL cho cùng interface nếu đối tác không có nhu cầu.
+The single-schema and collection configs above illustrate **two deployment options**. If only one public WSDL is needed, pick the appropriate option and standardize the bean name; there is no need to publish multiple WSDLs for the same interface unless partners require it.
 
-### 7.1. Vai trò của setInline(true)
+### 7.1. Role of `setInline(true)`
 
-Khi collection được cấu hình inline, implementation cố gắng xử lý các tài liệu được tham chiếu để đưa nội dung schema cần thiết vào kết quả sử dụng collection, ví dụ trong phần wsdl:types. Điều này có thể giảm phụ thuộc vào việc client phải gửi thêm HTTP GET tới những XSD liên quan.
+When a collection is configured to inline, the implementation attempts to process referenced documents and embed required schema content into the output consuming the collection, such as inside `wsdl:types`. This can reduce reliance on clients making extra HTTP GET requests to related XSDs.
 
-Tuy nhiên:
+However:
 
-- Inlining **không biến hai target namespace khác nhau thành một namespace**.
-- WSDL kết quả có thể chứa nhiều khối xs:schema với targetNamespace khác nhau.
-- Không nên mặc định mọi xs:import, xs:include hoặc external reference đều được xử lý giống nhau trong mọi phiên bản thư viện.
-- Khả năng tải, compile và sinh client vẫn phải được xác minh bằng WSDL thực tế.
+- Inlining **does not merge two different target namespaces into one namespace**.
+- The resulting WSDL may contain multiple `xs:schema` blocks with different `targetNamespace` values.
+- Do not assume every `xs:import`, `xs:include`, or external reference behaves identically across all library versions.
+- Downloadability, compilation, and client generation must still be verified against the live WSDL.
 
-Nói cách khác, setInline(true) là một công cụ phục vụ **phân phối schema**, không phải cách sửa một hợp đồng có QName hoặc namespace sai.
+In other words, `setInline(true)` is a tool for **schema distribution**, not a way to fix a contract with wrong QNames or namespaces.
 
-### 7.2. Chọn schema entrypoint hợp lý
+### 7.2. Choosing Reasonable Schema Entrypoints
 
-Hai mô hình được dùng phổ biến:
+Two patterns are commonly used:
 
-**Mô hình A: Một schema gốc có phụ thuộc**
+**Pattern A: Single root schema with dependencies**
 
 ~~~text
 orders-v1.xsd
@@ -501,21 +501,21 @@ orders-v1.xsd
   +-- import common-types-v1.xsd
 ~~~
 
-Nếu tất cả root message của dịch vụ được mô tả từ orders-v1.xsd, một XsdSchema có thể đủ cho quá trình định nghĩa WSDL, với điều kiện những dependency được resolver xử lý đúng.
+If all root messages of the service are described starting from `orders-v1.xsd`, a single `XsdSchema` may suffice for WSDL definition, provided dependencies are handled properly by the resolver.
 
-**Mô hình B: Nhiều schema gốc cho nhiều nhóm message**
+**Pattern B: Multiple root schemas for multiple message groups**
 
 ~~~text
 orders-v1.xsd             -> GetOrderRequest / GetOrderResponse
 orders-commands-v1.xsd    -> CancelOrderRequest / CancelOrderResponse
-common-types-v1.xsd       -> Common types được import
+common-types-v1.xsd       -> Common types imported
 ~~~
 
-Nếu không có một root schema tổng hợp, collection giúp generator xem xét nhiều entrypoint. Không nên liệt kê lặp lại cả một schema gốc và từng file đã được include vào nó nếu điều đó khiến định nghĩa global bị nạp trùng. Hãy xác định rõ file nào là entrypoint, file nào chỉ có nhiệm vụ chứa kiểu dùng chung.
+Without a single umbrella root schema, a collection lets the generator inspect multiple entrypoints. Avoid listing both a root schema and every file already included by it if doing so loads global definitions twice. Clearly distinguish which files are entrypoints and which exist solely to hold shared types.
 
-### 7.3. Có nên gộp mọi miền nghiệp vụ vào một WSDL?
+### 7.3. Should Every Business Domain Be Merged into One WSDL?
 
-Chưa chắc. Một tổ chức có thể có namespace:
+Not necessarily. An organization may have namespaces:
 
 ~~~text
 urn:example:orders:v1
@@ -523,13 +523,13 @@ urn:example:billing:v1
 urn:example:customers:v1
 ~~~
 
-Chúng có thể chia sẻ một schema common nhưng vẫn cần vòng đời, quyền truy cập và versioning riêng. Collection giải quyết vấn đề tổ chức schema, không tự xác định ranh giới service. Việc gộp quá nhiều operation vào một WSDL có thể làm tăng ảnh hưởng khi một nhóm thay đổi schema.
+They may share a common schema yet still need separate lifecycles, access permissions, and versioning. A collection solves schema aggregation, not service boundaries. Packing too many operations into one WSDL can widen the blast radius when one team updates a schema.
 
-## 8. Công bố metadata không đồng nghĩa với schema validation
+## 8. Publishing Metadata Is Not Schema Validation
 
-Đăng ký XsdSchema và công bố WSDL/XSD là một phần của contract-first. Để kiểm tra các request SOAP nhận vào có đúng schema hay không, cần cấu hình ranh giới validation.
+Registering `XsdSchema` and publishing WSDL/XSD is only part of contract-first. To verify incoming SOAP requests comply with the schema, configure a validation boundary.
 
-Ví dụ một PayloadValidatingInterceptor:
+Example of a `PayloadValidatingInterceptor`:
 
 ~~~java
 import java.util.List;
@@ -569,45 +569,45 @@ public class SoapValidationConfig implements WsConfigurer {
 }
 ~~~
 
-Ví dụ giả định root schema có đủ message request/response, các import/include được phân giải và ứng dụng có phiên bản Spring-WS tương thích. Với nhiều entrypoint, cần cấu hình validator theo tập schema hoặc cơ chế validation mà version Spring-WS đang dùng hỗ trợ. Không suy ra validator nhận đủ mọi schema chỉ vì WSDL generator làm được.
+The example assumes the root schema covers all request/response messages, imports/includes resolve, and the app uses a compatible Spring-WS version. With multiple entrypoints, configure the validator with a schema collection or validation mechanism supported by your Spring-WS version. Do not assume the validator receives every schema just because the WSDL generator does.
 
-XSD validation phát hiện thiếu field bắt buộc, sai thứ tự, sai datatype, namespace và facet. Nhưng nó không thể tự quyết định orderId có tồn tại trong database, người gọi có quyền xem đơn hàng, hoặc chữ ký WS-Security có đáng tin không. Các điều kiện đó cần nghiệp vụ, interceptor bảo mật và SOAP Fault được thiết kế riêng.
+XSD validation catches missing required fields, wrong element ordering, wrong datatypes, namespaces, and facets. Yet it cannot decide whether `orderId` exists in the database, whether the caller is authorized to view the order, or whether the WS-Security signature is trustworthy. Those checks require dedicated business logic, security interceptors, and SOAP Fault handling.
 
-## 9. Vấn đề URL và reverse proxy
+## 9. URLs and Reverse Proxy Issues
 
-Một ứng dụng Spring-WS có thể chạy nội bộ tại:
+A Spring-WS application might run internally at:
 
 ~~~text
 http://orders-service:8080/ws/orders.wsdl
 ~~~
 
-và được công bố cho đối tác qua:
+and be published to partners via:
 
 ~~~text
 https://soap.example.com/integration/ws/orders.wsdl
 ~~~
 
-Nếu WSDL trả soap:address nội bộ, hoặc schemaLocation trỏ tới hostname mà client ngoài hệ thống không truy cập được, quá trình tích hợp sẽ thất bại.
+If the WSDL returns an internal `soap:address`, or `schemaLocation` points to a hostname unreachable by external clients, integration will fail.
 
-Thiết lập transformWsdlLocations(true) giúp Spring-WS viết lại địa chỉ SOAP service trong WSDL dựa trên request. Nhưng với hệ thống dùng reverse proxy, vẫn cần cấu hình forwarded headers đáng tin cậy và bảo đảm scheme, host, port, context path được nhận diện đúng.
+Setting `transformWsdlLocations(true)` lets Spring-WS rewrite SOAP service addresses in the WSDL based on the request. However, behind a reverse proxy, you still need trusted forwarded headers and verification that scheme, host, port, and context path are recognized accurately.
 
-Điều cần kiểm tra độc lập:
+Items to verify independently:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| WSDL URL | Client ngoài hệ thống có tải được orders.wsdl không? |
-| soap:address | Địa chỉ trong WSDL có đúng URL SOAP public không? |
-| xs:import / xs:include | Các đường dẫn schemaLocation có phân giải từ URL public không? |
-| HTTPS/proxy | Có bị đưa về HTTP hoặc hostname nội bộ không? |
-| Bảo mật | GET .wsdl và .xsd có bị chặn hoặc redirect sang trang HTML không? |
+| WSDL URL | Can external clients download `orders.wsdl`? |
+| `soap:address` | Does the address in WSDL match the public SOAP URL? |
+| `xs:import` / `xs:include` | Do `schemaLocation` paths resolve from the public URL? |
+| HTTPS/proxy | Does it revert to HTTP or an internal hostname? |
+| Security | Are GET `.wsdl` and `.xsd` blocked or redirected to an HTML page? |
 
-Một số phiên bản Spring-WS có tùy chọn viết lại schema location riêng. Hành vi thực tế phụ thuộc phiên bản và cấu hình. **transformWsdlLocations không phải cam kết rằng mọi import/include trong XML Schema cũng được sửa đúng**.
+Some Spring-WS versions have dedicated options for rewriting schema locations. Actual behavior depends on version and configuration. **`transformWsdlLocations` is not a guarantee that every import/include inside XML Schemas is also rewritten properly**.
 
-## 10. Kiểm thử công bố toàn bộ chuỗi tài liệu
+## 10. Testing Publication of the Entire Document Chain
 
-### 10.1. Tải metadata qua HTTP
+### 10.1. Fetching Metadata Over HTTP
 
-Ví dụ lệnh kiểm tra từ máy client bên ngoài (chỉ là ví dụ, không phải lệnh đã chạy):
+Example verification commands from an external client machine (illustrative examples, not executed commands):
 
 ~~~bash
 curl -i "https://api.example.test/ws/orders.wsdl"
@@ -616,23 +616,23 @@ curl -i "https://api.example.test/ws/orders-model-v1.xsd"
 curl -i "https://api.example.test/ws/common-types-v1.xsd"
 ~~~
 
-Chỉ HTTP 200 chưa đủ. Body phải thực sự là WSDL/XSD, không phải HTML của login page, proxy lỗi hay trang mặc định. Đối chiếu targetNamespace và tên schema thực sự nhận được.
+HTTP 200 alone is not enough. Bodies must actually be WSDL/XSD, not a login HTML page, proxy error, or default landing page. Check `targetNamespace` and the actual schema names received.
 
-### 10.2. Compile toàn bộ XML Schema
+### 10.2. Compiling the Entire XML Schema
 
-Một XSD có thể là XML well-formed nhưng vẫn không phải schema hợp lệ. Hãy dùng schema-aware compiler để nạp entrypoint và theo toàn bộ import/include. Kiểm tra:
+An XSD can be well-formed XML yet still be an invalid schema. Use a schema-aware compiler to load the entrypoint and follow all imports/includes. Verify:
 
-- Namespace import khớp với targetNamespace tài liệu được tải.
-- Tất cả global elements/types được tham chiếu có tồn tại.
-- Không có khai báo global trùng QName.
-- Các type, sequence, occurrence và facet hợp lệ theo XSD.
-- Đường dẫn import/include không cần truy cập vào máy cá nhân của người phát triển.
+- Import namespaces match the `targetNamespace` of fetched documents.
+- All referenced global elements/types exist.
+- No duplicate global QName declarations exist.
+- Types, sequences, occurrences, and facets are valid XSD.
+- Import/include paths do not depend on accessing a developer's personal machine.
 
-Nếu schema dùng các URL bên ngoài, nên có resolver theo danh sách nguồn đáng tin hoặc bản XSD cục bộ phù hợp; không cho parser tùy ý truy cập mạng khi xử lý đầu vào không tin cậy.
+If schemas use external URLs, use a resolver with an allowlist of trusted sources or local XSD copies; do not let parsers make arbitrary network requests when processing untrusted inputs.
 
-### 10.3. Đọc WSDL đã sinh thay vì đoán
+### 10.3. Inspect the Generated WSDL Instead of Guessing
 
-Kiểm tra WSDL thực tế có các thành phần:
+Verify the live WSDL contains:
 
 ~~~xml
 <wsdl:types>...</wsdl:types>
@@ -642,105 +642,104 @@ Kiểm tra WSDL thực tế có các thành phần:
 <wsdl:service>...</wsdl:service>
 ~~~
 
-Với trường hợp một schema, kỳ vọng operation GetOrder được sinh từ GetOrderRequest/GetOrderResponse. Với collection, nếu cần cả operation CancelOrder thì phải xác nhận thực tế nó xuất hiện trong WSDL. Cũng kiểm tra binding SOAP 1.1 hay SOAP 1.2, SOAPAction/action và endpoint location phù hợp cấu hình runtime.
+In the single-schema case, expect operation `GetOrder` to be generated from `GetOrderRequest`/`GetOrderResponse`. With a collection, if `CancelOrder` is also needed, confirm it actually appears in the live WSDL. Also verify SOAP 1.1 vs. SOAP 1.2 binding, SOAPAction/action, and endpoint location match runtime configuration.
 
-### 10.4. Sinh SOAP client độc lập
+### 10.4. Generating an Independent SOAP Client
 
-Đây là kiểm thử có giá trị cao nhất cho công bố contract:
+This is the highest-value test for contract publication:
 
-1. Tải WSDL từ URL mà đối tác sẽ dùng, không lấy XSD trực tiếp từ classpath server.
-2. Để công cụ sinh client tự tìm, tải và compile các XSD phụ thuộc.
-3. Sinh binding JAXB/JAX-WS hoặc client .NET/ESB đại diện.
-4. Gửi request có ord:meta và com:requestId, nhận response chứa ord:OrderSummaryType.
-5. Gửi request sai schema và xác nhận lỗi SOAP Fault phù hợp.
-6. Lặp lại qua domain HTTPS, proxy và quyền truy cập đúng như triển khai thực.
+1. Fetch the WSDL from the exact URL partners will use, without pulling XSDs directly from the server classpath.
+2. Let the client generator discover, download, and compile dependent XSDs.
+3. Generate JAXB/JAX-WS bindings or a representative .NET/ESB client.
+4. Send a request containing `ord:meta` and `com:requestId`, and receive a response containing `ord:OrderSummaryType`.
+5. Send a schema-invalid request and verify the appropriate SOAP Fault.
+6. Repeat through the real HTTPS domain, proxy, and access permissions as deployed.
 
-Nếu client mới chỉ sinh được code khi dùng đường dẫn XSD local của nhà phát triển, công bố contract chưa đạt yêu cầu.
+If a client can only generate code using local XSD paths on a developer's machine, contract publication is incomplete.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| GET /ws/orders.wsdl trả 404 | Bean WSDL hoặc servlet mapping không đúng | Tên bean orders, context, mapping |
-| WSDL tải được nhưng XSD 404 | Schema phụ thuộc chưa được công bố hoặc schemaLocation sai | Resolve từng xs:include/xs:import từ URL WSDL |
-| Không tìm thấy com:RequestMetaType | Namespace import, prefix hoặc location không khớp | targetNamespace common, import namespace |
-| XML Schema báo duplicate type | Cùng global QName bị nạp/định nghĩa nhiều lần | Danh sách entrypoint và đồ thị include |
-| WSDL thiếu operation CancelOrder | Chưa thêm schema command vào collection | setSchemaCollection, tên global elements |
-| WSDL sinh operation ngoài ý muốn | Global element mang hậu tố Request/Response | Quy ước tên và cấu hình generator |
-| soap:address trỏ vào máy nội bộ | Location URI hoặc proxy headers chưa đúng | transformWsdlLocations, forwarded headers |
-| SOAP request bị từ chối dù tải WSDL thành công | SOAP version hoặc payload QName không khớp | Content-Type, Envelope namespace, @PayloadRoot |
-| Payload sai XSD vẫn tới service | Chưa bật hoặc thiếu schema validation | PayloadValidatingInterceptor, resolver |
-| Client cũ hỏng sau deploy | WSDL/XSD đã đổi phá vỡ tương thích | Diff hợp đồng, fixtures và client cũ |
+| `GET /ws/orders.wsdl` returns 404 | Wrong WSDL bean or servlet mapping | Bean name `orders`, context, mapping |
+| WSDL loads but XSD returns 404 | Dependent schema not published or wrong `schemaLocation` | Resolve every `xs:include`/`xs:import` from WSDL URL |
+| Cannot find `com:RequestMetaType` | Import namespace, prefix, or location mismatch | Common `targetNamespace`, import namespace |
+| XML Schema reports duplicate type | Same global QName loaded/defined multiple times | Entrypoint list and include graph |
+| WSDL missing `CancelOrder` operation | Command schema not added to collection | `setSchemaCollection`, global element names |
+| WSDL generates unintended operation | Global element carries `Request`/`Response` suffix | Naming conventions and generator config |
+| `soap:address` points to internal host | Wrong location URI or proxy headers | `transformWsdlLocations`, forwarded headers |
+| SOAP request rejected despite valid WSDL download | SOAP version or payload QName mismatch | `Content-Type`, Envelope namespace, `@PayloadRoot` |
+| XSD-invalid payload still reaches service | Schema validation disabled or missing | `PayloadValidatingInterceptor`, resolver |
+| Existing clients break after deployment | WSDL/XSD changed breaking compatibility | Diff contract, fixtures, and older clients |
 
-### 11.1. Cẩn thận với khai báo trùng
+### 11.1. Watch Out for Duplicate Declarations
 
-Khi hai XSD cùng namespace cùng định nghĩa global element GetOrderRequest, không thể cho rằng collection tự chọn một trong hai. Đây thường là mâu thuẫn hợp đồng cần giải quyết từ nguồn. Tách mỗi type/element theo nơi sở hữu rõ ràng và loại bỏ khai báo thừa.
+When two XSDs in the same namespace both define global element `GetOrderRequest`, do not assume a collection automatically picks one. This is usually a contract conflict that must be resolved at the source. Separate ownership for each type/element and remove redundant declarations.
 
-### 11.2. Cẩn thận với đường dẫn local
+### 11.2. Watch Out for Local Paths
 
-Ví dụ schemaLocation chỉ đến ổ đĩa Windows, localhost hoặc máy CI nội bộ có thể hoạt động trong một môi trường rồi làm đối tác không nạp được. Hãy giữ tham chiếu tương đối có thể phục vụ qua HTTP hoặc dùng cơ chế inlining được kiểm chứng.
+For example, a `schemaLocation` pointing to a Windows drive letter, localhost, or an internal CI host may work in one environment and then fail for partners. Keep relative references servable over HTTP or use verified inlining.
 
-### 11.3. Đừng thay namespace chỉ vì đổi host
+### 11.3. Never Change Namespaces Just Because Hosts Changed
 
-Namespace URI và URL của schema có nhiệm vụ khác nhau. Đổi host công bố metadata không bắt buộc đổi QName XML. Thay namespace là thay đổi hợp đồng mà client JAXB và endpoint Spring-WS có thể nhận thấy, dù payload có các trường giống hệt.
+Namespace URIs and schema URLs have different jobs. Changing the metadata host does not require changing XML QNames. Changing a namespace is a contract change that JAXB clients and Spring-WS endpoints notice, even when payload fields look identical.
 
-## 12. Quản trị phiên bản và bảo mật
+## 12. Versioning and Security Governance
 
-Với hợp đồng SOAP dùng trong doanh nghiệp, cần giữ lại một bản WSDL/XSD đã công bố và chạy kiểm thử so sánh trước khi thay đổi. Đặc biệt thận trọng khi:
+For enterprise SOAP contracts, retain snapshots of published WSDLs/XSDs and run comparison tests before making changes. Be especially careful when:
 
-- Đổi targetNamespace hay tên global request/response element.
-- Đổi cấu trúc kiểu XSD, số lần xuất hiện và facet validation.
-- Thêm field optional vào response mà client cũ kiểm tra chặt.
-- Đổi tên operation do quy ước sinh WSDL tự động.
-- Đổi SOAPAction, SOAP version hoặc binding.
-- Thay schemaLocation khiến generated client không giải được phụ thuộc.
+- Changing `targetNamespace` or global request/response element names.
+- Changing XSD type structures, occurrences, or validation facets.
+- Adding optional fields to responses that strict existing clients validate.
+- Changing operation names due to automatic WSDL generation conventions.
+- Changing SOAPAction, SOAP version, or bindings.
+- Changing `schemaLocation` in ways that prevent generated clients from resolving dependencies.
 
-Một thay đổi phá vỡ tương thích nên được quản lý bằng chiến lược contract version, có thể cung cấp phiên bản v1 và v2 song song khi cần. Với thay đổi chỉ ở code Java hoặc database, cố gắng giữ QName và hành vi SOAP tương thích với client hiện có.
+Breaking changes should be governed by a contract versioning strategy, potentially serving `v1` and `v2` in parallel when needed. For changes confined to Java code or databases, keep QNames and SOAP behavior compatible with existing clients.
 
-Ngoài ra, WSDL/XSD có thể lộ tên operation và dữ liệu giao dịch. Tùy chính sách tổ chức, metadata có thể được phân phối cho đối tác được phép thay vì để công khai không giới hạn. Khi compile schema, hạn chế truy cập external entities và external schema không đáng tin. Kiểm tra WS-Security, chứng chỉ, chữ ký và quyền truy cập là trách nhiệm khác với schema validation.
+Additionally, WSDLs/XSDs can expose operation names and transaction data structures. Depending on organizational policy, metadata may be distributed to authorized partners rather than left unrestricted publicly. When compiling schemas, restrict external entities and untrusted external schemas. Checking WS-Security, certificates, signatures, and authorization are distinct responsibilities from schema validation.
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Thiết kế dịch vụ OrderService với hai thao tác GetOrder và CancelOrder, trong đó cả hai dùng dữ liệu chung RequestMetaType thuộc namespace common.
+Design `OrderService` with two operations `GetOrder` and `CancelOrder`, where both use shared data `RequestMetaType` in the `common` namespace.
 
-Các bước thực hành:
+Practice steps:
 
-1. Tạo orders-model-v1.xsd trong namespace orders với OrderSummaryType.
-2. Tạo common-types-v1.xsd trong namespace common với RequestMetaType.
-3. Tạo orders-v1.xsd có GetOrderRequest/GetOrderResponse, include model và import common.
-4. Tạo orders-commands-v1.xsd có CancelOrderRequest/CancelOrderResponse.
-5. Đăng ký XsdSchema beans để đối tác tải được schema phụ thuộc theo đường dẫn tương đối.
-6. Dùng CommonsXsdSchemaCollection cho các schema entrypoint nếu muốn sinh một WSDL chứa cả hai nhóm operation.
-7. Công bố WSDL qua DefaultWsdl11Definition; kiểm tra operation, binding, QName, SOAP address.
-8. Từ máy client, tải WSDL, resolve tất cả XSD, compile và sinh client độc lập.
-9. Gửi một SOAP request hợp lệ và một request thiếu orderId, kiểm tra behavior của endpoint và Fault.
-10. Chạy lại sau reverse proxy để bảo đảm URL/schemaLocation vẫn đúng.
+1. Create `orders-model-v1.xsd` in the `orders` namespace with `OrderSummaryType`.
+2. Create `common-types-v1.xsd` in the `common` namespace with `RequestMetaType`.
+3. Create `orders-v1.xsd` containing `GetOrderRequest`/`GetOrderResponse`, including model and importing common.
+4. Create `orders-commands-v1.xsd` containing `CancelOrderRequest`/`CancelOrderResponse`.
+5. Register `XsdSchema` beans so partners can fetch dependent schemas via relative paths.
+6. Use `CommonsXsdSchemaCollection` for the entrypoint schemas if generating a single WSDL containing both operation groups.
+7. Publish the WSDL via `DefaultWsdl11Definition`; verify operations, bindings, QNames, and SOAP address.
+8. From a client machine, download the WSDL, resolve all XSDs, compile, and generate an independent client.
+9. Send one valid SOAP request and one request missing `orderId`; inspect endpoint behavior and Faults.
+10. Re-run behind a reverse proxy to confirm URLs and `schemaLocation` remain right.
 
-**Tiêu chí hoàn thành:** Client không cần truy cập classpath server vẫn tải được mọi tài liệu; WSDL chứa đúng các operation được yêu cầu; các schema compile thành công; runtime nhận đúng payload và xử lý lỗi hợp đồng.
+**Completion criteria:** Clients can download all documents without accessing the server classpath; the WSDL contains all required operations; schemas compile cleanly; runtime accepts valid payloads and handles contract errors properly.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] Đã xác định schema entrypoint, dependency và namespace sở hữu mỗi type.
-- [ ] xs:include dùng cho cùng namespace; xs:import dùng cho namespace khác.
-- [ ] XsdSchema beans tồn tại trong context của MessageDispatcherServlet.
-- [ ] WSDL bean được công bố dưới URL đúng tên và đúng servlet mapping.
-- [ ] Mọi xs:include/xs:import có thể được client ngoài hệ thống phân giải hoặc được inline đúng.
-- [ ] Không có global QName trùng hoặc tham chiếu tới type không tồn tại.
-- [ ] DefaultWsdl11Definition nhận đúng XsdSchema hoặc XsdSchemaCollection.
-- [ ] Operation, SOAP version, binding, action và địa chỉ endpoint trong WSDL khớp runtime.
-- [ ] Reverse proxy không làm hỏng schemaLocation và không lộ hostname nội bộ.
-- [ ] Đã kiểm tra XML Schema validation của request/response riêng với công bố metadata.
-- [ ] Đã kiểm thử sinh client thực tế và so sánh với hợp đồng đã phát hành.
-- [ ] Chính sách truy cập metadata và parser/XML security phù hợp môi trường tích hợp.
+- [ ] Schema entrypoints, dependencies, and owning namespaces for each type are defined.
+- [ ] `xs:include` is used for the same namespace; `xs:import` is used for different namespaces.
+- [ ] `XsdSchema` beans exist in `MessageDispatcherServlet`'s context.
+- [ ] The WSDL bean is published under the right URL name and servlet mapping.
+- [ ] All `xs:include`/`xs:import` references resolve from external clients or are properly inlined.
+- [ ] No duplicate global QNames or references to non-existent types exist.
+- [ ] `DefaultWsdl11Definition` receives the right `XsdSchema` or `XsdSchemaCollection`.
+- [ ] Operations, SOAP version, binding, actions, and endpoint address in WSDL match runtime.
+- [ ] Reverse proxy does not break `schemaLocation` or leak internal hostnames.
+- [ ] Request/response XML Schema validation is tested separately from metadata publication.
+- [ ] Real client generation was tested and compared against the published contract.
+- [ ] Metadata access policy and parser/XML security match the integration environment.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **XsdSchema đại diện một XML Schema; XsdSchemaCollection tổ chức nhiều schema** để các thành phần Spring-WS khác dùng.
-- **MessageDispatcherServlet giúp phục vụ tài liệu metadata**, còn **DefaultWsdl11Definition dùng XSD sinh WSDL** theo quy ước tên.
-- **xs:include không giống xs:import**: khác biệt chủ yếu là quan hệ targetNamespace.
-- **Schema trên classpath chưa đủ**: client ngoài hệ thống phải thực sự tải được WSDL và tất cả tài liệu phụ thuộc.
-- **Inlining không thay namespace và không tự sửa schema sai**; kiểm thử bản WSDL được công bố là bước bắt buộc.
-- **Công bố metadata, xác thực payload và bảo mật SOAP là các trách nhiệm tách biệt**; phối hợp đúng giúp dịch vụ contract-first ổn định khi nhiều hệ thống cùng tích hợp.
+- **`XsdSchema` represents one XML Schema; `XsdSchemaCollection` organizes multiple schemas** for other Spring-WS components to consume.
+- **`MessageDispatcherServlet` helps serve metadata documents**, while **`DefaultWsdl11Definition` uses XSD to generate WSDL** via naming conventions.
+- **`xs:include` is not the same as `xs:import`**: the core difference is the `targetNamespace` relationship.
+- **Schemas on the classpath are not enough**: external clients must actually be able to download the WSDL and all dependent documents.
+- **Inlining does not alter namespaces and does not auto-fix broken schemas**; testing the live published WSDL is mandatory.
+- **Metadata publication, payload validation, and SOAP security are separate responsibilities**; coordinating them properly keeps contract-first services stable across multi-system integrations.
 
-**Câu hỏi tự kiểm tra:** Một đối tác tải được orders.wsdl nhưng khi sinh client báo không tìm thấy com:RequestMetaType. Trong orders-v1.xsd có xs:import tới common-types-v1.xsd. Bạn cần kiểm tra những namespace, schemaLocation, XsdSchema bean và URL nào? Khi nào nên công bố riêng common-types-v1.xsd, và khi nào nên dùng XsdSchemaCollection với inlining?
-
+**Self-check question:** A partner downloads `orders.wsdl`, yet client generation fails with `com:RequestMetaType` not found. `orders-v1.xsd` has an `xs:import` pointing to `common-types-v1.xsd`. Which namespaces, `schemaLocation` attributes, `XsdSchema` beans, and URLs do you need to check? When should you publish `common-types-v1.xsd` separately, and when should you use `XsdSchemaCollection` with inlining?

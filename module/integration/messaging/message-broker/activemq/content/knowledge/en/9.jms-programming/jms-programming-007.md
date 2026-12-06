@@ -1,12 +1,12 @@
-# MessageListener và xử lý nhận bất đồng bộ
+# MessageListener and Asynchronous Receiving
 
-> **Chương:** Lập trình JMS  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — giao tiếp bất đồng bộ qua Apache ActiveMQ Classic và Artemis, queue/topic/routing, Java/JMS, acknowledgment, transaction, redelivery, dead-letter queue (DLQ), bảo mật và vận hành broker đáng tin cậy.  
-> **Phạm vi bài:** Thiết kế **JMS MessageListener** cho việc nhận thông điệp bất đồng bộ; chú trọng vòng đời, luồng thực thi, commit/rollback, lỗi và bảo đảm xử lý. Mã chạy minh họa **Artemis 2.40.0 + Jakarta Messaging 3.1**. Với ActiveMQ Classic 5.x, cần dùng bộ client tương ứng với namespace `javax.jms`.
+> **Chapter:** JMS Programming  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — asynchronous communication via Apache ActiveMQ Classic and Artemis, queues/topics/routing, Java/JMS, acknowledgment, transactions, redelivery, dead-letter queues (DLQ), security, and reliable broker operations.  
+> **Lesson scope:** Designing a **JMS MessageListener** for asynchronous message reception; focusing on lifecycle, execution threads, commit/rollback, errors, and processing guarantees. Runnable code illustrates **Artemis 2.40.0 + Jakarta Messaging 3.1**. For ActiveMQ Classic 5.x, use the matching client artifacts with the `javax.jms` namespace.
 
-## 1. Vì sao cần MessageListener?
+## 1. Why use MessageListener?
 
-Một worker nhận lệnh `shipping.create` từ queue. Worker không cần chủ động liên tục gọi `receive()`; khi có message, thư viện JMS gọi phương thức `onMessage(Message message)` do ứng dụng đăng ký. Từ góc nhìn người lập trình, đây là **nhận bất đồng bộ theo callback**.
+A worker receives `shipping.create` commands from a queue. Instead of continuously polling `receive()`, whenever a message arrives the JMS library invokes an application-registered `onMessage(Message message)` method. From a developer's perspective, this is **callback-based asynchronous receiving**.
 
 ~~~mermaid
 sequenceDiagram
@@ -17,34 +17,34 @@ sequenceDiagram
     participant D as Business database
 
     P->>B: send shipping.create(eventId)
-    B->>S: deliver message qua consumer
+    B->>S: deliver message via consumer
     S->>L: onMessage(message)
-    L->>D: cập nhật nghiệp vụ, commit DB
-    D-->>L: thành công
+    L->>D: update business state, commit DB
+    D-->>L: success
     L->>S: commit JMS transaction
     S-->>B: ACK/commit
-    Note over L,B: Nếu lỗi trước ACK commit, message có thể được giao lại
+    Note over L,B: If failure occurs before ACK commit, message may be redelivered
 ~~~
 
-Điểm then chốt không phải cú pháp lambda, mà là **ai sở hữu luồng xử lý**, **khi nào broker coi message đã được tiêu thụ**, và **nếu callback lỗi thì thông điệp đi đâu**.
+The crux is not lambda syntax, but **who owns the processing thread**, **when the broker considers a message consumed**, and **where the message goes if the callback fails**.
 
-### So sánh nhận đồng bộ và bất đồng bộ
+### Comparing synchronous and asynchronous receiving
 
-| Tiêu chí | `consumer.receive(timeout)` | `consumer.setMessageListener(listener)` |
+| Criterion | `consumer.receive(timeout)` | `consumer.setMessageListener(listener)` |
 |---|---|---|
-| Ai chủ động nhận? | Luồng ứng dụng gọi `receive` | JMS provider gọi `onMessage` khi có message |
-| Mô hình điều khiển | Vòng lặp/long polling do ứng dụng xây | Callback do provider dispatch |
-| Khi queue rỗng | Luồng `receive` chờ tới message hoặc timeout | Không có callback cho tới khi có delivery |
-| Vòng đời | Ứng dụng kiểm soát vòng lặp nhận | Cần giữ `Connection`/`Session`/`MessageConsumer` sống |
-| Xử lý lỗi | `try/catch` quanh một lượt `receive` và xử lý | `try/catch` **bên trong** callback; cần rollback/recovery rõ ràng |
-| Đồng thời | Ứng dụng tự cấp luồng/session | Mỗi JMS Session tuần tự dispatch listener; muốn song song cần thêm session/consumer |
-| Phù hợp | Job chạy theo đợt, kiểm thử, xử lý với timeout chủ động | Worker chạy liên tục, luồng sự kiện, dịch vụ tiêu thụ nền |
+| Who initiates reception? | Application thread calls `receive` | JMS provider invokes `onMessage` when a message arrives |
+| Control model | Application-built polling/long-polling loop | Provider-dispatched callback |
+| When queue is empty | `receive` thread blocks until message or timeout | No callback invoked until a delivery occurs |
+| Lifecycle | Application controls the receive loop | Must keep `Connection`/`Session`/`MessageConsumer` alive |
+| Error handling | `try/catch` around each `receive` + processing turn | `try/catch` **inside** callback; needs explicit rollback/recovery |
+| Concurrency | Application allocates threads/sessions | Each JMS Session dispatches listener serially; parallelism needs more sessions/consumers |
+| Best suited for | Batch jobs, tests, processing with active timeouts | Long-running workers, event streams, background consumer services |
 
-Cả hai cách đều dùng **JMS consumer** và chịu chính sách routing, transaction, redelivery, DLQ của broker. **Asynchronous callback không đồng nghĩa xử lý song song, không tự bảo đảm đúng một lần, cũng không thay thế thiết kế dữ liệu nghiệp vụ.**
+Both approaches use a **JMS consumer** and are subject to broker routing, transaction, redelivery, and DLQ policies. **Asynchronous callbacks do not mean parallel processing, do not guarantee exactly-once delivery, and do not replace business data design.**
 
-## 2. Lifecycle chính xác của một JMS listener
+## 2. Exact lifecycle of a JMS listener
 
-Các bước khởi tạo một listener theo API JMS truyền thống:
+Steps to initialize a listener in the traditional JMS API:
 
 ~~~text
 ConnectionFactory
@@ -59,97 +59,97 @@ createSession(transacted, acknowledgeMode)
 createConsumer(queue | topic, optionalSelector)
        |
        v
-setMessageListener(listener)  ---> đăng ký callback
+setMessageListener(listener)  ---> register callback
        |
        v
-connection.start()            ---> cho phép bắt đầu message delivery
+connection.start()            ---> allow message delivery to begin
        |
        v
 provider thread --> onMessage(message) --> ACK/commit/rollback
        |
        v
-connection.stop()             ---> tạm ngừng delivery, đợi callback đang chạy
+connection.stop()             ---> pause delivery, wait for running callbacks
        |
        v
-close consumer/session/connection từ luồng quản lý
+close consumer/session/connection from management thread
 ~~~
 
-### 2.1. `setMessageListener()` chưa đủ để nhận message
+### 2.1. `setMessageListener()` alone is not enough to receive messages
 
-`MessageConsumer.setMessageListener(MessageListener)` chỉ gắn handler; **`Connection.start()`** mới cho phép việc delivery bắt đầu. Một consumer đã được tạo nhưng connection chưa start có thể đứng im dù queue đang có message.
+`MessageConsumer.setMessageListener(MessageListener)` only attaches the handler; **`Connection.start()`** is what enables delivery to begin. A created consumer on an unstarted connection sits idle even when the queue holds messages.
 
-Nên gắn listener **trước khi start connection**. Nếu start trước rồi mới đăng ký listener, ứng dụng khó xác định thời điểm nhận bắt đầu, nhất là khi có nhiều consumer trong cùng connection.
+Attach the listener **before starting the connection**. Starting first and registering the listener afterward makes it hard to know when reception starts, especially with multiple consumers on the same connection.
 
-Với **JMS 2.0/3.1 `JMSContext`**, cơ chế auto-start được bật mặc định trong nhiều cách sử dụng JMS simplified API. Đừng áp dụng máy móc quy tắc `Connection.start()` của classic API lên mọi cách tạo `JMSContext`. Trong bài ta chủ động dùng `Connection` / `Session` để kiểm soát thứ tự.
+With **JMS 2.0/3.1 `JMSContext`**, auto-start is enabled by default in many simplified API patterns. Do not mechanically apply the classic `Connection.start()` rule to every `JMSContext` usage. In this lesson we intentionally use `Connection` / `Session` to control the exact order.
 
-### 2.2. Ai gọi `onMessage()`?
+### 2.2. Who calls `onMessage()`?
 
-**JMS provider** điều phối callback trên luồng do nó quản lý. Ứng dụng không nên giả định đó là HTTP request thread hoặc thread của `main()`. Trong một **JMS Session**, việc giao message cho listener được **tuần tự hóa**: một session không thực thi đồng thời nhiều callback listener.
+The **JMS provider** dispatches callbacks on a thread it manages. Applications should not assume it is an HTTP request thread or `main()`. Within a **JMS Session**, listener message delivery is **serialized**: one session does not execute multiple listener callbacks concurrently.
 
-Hệ quả:
+Consequences:
 
-- Một listener xử lý một message trong 15 giây có thể giữ phiên đó bận trong 15 giây.
-- Nhiều consumer tạo trên **cùng session** không cung cấp khả năng xử lý song song độc lập.
-- Muốn xử lý đồng thời, cần nhiều **Session/Consumer** tương ứng (hoặc container/framework tạo chúng).
-- Nếu nhiều session cùng gọi vào một đối tượng handler chia sẻ, handler phải tự bảo đảm thread safety cho state chung.
-- `Session` có trạng thái ACK/transaction; **không dùng một Session đồng thời từ nhiều thread** chỉ vì muốn tăng throughput.
+- A listener spending 15 seconds on one message keeps that session busy for 15 seconds.
+- Multiple consumers created on the **same session** do not yield independent parallel processing.
+- For concurrent processing, you need multiple **Sessions/Consumers** (or a container/framework creating them).
+- If multiple sessions invoke a shared handler object, the handler must ensure thread safety for any shared state.
+- `Session` holds ACK/transaction state; **never use one Session concurrently from multiple threads** just to boost throughput.
 
-### 2.3. Dừng và đóng đúng luồng
+### 2.3. Stopping and closing from the right thread
 
-Không nên gọi `session.close()` hoặc `connection.close()` từ chính callback đang sử dụng session đó. JMS có ràng buộc liên quan việc đóng tài nguyên khi message listener đang chạy; một số provider có thể chặn, báo lỗi hoặc có hành vi khác nhau. Hãy để **luồng quản lý vòng đời** gọi `connection.stop()`, đợi xử lý đang chạy rồi đóng consumer/session/connection.
+Do not call `session.close()` or `connection.close()` from inside the very callback using that session. JMS imposes restrictions on closing resources while a message listener is running; providers may block, throw errors, or behave inconsistently. Let the **lifecycle-management thread** call `connection.stop()`, wait for active processing to finish, and then close consumer/session/connection.
 
-`Connection.stop()` tạm dừng delivery nhưng **không xóa queue, không xóa message và không giải quyết transaction đang dở của ứng dụng**. Nếu server/consumer bị dừng đột ngột, message chưa ACK/commit có thể được redeliver theo chính sách broker.
+`Connection.stop()` pauses delivery, yet **does not delete queues, delete messages, or resolve incomplete application transactions**. If the server/consumer stops abruptly, un-ACKed/uncommitted messages may be redelivered per broker policy.
 
-## 3. Acknowledgment quyết định kết quả nhận bất đồng bộ
+## 3. Acknowledgment determines asynchronous receive outcomes
 
-### 3.1. So sánh các chế độ
+### 3.1. Comparing modes
 
-| Chế độ của Session | Khi nào xác nhận? | Hành vi với `onMessage` | Rủi ro cần quản lý |
+| Session mode | When is it acknowledged? | Behavior with `onMessage` | Risk to manage |
 |---|---|---|---|
-| `AUTO_ACKNOWLEDGE` | Provider tự ACK sau khi callback xử lý thành công theo JMS contract | Ứng dụng không gọi ACK thủ công | Không có transaction chung với DB; lỗi sau side effect nhưng trước ACK có thể khiến xử lý lại |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()` | Có thể ACK từ callback khi đã xử lý | Một lệnh `acknowledge()` xác nhận **các message đã tiêu thụ trong cùng Session** theo ngữ nghĩa JMS, không nên coi là ACK riêng từng message |
-| `DUPS_OK_ACKNOWLEDGE` | Provider được phép ACK theo cách “lười” | Callback có thể nhận message đã giao trước đó | Cho phép bản giao trùng trong một số trường hợp, cần idempotency |
-| `SESSION_TRANSACTED` | ACK là một phần của `session.commit()`; rollback loại bỏ ACK chưa commit | Callback gọi `commit()` hoặc `rollback()` theo kết quả | Vẫn có thể giao lại khi mất connection/commit không rõ trạng thái; không gộp sẵn DB transaction |
+| `AUTO_ACKNOWLEDGE` | Provider auto-ACKs after callback completes successfully per JMS contract | Application does not call ACK manually | No shared transaction with DB; failure after side effect yet before ACK can cause reprocessing |
+| `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()` | Can ACK from callback once processed | One `acknowledge()` confirms **all consumed messages in the same Session** per JMS semantics, not per individual message |
+| `DUPS_OK_ACKNOWLEDGE` | Provider is allowed to ACK lazily | Callback may receive previously delivered messages | Permits duplicate delivery in some cases; requires idempotency |
+| `SESSION_TRANSACTED` | ACK is part of `session.commit()`; rollback discards uncommitted ACKs | Callback calls `commit()` or `rollback()` based on outcome | Redelivery can still occur on disconnect/uncertain commit; does not automatically wrap DB transactions |
 
-Với **transacted session**, giá trị acknowledge mode truyền vào `createSession(true, ...)` bị bỏ qua về mặt xác nhận message; transaction sẽ quyết định việc ACK. Hãy dùng `Session.SESSION_TRANSACTED` để biểu lộ ý định rõ ràng.
+With a **transacted session**, the acknowledge mode passed to `createSession(true, ...)` is ignored for message acknowledgment; the transaction governs ACK. Use `Session.SESSION_TRANSACTED` to express intent clearly.
 
-### 3.2. Đừng dựa vào exception để thay thế rollback
+### 3.2. Do not rely on exceptions to substitute for rollback
 
-Ví dụ callback kiểu này là thiếu ràng buộc:
+A callback like this lacks explicit boundaries:
 
 ~~~java
 consumer.setMessageListener(message -> {
-    updateDatabase(message); // Có thể ném RuntimeException
+    updateDatabase(message); // Might throw RuntimeException
 });
 ~~~
 
-Nếu `updateDatabase` lỗi, không có lựa chọn ACK/rollback minh bạch. Đặc biệt với callback asynchronous, **không dựa vào việc ném `RuntimeException` từ `onMessage` như một API retry portable**; xử lý của provider trước exception có thể thay đổi và ứng dụng khó kiểm soát.
+If `updateDatabase` fails, there is no transparent ACK/rollback decision. Especially with asynchronous callbacks, **do not rely on throwing `RuntimeException` from `onMessage` as a portable retry API**; provider reactions to unhandled exceptions vary and leave the application with little control.
 
-Cách diễn đạt chính xác hơn: **ghi nhận lỗi, rollback transaction JMS (nếu sử dụng), để broker áp dụng redelivery policy và DLQ**. Nếu dùng non-transacted `CLIENT_ACKNOWLEDGE`, cần hiểu `Session.recover()` và phạm vi ACK của session trước khi áp dụng; không biến nó thành “retry đúng message hiện tại” một cách tùy tiện.
+More accurately: **record the error, roll back the JMS transaction (if used), and let the broker apply its redelivery policy and DLQ**. If using non-transacted `CLIENT_ACKNOWLEDGE`, understand `Session.recover()` and session-wide ACK scope before applying it; do not treat it arbitrarily as "retry just the current message."
 
-### 3.3. ACK không đồng nghĩa thành công nghiệp vụ
+### 3.3. ACK does not equal business success
 
-JMS ACK/commit chỉ mô tả mốc xử lý đối với broker/session. Một lời gọi HTTP tới đối tác, một cập nhật DB hoặc một lệnh gửi email có thể đã xảy ra **trước** ACK.
+JMS ACK/commit only marks a checkpoint with the broker/session. An HTTP call to a partner, a DB update, or an email send may already have executed **before** ACK.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Broker giao shipping.create(eventId=E1)
-T1: Worker ghi thành công nhãn vận chuyển vào DB
-T2: Process crash trước session.commit() của JMS
-T3: Broker giao lại E1
-T4: Worker cần nhận diện E1 đã xử lý, tránh tạo nhãn lần hai
+T0: Broker delivers shipping.create(eventId=E1)
+T1: Worker writes shipping label to DB successfully
+T2: Process crashes before JMS session.commit()
+T3: Broker redelivers E1
+T4: Worker must recognize E1 was already processed, avoiding duplicate label creation
 ~~~
 
-Vì vậy **at-least-once + idempotent consumer** thường là hợp đồng thực tế. Không có một cờ JMS nào tự bảo đảm exactly-once end-to-end khi hệ thống còn tương tác với database hoặc API bên ngoài.
+Thus **at-least-once + idempotent consumer** is usually the real-world contract. No single JMS flag guarantees end-to-end exactly-once semantics when a system also interacts with external databases or APIs.
 
-## 4. Bài lab: MessageListener có JMS transaction trên Artemis
+## 4. Lab: MessageListener with a JMS transaction on Artemis
 
-Ví dụ này đi thẳng vào xử lý bất đồng bộ, không làm lại bài khởi động broker. Giả sử một Artemis broker đã chạy và có acceptor cho Artemis JMS native client tại `tcp://127.0.0.1:61616`, tài khoản lab có quyền send/consume.
+This example jumps straight into asynchronous processing without repeating broker startup instructions. Assume an Artemis broker is already running with an Artemis JMS native client acceptor at `tcp://127.0.0.1:61616` and a lab account with send/consume permissions.
 
-### 4.1. Broker destination và chính sách redelivery
+### 4.1. Broker destinations and redelivery policy
 
-Để kết quả nhất quán, khai báo **queue `shipping.create`** kiểu ANYCAST trong `broker.xml` của broker Artemis. Đây là đoạn chèn **vào phần `<addresses>` đang có**, không phải tệp XML độc lập:
+For consistent results, declare an ANYCAST **queue `shipping.create`** in Artemis's `broker.xml`. This snippet is inserted **inside the existing `<addresses>` section**, not as a standalone XML file:
 
 ~~~xml
 <address name="shipping.create">
@@ -164,7 +164,7 @@ Ví dụ này đi thẳng vào xử lý bất đồng bộ, không làm lại b�
 </address>
 ~~~
 
-Nếu address/queue đã tồn tại thì không khai báo trùng. Cấu hình DLQ và delay, đặt vào khối **`<address-settings>` đang có**, hợp nhất với rule trùng phạm vi:
+If the address/queue already exists, do not redeclare it. Configure DLQ and delay inside the **existing `<address-settings>` block**, merging with any overlapping scope rules:
 
 ~~~xml
 <address-setting match="shipping.#">
@@ -174,18 +174,18 @@ Nếu address/queue đã tồn tại thì không khai báo trùng. Cấu hình D
 </address-setting>
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- `max-delivery-attempts=3` là chính sách **Artemis** về số lần broker thử giao message theo phạm vi cấu hình.
-- `redelivery-delay=2000` đặt khoảng trễ redelivery ban đầu (ms) theo chính sách broker.
-- `dead-letter-address=DLQ` chỉ ra nơi chuyển thông điệp không xử lý được; cần kiểm tra DLQ thực có queue/binding và quyền phù hợp.
-- Cấu hình cụ thể của **ActiveMQ Classic** dùng cơ chế khác, có thể liên quan `RedeliveryPolicy` ở client và broker dead-letter strategy; không sao chép XML Artemis sang Classic.
+- `max-delivery-attempts=3` is the **Artemis** policy for how many times the broker attempts delivery within the matched scope.
+- `redelivery-delay=2000` sets the initial redelivery delay (ms) per broker policy.
+- `dead-letter-address=DLQ` specifies where unprocessable messages go; verify the actual DLQ queue/binding and permissions exist.
+- **ActiveMQ Classic** configuration uses a different mechanism involving client-side `RedeliveryPolicy` and broker dead-letter strategies; do not copy Artemis XML to Classic.
 
-Trong môi trường production, quyết định số lần thử và thời gian delay theo loại lỗi, yêu cầu nghiệp vụ, năng lực worker và chính sách replay DLQ. Không đặt retry liên tục cho lỗi dữ liệu chắc chắn không thể sửa bằng việc thử lại.
+In production, pick retry counts and delays based on error type, business SLA, worker capacity, and DLQ replay procedures. Never set repeated retries for data errors that retrying clearly cannot fix.
 
 ### 4.2. Maven/JDK
 
-Dự án:
+Project layout:
 
 ~~~text
 jms-async-lab/
@@ -193,7 +193,7 @@ jms-async-lab/
 └── src/main/java/lab/AsyncListenerLab.java
 ~~~
 
-`pom.xml` dùng Java 17, Artemis client hỗ trợ **`jakarta.jms`**:
+`pom.xml` uses Java 17 and the Artemis client supporting **`jakarta.jms`**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -241,11 +241,11 @@ jms-async-lab/
 </project>
 ~~~
 
-Đây là bộ ví dụ phiên bản cố định để tái hiện, **không phải tuyên bố phiên bản mới nhất**. Nếu đang dùng Classic 5.x, cần client `org.apache.activemq:activemq-client` và API `javax.jms` tương ứng; không thay import đơn thuần rồi giữ nguyên provider.
+This is a fixed-version example set for reproducibility, **not a claim of the latest release**. If using Classic 5.x, you need `org.apache.activemq:activemq-client` and the `javax.jms` API; do not merely swap imports while keeping the same provider.
 
-### 4.3. Một chương trình Java có hai chế độ
+### 4.3. Single Java program with two modes
 
-Tạo `src/main/java/lab/AsyncListenerLab.java`:
+Create `src/main/java/lab/AsyncListenerLab.java`:
 
 ~~~java
 package lab;
@@ -275,7 +275,7 @@ public final class AsyncListenerLab {
         if (args.length == 0
                 || (!"send".equals(args[0]) && !"listen".equals(args[0]))) {
             throw new IllegalArgumentException(
-                    "Dùng: send [payload] hoặc listen");
+                    "Use: send [payload] or listen");
         }
 
         String url = System.getenv().getOrDefault(
@@ -287,8 +287,8 @@ public final class AsyncListenerLab {
         Connection connection = factory.createConnection(user, password);
 
         try {
-            // Lỗi connection/provider bất đồng bộ khác với lỗi nghiệp vụ
-            // bên trong onMessage. Hãy quan sát cả hai nguồn lỗi.
+            // Async connection/provider errors differ from business errors
+            // inside onMessage. Observe both error sources.
             connection.setExceptionListener(error ->
                     System.err.println("JMS CONNECTION ERROR: "
                             + error.getMessage()));
@@ -309,7 +309,7 @@ public final class AsyncListenerLab {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thiếu biến môi trường " + key);
+                    "Missing environment variable " + key);
         }
         return value;
     }
@@ -345,7 +345,7 @@ public final class AsyncListenerLab {
     }
 
     private static void listen(Connection connection) throws Exception {
-        // JMS transaction: auto-ack mode được bỏ qua ở transacted session.
+        // JMS transaction: auto-ack mode is ignored in a transacted session.
         Session session =
                 connection.createSession(true, Session.SESSION_TRANSACTED);
         try {
@@ -355,27 +355,27 @@ public final class AsyncListenerLab {
             CountDownLatch oneSuccessfulCommit = new CountDownLatch(1);
 
             try {
-                // Callback chạy trên provider thread, sử dụng đúng Session
-                // tạo ra consumer. Không chia sẻ Session sang worker thread khác.
+                // Callback runs on provider thread, using the exact Session
+                // that created the consumer. Do not share Session to another worker thread.
                 consumer.setMessageListener(message ->
                         onDelivery(session, message, oneSuccessfulCommit));
 
                 connection.start();
                 System.out.println("LISTENING queue=" + QUEUE_NAME);
                 System.out.println(
-                        "Main thread đang chờ tối đa 30 giây; "
-                        + "callback xử lý trên JMS provider thread.");
+                        "Main thread waiting up to 30 seconds; "
+                        + "callback processes on JMS provider thread.");
 
                 boolean completed =
                         oneSuccessfulCommit.await(30, TimeUnit.SECONDS);
                 if (!completed) {
                     System.out.println(
-                            "NO_SUCCESS: chưa có delivery được commit "
-                            + "trong khoảng chờ.");
+                            "NO_SUCCESS: no delivery committed "
+                            + "within the wait window.");
                 }
             } finally {
-                // Dừng từ luồng quản lý, ngoài onMessage; chờ callback
-                // đang chạy hoàn tất trước khi đóng consumer/session.
+                // Stop from management thread, outside onMessage; wait for
+                // running callback to finish before closing consumer/session.
                 try {
                     connection.stop();
                 } finally {
@@ -395,13 +395,13 @@ public final class AsyncListenerLab {
         try {
             if (!(message instanceof TextMessage textMessage)) {
                 throw new IllegalArgumentException(
-                        "Chỉ xử lý TextMessage");
+                        "Only TextMessage is handled");
             }
 
             String eventId = textMessage.getStringProperty("eventId");
             if (eventId == null || eventId.isBlank()) {
                 throw new IllegalArgumentException(
-                        "Message thiếu eventId");
+                        "Message missing eventId");
             }
 
             String payload = textMessage.getText();
@@ -415,80 +415,80 @@ public final class AsyncListenerLab {
                     + " payload=" + payload
                     + " thread=" + Thread.currentThread().getName());
 
-            // Chỉ là mô phỏng lỗi nghiệp vụ để quan sát rollback / DLQ.
-            // Không đặt tác vụ DB thật vào đây nếu chưa có idempotency.
+            // Simulated business error only to observe rollback / DLQ.
+            // Do not put real DB work here without idempotency.
             if (payload.startsWith("FAIL:")) {
                 throw new IllegalStateException(
-                        "Poison message mô phỏng: " + payload);
+                        "Simulated poison message: " + payload);
             }
 
-            // Trong production: gọi business handler idempotent và
-            // COMMIT DB transaction thành công trước khi JMS commit.
+            // In production: call idempotent business handler and
+            // COMMIT DB transaction successfully before JMS commit.
             System.out.println("BUSINESS_HANDLED eventId=" + eventId);
 
-            session.commit(); // Commit ACK của message thuộc transaction.
+            session.commit(); // Commit ACK of message in transaction.
             System.out.println("JMS_COMMITTED eventId=" + eventId);
             oneSuccessfulCommit.countDown();
 
         } catch (Exception failure) {
             System.err.println("HANDLING_FAILED: " + failure.getMessage());
             try {
-                session.rollback(); // Cho phép redelivery theo broker policy.
+                session.rollback(); // Allow redelivery per broker policy.
             } catch (JMSException rollbackFailure) {
                 System.err.println(
                         "JMS_ROLLBACK_FAILED: "
                         + rollbackFailure.getMessage());
-                // Trạng thái transaction có thể không xác định.
-                // Nên đánh dấu consumer không khỏe và tái đồng bộ.
+                // Transaction state may be indeterminate.
+                // Mark consumer unhealthy and resynchronize.
             }
         }
     }
 }
 ~~~
 
-#### Vì sao code dùng `Session` truyền vào callback?
+#### Why does the code pass `Session` into the callback?
 
-Listener đăng ký trên `MessageConsumer` của một session cụ thể. Trong ví dụ **một consumer, một session**, provider gọi `onMessage` tuần tự trong session đó. `session.commit()` và `session.rollback()` được thực hiện tại callback xử lý cùng session, để thống nhất phạm vi transaction JMS.
+The listener is registered on a `MessageConsumer` of a specific session. In this **one-consumer, one-session** example, the provider invokes `onMessage` serially in that session. `session.commit()` and `session.rollback()` execute inside the callback handling that same session, keeping the JMS transaction scope consistent.
 
-Mã không `close()` session từ `onMessage`; luồng `main` giữ session và connection còn sống, rồi `stop()` và đóng ở cuối. Ngoài phạm vi lab, worker cần chính sách graceful shutdown theo tiến trình/application container chứ không phụ thuộc một `CountDownLatch`.
+The code does not `close()` the session from `onMessage`; the `main` thread keeps the session and connection alive, then calls `stop()` and closes at the end. Beyond a lab, a worker needs process/application-container graceful shutdown rather than relying on a `CountDownLatch`.
 
-#### Tại sao có `JMSXDeliveryCount` và `JMSRedelivered`?
+#### Why use `JMSXDeliveryCount` and `JMSRedelivered`?
 
-- `JMSRedelivered` cho biết provider đánh dấu lần delivery này là giao lại; nó không giải thích toàn bộ nguyên nhân nghiệp vụ.
-- `JMSXDeliveryCount` khi provider cung cấp cho biết số lần message đã được deliver; giá trị thường giúp kiểm tra redelivery, nhưng không dùng nó như khóa idempotency.
-- **`eventId`** do producer gán và được ứng dụng duy trì ổn định mới là một khóa thích hợp để phát hiện message xử lý trùng.
+- `JMSRedelivered` indicates the provider marks this delivery as a redelivery; it does not explain the full business cause.
+- `JMSXDeliveryCount`, when supplied by the provider, reports how many times the message was delivered; it helps inspect redeliveries, yet must never serve as an idempotency key.
+- **`eventId`**, assigned by the producer and kept stable by the application, is a proper key for detecting duplicate processing.
 
-Trong một giao thức message chuẩn, mọi thuộc tính ứng dụng như `eventId` phải được thống nhất schema với bên gửi; đừng tự ý đổi tên property trong một hệ thống nhiều service.
+In a standard messaging protocol, every application property like `eventId` must share an agreed schema with senders; never rename properties arbitrarily across a multi-service system.
 
-### 4.4. Chạy thử
+### 4.4. Test runs
 
-Trên PowerShell, cấu hình tài khoản đúng của môi trường lab:
+On PowerShell, configure the credentials matching your lab environment:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
 $env:BROKER_USER = "lab"
-$env:BROKER_PASSWORD = "mat-khau-lab"
+$env:BROKER_PASSWORD = "lab-password"
 ~~~
 
-Tài khoản cần quyền gửi/consume queue `shipping.create`. Không ghi mật khẩu thật vào source hoặc commit. Biên dịch:
+The account needs send/consume permissions on queue `shipping.create`. Never commit real passwords into source code. Compile:
 
 ~~~powershell
 mvn -q -DskipTests package
 ~~~
 
-**Lần thử 1 — message bình thường.** Gửi trước:
+**Run 1 — normal message.** Send first:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.AsyncListenerLab" "-Dexec.args=send order-101"
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.AsyncListenerLab" "-Dexec.args=listen"
 ~~~
 
-Kỳ vọng có:
+Expected output:
 
 ~~~text
 LISTENING queue=shipping.create
@@ -497,28 +497,28 @@ BUSINESS_HANDLED eventId=...
 JMS_COMMITTED eventId=...
 ~~~
 
-Sau một lần commit, consumer đóng và queue thường trở lại trạng thái không còn message chờ (giả sử không có client khác).
+After one commit, the consumer closes and the queue normally returns to having no waiting messages (assuming no other clients).
 
-**Lần thử 2 — lỗi có chủ đích.** Gửi:
+**Run 2 — intentional failure.** Send:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.AsyncListenerLab" "-Dexec.args=send FAIL:simulate"
 mvn -q exec:java "-Dexec.mainClass=lab.AsyncListenerLab" "-Dexec.args=listen"
 ~~~
 
-Kỳ vọng callback log `HANDLING_FAILED` và `session.rollback()`; broker có thể giao lại theo delay, tối đa theo `max-delivery-attempts`, rồi chuyển message sang DLQ nếu cấu hình đầy đủ. Mã không gọi `oneSuccessfulCommit.countDown()` cho message lỗi, nên mode `listen` có thể hết thời gian 30 giây và in `NO_SUCCESS`. Đây là kết quả đúng cho bài thử lỗi.
+Expected: the callback logs `HANDLING_FAILED` and calls `session.rollback()`; the broker may redeliver after the delay up to `max-delivery-attempts`, then move the message to DLQ if fully configured. The code does not call `oneSuccessfulCommit.countDown()` for failed messages, so `listen` mode may hit the 30-second timeout and print `NO_SUCCESS`. That is the expected outcome for the failure test.
 
-**Không khẳng định chắc chắn thứ tự/số lượng dòng log** nếu broker đang có message khác, policy chưa được nạp hoặc phiên bản có thay đổi. Hãy đối chiếu thêm queue depth, delivering count và số message trong DLQ trên console/JMX của broker.
+**Do not assert an exact log order or line count** if the broker holds other messages, policies weren't loaded, or versions differ. Also cross-check queue depth, delivering count, and DLQ message count on the broker console/JMX.
 
-**Lần thử 3 — queue rỗng.** Chạy `listen` khi không có message mới, chờ tối đa 30 giây; sẽ không có callback `onMessage`. Điều này khác với `receive(timeout)`: thời gian chờ do ứng dụng **duy trì vòng đời listener** quyết định, không phải timeout của `receive`.
+**Run 3 — empty queue.** Run `listen` with no new messages and wait up to 30 seconds; no `onMessage` callback will fire. Unlike `receive(timeout)`, the wait duration is governed by the application **keeping the listener lifecycle alive**, not a `receive` timeout.
 
-## 5. Luồng thực thi: cách mở rộng consumer đúng cách
+## 5. Execution threads: scaling consumers properly
 
-### 5.1. Một Session không có nghĩa nhiều callback đồng thời
+### 5.1. One Session does not mean multiple concurrent callbacks
 
-Giả sử có 100 message và một `MessageListener` xử lý trung bình 500 ms/message. Nếu listener giữ một session duy nhất và callback xử lý tuần tự, thời gian xử lý riêng phần callback có thể gần 50 giây (chưa tính overhead). Gắn thêm consumer vào **cùng session** không làm 100 message được xử lý đồng thời.
+Suppose 100 messages arrive and a `MessageListener` averages 500 ms per message. If the listener holds a single session and callbacks execute serially, callback time alone approaches 50 seconds (excluding overhead). Attaching another consumer to the **same session** does not process the 100 messages concurrently.
 
-Giải pháp phổ biến: tạo **N Session và N Consumer** (có thể từ nhiều connection được quản lý) trên cùng queue, mỗi session có một listener, theo giới hạn năng lực của DB và downstream.
+Common solution: create **N Sessions and N Consumers** (potentially from managed connections) on the same queue, one listener per session, bounded by database and downstream capacity.
 
 ~~~mermaid
 flowchart LR
@@ -533,49 +533,49 @@ flowchart LR
     L3 --> DB
 ~~~
 
-Nếu cùng dùng một đối tượng service xử lý nghiệp vụ, service đó phải an toàn khi chạy đồng thời. Những đối tượng như DB connection hoặc một `Session` không nên được chia sẻ tự do giữa callback threads.
+If multiple sessions share a single business service object, that service must be thread-safe. Objects such as a DB connection or a `Session` must never be shared freely across callback threads.
 
-### 5.2. Có nên tự tạo thread pool bên trong `onMessage`?
+### 5.2. Should you offload to your own thread pool inside `onMessage`?
 
-Mẫu đáng ngại:
+A risky pattern:
 
 ~~~java
 consumer.setMessageListener(message -> {
     executor.submit(() -> processBusiness(message));
-    // Callback trả về ngay, trước khi xử lý nghiệp vụ xong.
+    // Callback returns immediately, before business processing finishes.
 });
 ~~~
 
-Với `AUTO_ACKNOWLEDGE`, callback có thể hoàn tất rồi provider ACK **trước** khi thread pool xử lý thành công. Với transacted session, việc cố `commit()` từ một thread pool khác còn phá vỡ mô hình sở hữu session/callback.
+With `AUTO_ACKNOWLEDGE`, the callback finishes and the provider can ACK **before** the thread pool completes processing. With a transacted session, trying to call `commit()` from another thread pool breaks the session/callback ownership model.
 
-Nếu cần tăng concurrency, ưu tiên **nhiều JMS session/consumer** được container hoặc thư viện quản lý; nếu bắt buộc dùng handoff đến worker pool thì phải thiết kế lại rõ ràng acknowledgment và handoff bền vững, không chuyển đối tượng JMS Session qua thread tự do.
+To increase concurrency, prefer **multiple JMS sessions/consumers** managed by a container or library; if handoff to a worker pool is unavoidable, explicitly redesign acknowledgment and durable handoff—never pass JMS `Session` objects across arbitrary threads.
 
-**Nguyên tắc:** callback không được đánh dấu thành công chỉ vì đã enqueue công việc vào bộ nhớ tạm. Một queue trong RAM của process khác xa một transaction đã được xác nhận.
+**Principle:** a callback must never signal success merely because work was enqueued into transient memory. An in-memory process queue is far from a confirmed transaction.
 
-### 5.3. Giữ thời gian callback có giới hạn
+### 5.3. Keep callback execution bounded
 
-Một listener ổn định thường:
+A reliable listener typically:
 
-1. Validate schema/type/property.
-2. Kiểm tra idempotency key.
-3. Gọi business logic có timeout và giới hạn tài nguyên.
-4. Commit nghiệp vụ, sau đó commit/ACK JMS.
-5. Ghi metric duration, success/failure, redelivery.
-6. Không log payload nhạy cảm hoặc dump toàn bộ message.
+1. Validates schema/type/properties.
+2. Checks the idempotency key.
+3. Executes business logic with timeouts and resource limits.
+4. Commits business state, then commits/ACKs JMS.
+5. Records metrics for duration, success/failure, and redelivery.
+6. Avoids logging sensitive payloads or dumping full messages.
 
-Callback bị treo vì HTTP request không timeout sẽ giữ session và có thể đẩy queue backlog lên cao. Nếu broker có prefetch/consumer window, message có thể đã được chuyển đến client nhưng vẫn chưa ACK; cần theo dõi **queue depth, delivering count, message age và consumer count** cùng lúc.
+A callback hung on an HTTP call without a timeout pins the session and can drive queue backlog up. If the broker uses prefetch/consumer windows, messages may already sit on the client un-ACKed; monitor **queue depth, delivering count, message age, and consumer count** together.
 
-### 5.4. Không suy ra thứ tự hoàn tất từ thứ tự gửi
+### 5.4. Do not infer completion order from send order
 
-Với nhiều consumer trên cùng queue, broker phân phối message đến các session, và nghiệp vụ có thể hoàn tất khác thứ tự ban đầu. Redelivery, rollback, priority, selector hoặc thay đổi consumer cũng tác động thứ tự quan sát.
+With multiple consumers on one queue, the broker distributes messages across sessions, and business work may finish out of order. Redeliveries, rollbacks, priorities, selectors, or consumer changes also alter observed ordering.
 
-Nếu mọi event cho một `orderId` cần xử lý tuần tự, phải chọn chiến lược như partitioning theo khóa, message groups/provider feature hoặc khóa/kiểm tra version ở database. **Một MessageListener không tự cấp thứ tự toàn cục khi hệ thống scale out.**
+If all events for one `orderId` must run sequentially, choose strategies such as key partitioning, provider message groups, or database locking/version checks. **A `MessageListener` does not automatically provide global ordering when scaling out.**
 
-## 6. Idempotency: chống xử lý lại khi DB commit xong nhưng JMS chưa commit
+## 6. Idempotency: preventing reprocessing when DB commits before JMS commits
 
-Mục tiêu là **một tác dụng nghiệp vụ cho mỗi `eventId`**, dù broker giao cùng message nhiều lần.
+The goal is **one business side effect per `eventId`**, even when the broker delivers the same message multiple times.
 
-Một mẫu database transaction (ví dụ **PostgreSQL**) có thể dùng bảng:
+A database transaction pattern (for example **PostgreSQL**) can use a table:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -584,7 +584,7 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Pseudo-flow cho business handler:
+Pseudo-flow for the business handler:
 
 ~~~text
 BEGIN DB TRANSACTION
@@ -594,66 +594,66 @@ BEGIN DB TRANSACTION
   ON CONFLICT DO NOTHING;
 
   IF inserted_one_row THEN
-      UPDATE shipments ...;        -- tác dụng nghiệp vụ trong cùng DB txn
+      UPDATE shipments ...;        -- business side effect in same DB txn
       INSERT INTO shipment_audit...;
   ELSE
-      -- đã xử lý trước đó: không tạo tác dụng nghiệp vụ lần hai
+      -- already processed previously: do not apply business side effect twice
   END IF
 
 COMMIT DB TRANSACTION
-session.commit()  -- JMS ACK commit sau DB commit
+session.commit()  -- JMS ACK commits after DB commit
 ~~~
 
-**Lưu ý kỹ thuật:**
+**Technical notes:**
 
-- Không ghi `processed_events` trong một DB transaction nhưng lại thực hiện side effect của DB ngoài transaction khác; nếu vậy dấu dedup và thay đổi nghiệp vụ có thể lệch nhau.
-- Với API bên ngoài như tạo vận đơn, dedup trong DB chưa bảo đảm tránh tạo lặp nếu đối tác đã nhận request rồi mạng timeout. Ưu tiên **idempotency key** ổn định ở API đối tác hoặc quy trình đối soát trước khi thử lại.
-- Nếu producer ghi DB trước khi gửi JMS, producer cần xét **transactional outbox** để tránh trường hợp DB commit xong nhưng không phát message.
-- Với một callback có nhiều message trong cùng transacted session, transaction có thể bao phủ nhiều thao tác; bài lab dùng một callback/commit mỗi message để dễ xác định phạm vi.
+- Never insert into `processed_events` in one DB transaction while performing business DB updates in a separate transaction; otherwise dedup markers and business state can diverge.
+- For external APIs such as creating a shipping label, local DB deduplication does not prevent duplicate calls if the partner received the request before a network timeout. Prefer a stable **idempotency key** on the partner API or reconciliation before retrying.
+- If a producer writes to a DB before sending JMS, the producer should consider **transactional outbox** to avoid committing the DB without publishing the message.
+- When one callback processes multiple messages in the same transacted session, the transaction spans multiple operations; the lab uses one callback/commit per message to keep scope clear.
 
-Idempotency là **đặc tính của business handler**, không phải option `MessageListener`.
+Idempotency is a **property of the business handler**, not a `MessageListener` option.
 
-## 7. Phân loại lỗi và chính sách retry/redelivery
+## 7. Error classification and retry/redelivery policies
 
-Lỗi có thể là tạm thời (database unreachable), lỗi dữ liệu vĩnh viễn (schema sai), hoặc trạng thái không chắc chắn (API bên ngoài timeout sau khi có thể đã thực thi).
+Errors may be transient (database unreachable), permanent data errors (bad schema), or uncertain outcomes (external API timed out after possibly executing).
 
-| Lỗi | Cách ứng xử khuyến nghị | Vì sao |
+| Error | Recommended handling | Why |
 |---|---|---|
-| DB timeout/network chập chờn | Rollback JMS, broker redelivery có delay/backoff, giới hạn số lần | Lỗi có khả năng tự hồi phục |
-| JSON/schema sai, trường bắt buộc thiếu | Ghi rõ validation error; không retry vô hạn; vào DLQ hoặc đường quarantine theo policy | Thử lại không sửa được dữ liệu |
-| Partner API trả 429 | Delay retry theo giới hạn đối tác, tránh flood; dùng idempotency key | Tránh khuếch đại sự cố |
-| Partner API timeout nhưng không biết đã xử lý chưa | Tra cứu/đối soát bằng request ID trước khi gọi lại | Tránh side effect trùng |
-| JVM crash sau DB commit, trước JMS commit | Message có thể được giao lại; dedup theo eventId | At-least-once và khoảng trống commit |
-| Producer gửi trùng event | Consumer dedup theo eventId | Có thể phát lại khi producer timeout |
-| Broker stop/failover | Reconnect; kiểm tra trạng thái giao dịch, tránh giả định send/ACK đã commit | Trạng thái commit có thể không rõ |
-| Consumer liên tục rollback một message | Giới hạn attempts và chuyển DLQ, cảnh báo, kiểm tra nguyên nhân | Tránh poison message khóa queue/worker |
+| Transient DB timeout/network blip | Roll back JMS, broker redelivery with delay/backoff, capped attempts | Error is likely self-healing |
+| Bad JSON/schema, missing required field | Log explicit validation error; do not retry infinitely; send to DLQ or quarantine path per policy | Retrying never fixes malformed data |
+| Partner API returns 429 | Delay retry per partner limits to avoid flooding; use idempotency key | Prevents amplifying the incident |
+| Partner API times out with unknown outcome | Query/reconcile by request ID before calling again | Avoids duplicate side effects |
+| JVM crashes after DB commit, before JMS commit | Message can be redelivered; dedup by eventId | At-least-once delivery and commit gap |
+| Producer sends duplicate event | Consumer dedups by eventId | Producer timeouts can cause duplicate sends |
+| Broker stop/failover | Reconnect; verify transaction state, avoid assuming send/ACK committed | Commit outcome may be uncertain |
+| Consumer repeatedly rolls back a message | Cap attempts and move to DLQ, alert, investigate root cause | Prevents poison message from blocking queue/workers |
 
-### 7.1. Redelivery và DLQ không phải do Java listener tự tạo ra
+### 7.1. Redelivery and DLQ are not created by the Java listener itself
 
-Callback gọi `session.rollback()` làm transaction JMS không được commit. Khi nào message được phát lại, delay bao lâu, giới hạn số lần và đi vào DLQ nào là vấn đề của **provider/broker policy**.
+Calling `session.rollback()` leaves the JMS transaction uncommitted. When a message is redelivered, how long the delay is, how many attempts are allowed, and which DLQ it moves to are governed by **provider/broker policies**.
 
-- Với **Artemis**, cần xem `address-settings` cho address được dùng, đặc biệt `max-delivery-attempts`, `redelivery-delay` và `dead-letter-address`.
-- Với **ActiveMQ Classic**, cần xem client redelivery policy và broker dead-letter strategy; không dùng cùng XML Artemis.
-- Không chỉ nhìn vào header `JMSRedelivered=true` để quyết định chắc chắn đó là lỗi vĩnh viễn; phải kiểm tra lịch sử/idempotency và loại lỗi.
+- With **Artemis**, check `address-settings` for the target address, especially `max-delivery-attempts`, `redelivery-delay`, and `dead-letter-address`.
+- With **ActiveMQ Classic**, check client redelivery policy and broker dead-letter strategy; do not apply Artemis XML to Classic.
+- Never look solely at `JMSRedelivered=true` to declare an error permanent; inspect history/idempotency and error class.
 
-### 7.2. Không nuốt lỗi rồi commit
+### 7.2. Never swallow errors and commit anyway
 
-Đoạn code sau là sai nếu nghiệp vụ chưa hoàn tất:
+The snippet below is wrong if business logic did not succeed:
 
 ~~~java
 try {
     processBusiness(message);
 } catch (Exception error) {
-    log(error);  // Chỉ log rồi tiếp tục.
+    log(error);  // Only logs and continues.
 }
-session.commit();  // Sai: đã ACK dù business handler thất bại.
+session.commit();  // Wrong: ACKs despite business handler failure.
 ~~~
 
-Một `catch` tốt phải quyết định rõ: **rollback**, phân loại để đưa DLQ theo policy, hoặc có phương thức xử lý thật sự hoàn tất trước khi commit. Nếu muốn bỏ một message không thể sửa và ACK để loại bỏ, cần chính sách quarantine/audit tường minh, tránh mất dữ liệu âm thầm.
+A proper `catch` block must explicitly decide: **roll back**, classify to move to DLQ per policy, or finish a true compensating/quarantine action before committing. If discarding an unfixable message via ACK, enforce an explicit quarantine/audit policy to prevent silent data loss.
 
-## 8. Message selector với listener: lọc đúng nhưng không thay business validation
+## 8. Message selectors with listeners: filtering works, yet never replaces business validation
 
-Có thể dùng JMS selector để consumer chỉ nhận message có property thỏa điều kiện, ví dụ `priorityGroup = 'HIGH'`:
+A JMS selector lets a consumer receive only messages whose properties match an expression, such as `priorityGroup = 'HIGH'`:
 
 ~~~java
 // Producer
@@ -661,124 +661,124 @@ TextMessage msg = session.createTextMessage("ship-order-101");
 msg.setStringProperty("priorityGroup", "HIGH");
 producer.send(msg);
 
-// Consumer ở một session riêng
+// Consumer in a separate session
 MessageConsumer consumer = session.createConsumer(
         session.createQueue("shipping.create"),
         "priorityGroup = 'HIGH'");
 consumer.setMessageListener(myListener);
 ~~~
 
-Selector được đánh giá theo **JMS property/header**, không parse JSON body theo cách SQL. Những message không khớp selector có thể ở lại queue để consumer khác phù hợp nhận; nếu không consumer nào khớp, backlog có thể tăng.
+Selectors evaluate **JMS properties/headers**, and do not SQL-parse JSON bodies. Non-matching messages stay on the queue for other matching consumers; if none match, backlog grows.
 
-Đừng dùng selector thay cho **schema validation** hoặc phân quyền. Producer có thể gửi sai property; listener vẫn cần kiểm tra nội dung và business invariants.
+Never substitute selectors for **schema validation** or authorization. Producers can still send bad properties; the listener must still validate content and business invariants.
 
-Với topic, selector lọc message của một subscription; **non-durable subscriber** thường không giữ message khi offline, còn **durable subscription** có hợp đồng tồn tại khác và cần client/subscription identity đúng cách. Đó là bài toán thiết kế subscription riêng, không phải thay đổi cơ bản của `MessageListener`.
+On topics, selectors filter messages for a subscription; **non-durable subscribers** normally do not retain messages while offline, whereas **durable subscriptions** have different persistence contracts and require proper client/subscription identities. That is a subscription-design concern, not a change to `MessageListener` basics.
 
-## 9. ExceptionListener khác MessageListener
+## 9. ExceptionListener vs. MessageListener
 
-Hai interface có tên giống nhau nhưng vai trò khác biệt:
+Two similarly named interfaces have completely different roles:
 
-| Interface | Được kích hoạt bởi | Nên làm gì? |
+| Interface | Triggered by | What should it do? |
 |---|---|---|
-| `MessageListener.onMessage(Message)` | Broker/JMS provider deliver **message nghiệp vụ** tới consumer | Xử lý message, kiểm soát business error, transaction/ACK |
-| `ExceptionListener.onException(JMSException)` | Provider báo **lỗi connection/JMS bất đồng bộ** | Log/metric, health status, kích hoạt lifecycle/recovery phù hợp |
-| `try/catch` tại nơi tạo connection/session | Lỗi **đồng bộ** trong quá trình tạo, cấu hình hay thao tác | Báo lỗi, cleanup, retry theo chính sách |
+| `MessageListener.onMessage(Message)` | Broker/JMS provider delivering a **business message** to consumer | Process message, handle business errors, manage transaction/ACK |
+| `ExceptionListener.onException(JMSException)` | Provider reporting an **asynchronous connection/JMS error** | Log/metrics, health status, trigger appropriate lifecycle/recovery |
+| `try/catch` around connection/session creation | **Synchronous** errors during creation, config, or operations | Report error, clean up, retry per policy |
 
-`ExceptionListener` **không phải** handler mặc định cho mọi exception mà business code ném bên trong `onMessage`. Vì thế mẫu Java đặt `try/catch` trong callback và `setExceptionListener` trên connection một cách độc lập.
+`ExceptionListener` is **not** a default catch-all for exceptions thrown by your business code inside `onMessage`. That is why the Java sample places `try/catch` inside the callback and `setExceptionListener` on the connection independently.
 
-Nếu framework quản lý connection pooling và automatic recovery, để framework sở hữu lifecycle, đừng đồng thời tự viết vòng reconnect không phối hợp khiến tạo nhiều listener và nhận message ngoài dự kiến.
+If a framework manages connection pooling and automatic recovery, let the framework own the lifecycle rather than writing a competing manual reconnect loop that spawns duplicate listeners and unexpected deliveries.
 
-## 10. Vận hành consumer bất đồng bộ
+## 10. Operating asynchronous consumers
 
-### 10.1. Những metric nên theo dõi
+### 10.1. Metrics to monitor
 
-| Chỉ số | Ý nghĩa | Tình huống cần điều tra |
+| Metric | Meaning | When to investigate |
 |---|---|---|
-| Queue depth / pending | Số message đang tồn/chưa xử lý theo cách broker báo | Tăng liên tục dù producer rate ổn định |
-| Oldest message age | Tuổi message chờ lâu nhất | SLA bị vi phạm dù queue depth không lớn |
-| Enqueue/dequeue rate | Tốc độ vào và rời queue | Dequeue chậm hơn enqueue trong thời gian dài |
-| Delivering/in-flight | Message đã giao nhưng chưa hoàn tất ACK | Cao trong khi callback xử lý quá chậm |
-| Consumer count | Số consumer đăng ký | Đột ngột về 0 sau deploy hoặc broker failover |
-| Redelivery count | Tần suất message phải giao lại | Tăng sau thay đổi schema/DB hoặc timeout |
-| DLQ count / age | Message lỗi cuối cùng chưa được xử lý | Poison message tăng hoặc re-drive bị bỏ quên |
-| Listener duration p95/p99 | Thời gian callback xử lý, kể cả DB/HTTP | Tăng mạnh sau khi downstream suy giảm |
-| Commit/rollback failures | Lỗi xác nhận JMS transaction | Nghi ngờ mất connection hoặc trạng thái transaction không chắc chắn |
+| Queue depth / pending | Backlog of unconsumed messages reported by broker | Climbs steadily despite steady producer rate |
+| Oldest message age | Age of the oldest waiting message | SLA breached even with moderate queue depth |
+| Enqueue/dequeue rate | Rates entering and leaving the queue | Dequeue lags enqueue over sustained intervals |
+| Delivering/in-flight | Dispatched messages awaiting ACK | High while callbacks execute too slowly |
+| Consumer count | Registered consumers | Drops abruptly to 0 after deploy or broker failover |
+| Redelivery count | Rate at which messages are redelivered | Spikes after schema/DB changes or timeouts |
+| DLQ count / age | Failed messages awaiting handling | Poison messages growing or re-drive neglected |
+| Listener duration p95/p99 | Callback runtime including DB/HTTP | Spikes after downstream degradation |
+| Commit/rollback failures | Failures confirming JMS transactions | Suspected connection loss or uncertain transaction outcomes |
 
-Để cảnh báo “worker ngừng xử lý”, nên kết hợp **consumer count + queue age + throughput + listener error rate**, thay vì chỉ nhìn một con số. Consumer còn kết nối không có nghĩa business handler khỏe mạnh.
+To alert on "worker stopped processing," combine **consumer count + queue age + throughput + listener error rate** rather than watching a single metric. An attached consumer does not guarantee a healthy business handler.
 
 ### 10.2. Graceful shutdown
 
-Khi service nhận tín hiệu dừng:
+When the service receives a stop signal:
 
-1. Ngừng nhận thêm công việc mới qua cơ chế lifecycle `Connection.stop()` hoặc container listener shutdown phù hợp.
-2. Để callback đang chạy hoàn tất trong khoảng thời gian shutdown được phép.
-3. Commit DB và JMS khi xử lý thành công; rollback hoặc để redelivery nếu không hoàn tất.
-4. Đóng consumer/session/connection từ luồng quản lý, giải phóng resources.
-5. Không buộc kill process giữa commit DB và ACK mà không có idempotency.
+1. Stop accepting new deliveries via `Connection.stop()` or the container's listener shutdown mechanism.
+2. Allow in-flight callbacks to finish within the allowed shutdown window.
+3. Commit DB and JMS on success; roll back or allow redelivery if incomplete.
+4. Close consumer/session/connection from the management thread to release resources.
+5. Never forcefully kill the process between DB commit and ACK without idempotency.
 
-Trong Kubernetes hoặc orchestrator tương tự, thời hạn graceful termination phải đủ thực tế để xử lý message hoặc phải có chính sách rollback/redelivery rõ ràng. Một cờ `SIGTERM` không thay thế transaction.
+In Kubernetes or similar orchestrators, the graceful termination period must be realistic enough to finish message handling, or rollback/redelivery policies must be explicit. A `SIGTERM` signal does not replace transactions.
 
-### 10.3. Backpressure và số session
+### 10.3. Backpressure and session count
 
-Tăng số listener đôi khi giúp tiêu thụ nhanh hơn, nhưng chỉ khi downstream chịu được. Nếu DB chỉ xử lý 100 request/s, tăng từ 10 lên 100 session có thể làm DB nghẽn hơn.
+Adding more listeners speeds up consumption only if downstream systems can absorb the load. If the database handles 100 requests/s, raising sessions from 10 to 100 can worsen database contention.
 
-Đo tải với message size thật, ACK/commit thật, retry thật; cân nhắc window/prefetch của provider:
+Load-test with realistic message sizes, real ACKs/commits, and real retries; account for provider windows/prefetch:
 
-- Artemis JMS native client chịu cơ chế credit/consumer window của Artemis; tham số cấu hình cụ thể theo version/client.
-- ActiveMQ Classic có prefetch policy riêng; không dùng nguyên cấu hình Artemis cho Classic.
-- Window/prefetch lớn có thể khiến nhiều message đang nằm trong client và làm phân phối giữa các worker kém đều khi worker chậm.
-- Window nhỏ có thể tăng tính công bằng nhưng giảm throughput trong điều kiện latency cao.
+- Artemis JMS native clients use Artemis's credit/consumer window mechanism; exact parameters vary by version/client.
+- ActiveMQ Classic has its own prefetch policy; never apply Artemis configuration verbatim to Classic.
+- Large windows/prefetch can keep many messages buffered on one client, skewing distribution across workers when some workers are slow.
+- Small windows improve fairness yet can reduce throughput under high network latency.
 
-**Không đặt giá trị tối ưu cứng** nếu chưa đo workload thực. Thứ tự ưu tiên là an toàn transaction, backlog/SLA, rồi mới tinh chỉnh throughput.
+**Never hardcode "optimal" values** without measuring real workloads. Prioritize transaction correctness first, backlog/SLA second, and throughput tuning third.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Quên `connection.start()` trong JMS classic API | Listener không nhận dù queue có message | Gắn listener rồi gọi `start()` |
-| Đóng connection ngay sau `setMessageListener()` | Callback không có thời gian hoạt động | Duy trì lifecycle của service/worker |
-| Dùng `AUTO_ACKNOWLEDGE` rồi đẩy task vào thread pool | Có thể ACK trước khi task xử lý xong | Dùng session/consumer concurrency và commit rõ ràng |
-| Coi `message.acknowledge()` là ACK riêng message trong `CLIENT_ACKNOWLEDGE` | Có thể ACK các delivery khác cùng session | Thiết kế phạm vi session phù hợp, cân nhắc transacted session |
-| Dùng cùng một `Session` từ nhiều thread | Race trong transaction/ACK/session state | Một session gắn với một luồng xử lý hoặc container quản lý |
-| Catch exception, log rồi vẫn commit | Mất message dù nghiệp vụ thất bại | Rollback/phân loại lỗi rõ ràng |
-| Retry message hỏng vô hạn | Backlog, log flood, giảm năng lực xử lý | Delay + max attempts + DLQ + re-drive có kiểm soát |
-| Giả định DB/JMS là cùng transaction | Có thể xử lý trùng sau crash | Idempotency + outbox theo luồng dữ liệu |
-| Không đo callback latency | Queue chậm dù consumer count vẫn bình thường | Metrics duration, queue age, downstream health |
-| Coi `JMSRedelivered` là event ID | Không ngăn được tác dụng phụ trùng | Event ID ổn định + DB unique constraint |
-| Đọc nhầm listener ExceptionListener và MessageListener | Lỗi nghiệp vụ không được xử lý đúng | Tách business error và connection/provider error |
+| Forgetting `connection.start()` in classic JMS API | Listener receives nothing despite queued messages | Attach listener then call `start()` |
+| Closing connection right after `setMessageListener()` | Callback has no window to run | Maintain service/worker lifecycle |
+| Using `AUTO_ACKNOWLEDGE` and offloading to a thread pool | Can ACK before task finishes | Use session/consumer concurrency and explicit commits |
+| Treating `message.acknowledge()` as per-message in `CLIENT_ACKNOWLEDGE` | Can ACK other deliveries on the same session | Scope sessions properly; consider transacted sessions |
+| Using one `Session` from multiple threads | Races in transaction/ACK/session state | Dedicate one session per processing flow or let container manage |
+| Catching exceptions, logging, and committing anyway | Loses messages despite business failure | Roll back or classify errors explicitly |
+| Retrying bad messages endlessly | Backlog buildup, log floods, degraded throughput | Delay + max attempts + DLQ + controlled re-drive |
+| Assuming DB and JMS share one transaction | Duplicate processing after crashes | Idempotency + outbox aligned with data flow |
+| Not measuring callback latency | Queue stalls even with normal consumer counts | Track duration, queue age, and downstream health |
+| Treating `JMSRedelivered` as an event ID | Fails to prevent duplicate side effects | Stable event ID + DB unique constraint |
+| Confusing ExceptionListener and MessageListener | Business errors handled improperly | Separate business errors from connection/provider errors |
 
-## 12. Câu hỏi suy luận và bài tập mở rộng
+## 12. Reasoning questions and hands-on exercises
 
-### Câu hỏi 1: `onMessage` có thật sự “chạy song song” không?
+### Question 1: Does `onMessage` actually "run in parallel"?
 
-Một listener gắn với một session được provider callback bất đồng bộ so với luồng `main`, nhưng **callback trong cùng session được tuần tự hóa**. Muốn xử lý nhiều message đồng thời, dùng nhiều session/consumer được quản lý đúng lifecycle.
+A listener attached to one session receives asynchronous callbacks relative to `main`, yet **callbacks within the same session are serialized**. To process multiple messages concurrently, use multiple lifecycle-managed sessions/consumers.
 
-### Câu hỏi 2: Vì sao nhận được `JMSRedelivered=true` dù code nghiệp vụ đã ghi thành công DB?
+### Question 2: Why can `JMSRedelivered=true` arrive even though business code committed the DB?
 
-Vì broker chưa nhận được hoặc chưa xác nhận commit ACK thành công. DB có thể commit trước khi kết nối mất. Consumer phải dedup theo event ID và commit JMS sau khi xác nhận trạng thái nghiệp vụ phù hợp.
+Because the broker did not receive or confirm the ACK commit. The DB may commit right before connection loss. Consumers must deduplicate by event ID and commit JMS after confirming business state.
 
-### Câu hỏi 3: `ExceptionListener` có tự động xử lý mọi exception từ `onMessage` không?
+### Question 3: Does `ExceptionListener` automatically handle every exception from `onMessage`?
 
-Không. `ExceptionListener` được thiết kế cho lỗi JMS/provider bất đồng bộ, đặc biệt ở cấp connection. Callback cần tự bắt lỗi nghiệp vụ và quyết định transaction, log, health state. Không dùng unchecked exception làm hợp đồng retry portable.
+No. `ExceptionListener` is designed for asynchronous JMS/provider errors, especially at the connection level. Callbacks must catch business errors themselves and decide transactions, logging, and health state. Never treat unchecked exceptions as a portable retry contract.
 
-### Câu hỏi 4: Một worker có thể gửi 1.000 tác vụ vào `ExecutorService` ngay trong callback rồi gọi `session.commit()` không?
+### Question 4: Can a worker submit 1,000 tasks to an `ExecutorService` inside the callback and immediately call `session.commit()`?
 
-Chỉ nếu việc đưa vào executor **đã là một handoff bền vững và được thiết kế ACK rõ ràng**; với một queue RAM đơn thuần, commit sớm làm mất khả năng redelivery khi process chết trước khi chạy task. Nếu muốn concurrency, mở nhiều JMS session/consumer hoặc một cơ chế handoff bền vững có kiểm soát.
+Only if enqueuing into that executor **is already a durable handoff with explicit ACK design**; with a plain in-memory queue, committing early loses redelivery if the process dies before running tasks. For concurrency, open multiple JMS sessions/consumers or build a controlled durable handoff.
 
-### Câu hỏi 5: DLQ có giải quyết mọi lỗi message không?
+### Question 5: Does a DLQ solve every message error?
 
-Không. DLQ giữ message bị xử lý thất bại theo chính sách broker để điều tra và re-drive. Nó không tự sửa schema, không đảo ngược API call trước đó, không ngăn trùng nghiệp vụ và không thay thế monitoring. Phải xây quy trình quan sát, phân loại, sửa và phát lại có kiểm soát.
+No. A DLQ holds failed messages per broker policy for investigation and re-drive. It does not fix schemas, undo earlier external API calls, prevent business duplicates, or replace monitoring. You need controlled observability, triage, fixes, and replay workflows.
 
-### Bài tập tự làm
+### Hands-on exercises
 
-1. Chạy listener và gửi ba `TextMessage` lần lượt có `eventId` khác nhau. Thay phiên bản lab để xử lý nhiều message (bỏ `CountDownLatch` một lần); xác nhận mỗi delivery được commit.
-2. Gửi một message có body `FAIL:simulate`, quan sát số lần giao lại và DLQ trên Artemis. Điều chỉnh `max-delivery-attempts` trong môi trường lab rồi chạy lại, **không chỉnh production** chỉ để thử nghiệm.
-3. Chạy hai consumer **trên hai JMS Session riêng** cùng queue. Ghi `threadName`, `eventId`, thời gian xử lý; so sánh throughput và thứ tự hoàn tất.
-4. Mô phỏng lỗi sau DB commit nhưng trước JMS commit bằng business handler có dedup. Chứng minh lần giao lại không gây tác dụng phụ thứ hai.
-5. Bật metrics queue depth và callback duration. Tạo downstream latency để quan sát backpressure, rồi quyết định concurrency dựa trên dữ liệu.
+1. Run the listener and send three sequential `TextMessage`s with distinct `eventId`s. Modify the lab to process multiple messages (remove the single-use `CountDownLatch`); confirm each delivery commits.
+2. Send a message with body `FAIL:simulate`; observe redelivery counts and DLQ on Artemis. Adjust `max-delivery-attempts` in the lab environment and re-run—**never alter production** just to test.
+3. Run two consumers **on two separate JMS Sessions** against the same queue. Log `threadName`, `eventId`, and processing time; compare throughput and completion order.
+4. Simulate a crash after DB commit yet before JMS commit using a deduplicating business handler. Prove redelivery causes no second side effect.
+5. Enable queue depth and callback duration metrics. Inject downstream latency to observe backpressure, then choose concurrency based on data.
 
-## 13. Kết luận kỹ thuật
+## 13. Technical conclusions
 
-**`MessageListener` là điểm vào bất đồng bộ do JMS provider điều phối.** Kết nối chỉ bắt đầu delivery đúng cách khi listener đã được đăng ký và connection được start theo lifecycle phù hợp. Trong một JMS Session, callback được thực thi tuần tự; muốn song song phải tổ chức nhiều session/consumer hoặc dùng container listener.
+**`MessageListener` is an asynchronous entry point dispatched by the JMS provider.** Delivery starts properly only after the listener is registered and the connection is started per lifecycle rules. Within a JMS Session, callbacks execute serially; parallelism requires multiple sessions/consumers or a listener container.
 
-Khả năng xử lý đáng tin cậy đến từ **ACK/commit sau khi hoàn thành nghiệp vụ, rollback cho lỗi, redelivery/DLQ có giới hạn, xử lý trùng lặp theo event ID và giám sát thời gian callback**. Với Artemis và ActiveMQ Classic, các API JMS tương đồng ở tầng khái niệm nhưng client artifact, namespace `jakarta.jms`/`javax.jms` và cấu hình broker khác nhau. Không nhầm một callback được gọi thành bằng chứng message đã được xử lý bền vững từ đầu đến cuối.
+Reliable processing comes from **ACK/commit after business completion, rollback on failures, bounded redelivery/DLQ, event-ID deduplication, and callback latency monitoring**. Across Artemis and ActiveMQ Classic, JMS APIs align conceptually while client artifacts, `jakarta.jms`/`javax.jms` namespaces, and broker configs differ. Never mistake an invoked callback for proof that a message was processed durably end-to-end.

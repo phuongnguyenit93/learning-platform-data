@@ -1,51 +1,51 @@
-# Đóng Stream có nguồn I/O bằng try-with-resources
+# Closing Streams Backed by I/O Sources with try-with-resources
 
-## 1. Vấn đề: pipeline đã chạy xong nhưng tài nguyên vẫn có thể đang mở
+## 1. Problem: the pipeline finished running, yet the resource may still be open
 
-Trong Java, **Stream API** giúp thiết kế pipeline xử lý dữ liệu qua các bước lọc, chuẩn hóa, biến đổi và tổng hợp. Tuy nhiên, cần phân biệt **luồng phần tử** (`Stream<T>`) với **tài nguyên I/O** (tệp, thư mục, kết nối...) cung cấp phần tử cho luồng đó.
+In Java, the **Stream API** helps design data processing pipelines across filtering, normalization, transformation, and aggregation steps. However, you must distinguish the **stream of elements** (`Stream<T>`) from the **I/O resource** (file, directory, connection...) that supplies elements to that stream.
 
-Ví dụ, `Files.lines(path)` cho phép đọc từng dòng của tệp theo cách lười (*lazy*), phù hợp khi xử lý log hoặc dữ liệu lớn. Stream trả về giữ tài nguyên phục vụ việc đọc. Một phép toán kết thúc như `count()`, `collect()` hoặc `findFirst()` **không tự động gọi `close()`** cho Stream.
+For example, `Files.lines(path)` lets you read lines of a file lazily, which is suitable when processing logs or large datasets. The returned Stream holds the resource used for reading. A terminal operation such as `count()`, `collect()`, or `findFirst()` **does not automatically call `close()`** on the Stream.
 
-Nếu mở nhiều Stream từ tệp hoặc thư mục mà không đóng, ứng dụng có thể giữ các file descriptor/handle lâu hơn cần thiết, gây lỗi khi số lượng tài nguyên mở tăng hoặc gây khó khăn cho việc quản lý tệp trên một số hệ điều hành.
+If you open many Streams from files or directories without closing them, the application may hold file descriptors/handles longer than necessary, causing errors as the number of open resources grows or causing file management issues on some operating systems.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Nhận diện Stream có nguồn I/O cần đóng, khác với Stream trên dữ liệu trong bộ nhớ.
-- Dùng `try-with-resources` để đóng Stream cả khi pipeline kết thúc sớm hoặc phát sinh lỗi.
-- Hiểu ai sở hữu tài nguyên khi Stream được tạo từ `Files` hoặc từ `BufferedReader`.
-- Thiết kế phạm vi sử dụng Stream phù hợp với các bài toán xử lý file log, duyệt thư mục và tổng hợp dữ liệu.
+- Identify I/O-backed Streams that must be closed, as opposed to Streams over in-memory data.
+- Use `try-with-resources` to close a Stream even when the pipeline terminates early or throws an exception.
+- Understand who owns the resource when a Stream is created from `Files` or from a `BufferedReader`.
+- Design the Stream usage scope appropriately for log file processing, directory traversal, and data aggregation problems.
 
-## 2. Vì sao Stream có thể được dùng với try-with-resources?
+## 2. Why can a Stream be used with try-with-resources?
 
-`java.util.stream.BaseStream` kế thừa `AutoCloseable`; do đó các kiểu Stream như `Stream<T>`, `IntStream`, `LongStream` và `DoubleStream` đều có phương thức `close()`.
+`java.util.stream.BaseStream` extends `AutoCloseable`; therefore Stream types such as `Stream<T>`, `IntStream`, `LongStream`, and `DoubleStream` all have a `close()` method.
 
-`try-with-resources` gọi `close()` khi rời khối `try`, bất kể nguyên nhân là xử lý bình thường, `return` hay ngoại lệ. Với Stream mà nguồn đăng ký thao tác dọn dẹp tài nguyên, việc đóng Stream sẽ thực hiện các thao tác ấy.
+`try-with-resources` invokes `close()` when exiting the `try` block, regardless of whether the exit is due to normal completion, `return`, or an exception. For a Stream whose source registers resource-cleanup actions, closing the Stream executes those actions.
 
 ```mermaid
 flowchart TD
-    A["Files.lines(path): tạo Stream gắn với file"] --> B["filter / map / limit: xây pipeline lười"]
+    A["Files.lines(path): creates a Stream attached to the file"] --> B["filter / map / limit: builds lazy pipeline"]
     B --> C["Terminal operation: count / collect / findFirst"]
-    C --> D["Rời khối try-with-resources"]
-    D --> E["close(): giải phóng tài nguyên I/O"]
-    C -. "Bản thân terminal operation không tự gọi close()" .-> F["Cần khối try-with-resources"]
+    C --> D["Exit try-with-resources block"]
+    D --> E["close(): releases I/O resource"]
+    C -. "Terminal operation itself does not call close()" .-> F["Needs try-with-resources block"]
     F --> D
 ```
 
-**Không phải mọi Stream đều cần quản lý tài nguyên bên ngoài.** Stream từ `List.stream()`, `Stream.of(...)` hay `IntStream.range(...)` thường chỉ làm việc trên dữ liệu trong bộ nhớ nên không cần đặt vào `try-with-resources`.
+**Not every Stream needs external resource management.** Streams from `List.stream()`, `Stream.of(...)`, or `IntStream.range(...)` typically operate only on in-memory data and do not need to be placed in `try-with-resources`.
 
-| Nguồn Stream | Ví dụ | Cần đóng gì? |
+| Stream source | Example | What needs to be closed? |
 | --- | --- | --- |
-| Đọc dòng từ tệp | `Files.lines(path)` | Đóng **Stream** trả về |
-| Liệt kê thư mục | `Files.list(dir)` | Đóng **Stream** trả về |
-| Duyệt cây thư mục | `Files.walk(root)`, `Files.find(...)` | Đóng **Stream** trả về |
-| Dòng từ bộ đọc đã tạo riêng | `reader.lines()` | Đóng **BufferedReader** sở hữu nguồn I/O |
-| Collection trong bộ nhớ | `items.stream()` | Thông thường không cần đóng |
+| Reading lines from a file | `Files.lines(path)` | Close the returned **Stream** |
+| Listing a directory | `Files.list(dir)` | Close the returned **Stream** |
+| Walking a directory tree | `Files.walk(root)`, `Files.find(...)` | Close the returned **Stream** |
+| Lines from a separately created reader | `reader.lines()` | Close the **BufferedReader** that owns the I/O source |
+| In-memory collection | `items.stream()` | Typically no closing needed |
 
-Nguyên tắc: **đóng đối tượng được tài liệu API xác định là chủ sở hữu tài nguyên**. Chỉ vì một đối tượng có kiểu `Stream` không có nghĩa mọi tài nguyên được dùng để tạo nó đều tự động được đóng.
+Principle: **close the object designated by the API documentation as the resource owner**. Just because an object has type `Stream` does not mean every resource used to create it is automatically closed.
 
-## 3. Mẫu chuẩn: đọc log bằng Files.lines
+## 3. Standard pattern: reading logs with Files.lines
 
-Giả sử file `application.log` có các dòng log; cần lấy tối đa 100 dòng lỗi đầu tiên, bỏ khoảng trắng ở hai đầu và trả về danh sách.
+Suppose the file `application.log` contains log lines; you need to take up to the first 100 error lines, trim leading and trailing whitespace, and return a list.
 
 ```java
 import java.io.IOException;
@@ -69,14 +69,14 @@ public final class LogReader {
 }
 ```
 
-Diễn biến:
+Execution flow:
 
-1. `Files.lines(...)` mở nguồn đọc và trả về `Stream<String>`.
-2. `map`, `filter`, `limit` mô tả pipeline; dữ liệu được đọc khi `collect` thực thi.
-3. `limit(100)` có thể kết thúc việc đọc **trước cuối tệp** nếu đã gặp đủ 100 dòng lỗi.
-4. Khi `return` rời khối `try`, Java gọi `lines.close()`. Tài nguyên vẫn được đóng dù pipeline chỉ tiêu thụ một phần đầu vào.
+1. `Files.lines(...)` opens the read source and returns a `Stream<String>`.
+2. `map`, `filter`, and `limit` describe the pipeline; data is read when `collect` executes.
+3. `limit(100)` can stop reading **before the end of the file** once 100 error lines have been found.
+4. When `return` exits the `try` block, Java calls `lines.close()`. The resource is still closed even if the pipeline only consumed part of the input.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 Path logPath = java.nio.file.Paths.get("data/application.log");
@@ -84,18 +84,18 @@ List<String> errors = LogReader.first100Errors(logPath);
 errors.forEach(System.out::println);
 ```
 
-Ở đây chỉ **kết quả** `List<String>` đi ra khỏi phương thức. Stream đã được đóng trong phương thức, nên mã gọi không cần và cũng không thể tiếp tục đọc từ Stream đó.
+Here only the `List<String>` **result** leaves the method. The Stream has already been closed inside the method, so the calling code neither needs to nor can continue reading from that Stream.
 
-### Trường hợp sai: gọi terminal operation rồi bỏ Stream
+### Incorrect case: calling a terminal operation and discarding the Stream
 
 ```java
-// Không nên: terminal operation không bảo đảm đóng nguồn file.
+// Avoid: the terminal operation does not guarantee closing the file source.
 long errorCount = Files.lines(logPath, StandardCharsets.UTF_8)
         .filter(line -> line.startsWith("ERROR"))
         .count();
 ```
 
-Cách sửa:
+Fix:
 
 ```java
 long errorCount;
@@ -104,13 +104,13 @@ try (Stream<String> lines = Files.lines(logPath, StandardCharsets.UTF_8)) {
 }
 ```
 
-Các pipeline sử dụng `findFirst()`, `anyMatch()`, `limit()` càng cần ràng buộc vòng đời rõ ràng vì chúng có thể dừng đọc rất sớm.
+Pipelines using `findFirst()`, `anyMatch()`, or `limit()` need explicit lifecycle boundaries even more, because they can stop reading very early.
 
-## 4. Duyệt thư mục: Files.list, Files.walk và Files.find
+## 4. Directory traversal: Files.list, Files.walk, and Files.find
 
-Không chỉ file nội dung, việc liệt kê **đường dẫn** cũng có thể giữ tài nguyên I/O. `Files.list` duyệt các mục trực tiếp trong một thư mục; `Files.walk` đi qua cây thư mục đến độ sâu được chỉ định; `Files.find` kết hợp duyệt cây với bộ lọc.
+Not only file contents—listing **paths** can also hold I/O resources. `Files.list` iterates over direct entries in a directory; `Files.walk` traverses a directory tree up to a specified depth; `Files.find` combines tree traversal with a filter.
 
-Ví dụ thu thập các đường dẫn `.csv` trong thư mục và tối đa hai cấp con:
+Example collecting `.csv` paths in a directory and at most two child levels:
 
 ```java
 import java.io.IOException;
@@ -131,15 +131,15 @@ public static List<Path> discoverCsvFiles(Path root) throws IOException {
 }
 ```
 
-`Files.walk(root, 2)` gồm `root` (độ sâu 0), các mục trực tiếp (độ sâu 1) và các mục ở cấp con kế tiếp (độ sâu 2). Điều kiện `Files.isRegularFile` loại bỏ thư mục; `sorted()` giúp kết quả có thứ tự ổn định cho các đường dẫn được đọc.
+`Files.walk(root, 2)` includes `root` (depth 0), direct entries (depth 1), and entries at the next child level (depth 2). The `Files::isRegularFile` condition excludes directories; `sorted()` gives the read paths a deterministic order.
 
-**Lưu ý:** thư mục có thể thay đổi trong lúc duyệt; xử lý dữ liệu cần quyết định rõ có chấp nhận thay đổi đó hay phải dùng danh sách đầu vào được chốt trước. Việc đóng Stream chỉ giải phóng tài nguyên, không tạo ra một ảnh chụp nhất quán của hệ thống tệp.
+**Note:** the directory may change during traversal; data processing must decide explicitly whether such changes are acceptable or whether a pre-frozen input list is required. Closing the Stream only releases resources; it does not create a consistent snapshot of the filesystem.
 
-## 5. Xử lý nhiều file: đóng cả Stream ngoài lẫn Stream trong
+## 5. Processing multiple files: close both outer and inner Streams
 
-Một pipeline xử lý dữ liệu thực tế thường liệt kê các file rồi mở từng file để tổng hợp. Trong trường hợp này, **mỗi tài nguyên I/O có phạm vi đóng riêng**.
+A practical data processing pipeline often lists files and then opens each file to aggregate. In this case, **each I/O resource has its own closing scope**.
 
-Ví dụ đếm tổng số dòng chứa `ERROR` ở các file `.log` trong một thư mục (không đi đệ quy):
+Example counting total lines containing `ERROR` across `.log` files in a directory (non-recursively):
 
 ```java
 import java.io.IOException;
@@ -159,8 +159,8 @@ public static long countErrorsInLogs(Path directory) throws IOException {
                                  Files.lines(path, StandardCharsets.UTF_8)) {
                         return lines.filter(line -> line.contains("ERROR")).count();
                     } catch (IOException ex) {
-                        // Lambda của mapToLong không khai báo checked exception.
-                        throw new UncheckedIOException("Không đọc được: " + path, ex);
+                        // The mapToLong lambda does not declare checked exceptions.
+                        throw new UncheckedIOException("Failed to read: " + path, ex);
                     }
                 })
                 .sum();
@@ -168,12 +168,12 @@ public static long countErrorsInLogs(Path directory) throws IOException {
 }
 ```
 
-`files` sở hữu tài nguyên duyệt thư mục, còn mỗi `lines` sở hữu tài nguyên đọc một file. Khi tính xong mỗi `mapToLong`, Stream của file đó được đóng. Khi hoàn thành hoặc có lỗi, Stream của thư mục cũng được đóng.
+`files` owns the directory-listing resource, while each `lines` owns the resource for reading one file. When each `mapToLong` finishes computing, that file's Stream is closed. Upon completion or error, the directory Stream is also closed.
 
-Đừng đóng Stream ở trong hàm tạo rồi trả nó ra để xử lý ở ngoài:
+Do not close a Stream inside a factory method and return it for processing outside:
 
 ```java
-// Sai: Stream trả về đã bị đóng trước khi người gọi đọc.
+// Wrong: the returned Stream is already closed before the caller reads it.
 public static Stream<String> brokenLines(Path path) throws IOException {
     try (Stream<String> lines = Files.lines(path)) {
         return lines;
@@ -181,29 +181,29 @@ public static Stream<String> brokenLines(Path path) throws IOException {
 }
 ```
 
-Nếu thiết kế API *phải* trả về Stream đọc lười, hãy **chuyển trách nhiệm đóng cho người gọi** và ghi rõ hợp đồng:
+If an API design *must* return a lazily read Stream, **transfer closing responsibility to the caller** and document the contract explicitly:
 
 ```java
-// Người gọi có trách nhiệm đóng Stream được trả về.
+// The caller is responsible for closing the returned Stream.
 public static Stream<String> openErrors(Path path) throws IOException {
     return Files.lines(path, StandardCharsets.UTF_8)
             .filter(line -> line.contains("ERROR"));
 }
 
-// Tại nơi gọi:
+// At the call site:
 try (Stream<String> errors = openErrors(logPath)) {
     long count = errors.count();
     System.out.println(count);
 }
 ```
 
-Với phần lớn API xử lý batch, trả về `List`, `Map` hoặc giá trị tổng hợp sau khi đóng nguồn I/O sẽ đơn giản và ít rủi ro hơn.
+For most batch processing APIs, returning a `List`, `Map`, or aggregated value after closing the I/O source is simpler and less risky.
 
-## 6. Phân biệt Files.lines với BufferedReader.lines
+## 6. Distinguishing Files.lines from BufferedReader.lines
 
-Hai cách sau cùng cung cấp Stream các dòng văn bản, nhưng **đối tượng cần đóng khác nhau**.
+The following two approaches both provide a Stream of text lines, but **the object that needs to be closed is different**.
 
-**Cách A — Files.lines: đóng Stream.**
+**Approach A — Files.lines: close the Stream.**
 
 ```java
 try (Stream<String> lines = Files.lines(logPath, StandardCharsets.UTF_8)) {
@@ -211,7 +211,7 @@ try (Stream<String> lines = Files.lines(logPath, StandardCharsets.UTF_8)) {
 }
 ```
 
-**Cách B — Tạo BufferedReader: đóng Reader đã mở.**
+**Approach B — Creating a BufferedReader: close the opened Reader.**
 
 ```java
 import java.io.BufferedReader;
@@ -225,54 +225,54 @@ try (BufferedReader reader =
 }
 ```
 
-`BufferedReader.lines()` tạo Stream dựa trên Reader; **đóng Stream này không mặc nhiên đồng nghĩa với đóng Reader**. Vì Reader được mở trực tiếp bằng `Files.newBufferedReader`, cách rõ ràng là đưa Reader vào `try-with-resources`. Nếu bọc một nguồn tùy chỉnh thành Stream, chỉ dùng `onClose(...)` khi cần khai báo chính xác việc dọn dẹp và đã xác định rõ quyền sở hữu tài nguyên.
+`BufferedReader.lines()` creates a Stream backed by the Reader; **closing this Stream does not imply closing the Reader**. Because the Reader is opened directly via `Files.newBufferedReader`, the clear approach is to put the Reader into `try-with-resources`. If wrapping a custom source into a Stream, use `onClose(...)` only when cleanup actions need to be declared explicitly and resource ownership is clearly established.
 
-## 7. Lỗi khi mở, đọc và đóng tài nguyên
+## 7. Errors when opening, reading, and closing resources
 
-Pipeline có nguồn I/O có thể thất bại ở nhiều thời điểm:
+A pipeline with an I/O source can fail at multiple points:
 
-| Thời điểm | Ví dụ | Hướng xử lý |
+| Point | Example | Handling approach |
 | --- | --- | --- |
-| Mở nguồn | Tệp không tồn tại, không có quyền đọc | `Files.lines(...)` có thể ném `IOException` |
-| Đang duyệt phần tử | Đọc lỗi giữa chừng, thư mục thay đổi | Một số API Stream I/O có thể bọc lỗi thành `UncheckedIOException` |
-| Đóng nguồn | Đóng file hoặc close handler thất bại | Xem ngoại lệ được ném; khi đã có ngoại lệ chính, lỗi đóng có thể được lưu dưới dạng *suppressed exception* |
+| Opening the source | File does not exist, missing read permission | `Files.lines(...)` may throw `IOException` |
+| Iterating over elements | Mid-read error, directory modified | Some Stream I/O APIs may wrap errors as `UncheckedIOException` |
+| Closing the source | Closing file or close handler fails | Inspect thrown exception; when a primary exception already exists, close errors may appear as *suppressed exceptions* |
 
-Ví dụ khi muốn báo lỗi đọc rõ ràng:
+Example when wanting to report read errors explicitly:
 
 ```java
 try (Stream<String> lines = Files.lines(logPath, StandardCharsets.UTF_8)) {
     long count = lines.filter(line -> line.contains("ERROR")).count();
     System.out.println(count);
 } catch (IOException ex) {
-    System.err.println("Không mở được nguồn log: " + ex.getMessage());
+    System.err.println("Failed to open log source: " + ex.getMessage());
 } catch (UncheckedIOException ex) {
-    System.err.println("Lỗi I/O khi đọc/đóng nguồn log: " + ex.getMessage());
+    System.err.println("I/O error while reading/closing log source: " + ex.getMessage());
 }
 ```
 
-Trong ví dụ trên cần thêm `import java.io.UncheckedIOException;`. Thực tế nên ghi log kèm nguyên nhân `ex` và quyết định dừng tác vụ, thử lại hoặc bỏ qua file theo chính sách xử lý lỗi của pipeline. Không nên bắt ngoại lệ rồi im lặng trả về dữ liệu thiếu mà không đánh dấu kết quả chưa đầy đủ.
+The example above requires adding `import java.io.UncheckedIOException;`. In practice, log the error with the cause `ex` and decide whether to stop the job, retry, or skip the file according to the pipeline's error-handling policy. Do not catch exceptions and silently return incomplete data without marking the result as incomplete.
 
-`try-with-resources` vẫn cố gắng đóng tài nguyên khi phần thân `try` phát sinh ngoại lệ. Nếu cả xử lý và đóng đều lỗi, ngoại lệ từ lúc đóng thường xuất hiện trong `ex.getSuppressed()`, giúp giữ nguyên nguyên nhân chính khi chẩn đoán.
+`try-with-resources` still attempts to close the resource when the `try` body throws an exception. If both processing and closing fail, the exception from closing typically appears in `ex.getSuppressed()`, preserving the primary cause for diagnostics.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `Files.lines(...).count()` mà không đóng | File handle có thể còn mở | Đặt Stream trả về trong `try-with-resources` |
-| Nghĩ `collect()` hoặc `forEach()` tự đóng Stream | Nhầm kết thúc tính toán với giải phóng tài nguyên | Đóng theo vòng đời nguồn I/O |
-| Trả Stream từ bên trong khối `try-with-resources` | Người gọi nhận một Stream đã đóng | Trả kết quả đã tính hoặc chuyển rõ trách nhiệm đóng |
-| Đóng Reader nhưng còn dùng Stream đọc từ Reader ở ngoài khối `try` | Pipeline cố đọc nguồn đã đóng | Thực hiện terminal operation khi Reader còn mở |
-| Chỉ đóng Stream duyệt thư mục, quên Stream mở từng file | Rò rỉ tài nguyên ở tầng trong | Dùng `try-with-resources` cho từng nguồn được mở |
-| Cho rằng `parallel()` sẽ tự quản lý đóng I/O | Tính song song không thay thế đóng tài nguyên | Thiết kế phạm vi `try` rõ ràng; cân nhắc giới hạn số file mở đồng thời |
+| Calling `Files.lines(...).count()` without closing | File handle may remain open | Place the returned Stream in `try-with-resources` |
+| Thinking `collect()` or `forEach()` automatically closes the Stream | Confuses computation completion with resource release | Close according to the I/O source lifecycle |
+| Returning a Stream from inside a `try-with-resources` block | Caller receives an already-closed Stream | Return the computed result or explicitly transfer closing responsibility |
+| Closing a Reader while still consuming its Stream outside the `try` block | Pipeline attempts to read a closed source | Execute the terminal operation while the Reader is still open |
+| Closing only the directory traversal Stream, forgetting per-file Streams | Resource leak at the inner level | Use `try-with-resources` for each opened source |
+| Assuming `parallel()` manages I/O closing automatically | Parallelism does not replace resource closing | Design explicit `try` scopes; consider bounding concurrently open files |
 
-## 9. Quy tắc áp dụng vào pipeline xử lý dữ liệu
+## 9. Rules for applying to data processing pipelines
 
-1. **Xác định chủ sở hữu nguồn I/O:** Stream do `Files.lines/list/walk/find` trả về hay Reader/đối tượng khác đã mở nguồn?
-2. **Mở tài nguyên ở phạm vi hẹp nhất có thể:** bọc Stream trong `try-with-resources` ngay nơi sẽ thực hiện terminal operation.
-3. **Hoàn thành toàn bộ pipeline trong phạm vi còn mở:** bao gồm `filter`, `map`, `groupingBy`, `count`, `findFirst` và các phép xử lý khác.
-4. **Đóng mọi nguồn mở thêm:** nếu một file được mở trong lambda xử lý từng đường dẫn, file đó cần khối `try-with-resources` riêng.
-5. **Định nghĩa cách xử lý lỗi và kết quả thiếu:** phân biệt lỗi mở nguồn với lỗi khi đọc lười; đừng coi một phép tổng hợp bị ngắt vì lỗi là kết quả hoàn chỉnh.
+1. **Identify the owner of the I/O source:** Is it the Stream returned by `Files.lines/list/walk/find`, or a Reader/other object that opened the source?
+2. **Open resources in the narrowest possible scope:** Wrap the Stream in `try-with-resources` right where the terminal operation will execute.
+3. **Complete the entire pipeline while the source is open:** Including `filter`, `map`, `groupingBy`, `count`, `findFirst`, and other operations.
+4. **Close every additionally opened source:** If a file is opened inside a lambda processing each path, that file needs its own `try-with-resources` block.
+5. **Define error and missing-result handling:** Distinguish source-opening errors from lazy-reading errors; never treat an aggregation interrupted by an error as a complete result.
 
-Đối với module **DATA_PROCESSING**, quy tắc này là nền tảng khi ghép các thao tác chuẩn hóa, lọc, biến đổi, gom nhóm và tổng hợp bằng **Java Collections và Stream API**. Một pipeline có thể đúng về mặt tính toán nhưng vẫn không an toàn khi chạy batch trên hàng nghìn file nếu không quản lý vòng đời I/O. Ở hệ thống streaming hoặc phân tán, nguyên tắc quyền sở hữu tài nguyên vẫn quan trọng, dù cơ chế quản lý nguồn, cửa sổ thời gian, trạng thái và điều tiết tải có thể khác.
+For the **DATA_PROCESSING** module, this rule is foundational when composing normalization, filtering, transformation, grouping, and aggregation operations using **Java Collections and the Stream API**. A pipeline can be computationally right yet unsafe in batch runs across thousands of files if I/O lifecycles are unmanaged. In streaming or distributed systems, the principle of resource ownership remains important, even though mechanisms for source management, time windows, state, and load throttling may differ.
 
-**Ghi nhớ:** *Terminal operation kết thúc một phép tính; `try-with-resources` kết thúc vòng đời tài nguyên.* Đối với Stream có nguồn I/O, cần chủ động bảo đảm cả hai.
+**Remember:** *A terminal operation ends a computation; `try-with-resources` ends a resource's lifecycle.* For Streams backed by I/O sources, you must actively ensure both.

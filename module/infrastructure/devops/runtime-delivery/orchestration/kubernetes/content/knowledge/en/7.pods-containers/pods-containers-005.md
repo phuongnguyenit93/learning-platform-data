@@ -1,22 +1,22 @@
-# Phân biệt cổng khai báo `containerPort` với cổng thực tế ứng dụng lắng nghe
+# Distinguishing Declared `containerPort` From the Port Actually Listened On by the Application
 
-> **Chương: Pod và container.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế Kubernetes điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn** và vận hành an toàn. Ở đây ta tập trung vào một nhầm lẫn thường dẫn đến lỗi kết nối: **khai báo cổng trong manifest không đồng nghĩa ứng dụng đã mở cổng đó**.
+> **Chapter: Pods and Containers.** This lesson belongs to module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: master how Kubernetes orchestrates Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling; practice deploying, updating, monitoring, and troubleshooting workloads according to **desired state** and safe operations. Here we focus on a common misconception that causes connectivity errors: **declaring a port in a manifest does not mean the application has opened that port**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `spec.containers[].ports[].containerPort` với socket mà tiến trình ứng dụng thực sự **bind/listen**.
-2. Giải thích mối quan hệ giữa `containerPort`, `Service.spec.ports[].port`, `targetPort`, `nodePort` và `hostPort`.
-3. Xác định khi nào khai báo `containerPort` là tùy chọn, khi nào tên cổng (`name`) ảnh hưởng Service/probe/chính sách mạng.
-4. Phân tích vì sao ứng dụng chỉ nghe `127.0.0.1` có thể chạy được bên trong Pod nhưng không nhận request gửi đến **Pod IP**.
-5. Đọc manifest Deployment/Service, kiểm tra cổng thực tế, chẩn đoán lỗi `connection refused`, timeout và tình huống Pod Ready nhưng Service không phục vụ được.
+1. Distinguish `spec.containers[].ports[].containerPort` from the socket that the application process actually **binds/listens** on.
+2. Explain the relationships among `containerPort`, `Service.spec.ports[].port`, `targetPort`, `nodePort`, and `hostPort`.
+3. Determine when declaring `containerPort` is optional and when port names (`name`) affect Services, probes, and network policies.
+4. Analyze why an application listening only on `127.0.0.1` works inside the Pod yet fails to receive requests sent to the **Pod IP**.
+5. Read Deployment/Service manifests, inspect actual listening ports, and diagnose `connection refused`, timeouts, and cases where Pods are Ready yet the Service fails to serve traffic.
 
-## 1. Một cổng có hai mặt: khai báo và thực tế
+## 1. A Port Has Two Sides: Declared and Actual
 
-Trong Kubernetes, **Pod** là đơn vị triển khai, còn **container** chứa tiến trình ứng dụng. Tiến trình tự quyết định nó mở socket ở đâu, thường thông qua code, biến môi trường, tham số command-line hoặc tệp cấu hình. Ví dụ, một HTTP server có thể gọi thao tác tương đương `listen("0.0.0.0:8080")` và bắt đầu phục vụ TCP/8080.
+In Kubernetes, a **Pod** is the unit of deployment, while a **container** holds the application process. The process itself decides where to open a socket, typically via code, environment variables, command-line arguments, or configuration files. For example, an HTTP server might make a call equivalent to `listen("0.0.0.0:8080")` and begin serving TCP/8080.
 
-Manifest có thể mô tả cổng đó như sau:
+A manifest might describe that port as follows:
 
 ```yaml
 apiVersion: v1
@@ -33,31 +33,31 @@ spec:
           protocol: TCP
 ```
 
-`containerPort: 80` nói rằng **container dự kiến dùng TCP port 80**; nó **không ra lệnh** cho Nginx lắng nghe trên cổng 80, không mở firewall và không công bố cổng ra Internet. Với cấu hình mặc định thông thường của image `nginx:1.27`, Nginx lắng nghe cổng 80 **do cấu hình Nginx**, không phải vì có `containerPort: 80` trong Pod.
+`containerPort: 80` states that **the container is expected to use TCP port 80**; it **does not instruct** Nginx to listen on port 80, does not open a firewall, and does not expose the port to the Internet. With the standard default configuration of the `nginx:1.27` image, Nginx listens on port 80 **because of Nginx's configuration**, not because `containerPort: 80` appears in the Pod.
 
-Nếu sửa duy nhất `containerPort: 80` thành `containerPort: 8080` nhưng giữ nguyên image/config Nginx, Nginx **không tự chuyển** sang port 8080. Ngược lại, nếu bỏ hoàn toàn phần `ports:` khỏi Pod mà Nginx vẫn lắng nghe cổng 80, một kết nối đến **Pod IP:80** có thể hoạt động khi đường mạng/chính sách cho phép.
+If you change only `containerPort: 80` to `containerPort: 8080` while keeping the Nginx image/config unchanged, Nginx **does not automatically switch** to port 8080. Conversely, if you remove the `ports:` section from the Pod altogether while Nginx still listens on port 80, connections to **Pod IP:80** can still succeed when network paths and policies permit.
 
-| Khía cạnh | Khai báo `containerPort` | Socket thực sự lắng nghe |
+| Aspect | Declared `containerPort` | Actual Listening Socket |
 |---|---|---|
-| Xuất hiện ở đâu? | PodSpec: `spec.containers[].ports[].containerPort` (hoặc Pod template của Deployment). | Trong tiến trình đang chạy và network namespace của Pod. |
-| Do ai thiết lập? | Người viết manifest/công cụ triển khai. | Ứng dụng hoặc tiến trình server dựa trên cấu hình runtime. |
-| Có làm chương trình mở cổng? | **Không.** | **Có**, khi tiến trình bind thành công và gọi listen (với TCP). |
-| Có bắt buộc để truy cập Pod IP bằng cổng số? | **Không**, với networking thông thường. | **Có**: phải có listener phù hợp và đường mạng được phép. |
-| Có dùng để đặt tên cổng? | **Có**, bằng `name`, hữu ích cho Service, probe và một số NetworkPolicy. | Tên cổng trong Kubernetes không phải thuộc tính của socket hệ điều hành. |
-| Có thể lệch nhau? | Có, và API server có thể vẫn chấp nhận manifest hợp lệ về schema. | Lệch cổng khiến các client/probe gửi đến địa chỉ sai gặp lỗi. |
+| Where does it appear? | PodSpec: `spec.containers[].ports[].containerPort` (or Deployment's Pod template). | Inside the running process and Pod network namespace. |
+| Who sets it? | The manifest author or deployment tool. | The application or server process based on runtime configuration. |
+| Does it make the program open the port? | **No.** | **Yes**, once the process binds successfully and calls listen (for TCP). |
+| Is it required to reach Pod IP by numeric port? | **No**, under standard networking. | **Yes**: there must be a matching listener and permitted network path. |
+| Can it name a port? | **Yes**, via `name`, useful for Services, probes, and certain NetworkPolicies. | Kubernetes port names are not attributes of the OS socket. |
+| Can they disagree? | Yes, and the API server may still accept the schema-valid manifest. | Port mismatches cause clients/probes targeting the wrong port to fail. |
 
-**Điểm cốt lõi:** `containerPort` là **metadata khai báo trong PodSpec**, còn port đang mở là **trạng thái thực tế của tiến trình và network namespace**. Kubernetes không kiểm tra rằng ứng dụng thật sự đang nghe đúng `containerPort` tại thời điểm tạo Pod.
+**Core point:** `containerPort` is **declarative metadata in the PodSpec**, whereas an open port is the **actual runtime state of the process and network namespace**. Kubernetes does not verify at Pod creation time that the application is actually listening on `containerPort`.
 
-## 2. Điều gì thật sự khiến ứng dụng lắng nghe một cổng?
+## 2. What Actually Causes an Application to Listen on a Port?
 
-Khi khởi động, ứng dụng đọc cấu hình và tạo socket. Các nguồn cấu hình thường gặp:
+At startup, the application reads configuration and creates sockets. Common configuration sources:
 
-- **Tham số khởi động:** ví dụ `--port=8080` hoặc `--listen=0.0.0.0:8080` nếu phần mềm hỗ trợ.
-- **Biến môi trường:** ví dụ `PORT=8080` **chỉ có tác dụng nếu ứng dụng được lập trình/ cấu hình để đọc biến này**.
-- **Tệp cấu hình:** ví dụ trong Nginx, chỉ thị `listen 80;` trong cấu hình server xác định cổng.
-- **Mặc định của ứng dụng/image:** phần mềm có thể mặc định lắng nghe 80, 8080, 3000 hoặc cổng khác.
+- **Startup flags:** e.g., `--port=8080` or `--listen=0.0.0.0:8080` if supported by the software.
+- **Environment variables:** e.g., `PORT=8080`, **which only takes effect if the application is coded/configured to read that variable**.
+- **Configuration files:** e.g., in Nginx, the `listen 80;` directive in the server config determines the port.
+- **Application/image defaults:** software may default to listening on 80, 8080, 3000, or another port.
 
-Ví dụ **giả định** một ứng dụng đã được lập trình nhận biến `HTTP_PORT`:
+**Illustrative** example of an app coded to read `HTTP_PORT`:
 
 ```yaml
 containers:
@@ -71,59 +71,59 @@ containers:
         containerPort: 8080
 ```
 
-Đoạn trên chỉ là **trích đoạn cấu hình**; `registry.example.com/team/api:1.0` là tên image minh họa, không phải image có thể chắc chắn kéo và chạy. Biến `HTTP_PORT` không phải chuẩn mà Kubernetes buộc mọi ứng dụng phải hiểu. Nếu ứng dụng không đọc biến đó, `containerPort: 8080` cũng không cứu được lỗi. Với một server thực tế, hãy xem tài liệu và log khởi động để biết cú pháp cấu hình chính xác.
+This snippet is only a **configuration excerpt**; `registry.example.com/team/api:1.0` is an illustrative image name, not an image guaranteed to pull and run. `HTTP_PORT` is not a universal standard that Kubernetes forces every application to understand. If the app does not read that variable, `containerPort: 8080` will not fix the problem. For a real server, check its documentation and startup logs for the exact configuration syntax.
 
-### 2.1 Địa chỉ bind: `127.0.0.1` khác `0.0.0.0`
+### 2.1 Bind Address: `127.0.0.1` vs. `0.0.0.0`
 
-Một socket được xác định không chỉ bằng **số cổng**, mà còn bằng **địa chỉ IP** và **giao thức**. Với IPv4, phân biệt:
+A socket is defined not only by **port number**, but also by **IP address** and **protocol**. For IPv4, distinguish:
 
-| Ứng dụng lắng nghe | Bên trong cùng Pod | Pod khác truy cập qua Pod IP | Ghi chú |
+| Application Listens On | Inside the Same Pod | Another Pod Accessing via Pod IP | Notes |
 |---|---|---|---|
-| `127.0.0.1:8080` | Thường truy cập được từ container khác **cùng Pod** qua localhost. | **Không** đến được listener này bằng Pod IP. | Chỉ bind loopback của network namespace Pod. |
-| `0.0.0.0:8080` | Có thể truy cập qua loopback và Pod IP nếu không bị chính sách/chặn mạng. | Có thể truy cập qua Pod IP nếu route và NetworkPolicy cho phép. | Bind tất cả địa chỉ IPv4 cục bộ. |
-| `<Pod-IP>:8080` | Có thể truy cập qua địa chỉ Pod IP. | Có thể truy cập qua Pod IP nếu mạng cho phép. | Phụ thuộc IP gán lúc chạy; không nên hard-code IP Pod trong app. |
-| `[::]:8080` | Phụ thuộc cấu hình IPv6 và tùy chọn socket. | Phụ thuộc cluster IPv6/dual-stack và socket. | Không giả định tương đương `0.0.0.0` trong mọi môi trường. |
+| `127.0.0.1:8080` | Usually reachable from another container **in the same Pod** via localhost. | **Cannot** reach this listener via Pod IP. | Binds only loopback in the Pod network namespace. |
+| `0.0.0.0:8080` | Reachable via loopback and Pod IP unless blocked by network policy. | Reachable via Pod IP if routing and NetworkPolicy allow. | Binds all local IPv4 addresses. |
+| `<Pod-IP>:8080` | Reachable via Pod IP. | Reachable via Pod IP if networking permits. | Depends on runtime-assigned IP; avoid hard-coding Pod IPs in apps. |
+| `[::]:8080` | Depends on IPv6 configuration and socket options. | Depends on cluster IPv6/dual-stack setup and socket. | Do not assume equivalence to `0.0.0.0` in every environment. |
 
-Các container thường **chia sẻ network namespace của cùng Pod**, nghĩa là chia sẻ Pod IP và tập cổng. Hai container trong **cùng Pod** không thể cùng lúc bind cùng địa chỉ/giao thức/cổng theo cách xung đột, dù mỗi container khai báo `containerPort` giống hoặc khác nhau. Hai **Pod riêng** có địa chỉ IP riêng nên có thể cùng nghe cổng 8080 mà không xung đột.
+Containers normally **share the same Pod network namespace**, meaning they share the Pod IP and port set. Two containers in the **same Pod** cannot simultaneously bind the same address/protocol/port in a conflicting manner, regardless of whether their `containerPort` declarations match or differ. Two **separate Pods** have separate IP addresses and can both listen on port 8080 without conflict.
 
-Ví dụ ứng dụng web khởi động và chỉ nghe `127.0.0.1:8080`: `curl http://127.0.0.1:8080` từ trong Pod có thể thành công, nhưng Service trỏ đến Pod IP:8080 sẽ không truy cập được. Khắc phục ở **cấu hình bind của ứng dụng**, ví dụ dùng `0.0.0.0` nếu phù hợp chính sách, rồi khởi động lại/rollout theo quy trình. Đổi riêng `containerPort` sẽ không thay đổi địa chỉ bind.
+For instance, if a web app starts and listens only on `127.0.0.1:8080`, `curl http://127.0.0.1:8080` from inside the Pod succeeds, yet a Service pointing to `Pod IP:8080` cannot connect. Fix this in the **application's bind configuration**—such as binding `0.0.0.0` if permitted by policy—and restart/roll out per procedure. Changing `containerPort` alone will not change the bind address.
 
-### 2.2 TCP và UDP cũng là phần của cổng
+### 2.2 TCP and UDP Are Also Part of the Port
 
-`protocol` trong `containerPort` mặc định là `TCP` nếu bỏ qua; Kubernetes cũng hỗ trợ những giao thức khác theo kiểu tài nguyên/capability. Một tiến trình nghe **UDP/5353** không tự xử lý kết nối **TCP/5353**. Phải kiểm tra cả số cổng **và giao thức** trong app, Pod, Service và công cụ test.
+`protocol` in `containerPort` defaults to `TCP` if omitted; Kubernetes also supports other protocols depending on resource type/capabilities. A process listening on **UDP/5353** does not handle **TCP/5353** connections. Always verify both port number **and protocol** across the app, Pod, Service, and test tools.
 
-## 3. Phân biệt các trường có chữ “port”
+## 3. Distinguishing Fields Containing the Word "port"
 
-| Trường / khái niệm | Vị trí / tác dụng | Có làm ứng dụng tự nghe cổng không? |
+| Field / Concept | Location / Effect | Does It Make the App Listen Automatically? |
 |---|---|---|
-| `containerPort` | PodSpec, khai báo số cổng dự kiến của container; có thể đặt `name`. | **Không**. |
-| `hostPort` | PodSpec, yêu cầu ánh xạ một cổng trên **node** vào cổng container theo cơ chế CNI/runtime. | **Không**; còn cần app nghe ở đích. Làm tăng ràng buộc scheduling/cổng node. |
-| `hostNetwork: true` | PodSpec dùng network namespace của node, khiến cổng app có thể trùng/chiếm cổng trên node. | **Không**; chỉ thay đổi không gian mạng nơi app chạy. |
-| `Service.spec.ports[].port` | Cổng client gọi trên **địa chỉ Service** (`ClusterIP`, v.v.). | **Không**. |
-| `Service.spec.ports[].targetPort` | Cổng đích trên **Pod** mà Service chuyển tiếp đến, có thể là số hoặc tên cổng. | **Không**; app phải nghe đúng cổng đích. |
-| `Service.spec.ports[].nodePort` | Cổng trên node cấp cho Service kiểu `NodePort` hoặc `LoadBalancer` khi có NodePort tương ứng. | **Không**; chỉ tạo một đường truy cập/định tuyến ở lớp Service. |
-| `Ingress` / Gateway | Quy tắc định tuyến tới backend Service (còn phụ thuộc controller). | **Không**; có thêm hop mạng, TLS, host/path và health check. |
-| `kubectl port-forward` | Đường chuyển tiếp tạm từ máy chạy `kubectl` qua API/kubelet đến Pod, hoặc chọn Pod qua một đối tượng như Service. | **Không**; cần listener thật ở cổng đích. |
-| `EXPOSE` trong Dockerfile | Metadata mô tả cổng ứng dụng dự kiến sử dụng trong image. | **Không**; cũng không tự publish cổng qua Kubernetes. |
+| `containerPort` | PodSpec; declares expected container port; can set `name`. | **No**. |
+| `hostPort` | PodSpec; requests mapping a port on the **node** to a container port via CNI/runtime. | **No**; app must still listen at target. Adds node port/scheduling constraints. |
+| `hostNetwork: true` | PodSpec uses the node's network namespace, so app ports can collide with or occupy node ports. | **No**; only changes the network space where the app runs. |
+| `Service.spec.ports[].port` | Port clients call on the **Service address** (`ClusterIP`, etc.). | **No**. |
+| `Service.spec.ports[].targetPort` | Target port on the **Pod** to which the Service forwards; can be a number or port name. | **No**; app must listen on that target port. |
+| `Service.spec.ports[].nodePort` | Port on nodes allocated for `NodePort` or `LoadBalancer` Services with corresponding NodePort. | **No**; only creates an access/routing path at the Service layer. |
+| `Ingress` / Gateway | Routing rules to backend Services (also depends on controller). | **No**; introduces extra network hops, TLS, host/path matching, and health checks. |
+| `kubectl port-forward` | Temporary tunnel from the `kubectl` machine via API/kubelet to a Pod, or selecting a Pod via an object like a Service. | **No**; requires a real listener on the target port. |
+| `EXPOSE` in Dockerfile | Metadata documenting which port an image intends to use. | **No**; nor does it publish ports in Kubernetes. |
 
-Trong Service, nếu không ghi `targetPort`, mặc định thường bằng `port`. Vì vậy Service mở `port: 80` nhưng ứng dụng chỉ nghe 8080 sẽ không hoạt động đúng nếu bạn bỏ `targetPort` mà không nhận ra.
+In a Service, if `targetPort` is omitted, it typically defaults to `port`. Thus a Service exposing `port: 80` when the app listens only on 8080 will fail if you omit `targetPort` without noticing.
 
-### 3.1 Đường đi của một request qua Service
+### 3.1 Path of a Request Through a Service
 
-Giả sử ứng dụng đã thực sự nghe TCP/8080 ở Pod IP, còn Service cung cấp cổng 80:
+Suppose the application is actually listening on TCP/8080 on the Pod IP, while the Service exposes port 80:
 
 ```mermaid
 flowchart LR
-    C["Client trong cluster"] -->|"TCP tới Service:80"| S["Service web / ClusterIP:80"]
+    C["In-cluster client"] -->|"TCP to Service:80"| S["Service web / ClusterIP:80"]
     S -->|"targetPort: 8080"| P["Pod IP:8080"]
-    P --> A["Tiến trình app đang LISTEN TCP:8080"]
+    P --> A["App process LISTENING on TCP:8080"]
 ```
 
-`Service` cung cấp IP/tên truy cập ổn định và chọn các Pod theo nhãn. Phần chuyển tiếp đến Pod có thể được triển khai bằng kube-proxy hoặc cơ chế dataplane thay thế, tùy cluster. Việc Service **tồn tại** không chứng minh Pod đang nghe đúng cổng hoặc endpoint đã sẵn sàng.
+The `Service` provides a stable IP/DNS name and selects Pods by labels. Forwarding to the Pod may be implemented by kube-proxy or an alternative dataplane depending on the cluster. The **existence** of a Service does not prove Pods are listening on the right port or that endpoints are ready.
 
-### 3.2 Cổng có tên và cổng dạng số
+### 3.2 Named Ports and Numeric Ports
 
-Kubernetes cho phép đặt tên cổng trên container:
+Kubernetes lets you assign a name to a container port:
 
 ```yaml
 ports:
@@ -132,7 +132,7 @@ ports:
     protocol: TCP
 ```
 
-Service có thể trỏ bằng **số**:
+A Service can target by **number**:
 
 ```yaml
 ports:
@@ -141,7 +141,7 @@ ports:
     protocol: TCP
 ```
 
-Hoặc trỏ bằng **tên**:
+Or target by **name**:
 
 ```yaml
 ports:
@@ -150,15 +150,15 @@ ports:
     protocol: TCP
 ```
 
-Khi `targetPort` là **số**, Kubernetes dùng số đó để chọn cổng đích; Pod không bắt buộc phải khai báo `containerPort`. Khi `targetPort` là **tên**, Kubernetes cần phân giải tên dựa trên các named port đã khai báo trong Pod tương ứng; tên `http` không được tự suy ra từ `Service.metadata.name` hoặc tên container. Tên cổng có thể giúp Service trỏ đến nhiều phiên bản Pod dùng số cổng nội bộ khác nhau, miễn mỗi Pod định nghĩa tên tương ứng và app thật sự nghe đúng số cổng của nó.
+When `targetPort` is a **number**, Kubernetes uses that number directly; the Pod does not have to declare `containerPort`. When `targetPort` is a **name**, Kubernetes must resolve that name against the named ports declared on each matching Pod; the name `http` is never inferred from `Service.metadata.name` or container names. Named ports allow one Service to route to Pod versions using different internal port numbers, provided each Pod defines the matching name and the app actually listens on its port number.
 
-**Bẫy điển hình:** Pod khai báo `name: http, containerPort: 8080`, trong khi Nginx thực tế chỉ nghe 80. Service `targetPort: http` sẽ trỏ đến 8080, gây lỗi. Nếu sửa Service thành `targetPort: 80` theo số, lưu lượng có thể vào Nginx trên 80 dù `containerPort` vẫn khai báo sai; nhưng metadata gây hiểu nhầm và các probe hoặc policy dùng tên vẫn có thể sai. Cách bền vững là thống nhất **cổng app thực sự nghe, khai báo named port, `targetPort`, probe và cấu hình liên quan**.
+**Classic trap:** A Pod declares `name: http, containerPort: 8080`, while Nginx actually listens only on 80. Service `targetPort: http` resolves to 8080 and fails. If you change the Service to numeric `targetPort: 80`, traffic may reach Nginx on 80 even though `containerPort` is still misdeclared; however, the metadata misleads operators and probes or policies using the port name can still fail. The sustainable fix is aligning **the port the app actually listens on, the named port declaration, `targetPort`, probes, and related configs**.
 
-Một số cấu hình như `httpGet.port` trong readiness/liveness probe có thể dùng **số hoặc tên cổng**. Nếu dùng tên, tên phải được khai báo và phân giải được trong Pod. Ngược lại, dạng số của HTTP probe không đòi hỏi `containerPort` được khai báo. Các kiểu probe khác nhau có quy tắc khác nhau; ví dụ gRPC probe dùng cổng dạng số và cần kiểm tra yêu cầu riêng trước khi áp dụng.
+Some fields like `httpGet.port` in readiness/liveness probes accept **either a number or a port name**. If using a name, that name must be declared and resolvable on the Pod. Conversely, numeric HTTP probes do not require `containerPort` to be declared. Different probe types have their own rules; for instance, gRPC probes use numeric ports and require checking specific requirements before applying.
 
-## 4. Ví dụ Deployment và Service hoạt động nhất quán
+## 4. Example of a Consistent Working Deployment and Service
 
-Đây là ví dụ dùng Nginx mặc định thường nghe **TCP/80**. Cần một namespace lab tên `ports-lab` đã tồn tại; nội dung sau lưu vào `web.yaml` và **chỉ triển khai vào môi trường bạn được phép thay đổi**.
+This example uses default Nginx, which typically listens on **TCP/80**. An existing lab namespace `ports-lab` is required; save the following into `web.yaml` and **deploy only to an environment you are authorized to modify**.
 
 ```yaml
 apiVersion: apps/v1
@@ -213,48 +213,48 @@ spec:
       protocol: TCP
 ```
 
-Đọc đường đi theo đúng ba mức:
+Read the path accurately across all three layers:
 
-1. **Ứng dụng:** Nginx mặc định của image này được cấu hình nghe **TCP/80** trong container; nếu image/config đã tùy biến, phải kiểm tra lại bằng quan sát runtime.
-2. **PodSpec:** `containerPort: 80` và `name: http` mô tả cổng của container; readiness probe dùng tên `http` nên hướng tới cổng 80 trên Pod theo cơ chế probe.
-3. **Service:** Client gọi `web.ports-lab.svc:80`; Service chọn Pod có `app: web`, phân giải `targetPort: http` thành 80 theo named port của Pod rồi chuyển tiếp đến IP Pod:80. NetworkPolicy, CNI, DNS, độ sẵn sàng EndpointSlice và giới hạn truy cập vẫn có thể ảnh hưởng đường đi này.
+1. **Application:** Default Nginx in this image is configured to listen on **TCP/80** inside the container; if using a customized image/config, verify via runtime observation.
+2. **PodSpec:** `containerPort: 80` and `name: http` describe the container port; the readiness probe uses the name `http`, targeting port 80 on the Pod per probe mechanics.
+3. **Service:** Clients call `web.ports-lab.svc:80`; the Service selects Pods with `app: web`, resolves `targetPort: http` to 80 via the Pod's named port, and forwards to Pod IP:80. NetworkPolicy, CNI, DNS, EndpointSlice readiness, and access controls can still affect this path.
 
-**Chú ý về namespace:** Service và Pod mà Service chọn phải ở cùng namespace. Khai báo cổng đúng không giúp sửa lỗi `selector` sai hoặc Service/POD nằm khác namespace.
+**Namespace note:** The Service and the Pods it selects must reside in the same namespace. Declaring ports correctly will not fix a wrong `selector` or a Service and Pods placed in different namespaces.
 
-## 5. Thử hai lỗi cổng có chủ đích để hiểu tác động
+## 5. Testing Two Intentional Port Errors to See the Impact
 
-Các đoạn dưới đây là **biến thể minh họa**, không phải manifest production. Chỉ thử trong lab và quay lại cấu hình đúng sau thử nghiệm.
+The snippets below are **illustrative variants**, not production manifests. Test only in a lab and restore the valid config afterward.
 
-### 5.1 Khai báo 8080 nhưng ứng dụng vẫn nghe 80
+### 5.1 Declaring 8080 While the Application Still Listens on 80
 
-Giữ nguyên image/config Nginx của ví dụ trước, nhưng sửa ở Pod template:
+Keep the Nginx image/config from the previous example, and modify only the Pod template:
 
 ```yaml
 ports:
   - name: http
-    containerPort: 8080  # Chỉ đổi metadata; Nginx mặc định vẫn nghe 80.
+    containerPort: 8080  # Metadata changed only; default Nginx still listens on 80.
 ```
 
-Giữ Service `targetPort: http` và readiness probe `port: http`. Khi đó:
+Keep Service `targetPort: http` and readiness probe `port: http`. Then:
 
-- API server vẫn có thể nhận manifest hợp lệ.
-- Service phân giải `http` thành **8080**, nhưng không có listener trên Pod IP:8080.
-- HTTP readiness probe cũng thử **8080**, thường thất bại nên Pod không được đánh dấu Ready; Service có thể không có endpoint sẵn sàng. Một số client còn gặp lỗi ở tầng định tuyến dù Pod đang `Running`.
-- `kubectl get pods` có thể hiển thị `Running` nhưng `READY 0/1`: **container process đang chạy** khác với **đã sẵn sàng nhận request**.
+- The API server still accepts the manifest as valid.
+- The Service resolves `http` to **8080**, yet there is no listener on Pod IP:8080.
+- The HTTP readiness probe also hits **8080** and repeatedly fails, so the Pod is not marked Ready; the Service may have no ready endpoints. Some clients also hit routing errors even while the Pod is `Running`.
+- `kubectl get pods` can display `Running` alongside `READY 0/1`: **a running container process** is distinct from **being ready to serve requests**.
 
-Khôi phục `containerPort: 80` (hoặc cấu hình Nginx thật sự lắng nghe 8080, rồi cập nhật toàn bộ đường đi và probe) sẽ đưa các thành phần về nhất quán.
+Restoring `containerPort: 80` (or actually configuring Nginx to listen on 8080 and updating the entire path and probes) brings all layers back into alignment.
 
-### 5.2 Ứng dụng chỉ bind loopback
+### 5.2 Application Binding Only to Loopback
 
-Một ứng dụng tùy biến chỉ nghe `127.0.0.1:8080` trong Pod có thể đáp ứng lệnh `curl` từ chính container đó. Tuy nhiên, kubelet HTTP probe mặc định truy cập **Pod IP** chứ không dùng loopback trong container; Service cũng chuyển đến Pod IP. Do đó probe và request qua Service thường không tới listener loopback.
+A custom application listening only on `127.0.0.1:8080` inside a Pod will answer `curl` from inside that container. However, kubelet HTTP probes by default target the **Pod IP**, not loopback inside the container; Services also forward to the Pod IP. Therefore, probes and Service requests normally cannot reach a loopback-only listener.
 
-Giải pháp là cấu hình listener trên địa chỉ có thể tiếp cận qua Pod IP, thường `0.0.0.0:8080` trong Pod IPv4, và giữ chính sách mạng/RBAC/phân quyền theo yêu cầu. Không thử sửa bằng `hostPort`, `NodePort` hay mở ingress trước khi xác nhận ứng dụng thật sự nghe ở địa chỉ/port đích.
+The solution is configuring the listener on an address reachable via the Pod IP—commonly `0.0.0.0:8080` for IPv4 Pods—while maintaining required network policies, RBAC, and authorization. Do not try to work around this using `hostPort`, `NodePort`, or exposing an ingress before confirming the app actually listens on the target address/port.
 
-## 6. Kiểm tra và khắc phục sự cố cổng từ ngoài vào trong
+## 6. Inspecting and Troubleshooting Ports From Outside In
 
-Quy trình kiểm tra nên đi theo **đường request**: client → DNS/Service → EndpointSlice/Pod IP → listener ứng dụng. Dùng đúng context và namespace, quan sát lỗi thực tế trước khi thay đổi cấu hình.
+Investigation should follow the **request path**: client → DNS/Service → EndpointSlice/Pod IP → application listener. Use the right context and namespace, and observe actual errors before modifying configurations.
 
-### Bước 1 — Kiểm tra cấu hình đã được Kubernetes lưu (chỉ đọc)
+### Step 1 — Inspect Configurations Stored by Kubernetes (Read-Only)
 
 ```bash
 kubectl config current-context
@@ -265,129 +265,129 @@ kubectl get endpointslices -n ports-lab -l kubernetes.io/service-name=web -o yam
 kubectl describe deployment web -n ports-lab
 ```
 
-Đối chiếu `containerPort`, `name`, `protocol` và Service `port`/`targetPort`; kiểm tra `metadata.labels` trên **Pod template** có khớp Service `spec.selector`; xem EndpointSlice có địa chỉ Pod và trạng thái sẵn sàng hay không. Một Service không có EndpointSlice/endpoint hợp lệ có thể do selector, readiness, namespace hoặc controller; không nên kết luận ngay là sai cổng.
+Cross-check `containerPort`, `name`, `protocol`, and Service `port`/`targetPort`; verify `metadata.labels` on the **Pod template** match Service `spec.selector`; check whether EndpointSlices contain Pod addresses and ready states. A Service lacking valid EndpointSlices/endpoints could be caused by selectors, readiness, namespaces, or controllers; do not immediately assume a port mismatch.
 
-### Bước 2 — Quan sát listener thực tế (nếu image có công cụ)
+### Step 2 — Observe the Actual Listener (If Tools Exist in the Image)
 
-Chọn Pod cụ thể từ lệnh `kubectl get pods ...`, rồi kiểm tra log và tiến trình; thay `<ten-pod>` bằng tên thật:
+Pick a specific Pod from `kubectl get pods ...`, then inspect logs and processes; replace `<pod-name>` with the real name:
 
 ```bash
-kubectl logs -n ports-lab <ten-pod> -c nginx
-kubectl exec -n ports-lab <ten-pod> -c nginx -- sh -c 'command -v ss && ss -lnt'
+kubectl logs -n ports-lab <pod-name> -c nginx
+kubectl exec -n ports-lab <pod-name> -c nginx -- sh -c 'command -v ss && ss -lnt'
 ```
 
-`ss` hiển thị socket TCP đang lắng nghe trong network namespace của Pod; cột local address giúp phân biệt `127.0.0.1:80` với `0.0.0.0:80`. Tuy nhiên, **nhiều image tối giản không chứa `ss`, `netstat`, shell hoặc `curl`**; lệnh trên lỗi vì thiếu công cụ **không chứng minh** ứng dụng không nghe. Khi đó dùng log ứng dụng, metric, công cụ debug đã được tổ chức cho phép hoặc container chẩn đoán thích hợp; chỉ chạy lệnh ở môi trường có quyền và kiểm soát dữ liệu nhạy cảm.
+`ss` displays listening TCP sockets in the Pod's network namespace; the local address column distinguishes `127.0.0.1:80` from `0.0.0.0:80`. However, **many minimal images lack `ss`, `netstat`, a shell, or `curl`**; the command failing due to missing tools **does not prove** the app isn't listening. In that case use application logs, metrics, organization-approved debug tools, or an appropriate diagnostic container; only run commands in environments where you have permission and handle sensitive data carefully.
 
-### Bước 3 — Kiểm tra đường Service thông qua port-forward
+### Step 3 — Test the Service Path via port-forward
 
-Sau khi triển khai ví dụ trong lab, ở **terminal thứ nhất**:
+After deploying the lab example, in a **first terminal**:
 
 ```bash
 kubectl port-forward -n ports-lab service/web 18080:80
 ```
 
-Và ở **terminal thứ hai** trên máy đang chạy `kubectl`:
+And in a **second terminal** on the machine running `kubectl`:
 
 ```bash
 curl --verbose --max-time 5 http://127.0.0.1:18080/
 ```
 
-Ở đây `18080` là cổng **cục bộ trên máy của bạn**, `80` là cổng của **Service**; `kubectl` chọn một Pod backend để forward tới cổng đích tương ứng. Nếu muốn kiểm tra trực tiếp một Pod đã biết, có thể dùng `kubectl port-forward -n ports-lab pod/<ten-pod> 18080:80`. `port-forward` tạo kênh riêng qua API/kubelet; **nó không kiểm thử đầy đủ DNS, đường Service ClusterIP, NodePort, ingress hoặc NetworkPolicy như lưu lượng bình thường giữa các Pod**. Kết quả thành công chỉ chứng minh đường chuyển tiếp đã chọn và listener phía Pod đang phản hồi.
+Here `18080` is a **local port on your machine**, and `80` is the **Service** port; `kubectl` selects a backend Pod to forward to the matching target port. To test a known Pod directly, you can use `kubectl port-forward -n ports-lab pod/<pod-name> 18080:80`. `port-forward` establishes a dedicated channel through the API/kubelet; **it does not fully test DNS, ClusterIP Service routing, NodePort, ingress, or NetworkPolicy as normal Pod-to-Pod traffic does**. A successful test only proves that the selected forwarding path and Pod listener respond.
 
-### Bước 4 — Kiểm tra từ một Pod khác trong cluster
+### Step 4 — Test From Another Pod in the Cluster
 
-Nếu đã có một Pod chẩn đoán **được phép sử dụng** trong namespace `ports-lab`, hãy gửi request đến `http://web.ports-lab.svc:80/` bằng công cụ HTTP của Pod đó và quan sát kết quả. Khi dùng một Pod chẩn đoán ở namespace khác, tên đầy đủ có namespace giúp tránh nhầm Service; kết quả còn chịu tác động của NetworkPolicy, DNS, Service proxy/dataplane và trạng thái endpoint.
+If an **authorized** diagnostic Pod already exists in namespace `ports-lab`, send a request to `http://web.ports-lab.svc:80/` using that Pod's HTTP tool and observe the result. When testing from a diagnostic Pod in another namespace, the fully qualified name including namespace avoids hitting the wrong Service; results also depend on NetworkPolicy, DNS, Service proxy/dataplane, and endpoint states.
 
-Không tạo một Pod công cụ hoặc mở quyền mạng trên production chỉ để thực hiện bài tập. Nếu công cụ báo **HTTP 404/503**, cần phân biệt response do chính ứng dụng/ingress trả về với lỗi TCP; status code HTTP cho thấy ít nhất một bên đã xử lý request HTTP.
+Do not spin up utility Pods or open network permissions in production solely for exercises. If the tool reports **HTTP 404/503**, distinguish HTTP responses returned by the app/ingress itself from TCP connection failures; an HTTP status code indicates at least one side processed an HTTP request.
 
-### Bước 5 — Kiểm tra readiness, sự kiện và thực tế rollout
+### Step 5 — Check Readiness, Events, and Rollout Reality
 
 ```bash
 kubectl rollout status deployment/web -n ports-lab --timeout=120s
-kubectl describe pod -n ports-lab <ten-pod>
+kubectl describe pod -n ports-lab <pod-name>
 kubectl get events -n ports-lab --sort-by=.metadata.creationTimestamp
 ```
 
-`kubectl rollout status` giúp chờ Deployment đạt trạng thái rollout theo controller, nhưng không chứng minh mọi đường truy cập tới ứng dụng đều lành mạnh. `kubectl describe pod` có thể báo `Readiness probe failed: ... connect: connection refused`, gợi ý sai cổng/địa chỉ bind hoặc tiến trình chưa sẵn sàng. Một trạng thái `Ready` cũng có thể gây hiểu nhầm nếu probe kiểm tra cổng/đường dẫn khác với đường traffic thật.
+`kubectl rollout status` waits for the Deployment to reach rollout completion per the controller, yet does not prove all traffic paths to the app are healthy. `kubectl describe pod` may report `Readiness probe failed: ... connect: connection refused`, pointing to a wrong port/bind address or an unready process. A `Ready` status can also mislead if probes hit a different port/path than real client traffic.
 
-## 7. Phân biệt triệu chứng để xử lý đúng lớp
+## 7. Distinguishing Symptoms to Troubleshoot at the Right Layer
 
-| Triệu chứng | Khả năng thường gặp | Cách kiểm chứng và khắc phục |
+| Symptom | Common Causes | Verification and Fix |
 |---|---|---|
-| `connection refused` khi gọi Pod IP:8080 | Không có listener tại IP:port đó, app chưa chạy, bind loopback, hoặc dataplane trả reset. | Xem log, listener, địa chỉ bind; thử đúng port đã được app cấu hình; kiểm tra EndpointSlice/proxy nếu qua Service. |
-| Kết nối bị timeout | NetworkPolicy, firewall, CNI, route, endpoint không tới được hoặc app treo không trả lời. | Kiểm tra DNS → Service → EndpointSlice → Pod IP, policy và log/metric; không tự suy ngay do `containerPort`. |
-| Pod `Running` nhưng `READY 0/1` | Probe sai port/path/protocol, app chưa khởi động xong hoặc không đáp ứng. | So readiness/startup probe với listener/app health endpoint, xem events. |
-| Service có IP nhưng không có endpoint sẵn sàng | Selector sai, Pod khác namespace, Pod chưa Ready hoặc endpoint controller gặp vấn đề. | So nhãn Pod, `spec.selector`, namespace và `EndpointSlice`. |
-| `targetPort: http` không hoạt động | Pod thiếu named port `http` hoặc tên trỏ sang số cổng không có listener. | So `ports[].name` trong Pod, số `containerPort`, log/ socket app; sửa khớp. |
-| `targetPort: 8080` vẫn hoạt động khi Pod không khai báo `containerPort` | Service dùng cổng số; ứng dụng thật sự nghe 8080 và mạng cho phép. | Đây là hành vi hợp lệ; cân nhắc thêm khai báo để tài liệu hóa và dùng named ports. |
-| Truy cập `localhost:8080` trong container được, nhưng từ Pod khác thất bại | App chỉ bind `127.0.0.1` hoặc bị chặn mạng. | Kiểm tra local address của listener và thử Pod IP; cấu hình bind đúng hoặc sửa policy. |
-| `kubectl port-forward` thành công nhưng truy cập Service từ Pod khác lỗi | Đường port-forward bỏ qua một phần đường mạng Service/DNS/NetworkPolicy. | Kiểm tra trực tiếp DNS, Service, EndpointSlice, policies và dataplane trong cluster. |
-| `NodePort` đã cấp nhưng không truy cập được từ ngoài | Chưa có đường đến node, firewall/cloud security rule, Service thiếu endpoint hoặc app sai port. | Kiểm tra kết nối đến node, policy và mapping NodePort → Service port → targetPort → listener. |
+| `connection refused` when calling Pod IP:8080 | No listener on that IP:port, app not started, loopback-only bind, or dataplane reset. | Check logs, listeners, bind address; test the port configured in app; check EndpointSlice/proxy if via Service. |
+| Connection timeout | NetworkPolicy, firewall, CNI, routing, unreachable endpoint, or hung app not replying. | Trace DNS → Service → EndpointSlice → Pod IP, policies, and logs/metrics; don't jump to blaming `containerPort`. |
+| Pod `Running` yet `READY 0/1` | Probe wrong port/path/protocol, app still starting, or unresponsive. | Compare readiness/startup probes against listener/app health endpoint; check events. |
+| Service has IP but no ready endpoints | Wrong selector, Pods in another namespace, Pods not Ready, or endpoint controller issue. | Compare Pod labels, `spec.selector`, namespace, and `EndpointSlice`. |
+| `targetPort: http` fails | Pod lacks named port `http` or name resolves to a port with no listener. | Match `ports[].name` in Pod, `containerPort` number, and app logs/sockets; align them. |
+| `targetPort: 8080` still works when Pod omits `containerPort` | Service uses numeric port; app actually listens on 8080 and network allows. | Valid behavior; consider adding declaration for documentation and named ports. |
+| `localhost:8080` works inside container, fails from other Pods | App binds only `127.0.0.1` or network blocked. | Check listener's local address and test Pod IP; configure proper bind or fix policy. |
+| `kubectl port-forward` succeeds yet Service access from other Pods fails | `port-forward` bypasses part of the Service/DNS/NetworkPolicy datapath. | Inspect DNS, Service, EndpointSlice, policies, and cluster dataplane directly. |
+| `NodePort` allocated yet unreachable externally | No route to node, firewall/cloud security rules, Service lacks endpoints, or app wrong port. | Check node connectivity, policies, and NodePort → Service port → targetPort → listener mapping. |
 
-### Readiness probe không mở cổng
+### Readiness Probes Do Not Open Ports
 
-`readinessProbe.httpGet.port: http` bảo kubelet **gửi yêu cầu kiểm tra** đến cổng tên `http`; nó không khởi chạy HTTP server. `livenessProbe` giúp phát hiện container cần khởi động lại, còn `startupProbe` có thể trì hoãn liveness/readiness cho ứng dụng khởi động chậm. Mỗi probe phải dùng đúng cổng và đường dẫn health endpoint mà ứng dụng thực sự phục vụ. Cấu hình probe sai có thể khiến Kubernetes tự gây gián đoạn dù tiến trình ứng dụng khỏe.
+`readinessProbe.httpGet.port: http` tells kubelet to **send probe requests** to the port named `http`; it does not start an HTTP server. `livenessProbe` detects containers needing a restart, while `startupProbe` delays liveness/readiness for slow-starting apps. Every probe must use the exact port and health endpoint path that the application actually serves. Misconfigured probes can make Kubernetes disrupt healthy application processes.
 
-### Vì sao “mở port trong YAML” không đủ?
+### Why "Opening a Port in YAML" Is Never Enough
 
-Để ứng dụng có thể nhận request, ít nhất cần: tiến trình đã chạy và nghe đúng **IP + port + protocol**; Service (nếu dùng) trỏ đúng endpoint; Pod đạt trạng thái sẵn sàng theo yêu cầu; CNI/NetworkPolicy, DNS, các hop mạng và quyền truy cập bên ngoài cho phép. `containerPort` chỉ đóng vai trò khai báo giữa các lớp này.
+For an application to receive requests, at minimum: the process must be running and listening on the matching **IP + port + protocol**; the Service (if used) must point to the right endpoints; the Pod must meet readiness conditions; and CNI/NetworkPolicy, DNS, network hops, and external access rules must permit traffic. `containerPort` only serves a declarative role between these layers.
 
-## 8. Bài tập thực hành có kiểm soát
+## 8. Controlled Hands-On Exercise
 
-**Bối cảnh:** Nhóm triển khai một web frontend vào namespace `ports-lab`. Bạn cần chứng minh Service port 80 tới đúng listener và hiểu tác động khi khai báo port sai. Thực hiện trên cluster lab được phép; các lệnh có `create` hoặc `apply` sẽ **thay đổi trạng thái cluster**.
+**Scenario:** A team deploys a web frontend into namespace `ports-lab`. You need to prove Service port 80 reaches the right listener and understand the effects of misdeclared ports. Perform on an authorized lab cluster; commands using `create` or `apply` **modify cluster state**.
 
-**Chuẩn bị:**
+**Preparation:**
 
 ```bash
 kubectl config current-context
 kubectl get namespace ports-lab
 
-# Chỉ chạy nếu namespace chưa tồn tại và được phép tạo trên cluster lab:
+# Run only if namespace does not exist and you are allowed to create it on the lab cluster:
 kubectl create namespace ports-lab
 ```
 
-Lưu `web.yaml` từ phần 4. Sau khi `ports-lab` tồn tại, kiểm tra và triển khai:
+Save `web.yaml` from Section 4. Once `ports-lab` exists, validate and deploy:
 
 ```bash
 kubectl apply --dry-run=server -f web.yaml
 kubectl diff -f web.yaml
 
-# Các lệnh dưới đây ghi lên cluster lab:
+# Commands below write to the lab cluster:
 kubectl apply -f web.yaml
 kubectl rollout status deployment/web -n ports-lab --timeout=120s
 kubectl get service web -n ports-lab -o yaml
 kubectl get endpointslices -n ports-lab -l kubernetes.io/service-name=web
 ```
 
-**Quan sát và giải thích:**
+**Observe and explain:**
 
-1. Đọc `web.yaml` và chỉ ra **cổng ứng dụng thực sự nghe**, `containerPort`, `Service.port`, `Service.targetPort`, readiness probe. Vì sao cả bốn nơi lại có giá trị 80 nhưng vai trò không giống nhau?
-2. Dùng `kubectl port-forward -n ports-lab service/web 18080:80` và `curl` trên máy để kiểm tra đường chuyển tiếp. Vì sao kết quả này chưa chứng minh Pod khác có thể gọi Service qua DNS?
-3. Trong bản sao thử nghiệm của manifest (không đụng production), chỉ đổi `containerPort: 80` thành `containerPort: 8080`. Dự đoán tác động đối với `targetPort: http` và readiness probe, rồi kiểm chứng bằng `kubectl describe pod`, EndpointSlice và log. Sau đó **khôi phục 80**.
-4. Giả sử Service sửa thành `targetPort: 80` dạng số trong khi Pod vẫn khai báo `containerPort: 8080` sai: lưu lượng Service có nhất thiết thất bại không? Thành phần nào còn có thể gặp lỗi vì named port?
-5. Giả sử app tùy biến nghe `127.0.0.1:8080`. Giải thích vì sao gọi trong Pod thành công nhưng qua Pod IP/Service thất bại, ngay cả khi các trường số cổng được khai báo đúng.
+1. Read `web.yaml` and identify **the port the app actually listens on**, `containerPort`, `Service.port`, `Service.targetPort`, and readiness probe. Why do all four places have `80` yet serve distinct roles?
+2. Use `kubectl port-forward -n ports-lab service/web 18080:80` and `curl` locally to verify forwarding. Why does this result not prove another Pod can call the Service via DNS?
+3. In a test copy of the manifest (never touching production), change only `containerPort: 80` to `containerPort: 8080`. Predict the effect on `targetPort: http` and the readiness probe, then verify with `kubectl describe pod`, EndpointSlice, and logs. Afterward, **restore 80**.
+4. Suppose the Service is changed to numeric `targetPort: 80` while the Pod still has the wrong `containerPort: 8080`: will Service traffic necessarily fail? Which component can still fail because of the named port?
+5. Suppose a custom app listens on `127.0.0.1:8080`. Explain why calls inside the Pod succeed while calls via Pod IP/Service fail, even if all port numbers are declared consistently.
 
-**Gợi ý đáp án:** (1) Listener do Nginx mở; `containerPort` là mô tả; `port` là cổng Service; `targetPort` là cổng Pod và probe kiểm tra listener. (2) Port-forward dùng đường riêng, không thay thế kiểm tra DNS/NetworkPolicy. (3) Tên `http` phân giải sang 8080; probe thường lỗi và endpoint chưa Ready. (4) `targetPort` dạng số có thể tới listener 80 dù metadata sai; probe dùng tên vẫn hướng tới 8080. (5) Loopback chỉ nhận traffic trong Pod, không nhận kết nối đến Pod IP.
+**Answer hints:** (1) Listener is opened by Nginx; `containerPort` is metadata; `port` is the Service port; `targetPort` is the Pod target port, and the probe checks the listener. (2) Port-forward uses a separate tunnel, not replacing DNS/NetworkPolicy testing. (3) The name `http` resolves to 8080; probe fails and endpoints become Not Ready. (4) Numeric `targetPort` can reach listener 80 despite bad metadata; probes using the port name still target 8080. (5) Loopback accepts only intra-Pod traffic, not connections to the Pod IP.
 
-## 9. Các câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Khi bỏ `ports[].containerPort` khỏi một Pod, ứng dụng vẫn nghe TCP/8080. Pod khác có thể kết nối đến Pod IP:8080 không? Điều kiện là gì?
-2. `Service.port: 80`, `targetPort: 8080` và `containerPort: 8080` có làm ứng dụng tự mở 8080 không?
-3. Khi Service dùng `targetPort: http`, tên `http` được phân giải từ metadata nào?
-4. Hai container trong cùng một Pod đều muốn bind `0.0.0.0:8080/TCP`. Điều gì xảy ra?
-5. Vì sao `curl localhost:8080` từ một container trong Pod không chứng minh Service hoạt động?
-6. `hostPort` hoặc `NodePort` có khắc phục được ứng dụng chỉ bind `127.0.0.1` không? Vì sao không nên dùng chúng làm phương án đầu tiên?
-7. Vì sao `Running`, `Ready` và **thực sự phục vụ đúng cổng cho client** là ba tín hiệu cần kiểm tra riêng?
+1. If `ports[].containerPort` is omitted from a Pod while the application still listens on TCP/8080, can another Pod connect to Pod IP:8080? Under what conditions?
+2. Do `Service.port: 80`, `targetPort: 8080`, and `containerPort: 8080` automatically make the application listen on 8080?
+3. When a Service uses `targetPort: http`, from which metadata is `http` resolved?
+4. Two containers in the same Pod both attempt to bind `0.0.0.0:8080/TCP`. What happens?
+5. Why does `curl localhost:8080` from a container inside the Pod not prove that the Service works?
+6. Can `hostPort` or `NodePort` fix an application that binds only to `127.0.0.1`? Why should you not use them as a first resort?
+7. Why are `Running`, `Ready`, and **actually serving clients on the right port** three distinct signals to verify separately?
 
-**Đáp án ngắn:** (1) Có thể, nếu app nghe trên Pod IP/`0.0.0.0`, network và chính sách cho phép; không bắt buộc khai báo `containerPort`. (2) Không, app phải tự bind/listen. (3) Tên cổng đã khai báo ở `spec.containers[].ports[].name` của Pod được chọn. (4) Thường một tiến trình không bind được vì địa chỉ/giao thức/cổng đã bị chiếm trong network namespace chung. (5) Loopback bỏ qua Pod IP, Service và chính sách mạng. (6) Không giải quyết bản chất listener và còn tăng phạm vi phơi bày/ràng buộc mạng; cần sửa cấu hình bind. (7) Process có thể đang chạy nhưng chưa ready, hoặc probe đo một tuyến khác tuyến client sử dụng.
+**Short answers:** (1) Yes, if the app listens on Pod IP/`0.0.0.0` and networking/policies permit; declaring `containerPort` is not mandatory. (2) No, the app itself must bind/listen. (3) From the port name declared in `spec.containers[].ports[].name` on selected Pods. (4) Typically one process fails to bind because the address/protocol/port is already taken in the shared network namespace. (5) Loopback bypasses Pod IP, Service, and network policies. (6) No, they do not fix the listener binding and increase exposure/network constraints; fix the app's bind config instead. (7) A process can be running while unready, or probes may test a different path than actual client traffic uses.
 
-## Tài liệu tham khảo
+## References
 
-- [Kubernetes: Pods](https://kubernetes.io/docs/concepts/workloads/pods/) — Pod chia sẻ mạng và cơ chế triển khai container.
-- [Kubernetes: Services](https://kubernetes.io/docs/concepts/services-networking/service/) — phân biệt `port`, `targetPort`, named ports và cách Service định tuyến.
-- [Kubernetes: Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — cách probe gọi endpoint và đọc kết quả.
-- [Kubernetes: Port Forward](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/) — cơ chế chuyển tiếp cổng để kiểm tra ứng dụng.
+- [Kubernetes: Pods](https://kubernetes.io/docs/concepts/workloads/pods/) — Pod network sharing and container execution model.
+- [Kubernetes: Services](https://kubernetes.io/docs/concepts/services-networking/service/) — distinguishing `port`, `targetPort`, named ports, and Service routing.
+- [Kubernetes: Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — how probes query endpoints and interpret results.
+- [Kubernetes: Port Forward](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/) — port forwarding mechanics for testing applications.
 
-## Kết luận
+## Conclusion
 
-Hãy kiểm tra **port và địa chỉ thật sự được ứng dụng bind/listen**, sau đó mới đối chiếu `containerPort`, named port, `targetPort`, probe và đường Service. `containerPort` giúp mô tả/đặt tên cổng trong PodSpec nhưng **không mở socket, không cấu hình Nginx hay ứng dụng và không publish cổng**. Khi gặp lỗi kết nối, xác minh lần lượt listener → Pod IP → readiness/EndpointSlice → Service/DNS/mạng sẽ giúp tìm đúng nguyên nhân và sửa workload Kubernetes an toàn.
+Always inspect **the actual port and address the application binds/listens on**, then align `containerPort`, named ports, `targetPort`, probes, and the Service path. `containerPort` documents and names ports in the PodSpec, but **does not open a socket, configure Nginx or the app, or publish a port**. When troubleshooting connectivity failures, verifying listener → Pod IP → readiness/EndpointSlice → Service/DNS/network in order helps pinpoint root causes and fix Kubernetes workloads safely.

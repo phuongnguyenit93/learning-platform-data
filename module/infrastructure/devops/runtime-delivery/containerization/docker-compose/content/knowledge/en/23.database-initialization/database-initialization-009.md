@@ -1,8 +1,8 @@
-# Đánh giá nâng cấp image cơ sở dữ liệu và tương thích dữ liệu đang có
+# Evaluating Database Image Upgrades and Compatibility with Existing Data
 
-## 1. Đổi tag image không đồng nghĩa dữ liệu sẽ tự nâng cấp
+## 1. Changing an Image Tag Does Not Automatically Upgrade Data
 
-Giả sử một ứng dụng chạy bằng Docker Compose có service PostgreSQL:
+Suppose an application running with Docker Compose has a PostgreSQL service:
 
 ```yaml
 services:
@@ -15,48 +15,48 @@ volumes:
   db_data:
 ```
 
-Ứng dụng đã ghi nhiều đơn hàng vào `db_data`. Một ngày, nhóm đổi:
+The application has written many orders into `db_data`. One day, the team changes:
 
 ```diff
 -    image: postgres:16-alpine
 +    image: postgres:17-alpine
 ```
 
-rồi chạy `docker compose up -d`. Liệu PostgreSQL 17 tự mở dữ liệu của PostgreSQL 16, tự chuyển đổi cấu trúc lưu trữ, giữ nguyên tài khoản, schema và giao dịch, sau đó tiếp tục phục vụ không?
+and runs `docker compose up -d`. Will PostgreSQL 17 automatically open PostgreSQL 16's data, convert its storage format, keep all accounts, schemas, and transactions intact, and continue serving?
 
-**Không được giả định như vậy.** PostgreSQL có định dạng data directory phụ thuộc phiên bản **major**. Một PostgreSQL 17 server không thể đơn giản khởi chạy trực tiếp trên data directory của PostgreSQL 16 như một bản cập nhật thông thường. Cần một **quy trình nâng cấp major** được hỗ trợ, chẳng hạn `pg_upgrade` theo điều kiện tương thích hoặc **logical dump/restore** sang một data directory mới.
+**Never assume so.** PostgreSQL uses a **major-version-dependent** data directory format. A PostgreSQL 17 server cannot simply start directly against a PostgreSQL 16 data directory like a routine update. You need a supported **major upgrade procedure**, such as `pg_upgrade` under compatibility rules or a **logical dump/restore** into a fresh data directory.
 
-Ngược lại, một thay đổi **minor/patch trong cùng major**, ví dụ từ một bản PostgreSQL 16.x sang một bản PostgreSQL 16.x mới hơn, thường giữ khả năng sử dụng cùng data directory theo chính sách PostgreSQL. Nhưng vẫn phải đọc release notes, kiểm tra extensions, cấu hình và backup; “cùng major” **không** có nghĩa không có rủi ro vận hành.
+Conversely, a **minor/patch update within the same major**, such as moving from one PostgreSQL 16.x release to a newer 16.x release, generally preserves compatibility with the existing data directory per PostgreSQL policy. Even then, read release notes, check extensions, configurations, and backups; "same major" **does not** mean zero operational risk.
 
-Một số tình huống đánh lừa người vận hành:
+Several pitfalls mislead operators:
 
-- Image mới đã pull thành công nhưng container DB **không khởi động được** vì data directory không tương thích.
-- Container DB mới khởi động và báo `healthy` nhưng thực ra đang dùng **named volume mới, rỗng**, nên dữ liệu cũ “biến mất” khỏi góc nhìn ứng dụng.
-- Đổi `POSTGRES_DB` hoặc `POSTGRES_PASSWORD` trong Compose không làm database/user của cluster đã khởi tạo tự thay đổi.
-- Một migration chạy được trong môi trường dev mới tinh nhưng thất bại với **volume chứa schema và dữ liệu thật**.
-- Rollback image không rollback những thay đổi schema/data mà phiên bản mới đã ghi.
+- The new image pulls cleanly, yet the DB container **fails to start** due to incompatible data directories.
+- The new DB container starts and reports `healthy`, yet it actually created a **fresh, empty named volume**, making old data appear "lost" to the application.
+- Editing `POSTGRES_DB` or `POSTGRES_PASSWORD` in Compose does not alter databases/users in an already-initialized cluster.
+- A migration passes in a fresh dev setup yet fails against a **volume holding real schemas and data**.
+- Rolling back an image does not roll back schema/data changes written by the newer version.
 
-Bài **“Đánh giá nâng cấp image cơ sở dữ liệu và tương thích dữ liệu đang có”** thuộc chương **Cơ sở dữ liệu và khởi tạo**, module **DEVOPS_DOCKER_COMPOSE**. Bạn sẽ học cách đánh giá ảnh hưởng của version image lên service, volume, biến môi trường, healthcheck, ứng dụng phụ thuộc và dữ liệu bền vững; đồng thời thực hành một quy trình PostgreSQL 16 → 17 trên **bản dữ liệu thử nghiệm**, với hai volume độc lập.
+This lesson, **"Evaluating Database Image Upgrades and Compatibility with Existing Data,"** belongs to the **Database and Initialization** chapter, module **DEVOPS_DOCKER_COMPOSE**. You will learn to evaluate how image version changes affect services, volumes, environment variables, healthchecks, dependent applications, and persistent data; and practice a PostgreSQL 16 → 17 workflow on **test data** across two isolated volumes.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân biệt **image**, **container**, **cluster/data directory**, **schema** và **dữ liệu ứng dụng**.
-2. Đánh giá mức rủi ro khi đổi image trong cùng major, qua major, đổi engine/fork, hoặc đổi đường dẫn mount.
-3. Hiểu điều kiện entrypoint khởi tạo database lần đầu và vì sao init scripts/biến khởi tạo không tự chạy lại trên volume cũ.
-4. Đọc dấu hiệu tương thích như `PG_VERSION`, phiên bản server, phiên bản extension, cấu hình và thông tin image.
-5. Thiết kế backup, kiểm chứng restore, migration, cutover và rollback có kiểm soát.
-6. Chạy lab PostgreSQL 16 → PostgreSQL 17 qua `pg_dump`/`pg_restore`, **không gắn trực tiếp data directory cũ vào image major mới**.
-7. Phân biệt readiness `pg_isready` với schema đã migrate và dữ liệu nghiệp vụ đã được kiểm chứng.
+1. Distinguish **image**, **container**, **cluster/data directory**, **schema**, and **application data**.
+2. Assess risk levels for same-major updates, cross-major upgrades, engine/fork switches, and mount path changes.
+3. Understand first-run entrypoint initialization conditions and why init scripts/bootstrap variables do not automatically re-run on existing volumes.
+4. Read compatibility signals such as `PG_VERSION`, server version, extension versions, configs, and image metadata.
+5. Design controlled backups, restore verification, migrations, cutover, and rollbacks.
+6. Run a PostgreSQL 16 → PostgreSQL 17 lab via `pg_dump`/`pg_restore`, **without directly attaching the old data directory to the new major image**.
+7. Distinguish `pg_isready` readiness from migrated schemas and verified business data.
 
-> **Cảnh báo dữ liệu:** Mọi lệnh trong lab chỉ dành cho một Docker project **mới, có thể bỏ**. Không đổi tag major, không chạy `down --volumes`, không reset `PGDATA` và không phục hồi đè dữ liệu production nếu chưa có backup, quy trình được thử trước và quyền phê duyệt thích hợp.
+> **Data warning:** Every command in this lab is strictly for a **new, disposable Docker project**. Never switch major tags, run `down --volumes`, reset `PGDATA`, or restore over production data without verified backups, rehearsed procedures, and proper approval.
 
-## 2. Năm lớp cần phân biệt khi nâng cấp database
+## 2. Five Layers to Separate When Upgrading a Database
 
-### 2.1. Image chứa phần mềm, không phải toàn bộ dữ liệu runtime
+### 2.1. Images Hold Software, Not Runtime Data
 
-Image như `postgres:16-alpine` chứa binary PostgreSQL, thư viện, entrypoint và cấu hình mặc định. Image có thể thay khi build/pull, trong khi **named volume** chứa file database tồn tại độc lập qua nhiều lần container được tạo lại.
+An image such as `postgres:16-alpine` contains PostgreSQL binaries, libraries, entrypoints, and default configurations. Images change when pulled or rebuilt, while **named volumes** hold database files independently across container recreations.
 
-Một mô hình đơn giản:
+A simple mental model:
 
 ```text
 Docker Compose
@@ -65,104 +65,104 @@ Docker Compose
   |      +-- postgres binaries, libraries, entrypoint
   |
   +-- container db
-  |      +-- process postgres
+  |      +-- postgres process
   |      +-- env, user, mounts, healthcheck, network
   |
   +-- named volume db_data
          +-- PG_VERSION
          +-- base/, global/, pg_wal/, ...
-         +-- database state đã tồn tại từ các lần chạy trước
+         +-- persistent database state from previous runs
 ```
 
-Đổi image không tương đương đổi nội dung volume; đổi container cũng không tự tạo một database sạch nếu mount vẫn trỏ vào cluster cũ.
+Swapping the image does not convert volume contents; replacing the container does not create a clean database if mounts still point to the old cluster.
 
-### 2.2. Data directory mang trạng thái ở mức engine
+### 2.2. The Data Directory Holds Engine-Level State
 
-Với PostgreSQL, data directory (ví dụ `/var/lib/postgresql/data` trên image 16/17 được dùng trong lab) là vùng chứa **các file nội bộ của cluster PostgreSQL**. Nó không phải một thư mục CSV có thể copy tùy ý giữa hai major. File `PG_VERSION` chứa số major mà cluster được khởi tạo theo định dạng.
+In PostgreSQL, the data directory (e.g., `/var/lib/postgresql/data` on images 16/17 used in this lab) holds the **internal files of a PostgreSQL cluster**. It is not a CSV folder you can freely copy between major versions. `PG_VERSION` stores the major version format the cluster was initialized with.
 
-Ví dụ:
+Example:
 
 ```text
 PG_VERSION = 16
 Server binary = PostgreSQL 17.x
-→ Không được xem là cặp có thể khởi chạy trực tiếp cùng data directory
+→ Cannot be treated as a pair that starts directly on the same data directory
 ```
 
-**File `PG_VERSION` là tín hiệu cần đọc, không phải đòn bẩy để “sửa”.** Đừng đổi nội dung file này từ `16` thành `17`: việc sửa chữ không chuyển đổi định dạng file, system catalog hoặc các cấu trúc lưu trữ.
+**`PG_VERSION` is a signal to read, not a knob to "fix."** Never edit its contents from `16` to `17`: changing text does not convert file formats, system catalogs, or storage structures.
 
-### 2.3. Schema và dữ liệu ứng dụng là lớp khác
+### 2.3. Schemas and Application Data Are Separate Layers
 
-Ngay cả khi engine mới đọc được cluster mới, ứng dụng vẫn có thể không chạy vì:
+Even when a new engine reads a new cluster, applications can still fail because:
 
-- Schema thiếu bảng/index/cột cần thiết.
-- Migration mới thay kiểu dữ liệu, constraint hoặc enum.
-- Một extension chưa hỗ trợ phiên bản server mới.
-- SQL query/driver/ORM sử dụng hành vi hoặc cú pháp đã thay đổi.
-- Collation/locale và cách sắp xếp chuỗi thay đổi, ảnh hưởng index.
-- Dữ liệu hiện tại vi phạm ràng buộc của schema mới.
+- Schemas lack required tables/indexes/columns.
+- New migrations changed data types, constraints, or enums.
+- An extension does not yet support the new server version.
+- SQL queries/drivers/ORMs depend on altered behavior or syntax.
+- Collations/locales and string sorting changed, affecting indexes.
+- Existing rows violate constraints introduced by the new schema.
 
-**Engine ready không đồng nghĩa application ready.** Nâng cấp database cần kiểm chứng cả tính tương thích lưu trữ lẫn hợp đồng giữa database và ứng dụng.
+**Engine ready does not mean application ready.** Database upgrades must verify both storage compatibility and the contract between database and application.
 
-### 2.4. Volume là danh tính dữ liệu, không chỉ một tên YAML
+### 2.4. Volumes Are Data Identities, Not Just YAML Keys
 
-Trong Compose:
+In Compose:
 
 ```yaml
 volumes:
   db_data:
 ```
 
-với project `orders-dev`, volume thực tế thường có tên theo project, ví dụ `orders-dev_db_data`. Nếu đổi `-p`, thay `volumes.db_data.name` hoặc chuyển sang `external: true`, service có thể gắn **một volume khác**.
+under project `orders-dev`, the real volume typically takes the project prefix, e.g., `orders-dev_db_data`. If you change `-p`, set `volumes.db_data.name`, or switch to `external: true`, the service may attach a **different volume**.
 
-Khi đó PostgreSQL có thể khởi tạo một cluster mới, tạo cảm giác “database upgrade thành công nhưng dữ liệu đã mất”. Thực tế dữ liệu cũ có thể vẫn ở volume khác. Đừng xóa volume cũ hoặc nhập lại dữ liệu trước khi xác minh các mount.
+PostgreSQL may then initialize a brand-new cluster, giving the illusion that "database upgrade succeeded, yet data disappeared." In reality, the old data may still sit in the previous volume. Never delete old volumes or re-import data before inspecting mounts.
 
-### 2.5. Image tag không phải danh tính bất biến
+### 2.5. Image Tags Are Not Immutable Identities
 
-`postgres:16-alpine` là tag theo major và biến thể OS; nó có thể được cập nhật qua thời gian để trỏ đến một minor mới hơn. `latest` hoặc một tag rộng có thể thay đổi mạnh hơn. Để có traceability trong quy trình thật, nên ghi nhận:
+`postgres:16-alpine` is a major+OS-variant tag; it updates over time to point to newer minor releases. `latest` or broader tags shift even more dramatically. For real-world traceability, record:
 
-- Phiên bản PostgreSQL server thực tế (`SHOW server_version;`).
-- Image tag **và image digest/ID** đã triển khai.
-- Phiên bản Compose, cấu hình cuối, đường dẫn data và tên volume.
-- Phiên bản extension, bản migration và ứng dụng tương ứng.
+- Actual PostgreSQL server version (`SHOW server_version;`).
+- Deployed image tag **and image digest/ID**.
+- Compose version, resolved configuration, data path, and volume name.
+- Extension versions, migration revision, and matching app version.
 
-Không tự tạo một digest ví dụ giả rồi dùng như thật. Digest phải được lấy từ registry/image đã kiểm chứng trong pipeline của bạn.
+Never invent a fake digest and treat it as real. Digests must come from verified images/registries in your pipeline.
 
-## 3. Ma trận đánh giá thay đổi image
+## 3. Image Change Evaluation Matrix
 
-| Kiểu thay đổi | Ví dụ | Có thể dùng trực tiếp data directory cũ? | Việc cần làm |
+| Change Type | Example | Can Reuse Old Data Directory Directly? | Required Actions |
 | --- | --- | --- | --- |
-| Cùng major, minor/patch mới | PostgreSQL 16.x → 16.x mới hơn | **Thông thường có** theo chính sách PostgreSQL, nhưng vẫn phải kiểm tra | Backup, đọc release notes, kiểm tra extensions, restart có kiểm soát, chạy test |
-| Khác major PostgreSQL | PostgreSQL 16 → 17 | **Không khởi chạy trực tiếp** cluster 16 bằng server 17 | Chọn `pg_upgrade` hoặc logical dump/restore vào data directory 17 mới |
-| Đổi base image OS | Alpine → Debian cùng PostgreSQL major | Có thể phát sinh rủi ro thư viện/locale/extension dù data format cùng major | Kiểm tra libc/ICU/collation, extension binaries, backup và thử nghiệm |
-| Đổi đường dẫn `PGDATA`/mount target | `/var/lib/postgresql/data` → nơi khác | Không được tự suy luận volume đã được gắn đúng | Xem image docs, `PGDATA`, inspect mounts, đường dẫn cluster cũ |
-| Đổi engine/fork | PostgreSQL → một engine khác | **Không** có bảo đảm binary data compatibility | Dùng migration được hỗ trợ, logical export/ETL, kiểm thử ứng dụng |
-| Đổi image mà volume chưa có dữ liệu | Image mới + volume mới | Một cluster mới có thể được initialize | Đảm bảo không phải vô tình bỏ volume cũ; chạy init/migrations riêng |
-| Đổi image và vẫn dùng volume có dữ liệu | Image mới + volume cũ | Tùy major, đường dẫn và tương thích | Kiểm tra **trước** khi start, có backup/rollback |
+| Same major, newer minor/patch | PostgreSQL 16.x → newer 16.x | **Normally yes** per PostgreSQL policy, still check | Backup, read release notes, check extensions, controlled restart, run tests |
+| Different PostgreSQL major | PostgreSQL 16 → 17 | **Do not start directly** on cluster 16 using server 17 | Choose `pg_upgrade` or logical dump/restore into a fresh 17 data directory |
+| Switch base OS variant | Alpine → Debian, same PostgreSQL major | Risk of libc/locale/extension differences despite same major format | Check libc/ICU/collations, extension binaries, backup and test |
+| Change `PGDATA`/mount target | `/var/lib/postgresql/data` → elsewhere | Never assume the volume mounted correctly | Read image docs, `PGDATA`, inspect mounts, trace old cluster path |
+| Switch engine/fork | PostgreSQL → another engine | **No** binary data compatibility guarantee | Use supported migration, logical export/ETL, app testing |
+| Change image with unpopulated volume | New image + new volume | A new cluster may be initialized | Ensure old volume was not dropped accidentally; run init/migrations separately |
+| Change image while keeping populated volume | New image + existing volume | Depends on major version, path, and compatibility | Verify **before** starting; keep backup/rollback ready |
 
-Đây là một ma trận định hướng, **không thay release notes của phiên bản cụ thể**. PostgreSQL, MySQL/MariaDB, Redis và các database khác có chính sách upgrade, metadata và utility khác nhau. Không lấy quy tắc `PG_VERSION` của PostgreSQL áp đặt cho mọi engine.
+This matrix is directional guidance and **does not replace version-specific release notes**. PostgreSQL, MySQL/MariaDB, Redis, and other engines have different upgrade rules, metadata, and utilities. Do not impose PostgreSQL's `PG_VERSION` rules onto every engine.
 
-### 3.1. Những câu hỏi phải trả lời trước khi đổi tag
+### 3.1. Questions to Answer Before Changing Tags
 
-1. Engine đang chạy phiên bản **thực** nào? Image mới chứa phiên bản nào?
-2. Đây là cập nhật cùng major, qua major, hay đổi biến thể OS/architecture?
-3. Data directory hiện nằm ở đâu? Volume nào đang gắn vào đường dẫn ấy?
-4. Volume đã khởi tạo hay trống? Dữ liệu có được mount thêm ở đường dẫn khác không?
-5. Extension, collation, encoding, config, driver/ORM và SQL có tương thích không?
-6. Có bản backup nhất quán và **đã thử restore** trên môi trường khác chưa?
-7. Nâng cấp sẽ có downtime bao lâu? Khi nào phải chặn ghi?
-8. Sau cutover, dữ liệu mới sẽ được ghi vào đâu? Nếu rollback, xử lý các ghi mới thế nào?
+1. What **exact** version is the engine currently running? What version is inside the new image?
+2. Is this a same-major patch, cross-major upgrade, or OS/architecture variant shift?
+3. Where does the data directory reside? Which volume attaches to that path?
+4. Is the volume already initialized or empty? Is any data mounted elsewhere?
+5. Are extensions, collations, encodings, configs, drivers/ORMs, and SQL compatible?
+6. Is there a consistent backup that has **already been restore-tested** on another environment?
+7. How long will upgrade downtime last? When must writes be blocked?
+8. Post-cutover, where do new writes go? If rolling back, how are post-cutover writes handled?
 
-Chỉ đổi image khi nhóm đã trả lời được những câu hỏi liên quan tới workload của mình.
+Change images only once the team has answered every question relevant to its workload.
 
-## 4. Official image PostgreSQL khởi tạo một lần: hiểu đúng entrypoint
+## 4. Official PostgreSQL Image Initializes Once: Understanding the Entrypoint
 
-Với image PostgreSQL chính thức, lúc container chạy, entrypoint kiểm tra trạng thái của data directory. Nếu cluster **chưa được khởi tạo**, entrypoint có thể chạy `initdb`, tạo role/database ban đầu và thực thi init scripts tại `/docker-entrypoint-initdb.d` theo cơ chế của image.
+When a container starts using the official PostgreSQL image, the entrypoint inspects the data directory state. If the cluster **has not been initialized**, the entrypoint runs `initdb`, creates the initial role/database, and executes init scripts in `/docker-entrypoint-initdb.d` per image rules.
 
-Khi một data directory **đã là PostgreSQL cluster** và có metadata khởi tạo, entrypoint không đối xử với nó như một database trống. Những biến khởi tạo không được thực thi như lệnh migration mỗi lần container start.
+Once a data directory **already is a PostgreSQL cluster** with init metadata, the entrypoint does not treat it as an empty database. Init variables are not re-executed like migrations on every container startup.
 
-### 4.1. `POSTGRES_DB`, `POSTGRES_USER` và password là biến khởi tạo
+### 4.1. `POSTGRES_DB`, `POSTGRES_USER`, and Passwords Are Init Variables
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -185,39 +185,39 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Khi cluster được khởi tạo lần đầu, các giá trị có tác dụng theo quy trình init của image. Nếu `db_data` đã có database từ trước:
+On first cluster initialization, these values apply via the image's init workflow. Once `db_data` already holds a database:
 
-- Thay `POSTGRES_DB` trong Compose **không tự tạo hoặc đổi tên** database.
-- Thay `POSTGRES_USER` **không tự tạo thêm user mới** trong cluster cũ.
-- Thay file secret được dùng bởi `POSTGRES_PASSWORD_FILE` **không tự đổi password** của role đã tồn tại.
-- Thêm SQL script mới vào `/docker-entrypoint-initdb.d` **không bảo đảm script sẽ chạy** khi container mới mount data directory đã khởi tạo.
+- Changing `POSTGRES_DB` in Compose **does not create or rename** databases.
+- Changing `POSTGRES_USER` **does not create new users** in the old cluster.
+- Changing the secret file referenced by `POSTGRES_PASSWORD_FILE` **does not update passwords** of existing roles.
+- Adding new SQL scripts to `/docker-entrypoint-initdb.d` **does not run them** when a new container mounts an already-initialized data directory.
 
-Để đổi role/password/schema/database trên dữ liệu cũ, cần SQL quản trị hoặc migration được thực thi **có chủ đích**, với kiểm soát quyền và backup. Không xóa volume chỉ để biến init scripts thành “chạy lại từ đầu”.
+To alter roles/passwords/schemas/databases on existing data, run administrative SQL or **intentional** migrations with privilege controls and backups. Never delete volumes merely to make init scripts "start from scratch."
 
-### 4.2. Docker copy-up không phải database migration
+### 4.2. Docker Copy-Up Is Not Database Migration
 
-Khi Docker gắn named volume rỗng vào một đường dẫn trong image có file sẵn, Docker có thể populate một số file theo cơ chế volume ban đầu. Nhưng với database, việc tạo cluster qua `initdb` là logic **của entrypoint/process**, không phải một thao tác “Docker tự chuyển database sang major mới”.
+When Docker attaches an empty named volume onto an image directory containing files, Docker can populate certain files via initial volume copy-up. For databases, however, creating a cluster via `initdb` is **entrypoint/process logic**, not "Docker auto-migrating a database to a new major."
 
-Hai tầng khác nhau:
+Two distinct layers:
 
-| Tầng | Ai thực hiện? | Có chuyển schema/data của một cluster cũ sang major mới? |
+| Layer | Who Executes? | Upgrades Schema/Data of an Old Cluster to a New Major? |
 | --- | --- | --- |
-| Docker mount/populate volume | Docker Engine | **Không** |
-| Entrypoint khởi tạo cluster khi data directory mới | Script của image và `initdb` | **Không**; nó tạo cluster mới |
-| Migration ứng dụng | Job SQL/ORM chuyên biệt | Có thể thay đổi schema/data ứng dụng theo phiên bản |
-| `pg_upgrade`/logical restore | Công cụ PostgreSQL và quy trình vận hành | Chuyển dữ liệu qua major theo cách được hỗ trợ |
+| Docker mount/volume populate | Docker Engine | **No** |
+| Entrypoint init on fresh data directory | Image scripts and `initdb` | **No**; creates a fresh cluster |
+| Application migrations | Dedicated SQL/ORM job | Transforms app schema/data across versions |
+| `pg_upgrade`/logical restore | PostgreSQL tools and ops workflow | Migrates data across majors in a supported manner |
 
-### 4.3. Đường dẫn dữ liệu là một phần của hợp đồng image
+### 4.3. Data Paths Are Part of the Image Contract
 
-Đường dẫn `/var/lib/postgresql/data` trong các ví dụ dùng **image PostgreSQL 16 và 17**. Với các thế hệ image mới hơn, Dockerfile, giá trị `PGDATA` mặc định, mount recommendations hoặc layout theo phiên bản có thể thay đổi.
+`/var/lib/postgresql/data` in the examples applies to **PostgreSQL 16 and 17 images**. Newer image generations may change Dockerfiles, default `PGDATA`, mount recommendations, or versioned layouts.
 
-Vì vậy, khi chuyển sang **bất kỳ tag major mới nào**, kiểm tra tài liệu của tag đó, model `docker compose config` và `docker inspect .Mounts`. Nếu mount bị chuyển sang một nơi khác với cluster cũ, entrypoint có thể nhìn thấy data directory trống và khởi tạo cluster mới. “Container healthy” trong trường hợp ấy **không chứng minh đã giữ đúng dữ liệu**.
+Therefore, before moving to **any new major tag**, read that tag's documentation, inspect `docker compose config`, and inspect `docker inspect .Mounts`. If the mount points somewhere other than the old cluster, the entrypoint may see an empty data directory and initialize a brand-new cluster. "Container healthy" in that scenario **does not prove old data was preserved**.
 
-## 5. Tín hiệu tương thích: cần đo ở cả nguồn và đích
+## 5. Compatibility Signals: Measure Both Source and Target
 
-### 5.1. Phiên bản server và phiên bản data directory
+### 5.1. Server Version and Data Directory Version
 
-Trên service PostgreSQL đang chạy:
+On a running PostgreSQL service:
 
 ```bash
 docker compose -p pg-compat-lab exec -T db16 \
@@ -227,32 +227,32 @@ docker compose -p pg-compat-lab exec -T db16 \
   sh -c 'cat "$PGDATA/PG_VERSION"'
 ```
 
-Hai lệnh chỉ đúng với service `db16` trong lab ở phần 9 và khi cluster đã chạy. Kết quả dự kiến cho nguồn:
+These commands target service `db16` from Section 9's lab once the cluster is running. Expected output for the source:
 
 ```text
 server_version: 16.x
 PG_VERSION:     16
 ```
 
-`SHOW server_version;` phản ánh version của PostgreSQL process **đang nhận kết nối**. `PG_VERSION` phản ánh major của cluster trên disk. Khi chúng không phù hợp, không cố ép server mở dữ liệu bằng cách sửa file phiên bản.
+`SHOW server_version;` reflects the PostgreSQL process **currently accepting connections**. `PG_VERSION` reflects the cluster's on-disk major version. When they do not match, never try to force the server open by editing the version file.
 
-### 5.2. Xác minh image thực sự đã đổi
+### 5.2. Verify the Image Actually Changed
 
 ```bash
 docker compose -p pg-compat-lab images
 docker compose -p pg-compat-lab ps -a
 
-# Xem binary có trong image đã được pull
+# Inspect binary inside a pulled image without mounting data
 docker run --rm --entrypoint postgres postgres:17-alpine --version
 ```
 
-Lệnh cuối **không gắn volume**, chỉ in phiên bản binary của image PostgreSQL 17. Vì vậy nó an toàn để so với cluster v16 trước khi chọn phương án migration.
+The last command **mounts no volume** and just prints PostgreSQL 17's binary version, making it safe to compare against cluster v16 before selecting a migration path.
 
-**Đừng suy ra** `docker compose pull` hoàn thành nghĩa là container đang chạy đã dùng image mới: còn cần `up` để cập nhật/recreate service. Và `up` thành công cũng chưa chứng minh dữ liệu đã chuyển đúng, cần query và kiểm thử.
+**Do not assume** completing `docker compose pull` means running containers already use the new image: you still need `up` to update/recreate services. And `up` succeeding still does not prove data migrated cleanly — run queries and tests.
 
-### 5.3. Extensions và database features
+### 5.3. Extensions and Database Features
 
-Với PostgreSQL:
+For PostgreSQL:
 
 ```sql
 SELECT extname, extversion
@@ -264,144 +264,144 @@ SHOW lc_collate;
 SHOW lc_ctype;
 ```
 
-Một số câu lệnh có thể phụ thuộc cơ chế cấu hình/phiên bản, nhưng mục đích chung là kiểm kê extension và thuộc tính locale/encoding. Nếu dùng PostGIS, pgvector hoặc extension native khác:
+Exact details vary with version/config, but the goal is inventorying extensions and locale/encoding attributes. When using PostGIS, `pgvector`, or other native extensions:
 
-- Kiểm tra package/binary extension đã có trên image đích chưa.
-- Kiểm tra bản extension tương thích với server major mới.
-- Kiểm tra extension có cần `ALTER EXTENSION ... UPDATE` hoặc migration riêng không.
-- Không copy thư viện binary tùy ý giữa Alpine và Debian rồi hy vọng nó tương thích.
+- Confirm extension packages/binaries exist in the target image.
+- Confirm extension versions support the new server major.
+- Check whether extensions require `ALTER EXTENSION ... UPDATE` or dedicated migrations.
+- Never copy compiled extension binaries arbitrarily between Alpine and Debian hoping they work.
 
-Với collation/ICU, việc thay đổi thư viện hệ điều hành có thể ảnh hưởng quy tắc so sánh/sắp xếp; cần xem khuyến nghị kiểm tra collation version và rebuild index nếu phù hợp với phiên bản.
+For collation/ICU, OS library updates can alter string comparison/sorting rules; check version advisories for collation version checks and index rebuilds where applicable.
 
-### 5.4. Kiểm tra application contract
+### 5.4. Check the Application Contract
 
-Ngoài PostgreSQL:
+Beyond PostgreSQL itself:
 
-- Driver/ORM có hỗ trợ major mới không?
-- Có câu SQL/deprecated feature bị thay đổi không?
-- Timeout/pool size có phù hợp với cơ chế connection mới không?
-- Migration schema chạy được từ **đúng phiên bản schema hiện có** không?
-- Job background có thể chạy song song với migration không?
-- Có ứng dụng cũ và mới cùng đọc/ghi một schema trong giai đoạn rollout không?
+- Do drivers/ORMs support the new major version?
+- Are any SQL queries or deprecated features changed?
+- Do timeouts and pool sizes fit the new connection behavior?
+- Do schema migrations run cleanly from the **exact existing schema version**?
+- Can background jobs safely run concurrently with migrations?
+- Do old and new app versions read/write the same schema simultaneously during rollout?
 
-Không dùng `pg_isready` làm bài test thay thế cho các mục này.
+Never use `pg_isready` as a stand-in for these checks.
 
-## 6. Phân loại con đường nâng cấp
+## 6. Classifying Upgrade Paths
 
-### 6.1. Cùng PostgreSQL major: cập nhật minor/patch có kiểm soát
+### 6.1. Same PostgreSQL Major: Controlled Minor/Patch Update
 
-Quy trình cơ bản khi **được release notes xác nhận phù hợp**:
+Standard workflow once **release notes confirm compatibility**:
 
-1. Ghi nhận server version, image digest, volume source và backup hiện có.
-2. Tạo backup nhất quán, thử restore, chuẩn bị rollback theo chính sách hỗ trợ.
-3. Giảm/điều phối lưu lượng ghi, xác định maintenance window nếu cần.
-4. Pull image cùng major đã chọn và cập nhật container.
-5. Xem `SHOW server_version;`, log DB, health, dữ liệu mẫu, schema, extension.
-6. Chạy smoke/integration tests rồi mở lại lưu lượng.
+1. Record current server version, image digest, volume source, and available backups.
+2. Take a consistent backup, test restore, and prepare rollback per support policy.
+3. Drain/coordinate write traffic; schedule a maintenance window if needed.
+4. Pull the chosen same-major image and update the container.
+5. Check `SHOW server_version;`, DB logs, health, sample data, schemas, and extensions.
+6. Run smoke/integration tests before reopening traffic.
 
-Ví dụ dùng tag major:
+Example using a major tag:
 
 ```bash
 docker compose -p pg-compat-lab pull db16
 docker compose -p pg-compat-lab up -d --wait db16
 ```
 
-**Lưu ý:** Tag `postgres:16-alpine` có thể trỏ tới cùng image như trước; hai lệnh này **không chứng minh một minor upgrade đã xảy ra**. Phải so digest/ID và `server_version` trước/sau. Trong production, chọn tag/digest cụ thể và thử nghiệm theo quy trình kiểm soát thay đổi; không chỉ dựa vào tag mutable.
+**Note:** tag `postgres:16-alpine` may still point to the exact same image as before; those two commands **do not prove a minor upgrade occurred**. Compare digests/IDs and `server_version` before and after. In production, use specific tags/digests tested under change control rather than relying solely on mutable tags.
 
-### 6.2. Khác PostgreSQL major: nâng cấp dữ liệu, không chỉ image
+### 6.2. Cross-Major PostgreSQL: Upgrade the Data, Not Just the Image
 
-Với PostgreSQL 16 → 17, có hai nhóm phương án phổ biến:
+For PostgreSQL 16 → 17, two common approaches exist:
 
-| Phương án | Ý tưởng | Ưu điểm | Đánh đổi |
+| Approach | Idea | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| `pg_upgrade` | Dùng công cụ nâng cấp data directory với binary/data cũ và mới theo điều kiện của PostgreSQL | Có thể giảm thời gian xử lý dữ liệu lớn | Cần setup binary cũ/mới, thư mục và kiểm tra tương thích; không chỉ đổi tag |
-| Logical dump/restore | Export dữ liệu/schema thành bản dump rồi restore vào cluster major mới | Dễ hiểu, dễ thử trên volume **mới**, phù hợp lab/dataset vừa phải | Thời gian dump/restore và downtime có thể dài, phải xử lý role/extension/large data |
-| Migration/replication được thiết kế riêng | Chuyển dữ liệu dần với cơ chế đồng bộ và cutover | Có thể phù hợp downtime thấp | Đòi hỏi kiến trúc và công cụ chuyên biệt, kiểm thử phức tạp |
+| `pg_upgrade` | Upgrades the data directory using old and new binaries per PostgreSQL rules | Can speed up handling of large datasets | Requires old/new binaries, layouts, and compatibility checks; not just swapping tags |
+| Logical dump/restore | Exports data/schema to a dump and restores into a new major cluster | Easy to understand, safe to test on a **new** volume, good for labs/moderate datasets | Dump/restore duration and downtime can be long; must handle roles/extensions/large objects |
+| Custom migration/replication | Incrementally syncs data before cutover | Fits low-downtime requirements | Requires specialized architecture, tooling, and complex testing |
 
-Bài dùng **logical dump/restore** vì mục tiêu là học cách *đánh giá tương thích và giữ an toàn cho volume gốc*, không mô phỏng một chiến lược nâng cấp production dung lượng lớn.
+This lesson uses **logical dump/restore** because the objective is learning how to *assess compatibility and keep the source volume safe*, rather than modeling a massive production migration.
 
-**Không chạy `pg_upgrade` bằng cách chỉ đưa một image mới trỏ vào volume cũ.** Công cụ cần điều kiện, binary, layout và workflow phù hợp. Với cluster thật, tuân thủ tài liệu nâng cấp của major đích và diễn tập trước.
+**Never run `pg_upgrade` by simply pointing a new image at an old volume.** That utility has strict binary, directory, and workflow requirements. For real clusters, follow the target major's official upgrade docs and rehearse beforehand.
 
-### 6.3. Ranh giới downtime và dữ liệu mới phát sinh
+### 6.3. Downtime Boundaries and Post-Dump Writes
 
-Nếu bạn dump dữ liệu tại thời điểm T1 rồi ứng dụng tiếp tục ghi vào DB nguồn đến T2, một bản restore chỉ từ dump T1 sẽ **không tự chứa những ghi mới giữa T1 và T2**. Khi cutover, cần:
+If you take a dump at time T1 while the app keeps writing to the source DB until T2, restoring only the T1 dump **will not contain writes between T1 and T2**. At cutover, you must:
 
-- Dừng/đóng băng ghi theo phương án downtime, hoặc
-- Dùng cơ chế đồng bộ các thay đổi được thiết kế riêng (logical replication/CDC/giải pháp được hỗ trợ), rồi
-- Xác định thời điểm cuối cùng của dữ liệu, kiểm tra tính nhất quán và chuyển client connection.
+- Freeze/halt writes during the downtime window, or
+- Use a dedicated change-sync mechanism (logical replication/CDC/supported tooling), then
+- Confirm the final data boundary, check consistency, and switch client connections.
 
-Không nên đọc “backup thành công” thành “migrated database đã có mọi transaction mới nhất” nếu hệ thống vẫn đang phát sinh ghi.
+Never read "backup succeeded" as "migrated database has every latest transaction" if the source remained writable.
 
-## 7. Backup và restore: tiêu chí để được phép nâng cấp
+## 7. Backup and Restore: Prerequisites for Upgrade Approval
 
-### 7.1. Backup phải phù hợp loại dữ liệu và trạng thái workload
+### 7.1. Backups Must Match Workload and Data Types
 
-Với PostgreSQL có những cách như logical dump (`pg_dump`/`pg_dumpall`), physical backup theo công cụ phù hợp và backup có cơ chế WAL/PITR. Chúng phục vụ nhu cầu khác nhau:
+PostgreSQL supports logical dumps (`pg_dump`/`pg_dumpall`), physical backups with dedicated tooling, and WAL archiving/PITR. Each serves different needs:
 
-- `pg_dump` thường tạo bản xuất **một database** với snapshot nhất quán của database đó theo quy tắc của PostgreSQL; nó không mặc nhiên chứa toàn bộ global roles/tablespaces của cluster.
-- `pg_dumpall --globals-only` có thể hỗ trợ lưu metadata toàn cluster như roles, nhưng restore globals cần xét các role đã tồn tại và quyền trên cluster đích.
-- Physical backup không đồng nghĩa copy nóng toàn bộ thư mục volume bằng một lệnh `cp -r` khi database đang ghi. Muốn backup physical nhất quán phải dùng phương pháp PostgreSQL hỗ trợ và quản lý WAL.
-- Với nhiều database hoặc external dependencies, tính nhất quán ở cấp ứng dụng cần được thiết kế vượt ra ngoài một lệnh dump riêng lẻ.
+- `pg_dump` captures a consistent logical snapshot of **one database** per PostgreSQL rules; it does not include cluster-wide global roles/tablespaces by default.
+- `pg_dumpall --globals-only` exports cluster metadata such as roles, though restoring globals requires handling pre-existing roles and target privileges.
+- Physical backup does not mean hot-copying a live volume folder with `cp -r` while the DB accepts writes. Consistent physical backups require PostgreSQL-supported methods and WAL management.
+- With multiple databases or external assets, application-level consistency spans beyond a single dump command.
 
-**Trong lab**, chỉ có một database nhỏ `appdb` với schema đơn giản, nên `pg_dump -Fc` và `pg_restore` là đủ minh họa. Đối với production, cần inventory toàn cluster, roles, grants, extensions, tablespaces, jobs, logical replication slots và các tài nguyên bên ngoài tùy kiến trúc.
+**In the lab**, there is only one small `appdb` with a simple schema, so `pg_dump -Fc` and `pg_restore` suffice for illustration. Production requires inventorying the whole cluster, roles, grants, extensions, tablespaces, jobs, logical replication slots, and external resources per architecture.
 
-### 7.2. “Có file dump” khác “backup dùng được”
+### 7.2. "Having a Dump File" ≠ "Usable Backup"
 
-Một backup có thể sai vì:
+A backup can be unusable if:
 
-- Dump bị lỗi giữa chừng hoặc không thu đủ dữ liệu.
-- File bị cắt/hỏng khi copy, thiếu quyền đọc hoặc lưu ở nơi sắp bị xóa.
-- Chỉ dump một database trong khi app còn dùng database khác.
-- Chưa có roles/extensions trong đích nên restore thất bại.
-- Backup lưu ngay trên cùng disk/host hỏng với nguồn mà không có bản ngoài vùng lỗi.
-- Chưa có bằng chứng khả năng khôi phục và thời gian restore đáp ứng RTO/RPO.
+- The dump errored partway or missed data.
+- The file was truncated/corrupted in transit, lacks read permissions, or sits somewhere slated for cleanup.
+- Only one database was dumped while the app uses others too.
+- Target roles/extensions were missing, causing restore failure.
+- Backups live on the same failing disk/host as the source with no off-host copy.
+- Recovery has never been timed against RTO/RPO targets.
 
-Do đó, tiêu chí tốt là **backup được tạo thành công, integrity được kiểm tra ở mức phù hợp, restore thử thành công trên đích độc lập và bài test nghiệp vụ qua**.
+A sound criterion is **backup completed cleanly, integrity checked appropriately, restore drill succeeded on an isolated target, and business tests passed**.
 
-### 7.3. Checklist trước cutover
+### 7.3. Pre-Cutover Checklist
 
-| Hạng mục | Cần xác minh |
+| Item | What to Verify |
 | --- | --- |
-| Phiên bản | Server nguồn/đích, image digest, target major, release notes |
-| Dữ liệu | Volume thực tế, `PGDATA`, dung lượng, schema version, số bản ghi mẫu |
-| Extensions | Package và phiên bản tương thích; đường nâng cấp nếu cần |
-| Quyền | Roles, grants, authentication, secret rotation |
-| Backup | Snapshot/dump nhất quán, vị trí lưu, checksum/quyền truy cập, restore drill |
-| Chặn ghi | Ai/điểm nào có thể tiếp tục ghi trong lúc dump và cutover? |
-| Migration | Thứ tự tạo roles/extensions, restore, migrations ứng dụng |
-| Readiness | Healthcheck database, kiểm tra schema, kiểm thử query thật |
-| Ứng dụng | Driver, ORM, connection string, pool, background jobs |
-| Rollback | Điểm không thể rollback đơn giản sau ghi mới vào DB đích |
+| Versions | Source/target server versions, image digests, target major, release notes |
+| Data | Actual volumes, `PGDATA`, disk usage, schema versions, sample row counts |
+| Extensions | Compatible packages and versions; upgrade path if needed |
+| Privileges | Roles, grants, authentication, secret rotation |
+| Backups | Consistent snapshot/dump, storage location, checksum/access, restore drill |
+| Write freeze | Who/what can still write during dump and cutover? |
+| Migrations | Order of role/extension creation, restore, application migrations |
+| Readiness | DB healthchecks, schema verification, real query tests |
+| Applications | Drivers, ORMs, connection strings, pools, background jobs |
+| Rollback | Point of no simple return once new writes land in target DB |
 
-## 8. Sơ đồ quyết định trước nâng cấp image
+## 8. Pre-Upgrade Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Đề xuất image DB mới"] --> B["Xác định server version, digest và volume/PGDATA hiện tại"]
-    B --> C{"Đang dùng cluster/dữ liệu có sẵn?"}
-    C -->|Không, môi trường test sạch| D["Tạo cluster mới, chạy init/migrations/fixture"]
-    C -->|Có| E{"Đổi PostgreSQL major?"}
-    E -->|Không| F["Đọc release notes, extensions, backup, kiểm thử cùng data dir"]
-    E -->|Có| G["Chọn pg_upgrade hoặc dump/restore/replication"]
-    G --> H["Tạo đích mới hoặc setup nâng cấp được hỗ trợ"]
-    F --> I["Rehearsal trên bản sao dữ liệu"]
+    A["Proposed new DB image"] --> B["Identify current server version, digest, and volume/PGDATA"]
+    B --> C{"Using existing cluster/data?"}
+    C -->|No, clean test env| D["Initialize fresh cluster, run init/migrations/fixtures"]
+    C -->|Yes| E{"Changing PostgreSQL major?"}
+    E -->|No| F["Read release notes, extensions, back up, test with same data dir"]
+    E -->|Yes| G["Select pg_upgrade or dump/restore/replication"]
+    G --> H["Provision fresh target or supported upgrade setup"]
+    F --> I["Rehearse on data copy"]
     H --> I
-    D --> J["Kiểm tra schema, health, app contract, data"]
+    D --> J["Verify schema, health, app contract, data"]
     I --> J
-    J --> K{"Restore/migration/smoke tests đạt?"}
-    K -->|Chưa| L["Không cutover, giữ nguồn, sửa kế hoạch"]
-    K -->|Đạt| M["Chặn ghi/đồng bộ cuối, chuyển client, theo dõi"]
-    M --> N["Giữ nguồn/backup theo chính sách và xác định rollback window"]
+    J --> K{"Restore/migration/smoke tests pass?"}
+    K -->|No| L["Abort cutover, keep source, revise plan"]
+    K -->|Yes| M["Freeze writes/final sync, switch clients, monitor"]
+    M --> N["Retain source/backups per policy and define rollback window"]
 ```
 
-Điểm quyết định không phải “container đã healthy chưa?” mà là **dữ liệu có đúng, ứng dụng có tương thích và rollback có thực hiện được trong giới hạn đã thống nhất không?**
+The decision criterion is not "is the container healthy?" — it is **is the data accurate, is the app compatible, and can rollback succeed within agreed bounds?**
 
-## 9. Lab chuẩn bị: PostgreSQL 16 nguồn và PostgreSQL 17 đích
+## 9. Preparing the Lab: PostgreSQL 16 Source and PostgreSQL 17 Target
 
-Lab dùng **hai service độc lập**, **hai named volume độc lập**:
+The lab uses **two independent services** and **two independent named volumes**:
 
 ```text
-                    PostgreSQL 16 (nguồn)
+                    PostgreSQL 16 (source)
                 service db16, volume db16_data
                            |
                    pg_dump -Fc
@@ -410,25 +410,25 @@ Lab dùng **hai service độc lập**, **hai named volume độc lập**:
                            |
                       pg_restore
                            v
-                    PostgreSQL 17 (đích)
+                    PostgreSQL 17 (target)
                 service db17, volume db17_data
 ```
 
-Mục tiêu là kiểm chứng có thể phục hồi dữ liệu trên major mới mà **không mạo hiểm mở dữ liệu gốc trực tiếp bằng binary 17**.
+The goal is verifying data recovery on the new major **without risking opening the original data directly with binary 17**.
 
-### 9.1. Điều kiện và giới hạn
+### 9.1. Prerequisites and Boundaries
 
-- Docker Engine và Docker Compose V2 đang hoạt động.
-- Có thể tải `postgres:16-alpine` và `postgres:17-alpine`.
-- Tạo thư mục làm việc **mới** `pg-compat-lab/`, không dùng lại project DB có dữ liệu thật.
-- Dùng duy nhất project name `pg-compat-lab`.
-- Lab không publish cổng PostgreSQL ra host; `db16` và `db17` nằm trên network mặc định của cùng project nhưng là **hai cluster khác nhau**.
-- Hai named volume mới `db16_data` và `db17_data` không được tái sử dụng từ một lab/stack khác.
-- Không cần ứng dụng backend ngoài PostgreSQL; truy vấn bằng `psql` trong container để kiểm chứng dữ liệu.
+- Docker Engine and Docker Compose V2 running.
+- Able to pull `postgres:16-alpine` and `postgres:17-alpine`.
+- Create a **new** working directory `pg-compat-lab/`, never reusing a project DB holding real data.
+- Consistently use project name `pg-compat-lab`.
+- The lab does not publish PostgreSQL ports to the host; `db16` and `db17` share the project's default network while remaining **two separate clusters**.
+- Both fresh named volumes `db16_data` and `db17_data` must not be reused from another lab/stack.
+- No backend app beyond PostgreSQL is needed; query via `psql` inside containers to verify data.
 
-**Không dùng** image `postgres:latest`, không đổi volume source `db16_data` thành `db17_data` ngầm và không áp dụng lab lên volume production.
+**Do not use** `postgres:latest`, do not secretly swap `db16_data` into `db17_data`, and never run lab steps against production volumes.
 
-### 9.2. Cấu trúc thư mục host
+### 9.2. Host Directory Structure
 
 ```text
 pg-compat-lab/
@@ -438,7 +438,7 @@ pg-compat-lab/
     └── db_password.txt
 ```
 
-Để lab dễ chạy, file `db_password.txt` chỉ chứa một **mật khẩu thử nghiệm không dùng ở nơi khác**. Không commit file secret. Với bash/zsh, trong thư mục lab:
+To keep the lab self-contained, `db_password.txt` holds a **test-only password used nowhere else**. Never commit the secret file. With Bash/Zsh inside the lab folder:
 
 ```bash
 mkdir -p secrets
@@ -446,18 +446,18 @@ printf '%s\n' 'lab-only-not-for-real-data' > secrets/db_password.txt
 chmod 600 secrets/db_password.txt
 ```
 
-Với PowerShell trên Windows, tạo thư mục `secrets` bằng file explorer hoặc `New-Item`, rồi dùng editor lưu đúng file `secrets/db_password.txt` dạng text UTF-8, chứa một dòng `lab-only-not-for-real-data`. Tránh dùng credential production và không chia sẻ file này.
+With PowerShell on Windows, create `secrets` via File Explorer or `New-Item`, then save `secrets/db_password.txt` as UTF-8 text containing a single line `lab-only-not-for-real-data`. Avoid production credentials and never share this file.
 
-Tệp `.gitignore`:
+`.gitignore`:
 
 ```gitignore
 secrets/
 *.dump
 ```
 
-`.gitignore` hạn chế vô tình commit file backup và secret **nếu** làm việc trong Git, nhưng không phải cơ chế mã hóa/kiểm soát quyền. File dump vẫn chứa dữ liệu và cần chính sách lưu trữ an toàn.
+`.gitignore` reduces accidental commits of backups and secrets **if** working inside Git, though it is not encryption or access control. Dump files still hold data and require secure storage policies.
 
-### 9.3. `compose.yaml` — hai service và hai volume
+### 9.3. `compose.yaml` — Two Services and Two Volumes
 
 ```yaml
 services:
@@ -507,15 +507,15 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-**Giải thích cấu hình:**
+**Configuration notes:**
 
-1. `db16` là cluster nguồn với volume `db16_data`.
-2. `db17` thuộc profile `migration`, chỉ khởi chạy khi được chọn/kích hoạt; nó dùng **volume khác** là `db17_data`.
-3. Cả hai dùng cùng **mật khẩu giả của lab** để đơn giản hóa phép thử; production cần quản lý secret/role migration riêng và policy mật khẩu tương ứng.
-4. `POSTGRES_PASSWORD_FILE` cho official image đọc password từ secret file khi **khởi tạo cluster mới**; nó không thực hiện reset password tự động cho cluster cũ.
-5. `pg_isready -h 127.0.0.1` kiểm tra khả năng server chấp nhận kết nối TCP sau khi start. Đây là phép kiểm tra readiness cơ bản, **chưa kiểm tra schema và dữ liệu**.
-6. Không có `ports`, nên không có port 5432 nào bị publish trên host. Hai service có thể cùng lắng nghe port **5432 trong container riêng**, và chúng truy cập nhau qua tên service trên Compose network nếu cần.
-7. `restart: "no"` giúp lab giữ trạng thái dừng để dễ inspect khi gặp lỗi, tránh che một lỗi startup bằng crash loop.
+1. `db16` is the source cluster using volume `db16_data`.
+2. `db17` belongs to profile `migration`, starting only when selected/enabled; it uses a **separate volume** `db17_data`.
+3. Both share the same **lab dummy password** to simplify testing; production needs separate migration secrets/roles and strict password policies.
+4. `POSTGRES_PASSWORD_FILE` lets the official image read the password from the secret file when **initializing a fresh cluster**; it does not reset passwords on existing clusters.
+5. `pg_isready -h 127.0.0.1` checks TCP acceptance after startup. This is basic readiness, **not schema or data verification**.
+6. No `ports` are declared, so neither container publishes port 5432 to the host. Both services can listen on **5432 inside their respective containers**, reachable by service name on the Compose network if needed.
+7. `restart: "no"` keeps the container stopped for easy inspection if an error occurs, avoiding masking startup errors inside crash loops.
 
 ### 9.4. Preflight
 
@@ -525,13 +525,13 @@ docker compose -p pg-compat-lab config --quiet
 docker compose -p pg-compat-lab config --services
 ```
 
-Nếu Compose báo lỗi vì file secret không tồn tại, quay lại kiểm tra `./secrets/db_password.txt`. `config` kiểm tra mô hình chứ không bảo đảm container khởi động hoặc database phục vụ được.
+If Compose complains about a missing secret file, check `./secrets/db_password.txt`. `config` validates the model rather than proving containers boot or databases serve queries.
 
-Nếu project/volume `pg-compat-lab` đã tồn tại từ trước, **không tiếp tục như một lab “sạch”**. Xác minh quyền sở hữu dữ liệu trước, rồi chọn project name mới và dùng nhất quán trong mọi lệnh hoặc dừng để hỏi người quản trị.
+If project/volumes for `pg-compat-lab` already exist from earlier work, **do not treat it as a "clean" lab**. Verify data ownership first, then either choose a fresh project name used consistently across every command or stop and consult the administrator.
 
-## 10. Lab A — tạo database và dữ liệu có chủ đích trên PostgreSQL 16
+## 10. Lab A — Create Database and Intentional Data on PostgreSQL 16
 
-### 10.1. Khởi động nguồn
+### 10.1. Start the Source
 
 ```bash
 docker compose -p pg-compat-lab up -d --wait db16
@@ -540,30 +540,30 @@ docker compose -p pg-compat-lab ps
 docker compose -p pg-compat-lab logs --tail=50 db16
 ```
 
-Lần đầu, volume `db16_data` rỗng nên official entrypoint khởi tạo PostgreSQL cluster mới. Sau đó server lắng nghe, healthcheck trả thành công và `up --wait` hoàn tất.
+First run sees an empty `db16_data`, so the official entrypoint initializes a new PostgreSQL cluster. The server then listens, passes its healthcheck, and `up --wait` finishes.
 
-Nếu CLI chưa hỗ trợ `--wait`, dùng `up -d db16` rồi theo dõi `ps`/`logs` và kiểm tra `pg_isready`. **Không cố khởi chạy DB 17 khi DB 16 chưa ổn định**.
+If your CLI lacks `--wait`, use `up -d db16`, inspect `ps`/`logs`, and test `pg_isready`. **Do not start DB 17 until DB 16 is stable.**
 
-### 10.2. Tạo dữ liệu bằng SQL
+### 10.2. Create Data with SQL
 
 ```bash
-# Tạo bảng thử nghiệm trong database appdb
+# Create test table in appdb
 docker compose -p pg-compat-lab exec -T db16 \
   psql -U appuser -d appdb -v ON_ERROR_STOP=1 \
   -c "CREATE TABLE lab_orders (order_id integer PRIMARY KEY, note text NOT NULL);"
 
-# Chèn hai dòng dữ liệu giả
+# Insert two sample rows
 docker compose -p pg-compat-lab exec -T db16 \
   psql -U appuser -d appdb -v ON_ERROR_STOP=1 \
   -c "INSERT INTO lab_orders (order_id, note) VALUES (1, 'created-on-16'), (2, 'must-survive-upgrade');"
 
-# Đọc lại ngay tại nguồn
+# Read back directly from source
 docker compose -p pg-compat-lab exec -T db16 \
   psql -U appuser -d appdb -v ON_ERROR_STOP=1 \
   -c "TABLE lab_orders;"
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
  order_id |         note
@@ -572,9 +572,9 @@ Kết quả mong đợi:
         2 | must-survive-upgrade
 ```
 
-Tùy output `psql`, khoảng trắng/định dạng có thể khác; điều cần kiểm chứng là **hai ID 1 và 2 cùng giá trị note**.
+Spacing/formatting may vary slightly depending on `psql` output settings; verify **both IDs 1 and 2 and their `note` values**.
 
-### 10.3. Ghi nhận major của cluster hiện tại
+### 10.3. Record Current Cluster Major Version
 
 ```bash
 docker compose -p pg-compat-lab exec -T db16 \
@@ -587,72 +587,72 @@ docker compose -p pg-compat-lab images
 docker volume ls --filter label=com.docker.compose.project=pg-compat-lab
 ```
 
-Kết quả kỳ vọng: server version bắt đầu bằng `16.`, file `PG_VERSION` chứa `16`; named volume nguồn có tên theo project (thường `pg-compat-lab_db16_data`).
+Expected: server version starts with `16.`, `PG_VERSION` contains `16`, and the source named volume carries the project prefix (typically `pg-compat-lab_db16_data`).
 
-**Không sửa `PG_VERSION`.** Nó là metadata để đánh giá tương thích, không phải nút nâng cấp.
+**Never edit `PG_VERSION`.** It is compatibility metadata, not an upgrade button.
 
-## 11. Lab B — tạo dump từ nguồn và kiểm chứng file backup
+## 11. Lab B — Dump from Source and Verify the Backup File
 
-### 11.1. Dump ra file trong container rồi copy sang host
+### 11.1. Dump to an In-Container File, Then Copy to Host
 
-Để tránh lỗi chuyển encoding/bytes qua redirect shell, đặc biệt ở Windows PowerShell 5.1, lab dùng `pg_dump -f` trong container rồi `docker compose cp` lấy file **binary custom format**:
+To avoid shell encoding/byte corruption via stdout redirection — especially in Windows PowerShell 5.1 — the lab writes `pg_dump -f` inside the container and uses `docker compose cp` to extract the **binary custom-format** file:
 
 ```bash
-# Đầu ra -Fc là custom format, phù hợp với pg_restore
+# -Fc outputs custom format suitable for pg_restore
 docker compose -p pg-compat-lab exec -T db16 \
   pg_dump -U appuser -d appdb -Fc -f /tmp/appdb-before.dump
 
-# Xem danh sách đối tượng trong archive, chưa phải restore drill
+# Inspect archive object list (not yet a restore drill)
 docker compose -p pg-compat-lab exec -T db16 \
   pg_restore --list /tmp/appdb-before.dump
 
-# Copy file binary nguyên vẹn sang thư mục lab trên host
+# Copy intact binary file to host lab directory
 docker compose -p pg-compat-lab \
   cp db16:/tmp/appdb-before.dump ./appdb-before.dump
 ```
 
-File `appdb-before.dump` trên host là một **backup thử nghiệm có dữ liệu**, không được commit hoặc công khai. Với dữ liệu thật, cần kiểm soát quyền, mã hóa và lưu ở nơi độc lập với host/container nguồn theo chính sách backup.
+`appdb-before.dump` on the host is a **test backup holding data** — never commit or share it publicly. For real data, enforce access control, encryption, and storage independent of the source host/container per backup policy.
 
-### 11.2. Xác minh backup không chỉ dựa vào exit code
+### 11.2. Do Not Rely Only on Exit Codes to Verify Backups
 
-Việc `pg_dump` thành công và `pg_restore --list` đọc được archive là hai dấu hiệu đầu tiên, nhưng **chưa chứng minh mọi bảng/role/extension khôi phục được**. Bước quan trọng hơn sẽ là restore sang **PostgreSQL 17 có volume mới** và query lại dữ liệu.
+`pg_dump` exiting 0 and `pg_restore --list` reading the archive are only initial signals; **they do not prove all tables/roles/extensions restore cleanly**. The real proof is restoring into **PostgreSQL 17 with a fresh volume** and querying the data back.
 
-Có thể ghi checksum file host để kiểm tra truyền/lưu trữ:
+You can record a host file checksum to detect transfer/storage corruption:
 
 ```bash
-# Linux/macOS có sha256sum hoặc shasum theo hệ điều hành
+# Linux/macOS have sha256sum or shasum depending on OS
 sha256sum appdb-before.dump
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash -LiteralPath .\appdb-before.dump -Algorithm SHA256
 ```
 
-Checksum giúp phát hiện thay đổi bytes nhưng **không chứng minh archive đúng dữ liệu hoặc restore sẽ thành công**. Không chỉ dựa vào hash mà bỏ qua thử phục hồi.
+Checksums detect byte changes, **but do not prove the archive holds complete data or will restore**. Never skip restore testing just because a hash matches.
 
-### 11.3. Vì sao không copy trực tiếp volume khi PostgreSQL đang ghi?
+### 11.3. Why Not Copy the Volume Directly While PostgreSQL Writes?
 
-Một backup kiểu:
+A naive backup like:
 
 ```text
-Chạy database đang ghi → copy đệ quy vài thư mục data → coi là backup
+Running DB taking writes → recursive copy of data directories → treated as backup
 ```
 
-có thể thu các file ở những thời điểm khác nhau và thiếu WAL/metadata nhất quán. Kết quả có thể **không khôi phục được**. Lab dùng `pg_dump` cho một database nhỏ; với dữ liệu lớn, cần công cụ backup nhất quán được PostgreSQL hỗ trợ và thiết kế RPO/RTO cụ thể.
+can capture files at inconsistent moments lacking matching WAL/metadata, yielding an **unrecoverable** copy. The lab uses `pg_dump` for a small database; large datasets need PostgreSQL-supported consistent backup tools and explicit RPO/RTO designs.
 
-## 12. Lab C — tạo cluster PostgreSQL 17 mới và restore dữ liệu
+## 12. Lab C — Create a Fresh PostgreSQL 17 Cluster and Restore Data
 
-### 12.1. Kiểm tra image 17 mà không chạm volume cũ
+### 12.1. Inspect Image 17 Without Touching the Old Volume
 
 ```bash
 docker run --rm --entrypoint postgres postgres:17-alpine --version
 ```
 
-Lệnh này chỉ in version binary, **không gắn** `db16_data`. Nếu binary là PostgreSQL 17.x còn `db16_data/PG_VERSION` là `16`, không được sửa `compose.yaml` để service 17 khởi chạy trên `db16_data`.
+This prints only the binary version **without mounting** `db16_data`. Seeing binary 17.x against `db16_data/PG_VERSION` = `16`, never edit `compose.yaml` to point server 17 directly at `db16_data`.
 
-### 12.2. Khởi tạo database đích trên volume riêng
+### 12.2. Initialize the Target Database on Its Own Volume
 
 ```bash
 docker compose -p pg-compat-lab --profile migration \
@@ -663,9 +663,9 @@ docker compose -p pg-compat-lab --profile migration \
   logs --tail=60 db17
 ```
 
-Khi `db17_data` là volume mới rỗng, entrypoint PostgreSQL 17 khởi tạo **một cluster 17 mới**, database `appdb` và role `appuser` của lab. Nó **không** tự đọc `db16_data`, vì Compose đã gắn nguồn khác.
+Because `db17_data` is an empty fresh volume, the PostgreSQL 17 entrypoint initializes a **brand-new cluster 17**, database `appdb`, and lab role `appuser`. It **does not** read `db16_data`, since Compose mounted a separate volume.
 
-Kiểm tra:
+Check:
 
 ```bash
 docker compose -p pg-compat-lab --profile migration \
@@ -675,9 +675,9 @@ docker compose -p pg-compat-lab --profile migration \
   exec -T db17 sh -c 'cat "$PGDATA/PG_VERSION"'
 ```
 
-Kết quả dự kiến: server version bắt đầu bằng `17.` và `PG_VERSION=17`. Dữ liệu `lab_orders` chưa có ở DB đích cho đến khi restore.
+Expected: server version starts with `17.` and `PG_VERSION=17`. `lab_orders` does not yet exist on the target DB until restore runs.
 
-### 12.3. Copy dump vào container đích
+### 12.3. Copy the Dump into the Target Container
 
 ```bash
 docker compose -p pg-compat-lab --profile migration \
@@ -687,9 +687,9 @@ docker compose -p pg-compat-lab --profile migration \
   exec -T db17 pg_restore --list /tmp/appdb-before.dump
 ```
 
-Thao tác trên truyền **archive thử nghiệm**, không chia sẻ writable volume giữa hai PostgreSQL server. Trong lab, một tên file backup đủ; production cần version, timestamp, checksum, nguồn snapshot và quản lý quyền.
+This transfers the **test archive**, avoiding sharing a writable volume between two PostgreSQL servers. In the lab, a single backup filename suffices; production requires versions, timestamps, checksums, snapshot provenance, and privilege controls.
 
-### 12.4. Restore vào database mới
+### 12.4. Restore into the New Database
 
 ```bash
 docker compose -p pg-compat-lab --profile migration \
@@ -699,18 +699,18 @@ docker compose -p pg-compat-lab --profile migration \
   /tmp/appdb-before.dump
 ```
 
-Giải thích tùy chọn:
+Option explanations:
 
-- `-U appuser -d appdb`: restore bằng role/db đã được khởi tạo tại cluster mới.
-- `--no-owner`: không yêu cầu khôi phục ownership của archive; đối tượng sẽ do role restore sở hữu theo quy tắc tương ứng.
-- `--no-acl`: bỏ các lệnh GRANT/REVOKE trong archive; giúp lab tránh phụ thuộc vào cấu hình quyền cụ thể.
-- `--exit-on-error`: dừng khi có lỗi SQL thay vì tiếp tục rồi chỉ xem output cuối.
+- `-U appuser -d appdb`: restores using the role/db initialized on the new cluster.
+- `--no-owner`: skips restoring archive object ownership; objects become owned by the restoring role per standard rules.
+- `--no-acl`: skips `GRANT`/`REVOKE` statements from the archive, keeping the lab independent of specific privilege configs.
+- `--exit-on-error`: aborts immediately on any SQL error rather than continuing and leaving partial output.
 
-**Cảnh báo production:** Hai cờ `--no-owner --no-acl` phù hợp với **lab đơn giản**, nhưng **không thể dùng để suy ra quyền truy cập production đã được bảo toàn**. Với môi trường thật, phải migrate roles, grants, ownership, extensions, tablespaces và chính sách bảo mật theo kế hoạch. Các công cụ `pg_dumpall`/`pg_restore` có lựa chọn khác tùy nhu cầu.
+**Production warning:** `--no-owner --no-acl` fit **simple labs**, **not proving production access controls were preserved**. Real environments must migrate roles, grants, ownership, extensions, tablespaces, and security policies explicitly. `pg_dumpall`/`pg_restore` offer other flags as needed.
 
-Lệnh restore này được thiết kế cho **cluster đích mới, chưa có bảng `lab_orders`**. Nếu bạn chạy lại trên DB đã restore, nó có thể báo “relation already exists”. **Không giải quyết bằng cách tự động drop database chứa dữ liệu thật.** Hãy tạo môi trường đích mới cho lần diễn tập tiếp theo hoặc quản lý reset rõ ràng trên dữ liệu lab được phép bỏ.
+This restore command targets a **fresh target cluster without `lab_orders`**. Re-running it on an already-restored DB may throw "relation already exists." **Never fix that by automatically dropping a database holding real data.** Provision a clean target for each rehearsal or reset disposable lab data explicitly.
 
-### 12.5. Kiểm tra data và schema trên PostgreSQL 17
+### 12.5. Verify Data and Schema on PostgreSQL 17
 
 ```bash
 docker compose -p pg-compat-lab --profile migration \
@@ -726,7 +726,7 @@ docker compose -p pg-compat-lab --profile migration \
   -c "SHOW server_version;"
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 order_id=1, note=created-on-16
@@ -735,88 +735,62 @@ total_orders=2
 server_version=17.x
 ```
 
-**Đây mới là kết quả học tập quan trọng:** Một PostgreSQL 17 server trên data directory 17 mới có thể đọc lại bảng và dữ liệu được xuất từ PostgreSQL 16 qua logical restore.
+**This is the key learning outcome:** a PostgreSQL 17 server on a fresh 17 data directory successfully reads tables and rows exported from PostgreSQL 16 via logical restore.
 
-Với ứng dụng thực, cần kiểm chứng sâu hơn: schema objects, constraints, indexes, extensions, roles, quyền, truy vấn nghiệp vụ, performance, replication/backup, collation, dữ liệu lớn/LOB, định dạng thời gian và kết nối của API/worker.
+Real applications require deeper checks: schema objects, constraints, indexes, extensions, roles, privileges, business queries, performance, replication/backup, collations, large objects/LOBs, timestamp handling, and API/worker connectivity.
 
-### 12.6. Đối chiếu nguồn và đích trước khi cutover
+### 12.6. Compare Source and Target Before Cutover
 
 ```bash
-# Nguồn vẫn là PostgreSQL 16
+# Source remains PostgreSQL 16
 docker compose -p pg-compat-lab \
   exec -T db16 psql -U appuser -d appdb \
   -c "SELECT COUNT(*) AS source_count FROM lab_orders;"
 
-# Đích là PostgreSQL 17
+# Target is PostgreSQL 17
 docker compose -p pg-compat-lab --profile migration \
   exec -T db17 psql -U appuser -d appdb \
   -c "SELECT COUNT(*) AS target_count FROM lab_orders;"
 ```
 
-Hai kết quả dự kiến cùng là `2`. Nhưng **COUNT(*) bằng nhau không chứng minh toàn bộ dữ liệu giống nhau**. Với bộ dữ liệu nhỏ, ta kiểm tra cả `TABLE lab_orders`; với dữ liệu lớn, cần reconciliation theo key/checksum, constraint validation, row-level sampling và nghiệp vụ.
+Notice `db16` and `db16_data` remain untouched as an initial safety boundary. Do not delete `db16_data` right away just because `target_count=2`; keep the source according to your rollback window and backup policy.
 
-Nếu sau khi dump bạn ghi thêm dữ liệu vào `db16`, `db17` **không tự nhận các thay đổi**. Lab không triển khai replication/CDC; trong production phải có bước đóng băng ghi hoặc đồng bộ delta trước cutover.
+## 13. Why "New Cluster Initialized Cleanly" Can Fool Operators
 
-## 13. Lab D — đánh giá tình huống đổi image sai mà không phá dữ liệu
-
-### 13.1. Điều gì xảy ra nếu đổi DB 16 thành image 17 nhưng giữ volume 16?
-
-Giả sử người vận hành sửa:
+Suppose an operator edits `compose.yaml` from:
 
 ```yaml
-services:
-  db16:
-    image: postgres:17-alpine
-    volumes:
-      - db16_data:/var/lib/postgresql/data
+volumes:
+  - db16_data:/var/lib/postgresql/data
 ```
 
-Data directory ở volume `db16_data` vẫn mang `PG_VERSION=16`, còn binary trong image mới là PostgreSQL 17. PostgreSQL 17 thường **từ chối khởi chạy trực tiếp** trên cluster 16 vì định dạng phiên bản không tương thích; log có thể chứa thông báo đại ý “database files are incompatible with server”.
+to:
 
-**Bài lab không yêu cầu thực sự chạy cấu hình sai này.** Mục tiêu là đánh giá rủi ro từ **hai bằng chứng không phá hủy**:
-
-1. `cat "$PGDATA/PG_VERSION"` trên volume nguồn đang dùng PostgreSQL 16 → `16`.
-2. `docker run --rm --entrypoint postgres postgres:17-alpine --version` (không mount volume) → binary version `17.x`.
-
-Sự khác biệt major đủ để kết luận: **không dùng một lệnh `up` thông thường để gắn image 17 trực tiếp lên data directory 16**. Chọn đường migration được PostgreSQL hỗ trợ.
-
-### 13.2. Vì sao không thử “cho server 17 ghi vào volume cũ rồi rollback”?
-
-Với dữ liệu thật, thử nghiệm trực tiếp trên volume gốc là rủi ro không cần thiết. Ngay cả khi server mới từ chối, bạn không nên coi một lần khởi động sai là phương pháp kiểm tra tương thích an toàn. Hãy:
-
-- Sao lưu và **restore ra môi trường thử nghiệm tách biệt**.
-- Kiểm tra release notes và công cụ nâng cấp được hỗ trợ.
-- Dùng volume/host tách biệt để rehearsal.
-- Không “sửa” metadata version, xóa WAL hoặc cấp quyền root bừa bãi để ép khởi chạy.
-
-### 13.3. Một container healthy mới cũng có thể là sai database
-
-Giả sử sau lỗi, người vận hành đổi:
-
-```diff
--      - db16_data:/var/lib/postgresql/data
-+      - empty_new_data:/var/lib/postgresql/data
+```yaml
+image: postgres:17-alpine
+volumes:
+  - empty_new_data:/var/lib/postgresql/data
 ```
 
-và `empty_new_data` là volume mới. PostgreSQL 17 có thể **khởi tạo cluster mới và báo healthy**. Nhưng ứng dụng truy vấn `lab_orders` thấy không có bảng/dữ liệu. Đó không phải migration thành công; đó là **một database mới**.
+where `empty_new_data` is a brand-new volume. PostgreSQL 17 **initializes a new cluster and reports healthy**. Yet the app querying `lab_orders` sees no tables or data. That is not a successful migration; it is a **blank new database**.
 
-Cần xem cả **`.Mounts.Name/Source/Destination`** và dữ liệu thực:
+Inspect both **`.Mounts.Name/Source/Destination`** and actual data:
 
 ```bash
 docker compose -p pg-compat-lab ps -a
 docker volume ls --filter label=com.docker.compose.project=pg-compat-lab
 ```
 
-Kiểm tra container ID rồi inspect `.Mounts`. Không suy luận volume bị xóa chỉ vì service không nhìn thấy dữ liệu: nó có thể đang dùng **volume khác**.
+Get the container ID and inspect `.Mounts`. Never assume a volume was deleted simply because a service cannot see data: it may be attached to a **different volume**.
 
-## 14. Healthcheck, init scripts và migration là ba điều kiện riêng
+## 14. Healthchecks, Init Scripts, and Migrations Are Three Separate Conditions
 
-Trong stack có API, Redis và PostgreSQL:
+In a stack with API, Redis, and PostgreSQL:
 
 ```yaml
 services:
   api:
-    image: example/api:1.0  # Cấu hình minh họa, không phải image được cung cấp
+    image: example/api:1.0  # Illustrative config, not a provided image
     depends_on:
       db:
         condition: service_healthy
@@ -829,20 +803,20 @@ services:
       retries: 10
 ```
 
-Khi `db` healthy, điều Compose biết là **healthcheck đã thành công**. Nó không tự kiểm tra phiên bản schema hay số đơn hàng.
+When `db` is `healthy`, all Compose knows is that the **healthcheck passed**. It does not verify schema versions or order counts.
 
-### 14.1. Nên có job migration khi schema cần cập nhật
+### 14.1. Use a Migration Job When Schemas Need Updates
 
-Một mẫu phụ thuộc:
+Dependency pattern:
 
 ```yaml
 services:
   db:
     image: postgres:17-alpine
-    # Khai báo volume, secret và healthcheck theo stack thật.
+    # Declare volumes, secrets, and healthcheck per real stack.
 
   migrate:
-    image: example/migrator:1.0  # Minh họa
+    image: example/migrator:1.0  # Illustrative
     restart: "no"
     depends_on:
       db:
@@ -855,127 +829,127 @@ services:
         condition: service_completed_successfully
 ```
 
-Ở cấu trúc trên:
+In this structure:
 
-1. DB phải healthy trước khi migration chạy.
-2. Migration phải **hoàn tất với exit code 0**.
-3. API mới được Compose khởi động theo điều kiện `service_completed_successfully`.
+1. DB must be healthy before migration runs.
+2. Migration must **finish with exit code 0**.
+3. Only then does Compose start the API per `service_completed_successfully`.
 
-Đây là **mẫu quan hệ**, không phải hệ thống migration hoàn chỉnh. Trong production cần chọn công cụ quản lý migration, locking/idempotency, transactions, schema compatibility, backup và rollout strategy.
+This is a **relationship pattern**, not a complete migration system. Production requires proper migration tooling, locking/idempotency, transactions, schema compatibility, backups, and rollout strategies.
 
-### 14.2. Vẫn phải có retry và kiểm chứng sau startup
+### 14.2. Post-Startup Retries and Checks Remain Essential
 
-`depends_on` chủ yếu điều phối lúc khởi động. Sau khi API đã chạy, database có thể restart, kết nối cũ bị mất hoặc schema đang được nâng cấp. Ứng dụng cần timeout/retry, connection pool reconnection và xử lý lỗi đúng loại.
+`depends_on` mainly coordinates startup. Once the API is running, the database may restart, old connections may drop, or schemas may undergo upgrades. Applications need timeouts/retries, connection-pool reconnection, and categorized error handling.
 
-Nếu database healthy nhưng API còn lỗi:
+If the database is healthy yet the API still errors:
 
-- Kiểm tra URL/host `db:5432`, DNS Compose network và tài khoản.
-- Xem schema migration có thực sự thành công không.
-- Xem biến môi trường/secret được tạo lúc container start có đúng không.
-- Kiểm tra truy vấn nghiệp vụ, không chỉ `pg_isready`.
+- Verify URL/host `db:5432`, Compose network DNS, and credentials.
+- Check whether schema migrations actually succeeded.
+- Verify environment variables/secrets materialized when the container started.
+- Run business-query checks, not just `pg_isready`.
 
-## 15. Cutover và rollback: phần khó hơn thay tag image
+## 15. Cutover and Rollback: Harder Than Changing an Image Tag
 
-### 15.1. Phân chia trách nhiệm trước thời điểm chuyển
+### 15.1. Dividing Responsibilities Before Cutover
 
-Một kế hoạch cutover nên xác định rõ:
+A cutover plan should explicitly assign:
 
-| Giai đoạn | Trách nhiệm | Bằng chứng |
+| Phase | Responsibility | Evidence |
 | --- | --- | --- |
-| Preflight | DBA/DevOps/ứng dụng đánh giá phiên bản, backup, extension | Biên bản kiểm tra, bản dump/restore thử |
-| Freeze writes hoặc đồng bộ cuối | Chủ sở hữu ứng dụng/DB | Trạng thái không còn writer ngoài kế hoạch |
-| Migration | Công cụ và người vận hành phụ trách | Log migration, exit code, đối chiếu dữ liệu |
-| Cutover | Đổi connection target/route có kiểm soát | App kết nối đúng DB mới, smoke tests |
-| Observe | Theo dõi error, latency, data correctness | Metrics/logs, kiểm thử luồng quan trọng |
-| Rollback decision | Nhóm phụ trách và người phê duyệt | Thời điểm quyết định, dữ liệu có phát sinh sau cutover |
+| Preflight | DBA/DevOps/app teams verify versions, backups, extensions | Review checklist, dump/restore rehearsal |
+| Freeze writes / final sync | App/DB owners | Confirmed zero unexpected writers |
+| Migration | Tooling and responsible operators | Migration logs, exit codes, data reconciliation |
+| Cutover | Controlled switch of connection target/routing | App connects to new DB, smoke tests pass |
+| Observe | Monitor errors, latency, data accuracy | Metrics/logs, critical-flow verification |
+| Rollback decision | Responsible team and approvers | Decision cutoff, tracking post-cutover writes |
 
-### 15.2. Vì sao rollback không chỉ là đổi lại `postgres:16`?
+### 15.2. Why Rollback Is Not Simply Reverting to `postgres:16`
 
-Sau khi PostgreSQL 17 nhận giao dịch mới, có hai trạng thái dữ liệu:
+Once PostgreSQL 17 accepts new transactions, two data states exist:
 
 ```text
-DB16 nguồn (tại thời điểm dump/cutover):   dữ liệu A
-DB17 đích (sau cutover):                  dữ liệu A + giao dịch mới B
+Source DB16 (at dump/cutover time):       data A
+Target DB17 (post-cutover):               data A + new transactions B
 ```
 
-Nếu bạn đổi ứng dụng trở về kết nối DB16 mà không đồng bộ giao dịch B, người dùng có thể **mất những ghi phát sinh sau cutover**. Ngoài ra, nếu đã có schema migration không tương thích ngược, ứng dụng cũ có thể không đọc được DB17.
+If you point the app back to DB16 without syncing transactions B, users can **lose writes created after cutover**. Additionally, if backward-incompatible schema migrations ran, the old app may fail to read DB17.
 
-Vì vậy phải định nghĩa:
+Therefore, define:
 
-- **Rollback window:** trước khi chấp nhận ghi mới, khi dữ liệu có thể restore từ backup, hay khi đã phải dùng phương án forward-fix?
-- **Dữ liệu delta:** nếu rollback sau khi có ghi, có cơ chế khôi phục/đồng bộ ngược an toàn không?
-- **Application compatibility:** app cũ có tương thích schema mới không?
-- **Thời điểm xóa cluster cũ:** không xóa ngay sau khi smoke test đạt; giữ theo retention/backup policy.
+- **Rollback window:** before accepting new writes, while restoring from backup is acceptable, or past the threshold requiring forward-fix?
+- **Delta data:** if rolling back after writes occurred, is there a safe reverse-sync/recovery plan?
+- **Application compatibility:** is the old app compatible with the new schema?
+- **When to retire the old cluster:** never delete right after smoke tests pass; retain per retention/backup policy.
 
-Một quy trình rollback chưa tính đến **dữ liệu sau cutover** là chưa đầy đủ.
+A rollback plan that ignores **post-cutover writes** is incomplete.
 
-### 15.3. Không dùng `docker compose down --volumes` như rollback
+### 15.3. Never Use `docker compose down --volumes` as a Rollback
 
-`down --volumes` có thể xóa named volume do project quản lý. Nó **không** “quay về dữ liệu trước nâng cấp”; nó có thể làm mất luôn nguồn cần khôi phục.
+`down --volumes` can delete project-managed named volumes. It **does not** "revert to pre-upgrade data"; it can wipe the very source needed for recovery.
 
-Nếu migration thất bại, ưu tiên giữ nguyên volume nguồn và đích, thu logs/inspect, khôi phục từ backup **tới vị trí phù hợp** theo kế hoạch đã thử. Chỉ dọn tài nguyên khi có xác nhận dữ liệu không còn cần.
+If migration fails, preserve both source and target volumes, gather logs/`inspect` data, and restore from backup **to an appropriate location** per your tested plan. Only clean up resources once confirmed the data is no longer needed.
 
-## 16. Quy trình áp dụng cho dev, CI và một máy chủ
+## 16. Workflows for Dev, CI, and Single-Host Deployments
 
-### 16.1. Phát triển local
+### 16.1. Local Development
 
-Đối với dev:
+For dev:
 
-- Dùng project name/volume riêng cho từng thử nghiệm.
-- Thử cả **cluster mới** và **cluster đã có dữ liệu** để bắt lỗi init scripts chỉ chạy một lần.
-- Kiểm tra nâng cấp cùng major và qua major bằng **bản sao/dump của dữ liệu giả hoặc đã ẩn danh**.
-- Không để một dev thay đổi tag major rồi ghi trực tiếp vào volume dùng chung của nhóm.
-- Ghi rõ version/seed/migration trong repo; không dựa vào trạng thái “máy tôi đã chạy được từ tuần trước”.
+- Use isolated project names/volumes per experiment.
+- Test both **fresh clusters** and **pre-populated clusters** to catch init-script once-only bugs.
+- Test same-major and cross-major upgrades using **copies/dumps of dummy or anonymized data**.
+- Never let one developer change a major tag and write directly to a shared team volume.
+- Track versions/seeds/migrations in the repo rather than relying on "it worked on my machine last week."
 
-### 16.2. Kiểm thử tích hợp và CI
+### 16.2. Integration Testing and CI
 
-Một CI pipeline cho nâng cấp DB nên có ít nhất:
+A CI pipeline for DB upgrades should include at least:
 
-1. Tạo project cô lập, image được pin theo phiên bản test.
-2. Khởi tạo DB phiên bản **nguồn** và seed dataset đại diện.
-3. Chụp backup hoặc dùng migration được thiết kế.
-4. Tạo DB phiên bản **đích** trên volume riêng, restore/migrate.
-5. Chạy schema checks, permission tests, integration tests trên API/worker.
-6. Lưu exit codes, log restore, thông tin image/digest và artifact kiểm chứng.
-7. Cleanup project thử nghiệm, nhưng không dọn artifact cần điều tra trước khi thu log.
+1. Isolated project creation with images pinned to test versions.
+2. Initializing the **source** DB version and seeding a representative dataset.
+3. Taking a backup or running designed migrations.
+4. Creating the **target** DB version on a separate volume and restoring/migrating.
+5. Running schema checks, permission tests, and API/worker integration tests.
+6. Archiving exit codes, restore logs, image/digest info, and verification artifacts.
+7. Cleaning up test projects, without deleting investigation artifacts before collecting logs.
 
-Nếu pipeline chỉ dựng một PostgreSQL 17 sạch và chạy test, nó **chưa kiểm tra đường nâng cấp từ PostgreSQL 16 đang có dữ liệu**.
+If a pipeline only stands up a clean PostgreSQL 17 and runs tests, it **has not tested the upgrade path from populated PostgreSQL 16**.
 
-### 16.3. Triển khai trên một máy chủ
+### 16.3. Single-Host Deployment
 
-Khi dùng Compose trên một host:
+When using Compose on a single host:
 
-- Kiểm tra dung lượng **cả dữ liệu nguồn, backup và đích**. Logical restore có thể cần dung lượng tạm lớn hơn kích thước dump.
-- Xác định downtime cho dump/restore, index build và migration.
-- Kiểm tra CPU/RAM/I/O để tránh gây lỗi OOM hoặc quá tải trong restore.
-- Không publish cổng DB ra Internet chỉ để migration. Có thể chạy utility cùng network hoặc dùng kết nối đã bảo vệ.
-- Phân biệt `stop_grace_period` khi dừng DB với trạng thái transaction/backup; đừng gửi SIGKILL chỉ để nâng cấp nhanh hơn.
-- Giám sát disk, WAL, database connections, replication (nếu có), locks và lỗi ứng dụng.
+- Verify free disk space for **source data, backup, and target simultaneously**. Logical restores can temporarily require more space than the dump size.
+- Estimate downtime for dump/restore, index builds, and migrations.
+- Check CPU/RAM/I/O to avoid OOMs or severe contention during restore.
+- Never publish DB ports to the Internet just to run migrations. Run utilities on the same network or over secured channels.
+- Respect `stop_grace_period` when stopping the DB to protect transactions/backups; never send `SIGKILL` just to speed up upgrades.
+- Monitor disk, WAL, DB connections, replication (if any), locks, and app errors.
 
-## 17. Chẩn đoán sự cố nâng cấp phổ biến
+## 17. Diagnosing Common Upgrade Failures
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Cách xử lý |
+| Symptom | Hypothesis to Check | Remediation |
 | --- | --- | --- |
-| PostgreSQL 17 không start với volume cũ | `PG_VERSION` là 16, major không tương thích | Không sửa `PG_VERSION`; chọn `pg_upgrade` hoặc dump/restore vào cluster 17 mới |
-| Image mới chạy nhưng mất bảng | Service gắn volume khác, DB mới được init | Inspect mounts, project/name/PGDATA; giữ volume cũ, xác minh dữ liệu |
-| Đổi `POSTGRES_DB` nhưng DB mới không xuất hiện | Data directory đã khởi tạo; entrypoint bỏ qua init | Dùng SQL/migration có chủ đích |
-| Đổi `POSTGRES_PASSWORD_FILE` mà password cũ vẫn dùng được | Role đã tồn tại; file secret không tự thay role password | Thực hiện rotation bằng SQL/quy trình phù hợp |
-| Thêm SQL vào `docker-entrypoint-initdb.d` nhưng không chạy | Volume cũ đã có cluster | Chuyển thành migration job có version |
-| `pg_restore` lỗi relation exists | Đích không trống hoặc job bị chạy lặp | Tạo đích sạch cho rehearsal; kiểm soát reset, không xóa production tùy tiện |
-| `pg_restore` lỗi role does not exist | Chưa chuyển global roles/ownership | Backup/restore globals đúng thứ tự, xét grants, hoặc map roles có chủ đích |
-| Extension không tạo được | Image đích thiếu package/phiên bản extension | Kiểm tra extension support, package và migration |
-| DB healthy nhưng API lỗi | Schema/driver/config/permission không tương thích | Smoke/integration test, kiểm tra migrations và connection strings |
-| Sau thay tag, `server_version` không đổi | Chưa pull image mới, tag vẫn cùng digest hoặc container chưa recreate | So image digest/ID, `pull`/`up`, query server |
-| PostgreSQL chạy nhưng `pg_isready` sai | Healthcheck dùng sai host, role, db hoặc quyền | Kiểm tra lệnh health trong container và logs |
-| Restore thành công nhưng thiếu dữ liệu mới | Dump chụp lúc app còn ghi; không có delta sync | Xác định freeze writes/cutover, đồng bộ phần thay đổi |
-| Dữ liệu cũ còn nhưng API không thấy | `DATABASE_HOST` đang trỏ tới DB mới hoặc project khác | Kiểm tra DNS/service, env thực, mount và dataset |
-| Restore bị thiếu quyền | Dùng `--no-owner --no-acl` trong lab hoặc chưa đưa roles/grants | Quản lý ownership và quyền production riêng |
-| Rollback làm mất đơn hàng mới | Các ghi mới chỉ có ở DB đích | Kích hoạt quy trình rollback có data reconciliation, không đổi connection về nguồn theo cảm tính |
-| Copy nóng volume không restore được | Backup vật lý không nhất quán | Dùng công cụ backup PostgreSQL được hỗ trợ, backup/WAL đúng cách |
-| Cluster mới không khởi tạo | Secret file bị thiếu, path/quyền sai, dung lượng hết | Đọc `logs`, `config`, mount, disk, secrets |
-| Nâng cấp chậm hoặc timeout | Dữ liệu lớn, index build, CPU/I/O, lock | Tính dung lượng/thời gian, rehearsal, giám sát và điều chỉnh kế hoạch |
+| PostgreSQL 17 fails to start on old volume | `PG_VERSION` is 16; major mismatch | Do not edit `PG_VERSION`; use `pg_upgrade` or dump/restore to fresh 17 cluster |
+| New image runs yet tables disappeared | Service mounted a different volume; fresh DB initialized | Inspect mounts, project/name/PGDATA; preserve old volume, verify data |
+| Changed `POSTGRES_DB` yet new DB missing | Data directory already initialized; entrypoint skipped init | Run intentional SQL/migrations |
+| Changed `POSTGRES_PASSWORD_FILE` yet old password still works | Role already exists; secret file does not auto-update role passwords | Rotate password via SQL/proper procedure |
+| Added SQL to `docker-entrypoint-initdb.d` yet ignored | Old volume already contains a cluster | Convert into versioned migration job |
+| `pg_restore` fails with relation exists | Target not empty or job re-ran | Use a clean target for rehearsal; manage resets without blindly deleting production |
+| `pg_restore` fails with role does not exist | Global roles/ownership not transferred | Back up/restore globals in order, check grants, or map roles explicitly |
+| Extension fails to create | Target image lacks extension package/version | Check extension support, packaging, and migrations |
+| DB healthy yet API fails | Schema/driver/config/permission incompatibility | Smoke/integration tests, verify migrations and connection strings |
+| `server_version` unchanged after tag edit | Image not pulled, tag shares same digest, or container not recreated | Compare image tag/digest, run `pull`/`up`, query server |
+| PostgreSQL running yet `pg_isready` fails | Healthcheck uses wrong host, role, db, or privileges | Inspect healthcheck command inside container and logs |
+| Restore succeeds yet recent data missing | Dump taken while app still writing; no delta sync | Enforce write freeze/cutover and sync remaining changes |
+| Old data exists yet API sees none | `DATABASE_HOST` points to new DB or different project | Check DNS/service, effective env, mounts, and dataset |
+| Restored DB lacks permissions | Used `--no-owner --no-acl` in lab or skipped roles/grants | Manage production ownership and privileges separately |
+| Rollback lost recent orders | Recent writes existed only in target DB | Follow rollback plan with data reconciliation; do not blindly revert connection strings |
+| Hot volume copy fails to restore | Physical copy was inconsistent | Use PostgreSQL-supported backup tools and proper backup/WAL methods |
+| New cluster fails to initialize | Missing secret file, wrong path/permissions, disk full | Read `logs`, `config`, mounts, disk, secrets |
+| Upgrade slow or times out | Large data, index rebuilds, CPU/I/O bottlenecks, locks | Measure space/time, rehearse, monitor, adjust plan |
 
-### 17.1. Bộ lệnh điều tra không phá hủy trong lab
+### 17.1. Non-Destructive Investigation Commands in the Lab
 
 ```bash
 docker compose -p pg-compat-lab --profile migration config --quiet
@@ -984,20 +958,20 @@ docker compose -p pg-compat-lab --profile migration logs --tail=100 db16 db17
 docker compose -p pg-compat-lab images
 docker volume ls --filter label=com.docker.compose.project=pg-compat-lab
 
-# PostgreSQL server version nguồn
+# Source PostgreSQL server version
 docker compose -p pg-compat-lab exec -T db16 \
   psql -U appuser -d appdb -c "SHOW server_version;"
 
-# PostgreSQL server version đích
+# Target PostgreSQL server version
 docker compose -p pg-compat-lab --profile migration exec -T db17 \
   psql -U appuser -d appdb -c "SHOW server_version;"
 ```
 
-Nếu service đã dừng, `exec` không chạy được; khi đó xem `ps -a`, `logs` và `docker inspect` trước khi quyết định start lại.
+If a service has exited, `exec` cannot run; inspect `ps -a`, `logs`, and `docker inspect` before deciding to restart it.
 
-### 17.2. Inspect mount của từng cluster
+### 17.2. Inspecting Mounts of Each Cluster
 
-Trong bash/zsh:
+In Bash/Zsh:
 
 ```bash
 old_id="$(docker compose -p pg-compat-lab ps -q db16)"
@@ -1007,7 +981,7 @@ docker inspect --format '{{json .Mounts}}' "$old_id"
 docker inspect --format '{{json .Mounts}}' "$new_id"
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $oldId = docker compose -p pg-compat-lab ps -q db16
@@ -1017,121 +991,121 @@ docker inspect --format '{{json .Mounts}}' $oldId
 docker inspect --format '{{json .Mounts}}' $newId
 ```
 
-Kỳ vọng `db16` dùng `db16_data`, `db17` dùng `db17_data`, cùng destination `/var/lib/postgresql/data`. **Trùng destination không phải là trùng source**. Nếu hai service đang trỏ vào cùng một nguồn dữ liệu PGDATA, dừng lại để đánh giá; **không được để hai PostgreSQL server cùng ghi vào một cluster directory**.
+Expect `db16` to use `db16_data` and `db17` to use `db17_data`, both at destination `/var/lib/postgresql/data`. **Same destination does not mean same source.** If two services point to the exact same PGDATA source, stop and investigate; **never let two PostgreSQL servers write concurrently to the same cluster directory**.
 
-### 17.3. Đọc lỗi khởi động đúng thời điểm
+### 17.3. Reading Startup Errors Promptly
 
-Docker có thể tạo container nhưng tiến trình DB thoát ngay. Khi đó:
+Docker can create a container whose DB process exits immediately. When that happens:
 
 ```bash
 docker compose -p pg-compat-lab --profile migration ps -a
 docker compose -p pg-compat-lab --profile migration logs --timestamps --tail=100 db17
 ```
 
-Với container đã tạo, `docker inspect .State.ExitCode` và `.State.Error` có thể bổ sung thông tin, nhưng `State.Error` rỗng không chứng minh ứng dụng không lỗi. Log PostgreSQL là nguồn quan trọng để đọc lý do server từ chối data directory, permission hoặc extension.
+For an existing container, `docker inspect .State.ExitCode` and `.State.Error` can add context, though an empty `State.Error` does not mean the application succeeded. PostgreSQL logs are the primary source for why the server rejected a data directory, permissions, or extensions.
 
-Không xóa/recreate quá sớm làm mất metadata của container cũ trước khi thu bằng chứng.
+Do not prematurely remove/recreate containers and wipe metadata before collecting evidence.
 
-## 18. Bài tập đánh giá tình huống
+## 18. Scenario Evaluation Exercises
 
-### Câu 1. Cập nhật patch hay major?
+### Question 1. Patch Update or Major Upgrade?
 
-Một cluster đang dùng PostgreSQL 16.x, nhóm muốn đổi sang một image PostgreSQL 16.x mới hơn. Có bắt buộc dump/restore toàn bộ chỉ vì minor tăng không?
+A cluster runs PostgreSQL 16.x, and the team wants a newer PostgreSQL 16.x image. Is a full dump/restore mandatory just because the minor version increased?
 
-**Đáp án gợi ý:** Không mặc nhiên. Cùng major PostgreSQL thường hỗ trợ sử dụng data directory cũ, nhưng vẫn cần đọc release notes, backup, kiểm tra extension/config và test trên dữ liệu đại diện. Không gọi đó là “an toàn tuyệt đối” hoặc quên kiểm tra image digest.
+**Suggested answer:** Not by default. Updates within the same PostgreSQL major usually support reusing the existing data directory, yet you must still read release notes, back up, check extensions/configs, and test on representative data. Never call it "100% risk-free" or forget to verify image digests.
 
-### Câu 2. Đổi 16 → 17 rồi chạy `up`
+### Question 2. Switch 16 → 17 and Run `up`
 
-Volume gốc có `PG_VERSION=16`. Người vận hành đổi image thành `postgres:17-alpine` nhưng giữ nguyên mount target/source. Có nên chạy ngay trên production?
+The original volume has `PG_VERSION=16`. An operator changes the image to `postgres:17-alpine` while keeping the same mount source/target. Should this run straight in production?
 
-**Đáp án:** Không. PostgreSQL 17 không trực tiếp dùng cluster 16 như một patch upgrade. Cần `pg_upgrade` hoặc logical dump/restore theo quy trình được hỗ trợ, có backup và rehearsal.
+**Answer:** No. PostgreSQL 17 does not use a cluster 16 directory directly like a patch update. Use `pg_upgrade` or supported logical dump/restore with backups and rehearsal.
 
-### Câu 3. Tại sao DB mới healthy nhưng thiếu đơn hàng?
+### Question 3. Why Is the New DB Healthy Yet Missing Orders?
 
-Sau khi đổi tag, admin cũng đổi `db_data` thành `db_data_v2`. DB mới healthy, nhưng không thấy bảng `orders`. Dữ liệu cũ chắc chắn đã mất chưa?
+After bumping the tag, the admin also changed `db_data` to `db_data_v2`. The new DB is healthy, yet `orders` does not exist. Is old data definitely lost?
 
-**Đáp án:** Chưa. Có thể container đang dùng một **named volume mới** đã được khởi tạo sạch, trong khi volume cũ vẫn tồn tại. Xem project name, `docker volume ls` và `docker inspect .Mounts`, sau đó kiểm chứng nguồn dữ liệu cũ trước khi quyết định hành động.
+**Answer:** No. The container likely initialized a **fresh named volume**, while the old volume still exists. Check project name, `docker volume ls`, and `docker inspect .Mounts`, then inspect the old data source before taking action.
 
-### Câu 4. Đổi password trong env file
+### Question 4. Changing Password in Env File
 
-PostgreSQL đã có cluster trên volume. Nhóm thay `POSTGRES_PASSWORD_FILE` sang file chứa password mới rồi recreate container. Mật khẩu role `appuser` tự đổi không?
+PostgreSQL already has a cluster on its volume. The team points `POSTGRES_PASSWORD_FILE` to a file with a new password and recreates the container. Does `appuser`'s password change automatically?
 
-**Đáp án:** Không mặc nhiên. Biến này phục vụ quá trình khởi tạo ban đầu. Với role đang tồn tại, cần quy trình rotation/SQL quản trị có quyền thích hợp và kiểm thử kết nối.
+**Answer:** Not automatically. That variable applies during initial cluster creation. For existing roles, run proper password rotation/admin SQL and test connections.
 
-### Câu 5. Bổ sung init script
+### Question 5. Adding an Init Script
 
-Nhóm thêm `/docker-entrypoint-initdb.d/002-new-tables.sql` và `docker compose restart db`. Script có tự chạy lên database đã dùng 2 năm không?
+The team adds `/docker-entrypoint-initdb.d/002-new-tables.sql` and runs `docker compose restart db`. Will the script automatically execute against a 2-year-old database?
 
-**Đáp án:** Không theo cơ chế init ban đầu. Volume đã có cluster; cần migration job đã version hóa và kiểm soát dữ liệu, không reset volume để chạy init scripts.
+**Answer:** Not via the initial bootstrap hook. The volume already holds a cluster; run versioned migration jobs with data controls rather than resetting volumes to run init scripts.
 
-### Câu 6. Backup có nghĩa là một file tồn tại?
+### Question 6. Does a Backup Mean a File Exists?
 
-`pg_dump -Fc` đã tạo file `orders.dump`, nhưng nhóm chưa thử restore. Có thể coi đủ điều kiện nâng cấp production không?
+`pg_dump -Fc` created `orders.dump`, yet the team has not tested restoring it. Is it sufficient to approve a production upgrade?
 
-**Đáp án:** Chưa. Cần xác minh dump hoàn tất, đủ phạm vi (roles/extensions/database liên quan), file toàn vẹn, restore thực tế trên đích độc lập và kiểm thử nghiệp vụ/RPO/RTO.
+**Answer:** Not yet. Verify the dump completed cleanly, covers full scope (roles/extensions/related DBs), is uncorrupted, restores cleanly onto an isolated target, and meets business/RPO/RTO checks.
 
-### Câu 7. Hai cluster và hai volume
+### Question 7. Two Clusters and Two Volumes
 
-Trong lab, cả `db16` và `db17` đều lắng nghe cổng 5432 bên trong container nhưng không publish host port. Điều này có xung đột không?
+In the lab, both `db16` and `db17` listen on port 5432 inside their containers without publishing host ports. Do they conflict?
 
-**Đáp án:** Không vì mỗi container có network namespace riêng; client trong cùng Compose network gọi `db16:5432` hoặc `db17:5432`. Không cần publish hai host port để thực hành restore.
+**Answer:** No, because each container has its own network namespace; clients on the Compose network call `db16:5432` or `db17:5432`. You do not need two published host ports to practice restoring.
 
-### Câu 8. Restore có data nhưng chưa có roles
+### Question 8. Restored Data Without Roles
 
-Một dump custom-format được restore với `--no-owner --no-acl` và dữ liệu đúng. Có thể khẳng định quyền truy cập production đã được giữ nguyên?
+A custom-format dump restored cleanly with `--no-owner --no-acl` and the data looks right. Can we conclude production access permissions were preserved?
 
-**Đáp án:** Không. Hai tùy chọn đó cố ý bỏ ownership và grants của archive trong lab. Production cần kế hoạch khôi phục roles/permissions, secret và policy truy cập.
+**Answer:** No. Those two flags deliberately strip archive ownership and grants in the lab. Production requires explicit plans to restore roles/permissions, secrets, and access policies.
 
-### Câu 9. Healthcheck đã đạt
+### Question 9. Healthcheck Passed
 
-`pg_isready` báo DB 17 healthy. API gọi bảng `orders` lại lỗi “relation does not exist”. Nên đổi `depends_on` về `service_started` không?
+`pg_isready` reports DB 17 healthy. The API queries `orders` and fails with "relation does not exist." Should `depends_on` be switched back to `service_started`?
 
-**Đáp án:** Không. `pg_isready` chỉ kiểm tra database sẵn sàng nhận kết nối; schema chưa được migrate/restore phù hợp. Cần chạy migration đúng, kiểm tra schema/data và chỉ cho API start sau điều kiện nghiệp vụ tương ứng.
+**Answer:** No. `pg_isready` only checks that the database accepts connections; the schema has not been migrated/restored yet. Run proper migrations, verify schema/data, and let the API start only once business prerequisites are met.
 
-### Câu 10. Đã cutover rồi có giao dịch mới
+### Question 10. Cutover Already Took New Transactions
 
-DB17 đã nhận thêm 100 đơn hàng sau cutover. Nhóm muốn rollback bằng cách đổi API về DB16 cũ. Có vấn đề gì?
+DB17 already processed 100 new orders post-cutover. The team wants to roll back by switching the API back to the old DB16. What is the problem?
 
-**Đáp án:** Các đơn hàng mới có thể chỉ nằm ở DB17; quay về DB16 sẽ mất chúng khỏi góc nhìn hệ thống. Phải có kế hoạch đồng bộ/khôi phục dữ liệu delta, rollback window và xác nhận tính tương thích của ứng dụng/schema.
+**Answer:** The new orders exist only in DB17; reverting to DB16 loses them from the system's view. You need delta data sync/reconciliation plans, defined rollback windows, and app/schema compatibility checks.
 
-### Câu 11. Cập nhật image nhưng server version không đổi
+### Question 11. Image Updated Yet Server Version Unchanged
 
-Chạy `docker compose pull db16`, sau đó `up -d`, nhưng `SHOW server_version` vẫn đúng phiên bản cũ. Lỗi chắc chắn do volume không chịu cập nhật?
+After `docker compose pull db16` and `up -d`, `SHOW server_version` still shows the old version. Is the volume refusing to update?
 
-**Đáp án:** Không. Có thể registry tag chưa thay digest, container chưa recreate hoặc đang kiểm tra nhầm project/DB. Volume không phải nơi chứa binary PostgreSQL. Cần so image tag/digest, ID, container và server version thực.
+**Answer:** No. The registry tag may not have changed digests, the container may not have recreated, or you may be querying the wrong project/DB. Volumes do not hold PostgreSQL binaries. Compare image tag/digest, IDs, containers, and real server versions.
 
-### Câu 12. Hai PostgreSQL cùng dùng một volume
+### Question 12. Two PostgreSQL Servers Sharing One Volume
 
-Người học đề xuất chạy service `db16` và `db17` cùng lúc, cả hai gắn `db_data:/var/lib/postgresql/data` để thử xem dữ liệu có đồng bộ không. Có nên làm?
+A student suggests running `db16` and `db17` simultaneously, both mounting `db_data:/var/lib/postgresql/data`, to test if data syncs. Should you do this?
 
-**Đáp án:** Không. Hai server PostgreSQL không được cùng thao tác ghi lên một cluster directory; còn có vấn đề major incompatibility. Muốn thử major mới, tạo **volume đích riêng** và dùng migration/restore được hỗ trợ.
+**Answer:** No. Two PostgreSQL servers must never write to the same cluster directory simultaneously, plus there is major-version incompatibility. To test a new major, create a **separate target volume** and use supported migration/restore methods.
 
-## 19. Checklist đánh giá và nâng cấp image database
+## 19. Database Image Evaluation and Upgrade Checklist
 
-- [ ] Tôi biết phiên bản **server đang chạy**, image tag/digest, Engine/Compose và phiên bản đích.
-- [ ] Tôi phân loại thay đổi: **cùng major**, **khác major**, **đổi biến thể OS** hay **đổi engine/fork**.
-- [ ] Tôi đã xác định đúng project name, service, `PGDATA`, mount source và named volume đang chứa dữ liệu thật.
-- [ ] Tôi hiểu image đổi **không tự biến volume cũ thành cluster major mới**.
-- [ ] Tôi không sửa `PG_VERSION` hoặc mount dữ liệu cũ trực tiếp sang binary major mới để “thử”.
-- [ ] Tôi không nhầm cluster mới initialize từ volume rỗng với cluster cũ đã nâng cấp.
-- [ ] Tôi biết `POSTGRES_DB`, `POSTGRES_USER`, password và init scripts có vai trò ở lần khởi tạo đầu, không tự migrate database cũ.
-- [ ] Tôi kiểm kê extension, schema, locale/collation, role/grant, driver/ORM và ứng dụng phụ thuộc.
-- [ ] Tôi có backup nhất quán, được bảo vệ và **đã thử restore** trên môi trường độc lập.
-- [ ] Tôi đã đo dung lượng disk/RAM và thời gian dump/restore/index build để lập kế hoạch downtime/RPO/RTO.
-- [ ] Tôi có quy trình quản lý ghi phát sinh giữa thời điểm dump và cutover.
-- [ ] Tôi giữ riêng volume nguồn và volume đích trong rehearsal; không cho hai PostgreSQL server cùng ghi vào PGDATA.
-- [ ] Tôi dùng healthcheck để đo sẵn sàng **mức kết nối**, nhưng còn chạy migration và integration tests để xác minh schema/nghiệp vụ.
-- [ ] Tôi kiểm tra dữ liệu bằng truy vấn, ràng buộc, sample/checksum và quyền, không chỉ dựa vào `COUNT(*)`.
-- [ ] Tôi có kế hoạch rollback tính đến **các ghi mới sau cutover** và schema compatibility.
-- [ ] Tôi không đưa password thật vào Compose YAML, image, Git, log hoặc dump được chia sẻ không kiểm soát.
-- [ ] Tôi không dùng `docker compose down --volumes` để rollback hay xử lý mọi lỗi khởi động database.
-- [ ] Tôi thu logs/inspect/image digest trước khi recreate/xóa container trong một sự cố.
+- [ ] I know the **running server version**, image tag/digest, Engine/Compose versions, and target version.
+- [ ] I classified the change: **same major**, **cross-major**, **OS variant change**, or **engine/fork switch**.
+- [ ] I verified the exact project name, service, `PGDATA`, mount source, and named volume holding real data.
+- [ ] I understand changing images **does not convert an old volume into a new major cluster**.
+- [ ] I will never edit `PG_VERSION` or mount old data directly under a new major binary just to "try it."
+- [ ] I do not confuse a fresh cluster initialized from an empty volume with an upgraded old cluster.
+- [ ] I understand `POSTGRES_DB`, `POSTGRES_USER`, passwords, and init scripts serve first-run initialization, not migrating existing databases.
+- [ ] I inventoried extensions, schemas, locales/collations, roles/grants, drivers/ORMs, and dependent apps.
+- [ ] I have a consistent, protected backup that has **already been restore-tested** on an isolated environment.
+- [ ] I measured disk/RAM needs and dump/restore/index-build times to plan downtime/RPO/RTO.
+- [ ] I have a workflow to handle writes occurring between dump time and cutover.
+- [ ] I keep source and target volumes separate during rehearsals; never let two PostgreSQL servers write to the same PGDATA.
+- [ ] I use healthchecks for **connection-level** readiness, while running migrations and integration tests to verify schemas/business logic.
+- [ ] I verify data via queries, constraints, samples/checksums, and privileges rather than relying solely on `COUNT(*)`.
+- [ ] I have a rollback plan accounting for **post-cutover writes** and schema compatibility.
+- [ ] I never put real passwords into Compose YAML, images, Git, logs, or unguarded shared dumps.
+- [ ] I never use `docker compose down --volumes` to roll back or troubleshoot database startup errors.
+- [ ] I collect logs/inspects/image digests before recreating/removing containers during an incident.
 
-## 20. Dọn lab an toàn và kết luận
+## 20. Safe Lab Cleanup and Conclusion
 
-### 20.1. Thu bằng chứng trước khi dọn
+### 20.1. Collect Evidence Before Cleanup
 
-Khi đã hoàn thành thực hành, giữ những kết quả:
+Once done practicing, preserve these records:
 
 ```bash
 docker compose -p pg-compat-lab --profile migration ps -a
@@ -1140,33 +1114,33 @@ docker compose -p pg-compat-lab --profile migration logs --tail=30 db16 db17
 docker volume ls --filter label=com.docker.compose.project=pg-compat-lab
 ```
 
-Trong lab có file `appdb-before.dump` trên host. Nó là bản backup test để có thể thử restore lần nữa; **không được tự động xóa** trong thao tác dọn container.
+The lab created `appdb-before.dump` on the host. It is a test backup you can use to rehearse restores again; **it is not automatically deleted** when cleaning up containers.
 
-### 20.2. Dừng container nhưng giữ hai named volume
+### 20.2. Stop Containers While Keeping Both Named Volumes
 
 ```bash
 docker compose -p pg-compat-lab --profile migration down
 ```
 
-Theo mặc định, `down` dừng và gỡ container/network của project, **không xóa named volume** `db16_data`/`db17_data`. Bạn có thể kiểm tra lại:
+By default, `down` stops and removes project containers and networks, **preserving named volumes** `db16_data`/`db17_data`. You can double-check:
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=pg-compat-lab
 ```
 
-Chỉ khi **chắc chắn** cả hai volume và file dump là dữ liệu lab được phép bỏ, mới cân nhắc thao tác xóa có phạm vi chính xác. Không đưa `down --volumes` vào script chạy tự động mà không có guard, nhất là trong môi trường chia sẻ với database thật.
+Only when **certain** both volumes and the dump file are disposable lab artifacts should you run precisely scoped deletion commands. Never embed `down --volumes` into automated scripts without guards, especially in environments shared with real databases.
 
-### 20.3. Cái gì đã được chứng minh trong lab?
+### 20.3. What Was Proven in the Lab?
 
-| Quan sát | Ý nghĩa |
+| Observation | Meaning |
 | --- | --- |
-| `db16` có `PG_VERSION=16` và dữ liệu `lab_orders` | Cluster cũ thật sự có dữ liệu cần giữ |
-| `pg_dump -Fc` tạo archive đọc được | Có bản xuất logic của một database |
-| `db17` có `PG_VERSION=17` trên **volume khác** | Cluster major mới được khởi tạo độc lập |
-| `pg_restore` vào DB17 thành công | Dữ liệu/schema lab đã chuyển được qua major |
-| Truy vấn DB17 trả lại hai đơn hàng | Mức tương thích cần thiết cho bộ dữ liệu nhỏ đã được xác minh |
-| DB16 vẫn đọc dữ liệu cũ | Volume nguồn không bị dùng trực tiếp làm data directory 17 |
+| `db16` had `PG_VERSION=16` and `lab_orders` data | The old cluster genuinely held data worth keeping |
+| `pg_dump -Fc` produced a readable archive | Produced a logical export of one database |
+| `db17` had `PG_VERSION=17` on a **different volume** | The new major cluster initialized independently |
+| `pg_restore` into DB17 succeeded | Lab schema/data moved cleanly across major versions |
+| Querying DB17 returned both orders | Required compatibility for the small dataset verified |
+| DB16 still read old data | Source volume was never opened directly as a 17 data directory |
 
-**Không có gì trong lab chứng minh** rằng một database production với hàng TB dữ liệu, nhiều roles/extensions, logical replication, collation riêng hoặc workload ghi liên tục có thể nâng cấp với cùng thời gian hay chính sách. Cần rehearsal trên bản sao đại diện và tuân thủ tài liệu chính thức của phiên bản/engine triển khai.
+**Nothing in the lab proves** that a terabyte-scale production database with many roles/extensions, logical replication, custom collations, or continuous writes can upgrade with the same timing or procedures. Rehearse on representative copies and follow official documentation for your exact engine and version.
 
-**Ghi nhớ:** Đánh giá nâng cấp image database phải bắt đầu từ **dữ liệu đang có**, không phải chỉ từ tag Docker. Với PostgreSQL, **minor trong cùng major** thường sử dụng được data directory hiện tại sau khi kiểm tra điều kiện; **thay major** đòi hỏi phương án nâng cấp dữ liệu được hỗ trợ như `pg_upgrade` hoặc logical dump/restore. Luôn xác minh **image/binary version, `PG_VERSION`, đúng volume, init semantics, extensions, schema, backup đã thử restore và dữ liệu sau cutover**. Một container `healthy` chỉ chứng minh phép healthcheck đạt; nó không chứng minh dữ liệu cũ được bảo toàn hay ứng dụng đã tương thích. Quy trình tốt giữ được **đường quay lại an toàn**, chứ không chỉ khởi động được một container mới.
+**Key Takeaways:** Evaluating a database image upgrade must start with **existing data**, not merely Docker tags. In PostgreSQL, **same-major minor updates** normally reuse the current data directory after checking prerequisites; **cross-major upgrades** require supported data migration methods such as `pg_upgrade` or logical dump/restore. Always verify **image/binary versions, `PG_VERSION`, exact volumes, init semantics, extensions, schemas, restore-tested backups, and post-cutover data**. A `healthy` container only proves the healthcheck passed; it does not prove old data stayed intact or applications are compatible. Good procedures preserve a **safe path back**, not merely getting a new container started.

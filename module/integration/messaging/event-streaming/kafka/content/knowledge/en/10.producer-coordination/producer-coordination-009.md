@@ -1,26 +1,26 @@
-# enable.idempotence, producer ID và sequence number
+# enable.idempotence, producer ID, and sequence number
 
-Kafka producer có thể phải gửi lại một Produce request khi broker đã ghi record nhưng acknowledgement bị mất trên đường truyền. Nếu lần gửi lại được xem như một yêu cầu mới, cùng một record có thể được append lần thứ hai. Idempotent producer giải quyết tình huống retry này bằng cách gắn định danh producer và sequence number vào các record batch để broker nhận diện lần gửi trùng.
+A Kafka producer may have to resend a Produce request when the broker has already written the record but the acknowledgement was lost in transit. If the resend is treated as a brand-new request, the same record can be appended a second time. The idempotent producer solves this retry scenario by attaching a producer identity and sequence numbers to record batches so the broker can recognize duplicate sends.
 
-Ba thành phần cần hiểu là:
+Three components to understand are:
 
-- **enable.idempotence:** bật cơ chế gửi idempotent ở producer.
-- **Producer ID (PID) và producer epoch:** nhận diện producer session và thế hệ producer.
-- **Sequence number:** đánh số record theo từng producer và từng partition để broker phát hiện duplicate hoặc request sai thứ tự.
+- **enable.idempotence:** enables idempotent sending on the producer.
+- **Producer ID (PID) and producer epoch:** identify the producer session and producer generation.
+- **Sequence number:** numbers records per producer and per partition so the broker detects duplicates or out-of-order requests.
 
-Cơ chế này tăng độ tin cậy của việc gửi khi gặp retry. Nó không tự bảo đảm một event nghiệp vụ chỉ xuất hiện một lần qua nhiều lần ứng dụng khởi động, nhiều producer độc lập hoặc nhiều hệ thống bên ngoài Kafka.
+This mechanism improves send reliability during retries. It does not by itself guarantee a business event appears only once across application restarts, multiple independent producers, or external systems outside Kafka.
 
-## 1. Vấn đề duplicate khi producer retry
+## 1. The duplicate problem during producer retries
 
-Giả sử ứng dụng gửi event `OrderPaid` đến topic `orders`:
+Suppose the application sends an `OrderPaid` event to topic `orders`:
 
-1. Producer gửi Produce request đến partition leader.
-2. Broker append record vào partition log.
-3. Broker gửi acknowledgement về producer.
-4. Kết nối mạng bị đứt trước khi producer nhận được acknowledgement.
-5. Producer không biết broker đã ghi thành công hay chưa và phải retry.
+1. Producer sends a Produce request to the partition leader.
+2. Broker appends the record to the partition log.
+3. Broker sends an acknowledgement back to the producer.
+4. The network connection drops before the producer receives the acknowledgement.
+5. The producer does not know whether the broker wrote successfully and must retry.
 
-Nếu broker append request retry như một record mới, log có thể chứa hai bản ghi giống nhau. Ứng dụng nhìn thấy lỗi timeout nhưng thực tế record đầu tiên có thể đã được ghi.
+If the broker appends the retried request as a new record, the log can contain two identical entries. The application saw a timeout error, yet the first record was actually written.
 
 ~~~mermaid
 sequenceDiagram
@@ -29,128 +29,128 @@ sequenceDiagram
 
     P->>B: Produce batch (PID, epoch, sequence)
     B->>B: Append batch
-    B--xP: Acknowledgement bị mất
-    P->>B: Retry cùng batch, cùng sequence
-    B->>B: Kiểm tra producer state
-    B-->>P: Nhận diện duplicate, trả kết quả phù hợp
+    B--xP: Acknowledgement lost
+    P->>B: Retry same batch, same sequence
+    B->>B: Check producer state
+    B-->>P: Recognize duplicate, return appropriate result
 ~~~
 
-Nếu producer gửi lại cùng batch với cùng định danh và sequence, broker có thể nhận diện request đó là retry của dữ liệu đã append. Broker không append thêm một bản sao mới cho cùng sequence đã được chấp nhận.
+If the producer resends the same batch with the same identity and sequence, the broker can recognize that request as a retry of already-appended data. The broker does not append another copy for a sequence that has already been accepted.
 
-Đây là vấn đề mà idempotent producer xử lý. Nó không dựa vào việc so sánh nội dung key/value để đoán hai record có giống nhau hay không.
+This is the problem the idempotent producer solves. It does not rely on comparing key/value contents to guess whether two records are identical.
 
-## 2. Idempotence là gì?
+## 2. What is idempotence?
 
-Một thao tác idempotent có thể được thực hiện lại mà không làm thay đổi kết quả đã đạt được sau lần thực hiện đầu tiên. Trong Kafka producer, điều đó có nghĩa retry nội bộ của cùng một lần gửi không tạo thêm bản ghi trùng trong partition log.
+An idempotent operation can be executed again without changing the outcome achieved after the first execution. In a Kafka producer, this means internal retries of the same send do not create duplicate entries in the partition log.
 
-Producer thực hiện điều này bằng cách gắn metadata giao thức vào record batch:
+The producer achieves this by attaching protocol metadata to record batches:
 
-- PID xác định producer.
-- Epoch xác định thế hệ của producer.
-- Sequence number xác định vị trí batch/record trong chuỗi gửi của producer đến một partition.
+- PID identifies the producer.
+- Epoch identifies the producer's generation.
+- Sequence number identifies the batch/record position in the producer's send stream to a partition.
 
-Broker dùng metadata đó để kiểm tra request trước khi append. Nếu sequence đã được ghi nhận, broker biết đây là duplicate; nếu sequence không đúng thứ tự, broker có thể từ chối request.
+The broker uses that metadata to validate requests before appending. If the sequence was already recorded, the broker knows it is a duplicate; if the sequence is out of order, the broker can reject the request.
 
-Idempotence được áp dụng riêng cho từng producer và partition. Hai producer độc lập gửi cùng một JSON với cùng key vẫn là hai nguồn gửi khác nhau và có thể tạo hai record. Kafka không tự hiểu rằng hai payload đó là cùng một giao dịch nghiệp vụ.
+Idempotence applies per producer and per partition. Two independent producers sending the same JSON with the same key are still two separate senders and can produce two records. Kafka does not automatically know those two payloads represent the same business transaction.
 
-## 3. Producer ID (PID) và producer epoch
+## 3. Producer ID (PID) and producer epoch
 
-### 3.1. Producer ID được cấp như thế nào?
+### 3.1. How is a Producer ID assigned?
 
-Producer ID là định danh nội bộ do Kafka cấp cho producer. Khi cần khởi tạo trạng thái idempotent, producer trao đổi với broker bằng giao thức khởi tạo producer ID (InitProducerId). Broker cấp PID để nhận diện producer trong quá trình gửi.
+The Producer ID is an internal identifier assigned by Kafka to the producer. When initializing idempotent state, the producer communicates with the broker using the InitProducerId protocol. The broker issues a PID to identify the producer during sending.
 
-PID không phải:
+PID is not:
 
-- `client.id` mà người vận hành đặt trong cấu hình.
-- `group.id` của consumer.
-- Key của record.
-- Event ID của nghiệp vụ.
-- Offset của partition.
+- `client.id` set by operators in configuration.
+- `group.id` of a consumer.
+- The record's key.
+- A business event ID.
+- A partition offset.
 
-PID được client Kafka quản lý nội bộ. Ứng dụng thông thường không tự tạo PID hoặc gắn PID vào payload.
+PID is managed internally by the Kafka client. Normal applications do not generate PIDs themselves or embed PIDs into payloads.
 
-### 3.2. Epoch biểu thị thế hệ producer
+### 3.2. Epoch represents the producer generation
 
-Producer epoch là số thế hệ gắn với PID. Nó giúp broker nhận biết một producer generation cũ đã bị thay thế hoặc không còn quyền ghi trong một số tình huống điều phối producer.
+The producer epoch is a generation number tied to the PID. It helps the broker recognize when an older producer generation has been superseded or no longer has write authority in certain producer-coordination scenarios.
 
-Điều này đặc biệt quan trọng với transactional producer. Khi một producer mới khởi tạo với cùng `transactional.id`, broker có thể tăng epoch và fence producer cũ đang dùng cùng định danh logic. Producer cũ sau đó không còn được phép tiếp tục ghi như chủ thể hiện hành.
+This is especially important for transactional producers. When a new producer initializes with the same `transactional.id`, the broker can bump the epoch and fence the old producer using that same logical identity. The old producer is then prevented from continuing to write as the active owner.
 
-Có thể hình dung:
+To visualize:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Producer ID | Nhận diện producer ở tầng giao thức |
-| Producer epoch | Phân biệt thế hệ của producer |
-| `transactional.id` | Định danh logic ổn định do ứng dụng cấu hình cho transactional producer |
-| `client.id` | Nhãn phục vụ log, metric và quan sát |
+| Producer ID | Identifies the producer at the protocol layer |
+| Producer epoch | Distinguishes producer generations |
+| `transactional.id` | Stable logical identifier configured by the application for a transactional producer |
+| `client.id` | Label for logs, metrics, and observability |
 
-Không cần cấu hình `transactional.id` chỉ để bật idempotence. Producer idempotent thông thường vẫn dùng PID do broker cấp, nhưng không có cơ chế giao dịch nhiều partition và fencing theo transactional ID như transactional producer.
+You do not need to configure `transactional.id` just to enable idempotence. A regular idempotent producer still uses a broker-assigned PID, without multi-partition transaction semantics or transactional-ID fencing like a transactional producer.
 
-### 3.3. Điều gì xảy ra khi producer khởi động lại?
+### 3.3. What happens when a producer restarts?
 
-Với producer idempotent không có `transactional.id`, một instance mới thường nhận PID mới. Sequence number bắt đầu một chuỗi mới theo PID mới. Nếu ứng dụng tự gửi lại cùng một event nghiệp vụ sau khi khởi động lại, broker có thể xem đó là lần gửi mới vì PID/sequence đã khác.
+For an idempotent producer without `transactional.id`, a new instance normally receives a new PID. Sequence numbers start a new sequence under the new PID. If the application explicitly resends the same business event after restarting, the broker treats it as a new send because the PID/sequence differs.
 
-Transactional producer dùng `transactional.id` ổn định có thể khôi phục định danh logic và tăng epoch để fence instance cũ. Tuy nhiên, fencing không tự khử một event mà ứng dụng chủ động gửi lại trong transaction mới. Vẫn cần event ID hoặc cơ chế idempotency ở tầng nghiệp vụ nếu phải chống trùng qua restart.
+A transactional producer with a stable `transactional.id` can recover its logical identity and bump the epoch to fence the old instance. However, fencing does not deduplicate an event that the application actively sends again in a new transaction. An event ID or business-layer idempotency mechanism is still required to prevent duplicates across restarts.
 
-## 4. Sequence number được dùng như thế nào?
+## 4. How are sequence numbers used?
 
-Sequence number là số thứ tự nội bộ mà producer gắn cho record khi gửi đến một partition. Chuỗi sequence được quản lý theo tổ hợp producer identity và partition, không phải một bộ đếm toàn cục cho toàn topic hoặc toàn cluster.
+A sequence number is an internal ordinal attached by the producer to records sent to a partition. Sequences are tracked per combination of producer identity and partition, not as a single global counter for an entire topic or cluster.
 
-Ví dụ một producer có PID 7001 gửi vào hai partition:
+Example of a producer with PID 7001 sending to two partitions:
 
-| Partition | Sequence number minh họa |
+| Partition | Illustrative sequence numbers |
 |---|---|
 | orders-0 | 0, 1, 2, 3, 4 |
 | orders-1 | 0, 1, 2 |
 | payments-0 | 0, 1 |
 
-Mỗi partition có chuỗi riêng. Việc sequence ở `orders-0` là 4 không có nghĩa sequence ở `orders-1` phải là 5.
+Each partition has its own sequence. Having sequence 4 on `orders-0` does not mean `orders-1` must use sequence 5.
 
-Producer gửi batch chứa sequence tương ứng. Broker giữ trạng thái producer theo partition để xác định sequence tiếp theo hợp lệ và nhận diện batch đã được ghi trước đó.
+The producer sends batches containing the corresponding sequences. The broker maintains per-partition producer state to determine the next valid sequence and recognize previously written batches.
 
-### 4.1. Retry dùng lại sequence
+### 4.1. Retries reuse the sequence
 
-Giả sử producer gửi batch đến `orders-0`:
+Suppose a producer sends batches to `orders-0`:
 
-| Lần gửi | PID | Epoch | Sequence của batch | Kết quả |
+| Send attempt | PID | Epoch | Batch sequence | Outcome |
 |---|---:|---:|---:|---|
-| Gửi đầu | 7001 | 0 | 10–12 | Broker append |
-| Retry do mất acknowledgement | 7001 | 0 | 10–12 | Broker nhận diện batch đã ghi |
-| Batch tiếp theo | 7001 | 0 | 13–14 | Broker append record mới |
+| Initial send | 7001 | 0 | 10–12 | Broker appends |
+| Retry due to lost acknowledgement | 7001 | 0 | 10–12 | Broker recognizes batch already written |
+| Next batch | 7001 | 0 | 13–14 | Broker appends new records |
 
-Điểm quan trọng là retry của cùng batch giữ nguyên sequence. Nếu producer đánh số lại batch retry thành sequence mới, broker sẽ không thể nhận diện nó là cùng lần gửi trước.
+The crucial point is that a retry of the same batch keeps the same sequence. If the producer renumbered the retried batch with a new sequence, the broker could not recognize it as the earlier send.
 
-### 4.2. Sequence không phải offset
+### 4.2. Sequence is not offset
 
-Sequence number và offset có ý nghĩa khác nhau:
+Sequence number and offset have different meanings:
 
-| Tiêu chí | Sequence number | Partition offset |
+| Criterion | Sequence number | Partition offset |
 |---|---|---|
-| Được dùng để | Nhận diện thứ tự gửi của một producer | Định vị record trong partition log |
-| Phạm vi | Một PID/epoch trên một partition | Một partition |
-| Ai quản lý | Producer tạo và broker xác thực | Broker gán khi append |
-| Có dùng chung giữa nhiều producer? | Không | Có, mọi record trong partition dùng cùng không gian offset |
-| Ứng dụng thường sử dụng trực tiếp? | Thường không | Có, consumer đọc và commit offset |
+| Used to | Identify send order of one producer | Locate a record in a partition log |
+| Scope | One PID/epoch on one partition | One partition |
+| Managed by | Generated by producer, validated by broker | Assigned by broker on append |
+| Shared across producers? | No | Yes; all records in a partition share the same offset space |
+| Directly used by apps? | Typically no | Yes; consumers read and commit offsets |
 
-Nếu hai producer khác nhau ghi vào cùng partition, mỗi producer có sequence riêng nhưng record của cả hai vẫn nhận offset trong cùng partition log.
+If two different producers write to the same partition, each producer has its own sequences while records from both receive offsets in the same partition log.
 
-## 5. Broker phát hiện duplicate và sai thứ tự ra sao?
+## 5. How does the broker detect duplicates and out-of-order writes?
 
-Broker kiểm tra PID, epoch và sequence của batch trước khi append. Với mỗi partition, broker duy trì trạng thái producer cần thiết để biết sequence đã nhận gần nhất và xác thực request tiếp theo.
+The broker checks the batch's PID, epoch, and sequence before appending. For each partition, the broker maintains the producer state needed to know the latest accepted sequence and validate the next request.
 
-Có ba trường hợp cơ bản:
+There are three basic cases:
 
-1. **Sequence mới hợp lệ:** batch tiếp theo đúng chuỗi, broker có thể append.
-2. **Sequence đã được chấp nhận trước đó:** broker nhận diện retry/duplicate và không append thêm bản sao.
-3. **Sequence không hợp lệ hoặc sai thứ tự:** broker trả lỗi giao thức phù hợp, ví dụ out-of-order sequence hoặc producer epoch không còn hợp lệ.
+1. **Valid new sequence:** the next batch in order; the broker can append it.
+2. **Previously accepted sequence:** the broker recognizes a retry/duplicate and does not append another copy.
+3. **Invalid or out-of-order sequence:** the broker returns an appropriate protocol error, such as out-of-order sequence or invalid producer epoch.
 
-Broker không deduplicate bằng cách đọc và so sánh toàn bộ JSON. Nếu ứng dụng gọi `send()` hai lần cho cùng event nhưng hai lần gửi có sequence khác nhau, broker sẽ xem đó là hai record mới.
+The broker does not deduplicate by reading and comparing full JSON payloads. If the application calls `send()` twice for the same event and the two calls get different sequences, the broker treats them as two new records.
 
-Điều này giải thích vì sao idempotence bảo vệ retry do producer client quản lý, còn duplicate do logic ứng dụng cần được xử lý riêng.
+This explains why idempotence protects retries managed by the producer client, whereas duplicates from application logic must be handled separately.
 
-## 6. Cấu hình enable.idempotence
+## 6. Configuring enable.idempotence
 
-Ví dụ cấu hình rõ ràng cho Kafka Java producer:
+Explicit configuration example for a Kafka Java producer:
 
 ~~~properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -163,30 +163,30 @@ retries=10
 max.in.flight.requests.per.connection=5
 ~~~
 
-Các thuộc tính liên quan:
+Related properties:
 
-| Thuộc tính | Vai trò | Điều kiện khi bật idempotence |
+| Property | Role | Requirement when idempotence is enabled |
 |---|---|---|
-| `enable.idempotence` | Bật cơ chế PID/sequence và dedup retry | Đặt `true` |
-| `acks` | Mức acknowledgement | Phải là `all` |
-| `retries` | Số lần producer thử lại lỗi có thể retry | Phải lớn hơn 0 |
-| `max.in.flight.requests.per.connection` | Số request chưa nhận response trên một kết nối | Không lớn hơn 5 |
+| `enable.idempotence` | Enables PID/sequence and retry deduplication | Set `true` |
+| `acks` | Acknowledgement level | Must be `all` |
+| `retries` | Number of producer retries on retriable errors | Must be greater than 0 |
+| `max.in.flight.requests.per.connection` | Unacknowledged requests per connection | No greater than 5 |
 
-Với Kafka client hiện đại, idempotence được bật mặc định khi các cấu hình liên quan tương thích; các phiên bản cũ có thể có mặc định khác. Khai báo tường minh giúp cấu hình và ý định của ứng dụng dễ kiểm tra.
+In modern Kafka clients, idempotence is enabled by default when related settings are compatible; older versions may have different defaults. Declaring it explicitly makes configuration and application intent easier to audit.
 
-Nếu bật idempotence nhưng đồng thời đặt `acks` không phải `all`, `retries=0` hoặc `max.in.flight.requests.per.connection` lớn hơn giới hạn, producer có thể từ chối cấu hình khi khởi tạo. Hãy kiểm tra tài liệu của phiên bản `kafka-clients` đang sử dụng.
+If you enable idempotence while setting `acks` to something other than `all`, `retries=0`, or `max.in.flight.requests.per.connection` above the limit, the producer can reject the configuration on startup. Check the documentation of the `kafka-clients` version in use.
 
-### 6.1. Vì sao max.in.flight.requests.per.connection bị giới hạn?
+### 6.1. Why is max.in.flight.requests.per.connection capped?
 
-Producer có thể gửi nhiều request mà chưa chờ response của request trước. Điều đó giúp tăng throughput. Tuy nhiên, nếu request trước lỗi và cần retry trong khi request sau đã thành công, thứ tự có thể trở nên phức tạp.
+A producer can send multiple requests before waiting for earlier responses, which boosts throughput. However, if an earlier request fails and needs a retry while a later request already succeeded, ordering can become complicated.
 
-Idempotent producer dùng sequence number và cơ chế kiểm tra ở broker để giữ tính đúng đắn trong giới hạn được Kafka hỗ trợ. Với các client hiện đại, tối đa 5 request chưa hoàn tất trên mỗi kết nối được hỗ trợ khi idempotence bật.
+The idempotent producer uses sequence numbers and broker-side validation to preserve correctness within Kafka's supported bounds. In modern clients, up to 5 uncompleted requests per connection are supported when idempotence is enabled.
 
-Không nên tăng giá trị này vượt giới hạn chỉ để ép throughput. Hãy đo batching, linger, compression, partition distribution và network trước khi thay đổi cấu hình.
+Do not push this setting past the limit just to force throughput. Measure batching, linger, compression, partition distribution, and network before changing settings.
 
-## 7. Ví dụ Java producer bật idempotence
+## 7. Java producer example with idempotence enabled
 
-Ví dụ sau dùng `StringSerializer`, `acks=all` và idempotence. Ứng dụng tạo một producer và tái sử dụng nó thay vì tạo mới cho từng record.
+The example below uses `StringSerializer`, `acks=all`, and idempotence. The application creates one producer and reuses it rather than creating a new one per record.
 
 ~~~java
 import java.util.Properties;
@@ -261,27 +261,27 @@ public class IdempotentOrderProducer {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `eventId` trong JSON là định danh nghiệp vụ do ứng dụng tạo; nó khác PID và sequence number nội bộ của Kafka.
-- Producer giữ cùng PID/sequence cho các lần retry nội bộ theo protocol.
-- `flush()` chờ các lần gửi đang chờ hoàn tất trước khi đóng trong ví dụ ngắn.
-- Trong service chạy lâu dài, tạo producer ở lifecycle ứng dụng và tái sử dụng; không flush sau từng record.
-- `retries=10` là giá trị minh họa. Tổng thời gian giao record vẫn chịu giới hạn `delivery.timeout.ms`.
+- `eventId` in the JSON is an application-generated business identifier; it is distinct from Kafka's internal PID and sequence number.
+- The producer keeps the same PID/sequence across internal protocol retries.
+- `flush()` waits for pending sends to complete before closing in this short example.
+- In long-running services, create the producer during application lifecycle and reuse it; do not flush after every record.
+- `retries=10` is an illustrative value. Total delivery time is still bounded by `delivery.timeout.ms`.
 
-## 8. Idempotence khác gì transactional producer?
+## 8. How does idempotence differ from a transactional producer?
 
-Idempotent producer và transactional producer có liên quan nhưng giải quyết các phạm vi khác nhau.
+Idempotent producers and transactional producers are related, yet address different scopes.
 
-| Cơ chế | Bảo đảm chính | Cần cấu hình |
+| Mechanism | Primary guarantee | Required configuration |
 |---|---|---|
-| Idempotent producer | Retry nội bộ không tạo duplicate do cùng batch được gửi lại | `enable.idempotence=true` |
-| Transactional producer | Nhóm nhiều thao tác Kafka có thể commit hoặc abort như một transaction; hỗ trợ fencing producer generation | `transactional.id`, `initTransactions()`, begin/commit/abort |
-| Idempotent consumer/nghiệp vụ | Cùng một event nghiệp vụ được xử lý lặp mà không tạo side effect lặp | Event ID, unique constraint hoặc idempotency key |
+| Idempotent producer | Internal retries do not duplicate a resent batch | `enable.idempotence=true` |
+| Transactional producer | Groups multiple Kafka operations to commit or abort atomically; supports producer generation fencing | `transactional.id`, `initTransactions()`, begin/commit/abort |
+| Idempotent consumer/business logic | Same business event processed repeatedly without repeating side effects | Event ID, unique constraint, or idempotency key |
 
-Chỉ bật idempotence không cần khai báo `transactional.id`. Nếu cần ghi atomically vào nhiều partition hoặc kết hợp việc đọc offset với ghi output trong Kafka, hãy xem xét Kafka transactions.
+Simply enabling idempotence does not require `transactional.id`. If you need atomic writes across multiple partitions or need to combine reading offsets with writing output in Kafka, consider Kafka transactions.
 
-Ví dụ khởi tạo transactional producer:
+Example initializing a transactional producer:
 
 ~~~java
 props.put(
@@ -307,100 +307,100 @@ try {
 }
 ~~~
 
-Đây là ví dụ minh họa rút gọn; ứng dụng thực tế cần xử lý các exception transaction, timeout, fencing và lifecycle producer theo đúng phiên bản client.
+This is an abridged illustrative example; real applications must handle transaction exceptions, timeouts, fencing, and producer lifecycle according to the exact client version.
 
-Transactional ID phải được quản lý có chủ đích:
+`transactional.id` must be managed intentionally:
 
-- Các instance chạy đồng thời cần transactional ID riêng nếu chúng là các logical producer độc lập.
-- Khi một instance khởi động lại để thay thế cùng logical producer, dùng lại ID đó có thể fence instance cũ thông qua epoch mới.
-- Hai instance độc lập không được vô tình dùng chung transactional ID, vì instance mới có thể làm instance cũ mất quyền gửi.
-- Consumer muốn chỉ đọc dữ liệu transaction đã commit cần dùng `isolation.level=read_committed`.
+- Concurrent instances need distinct transactional IDs if they are independent logical producers.
+- When an instance restarts to replace the same logical producer, reusing that ID fences the old instance via a new epoch.
+- Two independent instances must not accidentally share a transactional ID, because the new instance will revoke the old instance's write permission.
+- Consumers wishing to read only committed transaction data must use `isolation.level=read_committed`.
 
-Transaction Kafka không tự bao gồm transaction database hoặc HTTP service. Nếu ghi database và gửi Kafka phải nguyên tử với nhau, cần thiết kế outbox hoặc cơ chế phối hợp tương ứng.
+Kafka transactions do not automatically span relational databases or HTTP services. If a database write and a Kafka send must be atomic together, design an outbox or corresponding coordination mechanism.
 
-## 9. Những gì idempotent producer bảo đảm và không bảo đảm
+## 9. What an idempotent producer guarantees vs. does not guarantee
 
-| Tình huống | Idempotence xử lý? | Giải thích |
+| Scenario | Handled by idempotence? | Explanation |
 |---|---|---|
-| Broker đã append batch nhưng response bị mất, producer retry cùng batch | Có | Cùng PID/epoch/sequence giúp broker nhận diện duplicate |
-| Request retry do lỗi mạng trong cùng producer session | Có, trong phạm vi cơ chế retry được hỗ trợ | Client giữ metadata gửi phù hợp |
-| Ứng dụng gọi send() hai lần cho cùng payload | Không | Hai lần gọi là hai record với sequence khác nhau |
-| Ứng dụng khởi động lại và tự gửi lại event cũ với PID mới | Không tự động | PID mới bắt đầu chuỗi sequence mới |
-| Hai service độc lập gửi cùng event | Không | Mỗi producer có định danh và chuỗi riêng |
-| Consumer thực hiện side effect hai lần | Không | Cần idempotent consumer hoặc event ID |
-| Ghi nhiều partition phải commit nguyên tử | Không chỉ bằng idempotence | Cần transactional producer |
-| Ghi Kafka và database trong cùng transaction | Không | Kafka transaction không bao trùm transaction database thông thường |
+| Broker appended batch but response was lost; producer retries same batch | Yes | Same PID/epoch/sequence lets broker recognize duplicate |
+| Request retried due to network error within same producer session | Yes, within supported retry mechanism | Client preserves matching send metadata |
+| Application calls `send()` twice for the same payload | No | Two calls produce two records with different sequences |
+| Application restarts and resends old event with a new PID | Not automatically | New PID starts a new sequence stream |
+| Two independent services emit the same event | No | Each producer has its own identity and sequences |
+| Consumer executes side effects twice | No | Requires idempotent consumer or event ID |
+| Writes to multiple partitions must commit atomically | Not by idempotence alone | Requires a transactional producer |
+| Writing to Kafka and a database in one transaction | No | Kafka transactions do not encompass ordinary database transactions |
 
-Vì vậy, một hệ thống nghiệp vụ thường kết hợp nhiều lớp:
+Therefore, a business system usually combines multiple layers:
 
-1. Producer idempotence để xử lý retry giao thức.
-2. Event ID ổn định để nhận diện event nghiệp vụ.
-3. Transactional outbox để không mất event giữa database commit và publish.
-4. Consumer idempotency để bảo vệ side effect khi record được phát lại.
-5. Kafka transaction khi cần atomicity giữa các thao tác bên trong Kafka.
+1. Producer idempotence to handle protocol retries.
+2. Stable event IDs to identify business events.
+3. Transactional outbox so events are not lost between database commit and publish.
+4. Consumer idempotency to protect side effects when records are replayed.
+5. Kafka transactions when atomicity across operations inside Kafka is needed.
 
-## 10. Ordering và nhiều partition
+## 10. Ordering and multiple partitions
 
-Sequence number được quản lý riêng theo producer và partition. Nó không tạo thứ tự toàn cục giữa các partition.
+Sequence numbers are managed separately per producer and per partition. They do not create a global order across partitions.
 
-Nếu producer gửi event cùng `orderId` vào cùng partition, Kafka có thể duy trì thứ tự append của các event đó trong partition. Idempotence giúp retry không làm đảo thứ tự trong các điều kiện cấu hình hỗ trợ.
+If a producer sends events with the same `orderId` to the same partition, Kafka can maintain the append order of those events in that partition. Idempotence prevents retries from scrambling order under supported configuration conditions.
 
-Nếu record được phân phối sang các partition khác nhau, sequence của partition này không so sánh trực tiếp với sequence của partition kia. Nếu nghiệp vụ cần thứ tự theo đơn hàng, dùng `orderId` làm key và bảo đảm các producer dùng cùng quy tắc partitioning.
+If records are distributed to different partitions, sequences on one partition cannot be directly compared with sequences on another partition. If the business requires per-order ordering, use `orderId` as the key and ensure producers use the same partitioning rules.
 
-Khi có nhiều producer độc lập cùng ghi một key, idempotence không sắp xếp thứ tự nghiệp vụ giữa các producer. Cần một nguồn phát có thẩm quyền, sequence nghiệp vụ hoặc cơ chế điều phối riêng.
+When multiple independent producers write to the same key, idempotence does not order business events across those producers. An authoritative emitter, business sequence, or dedicated coordination mechanism is required.
 
-## 11. Theo dõi và xử lý lỗi sequence
+## 11. Monitoring and handling sequence errors
 
-Một số dấu hiệu có thể xuất hiện khi producer gặp vấn đề về PID, epoch hoặc sequence:
+Several symptoms can appear when a producer encounters PID, epoch, or sequence issues:
 
-| Dấu hiệu | Ý nghĩa có thể | Hướng xử lý |
+| Symptom | Possible meaning | Resolution |
 |---|---|---|
-| Retry rate tăng | Producer gặp lỗi tạm thời hoặc broker/network chậm | Kiểm tra request latency, broker và network |
-| Out-of-order sequence | Broker nhận sequence không đúng trạng thái kỳ vọng | Kiểm tra producer lifecycle, cấu hình in-flight và lỗi trước đó |
-| Invalid producer epoch | Epoch không còn hợp lệ với trạng thái broker | Kiểm tra transaction ID, fencing và instance trùng định danh |
-| Producer fenced | Một producer khác đã tiếp quản cùng transactional ID | Kiểm tra transactional ID và quản lý instance |
-| Delivery timeout | Producer không giao được record trong giới hạn thời gian | Kiểm tra broker, ISR, timeout và retry policy |
+| Rising retry rate | Producer hitting transient errors or slow broker/network | Check request latency, brokers, and network |
+| Out-of-order sequence | Broker received a sequence mismatched with expected state | Check producer lifecycle, in-flight config, and prior errors |
+| Invalid producer epoch | Epoch is no longer valid against broker state | Check transactional ID, fencing, and duplicate instance IDs |
+| Producer fenced | Another producer took over the same transactional ID | Check transactional ID and instance management |
+| Delivery timeout | Producer could not deliver record within time limit | Check brokers, ISR, timeouts, and retry policy |
 
-Không nên bắt mọi lỗi sequence rồi tạo producer mới ngay lập tức. Một số lỗi là fatal đối với producer hiện tại hoặc cần khôi phục transaction theo đúng quy trình. Hãy phân loại exception theo loại và hướng dẫn của phiên bản Kafka client.
+Do not catch every sequence error and immediately spin up a new producer. Some errors are fatal for the current producer or require proper transaction recovery procedures. Classify exceptions by type and follow your Kafka client version's guidance.
 
-Các metric hữu ích để theo dõi:
+Useful metrics to monitor:
 
-- `record-retry-rate`: tỷ lệ record phải retry.
-- `record-error-rate`: tỷ lệ record gửi lỗi.
-- Request latency và số request đang chờ.
-- Tỷ lệ send thành công.
-- Producer fencing/transaction errors nếu dùng transactional producer.
-- Broker request errors và trạng thái ISR của partition.
+- `record-retry-rate`: rate of records requiring retries.
+- `record-error-rate`: rate of failed record sends.
+- Request latency and pending requests.
+- Send success rate.
+- Producer fencing/transaction errors if using transactional producers.
+- Broker request errors and partition ISR state.
 
-## 12. Kiểm thử idempotent producer
+## 12. Testing the idempotent producer
 
-Có thể xây dựng bài kiểm thử trong môi trường staging:
+A test can be built in staging:
 
-1. Tạo topic thử nghiệm với partition và replication phù hợp.
-2. Khởi tạo producer với idempotence bật, `acks=all` và cấu hình in-flight hợp lệ.
-3. Gửi một chuỗi event có event ID riêng, ghi lại metadata partition/offset.
-4. Tạo lỗi mạng tạm thời trong lúc producer đang gửi để kích hoạt retry.
-5. Khôi phục mạng và chờ producer hoàn tất hoặc trả lỗi cuối cùng.
-6. Đọc topic từ đầu và kiểm tra các event ID, partition và offset.
-7. So sánh với số event ứng dụng đã gửi, đồng thời phân biệt retry nội bộ với việc ứng dụng gọi send() lần thứ hai.
-8. Khởi động lại producer và thử gửi lại event ID cũ để xác minh rằng event ID nghiệp vụ cần cơ chế chống trùng riêng.
-9. Nếu dùng transactional ID, chạy thử hai instance cùng ID để quan sát fencing và xác minh instance cũ không tiếp tục ghi.
+1. Create a test topic with appropriate partitions and replication.
+2. Initialize a producer with idempotence enabled, `acks=all`, and valid in-flight configuration.
+3. Send a sequence of events with distinct event IDs, recording partition/offset metadata.
+4. Induce a brief network fault while the producer is sending to trigger retries.
+5. Restore connectivity and wait for the producer to finish or return a final error.
+6. Read the topic from the beginning and inspect event IDs, partitions, and offsets.
+7. Compare against the number of events the application sent, while distinguishing internal retries from calling `send()` a second time.
+8. Restart the producer and resend an old event ID to verify that business event IDs need their own deduplication mechanism.
+9. If using a transactional ID, run two instances with the same ID to observe fencing and verify the old instance can no longer write.
 
-Không nên dựa vào việc gửi hai lần cùng payload để chứng minh idempotence. Hai lần gọi send() là hai thao tác mới; bài test phải tạo retry của cùng một lần gửi hoặc mô phỏng lỗi response sau khi broker đã nhận request.
+Do not rely on sending the same payload twice to prove idempotence. Two `send()` calls are two new operations; tests must trigger retries of the same send or simulate a lost response after the broker received the request.
 
-## 13. Checklist cấu hình producer idempotent
+## 13. Idempotent producer configuration checklist
 
-- [ ] `enable.idempotence=true` được bật rõ ràng hoặc xác nhận mặc định của client.
+- [ ] `enable.idempotence=true` is explicitly enabled or verified as the client default.
 - [ ] `acks=all`.
-- [ ] `retries` lớn hơn 0 và delivery timeout phù hợp.
-- [ ] `max.in.flight.requests.per.connection` không vượt 5.
-- [ ] Producer được tái sử dụng đúng lifecycle.
-- [ ] Không nhầm PID với client ID, transactional ID hoặc event ID.
-- [ ] Hiểu sequence number được quản lý riêng theo producer và partition.
-- [ ] Phân biệt retry nội bộ với việc ứng dụng gửi lại event.
-- [ ] Có event ID và consumer idempotency cho nghiệp vụ cần chống trùng qua restart.
-- [ ] Chỉ dùng transactional ID khi cần transaction/fencing và quản lý ID theo logical producer.
-- [ ] Theo dõi retry, error, latency và lỗi sequence/fencing.
-- [ ] Đã kiểm thử retry khi có lỗi mạng và kiểm tra record thực tế trong topic.
+- [ ] `retries` is greater than 0 with an appropriate delivery timeout.
+- [ ] `max.in.flight.requests.per.connection` does not exceed 5.
+- [ ] Producer is reused with proper lifecycle management.
+- [ ] PID is not confused with client ID, transactional ID, or event ID.
+- [ ] Understand that sequence numbers are managed separately per producer and per partition.
+- [ ] Distinguish internal retries from application-level event resends.
+- [ ] Event IDs and consumer idempotency exist for business flows needing deduplication across restarts.
+- [ ] `transactional.id` is used only when transactions/fencing are needed and managed per logical producer.
+- [ ] Monitor retries, errors, latency, and sequence/fencing errors.
+- [ ] Tested retries during network faults and verified actual records in the topic.
 
-Idempotent producer giúp Kafka nhận diện retry của cùng một lần gửi thông qua PID, epoch và sequence number. Producer tạo sequence riêng cho từng partition; broker xác thực chuỗi này để tránh append trùng khi acknowledgement bị mất. Cơ chế chỉ bảo vệ retry trong phạm vi producer protocol. Muốn chống trùng qua restart, nhiều producer hoặc side effect bên ngoài Kafka, hệ thống vẫn cần event ID, outbox, idempotent consumer hoặc transaction phù hợp.
+The idempotent producer allows Kafka to recognize retries of the same send via PID, epoch, and sequence numbers. The producer maintains a separate sequence per partition; the broker validates this sequence to avoid duplicate appends when acknowledgements are lost. This mechanism only protects retries within the producer protocol. To prevent duplicates across restarts, multiple producers, or side effects outside Kafka, systems still need event IDs, outbox, idempotent consumers, or appropriate transactions.

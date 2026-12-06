@@ -1,88 +1,88 @@
-# Giao tiếp hai chiều trên cùng một kết nối
+# Bidirectional Communication Over a Single Connection
 
-Trong một ứng dụng realtime, client thường cần gửi lệnh đến server đồng thời nhận dữ liệu cập nhật từ server. Ví dụ, một ứng dụng giám sát thiết bị gửi lệnh thay đổi chế độ hoạt động trong khi liên tục nhận nhiệt độ, trạng thái pin và cảnh báo. Nếu mỗi thông điệp phải mở một kết nối mới hoặc chờ chiều truyền trước kết thúc, ứng dụng sẽ tăng độ trễ và chi phí tài nguyên.
+In a realtime application, a client often needs to send commands to a server while simultaneously receiving updates from the server. For instance, a device monitoring application sends commands to change operating modes while continuously receiving temperature, battery status, and alerts. If every message had to open a new connection or wait for the opposite direction to finish, the application would incur higher latency and resource overhead.
 
-RSocket hỗ trợ giao tiếp hai chiều bất đồng bộ trên cùng một kết nối. Một tương tác request-channel cho phép client gửi một luồng thông điệp và server trả về một luồng thông điệp trong cùng tương tác. Đồng thời, RSocket có thể multiplex nhiều tương tác độc lập trên một kết nối vật lý. Hai khả năng này thường được dùng cùng nhau nhưng chúng giải quyết hai vấn đề khác nhau: request-channel tạo một luồng trao đổi hai chiều; multiplexing cho phép nhiều stream cùng chia sẻ một kết nối.
+RSocket supports asynchronous bidirectional communication over a single connection. A request-channel interaction allows the client to send a stream of messages and the server to return a stream of messages within the same interaction. At the same time, RSocket can multiplex multiple independent interactions onto a single physical connection. These two capabilities are often used together, yet they solve different problems: request-channel creates a bidirectional exchange stream; multiplexing lets multiple streams share one connection.
 
-Bài học này giải thích cách giao tiếp hai chiều hình thành ở tầng transport và tầng RSocket, cách request-channel hoạt động, cách nhiều stream cùng tồn tại, và cách triển khai một luồng lệnh/trạng thái bằng Java, Spring Boot và Reactor.
+This lesson explains how bidirectionality is formed at the transport and RSocket layers, how request-channel works, how multiple streams coexist, and how to implement a command/status flow using Java, Spring Boot, and Reactor.
 
-## 1. Hai chiều ở tầng kết nối có nghĩa là gì?
+## 1. What Does Bidirectional Mean at the Connection Layer?
 
-Một kết nối hai chiều cho phép cả hai đầu gửi dữ liệu mà không phải đợi đầu kia kết thúc việc gửi. Trong ngữ cảnh mạng, TCP là giao thức truyền tải full-duplex: sau khi kết nối được thiết lập, hai phía có thể đồng thời ghi và đọc trên cùng một kết nối. Một phía không cần đóng chiều gửi của mình để phía còn lại bắt đầu gửi dữ liệu.
+A bidirectional connection allows both ends to send data without waiting for the other end to finish sending. In networking terms, TCP is a full-duplex transport protocol: once a connection is established, both sides can read and write concurrently over the same connection. One side does not need to close its sending direction for the other side to start transmitting data.
 
-Tuy nhiên, khả năng full-duplex của TCP chỉ nói rằng transport có thể truyền dữ liệu theo hai hướng. Nó không định nghĩa ý nghĩa nghiệp vụ của các byte. Ứng dụng vẫn phải có protocol để biết message nào là lệnh, message nào là kết quả, message nào kết thúc một luồng, và lỗi nào thuộc về một thao tác.
+However, TCP's full-duplex capability only means the transport can carry data in both directions. It does not define the business meaning of the bytes. The application still needs a protocol to know which message is a command, which is a result, which ends a stream, and which error belongs to an operation.
 
-WebSocket cũng cung cấp kênh message hai chiều sau khi handshake hoàn tất. Client có thể gửi frame đến server và server có thể gửi frame về client trên cùng kết nối. Nhưng WebSocket không định nghĩa sẵn mô hình request-response, request-stream hay request-channel. Ứng dụng phải tự quy định cách ghép request với response, đăng ký/hủy subscription, xử lý lỗi và điều tiết tốc độ message.
+WebSocket also provides a bidirectional message channel after the handshake completes. The client can send frames to the server and the server can send frames back to the client on the same connection. Yet WebSocket does not inherently define request-response, request-stream, or request-channel models. An application would have to invent conventions for correlating requests with responses, managing subscriptions, handling errors, and regulating message rates.
 
-RSocket bổ sung protocol tương tác ở trên transport. Nó quy định frame, stream ID, kiểu tương tác, tín hiệu hoàn tất/hủy và cơ chế demand cho stream. Nhờ đó, thư viện client và server có thể phối hợp vòng đời của từng tương tác thay vì để ứng dụng tự thiết kế toàn bộ quy ước trên một kênh byte hoặc message.
+RSocket adds an interaction protocol on top of the transport. It defines frames, stream IDs, interaction types, completion/cancellation signals, and stream demand mechanisms. Consequently, client and server libraries can coordinate the lifecycle of each interaction rather than having the application design an entire convention over a raw byte or message channel.
 
-### 1.1. Phân biệt ba khái niệm
+### 1.1. Distinguishing Three Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Kết nối full-duplex | Hai đầu có thể gửi và nhận đồng thời trên cùng kết nối transport. | Client gửi byte TCP trong khi server cũng gửi byte TCP. |
-| Tương tác hai chiều | Một thao tác ở tầng ứng dụng có dữ liệu đi từ client đến server và từ server về client. | Client gửi lệnh điều khiển và nhận sự kiện kết quả. |
-| Multiplexing | Nhiều tương tác/stream logic độc lập cùng sử dụng một kết nối vật lý. | Một kết nối RSocket mang stream theo dõi nhiệt độ, stream cảnh báo và các request-response khác. |
+| Full-duplex connection | Both ends can send and receive concurrently on the same transport connection. | Client writes TCP bytes while server also writes TCP bytes. |
+| Bidirectional interaction | An application-layer operation with data flowing from client to server and server to client. | Client sends control commands and receives result events. |
+| Multiplexing | Multiple independent logical interactions/streams sharing a single physical connection. | One RSocket connection carries a temperature stream, an alert stream, and other request-response calls. |
 
-Một kết nối full-duplex không tự động tạo ra một API tương tác hai chiều có cấu trúc. Ngược lại, một ứng dụng có thể mô phỏng giao tiếp hai chiều bằng hai request riêng, nhưng cách đó không nhất thiết dùng chung một tương tác hoặc một kết nối. Khi thiết kế RSocket, hãy xác định rõ đang cần hai hướng trong cùng một stream hay nhiều stream độc lập cùng chia sẻ kết nối.
+A full-duplex connection does not automatically create a structured bidirectional interaction API. Conversely, an application could simulate two-way communication using two separate requests, though that approach does not necessarily share a single interaction or a single connection. When designing with RSocket, clarify whether you need two directions within the same stream or multiple independent streams sharing a connection.
 
-## 2. Request-channel: hai luồng trong một tương tác
+## 2. Request-Channel: Two Streams in One Interaction
 
-RSocket định nghĩa bốn kiểu tương tác chính: request-response, fire-and-forget, request-stream và request-channel. Request-channel là kiểu dành cho trường hợp bên khởi tạo gửi một stream payload và bên nhận trả về một stream payload trong cùng tương tác.
+RSocket defines four primary interaction models: request-response, fire-and-forget, request-stream, and request-channel. Request-channel is intended for cases where the initiator sends a stream of payloads and the receiver returns a stream of payloads within the same interaction.
 
-Ví dụ, client điều khiển một thiết bị có thể gửi liên tục các lệnh điều chỉnh tốc độ. Trong lúc đó, server gửi lại trạng thái đo được, xác nhận lệnh hoặc cảnh báo. Client không cần chờ server trả về một response rồi mới gửi lệnh kế tiếp; hai hướng dữ liệu có thể hoạt động đồng thời.
+For example, a client controlling a device can continuously send speed-adjustment commands. Meanwhile, the server sends back measured status, command acknowledgments, or alerts. The client does not need to wait for the server to return a response before sending the next command; both data directions can operate concurrently.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as RSocket Server
-    C->>S: Mở request-channel và gửi lệnh đầu tiên
-    S-->>C: Bắt đầu stream trạng thái
-    loop Trong thời gian tương tác
-        C->>S: Lệnh điều khiển tiếp theo
-        S-->>C: Trạng thái hoặc sự kiện mới
+    C->>S: Open request-channel and send first command
+    S-->>C: Start status stream
+    loop During interaction
+        C->>S: Next control command
+        S-->>C: New status or event
     end
-    C->>S: Hoàn tất hoặc hủy luồng lệnh
-    S-->>C: Hoàn tất hoặc kết thúc luồng phản hồi
+    C->>S: Complete or cancel command stream
+    S-->>C: Complete or terminate response stream
 ```
 
-Request-channel có một stream ID cho tương tác. Hai hướng dữ liệu thuộc cùng stream đó và có vòng đời liên quan với nhau. Một phía có thể đánh dấu hoàn tất chiều phát của mình trong khi phía kia tiếp tục gửi dữ liệu. `CANCEL` hủy tương tác/stream; lỗi trong tương tác được biểu diễn bằng frame lỗi theo protocol.
+A request-channel has a single stream ID for the interaction. Both data directions belong to that same stream and have related lifecycles. One side can signal completion of its emitting direction while the other side continues sending data. `CANCEL` cancels the interaction/stream; errors in the interaction are represented by protocol error frames.
 
-### 2.1. Khác với request-response
+### 2.1. Difference from Request-Response
 
-Request-response phù hợp khi một request tạo ra tối đa một response. Client gửi yêu cầu lấy trạng thái thiết bị, server trả về một snapshot rồi thao tác kết thúc. Nếu cần cập nhật liên tục, client phải gọi lại nhiều lần hoặc chuyển sang một kiểu streaming.
+Request-response is appropriate when one request produces at most one response. The client sends a request to fetch device status, the server returns a snapshot, and the operation finishes. If continuous updates are required, the client must call repeatedly or switch to a streaming model.
 
-Request-channel phù hợp khi client có một luồng đầu vào và server có một luồng đầu ra gắn với cùng thao tác. Ví dụ, client gửi chuỗi lệnh điều khiển và nhận chuỗi trạng thái trong cùng phiên. Đây là mô hình tự nhiên hơn cho các phiên tương tác kéo dài.
+Request-channel fits when the client has an input stream and the server has an output stream bound to the same operation. For instance, the client sends a sequence of control commands and receives a sequence of status updates within the same session. This is a more natural model for long-lived interactive sessions.
 
-### 2.2. Khác với hai request-stream riêng biệt
+### 2.2. Difference from Two Separate Request-Streams
 
-Có thể tạo một request-stream từ client đến server để gửi dữ liệu và một request-stream khác từ server về client. Cách này có thể đáp ứng nhu cầu truyền hai chiều ở mức ứng dụng, nhưng hai stream có thể có stream ID, vòng đời, lỗi và thao tác hủy riêng. Nếu hai luồng phải gắn chặt với cùng một phiên nghiệp vụ, request-channel thường diễn đạt ý định rõ hơn.
+It is possible to create one request-stream from client to server to send data and another request-stream from server to client. While this can satisfy two-way transmission at the application level, the two streams have separate stream IDs, lifecycles, errors, and cancellation actions. When both streams must be tightly bound to the same business session, request-channel usually expresses the intent more clearly.
 
-Request-channel cũng không phải là cách duy nhất để có hai hướng trên một kết nối. RSocket cho phép nhiều stream cùng tồn tại, nên client có thể chạy request-response và request-stream song song. Hãy chọn theo mối quan hệ nghiệp vụ giữa các luồng, không chỉ theo việc có bao nhiêu hướng dữ liệu.
+Request-channel is also not the only way to achieve two-way communication on a connection. RSocket allows multiple streams to coexist, so a client can run request-response and request-stream in parallel. Choose based on the business relationship between flows, not merely the number of data directions.
 
-## 3. Multiplexing: nhiều stream dùng chung một kết nối
+## 3. Multiplexing: Multiple Streams Sharing One Connection
 
-RSocket gán một stream ID cho từng tương tác. Các frame thuộc cùng tương tác mang stream ID đó, nhờ vậy hai đầu biết payload hoặc tín hiệu điều khiển thuộc stream nào. Trên một kết nối RSocket, nhiều stream có thể được mở và tiến triển độc lập.
+RSocket assigns a stream ID to each interaction. Frames belonging to the same interaction carry that stream ID so both ends know which stream a payload or control signal belongs to. Over one RSocket connection, multiple streams can be opened and progress independently.
 
-Ví dụ một ứng dụng thiết bị có thể dùng một kết nối để:
+For example, a device application can use a single connection to:
 
-- Gọi request-response lấy thông tin cấu hình ban đầu.
-- Mở request-stream theo dõi nhiệt độ.
-- Mở một request-stream khác để nhận cảnh báo.
-- Dùng request-channel để gửi lệnh và nhận trạng thái điều khiển.
+- Call request-response to fetch initial configuration.
+- Open a request-stream to monitor temperature.
+- Open another request-stream to receive alerts.
+- Use a request-channel to send commands and receive control statuses.
 
 ```mermaid
 flowchart TB
-    C[Client Java]
-    T[(Một kết nối RSocket)]
+    C[Java Client]
+    T[(Single RSocket Connection)]
     S[RSocket Server]
     C <--> T
     T <--> S
-    subgraph Streams[Những stream logic trên cùng kết nối]
+    subgraph Streams[Logical streams on the same connection]
         A[Stream 1: request-response]
-        B[Stream 3: theo dõi nhiệt độ]
-        D[Stream 5: nhận cảnh báo]
-        E[Stream 7: request-channel lệnh và trạng thái]
+        B[Stream 3: temperature monitoring]
+        D[Stream 5: alert subscription]
+        E[Stream 7: request-channel commands and status]
     end
     T --- A
     T --- B
@@ -90,60 +90,60 @@ flowchart TB
     T --- E
 ```
 
-Sơ đồ chỉ minh họa các stream logic. Stream ID thực tế do protocol quản lý; ví dụ số lẻ trong hình không phải giá trị ứng dụng nên tự gán. Việc multiplexing giúp tránh phải thiết lập một kết nối transport riêng cho mỗi thao tác, đồng thời cho phép các tương tác có vòng đời khác nhau cùng hoạt động.
+The diagram illustrates logical streams only. Actual stream IDs are managed by the protocol; odd numbers in the figure are not values the application should assign manually. Multiplexing avoids having to establish a separate transport connection per operation while allowing interactions with different lifecycles to run concurrently.
 
-### 3.1. Multiplexing không phải là gộp mọi dữ liệu vào một stream
+### 3.1. Multiplexing Does Not Mean Merging All Data Into One Stream
 
-Mỗi stream vẫn có ngữ nghĩa và vòng đời riêng. Client có thể hủy stream theo dõi nhiệt độ mà vẫn giữ stream cảnh báo và request-channel điều khiển. Một response hoàn tất không có nghĩa mọi stream trên kết nối đều hoàn tất.
+Each stream still retains its own semantics and lifecycle. The client can cancel the temperature monitoring stream while keeping the alert stream and control request-channel active. One response completing does not mean all streams on the connection are complete.
 
-Điều này cũng có nghĩa lỗi cần được phân loại theo phạm vi. Lỗi của một stream có thể chỉ kết thúc tương tác đó; lỗi transport hoặc lỗi kết nối có thể ảnh hưởng đến tất cả stream đang dùng kết nối. Ứng dụng cần quyết định stream nào có thể mở lại, dữ liệu nào phải đồng bộ lại và thao tác nào có thể retry an toàn.
+This also means errors should be categorized by scope. An error on one stream can terminate only that interaction; a transport or connection error can affect every stream using that connection. The application must decide which streams can be reopened, which data must be resynchronized, and which operations are safe to retry.
 
-### 3.2. Lợi ích và giới hạn
+### 3.2. Benefits and Limitations
 
-Multiplexing giảm số lượng kết nối cần thiết và có thể giảm chi phí handshake, socket, TLS và quản lý connection pool. Nó đặc biệt hữu ích khi một client cần nhiều luồng dữ liệu nhỏ và các request ngắn cùng lúc.
+Multiplexing reduces the number of connections needed and can lower handshake, socket, TLS, and connection-pool management overhead. It is particularly useful when a client needs multiple small data streams and short requests concurrently.
 
-Tuy nhiên, nhiều stream dùng chung kết nối cũng tạo một miền lỗi chung ở tầng transport. Nếu kết nối bị đóng, mọi stream trên đó đều mất đường truyền. Với RSocket-over-TCP, các byte được truyền theo thứ tự của TCP; mất gói có thể làm chậm việc giao dữ liệu tiếp theo trên cùng kết nối trong khi TCP phục hồi. Multiplexing ở tầng ứng dụng không loại bỏ hiện tượng head-of-line blocking của TCP.
+However, sharing one connection across multiple streams creates a shared failure domain at the transport layer. If the connection closes, every stream on it loses its path. With RSocket-over-TCP, bytes are delivered in TCP order; packet loss can delay delivery of subsequent data on the same connection while TCP recovers. Application-layer multiplexing does not eliminate TCP head-of-line blocking.
 
-Vì vậy, cần chọn số lượng kết nối phù hợp với tải và miền lỗi. Một client có thể dùng connection pool hoặc nhiều kết nối khi cần cô lập tải, tăng khả năng song song hoặc giới hạn ảnh hưởng khi một kết nối gặp sự cố. Không nên mặc định một kết nối duy nhất luôn là tối ưu.
+Therefore, choose a connection count appropriate to the workload and failure domain. A client can use a connection pool or multiple connections when needing to isolate load, increase parallelism, or limit blast radius when a connection fails. Never assume a single connection is always optimal.
 
-## 4. Cách RSocket duy trì hai chiều trên cùng kết nối
+## 4. How RSocket Maintains Bidirectionality Over One Connection
 
-Sau khi transport được thiết lập, hai phía khởi tạo phiên RSocket bằng setup frame. Setup mang các thông tin ban đầu như MIME type của data và metadata, payload thiết lập, cùng tham số keepalive. Khi phiên đã sẵn sàng, client và server có thể mở stream theo các kiểu tương tác được hỗ trợ.
+Once the transport is established, both sides initialize the RSocket session with a setup frame. Setup carries initial parameters such as data and metadata MIME types, setup payload, and keepalive parameters. Once the session is ready, client and server can open streams according to supported interaction models.
 
-Các frame RSocket có header chứa stream ID và loại frame. Một số frame quan trọng trong quá trình trao đổi gồm:
+RSocket frames have a header containing the stream ID and frame type. Key frames in the exchange include:
 
-| Frame/tín hiệu | Vai trò |
+| Frame/Signal | Role |
 |---|---|
-| `SETUP` | Khởi tạo phiên RSocket trên kết nối. |
-| `REQUEST_CHANNEL` | Mở tương tác request-channel và gửi payload khởi đầu. |
-| `PAYLOAD` | Mang data và/hoặc metadata của một thông điệp trên stream. |
-| `REQUEST_N` | Báo nhu cầu nhận thêm một số lượng payload trên stream. |
-| `CANCEL` | Hủy một stream đang hoạt động. |
-| `COMPLETE` flag trên `PAYLOAD` | Báo một phía đã hoàn tất việc phát dữ liệu trên stream; phía còn lại có thể tiếp tục phát response. |
-| `ERROR` | Báo lỗi và kết thúc stream theo quy tắc protocol. |
-| `KEEPALIVE` | Duy trì kết nối và hỗ trợ phát hiện kết nối không còn hoạt động. |
+| `SETUP` | Initializes the RSocket session on the connection. |
+| `REQUEST_CHANNEL` | Opens a request-channel interaction and sends the initial payload. |
+| `PAYLOAD` | Carries data and/or metadata of a message on a stream. |
+| `REQUEST_N` | Signals demand to receive an additional number of payloads on a stream. |
+| `CANCEL` | Cancels an active stream. |
+| `COMPLETE` flag on `PAYLOAD` | Indicates one side has finished emitting data on the stream; the other side may continue emitting responses. |
+| `ERROR` | Signals an error and terminates the stream per protocol rules. |
+| `KEEPALIVE` | Maintains connection liveness and helps detect dead connections. |
 
-Trong request-channel, hai phía có thể phát payload theo hai hướng. Mỗi phía có thể kết thúc phần dữ liệu mình phát; việc một phía hoàn tất không đồng nghĩa toàn bộ tương tác hoặc kết nối bị đóng, vì phía kia có thể tiếp tục phát dữ liệu. Khi bên khởi tạo không còn cần kết quả, nó có thể gửi `CANCEL` để hủy stream. Các stream khác vẫn có thể tiếp tục nếu kết nối còn hoạt động.
+In request-channel, both sides can emit payloads in both directions. Each side can finish emitting its own portion of data; one side completing does not imply the entire interaction or connection is closed, as the other side can continue sending data. When the initiator no longer needs results, it can send `CANCEL` to cancel the stream. Other streams can continue if the connection remains active.
 
-Metadata push là một loại thông điệp ở cấp kết nối, dùng để đẩy metadata mà không gắn với một stream nghiệp vụ thông thường. Nó không thay thế request-channel và cũng không phải một payload phản hồi trong stream.
+Metadata push is a connection-level message type used to push metadata without being tied to a regular business stream. It does not replace request-channel and is not a response payload within a stream.
 
-## 5. Điều tiết luồng ở cả hai hướng
+## 5. Flow Regulation in Both Directions
 
-Giao tiếp hai chiều có thể tạo ra hai luồng dữ liệu với tốc độ khác nhau. Client có thể phát lệnh nhanh hơn server xử lý; server có thể phát trạng thái nhanh hơn client hiển thị hoặc lưu trữ. Nếu bên phát gửi không giới hạn, hàng đợi và bộ nhớ có thể tăng liên tục.
+Bidirectional communication can produce two data streams moving at different speeds. A client may emit commands faster than the server can process them; the server may emit statuses faster than the client can display or store them. If a producer emits without bounds, queues and memory can grow continuously.
 
-RSocket hỗ trợ demand-based flow control cho các tương tác dạng stream. Bên nhận cho biết số lượng payload mà nó sẵn sàng tiếp nhận; `REQUEST_N` biểu diễn yêu cầu thêm một lượng phần tử. Khi đã phát đủ số lượng được yêu cầu, bên phát cần chờ demand tiếp theo trước khi gửi thêm payload thuộc luồng đó. Với request-channel, hai hướng có thể có nhịp demand riêng do bên nhận tương ứng điều tiết.
+RSocket supports demand-based flow control for stream-based interactions. The receiver indicates how many payloads it is ready to accept; `REQUEST_N` represents a request for an additional number of elements. Once the requested count has been emitted, the sender must wait for further demand before sending more payloads on that stream. With request-channel, the two directions can have independent demand paces regulated by their respective receivers.
 
-Trong Spring và Reactor, `Flux` thể hiện một chuỗi bất đồng bộ có thể phát nhiều phần tử. Khi các thành phần downstream yêu cầu dữ liệu theo Reactive Streams, tín hiệu demand được truyền qua pipeline; adapter RSocket ánh xạ cơ chế đó với flow control của protocol. Cơ chế này giúp điều tiết dữ liệu giữa hai đầu, nhưng không tự giải quyết mọi dạng quá tải.
+In Spring and Reactor, `Flux` represents an asynchronous sequence capable of emitting multiple elements. When downstream components request data per Reactive Streams, demand signals propagate through the pipeline; the RSocket adapter maps that mechanism to protocol flow control. This regulates data between both ends, though it does not automatically solve every form of overload.
 
-Ví dụ, nếu client tiêu thụ trạng thái chậm, server cần tôn trọng demand thay vì đẩy một lượng payload không giới hạn. Nếu server nhận lệnh chậm, client cũng cần giới hạn tốc độ phát lệnh. Ở tầng nghiệp vụ, vẫn có thể cần buffer có giới hạn, giới hạn số lệnh đang chờ, sampling, batching hoặc từ chối lệnh khi thiết bị quá tải.
+For example, if the client consumes statuses slowly, the server must respect demand instead of pushing an unbounded number of payloads. If the server receives commands slowly, the client must also limit command emission rate. At the business layer, bounded buffers, limits on pending commands, sampling, batching, or rejecting commands when a device is overloaded may still be necessary.
 
-Không nên dùng `onBackpressureBuffer()` với hàng đợi không giới hạn cho một stream realtime kéo dài. Nếu cần buffer, hãy đặt giới hạn và định nghĩa hành vi khi đầy: bỏ phần tử cũ, bỏ phần tử mới, gộp các cập nhật, hoặc báo lỗi. Chọn chính sách theo ý nghĩa dữ liệu; ví dụ, trạng thái nhiệt độ mới nhất có thể thay thế trạng thái cũ, trong khi lệnh chuyển tiền không thể tùy tiện bị bỏ.
+Do not use `onBackpressureBuffer()` with an unbounded queue for a long-running realtime stream. If buffering is needed, set a bound and define an overflow policy: drop oldest, drop newest, conflate updates, or signal an error. Choose the policy according to data semantics; for instance, the latest temperature reading can replace an older one, whereas money-transfer commands cannot be arbitrarily dropped.
 
-## 6. Triển khai request-channel bằng Spring Boot
+## 6. Implementing Request-Channel with Spring Boot
 
-Spring Boot hỗ trợ RSocket qua Spring Messaging. Một phương thức `@MessageMapping` nhận `Flux<T>` và trả về `Flux<R>` có thể ánh xạ một tương tác request-channel. Ví dụ dưới đây mô phỏng client gửi lệnh điều khiển thiết bị, còn server phát các sự kiện trạng thái.
+Spring Boot supports RSocket through Spring Messaging. A `@MessageMapping` method taking `Flux<T>` and returning `Flux<R>` can map a request-channel interaction. The example below simulates a client sending device control commands while the server emits status events.
 
-### 6.1. Khai báo payload
+### 6.1. Declaring Payloads
 
 ```java
 public record DeviceCommand(
@@ -160,9 +160,9 @@ public record DeviceEvent(
 ) {}
 ```
 
-`commandId` giúp liên kết sự kiện với lệnh đã gửi ở tầng nghiệp vụ. RSocket quản lý stream ID để định tuyến frame, nhưng stream ID không thay thế mã tương quan nghiệp vụ khi cần lưu vết hoặc đối soát sau reconnect.
+`commandId` helps correlate events with sent commands at the business layer. RSocket manages stream IDs to route frames, but stream IDs do not replace business correlation IDs when auditing or reconciling after a reconnect.
 
-### 6.2. Server nhận stream lệnh và trả về stream sự kiện
+### 6.2. Server Receiving a Command Stream and Returning an Event Stream
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -185,13 +185,13 @@ public class DeviceController {
 }
 ```
 
-Phương thức nhận một `Flux<DeviceCommand>` từ client và trả về `Flux<DeviceEvent>` cho client. `concatMap` xử lý lần lượt từng lệnh và giữ thứ tự phát kết quả theo thứ tự lệnh được nhận. Nếu nghiệp vụ cho phép xử lý song song, có thể cân nhắc `flatMap` với giới hạn concurrency; khi đó thứ tự sự kiện trả về có thể khác thứ tự lệnh đầu vào.
+The method receives a `Flux<DeviceCommand>` from the client and returns a `Flux<DeviceEvent>` to the client. `concatMap` processes commands sequentially and preserves result emission order matching command arrival order. If business rules allow parallel processing, `flatMap` with a concurrency limit can be considered; in that case, returned event order may differ from input command order.
 
-Đây là ví dụ tối giản về ánh xạ request-channel. Trong ứng dụng thật, `DeviceService` cần xác thực quyền điều khiển thiết bị, kiểm tra phạm vi giá trị, giới hạn tốc độ, ghi nhận kết quả và xử lý lỗi theo từng lệnh. Không nên để exception từ một lệnh làm mất toàn bộ phiên nếu nghiệp vụ mong muốn tiếp tục xử lý các lệnh sau; khi đó hãy chuyển lỗi nghiệp vụ thành một `DeviceEvent` có trạng thái thất bại hoặc dùng chiến lược xử lý lỗi phù hợp.
+This is a minimal example of mapping request-channel. In a real application, `DeviceService` must authorize device control permissions, validate value ranges, rate-limit, record outcomes, and handle errors per command. An exception from a single command should not tear down the whole session if business logic expects subsequent commands to continue; in that case, convert business errors into a `DeviceEvent` with a failure status or use an appropriate error-handling strategy.
 
-### 6.3. Client gửi lệnh và nhận sự kiện trên cùng tương tác
+### 6.3. Client Sending Commands and Receiving Events in the Same Interaction
 
-Với `RSocketRequester`, client có thể gửi một `Publisher` và nhận nhiều response bằng `retrieveFlux`:
+With `RSocketRequester`, a client can send a `Publisher` and receive multiple responses using `retrieveFlux`:
 
 ```java
 Flux<DeviceCommand> commands = Flux.just(
@@ -212,9 +212,9 @@ events.subscribe(
 );
 ```
 
-Trong ví dụ này, client gửi nhiều lệnh và nhận các sự kiện trả về qua cùng request-channel. `Flux.just` hoàn tất sau ba lệnh nên đây là một phiên hữu hạn. Một giao diện điều khiển liên tục có thể dùng một `Flux` phát lệnh theo thời gian, chẳng hạn từ một nguồn sự kiện người dùng hoặc một `Sinks.Many` được quản lý cẩn thận.
+In this example, the client sends multiple commands and receives returned events over the same request-channel. `Flux.just` completes after three commands, making this a finite session. A continuous control UI can use a `Flux` that emits commands over time, such as from a user event source or a carefully managed `Sinks.Many`.
 
-### 6.4. Ví dụ nguồn lệnh phát theo thời gian
+### 6.4. Example of a Command Source Emitting Over Time
 
 ```java
 Sinks.Many<DeviceCommand> commandSink = Sinks.many()
@@ -231,83 +231,83 @@ Disposable channel = events.subscribe(
     this::handleChannelError
 );
 
-// Khi người dùng thao tác:
+// When the user interacts:
 commandSink.tryEmitNext(
     new DeviceCommand("cmd-103", "SET_LEVEL", 75)
 );
 
-// Khi kết thúc phiên điều khiển:
+// When ending the control session:
 commandSink.tryEmitComplete();
 ```
 
-Đoạn code minh họa nguồn phát lệnh động. Trong ứng dụng thật, cần xử lý kết quả `tryEmitNext`, giới hạn buffer, quyền sở hữu và vòng đời của sink. Khi người dùng rời màn hình hoặc phiên điều khiển hết hạn, hãy hoàn tất/hủy nguồn phát và dispose subscription theo đúng vòng đời. Nếu client hủy subscription, server cần giải phóng các tài nguyên gắn với stream.
+This code illustrates a dynamic command source. In a real application, handle the `tryEmitNext` result, buffer bounds, ownership, and the lifecycle of the sink. When the user leaves the screen or the control session expires, complete/cancel the emitter and dispose of the subscription according to the lifecycle. If the client cancels the subscription, the server must release resources attached to the stream.
 
-## 7. Giao tiếp hai chiều trên TCP và WebSocket
+## 7. Bidirectional Communication Over TCP and WebSocket
 
-RSocket định nghĩa lớp protocol, còn transport chịu trách nhiệm chuyển frame giữa hai phía. Hai transport thường gặp là TCP và WebSocket.
+RSocket defines the protocol layer, while the transport handles moving frames between the two sides. Two common transports are TCP and WebSocket.
 
 ### 7.1. RSocket over TCP
 
-Với RSocket over TCP, client mở một kết nối TCP đến server. Sau khi setup RSocket hoàn tất, các frame RSocket được truyền qua kết nối đó. TCP cung cấp byte stream full-duplex, còn RSocket phân chia byte thành frame và stream logic.
+With RSocket over TCP, the client opens a TCP connection to the server. After RSocket setup completes, RSocket frames are transmitted over that connection. TCP provides a full-duplex byte stream, while RSocket segments bytes into frames and logical streams.
 
-TCP thường phù hợp cho giao tiếp service-to-service hoặc môi trường kiểm soát được mạng và cổng kết nối. Cần cấu hình TLS nếu dữ liệu đi qua mạng không tin cậy, quản lý connection lifecycle, timeout, keepalive và giới hạn tài nguyên.
+TCP is typically well-suited for service-to-service communication or environments where network and ports are controlled. Configure TLS if data travels over untrusted networks, and manage connection lifecycle, timeouts, keepalive, and resource limits.
 
 ### 7.2. RSocket over WebSocket
 
-Với RSocket over WebSocket, ứng dụng thiết lập kết nối WebSocket trước, sau đó trao đổi frame RSocket qua message WebSocket. WebSocket cho phép trình duyệt sử dụng RSocket mà không cần một TCP socket API trực tiếp. URL thường dùng `ws://` trong môi trường phát triển hoặc `wss://` khi có TLS.
+With RSocket over WebSocket, the application establishes a WebSocket connection first, then exchanges RSocket frames over WebSocket messages. WebSocket enables browsers to use RSocket without needing a direct TCP socket API. URLs typically use `ws://` in development or `wss://` with TLS.
 
-WebSocket transport giúp RSocket đi qua nhiều hạ tầng web sẵn có, nhưng reverse proxy, load balancer và gateway phải cho phép WebSocket upgrade và giữ kết nối đủ lâu. Client trình duyệt vẫn cần thư viện RSocket tương thích WebSocket; API WebSocket gốc không tự diễn giải frame RSocket.
+The WebSocket transport lets RSocket traverse existing web infrastructure, but reverse proxies, load balancers, and gateways must allow WebSocket upgrades and keep connections open long enough. Browser clients still require a WebSocket-compatible RSocket library; the native WebSocket API does not interpret RSocket frames on its own.
 
-### 7.3. Transport nào cũng cần quản lý vòng đời
+### 7.3. Both Transports Require Lifecycle Management
 
-Không nên nhầm keepalive của RSocket với heartbeat tự định nghĩa ở tầng nghiệp vụ. Keepalive hỗ trợ phát hiện kết nối không còn hoạt động; ping/pong của WebSocket và cơ chế TCP keepalive thuộc các lớp khác nhau. Một hệ thống có thể cần phối hợp timeout ở client, RSocket, proxy và load balancer để tránh các bên có nhận định khác nhau về trạng thái kết nối.
+Do not confuse RSocket's keepalive with a custom business-layer heartbeat. Keepalive helps detect dead connections; WebSocket ping/pong and TCP keepalive mechanisms belong to different layers. A system may need to coordinate timeouts across the client, RSocket, proxies, and load balancers to avoid differing views on connection state.
 
-Khi kết nối mất, mọi stream đang multiplex trên kết nối đó mất đường truyền. Client cần tạo kết nối mới và quyết định khởi tạo lại những stream nào. Resume là khả năng tùy chọn của RSocket khi implementation và cấu hình hỗ trợ; nó không thay thế thiết kế lưu trạng thái, replay, idempotency và đối soát nghiệp vụ.
+When a connection drops, every stream multiplexed on that connection loses its transport path. The client must establish a new connection and decide which streams to re-initiate. Resume is an optional RSocket capability when supported by the implementation and configuration; it does not replace state persistence, replay, idempotency, and business reconciliation design.
 
-## 8. Quản lý lỗi và kết thúc stream
+## 8. Error Handling and Stream Termination
 
-Giao tiếp hai chiều kéo dài cần quy định rõ khi nào một hướng kết thúc và điều gì xảy ra với hướng còn lại. Các tình huống phổ biến gồm:
+Long-lived bidirectional communication requires defining clearly when one direction ends and what happens to the other direction. Common scenarios include:
 
-| Tình huống | Hành vi cần thiết kế |
+| Scenario | Behavior to Design |
 |---|---|
-| Client hoàn tất việc gửi lệnh | Server có thể tiếp tục phát các sự kiện còn lại rồi hoàn tất response stream. |
-| Client không còn quan tâm kết quả | Client hủy tương tác; server giải phóng subscription, tác vụ và tài nguyên liên quan. |
-| Một lệnh không hợp lệ | Trả lỗi nghiệp vụ gắn với lệnh hoặc kết thúc stream theo hợp đồng đã chọn. |
-| Server không thể tiếp tục xử lý | Phát lỗi cho stream và ghi nhận trạng thái để client quyết định phục hồi. |
-| Transport bị ngắt | Client đánh dấu các stream bị ảnh hưởng, reconnect và đồng bộ lại theo chính sách. |
-| Người dùng rời phiên | Hoàn tất hoặc hủy nguồn phát, dispose subscription và giải phóng tài nguyên. |
+| Client finishes sending commands | Server may continue emitting remaining events and then complete the response stream. |
+| Client is no longer interested in results | Client cancels the interaction; server releases subscriptions, tasks, and associated resources. |
+| One command is invalid | Return a business error tied to the command or terminate the stream according to the chosen contract. |
+| Server cannot continue processing | Emit an error for the stream and record state so the client can decide recovery. |
+| Transport disconnects | Client marks affected streams, reconnects, and resynchronizes per policy. |
+| User leaves the session | Complete or cancel the emitter, dispose of subscriptions, and release resources. |
 
-Hãy phân biệt lỗi nghiệp vụ với lỗi protocol/transport. Một lệnh có tham số sai có thể chỉ cần trả về sự kiện từ chối, trong khi lỗi xác thực hoặc lỗi kết nối có thể cần kết thúc toàn bộ tương tác. Việc ánh xạ lỗi phải nhất quán giữa client và server để tránh retry vô hạn hoặc lặp lại một lệnh đã được thực hiện.
+Distinguish business errors from protocol/transport errors. A command with invalid parameters might only need to return a rejection event, whereas an authentication error or connection error may require terminating the entire interaction. Error mapping must be consistent between client and server to prevent infinite retries or re-executing an already processed command.
 
-Đối với thao tác có tác động không thể lặp tùy ý, hãy dùng command ID hoặc idempotency key và lưu trạng thái xử lý. Sau reconnect, client có thể hỏi trạng thái lệnh cũ trước khi gửi lại. Việc một stream được mở lại không chứng minh lệnh cuối cùng trước khi mất kết nối đã được xử lý hay chưa.
+For operations whose effects cannot be safely repeated arbitrarily, use a command ID or idempotency key and persist processing state. After reconnecting, the client can query the status of the old command before re-sending. The fact that a stream is reopened does not prove whether the last command before disconnection was processed or not.
 
-## 9. Bảo mật và vận hành kết nối hai chiều
+## 9. Security and Operations for Bidirectional Connections
 
-Kết nối tồn tại lâu làm thay đổi cách quản lý tài nguyên và quyền truy cập. Một số nguyên tắc cần áp dụng:
+Long-lived connections change how resources and access control are managed. Several principles should be applied:
 
-1. **Bảo vệ transport:** Dùng TLS cho TCP hoặc WSS cho WebSocket khi truyền qua mạng không tin cậy.
-2. **Xác thực khi thiết lập phiên:** Xác minh danh tính client và kiểm tra thông tin xác thực trong setup/metadata theo cơ chế mà ứng dụng hỗ trợ.
-3. **Ủy quyền theo thao tác:** Kiểm tra quyền trên từng route và từng thiết bị. Một client được phép kết nối không có nghĩa được phép điều khiển mọi thiết bị.
-4. **Giới hạn tài nguyên:** Đặt giới hạn số kết nối, số stream trên kết nối, kích thước payload, số lệnh đang chờ, tốc độ phát và thời gian nhàn rỗi.
-5. **Quan sát theo stream:** Ghi nhận route, stream lifecycle, thời gian xử lý, số payload, lỗi và số lần reconnect. Tránh log token hoặc dữ liệu nhạy cảm.
-6. **Quản lý backpressure:** Chọn buffer có giới hạn và chính sách overflow phù hợp với từng loại dữ liệu.
+1. **Protect the transport:** Use TLS for TCP or WSS for WebSocket when transmitting over untrusted networks.
+2. **Authenticate on session setup:** Verify client identity and validate credentials in setup/metadata using the mechanism the application supports.
+3. **Authorize per operation:** Enforce permissions on each route and each device. A client allowed to connect is not automatically allowed to control every device.
+4. **Limit resources:** Set limits on connection count, streams per connection, payload size, pending commands, emission rate, and idle time.
+5. **Observe per stream:** Record routes, stream lifecycles, processing durations, payload counts, errors, and reconnect counts. Avoid logging tokens or sensitive data.
+6. **Manage backpressure:** Choose bounded buffers and overflow policies suited to each data type.
 
-Trong môi trường có nhiều instance server, cần quyết định kết nối được định tuyến đến instance nào và dữ liệu trạng thái phiên được quản lý ở đâu. Kết nối dài có thể làm giảm tính linh hoạt của load balancing sau khi đã thiết lập. Nếu cần chia sẻ trạng thái hoặc chuyển tiếp sự kiện giữa các instance, hãy dùng cơ chế messaging/broker phù hợp thay vì giả định mọi instance đều nhìn thấy cùng một stream trong bộ nhớ.
+In multi-instance server environments, decide which instance connections route to and where session state is managed. Long-lived connections can reduce load-balancing flexibility once established. If state sharing or event forwarding across instances is needed, use an appropriate messaging/broker mechanism rather than assuming every instance sees the same in-memory stream.
 
-## 10. Kiểm thử giao tiếp hai chiều
+## 10. Testing Bidirectional Communication
 
-Một bài kiểm thử tốt cần xác minh cả hai hướng dữ liệu và vòng đời stream. Với request-channel, tối thiểu hãy kiểm tra:
+A good test suite must verify both data directions and stream lifecycles. For request-channel, at a minimum test:
 
-- Client gửi nhiều lệnh và server nhận đúng thứ tự theo hợp đồng.
-- Server phát nhiều sự kiện và client nhận được khi stream còn hoạt động.
-- Client có thể tiếp tục gửi lệnh trong khi đang nhận sự kiện.
-- Demand được tôn trọng khi bên nhận tiêu thụ chậm.
-- Hủy stream giải phóng tài nguyên và dừng công việc liên quan.
-- Lỗi một lệnh được xử lý theo hợp đồng; lỗi kết nối được phân biệt với lỗi nghiệp vụ.
-- Reconnect không khiến lệnh có tác động bị thực thi trùng ngoài ý muốn.
-- Nhiều stream độc lập trên cùng kết nối không làm lẫn payload hoặc tín hiệu kết thúc.
+- Client sends multiple commands and server receives them in order per the contract.
+- Server emits multiple events and client receives them while the stream is active.
+- Client can continue sending commands while receiving events.
+- Demand is respected when the receiver consumes slowly.
+- Cancelling a stream releases resources and stops associated work.
+- Single-command errors are handled per contract; connection errors are distinguished from business errors.
+- Reconnecting does not cause side-effecting commands to execute twice unintentionally.
+- Multiple independent streams on the same connection do not mix up payloads or termination signals.
 
-Ví dụ kiểm thử đơn vị cho controller có thể dùng Reactor Test để xác minh stream đầu ra:
+A unit test example for the controller can use Reactor Test to verify the output stream:
 
 ```java
 StepVerifier.create(
@@ -321,12 +321,12 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Đây là kiểm thử logic xử lý stream ở controller. Để xác minh protocol và transport, cần thêm integration test với RSocket server/client thực tế, sau đó kiểm tra cả TCP lẫn WebSocket nếu ứng dụng triển khai cả hai. Khi đo hiệu năng, hãy dùng tải hai chiều đại diện: tốc độ lệnh, tốc độ sự kiện, kích thước payload, số stream đồng thời, độ trễ mạng và hành vi khi client tiêu thụ chậm.
+This tests stream-handling logic in the controller. To verify the protocol and transport, add integration tests with a real RSocket server/client, then test both TCP and WebSocket if the application deploys both. When benchmarking performance, use representative bidirectional load: command rate, event rate, payload size, concurrent stream count, network latency, and slow-consumer behavior.
 
-## 11. Khi nào nên dùng request-channel?
+## 11. When to Use Request-Channel?
 
-Request-channel phù hợp khi một phiên nghiệp vụ cần cả luồng dữ liệu client → server và server → client, hai luồng có quan hệ với nhau và cần cùng vòng đời. Ví dụ gồm điều khiển thiết bị, phiên cộng tác, xử lý tác vụ có cập nhật tiến độ, hoặc trao đổi dữ liệu cảm biến với lệnh phản hồi.
+Request-channel is suitable when a business session needs both client → server and server → client data streams, the two streams are related, and they should share a lifecycle. Examples include device control, collaborative sessions, task execution with progress updates, or exchanging sensor data alongside feedback commands.
 
-Nếu client chỉ gửi một lệnh và nhận một kết quả, request-response đơn giản hơn. Nếu server chỉ phát dữ liệu cho client, request-stream thường đủ. Nếu client chỉ gửi một thông điệp và không cần response nghiệp vụ, fire-and-forget có thể phù hợp. Nếu cần nhiều tương tác độc lập cùng lúc, hãy dùng nhiều stream được multiplex trên kết nối và chỉ gom thành request-channel khi hai hướng thực sự thuộc cùng một phiên.
+If the client only sends one command and receives one result, request-response is simpler. If the server only emits data to the client, request-stream is usually sufficient. If the client only sends a message and needs no business response, fire-and-forget may fit. If multiple independent interactions are needed simultaneously, use multiple streams multiplexed over the connection and only combine them into a request-channel when both directions truly belong to the same session.
 
-Khi thiết kế, hãy bắt đầu từ vòng đời nghiệp vụ: ai mở phiên, ai có thể kết thúc, dữ liệu nào được gửi theo từng hướng, cách xử lý khi một bên chậm, và điều gì xảy ra khi kết nối bị mất. Sau đó mới ánh xạ nhu cầu đó sang request-channel, request-stream hoặc các tương tác riêng. Cách tiếp cận này giúp protocol phản ánh đúng nghiệp vụ và làm cho việc kiểm thử, phục hồi cũng như vận hành rõ ràng hơn.
+When designing, start from the business lifecycle: who opens the session, who can end it, what data flows in each direction, how a slow side is handled, and what happens when the connection drops. Only then map those needs to request-channel, request-stream, or separate interactions. This approach keeps the protocol aligned with business semantics and makes testing, recovery, and operations clearer.

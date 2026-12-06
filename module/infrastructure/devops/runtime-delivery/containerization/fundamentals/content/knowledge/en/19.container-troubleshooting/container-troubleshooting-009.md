@@ -1,46 +1,46 @@
-# Lỗi DNS, sai mạng và dùng localhost khi kết nối service khác
+# DNS Failures, Wrong Network, and Using localhost When Connecting to Other Services
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Một ứng dụng trong container thường cần kết nối đến database, cache, message broker hoặc API của một service khác. Lỗi kết nối có thể xuất hiện dưới nhiều dạng: tên service không phân giải được, kết nối bị từ chối, kết nối chờ hết thời gian, ứng dụng gọi nhầm địa chỉ localhost hoặc hai container không nằm trong cùng mạng.
+An application running inside a container often needs to connect to a database, cache, message broker, or another service's API. Connection failures can appear in many forms: a service name failing to resolve, a refused connection, a timed-out connection, an application calling the wrong `localhost` address, or two containers sitting on different networks.
 
-Những lỗi này thường bắt nguồn từ việc nhầm lẫn giữa các phạm vi mạng:
+These failures usually stem from confusing different networking scopes:
 
-- Network namespace của từng container.
-- Mạng bridge hoặc network do người vận hành tạo trong Docker.
-- Mạng và DNS service discovery của Docker Compose.
-- Pod network trong Kubernetes.
-- Địa chỉ loopback của host và địa chỉ loopback bên trong container.
-- Port ứng dụng lắng nghe bên trong container và port được publish ra host.
+- The network namespace of each container.
+- A bridge network or operator-created network in Docker.
+- Docker Compose's networking and DNS service discovery.
+- Pod networking in Kubernetes.
+- The host's loopback address vs. the container's internal loopback address.
+- The port an application listens on inside the container vs. the port published to the host.
 
-Trong Linux, mỗi network namespace có giao diện mạng, route table, socket và loopback riêng. Vì vậy, localhost bên trong container trỏ về chính network namespace đó. Hai container độc lập thường không thể dùng localhost để gọi nhau. Trong Docker, các container cần cùng một user-defined network để dùng DNS theo tên container hoặc network alias. Trong Compose, các service trên cùng project network có thể tìm nhau bằng service name. Trong Kubernetes, các container thuộc cùng Pod chia sẻ network namespace, còn các Pod khác thường giao tiếp qua Pod IP hoặc Service DNS.
+In Linux, each network namespace has its own network interfaces, routing table, sockets, and loopback. Thus, `localhost` inside a container points to that container's own network namespace. Two independent containers normally cannot reach each other via `localhost`. In Docker, containers must share a user-defined network to use DNS by container name or network alias. In Compose, services on the same project network resolve each other by service name. In Kubernetes, containers in the same Pod share a network namespace, whereas separate Pods communicate via Pod IP or Service DNS.
 
-Bài học thuộc chương **Chẩn đoán các lỗi container thường gặp** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Common Container Troubleshooting** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích localhost và loopback trong network namespace.
-- Phân biệt địa chỉ container, địa chỉ host và địa chỉ service.
-- Hiểu Docker bridge network, user-defined network và DNS tích hợp.
-- Dùng service name và network alias để kết nối container.
-- Nhận diện lỗi do hai container không cùng network.
-- Phân biệt container port với host published port.
-- Kiểm tra DNS, route, listener và firewall theo thứ tự.
-- Hiểu Docker Compose service discovery và các network riêng.
-- Phân biệt kết nối giữa container, giữa Pod và từ Pod ra host.
-- Dùng Service DNS, namespace và targetPort trong Kubernetes.
-- Phân biệt NXDOMAIN, connection refused và timeout.
-- Xây dựng quy trình chẩn đoán từ DNS đến TCP và ứng dụng.
+- Explain `localhost` and loopback inside a network namespace.
+- Distinguish container addresses, host addresses, and service addresses.
+- Understand Docker bridge networks, user-defined networks, and embedded DNS.
+- Use service names and network aliases to connect containers.
+- Identify errors caused by two containers not sharing a network.
+- Distinguish container ports from host-published ports.
+- Check DNS, routes, listeners, and firewalls in order.
+- Understand Docker Compose service discovery and isolated networks.
+- Distinguish connections between containers, between Pods, and from Pods to the host.
+- Use Service DNS, namespaces, and `targetPort` in Kubernetes.
+- Distinguish `NXDOMAIN`, `connection refused`, and timeouts.
+- Build a diagnostic workflow from DNS down to TCP and the application.
 
-## localhost luôn thuộc về network namespace hiện tại
+## `localhost` Always Belongs to the Current Network Namespace
 
-### Loopback là gì?
+### What Is Loopback?
 
-Địa chỉ loopback thường là 127.0.0.1 cho IPv4 và ::1 cho IPv6. Tên localhost thường được ánh xạ đến các địa chỉ này trong file hosts hoặc cơ chế phân giải tên của hệ điều hành.
+Loopback addresses are typically `127.0.0.1` for IPv4 and `::1` for IPv6. The name `localhost` is typically mapped to these addresses in the hosts file or OS name resolution mechanism.
 
-Loopback cho phép một tiến trình kết nối đến một socket đang lắng nghe trong cùng network namespace mà không cần đi qua giao diện mạng vật lý. Mỗi network namespace có loopback interface riêng.
+Loopback allows a process to connect to a socket listening inside the same network namespace without traversing a physical network interface. Each network namespace has its own loopback interface.
 
-Khi chạy một container thông thường, runtime tạo hoặc tham gia một network namespace riêng. Vì vậy:
+When running a standard container, the runtime creates or joins an isolated network namespace. Therefore:
 
     Container A:
       localhost -> network namespace A
@@ -48,11 +48,11 @@ Khi chạy một container thông thường, runtime tạo hoặc tham gia một
     Container B:
       localhost -> network namespace B
 
-Nếu ứng dụng trong Container A gọi localhost:5432, nó đang tìm một tiến trình lắng nghe port 5432 trong chính Container A. Nó không tự động tìm PostgreSQL ở Container B.
+If an app in Container A calls `localhost:5432`, it looks for a process listening on port `5432` inside Container A itself. It does not automatically reach PostgreSQL in Container B.
 
-Đây là nguyên nhân phổ biến khiến cấu hình database host là localhost hoạt động khi ứng dụng chạy trực tiếp trên máy developer nhưng thất bại sau khi ứng dụng được đưa vào container riêng.
+This is a common reason why a `localhost` database host setting works when the app runs directly on a developer's machine yet fails once containerized separately.
 
-### Sơ đồ phạm vi loopback
+### Loopback Scope Diagram
 
     Host network namespace
       127.0.0.1
@@ -66,46 +66,46 @@ Nếu ứng dụng trong Container A gọi localhost:5432, nó đang tìm một 
     127.0.0.1            127.0.0.1
     app:8080             db:5432
 
-Loopback của A và B là hai phạm vi độc lập. Kết nối A đến B cần địa chỉ có thể định tuyến trong mạng chung hoặc một endpoint được publish/forward phù hợp.
+Loopback in A and loopback in B are independent scopes. Connecting A to B requires a routable address on a shared network or a properly published/forwarded endpoint.
 
-### Khi nào localhost có thể dùng được?
+### When Can `localhost` Be Used?
 
-Có một số trường hợp localhost là đúng:
+There are specific situations where `localhost` is valid:
 
-- Ứng dụng kết nối đến sidecar hoặc proxy trong cùng container.
-- Hai tiến trình chạy trong cùng container và cùng network namespace.
-- Hai container thuộc cùng một Pod Kubernetes vì các container trong Pod chia sẻ network namespace.
-- Container dùng host network, nên network namespace của container gắn với namespace mạng host; khi đó localhost có thể trỏ đến host loopback. Cấu hình này làm giảm mức cô lập mạng và cần được lựa chọn có chủ đích.
+- An app connecting to a sidecar or proxy inside the same container.
+- Two processes running inside the same container and sharing its network namespace.
+- Two containers in the same Kubernetes Pod, since containers in a Pod share a network namespace.
+- A container using host networking, where its network namespace is bound to the host's network namespace; `localhost` then points to host loopback. This reduces network isolation and must be chosen intentionally.
 
-Không được suy rộng trường hợp Kubernetes Pod sang Docker Compose. Hai service Compose thường là hai container với network namespace riêng, kể cả khi chúng được định nghĩa trong cùng một file Compose.
+Never generalize Kubernetes Pod behavior to Docker Compose. Two Compose services are normally separate containers with distinct network namespaces, even when defined in the same Compose file.
 
-### Kiểm tra địa chỉ loopback
+### Checking Loopback Addresses
 
-Trong container:
+Inside a container:
 
     ip addr show lo
     ip route
     cat /etc/hosts
 
-Có thể kiểm tra socket đang lắng nghe:
+Inspect listening sockets:
 
     ss -lntp
 
-Nếu image không có ip hoặc ss, dùng một image chẩn đoán phù hợp hoặc kiểm tra từ host/runtime. Không cài thêm công cụ vào image production chỉ để chạy thử một lần nếu có thể dùng ephemeral debug container hoặc container toolbox riêng.
+If the image lacks `ip` or `ss`, use an appropriate diagnostic image or inspect from the host/runtime. Avoid installing tools into production images for one-off tests when an ephemeral debug container or toolbox container suffices.
 
-## Docker network và phạm vi DNS
+## Docker Networks and DNS Scope
 
-### Default bridge và user-defined bridge
+### Default Bridge vs. User-Defined Bridge
 
-Docker Engine thường có network bridge mặc định tên bridge. Container gắn vào default bridge có thể giao tiếp qua địa chỉ IP nếu firewall và cấu hình cho phép. Tuy nhiên, cơ chế phân giải tên container tự động không giống user-defined bridge; liên kết tên trên default bridge có thể cần legacy link hoặc cấu hình khác.
+Docker Engine typically provides a default bridge network named `bridge`. Containers attached to the default bridge can communicate over IP addresses if firewalls and configuration permit. However, automatic container name resolution differs from user-defined bridges; name linking on the default bridge may require legacy links or extra configuration.
 
-User-defined bridge network cung cấp DNS tích hợp để container trên cùng network có thể tìm nhau bằng tên container hoặc network alias.
+User-defined bridge networks provide embedded DNS so containers on the same network can look each other up by container name or network alias.
 
-Tạo một mạng riêng:
+Create a dedicated network:
 
     docker network create app-net
 
-Chạy database:
+Run the database:
 
     docker run -d \
       --name db \
@@ -113,50 +113,50 @@ Chạy database:
       -e POSTGRES_PASSWORD=lab-password \
       postgres:16
 
-Chạy một container khác cùng mạng:
+Run another container on the same network:
 
     docker run --rm \
       --network app-net \
       postgres:16 \
       pg_isready -h db -p 5432
 
-Tên db được Docker DNS phân giải trong phạm vi network app-net. Container chỉ tham gia app-net mới sử dụng được tên này qua DNS tích hợp.
+The name `db` is resolved by Docker DNS within `app-net`. Only containers joined to `app-net` can resolve this name via embedded DNS.
 
-### Kiểm tra network membership
+### Checking Network Membership
 
-Liệt kê mạng:
+List networks:
 
     docker network ls
 
-Xem chi tiết:
+Inspect details:
 
     docker network inspect app-net
 
-Trong output, kiểm tra Containers để biết container nào đang tham gia, IPAddress được gán và các network options.
+In the output, inspect `Containers` to see which containers are attached, assigned `IPAddress` values, and network options.
 
-Xem network của một container:
+Inspect a specific container's networks:
 
     docker inspect --format '{{json .NetworkSettings.Networks}}' api
 
-Nếu API và database không cùng network, DNS alias của database có thể không phân giải từ API. Nếu một container gắn nhiều network, nó có thể nhìn thấy các service khác nhau theo từng mạng.
+If the API and database are not on the same network, the database's DNS alias will not resolve from the API. If a container attaches to multiple networks, it sees different services per network.
 
-### Kết nối hoặc ngắt kết nối container khỏi network
+### Connecting or Disconnecting a Container from a Network
 
-Kết nối container đang tồn tại:
+Attach an existing container:
 
     docker network connect app-net api
 
-Ngắt kết nối:
+Detach it:
 
     docker network disconnect app-net api
 
-Thay đổi membership có thể làm thay đổi khả năng phân giải tên và đường đi mạng. Khi chẩn đoán, hãy kiểm tra network thực tế thay vì chỉ nhìn file cấu hình dự kiến.
+Changing membership changes name resolution and network paths. When diagnosing, inspect actual live networks rather than assuming from intended config files.
 
-Không nên kết nối mọi container vào một mạng dùng chung nếu không cần. Chia mạng theo trust boundary giúp giảm khả năng một service không liên quan truy cập các endpoint nội bộ khác.
+Avoid placing every container onto a single shared network unnecessarily. Segmenting networks along trust boundaries limits unrelated services from reaching internal endpoints.
 
-### Network alias
+### Network Aliases
 
-Một container có thể có alias trong phạm vi network:
+A container can hold an alias within a network:
 
     docker run -d \
       --name postgres-primary \
@@ -164,17 +164,17 @@ Một container có thể có alias trong phạm vi network:
       --network-alias=db \
       postgres:16
 
-Service khác có thể gọi db nếu cùng app-net. Alias hữu ích khi tên container thay đổi hoặc cần một tên ổn định cho service.
+Other services on `app-net` can reach it as `db`. Aliases help when container names vary or services need a stable name.
 
-Nếu nhiều container cùng đăng ký một alias, DNS có thể trả về nhiều địa chỉ hoặc hành vi phân phối phụ thuộc runtime. Không dùng alias trùng nhau nếu không chủ động thiết kế nhiều replica và cơ chế load balancing.
+If multiple containers register the same alias, DNS may return multiple addresses or distribute responses depending on runtime behavior. Avoid duplicate aliases unless intentionally designing multi-replica load balancing.
 
-## Docker Compose service discovery
+## Docker Compose Service Discovery
 
-### Service name là hostname trong network Compose
+### Service Name Is the Hostname Inside Compose Networks
 
-Compose thường tạo một network mặc định cho project. Các service được nối vào network đó có thể tìm nhau bằng service name.
+Compose normally creates a default network per project. Services attached to that network resolve each other by service name.
 
-Ví dụ:
+Example:
 
     services:
       api:
@@ -190,17 +190,17 @@ Ví dụ:
         environment:
           POSTGRES_PASSWORD: lab-password
 
-Trong ví dụ, api kết nối database bằng hostname db và port 5432. Không dùng localhost:5432 vì database chạy trong container khác.
+Here, `api` connects to the database via hostname `db` and port `5432`. Do not use `localhost:5432`, because the database runs in a separate container.
 
-Compose có thể tạo network tên theo project, thường có hậu tố _default. Tên thực tế phụ thuộc project name và cấu hình network. DNS service discovery hoạt động giữa các service cùng network.
+Compose creates a project-scoped network, typically suffixed with `_default`. Exact naming depends on project name and network config. DNS service discovery operates across services on the same network.
 
-### Service name khác container name và project name
+### Service Name Differs from Container Name and Project Name
 
-Service name là khóa trong phần services của Compose. Container name có thể được tạo tự động theo project/service/index hoặc được cố định bằng container_name. Project name dùng để nhóm tài nguyên Compose.
+A service name is the key under `services` in Compose. A container name may be auto-generated from project/service/index or pinned via `container_name`. Project name groups Compose resources.
 
-Trong giao tiếp service-to-service, ưu tiên dùng service name hoặc network alias thay vì hard-code container IP. IP container có thể thay đổi khi service được recreate hoặc scale.
+For service-to-service communication, prefer service names or network aliases rather than hardcoding container IPs. Container IPs change when services are recreated or scaled.
 
-Ví dụ:
+Example:
 
     services:
       api:
@@ -223,17 +223,17 @@ Ví dụ:
       frontend:
       backend:
 
-api có thể tìm db qua backend, còn proxy không tham gia backend nên không thể dùng DNS/network đó để gọi db trực tiếp. Cách chia này thể hiện ranh giới truy cập theo chức năng.
+`api` reaches `db` over `backend`, while `proxy` is not joined to `backend` and cannot resolve or reach `db` directly. This segmentation enforces functional access boundaries.
 
-### Compose nhiều project hoặc external network
+### Multiple Compose Projects or External Networks
 
-Mỗi Compose project thường có network mặc định riêng. Hai project khác nhau sẽ không tự động phân giải service name của nhau chỉ vì chúng chạy trên cùng Docker host.
+Each Compose project normally gets its own default network. Two separate projects do not automatically resolve each other's service names merely because they run on the same Docker host.
 
-Nếu cần giao tiếp giữa các project, tạo một external network có tên ổn định:
+To communicate across projects, create an external network with a stable name:
 
     docker network create shared-services
 
-Trong project A:
+In project A:
 
     networks:
       shared-services:
@@ -246,15 +246,15 @@ Trong project A:
         networks:
           - shared-services
 
-Trong project B, khai báo cùng external network và gắn service database vào đó. Khi hai container thực sự tham gia cùng mạng, alias/service name được đăng ký trong phạm vi mạng có thể được phân giải.
+In project B, declare the same external network and attach the database service to it. Once both containers join the shared network, aliases/service names registered on that network resolve.
 
-Không dùng tên network nội bộ do Compose tự sinh như một API ổn định giữa project nếu chưa cấu hình external network rõ ràng.
+Never treat Compose's auto-generated internal network names as stable cross-project APIs without explicitly configuring an external network.
 
-### depends_on không đảm bảo database đã sẵn sàng
+### `depends_on` Does Not Guarantee Database Readiness
 
-depends_on có thể kiểm soát thứ tự tạo/khởi động service theo cấu hình Compose, nhưng dạng cơ bản không đảm bảo database đã sẵn sàng nhận kết nối.
+Basic `depends_on` controls creation/startup order in Compose, yet does not guarantee the database is ready for connections.
 
-Ứng dụng cần retry kết nối có backoff, hoặc Compose có thể dùng healthcheck và điều kiện service_healthy khi phù hợp:
+Applications need bounded connection retries with backoff, or Compose can use `healthcheck` with `service_healthy` where appropriate:
 
     services:
       db:
@@ -271,19 +271,19 @@ depends_on có thể kiểm soát thứ tự tạo/khởi động service theo c
           db:
             condition: service_healthy
 
-Healthcheck phải phản ánh readiness thực tế. Ngay cả khi db đã healthy lúc api khởi động, kết nối vẫn có thể bị gián đoạn sau đó; ứng dụng vẫn cần khả năng reconnect.
+Health checks must reflect real readiness. Even if `db` is healthy when `api` starts, connections can drop later; applications still need reconnect handling.
 
-## Phân biệt container port và host published port
+## Distinguishing Container Ports from Host-Published Ports
 
-### Container-to-container dùng port bên trong service
+### Container-to-Container Uses the Internal Service Port
 
-Giả sử database lắng nghe TCP port 5432 trong container. API cùng network có thể kết nối:
+Suppose the database listens on TCP port `5432` inside its container. An API on the same network connects to:
 
     db:5432
 
-Không cần publish port database ra host để API trong cùng network truy cập được.
+You do not need to publish the database port to the host for an API on the same network to reach it.
 
-Trong Docker Compose:
+In Docker Compose:
 
     services:
       api:
@@ -297,126 +297,126 @@ Trong Docker Compose:
         ports:
           - "15432:5432"
 
-Ở đây:
-- 5432 là port bên trong container database.
-- 15432 là port trên host.
-- API trong cùng network gọi db:5432.
-- Công cụ chạy trên host có thể gọi localhost:15432 nếu port được bind vào loopback host.
+Here:
+- `5432` is the port inside the database container.
+- `15432` is the port on the host.
+- `api` on the same network calls `db:5432`.
+- Tools running on the host call `localhost:15432` if bound to host loopback.
 
-Không cấu hình API gọi db:15432 trừ khi API thật sự đi qua host port mapping.
+Never configure `api` to call `db:15432` unless traffic genuinely routes through the host port mapping.
 
-### ports và expose khác nhau
+### `ports` and `expose` Are Different
 
-Trong Compose:
+In Compose:
 
     ports:
       - "127.0.0.1:8080:80"
 
-publish port 80 của container lên port 8080 trên loopback host. Binding vào 127.0.0.1 giới hạn truy cập qua host loopback theo cách triển khai Docker.
+publishes container port `80` to port `8080` on host loopback. Binding to `127.0.0.1` restricts access via host loopback according to Docker's implementation.
 
-Thuộc tính expose ghi nhận hoặc tài liệu hóa port mà service cung cấp cho các service khác; nó không tạo host port mapping. Trên cùng network, container có thể kết nối tới port ứng dụng lắng nghe mà không cần khai báo expose.
+`expose` records or documents ports a service offers to peer services; it creates no host port mapping. On the same network, containers can reach listening ports even without `expose`.
 
-### Ứng dụng phải bind đúng interface
+### Applications Must Bind the Right Interface
 
-Một ứng dụng bên trong container nếu chỉ bind vào 127.0.0.1:8080 thì chỉ nhận kết nối đến loopback trong chính container. Kết nối từ container khác qua địa chỉ container hoặc service DNS sẽ không đến được listener đó.
+An application inside a container binding only to `127.0.0.1:8080` accepts connections exclusively from loopback inside that container. Connections from peer containers over container IP or service DNS will never reach that listener.
 
-Để nhận kết nối từ interface mạng container, ứng dụng thường cần bind vào 0.0.0.0 cho IPv4 hoặc địa chỉ phù hợp cho IPv6:
+To accept traffic on the container's network interface, apps usually bind `0.0.0.0` for IPv4 or an appropriate IPv6 address:
 
     server.listen(8080, "0.0.0.0")
 
-Trong một số framework, bind mặc định có thể là localhost. Hãy kiểm tra cấu hình host/listen address và socket thực tế:
+In some frameworks, the default bind address is `localhost`. Check listen config and actual sockets:
 
     ss -lntp
 
-Nếu output chỉ có 127.0.0.1:8080, service có thể không nhận kết nối từ container khác. Nếu lắng nghe 0.0.0.0:8080, nó nhận kết nối trên mọi IPv4 interface của network namespace, tùy firewall và policy.
+If output shows only `127.0.0.1:8080`, peer containers cannot connect. Listening on `0.0.0.0:8080` accepts connections across all IPv4 interfaces in the network namespace, subject to firewalls and policies.
 
-## Kết nối từ container đến host
+## Connecting from Container to Host
 
-### Host loopback không phải container loopback
+### Host Loopback Is Not Container Loopback
 
-Từ bên trong container, localhost là container. Nếu cần gọi một service đang chạy trên host, localhost thường không đúng.
+From inside a container, `localhost` is the container itself. Calling a service running on the host via `localhost` is usually wrong.
 
-Trên Docker Desktop, tên host.docker.internal thường được cung cấp để container kết nối tới host. Trên Docker Engine Linux, khả năng phân giải tên này phụ thuộc phiên bản/cấu hình; có thể khai báo host-gateway:
+On Docker Desktop, `host.docker.internal` is commonly provided so containers can reach the host. On Linux Docker Engine, availability depends on version/config; you can declare `host-gateway`:
 
     docker run --add-host=host.docker.internal:host-gateway ...
 
-Sau đó container có thể dùng host.docker.internal cùng port mà service host đang lắng nghe trên interface có thể truy cập từ container.
+The container can then reach `host.docker.internal` on the port where the host service listens on an interface reachable from the container.
 
-Service host chỉ bind vào 127.0.0.1 trên host có thể không nhận kết nối từ địa chỉ gateway của container. Cần kiểm tra listener và firewall, đồng thời chỉ mở interface cần thiết.
+A host service bound strictly to `127.0.0.1` on the host may not accept connections arriving from the container gateway address. Verify listeners and firewalls, opening only necessary interfaces.
 
-### Container dùng host network
+### Containers Using Host Networking
 
-Với host networking trên Linux, container chia sẻ network namespace của host. Khi đó localhost trong container chính là loopback của host và container không có network namespace độc lập theo cách bridge thông thường.
+With host networking on Linux, the container shares the host's network namespace. `localhost` inside the container then equals host loopback, and the container has no separate bridge-style network namespace.
 
-Host network làm thay đổi mô hình cô lập, port binding và cách publish port. Không bật host network chỉ để né lỗi DNS hoặc localhost khi chưa hiểu tác động bảo mật và xung đột port.
+Host networking changes isolation, port binding, and port publishing semantics. Never enable host networking just to dodge DNS or `localhost` issues without evaluating security impacts and port conflicts.
 
-## DNS bên trong container hoạt động ra sao?
+## How Does DNS Inside Containers Work?
 
-### Docker embedded DNS
+### Docker Embedded DNS
 
-Trên user-defined network, Docker thường cung cấp embedded DNS resolver trong container, thường thấy ở địa chỉ 127.0.0.11 trong /etc/resolv.conf. Resolver này xử lý tên container và alias trong network, đồng thời chuyển tiếp truy vấn bên ngoài theo cấu hình DNS của Docker/host.
+On user-defined networks, Docker typically provides an embedded DNS resolver inside the container, commonly visible as `127.0.0.11` in `/etc/resolv.conf`. This resolver handles container names and network aliases while forwarding external queries per Docker/host DNS configuration.
 
-Kiểm tra:
+Check:
 
     cat /etc/resolv.conf
     cat /etc/hosts
 
-Địa chỉ 127.0.0.11 là resolver đặc biệt trong network namespace của container Docker. Không thay thế nó bằng DNS công cộng tùy tiện nếu container cần phân giải service name nội bộ.
+`127.0.0.11` is Docker's special container-namespace resolver. Do not overwrite it arbitrarily with a public DNS server if the container needs internal service-name resolution.
 
-### DNS search domain và tên đầy đủ
+### DNS Search Domains and Fully Qualified Names
 
-Trong Docker network, service name hoặc network alias thường đủ để tìm service cùng mạng. Trong Kubernetes, DNS có search domains cho namespace và cluster domain, cho phép dùng tên ngắn như db trong cùng namespace.
+On Docker networks, a service name or network alias normally suffices within the network. In Kubernetes, DNS configures search domains for namespaces and cluster domains, allowing short names like `db` inside the same namespace.
 
-Một hostname đầy đủ của Kubernetes Service thường có dạng:
+A full Kubernetes Service hostname usually takes the form:
 
     service-name.namespace.svc.cluster.local
 
-Tên cluster domain có thể được cấu hình khác, vì vậy cluster.local là mặc định phổ biến chứ không phải hằng số bắt buộc.
+Cluster domain names are configurable, so `cluster.local` is a common default rather than a hardcoded constant.
 
-### NXDOMAIN, SERVFAIL và lỗi phân giải
+### `NXDOMAIN`, `SERVFAIL`, and Resolution Errors
 
-Các dạng lỗi DNS thường gặp:
+Common DNS error modes:
 
-- NXDOMAIN: resolver trả lời tên không tồn tại trong vùng DNS mà nó truy vấn.
-- SERVFAIL: resolver không thể hoàn tất truy vấn, có thể do upstream DNS hoặc cấu hình.
-- Timeout: client không nhận phản hồi trong thời gian chờ.
-- Kết quả IP sai: tên phân giải được nhưng trả về endpoint không mong muốn hoặc record cũ.
+- `NXDOMAIN`: the resolver responds that the name does not exist in the queried DNS zone.
+- `SERVFAIL`: the resolver failed to complete the query, often due to upstream DNS or config errors.
+- Timeout: the client received no reply within its wait window.
+- Wrong IP returned: the name resolves, yet returns an unexpected endpoint or stale record.
 
-Không phải mọi lỗi kết nối đều là DNS. Nếu hostname phân giải thành IP nhưng TCP connection bị refused hoặc timeout, cần chuyển sang kiểm tra listener, route, firewall và port.
+Not all connection errors are DNS errors. If a hostname resolves to an IP yet TCP fails with refused or timeout, pivot to inspecting listeners, routes, firewalls, and ports.
 
-### Công cụ kiểm tra DNS
+### DNS Diagnostic Tools
 
-Nếu image có sẵn:
+If available in the image:
 
     getent hosts db
     nslookup db
     dig db
 
-getent sử dụng cơ chế phân giải tên của hệ điều hành, gần với cách nhiều ứng dụng gọi resolver. nslookup và dig giúp quan sát câu trả lời DNS cụ thể.
+`getent` uses the OS name-resolution pipeline (libc/NSS), closely matching how applications resolve names. `nslookup` and `dig` reveal specific DNS responses.
 
-Image tối giản có thể không cài các công cụ này. Có thể chạy container chẩn đoán cùng network:
+Minimal images may omit these tools. Run a diagnostic container on the same network:
 
     docker run --rm -it \
       --network app-net \
       nicolaka/netshoot \
       sh
 
-Trong container chẩn đoán:
+Inside the diagnostic container:
 
     getent hosts db
     dig db
     cat /etc/resolv.conf
     ip route
 
-Chọn image chẩn đoán từ nguồn tin cậy và chỉ dùng trong môi trường được phép. Không cần thêm toolbox vào image ứng dụng production.
+Select diagnostic images from trusted sources and only in authorized environments. Never bundle toolboxes into production app images.
 
-## Kubernetes: Pod network và Service DNS
+## Kubernetes: Pod Network and Service DNS
 
-### Các container trong cùng Pod chia sẻ network namespace
+### Containers in the Same Pod Share a Network Namespace
 
-Kubernetes cấp một network namespace cho Pod. Các container trong cùng Pod chia sẻ IP và port space của Pod, nên có thể giao tiếp qua localhost.
+Kubernetes assigns one network namespace per Pod. Containers in the same Pod share the Pod IP and port space, allowing them to communicate over `localhost`.
 
-Ví dụ:
+Example:
 
     Pod api
       shared network namespace
@@ -426,15 +426,15 @@ Ví dụ:
           |
           +-- sidecar proxy :15000
 
-App có thể gọi sidecar qua localhost:15000 nếu hai container cùng Pod và sidecar lắng nghe trên port đó.
+The app can call the sidecar at `localhost:15000` when both are in the same Pod and the sidecar listens on that port.
 
-Nếu hai container trong hai Pod khác nhau, localhost không thể kết nối qua lại. Chúng cần Pod IP hoặc Service DNS.
+Containers in two different Pods cannot connect over `localhost`; they must use Pod IPs or Service DNS.
 
-### Service cung cấp tên ổn định
+### Services Provide Stable Names
 
-Pod IP có thể thay đổi khi Pod được tạo lại. Kubernetes Service cung cấp địa chỉ ổn định và DNS name cho một nhóm endpoint.
+Pod IPs change when Pods are recreated. A Kubernetes Service provides a stable address and DNS name across backend endpoints.
 
-Ví dụ Service:
+Example Service:
 
     apiVersion: v1
     kind: Service
@@ -449,116 +449,116 @@ Ví dụ Service:
           port: 5432
           targetPort: 5432
 
-Pod trong namespace production có thể kết nối:
+Pods in namespace `production` connect using:
 
     database:5432
 
-Pod ở namespace khác có thể dùng:
+Pods in another namespace use:
 
     database.production:5432
 
-Tên đầy đủ thường là:
+The full name is typically:
 
     database.production.svc.cluster.local
 
-Service DNS trỏ tới ClusterIP của Service (với ClusterIP service thông thường). Data plane của cluster chuyển tiếp kết nối tới một endpoint phù hợp.
+Service DNS resolves to the Service's `ClusterIP` (for standard ClusterIP services). The cluster data plane forwards traffic to a healthy backend endpoint.
 
-### Kiểm tra EndpointSlice
+### Checking `EndpointSlice`
 
-Nếu DNS phân giải Service nhưng không kết nối được, kiểm tra Service có endpoint:
+If DNS resolves the Service yet connections fail, confirm the Service has endpoints:
 
     kubectl get svc database -n production
     kubectl get endpointslice -n production \
       -l kubernetes.io/service-name=database
 
-EndpointSlice rỗng có thể do selector không khớp Pod labels, Pod chưa Ready hoặc controller chưa cập nhật endpoint.
+An empty `EndpointSlice` can mean the selector mismatches Pod labels, Pods are not `Ready`, or the controller has not updated endpoints yet.
 
-Kiểm tra:
+Check:
 
     kubectl get pods -n production --show-labels
     kubectl describe svc database -n production
 
-Đừng kết luận DNS hỏng nếu Service không có backend endpoint. Tên vẫn có thể phân giải đúng ClusterIP nhưng không có Pod nào nhận traffic.
+Do not blame DNS if the Service has no backend endpoints. The name can resolve properly to a `ClusterIP` while zero Pods receive traffic.
 
-### Port và targetPort trong Kubernetes
+### `port` vs. `targetPort` in Kubernetes
 
-Trong Service:
-- port là port mà client dùng để truy cập Service.
-- targetPort là port trên Pod/container endpoint.
-- nodePort, nếu có, mở port trên node để truy cập Service theo kiểu NodePort.
+In a Service:
+- `port` is the port clients use to reach the Service.
+- `targetPort` is the port on the backend Pod/container.
+- `nodePort`, if configured, exposes the Service on nodes as a `NodePort`.
 
-Ví dụ:
+Example:
 
     ports:
       - port: 80
         targetPort: 8080
 
-Client gọi database/api service qua port 80; backend Pod phải lắng nghe port 8080. Nếu targetPort sai, DNS vẫn phân giải nhưng kết nối có thể bị refused hoặc timeout.
+Clients call the Service on port `80`; backend Pods must listen on port `8080`. If `targetPort` is wrong, DNS still resolves while connections fail with refused or timeout.
 
-### NetworkPolicy
+### `NetworkPolicy`
 
-Nếu DNS thành công nhưng kết nối bị timeout, NetworkPolicy có thể chặn ingress hoặc egress. Kiểm tra policy trong namespace:
+If DNS succeeds yet connections time out, a `NetworkPolicy` may be blocking ingress or egress. Inspect policies in the namespace:
 
     kubectl get networkpolicy -A
     kubectl describe networkpolicy POLICY_NAME -n production
 
-NetworkPolicy enforcement phụ thuộc CNI plugin. Một số cluster không enforce NetworkPolicy nếu CNI không hỗ trợ hoặc chưa bật tính năng đó.
+`NetworkPolicy` enforcement depends on the CNI plugin. Some clusters do not enforce `NetworkPolicy` if the CNI lacks support or has it disabled.
 
-Chính sách có thể chặn:
-- Egress từ Pod client tới Pod/Service đích.
-- Ingress vào Pod backend.
-- Truy cập DNS resolver nếu egress UDP/TCP port 53 không được cho phép.
+Policies can block:
+- Egress from the client Pod to target Pods/Services.
+- Ingress into backend Pods.
+- DNS resolver traffic if UDP/TCP port `53` egress is omitted.
 
-Nếu policy default-deny egress, cần cho phép DNS và destination traffic theo yêu cầu. Không mở toàn bộ egress để xử lý tạm nếu có thể viết rule hẹp hơn.
+With default-deny egress policies, explicitly allow DNS and target traffic as needed. Never open all egress temporarily when narrower rules work.
 
-## Phân loại lỗi theo triệu chứng
+## Classifying Errors by Symptom
 
-| Triệu chứng | Khả năng cần kiểm tra đầu tiên | Lệnh hoặc bằng chứng |
+| Symptom | Check First | Command or Evidence |
 |---|---|---|
-| Could not resolve host / NXDOMAIN | DNS name, network membership, search domain | getent, nslookup, dig, resolv.conf |
-| Connection refused | Không có listener, bind sai interface, port sai | ss -lntp, curl/nc, inspect |
-| Connection timed out | Route, firewall, NetworkPolicy, endpoint hoặc backend không phản hồi | ip route, network inspect, NetworkPolicy |
-| Kết nối được IP nhưng không được hostname | DNS resolver, alias, namespace/search path | getent hosts, dig |
-| Host gọi được service nhưng container không gọi được | Container route, DNS, network membership, bind host interface | ip route, host gateway, firewall |
-| Container gọi localhost thành công nhưng service khác không gọi được | Ứng dụng chỉ bind loopback | ss -lntp, cấu hình listen address |
-| Compose service gọi nhau không được | Service không cùng network, dùng sai tên/port | docker compose config, network inspect |
-| Kubernetes Service DNS có IP nhưng không có traffic | EndpointSlice, selector, targetPort, policy | kubectl get svc/endpointslice |
-| Chỉ một node hoặc một Pod gặp lỗi | Node-specific DNS, CNI, route, local firewall | Pod/node events, agent metrics |
+| Could not resolve host / `NXDOMAIN` | DNS name, network membership, search domain | `getent`, `nslookup`, `dig`, `resolv.conf` |
+| Connection refused | No listener, wrong bind interface, wrong port | `ss -lntp`, `curl`/`nc`, `inspect` |
+| Connection timed out | Route, firewall, `NetworkPolicy`, dead endpoint | `ip route`, `network inspect`, `NetworkPolicy` |
+| IP connects, hostname fails | DNS resolver, alias, namespace/search path | `getent hosts`, `dig` |
+| Host reaches service, container fails | Container route, DNS, membership, host interface bind | `ip route`, host gateway, firewall |
+| Container calls `localhost` fine, peer fails | App binds loopback only | `ss -lntp`, listen address config |
+| Compose services cannot reach each other | Different networks, wrong name/port | `docker compose config`, `network inspect` |
+| Kubernetes Service DNS has IP, no traffic | `EndpointSlice`, selector, `targetPort`, policy | `kubectl get svc`/`endpointslice` |
+| Only one node or Pod fails | Node-specific DNS, CNI, route, local firewall | Pod/node events, agent metrics |
 
-### Connection refused khác timeout
+### `Connection refused` Differs from `Timeout`
 
-Connection refused thường có nghĩa kết nối TCP đã đến đích nhưng không có listener chấp nhận trên địa chỉ/port đó hoặc có thiết bị chủ động từ chối. Nguyên nhân thường là sai port, app chưa start hoặc chỉ bind 127.0.0.1.
+`Connection refused` usually means TCP packets reached the destination yet no listener accepted on that address/port (or an active reject occurred). Causes are usually wrong port, unstarted app, or `127.0.0.1` binding.
 
-Timeout có thể xảy ra khi gói tin bị drop, route không đúng, firewall/NetworkPolicy chặn, endpoint không phản hồi hoặc network path gặp sự cố.
+`Timeout` happens when packets are dropped, routes are wrong, firewalls/`NetworkPolicy` block traffic, endpoints hang, or the network path breaks.
 
-NXDOMAIN là lỗi phân giải tên. Nếu dùng IP trực tiếp mà kết nối vẫn timeout, DNS không phải nguyên nhân duy nhất.
+`NXDOMAIN` is a name-resolution failure. If connecting directly by IP still times out, DNS is not the sole cause.
 
-## Quy trình chẩn đoán từ DNS đến ứng dụng
+## Diagnostic Workflow from DNS to Application
 
-Không nên đổi DNS server hoặc mở toàn bộ port ngay khi thấy lỗi. Thực hiện theo các bước có thứ tự để xác định lớp nào gây lỗi.
+Do not change DNS servers or open all ports immediately upon seeing an error. Step through layers in order to isolate the failing component.
 
-### Bước 1: Xác định vị trí client và server
+### Step 1: Identify Client and Server Locations
 
-Ghi rõ:
-- Client chạy trên host, container, Pod hay cùng Pod với server.
-- Server là host process, container, Pod hay Service.
-- Hai bên thuộc network nào và namespace nào.
-- Hostname, port và protocol dự kiến.
-- Lỗi xảy ra từ môi trường nào và bắt đầu khi nào.
+Record:
+- Whether the client runs on the host, a container, a Pod, or the same Pod as the server.
+- Whether the server is a host process, container, Pod, or Service.
+- Which network and namespace each side belongs to.
+- Expected hostname, port, and protocol.
+- Which environment fails and when it started.
 
-Điều này ngăn nhầm localhost hoặc dùng địa chỉ chỉ có hiệu lực trong một namespace.
+This prevents confusing `localhost` or using addresses scoped to another namespace.
 
-### Bước 2: Kiểm tra server có lắng nghe
+### Step 2: Verify the Server Is Listening
 
-Trong container/Pod server:
+Inside the server container/Pod:
 
     ss -lntp
 
-Xác nhận đúng port và interface. Nếu ứng dụng chỉ bind 127.0.0.1, client ở network namespace khác sẽ không thể kết nối qua IP container/Pod.
+Confirm the exact port and interface. If the app binds only `127.0.0.1`, clients in other network namespaces cannot connect via container/Pod IP.
 
-Nếu image không có ss, dùng công cụ chẩn đoán tương đương hoặc kiểm tra process/app config.
+If the image lacks `ss`, use an equivalent diagnostic tool or inspect process/app config.
 
-### Bước 3: Kiểm tra network membership và địa chỉ
+### Step 3: Check Network Membership and Addresses
 
 Docker:
 
@@ -571,88 +571,88 @@ Kubernetes:
     kubectl get pod -o wide -n production
     kubectl get svc -n production
 
-Xác nhận client và server có đường mạng phù hợp. Với Docker, kiểm tra hai container có cùng user-defined network hay không. Với Kubernetes, kiểm tra Pod/Service và CNI policy.
+Confirm client and server share a routable path. In Docker, verify both containers share a user-defined network. In Kubernetes, check Pods/Services and CNI policies.
 
-### Bước 4: Kiểm tra DNS từ phía client
+### Step 4: Test DNS from the Client Side
 
-Trong chính container hoặc Pod client:
+Inside the client container or Pod itself:
 
     cat /etc/resolv.conf
     getent hosts db
     nslookup db
 
-Nếu không phân giải:
-- Xác minh tên service hoặc alias có đúng không.
-- Xác minh client và server có cùng Docker network không.
-- Với Kubernetes, xác minh namespace và Service name.
-- Kiểm tra DNS egress, CoreDNS/kube-dns và resolver config.
-- Kiểm tra search domain và FQDN.
+If resolution fails:
+- Verify the exact service name or alias.
+- Verify client and server share a Docker network.
+- In Kubernetes, verify namespace and Service name.
+- Check DNS egress, CoreDNS/`kube-dns`, and resolver config.
+- Check search domains and FQDNs.
 
-Không dùng kết quả DNS từ host để kết luận container có cùng kết quả. Mỗi network namespace có thể có resolv.conf và DNS path khác nhau.
+Never extrapolate host DNS results to a container; each network namespace can have its own `resolv.conf` and DNS path.
 
-### Bước 5: Thử kết nối bằng IP và port
+### Step 5: Test Connectivity by IP and Port
 
-Khi đã có IP hợp lệ:
+Once you have a valid IP:
 
     nc -vz 10.0.0.12 5432
 
-Hoặc:
+Or:
 
     curl -v http://10.0.0.12:8080/health
 
-Nếu kết nối bằng IP được nhưng hostname không được, tập trung vào DNS. Nếu cả IP và hostname đều không kết nối, kiểm tra listener, port, route, firewall và policy.
+If IP works while hostname fails, focus on DNS. If both IP and hostname fail, check listeners, ports, routes, firewalls, and policies.
 
-Không dùng ping như bằng chứng duy nhất. ICMP có thể bị chặn trong khi TCP hoạt động; ngược lại ping thành công không chứng minh ứng dụng đang lắng nghe đúng port.
+Never rely solely on `ping`. ICMP may be blocked while TCP works; conversely, a passing `ping` does not prove the app listens on the target port.
 
-### Bước 6: Kiểm tra port mapping và host access
+### Step 6: Check Port Mappings and Host Access
 
-Nếu client chạy trên host, kiểm tra published port:
+If the client runs on the host, inspect published ports:
 
     docker port api
     docker inspect --format '{{json .HostConfig.PortBindings}}' api
 
-Nếu client là container cùng network, dùng service name và container port. Không dùng host port mapping nếu không cần đi qua host.
+If the client is a peer container on the same network, use service name and container port. Avoid routing through host port mappings needlessly.
 
-Nếu container cần gọi host service, kiểm tra host.docker.internal hoặc gateway address và listener trên host. Không giả định localhost của container là localhost host.
+If a container calls a host service, verify `host.docker.internal` or the gateway address and host listener. Never assume container `localhost` is host `localhost`.
 
-### Bước 7: Kiểm tra policy và route
+### Step 7: Check Policies and Routes
 
 Docker:
-- Network driver và subnet.
+- Network driver and subnet.
 - Network membership.
-- Firewall trên host.
-- DNS options và daemon configuration.
+- Host firewall.
+- DNS options and daemon configuration.
 
 Kubernetes:
-- Service selector và EndpointSlice.
-- NetworkPolicy ingress/egress.
-- CNI health và route.
-- CoreDNS logs/metrics và kube-dns Service.
-- Node-specific firewall hoặc routing.
+- Service selector and `EndpointSlice`.
+- `NetworkPolicy` ingress/egress.
+- CNI health and routes.
+- CoreDNS logs/metrics and `kube-dns` Service.
+- Node-specific firewall or routing.
 
-### Bước 8: Kiểm tra readiness và retry
+### Step 8: Check Readiness and Retries
 
-DNS có thể phân giải trước khi backend sẵn sàng. Container có thể start trước database, Pod có thể được tạo trước khi endpoint Ready. Ứng dụng cần timeout và retry có backoff, tránh retry vòng lặp dồn dập.
+DNS can resolve before a backend is ready. Containers may start before the database; Pods may exist before endpoints turn `Ready`. Applications need timeouts and bounded backoff retries rather than tight retry loops.
 
-Trong Compose, healthcheck có thể giúp kiểm soát dependency startup. Trong Kubernetes, readinessProbe điều khiển endpoint eligibility, còn ứng dụng vẫn cần xử lý lỗi kết nối tạm thời trong suốt vòng đời.
+In Compose, health checks help coordinate startup dependencies. In Kubernetes, `readinessProbe` governs endpoint eligibility, while apps must still handle transient connection drops throughout their lifetime.
 
-### Bước 9: Ghi lại bằng chứng
+### Step 9: Document Evidence
 
-Lưu:
-- Timestamp và timezone.
-- Container ID hoặc Pod UID.
-- Network name, namespace và IP.
-- DNS query và câu trả lời.
+Save:
+- Timestamp and timezone.
+- Container ID or Pod UID.
+- Network name, namespace, and IP.
+- DNS query and response.
 - Listener address/port.
-- Kết quả TCP test.
-- NetworkPolicy/firewall liên quan.
-- Log ứng dụng và runtime.
+- TCP test results.
+- Relevant `NetworkPolicy`/firewall rules.
+- Application and runtime logs.
 
-Không chỉ lưu kết luận "DNS lỗi". Ghi rõ tên nào không phân giải, từ namespace nào, resolver nào trả lời và kết nối tới IP/port ra sao.
+Never write just `"DNS failed"`. State which name failed to resolve, from which namespace, which resolver answered, and how IP/port tests behaved.
 
-## Ví dụ thực tế
+## Practical Scenarios
 
-### Tình huống A: API dùng localhost để gọi database container
+### Scenario A: API Uses `localhost` to Call Database Container
 
 Compose:
 
@@ -666,11 +666,11 @@ Compose:
       db:
         image: postgres:16
 
-API báo connection refused ở localhost:5432.
+The API reports `connection refused` on `localhost:5432`.
 
-Nguyên nhân: localhost trong api là chính container api, không phải container db.
+Cause: `localhost` inside `api` is the `api` container itself, not `db`.
 
-Sửa:
+Fix:
 
     services:
       api:
@@ -682,110 +682,110 @@ Sửa:
       db:
         image: postgres:16
 
-Hai service cùng default Compose network nên api có thể phân giải db và kết nối port 5432.
+Both services share the default Compose network, so `api` resolves `db` and connects on port `5432`.
 
-### Tình huống B: Hai container không cùng network
+### Scenario B: Two Containers on Different Networks
 
-Container api nằm trên app-net, database nằm trên db-net. getent hosts db từ api không trả kết quả.
+`api` sits on `app-net`; `database` sits on `db-net`. `getent hosts db` from `api` returns nothing.
 
-Kiểm tra:
+Check:
 
     docker network inspect app-net
     docker network inspect db-net
 
-Nếu kiến trúc yêu cầu hai service giao tiếp, nối chúng vào một network chung có chủ đích:
+If the architecture intends for them to communicate, deliberately attach them to a shared network:
 
     docker network connect app-net db
 
-Sau đó thử DNS và TCP lại. Nếu hai network được tách để cô lập, hãy xem xét yêu cầu truy cập và policy trước khi nối chung.
+Retest DNS and TCP. If the two networks were intentionally separated for isolation, review access requirements and policies before bridging them.
 
-### Tình huống C: Ứng dụng chỉ bind 127.0.0.1
+### Scenario C: Application Binds Only `127.0.0.1`
 
-Container web có port 8080 nhưng client khác không kết nối được. Inspect cho thấy container cùng network và DNS trả IP đúng. Trong web container:
+Container `web` exposes port `8080`, yet peer clients cannot connect. `inspect` confirms shared network and valid DNS IP. Inside `web`:
 
     ss -lntp
 
-Output chỉ có:
+Output shows only:
 
     LISTEN 0 128 127.0.0.1:8080
 
-Ứng dụng chỉ lắng nghe loopback. Cấu hình app bind 0.0.0.0:8080, recreate container và thử lại. Publish port không sửa được lỗi bind interface bên trong container.
+The app only listens on loopback. Reconfigure it to bind `0.0.0.0:8080`, recreate the container, and retest. Port publishing does not fix an internal loopback bind.
 
-### Tình huống D: Kubernetes dùng sai namespace
+### Scenario D: Wrong Namespace in Kubernetes
 
-Pod trong namespace payments gọi database bằng hostname db nhưng Service thực tế nằm trong namespace data.
+A Pod in namespace `payments` calls `db`, whereas the Service lives in namespace `data`.
 
-Tên db được tìm trong namespace hiện tại nên không có kết quả. Dùng:
+`db` searches only the current namespace and fails. Use:
 
     db.data
     db.data.svc.cluster.local
 
-Kiểm tra Service và EndpointSlice trong namespace data. Nếu hostname đầy đủ phân giải được nhưng kết nối timeout, tiếp tục kiểm tra endpoint, targetPort và NetworkPolicy.
+Check the Service and `EndpointSlice` in `data`. If the FQDN resolves yet connections time out, check endpoints, `targetPort`, and `NetworkPolicy`.
 
-### Tình huống E: DNS đúng nhưng port sai
+### Scenario E: DNS Works Yet Port Is Wrong
 
-Compose service db lắng nghe 5432. API gọi db:15432 vì nhầm host port đã publish 15432:5432.
+Compose service `db` listens on `5432`. The API calls `db:15432`, mistaking the published host port `15432:5432` for the container port.
 
-DNS trả IP đúng, nhưng TCP tới port 15432 bị refused. Sửa client thành db:5432. Host port 15432 chỉ dành cho client đi qua host mapping.
+DNS returns the right IP, yet TCP to `15432` is refused. Update the client to `db:5432`. Host port `15432` is only for clients connecting through the host mapping.
 
-## Công cụ chẩn đoán hữu ích
+## Useful Diagnostic Tools
 
-| Công cụ | Mục đích | Lưu ý |
+| Tool | Purpose | Notes |
 |---|---|---|
-| getent hosts | Phân giải tên qua libc/NSS | Gần với resolver path của ứng dụng |
-| nslookup | Kiểm tra DNS query và answer | Không phản ánh đầy đủ mọi NSS rule |
-| dig | Quan sát DNS record, server và response code | Cần chỉ định resolver khi muốn so sánh |
-| ip addr | Xem interface và IP | Có thể thiếu trong image tối giản |
-| ip route | Xem route table | Không chứng minh firewall cho phép traffic |
-| ss -lntp | Xem TCP listener | Có thể cần quyền để xem process detail |
-| nc -vz | Thử TCP connect | Không kiểm tra protocol ở tầng ứng dụng |
-| curl -v | Kiểm tra HTTP/TLS và response | Cần đúng URL, Host header và certificate |
-| docker network inspect | Xem network membership và IP | Chỉ xem network được chỉ định |
-| kubectl get svc/endpointslice | Kiểm tra Service và backend endpoints | DNS đúng không bảo đảm endpoint Ready |
-| kubectl describe pod/node | Xem events và condition | Event có retention giới hạn |
+| `getent hosts` | Resolve names via libc/NSS | Matches application resolver path closely |
+| `nslookup` | Query DNS records and answers | May not reflect all NSS rules |
+| `dig` | Inspect DNS records, server, and response code | Specify resolver when comparing |
+| `ip addr` | View interfaces and IPs | May be missing in minimal images |
+| `ip route` | View routing table | Does not prove firewalls permit traffic |
+| `ss -lntp` | View TCP listeners | May require privileges for process details |
+| `nc -vz` | Test TCP connectivity | Does not validate application-layer protocol |
+| `curl -v` | Test HTTP/TLS and responses | Requires valid URL, `Host` header, certificates |
+| `docker network inspect` | Inspect network membership and IPs | Scoped to specified network |
+| `kubectl get svc/endpointslice` | Check Services and backend endpoints | Valid DNS does not guarantee Ready endpoints |
+| `kubectl describe pod/node` | Check events and conditions | Event retention is limited |
 
-### Container debug chuyên dụng
+### Dedicated Debug Containers
 
-Khi image ứng dụng tối giản không có shell hoặc công cụ mạng, có thể chạy một container chẩn đoán trong cùng Docker network:
+When minimal app images lack shells or network utilities, run a diagnostic container on the same Docker network:
 
     docker run --rm -it \
       --network app-net \
       nicolaka/netshoot \
       sh
 
-Trong Kubernetes, có thể dùng ephemeral debug container nếu cluster cho phép:
+In Kubernetes, use an ephemeral debug container if permitted by the cluster:
 
     kubectl debug -it POD_NAME \
       --image=nicolaka/netshoot \
       --target=CONTAINER_NAME
 
-Cú pháp và quyền debug phụ thuộc phiên bản Kubernetes, runtime và policy cluster. Debug container trong Pod chia sẻ network namespace của Pod, vì vậy nó có thể kiểm tra localhost và interface của Pod. Một debug Pod độc lập không tự động chia sẻ network namespace với Pod mục tiêu.
+Exact syntax and permissions depend on Kubernetes version, runtime, and cluster policies. A debug container inside a Pod shares the Pod's network namespace, letting it test Pod `localhost` and interfaces. A standalone debug Pod does not automatically share the target Pod's network namespace.
 
-Chỉ dùng image debug được tổ chức tin cậy và tuân thủ policy registry/security.
+Only use trusted debug images permitted by registry and security policies.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| localhost trong container là host | localhost thuộc network namespace hiện tại |
-| Hai container trong cùng Compose file dùng localhost gọi nhau | Chúng thường có network namespace riêng; dùng service name trên network chung |
-| Publish port là bắt buộc cho container-to-container | Service cùng network dùng container port trực tiếp |
-| expose mở port ra host | expose không tạo host port mapping |
-| DNS phân giải được nghĩa là service hoạt động | Cần kiểm tra endpoint, listener, port, route và policy |
-| Ping thất bại nghĩa TCP không dùng được | ICMP có thể bị chặn trong khi TCP vẫn hoạt động |
-| Docker default bridge luôn phân giải tên như user-defined bridge | DNS name discovery của user-defined bridge rõ ràng hơn; default bridge có hành vi khác |
-| Compose service name dùng được giữa mọi project | Mỗi project thường có network riêng; cần external network chung |
-| depends_on bảo đảm database sẵn sàng | Thứ tự start không đồng nghĩa readiness nếu không cấu hình health condition |
-| Kubernetes container trong hai Pod dùng localhost được | Chỉ container trong cùng Pod chia sẻ network namespace |
-| Kubernetes Service DNS trỏ trực tiếp một Pod cố định | Service cung cấp endpoint ổn định và phân phối tới backend phù hợp |
-| Connection refused là lỗi DNS | Thường là kết nối đến IP được nhưng không có listener hoặc bị từ chối |
-| Timeout luôn là firewall | Có thể do route, endpoint, policy, backend treo hoặc packet drop |
-| DNS host đúng thì DNS container cũng đúng | Container có resolver config và network path riêng |
+| `localhost` in a container is the host | `localhost` belongs to the current network namespace |
+| Two containers in one Compose file call each other via `localhost` | They usually have separate network namespaces; use service names on a shared network |
+| Publishing ports is required for container-to-container traffic | Peer services on the same network use container ports directly |
+| `expose` opens ports on the host | `expose` creates no host port mapping |
+| DNS resolution proves the service is healthy | Still verify endpoints, listeners, ports, routes, and policies |
+| Ping failing means TCP will not work | ICMP may be blocked while TCP works |
+| Default Docker bridge resolves names like user-defined bridges | User-defined bridges provide embedded DNS discovery; default bridge behaves differently |
+| Compose service names work across all projects | Each project typically has its own network; configure a shared external network |
+| `depends_on` guarantees database readiness | Startup order is not readiness without health conditions |
+| Kubernetes containers in two Pods can use `localhost` | Only containers in the same Pod share a network namespace |
+| Kubernetes Service DNS points straight to a fixed Pod | Services provide a stable endpoint and route across matching backends |
+| `Connection refused` is a DNS error | Usually IP connected yet no listener accepted or connection was rejected |
+| Timeout is always a firewall | Can be routes, endpoints, policies, hung backends, or packet drops |
+| If host DNS works, container DNS works | Containers have separate resolver configs and network paths |
 
-## Ghi nhớ
+## Key Takeaways
 
-localhost luôn trỏ về loopback của network namespace hiện tại. Hai container Docker độc lập không dùng localhost để gọi nhau; chúng cần chung user-defined network và dùng service name hoặc network alias. Compose tạo network cho project và cho phép các service cùng network tìm nhau bằng service name. Các project khác nhau cần external network được cấu hình rõ nếu muốn giao tiếp.
+`localhost` always points to the loopback interface of the current network namespace. Two independent Docker containers cannot use `localhost` to call each other; they must share a user-defined network and use service names or network aliases. Compose creates project networks where services resolve each other by service name. Separate projects need an explicitly configured external network to communicate.
 
-Container-to-container thường dùng port ứng dụng bên trong container, không dùng host published port. Ứng dụng phải bind vào interface có thể nhận traffic từ network, thường là 0.0.0.0 thay vì chỉ 127.0.0.1. Muốn container gọi host, dùng địa chỉ host gateway hoặc host.docker.internal phù hợp nền tảng; không dùng localhost của container.
+Container-to-container traffic uses internal container ports, not host-published ports. Applications must bind an interface reachable over the network—typically `0.0.0.0` rather than `127.0.0.1` alone. To call the host from a container, use the host gateway or `host.docker.internal` per platform rather than container `localhost`.
 
-Trong Kubernetes, các container trong cùng Pod chia sẻ network namespace và có thể gọi nhau qua localhost. Pod khác giao tiếp qua Pod IP hoặc Service DNS; kiểm tra namespace, Service, EndpointSlice, targetPort và NetworkPolicy. Chẩn đoán theo thứ tự: xác định client/server và namespace, kiểm tra listener, network membership, DNS, TCP port, route và policy, rồi mới xem readiness và retry. Phân biệt NXDOMAIN, refused và timeout để xử lý đúng lớp lỗi.
+In Kubernetes, containers in the same Pod share a network namespace and can reach each other over `localhost`. Separate Pods communicate via Pod IP or Service DNS; verify namespaces, Services, `EndpointSlice`, `targetPort`, and `NetworkPolicy`. Troubleshoot in order: identify client/server and namespaces, check listeners, network membership, DNS, TCP ports, routes, and policies, then check readiness and retries. Distinguish `NXDOMAIN`, `refused`, and timeouts to fix the exact failing layer.

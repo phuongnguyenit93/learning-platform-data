@@ -1,91 +1,91 @@
-# Phân biệt Docker Engine trên Linux và môi trường Docker Desktop
+# Distinguishing Docker Engine on Linux and Docker Desktop Environments
 
-Trong chương **Chuẩn bị môi trường và thao tác với container engine**, việc chọn đúng môi trường chạy Docker giúp người học hiểu container đang dùng kernel nào, dữ liệu nằm ở đâu và lệnh Docker đang điều khiển máy nào. Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần nắm cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+In the **Preparing the Environment and Working with the Container Engine** chapter, choosing the right Docker runtime environment helps learners understand which kernel containers use, where data resides, and which machine Docker commands actually control. In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to grasp how containers package and isolate applications via images, layers, runtime, namespaces, and cgroups; while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles.
 
-Docker Engine trên Linux và Docker Desktop đều có thể cung cấp môi trường để build image và chạy container. Khác biệt quan trọng nằm ở nơi Docker Engine hoạt động và cách môi trường đó kết nối với hệ điều hành máy phát triển:
+Both Docker Engine on Linux and Docker Desktop can provide an environment for building images and running containers. The key difference lies in where Docker Engine operates and how that environment connects to the development machine's operating system:
 
-- Trên Linux, Docker Engine có thể chạy trực tiếp trên hệ điều hành host và sử dụng kernel Linux của host.
-- Trên macOS và Windows, Docker Desktop thường chạy Linux containers bên trong một máy ảo Linux được quản lý tự động. Docker Desktop cung cấp giao diện, cấu hình tài nguyên và tích hợp với hệ điều hành host.
+- On Linux, Docker Engine can run directly on the host operating system and use the host's Linux kernel.
+- On macOS and Windows, Docker Desktop typically runs Linux containers inside an automatically managed Linux virtual machine. Docker Desktop provides a graphical interface, resource configuration, and host OS integration.
 
-Docker Desktop cũng có thể chạy trên Linux và vẫn sử dụng một máy ảo riêng cho môi trường Docker của nó. Vì vậy, không nên hiểu đơn giản rằng Docker Desktop chỉ là giao diện đồ họa của Docker Engine trên host.
+Docker Desktop can also run on Linux and still uses a separate virtual machine for its Docker environment. Therefore, you should not simply assume Docker Desktop is merely a graphical interface for Docker Engine on the host.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả các thành phần chính của Docker Engine và vai trò của Docker Desktop.
-- Giải thích vì sao Docker Engine trên Linux có thể dùng trực tiếp kernel host, trong khi Docker Desktop thường cần một Linux VM để chạy Linux containers trên macOS và Windows.
-- Kiểm tra Docker context và xác định Docker CLI đang gửi yêu cầu đến engine nào.
-- Phân biệt hệ thống tệp, mạng và giới hạn tài nguyên của host với những tài nguyên mà engine trong VM nhìn thấy.
-- Chọn môi trường phù hợp cho phát triển cục bộ, kiểm thử và vận hành trên máy chủ Linux.
+- Describe the main components of Docker Engine and the role of Docker Desktop.
+- Explain why Docker Engine on Linux can use the host kernel directly, while Docker Desktop typically requires a Linux VM to run Linux containers on macOS and Windows.
+- Inspect Docker context and determine which engine the Docker CLI is sending requests to.
+- Distinguish host filesystems, networking, and resource limits from the resources seen by the engine inside the VM.
+- Choose the appropriate environment for local development, testing, and operations on Linux servers.
 
-## 1. Docker Engine là gì?
+## 1. What Is Docker Engine?
 
-**Docker Engine** là nền tảng phía máy chủ dùng để tạo và quản lý image, container, network và volume. Trong cách triển khai Docker phổ biến, các thành phần chính gồm:
+**Docker Engine** is the server-side platform used to create and manage images, containers, networks, and volumes. In common Docker deployments, the main components include:
 
-- **Docker daemon (dockerd)**: tiếp nhận yêu cầu qua Docker API, quản lý image, container, network, volume và phối hợp các thành phần bên dưới.
-- **Docker API**: giao diện mà client sử dụng để gửi yêu cầu đến daemon. API thường được truy cập qua Unix socket trên Linux hoặc một endpoint được cấu hình.
-- **containerd**: thành phần quản lý vòng đời container và các hoạt động liên quan đến image, snapshot, runtime.
-- **OCI runtime (chẳng hạn runc)**: thực hiện việc tạo môi trường tiến trình container theo cấu hình, bao gồm namespaces, cgroups, filesystem và các thiết lập cô lập khác.
-- **Docker CLI**: chương trình dòng lệnh mà người dùng gõ lệnh như docker build, docker pull hoặc docker run. CLI là client gửi yêu cầu đến Docker Engine thông qua API.
+- **Docker daemon (dockerd)**: receives requests via the Docker API, manages images, containers, networks, and volumes, and coordinates lower-level components.
+- **Docker API**: the interface clients use to send requests to the daemon. The API is typically accessed via a Unix socket on Linux or a configured endpoint.
+- **containerd**: the component that manages container lifecycle and operations related to images, snapshots, and runtimes.
+- **OCI runtime (such as runc)**: creates the container process environment according to configuration, including namespaces, cgroups, filesystems, and other isolation settings.
+- **Docker CLI**: the command-line program where users enter commands like `docker build`, `docker pull`, or `docker run`. The CLI is a client sending requests to Docker Engine via the API.
 
-Kiến trúc ở mức khái quát:
+High-level architecture:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> CLI["Docker CLI"]
+    U["User"] --> CLI["Docker CLI"]
     CLI --> API["Docker API"]
     API --> D["Docker daemon (dockerd)"]
     D --> C["containerd"]
     C --> R["OCI runtime (runc)"]
-    R --> P["Tiến trình container"]
-    D --> IMG["Image, network, volume"]
+    R --> P["Container process"]
+    D --> IMG["Images, networks, volumes"]
 ~~~
 
-Các chi tiết đóng gói và ranh giới giữa thành phần có thể thay đổi theo phiên bản Docker. Sơ đồ trên thể hiện vai trò chính để người học hiểu luồng yêu cầu, không phải sơ đồ mọi lời gọi nội bộ.
+Packaging details and component boundaries may vary across Docker versions. The diagram above illustrates primary roles to help learners understand request flow, rather than every internal call.
 
-Docker Engine không đồng nghĩa với một cửa sổ terminal hay riêng lệnh Docker CLI. CLI có thể được cài trên máy phát triển nhưng kết nối đến daemon ở máy khác. Khi chạy lệnh, cần biết client đang gửi yêu cầu đến endpoint nào.
+Docker Engine is not synonymous with a terminal window or the Docker CLI command alone. The CLI may be installed on a development machine while connecting to a daemon on another machine. When running commands, you must know which endpoint the client is sending requests to.
 
-## 2. Docker Engine chạy trực tiếp trên Linux
+## 2. Docker Engine Running Directly on Linux
 
-Trên máy Linux, Docker Engine có thể được cài như một dịch vụ hệ thống. Khi dịch vụ hoạt động, Docker daemon sử dụng kernel Linux của chính máy host để tạo và quản lý container Linux.
+On a Linux machine, Docker Engine can be installed as a system service. When the service is active, the Docker daemon uses the host machine's own Linux kernel to create and manage Linux containers.
 
 ~~~mermaid
 flowchart TB
-    subgraph HOST["Máy Linux host"]
+    subgraph HOST["Linux host machine"]
         CLI["Docker CLI"] --> D["Docker daemon"]
-        D --> C["containerd và runc"]
-        C --> CT["Các tiến trình container"]
-        D --> K["Kernel Linux host"]
+        D --> C["containerd and runc"]
+        C --> CT["Container processes"]
+        D --> K["Host Linux kernel"]
         CT --> K
     end
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Container Linux sử dụng kernel của máy Linux host.
-- Namespaces tạo các góc nhìn cô lập về process, network, mount, user và các tài nguyên khác.
-- Cgroups theo dõi và giới hạn mức sử dụng CPU, bộ nhớ cùng những tài nguyên được hỗ trợ.
-- Network bridge, port publishing, volume và filesystem của container được quản lý trên môi trường Linux host.
-- Không cần một máy ảo Linux riêng chỉ để chạy Linux containers.
+- Linux containers use the Linux host's kernel.
+- Namespaces create isolated views for processes, networking, mounts, users, and other resources.
+- Cgroups track and limit CPU, memory, and other supported resource usage.
+- Bridge networks, port publishing, volumes, and container filesystems are managed on the Linux host environment.
+- No separate Linux virtual machine is required solely to run Linux containers.
 
-Docker Engine phù hợp với máy chủ Linux, máy ảo Linux trên cloud, máy build và các môi trường triển khai cần chạy container trực tiếp trên kernel Linux. Đây cũng là mô hình thường gặp khi vận hành workload container trên các máy chủ Linux.
+Docker Engine is suited for Linux servers, cloud Linux VMs, build machines, and deployment environments that need to run containers directly on the Linux kernel. It is also the standard model when operating container workloads on Linux servers.
 
-### Kiểm tra dịch vụ và phiên bản
+### Checking Service and Version
 
-Trên các hệ thống Linux sử dụng systemd, có thể kiểm tra dịch vụ bằng:
+On Linux systems using systemd, you can check the service with:
 
 ~~~bash
 sudo systemctl status docker
 ~~~
 
-Nếu Docker Engine đã được cài đặt và cần khởi động dịch vụ:
+If Docker Engine is installed and the service needs to be started:
 
 ~~~bash
 sudo systemctl enable --now docker
 ~~~
 
-Tên gói, cách cài đặt và cấu hình dịch vụ có thể khác giữa các bản phân phối Linux. Hãy dùng hướng dẫn cài đặt phù hợp với bản phân phối và nguồn package mà tổ chức lựa chọn.
+Package names, installation methods, and service configurations may vary between Linux distributions. Follow the installation guide appropriate for your distribution and the package source chosen by your organization.
 
-Kiểm tra client và server:
+Check client and server:
 
 ~~~bash
 docker version
@@ -93,42 +93,42 @@ docker info
 docker context ls
 ~~~
 
-Lệnh **docker version** hiển thị thông tin client và server. Nếu phần server không xuất hiện hoặc báo lỗi kết nối, CLI chưa liên lạc thành công với daemon đang được chọn. **docker info** cho biết thông tin engine như hệ điều hành, kiến trúc, runtime, số container và cấu hình lưu trữ. **docker context ls** liệt kê các endpoint mà CLI có thể sử dụng.
+The **docker version** command displays client and server details. If the server section is missing or reports a connection error, the CLI has not successfully reached the selected daemon. **docker info** shows engine information such as OS, architecture, runtime, container counts, and storage configuration. **docker context ls** lists the endpoints the CLI can use.
 
-Thử chạy một container kiểm tra:
+Try running a test container:
 
 ~~~bash
 docker run --rm hello-world
 ~~~
 
-Lệnh yêu cầu engine lấy image nếu chưa có, tạo container, chạy chương trình kiểm tra rồi xóa container khi tiến trình kết thúc. Image có thể vẫn được giữ trong kho image cục bộ sau khi container bị xóa.
+This command asks the engine to pull the image if missing, create the container, run the test program, and remove the container when the process exits. The image may remain in the local image store after the container is removed.
 
-### Quyền truy cập Docker Engine trên Linux
+### Docker Engine Access Permissions on Linux
 
-Trên Linux, Docker CLI thường kết nối đến Unix socket của daemon. Tùy cách cài đặt, người dùng có thể cần quyền quản trị để truy cập socket:
+On Linux, the Docker CLI typically connects to the daemon's Unix socket. Depending on the installation, users may need administrative privileges to access the socket:
 
 ~~~bash
 sudo docker info
 ~~~
 
-Một số hướng dẫn cho phép thêm người dùng vào nhóm **docker** để chạy lệnh không cần sudo. Cần hiểu rằng quyền truy cập socket Docker hoặc nhóm docker thường tương đương quyền quản trị rất cao trên host: người có quyền điều khiển daemon có thể tạo container mount filesystem host và thực hiện thao tác với quyền mạnh. Chỉ cấp quyền này cho tài khoản đáng tin cậy và theo chính sách của tổ chức.
+Some guides allow adding users to the **docker** group to run commands without sudo. Understand that access to the Docker socket or the docker group generally equates to very high administrative privilege on the host: anyone able to control the daemon can create containers mounting the host filesystem and perform privileged operations. Grant this access only to trusted accounts and in accordance with organizational policy.
 
-## 3. Docker Desktop là gì?
+## 3. What Is Docker Desktop?
 
-**Docker Desktop** là ứng dụng dành cho máy phát triển, cung cấp một môi trường Docker tích hợp. Docker Desktop bao gồm hoặc quản lý các thành phần như Docker Engine, Docker CLI, Docker Compose, Buildx, giao diện đồ họa và những tính năng tích hợp khác. Một số tính năng như Kubernetes có thể được bật tùy nhu cầu và phiên bản.
+**Docker Desktop** is an application for development machines that provides an integrated Docker environment. Docker Desktop includes or manages components such as Docker Engine, Docker CLI, Docker Compose, Buildx, a graphical interface, and other integrations. Features like Kubernetes can be enabled depending on need and version.
 
-Docker Desktop giúp người dùng quản lý engine, xem container và image, cấu hình tài nguyên, điều chỉnh tích hợp hệ điều hành và theo dõi trạng thái từ một ứng dụng. Người dùng vẫn có thể thao tác bằng terminal như với Docker Engine thông thường.
+Docker Desktop helps users manage the engine, view containers and images, configure resources, adjust OS integrations, and monitor status from a single application. Users can still operate via the terminal just as with a standard Docker Engine.
 
-Điểm khác biệt kiến trúc là Docker Desktop trên macOS và Windows thường tạo một môi trường Linux ảo để chạy Linux containers:
+The architectural difference is that Docker Desktop on macOS and Windows typically creates a virtual Linux environment to run Linux containers:
 
-- Trên macOS, Docker Desktop quản lý một Linux VM nhẹ. macOS không cung cấp Linux kernel để chạy Linux containers trực tiếp.
-- Trên Windows, Docker Desktop thường dùng WSL 2 làm backend Linux mặc định trên cấu hình được hỗ trợ; một số cấu hình có thể dùng Hyper-V. Linux containers chạy trong môi trường Linux ảo đó.
-- Trên Linux, Docker Desktop cũng tạo một môi trường VM riêng để chạy engine của Desktop. Người dùng có thể đồng thời có một Docker Engine cài trực tiếp trên host, vì vậy cần chú ý Docker context đang được chọn.
+- On macOS, Docker Desktop manages a lightweight Linux VM. macOS does not provide a Linux kernel to run Linux containers directly.
+- On Windows, Docker Desktop commonly uses WSL 2 as the default Linux backend on supported configurations; some configurations may use Hyper-V. Linux containers run inside that virtual Linux environment.
+- On Linux, Docker Desktop also creates a separate VM environment to run Desktop's engine. A user may simultaneously have Docker Engine installed directly on the host, so pay attention to which Docker context is selected.
 
 ~~~mermaid
 flowchart TB
-    subgraph MACWIN["Máy phát triển macOS hoặc Windows"]
-        APP["Ứng dụng và terminal trên host"]
+    subgraph MACWIN["macOS or Windows development machine"]
+        APP["Host applications and terminal"]
         DESK["Docker Desktop"]
         VM["Linux VM / WSL 2 backend"]
         ENG["Docker Engine"]
@@ -138,43 +138,43 @@ flowchart TB
         VM --> ENG
         ENG --> CT
     end
-    CT --> LK["Linux kernel trong VM"]
+    CT --> LK["Linux kernel inside VM"]
 ~~~
 
-Docker Desktop kết nối môi trường ảo với host qua các cơ chế tích hợp: chuyển tiếp cổng, chia sẻ thư mục, đồng bộ filesystem và kết nối CLI. Người dùng có thể thao tác từ terminal trên host trong khi Docker Engine thực tế đang chạy bên trong VM.
+Docker Desktop bridges the virtual environment with the host via integration mechanisms: port forwarding, folder sharing, filesystem synchronization, and CLI integration. Users can work from a terminal on the host while Docker Engine actually runs inside the VM.
 
-### Docker Desktop trên Windows và macOS
+### Docker Desktop on Windows and macOS
 
-Trên Windows, backend WSL 2 cho phép Docker Desktop sử dụng một môi trường Linux tích hợp với các bản phân phối WSL. Mã nguồn đặt trong filesystem Linux của WSL thường cho hiệu năng thao tác tệp tốt hơn khi làm việc với Linux containers so với một số đường dẫn được chia sẻ từ filesystem Windows. Hiệu năng thực tế phụ thuộc backend, phiên bản và cách dự án truy cập tệp.
+On Windows, the WSL 2 backend allows Docker Desktop to use a Linux environment integrated with WSL distributions. Source code placed inside the WSL Linux filesystem generally offers better file operation performance when working with Linux containers compared to certain paths shared from the Windows filesystem. Actual performance depends on the backend, version, and how the project accesses files.
 
-Docker Desktop có thể tích hợp Docker CLI với terminal Windows, PowerShell, Windows Terminal hoặc shell trong WSL. Việc bật tích hợp cho một bản phân phối WSL cho phép lệnh Docker trong môi trường đó gửi yêu cầu đến engine do Desktop quản lý.
+Docker Desktop can integrate the Docker CLI with Windows terminals, PowerShell, Windows Terminal, or shells inside WSL. Enabling integration for a WSL distribution allows Docker commands in that environment to send requests to the Desktop-managed engine.
 
-Trên macOS, Docker Desktop cũng cung cấp CLI và môi trường Linux ảo. Các thư mục trên macOS cần được chia sẻ hoặc cấp quyền truy cập để container có thể bind mount. Việc chia sẻ filesystem qua ranh giới host và VM có thể tạo chi phí I/O; với workload nhiều thao tác tệp, nên xem xét cơ chế đồng bộ và volume phù hợp.
+On macOS, Docker Desktop also provides the CLI and a virtual Linux environment. Directories on macOS must be shared or granted access permissions so containers can bind mount them. Sharing filesystems across the host–VM boundary can introduce I/O overhead; for file-intensive workloads, consider appropriate synchronization mechanisms and volumes.
 
-Trên Windows, Docker Desktop còn hỗ trợ Windows containers trong các cấu hình Windows tương thích. Windows containers sử dụng môi trường kernel Windows và có yêu cầu tương thích riêng về phiên bản hệ điều hành. Đây là chế độ khác với Linux containers trong WSL 2 hoặc Linux VM; không nên trộn lẫn hai mô hình khi phân tích hành vi runtime.
+On Windows, Docker Desktop also supports Windows containers in compatible Windows configurations. Windows containers use the Windows kernel environment and have separate OS version compatibility requirements. This is a different mode from Linux containers in WSL 2 or a Linux VM; do not mix the two models when analyzing runtime behavior.
 
-## 4. So sánh hai môi trường
+## 4. Comparing the Two Environments
 
-| Tiêu chí | Docker Engine trực tiếp trên Linux | Docker Desktop |
+| Criterion | Docker Engine directly on Linux | Docker Desktop |
 |---|---|---|
-| Mục đích thường gặp | Máy chủ, CI runner, máy Linux và môi trường triển khai | Máy phát triển cá nhân, tích hợp GUI và công cụ |
-| Vị trí engine Linux | Chạy trên host Linux | Chạy trong VM Linux do Desktop quản lý |
-| Kernel cho Linux containers | Kernel Linux của host | Kernel Linux trong VM |
-| Thành phần quản lý | Docker daemon và các thành phần runtime trên Linux | Desktop quản lý engine, VM/backend và tích hợp host |
-| Giao diện | CLI, API và công cụ quản trị bổ sung | CLI, API và giao diện đồ họa |
-| Cấu hình tài nguyên | Host Linux, cgroups và cấu hình engine | Giới hạn tài nguyên của VM/Desktop và giới hạn container bên trong VM |
-| Filesystem bind mount | Đường dẫn trên host Linux | Đường dẫn host được chia sẻ hoặc đồng bộ vào VM |
-| Network | Network container gắn với stack mạng Linux host | Network container nằm trong môi trường VM và được Desktop tích hợp với host |
-| Vận hành máy chủ | Phù hợp cho triển khai trực tiếp trên Linux | Chủ yếu hướng đến trải nghiệm phát triển trên máy cá nhân |
-| Quản lý vòng đời | Quản trị dịch vụ daemon và host | Quản trị ứng dụng Desktop cùng backend của nó |
+| Common purpose | Servers, CI runners, Linux machines, and deployment environments | Personal development machines, GUI integration, and tooling |
+| Linux engine location | Runs on the Linux host | Runs inside a Linux VM managed by Desktop |
+| Kernel for Linux containers | Host Linux kernel | Linux kernel inside the VM |
+| Managed components | Docker daemon and runtime components on Linux | Desktop manages the engine, VM/backend, and host integration |
+| Interface | CLI, API, and additional administrative tools | CLI, API, and graphical interface |
+| Resource configuration | Linux host, cgroups, and engine configuration | VM/Desktop resource limits and container limits inside the VM |
+| Bind mount filesystem | Paths on the Linux host | Host paths shared or synchronized into the VM |
+| Networking | Container networks attached to the Linux host network stack | Container networks reside inside the VM environment and are integrated with the host by Desktop |
+| Server operations | Suitable for direct deployment on Linux | Primarily aimed at local development experience |
+| Lifecycle management | Daemon service and host administration | Desktop application and backend management |
 
-Hai môi trường có thể sử dụng cùng lệnh Docker và cùng định dạng image. Tuy nhiên, cùng một lệnh không có nghĩa container đang chạy trên cùng kernel, cùng filesystem hoặc cùng network namespace. Cần kiểm tra engine đích khi so sánh kết quả giữa máy phát triển và máy chủ.
+Both environments can use the same Docker commands and the same image formats. However, the same command does not mean the container is running on the same kernel, the same filesystem, or the same network namespace. Always verify the target engine when comparing results between a development machine and a server.
 
-## 5. Docker context: xác định CLI đang điều khiển engine nào
+## 5. Docker Context: Identifying Which Engine the CLI Controls
 
-**Docker context** lưu cấu hình kết nối đến một Docker endpoint. Context giúp một Docker CLI điều khiển nhiều engine khác nhau, chẳng hạn engine cục bộ trên Linux, engine do Docker Desktop quản lý hoặc một daemon từ xa.
+A **Docker context** stores connection configuration for a Docker endpoint. Contexts allow a single Docker CLI to control multiple engines, such as a local engine on Linux, an engine managed by Docker Desktop, or a remote daemon.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 docker context ls
@@ -183,25 +183,25 @@ docker context inspect
 docker info
 ~~~
 
-Trong danh sách context, dấu sao thường đánh dấu context hiện đang được chọn. Tên context Desktop thường là **desktop-linux** ở các cấu hình phổ biến, nhưng người học cần xem danh sách thực tế trên máy của mình thay vì giả định tên đó luôn tồn tại.
+In the context list, an asterisk typically marks the currently selected context. The Desktop context name is commonly **desktop-linux** in typical setups, though learners should check the actual list on their machine rather than assuming that name always exists.
 
-Chọn một context có trong danh sách:
+Select a context from the list:
 
 ~~~bash
 docker context use desktop-linux
 ~~~
 
-Trên một máy Linux đang dùng Docker Engine mặc định, context thường là **default**:
+On a Linux machine using the default Docker Engine, the context is usually **default**:
 
 ~~~bash
 docker context use default
 ~~~
 
-Chỉ chạy lệnh chuyển context sau khi đã xác nhận context tương ứng tồn tại và đúng endpoint cần thao tác. Chuyển context thay đổi đích nhận yêu cầu của CLI; nó không tự dừng engine còn lại và cũng không chuyển container từ engine này sang engine kia.
+Only switch contexts after confirming that the corresponding context exists and points to the intended endpoint. Switching contexts changes the CLI's request target; it does not stop the other engine, nor does it migrate containers from one engine to the other.
 
-Một số biến môi trường hoặc tùy chọn dòng lệnh có thể ghi đè endpoint được chọn. Nếu kết quả không như mong đợi, hãy kiểm tra context hiện tại, cấu hình endpoint và biến môi trường liên quan trước khi xóa hoặc tạo lại container.
+Certain environment variables or command-line options can override the selected endpoint. If results are unexpected, check the current context, endpoint configuration, and related environment variables before deleting or recreating containers.
 
-### Ví dụ: xác định nơi container đang chạy
+### Example: Identifying Where Containers Are Running
 
 ~~~bash
 docker context show
@@ -209,33 +209,33 @@ docker info
 docker ps
 ~~~
 
-Hãy đối chiếu context, thông tin server và danh sách container. Trên Docker Desktop, phần thông tin server phản ánh môi trường engine bên trong VM; lệnh hệ điều hành chạy trực tiếp trên terminal host có thể cho kết quả khác với thông tin kernel mà Docker Engine báo cáo.
+Compare the context, server information, and container list. On Docker Desktop, the server information reflects the engine environment inside the VM; OS commands run directly in the host terminal may produce different results from the kernel information reported by Docker Engine.
 
-Ví dụ, **uname -a** chạy trong terminal Linux host cho biết kernel host. Nó không nhất thiết mô tả kernel mà một Docker Desktop engine trong VM đang sử dụng. Khi cần kiểm tra môi trường container, hãy xem thông tin server từ Docker Engine và hệ thống bên trong container.
+For example, **uname -a** run in a Linux host terminal reports the host kernel. It does not necessarily describe the kernel used by a Docker Desktop engine inside a VM. When checking the container environment, examine the server information from Docker Engine and the system inside the container.
 
-## 6. Khác biệt về filesystem và lưu trữ
+## 6. Differences in Filesystem and Storage
 
-Docker Engine trực tiếp trên Linux làm việc với filesystem của Linux host. Bind mount dùng đường dẫn trên host Linux, còn named volume được Docker quản lý trong vùng lưu trữ của engine.
+Docker Engine directly on Linux works with the Linux host's filesystem. Bind mounts use paths on the Linux host, while named volumes are managed by Docker within the engine's storage area.
 
-Với Docker Desktop, Linux Engine chạy trong VM. Do đó, cần phân biệt:
+With Docker Desktop, the Linux Engine runs inside a VM. Therefore, you must distinguish between:
 
-- Filesystem của máy host, ví dụ ổ đĩa Windows hoặc filesystem macOS.
-- Filesystem của môi trường Linux VM.
-- Filesystem riêng của container, được tạo từ image và lớp ghi.
-- Named volume do engine quản lý.
-- Bind mount hoặc thư mục được Desktop chia sẻ từ host vào VM.
+- The host machine's filesystem, such as Windows drives or the macOS filesystem.
+- The Linux VM environment's filesystem.
+- The container's own filesystem, created from the image and writable layer.
+- Named volumes managed by the engine.
+- Bind mounts or directories shared by Desktop from the host into the VM.
 
-Khi sử dụng bind mount, Docker CLI gửi đường dẫn nguồn đến engine. Engine phải truy cập được đường dẫn đó. Docker Desktop thực hiện thêm bước chia sẻ hoặc đồng bộ thư mục host vào VM; nếu thư mục chưa được phép chia sẻ hoặc đường dẫn không hợp lệ, container có thể không khởi động như mong đợi.
+When using a bind mount, the Docker CLI sends the source path to the engine. The engine must be able to access that path. Docker Desktop performs an additional step to share or synchronize the host directory into the VM; if the directory is not permitted for sharing or the path is invalid, the container may fail to start as expected.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm -it -v "$PWD:/workspace" -w /workspace alpine sh
 ~~~
 
-Lệnh trên minh họa bind mount thư mục hiện tại vào **/workspace**. Cách viết biến thư mục hiện tại phụ thuộc shell. Trên PowerShell, **$PWD** cũng có thể được dùng làm đường dẫn nguồn; trên Linux/macOS shell thường dùng **$PWD**. Với Docker Desktop, cần bảo đảm thư mục nguồn được chia sẻ và engine truy cập được.
+This command demonstrates bind mounting the current directory into **/workspace**. How the current-directory variable is written depends on the shell. In PowerShell, **$PWD** can also be used as the source path; in Linux/macOS shells, **$PWD** is commonly used. With Docker Desktop, ensure the source directory is shared and accessible to the engine.
 
-Named volume do Docker quản lý giúp dữ liệu có vòng đời độc lập với container:
+Docker-managed named volumes give data an independent lifecycle from containers:
 
 ~~~bash
 docker volume create app-data
@@ -243,25 +243,25 @@ docker run -d --name app -v app-data:/var/lib/app-data nginx:alpine
 docker volume inspect app-data
 ~~~
 
-Volume được quản lý bởi engine đang được context chọn. Nếu chuyển từ Docker Engine Linux sang Docker Desktop, volume cùng tên ở hai engine là hai tài nguyên riêng; việc chuyển context không chuyển dữ liệu volume giữa chúng.
+Volumes are managed by the engine selected by the current context. If you switch from Linux Docker Engine to Docker Desktop, volumes with the same name on the two engines are two separate resources; switching contexts does not transfer volume data between them.
 
-Vì vậy, khi di chuyển dự án giữa máy Linux và Docker Desktop, cần xác định rõ dữ liệu nào nằm trong bind mount, dữ liệu nào nằm trong named volume và dữ liệu nào nằm trong image. Hãy sao lưu hoặc chuyển dữ liệu theo quy trình phù hợp trước khi đổi engine hoặc xóa môi trường Desktop.
+Therefore, when moving a project between a Linux machine and Docker Desktop, clearly identify which data lives in bind mounts, which lives in named volumes, and which is in the image. Back up or migrate data properly before changing engines or resetting the Desktop environment.
 
-## 7. Khác biệt về network và cổng
+## 7. Differences in Networking and Ports
 
-Trên Docker Engine trực tiếp trên Linux, container thường tham gia các network do engine quản lý trên host. Với network bridge mặc định, Docker cấu hình địa chỉ và quy tắc chuyển tiếp để container giao tiếp và có thể publish cổng ra host.
+On Docker Engine directly on Linux, containers typically join networks managed by the engine on the host. With the default bridge network, Docker configures addresses and forwarding rules so containers can communicate and publish ports to the host.
 
-Trên Docker Desktop, network của Linux containers nằm trong môi trường Linux VM. Docker Desktop tích hợp network này với host để người dùng có thể truy cập dịch vụ đã publish qua địa chỉ host, thường là **localhost**.
+On Docker Desktop, Linux container networks reside inside the Linux VM environment. Docker Desktop integrates this network with the host so users can access published services via the host address, usually **localhost**.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name web -p 8080:80 nginx:alpine
 ~~~
 
-Trong cả hai môi trường, cổng 8080 trên endpoint host được ánh xạ đến cổng 80 trong container theo cấu hình publish port. Với Docker Desktop, cơ chế chuyển tiếp đi qua lớp tích hợp giữa host và VM; container không nhất thiết có địa chỉ IP trực tiếp có thể truy cập từ mọi interface của host.
+In both environments, port 8080 on the host endpoint is mapped to port 80 inside the container according to the port publishing configuration. With Docker Desktop, forwarding passes through the integration layer between the host and the VM; containers do not necessarily have an IP address directly reachable from every host interface.
 
-Kiểm tra ánh xạ cổng và network:
+Inspect port mappings and networks:
 
 ~~~bash
 docker port web
@@ -270,94 +270,94 @@ docker network ls
 docker network inspect bridge
 ~~~
 
-Nếu ứng dụng chạy được bên trong container nhưng không truy cập được từ host, hãy kiểm tra lần lượt:
+If an application runs inside the container but is unreachable from the host, check step by step:
 
-1. Tiến trình trong container có lắng nghe đúng cổng và địa chỉ hay không.
-2. Container có được publish đúng cổng bằng tùy chọn **-p** hay không.
-3. Context có trỏ đến engine mà bạn nghĩ đang sử dụng hay không.
-4. Firewall và chính sách mạng của host có cho phép kết nối hay không.
-5. Với Docker Desktop, cấu hình backend và lớp chuyển tiếp cổng có hoạt động hay không.
+1. Whether the process inside the container is listening on the right port and address.
+2. Whether the container publishes the right port using the **-p** option.
+3. Whether the context points to the engine you think you are using.
+4. Whether the host firewall and network policies permit the connection.
+5. With Docker Desktop, whether the backend configuration and port-forwarding layer are working.
 
-Không nên giả định địa chỉ IP của container trên Linux Engine và Docker Desktop sẽ giống nhau hoặc có thể truy cập theo cùng một cách từ máy host.
+Do not assume container IP addresses on Linux Engine and Docker Desktop will be identical or accessible in the same way from the host machine.
 
-## 8. Khác biệt về tài nguyên và hiệu năng
+## 8. Differences in Resources and Performance
 
-Docker Engine trực tiếp trên Linux áp dụng cgroups trên host để theo dõi và giới hạn tài nguyên container. Tổng tài nguyên mà các container sử dụng chịu giới hạn bởi phần tài nguyên thực tế và cấu hình của host.
+Docker Engine directly on Linux applies cgroups on the host to track and limit container resources. The total resources containers can use are bounded by the host's physical resources and configuration.
 
-Docker Desktop có thêm một lớp giới hạn ở VM/backend. Các container Linux chia sẻ tài nguyên được cấp cho môi trường Linux VM. Do đó:
+Docker Desktop adds a resource limit layer at the VM/backend. Linux containers share the resources allocated to the Linux VM environment. Therefore:
 
-- Giới hạn CPU và bộ nhớ của VM đặt trần tài nguyên mà toàn bộ Linux Engine có thể sử dụng.
-- Giới hạn CPU hoặc bộ nhớ trên từng container tiếp tục được áp dụng bên trong engine.
-- Dung lượng đĩa ảo của Desktop có thể khác với dung lượng trống của ổ đĩa host.
-- I/O qua thư mục chia sẻ giữa host và VM có thể chậm hơn truy cập filesystem nằm trực tiếp trong VM.
+- The VM's CPU and memory limits set the ceiling for what the entire Linux Engine can use.
+- Per-container CPU or memory limits continue to be enforced inside the engine.
+- Desktop's virtual disk size may differ from the host drive's free space.
+- I/O through shared folders between the host and VM can be slower than accessing a filesystem directly inside the VM.
 
-Ví dụ, chạy container với giới hạn:
+For example, running a container with limits:
 
 ~~~bash
 docker run -d --name limited-web --cpus=1.5 --memory=512m nginx:alpine
 ~~~
 
-Lệnh này đặt giới hạn cho container theo khả năng hỗ trợ của engine. Trong Docker Desktop, container vẫn chịu giới hạn tổng thể do VM hoặc backend được cấp. Nếu VM chỉ được cấp ít CPU hoặc bộ nhớ, container không thể sử dụng nhiều hơn phần tài nguyên engine có sẵn.
+This command sets limits for the container as supported by the engine. In Docker Desktop, the container remains subject to the overall limit allocated to the VM or backend. If the VM is allocated too few CPUs or too little memory, containers cannot use more than the resources available to the engine.
 
-Khi đánh giá hiệu năng, cần đo trên đúng môi trường đích và cùng kiểu dữ liệu. Một dự án có nhiều file nhỏ có thể cho kết quả khác nhau giữa bind mount từ host vào Desktop VM và filesystem Linux trực tiếp. Không nên lấy một phép đo từ Docker Desktop làm đại diện tuyệt đối cho máy chủ Linux production.
+When evaluating performance, measure on the actual target environment with the same kind of data. A project with many small files can behave differently between a host bind mount into a Desktop VM and a direct Linux filesystem. Do not treat a benchmark on Docker Desktop as an absolute representation of a production Linux server.
 
-## 9. Bảo mật và vận hành
+## 9. Security and Operations
 
-Docker Engine trực tiếp trên Linux có quyền tương tác mạnh với kernel và filesystem host. Người quản trị cần:
+Docker Engine directly on Linux has strong interaction capabilities with the host kernel and filesystem. Administrators should:
 
-- Cập nhật kernel, Docker Engine và các thành phần runtime.
-- Hạn chế quyền truy cập Docker socket và nhóm docker.
-- Chạy ứng dụng bằng user không đặc quyền khi có thể.
-- Giới hạn capabilities, quyền mount và tài nguyên theo nhu cầu.
-- Kiểm tra image nền, dependency, secret và nguồn image.
-- Giám sát log, trạng thái, network và tài nguyên trên host.
+- Keep the kernel, Docker Engine, and runtime components updated.
+- Restrict access to the Docker socket and the docker group.
+- Run applications as unprivileged users whenever possible.
+- Limit capabilities, mount permissions, and resources as needed.
+- Inspect base images, dependencies, secrets, and image sources.
+- Monitor logs, status, networking, and resources on the host.
 
-Docker Desktop bổ sung ranh giới VM cho Linux containers trên macOS và Windows. Ranh giới này có thể giảm mức độ tiếp xúc trực tiếp giữa tiến trình Linux container và kernel host, nhưng không thay thế các biện pháp bảo mật container. Người dùng vẫn phải bảo vệ image, secret, volume, endpoint, tài khoản Desktop và các thư mục được chia sẻ.
+Docker Desktop adds a VM boundary for Linux containers on macOS and Windows. This boundary can reduce direct exposure between Linux container processes and the host kernel, but it does not replace container security practices. Users still need to protect images, secrets, volumes, endpoints, Desktop accounts, and shared directories.
 
-Đặc biệt, quyền điều khiển Docker Desktop cho phép thao tác với môi trường container và các tài nguyên được chia sẻ. Chỉ chia sẻ những thư mục cần thiết, tránh mount toàn bộ ổ đĩa host nếu không có lý do rõ ràng, và không đưa thông tin xác thực vào image hoặc file cấu hình được commit vào repository.
+In particular, control over Docker Desktop grants access to manipulate the container environment and shared resources. Only share necessary directories, avoid mounting entire host drives without a clear reason, and do not embed credentials into images or configuration files committed to repositories.
 
-Trong môi trường làm việc nhóm, cần thống nhất:
+In a team environment, standardize on:
 
-- Phiên bản Docker Engine hoặc Docker Desktop được hỗ trợ.
-- Backend được sử dụng trên Windows/macOS.
-- Quy tắc đặt context và cách xác minh engine đích.
-- Cách quản lý volume, bind mount và dữ liệu phát triển.
-- Cách cấp quyền truy cập registry và Docker socket.
-- Giới hạn tài nguyên phù hợp cho máy phát triển và máy CI.
+- Supported Docker Engine or Docker Desktop versions.
+- The backend used on Windows/macOS.
+- Context naming conventions and how to verify the target engine.
+- How volumes, bind mounts, and development data are managed.
+- How registry and Docker socket permissions are granted.
+- Appropriate resource limits for development and CI machines.
 
-## 10. Chọn môi trường nào?
+## 10. Which Environment Should You Choose?
 
-**Docker Engine trực tiếp trên Linux** phù hợp khi:
+**Docker Engine directly on Linux** is suitable when:
 
-- Máy chủ hoặc CI runner chạy Linux và cần sử dụng kernel host.
-- Cần kiểm soát trực tiếp dịch vụ daemon, filesystem, network và tài nguyên host.
-- Môi trường triển khai production dựa trên Linux.
-- Muốn tránh thêm lớp VM dành riêng cho Docker Desktop.
+- Servers or CI runners run Linux and need to use the host kernel.
+- Direct control over the daemon service, filesystem, networking, and host resources is needed.
+- The production deployment environment is Linux-based.
+- You want to avoid an extra VM layer dedicated to Docker Desktop.
 
-**Docker Desktop** phù hợp khi:
+**Docker Desktop** is suitable when:
 
-- Nhà phát triển sử dụng macOS hoặc Windows nhưng cần build và chạy Linux containers.
-- Cần giao diện quản lý container, image, volume và cấu hình tài nguyên.
-- Muốn tích hợp Docker với WSL 2, terminal và công cụ phát triển trên máy cá nhân.
-- Cần môi trường phát triển nhất quán mà không phải tự cài và vận hành Linux VM.
+- Developers use macOS or Windows and need to build and run Linux containers.
+- A graphical interface for managing containers, images, volumes, and resource settings is desired.
+- You want Docker integrated with WSL 2, terminals, and local development tools.
+- A consistent development environment is needed without manually installing and maintaining a Linux VM.
 
-Trên máy Linux cá nhân, có thể dùng Docker Engine trực tiếp hoặc Docker Desktop tùy yêu cầu. Nếu cài cả hai, hãy xác minh context trước khi chạy lệnh để tránh thao tác nhầm engine hoặc nhầm kho volume.
+On a personal Linux machine, you can use Docker Engine directly or Docker Desktop depending on requirements. If both are installed, verify the context before running commands to avoid operating on the wrong engine or volume store.
 
-Khi ứng dụng được phát triển trên Docker Desktop nhưng triển khai trên Linux Engine, nên:
+When an application is developed on Docker Desktop and deployed on Linux Engine, you should:
 
-1. Build image từ cùng Dockerfile và cùng build context đã được kiểm soát.
-2. Dùng tag có thể truy vết và ghi nhận digest của image.
-3. Đưa image qua registry thay vì dựa vào image chỉ tồn tại trên máy cá nhân.
-4. Cấu hình biến môi trường, secret, network và volume riêng cho môi trường triển khai.
-5. Kiểm thử trên môi trường Linux tương đồng với production trước khi phát hành.
+1. Build images from the same controlled Dockerfile and build context.
+2. Use traceable tags and record image digests.
+3. Distribute images through a registry rather than relying on images that exist only on a personal machine.
+4. Configure environment variables, secrets, networks, and volumes separately for the deployment environment.
+5. Test on a Linux environment similar to production before release.
 
-Docker image giúp đóng gói artifact nhất quán, nhưng không tự làm cho mọi khác biệt giữa host biến mất. Kiến trúc CPU, kernel, quyền filesystem, network, volume và cấu hình runtime vẫn có thể ảnh hưởng đến hành vi ứng dụng.
+Docker images help package consistent artifacts, but they do not automatically eliminate all host differences. CPU architecture, kernel, filesystem permissions, networking, volumes, and runtime configuration can still affect application behavior.
 
-## 11. Thực hành: kiểm tra Docker context và chạy thử
+## 11. Practice: Checking Docker Context and Running a Test
 
-Mục tiêu thực hành là xác định engine đang được sử dụng, chạy cùng một image trên engine đó và quan sát khác biệt về môi trường.
+The goal of this exercise is to identify which engine is in use, run the same image on that engine, and observe environmental differences.
 
-### Bước 1: Xem các context hiện có
+### Step 1: View Available Contexts
 
 ~~~bash
 docker context ls
@@ -366,9 +366,9 @@ docker version
 docker info
 ~~~
 
-Ghi lại tên context hiện tại, endpoint và thông tin server. Nếu dùng Docker Desktop, khởi động ứng dụng và xác nhận backend đã sẵn sàng trước khi chạy lệnh.
+Record the current context name, endpoint, and server information. If using Docker Desktop, start the application and verify the backend is ready before running commands.
 
-### Bước 2: Chạy container kiểm tra
+### Step 2: Run a Test Container
 
 ~~~bash
 docker run -d --name engine-check -p 8080:80 nginx:alpine
@@ -376,9 +376,9 @@ docker ps
 docker port engine-check
 ~~~
 
-Mở **http://localhost:8080** từ host để kiểm tra dịch vụ. Quan sát image được pull, container được tạo và ánh xạ cổng được cấu hình trên engine hiện tại.
+Open **http://localhost:8080** from the host to test the service. Observe the image pulled, the container created, and the port mapping configured on the current engine.
 
-### Bước 3: Kiểm tra thông tin engine và container
+### Step 3: Inspect Engine and Container Information
 
 ~~~bash
 docker info
@@ -386,11 +386,11 @@ docker inspect engine-check
 docker logs engine-check
 ~~~
 
-Đối chiếu hệ điều hành server, runtime, network và mount. Trên Docker Desktop, thông tin server có thể phản ánh Linux VM, trong khi terminal host đang chạy macOS hoặc Windows.
+Compare the server OS, runtime, network, and mounts. On Docker Desktop, server info may reflect the Linux VM while the host terminal is running macOS or Windows.
 
-### Bước 4: Nếu có nhiều engine, chuyển context có chủ đích
+### Step 4: If Multiple Engines Exist, Intentionally Switch Context
 
-Liệt kê context và chọn đúng context có sẵn:
+List contexts and select an existing context:
 
 ~~~bash
 docker context ls
@@ -399,54 +399,54 @@ docker context show
 docker info
 ~~~
 
-Ví dụ trên chỉ áp dụng khi danh sách thực tế có context **desktop-linux** và đó là engine cần kiểm tra. Nếu cần quay lại Docker Engine Linux mặc định, chọn context **default** nếu nó được cấu hình cho daemon đó.
+This example applies only if **desktop-linux** appears in your actual list and is the engine you want to inspect. To return to the default Linux Docker Engine, select the **default** context if configured for that daemon.
 
-Sau khi đổi context, chạy **docker ps** để xem danh sách container của engine mới. Danh sách container có thể khác vì mỗi engine quản lý tài nguyên riêng.
+After switching context, run **docker ps** to view the new engine's container list. The list may differ because each engine manages its own resources.
 
-### Bước 5: Dọn dẹp container thử nghiệm
+### Step 5: Clean Up the Test Container
 
-Quay lại context đã tạo container **engine-check**, sau đó:
+Switch back to the context where **engine-check** was created, then run:
 
 ~~~bash
 docker stop engine-check
 docker rm engine-check
 ~~~
 
-Nếu chuyển context trước khi dọn dẹp, hãy chọn lại engine chứa container. Lệnh stop hoặc rm gửi đến engine đang được chọn; nó không tự tìm container ở các engine khác.
+If you switched context before cleanup, re-select the engine hosting the container. Stop or rm commands are sent to the currently selected engine; they do not automatically search for containers in other engines.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**“Docker Desktop chỉ là giao diện cho Docker Engine trên host.”** Trên macOS và Windows, Linux Engine thường chạy trong VM do Desktop quản lý. Desktop cung cấp cả backend và lớp tích hợp với host.
+**"Docker Desktop is just a GUI for Docker Engine on the host."** On macOS and Windows, the Linux Engine typically runs inside a Desktop-managed VM. Desktop provides both the backend and the host integration layer.
 
-**“Docker Engine trên Linux cũng luôn chạy trong VM.”** Docker Engine cài trực tiếp trên Linux có thể sử dụng kernel host mà không cần VM riêng. Một máy Linux vẫn có thể chạy Docker Desktop, nhưng đó là một môi trường Desktop riêng.
+**"Docker Engine on Linux also always runs inside a VM."** Docker Engine installed directly on Linux can use the host kernel without a separate VM. A Linux machine can still run Docker Desktop, but that is a separate Desktop environment.
 
-**“Lệnh docker luôn điều khiển Docker trên máy đang mở terminal.”** CLI điều khiển endpoint được chọn qua context hoặc cấu hình kết nối tương ứng. Endpoint có thể nằm trong VM hoặc trên một máy từ xa.
+**"The docker command always controls Docker on the machine where the terminal is open."** The CLI controls whichever endpoint is selected via context or corresponding connection configuration. That endpoint may reside inside a VM or on a remote host.
 
-**“Container và volume tự chuyển khi đổi context.”** Context chỉ thay đổi engine nhận yêu cầu. Image, container, network và volume do từng engine quản lý là các tài nguyên độc lập.
+**"Containers and volumes automatically move when switching contexts."** Context only changes which engine receives requests. Images, containers, networks, and volumes managed by each engine are independent resources.
 
-**“Docker Desktop có tài nguyên bằng toàn bộ máy host.”** Linux Engine trong Desktop chịu giới hạn tài nguyên được cấp cho VM/backend, sau đó từng container còn có thể bị giới hạn riêng.
+**"Docker Desktop has resources equal to the entire host machine."** The Linux Engine in Desktop is subject to the resource limits allocated to the VM/backend, and individual containers can then be further limited separately.
 
-**“Bind mount hoạt động giống hệt trên mọi hệ điều hành.”** Docker Desktop cần chia sẻ hoặc đồng bộ đường dẫn host vào VM. Đường dẫn, quyền truy cập và hiệu năng I/O có thể khác Linux Engine trực tiếp.
+**"Bind mounts work identically across every operating system."** Docker Desktop must share or synchronize host paths into the VM. Paths, access permissions, and I/O performance may differ from direct Linux Engine.
 
-**“VM của Docker Desktop thay thế bảo mật container.”** VM tạo thêm một ranh giới môi trường, nhưng vẫn cần quản lý image, secret, quyền, volume, network và cấu hình runtime an toàn.
+**"Docker Desktop's VM replaces container security."** The VM provides an additional environment boundary, but you still need to manage images, secrets, permissions, volumes, networks, and runtime configurations securely.
 
-## 13. Kiểm tra mức độ hiểu bài
+## 13. Checking Comprehension
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or perform the following scenarios:
 
-1. Một nhà phát triển dùng macOS chạy lệnh **docker run** để khởi động Linux container. Kernel Linux nào phục vụ container và Docker Engine đang chạy ở đâu?
-2. Một máy Linux cài Docker Engine trực tiếp. Vì sao Linux container trên máy này không cần một Linux VM riêng?
-3. Trên Windows, Docker Desktop đang dùng WSL 2. Lệnh **docker info** cho biết server chạy Linux. Điều đó có mâu thuẫn với việc terminal đang chạy trong Windows không? Giải thích.
-4. Máy Linux có cả Docker Engine cài trực tiếp và Docker Desktop. Vì sao cùng tên image hoặc volume có thể dẫn đến tài nguyên khác nhau khi đổi context?
-5. Container chạy tốt trong Docker Desktop nhưng bind mount trên máy Linux production bị lỗi quyền. Hãy nêu các yếu tố cần kiểm tra ở đường dẫn, user và quyền filesystem.
-6. Vì sao giới hạn bộ nhớ của một container trên Docker Desktop có thể thấp hơn dung lượng bộ nhớ vật lý còn trống trên máy host?
-7. Một nhóm muốn dùng Docker Desktop để phát triển và Docker Engine Linux để triển khai. Hãy mô tả cách build, push, pull, kiểm tra digest và cấu hình volume để triển khai nhất quán.
+1. A developer on macOS runs **docker run** to start a Linux container. Which Linux kernel serves the container, and where is Docker Engine running?
+2. A Linux machine has Docker Engine installed directly. Why do Linux containers on this machine not need a separate Linux VM?
+3. On Windows, Docker Desktop is using WSL 2. **docker info** reports the server is running Linux. Does that contradict the terminal running on Windows? Explain.
+4. A Linux machine has both directly installed Docker Engine and Docker Desktop. Why can the same image or volume name refer to different resources when switching contexts?
+5. A container runs fine in Docker Desktop, but a bind mount on a production Linux machine fails with permission errors. List the factors to check regarding paths, users, and filesystem permissions.
+6. Why might a container's memory limit on Docker Desktop be lower than the free physical memory on the host machine?
+7. A team wants to use Docker Desktop for development and Linux Docker Engine for deployment. Describe how to build, push, pull, verify digests, and configure volumes for consistent deployment.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Docker Engine là nền tảng phía máy chủ quản lý image, container, network và volume. Docker CLI gửi yêu cầu đến engine thông qua Docker API.
-- Docker Engine chạy trực tiếp trên Linux có thể dùng kernel Linux host; namespaces và cgroups hỗ trợ cô lập tiến trình và giới hạn tài nguyên.
-- Docker Desktop là môi trường tích hợp cho máy phát triển. Trên macOS và Windows, Linux containers thường chạy trong Linux VM hoặc backend WSL 2; Desktop kết nối môi trường đó với host.
-- Docker context xác định endpoint mà CLI điều khiển. Chuyển context không di chuyển container, image hay volume giữa các engine.
-- Filesystem, network và tài nguyên của Docker Desktop chịu ảnh hưởng bởi ranh giới VM và cơ chế tích hợp host. Cần kiểm tra các yếu tố này khi ứng dụng chạy khác nhau giữa máy phát triển và máy chủ.
-- Dù dùng môi trường nào, vẫn cần kiểm soát quyền truy cập daemon, image, secret, network, volume và giới hạn tài nguyên.
+- Docker Engine is the server-side platform that manages images, containers, networks, and volumes. The Docker CLI sends requests to the engine via the Docker API.
+- Docker Engine running directly on Linux can use the host Linux kernel; namespaces and cgroups support process isolation and resource limits.
+- Docker Desktop is an integrated environment for development machines. On macOS and Windows, Linux containers usually run in a Linux VM or WSL 2 backend; Desktop connects that environment to the host.
+- Docker context determines which endpoint the CLI controls. Switching contexts does not move containers, images, or volumes between engines.
+- Filesystem, networking, and resources in Docker Desktop are affected by the VM boundary and host integration mechanisms. Check these factors when an application behaves differently between development machines and servers.
+- Regardless of environment, always control daemon access permissions, images, secrets, networks, volumes, and resource limits.

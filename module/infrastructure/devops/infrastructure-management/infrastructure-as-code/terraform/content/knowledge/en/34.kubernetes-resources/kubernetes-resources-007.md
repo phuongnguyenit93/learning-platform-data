@@ -1,89 +1,89 @@
-# Tách state hoặc giai đoạn thực thi theo ranh giới vòng đời hợp lý
+# Splitting State or Execution Stages Along Reasonable Lifecycle Boundaries
 
-Khi quản lý Kubernetes bằng Terraform, một root module có thể chứa nhiều loại tài nguyên: network và IAM nền tảng, cluster, node pool, namespace, policy, Helm release, CRD và workload. Đặt tất cả vào một state giúp tham chiếu trực tiếp và triển khai trong một dependency graph, nhưng cũng khiến thay đổi ở một phần có thể khóa, lập plan hoặc ảnh hưởng tới toàn bộ state. Chia nhỏ quá mức lại làm tăng số hợp đồng phụ thuộc, pipeline và thao tác vận hành cần điều phối.
+When managing Kubernetes with Terraform, a single root module can contain many types of resources: foundational networking and IAM, clusters, node pools, namespaces, policies, Helm releases, CRDs, and workloads. Putting everything into one state allows direct references and deployment within a single dependency graph, yet it also means changing one part can lock, plan, or affect the entire state. Conversely, over-splitting increases the number of dependency contracts, pipelines, and operational steps requiring coordination.
 
-Thiết kế tốt bắt đầu từ ranh giới vòng đời: tài nguyên nào được tạo, thay đổi, bàn giao và hủy cùng nhau; nhóm nào chịu trách nhiệm; thành phần nào cần quyền truy cập hoặc nhịp triển khai riêng. Từ đó quyết định nên giữ chung một state, tách thành nhiều state độc lập hay chỉ chia pipeline thành các giai đoạn kiểm tra và phê duyệt.
+Sound design starts from lifecycle boundaries: which resources are created, modified, handed off, and destroyed together; which team owns them; and which components require separate access permissions or deployment cadences. From there, decide whether to keep a single shared state, split into multiple independent states, or simply divide the pipeline into inspection and approval stages.
 
-State là đơn vị lưu mapping giữa cấu hình và resource thực tế, đồng thời là phạm vi locking và thao tác plan/apply. Giai đoạn thực thi là bước trong quy trình triển khai. Hai khái niệm có liên quan nhưng không đồng nghĩa: chia stage trong CI không tự tạo ra state boundary; chia state thì tạo ra các đơn vị quản lý độc lập cần có hợp đồng và thứ tự triển khai rõ ràng.
+State is the unit storing mappings between configuration and real resources, as well as the scope for locking and plan/apply operations. An execution stage is a step in a deployment workflow. The two concepts are related but not synonymous: splitting stages in CI does not automatically create a state boundary; splitting state creates independent management units that require explicit contracts and deployment ordering.
 
-## 1. Phân biệt state boundary và execution stage
+## 1. Distinguishing State Boundaries from Execution Stages
 
-| Khái niệm | Ý nghĩa | Tác động chính |
+| Concept | Meaning | Primary Impact |
 |---|---|---|
-| Một Terraform state | Một tập resource được quản lý cùng root module/backend state | Cùng phạm vi plan, state lock, quyền truy cập và lifecycle operation |
-| Nhiều Terraform state | Các tập resource được quản lý độc lập, thường bởi các root module/backend key riêng | Có thể triển khai, phân quyền, khóa và phục hồi độc lập |
-| Execution stage | Một bước trong pipeline như validate, plan, policy, approve, apply hoặc smoke test | Điều khiển thứ tự và điều kiện cho phép pipeline đi tiếp |
-| Lifecycle phase | Giai đoạn vận hành của hệ thống như foundation, cluster, platform services và workloads | Xác định thành phần nào cần tồn tại trước/sau thành phần khác |
+| Single Terraform state | One set of resources managed with one root module/backend state | Shared plan scope, state lock, access permissions, and lifecycle operations |
+| Multiple Terraform states | Resource sets managed independently, typically by separate root modules/backend keys | Can be deployed, authorized, locked, and recovered independently |
+| Execution stage | A pipeline step such as validate, plan, policy, approve, apply, or smoke test | Controls ordering and gating conditions for the pipeline to proceed |
+| Lifecycle phase | Operational phase of the system such as foundation, cluster, platform services, and workloads | Determines which components must exist before or after others |
 
-Ví dụ, pipeline có thể có stage validate, plan, approve và apply nhưng vẫn dùng một state duy nhất. Ngược lại, một hệ thống có thể có ba state riêng cho network, cluster và workload, mỗi state có pipeline plan/apply riêng.
+For example, a pipeline may have validate, plan, approve, and apply stages while still using a single state. Conversely, a system may have three separate states for networking, cluster, and workloads, each with its own plan/apply pipeline.
 
-Không nên gọi một job apply-platform là một state riêng nếu job đó vẫn thao tác cùng backend key và cùng root module. Cũng không nên coi nhiều Terraform workspace trong cùng backend mặc nhiên là ranh giới bảo mật hoặc quyền sở hữu độc lập.
+Do not call a job `apply-platform` a separate state if that job still operates on the same backend key and root module. Likewise, do not treat multiple Terraform workspaces in the same backend as an automatic security or ownership boundary.
 
-## 2. Chọn ranh giới theo vòng đời
+## 2. Choosing Boundaries by Lifecycle
 
-Một ranh giới tốt gom những resource có xu hướng cùng thay đổi và cùng tồn tại. Các câu hỏi cần đặt ra:
+A good boundary groups resources that tend to change and exist together. Questions to ask:
 
-- Những resource nào được tạo và hủy trong cùng một lần thay đổi?
-- Thành phần nào có vòng đời dài hơn workload sử dụng nó?
-- Team nào sở hữu cấu hình, quyền cloud và xử lý sự cố?
-- Thành phần nào cần quyền truy cập khác nhau?
-- Resource nào cần được triển khai trước để provider hoặc API phụ thuộc sẵn sàng?
-- Thành phần nào có thể thay đổi thường xuyên mà không cần sửa phần nền?
-- Nếu apply thất bại, phạm vi nào cần phục hồi hoặc điều tra?
+- Which resources are created and destroyed in the same change?
+- Which components have a longer lifecycle than the workloads using them?
+- Which team owns the configuration, cloud permissions, and incident response?
+- Which components require different access permissions?
+- Which resources must be deployed first so dependent providers or APIs are ready?
+- Which components change frequently without requiring edits to the foundation?
+- If an apply fails, what scope needs recovery or investigation?
 
-Ví dụ trong một nền tảng Kubernetes, VPC/VNet và IAM có thể tồn tại qua nhiều cluster; cluster có thể tồn tại qua nhiều phiên bản workload; namespace và Helm release thay đổi theo ứng dụng. Những nhóm này có vòng đời, owner và nhịp thay đổi khác nhau, vì vậy thường phù hợp với các ranh giới quản lý riêng.
+For example, in a Kubernetes platform, a VPC/VNet and IAM may outlive multiple clusters; a cluster may outlive multiple workload versions; namespaces and Helm releases change along with applications. These groups have different lifecycles, owners, and change cadences, so they typically suit separate management boundaries.
 
-## 3. Lợi ích của việc tách state đúng chỗ
+## 3. Benefits of Splitting State in the Right Places
 
-Tách state có thể mang lại:
+Splitting state can provide:
 
-- **Blast radius nhỏ hơn:** một plan/apply chỉ tác động tới nhóm resource thuộc state đó.
-- **Lock contention thấp hơn:** pipeline của network không phải chờ state lock của workload nếu hai state độc lập.
-- **Quyền truy cập rõ hơn:** team platform có thể quản lý cluster; team ứng dụng chỉ được quản lý workload state.
-- **Lifecycle độc lập:** có thể nâng cấp hoặc thay workload mà không lập plan cho toàn bộ foundation.
-- **Khôi phục tập trung:** lỗi trong state workload ít ảnh hưởng tới thao tác quản lý network.
-- **Nhịp triển khai phù hợp:** thành phần nền tảng ổn định không phải chạy lại cùng nhịp với ứng dụng.
-- **Ownership rõ ràng:** mỗi state có owner, backend key, quy trình phê duyệt và runbook riêng.
+- **Smaller blast radius:** a plan/apply only affects the resources belonging to that state.
+- **Lower lock contention:** networking pipelines do not wait on workload state locks when the two states are independent.
+- **Clearer access permissions:** the platform team can manage the cluster; application teams only manage the workload state.
+- **Independent lifecycles:** workloads can be upgraded or replaced without planning the entire foundation.
+- **Focused recovery:** failures in a workload state have minimal impact on network management operations.
+- **Appropriate deployment cadence:** stable foundational components do not re-run at the application release cadence.
+- **Clear ownership:** each state has its own owner, backend key, approval workflow, and runbook.
 
-Tuy vậy, mỗi state mới cũng tạo thêm backend configuration, quyền truy cập, pipeline, output contract, monitoring và quy trình migration. Chỉ tách khi lợi ích về lifecycle, ownership, bảo mật hoặc vận hành lớn hơn chi phí điều phối.
+However, every new state also adds backend configuration, access permissions, pipelines, output contracts, monitoring, and migration workflows. Only split when lifecycle, ownership, security, or operational benefits outweigh coordination costs.
 
-## 4. Khi nào nên giữ chung một state?
+## 4. When Should Resources Stay in One State?
 
-Giữ resource trong cùng state thường hợp lý khi:
+Keeping resources in the same state usually makes sense when:
 
-- Chúng luôn được triển khai và hủy cùng nhau.
-- Một nhóm sở hữu toàn bộ resource và cùng một bộ quyền.
-- Dependency giữa chúng dày đặc và cần tham chiếu trực tiếp.
-- Thay đổi thường xuyên diễn ra cùng một đợt.
-- Tổng quy mô và thời gian plan/apply vẫn nằm trong giới hạn vận hành.
-- Không cần tách blast radius hoặc lịch bảo trì.
+- They are always deployed and destroyed together.
+- One team owns all the resources and shares the same permission set.
+- Dependencies among them are dense and require direct references.
+- Changes frequently occur in the same rollout.
+- Total size and plan/apply duration remain within operational limits.
+- There is no need to isolate blast radius or maintenance windows.
 
-Ví dụ, một module nhỏ tạo một namespace, service account, role binding và vài policy chỉ phục vụ một ứng dụng có thể được quản lý cùng state. Việc tách từng resource thành state riêng sẽ khiến pipeline phải điều phối nhiều hợp đồng mà không đem lại lợi ích tương xứng.
+For instance, a small module creating a namespace, service account, role binding, and a few policies serving a single application can be managed in the same state. Splitting each resource into its own state would force the pipeline to coordinate many contracts without commensurate benefit.
 
-Một state chung cũng phù hợp khi các resource cần được đánh giá như một thay đổi thống nhất. Terraform có thể lập dependency graph giữa chúng và tính toán plan trong cùng một operation.
+A shared state is also suitable when resources need to be evaluated as one unified change. Terraform can construct the dependency graph among them and compute a plan in a single operation.
 
-## 5. Dấu hiệu nên cân nhắc tách state
+## 5. Signs to Consider Splitting State
 
-| Dấu hiệu | Vì sao nên xem xét tách |
+| Sign | Why Consider Splitting |
 |---|---|
-| Resource có vòng đời khác nhau | Tránh xóa cluster khi chỉ cần thay workload |
-| Nhiều team sở hữu khác nhau | Phân quyền và trách nhiệm độc lập |
-| Quyền cloud khác nhau | Giảm phạm vi credential của pipeline |
-| Apply thường xuyên bị lock contention | Tách các nhóm không cần ghi cùng state |
-| Plan quá lớn hoặc chậm | Giảm phạm vi tính toán và review |
-| Thành phần nền tảng hiếm đổi, workload đổi liên tục | Tránh chạy lại phần ổn định theo mỗi release |
-| Cần nâng cấp/destroy theo thứ tự riêng | Thể hiện lifecycle dependency rõ hơn |
-| Khôi phục cần blast radius nhỏ | Giới hạn state cần điều tra và phục hồi |
+| Resources have different lifecycles | Avoid deleting the cluster when only replacing workloads |
+| Different owning teams | Separate permissions and responsibilities independently |
+| Different cloud permissions | Reduce pipeline credential scope |
+| Apply frequently hits lock contention | Separate groups that do not need to write to the same state |
+| Plan is too large or slow | Reduce computation and review scope |
+| Foundation rarely changes while workloads change constantly | Avoid re-running stable layers on every release |
+| Separate upgrade/destroy order needed | Express lifecycle dependencies more clearly |
+| Recovery requires a small blast radius | Limit the state needing investigation and recovery |
 
-Không dùng số lượng resource làm tiêu chí duy nhất. Một state có nhiều resource nhưng ít thay đổi và cùng owner có thể vận hành tốt; một state nhỏ nhưng chứa resource có quyền hoặc vòng đời khác nhau vẫn có thể cần tách.
+Do not use resource count as the sole criterion. A state with many resources that rarely change and share one owner can operate smoothly; a small state containing resources with differing permissions or lifecycles may still warrant splitting.
 
-## 6. Mô hình state phổ biến cho Kubernetes
+## 6. Common State Pattern for Kubernetes
 
-Một cách chia theo vòng đời có thể là:
+One lifecycle-based division looks like:
 
 ~~~text
 00-foundation state
-  VPC/VNet, subnet, routing, IAM, KMS, shared DNS
+  VPC/VNet, subnets, routing, IAM, KMS, shared DNS
           |
           v
 10-cluster state
@@ -91,22 +91,22 @@ Một cách chia theo vòng đời có thể là:
           |
           v
 20-platform state
-  Namespaces nền tảng, CRDs, ingress, storage classes,
+  Platform namespaces, CRDs, ingress, storage classes,
   policy controllers, metrics/logging agents
           |
           v
 30-workloads state
   Application namespaces, Helm releases, Deployments,
-  Services, ConfigMaps và workload policies
+  Services, ConfigMaps, and workload policies
 ~~~
 
-Đây là ví dụ phân chia, không phải cấu trúc bắt buộc cho mọi tổ chức. Một số nền tảng có thể quản lý node pool cùng cluster; nơi khác tách node pool theo autoscaling hoặc ownership. Một số CRD cần được cài trước custom resource; có thể cần hai giai đoạn platform riêng để provider nhận biết schema mới.
+This is an illustrative split, not a mandatory structure for every organization. Some platforms manage node pools together with the cluster; others separate node pools by autoscaling or ownership. Some CRDs must be installed before custom resources; two separate platform phases may be required so providers recognize new schemas.
 
-Điểm cần giữ là cluster phải tồn tại và endpoint/credentials phải sẵn sàng trước khi provider Kubernetes hoặc Helm quản lý resource bên trong cluster. Khi hủy, workload và thành phần phụ thuộc trong cluster phải được dọn trước khi xóa cluster.
+What must hold is that the cluster exists and endpoint/credentials are ready before the Kubernetes or Helm provider manages resources inside the cluster. On teardown, workloads and dependent in-cluster components must be cleaned up before deleting the cluster.
 
-## 7. Cấu trúc thư mục theo root module và state
+## 7. Directory Layout by Root Module and State
 
-Có thể tổ chức repository theo các root module độc lập:
+Repositories can be organized into independent root modules:
 
 ~~~text
 terraform/
@@ -139,13 +139,13 @@ terraform/
     application/
 ~~~
 
-Thư mục modules chứa module tái sử dụng; các thư mục trong environments là root module được khởi tạo và quản lý state riêng. Mỗi root module có backend key hoặc state identity riêng, input contract và pipeline riêng.
+The `modules` directory holds reusable modules; the directories under `environments` are root modules initialized and managed with separate states. Each root module has its own backend key or state identity, input contract, and pipeline.
 
-Không đặt cùng một resource address trong hai root module với ý định cả hai cùng quản lý nó. Một resource nên có một owner Terraform rõ ràng tại một thời điểm.
+Do not place the same resource address in two root modules intending for both to manage it. A resource should have one clear Terraform owner at any point in time.
 
-## 8. Dùng backend key riêng cho từng state
+## 8. Using Separate Backend Keys per State
 
-Với backend hỗ trợ key/path riêng, mỗi root module cần trỏ tới state identity riêng. Ví dụ cấu hình backend có thể dùng partial configuration:
+With backends supporting distinct keys/paths, each root module must point to its own state identity. For example, backend configuration can use partial configuration:
 
 ~~~hcl
 terraform {
@@ -153,13 +153,13 @@ terraform {
 }
 ~~~
 
-Pipeline khởi tạo backend với file cấu hình riêng:
+The pipeline initializes the backend with a dedicated config file:
 
 ~~~bash
 terraform init -backend-config=backend-production.hcl
 ~~~
 
-File backend config có thể chứa bucket, key, region, role hoặc các tham số backend khác tùy provider. Ví dụ key nên thể hiện environment và root module:
+The backend config file can specify bucket, key, region, role, or other backend parameters depending on the provider. Example keys should indicate the environment and root module:
 
 ~~~text
 production/foundation/terraform.tfstate
@@ -168,41 +168,41 @@ production/platform/terraform.tfstate
 production/workloads/terraform.tfstate
 ~~~
 
-Các giá trị trên chỉ là tên key minh họa. Backend thực tế cần bật locking/versioning theo khả năng dịch vụ, mã hóa, quyền truy cập tối thiểu và backup phù hợp. Không lưu credential backend dài hạn trong repository.
+The values above are illustrative key names. Real backends must enable locking/versioning per service capabilities, encryption, least-privilege access, and appropriate backups. Do not store long-lived backend credentials in repositories.
 
-Workspace có thể hữu ích để phân biệt instance của cùng một cấu hình, nhưng không tự động tạo ranh giới IAM, retention hoặc lifecycle. Khi cần ownership và bảo mật độc lập, backend key hoặc backend riêng thường thể hiện ý định rõ hơn.
+Workspaces can be useful for distinguishing instances of the same configuration, yet they do not automatically establish IAM, retention, or lifecycle boundaries. When independent ownership and security isolation are required, distinct backend keys or separate backends express intent more clearly.
 
-## 9. Thiết kế hợp đồng giữa các state
+## 9. Designing Contracts Between States
 
-Khi tách state, tham chiếu trực tiếp giữa resource không còn khả dụng như trong cùng root module. State phía trước cần xuất ra một giao diện ổn định, ví dụ:
+When splitting states, direct references between resources are no longer available as within a single root module. Upstream states must export a stable interface, such as:
 
-- VPC ID hoặc subnet IDs.
-- Cluster name, endpoint và CA data.
-- OIDC provider identity hoặc role ARN.
-- DNS zone ID hoặc service endpoint.
-- Tên secret/configuration object chứa thông tin kết nối.
+- VPC ID or subnet IDs.
+- Cluster name, endpoint, and CA data.
+- OIDC provider identity or role ARN.
+- DNS zone ID or service endpoint.
+- Secret/configuration object names containing connection details.
 
-Hợp đồng nên có tên output ổn định, kiểu dữ liệu rõ, mô tả, versioning và owner. Chỉ xuất dữ liệu cần thiết cho consumer; không xuất secret nếu có thể tham chiếu secret qua secret manager.
+The contract should have stable output names, clear types, descriptions, versioning, and an owner. Export only data needed by consumers; do not export secrets if they can be referenced through a secret manager.
 
-Ví dụ output của state cluster:
+Example outputs for the cluster state:
 
 ~~~hcl
 output "cluster_name" {
   value       = aws_eks_cluster.main.name
-  description = "Tên cluster Kubernetes của environment"
+  description = "Kubernetes cluster name for the environment"
 }
 
 output "cluster_endpoint" {
   value       = aws_eks_cluster.main.endpoint
-  description = "API endpoint của cluster"
+  description = "API endpoint of the cluster"
 }
 ~~~
 
-State consumer cần biết hợp đồng đó thuộc environment và cluster nào. Không lấy output từ workspace hoặc backend key mặc định nếu pipeline có thể đang trỏ nhầm môi trường.
+Consumer states must know which environment and cluster that contract belongs to. Do not read outputs from a default workspace or backend key if the pipeline could accidentally point to the wrong environment.
 
-## 10. Tham chiếu terraform_remote_state và giới hạn bảo mật
+## 10. Referencing `terraform_remote_state` and Security Limits
 
-Có thể dùng data source terraform_remote_state để đọc output của state khác:
+You can use the `terraform_remote_state` data source to read outputs from another state:
 
 ~~~hcl
 data "terraform_remote_state" "cluster" {
@@ -216,7 +216,7 @@ data "terraform_remote_state" "cluster" {
 }
 ~~~
 
-Consumer có thể tham chiếu output:
+Consumers can reference outputs:
 
 ~~~hcl
 locals {
@@ -224,158 +224,158 @@ locals {
 }
 ~~~
 
-Lưu ý bảo mật: để đọc outputs, consumer thường cần quyền đọc toàn bộ state snapshot trong backend, không chỉ riêng các output được tham chiếu. Nếu state chứa dữ liệu nhạy cảm hoặc team consumer không được phép đọc toàn bộ state, hãy công bố contract qua Parameter Store, secret/configuration manager, service catalog hoặc API có quyền truy cập hẹp hơn.
+Security note: to read outputs, consumers often require permission to read the entire state snapshot in the backend, not merely the referenced outputs. If a state contains sensitive data or consumer teams are not permitted to read the full state, publish contracts via Parameter Store, a secret/configuration manager, a service catalog, or an API with narrower access permissions.
 
-Remote state cũng tạo dependency vận hành: state producer phải được tạo trước và output phải tương thích. Khi producer đổi tên hoặc xóa output, consumer có thể không plan được. Quản lý output như API contract và thay đổi theo quy trình tương thích.
+Remote state also introduces operational dependencies: the producer state must be created first and outputs must remain compatible. If a producer renames or removes an output, consumers may fail to plan. Treat outputs as an API contract and change them using backward-compatible procedures.
 
-## 11. Tránh phụ thuộc vòng và coupling ngầm
+## 11. Avoiding Circular Dependencies and Implicit Coupling
 
-Một state không nên cần output của state khác trong khi state kia lại cần output ngược lại. Ví dụ, cluster state cần subnet ID từ foundation, nhưng foundation state lại tham chiếu endpoint do cluster tạo để cấu hình network policy. Đây là dependency cycle ở cấp pipeline dù Terraform không nhìn thấy một graph duy nhất.
+One state should not require outputs from another state while that other state simultaneously needs outputs back from the first. For instance, the cluster state needs subnet IDs from foundation, yet foundation references an endpoint created by the cluster to configure a network policy. That creates a pipeline-level dependency cycle even though Terraform does not see a single graph.
 
-Giải pháp:
+Solutions:
 
-- Đưa giá trị nền tảng vào state producer có vòng đời dài hơn.
-- Tách cấu hình consumer thành giai đoạn chạy sau producer.
-- Dùng contract một chiều khi có thể.
-- Đưa shared value vào configuration registry hoặc input được quản lý riêng.
-- Tránh đọc ngược output của workload để quyết định cấu hình foundation.
+- Place foundational values in the longer-lived producer state.
+- Split consumer configuration into a phase that runs after the producer.
+- Use one-way contracts whenever possible.
+- Store shared values in a configuration registry or independently managed inputs.
+- Avoid reading workload outputs backward to determine foundation configuration.
 
-Nếu có phụ thuộc hai chiều thực sự, xem xét gộp resource liên quan vào cùng state hoặc thiết kế lại interface. Không tạo pipeline retry vòng quanh dependency cycle.
+If a genuine bidirectional dependency exists, consider merging the related resources into the same state or redesigning the interface. Do not build pipeline retry loops around a dependency cycle.
 
-## 12. Phân biệt chia state với chia giai đoạn pipeline
+## 12. Distinguishing Splitting State from Splitting Pipeline Stages
 
-Có ba cách tổ chức thường gặp:
+Three common organizational patterns exist:
 
-| Cách làm | Khi phù hợp | Giới hạn |
+| Approach | When Appropriate | Limitations |
 |---|---|---|
-| Một state, nhiều gate trong pipeline | Cần validation, policy, review và approval riêng | Terraform vẫn plan/apply cả root module |
-| Một state, nhiều lần apply theo thay đổi cấu hình đã kiểm soát | Cần rollout theo bước nhưng resource vẫn thuộc cùng owner/lifecycle | Mỗi lần tạo plan mới; phải review và approval lại |
-| Nhiều root module/state theo lifecycle | Cần ownership, quyền, lock và lifecycle độc lập | Phải điều phối dependency và contract giữa state |
+| One state, multiple pipeline gates | Separate validation, policy, review, and approval needed | Terraform still plans/applies the entire root module |
+| One state, multiple applies via controlled config edits | Stepwise rollout needed while resources share owner/lifecycle | Each run creates a new plan; requires fresh review and approval |
+| Multiple root modules/states by lifecycle | Independent ownership, permissions, locking, and lifecycles needed | Must orchestrate dependencies and contracts across states |
 
-Một pipeline có thể có stage foundation, cluster, platform và workloads, nhưng nếu mỗi stage thao tác root module/state riêng thì đó vừa là execution sequencing vừa là state boundary. Nếu tất cả stage thao tác cùng root module/state, cần xác định rõ vì sao không thể dùng một plan/apply duy nhất.
+A pipeline may have foundation, cluster, platform, and workloads stages, and if each stage acts on its own root module/state, that is both execution sequencing and a state boundary. If every stage operates on the same root module/state, clarify why a single plan/apply cannot be used.
 
-## 13. Terraform dependency graph không phải pipeline orchestrator
+## 13. Terraform Dependency Graph Is Not a Pipeline Orchestrator
 
-Trong cùng một root module, Terraform tự xây dựng dependency graph và thực thi các thao tác theo thứ tự cần thiết, có thể song song các resource độc lập. Tham chiếu thuộc tính tạo dependency ngầm; depends_on dùng khi có dependency thực sự mà tham chiếu không biểu đạt được.
+Within a single root module, Terraform automatically builds a dependency graph and executes operations in the required order, parallelizing independent resources. Attribute references create implicit dependencies; `depends_on` is used when a real dependency exists that references cannot express.
 
-Không cần chia pipeline thành một job cho từng resource chỉ để kiểm soát thứ tự. Điều đó thường làm mất lợi ích của graph và khiến người vận hành tự duy trì thứ tự bằng tay.
+You do not need to break a pipeline into one job per resource merely to control ordering. Doing so discards the benefits of the graph and forces operators to maintain ordering manually.
 
-Khi tách root module/state, Terraform không nhìn thấy graph xuyên qua các state. Pipeline phải điều phối producer trước consumer và lưu metadata về version/output đã dùng.
+When splitting root modules/states, Terraform does not see a graph across states. The pipeline must orchestrate producers before consumers and record metadata on the versions/outputs used.
 
-## 14. Không dùng -target như cơ chế stage thông thường
+## 14. Do Not Use `-target` as a Routine Staging Mechanism
 
-terraform apply -target=... có thể hữu ích trong một số tình huống phục hồi hoặc xử lý đặc biệt, nhưng không phải công cụ mặc định để chia một root module thành nhiều giai đoạn triển khai.
+`terraform apply -target=...` can be useful in certain recovery or special handling scenarios, but it is not a default tool for splitting a root module into multiple deployment phases.
 
-Targeted plan có thể bỏ qua thay đổi khác trong cùng state, làm người review không thấy toàn bộ kết quả cấu hình và khiến trạng thái cuối cùng khó giải thích. Nếu thường xuyên cần target một nhóm resource, hãy xem xét:
+Targeted plans can omit other changes in the same state, preventing reviewers from seeing the complete configuration outcome and making final state hard to explain. If you frequently need to target a group of resources, ask:
 
-- Resource có vòng đời và ownership độc lập để tách thành root module/state không?
-- Có thể dùng module boundary và pipeline gate nhưng vẫn apply toàn root module không?
-- Có thể biểu diễn rollout bằng biến cấu hình hoặc release step rõ ràng không?
-- Có đang dùng target để che một dependency hoặc thiết kế state chưa phù hợp không?
+- Do the resources have independent lifecycles and ownership warranting a separate root module/state?
+- Can you use module boundaries and pipeline gates while still applying the full root module?
+- Can the rollout be expressed with configuration variables or explicit release steps?
+- Is `-target` masking a dependency or an unsuitable state design?
 
-Nếu bắt buộc dùng target cho recovery, ghi rõ lý do, resource address, phạm vi bị bỏ qua, plan output và bước chạy plan đầy đủ sau đó.
+If `-target` is unavoidable during recovery, document the reason, resource addresses, omitted scope, plan output, and a follow-up full plan.
 
-## 15. Thứ tự triển khai giữa các state
+## 15. Deployment Order Across States
 
-Khi các state có dependency, cần có thứ tự orchestration rõ ràng:
+When states have dependencies, explicit orchestration order is required:
 
-1. Foundation: network, IAM, encryption key và shared services.
-2. Cluster: control plane, node pool, identity và endpoint.
-3. Platform: CRD, controller, ingress, storage class và observability agent.
-4. Workloads: namespace ứng dụng, Helm release và application resources.
+1. Foundation: networking, IAM, encryption keys, and shared services.
+2. Cluster: control plane, node pools, identity, and endpoint.
+3. Platform: CRDs, controllers, ingress, storage classes, and observability agents.
+4. Workloads: application namespaces, Helm releases, and application resources.
 
-Pipeline consumer chỉ bắt đầu khi producer apply thành công và readiness check đạt. Việc resource tồn tại trong state producer không đảm bảo API hoặc dịch vụ đã sẵn sàng; cần kiểm tra trạng thái control plane và endpoint trước khi chạy provider consumer.
+Consumer pipelines only start after the producer apply succeeds and readiness checks pass. The resource existing in producer state does not guarantee the API or service is ready; verify control plane status and endpoint reachability before running consumer providers.
 
-Lưu commit SHA, state version hoặc run ID của producer mà consumer đã sử dụng. Điều này giúp điều tra khi output thay đổi hoặc pipeline consumer chạy lại sau một lần nâng cấp cluster.
+Record the producer's commit SHA, state version, or run ID used by the consumer. This aids investigation if outputs change or a consumer pipeline re-runs after a cluster upgrade.
 
-## 16. Thứ tự hủy phải ngược với dependency
+## 16. Destroy Order Must Reverse Dependencies
 
-Khi teardown, hủy consumer trước producer:
+During teardown, destroy consumers before producers:
 
-1. Workloads và Helm releases.
-2. Custom resources phụ thuộc CRD.
-3. Platform controllers, ingress, storage add-ons và policy agents.
-4. Namespace hoặc thành phần cluster-level còn lại.
-5. Cluster và node pools.
-6. Network, IAM và shared foundation chỉ khi không còn consumer khác.
+1. Workloads and Helm releases.
+2. Custom resources depending on CRDs.
+3. Platform controllers, ingress, storage add-ons, and policy agents.
+4. Remaining namespaces or cluster-level components.
+5. Cluster and node pools.
+6. Networking, IAM, and shared foundation only when no other consumers remain.
 
-Thứ tự thực tế cần dựa trên resource graph và yêu cầu của từng add-on. Không xóa cluster trước khi state workload đã dọn xong; nếu cluster API không còn, Kubernetes/Helm provider có thể không kết nối được để destroy resource bên trong.
+Actual ordering must reflect the resource graph and each add-on's requirements. Do not delete the cluster before the workload state is cleaned up; once the cluster API is gone, the Kubernetes/Helm provider cannot connect to destroy internal resources.
 
-Shared foundation có thể phục vụ nhiều cluster. Chỉ hủy khi đã kiểm kê consumer ở mọi environment và owner xác nhận không còn sử dụng.
+A shared foundation may serve multiple clusters. Destroy it only after inventorying consumers across all environments and owners confirm it is no longer used.
 
-## 17. CRD và custom resource có thể cần hai giai đoạn
+## 17. CRDs and Custom Resources May Need Two Stages
 
-Trong Kubernetes, CRD đăng ký một API schema mới. Một số provider hoặc tool cần API discovery/schema sẵn sàng trước khi tạo custom resource theo loại mới. Nếu cài CRD và custom resource trong cùng một lần apply, thứ tự dependency có thể chưa đủ để provider refresh schema đúng lúc.
+In Kubernetes, a CRD registers a new API schema. Some providers or tools require API discovery/schemas to be ready before creating custom resources of the new kind. If CRDs and custom resources are installed in the same apply, dependency ordering alone may not refresh provider schemas in time.
 
-Một quy trình thường dùng:
+A common workflow:
 
-1. Cài CRD hoặc Helm chart cung cấp CRD.
-2. Chờ API server nhận diện resource type mới.
-3. Kiểm tra discovery endpoint hoặc readiness condition.
-4. Tạo custom resource trong giai đoạn tiếp theo.
+1. Install CRDs or the Helm chart providing CRDs.
+2. Wait for the API server to recognize the new resource types.
+3. Verify the discovery endpoint or readiness condition.
+4. Create custom resources in the subsequent phase.
 
-Có thể đặt hai giai đoạn trong cùng state nếu pipeline tạo hai plan/apply có kiểm soát và cấu hình từng bước rõ ràng; nếu lifecycle và ownership độc lập, tách root module/state. Không giả định depends_on luôn giải quyết được vấn đề schema discovery ở provider.
+Two stages can live in the same state if the pipeline performs two controlled plan/apply runs with explicit per-step configuration; if lifecycles and ownership are independent, split root modules/states. Do not assume `depends_on` always solves provider schema discovery.
 
-## 18. Chọn ranh giới theo ownership và quyền truy cập
+## 18. Choosing Boundaries by Ownership and Access Permissions
 
-State boundary là một cơ hội để phân quyền:
+State boundaries provide an opportunity to scope permissions:
 
-| State | Owner điển hình | Quyền thường cần |
+| State | Typical Owner | Typically Needed Permissions |
 |---|---|---|
-| Foundation | Cloud/platform team | Network, IAM, KMS và shared services |
-| Cluster | Kubernetes/platform team | Managed cluster, node pool và cluster identity |
-| Platform add-ons | Platform operations | Kubernetes API, Helm và namespace nền tảng |
-| Workloads | Application team | Namespace và tài nguyên ứng dụng được cấp phạm vi |
+| Foundation | Cloud/platform team | Networking, IAM, KMS, and shared services |
+| Cluster | Kubernetes/platform team | Managed cluster, node pools, and cluster identity |
+| Platform add-ons | Platform operations | Kubernetes API, Helm, and platform namespaces |
+| Workloads | Application team | Scoped namespaces and application resources |
 
-Không phải team nào cũng cần quyền đọc/ghi toàn bộ state. Dùng backend IAM, role theo environment, workload identity và quyền Kubernetes RBAC tương ứng. Plan runner và apply runner có thể có quyền khác nhau.
+Not every team needs read/write permissions across all states. Use backend IAM, per-environment roles, workload identities, and corresponding Kubernetes RBAC. Plan runners and apply runners can also hold different permissions.
 
-Nếu dùng remote state, nhớ rằng quyền đọc output có thể kéo theo quyền đọc state snapshot. Với ranh giới bảo mật nghiêm ngặt, công bố endpoint hoặc identifier qua một hệ thống contract có quyền hẹp.
+When using remote state, remember that permission to read outputs may grant permission to read the entire state snapshot. For strict security boundaries, publish endpoints or identifiers through a contract system with narrower permissions.
 
-## 19. Tách state không loại bỏ trách nhiệm quản lý dependency
+## 19. Splitting State Does Not Eliminate Dependency Management
 
-Khi gộp chung state, Terraform có thể tạo dependency từ tham chiếu trực tiếp. Khi tách, pipeline và contract phải chịu trách nhiệm:
+When keeping a single state, Terraform infers dependencies from direct references. When splitting, the pipeline and contracts take responsibility for:
 
-- Producer phải chạy trước consumer.
-- Output phải được version và giữ tương thích.
-- Consumer phải xác minh environment và resource identity.
-- Khi producer thay đổi output, cần đánh giá ảnh hưởng consumer.
-- Khi producer bị rollback hoặc destroy, cần dừng consumer.
-- Pipeline cần xử lý trường hợp producer apply thành công nhưng consumer thất bại.
+- Running producers before consumers.
+- Versioning outputs and preserving compatibility.
+- Having consumers verify the target environment and resource identity.
+- Assessing consumer impact when a producer changes outputs.
+- Stopping consumers when a producer is rolled back or destroyed.
+- Handling cases where producer apply succeeds but consumer fails.
 
-Không để consumer đọc một output không được version hoặc không biết nó đến từ run nào. Có thể lưu state version, pipeline run ID và commit SHA trong deployment metadata.
+Do not let a consumer read an unversioned output without knowing which run produced it. You can record state version, pipeline run ID, and commit SHA in deployment metadata.
 
-## 20. Xử lý lỗi khi triển khai nhiều state
+## 20. Handling Failures Across Multi-State Deployments
 
-Một chuỗi nhiều state không có transaction toàn cục. Foundation có thể apply thành công, cluster apply thành công, nhưng platform add-ons thất bại. Khi đó không tự động destroy foundation và cluster để rollback toàn bộ.
+A multi-state chain has no global transaction. Foundation can apply successfully, cluster apply can succeed, and platform add-ons can fail. In that case, do not automatically destroy foundation and cluster to roll back everything.
 
-Runbook nên:
+The runbook should:
 
-1. Dừng các consumer stage phụ thuộc vào thành phần đang lỗi.
-2. Xác định state nào đã apply thành công và state version hiện tại.
-3. Giữ nguyên các producer ổn định nếu chúng vẫn cần cho hệ thống.
-4. Điều tra state và resource của stage thất bại.
-5. Tạo plan mới trong đúng root module sau khi khôi phục.
-6. Kiểm tra contract/output từ producer.
-7. Chạy lại policy, review và approval cho plan mới.
-8. Tiếp tục từ stage lỗi khi dependency đã sẵn sàng.
+1. Pause downstream consumer stages dependent on the failing component.
+2. Identify which states applied successfully and their current state versions.
+3. Keep stable producers intact if the system still requires them.
+4. Investigate the state and resources of the failed stage.
+5. Generate a fresh plan in the appropriate root module after remediation.
+6. Verify contracts/outputs from producers.
+7. Re-run policy, review, and approval for the new plan.
+8. Resume from the failed stage once dependencies are ready.
 
-Nếu cần rollback, thực hiện rollback có chủ đích theo từng state và dependency. Destroy một state producer có thể khiến consumer không còn hoạt động hoặc không thể cleanup.
+If rollback is required, roll back intentionally per state and dependency. Destroying a producer state can render consumers inoperable or unable to clean up.
 
-## 21. Di chuyển resource từ một state sang state khác
+## 21. Moving Resources from One State to Another
 
-Tách state hiện hữu cần được xem như một lần migration, không phải chỉ di chuyển file HCL. Quy trình cần kiểm soát:
+Splitting an existing state must be treated as a migration, not merely moving HCL files. Controlled procedure:
 
-1. Xác định resource address, resource ID và state source/destination.
-2. Dừng pipeline và thao tác thủ công có thể ghi vào cả hai state.
-3. Sao lưu/version snapshot cả hai state.
-4. Chuẩn bị destination configuration và import mapping.
-5. Import resource vào destination state bằng quy trình được hỗ trợ, ví dụ import block.
-6. Xác minh destination state quản lý đúng resource ID và plan không đề xuất tạo/xóa ngoài ý muốn.
-7. Gỡ mapping resource khỏi source state bằng thao tác state được hỗ trợ sau khi destination đã được xác minh.
-8. Chạy plan riêng cho cả source và destination; xác nhận không có cloud deletion ngoài dự kiến.
-9. Ghi lại thời điểm chuyển owner và mở lại pipeline theo thứ tự.
+1. Identify resource addresses, resource IDs, and source/destination states.
+2. Freeze pipelines and manual operations that could write to either state.
+3. Back up/version snapshots of both states.
+4. Prepare the destination configuration and import mappings.
+5. Import resources into the destination state using a supported mechanism such as an `import` block.
+6. Verify the destination state manages the right resource IDs and the plan proposes no unintended creates/deletes.
+7. Remove the resource mapping from the source state using supported state operations after the destination is verified.
+8. Run separate plans on both source and destination; confirm no unexpected cloud deletions.
+9. Record the ownership transfer timestamp and re-enable pipelines in order.
 
-Ví dụ import block trong destination:
+Example `import` block in the destination:
 
 ~~~hcl
 import {
@@ -384,24 +384,24 @@ import {
 }
 ~~~
 
-ID trong ví dụ chỉ minh họa. Dùng import identifier chính thức của provider và resource thực tế. Trong giai đoạn migration, không cho hai pipeline apply đồng thời lên hai state. terraform state rm chỉ bỏ mapping khỏi source state, không xóa resource trên cloud; phải hiểu rõ điều này trước khi thao tác.
+The ID in the example is illustrative. Use official import identifiers from the provider and real resources. During migration, prevent two pipelines from applying concurrently to the two states. `terraform state rm` only removes the mapping from the source state without deleting the cloud resource; understand this thoroughly before acting.
 
-## 22. Quản lý output contract và thay đổi tương thích
+## 22. Managing Output Contracts and Compatible Changes
 
-Output giữa state nên được xem như API:
+Outputs between states should be treated as an API:
 
-- Dùng tên ổn định, mô tả rõ ý nghĩa.
-- Ưu tiên output ID/endpoint cần thiết thay vì toàn bộ object lớn.
-- Không đổi tên hoặc xóa output khi consumer chưa được cập nhật.
-- Có thể thêm output mới trước, migrate consumer, rồi mới loại output cũ.
-- Ghi rõ environment, region và owner của contract.
-- Không xuất secret; tham chiếu secret manager khi cần.
+- Use stable names with clear descriptions.
+- Prefer outputting required IDs/endpoints rather than large whole objects.
+- Do not rename or remove outputs before consumers are updated.
+- Add new outputs first, migrate consumers, and only then remove old outputs.
+- Clearly record the environment, region, and owner of the contract.
+- Do not export secrets; reference a secret manager when needed.
 
-Khi đổi loại resource hoặc cluster, có thể output name giữ nguyên nhưng giá trị thay đổi. Consumer cần được kiểm tra lại endpoint, CA, role và identity để tránh kết nối tới sai cluster.
+When replacing a resource type or cluster, an output name may stay the same while its value changes. Consumers must re-verify endpoint, CA, roles, and identity to avoid connecting to the wrong cluster.
 
-## 23. CI/CD cho từng state
+## 23. CI/CD per State
 
-Mỗi root module có thể có pipeline:
+Each root module can have a pipeline:
 
 ~~~text
 Detect changed root module
@@ -428,83 +428,83 @@ Apply approved plan
 Readiness and output publication
 ~~~
 
-Pipeline tổng thể điều phối thứ tự foundation → cluster → platform → workloads. Khi chỉ workload thay đổi, pipeline không cần apply foundation nếu contract và dependency vẫn hợp lệ. Khi foundation output thay đổi, xác định rõ consumer nào cần re-plan hoặc triển khai lại.
+An overall pipeline orchestrates the order foundation → cluster → platform → workloads. When only workloads change, the pipeline does not need to apply foundation if contracts and dependencies remain valid. When foundation outputs change, identify exactly which consumers need re-planning or redeployment.
 
-Plan artifact phải gắn với commit, state identity, backend key, workspace, Terraform version và checksum. Apply job dùng chính saved plan đã được review; nếu state stale hoặc source thay đổi thì tạo plan mới, chạy lại policy và approval.
+Plan artifacts should be tied to commit, state identity, backend key, workspace, Terraform version, and checksum. The apply job uses the exact reviewed saved plan; if state becomes stale or source changes, generate a new plan and re-run policy and approval.
 
-## 24. Phân biệt thay đổi source với thay đổi state
+## 24. Distinguishing Source Changes from State Changes
 
-Một module source có thể được dùng bởi nhiều root module. Thay đổi module không đồng nghĩa mọi state đều phải apply cùng lúc. Cần xác định:
+A single module source can be used by many root modules. Modifying a module does not mean every state must apply simultaneously. Determine:
 
-- Root module nào đang dùng version module đó?
-- Thay đổi có ảnh hưởng resource graph hoặc provider schema không?
-- Có thay đổi default input hoặc output contract không?
-- Plan của mỗi environment có khác nhau không?
-- Có cần rollout theo nhóm environment hoặc canary không?
+- Which root modules use that module version?
+- Does the change alter the resource graph or provider schemas?
+- Does it change input defaults or output contracts?
+- Do plans differ across environments?
+- Is rollout needed per environment group or canary?
 
-Pin module version hoặc commit reference để mỗi root module triển khai có thể tái lập. Không dùng một nhánh module thay đổi liên tục mà không biết state nào đã nhận version nào.
+Pin module versions or commit references so each root module deployment is reproducible. Do not point to a continuously moving module branch without tracking which state received which version.
 
-## 25. Những anti-pattern thường gặp
+## 25. Common Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách cải thiện |
+| Anti-Pattern | Consequence | Better Approach |
 |---|---|---|
-| Một state chứa foundation, cluster và mọi workload | Blast radius và lock contention lớn | Tách theo lifecycle/ownership khi có lợi ích rõ |
-| Mỗi resource một state | Quá nhiều contract và pipeline | Gom resource có cùng owner/lifecycle |
-| Dùng workspace làm ranh giới bảo mật | Quyền backend có thể vẫn quá rộng | Dùng IAM/backend key riêng khi cần isolation |
-| Dùng -target làm stage định kỳ | Plan không thể hiện đầy đủ trạng thái mong muốn | Tách root module hoặc dùng full plan |
-| Hai state cùng quản lý một resource | Drift và thao tác xung đột | Một resource chỉ có một Terraform owner |
-| Remote state vòng hai chiều | Dependency cycle và pipeline khó điều phối | Contract một chiều hoặc gộp boundary |
-| Xóa cluster trước workload state | Không thể kết nối provider để cleanup | Destroy consumer trước producer |
-| Xóa output không thông báo | Consumer plan/apply lỗi | Version và migrate contract |
-| Tự động rollback mọi state khi một stage fail | Có thể phá resource vẫn đang cần | Recovery theo state và dependency |
+| One state holding foundation, cluster, and all workloads | Large blast radius and lock contention | Split by lifecycle/ownership when benefits are clear |
+| One state per resource | Too many contracts and pipelines | Group resources sharing owner/lifecycle |
+| Using workspaces as a security boundary | Backend permissions may remain overly broad | Use separate IAM/backend keys when isolation is needed |
+| Using `-target` as a routine stage | Plans omit the full desired state | Split root modules or run full plans |
+| Two states managing the same resource | Drift and conflicting operations | Each resource has one Terraform owner |
+| Bidirectional remote state cycles | Dependency cycles and hard-to-coordinate pipelines | One-way contracts or merge boundaries |
+| Deleting cluster before workload state | Provider cannot connect to clean up | Destroy consumers before producers |
+| Removing outputs without notice | Consumer plan/apply fails | Version and migrate contracts |
+| Auto-rolling back all states when one stage fails | May destroy resources still needed | Recover per state and dependency |
 
-## 26. Ví dụ quyết định cho một nền tảng Kubernetes
+## 26. Decision Example for a Kubernetes Platform
 
-Một nhóm có một VPC dùng chung cho ba cluster. Mỗi cluster có lịch nâng cấp riêng; platform team quản lý cluster và add-ons; các application team triển khai Helm release theo lịch độc lập.
+A team has one shared VPC serving three clusters. Each cluster has its own upgrade schedule; the platform team manages clusters and add-ons; application teams deploy Helm releases on independent schedules.
 
-Thiết kế có thể gồm:
+A suitable design can include:
 
-- Một foundation state cho VPC, subnet, shared IAM và KMS.
-- Một cluster state cho từng cluster để nâng cấp và phục hồi độc lập.
-- Một platform state cho add-ons dùng chung trong mỗi cluster.
-- Workload state riêng theo ứng dụng hoặc nhóm ứng dụng có cùng owner.
+- One foundation state for VPC, subnets, shared IAM, and KMS.
+- One cluster state per cluster for independent upgrades and recovery.
+- One platform state for shared add-ons within each cluster.
+- Separate workload states per application or application group with a shared owner.
 
-Foundation xuất subnet ID và role identity qua contract. Cluster state đọc contract đó và xuất cluster endpoint/name. Platform state chờ cluster readiness rồi cài CRD/controller. Workload state chỉ chạy sau khi namespace và API cần thiết sẵn sàng.
+Foundation publishes subnet IDs and role identities via contract. Each cluster state reads that contract and publishes its cluster endpoint/name. Each platform state waits for cluster readiness and installs CRDs/controllers. Workload states only run after required namespaces and APIs are ready.
 
-Nếu một ứng dụng thay đổi image hoặc replica count, chỉ workload state tương ứng cần plan/apply. Nếu cần nâng cấp Kubernetes version, cluster state được review và apply trước; sau đó platform add-ons và workload compatibility được kiểm tra theo kế hoạch nâng cấp.
+If an application changes an image or replica count, only the corresponding workload state needs plan/apply. If a Kubernetes version upgrade is needed, the cluster state is reviewed and applied first; afterward, platform add-ons and workload compatibility are verified per the upgrade plan.
 
-Khi hủy một cluster, dọn workload và platform state trước, rồi mới destroy cluster state. Foundation chỉ được dọn khi cả ba cluster và các consumer khác đã ngừng sử dụng.
+When decommissioning one cluster, clean up its workload and platform states first, then destroy the cluster state. Foundation is cleaned up only once all three clusters and any other consumers have stopped using it.
 
-## 27. Checklist chọn state boundary
+## 27. State Boundary Selection Checklist
 
-- [ ] Resource có cùng vòng đời tạo, nâng cấp và hủy không?
-- [ ] Có cùng owner và cùng phạm vi quyền không?
-- [ ] Có cần blast radius, locking hoặc lịch triển khai độc lập không?
-- [ ] Dependency giữa các resource có thể biểu diễn bằng contract ổn định không?
-- [ ] Tách state có tạo dependency vòng hoặc coupling khó vận hành không?
-- [ ] Shared resource có được một state duy nhất quản lý không?
-- [ ] Có xác định thứ tự triển khai và thứ tự teardown không?
-- [ ] Backend key, locking, versioning và IAM đã được thiết kế chưa?
-- [ ] Output contract có tránh secret và giới hạn quyền đọc không?
-- [ ] Có runbook migration, recovery và ownership transfer không?
+- [ ] Do the resources share the same creation, upgrade, and destruction lifecycle?
+- [ ] Do they share the same owner and permission scope?
+- [ ] Do they need independent blast radius, locking, or deployment schedules?
+- [ ] Can dependencies among resources be expressed via stable contracts?
+- [ ] Does splitting state introduce circular dependencies or unwieldy coupling?
+- [ ] Is each shared resource managed by a single state?
+- [ ] Are deployment order and teardown order clearly defined?
+- [ ] Have backend keys, locking, versioning, and IAM been designed?
+- [ ] Do output contracts avoid secrets and restrict read permissions?
+- [ ] Are migration, recovery, and ownership-transfer runbooks in place?
 
-## 28. Checklist thiết kế execution stages
+## 28. Execution Stage Design Checklist
 
-- [ ] Phân biệt rõ stage CI với state identity.
-- [ ] Validate và static checks chạy trước plan.
-- [ ] Policy/cost checks đánh giá saved plan sẽ apply.
-- [ ] Approval gắn với đúng commit, environment và artifact.
-- [ ] Producer stage chạy trước consumer stage.
-- [ ] Readiness check xác nhận API/service sẵn sàng trước khi chạy provider tiếp theo.
-- [ ] Không dùng -target làm cơ chế stage thường xuyên.
-- [ ] Apply failure có runbook tiếp tục từ state đã xác minh.
-- [ ] Teardown chạy theo thứ tự ngược dependency.
-- [ ] Có bằng chứng version/output của producer mà consumer đã dùng.
+- [ ] Clearly distinguish CI stages from state identities.
+- [ ] Validate and static checks run before planning.
+- [ ] Policy/cost checks evaluate the exact saved plan to be applied.
+- [ ] Approvals are bound to the exact commit, environment, and artifact.
+- [ ] Producer stages run before consumer stages.
+- [ ] Readiness checks confirm API/services are ready before running downstream providers.
+- [ ] `-target` is not used as a routine staging mechanism.
+- [ ] Apply failures have a runbook to resume from verified state.
+- [ ] Teardown executes in reverse dependency order.
+- [ ] Evidence exists of which producer versions/outputs consumers used.
 
-## 29. Thực hành tốt
+## 29. Best Practices
 
-Chọn state boundary theo vòng đời, ownership, quyền truy cập, nhịp thay đổi và blast radius. Giữ chung các resource luôn được quản lý và hủy cùng nhau; tách foundation, cluster, platform add-ons và workloads khi chúng cần lifecycle hoặc quyền độc lập. Mỗi resource chỉ có một state owner.
+Choose state boundaries based on lifecycle, ownership, access permissions, change cadence, and blast radius. Keep resources that are always managed and destroyed together in one state; separate foundation, clusters, platform add-ons, and workloads when they require independent lifecycles or permissions. Every resource has one state owner.
 
-Dùng execution stage để kiểm soát validate, plan, policy, approval, apply và readiness. Với nhiều state, thiết kế output contract một chiều, điều phối producer trước consumer và teardown theo thứ tự ngược lại. Không dùng workspace hoặc -target như giải pháp thay thế cho một ranh giới ownership được thiết kế rõ.
+Use execution stages to gate validation, planning, policy, approval, apply, and readiness. Across multiple states, design one-way output contracts, orchestrate producers before consumers, and tear down in reverse order. Do not use workspaces or `-target` as substitutes for a cleanly designed ownership boundary.
 
-Khi migration, backup state, freeze writer, import và xác minh destination trước khi gỡ mapping ở source. Khi một stage thất bại, phục hồi theo state đã apply và dependency thực tế thay vì rollback tự động toàn hệ thống. Thiết kế như vậy giúp Terraform quản lý Kubernetes có phạm vi rõ, triển khai độc lập và vận hành dễ phục hồi hơn.
+During migration, back up states, freeze writers, import, and verify the destination before removing mappings from the source. When a stage fails, recover based on applied state and real dependencies rather than automatically rolling back the entire system. This design keeps Terraform management of Kubernetes well-scoped, independently deployable, and resilient to operate.

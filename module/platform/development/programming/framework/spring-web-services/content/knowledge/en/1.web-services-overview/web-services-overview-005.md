@@ -1,85 +1,85 @@
-# Thiết kế từ hợp đồng (contract-first) và thiết kế từ mã (contract-last) trong Spring Web Services
+# Contract-First vs. Contract-Last Design in Spring Web Services
 
-Trong một hệ thống SOAP, **hợp đồng dịch vụ** xác định chính xác dữ liệu nào được trao đổi, thao tác nào được cung cấp và cách bên gọi kết nối tới dịch vụ. Có hai hướng phổ biến để xây dựng hợp đồng đó:
+In a SOAP system, the **service contract** specifies exactly what data is exchanged, which operations are offered, and how callers connect to the service. There are two common approaches to building that contract:
 
-- **Contract-first** (thiết kế từ hợp đồng): xác định giao diện XML của dịch vụ trước, sau đó mới viết mã máy chủ và máy khách tuân thủ giao diện này.
-- **Contract-last**, thường gọi là **code-first** (thiết kế từ mã): viết các lớp/phương thức Java trước, rồi dùng công cụ suy ra và công bố hợp đồng SOAP từ mã.
+- **Contract-first**: define the service's XML interface first, then write server and client code that adheres to that interface.
+- **Contract-last**, often called **code-first**: write Java classes/methods first, then use tools to derive and publish the SOAP contract from code.
 
-Đây là một quyết định kiến trúc quan trọng khi phát triển **Spring Web Services (Spring-WS)**. Spring-WS định hướng xây dựng dịch vụ SOAP theo thông điệp XML và đặc biệt phù hợp với contract-first: nhóm tích hợp có thể thống nhất XSD/WSDL, sinh lớp JAXB, xây dựng endpoint và kiểm thử tính tương thích của thông điệp trước khi đưa dịch vụ vào vận hành. Những chủ đề tiếp theo như SOAP Fault, interceptor, XML security, WS-Security và chứng chỉ đều dựa trên nền tảng hợp đồng rõ ràng này.
+This is a key architectural decision when developing with **Spring Web Services (Spring-WS)**. Spring-WS orientates SOAP service development around XML messages and fits contract-first particularly well: integration teams can agree on XSD/WSDL, generate JAXB classes, build endpoints, and test message compatibility before putting the service into operation. Subsequent topics such as SOAP Faults, interceptors, XML security, WS-Security, and certificates all build on this explicit contract foundation.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích contract-first và contract-last, nhận ra **nguồn sự thật** (source of truth) của từng hướng.
-2. Phân biệt vai trò của XSD, WSDL, JAXB và `@Endpoint` trong Spring-WS.
-3. Phác thảo một luồng contract-first từ yêu cầu nghiệp vụ đến thông điệp SOAP có thể kiểm thử.
-4. Chỉ ra vì sao một endpoint Spring-WS có chú thích Java **không tự động** trở thành dịch vụ code-first theo kiểu JAX-WS.
-5. Lựa chọn chiến lược phù hợp khi tích hợp hệ thống doanh nghiệp, quản lý phiên bản và tránh phá vỡ ứng dụng khách.
+1. Explain contract-first and contract-last, and identify the **source of truth** for each approach.
+2. Distinguish the roles of XSD, WSDL, JAXB, and `@Endpoint` in Spring-WS.
+3. Outline a contract-first workflow from business requirements to testable SOAP messages.
+4. Explain why a Spring-WS endpoint with Java annotations does **not automatically** become a JAX-WS-style code-first service.
+5. Choose the right strategy when integrating enterprise systems, managing versions, and avoiding breaking client applications.
 
-## 2. Hợp đồng SOAP thực sự bao gồm những gì?
+## 2. What does a SOAP contract actually include?
 
-Giả sử hệ thống bán hàng cung cấp thao tác `GetOrder`: ứng dụng đối tác gửi mã đơn hàng và nhận trạng thái đơn. Trước khi lập trình, hai bên phải trả lời được: phần tử XML gốc của yêu cầu tên gì, nằm trong namespace nào, `orderId` có bắt buộc không, trạng thái hợp lệ gồm những giá trị nào, và phía khách sẽ tìm dịch vụ ở địa chỉ nào?
+Suppose a sales system provides a `GetOrder` operation: a partner application sends an order ID and receives the order status. Before coding, both sides must answer: what is the root XML element name of the request, what namespace does it belong to, is `orderId` required, what values are valid for status, and at what address will callers find the service?
 
-| Thành phần | Chức năng | Ví dụ trong dịch vụ tra cứu đơn hàng |
+| Component | Function | Example in the order lookup service |
 | --- | --- | --- |
-| **XSD (XML Schema)** | Định nghĩa các phần tử, kiểu, thứ tự, số lần xuất hiện và ràng buộc giá trị trong XML. | `GetOrderRequest` chứa `orderId`; `GetOrderResponse` chứa `status`. |
-| **WSDL (Web Services Description Language)** | Mô tả các thao tác, thông điệp vào/ra, binding và cổng/địa chỉ dịch vụ. | Thao tác `GetOrder` dùng các phần tử được định nghĩa bởi XSD. |
-| **SOAP Envelope** | Định dạng thông điệp trên đường truyền, gồm `Header` tùy chọn và `Body`. | `Body` chứa phần tử `GetOrderRequest`. |
-| **JAXB** | Ánh xạ giữa Java object và XML theo cấu trúc đã định nghĩa. | Lớp `GetOrderRequest` được sinh từ XSD. |
-| **Spring-WS endpoint** | Nhận XML, định tuyến theo thông điệp và thực hiện xử lý nghiệp vụ. | Phương thức có `@PayloadRoot` để xử lý `GetOrderRequest`. |
+| **XSD (XML Schema)** | Defines elements, types, order, cardinality, and value constraints in XML. | `GetOrderRequest` contains `orderId`; `GetOrderResponse` contains `status`. |
+| **WSDL (Web Services Description Language)** | Describes operations, input/output messages, bindings, and service ports/addresses. | The `GetOrder` operation uses elements defined by the XSD. |
+| **SOAP Envelope** | Wire message format consisting of an optional `Header` and a `Body`. | `Body` contains the `GetOrderRequest` element. |
+| **JAXB** | Maps between Java objects and XML per the defined structure. | The `GetOrderRequest` class generated from XSD. |
+| **Spring-WS endpoint** | Receives XML, routes by message, and runs business logic. | Method annotated with `@PayloadRoot` to handle `GetOrderRequest`. |
 
-**XSD và WSDL có nhiệm vụ khác nhau.** XSD nói *dữ liệu có cấu trúc gì*; WSDL nói *dịch vụ trao đổi dữ liệu đó qua thao tác, binding và endpoint nào*. Không nên coi một lớp Java, file XSD hay WSDL là có thể thay thế hoàn toàn hai phần còn lại.
+**XSD and WSDL have distinct duties.** XSD says *what structure the data has*; WSDL says *through which operations, bindings, and endpoints the service exchanges that data*. Neither a Java class, an XSD file, nor a WSDL should be treated as a full replacement for the other two.
 
-Trong WSDL 1.1 thường gặp các thành phần sau:
+In WSDL 1.1, the following components commonly appear:
 
 ```text
 wsdl:definitions
-├── wsdl:types        → lược đồ dữ liệu (thường chứa/tham chiếu XSD)
-├── wsdl:message      → các phần tử dùng cho thông điệp
-├── wsdl:portType     → các thao tác trừu tượng và input/output
-├── wsdl:binding      → giao thức, kiểu SOAP, cách đóng gói thông điệp
-└── wsdl:service      → cổng cụ thể và địa chỉ kết nối
+├── wsdl:types        → data schemas (typically embedding/referencing XSD)
+├── wsdl:message      → elements used for messages
+├── wsdl:portType     → abstract operations and input/output
+├── wsdl:binding      → protocol, SOAP style, message wrapping
+└── wsdl:service      → concrete port and connection address
 ```
 
-Một hợp đồng ổn định giúp bên gọi có thể viết client bằng Java, .NET hoặc công nghệ khác mà không cần biết cách máy chủ tổ chức các class, package hay cơ sở dữ liệu.
+A stable contract enables callers to write clients in Java, .NET, or other technologies without needing to know how the server organizes classes, packages, or databases.
 
-## 3. Hai quy trình và nơi đặt nguồn sự thật
+## 3. Two workflows and where the source of truth lives
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu nghiệp vụ và quy ước tích hợp"] --> B{"Chọn hướng thiết kế"}
-    B -->|Contract-first| C["Thiết kế XSD và hợp đồng WSDL"]
-    C --> D["Sinh/ánh xạ JAXB và triển khai Spring-WS endpoint"]
-    D --> E["Kiểm thử thông điệp theo hợp đồng"]
-    B -->|Contract-last / code-first| F["Thiết kế Java API và kiểu dữ liệu"]
-    F --> G["Công cụ sinh XSD/WSDL từ mã"]
-    G --> H["Rà soát hợp đồng đầu ra và kiểm thử client"]
-    E --> I["Tích hợp hệ thống đối tác"]
+    A["Business requirements and integration conventions"] --> B{"Choose design approach"}
+    B -->|Contract-first| C["Design XSD and WSDL contract"]
+    C --> D["Generate/map JAXB and implement Spring-WS endpoint"]
+    D --> E["Test messages against the contract"]
+    B -->|Contract-last / code-first| F["Design Java API and data types"]
+    F --> G["Tooling generates XSD/WSDL from code"]
+    G --> H["Review output contract and test clients"]
+    E --> I["Partner system integration"]
     H --> I
 ```
 
-**Contract-first** có hướng phụ thuộc: yêu cầu tích hợp → XML Schema/WSDL → mã triển khai. Hợp đồng phải được đối tác thẩm định trước hoặc đồng thời với việc phát triển; thay đổi Java nội bộ không được tự ý thay đổi XML công khai.
+**Contract-first** has the dependency direction: integration requirements → XML Schema/WSDL → implementation code. The contract must be vetted by partners before or concurrently with development; internal Java changes must not silently alter the public XML.
 
-**Contract-last** có hướng phụ thuộc ngược lại: API/đối tượng Java → công cụ ánh xạ → XSD/WSDL. Hướng này có thể khởi tạo nhanh nếu tất cả bên dùng đều do một nhóm kiểm soát. Đổi tên trường Java, đổi annotation hoặc nâng cấp cơ chế sinh WSDL có thể làm thay đổi hợp đồng ngoài ý muốn.
+**Contract-last** reverses the dependency direction: Java API/objects → mapping tools → XSD/WSDL. This direction can start fast when all consumers are controlled by the same team. Renaming Java fields, changing annotations, or upgrading WSDL-generation tooling can unintentionally change the contract.
 
-> **Điểm phân biệt quan trọng:** Việc Spring-WS sinh **WSDL từ một XSD được thiết kế trước** vẫn thuộc contract-first. “Có file WSDL được sinh tự động” không đồng nghĩa với “code-first”; cần xem công cụ sinh từ **mã Java** hay từ **lược đồ XML đã được chốt**.
+> **Key distinction:** Having Spring-WS generate a **WSDL from a pre-designed XSD** is still contract-first. "Having an auto-generated WSDL file" does not equal "code-first"; check whether tooling generates from **Java code** or from an **already-finalized XML Schema**.
 
-## 4. Triển khai một luồng contract-first với Spring-WS
+## 4. Implementing a contract-first flow with Spring-WS
 
-Ví dụ bên dưới dùng dịch vụ SOAP 1.1 tra cứu đơn hàng. Để giữ ví dụ tập trung, ta dùng một thao tác yêu cầu–phản hồi và không triển khai lưu trữ dữ liệu thực. Trong dự án triển khai, các file mẫu đặt tại `src/main/resources/xsd/orders.xsd`, còn lớp Java thuộc package ứng dụng.
+The example below uses a SOAP 1.1 order lookup service. To keep the example focused, it uses a single request–response operation without real persistence. In an actual project, sample files live at `src/main/resources/xsd/orders.xsd`, while Java classes belong to application packages.
 
-### Bước 1 — Xác định hợp đồng nghiệp vụ
+### Step 1 — Define the business contract
 
-- Thao tác: tra cứu đơn hàng theo `orderId`.
-- Yêu cầu: `GetOrderRequest` phải có `orderId` dài từ 1 đến 40 ký tự.
-- Phản hồi: `GetOrderResponse` trả `orderId` và `status` thuộc `PENDING`, `CONFIRMED`, `CANCELLED`.
-- Namespace phiên bản 1: `https://example.com/orders/v1` (URI định danh, không nhất thiết là URL có thể truy cập).
-- Trường hợp không tìm thấy đơn: cần có chiến lược lỗi riêng, chẳng hạn SOAP Fault với mã lỗi nghiệp vụ ổn định.
+- Operation: look up an order by `orderId`.
+- Request: `GetOrderRequest` must carry an `orderId` between 1 and 40 characters long.
+- Response: `GetOrderResponse` returns `orderId` and `status` in `PENDING`, `CONFIRMED`, `CANCELLED`.
+- Version 1 namespace: `https://example.com/orders/v1` (an identifier URI, not necessarily a reachable URL).
+- Order-not-found case: requires a dedicated error strategy, such as a SOAP Fault with a stable business error code.
 
-Việc thỏa thuận sớm tên phần tử, namespace, quy tắc bắt buộc và lỗi giúp tránh tình huống mỗi bên hiểu một kiểu dữ liệu khác nhau.
+Agreeing early on element names, namespaces, required rules, and errors avoids each side assuming a different data shape.
 
-### Bước 2 — Viết XSD trước khi viết endpoint
+### Step 2 — Write the XSD before writing the endpoint
 
 File `orders.xsd`:
 
@@ -124,19 +124,19 @@ File `orders.xsd`:
 </xs:schema>
 ```
 
-Lưu ý cách đọc schema:
+Notes on reading the schema:
 
-- `targetNamespace` xác định tên định danh của các phần tử/kiểu do schema công bố; URI này phải khớp với namespace mà endpoint xử lý.
-- `elementFormDefault="qualified"` yêu cầu các phần tử cục bộ như `orderId` và `status` thuộc namespace của schema. **Tiền tố** XML có thể thay đổi, nhưng **URI namespace** phải đúng.
-- `xs:sequence` yêu cầu đúng thứ tự phần tử; `minOccurs` mặc định bằng `1`, nên `orderId` là bắt buộc.
-- `xs:minLength` chỉ chặn chuỗi độ dài 0; nếu nghiệp vụ cần cấm toàn khoảng trắng, phải bổ sung ràng buộc thích hợp hoặc kiểm tra nghiệp vụ.
-- Danh sách enumeration đóng tập giá trị hợp lệ; thêm một trạng thái mới có thể ảnh hưởng client sinh enum cũ, dù chỉ là “thêm giá trị”.
+- `targetNamespace` defines the identifier of elements/types published by the schema; this URI must match the namespace handled by the endpoint.
+- `elementFormDefault="qualified"` requires local elements such as `orderId` and `status` to belong to the schema's namespace. XML **prefixes** can vary, but the **namespace URI** must match.
+- `xs:sequence` enforces element order; `minOccurs` defaults to `1`, so `orderId` is required.
+- `xs:minLength` only blocks zero-length strings; if business rules forbid whitespace-only values, add an appropriate restriction or business check.
+- An enumeration list closes the set of valid values; adding a new status can break clients generated with the old enum, even if it is "just adding a value".
 
-**Schema hợp lệ không có nghĩa là nghiệp vụ hợp lệ.** XSD xác nhận dạng thông điệp; mã nghiệp vụ vẫn phải kiểm tra sự tồn tại của đơn, quyền truy cập, giới hạn dữ liệu và các ràng buộc ngữ cảnh.
+**Schema validity does not imply business validity.** XSD verifies message shape; business code must still check order existence, access rights, data limits, and contextual rules.
 
-### Bước 3 — Công bố WSDL từ schema
+### Step 3 — Publish the WSDL from the schema
 
-Spring-WS hỗ trợ `DefaultWsdl11Definition` để tạo một WSDL 1.1 cơ bản dựa trên XSD. Với quy ước hậu tố `Request`/`Response`, công cụ có thể nhận diện cặp thông điệp vào/ra và tạo thao tác `GetOrder`.
+Spring-WS provides `DefaultWsdl11Definition` to create a basic WSDL 1.1 from an XSD. With `Request`/`Response` suffix conventions, it recognizes input/output message pairs and generates the `GetOrder` operation.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -168,13 +168,13 @@ public class OrdersSoapConfiguration {
 }
 ```
 
-**Điều kiện để ví dụ chạy:** ứng dụng cần dependency Spring-WS, cơ chế xử lý SOAP/JAXB tương thích với phiên bản Spring đang dùng và một `MessageDispatcherServlet` được ánh xạ tới `/ws/*` (được cấu hình tự động hoặc đăng ký rõ ràng tùy cách thiết lập ứng dụng). Khi thiết lập theo cách thông dụng, bean WSDL có tên `orders` được công bố tại đường dẫn dạng `/ws/orders.wsdl`. Địa chỉ thực tế còn phụ thuộc servlet mapping, context path và reverse proxy.
+**Prerequisites for the example to run:** the application needs the Spring-WS dependency, a SOAP/JAXB processing stack compatible with the Spring version in use, and a `MessageDispatcherServlet` mapped to `/ws/*` (auto-configured or explicitly registered depending on application setup). Under common setup, the WSDL bean named `orders` is published at a path like `/ws/orders.wsdl`. The actual address depends on servlet mapping, context path, and reverse proxies.
 
-WSDL được tạo từ XSD là cách tiện lợi để bắt đầu, nhưng với hợp đồng đối tác đã ký duyệt, nhiều hệ thống chọn **lưu và công bố WSDL cố định**. Khi đó có thể kiểm soát chính xác `binding`, `soapAction`, tên `service`/`port`, địa chỉ, các import và định nghĩa lỗi. Không nên phụ thuộc vào việc công cụ tái sinh WSDL luôn tạo ra nội dung giống hệt nhau sau mỗi lần thay cấu hình hoặc nâng cấp thư viện.
+Generating WSDL from XSD is convenient to start with, yet for approved partner contracts many systems choose to **store and publish a static WSDL**. That allows exact control over `binding`, `soapAction`, `service`/`port` names, addresses, imports, and fault definitions. Do not rely on WSDL regeneration always producing byte-identical output across configuration changes or library upgrades.
 
-### Bước 4 — Sinh lớp JAXB từ XSD
+### Step 4 — Generate JAXB classes from the XSD
 
-Chạy một công cụ XJC/JAXB tương thích với JDK và phiên bản Jakarta XML Binding của dự án để sinh các kiểu ánh xạ. Kết quả minh họa:
+Run an XJC/JAXB tool compatible with your project's JDK and Jakarta XML Binding version to generate mapping types. Illustrative output:
 
 ```text
 orders.xsd
@@ -185,11 +185,11 @@ orders.xsd
        └── ObjectFactory
 ```
 
-Hai lớp `GetOrderRequest`/`GetOrderResponse` thể hiện cấu trúc XML công khai; ứng dụng có thể chuyển đổi sang mô hình nghiệp vụ riêng. **Không nên sửa tay mã JAXB được sinh**, vì lần sinh tiếp theo sẽ ghi đè sửa đổi. Hãy tùy biến thông qua schema, cấu hình binding hoặc lớp adapter/mapper do ứng dụng sở hữu.
+The `GetOrderRequest`/`GetOrderResponse` classes represent the public XML structure; the application can map them to its own business model. **Do not manually edit generated JAXB code**, as the next generation pass will overwrite edits. Customize via the schema, binding files, or application-owned adapter/mapper classes.
 
-Nếu dùng Spring Boot 3/Spring Framework 6 trở lên, chú ý hệ API `jakarta.xml.bind.*`; dự án cũ có thể còn dùng `javax.xml.bind.*`. Trộn hai hệ API hoặc dùng plugin XJC không tương thích dễ gây lỗi biên dịch hoặc marshal/unmarshal.
+When using Spring Boot 3/Spring Framework 6 or newer, pay attention to the `jakarta.xml.bind.*` API stack; older projects may still use `javax.xml.bind.*`. Mixing the two API stacks or using an incompatible XJC plugin easily causes compile or marshal/unmarshal errors.
 
-### Bước 5 — Xây dựng Spring-WS endpoint theo phần tử XML
+### Step 5 — Build a Spring-WS endpoint around XML elements
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -210,7 +210,7 @@ public class OrderEndpoint {
     @PayloadRoot(namespace = NAMESPACE, localPart = "GetOrderRequest")
     @ResponsePayload
     public GetOrderResponse getOrder(@RequestPayload GetOrderRequest request) {
-        // OrderQueryService là dịch vụ nghiệp vụ do ứng dụng triển khai.
+        // OrderQueryService is the business service implemented by the application.
         var order = orderQueryService.findById(request.getOrderId());
 
         var response = new GetOrderResponse();
@@ -221,13 +221,13 @@ public class OrderEndpoint {
 }
 ```
 
-Đoạn mã minh họa giả định `OrderQueryService.findById` trả về một DTO có `id()` và `status()`; `status()` là chuỗi trùng giá trị enum trong XSD. Các kiểu `GetOrderRequest`, `GetOrderResponse`, `OrderStatus` và import tương ứng đến từ mã JAXB được sinh. Trong dự án thật, cần triển khai dịch vụ nghiệp vụ, mapper và xử lý lỗi trường hợp không có đơn.
+The snippet assumes `OrderQueryService.findById` returns a DTO with `id()` and `status()`, where `status()` is a string matching an enum value in the XSD. `GetOrderRequest`, `GetOrderResponse`, `OrderStatus`, and their imports come from generated JAXB code. In a real project, implement the business service, mappers, and error handling for missing orders.
 
-Spring-WS định tuyến endpoint dựa trên **QName của phần tử gốc trong SOAP Body**, gồm `{namespace URI}localPart`. Ở đây QName yêu cầu là `{https://example.com/orders/v1}GetOrderRequest`. Tên phương thức `getOrder` và tên package Java không tham gia định danh thông điệp trên đường truyền.
+Spring-WS routes endpoints based on the **QName of the root element inside the SOAP Body**, consisting of `{namespace URI}localPart`. Here the request QName is `{https://example.com/orders/v1}GetOrderRequest`. The Java method name `getOrder` and Java package names play no part in identifying the message on the wire.
 
-### Bước 6 — Quan sát XML trao đổi thực tế
+### Step 6 — Observe the actual XML exchanged
 
-Yêu cầu SOAP 1.1 hợp lệ theo XSD đã nêu:
+A SOAP 1.1 request valid under the schema above:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -242,7 +242,7 @@ Yêu cầu SOAP 1.1 hợp lệ theo XSD đã nêu:
 </soapenv:Envelope>
 ```
 
-Phản hồi:
+Response:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -257,7 +257,7 @@ Phản hồi:
 </soapenv:Envelope>
 ```
 
-Để thử thủ công, lưu yêu cầu thành `request.xml` rồi gửi đến endpoint được cấu hình:
+To test manually, save the request as `request.xml` and send it to the configured endpoint:
 
 ```bash
 curl -X POST http://localhost:8080/ws \
@@ -265,11 +265,11 @@ curl -X POST http://localhost:8080/ws \
   --data-binary @request.xml
 ```
 
-Lệnh trên áp dụng cho SOAP 1.1. Nếu hợp đồng quy định `SOAPAction`, client cần gửi header phù hợp; SOAP 1.2 dùng media type khác (`application/soap+xml`) và phải được cấu hình tương ứng. Đừng dựa chỉ vào HTTP 200: cần xác nhận phần tử phản hồi, namespace, schema và các lỗi SOAP đúng hợp đồng.
+The command above applies to SOAP 1.1. If the contract specifies a `SOAPAction`, the client must send the matching header; SOAP 1.2 uses a different media type (`application/soap+xml`) and must be configured accordingly. Do not rely solely on HTTP 200: verify response elements, namespaces, schema conformance, and SOAP faults against the contract.
 
-## 5. Contract-last/code-first trông như thế nào?
+## 5. What does contract-last/code-first look like?
 
-Ở hướng code-first, nhóm xây dựng phương thức, lớp dữ liệu và annotation trước. Một runtime hỗ trợ JAX-WS có thể nhìn vào interface Java để tạo WSDL/XSD. Ví dụ sau chỉ minh họa **cách tư duy code-first bằng JAX-WS**, **không phải endpoint Spring-WS**:
+In code-first, the team writes methods, data classes, and annotations first. A JAX-WS-capable runtime can inspect Java interfaces to produce WSDL/XSD. The following example only illustrates **code-first thinking with JAX-WS**, **not a Spring-WS endpoint**:
 
 ```java
 import jakarta.jws.WebMethod;
@@ -286,127 +286,127 @@ public interface OrderSoapApi {
 }
 ```
 
-Nếu triển khai interface này trên một runtime JAX-WS thích hợp, toolchain có thể sinh các thông điệp, kiểu và WSDL theo quy tắc ánh xạ của runtime, annotation và cấu hình JAXB. **Ví dụ không đủ để chạy độc lập:** vẫn cần lớp triển khai, các DTO/annotation dữ liệu, runtime và cấu hình công bố endpoint. Cấu trúc XML được sinh có thể khác với XSD ở mục trước, chẳng hạn thông điệp bọc theo tên phương thức và tham số.
+When deploying this interface on a compatible JAX-WS runtime, the toolchain can generate messages, types, and WSDL following runtime mapping rules, annotations, and JAXB configuration. **The example is not self-contained:** you still need an implementation class, data DTOs/annotations, a runtime, and endpoint publishing configuration. The generated XML structure can differ from the XSD in the previous section, such as wrapping messages around method and parameter names.
 
-Với **Spring-WS**, `@Endpoint`, `@PayloadRoot`, `@RequestPayload` và `@ResponsePayload` dùng để **xử lý payload XML**. Chúng **không** tạo ra hợp đồng XSD/WSDL code-first từ chữ ký phương thức Java theo cách một runtime JAX-WS có thể làm. Nếu viết `@Endpoint` trước nhưng sau đó tự thiết kế XSD và khai báo `DefaultWsdl11Definition`, việc công bố hợp đồng vẫn lấy XML Schema làm đầu vào. Không nên hứa hẹn “Spring-WS tự suy ra WSDL từ mọi class endpoint”.
+With **Spring-WS**, `@Endpoint`, `@PayloadRoot`, `@RequestPayload`, and `@ResponsePayload` exist to **process XML payloads**. They do **not** generate a code-first XSD/WSDL contract from Java method signatures the way a JAX-WS runtime can. Even if you write `@Endpoint` first and then design the XSD and declare `DefaultWsdl11Definition`, contract publishing still takes the XML Schema as input. Never promise that "Spring-WS automatically infers WSDL from any endpoint class."
 
-Các điểm dễ mất kiểm soát khi code-first:
+Where control is easily lost with code-first:
 
-1. **Tên và cấu trúc XML phụ thuộc công cụ sinh.** Thay chữ ký, tên tham số, annotation hoặc phiên bản toolchain có thể đổi thông điệp bên ngoài.
-2. **Java type không diễn đạt mọi quy tắc tích hợp.** Ví dụ `String orderId` tự nó không biểu diễn giới hạn 40 ký tự, namespace và quy tắc lỗi như một schema đã được thẩm định.
-3. **Khả năng tương tác đa nền tảng cần xác minh.** Hợp đồng có thể chạy với client sinh cùng tool nhưng gặp vấn đề trên client .NET hoặc client của đối tác.
-4. **Tài liệu hợp đồng có thể đến muộn.** Người tiêu thụ dịch vụ chỉ thấy những gì runtime sinh ra sau khi API đã được viết, khiến thay đổi từ phía họ tốn kém hơn.
+1. **XML names and structures depend on the generator.** Changing signatures, parameter names, annotations, or toolchain versions can alter the external messages.
+2. **Java types do not express every integration rule.** For example, `String orderId` alone does not express a 40-character limit, namespaces, and fault rules the way a vetted schema does.
+3. **Cross-platform interoperability needs verification.** The contract might work with clients generated by the same tool yet fail on .NET clients or partner clients.
+4. **Contract documentation may arrive late.** Service consumers only see what the runtime emits after the API is written, making changes on their end costlier.
 
-Code-first vẫn có chỗ dùng: thử nghiệm nhanh, hệ thống nội bộ đồng sở hữu server/client hoặc khi quy trình của tổ chức chủ động quản trị WSDL đầu ra như một artifact được phiên bản hóa và kiểm thử.
+Code-first still has its place: rapid prototyping, internal systems where one team owns both server and client, or when an organization's workflow actively governs the generated WSDL as a versioned, tested artifact.
 
-## 6. So sánh để lựa chọn
+## 6. Comparison to guide your choice
 
-| Tiêu chí | Contract-first | Contract-last/code-first |
+| Criterion | Contract-first | Contract-last/code-first |
 | --- | --- | --- |
-| Nguồn sự thật | XSD/WSDL đã thống nhất. | Java API và cấu hình sinh hợp đồng. |
-| Điểm bắt đầu | Thiết kế thông điệp XML, thao tác, lỗi, namespace. | Thiết kế class, interface, phương thức Java. |
-| Thay đổi Java nội bộ | Có thể giữ nguyên hợp đồng nếu mapping không đổi. | Có nguy cơ làm đổi hợp đồng khi tái sinh. |
-| Kiểm soát XML | Chủ động kiểm soát element, type, `minOccurs`, thứ tự, namespace. | Phụ thuộc khả năng annotation và công cụ ánh xạ. |
-| Tích hợp nhiều công nghệ | Phù hợp vì hợp đồng được thiết kế độc lập với ngôn ngữ. | Phải kiểm tra thêm kết quả công cụ sinh và khả năng tương thích. |
-| Thời gian khởi đầu | Cần trao đổi và thiết kế schema sớm hơn. | Thường có thể dựng prototype nhanh hơn. |
-| Điểm mạnh trong Spring-WS | Khớp mô hình định tuyến theo payload; hỗ trợ công bố WSDL từ XSD. | Không phải luồng code-first tự động của `@Endpoint`; cần toolchain khác nếu muốn sinh WSDL từ Java. |
-| Rủi ro chính | Hợp đồng thiết kế quá cứng, không diễn đạt tốt nhu cầu hoặc thiếu quản trị phiên bản. | Drift giữa mã và hợp đồng, thay đổi XML ngoài ý muốn. |
+| Source of truth | Agreed XSD/WSDL. | Java API and contract-generation config. |
+| Starting point | Design XML messages, operations, faults, namespaces. | Design Java classes, interfaces, methods. |
+| Internal Java changes | Contract can stay intact if mapping is unchanged. | Risk of changing the contract upon regeneration. |
+| XML control | Explicit control over elements, types, `minOccurs`, order, namespaces. | Depends on annotations and mapping tools. |
+| Multi-technology integration | Well suited since the contract is language-independent. | Requires extra checks on generated output and compatibility. |
+| Initial startup time | Requires earlier schema discussion and design. | Often faster to build an initial prototype. |
+| Strength in Spring-WS | Fits payload-based routing; supports publishing WSDL from XSD. | Not an automatic code-first flow on `@Endpoint`; requires another toolchain to emit WSDL from Java. |
+| Primary risk | Overly rigid contract, poor expression of needs, or weak version governance. | Drift between code and contract, unintended XML changes. |
 
-**Gợi ý lựa chọn:** Với dịch vụ SOAP doanh nghiệp có khách hàng bên ngoài, nhiều đội triển khai, hợp đồng tồn tại lâu và yêu cầu kiểm thử tương thích, hãy ưu tiên **contract-first**. Với thử nghiệm ngắn hạn hoặc hệ thống nội bộ do một đội kiểm soát, **code-first** có thể chấp nhận nếu WSDL sinh ra vẫn được review, lưu phiên bản và kiểm thử qua wire format.
+**Recommendation:** For enterprise SOAP services with external consumers, multiple implementation teams, long-lived contracts, and compatibility test requirements, prefer **contract-first**. For short-lived experiments or internal systems owned by a single team, **code-first** can be acceptable if the generated WSDL is still reviewed, versioned, and tested over the wire.
 
-## 7. Quản trị hợp đồng để tránh phá vỡ client
+## 7. Contract governance to avoid breaking clients
 
-Với SOAP, lớp Java có thể thay đổi mà client không thấy; thay đổi XML công khai dù nhỏ có thể ảnh hưởng hàng loạt tích hợp.
+With SOAP, Java classes can change invisibly to clients; even a tiny public XML change can impact numerous integrations.
 
-### Namespace, QName và khả năng tương thích
+### Namespaces, QNames, and compatibility
 
-Các thay đổi sau thường là **phá vỡ hợp đồng** hoặc có nguy cơ cao:
+The following changes are usually **breaking** or high-risk:
 
-- Đổi tên phần tử gốc từ `GetOrderRequest` thành `FindOrderRequest` hoặc đổi `targetNamespace` khiến QName cũ không còn được endpoint nhận.
-- Đổi thứ tự phần tử trong `xs:sequence`, đổi kiểu `xs:string` sang `xs:int`, hoặc khiến trường tùy chọn trở thành bắt buộc.
-- Xóa một giá trị enum hay trả thêm giá trị enum mà client cũ chưa xử lý.
-- Đổi từ SOAP 1.1 sang SOAP 1.2, hoặc sửa binding/`SOAPAction` trong khi client cũ vẫn dùng định dạng trước đó.
-- Sửa WSDL service/port/address hoặc chính sách bảo mật mà không thông báo và thử nghiệm với các đối tác hiện hữu.
+- Renaming the root element from `GetOrderRequest` to `FindOrderRequest` or changing `targetNamespace`, causing existing QNames to stop matching the endpoint.
+- Reordering elements in `xs:sequence`, changing `xs:string` to `xs:int`, or making an optional field required.
+- Removing an enum value or returning a new enum value that older clients do not handle.
+- Switching from SOAP 1.1 to SOAP 1.2, or altering binding/`SOAPAction` while legacy clients still use the previous format.
+- Modifying WSDL service/port/address or security policies without notifying and testing with existing partners.
 
-Đôi khi thêm một phần tử với `minOccurs="0"` là thay đổi có thể tương thích ở phía schema; tuy nhiên client sinh mã hoặc cơ chế kiểm tra XML nghiêm ngặt vẫn có thể bị ảnh hưởng. Vì thế **không kết luận tương thích chỉ dựa trên việc XSD còn hợp lệ**; cần chạy thử trên client thực tế và các mẫu XML cũ.
+Sometimes adding an element with `minOccurs="0"` can be schema-compatible; however, generated clients or strict XML validators may still be affected. Therefore, **never conclude compatibility solely because the XSD remains valid**; test against real clients and legacy XML samples.
 
-Khi cần thay đổi không tương thích, lựa chọn an toàn thường là phát hành namespace/hợp đồng mới như `.../v2`, giữ endpoint phiên bản cũ trong thời gian chuyển đổi, công bố mốc ngừng hỗ trợ và cung cấp ví dụ request/response cho từng phiên bản. URI có `/v1` hay `/v2` chỉ là quy ước; việc routing và cam kết tương thích phải được thực thi trong triển khai.
+When an incompatible change is necessary, the safe option is typically to release a new namespace/contract such as `.../v2`, keep the old endpoint version running during a transition period, announce deprecation milestones, and supply sample requests/responses per version. URIs containing `/v1` or `/v2` are only a convention; routing and compatibility guarantees must be enforced in deployment.
 
-### Chống lệch giữa schema, WSDL và code
+### Preventing drift between schema, WSDL, and code
 
-Một dự án contract-first cần có quy tắc quản trị rõ:
+A contract-first project needs clear governance rules:
 
-1. Lưu XSD và WSDL đã công bố trong hệ thống quản lý phiên bản cùng lịch sử thay đổi.
-2. Sinh JAXB từ nguồn schema đã được duyệt; không chỉnh trực tiếp lớp sinh ra.
-3. Khi build hoặc CI, kiểm tra schema hợp lệ và so sánh hợp đồng công bố với bản đã chấp nhận (nếu dự án yêu cầu ổn định ở mức file).
-4. Kiểm thử các thông điệp XML độc lập với object Java, đặc biệt namespace, thứ tự và trường bắt buộc.
-5. Cho đối tác thời gian thử tương thích trước khi thay hợp đồng trên môi trường chính thức.
+1. Store published XSDs and WSDLs in version control with change history.
+2. Generate JAXB classes from the approved schema source; never edit generated classes directly.
+3. During builds or CI, validate schemas and diff the published contract against the approved baseline (if file-level stability is required).
+4. Test XML messages independently of Java objects, especially namespaces, order, and required fields.
+5. Give partners an interoperability test window before changing contracts in production.
 
-Spring-WS có thể sử dụng `PayloadValidatingInterceptor` hoặc `SchemaValidatingInterceptor` tùy nhu cầu kiểm tra payload. Validator giúp phát hiện XML sai XSD ở ranh giới dịch vụ, nhưng không thay thế kiểm tra ủy quyền, nghiệp vụ, giới hạn kích thước thông điệp hay kiểm thử của client.
+Spring-WS can use `PayloadValidatingInterceptor` or `SchemaValidatingInterceptor` depending on payload validation needs. Validators catch XSD-invalid XML at the service boundary, yet do not replace authorization checks, business logic, message size limits, or client testing.
 
-## 8. Kiểm thử contract-first theo nhiều lớp
+## 8. Multi-layer contract-first testing
 
-Nên xem tính đúng đắn của hợp đồng theo **hành vi quan sát được trên đường truyền**, không chỉ qua unit test Java.
+Contract correctness should be judged by **observable behavior on the wire**, not only Java unit tests.
 
-| Lớp kiểm thử | Câu hỏi cần trả lời | Gợi ý thực hiện |
+| Test layer | Question to answer | Execution tip |
 | --- | --- | --- |
-| Kiểm tra schema | XML đúng thứ tự, kiểu, namespace và constraint không? | Validate request/response mẫu bằng XSD; thêm mẫu thiếu `orderId`, sai enum, sai namespace. |
-| Kiểm thử endpoint | Có định tuyến đúng QName và trả payload mong đợi không? | Dùng `MockWebServiceClient` của Spring-WS hoặc kiểm thử tương đương với SOAP request thực. |
-| Kiểm thử hợp đồng WSDL | `operation`, binding, service/port và địa chỉ có đúng như công bố không? | Kiểm tra WSDL đã triển khai; so với WSDL chuẩn của dự án. |
-| Kiểm thử client | Client sinh từ WSDL có marshal/unmarshal được hai chiều không? | Dùng `WebServiceTemplate` hoặc client Java/.NET của đối tác; chạy request/response thật. |
-| Kiểm thử lỗi | Không tìm thấy đơn, XML sai hay lỗi hệ thống tạo fault phù hợp không? | Gửi negative cases; xác nhận SOAP Fault code, reason và detail theo chính sách. |
-| Kiểm thử bảo mật | Kết nối và chính sách thông điệp có được thực thi không? | Xác minh TLS, xác thực, WS-Security/chữ ký nếu hợp đồng tích hợp yêu cầu. |
+| Schema check | Does XML match order, types, namespaces, and constraints? | Validate sample requests/responses against XSD; add samples missing `orderId`, bad enum, bad namespace. |
+| Endpoint test | Does it route to the right QName and return the expected payload? | Use Spring-WS `MockWebServiceClient` or equivalent tests with real SOAP requests. |
+| WSDL contract test | Do `operation`, binding, service/port, and address match what is published? | Inspect the deployed WSDL; compare against the project's canonical WSDL. |
+| Client test | Can a client generated from WSDL marshal/unmarshal both ways? | Use `WebServiceTemplate` or partner Java/.NET client; execute real requests/responses. |
+| Fault test | Do order-not-found, bad XML, or system errors produce the right fault? | Send negative cases; verify SOAP Fault code, reason, and detail per policy. |
+| Security test | Are transport and message policies enforced? | Verify TLS, authentication, WS-Security/signatures if required by the integration contract. |
 
-Ba ca tối thiểu cho ví dụ:
+Three minimal test cases for the example:
 
 ```text
-Case A — hợp lệ:
+Case A — valid:
   Body = {https://example.com/orders/v1}GetOrderRequest
   orderId = ORD-2026-001
-  → trả GetOrderResponse có orderId và status hợp lệ.
+  → returns GetOrderResponse with valid orderId and status.
 
-Case B — sai schema:
-  orderId = "" (chuỗi rỗng)
-  → bị từ chối khi validation XSD được bật.
+Case B — schema violation:
+  orderId = "" (empty string)
+  → rejected when XSD validation is enabled.
 
-Case C — sai namespace:
+Case C — wrong namespace:
   Body = {https://example.com/orders/v2}GetOrderRequest
-  → không khớp @PayloadRoot của v1; kiểm tra fault/response xử lý lỗi.
+  → does not match v1 @PayloadRoot; verify error fault/response handling.
 ```
 
-Khi kiểm thử thực tế, cần phân biệt lỗi do validate XML, lỗi không tìm thấy endpoint và lỗi nghiệp vụ. Mỗi loại có thể được ánh xạ SOAP Fault khác nhau; **không giả định** mọi trường hợp đều trả cùng HTTP status hay cùng fault detail.
+In real testing, distinguish XML validation errors, missing-endpoint errors, and business errors. Each category can map to a different SOAP Fault; **never assume** every case returns the same HTTP status or the same fault detail.
 
-### Hợp đồng dữ liệu chưa đủ để bảo đảm an toàn
+### Data contracts alone are not enough for security
 
-XSD chủ yếu mô tả **SOAP Body**; các yêu cầu về xác thực, timestamp, chữ ký số hoặc mã hóa thông điệp thường liên quan **SOAP Header và WS-Security**, đôi khi có mô tả qua chính sách kèm WSDL. Chứng chỉ TLS xác thực/bảo vệ kênh truyền, còn chữ ký WS-Security có thể bảo vệ nội dung ở mức thông điệp khi đi qua trung gian. Tùy kiến trúc, cần dùng cả hai, kèm kiểm tra quyền truy cập và cấu hình xử lý XML an toàn.
+XSD primarily describes the **SOAP Body**; requirements for authentication, timestamps, digital signatures, or message encryption usually involve **SOAP Headers and WS-Security**, sometimes expressed via policies attached to WSDL. TLS certificates authenticate/protect the transport channel, whereas WS-Security signatures can protect message contents across intermediaries. Depending on architecture, both may be needed alongside access control and secure XML parser settings.
 
-Khi thiết kế contract-first, hãy ghi rõ với đối tác phiên bản SOAP, chuẩn bảo mật, header bắt buộc, xử lý fault và giới hạn thông điệp. Một client được sinh thành công từ WSDL **chưa đủ** để chứng minh nó tương tác đúng hoặc an toàn trong môi trường doanh nghiệp.
+When designing contract-first, document with partners the SOAP version, security standard, required headers, fault handling, and message limits. Successfully generating a client from a WSDL is **not enough** to prove it interacts correctly or securely in an enterprise environment.
 
-## 9. Tình huống lựa chọn và cách chuyển đổi
+## 9. Selection scenarios and migration paths
 
-**Tình huống A — Ngân hàng tích hợp đối tác lâu dài:** Các hệ thống Java/.NET của nhiều tổ chức cần duy trì giao dịch nhiều năm. Chốt XSD/WSDL và các thông điệp mẫu trước; kiểm thử client của từng đối tác; công bố phiên bản mới nếu thay đổi không tương thích. Đây là trường hợp nổi bật của contract-first.
+**Scenario A — Bank integrating long-term partners:** Java/.NET systems across organizations must sustain transactions for years. Lock XSD/WSDL and sample messages first; test each partner's client; release a new version for breaking changes. This is the classic sweet spot for contract-first.
 
-**Tình huống B — Dịch vụ thử nghiệm nội bộ:** Một nhóm làm cả server lẫn client, cần kiểm tra ý tưởng nghiệp vụ trong thời gian ngắn. Toolchain code-first có thể giúp dựng dịch vụ nhanh; trước khi mở rộng đối tác, cần lưu WSDL sinh ra, rà soát dữ liệu và chuyển sang quy trình quản lý hợp đồng ổn định.
+**Scenario B — Internal experimental service:** One team builds both server and client to validate a business idea quickly. Code-first tooling can spin up the service rapidly; before expanding to external partners, save the generated WSDL, review the data structures, and transition to a stable contract governance process.
 
-**Tình huống C — Hệ thống code-first cũ cần đưa sang Spring-WS:** Trích xuất WSDL/XSD đang được khách hàng sử dụng, thu thập các SOAP message thực tế, xác định khác biệt/ngoại lệ, rồi cố định hợp đồng đó làm đầu vào. Tiếp theo sinh JAXB, viết Spring-WS endpoint với `@PayloadRoot` phù hợp, ánh xạ exception thành SOAP Fault và chạy kiểm thử hồi quy trên client cũ. **Không nên thiết kế lại XML từ mô hình Java hiện tại** nếu mục tiêu là giữ tương thích bên ngoài.
+**Scenario C — Migrating a legacy code-first system to Spring-WS:** Extract the WSDL/XSD currently consumed by clients, collect real SOAP messages, identify discrepancies/exceptions, and lock that contract as the input. Next, generate JAXB classes, write Spring-WS endpoints with matching `@PayloadRoot`, map exceptions to SOAP Faults, and run regression tests against legacy clients. **Do not redesign XML from the current Java model** if the goal is preserving external compatibility.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`@Endpoint` tự động tạo WSDL từ phương thức Java.” | Spring-WS xử lý thông điệp SOAP và thường công bố WSDL từ schema/định nghĩa được cấu hình; cơ chế JAX-WS code-first là mô hình khác. |
-| “Dùng `DefaultWsdl11Definition` tức là code-first.” | Nếu đầu vào là XSD do nhóm thiết kế trước thì đó là contract-first với bước tạo WSDL tự động. |
-| “Tên `GetOrderRequest` có thể thay bằng bất kỳ tên class nào.” | Spring-WS định tuyến theo QName trong SOAP Body. Thay tên class nội bộ không được tự ý thay tên phần tử XML. |
-| “XSD hợp lệ thì xử lý nghiệp vụ và bảo mật đã đúng.” | XSD chỉ kiểm tra cấu trúc/giá trị XML trong phạm vi biểu đạt; cần business validation, auth, WS-Security/TLS và test lỗi. |
-| “Thêm trường tùy chọn hay giá trị enum luôn an toàn.” | Phải kiểm thử client đã sinh code và các quy tắc validate thực tế; một số client không chấp nhận dữ liệu mới. |
-| “Sinh lại WSDL mỗi lần triển khai không có rủi ro.” | Cấu hình, toolchain và môi trường công bố có thể làm đổi hợp đồng; cần kiểm tra drift và quản trị phiên bản. |
+| "`@Endpoint` auto-generates WSDL from Java methods." | Spring-WS processes SOAP messages and typically publishes WSDL from configured schemas/definitions; JAX-WS code-first is a different model. |
+| "Using `DefaultWsdl11Definition` means code-first." | If the input is a team-designed XSD, it is contract-first with automated WSDL generation. |
+| "`GetOrderRequest` can be replaced with any class name." | Spring-WS routes by QName in the SOAP Body. Renaming internal classes must not arbitrarily rename XML elements. |
+| "Valid XSD means business logic and security are safe." | XSD only validates XML structure/values within its expressive power; you still need business validation, auth, WS-Security/TLS, and negative tests. |
+| "Adding an optional field or enum value is always safe." | You must test generated clients and actual validation rules; some clients reject new data. |
+| "Regenerating WSDL on every deploy carries no risk." | Configs, toolchains, and publishing environments can alter the contract; check for drift and manage versions. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Nếu hai ứng dụng khác ngôn ngữ cần thống nhất SOAP trước khi viết server, bạn chọn hướng nào? Ai chịu trách nhiệm phê duyệt XSD/WSDL?
-2. Trong ví dụ `GetOrderRequest`, nếu client gửi phần tử đúng tên nhưng URI namespace là `/v2` thì `@PayloadRoot` hiện tại có xử lý không? Vì sao?
-3. `DefaultWsdl11Definition` lấy `orders.xsd` để tạo WSDL. Đây là contract-first hay contract-last?
-4. Điều gì có thể xảy ra với client khi `OrderStatus` được bổ sung giá trị `RETURNED` nhưng client cũ chỉ có ba enum?
-5. Tại sao kiểm thử `MockWebServiceClient` và kiểm thử client sinh từ WSDL của đối tác đều có giá trị, dù mã endpoint Java đã vượt qua unit test?
+1. If two applications in different languages must agree on SOAP before writing the server, which approach do you choose? Who approves the XSD/WSDL?
+2. In the `GetOrderRequest` example, if a client sends the right element name with namespace URI `/v2`, will the current `@PayloadRoot` handle it? Why?
+3. `DefaultWsdl11Definition` takes `orders.xsd` to generate a WSDL. Is this contract-first or contract-last?
+4. What can happen to a client when `OrderStatus` adds `RETURNED`, yet the legacy client only defines three enum values?
+5. Why are both `MockWebServiceClient` tests and tests using a client generated from the partner's WSDL valuable, even if Java endpoint unit tests already pass?
 
-**Kết luận:** Trong Spring Web Services, hãy coi cấu trúc thông điệp và hợp đồng SOAP là giao diện công khai độc lập với cách triển khai Java. Contract-first đặc biệt hữu ích khi cần tương thích lâu dài, kiểm soát chặt chẽ XSD/WSDL và tích hợp doanh nghiệp. Contract-last giúp bắt đầu nhanh trong bối cảnh phù hợp, nhưng đầu ra WSDL/XSD vẫn phải được xem xét và bảo vệ như một API thực thụ.
+**Conclusion:** In Spring Web Services, treat the message structure and SOAP contract as a public interface independent of Java implementation details. Contract-first is especially valuable when long-term compatibility, strict XSD/WSDL control, and enterprise integration are required. Contract-last helps get started quickly in suitable contexts, yet the resulting WSDL/XSD must still be reviewed and protected like a real API.

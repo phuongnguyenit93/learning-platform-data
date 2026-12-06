@@ -1,151 +1,151 @@
-# Giữ phiên bản nhất quán trong một nhóm có phụ thuộc chặt
+# Maintaining Version Consistency Within a Tightly Coupled Group
 
-> **Chương:** Triển khai theo vòng  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Ring Deployment  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practicing traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao các thành phần phụ thuộc chặt cần được phát hành như một nhóm phiên bản có kiểm soát.
-2. Phân biệt **nhóm phụ thuộc (coupling group)** với **vòng phát hành (deployment ring)**.
-3. Xác định các hợp đồng API, schema, message, event và cấu hình có thể bị phá vỡ khi các thành phần chạy lệch phiên bản.
-4. Thiết kế release bundle/version manifest để ghi rõ tổ hợp phiên bản tương thích.
-5. Chọn thứ tự triển khai, cơ chế giữ tương thích và điều kiện promotion cho từng vòng.
-6. Phối hợp Rolling Update, Blue-Green, Canary hoặc orchestration pipeline để giữ nhóm dịch vụ ở trạng thái nhất quán.
-7. Lập kế hoạch pause, rollback và forward fix khi một thành phần trong nhóm gặp lỗi.
+1. Explain why tightly coupled components must be released as a controlled version set.
+2. Distinguish a **coupling group** from a **deployment ring**.
+3. Identify API, schema, message, event, and configuration contracts that can break when components run mismatched versions.
+4. Design a release bundle/version manifest to specify compatible version combinations.
+5. Select deployment order, compatibility mechanisms, and promotion criteria for each ring.
+6. Coordinate Rolling Update, Blue-Green, Canary, or orchestration pipelines to keep a service group consistent.
+7. Plan pauses, rollbacks, and forward fixes when a component in the group fails.
 
-## 1. Vì sao phải giữ phiên bản nhất quán trong nhóm phụ thuộc chặt?
+## 1. Why Must Version Consistency Be Maintained in a Tightly Coupled Group?
 
-Một hệ thống thường gồm nhiều dịch vụ, worker, API gateway, thư viện dùng chung và thành phần dữ liệu. Một số thành phần có thể triển khai độc lập vì giao tiếp qua hợp đồng ổn định. Những thành phần khác lại phụ thuộc trực tiếp vào cấu trúc dữ liệu, giao thức nội bộ hoặc thứ tự xử lý của nhau.
+A system typically consists of multiple services, workers, API gateways, shared libraries, and data components. Some components can deploy independently because they communicate via stable contracts. Others depend directly on each other's data structures, internal protocols, or processing order.
 
-Ví dụ, một luồng đặt hàng gồm:
+For example, an order flow includes:
 
-- **Order API:** nhận yêu cầu và tạo đơn.
-- **Pricing service:** tính giá và chiết khấu.
-- **Inventory service:** giữ hoặc trừ tồn kho.
-- **Payment adapter:** khởi tạo thanh toán.
-- **Order worker:** xử lý sự kiện và cập nhật trạng thái đơn.
+- **Order API:** receives requests and creates orders.
+- **Pricing service:** calculates prices and discounts.
+- **Inventory service:** reserves or deducts inventory.
+- **Payment adapter:** initiates payment.
+- **Order worker:** processes events and updates order status.
 
-Một release thay đổi cách Order API gửi event, Pricing service thay đổi cấu trúc kết quả và Order worker thay đổi cách đọc event. Nếu chỉ triển khai một thành phần mà không kiểm tra các thành phần còn lại, hệ thống có thể rơi vào trạng thái không tương thích:
+Suppose a release changes how Order API emits events, Pricing service changes its result structure, and Order worker changes how it reads events. Deploying only one component without checking the rest can put the system into an incompatible state:
 
-- API mới gửi trường bắt buộc mà worker cũ không hiểu.
-- Worker mới giả định event đã có trường mà producer cũ chưa phát.
-- Pricing service mới trả cấu trúc tiền tệ khác, nhưng Order API cũ vẫn đọc kiểu cũ.
-- Một dịch vụ ghi schema mới trong khi dịch vụ khác chỉ hỗ trợ schema cũ.
-- Các phiên bản khác nhau dùng chung cache key nhưng serialize dữ liệu theo format khác nhau.
+- The new API sends a required field that the old worker does not understand.
+- The new worker assumes an event already includes a field that the old producer has not emitted yet.
+- The new Pricing service returns a different currency structure, while the old Order API still parses the old type.
+- One service writes a new schema while another supports only the old schema.
+- Different versions share cache keys while serializing data in incompatible formats.
 
-Trong nhóm phụ thuộc chặt, việc một Pod riêng lẻ Ready không chứng minh toàn bộ nghiệp vụ hoạt động đúng. Cần kiểm tra **tổ hợp phiên bản của cả nhóm**.
+In a tightly coupled group, an individual Pod being Ready does not prove the entire business flow works. You must verify the **version combination of the whole group**.
 
-**Mục tiêu không phải ép mọi dịch vụ trong hệ thống dùng cùng một version number.** Mục tiêu là bảo đảm các thành phần trong một nhóm có hợp đồng tương thích và được phát hành theo một tổ hợp đã kiểm chứng.
+**The goal is not to force every service in the system to share the same version number.** The goal is to ensure components in a group have compatible contracts and are released as a verified combination.
 
-## 2. Phân biệt deployment ring và coupling group
+## 2. Distinguishing Deployment Ring and Coupling Group
 
-Hai khái niệm này có liên quan nhưng giải quyết hai bài toán khác nhau.
+These two concepts are related but solve different problems.
 
-### 2.1. Deployment ring: phát hành cho ai hoặc ở phạm vi nào trước?
+### 2.1. Deployment Ring: Who or Which Scope Receives It First?
 
-Ring là một vòng/nhóm triển khai theo phạm vi tiếp xúc. Một mô hình thường gặp:
+A ring is a deployment circle/group by exposure scope. A common model:
 
-1. **Ring 0 — nội bộ:** môi trường test, nhân viên nội bộ hoặc traffic synthetic.
-2. **Ring 1 — pilot:** một số tenant, cluster, region hoặc workload được chọn.
-3. **Ring 2 — mở rộng:** nhiều tenant/region/workload hơn.
-4. **Ring 3 — đại trà:** toàn bộ phạm vi production.
+1. **Ring 0 — internal:** test environments, internal staff, or synthetic traffic.
+2. **Ring 1 — pilot:** selected tenants, clusters, regions, or workloads.
+3. **Ring 2 — expanded:** more tenants/regions/workloads.
+4. **Ring 3 — general availability:** full production scope.
 
-Mỗi ring có điều kiện vào, cửa sổ quan sát, tiêu chí promotion và điều kiện dừng riêng. Ring sau chỉ được mở rộng khi bằng chứng ở ring trước đạt yêu cầu.
+Each ring has its own entry criteria, observation window, promotion criteria, and stop conditions. The next ring is opened only when evidence from the previous ring meets requirements.
 
-### 2.2. Coupling group: những thành phần nào phải tương thích với nhau?
+### 2.2. Coupling Group: Which Components Must Be Compatible Together?
 
-Coupling group là tập dịch vụ hoặc thành phần có quan hệ phụ thuộc đủ chặt để thay đổi một thành phần có thể làm thành phần khác lỗi nếu tổ hợp version không tương thích.
+A coupling group is a set of services or components with dependencies tight enough that changing one component can break another if the version combination is incompatible.
 
-Ví dụ:
+Examples:
 
-- Producer và consumer của cùng event schema.
-- API và SDK nội bộ được cập nhật cùng hợp đồng.
-- Frontend và backend có thay đổi protocol không tương thích ngược.
-- Scheduler và worker dùng chung format job.
-- Control service và agent phụ thuộc cùng protocol/config schema.
+- Producer and consumer of the same event schema.
+- API and internal SDK updated with the same contract.
+- Frontend and backend with backward-incompatible protocol changes.
+- Scheduler and worker sharing a job format.
+- Control service and agent depending on the same protocol/config schema.
 
-Một coupling group có thể được phát hành qua nhiều ring. Trong từng ring, nhóm cần giữ tổ hợp phiên bản đã được kiểm thử.
+A coupling group can be released across multiple rings. Within each ring, the group must maintain a tested version combination.
 
-### 2.3. Hai chiều kết hợp
+### 2.3. Combining the Two Dimensions
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Deployment ring | Phát hành ở phạm vi nào trước? | Nội bộ → pilot tenant → nhiều tenant → toàn bộ |
-| Coupling group | Những thành phần nào phải tương thích cùng nhau? | Order API + event producer + worker |
-| Release bundle | Tổ hợp phiên bản nào được phê duyệt? | order-api 3.8, pricing 2.4, worker 5.1 |
-| Promotion gate | Khi nào được mở ring tiếp theo? | Contract test, business metrics, error/latency đạt |
+| Deployment ring | Which scope receives the release first? | Internal → pilot tenants → multiple tenants → all |
+| Coupling group | Which components must be compatible together? | Order API + event producer + worker |
+| Release bundle | Which version combination is approved? | order-api 3.8, pricing 2.4, worker 5.1 |
+| Promotion gate | When is the next ring allowed to open? | Contract tests, business metrics, errors/latency pass |
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A[Release bundle đã kiểm thử] --> B[Ring 0: nội bộ]
-    B --> C{Cả coupling group đạt?}
-    C -->|Không| X[Pause / sửa / rollback]
-    C -->|Có| D[Ring 1: pilot]
-    D --> E{Health và nghiệp vụ đạt?}
-    E -->|Không| X
-    E -->|Có| F[Ring 2: mở rộng]
-    F --> G{Đủ điều kiện promotion?}
-    G -->|Không| X
-    G -->|Có| H[Ring 3: đại trà]
-    H --> I[Theo dõi sau phát hành]
+    A[Tested release bundle] --> B[Ring 0: internal]
+    B --> C{Entire coupling group passes?}
+    C -->|No| X[Pause / fix / roll back]
+    C -->|Yes| D[Ring 1: pilot]
+    D --> E{Health and business metrics pass?}
+    E -->|No| X
+    E -->|Yes| F[Ring 2: expanded]
+    F --> G{Promotion criteria met?}
+    G -->|No| X
+    G -->|Yes| H[Ring 3: general availability]
+    H --> I[Post-release monitoring]
 ```
 
-Ở mỗi ring, các thành phần trong release bundle phải được triển khai theo thứ tự và trạng thái tương thích đã định nghĩa. Không nên hiểu ring là một nhóm Pod cùng tên hoặc một replica set.
+In each ring, components in the release bundle must be deployed in the defined order and compatible state. Do not mistake a ring for a group of identically named Pods or a single replica set.
 
-## 3. Khi nào một nhóm được xem là phụ thuộc chặt?
+## 3. When Is a Group Considered Tightly Coupled?
 
-Không phải mọi service-to-service call đều tạo thành coupling group. Nếu mọi dịch vụ đều bị gộp vào một nhóm, release sẽ chậm, khó rollback và tăng blast radius. Cần xác định coupling dựa trên hợp đồng và khả năng chạy lệch version.
+Not every service-to-service call forms a coupling group. Grouping every service together slows releases, complicates rollbacks, and expands blast radius. Determine coupling based on contracts and tolerance for version skew.
 
-### 3.1. Dấu hiệu phụ thuộc chặt
+### 3.1. Signs of Tight Coupling
 
-Một nhóm có thể cần quản lý version cùng nhau khi:
+A group may require coordinated version management when:
 
-- Hai thành phần dùng chung schema hoặc cấu trúc dữ liệu không tương thích ngược.
-- Producer phát message mà consumer chỉ hiểu một version cụ thể.
-- Client/server thay đổi protocol hoặc field bắt buộc cùng lúc.
-- Một thành phần thay đổi thứ tự gọi hoặc giả định trạng thái của thành phần kia.
-- Shared library thay đổi ABI/API mà nhiều service phải nâng cấp đồng bộ.
-- Cache key/serialization format dùng chung thay đổi.
-- Workflow phân tán có bước ghi dữ liệu mà bước sau phụ thuộc cấu trúc mới.
-- Một release yêu cầu migration, controller và worker cùng đạt một trạng thái nhất định.
+- Two components share a backward-incompatible schema or data structure.
+- A producer emits messages that a consumer only understands at a specific version.
+- Client and server change protocols or required fields simultaneously.
+- One component changes call ordering or state assumptions of another component.
+- A shared library changes its ABI/API requiring synchronized upgrades across services.
+- Shared cache keys/serialization formats change.
+- A distributed workflow writes data in one step that a subsequent step expects in the new structure.
+- A release requires migrations, controllers, and workers to reach a specific state together.
 
-### 3.2. Kiểm tra khả năng tương thích trước khi gom nhóm
+### 3.2. Checking Compatibility Before Grouping
 
-Hãy thử trả lời các câu hỏi:
+Try answering these questions:
 
-1. Phiên bản cũ của A có thể gọi phiên bản mới của B không?
-2. Phiên bản mới của A có thể gọi phiên bản cũ của B không?
-3. Producer cũ và mới có thể cùng ghi message mà consumer hiện tại đọc được không?
-4. Consumer mới có thể đọc message đang tồn tại trong queue từ trước không?
-5. Code cũ có thể đọc dữ liệu được code mới ghi không?
-6. Nếu một thành phần rollback, các thành phần còn lại có tiếp tục hoạt động không?
-7. Có thể dùng adapter, versioned endpoint hoặc expand-contract để nới lỏng coupling không?
+1. Can old A call new B?
+2. Can new A call old B?
+3. Can old and new producers both emit messages readable by current consumers?
+4. Can new consumers read messages already sitting in queues?
+5. Can old code read data written by new code?
+6. If one component rolls back, do remaining components keep working?
+7. Can adapters, versioned endpoints, or expand-contract loosen coupling?
 
-Nếu hai hướng chạy lệch version đều được kiểm chứng an toàn, có thể triển khai độc lập hơn. Nếu chỉ một tổ hợp cụ thể hoạt động, cần release bundle hoặc điều phối chặt.
+If both directions of version skew are proven safe, components can deploy more independently. If only one specific combination works, use a release bundle or tight orchestration.
 
-### 3.3. Bản đồ coupling
+### 3.3. Coupling Map
 
-Ví dụ ma trận cho luồng đơn hàng:
+Example matrix for an order flow:
 
-| Thành phần | Order API | Pricing | Inventory | Payment adapter | Order worker |
+| Component | Order API | Pricing | Inventory | Payment adapter | Order worker |
 |---|---|---|---|---|---|
 | Order API | — | API contract | API contract | Payment contract | Event schema |
-| Pricing | API contract | — | Có thể không phụ thuộc | Không trực tiếp | Pricing result schema |
-| Inventory | API contract | API contract | — | Không trực tiếp | Inventory event |
-| Payment adapter | Payment contract | Có thể nhận amount | Không trực tiếp | — | Payment event |
+| Pricing | API contract | — | Possibly independent | Not direct | Pricing result schema |
+| Inventory | API contract | API contract | — | Not direct | Inventory event |
+| Payment adapter | Payment contract | May receive amount | Not direct | — | Payment event |
 | Order worker | Event schema | Result schema | Inventory event | Payment event | — |
 
-Bảng này là ví dụ cách ghi nhận hợp đồng, không phải khẳng định mọi hệ thống có cùng topology. Cần dựa trên dependency graph, trace, schema registry, repository ownership và kiểm thử contract thực tế.
+This table illustrates how contracts are documented, not a claim that every system shares this topology. Base yours on dependency graphs, traces, schema registries, repository ownership, and actual contract testing.
 
-## 4. Quản lý tổ hợp phiên bản bằng release bundle
+## 4. Managing Version Combinations with a Release Bundle
 
-### 4.1. Ghi rõ version set đã kiểm chứng
+### 4.1. Specifying a Verified Version Set
 
-Một release bundle định danh tất cả artifact và cấu hình cần phối hợp cho một nhóm:
+A release bundle identifies all artifacts and configurations that must be coordinated for a group:
 
 ```yaml
 apiVersion: delivery.example.com/v1
@@ -172,211 +172,211 @@ spec:
     target: order-schema-v12
 ```
 
-Đây là cấu trúc minh họa để mô tả ý tưởng, không phải Kubernetes API chuẩn có sẵn. Một hệ thống có thể lưu release bundle trong Git, artifact repository, pipeline metadata hoặc custom resource do tổ chức tự xây dựng.
+This is an illustrative structure to convey the concept, not a built-in standard Kubernetes API. A system can store release bundles in Git, artifact repositories, pipeline metadata, or organization-defined custom resources.
 
-Điều cần giữ:
+What to preserve:
 
-- Artifact được định danh bằng digest bất biến.
-- Contract/schema version được ghi rõ.
-- Migration version có trạng thái và thứ tự.
-- Mỗi component có owner.
-- Ring hiện tại và promotion state được ghi lại.
-- Tổ hợp trước đó có thể tái triển khai nếu rollback cần thiết.
+- Artifacts identified by immutable digests.
+- Contract/schema versions explicitly recorded.
+- Migration version with explicit state and ordering.
+- Each component has an owner.
+- Current ring and promotion state are recorded.
+- Prior combination can be redeployed if rollback is needed.
 
-### 4.2. Tránh dùng tag có thể thay đổi
+### 4.2. Avoid Mutable Tags
 
-Không nên lưu một tag như `latest` làm bằng chứng release bundle. Tag có thể trỏ tới image khác ở lần pull sau.
+Do not record a tag like `latest` as release bundle evidence. Tags can point to a different image on the next pull.
 
-Ưu tiên image digest và release metadata bất biến để biết chính xác tổ hợp nào đã được test và đang chạy ở từng ring.
+Prefer image digests and immutable release metadata so you know exactly which combination was tested and is running in each ring.
 
-### 4.3. Version manifest và trạng thái thực tế
+### 4.3. Version Manifest vs. Live State
 
-Release manifest mô tả trạng thái mong muốn. Cần đối chiếu với trạng thái thực tế:
+A release manifest describes desired state. Reconcile it against actual live state:
 
 - Deployment image digest.
 - ReplicaSet revision.
 - Pod template hash.
-- ConfigMap/Secret reference hoặc config revision.
+- ConfigMap/Secret references or config revisions.
 - Schema/migration version.
 - Feature flag revision.
-- Message schema version đang được producer/consumer dùng.
+- Message schema version currently used by producers/consumers.
 
-Nếu một service tự được deploy ngoài pipeline bundle, ring có thể vô tình chạy tổ hợp chưa được kiểm chứng. Audit và drift detection giúp phát hiện trường hợp này.
+If a service is deployed outside the bundle pipeline, a ring may accidentally run an untested combination. Auditing and drift detection catch these cases.
 
-## 5. Giữ tương thích khi các phiên bản cùng tồn tại
+## 5. Maintaining Compatibility While Versions Coexist
 
-Ngay cả khi nhóm được triển khai theo bundle, các thành phần thường không đổi version trong cùng một mili giây. Trong thời gian rollout, một phần instance cũ và mới vẫn cùng hoạt động. Vì vậy cần thiết kế compatibility.
+Even when a group deploys as a bundle, components rarely flip versions in the exact same millisecond. During rollout, old and new instances run side by side. Compatibility must therefore be designed in.
 
-### 5.1. API contract
+### 5.1. API Contracts
 
-Các nguyên tắc an toàn:
+Safe principles:
 
-- Thêm field tùy chọn trước khi yêu cầu consumer sử dụng.
-- Consumer bỏ qua field không biết nếu hợp đồng cho phép.
-- Không đổi kiểu dữ liệu hoặc ý nghĩa field hiện hữu mà không version hóa.
-- Không đổi enum theo cách consumer cũ không xử lý được.
-- Duy trì endpoint/version cũ trong thời gian chuyển đổi.
-- Kiểm thử contract giữa các cặp version sẽ cùng tồn tại.
+- Add optional fields before requiring consumers to use them.
+- Consumers ignore unknown fields where contracts permit.
+- Do not change the type or semantics of existing fields without versioning.
+- Do not modify enums in ways old consumers cannot handle.
+- Maintain old endpoints/versions during the transition window.
+- Run contract tests between version pairs that will coexist.
 
-Ví dụ:
+Example:
 
-- API v1 trả `total` là số nguyên theo đơn vị cents.
-- API v2 trả `amount` dạng object gồm `value` và `currency`.
-- Nếu Order API cũ chỉ đọc `total`, không thể chuyển toàn bộ Pricing service sang v2 trước khi consumer tương thích.
+- API v1 returns `total` as an integer in cents.
+- API v2 returns `amount` as an object containing `value` and `currency`.
+- If old Order API only reads `total`, Pricing service cannot switch entirely to v2 before consumers are compatible.
 
-Có thể dùng adapter hoặc versioned endpoint để hai bên chuyển đổi theo pha.
+Use adapters or versioned endpoints so both sides transition in phases.
 
-### 5.2. Event và message schema
+### 5.2. Event and Message Schemas
 
-Producer/consumer có thể chạy nhiều version trong cùng thời gian. Cần xác định schema compatibility:
+Producers and consumers may run multiple versions concurrently. Define schema compatibility:
 
-- Backward compatibility: consumer mới đọc được message cũ.
-- Forward compatibility: consumer cũ đọc được message mới.
-- Full compatibility: hỗ trợ cả hai chiều trong giới hạn được định nghĩa.
+- Backward compatibility: new consumers can read old messages.
+- Forward compatibility: old consumers can read new messages.
+- Full compatibility: supports both directions within defined bounds.
 
-Tên gọi và quy tắc chính xác tùy schema format/registry. Không giả định một schema thay đổi nhỏ luôn tương thích.
+Exact naming and rules depend on your schema format/registry. Never assume a small schema tweak is automatically compatible.
 
-Các câu hỏi bắt buộc:
+Mandatory questions:
 
-- Consumer có bỏ qua field không biết không?
-- Field mới có optional/default không?
-- Enum mới có khiến consumer cũ crash không?
-- Message đã nằm trong queue bao lâu?
-- Có thể replay message cũ sau khi release không?
-- Dead-letter queue có lưu payload của version trước không?
+- Do consumers ignore unknown fields?
+- Are new fields optional or given defaults?
+- Will a new enum value crash old consumers?
+- How long do messages stay in the queue?
+- Can old messages be replayed after release?
+- Does the dead-letter queue hold payloads from previous versions?
 
-### 5.3. Database schema: expand-contract
+### 5.3. Database Schemas: Expand–Contract
 
-Database là điểm dễ làm rollback khó nhất vì dữ liệu tồn tại lâu hơn Pod.
+Databases are the hardest part to roll back because data outlives Pods.
 
-Mẫu triển khai an toàn:
+Safe deployment pattern:
 
-1. **Expand:** thêm cột/bảng/index mới mà code cũ vẫn hoạt động.
-2. **Dual compatibility:** code mới đọc được dạng cũ và mới; nếu cần, ghi song song có kiểm soát.
-3. **Backfill:** chuyển dữ liệu cũ theo batch, có checkpoint và khả năng tiếp tục.
-4. **Switch:** chuyển read/write sang cấu trúc mới sau khi xác minh.
-5. **Contract:** chỉ xóa field/format cũ sau khi hết cửa sổ rollback và không còn consumer phụ thuộc.
+1. **Expand:** add new columns/tables/indexes while old code continues working.
+2. **Dual compatibility:** new code reads both old and new shapes; if needed, dual-write in a controlled manner.
+3. **Backfill:** migrate old data in batches with checkpoints and resumability.
+4. **Switch:** shift reads/writes to the new structure after verification.
+5. **Contract:** drop old fields/formats only after the rollback window ends and no consumers depend on them.
 
-Không gộp bước xóa schema cũ vào cùng release đầu tiên nếu cần giữ khả năng rollback.
+Do not bundle dropping old schema structures into the initial release if rollback capability must be preserved.
 
-### 5.4. Cache và shared state
+### 5.4. Caches and Shared State
 
-Nếu các phiên bản dùng chung cache:
+When versions share a cache:
 
-- Version hóa cache key hoặc serialization format khi cấu trúc thay đổi.
-- Không để code mới ghi object mà code cũ deserialize không được.
-- Có TTL/eviction hoặc kế hoạch invalidation.
-- Xem xét rolling restart và cache warm-up.
-- Kiểm tra lock/distributed coordination giữa version cũ và mới.
+- Version cache keys or serialization formats when structures change.
+- Prevent new code from writing objects old code cannot deserialize.
+- Have TTL/eviction or invalidation plans.
+- Account for rolling restarts and cache warm-up.
+- Check locks/distributed coordination between old and new versions.
 
-### 5.5. Feature flag và cấu hình
+### 5.5. Feature Flags and Configuration
 
-Feature flag có thể giúp điều phối thời điểm bật code path mới, nhưng phải:
+Feature flags can coordinate when new code paths activate, provided you:
 
-- Giữ giá trị nhất quán trong nhóm có cùng contract.
-- Có default an toàn nếu flag service mất kết nối.
-- Ghi revision của flag trong release record.
-- Không bật code path mới trước khi tất cả consumer liên quan tương thích.
-- Có thể tắt tính năng mà không để lại dữ liệu không đọc được.
+- Keep values consistent across groups sharing a contract.
+- Provide safe defaults if the flag service is unreachable.
+- Record flag revisions in the release record.
+- Never turn on a new code path before all relevant consumers are compatible.
+- Ensure the feature can be disabled without leaving unreadable data behind.
 
-Không dùng flag để che giấu một incompatibility không thể rollback. Nếu code mới đã ghi schema mà code cũ không đọc được, tắt flag không tự khôi phục dữ liệu.
+Do not use flags to paper over a non-rollbackable incompatibility. If new code already wrote a schema old code cannot read, flipping a flag off will not restore the data.
 
-## 6. Chọn thứ tự triển khai trong coupling group
+## 6. Choosing Deployment Order Within a Coupling Group
 
-Không phải mọi thành phần phải được khởi động cùng lúc. Thứ tự nên dựa trên quan hệ producer/consumer, compatibility và trạng thái dữ liệu.
+Not every component must start simultaneously. Order should follow producer/consumer relationships, compatibility, and data state.
 
-### 6.1. Nguyên tắc consumer-first khi mở rộng schema
+### 6.1. Consumer-First Principle When Expanding Schemas
 
-Nếu consumer mới có thể đọc cả message cũ và mới, nhưng producer mới sẽ bắt đầu phát message mới, thứ tự thường an toàn là:
+If new consumers can read both old and new messages, while new producers will begin emitting new messages, the safe order is usually:
 
-1. Deploy consumer mới có khả năng đọc cả hai schema.
-2. Xác minh consumer mới xử lý message cũ bình thường.
-3. Deploy producer mới bắt đầu phát schema mới.
-4. Theo dõi consumer lag, error và DLQ.
-5. Chỉ bỏ hỗ trợ schema cũ khi queue đã hết message cũ và cửa sổ rollback đã kết thúc.
+1. Deploy new consumers capable of reading both schemas.
+2. Verify new consumers process old messages cleanly.
+3. Deploy new producers emitting the new schema.
+4. Monitor consumer lag, errors, and DLQ.
+5. Drop old schema support only once queues are drained of old messages and the rollback window closes.
 
-### 6.2. Khi cần producer-first
+### 6.2. When Producer-First Is Needed
 
-Một số thay đổi có thể yêu cầu producer tạo dữ liệu/field bổ sung trước, nhưng chỉ an toàn nếu consumer cũ bỏ qua field mới và schema tương thích forward.
+Some changes require producers to populate additional data/fields first, which is safe only if old consumers ignore new fields and schemas are forward-compatible.
 
-Thứ tự khi đó:
+Order in that case:
 
-1. Xác minh consumer cũ chịu được field/message mới.
-2. Deploy producer bổ sung field optional, giữ nguyên field cũ.
-3. Xác minh không có consumer nào lỗi.
-4. Deploy consumer mới bắt đầu dùng field bổ sung.
-5. Sau thời gian tương thích, mới xem xét bỏ field cũ.
+1. Verify old consumers tolerate the new field/message.
+2. Deploy producers adding the optional field while retaining the old field.
+3. Verify zero consumer errors.
+4. Deploy new consumers using the added field.
+5. Only after a compatibility period, consider dropping the old field.
 
-Không chọn consumer-first hay producer-first theo thói quen. Hãy chọn theo contract compatibility đã test.
+Do not choose consumer-first or producer-first by habit. Choose based on tested contract compatibility.
 
-### 6.3. Khi các version không thể cùng tồn tại
+### 6.3. When Versions Cannot Coexist
 
-Nếu không thể duy trì tương thích giữa version cũ và mới, có các lựa chọn:
+If compatibility between old and new versions cannot be maintained, options include:
 
-- Blue-Green ở cấp nhóm, chuyển traffic đồng thời khi cả nhóm mới đã sẵn sàng.
-- Tạm dừng một luồng ghi hoặc đưa hệ thống vào maintenance window nếu nghiệp vụ cho phép.
-- Dùng adapter/translation layer để tạo khoảng tương thích.
-- Chia release thành các bước expand/contract để loại bỏ yêu cầu cutover nguyên khối.
+- Group-level Blue-Green, shifting traffic simultaneously once the entire new group is ready.
+- Pausing a write flow or scheduling a maintenance window if business allows.
+- Introducing an adapter/translation layer to create a compatibility bridge.
+- Splitting the release into expand/contract steps to remove the monolithic cutover requirement.
 
-Một nhóm không tương thích không nên được rolling từng service tùy tiện nếu trạng thái trung gian có thể làm hỏng dữ liệu hoặc giao dịch.
+An incompatible group must not be rolled out service-by-service haphazardly if intermediate states can corrupt data or transactions.
 
-## 7. Triển khai nhóm phiên bản nhất quán qua các ring
+## 7. Deploying a Consistent Version Group Across Rings
 
-### 7.1. Cùng release bundle, khác phạm vi ring
+### 7.1. Same Release Bundle, Different Ring Scopes
 
-Ví dụ một release bundle gồm 5 component. Mỗi ring triển khai cùng bộ digest đã kiểm thử, nhưng traffic/audience khác nhau:
+Consider a release bundle with 5 components. Each ring deploys the exact same tested set of digests, while traffic/audience varies:
 
-| Ring | Phạm vi | Bundle | Điều kiện promotion |
+| Ring | Scope | Bundle | Promotion Criteria |
 |---|---|---|---|
-| Ring 0 | Test nội bộ và synthetic | Bundle R42 | Contract, integration, migration test |
-| Ring 1 | Một nhóm tenant pilot | Bundle R42 | Business flow, error, latency, data integrity |
-| Ring 2 | Một số region/tenant bổ sung | Bundle R42 | Capacity, dependency và compatibility |
-| Ring 3 | Toàn bộ production | Bundle R42 | Tất cả guardrail đạt và owner phê duyệt |
+| Ring 0 | Internal tests and synthetics | Bundle R42 | Contract, integration, migration tests |
+| Ring 1 | Subset of pilot tenants | Bundle R42 | Business flows, errors, latency, data integrity |
+| Ring 2 | Additional regions/tenants | Bundle R42 | Capacity, dependencies, and compatibility |
+| Ring 3 | All production | Bundle R42 | All guardrails pass and owner approves |
 
-Không rebuild từng component giữa các ring. Promote cùng digest và cùng release bundle để kết quả kiểm thử còn ý nghĩa.
+Do not rebuild individual components between rings. Promote the exact same digests and release bundle so prior test results stay valid.
 
-Nếu có cấu hình theo ring, hãy ghi rõ revision cấu hình riêng. Tổ hợp version nhất quán không có nghĩa mọi ring phải dùng cùng endpoint, replica count hoặc secret.
+If per-ring configuration exists, record distinct configuration revisions. A consistent version set does not mean every ring uses the same endpoints, replica counts, or secrets.
 
-### 7.2. Gate ở cấp component và cấp nhóm
+### 7.2. Component-Level and Group-Level Gates
 
-Cần hai lớp kiểm tra:
+Two verification layers are required:
 
 **Component-level gate**
 
-- Pod/instance Ready và Available.
-- Probe và restart ổn định.
-- Image digest đúng.
-- Resource và dependency health đạt.
+- Pods/instances Ready and Available.
+- Probes and restarts stable.
+- Correct image digest.
+- Resource and dependency health pass.
 
 **Group-level gate**
 
-- API/contract giữa các service hoạt động.
-- Event/message được producer và consumer hiểu đúng.
-- Workflow end-to-end hoàn tất.
-- Database state và migration tương thích.
-- Không có duplicate/lost side effect.
-- Business metrics của toàn luồng đạt.
+- Inter-service API/contracts work.
+- Events/messages are accurately produced and consumed.
+- End-to-end workflows complete.
+- Database state and migrations are compatible.
+- Zero duplicate/lost side effects.
+- End-to-end business metrics pass.
 
-Chỉ component-level gate là chưa đủ cho coupling group. Một Pricing Pod Ready vẫn có thể trả kết quả khiến Order API không xử lý được.
+Component-level gates alone are insufficient for a coupling group. A Ready Pricing Pod can still return a payload that Order API fails to parse.
 
-### 7.3. Không promotion khi nhóm đang ở trạng thái nửa vời
+### 7.3. Do Not Promote When a Group Is Half-Updated
 
-Ví dụ release bundle R42 có 5 component:
+Suppose release bundle R42 has 5 components:
 
-- Order API đã lên R42.
-- Pricing vẫn R41.
-- Worker đã lên R42.
-- Inventory chưa cập nhật.
+- Order API is on R42.
+- Pricing is still R41.
+- Worker is on R42.
+- Inventory has not updated.
 
-Nếu đây là tổ hợp chưa được chứng minh tương thích, không mở traffic sang ring tiếp theo. Hãy giữ ring hiện tại ở mức an toàn, hoàn tất nhóm theo kế hoạch hoặc rollback các thành phần đã đổi.
+If this combination has not been proven compatible, do not open traffic to the next ring. Hold the current ring in a safe state, finish deploying the group as planned, or roll back the changed components.
 
-Một số release có thể chấp nhận version skew có giới hạn. Khi đó phải ghi rõ ma trận tương thích và thời gian tối đa cho trạng thái skew; không tự xem “Pod đều Ready” là bằng chứng.
+Some releases allow bounded version skew. In that case, document the compatibility matrix and maximum skew duration; never treat "all Pods Ready" as proof.
 
-## 8. Ví dụ Kubernetes: quản lý bundle và rollout nhiều Deployment
+## 8. Kubernetes Example: Managing Bundles and Multi-Deployment Rollouts
 
-### 8.1. Các Deployment dùng digest của cùng release bundle
+### 8.1. Deployments Using Digests from the Same Release Bundle
 
-Ví dụ rút gọn cho hai thành phần:
+Abbreviated example for two components:
 
 ```yaml
 apiVersion: apps/v1
@@ -426,13 +426,13 @@ spec:
               value: order-flow-r42
 ```
 
-Các digest và bundle ID chỉ là minh họa. Release pipeline cần sinh giá trị thực từ artifact đã được phê duyệt.
+Digests and bundle IDs are illustrative. Release pipelines must generate actual values from approved artifacts.
 
-Label release-bundle giúp quan sát Pod thuộc bundle nào; nó không tự điều phối hai Deployment thành một transaction. Kubernetes Deployment controller quản lý từng Deployment độc lập.
+The `release-bundle` label helps observe which Pods belong to which bundle; it does not automatically coordinate two Deployments into a single transaction. Kubernetes Deployment controllers reconcile each Deployment independently.
 
-### 8.2. Thứ tự rollout bằng pipeline
+### 8.2. Pipeline-Driven Rollout Order
 
-Một pipeline có thể triển khai theo dependency graph:
+A pipeline can deploy following the dependency graph:
 
 ```text
 verify_bundle(R42)
@@ -450,9 +450,9 @@ else:
     pause_ring(R42)
 ```
 
-Đây là pseudocode mô tả orchestration. Cần dùng pipeline engine hoặc rollout controller thực tế để thực thi, lưu trạng thái và retry an toàn.
+This pseudocode illustrates orchestration. Use a real pipeline engine or rollout controller to execute, persist state, and retry safely.
 
-### 8.3. Kiểm tra trạng thái từng component
+### 8.3. Checking Individual Component Status
 
 ```bash
 kubectl get deployments -n production -l release-bundle=order-flow-r42
@@ -461,253 +461,252 @@ kubectl rollout status deployment/order-worker -n production --timeout=10m
 kubectl rollout status deployment/order-api -n production --timeout=10m
 ```
 
-Label selector chỉ tìm resource có label đó; không thay thế việc xác minh digest, config revision và schema version. Kiểm tra từng component cùng group-level tests.
+Label selectors only find resources matching the label; they do not replace verifying digests, config revisions, and schema versions. Check each component alongside group-level tests.
 
-### 8.4. Vì sao không dùng một lệnh apply như atomic deployment?
+### 8.4. Why a Single Apply Is Not an Atomic Deployment
 
-Một lệnh apply có thể gửi nhiều resource tới API server, nhưng Kubernetes không cung cấp transaction nguyên tử cho nhiều Deployment. Các controller reconcile độc lập; một Deployment có thể thành công trong khi Deployment khác thất bại.
+A single `apply` command can submit multiple resources to the API server, but Kubernetes does not provide atomic transactions across multiple Deployments. Controllers reconcile independently; one Deployment may succeed while another fails.
 
-Vì vậy, release group cần orchestration có trạng thái:
+Therefore, release groups require stateful orchestration:
 
-- Theo dõi từng component.
-- Chờ readiness và group-level tests.
-- Dừng bước kế tiếp khi dependency chưa đạt.
-- Ghi lại bundle và revision.
-- Xác định hành động phục hồi khi một component lỗi.
+- Track each component.
+- Wait for readiness and group-level tests.
+- Halt subsequent steps when dependencies fail.
+- Record bundles and revisions.
+- Define recovery actions when a component fails.
 
-## 9. Theo dõi nhất quán phiên bản trong production
+## 9. Tracking Version Consistency in Production
 
-### 9.1. Release inventory
+### 9.1. Release Inventory
 
-Cần có một nơi truy vấn được:
+Maintain a queryable source of truth showing:
 
-- Bundle ID đang chạy ở mỗi ring.
-- Digest của từng component.
-- Config/feature flag revision.
+- Bundle ID running in each ring.
+- Digest of each component.
+- Config/feature flag revisions.
 - Database migration/schema version.
-- Producer/consumer schema version.
-- Thời điểm deploy và owner.
-- Trạng thái rollout và checkpoint.
-- Sai khác được chấp nhận và thời hạn của chúng.
+- Producer/consumer schema versions.
+- Deployment timestamp and owner.
+- Rollout status and checkpoints.
+- Approved skew and expiration deadlines.
 
-### 9.2. Metrics ở cấp nhóm
+### 9.2. Group-Level Metrics
 
-Ngoài health của từng service, theo dõi:
+Beyond individual service health, track:
 
-| Nhóm tín hiệu | Ví dụ |
+| Signal Group | Examples |
 |---|---|
-| Version skew | Số instance thuộc từng bundle/revision |
-| Contract | API 4xx/5xx do schema, deserialize hoặc validation |
-| Messaging | Consumer lag, deserialize error, retry, DLQ |
-| Workflow | Tỷ lệ hoàn tất order/checkout/job end-to-end |
-| Data integrity | Duplicate, missing state, reconciliation mismatch |
-| Dependency | DB connection, latency, cache error, downstream timeout |
-| Rollout | Thời gian từng component, số lần pause/retry, promotion state |
+| Version skew | Instance count per bundle/revision |
+| Contract | API 4xx/5xx from schema, deserialization, or validation errors |
+| Messaging | Consumer lag, deserialization errors, retries, DLQ |
+| Workflow | End-to-end order/checkout/job completion rate |
+| Data integrity | Duplicates, missing states, reconciliation mismatches |
+| Dependency | DB connections, latency, cache errors, downstream timeouts |
+| Rollout | Duration per component, pause/retry counts, promotion state |
 
-Gắn bundle ID/version vào log và trace để điều tra lỗi xuyên dịch vụ. Tránh đưa user ID hoặc dữ liệu nhạy cảm vào metric label.
+Attach bundle ID/version to logs and traces to investigate cross-service failures. Avoid putting user IDs or sensitive data in metric labels.
 
-### 9.3. Phân biệt version skew có chủ đích và drift ngoài kế hoạch
+### 9.3. Distinguishing Intentional Version Skew from Unplanned Drift
 
-Version skew có thể được chấp nhận nếu ma trận compatibility chứng minh các version tương tác an toàn. Drift ngoài kế hoạch xảy ra khi một component được cập nhật độc lập, tạo tổ hợp không nằm trong release bundle hoặc vượt quá cửa sổ hỗ trợ.
+Version skew is acceptable when a compatibility matrix proves the versions interact safely. Unplanned drift occurs when a component is updated independently, creating an unbundled combination or exceeding the supported window.
 
-Cần cảnh báo khi:
+Alert when:
 
-- Có instance chạy digest không nằm trong bundle hiện tại.
-- Một component vẫn ở version cũ quá thời hạn cho phép.
-- Config revision khác nhau ngoài danh sách được phê duyệt.
-- Producer phát schema mới trong khi consumer chưa hỗ trợ.
-- Ring mới được mở dù group-level gate chưa đạt.
+- An instance runs a digest outside the active bundle.
+- A component remains on an old version past its allowed deadline.
+- Config revisions diverge from the approved list.
+- A producer emits a new schema before consumers support it.
+- A new ring opens despite group-level gates not passing.
 
-## 10. Pause, rollback và forward fix ở cấp nhóm
+## 10. Group-Level Pause, Rollback, and Forward Fix
 
-### 10.1. Khi một component thất bại
+### 10.1. When One Component Fails
 
-Giả sử Order API R42 đã triển khai, nhưng Order worker R42 bị lỗi deserialize message. Cần:
+Suppose Order API R42 deployed, but Order worker R42 hits message deserialization errors:
 
-1. Pause promotion của ring hiện tại.
-2. Xác định message schema và các producer/consumer version đang hoạt động.
-3. Giữ traffic hoặc queue ở mức không làm tăng lỗi.
-4. Kiểm tra dữ liệu/message đã được ghi hoặc phát.
-5. Quyết định rollback component, triển khai consumer fix hoặc giữ nguyên trạng thái chờ điều tra.
+1. Pause promotion of the current ring.
+2. Identify active message schemas and producer/consumer versions.
+3. Cap traffic or queue consumption so errors do not amplify.
+4. Inspect data/messages already written or emitted.
+5. Decide whether to roll back the component, deploy a consumer fix, or hold for investigation.
 
-Không tự động rollback mọi component chỉ vì một Pod không Ready. Hành động phải dựa trên ma trận tương thích và trạng thái dữ liệu.
+Do not blindly roll back every component just because one Pod isn't Ready. Base actions on the compatibility matrix and data state.
 
-### 10.2. Rollback theo bundle
+### 10.2. Bundle-Based Rollback
 
-Nếu tổ hợp cũ còn tương thích với dữ liệu hiện tại:
+If the old version set remains compatible with current data:
 
-- Đưa traffic của ring về phiên bản stable trước.
-- Triển khai lại digest của bundle trước cho các component cần thiết.
-- Khôi phục config/flag revision tương ứng.
-- Xác minh consumer xử lý được message tồn đọng.
-- Kiểm tra migration có cho phép code cũ chạy không.
-- Đối soát giao dịch và business metrics.
+- Route ring traffic back to the prior stable version.
+- Redeploy digests from the previous bundle for affected components.
+- Restore matching config/flag revisions.
+- Confirm consumers handle queued backlog messages.
+- Verify migrations allow old code to run.
+- Reconcile transactions and business metrics.
 
-Rollback từng service độc lập có thể tạo tổ hợp còn tệ hơn. Với coupling group, hãy chọn một trạng thái version set đã biết là tương thích.
+Rolling back individual services ad hoc can create an even worse combination. For a coupling group, revert to a known-compatible version set.
 
-### 10.3. Khi không thể rollback toàn nhóm
+### 10.3. When Full-Group Rollback Is Not Possible
 
-Có thể không rollback an toàn nếu:
+Safe rollback may be impossible if:
 
-- Migration đã xóa field mà code cũ cần.
-- Candidate đã ghi message/schema mà consumer cũ không đọc được.
-- Side effect không thể đảo ngược đã phát sinh.
-- Một component mới đã thay đổi trạng thái dữ liệu dùng chung.
+- A migration already dropped fields old code needs.
+- Candidate emitted messages/schemas old consumers cannot parse.
+- Irreversible side effects occurred.
+- A new component mutated shared data state.
 
-Khi đó:
+In that case:
 
-- Giữ ring ở trạng thái kiểm soát.
-- Ngăn thêm traffic hoặc ghi mới gây lan rộng.
-- Triển khai forward fix tương thích.
-- Dùng adapter/translation nếu cần.
-- Chạy đối soát hoặc compensation theo nghiệp vụ.
-- Chỉ tiếp tục promotion khi group-level gate đạt lại.
+- Keep the ring in a controlled state.
+- Prevent additional traffic or writes from spreading impact.
+- Deploy a compatible forward fix.
+- Use adapters/translation if needed.
+- Run business reconciliation or compensation.
+- Resume promotion only once group-level gates pass again.
 
-### 10.4. Runbook quyết định
+### 10.4. Decision Runbook
 
-| Trạng thái | Hành động |
+| State | Action |
 |---|---|
-| Tất cả component khỏe, contract đạt, workflow đúng | Tiếp tục ring hiện tại hoặc promotion |
-| Một component chưa Ready, chưa nhận traffic | Giữ rollout, điều tra component và capacity |
-| Component Ready nhưng group contract fail | Pause promotion, kiểm tra version skew và contract |
-| Metrics xấu chỉ ở candidate | Giảm exposure, rollback hoặc forward fix theo data compatibility |
-| Schema/message đã không tương thích với bundle cũ | Không rollback mù; giữ trạng thái, forward fix và phục hồi dữ liệu |
-| Có drift ngoài bundle | Dừng promotion, xác định owner và khôi phục tổ hợp đã phê duyệt |
+| All components healthy, contracts pass, workflows accurate | Continue current ring or promote |
+| One component not Ready, receiving no traffic | Hold rollout, investigate component and capacity |
+| Component Ready but group contract fails | Pause promotion, inspect version skew and contracts |
+| Metrics degrade only on candidate | Reduce exposure, roll back or forward fix based on data compatibility |
+| Schema/messages already incompatible with old bundle | Do not roll back blindly; hold state, forward fix, and recover data |
+| Out-of-bundle drift detected | Halt promotion, identify owner, and restore approved combination |
 
-## 11. Tình huống thực hành: phát hành nhóm Order Flow qua các ring
+## 11. Practice Scenario: Releasing the Order Flow Group Across Rings
 
-### Bối cảnh
+### Context
 
-Nhóm Order Flow có bốn thành phần:
+The Order Flow group has four components:
 
 - Order API v3.7.
 - Pricing v2.3.
 - Inventory v4.1.
 - Order worker v5.0.
 
-Release mới dự kiến:
+Planned new release:
 
 - Order API v3.8.
 - Pricing v2.4.
-- Inventory v4.1 (không đổi).
+- Inventory v4.1 (unchanged).
 - Order worker v5.1.
 
-Thay đổi gồm event schema order v3 và pricing response v2. Worker v5.0 chỉ đọc event schema v2. Order API v3.7 chỉ hiểu pricing response v1.
+Changes include order event schema v3 and pricing response v2. Worker v5.0 only reads event schema v2. Order API v3.7 only understands pricing response v1.
 
-### Bước 1 — Xác định coupling group
+### Step 1 — Define the Coupling Group
 
-Order API, Pricing và Order worker thuộc nhóm phụ thuộc trực tiếp. Inventory không đổi version nhưng vẫn là dependency của workflow; cần kiểm tra contract và capacity của nó.
+Order API, Pricing, and Order worker belong to the direct coupling group. Although Inventory's version is unchanged, it remains a workflow dependency; verify its contracts and capacity.
 
-Không kết luận Inventory nằm ngoài release chỉ vì image không đổi. Release bundle vẫn phải ghi rõ phiên bản Inventory được kiểm thử.
+Do not treat Inventory as outside the release just because its image did not change. The release bundle must still record the tested Inventory version.
 
-### Bước 2 — Thiết kế compatibility
+### Step 2 — Design Compatibility
 
-Nếu worker v5.1 đọc được cả event v2 và v3, có thể triển khai worker trước. Nếu Pricing v2.4 giữ response v1 song song với v2, có thể deploy Pricing trước khi Order API chuyển sang dùng response mới.
+If worker v5.1 reads both event v2 and v3, deploy the worker first. If Pricing v2.4 serves response v1 alongside v2, deploy Pricing before Order API switches to the new response.
 
-Nếu các thay đổi không hỗ trợ coexistence, cần adapter hoặc một cutover có kiểm soát ở cấp nhóm.
+If changes cannot coexist, use an adapter or a controlled group-level cutover.
 
-### Bước 3 — Lập bundle
+### Step 3 — Build the Bundle
 
-Ghi digest của cả bốn component, contract version và migration target. Không thay image giữa các ring.
+Record digests for all four components, contract versions, and migration targets. Do not alter images between rings.
 
-### Bước 4 — Ring 0
+### Step 4 — Ring 0
 
-- Deploy worker v5.1 và kiểm tra xử lý event v2.
-- Deploy Pricing v2.4 và kiểm tra response tương thích.
-- Deploy Order API v3.8 với feature path mới chưa bật cho traffic thật.
-- Chạy contract/integration test toàn luồng.
-- Xác nhận migration và message schema.
+- Deploy worker v5.1 and verify event v2 handling.
+- Deploy Pricing v2.4 and verify compatible responses.
+- Deploy Order API v3.8 with the new feature path off for live traffic.
+- Run end-to-end contract/integration tests.
+- Confirm migrations and message schemas.
 
-### Bước 5 — Ring 1
+### Step 5 — Ring 1
 
-Cho nhóm tenant pilot dùng bundle đã xác minh. Theo dõi order completion, pricing mismatch, inventory reservation, consumer lag, DLQ và latency.
+Expose pilot tenants to the verified bundle. Monitor order completion, pricing mismatches, inventory reservations, consumer lag, DLQ, and latency.
 
-### Bước 6 — Promotion hoặc pause
+### Step 6 — Promote or Pause
 
-Nếu order completion giảm hoặc worker có deserialize error, giữ ring. Kiểm tra version skew, message backlog và dữ liệu đã ghi. Chỉ mở Ring 2 khi toàn bộ luồng đạt guardrail.
+If order completion drops or workers throw deserialization errors, hold the ring. Check version skew, message backlogs, and written data. Only open Ring 2 when the entire flow passes guardrails.
 
-### Bước 7 — Rollback hoặc forward fix
+### Step 7 — Rollback or Forward Fix
 
-Nếu dữ liệu vẫn tương thích, đưa traffic về bundle cũ. Nếu message v3 đã được phát và worker cũ không đọc được, giữ consumer mới hoặc triển khai adapter/forward fix; không rollback worker mù quáng.
+If data remains compatible, route traffic back to the old bundle. If v3 messages were already emitted and the old worker cannot read them, keep the new consumer or deploy an adapter/forward fix; do not blindly roll back the worker.
 
-### Bài tập cho người học
+### Learner Exercises
 
-Ghi lại:
+Document:
 
-1. Coupling group gồm thành phần nào và vì sao?
-2. Bundle cần chứa những digest/config/schema nào?
-3. Thứ tự triển khai nào an toàn và điều kiện tương thích là gì?
-4. Những kiểm thử nào phải đạt ở cấp component và cấp nhóm?
-5. Nếu worker mới lỗi sau khi producer mới phát message, rollback nào an toàn?
-6. Điều kiện nào cho phép mở ring tiếp theo?
+1. Which components form the coupling group and why?
+2. Which digests/configs/schemas must the bundle include?
+3. What deployment order is safe and what are the compatibility conditions?
+4. Which tests must pass at component level and group level?
+5. If the new worker fails after the new producer emits messages, what rollback is safe?
+6. What criteria allow opening the next ring?
 
-## 12. Lỗi thường gặp và cách phòng tránh
+## 12. Common Pitfalls and How to Avoid Them
 
-1. **Gộp toàn bộ microservice thành một coupling group.** Điều này làm release chậm và tăng blast radius; chỉ gom các thành phần có contract/version dependency thực sự.
-2. **Cho rằng cùng số version là tương thích.** Hai service có thể cùng số version nhưng contract khác; kiểm tra digest, schema và compatibility matrix.
-3. **Triển khai từng service mà không có bundle manifest.** Không biết tổ hợp thực tế đang chạy; lưu release bundle và đối chiếu live state.
-4. **Dùng tag mutable.** Không tái tạo được tổ hợp đã test; pin image digest.
-5. **Chỉ kiểm tra Pod Ready.** Không phát hiện lỗi event, API hoặc workflow; cần group-level contract và end-to-end tests.
-6. **Bật producer schema mới trước khi consumer sẵn sàng.** Message lỗi có thể tích tụ trong queue; xác minh consumer compatibility trước.
-7. **Xóa schema cũ quá sớm.** Rollback code cũ thất bại; dùng expand-contract và giữ cửa sổ tương thích.
-8. **Promotion một ring khi bundle còn thiếu component.** Ring tiếp theo nhận tổ hợp chưa kiểm chứng; yêu cầu group gate.
-9. **Rollback từng service theo cảm tính.** Tạo version skew mới; chọn bundle tương thích đã biết.
-10. **Không theo dõi message backlog và side effect.** Lỗi chỉ xuất hiện sau khi xử lý bất đồng bộ; theo dõi queue, DLQ và business reconciliation.
-11. **Cho rằng Kubernetes apply nhiều Deployment là atomic.** Controller reconcile độc lập; cần orchestration và state tracking.
-12. **Không quy định thời hạn version skew.** Các version cũ tồn tại vô thời hạn và tăng số tổ hợp cần hỗ trợ; đặt compatibility window và kế hoạch contract.
+1. **Grouping all microservices into one coupling group.** This slows releases and inflates blast radius; group only components with genuine contract/version dependencies.
+2. **Assuming matching version numbers mean compatibility.** Two services can share a version number with incompatible contracts; verify digests, schemas, and compatibility matrices.
+3. **Deploying services individually without a bundle manifest.** You lose visibility into which combination is actually running; store release bundles and reconcile live state.
+4. **Using mutable tags.** You cannot reproduce tested combinations; pin image digests.
+5. **Checking only Pod Ready.** Misses event, API, or workflow failures; require group-level contract and end-to-end tests.
+6. **Enabling a new producer schema before consumers are ready.** Bad messages pile up in queues; verify consumer compatibility first.
+7. **Dropping old schemas too early.** Old code rollback fails; use expand-contract and maintain a compatibility window.
+8. **Promoting a ring when a bundle is missing components.** The next ring gets an untested mix; enforce group gates.
+9. **Rolling back single services by guesswork.** Creates new version skew; pick a known-compatible bundle.
+10. **Ignoring message backlogs and side effects.** Failures surface asynchronously later; monitor queues, DLQs, and business reconciliation.
+11. **Assuming Kubernetes applying multiple Deployments is atomic.** Controllers reconcile independently; use stateful orchestration.
+12. **Leaving version skew unbounded.** Old versions linger indefinitely and multiply supported combinations; enforce compatibility windows and contraction plans.
 
-## 13. Checklist giữ phiên bản nhất quán trong coupling group
+## 13. Checklist for Maintaining Version Consistency in a Coupling Group
 
-| Hạng mục | Câu hỏi kiểm tra | Bằng chứng |
+| Item | Verification Question | Evidence |
 |---|---|---|
-| Dependency graph | Đã biết producer, consumer và shared state chưa? | Sơ đồ dependency/trace |
-| Coupling boundary | Thành phần nào thật sự cần phối hợp version? | Compatibility assessment |
-| Release bundle | Có digest và revision của từng component? | Bundle manifest |
-| API contract | Các cặp version cùng tồn tại có tương thích? | Contract test |
-| Event/message | Producer/consumer có đọc được schema tồn tại? | Schema compatibility test |
-| Database | Migration có expand-contract và rollback path? | Migration report, backup/restore test |
-| Cache/state | Serialization và key có tương thích? | Integration test |
-| Ring assignment | Mỗi ring có scope và owner rõ? | Ring plan |
-| Component gate | Pod/instance và dependency khỏe? | Health dashboard |
-| Group gate | Workflow end-to-end và data integrity đạt? | E2E/business report |
-| Promotion | Có guardrail, sample và approval? | Checkpoint record |
-| Rollback | Có bundle cũ và dữ liệu tương thích? | Rollback rehearsal |
-| Drift | Live version set có khớp bundle? | Release inventory |
-| Expiry | Version skew có thời hạn? | Compatibility window |
+| Dependency graph | Are producers, consumers, and shared state mapped? | Dependency/trace diagram |
+| Coupling boundary | Which components truly need version coordination? | Compatibility assessment |
+| Release bundle | Are digests and revisions recorded for every component? | Bundle manifest |
+| API contracts | Are coexisting version pairs compatible? | Contract tests |
+| Events/messages | Can producers/consumers read existing schemas? | Schema compatibility tests |
+| Database | Does migration support expand-contract and rollback paths? | Migration report, backup/restore test |
+| Cache/state | Are serialization and keys compatible? | Integration tests |
+| Ring assignment | Does each ring have clear scope and owner? | Ring plan |
+| Component gate | Are Pods/instances and dependencies healthy? | Health dashboard |
+| Group gate | Do E2E workflows and data integrity pass? | E2E/business report |
+| Promotion | Are guardrails, samples, and approvals present? | Checkpoint record |
+| Rollback | Are the old bundle and compatible data ready? | Rollback rehearsal |
+| Drift | Does the live version set match the bundle? | Release inventory |
+| Expiry | Is version skew time-bounded? | Compatibility window |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Deployment ring và coupling group khác nhau thế nào?
+**Question 1.** How do deployment rings and coupling groups differ?
 
-*Gợi ý trả lời:* Ring xác định phạm vi phát hành theo từng giai đoạn; coupling group xác định các thành phần phải tương thích version với nhau. Một coupling group có thể được phát hành qua nhiều ring.
+*Suggested answer:* Rings define phased release exposure scope; coupling groups define components whose versions must remain compatible together. A coupling group can be released across multiple rings.
 
-**Câu 2.** Vì sao không nên chỉ kiểm tra từng Deployment Ready trước khi mở ring tiếp theo?
+**Question 2.** Why shouldn't you check only whether each Deployment is Ready before opening the next ring?
 
-*Gợi ý trả lời:* Pod Ready chỉ phản ánh điều kiện health của component. Toàn bộ nhóm vẫn có thể lỗi API contract, message schema, workflow hoặc dữ liệu. Cần group-level gate.
+*Suggested answer:* Pod Ready reflects only single-component health. The group can still fail API contracts, message schemas, workflows, or data invariants. Group-level gates are required.
 
-**Câu 3.** Khi producer chuẩn bị phát event schema v3, consumer cũ chỉ đọc v2. Nên làm gì trước?
+**Question 3.** A producer is ready to emit event schema v3, while old consumers only read v2. What should happen first?
 
-*Gợi ý trả lời:* Triển khai consumer có khả năng đọc cả v2/v3 hoặc adapter tương thích trước khi producer phát schema mới; kiểm tra queue và message cũ.
+*Suggested answer:* Deploy consumers capable of reading both v2/v3 or a compatible adapter before the producer emits the new schema; verify queues and legacy messages.
 
-**Câu 4.** Có thể rollback một service trong coupling group độc lập không?
+**Question 4.** Can one service in a coupling group be rolled back independently?
 
-*Gợi ý trả lời:* Chỉ khi tổ hợp version sau rollback nằm trong ma trận tương thích và dữ liệu hiện tại vẫn đọc/ghi an toàn. Nếu không, rollback theo bundle hoặc forward fix.
+*Suggested answer:* Only if the post-rollback version mix falls within the compatibility matrix and existing data remains safe to read/write. Otherwise, roll back by bundle or forward fix.
 
-**Câu 5.** Vì sao release bundle nên pin image digest?
+**Question 5.** Why should release bundles pin image digests?
 
-*Gợi ý trả lời:* Digest định danh artifact bất biến, giúp tái tạo đúng tổ hợp đã kiểm thử và phát hiện drift giữa ring.
+*Suggested answer:* Digests identify immutable artifacts, allowing exact reproduction of tested combinations and drift detection across rings.
 
-**Câu 6.** Kubernetes apply nhiều Deployment trong một lần có tạo ra atomic release group không?
+**Question 6.** Does applying multiple Kubernetes Deployments at once create an atomic release group?
 
-*Gợi ý trả lời:* Không. Mỗi Deployment được controller reconcile độc lập; cần pipeline/orchestrator theo dõi thứ tự, readiness, group test và hành động phục hồi.
+*Suggested answer:* No. Each Deployment is reconciled independently by controllers; pipelines/orchestrators must track order, readiness, group tests, and recovery actions.
 
-**Câu 7.** Khi nào có thể tách một thành phần khỏi coupling group?
+**Question 7.** When can a component be decoupled from a coupling group?
 
-*Gợi ý trả lời:* Khi contract được version hóa, các cặp version cùng tồn tại đã được kiểm thử, dữ liệu/message tương thích và rollback độc lập an toàn.
+*Suggested answer:* When contracts are versioned, coexisting version pairs are tested, data/messages are compatible, and independent rollback is safe.
 
-## Kết luận
+## Conclusion
 
-Giữ phiên bản nhất quán trong nhóm phụ thuộc chặt bắt đầu từ việc xác định đúng **coupling boundary**, hiểu các hợp đồng giữa producer/consumer và ghi rõ tổ hợp artifact/config/schema trong release bundle. Deployment ring quyết định phạm vi phát hành; coupling group quyết định những thành phần phải được kiểm chứng cùng nhau.
+Maintaining version consistency in a tightly coupled group starts with defining the right **coupling boundary**, understanding producer/consumer contracts, and capturing artifact/config/schema combinations in a release bundle. Deployment rings determine release exposure scope; coupling groups determine which components must be validated together.
 
-Hãy promote cùng release bundle qua các ring, kiểm tra cả health của từng component lẫn workflow end-to-end, và chỉ mở ring tiếp theo khi group-level guardrail đạt. Nếu một thành phần lỗi, chọn pause, rollback theo tổ hợp tương thích hoặc forward fix dựa trên trạng thái dữ liệu/message. Không xem việc mọi Pod đều Ready là bằng chứng rằng cả nhóm đang hoạt động đúng.
-
+Promote the same release bundle across rings, verify both component health and end-to-end workflows, and open the next ring only when group-level guardrails pass. If a component fails, choose pause, compatible-bundle rollback, or forward fix based on data and message state. Never treat all Pods being Ready as proof that the entire group works properly.

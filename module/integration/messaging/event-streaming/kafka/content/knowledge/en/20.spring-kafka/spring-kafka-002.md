@@ -1,66 +1,66 @@
-# Quản lý phiên bản Spring Kafka và Kafka client tương thích
+# Managing Compatible Spring Kafka and Kafka Client Versions
 
-Một ứng dụng Spring Kafka chạy ổn định cần nhiều thành phần phiên bản tương thích với nhau: Java runtime, Spring Boot, Spring Framework, Spring Kafka, Apache Kafka client và Kafka broker. Các thành phần này có vòng đời phát hành riêng. Vì vậy, không thể chỉ nhìn số phiên bản broker hoặc Spring Kafka rồi kết luận toàn bộ hệ thống tương thích.
+A stable Spring Kafka application requires multiple compatible component versions working together: Java runtime, Spring Boot, Spring Framework, Spring Kafka, Apache Kafka client, and Kafka broker. These components have separate release lifecycles. Therefore, you cannot simply look at the broker version or Spring Kafka version alone and conclude that the entire system is compatible.
 
-Cách quản lý an toàn là xác định rõ từng lớp, dùng dependency management để khóa một bộ thư viện nhất quán, kiểm tra phiên bản thực tế mà build tool phân giải và kiểm thử với broker mục tiêu. Khi nâng cấp major version, cần đọc migration guide vì API, test infrastructure và hành vi runtime có thể thay đổi.
+The safe approach is to clearly identify each layer, use dependency management to lock a consistent set of libraries, verify the actual versions resolved by the build tool, and test against the target broker. When upgrading a major version, read the migration guide because APIs, test infrastructure, and runtime behavior may change.
 
-Bài học này trình bày cách đọc quan hệ phiên bản, cách dùng Spring Boot BOM, cách kiểm tra Kafka client với broker, cách phát hiện xung đột dependency và quy trình nâng cấp Spring Kafka trong dự án Java/Spring.
+This lesson covers how to read version relationships, use the Spring Boot BOM, verify Kafka client and broker compatibility, detect dependency conflicts, and follow a controlled upgrade process for Spring Kafka in Java/Spring projects.
 
-## 1. Các thành phần phiên bản cần quản lý
+## 1. Version Components to Manage
 
-Một ứng dụng thường có các lớp sau:
+An application typically has the following layers:
 
-| Thành phần | Vai trò | Điều cần kiểm tra |
+| Component | Role | What to verify |
 |---|---|---|
-| Java JDK | Runtime và compiler của ứng dụng | Phiên bản tối thiểu của Spring Boot, Spring Framework và Kafka client |
-| Spring Boot | Nền tảng ứng dụng, auto-configuration và dependency management | BOM đang quản lý Spring Framework, Spring Kafka và Kafka client nào |
-| Spring Framework | Container, dependency injection, messaging, transaction và retry infrastructure | Yêu cầu của nhánh Spring Kafka đang dùng |
-| Spring Kafka | KafkaTemplate, @KafkaListener, listener container, error handler và integration | Yêu cầu Spring Framework và kafka-clients |
-| kafka-clients | Java producer, consumer, admin và protocol implementation | API mà Spring Kafka cần và protocol mà broker hỗ trợ |
-| kafka-streams | Runtime cho Kafka Streams | Phải kiểm tra phiên bản cùng dòng với Kafka client |
-| kafka broker | Cluster lưu trữ và phục vụ record | Tương thích client/broker, API version và tính năng cluster |
-| spring-kafka-test | Test utilities và embedded Kafka | Nên cùng phiên bản Spring Kafka; Kafka test artifacts phải được quản lý đồng bộ |
+| Java JDK | Application runtime and compiler | Minimum version required by Spring Boot, Spring Framework, and Kafka client |
+| Spring Boot | Application platform, auto-configuration, and dependency management | Which Spring Framework, Spring Kafka, and Kafka client versions the BOM manages |
+| Spring Framework | Container, dependency injection, messaging, transaction, and retry infrastructure | Requirements of the Spring Kafka line in use |
+| Spring Kafka | KafkaTemplate, @KafkaListener, listener container, error handler, and integration | Required Spring Framework and kafka-clients versions |
+| kafka-clients | Java producer, consumer, admin, and protocol implementation | APIs needed by Spring Kafka and protocol versions supported by the broker |
+| kafka-streams | Runtime for Kafka Streams | Must be aligned on the same release line as the Kafka client |
+| kafka broker | Cluster storing and serving records | Client/broker compatibility, API versions, and cluster features |
+| spring-kafka-test | Test utilities and embedded Kafka | Should match Spring Kafka version; Kafka test artifacts must be managed consistently |
 
-Các thành phần này liên quan nhưng không phải cùng một sản phẩm. Ví dụ Spring Kafka 4.2.0 không có nghĩa broker bắt buộc phải chạy Kafka 4.2.0. Spring Kafka là thư viện tích hợp ở phía ứng dụng; kafka-clients là thư viện giao tiếp với broker; broker là phần mềm server chạy trong cluster.
+These components are related, but they are not the same product. For example, Spring Kafka 4.2.0 does not mean the broker must run Kafka 4.2.0. Spring Kafka is the application-side integration library; kafka-clients is the library communicating with the broker; the broker is the server software running in the cluster.
 
-## 2. Phân biệt ba loại tương thích
+## 2. Distinguishing Three Types of Compatibility
 
-### 2.1. Tương thích thư viện Spring
+### 2.1. Spring Library Compatibility
 
-Spring Kafka gọi API của Spring Framework và dựa vào các abstraction của framework. Nếu dùng Spring Kafka mới với Spring Framework quá cũ, có thể gặp lỗi thiếu class, thiếu method hoặc lỗi khi khởi tạo listener container.
+Spring Kafka calls Spring Framework APIs and relies on framework abstractions. Using a newer Spring Kafka with an older Spring Framework can cause missing classes, missing methods, or failures when initializing listener containers.
 
-Ví dụ một major version Spring Kafka chuyển sang Spring Framework 7. Các ứng dụng còn dùng Spring Framework 6 không thể mặc định nâng riêng Spring Kafka lên major mới mà không kiểm tra yêu cầu tương thích.
+For example, a major Spring Kafka version may move to Spring Framework 7. Applications still on Spring Framework 6 cannot blindly upgrade Spring Kafka alone to the new major version without checking compatibility requirements.
 
-### 2.2. Tương thích giữa Spring Kafka và kafka-clients
+### 2.2. Compatibility Between Spring Kafka and kafka-clients
 
-Spring Kafka xây dựng API tiện dụng trên Kafka Java client. Các class như KafkaProducer, KafkaConsumer, ConsumerRecord, ProducerRecord và AdminClient đến từ thư viện kafka-clients.
+Spring Kafka builds convenient APIs on top of the Kafka Java client. Classes such as KafkaProducer, KafkaConsumer, ConsumerRecord, ProducerRecord, and AdminClient come from the kafka-clients library.
 
-Spring Kafka có thể yêu cầu một phiên bản client tối thiểu vì nó gọi các method hoặc dùng các kiểu dữ liệu chỉ xuất hiện từ phiên bản đó. Nếu dependency resolution chọn client thấp hơn, ứng dụng có thể lỗi lúc compile hoặc runtime.
+Spring Kafka may require a minimum client version because it invokes methods or uses data types introduced in that version. If dependency resolution picks an older client, the application can fail at compile time or runtime.
 
-Không nên chỉ khai báo một phiên bản Spring Kafka rồi thêm một phiên bản kafka-clients bất kỳ. Nếu phải override, cần kiểm tra release notes và dependency management của đúng nhánh Spring Kafka.
+Do not declare a Spring Kafka version and attach an arbitrary kafka-clients version. If overriding is necessary, check the release notes and dependency management for that exact Spring Kafka branch.
 
-### 2.3. Tương thích Kafka client với broker
+### 2.3. Kafka Client and Broker Compatibility
 
-Kafka client và broker giao tiếp qua Kafka protocol. Client và broker không bắt buộc có cùng số phiên bản. Client dùng cơ chế ApiVersions để biết broker hỗ trợ API version nào và chọn request phù hợp.
+The Kafka client and broker communicate over the Kafka protocol. The client and broker do not need to share the same version number. The client uses the ApiVersions mechanism to discover which API versions the broker supports and selects appropriate requests.
 
-Tuy vậy, một client mới kết nối được broker cũ không có nghĩa mọi tính năng mới đều dùng được. Một số API, config hoặc protocol feature chỉ có ở broker mới. Ngược lại, client quá cũ có thể không hiểu protocol mới mà broker yêu cầu.
+However, a newer client connecting to an older broker does not mean every new feature works. Certain APIs, configurations, or protocol features only exist on newer brokers. Conversely, a very old client may not understand newer protocols required by the broker.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Binary/API compatibility:** ứng dụng có thể load các class và gọi các method cần thiết hay không.
-- **Client/broker protocol compatibility:** Kafka client và broker có thể trao đổi request/response hay không.
-- **Feature compatibility:** tính năng cụ thể có được cả client và broker hỗ trợ hay không.
-- **Operational compatibility:** cách nâng cấp, rolling restart, metadata, KRaft và test infrastructure có tương thích hay không.
+- **Binary/API compatibility:** whether the application can load the required classes and invoke their methods.
+- **Client/broker protocol compatibility:** whether the Kafka client and broker can exchange requests and responses.
+- **Feature compatibility:** whether a specific feature is supported by both the client and broker.
+- **Operational compatibility:** whether upgrades, rolling restarts, metadata, KRaft, and test infrastructure are compatible.
 
-## 3. Bộ phiên bản tham chiếu và cách đọc ma trận
+## 3. Reference Version Set and Reading the Matrix
 
-Phiên bản phát hành thay đổi liên tục. Bảng dưới đây là một snapshot tham chiếu theo dependency management chính thức được kiểm tra ngày 20-11-2026, không phải ma trận bất biến cho mọi dự án.
+Released versions change continuously. The table below is a reference snapshot based on official dependency management verified on 2026-11-20, not an immutable matrix for every project.
 
-### 3.1. Bộ dependency Spring Boot 4.2.0
+### 3.1. Spring Boot 4.2.0 Dependency Set
 
-Spring Boot 4.2.0 hiện quản lý các dependency sau:
+Spring Boot 4.2.0 currently manages the following dependencies:
 
-| Thành phần | Phiên bản được quản lý |
+| Component | Managed Version |
 |---|---:|
 | Spring Boot | 4.2.0 |
 | Spring Framework | 7.1.0 |
@@ -68,43 +68,43 @@ Spring Boot 4.2.0 hiện quản lý các dependency sau:
 | spring-kafka-test | 4.2.0 |
 | kafka-clients | 4.4.0 |
 | kafka-streams | 4.4.0 |
-| Java tối thiểu của Spring Boot | 17 |
+| Spring Boot minimum Java | 17 |
 
-Khi dùng Spring Boot 4.2.0, nên để BOM của Boot quản lý các dependency trên. Không cần thêm version riêng cho từng artifact nếu chưa có lý do rõ ràng.
+When using Spring Boot 4.2.0, let Boot's BOM manage these dependencies. There is no need to specify separate versions for individual artifacts without a clear reason.
 
-Tài liệu Quick Tour của Spring Kafka 4.2.0 liệt kê Kafka Clients 4.0.x, Spring Framework 7.0.0 và Java tối thiểu 17 cho ví dụ tương thích. Trong khi đó, BOM Spring Boot 4.2.0 hiện quản lý kafka-clients 4.4.0 và Spring Framework 7.1.0. Đây là lý do phải phân biệt ví dụ/baseline của một trang hướng dẫn với phiên bản cụ thể được BOM của ứng dụng chọn. Khi dùng Boot, hãy kiểm tra dependency management thực tế của đúng release Boot.
+Spring Kafka 4.2.0 Quick Tour documentation lists Kafka Clients 4.0.x, Spring Framework 7.0.0, and minimum Java 17 as baseline compatibility examples. Meanwhile, the Spring Boot 4.2.0 BOM currently manages kafka-clients 4.4.0 and Spring Framework 7.1.0. This is why you must distinguish a guide's baseline example from the exact versions selected by your application's BOM. When using Boot, inspect the actual dependency management for that specific Boot release.
 
-### 3.2. Các nhánh Spring Kafka đang được công bố
+### 3.2. Published Spring Kafka Branches
 
-Trang tài liệu Spring Kafka hiện liệt kê các nhánh stable như 4.2.0, 4.1.3, 4.0.9, 3.3.16, 3.2.10 và 3.1.10. Số patch có thể thay đổi sau khi có bản vá bảo mật hoặc sửa lỗi.
+The Spring Kafka documentation currently lists stable branches such as 4.2.0, 4.1.3, 4.0.9, 3.3.16, 3.2.10, and 3.1.10. Patch numbers may change following security patches or bug fixes.
 
-Không suy luận rằng hai nhánh major có thể thay thế trực tiếp cho nhau. Trước khi chọn phiên bản, hãy mở:
+Do not assume two major branches are drop-in replacements for one another. Before choosing a version, open:
 
-- Quick Tour/Compatibility của nhánh Spring Kafka.
-- Change History hoặc migration guide.
-- Dependency management của Spring Boot đang dùng.
-- Kafka client/broker compatibility của phiên bản Apache Kafka mục tiêu.
+- Quick Tour/Compatibility for the Spring Kafka branch.
+- Change History or migration guide.
+- Dependency management for the Spring Boot version in use.
+- Kafka client/broker compatibility for the target Apache Kafka version.
 
-### 3.3. Một ví dụ lịch sử để hiểu yêu cầu client
+### 3.3. A Historical Example of Client Requirements
 
-Change History của Spring Kafka ghi:
+Spring Kafka Change History records:
 
-| Nhánh Spring Kafka | Kafka client tối thiểu hoặc mốc nâng cấp được ghi nhận |
+| Spring Kafka Branch | Recorded Minimum Kafka Client or Upgrade Milestone |
 |---|---|
-| 3.0 | Yêu cầu kafka-clients 3.3.1 |
-| 3.1 | Yêu cầu kafka-clients 3.6.0 |
-| 3.2 | Yêu cầu kafka-clients 3.7.0 |
-| 4.0 | Nâng lên Apache Kafka client 4.0.0 |
+| 3.0 | Requires kafka-clients 3.3.1 |
+| 3.1 | Requires kafka-clients 3.6.0 |
+| 3.2 | Requires kafka-clients 3.7.0 |
+| 4.0 | Upgraded to Apache Kafka client 4.0.0 |
 
-Đây là các mốc trong lịch sử phát hành, không phải khuyến nghị override client cho mọi bản patch của nhánh đó. Khi triển khai, hãy dùng đúng tài liệu của phiên bản Spring Kafka cụ thể và BOM của Boot nếu có.
+These are milestones in release history, not recommendations to override the client for every patch release of that branch. During implementation, consult the documentation for the exact Spring Kafka version and Boot's BOM if applicable.
 
-## 4. Dùng Spring Boot dependency management
+## 4. Using Spring Boot Dependency Management
 
-Spring Boot cung cấp BOM quản lý phiên bản các thư viện thường dùng. Khi dự án dùng parent hoặc dependency management của Boot, hãy khai báo dependency mà không gắn version riêng.
+Spring Boot provides a BOM that manages versions of commonly used libraries. When a project uses Boot's parent or dependency management, declare dependencies without individual version tags.
 
-### 4.1. Maven với Spring Boot
+### 4.1. Maven with Spring Boot
 
-Ví dụ dùng Spring Boot 4.2.0:
+Example using Spring Boot 4.2.0:
 
 ~~~xml
 <parent>
@@ -128,9 +128,9 @@ Ví dụ dùng Spring Boot 4.2.0:
 </dependencies>
 ~~~
 
-Starter Kafka giúp Boot cấu hình dependency và auto-configuration tương ứng. Không ghi version cho starter hoặc spring-kafka-test khi BOM đang quản lý chúng.
+The Kafka starter enables Boot to configure the corresponding dependencies and auto-configuration. Do not specify versions for the starter or spring-kafka-test when the BOM manages them.
 
-Nếu ứng dụng cần Kafka Streams, thêm dependency tương ứng nhưng cũng để BOM quản lý version:
+If the application needs Kafka Streams, add the corresponding dependency while still letting the BOM manage the version:
 
 ~~~xml
 <dependency>
@@ -139,9 +139,9 @@ Nếu ứng dụng cần Kafka Streams, thêm dependency tương ứng nhưng c�
 </dependency>
 ~~~
 
-### 4.2. Gradle với Spring Boot
+### 4.2. Gradle with Spring Boot
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -157,11 +157,11 @@ dependencies {
 }
 ~~~
 
-Nếu dự án dùng Gradle platform hoặc version catalog riêng, phải xác nhận platform đó import đúng Spring Boot BOM. Chỉ khai báo plugin Boot mà không dùng dependency management tương ứng có thể khiến version được resolve theo một nguồn khác.
+If the project uses a Gradle platform or custom version catalog, confirm that the platform imports the proper Spring Boot BOM. Declaring only the Boot plugin without the corresponding dependency management can cause versions to resolve from another source.
 
-### 4.3. Vì sao không nên gắn version riêng từng dependency?
+### 4.3. Why Avoid Pinning Individual Dependency Versions?
 
-Ví dụ cấu hình dễ gây lệch:
+Example configuration prone to drift:
 
 ~~~xml
 <dependency>
@@ -177,13 +177,13 @@ Ví dụ cấu hình dễ gây lệch:
 </dependency>
 ~~~
 
-Spring Kafka 4.2.0 được ghép với kafka-clients 3.6.0 có thể thiếu API mà Spring Kafka cần. Kết quả có thể là compile error, NoSuchMethodError hoặc NoClassDefFoundError.
+Pairing Spring Kafka 4.2.0 with kafka-clients 3.6.0 can omit APIs required by Spring Kafka. The result can be compile errors, NoSuchMethodError, or NoClassDefFoundError.
 
-Khi dùng Boot, hãy để BOM quyết định version. Chỉ override khi đã kiểm tra compatibility và có kiểm thử cho bộ phiên bản mới.
+When using Boot, let the BOM decide versions. Only override after verifying compatibility and running tests for the new version set.
 
-## 5. Dùng Spring Kafka khi không có Spring Boot
+## 5. Using Spring Kafka Without Spring Boot
 
-Ứng dụng Spring Framework thuần có thể khai báo trực tiếp Spring Kafka.
+Plain Spring Framework applications can declare Spring Kafka directly.
 
 Maven:
 
@@ -203,25 +203,25 @@ dependencies {
 }
 ~~~
 
-Khi không có Boot BOM, hãy để POM của Spring Kafka cung cấp dependency transitive tương ứng, trừ khi dự án có dependency management riêng đã được xác minh. Nếu thêm kafka-clients trực tiếp, phải đối chiếu với yêu cầu của nhánh Spring Kafka.
+Without the Boot BOM, let Spring Kafka's POM provide the corresponding transitive dependencies, unless the project has its own verified dependency management. If adding kafka-clients directly, cross-check against the requirements of the Spring Kafka branch.
 
-Nếu dùng Kafka Streams, hãy đồng bộ kafka-streams với kafka-clients theo cùng release line. Nếu dùng spring-kafka-test, giữ version của test artifact tương ứng với spring-kafka.
+If using Kafka Streams, keep kafka-streams aligned with kafka-clients on the same release line. If using spring-kafka-test, keep the test artifact version aligned with spring-kafka.
 
-## 6. Khi nào cần override phiên bản Kafka client?
+## 6. When Should You Override the Kafka Client Version?
 
-Có thể cần override trong các trường hợp:
+Overrides may be needed in cases such as:
 
-- Cluster đã nâng broker và ứng dụng cần client có API mới.
-- Có một bản vá Kafka client cần thiết cho ứng dụng.
-- Ứng dụng dùng tính năng chỉ có ở client mới hơn.
-- Cần đồng bộ Kafka Streams và Kafka client.
-- Embedded Kafka test cần dùng đúng Kafka version mà ứng dụng đang kiểm thử.
+- The cluster upgraded brokers and the application needs a client with newer APIs.
+- A specific Kafka client patch is required for the application.
+- The application uses a feature only available in a newer client.
+- Kafka Streams and the Kafka client need to be synchronized.
+- Embedded Kafka tests must run the exact Kafka version the application targets.
 
-Tuy nhiên, override client không có nghĩa cứ chọn bản mới nhất là an toàn. Cần kiểm tra Spring Kafka có hỗ trợ client đó không và broker mục tiêu có hỗ trợ protocol cần thiết không.
+However, overriding the client does not mean picking the latest release is always safe. You must verify that Spring Kafka supports that client and the target broker supports the required protocol.
 
-### 6.1. Maven override trong Spring Boot
+### 6.1. Maven Override in Spring Boot
 
-Tài liệu Spring Kafka hướng dẫn có thể dùng property dependency management của Boot:
+Spring Kafka documentation shows using Boot's dependency management properties:
 
 ~~~xml
 <properties>
@@ -230,7 +230,7 @@ Tài liệu Spring Kafka hướng dẫn có thể dùng property dependency mana
 </properties>
 ~~~
 
-Sau đó khai báo dependency không version:
+Then declare the dependencies without versions:
 
 ~~~xml
 <dependency>
@@ -245,13 +245,13 @@ Sau đó khai báo dependency không version:
 </dependency>
 ~~~
 
-Property kafka.version ảnh hưởng các dependency Kafka do dependency management của Boot quản lý, bao gồm client và Streams. spring-kafka.version dùng khi muốn chọn Spring Kafka release khác với release Boot đang quản lý.
+The kafka.version property affects Kafka dependencies managed by Boot's dependency management, including client and Streams. spring-kafka.version is used when selecting a Spring Kafka release different from the one Boot manages.
 
-Chỉ dùng override khi phiên bản Spring Kafka được chọn hỗ trợ Spring Boot/Spring Framework đang dùng. Không coi hai property này là cách bỏ qua compatibility requirement.
+Only use overrides when the selected Spring Kafka version supports the Spring Boot/Spring Framework versions in use. Do not treat these two properties as a way to bypass compatibility requirements.
 
-### 6.2. Gradle override
+### 6.2. Gradle Override
 
-Ví dụ với plugin dependency management:
+Example with the dependency management plugin:
 
 ~~~groovy
 ext["kafka.version"] = "4.4.0"
@@ -264,88 +264,88 @@ dependencies {
 }
 ~~~
 
-Sau khi override, phải xem dependency graph để xác nhận tất cả artifact Kafka đã dùng cùng version mong muốn. Nếu một plugin hoặc thư viện khác mang theo kafka-clients riêng, Gradle có thể chọn version khác theo conflict resolution.
+After overriding, inspect the dependency graph to confirm all Kafka artifacts use the intended version. If another plugin or library brings in its own kafka-clients, Gradle may pick a different version via conflict resolution.
 
-## 7. Kafka client và broker không cần cùng version
+## 7. Kafka Client and Broker Do Not Need the Same Version
 
-Ví dụ một ứng dụng có:
+Suppose an application has:
 
 - Spring Kafka 4.2.0.
 - kafka-clients 4.4.0.
 - Kafka broker 4.0.x.
 
-Đây là ba thành phần khác nhau. Việc client có version cao hơn broker không tự động là lỗi, nhưng cần kiểm tra compatibility matrix và feature mà ứng dụng sử dụng.
+These are three separate components. Having a client version higher than the broker version is not automatically an error, though you must check the compatibility matrix and the features the application uses.
 
-Kafka protocol có cơ chế ApiVersions. Client gửi request để biết broker hỗ trợ API version nào. Client mới có thể dùng phiên bản request cũ hơn nếu broker chưa hỗ trợ request mới.
+The Kafka protocol has the ApiVersions mechanism. The client sends a request to learn which API versions the broker supports. A newer client can fall back to older request versions if the broker does not yet support newer requests.
 
-### 7.1. Đọc compatibility matrix của Apache Kafka
+### 7.1. Reading the Apache Kafka Compatibility Matrix
 
-Ma trận Kafka 4.4 mô tả các thay đổi lớn từ Kafka 4.0. Theo bảng client/broker forward compatibility của Kafka 4.0:
+The Kafka 4.4 matrix describes major changes starting from Kafka 4.0. According to Kafka 4.0's client/broker forward compatibility table:
 
-| Phiên bản client | Tương thích với Kafka 4.0 |
+| Client Version | Compatibility with Kafka 4.0 |
 |---|---|
-| 0.x, 1.x, 2.0 | Không tương thích |
-| 2.1 đến 2.8 | Tương thích một phần |
-| 3.x | Tương thích đầy đủ theo ma trận |
+| 0.x, 1.x, 2.0 | Incompatible |
+| 2.1 to 2.8 | Partially compatible |
+| 3.x | Fully compatible per matrix |
 
-Kafka 4.0 loại bỏ các protocol trước 0.10.x. Vì vậy, client rất cũ không thể tiếp tục kết nối chỉ bằng cách giữ broker ở KRaft.
+Kafka 4.0 removes protocols older than 0.10.x. Therefore, very old clients cannot continue connecting simply by keeping the broker on KRaft.
 
-Bảng trên là ma trận cụ thể cho broker Kafka 4.0, không nên tự động áp dụng cho mọi broker release về sau. Hãy mở trang compatibility của đúng phiên bản broker đích.
+The table above is specifically for Kafka 4.0 brokers and should not be automatically applied to all subsequent broker releases. Open the compatibility page for the exact target broker version.
 
-### 7.2. Client mới không có nghĩa mọi tính năng mới chạy được
+### 7.2. A Newer Client Does Not Mean Every New Feature Works
 
-Giả sử client hỗ trợ một API hoặc consumer group protocol mới nhưng broker chưa hỗ trợ, ứng dụng không thể sử dụng tính năng đó. Có thể client fallback sang protocol cũ hoặc broker trả lỗi không hỗ trợ request, tùy API và cấu hình.
+If a client supports a new API or consumer group protocol that the broker does not yet support, the application cannot use that feature. The client may fall back to an older protocol or the broker may return an unsupported request error, depending on the API and configuration.
 
-Một số config là client-side, một số do broker quản lý. Cần kiểm tra tài liệu config để xác định thành phần nào phải nâng cấp.
+Some configs are client-side while others are broker-managed. Check configuration documentation to determine which component needs upgrading.
 
-### 7.3. Broker upgrade và application upgrade là hai kế hoạch riêng
+### 7.3. Broker Upgrade and Application Upgrade Are Separate Plans
 
-Một kế hoạch nâng cấp có thể gồm:
+An upgrade plan may consist of:
 
-1. Nâng broker theo rolling upgrade plan của Apache Kafka.
-2. Xác nhận cluster ổn định và protocol/feature tương thích.
-3. Nâng kafka-clients của từng ứng dụng.
-4. Nâng Spring Kafka và Spring Boot nếu cần.
-5. Kiểm thử transaction, consumer group, serialization và error handling.
-6. Chuyển traffic dần và theo dõi.
+1. Upgrading brokers following Apache Kafka's rolling upgrade plan.
+2. Confirming cluster stability and protocol/feature compatibility.
+3. Upgrading kafka-clients in each application.
+4. Upgrading Spring Kafka and Spring Boot if needed.
+5. Testing transactions, consumer groups, serialization, and error handling.
+6. Shifting traffic gradually and monitoring.
 
-Không nhất thiết nâng tất cả cùng một lúc. Tuy nhiên, không được tự ý thay đổi client version nếu chưa xác định broker version và các feature đang dùng.
+Not everything has to be upgraded at once. However, never change the client version arbitrarily without identifying the broker version and the features in use.
 
-## 8. Java version là một phần của compatibility
+## 8. Java Version Is Part of Compatibility
 
-Một bộ thư viện có thể tương thích về API nhưng không chạy được nếu Java runtime quá cũ.
+A library set may be API-compatible yet fail to run if the Java runtime is too old.
 
-Spring Boot 4.2.0 yêu cầu tối thiểu Java 17 và Spring Framework 7.1.0 trở lên. Spring Kafka 4.x cũng gắn với thế hệ Spring Framework 7 và Java 17.
+Spring Boot 4.2.0 requires at least Java 17 and Spring Framework 7.1.0 or higher. Spring Kafka 4.x is also tied to the Spring Framework 7 generation and Java 17.
 
-Kafka 4.0 có yêu cầu Java riêng theo module:
+Kafka 4.0 has per-module Java requirements:
 
-| Module Kafka 4.0 | Java 11 | Java 17 | Java 23 |
+| Kafka 4.0 Module | Java 11 | Java 17 | Java 23 |
 |---|---:|---:|---:|
-| Client | Hỗ trợ | Hỗ trợ | Hỗ trợ |
-| Streams | Hỗ trợ | Hỗ trợ | Hỗ trợ |
-| Connect | Không hỗ trợ | Hỗ trợ | Hỗ trợ |
-| Server | Không hỗ trợ | Hỗ trợ | Hỗ trợ |
+| Client | Supported | Supported | Supported |
+| Streams | Supported | Supported | Supported |
+| Connect | Unsupported | Supported | Supported |
+| Server | Unsupported | Supported | Supported |
 
-Java 8 đã bị loại khỏi Kafka 4.0. Khi chạy Kafka client trong ứng dụng, hãy kiểm tra yêu cầu của client và Spring stack. Khi chạy broker hoặc Kafka Connect, hãy kiểm tra yêu cầu runtime riêng của server/module.
+Java 8 has been dropped from Kafka 4.0. When running the Kafka client in an application, check requirements for both the client and the Spring stack. When running the broker or Kafka Connect, check the server/module's separate runtime requirements.
 
-Lỗi UnsupportedClassVersionError thường cho thấy bytecode được build bằng JDK mới hơn runtime đang chạy. Đây không phải lỗi Kafka protocol.
+An UnsupportedClassVersionError usually indicates bytecode was built with a newer JDK than the runtime executing it. This is not a Kafka protocol error.
 
-## 9. Những thay đổi cần chú ý khi nâng Spring Kafka major version
+## 9. Changes to Watch When Upgrading Spring Kafka Major Versions
 
-Major version có thể loại bỏ API deprecated, nâng Kafka client và thay đổi test infrastructure. Trước khi nâng, hãy đọc Change History của nhánh đích.
+Major versions may remove deprecated APIs, upgrade the Kafka client, and alter test infrastructure. Before upgrading, read the Change History of the target branch.
 
 ### 9.1. Spring Kafka 3.0
 
-Một số thay đổi đáng chú ý:
+Notable changes include:
 
-- Kafka client yêu cầu từ 3.3.1.
-- Future từ KafkaTemplate và ReplyingKafkaTemplate chuyển sang CompletableFuture thay cho ListenableFuture.
-- Một số KafkaHeaders cũ đã deprecated ở 2.9 bị loại bỏ.
-- EOSMode.V1 không còn được hỗ trợ.
+- Kafka client requires 3.3.1 or newer.
+- Futures from KafkaTemplate and ReplyingKafkaTemplate switched to CompletableFuture instead of ListenableFuture.
+- Some older KafkaHeaders deprecated in 2.9 were removed.
+- EOSMode.V1 is no longer supported.
 
-Nếu code đang dùng ListenableFuture callback, cần chuyển sang CompletableFuture API phù hợp.
+If code uses ListenableFuture callbacks, migrate to the appropriate CompletableFuture API.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<SendResult<String, String>> future =
@@ -365,23 +365,23 @@ future.whenComplete((result, exception) -> {
 
 ### 9.2. Spring Kafka 4.0
 
-Spring Kafka 4.0 nâng Apache Kafka client lên 4.0.0 và có các thay đổi lớn:
+Spring Kafka 4.0 upgrades the Apache Kafka client to 4.0.0 and introduces major changes:
 
-- Loại bỏ chức năng dựa trên ZooKeeper; test broker embedded chỉ còn KRaft.
-- EmbeddedKafkaZKBroker bị loại bỏ và dùng EmbeddedKafkaKraftBroker.
-- EmbeddedKafkaRule của JUnit 4 bị loại bỏ.
-- Các thuộc tính ZooKeeper trong @EmbeddedKafka bị loại bỏ.
-- Constructor ConsumerRecords yêu cầu thêm Map parameter; code tự tạo ConsumerRecords cần cập nhật.
-- Overload deprecated sendOffsetsToTransaction nhận String consumerGroupId bị loại bỏ.
-- Spring Kafka loại bỏ dependency Spring Retry để dùng retry support của Spring Framework 7.
-- Annotation @Backoff đổi thành @BackOff; thuộc tính backoff trong @RetryableTopic đổi thành backOff.
-- Các lớp Jackson 2 có counterpart Jackson 3; lớp Jackson 2 tiếp tục hoạt động nhưng đã deprecated.
-- Kafka 4.0 loại bỏ các protocol cũ trước 0.10.x.
+- Removes ZooKeeper-based functionality; embedded test brokers only support KRaft.
+- EmbeddedKafkaZKBroker is removed; use EmbeddedKafkaKraftBroker instead.
+- JUnit 4's EmbeddedKafkaRule is removed.
+- ZooKeeper attributes in @EmbeddedKafka are removed.
+- The ConsumerRecords constructor requires an additional Map parameter; code instantiating ConsumerRecords directly must be updated.
+- Deprecated sendOffsetsToTransaction overloads taking String consumerGroupId are removed.
+- Spring Kafka drops the Spring Retry dependency to use Spring Framework 7's retry support.
+- The @Backoff annotation changes to @BackOff; the backoff attribute in @RetryableTopic changes to backOff.
+- Jackson 2 classes have Jackson 3 counterparts; Jackson 2 classes continue to work but are deprecated.
+- Kafka 4.0 removes legacy protocols prior to 0.10.x.
 
-Ví dụ thay đổi annotation retry:
+Example retry annotation change:
 
 ~~~java
-// Cách dùng trước major 4
+// Usage prior to major version 4
 @RetryableTopic(
     backoff = @Backoff(
         delay = 2_000,
@@ -390,7 +390,7 @@ Ví dụ thay đổi annotation retry:
     )
 )
 
-// Cách dùng ở Spring Kafka 4
+// Usage in Spring Kafka 4
 @RetryableTopic(
     backOff = @BackOff(
         delay = 2_000,
@@ -400,13 +400,13 @@ Ví dụ thay đổi annotation retry:
 )
 ~~~
 
-Không chỉ sửa tên annotation. Cần rà soát import, Spring Retry dependency, các class retry custom và test của listener error handler.
+Do not just rename the annotation. Review imports, the Spring Retry dependency, custom retry classes, and listener error handler tests.
 
 ### 9.3. Spring Kafka 4.1
 
-Một thay đổi tiện ích là @KafkaListener hỗ trợ thuộc tính ackMode, cho phép một listener ghi đè AckMode mặc định của container factory.
+A convenient change is that @KafkaListener supports the ackMode attribute, allowing a single listener to override the container factory's default AckMode.
 
-Ví dụ:
+Example:
 
 ~~~java
 @KafkaListener(
@@ -423,58 +423,58 @@ public void listen(
 }
 ~~~
 
-Khi nâng từ 4.0 lên 4.1, đọc Change History để xem các thay đổi của share consumer acknowledgment và retry topic configuration nếu ứng dụng dùng những tính năng đó.
+When upgrading from 4.0 to 4.1, read Change History for updates to share consumer acknowledgments and retry topic configuration if the application uses those features.
 
 ### 9.4. Spring Kafka 4.2
 
-Spring Kafka 4.2 bổ sung và điều chỉnh các tính năng như:
+Spring Kafka 4.2 adds and adjusts features such as:
 
-- Hỗ trợ share consumer acknowledgment modes.
+- Support for share consumer acknowledgment modes.
 - Share consumer async commits.
-- Share consumer error handling và lifecycle events.
-- Hỗ trợ Kafka Streams native DLQ.
-- Cấu hình group protocol cho Kafka Streams.
-- Thay đổi default sameIntervalTopicReuseStrategy trong RetryTopicConfigurationBuilder sang SINGLE_TOPIC.
+- Share consumer error handling and lifecycle events.
+- Support for Kafka Streams native DLQ.
+- Group protocol configuration for Kafka Streams.
+- Changed default sameIntervalTopicReuseStrategy in RetryTopicConfigurationBuilder to SINGLE_TOPIC.
 
-Nếu ứng dụng dùng share consumer hoặc Kafka Streams DLQ, hãy kiểm tra behavior mới trong Change History trước khi rollout.
+If the application uses share consumers or Kafka Streams DLQ, verify the new behavior in Change History before rollout.
 
-## 10. Kiểm tra dependency thực tế mà ứng dụng đang chạy
+## 10. Checking the Actual Dependencies Running in the Application
 
-Không dựa riêng vào version khai báo trong file build. Dependency mediation có thể chọn một version khác vì BOM, transitive dependency hoặc plugin.
+Do not rely solely on the versions declared in build files. Dependency mediation may pick another version due to BOMs, transitive dependencies, or plugins.
 
-### 10.1. Maven dependency tree
+### 10.1. Maven Dependency Tree
 
-Dùng:
+Run:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Lọc các artifact liên quan:
+Filter relevant artifacts:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.kafka:*,org.apache.kafka:*
 ~~~
 
-Kết quả cần kiểm tra:
+Verify in the output:
 
-- Chỉ có một version Spring Kafka được resolve.
-- spring-kafka-test cùng version với spring-kafka.
-- kafka-clients đúng version được BOM hoặc compatibility matrix yêu cầu.
-- kafka-streams và kafka-streams-test-utils cùng release line.
-- Không có dependency khác kéo một Kafka client cũ vào runtime.
+- Only a single Spring Kafka version is resolved.
+- spring-kafka-test has the same version as spring-kafka.
+- kafka-clients matches the version required by the BOM or compatibility matrix.
+- kafka-streams and kafka-streams-test-utils share the same release line.
+- No other dependency pulls an older Kafka client onto the runtime classpath.
 
-Có thể dùng mvn help:effective-pom để xem dependency management sau khi parent/BOM được áp dụng.
+You can use mvn help:effective-pom to inspect dependency management after parent/BOM inheritance is applied.
 
-### 10.2. Gradle dependency insight
+### 10.2. Gradle Dependency Insight
 
-Dùng:
+Run:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Kiểm tra một artifact cụ thể:
+Inspect a specific artifact:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -482,7 +482,7 @@ Kiểm tra một artifact cụ thể:
   --configuration runtimeClasspath
 ~~~
 
-Kiểm tra Spring Kafka:
+Inspect Spring Kafka:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -490,11 +490,11 @@ Kiểm tra Spring Kafka:
   --configuration runtimeClasspath
 ~~~
 
-Gradle hiển thị version được chọn và lý do chọn version đó. Nếu thấy selected by rule, by conflict resolution hoặc constraint từ platform, hãy xác định nguồn quyết định trước khi override.
+Gradle displays the chosen version and the reason it was selected. If you see selected by rule, by conflict resolution, or constraint from platform, identify the deciding source before overriding.
 
-### 10.3. Kiểm tra runtime
+### 10.3. Runtime Inspection
 
-Có thể log package implementation version khi ứng dụng khởi động:
+You can log package implementation versions on application startup:
 
 ~~~java
 log.info(
@@ -512,161 +512,161 @@ log.info(
 );
 ~~~
 
-Manifest implementation version có thể rỗng tùy cách đóng gói. Dependency tree của build artifact vẫn là nguồn kiểm tra quan trọng hơn.
+Manifest implementation versions may be empty depending on packaging. The build artifact's dependency tree remains the more reliable check.
 
-## 11. Phân biệt lỗi dependency với lỗi broker
+## 11. Distinguishing Dependency Errors from Broker Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| NoSuchMethodError | Runtime load version class khác với version compile | dependency tree, duplicate JAR, classpath |
-| NoClassDefFoundError | Thiếu module hoặc class đã bị loại bỏ | dependency tree, migration guide |
-| UnsupportedClassVersionError | Java runtime thấp hơn bytecode | java -version, Maven/Gradle toolchain |
-| UnsupportedVersionException | Broker không hỗ trợ Kafka API request | Broker version, client/broker compatibility |
-| ConfigException | Config không tồn tại hoặc không hợp lệ với client version | Client config docs và tên config |
-| Consumer không dùng được group protocol mới | Client/broker chưa hỗ trợ hoặc chưa bật protocol | Kafka version, group.protocol, broker configs |
-| Embedded Kafka test lỗi ZooKeeper class | Test code còn dùng ZooKeeper-based API sau khi nâng Kafka 4 | @EmbeddedKafka, broker class, test dependencies |
-| ClassCastException giữa Kafka classes | Nhiều classloader hoặc nhiều version artifact | Dependency tree và packaged JAR |
-| Spring Retry class missing | Spring Kafka 4.x đã chuyển retry infrastructure | Import, dependency và @BackOff migration |
-| Serialization test khác production | Test broker/client hoặc serializer version lệch | spring-kafka-test, kafka-clients, schema/serde |
+| NoSuchMethodError | Runtime loaded a different class version than compiled against | dependency tree, duplicate JARs, classpath |
+| NoClassDefFoundError | Missing module or removed class | dependency tree, migration guide |
+| UnsupportedClassVersionError | Java runtime is older than bytecode | java -version, Maven/Gradle toolchain |
+| UnsupportedVersionException | Broker does not support the Kafka API request | Broker version, client/broker compatibility |
+| ConfigException | Config does not exist or is invalid for the client version | Client config docs and config names |
+| Consumer cannot use new group protocol | Client/broker lacks support or protocol not enabled | Kafka version, group.protocol, broker configs |
+| Embedded Kafka test fails with ZooKeeper class error | Test code still uses ZooKeeper-based APIs after Kafka 4 upgrade | @EmbeddedKafka, broker classes, test dependencies |
+| ClassCastException between Kafka classes | Multiple classloaders or multiple artifact versions | Dependency tree and packaged JAR |
+| Spring Retry class missing | Spring Kafka 4.x moved retry infrastructure | Imports, dependencies, and @BackOff migration |
+| Serialization test differs from production | Mismatched test broker/client or serializer versions | spring-kafka-test, kafka-clients, schema/serde |
 
-Đừng sửa lỗi UnsupportedVersionException bằng cách thêm dependency Spring. Đây thường là vấn đề protocol/API giữa client và broker. Tương tự, không nâng broker để chữa một NoSuchMethodError do classpath ứng dụng.
+Do not fix an UnsupportedVersionException by adding Spring dependencies. That is usually a protocol/API issue between client and broker. Similarly, do not upgrade the broker to cure a NoSuchMethodError caused by the application classpath.
 
-## 12. Kiểm thử bộ phiên bản trước khi triển khai
+## 12. Testing the Version Set Before Deployment
 
-Một bộ dependency resolve thành công chưa chứng minh ứng dụng hoạt động đúng. Cần kiểm thử cả API, protocol và behavior.
+A dependency set that resolves cleanly does not prove the application behaves properly. You must test APIs, protocols, and runtime behavior.
 
-### 12.1. Unit test
+### 12.1. Unit Tests
 
-Kiểm thử:
+Test:
 
-- Producer callback và xử lý exception.
+- Producer callbacks and exception handling.
 - Consumer listener logic.
-- Serializer/deserializer.
+- Serializers/deserializers.
 - Header mapping.
-- Error handler, retry và DLT routing.
-- Transaction boundary và acknowledgment.
-- Các class custom implement Kafka interface.
+- Error handler, retry, and DLT routing.
+- Transaction boundaries and acknowledgments.
+- Custom classes implementing Kafka interfaces.
 
-### 12.2. Embedded Kafka test
+### 12.2. Embedded Kafka Tests
 
-spring-kafka-test cung cấp embedded Kafka để kiểm thử integration. Dùng nó để kiểm tra:
+spring-kafka-test provides embedded Kafka for integration testing. Use it to verify:
 
-- Producer gửi record.
-- Consumer nhận record.
-- Offset và acknowledgment.
+- Producer sending records.
+- Consumer receiving records.
+- Offsets and acknowledgments.
 - Topic/partition setup.
-- Listener container.
-- Error handler và DLT.
+- Listener containers.
+- Error handlers and DLT.
 - Serialization/deserialization.
 
-Từ Spring Kafka 4.0, embedded Kafka chỉ dùng KRaft. Nếu test code còn phụ thuộc ZooKeeper broker hoặc JUnit 4 EmbeddedKafkaRule, cần migration.
+Starting with Spring Kafka 4.0, embedded Kafka only uses KRaft. If test code still depends on ZooKeeper brokers or JUnit 4 EmbeddedKafkaRule, migration is required.
 
-Embedded Kafka hữu ích nhưng không thay thế kiểm thử với broker thật. Nó không đại diện đầy đủ cho security, ACL, replication, broker rolling upgrade, network partition và tải production.
+Embedded Kafka is useful but does not replace testing against a real broker. It does not fully represent security, ACLs, replication, broker rolling upgrades, network partitions, or production load.
 
-### 12.3. Integration test với broker mục tiêu
+### 12.3. Integration Testing with the Target Broker
 
-Dùng broker đúng version dự kiến production hoặc một cluster staging tương thích. Kiểm tra:
+Use a broker matching the expected production version or a compatible staging cluster. Verify:
 
-- Authentication và TLS/SASL.
-- Topic metadata và ACL.
-- Producer acks, retries và idempotence.
-- Consumer group rebalance.
-- Transaction và read_committed.
+- Authentication and TLS/SASL.
+- Topic metadata and ACLs.
+- Producer acks, retries, and idempotence.
+- Consumer group rebalances.
+- Transactions and read_committed.
 - KRaft metadata behavior.
-- Kafka Streams nếu có.
-- Retry/DLT và shutdown/restart.
+- Kafka Streams if applicable.
+- Retry/DLT and shutdown/restart.
 
-Nếu ứng dụng cần client mới nhưng production broker cũ, integration test phải dùng chính broker cũ để phát hiện API chưa hỗ trợ.
+If the application requires a newer client while production still runs an older broker, integration tests must run against that older broker to catch unsupported APIs.
 
-## 13. Quy trình nâng cấp Spring Kafka có kiểm soát
+## 13. Controlled Spring Kafka Upgrade Process
 
-Một quy trình thực tế:
+A practical workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê Java, Boot, Framework, Spring Kafka, client và broker"] --> B["Đọc compatibility matrix và release notes"]
-    B --> C["Chọn bộ phiên bản mục tiêu"]
-    C --> D["Cập nhật BOM hoặc dependency management"]
-    D --> E["Kiểm tra dependency tree"]
-    E --> F{"Có dependency lệch hoặc duplicate?"}
-    F -->|Có| G["Sửa constraint/exclusion/override"]
+    A["Inventory Java, Boot, Framework, Spring Kafka, client, and broker"] --> B["Read compatibility matrix and release notes"]
+    B --> C["Choose target version set"]
+    C --> D["Update BOM or dependency management"]
+    D --> E["Inspect dependency tree"]
+    E --> F{"Any version drift or duplicates?"}
+    F -->|Yes| G["Fix constraints/exclusions/overrides"]
     G --> E
-    F -->|Không| H["Compile và unit test"]
-    H --> I["Embedded Kafka và integration test"]
-    I --> J{"Test pass?"}
-    J -->|Không| K["Sửa migration/API/config"]
+    F -->|No| H["Compile and run unit tests"]
+    H --> I["Embedded Kafka and integration tests"]
+    I --> J{"Tests pass?"}
+    J -->|No| K["Fix migration/API/config issues"]
     K --> H
-    J -->|Có| L["Deploy staging và test broker mục tiêu"]
-    L --> M["Canary production"]
-    M --> N["Theo dõi error, lag, rebalance và transaction"]
-    N --> O["Mở rộng rollout hoặc rollback"]
+    J -->|Yes| L["Deploy to staging and test target broker"]
+    L --> M["Production canary"]
+    M --> N["Monitor errors, lag, rebalances, and transactions"]
+    N --> O["Expand rollout or roll back"]
 ~~~
 
-### 13.1. Kiểm kê trước nâng cấp
+### 13.1. Pre-Upgrade Inventory
 
-Ghi lại:
+Record:
 
-- JDK build và runtime.
+- Build and runtime JDK.
 - Spring Boot version.
 - Spring Framework version.
 - Spring Kafka version.
 - kafka-clients version.
 - kafka-streams version.
 - spring-kafka-test version.
-- Kafka broker version và mode KRaft/ZooKeeper.
-- Serializer, schema registry, security và connector phụ thuộc.
+- Kafka broker version and KRaft/ZooKeeper mode.
+- Serializers, schema registry, security, and dependent connectors.
 
-### 13.2. Đọc release notes và migration guide
+### 13.2. Reading Release Notes and Migration Guides
 
-Tìm các mục:
+Look for items covering:
 
 - Minimum Java version.
 - Spring Framework requirement.
-- Kafka client version change.
-- Deprecated API bị loại bỏ.
-- Config đổi tên hoặc đổi default.
+- Kafka client version changes.
+- Removed deprecated APIs.
+- Renamed configs or changed defaults.
 - Embedded Kafka test changes.
-- Transaction và consumer group protocol changes.
+- Transaction and consumer group protocol changes.
 - Jackson/serialization changes.
-- Spring Retry hoặc error handling changes.
+- Spring Retry or error handling changes.
 
-### 13.3. Nâng dependency có chủ đích
+### 13.3. Upgrading Dependencies Deliberately
 
-Nếu dùng Spring Boot, ưu tiên nâng Boot BOM trong một nhánh thay đổi riêng. Chỉ override Spring Kafka hoặc kafka-clients khi có lý do đã xác minh.
+If using Spring Boot, prefer upgrading the Boot BOM on a dedicated change branch. Only override Spring Kafka or kafka-clients when there is a verified reason.
 
-Nếu không dùng Boot, dùng compatibility requirement của Spring Kafka và dependency management của dự án để khóa version.
+If not using Boot, follow Spring Kafka's compatibility requirements and the project's dependency management to lock versions.
 
-### 13.4. Kiểm thử và rollout
+### 13.4. Testing and Rollout
 
-- Compile toàn bộ module.
-- Chạy unit và integration test.
-- Chạy test với broker mục tiêu.
-- Kiểm thử consumer restart và rebalance.
-- Kiểm thử transaction abort/commit.
-- Kiểm thử DLT và retry.
-- Canary một instance hoặc một nhóm consumer.
-- Theo dõi producer error, consumer lag, rebalance và exception.
-- Chỉ mở rộng rollout khi các chỉ số ổn định.
+- Compile all modules.
+- Run unit and integration tests.
+- Run tests against the target broker.
+- Test consumer restarts and rebalances.
+- Test transaction abort/commit.
+- Test DLT and retries.
+- Canary a single instance or consumer group.
+- Monitor producer errors, consumer lag, rebalances, and exceptions.
+- Expand rollout only when metrics are stable.
 
-Rollback ứng dụng không luôn đồng nghĩa rollback broker. Nếu broker đã nâng cấp, ứng dụng cũ phải còn tương thích với broker mới theo ma trận. Lập kế hoạch rollback riêng cho ứng dụng và cluster.
+Rolling back the application does not always mean rolling back the broker. If the broker was upgraded, the older application must remain compatible with the newer broker according to the matrix. Plan rollbacks separately for the application and the cluster.
 
-## 14. Lab: kiểm tra và khóa phiên bản trong một ứng dụng
+## 14. Lab: Inspecting and Locking Versions in an Application
 
-Mục tiêu: tạo một Spring Boot project, xác nhận dependency được quản lý và kiểm tra ứng dụng kết nối broker.
+Objective: create a Spring Boot project, confirm dependencies are managed, and verify the application connects to the broker.
 
-### Bước 1: Khai báo dependency
+### Step 1: Declare Dependencies
 
-Dùng Spring Boot parent/BOM và starter Kafka, không gắn version riêng cho Kafka client.
+Use the Spring Boot parent/BOM and Kafka starter without specifying separate Kafka client versions.
 
-### Bước 2: Resolve dependency graph
+### Step 2: Resolve the Dependency Graph
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.kafka:*,org.apache.kafka:*
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -674,75 +674,75 @@ Với Gradle:
   --configuration runtimeClasspath
 ~~~
 
-Ghi lại version được resolve của Spring Kafka và kafka-clients.
+Record the resolved versions of Spring Kafka and kafka-clients.
 
-### Bước 3: Kiểm tra JDK
+### Step 3: Verify JDK
 
 ~~~bash
 java -version
 ~~~
 
-Xác nhận runtime đáp ứng minimum Java của Boot và Spring Kafka đang chọn.
+Confirm the runtime satisfies the minimum Java requirement of the selected Boot and Spring Kafka versions.
 
-### Bước 4: Chạy ứng dụng với broker mục tiêu
+### Step 4: Run the Application Against the Target Broker
 
-Cấu hình bootstrap servers, security và topic. Khởi động producer/consumer đơn giản, gửi một record và xác nhận consumer nhận được.
+Configure bootstrap servers, security, and topics. Start a simple producer/consumer, send a record, and confirm the consumer receives it.
 
-### Bước 5: Chạy integration test
+### Step 5: Run Integration Tests
 
-Dùng spring-kafka-test đúng version với Spring Kafka. Nếu dùng Spring Kafka 4.x, kiểm tra test infrastructure đang chạy KRaft và không còn import ZooKeeper-based test classes.
+Use spring-kafka-test matching the Spring Kafka version. If using Spring Kafka 4.x, check that test infrastructure runs KRaft and no longer imports ZooKeeper-based test classes.
 
-### Bước 6: Thử thay đổi Kafka client có kiểm soát
+### Step 6: Test a Controlled Kafka Client Override
 
-Trong một branch thử nghiệm, override kafka.version bằng phiên bản đã được kiểm tra trong compatibility matrix. Resolve lại dependency tree, compile và chạy test. So sánh kết quả với bộ version do Boot BOM quản lý.
+On an experimental branch, override kafka.version with a version verified in the compatibility matrix. Re-resolve the dependency tree, compile, and run tests. Compare the result with the version set managed by the Boot BOM.
 
-### Bước 7: Ghi lại bộ phiên bản
+### Step 7: Document the Version Set
 
-Lưu lại trong tài liệu vận hành hoặc build metadata:
+Record in operational documentation or build metadata:
 
 - Java version.
 - Spring Boot/Spring Framework.
 - Spring Kafka.
 - kafka-clients/kafka-streams.
-- Broker target.
-- Ngày kiểm tra compatibility.
-- Link release notes và test result.
+- Target broker.
+- Compatibility verification date.
+- Links to release notes and test results.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng Spring Kafka version phải bằng Kafka broker version | Nâng cấp không cần thiết hoặc ghép version sai | Tách Spring library, client và broker |
-| Override kafka-clients lên bản mới nhất | Có thể vượt yêu cầu/support của Spring Kafka hoặc broker | Đọc compatibility và release notes |
-| Chỉ nhìn version trong build.gradle/pom.xml | Không thấy version thực tế được resolve | Chạy dependency tree/insight |
-| Trộn spring-kafka-test khác version | Test behavior lệch runtime hoặc lỗi class | Đồng bộ test artifact với Spring Kafka |
-| Dùng Kafka Streams version khác Kafka client | API/runtime mismatch | Dùng cùng release line theo BOM |
-| Dùng embedded ZooKeeper test sau Spring Kafka 4.0 | Class và test API đã bị loại bỏ | Chuyển sang KRaft embedded broker |
-| Nâng Spring Kafka 4 nhưng giữ Spring Framework cũ | Thiếu API framework và lỗi khởi tạo | Nâng theo bộ tương thích |
-| Không kiểm tra Java runtime | UnsupportedClassVersionError | Đồng bộ JDK build và runtime |
-| Chỉ test với embedded broker | Bỏ sót security/replication/protocol mismatch | Test với broker mục tiêu |
-| Nâng broker và client cùng lúc không có rollback plan | Khó xác định nguồn lỗi | Tách kế hoạch nâng broker và ứng dụng |
+| Assuming Spring Kafka version must equal Kafka broker version | Unnecessary upgrades or mismatched versions | Separate Spring library, client, and broker |
+| Overriding kafka-clients to the latest release | May exceed Spring Kafka or broker support/requirements | Read compatibility notes and release notes |
+| Looking only at versions in build.gradle/pom.xml | Misses the actual resolved version | Run dependency tree/insight |
+| Mixing a different version of spring-kafka-test | Test behavior diverges from runtime or class errors occur | Align test artifact with Spring Kafka |
+| Using a Kafka Streams version different from Kafka client | API/runtime mismatch | Use the same release line via the BOM |
+| Using embedded ZooKeeper tests after Spring Kafka 4.0 | Classes and test APIs have been removed | Switch to KRaft embedded broker |
+| Upgrading to Spring Kafka 4 while keeping old Spring Framework | Missing framework APIs and startup failures | Upgrade as a compatible set |
+| Skipping Java runtime verification | UnsupportedClassVersionError | Align build and runtime JDKs |
+| Testing only with embedded broker | Misses security/replication/protocol mismatches | Test against the target broker |
+| Upgrading broker and client simultaneously with no rollback plan | Hard to isolate root cause of failures | Separate broker and application upgrade plans |
 
-## 16. Checklist trước production
+## 16. Pre-Production Checklist
 
-- [ ] Đã ghi nhận JDK build/runtime.
-- [ ] Đã xác định Spring Boot và Spring Framework version.
-- [ ] Đã xác định Spring Kafka version.
-- [ ] Đã kiểm tra kafka-clients và kafka-streams thực tế.
-- [ ] spring-kafka-test cùng version với Spring Kafka.
-- [ ] Đã đọc compatibility matrix của Spring Kafka.
-- [ ] Đã đọc client/broker compatibility của Apache Kafka mục tiêu.
-- [ ] Đã kiểm tra KRaft/ZooKeeper requirements.
-- [ ] Không có nhiều version Kafka client trong runtime classpath.
-- [ ] Đã kiểm tra Maven effective POM hoặc Gradle dependency insight.
-- [ ] Đã đọc migration guide khi nâng major version.
-- [ ] Đã kiểm thử producer, consumer, transaction và error handler.
-- [ ] Đã kiểm thử Embedded Kafka với đúng version test artifact.
-- [ ] Đã kiểm thử với broker mục tiêu và security thật.
-- [ ] Có kế hoạch canary, monitoring và rollback riêng cho app/broker.
-- [ ] Đã ghi lại bộ phiên bản và ngày xác minh.
+- [ ] Build/runtime JDK recorded.
+- [ ] Spring Boot and Spring Framework versions identified.
+- [ ] Spring Kafka version identified.
+- [ ] Actual kafka-clients and kafka-streams versions checked.
+- [ ] spring-kafka-test matches Spring Kafka version.
+- [ ] Spring Kafka compatibility matrix reviewed.
+- [ ] Target Apache Kafka client/broker compatibility reviewed.
+- [ ] KRaft/ZooKeeper requirements checked.
+- [ ] No duplicate Kafka client versions on the runtime classpath.
+- [ ] Maven effective POM or Gradle dependency insight inspected.
+- [ ] Migration guide reviewed when upgrading major versions.
+- [ ] Producer, consumer, transaction, and error handler tested.
+- [ ] Embedded Kafka tested with the matching test artifact version.
+- [ ] Tested against the target broker with real security.
+- [ ] Canary, monitoring, and separate rollback plans exist for app/broker.
+- [ ] Version set and verification date documented.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Spring Kafka – Quick Tour and Compatibility](https://docs.spring.io/spring-kafka/reference/quick-tour.html)
 - [Spring Kafka – Override Spring Boot Dependencies](https://docs.spring.io/spring-kafka/reference/appendix/override-boot-dependencies.html)
@@ -752,4 +752,4 @@ Lưu lại trong tài liệu vận hành hoặc build metadata:
 - [Apache Kafka 4.4 – Compatibility](https://kafka.apache.org/44/getting-started/compatibility/)
 - [Apache Kafka 4.4 – Upgrade Guide](https://kafka.apache.org/44/getting-started/upgrade/)
 
-Quản lý phiên bản Spring Kafka là quản lý một bộ tương thích gồm Java, Spring Boot, Spring Framework, Spring Kafka, Kafka client và broker. Hãy để BOM quản lý dependency khi có thể, kiểm tra version thực tế được resolve và đọc migration guide trước mỗi lần nâng major. Chỉ sau khi test với broker mục tiêu và xác nhận behavior ổn định mới triển khai bộ phiên bản mới vào production.
+Managing Spring Kafka versions means managing a compatible stack comprising Java, Spring Boot, Spring Framework, Spring Kafka, the Kafka client, and the broker. Let the BOM manage dependencies whenever possible, verify the actual resolved versions, and read migration guides before every major upgrade. Only deploy the new version set to production after testing against the target broker and confirming stable behavior.

@@ -1,36 +1,36 @@
-# Sử dụng `@MapsId` cho khóa chia sẻ hoặc khóa có thành phần liên kết
+# Using `@MapsId` for Shared Keys or Keys with Linked Components
 
-Trong JPA, một entity được nhận diện bởi khóa chính (`@Id` hoặc `@EmbeddedId`). Thông thường khóa chính của mỗi entity được cấp độc lập, ví dụ bằng `@GeneratedValue`. Nhưng có những mô hình dữ liệu mà **định danh của entity phụ thuộc vào định danh của entity khác**:
+In JPA, an entity is identified by its primary key (`@Id` or `@EmbeddedId`). Usually each entity's primary key is assigned independently, such as with `@GeneratedValue`. However, some data models require **an entity's identifier to depend on the identifier of another entity**:
 
-- Hồ sơ `AccountProfile` có khóa chính **chính là** khóa của `Account` tương ứng: quan hệ một-một với **shared primary key**.
-- Dòng đơn hàng `OrderLine` có khóa ghép **(order_id, line_no)**. Phần `order_id` đồng thời là khóa ngoại trỏ đến `PurchaseOrder`: đây là **khóa ghép có thành phần liên kết**.
-- Bản ghi đăng ký `Enrollment` có khóa ghép **(student_id, course_id)**; mỗi thành phần lấy từ một association `@ManyToOne`.
+- An `AccountProfile` has a primary key **identical to** the corresponding `Account`'s key: a one-to-one relationship with a **shared primary key**.
+- An `OrderLine` has a composite key **(order_id, line_no)**. The `order_id` portion is simultaneously a foreign key pointing to `PurchaseOrder`: this is a **composite key with a linked component**.
+- An `Enrollment` record has a composite key **(student_id, course_id)**; each component comes from a `@ManyToOne` association.
 
-Nếu chỉ khai báo các cột khóa và association một cách độc lập, lập trình viên dễ phải **tự đồng bộ hai biểu diễn của cùng một giá trị**: `orderLine.id.orderId` và `orderLine.order.id`, hoặc `profile.id` và `profile.account.id`. Annotation **`@MapsId`** được JPA cung cấp để diễn đạt trực tiếp quan hệ đó.
+If you merely declare the key columns and associations independently, developers easily end up having to **manually synchronize two representations of the same value**: `orderLine.id.orderId` and `orderLine.order.id`, or `profile.id` and `profile.account.id`. JPA provides the **`@MapsId`** annotation to express this relationship directly.
 
-**`@MapsId` cho provider biết rằng một association `@ManyToOne` hoặc `@OneToOne` cung cấp giá trị định danh cho toàn bộ khóa chính hoặc một thuộc tính thuộc khóa chính của entity phụ thuộc.** Khi cấu hình đúng, quan hệ thực thể và định danh của entity phụ thuộc được ánh xạ nhất quán trên cùng cột khóa ngoại/khóa chính.
+**`@MapsId` tells the provider that a `@ManyToOne` or `@OneToOne` association supplies the identifier value for the entire primary key or one attribute within the dependent entity's primary key.** When configured properly, the entity relationship and the dependent entity's identifier are mapped consistently over the same foreign key/primary key column.
 
-Bài học nằm trong chủ đề **khóa ghép**, nhưng trước tiên cần hiểu mô hình khóa chia sẻ đơn giản, vì đó là trường hợp `@MapsId` không có tham số `value`. Sau đó ta mở rộng sang `@EmbeddedId` với một hoặc nhiều thành phần liên kết.
+This lesson belongs to the **composite keys** topic, though we first examine the simpler shared-key model because that is the case where `@MapsId` takes no `value` argument. We then extend to `@EmbeddedId` with one or multiple linked components.
 
-## 1. Khái niệm derived identity (định danh dẫn xuất)
+## 1. The Concept of Derived Identity
 
-Một entity được gọi là có **derived identity** khi định danh của nó phụ thuộc vào một quan hệ với entity khác (entity cha, principal hoặc owner về mặt định danh).
+An entity is said to have **derived identity** when its identifier depends on a relationship with another entity (its parent, principal, or identity owner).
 
-Hai dạng thường gặp:
+Three common forms:
 
-| Dạng định danh | Entity phụ thuộc | Nguồn giá trị định danh | `@MapsId` |
+| Identity Form | Dependent Entity | Source of Identifier Value | `@MapsId` |
 |---|---|---|---|
-| **Khóa chính chia sẻ** | `AccountProfile` | Toàn bộ ID lấy từ `Account.id` | `@MapsId`, không có tên thuộc tính |
-| **Một thành phần của khóa ghép** | `OrderLine` | `OrderLineId.orderId` lấy từ `PurchaseOrder.id` | `@MapsId("orderId")` |
-| **Nhiều thành phần liên kết** | `Enrollment` | `studentId` từ `Student.id`, `courseId` từ `Course.id` | Hai `@MapsId("...")` trên hai association |
+| **Shared primary key** | `AccountProfile` | Entire ID comes from `Account.id` | `@MapsId`, without an attribute name |
+| **One component of a composite key** | `OrderLine` | `OrderLineId.orderId` comes from `PurchaseOrder.id` | `@MapsId("orderId")` |
+| **Multiple linked components** | `Enrollment` | `studentId` from `Student.id`, `courseId` from `Course.id` | Two `@MapsId("...")` on the two associations |
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **Primary key:** cột hoặc tập cột xác định duy nhất một hàng trong bảng.
-2. **Foreign key:** cột hoặc tập cột tham chiếu khóa của bảng khác, được database kiểm tra nếu có constraint.
-3. **Derived identity:** ở phía entity phụ thuộc, một phần hoặc toàn bộ primary key đồng thời được lấy từ association; các cột tương ứng thường **vừa là PK vừa là FK**.
+1. **Primary key:** a column or set of columns uniquely identifying a row in a table.
+2. **Foreign key:** a column or set of columns referencing a key in another table, checked by the database when constrained.
+3. **Derived identity:** on the dependent entity, part or all of the primary key is simultaneously sourced from an association; the corresponding columns are typically **both PK and FK**.
 
-Ví dụ:
+Example:
 
 ```text
 accounts                         account_profiles
@@ -40,70 +40,70 @@ accounts                         account_profiles
 | 21       | <--- PK/FK --------- | 21       | vi          |
 +----------+                     +----------+-------------+
 
-account_profiles.id đồng thời là:
-  - Primary key của account_profiles
-  - Foreign key đến accounts.id
+account_profiles.id is simultaneously:
+  - Primary key of account_profiles
+  - Foreign key to accounts.id
 ```
 
-Ở ví dụ này, `AccountProfile` **không cần một sequence/identity generator riêng**. Giá trị khóa chính của profile được dẫn xuất từ account liên kết.
+In this example, `AccountProfile` **does not need its own sequence/identity generator**. The profile's primary key value is derived from the linked account.
 
-## 2. `@MapsId` có ý nghĩa gì trong JPA?
+## 2. What Does `@MapsId` Mean in JPA?
 
-Annotation nằm trong gói `jakarta.persistence`:
+The annotation lives in the `jakarta.persistence` package:
 
 ```java
 import jakarta.persistence.MapsId;
 ```
 
-Nó dùng trên **field hoặc getter biểu diễn relationship** thuộc entity phụ thuộc, thông thường đi kèm `@OneToOne` hoặc `@ManyToOne`.
+It is placed on the **relationship field or getter** on the dependent entity, typically paired with `@OneToOne` or `@ManyToOne`.
 
-Có hai cú pháp cơ bản:
+There are two basic forms:
 
 ```java
-// Association cung cấp toàn bộ khóa đơn/khóa được dùng cho entity phụ thuộc.
+// The association supplies the entire single/dependent key for the dependent entity.
 @OneToOne
 @MapsId
 private Account account;
 ```
 
 ```java
-// Association cung cấp một thành phần trong @EmbeddedId.
+// The association supplies one component inside @EmbeddedId.
 @ManyToOne
 @MapsId("orderId")
 private PurchaseOrder order;
 ```
 
-**`value` trong `@MapsId("orderId")` là tên thuộc tính Java trong lớp khóa ghép**, không phải tên cột SQL và cũng không phải tên bảng.
+**`value` in `@MapsId("orderId")` is the Java property name inside the composite key class**, not the SQL column name and not the table name.
 
-Khi association gắn với trường khóa đơn có cùng kiểu ID, có thể bỏ `value`. Khi khóa ghép có một thành phần tương ứng với entity cha, khai báo rõ tên thành phần đó để provider biết lấy ID của quan hệ đặt vào đâu.
+When an association maps to a single key field with a matching ID type, omit `value`. When a composite key has a component corresponding to the parent entity, explicitly specify that component's name so the provider knows where to place the association's ID.
 
-### `@MapsId` làm gì và không làm gì?
+### What Does `@MapsId` Do and Not Do?
 
-| Việc cần làm | `@MapsId` có đảm nhiệm không? |
+| Responsibility | Handled by `@MapsId`? |
 |---|---|
-| Diễn đạt rằng association tạo nên toàn bộ/một phần identity | **Có** |
-| Phối hợp metadata giữa `@Id`/`@EmbeddedId` và foreign-key association | **Có** |
-| Cho phép provider lấy giá trị ID từ entity liên kết | **Có**, theo quy tắc derived identity |
-| Tự tạo entity cha khi chưa được `persist` | **Không** |
-| Tự bật `CascadeType.PERSIST` hoặc `REMOVE` | **Không** |
-| Tạo sẵn foreign-key constraint trên database đã có | **Không đảm bảo**; phụ thuộc DDL/migration |
-| Tự cho phép thay đổi khóa chính của entity sau khi lưu | **Không** |
-| Bảo đảm lazy loading ở mọi provider/cấu hình | **Không** |
+| Expresses that the association supplies all/part of identity | **Yes** |
+| Coordinates metadata between `@Id`/`@EmbeddedId` and the foreign-key association | **Yes** |
+| Lets the provider derive the ID value from the linked entity | **Yes**, per derived identity rules |
+| Automatically creates/persists the parent entity when not yet persisted | **No** |
+| Automatically enables `CascadeType.PERSIST` or `REMOVE` | **No** |
+| Automatically creates foreign-key constraints on an existing database | **Not guaranteed**; depends on DDL/migrations |
+| Allows mutating an entity's primary key after saving | **No** |
+| Guarantees lazy loading across all providers/configurations | **No** |
 
-`@MapsId` là **metadata ORM về định danh**, không phải một lệnh SQL hay một cơ chế cascade.
+`@MapsId` is **ORM identity metadata**, not a SQL statement or a cascading directive.
 
-## 3. Trường hợp 1: khóa chính chia sẻ với `@OneToOne`
+## 3. Case 1: Shared Primary Key with `@OneToOne`
 
-Giả sử ứng dụng có bảng `accounts` và bảng `account_profiles`. Một tài khoản có tối đa một hồ sơ mở rộng; hồ sơ chỉ tồn tại để bổ sung thông tin cho tài khoản đó.
+Suppose an application has `accounts` and `account_profiles`. Each account has at most one extended profile; the profile exists solely to supplement that account.
 
-Yêu cầu:
+Requirements:
 
-- `Account` có ID số do database cấp.
-- `AccountProfile` không có ID độc lập.
-- `AccountProfile.id == Account.id` của tài khoản tương ứng.
-- Bảng `account_profiles` dùng cột `id` đồng thời làm khóa chính và khóa ngoại.
+- `Account` has a numeric ID assigned by the database.
+- `AccountProfile` has no independent ID.
+- `AccountProfile.id == Account.id` for the matching account.
+- `account_profiles` uses column `id` simultaneously as its primary key and foreign key.
 
-### 3.1. Entity cha `Account`
+### 3.1. Parent Entity `Account`
 
 ```java
 package example.domain;
@@ -145,9 +145,9 @@ public class Account {
 }
 ```
 
-Đây là entity cha thông thường: `Account.id` sinh bằng `GenerationType.IDENTITY` và được lưu ở bảng `accounts`.
+This is a standard parent entity: `Account.id` is generated via `GenerationType.IDENTITY` and stored in `accounts`.
 
-### 3.2. Entity phụ thuộc `AccountProfile`
+### 3.2. Dependent Entity `AccountProfile`
 
 ```java
 package example.domain;
@@ -207,21 +207,21 @@ public class AccountProfile {
 }
 ```
 
-Đọc từng annotation quan trọng:
+Examine each key annotation:
 
-| Khai báo | Vai trò |
+| Declaration | Role |
 |---|---|
-| `@Id private Long id` | Khóa chính của `AccountProfile` |
-| `@OneToOne(optional = false)` | Mỗi profile phụ thuộc vào một account |
-| `@MapsId` | Toàn bộ `AccountProfile.id` được dẫn xuất từ `Account.id` |
-| `@JoinColumn(name = "id")` | Cột `id` của profile đồng thời là cột join/FK tới `accounts.id` |
-| Không có `@GeneratedValue` ở profile | Profile dùng ID của account, không tự sinh ID riêng |
+| `@Id private Long id` | Primary key of `AccountProfile` |
+| `@OneToOne(optional = false)` | Each profile depends on one account |
+| `@MapsId` | The entire `AccountProfile.id` is derived from `Account.id` |
+| `@JoinColumn(name = "id")` | Profile's `id` column is also the join/FK column to `accounts.id` |
+| No `@GeneratedValue` on profile | Profile uses the account's ID rather than generating its own |
 
-Điểm đặc biệt là **không cần gọi `profile.setId(account.getId())`**. Association `profile.account` biểu diễn nguồn của identity; provider sẽ đồng bộ giá trị theo cơ chế `@MapsId`.
+Notably, **you do not need to call `profile.setId(account.getId())`**. The `profile.account` association designates the identity source; the provider synchronizes the value via `@MapsId`.
 
-`@OneToOne(fetch = FetchType.LAZY)` là yêu cầu tải chậm. Với association một-một, hành vi thực tế còn phụ thuộc provider, bytecode enhancement, proxy và chiều quan hệ. `@MapsId` không bảo đảm tuyệt đối rằng mọi truy cập đều lazy.
+`@OneToOne(fetch = FetchType.LAZY)` requests lazy loading. With one-to-one associations, actual runtime behavior also depends on the provider, bytecode enhancement, proxies, and association direction. `@MapsId` does not guarantee every access remains lazy.
 
-### 3.3. Lược đồ quan hệ tương ứng
+### 3.3. Corresponding Relational Schema
 
 ```sql
 CREATE TABLE accounts (
@@ -237,20 +237,20 @@ CREATE TABLE account_profiles (
 );
 ```
 
-DDL dùng cú pháp identity mang tính minh họa; cần điều chỉnh theo hệ quản trị CSDL mục tiêu.
+The DDL uses illustrative identity syntax; adjust it for your target DBMS.
 
-Ở đây:
+Here:
 
-1. `accounts.id` do database/provider cấp theo `IDENTITY`.
-2. `account_profiles.id` là cột `BIGINT` thông thường, **không có cơ chế auto-increment riêng**.
-3. Khóa chính `account_profiles.id` ngăn hai profile cùng dùng một account ID.
-4. Foreign key `fk_profile_account` ngăn profile trỏ tới account không tồn tại.
+1. `accounts.id` is assigned by the database/provider via `IDENTITY`.
+2. `account_profiles.id` is an ordinary `BIGINT` column, **with no separate auto-increment mechanism**.
+3. The primary key `account_profiles.id` prevents two profiles from sharing one account ID.
+4. Foreign key `fk_profile_account` prevents a profile from pointing to a non-existent account.
 
-Cặp ràng buộc **PK + FK** thể hiện quan hệ một-một ở cấp cơ sở dữ liệu. `@MapsId` thể hiện cùng ý nghĩa ở cấp mô hình JPA.
+The **PK + FK** constraint pair expresses the one-to-one relationship at the database layer. `@MapsId` expresses the same meaning at the JPA model layer.
 
-### 3.4. Tạo dữ liệu trong một transaction
+### 3.4. Creating Data in a Transaction
 
-Ví dụ Java SE dùng `EntityManager` resource-local:
+Java SE example using a resource-local `EntityManager`:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -277,9 +277,9 @@ try {
 }
 ```
 
-Trong luồng này, `account` được đưa vào persistence context trước `profile`. Provider có thể phải thực hiện `INSERT` sớm đối với `IDENTITY` để lấy ID của account; sau đó sử dụng ID này khi chèn profile. Với các chiến lược sinh khóa khác, thời điểm lấy số và chèn hàng có thể thay đổi.
+In this flow, `account` enters the persistence context before `profile`. For `IDENTITY`, the provider may execute an early `INSERT` to obtain the account's ID and then use that ID when inserting the profile. With other key generation strategies, exact timing of ID allocation and row insertion may vary.
 
-**Một kết quả minh họa**:
+**Illustrative outcome**:
 
 ```text
 accounts
@@ -291,11 +291,11 @@ id   language_code
 31   vi
 ```
 
-Điều được bảo đảm về mô hình là khóa của profile liên hệ với khóa của account. Không cần dựa vào thời điểm `profile.id` trở nên khác `null` trước `flush`; nếu ứng dụng cần một giá trị đã được đồng bộ để dùng ở bước tiếp theo, hãy làm việc trong transaction thích hợp và cân nhắc `flush()`.
+What the model guarantees is that the profile's key is tied to the account's key. Do not rely on when `profile.id` becomes non-`null` before `flush`; if the application needs a synchronized value for a subsequent step, operate inside an appropriate transaction and consider calling `flush()`.
 
-### 3.5. Có thể ánh xạ quan hệ hai chiều không?
+### 3.5. Can the Relationship Be Mapped Bidirectionally?
 
-Có. Nếu muốn đi từ `Account` sang `AccountProfile`, thêm phía nghịch trên `Account`:
+Yes. To navigate from `Account` to `AccountProfile`, add the inverse side on `Account`:
 
 ```java
 @OneToOne(
@@ -310,24 +310,24 @@ public void attachProfile(AccountProfile profile) {
         throw new IllegalArgumentException("profile is required");
     }
     this.profile = profile;
-    // Đồng bộ profile.account bằng constructor/helper thích hợp.
+    // Synchronize profile.account via an appropriate constructor/helper.
 }
 ```
 
-Ví dụ này minh họa metadata quan hệ ngược; muốn sử dụng thực tế cần bổ sung import và helper duy trì **hai phía association** nhất quán. `mappedBy = "account"` cho biết phía `AccountProfile.account` là phía sở hữu quan hệ. Không thêm `@JoinColumn` ở cả hai phía rồi mong hai cột được đồng bộ tự động.
+This snippet illustrates inverse-side metadata; real usage requires imports and a helper keeping **both sides of the association** consistent. `mappedBy = "account"` indicates that `AccountProfile.account` owns the relationship. Do not put `@JoinColumn` on both sides expecting two columns to synchronize automatically.
 
-`cascade = CascadeType.ALL` là lựa chọn riêng của vòng đời quan hệ. Trong một quan hệ phụ thuộc hoàn toàn, `PERSIST` và `REMOVE` có thể phù hợp, nhưng phải cân nhắc chính sách xóa. **`@MapsId` không tự kéo theo cascade**; nếu không khai báo cascade, ứng dụng vẫn phải lưu entity liên quan theo thứ tự/phạm vi transaction phù hợp.
+`cascade = CascadeType.ALL` is a separate lifecycle choice. In a strictly dependent relationship, `PERSIST` and `REMOVE` may make sense, though deletion policies must be evaluated carefully. **`@MapsId` does not automatically imply cascade**; without cascade configured, the application must still persist related entities in the right order and transaction scope.
 
-## 4. Trường hợp 2: khóa ghép có một thành phần lấy từ association
+## 4. Case 2: Composite Key with One Component Derived from an Association
 
-Đây là tình huống trung tâm của `@MapsId` trong một bài về **khóa ghép**.
+This is the central scenario for `@MapsId` in a lesson on **composite keys**.
 
-Một đơn hàng có nhiều dòng. Mỗi dòng được phân biệt bởi:
+An order has multiple lines. Each line is distinguished by:
 
-- `order_id`: ID của đơn hàng chứa dòng.
-- `line_no`: số thứ tự dòng **trong phạm vi đơn hàng**.
+- `order_id`: ID of the order containing the line.
+- `line_no`: line sequence number **within the order**.
 
-Khóa chính của `OrderLine` là cặp **`(order_id, line_no)`**. Một dòng có thể có `line_no = 1` trong nhiều đơn hàng; nhưng không được có hai dòng `(order_id = 42, line_no = 1)`.
+`OrderLine`'s primary key is the pair **`(order_id, line_no)`**. Different orders can each have `line_no = 1`, yet there cannot be two rows with `(order_id = 42, line_no = 1)`.
 
 ```text
 purchase_orders                   order_lines
@@ -341,7 +341,7 @@ purchase_orders                   order_lines
                                  PRIMARY KEY(order_id, line_no)
 ```
 
-### 4.1. Entity cha `PurchaseOrder`
+### 4.1. Parent Entity `PurchaseOrder`
 
 ```java
 package example.domain;
@@ -379,9 +379,9 @@ public class PurchaseOrder {
 }
 ```
 
-### 4.2. Lớp khóa ghép `OrderLineId`
+### 4.2. Composite Key Class `OrderLineId`
 
-`@Embeddable` chứa các **giá trị định danh**, chưa chứa association:
+`@Embeddable` holds the **identifying values**, not the association itself:
 
 ```java
 package example.domain;
@@ -426,15 +426,15 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Những điểm cần lưu ý:
+Points to note:
 
-- `OrderLineId` **không phải entity**, nên không có `@Entity` hay `@Id` riêng.
-- Nó có constructor không tham số phù hợp, dùng `Serializable` để tương thích tốt với các thế hệ JPA và định nghĩa key truyền thống.
-- `equals`/`hashCode` được viết theo tất cả thuộc tính khóa; không dựa trên object identity.
-- `orderId` sẽ lấy từ `PurchaseOrder.id`, còn `lineNo` do logic nghiệp vụ cung cấp.
-- Sau khi entity đã persistent, các thành phần khóa phải được xem là ổn định; không viết API cho phép sửa `orderId` hoặc `lineNo` tùy ý.
+- `OrderLineId` **is not an entity**, so it has no `@Entity` or standalone `@Id`.
+- It has an appropriate no-arg constructor and implements `Serializable` for broad JPA compatibility and traditional key contracts.
+- `equals`/`hashCode` compare all key attributes rather than object identity.
+- `orderId` comes from `PurchaseOrder.id`, while `lineNo` is supplied by business logic.
+- Once the entity is persistent, key components must be treated as stable; do not expose APIs allowing arbitrary mutation of `orderId` or `lineNo`.
 
-### 4.3. Entity con với `@EmbeddedId` và `@MapsId("orderId")`
+### 4.3. Child Entity with `@EmbeddedId` and `@MapsId("orderId")`
 
 ```java
 package example.domain;
@@ -488,21 +488,21 @@ public class OrderLine {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@EmbeddedId` khai báo `OrderLineId` là khóa chính ghép.
-- `@ManyToOne` khai báo association từ dòng hàng đến đơn hàng.
-- **`@MapsId("orderId")`** khẳng định thành phần `OrderLineId.orderId` được dẫn xuất từ `OrderLine.order.id`.
-- `@JoinColumn(name = "order_id")` chỉ định **cột database** cùng tham gia khóa ghép và foreign key.
-- `lineNo` còn lại là phần khóa do nghiệp vụ xác định; nó không phải ID của entity cha.
+- `@EmbeddedId` declares `OrderLineId` as the composite primary key.
+- `@ManyToOne` declares the association from the order line to the purchase order.
+- **`@MapsId("orderId")`** confirms that `OrderLineId.orderId` is derived from `OrderLine.order.id`.
+- `@JoinColumn(name = "order_id")` specifies the **database column** participating in both the composite key and the foreign key.
+- The remaining `lineNo` is the business-assigned key part; it does not come from the parent entity's ID.
 
-Việc dùng `new OrderLineId(null, lineNo)` có chủ ý: trước khi `PurchaseOrder` được persist, ID sinh tự động của nó có thể chưa tồn tại. Provider có trách nhiệm đồng bộ phần khóa tương ứng với `@MapsId` trong tiến trình persistence.
+Passing `new OrderLineId(null, lineNo)` is intentional: before `PurchaseOrder` is persisted, its auto-generated ID may not yet exist. The provider is responsible for synchronizing the `@MapsId` key component during persistence.
 
-**Tên trong `@MapsId("orderId")` phải khớp `orderId` của lớp `OrderLineId`.** Nếu viết `@MapsId("order_id")`, đó là nhầm tên cột SQL với tên property Java.
+**The name inside `@MapsId("orderId")` must match `orderId` in `OrderLineId`.** Writing `@MapsId("order_id")` confuses the SQL column name with the Java property name.
 
-### 4.4. Mapping các cột khóa ghép
+### 4.4. Mapping the Composite Key Columns
 
-Ta muốn schema:
+We want this schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -521,7 +521,7 @@ CREATE TABLE order_lines (
 );
 ```
 
-Với một số naming strategy, nếu không chỉ rõ tên các cột của `@EmbeddedId`, tên cột suy ra từ `orderId` và `lineNo` có thể khác `order_id`/`line_no`. Để ánh xạ chắc chắn theo schema ở trên, có thể khai báo tại lớp khóa:
+Under certain naming strategies, if column names inside `@EmbeddedId` are left implicit, columns derived from `orderId` and `lineNo` might differ from `order_id`/`line_no`. To map reliably to the schema above, declare them on the key class:
 
 ```java
 @Embeddable
@@ -532,15 +532,15 @@ public class OrderLineId implements Serializable {
     @Column(name = "line_no")
     private Integer lineNo;
 
-    // Constructors, getters, equals và hashCode như ví dụ trước.
+    // Constructors, getters, equals, and hashCode as in the previous example.
 }
 ```
 
-Cột `order_id` giờ vừa nằm trong `@EmbeddedId`, vừa là cột join của `@ManyToOne`. `@MapsId("orderId")` nói rõ **đó là một cột dùng cho hai mục đích ánh xạ thống nhất**, giúp tránh việc khai báo hai nguồn ghi khóa độc lập.
+The `order_id` column now lives inside `@EmbeddedId` and serves as the join column of `@ManyToOne`. `@MapsId("orderId")` states explicitly that **it is one column serving two unified mapping purposes**, avoiding two independent writable key sources.
 
-Không tùy tiện thêm `insertable = false, updatable = false` vào `@JoinColumn` chỉ vì nhận thấy hai đường ánh xạ cùng cột. Các thiết lập read-only có ý nghĩa riêng và có thể làm sai mô hình derived identity nếu ứng dụng cố gắng dùng chúng để né cấu hình `@MapsId`. Hãy để provider điều phối khóa theo annotation chuẩn.
+Do not arbitrarily add `insertable = false, updatable = false` to `@JoinColumn` simply because you see two paths touching the same column. Read-only settings have separate semantics and can break derived identity if used as a workaround to avoid configuring `@MapsId`. Let the provider coordinate the key via standard annotations.
 
-### 4.5. Lưu entity cha và các dòng hàng
+### 4.5. Saving the Parent Entity and Order Lines
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -567,31 +567,31 @@ try {
 }
 ```
 
-Về mặt logic, hai dòng được lưu với cặp khóa:
+Logically, the two lines are saved with key pairs:
 
 ```text
-OrderLine 1: (order_id = ID của order vừa tạo, line_no = 1)
-OrderLine 2: (order_id = ID của order vừa tạo, line_no = 2)
+OrderLine 1: (order_id = ID of newly created order, line_no = 1)
+OrderLine 2: (order_id = ID of newly created order, line_no = 2)
 ```
 
-`em.persist(order)` được gọi trước để provider có thể xử lý ID của entity cha. Nếu tạo `OrderLine` trỏ tới `PurchaseOrder` transient mà không persist cha và không có cascade phù hợp, việc flush có thể thất bại vì association tham chiếu entity chưa persistent.
+`em.persist(order)` is called first so the provider can manage the parent's ID. Creating an `OrderLine` pointing to a transient `PurchaseOrder` without persisting the parent and without an appropriate cascade can fail on flush because the association references an unsaved entity.
 
-### 4.6. Khi nào dùng `@MapsId("orderId")` thay vì gán cả khóa thủ công?
+### 4.6. Why Use `@MapsId("orderId")` Instead of Setting Both Manually?
 
-Không nên tạo hai giá trị có thể mâu thuẫn:
+Never create two sources that can conflict:
 
 ```java
-line.id.orderId = 42L; // Giả sử code có setter.
-line.order = orderWithId99; // ID từ association khác ID trong khóa.
+line.id.orderId = 42L; // Suppose code exposed a setter.
+line.order = orderWithId99; // ID from association differs from ID in key.
 ```
 
-Trong mô hình `@MapsId`, association là nguồn dữ liệu của thành phần identity liên quan. Business code nên thiết lập `order` đúng và để provider đồng bộ phần `orderId`. Khi đã persistent, không chuyển dòng sang một đơn hàng khác bằng cách thay `order`: đó là thay đổi **một phần khóa chính**. Phương án an toàn thường là tạo một dòng mới với identity phù hợp và xử lý dòng cũ theo yêu cầu nghiệp vụ.
+In the `@MapsId` model, the association is the source of truth for the linked identity component. Business code sets `order` properly and lets the provider sync `orderId`. Once persistent, do not move a line to another order by reassigning `order`: that mutates **part of the primary key**. The safe approach is creating a new line with the appropriate identity and handling the old line per business rules.
 
-## 5. Trường hợp 3: hai association tạo thành toàn bộ khóa ghép
+## 5. Case 3: Two Associations Forming the Entire Composite Key
 
-Một bảng liên kết nhiều-nhiều đôi khi không nên được ánh xạ chỉ bằng `@ManyToMany`. Nếu bản ghi liên kết có thuộc tính nghiệp vụ như ngày đăng ký, trạng thái hoặc điểm số, ta có thể tạo **entity liên kết**.
+A many-to-many join table sometimes should not be mapped solely with `@ManyToMany`. When the join record carries business attributes such as enrollment date, status, or grade, create an **association entity**.
 
-Ví dụ:
+Example:
 
 ```text
 students              enrollments                    courses
@@ -604,9 +604,9 @@ students              enrollments                    courses
 PRIMARY KEY(student_id, course_id)
 ```
 
-`Enrollment` có khóa ghép `(studentId, courseId)`. Hai thành phần được dẫn xuất từ hai association `student` và `course`.
+`Enrollment` has composite key `(studentId, courseId)`. Both components are derived from the two associations `student` and `course`.
 
-### 5.1. Lớp khóa
+### 5.1. Key Class
 
 ```java
 package example.domain;
@@ -654,9 +654,9 @@ public class EnrollmentId implements Serializable {
 }
 ```
 
-### 5.2. Entity liên kết
+### 5.2. Association Entity
 
-Giả định `Student` và `Course` đều có `@Id Long id`:
+Assume `Student` and `Course` both have `@Id Long id`:
 
 ```java
 package example.domain;
@@ -708,9 +708,9 @@ public class Enrollment {
 }
 ```
 
-**Điểm đáng chú ý:** hai association cùng tham gia xác lập một `@EmbeddedId`. `@MapsId("studentId")` và `@MapsId("courseId")` chỉ tới **hai thuộc tính khác nhau**, giúp provider lấy khóa của từng entity liên kết và điền vào đúng thành phần.
+**Notable point:** two associations simultaneously participate in constructing a single `@EmbeddedId`. `@MapsId("studentId")` and `@MapsId("courseId")` target **two different properties**, letting the provider pull each related entity's key into the right component.
 
-Một schema tương ứng:
+A matching schema:
 
 ```sql
 CREATE TABLE enrollments (
@@ -723,9 +723,9 @@ CREATE TABLE enrollments (
 );
 ```
 
-Vì cặp `(student_id, course_id)` là khóa chính, một sinh viên không thể có hai bản ghi `Enrollment` có cùng khóa đối với một khóa học. Nếu nghiệp vụ cho phép đăng ký lại cùng một khóa nhiều lần, cần bổ sung một thành phần định danh khác (ví dụ `attemptNo`) hoặc chọn surrogate key và unique constraint theo quy tắc mới.
+Because `(student_id, course_id)` is the primary key, a student cannot have two `Enrollment` rows with the same key for one course. If the business allows re-enrolling in the same course multiple times, add another identifying component (such as `attemptNo`) or adopt a surrogate key with unique constraints matching the new rule.
 
-### 5.3. Lưu đăng ký
+### 5.3. Saving an Enrollment
 
 ```java
 Student student = em.find(Student.class, studentId);
@@ -739,33 +739,33 @@ Enrollment enrollment = new Enrollment(student, course, Instant.now());
 em.persist(enrollment);
 ```
 
-Ví dụ giả định đoạn mã chạy **trong transaction phù hợp**. `student` và `course` là các entity đã tồn tại, được tìm qua `find`. Provider dùng định danh của chúng để xác định khóa ghép của `Enrollment`.
+This snippet assumes execution **inside an appropriate transaction**. `student` and `course` are existing entities loaded via `find`. The provider uses their identifiers to populate `Enrollment`'s composite key.
 
-Không cần `@GeneratedValue` cho `EnrollmentId.studentId` hay `courseId` vì các giá trị ấy được lấy từ association. Các ID của `Student` và `Course` có thể tự được sinh theo chiến lược riêng của từng entity cha.
+No `@GeneratedValue` is needed for `EnrollmentId.studentId` or `courseId` because those values come from the associations. `Student` and `Course` IDs can use whatever generation strategy each parent entity defines.
 
-## 6. `@MapsId` với khóa đơn và khóa ghép: so sánh cơ chế
+## 6. `@MapsId` with Single vs. Composite Keys: Mechanism Comparison
 
-| Điểm so sánh | Shared PK một-một | Thành phần khóa ghép | Hai khóa ngoại trong khóa ghép |
+| Comparison Point | One-to-One Shared PK | Composite Key Component | Two FKs in Composite Key |
 |---|---|---|---|
-| Entity phụ thuộc | `AccountProfile` | `OrderLine` | `Enrollment` |
-| Annotation khóa | `@Id Long id` | `@EmbeddedId OrderLineId id` | `@EmbeddedId EnrollmentId id` |
-| Association cung cấp ID | `@OneToOne Account` | `@ManyToOne PurchaseOrder` | Hai `@ManyToOne` |
-| `@MapsId` | Không tham số | `@MapsId("orderId")` | `@MapsId("studentId")`, `@MapsId("courseId")` |
-| Cột vừa PK vừa FK | `id` | `order_id` | `student_id`, `course_id` |
-| Thành phần khóa còn lại | Không có | `line_no` | Không có |
-| Tự sinh ID phía phụ thuộc | Không | Không cho phần FK; `lineNo` do ứng dụng định nghĩa | Không |
+| Dependent entity | `AccountProfile` | `OrderLine` | `Enrollment` |
+| Key annotation | `@Id Long id` | `@EmbeddedId OrderLineId id` | `@EmbeddedId EnrollmentId id` |
+| Association supplying ID | `@OneToOne Account` | `@ManyToOne PurchaseOrder` | Two `@ManyToOne` |
+| `@MapsId` | Parameterless | `@MapsId("orderId")` | `@MapsId("studentId")`, `@MapsId("courseId")` |
+| Column that is both PK & FK | `id` | `order_id` | `student_id`, `course_id` |
+| Remaining key component | None | `line_no` | None |
+| Auto-generated ID on dependent side | No | Not for FK part; `lineNo` is app-defined | No |
 
-Cùng một cơ chế derived identity giải quyết cả ba mô hình. Điều thay đổi là **bao nhiêu phần của ID đến từ association**, và kiểu khóa được biểu diễn trong Java như thế nào.
+The exact same derived-identity mechanism solves all three models. What changes is **how much of the ID comes from associations**, and how the key is typed in Java.
 
-## 7. Phân biệt `@MapsId` với `@JoinColumn` và `@PrimaryKeyJoinColumn`
+## 7. Distinguishing `@MapsId` from `@JoinColumn` and `@PrimaryKeyJoinColumn`
 
-Các annotation này thường xuất hiện cùng một bài toán, nhưng không thay thế hoàn toàn cho nhau.
+These annotations often appear around the same problems, yet they are not completely interchangeable.
 
 ### `@JoinColumn`
 
-`@JoinColumn(name = "order_id")` quy định **cột dùng để join/foreign key** cho association. Một association thông thường có `@JoinColumn` chưa có nghĩa cột này tham gia khóa chính.
+`@JoinColumn(name = "order_id")` specifies the **join/foreign key column** for an association. An ordinary association with `@JoinColumn` does not mean that column participates in the primary key.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne
@@ -773,29 +773,29 @@ Ví dụ:
 private Customer customer;
 ```
 
-Đây chỉ là quan hệ nhiều-một bình thường nếu `customer_id` không được định nghĩa trong entity ID.
+This is merely a normal many-to-one relationship if `customer_id` is not part of the entity ID.
 
 ### `@MapsId`
 
-`@MapsId("orderId")` xác định **sự gắn kết giữa relationship và thành phần ID**. Khi kết hợp với `@JoinColumn(name = "order_id")`, provider biết `order_id` vừa là cột join vừa thuộc khóa ghép.
+`@MapsId("orderId")` defines the **binding between the relationship and an ID component**. Combined with `@JoinColumn(name = "order_id")`, the provider knows `order_id` is both a join column and part of the composite key.
 
 ### `@PrimaryKeyJoinColumn`
 
-`@PrimaryKeyJoinColumn` có thể gặp ở một số trường hợp shared primary key hoặc inheritance mapping. Trong mô hình shared PK một-một, việc chỉ định primary-key join không nhất thiết diễn đạt rõ **cách ID của dependent được dẫn xuất và đồng bộ** như `@MapsId`.
+`@PrimaryKeyJoinColumn` appears in certain shared-primary-key or inheritance mappings. In a one-to-one shared PK model, specifying a primary-key join alone does not express **how the dependent's ID is derived and synchronized** as clearly as `@MapsId`.
 
-Nếu mục tiêu là dùng khóa của entity cha cho entity phụ thuộc và làm việc theo API JPA, `@MapsId` thường là cách diễn đạt trực tiếp, rõ ràng hơn cho derived identity. `@PrimaryKeyJoinColumn` vẫn có những ngữ cảnh và semantics riêng; không nên thay đổi annotation tùy ý mà không xem lại mapping.
+When the goal is using the parent entity's key for a dependent entity under the JPA API, `@MapsId` is generally the more direct, explicit way to express derived identity. `@PrimaryKeyJoinColumn` still has its own contexts and semantics; do not swap annotations casually without reviewing the mapping.
 
-### `@IdClass` có liên quan không?
+### Is `@IdClass` Related?
 
-JPA cũng hỗ trợ `@IdClass` cho khóa ghép. Với `@IdClass`, các trường `@Id` thường được khai báo trực tiếp trên entity và có lớp ID tương ứng. Khi identity phụ thuộc association, mô hình derived identity còn có quy tắc ánh xạ tên và kiểu giữa khóa của entity liên kết và lớp ID.
+JPA also supports `@IdClass` for composite keys. With `@IdClass`, `@Id` fields are usually declared directly on the entity alongside a matching ID class. When identity depends on an association, the derived-identity model also enforces name-and-type mapping rules between the referenced entity's key and the ID class.
 
-`@MapsId` xuất hiện rất rõ ràng khi dùng `@EmbeddedId`; đây là trọng tâm của ví dụ trong bài. Không nên suy luận rằng mọi dạng khóa ghép buộc phải dùng `@EmbeddedId`; lựa chọn `@IdClass` hay `@EmbeddedId` cần xét mục tiêu thiết kế và quy tắc đặc tả.
+`@MapsId` pairs especially cleanly with `@EmbeddedId`, which is the focus of this lesson's examples. Do not assume every composite key must use `@EmbeddedId`; choosing between `@IdClass` and `@EmbeddedId` depends on design goals and specification rules.
 
-## 8. Quy trình lưu dữ liệu, cascade và thứ tự persist
+## 8. Persistence Flow, Cascading, and Persist Ordering
 
-Một trong những lỗi thường gặp là cho rằng `@MapsId` tự đưa entity cha vào persistence context.
+One of the most common mistakes is assuming `@MapsId` automatically adds the parent entity to the persistence context.
 
-Giả sử:
+Suppose:
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-2026-0090");
@@ -804,20 +804,20 @@ OrderLine line = new OrderLine(order, 1, "SKU-A");
 em.persist(line);
 ```
 
-Nếu `order` vẫn là **transient** và association không có cascade phù hợp, provider có thể không có khóa chính hợp lệ để đưa vào `order_id`; thao tác flush có thể phát sinh lỗi liên quan entity chưa được lưu.
+If `order` is still **transient** and the association lacks an appropriate cascade, the provider may lack a valid primary key for `order_id`; flushing can throw an error concerning an unsaved entity.
 
-### Cách 1: persist cha trước
+### Option 1: Persist the Parent First
 
 ```java
 em.persist(order);
 em.persist(line);
 ```
 
-Cách này thể hiện rõ vòng đời: trước tiên yêu cầu lưu đơn hàng, rồi yêu cầu lưu dòng phụ thuộc.
+This makes the lifecycle explicit: first persist the order, then persist the dependent line.
 
-### Cách 2: cấu hình cascade có chủ đích
+### Option 2: Configure Cascading Intentionally
 
-Ví dụ phía con:
+Example on the child side:
 
 ```java
 @ManyToOne(
@@ -830,9 +830,9 @@ Ví dụ phía con:
 private PurchaseOrder order;
 ```
 
-Nếu có cascade `PERSIST`, lệnh `em.persist(line)` có thể được lan truyền sang `order`. Tuy nhiên, cascade từ **nhiều dòng về cùng một đơn hàng** không phải lúc nào cũng phản ánh đúng quyền sở hữu vòng đời nghiệp vụ. Thông thường, người ta kiểm soát cascade từ aggregate root (đơn hàng) xuống các dòng thay vì từ mỗi dòng lên đơn hàng.
+With `PERSIST` cascade, `em.persist(line)` can propagate to `order`. However, cascading from **multiple lines up to one order** does not always reflect true business lifecycle ownership. Usually, cascades are controlled downward from the aggregate root (the order) to its lines rather than upward from each line to the order.
 
-Một thiết kế hai chiều thường gặp:
+A common bidirectional design:
 
 ```java
 @OneToMany(
@@ -843,82 +843,82 @@ Một thiết kế hai chiều thường gặp:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi đó, `PurchaseOrder` là aggregate root và có thể quản lý việc tạo, thêm/xóa dòng. Để dùng được, class `PurchaseOrder` cần một helper thiết lập `line.order = this` cùng `line.id.lineNo` nhất quán; ví dụ ở đây minh họa mapping, không phải implementation hoàn chỉnh của aggregate.
+Here, `PurchaseOrder` is the aggregate root and manages line creation, addition, and removal. To work properly, `PurchaseOrder` needs a helper that consistently sets `line.order = this` and `line.id.lineNo`; the snippet here illustrates mapping, not a complete aggregate implementation.
 
-**`CascadeType.REMOVE` không tự động có vì `@MapsId`.** Việc xóa parent khi child còn tồn tại phụ thuộc mapping cascade, `orphanRemoval`, quy tắc foreign key và thiết kế nghiệp vụ. Database `ON DELETE CASCADE` là một cơ chế khác với cascade của JPA và phải được cấu hình riêng trong schema nếu sử dụng.
+**`CascadeType.REMOVE` is not enabled automatically by `@MapsId`.** Deleting a parent while children exist depends on cascade mappings, `orphanRemoval`, foreign key rules, and business design. Database `ON DELETE CASCADE` is separate from JPA cascading and must be configured explicitly in the schema if used.
 
-### Transaction và thời điểm khóa xuất hiện
+### Transactions and When Keys Appear
 
-Khi parent ID sử dụng `GenerationType.IDENTITY`, database có thể phải chạy `INSERT` parent trước để trả về ID. Nếu parent ID dùng `SEQUENCE` hoặc `TABLE`, provider có thể lấy số trước rồi chèn parent ở thời điểm flush thích hợp. Vì vậy:
+When the parent ID uses `GenerationType.IDENTITY`, the database may have to execute the parent `INSERT` immediately to obtain its ID. When the parent ID uses `SEQUENCE` or `TABLE`, the provider can allocate a number upfront and insert the parent at an appropriate flush point. Therefore:
 
-- Đừng xây dựng nghiệp vụ dựa trên việc ID chắc chắn đã khác `null` ngay sau lệnh tạo đối tượng bằng `new`.
-- Đừng giả định mọi SQL được thực thi đúng thứ tự dòng Java trong một transaction.
-- Nếu cần kiểm chứng constraint hoặc có ID đã được đồng bộ trước bước xử lý tiếp theo, dùng transaction và `flush()` có chủ đích.
-- `flush()` đồng bộ SQL trong transaction, **không phải commit**. Transaction vẫn có thể rollback.
+- Do not write business logic assuming an ID is already non-`null` immediately after `new`.
+- Do not assume every SQL statement executes in exact Java line order inside a transaction.
+- If you need to verify constraints or obtain synchronized IDs before subsequent logic, operate inside a transaction and issue an intentional `flush()`.
+- `flush()` synchronizes SQL within the transaction; it **is not a commit**. The transaction can still roll back.
 
-## 9. Tính nhất quán giữa association và khóa ghép
+## 9. Consistency Between Associations and Composite Keys
 
-Với `@MapsId`, một thành phần khóa chính chính là định danh của association. Đó vừa là lợi ích vừa là ràng buộc nghiệp vụ.
+With `@MapsId`, a primary key component is directly the identifier of an association. That is both a convenience and a business constraint.
 
-### 9.1. Không cập nhật khóa chính sau khi entity đã persistent
+### 9.1. Do Not Update the Primary Key After an Entity Is Persistent
 
-Ví dụ, một `OrderLine` đã lưu với khóa `(order_id = 42, line_no = 2)`. Nếu đổi `order` sang một `PurchaseOrder` khác, thành phần `orderId` của khóa sẽ phải đổi theo. JPA không bảo đảm hành vi portable khi thay identifier của entity đã persistent.
+Suppose an `OrderLine` is saved with key `(order_id = 42, line_no = 2)`. Reassigning `order` to a different `PurchaseOrder` would force `orderId` in the key to change. JPA does not guarantee portable behavior when mutating the identifier of a persistent entity.
 
-Thay vì:
+Instead of:
 
 ```java
-orderLine.changeOrder(otherOrder); // Thay một phần identity.
+orderLine.changeOrder(otherOrder); // Mutates part of identity.
 ```
 
-Nên mô hình hóa nghiệp vụ chuyển dòng sang đơn khác theo cách rõ ràng:
+Model moving a line to another order explicitly:
 
-1. Tải/kiểm tra dòng hiện tại và đơn đích.
-2. Tạo dòng mới với `OrderLineId` phù hợp (hoặc dùng identifier model khác nếu nghiệp vụ cần chuyển linh hoạt).
-3. Xóa hoặc đánh dấu thay thế dòng cũ theo quy tắc nghiệp vụ.
-4. Thực hiện trong transaction có kiểm soát.
+1. Load and validate the current line and target order.
+2. Create a new line with the appropriate `OrderLineId` (or use a different identifier model if the business requires flexible reassignment).
+3. Delete or mark the old line as replaced per business rules.
+4. Execute within a controlled transaction.
 
-### 9.2. Không tùy ý đưa hai nguồn giá trị trái ngược nhau
+### 9.2. Do Not Supply Two Contradictory Value Sources
 
-Không nên truyền cả `orderId` và `PurchaseOrder` rồi tự gán chúng mà không kiểm tra:
+Avoid passing both `orderId` and `PurchaseOrder` and assigning them unchecked:
 
 ```java
 public OrderLine(Long orderId, PurchaseOrder order, int lineNo) {
     this.id = new OrderLineId(orderId, lineNo);
-    this.order = order; // Có thể chứa order.id khác orderId.
+    this.order = order; // May hold an order.id differing from orderId.
 }
 ```
 
-Thiết kế constructor đơn giản hơn là nhận `PurchaseOrder` và `lineNo`, rồi để `@MapsId` đồng bộ `orderId`. Đừng xem `id.orderId` và `order.id` là hai thuộc tính nghiệp vụ độc lập.
+A cleaner constructor takes `PurchaseOrder` and `lineNo`, letting `@MapsId` synchronize `orderId`. Never treat `id.orderId` and `order.id` as two independent business attributes.
 
-### 9.3. `equals()` và `hashCode()` cho lớp khóa
+### 9.3. `equals()` and `hashCode()` for the Key Class
 
-Lớp `@Embeddable` làm composite ID cần so sánh bằng giá trị và có semantics phù hợp với khóa database. Tránh:
+An `@Embeddable` used as a composite ID must compare by value with semantics matching database keys. Avoid:
 
 ```java
 @Override
 public boolean equals(Object other) {
-    return this == other; // Sai mục đích của composite-key value type.
+    return this == other; // Defeats the purpose of a composite-key value type.
 }
 ```
 
-Hãy dùng tất cả thành phần khóa đúng type và logic so sánh phù hợp. Đồng thời tránh sửa những field tham gia `hashCode()` khi object đang nằm trong `HashSet` hoặc làm key trong `HashMap`: việc thay hash sau khi thêm vào collection có thể làm mất khả năng tra cứu.
+Include all key components with matching types and comparison logic. Also avoid mutating fields used in `hashCode()` while the object sits in a `HashSet` or acts as a `HashMap` key: changing the hash after insertion breaks lookups.
 
-Với entity có generated ID, trước khi persist khóa ghép có thể chứa phần ID `null`. Do đó, khi thiết kế `equals`/`hashCode` trên **entity**, phải cân nhắc vòng đời `transient → managed` để tránh các lỗi do ID thay đổi. Có thể tách rõ equality của **ID class** với equality của **entity**.
+For entities with generated IDs, before persisting, the composite key may contain a `null` ID part. Thus, when designing `equals`/`hashCode` on **the entity itself**, account for the `transient → managed` transition to avoid bugs from changing IDs. Keep equality rules of the **ID class** clearly separate from those of the **entity**.
 
-## 10. Truy vấn entity có khóa dẫn xuất
+## 10. Querying Entities with Derived Keys
 
-Sau khi mapping đúng, JPA vẫn truy vấn entity theo JPQL/Criteria như bình thường.
+Once mapped accurately, JPA queries these entities via JPQL/Criteria as usual.
 
-### 10.1. Tìm bằng `@EmbeddedId`
+### 10.1. Finding with `@EmbeddedId`
 
 ```java
 OrderLineId id = new OrderLineId(orderId, 2);
 OrderLine line = em.find(OrderLine.class, id);
 ```
 
-Điều kiện là cả hai thành phần khóa đã biết. `EntityManager.find` nhận **đối tượng khóa ghép**, không nhận chỉ một `Long orderId` nếu entity định nghĩa `@EmbeddedId`.
+This assumes both key components are known. `EntityManager.find` accepts the **composite key object**, not just a `Long orderId` when the entity defines `@EmbeddedId`.
 
-### 10.2. Truy vấn theo đường dẫn khóa
+### 10.2. Querying by Key Path
 
 ```java
 List<OrderLine> lines = em.createQuery(
@@ -930,9 +930,9 @@ List<OrderLine> lines = em.createQuery(
     .getResultList();
 ```
 
-`l.id.orderId` là đường dẫn **thuộc tính Java** của `OrderLineId`, không phải tên cột `order_id`. Provider dùng metadata ánh xạ để sinh SQL tương ứng.
+`l.id.orderId` is the **Java property path** inside `OrderLineId`, not the column name `order_id`. The provider uses mapping metadata to emit matching SQL.
 
-### 10.3. Truy vấn qua association
+### 10.3. Querying Through the Association
 
 ```java
 List<OrderLine> lines = em.createQuery(
@@ -944,16 +944,16 @@ List<OrderLine> lines = em.createQuery(
     .getResultList();
 ```
 
-Vì `l.order` ánh xạ tới quan hệ xác định `orderId`, provider có thể tối ưu truy vấn dựa trên cột foreign key. Không nên tự cam kết JPQL sẽ phát ra đúng một dạng SQL hoặc số JOIN cố định trên mọi provider.
+Because `l.order` maps to the relationship defining `orderId`, the provider can optimize the query using the foreign key column. Never assume JPQL emits the exact same SQL or fixed number of JOINs across all providers.
 
-### 10.4. Truy vấn enrollment theo hai thành phần
+### 10.4. Querying Enrollments by Both Components
 
 ```java
 EnrollmentId id = new EnrollmentId(studentId, courseId);
 Enrollment enrollment = em.find(Enrollment.class, id);
 ```
 
-Hoặc:
+Or:
 
 ```java
 List<Enrollment> enrollments = em.createQuery(
@@ -965,45 +965,45 @@ List<Enrollment> enrollments = em.createQuery(
     .getResultList();
 ```
 
-Các truy vấn này làm việc với entity `Enrollment`, còn `EnrollmentId` là object mang định danh, không phải entity truy vấn độc lập.
+These queries operate on the `Enrollment` entity, while `EnrollmentId` serves as the identifier object rather than a queryable standalone entity.
 
-## 11. Mapping dữ liệu và ràng buộc ở database
+## 11. Data Mapping and Database Constraints
 
-Mặc dù `@MapsId` giúp provider hiểu derived identity, **database constraint vẫn rất quan trọng**.
+Although `@MapsId` teaches the provider about derived identity, **database constraints remain essential**.
 
-| Bất biến cần bảo đảm | Nên thể hiện ở đâu? |
+| Invariant to Guarantee | Where to Express It |
 |---|---|
-| Mỗi profile chỉ có một account ID | `account_profiles.id` là PK |
-| Profile không tồn tại nếu không có account | FK `account_profiles.id → accounts.id` |
-| Một đơn hàng không có hai dòng cùng `line_no` | Composite PK `(order_id, line_no)` |
-| Dòng đơn phải trỏ đến order hợp lệ | FK `order_lines.order_id → purchase_orders.id` |
-| Một sinh viên đăng ký mỗi khóa học tối đa một lần | Composite PK `(student_id, course_id)` |
-| Trạng thái nghiệp vụ hợp lệ | Business method, validation và constraint phù hợp |
+| Each profile has only one account ID | `account_profiles.id` as PK |
+| A profile cannot exist without an account | FK `account_profiles.id → accounts.id` |
+| An order cannot have two lines with the same `line_no` | Composite PK `(order_id, line_no)` |
+| Order line must point to a valid order | FK `order_lines.order_id → purchase_orders.id` |
+| A student enrolls in each course at most once | Composite PK `(student_id, course_id)` |
+| Valid business status | Business methods, validation, and appropriate constraints |
 
-Đừng chỉ dựa vào annotation để bảo đảm ràng buộc đã được áp dụng ở database có schema từ trước. Nếu dùng migration, cần tạo đúng primary key, foreign key, nullability và index. Nếu để provider sinh schema, cần kiểm tra DDL và quy trình triển khai theo phiên bản provider.
+Do not rely solely on annotations to assume constraints exist in a pre-existing database schema. When using migrations, explicitly create primary keys, foreign keys, nullability, and indexes. If relying on provider schema generation, verify the generated DDL and deployment behavior for your provider version.
 
-### Khóa ngoại vừa nằm trong khóa chính có thể `NULL` không?
+### Can a Foreign Key Inside a Primary Key Be `NULL`?
 
-Theo mô hình quan hệ, cột thuộc primary key không được null. Vì vậy `order_id` của `order_lines` và `student_id`/`course_id` của `enrollments` không thể thiếu khi bản ghi được lưu hợp lệ. Mapping `optional = false` trên association thể hiện ý nghĩa tương ứng ở tầng ORM, nhưng database vẫn nên có primary key/foreign key constraint.
+In the relational model, primary key columns cannot be null. Therefore `order_id` in `order_lines` and `student_id`/`course_id` in `enrollments` cannot be missing when saving valid records. `optional = false` on the association expresses this intent at the ORM layer, while the database should still enforce primary key and foreign key constraints.
 
-### Chỉ số và hiệu năng
+### Indexes and Performance
 
-Với `PRIMARY KEY(order_id, line_no)`, nhiều database tạo index phục vụ truy vấn theo `order_id` và theo cặp khóa. Tuy nhiên, truy vấn theo riêng `line_no` hoặc association thứ hai có thể cần index bổ sung.
+With `PRIMARY KEY(order_id, line_no)`, many databases build an index supporting queries by `order_id` and by the full key pair. However, queries filtering solely by `line_no` or the second association may need an additional index.
 
-Ví dụ, với bảng `enrollments`:
+For example, on `enrollments`:
 
 ```sql
 CREATE INDEX idx_enrollments_course_id
     ON enrollments(course_id);
 ```
 
-Nếu primary key là `(student_id, course_id)`, một index riêng trên `course_id` có thể giúp truy vấn danh sách sinh viên của một khóa học. Hiệu quả phụ thuộc hệ quản trị và kế hoạch thực thi thực tế.
+When the primary key is `(student_id, course_id)`, a separate index on `course_id` can speed up fetching students enrolled in a given course. Actual effectiveness depends on the DBMS and execution plan.
 
-## 12. Lazy loading, batch fetching và các vấn đề về hiệu năng
+## 12. Lazy Loading, Batch Fetching, and Performance Issues
 
-`@MapsId` không tự giải quyết bài toán tải liên kết.
+`@MapsId` does not automatically solve relationship loading.
 
-Ví dụ `Enrollment` có:
+For example, `Enrollment` has:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1015,7 +1015,7 @@ private Student student;
 private Course course;
 ```
 
-Khi truy vấn nhiều enrollment rồi lần lượt truy cập `getStudent().getName()` hoặc `getCourse().getTitle()`, provider có thể phát sinh thêm nhiều truy vấn (hiện tượng **N+1**). Nếu dữ liệu cần hiển thị gồm tên sinh viên và tên khóa học, có thể dùng:
+Querying many enrollments and then calling `getStudent().getName()` or `getCourse().getTitle()` in sequence can trigger many extra queries (the **N+1** problem). When the UI needs student names and course titles, use:
 
 ```java
 List<Enrollment> items = em.createQuery(
@@ -1028,60 +1028,60 @@ List<Enrollment> items = em.createQuery(
     .getResultList();
 ```
 
-Hoặc dùng entity graph, projection/DTO và phân trang phù hợp.
+Or use entity graphs, projections/DTOs, and appropriate pagination.
 
-Đặc biệt, với `@OneToOne` shared primary key, nhiều provider cần thêm thông tin để quyết định có thực sự tồn tại entity liên kết khi truy cập phía nghịch; một số cấu hình có thể phát sinh truy vấn ngay cả khi khai báo `LAZY`. Hành vi này phụ thuộc provider và khả năng enhancement; hãy xem SQL thực tế khi tối ưu.
+In particular, with a `@OneToOne` shared primary key, many providers need extra information when navigating the inverse side to determine whether a linked entity exists; certain setups may issue queries even when `LAZY` is declared. This behavior depends on the provider and bytecode enhancement; inspect actual SQL when tuning.
 
-**Không nhầm tối ưu truy vấn với mô hình khóa:** `@MapsId` diễn đạt identity; `JOIN FETCH`, entity graph, batch size và transaction scope giải quyết cách dữ liệu liên quan được tải.
+**Do not confuse query optimization with key modeling:** `@MapsId` expresses identity; `JOIN FETCH`, entity graphs, batch sizes, and transaction scope determine how related data is fetched.
 
-## 13. Tương thích phiên bản và namespace
+## 13. Version Compatibility and Namespaces
 
-`@MapsId` đã là một phần của JPA từ các thế hệ trước Jakarta Persistence hiện đại. Cú pháp nhập package tùy thế hệ:
+`@MapsId` has been part of JPA since generations preceding modern Jakarta Persistence. Package imports vary by generation:
 
 ```java
-// Ứng dụng JPA 2.x cũ:
+// Legacy JPA 2.x applications:
 import javax.persistence.MapsId;
 
-// Ứng dụng Jakarta Persistence 3.x:
+// Jakarta Persistence 3.x applications:
 import jakarta.persistence.MapsId;
 ```
 
-Các ví dụ trong bài sử dụng `jakarta.persistence`. Để chạy được, phải chọn Jakarta Persistence API, JPA provider và framework/container cùng thế hệ tương thích. Không trộn `javax.persistence` và `jakarta.persistence` tùy tiện trong cùng mapping.
+Examples in this lesson use `jakarta.persistence`. To compile and run, pick matching versions of the Jakarta Persistence API, JPA provider, and framework/container. Do not mix `javax.persistence` and `jakarta.persistence` arbitrarily in the same mappings.
 
-### Lớp khóa composite và `record`
+### Composite Key Classes and `record`
 
-Các ví dụ `@EmbeddedId` dùng `@Embeddable class` thông thường có constructor không tham số và `Serializable`, phù hợp với kiểu viết code JPA truyền thống.
+The `@EmbeddedId` examples use standard `@Embeddable` classes with a no-arg constructor and `Serializable`, fitting traditional JPA coding conventions.
 
-Jakarta Persistence 3.2 mở rộng khả năng dùng **Java record** làm embeddable và primary key class, nên có thể gặp:
+Jakarta Persistence 3.2 expands support for **Java records** as embeddables and primary key classes, so you may see:
 
 ```java
 @Embeddable
 public record OrderLineId(Long orderId, Integer lineNo) {}
 ```
 
-Tuy nhiên, chỉ xem record là lựa chọn portable khi **phiên bản đặc tả và provider** đều hỗ trợ. Record vẫn không phải `@Entity`. Với derived identity và `@MapsId`, cần để provider đồng bộ giá trị ID; những trường hợp record immutable có thể có chi tiết khởi tạo khác class key mutable. Nếu dự án cần chạy trên JPA cũ hoặc nhiều provider, lớp `@Embeddable` thông thường là lựa chọn dễ bảo đảm tương thích hơn.
+However, treat records as portable only when both **your specification version and provider** support them. A record is still not an `@Entity`. With derived identity and `@MapsId`, the provider must populate ID values; immutable records can carry different initialization behavior compared to mutable key classes. If your project targets older JPA versions or multiple providers, a standard `@Embeddable` class offers safer compatibility.
 
-### Không dùng provider-specific annotation nếu không cần thiết
+### Avoid Provider-Specific Annotations Unless Necessary
 
-Hibernate có những cách ánh xạ derived identity và composite key riêng. Chúng có thể hữu ích trong một dự án chỉ dùng Hibernate, nhưng nếu mục tiêu là kiến trúc JPA portable, nên bắt đầu bằng `@MapsId` cùng `@EmbeddedId`/`@Id`, `@ManyToOne`/`@OneToOne` và `@JoinColumn`.
+Hibernate has proprietary ways to map derived identities and composite keys. They can be useful in Hibernate-only projects, but if portable JPA architecture is the goal, start with `@MapsId` alongside `@EmbeddedId`/`@Id`, `@ManyToOne`/`@OneToOne`, and `@JoinColumn`.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Provider báo không tìm được attribute trong `@MapsId("...")` | Dùng tên cột SQL thay vì tên property của lớp ID | Đổi thành đúng tên property Java trong `@EmbeddedId` |
-| Lỗi duplicate column mapping | Khai báo cả ID field và join column độc lập nhưng thiếu `@MapsId` hoặc mapping không khớp | Dùng `@MapsId` để liên kết các mapping cùng cột |
-| Trùng primary key ở bảng con | Tạo hai dòng cùng cặp khóa hoặc cùng shared ID | Kiểm tra identity model và constraint |
-| Foreign-key violation | Entity cha chưa tồn tại/không được persist phù hợp | Persist cha trước hoặc cấu hình cascade có chủ đích |
-| `TransientPropertyValueException` hoặc lỗi tương tự của provider | Quan hệ trỏ tới entity transient chưa được lưu | Kiểm tra trạng thái association và cascade |
-| `NullPointerException` khi tạo `OrderLineId` | Khởi tạo/đọc khóa trước khi provider có đủ ID | Tạo object khóa hợp lệ phần tự cấp, gắn association, xác định thời điểm dùng ID |
-| Lỗi khi đổi `order` của dòng đã lưu | Đổi relationship đồng thời đổi primary key | Thiết kế xóa/tạo dòng mới hoặc đổi mô hình ID |
-| Chèn thành công nhưng quan hệ hai chiều đọc sai trong RAM | Không đồng bộ cả hai phía của association trong helper | Duy trì `parent.children` và `child.parent` nhất quán |
-| N+1 query khi đọc liên kết | Fetch strategy không phù hợp | Dùng JPQL fetch join, entity graph hoặc DTO |
-| Entity detached không tự cập nhật | Ngoài persistence context hoặc transaction | Tải lại/merge có chủ đích trong transaction |
-| Không tìm được entity bằng `em.find(OrderLine.class, orderId)` | Khóa là composite ID chứ không phải `Long` | Tạo `new OrderLineId(orderId, lineNo)` |
+| Provider reports attribute not found in `@MapsId("...")` | Used SQL column name instead of ID class property name | Change to the exact Java property name in `@EmbeddedId` |
+| Duplicate column mapping error | Declared both ID field and join column independently without `@MapsId` or mismatched mapping | Use `@MapsId` to link mappings sharing the column |
+| Duplicate primary key in child table | Created two rows with the same key pair or same shared ID | Check identity model and constraints |
+| Foreign-key violation | Parent entity does not exist or was not persisted properly | Persist parent first or configure intentional cascades |
+| `TransientPropertyValueException` or similar provider error | Association points to an unsaved transient entity | Verify association state and cascades |
+| `NullPointerException` when constructing `OrderLineId` | Creating/reading key before provider has IDs | Construct key with app-assigned parts, bind association, mind when IDs are accessed |
+| Error changing `order` on saved line | Changing relationship mutates primary key | Model as deleting/recreating line or revise ID model |
+| Insert succeeds yet bidirectional relationship looks wrong in RAM | Forgot to sync both sides of association in helper | Maintain `parent.children` and `child.parent` consistently |
+| N+1 queries when reading associations | Unsuitable fetch strategy | Use JPQL fetch joins, entity graphs, or DTOs |
+| Detached entity fails to update automatically | Outside persistence context or transaction | Reload or merge deliberately inside a transaction |
+| Entity not found via `em.find(OrderLine.class, orderId)` | Key is a composite ID rather than `Long` | Construct `new OrderLineId(orderId, lineNo)` |
 
-### 14.1. Sai: chỉ ánh xạ khóa ghép, không liên kết `@MapsId`
+### 14.1. Mistake: Mapping Composite Key Without Linking `@MapsId`
 
 ```java
 @EmbeddedId
@@ -1092,7 +1092,7 @@ private OrderLineId id;
 private PurchaseOrder order;
 ```
 
-Nếu `OrderLineId.orderId` cũng ánh xạ cột `order_id`, đoạn này có thể tạo hai mapping ghi cùng cột mà provider không biết một bên là nguồn identity của bên kia. Khai báo:
+If `OrderLineId.orderId` also maps column `order_id`, this creates two mappings writing the same column without informing the provider that one derives identity from the other. Declare:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1101,7 +1101,7 @@ Nếu `OrderLineId.orderId` cũng ánh xạ cột `order_id`, đoạn này có t
 private PurchaseOrder order;
 ```
 
-### 14.2. Sai: áp dụng `@GeneratedValue` vào khóa phụ thuộc
+### 14.2. Mistake: Applying `@GeneratedValue` to a Derived Key
 
 ```java
 @Id
@@ -1113,19 +1113,19 @@ private Long id;
 private Account account;
 ```
 
-Trong mô hình shared ID, profile phải sử dụng `Account.id` làm ID. Tạo thêm một generator độc lập cho cùng field `id` đi ngược ý nghĩa derived identity. Bỏ `@GeneratedValue` ở phía dependent.
+In a shared-ID model, the profile must use `Account.id` as its ID. Adding an independent generator to the same `id` field contradicts derived identity. Remove `@GeneratedValue` from the dependent entity.
 
-### 14.3. Sai: hiểu `@MapsId` là khai báo cascade
+### 14.3. Mistake: Treating `@MapsId` as a Cascade Declaration
 
 ```java
 Account account = new Account("thao");
 AccountProfile profile = new AccountProfile(account, "en");
-em.persist(profile); // Không tự có cascade nếu relationship không cấu hình.
+em.persist(profile); // Does not cascade automatically if relationship omits cascade.
 ```
 
-Để rõ ràng, có thể `em.persist(account)` trước khi persist profile. Nếu muốn persist profile kéo theo account, cần khai báo `cascade = CascadeType.PERSIST` và xem liệu hướng cascade đó có phù hợp mô hình nghiệp vụ không.
+To be explicit, call `em.persist(account)` before persisting the profile. If persisting profile should cascade to account, configure `cascade = CascadeType.PERSIST` and verify whether cascading upward fits your domain model.
 
-### 14.4. Sai: cho phép sửa thành phần khóa ghép như thuộc tính thường
+### 14.4. Mistake: Allowing Composite Key Components to Be Edited Like Regular Attributes
 
 ```java
 public void changeLineNo(int newLineNo) {
@@ -1133,57 +1133,57 @@ public void changeLineNo(int newLineNo) {
 }
 ```
 
-Sau khi dòng hàng đã persistent, việc thay `lineNo` làm thay identity. Nếu cần reorder hiển thị, tách `displayOrder` là một thuộc tính thường khỏi khóa, hoặc thiết kế lại ID theo surrogate key. Không dùng sự thay đổi primary key để biểu diễn mọi thay đổi nghiệp vụ.
+Once a line is persistent, changing `lineNo` mutates identity. If display reordering is needed, separate a regular `displayOrder` attribute from the key, or redesign the ID as a surrogate key. Never rely on mutating primary keys to model routine business changes.
 
-## 15. Một số quyết định thiết kế quan trọng
+## 15. Key Design Decisions
 
-### Khi nào shared primary key thật sự phù hợp?
+### When Does a Shared Primary Key Truly Fit?
 
-Phù hợp nếu đối tượng phụ thuộc:
+It fits when the dependent object:
 
-- Có vòng đời gắn chặt với một entity chủ.
-- Không cần định danh riêng có ý nghĩa khi tách khỏi chủ.
-- Chỉ có tối đa một instance phụ thuộc trên mỗi principal.
-- Được định vị tự nhiên bằng khóa của principal.
+- Has a lifecycle tightly coupled to a single principal entity.
+- Does not need a meaningful independent identifier separate from its principal.
+- Has at most one dependent instance per principal.
+- Is naturally located by the principal's key.
 
-Ví dụ: profile mở rộng tài khoản, thiết lập đặc thù của một resource, metadata duy nhất cho một bản ghi gốc.
+Examples: extended account profiles, resource-specific settings, or singular metadata for a master record.
 
-Nếu phía con có thể được chuyển sang chủ khác, sống độc lập, hoặc có nhiều bản ghi trên mỗi chủ, shared primary key có thể là ràng buộc quá chặt.
+If the dependent can move to a different owner, live independently, or exist as multiple records per owner, a shared primary key is too restrictive.
 
-### Khi nào khóa ghép chứa association phù hợp?
+### When Does a Composite Key with Associations Fit?
 
-Phù hợp nếu một entity có identity mang ý nghĩa **trong phạm vi một cha** hoặc **từ tổ hợp những thực thể liên kết**:
+It fits when an entity's identity is meaningful **within a parent's scope** or **from a combination of linked entities**:
 
-- `OrderLine(orderId, lineNo)`: số dòng duy nhất trong từng đơn.
-- `Enrollment(studentId, courseId)`: một sinh viên với một khóa học.
-- `InventoryBalance(warehouseId, productId)`: một dòng tồn kho cho mỗi cặp kho/sản phẩm.
+- `OrderLine(orderId, lineNo)`: unique line number within each order.
+- `Enrollment(studentId, courseId)`: one student per course.
+- `InventoryBalance(warehouseId, productId)`: one inventory balance row per warehouse/product pair.
 
-Nếu thành phần khóa hay thay đổi, bị tham chiếu bởi quá nhiều bảng khác hoặc dài/cồng kềnh, có thể cân nhắc **surrogate key** (`Long id`/UUID) và thêm `UNIQUE` constraint cho cặp khóa nghiệp vụ. Khi đó association là foreign key thông thường, không nhất thiết dùng `@MapsId`.
+If key components change often, are referenced by too many other tables, or are wide/unwieldy, consider a **surrogate key** (`Long id`/UUID) and add a `UNIQUE` constraint on the business key pair. Associations then become regular foreign keys without needing `@MapsId`.
 
-### Đừng đồng nhất khóa ghép với quy tắc nghiệp vụ bất biến mãi mãi
+### Do Not Mistake a Composite Key for an Forever-Immutable Business Rule
 
-Hôm nay một sinh viên chỉ được đăng ký một lần cho mỗi khóa học, nhưng ngày mai có thể có học kỳ, lần học lại hoặc lớp học phần khác nhau. Nếu ID chỉ gồm `studentId` và `courseId`, schema sẽ không biểu diễn được yêu cầu mới mà không thay đổi identity. Hãy kiểm tra quy tắc cardinality và vòng đời thật sự trước khi chốt composite PK.
+Today a student can enroll at most once per course, yet tomorrow terms, retakes, or course sections may be introduced. If the ID consists strictly of `studentId` and `courseId`, the schema cannot represent the new requirement without altering identity. Validate true cardinality and lifecycle rules before locking in a composite PK.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập A: hồ sơ tài khoản dùng cùng ID
+### Exercise A: Account Settings Sharing the Same ID
 
-Thiết kế hai bảng:
+Design two tables:
 
 ```text
 users(id PK, email)
 user_settings(user_id PK/FK -> users.id, theme)
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Tạo entity `User` có `@Id` do database cấp.
-2. Tạo `UserSettings` với `@Id Long userId` và `@OneToOne @MapsId @JoinColumn(name="user_id")`.
-3. Viết một transaction lưu user và settings.
-4. Tải settings bằng `em.find(UserSettings.class, user.getId())`.
-5. Quan sát rằng một user không thể có hai rows settings nhờ khóa chính chia sẻ.
+1. Create a `User` entity with a database-generated `@Id`.
+2. Create `UserSettings` with `@Id Long userId` and `@OneToOne @MapsId @JoinColumn(name="user_id")`.
+3. Write a transaction saving both user and settings.
+4. Load settings via `em.find(UserSettings.class, user.getId())`.
+5. Observe that one user cannot have two settings rows thanks to the shared primary key.
 
-### Bài tập B: dòng phiếu nhập kho
+### Exercise B: Goods Receipt Lines
 
 Schema:
 
@@ -1192,15 +1192,15 @@ goods_receipts(id PK)
 receipt_lines(receipt_id PK/FK, line_no PK, quantity)
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `ReceiptLineId(receiptId, lineNo)` với `@Embeddable`, `Serializable` và `equals/hashCode`.
-2. Tạo `ReceiptLine` dùng `@EmbeddedId`.
-3. Dùng `@ManyToOne @MapsId("receiptId")` để trỏ `GoodsReceipt`.
-4. Viết transaction tạo một phiếu có ba dòng, kiểm tra các cặp khóa không trùng.
-5. Thử tạo hai dòng cùng `(receiptId, lineNo)` và quan sát việc DB bảo vệ uniqueness.
+1. Create `ReceiptLineId(receiptId, lineNo)` with `@Embeddable`, `Serializable`, and `equals/hashCode`.
+2. Create `ReceiptLine` using `@EmbeddedId`.
+3. Use `@ManyToOne @MapsId("receiptId")` pointing to `GoodsReceipt`.
+4. Write a transaction creating a receipt with three lines and verify non-colliding key pairs.
+5. Attempt to create two lines with the same `(receiptId, lineNo)` and observe DB uniqueness enforcement.
 
-### Bài tập C: bản ghi phân quyền
+### Exercise C: Role Assignment Records
 
 Schema:
 
@@ -1210,59 +1210,59 @@ roles(id PK)
 user_roles(user_id PK/FK, role_id PK/FK, granted_at)
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `UserRoleId(userId, roleId)`.
-2. Tạo entity `UserRole` với hai `@ManyToOne`, mỗi association có một `@MapsId` trỏ đúng thuộc tính ID.
-3. Truy vấn các vai trò theo `user.id` bằng JPQL.
-4. Cân nhắc có cần thời điểm hết hạn hoặc nhiều lần cấp lại vai trò hay không, rồi quyết định khóa ghép hiện tại đã đủ cho nghiệp vụ chưa.
+1. Create `UserRoleId(userId, roleId)`.
+2. Create entity `UserRole` with two `@ManyToOne` fields, each carrying `@MapsId` pointing to the matching ID attribute.
+3. Query roles by `user.id` using JPQL.
+4. Consider whether expiration timestamps or multiple re-grants are needed, and decide if the current composite key suffices for the business.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. `@MapsId` được đặt trên `@EmbeddedId` hay trên association?**
+**1. Is `@MapsId` placed on `@EmbeddedId` or on the association?**
 
-Nó được đặt trên **field/getter của association** (`@ManyToOne` hoặc `@OneToOne`) để nói rằng quan hệ ấy cung cấp toàn bộ/một phần identity của entity phụ thuộc.
+It is placed on the **association field/getter** (`@ManyToOne` or `@OneToOne`) to declare that the relationship supplies all or part of the dependent entity's identity.
 
-**2. `@MapsId("orderId")` có trỏ tới cột `order_id` không?**
+**2. Does `@MapsId("orderId")` point to the `order_id` column?**
 
-Không trực tiếp. `"orderId"` là tên thuộc tính Java thuộc lớp `OrderLineId`. `@JoinColumn(name = "order_id")` mới chỉ rõ tên cột SQL của association.
+Not directly. `"orderId"` is the Java property name inside `OrderLineId`. `@JoinColumn(name = "order_id")` specifies the SQL column name for the association.
 
-**3. Vì sao `AccountProfile` không cần `@GeneratedValue`?**
+**3. Why does `AccountProfile` not need `@GeneratedValue`?**
 
-Vì `AccountProfile.id` được lấy từ `Account.id` qua `@MapsId`. Nếu cấp thêm một dãy ID riêng, hai khóa có thể không trùng nhau, phá vỡ mô hình shared primary key.
+Because `AccountProfile.id` is derived from `Account.id` via `@MapsId`. Generating a separate ID sequence could cause the two keys to diverge, breaking the shared primary key model.
 
-**4. `@MapsId` có tự lưu account transient không?**
+**4. Does `@MapsId` automatically save a transient account?**
 
-Không. Muốn lưu entity cha phải gọi `persist` phù hợp hoặc cấu hình cascade. `@MapsId` chỉ mô tả mối quan hệ về identity.
+No. Saving the parent requires calling `persist` appropriately or configuring cascades. `@MapsId` only describes identity linkage.
 
-**5. Vì sao `OrderLine` dùng `@EmbeddedId` nhưng `PurchaseOrder` chỉ có `@Id`?**
+**5. Why does `OrderLine` use `@EmbeddedId` while `PurchaseOrder` only has `@Id`?**
 
-Vì identity của dòng đơn là cặp `(orderId, lineNo)`, còn đơn hàng có một khóa `id` đơn. Hai entity không nhất thiết dùng cùng kiểu biểu diễn khóa.
+Because an order line's identity is the pair `(orderId, lineNo)`, whereas a purchase order has a single `id` key. Two entities do not have to share the same key representation style.
 
-**6. Có thể dùng hai `@MapsId` trong một entity không?**
+**6. Can you use two `@MapsId` annotations in one entity?**
 
-Có, ví dụ `Enrollment` dùng `studentId` và `courseId`, mỗi thành phần lấy từ một association khác nhau.
+Yes, such as `Enrollment` using `studentId` and `courseId`, each component derived from a separate association.
 
-**7. Khóa ghép có association có cần foreign key constraint ở database?**
+**7. Does a composite key with an association need a database foreign key constraint?**
 
-Nên có. `@MapsId` mô tả ORM mapping, còn FK ở database bảo vệ dữ liệu khỏi tham chiếu không tồn tại, kể cả khi có truy cập bên ngoài JPA.
+Yes. `@MapsId` defines the ORM mapping, whereas a database FK protects data from dangling references, including writes originating outside JPA.
 
-**8. Có nên thay `OrderLine.order` sau khi đã persist để chuyển dòng sang đơn khác?**
+**8. Should you reassign `OrderLine.order` after persisting to move a line to another order?**
 
-Không nên vì như vậy thay thành phần khóa chính. Mô hình nghiệp vụ thường cần tạo/xóa dòng hoặc chuyển sang thiết kế khóa khác.
+No, because doing so mutates a primary key component. Business logic typically creates/removes lines or adopts a different key design.
 
-**9. Nếu dùng `@EmbeddedId`, gọi `em.find(OrderLine.class, 42L)` có đúng không?**
+**9. When using `@EmbeddedId`, is calling `em.find(OrderLine.class, 42L)` valid?**
 
-Không. Phải truyền một `OrderLineId` gồm các thành phần khóa tương ứng.
+No. You must pass an `OrderLineId` containing all corresponding key components.
 
-**10. `@MapsId` có giúp tránh N+1 query tự động không?**
+**10. Does `@MapsId` automatically prevent N+1 queries?**
 
-Không. Nó mô tả nguồn định danh; lazy/eager fetching, JPQL, entity graph và cách provider tạo SQL quyết định truy vấn phát sinh.
+No. It describes the source of identity; lazy/eager fetching, JPQL, entity graphs, and provider SQL generation control what queries run.
 
-## 18. Tổng kết
+## 18. Summary
 
-`@MapsId` giải quyết bài toán **định danh dẫn xuất** trong JPA: khóa chính của entity phụ thuộc được lấy từ association với entity khác, toàn phần hoặc từng thành phần. Với **shared primary key**, `@Id` kết hợp `@OneToOne @MapsId` để hai entity dùng cùng một giá trị khóa. Với **khóa ghép có thành phần liên kết**, `@EmbeddedId` kết hợp `@ManyToOne @MapsId("tênThuộcTínhKhóa")` để liên kết thành phần của khóa ghép với khóa của entity cha; một entity có thể có nhiều association cùng tham gia tạo composite ID.
+`@MapsId` solves **derived identity** in JPA: a dependent entity's primary key is derived wholly or partially from an association with another entity. With a **shared primary key**, `@Id` combines with `@OneToOne @MapsId` so two entities share the exact same key value. With a **composite key having linked components**, `@EmbeddedId` combines with `@ManyToOne @MapsId("keyPropertyName")` to link a component of the composite key to the parent entity's key; a single entity can have multiple associations contributing to its composite ID.
 
-Thiết kế đúng cần bảo đảm cả hai tầng: ở **Java/JPA**, mapping khóa, tên thuộc tính và association nhất quán; ở **database**, composite primary key và foreign key ràng buộc dữ liệu đúng. `@MapsId` không tự bật cascade, không cho phép thay đổi identity sau khi lưu, và không thay thế quyết định về transaction hay fetch strategy.
+Sound design ensures consistency across both layers: in **Java/JPA**, key mappings, property names, and associations align; in the **database**, composite primary keys and foreign keys enforce data integrity. `@MapsId` does not automatically enable cascading, permit mutating identity after saving, or replace transaction and fetch-strategy design.
 
-Khi khóa của một entity thực sự phụ thuộc vào entity khác, `@MapsId` giúp mã nguồn diễn đạt chính xác quy tắc miền, giảm thao tác sao chép ID thủ công và tạo một mô hình ORM rõ ràng hơn cho các cấu trúc khóa chia sẻ và khóa ghép.
+When an entity's key genuinely depends on another entity, `@MapsId` lets your code express domain rules accurately, eliminates manual ID copying, and yields a cleaner ORM model for shared and composite keys.

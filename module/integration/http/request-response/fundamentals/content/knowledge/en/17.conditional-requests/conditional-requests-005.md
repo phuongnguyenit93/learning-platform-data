@@ -1,39 +1,39 @@
-# If-Modified-Since và quan hệ với phản hồi 304
+# If-Modified-Since and Its Relationship to the 304 Response
 
-Giả sử một ứng dụng đã tải tài liệu từ `GET /guides/http`. Khi người dùng mở lại trang sau vài phút, tài liệu trên server có thể vẫn giống như lúc trước. Nếu server gửi lại toàn bộ JSON, HTML hoặc file mỗi lần, hệ thống sẽ tiêu tốn băng thông và thời gian không cần thiết. HTTP hỗ trợ **yêu cầu có điều kiện (conditional request)**: client gửi `If-Modified-Since` để hỏi xem **biểu diễn được chọn đã sửa đổi sau một mốc thời gian hay chưa**.
+Suppose an application previously downloaded a document via `GET /guides/http`. When the user reopens the page a few minutes later, the document on the server may still be identical to before. If the server resends the entire JSON, HTML, or file every time, the system wastes bandwidth and time unnecessarily. HTTP supports **conditional requests**: the client sends `If-Modified-Since` to ask whether the **selected representation has been modified after a given timestamp**.
 
-Nếu biểu diễn không thay đổi sau mốc đó và những điều kiện của giao thức được đáp ứng, server có thể trả **`304 Not Modified`**, tức **không gửi lại response content**. Client/cache dùng representation đã lưu phù hợp và cập nhật metadata nếu cần. Nếu biểu diễn đã thay đổi, request thường nhận **`200 OK` với representation mới**.
+If the representation has not changed since that time and protocol conditions are met, the server can return **`304 Not Modified`**, meaning **no response content is resent**. The client/cache uses the appropriate stored representation and updates metadata if needed. If the representation has changed, the request typically receives **`200 OK` with the new representation**.
 
-Đây là một phần quan trọng của hành trình HTTP request–response: URL xác định tài nguyên, method quyết định thao tác, các header fields mang điều kiện và metadata, status code phản ánh kết quả, còn quy tắc body/framing cho biết dữ liệu nào thực sự được truyền. Bài học sẽ phân tích toàn bộ quy trình ấy qua HTTP/1.1 và đối chiếu với HTTP/2–HTTP/3.
+This is an important part of the HTTP request–response journey: the URL identifies the resource, the method determines the operation, header fields carry conditions and metadata, the status code reflects the outcome, and body/framing rules define what data is actually transmitted. This lesson analyzes that entire flow over HTTP/1.1 and compares it with HTTP/2–HTTP/3.
 
-**Sau bài này, bạn sẽ:**
+**After this lesson, you will:**
 
-1. Hiểu `Last-Modified` và `If-Modified-Since` khác vai trò như thế nào.
-2. Đọc được luồng `GET → 200 → GET có điều kiện → 304/200`.
-3. Biết vì sao `304` **không có body**, không đồng nghĩa với tài nguyên rỗng.
-4. Áp dụng quy tắc so sánh **“đã sửa đổi sau mốc thời gian?”**, phân biệt với `If-Unmodified-Since`.
-5. Hiểu ưu tiên `If-None-Match`, hạn chế độ chính xác một giây, `Vary` và cache freshness.
-6. Thực hành với lệnh `curl`, Java HttpClient và các bài tập đọc HTTP trace.
+1. Understand how `Last-Modified` and `If-Modified-Since` differ in role.
+2. Read a `GET -> 200 -> conditional GET -> 304/200` flow.
+3. Know why `304` **has no body**, and does not mean an empty resource.
+4. Apply the **"modified after timestamp?"** comparison rule, distinguishing it from `If-Unmodified-Since`.
+5. Understand `If-None-Match` precedence, one-second precision limitations, `Vary`, and cache freshness.
+6. Practice with `curl` commands, Java HttpClient, and HTTP trace-reading exercises.
 
-## 1. Hai field khác nhau: Last-Modified và If-Modified-Since
+## 1. Two different fields: Last-Modified and If-Modified-Since
 
-**`Last-Modified`** là một **response field** do server cung cấp, chỉ thời điểm origin server tin rằng **selected representation** đã được sửa đổi lần cuối. **`If-Modified-Since`** là một **request field**: client gửi mốc thời gian để yêu cầu server đánh giá điều kiện trước khi gửi representation.
+**`Last-Modified`** is a **response field** provided by the server, indicating the time the origin server believes the **selected representation** was last modified. **`If-Modified-Since`** is a **request field**: the client sends a timestamp asking the server to evaluate the condition before sending the representation.
 
-| Field | Chiều truyền | Câu hỏi nó trả lời | Ví dụ |
+| Field | Transfer direction | Question it answers | Example |
 | --- | --- | --- | --- |
-| `Last-Modified` | Server → client | Biểu diễn được chọn sửa đổi lần cuối khi nào? | `Last-Modified: Tue, 10 Nov 2026 09:00:00 GMT` |
-| `If-Modified-Since` | Client → server | Biểu diễn đã được sửa **sau** mốc này chưa? | `If-Modified-Since: Tue, 10 Nov 2026 09:00:00 GMT` |
-| `Date` | Thường server → client | Thông điệp HTTP được phát sinh lúc nào? | `Date: Tue, 10 Nov 2026 09:05:00 GMT` |
-| `ETag` | Server → client | Entity tag để kiểm chứng biểu diễn | `ETag: "guide-v3"` |
-| `If-None-Match` | Client → server | Selected representation có **không khớp** các entity tag đã biết không? | `If-None-Match: "guide-v3"` |
+| `Last-Modified` | Server → client | When was the selected representation last modified? | `Last-Modified: Tue, 10 Nov 2026 09:00:00 GMT` |
+| `If-Modified-Since` | Client → server | Has the representation been modified **after** this time? | `If-Modified-Since: Tue, 10 Nov 2026 09:00:00 GMT` |
+| `Date` | Usually server → client | When was the HTTP message generated? | `Date: Tue, 10 Nov 2026 09:05:00 GMT` |
+| `ETag` | Server → client | Entity tag to validate the representation | `ETag: "guide-v3"` |
+| `If-None-Match` | Client → server | Does the selected representation **not match** the known entity tags? | `If-None-Match: "guide-v3"` |
 
-Một tài nguyên có thể được sửa lúc **09:00** nhưng được trả cho client lúc **09:05**. Bởi vậy, `Last-Modified` **không** phải `Date` và cũng **không** phải thời gian hết hạn của cache.
+A resource may be modified at **09:00** yet returned to a client at **09:05**. Therefore, `Last-Modified` is **neither** `Date` **nor** the cache expiration time.
 
-### 1.1. Mốc ngày thuộc biểu diễn nào?
+### 1.1. Which representation does the date belong to?
 
-Một URI có thể có nhiều biểu diễn: JSON hay HTML, tiếng Việt hay tiếng Anh, nén hoặc không nén. Server chọn một representation dựa trên ngữ nghĩa request và content negotiation. Validator thời gian được hiểu trong **ngữ cảnh selected representation**, không phải một thời gian toàn cục có thể áp dụng bừa cho mọi URI hoặc mọi biến thể.
+A single URI can have multiple representations: JSON or HTML, Vietnamese or English, compressed or uncompressed. The server chooses a representation based on request semantics and content negotiation. Time validators are interpreted in the **context of the selected representation**, not as a global timestamp that can be arbitrarily applied to every URI or variant.
 
-Ví dụ:
+For example:
 
 ```http
 GET /manual HTTP/1.1
@@ -55,15 +55,15 @@ Content-Length: 16
 {"title":"HTTP"}
 ```
 
-Content JSON có **16 byte ASCII**. `Vary` thông báo rằng việc lựa chọn response liên quan tới các request fields `Accept` và `Accept-Language`. Cache phải xét các thông tin đó trước khi dùng lại biểu diễn đã lưu.
+The JSON content is **16 ASCII bytes**. `Vary` informs caches that response selection depends on the `Accept` and `Accept-Language` request fields. Caches must inspect that information before reusing a stored representation.
 
-## 2. Quy trình đầy đủ: GET đầu tiên, kiểm chứng lại, nhận 304 hoặc 200
+## 2. Full workflow: initial GET, revalidation, receiving 304 or 200
 
-Hãy theo dõi một tài liệu tại `https://docs.example.test/guides/http`. Trong ví dụ, origin hỗ trợ kiểm chứng dựa trên thời gian.
+Let us trace a document at `https://docs.example.test/guides/http`. In the example, the origin supports time-based validation.
 
-### 2.1. Lần tải đầu: 200 OK mang representation và thời điểm sửa đổi
+### 2.1. Initial fetch: 200 OK carrying representation and modification time
 
-**Request ban đầu:**
+**Initial request:**
 
 ```http
 GET /guides/http HTTP/1.1
@@ -72,7 +72,7 @@ Accept: application/json
 
 ```
 
-**Response ban đầu:**
+**Initial response:**
 
 ```http
 HTTP/1.1 200 OK
@@ -85,11 +85,11 @@ Content-Length: 16
 {"title":"HTTP"}
 ```
 
-Nếu quy tắc lưu cache cho phép, client/cache giữ **representation data** `{"title":"HTTP"}` cùng các response fields, đặc biệt là `Last-Modified`. `Cache-Control: max-age=60` là thông tin về **freshness**; nó khác câu hỏi biểu diễn đã sửa đổi chưa.
+If caching rules allow storage, the client/cache retains the **representation data** `{"title":"HTTP"}` along with the response fields, especially `Last-Modified`. `Cache-Control: max-age=60` provides **freshness** information; it is separate from the question of whether the representation has been modified.
 
-### 2.2. Khi cần revalidate: gửi GET kèm If-Modified-Since
+### 2.2. When revalidation is needed: sending GET with If-Modified-Since
 
-Giả sử sau đó cache phải xác thực lại bản đã lưu:
+Suppose later the cache must revalidate its stored copy:
 
 ```http
 GET /guides/http HTTP/1.1
@@ -99,11 +99,11 @@ If-Modified-Since: Tue, 10 Nov 2026 09:00:00 GMT
 
 ```
 
-Client gửi **nguyên mốc HTTP-date** đã nhận, không tự thay bằng giờ hiện tại trên thiết bị. Câu hỏi gửi tới server là: “Biểu diễn sẽ được chọn cho request này đã sửa **sau 09:00:00 GMT** chưa?”
+The client sends the **exact HTTP-date** it received, rather than replacing it with the device's current clock. The question sent to the server is: "Has the representation that will be selected for this request been modified **after 09:00:00 GMT**?"
 
-### 2.3. Nhánh A: chưa sửa sau mốc — 304 Not Modified
+### 2.3. Branch A: unmodified since timestamp — 304 Not Modified
 
-Nếu Last-Modified của selected representation hiện tại **sớm hơn hoặc bằng mốc yêu cầu**, việc kiểm chứng thường dẫn đến:
+If the current selected representation's Last-Modified is **earlier than or equal to the requested timestamp**, validation typically results in:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -113,18 +113,18 @@ Cache-Control: max-age=60
 
 ```
 
-**Response này hoàn chỉnh ngay sau dòng trống kết thúc header. Không có JSON body.**
+**This response is complete immediately after the blank line ending the header section. There is no JSON body.**
 
-Điều mà `304` cho biết:
+What `304` indicates:
 
-- Server **không truyền lại representation content** vì điều kiện kiểm chứng có hiệu lực.
-- Client/cache cần tìm **bản đã lưu phù hợp** để tiếp tục cung cấp dữ liệu ứng dụng.
-- Metadata từ response `304` có thể được dùng để cập nhật stored response theo quy tắc HTTP caching.
-- Response `304` **không có nghĩa tài nguyên dài 0 byte**, không có nghĩa JSON là `null` hay `[]`.
+- The server **is not retransmitting representation content** because the validation condition applies.
+- The client/cache needs to locate the **appropriate stored copy** to keep supplying application data.
+- Metadata from the `304` response can be used to update the stored response per HTTP caching rules.
+- A `304` response **does not mean the resource is 0 bytes long**, nor does it mean JSON `null` or `[]`.
 
-### 2.4. Nhánh B: đã sửa sau mốc — gửi representation mới
+### 2.4. Branch B: modified since timestamp — sending a new representation
 
-Nếu nội dung sửa lúc **09:06:00 GMT**, server có thể trả:
+If the content was modified at **09:06:00 GMT**, the server may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -137,11 +137,11 @@ Content-Length: 19
 {"title":"HTTP v2"}
 ```
 
-Body mới dài **19 byte ASCII**; client/cache có thể cập nhật representation và thời gian sửa đổi đã lưu nếu việc lưu được phép.
+The new body is **19 ASCII bytes**; the client/cache can update its stored representation and modification timestamp if storage is allowed.
 
-**Không suy ra rằng điều kiện không thỏa thì chắc chắn phải nhận `200`.** Nếu tài nguyên đã bị xóa, request không được phép truy cập hoặc có sự cố, server vẫn có thể trả một status khác theo ngữ nghĩa HTTP. Ví dụ `200` chỉ minh họa trường hợp vẫn có representation mới để gửi.
+**Do not infer that failing the condition always yields `200`.** If the resource was deleted, the request is unauthorized, or an error occurs, the server may still return another status under HTTP semantics. The `200` example illustrates only the case where a new representation is available to send.
 
-### 2.5. Sơ đồ của một vòng revalidation
+### 2.5. Diagram of a revalidation round trip
 
 ```mermaid
 sequenceDiagram
@@ -149,104 +149,104 @@ sequenceDiagram
     participant S as Origin server
     C->>S: GET /guides/http
     S-->>C: 200 + Last-Modified 09:00 + JSON
-    Note over C: Lưu body và validator nếu được phép
+    Note over C: Store body and validator if cacheable
     C->>S: GET + If-Modified-Since 09:00
-    alt Chưa sửa sau mốc
-        S-->>C: 304 + metadata, không có body
-        Note over C: Dùng bản phù hợp đã lưu
-    else Đã sửa sau mốc
-        S-->>C: 200 + Last-Modified mới + JSON mới
+    alt Unmodified since timestamp
+        S-->>C: 304 + metadata, no body
+        Note over C: Use matching stored copy
+    else Modified since timestamp
+        S-->>C: 200 + new Last-Modified + new JSON
     end
 ```
 
-## 3. Điều kiện được đánh giá theo thời điểm nào?
+## 3. Against what timestamp is the condition evaluated?
 
-Ở mức khái niệm, với một selected representation có thông tin sửa đổi đáng tin cậy:
+Conceptually, for a selected representation with reliable modification information:
 
-- **Last-Modified sau `If-Modified-Since`:** điều kiện “đã được sửa sau mốc” là **đúng**; server tiếp tục xử lý request thông thường, chẳng hạn trả `200` kèm content mới.
-- **Last-Modified bằng hoặc trước `If-Modified-Since`:** biểu diễn **không được xem là đã sửa sau mốc đó**; một `GET`/`HEAD` có điều kiện thích hợp có thể được đáp bằng `304`.
+- **Last-Modified after `If-Modified-Since`:** the "modified after timestamp" condition is **true**; the server continues normal request processing, such as returning `200` with the new content.
+- **Last-Modified equal to or before `If-Modified-Since`:** the representation is **not considered modified after that timestamp**; an appropriate conditional `GET`/`HEAD` can be answered with `304`.
 
-| Last-Modified hiện tại | If-Modified-Since do client gửi | Đã sửa sau mốc? | Kết quả `GET` thường gặp |
+| Current Last-Modified | Client's If-Modified-Since | Modified after timestamp? | Typical `GET` outcome |
 | --- | --- | --- | --- |
-| `09:00:00 GMT` | `09:00:00 GMT` | Không | `304` |
-| `08:59:00 GMT` | `09:00:00 GMT` | Không | `304` |
-| `09:01:00 GMT` | `09:00:00 GMT` | Có | `200` với biểu diễn mới |
-| `09:00:01 GMT` | `09:00:00 GMT` | Có | `200` với biểu diễn mới |
+| `09:00:00 GMT` | `09:00:00 GMT` | No | `304` |
+| `08:59:00 GMT` | `09:00:00 GMT` | No | `304` |
+| `09:01:00 GMT` | `09:00:00 GMT` | Yes | `200` with new representation |
+| `09:00:01 GMT` | `09:00:00 GMT` | Yes | `200` with new representation |
 
-Bảng trên giả định **`GET` hợp lệ, representation có Last-Modified được đánh giá, các precondition khác không chi phối và response nếu không có điều kiện là `200`**. RFC 9110 quy định thứ tự đánh giá precondition và các trường hợp phải bỏ qua field; không được áp dụng bảng như một quy tắc để ép mọi response thành `304`.
+The table assumes **a valid `GET`, a representation with an evaluated Last-Modified, no overriding preconditions, and a normal unconditional response of `200`**. RFC 9110 specifies precondition evaluation order and cases where the field must be ignored; do not treat the table as a rule forcing every response to `304`.
 
-### 3.1. Vì sao “sau” khác “sau hoặc bằng”?
+### 3.1. Why is "after" different from "after or equal to"?
 
-Nếu tài liệu được sửa lúc `09:00:00` và client đã có bản tại mốc `09:00:00`, gửi `If-Modified-Since: ... 09:00:00 GMT` nghĩa là **hỏi xem có sửa đổi xảy ra sau mốc**. Nếu mốc hiện tại bằng đúng giá trị ấy, về nguyên tắc server không cần gửi lại content.
+If a document was modified at `09:00:00` and the client already holds the copy from `09:00:00`, sending `If-Modified-Since: ... 09:00:00 GMT` means **asking whether any modification occurred after that time**. When the current timestamp equals that exact value, in principle the server does not need to resend content.
 
-Nếu viết logic so sánh ngày như `>=` thay cho `>` ở tình huống đơn giản này, server có thể gửi `200` và body dù không có thay đổi sau mốc. Tuy nhiên, việc triển khai HTTP thực tế phải xét thêm **độ tin cậy của Last-Modified**, các precondition khác và quy tắc chuẩn.
+If date comparison logic is written as `>=` instead of `>` in this simple case, the server can return `200` and a body even with no change after the timestamp. However, real HTTP implementations must also account for **Last-Modified reliability**, other preconditions, and standard rules.
 
-### 3.2. Nếu không có Last-Modified hoặc không xác định được thời điểm?
+### 3.2. What if there is no Last-Modified or the time cannot be determined?
 
-Không được tự trả `304` chỉ vì request có `If-Modified-Since`. Khi server **không có cơ sở thích hợp để đánh giá điều kiện thời gian**, nó cần xử lý request theo ngữ nghĩa thông thường thay vì khẳng định không có thay đổi.
+You must not blindly return `304` just because the request contains `If-Modified-Since`. When the server **lacks an appropriate basis to evaluate the time condition**, it must process the request under normal semantics rather than asserting nothing changed.
 
-Tương tự, `If-Modified-Since` **không phải** một lệnh “chỉ lấy phiên bản tài nguyên ở thời điểm đó”. Nó là **điều kiện đối với selected representation hiện tại**, không phải API truy vấn lịch sử.
+Similarly, `If-Modified-Since` is **not** a command to "retrieve the version of the resource as it existed at that point in time." It is a **condition on the current selected representation**, not a historical query API.
 
-## 4. HTTP-date: định dạng hợp lệ và giới hạn chính xác một giây
+## 4. HTTP-date: valid format and one-second precision limit
 
-Giá trị của `If-Modified-Since` phải là **HTTP-date**. Bên gửi tạo giá trị theo dạng **IMF-fixdate**:
+The value of `If-Modified-Since` must be an **HTTP-date**. Senders generate values in **IMF-fixdate** format:
 
 ```http
 If-Modified-Since: Tue, 10 Nov 2026 09:00:00 GMT
 ```
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Thứ viết tắt | `Tue` | Thứ Ba |
-| Ngày/tháng/năm | `10 Nov 2026` | Ngày dương lịch |
-| Giờ/phút/giây | `09:00:00` | Thời gian với **độ phân giải giây** |
-| Múi giờ | `GMT` | Dạng thời gian bắt buộc trong định dạng bên gửi |
+| Abbreviated weekday | `Tue` | Tuesday |
+| Day/month/year | `10 Nov 2026` | Calendar date |
+| Hour/minute/second | `09:00:00` | Time with **one-second resolution** |
+| Timezone | `GMT` | Required timezone form in sender format |
 
-Không gửi tùy ý chuỗi `2026-11-10T09:00:00+07:00` thay cho IMF-fixdate, dù đó là một thời điểm theo ISO 8601. Không gửi `yesterday`, `now`, số Unix epoch hoặc giờ địa phương không được mã hóa đúng thành HTTP-date.
+Do not arbitrarily send a string like `2026-11-10T09:00:00+07:00` in place of IMF-fixdate, even though it represents an ISO 8601 timestamp. Do not send `yesterday`, `now`, a Unix epoch number, or local time not properly encoded as an HTTP-date.
 
-### 4.1. Hạn chế trong cùng một giây
+### 4.1. Same-second limitation
 
-Giả sử cơ sở dữ liệu ghi hai phiên bản:
+Suppose a database records two versions:
 
 ```text
-09:00:00.120 GMT  Lưu bản v1
-09:00:00.780 GMT  Lưu bản v2
+09:00:00.120 GMT  Save v1
+09:00:00.780 GMT  Save v2
 ```
 
-Hai sự kiện khác nhau chỉ **660 mili giây** nhưng cả hai có thể xuất hiện với cùng:
+Two events separated by **660 milliseconds** can both appear with the exact same:
 
 ```http
 Last-Modified: Tue, 10 Nov 2026 09:00:00 GMT
 ```
 
-Client đã giữ bản v1 và gửi `If-Modified-Since` ứng với `09:00:00 GMT`. Nếu origin chỉ dựa vào timestamp bị làm tròn đến giây, nó có nguy cơ **không phát hiện v2** và trả `304` dù dữ liệu ứng dụng đã đổi.
+A client holding v1 sends `If-Modified-Since` matching `09:00:00 GMT`. If the origin relies solely on a timestamp truncated to seconds, it risks **missing v2** and returning `304` even though application data changed.
 
-**Do đó, Last-Modified không phải bộ đếm phiên bản tuyệt đối.** Với API có cập nhật thường xuyên, một **strong ETag** được server quản lý đúng thường giúp phân biệt phiên bản chính xác hơn.
+**Thus, Last-Modified is not an absolute version counter.** For APIs with frequent updates, a properly server-managed **strong ETag** generally distinguishes versions more accurately.
 
-### 4.2. Sai lệch đồng hồ và mốc thời gian tương lai
+### 4.2. Clock skew and future timestamps
 
-Trong hệ thống nhiều node, đồng hồ máy tạo nội dung, máy tạo response và cache có thể lệch nhau. Một timestamp trong tương lai hoặc timestamp không đáng tin không phải cơ sở để khẳng định representation chưa đổi.
+In multi-node systems, the clocks of content producers, response generators, and caches can drift apart. A future timestamp or unreliable timestamp is no basis to assert that the representation is unchanged.
 
-**Cách xử lý thực hành:** Client nên lấy mốc `Last-Modified` **do server trả** và gửi lại nguyên vẹn, thay vì tạo `If-Modified-Since` bằng giờ trên máy client. Origin cần quản lý metadata thời gian nhất quán và đánh giá precondition theo RFC 9110.
+**Practical handling:** Clients should take the `Last-Modified` timestamp **returned by the server** and send it back verbatim, rather than constructing `If-Modified-Since` from the client machine's clock. Origins should manage time metadata consistently and evaluate preconditions per RFC 9110.
 
-Một HTTP-date sớm hơn hiện tại rất lâu **không tự bảo đảm** dữ liệu không đổi hay validator luôn đủ mạnh. HTTP còn có quy tắc cụ thể về mức độ mạnh/yếu của validator thời gian, nhất là khi dùng nó cho byte range.
+An HTTP-date far earlier than the present **does not by itself guarantee** unchanged data or that the validator is always strong enough. HTTP also defines specific rules on time-validator strength/weakness, especially when used for byte ranges.
 
-## 5. Khi nào If-Modified-Since phải bị bỏ qua?
+## 5. When must If-Modified-Since be ignored?
 
-Một field hiện diện trong request không có nghĩa server phải dùng nó. Các trường hợp quan trọng trong RFC 9110:
+The presence of a field in a request does not mean the server must apply it. Important cases in RFC 9110:
 
-| Trường hợp | Cách xử lý đúng | Vì sao? |
+| Case | Correct handling | Why? |
 | --- | --- | --- |
-| Method là `GET` | Có thể đánh giá field nếu hợp lệ và áp dụng được | Đây là phương thức đọc có thể nhận `304` |
-| Method là `HEAD` | Có thể đánh giá field nếu hợp lệ và áp dụng được | `HEAD` có ngữ nghĩa kiểm chứng tương tự nhưng không có response content |
-| Method là `POST`, `PUT` hoặc `DELETE` | **Bỏ qua `If-Modified-Since`** | Field được định nghĩa cho `GET`/`HEAD` |
-| Request có cả `If-None-Match` và `If-Modified-Since` | **Bỏ qua `If-Modified-Since`** | ETag condition có mức ưu tiên cao hơn |
-| Giá trị không phải HTTP-date hợp lệ | **Bỏ qua field** | Không có điều kiện ngày hợp lệ để đánh giá |
-| Request vốn không thể nhận response `200` thích hợp khi bỏ điều kiện | Không tự ép thành `304` | Precondition phải được đánh giá theo thứ tự và quy tắc của RFC |
+| Method is `GET` | May evaluate the field if valid and applicable | Read method eligible for `304` |
+| Method is `HEAD` | May evaluate the field if valid and applicable | `HEAD` has similar validation semantics without response content |
+| Method is `POST`, `PUT`, or `DELETE` | **Ignore `If-Modified-Since`** | Field is defined for `GET`/`HEAD` |
+| Request has both `If-None-Match` and `If-Modified-Since` | **Ignore `If-Modified-Since`** | ETag condition takes higher precedence |
+| Value is not a valid HTTP-date | **Ignore the field** | No valid date condition to evaluate |
+| Request could not yield an appropriate `200` response without conditions | Do not force into `304` | Preconditions must be evaluated per RFC order and rules |
 
-### 5.1. Field không hợp lệ không phải lời hứa trả 400 trong mọi trường hợp
+### 5.1. An invalid field is not a promise to return 400 in all cases
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /guides/http HTTP/1.1
@@ -255,9 +255,9 @@ If-Modified-Since: yesterday
 
 ```
 
-`yesterday` không phải HTTP-date hợp lệ. Với `If-Modified-Since`, quy tắc là **bỏ qua giá trị không hợp lệ**, không phải mặc định trả `304`, và cũng không có quy tắc chung bắt buộc trả `400` riêng vì field này.
+`yesterday` is not a valid HTTP-date. For `If-Modified-Since`, the rule is to **ignore an invalid value**, not to return `304` by default, nor is there a general rule mandating `400` specifically for this field.
 
-### 5.2. POST kèm If-Modified-Since không biến thành conditional GET
+### 5.2. POST with If-Modified-Since does not become conditional GET
 
 ```http
 POST /jobs HTTP/1.1
@@ -267,11 +267,11 @@ Content-Length: 0
 
 ```
 
-`POST` vẫn là `POST`. Server **bỏ qua** `If-Modified-Since` khi đánh giá precondition và xử lý method theo ngữ nghĩa của endpoint. Nếu muốn bảo vệ thao tác ghi dựa trên một phiên bản đã biết, hãy xem **`If-Match`** với strong ETag hoặc **`If-Unmodified-Since`** theo trường hợp áp dụng; không dùng `If-Modified-Since` để thay thế.
+`POST` remains `POST`. The server **ignores** `If-Modified-Since` during precondition evaluation and processes the method per endpoint semantics. If you want to guard a write based on a known version, look to **`If-Match`** with a strong ETag or **`If-Unmodified-Since`** where applicable; do not use `If-Modified-Since` as a substitute.
 
-## 6. Ưu tiên If-None-Match khi có cả ETag và thời gian
+## 6. Precedence of If-None-Match when both ETag and time are present
 
-Origin thường trả cả hai validator:
+Origins often return both validators:
 
 ```http
 HTTP/1.1 200 OK
@@ -283,7 +283,7 @@ Content-Length: 16
 {"title":"HTTP"}
 ```
 
-Client/cache có thể gửi:
+The client/cache may send:
 
 ```http
 GET /guides/http HTTP/1.1
@@ -293,42 +293,42 @@ If-Modified-Since: Tue, 10 Nov 2026 09:00:00 GMT
 
 ```
 
-**Quy tắc bắt buộc:** Khi request đã có **`If-None-Match`**, bên nhận **phải bỏ qua `If-Modified-Since`**. Không được so sánh cả hai rồi tự chọn bất kỳ kết quả nào dễ dùng.
+**Mandatory rule:** When the request already includes **`If-None-Match`**, the recipient **must ignore `If-Modified-Since`**. It must not evaluate both and pick whichever result is convenient.
 
-Sự ưu tiên này đặc biệt quan trọng khi dữ liệu sửa **nhiều lần trong một giây**: timestamp có thể trùng dù representation đã thay đổi, trong khi một ETag được quản lý đúng có thể phân biệt phiên bản.
+This precedence is especially important when data changes **multiple times within a second**: timestamps may collide even though the representation changed, whereas a properly managed ETag can distinguish versions.
 
-| Tình huống | Điều kiện thực sự có hiệu lực | Kết quả thường thấy trên `GET` |
+| Situation | Condition that actually takes effect | Typical outcome on `GET` |
 | --- | --- | --- |
-| Chỉ có `If-Modified-Since` | So ngày nếu điều kiện hợp lệ | `304` hoặc response thông thường |
-| Chỉ có `If-None-Match` | So ETag theo **weak comparison** | `304` nếu selected representation khớp |
-| Có cả hai | **`If-None-Match`** | Ngày bị bỏ qua |
-| `If-None-Match` không khớp, ngày tình cờ bằng | **Không dùng kết quả ngày** | Xử lý `GET` thông thường; có thể `200` |
+| Only `If-Modified-Since` | Compare date if condition is valid | `304` or normal response |
+| Only `If-None-Match` | Compare ETag via **weak comparison** | `304` if selected representation matches |
+| Both present | **`If-None-Match`** | Date is ignored |
+| `If-None-Match` does not match, date happens to equal | **Do not use date result** | Normal `GET` processing; possibly `200` |
 
-### 6.1. Vì sao If-None-Match dùng weak comparison?
+### 6.1. Why does If-None-Match use weak comparison?
 
-`If-None-Match` hỗ trợ kiểm chứng xem một selected representation còn đủ tương đương để dùng bản lưu hay không. Nó dùng **weak comparison**:
+`If-None-Match` supports checking whether a selected representation is still equivalent enough to reuse a stored copy. It uses **weak comparison**:
 
 ```text
-ETag hiện tại "v8"    so với If-None-Match "v8"     → khớp
-ETag hiện tại W/"v8"  so với If-None-Match "v8"     → khớp
-ETag hiện tại "v9"    so với If-None-Match "v8"     → không khớp
+Current ETag "v8"    vs. If-None-Match "v8"     -> match
+Current ETag W/"v8"  vs. If-None-Match "v8"     -> match
+Current ETag "v9"    vs. If-None-Match "v8"     -> no match
 ```
 
-Phần opaque tag vẫn **phân biệt hoa/thường**. Một weak tag `W/"v8"` có thể phù hợp cho cache validation, nhưng không tự đủ để chống cập nhật mất dữ liệu bằng `If-Match`, vốn dùng **strong comparison**.
+The opaque tag part remains **case-sensitive**. A weak tag `W/"v8"` can suit cache validation, yet is not sufficient to prevent lost updates with `If-Match`, which uses **strong comparison**.
 
-## 7. 304 không có body: xử lý response và cập nhật cache
+## 7. 304 has no body: processing the response and updating cache
 
-Response `304 Not Modified` là **kết quả của conditional `GET`/`HEAD`**, không phải một representation mới dài 0 byte. Nó có thể mang các HTTP fields giúp cache cập nhật stored response.
+A `304 Not Modified` response is the **outcome of a conditional `GET`/`HEAD`**, not a new 0-byte representation. It can carry HTTP fields that help caches update a stored response.
 
-### 7.1. Những điều không được làm
+### 7.1. What not to do
 
-- **Không parse JSON trong `304`.** Không có byte body để parse thành `{}`, `[]` hay `null`.
-- **Không xóa body đã lưu** chỉ vì response `304` không mang content.
-- **Không dùng bản lưu bất kỳ cùng URL** nếu request khác biến thể theo `Vary`.
-- **Không bỏ qua metadata mới** trong `304`; quy tắc RFC 9111 quyết định cách cập nhật.
-- **Không coi `304` là lỗi transport** chỉ vì công cụ không hiển thị content.
+- **Do not parse JSON in `304`.** There are no body bytes to parse into `{}`, `[]`, or `null`.
+- **Do not delete the stored body** merely because the `304` response carries no content.
+- **Do not reuse an arbitrary stored copy at the same URL** if the request targets a different variant per `Vary`.
+- **Do not discard new metadata** in `304`; RFC 9111 rules govern how updates apply.
+- **Do not treat `304` as a transport error** simply because a tool displays no content.
 
-Ví dụ, cache đã có representation cũ với `Cache-Control: max-age=60` và nhận:
+For example, a cache holds an older representation with `Cache-Control: max-age=60` and receives:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -338,30 +338,30 @@ ETag: "guide-v8"
 
 ```
 
-Cache có thể cập nhật các metadata thích hợp của stored response, rồi tái sử dụng nội dung cũ nếu vẫn đáp ứng điều kiện. `max-age=120` ở ví dụ **không có nghĩa** representation body được gửi kèm `304`.
+The cache can update the appropriate metadata of the stored response, then reuse the old content if conditions still hold. `max-age=120` in the example **does not mean** the representation body was sent inside `304`.
 
-### 7.2. Nếu client chỉ giữ ngày mà không có body?
+### 7.2. What if the client kept only the date and has no body?
 
-Giả sử ứng dụng lưu chuỗi `Tue, 10 Nov 2026 09:00:00 GMT` nhưng đã xóa JSON. Gửi conditional `GET` vẫn có thể nhận `304` khi điều kiện phù hợp, song ứng dụng **không có representation data để dùng lại**.
+Suppose an application saved the string `Tue, 10 Nov 2026 09:00:00 GMT` yet discarded the JSON. Sending a conditional `GET` can still receive `304` when the condition matches, yet the application **has no representation data to reuse**.
 
-Trong tình huống đó, hãy gửi lại `GET` **không mang điều kiện kiểm chứng cũ** để lấy body đầy đủ, hoặc giao việc xử lý cho cache HTTP đúng chuẩn. **Không tự chế JSON** từ một response `304`.
+In that situation, resend a `GET` **without the stale validation condition** to obtain the full body, or delegate handling to a compliant HTTP cache. **Do not invent JSON** from a `304` response.
 
-### 7.3. Cache freshness không đồng nhất với Last-Modified
+### 7.3. Cache freshness is not identical to Last-Modified
 
-| Field hoặc khái niệm | Vai trò |
+| Field or concept | Role |
 | --- | --- |
-| `Cache-Control: max-age=60` | Freshness lifetime theo quy tắc cache |
-| `Age` | Tuổi ước lượng của response tại cache |
-| `Expires` | Thời điểm hết fresh khi áp dụng quy tắc tương ứng |
-| `Last-Modified` | Validator của selected representation dựa trên thời gian sửa |
-| `If-Modified-Since` | Điều kiện client gửi khi cần đánh giá xem có sửa đổi sau mốc |
-| `ETag` / `If-None-Match` | Validator và điều kiện bằng entity tag |
+| `Cache-Control: max-age=60` | Freshness lifetime under caching rules |
+| `Age` | Estimated age of the response in cache |
+| `Expires` | Freshness expiration time under applicable rules |
+| `Last-Modified` | Validator for the selected representation based on modification time |
+| `If-Modified-Since` | Condition sent by the client when checking for modification after a timestamp |
+| `ETag` / `If-None-Match` | Entity-tag validator and condition |
 
-Một response còn fresh có thể được cache phục vụ **không cần request mạng**. Một response stale có thể cần revalidation và nhận `304`. `Last-Modified` không tự định nghĩa TTL cho mọi tài nguyên; cache phải dùng quy tắc RFC 9111, kể cả khả năng heuristic freshness chỉ trong những trường hợp được phép.
+A response that is still fresh can be served by a cache **without a network request**. A stale response may require revalidation and receive `304`. `Last-Modified` does not by itself define a TTL for every resource; caches must follow RFC 9111 rules, including heuristic freshness only where permitted.
 
-## 8. Content negotiation và Vary: chọn đúng biểu diễn trước khi xét ngày
+## 8. Content negotiation and Vary: selecting the right representation before checking the date
 
-Một URI có thể có nhiều representation:
+A single URI can have multiple representations:
 
 ```http
 GET /manual HTTP/1.1
@@ -384,62 +384,62 @@ Content-Length: 16
 {"title":"HTTP"}
 ```
 
-Ở request tiếp theo, nếu client chuyển `Accept: text/html` hoặc `Accept-Language: en`, selected representation có thể **khác**. Bản JSON tiếng Việt đã lưu không đương nhiên trở thành biểu diễn phù hợp cho request mới.
+On the next request, if the client switches to `Accept: text/html` or `Accept-Language: en`, the selected representation may be **different**. The stored Vietnamese JSON copy does not automatically become a valid representation for the new request.
 
-**Vai trò riêng:**
+**Separate roles:**
 
-1. **`Vary`** cho cache biết các request fields ảnh hưởng tới việc dùng lại response đã lưu.
-2. **`Last-Modified`** gắn với thời điểm sửa đổi của selected representation mà server cung cấp.
-3. **`If-Modified-Since`** kiểm chứng ngày của representation được chọn cho request hiện tại, không truy vấn tự động mọi biến thể.
-4. **`Content-Type`, `Content-Language`, `Content-Encoding`** mô tả representation data đã được chọn, nếu có content.
+1. **`Vary`** tells caches which request fields affect reusing a stored response.
+2. **`Last-Modified`** is tied to the modification time of the selected representation supplied by the server.
+3. **`If-Modified-Since`** validates the date of the representation selected for the current request, not automatically querying every variant.
+4. **`Content-Type`, `Content-Language`, `Content-Encoding`** describe the selected representation data, if content is present.
 
-Ví dụ cùng `/manual` nhưng bản tiếng Anh được cập nhật sau bản tiếng Việt. Không nên lấy Last-Modified của tiếng Việt rồi kết luận mọi bản HTML/tiếng Anh của cùng URI đều chưa đổi. Một cache tuân thủ HTTP phải chọn stored response phù hợp trước khi đánh giá tái sử dụng và cập nhật theo `304`.
+For instance, the English version of `/manual` may be updated after the Vietnamese version. You must not take the Vietnamese copy's Last-Modified and conclude that all HTML/English variants of the same URI are unchanged. An HTTP-compliant cache must select the appropriate stored response before evaluating reuse and updating upon `304`.
 
-## 9. Phân biệt 304 với 200 body rỗng, 204 và 412
+## 9. Distinguishing 304 from empty-body 200, 204, and 412
 
-Các status này có thể cùng khiến client không thấy JSON, nhưng ngữ nghĩa **khác nhau**:
+These statuses can all result in the client seeing no JSON, yet their semantics **differ**:
 
-| Response / tình huống | Có response content không? | Ý nghĩa |
+| Response / situation | Has response content? | Meaning |
 | --- | --- | --- |
-| `304 Not Modified` do conditional `GET` | **Không** | Dùng lại biểu diễn đã lưu phù hợp; có thể cập nhật cache metadata |
-| `200 OK`, `Content-Length: 0` | Body dài **0 byte** | Một `200` thông thường không mang byte dữ liệu trong ví dụ |
-| `204 No Content` | **Không** | Yêu cầu thành công và không trả thêm content |
-| `412 Precondition Failed` | Có thể có hoặc không | Điều kiện của request, như `If-Match` hoặc `If-Unmodified-Since`, đã thất bại |
-| `404 Not Found` | Có thể có hoặc không | Không tìm thấy hoặc không muốn tiết lộ biểu diễn hiện tại |
+| `304 Not Modified` from conditional `GET` | **No** | Reuse matching stored representation; may update cache metadata |
+| `200 OK`, `Content-Length: 0` | Body of **0 bytes** | A normal `200` carrying zero data bytes in the example |
+| `204 No Content` | **No** | Request succeeded and returns no further content |
+| `412 Precondition Failed` | May or may not | Request condition, such as `If-Match` or `If-Unmodified-Since`, failed |
+| `404 Not Found` | May or may not | Not found or refusing to disclose a current representation |
 
-Trong HTTP/1.1, **response `304` không có body** dù một số representation metadata vẫn có thể xuất hiện. `Content-Length` trong `304` nếu được phép phải phản ánh **độ dài content của response `200 GET` tương ứng**, **không phải** số byte cần đọc sau dòng trống của `304`.
+In HTTP/1.1, a **`304` response has no body** even though some representation metadata may still appear. `Content-Length` in a `304`, when allowed, must reflect the **content length of the corresponding `200 GET` response**, **not** a number of bytes to read after the `304` blank line.
 
-### 9.1. Không nhầm với If-Unmodified-Since
+### 9.1. Do not confuse with If-Unmodified-Since
 
 ```http
 If-Modified-Since: Tue, 10 Nov 2026 09:00:00 GMT
 ```
 
-nghĩa là **đã sửa sau thời điểm đó thì cần xử lý request đọc thông thường**. Trong khi:
+means **if modified after that time, process the read request normally**. Meanwhile:
 
 ```http
 If-Unmodified-Since: Tue, 10 Nov 2026 09:00:00 GMT
 ```
 
-nghĩa là **chỉ thực hiện thao tác nếu chưa bị sửa sau mốc đó**. Trường thứ hai có thể hữu ích với thao tác ghi như `PUT`, nhưng do hạn chế độ phân giải thời gian, muốn chống **lost update** chính xác thường nên dùng **`If-Match` với strong ETag**.
+means **perform the operation only if unmodified after that time**. The second can be useful for write operations like `PUT`, though due to time-resolution limits, preventing **lost updates** accurately typically calls for **`If-Match` with a strong ETag**.
 
-**`If-Modified-Since` không phải công cụ kiểm soát ghi đồng thời.** Một `PUT` không trở thành “ghi nếu chưa sửa” khi thêm field `If-Modified-Since`.
+**`If-Modified-Since` is not a concurrency-control tool for writes.** A `PUT` does not become "write if unmodified" by adding an `If-Modified-Since` field.
 
-## 10. HTTP/1.1, HTTP/2 và HTTP/3: cùng ngữ nghĩa, khác biểu diễn
+## 10. HTTP/1.1, HTTP/2, and HTTP/3: same semantics, different representation
 
-Các điều kiện HTTP được quy định ở tầng semantics, nên `If-Modified-Since` và `304` **giữ cùng ý nghĩa** trên HTTP/1.1, HTTP/2 và HTTP/3.
+HTTP conditions are defined at the semantics layer, so `If-Modified-Since` and `304` **keep the same meaning** over HTTP/1.1, HTTP/2, and HTTP/3.
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Method | `GET` trong request line | Pseudo-header `:method: GET` | Pseudo-header tương tự |
-| Path/authority | Request target và `Host` | `:path`, `:authority` | `:path`, `:authority` |
-| Field điều kiện | Dòng `If-Modified-Since: ...` | `if-modified-since` trong HEADERS (HPACK) | `if-modified-since` trong HEADERS (QPACK) |
+| Method | `GET` in request line | Pseudo-header `:method: GET` | Similar pseudo-header |
+| Path/authority | Request target and `Host` | `:path`, `:authority` | `:path`, `:authority` |
+| Conditional field | `If-Modified-Since: ...` line | `if-modified-since` in HEADERS (HPACK) | `if-modified-since` in HEADERS (QPACK) |
 | Status `304` | Status line `HTTP/1.1 304 Not Modified` | `:status: 304` | `:status: 304` |
-| Response content của `304` | Không có | Không có | Không có |
-| Body khi `200` | Theo framing của HTTP/1.1 | DATA frames trên stream | DATA frames trên QUIC stream |
-| Độ phân giải ngày | Giây | Giây | Giây |
+| `304` response content | None | None | None |
+| Body on `200` | Per HTTP/1.1 framing | DATA frames on stream | DATA frames on QUIC stream |
+| Date resolution | Seconds | Seconds | Seconds |
 
-Ví dụ HTTP/1.1 ở mức byte:
+HTTP/1.1 example at the byte level:
 
 ```text
 GET /guides/http HTTP/1.1\r\n
@@ -448,9 +448,9 @@ If-Modified-Since: Tue, 10 Nov 2026 09:00:00 GMT\r\n
 \r\n
 ```
 
-`\r\n` biểu diễn **hai byte CR và LF**. Dòng `CRLF` cuối kết thúc header; request không có body nếu không có các field framing xác định body khác.
+`\r\n` represents **two bytes, CR and LF**. The final `CRLF` line ends headers; the request has no body if no other framing fields define one.
 
-Với HTTP/2 và HTTP/3, không có các dòng text HTTP/1.1 nguyên dạng trên wire. Ví dụ logic:
+In HTTP/2 and HTTP/3, there are no literal HTTP/1.1 text lines on the wire. Logical example:
 
 ```text
 REQUEST HEADERS:
@@ -464,16 +464,16 @@ RESPONSE HEADERS:
   :status: 304
   date: Tue, 10 Nov 2026 09:07:00 GMT
   last-modified: Tue, 10 Nov 2026 09:00:00 GMT
-  [stream kết thúc, không có response content]
+  [stream ends, no response content]
 ```
 
-HTTP/2 dùng HEADERS/DATA frames và HPACK trên TCP; HTTP/3 dùng HEADERS/DATA frames và QPACK trên QUIC. Sự thay đổi framing/transport **không làm độ chính xác Last-Modified thành mili giây** hay biến `304` thành một response mang JSON.
+HTTP/2 uses HEADERS/DATA frames and HPACK over TCP; HTTP/3 uses HEADERS/DATA frames and QPACK over QUIC. Changing framing/transport **does not make Last-Modified accurate to milliseconds** or turn `304` into a response carrying JSON.
 
-## 11. Thực hành bằng curl
+## 11. Practice with curl
 
-Các lệnh sau dành cho API thử nghiệm mà bạn kiểm soát tại `localhost:8080`. Kết quả thực tế phụ thuộc việc endpoint có hỗ trợ `Last-Modified` và conditional requests hay không.
+The following commands target a test API you control at `localhost:8080`. Actual output depends on whether the endpoint supports `Last-Modified` and conditional requests.
 
-### 11.1. Quan sát response đầu tiên
+### 11.1. Inspecting the first response
 
 ```bash
 curl --http1.1 -i -v \
@@ -481,9 +481,9 @@ curl --http1.1 -i -v \
   http://localhost:8080/guides/http
 ```
 
-Tìm `Last-Modified`, `Date`, `ETag`, `Cache-Control`, `Vary` và `Content-Type`. Nếu server không cung cấp `Last-Modified`, đừng tự chế timestamp từ giờ của client để giả định nó là validator của origin.
+Look for `Last-Modified`, `Date`, `ETag`, `Cache-Control`, `Vary`, and `Content-Type`. If the server does not provide `Last-Modified`, do not fabricate a timestamp from the client's clock and assume it is an origin validator.
 
-### 11.2. Gửi GET có điều kiện
+### 11.2. Sending a conditional GET
 
 ```bash
 curl --http1.1 -i -v \
@@ -492,18 +492,18 @@ curl --http1.1 -i -v \
   http://localhost:8080/guides/http
 ```
 
-Nếu biểu diễn chưa thay đổi sau mốc này và các điều kiện khác phù hợp, bạn có thể thấy `304` cùng headers, **không có body**. Nếu biểu diễn đã đổi, server có thể gửi `200` và dữ liệu mới.
+If the representation has not changed after this time and other conditions hold, you can observe `304` with headers and **no body**. If it has changed, the server can send `200` and the new data.
 
-Một lựa chọn khác là dùng tính năng ngày có điều kiện của `curl`:
+Another option is `curl`'s conditional time flag:
 
 ```bash
 curl --http1.1 -i -z 'Tue, 10 Nov 2026 09:00:00 GMT' \
   http://localhost:8080/guides/http
 ```
 
-Tùy bản `curl` và cách diễn giải giá trị đối số, `-z`/`--time-cond` sẽ tạo điều kiện thời gian; hãy nhìn **request headers thực tế** trong `-v` thay vì suy từ câu lệnh. Khi cần minh họa chính xác field `If-Modified-Since`, dùng `-H` ở ví dụ trước.
+Depending on the `curl` version and how the argument is interpreted, `-z`/`--time-cond` generates a time condition; inspect the **actual request headers** in `-v` rather than guessing from the command. When you need to demonstrate the `If-Modified-Since` field explicitly, use `-H` as in the previous example.
 
-### 11.3. Đối chiếu trường hợp có cả hai validator
+### 11.3. Comparing the case with both validators
 
 ```bash
 curl --http1.1 -i -v \
@@ -512,13 +512,13 @@ curl --http1.1 -i -v \
   http://localhost:8080/guides/http
 ```
 
-Nếu request có cả hai, **`If-None-Match` chi phối; ngày bị bỏ qua**. Phải thay ETag mẫu bằng giá trị server thực sự đã cấp.
+If the request has both, **`If-None-Match` governs; the date is ignored**. You must replace the example ETag with the value actually issued by the server.
 
-**Môi trường:** Các ví dụ dùng cú pháp Bash. Với Windows PowerShell, có thể dùng `curl.exe` và điều chỉnh dấu nháy. Trước khi chia sẻ trace, lược bỏ `Authorization`, cookie hoặc dữ liệu nhạy cảm.
+**Environment:** Examples use Bash syntax. With Windows PowerShell, use `curl.exe` and adjust quotes. Before sharing traces, strip `Authorization`, cookies, or sensitive data.
 
-## 12. Java 11+: tái sử dụng Last-Modified để gửi conditional GET
+## 12. Java 11+: reusing Last-Modified to send conditional GET
 
-Đoạn Java sau lấy representation và header `Last-Modified` ở lần gọi đầu, sau đó gửi lần hai kèm `If-Modified-Since`. Đây chỉ là **demo hai lần gọi**, không phải HTTP cache đầy đủ.
+The following Java snippet fetches the representation and `Last-Modified` header on the first call, then sends a second call with `If-Modified-Since`. This is only a **two-call demo**, not a full HTTP cache.
 
 ```java
 import java.net.URI;
@@ -542,7 +542,7 @@ public class IfModifiedSinceExample {
         );
 
         if (first.statusCode() != 200) {
-            System.out.println("GET dau: HTTP " + first.statusCode());
+            System.out.println("Initial GET: HTTP " + first.statusCode());
             return;
         }
 
@@ -552,11 +552,11 @@ public class IfModifiedSinceExample {
                 .orElse(null);
 
         if (modified == null) {
-            System.out.println("Server khong cung cap Last-Modified.");
+            System.out.println("Server did not provide Last-Modified.");
             return;
         }
 
-        // Dung nguyen HTTP-date cua origin; khong thay bang gio client.
+        // Use exact HTTP-date from origin; do not replace with client clock.
         HttpRequest revalidate = HttpRequest.newBuilder(uri)
                 .header("Accept", "application/json")
                 .header("If-Modified-Since", modified)
@@ -568,11 +568,11 @@ public class IfModifiedSinceExample {
         );
 
         if (second.statusCode() == 304) {
-            System.out.println("Khong co response content moi.");
-            System.out.println("Dung ban da luu: " + storedBody);
+            System.out.println("No new response content.");
+            System.out.println("Using stored copy: " + storedBody);
         } else if (second.statusCode() == 200) {
-            System.out.println("Nhan representation moi: " + second.body());
-            // Ung dung that can cap nhat body va metadata da luu.
+            System.out.println("Received new representation: " + second.body());
+            // A real application must update stored body and metadata.
         } else {
             System.out.println("HTTP " + second.statusCode());
         }
@@ -580,93 +580,93 @@ public class IfModifiedSinceExample {
 }
 ```
 
-**Giới hạn:** Ví dụ lưu một chuỗi trong bộ nhớ, không xử lý đầy đủ freshness, `Age`, `Vary`, `ETag`, `Content-Encoding`, quyền truy cập hoặc cập nhật metadata của `304`. Ứng dụng thật nên sử dụng một cache HTTP phù hợp hoặc cài đặt theo RFC 9111. `304` chỉ có ý nghĩa tái sử dụng khi có **stored response tương ứng**, không phải lúc nào cũng có sẵn sau khi khởi động lại.
+**Limitations:** The example stores a single string in memory and does not handle full freshness, `Age`, `Vary`, `ETag`, `Content-Encoding`, access rights, or `304` metadata updates. Real applications should use an appropriate HTTP cache or implement RFC 9111. `304` is meaningful for reuse only when a **matching stored response** exists, which is not always available after a restart.
 
-## 13. Checklist chẩn đoán khi kết quả không như mong đợi
+## 13. Diagnostic checklist when results are unexpected
 
-| Hiện tượng | Nguyên nhân có thể | Nên kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Gửi `If-Modified-Since` nhưng vẫn nhận `200` | Biểu diễn đã sửa, condition bị bỏ qua hợp lệ, hoặc server có cách xử lý khác theo ngữ cảnh | Method, ngày, selected representation, các precondition khác |
-| Nhận `304` nhưng ứng dụng không có dữ liệu | Không giữ được body cũ | Kiểm tra cache; lấy lại bằng `GET` không điều kiện |
-| Nhận `304` nhưng tưởng body bị cắt | Nhầm status với lỗi truyền tải | `304` **không có response content** theo semantics |
-| Gửi ngày ISO 8601 hoặc `yesterday` | Không phải HTTP-date hợp lệ | Dùng IMF-fixdate từ `Last-Modified` của server |
-| Tài liệu thay đổi hai lần trong một giây nhưng nhận `304` | Validator dựa trên thời gian có thể không đủ chính xác | Xem độ phân giải metadata, dùng strong ETag khi phù hợp |
-| Server trả `304` cho request không được phép | Quy trình kiểm tra quyền/precondition cần xem lại | Xác thực, ủy quyền và thứ tự đánh giá điều kiện |
-| Client gửi cả `If-None-Match` và `If-Modified-Since` | Ngày bị bỏ qua theo quy tắc | So ETag, không ép áp dụng cả hai |
-| Cache trả bản sai ngôn ngữ | Bỏ qua `Vary` hoặc request selection fields | `Accept-Language`, `Accept`, stored response phù hợp |
-| HTTP/2 không có dòng `If-Modified-Since: ...\r\n` | HEADERS là binary framing, không phải text HTTP/1.1 | Header block và pseudo-header |
-| Response `200` thiếu byte so với `Content-Length` | Lỗi framing hoặc kết nối | HTTP parser, TCP/QUIC stream, reset, timeout |
-| Không thấy `304` dù cache hoạt động | Bản cache còn fresh nên không revalidate | `Cache-Control`, `Age`, mạng có phát sinh request không |
-| `PUT` kèm `If-Modified-Since` vẫn cập nhật | Field không áp dụng cho method ghi | Dùng `If-Match` / `If-Unmodified-Since` khi cần |
+| Sent `If-Modified-Since` but still received `200` | Representation changed, condition was validly ignored, or server handled differently per context | Method, date, selected representation, other preconditions |
+| Received `304` yet application has no data | Failed to retain old body | Check cache; re-fetch with unconditional `GET` |
+| Received `304` and thought body was truncated | Confusing status with transport error | `304` **has no response content** per semantics |
+| Sent ISO 8601 date or `yesterday` | Not a valid HTTP-date | Use IMF-fixdate from server's `Last-Modified` |
+| Document changed twice in one second yet got `304` | Time-based validator may lack precision | Check metadata resolution; use strong ETag when suitable |
+| Server returned `304` for an unauthorized request | Auth/precondition check flow needs review | Authentication, authorization, and condition evaluation order |
+| Client sent both `If-None-Match` and `If-Modified-Since` | Date is ignored per rules | Compare ETag; do not force both to apply |
+| Cache returned wrong-language copy | Ignored `Vary` or request selection fields | `Accept-Language`, `Accept`, matching stored response |
+| HTTP/2 lacks `If-Modified-Since: ...\r\n` line | HEADERS use binary framing, not HTTP/1.1 text | Header block and pseudo-headers |
+| `200` response missing bytes compared to `Content-Length` | Framing or connection error | HTTP parser, TCP/QUIC stream, reset, timeout |
+| No `304` observed despite active cache | Cached copy is still fresh so it does not revalidate | `Cache-Control`, `Age`, whether a network request occurred |
+| `PUT` with `If-Modified-Since` still updated | Field does not apply to write methods | Use `If-Match` / `If-Unmodified-Since` when needed |
 
-**Quy trình ngắn khi đọc trace:** Xác định URI và method → kiểm tra `Last-Modified` gốc → xác nhận cú pháp `If-Modified-Since` → xem có `If-None-Match` không → đối chiếu selected representation và `Vary` → đọc status `200`/`304` → xử lý body đúng quy tắc → kiểm tra cache và truyền tải nếu còn lỗi.
+**Short trace-reading flow:** Identify URI and method → check original `Last-Modified` → verify `If-Modified-Since` syntax → check whether `If-None-Match` is present → match selected representation and `Vary` → read `200`/`304` status → handle body per rules → check cache and transport if errors remain.
 
-## 14. Bài tập tự kiểm tra có đáp án
+## 14. Self-check exercises with answers
 
-**Câu 1.** `Last-Modified` nằm ở request hay response? `If-Modified-Since` nằm ở đâu?
+**Question 1.** Is `Last-Modified` in the request or response? Where is `If-Modified-Since`?
 
-**Đáp án:** `Last-Modified` là **response field**, còn `If-Modified-Since` là **request field** chứa mốc kiểm chứng do client gửi.
+**Answer:** `Last-Modified` is a **response field**, while `If-Modified-Since` is a **request field** containing the validation timestamp sent by the client.
 
-**Câu 2.** Client giữ `Last-Modified: ... 09:00:00 GMT`, gửi `GET` với `If-Modified-Since: ... 09:00:00 GMT`. Biểu diễn hiện tại cũng sửa lúc 09:00:00. Kết quả thường là gì?
+**Question 2.** A client holds `Last-Modified: ... 09:00:00 GMT` and sends `GET` with `If-Modified-Since: ... 09:00:00 GMT`. The current representation was also modified at 09:00:00. What is the typical outcome?
 
-**Đáp án:** Nếu điều kiện được đánh giá phù hợp và không có điều kiện khác chi phối, server thường trả **`304 Not Modified`**, không có content.
+**Answer:** If the condition is evaluated appropriately and no other condition overrides it, the server typically returns **`304 Not Modified`**, with no content.
 
-**Câu 3.** Nếu Last-Modified hiện tại là 09:03:00 nhưng If-Modified-Since là 09:00:00, server có phải trả `304`?
+**Question 3.** If the current Last-Modified is 09:03:00 while If-Modified-Since is 09:00:00, should the server return `304`?
 
-**Đáp án:** Không. Biểu diễn đã được sửa **sau** mốc; `GET` được xử lý thông thường, thường trả **`200` với representation mới** nếu tài nguyên vẫn đọc được.
+**Answer:** No. The representation was modified **after** the timestamp; `GET` is processed normally, typically returning **`200` with the new representation** if the resource remains readable.
 
-**Câu 4.** Một response `304` không có JSON body có nghĩa JSON tài nguyên là `null`?
+**Question 4.** Does a `304` response with no JSON body mean the resource's JSON is `null`?
 
-**Đáp án:** Không. `304` **không có response content**, không phải JSON document rỗng. Client/cache cần dùng representation đã lưu phù hợp.
+**Answer:** No. `304` **has no response content**, not an empty JSON document. The client/cache must use the appropriate stored representation.
 
-**Câu 5.** Client gửi `If-Modified-Since: yesterday`. Server phải trả `304` để báo không đổi?
+**Question 5.** A client sends `If-Modified-Since: yesterday`. Should the server return `304` to report no change?
 
-**Đáp án:** Không. Đây không phải HTTP-date hợp lệ; bên nhận **bỏ qua điều kiện này**, xử lý request theo các quy tắc còn lại.
+**Answer:** No. That is not a valid HTTP-date; the recipient **ignores this condition** and processes the request under the remaining rules.
 
-**Câu 6.** `POST` có `If-Modified-Since` có phải yêu cầu có điều kiện theo thời gian này được áp dụng?
+**Question 6.** Does a `POST` with `If-Modified-Since` have this time condition applied?
 
-**Đáp án:** Không. `If-Modified-Since` được định nghĩa cho **`GET`/`HEAD`**; với method khác, bên nhận phải bỏ qua nó.
+**Answer:** No. `If-Modified-Since` is defined for **`GET`/`HEAD`**; for other methods, the recipient must ignore it.
 
-**Câu 7.** Client gửi cả `If-None-Match` và `If-Modified-Since`. Field nào được dùng để xét điều kiện?
+**Question 7.** A client sends both `If-None-Match` and `If-Modified-Since`. Which field is used to evaluate the condition?
 
-**Đáp án:** **`If-None-Match`**; `If-Modified-Since` bị bỏ qua theo thứ tự precondition trong RFC 9110.
+**Answer:** **`If-None-Match`**; `If-Modified-Since` is ignored per precondition order in RFC 9110.
 
-**Câu 8.** Vì sao hai cập nhật trong cùng một giây có thể tạo vấn đề cho Last-Modified?
+**Question 8.** Why can two updates within the same second create a problem for Last-Modified?
 
-**Đáp án:** HTTP-date có độ phân giải **một giây**; hai phiên bản khác nhau có thể mang cùng mốc, khiến việc kiểm chứng bằng thời gian không đủ chính xác.
+**Answer:** HTTP-date has **one-second** resolution; two different versions can share the same timestamp, making time-based validation insufficiently accurate.
 
-**Câu 9.** Cache đang giữ một bản còn fresh và không gửi request đến origin. Có nhận được response `304` không?
+**Question 9.** A cache holds a fresh copy and does not send a request to the origin. Will a `304` response be received?
 
-**Đáp án:** Không, vì **không có cuộc revalidation qua mạng**. Cache có thể tái sử dụng stored response theo quy tắc mà không cần `304`.
+**Answer:** No, because **no network revalidation occurs**. The cache can reuse the stored response per rules without needing `304`.
 
-**Câu 10.** Nếu response `304` mang `Cache-Control: max-age=120`, cache có nên thay body đã lưu bằng chuỗi rỗng?
+**Question 10.** If a `304` response carries `Cache-Control: max-age=120`, should the cache replace its stored body with an empty string?
 
-**Đáp án:** Không. Nó cần **cập nhật metadata** của đúng stored response theo RFC 9111 và giữ representation data đã lưu nếu việc tái sử dụng hợp lệ.
+**Answer:** No. It must **update the metadata** of the matching stored response per RFC 9111 and keep the stored representation data if reuse is valid.
 
-**Câu 11.** Vì sao `If-Modified-Since` không phải điều kiện thích hợp để chống lost update khi gửi `PUT`?
+**Question 11.** Why is `If-Modified-Since` not a suitable condition for preventing lost updates when sending `PUT`?
 
-**Đáp án:** Field này không được đánh giá cho `PUT`. Muốn cập nhật dựa trên phiên bản đã đọc, thường dùng **`If-Match` với strong ETag**, hoặc `If-Unmodified-Since` khi thích hợp.
+**Answer:** This field is not evaluated for `PUT`. To update based on a read version, typically use **`If-Match` with a strong ETag**, or `If-Unmodified-Since` when appropriate.
 
-**Câu 12.** Một URI có JSON tiếng Việt và HTML tiếng Anh. Có thể dùng Last-Modified của bản JSON tiếng Việt để tự kết luận bản HTML tiếng Anh chưa thay đổi?
+**Question 12.** A single URI has Vietnamese JSON and English HTML. Can you take the Vietnamese JSON's Last-Modified to conclude the English HTML is unchanged?
 
-**Đáp án:** Không. Cần xét **selected representation** cùng metadata lựa chọn như `Vary`; những biến thể có thể được cập nhật khác thời điểm.
+**Answer:** No. You must evaluate the **selected representation** along with selection metadata like `Vary`; variants can be updated at different times.
 
-**Câu 13.** Khi chuyển từ HTTP/1.1 sang HTTP/3, `If-Modified-Since` có tăng độ chính xác lên mili giây?
+**Question 13.** When moving from HTTP/1.1 to HTTP/3, does `If-Modified-Since` gain millisecond precision?
 
-**Đáp án:** Không. Các field giữ **cùng HTTP semantics**; ngày vẫn dùng HTTP-date với độ phân giải giây, dù framing chuyển thành HEADERS/DATA trên QUIC streams.
+**Answer:** No. The fields preserve the **same HTTP semantics**; dates still use HTTP-date with one-second resolution, even though framing changes to HEADERS/DATA on QUIC streams.
 
-## Ghi nhớ
+## Key takeaways
 
-- **`Last-Modified`** mô tả mốc sửa đổi của selected representation; **`If-Modified-Since`** dùng mốc đó trong conditional `GET`/`HEAD` để hỏi liệu có sửa đổi **sau** thời điểm đã biết hay không.
-- Khi không sửa sau mốc và điều kiện hợp lệ, server có thể trả **`304 Not Modified`** **không có response content**. Khi đã sửa, request thường nhận `200` cùng representation mới.
-- **`304` phục vụ revalidation**, không có nghĩa tài nguyên rỗng; cache/client dùng **bản đã lưu phù hợp** và cập nhật metadata theo RFC 9111.
-- HTTP-date có **độ phân giải giây**; clock skew và nhiều lần sửa trong một giây khiến validator thời gian có thể không đủ chính xác.
-- Nếu request có **`If-None-Match`**, bên nhận **bỏ qua `If-Modified-Since`**. Với method khác `GET`/`HEAD` hoặc ngày không hợp lệ, `If-Modified-Since` cũng bị bỏ qua.
-- **Cache freshness, Vary và validator là các vấn đề khác nhau**. Chuyển HTTP/1.1 sang HTTP/2/3 không thay đổi ngữ nghĩa của `If-Modified-Since` hay `304`.
+- **`Last-Modified`** describes the modification time of the selected representation; **`If-Modified-Since`** uses that time in conditional `GET`/`HEAD` to ask whether changes occurred **after** the known time.
+- When unmodified after the timestamp and the condition is valid, the server can return **`304 Not Modified`** **with no response content**. When modified, the request typically receives `200` with the new representation.
+- **`304` serves revalidation**, not meaning an empty resource; caches/clients use the **appropriate stored copy** and update metadata per RFC 9111.
+- HTTP-date has **one-second resolution**; clock skew and multiple edits within one second can make time validators insufficiently precise.
+- If a request has **`If-None-Match`**, the recipient **ignores `If-Modified-Since`**. For methods other than `GET`/`HEAD` or invalid dates, `If-Modified-Since` is also ignored.
+- **Cache freshness, Vary, and validators are distinct concerns**. Switching HTTP/1.1 to HTTP/2/3 does not alter the semantics of `If-Modified-Since` or `304`.
 
-### Tài liệu chuẩn
+### Authoritative references
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §8.8.2 về `Last-Modified`, §13.1.3 về `If-Modified-Since`, §13.2 về thứ tự đánh giá precondition và §15.4.5 về `304 Not Modified`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, cache validation, cập nhật stored response sau `304`, `Vary` và `Age`.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): field lines, CRLF và message framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP fields trong HEADERS, DATA và streams.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §8.8.2 on `Last-Modified`, §13.1.3 on `If-Modified-Since`, §13.2 on precondition evaluation order, and §15.4.5 on `304 Not Modified`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, cache validation, updating stored responses upon `304`, `Vary`, and `Age`.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): field lines, CRLF, and message framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP fields in HEADERS, DATA, and streams.

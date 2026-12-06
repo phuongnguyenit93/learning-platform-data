@@ -1,56 +1,56 @@
-# Dữ liệu JSON, null, chuỗi rỗng và nội dung hoàn toàn vắng mặt
+# JSON Data, null, Empty Strings, and Completely Absent Content
 
-Trong giao tiếp HTTP, **“không có dữ liệu”** có nhiều nghĩa. Body không có byte, JSON `null`, JSON string rỗng `""`, JSON object rỗng `{}`, JSON array rỗng `[]` và một property bị thiếu đều có thể dẫn đến màn hình không hiển thị thông tin, nhưng **khác nhau về cú pháp, kiểu dữ liệu và ngữ nghĩa nghiệp vụ**. Nếu client coi response `204 No Content` giống response `200 OK` có body `null`, nó dễ gặp lỗi JSON parser hoặc cập nhật sai dữ liệu.
+In HTTP communication, **“no data”** has multiple meanings. A zero-byte body, JSON `null`, an empty JSON string `""`, an empty JSON object `{}`, an empty JSON array `[]`, and a missing property can all lead to nothing showing on screen, yet they **differ in syntax, data type, and business semantics**. If a client treats a `204 No Content` response identically to a `200 OK` response with body `null`, it will easily hit JSON parser errors or update data erroneously.
 
-Bài này thuộc chương **Nội dung và định dạng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong toàn bộ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, chúng ta sẽ phân biệt sự hiện diện của **HTTP body**, sự tồn tại của **JSON value**, và sự hiện diện của **property trong object**, sau đó thực hành xử lý với JavaScript, Java và công cụ HTTP. Các ví dụ cũng liên hệ content negotiation, cache, redirect và lỗi truyền tải.
+This lesson belongs to the **Content and Formats** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Along the entire HTTP request–response journey across URL, method, status code, headers, body, protocol version, and connection, we will distinguish the presence of an **HTTP body**, the existence of a **JSON value**, and the presence of a **property inside an object**, then practice handling them with JavaScript, Java, and HTTP tools. Examples also tie into content negotiation, caching, redirects, and transport errors.
 
-## 1. Ba cấp độ “có hay không có” phải phân biệt
+## 1. Three Levels of “Present or Absent” to Distinguish
 
-Xét ba câu hỏi độc lập:
+Consider three independent questions:
 
-1. **HTTP message có phần nội dung không?** Một response `204 No Content` hoặc response cho method `HEAD` không mang body. Ngược lại, một response `200 OK` có thể mang dữ liệu JSON.
-2. **Nếu body chứa byte, chúng có tạo thành tài liệu JSON hợp lệ không?** Chữ `null` là một JSON value hợp lệ; zero byte hoặc chỉ whitespace **không tạo ra** JSON value.
-3. **Nếu JSON là object, property cần đọc có tồn tại không?** `{}` không có property `nickname`; `{"nickname":null}` có property đó và giá trị của nó là null.
+1. **Does the HTTP message carry content?** A `204 No Content` response or a response to a `HEAD` method carries no body. Conversely, a `200 OK` response may carry JSON data.
+2. **If the body contains bytes, do they form a valid JSON document?** The literal `null` is a valid JSON value; zero bytes or whitespace alone **do not form** a JSON value.
+3. **If the JSON is an object, does the property being read exist?** `{}` has no `nickname` property; `{"nickname":null}` has that property and its value is null.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["Nhận HTTP response"] --> B{"Status/method cho phép body?"}
-    B -->|Không| C["Không parse JSON: HEAD, 204, 304..."]
-    B -->|Có| D{"Có byte nội dung?"}
-    D -->|Không| E["Body 0 byte: không phải JSON document"]
-    D -->|Có| F["Kiểm tra Content-Type, decoding và JSON parser"]
-    F --> G{"Parse JSON thành công?"}
-    G -->|Không| H["Báo lỗi cú pháp/encoding/truyền tải"]
-    G -->|Có| I["Kiểm tra loại giá trị và schema"]
+    A["Receive HTTP response"] --> B{"Does status/method allow a body?"}
+    B -->|No| C["Do not parse JSON: HEAD, 204, 304..."]
+    B -->|Yes| D{"Are there content bytes?"}
+    D -->|No| E["0-byte body: not a JSON document"]
+    D -->|Yes| F["Check Content-Type, decoding, and JSON parser"]
+    F --> G{"JSON parsed successfully?"}
+    G -->|No| H["Report syntax/encoding/transport error"]
+    G -->|Yes| I["Check value type and schema"]
     I --> J["null, string, object, array, number, boolean"]
 ```
 
-**Một header `Content-Type: application/json` không thể biến body rỗng thành JSON**. Nó thông báo dạng biểu diễn nội dung, còn dữ liệu vẫn phải tồn tại và tuân thủ cú pháp.
+**A `Content-Type: application/json` header cannot turn an empty body into JSON.** It announces the content representation format; the data itself must still exist and obey syntax rules.
 
-## 2. Bảng đối chiếu những trường hợp dễ bị nhầm
+## 2. Comparison Table of Easily Confused Cases
 
-Dưới đây là **body thực tế**, giả sử nội dung đã được truyền đầy đủ và đang dùng UTF-8:
+Below are **actual bodies**, assuming full transmission and UTF-8 encoding:
 
-| Body (biểu diễn bằng ký tự) | Byte UTF-8 | JSON hợp lệ? | Giá trị sau parse |
+| Body (shown as characters) | UTF-8 bytes | Valid JSON? | Parsed value |
 |---|---:|---|---|
-| *(không có byte nào)* | 0 | **Không** | Không có JSON value |
-| `null` | 4 | Có | Null |
-| `""` | 2 | Có | String rỗng |
-| `"null"` | 6 | Có | String gồm bốn chữ cái |
-| `{}` | 2 | Có | Object không có property |
-| `[]` | 2 | Có | Array không có phần tử |
-| `0` | 1 | Có | Number 0 |
-| `false` | 5 | Có | Boolean false |
-| `" "` | 3 | Có | String chứa một dấu cách |
-| *(chỉ ba byte dấu cách)* | 3 | **Không** | Không có JSON value |
+| *(no bytes at all)* | 0 | **No** | No JSON value |
+| `null` | 4 | Yes | Null |
+| `""` | 2 | Yes | Empty string |
+| `"null"` | 6 | Yes | Four-letter string |
+| `{}` | 2 | Yes | Object with no properties |
+| `[]` | 2 | Yes | Array with no elements |
+| `0` | 1 | Yes | Number 0 |
+| `false` | 5 | Yes | Boolean false |
+| `" "` | 3 | Yes | String containing one space |
+| *(three space bytes only)* | 3 | **No** | No JSON value |
 
-Lưu ý số byte là cho các đoạn ASCII trong bảng. Dấu nháy kép của JSON **là byte thật trong body** đối với một string, trong khi ký hiệu trình bày Markdown nằm ngoài dữ liệu.
+Note that the byte counts apply to the ASCII segments in the table. JSON's double quotes **are real bytes in the body** for a string, whereas Markdown formatting markers sit outside the data.
 
-Một tài liệu JSON hợp lệ **không bắt buộc** là object. Top-level `null`, `"abc"`, `12`, `false` hoặc `[]` đều hợp lệ theo cú pháp JSON. Tuy nhiên, một endpoint riêng có thể yêu cầu top-level là object với các field cụ thể; đó là **hợp đồng API**, không phải quy tắc parser JSON toàn cầu.
+A valid JSON document **does not have to be an object**. Top-level `null`, `"abc"`, `12`, `false`, or `[]` are all valid per JSON syntax. However, a specific endpoint may require a top-level object with particular fields; that is **the API contract**, not a global JSON parser rule.
 
-### Các giá trị không tương đương
+### Non-Equivalent Values
 
 ```javascript
 JSON.parse("null") === null;  // true
@@ -59,14 +59,14 @@ JSON.parse('"null"') === "null"; // true
 
 JSON.parse("");        // SyntaxError
 JSON.parse("   ");     // SyntaxError
-JSON.parse(" \n null \t"); // null: có value hợp lệ giữa whitespace
+JSON.parse(" \n null \t"); // null: valid value surrounded by whitespace
 ```
 
-Whitespace được cho phép trước/sau một JSON value, nhưng **whitespace đơn thuần không phải JSON document**.
+Whitespace is allowed before and after a JSON value, yet **whitespace alone is not a JSON document**.
 
-## 3. JSON null khác với HTTP body không tồn tại
+## 3. JSON `null` Differs from a Nonexistent HTTP Body
 
-Một response JSON null có thể trông như sau:
+A JSON `null` response can look like this:
 
 ```http
 HTTP/1.1 200 OK
@@ -76,9 +76,9 @@ Content-Length: 4
 null
 ```
 
-Bốn byte của body là `6E 75 6C 6C` (hex). Client có thể parse thành JSON null, sau đó quyết định ý nghĩa theo hợp đồng.
+The four bytes of the body are `6E 75 6C 6C` (hex). The client can parse them as JSON null, then decide the meaning per the contract.
 
-Ngược lại:
+Conversely:
 
 ```http
 HTTP/1.1 200 OK
@@ -87,9 +87,9 @@ Content-Length: 0
 
 ```
 
-Response này có **body dài 0 byte**. Không tồn tại JSON value để parse. Nếu endpoint hứa trả một tài liệu JSON khi thành công, đây có thể là lỗi triển khai hoặc body bị thiếu. Đừng âm thầm chuyển sang `null` chỉ để parser không báo lỗi.
+This response has a **0-byte body**. There is no JSON value to parse. If the endpoint promises a JSON document on success, this may be an implementation bug or missing body. Do not silently convert it to `null` just to avoid a parser error.
 
-Request cũng có thể rơi vào tình trạng tương tự:
+Requests can encounter the same situation:
 
 ```http
 POST /orders HTTP/1.1
@@ -99,9 +99,9 @@ Content-Length: 0
 
 ```
 
-Nếu `POST /orders` yêu cầu JSON tạo đơn, server có thể trả `400 Bad Request` vì thiếu representation hợp lệ. Nhưng một POST endpoint **được thiết kế không cần body** có thể chấp nhận request rỗng. **Method POST không tự bắt buộc phải có JSON body.**
+If `POST /orders` requires JSON to create an order, the server can return `400 Bad Request` for lacking a valid representation. Yet a POST endpoint **designed without a body** may accept an empty request. **The POST method does not inherently require a JSON body.**
 
-So sánh các request có cùng `Content-Type`:
+Compare requests with the same `Content-Type`:
 
 ```http
 POST /demo HTTP/1.1
@@ -121,15 +121,15 @@ Content-Length: 2
 {}
 ```
 
-Chúng có **body thực**, nhưng một body mang JSON null còn body kia mang JSON object rỗng. Server có thể từ chối một trong hai theo schema.
+Both have **real bodies**, but one carries JSON null while the other carries an empty JSON object. The server may reject either depending on its schema.
 
-### JSON null không phải “tài nguyên HTTP không tồn tại”
+### JSON `null` Does Not Mean “HTTP Resource Does Not Exist”
 
-JSON `null` là **giá trị dữ liệu**. Nếu request `GET /users/42` nhắm tới tài nguyên không tồn tại, API thường biểu diễn tình trạng đó bằng `404 Not Found`, chứ không mặc nhiên bằng `200 OK` chứa `null`. HTTP không ép tất cả API có cùng lựa chọn, nhưng contract phải nói rõ.
+JSON `null` is a **data value**. If `GET /users/42` targets a nonexistent resource, APIs typically express that condition with `404 Not Found`, rather than defaulting to `200 OK` containing `null`. HTTP does not force all APIs into the same choice, yet the contract must state it explicitly.
 
-## 4. Chuỗi rỗng, whitespace và string có chữ null
+## 4. Empty Strings, Whitespace, and a String Containing the Word `null`
 
-Xét JSON:
+Consider this JSON:
 
 ```json
 {
@@ -139,11 +139,11 @@ Xét JSON:
 }
 ```
 
-Ba property đều mang **kiểu string**, nhưng khác giá trị:
+All three properties have **the string type**, yet different values:
 
-- `""`: chuỗi có độ dài 0.
-- `" "`: chuỗi gồm một dấu cách, độ dài 1; gọi là blank nếu ứng dụng chọn quy tắc trim.
-- `"null"`: chuỗi có bốn ký tự `n`, `u`, `l`, `l`; **không phải JSON null**.
+- `""`: string of length 0.
+- `" "`: string of one space, length 1; considered blank if the application trims whitespace.
+- `"null"`: four-character string `n`, `u`, `l`, `l`; **not JSON null**.
 
 ```javascript
 const data = { displayName: "", middleName: " ", comment: "null" };
@@ -154,13 +154,13 @@ console.log(data.middleName.trim().length); // 0
 console.log(data.comment === null);         // false
 ```
 
-Một hệ thống có thể định nghĩa nickname không được rỗng hoặc chỉ có khoảng trắng. Đó là **validation nghiệp vụ sau bước parse**, không phải hành vi chung của JSON decoder.
+A system may require a nickname not to be empty or whitespace-only. That is **post-parse business validation**, not generic JSON decoder behavior.
 
-JSON string có thể chứa ký tự escape, ví dụ `"\n"` mang **một ký tự xuống dòng** khi parse, dù byte JSON ở dạng văn bản gồm dấu nháy và chuỗi escape. Đừng dùng độ dài string sau parse để suy ra `Content-Length` của body JSON.
+A JSON string can contain escape sequences—for example, `"\n"` carries **a single newline character** when parsed, even though the JSON bytes in text form include quotes and the escape sequence. Do not use the post-parse string length to deduce the `Content-Length` of a JSON body.
 
-## 5. Property thiếu khác property chứa null hay string rỗng
+## 5. Missing Property vs. Property Holding `null` or Empty String
 
-So sánh:
+Compare:
 
 ```json
 {}
@@ -174,18 +174,18 @@ So sánh:
 {"nickname":""}
 ```
 
-Bảng về **sự hiện diện của property**:
+Table of **property presence**:
 
-| Input JSON | Có field `nickname`? | Kiểu/giá trị |
+| JSON input | Has `nickname` field? | Type/value |
 |---|---|---|
-| `{}` | Không | Không có giá trị nào tại property này |
-| `{"nickname":null}` | Có | JSON null |
-| `{"nickname":""}` | Có | String rỗng |
-| `{"nickname":"An"}` | Có | String `"An"` |
+| `{}` | No | No value present for this property |
+| `{"nickname":null}` | Yes | JSON null |
+| `{"nickname":""}` | Yes | Empty string |
+| `{"nickname":"An"}` | Yes | String `"An"` |
 
-Trong API cập nhật từng phần, field **thiếu** có thể nghĩa là *giữ nguyên*, field **null** có thể nghĩa là *xóa*, và field **rỗng** có thể là giá trị cần lưu hoặc lỗi validation. Những ý nghĩa đó **không đến tự động từ JSON hoặc HTTP**; API phải quy định.
+In a partial update API, a **missing** field might mean *keep unchanged*, a **`null`** field might mean *clear/delete*, and an **empty** field might be a value to store or a validation error. Those meanings **do not arise automatically from JSON or HTTP**; the API must define them.
 
-### JavaScript: kiểm tra sự hiện diện trước khi xét giá trị
+### JavaScript: Check Presence Before Evaluating Value
 
 ```javascript
 const missing = {};
@@ -201,22 +201,22 @@ explicitNull.nickname === null;      // true
 emptyString.nickname === "";         // true
 ```
 
-Biểu thức `if (!obj.nickname)` **không thể phân biệt** `undefined`, `null`, `""`, `0` và `false`. Nếu dùng `value || fallback`, các giá trị hợp lệ như `0` và `false` cũng bị thay bằng fallback. Kiểm tra presence, type và value theo thứ tự rõ ràng.
+The expression `if (!obj.nickname)` **cannot distinguish** `undefined`, `null`, `""`, `0`, and `false`. Using `value || fallback` replaces valid values like `0` and `false` with the fallback too. Check presence, type, and value in explicit order.
 
-### `undefined` không phải token JSON
+### `undefined` Is Not a JSON Token
 
 ```javascript
 JSON.stringify({ nickname: undefined }); // "{}"
 JSON.stringify({ nickname: null });      // '{"nickname":null}'
 JSON.stringify([undefined]);             // "[null]"
-JSON.stringify(undefined);               // undefined (không phải JSON text)
+JSON.stringify(undefined);               // undefined (not JSON text)
 ```
 
-Đây là bẫy thường gặp: client có property trong object JavaScript nhưng sau `JSON.stringify`, property `undefined` **biến mất khỏi payload JSON**. Server chỉ có thể xử lý **dữ liệu thật sự được gửi**, không thấy trạng thái trong bộ nhớ client.
+This is a common trap: the client has a property on a JavaScript object, yet after `JSON.stringify`, the `undefined` property **disappears from the JSON payload**. The server can process only **the data actually sent**, unaware of client-memory state.
 
-## 6. Object rỗng và array rỗng vẫn là JSON
+## 6. Empty Objects and Empty Arrays Are Still JSON
 
-`{}` và `[]` đều có hai byte UTF-8 nhưng **khác kiểu**. Một search API có thể trả:
+`{}` and `[]` are both two UTF-8 bytes yet **different types**. A search API can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -225,32 +225,32 @@ Content-Type: application/json
 {"items":[],"total":0}
 ```
 
-Response có representation JSON hợp lệ: danh sách kết quả là array rỗng, tổng số kết quả là 0. Client có đủ thông tin để render “Không có kết quả” và kiểm tra cấu trúc.
+The response has a valid JSON representation: the result list is an empty array and the total count is 0. The client has enough information to render “No results” and validate structure.
 
-Một response khác:
+Another response:
 
 ```http
 HTTP/1.1 204 No Content
 ```
 
-lại **không trả JSON document**. Nếu API cần thống nhất schema với `items`, `total` hoặc metadata phân trang, `200` kèm `{"items":[]}` thường rõ nghĩa hơn. Nếu một thao tác thành công nhưng không cần trả dữ liệu, `204` có thể hợp lý.
+**returns no JSON document**. If an API needs a uniform schema with `items`, `total`, or pagination metadata, `200` with `{"items":[]}` is usually clearer. If an operation succeeds and needs to return no data, `204` may be reasonable.
 
-Không có luật HTTP bắt buộc array rỗng phải được chuyển thành `204`, hoặc API chỉ được dùng `200` khi có phần tử. Đây là quyết định thiết kế hợp đồng dựa trên mục đích endpoint.
+No HTTP rule forces an empty array to become `204`, or restricts `200` only to when elements exist. That is a contract design choice based on the endpoint's purpose.
 
-## 7. Những status và method không mang response body
+## 7. Statuses and Methods That Carry No Response Body
 
-Những trường hợp sau phải được **nhận diện trước khi parse**:
+The following cases must be **identified before parsing**:
 
-| Trường hợp | Có response body? | Cách đọc đúng |
+| Case | Has response body? | Right way to handle |
 |---|---|---|
-| `204 No Content` | **Không** | Thao tác thành công, không JSON.parse |
-| `205 Reset Content` | **Không có content** | Xử lý ngữ nghĩa reset view của client |
-| `304 Not Modified` | **Không** | Xử lý conditional request/cache |
-| Response cho `HEAD` | **Không** | Chỉ đọc status/headers, không parse body |
-| `200 OK` với 0 byte | Có thể có body rỗng | Không phải JSON null |
-| `200 OK` với chữ `null` | Có | JSON null hợp lệ nếu media type là JSON |
+| `204 No Content` | **No** | Operation succeeded; do not call `JSON.parse` |
+| `205 Reset Content` | **No content** | Handle client view-reset semantics |
+| `304 Not Modified` | **No** | Handle conditional request/caching |
+| Response to `HEAD` | **No** | Read status/headers only; do not parse body |
+| `200 OK` with 0 bytes | May have empty body | Not JSON null |
+| `200 OK` with literal `null` | Yes | Valid JSON null if media type is JSON |
 
-### `204 No Content` sau cập nhật hoặc xóa
+### `204 No Content` After Update or Delete
 
 ```http
 DELETE /users/42 HTTP/1.1
@@ -264,9 +264,9 @@ Response:
 HTTP/1.1 204 No Content
 ```
 
-Client nên xử lý thành công theo status; **không nên gọi `response.json()` để mong nhận `{}` hay `null`**. Response `204` có thể kèm metadata, nhưng không có message content.
+The client should treat status as success; **do not call `response.json()` expecting `{}` or `null`**. A `204` response may carry metadata headers, yet has no message content.
 
-### `304 Not Modified` và cache
+### `304 Not Modified` and Caching
 
 ```http
 GET /products/42 HTTP/1.1
@@ -275,7 +275,7 @@ If-None-Match: "v7"
 Accept: application/json
 ```
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -283,25 +283,25 @@ ETag: "v7"
 Cache-Control: max-age=60
 ```
 
-`304` không có body. Nó báo kết quả kiểm tra điều kiện cache, **không nói tài nguyên có JSON null**. Client/cache có thể tái sử dụng representation được lưu theo quy tắc caching. Nếu cùng URL có cả HTML và JSON tùy `Accept`, `Vary: Accept` giúp cache quản lý đúng biến thể.
+`304` has no body. It reports the outcome of a cache conditional check, **not that the resource holds JSON null**. The client/cache can reuse the stored representation per caching rules. If the same URL has both HTML and JSON depending on `Accept`, `Vary: Accept` helps caches manage the right variant.
 
-### `HEAD` có header nhưng không gửi byte body
+### `HEAD` Has Headers Without Sending Body Bytes
 
-Một response `HEAD /products/42` có thể trả `200 OK` và `Content-Type: application/json`. `Content-Length` nếu có có thể mô tả số byte response `GET` tương ứng sẽ gửi; response HEAD **vẫn không chứa body**.
+A `HEAD /products/42` response can return `200 OK` and `Content-Type: application/json`. `Content-Length`, if present, may describe how many bytes a corresponding `GET` response would send; the `HEAD` response **still contains no body**.
 
-**Kết luận kiểm tra:** `Content-Type` có mặt không bảo đảm có content; `Content-Length` trên HEAD cũng không nói client đã nhận số byte đó.
+**Verification takeaway:** the presence of `Content-Type` does not guarantee content exists; `Content-Length` on `HEAD` does not mean the client received those bytes.
 
-## 8. Phân biệt content, framing và byte thật
+## 8. Distinguishing Content, Framing, and Actual Bytes
 
-Khi nhận một response HTTP, thông tin độ dài có thể gây nhầm:
+When receiving an HTTP response, length info can be misleading:
 
-- `Content-Type: application/json`: khai báo media type của representation.
-- `Content-Length: 0`: trong trường hợp thông thường có content, nó cho biết độ dài body bằng 0 byte; **không tạo ra giá trị JSON null**.
-- **Không có `Content-Length`**: không đủ kết luận rằng body vắng mặt; HTTP còn có cách đóng khung và kết thúc nội dung khác.
-- `Content-Encoding: gzip`: mô tả content coding; parser JSON phải xử lý byte **sau khi giải content coding**.
-- `Content-Language: vi`: ngôn ngữ tự nhiên; không phải media type, charset hay giá trị null.
+- `Content-Type: application/json`: declares the representation's media type.
+- `Content-Length: 0`: in normal content-bearing contexts, indicates a 0-byte body; **it does not create a JSON `null` value**.
+- **Absent `Content-Length`**: does not prove the body is absent; HTTP has other framing and message-termination mechanisms.
+- `Content-Encoding: gzip`: describes content coding; the JSON parser must process bytes **after content coding is decoded**.
+- `Content-Language: vi`: natural language; not media type, charset, or null value.
 
-HTTP/1.1 có thể dùng `Transfer-Encoding: chunked`. Ví dụ minh họa một response mang **JSON null** dưới dạng một chunk dài 4 byte:
+HTTP/1.1 can use `Transfer-Encoding: chunked`. Illustrative example of a response carrying **JSON null** as a 4-byte chunk:
 
 ```http
 HTTP/1.1 200 OK
@@ -314,17 +314,17 @@ null
 
 ```
 
-Ví dụ trình bày xuống dòng đơn; thông điệp HTTP/1.1 thực dùng CRLF theo cú pháp. Chunk `4` mang bốn byte `null`; chunk `0` kết thúc body. Nếu chỉ có chunk kết thúc mà không có byte dữ liệu, **body không chứa JSON value**.
+The example displays single line breaks; a real HTTP/1.1 message requires CRLF per syntax. Chunk `4` carries the four bytes `null`; chunk `0` terminates the body. If only the terminating chunk is sent with zero data bytes, **the body contains no JSON value**.
 
-Trong HTTP/2 và HTTP/3, thông điệp được truyền bằng frame riêng, không dùng chunked transfer coding của HTTP/1.1. Quy tắc **0 byte ≠ JSON null** vẫn không thay đổi.
+In HTTP/2 and HTTP/3, messages are sent using distinct frames rather than HTTP/1.1 chunked transfer coding. The rule **0 bytes ≠ JSON null** remains unchanged.
 
-Khi server tuyên bố JSON nhưng kết nối bị đứt giữa chừng, parser có thể báo lỗi do JSON **bị cắt**, ví dụ thiếu dấu ngoặc đóng. Hãy phân biệt lỗi truyền tải với tình trạng server cố tình gửi body rỗng hoặc JSON sai cú pháp.
+When a server declares JSON but the connection drops mid-way, the parser can throw an error from **truncated JSON**, such as a missing closing brace. Distinguish a transport failure from the server intentionally sending an empty body or invalid JSON syntax.
 
-## 9. Cập nhật từng phần: `null` có thể mang nghĩa khác nhau
+## 9. Partial Updates: `null` Can Mean Different Things
 
-Một trong những lỗi tích hợp khó phát hiện nhất là client và server hiểu khác nhau về JSON `null` khi cập nhật dữ liệu.
+One of the hardest integration bugs to spot is when client and server disagree on what JSON `null` means during data updates.
 
-Giả sử hồ sơ đang lưu:
+Suppose the stored profile is:
 
 ```json
 {
@@ -334,7 +334,7 @@ Giả sử hồ sơ đang lưu:
 }
 ```
 
-Ba payload khác nhau:
+Three different payloads:
 
 ```json
 {}
@@ -348,11 +348,11 @@ Ba payload khác nhau:
 {"nickname":""}
 ```
 
-Nếu chỉ khai báo `Content-Type: application/json`, cả ba đều là JSON hợp lệ; **không có semantics cập nhật chung** bắt buộc cho các field này. Một API tự định nghĩa có thể coi chúng lần lượt là không thay đổi, xóa nickname và đặt nickname thành string rỗng. API khác có thể coi null hay string rỗng là lỗi.
+If only `Content-Type: application/json` is declared, all three are valid JSON; **there are no mandatory universal update semantics** for these fields. A custom API might treat them respectively as unchanged, delete nickname, and set nickname to empty string. Another API might reject null or empty string as an error.
 
 ### JSON Merge Patch
 
-Khi request dùng `application/merge-patch+json` theo RFC 7396, member với giá trị `null` trong patch object có ý nghĩa **xóa member tương ứng** khỏi object đích:
+When a request uses `application/merge-patch+json` per RFC 7396, a member with value `null` in the patch object means **remove the corresponding member** from the target object:
 
 ```http
 PATCH /profiles/42 HTTP/1.1
@@ -362,19 +362,19 @@ Content-Type: application/merge-patch+json
 {"nickname":null}
 ```
 
-Nếu target có `nickname`, kết quả áp dụng merge patch có thể là:
+If the target had `nickname`, applying the merge patch yields:
 
 ```json
 {"id":42,"city":"Hà Nội"}
 ```
 
-Ngược lại, patch `{"nickname":""}` đặt nickname thành string rỗng, còn patch `{}` không sửa member nào của target object trong trường hợp này.
+Conversely, the patch `{"nickname":""}` sets nickname to the empty string, while `{}` modifies no members of the target object in this case.
 
-Merge Patch **không phù hợp với mọi nghiệp vụ muốn lưu JSON null như một giá trị thực**; trong object patch, null có ngữ nghĩa xóa.
+Merge Patch **is not suited for every domain that wants to store JSON null as a real value**; inside a patch object, null carries deletion semantics.
 
 ### JSON Patch
 
-Với `application/json-patch+json` (RFC 6902), thao tác xóa được diễn đạt bằng một operation rõ ràng:
+With `application/json-patch+json` (RFC 6902), deletion is expressed via an explicit operation:
 
 ```http
 PATCH /profiles/42 HTTP/1.1
@@ -384,17 +384,17 @@ Content-Type: application/json-patch+json
 [{"op":"remove","path":"/nickname"}]
 ```
 
-Nếu hợp đồng cho phép nickname nhận null, một operation khác có thể thay giá trị bằng null:
+If the contract allows `nickname` to hold null, a different operation can replace the value with null:
 
 ```json
 [{"op":"replace","path":"/nickname","value":null}]
 ```
 
-**Cùng dùng cú pháp JSON nhưng khác semantics.** Server phải chọn parser và bộ quy tắc phù hợp media type; không dùng logic của Merge Patch cho JSON Patch hoặc cho `application/json` thường.
+**Same JSON syntax, different semantics.** The server must choose a parser and rule set matching the media type; do not apply Merge Patch logic to JSON Patch or to ordinary `application/json`.
 
-## 10. JavaScript: đọc response mà không nhầm body rỗng
+## 10. JavaScript: Reading Responses Without Confusing Empty Bodies
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```javascript
 const response = await fetch("/api/profiles/42", {
@@ -402,12 +402,12 @@ const response = await fetch("/api/profiles/42", {
 });
 
 const data = await response.json();
-// Nếu server trả 204 No Content, bước này có thể ném SyntaxError.
+// If the server returns 204 No Content, this line can throw SyntaxError.
 ```
 
-`response.json()` đọc body và parse JSON; nó không biến `204` thành một object `{}`. Cần kiểm tra trạng thái trước khi gọi.
+`response.json()` reads the body and parses JSON; it does not turn `204` into `{}`. Check the status before calling it.
 
-Ví dụ bộ đọc JSON theo **hợp đồng mẫu**: response có content khi thành công phải dùng `application/json`, nhưng một số status không có body:
+Example JSON reader for a **sample contract**: responses with content on success must use `application/json`, while certain statuses have no body:
 
 ```javascript
 async function readJsonResponse(response, requestMethod = "GET") {
@@ -427,7 +427,7 @@ async function readJsonResponse(response, requestMethod = "GET") {
     throw new Error("Unexpected Content-Type: " + contentType);
   }
 
-  // Response body là stream chỉ đọc một lần.
+  // Response body is a single-read stream.
   const bodyText = await response.text();
 
   if (bodyText === "") {
@@ -438,7 +438,7 @@ async function readJsonResponse(response, requestMethod = "GET") {
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```javascript
 const response = await fetch("/api/profiles/42", {
@@ -452,36 +452,36 @@ if (!response.ok) {
 const result = await readJsonResponse(response, "GET");
 
 if (result.kind === "no-content") {
-  console.log("Response không có content");
+  console.log("Response has no content");
 } else if (result.value === null) {
-  console.log("JSON document mang giá trị null");
+  console.log("JSON document holds null");
 } else if (result.value === "") {
-  console.log("JSON document mang string rỗng");
+  console.log("JSON document holds empty string");
 } else {
-  console.log("Giá trị JSON:", result.value);
+  console.log("JSON value:", result.value);
 }
 ```
 
-Hàm trên minh họa **một chính sách đọc JSON**, không phải parser HTTP phổ quát. Một API còn có thể trả `application/problem+json` khi lỗi hoặc subtype có hậu tố `+json`; client cần đọc theo hợp đồng từng loại response.
+The function illustrates **one JSON reading policy**, not a universal HTTP parser. An API may also return `application/problem+json` on errors or subtypes with a `+json` suffix; the client must read each response type per contract.
 
-Đừng đặt `JSON.parse` trong `try/catch` rồi luôn trả `null` khi có exception. Cách đó khiến **body 0 byte**, **JSON sai cú pháp**, **body bị cắt** và **HTML lỗi của proxy** đều bị che thành một trạng thái như nhau.
+Do not wrap `JSON.parse` in `try/catch` and return `null` on every exception. That hides **0-byte bodies**, **malformed JSON**, **truncated bodies**, and **proxy HTML errors** behind one identical state.
 
-### Kiểm tra byte nếu cần chẩn đoán chính xác
+### Checking Bytes When Exact Diagnostics Are Needed
 
-`response.text()` chuyển byte body thành string; trong khi đó `response.arrayBuffer()` giúp xác định số byte body mà Fetch cung cấp:
+`response.text()` converts body bytes into a string; meanwhile `response.arrayBuffer()` reveals the exact number of body bytes Fetch provides:
 
 ```javascript
 const response = await fetch("/api/sample");
 const bytes = await response.arrayBuffer();
 
-console.log(bytes.byteLength); // Số byte body đã được Fetch cung cấp
+console.log(bytes.byteLength); // Number of body bytes provided by Fetch
 ```
 
-Một response body chỉ gồm ba byte dấu cách có `byteLength === 3`, khác response body 0 byte. Tuy nhiên Fetch hoặc trình duyệt có thể đã tự giải nén `gzip` trước khi trả byte cho ứng dụng; khi điều tra byte thật trên đường truyền, cần dùng công cụ network phù hợp.
+A response body containing three space bytes has `byteLength === 3`, distinct from a 0-byte body. However, Fetch or the browser may have already decompressed `gzip` before handing bytes to the application; to inspect raw wire bytes, use an appropriate network tool.
 
-## 11. Java và Jackson: kiểm tra presence, null và text rỗng
+## 11. Java and Jackson: Checking Presence, `null`, and Empty Text
 
-Một DTO Java chỉ có trường `String nickname` có thể **không còn phân biệt** JSON field vắng mặt với field đã gửi null, tùy quy tắc mapper. Khi hợp đồng cần phân biệt, có thể đọc cây JSON bằng Jackson:
+A Java DTO with only a `String nickname` field may **no longer distinguish** an absent JSON field from a field sent as null, depending on mapper rules. When the contract needs to distinguish them, you can read the JSON tree with Jackson:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -510,11 +510,11 @@ public class JsonPresenceExample {
 }
 ```
 
-Ở đây `get("nickname")` trên object không có property trả **Java null**, còn JSON null được biểu diễn bằng node có `isNull()` là true. String rỗng là node kiểu text với `textValue().isEmpty()` là true. Jackson là thư viện ngoài JDK, cần dependency Jackson Databind tương thích.
+Here `get("nickname")` on an object missing the property returns **Java null**, whereas JSON null is represented by a node whose `isNull()` is true. An empty string is a textual node whose `textValue().isEmpty()` is true. Jackson is external to the JDK and requires a compatible Jackson Databind dependency.
 
-### Java HttpClient: kiểm tra byte trước khi map JSON
+### Java HttpClient: Checking Bytes Before Mapping JSON
 
-Ví dụ Java 17+ dưới đây minh họa cách đọc một endpoint **trả `200` với JSON body hoặc `204` khi không có content**:
+The Java 17+ example below illustrates reading an endpoint that **returns `200` with a JSON body or `204` when there is no content**:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -540,7 +540,7 @@ public class JsonHttpExample {
         );
 
         if (response.statusCode() == 204) {
-            System.out.println("No Content: không parse JSON");
+            System.out.println("No Content: skip JSON parsing");
             return;
         }
 
@@ -574,9 +574,9 @@ public class JsonHttpExample {
         }
 
         if (root.isNull()) {
-            System.out.println("Giá trị JSON null");
+            System.out.println("JSON null value");
         } else if (root.isTextual() && root.textValue().isEmpty()) {
-            System.out.println("JSON string rỗng");
+            System.out.println("Empty JSON string");
         } else {
             System.out.println("JSON type: " + root.getNodeType());
         }
@@ -584,13 +584,13 @@ public class JsonHttpExample {
 }
 ```
 
-Code cần có Jackson Databind và một endpoint thật khi chạy; `api.example.test` chỉ minh họa. Trong hệ thống production, bổ sung timeout, giới hạn byte, xử lý `Content-Encoding` khi cần, kiểm tra response lỗi theo media type riêng và kiểm soát các trường hợp truyền bị gián đoạn. `BodyHandlers.ofByteArray()` chỉ nên dùng khi body đủ nhỏ để nạp vào bộ nhớ.
+The code requires Jackson Databind and a real endpoint to run; `api.example.test` is illustrative. In production systems, add timeouts, byte limits, `Content-Encoding` handling if needed, separate-media-type error response handling, and controls for interrupted transfers. `BodyHandlers.ofByteArray()` should be used only when bodies are small enough to fit in memory.
 
-**Việc deserialization thành công không đồng nghĩa field hợp lệ.** JSON `{"quantity":0}`, `{"quantity":null}` và `{}` có thể đều được một DTO Java có primitive `int quantity` biểu diễn bằng 0 tùy cấu hình; validation theo hợp đồng vẫn bắt buộc.
+**Successful deserialization does not mean a field is valid.** JSON `{"quantity":0}`, `{"quantity":null}`, and `{}` may all map to `0` on a Java DTO with primitive `int quantity` depending on configuration; validation per the contract remains mandatory.
 
-## 12. So sánh JSON với biểu mẫu: chuỗi rỗng không tự tạo null
+## 12. Comparing JSON with Forms: Empty Strings Do Not Automatically Become `null`
 
-Dữ liệu biểu mẫu `application/x-www-form-urlencoded` khác JSON về kiểu giá trị:
+Form data `application/x-www-form-urlencoded` differs from JSON in value types:
 
 ```http
 POST /profiles HTTP/1.1
@@ -600,53 +600,53 @@ Content-Type: application/x-www-form-urlencoded
 nickname=
 ```
 
-Đây là một cặp tên–giá trị có giá trị **chuỗi rỗng** theo quy tắc form. Nó không tự tương đương với JSON `{"nickname":null}`.
+This is a name–value pair with an **empty string** value per form rules. It is not automatically equivalent to JSON `{"nickname":null}`.
 
-Tương tự:
+Similarly:
 
-- `nickname=` trong form: tên có mặt với giá trị text rỗng.
-- Không có cặp `nickname`: tên không xuất hiện.
-- `nickname=null` trong form: giá trị text gồm bốn chữ cái `null`.
-- `{"nickname":null}` trong JSON: giá trị null theo cú pháp JSON.
+- `nickname=` in a form: key is present with an empty text value.
+- Absent `nickname` pair: key does not appear.
+- `nickname=null` in a form: text value of the four letters `null`.
+- `{"nickname":null}` in JSON: null value per JSON syntax.
 
-Khi một framework ánh xạ form hoặc JSON vào cùng DTO, các bước chuyển kiểu có thể làm mất sự khác biệt. Chỉ nên thống nhất chúng nếu **hợp đồng API thật sự quy định như vậy**.
+When a framework maps forms or JSON into the same DTO, coercion steps can erase the difference. Unify them only if **the API contract explicitly specifies that behavior**.
 
-Với `multipart/form-data`, một part text rỗng, một part file có 0 byte và một trường không xuất hiện cũng là ba trạng thái khác nhau. Header `Content-Type` của toàn request là multipart, còn từng part có metadata và byte riêng.
+With `multipart/form-data`, an empty text part, a 0-byte file part, and an absent field are likewise three distinct states. The top-level request `Content-Type` is multipart, while each part carries its own metadata and bytes.
 
-## 13. Mã lỗi, cache, redirect và các tình huống dễ nhầm
+## 13. Status Codes, Caching, Redirects, and Easily Confused Scenarios
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| `SyntaxError: Unexpected end of JSON input` | Body 0 byte, chỉ whitespace hoặc JSON bị cắt | Kiểm tra status, byte body, framing và dữ liệu thực |
-| `400 Bad Request` khi POST JSON | Body sai cú pháp, thiếu document hoặc lỗi yêu cầu đầu vào | Đọc `Content-Type`, raw body và hợp đồng |
-| `422 Unprocessable Content` | JSON hợp lệ nhưng không đáp ứng điều kiện xử lý của endpoint | Kiểm tra schema và quy tắc nghiệp vụ |
-| `415 Unsupported Media Type` | Server không hỗ trợ media type/content coding của request | Xem `Content-Type` request và byte thực |
-| `406 Not Acceptable` | Server chọn từ chối vì không thể cung cấp representation phù hợp `Accept` | Kiểm tra content negotiation |
-| Parse lỗi sau `204` | Client cố parse body không tồn tại | Xử lý `204` trước parser |
-| Response `304` có body rỗng | Cache validation; response không chứa representation mới | Dùng validator/representation cache theo quy tắc |
-| JSON parser thấy dấu `<` đầu body | Response là HTML của redirect/login/proxy | Xem status, URL cuối, `Content-Type` và body |
-| JavaScript bỏ mất field | `JSON.stringify` loại property có `undefined` | Xem payload thô đã gửi |
-| Field null làm xóa dữ liệu | Áp dụng Merge Patch hoặc logic xóa theo hợp đồng | Kiểm tra media type `PATCH` và quy tắc cập nhật |
+| `SyntaxError: Unexpected end of JSON input` | 0-byte body, whitespace-only, or truncated JSON | Check status, body bytes, framing, and actual data |
+| `400 Bad Request` on JSON POST | Malformed syntax, missing document, or invalid input requirement | Read `Content-Type`, raw body, and contract |
+| `422 Unprocessable Content` | Valid JSON that fails the endpoint's processing conditions | Check schema and business rules |
+| `415 Unsupported Media Type` | Server does not support the request's media type/content coding | Check request `Content-Type` and actual bytes |
+| `406 Not Acceptable` | Server rejects because it cannot serve a representation matching `Accept` | Check content negotiation |
+| Parse error after `204` | Client tried to parse a nonexistent body | Handle `204` before the parser |
+| `304` response has empty body | Cache validation; response carries no new representation | Use cached representation/validator per rules |
+| JSON parser sees `<` at start of body | Response is HTML from redirect/login/proxy | Check status, final URL, `Content-Type`, and body |
+| JavaScript drops a field | `JSON.stringify` strips properties set to `undefined` | Inspect raw sent payload |
+| Null field deletes data | Merge Patch or contract-defined deletion logic applied | Check `PATCH` media type and update rules |
 
-### Status code không quyết định JSON value
+### Status Codes Do Not Determine JSON Values
 
-Ví dụ `200 OK` và body `null` là JSON null hợp lệ. `204 No Content` **không có JSON value**. Một response lỗi `400` hoặc `422` có thể sử dụng `application/problem+json` để gửi thông tin lỗi có cấu trúc; body lỗi của reverse proxy có thể là `text/html`.
+For example, `200 OK` with body `null` is valid JSON null. `204 No Content` **has no JSON value**. An error response `400` or `422` may use `application/problem+json` to carry structured error info; a reverse proxy's error body may be `text/html`.
 
-Do đó không chỉ hỏi “HTTP có thành công không?”, mà phải hỏi tiếp **“Có body không, body theo media type gì, parse được kiểu nào?”**.
+Therefore, do not merely ask “Did HTTP succeed?”—keep asking **“Is there a body, what is its media type, and what value type parses out?”**.
 
-### Sai lầm khi debug redirect
+### Mistake When Debugging Redirects
 
-Client gửi `Accept: application/json` tới `/api/me` nhưng bị chuyển sang trang đăng nhập. Nếu HTTP client tự theo redirect, response cuối có thể là HTML `200 OK` dù URL ban đầu là API. Chỉ gọi JSON parser rồi nhận lỗi không giúp phát hiện nguyên nhân. Hãy quan sát **chuỗi status 3xx, `Location`, URL cuối, `Content-Type` và nội dung response thực tế**.
+A client sends `Accept: application/json` to `/api/me` but gets redirected to a login page. If the HTTP client follows redirects automatically, the final response can be HTML `200 OK` even though the initial URL was an API. Simply invoking a JSON parser and catching an error will not uncover the root cause. Inspect the **3xx status chain, `Location`, final URL, `Content-Type`, and actual response contents**.
 
-### Sai lầm khi debug kết nối
+### Mistake When Debugging Connections
 
-Một response được công bố `application/json` nhưng truyền thiếu byte vì kết nối bị reset có thể gây lỗi “Unexpected end” giống body rỗng. Hãy kiểm tra các tín hiệu body bị cắt, Content-Length/framing, timeout và log upstream. Không tự đổi lỗi truyền tải thành giá trị `null` để tránh tạo dữ liệu sai.
+A response advertised as `application/json` whose bytes are cut short by a connection reset can trigger an “Unexpected end” error identical to an empty body. Check indicators of truncated bodies, `Content-Length`/framing, timeouts, and upstream logs. Never convert a transport failure into `null` to avoid introducing bogus data.
 
-## 14. Thực hành bằng curl: gửi ba loại body khác nhau
+## 14. Practicing with curl: Sending Three Different Bodies
 
-Các lệnh sau dùng Bash quoting; khi chạy bằng PowerShell cần điều chỉnh trích dẫn. `api.example.test` là host minh họa, không phải dịch vụ thực tế.
+The commands below use Bash quoting; adjust quoting when running in PowerShell. `api.example.test` is an illustrative host, not a live service.
 
-### Trường hợp A: body là JSON null
+### Case A: Body Is JSON `null`
 
 ```bash
 curl -i 'https://api.example.test/demo' \
@@ -654,9 +654,9 @@ curl -i 'https://api.example.test/demo' \
   --data-binary 'null'
 ```
 
-Body chứa bốn byte `null`.
+The body contains the four bytes `null`.
 
-### Trường hợp B: body là JSON string rỗng
+### Case B: Body Is an Empty JSON String
 
 ```bash
 curl -i 'https://api.example.test/demo' \
@@ -664,9 +664,9 @@ curl -i 'https://api.example.test/demo' \
   --data-binary '""'
 ```
 
-Body chứa hai dấu nháy kép. Sau parse, nhận string rỗng.
+The body contains two double quotes. After parsing, you get an empty string.
 
-### Trường hợp C: body là object rỗng
+### Case C: Body Is an Empty Object
 
 ```bash
 curl -i 'https://api.example.test/demo' \
@@ -674,9 +674,9 @@ curl -i 'https://api.example.test/demo' \
   --data-binary '{}'
 ```
 
-Body chứa hai byte `{}`, một object hợp lệ không có property.
+The body contains two bytes `{}`, a valid object with no properties.
 
-### Trường hợp D: không gửi byte nội dung
+### Case D: Sending Zero Content Bytes
 
 ```bash
 curl -i 'https://api.example.test/demo' \
@@ -684,100 +684,100 @@ curl -i 'https://api.example.test/demo' \
   --data-binary ''
 ```
 
-Body dài 0 byte. Dù header vẫn công bố JSON, đó **không phải** một JSON document. Endpoint có thể chấp nhận hoặc từ chối theo hợp đồng.
+The body is 0 bytes long. Even though the header declares JSON, it is **not** a JSON document. The endpoint may accept or reject it per contract.
 
-### Đọc response thực tế
+### Reading Actual Responses
 
-Dùng `curl -i` để xem response headers và body ở mức text. Với trình duyệt, mở **Developer Tools → Network** rồi xem Method, Status, Request/Response Headers, Payload và Response. Chú ý một số công cụ tự giải nén/format JSON và có thể không hiển thị chính xác raw bytes; khi cần chẩn đoán độ dài, sử dụng công cụ byte capture hoặc log an toàn.
+Use `curl -i` to inspect response headers and body as text. In a browser, open **Developer Tools → Network** and inspect Method, Status, Request/Response Headers, Payload, and Response. Note that some tools automatically decompress/format JSON and may not show exact raw bytes; use byte-capture tools or safe logging when diagnosing exact lengths.
 
-## 15. Thiết kế hợp đồng API sao cho không mơ hồ
+## 15. Designing Unambiguous API Contracts
 
-Một tài liệu API nói “trường này có thể bỏ trống” vẫn chưa đủ. Nên định nghĩa rõ:
+An API doc stating “this field can be left blank” is insufficient. Define explicitly:
 
-1. Field **có được vắng mặt** không?
-2. Field **có được JSON null** không?
-3. String **có được rỗng hoặc chỉ chứa whitespace** không?
-4. Với GET danh sách không có kết quả, server trả **`[]`, `{"items":[]}`, `null` hay `204`**?
-5. Với POST/PATCH, **request body hoàn toàn vắng mặt** có hợp lệ không?
-6. Với PATCH, media type nào định nghĩa **null có nghĩa xóa, đặt null hay lỗi**?
-7. Response nào không có body: `204`, `304`, `HEAD`, hay quy tắc riêng?
-8. Khi lỗi cú pháp/schema/validation, server trả **status và media type** nào?
+1. Can the field **be absent**?
+2. Can the field **be JSON `null`**?
+3. Can the string **be empty or whitespace-only**?
+4. For a GET list with no results, does the server return **`[]`, `{"items":[]}`, `null`, or `204`**?
+5. For POST/PATCH, is **a completely absent request body** valid?
+6. For PATCH, which media type defines whether **null means delete, store null, or error**?
+7. Which responses carry no body: `204`, `304`, `HEAD`, or custom rules?
+8. On syntax/schema/validation errors, what **status and media type** does the server return?
 
-Ví dụ một hợp đồng cập nhật nickname (chỉ minh họa, **không phải luật của mọi API**):
+Example of a nickname update contract (illustrative only, **not a rule for every API**):
 
-| Request JSON | Xử lý được công bố |
+| JSON request | Documented behavior |
 |---|---|
-| `{}` | Không đổi nickname |
-| `{"nickname":"An"}` | Đặt nickname thành `An` |
-| `{"nickname":""}` | Từ chối vì nickname không được rỗng |
-| `{"nickname":null}` | Xóa nickname nếu hợp đồng định nghĩa như vậy |
-| Body 0 byte | `400 Bad Request` vì thiếu JSON document |
-| JSON sai cú pháp | `400 Bad Request` |
+| `{}` | Leave nickname unchanged |
+| `{"nickname":"An"}` | Set nickname to `An` |
+| `{"nickname":""}` | Reject because nickname cannot be empty |
+| `{"nickname":null}` | Clear nickname if defined by the contract |
+| 0-byte body | `400 Bad Request` for missing JSON document |
+| Malformed JSON | `400 Bad Request` |
 
-Không được mặc định bảng này cho `application/merge-patch+json` nếu nó mâu thuẫn semantics RFC 7396. Công bố media type và validation một cách nhất quán giúp client phân biệt mọi trạng thái.
+Do not assume this table for `application/merge-patch+json` if it conflicts with RFC 7396 semantics. Publishing media types and validation consistently helps clients distinguish every state.
 
-### An toàn và toàn vẹn dữ liệu
+### Security and Data Integrity
 
-- **Không chấp nhận field nhạy cảm** chỉ vì JSON parse được. Các trường như `role`, `ownerId` hoặc `isAdmin` cần authorization và quy tắc cập nhật riêng.
-- **Không tự chuẩn hóa tất cả null/rỗng/missing** thành một giá trị; có thể xóa hoặc ghi đè dữ liệu ngoài ý muốn.
-- **Giới hạn kích thước, độ sâu, số phần tử** của JSON để tránh parser bị tiêu tốn tài nguyên.
-- **Không log raw body nhạy cảm** khi debug request–response. Chỉ ghi thông tin đủ để phân biệt lỗi, với chính sách bảo vệ dữ liệu phù hợp.
-- Với JSON object có **property trùng tên**, các parser có thể chọn giá trị khác nhau; không thiết kế logic dựa vào payload mơ hồ hoặc tùy tiện chọn lần đầu/lần cuối.
+- **Do not accept sensitive fields** just because JSON parses. Fields like `role`, `ownerId`, or `isAdmin` require authorization and dedicated update rules.
+- **Do not collapse all null/empty/missing cases** into a single value automatically; doing so can wipe or overwrite data unintentionally.
+- **Limit size, nesting depth, and element count** of JSON to prevent parser resource exhaustion.
+- **Do not log sensitive raw bodies** when debugging request–responses. Log only enough to classify errors under appropriate data-protection policies.
+- For JSON objects with **duplicate property names**, different parsers can pick different values; avoid designing logic around ambiguous payloads or relying on first/last selection.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-**Câu 1.** `HTTP/1.1 200 OK` với `Content-Type: application/json` và body 0 byte có tương đương body `null` không?
+**Question 1.** Is `HTTP/1.1 200 OK` with `Content-Type: application/json` and a 0-byte body equivalent to a `null` body?
 
-**Đáp án:** Không. JSON null là bốn byte `null`. Body 0 byte không chứa JSON value; nếu endpoint yêu cầu JSON document, đây là lỗi hợp đồng hoặc truyền tải cần điều tra.
+**Answer:** No. JSON null is the four bytes `null`. A 0-byte body contains no JSON value; if the endpoint expects a JSON document, this is a contract or transport error to investigate.
 
-**Câu 2.** `{}` và `{"nickname":null}` có cùng cấu trúc không?
+**Question 2.** Do `{}` and `{"nickname":null}` have the same structure?
 
-**Đáp án:** Không. Object đầu không có field `nickname`; object sau có field đó với giá trị JSON null.
+**Answer:** No. The first object lacks a `nickname` field; the second has that field with value JSON null.
 
-**Câu 3.** `{"nickname":""}` có nghĩa là nickname không được gửi?
+**Question 3.** Does `{"nickname":""}` mean nickname was not sent?
 
-**Đáp án:** Không. Property có mặt với string độ dài 0. Server quyết định cho phép, từ chối hoặc chuẩn hóa theo contract.
+**Answer:** No. The property is present with a zero-length string. The server decides whether to allow, reject, or normalize it per contract.
 
-**Câu 4.** `JSON.parse("")` và `JSON.parse("null")` có cùng kết quả không?
+**Question 4.** Do `JSON.parse("")` and `JSON.parse("null")` produce the same result?
 
-**Đáp án:** Không. Lệnh đầu báo `SyntaxError`; lệnh sau trả JavaScript `null`.
+**Answer:** No. The first throws `SyntaxError`; the second returns JavaScript `null`.
 
-**Câu 5.** Response `204 No Content` sau DELETE có cần body JSON `{}` không?
+**Question 5.** Does a `204 No Content` response after DELETE need a JSON `{}` body?
 
-**Đáp án:** Không. `204` không có response content. Client xử lý thành công theo status và metadata phù hợp.
+**Answer:** No. `204` has no response content. The client treats the status and relevant metadata as success.
 
-**Câu 6.** `HEAD` trả `Content-Type: application/json`, `Content-Length: 150`. Có thể đọc 150 byte JSON từ response không?
+**Question 6.** `HEAD` returns `Content-Type: application/json` and `Content-Length: 150`. Can you read 150 JSON bytes from the response?
 
-**Đáp án:** Không. Response HEAD không gửi body; header có thể mô tả response GET tương ứng.
+**Answer:** No. A `HEAD` response sends no body; the headers may describe the corresponding `GET` response.
 
-**Câu 7.** JSON Merge Patch `{"nickname":null}` áp dụng lên object có nickname sẽ làm gì?
+**Question 7.** What does JSON Merge Patch `{"nickname":null}` applied to an object with `nickname` do?
 
-**Đáp án:** Xóa member nickname theo semantics Merge Patch trong trường hợp target object. Không tự áp dụng quy tắc đó cho mọi request `application/json`.
+**Answer:** It removes the `nickname` member per Merge Patch semantics in the target-object case. Do not apply that rule automatically to every `application/json` request.
 
-**Câu 8.** `JSON.stringify({nickname:undefined})` có tạo `{"nickname":null}` không?
+**Question 8.** Does `JSON.stringify({nickname:undefined})` produce `{"nickname":null}`?
 
-**Đáp án:** Không. Property bị loại khỏi JSON object, kết quả là `{}`.
+**Answer:** No. The property is omitted from the JSON object, yielding `{}`.
 
-**Câu 9.** `{"active":false,"count":0}` có phải hai field “không có dữ liệu” không?
+**Question 9.** Are `{"active":false,"count":0}` two “no data” fields?
 
-**Đáp án:** Không. `false` và `0` đều là giá trị JSON có ý nghĩa. Dùng kiểm tra truthy để kết luận missing có thể làm hỏng chúng.
+**Answer:** No. Both `false` and `0` are meaningful JSON values. Using a truthy check to infer missing data can break them.
 
-**Câu 10.** Vì sao `304 Not Modified` không được JSON.parse trực tiếp trên body?
+**Question 10.** Why shouldn't `304 Not Modified` be passed directly to `JSON.parse` on its body?
 
-**Đáp án:** `304` không có message body; nó phục vụ conditional request và cache. Client dùng representation cache khi hợp lệ theo HTTP caching.
+**Answer:** `304` has no message body; it serves conditional requests and caching. The client uses the cached representation when valid per HTTP caching.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Body 0 byte** khác **JSON `null`**, **string rỗng `""`**, **object rỗng `{}`**, **array rỗng `[]`** và **property vắng mặt**.
-- **`Content-Type` mô tả định dạng**, không tạo body. Cần xem cả **method và status**: `204`, `304`, `205` và response `HEAD` không mang content để JSON parser đọc.
-- JSON parser giải cú pháp; **API contract** quyết định null, missing, empty string và empty list có ý nghĩa nghiệp vụ gì.
-- Với PATCH, xem **media type**: JSON Merge Patch và JSON Patch xử lý null/xóa theo quy tắc khác nhau.
-- Khi gặp lỗi parse JSON, cần điều tra **byte thực tế, Content-Type, Content-Encoding, redirect, cache và trạng thái truyền tải**. Không biến mọi lỗi thành null.
+- **A 0-byte body** is distinct from **JSON `null`**, **empty string `""`**, **empty object `{}`**, **empty array `[]`**, and **an absent property**.
+- **`Content-Type` describes the format**, not whether a body exists. Check **method and status** too: `204`, `304`, `205`, and `HEAD` responses carry no content for a JSON parser to read.
+- A JSON parser checks syntax; **the API contract** decides what business meaning null, missing, empty string, and empty list carry.
+- For `PATCH`, check the **media type**: JSON Merge Patch and JSON Patch handle null/removal under different rules.
+- When encountering JSON parse errors, investigate **actual bytes, `Content-Type`, `Content-Encoding`, redirects, caching, and transport state**. Never turn every failure into `null`.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: Content-Type, HEAD, 204/205/304, status và representation](https://www.rfc-editor.org/rfc/rfc9110.html)
-- [RFC 9111 — HTTP Caching: conditional requests và 304](https://www.rfc-editor.org/rfc/rfc9111.html)
+- [RFC 9110 — HTTP Semantics: Content-Type, HEAD, 204/205/304, status, and representation](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9111 — HTTP Caching: conditional requests and 304](https://www.rfc-editor.org/rfc/rfc9111.html)
 - [RFC 8259 — JSON Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html)
 - [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396.html)
 - [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902.html)

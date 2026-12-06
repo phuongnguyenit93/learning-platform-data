@@ -1,76 +1,76 @@
-# Kiểm thử gửi nhận Queue, Topic và durable subscription
+# Testing Queue, Topic, and Durable Subscription Delivery
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** Kiểm thử tích hợp JMS với **ActiveMQ Classic** và **Artemis** cho ba hợp đồng nhận message: queue point-to-point, topic publish/subscribe và durable subscription. Trọng tâm là xác nhận **ai nhận message, message được giữ khi subscriber offline ra sao, ACK/rollback ảnh hưởng thế nào và test phải dọn tài nguyên gì**.
+> **Chapter:** Testing  
+> **Scope:** JMS integration testing with **ActiveMQ Classic** and **Artemis** across three delivery contracts: point-to-point queue, publish/subscribe topic, and durable subscription. Focuses on verifying **who receives messages, how messages are retained while a subscriber is offline, how ACK/rollback affects delivery, and what resources tests must clean up**.
 
-Một unit test gọi trực tiếp method `processOrder()` không chứng minh producer đã gửi tới đúng queue, topic subscriber có nhận bản sao, hay durable subscriber có lấy được message phát trong lúc offline. Những hành vi này phụ thuộc JMS provider và broker đang chạy; cần **integration test với broker thật** để xác nhận routing, delivery và subscription lifecycle.
+A unit test calling a `processOrder()` method directly does not prove that a producer sent to the right queue, that topic subscribers received copies, or that a durable subscriber retrieved messages published while offline. These behaviors depend on the JMS provider and running broker; **integration tests with a real broker** are required to verify routing, delivery, and subscription lifecycles.
 
-Ba hợp đồng cần kiểm chứng:
+Three contracts to verify:
 
-| Kiểu đích | Hợp đồng nhận | Khi consumer/subscriber không hoạt động | Điều test phải chứng minh |
+| Destination type | Delivery contract | When consumer/subscriber is inactive | What the test must prove |
 |---|---|---|---|
-| **Queue** | Một message được phân phối cho một consumer trong nhóm competing consumers. | Message chờ trong queue theo retention/delivery mode và broker policy. | Gửi → nhận đúng payload; không giả định mọi consumer nhận cùng message. |
-| **Topic non-durable** | Mỗi subscriber đang hoạt động tại thời điểm publish nhận một bản. | Subscriber không hoạt động thường bỏ lỡ message. | Tạo subscriber trước khi publish; xác nhận các subscriber đang active đều nhận. |
-| **Durable topic subscription** | Một subscription có định danh bền vững nhận các message phù hợp. | Broker giữ message phù hợp khi durable subscriber offline, theo persistence/retention policy. | Tạo subscription → đóng consumer/connection → publish persistent message → kết nối lại bằng cùng client ID và subscription name → nhận được message. |
+| **Queue** | Each message is delivered to one consumer among competing consumers. | Messages wait in the queue per retention/delivery mode and broker policy. | Send -> receive exact payload; do not assume every consumer gets the same message. |
+| **Non-durable topic** | Each subscriber active at publish time receives a copy. | Inactive subscribers normally miss messages. | Create subscribers before publishing; verify all active subscribers receive copies. |
+| **Durable topic subscription** | A subscription with a durable identity receives matching messages. | The broker retains matching messages while the durable subscriber is offline, per persistence/retention policy. | Create subscription -> close consumer/connection -> publish persistent message -> reconnect with same client ID and subscription name -> receive the message. |
 
-**Không dùng một test duy nhất để chứng minh cả ba hợp đồng.** Queue, topic và durable subscription có routing/lifecycle khác nhau; test phải tạo đúng loại consumer và đặt nó ở đúng thời điểm so với publish.
+**Do not use a single test to prove all three contracts.** Queues, topics, and durable subscriptions have different routing/lifecycles; tests must create the right consumer type and position it at the right moment relative to publishing.
 
-## 1. Mô hình vòng đời cần kiểm thử
+## 1. Lifecycle Model Under Test
 
 ```mermaid
 flowchart TD
-    P["Producer publish"] --> Q{"Destination type"}
-    Q -->|"Queue"| Q1["Queue giữ message"]
-    Q1 --> Q2["Một competing consumer nhận"]
+    P["Producer publishes"] --> Q{"Destination type"}
+    Q -->|"Queue"| Q1["Queue holds message"]
+    Q1 --> Q2["One competing consumer receives"]
     Q2 --> Q3["ACK / commit"]
-    Q -->|"Topic"| T1["Fan-out tới subscriber đang active"]
-    T1 --> T2["Mỗi active subscriber nhận một bản"]
-    Q -->|"Durable topic"| D1["Durable subscription đã đăng ký"]
+    Q -->|"Topic"| T1["Fan-out to active subscribers"]
+    T1 --> T2["Each active subscriber receives a copy"]
+    Q -->|"Durable topic"| D1["Registered durable subscription"]
     D1 --> D2{"Subscriber online?"}
-    D2 -->|"Có"| D3["Giao message"]
-    D2 -->|"Không"| D4["Giữ message phù hợp"]
-    D4 --> D5["Reconnect cùng clientID + subscriptionName"]
+    D2 -->|"Yes"| D3["Deliver message"]
+    D2 -->|"No"| D4["Retain matching message"]
+    D4 --> D5["Reconnect with same clientID + subscriptionName"]
     D5 --> D3
 ```
 
-Một queue thường có ít nhất hai tập trạng thái cần quan sát riêng:
+A queue typically has at least two separate state sets to observe:
 
-1. **Pending messages:** broker giữ message nhưng chưa giao thành công cho consumer.
-2. **Delivering messages:** broker đã dispatch, đang đợi consumer xác nhận. Message vẫn có thể redeliver nếu session rollback, consumer chết hoặc connection mất trước khi ACK được ghi nhận.
+1. **Pending messages:** messages held by the broker that have not yet been successfully delivered to a consumer.
+2. **Delivering messages:** messages dispatched by the broker, awaiting consumer acknowledgment. Messages can still be redelivered if the session rolls back, the consumer dies, or the connection drops before ACK is recorded.
 
-Do đó:
+Therefore:
 
 \[
 \text{Outstanding} \approx \text{Pending} + \text{Delivering}
 \]
 
-Đây là phép cộng **chỉ dùng khi hai metric là hai tập không giao nhau**. Một số giao diện/adapter có thể báo queue size đã bao gồm một phần trạng thái khác; phải đọc semantics của attribute ở phiên bản broker trước khi cộng. Không cộng máy móc `QueueSize + InFlightCount` nếu `QueueSize` của exporter đã tính in-flight.
+This sum **applies only when the two metrics represent disjoint sets**. Some UIs/adapters report queue size already including part of the other state; read the attribute semantics for your broker version before adding. Do not mechanically add `QueueSize + InFlightCount` if the exporter's `QueueSize` already counts in-flight messages.
 
-### 1.1. Các điểm thời gian quan trọng
+### 1.1. Critical Timing Points
 
-Với topic non-durable, subscriber phải được tạo **trước khi producer publish**. Nếu publish trước rồi mới tạo subscriber, message cũ không phải backlog mà subscriber mới có quyền nhận.
+For a non-durable topic, subscribers must be created **before the producer publishes**. If you publish first and create the subscriber afterward, older messages are not a backlog that a new non-durable subscriber is entitled to receive.
 
-Với durable subscription, thứ tự ngược lại là chủ đích:
+For a durable subscription, the reverse sequence is intentional:
 
-1. Tạo durable subscription bằng `clientID` và `subscriptionName` cố định.
-2. Đóng consumer và connection/context để subscription chuyển sang trạng thái offline.
-3. Producer gửi **persistent messages** tới topic.
-4. Tạo connection/context mới với **cùng `clientID`**, mở lại **cùng subscription name**.
-5. Nhận các message được giữ lại, xác nhận và unsubscribe khi test kết thúc.
+1. Create the durable subscription with a fixed `clientID` and `subscriptionName`.
+2. Close the consumer and connection/context so the subscription enters the offline state.
+3. Have the producer send **persistent messages** to the topic.
+4. Create a new connection/context with the **same `clientID`** and reopen the **same subscription name**.
+5. Receive the retained messages, acknowledge them, and unsubscribe when the test finishes.
 
-Nếu test chỉ tạo durable consumer rồi publish trong khi nó đang online, test đó **chưa chứng minh khả năng lưu message khi subscriber offline**.
+If a test merely creates a durable consumer and publishes while it is online, that test **has not proved the ability to retain messages while a subscriber is offline**.
 
-### 1.2. Queue không phải topic có một subscriber
+### 1.2. A Queue Is Not a Topic with One Subscriber
 
-Một queue có thể có nhiều consumers cạnh tranh. Một message được giao cho một consumer tại một thời điểm; khi rollback hoặc mất connection trước ACK, message có thể được giao lại. Topic multicast có thể tạo một bản giao cho **mỗi subscription**. Durable subscription là một subscription topic có identity và trạng thái giữ message khi offline.
+A queue can have multiple competing consumers. Each message is delivered to one consumer at a time; upon rollback or connection loss before ACK, it can be redelivered. A multicast topic can create one delivery per **subscription**. A durable subscription is a topic subscription with an identity and offline message retention state.
 
-Khi test queue, không assert consumer A và consumer B đều nhận cùng một message. Khi test topic fan-out, phải tạo cả A và B trước lúc publish rồi assert **cả hai** nhận được bản tương ứng.
+When testing a queue, do not assert that consumer A and consumer B both receive the same message. When testing topic fan-out, create both A and B before publishing and assert that **both** receive their copies.
 
-## 2. Chuẩn bị integration-test broker riêng
+## 2. Preparing a Dedicated Integration-Test Broker
 
-Các ví dụ chính dùng **Java 17, Jakarta JMS 3.x, JUnit 5 và Artemis 2.38.0**. Broker phải được khởi động riêng trong CI hoặc local test profile, không dùng broker production. Ví dụ dùng `tcp://127.0.0.1:61616`; thay bằng endpoint của môi trường kiểm thử.
+Primary examples use **Java 17, Jakarta JMS 3.x, JUnit 5, and Artemis 2.38.0**. The broker must be started separately in CI or a local test profile—never use a production broker. Examples use `tcp://127.0.0.1:61616`; substitute your test environment's endpoint.
 
-### 2.1. Maven dependencies
+### 2.1. Maven Dependencies
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -120,11 +120,11 @@ Các ví dụ chính dùng **Java 17, Jakarta JMS 3.x, JUnit 5 và Artemis 2.38.
 </project>
 ```
 
-Đây là project test độc lập, không phải dependency list cần thêm nguyên xi vào ứng dụng Spring Boot. Nếu ứng dụng đang dùng Spring Boot, ưu tiên BOM của Boot để quản lý JUnit/Artemis client tương thích thay vì ghim nhiều version trùng nhau.
+This is a standalone test project, not a dependency list to paste verbatim into a Spring Boot application. If the application uses Spring Boot, prefer Boot's BOM to manage compatible JUnit/Artemis client versions rather than pinning overlapping versions.
 
-### 2.2. Cấu hình broker cho destination test
+### 2.2. Broker Configuration for Test Destinations
 
-Với Artemis, đặt policy dưới `address-settings` trong `broker.xml` của **broker test**:
+With Artemis, put the policy under `address-settings` in the **test broker's** `broker.xml`:
 
 ```xml
 <address-setting match="it.#">
@@ -133,9 +133,9 @@ Với Artemis, đặt policy dưới `address-settings` trong `broker.xml` của
 </address-setting>
 ```
 
-Snippet cho phép test tạo destination động có prefix `it.`; đây là tiện ích cho **môi trường cô lập**. Production nên provision destinations bằng cấu hình/administration có kiểm soát, không bật auto-create rộng chỉ để test dễ chạy. Khi dùng Classic, dynamic destination có thể được tạo khi client truy cập tùy broker policy; vẫn phải kiểm tra quyền và cleanup.
+This snippet lets tests dynamically create destinations prefixed with `it.`; it is a convenience for **isolated environments**. Production should provision destinations through controlled configuration/administration rather than enabling broad auto-create just to make tests easier to run. With Classic, dynamic destinations may be created upon client access depending on broker policy; still verify permissions and cleanup.
 
-### 2.3. Biến môi trường
+### 2.3. Environment Variables
 
 ```text
 ARTEMIS_URL=tcp://127.0.0.1:61616
@@ -143,11 +143,11 @@ ARTEMIS_USER=integration-test
 ARTEMIS_PASSWORD=<secret-from-test-environment>
 ```
 
-Tạo tài khoản chỉ có quyền cần thiết cho namespace `it.#`; không nhúng mật khẩu vào source hoặc log. Nếu broker cho anonymous access trong lab, user/password có thể để trống theo cấu hình provider. Test phải **đợi broker sẵn sàng** trước khi khởi tạo test class; TCP port mở chưa đủ chứng minh address/queue policy và authentication đã hoạt động.
+Create an account with only the required permissions on the `it.#` namespace; do not embed passwords in source code or logs. If the broker permits anonymous access in a lab, user/password can be omitted per provider config. Tests must **wait for the broker to be ready** before running the test class; an open TCP port alone does not prove address/queue policies and authentication are ready.
 
-## 3. Fixture kết nối JMS cho Artemis
+## 3. JMS Connection Fixture for Artemis
 
-Dùng một factory cho cả test class, nhưng mỗi test tạo context riêng để cô lập session/consumer. `JMSContext` là API JMS 2.0/Jakarta JMS; nó không tương thích kiểu Java với client Classic cũ triển khai `javax.jms`.
+Use one factory per test class, but have each test create its own context to isolate sessions/consumers. `JMSContext` is a JMS 2.0/Jakarta JMS API; it is not Java-type compatible with legacy Classic clients implementing `javax.jms`.
 
 ```java
 package lab.activemq;
@@ -176,16 +176,16 @@ final class JmsTestSupport {
 }
 ```
 
-`ConnectionFactory` giữ vai trò provider entry point. `JMSContext` phải được đóng sau mỗi test; không chia sẻ một context/session giữa các test chạy song song vì JMS session không thread-safe. Test suite nên dùng queue/topic names có prefix riêng và không đọc/xóa destination ngoài namespace test.
+`ConnectionFactory` serves as the provider entry point. `JMSContext` must be closed after each test; never share one context/session across parallel tests because JMS sessions are not thread-safe. The test suite should use uniquely prefixed queue/topic names and avoid reading/deleting destinations outside the test namespace.
 
-## 4. Kiểm thử Queue: gửi một lần, nhận một lần
+## 4. Testing Queues: Send Once, Receive Once
 
-Với bài test point-to-point, dùng `TemporaryQueue` để test tự dọn destination khi connection tạo nó đóng. Test xác nhận:
+For point-to-point tests, use `TemporaryQueue` so the test automatically cleans up the destination when the owning connection closes. The test verifies:
 
-- Consumer được tạo trên queue.
-- Producer gửi payload.
-- Consumer nhận đúng message.
-- Sau khi message đã ACK theo `AUTO_ACKNOWLEDGE`, consumer không nhận lại cùng message.
+- A consumer is created on the queue.
+- The producer sends a payload.
+- The consumer receives the right message.
+- After the message is ACKed via `AUTO_ACKNOWLEDGE`, the consumer does not receive the same message again.
 
 ```java
 package lab.activemq;
@@ -214,35 +214,35 @@ class QueueTopicIntegrationTest {
                         .send(queue, "ORDER|Q-101");
 
                 Message received = consumer.receive(3_000);
-                assertNotNull(received, "Queue không giao message");
+                assertNotNull(received, "Queue did not deliver the message");
                 assertEquals("ORDER|Q-101",
                         ((TextMessage) received).getText());
 
                 assertNull(consumer.receive(250),
-                        "Message đã ACK không được giao lại");
+                        "ACKed message must not be delivered again");
             }
         }
     }
 }
 ```
 
-Đoạn trên là test cơ bản; có thể đặt trong class integration test dùng JUnit 5. `TemporaryQueue` phù hợp để cô lập routing, không chứng minh persistence qua broker restart. Nếu cần kiểm thử **persistent queue** hoặc khôi phục sau restart, phải dùng named durable queue được provision riêng, gửi `PERSISTENT`, dừng/khởi động broker test theo kịch bản và kiểm tra lại message state.
+This is a baseline test; it can live in a JUnit 5 integration test class. `TemporaryQueue` is good for isolating routing, not for proving persistence across broker restarts. If you need to test a **persistent queue** or recovery after restart, use a dedicated provisioned named durable queue, send `PERSISTENT`, stop/start the test broker per scenario, and re-verify message state.
 
-### 4.1. Test nhiều competing consumers
+### 4.1. Testing Multiple Competing Consumers
 
-Với queue có hai consumers, test đúng nên assert **tổng tập message nhận được không mất/không trùng**; không assert mỗi consumer phải nhận đúng một nửa vì prefetch/dispatch policy có thể phân phối không đều.
+For a queue with two consumers, a proper test asserts that **the total set of received messages has no losses or duplicates**; do not assert each consumer gets exactly half because prefetch/dispatch policies can distribute unevenly.
 
-Một cách kiểm thử ổn định là gửi N messages có ID duy nhất, nhận tổng N messages qua hai consumers, gom ID vào set và assert:
+A stable approach is to send N messages with unique IDs, receive a total of N messages across the two consumers, collect IDs into a set, and assert:
 
-- Số ID duy nhất bằng N.
-- Mọi ID mong đợi đều xuất hiện.
-- Không có ID ngoài tập đã gửi.
+- The number of unique IDs equals N.
+- Every expected ID appears.
+- No unexpected IDs outside the sent set appear.
 
-Nếu muốn kiểm thử fairness, đó là một test riêng cần kiểm soát prefetch, consumer lifetime, số lượng message và policy provider. Không biến phân phối đều thành một giả định portable của JMS.
+If you want to test fairness, that is a separate test requiring control over prefetch, consumer lifetimes, message count, and provider policies. Do not turn even distribution into a portable JMS assumption.
 
-## 5. Kiểm thử Topic: fan-out tới các subscriber đang hoạt động
+## 5. Testing Topics: Fan-Out to Active Subscribers
 
-Tạo cả hai subscribers trước khi publish. Dùng `TemporaryTopic` để broker tự dọn topic tạm khi context đóng:
+Create both subscribers before publishing. Use `TemporaryTopic` so the broker cleans up the temporary topic when the context closes:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -272,9 +272,9 @@ class TopicFanOutIntegrationTest {
                         (TextMessage) analytics.receive(3_000);
 
                 assertNotNull(billingCopy,
-                        "Billing subscriber không nhận bản tin");
+                        "Billing subscriber did not receive message");
                 assertNotNull(analyticsCopy,
-                        "Analytics subscriber không nhận bản tin");
+                        "Analytics subscriber did not receive message");
                 assertEquals("PAYMENT|P-501", billingCopy.getText());
                 assertEquals("PAYMENT|P-501", analyticsCopy.getText());
             }
@@ -283,22 +283,22 @@ class TopicFanOutIntegrationTest {
 }
 ```
 
-Hai consumers ở đây là hai topic subscribers khác nhau, vì vậy cả hai nhận cùng payload. Nếu chuyển destination sang queue, test này sẽ không còn đúng: queue phân phối message giữa consumers chứ không fan-out cho mỗi consumer.
+The two consumers here are two distinct topic subscribers, so both receive the same payload. If the destination were changed to a queue, this test would fail: queues distribute messages across consumers rather than fanning out to each one.
 
-### 5.1. Kiểm thử subscriber offline của topic non-durable
+### 5.1. Testing Offline Subscribers on Non-Durable Topics
 
-Topic non-durable không giữ backlog cho một subscriber chưa tồn tại/đang offline. Test đối chứng phải dùng **named topic** (đã provision hoặc auto-create trong broker test), vì `TemporaryTopic` sẽ bị xóa khi connection sở hữu nó đóng:
+A non-durable topic retains no backlog for a non-existent/offline subscriber. Control tests must use a **named topic** (provisioned or auto-created in the test broker), because a `TemporaryTopic` is deleted when its owning connection closes:
 
-1. Tạo named topic và consumer non-durable, sau đó đóng consumer/context.
-2. Dùng publisher context khác gửi một event khi không còn subscriber active.
-3. Tạo consumer non-durable mới trên **cùng named topic**.
-4. Xác nhận consumer mới không nhận event cũ trong timeout hữu hạn.
+1. Create a named topic and a non-durable consumer, then close the consumer/context.
+2. Use another publisher context to send an event while no subscriber is active.
+3. Create a new non-durable consumer on the **same named topic**.
+4. Verify the new consumer does not receive the old event within a bounded timeout.
 
-Đây là hành vi mong đợi của non-durable subscription. Đừng dùng test này để kết luận broker mất message; producer đã publish tới topic mà không có durable subscription cần giữ message cho subscriber offline.
+This is the expected behavior of a non-durable subscription. Do not use this test to claim the broker lost messages; the producer published to a topic without any durable subscription required to hold messages for offline subscribers.
 
-## 6. Kiểm thử durable subscription: publish trong lúc subscriber offline
+## 6. Testing Durable Subscriptions: Publishing While the Subscriber Is Offline
 
-Đây là test quan trọng nhất của bài. Nó phải đóng hoàn toàn context đã đăng ký subscription trước khi publish. Tạo `clientID` và `subscriptionName` duy nhất cho mỗi lần chạy để không đụng subscription còn sót từ test trước.
+This is the most important test in this guide. It must completely close the context that registered the subscription before publishing. Generate a unique `clientID` and `subscriptionName` per run so you do not collide with leftover subscriptions from earlier tests.
 
 ```java
 package lab.activemq;
@@ -324,7 +324,7 @@ class DurableSubscriptionIntegrationTest {
         String clientId = "it-client-" + UUID.randomUUID();
         String subscriptionName = "orders-subscription";
 
-        // Phase 1: đăng ký durable subscription rồi ngắt subscriber.
+        // Phase 1: register durable subscription then disconnect subscriber.
         try (JMSContext registration =
                      JmsTestSupport.context(JMSContext.AUTO_ACKNOWLEDGE)) {
             registration.setClientID(clientId);
@@ -332,11 +332,11 @@ class DurableSubscriptionIntegrationTest {
             try (JMSConsumer ignored =
                          registration.createDurableConsumer(
                                  topic, subscriptionName)) {
-                // Tạo subscription. Chưa publish khi consumer còn online.
+                // Create subscription. Do not publish while consumer is online.
             }
         }
 
-        // Phase 2: subscriber offline; producer gửi persistent message.
+        // Phase 2: subscriber offline; producer sends persistent message.
         try (JMSContext publisher =
                      JmsTestSupport.context(JMSContext.AUTO_ACKNOWLEDGE)) {
             Topic topic = publisher.createTopic(topicName);
@@ -345,7 +345,7 @@ class DurableSubscriptionIntegrationTest {
                     .send(topic, "OFFLINE-EVENT|D-101");
         }
 
-        // Phase 3: reconnect bằng đúng clientID + subscription name.
+        // Phase 3: reconnect with exact same clientID + subscription name.
         try (JMSContext resumed =
                      JmsTestSupport.context(JMSContext.AUTO_ACKNOWLEDGE)) {
             resumed.setClientID(clientId);
@@ -356,14 +356,14 @@ class DurableSubscriptionIntegrationTest {
                                      topic, subscriptionName)) {
                     Message received = durable.receive(5_000);
                     assertNotNull(received,
-                            "Durable subscription không giữ message offline");
+                            "Durable subscription did not retain offline message");
                     assertEquals("OFFLINE-EVENT|D-101",
                             ((TextMessage) received).getText());
                     assertNull(durable.receive(250),
-                            "Message đã ACK không được giao lại");
+                            "ACKed message must not be delivered again");
                 }
             } finally {
-                // Unsubscribe sau khi consumer đã đóng.
+                // Unsubscribe after the consumer is closed.
                 resumed.unsubscribe(subscriptionName);
             }
         }
@@ -371,19 +371,19 @@ class DurableSubscriptionIntegrationTest {
 }
 ```
 
-**Điều kiện để test có ý nghĩa:**
+**Conditions for a meaningful test:**
 
-- `setClientID()` phải gọi trước khi tạo consumer hoặc dùng các API khác của context cho connection đó.
-- Giai đoạn đăng ký và giai đoạn reconnect phải dùng **cùng client ID** và **cùng subscription name**.
-- Producer gửi khi subscriber đã offline và dùng `DeliveryMode.PERSISTENT`.
-- Không gọi `unsubscribe()` ở giai đoạn đầu; unsubscribe sẽ xóa subscription và message backlog của nó.
-- Sau khi nhận xong, đóng consumer rồi unsubscribe để không để lại durable subscription trong broker test.
+- `setClientID()` must be called before creating consumers or calling other context APIs on that connection.
+- Registration and reconnect phases must use the **same client ID** and **same subscription name**.
+- Producer sends while the subscriber is offline and uses `DeliveryMode.PERSISTENT`.
+- Do not call `unsubscribe()` in the initial phase; unsubscribing deletes the subscription and its message backlog.
+- After receiving, close the consumer and unsubscribe so no durable subscriptions linger in the test broker.
 
-`createTopic()` chỉ tạo đối tượng destination phía client; việc tạo address/queue ở broker phụ thuộc auto-create policy hoặc provisioning. Nếu test timeout, xác minh broker có address và durable subscription queue trước khi kết luận lỗi nằm ở JMS client.
+`createTopic()` only creates the client-side destination object; creating the address/queue on the broker depends on auto-create policies or provisioning. If the test times out, verify the broker has the address and durable subscription queue before blaming the JMS client.
 
-### 6.1. Durable subscription với selector
+### 6.1. Durable Subscription with a Selector
 
-Một durable subscription có thể chỉ giữ các message phù hợp với JMS selector. Selector xét **message properties/headers**, không tự parse JSON body:
+A durable subscription can retain only messages matching a JMS selector. Selectors evaluate **message properties/headers** and do not automatically parse JSON bodies:
 
 ```java
 String selector = "eventType = 'ORDER'";
@@ -391,7 +391,7 @@ JMSConsumer durable = context.createDurableConsumer(
         topic, subscriptionName, selector, false);
 ```
 
-Producer phải tạo message rồi gắn property trước khi gửi:
+The producer must create a message and set the property before sending:
 
 ```java
 jakarta.jms.TextMessage order =
@@ -400,29 +400,29 @@ order.setStringProperty("eventType", "ORDER");
 context.createProducer().send(topic, order);
 ```
 
-Trong test selector, publish hai persistent messages khi subscriber offline:
+In selector tests, publish two persistent messages while the subscriber is offline:
 
-| Body | Property | Kỳ vọng khi reconnect |
+| Body | Property | Expected upon reconnect |
 |---|---|---|
-| `ORDER|D-102` | `eventType=ORDER` | Được giữ và giao. |
-| `INVOICE|D-103` | `eventType=INVOICE` | Không thuộc subscription selector. |
+| `ORDER|D-102` | `eventType=ORDER` | Retained and delivered. |
+| `INVOICE|D-103` | `eventType=INVOICE` | Excluded by subscription selector. |
 
-Phải dùng **cùng selector** khi tạo lại durable subscription; thay selector trên một subscription đã tồn tại thường không được phép nếu selector definition khác. Muốn test selector mới, tạo `clientID`/subscription identity mới hoặc unsubscribe subscription cũ trước.
+You must use the **same selector** when reopening the durable subscription; changing the selector on an existing subscription is typically disallowed if the selector definition differs. To test a new selector, use a new `clientID`/subscription identity or unsubscribe the old subscription first.
 
-### 6.2. Durable subscription không đồng nghĩa mọi message đều được giữ
+### 6.2. Durable Subscription Does Not Guarantee Every Message Is Retained
 
-Message có thể không xuất hiện khi reconnect nếu:
+Messages may not appear upon reconnect if:
 
-- Producer gửi non-persistent message trong khi durable subscriber offline.
-- Message hết TTL trước khi subscriber quay lại.
-- Subscription đã bị unsubscribe hoặc broker xóa theo policy.
-- Broker bị purge/retention giới hạn hoặc hết tài nguyên theo cấu hình.
-- Selector không match message properties.
-- Test vô tình dùng client ID hoặc subscription name khác.
+- The producer sent non-persistent messages while the durable subscriber was offline.
+- The message TTL expired before the subscriber returned.
+- The subscription was unsubscribed or deleted by broker policy.
+- The broker hit purge/retention limits or exhausted configured storage resources.
+- The selector did not match message properties.
+- The test accidentally used a different client ID or subscription name.
 
-## 7. Kiểm thử transaction và redelivery trên Queue
+## 7. Testing Transactions and Redelivery on a Queue
 
-Queue test cũng cần chứng minh message chưa ACK có thể được giao lại sau rollback. Dùng `SESSION_TRANSACTED` để điều khiển ranh giới commit/rollback:
+Queue tests also need to prove that unacknowledged messages can be redelivered after rollback. Use `SESSION_TRANSACTED` to control commit/rollback boundaries:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -445,49 +445,49 @@ class QueueTransactionIntegrationTest {
             TemporaryQueue queue = context.createTemporaryQueue();
             try (JMSConsumer consumer = context.createConsumer(queue)) {
                 context.createProducer().send(queue, "TX|Q-201");
-                context.commit(); // Commit thao tác send trước khi receive.
+                context.commit(); // Commit send before receive.
 
                 Message first = consumer.receive(3_000);
                 assertNotNull(first);
                 assertEquals("TX|Q-201",
                         ((TextMessage) first).getText());
 
-                context.rollback(); // Delivery đầu chưa được commit.
+                context.rollback(); // First delivery not committed.
 
                 Message redelivered = consumer.receive(3_000);
                 assertNotNull(redelivered,
-                        "Message phải khả dụng lại sau rollback");
+                        "Message must become available again after rollback");
                 assertEquals("TX|Q-201",
                         ((TextMessage) redelivered).getText());
                 assertTrue(redelivered.getJMSRedelivered(),
-                        "Provider phải đánh dấu delivery lại");
+                        "Provider must flag redelivery");
 
-                context.commit(); // Xác nhận lần nhận thứ hai.
+                context.commit(); // Acknowledge second receive.
             }
         }
     }
 }
 ```
 
-Đây là kiểm thử **JMS local transaction**, không chứng minh database transaction được commit cùng JMS. `JMSRedelivered` là cờ cho biết provider đánh dấu message đã được giao trước đó; nếu test dùng client/provider khác, kiểm tra semantics/phiên bản cụ thể. Với poison message và DLQ, thêm test riêng cho broker policy, vì test rollback một lần chưa chứng minh max delivery attempts.
+This tests a **JMS local transaction**; it does not prove a database transaction committed alongside JMS. `JMSRedelivered` is the flag indicating the provider marks the message as previously delivered; if tests use another client/provider, check version-specific semantics. For poison messages and DLQ, add dedicated tests for broker policy, because a single rollback test does not prove max delivery attempts.
 
-### 7.1. Kiểm thử ACK mode khác nhau
+### 7.1. Testing Different ACK Modes
 
-Không dùng một assertion chung cho mọi acknowledgement mode:
+Do not use one generic assertion across all acknowledgment modes:
 
-| Mode | Khi nào xác nhận? | Test nên kiểm tra |
+| Mode | When is it acknowledged? | What tests should verify |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Provider tự ACK theo semantics của synchronous receive/asynchronous listener sau khi callback/receive thành công. | Message không còn giao lại sau successful receive. |
-| `CLIENT_ACKNOWLEDGE` | Client gọi `message.acknowledge()`; với JMS Session, ACK có thể xác nhận các messages đã nhận trong session. | Đóng session/connection trước ACK để quan sát redelivery; sau ACK không giao lại. |
-| `SESSION_TRANSACTED` | `commit()` xác nhận send/receive trong transaction; `rollback()` hủy transaction và có thể redeliver receive. | Cố ý rollback, nhận lại, sau đó commit. |
+| `AUTO_ACKNOWLEDGE` | Provider auto-ACKs per synchronous receive or asynchronous listener semantics after callback/receive succeeds. | Message is not redelivered after a successful receive. |
+| `CLIENT_ACKNOWLEDGE` | Client calls `message.acknowledge()`; with a JMS Session, ACK can acknowledge previously received messages in that session. | Close session/connection before ACK to observe redelivery; after ACK, no redelivery. |
+| `SESSION_TRANSACTED` | `commit()` confirms sends/receives in the transaction; `rollback()` aborts the transaction and may redeliver receives. | Intentionally roll back, receive again, then commit. |
 
-Nếu kiểm thử `CLIENT_ACKNOWLEDGE`, đừng giả định ACK chỉ tác động đúng một message khi nhiều messages đã được nhận trong cùng session. Muốn xác minh semantics, tạo session/consumer riêng và gửi từng message có ID riêng.
+When testing `CLIENT_ACKNOWLEDGE`, do not assume ACK affects only a single message when multiple messages have been received in the same session. To verify exact semantics, create separate sessions/consumers and send distinct message IDs.
 
-## 8. Tương thích ActiveMQ Classic: `javax.jms` và durable subscriber JMS 1.1
+## 8. ActiveMQ Classic Compatibility: `javax.jms` and JMS 1.1 Durable Subscribers
 
-Ví dụ chính dùng Artemis Jakarta JMS 2.0 (`jakarta.jms.JMSContext`). Các phiên bản ActiveMQ Classic 5.x thường gặp trong hệ thống cũ dùng **`javax.jms` và JMS 1.1**, vì vậy không thể import class `JMSContext` từ ví dụ Artemis rồi thay `ConnectionFactory` Classic vào.
+The main examples use Artemis Jakarta JMS 2.0 (`jakarta.jms.JMSContext`). ActiveMQ Classic 5.x versions common in legacy systems use **`javax.jms` and JMS 1.1**, so you cannot simply import `JMSContext` from the Artemis example and swap in a Classic `ConnectionFactory`.
 
-Với Classic JMS 1.1, durable subscription được tạo bằng `Connection.setClientID()` và `Session.createDurableSubscriber()`:
+In Classic JMS 1.1, durable subscriptions are created using `Connection.setClientID()` and `Session.createDurableSubscriber()`:
 
 ```java
 import javax.jms.Connection;
@@ -513,7 +513,7 @@ public final class ClassicDurableSubscriptionProbe {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(brokerUrl);
 
-        // 1. Đăng ký durable subscription, sau đó đóng connection.
+        // 1. Register durable subscription, then close connection.
         Connection registration = factory.createConnection();
         try {
             registration.setClientID(clientId);
@@ -524,7 +524,7 @@ public final class ClassicDurableSubscriptionProbe {
                 MessageConsumer durable =
                         session.createDurableSubscriber(
                                 topic, subscriptionName);
-                durable.close(); // Giữ subscription, đóng consumer.
+                durable.close(); // Keep subscription, close consumer.
             } finally {
                 session.close();
             }
@@ -532,7 +532,7 @@ public final class ClassicDurableSubscriptionProbe {
             registration.close();
         }
 
-        // 2. Publish khi durable subscriber offline.
+        // 2. Publish while durable subscriber is offline.
         Connection publisherConnection = factory.createConnection();
         try {
             Session publisherSession = publisherConnection.createSession(
@@ -557,7 +557,7 @@ public final class ClassicDurableSubscriptionProbe {
             publisherConnection.close();
         }
 
-        // 3. Reconnect với cùng clientID và subscriptionName.
+        // 3. Reconnect with same clientID and subscriptionName.
         Connection resumed = factory.createConnection();
         try {
             resumed.setClientID(clientId);
@@ -573,11 +573,11 @@ public final class ClassicDurableSubscriptionProbe {
                     Message received = durable.receive(5_000);
                     if (received == null) {
                         throw new AssertionError(
-                                "Không nhận được persistent offline message");
+                                "Did not receive persistent offline message");
                     }
                     String body = ((TextMessage) received).getText();
                     if (!"OFFLINE|CLASSIC-101".equals(body)) {
-                        throw new AssertionError("Payload không đúng: " + body);
+                        throw new AssertionError("Wrong payload: " + body);
                     }
                 } finally {
                     durable.close();
@@ -593,11 +593,11 @@ public final class ClassicDurableSubscriptionProbe {
 }
 ```
 
-Ví dụ dùng API Classic `javax.jms` và chủ ý gọi `start()` trước khi nhận message. `setClientID()` phải được gọi trước khi tạo session/consumer trên connection đó. Trong code production/test framework, nên dùng `try/finally` hoặc helper đóng resource theo thứ tự consumer → session → connection; không giả định các đối tượng JMS 1.1 đều hỗ trợ `AutoCloseable`.
+This example uses the Classic `javax.jms` API and intentionally calls `start()` before receiving messages. `setClientID()` must be called before creating any session/consumer on that connection. In production code/test frameworks, use `try/finally` or helpers that close resources in order: consumer -> session -> connection; do not assume all JMS 1.1 objects implement `AutoCloseable`.
 
-**Chạy Classic test trong project/profile riêng** với `org.apache.activemq:activemq-client` tương thích broker. Không đưa đồng thời `javax.jms` Classic 5.x và `jakarta.jms` Artemis client vào một test source set rồi ép kiểu qua lại. Dùng cùng test cases ở mức ý nghĩa, nhưng compile từng suite với namespace tương ứng.
+**Run Classic tests in a separate project/profile** with `org.apache.activemq:activemq-client` matching the broker. Do not put both `javax.jms` Classic 5.x and `jakarta.jms` Artemis clients in the same test source set and cast between them. Keep the same logical test cases, but compile each suite against its own namespace.
 
-Dependency tối thiểu cho project Classic JMS 1.1 riêng:
+Minimal dependency for a separate Classic JMS 1.1 project:
 
 ```xml
 <dependency>
@@ -608,11 +608,11 @@ Dependency tối thiểu cho project Classic JMS 1.1 riêng:
 </dependency>
 ```
 
-Version này là ví dụ cho nhánh Classic 5.x dùng `javax.jms`; khi chạy với broker/client khác, chọn đúng release đã được kiểm tra tương thích và cập nhật security fixes.
+This version is an example for the Classic 5.x branch using `javax.jms`; when running against other brokers/clients, pick a compatibility-tested release with current security fixes.
 
-## 9. Kiểm thử non-durable topic khi không có subscriber
+## 9. Testing Non-Durable Topics When No Subscriber Exists
 
-Để tránh dùng nhầm `TemporaryTopic` sau khi connection chủ sở hữu đã đóng, test này tạo **named topic** có tên riêng:
+To avoid accidentally using a `TemporaryTopic` after its owning connection closes, this test creates a uniquely named **named topic**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -629,79 +629,79 @@ class NonDurableTopicOfflineIntegrationTest {
             throws Exception {
         String topicName = "it.nondurable." + UUID.randomUUID();
 
-        // Tạo address/topic trong broker test rồi đóng subscriber.
+        // Create address/topic in test broker then close subscriber.
         try (JMSContext initial =
                      JmsTestSupport.context(JMSContext.AUTO_ACKNOWLEDGE)) {
             Topic topic = initial.createTopic(topicName);
             try (JMSConsumer ignored = initial.createConsumer(topic)) {
-                // Consumer active để provider tạo subscription tạm.
+                // Active consumer triggers provider temporary subscription.
             }
         }
 
-        // Publish sau khi không còn subscriber active.
+        // Publish after no active subscribers remain.
         try (JMSContext publisher =
                      JmsTestSupport.context(JMSContext.AUTO_ACKNOWLEDGE)) {
             Topic topic = publisher.createTopic(topicName);
             publisher.createProducer().send(topic, "MISSED|N-101");
         }
 
-        // Subscriber mới không có backlog của non-durable subscription cũ.
+        // New subscriber has no backlog from old non-durable subscription.
         try (JMSContext later =
                      JmsTestSupport.context(JMSContext.AUTO_ACKNOWLEDGE)) {
             Topic topic = later.createTopic(topicName);
             try (JMSConsumer consumer = later.createConsumer(topic)) {
                 assertNull(consumer.receive(300),
-                        "Non-durable subscriber mới không nhận event offline");
+                        "New non-durable subscriber must not receive offline event");
             }
         }
     }
 }
 ```
 
-Test này cần named topic còn tồn tại giữa các contexts. Broker test phải provision hoặc cho phép auto-create address; test không dùng temporary topic. Queue subscription tạm của subscriber đầu bị xóa khi connection đóng, do đó publication trong phase 2 không có subscriber nhận.
+This test requires the named topic to persist between contexts. The test broker must provision or allow auto-creation of the address; the test does not use a temporary topic. The first subscriber's temporary subscription queue is deleted when its connection closes, so the publication in phase 2 has no active subscriber to receive it.
 
-## 10. Cô lập test và dọn subscription/destination
+## 10. Test Isolation and Subscription/Destination Cleanup
 
-Integration test thường thất bại không phải do JMS routing sai mà do **state của lần chạy trước còn sót**. Các nguyên tắc sau giúp suite có thể chạy lặp và chạy song song:
+Integration tests commonly fail not because JMS routing is broken, but because of **leftover state from earlier runs**. The following rules keep suites repeatable and parallel-safe:
 
-| Tài nguyên | Cách cô lập | Cleanup |
+| Resource | Isolation method | Cleanup |
 |---|---|---|
-| Temporary queue/topic | Tạo bằng context riêng cho test. | Đóng context sở hữu temporary destination. |
-| Named queue | Prefix namespace test và suffix UUID; hoặc provision queue cố định cho một suite chạy tuần tự. | Dùng management API/admin fixture xóa đúng queue test sau khi xác nhận rỗng. |
-| Durable subscription | `clientID` và subscription name duy nhất theo test. | Đóng consumer, gọi `unsubscribe(subscriptionName)` trên connection cùng client ID. |
-| Named topic/address | Prefix `it.` và định danh riêng. | Xóa address/queue qua management fixture nếu broker test không tự dọn; hoặc dùng broker disposable theo test run. |
-| JMS connection/context | Một context cho mỗi test/phase; không chia sẻ session giữa threads. | Đóng consumer trước context/connection. |
+| Temporary queue/topic | Created with a test-dedicated context. | Close the context owning the temporary destination. |
+| Named queue | Test namespace prefix plus UUID suffix; or fixed queue provisioned for a sequential suite. | Use management API/admin fixture to delete only the test queue after verifying it is empty. |
+| Durable subscription | Unique `clientID` and subscription name per test. | Close consumer, call `unsubscribe(subscriptionName)` on a connection with the same client ID. |
+| Named topic/address | `it.` prefix and unique identifier. | Delete address/queue via management fixture if test broker does not auto-clean; or use a disposable broker per test run. |
+| JMS connection/context | One context per test/phase; never share sessions across threads. | Close consumer before context/connection. |
 
-**Không purge queue dùng chung** để dọn một test. Purge có thể xóa message của test khác hoặc của người dùng khác. Nếu dùng destination cố định, chạy test suite tuần tự và dọn bằng admin API giới hạn namespace; nếu muốn chạy parallel, ưu tiên tên duy nhất và broker riêng.
+**Do not purge shared queues** to clean up one test. Purging can delete messages belonging to other tests or users. If using fixed destinations, run the test suite sequentially and clean up via a namespace-scoped admin API; if running in parallel, prefer unique names and isolated brokers.
 
-### 10.1. Vì sao phải unsubscribe durable subscription?
+### 10.1. Why Must Durable Subscriptions Be Unsubscribed?
 
-Đóng durable consumer chỉ làm subscription **offline**; nó không xóa subscription. Broker vẫn giữ identity và backlog phù hợp cho lần reconnect tiếp theo. Nếu mỗi test dùng một client ID mới nhưng không unsubscribe, broker tích lũy durable queues/subscriptions rác.
+Closing a durable consumer only makes the subscription **offline**; it does not delete the subscription. The broker retains its identity and matching backlog for the next reconnect. If every test generates a new client ID without unsubscribing, the broker accumulates orphaned durable queues/subscriptions.
 
-Trong test teardown, phải:
+During test teardown, you must:
 
-1. Đóng durable consumer.
-2. Trên context có cùng client ID, gọi `unsubscribe(subscriptionName)`.
-3. Đóng context.
-4. Nếu test tạo named topic/address, dọn bằng management fixture hoặc reset broker test.
+1. Close the durable consumer.
+2. On a context with the same client ID, call `unsubscribe(subscriptionName)`.
+3. Close the context.
+4. If the test created a named topic/address, clean it up via the management fixture or reset the test broker.
 
-Không gọi unsubscribe trước khi assert backlog; thao tác đó xóa subscription và khiến test mất chính dữ liệu cần kiểm chứng.
+Never call unsubscribe before asserting backlog; doing so deletes the subscription and destroys the very data under test.
 
-### 10.2. Test chạy song song
+### 10.2. Running Tests in Parallel
 
-- Dùng UUID cho `clientID`, topic name và durable subscription name.
-- Không tái sử dụng một `clientID` đồng thời ở hai tests; provider có thể từ chối connection thứ hai.
-- Không share một JMSContext hoặc JMS Session qua threads.
-- Nếu test dùng broker singleton và một named queue chung, tắt parallel execution hoặc chuyển sang destination duy nhất.
-- Chỉ tổng hợp kết quả sau khi biết chính xác queue/topic/subscription nào thuộc test nào.
+- Use UUIDs for `clientID`, topic name, and durable subscription name.
+- Do not reuse the same `clientID` concurrently across two tests; the provider may reject the second connection.
+- Do not share a `JMSContext` or JMS Session across threads.
+- If tests use a singleton broker and a shared named queue, disable parallel execution or switch to unique destinations.
+- Aggregate results only after confirming exactly which queue/topic/subscription belongs to which test.
 
-## 11. Làm test ổn định: timeout, readiness và assertions
+## 11. Making Tests Stable: Timeouts, Readiness, and Assertions
 
-### 11.1. Dùng timeout có giới hạn thay vì sleep
+### 11.1. Use Bounded Timeouts Instead of Sleep
 
-Với synchronous consumer, dùng `receive(timeoutMillis)` và assert kết quả. Với asynchronous `MessageListener`, dùng `CountDownLatch.await(timeout, unit)` hoặc Awaitility; không dùng `Thread.sleep(5000)` như một cách đoán rằng broker đã giao message.
+For synchronous consumers, use `receive(timeoutMillis)` and assert the result. For asynchronous `MessageListener`, use `CountDownLatch.await(timeout, unit)` or Awaitility; never use `Thread.sleep(5000)` to guess that the broker has delivered the message.
 
-Một pattern cho asynchronous callback:
+A pattern for asynchronous callbacks:
 
 ```java
 CountDownLatch received = new CountDownLatch(1);
@@ -721,129 +721,129 @@ assertTrue(received.await(5, TimeUnit.SECONDS));
 assertEquals("EVENT|ASYNC-1", body.get());
 ```
 
-Đoạn này là snippet cho JMS 1.1/Jakarta `MessageConsumer` có listener và cần import `CountDownLatch`, `AtomicReference`, `TimeUnit`, `JMSException`, `TextMessage`. Trong test thật, nếu callback chạy ở provider thread, lưu exception vào `AtomicReference<Throwable>` để main test thread assert sau khi latch mở; không để assertion exception bị nuốt trong callback.
+This snippet is for a JMS 1.1/Jakarta `MessageConsumer` with a listener and requires importing `CountDownLatch`, `AtomicReference`, `TimeUnit`, `JMSException`, and `TextMessage`. In real tests, because callbacks run on provider threads, store exceptions in an `AtomicReference<Throwable>` so the main test thread can assert after the latch releases; do not let assertion exceptions get swallowed inside the callback.
 
-### 11.2. Readiness phải kiểm tra giao thức và quyền
+### 11.2. Readiness Must Verify Protocol and Permissions
 
-Một broker process có thể mở port nhưng chưa load xong address settings hoặc chưa sẵn sàng xác thực. Fixture nên tạo connection/context thật, tạo temporary destination, gửi và nhận một message probe rồi mới chạy suite; hoặc dùng health/readiness endpoint được cấu hình cho broker.
+A broker process may open its port before finishing address-settings loading or becoming ready to authenticate. Fixtures should create a real connection/context, create a temporary destination, and send/receive a probe message before running the suite; or use a configured broker health/readiness endpoint.
 
-Nếu test fail ở `createDurableConsumer`, kiểm tra:
+If a test fails on `createDurableConsumer`, check:
 
-- Broker có cho phép durable subscriptions không?
-- Client ID có bị trùng với connection khác?
-- User có quyền tạo/consume durable subscription queue?
-- Topic address và routing type có đúng?
-- Subscription có còn tồn tại với selector khác từ lần chạy trước?
+- Does the broker allow durable subscriptions?
+- Does the client ID collide with another connection?
+- Does the user have permission to create/consume durable subscription queues?
+- Are the topic address and routing type correct?
+- Does an older subscription still exist with a different selector from a previous run?
 
-### 11.3. Assertions nên kiểm tra cả payload lẫn metadata
+### 11.3. Assertions Should Check Both Payload and Metadata
 
-Với từng loại test, tối thiểu assert:
+For each test type, assert at a minimum:
 
-| Loại test | Payload | Metadata/behavior |
+| Test type | Payload | Metadata/behavior |
 |---|---|---|
-| Queue | Body đúng, correlation/business ID đúng. | ACK xong không nhận lại; rollback thì `JMSRedelivered` đúng. |
-| Topic fan-out | Mỗi subscriber nhận cùng event ID. | Subscriber được tạo trước publish; số subscriber active đúng. |
-| Durable offline | Nhận đúng persistent event đã publish lúc offline. | Cùng client ID/subscription name; selector match; không tạo subscription mới vô tình. |
-| Durable selector | Chỉ nhận message property match. | Message không match không được lưu trong subscription. |
+| Queue | Correct body, correct correlation/business ID. | No redelivery after ACK; `JMSRedelivered` accurate on rollback. |
+| Topic fan-out | Each subscriber receives the same event ID. | Subscribers created before publish; active subscriber count matches. |
+| Durable offline | Exact persistent event published while offline received. | Same client ID/subscription name; selector matched; no accidental new subscription created. |
+| Durable selector | Only messages with matching properties received. | Non-matching messages are not retained in the subscription. |
 
-Không nên dùng `JMSMessageID` làm assertion nghiệp vụ chính giữa các subscriber topic. **Trong một lần publish tới topic, các subscription nhận các bản sao của cùng logical message**, nhưng test nên assert business event ID/correlation ID và body thay vì phụ thuộc vào header provider không nằm trong hợp đồng nghiệp vụ.
+Do not rely on `JMSMessageID` as the primary business assertion across topic subscribers. **Within a single topic publish, subscriptions receive copies of the same logical message**, so tests should assert the business event ID/correlation ID and body rather than depending on provider headers outside the business contract.
 
-## 12. Ma trận kiểm thử cho Queue, Topic và durable subscription
+## 12. Test Matrix for Queue, Topic, and Durable Subscriptions
 
-Một suite thực tế nên có các trường hợp sau:
+A practical suite should include the following cases:
 
-| ID | Setup | Hành động | Kết quả cần xác nhận |
+| ID | Setup | Action | Result to verify |
 |---|---|---|---|
-| Q-01 | Queue + một consumer | Gửi một message. | Consumer nhận đúng body/property. |
-| Q-02 | Queue + hai competing consumers | Gửi N IDs duy nhất. | Tổng N messages được nhận; không assert phân phối 50/50. |
-| Q-03 | Queue transacted | Nhận message rồi rollback. | Message được redeliver; sau commit không nhận thêm. |
-| Q-04 | Queue persistent | Gửi persistent, restart broker test theo kịch bản. | Message phục hồi theo persistence guarantee đã cấu hình. |
-| T-01 | Topic + hai non-durable subscribers active | Publish một event. | Cả hai subscribers nhận một bản. |
-| T-02 | Named topic không có subscriber | Publish rồi tạo subscriber mới. | Subscriber non-durable mới không nhận message cũ. |
-| D-01 | Durable subscription đã tạo rồi offline | Publish persistent message, reconnect. | Subscriber nhận được message trong lúc offline. |
-| D-02 | Durable selector | Offline, publish message match và non-match. | Chỉ message match được giữ/giao. |
-| D-03 | Durable subscription cleanup | Nhận message rồi unsubscribe. | Subscription biến mất; lần test sau không đọc backlog cũ. |
-| D-04 | Durable subscription TTL | Offline lâu hơn TTL. | Message hết hạn theo policy, không giả định durable giữ vô thời hạn. |
+| Q-01 | Queue + one consumer | Send one message. | Consumer receives exact body/properties. |
+| Q-02 | Queue + two competing consumers | Send N unique IDs. | Total N messages received; do not assert 50/50 split. |
+| Q-03 | Transacted queue | Receive message then roll back. | Message is redelivered; after commit, no further delivery. |
+| Q-04 | Persistent queue | Send persistent, restart test broker per scenario. | Messages recover per configured persistence guarantee. |
+| T-01 | Topic + two active non-durable subscribers | Publish one event. | Both subscribers receive one copy. |
+| T-02 | Named topic with no subscribers | Publish then create a new subscriber. | New non-durable subscriber does not receive old message. |
+| D-01 | Durable subscription created then offline | Publish persistent message, reconnect. | Subscriber receives the message sent while offline. |
+| D-02 | Durable selector | Offline, publish matching and non-matching messages. | Only matching message is retained/delivered. |
+| D-03 | Durable subscription cleanup | Receive message then unsubscribe. | Subscription disappears; later tests do not read stale backlog. |
+| D-04 | Durable subscription TTL | Offline longer than TTL. | Message expires per policy; do not assume indefinite durable retention. |
 
-### 12.1. Phân biệt test broker contract và test ứng dụng
+### 12.1. Distinguishing Broker Contract Tests from Application Tests
 
-- **Broker contract test:** dùng JMS client trực tiếp để xác nhận queue/topic/durable semantics, transaction và broker policy.
-- **Application integration test:** khởi động service thật (Spring listener, Camel route hoặc Spring Integration flow), gửi message qua broker rồi assert side effect nghiệp vụ.
-- **End-to-end test:** kiểm tra cả producer service, broker, consumer service và persistence; dùng business ID để đối soát duplicate/missing.
+- **Broker contract tests:** use the JMS client directly to verify queue/topic/durable semantics, transactions, and broker policies.
+- **Application integration tests:** start the real service (Spring listener, Camel route, or Spring Integration flow), send messages through the broker, and assert business side effects.
+- **End-to-end tests:** verify producer service, broker, consumer service, and persistence together; use business IDs to reconcile duplicates/missing events.
 
-Nếu test JMS client trực tiếp đã pass nhưng application listener không nhận, lỗi có thể ở cấu hình framework, bean lifecycle, selector, converter, transaction manager hoặc destination name. Nếu broker contract test fail, đừng che lỗi bằng mock listener.
+If direct JMS client tests pass while the application listener does not receive, the issue likely lies in framework config, bean lifecycle, selector, converter, transaction manager, or destination name. If broker contract tests fail, never mask the failure with a mock listener.
 
-## 13. Chẩn đoán test fail theo đúng hợp đồng JMS
+## 13. Diagnosing Test Failures by JMS Contract
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common cause | How to verify |
 |---|---|---|
-| Queue `receive()` timeout | Consumer chưa tạo, destination chưa provision, sai broker URL/ACL hoặc producer gửi sang queue khác. | Log broker, destination name, user permission và message count. |
-| Queue test nhận message nhưng body sai | Producer dùng converter khác, payload type khác hoặc test đọc nhầm message. | Assert `instanceof TextMessage`, property/correlation ID và encoding. |
-| Hai queue consumers đều nhận cùng business ID | Producer gửi trùng hoặc consumer rollback khiến redelivery. | Ghi JMS message ID, business ID, redelivered flag và transaction outcome. |
-| Topic subscriber thứ hai không nhận | Subscriber được tạo sau publish, consumer không active hoặc topic routing/address sai. | Tạo cả subscribers trước publish; kiểm tra subscription count và routing type. |
-| Durable subscriber không nhận message offline | Subscription chưa được tạo trước khi disconnect, sai client ID/name, message non-persistent, selector không match hoặc TTL hết. | Xác minh identity, delivery mode, selector, expiry và durable queue backlog. |
-| `setClientID()` báo lỗi | Client ID đã được set hoặc gọi sau khi context/connection đã tạo session/consumer; ID đang được connection khác sử dụng. | Dùng ID duy nhất và gọi trước mọi thao tác JMS khác trên connection. |
-| `createDurableConsumer()` báo subscription conflict | Durable subscription cũ còn tồn tại với selector khác hoặc identity đang active ở connection khác. | Unsubscribe đúng subscription, kiểm tra broker management và test cleanup. |
-| `unsubscribe()` báo subscription đang dùng | Consumer chưa đóng hoặc connection khác vẫn giữ durable subscription active. | Đóng consumer trước, chỉ một connection sở hữu client ID/subscription tại một thời điểm. |
-| Message offline mất sau broker restart | Broker persistence không bật/không hoạt động, delivery mode không persistent hoặc store không bền. | Kiểm tra persistence config, journal/store health và delivery mode. |
-| Message xuất hiện hai lần sau rollback | Redelivery đúng semantics; handler đã side effect trước khi rollback. | Assert `JMSRedelivered`, delivery count nếu provider expose và idempotency ở nghiệp vụ. |
-| Test pass riêng nhưng fail khi chạy song song | Trùng client ID, destination cố định, queue state dùng chung hoặc test cleanup đua nhau. | UUID cho identity, broker/destination cô lập, tắt parallel nếu cần. |
-| Test timeout ngẫu nhiên trên CI | Broker readiness chậm, timeout quá ngắn, CPU/disk tải cao hoặc test dựa vào `sleep`. | Health check JMS thật, bounded receive phù hợp và latch/awaitility cho async. |
-| Classic test compile lỗi `jakarta.jms` | Client/API namespace không khớp. | Tách source set/project Classic `javax.jms` và Artemis `jakarta.jms`. |
+| Queue `receive()` times out | Consumer not started, unprovisioned destination, wrong broker URL/ACL, or producer sent to another queue. | Broker logs, destination name, user permissions, and message count. |
+| Queue test receives message with wrong body | Producer used a different converter, different payload type, or test read the wrong message. | Assert `instanceof TextMessage`, properties/correlation ID, and encoding. |
+| Two queue consumers both get the same business ID | Producer sent duplicates or consumer rolled back causing redelivery. | Log JMS message ID, business ID, redelivered flag, and transaction outcome. |
+| Second topic subscriber receives nothing | Subscriber created after publish, consumer inactive, or wrong topic routing/address. | Create all subscribers before publish; check subscription count and routing type. |
+| Durable subscriber misses offline message | Subscription not created before disconnect, wrong client ID/name, non-persistent message, selector mismatch, or TTL expired. | Verify identity, delivery mode, selector, expiry, and durable queue backlog. |
+| `setClientID()` throws error | Client ID already set, called after context/connection created a session/consumer, or ID already in use by another connection. | Use unique ID and call before any other JMS operation on the connection. |
+| `createDurableConsumer()` reports subscription conflict | Old durable subscription still exists with a different selector or identity is active on another connection. | Unsubscribe properly, inspect broker management, and check test cleanup. |
+| `unsubscribe()` reports subscription in use | Consumer not closed or another connection still holds the durable subscription active. | Close consumer first; only one connection may own a client ID/subscription at a time. |
+| Offline message lost after broker restart | Broker persistence disabled/not working, non-persistent delivery mode, or non-durable store. | Check persistence config, journal/store health, and delivery mode. |
+| Message appears twice after rollback | Expected redelivery semantics; handler already executed side effects before rollback. | Assert `JMSRedelivered`, delivery count if exposed by provider, and business idempotency. |
+| Passes individually, fails in parallel | Colliding client IDs, fixed destinations, shared queue state, or competing test cleanup. | UUIDs for identities, isolated brokers/destinations, disable parallel if needed. |
+| Random timeouts in CI | Slow broker readiness, too-short timeout, high CPU/disk load, or sleep-based synchronization. | Real JMS health check, appropriate bounded receive, and latch/awaitility for async. |
+| Classic test fails compiling `jakarta.jms` | Client/API namespace mismatch. | Separate Classic `javax.jms` and Artemis `jakarta.jms` source sets/projects. |
 
-### 13.1. Kiểm tra durable subscription bằng broker management
+### 13.1. Inspecting Durable Subscriptions via Broker Management
 
-Khi durable test timeout, đừng chỉ tăng `receive(5000)` lên 60 giây. Kiểm tra theo thứ tự:
+When a durable test times out, do not just bump `receive(5000)` to 60 seconds. Check in order:
 
-1. Subscription có được tạo trong phase 1 không?
-2. Consumer/context phase 1 đã đóng hoàn toàn trước khi producer gửi chưa?
-3. Producer đã gửi persistent message tới đúng topic chưa?
-4. Broker có queue/subscription dành cho đúng `clientID` và subscription name không?
-5. Selector có match message property không?
-6. Subscription có bị unsubscribe/expire/purge hoặc bị giới hạn storage không?
-7. Phase reconnect có dùng đúng identity và có bị một connection khác chiếm không?
+1. Was the subscription created in phase 1?
+2. Were the phase 1 consumer/context completely closed before the producer sent?
+3. Did the producer send a persistent message to the right topic?
+4. Does the broker have a queue/subscription for the exact `clientID` and subscription name?
+5. Does the selector match the message properties?
+6. Was the subscription unsubscribed/expired/purged or constrained by storage limits?
+7. Did the reconnect phase use the exact same identity, and was it claimed by another connection?
 
-Nếu broker management cho thấy subscription queue không có message sau phase 2, lỗi nằm ở setup/publish/selector/retention; nếu queue có message nhưng `receive()` timeout, kiểm tra reconnect identity, consumer creation, routing và authorization.
+If broker management shows the subscription queue has no messages after phase 2, the fault is in setup/publish/selector/retention; if the queue has messages but `receive()` times out, check reconnect identity, consumer creation, routing, and authorization.
 
-### 13.2. Shared durable subscription là một hợp đồng khác
+### 13.2. Shared Durable Subscriptions Are a Different Contract
 
-JMS 2.0 có shared durable subscription qua API như `createSharedDurableConsumer()`. Nó cho phép nhiều consumers cùng chia một durable subscription theo semantics provider hỗ trợ. Không dùng test unshared durable ở mục 6 để suy ra behavior của shared durable; cần một test riêng cho:
+JMS 2.0 provides shared durable subscriptions via APIs like `createSharedDurableConsumer()`. They allow multiple consumers to share one durable subscription under provider-supported semantics. Do not use the unshared durable test in Section 6 to infer shared durable behavior; write a separate test for:
 
-- Hai consumers dùng cùng subscription identity theo API shared.
-- Mỗi message được giao cho một consumer trong nhóm, không fan-out cho mọi consumer.
-- Offline/reconnect của nhóm và message pending.
-- Selector, ACK/rollback và subscription cleanup.
+- Two consumers using the same subscription identity via the shared API.
+- Each message delivered to one consumer in the group, not fanned out to all consumers.
+- Group offline/reconnect and pending messages.
+- Selectors, ACK/rollback, and subscription cleanup.
 
-Classic client/broker version cũ có thể không hỗ trợ cùng API JMS 2.0; kiểm tra compatibility trước khi viết test portable.
+Older Classic client/broker versions may not support the same JMS 2.0 APIs; check compatibility before writing portable tests.
 
-## 14. Chạy suite và checklist hoàn tất
+## 14. Running the Suite and Completion Checklist
 
-Với project Artemis Jakarta JMS ở mục 2, khi broker test đã sẵn sàng và biến môi trường được đặt, chạy:
+For the Artemis Jakarta JMS project in Section 2, once the test broker is ready and environment variables are set, run:
 
 ```bash
 mvn test
 ```
 
-Test chỉ được xem là ổn định khi có thể chạy lặp trên broker sạch, không dựa vào dữ liệu từ lần trước và cleanup đúng subscription. Không dùng cùng broker/destination với ứng dụng đang chạy hoặc môi trường production.
+A test is considered stable only when it runs repeatedly on a clean broker, relies on no data from previous runs, and cleans up subscriptions properly. Never share the broker/destinations with running applications or production environments.
 
-### 14.1. Checklist trước khi merge
+### 14.1. Pre-Merge Checklist
 
-- [ ] Test Queue xác nhận point-to-point delivery, payload và ACK.
-- [ ] Test competing consumers chỉ assert tổng tập message, không giả định fairness 50/50.
-- [ ] Test Topic tạo tất cả non-durable subscribers trước khi publish và xác nhận fan-out.
-- [ ] Test non-durable offline dùng named topic, chứng minh subscriber mới không nhận publication cũ.
-- [ ] Test Durable tạo subscription trước, đóng toàn bộ context, publish persistent message khi offline và reconnect bằng đúng client ID/name.
-- [ ] Test Durable cleanup unsubscribe sau khi consumer đóng; không để subscription rác.
-- [ ] Test selector xác nhận chỉ message properties match được giữ.
-- [ ] Test transaction rollback xác nhận redelivery và commit kết thúc delivery.
-- [ ] Test persistent queue/durable subscription sau broker restart nếu yêu cầu sản phẩm có bảo đảm persistence qua restart.
-- [ ] Test dùng timeout/latch thay vì sleep cố định.
-- [ ] Destination, client ID và subscription name được cô lập; suite chạy song song không tranh chấp.
-- [ ] Classic và Artemis được compile/test theo đúng JMS namespace/client version.
-- [ ] CI lưu log broker và test ID để điều tra timeout, duplicate và redelivery.
+- [ ] Queue tests verify point-to-point delivery, payload, and ACK.
+- [ ] Competing consumer tests assert only the total message set, without assuming a 50/50 split.
+- [ ] Topic tests create all non-durable subscribers before publishing and verify fan-out.
+- [ ] Non-durable offline tests use a named topic and prove new subscribers do not receive old publications.
+- [ ] Durable tests create the subscription first, close the full context, publish persistent messages while offline, and reconnect using the exact client ID/name.
+- [ ] Durable cleanup unsubscribes after closing the consumer; no orphaned subscriptions remain.
+- [ ] Selector tests verify only messages with matching properties are retained.
+- [ ] Transaction rollback tests verify redelivery and that commit completes delivery.
+- [ ] Persistent queue/durable subscription restart tests are included if product requirements guarantee persistence across restarts.
+- [ ] Tests use timeouts/latches instead of fixed sleeps.
+- [ ] Destinations, client IDs, and subscription names are isolated; parallel suites do not contend.
+- [ ] Classic and Artemis are compiled/tested against their respective JMS namespaces/client versions.
+- [ ] CI archives broker logs and test IDs to investigate timeouts, duplicates, and redeliveries.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Kiểm thử JMS phải kiểm chứng **thời điểm subscriber tồn tại, identity của durable subscription, delivery mode, ACK/rollback và trạng thái broker**. Queue test xác nhận một consumer nhận message; topic test xác nhận các subscribers đang active nhận bản sao; durable test xác nhận broker giữ persistent message phù hợp trong lúc subscriber offline rồi giao lại khi kết nối bằng đúng client ID và subscription name.
+JMS testing must verify **subscriber existence timing, durable subscription identity, delivery mode, ACK/rollback, and broker state**. Queue tests confirm one consumer receives each message; topic tests confirm active subscribers receive copies; durable tests confirm the broker retains matching persistent messages while the subscriber is offline and delivers them when reconnecting with the exact same client ID and subscription name.
 
-Với Artemis hiện đại, có thể dùng Jakarta JMS 2.0 (`JMSContext`, `createDurableConsumer`) và JUnit 5. Với nhiều hệ thống ActiveMQ Classic 5.x, test suite cần dùng API `javax.jms` JMS 1.1 (`Connection`, `Session`, `createDurableSubscriber`) trong project/profile tương thích. Giữ test destination cô lập, dùng timeout có giới hạn, cleanup durable subscriptions và phân biệt broker contract test với application integration test để kết quả có thể lặp lại và đáng tin cậy.
+With modern Artemis, you can use Jakarta JMS 2.0 (`JMSContext`, `createDurableConsumer`) and JUnit 5. With many ActiveMQ Classic 5.x systems, the test suite must use the `javax.jms` JMS 1.1 API (`Connection`, `Session`, `createDurableSubscriber`) in a compatible project/profile. Keep test destinations isolated, use bounded timeouts, clean up durable subscriptions, and separate broker contract tests from application integration tests so results remain repeatable and trustworthy.

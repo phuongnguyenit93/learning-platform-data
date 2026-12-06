@@ -1,27 +1,27 @@
-# Hiểu ảnh hưởng của thụt dòng, dấu nháy và ký tự đặc biệt trong Compose YAML
+# Understanding the Impact of Indentation, Quotes, and Special Characters in Compose YAML
 
-> **Chương:** Cấu trúc Compose YAML  
-> **Phạm vi:** Docker Compose V2 — khai báo nhiều service, network, volume, biến môi trường và healthcheck trong `compose.yaml`.
+> **Chapter:** Compose YAML Structure  
+> **Scope:** Docker Compose V2 — declaring multiple services, networks, volumes, environment variables, and healthchecks in `compose.yaml`.
 
-Docker Compose dùng YAML để mô tả trạng thái mong muốn của một stack nhiều container. YAML ngắn gọn nhưng **khoảng trắng, dấu nháy và một số ký tự mang ý nghĩa cú pháp**. Chỉ cần lùi sai hai dấu cách, bỏ nháy ở một giá trị chứa `: `, hoặc đặt `$` không đúng chỗ, tệp có thể không parse được, parse được nhưng bị Compose từ chối, hoặc hợp lệ nhưng container nhận giá trị khác ý định.
+Docker Compose uses YAML to describe the desired state of a multi-container stack. YAML is concise, yet **whitespace, quotes, and certain characters carry syntactic meaning**. Being off by two spaces, omitting quotes around a value containing `: `, or misplacing `$` can cause the file to fail parsing, parse yet be rejected by Compose, or be valid yet deliver a different value than intended to the container.
 
-Bài này đi từ cú pháp YAML cơ bản đến các trường hợp thực tế trong `services`, `ports`, `environment`, `volumes`, `healthcheck`, `command` và Compose interpolation. Kết thúc bài, bạn có thể tự kiểm tra một cấu hình Compose trước khi chạy stack phát triển hay kiểm thử tích hợp.
+This lesson moves from basic YAML syntax to real-world cases in `services`, `ports`, `environment`, `volumes`, `healthcheck`, `command`, and Compose interpolation. By the end of the lesson, you will be able to verify a Compose configuration yourself before running a development or integration-testing stack.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Đọc được cấu trúc **mapping**, **sequence/list** và **scalar**, dựa vào thụt dòng để xác định một trường thuộc service hay thuộc cấp root.
-2. Phân biệt **YAML đúng cú pháp** với **mô hình Compose đúng schema** và **ứng dụng chạy đúng hành vi**.
-3. Biết khi nào cần đặt giá trị trong dấu nháy đơn, nháy kép hoặc giữ dạng không nháy; giữ nguyên chuỗi như `"false"`, `"01"`, host port và URL.
-4. Xử lý dấu `:`, `#`, `$`, dấu gạch chéo ngược, ngoặc, dấu sao và chuỗi nhiều dòng mà không làm biến nghĩa cấu hình.
-5. Kiểm tra cấu hình đã nội suy bằng `docker compose config`, sau đó kiểm tra hành vi ở runtime và xử lý lỗi theo đúng tầng.
+1. Read **mapping**, **sequence/list**, and **scalar** structures, using indentation to determine whether a field belongs to a service or the root level.
+2. Distinguish **syntactically valid YAML** from a **schema-valid Compose model** and **correctly behaving runtime applications**.
+3. Know when to wrap values in single quotes, double quotes, or leave them unquoted; preserve literal strings such as `"false"`, `"01"`, host ports, and URLs.
+4. Handle `:`, `#`, `$`, backslashes, brackets, asterisks, and multi-line strings without altering the intended meaning of the configuration.
+5. Inspect the interpolated configuration with `docker compose config`, then verify runtime behavior and troubleshoot errors at the proper layer.
 
-**Điều kiện:** Đã có Docker Compose V2 để chạy lệnh `docker compose ...`. Các bước `docker compose config` chủ yếu đọc/kiểm tra cấu hình và không cần chạy container; thử nghiệm `docker compose up` ở cuối bài cần daemon đang hoạt động và khả năng tải image.
+**Prerequisites:** Docker Compose V2 available to run `docker compose ...` commands. The `docker compose config` steps mainly read and validate configuration without running containers; trying `docker compose up` at the end requires a running daemon and image pull access.
 
-## 2. Ba lớp diễn giải: YAML → Compose → chương trình trong container
+## 2. Three Layers of Interpretation: YAML → Compose → Program Inside the Container
 
-Giả sử tệp có:
+Suppose a file contains:
 
 ```yaml
 services:
@@ -32,39 +32,39 @@ services:
     command: ["sh", "-c", "echo \"$$MODE\""]
 ```
 
-Ý nghĩa diễn ra theo ba lớp:
+Interpretation happens across three layers:
 
-1. **YAML parser** đọc khoảng trắng, mapping, list và chuỗi. Nó nhận biết `MODE` có giá trị chuỗi `false`; dấu `\"` bên trong YAML double-quoted scalar được giải mã thành ký tự nháy kép.
-2. **Compose** xác thực các khóa như `services`, `image`, `environment`, `command`; xử lý nội suy biến trong **giá trị**. Trong ví dụ, `$$` giữ lại một ký tự `$` để chương trình chạy trong container có thể dùng.
-3. **Chương trình trong container** xử lý các đối số command. Với `sh -c`, shell trong container mở rộng `$MODE` khi chạy và in `false`. Nếu không có shell, cách xử lý ký tự `$`, dấu nháy và khoảng trắng có thể khác.
+1. **The YAML parser** reads whitespace, mappings, lists, and strings. It recognizes `MODE` as having the string value `false`; `\"` inside a YAML double-quoted scalar is unescaped into a literal double-quote character.
+2. **Compose** validates keys such as `services`, `image`, `environment`, and `command`, and processes variable interpolation in **values**. In the example, `$$` preserves a single `$` character so the program running inside the container can use it.
+3. **The program inside the container** processes the command arguments. With `sh -c`, the container shell expands `$MODE` at runtime and prints `false`. Without a shell, how `$`, quotes, and whitespace are handled may differ.
 
 ```text
-Văn bản compose.yaml
+compose.yaml text
     |
-    +--> YAML parser          : đọc cấu trúc, kiểu giá trị, escape
+    +--> YAML parser          : reads structure, value types, escapes
     |
-    +--> Docker Compose       : nội suy, kiểm tra schema, dựng mô hình service
+    +--> Docker Compose       : interpolates, validates schema, builds service model
     |
-    +--> Docker daemon        : tạo network, volume, container...
+    +--> Docker daemon        : creates networks, volumes, containers...
     |
-    +--> Chương trình / shell : xử lý command, biến môi trường lúc chạy
+    +--> Program / shell      : processes command and environment variables at runtime
 ```
 
-**Quy tắc thực hành:** Khi xảy ra lỗi, xác định nó thuộc lớp nào trước khi sửa file. `docker compose config` kiểm tra hai lớp đầu; `docker compose up` và `logs` mới giúp đánh giá hành vi thực tế.
+**Practical rule:** When an error occurs, identify which layer it belongs to before editing the file. `docker compose config` checks the first two layers; `docker compose up` and `logs` are needed to evaluate actual runtime behavior.
 
-## 3. Thụt dòng quyết định quan hệ cha–con
+## 3. Indentation Determines Parent–Child Relationships
 
-### 3.1. Mapping, list và scalar
+### 3.1. Mappings, Lists, and Scalars
 
-Ba khối xây dựng chính của YAML:
+The three primary building blocks of YAML:
 
-| Kiểu | Dấu hiệu | Ví dụ trong Compose |
+| Type | Indicator | Example in Compose |
 |---|---|---|
-| **Mapping** (đối tượng key/value) | `key: value` | `services:`, `web:`, `image: nginx:alpine` |
-| **Sequence/list** | Các dòng bắt đầu bằng `-` hoặc dạng `[...]` | `ports`, `networks` gắn với service, danh sách `command` |
-| **Scalar** (giá trị đơn) | Chuỗi, số, boolean hoặc null | `"18080:80"`, `3`, `true` |
+| **Mapping** (key/value object) | `key: value` | `services:`, `web:`, `image: nginx:alpine` |
+| **Sequence/list** | Lines starting with `-` or `[...]` form | `ports`, `networks` attached to a service, `command` argument list |
+| **Scalar** (single value) | String, number, boolean, or null | `"18080:80"`, `3`, `true` |
 
-Ví dụ Compose đúng cú pháp:
+Syntactically valid Compose example:
 
 ```yaml
 services:
@@ -81,19 +81,19 @@ networks:
   internal: {}
 ```
 
-- `services` và `networks` là **hai khóa cùng cấp root**.
-- `web` là tên một service nằm trong `services`.
-- `image`, `ports`, `environment`, `networks` thuộc về service `web`.
-- `- "127.0.0.1:18080:80"` là **phần tử của list `ports`**, không phải khóa mới.
-- `internal: {}` khai báo network mang tên `internal` ở cấp root; `networks: - internal` bên trong `web` chỉ định service sẽ tham gia network đó.
+- `services` and `networks` are **two keys at the same root level**.
+- `web` is a service name nested inside `services`.
+- `image`, `ports`, `environment`, and `networks` belong to service `web`.
+- `- "127.0.0.1:18080:80"` is an **element of the `ports` list**, not a new key.
+- `internal: {}` declares a network named `internal` at the root level; `networks: - internal` inside `web` specifies that the service joins that network.
 
-Không có dấu ngoặc đóng block kiểu ngôn ngữ lập trình. **Mức thụt dòng chính là ranh giới cấu trúc**.
+There are no block-closing braces like in programming languages. **Indentation depth itself defines structural boundaries.**
 
-### 3.2. Dùng dấu cách, không dùng tab để thụt dòng
+### 3.2. Use Spaces, Never Tabs, for Indentation
 
-Nên thống nhất **2 dấu cách mỗi cấp** để dễ đọc, nhưng YAML không bắt buộc đúng hai dấu cách; điều cần giữ là độ sâu nhất quán. Tab **không được dùng làm ký tự thụt dòng YAML**.
+Standardizing on **2 spaces per level** aids readability, though YAML does not mandate exactly two spaces; what must remain consistent is indentation depth. Tabs **must not be used for YAML indentation**.
 
-Sai (dấu `⇥` biểu diễn một tab):
+Wrong (`⇥` represents a tab):
 
 ```text
 services:
@@ -101,7 +101,7 @@ services:
 ⇥⇥image: nginx:alpine
 ```
 
-Đúng:
+Correct:
 
 ```yaml
 services:
@@ -109,11 +109,11 @@ services:
     image: nginx:alpine
 ```
 
-Hãy bật hiển thị whitespace trong editor khi thấy lỗi parser khó hiểu. Đừng dùng tab để căn các khóa hoặc list, kể cả khi giao diện editor nhìn chúng thẳng cột.
+Enable visible whitespace in your editor when encountering puzzling parser errors. Never use tabs to align keys or list items, even if they appear visually aligned in your editor.
 
-### 3.3. Sai thụt dòng có thể đổi hẳn ý nghĩa
+### 3.3. Wrong Indentation Can Completely Change Meaning
 
-**Sai — `ports` bị đặt thành một service khác**:
+**Wrong — `ports` becomes another service**:
 
 ```yaml
 services:
@@ -123,9 +123,9 @@ services:
     - "18080:80"
 ```
 
-YAML có thể đọc `ports` như một **khóa nằm trong `services`**, ngang hàng với `web`. Compose sẽ không hiểu một service mang tên `ports` với giá trị list như vậy. Một lỗi thụt dòng đã biến một thuộc tính service thành mục sai schema.
+YAML parses `ports` as a **key inside `services`**, at the same level as `web`. Compose cannot understand a service named `ports` whose value is a list. A single indentation mistake turned a service property into a schema-invalid entry.
 
-**Đúng — `ports` thuộc `web`**:
+**Correct — `ports` belongs to `web`**:
 
 ```yaml
 services:
@@ -135,7 +135,7 @@ services:
       - "18080:80"
 ```
 
-**Sai — giá trị `ports` không phải list**:
+**Wrong — `ports` value is not a list**:
 
 ```yaml
 services:
@@ -145,11 +145,11 @@ services:
       "18080:80"
 ```
 
-Đây là một ví dụ **có thể hợp lệ ở lớp YAML** (giá trị string) nhưng sai kiểu dữ liệu Compose mong đợi cho `ports`: một danh sách hoặc cấu trúc tương ứng. Việc chỉ nhìn thông báo “YAML parsed” không đủ để kết luận Compose chạy được.
+This is an example that **may be valid at the YAML layer** (a string value) yet fails the data type Compose expects for `ports`: a list or corresponding structure. Simply seeing “YAML parsed” is not enough to conclude Compose can run it.
 
-### 3.4. Dấu `-` thuộc list, không thuộc tên khóa
+### 3.4. `-` Belongs to Lists, Not Key Names
 
-Hai dạng list tương đương về cấu trúc:
+Two structurally equivalent list forms:
 
 ```yaml
 services:
@@ -167,7 +167,7 @@ services:
     ports: ["18080:80", "18443:443"]
 ```
 
-Dạng nhiều dòng dễ review và thêm comment; dạng `[...]` phù hợp danh sách ngắn. Dấu phẩy và ngoặc vuông ở dạng inline có ý nghĩa cú pháp, còn list dạng block cần `-` ở mỗi phần tử. Với các thành phần phức tạp (map trong list), nên dùng dạng block:
+The multi-line form is easy to review and comment on; `[...]` works well for short lists. Commas and square brackets in flow form carry syntactic meaning, whereas block lists require `-` on each item. For complex entries (mappings inside a list), use block form:
 
 ```yaml
 services:
@@ -180,11 +180,11 @@ services:
         protocol: tcp
 ```
 
-`target`, `published`, `host_ip`, `protocol` cùng thuộc **một phần tử mapping** trong list `ports`. Lỡ thụt `published` thành một phần tử mới sẽ đổi kiểu dữ liệu và gây lỗi.
+`target`, `published`, `host_ip`, and `protocol` all belong to **one mapping element** inside the `ports` list. Accidentally indenting `published` as a new element changes the data type and causes an error.
 
-### 3.5. Cấp root khác cấp service
+### 3.5. Root Level Differs from Service Level
 
-Ví dụ volume bền vững cần hai nơi khác nhau:
+Persistent volumes require declarations in two separate places:
 
 ```yaml
 services:
@@ -192,25 +192,25 @@ services:
     image: postgres:16
     volumes:
       - db_data:/var/lib/postgresql/data
-    # Cần cấu hình xác thực/khởi tạo database khi dùng thực tế.
+    # Authentication/database initialization configuration is required for real use.
 
 volumes:
   db_data: {}
 ```
 
-`volumes` **bên trong service** là danh sách mount. `volumes` **ở cấp root** khai báo volume dùng chung, vòng đời độc lập với một container. Tương tự với `networks`. Đừng đặt nhầm top-level `volumes`/`networks` vào trong `services.database`.
+`volumes` **inside a service** is a mount list. `volumes` **at the root level** declares a shared volume whose lifecycle is independent of any single container. The same applies to `networks`. Do not mistakenly place top-level `volumes`/`networks` inside `services.database`.
 
-## 4. Dấu nháy thay đổi cách YAML đọc giá trị
+## 4. Quotes Change How YAML Reads Values
 
-YAML có ba cách viết scalar dạng chuỗi: **không nháy** (plain), **nháy đơn** (`'...'`) và **nháy kép** (`"..."`).
+YAML has three ways to write string scalars: **unquoted** (plain), **single-quoted** (`'...'`), and **double-quoted** (`"..."`).
 
-| Cách viết | Khi thích hợp | Điểm cần nhớ |
+| Style | When appropriate | Key points to remember |
 |---|---|---|
-| `image: nginx:alpine` | Giá trị đơn giản không vướng ký tự cú pháp | Dấu `:` trong `nginx:alpine` không theo sau bởi dấu cách nên thường hợp lệ. |
-| `APP_MODE: 'dev: local'` | Muốn giữ literal, không cần escape `\n` | Trong YAML single quote, viết `''` để biểu diễn một dấu `'`. |
-| `MESSAGE: "line1\nline2"` | Cần escape kiểu YAML như `\n`, `\"`, `\\` | YAML chuyển `\n` thành **ký tự xuống dòng**, không phải hai ký tự `\` và `n`. |
+| `image: nginx:alpine` | Simple values without syntactic characters | The `:` in `nginx:alpine` is not followed by a space, so it is usually valid. |
+| `APP_MODE: 'dev: local'` | Keeping literals without needing `\n` escapes | Inside YAML single quotes, write `''` to represent a single `'`. |
+| `MESSAGE: "line1\nline2"` | Needing YAML escapes such as `\n`, `\"`, `\\` | YAML converts `\n` into an **actual newline character**, not the two characters `\` and `n`. |
 
-Ví dụ so sánh:
+Comparison example:
 
 ```yaml
 services:
@@ -224,14 +224,14 @@ services:
       E: "tag #1"
 ```
 
-- `A` trở thành chuỗi `It's ready`.
-- `B` chứa xuống dòng thật giữa `It` và `works`.
-- `C` giữ nguyên hai ký tự `\` và `n`.
-- `D` và `E` dùng nháy để tránh các ký tự `: ` hoặc `#` bị hiểu thành cú pháp trong một số vị trí.
+- `A` becomes the string `It's ready`.
+- `B` contains a real newline between `It` and `works`.
+- `C` keeps the two literal characters `\` and `n`.
+- `D` and `E` use quotes to prevent `: ` or `#` from being interpreted as syntax in certain positions.
 
-### 4.1. Vì sao nên nháy giá trị boolean, số và port?
+### 4.1. Why Quote Booleans, Numbers, and Ports?
 
-Compose cần nhiều trường **là chuỗi**, đặc biệt giá trị biến môi trường:
+Compose expects many fields to be **strings**, especially environment variable values:
 
 ```yaml
 services:
@@ -245,9 +245,9 @@ services:
       - "127.0.0.1:18080:80"
 ```
 
-Nháy `"false"` giữ ý định **chuỗi** thay vì boolean YAML; `"007"` giữ số 0 ở đầu; `"off"` tránh diễn giải kiểu boolean trong những trình đọc YAML hoặc công cụ kiểm tra khác nhau. Cú pháp ngắn `ports` luôn nên dùng dấu nháy để không phụ thuộc cách parser đọc chuỗi có số và dấu `:`.
+Quoting `"false"` preserves the intent of a **string** instead of a YAML boolean; `"007"` preserves leading zeros; `"off"` avoids boolean interpretation across different YAML parsers or linters. Short-syntax `ports` should always be quoted so behavior does not depend on how a parser interprets strings with numbers and colons.
 
-Phân biệt:
+Distinguish:
 
 ```yaml
 services:
@@ -259,11 +259,11 @@ services:
       DEBUG: "true"
 ```
 
-`stdin_open` và `tty` là các trường Compose nhận **boolean** nên dùng `true` không nháy. `DEBUG` là **biến môi trường bên trong container**, giá trị được truyền dưới dạng chuỗi nên nên viết `"true"`. Không phải cứ nháy mọi scalar là đúng: phải nhìn **kiểu dữ liệu Compose quy định cho từng trường**.
+`stdin_open` and `tty` are Compose fields expecting **booleans**, so they use unquoted `true`. `DEBUG` is an **environment variable inside the container**, whose value is passed as a string, so it should be written `"true"`. Simply quoting every scalar is not always right: check **the data type Compose specifies for each field**.
 
-### 4.2. Dấu nháy YAML không đồng nghĩa với dấu nháy shell
+### 4.2. YAML Quotes Are Not Shell Quotes
 
-Xét:
+Consider:
 
 ```yaml
 services:
@@ -275,15 +275,15 @@ services:
       - 'echo "Hello: YAML and shell"'
 ```
 
-Hai dấu `'...'` bên ngoài là cú pháp **YAML**; chúng được bỏ đi khi tạo chuỗi command. Hai dấu `"..."` bên trong là ký tự thực trong tham số truyền đến `sh -c`, nên **shell** đọc chúng khi chạy. Nếu sử dụng dạng list `command` không gọi `sh -c`, đừng kỳ vọng các toán tử shell như `&&`, `|` hay mở rộng biến sẽ tự động hoạt động.
+The outer `'...'` quotes are **YAML** syntax; they are stripped when building the command string. The inner `"..."` quotes are literal characters in the argument passed to `sh -c`, so the **shell** reads them at runtime. If you use a list-form `command` without invoking `sh -c`, do not expect shell operators such as `&&`, `|`, or variable expansion to work automatically.
 
-> **Điều cần tránh:** Cố sửa lỗi shell bằng cách thêm dấu nháy YAML mà chưa xác định command đang ở dạng list argument hay được thực thi qua shell.
+> **What to avoid:** Trying to fix shell errors by adding YAML quotes without first checking whether `command` is passed as an argument list or executed through a shell.
 
-### 4.3. Chuỗi đường dẫn chứa `\`
+### 4.3. Path Strings Containing `\`
 
-Trong chuỗi **nháy kép YAML**, dấu `\` mở đầu một escape; nhiều tổ hợp không hợp lệ có thể gây lỗi parser. Ví dụ đường dẫn Windows viết dạng `"C:\project\data"` có thể chứa escape không mong muốn hoặc không hợp lệ. Để giữ nguyên backslash, dùng nháy đơn `'C:\project\data'` hoặc escape từng dấu `"C:\\project\\data"`; khi có thể, ưu tiên dấu `/` hoặc mount dạng long syntax theo nền tảng đang dùng.
+Inside **YAML double-quoted** strings, `\` begins an escape sequence; many invalid combinations cause parser errors. For example, a Windows path written `"C:\project\data"` can contain unintended or invalid escapes. To preserve backslashes literally, use single quotes `'C:\project\data'` or escape each backslash `"C:\\project\\data"`; whenever possible, prefer `/` or long-syntax mounts suited to your platform.
 
-Trong Linux/WSL và ví dụ đa nền tảng, bind mount dạng long syntax thường dễ kiểm tra:
+In Linux/WSL and cross-platform examples, long-syntax bind mounts are often easier to inspect:
 
 ```yaml
 services:
@@ -295,25 +295,25 @@ services:
         target: /usr/share/nginx/html
 ```
 
-Thư mục `./html` phải có thật và chứa nội dung phù hợp nếu dùng để thay tài liệu web mặc định. Trích đoạn trên minh họa cách biểu diễn đường dẫn; chú ý rằng bind mount sẽ che nội dung có sẵn tại đường dẫn target trong image.
+The `./html` directory must exist and contain appropriate content if used to replace the default web root. This snippet illustrates path representation; note that a bind mount shadows any pre-existing content at the target path inside the image.
 
-## 5. Các ký tự đặc biệt thường gây lỗi
+## 5. Special Characters That Frequently Cause Errors
 
-| Ký tự/dạng | Khi có ý nghĩa cú pháp | Cách dùng an toàn |
+| Character/form | When it has syntactic meaning | Safe usage |
 |---|---|---|
-| `:` | Phân cách key và value; dấu `: ` trong plain scalar có thể làm YAML hiểu nhầm | Nháy chuỗi như `"http: ready"`; với URL không có khoảng trắng sau `:`, plain có thể hợp lệ nhưng nháy vẫn rõ ý |
-| `#` | Bắt đầu comment khi đứng ở vị trí phân tách phù hợp (ví dụ sau khoảng trắng) | Nháy `"phase #1"` nếu dấu `#` là nội dung |
-| `-` | Mở một mục list khi theo sau bởi khoảng trắng ở vị trí thích hợp | Viết đúng độ sâu `- "18080:80"`, không nhầm với phép trừ |
-| `[ ]`, `{ }`, dấu phẩy | Cú pháp list/map inline (flow collection) | Nếu cần giữ làm text, nháy chuỗi; `{}` có nghĩa mapping rỗng |
-| `&name`, `*name` | Tạo anchor và alias trong YAML | Nháy nếu muốn literal `"*name"`; dùng anchor khi thực sự cần tái sử dụng |
-| `!` | Dùng trong cú pháp tag YAML; Compose cũng có một số tag đặc biệt trong ngữ cảnh merge | Nháy literal như `"!important"` |
-| Dấu pipe (&#124;), `>` | Mở scalar nhiều dòng | Xem cách chúng giữ/gộp newline bên dưới |
-| `$`, `${VAR}` | Docker Compose interpolation, không phải cú pháp lõi YAML | Dùng cú pháp Compose đúng và `$$` khi muốn giữ một dấu `$` literal |
-| `\` | Escape bên trong YAML double-quoted scalar | Dùng `\\` hoặc nháy đơn nếu muốn backslash nguyên vẹn |
+| `:` | Separates key and value; `: ` inside a plain scalar can confuse YAML | Quote strings like `"http: ready"`; for URLs without a space after `:`, plain may work, though quoting remains clearer |
+| `#` | Starts a comment when positioned after appropriate separation (e.g., after whitespace) | Quote `"phase #1"` if `#` is content |
+| `-` | Starts a list item when followed by whitespace in the proper position | Indent `- "18080:80"` properly; do not confuse with subtraction |
+| `[ ]`, `{ }`, comma | Inline list/map syntax (flow collection) | Quote strings if meant as literal text; `{}` means an empty mapping |
+| `&name`, `*name` | Creates YAML anchors and aliases | Quote `"*name"` if meant literally; use anchors when reuse is genuinely needed |
+| `!` | Used in YAML tag syntax; Compose also has special tags in merge contexts | Quote literals like `"!important"` |
+| Pipe (&#124;), `>` | Opens multi-line scalars | See below for how they preserve/fold newlines |
+| `$`, `${VAR}` | Docker Compose interpolation, not core YAML syntax | Use proper Compose syntax and `$$` when preserving a literal `$` |
+| `\` | Escape inside YAML double-quoted scalars | Use `\\` or single quotes to keep literal backslashes |
 
-### 5.1. Dấu `:` và dấu `#` trong giá trị
+### 5.1. `:` and `#` Inside Values
 
-So sánh:
+Compare:
 
 ```yaml
 services:
@@ -321,14 +321,14 @@ services:
     image: alpine:3.20
     environment:
       URL: "http://api:8080/v1/items"
-      NOTE: "Trạng thái: đang thử nghiệm"
+      NOTE: "Status: testing"
       TAG: "release #5"
       PASSWORD_HINT: "abc#def"
 ```
 
-Với plain scalar `NOTE: Trạng thái: đang thử nghiệm`, chuỗi `: ` có thể làm YAML đọc sai. Với `TAG: release #5`, phần sau `#` có thể trở thành comment và giá trị thực chỉ còn `release`. Trường `PASSWORD_HINT` minh họa text, **không phải nơi lưu secret thực tế**; mật khẩu/token thật không nên hard-code trong `compose.yaml`.
+With the plain scalar `NOTE: Status: testing`, `: ` can cause YAML to misread the line. With `TAG: release #5`, everything after `#` can turn into a comment so the actual value becomes only `release`. `PASSWORD_HINT` illustrates plain text, **not a place to store real secrets**; real passwords/tokens should never be hardcoded in `compose.yaml`.
 
-### 5.2. Dùng `|` và `>` cho chuỗi nhiều dòng
+### 5.2. Using `|` and `>` for Multi-line Strings
 
 ```yaml
 services:
@@ -336,20 +336,20 @@ services:
     image: alpine:3.20
     environment:
       BANNER: |
-        Dòng thứ nhất
-        Dòng thứ hai
+        First line
+        Second line
       SUMMARY: >-
-        Dòng này sẽ được
-        gộp thành một câu.
+        This line will be
+        folded into one sentence.
 ```
 
-- `|` **giữ** dấu xuống dòng giữa các dòng; mặc định có newline ở cuối (chomping mặc định).
-- `>` **gộp** nhiều xuống dòng giữa các dòng văn bản thường thành khoảng trắng; các trường hợp dòng trống/indent bổ sung có quy tắc riêng.
-- Hậu tố `-` trong `>-` **bỏ** newline cuối chuỗi.
+- `|` **preserves** newlines between lines; by default it includes a trailing newline (default chomping).
+- `>` **folds** single newlines between ordinary text lines into spaces; blank lines and extra indentation follow specific rules.
+- The `-` suffix in `>-` **strips** the trailing newline from the string.
 
-Chuỗi nhiều dòng hữu ích cho script, message và các biến cấu hình; nhưng phải chú ý ký tự xuống dòng có thể ảnh hưởng đến cách ứng dụng nhận giá trị. `|`, `>` chỉ là cơ chế YAML, không tự biến nội dung thành shell script.
+Multi-line strings are useful for scripts, messages, and configuration variables, but pay attention to how trailing/embedded newlines affect how the application reads the value. `|` and `>` are purely YAML mechanisms and do not automatically turn content into a shell script.
 
-### 5.3. Anchor (`&`) và alias (`*`) dùng để tái sử dụng
+### 5.3. Anchors (`&`) and Aliases (`*`) for Reuse
 
 ```yaml
 x-common-env: &common-env
@@ -368,23 +368,23 @@ services:
     command: ["sh", "-c", "env"]
 ```
 
-`&common-env` định nghĩa anchor cho một mapping; `*common-env` tham chiếu mapping đó. Trường `x-common-env` là extension field để lưu cấu hình tái sử dụng, không tạo container. Anchor giúp hạn chế lặp trong nhiều service nhưng cũng khiến thay đổi ở một chỗ ảnh hưởng nhiều nơi; cần review giá trị thực sau khi mở rộng bằng `docker compose config`.
+`&common-env` defines an anchor for a mapping; `*common-env` references that mapping. `x-common-env` is an extension field used to store reusable configuration and does not create a container. Anchors reduce duplication across services, but also cause a change in one place to affect multiple places; review the expanded values using `docker compose config`.
 
-**Đặc biệt:** `*common-env` viết không nháy là **alias YAML**, còn `"*common-env"` là một chuỗi text. Khi dùng anchor với merge map (`<<: *name`), hãy phân biệt rõ việc merge mapping với việc ghi đè một key; không tự cho rằng các danh sách bên trong sẽ được nối phần tử.
+**Specifically:** unquoted `*common-env` is a **YAML alias**, whereas `"*common-env"` is a literal text string. When using anchors with merge maps (`<<: *name`), clearly distinguish merging a mapping from overriding a key; do not assume nested lists will be concatenated.
 
-## 6. Dấu `$`, biến môi trường và thời điểm nội suy
+## 6. `$`, Environment Variables, and When Interpolation Happens
 
-Compose hỗ trợ các biểu thức lấy giá trị biến trước khi tạo container:
+Compose supports expressions that resolve variable values before creating containers:
 
-| Biểu thức trong `compose.yaml` | Ý nghĩa |
+| Expression in `compose.yaml` | Meaning |
 |---|---|
-| `${HTTP_PORT}` | Dùng giá trị biến `HTTP_PORT`; nếu không được đặt, Compose thường cảnh báo và thay bằng chuỗi rỗng |
-| `${HTTP_PORT:-18080}` | Dùng `18080` nếu biến **chưa đặt hoặc rỗng** |
-| `${HTTP_PORT-18080}` | Dùng `18080` nếu biến **chưa đặt**; biến đặt nhưng rỗng sẽ giữ rỗng |
-| `${DB_PASSWORD:?Cần DB_PASSWORD}` | Báo lỗi nếu biến chưa đặt hoặc rỗng; hữu ích để phát hiện thiếu cấu hình trước khi chạy |
-| `$$` | Giữ lại ký tự `$` literal, để không bị Compose nội suy ở giai đoạn này |
+| `${HTTP_PORT}` | Uses `HTTP_PORT`; if unset, Compose typically warns and substitutes an empty string |
+| `${HTTP_PORT:-18080}` | Uses `18080` if the variable is **unset or empty** |
+| `${HTTP_PORT-18080}` | Uses `18080` if the variable is **unset**; if set to empty, it stays empty |
+| `${DB_PASSWORD:?Need DB_PASSWORD}` | Fails with an error if the variable is unset or empty; helpful for catching missing config before running |
+| `$$` | Preserves a literal `$` character so Compose does not interpolate it at this stage |
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -396,7 +396,7 @@ services:
       APP_MODE: "${APP_MODE:-development}"
 ```
 
-Nếu `HTTP_PORT` không được cung cấp, Compose sử dụng port host `18080`. Có thể đặt biến cho lệnh chạy (Bash):
+If `HTTP_PORT` is not provided, Compose uses host port `18080`. You can set the variable for a command run (Bash):
 
 ```bash
 HTTP_PORT=18081 docker compose config
@@ -409,11 +409,11 @@ $env:HTTP_PORT = "18081"
 docker compose config
 ```
 
-Biến được đọc khi Compose **phân giải tệp cấu hình**; quá trình này không tương đương việc biến tự xuất hiện trong container. Với ví dụ trên, `APP_MODE` được khai báo trong `environment` nên container nhận được giá trị đã phân giải.
+Variables are read when Compose **resolves the configuration file**; this process is not equivalent to automatically exposing variables inside containers. In the example above, `APP_MODE` is declared inside `environment`, so the container receives the resolved value.
 
-### 6.1. Biến Compose và biến shell trong container là hai giai đoạn khác nhau
+### 6.1. Compose Variables and Container Shell Variables Are Two Separate Stages
 
-Muốn shell **trong container** đọc `$TARGET` khi chạy, dùng `$$TARGET` trong file Compose:
+To let the shell **inside the container** read `$TARGET` at runtime, write `$$TARGET` in the Compose file:
 
 ```yaml
 services:
@@ -427,30 +427,30 @@ services:
       - 'echo "Target: $$TARGET"'
 ```
 
-Luồng giá trị:
+Value flow:
 
 ```text
-YAML scalar:       echo "Target: $$TARGET"
-Compose xử lý:    echo "Target: $TARGET"
-sh trong container: mở rộng $TARGET thành "container"
-Kết quả:          Target: container
+YAML scalar:          echo "Target: $$TARGET"
+Compose processes:    echo "Target: $TARGET"
+sh inside container:  expands $TARGET to "container"
+Output:               Target: container
 ```
 
-Đừng coi nháy đơn **trong YAML** như cách bảo vệ `$` chắc chắn trước Compose. Nếu mục tiêu là giữ ký tự `$` cho container xử lý sau này, hãy dùng cú pháp escape `$$` của Compose. Nháy đơn/nháy kép còn có quy tắc riêng trong **tệp `.env`**, nhưng `.env` và `compose.yaml` là hai định dạng/ngữ cảnh cần phân biệt.
+Do not treat single quotes **in YAML** as a reliable way to shield `$` from Compose. When your goal is to preserve `$` for the container to process later, use Compose's `$$` escape syntax. Single/double quotes also have their own rules inside **`.env` files**, and `.env` and `compose.yaml` are two distinct formats/contexts to keep separate.
 
-### 6.2. Không nhầm `.env`, `env_file` và `environment`
+### 6.2. Do Not Confuse `.env`, `env_file`, and `environment`
 
-- Tệp `.env` bên cạnh project có thể cung cấp **giá trị cho việc nội suy** khi Compose đọc `compose.yaml` (tùy cách chạy và tùy chọn `--env-file`).
-- `env_file:` trong service cung cấp biến môi trường **cho container** từ một tệp được chỉ định.
-- `environment:` khai báo trực tiếp các biến môi trường của service; các giá trị có thể dùng interpolation trước khi container được tạo.
+- An `.env` file next to the project can supply **values for interpolation** when Compose reads `compose.yaml` (depending on invocation and `--env-file`).
+- `env_file:` inside a service supplies environment variables **to the container** from a specified file.
+- `environment:` directly declares a service's environment variables; its values can use interpolation before the container is created.
 
-Biến do shell, `.env` và `--env-file` cung cấp có thứ tự ưu tiên nhất định, phụ thuộc cách chạy Compose. Khi kết quả khác mong đợi, kiểm tra môi trường thực tế mà CLI đang sử dụng và [quy tắc interpolation trong tài liệu Compose](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/).
+Variables provided by the shell, `.env`, and `--env-file` follow specific precedence rules depending on how Compose is invoked. When output differs from expectations, inspect the actual environment the CLI uses and the [interpolation rules in the Compose documentation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/).
 
-Không commit token/mật khẩu thật trong `compose.yaml` hay `.env` công khai. Compose secrets dùng để cung cấp dữ liệu nhạy cảm cho container lúc chạy; credentials để kéo image từ registry thuộc cơ chế xác thực registry khác.
+Do not commit real tokens/passwords in `compose.yaml` or public `.env` files. Compose secrets are for delivering sensitive data to containers at runtime; credentials for pulling images from registries belong to a separate registry authentication mechanism.
 
-### 6.3. Interpolation chủ yếu áp dụng cho value, không tự đổi tên key
+### 6.3. Interpolation Mainly Applies to Values, Not Dynamic Key Names
 
-Trong mapping sau, `${LABEL_KEY}` là **key**, nên không nên trông chờ interpolation giống value:
+In the following mapping, `${LABEL_KEY}` is a **key**, so do not expect interpolation to behave the same as for values:
 
 ```yaml
 services:
@@ -460,7 +460,7 @@ services:
       ${LABEL_KEY}: "web"
 ```
 
-Khi cần nội suy phần tên label, dùng cú pháp list `key=value`:
+When you need to interpolate the label name, use the `key=value` list syntax:
 
 ```yaml
 services:
@@ -470,11 +470,11 @@ services:
       - "${LABEL_KEY:-org.example.role}=web"
 ```
 
-Điều này cũng liên quan dạng list của `environment` (`- KEY=value`). Khi biến là **tên khóa**, cần xem Docker Compose hỗ trợ interpolation ở dạng nào, thay vì chỉ thêm dấu nháy.
+This also relates to the list form of `environment` (`- KEY=value`). When a variable represents a **key name**, check which forms Docker Compose supports for interpolation rather than merely adding quotes.
 
-## 7. Một tệp Compose hoàn chỉnh để thực hành
+## 7. A Complete Compose File for Hands-On Practice
 
-Tạo một thư mục bài tập riêng, sau đó lưu nội dung sau vào tệp `compose.yaml`. Đây là stack một service Nginx để quan sát cấu trúc YAML, port, biến môi trường, network, volume và healthcheck; môi trường thực tế nhiều service cũng tuân thủ những quy tắc thụt dòng này.
+Create a separate practice directory and save the following content into `compose.yaml`. This is a single-service Nginx stack for observing YAML structure, ports, environment variables, networks, volumes, and healthchecks; real-world multi-service setups follow the exact same indentation rules.
 
 ```yaml
 name: yaml-structure-lab
@@ -509,17 +509,17 @@ volumes:
   nginx_cache: {}
 ```
 
-**Vì sao ví dụ này dùng nhiều dạng viết?**
+**Why does this example mix multiple forms?**
 
-- `name`, `services`, `networks` và `volumes` đều ở cấp root.
-- `ports` là list; chuỗi `IP:host:container` được nháy kép và có nội suy mặc định cho host port.
-- Các giá trị `APP_MODE`, `FEATURE_ENABLED`, `BANNER` ở dạng string. Dấu `: `, `#` trong `BANNER` không làm nó trở thành mapping/comment.
-- `volumes` trong service dùng **long syntax** (map lồng trong list), còn `volumes` ở root khai báo named volume.
-- `healthcheck.test` là list: phần tử đầu `CMD-SHELL` yêu cầu chạy lệnh qua shell; chuỗi test dùng nháy đơn YAML để giữ literal và không có biểu thức `$VAR` cần nội suy.
+- `name`, `services`, `networks`, and `volumes` are all at the root level.
+- `ports` is a list; the `IP:host:container` string is double-quoted and includes default interpolation for the host port.
+- `APP_MODE`, `FEATURE_ENABLED`, and `BANNER` values are strings. `: ` and `#` inside `BANNER` do not turn it into a mapping or comment.
+- `volumes` inside the service uses **long syntax** (mappings nested inside a list), while `volumes` at the root declares the named volume.
+- `healthcheck.test` is a list: the first element `CMD-SHELL` runs the command through a shell; the test string uses YAML single quotes to keep it literal and contains no `$VAR` expressions needing interpolation.
 
-### 7.1. Kiểm tra cấu trúc trước khi khởi chạy
+### 7.1. Validate Structure Before Starting
 
-Trong thư mục chứa file:
+In the directory containing the file:
 
 ```bash
 docker compose config --quiet
@@ -527,17 +527,17 @@ docker compose config
 docker compose config --services
 ```
 
-| Lệnh | Giá trị kiểm tra |
+| Command | What it verifies |
 |---|---|
-| `docker compose config --quiet` | Kiểm tra/chuẩn hóa cấu hình mà không in toàn bộ model nếu thành công; hữu ích để phát hiện lỗi YAML và lỗi schema Compose |
-| `docker compose config` | Xem mô hình đã parse, nội suy và chuẩn hóa; đối chiếu mức thụt dòng, port, environment, network, volume |
-| `docker compose config --services` | Liệt kê tên service Compose đã nhận dạng; ví dụ này chỉ có `web` |
+| `docker compose config --quiet` | Validates/normalizes configuration without printing the entire model on success; helpful for catching YAML and Compose schema errors |
+| `docker compose config` | Shows the parsed, interpolated, and normalized model; inspect indentation levels, ports, environment, networks, and volumes |
+| `docker compose config --services` | Lists the service names recognized by Compose; this example has only `web` |
 
-Không đưa toàn bộ output `docker compose config` lên ticket công khai nếu file có biến môi trường chứa secret; output có thể hiển thị giá trị sau nội suy.
+Do not post the full `docker compose config` output onto public tickets if the file contains environment variables holding secrets; the output can reveal values after interpolation.
 
-Nếu muốn kiểm tra giá trị biến đầu vào được nội suy, chạy `docker compose config --environment` trên cấu hình **không có secret**, hoặc kiểm tra trực tiếp môi trường của shell. Trong dự án thật, ưu tiên kiểm tra tên biến, nguồn và quyền truy cập trước khi in giá trị nhạy cảm.
+If you want to inspect the input variables used for interpolation, run `docker compose config --environment` on a **secret-free** configuration, or inspect your shell environment directly. In real projects, check variable names, sources, and access permissions before printing sensitive values.
 
-### 7.2. Chạy thử và quan sát kết quả
+### 7.2. Test Run and Observe Results
 
 ```bash
 docker compose up -d
@@ -545,38 +545,38 @@ docker compose ps
 docker compose port web 80
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 curl -I http://127.0.0.1:18088
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 curl.exe -I http://127.0.0.1:18088
 ```
 
-Nếu bạn có `HTTP_PORT` được đặt từ môi trường, thay `18088` bằng cổng thực tế hiển thị trong `docker compose port web 80`. `curl` kỳ vọng có HTTP response từ Nginx. Xem trạng thái và thông tin healthcheck:
+If you set `HTTP_PORT` in your environment, replace `18088` with the actual port shown by `docker compose port web 80`. `curl` is expected to receive an HTTP response from Nginx. Check status and healthcheck details:
 
 ```bash
 docker compose ps
 docker compose logs --tail=50 web
 ```
 
-Sau bài tập:
+After the exercise:
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng và xóa container/network do project tạo, **không xóa named volume theo mặc định**. `nginx_cache` chỉ là volume minh họa; với project có database, hãy đặc biệt cẩn trọng trước các lệnh có `--volumes`.
+This command stops and removes containers and networks created by the project, **preserving named volumes by default**. `nginx_cache` is only an illustrative volume; for projects with databases, be especially careful before running commands with `--volumes`.
 
-## 8. Chẩn đoán ba loại lỗi dễ nhầm
+## 8. Diagnosing Three Easily Confused Error Types
 
-### Loại 1: lỗi cú pháp YAML
+### Type 1: YAML Syntax Errors
 
-Ví dụ dấu nháy mở mà không đóng:
+For example, an opening quote without a closing quote:
 
 ```yaml
 services:
@@ -584,11 +584,11 @@ services:
     image: "nginx:alpine
 ```
 
-Parser không thể tạo cây dữ liệu. Lỗi thường nêu dòng/cột gần vị trí sai, nhưng nguyên nhân có thể ở dòng trước đó (ví dụ thiếu dấu nháy). Kiểm tra dấu nháy, khoảng trắng, ngoặc và đầu block.
+The parser cannot build a data tree. Errors usually report a line/column near the mistake, though the root cause may be on an earlier line (such as a missing quote). Check quotes, whitespace, brackets, and block openings.
 
-### Loại 2: YAML hợp lệ nhưng sai schema Compose
+### Type 2: Valid YAML That Violates the Compose Schema
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -597,7 +597,7 @@ services:
     ports: "18080:80"
 ```
 
-YAML có thể đọc giá trị `ports` thành scalar string, nhưng Compose yêu cầu danh sách. Sửa thành:
+YAML can parse the `ports` value as a string scalar, but Compose expects a list. Fix to:
 
 ```yaml
 services:
@@ -607,11 +607,11 @@ services:
       - "18080:80"
 ```
 
-Tương tự, viết nhầm `service:` thay cho `services:` vẫn có thể là YAML hợp lệ nhưng không khai báo stack theo schema Compose.
+Similarly, mistyping `service:` instead of `services:` can still be valid YAML yet fail to declare a stack matching the Compose schema.
 
-### Loại 3: Compose hợp lệ nhưng hành vi runtime sai
+### Type 3: Valid Compose That Misbehaves at Runtime
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -622,37 +622,37 @@ services:
     command: ["sh", "-c", "echo starting"]
 ```
 
-`localhost` **trong container** chỉ container đó. Nếu cơ sở dữ liệu chạy ở service `database` trên cùng network Compose, ứng dụng cần kết nối `database` tại **container port**, không dùng `localhost` hay host port chỉ dành cho máy ngoài container. Cấu hình YAML và schema đều có thể hợp lệ, nhưng tham số vận hành sai.
+`localhost` **inside a container** refers only to that container. If the database runs in service `database` on the same Compose network, the application must connect to `database` at its **container port**, not `localhost` or a host port meant only for clients outside containers. Both YAML syntax and schema can be valid while operational parameters are wrong.
 
-### Bảng tra nhanh
+### Quick Lookup Table
 
-| Triệu chứng | Tầng nghi ngờ | Việc làm tiếp theo |
+| Symptom | Suspected layer | Next step |
 |---|---|---|
-| `yaml: line N: did not find expected key`, `found character that cannot start any token` | YAML | Kiểm tra indent, tab, `:`, `#`, quote; xem dòng trước lỗi |
-| `services.web.ports must be a list` hoặc validation tương tự | Compose schema | Kiểm tra kiểu mapping/list và vị trí trường |
-| `The "VAR" variable is not set`, port trở thành chuỗi rỗng | Compose interpolation | Xem `${VAR}`, nguồn `.env`/shell, đặt mặc định hoặc yêu cầu biến |
-| `port is already allocated` | Runtime/host | Cổng host trùng, kiểm tra `docker ps` và port lắng nghe |
-| Container chạy nhưng app đọc giá trị biến sai | Runtime/application | Kiểm tra string sau nội suy, env của container và cách shell thực thi command |
-| `network not found` hoặc `undefined volume` | Compose model | Kiểm tra tên khai báo ở cấp root, danh sách reference trong service |
+| `yaml: line N: did not find expected key`, `found character that cannot start any token` | YAML | Check indentation, tabs, `:`, `#`, quotes; inspect the line before the reported error |
+| `services.web.ports must be a list` or similar validation message | Compose schema | Check mapping/list types and field placement |
+| `The "VAR" variable is not set`, port becomes empty string | Compose interpolation | Inspect `${VAR}`, `.env`/shell sources, set defaults or required-var checks |
+| `port is already allocated` | Runtime/host | Host port conflict; inspect `docker ps` and listening ports |
+| Container runs but app reads wrong variable value | Runtime/application | Inspect post-interpolation strings, container env, and how shell executes `command` |
+| `network not found` or `undefined volume` | Compose model | Check root-level declarations and service reference lists |
 
-## 9. Quy trình review khi sửa `compose.yaml`
+## 9. Review Checklist When Editing `compose.yaml`
 
-1. **Xem mức thụt dòng:** Các trường cùng cấp phải thẳng hàng; `services`, `networks`, `volumes` cấp root; các thuộc tính thuộc service phải nằm dưới tên service.
-2. **Xem kiểu dữ liệu:** Trường cần list phải là list; trường cần mapping phải là mapping. Nháy các **chuỗi** có `: `, `#`, dấu đầu dễ bị hiểu sai và giá trị giống boolean/số nhưng cần giữ nguyên.
-3. **Xem ý nghĩa ký tự đặc biệt:** `${VAR}` được Compose nội suy; `$$` dành cho giá trị `$` literal; `'...'` và `"..."` xử lý backslash khác nhau; `&`/`*` là anchor/alias.
-4. **Xem giá trị thực sau nội suy:** `docker compose config --quiet`, `docker compose config`; tránh làm lộ secret.
-5. **Chạy thử có kiểm soát:** `docker compose up -d`, `docker compose ps`, `docker compose logs`, healthcheck và kết nối giữa service, rồi cleanup đúng tài nguyên.
+1. **Check indentation:** fields at the same level must align; `services`, `networks`, `volumes` at root; service properties under the service name.
+2. **Check data types:** fields expecting lists must be lists; fields expecting mappings must be mappings. Quote **strings** containing `: `, `#`, easily misparsed leading symbols, and boolean/numeric-looking values meant to stay literal.
+3. **Check special character meanings:** `${VAR}` is interpolated by Compose; `$$` produces a literal `$`; `'...'` and `"..."` handle backslashes differently; `&`/`*` are anchors/aliases.
+4. **Check effective values after interpolation:** `docker compose config --quiet`, `docker compose config`; avoid exposing secrets.
+5. **Run controlled tests:** `docker compose up -d`, `docker compose ps`, `docker compose logs`, healthchecks, and inter-service connectivity, then clean up resources properly.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Tại sao đặt `ports` ngang hàng với `web` dưới `services` lại làm ý nghĩa file thay đổi?
-2. Trong `environment`, khi nào nên viết `DEBUG: "false"` thay vì `DEBUG: false`?
-3. `NOTE: release #2` có thể đưa vào container giá trị gì nếu không đặt trong nháy? Vì sao?
-4. Khác biệt giữa `'C:\new'` và `"C:\new"` theo quy tắc YAML là gì?
-5. Tại sao muốn shell trong container xử lý `$HOME` lại thường viết `$$HOME` trong `compose.yaml`?
-6. Một file vượt qua `docker compose config` đã chắc chắn truy cập được database và hoạt động đúng hay chưa?
+1. Why does placing `ports` at the same level as `web` under `services` change the meaning of the file?
+2. Inside `environment`, when should you write `DEBUG: "false"` instead of `DEBUG: false`?
+3. What value might `NOTE: release #2` pass into a container if unquoted? Why?
+4. What is the difference between `'C:\new'` and `"C:\new"` under YAML rules?
+5. Why do we usually write `$$HOME` in `compose.yaml` when we want the shell inside the container to expand `$HOME`?
+6. If a file passes `docker compose config`, is it guaranteed to reach the database and function properly?
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Compose — Compose file reference](https://docs.docker.com/reference/compose-file/)
 - [Compose file — Services](https://docs.docker.com/reference/compose-file/services/)
@@ -663,4 +663,4 @@ services:
 - [Docker Compose CLI — config](https://docs.docker.com/reference/cli/docker/compose/config/)
 - [YAML Specification](https://yaml.org/spec/)
 
-**Điểm cần nhớ:** Khoảng trắng định hình **cây YAML**; dấu nháy kiểm soát **kiểu và nội dung scalar**; ký tự đặc biệt có thể được **YAML, Compose hoặc shell** xử lý ở các thời điểm khác nhau. Luôn quan sát mô hình sau `docker compose config` trước khi đánh giá lỗi container ở runtime.
+**Key points to remember:** Whitespace shapes the **YAML tree**; quotes control **scalar type and content**; special characters may be processed by **YAML, Compose, or the shell** at different stages. Always inspect the model produced by `docker compose config` before diagnosing container errors at runtime.

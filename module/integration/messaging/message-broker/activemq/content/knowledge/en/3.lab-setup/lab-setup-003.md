@@ -1,66 +1,66 @@
-# Tạo broker instance ActiveMQ Artemis và xác định broker.xml, bootstrap.xml, management.xml
+# Creating an ActiveMQ Artemis Broker Instance and Identifying broker.xml, bootstrap.xml, and management.xml
 
-> **Chương:** Môi trường thực hành  
-> **Công nghệ:** Apache ActiveMQ Artemis (thuộc module `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ`)  
-> **Phạm vi:** Tạo một broker độc lập để thực hành queue/topic, routing và Java/JMS; biết chính xác nơi cấu hình broker, cơ chế khởi động và quyền quản trị.
+> **Chapter:** Lab Setup  
+> **Technology:** Apache ActiveMQ Artemis (part of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ`)  
+> **Scope:** Create a standalone broker to practice queues/topics, routing, and Java/JMS; know exactly where the broker is configured, how startup works, and how management permissions are set.
 
-## 1. Mục tiêu của bài thực hành
+## 1. Lab Objectives
 
-Sau bài này, bạn có thể:
+After this guide, you will be able to:
 
-1. Phân biệt thư mục cài đặt Artemis (`ARTEMIS_HOME`) với **broker instance** (`ARTEMIS_INSTANCE`), đồng thời tạo và chạy một instance trên Linux/macOS hoặc Windows.
-2. Xác định đúng ba tệp `etc/broker.xml`, `etc/bootstrap.xml` và `etc/management.xml` trong instance mới.
-3. Giải thích **tệp nào điều khiển acceptor, address, queue, routing, persistence; tệp nào khởi tạo broker và web console; tệp nào phân quyền thao tác quản trị/JMX**.
-4. Cấu hình một queue thử nghiệm và kết nối từ Java bằng JMS, có xác thực, gửi message bền vững và nhận message trong JMS transaction.
-5. Chẩn đoán các sự cố cổng mạng, cú pháp XML, xác thực, giao thức và quyền truy cập ở mức phòng lab.
+1. Distinguish the Artemis installation directory (`ARTEMIS_HOME`) from a **broker instance** (`ARTEMIS_INSTANCE`), and create and run an instance on Linux/macOS or Windows.
+2. Locate the three files `etc/broker.xml`, `etc/bootstrap.xml`, and `etc/management.xml` in the new instance.
+3. Explain **which file controls acceptors, addresses, queues, routing, and persistence; which file initializes the broker and web console; and which file authorizes management/JMX operations**.
+4. Configure a test queue and connect from Java using JMS with authentication, send a persistent message, and receive a message within a JMS transaction.
+5. Diagnose port, XML syntax, authentication, protocol, and access-permission issues at the lab level.
 
-**Điểm cần nhớ:** Trong Artemis, bản phân phối phần mềm và broker đang chạy là hai thứ khác nhau. Lệnh `artemis create` sinh ra **một instance với cấu hình, dữ liệu và script chạy riêng**. Khi sửa cấu hình thực hành, hãy sửa trong `ARTEMIS_INSTANCE/etc`, không sửa bản phân phối Artemis.
+**Key point to remember:** In Artemis, the software distribution and the running broker are two different things. The `artemis create` command generates **an instance with its own configuration, data, and startup scripts**. When editing lab configuration, edit inside `ARTEMIS_INSTANCE/etc`, not inside the Artemis distribution directory.
 
-## 2. ARTEMIS_HOME và ARTEMIS_INSTANCE
+## 2. ARTEMIS_HOME and ARTEMIS_INSTANCE
 
-ActiveMQ Artemis cung cấp broker cho giao tiếp bất đồng bộ. Ứng dụng có thể gửi command đến queue để một worker xử lý, hoặc phát event qua topic để nhiều subscription nhận. Artemis định tuyến message vào **address** và các **queue** theo routing type **anycast** hoặc **multicast**; các API JMS che bớt một phần mô hình nội bộ này.
+ActiveMQ Artemis provides a broker for asynchronous communication. Applications can send commands to a queue for one worker to process, or broadcast events through a topic for multiple subscriptions to receive. Artemis routes messages to **addresses** and **queues** using **anycast** or **multicast** routing types; JMS APIs partially abstract this internal model.
 
-Hai vị trí thường bị nhầm lẫn:
+Two locations are frequently confused:
 
-| Khái niệm | Chứa gì? | Vai trò |
+| Concept | What does it contain? | Role |
 |---|---|---|
-| **`ARTEMIS_HOME`** | Bản Artemis đã tải/giải nén, thư viện, công cụ `bin/artemis` hoặc `bin/artemis.cmd` | Dùng để tạo instance; có thể giữ nguyên khi tạo nhiều instance. |
-| **`ARTEMIS_INSTANCE`** | Script chạy instance, `etc/`, dữ liệu, log, tệp runtime | Nơi broker thực sự dùng cấu hình và lưu dữ liệu. |
-| **Broker process** | JVM chạy Artemis với đường dẫn trỏ tới instance | Mở các cổng client, quản trị và xử lý message. |
+| **`ARTEMIS_HOME`** | Downloaded/extracted Artemis distribution, libraries, `bin/artemis` or `bin/artemis.cmd` tool | Used to create instances; can remain unchanged when creating multiple instances. |
+| **`ARTEMIS_INSTANCE`** | Instance run scripts, `etc/`, data, logs, runtime files | Where the broker actually reads configuration and stores data. |
+| **Broker process** | JVM running Artemis with paths pointing to the instance | Opens client and management ports and processes messages. |
 
-Ví dụ cấu trúc sau khi tạo instance, với tên thư mục chỉ mang tính minh họa:
+Example directory structure after creating an instance, with illustrative directory names:
 
 ~~~text
 /opt/apache-artemis-<version>/                  <-- ARTEMIS_HOME
 └── bin/
-    └── artemis                                <-- Công cụ tạo broker
+    └── artemis                                <-- Broker creation tool
 
 /srv/artemis/lab01/                            <-- ARTEMIS_INSTANCE
 ├── bin/
-│   └── artemis                                <-- Script chạy broker này
+│   └── artemis                                <-- Script to run this broker
 ├── etc/
-│   ├── broker.xml                             <-- Broker Core / routing / lưu trữ
+│   ├── broker.xml                             <-- Core broker / routing / storage
 │   ├── bootstrap.xml                          <-- Bootstrap / web console
 │   ├── management.xml                         <-- JMX management / authorization
 │   ├── login.config                           <-- JAAS login domain
-│   ├── artemis-users.properties               <-- Người dùng (tùy cách cấu hình)
-│   └── artemis-roles.properties               <-- Nhóm quyền (tùy cách cấu hình)
-├── data/                                      <-- Journal/paging/bindings khi sử dụng
-├── log/                                       <-- Log của instance
-└── tmp/                                       <-- Tệp tạm, tùy bản phát hành
+│   ├── artemis-users.properties               <-- Users (depending on configuration)
+│   └── artemis-roles.properties               <-- Role groups (depending on configuration)
+├── data/                                      <-- Journal/paging/bindings when in use
+├── log/                                       <-- Instance logs
+└── tmp/                                       <-- Temporary files, release-dependent
 ~~~
 
-Cấu trúc thực tế có thể thêm các tệp `artemis.profile`, `artemis-utility.profile`, `logging.properties`, `jolokia-access.xml` hoặc thư mục khác theo phiên bản và lựa chọn tạo instance. Hãy lấy **tệp đã sinh trong instance thực tế** làm nguồn cấu hình, không giả định mọi bản Artemis có cấu trúc hoàn toàn giống nhau.
+The actual structure may include `artemis.profile`, `artemis-utility.profile`, `logging.properties`, `jolokia-access.xml`, or other directories depending on the release and instance creation options. Use the **files generated in your actual instance** as the configuration source; do not assume every Artemis version has an identical layout.
 
-### Ba tệp cấu hình cần nhận diện
+### Three Configuration Files to Identify
 
-| Tệp trong `ARTEMIS_INSTANCE/etc` | Trách nhiệm chính | Khi nào cần xem hoặc sửa? |
+| File in `ARTEMIS_INSTANCE/etc` | Primary responsibility | When to inspect or edit? |
 |---|---|---|
-| **`broker.xml`** | Cấu hình broker Core: tên broker, lưu trữ, acceptor/connector, address, queue, routing, `address-settings`, `security-settings`, các cơ chế vận hành khác | Muốn thay cổng client `61616`, khai báo queue/topic, DLQ, retry, quota hoặc quyền send/consume |
-| **`bootstrap.xml`** | Cấu hình khởi động: tham chiếu `broker.xml`, JAAS domain, web server/console và ứng dụng web | Muốn kiểm tra broker nạp tệp nào hoặc console được bind trên cổng/địa chỉ nào (thường `8161`) |
-| **`management.xml`** | Cấu hình management context và quyền truy cập quản trị, đặc biệt là thao tác JMX | Muốn giới hạn nhóm được xem hoặc thay đổi thuộc tính/quản lý broker qua giao diện quản trị tương ứng |
+| **`broker.xml`** | Core broker configuration: broker name, storage, acceptors/connectors, addresses, queues, routing, `address-settings`, `security-settings`, and other operational settings | When changing client port `61616`, declaring queues/topics, DLQs, retries, quotas, or send/consume permissions |
+| **`bootstrap.xml`** | Startup configuration: references `broker.xml`, JAAS domain, embedded web server/console, and web apps | When checking which file the broker loads or which port/address the console binds to (commonly `8161`) |
+| **`management.xml`** | Management context configuration and administrative access control, especially JMX operations | When restricting which roles can view or modify broker attributes/operations via the management interface |
 
-`broker.xml` và `management.xml` đều có thể chứa cấu hình bảo mật nhưng **không thay thế nhau**: `security-settings` trong `broker.xml` kiểm soát hành động messaging như gửi/nhận trên address; `role-access` trong `management.xml` kiểm soát các thao tác quản trị thuộc management context.
+Both `broker.xml` and `management.xml` can contain security settings, but they **do not replace each other**: `security-settings` in `broker.xml` controls messaging actions such as sending/receiving on addresses; `role-access` in `management.xml` controls administrative operations in the management context.
 
 ~~~mermaid
 flowchart TD
@@ -68,87 +68,87 @@ flowchart TD
     I --> B[bin/artemis run]
     B --> S[etc/bootstrap.xml]
     S --> X[etc/broker.xml]
-    S --> W[Web console: port 8161 thường dùng]
+    S --> W[Web console: port 8161 commonly used]
     I --> M[etc/management.xml]
-    X --> A[Client acceptor: port 61616 thường dùng]
+    X --> A[Client acceptor: port 61616 commonly used]
     X --> Q[Addresses / Queues / Routing]
     X --> D[(Journal / Paging / Persistence)]
     M --> J[JMX authorization]
 ~~~
 
-Các cổng trên là **giá trị thường gặp của instance mặc định**, không phải cam kết cho mọi bản dựng hoặc môi trường. Cấu hình đang chạy mới quyết định địa chỉ/cổng cuối cùng.
+The ports above are **common defaults for a newly created instance**, not a guarantee for every build or environment. The active configuration determines the final addresses and ports.
 
-## 3. Chuẩn bị môi trường
+## 3. Preparing the Environment
 
-Bài lab dùng:
+This lab uses:
 
-- Một JDK tương thích với **phiên bản Artemis đã chọn**; kiểm tra yêu cầu Java của bản phát hành đang dùng. Ví dụ thực hành dùng Java 17 cho mã mẫu.
-- Bản phân phối **Apache ActiveMQ Artemis** đã giải nén; trong thư mục `bin` có lệnh `artemis` (Linux/macOS) hoặc `artemis.cmd` (Windows).
-- Quyền tạo thư mục instance và mở cổng trên máy local.
-- Hai cổng local dự kiến: `127.0.0.1:61616` cho JMS/Core; `127.0.0.1:8161` cho web console. Nếu cổng đã bị chiếm, đổi cấu hình trước khi khởi động.
-- Maven hoặc IDE Java nếu thực hiện phần kiểm chứng JMS.
+- A JDK compatible with the **chosen Artemis version**; check the Java requirements of the release you are using. The hands-on code example uses Java 17.
+- An extracted **Apache ActiveMQ Artemis** distribution; its `bin` directory contains `artemis` (Linux/macOS) or `artemis.cmd` (Windows).
+- Permissions to create the instance directory and open local ports.
+- Two expected local ports: `127.0.0.1:61616` for JMS/Core; `127.0.0.1:8161` for the web console. If a port is already occupied, adjust the configuration before starting.
+- Maven or a Java IDE if running the JMS verification section.
 
-Có thể kiểm tra JDK bằng:
+You can check the JDK with:
 
 ~~~bash
 java -version
 ~~~
 
-Không nên đặt broker instance **bên trong thư mục giải nén Artemis**. Nhiều instance có thể dùng chung bản phân phối nhưng cần **cổng mạng và thư mục dữ liệu riêng**. Nếu cùng cài hai instance `lab01` và `lab02`, chỉ đổi tên thư mục là chưa đủ; hai broker không thể cùng bind `127.0.0.1:61616` và `127.0.0.1:8161` trên một máy.
+Do not place a broker instance **inside the extracted Artemis distribution directory**. Multiple instances can share one distribution, but they need **separate network ports and data directories**. If you install two instances `lab01` and `lab02`, renaming the directory alone is not enough; two brokers cannot both bind `127.0.0.1:61616` and `127.0.0.1:8161` on the same machine.
 
-## 4. Tạo broker instance từ Artemis CLI
+## 4. Creating a Broker Instance with the Artemis CLI
 
-### 4.1. Linux hoặc macOS
+### 4.1. Linux or macOS
 
-Giả sử đã giải nén Artemis vào `/opt/apache-artemis-<version>`, và muốn tạo instance tại `/srv/artemis/lab01`. Đường dẫn có thể đổi theo quyền truy cập của người dùng.
+Suppose Artemis was extracted to `/opt/apache-artemis-<version>` and you want to create an instance at `/srv/artemis/lab01`. Adjust paths according to your user permissions.
 
 ~~~bash
-# Điền thư mục phân phối Artemis thực tế:
+# Fill in the actual Artemis distribution directory:
 ARTEMIS_HOME="/opt/apache-artemis-<version>"
 
-# Chọn một thư mục instance chưa tồn tại:
+# Choose a non-existent instance directory:
 ARTEMIS_INSTANCE="/srv/artemis/lab01"
 
-# Tạo instance:
+# Create the instance:
 "$ARTEMIS_HOME/bin/artemis" create "$ARTEMIS_INSTANCE"
 ~~~
 
-Lệnh `create` có thể hỏi tương tác về **username, password, role và quyền anonymous**. Các câu hỏi và tùy chọn CLI cụ thể phụ thuộc phiên bản. Với lab có xác thực, tạo user riêng (ví dụ `labuser`), role mà bạn kiểm soát (ví dụ `lab-admin`), đặt mật khẩu đủ mạnh, và không bật anonymous chỉ để bỏ qua lỗi đăng nhập.
+The `create` command may prompt interactively for **username, password, role, and anonymous access**. Exact prompts and CLI options depend on the version. For an authenticated lab, create a dedicated user (e.g., `labuser`), a role you control (e.g., `lab-admin`), set a sufficiently strong password, and do not enable anonymous login just to bypass login errors.
 
-Để chạy broker ở foreground:
+To run the broker in the foreground:
 
 ~~~bash
 "$ARTEMIS_INSTANCE/bin/artemis" run
 ~~~
 
-Giữ cửa sổ terminal này mở để xem log khởi động và lỗi XML. Nhấn `Ctrl+C` khi cần dừng broker. Tùy nền tảng, có thể cài broker dưới dạng service; trong bài này dùng `run` để dễ thấy diễn biến.
+Keep this terminal open to watch startup logs and XML errors. Press `Ctrl+C` when you need to stop the broker. Depending on the platform, you can install the broker as a service; here we use `run` for visibility.
 
 ### 4.2. Windows PowerShell
 
 ~~~powershell
-# Điều chỉnh thành đường dẫn đã giải nén Artemis thực tế.
+# Adjust to the actual extracted Artemis path.
 $artemisHome = "C:\tools\apache-artemis-<version>"
 $instance = "C:\artemis-instances\lab01"
 
-# Tạo instance trong một thư mục mới.
+# Create the instance in a new directory.
 & "$artemisHome\bin\artemis.cmd" create $instance
 
-# Chạy instance ở foreground.
+# Run the instance in the foreground.
 & "$instance\bin\artemis.cmd" run
 ~~~
 
-PowerShell cần toán tử gọi lệnh `&` nếu đường dẫn chương trình nằm trong chuỗi. Không chạy script `create` lần thứ hai lên một instance có dữ liệu cần giữ, và không sao chép tùy tiện thư mục `data/` giữa hai broker đang hoạt động.
+PowerShell requires the call operator `&` when the executable path is inside a quoted string. Do not run `create` a second time on an instance containing data you want to keep, and do not arbitrarily copy the `data/` directory between two running brokers.
 
-### 4.3. Nhận biết lần tạo thành công
+### 4.3. Recognizing a Successful Creation
 
-Sau khi `create` kết thúc:
+After `create` finishes:
 
-1. Thư mục `ARTEMIS_INSTANCE` tồn tại.
-2. Có script chạy broker trong `bin/`.
-3. Có ít nhất ba tệp `etc/broker.xml`, `etc/bootstrap.xml`, `etc/management.xml` của instance.
-4. Khi chạy `bin/artemis run`, log không báo lỗi cú pháp cấu hình, lỗi chiếm cổng hoặc lỗi quyền ghi thư mục dữ liệu.
+1. The `ARTEMIS_INSTANCE` directory exists.
+2. Broker run scripts exist in `bin/`.
+3. At least the three instance files `etc/broker.xml`, `etc/bootstrap.xml`, and `etc/management.xml` exist.
+4. When running `bin/artemis run`, the logs report no configuration syntax errors, port conflicts, or data directory write-permission errors.
 
-Kiểm tra sự tồn tại tệp trên Linux/macOS:
+Check file existence on Linux/macOS:
 
 ~~~bash
 test -f "$ARTEMIS_INSTANCE/etc/broker.xml" && echo "broker.xml: OK"
@@ -156,7 +156,7 @@ test -f "$ARTEMIS_INSTANCE/etc/bootstrap.xml" && echo "bootstrap.xml: OK"
 test -f "$ARTEMIS_INSTANCE/etc/management.xml" && echo "management.xml: OK"
 ~~~
 
-Trên Windows PowerShell, trong terminal có biến `$instance`:
+On Windows PowerShell, in a terminal where `$instance` is set:
 
 ~~~powershell
 Test-Path -LiteralPath "$instance\etc\broker.xml"
@@ -164,21 +164,21 @@ Test-Path -LiteralPath "$instance\etc\bootstrap.xml"
 Test-Path -LiteralPath "$instance\etc\management.xml"
 ~~~
 
-Ba kết quả `True` xác nhận file tồn tại; **chưa** khẳng định nội dung XML hợp lệ hoặc broker thực sự đã đọc các tệp đó.
+Three `True` results confirm the files exist; they do **not** yet confirm that the XML content is valid or that the broker actually read those files.
 
-## 5. Đọc và cấu hình broker.xml
+## 5. Reading and Configuring `broker.xml`
 
-Mở `ARTEMIS_INSTANCE/etc/broker.xml`. Đây là nơi giải quyết ba câu hỏi căn bản:
+Open `ARTEMIS_INSTANCE/etc/broker.xml`. This is where three fundamental questions are answered:
 
-- **Broker nghe ở đâu?** Kiểm tra mục `<acceptors>`.
-- **Message đi về đâu?** Kiểm tra `<addresses>`, mỗi `<address>` và routing type bên trong.
-- **Broker xử lý lỗi/quá tải và giới hạn quyền ra sao?** Kiểm tra `<address-settings>` và `<security-settings>`.
+- **Where does the broker listen?** Check `<acceptors>`.
+- **Where do messages go?** Check `<addresses>`, each `<address>`, and the routing type inside.
+- **How does the broker handle errors/overload and enforce permissions?** Check `<address-settings>` and `<security-settings>`.
 
-Artemis hỗ trợ nhiều giao thức; không phải cứ cổng mở là client dùng giao thức nào cũng kết nối được. Nếu Java dùng **Artemis JMS client dựa trên Core protocol**, acceptor phải cho phép `CORE`.
+Artemis supports multiple protocols; an open port alone does not mean a client using any protocol can connect. If Java uses the **Artemis JMS client based on the Core protocol**, the acceptor must allow `CORE`.
 
-### 5.1. Acceptor phục vụ JMS local
+### 5.1. Acceptor for Local JMS
 
-Đoạn dưới minh họa **mục `<acceptors>` bên trong `<core>` có sẵn** trong `broker.xml`:
+The snippet below illustrates the **existing `<acceptors>` section inside `<core>`** in `broker.xml`:
 
 ~~~xml
 <acceptors>
@@ -188,20 +188,20 @@ Artemis hỗ trợ nhiều giao thức; không phải cứ cổng mở là clien
 </acceptors>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `127.0.0.1` chỉ nhận kết nối từ chính máy chạy broker; phù hợp với lab local.
-- `61616` là cổng message client thường dùng.
-- `CORE` dành cho Artemis Core client, bao gồm Artemis JMS client trong ví dụ Java phía dưới.
-- `AMQP` cho các client AMQP 1.0; việc có AMQP trong danh sách **không** đồng nghĩa mỗi client AMQP tự động hoạt động như JMS Core.
+- `127.0.0.1` accepts connections only from the machine running the broker; suitable for a local lab.
+- `61616` is the commonly used messaging client port.
+- `CORE` is for Artemis Core clients, including the Artemis JMS client in the Java example below.
+- `AMQP` is for AMQP 1.0 clients; listing AMQP **does not** mean every AMQP client automatically behaves like JMS Core.
 
-**Không dán thêm một `<acceptors>` thứ hai** nếu `broker.xml` đã có mục này. Hãy sửa acceptor hiện hữu hoặc thêm `<acceptor>` đúng vị trí, kiểm tra các cổng khác và tên cấu hình không xung đột. Không cần bật mọi giao thức trong môi trường local.
+**Do not paste a second `<acceptors>` block** if `broker.xml` already has one. Edit the existing acceptor or add `<acceptor>` in the right place, verifying other ports and names do not conflict. There is no need to enable every protocol in a local environment.
 
-### 5.2. Address, anycast queue và multicast topic
+### 5.2. Addresses, Anycast Queues, and Multicast Topics
 
-Trong Artemis, `anycast` chuyển message đến một queue phù hợp, thường dùng để chia việc; `multicast` chuyển message tới nhiều queue/subscription liên quan, thường dùng cho topic/event.
+In Artemis, `anycast` routes a message to one matching queue, commonly used for work distribution; `multicast` routes a message to multiple related queues/subscriptions, commonly used for topics/events.
 
-Đoạn sau là nội dung **bên trong `<addresses>` đang tồn tại**, không phải một `broker.xml` hoàn chỉnh:
+The following snippet belongs **inside the existing `<addresses>` element**, and is not a complete `broker.xml`:
 
 ~~~xml
 <address name="lab.orders">
@@ -215,20 +215,20 @@ Trong Artemis, `anycast` chuyển message đến một queue phù hợp, thườ
 </address>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Địa chỉ | Routing type | Hành vi mong đợi |
+| Address | Routing type | Expected behavior |
 |---|---|---|
-| `lab.orders` | `anycast` | Một queue chứa các job để nhiều consumer cạnh tranh nhận. |
-| `lab.events` | `multicast` | Một event được phân phối đến các subscription/queue phù hợp theo cấu hình. |
+| `lab.orders` | `anycast` | One queue holding jobs for competing consumers to receive. |
+| `lab.events` | `multicast` | Each event is distributed to matching subscriptions/queues per configuration. |
 
-Topic có thể phát event cho nhiều bên, nhưng điều kiện nhận lúc subscriber offline phụ thuộc loại subscription (durable hay non-durable). Chỉ tạo `<multicast/>` chưa tạo ra mọi durable subscription mà ứng dụng về sau sẽ dùng.
+A topic can broadcast events to multiple parties, but whether an offline subscriber receives messages depends on the subscription type (durable vs. non-durable). Simply declaring `<multicast/>` does not pre-create every durable subscription an application might later use.
 
-Một số instance bật `auto-create-addresses` hoặc `auto-create-queues`. Vì bài lab cần quan sát cấu hình rõ ràng, chúng ta **khai báo `lab.orders` tường minh** rồi kiểm chứng. Nếu broker đã có khai báo cùng tên, sửa đúng chỗ thay vì thêm trùng.
+Some instances enable `auto-create-addresses` or `auto-create-queues`. Because this lab needs clear visibility into configuration, we **explicitly declare `lab.orders`** and verify it. If the broker already has a declaration with the same name, edit it in place rather than adding a duplicate.
 
-### 5.3. Redelivery, DLQ và giới hạn dung lượng
+### 5.3. Redelivery, DLQ, and Size Limits
 
-Ví dụ chính sách cho các địa chỉ bắt đầu bằng `lab.`, được đặt **bên trong `<address-settings>` hiện hữu**:
+Example policy for addresses starting with `lab.`, placed **inside the existing `<address-settings>`**:
 
 ~~~xml
 <address-setting match="lab.#">
@@ -240,19 +240,19 @@ Ví dụ chính sách cho các địa chỉ bắt đầu bằng `lab.`, được
 </address-setting>
 ~~~
 
-Các thông số minh họa:
+Illustrated settings:
 
-- `lab.#` khớp nhóm address lab theo cú pháp wildcard Artemis.
-- `redelivery-delay` là 1.000 ms trước lần giao lại tương ứng với cấu hình.
-- `max-delivery-attempts` giới hạn số lần giao trước khi áp dụng xử lý dead-letter, tùy cơ chế quản lý message.
-- `dead-letter-address` yêu cầu một address `DLQ` hợp lệ; nhiều template Artemis tạo sẵn `DLQ` và `ExpiryQueue`, **hãy xác nhận trước khi sử dụng**, không thêm trùng.
-- `max-size-bytes` là một phần của cơ chế kiểm soát kích thước address; `PAGE` cho phép broker chuyển sang paging theo điều kiện cấu hình, **không** có nghĩa đĩa có dung lượng vô hạn.
+- `lab.#` matches the lab address group using Artemis wildcard syntax.
+- `redelivery-delay` is 1,000 ms before the corresponding redelivery attempt per configuration.
+- `max-delivery-attempts` limits delivery attempts before applying dead-letter handling, depending on the message management mechanism.
+- `dead-letter-address` requires a valid `DLQ` address; many Artemis templates pre-create `DLQ` and `ExpiryQueue`—**verify before using** rather than adding duplicates.
+- `max-size-bytes` is part of address size control; `PAGE` allows the broker to switch to paging under configured conditions, which **does not** mean disk capacity is unlimited.
 
-Vì `address-settings` có quy tắc match và mặc định, cần kiểm tra xem `lab.#` có bị cấu hình cụ thể hơn ghi đè hay không. Chỉ thêm khi muốn thực hành retry/DLQ; không cần thay toàn bộ chính sách mặc định của broker.
+Because `address-settings` has matching rules and defaults, check whether `lab.#` is overridden by a more specific rule. Add this only when practicing retry/DLQ; you do not need to replace all default broker policies.
 
-### 5.4. Quyền gửi và nhận message
+### 5.4. Send and Consume Permissions
 
-Nếu đã tạo role `lab-admin` ở bước `artemis create` và role đó thuộc user `labuser`, có thể giới hạn quyền trên address lab bằng đoạn **bên trong `<security-settings>` hiện hữu**:
+If you created the `lab-admin` role during `artemis create` and assigned it to `labuser`, you can restrict permissions on lab addresses with a block **inside the existing `<security-settings>`**:
 
 ~~~xml
 <security-setting match="lab.#">
@@ -261,15 +261,15 @@ Nếu đã tạo role `lab-admin` ở bước `artemis create` và role đó thu
 </security-setting>
 ~~~
 
-Ví dụ này minh họa riêng quyền gửi và nhận đối với address đã khai báo tường minh. Những nghiệp vụ tạo/xóa queue, tạo subscription, quản lý broker có quyền riêng; nếu đổi sang role `lab-producer`/`lab-consumer` thì phải khai báo role và gán user tương ứng. Đừng xóa các quy tắc mặc định khác nếu chưa hiểu tác động tới web console, DLQ hay các address hệ thống.
+This example specifically illustrates send and consume permissions for explicitly declared addresses. Operations like creating/deleting queues, creating subscriptions, and managing the broker have separate permissions; if switching to `lab-producer`/`lab-consumer` roles, you must declare those roles and assign them to the corresponding users. Do not delete other default rules unless you understand their impact on the web console, DLQ, or system addresses.
 
-**Lưu ý:** Ví dụ XML ở các tiểu mục trên là **mảnh cấu hình**, dùng để thay hoặc bổ sung nội dung vào đúng section của file hiện hữu. Không ghép nguyên các đoạn thành một file mới thiếu phần root, namespace, schema và các cấu hình quan trọng mà `artemis create` đã tạo ra.
+**Note:** The XML snippets in these subsections are **configuration fragments** intended to modify or supplement the appropriate section of the existing file. Do not stitch them together into a new file missing the root element, namespaces, schema, and essential configurations generated by `artemis create`.
 
-## 6. Đọc và cấu hình bootstrap.xml
+## 6. Reading and Configuring `bootstrap.xml`
 
-Mở `ARTEMIS_INSTANCE/etc/bootstrap.xml`. Tệp này trả lời: **khi khởi động, Artemis nạp cấu hình broker nào và web console lắng nghe ở đâu?**
+Open `ARTEMIS_INSTANCE/etc/bootstrap.xml`. This file answers: **At startup, which broker configuration does Artemis load, and where does the web console listen?**
 
-Một instance thông thường có các dòng/section mang ý nghĩa sau (đoạn minh họa, **giữ nguyên các khai báo ứng dụng web đã được sinh**):
+A typical instance has lines/sections with the following meanings (illustrative snippet—**keep the generated web app declarations intact**):
 
 ~~~xml
 <jaas-security domain="activemq"/>
@@ -277,24 +277,24 @@ Một instance thông thường có các dòng/section mang ý nghĩa sau (đo�
 <server configuration="file:${artemis.instance}/etc/broker.xml"/>
 
 <web bind="http://127.0.0.1:8161" path="web">
-    <!-- Giữ nguyên các phần tử <app .../> của bản phát hành hiện tại. -->
+    <!-- Keep the <app .../> elements from the current release intact. -->
 </web>
 ~~~
 
-Đoạn trên **không phải toàn bộ nội dung bootstrap.xml**. File thực tế có thẻ root, namespace và các phần tử phụ thuộc phiên bản. Một vài điều cần phân biệt:
+This snippet **is not the entire contents of `bootstrap.xml`**. The real file includes a root tag, namespaces, and version-dependent elements. Key distinctions:
 
-- `<server configuration="...">` trỏ tới **file broker Core** được nạp. Biểu thức `${artemis.instance}` được Artemis thay bằng đường dẫn instance tại runtime; không đổi thành đường dẫn của bản phân phối.
-- `<jaas-security domain="activemq"/>` liên quan miền xác thực JAAS. File `login.config` và kho người dùng/role tùy cấu hình sẽ tham gia quá trình đăng nhập; thay domain phải đồng bộ với cấu hình JAAS tương ứng.
-- `<web bind="...">` quyết định địa chỉ/cổng HTTP của web server tích hợp. `path="web"` không có nghĩa URL người dùng luôn kết thúc bằng `/web`: đường dẫn console còn phụ thuộc phần tử `<app>`.
-- Địa chỉ thường truy cập console ở cấu hình tiêu chuẩn là `http://127.0.0.1:8161/console`, có thể chuyển hướng tùy bản phát hành. Không mở `0.0.0.0:8161` ra mạng ngoài khi chưa cấu hình TLS, xác thực và kiểm soát truy cập.
+- `<server configuration="...">` points to the **Core broker file** to load. The `${artemis.instance}` expression is substituted by Artemis with the instance path at runtime; do not change it to the distribution path.
+- `<jaas-security domain="activemq"/>` refers to the JAAS authentication domain. `login.config` and the configured user/role store participate in login; changing the domain requires keeping it synchronized with the JAAS configuration.
+- `<web bind="...">` determines the HTTP address/port of the embedded web server. `path="web"` does not mean user URLs always end with `/web`: the console path also depends on `<app>` elements.
+- The standard console access URL in default configurations is typically `http://127.0.0.1:8161/console`, which may redirect depending on the release. Do not expose `0.0.0.0:8161` to external networks without configuring TLS, authentication, and access control.
 
-**Ví dụ phân biệt hai cổng:** muốn thay `tcp://127.0.0.1:61616` cho JMS, sửa acceptor trong `broker.xml`; muốn thay `http://127.0.0.1:8161` cho console, sửa `web bind` trong `bootstrap.xml`. Hai cổng phục vụ **hai loại kết nối khác nhau**.
+**Example distinguishing the two ports:** to change `tcp://127.0.0.1:61616` for JMS, edit the acceptor in `broker.xml`; to change `http://127.0.0.1:8161` for the console, edit `web bind` in `bootstrap.xml`. The two ports serve **two different connection types**.
 
-## 7. Đọc và cấu hình management.xml
+## 7. Reading and Configuring `management.xml`
 
-Mở `ARTEMIS_INSTANCE/etc/management.xml`. Artemis có các khả năng quản trị và giám sát qua JMX và giao diện quản trị tích hợp. Tệp này tập trung vào **quyền gọi phương thức quản trị**, không dùng để định nghĩa queue ứng dụng.
+Open `ARTEMIS_INSTANCE/etc/management.xml`. Artemis provides administration and monitoring capabilities via JMX and the built-in management UI. This file focuses on **authorization to invoke management methods**, not on defining application queues.
 
-Ví dụ phần quyền (đặt **trong cấu trúc `<authorisation>` hiện có**, giữ nguyên namespace, allowlist/connector nếu file sinh ra có những mục đó):
+Example permission rules (place **within the existing `<authorisation>` structure**, preserving namespaces and any allowlists/connectors generated in the file):
 
 ~~~xml
 <role-access>
@@ -308,68 +308,68 @@ Ví dụ phần quyền (đặt **trong cấu trúc `<authorisation>` hiện có
 </role-access>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `domain` xác định miền đối tượng quản trị cần áp dụng quy tắc.
-- `list*`, `get*` và `is*` thường là nhóm thao tác đọc; `set*` hoặc wildcard rộng hơn có thể gồm thao tác làm thay đổi trạng thái.
-- `roles` là role được cấp trong cơ chế xác thực. Role trong ví dụ phải tồn tại và được gán cho người dùng tương ứng.
-- Quy tắc có thể gồm nhiều `match`/`access` với độ cụ thể khác nhau; **không thay cả file bằng đoạn trên** và không tự giả định wildcard một mình thể hiện nguyên tắc ít quyền nhất.
+- `domain` identifies the management object domain to which the rules apply.
+- `list*`, `get*`, and `is*` are typically read operations; `set*` or broader wildcards can include state-changing operations.
+- `roles` are roles granted by the authentication mechanism. Roles in the example must exist and be assigned to the corresponding user.
+- Rules can include multiple `match`/`access` entries with varying specificity; **do not replace the whole file with the snippet above**, and do not assume wildcards alone satisfy least-privilege principles.
 
-Nếu cần một user chỉ xem trạng thái broker, tách role đọc khỏi role vận hành và xác minh **từng phương thức** mà console/JMX cần. Trong bản cấu hình thực tế, console có thể dùng Jolokia/Hawtio và các cơ chế bảo vệ thêm; việc sửa `management.xml` không thay cho xác thực JAAS, TLS hoặc hạn chế truy cập mạng.
+If you need a read-only user to view broker status, separate the read role from the operator role and verify **every method** needed by the console/JMX. In real configurations, the console may use Jolokia/Hawtio and additional safeguards; editing `management.xml` does not replace JAAS authentication, TLS, or network access restrictions.
 
-### Ba phạm vi bảo mật dễ nhầm
+### Three Easily Confused Security Scopes
 
-| Nhu cầu | Nơi xem trước |
+| Question | Where to look first |
 |---|---|
-| Một user được gửi đến `lab.orders` hay không? | `broker.xml`: `security-settings`, user/role của instance |
-| Giao diện console chạy ở cổng nào? | `bootstrap.xml`: `web bind` |
-| User được xem/đổi thuộc tính quản trị JMX nào? | `management.xml`: `authorisation / role-access` |
-| User đăng nhập được vào broker/console hay không? | `bootstrap.xml` (JAAS domain) cùng `login.config` và kho user/role tương ứng |
+| Can a user send to `lab.orders`? | `broker.xml`: `security-settings`, and the instance's user/role files |
+| Which port does the console run on? | `bootstrap.xml`: `web bind` |
+| Which JMX management attributes can a user view/modify? | `management.xml`: `authorisation / role-access` |
+| Can a user log in to the broker/console at all? | `bootstrap.xml` (JAAS domain) along with `login.config` and the corresponding user/role store |
 
-## 8. Kiểm chứng cấu hình sau khi khởi động
+## 8. Verifying Configuration After Startup
 
-Sau khi chỉnh cấu hình, nên **dừng broker và chạy lại trong phòng lab** để chắc chắn cả ba tệp đã được nạp. Một số thay đổi Core có thể được hot reload trong điều kiện nhất định, nhưng không nên mặc định mọi thay đổi trong `broker.xml`, `bootstrap.xml` hay `management.xml` đều áp dụng tức thời.
+After editing configuration, **stop and restart the broker in the lab** to be certain all three files have been loaded. Some Core changes may hot-reload under certain conditions, but do not assume every change in `broker.xml`, `bootstrap.xml`, or `management.xml` takes effect immediately.
 
-### 8.1. Kiểm tra log
+### 8.1. Checking Logs
 
-Từ terminal chạy `bin/artemis run`, quan sát:
+From the terminal running `bin/artemis run`, observe:
 
-1. Broker bắt đầu quá trình startup và không có exception phân tích XML.
-2. Acceptor cho client và web server bind đúng địa chỉ/cổng đã chọn; không có `Address already in use`.
-3. Thư mục `data/` và `log/` có quyền đọc/ghi phù hợp.
-4. Các queue/address khai báo hiện diện trong console hoặc công cụ quản trị.
+1. The broker starts up with no XML parsing exceptions.
+2. Both the client acceptor and the web server bind to the chosen addresses/ports; there is no `Address already in use`.
+3. `data/` and `log/` have appropriate read/write permissions.
+4. Declared queues/addresses appear in the console or management tools.
 
-Không dựa vào một chuỗi log cố định: thông điệp log, mức log và tên logger có thể thay đổi giữa các bản phát hành.
+Do not rely on a single fixed log string: log messages, log levels, and logger names can vary across releases.
 
-### 8.2. Kiểm tra mạng local
+### 8.2. Checking the Local Network
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Test-NetConnection -ComputerName 127.0.0.1 -Port 61616
 Test-NetConnection -ComputerName 127.0.0.1 -Port 8161
 ~~~
 
-Trên Linux/macOS, có thể kiểm tra cổng client bằng công cụ phù hợp với hệ điều hành (ví dụ `nc` nếu đã cài):
+On Linux/macOS, you can check the client port with an OS-appropriate tool (for example `nc` if installed):
 
 ~~~bash
 nc -vz 127.0.0.1 61616
 nc -vz 127.0.0.1 8161
 ~~~
 
-Hai cổng mở **chỉ chứng minh có tiến trình lắng nghe**, chưa chứng minh đăng nhập JMS thành công hay queue đã được tạo. Mở browser tới console (thường `http://127.0.0.1:8161/console`), đăng nhập bằng tài khoản tạo ở bước 4 và xem địa chỉ `lab.orders`.
+Two open ports **only prove a process is listening**; they do not prove JMS login succeeds or that queues have been created. Open a browser to the console (usually `http://127.0.0.1:8161/console`), log in with the account created in step 4, and inspect the `lab.orders` address.
 
-Nếu console không mở được nhưng JMS vẫn kết nối, kiểm tra `bootstrap.xml` và log web server. Nếu console mở được nhưng JMS báo từ chối kết nối, kiểm tra acceptor trong `broker.xml` thay vì sửa cổng console.
+If the console fails to open while JMS still connects, check `bootstrap.xml` and web server logs. If the console opens while JMS reports connection refused, check the acceptor in `broker.xml` instead of changing the console port.
 
-## 9. Java/JMS: gửi và nhận message để thử broker
+## 9. Java/JMS: Sending and Receiving a Message to Test the Broker
 
-Phần này xác thực đầu cuối rằng instance đã chạy, cổng client đúng, user có quyền gửi/nhận, queue anycast tồn tại và transaction có thể commit.
+This section verifies end-to-end that the instance is running, the client port is right, the user has send/receive permissions, the anycast queue exists, and transactions can commit.
 
-### 9.1. Chọn client đúng namespace
+### 9.1. Choosing the Client with the Right Namespace
 
-Artemis hỗ trợ các dòng client dùng JMS. Ví dụ dưới đây sử dụng **Jakarta JMS** với import `jakarta.jms.*` và artifact Maven `artemis-jakarta-client`.
+Artemis supports multiple JMS client lines. The example below uses **Jakarta JMS** with `jakarta.jms.*` imports and the Maven artifact `artemis-jakarta-client`.
 
-Thêm dependency vào dự án Java riêng của bạn; khai báo thuộc tính `artemis.version` trong mục `<properties>` của `pom.xml` bằng **một phiên bản client Artemis cụ thể, tương thích** với môi trường đang chạy:
+Add the dependency to your own Java project; declare the `artemis.version` property in `<properties>` of `pom.xml` with **a specific, compatible Artemis client version** matching the running environment:
 
 ~~~xml
 <dependency>
@@ -379,11 +379,11 @@ Thêm dependency vào dự án Java riêng của bạn; khai báo thuộc tính 
 </dependency>
 ~~~
 
-Đây là mẫu phụ thuộc vào thuộc tính Maven; phải định nghĩa `<artemis.version>` với giá trị thật trước khi build. Ví dụ các dự án cũ dùng namespace `javax.jms` có thể cần dòng artifact khác tương ứng. Không phối hợp nhầm `javax.jms` và `jakarta.jms` trong cùng đoạn mã hoặc cho rằng dependency của ActiveMQ Classic thay thế được client Artemis trong mọi cấu hình.
+This snippet depends on a Maven property; you must define `<artemis.version>` with a real value before building. Older projects using the `javax.jms` namespace may require a different artifact accordingly. Do not mix `javax.jms` and `jakarta.jms` in the same code, or assume an ActiveMQ Classic dependency can replace the Artemis client in every setup.
 
-### 9.2. Chương trình Java kiểm tra queue
+### 9.2. Java Program to Test the Queue
 
-Lưu lớp `ArtemisQueueLab` trong dự án thực hành riêng. Cấu hình `ARTEMIS_USER` và `ARTEMIS_PASSWORD` trong environment của tiến trình Java tương ứng với user được tạo ở bước 4; mã không chứa mật khẩu.
+Save the `ArtemisQueueLab` class in your own practice project. Configure `ARTEMIS_USER` and `ARTEMIS_PASSWORD` in the Java process environment to match the user created in step 4; the source code contains no password.
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -402,7 +402,7 @@ public final class ArtemisQueueLab {
     public static void main(String[] args) throws Exception {
         if (args.length != 1 ||
             (!"send".equals(args[0]) && !"receive".equals(args[0]))) {
-            System.err.println("Dùng: ArtemisQueueLab send|receive");
+            System.err.println("Usage: ArtemisQueueLab send|receive");
             return;
         }
 
@@ -427,32 +427,32 @@ public final class ArtemisQueueLab {
                     .send(queue, message);
 
                 context.commit();
-                System.out.println("Đã gửi và commit message: " +
+                System.out.println("Sent and committed message: " +
                     message.getJMSMessageID());
             } else {
                 Message received = context.createConsumer(queue)
                     .receive(3000);
 
                 if (received == null) {
-                    System.out.println("Không có message trong 3 giây.");
+                    System.out.println("No message within 3 seconds.");
                     return;
                 }
 
                 try {
                     if (!(received instanceof TextMessage)) {
                         throw new IllegalArgumentException(
-                            "Chỉ hỗ trợ TextMessage trong lab");
+                            "Only TextMessage is supported in lab");
                     }
                     TextMessage text = (TextMessage) received;
                     System.out.println(
-                        "Nhận eventId=" +
+                        "Received eventId=" +
                         text.getStringProperty("eventId") +
                         ", body=" + text.getText());
 
-                    // Trong ứng dụng thật: xử lý nghiệp vụ có idempotency.
+                    // In a real application: perform idempotent business processing.
                     context.commit();
                 } catch (Exception error) {
-                    context.rollback(); // Cho phép redelivery theo chính sách.
+                    context.rollback(); // Allow redelivery per policy.
                     throw error;
                 }
             }
@@ -462,65 +462,65 @@ public final class ArtemisQueueLab {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến môi trường " + name);
+            throw new IllegalStateException("Missing environment variable " + name);
         }
         return value;
     }
 }
 ~~~
 
-**Cách dùng:**
+**Usage:**
 
-1. Khởi động broker từ instance.
-2. Thiết lập `ARTEMIS_USER`/`ARTEMIS_PASSWORD` của lab trong cấu hình chạy ứng dụng; không đưa mật khẩu vào source control.
-3. Chạy `ArtemisQueueLab` với đối số `send`; phải thấy một message ID sau khi `context.commit()` thành công.
-4. Chạy lần nữa với đối số `receive`; phải thấy cùng payload và `eventId`.
-5. Kiểm tra queue depth giảm khi consumer commit, hoặc quan sát message còn lại nếu không có consumer nào nhận.
+1. Start the broker from the instance.
+2. Set the lab's `ARTEMIS_USER`/`ARTEMIS_PASSWORD` in your application's run configuration; do not commit passwords to source control.
+3. Run `ArtemisQueueLab` with argument `send`; you should see a message ID after `context.commit()` succeeds.
+4. Run again with argument `receive`; you should see the same payload and `eventId`.
+5. Check that queue depth decreases when the consumer commits, or observe the remaining message if no consumer has received it yet.
 
-**Vì sao dùng transaction?** Với `JMSContext.SESSION_TRANSACTED`, gửi message hoặc xác nhận nhận message thông qua `commit()`; khi xử lý thất bại, `rollback()` cho phép broker giao lại theo chính sách. Transaction JMS không tự phối hợp nguyên tử với transaction cơ sở dữ liệu bên ngoài. Consumer production cần khóa idempotency để tránh side effect trùng khi xử lý đã hoàn tất nhưng ACK/commit JMS chưa thành công.
+**Why use a transaction?** With `JMSContext.SESSION_TRANSACTED`, sending or confirming receipt happens via `commit()`; on failure, `rollback()` lets the broker redeliver according to policy. A JMS transaction does not automatically coordinate atomically with an external database transaction. Production consumers need an idempotency key to prevent duplicate side effects if processing finishes but the JMS ACK/commit fails.
 
-**Một chi tiết môi trường:** Ví dụ dùng `String.isBlank()` nên cần Java 11 trở lên; ở đây chọn Java 17 như điều kiện thực hành. Nếu user có thể login console nhưng Java không nhận được message, cần kiểm tra riêng quyền `send`/`consume` trên `lab.orders` và liệu queue đã tồn tại đúng tên.
+**One environment detail:** The example uses `String.isBlank()`, so it requires Java 11 or later; Java 17 is used here as the lab baseline. If a user can log into the console but Java cannot receive messages, separately check `send`/`consume` permissions on `lab.orders` and confirm the queue exists with the exact name.
 
-## 10. Gỡ lỗi theo triệu chứng
+## 10. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng kiểm tra trước |
+| Symptom | Cause to check | Where to check first |
 |---|---|---|
-| `artemis create` không tìm thấy chương trình | Chạy sai `ARTEMIS_HOME` hoặc chưa giải nén đầy đủ | Dùng đúng `bin/artemis`/`bin/artemis.cmd` của bản phân phối |
-| Broker không start sau khi sửa XML | XML sai cấu trúc, duplicate section, tham số không được phiên bản hỗ trợ | Xem log startup; hoàn tác phần vừa đổi trong **file instance** |
-| `Address already in use: 61616` | Broker khác hoặc tiến trình khác đang dùng cổng | Dừng tiến trình cũ hoặc đổi acceptor |
-| Console `8161` không mở | `web bind`, cổng bị chiếm, ứng dụng console không được nạp | Kiểm tra `bootstrap.xml` và log web |
-| JMS báo `Connection refused` | Sai URL/cổng; acceptor không mở hoặc chỉ bind địa chỉ khác | Kiểm tra `broker.xml`: `<acceptors>` |
-| JMS báo authentication/authorization | User/password không đúng, role không đủ `send`/`consume` | Kiểm tra user/role và `broker.xml`: `security-settings` |
-| Kết nối được nhưng queue không thấy message | Sai tên queue, thiếu anycast queue, consumer khác đã lấy | Kiểm tra `<addresses>` và số consumer |
-| Client không thỏa thuận được protocol | Acceptor không cho CORE hoặc client/dependency không tương thích | Kiểm tra `protocols=CORE,...` và namespace/version JMS |
-| Console đăng nhập được nhưng thao tác quản trị bị từ chối | Quyền phương thức quản trị hoặc policy ứng dụng web | Kiểm tra `management.xml` và role quản trị |
-| Message bị giao lại nhiều lần | Consumer rollback, kết nối mất hoặc xử lý lỗi | Kiểm tra code commit, redelivery policy, DLQ và tính idempotent |
+| `artemis create` executable not found | Wrong `ARTEMIS_HOME` or incomplete extraction | Use the exact `bin/artemis` or `bin/artemis.cmd` from the distribution |
+| Broker fails to start after editing XML | Malformed XML, duplicate section, unsupported parameter for the version | Check startup logs; revert the recent change in the **instance file** |
+| `Address already in use: 61616` | Another broker or process is using the port | Stop the old process or change the acceptor |
+| Console `8161` fails to open | `web bind`, occupied port, or console app not loaded | Check `bootstrap.xml` and web logs |
+| JMS reports `Connection refused` | Wrong URL/port; acceptor not open or bound to another address | Check `broker.xml`: `<acceptors>` |
+| JMS reports authentication/authorization failure | Incorrect user/password, role lacks `send`/`consume` | Check user/roles and `broker.xml`: `security-settings` |
+| Connects, but queue shows no messages | Wrong queue name, missing anycast queue, another consumer consumed it | Check `<addresses>` and consumer count |
+| Client fails protocol negotiation | Acceptor disallows CORE or incompatible client/dependency | Check `protocols=CORE,...` and JMS namespace/version |
+| Console login succeeds but management actions are denied | Management method permissions or web app policy | Check `management.xml` and management roles |
+| Message redelivered multiple times | Consumer rollback, dropped connection, or processing error | Check commit logic, redelivery policy, DLQ, and idempotency |
 
-Nên lưu một bản sao cấu hình instance trước mỗi thử nghiệm thay đổi phức tạp để có thể quay lại cấu hình lab đã chạy thành công. Không di chuyển data journal bằng tay trong khi broker hoạt động.
+Save a backup copy of the instance configuration before each complex experimental change so you can return to a working lab setup. Do not move journal data manually while the broker is running.
 
-## 11. Bảo mật và nguyên tắc vận hành
+## 11. Security and Operational Principles
 
-Tạo instance chỉ là bước đầu. Trong bài lab, các quyết định sau giúp tránh những giả định sai khi chuyển sang môi trường thật:
+Creating an instance is only the first step. In this lab, the following practices help prevent flawed assumptions when moving to real environments:
 
-- **Chặn truy cập ngoài ý muốn:** dùng `127.0.0.1` cho acceptor và web console local. Khi bắt buộc truy cập từ mạng khác, cần thiết kế TLS, firewall, phân quyền và nhật ký truy cập.
-- **Không dùng anonymous cho broker có dữ liệu thật:** cấp user theo nhiệm vụ, giới hạn quyền send/consume hoặc quản trị và quản lý secret tách khỏi source code.
-- **Không coi `management.xml` là tệp bảo mật duy nhất:** chính sách messaging ở `broker.xml`, JAAS ở `bootstrap.xml`/các tệp xác thực và phân quyền quản trị là các lớp khác nhau.
-- **Hiểu persistence:** Artemis có thể ghi journal/paging trong `data/`, nhưng an toàn dữ liệu còn phụ thuộc dung lượng, filesystem, thiết lập sync, backup và HA. Tăng consumer không làm tăng vô hạn năng lực downstream.
-- **Giám sát hàng đợi:** theo dõi queue depth, tuổi message, tốc độ enqueue/dequeue, redelivery, DLQ, số consumer, journal/paging và mức sử dụng đĩa.
-- **Tách cấu hình khỏi mã ứng dụng:** địa chỉ broker, user, secret, queue và giao thức nên đi qua cấu hình triển khai; không gắn cứng thông tin nhạy cảm vào repository.
-- **Đổi cấu hình có kiểm soát:** xác định cấu hình nạp từ instance nào, kiểm chứng trên một instance lab, sau đó mới áp dụng quy trình rollout của hệ thống.
+- **Block unintended access:** use `127.0.0.1` for local acceptors and the web console. When network access is required, design TLS, firewalls, authorization, and access logging.
+- **Do not use anonymous access on brokers holding real data:** provision task-specific users, restrict send/consume or management permissions, and keep secrets out of source code.
+- **Do not treat `management.xml` as the sole security file:** messaging policies in `broker.xml`, JAAS in `bootstrap.xml`/auth files, and management authorization are separate layers.
+- **Understand persistence:** Artemis can write journal/paging files under `data/`, yet data safety also depends on capacity, filesystem, sync settings, backups, and HA. Adding consumers does not scale downstream capacity infinitely.
+- **Monitor queues:** track queue depth, message age, enqueue/dequeue rates, redelivery, DLQ, consumer count, journal/paging, and disk usage.
+- **Separate configuration from application code:** broker addresses, users, secrets, queues, and protocols belong in deployment configuration; never hardcode sensitive data in repositories.
+- **Make configuration changes in a controlled manner:** confirm which instance loads the configuration, verify on a lab instance, and then follow the system rollout process.
 
-Với ActiveMQ Classic, các tệp cấu hình và mô hình runtime không giống hệt Artemis. Đừng áp dụng máy móc cách đặt `broker.xml`, `bootstrap.xml` và `management.xml` của Artemis sang Classic. Bài này tập trung vào **broker instance Artemis**, dùng Java/JMS để minh họa một phần hoạt động tích hợp message broker trong hệ thống giao tiếp bất đồng bộ.
+With ActiveMQ Classic, the configuration files and runtime model are not identical to Artemis. Do not mechanically apply Artemis's `broker.xml`, `bootstrap.xml`, and `management.xml` layout to Classic. This guide focuses on an **Artemis broker instance**, using Java/JMS to illustrate message broker integration in an asynchronous communication system.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Hai broker instance có chung `ARTEMIS_HOME` có thể chạy đồng thời không? Muốn chạy cùng máy, cần tách những tài nguyên nào?
-2. Muốn đổi cổng JMS từ `61616` sang `61626`, bạn sửa file nào? Muốn đổi cổng console từ `8161` sang `8162`, bạn sửa file nào?
-3. Trong `broker.xml`, hãy chỉ rõ điểm khác nhau giữa `<anycast>` có queue `lab.orders` và `<multicast/>` trên `lab.events`.
-4. Nếu user đăng nhập console thành công nhưng bị từ chối khi gửi message đến `lab.orders`, bước kiểm tra đầu tiên là gì? Vì sao chỉ sửa `management.xml` có thể không giải quyết lỗi?
-5. Trong Java/JMS transacted session, chuyện gì có thể xảy ra nếu consumer cập nhật DB thành công rồi JVM chết trước khi `context.commit()`?
-6. Hãy nêu đường dẫn đầy đủ tới ba file cấu hình trọng tâm của **instance bạn vừa tạo**; chụp lại các giá trị `web bind`, acceptor và role-access đang có, nhưng không chia sẻ mật khẩu.
+1. Can two broker instances sharing `ARTEMIS_HOME` run simultaneously? To run on the same machine, which resources must be separated?
+2. To change the JMS port from `61616` to `61626`, which file do you edit? To change the console port from `8161` to `8162`, which file do you edit?
+3. In `broker.xml`, explain the difference between `<anycast>` with queue `lab.orders` and `<multicast/>` on `lab.events`.
+4. If a user can log into the console successfully but is denied when sending a message to `lab.orders`, what is the first check? Why might editing `management.xml` alone not solve the error?
+5. In a Java/JMS transacted session, what can happen if a consumer updates the DB successfully and then the JVM crashes before `context.commit()`?
+6. Write down the full paths to the three core configuration files of **the instance you just created**; capture the current `web bind`, acceptor, and role-access values without sharing any passwords.
 
-**Tiêu chí hoàn thành lab:** một instance Artemis mới được tạo và chạy từ thư mục riêng; ba tệp cấu hình được tìm thấy và phân biệt đúng; `lab.orders` được định tuyến theo anycast; chương trình Java gửi rồi nhận thành công ít nhất một message có xác thực; người học chỉ ra được file cần kiểm tra khi lỗi liên quan JMS, web console hoặc quyền quản trị.
+**Lab completion criteria:** a new Artemis instance is created and run from its own directory; the three configuration files are located and properly distinguished; `lab.orders` is routed with anycast; the Java program successfully sends and receives at least one authenticated message; and you can identify which file to inspect for errors related to JMS, the web console, or management permissions.
 
-**Kết luận:** `ARTEMIS_HOME` chứa công cụ để tạo broker, `ARTEMIS_INSTANCE` chứa cấu hình và dữ liệu broker cụ thể. Trong instance, **`broker.xml` điều khiển message broker**, **`bootstrap.xml` điều khiển quá trình bootstrap và web**, còn **`management.xml` điều khiển phân quyền thao tác quản trị**. Xác định đúng ba ranh giới này giúp cấu hình queue/topic, kết nối JMS và xử lý sự cố hiệu quả, đồng thời tạo nền tảng cho bài học nâng cao về acknowledgment, transaction, redelivery, DLQ và vận hành broker đáng tin cậy.
+**Conclusion:** `ARTEMIS_HOME` holds the tools to create brokers, while `ARTEMIS_INSTANCE` holds the specific broker's configuration and data. Within an instance, **`broker.xml` controls the message broker**, **`bootstrap.xml` controls bootstrap and web settings**, and **`management.xml` controls management authorization**. Defining these three boundaries clearly enables effective queue/topic configuration, JMS connectivity, and troubleshooting, laying the groundwork for advanced lessons on acknowledgment, transactions, redelivery, DLQs, and reliable broker operations.

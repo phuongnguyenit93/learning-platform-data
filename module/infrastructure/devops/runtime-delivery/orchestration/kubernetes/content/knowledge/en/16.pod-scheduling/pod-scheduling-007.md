@@ -1,64 +1,64 @@
-# PriorityClass, preemption và giới hạn bảo đảm cho workload ưu tiên trong Kubernetes
+# PriorityClass, Preemption, and Guarantee Limits for Priority Workloads in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi cluster Kubernetes thiếu node phù hợp hoặc thiếu CPU/memory đã được đặt trước bằng `requests`, nhiều Pod có thể cùng chờ được lập lịch. Một số workload như API trọng yếu, bộ điều phối sự kiện hay thành phần vận hành cluster cần được **xem xét sớm hơn** so với batch job có thể trì hoãn. Kubernetes cung cấp cơ chế **Pod priority** qua `PriorityClass` và khả năng **preemption**: scheduler có thể chọn một số Pod ưu tiên thấp hơn để nhường điều kiện chạy cho Pod ưu tiên cao hơn.
+When a Kubernetes cluster lacks eligible nodes or CPU/memory reserved via `requests`, multiple Pods may wait to be scheduled at the same time. Certain workloads such as critical APIs, event coordinators, or cluster operations components need to be **considered earlier** than deferrable batch jobs. Kubernetes provides **Pod priority** via `PriorityClass` and **preemption**: the scheduler can evict lower-priority Pods to make room for a higher-priority Pod.
 
-Tuy nhiên, **độ ưu tiên cao không đồng nghĩa được bảo đảm chạy ngay, không bị gián đoạn hoặc luôn có đủ tài nguyên**. Priority không thay thế capacity planning, CPU/memory requests, storage, PodDisruptionBudget, autoscaling hay cơ chế an toàn của ứng dụng.
+However, **high priority does not mean guaranteed immediate execution, zero disruption, or unlimited resources**. Priority does not replace capacity planning, CPU/memory requests, storage, PodDisruptionBudgets, autoscaling, or application safety mechanisms.
 
-Bài thuộc chương **Lập lịch Pod** của lộ trình điều phối Kubernetes, liên kết Pod, Deployment, Service, scheduling, RBAC, giám sát và autoscaling với vận hành workload theo **trạng thái mong muốn** và nguyên tắc **an toàn khi khắc phục sự cố**.
+This lesson belongs to the **Pod Scheduling** chapter of the Kubernetes orchestration track, linking Pods, Deployments, Services, scheduling, RBAC, monitoring, and autoscaling with workload operations under **desired state** and **safe troubleshooting** principles.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu `PriorityClass` là gì, phạm vi toàn cluster, `value`, `globalDefault` và `preemptionPolicy`.
-2. Phân biệt **ưu tiên xếp hàng/lựa chọn Pod cần schedule** với **preemption** của Pod đang chạy.
-3. Giải thích khi nào scheduler cân nhắc preemption, cách chọn *victim* và vì sao preemption có thể không giải quyết được trạng thái `Pending`.
-4. Hiểu `preemptionPolicy: Never`, vai trò của PodDisruptionBudget và giới hạn của các bảo đảm dành cho workload ưu tiên.
-5. Phân biệt priority với QoS, `resources.requests`, node-pressure eviction, ResourceQuota và các cơ chế autoscaling.
-6. Đọc `Pod.spec.priority`, `priorityClassName`, `preemptionPolicy`, `status.nominatedNodeName`, scheduler Events và node resources để xử lý sự cố.
-7. Thực hành **không gây preemption** trên cluster lab và xây dựng chính sách cấp quyền PriorityClass an toàn.
+1. Understand what `PriorityClass` is, its cluster-wide scope, `value`, `globalDefault`, and `preemptionPolicy`.
+2. Distinguish **queue/scheduling ordering priority** from **preemption** of running Pods.
+3. Explain when the scheduler considers preemption, how *victims* are chosen, and why preemption may still fail to resolve `Pending`.
+4. Understand `preemptionPolicy: Never`, the role of PodDisruptionBudgets, and the limits of guarantees for priority workloads.
+5. Distinguish priority from QoS, `resources.requests`, node-pressure eviction, ResourceQuota, and autoscaling mechanisms.
+6. Read `Pod.spec.priority`, `priorityClassName`, `preemptionPolicy`, `status.nominatedNodeName`, scheduler Events, and node resources for troubleshooting.
+7. Practice **without triggering preemption** on a lab cluster and establish safe `PriorityClass` governance policies.
 
-## 1. Tổng quan luồng lập lịch và điểm tham gia của priority
+## 1. Overview of the Scheduling Flow and Where Priority Applies
 
-Một Pod mới không có `spec.nodeName` sẽ được scheduler phù hợp xem xét. Scheduler đánh giá các node theo nhu cầu tài nguyên và các ràng buộc của Pod, sau đó chọn nơi chạy nếu có node phù hợp.
+A new Pod without `spec.nodeName` is evaluated by the appropriate scheduler. The scheduler checks nodes against the Pod's resource demands and constraints, then selects a node if an eligible one exists.
 
 ~~~mermaid
 flowchart TD
-    A["Pod mới được tạo<br/>priorityClassName"]
-    B["Admission xác định<br/>priority và preemptionPolicy"]
-    C["Scheduler đưa Pod vào hàng đợi<br/>ưu tiên Pod priority cao"]
-    D{"Có node phù hợp<br/>với requests + ràng buộc?"}
-    E["Bind Pod vào node<br/>kubelet khởi chạy container"]
-    F{"Có thể preempt<br/>Pod priority thấp?"}
-    G["Chọn victim phù hợp<br/>yêu cầu graceful termination"]
-    H["Pod tiếp tục Pending<br/>chờ thay đổi điều kiện"]
-    I["Đánh giá scheduling lại<br/>khi node có tài nguyên"]
+    A["New Pod created<br/>priorityClassName"]
+    B["Admission resolves<br/>priority and preemptionPolicy"]
+    C["Scheduler queues Pod<br/>higher priority considered first"]
+    D{"Eligible node available<br/>for requests + constraints?"}
+    E["Bind Pod to node<br/>kubelet starts container"]
+    F{"Can preempt<br/>lower-priority Pods?"}
+    G["Select suitable victims<br/>trigger graceful termination"]
+    H["Pod stays Pending<br/>waiting for condition changes"]
+    I["Re-evaluate scheduling<br/>when node frees up"]
     A --> B --> C --> D
-    D -->|"Có"| E
-    D -->|"Không"| F
-    F -->|"Có và policy cho phép"| G --> I --> D
-    F -->|"Không"| H
+    D -->|"Yes"| E
+    D -->|"No"| F
+    F -->|"Yes and policy allows"| G --> I --> D
+    F -->|"No"| H
     H --> I
 ~~~
 
-Đây là sơ đồ khái niệm cho **default scheduler**. Các scheduler profile, scheduler tùy chỉnh, plugin cấu hình và phiên bản Kubernetes có thể ảnh hưởng hành vi chi tiết. Preemption không phải hành động tự động xảy ra chỉ vì Pod priority cao: scheduler cần xác định việc loại Pod ưu tiên thấp có khả năng tạo node **đủ điều kiện** cho Pod đang chờ.
+This is a conceptual diagram for the **default scheduler**. Scheduler profiles, custom schedulers, enabled plugins, and Kubernetes versions can alter exact behavior. Preemption does not happen automatically just because a Pod has high priority: the scheduler must determine that removing lower-priority Pods actually makes a node **feasible** for the waiting Pod.
 
-### Priority trả lời câu hỏi nào?
+### What Questions Does Priority Answer?
 
-| Cơ chế | Câu hỏi được giải quyết | Điều không được bảo đảm |
+| Mechanism | Question Solved | What Is Not Guaranteed |
 |---|---|---|
-| `PriorityClass.value` | Pod nào nên được xét trước khi có nhiều Pod cần lịch? | Pod được chạy tức thì hoặc chắc chắn có node. |
-| Preemption | Có thể nhường chỗ từ Pod **ưu tiên thấp hơn** cho Pod đang Pending không? | Pod ưu tiên thấp dừng ngay, không vi phạm ứng dụng hoặc luôn tìm được victim. |
-| CPU/memory `requests` | Scheduler cần dự kiến bao nhiêu tài nguyên trên node? | Tài nguyên phần cứng được dành riêng tuyệt đối trong mọi thời điểm. |
-| QoS `Guaranteed/Burstable/BestEffort` | Pod khai báo CPU/memory requests/limits theo lớp nào? | Quyền schedule trước hoặc quyền preempt Pod khác. |
-| PDB | Giới hạn một số disruption tự nguyện qua Eviction API | Chặn tuyệt đối preemption, lỗi node, OOM hoặc mọi loại rollout. |
-| Node autoscaling | Có thể thêm capacity nếu hệ thống được cấu hình phù hợp không? | Scale luôn thành công, ngay tức thì hoặc vượt qua quota/topology không đáp ứng. |
+| `PriorityClass.value` | Which Pod should be considered first when multiple Pods wait in the queue? | Immediate execution or guaranteed node availability. |
+| Preemption | Can **lower-priority** Pods yield space to a Pending higher-priority Pod? | Instant termination of lower-priority Pods, zero app disruption, or always finding victims. |
+| CPU/memory `requests` | How much capacity must the scheduler reserve on a node? | Exclusive physical hardware reservation at all runtime moments. |
+| QoS `Guaranteed/Burstable/BestEffort` | Which request/limit tier does the Pod declare? | Scheduling queue priority or preemption rights over other Pods. |
+| PDB | Bounds certain voluntary disruptions via the Eviction API | Absolute prevention of preemption, node failure, OOM, or all rollouts. |
+| Node autoscaling | Can capacity be added if configured appropriately? | Always succeeding, instantaneous scaling, or bypassing quotas/unmet topology. |
 
-**Không nhầm scheduling với runtime:** scheduler quyết định Pod được đặt trên node nào; kubelet/container runtime chạy container. Priority cao không làm image pull nhanh hơn, không sửa readiness probe lỗi và không làm một PVC tự attach được.
+**Do not confuse scheduling with runtime:** the scheduler decides which node a Pod gets; kubelet/container runtime runs the containers. High priority does not speed up image pulls, fix failing readiness probes, or make a PVC attach automatically.
 
-## 2. `PriorityClass`: khai báo chính sách ưu tiên
+## 2. `PriorityClass`: Declaring Priority Policy
 
-`PriorityClass` là một đối tượng API **phạm vi cluster**:
+`PriorityClass` is a **cluster-scoped** API object:
 
 ~~~yaml
 apiVersion: scheduling.k8s.io/v1
@@ -71,32 +71,32 @@ preemptionPolicy: PreemptLowerPriority
 description: "Priority for explicitly approved business-critical workloads"
 ~~~
 
-Các trường:
+Fields:
 
-| Trường | Chức năng | Lưu ý vận hành |
+| Field | Function | Operational Note |
 |---|---|---|
-| `metadata.name` | Tên PriorityClass để Pod tham chiếu | Đối tượng **không thuộc namespace**; tên phải tránh xung đột toàn cluster. |
-| `value` | Số nguyên priority; **cao hơn nghĩa ưu tiên hơn** | Giá trị có thể âm; giá trị người dùng thông thường tối đa 1 tỷ, dải cao hơn dành cho priority hệ thống. |
-| `globalDefault` | Có làm class mặc định cho Pod không chỉ rõ `priorityClassName` không | Mặc định `false`; thay default ảnh hưởng diện rộng tới các Pod tạo sau. |
-| `preemptionPolicy` | Policy cho phép Pod mang class này preempt Pod khác hay không | `PreemptLowerPriority` hoặc `Never`; mặc định là `PreemptLowerPriority` nếu không cấu hình. |
-| `description` | Mô tả mục đích sử dụng | Nên ghi nhóm sở hữu, tiêu chí cấp quyền và cách sử dụng. |
+| `metadata.name` | PriorityClass name referenced by Pods | **Non-namespaced** object; names must avoid cluster-wide collisions. |
+| `value` | Integer priority; **higher means higher priority** | Can be negative; regular user classes cap at 1 billion, while higher values are reserved for system priority. |
+| `globalDefault` | Whether this acts as the default for Pods omitting `priorityClassName` | Defaults to `false`; changing default broadly affects subsequently created Pods. |
+| `preemptionPolicy` | Whether Pods using this class may preempt other Pods | `PreemptLowerPriority` or `Never`; defaults to `PreemptLowerPriority` when omitted. |
+| `description` | Documents intended usage | Should note owner, approval criteria, and usage scope. |
 
-**Không tự đặt những mức priority dành cho system-critical.** Kubernetes có các PriorityClass dựng sẵn như `system-cluster-critical` và `system-node-critical` với giá trị ưu tiên đặc biệt cho thành phần hệ thống. Việc đưa workload nghiệp vụ vào nhóm tương đương có thể gây tác động tới toàn bộ cluster và phải tuân theo quy trình quản trị.
+**Do not assign system-critical priority tiers on your own.** Kubernetes includes built-in PriorityClasses such as `system-cluster-critical` and `system-node-critical` with elevated values reserved for system components. Putting business workloads in equivalent tiers can destabilize the entire cluster and must follow governance processes.
 
-### 2.1. `PriorityClass` có scope toàn cluster
+### 2.1. `PriorityClass` Has Cluster-Wide Scope
 
-Khác ConfigMap hoặc Deployment, tên PriorityClass được giải quyết ở phạm vi toàn cluster. Một PriorityClass có thể được các Pod ở nhiều namespace tham chiếu nếu policy cho phép.
+Unlike a ConfigMap or Deployment, `PriorityClass` names resolve cluster-wide. Pods across multiple namespaces can reference the same `PriorityClass` if policy allows.
 
 ~~~bash
-# Chỉ đọc, cần quyền đọc tài nguyên cluster-scoped
+# Read-only; requires permission to read cluster-scoped resources
 kubectl get priorityclasses
 kubectl get priorityclass business-critical -o yaml
 kubectl auth can-i get priorityclasses.scheduling.k8s.io
 ~~~
 
-Người có quyền **tạo PriorityClass** đang tác động lên không gian cấu hình toàn cluster. Nhưng **chỉ giới hạn quyền tạo class chưa đủ** để kiểm soát người sử dụng một class đã tồn tại: cần thiết kế quyền tạo Pod/Deployment, admission policy và quota theo PriorityClass khi thích hợp.
+Anyone permitted to **create PriorityClasses** affects the cluster-wide scheduling configuration space. Yet **restricting class creation alone is not enough** to control who uses an existing class: you must also govern Pod/Deployment creation permissions, admission policies, and PriorityClass-scoped quotas where appropriate.
 
-### 2.2. Pod chọn class bằng `priorityClassName`
+### 2.2. Pods Select a Class via `priorityClassName`
 
 ~~~yaml
 apiVersion: v1
@@ -119,117 +119,117 @@ spec:
           memory: "128Mi"
 ~~~
 
-Đoạn YAML chỉ là ví dụ cấu trúc; nó cần namespace và PriorityClass đúng tên đã tồn tại. Khi API chấp nhận Pod, cơ chế admission gán giá trị priority tương ứng vào `spec.priority` và chính sách preemption phù hợp.
+This YAML is purely a structural example; it requires the namespace and named `PriorityClass` to exist. When the API accepts the Pod, admission resolves the numeric priority into `spec.priority` and sets the corresponding preemption policy.
 
 ~~~bash
 kubectl -n app-lab get pod api-important \
   -o jsonpath='{.spec.priorityClassName}{" "}{.spec.priority}{" "}{.spec.preemptionPolicy}{"\n"}'
 ~~~
 
-Không tự sửa `spec.priority` để “đặt số cao hơn”: dùng PriorityClass và nguồn quản lý manifest. Với Pod do Deployment điều phối, sửa `spec.template.spec.priorityClassName` có thể tạo một rollout Pod mới, nên cần đánh giá `maxSurge`, `maxUnavailable`, readiness và tác động tới workload khác.
+Never try to edit `spec.priority` directly to "bump the number": use `PriorityClass` and managed manifests. For Pods managed by a Deployment, updating `spec.template.spec.priorityClassName` triggers a new rollout, so evaluate `maxSurge`, `maxUnavailable`, readiness, and impact on other workloads.
 
-### 2.3. `globalDefault` và Pod không có PriorityClass
+### 2.3. `globalDefault` and Pods Without a PriorityClass
 
-Khi Pod **không khai báo `priorityClassName`**:
+When a Pod **does not specify `priorityClassName`**:
 
-- Nếu cluster có một PriorityClass đánh dấu `globalDefault: true`, Pod mới thường được gán priority từ default ấy.
-- Nếu không có class mặc định, Pod thường có priority `0`.
-- Nếu cluster bị cấu hình nhiều default class, cơ chế lựa chọn có quy tắc riêng và cần được quản trị để tránh mơ hồ; không nên chủ động tạo nhiều class mặc định.
-- Thay class mặc định **không có nghĩa các Pod đã tồn tại đều thay priority ngay**; cần xem Pod được admission và tạo mới như thế nào.
+- If the cluster has a PriorityClass with `globalDefault: true`, new Pods normally receive that default's priority.
+- If no default class exists, Pods normally receive priority `0`.
+- If a cluster ends up with multiple default classes, selection follows specific rules and must be cleaned up by admins to avoid ambiguity; never intentionally create multiple defaults.
+- Changing the default class **does not change priority on already-existing Pods**; only admission of newly created Pods reflects it.
 
-Trong lab, luôn dùng `globalDefault: false` để không ảnh hưởng Pod ngoài bài học.
+In labs, always set `globalDefault: false` so you do not affect Pods outside the exercise.
 
-### 2.4. Priority khác với độ quan trọng do ứng dụng tự khai báo
+### 2.4. Priority Differs From App-Declared Criticality Labels
 
-Priority **không** là nhãn tùy ý như `labels.criticality=high`. Một label có thể hỗ trợ selector/monitoring, nhưng scheduler không tự dùng nó làm priority nếu chưa có plugin/policy tương ứng.
+Priority is **not** an arbitrary label such as `labels.criticality=high`. Labels can help selectors or monitoring, yet the scheduler will not treat them as priority without a custom plugin or policy.
 
-Ngược lại, giá trị `priorityClassName` chỉ có ý nghĩa khi class thực sự tồn tại và Pod được admission. Nếu class không tồn tại, việc tạo Pod có thể bị từ chối trước khi scheduling. Kiểm tra `kubectl describe` và thông báo API thay vì điều tra kubelet trong tình huống này.
+Conversely, `priorityClassName` works only if the class actually exists and the Pod passes admission. If the referenced class does not exist, Pod creation is rejected before scheduling. Check `kubectl describe` and API error messages rather than investigating kubelet in that case.
 
-## 3. Preemption diễn ra khi nào?
+## 3. When Does Preemption Happen?
 
-### 3.1. Scheduler cần chứng minh “nhường chỗ có ích”
+### 3.1. The Scheduler Must Prove Preemption Actually Helps
 
-Giả sử node có 2 CPU allocatable để schedule, đã được request gần hết. Một Pod mới yêu cầu `600m` CPU nhưng không có node thỏa mãn. Nếu Pod mới priority 10000, scheduler có thể xem liệu loại Pod priority thấp hơn khỏi một node có tạo đủ **requests-capacity** và các điều kiện khác để đặt Pod mới hay không.
+Suppose a node has 2 allocatable CPUs for scheduling, nearly full by requests. A new Pod requests `600m` CPU and no node currently fits it. If the new Pod has priority 10000, the scheduler evaluates whether removing lower-priority Pods from a node yields enough **request capacity** and satisfies all other constraints for the new Pod.
 
 ~~~text
 Node A: allocatable 2000m CPU
   Pod low-1: request 700m, priority 100
   Pod low-2: request 800m, priority 100
   Pod existing-high: request 300m, priority 10000
-  Requests đã tính: 1800m, còn 200m
+  Accounted requests: 1800m, remaining 200m
 
-Pod mới:
+New Pod:
   high-api: request 600m, priority 10000
   preemptionPolicy: PreemptLowerPriority
 
-Nếu loại low-1 (700m) và mọi ràng buộc khác cho phép:
-  request sau loại: 1100m
-  còn 900m -> đủ 600m
-  scheduler có thể chọn preemption ở Node A
+If low-1 (700m) is removed and all other constraints pass:
+  requests after removal: 1100m
+  remaining 900m -> enough for 600m
+  scheduler can select preemption on Node A
 ~~~
 
-Đây là **tình huống giả định**, chỉ xét CPU để minh họa. Trong thực tế, scheduler còn xem memory, Pod count, taints/tolerations, nodeSelector/affinity, topology spread, PVC/volume constraints, các plugin và tình trạng hệ thống. Không kết luận chắc chắn scheduler sẽ chọn chính xác `low-1` chỉ từ phép tính CPU.
+This is a **hypothetical scenario** examining CPU only for illustration. In practice, the scheduler also checks memory, Pod counts, taints/tolerations, `nodeSelector`/affinity, topology spread, PVC/volume constraints, plugins, and cluster state. Never assume with certainty the scheduler will pick `low-1` solely from CPU arithmetic.
 
-### 3.2. Victim phải có priority thấp hơn
+### 3.2. Victims Must Have Strictly Lower Priority
 
-Preemption theo scheduler hướng tới **Pod ưu tiên thấp hơn Pod đang chờ**. Nó không mặc định loại Pod có priority bằng hoặc cao hơn chỉ vì Pod mới đang khẩn cấp.
+Scheduler preemption targets **Pods with lower priority than the waiting Pod**. It does not normally evict Pods of equal or higher priority simply because the new Pod is urgent.
 
-Nếu một node chỉ chứa Pod có priority bằng hoặc cao hơn `high-api`, việc preempt những Pod ấy không phải lựa chọn thông thường của scheduler cho `high-api`. Nếu node không có tập victim phù hợp hoặc sau khi loại victim vẫn vi phạm ràng buộc, Pod mới tiếp tục Pending.
+If a node hosts only Pods with priority equal to or higher than `high-api`, preempting them is not a normal scheduler option for `high-api`. If no node has a valid victim set—or removing victims still fails constraints—the new Pod stays Pending.
 
-### 3.3. Các bước khái niệm khi preemption được chọn
+### 3.3. Conceptual Steps When Preemption Is Chosen
 
-1. Scheduler nhận thấy Pod chưa có node khả thi trong lượt lập lịch bình thường.
-2. Nếu chính sách cho phép, scheduler đánh giá node ứng viên và giả định loại những Pod priority thấp hơn.
-3. Scheduler cố chọn tập victim phù hợp, cân nhắc các ràng buộc và **PodDisruptionBudget theo best effort**.
-4. Hệ thống yêu cầu xóa các Pod victim với cơ chế graceful termination theo điều kiện cấu hình.
-5. Pod priority cao có thể ghi nhận node được đề cử qua `status.nominatedNodeName`, nhưng chưa chắc đã chạy ngay.
-6. Khi tài nguyên/ràng buộc trở nên phù hợp, scheduler có thể tiếp tục bind Pod; ứng viên có thể thay đổi trước khi việc bind hoàn tất.
+1. The scheduler sees the Pod has no feasible node in the normal scheduling pass.
+2. If policy allows, the scheduler simulates removing lower-priority Pods on candidate nodes.
+3. The scheduler tries to pick an eligible victim set, respecting constraints and **PodDisruptionBudgets on a best-effort basis**.
+4. The system issues deletions for the victim Pods using graceful termination per configuration.
+5. The high-priority Pod may record a nominated node via `status.nominatedNodeName`, though it may not run immediately.
+6. Once resources and constraints become satisfiable, the scheduler can bind the Pod; the chosen node can still change before binding completes.
 
 ~~~mermaid
 sequenceDiagram
-    participant H as Pod priority cao
+    participant H as High-priority Pod
     participant S as Scheduler
     participant N as Node / kubelet
-    participant L as Pod priority thấp
-    H->>S: Chờ scheduling
-    S->>S: Không có node feasible hiện tại
-    S->>S: Mô phỏng loại Pod priority thấp
-    alt Có phương án preemption phù hợp
-        S->>L: Yêu cầu xóa victim
+    participant L as Low-priority Pod
+    H->>S: Waiting to schedule
+    S->>S: No currently feasible node
+    S->>S: Simulate removing low-priority Pods
+    alt Viable preemption plan found
+        S->>L: Request victim deletion
         L-->>N: Graceful termination
-        Note over S,H: Có thể có nominatedNodeName, chưa phải binding
-        N-->>S: Tài nguyên khả dụng sau khi victim dừng
-        S->>N: Bind Pod priority cao khi node feasible
-    else Không có phương án
-        S-->>H: Pending, ghi FailedScheduling / lý do
+        Note over S,H: nominatedNodeName may be set; not bound yet
+        N-->>S: Resources free up after victim stops
+        S->>N: Bind high-priority Pod once node feasible
+    else No viable plan
+        S-->>H: Stay Pending, record FailedScheduling / reason
     end
 ~~~
 
-**Thời gian dừng victim có thể kéo dài** theo `terminationGracePeriodSeconds`, finalizers, storage và các yếu tố khác. Preemption không phải nút “đẩy Pod thấp ra khỏi node ngay lập tức”; không dùng `--force --grace-period=0` tùy tiện để tăng tốc.
+**Victim termination can take time** due to `terminationGracePeriodSeconds`, finalizers, storage detach, and other factors. Preemption is not an "instant eject" button; never use `--force --grace-period=0` arbitrarily to speed it up.
 
-### 3.4. `nominatedNodeName` là gợi ý, không phải bảo đảm
+### 3.4. `nominatedNodeName` Is a Hint, Not a Binding Guarantee
 
-Lệnh quan sát:
+Inspection command:
 
 ~~~bash
-kubectl -n app-lab get pod TEN_POD \
+kubectl -n app-lab get pod POD_NAME \
   -o jsonpath='{.status.nominatedNodeName}{"\n"}'
 ~~~
 
-Trường có thể rỗng hoặc mang tên node được đề cử sau khi preemption bắt đầu. Nó **không đồng nghĩa** `spec.nodeName` đã được gán, Pod đã chuyển sang Running hay node được giữ chỗ độc quyền vĩnh viễn cho Pod này. Scheduler có thể cập nhật hoặc không dùng kết quả nomination cũ tùy diễn biến.
+This field may be empty or hold a nominated node name after preemption begins. It **does not mean** `spec.nodeName` is assigned, the Pod is Running, or the node is permanently reserved exclusively for this Pod. The scheduler can update or abandon the nomination depending on subsequent events.
 
-Trong chẩn đoán, xem cả `spec.nodeName`, Pod conditions, Events và trạng thái các Pod trên node tương ứng.
+When diagnosing, check `spec.nodeName`, Pod conditions, Events, and the state of Pods on that node.
 
-## 4. `preemptionPolicy`: được ưu tiên xếp hàng không nhất thiết được preempt
+## 4. `preemptionPolicy`: Queue Priority Without Preempting Others
 
-Kubernetes hỗ trợ hai giá trị chính:
+Kubernetes supports two primary values:
 
-| `preemptionPolicy` | Khi Pod này Pending | Khi một Pod priority cao hơn muốn preempt nó |
+| `preemptionPolicy` | When This Pod Is Pending | When a Higher-Priority Pod Wants to Preempt It |
 |---|---|---|
-| `PreemptLowerPriority` (mặc định) | Scheduler **có thể** preempt Pod priority thấp hơn nếu thỏa điều kiện | Bản thân Pod vẫn **có thể là victim** của Pod priority cao hơn. |
-| `Never` | Không chủ động yêu cầu preemption Pod khác; vẫn được xét theo priority trong hàng đợi | Bản thân Pod vẫn **có thể là victim** của Pod priority cao hơn. |
+| `PreemptLowerPriority` (default) | Scheduler **can** preempt lower-priority Pods if conditions pass | This Pod **can still become a victim** of an even higher-priority Pod. |
+| `Never` | Will not preempt other Pods; still ordered ahead in the scheduling queue | This Pod **can still become a victim** of a higher-priority Pod. |
 
-### 4.1. Ví dụ PriorityClass không preempt
+### 4.1. Non-Preempting PriorityClass Example
 
 ~~~yaml
 apiVersion: scheduling.k8s.io/v1
@@ -242,40 +242,40 @@ preemptionPolicy: Never
 description: "High queue priority, but must not preempt other Pods"
 ~~~
 
-Một Pod dùng class này có thể được scheduler xem xét trước các Pod có priority thấp hơn khi có tài nguyên mới, nhưng nếu không có node đủ điều kiện, nó sẽ **chờ** thay vì đẩy Pod khác ra. Đây là lựa chọn hữu ích cho workload cần xử lý sớm khi có capacity nhưng không được phép gây gián đoạn workload đang phục vụ.
+A Pod using this class is evaluated by the scheduler ahead of lower-priority Pods when resources become free, yet if no node is eligible, it **waits** instead of evicting running Pods. This suits workloads that should run promptly when capacity opens without disrupting live serving workloads.
 
-### 4.2. `Never` không có nghĩa “không thể bị đuổi”
+### 4.2. `Never` Does Not Mean "Cannot Be Preempted"
 
-Giả sử:
+Suppose:
 
 ~~~text
 Pod A: priority=10000, preemptionPolicy=Never
 Pod B: priority=20000, preemptionPolicy=PreemptLowerPriority
 ~~~
 
-Khi Pod B cần tài nguyên và scheduler có phương án phù hợp, Pod A **vẫn có thể** bị chọn làm victim vì priority 10000 thấp hơn 20000. Policy `Never` chỉ nói rằng **Pod A không tự preempt người khác**, không phải rằng người khác không được preempt Pod A.
+When Pod B needs space and the scheduler finds a valid plan, Pod A **can still be picked as a victim** because priority 10000 is lower than 20000. `preemptionPolicy: Never` only states **Pod A will not preempt others**, not that others cannot preempt Pod A.
 
-Điều này khác với các nguyên nhân gián đoạn khác như node chết, OOM, liveness restart, eviction hoặc hành động quản trị. Không có một cờ `preemptionPolicy` nào giúp Pod miễn nhiễm tất cả những trường hợp ấy.
+This is also distinct from other disruptions like node crashes, OOM kills, liveness restarts, evictions, or admin deletions. No `preemptionPolicy` flag shields a Pod from all of those.
 
-### 4.3. Khi nào nên chọn từng policy?
+### 4.3. When to Choose Each Policy
 
-| Nhu cầu | Lựa chọn cần cân nhắc | Đánh đổi |
+| Need | Option to Consider | Trade-Off |
 |---|---|---|
-| Hệ thống xử lý request trọng yếu cần được phục vụ khi cluster thiếu capacity | Priority cao có preemption, sau khi được phê duyệt | Có thể gây gián đoạn Pod priority thấp; phải bảo vệ workload bị ảnh hưởng. |
-| Batch job quan trọng nhưng không được phép đuổi API đang chạy | Priority cao vừa phải với `preemptionPolicy: Never` | Có thể Pending lâu; cần capacity/queue/deadline phù hợp. |
-| Công việc thử nghiệm, có thể trì hoãn | Priority thấp, thường không preempt hoặc dùng chính sách tổ chức | Dễ phải chờ hoặc bị preempt, phải hỗ trợ retry/checkpoint. |
-| Database có quorum và dữ liệu nhạy cảm | Priority theo chính sách riêng kết hợp quorum/PDB/capacity | Preemption không hiểu leader/quorum; không được xem là cơ chế HA. |
-| Thành phần điều hành cluster thực sự critical | Priority hệ thống theo runbook cluster admin | Không dùng class hệ thống cho workload nghiệp vụ tùy tiện. |
+| Critical request-serving service that must run when cluster capacity is tight | High priority with preemption, after approval | Can disrupt low-priority Pods; impacted workloads need protection. |
+| Important batch job that must never evict live APIs | Moderate-to-high priority with `preemptionPolicy: Never` | May stay Pending longer; requires suitable capacity/queueing/deadlines. |
+| Experimental or deferrable work | Low priority, non-preempting or per org policy | Likely to wait or be preempted; must support retries/checkpoints. |
+| Stateful database with quorum and sensitive data | Governed priority paired with quorum/PDB/capacity | Preemption ignores leaders/quorum; never treat it as HA. |
+| Truly critical cluster control components | System priority per cluster admin runbook | Never assign system classes casually to business apps. |
 
-**Độ ưu tiên cao không tạo ra quyền sở hữu tài nguyên của node.** Nếu mọi nhóm cùng gán workload của mình vào class cao nhất, hệ thống mất khả năng phân biệt ưu tiên thật và rủi ro preemption dây chuyền tăng.
+**High priority does not grant ownership of node resources.** If every team puts its workloads in the highest class, priority differentiation collapses and cascading preemption risk rises.
 
-## 5. Giới hạn của preemption: khi priority cao vẫn Pending
+## 5. Limits of Preemption: When High-Priority Pods Still Stay Pending
 
-Preemption chỉ giúp trong **một số** tình huống thiếu capacity. Các hạn chế quan trọng:
+Preemption helps only in **certain** resource-shortage cases. Key limitations:
 
-### 5.1. Không có node nào thỏa điều kiện cứng
+### 5.1. No Node Satisfies Hard Constraints
 
-Nếu Pod yêu cầu:
+If a Pod requires:
 
 ~~~yaml
 spec:
@@ -283,53 +283,53 @@ spec:
     topology.kubernetes.io/zone: zone-does-not-exist
 ~~~
 
-thì dù priority rất cao, preempt Pod khác cũng không tạo ra node thuộc zone không tồn tại. Tương tự đối với node affinity bắt buộc, taints mà Pod không tolerates, node architecture không phù hợp, hoặc storage topology không có nơi gắn volume.
+no matter how high its priority, preempting other Pods cannot conjure a node in a nonexistent zone. The same holds for required node affinity, untolerated taints, mismatched CPU architecture, or unavailable storage topology.
 
-**Kết luận:** sửa ràng buộc sai, cung cấp đúng node pool/zone hoặc điều chỉnh storage placement; không tăng priority như một giải pháp chung.
+**Conclusion:** fix invalid constraints, provision matching node pools/zones, or adjust storage placement; do not raise priority as a cure-all.
 
-### 5.2. Không đủ tài nguyên ngay cả sau khi loại các Pod thấp hơn
+### 5.2. Insufficient Resources Even After Removing Lower-Priority Pods
 
-Giả sử Pod mới request 16Gi memory nhưng node lớn nhất chỉ có 8Gi `allocatable`, việc preempt toàn bộ Pod trên node cũng không thể biến node đó thành đủ 16Gi. Cần node lớn hơn, thay đổi yêu cầu workload hoặc capacity mới.
+Suppose a new Pod requests 16Gi memory while the largest node has only 8Gi `allocatable`. Preempting every single Pod on that node still leaves less than 16Gi. You need larger nodes, revised workload sizing, or new capacity.
 
-Scheduler xem xét CPU/memory **requests** và những tài nguyên được quản lý khác, không phải chỉ `kubectl top` usage tức thời. Một node có ít memory usage hiện tại vẫn có thể không nhận Pod vì tổng memory requests đã chiếm phần allocatable còn lại.
+The scheduler evaluates CPU/memory **requests** and managed resources, not instantaneous `kubectl top` usage. A node with low live memory utilization can still reject a Pod if total accounted memory requests fill its allocatable budget.
 
-### 5.3. Không tìm được tập Pod victim priority thấp
+### 5.3. No Suitable Lower-Priority Victim Set Found
 
-Preemption không lấy chỗ từ Pod priority **bằng hoặc cao hơn** incoming Pod theo cơ chế thông thường. Nếu các Pod đủ thấp để preempt không chiếm đủ tài nguyên hoặc việc loại chúng không giúp vượt qua filter constraints, kết quả có thể là:
+Preemption does not evict Pods of **equal or higher** priority under normal scheduler rules. If lower-priority Pods do not free enough resources or removing them still leaves filter constraints unmet, you may see:
 
 ~~~text
 Warning  FailedScheduling  ...  preemption:
 0/3 nodes are available: 3 No preemption victims found for incoming pod
 ~~~
 
-Đây là **ví dụ thông điệp**; câu chữ thực tế thay đổi theo phiên bản scheduler và nguyên nhân. “Không có victim” không có nghĩa `priorityClassName` bị bỏ qua; nó có nghĩa không tìm được phương án preemption phù hợp ở thời điểm đó.
+This is an **illustrative message**; wording varies by scheduler version and cause. "No preemption victims found" does not mean `priorityClassName` was ignored; it means no viable preemption plan existed at that moment.
 
-### 5.4. Ràng buộc giữa Pod và storage có thể chặn preemption
+### 5.4. Inter-Pod and Storage Constraints Can Block Preemption
 
-Pod có hard Pod affinity với Pod priority thấp hơn trên node ứng viên là trường hợp khó: nếu loại Pod priority thấp đó, điều kiện affinity của incoming Pod có thể **không còn thỏa**. Các yêu cầu PV node affinity/CSI topology cũng không biến mất khi loại Pod đang chạy.
+A Pod with hard Pod affinity to a lower-priority Pod on a candidate node is tricky: removing that lower-priority Pod would **break the incoming Pod's own affinity constraint**. PV node affinity and CSI topology constraints likewise persist even if existing Pods are evicted.
 
-Kubernetes preemption thông thường là **preemption trong phạm vi từng node ứng viên**, không tự giải bài toán “đuổi Pod trên nhiều node để thỏa một nhóm Pod cùng lúc”. Những ràng buộc gang scheduling hoặc quorum cần giải pháp khác khi thực sự cần.
+Standard Kubernetes preemption operates **per candidate node**, rather than solving "evict Pods across multiple nodes simultaneously to satisfy a Pod group." Gang scheduling or quorum constraints require specialized solutions when needed.
 
-### 5.5. Preemption không phải reservation capacity
+### 5.5. Preemption Is Not a Capacity Reservation
 
-Khi scheduler đề cử một node, victim có thể cần thời gian graceful termination. Trong thời gian đó:
+When the scheduler nominates a node, victims still go through graceful termination. During that window:
 
-- Pod ưu tiên cao chưa chắc được bind ngay.
-- Một Pod khác priority cao hơn có thể được schedule trước tùy điều kiện thực tế.
-- Node có thể gặp lỗi hoặc tình trạng tài nguyên thay đổi.
-- Storage detach/mount có thể kéo dài sau khi Pod được thay.
+- The high-priority Pod is not yet bound.
+- An even higher-priority Pod can claim the slot first depending on live events.
+- The node can fail or change resource state.
+- Volume detach/mount can delay startup on replacement Pods.
 
-Do đó, không dùng `nominatedNodeName` như cam kết “node đã được giữ độc quyền”. Với workload cần capacity chắc chắn theo SLO, phải xem **dự phòng node**, requests, autoscaler và kiến trúc HA.
+Therefore, never treat `nominatedNodeName` as an exclusive lock on the node. Workloads needing guaranteed capacity for SLOs require **node headroom**, accurate requests, autoscalers, and HA design.
 
-### 5.6. Scheduler và kubelet không kiểm tra chức năng nghiệp vụ
+### 5.6. Scheduler and Kubelet Do Not Validate Business Functionality
 
-Ngay cả khi preemption giúp bind Pod lên node, ứng dụng vẫn có thể `ImagePullBackOff`, `CrashLoopBackOff`, chưa Ready hoặc không kết nối được database. Priority không rút ngắn thời gian warm-up, không cấu hình probes và không khôi phục dữ liệu.
+Even when preemption succeeds and binds a Pod, the app can still hit `ImagePullBackOff`, `CrashLoopBackOff`, fail readiness, or fail database connections. Priority does not shorten warm-up time, fix probes, or restore data.
 
-## 6. PodDisruptionBudget: bảo vệ best effort, không phải khóa tuyệt đối với preemption
+## 6. PodDisruptionBudget: Best-Effort Protection, Not an Absolute Preemption Lock
 
-PodDisruptionBudget (**PDB**) biểu thị số Pod hoặc mức độ sẵn sàng cần duy trì khi thực hiện **một số gián đoạn tự nguyện** thông qua Eviction API, chẳng hạn một quy trình `kubectl drain` tuân thủ PDB.
+A PodDisruptionBudget (**PDB**) states how many Pods or availability must remain during **certain voluntary disruptions** through the Eviction API, such as a PDB-respecting `kubectl drain`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: policy/v1
@@ -344,32 +344,32 @@ spec:
       app: checkout
 ~~~
 
-Đối với một ứng dụng có ba replica và selector phù hợp, `minAvailable: 2` thể hiện mục tiêu giữ ít nhất hai Pod healthy theo cơ chế tính toán của PDB cho các hành động thuộc phạm vi bảo vệ.
+For a three-replica app matching that selector, `minAvailable: 2` expresses the goal of keeping at least two Pods healthy per PDB rules during covered actions.
 
-**Điểm then chốt:** khi thực hiện scheduler preemption, Kubernetes cố tìm tập victim **ít vi phạm PDB nhất có thể** nhưng chỉ là **best effort**. Nếu không có phương án preemption vừa thỏa scheduling vừa giữ PDB, scheduler **vẫn có thể** chọn victim gây vi phạm PDB. Vì thế:
+**Key takeaway:** during scheduler preemption, Kubernetes tries to pick a victim set **violating PDBs as little as possible**, yet only on a **best-effort** basis. If no preemption plan satisfies scheduling without breaking a PDB, the scheduler **can still** pick victims that violate the PDB. Therefore:
 
-- PDB **không cam kết** chặn mọi scheduler preemption.
-- PDB không ngăn node crash, container OOMKilled, lỗi phần cứng hoặc người quản trị xóa Pod trực tiếp bằng cơ chế không tuân thủ Eviction API.
-- PDB không tự biết leader/quorum của database; số Pod Ready có thể không đại diện trạng thái dữ liệu nhất quán.
-- Đặt PDB quá chặt có thể làm `drain` hoặc công việc bảo trì kẹt, ngay cả khi không có preemption.
+- PDBs **do not guarantee** blocking all scheduler preemption.
+- PDBs do not stop node crashes, `OOMKilled`, hardware failures, or direct Pod deletions bypassing the Eviction API.
+- PDBs know nothing about database leaders or quorum; Ready Pod counts do not guarantee consistent data state.
+- Overly strict PDBs can stall `drain` and maintenance even without preemption.
 
-### PDB và StatefulSet/ứng dụng có quorum
+### PDBs and StatefulSets / Quorum Applications
 
-Một dịch vụ có ba thành viên cần quorum hai không nên mặc định rằng `minAvailable: 2` là tất cả những gì cần để an toàn. Còn phải kiểm tra:
+A three-member service needing a quorum of two must not assume `minAvailable: 2` makes everything safe. Also check:
 
-1. Thành viên nào là leader, replica lag và tiến trình replication có khỏe không.
-2. PVC và topology có cho phép thành viên thay node an toàn không.
-3. Việc preempt hoặc restart nhiều Pod làm mất quorum ở giai đoạn nào.
-4. Cơ chế fencing nếu node mất liên lạc, tránh hai tiến trình cùng nhận một danh tính.
-5. Kế hoạch bảo trì/rollout tuần tự và dự phòng tài nguyên thực tế.
+1. Which member is leader, replica lag, and replication health.
+2. Whether PVCs and topology permit members to change nodes safely.
+3. At what point preempting or restarting multiple Pods breaks quorum.
+4. Fencing mechanisms when a node loses connectivity, preventing split-brain dual writers.
+5. Sequential maintenance/rollout plans and real resource headroom.
 
-**Không dùng priority + PDB để thay thế điều phối failover ở tầng ứng dụng.**
+**Never use priority + PDBs as a substitute for application-level failover coordination.**
 
-## 7. Priority, QoS và node-pressure eviction là các cơ chế khác nhau
+## 7. Priority, QoS, and Node-Pressure Eviction Are Distinct Mechanisms
 
-### 7.1. PriorityClass không quyết định QoS
+### 7.1. PriorityClass Does Not Determine QoS
 
-Pod priority rất cao vẫn có thể là `BestEffort` nếu không khai báo CPU/memory requests/limits; Pod priority thấp có thể là `Guaranteed` khi mọi container có CPU và memory request bằng limit.
+A very high-priority Pod can still be `BestEffort` if it omits CPU/memory requests and limits; a low-priority Pod can be `Guaranteed` if every container sets CPU and memory requests equal to limits.
 
 ~~~yaml
 apiVersion: v1
@@ -392,69 +392,69 @@ spec:
           memory: "128Mi"
 ~~~
 
-Pod này là **Burstable** theo quy tắc CPU/memory truyền thống, mặc dù priorityClass có thể có `value: 10000`. Không nâng QoS bằng cách tăng PriorityClass; QoS cần được phân tích qua requests/limits, sau cả các cơ chế defaulting/admission.
+This Pod has **Burstable** QoS under classic CPU/memory rules, even though `PriorityClass` may carry `value: 10000`. You cannot raise QoS by raising `PriorityClass`; inspect QoS through post-defaulting/post-admission requests and limits.
 
-### 7.2. Scheduler preemption khác kubelet eviction
+### 7.2. Scheduler Preemption Differs From Kubelet Eviction
 
-| Sự kiện | Thành phần chủ đạo | Vì sao xảy ra | Vai trò của priority |
+| Event | Primary Component | Why It Happens | Role of Priority |
 |---|---|---|---|
-| **Scheduler preemption** | Scheduler | Pod priority cao Pending, không có node feasible; loại Pod thấp hơn có thể tạo chỗ | Dùng priority để xác định Pod incoming/victim. |
-| **Node-pressure eviction** | Kubelet trên node | Node thiếu memory, disk, PID hoặc tài nguyên theo ngưỡng | Có xét Pod priority cùng requests/usage và chính sách eviction. |
-| **Container OOMKilled** | Kernel/cgroup qua runtime | Container/node thiếu memory theo giới hạn và điều kiện cụ thể | Không phải một lần scheduler preemption; QoS/oom score có thể tác động tùy loại OOM. |
-| **Drain qua Eviction API** | Người vận hành/controller | Bảo trì node được chủ động thực hiện | PDB thường được áp dụng theo Eviction API; priority không tự quyết định toàn bộ tiến trình. |
-| **Deployment rollout** | Deployment controller | Pod template thay đổi, Pod cũ được thay theo strategy | Priority của Pod mới có thể tác động scheduling, nhưng rollout vẫn tuân thủ controller, readiness và capacity. |
+| **Scheduler preemption** | Scheduler | High-priority Pod Pending with no feasible node; removing lower-priority Pods may create space | Identifies incoming vs. victim Pods. |
+| **Node-pressure eviction** | Kubelet on node | Node hits memory, disk, PID, or resource thresholds | Considered alongside requests/usage and eviction policy. |
+| **Container OOMKilled** | Kernel/cgroup via runtime | Container/node hits memory limit under specific conditions | Not scheduler preemption; QoS/oom score can influence depending on OOM type. |
+| **Drain via Eviction API** | Operator/controller | Planned node maintenance | Eviction API respects PDBs; priority does not dictate the entire drain. |
+| **Deployment rollout** | Deployment controller | Pod template changed; old Pods replaced per strategy | New Pod priority can affect scheduling, while rollout obeys controller, readiness, and capacity. |
 
-Node-pressure eviction không thể được giải thích chỉ bằng quy tắc “Pod priority thấp luôn bị evict trước”. Kubelet có thể xét Pod đang sử dụng tài nguyên gây áp lực vượt requests, mức priority và tương quan usage; QoS còn có tác động trong một số cơ chế. Một Pod priority cao vẫn có thể OOM hoặc bị evict nếu node thiếu tài nguyên nghiêm trọng.
+Node-pressure eviction cannot be reduced to "lowest-priority Pods always get evicted first." Kubelet considers Pods consuming pressure resources beyond requests, priority values, and usage relationships; QoS also plays a role in certain mechanisms. Even a high-priority Pod can hit OOM or be evicted under severe node pressure.
 
-### 7.3. Requests tạo điều kiện tính capacity, không tạo SLA
+### 7.3. Requests Drive Capacity Accounting, Not SLAs
 
-Scheduler dựa trên resource requests để tính khả năng đặt Pod. Ví dụ Pod priority cao yêu cầu `500m CPU` và `1Gi memory`; nếu node còn 100m CPU request-capacity, Pod không được bind chỉ vì priority cao. Preemption có thể giúp nếu có victim priority thấp, nhưng không tạo thêm CPU hoặc RAM vật lý.
+The scheduler relies on resource requests to evaluate placement. If a high-priority Pod requests `500m CPU` and `1Gi memory` while a node has only `100m CPU` request-capacity left, the Pod does not bind merely because of high priority. Preemption can help if lower-priority victims exist, yet it cannot create physical CPU or RAM.
 
-Một Pod priority cao với CPU request thấp hơn nhu cầu thật có thể được schedule nhưng sau đó bị CPU contention; một Pod priority cao với memory request/limit không đủ vẫn có thể OOM. Cần sizing từ số liệu, không thay requests bằng “độ quan trọng”.
+A high-priority Pod with requests set below real consumption can schedule and then suffer CPU contention; one with undersized memory requests/limits can still OOM. Size resources from metrics rather than replacing requests with "criticality."
 
-### 7.4. Priority cao không thay thế số replica và đa vùng
+### 7.4. High Priority Does Not Replace Replica Counts and Multi-Zone Redundancy
 
-Khi node chết, các Pod trên node ấy không thể phục vụ dù priority của chúng lớn. Với workload quan trọng nên xem:
+When a node dies, Pods on it stop serving regardless of priority. Critical workloads still require:
 
-- Replica count và cách Service định tuyến tới **Pod Ready**.
-- Anti-affinity hoặc topology spread để giảm rủi ro chung một failure domain.
-- Pod startup/readiness/liveness probes phù hợp.
-- PodDisruptionBudget cho các hoạt động bảo trì thuộc phạm vi bảo vệ.
-- Node capacity dự phòng và autoscaler nếu tổ chức triển khai.
-- Dữ liệu, quorum và backup/restore khi là workload stateful.
+- Multiple replicas with Services routing to **Ready Pods**.
+- Anti-affinity or topology spread reducing shared failure domains.
+- Proper startup, readiness, and liveness probes.
+- PodDisruptionBudgets for covered maintenance activities.
+- Spare node capacity and autoscaling where deployed.
+- Data replication, quorum, and backup/restore for stateful workloads.
 
-Không một cấu hình PriorityClass đơn lẻ nào thay thế các lớp bảo vệ trên.
+No single `PriorityClass` configuration replaces those layers of protection.
 
-## 8. Quản trị PriorityClass: tránh “mọi Pod đều critical”
+## 8. PriorityClass Governance: Avoiding "Every Pod Is Critical"
 
-### 8.1. Dùng dải giá trị priority có chủ đích
+### 8.1. Use Intentional Priority Tiers
 
-Một chính sách **minh họa** cho workload ứng dụng:
+An **illustrative** policy for application workloads:
 
-| Mức | `value` minh họa | Mục đích | Cách kiểm soát |
+| Tier | Sample `value` | Purpose | Controls |
 |---|---:|---|---|
-| `batch-low` | 100 | Batch có thể chạy trễ, có checkpoint | Hỗ trợ retry và dừng an toàn. |
-| `service-standard` | 1000 | API thông thường | Có requests, probes, replicas và capacity định kỳ. |
-| `business-high-nonpreempting` | 5000 | Quan trọng nhưng không đuổi workload đang chạy | `preemptionPolicy: Never`. |
-| `business-critical` | 10000 | Cực kỳ quan trọng, được duyệt khả năng preempt | `PreemptLowerPriority`, giới hạn quota và review. |
+| `batch-low` | 100 | Deferrable, checkpointed batch work | Supports retries and graceful shutdown. |
+| `service-standard` | 1000 | Standard APIs | Proper requests, probes, replicas, and steady capacity. |
+| `business-high-nonpreempting` | 5000 | Important yet must not evict live workloads | `preemptionPolicy: Never`. |
+| `business-critical` | 10000 | Mission-critical, approved to preempt | `PreemptLowerPriority`, quota-capped and reviewed. |
 
-**Giá trị chỉ là ví dụ, không phải chuẩn Kubernetes bắt buộc.** Thứ tự thực tế cần căn cứ SLO, rủi ro gián đoạn và chính sách toàn cluster; không dùng hàng tỷ như class hệ thống để nâng workload nghiệp vụ.
+**Values are illustrative only, not mandatory Kubernetes defaults.** Actual ordering must reflect SLOs, disruption risk, and cluster-wide policy; never assign billion-range system values to business apps.
 
-### 8.2. Hạn chế quyền tạo và sử dụng priority cao
+### 8.2. Restrict Who Can Create and Use High Priority
 
-Vì PriorityClass là tài nguyên cluster-scoped, nên:
+Because `PriorityClass` is cluster-scoped:
 
-- Chỉ nhóm quản trị được phép tạo/sửa/xóa PriorityClass.
-- Dùng admission policy để hạn chế namespace/service account nào được tham chiếu class priority cao.
-- Ràng buộc quyền tạo/sửa Pod, Deployment, StatefulSet, Job và controller khác có thể tạo Pod priority cao.
-- Audit việc thay `priorityClassName` ở Pod template.
-- Kết hợp ResourceQuota theo PriorityClass khi cần hạn chế số Pod/requests của lớp quan trọng.
+- Allow only platform/cluster admins to create, edit, or delete `PriorityClass` objects.
+- Use admission policies to restrict which namespaces or ServiceAccounts may reference high-priority classes.
+- Restrict create/update permissions on Pods, Deployments, StatefulSets, Jobs, and other controllers capable of setting high priority.
+- Audit changes to `priorityClassName` in Pod templates.
+- Pair with PriorityClass-scoped `ResourceQuota` when capping Pods/requests in critical tiers.
 
-**RBAC giới hạn quyền tạo PriorityClass không đồng nghĩa đã chặn được quyền sử dụng một PriorityClass có sẵn.** Phải kiểm soát đường tạo Pod và policy admission.
+**Restricting who can create PriorityClasses does not restrict who can use existing ones.** You must govern Pod creation paths and admission policies too.
 
-### 8.3. Quota dành cho một PriorityClass
+### 8.3. Quota Scoped to a PriorityClass
 
-Kubernetes hỗ trợ quota dựa trên scope PriorityClass trong các cấu hình phù hợp. Ví dụ sau chỉ để minh họa cấu trúc, **không tự áp dụng lên namespace production**:
+Kubernetes supports quotas scoped to `PriorityClass` in applicable configurations. The following example is purely structural—**do not apply directly to production namespaces**:
 
 ~~~yaml
 apiVersion: v1
@@ -475,29 +475,29 @@ spec:
           - business-critical
 ~~~
 
-Mục đích là giới hạn tổng Pod/requests thuộc class được chỉ định trong namespace theo semantics ResourceQuota, nhưng cần kiểm chứng cluster version, admission, quota interaction và quy trình của tổ chức. **Quota cũng không đặt sẵn node capacity**; quota chỉ giới hạn phần tài nguyên được namespace phép yêu cầu.
+This caps total Pods and requests belonging to the named class within the namespace per `ResourceQuota` semantics; verify cluster version, admission, quota interactions, and org procedures. **Quotas also do not reserve node capacity**; they only cap what a namespace may request.
 
-### 8.4. Không tự tăng globalDefault
+### 8.4. Never Casually Raise `globalDefault`
 
-Đặt một PriorityClass có `globalDefault: true` hoặc tăng value của default có thể ảnh hưởng tới **mọi Pod mới không khai báo priorityClassName** trên toàn cluster. Điều này làm hệ thống khó phân biệt workload critical và thường, nhất là khi nhiều đội không chủ động chọn class.
+Setting `globalDefault: true` on a PriorityClass—or raising the default's value—affects **every new Pod across the cluster that omits `priorityClassName`**. That makes it hard to separate critical workloads from routine ones, especially when teams omit explicit classes.
 
-Nên để default được quản trị ổn định, class cao phải được chọn **tường minh** bởi workload đã được review. Không thay globalDefault để chữa một Pod Pending riêng lẻ.
+Keep defaults stable and conservatively low, requiring explicit review and opt-in for high-priority classes. Never change `globalDefault` just to fix one Pending Pod.
 
-## 9. Runbook khi Pod ưu tiên cao vẫn không chạy
+## 9. Runbook When a High-Priority Pod Still Fails to Run
 
-### 9.1. Bắt đầu từ context, namespace và đối tượng thật
+### 9.1. Start With Verified Context, Namespace, and Live Object
 
 ~~~bash
 kubectl config current-context
 kubectl -n app-lab get pods -o wide
-kubectl -n app-lab describe pod TEN_POD
-kubectl -n app-lab get pod TEN_POD -o yaml
+kubectl -n app-lab describe pod POD_NAME
+kubectl -n app-lab get pod POD_NAME -o yaml
 kubectl -n app-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Thay `app-lab` và `TEN_POD` bằng namespace/tên Pod thực tế; các lệnh trên mang tính minh họa, **không** yêu cầu tạo namespace `app-lab`. Với Pod do Deployment/StatefulSet quản lý, cũng kiểm tra controller và rollout để tránh sửa trực tiếp Pod sẽ bị thay thế.
+Replace `app-lab` and `POD_NAME` with real namespace/Pod names; these commands are illustrative and do **not** require creating an `app-lab` namespace. For controller-managed Pods, inspect the controller and rollout too so you don't patch an individual Pod that will be replaced.
 
-Quan sát các trường:
+Inspect fields:
 
 ~~~yaml
 spec:
@@ -511,94 +511,94 @@ status:
       reason: Unschedulable
 ~~~
 
-Đây là **trích đoạn trạng thái giả định** để nhận diện, không phải một Pod manifest hoàn chỉnh. Lý do và message thực phải lấy từ API/Events. `PodScheduled=False` khác với Pod đã được gán node nhưng container chưa tạo do image/volume/probe.
+This is a **hypothetical status snippet** for identification, not a complete Pod manifest. Real reasons and messages must come from live API/Events. `PodScheduled=False` differs from a Pod already bound to a node yet stuck on image pull, volume mount, or probes.
 
-### 9.2. Kiểm tra PriorityClass và giá trị được admission
+### 9.2. Verify PriorityClass and Resolved Admission Values
 
 ~~~bash
 kubectl get priorityclasses
-kubectl -n app-lab get pod TEN_POD \
+kubectl -n app-lab get pod POD_NAME \
   -o jsonpath='{.spec.priorityClassName}{" "}{.spec.priority}{" "}{.spec.preemptionPolicy}{"\n"}'
 ~~~
 
-Cần xác nhận:
+Verify:
 
-1. Class name có tồn tại đúng cluster và được Pod tham chiếu.
-2. `value` và `preemptionPolicy` phù hợp ý định.
-3. Pod đã được admission, không bị policy/ResourceQuota từ chối.
-4. Pod hiện có dùng giá trị nào; không đoán từ YAML nguồn nếu GitOps/admission có thể thay đổi.
+1. The class name exists on this cluster and is referenced properly by the Pod.
+2. `value` and `preemptionPolicy` match intent.
+3. The Pod passed admission and wasn't rejected by policy or `ResourceQuota`.
+4. Which values the live Pod actually carries; do not guess from local YAML if GitOps or admission may mutate it.
 
-Nếu có lỗi Forbidden khi đọc PriorityClass, đề nghị quản trị viên cung cấp thông tin class được phép sử dụng. Không tự xin quyền cluster-admin chỉ để xử lý Pod Pending.
+If reading `PriorityClass` returns `Forbidden`, ask administrators which classes are permitted. Never request `cluster-admin` purely to debug a Pending Pod.
 
-### 9.3. Kiểm tra nguyên nhân `FailedScheduling` trước khi kết luận “preemption lỗi”
+### 9.3. Check `FailedScheduling` Reasons Before Blaming "Broken Preemption"
 
 ~~~bash
-kubectl -n app-lab describe pod TEN_POD
+kubectl -n app-lab describe pod POD_NAME
 kubectl get nodes -o wide
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ~~~
 
-Trong Events, phân biệt các nhóm thông báo:
+In Events, distinguish these message categories:
 
-| Dấu hiệu | Câu hỏi chẩn đoán | Cách xử lý đúng hướng |
+| Symptom | Diagnostic Question | Right Direction |
 |---|---|---|
-| `Insufficient cpu` / `Insufficient memory` | Requests mới có vượt capacity còn lại hoặc mọi node không đủ allocatable không? | Kiểm tra requests, node pool, quota, autoscaling; preemption chỉ giúp nếu có victim thấp phù hợp. |
-| `node(s) didn't match node selector/affinity` | Có node nào mang label/zone bắt buộc không? | Sửa placement hoặc cung cấp node đúng, không tăng priority vô ích. |
-| `untolerated taint` | Pod có toleration cần thiết và được phép dùng node ấy không? | Xem taint, security/isolation và policy, không tự gỡ taint hệ thống. |
-| `volume node affinity conflict` | PVC/PV có chỉ cho phép một zone/node khác không? | Kiểm tra PV topology, CSI và storage policy. |
-| `Too many pods` | Đã đạt giới hạn Pod cho node chưa? | Capacity/scheduling và giới hạn node, không suy CPU đủ là đã đủ mọi resource. |
-| `No preemption victims found` | Có Pod priority thấp có thể loại để giải quyết constraints không? | Đối chiếu priority, requests, policy, workload hiện có và topology. |
-| `Preemption is not helpful for scheduling` | Dù loại Pod thấp, có node nào trở nên feasible không? | Tập trung vào nodeSelector, affinity, taints, storage hoặc requests quá lớn. |
-| API từ chối vì `ResourceQuota` | Namespace/quota cho class đã hết chưa? | Dùng runbook quota/capacity; preemption không vượt quota. |
+| `Insufficient cpu` / `Insufficient memory` | Do new requests exceed remaining capacity or every node's allocatable total? | Inspect requests, node pools, quotas, autoscaling; preemption helps only if lower-priority victims exist. |
+| `node(s) didn't match node selector/affinity` | Do any nodes carry the required labels/zones? | Fix placement rules or supply matching nodes; raising priority won't help. |
+| `untolerated taint` | Does the Pod hold the required toleration and permission for that node? | Review taint, security/isolation, and policy; never strip system taints. |
+| `volume node affinity conflict` | Is the PVC/PV restricted to another zone or node? | Inspect PV topology, CSI, and storage policy. |
+| `Too many pods` | Has the node hit its max Pod limit? | Check node Pod density limits rather than assuming free CPU means free slots. |
+| `No preemption victims found` | Are there lower-priority Pods whose removal solves all constraints? | Compare priorities, requests, policies, existing workloads, and topology. |
+| `Preemption is not helpful for scheduling` | Even if lower-priority Pods leave, would any node become feasible? | Focus on `nodeSelector`, affinity, taints, storage, or oversized requests. |
+| API rejected due to `ResourceQuota` | Is namespace/class quota exhausted? | Follow quota/capacity runbooks; preemption cannot bypass quotas. |
 
-Thông báo có thể khác theo Kubernetes version và plugin scheduler. Chỉ coi bảng là **định hướng**, rồi xác nhận bằng Events/spec/metric thực.
+Messages vary by Kubernetes version and scheduler plugins. Treat this table as **guidance**, then verify against live Events, specs, and metrics.
 
-### 9.4. Kiểm tra preemption đang diễn ra hay chỉ đang chờ
+### 9.4. Check Whether Preemption Is Active or Waiting
 
 ~~~bash
-kubectl -n app-lab get pod TEN_POD \
+kubectl -n app-lab get pod POD_NAME \
   -o custom-columns='NAME:.metadata.name,PRIORITY:.spec.priority,POLICY:.spec.preemptionPolicy,NOMINATED:.status.nominatedNodeName,NODE:.spec.nodeName,PHASE:.status.phase'
 
-kubectl -n app-lab describe pod TEN_POD
+kubectl -n app-lab describe pod POD_NAME
 ~~~
 
-Nếu có `nominatedNodeName`, việc chọn victim có thể đang được xử lý; kiểm tra sự kiện trên Pod và node theo quyền được cấp. Đừng lập tức force-delete các Pod khác để làm node trống. Nếu chưa có nomination, vẫn có thể đang chờ tài nguyên hoặc scheduler chưa tìm được phương án.
+If `nominatedNodeName` is populated, victim termination may be underway; inspect Pod and node Events per your permissions. Never force-delete other Pods to clear a node immediately. If no nomination appears, the Pod may still be waiting for resources or the scheduler has found no viable preemption plan.
 
-### 9.5. Nếu Pod đã được schedule nhưng vẫn chưa Ready
+### 9.5. If the Pod Is Already Scheduled Yet Not Ready
 
-Khi `spec.nodeName` đã có giá trị, vấn đề có thể **không còn thuộc scheduling**:
+Once `spec.nodeName` is set, the issue is likely **no longer scheduling**:
 
 ~~~bash
-kubectl -n app-lab get pod TEN_POD -o wide
-kubectl -n app-lab describe pod TEN_POD
-kubectl -n app-lab logs TEN_POD -c TEN_CONTAINER --tail=100
+kubectl -n app-lab get pod POD_NAME -o wide
+kubectl -n app-lab describe pod POD_NAME
+kubectl -n app-lab logs POD_NAME -c CONTAINER_NAME --tail=100
 kubectl -n app-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- `ImagePullBackOff`: registry, image tag/digest, imagePullSecrets hoặc node network.
-- `ContainerCreating` / `FailedMount`: volume/CSI, container runtime hoặc network sandbox.
-- `CrashLoopBackOff`: chương trình exit/restart lặp lại; đọc log và `lastState`.
-- `Running` nhưng `Ready=False`: readiness/startup probe, application dependency hoặc readiness gates.
-- `OOMKilled`: memory limit/usage, **không** chữa bằng tăng Pod priority.
+- `ImagePullBackOff`: registry, image tag/digest, `imagePullSecrets`, or node networking.
+- `ContainerCreating` / `FailedMount`: volume/CSI, container runtime, or network sandbox.
+- `CrashLoopBackOff`: container exiting/restarting repeatedly; check logs and `lastState`.
+- `Running` yet `Ready=False`: readiness/startup probe, application dependency, or readiness gates.
+- `OOMKilled`: memory limit/usage; **not** fixed by raising Pod priority.
 
-**Priority chỉ tác động tới một phần quá trình điều phối Pod**. Không dùng preemption để xử lý bug ứng dụng.
+**Priority affects only a specific slice of Pod orchestration.** Never use preemption to work around application bugs.
 
-## 10. Bài thực hành không gây preemption trên cluster lab
+## 10. Non-Disruptive Practice on a Lab Cluster
 
-### Mục tiêu và hai cách thực hiện
+### Objective and Two Paths
 
-Mục tiêu là **quan sát** PriorityClass, priority được gán cho Pod và `preemptionPolicy: Never`. Bài lab **không cố tình tạo thiếu tài nguyên hoặc đẩy Pod khác khỏi node**, nên phù hợp hơn với môi trường được quản lý.
+The goal is **observing** `PriorityClass`, resolved Pod priority, and `preemptionPolicy: Never`. This lab **does not intentionally exhaust resources or evict other Pods**, making it safer for managed environments.
 
-Có hai lộ trình:
+Two paths:
 
-- **Lộ trình A (chỉ đọc):** nếu không có quyền tạo PriorityClass cluster-scoped, dùng các lệnh đọc/quan sát trong namespace được cấp. Không tạo Pod hoặc thay policy cluster.
-- **Lộ trình B (ghi có kiểm soát):** chỉ trên **cluster test cô lập hoặc môi trường được admin cho phép rõ**, tạo hai PriorityClass `globalDefault: false` và `preemptionPolicy: Never`, sau đó tạo hai Pod nhỏ trong namespace lab.
+- **Path A (read-only):** if you lack permission to create cluster-scoped `PriorityClass` objects, use read-only inspection commands inside an authorized namespace. Do not create Pods or change cluster policies.
+- **Path B (controlled write):** only on an **isolated test cluster or an environment explicitly approved by admins**, create two PriorityClasses with `globalDefault: false` and `preemptionPolicy: Never`, then run two small Pods in a lab namespace.
 
-**Không yêu cầu người học có quyền cluster-admin.** Nếu tổ chức không cho phép tạo PriorityClass, hoàn thành lộ trình A hoặc nhờ quản trị viên chuẩn bị class trong cluster lab.
+**`cluster-admin` is not required.** If your org prohibits creating PriorityClasses, complete Path A or ask admins to pre-create classes in the lab cluster.
 
-### Bước 1 — Kiểm tra context và quyền
+### Step 1 — Verify Context and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -608,36 +608,36 @@ kubectl auth can-i create priorityclasses.scheduling.k8s.io
 kubectl auth can-i create namespaces
 ~~~
 
-Nếu cluster không phải test cluster đúng dự kiến, **dừng trước mọi lệnh ghi**. Quyền tạo PriorityClass là quyền cấp cluster; chỉ dùng khi đã được phê duyệt rõ.
+If the active cluster is not your intended test cluster, **stop before any write command**. Creating PriorityClasses is a cluster-scoped privilege; use it only with explicit approval.
 
-### Bước 2A — Chỉ đọc class và Pod đã tồn tại
+### Step 2A — Read-Only Inspection of Existing Classes and Pods
 
 ~~~bash
-# Lệnh cần quyền đọc PriorityClass
+# Requires read access to PriorityClass
 kubectl get priorityclasses
 
-# Với một namespace được cấp quyền đọc:
-kubectl -n TEN_NAMESPACE get pods \
+# Inside a namespace you are permitted to read:
+kubectl -n TARGET_NAMESPACE get pods \
   -o custom-columns='NAME:.metadata.name,CLASS:.spec.priorityClassName,VALUE:.spec.priority,POLICY:.spec.preemptionPolicy,PHASE:.status.phase'
 
-# Xem Events và nguyên nhân của một Pod được phép quan sát
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
+# Inspect Events and conditions on an observable Pod
+kubectl -n TARGET_NAMESPACE describe pod POD_NAME
 ~~~
 
-Thay `TEN_NAMESPACE` và `TEN_POD` theo quyền thực tế. Nếu không có Pod Pending trong phạm vi đọc, bạn vẫn có thể so sánh các trường priority và chính sách class; **không cần cố tình tạo sự cố** để xem preemption.
+Substitute `TARGET_NAMESPACE` and `POD_NAME` per your access. Even if no Pending Pod exists in your view, you can compare priority fields and class policies; **there is no need to induce an outage** just to watch preemption.
 
-### Bước 2B — Tạo hai PriorityClass thử nghiệm không preempt
+### Step 2B — Create Two Non-Preempting Lab PriorityClasses
 
-Chỉ thực hiện trên cluster test với quyền đã được cấp. Trước tiên kiểm tra tên class để tránh ghi đè object của người khác:
+Run only on a test cluster with granted permissions. First confirm class names don't overwrite someone else's objects:
 
 ~~~bash
 kubectl get priorityclass training-007-low
 kubectl get priorityclass training-007-high-nonpreempting
 ~~~
 
-Hai lệnh có thể trả NotFound nếu chưa có class. Nếu đã tồn tại, **không overwrite**; chọn tên riêng khác và cập nhật toàn bộ reference trong manifest.
+Both commands should return `NotFound` if unused. If either already exists, **do not overwrite**; pick unique names and update all references in the manifests.
 
-Lưu thành `priorityclasses.yaml`:
+Save as `priorityclasses.yaml`:
 
 ~~~yaml
 apiVersion: scheduling.k8s.io/v1
@@ -659,7 +659,7 @@ preemptionPolicy: Never
 description: "Disposable training class: higher priority, no preemption"
 ~~~
 
-Cả hai class đều **không có khả năng chủ động preempt**, bất kể Pod có đang Pending hay không. Đây là điểm khác với việc tạo class priority cao mặc định `PreemptLowerPriority` trên shared cluster.
+Neither class **can initiate preemption**, regardless of whether Pods go Pending. That prevents the hazard of creating a default `PreemptLowerPriority` high-priority class on a shared cluster.
 
 ~~~bash
 kubectl apply --dry-run=server -f priorityclasses.yaml
@@ -667,16 +667,16 @@ kubectl apply -f priorityclasses.yaml
 kubectl get priorityclasses
 ~~~
 
-**Chú ý:** PriorityClass là tài nguyên **cluster-scoped**. Lệnh `-n` không cô lập tác động của việc tạo PriorityClass vào namespace. Mặc dù `globalDefault: false` và `Never` giảm rủi ro, việc tạo class vẫn cần quản trị tên và quyền.
+**Attention:** `PriorityClass` is **cluster-scoped**. Passing `-n` does not isolate PriorityClass creation to a namespace. Even though `globalDefault: false` and `Never` minimize risk, creating classes still requires proper naming and permission governance.
 
-### Bước 3B — Tạo namespace và hai Pod nhỏ
+### Step 3B — Create Lab Namespace and Two Small Pods
 
 ~~~bash
 kubectl create namespace priority-lab-007
 kubectl auth can-i create pods -n priority-lab-007
 ~~~
 
-Lưu file `pods.yaml`:
+Save `pods.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -726,7 +726,7 @@ spec:
           memory: "64Mi"
 ~~~
 
-Hai Pod đều có CPU/memory request và limit giống nhau, vì vậy có cùng lớp QoS **Burstable**; chỉ khác `priorityClassName` và giá trị priority. Điều này minh họa **priority không phải QoS**.
+Both Pods share identical CPU/memory requests and limits, giving them the exact same **Burstable** QoS class while differing only in `priorityClassName` and priority value. This illustrates that **priority is not QoS**.
 
 ~~~bash
 kubectl apply --dry-run=server -f pods.yaml
@@ -736,9 +736,9 @@ kubectl -n priority-lab-007 wait --for=condition=Ready pod \
   -l app=priority-demo --timeout=180s
 ~~~
 
-Chỉ tiếp tục nếu có đủ tài nguyên node và image pull bình thường. Khi `sleep 900` kết thúc, Pod với `restartPolicy: Never` có thể chuyển sang `Succeeded`; nếu quan sát quá muộn, readiness không còn là điểm kiểm tra tốt nhất.
+Proceed only if node resources suffice and image pulls succeed. When `sleep 900` finishes, Pods with `restartPolicy: Never` transition to `Succeeded`; if you check too late, readiness is no longer the best check.
 
-### Bước 4B — So sánh priority, preemptionPolicy và QoS
+### Step 4B — Compare Priority, preemptionPolicy, and QoS
 
 ~~~bash
 kubectl -n priority-lab-007 get pods -l app=priority-demo \
@@ -748,7 +748,7 @@ kubectl -n priority-lab-007 describe pod low-demo
 kubectl -n priority-lab-007 describe pod high-demo
 ~~~
 
-Kết quả kỳ vọng (**chỉ minh họa**):
+Expected output (**illustrative only**):
 
 ~~~text
 NAME       CLASS                            VALUE  POLICY  QOS
@@ -756,9 +756,9 @@ low-demo   training-007-low                 100    Never   Burstable
 high-demo  training-007-high-nonpreempting  10000  Never   Burstable
 ~~~
 
-Node thực tế, thứ tự dòng và các trạng thái khác có thể khác. Vì cả hai class đều `Never`, bài lab **không tạo điều kiện cho hai Pod này chủ động đuổi Pod khác**. Sự khác biệt trong thứ tự scheduler xem xét cũng có thể không quan sát được khi cluster đủ capacity và hai Pod được schedule gần như đồng thời; đây không phải lỗi bài thực hành.
+Actual node names, row ordering, and status columns can vary. Since both classes use `Never`, the lab **does not permit either Pod to evict other Pods**. Queue ordering differences may also be unobservable when the cluster has plenty of capacity and both schedule nearly simultaneously; that is normal for the lab.
 
-### Bước 5 — Đọc Events nếu Pod Pending
+### Step 5 — Inspect Events If Pods Stay Pending
 
 ~~~bash
 kubectl -n priority-lab-007 get pods -o wide
@@ -766,11 +766,11 @@ kubectl -n priority-lab-007 get events --sort-by=.lastTimestamp
 kubectl -n priority-lab-007 describe pod high-demo
 ~~~
 
-Nếu Pod có priority cao nhưng vẫn Pending, tìm nguyên nhân `FailedScheduling` rồi đối chiếu với tài nguyên node, taints và policy. **Không đổi preemptionPolicy sang `PreemptLowerPriority` để ép ra kết quả thực nghiệm**. Mục tiêu của lab là quan sát an toàn, không chứng minh scheduler có thể trục xuất một workload khác.
+If a high-priority Pod stays Pending, locate the `FailedScheduling` reason and check node resources, taints, and policies. **Do not flip `preemptionPolicy` to `PreemptLowerPriority` just to force an experimental eviction.** The lab aims at safe observation, not proving the scheduler can evict another workload.
 
-### Bước 6 — Dọn dẹp tách riêng namespace và PriorityClass
+### Step 6 — Clean Up Namespace and PriorityClasses Separately
 
-Xác minh lại context, các Pod và ownership:
+Re-verify context, Pods, and ownership:
 
 ~~~bash
 kubectl config current-context
@@ -779,120 +779,120 @@ kubectl get priorityclass training-007-low
 kubectl get priorityclass training-007-high-nonpreempting
 ~~~
 
-Chỉ nếu namespace do bạn tạo và không chứa dữ liệu/workload khác:
+Only if you created the namespace and no other data/workloads exist inside it:
 
 ~~~bash
 kubectl delete namespace priority-lab-007
 ~~~
 
-**Đối với PriorityClass cluster-scoped:** chỉ xóa nếu chúng **do bạn tạo riêng**, đã xác minh không còn Pod nào ở các namespace khác tham chiếu, và quản trị viên cho phép dọn. Trên cluster lab cô lập đã xác minh, có thể dùng:
+**For cluster-scoped PriorityClasses:** delete them only if **you created them exclusively**, verified no Pods in any other namespace reference them, and admins permit cleanup. On a verified isolated lab cluster, run:
 
 ~~~bash
 kubectl delete priorityclass training-007-low
 kubectl delete priorityclass training-007-high-nonpreempting
 ~~~
 
-Nếu không thể xác minh việc class có được dùng ở namespace khác hay không, **không tự xóa**; báo quản trị viên để xử lý. Không dùng tên class trùng policy thật của tổ chức ngay từ đầu.
+If you cannot confirm whether another namespace uses a class, **do not delete it yourself**; notify admins instead. Never use class names matching real org policies in the first place.
 
-## 11. Tình huống thiết kế cho workload ưu tiên
+## 11. Design Scenarios for Priority Workloads
 
-### 11.1. API thanh toán và batch báo cáo cùng cluster
+### 11.1. Payment API and Reporting Batch Jobs Sharing a Cluster
 
-Giả sử cluster chạy:
+Suppose a cluster runs:
 
-- `payments-api`: 4 replicas, cần availability cao, PriorityClass value 10000.
-- `daily-report`: batch retry được, có checkpoint, PriorityClass value 100.
-- Mỗi node có một phần capacity dự phòng, autoscaler (nếu được cài đặt) có giới hạn node pool.
+- `payments-api`: 4 replicas, high availability needed, PriorityClass value 10000.
+- `daily-report`: retryable, checkpointed batch job, PriorityClass value 100.
+- Nodes maintain buffer capacity; autoscaler (if installed) has node pool limits.
 
-Khi API cần scale-out nhưng node đầy requests, scheduler có thể cân nhắc preempt Pod batch nếu policies cho phép và việc loại batch tạo chỗ. **Điều kiện an toàn**:
+When the API scales out on nodes full of requests, the scheduler may preempt batch Pods if policies allow and removing batch Pods creates room. **Safety conditions:**
 
-1. Batch phải chịu graceful termination, retry và không ghi trùng dữ liệu.
-2. API vẫn cần resource requests đúng, image pull, readiness và warm-up.
-3. Cluster có kế hoạch capacity để hạn chế preemption xảy ra quá thường xuyên.
-4. HPA và node autoscaler được giám sát; priority không thay thế khả năng mở node mới.
-5. PDB của batch/API được cân nhắc, nhưng PDB không chặn tuyệt đối preemption.
+1. Batch jobs must support graceful termination, retries, and idempotency (no duplicate writes).
+2. The API still requires accurate resource requests, fast image pulls, readiness, and warm-up handling.
+3. The cluster maintains capacity headroom to keep preemption infrequent.
+4. HPA and node autoscaling are monitored; priority does not replace provisioning new nodes.
+5. PDBs on batch/API are considered, remembering PDBs do not strictly block preemption.
 
-Nếu batch gửi email hoặc thanh toán mà không idempotent, bị preempt có thể tạo duplicate khi retry. Vì vậy **thiết kế Job/CronJob và PriorityClass phải được xét cùng nhau**, không tách rời.
+If a batch job sends emails or charges payments without idempotency, preemption followed by retry can create duplicates. Therefore, **Job/CronJob design and PriorityClass policy must be evaluated together**, never in isolation.
 
-### 11.2. Database ba thành viên có quorum
+### 11.2. Three-Member Quorum Database
 
-Giả sử cluster chỉ đủ tài nguyên cho hai thành viên nếu một Pod khác bị preempt, hoặc database có nguy cơ mất quorum khi bị preempt đồng thời. Priority cao **không giải quyết** replica lag, PV topology, leader fencing hay backup.
+Suppose the cluster has room for only two members unless another Pod is preempted, or the database risks losing quorum if preempted simultaneously. High priority **cannot fix** replica lag, PV topology, leader fencing, or backups.
 
-Ưu tiên với database cần:
+Databases need:
 
-- Dự phòng đủ capacity và phân bố topology có chủ đích.
-- Requests/limits được đo, probes phản ánh leader/follower phù hợp.
-- PDB, rollout và node drain được thiết kế theo quorum.
-- CSI/storage và kế hoạch failover an toàn, tránh hai writer.
-- Cảnh báo về pending scheduling, replication health, quorum và dữ liệu.
+- Dedicated capacity buffer and deliberate topology distribution.
+- Measured requests/limits and probes reflecting leader/follower readiness appropriately.
+- PDBs, rollouts, and node drains designed around quorum.
+- CSI/storage and safe failover plans preventing dual writers.
+- Alerts on pending scheduling, replication health, quorum, and data integrity.
 
-Không “bảo vệ database” chỉ bằng cách gán `system-node-critical` hoặc preempt mọi Pod khác.
+Never "protect a database" merely by assigning `system-node-critical` or expecting it to preempt everything else.
 
-### 11.3. HPA scale nhanh khi node đang đầy
+### 11.3. Rapid HPA Scale-Out on Full Nodes
 
-HPA có thể tăng `spec.replicas` của Deployment, nhưng các Pod mới vẫn cần scheduler tìm node. Nếu chúng có priority cao và cho phép preempt:
+HPA can raise a Deployment's `spec.replicas`, yet new Pods still need the scheduler to find nodes. If those Pods have high priority and allow preemption:
 
-1. API có thể nhận thêm Pod nhanh hơn **nếu** có victim thấp phù hợp.
-2. Các batch/worker thấp có thể bị gián đoạn nhiều lần trong giai đoạn tăng tải.
-3. Nếu mọi node đều thiếu capacity hoặc storage/topology không đáp ứng, API vẫn Pending.
-4. Cluster Autoscaler/Karpenter hoặc hệ thống node provisioning khác **chỉ hoạt động khi đã được cài và cấu hình**, còn chịu giới hạn quota, node pool và thời gian khởi tạo.
+1. The API can claim nodes faster **if** lower-priority victims exist.
+2. Low-priority batch/workers may churn repeatedly during traffic spikes.
+3. If every node still lacks capacity or storage/topology fails, the API stays Pending.
+4. Cluster Autoscaler/Karpenter or node provisioners **operate only if installed and configured**, and remain bounded by quotas, node pool limits, and boot time.
 
-Giải pháp bền vững thường là phối hợp **capacity buffer, HPA, requests sizing, PriorityClass có governance, workload checkpointing và SLO monitoring**.
+A sustainable solution combines **capacity buffers, HPA, accurate requests, governed PriorityClasses, workload checkpointing, and SLO monitoring**.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Priority 10000 chắc chắn chạy trước mọi Pod khác ở mọi node.” | Priority ảnh hưởng hàng đợi và một số quyết định preemption; còn phải có node feasible, tài nguyên và điều kiện scheduling. |
-| “`preemptionPolicy: Never` nghĩa là Pod này không bị preempt.” | Nó không chủ động preempt; Pod priority cao hơn vẫn có thể chọn nó làm victim. |
-| “Pod có `nominatedNodeName` là đã được gán node.” | Nomination không phải binding; cần xem `spec.nodeName` và Pod conditions. |
-| “PriorityClass là tài nguyên namespace, có thể tạo cùng tên ở các namespace.” | PriorityClass **cluster-scoped** và tên dùng chung toàn cluster. |
-| “Đặt PriorityClass cao là đủ bảo vệ dữ liệu database.” | Không thay quorum, PVC, fencing, backup hoặc HA thiết kế ở ứng dụng. |
-| “Preemption luôn loại được Pod priority thấp để tạo capacity.” | Phụ thuộc requests, constraints, node pool, PV topology và tập victim khả thi. |
-| “Preemption tôn trọng PDB tuyệt đối.” | Scheduler cố giảm vi phạm PDB theo best effort, vẫn có thể vi phạm khi cần. |
-| “PDB bảo vệ khỏi node crash, OOM và xóa Pod trực tiếp.” | PDB chủ yếu dùng cho các disruption thuộc phạm vi Eviction API; không chặn mọi sự cố. |
-| “Priority cao đồng nghĩa QoS Guaranteed.” | QoS từ CPU/memory requests/limits, priority là một thuộc tính scheduling độc lập. |
-| “BestEffort luôn bị kubelet evict trước, nên PriorityClass không quan trọng.” | Node-pressure eviction có chính sách riêng, xét priority cùng requests/usage, không dùng thứ tự tuyệt đối đơn giản. |
-| “Một Pod Pending vì taint/zone chỉ cần tăng priority.” | Preemption không sửa nodeSelector, taint thiếu toleration hoặc storage topology sai. |
-| “Pod priority cao được dành CPU/RAM vật lý cho toàn bộ vòng đời.” | Priority không đặt trước capacity; scheduler dùng requests và runtime có cơ chế chia sẻ/giới hạn. |
-| “Tạo PriorityClass `globalDefault: true` chỉ ảnh hưởng namespace hiện tại.” | Global default có thể ảnh hưởng Pod mới toàn cluster không chỉ rõ class. |
-| “Ai cũng có thể dùng class high vì đã giới hạn quyền tạo PriorityClass.” | Còn phải kiểm soát đường tạo Pod, admission và quota; quyền tạo class khác quyền sử dụng class. |
-| “Preempt Pod thấp hơn không gây tác động nghiệp vụ.” | Pod victim có thể đang giữ transaction, connection hoặc state; cần retry, checkpoint và graceful shutdown. |
+| "Priority 10000 guarantees running ahead of all other Pods on every node." | Priority influences queue order and some preemption; feasible nodes, capacity, and constraints are still required. |
+| "`preemptionPolicy: Never` means this Pod cannot be preempted." | It only stops this Pod from preempting others; higher-priority Pods can still pick it as a victim. |
+| "Having `nominatedNodeName` means the Pod is bound to that node." | Nomination is not binding; check `spec.nodeName` and Pod conditions. |
+| "PriorityClass is namespaced, so each namespace can create the same name." | `PriorityClass` is **cluster-scoped** and shares names cluster-wide. |
+| "Setting a high PriorityClass protects database data." | Does not replace quorum, PVCs, fencing, backups, or application HA design. |
+| "Preemption always evicts low-priority Pods to make space." | Depends on requests, constraints, node pools, PV topology, and feasible victim sets. |
+| "Preemption strictly obeys PDBs." | Scheduler honors PDBs best-effort; it can still violate a PDB if needed. |
+| "PDBs protect against node crashes, OOM, and direct Pod deletion." | PDBs apply primarily to Eviction API disruptions; they cannot stop all failures. |
+| "High priority means Guaranteed QoS." | QoS comes from CPU/memory requests/limits; priority is an independent scheduling attribute. |
+| "BestEffort Pods always get evicted first by kubelet, so PriorityClass doesn't matter." | Node-pressure eviction follows its own rules weighing priority alongside requests and usage, not one rigid order. |
+| "A Pod Pending due to taint/zone just needs higher priority." | Preemption cannot fix `nodeSelector`, untolerated taints, or wrong storage topology. |
+| "High-priority Pods reserve physical CPU/RAM for their entire lifetime." | Priority does not reserve physical capacity; the scheduler uses requests while runtime handles sharing/limits. |
+| "Creating `PriorityClass` with `globalDefault: true` affects only my namespace." | Global default affects new Pods across the whole cluster omitting a class. |
+| "Restricting PriorityClass creation stops anyone from using high priority." | You must also restrict Pod creation paths, admission, and quotas; creating classes differs from using them. |
+| "Preempting low-priority Pods has zero business impact." | Victim Pods may hold active transactions, connections, or state; retries, checkpoints, and graceful shutdown are required. |
 
-## 13. Checklist áp dụng vào workload thật
+## 13. Production Adoption Checklist
 
-- [ ] Xác định đúng cluster, namespace, workload owner và nguồn quản lý manifest/GitOps.
-- [ ] Mục tiêu business của priority có rõ ràng và được tổ chức chấp thuận không?
-- [ ] PriorityClass có tên, `value`, `globalDefault` và `preemptionPolicy` đúng chính sách?
-- [ ] Đã kiểm soát ai được tạo PriorityClass và **ai được dùng** class priority cao?
-- [ ] Đã kiểm tra ResourceQuota, admission, PriorityClass scope và khả năng schedule?
-- [ ] Pod có CPU/memory requests chính xác, limits hợp lý, không dựa vào priority thay capacity?
-- [ ] Đã phân biệt PriorityClass với QoS, PDB, eviction và cơ chế autoscaling?
-- [ ] Nếu cho phép preemption, victim workload có hỗ trợ retry, checkpoint, shutdown và khôi phục an toàn?
-- [ ] Với ứng dụng stateful, đã xét leader/quorum, fencing, PVC topology, backup và kế hoạch failover?
-- [ ] Có capacity buffer hoặc node autoscaling phù hợp để giảm tần suất preemption không?
-- [ ] Các ràng buộc nodeSelector/affinity/taints/topology/CSI có đáp ứng trên node ứng viên?
-- [ ] Đã kiểm tra `PodScheduled`, `nominatedNodeName`, scheduler Events và `spec.nodeName`?
-- [ ] Đã xác minh image pull, startup/readiness, Service endpoints và SLO sau khi Pod được bind?
-- [ ] Đã kiểm thử trên cluster lab an toàn và có kế hoạch rollback thay đổi Pod template không?
-- [ ] Có alert cho Pending kéo dài, số lần preemption, victim churn và ảnh hưởng ứng dụng thấp priority?
+- [ ] Verified target cluster, namespace, workload owner, and manifest/GitOps source of truth.
+- [ ] Is the business justification for priority clear and approved by the organization?
+- [ ] Do PriorityClass name, `value`, `globalDefault`, and `preemptionPolicy` follow policy?
+- [ ] Controlled who can create PriorityClasses and **who can reference** high-priority classes?
+- [ ] Reviewed `ResourceQuota`, admission policies, PriorityClass scope, and scheduling feasibility?
+- [ ] Do Pods declare accurate CPU/memory requests and reasonable limits instead of substituting priority for capacity?
+- [ ] Distinguished `PriorityClass` from QoS, PDBs, eviction, and autoscaling?
+- [ ] If preemption is allowed, do potential victim workloads support safe retries, checkpoints, shutdown, and recovery?
+- [ ] For stateful apps, evaluated leader/quorum, fencing, PVC topology, backups, and failover plans?
+- [ ] Provided capacity buffers or node autoscaling to minimize frequent preemption?
+- [ ] Confirmed `nodeSelector`/affinity/taints/topology/CSI constraints are satisfiable on candidate nodes?
+- [ ] Checked `PodScheduled`, `nominatedNodeName`, scheduler Events, and `spec.nodeName`?
+- [ ] Verified image pull, startup/readiness, Service endpoints, and SLOs after binding?
+- [ ] Tested safely in a lab cluster and prepared a rollback plan for Pod template changes?
+- [ ] Configured alerts for prolonged Pending, preemption frequency, victim churn, and impact on lower-priority apps?
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `PriorityClass` là tài nguyên namespace hay cluster-scoped? Điều này ảnh hưởng cách quản lý tên và RBAC thế nào?
-2. Một Pod priority 10000 nhưng `preemptionPolicy: Never`, còn Pod priority 100 có `PreemptLowerPriority`. Pod nào có thể chủ động preempt Pod còn lại khi không có node feasible?
-3. Vì sao `preemptionPolicy: Never` không bảo đảm Pod sẽ không trở thành victim của một Pod khác?
-4. Nếu incoming Pod cần 16Gi RAM nhưng node lớn nhất chỉ có 8Gi allocatable, tăng priority hoặc preempt tất cả Pod có giúp không?
-5. Scheduler có thể preempt Pod priority bằng với incoming Pod không, theo hành vi thông thường?
-6. `Pod.status.nominatedNodeName` và `Pod.spec.nodeName` khác nhau như thế nào?
-7. Khi Pod Pending báo `node(s) didn't match node selector`, vì sao preemption có thể không hữu ích?
-8. Scheduler preemption có tuân thủ PDB tuyệt đối không? Vì sao không nên dùng PDB thay cho cơ chế bảo vệ quorum?
-9. Pod priority cao có thể là BestEffort không? Điều kiện CPU/memory nào khiến điều đó xảy ra?
-10. Phân biệt scheduler preemption, kubelet node-pressure eviction và container OOMKilled theo tác nhân/kết quả.
-11. Vì sao đặt `globalDefault: true` cho class priority cao có thể ảnh hưởng ngoài namespace của người tạo?
-12. Nếu chỉ hạn chế quyền tạo PriorityClass mà mọi developer vẫn tạo Deployment dùng class critical, còn lỗ hổng quản trị nào?
-13. Khi HPA tăng số replica nhưng node đầy và không tìm được victim priority thấp, cần cân nhắc những giải pháp nào?
-14. Một Pod priority cao đã Running nhưng chưa Ready vì image pull hoặc readiness sai. Có nên tăng priority tiếp không?
-15. Vì sao một Job batch bị preempt cần có retry và idempotency trước khi xem đó là hành vi an toàn?
+1. Is `PriorityClass` namespaced or cluster-scoped? How does that affect naming and RBAC?
+2. Pod A has priority 10000 with `preemptionPolicy: Never`; Pod B has priority 100 with `PreemptLowerPriority`. Which Pod can initiate preemption when no feasible node exists?
+3. Why does `preemptionPolicy: Never` not guarantee a Pod will never become another Pod's victim?
+4. If an incoming Pod requests 16Gi RAM and the largest node has only 8Gi allocatable, will raising priority or preempting every Pod help?
+5. Under normal scheduler behavior, can the scheduler preempt Pods with priority equal to the incoming Pod?
+6. How do `Pod.status.nominatedNodeName` and `Pod.spec.nodeName` differ?
+7. When a Pending Pod reports `node(s) didn't match node selector`, why is preemption unlikely to help?
+8. Does scheduler preemption always obey PDBs? Why shouldn't PDBs replace quorum safeguards?
+9. Can a high-priority Pod have `BestEffort` QoS? What CPU/memory configuration produces that?
+10. Compare scheduler preemption, kubelet node-pressure eviction, and container `OOMKilled` by actor and outcome.
+11. Why can setting `globalDefault: true` on a high-priority class impact workloads outside the creator's namespace?
+12. If you restrict creating PriorityClasses yet every developer can create Deployments referencing critical classes, what governance gap remains?
+13. When HPA scales replicas up while nodes are full and no lower-priority victims exist, what solutions should be considered?
+14. A high-priority Pod is Running yet Not Ready due to image pull or readiness failures. Should you raise priority further?
+15. Why must a preemptible batch Job implement retries and idempotency before preemption can be considered safe?
 
-**Ghi nhớ:** `PriorityClass` là cơ chế **ưu tiên lập lịch ở cấp cluster**. `preemptionPolicy: PreemptLowerPriority` cho phép scheduler cân nhắc nhường chỗ từ Pod priority thấp hơn; `Never` vẫn xếp Pod theo priority nhưng **không chủ động preempt**. Priority không làm tăng CPU/RAM, không bỏ qua node constraints, không bảo đảm PDB tuyệt đối, không thay QoS hay bảo vệ dữ liệu của ứng dụng. Hãy kết hợp **requests đúng, capacity dự phòng, admission/quota, graceful shutdown, readiness, PDB, HPA và runbook dữ liệu an toàn** để workload quan trọng có khả năng phục hồi thực sự.
+**Takeaways:** `PriorityClass` is a **cluster-scoped scheduling prioritization mechanism**. `preemptionPolicy: PreemptLowerPriority` allows the scheduler to evict lower-priority Pods to make room; `Never` still orders the Pod by priority in the queue without **initiating preemption**. Priority does not increase CPU/RAM, bypass node constraints, enforce PDBs strictly, change QoS, or protect application data. Combine **accurate requests, capacity buffers, admission/quotas, graceful shutdown, readiness, PDBs, HPA, and safe data runbooks** to give critical workloads genuine resilience.

@@ -1,94 +1,94 @@
-# Giới hạn dung lượng bộ đệm và thời gian giữ phiên
+# Buffer capacity limits and session retention duration
 
-RSocket Resume cho phép hai peer tiếp tục một logical connection sau khi transport TCP hoặc WebSocket bị gián đoạn trong thời gian ngắn. Để làm được điều đó, mỗi phía cần giữ trạng thái phiên và lưu những frame đã gửi nhưng peer chưa xác nhận đã nhận. Khi transport mới được thiết lập, hai phía trao đổi vị trí đã nhận và phát lại phần dữ liệu còn thiếu.
+RSocket Resume enables two peers to continue a logical connection after a TCP or WebSocket transport is briefly interrupted. To do so, each side must retain session state and store frames it has sent that the peer has not yet acknowledged receiving. Once a new transport is established, both sides exchange received positions and replay missing data.
 
-Khả năng phục hồi phụ thuộc vào hai giới hạn vận hành: **dung lượng resume buffer** và **thời gian giữ phiên**. Buffer phải đủ lớn để giữ dữ liệu trong khoảng mất kết nối; session phải còn tồn tại khi peer quay lại. Nếu một trong hai giới hạn bị vượt, phiên cũ có thể không resume được và ứng dụng phải tạo kết nối mới, sau đó khôi phục trạng thái nghiệp vụ theo cách riêng.
+Recovery capability depends on two operational bounds: **resume buffer capacity** and **session retention duration**. The buffer must be large enough to hold data across the disconnection period; the session must still exist when the peer returns. If either limit is exceeded, the old session may fail to resume and the application must open a new connection, then recover business state on its own.
 
-## 1. Resume giữ lại điều gì khi transport bị ngắt?
+## 1. What does Resume retain when the transport is interrupted?
 
-Khi Resume được bật và hai peer hỗ trợ cơ chế này, kết nối RSocket có một resume token để nhận diện phiên. Mỗi phía giữ các frame outbound chưa được peer xác nhận, cùng vị trí truyền/nhận cần thiết để tiếp tục luồng frame sau khi kết nối lại.
+When Resume is enabled and both peers support it, the RSocket connection has a resume token identifying the session. Each side retains unacknowledged outbound frames along with the send/receive positions needed to continue the frame stream after reconnecting.
 
-Trình tự khái quát:
+General sequence:
 
-1. Client và server thiết lập RSocket session có bật Resume.
-2. Trong lúc hoạt động, mỗi phía gửi frame và giữ dữ liệu outbound trong resume buffer cho đến khi biết peer đã nhận tới vị trí tương ứng.
-3. Transport bị đứt. Logical session và buffer được giữ lại trong thời hạn cấu hình.
-4. Client mở transport mới và gửi `RESUME` cùng token và các vị trí truyền/nhận mà nó biết.
-5. Server kiểm tra token, session còn hiệu lực và dữ liệu cần phát lại còn nằm trong buffer.
-6. Nếu có thể tiếp tục, server trả `RESUME_OK`; hai phía đồng bộ vị trí và phát lại phần frame chưa được xác nhận.
-7. Các stream đang hoạt động tiếp tục trên logical connection đã phục hồi.
+1. Client and server establish an RSocket session with Resume enabled.
+2. During operation, each side sends frames and keeps outbound data in the resume buffer until it learns the peer has received up to that position.
+3. The transport breaks. The logical session and buffer are retained for the configured duration.
+4. The client opens a new transport and sends `RESUME` with the token and the send/receive positions it knows.
+5. The server checks the token, verifies the session is still valid, and confirms the needed replay data remains in the buffer.
+6. If continuation is possible, the server returns `RESUME_OK`; both sides synchronize positions and replay unacknowledged frames.
+7. Active streams continue on the restored logical connection.
 
 ```text
 Client                                      Server
   |                                            |
-  |------ SETUP (Resume enabled, token) ------->|
+  |------ SETUP (Resume enabled, token) ------>|
   |<------------- SETUP response --------------|
   |                                            |
   |------ PAYLOAD ---------------------------->|
-  |<----- PAYLOAD ------------------------------|
+  |<----- PAYLOAD -----------------------------|
   |                                            |
-  |       transport bị gián đoạn                |
+  |         transport interrupted              |
   X                                            X
   |                                            |
-  |------ RESUME (token, positions) ----------->|
-  |<----- RESUME_OK (peer position) ------------|
+  |------ RESUME (token, positions) ---------->|
+  |<----- RESUME_OK (peer position) -----------|
   |                                            |
-  |------ replay frame còn thiếu ------------->|
-  |<----- replay frame còn thiếu --------------|
+  |------ replay missing frames -------------->|
+  |<----- replay missing frames ---------------|
   |                                            |
-  |       các stream tiếp tục                   |
+  |          streams continue                  |
 ```
 
-Resume phục hồi một logical connection đã có, bao gồm các stream của nó. Nó khác với việc mở một kết nối RSocket hoàn toàn mới bằng SETUP. Nếu session cũ đã hết hạn hoặc buffer không còn phần dữ liệu cần phát lại, peer không thể tiếp tục session đó.
+Resume restores an existing logical connection, including its streams. This differs from opening a completely new RSocket connection via `SETUP`. If the old session has expired or the buffer no longer holds the frames needing replay, the peer cannot continue that session.
 
-## 2. Resume buffer lưu dữ liệu nào?
+## 2. What data does the resume buffer store?
 
-Mỗi peer cần giữ các frame mà chính nó đã gửi nhưng chưa được xác nhận là peer đã nhận. Khi nhận được thông tin vị trí đã nhận từ peer, sender có thể loại bỏ phần buffer cũ hơn vị trí đó. Nếu transport đứt, các frame chưa được xác nhận vẫn cần có sẵn để phát lại sau khi resume.
+Each peer must retain frames it has sent that have not yet been acknowledged as received by the peer. Upon receiving received-position updates from the peer, the sender can discard buffer segments older than that position. If the transport breaks, unacknowledged frames remain available for replay after resume.
 
-Các điểm cần nhớ:
+Points to keep in mind:
 
-- Buffer được tính theo **byte**, không phải số lượng object Java hay số lượng payload nghiệp vụ.
-- Dung lượng cần tính cả frame header, metadata và data được lưu trong representation của implementation.
-- Hai phía giữ dữ liệu outbound của riêng mình; buffer client và buffer server có thể cần dung lượng khác nhau.
-- Nhiều stream cùng chia sẻ một logical connection. Một stream phát dữ liệu lớn với tốc độ cao có thể chiếm phần lớn buffer của phiên và ảnh hưởng khả năng resume của các stream khác.
-- Buffer phải giữ đúng thứ tự frame để dữ liệu có thể được phát lại theo vị trí truyền.
+- The buffer is measured in **bytes**, not Java object count or business payload count.
+- Sizing must include frame headers, metadata, and data stored in the implementation's internal representation.
+- Both sides retain their own outbound data; client and server buffers may require different capacities.
+- Multiple streams share one logical connection. A single high-throughput stream emitting large payloads can consume most of the session's buffer and affect the resumability of other streams.
+- The buffer must preserve frame order so data can be replayed by transmission position.
 
-Trong khi kết nối bình thường, thông tin vị trí đã nhận được cập nhật theo cơ chế Resume của giao thức, bao gồm trường vị trí trong KEEPALIVE. Khi transport mất, sender chưa nhận được xác nhận mới có thể phải giữ lại nhiều frame hơn thực tế cần thiết; vì vậy cần dự trù phần đệm an toàn.
+During normal connectivity, received-position info is updated via the protocol's Resume mechanism, including the position field in `KEEPALIVE`. When the transport drops, the sender receives no new acknowledgements and may have to hold more frames than usual; therefore, budget a safety margin.
 
-Resume buffer là bộ đệm phục vụ phát lại giao thức. Nó không phải hàng đợi message bền vững thay thế broker, database hoặc transactional outbox. Không nên xem buffer trong bộ nhớ là nơi lưu sự kiện dài hạn.
+The resume buffer is a retransmission buffer for protocol replay. It is not a durable message queue replacing a broker, database, or transactional outbox. Do not treat an in-memory buffer as long-term event storage.
 
-## 3. Tính dung lượng buffer theo lưu lượng và thời gian gián đoạn
+## 3. Sizing the buffer by throughput and outage duration
 
-Dung lượng buffer cần thiết phụ thuộc vào tốc độ byte outbound và khoảng thời gian mà peer có thể không nhận hoặc chưa xác nhận dữ liệu. Một công thức ước lượng thực tế:
+Required buffer capacity depends on outbound byte rate and how long the peer might fail to receive or acknowledge data. A practical estimation formula:
 
 \[
 B_{required} = (R_{peak} \times T_{outage} + B_{burst}) \times S
 \]
 
-Trong đó:
+Where:
 
-- `R_peak`: tốc độ dữ liệu outbound đỉnh, tính bằng byte/giây.
-- `T_outage`: khoảng thời gian cần chịu được khi transport bị gián đoạn hoặc chưa thể xác nhận frame.
-- `B_burst`: dung lượng dự phòng cho burst dữ liệu ngắn.
-- `S`: hệ số an toàn để bù overhead, biến động lưu lượng và sai số đo.
+- `R_peak`: peak outbound data rate, in bytes/second.
+- `T_outage`: duration to tolerate while the transport is interrupted or frames cannot be acknowledged.
+- `B_burst`: headroom reserved for short data bursts.
+- `S`: safety factor to cover overhead, traffic variance, and measurement error.
 
-Đo theo byte frame thực tế mà resume store giữ nếu có thể. Nếu chỉ có số liệu payload ở tầng ứng dụng, hãy cộng thêm overhead frame/metadata và dùng hệ số an toàn đủ lớn. Tính riêng cho chiều client → server và server → client; chiều có tốc độ cao hơn thường cần buffer lớn hơn.
+Measure in actual frame bytes retained by the resume store whenever possible. If only application-level payload metrics are available, add frame/metadata overhead and use a sufficiently large safety factor. Calculate separately for client → server and server → client; the higher-rate direction typically requires a larger buffer.
 
-### 3.1. Ví dụ ước lượng
+### 3.1. Estimation example
 
-Giả sử một phiên có lưu lượng outbound đỉnh `1,5 MiB/s`, cần chịu gián đoạn `20 giây`, có burst dự phòng `10 MiB` và dùng hệ số an toàn `1,5`:
+Suppose a session has a peak outbound rate of `1.5 MiB/s`, needs to tolerate a `20-second` outage, budgets `10 MiB` for bursts, and uses a safety factor of `1.5`:
 
 \[
 B = (1.5 \times 20 + 10) \times 1.5 = 60\ MiB
 \]
 
-Vậy cần khoảng `60 MiB` buffer cho chiều outbound đó của một session. Nếu có 100 session đồng thời với mức sử dụng tương tự, chỉ riêng phần buffer này đã có thể cần khoảng `6.000 MiB` (xấp xỉ `5,9 GiB`) trên mỗi phía đang lưu các frame outbound tương ứng, chưa tính object overhead, session metadata và bộ nhớ của ứng dụng.
+Thus, roughly `60 MiB` of buffer is needed for that outbound direction of a single session. With 100 concurrent sessions at a similar usage level, this buffer alone can require around `6,000 MiB` (approximately `5.9 GiB`) on each side holding those outbound frames—excluding object overhead, session metadata, and application memory.
 
-Ví dụ này là capacity estimate, không phải giá trị mặc định của RSocket. Hãy đo throughput theo percentile cao và theo từng loại kết nối thực tế; dùng trung bình toàn hệ thống có thể đánh giá thấp những session phát dữ liệu lớn.
+This example is a capacity estimate, not an RSocket default. Measure high-percentile throughput per actual connection type; relying on system-wide averages can underestimate high-volume sessions.
 
-### 3.2. Công cụ tính đơn giản bằng Java
+### 3.2. Simple Java sizing calculator
 
-Có thể đặt phép tính vào cấu hình ứng dụng để so sánh các kịch bản trước khi chọn giới hạn cho resume store:
+You can place this calculation in application configuration to compare scenarios before choosing limits for the resume store:
 
 ```java
 import java.time.Duration;
@@ -121,131 +121,131 @@ var budget = new ResumeBufferBudget(
 long bufferBytes = budget.requiredBytes();
 ```
 
-Đây là bộ tính dung lượng ở tầng ứng dụng, không phải API cấu hình chuẩn của Spring Boot hoặc RSocket. Hãy chuyển kết quả vào resume store/buffer của implementation đang dùng và xác minh đơn vị mà API đó yêu cầu. Một số thư viện cấu hình giới hạn theo byte, một số cho phép cung cấp store tùy chỉnh.
+This is an application-level capacity calculator, not a standard Spring Boot or RSocket configuration API. Pass the computed result into your implementation's resume store/buffer and verify the units expected by that API. Some libraries configure byte limits, while others accept a custom store.
 
-## 4. Giới hạn buffer và hành vi khi buffer đầy
+## 4. Buffer limits and behavior when full
 
-Resume chỉ thành công nếu sender vẫn còn dữ liệu bắt đầu từ vị trí mà peer yêu cầu phát lại. Nếu frame cũ đã bị loại bỏ hoặc buffer không đủ chỗ để giữ frame mới, implementation không còn đủ dữ liệu để tiếp tục đúng phiên.
+Resume succeeds only if the sender still retains data starting from the position the peer asks to replay. If old frames have been evicted or the buffer lacks space to retain new frames, the implementation no longer has enough data to continue the session properly.
 
-Không nên giả định khi buffer đầy thì thư viện sẽ tự bỏ frame cũ và tiếp tục an toàn. Hành vi cụ thể phụ thuộc implementation và resume store; có thể phát sinh lỗi gửi, đóng session hoặc làm lần resume sau thất bại. Cần đọc hợp đồng của phiên bản RSocket Java đang triển khai và kiểm thử đúng nhánh overflow.
+Do not assume that when the buffer fills, the library will silently drop old frames and continue safely. Exact behavior depends on the implementation and resume store; it may cause send errors, close the session, or cause subsequent resume attempts to fail. Read the contract of your deployed RSocket Java version and test the overflow branch explicitly.
 
-Các biện pháp kiểm soát:
+Control measures:
 
-- Đặt giới hạn byte cho buffer của từng session và giới hạn tổng bộ nhớ cho tất cả session.
-- Đo tốc độ outbound, occupancy, high-water mark và tốc độ peer xác nhận frame.
-- Giới hạn tốc độ producer hoặc giảm tần suất dữ liệu khi buffer tiến gần ngưỡng.
-- Với telemetry có thể mất mẫu, cân nhắc sampling, aggregation hoặc chỉ giữ giá trị mới nhất ở tầng ứng dụng trước khi phát frame.
-- Với dữ liệu không thể mất, dùng durable queue/outbox để giữ sự kiện; không tăng vô hạn resume buffer trong heap.
-- Khi buffer không thể đáp ứng, kết thúc phiên theo chính sách rõ ràng và cho ứng dụng khôi phục từ checkpoint hoặc trạng thái đã lưu.
+- Set per-session byte limits and an aggregate memory limit across all sessions.
+- Monitor outbound rate, occupancy, high-water mark, and peer acknowledgement rate.
+- Throttle producers or reduce emission frequency as the buffer approaches its threshold.
+- For telemetry where sampling loss is acceptable, consider sampling, aggregation, or keeping only the latest value at the application layer before emitting frames.
+- For data that cannot be lost, use a durable queue/outbox to persist events; do not grow an in-heap resume buffer indefinitely.
+- When the buffer can no longer keep up, terminate the session per a clear policy and let the application recover from a checkpoint or saved state.
 
-`REQUEST_N` điều tiết số payload ứng dụng mà subscriber muốn nhận trên stream. Nó có ích để tránh producer phát nhanh hơn consumer, nhưng không thay thế giới hạn byte của resume buffer. Một payload có thể rất lớn; nhiều stream cũng có thể đồng thời phát dữ liệu trên cùng session.
+`REQUEST_N` regulates how many application payloads a subscriber wants to receive on a stream. It helps prevent a producer from outrunning a consumer, but it does not replace a byte limit on the resume buffer. A single payload can be very large, and multiple streams can emit concurrently on the same session.
 
-## 5. Thời gian giữ phiên (session retention)
+## 5. Session retention duration
 
-Session retention là khoảng thời gian một peer giữ state của logical session sau khi transport bị mất, để peer còn lại có cơ hội kết nối lại và gửi RESUME. Đây là chính sách cục bộ của implementation/resume store; không nên giả định rằng hai peer tự động thương lượng cùng một giá trị retention qua SETUP.
+Session retention is how long a peer keeps a logical session's state after transport loss, giving the other peer an opportunity to reconnect and send `RESUME`. This is a local policy of the implementation/resume store; do not assume the two peers automatically negotiate an identical retention value via `SETUP`.
 
-Retention phải đủ dài để bao phủ toàn bộ thời gian cần cho:
+Retention must be long enough to cover the entire time needed for:
 
-1. Phát hiện transport bị mất.
-2. Chờ mạng phục hồi hoặc thiết bị chuyển mạng.
-3. Thực hiện các lần reconnect theo backoff.
-4. Mở transport mới và hoàn thành handshake RESUME.
-5. Đồng bộ vị trí và phát lại dữ liệu còn thiếu.
+1. Detecting transport loss.
+2. Waiting for network recovery or device network handoff.
+3. Executing reconnect attempts with backoff.
+4. Opening a new transport and completing the `RESUME` handshake.
+5. Synchronizing positions and replaying missing data.
 
-Có thể dùng công thức lập kế hoạch:
+You can use a planning formula:
 
 \[
 T_{retention} \ge T_{detect} + T_{reconnect} + T_{resume} + T_{replay} + T_{margin}
 \]
 
-Đây là ngân sách thời gian để thiết kế, không phải công thức bắt buộc của wire protocol. Ví dụ, nếu ứng dụng cần tối đa 45 giây để phát hiện và reconnect, 5 giây cho handshake, 10 giây cho replay và 20 giây dự phòng, retention nên ít nhất khoảng 80 giây. Sau đó cần kiểm tra với phân phối thời gian gián đoạn thực tế.
+This is a design time budget, not a mandatory wire-protocol formula. For instance, if the application needs up to 45 seconds to detect and reconnect, 5 seconds for handshake, 10 seconds for replay, and 20 seconds of headroom, retention should be at least roughly 80 seconds. Verify this against actual outage-duration distributions afterward.
 
-### 5.1. Retention quá ngắn
+### 5.1. Retention too short
 
-Nếu session hết hạn trước khi client reconnect, server có thể đã xóa token/session state và buffer. Client không thể resume session cũ dù transport mới đã mở thành công. Ứng dụng phải tạo session mới, khôi phục subscription và đồng bộ lại trạng thái nghiệp vụ.
+If a session expires before the client reconnects, the server may have deleted the token/session state and buffer. The client cannot resume the old session even if the new transport opens successfully. The application must create a new session, restore subscriptions, and resynchronize business state.
 
-### 5.2. Retention quá dài
+### 5.2. Retention too long
 
-Giữ session lâu hơn làm tăng số session nhàn rỗi, resume store và metadata cần duy trì. Nếu số client lớn, thiết bị thường xuyên offline hoặc có nhiều session bỏ quên, thời gian giữ quá dài có thể làm tăng bộ nhớ, file descriptor và chi phí quản lý state.
+Keeping sessions longer increases the number of idle sessions, resume stores, and metadata that must be maintained. With many clients, frequent device disconnects, or abandoned sessions, overly long retention increases memory, file descriptors, and state-management overhead.
 
-Chọn retention dựa trên mục tiêu phục hồi và phân phối thời gian mất kết nối, đồng thời đặt giới hạn tổng số session và chính sách dọn session hết hạn.
+Choose retention based on recovery targets and disconnect duration distributions, while enforcing total session limits and an expired-session cleanup policy.
 
-## 6. Phân biệt session retention với KEEPALIVE và timeout khác
+## 6. Distinguishing session retention from KEEPALIVE and other timeouts
 
-Các timeout trong RSocket giải quyết những câu hỏi khác nhau:
+Different timeouts in RSocket answer different questions:
 
-| Tham số | Câu hỏi được trả lời | Ảnh hưởng |
+| Parameter | Question answered | Effect |
 |---|---|---|
-| KEEPALIVE interval | Bao lâu client gửi tín hiệu kiểm tra? | Tần suất phát KEEPALIVE và lưu lượng điều khiển. |
-| KEEPALIVE Max Lifetime | Client chờ phản hồi KEEPALIVE tối đa bao lâu trước khi coi peer không còn hoạt động? | Thời gian phát hiện peer không phản hồi theo chính sách client. |
-| Session retention | Sau khi transport đứt, state Resume được giữ trong bao lâu? | Cửa sổ thời gian để khôi phục logical session. |
-| Stream/request timeout | Một tương tác nghiệp vụ được phép chạy trong bao lâu? | Có thể kết thúc một stream dù connection vẫn hoạt động. |
-| TCP/proxy idle timeout | Hạ tầng giữ transport nhàn rỗi trong bao lâu? | Có thể đóng transport độc lập với session retention. |
+| KEEPALIVE interval | How often does the client send health-check signals? | `KEEPALIVE` emission frequency and control traffic. |
+| KEEPALIVE Max Lifetime | How long does the client wait for a `KEEPALIVE` response before considering the peer dead? | Time to detect an unresponsive peer per client policy. |
+| Session retention | After the transport breaks, how long is Resume state retained? | Time window to recover the logical session. |
+| Stream/request timeout | How long is a business interaction allowed to run? | May terminate a stream even while the connection stays active. |
+| TCP/proxy idle timeout | How long does infrastructure keep an idle transport open? | May close the transport independently of session retention. |
 
-Không đặt tất cả timeout bằng một giá trị. KEEPALIVE giúp phát hiện peer không phản hồi; session retention giữ state sau khi mất transport; timeout nghiệp vụ giới hạn thời gian xử lý request. Khi lập ngân sách retention, tính đến thời gian phát hiện lỗi theo cấu hình KEEPALIVE nhưng vẫn giữ các mục tiêu độc lập.
+Do not set every timeout to the same value. `KEEPALIVE` detects unresponsive peers; session retention preserves state after transport loss; business timeouts bound request processing time. When budgeting retention, account for failure-detection time per `KEEPALIVE` settings while keeping the targets distinct.
 
-## 7. Cấu hình và quản lý trong Java/Spring
+## 7. Configuration and management in Java/Spring
 
-Trong RSocket Java, Resume được cấu hình ở tầng `RSocketConnector` cùng cơ chế lưu trạng thái/resume store. Ứng dụng Spring có thể tùy chỉnh connector thông qua builder của `RSocketRequester` hoặc cấu hình transport tương ứng. Tên API và khả năng cấu hình buffer phụ thuộc phiên bản thư viện; hãy kiểm tra đúng version đang dùng thay vì sao chép một property không được Spring Boot chuẩn hóa.
+In RSocket Java, Resume is configured at the `RSocketConnector` layer alongside the state-storage/resume store mechanism. Spring applications can customize the connector via `RSocketRequester`'s builder or corresponding transport configuration. Exact API names and buffer configurability depend on the library version; check your specific version rather than copying a non-standardized Spring Boot property.
 
-Khi triển khai, cần xác định rõ các mục sau trong cấu hình của ứng dụng:
+When deploying, explicitly decide on the following configuration items in your application:
 
-| Mục cấu hình | Giá trị cần quyết định |
+| Configuration item | Value to decide |
 |---|---|
-| Resume enabled | Client và server có hỗ trợ, bật và chấp nhận Resume hay không. |
-| Resume token | Cách tạo token ngẫu nhiên, duy nhất và gắn với session. |
-| Resume store | Lưu frame outbound chưa xác nhận ở memory hay store tùy chỉnh. |
-| Max buffer bytes | Giới hạn byte cho mỗi session/chiều outbound theo khả năng API. |
-| Session retention | Thời gian giữ session state sau khi transport đứt. |
-| Reconnect retry | Số lần thử, backoff, jitter và tổng reconnect window. |
-| Overflow policy | Hành vi khi buffer đầy hoặc peer resume quá muộn. |
+| Resume enabled | Whether client and server support, enable, and accept Resume. |
+| Resume token | How unpredictable, unique, session-bound tokens are generated. |
+| Resume store | Whether unacknowledged outbound frames are stored in memory or a custom store. |
+| Max buffer bytes | Byte cap per session/outbound direction per API capabilities. |
+| Session retention | How long session state is kept after transport interruption. |
+| Reconnect retry | Attempt count, backoff, jitter, and total reconnect window. |
+| Overflow policy | Behavior when the buffer fills or the peer resumes too late. |
 
-Không có một cặp `buffer size` và `session duration` mặc định phù hợp cho mọi ứng dụng. Mặc định của một phiên bản thư viện chỉ là điểm bắt đầu; phải đo tải, kiểm tra giới hạn store và thử lỗi mạng trước khi dùng production.
+No single default `buffer size` and `session duration` pair fits every application. A library version's defaults are only a starting point; measure load, inspect store limits, and simulate network faults before going to production.
 
-## 8. Bảo mật và khả năng phục hồi sau restart
+## 8. Security and recovery after restart
 
-Resume token giúp peer nhận diện session và có thể cho phép tiếp tục session đó. Hãy xem token là dữ liệu nhạy cảm:
+The resume token allows a peer to identify and potentially continue a session. Treat the token as sensitive data:
 
-- Sinh token đủ khó đoán và không tái sử dụng giữa các session.
-- Không ghi token đầy đủ vào log, trace hoặc metric label.
-- Bảo vệ transport bằng TLS khi phù hợp và xác thực peer trước khi chấp nhận resume.
-- Ràng buộc session với danh tính đã xác thực/tenant; token không thay thế cơ chế authentication và authorization.
-- Xóa token và state khi session hết hạn hoặc bị đóng có chủ đích.
+- Generate unpredictable tokens and never reuse them across sessions.
+- Do not write full tokens to logs, traces, or metric labels.
+- Protect the transport with TLS when appropriate and authenticate peers before accepting resume.
+- Bind sessions to an authenticated identity/tenant; tokens do not replace authentication and authorization.
+- Delete tokens and state when sessions expire or are intentionally closed.
 
-Nếu resume store chỉ ở memory, process restart thường làm mất buffer và session state. Khi đó, dù client có token và reconnect trong retention window, server mới không có đủ dữ liệu để resume. Muốn chịu được restart hoặc failover sang node khác, cần store có khả năng chia sẻ/lưu bền vững và cơ chế định tuyến session tới nơi giữ state. Không phải implementation nào cũng hỗ trợ điều này; phải kiểm tra khả năng của thư viện và kiến trúc triển khai.
+If the resume store is purely in-memory, a process restart typically wipes buffers and session state. In that case, even if the client holds a token and reconnects within the retention window, the new server lacks sufficient data to resume. Surviving restarts or failover to another node requires a shareable/durable store and a mechanism to route sessions to where state resides. Not every implementation supports this; verify your library's capabilities and deployment architecture.
 
-Ngay cả khi Resume hoạt động, nó phục hồi luồng frame của session, không thay thế lưu trạng thái nghiệp vụ. Các giao dịch đã commit, job nền, event log và checkpoint cần cơ chế lưu trữ riêng. Nếu resume thất bại và ứng dụng tạo session mới, event ID, sequence number và idempotency giúp đồng bộ lại an toàn.
+Even when Resume works, it restores the session's frame stream—it does not replace business state persistence. Committed transactions, background jobs, event logs, and checkpoints need their own storage mechanisms. If resume fails and the application opens a new session, event IDs, sequence numbers, and idempotency enable safe resynchronization.
 
-## 9. Chỉ số cần theo dõi
+## 9. Metrics to monitor
 
-Để điều chỉnh buffer và retention, nên thu thập các chỉ số theo session và tổng hệ thống:
+To tune buffers and retention, collect metrics per session and system-wide:
 
-- Resume buffer occupancy theo byte, dung lượng tối đa và high-water mark.
-- Tốc độ frame/byte outbound, tốc độ peer xác nhận và tuổi của frame chưa được xác nhận lâu nhất.
-- Số lần transport disconnect, resume attempt, resume success và resume failure.
-- Nguyên nhân resume thất bại: token không hợp lệ, session hết hạn, buffer thiếu vị trí cần replay hoặc lỗi transport.
-- Số session đang được giữ, tuổi session, số session hết hạn và số session bị dọn.
-- Số byte được replay, thời gian replay và thời gian từ disconnect tới khi stream hoạt động lại.
-- Số lần buffer overflow, số sự kiện bị sampling/drop ở tầng ứng dụng và số lần chuyển sang kết nối mới.
+- Resume buffer occupancy in bytes, maximum capacity, and high-water mark.
+- Outbound frame/byte rate, peer acknowledgement rate, and age of the oldest unacknowledged frame.
+- Counts of transport disconnects, resume attempts, resume successes, and resume failures.
+- Resume failure reasons: invalid token, expired session, buffer missing required replay position, or transport error.
+- Retained session count, session age, expired sessions, and evicted sessions.
+- Replayed bytes, replay duration, and time from disconnect until streams resume.
+- Buffer overflow counts, application-level sampled/dropped event counts, and new-connection fallbacks.
 
-Không đưa resume token hoặc dữ liệu định danh nhạy cảm vào nhãn metric. Dùng correlation ID không nhạy cảm để ghép log và trace của một lần disconnect/reconnect.
+Do not place resume tokens or sensitive identifiers in metric labels. Use a non-sensitive correlation ID to tie together logs and traces of a disconnect/reconnect event.
 
-## 10. Kiểm thử buffer và retention
+## 10. Testing buffer and retention
 
-Các ca kiểm thử nên mô phỏng cả lỗi ngắn và lỗi vượt giới hạn:
+Test cases should cover both brief faults and limit-exceeding scenarios:
 
-1. Ngắt transport trong thời gian ngắn, reconnect trước khi session hết hạn và xác nhận cùng logical session được resume.
-2. Gửi dữ liệu ở hai hướng trước khi ngắt; xác nhận frame chưa được xác nhận được replay theo đúng thứ tự.
-3. Tạo throughput cao hoặc burst lớn; xác nhận buffer occupancy tăng đúng dự kiến và không vượt ngân sách bộ nhớ.
-4. Làm buffer đầy; xác nhận implementation báo lỗi hoặc từ chối resume theo hợp đồng, không âm thầm bỏ dữ liệu chưa xác nhận.
-5. Reconnect sau khi session retention hết hạn; xác nhận resume thất bại rõ ràng và ứng dụng có thể tạo session mới.
-6. Dùng token sai hoặc token của principal khác; xác nhận server từ chối resume.
-7. Restart process khi dùng in-memory store; xác nhận session cũ không được giả định là còn phục hồi được.
-8. Chạy nhiều session đồng thời; đo tổng memory, session cleanup và tác động của một stream có lưu lượng lớn lên các stream cùng connection.
-9. Kiểm tra KEEPALIVE timeout, proxy idle timeout và retention cùng nhau để tránh khoảng reconnect lớn hơn cửa sổ giữ session.
+1. Interrupt transport briefly, reconnect before session expiration, and confirm the same logical session resumes.
+2. Send bidirectional data before disconnecting; confirm unacknowledged frames replay in exact order.
+3. Generate high throughput or large bursts; verify buffer occupancy rises as expected and stays within memory budgets.
+4. Fill the buffer; confirm the implementation errors or rejects resume per contract rather than silently dropping unacknowledged data.
+5. Reconnect after session retention expires; confirm resume fails cleanly and the application can open a new session.
+6. Supply a wrong token or another principal's token; verify the server rejects resume.
+7. Restart the process while using an in-memory store; confirm the old session is not assumed recoverable.
+8. Run many concurrent sessions; measure total memory, session cleanup, and the impact of a high-volume stream on sibling streams sharing the connection.
+9. Test `KEEPALIVE` timeout, proxy idle timeout, and retention together so reconnect intervals do not exceed the session retention window.
 
-Trong kiểm thử tích hợp, cần xác minh không chỉ việc transport mới mở thành công mà cả stream cũ, vị trí frame, dữ liệu replay, buffer cleanup và trạng thái ứng dụng sau resume.
+In integration tests, verify not only that the new transport opens, but also old streams, frame positions, replayed data, buffer cleanup, and post-resume application state.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Resume buffer phải đủ byte để giữ các frame outbound chưa được xác nhận trong khoảng gián đoạn dự kiến; session retention phải đủ dài để peer phát hiện lỗi, reconnect, hoàn tất RESUME và nhận lại dữ liệu. Tính buffer theo throughput đỉnh, thời gian outage và burst; tính retention theo toàn bộ reconnect/replay window. Theo dõi occupancy và thời gian giữ session, kiểm thử overflow/expiry, bảo vệ resume token và chuẩn bị phương án khôi phục nghiệp vụ khi session cũ không thể tiếp tục.
+The resume buffer must hold enough bytes for unacknowledged outbound frames over the expected outage duration; session retention must be long enough for the peer to detect failure, reconnect, complete `RESUME`, and receive replay data. Size the buffer from peak throughput, outage duration, and bursts; size retention from the full reconnect/replay window. Monitor occupancy and retention times, test overflow/expiry, protect resume tokens, and prepare business-level recovery when an old session can no longer continue.

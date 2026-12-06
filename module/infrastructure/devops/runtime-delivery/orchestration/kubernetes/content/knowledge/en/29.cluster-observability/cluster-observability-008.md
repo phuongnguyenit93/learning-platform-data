@@ -1,93 +1,93 @@
-# Thiết kế dashboard cùng cảnh báo dựa trên tác động tới dịch vụ
+# Designing Dashboards and Alerts Based on Service Impact
 
-> **Chương:** Quan sát hệ thống
+> **Chapter:** Cluster Observability
 >
-> **Phạm vi:** Kubernetes và vận hành workload trên cluster. Bài học áp dụng cơ chế trạng thái mong muốn của Kubernetes để nối tín hiệu từ Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling với mức ảnh hưởng mà người sử dụng dịch vụ thực sự gặp phải.
+> **Scope:** Kubernetes and cluster workload operations. This lesson applies Kubernetes' desired-state mechanism to connect signals from Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling to the impact users actually experience.
 
-## 1. Bắt đầu từ câu hỏi: Người dùng có đang gặp sự cố không?
+## 1. Start with the question: Are users experiencing an incident?
 
-Một cluster có thể hiển thị nhiều Pod ở trạng thái Running nhưng người dùng vẫn không thanh toán được. Ngược lại, một Pod khởi động lại trong khi Deployment còn đủ replica khỏe mạnh có thể chưa gây ảnh hưởng đáng kể. Vì vậy, dashboard vận hành cần trả lời theo thứ tự:
+A cluster can show all Pods in a `Running` state while users still cannot complete checkout. Conversely, a single Pod restarting while a Deployment still has enough healthy replicas may cause no noticeable impact. Therefore, an operational dashboard should answer questions in this order:
 
-1. **Dịch vụ đang đáp ứng kỳ vọng của người dùng đến đâu?** Có lỗi, chậm hoặc không truy cập được hay không?
-2. **Tác động rộng và kéo dài thế nào?** Ảnh hưởng route, nhóm khách hàng, vùng hay toàn dịch vụ; bắt đầu khi nào?
-3. **Thành phần nào có khả năng gây ra tác động?** Ingress, Service, EndpointSlice, Pod, dependency, node, volume hoặc thay đổi vừa triển khai?
-4. **Người trực vận hành cần làm gì tiếp?** Mở runbook, kiểm tra rollout, giảm tải, rollback theo quy trình hay chuyển đúng đội phụ trách?
+1. **How well is the service meeting user expectations?** Are requests failing, slow, or unreachable?
+2. **How broad and prolonged is the impact?** Which routes, customer segments, regions, or whole services are affected, and when did it start?
+3. **Which component is likely causing the impact?** Ingress, Service, EndpointSlice, Pods, dependencies, nodes, volumes, or a recent deployment?
+4. **What should the on-call operator do next?** Open the runbook, inspect rollouts, shed load, roll back per procedure, or escalate to the right owning team?
 
-Ví dụ luồng checkout:
+Example checkout flow:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> I["Ingress / Gateway"]
+    U["Users"] --> I["Ingress / Gateway"]
     I --> S["Service checkout-api"]
-    S --> P["Các Pod checkout-api"]
+    S --> P["checkout-api Pods"]
     P --> D[("Database")]
-    I -. "HTTP lỗi, độ trễ" .-> O["SLI phía người dùng"]
-    P -. "CPU, restart, readiness" .-> K["Tín hiệu Kubernetes"]
-    D -. "Timeout, lỗi truy vấn" .-> K
-    O --> A["Dashboard và cảnh báo"]
+    I -. "HTTP errors, latency" .-> O["User-facing SLIs"]
+    P -. "CPU, restarts, readiness" .-> K["Kubernetes signals"]
+    D -. "Timeouts, query errors" .-> K
+    O --> A["Dashboards and alerts"]
     K --> A
 ~~~
 
-**Nguyên tắc:** cảnh báo gọi người trực nên gắn với rủi ro vi phạm chất lượng dịch vụ; tín hiệu kỹ thuật giúp khoanh vùng nguyên nhân và có thể tạo cảnh báo mức thấp hơn khi cần.
+**Principle:** paging alerts should be tied to the risk of breaching service quality; technical signals help isolate the root cause and can generate lower-severity alerts when needed.
 
-## 2. Chuyển kỳ vọng dịch vụ thành SLI, SLO và error budget
+## 2. Translating service expectations into SLIs, SLOs, and error budgets
 
-**SLI (Service Level Indicator)** là phép đo chất lượng đang đạt được. **SLO (Service Level Objective)** là mục tiêu cho phép đo đó trong một cửa sổ thời gian. **Error budget** là lượng sai lệch được phép trước khi vi phạm SLO.
+An **SLI (Service Level Indicator)** is the measured quality being achieved. An **SLO (Service Level Objective)** is the target for that measurement over a time window. An **Error budget** is the allowable margin of failure before violating the SLO.
 
-Giả sử dịch vụ **checkout-api** chạy trong namespace **shop**. Một thiết kế ban đầu:
+Suppose the **checkout-api** service runs in namespace **shop**. An initial design:
 
-| Hành trình / mục tiêu | SLI và phạm vi | SLO minh họa trong 30 ngày | Nguồn tín hiệu |
+| Journey / goal | SLI and scope | Illustrative 30-day SLO | Signal source |
 | --- | --- | --- | --- |
-| Gửi yêu cầu checkout | Tỷ lệ yêu cầu **không gặp lỗi phía dịch vụ** trên tổng yêu cầu đủ điều kiện | Ít nhất **99,9%** | HTTP tại Ingress/Gateway; có thể đối chiếu với metric ứng dụng |
-| Phản hồi checkout nhanh | Tỷ lệ phản hồi thành công **không quá 1 giây** trên số phản hồi thành công | Ít nhất **99%** | Histogram latency từ Gateway hoặc ứng dụng |
-| Người dùng truy cập được dịch vụ | Probe từ bên ngoài trả về phản hồi hợp lệ | Theo mục tiêu riêng cho synthetic check | Blackbox/synthetic monitoring |
-| Xử lý thanh toán thành công | Tỷ lệ giao dịch nghiệp vụ hoàn tất với các đầu vào hợp lệ | Mục tiêu do sản phẩm và vận hành thống nhất | Metric sự kiện nghiệp vụ, tránh dữ liệu nhạy cảm |
+| Submit checkout request | Ratio of requests **without service-side errors** to total eligible requests | At least **99.9%** | HTTP at Ingress/Gateway; cross-check with application metrics |
+| Fast checkout response | Ratio of successful responses **within 1 second** to successful responses | At least **99%** | Latency histogram from Gateway or application |
+| Users can reach the service | External probe returns valid responses | Per dedicated synthetic check target | Blackbox/synthetic monitoring |
+| Successful payment processing | Ratio of business transactions completed given valid inputs | Target agreed between product and operations | Business event metrics, avoiding sensitive data |
 
-SLO phải được thống nhất với nhóm sản phẩm và người chịu trách nhiệm dịch vụ. Không tự mặc định mọi lỗi 4xx đều là sự cố máy chủ: yêu cầu sai từ client thường không được tính là lỗi khả dụng, nhưng mức tăng bất thường của 401, 429 hoặc tỷ lệ checkout thất bại vẫn có thể là vấn đề người dùng cần theo dõi riêng.
+SLOs must be agreed upon with the product team and service owners. Do not automatically treat all 4xx responses as server incidents: invalid client requests are usually excluded from availability errors, though abnormal spikes in 401, 429, or failed checkouts can still represent user problems worth tracking separately.
 
-**Định nghĩa mẫu cho availability theo yêu cầu:**
+**Sample definition for request-based availability:**
 
-- **Eligible request:** yêu cầu đến route chuẩn hóa **/checkout**, bao gồm các phản hồi HTTP thông thường; loại khỏi phạm vi các route health/readiness, scrape metrics và tác vụ kiểm tra nội bộ.
-- **Bad request:** eligible request có HTTP 5xx do Gateway hoặc ứng dụng trả về. Điều chỉnh định nghĩa nếu 429, timeout hoặc lỗi nghiệp vụ phải được xem là thất bại theo hợp đồng dịch vụ.
-- **SLI:** 1 − (số bad request / số eligible request).
-- **SLO:** SLI ≥ 0,999 trong cửa sổ trượt 30 ngày.
-- **Error budget theo số yêu cầu:** số eligible request × (1 − 0,999).
+- **Eligible requests:** requests to normalized route **/checkout**, including normal HTTP responses; exclude health/readiness routes, metrics scrapes, and internal test tasks.
+- **Bad requests:** eligible requests returning HTTP 5xx from the Gateway or application. Adjust the definition if 429, timeouts, or business errors count as failures under the service contract.
+- **SLI:** 1 − (bad requests / eligible requests).
+- **SLO:** SLI ≥ 0.999 over a rolling 30-day window.
+- **Request-based error budget:** eligible requests × (1 − 0.999).
 
-Ví dụ, 30 ngày có **3.000.000** yêu cầu đủ điều kiện thì ngân sách là **3.000** yêu cầu lỗi. Không quy đổi ngân sách dựa trên số yêu cầu thành số phút downtime nếu lưu lượng thay đổi theo thời gian. Con số **43,2 phút** chỉ là quy đổi của SLO thời gian 99,9% trong 30 ngày, với một định nghĩa SLI dựa trên thời gian khác.
+For example, if 30 days have **3,000,000** eligible requests, the budget is **3,000** failed requests. Do not convert a request-based budget into minutes of downtime if traffic varies over time. The **43.2 minutes** figure only applies as a conversion of a 99.9% time-based SLO over 30 days, under a different time-based SLI definition.
 
-### Chọn nơi đo phù hợp
+### Choosing the right measurement point
 
-Nếu chỉ đo trong container ứng dụng, một lỗi 502 do Gateway không tìm được endpoint khỏe mạnh có thể không xuất hiện trong metric của ứng dụng. Ưu tiên tín hiệu ở ranh giới mà người dùng thực sự đi qua: Gateway/Ingress/Service Mesh hoặc synthetic probe. Dùng metric bên trong ứng dụng để giải thích nguyên nhân.
+If you only measure inside the application container, a 502 error caused by the Gateway finding no healthy endpoints may never appear in application metrics. Prefer signals at the boundary users actually traverse: Gateway/Ingress/Service Mesh or synthetic probes. Use in-application metrics to explain the cause.
 
-Đảm bảo các metric HTTP có nhãn nhất quán như **cluster**, **environment**, **namespace**, **service**, **route**, **status**. Route nên là mẫu cố định như **/orders/{id}** hoặc **/checkout**, không gắn trực tiếp ID người dùng, token, URL chứa tham số hay giá trị có độ phân mảnh cao. Tên metric và nhãn ở các ví dụ bên dưới là quy ước minh họa; cần điều chỉnh theo exporter đang triển khai.
+Ensure HTTP metrics carry consistent labels such as **cluster**, **environment**, **namespace**, **service**, **route**, and **status**. Routes should be fixed templates like **/orders/{id}** or **/checkout**, never directly embedding user IDs, tokens, parameterized URLs, or high-cardinality values. Metric and label names in the examples below are illustrative conventions; adjust them to match your deployed exporter.
 
-## 3. Thiết kế các tầng dashboard
+## 3. Designing dashboard tiers
 
-Dashboard hữu dụng có lộ trình từ triệu chứng đến hành động, không đơn thuần xếp nhiều biểu đồ hạ tầng. Đề xuất ba tầng:
+A useful dashboard guides from symptom to action rather than simply piling up infrastructure charts. Recommended three tiers:
 
-| Tầng | Đối tượng, câu hỏi | Biểu đồ và ngữ cảnh chính |
+| Tier | Audience, question | Key charts and context |
 | --- | --- | --- |
-| **Tổng quan dịch vụ** | On-call, chủ dịch vụ: người dùng có bị ảnh hưởng? | SLO 30 ngày, error budget, error rate, lượng request, độ trễ p95/p99, synthetic probe, sự cố đang mở, thời điểm deploy |
-| **Đi sâu theo workload** | Người xử lý sự cố: vấn đề nằm ở đâu? | Lỗi và latency theo route, phiên bản, zone; Deployment available/desired replicas, readiness, HPA current/desired, CPU/memory, restart/OOMKilled |
-| **Phụ thuộc và hạ tầng** | SRE/platform: điều gì gây ra triệu chứng? | DNS, kết nối mạng, độ trễ database/queue, node pressure, scheduling, PVC/storage latency, events, logs và trace được liên kết |
+| **Service overview** | On-call, service owner: are users affected? | 30-day SLO, error budget, error rate, request rate, p95/p99 latency, synthetic probes, open incidents, deploy markers |
+| **Workload drill-down** | Incident responder: where is the problem? | Errors and latency by route, version, zone; Deployment available/desired replicas, readiness, HPA current/desired, CPU/memory, restarts/OOMKilled |
+| **Dependencies and infrastructure** | SRE/platform: what is causing the symptom? | DNS, network connections, database/queue latency, node pressure, scheduling, PVC/storage latency, linked events, logs, and traces |
 
-### Bố cục đề xuất cho dashboard tổng quan
+### Suggested layout for the overview dashboard
 
-1. **Thanh thông tin:** cluster, environment, namespace, service, owner/on-call, link runbook, dashboard phiên bản, bộ lọc thời gian.
-2. **Dòng đầu — tác động:** SLO hiện tại so với mục tiêu, error budget đã sử dụng, HTTP 5xx, tỷ lệ checkout thành công, trạng thái probe từ bên ngoài.
-3. **Dòng thứ hai — bối cảnh:** throughput (request/giây), latency p50/p95/p99, phân bố status code, route hoặc khu vực chịu ảnh hưởng.
-4. **Dòng thứ ba — thay đổi:** đánh dấu mốc rollout, thay đổi cấu hình, scaling event và thời điểm xuất hiện lỗi.
-5. **Dòng cuối — điều tra:** Deployment/Pod health, saturation, lỗi dependency, link đến log/trace và sự kiện Kubernetes.
+1. **Header bar:** cluster, environment, namespace, service, owner/on-call, runbook link, dashboard version, time filter.
+2. **Row 1 — Impact:** current SLO vs. target, error budget consumed, HTTP 5xx, checkout success rate, external probe status.
+3. **Row 2 — Context:** throughput (requests/second), p50/p95/p99 latency, status code breakdown, affected routes or regions.
+4. **Row 3 — Changes:** markers for rollouts, config changes, scaling events, and when errors began.
+5. **Row 4 — Investigation:** Deployment/Pod health, saturation, dependency errors, links to logs/traces and Kubernetes events.
 
-Vẽ tỷ lệ phần trăm trên trục có đơn vị rõ ràng, thời gian theo UTC hoặc timezone thống nhất; đặt cạnh error rate luôn có **lưu lượng request** để tránh hiểu nhầm khi mẫu quá ít. Với tỷ lệ latency và availability, phải thể hiện trạng thái **No data** riêng, không tự xem đó là 0% lỗi hoặc 100% khỏe mạnh.
+Plot percentages on axes with clear units, using UTC or a consistent timezone; always pair error rate with **request volume** to avoid misreading small sample sizes. For latency and availability ratios, display **No data** distinctly rather than treating missing data as 0% errors or 100% healthy.
 
-Các bộ lọc nên cho phép chuyển từ **toàn dịch vụ → route → phiên bản/zone → workload**. Khi gộp nhiều route hoặc vùng, hãy cộng **tử số và mẫu số** trước khi tính tỷ lệ, không lấy trung bình cộng của các tỷ lệ có lưu lượng khác nhau.
+Filters should allow drilling from **entire service → route → version/zone → workload**. When combining multiple routes or regions, sum **numerators and denominators** before computing ratios, rather than averaging ratios across differing traffic levels.
 
-## 4. Các truy vấn PromQL phục vụ dashboard
+## 4. PromQL queries for dashboards
 
-Giả định Prometheus thu thập bộ đếm **http_requests_total** với nhãn **namespace**, **service**, **route**, **status** và histogram **http_request_duration_seconds_bucket**. Trong hệ thống thực, metric ở Ingress, OpenTelemetry Collector hoặc ứng dụng có thể có tên/nhãn khác. Các truy vấn áp dụng cho route checkout của dịch vụ đã nêu.
+Assume Prometheus scrapes counter **http_requests_total** with labels **namespace**, **service**, **route**, **status** and histogram **http_request_duration_seconds_bucket**. In production systems, metrics from Ingress, OpenTelemetry Collector, or applications may have different names/labels. These queries apply to the checkout route of the service described above.
 
-**Lưu lượng request mỗi giây:**
+**Request rate per second:**
 
 ~~~promql
 sum(
@@ -97,7 +97,7 @@ sum(
 )
 ~~~
 
-**Tỷ lệ lỗi HTTP 5xx trong 5 phút:**
+**HTTP 5xx error ratio over 5 minutes:**
 
 ~~~promql
 sum(
@@ -114,9 +114,9 @@ sum(
 )
 ~~~
 
-Kết quả là tỷ lệ **0 đến 1**; dashboard định dạng phần trăm. Khi mẫu số bằng 0 hoặc metric mất, phải biểu diễn **không đủ dữ liệu**, đồng thời có probe hoặc cảnh báo về khả năng thu thập dữ liệu. Tránh mặc định thay mẫu số bằng 1 rồi kết luận dịch vụ khỏe.
+The result is a ratio from **0 to 1**; format the dashboard as a percentage. When the denominator is 0 or metrics are missing, render **insufficient data** and pair with probes or telemetry-health alerts. Avoid defaulting the denominator to 1 and concluding the service is healthy.
 
-**p95 độ trễ phản hồi thành công:**
+**p95 latency of successful responses:**
 
 ~~~promql
 histogram_quantile(
@@ -130,7 +130,7 @@ histogram_quantile(
 )
 ~~~
 
-**Tỷ lệ phản hồi thành công trong một giây**, khi ứng dụng cấu hình histogram có bucket **le="1"**:
+**Share of successful responses within one second**, when the app configures a histogram bucket **le="1"**:
 
 ~~~promql
 sum(
@@ -148,9 +148,9 @@ sum(
 )
 ~~~
 
-Histogram p95 giúp quan sát xu hướng, còn tỷ lệ request đáp ứng ngưỡng 1 giây khớp trực tiếp với **SLI latency** đã chọn. Bucket 1 giây phải tồn tại trong cấu hình histogram; nếu không, cần điều chỉnh bucket hoặc công cụ đo.
+Histogram p95 shows trends, while the fraction of requests meeting the 1-second threshold matches the chosen **latency SLI** directly. The 1-second bucket must exist in the histogram configuration; otherwise, adjust the bucket or instrumentation.
 
-**Tỷ lệ replica sẵn sàng so với mong muốn:**
+**Ratio of available to desired replicas:**
 
 ~~~promql
 kube_deployment_status_replicas_available{
@@ -162,7 +162,7 @@ kube_deployment_spec_replicas{
 }
 ~~~
 
-**Số lần container restart trong 15 phút:**
+**Container restarts over 15 minutes:**
 
 ~~~promql
 sum(
@@ -172,21 +172,21 @@ sum(
 )
 ~~~
 
-Hai truy vấn Kubernetes thường lấy từ **kube-state-metrics**. Chúng là tín hiệu chẩn đoán; replica thiếu hoặc restart tăng chưa đủ chứng minh có gián đoạn người dùng. Với workload có mong muốn 0 replica, tỷ lệ replica cần xử lý riêng.
+These two Kubernetes queries typically come from **kube-state-metrics**. They are diagnostic signals; missing replicas or rising restarts do not alone prove user disruption. For workloads with 0 desired replicas, handle the replica ratio separately.
 
-### Liên kết số liệu với hành động
+### Connecting numbers to actions
 
-| Điều thấy trên dashboard | Câu hỏi điều tra kế tiếp | Nguồn đối chiếu |
+| Seen on dashboard | Next investigation question | Reference sources |
 | --- | --- | --- |
-| 5xx tăng, latency tăng sau rollout | Phiên bản nào bị ảnh hưởng? Readiness có thất bại? | Deployment revision, rollout history, Pod logs, trace |
-| Probe bên ngoài lỗi nhưng HTTP metric ứng dụng bình thường | Gateway có route đến endpoint khỏe mạnh? DNS/TLS có lỗi? | Ingress/Gateway, Service, EndpointSlice, NetworkPolicy, DNS |
-| p95 tăng, HPA đạt max replicas | CPU throttling, queue hoặc dependency nào đang bão hòa? | HPA metrics, Pod CPU, queue depth, DB connection pool |
-| Pod Pending, replicas khả dụng giảm | Scheduler không đặt được Pod vì requests, taint, quota hay PVC? | Pod events, node capacity, scheduler, StorageClass/PVC |
-| Retry tăng, request thành công giảm nhưng 5xx không tăng | Luồng nghiệp vụ hoặc dependency có trả về lỗi đã được xử lý thành HTTP 200? | Business SLI, dependency span, app logs |
+| 5xx and latency rise after rollout | Which version is affected? Is readiness failing? | Deployment revisions, rollout history, Pod logs, traces |
+| External probe fails while app HTTP metrics look normal | Is the Gateway routing to healthy endpoints? DNS/TLS issues? | Ingress/Gateway, Service, EndpointSlice, NetworkPolicy, DNS |
+| p95 rises, HPA hits max replicas | CPU throttling, queue, or which dependency is saturated? | HPA metrics, Pod CPU, queue depth, DB connection pool |
+| Pods Pending, available replicas drop | Is the scheduler blocked by requests, taints, quotas, or PVCs? | Pod events, node capacity, scheduler, StorageClass/PVC |
+| Retries rise, successful requests drop without 5xx spike | Is a business flow or dependency returning an error wrapped as HTTP 200? | Business SLI, dependency spans, app logs |
 
-## 5. Thiết kế cảnh báo theo tốc độ tiêu thụ error budget
+## 5. Designing alerts around error budget burn rate
 
-Ngưỡng như “CPU > 80% trong 5 phút” rất dễ gây nhiễu: CPU cao có thể bình thường nếu dịch vụ vẫn đạt SLO; ngược lại người dùng có thể nhận 502 dù CPU thấp. Với SLO availability theo request, đo **burn rate**:
+Thresholds like "CPU > 80% for 5 minutes" are noisy: high CPU can be normal if the service still meets its SLO; conversely, users can receive 502s while CPU is low. For request-based availability SLOs, measure **burn rate**:
 
 ~~~text
 error_ratio = bad_requests / eligible_requests
@@ -194,21 +194,21 @@ allowed_error_ratio = 1 - SLO = 0.001
 burn_rate = error_ratio / allowed_error_ratio
 ~~~
 
-Ví dụ, error ratio là **1,44%** thì burn rate = **14,4** đối với SLO 99,9%. Ở mức đó, nếu kéo dài 1 giờ, dịch vụ dùng khoảng **2% ngân sách lỗi của 30 ngày**, giả định tốc độ lưu lượng phù hợp với phép ước tính theo cửa sổ. Đây là tốc độ tiêu thụ, không phải tỷ lệ request lỗi tuyệt đối.
+For example, an error ratio of **1.44%** yields a burn rate of **14.4** for a 99.9% SLO. At that rate, sustained for 1 hour, the service consumes roughly **2% of its 30-day error budget**, assuming traffic rate matches the window estimate. This is a consumption rate, not an absolute failure ratio.
 
-Dùng **multi-window, multi-burn-rate alert**: điều kiện cửa sổ dài nhận biết tác động có ý nghĩa; cửa sổ ngắn xác nhận sự cố còn diễn ra. Ví dụ định hướng:
+Use **multi-window, multi-burn-rate alerts**: the long window confirms significant impact; the short window confirms the incident is still active. Reference guide:
 
-| Mức | Cửa sổ dài + ngắn | Burn rate | Ý nghĩa vận hành |
+| Level | Long + short window | Burn rate | Operational meaning |
 | --- | --- | --- | --- |
-| **Page: lỗi bùng phát nhanh** | 1 giờ + 5 phút | > 14,4 ở cả hai | Phát hiện đợt suy giảm nhanh, gọi on-call |
-| **Page: lỗi kéo dài** | 6 giờ + 30 phút | > 6 ở cả hai | Phát hiện sự cố dai dẳng, gọi on-call |
-| **Ticket: xu hướng chậm** | 3 ngày + 6 giờ | > 1 ở cả hai | Điều tra trong giờ làm việc; điều chỉnh theo chính sách SLO |
+| **Page: fast burn** | 1 hour + 5 minutes | > 14.4 on both | Detects rapid degradation, pages on-call |
+| **Page: sustained burn** | 6 hours + 30 minutes | > 6 on both | Detects prolonged incident, pages on-call |
+| **Ticket: slow drift** | 3 days + 6 hours | > 1 on both | Investigate during working hours; tune to SLO policy |
 
-Giá trị là **điểm bắt đầu tham khảo**, cần hiệu chỉnh theo traffic, tính nghiêm trọng của hành trình checkout, nhịp deploy và chính sách on-call. Với dịch vụ có ít request, một lỗi đơn lẻ có thể đẩy tỷ lệ lên rất cao; nên bổ sung điều kiện số mẫu tối thiểu và probe độc lập, nhưng không để điều kiện số mẫu che mất sự cố khi không còn traffic.
+These values are **starting baselines** to calibrate for traffic volume, criticality of the checkout journey, deploy cadence, and on-call policy. For low-traffic services, a single error can spike the ratio; consider adding minimum sample-count guards alongside independent probes, while ensuring sample guards do not mask total traffic loss.
 
-### Ví dụ PrometheusRule cho checkout-api
+### Example PrometheusRule for checkout-api
 
-Ví dụ dưới dùng **Prometheus Operator** và một chuỗi metric HTTP thống nhất với định nghĩa SLI ở trên. Bốn recording rule làm rõ phép đo theo từng cửa sổ; hai alert thực hiện kiểm tra burn rate kép. File minh họa này cần được duyệt và thay thông tin team/runbook cho môi trường thực.
+The example below uses **Prometheus Operator** and HTTP metric series aligned with the SLI defined earlier. Four recording rules clarify per-window ratios; two alerts perform dual-window burn-rate checks. This illustrative file must be reviewed and updated with actual team/runbook details for production.
 
 ~~~yaml
 apiVersion: monitoring.coreos.com/v1
@@ -253,8 +253,8 @@ spec:
             namespace: shop
             slo: availability
           annotations:
-            summary: "Checkout API: tiêu thụ error budget nhanh"
-            description: "Tỷ lệ lỗi 5xx vượt ngưỡng burn rate 14.4 trên cả 1h và 5m."
+            summary: "Checkout API: fast error budget burn"
+            description: "5xx error rate exceeds 14.4x burn rate across both 1h and 5m windows."
             runbook_url: "https://docs.example.org/runbooks/checkout-api"
         - alert: CheckoutSustainedErrorBudgetBurn
           expr: |
@@ -269,47 +269,47 @@ spec:
             namespace: shop
             slo: availability
           annotations:
-            summary: "Checkout API: tiêu thụ error budget kéo dài"
-            description: "Tỷ lệ lỗi 5xx vượt ngưỡng burn rate 6 trên cả 6h và 30m."
+            summary: "Checkout API: sustained error budget burn"
+            description: "5xx error rate exceeds 6x burn rate across both 6h and 30m windows."
             runbook_url: "https://docs.example.org/runbooks/checkout-api"
 ~~~
 
-Ở đây **0,0144 = 14,4 × 0,001** và **0,006 = 6 × 0,001**. Recording rule là tỷ lệ của **toàn checkout-api/route checkout** sau khi cộng request, phù hợp một dịch vụ mẫu. Nếu dùng chung cho nhiều service hoặc cluster, phải giữ lại nhãn bằng phép nhóm như **sum by (cluster, namespace, service)** rồi bảo đảm hai vế của phép chia khớp nhãn.
+Here **0.0144 = 14.4 × 0.001** and **0.006 = 6 × 0.001**. The recording rules compute the ratio for **all of checkout-api/route checkout** after summing requests, suitable for a single sample service. If shared across multiple services or clusters, preserve labels using grouping like **sum by (cluster, namespace, service)** and ensure both sides of the division match labels.
 
-**Giới hạn cần xử lý trước khi đưa vào production:**
+**Limits to address before production use:**
 
-- Khi không có request hoặc mất scrape, phép chia có thể không tạo dữ liệu; thêm cảnh báo **mất khả năng quan sát** (scrape **up**, target health, missing metrics) và **synthetic probe** độc lập.
-- Để phát hiện lỗi trước khi user thực gọi, đo một hành trình checkout giả lập an toàn, không tạo thanh toán thật. Cảnh báo probe thất bại theo mức độ ảnh hưởng.
-- 5xx phía Gateway phải nằm trong tập dữ liệu gốc. Nếu metric chỉ từ ứng dụng, hãy chọn nguồn metric khác hoặc phối hợp đo ở Gateway để không bỏ sót 502/503 trước Pod.
-- Đối với lỗi phụ thuộc, tỷ lệ retry hoặc giao dịch lỗi được trả HTTP 200, cần thêm **SLI nghiệp vụ**; 5xx đơn thuần không phản ánh đủ trải nghiệm.
-- Đánh giá lại nhãn và lượng metric để tránh chi phí lưu trữ và cardinality tăng không kiểm soát.
+- When there are no requests or scraping fails, division can produce no data; add alerts for **observability loss** (scrape **up**, target health, missing metrics) and independent **synthetic probes**.
+- To detect errors before real users hit them, probe a safe synthetic checkout flow that never creates real payments. Alert on probe failures according to impact level.
+- Gateway 5xx errors must be included in the base dataset. If metrics come only from the app, choose another source or combine Gateway metrics so 502/503 responses before the Pod are not missed.
+- For dependency errors, retry rates, or failed transactions returned as HTTP 200, add **business SLIs**; 5xx alone does not capture the full user experience.
+- Review labels and metric volumes to prevent uncontrolled storage costs and cardinality growth.
 
-### Gửi cảnh báo đến đúng người
+### Routing alerts to the right people
 
-Alertmanager hoặc nền tảng nhận cảnh báo cần định tuyến theo **team/service/severity**, nhóm các alert trùng sự cố, chống lặp thông báo và xử lý quy tắc ức chế khi đã có alert nghiêm trọng hơn. Một thông báo tốt có **tên dịch vụ, môi trường, SLO bị ảnh hưởng, tốc độ suy giảm, khoảng thời gian, liên kết dashboard, runbook và đội xử lý**.
+Alertmanager or the alerting platform should route by **team/service/severity**, group duplicate incident alerts, prevent notification storms, and apply inhibition rules when a higher-severity alert is active. A good notification includes **service name, environment, affected SLO, degradation rate, timeframe, dashboard link, runbook, and owning team**.
 
-| Loại tín hiệu | Hình thức | Điều kiện thực tế |
+| Signal type | Notification mode | Practical condition |
 | --- | --- | --- |
-| Checkout 5xx đang đốt nhanh error budget | **Page** | Tác động tới người dùng và vượt multi-window burn rate |
-| Synthetic checkout không truy cập được | **Page** khi có tác động rõ | Probe kiểm tra từ bên ngoài sau xác nhận lỗi liên tục |
-| Pod restart, CPU, node disk pressure | **Dashboard/ticket** theo ngữ cảnh | Ưu tiên điều tra, nâng mức khi liên hệ được với triệu chứng dịch vụ |
-| Thiếu scrape hoặc không có dữ liệu SLI | **Ticket/page tùy mức mất phủ sóng** | Không kết luận là dịch vụ đang ổn; xử lý đường đo |
-| Error budget giảm chậm, chưa cần đánh thức on-call | **Ticket** | Ưu tiên kế hoạch giảm lỗi và điều chỉnh năng lực |
+| Checkout 5xx rapidly burning error budget | **Page** | User impact and multi-window burn rate exceeded |
+| Synthetic checkout unreachable | **Page** when impact is clear | External probe after confirming sustained failure |
+| Pod restarts, CPU, node disk pressure | **Dashboard/ticket** by context | Prioritize investigation; escalate when correlated with service symptoms |
+| Missing scrapes or absent SLI data | **Ticket/page depending on coverage loss** | Do not conclude the service is fine; fix the telemetry path |
+| Slow error budget drain, not urgent enough to wake on-call | **Ticket** | Prioritize error-reduction work and capacity adjustments |
 
-Không tạo page độc lập cho mọi Pod vì có thể khiến một Deployment nhiều replica phát nhiều thông báo cho cùng sự cố. Quy định rõ người sở hữu mỗi alert, khung hỗ trợ, thời gian lặp, cách tạm im lặng và điều kiện đóng. Việc silence để bảo trì phải có phạm vi và thời hạn rõ.
+Do not create an independent page per Pod, as a multi-replica Deployment would trigger multiple notifications for the same incident. Clearly define alert owners, support hours, repeat intervals, silencing procedures, and closure conditions. Maintenance silences must have explicit scope and expiration.
 
-## 6. Runbook: từ page đến khắc phục an toàn
+## 6. Runbook: from page to safe remediation
 
-Một cảnh báo chỉ hữu dụng khi người trực có thể xác minh và xử lý. Quy trình cho **CheckoutFastErrorBudgetBurn**:
+An alert is only actionable when the on-call engineer can verify and resolve it. Procedure for **CheckoutFastErrorBudgetBurn**:
 
-1. **Xác thực tác động:** mở dashboard, xem error ratio, request rate, p95, synthetic probe, phạm vi route/zone, thời điểm bắt đầu. Kiểm tra metric có đang thu thập và có đủ số mẫu không.
-2. **Khoanh vùng thay đổi:** so sánh thời điểm alert với rollout, cấu hình Gateway, HPA, thay đổi secret/config, network policy hoặc dependency. Đọc log/trace có tương quan request ID (không chứa PII).
-3. **Kiểm tra trạng thái mong muốn và thực tế:** Deployment desired/available replicas, Pod Ready, trạng thái rollout, Service/EndpointSlice, HPA current/max, scheduling events.
-4. **Chọn biện pháp ít rủi ro:** xử lý dependency, giới hạn tải, điều chỉnh scale trong hạn mức, hoặc rollback phiên bản gây lỗi theo quy trình của đội. Không giả định tăng replica sẽ sửa được lỗi logic, database hay cấu hình mạng.
-5. **Xác nhận hồi phục:** đo lại SLI và probe ít nhất qua cửa sổ ngắn, kiểm tra budget burn trở lại ngưỡng, giám sát đợt rollout/rollback và ghi nhận thời điểm khôi phục.
-6. **Sau sự cố:** lưu timeline, nguyên nhân, ảnh hưởng khách hàng, bài học về thiếu metric và cập nhật dashboard, SLO hoặc runbook nếu cần.
+1. **Verify impact:** open the dashboard and inspect error ratio, request rate, p95, synthetic probes, affected routes/zones, and start time. Verify metrics are still being collected with sufficient sample size.
+2. **Isolate changes:** compare alert onset against rollouts, Gateway config, HPA, secret/config changes, network policies, or dependencies. Read logs/traces correlated by request ID (without PII).
+3. **Check desired vs. actual state:** Deployment desired/available replicas, Pod Ready status, rollout state, Service/EndpointSlice, HPA current/max, scheduling events.
+4. **Choose the lowest-risk mitigation:** fix dependency, rate-limit load, adjust scale within limits, or roll back the offending release per team procedure. Do not assume adding replicas fixes logic bugs, databases, or network misconfigurations.
+5. **Confirm recovery:** re-check SLIs and probes over at least a short window, verify burn rate returns below threshold, watch rollout/rollback stabilize, and record recovery time.
+6. **Post-incident:** record timeline, root cause, customer impact, telemetry gaps, and update dashboards, SLOs, or runbooks as needed.
 
-Các lệnh **chỉ đọc** thường dùng trong buổi điều tra:
+Common **read-only** commands during investigation:
 
 ~~~bash
 kubectl -n shop get deploy,svc,pods,hpa -o wide
@@ -320,47 +320,47 @@ kubectl -n shop get events --sort-by=.lastTimestamp
 kubectl -n shop logs deployment/checkout-api --since=15m --all-containers=true
 ~~~
 
-Lệnh đọc log trên nhiều replica có thể trả lỗi hoặc chỉ lấy một Pod tùy phiên bản kubectl; khi cần, chọn **Pod cụ thể** và đối chiếu trace/request ID. Nếu dữ liệu log có thể chứa thông tin nhạy cảm, áp dụng RBAC, redaction và quy tắc lưu giữ phù hợp. Các hành động thay đổi cluster như sửa HPA, cấu hình Gateway hay rollback cần được đánh giá tác động và thực hiện qua quy trình vận hành đã phân quyền.
+Reading logs across multiple replicas may error or pick a single Pod depending on `kubectl` version; when needed, pick a **specific Pod** and correlate trace/request IDs. If logs may contain sensitive data, enforce RBAC, redaction, and retention rules. Cluster-modifying actions such as editing HPA, Gateway configuration, or rolling back must undergo impact assessment and follow authorized operational procedures.
 
-### Tình huống minh họa
+### Illustrative scenario
 
-Sau một lần deploy, dashboard cho thấy error ratio ở route **/checkout** tăng lên 2% trong 10 phút, throughput vẫn bình thường và synthetic probe bắt đầu thất bại. Burn rate xấp xỉ **20** so với SLO 99,9%. Nếu tình trạng duy trì đủ lâu để **cả cửa sổ 1h và 5m** vượt 14,4, alert nhanh sẽ gọi on-call; không được khẳng định alert phải bắn ngay sau đúng 10 phút vì cửa sổ 1h còn phụ thuộc dữ liệu trước đó.
+After a deploy, the dashboard shows the error ratio on route **/checkout** rises to 2% for 10 minutes while throughput stays normal and synthetic probes start failing. Burn rate is roughly **20** against a 99.9% SLO. If this persists long enough for **both the 1h and 5m windows** to exceed 14.4, the fast alert pages on-call; you cannot claim the alert must fire at exactly 10 minutes because the 1h window also depends on prior data.
 
-Người trực đối chiếu mốc deploy, nhận thấy replica mới Ready nhưng trả 500 do lỗi cấu hình dependency. Đây là nguyên nhân hợp lý dù CPU vẫn thấp. Sau khi khôi phục cấu hình hoặc rollback an toàn, người trực xác nhận 5xx giảm, probe phục hồi và burn rate quay về ngưỡng cho phép. Tình huống này cho thấy **khả dụng của Pod khác với khả dụng của hành trình người dùng**.
+The responder correlates the deploy timestamp and sees new replicas are Ready yet returning 500 due to a dependency configuration error. This explains the symptoms even though CPU remains low. After restoring configuration or safely rolling back, the responder confirms 5xx drops, probes recover, and burn rate returns within budget. This illustrates how **Pod availability differs from user-journey availability**.
 
-## 7. Thực hành triển khai và kiểm chứng
+## 7. Implementation and verification practice
 
-**Bài lab:** xây dashboard và rule ở môi trường staging có Prometheus, kube-state-metrics, nguồn metric HTTP và Grafana/Alertmanager. Không thử tạo lỗi với giao dịch thật.
+**Lab:** build the dashboard and rules in a staging environment with Prometheus, kube-state-metrics, an HTTP metric source, and Grafana/Alertmanager. Never test failures against real transactions.
 
-| Bước | Việc làm | Tiêu chí hoàn tất |
+| Step | Action | Completion criteria |
 | --- | --- | --- |
-| 1. Xác định hợp đồng đo | Chọn route, eligible/bad request, SLO 30 ngày, owner và nguồn HTTP | Có định nghĩa nhất quán, metric Gateway không bỏ sót lỗi trước Pod |
-| 2. Xác minh dữ liệu | Truy vấn request rate, 5xx, histogram, replica, HPA và probe; kiểm tra nhãn | Tất cả series có dữ liệu phù hợp, phân biệt được No data với 0 |
-| 3. Tạo dashboard | Sắp xếp theo tác động → bối cảnh → chẩn đoán; gắn rollout annotations và runbook | On-call tìm được route bị ảnh hưởng và Deployment liên quan |
-| 4. Thêm recording/alert rules | Tạo multi-window burn rate và cảnh báo thiếu dữ liệu/probe | Rule hợp lệ, severity/team/service và đường nhận rõ |
-| 5. Kiểm tra staging | Sinh traffic test có kiểm soát, tạo lỗi tạm thời qua ứng dụng test hoặc synthetic endpoint | Dashboard phản ánh lỗi; alert chỉ bắn khi đúng cửa sổ/điều kiện |
-| 6. Diễn tập xử lý | On-call đi từ page → dashboard → log/trace/events → quyết định | Runbook có thể thực thi, thông báo dễ hiểu, không cần đoán bước kế |
-| 7. Tuning sau diễn tập | Điều chỉnh số mẫu tối thiểu, alert routing, ngưỡng và sự kiện thay đổi | Giảm nhiễu nhưng không bỏ sót sự cố thực sự ảnh hưởng user |
+| 1. Define measurement contract | Choose route, eligible/bad requests, 30-day SLO, owner, and HTTP source | Consistent definition; Gateway metrics do not miss pre-Pod errors |
+| 2. Verify data | Query request rate, 5xx, histogram, replicas, HPA, and probes; check labels | All series have proper data; No data distinguished from 0 |
+| 3. Build dashboard | Order by impact → context → diagnostics; add rollout annotations and runbook | On-call can locate affected routes and related Deployments |
+| 4. Add recording/alert rules | Create multi-window burn rate and missing-data/probe alerts | Valid rules; severity/team/service and routing clearly defined |
+| 5. Test in staging | Send controlled test traffic, induce temporary error via test app or synthetic endpoint | Dashboard reflects errors; alert fires only when windows/conditions match |
+| 6. Drill response | On-call follows page → dashboard → logs/traces/events → decision | Runbook is executable, notifications clear, no guesswork for next step |
+| 7. Post-drill tuning | Adjust minimum sample thresholds, alert routing, thresholds, and change events | Reduces noise without missing real user-impacting incidents |
 
-Nếu lưu rule thành file, kiểm tra cú pháp trước khi áp dụng:
+If storing rules in a file, validate syntax before applying:
 
 ~~~bash
 promtool check rules checkout-availability-slo.yml
 ~~~
 
-Trong cluster dùng Prometheus Operator, kiểm tra CRD **PrometheusRule** đã được Prometheus lựa chọn thông qua label selector và rule thực sự xuất hiện trên trang rules. Kiểm tra thêm dữ liệu khi **không có request**, khi **metrics pipeline hỏng**, khi **Gateway lỗi trước ứng dụng** và khi **Deployment rollout/scale**. Một rule đúng cú pháp chưa đủ chứng minh hành vi page hoạt động.
+In clusters running Prometheus Operator, verify that the **PrometheusRule** CRD is picked up by Prometheus via label selectors and that rules actually appear on the rules page. Also test behavior when **there are zero requests**, when **the metrics pipeline breaks**, when **the Gateway fails before reaching the app**, and during **Deployment rollouts/scaling**. Syntactically valid rules alone do not prove paging works end-to-end.
 
-## 8. Những sai lầm thường gặp và tiêu chí thiết kế tốt
+## 8. Common mistakes and good design criteria
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dashboard chỉ có CPU, RAM, số Pod Running | Không biết khách hàng có gặp lỗi hay không | Đặt SLI, SLO, request, latency, synthetic ở vị trí đầu |
-| Alert mọi lần Pod restart | Nhiều page không cần thiết | Gắn severity với tác động và mức tiêu thụ error budget |
-| Lấy trung bình các tỷ lệ lỗi của Pod | Pod ít traffic có thể làm méo số liệu | Cộng bad/eligible request trước khi chia |
-| Gắn route động, user ID vào label | Cardinality tăng, truy vấn nặng, rò rỉ dữ liệu | Dùng route chuẩn hóa và nhãn có số giá trị hữu hạn |
-| Xem metric vắng là dịch vụ khỏe | Mất giám sát mà không phát hiện | Dùng No data, cảnh báo scrape/probe riêng |
-| Dùng metric ứng dụng làm toàn bộ SLI | Bỏ sót lỗi từ Ingress và network | Ưu tiên ranh giới người dùng; đối chiếu từ nhiều tầng |
-| Không có link runbook hoặc owner | Cảnh báo không dẫn đến hành động | Mỗi page chỉ rõ trách nhiệm và bước điều tra |
-| Chỉ kiểm tra query trên dashboard | Rule có thể không được tải hoặc route sai | Kiểm tra rule ingestion, routing và diễn tập end-to-end |
+| Dashboard shows only CPU, RAM, and Running Pod counts | Unclear whether customers are experiencing errors | Place SLIs, SLOs, requests, latency, and synthetics first |
+| Alerting on every Pod restart | Unnecessary pages | Tie severity to user impact and error budget burn |
+| Averaging per-Pod error ratios | Low-traffic Pods skew the numbers | Sum bad and eligible requests before dividing |
+| Putting dynamic routes or user IDs in labels | Cardinality growth, heavy queries, data leakage | Use normalized routes and bounded label values |
+| Treating missing metrics as healthy | Blindness to loss of monitoring | Handle No data; alert separately on scrapes/probes |
+| Using app metrics as the entire SLI | Misses Ingress and network failures | Prioritize user boundary; cross-check across layers |
+| Missing runbook link or owner | Alerts lead to no clear action | Every page names an owner and investigation steps |
+| Checking queries only in the dashboard | Rules may not load or route properly | Verify rule ingestion, routing, and run end-to-end drills |
 
-**Checklist nghiệm thu:** người trực có thể trả lời trong ít phút **ai đang bị ảnh hưởng, mức độ bao nhiêu, xuất hiện từ khi nào, dịch vụ đã thay đổi gì, cần kiểm tra đâu và ai chịu trách nhiệm xử lý**. Mỗi page cần được gắn với sự cố có thể hành động; mỗi dashboard phải hỗ trợ drill-down từ SLI người dùng đến trạng thái workload và dependency của Kubernetes. Khi những câu hỏi đó được trả lời rõ, quan sát hệ thống mới hỗ trợ vận hành dựa trên trạng thái mong muốn và khôi phục dịch vụ an toàn.
+**Acceptance checklist:** within minutes, an on-call responder should be able to answer **who is affected, how severely, since when, what changed in the service, where to inspect next, and who owns the fix**. Every page must map to an actionable incident; every dashboard must support drilling down from user SLIs to Kubernetes workload state and dependencies. Only when those questions are clearly answered does observability truly support desired-state operations and safe service recovery.

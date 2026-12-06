@@ -1,36 +1,36 @@
-# Xóa topic, xóa group và điều kiện xác minh trước thao tác
+# Deleting Topics, Deleting Groups, and Pre-Operation Verification Checks
 
-Xóa topic và xóa consumer group là hai thao tác quản trị khác nhau, nhưng đều có thể làm mất khả năng đọc lại dữ liệu hoặc tiếp tục từ vị trí cũ. Xóa topic loại bỏ log dữ liệu cùng metadata của topic. Xóa group loại bỏ metadata group và committed offsets của group đó. Trước khi chạy lệnh, cần xác minh đúng cluster, đúng resource, không còn workload phụ thuộc và đã có phương án khôi phục phù hợp.
+Deleting a topic and deleting a consumer group are two distinct administrative operations, yet both can destroy the ability to replay data or resume from a previous position. Deleting a topic removes its data logs and topic metadata. Deleting a group removes its group metadata and committed offsets. Before running either command, verify the right cluster, exact resource, absence of active dependent workloads, and an appropriate recovery plan.
 
-Không nhầm xóa topic với retention/compaction, và không nhầm xóa group với reset offset. Retention xóa segment cũ theo policy; compaction giữ trạng thái mới nhất theo key; reset offset thay đổi vị trí đọc; delete group loại bỏ tiến độ đã commit của group. Chọn sai thao tác có thể làm mất dữ liệu hoặc khiến consumer đọc lại/nhảy qua dữ liệu ngoài dự kiến.
+Do not confuse topic deletion with retention/compaction, and do not confuse group deletion with offset resets. Retention deletes old segments per policy; compaction retains the latest state per key; offset resets move a group's read position; deleting a group removes the group's committed progress. Choosing the wrong operation can lose data or cause consumers to unexpectedly replay or skip records.
 
-## 1. Phân biệt topic, consumer group và offset
+## 1. Distinguishing Topics, Consumer Groups, and Offsets
 
-Kafka lưu record trong topic, chia thành partition. Consumer group lưu tiến độ đọc bằng committed offsets theo topic-partition. Các tài nguyên có liên quan nhưng có vòng đời độc lập.
+Kafka stores records in topics divided into partitions. Consumer groups store reading progress as committed offsets per topic-partition. These resources are related but have independent lifecycles.
 
-| Tài nguyên | Lưu gì? | Xóa tác động thế nào? |
+| Resource | What it stores | Effect of deletion |
 |---|---|---|
-| Topic | Partition log, record, topic configuration và metadata | Dữ liệu topic không còn được phục vụ; không thể đọc lại từ topic đã xóa |
-| Consumer group | Group metadata, membership state và committed offsets | Consumer mất tiến độ đã commit; group có thể được tạo lại khi client cùng group ID kết nối |
-| Committed offset | Vị trí consumer đã xác nhận xử lý | Reset hoặc xóa offset làm thay đổi vị trí consumer tiếp tục đọc |
-| Topic retention | Quy tắc giữ/xóa segment theo thời gian hoặc dung lượng | Xóa dữ liệu cũ theo policy, topic vẫn tồn tại |
-| Log compaction | Giữ bản ghi mới nhất theo key và tombstone theo policy | Topic vẫn tồn tại; lịch sử theo key được rút gọn |
+| Topic | Partition logs, records, topic configuration, and metadata | Topic data is no longer served; cannot replay from the deleted topic |
+| Consumer group | Group metadata, membership state, and committed offsets | Consumers lose committed progress; group may be recreated when clients with the same group ID reconnect |
+| Committed offset | Position a consumer has acknowledged processing | Resetting or deleting offsets alters where consumers resume reading |
+| Topic retention | Rules to retain/delete segments by time or size | Removes old data per policy; topic still exists |
+| Log compaction | Retains latest record per key and tombstones per policy | Topic still exists; per-key history is compacted |
 
-Topic chứa dữ liệu; group chứa tiến độ tiêu thụ. Xóa một group không xóa record trong topic. Xóa một topic cũng không phải cách chủ động xóa toàn bộ group đang tồn tại.
+Topics store data; groups store consumption progress. Deleting a group does not delete records in topics. Deleting a topic is also not a proactive way to delete all existing groups.
 
-## 2. Xóa topic khác retention và compaction
+## 2. Deleting a Topic Differs from Retention and Compaction
 
-Kafka có nhiều cơ chế làm dữ liệu biến mất:
+Kafka has several mechanisms that cause data to disappear:
 
-| Cơ chế | Phạm vi | Topic còn tồn tại? | Có thể đọc lại dữ liệu đã bị loại? |
+| Mechanism | Scope | Topic still exists? | Can removed data be re-read? |
 |---|---|---|---|
-| Delete topic | Toàn bộ topic | Không, sau khi deletion hoàn tất | Không từ topic đó |
-| Retention theo thời gian | Segment cũ | Có | Không sau khi segment đã bị xóa |
-| Retention theo dung lượng | Segment cũ khi vượt giới hạn dung lượng | Có | Không sau khi segment đã bị xóa |
-| Compaction | Các phiên bản cũ của key | Có | Không bảo đảm giữ toàn bộ lịch sử |
-| Tombstone | Xóa trạng thái key trong compacted topic sau thời gian giữ | Có | Không bảo đảm khôi phục trạng thái trước đó |
+| Delete topic | Entire topic | No, after deletion completes | Not from that topic |
+| Time-based retention | Old segments | Yes | No, once segments are deleted |
+| Size-based retention | Old segments when size limit exceeded | Yes | No, once segments are deleted |
+| Compaction | Older versions of keys | Yes | Full history not guaranteed |
+| Tombstone | Removes key state in compacted topics after retention window | Yes | Prior state recovery not guaranteed |
 
-Ví dụ:
+Example:
 
 ~~~properties
 cleanup.policy=delete
@@ -38,57 +38,57 @@ retention.ms=604800000
 retention.bytes=-1
 ~~~
 
-Cấu hình này giữ segment theo retention policy; nó không xóa topic sau bảy ngày. Tương tự, cleanup.policy=compact không xóa topic mà rút gọn log theo key.
+This configuration retains segments per retention policy; it does not delete the topic after seven days. Similarly, `cleanup.policy=compact` does not delete the topic, but compacts logs by key.
 
-Chọn retention/compaction khi mục tiêu là quản lý vòng đời record. Chỉ dùng delete topic khi resource/topic đó không còn cần thiết và toàn bộ dữ liệu đã được xử lý theo chính sách lưu trữ.
+Choose retention/compaction when managing record lifecycles. Use topic deletion only when the resource/topic is no longer needed and all data has been handled per storage policy.
 
-## 3. Xóa consumer group khác reset offset
+## 3. Deleting a Consumer Group Differs from Resetting Offsets
 
-Xóa group loại bỏ group metadata và committed offsets của group. Reset offset chỉ thay đổi vị trí đọc của group cho một hoặc nhiều topic-partition.
+Deleting a group removes group metadata and the group's committed offsets. Resetting offsets only changes the read position of the group for one or more topic-partitions.
 
-| Nhu cầu | Thao tác phù hợp |
+| Need | Appropriate operation |
 |---|---|
-| Xóa hẳn group không còn được sử dụng | Delete consumer group |
-| Cho consumer đọc lại topic từ đầu | Reset offsets về earliest |
-| Bỏ qua backlog và đọc dữ liệu mới | Reset offsets về latest |
-| Đưa một số partition về vị trí cụ thể | Reset offsets tới offset được chỉ định |
-| Xóa toàn bộ dữ liệu topic | Delete topic, sau khi xác minh phụ thuộc và backup |
-| Chỉ xóa record cũ theo policy | Điều chỉnh retention hoặc compaction phù hợp |
+| Permanently remove an unused group | Delete consumer group |
+| Let consumers replay a topic from the beginning | Reset offsets to earliest |
+| Skip backlog and read only new data | Reset offsets to latest |
+| Move specific partitions to explicit positions | Reset offsets to specified offsets |
+| Remove all topic data | Delete topic, after verifying dependencies and backups |
+| Remove only old records per policy | Adjust retention or compaction accordingly |
 
-Nếu chỉ cần replay một topic, không xóa cả group một cách không cần thiết. Group có thể đang giữ offsets cho nhiều topic; delete group sẽ làm mất toàn bộ tiến độ của group, không chỉ topic đang điều tra.
+If you only need to replay one topic, do not unnecessarily delete the entire group. A group may hold offsets for multiple topics; deleting the group wipes progress across all of them, not only the topic under investigation.
 
-## 4. Xóa topic là thao tác destructive
+## 4. Topic Deletion Is a Destructive Operation
 
-Khi topic được xóa, Kafka loại bỏ topic metadata và các partition log liên quan. Sau khi deletion hoàn tất, consumer không thể tiếp tục đọc dữ liệu cũ từ topic đó. Nếu topic được tạo lại cùng tên, đó là một topic mới về mặt vòng đời và không khôi phục log cũ.
+When a topic is deleted, Kafka removes topic metadata and associated partition logs. Once deletion completes, consumers can no longer read historical data from that topic. Recreating a topic with the same name creates a brand-new lifecycle and does not restore old logs.
 
-Trước khi xóa, cần trả lời:
+Before deleting, answer:
 
-- Topic có chứa dữ liệu cần giữ theo yêu cầu nghiệp vụ, audit hoặc pháp lý không?
-- Producer nào đang ghi vào topic?
-- Consumer group nào đang đọc topic?
-- Kafka Connect source/sink, Kafka Streams, MirrorMaker hoặc pipeline khác có tham chiếu topic không?
-- Topic có phải internal topic hoặc changelog/repartition topic không?
-- Có bản sao, archive, object storage hoặc nguồn dữ liệu có thể replay không?
-- Topic có ACL, schema contract hoặc dashboard/alert phụ thuộc không?
-- Việc xóa có nằm trong ticket/change window và được owner chấp thuận không?
+- Does the topic hold data required for business, audit, or legal retention?
+- Which producers are writing to the topic?
+- Which consumer groups are reading the topic?
+- Do Kafka Connect sources/sinks, Kafka Streams, MirrorMaker, or other pipelines reference the topic?
+- Is the topic an internal topic or changelog/repartition topic?
+- Is there a replica, archive, object storage export, or replayable source?
+- Do ACLs, schema contracts, or dashboards/alerts depend on the topic?
+- Is deletion covered by a ticket/change window and approved by the owner?
 
-Không xóa topic nội bộ của Kafka hoặc ứng dụng nền tảng chỉ vì thấy tên bắt đầu bằng dấu gạch dưới. Các topic như __consumer_offsets, __transaction_state, Connect config/offset/status topics và Kafka Streams changelog/repartition topics có vai trò vận hành và phục hồi riêng.
+Never delete Kafka or platform internal topics just because their names start with an underscore. Topics like `__consumer_offsets`, `__transaction_state`, Connect config/offset/status topics, and Kafka Streams changelog/repartition topics serve critical operational and recovery roles.
 
-## 5. Xác minh đúng cluster trước khi chạy lệnh
+## 5. Verifying the Right Cluster Before Running Commands
 
-Một lệnh delete chạy nhầm bootstrap server có thể xóa resource ở staging hoặc production ngoài dự kiến. Không dựa vào tên biến shell hoặc terminal hiện tại để kết luận cluster.
+Running a delete command against the wrong bootstrap server can destroy resources in staging or production unintentionally. Never rely on shell variable names or your current terminal tab to assume which cluster you are targeting.
 
-Checklist xác minh:
+Verification checklist:
 
-1. Đối chiếu bootstrap server với inventory/environment được phê duyệt.
-2. Kiểm tra security protocol và file command-config đang dùng.
-3. Xác minh broker trả lời thuộc cluster mong muốn bằng thông tin cluster trong quy trình vận hành.
-4. Kiểm tra principal đang xác thực và quyền ACL của principal đó.
-5. Đọc lại resource name từ ticket/manifest và đối chiếu chính xác từng ký tự.
-6. Không dùng wildcard, regex hoặc danh sách được sinh tự động khi chưa review.
-7. Chạy các lệnh describe/list trước, lưu output làm bằng chứng preflight.
+1. Cross-check bootstrap servers against the approved inventory/environment.
+2. Check the security protocol and `command-config` file in use.
+3. Confirm responding brokers belong to the intended cluster using cluster identifiers in operational procedures.
+4. Check the authenticated principal and its ACL permissions.
+5. Re-read the exact resource name from the ticket/manifest character by character.
+6. Avoid wildcards, regexes, or unreviewed auto-generated lists.
+7. Run describe/list commands first and save outputs as preflight evidence.
 
-Ví dụ kiểm tra broker endpoint:
+Example checking broker endpoints:
 
 ~~~bash
 kafka-broker-api-versions.sh \
@@ -96,25 +96,25 @@ kafka-broker-api-versions.sh \
   --command-config admin.properties
 ~~~
 
-Lệnh này kiểm tra khả năng kết nối và API của broker; bản thân nó không chứng minh endpoint là production hay staging. Phải đối chiếu endpoint/cluster identity với nguồn cấu hình đáng tin cậy của tổ chức.
+This checks broker connectivity and API versions; by itself it does not prove an endpoint is production or staging. Cross-check endpoint/cluster identity against an authoritative configuration source.
 
-### Không có dry-run cho delete topic/group
+### No dry-run for topic/group deletion
 
-Các lệnh kafka-topics --delete và kafka-consumer-groups --delete không có chế độ dry-run phổ quát tương đương reset-offsets --dry-run. Lệnh describe/list chỉ là bước xác minh, không phải mô phỏng kết quả xóa. Chỉ chạy delete sau khi preflight và approval hoàn tất.
+`kafka-topics --delete` and `kafka-consumer-groups --delete` lack a universal dry-run mode comparable to `reset-offsets --dry-run`. Describe/list commands serve as verification steps, not deletion simulations. Run delete only after preflight and approval are complete.
 
-## 6. Preflight cho topic
+## 6. Preflight for Topics
 
-Trước khi xóa topic, thu thập trạng thái:
+Before deleting a topic, capture its state:
 
 ~~~bash
-# Xem topic có tồn tại và partition/leader/replica/ISR
+# Check topic existence and partitions/leaders/replicas/ISR
 kafka-topics.sh \
   --bootstrap-server kafka-prod-1:9092 \
   --command-config admin.properties \
   --describe \
   --topic orders.events
 
-# Xem topic configuration và override
+# Check topic configuration and overrides
 kafka-configs.sh \
   --bootstrap-server kafka-prod-1:9092 \
   --command-config admin.properties \
@@ -123,20 +123,20 @@ kafka-configs.sh \
   --describe \
   --all
 
-# Liệt kê topic để đối chiếu tên
+# List topics to cross-check exact name
 kafka-topics.sh \
   --bootstrap-server kafka-prod-1:9092 \
   --command-config admin.properties \
   --list
 ~~~
 
-Ghi lại topic name chính xác, partition count, replication factor, leader/replica/ISR của từng partition, cleanup.policy, retention.ms, retention.bytes, min.insync.replicas và các override quan trọng. Ghi thêm throughput gần đây, thời điểm ghi cuối, ACL và producer/consumer/connector/Streams phụ thuộc.
+Record exact topic name, partition count, replication factor, leader/replica/ISR per partition, `cleanup.policy`, `retention.ms`, `retention.bytes`, `min.insync.replicas`, and key overrides. Also record recent throughput, last write timestamp, ACLs, and dependent producers/consumers/connectors/Streams apps.
 
-Topic không có record mới trong vài giờ chưa chắc là topic bỏ hoang. Có thể đó là topic lưu trữ dài hạn, topic chỉ hoạt động theo mùa hoặc topic chờ replay.
+A topic with no new records for a few hours is not necessarily abandoned. It may be a long-term archive topic, seasonal topic, or topic awaiting replay.
 
-## 7. Tìm consumer group đang sử dụng topic
+## 7. Finding Consumer Groups Using a Topic
 
-Liệt kê group:
+List groups:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -145,7 +145,7 @@ kafka-consumer-groups.sh \
   --list
 ~~~
 
-Mô tả một group cụ thể:
+Describe a specific group:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -155,7 +155,7 @@ kafka-consumer-groups.sh \
   --group payments-service
 ~~~
 
-Output cho biết topic-partition, committed offset, log end offset, lag và consumer ID/host tùy trạng thái group. Để kiểm tra membership:
+Output shows topic-partition, committed offset, log end offset, lag, and consumer ID/host depending on group state. To inspect membership:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -167,15 +167,15 @@ kafka-consumer-groups.sh \
   --verbose
 ~~~
 
-Một group có thể subscribe nhiều topic. Nếu xóa topic, cần xác định ảnh hưởng tới toàn bộ ứng dụng và subscription; nếu xóa group, cần hiểu mọi topic mà group đang đọc sẽ bị mất committed offsets.
+One group may subscribe to multiple topics. When deleting a topic, assess the impact on the entire application and subscriptions; when deleting a group, remember committed offsets for all topics the group reads will be lost.
 
-Không có một lệnh list group duy nhất chứng minh topic không còn consumer ở mọi pipeline. Cần đối chiếu consumer group, Kafka Connect, Kafka Streams, MirrorMaker, service configuration và telemetry của tổ chức.
+No single list-groups command proves a topic has no consumers across all pipelines. Cross-check consumer groups, Kafka Connect, Kafka Streams, MirrorMaker, service configs, and organizational telemetry.
 
-## 8. Xác minh consumer group đã dừng
+## 8. Confirming a Consumer Group Is Stopped
 
-Consumer group đang hoạt động thường có state Stable và active members. Muốn xóa group an toàn, trước hết dừng mọi consumer instance dùng group ID đó và xác nhận group không còn member hoạt động.
+An active consumer group typically has state `Stable` and active members. To delete a group safely, first stop every consumer instance using that group ID and confirm the group has no active members.
 
-Kiểm tra state:
+Check state:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -186,7 +186,7 @@ kafka-consumer-groups.sh \
   --state
 ~~~
 
-Kiểm tra member:
+Check members:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -198,19 +198,19 @@ kafka-consumer-groups.sh \
   --verbose
 ~~~
 
-Chỉ tiếp tục khi group đã Empty và không còn active member theo trạng thái broker. Dead hoặc group không tồn tại là trạng thái khác với group Empty; kiểm tra lại output và xác minh group ID trước khi quyết định.
+Proceed only when the group is `Empty` with zero active members per broker state. `Dead` or nonexistent groups differ from `Empty`; verify the output and group ID before deciding.
 
-### Vì sao phải dừng consumer trước?
+### Why must consumers be stopped first?
 
-Nếu group còn member, broker có thể từ chối xóa group. Nếu dừng consumer chưa đầy đủ hoặc một deployment tự khởi động lại, group có thể chuyển về Stable ngay sau khi preflight. Cần phối hợp với owner workload, scale deployment về 0 hoặc dừng service theo runbook rồi xác nhận lại sát thời điểm delete.
+If the group still has members, the broker may reject group deletion. If consumers are only partially stopped or a deployment auto-restarts, the group can transition back to `Stable` immediately after preflight. Coordinate with the workload owner, scale deployments to 0 or stop services per runbook, and re-verify right before deletion.
 
-Với Kafka Streams, application ID liên quan tới consumer group và internal topics. Không xóa group hoặc internal topic khi Streams application còn chạy hay còn cần khôi phục state.
+For Kafka Streams, `application.id` ties into both the consumer group and internal topics. Never delete the group or internal topics while the Streams application is running or still needs state recovery.
 
-## 9. Xác minh quyền và broker configuration
+## 9. Verifying Permissions and Broker Configuration
 
-Xóa topic và xóa group cần quyền phù hợp. Với ACL Kafka, kiểm tra principal có operation DELETE trên resource tương ứng và các quyền quản trị cần thiết theo authorizer/version.
+Deleting topics and groups requires appropriate permissions. With Kafka ACLs, confirm the principal holds `DELETE` on the corresponding resource plus any administrative permissions required by the authorizer/version.
 
-Ví dụ liệt kê ACL topic:
+Example listing topic ACLs:
 
 ~~~bash
 kafka-acls.sh \
@@ -220,7 +220,7 @@ kafka-acls.sh \
   --topic orders.events
 ~~~
 
-Kiểm tra ACL của GROUP resource:
+Checking ACLs for a GROUP resource:
 
 ~~~bash
 kafka-acls.sh \
@@ -230,7 +230,7 @@ kafka-acls.sh \
   --group payments-service
 ~~~
 
-Kiểm tra effective broker configuration delete.topic.enable. Với broker có ID 1, ví dụ:
+Check the effective broker configuration `delete.topic.enable`. For broker ID 1, for example:
 
 ~~~bash
 kafka-configs.sh \
@@ -242,15 +242,15 @@ kafka-configs.sh \
   --all
 ~~~
 
-Nếu broker không cho phép delete topic, yêu cầu xóa có thể bị từ chối hoặc topic không được xóa theo mong đợi. Hãy kiểm tra effective broker config trên các broker liên quan và theo đúng cơ chế cấu hình của cluster/version, không chỉ file cấu hình cũ trong repository.
+If brokers disallow topic deletion, delete requests may be rejected or topics may not be removed as expected. Check effective broker configs across relevant brokers using the cluster/version's config mechanism, not just stale config files in a repository.
 
-Với group deletion, kiểm tra quyền DELETE trên GROUP resource và đảm bảo principal dùng trong CLI thực sự là principal được phê duyệt cho thao tác.
+For group deletion, confirm `DELETE` permission on the `GROUP` resource and verify the CLI principal matches the principal approved for the operation.
 
-Không cấp ALL hoặc super.users chỉ để vượt qua authorization error. Nếu thiếu quyền, dừng thao tác và yêu cầu cấp đúng quyền theo quy trình.
+Never grant `ALL` or `super.users` just to bypass an authorization error. If permissions are missing, halt and request proper authorization through established procedures.
 
-## 10. Xóa topic bằng Kafka CLI
+## 10. Deleting a Topic via Kafka CLI
 
-Sau khi preflight, approval và xác minh producer/consumer đã hoàn tất, lệnh xóa topic:
+Once preflight, approvals, and producer/consumer verification are complete, run:
 
 ~~~bash
 kafka-topics.sh \
@@ -260,23 +260,23 @@ kafka-topics.sh \
   --topic orders.events
 ~~~
 
-Lệnh trên gửi yêu cầu xóa đúng topic orders.events. Không dùng lệnh này cho topic nội bộ hoặc topic chưa xác minh owner.
+This submits a request to delete the exact topic `orders.events`. Never run this against internal topics or topics without owner confirmation.
 
-### Xóa nhiều topic
+### Deleting multiple topics
 
-Nếu cần xóa nhiều topic, liệt kê từng tên rõ ràng trong change record và xác minh từng topic riêng. Không dùng wildcard như orders.* vào lệnh delete với kỳ vọng Kafka CLI tự mở rộng. Kafka CLI nhận tên topic cụ thể.
+If multiple topics must be deleted, list each exact name in the change record and verify each separately. Do not pass wildcards like `orders.*` expecting the Kafka CLI to expand them. The Kafka CLI expects explicit topic names.
 
-Không chạy vòng lặp xóa từ file đầu vào chưa review. Một lỗi tạo danh sách có thể xóa nhầm hàng loạt topic.
+Never loop deletions over an unreviewed input file. A list-generation bug can wipe out topics en masse.
 
-### Xóa topic có thể chưa hoàn tất ngay
+### Topic deletion may not finish immediately
 
-Topic deletion là thao tác điều phối trong cluster và việc dọn log segment trên broker có thể diễn ra bất đồng bộ. Trong thời gian đó, topic có thể còn xuất hiện trong metadata hoặc CLI có thể báo đang xóa. Không tạo lại topic cùng tên ngay lập tức; chờ xác minh deletion hoàn tất và metadata đã ổn định.
+Topic deletion is cluster-coordinated, and log segment cleanup on brokers can happen asynchronously. Meanwhile, the topic may still appear in metadata or the CLI may report it marked for deletion. Do not immediately recreate a topic with the same name; wait until deletion finishes and metadata stabilizes.
 
-Nếu topic không biến mất, kiểm tra delete.topic.enable, broker/controller health và metadata quorum, broker chứa replica có online không, authorization và broker log. Không xóa trực tiếp thư mục log trên filesystem để thay thế Kafka delete API; thao tác filesystem thủ công có thể làm metadata và replica state không nhất quán.
+If the topic fails to disappear, check `delete.topic.enable`, broker/controller health and metadata quorum, whether brokers holding replicas are online, authorization, and broker logs. Never delete log directories directly on the filesystem instead of using the Kafka delete API; manual filesystem actions leave metadata and replica states inconsistent.
 
-## 11. Xóa consumer group bằng Kafka CLI
+## 11. Deleting a Consumer Group via Kafka CLI
 
-Sau khi tất cả consumer member đã dừng và group được xác nhận Empty:
+Once all consumer members have stopped and the group is confirmed `Empty`:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -286,27 +286,27 @@ kafka-consumer-groups.sh \
   --group payments-service
 ~~~
 
-Lệnh này xóa group metadata và committed offsets của payments-service. Nó không xóa record trong các topic mà group từng đọc.
+This deletes group metadata and committed offsets for `payments-service`. It does not delete records in topics the group consumed.
 
-Nếu group có active members, broker có thể từ chối yêu cầu. Không lặp lại lệnh delete trong khi deployment vẫn tự khởi động consumer. Dừng workload, xác nhận state Empty rồi mới chạy lại.
+If the group has active members, the broker may reject the request. Do not repeatedly retry delete while deployments keep restarting consumers. Stop the workload, confirm `Empty` state, and only then re-run.
 
-### Điều gì xảy ra nếu consumer chạy lại?
+### What happens if consumers start again?
 
-Nếu một consumer mới kết nối với cùng group ID, group có thể được tạo lại. Vì committed offsets đã bị xóa, consumer sẽ áp dụng auto.offset.reset khi không còn offset hợp lệ:
+If a new consumer connects with the same group ID, the group may be recreated. Because committed offsets were deleted, consumers apply `auto.offset.reset` when no valid offset exists:
 
-| auto.offset.reset | Hành vi khi không có committed offset hợp lệ |
+| `auto.offset.reset` | Behavior when no valid committed offset exists |
 |---|---|
-| earliest | Bắt đầu từ offset sớm nhất còn được giữ |
-| latest | Bắt đầu từ cuối log tại thời điểm xác định offset |
-| none | Ném lỗi nếu không có offset hợp lệ |
+| `earliest` | Starts from the earliest retained offset |
+| `latest` | Starts from the end of the log when offsets are resolved |
+| `none` | Throws an error if no valid offset exists |
 
-auto.offset.reset không ghi đè committed offset hợp lệ đang tồn tại. Nhưng sau khi xóa group, consumer có thể bắt đầu lại theo cấu hình này. Vì vậy, xóa group có thể khiến consumer đọc lại backlog lớn hoặc bỏ qua dữ liệu cũ tùy policy.
+`auto.offset.reset` never overrides existing valid committed offsets. After group deletion, however, consumers can restart according to this setting. Deleting a group can therefore cause consumers to reprocess a huge backlog or skip older data depending on configuration.
 
-## 12. Xóa group không xóa topic data
+## 12. Deleting a Group Does Not Delete Topic Data
 
-Committed offsets được lưu trong internal topic __consumer_offsets. Kafka quản lý metadata group và offset record theo cơ chế nội bộ. Khi xóa một group, broker loại bỏ group và tiến độ đã commit tương ứng; record trong topic nghiệp vụ vẫn còn theo retention/compaction policy.
+Committed offsets are stored in the internal `__consumer_offsets` topic. Kafka manages group metadata and offset records internally. Deleting a group removes the group and its committed progress; records in business topics remain per retention/compaction policies.
 
-Ví dụ:
+Example:
 
 ~~~text
 Topic: orders.events
@@ -318,16 +318,16 @@ Group: orders-analytics
   orders.events-1 committed offset = 4100
 
 Delete group orders-analytics
-  -> committed offsets của group bị xóa
-  -> orders.events vẫn giữ record theo retention
-  -> group có thể được tạo lại khi consumer kết nối
+  -> group's committed offsets are deleted
+  -> orders.events keeps records per retention
+  -> group may be recreated when consumers connect
 ~~~
 
-Không xóa __consumer_offsets để xóa một group. Đây là internal topic dùng chung cho nhiều group; xóa nó có thể ảnh hưởng tiến độ tiêu thụ của toàn cluster.
+Never delete `__consumer_offsets` to delete a single group. It is a shared internal topic across groups; deleting it impacts consumption progress cluster-wide.
 
-## 13. Khi chỉ muốn reset offset
+## 13. When You Only Want to Reset Offsets
 
-Nếu mục tiêu là replay dữ liệu mà vẫn giữ group, dùng reset-offsets. Bắt đầu bằng dry-run:
+If the goal is replaying data while preserving the group, use `--reset-offsets`. Start with `--dry-run`:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -340,7 +340,7 @@ kafka-consumer-groups.sh \
   --dry-run
 ~~~
 
-Đọc kỹ output theo từng partition. Khi đã xác minh phạm vi và được phê duyệt, chạy lại với execute:
+Inspect output per partition carefully. Once scope is verified and approved, re-run with `--execute`:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -353,13 +353,13 @@ kafka-consumer-groups.sh \
   --execute
 ~~~
 
-Reset offset yêu cầu group không có active consumer theo các điều kiện của CLI/broker. Dừng consumer trước, kiểm tra trạng thái, dry-run, review kết quả rồi mới execute.
+Offset reset requires the group to have no active consumers per CLI/broker rules. Stop consumers first, verify state, dry-run, review results, and only then execute.
 
-Các lựa chọn khác gồm to-latest, to-offset, to-datetime hoặc shift-by; kiểm tra help của đúng Kafka release và xem kỹ từng partition. shift-by có thể tạo offset ngoài range nếu không kiểm tra.
+Other options include `--to-latest`, `--to-offset`, `--to-datetime`, or `--shift-by`; verify `--help` for your Kafka release and inspect every partition carefully. `--shift-by` can produce out-of-range offsets if unchecked.
 
-## 14. Xóa topic và group bằng AdminClient
+## 14. Deleting Topics and Groups with AdminClient
 
-Kafka Admin API cho phép ứng dụng quản trị thực hiện delete topic/group. Nên dùng service account quản trị riêng, timeout hữu hạn và log lại request/result.
+The Kafka Admin API lets administrative applications delete topics and groups. Use a dedicated administrative service account, finite timeouts, and log requests/results.
 
 ### Delete topic
 
@@ -373,7 +373,7 @@ props.put(
     "security.protocol",
     "SASL_SSL"
 );
-// Thêm SASL/TLS credential qua secret manager hoặc config provider.
+// Add SASL/TLS credentials via secret manager or config provider.
 
 String topicName = "orders.events";
 
@@ -390,7 +390,7 @@ try (AdminClient admin = AdminClient.create(props)) {
 }
 ~~~
 
-Đây là ví dụ API; cần import AdminClient, AdminClientConfig, DeleteTopicsOptions, DeleteTopicsResult, List, Properties và TimeUnit. Không hard-code credential vào source code. Future hoàn tất cho biết kết quả request theo API; vẫn cần kiểm tra metadata/topic list và trạng thái dọn log trên cluster.
+This is an API example; import `AdminClient`, `AdminClientConfig`, `DeleteTopicsOptions`, `DeleteTopicsResult`, `List`, `Properties`, and `TimeUnit`. Never hard-code credentials in source code. Future completion indicates API request success; still verify metadata/topic lists and log cleanup on the cluster.
 
 ### Delete consumer group
 
@@ -407,58 +407,58 @@ try (AdminClient admin = AdminClient.create(props)) {
 }
 ~~~
 
-Group phải đáp ứng điều kiện xóa của broker, đặc biệt không còn active member. Bắt và phân loại exception như group đang hoạt động, authorization failure, timeout hoặc coordinator unavailable. Không retry vô hạn nếu điều kiện preflight chưa được đáp ứng.
+The group must satisfy broker deletion requirements, notably zero active members. Catch and classify exceptions such as active group, authorization failure, timeout, or coordinator unavailable. Never retry indefinitely when preflight conditions are unmet.
 
-### Vì sao cần kiểm tra sau Admin API?
+### Why verify after Admin API calls?
 
-Admin API trả kết quả cho từng resource. Sau thao tác, ứng dụng quản trị vẫn nên list topic/group để xác nhận resource không còn; describe resource nếu còn xuất hiện; kiểm tra broker/controller logs nếu deletion pending; ghi lại timestamp, principal, cluster và kết quả vào audit/change record.
+The Admin API returns per-resource results. Afterward, administrative applications should still list topics/groups to confirm removal, describe resources if any remain, check broker/controller logs if deletion is pending, and record timestamps, principals, clusters, and outcomes in audit/change records.
 
-Không chỉ dựa vào việc method trả về mà bỏ qua xác minh hậu kiểm.
+Never rely solely on a method returning without post-verification.
 
-## 15. Race condition khi xóa
+## 15. Race Conditions During Deletion
 
-Delete là thao tác quản trị diễn ra đồng thời với producer, consumer và controller. Một vài race phổ biến:
+Deletion runs concurrently with producers, consumers, and controllers. Common race conditions:
 
-| Race | Hậu quả | Phòng tránh |
+| Race | Consequence | Prevention |
 |---|---|---|
-| Producer tiếp tục ghi trong lúc topic bị xóa | Produce errors, topic có thể được tạo lại nếu auto-create bật | Dừng producer và tắt/kiểm soát auto topic creation theo policy |
-| Consumer tự reconnect trong lúc delete group | Group được tạo lại hoặc delete bị từ chối | Dừng mọi instance và autoscaling trước |
-| Topic được tạo lại ngay khi deletion chưa hoàn tất | Metadata conflict hoặc nhầm topic cũ/mới | Chờ deletion hoàn tất trước khi recreate |
-| Deployment rollback khởi động group cũ | Group metadata xuất hiện lại | Cập nhật deployment/config và xác nhận không còn workload |
-| Script dùng nhầm bootstrap server | Xóa resource trên cluster sai | Đối chiếu cluster identity và review lệnh |
-| Hai operator chạy delete cùng lúc | Kết quả không rõ ràng, audit khó | Dùng change lock/ownership và một operator thực hiện |
+| Producers keep writing while topic is deleted | Produce errors; topic may be auto-recreated if enabled | Stop producers and disable/control auto topic creation per policy |
+| Consumers auto-reconnect during group deletion | Group recreated or deletion rejected | Stop all instances and disable autoscaling first |
+| Topic recreated before deletion completes | Metadata conflicts or mixing old/new topics | Wait until deletion completes before recreating |
+| Deployment rollback starts old group | Group metadata reappears | Update deployment/config and confirm no workloads remain |
+| Script targets wrong bootstrap server | Deletes resource on wrong cluster | Verify cluster identity and review commands |
+| Two operators run delete concurrently | Unclear outcome, messy audit | Enforce change locks/ownership with one operator |
 
-Nếu broker cho phép auto topic creation, producer có thể vô tình tạo lại topic cùng tên sau khi xóa. Quản lý auto.create.topics.enable và quy trình provisioning để tránh topic ngoài ý muốn.
+If brokers enable auto topic creation, producers can accidentally recreate a topic right after deletion. Manage `auto.create.topics.enable` and provisioning workflows to prevent unintended topics.
 
-## 16. Internal topics và tài nguyên không được xóa tùy tiện
+## 16. Internal Topics and Resources Not to Delete Arbitrarily
 
-Một số topic không phải dữ liệu nghiệp vụ thông thường:
+Some topics are not ordinary business data:
 
-| Internal topic/resource | Vai trò | Rủi ro khi xóa |
+| Internal topic/resource | Role | Risk if deleted |
 |---|---|---|
-| __consumer_offsets | Lưu consumer group offsets/metadata | Ảnh hưởng rộng tới nhiều group trong cluster |
-| __transaction_state | Lưu trạng thái transaction coordinator | Có thể làm transaction processing/recovery bị ảnh hưởng nghiêm trọng |
-| Kafka Connect config topic | Lưu connector configuration | Mất cấu hình connector cluster |
-| Kafka Connect offset topic | Lưu source connector offsets | Connector có thể snapshot/re-read hoặc tiếp tục sai vị trí |
-| Kafka Connect status topic | Lưu trạng thái connector/task | Mất trạng thái vận hành |
-| Kafka Streams changelog topic | Phục hồi state store | State recovery có thể thất bại hoặc phải rebuild |
-| Kafka Streams repartition topic | Phân phối lại record theo key | Topology có thể không xử lý đúng hoặc không phục hồi được |
+| `__consumer_offsets` | Stores consumer group offsets/metadata | Broadly disrupts many groups across the cluster |
+| `__transaction_state` | Stores transaction coordinator state | Severely disrupts transaction processing/recovery |
+| Kafka Connect config topic | Stores connector configurations | Loses cluster connector configs |
+| Kafka Connect offset topic | Stores source connector offsets | Connectors may re-snapshot/re-read or resume from wrong position |
+| Kafka Connect status topic | Stores connector/task statuses | Loses operational state |
+| Kafka Streams changelog topic | Restores state stores | State recovery can fail or require full rebuild |
+| Kafka Streams repartition topic | Repartitions records by key | Topology may process incorrectly or fail recovery |
 
-Không xóa internal topic để dọn rác hoặc giải quyết một consumer group bị lỗi. Dùng Admin API/CLI và runbook riêng của Kafka Connect/Streams/Kafka platform khi cần reset ứng dụng.
+Never delete internal topics to clean up clutter or fix a broken consumer group. Use Admin APIs/CLIs and dedicated Kafka Connect/Streams/platform runbooks when resetting applications.
 
-## 17. Recovery và khả năng rollback
+## 17. Recovery and Rollback Capabilities
 
-Xóa topic không có thao tác undo trực tiếp. Nếu topic đã bị xóa hoàn tất, tạo lại cùng tên chỉ tạo resource mới rỗng. Khả năng phục hồi phụ thuộc bản sao hoặc nguồn dữ liệu khác:
+Topic deletion has no direct undo. Once deletion completes, recreating the same name creates an empty resource. Recoverability depends on copies or alternate data sources:
 
-- Mirror cluster hoặc topic replica ở hệ thống khác.
-- Archive/object storage đã export.
-- Database/outbox/source of truth có thể replay.
-- Snapshot hoặc backup được kiểm thử restore.
-- Downstream event store có bản sao độc lập.
+- Mirror cluster or topic replicas in another system.
+- Exported archives/object storage.
+- Replayable database/outbox/source of truth.
+- Snapshots or backups with tested restores.
+- Downstream event stores with independent copies.
 
-Trước khi delete topic quan trọng, phải chứng minh restore/replay khả thi và ước lượng thời gian phục hồi. Không coi replication factor là backup; replica bảo vệ availability trong cluster nhưng không bảo vệ khỏi thao tác xóa hợp lệ được controller áp dụng cho toàn bộ replica.
+Before deleting a critical topic, prove restore/replay feasibility and estimate recovery time. Never treat replication factor as a backup; replicas protect availability within a cluster, not against valid delete commands applied by the controller to all replicas.
 
-Xóa group thường có thể khôi phục bằng cách tạo lại group và reset offset theo kế hoạch, nhưng committed offsets cũ không tự quay lại. Nếu cần giữ tiến độ, export/ghi lại offsets trước thao tác:
+Group deletion can usually be recovered by recreating the group and resetting offsets as planned, though old committed offsets do not return automatically. To preserve progress, export/record offsets beforehand:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -468,134 +468,134 @@ kafka-consumer-groups.sh \
   --group payments-service
 ~~~
 
-Lưu output có topic, partition và current offset vào change record. Nếu phải khôi phục, tạo group lại và reset tới offset đã ghi sau khi kiểm tra log start offset còn tồn tại.
+Save output containing topic, partition, and current offset into the change record. If recovery is needed, recreate the group and reset to recorded offsets after verifying the log start offset still exists.
 
-## 18. Runbook xóa topic an toàn
+## 18. Safe Topic Deletion Runbook
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu xóa topic] --> B[Xác minh cluster và tên topic]
-    B --> C[Describe topic/config/ACL]
-    C --> D[Tìm producer, consumer và connector phụ thuộc]
-    D --> E{Có owner xác nhận và backup/replay?}
-    E -->|Không| X[Dừng, làm rõ trước]
-    E -->|Có| F[Dừng workload ghi/đọc]
-    F --> G[Kiểm tra delete.topic.enable và ACL]
-    G --> H[Review lệnh delete cụ thể]
+    A[Receive topic deletion request] --> B[Verify cluster and topic name]
+    B --> C[Describe topic/config/ACLs]
+    C --> D[Identify dependent producers, consumers, and connectors]
+    D --> E{Owner confirmed and backup/replay ready?}
+    E -->|No| X[Stop, clarify first]
+    E -->|Yes| F[Stop read/write workloads]
+    F --> G[Check delete.topic.enable and ACLs]
+    G --> H[Review exact delete command]
     H --> I[Delete topic]
-    I --> J[Verify topic đã biến mất]
-    J --> K[Audit và thông báo owner]
+    I --> J[Verify topic is gone]
+    J --> K[Audit and notify owner]
 ~~~
 
-Các bước:
+Steps:
 
-1. Nhận ticket/change có topic name, cluster, owner, lý do và thời điểm.
-2. Xác minh endpoint/cluster identity và principal quản trị.
-3. Describe topic, config, partition, RF, ISR và ACL.
-4. Xác định toàn bộ producer/consumer/Connect/Streams/MirrorMaker dependency.
-5. Xác nhận retention/legal hold, backup và replay plan.
-6. Dừng producer, consumer và pipeline liên quan theo runbook.
-7. Kiểm tra delete.topic.enable và DELETE ACL.
-8. Review command với topic name cụ thể; không dùng wildcard.
-9. Thực hiện delete một lần.
-10. List/describe lại cho tới khi topic biến mất và metadata ổn định.
-11. Kiểm tra producer/consumer errors, connector/Streams status và alert.
-12. Lưu output trước/sau, người thực hiện và timestamp vào change record.
+1. Receive ticket/change specifying topic name, cluster, owner, rationale, and timing.
+2. Verify endpoint/cluster identity and administrative principal.
+3. Describe topic, configs, partitions, RF, ISR, and ACLs.
+4. Identify all producer/consumer/Connect/Streams/MirrorMaker dependencies.
+5. Confirm retention/legal hold, backup, and replay plan.
+6. Stop producers, consumers, and related pipelines per runbook.
+7. Check `delete.topic.enable` and `DELETE` ACL.
+8. Review command with explicit topic name; no wildcards.
+9. Execute delete once.
+10. List/describe repeatedly until topic disappears and metadata stabilizes.
+11. Check producer/consumer errors, connector/Streams status, and alerts.
+12. Save before/after outputs, executor, and timestamp in the change record.
 
-## 19. Runbook xóa consumer group an toàn
+## 19. Safe Consumer Group Deletion Runbook
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu xóa group] --> B[Xác minh cluster và group ID]
-    B --> C[Describe offsets, topics và state]
-    C --> D[Liệt kê active members]
-    D --> E{Group Empty và owner xác nhận?}
-    E -->|Không| X[Dừng hoặc dừng workload trước]
-    E -->|Có| F[Lưu offsets nếu cần phục hồi]
-    F --> G[Kiểm tra DELETE ACL]
+    A[Receive group deletion request] --> B[Verify cluster and group ID]
+    B --> C[Describe offsets, topics, and state]
+    C --> D[List active members]
+    D --> E{Group Empty and owner confirmed?}
+    E -->|No| X[Stop or halt workloads first]
+    E -->|Yes| F[Save offsets if recovery needed]
+    F --> G[Check DELETE ACL]
     G --> H[Delete group]
-    H --> I[Verify group không còn]
-    I --> J[Kiểm tra consumer không tự tạo lại]
+    H --> I[Verify group is gone]
+    I --> J[Check consumers do not recreate it]
 ~~~
 
-Các bước:
+Steps:
 
-1. Xác minh cluster và group ID chính xác.
-2. Describe group, committed offsets, topic subscriptions và state.
-3. Liệt kê members/host/client ID.
-4. Xác định service/deployment/autoscaler nào có thể tạo group lại.
-5. Dừng toàn bộ consumer instance và xác nhận group Empty.
-6. Export offsets nếu có khả năng cần khôi phục.
-7. Kiểm tra DELETE ACL trên group.
-8. Thực hiện delete group.
-9. List/describe lại để xác nhận group đã bị xóa.
-10. Theo dõi để phát hiện group được tạo lại ngoài ý muốn.
-11. Nếu consumer được bật lại, xác minh auto.offset.reset và kế hoạch replay.
+1. Verify exact cluster and group ID.
+2. Describe group, committed offsets, topic subscriptions, and state.
+3. List members/hosts/client IDs.
+4. Identify any service/deployment/autoscaler that might recreate the group.
+5. Stop all consumer instances and confirm group is `Empty`.
+6. Export offsets if recovery might be needed.
+7. Verify `DELETE` ACL on the group.
+8. Execute group deletion.
+9. List/describe again to confirm the group is deleted.
+10. Monitor to detect unintended group recreation.
+11. If consumers are re-enabled, verify `auto.offset.reset` and replay plan.
 
-## 20. Bài thực hành trong lab
+## 20. Lab Exercise
 
-Tạo topic lab.orders, producer và consumer group lab.orders-reader trên cluster thử nghiệm:
+Create topic `lab.orders`, a producer, and consumer group `lab.orders-reader` on a test cluster:
 
-1. Gửi một số record vào topic.
-2. Consume một phần record bằng group lab.orders-reader.
-3. Describe topic để ghi lại partition/replica/config.
-4. Describe group để ghi lại committed offsets và lag.
-5. Reset offset bằng dry-run; so sánh output trước khi execute.
-6. Dừng consumer, xác minh group Empty và member list rỗng.
-7. Delete group trong lab; xác minh topic và record vẫn còn.
-8. Chạy lại consumer cùng group ID với auto.offset.reset=earliest, quan sát replay.
-9. Tạo lại group với auto.offset.reset=latest, quan sát vị trí bắt đầu khác.
-10. Dừng producer/consumer và delete topic trong lab.
-11. List topic để xác nhận deletion hoàn tất.
-12. Tạo lại cùng tên topic và xác minh đây là topic mới, không có record cũ.
+1. Produce several records into the topic.
+2. Consume part of the records using group `lab.orders-reader`.
+3. Describe the topic to record partitions/replicas/configs.
+4. Describe the group to record committed offsets and lag.
+5. Reset offsets with `--dry-run`; compare output before executing.
+6. Stop the consumer and confirm the group is `Empty` with an empty member list.
+7. Delete the group in the lab; verify the topic and records remain intact.
+8. Restart the consumer with the same group ID and `auto.offset.reset=earliest`; observe replay.
+9. Recreate the group with `auto.offset.reset=latest`; observe the different starting offset.
+10. Stop producers/consumers and delete the topic in the lab.
+11. List topics to confirm deletion completed.
+12. Recreate the topic with the same name and verify it is a new topic with zero old records.
 
-Không thực hiện bài lab trên cluster production hoặc cluster dùng chung của đội khác.
+Never run lab exercises on production clusters or shared team clusters.
 
-## 21. Checklist trước và sau thao tác
+## 21. Pre- and Post-Operation Checklists
 
-### Trước khi xóa topic
+### Before deleting a topic
 
-- [ ] Đã xác minh cluster identity và bootstrap server.
-- [ ] Topic name được đối chiếu chính xác với ticket/owner.
-- [ ] Topic không phải internal topic.
-- [ ] Đã kiểm tra partition, RF, ISR và topic config.
-- [ ] Đã xác định producer, consumer, connector, Streams và MirrorMaker dependency.
-- [ ] Đã xác minh retention/legal hold và backup/replay.
-- [ ] Workload đã dừng hoặc có kế hoạch phối hợp phù hợp.
-- [ ] delete.topic.enable và DELETE ACL đã được kiểm tra.
-- [ ] Lệnh delete cụ thể đã được review.
+- [ ] Cluster identity and bootstrap servers verified.
+- [ ] Topic name matched character-for-character against ticket/owner.
+- [ ] Topic is not an internal topic.
+- [ ] Partitions, RF, ISR, and topic configs inspected.
+- [ ] Producer, consumer, connector, Streams, and MirrorMaker dependencies identified.
+- [ ] Retention/legal hold and backup/replay verified.
+- [ ] Workloads stopped or properly coordinated.
+- [ ] `delete.topic.enable` and `DELETE` ACL verified.
+- [ ] Exact delete command reviewed.
 
-### Trước khi xóa group
+### Before deleting a group
 
-- [ ] Đã xác minh cluster và group ID.
-- [ ] Đã đọc offsets và danh sách topic-partition.
-- [ ] Đã xác định owner/deployment/autoscaler.
-- [ ] Tất cả member đã dừng; group state là Empty.
-- [ ] Đã lưu offsets nếu cần khôi phục.
-- [ ] Đã hiểu auto.offset.reset của consumer sẽ chạy lại.
-- [ ] DELETE ACL đã được kiểm tra.
+- [ ] Cluster and group ID verified.
+- [ ] Offsets and topic-partition list recorded.
+- [ ] Owner/deployment/autoscaler identified.
+- [ ] All members stopped; group state is `Empty`.
+- [ ] Offsets saved if recovery may be needed.
+- [ ] `auto.offset.reset` behavior understood if consumers restart.
+- [ ] `DELETE` ACL verified.
 
-### Sau khi xóa
+### After deletion
 
-- [ ] List/describe xác nhận resource đã biến mất.
-- [ ] Không có producer/consumer tự tạo lại resource ngoài ý muốn.
-- [ ] Downstream service/connector/Streams không phát sinh lỗi mới.
-- [ ] Alert và dashboard được kiểm tra.
-- [ ] Output trước/sau và người thực hiện được lưu vào change record.
+- [ ] List/describe confirms resource is gone.
+- [ ] No producer/consumer unintentionally recreates the resource.
+- [ ] Downstream services/connectors/Streams show no new errors.
+- [ ] Alerts and dashboards checked.
+- [ ] Before/after outputs and executor recorded in the change record.
 
-## 22. Những nhầm lẫn thường gặp
+## 22. Common Misconceptions
 
-- **Delete topic giống retention:** delete loại bỏ toàn bộ topic; retention chỉ loại segment cũ theo policy.
-- **Compaction xóa topic:** compaction chỉ rút gọn log theo key, topic vẫn tồn tại.
-- **Delete group xóa record:** group deletion xóa metadata/offsets, record trong topic vẫn còn.
-- **Delete topic xóa mọi consumer group:** topic và group là resource độc lập; cần kiểm tra/xử lý group theo mục tiêu riêng.
-- **Reset offset cần xóa group:** reset offset có thể thực hiện trên group đang tồn tại sau khi dừng consumer.
-- **Group Empty nghĩa là không ai dùng nữa:** deployment có thể khởi động lại và tạo group lại; cần xác nhận owner và autoscaler.
-- **Xóa group rồi consumer tự đọc từ đầu:** vị trí bắt đầu phụ thuộc auto.offset.reset và log start offset còn tồn tại.
-- **CLI delete có dry-run:** lệnh delete topic/group không có dry-run phổ quát; describe/list là bước preflight.
-- **Delete command trả về nghĩa là mọi file đã được dọn ngay:** deletion và physical cleanup có thể bất đồng bộ; cần hậu kiểm.
-- **Replication là backup:** xóa topic có thể áp dụng trên toàn bộ replica trong cluster; cần archive/replica độc lập để phục hồi.
-- **Có thể xóa __consumer_offsets để reset một group:** đây là internal topic dùng chung và không được xử lý như group riêng.
-- **Tạo lại topic cùng tên khôi phục dữ liệu:** topic mới không chứa log đã bị xóa.
+- **Topic deletion is like retention:** deletion removes the entire topic; retention only removes old segments per policy.
+- **Compaction deletes topics:** compaction only compacts logs by key; the topic remains.
+- **Deleting a group deletes records:** group deletion removes metadata/offsets; topic records remain.
+- **Deleting a topic deletes all consumer groups:** topics and groups are independent resources; inspect/handle groups according to their own goals.
+- **Offset reset requires deleting the group:** offsets can be reset on an existing group after stopping consumers.
+- **Empty group means no one uses it anymore:** deployments can restart and recreate the group; confirm with the owner and check autoscalers.
+- **After deleting a group, consumers automatically read from the beginning:** starting position depends on `auto.offset.reset` and remaining log start offsets.
+- **CLI delete has dry-run:** topic/group delete commands have no universal dry-run; describe/list is the preflight step.
+- **Delete command returning means all files are immediately cleaned:** deletion and physical cleanup can be asynchronous; verify afterward.
+- **Replication is backup:** topic deletion applies across all cluster replicas; independent archives/replicas are needed for recovery.
+- **You can delete `__consumer_offsets` to reset one group:** it is a shared internal topic and must never be treated as a single group.
+- **Recreating a topic with the same name restores data:** the new topic contains none of the deleted logs.
 
-Xóa topic và xóa consumer group là hai thao tác khác nhau nhưng đều cần preflight, xác minh owner và hậu kiểm. Xóa topic tác động tới log dữ liệu; xóa group tác động tới membership metadata và committed offsets. Khi mục tiêu chỉ là replay, hãy cân nhắc reset offset; khi mục tiêu là quản lý vòng đời dữ liệu, hãy xem retention/compaction. Chỉ thực hiện delete sau khi đã xác minh đúng cluster/resource, dependency, backup/replay, trạng thái workload và quyền quản trị.
+Deleting topics and deleting consumer groups are distinct operations, yet both require preflight checks, owner confirmation, and post-operation verification. Topic deletion affects data logs; group deletion affects membership metadata and committed offsets. When your goal is only replay, consider resetting offsets; when managing data lifecycles, examine retention/compaction. Execute deletion only after verifying the right cluster/resource, dependencies, backup/replay options, workload state, and administrative permissions.

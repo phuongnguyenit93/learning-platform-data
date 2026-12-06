@@ -1,49 +1,49 @@
-# Đọc một cặp yêu cầu–phản hồi thô và xác định từng thành phần
+# Reading a Raw Request–Response Pair and Identifying Every Component
 
-Một API client báo “gọi endpoint thành công” thường chỉ cho ta status code hoặc object đã parse. Nhưng để hiểu **vì sao server xử lý request theo cách đó**, cần biết đọc cặp thông điệp HTTP ở dạng gần với dữ liệu truyền trên đường kết nối: method, URL đích, phiên bản giao thức, các HTTP fields, dòng phân cách, body và quy tắc xác định điểm kết thúc.
+An API client reporting "endpoint call succeeded" often shows only a status code or a parsed object. Yet to understand **why the server handled a request the way it did**, you need to read HTTP message pairs close to their wire representation: method, target URL, protocol version, HTTP fields, delimiter lines, body, and termination rules.
 
-Bài này lấy một giao dịch **`POST /orders` → `201 Created`** làm ví dụ xuyên suốt. Ta sẽ đọc từng dòng request và response, liên hệ các thành phần qua hai chiều giao tiếp, kiểm tra độ dài body theo byte, rồi luyện phân tích tình huống cache, redirect, content negotiation và lỗi truyền tải. Các ví dụ dùng cú pháp **HTTP/1.1**, sau đó đối chiếu với cách biểu diễn trong HTTP/2 và HTTP/3.
+This lesson uses a **`POST /orders` → `201 Created`** transaction as a running example. We will read each line of the request and response, connect components across both communication directions, verify body length in bytes, and then practice analyzing caching, redirects, content negotiation, and transport errors. Examples use **HTTP/1.1** syntax, followed by a comparison with how HTTP/2 and HTTP/3 represent them.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt request với response khi chỉ nhìn vào dòng đầu của thông điệp.
-2. Chỉ ra chính xác **start-line**, **header section**, **dòng trống phân cách**, **message body** và **điểm kết thúc thông điệp**.
-3. Kết hợp method, request target, `Host`, status và fields để hiểu đúng ý nghĩa giao dịch.
-4. Kiểm tra `Content-Length` theo **byte**, nhận diện trường hợp không có body và các cơ chế framing khác.
-5. Dùng cùng phương pháp để phân tích `304`, redirect, content negotiation và lỗi truyền tải.
+1. Tell requests from responses just by looking at the start-line of a message.
+2. Pinpoint the **start-line**, **header section**, **empty separator line**, **message body**, and **message end boundary**.
+3. Combine method, request target, `Host`, status, and fields to understand transaction semantics accurately.
+4. Verify `Content-Length` in **bytes** and recognize contentless cases and alternative framing mechanisms.
+5. Apply the same method to analyze `304`, redirects, content negotiation, and transport errors.
 
-## 1. Quy ước đọc thông điệp “thô” trong bài
+## 1. Conventions for Reading "Raw" Messages in This Lesson
 
-Một HTTP/1.1 message thông thường có cấu trúc khái quát:
+An HTTP/1.1 message generally follows this structure:
 
 ```text
 START-LINE\r\n
 Header-Name: value\r\n
 Another-Header: value\r\n
 \r\n
-[MESSAGE-BODY nếu có]
+[MESSAGE-BODY if present]
 ```
 
-Đây là **ký hiệu trình bày**, không phải một message được gửi nguyên cả dấu ngoặc vuông. `\r\n` là cách viết cho hai byte **CR** (`0D` hệ 16) và **LF** (`0A` hệ 16). Chúng kết thúc start-line và từng dòng field. Một `CRLF` đứng riêng sau các field tạo **dòng trống** kết thúc header section.
+This is **presentation notation**, not a literal message sent with square brackets. `\r\n` represents the two bytes **CR** (`0D` hex) and **LF** (`0A` hex). They terminate the start-line and each field line. A standalone `CRLF` after the fields forms the **empty line** terminating the header section.
 
-Trong các khối code `http` bên dưới, các dòng được hiển thị bằng cách xuống hàng cho dễ đọc. **Khi thực sự gửi HTTP/1.1, ký tự phân cách dòng cú pháp là CRLF**, và nội dung body gồm đúng các byte được mô tả — không tự tính thêm dấu xuống hàng mà trình hiển thị Markdown tạo ra sau JSON.
+In the `http` code blocks below, lines are rendered with line breaks for readability. **When actually transmitting HTTP/1.1, syntactic line separators are CRLF**, and body content consists solely of the described bytes—never count trailing newlines inserted by Markdown rendering after JSON.
 
-| Thành phần | Vị trí | Cách nhận diện |
+| Component | Position | How to Identify |
 | --- | --- | --- |
-| **Request line** | Dòng đầu request | `METHOD request-target HTTP/1.1` |
-| **Status line** | Dòng đầu response | `HTTP/1.1 status-code reason-phrase` |
-| **HTTP fields** | Giữa start-line và dòng trống | Các dòng `Name: value` |
-| **Header terminator** | Sau field cuối | Một dòng chỉ chứa `CRLF` |
-| **Body** | Sau dòng trống, nếu có | Dãy byte được xác định theo framing |
-| **Message boundary** | Sau byte body cuối cùng, hoặc ngay sau header nếu không có body | Không thể suy chỉ từ lần đọc socket hay số dòng text |
+| **Request line** | First line of request | `METHOD request-target HTTP/1.1` |
+| **Status line** | First line of response | `HTTP/1.1 status-code reason-phrase` |
+| **HTTP fields** | Between start-line and empty line | `Name: value` lines |
+| **Header terminator** | After the final field | A line containing only `CRLF` |
+| **Body** | After the empty line, if present | Byte sequence determined by framing |
+| **Message boundary** | After the last body byte, or right after headers if no body exists | Cannot be deduced solely from socket read boundaries or line count |
 
-> **Không nhầm hai chiều:** Request do client gửi và response do server gửi là **hai HTTP messages riêng biệt**. Đặt chúng trong hai code block không có nghĩa chuỗi byte response được nối trực tiếp sau request theo cùng một chiều kết nối.
+> **Do not confuse the two directions:** A request sent by the client and a response sent by the server are **two separate HTTP messages**. Placing them in adjacent blocks does not mean the response byte stream is appended right after the request on the same connection direction.
 
-## 2. Cặp thông điệp gốc: tạo đơn hàng
+## 2. Primary Message Pair: Creating an Order
 
-Giả sử client gửi yêu cầu tạo đơn gồm mã hàng `B7` và số lượng `2`. Những tên host/path bên dưới chỉ phục vụ học tập, không khẳng định có máy chủ thật tại địa chỉ đó.
+Suppose a client submits a request to create an order with item code `B7` and quantity `2`. The host and path names below are strictly for learning and do not imply a real server exists there.
 
-### 2.1. Client → Server: request
+### 2.1. Client → Server: Request
 
 ```http
 POST /orders?source=mobile HTTP/1.1
@@ -56,7 +56,7 @@ Content-Length: 20
 {"sku":"B7","qty":2}
 ```
 
-### 2.2. Server → Client: response
+### 2.2. Server → Client: Response
 
 ```http
 HTTP/1.1 201 Created
@@ -69,36 +69,36 @@ ETag: "order-42-v1"
 {"id":42,"ok":true}
 ```
 
-Trong ví dụ này, client không gửi trailer; response cũng không có trailer. Cả hai thông điệp đều có body được phân định bằng `Content-Length`. Server chọn status `201` để báo tài nguyên mới đã được tạo; `Location` chỉ ra URI tham chiếu đến tài nguyên đó.
+In this example, neither the client nor the response sends trailers. Both messages use `Content-Length` to delimit their bodies. The server selects status `201` to report that a new resource was created; `Location` supplies a URI reference to that resource.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: POST /orders?source=mobile + fields + JSON 20 byte
-    Note over S: Đọc request line, Host, fields, body
-    Note over S: Xử lý tạo đơn và gán ID 42
-    S-->>C: 201 Created + Location + JSON 19 byte
-    Note over C: Kiểm tra status, metadata và parse JSON
+    C->>S: POST /orders?source=mobile + fields + 20-byte JSON
+    Note over S: Read request line, Host, fields, body
+    Note over S: Process order creation and assign ID 42
+    S-->>C: 201 Created + Location + 19-byte JSON
+    Note over C: Check status, metadata, and parse JSON
 ```
 
-### 2.3. Bảng ghép hai chiều của giao dịch
+### 2.3. Bidirectional Pairing Table for the Transaction
 
-| Câu hỏi | Request trả lời thế nào? | Response trả lời thế nào? |
+| Question | How Does the Request Answer? | How Does the Response Answer? |
 | --- | --- | --- |
-| Ai khởi tạo? | Client | Server phản hồi yêu cầu đã nhận |
-| Muốn làm gì / kết quả ra sao? | `POST` yêu cầu xử lý nội dung để tạo đơn | `201 Created` báo tài nguyên được tạo |
-| Nhắm đến đâu? | `/orders?source=mobile` và `Host: api.example.test` | `Location: /orders/42` cho tài nguyên mới |
-| Muốn nhận kiểu gì / thực tế trả gì? | `Accept: application/json` | `Content-Type: application/json` |
-| Nội dung đi qua là gì? | JSON đầu vào `{"sku":"B7","qty":2}` | JSON kết quả `{"id":42,"ok":true}` |
-| Độ dài body được phân định thế nào? | `Content-Length: 20` | `Content-Length: 19` |
-| Có metadata khác không? | `User-Agent` nhận diện phần mềm gửi | `Cache-Control`, `ETag` phục vụ xử lý tiếp theo |
+| Who initiates? | Client | Server replying to the received request |
+| What action / what outcome? | `POST` asks to process content to create an order | `201 Created` reports the resource was created |
+| Targeting where? | `/orders?source=mobile` and `Host: api.example.test` | `Location: /orders/42` for the new resource |
+| Desired format / actual returned format? | `Accept: application/json` | `Content-Type: application/json` |
+| What content travels across? | Input JSON `{"sku":"B7","qty":2}` | Result JSON `{"id":42,"ok":true}` |
+| How is body length delimited? | `Content-Length: 20` | `Content-Length: 19` |
+| Any other metadata? | `User-Agent` identifies sending software | `Cache-Control`, `ETag` guide subsequent handling |
 
-**Ý nghĩa quan trọng:** Body request và body response **không phải cùng một đối tượng**. Request body là dữ liệu mà phương thức `POST` yêu cầu server xử lý; response body là dữ liệu server lựa chọn để mô tả kết quả. Server có thể trả `201` mà không buộc phải lặp lại toàn bộ JSON đầu vào.
+**Key meaning:** The request body and response body **are not the same object**. The request body is input for `POST` processing; the response body is data chosen by the server to describe the outcome. The server can return `201` without echoing back all of the input JSON.
 
-## 3. Bước 1 — Xác định start-line và thông tin điều khiển
+## 3. Step 1 — Identify the Start-Line and Control Data
 
-### 3.1. Request line
+### 3.1. Request Line
 
 ```text
 POST /orders?source=mobile HTTP/1.1
@@ -108,16 +108,16 @@ POST /orders?source=mobile HTTP/1.1
 └── method
 ```
 
-Giải nghĩa:
+Interpretation:
 
-- **`POST`:** method cho biết client muốn tài nguyên đích xử lý dữ liệu đi kèm theo ngữ nghĩa của nó. Đây không phải `GET`; chỉ thay method đã có thể làm thay đổi hành vi server.
-- **`/orders?source=mobile`:** request target dạng **origin-form**. Path là `/orders`, query là `source=mobile`. Phần query thuộc **target URI**, không phải một HTTP field và cũng không phải JSON body.
-- **`HTTP/1.1`:** phiên bản giao thức được khai báo trong request line. Ở HTTP/2 và HTTP/3, các thành phần tương đương không xuất hiện dưới dạng dòng này.
-- Các thành phần trong request line được phân cách bằng dấu cách (`SP`) theo cú pháp HTTP/1.1 và dòng kết thúc bằng `CRLF`.
+- **`POST`:** method stating the client wants the target resource to process the accompanying data per its semantics. This is not `GET`; changing the method alone can alter server behavior.
+- **`/orders?source=mobile`:** request target in **origin-form**. Path is `/orders`, query is `source=mobile`. The query belongs to the **target URI**, not an HTTP field and not the JSON body.
+- **`HTTP/1.1`:** protocol version declared in the request line. In HTTP/2 and HTTP/3, equivalent fields do not appear as this text line.
+- Components in the request line are separated by single spaces (`SP`) per HTTP/1.1 syntax, and the line ends with `CRLF`.
 
-Request line origin-form không ghi sẵn scheme và authority đầy đủ. Trong ví dụ, `Host: api.example.test` xác định host của request; scheme như `http` hay `https` còn phụ thuộc bối cảnh giao tiếp, kết nối và quy tắc xác định target URI. **Không suy đoán chắc chắn là HTTPS chỉ vì thấy một tên host.**
+An origin-form request line does not explicitly write out the full scheme and authority. In our example, `Host: api.example.test` identifies the request's host; the scheme (`http` vs. `https`) depends on connection context and target URI derivation rules. **Never assume it is definitely HTTPS just from seeing a hostname.**
 
-### 3.2. Status line
+### 3.2. Status Line
 
 ```text
 HTTP/1.1 201 Created
@@ -127,62 +127,62 @@ HTTP/1.1 201 Created
 └── HTTP version
 ```
 
-- **`HTTP/1.1`** là phiên bản xuất hiện trong status line.
-- **`201`** là status code ba chữ số. Trong tình huống này, nó cho biết việc tạo tài nguyên thành công.
-- **`Created`** là reason phrase dễ đọc. Nó **không quyết định ngữ nghĩa**; một client phải dựa vào số `201`, không parse chữ `Created` để kết luận thành công.
+- **`HTTP/1.1`** is the version appearing in the status line.
+- **`201`** is the three-digit status code. Here, it indicates resource creation succeeded.
+- **`Created`** is a human-readable reason phrase. It **does not govern semantics**; a client must inspect the number `201`, never parsing the word `Created` to conclude success.
 
-**Phân biệt:** Request line **có method và request target**, không có status code. Status line **có status code**, không chứa method hoặc URI request. Nếu log hiển thị URL ngay cạnh status, đó có thể là **thông tin bổ sung của công cụ**, không phải cú pháp status line HTTP/1.1.
+**Distinction:** A request line **has a method and request target**, never a status code. A status line **has a status code**, never the request's method or URI. If logs display a URL right next to a status, that is **extra info added by the tool**, not HTTP/1.1 status-line syntax.
 
-## 4. Bước 2 — Đọc từng HTTP field mà không đánh đồng vai trò
+## 4. Step 2 — Read Each HTTP Field Without Conflating Roles
 
-### 4.1. Các request fields
+### 4.1. Request Fields
 
-| Dòng field | Tên trường | Giá trị | Ý nghĩa khi đọc |
+| Field Line | Field Name | Value | Meaning When Read |
 | --- | --- | --- | --- |
-| `Host: api.example.test` | `Host` | `api.example.test` | Authority đích trong request HTTP/1.1; cần hợp lệ và nhất quán |
-| `User-Agent: LearningClient/1.0` | `User-Agent` | `LearningClient/1.0` | Thông tin về phần mềm tạo request |
-| `Accept: application/json` | `Accept` | `application/json` | Client ưu tiên/chấp nhận response dạng JSON |
-| `Content-Type: application/json` | `Content-Type` | `application/json` | Request content được mô tả là JSON |
-| `Content-Length: 20` | `Content-Length` | `20` | Body request dài đúng 20 byte khi field được dùng cho framing |
+| `Host: api.example.test` | `Host` | `api.example.test` | Target authority in HTTP/1.1 request; must be valid and consistent |
+| `User-Agent: LearningClient/1.0` | `User-Agent` | `LearningClient/1.0` | Information about the software making the request |
+| `Accept: application/json` | `Accept` | `application/json` | Client prefers/accepts a JSON response |
+| `Content-Type: application/json` | `Content-Type` | `application/json` | Request content is described as JSON |
+| `Content-Length: 20` | `Content-Length` | `20` | Request body is 20 bytes long when used for framing |
 
-Chú ý hai trường đều chứa `application/json` nhưng khác mục đích:
+Notice both fields contain `application/json` yet serve opposite purposes:
 
-- `Accept` nói về **loại biểu diễn client có thể nhận trong response** (*content negotiation*).
-- `Content-Type` nói về **media type của content/representation data gắn với message đang xét**. Ở request hiện tại, nó mô tả JSON gửi lên.
+- `Accept` talks about the **representation type the client can receive in the response** (*content negotiation*).
+- `Content-Type` talks about the **media type of the content/representation data attached to this message**. In the current request, it describes the outgoing JSON.
 
-`Content-Type` chỉ là metadata. Server vẫn phải kiểm tra body có thực sự là JSON hợp lệ và đáp ứng quy tắc nghiệp vụ hay không.
+`Content-Type` is only metadata. The server must still validate that the body is actually valid JSON and meets business rules.
 
-### 4.2. Các response fields
+### 4.2. Response Fields
 
-| Dòng field | Tên trường | Giá trị | Ý nghĩa khi đọc |
+| Field Line | Field Name | Value | Meaning When Read |
 | --- | --- | --- | --- |
-| `Location: /orders/42` | `Location` | `/orders/42` | URI reference của tài nguyên mới trong ngữ cảnh `201` |
-| `Content-Type: application/json` | `Content-Type` | `application/json` | Response content được mô tả là JSON |
-| `Content-Length: 19` | `Content-Length` | `19` | Body response được phân định bằng 19 byte |
-| `Cache-Control: no-store` | `Cache-Control` | `no-store` | Chỉ dẫn cache không lưu theo phạm vi quy định |
-| `ETag: "order-42-v1"` | `ETag` | `"order-42-v1"` | Validator liên quan đến biểu diễn được chọn |
+| `Location: /orders/42` | `Location` | `/orders/42` | URI reference of the newly created resource in `201` context |
+| `Content-Type: application/json` | `Content-Type` | `application/json` | Response content is described as JSON |
+| `Content-Length: 19` | `Content-Length` | `19` | Response body is delimited as 19 bytes |
+| `Cache-Control: no-store` | `Cache-Control` | `no-store` | Caching directive not to store within specified scope |
+| `ETag: "order-42-v1"` | `ETag` | `"order-42-v1"` | Validator associated with the selected representation |
 
-**`Location` không phải request line mới.** Nó cung cấp URI reference để client biết vị trí tài nguyên vừa tạo; với redirect `3xx`, cùng field này mang đích điều hướng theo ngữ nghĩa status tương ứng.
+**`Location` is not a new request line.** It provides a URI reference telling the client where the newly created resource lives; with `3xx` redirects, the same field carries the navigation destination per status semantics.
 
-**`ETag` không phải body và không phải status.** Client có thể sử dụng validator cho những request có điều kiện về sau, nhưng không được mặc định giá trị này có thể so sánh với mọi biến thể hay URI khác.
+**`ETag` is neither a body nor a status.** Clients can use validators in future conditional requests, though they must not assume an ETag compares across different variants or URIs.
 
-### 4.3. Quy tắc cú pháp khi đọc field
+### 4.3. Syntax Rules When Reading Fields
 
-Một HTTP/1.1 field line có dạng:
+An HTTP/1.1 field line takes the form:
 
 ```text
 Field-Name: field value\r\n
 ```
 
-- Tên field là token hợp lệ và **không phân biệt chữ hoa/thường**: `Content-Type` và `content-type` cùng tên.
-- Không có khoảng trắng giữa tên và dấu `:`. `Content-Type : application/json` là cú pháp request HTTP/1.1 không hợp lệ.
-- Khoảng trắng tùy chọn (`OWS`) quanh giá trị được xử lý theo cú pháp; **ý nghĩa giá trị** tùy từng field.
-- Không tự gộp mọi field lặp tên bằng dấu phẩy: những field như `Set-Cookie` có quy tắc riêng.
-- Không sửa tùy tiện chữ hoa/chữ thường **trong giá trị**; ví dụ phần opaque của `ETag` có quy tắc so sánh riêng.
+- Field names are valid tokens and **case-insensitive**: `Content-Type` and `content-type` are the same name.
+- No whitespace between name and `:`. `Content-Type : application/json` is invalid HTTP/1.1 request syntax.
+- Optional whitespace (`OWS`) around values follows syntactic rules; **value semantics** depend on each field.
+- Never blindly join repeated field names with commas: fields like `Set-Cookie` follow special rules.
+- Never arbitrarily alter letter casing **inside values**; for example, the opaque part of an `ETag` has strict comparison rules.
 
-## 5. Bước 3 — Tìm dòng trống và điểm bắt đầu body
+## 5. Step 3 — Find the Empty Line and Start of the Body
 
-Ở cấp byte, đoạn đầu request có thể được mô tả như sau:
+At the byte level, the start of the request can be depicted as:
 
 ```text
 POST /orders?source=mobile HTTP/1.1\r\n
@@ -195,15 +195,15 @@ Content-Length: 20\r\n
 {"sku":"B7","qty":2}
 ```
 
-Đọc theo thứ tự:
+Read in order:
 
-1. `CRLF` sau `HTTP/1.1` kết thúc **request line**.
-2. Mỗi `CRLF` tiếp theo kết thúc **một field line**.
-3. `CRLF` **đứng riêng** sau field cuối kết thúc **header section**.
-4. Byte đầu tiên sau dòng trống là điểm **bắt đầu body**, nếu có.
-5. **Body kết thúc theo quy tắc framing**, ở đây đọc chính xác **20 byte**, không phải tìm một dòng trống kế tiếp.
+1. `CRLF` after `HTTP/1.1` ends the **request line**.
+2. Each subsequent `CRLF` ends **one field line**.
+3. The **standalone** `CRLF` after the final field ends the **header section**.
+4. The first byte after the empty line is the **start of the body**, if any.
+5. **The body ends per framing rules**—here by reading **20 bytes** exactly, never by scanning for another empty line.
 
-Phần response tương ứng:
+Corresponding response:
 
 ```text
 HTTP/1.1 201 Created\r\n
@@ -216,39 +216,39 @@ ETag: "order-42-v1"\r\n
 {"id":42,"ok":true}
 ```
 
-Sau dòng trống, response body có **19 byte**. Nếu kết nối HTTP/1.1 vẫn mở, byte nhận được sau 19 byte ấy **không thuộc body của response này**.
+After the empty line, the response body is **19 bytes**. If the HTTP/1.1 connection stays open, any bytes arriving after those 19 bytes **do not belong to this response's body**.
 
-> **Mẹo đọc raw HTTP:** Chuỗi `\r\n\r\n` sau field line cuối thường biểu diễn “hết field + một dòng rỗng”. Nó giúp tìm **ranh giới header/body**, không phải quy tắc tổng quát để tìm điểm kết thúc mọi body. Body có thể chứa CRLF, dấu hai chấm, thậm chí các dòng trông như header.
+> **Raw HTTP tip:** The sequence `\r\n\r\n` after the final field line usually represents "end of fields + empty line." It locates the **header/body boundary**, not a general rule for finding the end of every body. Bodies can contain CRLFs, colons, or even lines looking like headers.
 
-## 6. Bước 4 — Kiểm tra độ dài body theo byte
+## 6. Step 4 — Verify Body Length in Bytes
 
-Trong ví dụ chính, cả request và response dùng JSON ASCII, nên có thể kiểm tra bằng cách đếm từng phần:
+In our main example, both request and response use ASCII JSON, so we can verify by counting segments:
 
 **Request body:** `{"sku":"B7","qty":2}`
 
-| Đoạn | Số byte ASCII |
+| Segment | ASCII Bytes |
 | --- | ---: |
 | `{` | 1 |
 | `"sku":"B7"` | 10 |
 | `,` | 1 |
 | `"qty":2` | 7 |
 | `}` | 1 |
-| **Tổng** | **20** |
+| **Total** | **20** |
 
 **Response body:** `{"id":42,"ok":true}`
 
-| Đoạn | Số byte ASCII |
+| Segment | ASCII Bytes |
 | --- | ---: |
 | `{` | 1 |
 | `"id":42` | 7 |
 | `,` | 1 |
 | `"ok":true` | 9 |
 | `}` | 1 |
-| **Tổng** | **19** |
+| **Total** | **19** |
 
-Ở bảng thứ hai, tổng số byte là **1 + 7 + 1 + 9 + 1 = 19**; giá trị này khớp với `Content-Length: 19` của response. Hãy luôn kiểm tra độ dài byte bằng công cụ thay vì ước lượng từ mắt nhìn.
+In the second table, the total byte count is **1 + 7 + 1 + 9 + 1 = 19**, matching the response's `Content-Length: 19`. Always verify byte length programmatically rather than estimating by eye.
 
-Để tránh nhầm trong code, ví dụ Java:
+To avoid mistakes in code, here is a Java example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -264,15 +264,15 @@ public class BodyLengthDemo {
 }
 ```
 
-**Không dùng `String.length()` để tự điền `Content-Length` trong mọi trường hợp.** Độ dài chuỗi Java tính theo đơn vị UTF-16, còn HTTP cần số **byte được truyền**. Ví dụ `Xin chào` có 8 ký tự hiển thị nhưng dài **9 byte UTF-8**. Nếu body có ký tự xuống dòng, byte `CR`/`LF` thật sự nằm trong body cũng phải được tính.
+**Never blindly use `String.length()` to set `Content-Length`.** Java string length counts UTF-16 code units, whereas HTTP requires **transmitted bytes**. For example, `Xin chào` has 8 visible characters yet is **9 UTF-8 bytes**. If a body contains newlines, any actual `CR`/`LF` bytes inside the body must also be counted.
 
-### 6.1. Nếu `Content-Length` không khớp thì sao?
+### 6.1. What Happens If `Content-Length` Mismatches?
 
-- **Khai báo dài hơn thực tế:** nếu request/response phải có 20 byte mà kết nối dừng sau 15 byte, message **chưa hoàn chỉnh**. Bên nhận có thể chờ thêm, phát hiện đóng kết nối sớm hoặc báo lỗi.
-- **Khai báo ngắn hơn thực tế:** các byte thừa có thể bị hiểu như byte mở đầu message kế tiếp, gây sai phân tích và rủi ro bảo mật.
-- **Vừa có `Content-Length` vừa có `Transfer-Encoding`:** đây là trường hợp nguy hiểm; bên gửi HTTP/1.1 không được tạo message mang cả hai, và bên nhận phải xử lý theo quy tắc RFC 9112.
+- **Declared longer than actual:** if a request/response declares 20 bytes yet the connection stops after 15 bytes, the message is **incomplete**. The recipient may wait for more data, detect premature connection closure, or report an error.
+- **Declared shorter than actual:** trailing leftover bytes may be parsed as the start of the next message, causing parsing failures and security vulnerabilities.
+- **Both `Content-Length` and `Transfer-Encoding` present:** this is hazardous; HTTP/1.1 senders must never emit messages containing both, and recipients must handle them per RFC 9112 rules.
 
-Ví dụ minh họa một response **không hoàn chỉnh**:
+Example of an **incomplete** response:
 
 ```text
 HTTP/1.1 200 OK\r\n
@@ -280,28 +280,28 @@ Content-Type: text/plain\r\n
 Content-Length: 5\r\n
 \r\n
 Hi
-[kết nối bị ngắt]
+[connection dropped]
 ```
 
-Client mới nhận **2/5 byte** mà server tuyên bố sẽ gửi. Đây là lỗi framing/truyền tải, **không phải** một response content hợp lệ dài 2 byte.
+The client received only **2 of the 5 bytes** the server promised. This is a framing/transport error, **not** a valid 2-byte response content.
 
-## 7. Bước 5 — Xác định ngữ nghĩa của cả giao dịch
+## 7. Step 5 — Determine the Semantics of the Full Transaction
 
-Khi đã tách được từng dòng và body, ta đọc **quan hệ giữa hai message**, không chỉ đọc từng message riêng:
+Once lines and bodies are separated, read the **relationship between both messages**, not each message in isolation:
 
-1. **Target:** client gửi `POST` đến tài nguyên `/orders` với query `source=mobile` trên authority `api.example.test`.
-2. **Input:** client khai báo và gửi JSON gồm `sku`, `qty`. Server cần kiểm tra nội dung theo quy tắc API.
-3. **Result:** server trả `201 Created`, biểu thị một hoặc nhiều tài nguyên được tạo theo ngữ nghĩa response.
-4. **Reference:** `Location: /orders/42` chỉ URI tham chiếu của tài nguyên mới, có thể được client dùng ở một request sau.
-5. **Output:** server trả một JSON **khác** mô tả kết quả. Client chỉ parse sau khi HTTP layer nhận đủ 19 byte và giải các lớp encoding nếu có.
-6. **Caching:** `Cache-Control: no-store` có ý nghĩa khác `no-cache`; không coi mặc định response `201` được dùng lại tùy ý chỉ vì `ETag` xuất hiện.
-7. **Kết nối:** status `201` không bắt buộc kết nối TCP đóng. Với HTTP/1.1, kết nối có thể được duy trì; phân định đúng `Content-Length` giúp đọc message tiếp theo mà không ghép nhầm byte.
+1. **Target:** client sends `POST` to `/orders` with query `source=mobile` on authority `api.example.test`.
+2. **Input:** client declares and sends JSON containing `sku` and `qty`. The server validates content per API rules.
+3. **Result:** server returns `201 Created`, indicating one or more resources were created per response semantics.
+4. **Reference:** `Location: /orders/42` supplies the URI reference of the new resource, which the client may use in a later request.
+5. **Output:** server returns a **different** JSON payload describing the result. The client parses it only after the HTTP layer receives all 19 bytes and decodes any encodings.
+6. **Caching:** `Cache-Control: no-store` differs from `no-cache`; do not assume a `201` response is freely reusable solely because `ETag` appears.
+7. **Connection:** status `201` does not force the TCP connection to close. In HTTP/1.1, connections can persist; accurate `Content-Length` delimitation enables reading the next message without mixing bytes.
 
-Nếu server thay response bằng `400 Bad Request` hoặc `422 Unprocessable Content`, đó là **kết quả khác** của request, không chứng minh rằng request line hay body bị thay đổi trên đường truyền. Hãy đọc status và nội dung lỗi thực tế để xác định lớp có vấn đề.
+If the server instead returns `400 Bad Request` or `422 Unprocessable Content`, that is a **different outcome** for the request—it does not prove the request line or body was corrupted in transit. Inspect the actual status and error content to pinpoint the layer at fault.
 
-## 8. Cùng phương pháp với những cặp request–response khác
+## 8. Applying the Same Method to Other Request–Response Pairs
 
-### 8.1. Cache validation: `GET` → `304 Not Modified`
+### 8.1. Cache Validation: `GET` → `304 Not Modified`
 
 **Request:**
 
@@ -322,9 +322,9 @@ Cache-Control: max-age=120
 
 ```
 
-**Đọc từng thành phần:** `GET` nhắm đến `/catalog`; `If-None-Match` gửi validator của bản đã lưu; `304` cho biết response có điều kiện không gửi lại representation content; `ETag` và `Cache-Control` là **response fields phục vụ cache**. Response `304` **không có body**, nên dòng trống kết thúc header cũng kết thúc thông điệp.
+**Reading component by component:** `GET` targets `/catalog`; `If-None-Match` sends the cached entry's validator; `304` reports that the conditional response does not re-send representation content; `ETag` and `Cache-Control` are **response fields for caching**. A `304` response **has no body**, so the empty line ending the headers also ends the message.
 
-Không đọc `304` thành `200` với JSON rỗng. Cache có thể dùng representation đã lưu phù hợp sau khi xử lý metadata theo quy tắc.
+Do not interpret `304` as `200` with empty JSON. Caches can reuse a matching stored representation after updating metadata per caching rules.
 
 ### 8.2. Redirect: `GET` → `307 Temporary Redirect`
 
@@ -345,9 +345,9 @@ Content-Length: 0
 
 ```
 
-**Đọc từng thành phần:** request target là `/old-report`; status `307` là tín hiệu chuyển hướng tạm thời; `Location` là URI reference của đích tiếp theo. `Content-Length: 0` nói response body có độ dài 0 trong trường hợp này. Nếu client tự theo redirect, `307` yêu cầu **giữ nguyên method** (khác với một số hành vi lịch sử của `301`/`302`). Bản thân `Location` không phải một request line mới.
+**Reading component by component:** request target is `/old-report`; status `307` signals a temporary redirect; `Location` gives the URI reference for the next destination. `Content-Length: 0` states the response body is 0 bytes here. If the client follows redirects automatically, `307` requires **preserving the method** (unlike certain historical behaviors of `301`/`302`). `Location` itself is not a new request line.
 
-### 8.3. Content negotiation: `Accept` khác `Content-Type`
+### 8.3. Content Negotiation: `Accept` Differs from `Content-Type`
 
 ```http
 GET /manual HTTP/1.1
@@ -367,9 +367,9 @@ Content-Length: 16
 {"title":"HTTP"}
 ```
 
-**Đọc từng thành phần:** request fields `Accept` và `Accept-Language` nêu ưu tiên client; response fields `Content-Type` và `Content-Language` mô tả biểu diễn server chọn. `Vary` giúp cache biết những request fields ảnh hưởng việc chọn biến thể. JSON `{"title":"HTTP"}` chứa **16 byte ASCII**. Nếu content được nén bằng `Content-Encoding: gzip`, `Content-Length` (khi dùng để framing) tính **số byte đã mã hóa**, không phải số ký tự JSON sau giải nén.
+**Reading component by component:** request fields `Accept` and `Accept-Language` express client preferences; response fields `Content-Type` and `Content-Language` describe the representation the server selected. `Vary` tells caches which request fields affected variant selection. JSON `{"title":"HTTP"}` is **16 ASCII bytes**. If content is compressed with `Content-Encoding: gzip`, `Content-Length` (when used for framing) counts **encoded bytes**, not decompressed JSON character count.
 
-### 8.4. Response không có content: `HEAD` và `204`
+### 8.4. Contentless Responses: `HEAD` and `204`
 
 ```http
 HEAD /report.pdf HTTP/1.1
@@ -384,33 +384,33 @@ Content-Length: 4096
 
 ```
 
-Response của `HEAD` **không có body**. Giá trị `Content-Length: 4096`, khi được gửi hợp lệ, có thể mô tả độ dài content của response `GET` tương ứng, **không phải** số byte client cần đọc sau dòng trống. Tương tự, `204 No Content` không có response body và không được gửi `Content-Length` trong HTTP/1.1.
+A `HEAD` response **has no body**. `Content-Length: 4096`, when validly sent, describes the content length of the corresponding `GET` response, **not** bytes the client should read after the empty line. Likewise, `204 No Content` has no response body and must not send `Content-Length` in HTTP/1.1.
 
-### 8.5. Response tạm thời: `100 Continue` trước kết quả cuối
+### 8.5. Interim Response: `100 Continue` Before Final Result
 
-Với request có `Expect: 100-continue`, client có thể nhận:
+With a request containing `Expect: 100-continue`, the client may receive:
 
 ```http
 HTTP/1.1 100 Continue
 
 ```
 
-Sau đó mới nhận response cuối cùng như `201 Created`. `100` là một **response thông tin**, không có body và không tự kết thúc toàn bộ giao dịch nghiệp vụ. Khi đọc raw trace, không gộp hai status line thành một message.
+Followed later by the final response such as `201 Created`. `100` is an **informational response** with no body and does not by itself complete the business transaction. When reading raw traces, never merge two status lines into one message.
 
-## 9. Không có `Content-Length` thì đọc body thế nào?
+## 9. How Do You Read a Body Without `Content-Length`?
 
-Đừng suy rằng mọi body được phân định bằng `Content-Length`. Bên nhận HTTP/1.1 phải áp dụng **thứ tự ưu tiên của RFC 9112**, xét cả method/status.
+Never assume every body is delimited by `Content-Length`. HTTP/1.1 recipients must follow **RFC 9112 precedence order**, factoring in method and status.
 
-| Trường hợp | Cách xác định ranh giới body |
+| Case | How Body Boundaries Are Determined |
 | --- | --- |
-| Response của `HEAD`; status `1xx`, `204`, `304` | Không có response body |
-| Response `2xx` cho `CONNECT` thành công | Sau header chuyển sang tunnel |
-| Message dùng `Transfer-Encoding` với final coding là `chunked` | Đọc chunk cuối `0`, trailer section nếu có và dòng trống cuối |
-| Message có `Content-Length: N` hợp lệ và được phép | Đọc đúng N byte |
-| Request thiếu cả `Transfer-Encoding` và `Content-Length` | Body dài 0 byte |
-| Response có thể mang body nhưng không được phân định bằng hai field trên | Có thể kéo dài đến khi kết nối đóng (*close-delimited*) |
+| Response to `HEAD`; status `1xx`, `204`, `304` | No response body |
+| Successful `2xx` response to `CONNECT` | Switches to tunnel after headers |
+| Message using `Transfer-Encoding` with final coding `chunked` | Read until `0` last-chunk, optional trailer section, and final empty line |
+| Message with valid, permitted `Content-Length: N` | Read N bytes exactly |
+| Request lacking both `Transfer-Encoding` and `Content-Length` | Body length is 0 bytes |
+| Response permitted a body without either framing field | May continue until connection closes (*close-delimited*) |
 
-### 9.1. Ví dụ chunked: các dòng kích thước không phải content
+### 9.1. Chunked Example: Size Lines Are Not Content
 
 ```http
 HTTP/1.1 200 OK
@@ -427,7 +427,7 @@ Server-Timing: app;dur=5
 
 ```
 
-Ở tầng byte, phần chunked body được diễn giải:
+At the byte level, the chunked body reads as:
 
 ```text
 4\r\n
@@ -439,9 +439,9 @@ Server-Timing: app;dur=5\r\n
 \r\n
 ```
 
-`4` và `5` là kích thước chunk **hệ thập lục phân**; `0` là last-chunk; `Server-Timing` là trailer field đến **sau content**. Sau giải chunked framing, ứng dụng chỉ nhận `Wikipedia` (**9 byte ASCII**). Trailer không phải một phần của chuỗi text này.
+`4` and `5` are **hexadecimal** chunk sizes; `0` is the last-chunk; `Server-Timing` is a trailer field arriving **after content**. After removing chunked framing, the application receives solely `Wikipedia` (**9 ASCII bytes**). Trailers are not part of that text string.
 
-### 9.2. Response close-delimited
+### 9.2. Close-Delimited Response
 
 ```http
 HTTP/1.1 200 OK
@@ -451,24 +451,24 @@ Content-Type: text/plain
 done
 ```
 
-Nếu response có thể mang body và không có `Content-Length` hay `Transfer-Encoding`, server có thể đóng kết nối để đánh dấu kết thúc body. Cần nhớ **đóng kết nối sớm vì lỗi mạng** có thể khó phân biệt với đóng kết nối bình thường trong trường hợp close-delimited.
+If a response is allowed a body and lacks `Content-Length` and `Transfer-Encoding`, the server can close the connection to mark the end of the body. Note that **premature closure from a network error** can be hard to distinguish from normal close in close-delimited transfers.
 
-## 10. HTTP/2 và HTTP/3: cùng ngữ nghĩa nhưng không có raw text HTTP/1.1
+## 10. HTTP/2 and HTTP/3: Same Semantics Without Raw HTTP/1.1 Text
 
-Khi hệ thống chuyển phiên bản, ngữ nghĩa method, URI, status, fields và content vẫn được giữ theo HTTP semantics; **cách mã hóa trên đường truyền thay đổi**.
+When systems switch versions, method, URI, status, fields, and content semantics stay intact; **wire serialization changes**.
 
-| Thành phần logic của ví dụ `POST /orders` | HTTP/1.1 | HTTP/2 và HTTP/3 |
+| Logical Component of `POST /orders` Example | HTTP/1.1 | HTTP/2 and HTTP/3 |
 | --- | --- | --- |
-| Method | `POST` trong request line | Pseudo-header `:method: POST` |
-| Scheme | Theo target URI/ngữ cảnh kết nối | Pseudo-header `:scheme` với request thông thường |
-| Authority | `Host: api.example.test` | Thường ở `:authority: api.example.test` |
-| Path và query | `/orders?source=mobile` trong request line | `:path: /orders?source=mobile` |
-| Status | `HTTP/1.1 201 Created` | `:status: 201`, không có reason phrase `Created` |
-| Header fields | Dòng `Name: value` kết thúc CRLF | Header block trong HEADERS frame, nén HPACK (h2) / QPACK (h3) |
-| Content | HTTP/1.1 message body với framing phù hợp | DATA frame(s) trên stream |
-| Kết thúc | Theo framing/method/status | Kết thúc stream hoặc chiều của stream |
+| Method | `POST` in request line | Pseudo-header `:method: POST` |
+| Scheme | From target URI / connection context | Pseudo-header `:scheme` for ordinary requests |
+| Authority | `Host: api.example.test` | Typically `:authority: api.example.test` |
+| Path and query | `/orders?source=mobile` in request line | `:path: /orders?source=mobile` |
+| Status | `HTTP/1.1 201 Created` | `:status: 201`, no `Created` reason phrase |
+| Header fields | CRLF-terminated `Name: value` lines | Header block in HEADERS frame, HPACK (h2) / QPACK (h3) compressed |
+| Content | HTTP/1.1 message body with applicable framing | DATA frame(s) on stream |
+| Termination | Via framing/method/status | Stream or stream-direction termination |
 
-Ví dụ **biểu diễn logic** của giao dịch tương ứng trên HTTP/2 hoặc HTTP/3:
+Example **logical representation** of the matching transaction in HTTP/2 or HTTP/3:
 
 ```text
 REQUEST HEADERS:
@@ -491,13 +491,13 @@ RESPONSE DATA:
   {"id":42,"ok":true}
 ```
 
-Khối trên là **sơ đồ dành cho người đọc**, không phải byte truyền nguyên dạng. HTTP/2 dùng frames và streams trên TCP; HTTP/3 dùng HTTP frames trên QUIC streams. Cả hai **không dùng `Transfer-Encoding: chunked`** kiểu HTTP/1.1. Nếu có trailer, chúng được gửi trong **trailing HEADERS** chứ không theo sau last-chunk text.
+This block is a **human-readable diagram**, not verbatim wire bytes. HTTP/2 uses frames and streams over TCP; HTTP/3 uses HTTP frames over QUIC streams. Neither uses HTTP/1.1-style `Transfer-Encoding: chunked`. If trailers exist, they travel in **trailing HEADERS** rather than after a textual last-chunk.
 
-Khi xem DevTools/curl trên HTTPS, thông tin HTTP được trình bày sau khi công cụ xử lý TLS; việc thấy dòng text `content-type: application/json` không chứng minh rằng cùng chuỗi ký tự đó hiện diện nguyên trạng trong gói tin mã hóa.
+When viewing DevTools or `curl` over HTTPS, HTTP info is displayed after the tool processes TLS; seeing `content-type: application/json` text does not mean that exact character string appeared unencrypted inside network packets.
 
-## 11. Thực hành đọc raw trace với `curl`
+## 11. Practice Reading Raw Traces with `curl`
 
-Với một API kiểm thử do bạn quản lý, có thể gửi request tương tự ví dụ chính:
+Against a test API you control, you can send a request matching our main example:
 
 ```bash
 curl --http1.1 -v -i \
@@ -507,37 +507,37 @@ curl --http1.1 -v -i \
   http://localhost:8080/orders
 ```
 
-**Lưu ý:** `localhost:8080` chỉ là một endpoint kiểm thử, sẽ không chạy nếu bạn chưa có server tương ứng. Trên PowerShell, hãy dùng `curl.exe` và xử lý dấu nháy chuỗi JSON theo cú pháp shell thực tế.
+**Note:** `localhost:8080` is only a test endpoint and will fail unless you have a matching server running. On PowerShell, use `curl.exe` and quote the JSON string according to your shell's escaping rules.
 
-Khi đọc output:
+When reading the output:
 
-1. Dùng `-v` để nhìn thông tin request/response; dấu `>` và `<` trong log verbose là **ký hiệu do công cụ hiển thị**.
-2. Dùng `-i` để thấy response headers cùng body khi có.
-3. Dùng `--http1.1` để yêu cầu dùng HTTP/1.1; xác nhận giao thức thực tế nếu kết nối qua proxy/redirect.
-4. Kiểm tra request method do `curl` thực sự gửi; với `--data-binary` nó thường chọn `POST` nếu chưa có method khác.
-5. Kiểm tra `Content-Length` và **byte body thực**, đừng suy từ số dòng in trên terminal.
-6. Kiểm tra status, `Location`, `Content-Type` và response body; đừng mặc định server trả đúng JSON giống ví dụ.
-7. Lược bỏ `Authorization`, `Cookie`, token và thông tin cá nhân trước khi chia sẻ trace.
+1. Use `-v` to inspect request/response exchange; `>` and `<` prefixes in verbose logs are **display markers added by the tool**.
+2. Use `-i` to see response headers together with any body.
+3. Use `--http1.1` to request HTTP/1.1; confirm the actual negotiated protocol if passing through proxies or redirects.
+4. Check the request method `curl` actually sent; with `--data-binary`, it normally chooses `POST` if no other method is specified.
+5. Check `Content-Length` and **actual body bytes**, never guessing from terminal line breaks.
+6. Inspect status, `Location`, `Content-Type`, and response body; never assume the server returns the exact sample JSON.
+7. Redact `Authorization`, `Cookie`, tokens, and personal data before sharing traces.
 
-### 11.1. Checklist phát hiện lỗi qua cặp message
+### 11.1. Error-Spotting Checklist Across Message Pairs
 
-| Triệu chứng | Nên đọc lại phần nào? | Ví dụ nguyên nhân |
+| Symptom | Where to Re-Read | Example Cause |
 | --- | --- | --- |
-| Server trả `404` | Request target, `Host`, method | Sai path/query hoặc authority |
-| Server trả `400` ngay đầu | Request line, cú pháp field, dòng trống, framing | Thiếu/không hợp lệ `Host`, header malformed |
-| Server trả `415` | `Content-Type` của request và body | Media type request không được hỗ trợ |
-| Server trả `406` | `Accept` và lựa chọn representation | Không chọn được response phù hợp, tùy chính sách server |
-| Server trả `304` không có JSON | Status, `If-None-Match` và cache | Đây có thể là kết quả xác thực lại bình thường |
-| Không thấy redirect | `3xx`, `Location`, chính sách client | Client không tự follow hoặc thiếu target hợp lệ |
-| JSON parser báo EOF | Framing và số byte nhận | Body bị cắt hoặc body vốn dài 0 byte |
-| Client chờ mãi sau header | `Content-Length`/chunked/trailer | Thiếu byte hoặc thiếu last-chunk |
-| HTTP/2 không có request line | Pseudo-header, HEADERS/DATA | Công cụ trình bày khác wire format |
+| Server returns `404` | Request target, `Host`, method | Wrong path/query or authority |
+| Server returns `400` immediately | Request line, field syntax, empty line, framing | Missing/invalid `Host`, malformed header |
+| Server returns `415` | Request `Content-Type` and body | Unsupported request media type |
+| Server returns `406` | `Accept` and representation selection | Unable to pick acceptable response, per server policy |
+| Server returns `304` with no JSON | Status, `If-None-Match`, and caching | Normal cache revalidation result |
+| No redirect occurs | `3xx`, `Location`, client policy | Client did not auto-follow or lacked valid target |
+| JSON parser reports EOF | Framing and received byte count | Truncated body or 0-byte body |
+| Client hangs after headers | `Content-Length` / chunked / trailers | Missing bytes or missing last-chunk |
+| HTTP/2 lacks a request line | Pseudo-headers, HEADERS/DATA | Tool displays differently from wire format |
 
-**Quy tắc chẩn đoán:** Nếu body thiếu byte so với framing, hãy kiểm tra tầng truyền tải trước khi đổ lỗi cho JSON. Nếu body đã đầy đủ nhưng sai media type/cú pháp, hãy kiểm tra tầng representation/ứng dụng. Nếu status không mong đợi, hãy đối chiếu method, URI, fields và server behavior.
+**Diagnostic rule:** If a body is short on bytes relative to framing, check the transport layer before blaming JSON. If all bytes arrived yet media type or syntax is wrong, check the representation/application layer. If the status is unexpected, cross-check method, URI, fields, and server behavior.
 
-## 12. Bài tập đọc thông điệp kèm đáp án
+## 12. Message-Reading Exercises with Answers
 
-### Bài tập 1 — Tách request thành bốn vùng
+### Exercise 1 — Split a Request into Four Regions
 
 ```http
 PUT /profile/7 HTTP/1.1
@@ -548,11 +548,11 @@ Content-Length: 3
 abc
 ```
 
-**Câu hỏi:** Start-line, header fields, dòng trống và body lần lượt là gì?
+**Question:** What are the start-line, header fields, empty line, and body?
 
-**Đáp án:** Start-line là `PUT /profile/7 HTTP/1.1`. Header fields gồm `Host`, `Content-Type` và `Content-Length`. Dòng trống nằm sau `Content-Length: 3`. Body là ba byte `abc`; `PUT` vẫn là method dù body chỉ có ba byte.
+**Answer:** Start-line is `PUT /profile/7 HTTP/1.1`. Header fields are `Host`, `Content-Type`, and `Content-Length`. The empty line sits after `Content-Length: 3`. The body is the three bytes `abc`; `PUT` remains the method even though the body is only three bytes.
 
-### Bài tập 2 — Phân biệt request target và `Host`
+### Exercise 2 — Distinguish Request Target from `Host`
 
 ```http
 GET /books/7?lang=vi HTTP/1.1
@@ -560,11 +560,11 @@ Host: docs.example.test
 
 ```
 
-**Câu hỏi:** Path, query, host và method nằm ở đâu?
+**Question:** Where are the path, query, host, and method located?
 
-**Đáp án:** Method là `GET`; path là `/books/7`; query là `lang=vi` — cả path/query trong **request line**. Host là `docs.example.test` trong **header field `Host`**. Không suy ra chắc chắn scheme chỉ từ hai dòng này.
+**Answer:** Method is `GET`; path is `/books/7`; query is `lang=vi`—both path and query are in the **request line**. Host is `docs.example.test` in the **`Host` header field**. You cannot deduce the scheme with certainty from these two lines alone.
 
-### Bài tập 3 — Vì sao không được đợi body sau `HEAD`?
+### Exercise 3 — Why Must You Not Wait for a Body After `HEAD`?
 
 ```http
 HTTP/1.1 200 OK
@@ -573,11 +573,11 @@ Content-Length: 4096
 
 ```
 
-**Câu hỏi:** Nếu đây là response cho `HEAD`, có 4.096 byte body theo sau không?
+**Question:** If this is the response to `HEAD`, do 4,096 bytes of body follow?
 
-**Đáp án:** **Không.** Response `HEAD` không có content. Giá trị `Content-Length` có thể nêu kích thước response `GET` tương ứng khi hợp lệ.
+**Answer:** **No.** A `HEAD` response has no content. When valid, `Content-Length` may state the size of the corresponding `GET` response.
 
-### Bài tập 4 — Response cache có phải JSON rỗng?
+### Exercise 4 — Is a Cache Response Empty JSON?
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -585,11 +585,11 @@ ETag: "v5"
 
 ```
 
-**Câu hỏi:** Client có parse body thành `{}` không?
+**Question:** Should the client parse the body as `{}`?
 
-**Đáp án:** **Không.** `304` không có response content. `ETag` nằm trong header; cache có thể dùng representation đã lưu phù hợp.
+**Answer:** **No.** `304` has no response content. `ETag` is in the headers; the cache can reuse a matching stored representation.
 
-### Bài tập 5 — Đếm ranh giới body
+### Exercise 5 — Count Body Boundaries
 
 ```text
 POST /echo HTTP/1.1\r\n
@@ -601,11 +601,11 @@ Host: api.example.test\r\n
 \r\n
 ```
 
-**Câu hỏi:** Byte `G` sau `Hello` thuộc request nào?
+**Question:** Which request does the `G` byte after `Hello` belong to?
 
-**Đáp án:** Request đầu có body chính xác **5 byte** `Hello`. Byte `G` bắt đầu **request kế tiếp** trên cùng chiều kết nối. Không bắt buộc có `CRLF` chen giữa hai HTTP messages khi body trước đã kết thúc theo framing.
+**Answer:** The first request has a body of exactly **5 bytes** `Hello`. The `G` byte begins the **next request** on that same connection direction. No `CRLF` is required between two HTTP messages once the preceding body ends per framing.
 
-### Bài tập 6 — Dữ liệu ứng dụng và chunk framing
+### Exercise 6 — Application Data vs. Chunk Framing
 
 ```text
 HTTP/1.1 200 OK\r\n
@@ -618,34 +618,34 @@ abc\r\n
 \r\n
 ```
 
-**Câu hỏi:** Byte content ứng dụng là gì? Dấu `0` có nằm trong content không?
+**Question:** What are the application content bytes? Is `0` included in the content?
 
-**Đáp án:** Content là **3 byte** `abc`. `3` là kích thước chunk, `0` là last-chunk, các CRLF thuộc framing; không đưa chúng vào nội dung text trả cho ứng dụng.
+**Answer:** Content is **3 bytes** `abc`. `3` is the chunk size, `0` is the last-chunk, and the CRLFs belong to framing; do not pass them into the text returned to the application.
 
-### Bài tập 7 — Cùng status, khác cách mã hóa
+### Exercise 7 — Same Status, Different Encoding
 
-**Câu hỏi:** Ở HTTP/1.1, `HTTP/1.1 201 Created`; ở HTTP/2, `:status: 201`. Có khác ngữ nghĩa tạo tài nguyên không?
+**Question:** In HTTP/1.1, `HTTP/1.1 201 Created`; in HTTP/2, `:status: 201`. Does resource-creation semantics differ?
 
-**Đáp án:** **Không.** Cùng status code `201` nên cùng ngữ nghĩa HTTP về việc tạo tài nguyên. HTTP/2/3 chỉ mã hóa thông tin điều khiển bằng pseudo-header thay vì status line text.
+**Answer:** **No.** Both carry status code `201`, so both share HTTP resource-creation semantics. HTTP/2/3 merely encode control data via pseudo-headers instead of a textual status line.
 
-### Bài tập 8 — Content negotiation và kết quả
+### Exercise 8 — Content Negotiation and Outcome
 
-**Câu hỏi:** Client gửi `Accept: application/json`, server trả `Content-Type: text/html` cùng status `200`. Có thể kết luận request body không phải JSON không?
+**Question:** A client sends `Accept: application/json`, and the server returns `Content-Type: text/html` with status `200`. Can you conclude the request body was not JSON?
 
-**Đáp án:** **Không.** `Accept` liên quan đến loại response client muốn; `Content-Type` ở response mô tả nội dung được trả. Cần xem ngữ cảnh lựa chọn biểu diễn và từng message; hai field không xác định request body bằng cách suy ngược.
+**Answer:** **No.** `Accept` concerns the response type the client prefers; `Content-Type` on the response describes the returned content. Inspect representation-selection context and each individual message; those two fields do not determine the request body by reverse inference.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Bắt đầu từ **start-line**: request có **method + request target + version**; response có **version + status code + reason phrase**.
-- Đọc **HTTP fields** theo từng dòng `Name: value`; `Host` xác định authority ở HTTP/1.1, `Accept` khác `Content-Type`, `Location` và `ETag` có ngữ nghĩa riêng.
-- Một **dòng trống CRLF** kết thúc header section, **không tự kết thúc body**. Dùng method/status và framing như `Content-Length` hay chunked để xác định byte cuối.
-- Luôn tính **byte UTF-8 thực tế**, không lấy số ký tự nhìn thấy trên màn hình để đo body.
-- Hiểu **hai chiều giao tiếp cùng nhau**: input của request, kết quả/status của response, cache/redirect/content negotiation và điều kiện kết nối.
-- HTTP/2–HTTP/3 có cùng ngữ nghĩa request–response nhưng dùng **pseudo-header, HEADERS/DATA frames và streams**, không có các dòng raw HTTP/1.1 trên đường truyền.
+- Start from the **start-line**: requests have **method + request target + version**; responses have **version + status code + reason phrase**.
+- Read **HTTP fields** line by line as `Name: value`; `Host` identifies authority in HTTP/1.1, `Accept` differs from `Content-Type`, and `Location` and `ETag` have distinct semantics.
+- An **empty CRLF line** terminates the header section; it **does not automatically end the body**. Use method/status and framing such as `Content-Length` or chunked encoding to find the final byte.
+- Always measure **actual UTF-8 bytes**, never visible character counts on screen, for body length.
+- Read **both directions together**: request input, response outcome/status, caching/redirects/content negotiation, and connection conditions.
+- HTTP/2 and HTTP/3 share the exact same request–response semantics yet use **pseudo-headers, HEADERS/DATA frames, and streams**, with no raw HTTP/1.1 lines on the wire.
 
-### Tài liệu chuẩn
+### Standards References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method, target URI, status code, HTTP fields, content, redirect và conditional requests.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache validation, freshness và `Vary`.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): start-line, CRLF, field lines, `Content-Length`, chunked và message framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HEADERS/DATA, pseudo-header, multiplexing và streams.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, target URIs, status codes, HTTP fields, content, redirects, and conditional requests.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache validation, freshness, and `Vary`.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): start-line, CRLF, field lines, `Content-Length`, chunked encoding, and message framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HEADERS/DATA, pseudo-headers, multiplexing, and streams.

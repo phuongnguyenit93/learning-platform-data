@@ -1,29 +1,29 @@
-# Tạo HTTP router và kiểm tra schema đầu vào
+# Creating an HTTP Router and Validating Input Schemas
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Plugin backend  
-> **Mục tiêu:** Xây dựng HTTP API cho backend plugin Backstage bằng Express và coreServices.httpRouter; thiết kế route rõ ràng; xác thực body, path parameter và query bằng schema; xử lý lỗi theo quy ước Backstage; bảo vệ endpoint bằng authentication/permission và kiểm thử hợp đồng request/response.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Plugin backend  
+> **Objective:** Build an HTTP API for a Backstage backend plugin using Express and coreServices.httpRouter; design clear routes; validate request bodies, path parameters, and query parameters with schemas; handle errors according to Backstage conventions; protect endpoints with authentication/permissions; and test request/response contracts.
 
-## 1. HTTP router nằm ở đâu trong backend plugin?
+## 1. Where Does the HTTP Router Live in a Backend Plugin?
 
-Backstage backend plugin cung cấp chức năng qua các endpoint HTTP. Plugin không tự mở một HTTP server riêng; nó đăng ký router với service coreServices.httpRouter. Backend framework quản lý prefix, authentication policy và vòng đời request.
+A Backstage backend plugin exposes functionality through HTTP endpoints. A plugin does not open its own HTTP server; it registers a router with the coreServices.httpRouter service. The backend framework manages the URL prefix, authentication policy, and request lifecycle.
 
-Ví dụ plugin có ID devops đăng ký route GET /health và POST /deployments. Các URL đầy đủ là:
+For example, a plugin with ID devops registers routes GET /health and POST /deployments. The full URLs are:
 
-| Method | Path đầy đủ | Mục đích |
+| Method | Full Path | Purpose |
 | --- | --- | --- |
-| GET | /api/devops/health | Kiểm tra plugin đã sẵn sàng |
-| GET | /api/devops/deployments | Liệt kê deployment |
-| POST | /api/devops/deployments | Tạo deployment |
-| GET | /api/devops/deployments/:deploymentId | Đọc một deployment |
+| GET | /api/devops/health | Check if the plugin is ready |
+| GET | /api/devops/deployments | List deployments |
+| POST | /api/devops/deployments | Create a deployment |
+| GET | /api/devops/deployments/:deploymentId | Read a single deployment |
 
-Prefix /api/devops được tạo từ plugin ID. Router chỉ khai báo phần path tương đối như /deployments; không tự thêm /api hoặc plugin ID vào từng route.
+The /api/devops prefix is derived from the plugin ID. The router only declares relative paths such as /deployments; do not manually add /api or the plugin ID to each route.
 
-HTTP router service cũng quản lý authentication policy cho các route. Mặc định request phải có credential hợp lệ; policy mặc định chấp nhận user và service credentials, trừ limited access token. Chỉ mở route không cần đăng nhập khi endpoint thực sự công khai.
+The HTTP router service also manages authentication policies for routes. By default, requests must carry valid credentials; the default policy accepts user and service credentials, excluding limited access tokens. Only open routes without login when an endpoint is genuinely public.
 
-## 2. Luồng xử lý một request
+## 2. Request Processing Flow
 
-Một request đi qua nhiều lớp trước khi trả response:
+A request passes through multiple layers before returning a response:
 
 ~~~mermaid
 flowchart TD
@@ -44,43 +44,43 @@ flowchart TD
   Service -. failed .-> Error
 ~~~
 
-Mỗi lớp có một nhiệm vụ:
+Each layer has a dedicated responsibility:
 
-- **HTTP router service:** gắn route vào backend và áp dụng authentication policy.
-- **Express router:** phân luồng theo method/path, chạy middleware và handler.
-- **Schema validation:** kiểm tra cấu trúc, kiểu dữ liệu, giới hạn và định dạng đầu vào.
-- **Authorization:** xác định caller có quyền thực hiện hành động trên resource hay không.
-- **Service layer:** thực hiện nghiệp vụ, truy vấn database hoặc gọi hệ thống ngoài.
-- **Error handling:** chuyển lỗi thành HTTP response có ý nghĩa.
+- **HTTP router service:** mounts the router into the backend and applies authentication policies.
+- **Express router:** dispatches by method/path, executes middleware, and runs handlers.
+- **Schema validation:** checks structure, data types, bounds, and input formats.
+- **Authorization:** determines whether the caller is allowed to perform the action on the resource.
+- **Service layer:** executes business logic, queries databases, or calls external systems.
+- **Error handling:** translates errors into meaningful HTTP responses.
 
-Không coi TypeScript type là validation runtime. TypeScript chỉ kiểm tra code lúc build; dữ liệu HTTP đến từ mạng nên phải được xem là unknown cho tới khi schema xác nhận.
+Do not treat TypeScript types as runtime validation. TypeScript only checks code at build time; HTTP data arrives over the network and must be treated as unknown until verified by a schema.
 
-## 3. Thiết kế route và HTTP contract
+## 3. Designing Routes and HTTP Contracts
 
-Dùng route mô tả tài nguyên và HTTP method thể hiện hành động. Một API quản lý deployment có thể theo quy ước:
+Use routes to represent resources and HTTP methods to represent actions. A deployment management API can follow this convention:
 
-| Method | Route | Thành công thường gặp | Ý nghĩa |
+| Method | Route | Typical Success | Meaning |
 | --- | --- | --- | --- |
-| GET | /deployments | 200 | Đọc danh sách |
-| POST | /deployments | 201 | Tạo mới |
-| GET | /deployments/:deploymentId | 200 | Đọc chi tiết |
-| PATCH | /deployments/:deploymentId | 200 | Cập nhật một phần |
-| DELETE | /deployments/:deploymentId | 204 | Xóa tài nguyên |
+| GET | /deployments | 200 | Read list |
+| POST | /deployments | 201 | Create new |
+| GET | /deployments/:deploymentId | 200 | Read details |
+| PATCH | /deployments/:deploymentId | 200 | Partial update |
+| DELETE | /deployments/:deploymentId | 204 | Delete resource |
 
-Một contract tốt cần quy định:
+A good contract should specify:
 
-- Path parameter dùng để định danh tài nguyên.
-- Query parameter dùng để lọc, phân trang hoặc điều chỉnh cách đọc.
-- Request body chứa dữ liệu cần tạo/cập nhật.
-- Response body có cấu trúc ổn định.
-- Status code phân biệt thành công, lỗi đầu vào, quyền truy cập và trạng thái tài nguyên.
-- Field bắt buộc, tùy chọn, giới hạn độ dài và enum được mô tả rõ.
+- Path parameters for identifying resources.
+- Query parameters for filtering, pagination, or adjusting reads.
+- Request body containing the data to create or update.
+- Response body with a stable structure.
+- Status codes distinguishing success, input errors, access permissions, and resource state.
+- Required vs. optional fields, length limits, and enums clearly defined.
 
-Tránh đưa dữ liệu lớn vào query string, dùng POST chỉ để đọc dữ liệu đơn giản hoặc thiết kế route có tên hành động không nhất quán. Với API công khai cho nhiều consumer, nên có OpenAPI contract để client có thể sinh kiểu và kiểm tra tương thích.
+Avoid putting large payloads into query strings, using POST merely to read simple data, or designing routes with inconsistent action names. For APIs exposed to multiple consumers, maintain an OpenAPI contract so clients can generate types and verify compatibility.
 
-## 4. Đăng ký HTTP router bằng backend system mới
+## 4. Registering the HTTP Router with the New Backend System
 
-Một backend plugin được tạo bằng createBackendPlugin. Khai báo dependency tới coreServices.httpRouter, sau đó gắn router trong registerInit.
+A backend plugin is created with createBackendPlugin. Declare a dependency on coreServices.httpRouter, then attach the router in registerInit.
 
 ~~~typescript
 import {
@@ -123,13 +123,13 @@ export const devopsPlugin = createBackendPlugin({
 });
 ~~~
 
-Export plugin từ package entrypoint:
+Export the plugin from the package entrypoint:
 
 ~~~typescript
 export { devopsPlugin as default } from './plugin';
 ~~~
 
-Thêm package vào backend app:
+Add the package to the backend app:
 
 ~~~typescript
 const backend = createBackend();
@@ -139,11 +139,11 @@ backend.add(import('@internal/plugin-devops-backend'));
 backend.start();
 ~~~
 
-pluginId phải ổn định và duy nhất trong backend. Package có thể mang tên plugin-devops-backend, còn ID là devops; framework dùng ID để tạo URL prefix /api/devops.
+pluginId must be stable and unique within the backend. The package can be named plugin-devops-backend while the ID is devops; the framework uses the ID to construct the /api/devops URL prefix.
 
-## 5. Tách router khỏi plugin registration
+## 5. Separating the Router from Plugin Registration
 
-Giữ route implementation trong file riêng giúp kiểm thử và tái sử dụng dễ hơn. Plugin chịu trách nhiệm inject dependency; router chịu trách nhiệm HTTP contract.
+Keeping route implementations in a separate file makes testing and reuse easier. The plugin handles dependency injection; the router handles the HTTP contract.
 
 ~~~typescript
 import Router from 'express-promise-router';
@@ -178,15 +178,15 @@ export function createRouter(options: {
 }
 ~~~
 
-express-promise-router chuyển promise rejection từ async handler vào Express error handling. Điều này giúp lỗi nghiệp vụ được xử lý ở một nơi thống nhất thay vì phải bọc từng handler trong nhiều khối try/catch.
+express-promise-router forwards promise rejections from async handlers to Express error handling. This ensures business errors are handled in one consistent place rather than wrapping every handler in multiple try/catch blocks.
 
-Nếu dùng Router từ express thay cho express-promise-router, hãy kiểm tra cách phiên bản Express đang dùng xử lý rejected promise. Với Express 4, async handler thường cần try/catch và gọi next(error) hoặc một wrapper tương đương.
+If you use Router from express instead of express-promise-router, check how your Express version handles rejected promises. In Express 4, async handlers typically require try/catch and calling next(error) or an equivalent wrapper.
 
-## 6. Định nghĩa schema cho request body
+## 6. Defining a Schema for the Request Body
 
-Dùng Zod để kiểm tra dữ liệu runtime. Schema cũng suy ra TypeScript type, giúp service nhận dữ liệu đã được kiểm tra.
+Use Zod for runtime data validation. The schema also infers TypeScript types, ensuring the service receives validated data.
 
-Ví dụ body tạo deployment:
+Example body for creating a deployment:
 
 ~~~typescript
 import { z } from 'zod';
@@ -212,21 +212,21 @@ export type CreateDeploymentInput = z.output<
 >;
 ~~~
 
-Schema kiểm tra:
+The schema enforces:
 
-- componentRef phải là chuỗi không rỗng, đã trim và không quá 250 ký tự.
-- environment chỉ nhận một trong ba giá trị được công bố.
-- version có độ dài giới hạn.
-- replicas là số nguyên từ 1 đến 20; nếu bỏ qua thì dùng giá trị mặc định là 1.
-- .strict() từ chối field không được khai báo thay vì âm thầm chấp nhận payload thừa.
+- componentRef must be a non-empty, trimmed string no longer than 250 characters.
+- environment accepts only one of the three published values.
+- version has a bounded length.
+- replicas is an integer from 1 to 20; if omitted, it defaults to 1.
+- .strict() rejects undeclared fields instead of silently accepting extraneous payload properties.
 
-Không dùng .default() để che giấu field bắt buộc về mặt nghiệp vụ. Chỉ đặt default khi server có giá trị mặc định rõ ràng và được công bố trong contract.
+Do not use .default() to mask fields that are required by business logic. Only set a default when the server has a clear default value documented in the contract.
 
-## 7. Kiểm tra path parameter và query parameter
+## 7. Validating Path Parameters and Query Parameters
 
-Path parameter và query parameter cũng là dữ liệu đầu vào. Đừng chỉ validate body rồi tin rằng req.params hoặc req.query luôn hợp lệ.
+Path parameters and query parameters are also untrusted inputs. Do not validate only the body and assume req.params or req.query are always valid.
 
-Schema cho ID và query danh sách:
+Schemas for ID and list queries:
 
 ~~~typescript
 export const deploymentIdParamsSchema = z.object({
@@ -250,20 +250,20 @@ export type ListDeploymentsQuery = z.output<
 >;
 ~~~
 
-req.query.limit thường là chuỗi vì query string truyền qua URL. z.coerce.number() chuyển giá trị hợp lệ thành number trước khi kiểm tra giới hạn. Schema từ chối limit=abc, số âm, số thập phân hoặc giá trị vượt 100.
+req.query.limit is normally a string because query strings are passed in the URL. z.coerce.number() converts valid values to numbers before checking bounds. The schema rejects limit=abc, negative numbers, decimals, or values above 100.
 
-Ví dụ:
+Examples:
 
 ~~~text
 GET /api/devops/deployments?environment=staging&limit=25
 GET /api/devops/deployments/8d5e5d45-a7c0-4c30-b2e8-c51c4e25e3c1
 ~~~
 
-Nếu API hỗ trợ nhiều cách biểu diễn query như repeated key hoặc comma-separated values, hãy quy định rõ và viết schema tương ứng. Không tự ép mọi dạng input thành chuỗi mà không xác định semantics.
+If an API supports multiple query encodings such as repeated keys or comma-separated values, specify them clearly and write matching schemas. Do not coerce arbitrary input shapes to strings without defining semantics.
 
-## 8. Tạo helper parse và chuẩn hóa lỗi validation
+## 8. Creating a Parse Helper and Standardizing Validation Errors
 
-Có thể tạo helper dùng chung để tránh lặp logic safeParse ở mỗi route:
+You can create a shared helper to avoid duplicating safeParse logic across every route:
 
 ~~~typescript
 import { InputError } from '@backstage/errors';
@@ -291,17 +291,17 @@ export function parseInput<TSchema extends z.ZodType>(
 }
 ~~~
 
-Helper này có ba nhiệm vụ:
+This helper performs three tasks:
 
-1. Nhận dữ liệu chưa tin cậy với kiểu unknown.
-2. Chỉ trả về result.data sau khi schema xác nhận thành công.
-3. Ném InputError khi dữ liệu không hợp lệ, để error handling của backend chuyển lỗi theo quy ước API.
+1. Accepts untrusted input typed as unknown.
+2. Returns result.data only after the schema validates it successfully.
+3. Throws InputError on invalid input so backend error handling translates it according to API conventions.
 
-Dùng safeParse khi muốn tự quyết định cách phản hồi. Dùng parse khi muốn để Zod ném lỗi trực tiếp và có error middleware riêng chuyển lỗi Zod sang response phù hợp. Với Backstage API, nên chuẩn hóa thành InputError hoặc response lỗi có contract rõ ràng; không trả stack trace hoặc toàn bộ payload đầu vào cho client.
+Use safeParse when you want explicit control over how errors are formatted. Use parse if you let Zod throw directly and have dedicated error middleware that translates Zod errors into appropriate responses. For Backstage APIs, standardize on InputError or an error response with a clear contract; never return stack traces or entire raw input payloads to clients.
 
-## 9. Kết hợp schema trong route handler
+## 9. Combining Schemas in Route Handlers
 
-Dưới đây là các route của deployment API. Router chỉ truyền dữ liệu đã validate vào service layer:
+Below are the routes for the deployment API. The router passes only validated data to the service layer:
 
 ~~~typescript
 export function createRouter(options: {
@@ -366,13 +366,13 @@ export function createRouter(options: {
 }
 ~~~
 
-Handler không truy cập trực tiếp database hoặc SCM. Nó xác thực HTTP input, gọi service layer và định dạng response. Service layer vẫn cần kiểm tra invariant nghiệp vụ, ví dụ component có tồn tại không, environment có cho phép deploy không hoặc caller có quyền trên component đó không.
+The handler does not access the database or SCM directly. It validates HTTP input, invokes the service layer, and formats the response. The service layer still validates business invariants, such as whether the component exists, whether the environment permits deployment, or whether the caller has permission on that component.
 
-Schema validation không thay thế business validation. Một componentRef đúng định dạng vẫn có thể tham chiếu tới entity không tồn tại.
+Schema validation does not replace business validation. A well-formed componentRef can still reference a non-existent entity.
 
-## 10. Xử lý JSON body và Content-Type
+## 10. Handling JSON Bodies and Content-Type
 
-Endpoint nhận JSON cần client gửi Content-Type: application/json và payload hợp lệ:
+Endpoints expecting JSON require clients to send Content-Type: application/json and a valid payload:
 
 ~~~http
 POST /api/devops/deployments
@@ -387,24 +387,24 @@ Authorization: Bearer <backstage-token>
 }
 ~~~
 
-Trong backend, kiểm tra request parser đã tạo req.body trước khi gọi schema. Nếu body không parse được, request cần bị từ chối ở tầng HTTP parsing. Không tự JSON.parse lại req.body khi framework đã parse JSON.
+In the backend, ensure the request parser populates req.body before invoking the schema. If the body cannot be parsed, the request should be rejected at the HTTP parsing layer. Do not manually call JSON.parse on req.body when the framework already parses JSON.
 
-Các tình huống cần xử lý:
+Cases to handle:
 
-- Body rỗng trong khi endpoint yêu cầu object.
-- JSON sai cú pháp.
-- Content-Type không phù hợp.
-- Payload có field lạ.
-- Body vượt giới hạn kích thước.
-- Client gửi null, array hoặc primitive trong khi schema yêu cầu object.
+- Empty body when the endpoint expects an object.
+- Malformed JSON syntax.
+- Incorrect Content-Type.
+- Payloads containing unexpected fields.
+- Bodies exceeding size limits.
+- Clients sending null, arrays, or primitives when the schema requires an object.
 
-Không tăng giới hạn body chỉ để chấp nhận file upload lớn. Upload file nên dùng endpoint/transport phù hợp, giới hạn kích thước và kiểm tra nội dung riêng.
+Do not raise the body size limit merely to accept large file uploads. File uploads should use an appropriate endpoint/transport with dedicated size limits and content checks.
 
-## 11. Phân biệt authentication và authorization
+## 11. Distinguishing Authentication and Authorization
 
-HTTP router service áp dụng authentication policy. Mặc định route yêu cầu credential hợp lệ, hỗ trợ user và service credential; limited access token không được chấp nhận theo policy mặc định.
+The HTTP router service enforces authentication policies. By default, routes require valid credentials, supporting user and service credentials; limited access tokens are rejected under the default policy.
 
-Nếu endpoint /health thực sự công khai, khai báo rõ:
+If the /health endpoint is genuinely public, declare it explicitly:
 
 ~~~typescript
 httpRouter.addAuthPolicy({
@@ -413,15 +413,15 @@ httpRouter.addAuthPolicy({
 });
 ~~~
 
-Path trong auth policy phải khớp route tương đối của plugin, bao gồm placeholder nếu có. Không đặt policy unauthenticated cho endpoint tạo deployment, đọc dữ liệu nội bộ hoặc thay đổi resource.
+The path in an auth policy must match the plugin's relative route, including placeholders if present. Never set an unauthenticated policy on endpoints that create deployments, read internal data, or modify resources.
 
-Authentication trả lời “caller là ai và credential có hợp lệ không?”. Authorization trả lời “caller đó có được phép thực hiện hành động này không?”. Một user đã đăng nhập vẫn có thể không có quyền deploy vào production.
+Authentication answers "who is the caller and are their credentials valid?". Authorization answers "is that caller permitted to perform this action?". An authenticated user might still lack permission to deploy to production.
 
-## 12. Lấy danh tính caller và kiểm tra permission
+## 12. Retrieving Caller Identity and Checking Permissions
 
-Nếu nghiệp vụ cần biết user hiện tại, inject coreServices.httpAuth và coreServices.userInfo. Chỉ gọi httpAuth.credentials khi code cần sử dụng credential; framework đã xác minh tính hợp lệ của incoming token trước khi handler chạy.
+If business logic needs to know the current user, inject coreServices.httpAuth and coreServices.userInfo. Call httpAuth.credentials only when code needs to inspect or use credentials; the framework already verifies incoming tokens before the handler runs.
 
-Ví dụ lấy user identity:
+Example of retrieving user identity:
 
 ~~~typescript
 const credentials = await httpAuth.credentials(request, {
@@ -435,7 +435,7 @@ logger.info('Deployment requested', {
 });
 ~~~
 
-Nếu endpoint cần permission framework, inject coreServices.permissions và kiểm tra permission trước khi gọi service:
+If an endpoint uses the permission framework, inject coreServices.permissions and authorize before calling the service:
 
 ~~~typescript
 const credentials = await httpAuth.credentials(request);
@@ -452,44 +452,44 @@ if (decision.result !== AuthorizeResult.ALLOW) {
 }
 ~~~
 
-Permission phải được kiểm tra ở backend. Ẩn nút Deploy ở frontend không ngăn caller gọi trực tiếp HTTP API. Nếu quyền phụ thuộc resource, kiểm tra cả resource reference và rule phù hợp; không chỉ kiểm tra user đã đăng nhập.
+Permissions must be checked on the backend. Hiding a Deploy button in the frontend does not stop a caller from calling the HTTP API directly. When permissions depend on a resource, check the resource reference and appropriate rules rather than only checking that the user is signed in.
 
-## 13. Chuẩn hóa lỗi và HTTP status
+## 13. Standardizing Errors and HTTP Status Codes
 
-Dùng error type phù hợp để caller phân biệt nguyên nhân:
+Use appropriate error types so callers can distinguish causes:
 
-| Trường hợp | Backstage error hoặc response | HTTP status thường dùng |
+| Case | Backstage Error or Response | Common HTTP Status |
 | --- | --- | --- |
-| Input không đúng schema | InputError | 400 |
-| Thiếu/sai credential | AuthenticationError | 401 |
-| Đã xác thực nhưng không có quyền | NotAllowedError | 403 |
-| Resource không tồn tại | NotFoundError | 404 |
-| Trùng hoặc xung đột trạng thái | ConflictError | 409 |
-| Payload không hỗ trợ media type | HTTP-layer error | 415 |
-| Rate limit vượt ngưỡng | HTTP-layer error | 429 |
-| Backend chưa sẵn sàng | ServiceUnavailableError | 503 |
-| Lỗi không dự kiến | Error nội bộ | 500 |
+| Input fails schema validation | InputError | 400 |
+| Missing/invalid credentials | AuthenticationError | 401 |
+| Authenticated but forbidden | NotAllowedError | 403 |
+| Resource does not exist | NotFoundError | 404 |
+| Duplicate or state conflict | ConflictError | 409 |
+| Unsupported payload media type | HTTP-layer error | 415 |
+| Rate limit exceeded | HTTP-layer error | 429 |
+| Backend not ready | ServiceUnavailableError | 503 |
+| Unexpected error | Internal error | 500 |
 
-Các status trên là quy ước API phổ biến; hãy xác nhận error middleware của phiên bản Backstage và framework đang dùng. @backstage/errors cung cấp common error types để mô tả lỗi nghiệp vụ. Không bắt mọi exception rồi đổi thành 400 vì như vậy sẽ che giấu lỗi server.
+These status codes are common API conventions; verify the error middleware behavior of your Backstage version and framework. @backstage/errors provides standard error types for business errors. Do not catch every exception and convert it into 400, as that hides server errors.
 
-Không gửi stack trace, SQL, token, private endpoint hoặc dữ liệu nhạy cảm trong response. Log nội bộ có thể giữ stack trace với quyền truy cập phù hợp; response client chỉ nên chứa thông điệp có thể hành động và mã lỗi ổn định.
+Never send stack traces, SQL, tokens, private endpoints, or sensitive data in responses. Internal logs can retain stack traces with appropriate access control; client responses should contain only actionable messages and stable error codes.
 
-## 14. Middleware, logging và bảo vệ endpoint
+## 14. Middleware, Logging, and Endpoint Protection
 
-Middleware cần có thứ tự rõ ràng. Một số concern có thể được xử lý bởi Backstage HTTP router service; concern riêng của plugin có thể đặt trong Express router.
+Middleware order should be clear. Some concerns can be handled by Backstage's HTTP router service; plugin-specific concerns belong in the Express router.
 
-Các điểm cần cân nhắc:
+Points to consider:
 
-- **Authentication:** để HTTP router service áp dụng policy cho route.
-- **Authorization:** kiểm tra permission ngay trước thao tác nghiệp vụ.
-- **Validation:** validate input trước khi gọi service/database.
-- **Rate limiting:** cấu hình tại backend hoặc gateway; không tự viết bộ đếm in-memory nếu backend có nhiều replica.
-- **Logging:** ghi route, request ID, actor ref, resource ref và duration; không log credential/body nhạy cảm.
-- **Timeout:** giới hạn thời gian gọi upstream để tránh request treo.
-- **CORS/proxy:** cấu hình ở lớp backend/gateway theo deployment, không tùy tiện mở wildcard.
-- **Body size:** đặt giới hạn phù hợp để tránh tiêu thụ bộ nhớ quá mức.
+- **Authentication:** let the HTTP router service enforce policies on routes.
+- **Authorization:** check permissions right before business operations.
+- **Validation:** validate input before calling services or databases.
+- **Rate limiting:** configure at the backend or gateway; do not write custom in-memory counters if the backend runs multiple replicas.
+- **Logging:** record route, request ID, actor ref, resource ref, and duration; never log credentials or sensitive bodies.
+- **Timeouts:** bound upstream calls to prevent hanging requests.
+- **CORS/proxy:** configure at the backend/gateway layer per deployment rather than opening wildcards indiscriminately.
+- **Body size:** set appropriate limits to prevent excessive memory consumption.
 
-Backstage có thể bật rate limit trong cấu hình backend:
+Backstage supports rate limiting in backend configuration:
 
 ~~~yaml
 backend:
@@ -503,13 +503,13 @@ backend:
         incomingRequestLimit: 50
 ~~~
 
-Giá trị trên là ví dụ minh họa. Điều chỉnh theo lưu lượng thật, số replica, loại request và năng lực backend. Nếu backend chạy sau reverse proxy, chỉ bật trust proxy khi proxy được kiểm soát và cấu hình đúng; nếu không, địa chỉ client dùng để rate limit có thể không đáng tin.
+These values are illustrative examples. Adjust them based on real traffic, replica count, request types, and backend capacity. If the backend runs behind a reverse proxy, enable trust proxy only when the proxy is controlled and properly configured; otherwise, client addresses used for rate limiting cannot be trusted.
 
-## 15. Khi nào nên dùng OpenAPI schema-first?
+## 15. When Should You Use OpenAPI Schema-First?
 
-Nếu API có nhiều consumer hoặc cần contract chặt chẽ, có thể dùng OpenAPI làm nguồn schema. Backstage hiện có bộ tooling schema-first để tạo typed Express router, client và kiểm tra request/response với OpenAPI spec. Tài liệu hiện đánh dấu hướng dẫn này là Experimental.
+If an API has multiple consumers or requires a strict contract, you can use OpenAPI as the schema source. Backstage provides schema-first tooling to generate typed Express routers, clients, and validate requests/responses against an OpenAPI spec. Current documentation marks this guide as Experimental.
 
-Quy trình cơ bản:
+Basic workflow:
 
 ~~~bash
 yarn backstage-repo-tools package schema openapi validate
@@ -517,28 +517,28 @@ yarn backstage-repo-tools repo schema openapi lint
 yarn backstage-repo-tools package schema openapi generate --server
 ~~~
 
-Lưu spec trong src/schema/openapi.yaml. Lệnh generate tạo router có kiểu tương ứng với path parameters, query và request body. Có thể sinh client cho package frontend hoặc package consumer riêng.
+Store the spec in src/schema/openapi.yaml. The generate command produces a router typed with path parameters, queries, and request bodies. You can also generate clients for frontend or separate consumer packages.
 
-OpenAPI tooling giúp đồng bộ contract và code, nhưng không tự quyết định permission nghiệp vụ. Plugin vẫn phải xác thực caller, authorize hành động, kiểm tra dữ liệu phụ thuộc database và xử lý lỗi.
+OpenAPI tooling keeps contracts and code aligned, but it does not automatically enforce business permissions. The plugin must still authenticate callers, authorize actions, check database-backed invariants, and handle errors.
 
-Với plugin nhỏ chỉ có một vài route, Zod schema trong router thường đủ đơn giản. Khi contract được chia sẻ, cần sinh client hoặc kiểm tra compatibility giữa nhiều release, cân nhắc schema-first OpenAPI và chấp nhận trạng thái Experimental của tooling.
+For small plugins with only a few routes, Zod schemas inside the router are usually simple enough. When contracts are shared, clients need to be generated, or compatibility must be verified across releases, consider OpenAPI schema-first while accounting for its Experimental tooling status.
 
-## 16. Kiểm thử router và schema
+## 16. Testing Routers and Schemas
 
-Kiểm thử cần bao phủ cả input hợp lệ lẫn input không hợp lệ:
+Tests should cover both valid and invalid inputs:
 
-- Body thiếu field bắt buộc.
-- Body có field không được khai báo.
-- String rỗng, vượt giới hạn hoặc sai format.
-- Enum không hợp lệ.
-- Query string không phải số hoặc vượt giới hạn.
-- Path ID không đúng UUID.
-- Service trả về resource không tồn tại.
-- Permission bị từ chối.
-- Service ném lỗi bất ngờ.
-- Request hợp lệ trả đúng status và response shape.
+- Body missing required fields.
+- Body containing undeclared fields.
+- Empty strings, out-of-bounds strings, or malformed formats.
+- Invalid enum values.
+- Non-numeric or out-of-range query strings.
+- Path IDs that are not valid UUIDs.
+- Service returning missing resources.
+- Permission denied.
+- Service throwing unexpected errors.
+- Valid requests returning expected status codes and response shapes.
 
-Kiểm thử schema helper riêng:
+Testing schema helpers independently:
 
 ~~~typescript
 describe('createDeploymentSchema', () => {
@@ -565,9 +565,9 @@ describe('createDeploymentSchema', () => {
 });
 ~~~
 
-Dùng supertest để gửi HTTP request tới router trong test. Có thể dựng test app với express, JSON parser và router; dùng fake service để xác nhận route truyền đúng dữ liệu đã validate.
+Use supertest to send HTTP requests to the router in tests. You can mount the router in a test Express app with a JSON parser and use a fake service to verify the route passes validated data properly.
 
-Ví dụ integration test xác nhận plugin được mount dưới đúng prefix và route public health hoạt động:
+Example integration test verifying the plugin is mounted under the right prefix and the public health route works:
 
 ~~~typescript
 import { startTestBackend } from '@backstage/backend-test-utils';
@@ -588,74 +588,74 @@ describe('devops backend plugin', () => {
 });
 ~~~
 
-Với endpoint được bảo vệ, test harness cần gửi credential hợp lệ và cài permission policy/mock tương ứng. Hãy kiểm thử riêng trường hợp thiếu credential, credential sai loại và caller không có permission.
+For protected endpoints, the test harness needs to send valid credentials and configure a matching permission policy/mock. Explicitly test missing credentials, wrong credential types, and callers lacking permission.
 
-Để kiểm thử toàn bộ Backstage backend plugin, @backstage/backend-test-utils cung cấp startTestBackend. Hàm này khởi chạy backend test harness với mock services và trả HTTP server để supertest gọi route thật dưới prefix /api/<pluginId>. Kiểm thử cả auth policy và permission path trong harness.
+To test an entire Backstage backend plugin, @backstage/backend-test-utils provides startTestBackend. It launches a backend test harness with mock services and exposes an HTTP server for supertest to hit real routes under /api/<pluginId>. Test both auth policies and permission paths in the harness.
 
-Nếu dùng OpenAPI schema-first, wrapServer từ @backstage/backend-openapi-utils/testUtils có thể kiểm tra traffic request/response trong test so với OpenAPI contract.
+If using OpenAPI schema-first, wrapServer from @backstage/backend-openapi-utils/testUtils can validate request/response traffic in tests against the OpenAPI contract.
 
-## 17. Troubleshooting các lỗi thường gặp
+## 17. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Route trả 404 | Sai plugin ID, route path hoặc plugin chưa được cài vào backend | Kiểm tra backend.add(...), plugin ID và path tương đối |
-| Gọi /api/devops/... nhưng route không nhận | Router chưa được gắn qua httpRouter.use | Kiểm tra registerInit và httpRouter.use(router) |
-| Request trả 401 | Thiếu token, token không hợp lệ hoặc auth policy yêu cầu credential khác | Kiểm tra Backstage auth và loại credential |
-| Health check trả 401 | Chưa khai báo auth policy public cho đúng path | Kiểm tra addAuthPolicy và route path |
-| Request trả 403 | Caller đã xác thực nhưng không được phép | Kiểm tra permission policy và resource rule |
-| req.body là undefined | Content-Type/body parser hoặc request body sai | Gửi JSON đúng Content-Type và kiểm tra parser |
-| Zod luôn từ chối query limit | Query string là string hoặc có dạng repeated key | Dùng coercion có kiểm soát và kiểm tra schema |
-| Body hợp lệ nhưng service nhận field thiếu | Code truyền req.body thay vì dữ liệu đã parse | Truyền result.data từ schema |
-| Async route lỗi nhưng response không chuẩn | Promise rejection không được chuyển tới Express error handling | Dùng express-promise-router hoặc wrapper next(error) |
-| Client nhận 500 cho lỗi input | Validation error không được chuẩn hóa | Ném InputError hoặc dùng error response handler đúng quy ước |
-| Route tạo deployment hai lần | Client retry POST hoặc thiếu idempotency policy | Thiết kế idempotency key và xử lý duplicate request |
-| Test pass nhưng production 401 | Test bỏ qua HTTP router auth policy | Thêm test backend integration với auth policy thật |
-| OpenAPI spec và route lệch nhau | Spec chưa validate/generate hoặc code handler thay đổi | Chạy validate, lint và contract test |
-| Log chứa thông tin nhạy cảm | Log toàn bộ request hoặc authorization header | Chỉ log metadata tối thiểu, mask secret |
+| Route returns 404 | Wrong plugin ID, route path, or plugin not installed in backend | Check backend.add(...), plugin ID, and relative path |
+| Calling /api/devops/... does not hit route | Router not mounted via httpRouter.use | Check registerInit and httpRouter.use(router) |
+| Request returns 401 | Missing token, invalid token, or auth policy expects different credentials | Check Backstage auth and credential type |
+| Health check returns 401 | Public auth policy not declared for the exact path | Check addAuthPolicy and route path |
+| Request returns 403 | Caller is authenticated but not authorized | Check permission policy and resource rules |
+| req.body is undefined | Incorrect Content-Type, body parser, or request body | Send JSON with proper Content-Type and check parser |
+| Zod always rejects query limit | Query string is a string or repeated key | Use controlled coercion and verify schema |
+| Valid body but service receives missing fields | Code passes raw req.body instead of parsed data | Pass result.data from the schema |
+| Async route fails with non-standard response | Promise rejection not forwarded to Express error handling | Use express-promise-router or next(error) wrapper |
+| Client gets 500 for input errors | Validation error not normalized | Throw InputError or use error response handler properly |
+| Route creates deployment twice | Client retries POST or lacks idempotency policy | Design idempotency keys and handle duplicate requests |
+| Tests pass but production returns 401 | Tests bypass HTTP router auth policy | Add backend integration tests with real auth policy |
+| OpenAPI spec and routes drift | Spec not validated/generated or handler code changed | Run validate, lint, and contract tests |
+| Logs contain sensitive info | Logging full requests or authorization headers | Log minimal metadata only and mask secrets |
 
-## 18. Bài thực hành: tạo API triển khai service
+## 18. Hands-on Exercise: Building a Service Deployment API
 
-### Tình huống
+### Scenario
 
-DEVOPS_BACKSTAGE cần endpoint để frontend gửi yêu cầu tạo deployment cho một Catalog Component. API phải xác thực input, yêu cầu caller đã đăng nhập và trả về deployment mới được tạo.
+DEVOPS_BACKSTAGE needs an endpoint for the frontend to submit deployment requests for a Catalog Component. The API must validate input, require an authenticated caller, and return the newly created deployment.
 
-### Bước 1 — Khai báo contract
+### Step 1 — Define the Contract
 
-Body có các field:
+The body contains fields:
 
-- componentRef: entity reference của Component.
-- environment: development, staging hoặc production.
-- version: phiên bản artifact.
-- replicas: số replica từ 1 đến 20, mặc định 1.
+- componentRef: entity reference of the Component.
+- environment: development, staging, or production.
+- version: artifact version.
+- replicas: replica count from 1 to 20, defaulting to 1.
 
-Tạo createDeploymentSchema như ví dụ ở phần 6.
+Create createDeploymentSchema as shown in section 6.
 
-### Bước 2 — Tạo router
+### Step 2 — Create the Router
 
-- Tạo src/service/router.ts.
-- Dùng express-promise-router.
-- Đăng ký POST /deployments.
-- Parse request.body bằng schema.
-- Chỉ chuyển parsed.data vào deploymentService.create.
-- Trả 201 Created cùng deployment vừa tạo.
+- Create src/service/router.ts.
+- Use express-promise-router.
+- Register POST /deployments.
+- Parse request.body using the schema.
+- Pass only parsed.data to deploymentService.create.
+- Return 201 Created with the newly created deployment.
 
-### Bước 3 — Đăng ký plugin
+### Step 3 — Register the Plugin
 
-- Tạo backend plugin với pluginId: devops.
-- Inject coreServices.httpRouter và coreServices.logger.
-- Gắn router bằng httpRouter.use.
-- Export plugin từ package entrypoint.
-- Thêm plugin vào packages/backend/src/index.ts.
+- Create a backend plugin with pluginId: devops.
+- Inject coreServices.httpRouter and coreServices.logger.
+- Mount the router with httpRouter.use.
+- Export the plugin from the package entrypoint.
+- Add the plugin to packages/backend/src/index.ts.
 
-### Bước 4 — Bảo vệ endpoint
+### Step 4 — Protect the Endpoint
 
-- Để endpoint tạo deployment dùng authentication mặc định.
-- Chỉ cho phép caller có permission deployment.create.
-- Không lấy componentRef từ body làm bằng chứng caller sở hữu Component.
-- Kiểm tra Component tồn tại và environment có được phép deploy hay không ở service layer.
-- Ghi log actor/resource ref, không ghi token.
+- Keep default authentication on the deployment creation endpoint.
+- Allow only callers with the deployment.create permission.
+- Do not treat componentRef in the body as proof that the caller owns the Component.
+- Verify in the service layer that the Component exists and the environment is allowed for deployment.
+- Log actor/resource refs, never tokens.
 
-### Bước 5 — Gửi request thử
+### Step 5 — Send a Test Request
 
 ~~~bash
 curl -X POST http://localhost:7007/api/devops/deployments \
@@ -669,57 +669,57 @@ curl -X POST http://localhost:7007/api/devops/deployments \
   }'
 ~~~
 
-Request hợp lệ trả 201 và JSON chứa item. Nếu replicas là 0, environment không hợp lệ hoặc thiếu componentRef, API trả lỗi validation theo error contract của backend.
+A valid request returns 201 and JSON containing item. If replicas is 0, environment is invalid, or componentRef is missing, the API returns a validation error following the backend error contract.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Body đủ field và hợp lệ | 201, có deployment mới |
-| Thiếu componentRef | 400, báo input không hợp lệ |
-| environment ngoài enum | 400, báo input không hợp lệ |
-| replicas bằng 0 hoặc lớn hơn 20 | 400, báo input không hợp lệ |
-| Body có field không được khai báo | Bị schema strict từ chối |
-| Path ID không phải UUID | 400, báo path parameter không hợp lệ |
-| Deployment không tồn tại | 404 |
-| Không có credential | 401 |
-| Caller không có permission | 403 |
-| Service gặp lỗi bất ngờ | 500, không lộ stack trace |
-| Request thành công | Response schema và status code đúng contract |
+| Complete and valid body | 201 with newly created deployment |
+| Missing componentRef | 400 indicating invalid input |
+| environment outside enum | 400 indicating invalid input |
+| replicas equal to 0 or greater than 20 | 400 indicating invalid input |
+| Body contains undeclared fields | Rejected by strict schema |
+| Path ID is not a UUID | 400 indicating invalid path parameter |
+| Deployment does not exist | 404 |
+| Missing credentials | 401 |
+| Caller lacks permission | 403 |
+| Unexpected service failure | 500 without leaking stack traces |
+| Successful request | Response schema and status code match contract |
 
-## 19. Checklist trước khi merge HTTP API
+## 19. Pre-Merge HTTP API Checklist
 
-- [ ] Plugin có ID ổn định và route nằm dưới /api/<pluginId>.
-- [ ] Router được inject qua coreServices.httpRouter.
-- [ ] Route được tách khỏi plugin registration.
-- [ ] Async handlers có cơ chế chuyển promise rejection tới error handling.
-- [ ] Method/path và response contract được mô tả rõ.
-- [ ] Body, path params và query đều được validate runtime.
-- [ ] Request chưa validate được coi là unknown.
-- [ ] Schema giới hạn độ dài, range, enum và field ngoài dự kiến.
-- [ ] Service layer nhận dữ liệu đã parse, không nhận raw req.body.
-- [ ] Business validation được thực hiện sau schema validation.
-- [ ] Authentication policy mặc định được giữ cho endpoint nội bộ.
-- [ ] Public endpoint chỉ được mở bằng auth policy cụ thể.
-- [ ] Permission được kiểm tra ở backend trước thao tác nhạy cảm.
-- [ ] Lỗi Input, NotFound, NotAllowed và Conflict có error type phù hợp.
-- [ ] Response không chứa stack trace, token hoặc dữ liệu nhạy cảm.
-- [ ] Rate limit, timeout, body size và logging phù hợp.
-- [ ] Có test cho valid input, invalid input và business errors.
-- [ ] Có integration test với startTestBackend và supertest.
-- [ ] Nếu dùng OpenAPI, validate/lint spec và kiểm tra traffic với spec.
-- [ ] Test route thực tế dưới /api/<pluginId>, gồm auth policy.
-- [ ] Không log toàn bộ request body hoặc authorization header.
+- [ ] The plugin has a stable ID and routes reside under /api/<pluginId>.
+- [ ] The router is mounted via coreServices.httpRouter.
+- [ ] Route definitions are separated from plugin registration.
+- [ ] Async handlers forward promise rejections to error handling.
+- [ ] Methods, paths, and response contracts are clearly specified.
+- [ ] Body, path params, and query params are validated at runtime.
+- [ ] Unvalidated requests are treated as unknown.
+- [ ] Schemas enforce lengths, ranges, enums, and reject unexpected fields.
+- [ ] The service layer receives parsed data, never raw req.body.
+- [ ] Business validation runs after schema validation.
+- [ ] Default authentication policy is preserved for internal endpoints.
+- [ ] Public endpoints are opened only with explicit auth policies.
+- [ ] Permissions are checked on the backend before sensitive operations.
+- [ ] Input, NotFound, NotAllowed, and Conflict failures use proper error types.
+- [ ] Responses omit stack traces, tokens, and sensitive data.
+- [ ] Rate limiting, timeouts, body sizes, and logging are properly configured.
+- [ ] Tests cover valid input, invalid input, and business errors.
+- [ ] Integration tests use startTestBackend and supertest.
+- [ ] If using OpenAPI, specs are validated/linted and traffic is checked against the spec.
+- [ ] Actual routes under /api/<pluginId> are tested, including auth policies.
+- [ ] Full request bodies or authorization headers are never logged.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/): tạo plugin, inject core services và đăng ký router.
-- [Backstage — Http Router Service](https://backstage.io/docs/backend-system/core-services/http-router/): prefix route, authentication policies và rate limiting.
-- [Backstage — Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/): lấy và kiểm tra credentials của request.
-- [Backstage — Permissions Service](https://backstage.io/docs/backend-system/core-services/permissions/): authorize user/service credentials cho action.
-- [Backstage — Error Handling](https://backstage.io/docs/common-libraries/errors/): InputError, NotAllowedError, NotFoundError, ConflictError và response errors.
-- [Backstage — Testing Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/testing/): startTestBackend, mock services và Supertest.
-- [Backstage — Schema-first plugins with OpenAPI (Experimental)](https://backstage.io/docs/next/openapi/01-getting-started/): typed router, generated client và contract validation.
-- [Backstage — Validate your OpenAPI spec against test data](https://backstage.io/docs/openapi/test-case-validation/): xác thực request/response trong test bằng OpenAPI.
+- [Backstage — Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/): creating plugins, injecting core services, and registering routers.
+- [Backstage — Http Router Service](https://backstage.io/docs/backend-system/core-services/http-router/): route prefixes, authentication policies, and rate limiting.
+- [Backstage — Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/): extracting and verifying request credentials.
+- [Backstage — Permissions Service](https://backstage.io/docs/backend-system/core-services/permissions/): authorizing user/service credentials for actions.
+- [Backstage — Error Handling](https://backstage.io/docs/common-libraries/errors/): InputError, NotAllowedError, NotFoundError, ConflictError, and response errors.
+- [Backstage — Testing Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/testing/): startTestBackend, mock services, and Supertest.
+- [Backstage — Schema-first plugins with OpenAPI (Experimental)](https://backstage.io/docs/next/openapi/01-getting-started/): typed routers, generated clients, and contract validation.
+- [Backstage — Validate your OpenAPI spec against test data](https://backstage.io/docs/openapi/test-case-validation/): validating request/response payloads in tests with OpenAPI.
 
-> **Lưu ý phiên bản:** Ví dụ chính dùng New Backend System, coreServices.httpRouter, Express Promise Router và Zod. OpenAPI schema-first tooling hiện được Backstage đánh dấu Experimental. Kiểm tra package versions, Express version, Zod version và API của Backstage trong lockfile trước khi đưa code vào production.
+> **Version Note:** Primary examples use the New Backend System, coreServices.httpRouter, Express Promise Router, and Zod. OpenAPI schema-first tooling is currently marked Experimental by Backstage. Verify package versions, Express version, Zod version, and Backstage APIs in your lockfile before deploying code to production.

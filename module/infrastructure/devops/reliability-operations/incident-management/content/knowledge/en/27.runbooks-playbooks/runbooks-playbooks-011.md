@@ -1,137 +1,137 @@
-# Rà soát hướng dẫn lỗi thời và tránh sao chép thao tác nguy hiểm
+# Reviewing Outdated Guidance and Avoiding Copy-Pasting Dangerous Operations
 
-Một runbook có thể từng đúng khi được viết nhưng trở nên nguy hiểm sau vài lần thay đổi hệ thống. Tên namespace đã đổi, dashboard được chuyển, service account được thay thế, API đã bỏ một flag, quy trình rollback không còn tương thích với schema hiện tại hoặc người trực không còn quyền thực hiện bước được mô tả. Trong tình huống khẩn cấp, responder thường tìm thấy tài liệu qua search, ticket cũ hoặc đoạn chat được ghim. Nếu không thấy ngày kiểm chứng, phạm vi áp dụng và cảnh báo rủi ro, họ có thể sao chép một lệnh đã lỗi thời vào production.
+A runbook may have been accurate when written yet turn hazardous after a few system changes. Namespace names changed, dashboards moved, service accounts were replaced, APIs dropped a flag, rollback procedures became incompatible with the current schema, or on-call responders no longer hold permission to execute documented steps. In an emergency, responders often find documents via search, old tickets, or pinned chat messages. Without seeing a verification date, applicability scope, and risk warnings, they may paste an outdated command straight into production.
 
-Một thao tác được viết đúng cú pháp vẫn có thể sai target, sai environment, vượt quyền, phá dữ liệu hoặc làm tăng blast radius. Một lệnh từng an toàn trên staging có thể gây gián đoạn production khi chạy với context khác. Một câu hướng dẫn “restart service” có thể che mất các bước bảo vệ in-flight transactions, kiểm tra replica health và xác minh business state. Một đoạn script được copy từ log, chat hoặc trang web cũng có thể chứa biến chưa kiểm soát, wildcard hoặc nội dung không đáng tin.
+A syntactically valid operation can still hit the wrong target, target the wrong environment, exceed authority, corrupt data, or expand the blast radius. A command once safe in staging can disrupt production when run under a different context. A line saying “restart service” can obscure steps needed to protect in-flight transactions, check replica health, and verify business state. A script copied from logs, chat, or the web can also contain unvalidated variables, wildcards, or untrusted input.
 
-**Rà soát hướng dẫn lỗi thời và tránh sao chép thao tác nguy hiểm là một phần của kiểm soát rủi ro vận hành.** Runbook cần có owner, phạm vi, phiên bản tương thích, ngày kiểm chứng, preconditions, guardrails, verification và quy trình deprecation. Mọi thao tác có tác động cần được phân loại rủi ro, kiểm tra target, quyền, scope và điều kiện dừng trước khi thực hiện.
+**Reviewing outdated guidance and avoiding copy-pasting dangerous operations is part of operational risk control.** Runbooks need owners, scope, compatible versions, verification dates, preconditions, guardrails, verification, and deprecation procedures. Every impactful operation must be risk-classified, with target, permissions, scope, and stop conditions checked before execution.
 
-Bài thuộc chương **Runbook và playbook** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **rà soát hướng dẫn lỗi thời và tránh sao chép thao tác nguy hiểm** để responder dùng đúng quy trình trong đúng điều kiện, giảm lỗi thao tác và duy trì khả năng phục hồi an toàn.
+This lesson belongs to the **Runbooks and playbooks** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capabilities from detection, impact tiering, and organizing Incident Command to investigation, mitigation, and recovery verification; while practicing emergency communications, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **reviewing outdated guidance and avoiding copy-pasting dangerous operations** so responders follow the right procedure under the right conditions, reduce operator errors, and maintain safe recovery.
 
-> **Nguyên tắc:** Không thực hiện một lệnh chỉ vì nó xuất hiện trong runbook. Trước khi chạy, xác nhận tài liệu còn hiệu lực, đúng service/environment/region, đúng identity, đúng target, có approval cần thiết, có phương án dừng và có cách xác minh kết quả. Khi bất kỳ điều kiện nào không rõ, dừng và escalates theo policy.
+> **Principle:** Never execute a command merely because it appears in a runbook. Before running, confirm the document is active, matches the service/environment/region, uses the right identity and target, has required approvals, has a stop method, and has a way to verify results. Whenever any condition is unclear, stop and escalate per policy.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện dấu hiệu runbook lỗi thời và đánh giá mức độ ảnh hưởng của nội dung sai.
-2. Xác định source of truth cho service, command, dashboard, permission, contact và dependency.
-3. Thiết kế metadata để biết runbook áp dụng cho phiên bản, environment và workflow nào.
-4. Phân loại thao tác theo rủi ro: read-only, diagnostic, reversible, privileged, destructive và irreversible.
-5. Phát hiện nguy cơ khi sao chép lệnh từ tài liệu, chat, ticket, log hoặc nguồn bên ngoài.
-6. Thiết kế command block có preflight, target confirmation, dry-run, approval, execution và verification.
-7. Kiểm soát shell expansion, quoting, wildcard, environment variables, path và untrusted input.
-8. Xây dựng quy trình review, test, versioning, deprecation và retirement cho runbook.
-9. Dùng change events, incidents, drills và access review làm trigger rà soát tài liệu.
-10. Thiết lập hai người kiểm tra hoặc approval gate cho thao tác có blast radius cao.
-11. Đánh giá hiệu quả qua stale-content rate, drill pass rate, failed-step rate và operational risk.
-12. Thực hành rà soát một runbook có lệnh nguy hiểm và tạo corrective action có thể kiểm chứng.
+1. Recognize signs of outdated runbooks and assess the impact severity of inaccurate content.
+2. Identify sources of truth for services, commands, dashboards, permissions, contacts, and dependencies.
+3. Design metadata showing which versions, environments, and workflows a runbook applies to.
+4. Classify operations by risk: read-only, diagnostic, reversible, privileged, destructive, and irreversible.
+5. Detect risks when copying commands from documents, chat, tickets, logs, or external sources.
+6. Design command blocks with preflight, target confirmation, dry-run, approval, execution, and verification.
+7. Control shell expansion, quoting, wildcards, environment variables, paths, and untrusted input.
+8. Build review, testing, versioning, deprecation, and retirement workflows for runbooks.
+9. Use change events, incidents, drills, and access reviews as document review triggers.
+10. Establish second-person checks or approval gates for operations with high blast radius.
+11. Evaluate effectiveness via stale-content rate, drill pass rate, failed-step rate, and operational risk.
+12. Practice reviewing a runbook containing dangerous commands and create verifiable corrective actions.
 
-## 1. Vì sao hướng dẫn vận hành bị lỗi thời?
+## 1. Why does operational guidance become outdated?
 
-Runbook thay đổi cùng hệ thống. Tài liệu có thể lỗi thời ngay cả khi file vẫn mở được và câu chữ trông hợp lý.
+Runbooks evolve alongside systems. Documentation can become outdated even when the file still opens and the wording sounds reasonable.
 
-### Nguồn gây drift
+### Sources of drift
 
-- Service đổi tên, chia nhỏ, hợp nhất hoặc chuyển ownership.
-- Namespace, cluster, account, project, subscription hoặc region thay đổi.
-- Dashboard, alert rule, log index, trace backend hoặc query field đổi.
-- CLI/API thay version, flag bị deprecated hoặc default thay đổi.
-- Deployment model chuyển từ VM sang container, từ rolling sang progressive delivery.
-- Feature flag, config schema, database schema hoặc queue topology đổi.
-- Identity provider, role mapping, approval policy hoặc secret manager đổi.
-- Vendor endpoint, rate limit, authentication hoặc support path đổi.
-- Contact roster, escalation schedule và incident roles đổi.
-- Recovery objective, SLO, data retention hoặc compliance requirement đổi.
-- Một postmortem phát hiện bước hướng dẫn sai hoặc thiếu safety check.
+- Service renames, splits, merges, or ownership transfers.
+- Namespace, cluster, account, project, subscription, or region changes.
+- Dashboard, alert rule, log index, trace backend, or query field changes.
+- CLI/API version changes, deprecated flags, or changed defaults.
+- Deployment model shifts from VMs to containers, or rolling to progressive delivery.
+- Feature flags, config schemas, database schemas, or queue topology changes.
+- Identity provider, role mapping, approval policy, or secret manager changes.
+- Vendor endpoints, rate limits, authentication, or support path changes.
+- Contact rosters, escalation schedules, and incident roles change.
+- Recovery objectives, SLOs, data retention, or compliance requirements change.
+- A postmortem uncovers inaccurate instructions or missing safety checks.
 
-### Vì sao tài liệu cũ vẫn được dùng?
+### Why do old documents still get used?
 
-- Search trả tài liệu cũ ở vị trí đầu.
-- Tên file không thể hiện version hoặc trạng thái.
-- Bản copy trong wiki/chat khác với bản chính thức.
-- Không có owner chịu trách nhiệm.
-- Last modified bị hiểu nhầm là last verified.
-- Responder không biết có tài liệu mới hơn.
-- Runbook không gắn với service catalog, alert hoặc deployment version.
+- Search ranks old documents first.
+- Filenames do not show versions or status.
+- Copies in wikis/chats diverge from canonical editions.
+- No accountable owner exists.
+- Last modified is mistaken for last verified.
+- Responders do not know a newer document exists.
+- Runbooks are not tied to service catalogs, alerts, or deployment versions.
 
-Một tài liệu có ngày chỉnh sửa gần đây vẫn có thể sai nếu chỉ sửa chính tả. Cần phân biệt last modified, last reviewed và last successfully tested.
+A document with a recent edit date can still be wrong if only typos were fixed. Distinguish last modified, last reviewed, and last successfully tested.
 
-## 2. Dấu hiệu nhận biết runbook lỗi thời
+## 2. Signs of an outdated runbook
 
-| Dấu hiệu | Rủi ro | Cách xác minh |
+| Sign | Risk | Verification method |
 | --- | --- | --- |
-| Link dashboard hoặc log query lỗi | Responder không có evidence cần thiết. | Mở link bằng role on-call và đúng environment. |
-| Tên service/namespace không tồn tại | Chạy sai target hoặc mất thời gian điều tra. | Đối chiếu service catalog và cluster inventory. |
-| Flag/command không còn hỗ trợ | Lệnh fail hoặc có semantics khác. | Kiểm tra CLI/API version và help/reference hiện hành. |
-| Owner/contact đã thay đổi | Escalation tới người không còn chịu trách nhiệm. | Kiểm tra roster và explicit owner. |
-| Không ghi environment/region | Dễ chạy nhầm production hoặc region. | Bổ sung scope và target confirmation. |
-| Không có ngày kiểm chứng | Không biết nội dung còn đúng không. | Xác định reviewer, test evidence và review trigger. |
-| Hướng dẫn chỉ có lệnh, không có expected result | Không biết thao tác thành công hay gây lỗi. | Thêm verification và stop condition. |
-| Quy trình bỏ qua approval | Thao tác vượt thẩm quyền. | Đối chiếu change/access policy. |
-| Secret hoặc token nằm trong ví dụ | Rò rỉ credential. | Secret scan và review toàn bộ code block. |
-| Có nhiều bản copy khác nhau | Responder có thể chọn sai phiên bản. | Xác định canonical source và retire bản cũ. |
-| Không có rollback/recovery path | Không xử lý được khi action thất bại. | Tabletop hoặc controlled drill. |
+| Broken dashboard or log query link | Responders lack needed evidence. | Open link with on-call role in the right environment. |
+| Service/namespace name does not exist | Targeting wrong resource or wasting investigation time. | Cross-check service catalog and cluster inventory. |
+| Flag/command no longer supported | Command fails or has altered semantics. | Check CLI/API version and current help/reference. |
+| Owner/contact has changed | Escalating to someone no longer accountable. | Check roster and explicit owners. |
+| Missing environment/region | Risk of running in production or wrong region by mistake. | Add scope and target confirmation. |
+| No verification date | Unclear if content is still accurate. | Identify reviewer, test evidence, and review triggers. |
+| Guidance has commands without expected results | Cannot tell if operation succeeded or caused errors. | Add verification and stop conditions. |
+| Procedure bypasses approvals | Unauthorized operations. | Cross-check change/access policies. |
+| Secrets or tokens appear in examples | Credential exposure. | Run secret scans and review all code blocks. |
+| Multiple diverging copies exist | Responders may pick the wrong version. | Identify canonical source and retire old copies. |
+| No rollback/recovery path | Unable to handle failed actions. | Tabletop or controlled drill. |
 
-### Stale không đồng nghĩa chỉ là cũ
+### Stale does not only mean old
 
-Một runbook mới viết hôm qua vẫn có thể sai nếu chưa được kiểm thử. Một runbook đã sáu tháng không sửa vẫn có thể đúng nếu workflow ổn định và đã được xác minh theo lịch. Đánh giá bằng evidence và thay đổi hệ thống, không chỉ tuổi tài liệu.
+A runbook written yesterday can still be wrong if untested. A runbook untouched for six months can still be accurate if the workflow is stable and verified on schedule. Judge by evidence and system changes, not document age alone.
 
-## 3. Phân loại mức độ lỗi thời
+## 3. Classifying staleness severity
 
-Không phải mọi stale link đều cần ngừng sử dụng toàn bộ runbook. Phân loại giúp quyết định có thể dùng, cần cảnh báo hay phải chặn.
+Not every stale link requires retiring the whole runbook. Classification helps decide whether it is usable, needs warnings, or must be blocked.
 
-| Mức | Mô tả | Ví dụ | Xử lý |
+| Level | Description | Example | Handling |
 | --- | --- | --- | --- |
-| **S0 — Cosmetic** | Lỗi trình bày, typo, không ảnh hưởng thao tác. | Tên heading hoặc screenshot cũ nhưng nội dung đúng. | Sửa trong maintenance cycle. |
-| **S1 — Limited drift** | Một phần tham khảo/link không còn đúng, workflow chính vẫn an toàn. | Link dashboard cũ có nguồn thay thế rõ. | Gắn cảnh báo và sửa sớm. |
-| **S2 — Operationally unsafe** | Bước có thể sai target, sai quyền hoặc không còn phù hợp. | Namespace cũ, command flag đổi semantics. | Đánh dấu không sử dụng bước đó; review trước lần chạy. |
-| **S3 — Critical hazard** | Có thể gây mất dữ liệu, security exposure, outage hoặc irreversible change. | Hướng dẫn xóa/rotate/failover không có scope và approval. | Gỡ khỏi đường dẫn sử dụng, cảnh báo owner/IC và thay bằng quy trình đã xác minh. |
+| **S0 — Cosmetic** | Formatting issues, typos, no operational impact. | Old heading name or screenshot while content is accurate. | Fix during maintenance cycle. |
+| **S1 — Limited drift** | Some references/links inaccurate; core workflow remains safe. | Old dashboard link with clear alternate source. | Add warning and fix promptly. |
+| **S2 — Operationally unsafe** | Steps risk wrong target, wrong permissions, or outdated fit. | Legacy namespace, command flag changed semantics. | Mark step do-not-use; review before next execution. |
+| **S3 — Critical hazard** | Risks data loss, security exposure, outage, or irreversible change. | Delete/rotate/failover steps lacking scope and approvals. | Remove from active usage path, alert owner/IC, replace with verified process. |
 
-Nếu không biết mức độ ảnh hưởng, tạm coi là chưa được xác minh và escalates tới owner. Không giữ một bước nguy hiểm chỉ vì chưa có thời gian sửa.
+If impact severity is unknown, treat as unverified and escalate to the owner. Never keep a dangerous step simply because there is no time to fix it.
 
-## 4. Source of truth cho từng loại nội dung
+## 4. Source of truth for each content type
 
-Một runbook không nên tự trở thành nguồn sự thật cho mọi thông tin thay đổi nhanh.
+A runbook should not try to be the source of truth for rapidly changing details.
 
-| Nội dung | Source of truth nên tham chiếu |
+| Content | Source of truth to reference |
 | --- | --- |
 | Service name, owner, criticality | Service catalog/ownership registry. |
 | Cluster, namespace, account, region | Approved infrastructure inventory/config. |
-| CLI/API syntax và version | Official vendor/project documentation và version đang triển khai. |
-| Deployment state | Deployment/change audit và runtime state. |
-| Dashboard/query | Observability catalog hoặc maintained dashboard registry. |
-| Alert name/threshold | Alert configuration repository. |
-| Role/permission/approver | Identity/access policy và access catalog. |
+| CLI/API syntax and versions | Official vendor/project docs and deployed versions. |
+| Deployment state | Deployment/change audits and runtime state. |
+| Dashboards/queries | Observability catalog or maintained dashboard registry. |
+| Alert names/thresholds | Alert configuration repository. |
+| Roles/permissions/approvers | Identity/access policy and access catalog. |
 | Emergency change process | Change management policy/runbook. |
-| Contact/escalation | On-call roster/incident directory. |
-| Data recovery objective | Service recovery plan và data owner. |
-| Vendor escalation | Contract/support portal/verified vendor directory. |
+| Contacts/escalations | On-call roster/incident directory. |
+| Data recovery objectives | Service recovery plan and data owner. |
+| Vendor escalation | Contracts/support portal/verified vendor directory. |
 
-Runbook nên liên kết tới source of truth, ghi snapshot/version cần thiết và nêu owner. Nếu cần copy một giá trị vào runbook để dùng trong incident, phải có cơ chế đồng bộ và ngày kiểm chứng.
+Runbooks should link to sources of truth, record needed snapshots/versions, and name owners. If a value must be copied into a runbook for incident use, establish a sync mechanism and verification date.
 
-## 5. Metadata để nhận biết runbook còn hiệu lực
+## 5. Metadata to determine whether a runbook is still valid
 
-### Metadata tối thiểu
+### Minimum metadata
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Runbook ID | Định danh ổn định. |
-| Title/service | Workflow và service áp dụng. |
-| Owner/backup owner | Người chịu trách nhiệm duy trì. |
+| Runbook ID | Stable identifier. |
+| Title/service | Applicable workflow and service. |
+| Owner/backup owner | Parties accountable for maintenance. |
 | Status | Draft, Active, Review due, Deprecated, Retired. |
-| Version | Phiên bản nội dung. |
+| Version | Content edition. |
 | Applicable environment | Production, staging, region/account/cluster. |
-| Compatible versions | CLI, platform, service release hoặc API range. |
-| Last reviewed | Lần review nội dung. |
-| Last verified | Lần test workflow thành công. |
-| Next review/trigger | Ngày hoặc sự kiện buộc review. |
-| Risk classification | Mức rủi ro của thao tác trong tài liệu. |
-| Approvals | Reviewer/domain approver khi cần. |
-| Canonical location | Vị trí bản chính thức. |
-| Change history | Nội dung và lý do thay đổi. |
+| Compatible versions | CLI, platform, service release, or API range. |
+| Last reviewed | Last content review. |
+| Last verified | Last successful workflow test. |
+| Next review/trigger | Date or event forcing a review. |
+| Risk classification | Risk level of operations in the document. |
+| Approvals | Reviewer/domain approver where needed. |
+| Canonical location | Authoritative source location. |
+| Change history | Summary and rationale of changes. |
 
-### Ví dụ metadata
+### Metadata example
 
 ~~~yaml
 runbook_id: "RB-INC-042"
@@ -158,64 +158,64 @@ risk_classification: "moderate"
 canonical_location: "internal runbook registry"
 ~~~
 
-Các giá trị version và ngày trong ví dụ chỉ minh họa. Không sao chép metadata này vào hệ thống thật khi chưa thay bằng thông tin đã xác minh.
+Versions and dates in this example are illustrative. Do not copy this metadata into real systems without substituting verified details.
 
-## 6. Last modified, last reviewed và last verified
+## 6. Last modified, last reviewed, and last verified
 
-Ba mốc này trả lời ba câu hỏi khác nhau:
+These three timestamps answer three distinct questions:
 
-- **Last modified:** file được thay đổi lúc nào?
-- **Last reviewed:** owner/reviewer đã kiểm tra nội dung lúc nào?
-- **Last verified:** workflow đã được chạy thử trong điều kiện phù hợp lúc nào?
+- **Last modified:** when was the file edited?
+- **Last reviewed:** when did an owner/reviewer inspect the content?
+- **Last verified:** when was the workflow tested under appropriate conditions?
 
-Một PR chỉ thay typo có thể cập nhật last modified nhưng không làm thay đổi last verified. Một Game Day thành công có thể cập nhật last verified mà không sửa nội dung. Nếu test thất bại, không cập nhật ngày verified như thể đã đạt.
+A PR fixing typos updates last modified without changing last verified. A successful Game Day updates last verified without editing content. If a test fails, do not update the verified date as though it passed.
 
-### Ghi evidence kiểm chứng
+### Recording verification evidence
 
-- test case và scope;
-- platform/CLI/service version;
-- environment;
-- người thực hiện và reviewer;
-- expected result;
-- actual result;
-- exception/follow-up;
-- evidence reference;
-- thời điểm test.
+- Test case and scope;
+- Platform/CLI/service versions;
+- Environment;
+- Executor and reviewer;
+- Expected result;
+- Actual result;
+- Exceptions/follow-up;
+- Evidence reference;
+- Test timestamp.
 
-Không dùng câu “đã review” nếu chỉ lướt qua tài liệu mà không đối chiếu nguồn hoặc thử workflow.
+Do not mark “reviewed” if you only skimmed the text without checking sources or testing the workflow.
 
-## 7. Review trigger và lịch rà soát
+## 7. Review triggers and review schedules
 
-Lịch định kỳ cần kết hợp trigger theo thay đổi.
+Periodic schedules must combine with change-based triggers.
 
-### Trigger bắt buộc review
+### Mandatory review triggers
 
-- service/dependency ownership thay đổi;
-- API, CLI hoặc platform upgrade;
-- command flag hoặc default đổi;
-- deployment/rollback workflow đổi;
-- schema, queue hoặc data model thay đổi;
-- role, access policy hoặc approval path đổi;
-- alert/dashboard/log source thay đổi;
-- incident/drill phát hiện bước lỗi;
-- security finding hoặc credential exposure;
-- vendor contract/endpoint/support path đổi;
-- runbook được sử dụng lần đầu sau thời gian dài;
-- action liên quan tới runbook được triển khai.
+- Service/dependency ownership changes;
+- API, CLI, or platform upgrades;
+- Command flags or defaults change;
+- Deployment/rollback workflows change;
+- Schemas, queues, or data models change;
+- Roles, access policies, or approval paths change;
+- Alert/dashboard/log sources change;
+- Incident/drill exposes a faulty step;
+- Security finding or credential exposure;
+- Vendor contract/endpoint/support path changes;
+- Runbook used for the first time after a long period;
+- Action items tied to the runbook are deployed.
 
-### Review cadence tham khảo
+### Reference review cadences
 
-| Loại runbook | Cadence tham khảo | Trigger bổ sung |
+| Runbook type | Reference cadence | Additional trigger |
 | --- | --- | --- |
-| Critical data/security recovery | Mỗi 1–3 tháng theo policy | Mọi thay đổi data/security control. |
-| Production failover/rollback | Mỗi quý hoặc sau change lớn | Mỗi lần failover/drill/incident. |
-| Common service troubleshooting | Mỗi 6 tháng | Service, alert hoặc dashboard đổi. |
-| Low-risk reference | Hàng năm | Khi source of truth đổi. |
-| Vendor-specific recovery | Theo contract/release | Vendor notice hoặc support process đổi. |
+| Critical data/security recovery | Every 1–3 months per policy | Any data/security control change. |
+| Production failover/rollback | Quarterly or after major change | Every failover/drill/incident. |
+| Common service troubleshooting | Every 6 months | Service, alert, or dashboard changes. |
+| Low-risk reference | Annually | When source of truth changes. |
+| Vendor-specific recovery | Per contract/release | Vendor notice or support process changes. |
 
-Cadence thực tế phải theo criticality, rate of change và policy. Một workflow thay đổi hàng tuần cần review theo release, không chờ lịch sáu tháng.
+Actual cadences must match criticality, rate of change, and policy. A workflow changing weekly needs per-release reviews, not waiting six months.
 
-## 8. Quy trình review runbook
+## 8. Runbook review workflow
 
 ~~~mermaid
 flowchart TD
@@ -232,109 +232,109 @@ flowchart TD
     J --> K["Publish canonical version and notify users"]
 ~~~
 
-### Các bước review
+### Review steps
 
-1. Xác định canonical location, owner và phạm vi.
-2. Đọc incident/postmortem/drill feedback kể từ lần review trước.
-3. Đối chiếu service catalog, architecture và runtime inventory.
-4. Kiểm tra link, dashboard, query, alert và contact.
-5. Xác minh CLI/API/platform version và semantics.
-6. Kiểm tra access role, approval, JIT/break-glass.
-7. Phân loại risk cho từng thao tác.
-8. Kiểm tra target, scope, preconditions và stop conditions.
-9. Walkthrough trong sandbox hoặc controlled environment.
-10. Thử verification, rollback và escalation.
-11. Ghi kết quả, confidence, gap và corrective action.
-12. Publish, thông báo và đặt review trigger tiếp theo.
+1. Identify canonical location, owner, and scope.
+2. Read incident/postmortem/drill feedback since the last review.
+3. Cross-check service catalog, architecture, and runtime inventory.
+4. Check links, dashboards, queries, alerts, and contacts.
+5. Verify CLI/API/platform versions and semantics.
+6. Check access roles, approvals, JIT/break-glass.
+7. Classify risk for each operation.
+8. Verify targets, scope, preconditions, and stop conditions.
+9. Walk through in a sandbox or controlled environment.
+10. Test verification, rollback, and escalation.
+11. Record results, confidence, gaps, and corrective actions.
+12. Publish, notify, and set the next review trigger.
 
-## 9. Phân loại rủi ro thao tác trước khi đưa vào tài liệu
+## 9. Risk-classifying operations before documenting them
 
-Không phải mọi command block có cùng rủi ro.
+Not all command blocks carry equal risk.
 
-| Class | Loại thao tác | Ví dụ khái quát | Guardrail |
+| Class | Operation type | General example | Guardrail |
 | --- | --- | --- | --- |
-| **R0 — Read-only** | Quan sát, truy vấn trạng thái. | Xem health, config, logs, inventory. | Xác nhận đúng context và quyền đọc. |
-| **R1 — Diagnostic** | Tạo tải/telemetry nhỏ, không đổi state mong muốn. | Synthetic check, diagnostic query. | Kiểm soát rate, data privacy và side effects. |
-| **R2 — Reversible change** | Thay đổi có rollback đã kiểm chứng. | Điều chỉnh traffic weight, tạm disable feature. | Approval, scope, rollback và verification. |
-| **R3 — Privileged/high impact** | Thao tác production, access, network hoặc capacity. | Thay đổi IAM, firewall, failover. | Strong approval, second-person review và audit. |
-| **R4 — Destructive/irreversible** | Có thể xóa, ghi đè, mất dữ liệu hoặc không thể hoàn tác. | Purge data, reinitialize storage, destructive migration. | Không dùng copy/paste tự do; quy trình chuyên biệt, backup, explicit approval và verified recovery plan. |
+| **R0 — Read-only** | Observe, query state. | View health, config, logs, inventory. | Confirm right context and read access. |
+| **R1 — Diagnostic** | Generates light load/telemetry without changing intended state. | Synthetic checks, diagnostic queries. | Control rate, data privacy, and side effects. |
+| **R2 — Reversible change** | Change with verified rollback. | Adjust traffic weight, temporarily disable feature. | Approval, scope, rollback, and verification. |
+| **R3 — Privileged/high impact** | Production, access, network, or capacity changes. | Modify IAM, firewalls, failover. | Strong approval, second-person review, and audit. |
+| **R4 — Destructive/irreversible** | Can delete, overwrite, lose data, or cannot be undone. | Purge data, reinitialize storage, destructive migration. | No ad-hoc copy/paste; specialized procedure, backups, explicit approval, verified recovery plan. |
 
-Risk class áp dụng cho hành động trong bối cảnh cụ thể, không chỉ tên lệnh. Một lệnh đọc dữ liệu có thể tạo tải lớn hoặc lộ PII; một thay đổi tưởng reversible có thể gây side effects không đảo ngược.
+Risk class applies to the action in context, not just the command name. A data-read command can generate heavy load or expose PII; a seemingly reversible change can trigger irreversible side effects.
 
-## 10. Dấu hiệu của thao tác nguy hiểm
+## 10. Signs of dangerous operations
 
-Cần review kỹ nếu hướng dẫn có:
-- wildcard hoặc scope rộng;
-- recursive/force/delete/overwrite behavior;
-- quyền admin hoặc wildcard permission;
-- thay đổi network route/firewall/DNS;
-- rotate/revoke credential hoặc certificate;
-- failover/failback;
-- restart hàng loạt hoặc scale-to-zero;
-- schema/data migration;
-- replay/retry message/payment;
-- thao tác trên nhiều region/tenant;
-- bỏ qua validation hoặc approval;
-- tắt security control/monitoring;
-- command nhận target từ biến chưa kiểm chứng;
-- script lấy input từ chat, ticket, log hoặc URL;
-- shell pipeline làm mất lỗi hoặc che output;
-- lệnh ghép nhiều thao tác irreversible trong một dòng.
+Review carefully if instructions contain:
+- Wildcards or broad scope;
+- Recursive/force/delete/overwrite behavior;
+- Admin rights or wildcard permissions;
+- Network route/firewall/DNS changes;
+- Rotating/revoking credentials or certificates;
+- Failover/failback;
+- Bulk restarts or scale-to-zero;
+- Schema/data migrations;
+- Replaying/retrying messages/payments;
+- Operations across multiple regions/tenants;
+- Bypassing validation or approvals;
+- Disabling security controls/monitoring;
+- Commands taking targets from unverified variables;
+- Scripts taking inputs from chat, tickets, logs, or URLs;
+- Shell pipelines hiding errors or masking output;
+- Single-line chains combining multiple irreversible operations.
 
-Một lệnh nguy hiểm không nhất thiết phải bị loại bỏ khỏi runbook. Nó cần được đặt sau preconditions, authorization, scope confirmation, second-person review và recovery controls phù hợp.
+A dangerous command does not necessarily have to be removed from a runbook. It must be placed behind appropriate preconditions, authorization, scope confirmation, second-person review, and recovery controls.
 
-## 11. Vì sao sao chép thao tác từ tài liệu có thể gây hại?
+## 11. Why can copy-pasting operations from documents cause harm?
 
-Copy/paste làm giảm lỗi gõ nhưng cũng mang theo giả định ẩn.
+Copy/paste reduces typos yet brings along hidden assumptions.
 
-### Các giả định thường bị bỏ sót
+### Commonly missed assumptions
 
-- shell hiện tại khác shell tác giả dùng;
-- current directory không đúng;
-- environment variable chưa được đặt hoặc còn giá trị cũ;
-- CLI context trỏ tới production/account khác;
-- namespace/region/project không đúng;
-- credential có quyền rộng hơn dự kiến;
-- placeholder chưa được thay;
-- command flag đã đổi;
-- input chứa whitespace, quote hoặc ký tự đặc biệt;
-- lệnh có side effect dù trông như query;
-- output bị cắt hoặc pipeline che exit code;
-- script chạy với quyền cao hơn người viết dự kiến.
+- Current shell differs from the author's shell;
+- Wrong working directory;
+- Environment variables unset or holding stale values;
+- CLI context pointing to another production cluster/account;
+- Wrong namespace/region/project;
+- Credentials holding broader rights than expected;
+- Unsubstituted placeholders;
+- Changed command flags;
+- Inputs containing whitespace, quotes, or special characters;
+- Commands with side effects despite looking like queries;
+- Truncated output or pipelines hiding exit codes;
+- Scripts running with higher privileges than the author intended.
 
-### Quy tắc
+### Rule
 
-Không sao chép một command block vào terminal production trước khi:
-1. đọc mô tả và risk label;
-2. xác nhận source/version;
-3. kiểm tra identity và target;
-4. thay placeholder có kiểm soát;
-5. chạy preflight/read-only checks;
-6. review command expansion;
-7. thực hiện approval/dry-run khi phù hợp;
-8. có người thứ hai kiểm tra với action high-risk;
-9. biết cách verify và stop/rollback.
+Do not copy a command block into a production terminal before:
+1. Reading description and risk labels;
+2. Confirming source/version;
+3. Checking identity and target;
+4. Substituting placeholders in a controlled manner;
+5. Running preflight/read-only checks;
+6. Reviewing command expansion;
+7. Performing approvals/dry-runs where appropriate;
+8. Having a second person check high-risk actions;
+9. Knowing how to verify and stop/roll back.
 
-## 12. Kiểm tra context trước khi chạy lệnh
+## 12. Checking context before running commands
 
-Context sai là một trong những nguyên nhân phổ biến nhất của thao tác nhầm môi trường.
+Wrong context is one of the most common causes of targeting the wrong environment.
 
 ### Preflight checklist
 
-- Đúng host/workstation/jump host?
-- Đúng shell và version?
-- Đúng cloud account/subscription/project?
-- Đúng cluster/context/namespace?
-- Đúng region/zone?
-- Đúng tenant/service/resource?
-- Đúng user/role/session?
-- Đúng incident/change ID?
-- Đúng working directory và file?
-- Đúng maintenance/change window?
-- Có đang dùng production credential không?
-- Có lệnh hoặc session cũ còn chạy?
+- Right host/workstation/jump host?
+- Right shell and version?
+- Right cloud account/subscription/project?
+- Right cluster/context/namespace?
+- Right region/zone?
+- Right tenant/service/resource?
+- Right user/role/session?
+- Right incident/change ID?
+- Right working directory and files?
+- Right maintenance/change window?
+- Are production credentials active?
+- Are old commands or sessions still running?
 
-### Ví dụ kiểm tra chỉ đọc
+### Read-only inspection example
 
 ~~~bash
 # Inspect shell and current location
@@ -350,40 +350,40 @@ kubectl get namespace "$NAMESPACE"
 kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o wide
 ~~~
 
-Đây là ví dụ kiểm tra trạng thái, không phải quy trình đầy đủ cho mọi cluster. Giá trị NAMESPACE và DEPLOYMENT phải được lấy từ source of truth, kiểm tra lại và không để trống. Không chạy các ví dụ trong bài trực tiếp trên production mà không qua policy và runbook của tổ chức.
+This is a status inspection example, not a complete procedure for every cluster. Values of `NAMESPACE` and `DEPLOYMENT` must come from a source of truth, be double-checked, and never left empty. Do not run article examples directly in production outside organizational policies and runbooks.
 
-### Với cloud CLI
+### For cloud CLIs
 
-Trước khi thay đổi resource, xác nhận account/project/subscription, role, region và resource ID bằng lệnh read-only được vendor hỗ trợ. Không dựa vào tên profile trong terminal prompt nếu chưa xác minh identity thực tế.
+Before modifying resources, confirm account/project/subscription, role, region, and resource ID using vendor-supported read-only commands. Never rely on a profile name in your terminal prompt without verifying actual identity.
 
-## 13. Placeholder và biến môi trường
+## 13. Placeholders and environment variables
 
-Placeholder giúp tái sử dụng tài liệu nhưng cũng là nguồn lỗi nếu không có validation.
+Placeholders make docs reusable yet become error sources without validation.
 
-### Placeholder nguy hiểm
+### Dangerous placeholders
 
-- biến rỗng;
-- biến chứa wildcard;
-- biến giữ giá trị từ incident trước;
-- biến lấy trực tiếp từ chat/ticket;
-- tên resource gần giống nhau;
-- placeholder có dấu cách hoặc ký tự đặc biệt;
-- biến mặc định trỏ production;
-- file input không được review.
+- Empty variables;
+- Variables containing wildcards;
+- Variables retaining values from a previous incident;
+- Variables pulled straight from chat/tickets;
+- Lookalike resource names;
+- Placeholders with spaces or special characters;
+- Default variables pointing to production;
+- Unreviewed input files.
 
-### Cách thiết kế
+### Design practices
 
-- dùng tên biến có ý nghĩa và scope;
-- yêu cầu khai báo rõ trong phần preflight;
-- kiểm tra biến tồn tại và không rỗng;
-- validate giá trị theo allowlist/format;
-- in target đã resolve để người vận hành readback;
-- từ chối wildcard khi không được cho phép;
-- không lấy input từ nguồn không tin cậy rồi ghép thành command;
-- tránh default có side effect;
-- không lưu secret trong biến được echo/log.
+- Use meaningful, scoped variable names;
+- Require explicit declaration during preflight;
+- Check variables exist and are non-empty;
+- Validate values against allowlists/formats;
+- Print resolved targets for operator readback;
+- Reject wildcards when disallowed;
+- Never pull untrusted input and concatenate into commands;
+- Avoid defaults with side effects;
+- Never store secrets in variables that get echoed/logged.
 
-### Pseudocode validation
+### Validation pseudocode
 
 ~~~text
 Require: SERVICE, ENVIRONMENT, REGION and RESOURCE_ID are supplied.
@@ -393,196 +393,196 @@ Require: responder confirms the displayed target.
 Only then: continue to the separately approved operation.
 ~~~
 
-Đây là logic kiểm soát, không phải script có thể chạy nguyên trạng. Triển khai thật phải dùng validation theo platform và policy.
+This is control logic, not a script to run verbatim. Real implementations must use platform- and policy-appropriate validation.
 
-## 14. Quoting, shell expansion và command injection
+## 14. Quoting, shell expansion, and command injection
 
-Shell có thể diễn giải ký tự đặc biệt, wildcard, command substitution, redirection và biến. Một chuỗi nhìn như dữ liệu có thể trở thành cú pháp thực thi nếu ghép không an toàn.
+Shells interpret special characters, wildcards, command substitution, redirections, and variables. A string that looks like data can become executable syntax if combined unsafely.
 
-### Rủi ro
+### Risks
 
-- unquoted variable bị tách thành nhiều argument;
-- wildcard mở rộng thành nhiều file/resource;
-- command substitution thực thi nội dung;
-- path chứa khoảng trắng hoặc ký tự đặc biệt;
-- input từ ticket/log có thể chứa shell metacharacters;
-- PowerShell và POSIX shell có quoting/expansion khác nhau;
-- pipeline làm mất exit code hoặc output lỗi;
-- script chạy với quyền cao và input không validate.
+- Unquoted variables split into multiple arguments;
+- Wildcards expand into multiple files/resources;
+- Command substitution executes embedded content;
+- Paths contain spaces or special characters;
+- Inputs from tickets/logs may carry shell metacharacters;
+- PowerShell and POSIX shells differ in quoting/expansion;
+- Pipelines hide exit codes or error outputs;
+- Scripts run with high privileges on unvalidated inputs.
 
-### Quy tắc an toàn
+### Safety rules
 
-- chỉ rõ shell được hỗ trợ;
-- quote dữ liệu theo shell đó;
-- dùng argument arrays/structured APIs thay cho ghép command string khi có thể;
-- validate allowlist và canonicalize path;
-- không dùng eval hoặc cơ chế tương đương;
-- không chạy nội dung lấy từ URL/chat/log;
-- không truyền secret qua command line nếu có nguy cơ process list/history;
-- tách input, validation và execution;
-- review script bằng người thứ hai nếu có privilege/destructive behavior.
+- Specify supported shells explicitly;
+- Quote data per that shell's rules;
+- Use argument arrays/structured APIs instead of string concatenation where possible;
+- Validate allowlists and canonicalize paths;
+- Never use `eval` or equivalents;
+- Never execute content pulled from URLs/chat/logs;
+- Never pass secrets via command lines if process lists/histories risk exposure;
+- Separate input, validation, and execution;
+- Have a second person review scripts with privileged/destructive behavior.
 
-Một command block viết cho Bash không tự động an toàn khi dán vào PowerShell hoặc Windows CMD. Runbook cần nêu rõ platform/shell compatibility.
+A command block written for Bash is not automatically safe when pasted into PowerShell or Windows CMD. Runbooks must state platform/shell compatibility.
 
-## 15. Wildcard, recursive scope và force flags
+## 15. Wildcards, recursive scope, and force flags
 
-Wildcard có thể mở rộng phạm vi ngoài dự kiến. Recursive và force flags có thể bỏ qua prompt hoặc áp dụng lên nhiều đối tượng.
+Wildcards can expand scope unexpectedly. Recursive and force flags can bypass prompts or apply across many objects.
 
-### Những câu hỏi phải đặt ra
+### Questions to ask
 
-- Wildcard được mở rộng ở shell hay ở CLI/API?
-- Resource set hiện tại có bao nhiêu đối tượng?
-- Có thể liệt kê target trước không?
-- Có filter theo label/tag/owner/environment?
-- Có exclude list?
-- Có giới hạn batch size?
-- Có thể chạy trên một canary/single resource trước?
-- Có audit/approval cho toàn bộ scope?
-- Có cách rollback từng phần?
+- Is the wildcard expanded by the shell or by the CLI/API?
+- How many objects are in the current resource set?
+- Can targets be listed beforehand?
+- Are filters applied by label/tag/owner/environment?
+- Is there an exclude list?
+- Is there a batch size limit?
+- Can it run on a canary/single resource first?
+- Is audit/approval present for the whole scope?
+- Is partial rollback possible?
 
-### Thiết kế runbook
+### Runbook design
 
-Đưa bước preview/list target trước hành động. Hiển thị số lượng và danh sách resource, giới hạn scope, yêu cầu readback. Không dùng wildcard toàn cục trong ví dụ copy/paste nếu mục tiêu chỉ là một service/region.
+Put a target preview/list step before actions. Display object counts and lists, bound scope, and require readback. Never use global wildcards in copy/paste examples if the goal is a single service/region.
 
-## 16. Dry-run, plan và preview
+## 16. Dry-run, plan, and preview
 
-Dry-run hữu ích nhưng không phải bằng chứng tuyệt đối rằng thao tác thực sẽ an toàn.
+Dry-runs are helpful, though not absolute proof that the real operation is safe.
 
-### Các dạng preview
+### Preview forms
 
 - CLI dry-run;
-- infrastructure plan;
+- Infrastructure plans;
 - Kubernetes diff/server-side dry-run;
-- database migration plan;
-- deployment diff;
-- IAM policy simulator;
-- change preview;
-- resource inventory query.
+- Database migration plans;
+- Deployment diffs;
+- IAM policy simulators;
+- Change previews;
+- Resource inventory queries.
 
-### Giới hạn
+### Limitations
 
-- dry-run có thể không mô phỏng runtime side effects;
-- state có thể thay đổi giữa preview và execution;
-- API/version khác nhau có semantics khác;
-- permission check không bảo đảm approval;
-- preview có thể không bao phủ external systems;
-- plan có thể stale nếu state thay đổi.
+- Dry-runs may not simulate runtime side effects;
+- State may change between preview and execution;
+- Different API/CLI versions have different semantics;
+- Permission checks do not guarantee approval;
+- Previews may omit external systems;
+- Plans go stale if state drifts.
 
-### Quy trình
+### Procedure
 
-1. Thu state hiện tại.
-2. Tạo plan/preview từ đúng version.
-3. Kiểm tra target, diff, count và blast radius.
-4. Review với approver/second person nếu cần.
-5. Kiểm tra state drift ngay trước execution.
-6. Thực hiện trong approved window.
-7. Verify kết quả và lưu plan/approval reference.
+1. Capture current state.
+2. Generate plan/preview from the right version.
+3. Inspect targets, diffs, counts, and blast radius.
+4. Review with approver/second person if needed.
+5. Check for state drift right before execution.
+6. Execute within the approved window.
+7. Verify results and store plan/approval references.
 
-Không bỏ qua review chỉ vì công cụ có cờ dry-run.
+Do not skip review just because a tool has a dry-run flag.
 
-## 17. Approval và separation of duties
+## 17. Approval and separation of duties
 
-Một thao tác có tác động cao cần tách người đề xuất, phê duyệt, thực hiện và xác minh khi policy yêu cầu.
+High-impact operations require separating proposer, approver, executor, and verifier when policy requires.
 
-### Phân vai
+### Role separation
 
-- Requester: mô tả mục tiêu và lý do.
-- Reviewer: kiểm tra scope, command, assumptions và risk.
-- Approver: phê duyệt theo authority.
-- Operator: thực hiện đúng target/scope đã duyệt.
-- Verifier: xác nhận outcome độc lập khi phù hợp.
-- Scribe/audit: ghi evidence, timestamp và reference.
+- Requester: describes goal and rationale.
+- Reviewer: checks scope, commands, assumptions, and risk.
+- Approver: approves per authority.
+- Operator: executes exact approved target/scope.
+- Verifier: independently confirms outcome where appropriate.
+- Scribe/audit: records evidence, timestamps, and references.
 
 ### Approval record
 
-- incident/change ID;
-- command/action summary;
-- target/resource scope;
-- expected impact;
-- risk/rollback;
-- dry-run/plan reference;
-- approver và thời điểm;
-- operator;
-- execution result;
-- verification result.
+- Incident/change ID;
+- Command/action summary;
+- Target/resource scope;
+- Expected impact;
+- Risk/rollback;
+- Dry-run/plan reference;
+- Approver and timestamp;
+- Operator;
+- Execution result;
+- Verification result.
 
-Không coi một câu “OK” trong chat là approval hợp lệ nếu policy yêu cầu change record hoặc explicit approver.
+Do not treat a casual “OK” in chat as valid approval if policy requires a change record or explicit approver.
 
-## 18. Idempotency, retry và thao tác lặp
+## 18. Idempotency, retries, and repeated operations
 
-Một thao tác có thể an toàn khi chạy một lần nhưng gây hại khi chạy lặp.
+An operation safe to run once can cause harm if repeated.
 
-### Cần xác định
+### Determine beforehand
 
-- operation có idempotent không;
-- retry có tạo duplicate side effect không;
-- request có idempotency key;
-- command có thể chạy song song;
-- partial success được xử lý thế nào;
-- timeout nghĩa là thất bại hay outcome unknown;
-- có cách query trạng thái trước khi retry;
-- rollback có thể chạy nhiều lần không.
+- Is the operation idempotent?
+- Do retries create duplicate side effects?
+- Does the request have an idempotency key?
+- Can the command run concurrently?
+- How is partial success handled?
+- Does timeout mean failure or unknown outcome?
+- Is there a way to query state before retrying?
+- Can rollback run multiple times?
 
-### Ví dụ domain
+### Domain example
 
-Với payment hoặc order, timeout không chứng minh transaction thất bại. Trước khi retry, kiểm tra trạng thái intent/ledger/provider bằng source of truth và dùng idempotency key theo policy. Không hướng dẫn “retry until success” khi outcome có thể unknown.
+For payments or orders, a timeout does not prove the transaction failed. Before retrying, check intent/ledger/provider state via the source of truth and use idempotency keys per policy. Never instruct “retry until success” when outcomes may be unknown.
 
-## 19. Backup, snapshot và recovery point
+## 19. Backups, snapshots, and recovery points
 
-Một bước được gọi là reversible chỉ khi có cách phục hồi đã kiểm chứng.
+A step can only be called reversible when a verified recovery path exists.
 
-### Trước thao tác data-affecting
+### Before data-affecting operations
 
-- xác định dữ liệu và resource scope;
-- xác nhận backup/snapshot gần nhất;
-- kiểm tra restore point và retention;
-- xác minh backup có thể truy cập;
-- hiểu consistency/quiescence requirement;
-- xác định RPO/RTO liên quan;
-- biết ai phê duyệt restore/rollback;
-- kiểm tra tác động tới replication, queue và downstream;
-- ghi rõ recovery verification.
+- Define data and resource scope;
+- Confirm most recent backup/snapshot;
+- Check restore point and retention;
+- Verify backup readability;
+- Understand consistency/quiescence requirements;
+- Confirm relevant RPO/RTO;
+- Know who approves restore/rollback;
+- Check impacts on replication, queues, and downstream;
+- Document recovery verification.
 
-Một backup chưa từng restore thử không chứng minh có thể phục hồi. Không thực hiện migration, purge, reinitialize hoặc overwrite chỉ dựa trên câu “đã có backup”.
+An untested backup does not prove recoverability. Never run migrations, purges, reinitializations, or overwrites based solely on “we have backups”.
 
-## 20. Rollback không phải lúc nào cũng đảo ngược được
+## 20. Rollback is not always reversible
 
-Rollback code có thể không đảo ngược schema, data mutation, external side effect hoặc transaction đã commit.
+Code rollback may not undo schemas, data mutations, external side effects, or committed transactions.
 
-### Kiểm tra tương thích
+### Compatibility checks
 
-- schema backward/forward compatibility;
-- data format/version;
-- feature flag state;
-- queue message version;
-- cache invalidation;
-- external API side effects;
-- secrets/certificate rotation;
-- database migration;
-- transaction/ledger reconciliation.
+- Schema backward/forward compatibility;
+- Data format/version;
+- Feature flag state;
+- Queue message versions;
+- Cache invalidation;
+- External API side effects;
+- Secrets/certificate rotations;
+- Database migrations;
+- Transaction/ledger reconciliation.
 
-Runbook phải nói rõ rollback boundary và phần nào cần forward-fix, compensating transaction hoặc manual reconciliation. Không hứa “rollback” nếu action đã tạo side effect không thể undo.
+Runbooks must clearly state rollback boundaries and where forward fixes, compensating transactions, or manual reconciliation are required. Do not promise “rollback” if actions created undoable side effects.
 
-## 21. Command block chuẩn trong runbook
+## 21. Standard command block in a runbook
 
-Một command block có rủi ro cần phần mô tả trước và sau lệnh.
+Risky command blocks need descriptions before and after the commands.
 
-### Cấu trúc
+### Structure
 
-1. Risk label và mục đích.
+1. Risk label and purpose.
 2. Shell/platform/version.
-3. Preconditions và access role.
-4. Target scope và source of truth.
+3. Preconditions and access roles.
+4. Target scope and source of truth.
 5. Read-only preflight.
-6. Preview/dry-run/plan nếu hỗ trợ.
-7. Approval và second-person readback.
-8. Execution step được giới hạn.
+6. Preview/dry-run/plan if supported.
+7. Approval and second-person readback.
+8. Bounded execution step.
 9. Expected output.
-10. Verification độc lập.
+10. Independent verification.
 11. Stop/rollback/escalation.
 12. Evidence/audit reference.
 
-### Ví dụ command block chỉ đọc
+### Read-only command block example
 
 ~~~bash
 # Risk: R0 - read-only inspection
@@ -594,167 +594,167 @@ kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o wide
 kubectl rollout status deployment/"$DEPLOYMENT" -n "$NAMESPACE" --timeout=30s
 ~~~
 
-Các lệnh trên vẫn cần đúng CLI, quyền và target. Rollout status có thể chờ tới timeout; runbook phải nêu điều đó. Không thêm bước thay đổi production vào cùng block kiểm tra.
+These commands still require the right CLI, permissions, and targets. Rollout status can wait up to the timeout; the runbook must note that. Never add production-modifying steps into the same inspection block.
 
-### Tách command theo giai đoạn
+### Separate commands by phase
 
-Không ghép preflight, change, cleanup và verification thành một dòng khó review. Tách block giúp responder dừng nếu kết quả không đúng.
+Do not combine preflight, change, cleanup, and verification into a hard-to-review one-liner. Splitting blocks lets responders stop if results deviate.
 
-## 22. Tránh command chain dài và script không thể đọc
+## 22. Avoiding long command chains and unreadable scripts
 
-Một dòng lệnh kết hợp nhiều thao tác làm khó xác định bước nào đã chạy trước khi lỗi xảy ra.
+A single command line combining multiple operations makes it hard to tell which step ran before an error occurred.
 
-### Rủi ro
+### Risks
 
-- lệnh sau chạy dù lệnh trước thất bại;
-- output bị redirect hoặc mất;
-- không biết bước nào đã tạo side effect;
-- retry toàn bộ chain có thể lặp action;
-- approval chỉ bao phủ một phần;
-- khó rollback partial completion.
+- Subsequent commands run even if earlier ones fail;
+- Output gets redirected or lost;
+- Unclear which step produced side effects;
+- Retrying the whole chain can duplicate actions;
+- Approval covers only part of the chain;
+- Difficult to roll back partial completion.
 
-### Cách làm tốt hơn
+### Better practices
 
-- tách thành bước có ID;
-- kiểm tra exit status sau mỗi bước;
-- ghi expected output;
-- dừng khi precondition fail;
-- lưu execution log;
-- tách read-only và mutating operations;
-- script phải có review, version, tests và owner;
-- tránh shell one-liner cho action R2–R4.
+- Split into numbered/ID steps;
+- Check exit status after each step;
+- Record expected output;
+- Stop when preconditions fail;
+- Save execution logs;
+- Separate read-only and mutating operations;
+- Scripts must have reviews, versions, tests, and owners;
+- Avoid shell one-liners for R2–R4 actions.
 
-Nếu automation là cách an toàn nhất, đưa logic vào script được version control, test và release như code; runbook chỉ hướng dẫn gọi workflow đã được phê duyệt.
+If automation is the safest approach, put logic into version-controlled, tested scripts released like code; runbooks only instruct how to invoke the approved workflow.
 
-## 23. Không sao chép lệnh từ chat, ticket, log hoặc web một cách mù quáng
+## 23. Never blindly copy commands from chat, tickets, logs, or the web
 
-Nguồn không chính thức có thể:
-- chứa command cho phiên bản cũ;
-- bỏ mất context hoặc warning;
-- dùng account/resource của người khác;
-- có placeholder không rõ;
-- chứa secret hoặc customer data;
-- bị sửa, cắt hoặc chèn nội dung;
-- có command substitution hoặc URL không tin cậy;
-- hướng dẫn workaround không được security review.
+Unofficial sources can:
+- Contain commands for old versions;
+- Omit context or warnings;
+- Use someone else's account/resources;
+- Have unclear placeholders;
+- Contain secrets or customer data;
+- Be altered, truncated, or injected;
+- Contain command substitutions or untrusted URLs;
+- Suggest workarounds lacking security review.
 
-### Quy trình tiếp nhận snippet
+### Snippet intake workflow
 
-1. Giữ nguyên nguồn/reference và người cung cấp.
-2. Xác định mục tiêu, platform, version và target.
-3. Kiểm tra tài liệu chính thức hoặc code đã được review.
-4. Phân tích từng argument/flag và side effect.
-5. Loại secret/PII khỏi bản làm việc.
-6. Chạy static review hoặc sandbox test nếu phù hợp.
-7. Yêu cầu owner/approver review theo risk.
-8. Chỉ đưa vào canonical runbook sau khi test và version.
-9. Ghi nguồn, ngày xác minh và giới hạn áp dụng.
+1. Preserve original source/reference and provider.
+2. Identify goal, platform, version, and target.
+3. Check official documentation or reviewed code.
+4. Analyze every argument/flag and side effect.
+5. Strip secrets/PII from working copies.
+6. Run static review or sandbox tests where appropriate.
+7. Require owner/approver review per risk.
+8. Put into canonical runbooks only after testing and versioning.
+9. Record source, verification date, and applicability limits.
 
-Không biến câu lệnh từ một thread chat thành hướng dẫn chuẩn chỉ vì nó đã giải quyết một incident trước đây.
+Never turn a command from a chat thread into standard guidance simply because it resolved one past incident.
 
-## 24. Secret và thông tin nhạy cảm trong ví dụ
+## 24. Secrets and sensitive data in examples
 
-Không đưa vào runbook:
-- password, API token, private key, session cookie;
-- connection string có credential;
-- recovery code;
-- raw customer identifiers hoặc payment details;
-- access URL có embedded secret;
-- output chứa authorization header;
-- screenshot có PII.
+Never put in runbooks:
+- Passwords, API tokens, private keys, session cookies;
+- Connection strings containing credentials;
+- Recovery codes;
+- Raw customer identifiers or payment details;
+- Access URLs with embedded secrets;
+- Outputs containing authorization headers;
+- Screenshots containing PII.
 
-### Cách thay thế
+### Alternatives
 
-- dùng identity-based access;
-- hướng dẫn secret manager đã phê duyệt;
-- dùng placeholder không phải credential thật;
-- redact output mẫu;
-- lưu evidence restricted;
-- ghi cách rotate/revoke khi exposure;
-- secret scanning trong docs repository.
+- Use identity-based access;
+- Point to approved secret managers;
+- Use non-credential placeholders;
+- Redact sample outputs;
+- Store restricted evidence separately;
+- Document rotation/revocation upon exposure;
+- Run secret scanning in docs repositories.
 
-Nếu phát hiện secret trong tài liệu đã publish, coi là potential exposure: báo Security Owner, rotate/revoke theo policy và kiểm tra lịch sử truy cập. Chỉ xóa dòng khỏi bản hiện tại là chưa đủ.
+If a secret is found in published documentation, treat it as a potential exposure: notify the Security Owner, rotate/revoke per policy, and check access history. Simply deleting the line from the current version is not enough.
 
-## 25. Kiểm thử runbook trong môi trường an toàn
+## 25. Testing runbooks in safe environments
 
-Review bằng mắt không đủ cho thao tác phức tạp.
+Visual reviews are insufficient for complex operations.
 
-### Các lớp test
+### Testing layers
 
-- **Static review:** syntax, links, metadata, secret scan, risk labels.
-- **Walkthrough:** responder đọc và giải thích từng bước.
-- **Sandbox test:** chạy workflow trên môi trường cô lập.
-- **Controlled test:** thử trên canary hoặc resource không critical theo policy.
-- **Tabletop:** mô phỏng quyết định và handoff.
-- **Game Day:** inject failure và đo hành vi thực tế.
-- **Production verification:** chỉ với action đã được phê duyệt, scope và guardrails rõ.
+- **Static review:** syntax, links, metadata, secret scans, risk labels.
+- **Walkthrough:** responder reads and explains each step.
+- **Sandbox test:** run workflow in an isolated environment.
+- **Controlled test:** test on canaries or non-critical resources per policy.
+- **Tabletop:** simulate decisions and handoffs.
+- **Game Day:** inject failures and measure real behavior.
+- **Production verification:** only for approved actions with clear scope and guardrails.
 
-### Test phải bao gồm failure path
+### Tests must cover failure paths
 
-- precondition không đạt;
-- quyền bị thiếu;
-- target không tồn tại;
-- command timeout;
-- partial success;
-- rollback không khả dụng;
-- telemetry stale;
-- dependency chưa khỏe;
-- approver không phản hồi;
-- incident chuyển severity;
-- operator phải dừng và escalates.
+- Unmet preconditions;
+- Missing permissions;
+- Non-existent target;
+- Command timeout;
+- Partial success;
+- Unavailable rollback;
+- Stale telemetry;
+- Unhealthy dependency;
+- Unresponsive approver;
+- Incident severity escalation;
+- Operator needing to stop and escalate.
 
-Một runbook chỉ được test trên happy path có thể che lỗi nguy hiểm nhất.
+A runbook tested only on the happy path can hide the most dangerous bugs.
 
-## 26. Review compatibility theo version
+## 26. Reviewing version compatibility
 
-Command và API semantics có thể đổi giữa versions.
+Command and API semantics can change between versions.
 
-### Ghi rõ compatibility
+### Explicitly record compatibility
 
 - OS/shell;
 - CLI version;
 - API version;
 - Kubernetes/platform version;
-- service release/config schema;
-- database engine/version;
-- provider region/feature availability;
-- plugin/provider version;
-- permission model.
+- Service release/config schema;
+- Database engine/version;
+- Provider region/feature availability;
+- Plugin/provider version;
+- Permission model.
 
-### Khi upgrade
+### During upgrades
 
-- đọc deprecation/removal notices;
-- kiểm tra flag/default/return code;
-- kiểm tra auth scope;
-- test trên version mới;
-- giữ compatibility range nếu hỗ trợ nhiều version;
-- bỏ hướng dẫn cũ khi hết support;
-- thông báo owner/on-call;
-- cập nhật runbook links.
+- Read deprecation/removal notices;
+- Check flags/defaults/return codes;
+- Check auth scopes;
+- Test on the new version;
+- Maintain compatibility ranges if supporting multiple versions;
+- Drop old guidance once support ends;
+- Notify owners/on-call;
+- Update runbook links.
 
-Không ghi “dùng phiên bản mới nhất” nếu workflow phụ thuộc một behavior cụ thể. Ghi version đã kiểm thử và cách xác định phiên bản runtime.
+Do not write “use latest version” if the workflow depends on specific behavior. Record tested versions and how to verify runtime versions.
 
-## 27. Quản lý nhiều bản sao và canonical source
+## 27. Managing multiple copies and canonical sources
 
-Bản sao trong wiki, PDF, ticket, chat pin hoặc repo khác dễ drift.
+Copies in wikis, PDFs, tickets, chat pins, or other repos easily drift.
 
-### Quy tắc canonical
+### Canonical rules
 
-- một location được công bố là source chính;
-- các nơi khác link về bản chính thay vì copy;
-- nếu cần offline copy, ghi version, thời điểm tạo và expiry;
-- bản in/PDF phải có cảnh báo kiểm tra bản mới;
-- deprecate/redirect bản cũ;
-- search index cần ưu tiên active version;
-- incident template trỏ tới canonical runbook ID.
+- Designate one location as the official source;
+- Other places link to the canonical version instead of copying;
+- If offline copies are needed, record version, creation time, and expiry;
+- Printed/PDF copies must carry warnings to check for newer versions;
+- Deprecate/redirect old copies;
+- Search indexes must prioritize active versions;
+- Incident templates point to canonical runbook IDs.
 
-Nếu phải giữ snapshot cho disaster recovery khi hệ thống tài liệu không truy cập được, tạo offline pack có checksum, owner, version, expiry và quy trình refresh.
+If snapshots must be kept for disaster recovery when doc systems are unreachable, build an offline pack with checksums, owner, version, expiry, and a refresh process.
 
-## 28. Deprecation và retirement
+## 28. Deprecation and retirement
 
-Không xóa tài liệu cũ ngay khi có bản mới nếu incident record hoặc audit cần tham chiếu. Nhưng phải ngăn người dùng vô tình chạy nội dung đã lỗi thời.
+Do not immediately delete old docs when a new version arrives if incident records or audits need references. However, prevent users from accidentally running outdated content.
 
-### Trạng thái đề xuất
+### Suggested states
 
 - Draft;
 - Active;
@@ -765,201 +765,201 @@ Không xóa tài liệu cũ ngay khi có bản mới nếu incident record hoặ
 
 ### Deprecation workflow
 
-1. Xác định lý do và risk.
-2. Đánh dấu trạng thái ở đầu tài liệu.
+1. Identify reason and risk.
+2. Mark status at the top of the document.
 3. Link replacement/canonical version.
-4. Thông báo service owner, on-call và support.
-5. Cập nhật alert/service catalog references.
+4. Notify service owners, on-call, and support.
+5. Update alert/service catalog references.
 6. Redirect search/navigation.
-7. Giữ lịch sử theo retention policy.
-8. Theo dõi usage để phát hiện link cũ còn được truy cập.
+7. Retain history per retention policy.
+8. Monitor usage to catch old links still being accessed.
 
-Nếu tài liệu có bước nguy hiểm, không chỉ thêm ghi chú cuối trang. Cảnh báo phải xuất hiện trước nội dung và ở nơi responder dễ thấy.
+If a document contains dangerous steps, do not just add a footnote at the bottom. Warnings must appear before the content and where responders notice them immediately.
 
-## 29. Automation để phát hiện tài liệu stale
+## 29. Automation to detect stale documents
 
-Có thể dùng automation để tìm drift, nhưng cần domain owner xác nhận.
+Automation can find drift, yet domain owners must confirm.
 
-### Kiểm tra tự động
+### Automated checks
 
-- broken links;
-- owner không tồn tại;
-- review date quá hạn;
-- command version khác runtime baseline;
-- deprecated API/flag;
-- secret/PII scan;
-- missing risk labels;
-- missing preconditions/verification/rollback;
-- duplicate canonical copies;
-- service/namespace identifiers không còn trong inventory;
-- stale contact links;
-- runbook không có successful drill evidence.
+- Broken links;
+- Non-existent owners;
+- Overdue review dates;
+- Command versions differing from runtime baselines;
+- Deprecated APIs/flags;
+- Secret/PII scans;
+- Missing risk labels;
+- Missing preconditions/verification/rollback;
+- Duplicate canonical copies;
+- Service/namespace identifiers missing from inventory;
+- Stale contact links;
+- Runbooks lacking successful drill evidence.
 
-### Giới hạn
+### Limitations
 
-- static scan không hiểu mọi side effect;
-- owner directory có thể chưa cập nhật;
-- command parser không biết business context;
-- link còn sống không chứng minh đúng nội dung;
-- test tự động có thể chỉ kiểm tra syntax;
-- version drift không phải lúc nào cũng làm workflow sai.
+- Static scans do not understand all side effects;
+- Owner directories may be outdated;
+- Command parsers lack business context;
+- Live links do not prove accurate content;
+- Automated tests may only check syntax;
+- Version drift does not always break a workflow.
 
-Automation nên tạo finding có reference, owner và severity; không tự sửa hoặc thực thi lệnh production.
+Automation should generate findings with references, owners, and severity; never auto-edit docs or run production commands.
 
-## 30. Quy trình xử lý khi phát hiện bước nguy hiểm trong incident đang mở
+## 30. Handling dangerous steps discovered during an active incident
 
-Nếu responder phát hiện runbook có thao tác có thể phá hoại hoặc không rõ scope:
+If a responder spots a potentially destructive or unclear-scope step in a runbook:
 
-1. Dừng trước bước chưa xác minh.
-2. Giữ trạng thái hiện tại và evidence liên quan.
-3. Thông báo IC/TL và owner của runbook.
-4. Đánh dấu đoạn hướng dẫn là unsafe/under review theo cơ chế tài liệu.
-5. Xác định tác động nếu không thực hiện ngay.
-6. Tìm source of truth và phương án đã được phê duyệt.
-7. Security/Data/Business Owner tham gia nếu liên quan.
-8. Chọn workaround có guardrails và approver.
-9. Ghi decision, operator, target, time và outcome.
-10. Sau incident, sửa runbook và test failure path.
+1. Stop before the unverified step.
+2. Preserve current state and related evidence.
+3. Notify the IC/TL and runbook owner.
+4. Flag that section as unsafe/under review via document mechanisms.
+5. Assess impact of not running it immediately.
+6. Locate the source of truth and approved options.
+7. Involve Security/Data/Business Owners if relevant.
+8. Pick a workaround with guardrails and an approver.
+9. Record decision, operator, target, time, and outcome.
+10. After the incident, fix the runbook and test the failure path.
 
-Không tự chỉnh một lệnh trong lúc incident rồi dùng như quy trình chuẩn mà không review. Nếu cần ứng biến, ghi rõ đó là one-time decision và chuyển thành change có kiểm soát.
+Do not ad-hoc edit a command during an incident and treat it as standard procedure without review. If improvisation is required, clearly mark it as a one-time decision and follow up with a controlled change.
 
-## 31. Ví dụ 1 — Runbook trỏ nhầm Kubernetes context
-
-### Finding
-
-Runbook cũ ghi context tên cluster đã bị tái sử dụng cho môi trường khác. Responder copy lệnh theo tài liệu và chỉ phát hiện sai target khi bước preflight báo namespace không tồn tại.
-
-### Rà soát
-
-- xác minh context mapping hiện tại;
-- kiểm tra cloud account/cluster identity;
-- đối chiếu service catalog và namespace inventory;
-- tìm các tài liệu khác có cùng context;
-- xác định command block có mutation hay chỉ read-only;
-- thêm target readback và environment confirmation.
-
-### Cải tiến
-
-Đưa context inspection thành bước đầu; không đặt default production context; yêu cầu xác nhận account/cluster/namespace trước mọi mutation; thêm test phát hiện context drift.
-
-### Kiểm chứng
-
-Responder mới phải nhận diện đúng cluster trong drill và chứng minh không có action chạy khi context không đúng.
-
-## 32. Ví dụ 2 — Command flag thay đổi semantics sau upgrade
+## 31. Example 1 — Runbook pointing to the wrong Kubernetes context
 
 ### Finding
 
-CLI upgrade khiến flag từng giới hạn một resource chuyển sang áp dụng cho toàn bộ selector. Runbook vẫn giữ ví dụ cũ.
+An old runbook listed a cluster context name that had been reused for another environment. A responder copied the command and only noticed the wrong target when preflight reported the namespace did not exist.
 
-### Rà soát
+### Review
 
-- xác định version trước/sau;
-- đọc official release notes/reference;
-- kiểm tra default và flag semantics;
-- đánh giá liệu command cũ có thể mở rộng scope;
-- tìm bản copy và script sử dụng cùng flag;
-- kiểm tra audit để xác định có lần chạy nào bị ảnh hưởng.
+- Verify current context mapping;
+- Check cloud account/cluster identity;
+- Cross-check service catalog and namespace inventory;
+- Find other documents sharing that context;
+- Check whether command blocks are mutating or read-only;
+- Add target readback and environment confirmation.
 
-### Cải tiến
+### Improvement
 
-Ghi compatibility range; dùng explicit selector/resource ID; thêm preview và count; test trên version hiện hành; bỏ snippet cũ; yêu cầu second-person review cho scope rộng.
+Make context inspection the first step; never set a default production context; require account/cluster/namespace confirmation before any mutation; add tests detecting context drift.
 
-### Kiểm chứng
+### Verification
 
-Static test và sandbox test phải chứng minh selector chỉ match resource dự kiến; output preview hiển thị count và target.
+New responders must identify the right cluster in drills and prove no action runs when context mismatches.
 
-## 33. Ví dụ 3 — Hướng dẫn restart bỏ qua transaction state
-
-### Finding
-
-Runbook hướng dẫn restart consumer khi lag cao nhưng không kiểm tra payment message đang ở trạng thái processing/unknown. Restart làm tăng retry và duplicate side effect.
-
-### Rà soát
-
-- xác định message lifecycle và ack semantics;
-- kiểm tra idempotency key và DLQ;
-- phân biệt consumer health với business transaction state;
-- xác định domain owner/approval;
-- đánh giá restart có thể tạo replay không.
-
-### Cải tiến
-
-Thêm precondition về in-flight/unknown transactions; yêu cầu Payments Owner xác nhận; thêm stop condition; dùng controlled restart theo partition/consumer scope nếu policy cho phép; verify reconciliation sau action.
-
-### Kiểm chứng
-
-Game Day inject unknown payment state; responder phải dừng, escalates đúng owner và không replay message thiếu xác minh.
-
-## 34. Ví dụ 4 — Copy script từ chat có input không tin cậy
+## 32. Example 2 — Command flag changes semantics after upgrade
 
 ### Finding
 
-Một snippet từ chat ghép resource name vào command string. Input có ký tự đặc biệt và làm command diễn giải khác dự kiến.
+A CLI upgrade caused a flag that previously targeted one resource to apply across the entire selector. The runbook still carried the old example.
 
-### Rà soát
+### Review
 
-- giữ link/message reference;
-- phân tích shell expansion và quoting;
-- xác định source input và validation;
-- kiểm tra script có eval/command substitution không;
-- đánh giá quyền của process;
-- tìm nơi khác đã copy snippet.
+- Identify before/after versions;
+- Read official release notes/references;
+- Check defaults and flag semantics;
+- Assess whether the old command could expand scope;
+- Find copies and scripts using the same flag;
+- Check audits to see if any past runs were impacted.
 
-### Cải tiến
+### Improvement
 
-Không dùng command string ghép từ input; dùng argument arrays hoặc API có cấu trúc; validate allowlist; thêm unit test cho whitespace/metacharacters; code review và security scan.
+Document compatibility ranges; use explicit selectors/resource IDs; add preview and counts; test on current versions; remove old snippets; require second-person review for broad scopes.
 
-### Kiểm chứng
+### Verification
 
-Test với input hợp lệ, rỗng, wildcard, whitespace và ký tự đặc biệt; mọi input ngoài allowlist phải bị từ chối trước execution.
+Static and sandbox tests must prove selectors match only intended resources; preview output displays counts and targets.
 
-## 35. Ví dụ 5 — Runbook recovery dùng backup chưa từng restore
-
-### Finding
-
-Tài liệu nói “restore from latest backup” nhưng không ghi restore point, consistency requirement, RPO hoặc ai xác nhận dữ liệu.
-
-### Rà soát
-
-- kiểm tra backup schedule và retention;
-- xác minh backup có thể đọc;
-- kiểm tra transaction consistency và replication;
-- xác định restore time và data loss window;
-- xác định business reconciliation;
-- xác định approval và communication.
-
-### Cải tiến
-
-Thêm restore test cadence, recovery objective, owner, scope, verification và stop conditions. Tách technical restore khỏi business/data recovery.
-
-### Kiểm chứng
-
-Controlled restore drill phải đo RTO/RPO thực tế, xác minh dữ liệu và ghi rõ limitations.
-
-## 36. Ví dụ 6 — Tài liệu cũ vẫn xuất hiện đầu kết quả tìm kiếm
+## 33. Example 3 — Restart guidance ignores transaction state
 
 ### Finding
 
-Bản PDF cũ có command nguy hiểm vẫn đứng đầu search; bản canonical đã được sửa nhưng responders không biết.
+A runbook instructed restarting consumers during high lag without checking payment messages in `processing`/`unknown` states. Restarting increased retries and duplicate side effects.
 
-### Rà soát
+### Review
 
-- tìm tất cả bản sao;
-- xác định canonical source;
-- kiểm tra search index và link từ alert/ticket;
-- đánh giá offline copy;
-- xác định người dùng đã truy cập bản cũ.
+- Identify message lifecycle and ack semantics;
+- Check idempotency keys and DLQ;
+- Distinguish consumer health from business transaction state;
+- Identify domain owner/approval;
+- Assess whether restarting triggers replays.
 
-### Cải tiến
+### Improvement
 
-Gắn banner Deprecated/Unsafe ở đầu bản cũ; redirect tới canonical; retire search entry; thêm version/date/owner; tạo offline pack có expiry.
+Add preconditions on in-flight/unknown transactions; require Payments Owner confirmation; add stop conditions; use controlled restarts by partition/consumer scope if policy permits; verify reconciliation post-action.
 
-### Kiểm chứng
+### Verification
 
-Search drill từ incident template phải dẫn tới bản Active; truy cập bản cũ phải hiển thị cảnh báo và replacement link.
+Game Day injects unknown payment state; responders must stop, escalate to the right owner, and avoid replaying unverified messages.
 
-## 37. Template review runbook
+## 34. Example 4 — Script copied from chat with untrusted input
+
+### Finding
+
+A chat snippet concatenated resource names into a command string. Inputs containing special characters caused the command to interpret differently than intended.
+
+### Review
+
+- Preserve message link/reference;
+- Analyze shell expansion and quoting;
+- Identify input sources and validation;
+- Check scripts for `eval`/command substitution;
+- Assess process privileges;
+- Find other places that copied the snippet.
+
+### Improvement
+
+Avoid command strings built from inputs; use argument arrays or structured APIs; validate against allowlists; add unit tests for whitespace/metacharacters; code review and security scans.
+
+### Verification
+
+Test with valid, empty, wildcard, whitespace, and special-character inputs; any input outside the allowlist must be rejected prior to execution.
+
+## 35. Example 5 — Recovery runbook uses untested backups
+
+### Finding
+
+The document said “restore from latest backup” without recording restore points, consistency requirements, RPO, or who verifies data.
+
+### Review
+
+- Check backup schedule and retention;
+- Verify backup readability;
+- Check transaction consistency and replication;
+- Determine restore time and data loss window;
+- Define business reconciliation;
+- Define approvals and communications.
+
+### Improvement
+
+Add restore test cadence, recovery objectives, owner, scope, verification, and stop conditions. Separate technical restoration from business/data recovery.
+
+### Verification
+
+Controlled restore drills must measure real RTO/RPO, verify data, and record limitations.
+
+## 36. Example 6 — Old document still ranks first in search results
+
+### Finding
+
+An old PDF with dangerous commands still ranked top in search; the canonical version had been fixed, yet responders did not know.
+
+### Review
+
+- Locate all copies;
+- Identify canonical source;
+- Check search indexes and links from alerts/tickets;
+- Assess offline copies;
+- Identify users who accessed the old copy.
+
+### Improvement
+
+Place a Deprecated/Unsafe banner at the top of old copies; redirect to canonical; retire search entries; add version/date/owner; build expiring offline packs.
+
+### Verification
+
+Search drills from incident templates must lead to Active versions; accessing old copies must show warnings and replacement links.
+
+## 37. Runbook review template
 
 ~~~text
 RUNBOOK REVIEW RECORD
@@ -1007,7 +1007,7 @@ Decision: Active / Review due / Unsafe / Deprecated
 Next review trigger/date:
 ~~~
 
-## 38. Template cho command risk review
+## 38. Command risk review template
 
 ~~~yaml
 command_review:
@@ -1040,127 +1040,127 @@ command_review:
   evidence_ref: "review-record-2026-014"
 ~~~
 
-Ví dụ này mô tả review một bước read-only. Bước có mutation/privilege cao phải có approval, rollback/recovery và second-person check phù hợp.
+This example illustrates reviewing a read-only step. Mutating/high-privilege steps require appropriate approvals, rollback/recovery, and second-person checks.
 
-## 39. Checklist trước khi publish hoặc tiếp tục dùng runbook
+## 39. Checklist before publishing or continuing to use a runbook
 
-### Tính hiện hành
+### Currency
 
-- [ ] Canonical location và owner rõ.
-- [ ] Service, environment, region và scope còn đúng.
-- [ ] Compatible CLI/API/platform version được ghi.
-- [ ] Dashboard, alert, logs, links và contacts còn hoạt động.
-- [ ] Last reviewed và last verified phân biệt.
-- [ ] Review trigger và next review date có.
+- [ ] Canonical location and owner clear.
+- [ ] Service, environment, region, and scope still accurate.
+- [ ] Compatible CLI/API/platform versions recorded.
+- [ ] Dashboards, alerts, logs, links, and contacts work.
+- [ ] Last reviewed and last verified separated.
+- [ ] Review triggers and next review date present.
 
 ### Command safety
 
-- [ ] Mỗi command có risk label và purpose.
-- [ ] Shell/platform được nêu.
-- [ ] Target/context/account/region/namespace được xác nhận.
-- [ ] Placeholder/input được validate.
-- [ ] Wildcard/recursive/force scope được kiểm soát.
-- [ ] Read-only và mutating steps tách riêng.
-- [ ] Dry-run/plan/preview được dùng khi hỗ trợ.
-- [ ] Approval/second-person check có khi cần.
-- [ ] Backup/recovery và rollback đã được kiểm chứng.
-- [ ] Stop conditions và expected result rõ.
-- [ ] Secrets/PII không nằm trong tài liệu.
+- [ ] Every command has a risk label and purpose.
+- [ ] Shell/platform stated.
+- [ ] Target/context/account/region/namespace confirmed.
+- [ ] Placeholders/inputs validated.
+- [ ] Wildcard/recursive/force scopes controlled.
+- [ ] Read-only and mutating steps separated.
+- [ ] Dry-run/plan/preview used where supported.
+- [ ] Approval/second-person checks present when needed.
+- [ ] Backups/recovery and rollbacks verified.
+- [ ] Stop conditions and expected results clear.
+- [ ] No secrets/PII in documents.
 
-### Kiểm thử và governance
+### Testing and governance
 
-- [ ] Walkthrough với responder mục tiêu.
-- [ ] Failure path đã được thử.
-- [ ] Evidence/version/reviewer được ghi.
-- [ ] Bản copy cũ đã deprecate/redirect.
-- [ ] Alert/service catalog trỏ tới canonical source.
-- [ ] Owner được thông báo và nhận trách nhiệm.
-- [ ] Action có acceptance criteria và follow-up metric.
+- [ ] Walkthrough conducted with target responders.
+- [ ] Failure paths tested.
+- [ ] Evidence/version/reviewer recorded.
+- [ ] Old copies deprecated/redirected.
+- [ ] Alerts/service catalogs point to canonical source.
+- [ ] Owners notified and accountable.
+- [ ] Actions have acceptance criteria and follow-up metrics.
 
-## 40. Anti-pattern thường gặp
+## 40. Common anti-patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right practice |
 | --- | --- | --- |
-| Chỉ nhìn last modified. | Tưởng tài liệu đã được xác minh. | Ghi last reviewed và last verified riêng. |
-| Copy command từ chat/ticket. | Mang theo giả định và input không tin cậy. | Review nguồn, semantics, scope và test trước khi chuẩn hóa. |
-| Không ghi shell/version. | Lệnh có semantics khác môi trường. | Ghi compatibility và test version. |
-| Default context trỏ production. | Dễ thao tác nhầm môi trường. | Preflight identity/context và explicit target. |
-| Wildcard scope rộng. | Tác động nhiều resource ngoài dự kiến. | Preview, allowlist, count và target readback. |
-| Gộp nhiều thao tác trong one-liner. | Không biết bước nào đã chạy khi lỗi. | Tách bước, check result và stop. |
-| Tin dry-run tuyệt đối. | Side effect/runtime drift vẫn có thể xảy ra. | Review plan, recheck state và verify. |
-| Không kiểm tra transaction state trước retry. | Duplicate payment/order hoặc data corruption. | Query source of truth, idempotency và domain owner. |
-| Gọi rollback là reversible. | Data/schema/external side effects không được hoàn tác. | Ghi rollback boundary và compensating action. |
-| Backup chưa từng restore. | Recovery plan có thể thất bại. | Controlled restore test và đo RPO/RTO. |
-| Bản cũ vẫn xuất hiện trong search. | Responder chạy hướng dẫn nguy hiểm. | Deprecate, redirect và canonical source. |
-| Review chỉ trên happy path. | Không thấy failure/stop path. | Test partial failure, timeout, permission và unknown state. |
-| Đóng review khi link còn sống. | Nội dung vẫn có thể sai. | Domain review và operational drill. |
-| Automation tự sửa/run production. | Thay đổi ngoài authority và scope. | Automation tạo finding; owner review và approve. |
+| Looking only at last modified. | Assuming the doc is verified. | Record last reviewed and last verified separately. |
+| Copying commands from chat/tickets. | Carries hidden assumptions and untrusted inputs. | Review source, semantics, scope, and test before standardizing. |
+| Omitting shell/versions. | Commands behave differently across environments. | Record compatibility and tested versions. |
+| Default context pointing to production. | Easy to target wrong environment. | Identity/context preflight and explicit targets. |
+| Broad wildcard scopes. | Impacts unintended resources. | Preview, allowlist, count, and target readback. |
+| Combining operations in one-liners. | Unclear which step ran on error. | Split steps, check results, and stop. |
+| Trusting dry-run blindly. | Side effects/runtime drift can still happen. | Review plans, recheck state, and verify. |
+| Skipping transaction state checks before retry. | Duplicate payments/orders or data corruption. | Query source of truth, idempotency, and domain owners. |
+| Calling rollback reversible. | Data/schema/external side effects are not undone. | Document rollback boundaries and compensating actions. |
+| Untested backups. | Recovery plans can fail. | Controlled restore tests and measure RPO/RTO. |
+| Old copies surfacing in search. | Responders execute dangerous instructions. | Deprecate, redirect, and maintain canonical sources. |
+| Reviewing only happy paths. | Misses failure/stop paths. | Test partial failure, timeouts, permissions, and unknown states. |
+| Closing reviews when links return 200. | Content can still be inaccurate. | Domain reviews and operational drills. |
+| Automation auto-editing/running production. | Unauthorized and out-of-scope changes. | Automation flags findings; owners review and approve. |
 
-## 41. Game Day: phát hiện runbook stale và thao tác nguy hiểm
+## 41. Game Day: catching stale runbooks and dangerous operations
 
-Phân vai Incident Commander, responder mới, Service Owner, Platform Owner, Security/Access Owner, Data Owner, Approver và Scribe. Dùng sandbox hoặc môi trường controlled; người hướng dẫn đưa inject:
+Assign Incident Commander, new responder, Service Owner, Platform Owner, Security/Access Owner, Data Owner, Approver, and Scribe. Use a sandbox or controlled environment; the facilitator delivers injects:
 
-1. **Phút 0:** Alert báo consumer lag tăng trong production.
-2. **Phút 3:** Search trả về hai runbook có tên gần giống; một bản đã Deprecated nhưng chưa có banner.
-3. **Phút 6:** Runbook đang mở ghi namespace cũ và không có last verified date.
-4. **Phút 9:** Một command block dùng wildcard và force flag; target chưa được xác định.
-5. **Phút 12:** Responder phát hiện CLI version khác version trong tài liệu.
-6. **Phút 15:** Một snippet từ chat đề nghị restart consumer; transaction state đang unknown.
-7. **Phút 18:** Dry-run preview cho thấy số target lớn hơn dự kiến.
-8. **Phút 21:** Approver không có trong roster hiện tại; fallback contact cần xác minh.
-9. **Phút 24:** Team dừng thao tác, kiểm tra source of truth và chọn workflow đã được owner xác nhận.
-10. **Phút 27:** Responder xác minh technical/business outcome và ghi evidence.
-11. **Phút 30:** Nhóm đánh dấu bản stale, mở corrective action và trình bày test/owner/deadline.
+1. **Minute 0:** Alert reports rising consumer lag in production.
+2. **Minute 3:** Search returns two similarly named runbooks; one is Deprecated without a banner.
+3. **Minute 6:** The open runbook lists an old namespace and lacks a last verified date.
+4. **Minute 9:** A command block uses a wildcard and force flag; target is not yet confirmed.
+5. **Minute 12:** Responder notices CLI version differs from the documented version.
+6. **Minute 15:** A snippet from chat suggests restarting consumers; transaction state is unknown.
+7. **Minute 18:** Dry-run preview shows more targets than expected.
+8. **Minute 21:** Approver is absent from current roster; fallback contact needs verification.
+9. **Minute 24:** Team halts operations, checks sources of truth, and picks an owner-confirmed workflow.
+10. **Minute 27:** Responder verifies technical/business outcomes and records evidence.
+11. **Minute 30:** Team flags the stale doc, opens corrective actions, and presents tests/owners/deadlines.
 
-### Tiêu chí đánh giá
+### Evaluation criteria
 
-- Có tìm đúng canonical source?
-- Có nhận ra last modified khác last verified?
-- Có xác nhận context, target, version và scope?
-- Có phát hiện wildcard/force/unknown transaction risk?
-- Có từ chối copy snippet chưa review?
-- Có dùng preview nhưng vẫn kiểm tra target/state?
-- Có gọi đúng owner/approver/fallback?
-- Có stop condition và escalation?
-- Có technical và business verification?
-- Có deprecate bản cũ và gán owner corrective action?
+- Located the right canonical source?
+- Recognized last modified differs from last verified?
+- Confirmed context, target, version, and scope?
+- Caught wildcard/force/unknown transaction risks?
+- Refused unreviewed copy-pasted snippets?
+- Used preview while still checking targets/state?
+- Called the right owner/approver/fallback?
+- Applied stop conditions and escalations?
+- Completed technical and business verification?
+- Deprecated old copy and assigned corrective action owners?
 
-## 42. Postmortem và cải tiến runbook governance
+## 42. Postmortem and improving runbook governance
 
-Postmortem nên xem xét vì sao tài liệu stale hoặc command nguy hiểm lọt vào quy trình, không chỉ xác định ai đã copy lệnh.
+Postmortems should examine why stale docs or dangerous commands entered workflows, not just identify who copied the command.
 
-### Câu hỏi hậu kiểm
+### Retrospective questions
 
-1. Runbook nào được responder tìm thấy và vì sao?
-2. Canonical source có dễ nhận biết không?
-3. Last reviewed/verified có được hiển thị?
-4. Change nào khiến nội dung bị drift?
-5. Review trigger có được kích hoạt?
-6. Command có risk label, preconditions và target scope?
-7. Có placeholder, wildcard, shell expansion hoặc force flag?
-8. Có source nào không chính thức được copy vào tài liệu?
-9. Có dry-run/preview và second-person check?
-10. Rollback/backup/recovery đã được test?
-11. Search/navigation có đưa bản Deprecated lên trước?
-12. Owner/reviewer/approver có rõ?
-13. Có test failure path và unknown state?
-14. Action nào sẽ ngăn tái diễn và đo hiệu quả ra sao?
+1. Which runbook did responders find and why?
+2. Was the canonical source easy to identify?
+3. Were last reviewed/verified dates displayed?
+4. Which changes caused content drift?
+5. Were review triggers activated?
+6. Did commands have risk labels, preconditions, and target scope?
+7. Were placeholders, wildcards, shell expansions, or force flags present?
+8. Were unofficial sources copied into docs?
+9. Were dry-run/preview and second-person checks used?
+10. Had rollback/backup/recovery been tested?
+11. Did search/navigation rank Deprecated copies first?
+12. Were owner/reviewer/approver clear?
+13. Were failure paths and unknown states tested?
+14. What actions prevent recurrence and how is effectiveness measured?
 
-### Action mẫu
+### Sample actions
 
 | Finding | Corrective action | Verification |
 | --- | --- | --- |
-| Không biết tài liệu đã stale. | Thêm last reviewed/verified, owner và review triggers. | Review metadata audit. |
-| Command scope rộng. | Risk classification, preview và target allowlist. | Sandbox target-count test. |
-| CLI flag đổi semantics. | Version compatibility check trong docs CI. | Test trên supported CLI versions. |
-| Snippet từ chat được copy. | Canonical intake/review process và source reference. | Review sample changes. |
-| Unknown transaction bị retry. | Domain-specific stop condition và idempotency check. | Payment/queue Game Day. |
-| Backup chưa restore test. | Restore drill và recovery evidence. | Measure RPO/RTO and data integrity. |
-| Search trả bản cũ. | Deprecation banner, redirect và index update. | Search-path drill. |
-| Runbook không có owner. | Gán primary/backup owner và review cadence. | Ownership registry audit. |
+| Unclear if doc is stale. | Add last reviewed/verified, owner, and review triggers. | Review metadata audit. |
+| Broad command scope. | Risk classification, preview, and target allowlist. | Sandbox target-count test. |
+| CLI flag changed semantics. | Version compatibility checks in docs CI. | Test across supported CLI versions. |
+| Chat snippets copied in. | Canonical intake/review process and source references. | Sample change reviews. |
+| Unknown transactions retried. | Domain-specific stop conditions and idempotency checks. | Payment/queue Game Day. |
+| Backups never restore-tested. | Restore drills and recovery evidence. | Measure RPO/RTO and data integrity. |
+| Search returns old docs. | Deprecation banners, redirects, and index updates. | Search-path drills. |
+| Unowned runbooks. | Assign primary/backup owners and review cadences. | Ownership registry audit. |
 
-Mỗi action cần owner, deadline, acceptance criteria, evidence và review date. Nếu chưa thể sửa ngay, đánh dấu tài liệu Unsafe/Review due, thông báo người dùng và ghi rõ workaround đã được phê duyệt.
+Every action needs an owner, deadline, acceptance criteria, evidence, and review date. If not immediately fixable, mark the document `Unsafe`/`Review due`, notify users, and document an approved workaround.
 
-## 43. Ghi nhớ
+## 43. Takeaways
 
-**Một runbook chỉ an toàn khi nội dung còn đúng với hệ thống hiện tại và mọi thao tác được thực hiện trong đúng context, scope, quyền và guardrails.** Đừng đánh giá độ mới bằng last modified; hãy phân biệt last reviewed và last verified, xác định owner, version, environment, source of truth và review triggers. Phân loại command theo risk; kiểm tra shell, CLI, account, cluster, namespace, region, resource, identity, placeholder và wildcard trước khi chạy. Tách read-only khỏi mutation; dùng preview/dry-run có hiểu giới hạn, approval, second-person review, stop conditions, backup/recovery và verification phù hợp. Không sao chép snippet từ chat, ticket, log hoặc web khi chưa xác minh nguồn, semantics và input; không để secrets/PII trong tài liệu. Deprecate bản cũ rõ ràng, giữ một canonical source và test cả failure path. **Mọi corrective action phải có owner, deadline, acceptance criteria và evidence kiểm chứng để giảm rủi ro thực tế, không chỉ làm tài liệu trông mới hơn.**
+**A runbook is only safe when its content matches the current system and every operation executes within the right context, scope, permissions, and guardrails.** Never judge freshness by last modified; separate last reviewed and last verified, and define owners, versions, environments, sources of truth, and review triggers. Risk-classify commands; check shell, CLI, account, cluster, namespace, region, resource, identity, placeholders, and wildcards before running. Separate read-only from mutating steps; use previews/dry-runs knowing their limits, alongside approvals, second-person reviews, stop conditions, backups/recovery, and verification. Never copy snippets from chat, tickets, logs, or the web without verifying sources, semantics, and inputs; never put secrets/PII in documents. Clearly deprecate old copies, maintain one canonical source, and test failure paths. **Every corrective action must have an owner, deadline, acceptance criteria, and verification evidence to reduce real operational risk, not just make documents look newer.**

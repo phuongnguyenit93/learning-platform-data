@@ -1,59 +1,59 @@
-# Theo dõi số Pod mong muốn, sẵn sàng và node chưa được bao phủ
+# Tracking Desired, Ready Pods, and Uncovered Nodes
 
-> **Chương:** DaemonSet  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`
+> **Chapter:** DaemonSet  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`
 >
-> Kubernetes duy trì **trạng thái mong muốn** qua các controller. Deployment thường đặt mục tiêu "cần N replica cho ứng dụng", còn **DaemonSet** đặt mục tiêu khác: "trên **mỗi node đủ điều kiện**, cần có một Pod của tác nhân này". Vì thế, theo dõi DaemonSet phải trả lời được không chỉ *bao nhiêu Pod đang chạy* mà còn *node nào phải có Pod, node nào đã có, node nào có Pod nhưng chưa Ready và node nào bị chạy sai phạm vi*. Đây là kỹ năng quan trọng khi vận hành agent thu thập logs/metrics, thành phần mạng, bảo mật hoặc quản lý node.
+> Kubernetes maintains **desired state** through controllers. While a Deployment typically targets "N replicas for an application", a **DaemonSet** sets a different target: "on **every eligible node**, there should be one Pod of this agent". Therefore, monitoring a DaemonSet must answer not only *how many Pods are running*, but also *which nodes should have a Pod, which already have one, which have a Pod that is not yet Ready, and which have a Pod running out of scope*. This is an essential skill when operating log/metrics agents, networking, security, or node-management components.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài học, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích sự khác biệt giữa **DaemonSet**, **Deployment**, **Pod**, scheduler và kubelet.
-2. Xác định **node đủ điều kiện** để chạy DaemonSet bằng selector/affinity, taints/tolerations, trạng thái node và chính sách cụm.
-3. Đọc đúng `status.desiredNumberScheduled`, `currentNumberScheduled`, `numberReady`, `numberAvailable`, `updatedNumberScheduled`, `numberUnavailable` và `numberMisscheduled`.
-4. Phân biệt **thiếu Pod trên node**, **Pod đã có nhưng chưa Ready**, **Pod cũ chưa cập nhật** và **Pod nằm trên node không còn được chọn**.
-5. Dùng `kubectl get/describe`, Pod/node labels, Events và logs để đối chiếu **từng node** thay vì chỉ nhìn tổng số.
-6. Hiểu ảnh hưởng của RollingUpdate, `maxUnavailable`, `maxSurge`, `minReadySeconds`, taints và tài nguyên lên khả năng bao phủ.
-7. Triển khai DaemonSet thực hành **không đặc quyền**, chỉ chọn node lab được gắn nhãn, rồi mô phỏng Pod NotReady có kiểm soát.
-8. Thiết lập cách diễn giải metric/cảnh báo và quy trình khắc phục sự cố không gây gián đoạn các agent hệ thống.
+1. Explain the differences among **DaemonSet**, **Deployment**, **Pod**, scheduler, and kubelet.
+2. Determine **eligible nodes** for running a DaemonSet using selectors/affinity, taints/tolerations, node conditions, and cluster policies.
+3. Correctly interpret `status.desiredNumberScheduled`, `currentNumberScheduled`, `numberReady`, `numberAvailable`, `updatedNumberScheduled`, `numberUnavailable`, and `numberMisscheduled`.
+4. Distinguish **missing a Pod on a node**, **Pod present but not Ready**, **old Pod not yet updated**, and **Pod on a node no longer selected**.
+5. Use `kubectl get/describe`, Pod/node labels, Events, and logs to cross-check **node by node** rather than looking only at totals.
+6. Understand the effects of RollingUpdate, `maxUnavailable`, `maxSurge`, `minReadySeconds`, taints, and resources on coverage.
+7. Deploy a hands-on **non-privileged** DaemonSet targeting only labeled lab nodes, then simulate a controlled Pod NotReady state.
+8. Establish how to interpret metrics/alerts and run troubleshooting workflows without disrupting system agents.
 
-## 1. DaemonSet khác Deployment ở câu hỏi "bao nhiêu Pod?"
+## 1. How Does DaemonSet Differ from Deployment on "How Many Pods?"
 
-Với Deployment, số Pod mong muốn thường do `spec.replicas` hoặc Horizontal Pod Autoscaler (HPA) chi phối. Bạn có thể yêu cầu ba replica và scheduler phân bố chúng trên node tùy điều kiện scheduling.
+With a Deployment, the desired Pod count is usually governed by `spec.replicas` or a Horizontal Pod Autoscaler (HPA). You can request three replicas and the scheduler distributes them across nodes per scheduling rules.
 
-Với DaemonSet, **không có `spec.replicas`**. Controller xác định **tập node phù hợp** rồi cố duy trì một Pod cho DaemonSet trên **mỗi node trong tập đó**. Khi thêm node đủ điều kiện, số Pod mong muốn có thể tăng; khi loại node khỏi tập đủ điều kiện, số Pod mong muốn có thể giảm.
+With a DaemonSet, **there is no `spec.replicas`**. The controller determines the **eligible node set** and tries to maintain one DaemonSet Pod on **each node in that set**. When eligible nodes are added, the desired Pod count can increase; when nodes leave the eligible set, the desired Pod count can decrease.
 
 ~~~text
-Cluster gồm 5 node:
+Cluster with 5 nodes:
 
   worker-a   eligible=yes   → agent-a  Ready
   worker-b   eligible=yes   → agent-b  Ready
   worker-c   eligible=yes   → agent-c  NotReady
-  worker-d   eligible=yes   → chưa có agent
-  control-1  eligible=no    → không mong đợi agent
+  worker-d   eligible=yes   → no agent yet
+  control-1  eligible=no    → agent not expected
 
 DaemonSet:
-  DESIRED = 4 node cần agent
-  CURRENT = 3 node đã có Pod agent phù hợp
-  READY = 2 node có agent Ready
-  "Chưa được bao phủ" phải điều tra:
-    worker-d: thiếu Pod
-    worker-c: có Pod, nhưng chưa Ready
+  DESIRED = 4 nodes needing the agent
+  CURRENT = 3 nodes currently with a matching agent Pod
+  READY = 2 nodes with a Ready agent
+  "Uncovered" items to investigate:
+    worker-d: missing Pod
+    worker-c: Pod present, but not Ready
 ~~~
 
-**Điều quan trọng:** `DESIRED=4` không phải "cluster có bốn node" hay "người vận hành đặt replicas=4"; đó là **bốn node mà DaemonSet controller xác định nên có Pod**. Tập node có thể thay đổi theo labels, affinity, taints, tolerations, trạng thái node và thay đổi hạ tầng.
+**Important:** `DESIRED=4` does not mean "the cluster has four nodes" or "an operator set replicas=4"; it means **four nodes that the DaemonSet controller determined should have a Pod**. That node set can change with labels, affinity, taints, tolerations, node states, and infrastructure changes.
 
-### 1.1. Kiến trúc điều khiển
+### 1.1. Control Architecture
 
 ~~~mermaid
 flowchart TD
     A["DaemonSet spec: selector, template, node constraints"] --> B["DaemonSet controller"]
     N["Nodes, labels, taints, topology"] --> B
-    B --> E["Tập node nên chạy DaemonSet"]
-    E --> PA["Pod cho node A"]
-    E --> PB["Pod cho node B"]
-    E --> PC["Pod cho node C"]
+    B --> E["Set of nodes that should run the DaemonSet"]
+    E --> PA["Pod for node A"]
+    E --> PB["Pod for node B"]
+    E --> PC["Pod for node C"]
     PA --> S["Scheduler / kubelet / runtime"]
     PB --> S
     PC --> S
@@ -61,40 +61,40 @@ flowchart TD
     R --> ST["DaemonSet status: desired/current/ready/available/updated"]
 ~~~
 
-DaemonSet controller quyết định **node nào cần có Pod** và tạo Pod dành cho node đó. Trong cơ chế scheduling hiện đại, DaemonSet controller thường tạo Pod với ràng buộc node affinity phù hợp, sau đó **scheduler** xử lý việc gán node; kubelet chạy container. Không nên đồng nhất hành vi controller với việc trực tiếp khởi chạy container.
+The DaemonSet controller decides **which nodes need a Pod** and creates Pods destined for those nodes. In modern scheduling, the DaemonSet controller typically creates Pods with an appropriate node affinity constraint, after which the **scheduler** handles node binding and kubelet runs the containers. Do not equate controller behavior with directly launching containers.
 
-### 1.2. Các ví dụ sử dụng DaemonSet
+### 1.2. DaemonSet Usage Examples
 
-| Loại agent | Vì sao thích hợp với DaemonSet? | Điều cần thận trọng |
+| Agent Type | Why Suitable for DaemonSet? | What to Watch Out For |
 | --- | --- | --- |
-| Agent thu thập log theo node | Muốn có một agent trên mỗi node cần thu log | Quyền đọc host logs, volume, dung lượng và độ nhạy dữ liệu |
-| Node metrics exporter | Một điểm quan sát tài nguyên trên mỗi node | Tài nguyên agent, host network/ports, quyền truy cập procfs |
-| Network node agent | Thiết lập hoặc quan sát dataplane/CNI trên node | Có thể thuộc hạ tầng thiết yếu; không tự xóa/restart |
-| Security/EDR agent | Cần giám sát node được phê duyệt | Có thể cần quyền cao, tác động hiệu năng và bảo mật |
-| Storage node plugin | Cung cấp chức năng CSI hoặc device/node integration | Phụ thuộc storage, hostPath, mount và phiên bản driver |
-| Node-local proxy/cache | Muốn endpoint gần workload trên từng node | Có thể yêu cầu `hostNetwork`, `hostPort` hoặc ràng buộc node |
+| Per-node log collection agent | Needs one agent on every node requiring log collection | Host log read permissions, volumes, disk space, and data sensitivity |
+| Node metrics exporter | One resource observation point per node | Agent resources, host network/ports, procfs access permissions |
+| Network node agent | Configures or observes the dataplane/CNI on each node | May be critical infrastructure; do not delete/restart casually |
+| Security/EDR agent | Needs monitoring on approved nodes | May require elevated privileges, affecting performance and security |
+| Storage node plugin | Provides CSI or device/node integration | Depends on storage, hostPath, mounts, and driver versions |
+| Node-local proxy/cache | Keeps an endpoint close to workloads on each node | May require `hostNetwork`, `hostPort`, or node constraints |
 
-**Không phải agent nào cũng cần chạy trên mọi node**. Ví dụ, image-node plugin chỉ cần ở worker Linux có loại ổ phù hợp, không nhất thiết chạy trên control-plane node hoặc node Windows.
+**Not every agent needs to run on every node.** For example, an image-node plugin might only be needed on Linux workers with specific disk types, rather than control-plane or Windows nodes.
 
-### 1.3. So sánh nhanh
+### 1.3. Quick Comparison
 
-| Đặc điểm | Deployment | DaemonSet |
+| Characteristic | Deployment | DaemonSet |
 | --- | --- | --- |
-| Mục tiêu | Duy trì N Pod của workload | Duy trì Pod trên từng node đủ điều kiện |
-| Trường số lượng | `spec.replicas` | **Không có** `spec.replicas` |
-| Khi thêm node | Replica không tự tăng chỉ do node tăng | `DESIRED` có thể tăng nếu node mới đủ điều kiện |
-| Khi xóa một Pod | ReplicaSet tạo bù theo nhu cầu | DaemonSet controller cố phục hồi Pod trên node tương ứng |
-| Lớp sở hữu Pod | Deployment → ReplicaSet → Pod | **DaemonSet → Pod**, không cần ReplicaSet |
-| Cập nhật | RollingUpdate/Recreate của Deployment | RollingUpdate/OnDelete của DaemonSet |
-| Khi dùng | HTTP API, stateless worker | Node agent, log/metric/network/storage plugin |
+| Goal | Maintain N workload Pods | Maintain a Pod on each eligible node |
+| Count field | `spec.replicas` | **No** `spec.replicas` |
+| When a node is added | Replicas do not automatically increase just because a node joined | `DESIRED` can increase if the new node is eligible |
+| When a Pod is deleted | ReplicaSet creates a replacement as needed | DaemonSet controller attempts to restore a Pod on that node |
+| Pod ownership chain | Deployment → ReplicaSet → Pod | **DaemonSet → Pod**, without a ReplicaSet |
+| Updates | Deployment `RollingUpdate`/`Recreate` | DaemonSet `RollingUpdate`/`OnDelete` |
+| Typical use | HTTP APIs, stateless workers | Node agents, log/metric/network/storage plugins |
 
-## 2. Hiểu đúng "node đủ điều kiện" trước khi đếm Pod
+## 2. Understanding "Eligible Nodes" Before Counting Pods
 
-Nếu chỉ lấy **tổng node của cluster** rồi so với số Pod DaemonSet, bạn rất dễ báo động giả. Một DaemonSet có thể chọn **chỉ Linux worker**, **chỉ node có accelerator** hoặc **chỉ nhóm node được quản lý**.
+If you simply take the **total cluster nodes** and compare it with DaemonSet Pods, you will easily trigger false alarms. A DaemonSet may select **only Linux workers**, **only accelerator nodes**, or **only a managed node group**.
 
-### 2.1. `nodeSelector` và node affinity
+### 2.1. `nodeSelector` and Node Affinity
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -105,154 +105,154 @@ spec:
         workload-pool: observability
 ~~~
 
-DaemonSet có thể chỉ nhắm tới node thỏa **tất cả** cặp label. Node Windows hoặc node không thuộc `observability` không được tính là cần agent theo lựa chọn này.
+The DaemonSet targets only nodes matching **all** label pairs. Windows nodes or nodes outside `observability` are not counted as needing the agent under this selector.
 
-Khi yêu cầu linh hoạt hơn, Pod template có thể có `affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution`. Với DaemonSet, controller và scheduler cần phối hợp ràng buộc này khi tạo Pod cho node cụ thể. Ràng buộc kiểu **preferred** thể hiện ưu tiên, khác với **required**. Đừng dùng một nhãn đơn lẻ làm bằng chứng toàn bộ logic eligibility nếu template còn những điều kiện khác.
+For more flexible requirements, the Pod template can use `affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution`. For a DaemonSet, the controller and scheduler coordinate this constraint when creating a Pod for a specific node. **Preferred** rules express preferences rather than **required** rules. Do not treat a single label as proof of complete eligibility logic if the template includes other constraints.
 
 ~~~bash
-# Chỉ đọc: labels và phân bố node.
+# Read-only: node labels and distribution.
 kubectl get nodes -o wide
 kubectl get nodes --show-labels
 kubectl get nodes -l kubernetes.io/os=linux -o wide
 
-# Xem ràng buộc thực tế trên DaemonSet và Pod template.
-kubectl -n kube-system get daemonset TEN_DAEMONSET -o yaml
+# Inspect actual constraints on the DaemonSet and Pod template.
+kubectl -n kube-system get daemonset DAEMONSET_NAME -o yaml
 ~~~
 
-`TEN_DAEMONSET` là **placeholder**, phải thay bằng tên có thật, trong namespace mà bạn có quyền xem. Đừng áp dụng/xóa tài nguyên ở `kube-system` để thử lý thuyết.
+`DAEMONSET_NAME` is a **placeholder**; replace it with an existing name in a namespace you are permitted to view. Do not apply/delete resources in `kube-system` to test theory.
 
-### 2.2. Taints và tolerations
+### 2.2. Taints and Tolerations
 
-**Taint** trên node có thể hạn chế những Pod được phép schedule tới node. **Toleration** trên Pod cho biết Pod có thể chấp nhận một taint, nhưng **không tự bắt Pod phải chạy trên node đó**.
+**Taints** on a node can restrict which Pods may schedule onto it. **Tolerations** on a Pod indicate the Pod can accept a taint, but **do not force the Pod to run on that node**.
 
-Ví dụ một node có:
+Example of a node having:
 
 ~~~text
 node-role.kubernetes.io/control-plane:NoSchedule
 ~~~
 
-Nếu DaemonSet không có toleration tương ứng và không có chính sách đặc biệt cho phép, Pod thường **không chạy** trên control-plane node đó. Nhưng trên nhiều cluster thực tế, control-plane nodes còn có label/taint khác nhau; phải **đọc dữ liệu thật**, không giả định mọi cluster đều cùng cách cấu hình.
+If a DaemonSet lacks a matching toleration and no special policy permits it, Pods typically **do not run** on that control-plane node. Yet in real clusters, control-plane nodes vary in labels and taints; always **inspect actual data** rather than assuming every cluster is configured identically.
 
 ~~~bash
-kubectl describe node TEN_NODE
-kubectl -n demo get daemonset TEN_DAEMONSET -o yaml
-kubectl -n demo get pod TEN_POD -o yaml
+kubectl describe node NODE_NAME
+kubectl -n demo get daemonset DAEMONSET_NAME -o yaml
+kubectl -n demo get pod POD_NAME -o yaml
 ~~~
 
-#### Tolerations đặc biệt của DaemonSet
+#### Special DaemonSet Tolerations
 
-Kubernetes tự bổ sung một số toleration cho Pod do DaemonSet tạo trong các trường hợp liên quan đến trạng thái node, chẳng hạn `not-ready`, `unreachable`, `disk-pressure`, `memory-pressure`, `pid-pressure` và `unschedulable` (với effect/semantics tương ứng); trường hợp `network-unavailable` có quy tắc riêng cho Pod dùng `hostNetwork`.
+Kubernetes automatically injects several tolerations into DaemonSet-created Pods for node-status conditions such as `not-ready`, `unreachable`, `disk-pressure`, `memory-pressure`, `pid-pressure`, and `unschedulable` (with corresponding effects/semantics); `network-unavailable` has special rules for Pods using `hostNetwork`.
 
-Vì vậy:
+Therefore:
 
-- **Node bị cordon** không nhất thiết làm DaemonSet dừng tạo/chạy Pod trên node đó.
-- **Node NotReady** có thể vẫn có Pod DaemonSet trong API hoặc đủ điều kiện theo một số toleration, nhưng **Pod chưa chắc Ready**.
-- **Control-plane taint** do quản trị đặt **không mặc nhiên** thuộc tập các taint DaemonSet tự toleration.
-- Tập node thực tế còn phụ thuộc đặc điểm phiên bản Kubernetes, admission, policies và template.
+- **A cordoned node** does not necessarily stop a DaemonSet from creating/running a Pod there.
+- **A NotReady node** may still have a DaemonSet Pod in the API or remain eligible under certain tolerations, even though the **Pod is unlikely to be Ready**.
+- **Admin-set control-plane taints** do **not automatically** belong to the set DaemonSets tolerate on their own.
+- The actual node set also depends on Kubernetes version, admission, policies, and template settings.
 
-**Đừng loại mọi node `NotReady` khỏi mẫu số bằng tay** khi đối chiếu `desiredNumberScheduled`. Controller có logic scheduling riêng; hãy đọc `status` và phân tích từng node thay vì đoán.
+**Do not manually exclude every `NotReady` node from the denominator** when reconciling `desiredNumberScheduled`. The controller applies its own scheduling logic; inspect `status` and analyze node by node instead of guessing.
 
-### 2.3. Cordon, drain và Node Ready
+### 2.3. Cordon, Drain, and Node Ready
 
-| Tình huống | Cần hiểu |
+| Scenario | Key Point |
 | --- | --- |
-| `kubectl cordon` node | Đánh dấu node unschedulable cho scheduling thông thường; không bảo đảm DaemonSet mất eligibility |
-| `kubectl drain` node | Thường cần xử lý Pod do DaemonSet quản lý riêng, ví dụ `--ignore-daemonsets`; lệnh không xóa DaemonSet Pod như các workload bị evict bình thường |
-| Node `Ready=False/Unknown` | Kubelet/network có thể lỗi; Pod agent có thể không Ready, dù controller vẫn tính node thuộc tập nên chạy |
-| Node vừa được thêm | DaemonSet có thể tạo Pod mới sau độ trễ discovery/controller/scheduler |
-| Node bị xóa khỏi API | Tập node eligible và bộ đếm có thể thay đổi |
+| `kubectl cordon` node | Marks the node unschedulable for regular scheduling; does not guarantee DaemonSet loses eligibility |
+| `kubectl drain` node | Usually requires handling DaemonSet-managed Pods explicitly, e.g., `--ignore-daemonsets`; does not delete DaemonSet Pods like ordinary evicted workloads |
+| Node `Ready=False/Unknown` | Kubelet/network may be down; the agent Pod may become NotReady even if the controller still counts the node as needing a Pod |
+| Node newly added | DaemonSet may create the new Pod after discovery/controller/scheduler latency |
+| Node removed from API | Eligible node set and counters may change |
 
-**Không thực hành `cordon` hoặc `drain` trên node production** chỉ để thử chỉ số DaemonSet. Những thao tác này ảnh hưởng nhiều workload, không chỉ DaemonSet đang xem.
+**Never practice `cordon` or `drain` on production nodes** just to test DaemonSet counters. These actions affect many workloads beyond the DaemonSet under observation.
 
-### 2.4. Các điều kiện khác khiến Pod chưa tới node
+### 2.4. Other Conditions Preventing a Pod from Reaching a Node
 
-Ngay cả khi node thỏa selector/taint:
+Even when a node satisfies selectors and taints:
 
-- Không đủ CPU/memory/ephemeral storage requests.
-- Admission policy, ResourceQuota hoặc Pod Security policy từ chối Pod.
-- Image không phù hợp kiến trúc (amd64/arm64) hoặc không kéo được.
-- Container runtime, CNI, CSI, host volume hay ServiceAccount chưa sẵn sàng.
-- `hostPort`/`hostNetwork` bị xung đột với tiến trình/Pod khác trên node.
-- Node mới chưa cài đầy đủ add-on cần thiết.
+- Insufficient CPU/memory/ephemeral-storage requests.
+- Admission policies, ResourceQuotas, or Pod Security policies rejecting the Pod.
+- Image incompatible with architecture (amd64/arm64) or unpullable.
+- Container runtime, CNI, CSI, host volumes, or ServiceAccount not ready.
+- `hostPort`/`hostNetwork` conflicting with another process/Pod on the node.
+- New node missing required add-ons.
 
-Những vấn đề này thường xuất hiện ở Events của DaemonSet/Pod hoặc trạng thái node, **không thể giải thích chỉ từ cột DESIRED**.
+These issues usually appear in DaemonSet/Pod Events or node conditions, and **cannot be diagnosed from the DESIRED column alone**.
 
-## 3. Các bộ đếm quan trọng trong trạng thái DaemonSet
+## 3. Key Counters in DaemonSet Status
 
-Lệnh quan sát đầu tiên:
+Initial observation commands:
 
 ~~~bash
 kubectl get daemonsets -A
-kubectl -n demo get daemonset TEN_DAEMONSET
-kubectl -n demo get daemonset TEN_DAEMONSET -o yaml
+kubectl -n demo get daemonset DAEMONSET_NAME
+kubectl -n demo get daemonset DAEMONSET_NAME -o yaml
 ~~~
 
-Một bảng **đầu ra minh họa**:
+An **illustrative output** table:
 
 ~~~text
 NAME          DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR          AGE
 node-monitor  5         4         3       3            2           workload-pool=agent   24m
 ~~~
 
-Các cột CLI là cách hiển thị của những trường status. Với một số phiên bản/kết quả, có thể có thêm hoặc bớt cột; API YAML/JSON mới là nơi xem trường chính xác.
+CLI columns are a summary display of status fields. Depending on versions/output, columns may be added or omitted; the API YAML/JSON is the authoritative place to read exact fields.
 
-### 3.1. `desiredNumberScheduled` — số node nên được bao phủ
+### 3.1. `desiredNumberScheduled` — Nodes That Should Be Covered
 
-**Ý nghĩa:** số node mà DaemonSet controller xác định **nên chạy** một Pod của DaemonSet theo mẫu, các ràng buộc và trạng thái cluster đang quan sát.
+**Meaning:** the number of nodes the DaemonSet controller determines **should run** a DaemonSet Pod given the template, constraints, and observed cluster state.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 status:
   desiredNumberScheduled: 5
 ~~~
 
-Tức là controller xác định **5 node** thuộc phạm vi mục tiêu; không có nghĩa đã tạo đủ 5 Pod hoặc 5 Pod đã Ready.
+This means the controller identifies **5 nodes** in the target scope; it does not mean 5 Pods have already been created or are Ready.
 
-**Điểm dễ nhầm:** `desiredNumberScheduled: 0` có thể hoàn toàn hợp lệ nếu selector không khớp node nào, ví dụ agent chỉ dành cho pool GPU mà hiện không có node GPU. Nhưng cũng có thể là **sai nhãn hoặc sai scope**, khiến agent cần thiết không bao phủ node nào. Phải đối chiếu mục tiêu vận hành mới biết có phải lỗi.
+**Common pitfall:** `desiredNumberScheduled: 0` can be completely valid if no node matches the selector—for example, an agent solely for a GPU pool when no GPU nodes currently exist. Yet it can also indicate a **misconfigured label or scope**, leaving critical nodes uncovered. Always cross-check operational intent to know whether 0 is an error.
 
-### 3.2. `currentNumberScheduled` — số node cần chạy và đã có Pod
+### 3.2. `currentNumberScheduled` — Target Nodes That Already Have a Pod
 
-**Ý nghĩa:** số node **thuộc tập nên chạy DaemonSet** và hiện đang có ít nhất một DaemonSet Pod được tạo/scheduled trên node đó theo cách controller theo dõi.
+**Meaning:** the number of nodes **in the set that should run the DaemonSet** currently having at least one DaemonSet Pod created/scheduled on them as tracked by the controller.
 
-Nếu `DESIRED=5`, `CURRENT=4`, có thể có **một node mục tiêu chưa có DaemonSet Pod đúng chỗ**. Nhưng đây là **tổng hợp**, chưa nói node nào. Cần ghép danh sách node đủ điều kiện với `spec.nodeName` và Pod statuses.
+If `DESIRED=5`, `CURRENT=4`, there may be **one target node missing its DaemonSet Pod**. Still, this is an **aggregate**, not naming which node. Match the list of eligible nodes against `spec.nodeName` and Pod statuses.
 
-Đừng vội cộng `CURRENT` với `MISSCHEDULED` để suy ra tổng số Pod thực tế theo mọi tình huống: status được tổng hợp theo **node** và có thể có nhiều Pod tạm thời trên một node trong rollout hoặc trạng thái chuyển tiếp.
+Do not blindly add `CURRENT` and `MISSCHEDULED` to infer the total actual Pods in all situations: status aggregates by **node**, and more than one Pod may temporarily exist on a node during rollouts or transitions.
 
-### 3.3. `numberReady` — số node có DaemonSet Pod Ready
+### 3.3. `numberReady` — Nodes with a Ready DaemonSet Pod
 
-**Ý nghĩa:** số node nên chạy DaemonSet và hiện có ít nhất một Pod tương ứng đáp ứng điều kiện **Ready**. Nó không nhất thiết bằng số Pod `Running`.
+**Meaning:** the number of nodes that should run the DaemonSet and currently have at least one matching Pod meeting the **Ready** condition. This does not necessarily equal the number of `Running` Pods.
 
-Ví dụ agent chạy container nhưng:
+For instance, if an agent container is running but:
 
-- Chưa vượt qua readiness probe.
-- Đang `CrashLoopBackOff`.
-- Container chưa load đủ cấu hình, chưa kết nối backend log/metrics.
+- Has not passed its readiness probe.
+- Is in `CrashLoopBackOff`.
+- Has not finished loading config or connecting to the log/metrics backend.
 
-thì node có thể có Pod nhưng **chưa được tính Ready**.
+then the node may have a Pod yet **not count toward Ready**.
 
-**Ready là điều kiện Kubernetes**, không phải chứng nhận nghiệp vụ. Một agent có Pod Ready nhưng đang mất dữ liệu logs do token ingest sai vẫn có thể không hoàn thành nhiệm vụ; cần metric ứng dụng bổ sung.
+**Ready is a Kubernetes condition**, not a business guarantee. An agent Pod can be Ready while dropping logs due to an invalid ingest token; additional application metrics are needed.
 
-### 3.4. `numberAvailable` — số node có Pod đủ điều kiện Available
+### 3.4. `numberAvailable` — Nodes with an Available Pod
 
-**Ý nghĩa:** số node có DaemonSet Pod được tính **Available**, gắn với điều kiện Ready và ngưỡng `minReadySeconds` nếu cấu hình.
+**Meaning:** the number of nodes with a DaemonSet Pod considered **Available**, tied to the Ready condition and the `minReadySeconds` threshold if configured.
 
-Với:
+With:
 
 ~~~yaml
 spec:
   minReadySeconds: 10
 ~~~
 
-một Pod vừa Ready 2 giây có thể đã đóng góp vào `numberReady` nhưng **chưa** đóng góp vào `numberAvailable`. Nếu health probe dao động, thời gian Ready liên tục có thể chưa đủ.
+a Pod that became Ready 2 seconds ago may already count toward `numberReady` but **not yet** toward `numberAvailable`. If a health probe flaps, continuous Ready time may never reach the threshold.
 
-**Tại sao quan trọng?** Trong rollout, một Pod mới bật Ready thoáng qua rồi lại lỗi không nên được coi ngay là một bản thay thế ổn định. Các chiến lược update sử dụng semantics Available khi xem tiến độ.
+**Why does this matter?** During a rollout, a new Pod that briefly turns Ready and then fails should not immediately count as a stable replacement. Update strategies rely on Available semantics when tracking progress.
 
-### 3.5. `updatedNumberScheduled` — node đã có Pod dùng template mới
+### 3.5. `updatedNumberScheduled` — Nodes Running the New Template
 
-**Ý nghĩa:** số node trong tập mục tiêu đã có DaemonSet Pod tương ứng với **Pod template đã cập nhật** theo cách controller đánh giá.
+**Meaning:** the number of target nodes having a DaemonSet Pod matching the **updated Pod template** as evaluated by the controller.
 
-Ở giữa rolling update:
+Midway through a rolling update:
 
 ~~~text
 DESIRED:     5
@@ -262,49 +262,49 @@ UP-TO-DATE:  3
 AVAILABLE:   5
 ~~~
 
-Bạn có thể có đủ agent Ready nhưng **hai node vẫn chạy phiên bản cũ**. `READY=DESIRED` không đủ để khẳng định rollout hoàn tất.
+You can have enough Ready agents while **two nodes are still running the old version**. `READY=DESIRED` is not enough to declare a rollout complete.
 
-Ngược lại, `UP-TO-DATE=DESIRED` cũng chưa chắc mọi agent Ready: image mới có thể được tạo trên các node nhưng readiness chưa đạt.
+Conversely, `UP-TO-DATE=DESIRED` does not guarantee every agent is Ready: new-image Pods may exist on all nodes while readiness still fails.
 
-### 3.6. `numberUnavailable` — node thiếu Pod Available
+### 3.6. `numberUnavailable` — Nodes Lacking an Available Pod
 
-**Ý nghĩa:** số node nên chạy DaemonSet nhưng **không có Pod tương ứng Available** theo trạng thái controller.
+**Meaning:** the number of nodes that should run the DaemonSet yet **lack a corresponding Available Pod** per controller state.
 
-Các nguyên nhân có thể gồm:
+Possible causes include:
 
-- Chưa có Pod trên node.
-- Pod đang chờ scheduling, image pull, mount hoặc init.
-- Pod đã chạy nhưng NotReady.
-- Pod vừa Ready nhưng chưa đủ `minReadySeconds`.
+- No Pod exists on the node yet.
+- Pod is waiting on scheduling, image pull, mounts, or init containers.
+- Pod is running but NotReady.
+- Pod recently became Ready but has not met `minReadySeconds`.
 
-Do đó "unavailable" bao gồm nhiều tình huống hơn "không có Pod".
+Hence "unavailable" covers broader cases than "missing a Pod".
 
-### 3.7. `numberMisscheduled` — Pod trên node không còn thuộc phạm vi
+### 3.7. `numberMisscheduled` — Pods on Nodes No Longer in Scope
 
-**Ý nghĩa:** số node **có DaemonSet Pod** trong khi theo đánh giá hiện tại **không nên có** DaemonSet Pod đó.
+**Meaning:** the number of nodes **running a DaemonSet Pod** that, under current evaluation, **should not** have that DaemonSet Pod.
 
-Ví dụ:
+Example:
 
-1. Ban đầu node `worker-b` có label `workload-pool=agent` nên DaemonSet tạo Pod.
-2. Quản trị viên bỏ/đổi label trên node, khiến node không còn phù hợp với DaemonSet.
-3. Trong giai đoạn controller đang xử lý thay đổi, Pod cũ có thể vẫn tồn tại tại node đó.
-4. `numberMisscheduled` có thể lớn hơn 0 trước khi controller thu hồi Pod không còn thuộc mục tiêu.
+1. Initially node `worker-b` has label `workload-pool=agent`, so the DaemonSet creates a Pod.
+2. An admin removes/changes that label on the node, making it ineligible for the DaemonSet.
+3. While the controller processes the change, the old Pod may still exist on that node.
+4. `numberMisscheduled` can be greater than 0 before the controller reclaims the out-of-scope Pod.
 
-**Không diễn giải `MISSCHEDULED=1` là "một Pod bị scheduler đưa nhầm node" trong mọi trường hợp.** Đó là **đánh giá lại node eligibility tại thời điểm controller ghi status**, có thể thay đổi do labels/taints/constraints, không chỉ do scheduler hoạt động sai.
+**Do not interpret `MISSCHEDULED=1` as "the scheduler put a Pod on the wrong node by bug" in every case.** It reflects **re-evaluating node eligibility at the time the controller writes status**, which can shift due to labels/taints/constraints, not solely scheduler mistakes.
 
-### 3.8. `observedGeneration` — controller đã đọc bản spec nào?
+### 3.8. `observedGeneration` — Which Spec Version Has the Controller Read?
 
-Khi bạn thay DaemonSet spec, `metadata.generation` tăng. `status.observedGeneration` phản ánh thế hệ cấu hình mà controller đã quan sát/xử lý.
+When you edit a DaemonSet spec, `metadata.generation` increments. `status.observedGeneration` reflects the configuration generation the controller has observed/processed.
 
-Nếu `observedGeneration` **thấp hơn** `metadata.generation`, status có thể đang chậm so với thay đổi mới; chưa nên kết luận các bộ đếm đã phản ánh đầy đủ phiên bản spec hiện tại.
+If `observedGeneration` is **lower than** `metadata.generation`, status may lag behind your recent change; do not conclude yet that counters reflect the current spec version.
 
-Một số status còn có thông tin liên quan collision/history, nhưng với bài học theo dõi bao phủ, các bộ đếm node và thế hệ quan sát là trọng tâm.
+Some statuses also track collision/history details, but for coverage monitoring, node counters and observed generation are central.
 
-## 4. Đọc bộ đếm bằng tình huống, không đọc từng số riêng lẻ
+## 4. Reading Counters by Scenario, Not in Isolation
 
-### 4.1. Ví dụ một DaemonSet chưa bao phủ đủ
+### 4.1. Example of an Incompletely Covered DaemonSet
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 status:
@@ -317,64 +317,64 @@ status:
   numberMisscheduled: 1
 ~~~
 
-Có thể hình dung một **ảnh chụp minh họa**:
+You can visualize an **illustrative snapshot**:
 
-| Node | Được chọn để chạy? | Pod hiện có? | Ready? | Available? | Template mới? |
+| Node | Selected to Run? | Pod Present? | Ready? | Available? | New Template? |
 | --- | --- | --- | --- | --- | --- |
-| `worker-a` | Có | Có | Có | Có | Có |
-| `worker-b` | Có | Có | Có | Có | Có |
-| `worker-c` | Có | Có | Có | Chưa | Có |
-| `worker-d` | Có | Có | Chưa | Chưa | Chưa |
-| `worker-e` | Có | Không | Không | Không | Không |
-| `worker-f` | **Không** | **Có Pod cũ** | Không xét vào Ready mục tiêu | Không | Không |
+| `worker-a` | Yes | Yes | Yes | Yes | Yes |
+| `worker-b` | Yes | Yes | Yes | Yes | Yes |
+| `worker-c` | Yes | Yes | Yes | Not yet | Yes |
+| `worker-d` | Yes | Yes | No | No | No |
+| `worker-e` | Yes | No | No | No | No |
+| `worker-f` | **No** | **Old Pod present** | Excluded from target Ready | No | No |
 
-Từ bảng:
+From the table:
 
-- `DESIRED=5`: worker-a đến worker-e là tập mục tiêu.
-- `CURRENT=4`: a, b, c, d đã có Pod; e chưa có.
-- `READY=3`: a, b, c đang Ready.
-- `AVAILABLE=2`: a, b đã thỏa Available.
-- `UPDATED=3`: a, b, c đang ở template mới.
-- `UNAVAILABLE=3`: c, d, e chưa Available.
-- `MISSCHEDULED=1`: f đang có Pod dù không còn là node mục tiêu.
+- `DESIRED=5`: `worker-a` through `worker-e` form the target set.
+- `CURRENT=4`: a, b, c, d have Pods; e does not.
+- `READY=3`: a, b, c are Ready.
+- `AVAILABLE=2`: a, b satisfy Available.
+- `UPDATED=3`: a, b, c are on the new template.
+- `UNAVAILABLE=3`: c, d, e are not Available.
+- `MISSCHEDULED=1`: f still has a Pod despite no longer being a target node.
 
-Đây là **một mô hình trạng thái nhất quán để học**, không phải dữ liệu chạy thực tế. Bộ đếm do API/status cập nhật bất đồng bộ nên không dùng một ảnh chụp tức thời để yêu cầu tất cả đẳng thức số học luôn đúng trong mỗi khoảnh khắc.
+This is **a consistent conceptual state model for learning**, not live execution data. Status counters update asynchronously via the API, so never insist that all arithmetic identities hold across an instantaneous snapshot.
 
-### 4.2. Ba nhóm "chưa được bao phủ" phải phân biệt
+### 4.2. Three "Uncovered" Categories to Distinguish
 
-**Nhóm A — thiếu Pod đúng node:** node nằm trong tập `DESIRED` nhưng không có Pod DaemonSet chạy/scheduled đúng node. Thường liên quan admission/quota, controller, scheduling, capacity, affinity hoặc độ trễ tạo Pod.
+**Category A — missing Pod on target node:** the node is in `DESIRED` but has no DaemonSet Pod running/scheduled there. Typically involves admission/quota, controller, scheduling, capacity, affinity, or Pod creation delay.
 
-**Nhóm B — có Pod nhưng không khỏe:** node đã có Pod nhưng container đang Waiting, restart, probe thất bại hoặc `minReadySeconds` chưa đủ. Tập trung vào kubelet, image, node condition và ứng dụng.
+**Category B — Pod present but unhealthy:** the node has a Pod, but containers are Waiting, restarting, failing probes, or below `minReadySeconds`. Focus on kubelet, image, node conditions, and the application.
 
-**Nhóm C — đã khỏe nhưng còn phiên bản cũ:** `READY=DESIRED` hoặc `AVAILABLE=DESIRED`, nhưng `UPDATED<DESIRED`. Đây là vấn đề **rollout coverage**, không nhất thiết là thiếu agent đang hoạt động.
+**Category C — healthy but on an old version:** `READY=DESIRED` or `AVAILABLE=DESIRED`, yet `UPDATED<DESIRED`. This is a **rollout coverage** issue, not necessarily a missing active agent.
 
-Một báo cáo vận hành rõ ràng nên tách **Coverage**, **Health** và **Version Convergence**:
+A clear operational report separates **Coverage**, **Health**, and **Version Convergence**:
 
-| Khía cạnh | Câu hỏi | Chỉ dấu đầu tiên |
+| Dimension | Question | First Indicator |
 | --- | --- | --- |
-| Coverage | Node mục tiêu nào chưa có Pod? | `desiredNumberScheduled` so với `currentNumberScheduled` và danh sách node |
-| Health | Node nào có agent nhưng chưa phục vụ? | `numberReady`, `numberAvailable`, Pod/Events |
-| Version | Node nào chưa nhận Pod template mới? | `updatedNumberScheduled`, image/ControllerRevision |
-| Scope hygiene | Node nào còn Pod dù không thuộc mục tiêu? | `numberMisscheduled` và labels/taints |
+| Coverage | Which target nodes lack a Pod? | `desiredNumberScheduled` vs. `currentNumberScheduled` and node list |
+| Health | Which nodes have an agent not yet serving? | `numberReady`, `numberAvailable`, Pods/Events |
+| Version | Which nodes have not received the new Pod template? | `updatedNumberScheduled`, image/ControllerRevision |
+| Scope hygiene | Which nodes still host a Pod despite being out of scope? | `numberMisscheduled` and labels/taints |
 
-### 4.3. Không bỏ qua trường hợp `DESIRED=0`
+### 4.3. Do Not Overlook `DESIRED=0`
 
-Nếu DaemonSet chỉ nhắm node có `workload-pool=agent` nhưng không node nào có nhãn đó:
+If a DaemonSet targets `workload-pool=agent` yet no node has that label:
 
 ~~~text
 DESIRED=0, CURRENT=0, READY=0, AVAILABLE=0
 ~~~
 
-Các bộ đếm có thể **hoàn toàn hợp lệ theo spec**, nhưng đối với mục tiêu "mọi worker phải có security agent" đây là lỗi phạm vi đáng báo động.
+Counters can be **completely valid per the spec**, yet for a policy requiring "every worker must have a security agent", this is an alarming scope bug.
 
-Vì vậy nên kết hợp hai kiểm tra:
+Therefore, combine two checks:
 
-1. **Daemons trên tất cả node đủ điều kiện theo trạng thái controller đã hội tụ**.
-2. **Tập node đủ điều kiện có thực sự khớp chính sách vận hành tổ chức** hay không.
+1. **Daemons across all eligible nodes have converged per controller state.**
+2. **The eligible node set actually matches organizational operational policy.**
 
-## 5. Bộ lệnh `kubectl` để theo dõi DaemonSet
+## 5. `kubectl` Command Set for Monitoring DaemonSets
 
-### 5.1. Xác nhận context và namespace trước
+### 5.1. Verify Context and Namespace First
 
 ~~~bash
 kubectl config current-context
@@ -384,9 +384,9 @@ kubectl get namespaces
 kubectl get daemonsets -A
 ~~~
 
-**Không tự động chọn `kube-system` để chỉnh sửa:** nhiều DaemonSet trong đó là CNI, kube-proxy hoặc thành phần vận hành trọng yếu. Các lệnh đọc được cấp quyền là phù hợp; lệnh thay đổi/xóa không thuộc bài quan sát này.
+**Do not casually pick `kube-system` to edit:** many DaemonSets there are CNI, `kube-proxy`, or critical operational components. Authorized read commands are appropriate; modify/delete commands do not belong in this observation exercise.
 
-### 5.2. Đọc bảng và YAML status
+### 5.2. Inspect Status Tables and YAML
 
 ~~~bash
 NS="demo"
@@ -398,7 +398,7 @@ kubectl -n "$NS" get daemonset "$DS" -o yaml
 kubectl -n "$NS" get daemonset "$DS" -o json
 ~~~
 
-Trong output YAML/JSON hãy tìm:
+In YAML/JSON output, look for:
 
 ~~~text
 metadata.generation
@@ -420,29 +420,29 @@ status.updatedNumberScheduled
 status.numberMisscheduled
 ~~~
 
-Đây là tên các trường cần xem, không phải cấu hình YAML áp dụng vào cluster.
+These are field names to inspect, not a YAML configuration to apply to the cluster.
 
-### 5.3. In riêng các số quan trọng
+### 5.3. Print Key Numbers Explicitly
 
-Sử dụng `-o custom-columns` trên một DaemonSet:
+Use `-o custom-columns` on a single DaemonSet:
 
 ~~~bash
 kubectl -n "$NS" get daemonset "$DS" \
   -o custom-columns=NAME:.metadata.name,DESIRED:.status.desiredNumberScheduled,CURRENT:.status.currentNumberScheduled,READY:.status.numberReady,AVAILABLE:.status.numberAvailable,UPDATED:.status.updatedNumberScheduled,UNAVAILABLE:.status.numberUnavailable,MISSCHEDULED:.status.numberMisscheduled
 ~~~
 
-Muốn kiểm tra thế hệ:
+To check generations:
 
 ~~~bash
 kubectl -n "$NS" get daemonset "$DS" \
   -o custom-columns=NAME:.metadata.name,GENERATION:.metadata.generation,OBSERVED:.status.observedGeneration
 ~~~
 
-Nếu chạy những dòng xuống hàng trên Windows PowerShell, ký tự `\` của ví dụ Bash không có cùng tác dụng nối dòng. Hãy viết thành **một dòng** hoặc dùng cú pháp xuống dòng phù hợp với shell của bạn.
+When running multi-line commands in Windows PowerShell, the Bash `\` line continuation does not work the same way. Write them on **one line** or use line continuation syntax suitable for your shell.
 
-### 5.4. Liệt kê Pod cùng node thật sự
+### 5.4. List Pods Together with Their Actual Nodes
 
-Lấy selector thực từ `spec.selector` thay vì đoán theo tên DaemonSet. Ví dụ label Pod là `app=node-monitor`:
+Get the real selector from `spec.selector` instead of guessing from the DaemonSet name. For example, if the Pod label is `app=node-monitor`:
 
 ~~~bash
 kubectl -n "$NS" get pods -l app=node-monitor -o wide
@@ -451,120 +451,120 @@ kubectl -n "$NS" get pods -l app=node-monitor \
   -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase,READY:.status.containerStatuses[*].ready
 ~~~
 
-Quan sát cột `NODE` là điểm mấu chốt để nối từ **Pod** sang **node**. Pod `Pending` có thể chưa có `spec.nodeName`; trường `NODE=<none>` không phải "một node tên none".
+The `NODE` column is the key link connecting **Pod** to **node**. A `Pending` Pod may lack `spec.nodeName`; `NODE=<none>` does not mean "a node named none".
 
-Để chứng minh Pod thuộc DaemonSet cần xem `metadata.ownerReferences` của Pod, không chỉ dựa vào nhãn có thể trùng giữa nhiều controller:
+To prove a Pod belongs to a DaemonSet, check `metadata.ownerReferences` on the Pod rather than relying on labels that multiple controllers might share:
 
 ~~~bash
-kubectl -n "$NS" get pod TEN_POD -o yaml
-kubectl -n "$NS" describe pod TEN_POD
+kubectl -n "$NS" get pod POD_NAME -o yaml
+kubectl -n "$NS" describe pod POD_NAME
 ~~~
 
-Pod của DaemonSet thường có ownerReference trỏ trực tiếp tới DaemonSet, không qua ReplicaSet.
+DaemonSet Pods typically have an `ownerReference` pointing directly to the DaemonSet, without an intermediate ReplicaSet.
 
-### 5.5. Xem tập node và ràng buộc thực tế
+### 5.5. View the Node Set and Real Constraints
 
 ~~~bash
 kubectl get nodes -o wide
 kubectl get nodes --show-labels
 kubectl get nodes -l workload-pool=agent -o wide
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ~~~
 
-Lệnh `get nodes -l ...` chỉ lọc **nhãn**, không tự tính đủ mọi quy tắc taints, tolerations, node affinity, admission và trạng thái node. Với runbook quan trọng, phải đánh giá **đúng template hiện tại** thay vì đồng nhất "node có label" với "node eligible".
+`get nodes -l ...` filters only by **labels**; it does not evaluate taints, tolerations, node affinity, admission, or node health. For important runbooks, evaluate against **the current template** rather than equating "node has label" with "eligible node".
 
-### 5.6. Xem Events, logs và cập nhật DaemonSet
+### 5.6. Inspect Events, Logs, and DaemonSet Updates
 
 ~~~bash
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 kubectl -n "$NS" describe daemonset "$DS"
-kubectl -n "$NS" describe pod TEN_POD
-kubectl -n "$NS" logs TEN_POD -c TEN_CONTAINER --tail=100
-kubectl -n "$NS" logs TEN_POD -c TEN_CONTAINER --previous --tail=100
+kubectl -n "$NS" describe pod POD_NAME
+kubectl -n "$NS" logs POD_NAME -c CONTAINER_NAME --tail=100
+kubectl -n "$NS" logs POD_NAME -c CONTAINER_NAME --previous --tail=100
 
-# Theo dõi tiến trình rollout, nếu đang cập nhật.
+# Monitor rollout progress if updating.
 kubectl -n "$NS" rollout status daemonset/"$DS" --timeout=180s
 kubectl -n "$NS" rollout history daemonset/"$DS"
 ~~~
 
-`logs --previous` chỉ khả dụng khi có container instance trước và log còn tồn tại; nếu Pod chưa start vì image pull/volume, nên đọc Events trước. Lệnh `rollout status` cho biết tiến độ controller theo API, **không bảo đảm agent đang gửi dữ liệu logs/metrics đúng tới backend**.
+`logs --previous` is available only when a prior container instance existed and logs remain; if a Pod never started due to image pull/volume issues, read Events first. `rollout status` reports API controller progress; **it does not guarantee the agent is properly delivering logs/metrics to the backend**.
 
-## 6. Tìm tên node chưa được bao phủ: quy trình đối chiếu
+## 6. Finding Uncovered Node Names: Cross-Check Workflow
 
-DaemonSet status chỉ cho **số lượng**, không trả thẳng một trường `uncoveredNodes[]`. Bạn cần xây bảng theo node từ nhiều nguồn.
+DaemonSet status only reports **counts**, not an `uncoveredNodes[]` list. You must construct a per-node table from multiple sources.
 
-### Bước 1 — Xác định phạm vi dự kiến
+### Step 1 — Define Intended Scope
 
-Ghi lại các điều kiện từ DaemonSet:
+Record constraints from the DaemonSet:
 
-- Namespace và DaemonSet name.
-- `spec.selector` và Pod template labels.
-- `nodeSelector` / node affinity; node OS/architecture nếu có.
-- Taints/tolerations (gồm tolerations được thêm tự động khi phù hợp).
-- Chính sách riêng: chỉ workers, nhóm GPU, node pool, zone, môi trường production/lab.
+- Namespace and DaemonSet name.
+- `spec.selector` and Pod template labels.
+- `nodeSelector` / node affinity; node OS/architecture if specified.
+- Taints/tolerations (including auto-injected tolerations where applicable).
+- Specific policies: workers only, GPU group, node pool, zone, production/lab environment.
 
-**Nếu tổ chức yêu cầu mọi Linux worker có agent, hãy xác định rõ "Linux worker" dựa trên labels/role đáng tin trong cluster đó.** Không thể suy ra mọi node trừ control plane chỉ bằng tên chứa chữ "worker".
+**If organizational policy requires every Linux worker to have the agent, define "Linux worker" using trusted labels/roles in that cluster.** You cannot infer all non-control-plane nodes merely by looking for "worker" in the node name.
 
-### Bước 2 — Liệt kê node mục tiêu
+### Step 2 — List Target Nodes
 
 ~~~bash
-# Đây chỉ là bộ lọc nhãn minh họa:
+# Illustrative label filter only:
 kubectl get nodes -l workload-pool=agent -o wide
 kubectl get nodes -l workload-pool=agent --show-labels
 ~~~
 
-Nếu DaemonSet còn affinity/taints, phải bổ sung đối chiếu từ `get daemonset -o yaml` và `describe node`. Tốt nhất lấy kết quả **controller DESIRED** làm chuẩn tổng số sau khi `observedGeneration` bắt kịp, còn danh sách node từ nhãn/taints làm đầu vào phân tích tên.
+If the DaemonSet also uses affinity/taints, cross-check `get daemonset -o yaml` and `describe node`. Use **controller DESIRED** as the authoritative total once `observedGeneration` catches up, and use the node list from labels/taints as input to identify specific node names.
 
-### Bước 3 — Liệt kê DaemonSet Pod theo node
+### Step 3 — List DaemonSet Pods by Node
 
 ~~~bash
 kubectl -n "$NS" get pods -l app=node-monitor -o wide
 kubectl -n "$NS" get daemonset "$DS" -o yaml
 ~~~
 
-Đối chiếu `spec.nodeName` của Pod với từng node mục tiêu. Nếu một node mục tiêu không xuất hiện trong danh sách Pod, đánh dấu **MISSING**. Nếu có Pod mà `READY=0/N`, đánh dấu **PRESENT_NOT_READY**. Nếu Pod trên node không thuộc mục tiêu, đánh dấu **OUT_OF_SCOPE**.
+Match each Pod's `spec.nodeName` against every target node. If a target node does not appear in the Pod list, mark it **MISSING**. If a Pod exists with `READY=0/N`, mark it **PRESENT_NOT_READY**. If a Pod sits on a node outside the target set, mark it **OUT_OF_SCOPE**.
 
-### Bước 4 — Xem nguyên nhân trên node/Pod cụ thể
+### Step 4 — Inspect Root Causes on Specific Nodes/Pods
 
-| Nhóm node | Lệnh điều tra | Dấu hiệu |
+| Node Category | Inspection Commands | Signals |
 | --- | --- | --- |
-| **MISSING** | `describe ds`, `get events`, `describe node` | Admission, taint, capacity, policy, controller chưa hội tụ |
+| **MISSING** | `describe ds`, `get events`, `describe node` | Admission, taint, capacity, policy, controller not yet converged |
 | **PRESENT_NOT_READY** | `describe pod`, `logs -c`, `describe node` | ImagePull, CrashLoop, readiness, CNI, volume, disk pressure |
-| **PRESENT_READY_NOT_AVAILABLE** | `get ds -o yaml`, `describe pod` | `minReadySeconds` hoặc readiness dao động |
-| **PRESENT_OLD_VERSION** | `rollout history`, Pod image/ControllerRevision | Rollout chưa hoàn tất, node drain/taint/capacity |
-| **OUT_OF_SCOPE** | `get node --show-labels`, `describe node` | Node label/taint thay đổi, controller đang thu hồi Pod |
+| **PRESENT_READY_NOT_AVAILABLE** | `get ds -o yaml`, `describe pod` | `minReadySeconds` or flapping readiness |
+| **PRESENT_OLD_VERSION** | `rollout history`, Pod image/ControllerRevision | Unfinished rollout, node drain/taint/capacity |
+| **OUT_OF_SCOPE** | `get node --show-labels`, `describe node` | Node labels/taints changed, controller reclaiming Pod |
 
-### Bước 5 — Ghi báo cáo theo từng node
+### Step 5 — Produce a Per-Node Report
 
-Ví dụ **mẫu báo cáo**, không phải output thực thi:
+Example **report template**, not live execution output:
 
-| Node | Eligible | Pod | Pod Ready | Image/revision | Kết luận |
+| Node | Eligible | Pod | Pod Ready | Image/Revision | Conclusion |
 | --- | --- | --- | --- | --- | --- |
-| worker-a | Có | node-monitor-a12 | 1/1 | v2 | COVERED_UPDATED |
-| worker-b | Có | node-monitor-b13 | 0/1 | v2 | PRESENT_NOT_READY |
-| worker-c | Có | — | — | — | MISSING |
-| worker-d | Có | node-monitor-d14 | 1/1 | v1 | COVERED_OLD |
-| control-1 | Không | — | — | — | EXCLUDED_EXPECTED |
-| worker-e | Không | node-monitor-e15 | 1/1 | v1 | MISSCHEDULED |
+| worker-a | Yes | node-monitor-a12 | 1/1 | v2 | COVERED_UPDATED |
+| worker-b | Yes | node-monitor-b13 | 0/1 | v2 | PRESENT_NOT_READY |
+| worker-c | Yes | — | — | — | MISSING |
+| worker-d | Yes | node-monitor-d14 | 1/1 | v1 | COVERED_OLD |
+| control-1 | No | — | — | — | EXCLUDED_EXPECTED |
+| worker-e | No | node-monitor-e15 | 1/1 | v1 | MISSCHEDULED |
 
-**Không gộp** `MISSING`, `PRESENT_NOT_READY` và `COVERED_OLD` thành một nhãn "lỗi DaemonSet": mỗi trường hợp cần hướng xử lý khác.
+**Do not lump** `MISSING`, `PRESENT_NOT_READY`, and `COVERED_OLD` into one generic "DaemonSet broken" label: each requires a different remediation path.
 
-## 7. DaemonSet update có thể tạm giảm coverage
+## 7. DaemonSet Updates Can Temporarily Reduce Coverage
 
-Khi thay Pod template (image, env, probe, resource requests...), DaemonSet controller có thể dùng chiến lược `RollingUpdate` để thay dần Pod cũ bằng Pod mới trên các node phù hợp.
+When the Pod template changes (image, env, probe, resource requests, etc.), the DaemonSet controller can use `RollingUpdate` to gradually replace old Pods with new Pods on eligible nodes.
 
-### 7.1. `RollingUpdate` và `OnDelete`
+### 7.1. `RollingUpdate` and `OnDelete`
 
-| Chiến lược | Cách thay Pod hiện có | Khi cần chú ý |
+| Strategy | How Existing Pods Are Replaced | What to Watch |
 | --- | --- | --- |
-| `RollingUpdate` | Controller chủ động thay Pod theo giới hạn rollout | Availability, capacity, hostPort, image/CNI readiness |
-| `OnDelete` | Controller không tự động thay tất cả Pod cũ sau khi template đổi; Pod được thay theo thao tác xóa hoặc sự kiện khác | Phải điều phối cập nhật từng node theo runbook |
+| `RollingUpdate` | Controller proactively replaces Pods within rollout limits | Availability, capacity, `hostPort`, image/CNI readiness |
+| `OnDelete` | Controller does not automatically replace all old Pods after template changes; Pods are replaced on deletion or other events | Must orchestrate per-node updates via runbook |
 
-Không nhầm **DaemonSet update** với Deployment update: DaemonSet nhắm tới *từng node*, không phải một pool Pod bất kỳ có thể chuyển qua node khác mà không ảnh hưởng mục tiêu coverage.
+Do not confuse a **DaemonSet update** with a Deployment update: a DaemonSet targets *each specific node*, not an interchangeable Pod pool that can shift to other nodes without affecting coverage goals.
 
-### 7.2. `maxUnavailable` và `maxSurge`
+### 7.2. `maxUnavailable` and `maxSurge`
 
-Trên những phiên bản Kubernetes hỗ trợ, `RollingUpdate` của DaemonSet có thể cấu hình:
+On Kubernetes versions that support them, DaemonSet `RollingUpdate` can configure:
 
 ~~~yaml
 spec:
@@ -575,25 +575,25 @@ spec:
       maxSurge: 0
 ~~~
 
-Giải thích:
+Explanation:
 
-- **`maxUnavailable`** giới hạn số lượng node mục tiêu được phép thiếu DaemonSet Pod **Available** trong quá trình controller chủ động rollout.
-- **`maxSurge`** cho phép bổ sung Pod cập nhật trên node trước khi xóa Pod cũ trong phạm vi thích hợp, với các điều kiện/cảnh báo riêng.
-- Không đặt đồng thời cả hai bằng 0.
-- Nếu dùng tỷ lệ phần trăm, Kubernetes áp dụng quy tắc làm tròn theo semantics của từng trường; với DaemonSet thường làm tròn lên theo số node mục tiêu.
+- **`maxUnavailable`** bounds how many target nodes are permitted to lack an **Available** DaemonSet Pod during an active controller rollout.
+- **`maxSurge`** allows creating updated Pods on nodes before deleting old Pods within appropriate limits, carrying its own conditions/warnings.
+- Never set both to 0 simultaneously.
+- When using percentages, Kubernetes rounds per each field's semantics; for DaemonSets, percentage limits typically round up relative to desired nodes.
 
-**Cảnh báo `hostPort`/host networking:** Nếu agent dùng cổng host cố định hoặc tài nguyên chỉ cho một instance/node, tạo thêm Pod trên cùng node (`maxSurge > 0`) có thể gây xung đột. Trước khi bật surge, cần xem giới hạn của ứng dụng và bản Kubernetes đang dùng.
+**`hostPort`/host networking warning:** If an agent binds a fixed host port or single-instance host resource, creating an extra Pod on the same node (`maxSurge > 0`) can cause conflicts. Before enabling surge, check application constraints and your Kubernetes version.
 
-### 7.3. `minReadySeconds`, readiness và update coverage
+### 7.3. `minReadySeconds`, Readiness, and Update Coverage
 
-Một DaemonSet có:
+A DaemonSet with:
 
 ~~~yaml
 spec:
   minReadySeconds: 10
 ~~~
 
-thì Pod mới cần Ready ổn định đủ khoảng thời gian trước khi được tính **Available**. Trong rollout:
+requires new Pods to stay steadily Ready for that duration before counting as **Available**. During a rollout:
 
 ~~~text
 DESIRED = 4
@@ -603,11 +603,11 @@ AVAILABLE = 3
 UPDATED = 2
 ~~~
 
-điều đó có thể chỉ ra một Pod mới vừa Ready nhưng chưa đủ thời gian, trong khi hai node còn chạy revision cũ. Vì vậy điều kiện hoàn thành nên xét **cả availability lẫn số node updated**, không chỉ cột READY.
+this can indicate one new Pod just became Ready without meeting the duration threshold yet, while two nodes still run the old revision. Therefore, completion criteria should check **both availability and updated node count**, not only the READY column.
 
-### 7.4. ControllerRevision và lịch sử rollout
+### 7.4. ControllerRevision and Rollout History
 
-DaemonSet có thể sử dụng đối tượng **ControllerRevision** để lưu lịch sử thay đổi Pod template phục vụ rollback. Nó **không tạo ReplicaSet** như Deployment.
+DaemonSets use **ControllerRevision** objects to store Pod template change history for rollbacks. They **do not create ReplicaSets** like Deployments.
 
 ~~~bash
 kubectl -n "$NS" rollout history daemonset/"$DS"
@@ -615,50 +615,50 @@ kubectl -n "$NS" get controllerrevisions
 kubectl -n "$NS" describe daemonset "$DS"
 ~~~
 
-Một số phiên bản kubectl hỗ trợ:
+Some `kubectl` versions support:
 
 ~~~bash
-# Chỉ khi có owner/quy trình thay đổi phù hợp và revision còn tồn tại:
+# Only with proper ownership/change process and retained revision:
 # kubectl -n "$NS" rollout undo daemonset/"$DS"
 ~~~
 
-Rollback template không tự sửa lỗi node, CNI, disk, Secret hoặc dữ liệu ngoài Pod. Với DaemonSet CNI/CSI/system, rollback phải theo runbook và kiểm soát dependency, **không thử bằng cách undo tùy tiện**.
+Rolling back a template does not automatically fix broken nodes, CNI, disks, Secrets, or data outside the Pod. For CNI/CSI/system DaemonSets, roll back per runbook and control dependencies—**never test by running undo indiscriminately**.
 
-### 7.5. Node mới tham gia trong lúc rollout
+### 7.5. New Nodes Joining During a Rollout
 
-Khi một node mới được thêm và đủ điều kiện:
+When a new node joins and is eligible:
 
-- `DESIRED` có thể tăng.
-- Controller phải tạo Pod DaemonSet cho node mới.
-- Pod có thể cần pull image và hoàn thành readiness, nên `CURRENT/READY/AVAILABLE` tạm chưa khớp.
-- Việc rollout template mới đang diễn ra khiến `UPDATED` và `AVAILABLE` thay đổi động.
+- `DESIRED` can increase.
+- The controller must create a DaemonSet Pod for the new node.
+- The Pod may need time to pull the image and pass readiness, so `CURRENT/READY/AVAILABLE` lag temporarily.
+- An ongoing template rollout makes `UPDATED` and `AVAILABLE` shift dynamically.
 
-Do đó nên theo dõi **khoảng thời gian** và sự ổn định của node inventory, không đặt cảnh báo quá nhạy với một mẫu quan sát trong vài giây.
+Thus, monitor over a **time window** and account for node inventory stability rather than firing overly sensitive alerts on a few-second snapshot.
 
-## 8. Thực hành an toàn: chỉ chạy agent trên node lab được chọn
+## 8. Safe Hands-On Lab: Running the Agent Only on Selected Lab Nodes
 
-Mục tiêu lab:
+Lab objectives:
 
-1. Dùng DaemonSet để tạo **một Pod trên mỗi node lab có nhãn chỉ định**, không ảnh hưởng mọi node cluster.
-2. Quan sát DESIRED/CURRENT/READY/AVAILABLE và vị trí Pod.
-3. Mô phỏng agent **NotReady nhưng container vẫn chạy** bằng một file readiness tạm; thấy tại sao `CURRENT` có thể giữ nguyên trong khi `READY` giảm.
-4. Phục hồi readiness mà **không xóa Pod**.
-5. Dọn tài nguyên đúng phạm vi.
+1. Use a DaemonSet to create **one Pod on each lab node carrying a designated label**, without affecting all cluster nodes.
+2. Observe `DESIRED/CURRENT/READY/AVAILABLE` and Pod placement.
+3. Simulate an agent that is **NotReady while its container keeps running** via a temporary readiness file; observe why `CURRENT` can stay unchanged while `READY` drops.
+4. Restore readiness **without deleting the Pod**.
+5. Clean up strictly within scope.
 
-### 8.1. Điều kiện và cảnh báo
+### 8.1. Prerequisites and Warnings
 
-Lab dùng namespace `ds-observe` và label node riêng `training.example.com/daemonset-lab=true`. Chỉ thực hiện khi:
+The lab uses namespace `ds-observe` and dedicated node label `training.example.com/daemonset-lab=true`. Proceed only when:
 
-- Bạn có **cluster học tập** và quyền tạo namespace/DaemonSet/Pod.
-- Có **node riêng của lab** mà bạn được phép thêm/xóa nhãn; không thay nhãn node production/shared.
-- Cluster kéo được image BusyBox, đáp ứng Pod Security phù hợp và có CPU/RAM khả dụng.
-- Bạn đã ghi nhận trạng thái/nhãn node trước đó và biết cách dọn.
+- You have a **learning cluster** and permissions to create namespaces/DaemonSets/Pods.
+- You have **dedicated lab nodes** where you are permitted to add/remove labels; never edit labels on production or shared nodes.
+- The cluster can pull the BusyBox image, satisfies applicable Pod Security, and has available CPU/RAM.
+- You recorded prior node state/labels and know how to clean up.
 
-**Nếu không có quyền `update/patch nodes`, không thử vượt quyền.** Bạn vẫn có thể học hoàn toàn ở chế độ **chỉ đọc** bằng các lệnh Mục 5–6 với một DaemonSet có sẵn, hoặc yêu cầu quản trị viên tạo pool lab phù hợp.
+**If you lack `update/patch nodes` permissions, do not attempt to bypass access controls.** You can still complete the entire learning exercise **read-only** using Sections 5–6 against an existing DaemonSet, or ask an administrator to provision a lab node pool.
 
-### 8.2. Manifest DaemonSet không đặc quyền
+### 8.2. Non-Privileged DaemonSet Manifest
 
-Lưu thành `node-coverage-lab.yaml` ở máy thực hành:
+Save as `node-coverage-lab.yaml` on your workstation:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -743,40 +743,40 @@ spec:
           emptyDir: {}
 ~~~
 
-**Vì sao không dùng privileged/hostPath/hostNetwork?** Agent lab chỉ cần in heartbeat và kiểm tra một file trong `emptyDir`. Nó không cần đọc filesystem node hoặc thay đổi mạng node. Các agent production thật có thể cần quyền đặc biệt, nhưng không được sao chép quyền cao đó sang lab quan sát chỉ số.
+**Why not use privileged/hostPath/hostNetwork?** The lab agent only needs to print heartbeats and check a file inside `emptyDir`. It does not need to read the node filesystem or modify node networking. Real production agents may require elevated privileges, but never copy high privileges into a counter-observation lab.
 
-**Giải thích về `fsGroup`:** container chạy non-root; `fsGroup` giúp group của tiến trình có quyền thích hợp trên những volume được hỗ trợ (ở đây là `emptyDir`), để tạo và xóa file `/health/ready`. Nếu cluster có chính sách bảo mật hay image khác dẫn tới lỗi quyền, xem Events và mount permissions; đừng bỏ toàn bộ security context để "chữa" lỗi.
+**About `fsGroup`:** the container runs non-root; `fsGroup` gives the process group appropriate permissions on supported volumes (`emptyDir` here) to create and remove `/health/ready`. If cluster policies or a different image cause permission errors, check Events and mount permissions—never strip out the entire security context to "fix" an error.
 
-### 8.3. Chọn và gắn nhãn đúng node lab
+### 8.3. Select and Label the Right Lab Node
 
 ~~~bash
 kubectl config current-context
 kubectl cluster-info
 kubectl get nodes -o wide
 
-# Thay bằng tên node RIÊNG CỦA LAB đã được phép thay labels.
+# Replace with the DEDICATED LAB NODE name you are authorized to label.
 LAB_NODE="worker-lab-1"
 
-# Chỉ đọc trước khi gắn nhãn:
+# Read-only check before labeling:
 kubectl get node "$LAB_NODE" --show-labels
 kubectl describe node "$LAB_NODE"
 
-# Chỉ khi node thuộc quyền quản lý của bạn và nhãn này chưa tồn tại:
+# Only if you manage this node and the label does not already exist:
 kubectl label node "$LAB_NODE" training.example.com/daemonset-lab=true
 ~~~
 
-Nếu node đã có nhãn cùng key, **không dùng `--overwrite`** khi chưa biết lý do và owner. Tên `worker-lab-1` là placeholder, không phải node mặc định của Kubernetes.
+If the node already carries a label with the same key, **do not use `--overwrite`** without knowing its purpose and owner. `worker-lab-1` is a placeholder, not a default Kubernetes node name.
 
-Để tạo namespace lab riêng nếu chưa có và được phép:
+Create the dedicated lab namespace if it does not exist and you are permitted:
 
 ~~~bash
 kubectl create namespace ds-observe
 kubectl apply -f node-coverage-lab.yaml
 ~~~
 
-Nếu namespace đã tồn tại do bạn tạo trước, không cần tạo lại. Nếu namespace thuộc người khác, không được áp manifest hoặc xóa nó; chọn namespace khác đã được cấp phép và sửa `metadata.namespace` trong file.
+If you created the namespace earlier, skip creating it again. If it belongs to someone else, do not apply manifests or delete it; pick another authorized namespace and update `metadata.namespace` in the file.
 
-### 8.4. Đọc coverage khi một node được chọn
+### 8.4. Inspect Coverage When One Node Is Selected
 
 ~~~bash
 kubectl -n ds-observe get daemonset node-coverage-lab -o wide
@@ -785,48 +785,48 @@ kubectl -n ds-observe get pods -l app=node-coverage-lab -o wide
 kubectl get nodes -l training.example.com/daemonset-lab=true -o wide
 ~~~
 
-Sau khi controller/scheduler/kubelet hội tụ, với **chính xác một node đủ điều kiện**, bạn có thể thấy:
+Once the controller/scheduler/kubelet converge, with **exactly one eligible node**, you should see:
 
 ~~~text
 DESIRED=1  CURRENT=1  READY=1  UP-TO-DATE=1  AVAILABLE=1
 ~~~
 
-Nếu `DESIRED=0` dù node đã mang nhãn, kiểm tra taints, selector, affinity và điều kiện cluster. Nếu `CURRENT=1 READY=0`, kiểm tra Pod/Events và probe.
+If `DESIRED=0` despite the node carrying the label, check taints, selectors, affinity, and cluster conditions. If `CURRENT=1 READY=0`, inspect Pods/Events and probes.
 
-### 8.5. Mô phỏng agent NotReady nhưng không crash
+### 8.5. Simulate an Agent Being NotReady Without Crashing
 
-Lấy **tên Pod lab thật**:
+Fetch the **actual lab Pod name**:
 
 ~~~bash
 kubectl -n ds-observe get pods -l app=node-coverage-lab -o wide
 ~~~
 
-Đặt biến theo tên từ output và chỉ chạy khi xác minh Pod thuộc **node-coverage-lab**:
+Set the variable from the output and run only after verifying the Pod belongs to **node-coverage-lab**:
 
 ~~~bash
-LAB_POD="node-coverage-lab-THAY_TEN_THAT"
+LAB_POD="node-coverage-lab-REPLACE_REAL_NAME"
 
-# Xóa một file kiểm tra trong volume tạm (không phải dữ liệu node).
+# Remove the check file inside the temp volume (not node data).
 kubectl -n ds-observe exec "$LAB_POD" -c agent -- \
   rm -f /health/ready
 
-# Chờ qua vài chu kỳ readiness probe rồi quan sát.
+# Wait a few readiness probe cycles and observe.
 kubectl -n ds-observe get pods -l app=node-coverage-lab
 kubectl -n ds-observe get daemonset node-coverage-lab -o wide
 kubectl -n ds-observe describe pod "$LAB_POD"
 ~~~
 
-Trong lúc file không tồn tại:
+While the file is missing:
 
-- Container **vẫn chạy** và in heartbeat.
-- Readiness probe thất bại nên Pod **NotReady** sau ngưỡng cấu hình.
-- `CURRENT` thường vẫn là 1 (node vẫn có DaemonSet Pod).
-- `READY`/`AVAILABLE` có thể giảm về 0.
-- `restartCount` **không nhất thiết tăng** vì lab **không có liveness probe**; readiness thất bại không trực tiếp restart container.
+- The container **keeps running** and printing heartbeats.
+- The readiness probe fails, turning the Pod **NotReady** after the configured threshold.
+- `CURRENT` typically stays 1 (the node still has the DaemonSet Pod).
+- `READY`/`AVAILABLE` drop to 0.
+- `restartCount` **does not necessarily increment** because the lab **has no liveness probe**; readiness failure does not directly restart a container.
 
-Đây là tình huống quan trọng để phân biệt **coverage theo sự hiện diện** với **coverage theo khả năng phục vụ**.
+This is a vital exercise to distinguish **coverage by presence** from **coverage by serviceability**.
 
-### 8.6. Khôi phục readiness tại chỗ
+### 8.6. Restore Readiness in Place
 
 ~~~bash
 kubectl -n ds-observe exec "$LAB_POD" -c agent -- \
@@ -835,56 +835,56 @@ kubectl -n ds-observe exec "$LAB_POD" -c agent -- \
 kubectl -n ds-observe get pods -l app=node-coverage-lab -w
 ~~~
 
-Nhấn Ctrl+C khi Ready trở lại. Sau đó:
+Press Ctrl+C once Ready returns. Then:
 
 ~~~bash
 kubectl -n ds-observe get daemonset node-coverage-lab -o wide
 kubectl -n ds-observe logs "$LAB_POD" -c agent --tail=10
 ~~~
 
-`READY` có thể về 1 trước `AVAILABLE` vì `minReadySeconds: 5`. Việc tạo lại file readiness không có nghĩa agent production được phép tự báo Ready bất kể khả năng hoạt động; đây chỉ là **mô phỏng** để hiểu DaemonSet counters.
+`READY` may return to 1 before `AVAILABLE` because of `minReadySeconds: 5`. Recreating a readiness file does not mean production agents should fake readiness regardless of actual health; this is purely a **simulation** to understand DaemonSet counters.
 
-### 8.7. Tùy chọn: mở rộng coverage lên hai node lab
+### 8.7. Optional: Expand Coverage to Two Lab Nodes
 
-Chỉ nếu có **node thứ hai** do bạn sở hữu và được phép sửa label, gắn cùng nhãn:
+Only if you have a **second node** you own and are permitted to label, attach the same label:
 
 ~~~bash
-# Tùy chọn, chỉ trên node lab thứ hai được phê duyệt.
+# Optional, only on a second approved lab node.
 # SECOND_LAB_NODE="worker-lab-2"
 # kubectl label node "$SECOND_LAB_NODE" training.example.com/daemonset-lab=true
 
-# Quan sát khi tập node mục tiêu thay đổi:
+# Observe as the target node set changes:
 kubectl -n ds-observe get daemonset node-coverage-lab -o wide
 kubectl -n ds-observe get pods -l app=node-coverage-lab -o wide
 ~~~
 
-`DESIRED` có thể tăng từ 1 lên 2, sau đó `CURRENT/READY/AVAILABLE` hội tụ. **Không dùng control-plane node hoặc node shared** để tăng số cho đẹp. Nếu cluster chỉ có một node lab, không cần thực hiện bước này.
+`DESIRED` can increase from 1 to 2, followed by `CURRENT/READY/AVAILABLE` converging. **Never use a control-plane or shared node** just to make the numbers look nice. If the cluster has only one lab node, skip this step.
 
-### 8.8. Dọn lab có kiểm soát
+### 8.8. Controlled Lab Cleanup
 
-Trước khi dọn, khôi phục readiness (nếu chưa), xem DaemonSet chỉ có Pod lab, rồi:
+Before cleaning up, restore readiness (if not already done), verify the DaemonSet only owns lab Pods, then run:
 
 ~~~bash
-# Chỉ xóa đúng DaemonSet của bài.
+# Delete only this lesson's DaemonSet.
 kubectl -n ds-observe delete -f node-coverage-lab.yaml
 
-# Kiểm tra đã không còn Pod do DaemonSet này sở hữu.
+# Confirm no Pods owned by this DaemonSet remain.
 kubectl -n ds-observe get pods -l app=node-coverage-lab
 
-# Chỉ gỡ label do CHÍNH BẠN đã thêm trên node lab và không dùng cho mục đích khác.
+# Remove ONLY the label YOU added on the lab node when unused elsewhere.
 kubectl label node "$LAB_NODE" training.example.com/daemonset-lab-
 
-# Nếu đã tự gắn label lên node lab thứ hai, gỡ đúng nhãn đó tại node thứ hai.
+# If you labeled a second lab node, remove that label there too.
 # kubectl label node "$SECOND_LAB_NODE" training.example.com/daemonset-lab-
 ~~~
 
-Nếu namespace `ds-observe` hoàn toàn do bạn tạo và **không còn đối tượng khác**, có thể cân nhắc xóa namespace theo quy trình lab; không xóa namespace được chia sẻ.
+If namespace `ds-observe` was created solely by you and **contains no other objects**, you may delete the namespace per lab procedures; never delete shared namespaces.
 
-**Không xóa những DaemonSet thật trong `kube-system`**, không dùng `kubectl delete ds --all -A` và không gỡ nhãn của node khác. Bài học này **không yêu cầu** làm gián đoạn mạng hoặc agent bảo mật trên cluster thật.
+**Never delete real DaemonSets in `kube-system`**, never run `kubectl delete ds --all -A`, and never remove labels on other nodes. This lesson **does not require** disrupting networking or security agents on a real cluster.
 
-## 9. Theo dõi bằng metrics và cảnh báo
+## 9. Tracking with Metrics and Alerts
 
-`kubectl get` phù hợp để chẩn đoán tương tác, còn production cần metrics theo thời gian. Nếu cluster cài **kube-state-metrics**, một số metric quen thuộc cho DaemonSet status có thể bao gồm:
+`kubectl get` suits interactive diagnosis, whereas production needs time-series metrics. If the cluster runs **kube-state-metrics**, common metrics for DaemonSet status include:
 
 ~~~text
 kube_daemonset_status_desired_number_scheduled
@@ -895,11 +895,11 @@ kube_daemonset_status_updated_number_scheduled
 kube_daemonset_status_number_misscheduled
 ~~~
 
-Tên, labels và độ đầy đủ metric có thể thay đổi theo phiên bản/bộ thu thập; **kiểm tra dữ liệu thực** trước khi viết rule. `kube-state-metrics` phản ánh Kubernetes object status, không trực tiếp đo lưu lượng logs/metrics thật từ agent đến backend.
+Metric names, labels, and completeness can vary by version/collector; **verify live data** before writing alert rules. `kube-state-metrics` reflects Kubernetes object status, not live log/metric throughput from agents to backends.
 
-### 9.1. Tỷ lệ coverage và availability
+### 9.1. Coverage and Availability Ratios
 
-Với `DESIRED > 0`:
+When `DESIRED > 0`:
 
 \[
 \text{Presence coverage} =
@@ -921,101 +921,101 @@ Với `DESIRED > 0`:
 \frac{\text{updatedNumberScheduled}}{\text{desiredNumberScheduled}}
 \]
 
-Ví dụ `DESIRED=10`, `CURRENT=9`, `READY=8`, `AVAILABLE=7` và `UPDATED=8`:
+For example, with `DESIRED=10`, `CURRENT=9`, `READY=8`, `AVAILABLE=7`, and `UPDATED=8`:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 | --- | --- |
 | Presence coverage | 9/10 = **90%** |
 | Ready coverage | 8/10 = **80%** |
 | Available coverage | 7/10 = **70%** |
 | Version coverage | 8/10 = **80%** |
 
-**Chú ý mẫu số 0:** khi `DESIRED=0`, **không chia cho 0** hoặc tự mặc định "100% khỏe". Trạng thái đúng phải phụ thuộc chính sách: không có node mục tiêu là **EXPECTED_EMPTY** hay **UNEXPECTED_ZERO_TARGETS**?
+**Watch out for division by zero:** when `DESIRED=0`, **do not divide by 0** or default to "100% healthy". Proper classification depends on policy: is having zero target nodes **EXPECTED_EMPTY** or **UNEXPECTED_ZERO_TARGETS**?
 
-**Không thay tỉ lệ bằng số Pod thô** nếu node count biến động do autoscaler. Một agent Ready trên 8 node khi cluster còn 8 eligible nodes khác với 8 agent Ready trên 20 eligible nodes.
+**Do not replace ratios with raw Pod counts** when node counts fluctuate via autoscaling. Eight Ready agents when 8 eligible nodes exist is very different from 8 Ready agents out of 20 eligible nodes.
 
-### 9.2. Mẫu ý tưởng cảnh báo
+### 9.2. Alert Design Patterns
 
-Có thể xây các cảnh báo theo hướng:
+Alerts can follow these patterns:
 
-| Cảnh báo | Điều kiện khái niệm | Vì sao cần khoảng thời gian chờ? |
+| Alert | Conceptual Condition | Why a Wait Window Is Needed |
 | --- | --- | --- |
-| **Coverage missing** | `desiredNumberScheduled > currentNumberScheduled` | Node mới vào cluster/controller đang hội tụ |
-| **Unhealthy agent** | `currentNumberScheduled > numberReady` hoặc `desired > available` | Image pull/startup/`minReadySeconds` có độ trễ |
-| **Rollout incomplete** | `desiredNumberScheduled > updatedNumberScheduled` kéo dài ngoài window rollout | Có thể đang thực hiện update bình thường |
-| **Out-of-scope Pod** | `numberMisscheduled > 0` kéo dài | Node labels/taints vừa đổi, controller đang cleanup |
-| **Unexpected zero desired** | `desiredNumberScheduled = 0` trong pool được yêu cầu có agent | Sai selector hoặc node pool rỗng do lỗi |
-| **Agent not delivering** | Log/metric ingest rate hoặc heartbeat nghiệp vụ biến mất | Pod Ready không bảo đảm dữ liệu đến đích |
+| **Coverage missing** | `desiredNumberScheduled > currentNumberScheduled` | New node joining cluster / controller converging |
+| **Unhealthy agent** | `currentNumberScheduled > numberReady` or `desired > available` | Image pull / startup / `minReadySeconds` latency |
+| **Rollout incomplete** | `desiredNumberScheduled > updatedNumberScheduled` persisting past rollout window | Normal update may be underway |
+| **Out-of-scope Pod** | `numberMisscheduled > 0` persisting | Node labels/taints just changed; controller cleaning up |
+| **Unexpected zero desired** | `desiredNumberScheduled = 0` in a pool requiring an agent | Misconfigured selector or accidentally empty node pool |
+| **Agent not delivering** | Log/metric ingest rate or business heartbeat disappears | Pod Ready does not guarantee data reaches destination |
 
-Không phải lúc nào `desired > ready` cũng cần page khẩn cấp: với DaemonSet phục vụ security/CNI có SLO khác agent log thử nghiệm. Cần xác định **mức độ nghiêm trọng**, số node chịu ảnh hưởng, thời gian lỗi và hậu quả thực trước khi đặt ngưỡng.
+Not every `desired > ready` needs an urgent page: a security/CNI DaemonSet has a stricter SLO than an experimental log agent. Define **severity**, affected node count, failure duration, and real impact before setting thresholds.
 
-### 9.3. Một số truy vấn PromQL minh họa
+### 9.3. Illustrative PromQL Queries
 
-Giả sử kube-state-metrics có các metric trên với labels `namespace` và `daemonset` như cấu hình phổ biến:
+Assuming `kube-state-metrics` exposes those metrics with `namespace` and `daemonset` labels as commonly configured:
 
 ~~~promql
-# Các node mục tiêu đang thiếu Pod theo tổng hợp trạng thái.
+# Target nodes currently missing a Pod per status summary.
 kube_daemonset_status_desired_number_scheduled{namespace="ds-observe",daemonset="node-coverage-lab"}
 -
 kube_daemonset_status_current_number_scheduled{namespace="ds-observe",daemonset="node-coverage-lab"}
 ~~~
 
 ~~~promql
-# Node mục tiêu chưa có Pod Ready.
+# Target nodes without a Ready Pod yet.
 kube_daemonset_status_desired_number_scheduled{namespace="ds-observe",daemonset="node-coverage-lab"}
 -
 kube_daemonset_status_number_ready{namespace="ds-observe",daemonset="node-coverage-lab"}
 ~~~
 
 ~~~promql
-# Có Pod đang nằm trên node ngoài phạm vi DaemonSet.
+# Pods running on nodes outside the DaemonSet's scope.
 kube_daemonset_status_number_misscheduled{namespace="ds-observe",daemonset="node-coverage-lab"} > 0
 ~~~
 
-Đây là **ý tưởng truy vấn** để học. PromQL production nên kiểm tra labels thực tế, bảo vệ khỏi missing series, đặc điểm nhiều cluster và đặt `for:` phù hợp trong alert rule. Không dùng một biểu thức trừ đơn giản làm kết luận tuyệt đối trong lúc status có độ trễ hoặc metric chưa cập nhật đồng bộ.
+These are **query concepts** for learning. Production PromQL should verify actual labels, guard against missing series, account for multi-cluster setups, and set appropriate `for:` clauses in alert rules. Never treat a simple subtraction expression as absolute truth while status lags or metrics update asynchronously.
 
-### 9.4. Theo dõi theo node hay theo DaemonSet?
+### 9.4. Monitoring by Node or by DaemonSet?
 
-Metric tổng hợp DaemonSet cho biết **có vấn đề**, nhưng để biết **node nào** cần ánh xạ Pod → `spec.nodeName` và trạng thái Pod. Nếu muốn dashboard chi tiết, có thể kết hợp:
+Aggregate DaemonSet metrics tell you **there is a problem**, whereas finding **which node** requires mapping Pods → `spec.nodeName` and Pod status. For a detailed dashboard, combine:
 
-- Node readiness, taints, labels và inventory node.
-- Kubernetes Pod info/owner, Pod readiness, container waiting reason, restartCount.
-- DaemonSet status và revision/image được rollout.
-- Metric ứng dụng: log events forwarded, scrape success, backlog, buffer/queue size.
+- Node readiness, taints, labels, and node inventory.
+- Kubernetes Pod info/owner, Pod readiness, container waiting reasons, `restartCount`.
+- DaemonSet status and rolled-out revision/image.
+- Application metrics: log events forwarded, scrape success, backlog, buffer/queue size.
 
-**Đừng dùng `numberReady` làm đại diện duy nhất cho thành công của collector**. Agent có thể chạy khỏe nhưng vẫn không gửi được dữ liệu vì credential, TLS, NetworkPolicy hoặc backend quá tải.
+**Do not use `numberReady` as the sole proxy for collector success.** An agent can run healthily yet fail to ship data due to credentials, TLS, NetworkPolicy, or backend overload.
 
-## 10. Troubleshooting: DaemonSet chưa bao phủ đủ node
+## 10. Troubleshooting: DaemonSet Not Covering Enough Nodes
 
-### 10.1. Quy trình quyết định
+### 10.1. Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["DESIRED/CURRENT/READY/AVAILABLE chưa đạt"] --> B["Kiểm tra context, namespace, DaemonSet generation"]
-    B --> C["Đối chiếu node selector, affinity, taints/tolerations"]
-    C --> D{"Node mục tiêu có DaemonSet Pod?"}
-    D -->|Không| E["Controller events, admission, quota, scheduler, capacity"]
-    D -->|Có| F{"Pod đã được schedule tới đúng node?"}
-    F -->|Chưa| G["Events FailedScheduling, constraints, resource"]
-    F -->|Rồi| H{"Pod/container Ready?"}
-    H -->|Không| I["Describe Pod, logs, image pull, probe, volume/CNI"]
-    H -->|Có| J{"Available và template đã updated?"}
-    J -->|Chưa| K["minReadySeconds, rolling update, revision, hostPort conflict"]
-    J -->|Có| L["Kiểm tra agent thực sự gửi/thu thập dữ liệu"]
+    A["DESIRED/CURRENT/READY/AVAILABLE not met"] --> B["Check context, namespace, DaemonSet generation"]
+    B --> C["Cross-check node selector, affinity, taints/tolerations"]
+    C --> D{"Target node has DaemonSet Pod?"}
+    D -->|No| E["Controller events, admission, quota, scheduler, capacity"]
+    D -->|Yes| F{"Pod scheduled to the right node?"}
+    F -->|Not yet| G["FailedScheduling events, constraints, resources"]
+    F -->|Yes| H{"Pod/container Ready?"}
+    H -->|No| I["Describe Pod, logs, image pull, probes, volume/CNI"]
+    H -->|Yes| J{"Available and template updated?"}
+    J -->|Not yet| K["minReadySeconds, rolling update, revision, hostPort conflict"]
+    J -->|Yes| L["Verify agent is actually shipping/collecting data"]
 ~~~
 
-### 10.2. Tình huống A — `DESIRED=0` dù cluster có node
+### 10.2. Scenario A — `DESIRED=0` Despite Cluster Having Nodes
 
-**Hiện tượng:** DaemonSet có 0 desired/current/ready; người dùng nghĩ nó "không chạy được".
+**Symptom:** DaemonSet shows 0 desired/current/ready; users think it "cannot run".
 
-**Khả năng:**
+**Possibilities:**
 
-- `nodeSelector` chọn nhãn không tồn tại hoặc khác giá trị.
-- Tất cả node hiện tại ngoài phạm vi affinity/taints/tolerations.
-- Cluster không có node thuộc pool/OS/architecture được chỉ định.
-- Tên cluster/context đang trỏ sai môi trường.
+- `nodeSelector` picks a nonexistent label or mismatched value.
+- All current nodes fall outside affinity/taints/tolerations.
+- The cluster has no nodes in the specified pool/OS/architecture.
+- Current cluster/context points to the wrong environment.
 
-**Kiểm tra:**
+**Checks:**
 
 ~~~bash
 kubectl config current-context
@@ -1024,44 +1024,44 @@ kubectl get nodes --show-labels
 kubectl get nodes -o wide
 ~~~
 
-**Cách xử lý:** xác nhận **phạm vi mục tiêu theo yêu cầu vận hành** trước khi sửa nhãn hoặc selector; không gắn nhãn đại trà mọi node để ép DESIRED tăng. Nếu pool đó vốn tạm thời rỗng, 0 có thể hợp lệ.
+**Resolution:** confirm **target scope per operational requirements** before editing labels or selectors; never label nodes indiscriminately just to force DESIRED up. If that pool is intentionally empty right now, 0 may be valid.
 
-### 10.3. Tình huống B — `DESIRED=6 CURRENT=5`
+### 10.3. Scenario B — `DESIRED=6 CURRENT=5`
 
-**Hiện tượng:** một node mục tiêu chưa có Pod agent.
+**Symptom:** one target node lacks an agent Pod.
 
-**Cách làm:** đối chiếu danh sách node mục tiêu với Pod `-o wide` để tìm node thiếu. Nếu đã có Pod `Pending` chưa gán node, xem `describe pod` và Events. Nếu hoàn toàn không có Pod cho node đó, xem `describe daemonset` và lỗi tạo Pod/admission/quota.
+**Approach:** compare the target node list against `pods -o wide` to identify the missing node. If a `Pending` Pod exists with no node assigned, inspect `describe pod` and Events. If no Pod exists at all for that node, inspect `describe daemonset` and Pod-creation/admission/quota errors.
 
-Không kết luận thiếu Pod nào bằng cách lấy **số thứ tự trong danh sách Pod**, vì tên Pod DaemonSet không mặc định chứa tên node một cách dễ đọc.
+Do not identify missing Pods by **counting index positions in the Pod list**, because DaemonSet Pod names do not embed readable node names by default.
 
-### 10.4. Tình huống C — `CURRENT=DESIRED` nhưng `READY` thấp
+### 10.4. Scenario C — `CURRENT=DESIRED` but `READY` Is Low
 
-**Hiện tượng:** Pod đã được tạo ở mọi node mục tiêu nhưng một số chưa sẵn sàng.
+**Symptom:** Pods exist on all target nodes, yet some are not ready.
 
-| Dấu hiệu Pod | Nên điều tra |
+| Pod Signal | What to Investigate |
 | --- | --- |
-| `ImagePullBackOff` | Registry, tag/digest, credentials, DNS/network từ node |
-| `CrashLoopBackOff` | Process exit, config, OOM, liveness/startup, logs `--previous` |
-| `Running` nhưng `0/1 Ready` | Readiness probe, app dependency, cổng/path/health command |
-| `Pending`, `FailedMount` | CSI/volume host permissions, node disk |
-| `ContainerCreating` kéo dài | Runtime, CNI, pull image, mounts |
-| `Evicted` | Memory/disk pressure trên node, kubelet eviction |
+| `ImagePullBackOff` | Registry, tag/digest, credentials, DNS/network from node |
+| `CrashLoopBackOff` | Process exit, config, OOM, liveness/startup, `logs --previous` |
+| `Running` with `0/1 Ready` | Readiness probe, app dependencies, port/path/health command |
+| `Pending`, `FailedMount` | CSI/host volume permissions, node disk |
+| Prolonged `ContainerCreating` | Runtime, CNI, image pull, mounts |
+| `Evicted` | Node memory/disk pressure, kubelet eviction |
 
-`READY` thấp không được chữa bằng cách thay `spec.replicas` (DaemonSet không có trường đó). Phải điều tra **Pod trên node cụ thể** và điều kiện runtime.
+Low `READY` is never fixed by changing `spec.replicas` (DaemonSet has no such field). Investigate **the Pod on the specific node** and runtime conditions.
 
-### 10.5. Tình huống D — `READY=DESIRED` nhưng `AVAILABLE` thấp
+### 10.5. Scenario D — `READY=DESIRED` but `AVAILABLE` Is Low
 
-**Hiện tượng:** Pod đều Ready, nhưng DaemonSet vẫn chưa Available hoàn toàn.
+**Symptom:** All Pods are Ready, yet the DaemonSet is not fully Available.
 
-**Giải thích phổ biến:** `minReadySeconds` yêu cầu Pod giữ Ready liên tục đủ lâu; hoặc status/controller/metrics chưa đồng bộ ngay trong thời điểm bạn xem. Đọc `spec.minReadySeconds`, Pod readiness transitions, Events và quan sát lại sau thời gian hợp lý.
+**Common explanation:** `minReadySeconds` requires Pods to stay continuously Ready long enough; or status/controller/metrics have not finished syncing at the moment you looked. Check `spec.minReadySeconds`, Pod readiness transitions, and Events, and re-check after a reasonable interval.
 
-Đừng tăng tài nguyên hoặc restart hàng loạt Pod khi chúng mới Ready trong lúc rollout.
+Do not bump resources or mass-restart Pods when they just turned Ready during a rollout.
 
-### 10.6. Tình huống E — `UP-TO-DATE` thấp
+### 10.6. Scenario E — `UP-TO-DATE` Is Low
 
-**Hiện tượng:** agent v1 vẫn chạy trên vài node dù DaemonSet template đã đổi sang v2.
+**Symptom:** agent v1 still runs on several nodes even though the DaemonSet template changed to v2.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 kubectl -n "$NS" get daemonset "$DS" -o yaml
@@ -1070,46 +1070,46 @@ kubectl -n "$NS" rollout history daemonset/"$DS"
 kubectl -n "$NS" get pods -l app=node-monitor -o wide
 ~~~
 
-Xem `updateStrategy`: nếu là `OnDelete`, controller có thể đang **chờ người vận hành thay Pod có kiểm soát**. Nếu RollingUpdate, xem `maxUnavailable`, `maxSurge`, readiness, capacity và hostPort. Không ép cập nhật CNI/security agent bằng cách xóa mọi Pod cùng lúc.
+Check `updateStrategy`: if set to `OnDelete`, the controller may be **waiting for operators to replace Pods selectively**. If `RollingUpdate`, check `maxUnavailable`, `maxSurge`, readiness, capacity, and `hostPort`. Never force-update CNI/security agents by deleting every Pod at once.
 
-### 10.7. Tình huống F — `MISSCHEDULED>0`
+### 10.7. Scenario F — `MISSCHEDULED>0`
 
-**Hiện tượng:** Pod agent đang có trên node mà DaemonSet hiện không nên chạy.
+**Symptom:** an agent Pod exists on a node where the DaemonSet should no longer run.
 
-Khả năng:
+Possibilities:
 
-- Node vừa đổi label làm hết khớp selector.
-- Node taint/policy đổi; controller đang thu hồi Pod cũ.
-- Template và Pod cũ còn khác version/constraints, gây trạng thái chuyển tiếp.
+- The node's label just changed and no longer matches the selector.
+- Node taints/policies changed; the controller is reclaiming the old Pod.
+- Template and old Pod still differ in version/constraints, creating a transient state.
 
-Hướng xử lý là tìm **đúng node có Pod out-of-scope**, xem labels/taints, DaemonSet selector và ownerReferences. Nếu chưa quá thời gian hội tụ, theo dõi controller. Không vội xóa Pod thuộc DaemonSet hạ tầng quan trọng mà không biết tác động.
+Identify **exactly which node holds the out-of-scope Pod**, inspect labels/taints, DaemonSet selector, and `ownerReferences`. If within convergence time, watch the controller. Never hastily delete Pods of critical infrastructure DaemonSets without knowing the impact.
 
-### 10.8. Tình huống G — Agent không chạy trên control-plane node
+### 10.8. Scenario G — Agent Not Running on Control-Plane Nodes
 
-Nếu node control-plane mang taint `node-role.kubernetes.io/control-plane:NoSchedule` hoặc bị loại qua nodeSelector, DaemonSet có thể **không nhắm** tới node đó. Đây có thể là thiết kế chủ ý.
+If control-plane nodes carry `node-role.kubernetes.io/control-plane:NoSchedule` or are excluded by `nodeSelector`, the DaemonSet may **intentionally exclude** those nodes. This may be by design.
 
-Trước khi thêm toleration, hỏi:
+Before adding a toleration, ask:
 
-1. Agent có thật sự cần chạy trên control plane?
-2. Nó có quyền đọc host/privileged/hostNetwork gây rủi ro không?
-3. Dung lượng CPU/RAM của control-plane node có đủ không?
-4. Nhà cung cấp managed Kubernetes có cho phép schedule Pod lên control plane không?
+1. Does the agent truly need to run on the control plane?
+2. Do its host read/`privileged`/`hostNetwork` rights pose a risk?
+3. Do control-plane nodes have sufficient CPU/RAM capacity?
+4. Does your managed Kubernetes provider allow scheduling Pods onto the control plane?
 
-Trên nhiều dịch vụ managed, control-plane nodes không hiện như worker nodes có thể schedule. Không thể "tăng coverage control-plane" bằng cách patch DaemonSet trong trường hợp đó.
+On many managed services, control-plane nodes are not exposed as schedulable worker nodes. You cannot "increase control-plane coverage" by patching a DaemonSet in those environments.
 
-### 10.9. Tình huống H — Node autoscaling liên tục làm coverage dao động
+### 10.9. Scenario H — Frequent Node Autoscaling Causes Coverage Fluctuations
 
-Khi Cluster Autoscaler hoặc cơ chế cấp phát node tự động thêm/xóa node:
+When Cluster Autoscaler or automatic node provisioning adds/removes nodes:
 
-- DESIRED tăng/giảm theo tập node đủ điều kiện.
-- Agent cần thời gian để kéo image và Ready.
-- Node được drain/xóa có thể khiến Pod chuyển trạng thái trong khoảng ngắn.
+- `DESIRED` rises/falls with the eligible node set.
+- The agent needs time to pull its image and become Ready.
+- Drained/removed nodes can briefly put Pods into transitional states.
 
-Cảnh báo nên có cửa sổ chờ thích hợp và theo dõi **độ trễ agent hội tụ sau khi node Ready**. Đừng đặt alert chỉ dựa một snapshot `desired != available` mà không xét node churn và SLO.
+Alerts should include appropriate wait windows and track **agent convergence latency after Node Ready**. Do not alert solely on a single `desired != available` snapshot without considering node churn and SLOs.
 
-## 11. Case study: agent bảo mật không có trên một worker Linux
+## 11. Case Study: Security Agent Missing on One Linux Worker
 
-Một cluster có sáu node:
+A cluster has six nodes:
 
 ~~~text
 linux-a  workload-pool=security  Ready
@@ -1120,34 +1120,34 @@ linux-e  workload-pool=security  NotReady
 control  role=control-plane, tainted
 ~~~
 
-Chính sách yêu cầu agent ở **mọi worker có `workload-pool=security`**, không chạy trên control plane. DaemonSet báo:
+Policy requires the agent on **every worker with `workload-pool=security`**, not on the control plane. The DaemonSet reports:
 
 ~~~text
 DESIRED=5 CURRENT=4 READY=3 UP-TO-DATE=4 AVAILABLE=3
 ~~~
 
-### 11.1. Điều tra coverage
+### 11.1. Investigating Coverage
 
-Đầu tiên đối chiếu Pod với node:
+First map Pods to nodes:
 
-| Node | Được chọn? | Pod agent | Ready | Nhận định |
+| Node | Selected? | Agent Pod | Ready | Assessment |
 | --- | --- | --- | --- | --- |
-| linux-a | Có | Có | Có | Covered |
-| linux-b | Có | Có | Có | Covered |
-| linux-c | Có | Có | Có | Covered |
-| linux-d | Có | Có | **Không** | Present but unhealthy |
-| linux-e | Có | **Không** | Không | Missing Pod |
-| control | Không | Không | — | Excluded đúng chính sách |
+| linux-a | Yes | Yes | Yes | Covered |
+| linux-b | Yes | Yes | Yes | Covered |
+| linux-c | Yes | Yes | Yes | Covered |
+| linux-d | Yes | Yes | **No** | Present but unhealthy |
+| linux-e | Yes | **No** | No | Missing Pod |
+| control | No | No | — | Excluded per policy |
 
-### 11.2. Điều tra nguyên nhân khác nhau
+### 11.2. Investigating Distinct Root Causes
 
-**linux-d:** đọc Pod Events cho thấy readiness probe thất bại vì agent chưa kết nối đến backend. Cần xem proxy, TLS, NetworkPolicy, credential và endpoint backend. Không cần tạo thêm một Pod trên node này.
+**linux-d:** Pod Events show readiness probe failure because the agent has not connected to the backend. Check proxy, TLS, NetworkPolicy, credentials, and backend endpoint. No extra Pod needs to be created on this node.
 
-**linux-e:** node đang NotReady, chưa thấy Pod agent. Cần kiểm tra Node conditions, taints, kubelet connectivity, scheduling/Pod creation. Không nên chỉ vì node NotReady mà tự bỏ node khỏi phép kiểm đếm nếu controller vẫn xác định nó cần agent.
+**linux-e:** node is NotReady and has no agent Pod. Check Node conditions, taints, kubelet connectivity, and scheduling/Pod creation. Do not drop the node from your counts just because it is NotReady if the controller still considers it in scope for the agent.
 
-**control:** không thuộc yêu cầu, nên không cần agent. Tăng số Pod chỉ để bằng số node cluster sẽ làm sai mục tiêu thiết kế.
+**control:** excluded by policy, so no agent is needed. Increasing Pod counts just to match total cluster nodes would violate the design goal.
 
-### 11.3. Kết quả báo cáo tốt
+### 11.3. Clear Report Output
 
 ~~~text
 DaemonSet: security-agent
@@ -1156,129 +1156,129 @@ Desired: 5
 Current: 4
 Ready: 3
 Available: 3
-Missing on: linux-e (Node NotReady; đang điều tra kubelet/network)
+Missing on: linux-e (Node NotReady; investigating kubelet/network)
 Unhealthy on: linux-d (Pod present; readiness/backend connection)
 Excluded intentionally: control
 Next actions:
-  - Khôi phục Node conditions và khả năng chạy Pod trên linux-e
-  - Kiểm tra kết nối agent → backend trên linux-d
-  - Xác minh ingestion/heartbeat sau khi READY và AVAILABLE hội tụ
+  - Restore Node conditions and Pod execution capability on linux-e
+  - Inspect agent -> backend connectivity on linux-d
+  - Verify ingestion/heartbeat once READY and AVAILABLE converge
 ~~~
 
-Đây là **bản mẫu phân tích**, không phải trạng thái thực tế của hệ thống người học. Nó minh họa rằng hai node không được bao phủ hoàn chỉnh có thể cần **hai cách sửa hoàn toàn khác nhau**.
+This is an **analysis template**, not live state from a learner's system. It illustrates how two incompletely covered nodes can require **two completely different fixes**.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài tập 1 — Vì sao DaemonSet không có `replicas`?
+### Exercise 1 — Why Doesn't a DaemonSet Have `replicas`?
 
-Một cluster có bốn node, trong đó ba worker mang label `node-pool=observability`. DaemonSet chọn label này. Hỏi số Pod mong muốn là bao nhiêu và ai quyết định?
+A cluster has four nodes, of which three workers carry `node-pool=observability`. A DaemonSet selects that label. What is the desired Pod count, and who decides it?
 
-**Gợi ý đáp án:** Sau khi controller hội tụ và không có ràng buộc khác loại trừ node, **DESIRED=3**. DaemonSet controller xác định theo tập node mục tiêu, không dùng `spec.replicas`.
+**Suggested answer:** Once the controller converges and assuming no other constraints exclude nodes, **DESIRED=3**. The DaemonSet controller determines it from the target node set rather than `spec.replicas`.
 
-### Bài tập 2 — `CURRENT` và `READY`
+### Exercise 2 — `CURRENT` and `READY`
 
-DaemonSet báo `DESIRED=6 CURRENT=6 READY=4`. Có chắc đang thiếu hai Pod không?
+A DaemonSet reports `DESIRED=6 CURRENT=6 READY=4`. Are two Pods definitely missing?
 
-**Gợi ý đáp án:** Không. Pod có thể đã hiện diện trên cả sáu node mục tiêu, nhưng hai node có Pod **NotReady**. Kiểm tra Pod/container readiness, logs, Events và node health.
+**Suggested answer:** No. Pods may already exist on all six target nodes, while two nodes have **NotReady** Pods. Check Pod/container readiness, logs, Events, and node health.
 
-### Bài tập 3 — `AVAILABLE` thấp hơn `READY`
+### Exercise 3 — `AVAILABLE` Lower Than `READY`
 
-DaemonSet có `minReadySeconds: 15`, báo `DESIRED=3 READY=3 AVAILABLE=2`. Vì sao?
+A DaemonSet has `minReadySeconds: 15` and reports `DESIRED=3 READY=3 AVAILABLE=2`. Why?
 
-**Gợi ý đáp án:** Có thể một Pod vừa Ready nhưng chưa duy trì đủ 15 giây, hoặc status chưa đồng bộ. Cần quan sát thời gian readiness và điều kiện Pod thay vì tạo Pod bù.
+**Suggested answer:** One Pod may have just become Ready without staying Ready for 15 continuous seconds yet, or status has not synced. Observe readiness duration and Pod conditions instead of creating extra Pods.
 
-### Bài tập 4 — `UP-TO-DATE` thấp nhưng mọi agent đều Ready
+### Exercise 4 — Low `UP-TO-DATE` While All Agents Are Ready
 
-DaemonSet `DESIRED=10 READY=10 UPDATED=7`. Điều này nói gì về rollout?
+DaemonSet `DESIRED=10 READY=10 UPDATED=7`. What does this tell you about the rollout?
 
-**Gợi ý đáp án:** Hiện có agent Ready trên tất cả node mục tiêu, nhưng **ba node chưa được ghi nhận có Pod template mới**. Xem update strategy, Pod image/revision và tiến độ rollout.
+**Suggested answer:** All target nodes currently have Ready agents, but **three nodes are not yet recorded on the new Pod template**. Check update strategy, Pod images/revisions, and rollout progress.
 
-### Bài tập 5 — `MISSCHEDULED=2`
+### Exercise 5 — `MISSCHEDULED=2`
 
-Hai node mới bị bỏ label `workload-pool=agent` nhưng vẫn còn Pod agent trong ít phút. Status có thể thay đổi ra sao?
+Two nodes recently had `workload-pool=agent` removed yet still host agent Pods for a few minutes. How might status behave?
 
-**Gợi ý đáp án:** Node có Pod nhưng không còn thỏa phạm vi có thể làm `numberMisscheduled` tăng tạm thời. Controller cần thời gian đánh giá và thu hồi Pod; kiểm tra nhãn/taints, owner và tiến độ.
+**Suggested answer:** Nodes with Pods that are no longer in scope can temporarily raise `numberMisscheduled`. The controller needs time to re-evaluate and reclaim Pods; inspect labels/taints, ownership, and progress.
 
-### Bài tập 6 — Desired bằng 0
+### Exercise 6 — Desired Equals 0
 
-Một DaemonSet bảo mật báo `DESIRED=0 CURRENT=0 READY=0`. Có thể đánh giá 100% khỏe không?
+A security DaemonSet reports `DESIRED=0 CURRENT=0 READY=0`. Can you rate it 100% healthy?
 
-**Gợi ý đáp án:** Không tự kết luận. Cần biết chính sách phải bảo vệ những node nào; nếu không node nào đủ điều kiện theo thiết kế thì có thể là expected, nhưng nếu cluster có Linux workers cần bảo vệ thì đó là lỗi coverage phạm vi.
+**Suggested answer:** Not without context. You must check which nodes policy requires protecting; if no nodes qualify by design, it may be expected, whereas if Linux workers exist that require protection, this is a scope-coverage failure.
 
-### Bài tập 7 — Pod trên node control plane
+### Exercise 7 — Pods on Control-Plane Nodes
 
-Một DaemonSet không chạy trên control-plane node có taint `NoSchedule`, dù container image phù hợp. Nên làm gì trước khi thêm toleration?
+A DaemonSet does not run on control-plane nodes tainted `NoSchedule`, even though the container image is compatible. What should you do before adding a toleration?
 
-**Gợi ý đáp án:** Xác nhận agent có cần trên control plane, nhà cung cấp có cho schedule không, quyền/hiệu năng, các ràng buộc selector/affinity. Không thêm toleration chỉ để tăng DESIRED.
+**Suggested answer:** Confirm whether the agent is actually needed on the control plane, whether the provider allows scheduling there, permissions/performance impact, and selector/affinity rules. Never add tolerations solely to increase DESIRED.
 
-### Bài tập 8 — Pod NotReady có làm tăng restartCount không?
+### Exercise 8 — Does Pod NotReady Increment `restartCount`?
 
-Lab `node-coverage-lab` xóa `/health/ready`; container vẫn in heartbeat. `READY` giảm. Bộ đếm restart có bắt buộc tăng không?
+In the `node-coverage-lab` exercise, `/health/ready` is deleted; the container keeps printing heartbeats and `READY` drops. Must `restartCount` increase?
 
-**Gợi ý đáp án:** Không. **Readiness failure** không trực tiếp restart container; `CURRENT` có thể không đổi, `READY/AVAILABLE` giảm. Liveness/startup hoặc process exit mới có thể dẫn tới restart theo chính sách.
+**Suggested answer:** No. **Readiness failure** does not directly restart a container; `CURRENT` may stay unchanged while `READY/AVAILABLE` drop. Liveness/startup failures or process exits trigger restarts per policy.
 
-### Bài tập 9 — Node mới vào cluster
+### Exercise 9 — New Node Joins Cluster
 
-DaemonSet đang `DESIRED=5 READY=5`. Node worker thứ sáu vào cluster và đủ điều kiện; ngay lúc đó `DESIRED=6 READY=5`. Đây luôn là incident nghiêm trọng?
+A DaemonSet is at `DESIRED=5 READY=5`. A sixth eligible worker joins and right then `DESIRED=6 READY=5`. Is this always a severe incident?
 
-**Gợi ý đáp án:** Chưa chắc. Controller cần tạo Pod, scheduler chọn node, runtime kéo image và probes chạy. Cần đo thời gian hội tụ và SLO, tránh cảnh báo ngay theo một ảnh chụp đơn.
+**Suggested answer:** Not necessarily. The controller must create the Pod, the scheduler assigns it, the runtime pulls the image, and probes run. Measure convergence time and SLOs rather than alerting immediately on a single snapshot.
 
-### Bài tập 10 — DaemonSet trên node có hai Pod khi rollout
+### Exercise 10 — Two Pods of a DaemonSet on One Node During Rollout
 
-Trong lúc cập nhật, bạn nhìn thấy hai Pod thuộc cùng DaemonSet trên một node. Có chắc controller lỗi không?
+During an update, you see two Pods belonging to the same DaemonSet on one node. Is the controller definitely malfunctioning?
 
-**Gợi ý đáp án:** Không nhất thiết. Nếu chiến lược và phiên bản cho phép `maxSurge>0`, có thể có Pod cũ/mới cùng tồn tại tạm thời trên node. Kiểm tra `updateStrategy`, revision, hostPort conflict và status. Đừng dùng tổng Pod làm phép đo duy nhất cho số node được bao phủ.
+**Suggested answer:** Not necessarily. If the strategy and Kubernetes version allow `maxSurge>0`, old and new Pods can coexist briefly on a node. Inspect `updateStrategy`, revisions, `hostPort` conflicts, and status. Never use raw Pod totals as the sole measure of covered nodes.
 
-### Bài tập 11 — Cordon node
+### Exercise 11 — Cordoning a Node
 
-Bạn cordon một worker để bảo trì nhưng DaemonSet vẫn chạy và sau đó vẫn được tạo Pod trên node. Có phải DaemonSet phớt lờ scheduler?
+You cordon a worker for maintenance, yet the DaemonSet keeps running and later even gets a Pod created there. Is the DaemonSet ignoring the scheduler?
 
-**Gợi ý đáp án:** Không. DaemonSet có những toleration đặc biệt, bao gồm trường hợp unschedulable trong cơ chế hiện đại; behavior phụ thuộc scheduling/node policies. Cordon không tương đương xóa/loại node khỏi DaemonSet.
+**Suggested answer:** No. DaemonSets have special tolerations, including for unschedulable nodes in modern Kubernetes; behavior depends on scheduling/node policies. Cordoning is not equivalent to removing/excluding a node from a DaemonSet.
 
-### Bài tập 12 — Tìm node thiếu agent
+### Exercise 12 — Finding the Node Missing an Agent
 
-Bạn có `DESIRED=4 CURRENT=3` nhưng bảng DaemonSet không hiển thị tên node thiếu. Cần ghép những nguồn dữ liệu nào?
+You see `DESIRED=4 CURRENT=3`, yet the DaemonSet table does not list the missing node's name. Which data sources must you combine?
 
-**Gợi ý đáp án:** DaemonSet spec selector/affinity/tolerations, danh sách node/labels/taints, Pod labels/ownerReferences, `spec.nodeName`, Pod readiness và Events. Đối chiếu từng node mục tiêu với sự hiện diện Pod để tìm **MISSING**.
+**Suggested answer:** DaemonSet spec selector/affinity/tolerations, node list/labels/taints, Pod labels/ownerReferences, `spec.nodeName`, Pod readiness, and Events. Match each target node against Pod presence to locate **MISSING**.
 
-### Bài tập 13 — Agent Ready nhưng không có dữ liệu
+### Exercise 13 — Agent Ready Yet No Data Arriving
 
-Tất cả node có agent Ready, `AVAILABLE=DESIRED`, nhưng hệ thống logging trung tâm không nhận log từ ba node. Kết luận?
+All nodes have Ready agents (`AVAILABLE=DESIRED`), yet central logging receives no logs from three nodes. Conclusion?
 
-**Gợi ý đáp án:** Kubernetes readiness chỉ phản ánh probe được định nghĩa; cần kiểm tra metric/log ingestion, buffer, TLS, NetworkPolicy, backend và credential. **Coverage infrastructure không đảm bảo business outcome của collector.**
+**Suggested answer:** Kubernetes readiness only reflects the defined probe; inspect log/metric ingestion, buffers, TLS, NetworkPolicy, backend, and credentials. **Infrastructure coverage does not guarantee a collector's business outcome.**
 
-### Bài tập 14 — Không nên làm gì với DaemonSet CNI?
+### Exercise 14 — What Not to Do to a CNI DaemonSet
 
-DaemonSet CNI trong `kube-system` có một Pod NotReady. Một bạn đề xuất `kubectl delete ds cni-plugin -n kube-system` rồi tạo lại. Điều gì nguy hiểm?
+A CNI DaemonSet in `kube-system` has one NotReady Pod. A teammate proposes `kubectl delete ds cni-plugin -n kube-system` and recreating it. Why is that dangerous?
 
-**Gợi ý đáp án:** CNI là thành phần mạng hạ tầng; xóa toàn bộ DaemonSet có thể làm gián đoạn networking trên nhiều node. Cần theo runbook, điều tra node/Pod cụ thể, đánh giá tác động và chỉ sửa có kiểm soát.
+**Suggested answer:** CNI is foundational network infrastructure; deleting the entire DaemonSet can disrupt networking across many nodes. Follow the runbook, investigate the specific node/Pod, assess impact, and apply controlled fixes only.
 
-## 13. Checklist vận hành và tổng kết
+## 13. Operational Checklist and Summary
 
-### 13.1. Checklist mỗi lần đánh giá coverage
+### 13.1. Coverage Assessment Checklist
 
-- [ ] Xác nhận context, namespace, DaemonSet name và RBAC quan sát.
-- [ ] Xác định chính sách **node nào phải được bao phủ**; không dùng tổng node cluster làm mẫu số nếu có loại trừ.
-- [ ] Đọc `nodeSelector`, affinity, tolerations và labels/taints của node.
-- [ ] Đọc `metadata.generation` và `status.observedGeneration`.
-- [ ] Ghi các chỉ số **DESIRED, CURRENT, READY, AVAILABLE, UPDATED, UNAVAILABLE, MISSCHEDULED**.
-- [ ] Đối chiếu Pod với node bằng `kubectl get pods -o wide` và `spec.nodeName`.
-- [ ] Phân loại theo node: **MISSING**, **PRESENT_NOT_READY**, **READY_NOT_AVAILABLE**, **COVERED_OLD**, **MISSCHEDULED** hoặc **COVERED_UPDATED**.
-- [ ] Xem Events, image pull, container logs, node conditions, readiness và tài nguyên.
-- [ ] Nếu đang rollout, xem `updateStrategy`, `minReadySeconds`, `maxUnavailable`, `maxSurge` và Pod revision.
-- [ ] Đánh giá độ trễ sau node autoscaling/rollout trước khi báo sự cố.
-- [ ] Xác nhận **agent thật sự thực hiện nhiệm vụ** bằng metric/heartbeat/log ingest, không chỉ Pod Ready.
-- [ ] Không xóa/restart DaemonSet hệ thống hoặc đổi nhãn/taint node ngoài phạm vi.
+- [ ] Confirm context, namespace, DaemonSet name, and read permissions.
+- [ ] Define policy for **which nodes must be covered**; never use total cluster nodes as denominator if exclusions apply.
+- [ ] Inspect `nodeSelector`, affinity, tolerations, and node labels/taints.
+- [ ] Check `metadata.generation` and `status.observedGeneration`.
+- [ ] Record **DESIRED, CURRENT, READY, AVAILABLE, UPDATED, UNAVAILABLE, MISSCHEDULED**.
+- [ ] Map Pods to nodes via `kubectl get pods -o wide` and `spec.nodeName`.
+- [ ] Classify each node: **MISSING**, **PRESENT_NOT_READY**, **READY_NOT_AVAILABLE**, **COVERED_OLD**, **MISSCHEDULED**, or **COVERED_UPDATED**.
+- [ ] Inspect Events, image pulls, container logs, node conditions, readiness, and resources.
+- [ ] If rolling out, inspect `updateStrategy`, `minReadySeconds`, `maxUnavailable`, `maxSurge`, and Pod revisions.
+- [ ] Allow convergence time after node autoscaling/rollouts before declaring an incident.
+- [ ] Verify **the agent is actually performing its job** via metrics/heartbeats/log ingestion, not only Pod Ready.
+- [ ] Do not delete/restart system DaemonSets or modify node labels/taints out of scope.
 
-### 13.2. Bốn câu hỏi quyết định
+### 13.2. Four Decision Questions
 
-| Câu hỏi | Chỉ số/quan sát cần dùng | Ý nghĩa |
+| Question | Metric / Observation Needed | Meaning |
 | --- | --- | --- |
-| **Node nào phải có Pod?** | Node policy + DaemonSet selector/taints/affinity + `DESIRED` | Xác định mẫu số hợp lệ |
-| **Node nào đã có Pod?** | `CURRENT` + Pod `spec.nodeName`/owner | Xác định thiếu Pod thật |
-| **Pod đó hoạt động được chưa?** | `READY`, `AVAILABLE` + probes/logs/Events | Xác định chất lượng bao phủ |
-| **Node đã đúng phiên bản/phạm vi chưa?** | `UPDATED`, `MISSCHEDULED` + template/image/labels | Xác định rollout và placement |
+| **Which nodes should have a Pod?** | Node policy + DaemonSet selector/taints/affinity + `DESIRED` | Establishes the valid denominator |
+| **Which nodes already have a Pod?** | `CURRENT` + Pod `spec.nodeName`/owner | Identifies truly missing Pods |
+| **Is that Pod working?** | `READY`, `AVAILABLE` + probes/logs/Events | Measures coverage health quality |
+| **Is the node on the right version/scope?** | `UPDATED`, `MISSCHEDULED` + template/image/labels | Tracks rollout and placement hygiene |
 
-**Nguyên tắc cốt lõi:** DaemonSet muốn có Pod trên **mỗi node đủ điều kiện**, không phải số replica cố định. Vì vậy, chỉ số **`DESIRED`** xác định phạm vi mục tiêu, **`CURRENT`** đo sự hiện diện, **`READY/AVAILABLE`** đo sức khỏe theo Kubernetes, **`UPDATED`** đo mức hội tụ của phiên bản, còn **`MISSCHEDULED`** cảnh báo Pod nằm ngoài phạm vi hiện tại.
+**Core principle:** A DaemonSet wants a Pod on **every eligible node**, not a fixed replica count. Therefore, **`DESIRED`** defines target scope, **`CURRENT`** measures presence, **`READY/AVAILABLE`** measure Kubernetes-level health, **`UPDATED`** measures version convergence, and **`MISSCHEDULED`** flags out-of-scope Pods.
 
-Để tìm **node chưa được bao phủ**, luôn phải nối **DaemonSet spec → tập node đủ điều kiện → Pod trên từng node → readiness/availability → tình trạng agent thực**. Đây là cách theo dõi trạng thái mong muốn có thể kiểm chứng, tránh nhầm Pod chạy với Pod phục vụ được, đồng thời bảo đảm vận hành DaemonSet an toàn cùng các thành phần networking, storage, scheduling, RBAC, autoscaling và troubleshooting của cluster Kubernetes.
+To find **uncovered nodes**, always trace **DaemonSet spec → eligible node set → Pod on each node → readiness/availability → actual agent health**. This gives verifiable desired-state tracking, avoids confusing a running Pod with a serving Pod, and ensures safe DaemonSet operation alongside networking, storage, scheduling, RBAC, autoscaling, and Kubernetes cluster troubleshooting.

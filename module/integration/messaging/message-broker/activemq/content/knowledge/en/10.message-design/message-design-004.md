@@ -1,60 +1,60 @@
-# JMSDestination, JMSType, JMSTimestamp và các header do provider quản lý
+# JMSDestination, JMSType, JMSTimestamp, and Provider-Managed Headers
 
-> **Chương:** Thiết kế thông điệp  
-> **Phạm vi:** Hợp đồng header của Jakarta/Java Message Service (JMS) khi ứng dụng Java gửi và nhận message qua Apache ActiveMQ Classic hoặc Artemis. Bài tập trung vào thời điểm header được gán, bên chịu trách nhiệm gán, ý nghĩa khi quan sát và các sai lầm trong thiết kế. Mã chính dùng **ActiveMQ Classic 5.x + `javax.jms` (JMS 1.1)**; các trường bổ sung của JMS 2.0/Jakarta Messaging được chỉ rõ riêng.
+> **Chapter:** Message Design  
+> **Scope:** Jakarta/Java Message Service (JMS) header contracts when Java applications send and receive messages via Apache ActiveMQ Classic or Artemis. This lesson focuses on when headers are assigned, who is responsible for setting them, how to interpret them, and common design pitfalls. The main code uses **ActiveMQ Classic 5.x + `javax.jms` (JMS 1.1)**; additional fields from JMS 2.0/Jakarta Messaging are noted separately.
 
-## 1. Tình huống: cùng một message, thông tin nào đáng tin ở tầng nào?
+## 1. Scenario: for a given message, which information is trustworthy at which layer?
 
-Dịch vụ Order tạo sự kiện `OrderCreated` lúc 10:00:00, đưa nó vào queue lúc 10:00:05; worker Billing nhận lúc 10:00:09. Ở tầng nghiệp vụ, chúng ta muốn biết:
+The Order service creates an `OrderCreated` event at 10:00:00 and places it onto a queue at 10:00:05; the Billing worker receives it at 10:00:09. At the business layer, we want to know:
 
-- **Message được gửi đến đích nào?** Đọc `JMSDestination`.
-- **Đây là loại sự kiện nghiệp vụ nào?** Có thể dùng `JMSType` do ứng dụng đặt, hoặc property/schema riêng của sự kiện.
-- **Lúc nào message được đưa cho JMS provider để gửi?** Đọc `JMSTimestamp`.
-- **Lần gửi này được broker định danh ra sao?** Đọc `JMSMessageID`.
-- **Message được yêu cầu lưu bền, ưu tiên và hết hạn thế nào?** Xem `JMSDeliveryMode`, `JMSPriority`, `JMSExpiration`.
-- **Consumer có đang nhận lại một delivery trước đó?** Xem `JMSRedelivered` và, nếu provider hỗ trợ, property `JMSXDeliveryCount`.
+- **Which destination was the message sent to?** Read `JMSDestination`.
+- **What type of business event is this?** You can use application-set `JMSType`, or a dedicated event property/schema field.
+- **When was the message handed to the JMS provider for sending?** Read `JMSTimestamp`.
+- **How did the broker identify this send operation?** Read `JMSMessageID`.
+- **What persistence, priority, and expiration were requested?** Check `JMSDeliveryMode`, `JMSPriority`, `JMSExpiration`.
+- **Is the consumer receiving a redelivery of a prior delivery?** Check `JMSRedelivered` and, if supported by the provider, the `JMSXDeliveryCount` property.
 
-Những thông tin đó **không tương đương nhau**: thời gian tạo sự kiện trong nghiệp vụ không nhất thiết bằng `JMSTimestamp`; `JMSType` không phải tên lớp Java; và `JMSMessageID` không thể thay thế một mã sự kiện nghiệp vụ ổn định qua các lần retry gửi.
+These pieces of information are **not equivalent**: the business event creation time does not necessarily equal `JMSTimestamp`; `JMSType` is not a Java class name; and `JMSMessageID` cannot replace a stable business event ID across send retries.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **header do ứng dụng đặt** với **header do JMS provider gán hoặc cập nhật**.
-2. Giải thích chính xác `JMSDestination`, `JMSType` và `JMSTimestamp`.
-3. Dự đoán giá trị của các header **trước send, sau send và sau receive**.
-4. Sử dụng JMS header selector và logging để kiểm tra message bằng Java.
-5. Phân biệt `JMSTimestamp`, `JMSExpiration`, thời gian sự kiện nghiệp vụ và `JMSDeliveryTime` (API mới).
-6. Thiết kế observability/idempotency mà không phụ thuộc sai vào các header do broker quản lý.
+1. Distinguish **application-set headers** from **headers assigned or updated by the JMS provider**.
+2. Accurately explain `JMSDestination`, `JMSType`, and `JMSTimestamp`.
+3. Predict header values **before send, after send, and after receive**.
+4. Use JMS header selectors and logging to inspect messages in Java.
+5. Differentiate `JMSTimestamp`, `JMSExpiration`, business event time, and `JMSDeliveryTime` (newer API).
+6. Design observability/idempotency without misusing broker-managed headers.
 
-## 2. Hệ thống JMS header: ai quyết định giá trị?
+## 2. The JMS header model: who decides the values?
 
-JMS message có ba phần cần phân biệt:
+A JMS message has three parts to distinguish:
 
-- **Header chuẩn JMS**: những trường có tên cố định như `JMSDestination`, `JMSType`, `JMSTimestamp`.
-- **Properties**: thuộc tính tùy chỉnh của ứng dụng và những thuộc tính JMSX/vendor, ví dụ `eventId`, `tenantId`, `JMSXDeliveryCount`.
-- **Body**: dữ liệu nghiệp vụ dưới dạng `TextMessage`, `BytesMessage`, `MapMessage`, v.v.
+- **Standard JMS headers**: fields with fixed names such as `JMSDestination`, `JMSType`, `JMSTimestamp`.
+- **Properties**: custom application properties and JMSX/vendor properties, such as `eventId`, `tenantId`, `JMSXDeliveryCount`.
+- **Body**: business payload as `TextMessage`, `BytesMessage`, `MapMessage`, etc.
 
-Trong các header chuẩn, **không phải trường nào cũng do provider đặt**. Bảng phân loại ở JMS 1.1:
+Among standard headers, **not every field is set by the provider**. Classification in JMS 1.1:
 
-| Header | Bên chủ động gán/kiểm soát | Khi nào cần đọc? |
+| Header | Who actively sets/controls it | When should you read it? |
 |---|---|---|
-| `JMSDestination` | **Provider** gán từ destination thực tế của lần `send` | Chẩn đoán message được gửi tới queue/topic nào |
-| `JMSMessageID` | **Provider** tạo cho lần gửi, trừ khi vô hiệu hóa ID được chấp nhận | Tra cứu delivery/lần gửi trong log broker |
-| `JMSTimestamp` | **Provider** gán tại thời điểm giao message cho provider để gửi, trừ khi tùy chọn tắt timestamp được chấp nhận | Đo tuổi message gần đúng, tìm nghẽn giữa send và consume |
-| `JMSDeliveryMode` | **Provider** gán theo lựa chọn delivery mode của producer/lần gửi | Phân biệt `PERSISTENT` với `NON_PERSISTENT` |
-| `JMSPriority` | **Provider** gán theo độ ưu tiên của producer/lần gửi | Điều tra dispatch/priority |
-| `JMSExpiration` | **Provider** xác định từ TTL của lần gửi | Biết mốc hết hạn, nếu có |
-| `JMSRedelivered` | **Provider** cập nhật khi message được giao tới consumer | Phát hiện khả năng delivery lặp |
-| `JMSCorrelationID` | **Ứng dụng** đặt | Liên kết request/reply hoặc transaction nghiệp vụ |
-| `JMSReplyTo` | **Ứng dụng** đặt | Đích reply trong mẫu request/reply |
-| `JMSType` | **Ứng dụng** đặt | Nhãn loại message theo hợp đồng nghiệp vụ |
+| `JMSDestination` | **Provider** assigns from the actual destination of the `send` | Diagnosing which queue/topic the message was sent to |
+| `JMSMessageID` | **Provider** generates per send, unless ID disabling is honored | Looking up a send/delivery in broker logs |
+| `JMSTimestamp` | **Provider** assigns when the message is handed to the provider to send, unless timestamp disabling is honored | Estimating approximate message age, spotting send-to-consume bottlenecks |
+| `JMSDeliveryMode` | **Provider** assigns from the producer/send delivery mode choice | Distinguishing `PERSISTENT` vs. `NON_PERSISTENT` |
+| `JMSPriority` | **Provider** assigns from the producer/send priority | Investigating dispatch/priority |
+| `JMSExpiration` | **Provider** determines from the send's TTL | Knowing the expiration time, if any |
+| `JMSRedelivered` | **Provider** updates when delivering the message to a consumer | Detecting potential repeated delivery |
+| `JMSCorrelationID` | **Application** sets | Correlating request/reply or business transactions |
+| `JMSReplyTo` | **Application** sets | Reply destination in request/reply patterns |
+| `JMSType` | **Application** sets | Message type label per business contract |
 
-**Điểm trọng tâm:** `JMSType` **không** phải trường provider tự sinh dựa trên `TextMessage`, `Queue` hay tên topic. JMS provider chuyển giá trị loại do ứng dụng cung cấp; ứng dụng phải định nghĩa semantics của giá trị đó.
+**Key point:** `JMSType` is **not** auto-generated by the provider from `TextMessage`, `Queue`, or topic name. The JMS provider transports the type value supplied by the application; the application must define its semantics.
 
-Dù interface `Message` cung cấp một số setter cho header hệ thống, việc ứng dụng tự đặt `JMSDestination`, `JMSMessageID` hoặc `JMSTimestamp` **trước `send()` không tạo hợp đồng bảo đảm giữ nguyên**: provider có trách nhiệm đặt/chuẩn hóa các giá trị theo lần gửi. Vì vậy không “giả mạo timestamp” bằng cách gọi `message.setJMSTimestamp(...)`.
+Even though the `Message` interface exposes setters for some system headers, calling `JMSDestination`, `JMSMessageID`, or `JMSTimestamp` setters **before `send()` creates no contract that those values will be kept**: the provider is responsible for setting/normalizing them during `send`. Never "forge a timestamp" by calling `message.setJMSTimestamp(...)`.
 
-### 2.1. Trình tự khởi tạo và gửi
+### 2.1. Creation and send sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -62,24 +62,24 @@ sequenceDiagram
     participant Client as JMS Provider Client
     participant Broker as ActiveMQ Broker
     participant Worker as Java Consumer
-    App->>App: Tạo TextMessage, setJMSType / properties
+    App->>App: Create TextMessage, setJMSType / properties
     App->>Client: producer.send(destination, message, options)
-    Client->>Client: Gán/chuẩn hóa header do provider quản lý
-    Client->>Broker: Chuyển message đến destination
-    Broker->>Broker: Enqueue/route theo queue hoặc topic
-    Client-->>App: send hoàn tất theo hợp đồng JMS
-    Broker->>Worker: Deliver message, cập nhật redelivery nếu cần
-    Worker->>Worker: Đọc header, xử lý nghiệp vụ
-    Worker->>Broker: ACK hoặc transaction commit
+    Client->>Client: Assign/normalize provider-managed headers
+    Client->>Broker: Transfer message to destination
+    Broker->>Broker: Enqueue/route to queue or topic
+    Client-->>App: send completes per JMS contract
+    Broker->>Worker: Deliver message, update redelivery if needed
+    Worker->>Worker: Read headers, process business logic
+    Worker->>Broker: ACK or transaction commit
 ~~~
 
-Sơ đồ mô tả **trách nhiệm logic**, không khẳng định mọi provider đi qua từng bước đồng bộ hoặc duy nhất một lần truyền mạng. Đặc biệt, `send()` thành công không đồng nghĩa consumer đã commit dữ liệu nghiệp vụ.
+This diagram illustrates **logical responsibilities**, without claiming every provider executes each step synchronously or in a single network trip. In particular, a successful `send()` does not mean the consumer has committed business data.
 
-## 3. `JMSDestination`: đích của lần gửi, không phải đường dẫn lịch sử
+## 3. `JMSDestination`: destination of the send, not a route history
 
-### 3.1. Ai quyết định `JMSDestination`?
+### 3.1. Who determines `JMSDestination`?
 
-Khi gửi, `MessageProducer` dùng destination gắn với producer hoặc destination truyền trực tiếp vào overload của `send`:
+When sending, `MessageProducer` uses the destination bound to the producer or the destination passed directly to a `send` overload:
 
 ~~~java
 Queue work = session.createQueue("orders.work");
@@ -89,13 +89,13 @@ TextMessage message = session.createTextMessage("orderId=O-1001");
 producer.send(message);
 ~~~
 
-Sau lần gửi, provider đặt `JMSDestination` tương ứng với `orders.work`. Ở phía consumer:
+After the send, the provider sets `JMSDestination` corresponding to `orders.work`. On the consumer side:
 
 ~~~java
 Destination actual = received.getJMSDestination();
 ~~~
 
-Để xem nó là Queue hay Topic:
+To check whether it is a Queue or a Topic:
 
 ~~~java
 if (actual instanceof Queue) {
@@ -107,11 +107,11 @@ if (actual instanceof Queue) {
 }
 ~~~
 
-Tên do client hiển thị có thể chịu ảnh hưởng của provider, namespace và giao thức; không nên parse kết quả `Destination.toString()` thành quy tắc nghiệp vụ.
+The name displayed by the client can be influenced by provider, namespace, and protocol; do not parse `Destination.toString()` output into business rules.
 
-### 3.2. Producer không gắn đích
+### 3.2. Unbound producer
 
-Nếu một producer được tạo bằng `session.createProducer(null)` trong JMS 1.1, mỗi lần gửi phải chỉ rõ destination:
+If a producer is created with `session.createProducer(null)` in JMS 1.1, each send must specify the destination explicitly:
 
 ~~~java
 MessageProducer producer = session.createProducer(null);
@@ -123,23 +123,23 @@ producer.send(work, session.createTextMessage("process O-1001"));
 producer.send(events, session.createTextMessage("created O-1001"));
 ~~~
 
-Hai message có `JMSDestination` **khác nhau** theo destination thực tế của từng lần gửi. Chính lời gọi `send(destination, ...)` quyết định đích, không phải tự chỉnh `message.setJMSDestination(...)`.
+The two messages get **different `JMSDestination` values** matching each send's actual destination. The `send(destination, ...)` call decides the destination, not manually calling `message.setJMSDestination(...)`.
 
-### 3.3. Forward, DLQ và lịch sử đích
+### 3.3. Forwarding, DLQ, and destination history
 
-Một consumer có thể nhận message, tạo message mới rồi gửi sang `orders.retry` hoặc broker có thể đưa message đến dead-letter queue. Trong các tình huống này:
+A consumer might receive a message, create a new message, and send it to `orders.retry`, or the broker might move a message to a dead-letter queue. In these cases:
 
-- `JMSDestination` là thông tin chuẩn liên quan **destination của message theo lần gửi/delivery**; đừng coi nó là nhật ký bất biến của mọi đích từng đi qua.
-- Một số broker giữ thông tin “original destination” bằng **metadata mở rộng** khi chuyển sang DLQ; tên property, cách đọc và tình huống có mặt của nó khác nhau giữa ActiveMQ Classic và Artemis.
-- Nếu nghiệp vụ phải biết message ban đầu được phát từ luồng nào, ứng dụng nên lưu một trường hợp đồng như `originStream` hoặc `eventSource` trong metadata do mình quản lý.
+- `JMSDestination` is standard metadata reflecting **the message's destination for that send/delivery**; do not treat it as an immutable log of every destination traversed.
+- Some brokers preserve "original destination" via **extended metadata** when moving to a DLQ; property names, reading APIs, and presence rules differ between ActiveMQ Classic and Artemis.
+- If business logic must know which stream originally emitted a message, the application should store a contract field such as `originStream` or `eventSource` in application-managed metadata.
 
-**Một nhầm lẫn phổ biến:** consumer thấy một `JMSDestination` hợp lệ nên kết luận quyền truy cập, tenant và business routing đều an toàn. Header này **không phải bằng chứng xác thực**. Tenant/authorization phải được broker và ứng dụng kiểm tra theo cơ chế bảo mật.
+**A common misconception:** seeing a valid `JMSDestination` and concluding access permissions, tenant isolation, and business routing are safe. This header is **not proof of authorization**. Tenant and authorization checks must be enforced by broker and application security controls.
 
-## 4. `JMSType`: loại thông điệp do ứng dụng đặt
+## 4. `JMSType`: application-set message type
 
-### 4.1. `JMSType` độc lập với Java class
+### 4.1. `JMSType` is independent of Java class
 
-Ví dụ:
+For example:
 
 ~~~java
 TextMessage message = session.createTextMessage(
@@ -148,37 +148,37 @@ TextMessage message = session.createTextMessage(
 message.setJMSType("order.created.v1");
 ~~~
 
-`TextMessage` chỉ cho biết cách truy cập **body** qua `getText()`. `JMSType="order.created.v1"` cho biết **ý nghĩa nghiệp vụ** mà producer chủ động khai báo. Một `BytesMessage` cũng có thể dùng cùng `JMSType` nếu hai bên đã thỏa thuận payload format, nhưng đó có thể là thiết kế gây khó hiểu nếu format không được mô tả rõ.
+`TextMessage` only specifies how to access the **body** via `getText()`. `JMSType="order.created.v1"` conveys the **business meaning** explicitly declared by the producer. A `BytesMessage` could also use the same `JMSType` if both sides agreed on the payload format, though mixing body formats under one type can confuse readers unless clearly documented.
 
-Khác biệt quan trọng:
+Important distinctions:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Lớp JMS message | `TextMessage` | Cách đọc/ghi body theo JMS API |
-| `JMSType` | `order.created.v1` | Nhãn semantic do ứng dụng quy định |
-| Property tùy chỉnh | `schemaVersion = 1` | Hỗ trợ phân phiên bản, filter, quan sát |
-| Body | `{"eventId":"E-1001",...}` | Nội dung nghiệp vụ |
+| JMS message class | `TextMessage` | How to read/write the body per JMS API |
+| `JMSType` | `order.created.v1` | Semantic label defined by the application |
+| Custom property | `schemaVersion = 1` | Assists versioning, filtering, observability |
+| Body | `{"eventId":"E-1001",...}` | Business content |
 
-JMS không áp đặt danh mục giá trị `JMSType` như `OrderCreated` hay `InvoiceRequested`. Các producer/consumer phải có hợp đồng chung về ký tự, phân biệt hoa thường, phiên bản và ý nghĩa.
+JMS imposes no vocabulary of `JMSType` values such as `OrderCreated` or `InvoiceRequested`. Producers and consumers must share a contract covering characters, case sensitivity, versioning, and semantics.
 
-### 4.2. `JMSType` có thể không có
+### 4.2. `JMSType` can be absent
 
-Nếu ứng dụng không gọi `setJMSType()`, trường có thể là `null`. Đừng viết consumer luôn gọi `message.getJMSType().equals("...")` mà không kiểm tra null.
+If the application never calls `setJMSType()`, the field can be `null`. Never write a consumer that calls `message.getJMSType().equals("...")` without checking for null.
 
-Ví dụ an toàn:
+Safe example:
 
 ~~~java
 String type = message.getJMSType();
 if ("order.created.v1".equals(type)) {
-    // Xử lý sự kiện đúng loại.
+    // Handle matching event type.
 }
 ~~~
 
-Nên thiết kế cách xử lý message không có type, type không được hỗ trợ hoặc type không khớp với payload/schema, thay vì để exception ngẫu nhiên quyết định đường retry/DLQ.
+Design explicit handling for missing type, unsupported type, or type–payload/schema mismatches instead of letting random exceptions dictate retry/DLQ routing.
 
-### 4.3. Lọc bằng selector dựa trên `JMSType`
+### 4.3. Filtering with selectors on `JMSType`
 
-JMS selector cho phép dùng `JMSType` làm biểu thức lọc:
+JMS selectors allow using `JMSType` in filter expressions:
 
 ~~~java
 MessageConsumer consumer = session.createConsumer(
@@ -186,18 +186,18 @@ MessageConsumer consumer = session.createConsumer(
         "JMSType = 'order.created.v1'");
 ~~~
 
-Consumer sẽ chỉ nhận các message có `JMSType` tương ứng theo semantics selector. Đây là lọc trên **header chuẩn**, không cần thêm property `eventType` với giá trị lặp lại nếu hợp đồng đã chọn `JMSType` làm nhãn loại.
+The consumer receives only messages whose `JMSType` matches per selector semantics. This filters on a **standard header**, removing the need for a duplicate `eventType` property if the contract already designates `JMSType` as the type label.
 
-Cần nhớ:
+Keep in mind:
 
-1. Selector không parse JSON body và không tự xác nhận schema.
-2. Với một queue có nhiều consumer dùng selector khác nhau, message không được “nhân bản theo selector”; nó vẫn thuộc queue đó và được dispatch tới consumer phù hợp.
-3. Trên topic, mỗi subscription có thể có selector riêng; durable subscription và thay đổi selector phải theo đúng hợp đồng JMS/provider.
-4. Nếu provider/client hỗ trợ protocol đa ngôn ngữ, cần kiểm tra cách map `JMSType` sang message annotation/property của protocol đó; không suy ra AMQP/MQTT client đều thấy cùng một header Java.
+1. Selectors do not parse JSON bodies and do not validate schemas.
+2. On a queue with multiple consumers using different selectors, messages are not "duplicated per selector"; each message still belongs to that queue and is dispatched to a matching consumer.
+3. On a topic, each subscription can have its own selector; durable subscriptions and selector changes must follow JMS/provider rules.
+4. If the provider/client supports multi-language protocols, verify how `JMSType` maps to that protocol's annotations/properties; never assume AMQP/MQTT clients automatically see the exact same Java header.
 
-### 4.4. Thiết kế `JMSType` theo phiên bản
+### 4.4. Versioning `JMSType`
 
-Cách đặt tên nhất quán có thể là:
+A consistent naming convention could look like:
 
 ~~~text
 order.created.v1
@@ -206,36 +206,36 @@ invoice.issued.v2
 payment.failed.v1
 ~~~
 
-Khi consumer mới chỉ hỗ trợ `order.created.v1`, nó có thể dùng selector hoặc kiểm tra trực tiếp. Nhưng việc tăng lên `v2` cần có **hợp đồng thay đổi payload** và kế hoạch triển khai cùng producer/consumer.
+When a consumer initially supports only `order.created.v1`, it can use a selector or direct check. Moving to `v2`, however, requires a **payload-change contract** and coordinated rollout across producers and consumers.
 
-**Không dùng `JMSType` làm mã định danh sự kiện duy nhất.** Hàng triệu sự kiện `order.created.v1` có thể cùng type. Mỗi sự kiện vẫn cần `eventId` riêng để chống xử lý trùng.
+**Never use `JMSType` as a unique event identifier.** Millions of `order.created.v1` events share the same type. Each event still needs its own `eventId` for deduplication.
 
-## 5. `JMSTimestamp`: thời điểm send theo JMS provider
+## 5. `JMSTimestamp`: send time according to the JMS provider
 
-### 5.1. Định nghĩa thực tế
+### 5.1. Practical definition
 
-`JMSTimestamp` là thời gian tính theo mili giây kể từ Unix epoch, do JMS provider đặt khi message được **giao cho provider để gửi**. Nó thường phản ánh thời điểm send xảy ra, **không phải**:
+`JMSTimestamp` is the time in milliseconds since the Unix epoch, set by the JMS provider when a message is **handed to the provider for sending**. It typically reflects when the send occurred, **not**:
 
-- Thời điểm đối tượng Java `TextMessage` được khởi tạo.
-- Thời điểm sự kiện nghiệp vụ thực sự xảy ra.
-- Thời điểm message được ghi bền hoàn toàn xuống disk.
-- Thời điểm consumer nhận hoặc xử lý thành công.
-- Thời điểm transaction chứa send được database downstream commit.
+- When the Java `TextMessage` object was instantiated.
+- When the business event actually occurred.
+- When the message was durably flushed to disk.
+- When the consumer received or successfully processed it.
+- When the downstream database committed the transaction triggered by the send.
 
-Ví dụ:
+Example timeline:
 
 ~~~text
-10:00:00.000  Order Service commit thay đổi đơn hàng
-10:00:02.300  Event được thêm vào transactional outbox
-10:00:05.100  Worker outbox gọi JMS producer.send(...)
-10:00:05.xxx  JMS provider gán JMSTimestamp gần thời điểm gửi
-10:00:09.700  Billing consumer nhận message
-10:00:10.200  Billing hoàn tất ghi DB và ACK
+10:00:00.000  Order Service commits order changes
+10:00:02.300  Event inserted into transactional outbox
+10:00:05.100  Outbox worker calls JMS producer.send(...)
+10:00:05.xxx  JMS provider assigns JMSTimestamp near send time
+10:00:09.700  Billing consumer receives message
+10:00:10.200  Billing finishes DB write and ACKs
 ~~~
 
-Nếu cần ghi **thời điểm nghiệp vụ**, đưa một `occurredAt` (ISO-8601/UTC) vào schema sự kiện. Nếu cần **thời điểm hàng đợi được đặt**, `JMSTimestamp` có thể hỗ trợ đo gần đúng. Hai giá trị không thể dùng thay thế.
+If you need to record **business occurrence time**, include an `occurredAt` (ISO-8601/UTC) field in the event schema. If you need **when it entered the queue**, `JMSTimestamp` can provide an approximate measure. The two values are not interchangeable.
 
-### 5.2. Đọc timestamp và trường hợp bằng 0
+### 5.2. Reading the timestamp and handling zero
 
 ~~~java
 long timestampMillis = message.getJMSTimestamp();
@@ -248,23 +248,23 @@ if (timestampMillis > 0) {
 }
 ~~~
 
-Ví dụ cần import `java.time.Instant`. Timestamp bằng `0` nghĩa là không có mốc send đáng dùng trong trường đó; đừng tự chuyển thành ngày 1/1/1970 rồi hiển thị như một sự kiện nghiệp vụ thật.
+This example requires importing `java.time.Instant`. A timestamp of `0` means no usable send timestamp is present in that field; never convert `0` into January 1, 1970 and display it as a real business event.
 
-### 5.3. Tắt timestamp là một *hint* của producer
+### 5.3. Disabling timestamps is a producer *hint*
 
-Trong JMS 1.1, producer có API:
+In JMS 1.1, producers have the API:
 
 ~~~java
 producer.setDisableMessageTimestamp(true);
 ~~~
 
-Đây là **yêu cầu/hint** để provider bỏ thao tác đặt timestamp, nhằm giảm công việc khi ứng dụng không cần nó. Tùy provider, yêu cầu có thể được bỏ qua. Khi được thực hiện, `JMSTimestamp` của message sẽ bằng `0`. Không dùng setter này để điều chỉnh timestamp thành một ngày tùy ý.
+This is a **request/hint** telling the provider it may skip setting timestamps to save work when the application does not need them. Depending on the provider, the hint may be ignored. When honored, the message's `JMSTimestamp` will be `0`. Never use this setter expecting to adjust the timestamp to an arbitrary date.
 
-Vì vậy code quan sát phải chấp nhận `JMSTimestamp == 0`. Nếu hệ thống cần auditing hoặc tính độ trễ, hãy giữ timestamp mặc định và đo thử trên provider thực.
+Consequently, observability code must tolerate `JMSTimestamp == 0`. If your system relies on auditing or latency measurement, keep timestamps enabled (the default) and test on the actual provider.
 
-### 5.4. Đo “thời gian lưu tại broker” chỉ là gần đúng
+### 5.4. Measuring "time in broker" is only approximate
 
-Consumer có thể ước tính:
+A consumer can estimate:
 
 ~~~java
 long sentAt = message.getJMSTimestamp();
@@ -275,59 +275,59 @@ if (sentAt > 0) {
 }
 ~~~
 
-Đây không phải metric có độ chính xác tuyệt đối, vì:
+This is not a high-precision metric because:
 
-- Đồng hồ giữa máy gửi và máy nhận có thể lệch.
-- Producer có thể dùng transaction hoặc batching.
-- JMS timestamp không chứa thời điểm broker đã fsync/replicate.
-- Producer và consumer có thể xử lý message tại các thời điểm khác nhau trên nhiều node.
+- Clocks between sender and receiver machines can drift.
+- The producer may use transactions or batching.
+- JMS timestamp does not reflect when the broker finished fsync or replication.
+- Producers and consumers can process messages at different times across multiple nodes.
 
-Hãy dùng đồng hồ hệ thống được đồng bộ và metric broker như enqueue-to-dequeue latency khi cần SLO nghiêm ngặt. Nếu `now - sentAt` âm, trước hết kiểm tra clock skew thay vì kết luận message “đi ngược thời gian”.
+Use synchronized system clocks and broker metrics such as enqueue-to-dequeue latency for strict SLOs. If `now - sentAt` is negative, check clock skew first before concluding a message "traveled backward in time."
 
-## 6. `JMSExpiration`, `JMSDeliveryTime` và mối liên hệ với timestamp
+## 6. `JMSExpiration`, `JMSDeliveryTime`, and their relationship to timestamps
 
-### 6.1. TTL dẫn đến expiration
+### 6.1. TTL produces expiration
 
-Producer có thể chỉ định time-to-live:
+A producer can specify time-to-live:
 
 ~~~java
 producer.send(
         message,
         DeliveryMode.PERSISTENT,
         4,
-        60_000L); // TTL 60 giây
+        60_000L); // 60-second TTL
 ~~~
 
-Provider xác định `JMSExpiration` là **thời điểm tuyệt đối** message hết hạn (mili giây epoch). Nếu TTL bằng `0`, `JMSExpiration` thông thường là `0`, tức không có mốc expiration do producer đặt.
+The provider computes `JMSExpiration` as the **absolute timestamp** when the message expires (epoch milliseconds). If TTL is `0`, `JMSExpiration` is typically `0`, meaning no producer-set expiration.
 
-Điều cần hiểu:
+Points to understand:
 
-- `JMSTimestamp` và `JMSExpiration` cùng thuộc quản lý của provider nhưng **khác mục đích**.
-- TTL là **khoảng sống**, còn `JMSExpiration` là **mốc tuyệt đối**.
-- Một message persistent vẫn có thể hết hạn trước khi consumer nhận.
-- Expiration không đồng nghĩa retry thất bại hoặc chuyển DLQ; Artemis có thể dùng `expiry-address`, còn Classic có chính sách expiry/DLQ theo cấu hình.
+- `JMSTimestamp` and `JMSExpiration` are both managed by the provider but serve **different purposes**.
+- TTL is a **duration**, whereas `JMSExpiration` is an **absolute instant**.
+- A persistent message can still expire before any consumer receives it.
+- Expiration does not equate to retry failure or DLQ routing; Artemis can use an `expiry-address`, while Classic applies expiry/DLQ policies per configuration.
 
-**Không tính `JMSExpiration = JMSTimestamp + TTL` bằng code nghiệp vụ khi `JMSTimestamp == 0`.** Provider vẫn có thể xác định expiration theo thời gian thực của send khi timestamp bị tắt; hãy đọc giá trị expiration mà provider đã đặt.
+**Never compute `JMSExpiration = JMSTimestamp + TTL` in business code when `JMSTimestamp == 0`.** The provider can still compute expiration from the actual send time even when timestamps are disabled; read the expiration value set by the provider.
 
-### 6.2. `JMSDeliveryTime` thuộc JMS 2.0/Jakarta Messaging
+### 6.2. `JMSDeliveryTime` belongs to JMS 2.0/Jakarta Messaging
 
-API JMS 2.0 giới thiệu header `JMSDeliveryTime`, đại diện mốc **message sớm nhất có thể được deliver** khi dùng delivery delay. Nó không có trong interface `javax.jms.Message` **JMS 1.1** của ví dụ Classic ở bài này.
+The JMS 2.0 API introduced `JMSDeliveryTime`, representing the **earliest time a message may be delivered** when a delivery delay is configured. It does not exist on the **JMS 1.1** `javax.jms.Message` interface used in this lesson's Classic examples.
 
-So sánh ba mốc:
+Comparing the three timestamps:
 
-| Trường | Hỏi gì? | Ví dụ |
+| Field | What does it ask? | Example |
 |---|---|---|
-| `JMSTimestamp` | Khi nào message được đưa cho provider để gửi? | 10:00:05 |
-| `JMSDeliveryTime` (JMS 2.0+) | Sớm nhất khi nào message được phép phát cho consumer? | 10:00:35 |
-| `JMSExpiration` | Sau thời điểm nào message không còn hợp lệ để giao? | 10:01:05 |
+| `JMSTimestamp` | When was the message handed to the provider to send? | 10:00:05 |
+| `JMSDeliveryTime` (JMS 2.0+) | What is the earliest time the message may be dispatched to a consumer? | 10:00:35 |
+| `JMSExpiration` | After what time is the message no longer valid for delivery? | 10:01:05 |
 
-Delivery delay **không phải TTL**: trì hoãn delivery không có nghĩa kéo dài expiration tương ứng một cách tự động. Khi dùng client Artemis Jakarta Messaging, có thể cấu hình delivery delay theo API phiên bản phù hợp; trong Classic 5.x/JMS 1.1, không sao chép thẳng những lời gọi của API mới.
+Delivery delay **is not TTL**: delaying delivery does not automatically extend expiration accordingly. When using the Artemis Jakarta Messaging client, you can configure delivery delay with the matching API version; in Classic 5.x/JMS 1.1, do not copy calls from the newer API directly.
 
-## 7. Các header do provider quản lý khác: giá trị và giới hạn
+## 7. Other provider-managed headers: value and limits
 
-### 7.1. `JMSMessageID`: định danh của lần gửi
+### 7.1. `JMSMessageID`: send identifier
 
-Sau khi producer gọi `send()`, provider thường gán một ID dạng chuỗi:
+After the producer calls `send()`, the provider typically assigns a string ID:
 
 ~~~java
 producer.send(message);
@@ -335,46 +335,46 @@ String providerId = message.getJMSMessageID();
 System.out.println(providerId);
 ~~~
 
-Theo hợp đồng JMS, ID được dùng để định danh message của provider và có thể xuất hiện trong log/management. Tuy nhiên:
+By the JMS contract, this ID identifies the provider message and can appear in logs/management tools. However:
 
-- **Không dùng `JMSMessageID` làm business event ID** nếu một sự kiện có thể được gửi lại thành **message mới**. Hai lần send có thể tạo hai JMSMessageID khác nhau cho cùng `eventId`.
-- Không dựa vào format của ID để suy ra user, tenant hoặc thứ tự thời gian.
-- Không dùng JMSMessageID để thay thế khóa idempotency trong database downstream.
+- **Do not use `JMSMessageID` as a business event ID** if an event can be resent as a **new message**. Two sends can produce two different `JMSMessageID` values for the same `eventId`.
+- Do not rely on the ID's internal format to infer user, tenant, or chronological order.
+- Do not use `JMSMessageID` in place of a downstream database idempotency key.
 
-JMS 1.1 có `producer.setDisableMessageID(true)` như một **hint**. Nếu provider chấp nhận, `JMSMessageID` có thể là `null`; provider có thể bỏ qua hint tùy triển khai. Đừng viết mã nghiệp vụ bắt buộc ID này luôn có giá trị.
+JMS 1.1 provides `producer.setDisableMessageID(true)` as a **hint**. If honored by the provider, `JMSMessageID` can be `null`; the provider may ignore the hint depending on implementation. Never write business code assuming this ID is always non-null.
 
-### 7.2. `JMSDeliveryMode`: yêu cầu lưu bền của lần gửi
+### 7.2. `JMSDeliveryMode`: send durability request
 
-JMS định nghĩa:
+JMS defines:
 
 ~~~java
 DeliveryMode.PERSISTENT
 DeliveryMode.NON_PERSISTENT
 ~~~
 
-Có thể chọn mode ở producer hoặc từng lần send. Sau send, provider gán `JMSDeliveryMode` tương ứng. Không phải mọi thay đổi mode đều chỉ thay một flag: cách journal, giao dịch, replication, broker crash và hiệu năng có thể khác nhau.
+You can choose the mode on the producer or per send call. After sending, the provider sets `JMSDeliveryMode` accordingly. Changing modes does more than flip a flag: journaling, transactions, replication, broker-crash behavior, and throughput all differ.
 
-**PERSISTENT không bảo đảm consumer xử lý “exactly once”.** Nếu Billing ghi database thành công nhưng crash trước ACK, broker có thể giao lại message; consumer vẫn cần event ID/idempotency.
+**PERSISTENT does not guarantee "exactly-once business processing."** If Billing commits to the database but crashes before ACK, the broker can redeliver the message; the consumer still needs an event ID and idempotency.
 
-### 7.3. `JMSPriority`: ưu tiên có giới hạn semantics
+### 7.3. `JMSPriority`: priority with bounded semantics
 
-Giá trị JMS priority thuộc khoảng **0 đến 9**; giá trị mặc định thông dụng là **4**. Producer có thể đặt:
+JMS priority spans **0 to 9**, with **4** as the common default. A producer can set:
 
 ~~~java
 producer.setPriority(8);
 ~~~
 
-hoặc chỉ định priority khi send. Provider ghi giá trị priority thực tế vào header. Đừng mặc định những message priority cao sẽ luôn được xử lý trước tuyệt đối: prefetch, nhiều consumer, retry, persistence, broker policy và trạng thái in-flight có thể làm thứ tự quan sát khác kỳ vọng.
+or specify priority per send. The provider records the effective priority in the header. Never assume high-priority messages will always be processed strictly first: prefetching, multiple consumers, retries, persistence, broker policies, and in-flight work can alter observed order.
 
-### 7.4. `JMSRedelivered`: khả năng đã giao trước đó
+### 7.4. `JMSRedelivered`: likelihood of prior delivery
 
-Ở phía consumer:
+On the consumer side:
 
 ~~~java
 boolean maybeRepeatedDelivery = message.getJMSRedelivered();
 ~~~
 
-Provider đặt cờ này khi cho rằng message đang được **giao lại**. Có thể ghi thêm `JMSXDeliveryCount` nếu provider cung cấp:
+The provider sets this flag when it considers the message to be **redelivered**. You can also log `JMSXDeliveryCount` if supplied by the provider:
 
 ~~~java
 String count = message.propertyExists("JMSXDeliveryCount")
@@ -382,41 +382,41 @@ String count = message.propertyExists("JMSXDeliveryCount")
         : "not available";
 ~~~
 
-`JMSXDeliveryCount` là **property JMSX**, không phải header `JMSRedelivered` thứ hai. Cần kiểm tra hỗ trợ và hành vi theo phiên bản Classic/Artemis và client.
+`JMSXDeliveryCount` is a **JMSX property**, not a second `JMSRedelivered` header. Verify support and behavior for your Classic/Artemis and client versions.
 
-Hai giới hạn cần nhớ:
+Two limits to remember:
 
-1. Một producer có thể gửi **hai message mới mang cùng eventId**; cả hai có thể có `JMSRedelivered=false`. Vì vậy cờ false **không chứng minh** chưa từng xử lý nghiệp vụ.
-2. Cờ true báo hiệu delivery có thể đã xảy ra trước đó, **không chứng minh** database đã commit. Consumer phải xử lý idempotent trong cả hai trường hợp.
+1. A producer may send **two new messages carrying the same `eventId`**; both can have `JMSRedelivered=false`. Thus `false` **does not prove** the business event was never processed.
+2. A `true` flag indicates a prior delivery may have occurred; it **does not prove** the database committed. Consumers must handle processing idempotently in both cases.
 
-## 8. Header ứng dụng tự quản: `JMSCorrelationID`, `JMSReplyTo` và metadata nghiệp vụ
+## 8. Application-managed headers: `JMSCorrelationID`, `JMSReplyTo`, and business metadata
 
-Để tránh dùng nhầm header provider, cần biết ba nơi ứng dụng có quyền thiết kế:
+To avoid misusing provider headers, know the three places where applications have design ownership:
 
 ### 8.1. `JMSCorrelationID`
 
-Ứng dụng thường sử dụng cho request/reply hoặc liên kết nhiều message:
+Applications commonly use it for request/reply or linking related messages:
 
 ~~~java
 request.setJMSCorrelationID("request-8f21");
 ~~~
 
-Với mô hình request/reply, responder có thể sao chép correlation ID của request vào reply theo hợp đồng của hai bên. Correlation ID **không bắt buộc duy nhất toàn hệ thống** và không tự được provider chuyển thành business event ID.
+In request/reply, the responder copies the request's correlation ID onto the reply per mutual contract. A correlation ID **is not required to be globally unique** and is not automatically turned into a business event ID by the provider.
 
 ### 8.2. `JMSReplyTo`
 
-Ứng dụng có thể đặt destination nhận reply:
+Applications can specify a destination for replies:
 
 ~~~java
 TemporaryQueue replies = session.createTemporaryQueue();
 request.setJMSReplyTo(replies);
 ~~~
 
-Đó là **ý định request/reply của ứng dụng**; nó không thay đổi `JMSDestination` của request. Request vẫn được gửi tới queue công việc; reply là message khác, được gửi tới destination mà request chỉ định trong `JMSReplyTo`. Temporary destination có vòng đời theo connection và chịu kiểm soát ACL/provider.
+This expresses the **application's request/reply intent**; it does not alter the request's `JMSDestination`. The request still goes to the work queue; the reply is a separate message sent to the destination named in `JMSReplyTo`. Temporary destinations have connection-scoped lifecycles and are subject to ACLs and provider rules.
 
-### 8.3. Property và body
+### 8.3. Properties and body
 
-Một thiết kế sự kiện dễ quan sát:
+An observable event design:
 
 ~~~java
 TextMessage msg = session.createTextMessage(
@@ -429,33 +429,33 @@ msg.setStringProperty("producerService", "order-service");
 msg.setJMSCorrelationID("trace-req-123");
 ~~~
 
-Ở đây:
+Here:
 
-- `JMSType` cho consumer biết loại sự kiện.
-- `eventId` dùng chống xử lý trùng ở tầng nghiệp vụ.
-- `occurredAt` là mốc thời gian nghiệp vụ (không phụ thuộc `JMSTimestamp`).
-- `producerService` phục vụ log/quan sát; không phải dữ liệu xác thực.
-- `JMSCorrelationID` liên kết luồng request/tracing theo hợp đồng.
+- `JMSType` tells the consumer the event type.
+- `eventId` provides business-level deduplication.
+- `occurredAt` records the business timestamp (independent of `JMSTimestamp`).
+- `producerService` assists logging/observability; it is not authentication data.
+- `JMSCorrelationID` links request/tracing flows per contract.
 
-Nếu message đi qua nhiều broker/protocol hoặc được transform, phải kiểm thử việc giữ lại header/property. Không giả định mọi client ngoài Java đều hỗ trợ y hệt header JMS.
+If messages traverse multiple brokers/protocols or undergo transformation, test header/property retention. Never assume non-Java clients support every JMS header identically.
 
-## 9. Ví dụ Java Classic 5.x: in header trước và sau `send`
+## 9. ActiveMQ Classic 5.x Java example: printing headers before and after `send`
 
-### 9.1. Chuẩn bị
+### 9.1. Setup
 
-Hai chương trình ví dụ ở phần này dùng:
+The two example programs in this section use:
 
-- Broker **ActiveMQ Classic 5.x** đang lắng nghe tại `tcp://localhost:61616`.
-- Client Maven artifact `org.apache.activemq:activemq-client`, chọn phiên bản **Classic 5.x tương thích với broker** và namespace `javax.jms`.
-- Java 8 trở lên.
-- Tài khoản lab `app / lab-secret` có quyền gửi/nhận queue `orders.headers.demo`; nếu broker lab không cấu hình user này thì thay bằng thông tin đăng nhập thực tế.
-- Một queue test với backlog đã được dọn hoặc theo dõi riêng, để không trộn message cũ với kết quả mới.
+- An **ActiveMQ Classic 5.x** broker listening on `tcp://localhost:61616`.
+- Maven client artifact `org.apache.activemq:activemq-client`, choosing a **Classic 5.x version compatible with the broker** and the `javax.jms` namespace.
+- Java 8 or newer.
+- Lab credentials `app / lab-secret` with send/consume permissions on queue `orders.headers.demo`; if your lab broker does not configure this user, substitute your actual credentials.
+- A test queue with cleared or isolated backlog so old messages do not mix with new output.
 
-Cấu trúc ví dụ dùng `try/finally` thay vì `try-with-resources` cho các interface `javax.jms.Connection`/`Session` của JMS 1.1, vì chúng **không** khai báo `AutoCloseable`.
+The examples use `try/finally` instead of `try-with-resources` for JMS 1.1 `javax.jms.Connection`/`Session` interfaces because they do **not** implement `AutoCloseable`.
 
-### 9.2. Producer: client đặt `JMSType`, provider gán phần còn lại
+### 9.2. Producer: client sets `JMSType`, provider assigns the rest
 
-File minh họa `HeaderProducer.java`:
+Illustrative file `HeaderProducer.java`:
 
 ~~~java
 import java.time.Instant;
@@ -497,7 +497,7 @@ public final class HeaderProducer {
                             message,
                             DeliveryMode.PERSISTENT,
                             4,
-                            60_000L); // TTL 60 giây
+                            60_000L); // 60-second TTL
 
                     printHeaders("AFTER SEND", message);
                 } finally {
@@ -538,19 +538,19 @@ public final class HeaderProducer {
 }
 ~~~
 
-**Điều dự kiến quan sát:**
+**Expected observations:**
 
-- Trước send: `JMSType="order.created.v1"` và `JMSCorrelationID="request-123"` đã có vì ứng dụng đặt. Một message mới thường chưa có provider-generated message ID/destination/timestamp thích hợp cho lần gửi.
-- Sau send: `JMSDestination` phản ánh queue gửi, `JMSMessageID` thường được sinh và `JMSTimestamp` thường khác 0 nếu không tắt timestamp.
-- `JMSDeliveryMode` phản ánh `PERSISTENT`, priority của lần gửi là `4`.
-- `JMSExpiration` được tính theo TTL 60 giây; không dựa vào một giá trị cụ thể trong output vì thời điểm thực thi mỗi lần khác nhau.
-- Nếu có một tùy chọn provider vô hiệu hóa header hoặc một đường gửi đặc thù, giá trị có thể khác. Hãy đối chiếu hợp đồng của client đang chạy.
+- Before send: `JMSType="order.created.v1"` and `JMSCorrelationID="request-123"` are already populated because the application set them. A fresh message typically does not yet have a provider-generated message ID/destination/timestamp for this send.
+- After send: `JMSDestination` reflects the target queue, `JMSMessageID` is typically generated, and `JMSTimestamp` is typically non-zero unless timestamps are disabled.
+- `JMSDeliveryMode` reflects `PERSISTENT`, and the send priority is `4`.
+- `JMSExpiration` is computed from the 60-second TTL; do not hardcode an exact number in expected output since execution time varies per run.
+- If a provider option disables headers or a specialized send path is used, values can vary. Verify against the running client's contract.
 
-Không dùng `connection.start()` trong producer đơn thuần: theo JMS 1.1, `start()` dùng để bắt đầu delivery cho consumer, không phải điều kiện bắt buộc để producer gọi `send()`.
+Do not call `connection.start()` in a pure producer: per JMS 1.1, `start()` starts message delivery to consumers and is not required for a producer to call `send()`.
 
-### 9.3. Consumer: đọc header nhận được và ACK sau khi xử lý
+### 9.3. Consumer: reading received headers and ACKing after processing
 
-File minh họa `HeaderConsumer.java`:
+Illustrative file `HeaderConsumer.java`:
 
 ~~~java
 import java.time.Instant;
@@ -578,7 +578,7 @@ public final class HeaderConsumer {
             try {
                 Queue queue = session.createQueue("orders.headers.demo");
 
-                // Lọc theo header JMSType, không parse body.
+                // Filter on JMSType header without parsing body.
                 MessageConsumer consumer = session.createConsumer(
                         queue, "JMSType = 'order.created.v1'");
                 try {
@@ -655,40 +655,40 @@ public final class HeaderConsumer {
 
     private static void handleIdempotently(
             String eventId, String payload) {
-        // Demo: production ghi eventId với unique constraint trong DB.
+        // Demo: production persists eventId with a unique constraint in DB.
         System.out.println("Handled " + eventId + ": " + payload);
     }
 }
 ~~~
 
-Lưu ý khi đánh giá tính đúng đắn:
+Notes when evaluating correctness:
 
-- Hàm `handleIdempotently` trong ví dụ **chỉ in log**, chưa thực sự chống xử lý trùng. Ứng dụng thật cần lưu `eventId` trong database hoặc inbox có unique constraint, trong transaction với thay đổi nghiệp vụ.
-- `CLIENT_ACKNOWLEDGE` xác nhận các message đã consume trong **session**, không chỉ riêng một message tùy ý nếu session đã nhận nhiều message.
-- `session.recover()` dùng cho session **không transacted**, yêu cầu redelivery theo semantics của provider. Nếu dùng `SESSION_TRANSACTED` thì dùng `rollback()`/`commit()` thay thế.
-- Timeout `receive(10_000L)` trả `null` không chứng minh queue không có message: còn có thể do selector, prefetch hoặc các consumer khác.
-- `JMSType` là giá trị gốc do producer đặt; selector phải sử dụng đúng chuỗi (phân biệt hoa thường).
+- `handleIdempotently` in the example **only logs** and does not actually deduplicate. Real applications must persist `eventId` in a database or inbox with a unique constraint inside the business transaction.
+- `CLIENT_ACKNOWLEDGE` acknowledges all consumed messages in the **session**, not just one isolated message if the session has already received several.
+- `session.recover()` applies to **non-transacted** sessions and requests redelivery per provider semantics. With `SESSION_TRANSACTED`, use `rollback()`/`commit()` instead.
+- `receive(10_000L)` returning `null` does not prove the queue is empty: it could be due to the selector, prefetching, or other consumers.
+- `JMSType` retains the exact value set by the producer; the selector must match the exact string (case-sensitive).
 
-### 9.4. Thứ tự chạy và cách đọc output
+### 9.4. Run order and reading output
 
-Chạy producer trước, sau đó chạy consumer **trước khi TTL 60 giây hết**. Với classpath bao gồm các dependency Classic/JMS tương thích, gọi:
+Run the producer first, then run the consumer **before the 60-second TTL expires**. With a classpath containing compatible Classic/JMS dependencies, invoke:
 
 ~~~text
 java HeaderProducer
 java HeaderConsumer
 ~~~
 
-Ở hai terminal, có thể thử chạy consumer trước, sau đó producer. Cần dùng đúng cách chạy Java phù hợp cấu trúc dự án (Maven/Gradle hoặc explicit classpath). Nếu gửi nhiều lần với cùng `eventId`, đây là ví dụ hữu ích để thấy `JMSMessageID` có thể khác trong khi event ID nghiệp vụ vẫn như nhau.
+Using two terminals, you can also start the consumer first, then the producer. Use the Java execution method appropriate for your project setup (Maven/Gradle or explicit classpath). Sending multiple times with the same `eventId` is a useful way to see `JMSMessageID` differ while the business event ID remains identical.
 
-Không so sánh output timestamp giữa hai máy chỉ bằng giờ hiển thị cục bộ; ưu tiên epoch milliseconds hoặc ISO-8601 UTC.
+Never compare timestamp outputs across two machines solely by local clock formatting; prefer epoch milliseconds or ISO-8601 UTC.
 
-## 10. Bài thực hành kiểm chứng từng trường
+## 10. Hands-on exercises to verify each field
 
-### Thử nghiệm A — Thay destination, giữ `JMSType`
+### Experiment A — Change destination, keep `JMSType`
 
-**Chuẩn bị:** ngoài `orders.headers.demo`, tạo queue test `orders.headers.audit` hoặc cho broker được phép auto-create trong môi trường lab.
+**Setup:** in addition to `orders.headers.demo`, create test queue `orders.headers.audit` or enable auto-create in your lab environment.
 
-Sửa một phiên bản producer thành:
+Modify a producer version to:
 
 ~~~java
 Queue first = session.createQueue("orders.headers.demo");
@@ -704,11 +704,11 @@ m2.setJMSType("order.created.v1");
 producer.send(second, m2);
 ~~~
 
-**Dự kiến:** `m1.getJMSDestination()` và `m2.getJMSDestination()` khác nhau; `JMSType` giống nhau. Điều này chứng minh **destination là nơi gửi**, còn **type là nghĩa nghiệp vụ**. Hai consumer phải đọc hai queue khác nhau.
+**Expected:** `m1.getJMSDestination()` and `m2.getJMSDestination()` differ, while `JMSType` matches. This proves **destination is where it goes**, whereas **type is business meaning**. Two consumers must read from the two different queues.
 
-### Thử nghiệm B — Đổi `JMSType`, giữ destination
+### Experiment B — Change `JMSType`, keep destination
 
-Gửi vào cùng `orders.headers.demo` hai message:
+Send two messages to the same `orders.headers.demo`:
 
 ~~~java
 TextMessage a = session.createTextMessage("A");
@@ -720,73 +720,73 @@ b.setJMSType("order.cancelled.v1");
 producer.send(b);
 ~~~
 
-Consumer có selector `JMSType = 'order.created.v1'` chỉ phù hợp với message A. Message B vẫn có thể chờ trong queue cho consumer khác có selector phù hợp. **Selector không tự tạo queue riêng cho từng type.**
+A consumer with selector `JMSType = 'order.created.v1'` matches only message A. Message B can remain waiting in the queue for another consumer with a matching selector. **A selector does not create separate queues per type.**
 
-### Thử nghiệm C — Timestamp và TTL không tương đương
+### Experiment C — Timestamp and TTL are not equivalent
 
-1. Gửi một message TTL 60 giây; in `JMSTimestamp` và `JMSExpiration`.
-2. Gửi message khác TTL bằng 0; in `JMSExpiration`.
-3. Thử `producer.setDisableMessageTimestamp(true)` (trong lab), gửi tiếp và so sánh giá trị `JMSTimestamp` và `JMSExpiration`.
-4. Nếu provider bỏ qua hint, ghi nhận kết quả thực tế; không kết luận code đã sai chỉ vì timestamp vẫn xuất hiện.
-5. Đợi message hết hạn với consumer offline, kiểm tra queue/expiry theo cấu hình broker.
+1. Send a message with a 60-second TTL; print `JMSTimestamp` and `JMSExpiration`.
+2. Send another message with TTL `0`; print `JMSExpiration`.
+3. Try `producer.setDisableMessageTimestamp(true)` (in the lab), send again, and compare `JMSTimestamp` and `JMSExpiration`.
+4. If the provider ignores the hint, record the observed behavior; do not assume the code is broken simply because a timestamp still appears.
+5. Wait for a message to expire with the consumer offline, then inspect the queue/expiry destination per broker configuration.
 
-**Giải thích:** TTL quyết định thời điểm hết hiệu lực; timestamp thể hiện mốc send khi provider có cung cấp. TTL bằng 0 không có nghĩa message luôn được lưu bền.
+**Explanation:** TTL determines when the message becomes invalid; timestamp reflects send time when supplied by the provider. A TTL of `0` does not mean the message is guaranteed to be stored durably.
 
-### Thử nghiệm D — Provider-generated ID và sự kiện gửi lặp
+### Experiment D — Provider-generated ID vs. resent event
 
-1. Tạo hai `TextMessage` khác nhau với cùng property `eventId="E-3001"`.
-2. Gửi cả hai vào queue test.
-3. So sánh hai `JMSMessageID` với `eventId`.
-4. Trong consumer, kiểm tra cả hai có thể được nhận nhưng chỉ một lần ghi nghiệp vụ được phép commit nhờ unique `eventId`.
+1. Create two separate `TextMessage` instances with the same property `eventId="E-3001"`.
+2. Send both to the test queue.
+3. Compare both `JMSMessageID` values against `eventId`.
+4. In the consumer, verify both can be received, yet only one business write commits thanks to a unique `eventId`.
 
-**Giải thích:** broker message identity và business event identity có nhiệm vụ khác nhau. Đừng deduplicate theo `JMSMessageID` nếu producer có thể retry một event bằng message mới.
+**Explanation:** broker message identity and business event identity have different roles. Never deduplicate by `JMSMessageID` when a producer can retry an event as a new message.
 
-### Thử nghiệm E — Redelivery thay đổi header nào?
+### Experiment E — Which headers change on redelivery?
 
-1. Dùng một session transacted để nhận message.
-2. Gọi `rollback()` thay vì `commit()` ở lần nhận đầu.
-3. Nhận lại message; in `JMSRedelivered` và `JMSXDeliveryCount` nếu có.
-4. Kiểm tra `eventId`, `JMSType` và `JMSDestination` vẫn phù hợp, sau đó `commit()`.
-5. Nếu không nhận lại ngay, kiểm tra redelivery delay, client policy và tình trạng broker.
+1. Use a transacted session to receive a message.
+2. Call `rollback()` instead of `commit()` on the first receipt.
+3. Receive the message again; print `JMSRedelivered` and `JMSXDeliveryCount` if present.
+4. Verify `eventId`, `JMSType`, and `JMSDestination` still match, then `commit()`.
+5. If redelivery does not happen immediately, check redelivery delay, client policy, and broker state.
 
-**Giải thích:** provider có thể cập nhật metadata giao lại, nhưng **không phải lúc nào `JMSRedelivered=true` cũng đồng nghĩa một lần xử lý nghiệp vụ đã hoàn tất**.
+**Explanation:** the provider can update redelivery metadata, yet **`JMSRedelivered=true` does not always mean a prior business execution completed**.
 
-## 11. Các bẫy thường gặp và cách phòng tránh
+## 11. Common traps and how to avoid them
 
-| Nhận định hoặc lỗi | Vì sao sai | Cách làm đúng |
+| Assumption or error | Why it is wrong | Right approach |
 |---|---|---|
-| “`JMSType` do ActiveMQ tự suy từ `TextMessage`.” | JMSType là nhãn ứng dụng đặt; TextMessage là cách chứa body | Gọi `setJMSType` theo hợp đồng schema |
-| “`JMSDestination` là nơi message được tạo ra ban đầu.” | Nó gắn với destination trong quá trình send/delivery, không phải toàn bộ lịch sử route | Lưu `originStream`/event source nếu cần |
-| “Sửa `setJMSDestination` sẽ chuyển message sang queue khác.” | Destination thực của send là argument/binding producer | Gọi đúng `producer.send(destination,...)` |
-| “`JMSTimestamp` là thời điểm business event xảy ra.” | Provider đặt gần lúc send, có thể muộn hơn sự kiện | Đưa `occurredAt` vào schema nghiệp vụ |
-| “Timestamp bằng 0 là lỗi dữ liệu thời gian 1970.” | Có thể đã tắt timestamp | Coi 0 là không có timestamp hợp lệ |
-| “TTL=60s thì `JMSExpiration` luôn bằng `JMSTimestamp+60000` trong mọi chế độ.” | Timestamp có thể bị disable, provider vẫn tính expiry | Đọc `getJMSExpiration()`; không tính từ timestamp thiếu |
-| “Message gửi thành công chứng minh consumer đã xử lý.” | Send kết thúc ở provider/broker, không phải business commit | Theo dõi ACK/commit, idempotency và SLA xử lý |
-| “`JMSMessageID` là mã đơn hàng/sự kiện.” | Hai lần send cùng sự kiện có thể có ID khác nhau | Sử dụng `eventId` riêng và ổn định |
-| “`JMSRedelivered=false` thì không có duplicate.” | Producer có thể gửi trùng qua hai message mới | Unique key hoặc inbox ở phía consumer |
-| “`JMSXDeliveryCount` là header chuẩn `JMSRedelivered`.” | Đây là property hỗ trợ delivery count, không phải cùng field | Kiểm tra `propertyExists`, đọc count có phòng thủ |
-| “Đặt `JMSPriority=9` sẽ luôn xử lý trước.” | Thực tế còn prefetch, consumer và broker policy | Thử nghiệm tải, không dựa vào thứ tự tuyệt đối |
-| “Có thể gọi `getJMSDeliveryTime` trong JMS 1.1.” | Header này thuộc API JMS 2.0/Jakarta Messaging | Chọn API phiên bản đúng và kiểm tra dependency |
+| "`JMSType` is inferred by ActiveMQ from `TextMessage`." | `JMSType` is an application-set label; `TextMessage` is the body wrapper | Call `setJMSType` per schema contract |
+| "`JMSDestination` shows where the message originated." | It reflects the destination of that send/delivery, not full route history | Store `originStream`/event source if needed |
+| "Calling `setJMSDestination` routes the message to another queue." | Actual destination comes from `send` argument or producer binding | Call `producer.send(destination, ...)` properly |
+| "`JMSTimestamp` is when the business event happened." | Set by provider near send time, possibly later than the event | Put `occurredAt` in the business schema |
+| "Timestamp `0` is a 1970 date bug." | Timestamping may be disabled | Treat `0` as no valid timestamp |
+| "With TTL=60s, `JMSExpiration` always equals `JMSTimestamp+60000`." | Timestamps may be disabled while provider still calculates expiry | Read `getJMSExpiration()`; do not derive from missing timestamp |
+| "Successful send proves the consumer processed it." | Send finishes at the provider/broker, not business commit | Track ACK/commit, idempotency, and processing SLAs |
+| "`JMSMessageID` is the order/event ID." | Two sends of the same event can get different IDs | Use a separate, stable `eventId` |
+| "`JMSRedelivered=false` means no duplicates." | Producer can send duplicates via two new messages | Use a unique key or inbox on the consumer |
+| "`JMSXDeliveryCount` is the standard `JMSRedelivered` header." | It is a delivery-count property, not the same field | Check `propertyExists` and read defensively |
+| "Setting `JMSPriority=9` guarantees it always runs first." | Prefetch, multiple consumers, and broker policies affect order | Load-test; never rely on strict priority ordering |
+| "You can call `getJMSDeliveryTime` in JMS 1.1." | That header belongs to JMS 2.0/Jakarta Messaging | Pick the right API version and verify dependencies |
 
-## 12. Checklist thiết kế header cho luồng messaging
+## 12. Header design checklist for messaging flows
 
-Trước khi đưa event/lệnh vào ActiveMQ Classic hoặc Artemis, cần xác nhận:
+Before putting events or commands onto ActiveMQ Classic or Artemis, verify:
 
-- **Nơi gửi:** Producer thực sự dùng Queue hay Topic và tên destination nào? Khi in `JMSDestination`, có đúng kỳ vọng không?
-- **Kiểu nghiệp vụ:** `JMSType` có danh mục giá trị rõ ràng, có version và hành vi xử lý type không hỗ trợ không?
-- **Định danh:** `eventId` có ổn định qua retry gửi không, hay đang dùng nhầm `JMSMessageID`?
-- **Thời gian:** Phân biệt `occurredAt` của nghiệp vụ, `JMSTimestamp` của provider và `JMSExpiration` của TTL?
-- **Giao tiếp:** `JMSReplyTo` và `JMSCorrelationID` có được dùng nhất quán khi request/reply không?
-- **Lưu bền:** `JMSDeliveryMode` và TTL có phù hợp với khả năng broker giữ message, durable subscription và downtime không?
-- **Nhận trùng:** Consumer có xử lý idempotent bất kể `JMSRedelivered` là true hay false không?
-- **Quan sát:** Log có destination/type/eventId/correlationId/timestamp/delivery count một cách an toàn, tránh lộ nội dung nhạy cảm không?
-- **Liên thông:** Có kiểm thử mapping header khi đổi Classic ↔ Artemis hoặc đổi protocol/client không?
-- **Phiên bản API:** Đang dùng `javax.jms` JMS 1.1, JMS 2.0 hay `jakarta.jms`? Các header/API mới như `JMSDeliveryTime` có được hỗ trợ đúng phiên bản không?
+- **Destination:** Does the producer actually use a Queue or Topic, and what is its name? When printing `JMSDestination`, does it match expectations?
+- **Business type:** Does `JMSType` have a clear value catalog, versioning, and defined handling for unsupported types?
+- **Identity:** Does `eventId` stay stable across send retries, or are you mistakenly using `JMSMessageID`?
+- **Timestamps:** Have you distinguished business `occurredAt`, provider `JMSTimestamp`, and TTL-derived `JMSExpiration`?
+- **Conversation:** Are `JMSReplyTo` and `JMSCorrelationID` used consistently for request/reply?
+- **Durability:** Do `JMSDeliveryMode` and TTL match broker persistence, durable subscriptions, and downtime expectations?
+- **Duplicates:** Is the consumer idempotent regardless of whether `JMSRedelivered` is true or false?
+- **Observability:** Do logs safely capture destination, type, `eventId`, `correlationId`, timestamp, and delivery count without leaking sensitive payloads?
+- **Interoperability:** Have you tested header mapping when switching Classic ↔ Artemis or changing protocols/clients?
+- **API version:** Are you using `javax.jms` JMS 1.1, JMS 2.0, or `jakarta.jms`? Are newer headers/APIs such as `JMSDeliveryTime` supported in that version?
 
-## 13. Tóm tắt kỹ thuật
+## 13. Technical summary
 
-**`JMSDestination`** do JMS provider xác định từ destination của lần gửi, phục vụ quan sát message đã được gửi đến đâu. **`JMSType`** là nhãn loại nghiệp vụ **do ứng dụng đặt**, có thể dùng trong selector và version contract. **`JMSTimestamp`** do provider ghi tại thời điểm giao message để gửi, là mốc kỹ thuật và không thay thế thời gian sự kiện nghiệp vụ.
+**`JMSDestination`** is determined by the JMS provider from the destination of the send, letting you observe where a message was sent. **`JMSType`** is an **application-set** business type label usable in selectors and versioned contracts. **`JMSTimestamp`** is recorded by the provider when handed the message to send, serving as a technical timestamp that never replaces business event time.
 
-Các header provider quản lý khác — `JMSMessageID`, `JMSDeliveryMode`, `JMSPriority`, `JMSExpiration`, `JMSRedelivered` và `JMSDeliveryTime` ở JMS 2.0+ — hỗ trợ vận hành, nhận diện delivery, expiry và đo độ trễ. Chúng **không** tự bảo đảm xử lý đúng một lần hoặc tạo ra định danh sự kiện nghiệp vụ ổn định.
+Other provider-managed headers—`JMSMessageID`, `JMSDeliveryMode`, `JMSPriority`, `JMSExpiration`, `JMSRedelivered`, and `JMSDeliveryTime` in JMS 2.0+—support operations, delivery tracking, expiry, and latency measurement. They do **not** automatically guarantee exactly-once processing or supply stable business event identifiers.
 
-Thiết kế message đáng tin cậy vì vậy cần kết hợp **header chuẩn JMS đúng vai trò**, **metadata nghiệp vụ do ứng dụng sở hữu** và **kiểm thử giá trị thực tế trước/sau send, receive và redelivery** trên đúng client/broker mà hệ thống sử dụng.
+Reliable message design therefore combines **standard JMS headers used in their intended roles**, **application-owned business metadata**, and **empirical verification of values before/after send, receive, and redelivery** on your actual client and broker.

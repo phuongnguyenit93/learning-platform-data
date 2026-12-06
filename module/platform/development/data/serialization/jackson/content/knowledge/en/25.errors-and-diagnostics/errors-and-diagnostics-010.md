@@ -1,59 +1,59 @@
-# Thiết kế chính sách dừng tài liệu hoặc tách bản ghi lỗi
+# Designing Policies to Halt the Document or Quarantine Failed Records
 
-## 1. Vì sao cần chính sách lỗi cho pipeline JSON?
+## 1. Why does a JSON pipeline need an error policy?
 
-Một chương trình nhập dữ liệu thường xử lý nhiều bản ghi trong cùng một tài liệu hoặc một luồng. Với Jackson, dữ liệu có thể được đọc bằng Streaming API, chuyển thành POJO hoặc JsonNode, kiểm tra nghiệp vụ rồi ghi kết quả ra file hay dịch vụ khác.
+A data ingestion program often processes many records within a single document or stream. With Jackson, data can be read using the Streaming API, converted into POJOs or `JsonNode`s, validated against business rules, and written to another file or service.
 
-Trong quá trình này, một bản ghi có thể gặp lỗi vì nhiều nguyên nhân:
+During this process, a record can fail for several reasons:
 
-- JSON sai cú pháp hoặc bị cắt giữa chừng.
-- Cấu trúc JSON hợp lệ nhưng không khớp kiểu Java đích.
-- Giá trị ánh xạ được nhưng vi phạm quy tắc nghiệp vụ.
-- Bản ghi tham chiếu đến dữ liệu không tồn tại.
-- Nguồn hoặc đích gặp lỗi I/O.
+- Syntactically invalid or truncated JSON.
+- Valid JSON structure that does not match the target Java type.
+- Values that map cleanly but violate business rules.
+- Records referencing non-existent data.
+- Source or destination experiencing I/O failures.
 
-Ứng dụng cần quyết định rõ khi một lỗi xuất hiện thì:
+The application must decide clearly what happens when an error occurs:
 
-1. Dừng toàn bộ tài liệu và báo thất bại.
-2. Bỏ qua bản ghi lỗi, lưu lại để điều tra và tiếp tục bản ghi sau.
-3. Ghi kết quả hợp lệ một phần kèm báo cáo lỗi, nhưng đánh dấu lần chạy là hoàn tất có lỗi.
-4. Tạm dừng để retry nếu lỗi có thể phục hồi, chẳng hạn dịch vụ downstream tạm thời không khả dụng.
+1. Halt the entire document and report failure.
+2. Skip the failed record, store it for investigation, and continue to the next record.
+3. Write valid partial results along with an error report, while marking the run as completed with errors.
+4. Pause to retry if the failure is recoverable, such as a temporarily unavailable downstream service.
 
-Không có một chính sách đúng cho mọi hệ thống. Dữ liệu tài chính, đơn hàng hoặc lệnh điều khiển thường cần tính toàn vẹn cao và có thể phải dừng toàn bộ batch. Một luồng telemetry hoặc import danh mục có thể chấp nhận một số bản ghi lỗi nếu chúng được cách ly và báo cáo đầy đủ.
+No single policy fits every system. Financial data, orders, or control commands typically require strict integrity and may need to fail the whole batch. Telemetry streams or catalog imports may tolerate individual bad records provided they are quarantined and fully reported.
 
-Chính sách phải được xác định cùng với ranh giới bản ghi, khả năng phục hồi parser, cách ghi kết quả và yêu cầu về tính toàn vẹn. Chỉ bắt exception rồi tiếp tục vòng lặp không đủ để bảo đảm dữ liệu còn đúng.
+The policy must be designed alongside record boundaries, parser recoverability, output writing mechanics, and integrity requirements. Simply catching an exception and continuing a loop is not enough to keep data valid.
 
-## 2. Phân loại lỗi trước khi quyết định dừng hay tiếp tục
+## 2. Classifying errors before deciding to stop or continue
 
-Các lỗi khác nhau có khả năng phục hồi khác nhau. Nên phân loại chúng trước khi thiết kế catch block:
+Different errors have different recoverability properties. Classify them before designing catch blocks:
 
-| Nhóm lỗi | Ví dụ | Khả năng tiếp tục |
+| Error group | Example | Can continue? |
 |---|---|---|
-| Lỗi cú pháp JSON | Thiếu dấu ngoặc, dấu phẩy sai, chuỗi chưa đóng | Thường phải dừng tài liệu JSON đơn vì không còn ranh giới đáng tin cậy |
-| Lỗi ánh xạ | String gửi vào field số, enum không hợp lệ, thiếu creator property bắt buộc | Có thể cách ly bản ghi nếu toàn bộ bản ghi đã được parse thành công |
-| Lỗi validation nghiệp vụ | Số lượng âm, mã khách hàng không tồn tại | Thường có thể cách ly riêng bản ghi |
-| Lỗi tham chiếu | Object identity chưa được giải quyết | Phụ thuộc phạm vi đồ thị; thường ảnh hưởng cả tài liệu hoặc đồ thị |
-| Lỗi nguồn I/O | File không đọc được, socket bị ngắt | Dừng hoặc retry theo khả năng của nguồn |
-| Lỗi đích I/O | Disk đầy, output stream đóng, dịch vụ đích không nhận dữ liệu | Dừng ghi; không tiếp tục đọc nếu không có nơi lưu backlog an toàn |
-| Lỗi cấu hình/chương trình | Module thiếu, serializer sai, bug xử lý | Thường dừng vì retry cùng cấu hình không khắc phục được |
+| JSON syntax error | Missing brace, wrong comma, unclosed string | Usually must stop a single JSON document because boundaries are no longer reliable |
+| Mapping error | String sent to numeric field, invalid enum, missing required creator property | Record can be quarantined if the full record was parsed cleanly |
+| Business validation error | Negative quantity, unknown customer code | Usually safe to isolate per individual record |
+| Reference error | Unresolved object identity | Depends on graph scope; often affects the entire document or graph |
+| Source I/O error | Unreadable file, dropped socket | Stop or retry depending on source capabilities |
+| Destination I/O error | Full disk, closed output stream, target service rejecting writes | Stop writing; do not keep reading without safe backlog storage |
+| Configuration/programming bug | Missing module, broken serializer, processing bug | Usually stop because retrying with the same config will not fix it |
 
-Jackson có thể phát ra các loại exception như:
+Jackson can emit exception types such as:
 
-- JsonParseException hoặc StreamReadException cho lỗi cú pháp và đọc token.
-- JsonMappingException và các lớp con như MismatchedInputException hoặc InvalidFormatException cho lỗi ánh xạ.
-- UnrecognizedPropertyException cho property không được nhận diện khi strict mode được bật.
-- UnresolvedForwardReference cho object identity reference không tìm được đích.
-- IOException cho lỗi đọc hoặc ghi luồng.
+- `JsonParseException` or `StreamReadException` for syntax and token reading errors.
+- `JsonMappingException` and subclasses like `MismatchedInputException` or `InvalidFormatException` for mapping errors.
+- `UnrecognizedPropertyException` for unrecognized properties when strict mode is enabled.
+- `UnresolvedForwardReference` for unresolved object identity references.
+- `IOException` for stream read or write errors.
 
-Validation nghiệp vụ thường dùng exception riêng của ứng dụng, ví dụ InvalidRecordException. Nên giữ loại lỗi và vị trí field để báo cáo có ích.
+Business validation typically uses application-specific exceptions such as `InvalidRecordException`. Preserve the error category and field location for meaningful reporting.
 
-Không nên bắt mọi Exception rồi tiếp tục. Một lỗi ghi output hoặc lỗi parser có thể làm hỏng toàn bộ phần còn lại của tài liệu. Nếu xem chúng như lỗi riêng của một bản ghi, ứng dụng có thể phát ra JSON không hoàn chỉnh hoặc mất dữ liệu mà vẫn báo thành công.
+Never catch generic `Exception` and continue. An output write error or parser error can corrupt the rest of the document. Treating those as single-record errors can cause the application to emit incomplete JSON or silently lose data while reporting success.
 
-## 3. Chọn phạm vi thất bại: bản ghi hay toàn tài liệu?
+## 3. Choosing failure scope: per-record or whole-document?
 
-Trước khi chọn chiến lược, cần xác định cấu trúc đầu vào:
+Before choosing a strategy, identify the input structure:
 
-### Một JSON document chứa array
+### A single JSON document containing an array
 
 ~~~json
 [
@@ -63,11 +63,11 @@ Trước khi chọn chiến lược, cần xác định cấu trúc đầu vào:
 ]
 ~~~
 
-Toàn bộ array là một JSON document. Parser phải hiểu cấu trúc ngoặc và dấu phân cách để biết vị trí phần tử. Nếu một object có JSON sai cú pháp, parser có thể không biết chính xác nơi phần tử đó kết thúc. Không nên giả định có thể bỏ qua vài byte rồi tiếp tục parse phần tử sau một cách an toàn.
+The entire array is one JSON document. The parser tracks braces and delimiters to locate element boundaries. If an object has invalid JSON syntax, the parser may not know precisely where that element ends. Do not assume you can skip a few bytes and safely resume parsing the next element.
 
-Tuy nhiên, nếu cấu trúc JSON của phần tử đã được parse hoàn chỉnh thành JsonNode, lỗi xảy ra ở bước chuyển JsonNode sang POJO hoặc validation nghiệp vụ có thể được cách ly riêng. Parser đã tiêu thụ trọn phần tử hợp lệ về cú pháp nên có thể tiếp tục phần tử kế tiếp.
+However, if an element's JSON structure parsed completely into a `JsonNode`, errors occurring during `JsonNode`-to-POJO conversion or business validation can be isolated per record. The parser already consumed the syntactically valid element cleanly and can proceed to the next element.
 
-### NDJSON: một JSON document trên mỗi dòng
+### NDJSON: one JSON document per line
 
 ~~~text
 {"id":1,"name":"Lan"}
@@ -75,105 +75,105 @@ Tuy nhiên, nếu cấu trúc JSON của phần tử đã được parse hoàn c
 {"id":3,"name":"An"}
 ~~~
 
-NDJSON (Newline Delimited JSON) đặt một JSON value trên mỗi dòng. Ranh giới dòng cho phép ứng dụng tạo parser riêng cho từng bản ghi. Nếu một dòng sai cú pháp, có thể ghi dòng đó vào vùng cách ly rồi chuyển sang dòng kế tiếp mà không cần khôi phục parser của tài liệu lớn.
+NDJSON (Newline Delimited JSON) places one JSON value per line. Line boundaries let the application create a separate parser per record. If one line has invalid syntax, it can be routed to quarantine and processing can advance to the next line without recovering a large document's parser.
 
-Điều kiện là producer tuân theo định dạng NDJSON: mỗi JSON value phải nằm trên một dòng vật lý, newline bên trong string phải được escape, và một object nhiều dòng được pretty-print không phải một record NDJSON hợp lệ.
+This requires the producer to follow NDJSON rules: each JSON value must fit on one physical line, newlines inside strings must be escaped, and multi-line pretty-printed objects are not valid NDJSON records.
 
-### Các JSON value nối tiếp
+### Consecutive JSON values
 
-Một luồng có thể chứa nhiều JSON value liên tiếp được phân tách bằng khoảng trắng:
+A stream may contain consecutive JSON values separated by whitespace:
 
 ~~~text
 {"id":1} {"id":2} {"id":3}
 ~~~
 
-Jackson có thể đọc các root value nối tiếp bằng parser, nhưng nếu một value bị lỗi cú pháp thì việc tìm ranh giới value tiếp theo vẫn không tự động an toàn. Cần một framing protocol rõ ràng nếu muốn phục hồi sau lỗi.
+Jackson can read consecutive root values with a parser, yet if one value has invalid syntax, finding the start of the next value is still not automatically safe. An explicit framing protocol is required to recover after syntax errors.
 
-## 4. Chính sách fail-fast: dừng toàn bộ tài liệu
+## 4. Fail-fast policy: halting the entire document
 
-Fail-fast phù hợp khi mọi bản ghi trong tài liệu tạo thành một đơn vị nghiệp vụ nguyên tử hoặc khi không thể tin cậy ranh giới sau một lỗi.
+Fail-fast suits cases where all records in a document form an atomic business unit, or when boundaries cannot be trusted after an error.
 
-Ví dụ:
+Examples:
 
-- Một batch thanh toán phải được xử lý đầy đủ hoặc bị từ chối toàn bộ.
-- Một file cấu hình phải hợp lệ hoàn toàn trước khi được áp dụng.
-- Các bản ghi phụ thuộc lẫn nhau và thứ tự xử lý có ý nghĩa.
-- JSON sai cú pháp khiến parser không thể xác định vị trí tiếp tục.
-- Lỗi output có thể làm kết quả không đầy đủ.
+- A payment batch must be processed in full or rejected entirely.
+- A configuration file must be completely valid before being applied.
+- Records depend on one another and processing order matters.
+- Invalid JSON syntax leaves the parser unable to locate where to continue.
+- Output failures could leave results incomplete.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
-Bắt đầu tài liệu
+Start document
       |
       v
-Đọc và xử lý bản ghi
+Read and process record
       |
       v
-Có lỗi?
+Error occurred?
   /       \
-Không      Có
- |          |
- v          v
-Tiếp tục   Dừng pipeline
- |          |
- v          v
-Hoàn tất   Đánh dấu thất bại
+No        Yes
+ |         |
+ v         v
+Continue  Stop pipeline
+ |         |
+ v         v
+Complete  Mark failed
 ~~~
 
-Với fail-fast, nên:
+With fail-fast, you should:
 
-1. Dừng đọc ngay khi gặp lỗi không thể phục hồi.
-2. Đóng parser, generator và stream bằng try-with-resources.
-3. Không công bố output chưa hoàn chỉnh như một kết quả thành công.
-4. Ghi loại lỗi, vị trí, nguồn dữ liệu và batch ID.
-5. Nếu cần retry, xác định lại nguồn dữ liệu và bảo đảm thao tác có thể chạy lặp an toàn.
+1. Stop reading immediately upon encountering an unrecoverable error.
+2. Close parsers, generators, and streams using try-with-resources.
+3. Never publish incomplete output as a successful result.
+4. Log error type, location, data source, and batch ID.
+5. If retrying, re-acquire the source cleanly and ensure the operation is safe to repeat.
 
-Fail-fast không nhất thiết có nghĩa xóa mọi kết quả đã tạo. Nếu đầu ra được ghi vào file tạm, có thể loại bỏ file tạm khi thất bại. Nếu output đã được gửi ra dịch vụ bên ngoài, cần cơ chế transaction, idempotency hoặc bù trừ vì byte hoặc side effect đã phát ra không thể tự thu hồi.
+Fail-fast does not automatically undo already-emitted effects. If output is written to a temporary file, that temp file can be discarded on failure. If output was sent to an external service, transactions, idempotency, or compensation are needed because transmitted bytes or side effects cannot be recalled.
 
-## 5. Chính sách record-level: tách bản ghi lỗi và tiếp tục
+## 5. Record-level policy: quarantining failed records and continuing
 
-Record-level isolation phù hợp khi mỗi bản ghi độc lập và ranh giới bản ghi được xác định rõ. Ví dụ:
+Record-level isolation suits cases where records are independent and boundaries are clearly defined. Examples:
 
-- Import danh sách khách hàng độc lập.
-- Nạp sự kiện telemetry.
-- Chuyển đổi danh mục sản phẩm.
-- Đồng bộ nhiều message không phụ thuộc lẫn nhau.
+- Importing an independent customer list.
+- Ingesting telemetry events.
+- Transforming a product catalog.
+- Syncing independent messages.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
-Đọc một record
+Read one record
       |
       v
-Parse cấu trúc JSON
+Parse JSON structure
       |
       v
-Map và validate
+Map and validate
    /       \
- Hợp lệ    Lỗi record
-   |          |
-   v          v
-Ghi output  Ghi quarantine/DLQ
-   |          |
-   +----+-----+
-        |
-        v
-    Record kế tiếp
+Valid    Record error
+  |          |
+  v          v
+Write out  Write quarantine/DLQ
+  |          |
+  +----+-----+
+       |
+       v
+   Next record
 ~~~
 
-Nên phân biệt hai giai đoạn:
+Distinguish two stages:
 
-1. Parse cú pháp và lấy trọn một record.
-2. Ánh xạ, kiểm tra và xử lý record đã parse.
+1. Parse syntax and read one complete record.
+2. Map, validate, and process the parsed record.
 
-Nếu giai đoạn thứ nhất thất bại trong một JSON array thông thường, parser có thể mất trạng thái cấu trúc. Nếu giai đoạn thứ hai thất bại sau khi đã có JsonNode hoàn chỉnh, ứng dụng có thể lưu node đó vào quarantine rồi tiếp tục.
+If the first stage fails inside a regular JSON array, the parser may lose structural state. If the second stage fails after obtaining a complete `JsonNode`, the application can send that node to quarantine and continue.
 
-Một record bị cách ly phải có thông tin đủ để điều tra hoặc chạy lại. Chỉ log thông báo lỗi mà bỏ payload có thể khiến không thể khôi phục dữ liệu.
+A quarantined record must hold enough information for investigation or replay. Logging only an error message while discarding the payload can make data recovery impossible.
 
-## 6. Ví dụ: tách lỗi ánh xạ trong một JSON array
+## 6. Example: isolating mapping errors inside a JSON array
 
-Ví dụ đầu vào là một array các object. Chương trình parse mỗi phần tử thành JsonNode trước; sau đó mới chuyển thành POJO và validation. Nhờ vậy, lỗi mapping hoặc nghiệp vụ của một node đã parse hoàn chỉnh có thể được ghi nhận riêng.
+Suppose the input is an array of objects. The program parses each element into a `JsonNode` first, then binds to a POJO and validates. That way, mapping or business errors on a cleanly parsed node can be recorded individually.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -214,7 +214,7 @@ public class ArrayImport {
                     throw new IOException("Unexpected end of JSON array");
                 }
 
-                // Đọc trọn phần tử. Lỗi cú pháp ở đây làm dừng toàn tài liệu.
+                // Read the complete element. Syntax errors here halt the whole document.
                 JsonNode rawRecord = mapper.readTree(parser);
 
                 try {
@@ -237,7 +237,7 @@ public class ArrayImport {
                 }
             }
 
-            // Từ chối token ngoài array nếu hợp đồng yêu cầu đúng một document.
+            // Reject trailing tokens outside the array if the contract expects one document.
             if (parser.nextToken() != null) {
                 throw new IOException("Unexpected content after top-level array");
             }
@@ -258,7 +258,7 @@ public class ArrayImport {
     }
 
     private static ImportRecord transform(ImportRecord record) {
-        // Thay bằng phép chuyển đổi nghiệp vụ.
+        // Replace with business transformation.
         return record;
     }
 
@@ -266,8 +266,8 @@ public class ArrayImport {
             JsonNode rawRecord,
             Exception error
     ) throws IOException {
-        // Ví dụ minh họa: lưu payload và thông tin lỗi vào file riêng.
-        // Trong production, dùng writer/queue có giới hạn và bảo vệ dữ liệu.
+        // Illustrative example: store payload and error info in a separate file.
+        // In production, use a bounded writer/queue with data protection.
         String payload = rawRecord.toString();
         String reason = error.getMessage();
         System.err.println("Rejected record: " + reason);
@@ -276,15 +276,15 @@ public class ArrayImport {
 }
 ~~~
 
-Các kiểu ImportRecord và InvalidRecordException là kiểu của ứng dụng. Ví dụ tập trung vào ranh giới xử lý: readTree(parser) phải hoàn tất trước khi lỗi mapping/validation được coi là lỗi riêng record.
+`ImportRecord` and `InvalidRecordException` are application types. This example highlights the processing boundary: `readTree(parser)` must finish cleanly before mapping/validation errors can be treated as record-level errors.
 
-Lỗi cú pháp trong mapper.readTree(parser), lỗi đọc nguồn hoặc lỗi ghi generator không được bắt trong catch record-level. Chúng phải làm dừng toàn pipeline. Không nên bắt IOException tổng quát trong khối xử lý record vì IOException cũng có thể là lỗi nguồn/đích.
+Syntax errors inside `mapper.readTree(parser)`, source read errors, or generator write errors must not be caught in the record-level `catch`. They must halt the entire pipeline. Do not catch broad `IOException` inside the record block because `IOException` can also indicate source/destination failures.
 
-Trong mã production, không ghi payload nhạy cảm trực tiếp ra stderr. Thay writeDeadLetter bằng một kho quarantine có kiểm soát, có giới hạn dung lượng và chính sách retention.
+In production code, never dump sensitive payloads directly to `stderr`. Replace `writeDeadLetter` with a controlled quarantine store having size caps and retention policies.
 
-## 7. Ví dụ: cách ly từng dòng NDJSON
+## 7. Example: isolating NDJSON line by line
 
-Với NDJSON, mỗi dòng được parse bằng một parser riêng thông qua readTree(String). Một dòng sai cú pháp không làm hỏng trạng thái parser của dòng kế tiếp:
+With NDJSON, each line is parsed with an independent parser via `readTree(String)`. A syntactically invalid line does not corrupt parser state for the next line:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -315,7 +315,7 @@ public class NdjsonImport {
             while ((line = reader.readLine()) != null) {
                 lineNumber++;
                 if (line.isBlank()) {
-                    continue; // Hoặc cách ly dòng trống theo hợp đồng.
+                    continue; // Or quarantine blank lines per contract.
                 }
 
                 try {
@@ -333,7 +333,7 @@ public class NdjsonImport {
                     acceptedWriter.write(mapper.writeValueAsString(result));
                     acceptedWriter.newLine();
                 } catch (JsonProcessingException | InvalidRecordException error) {
-                    // Lưu cả số dòng và nguyên văn dòng đầu vào để điều tra.
+                    // Save both line number and raw input line for investigation.
                     rejectedWriter.write(lineNumber + "\t" + error.getMessage());
                     rejectedWriter.write("\t");
                     rejectedWriter.write(line);
@@ -355,84 +355,84 @@ public class NdjsonImport {
 }
 ~~~
 
-Mỗi dòng có một parser riêng do ObjectMapper tạo trong readTree(String). Khi một dòng không hợp lệ, lần đọc tiếp theo bắt đầu từ chuỗi dòng mới nên không cần khôi phục parser của record trước.
+Each line gets a fresh parser created by `ObjectMapper` inside `readTree(String)`. When one line fails, the next iteration begins from a new line string, so no recovery of the previous record's parser is needed.
 
-Ví dụ dùng BufferedReader nên giữ toàn bộ một dòng trong bộ nhớ. Nếu record có thể rất lớn, cần giới hạn chiều dài dòng hoặc dùng một framing/streaming strategy phù hợp. Không dùng NDJSON với JSON pretty-printed nhiều dòng vì newline là ranh giới record.
+Using `BufferedReader` keeps an entire line in memory. If records can be very large, cap line length or use a suitable framing/streaming strategy. Never use NDJSON with multi-line pretty-printed JSON because newlines serve as record boundaries.
 
-Đối với production, nên dùng một định dạng quarantine có cấu trúc riêng thay vì nối tab nếu payload hoặc error message có thể chứa tab/newline. Có thể ghi JSON object gồm lineNumber, rawPayload, errorCode và message đã làm sạch.
+For production, use a structured quarantine format instead of tab concatenation when payloads or error messages might contain tabs or newlines. Write JSON objects holding `lineNumber`, `rawPayload`, `errorCode`, and sanitized message.
 
-## 8. Khi nào parser có thể tiếp tục sau lỗi?
+## 8. When can the parser continue after an error?
 
-Khả năng phục hồi phụ thuộc parser đã tiêu thụ được bao nhiêu dữ liệu và ranh giới record có rõ ràng hay không:
+Recoverability depends on how much data the parser consumed and whether record boundaries are unambiguous:
 
-| Tình huống | Có thể tiếp tục an toàn? | Lý do |
+| Situation | Safe to continue? | Reason |
 |---|---|---|
-| JsonNode của một phần tử đã parse xong, treeToValue thất bại | Thường có | Parser đã đọc hết phần tử; token kế tiếp thuộc phần tử sau |
-| Validation nghiệp vụ thất bại sau khi đã có POJO | Có | Không ảnh hưởng trạng thái cú pháp parser |
-| Một dòng NDJSON sai cú pháp | Có thể tiếp tục dòng sau | Mỗi dòng được parse độc lập |
-| JSON array có dấu ngoặc hoặc dấu phẩy sai | Không nên giả định | Ranh giới phần tử tiếp theo có thể không xác định |
-| Parser bị EOF giữa object/string | Không | Tài liệu chưa hoàn chỉnh |
-| OutputStream ghi thất bại | Không thể tiếp tục cùng output một cách tin cậy | Kết quả có thể đã bị ghi một phần |
-| Unresolved object identity trong toàn đồ thị | Thường không thể tách một node độc lập | ID có thể được định nghĩa ở vị trí khác trong tài liệu |
+| One element's `JsonNode` parsed cleanly; `treeToValue` failed | Usually yes | Parser finished reading the element; next token belongs to the next element |
+| Business validation failed after POJO was created | Yes | Does not affect parser syntax state |
+| One NDJSON line has invalid syntax | Can continue to next line | Each line is parsed independently |
+| JSON array has misplaced braces or commas | Do not assume so | Next element boundary may be indeterminate |
+| Parser hits EOF mid-object/string | No | Document is incomplete |
+| `OutputStream` write fails | Cannot continue writing to same output reliably | Output may already be partially written |
+| Unresolved object identity across the graph | Usually cannot isolate one node independently | ID may be defined elsewhere in the document |
 
-Jackson Streaming API không cung cấp một cơ chế chung để tự đồng bộ lại sau mọi lỗi cú pháp JSON. Nếu cần skip record lỗi bất kể record có sai cú pháp, hãy chọn định dạng framing cho phép tìm ranh giới tiếp theo, chẳng hạn NDJSON hoặc một message broker với mỗi message là một payload độc lập.
+Jackson's Streaming API does not provide a general mechanism to resynchronize automatically after arbitrary JSON syntax errors. If you must skip faulty records regardless of syntax errors, choose a framing format that locates the next boundary independently, such as NDJSON or a message broker where each message is an independent payload.
 
-Không nên tìm dấu ngoặc đóng bằng cách quét chuỗi thô sau lỗi parse. Dấu ngoặc có thể xuất hiện bên trong string đã escape; parser phải hiểu trạng thái string, escape và nesting để xác định ranh giới đúng.
+Never search for closing braces by scanning raw strings after a parse error. Braces can appear inside escaped strings; a parser must track string state, escapes, and nesting to find real boundaries.
 
-## 9. Tách lỗi thành dead-letter queue hoặc quarantine
+## 9. Separating errors into a dead-letter queue or quarantine
 
-Một bản ghi lỗi cần được lưu ở nơi có thể điều tra và xử lý lại. Hai khái niệm thường gặp:
+Failed records must be stored where they can be inspected and reprocessed. Two common concepts:
 
-- **Quarantine:** vùng lưu cách ly dữ liệu không hợp lệ, thường phục vụ kiểm tra và sửa dữ liệu.
-- **Dead-letter queue (DLQ):** nơi chuyển message không thể xử lý sau một hoặc nhiều lần thử, thường có metadata để replay hoặc phân tích.
+- **Quarantine:** isolated storage for invalid data, usually used for inspection and remediation.
+- **Dead-letter queue (DLQ):** a destination for messages that cannot be processed after one or more attempts, typically carrying metadata for replay or analysis.
 
-Một dead-letter record nên chứa tối thiểu:
+A dead-letter record should contain at minimum:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| batchId hoặc messageId | Nhận diện lần nhập hoặc message gốc |
-| source | File, topic, partition hoặc nguồn dữ liệu |
-| offset/lineNumber/index | Vị trí record trong nguồn |
-| rawPayload | Dữ liệu gốc để sửa và replay |
-| errorCategory | Syntax, mapping, validation, dependency hoặc I/O |
-| errorCode | Mã lỗi ổn định để phân loại |
-| errorPath | Đường dẫn property nếu Jackson cung cấp |
-| occurredAt | Thời điểm lỗi |
-| attemptCount | Số lần đã thử |
-| schemaVersion | Phiên bản schema nếu biết |
+| batchId or messageId | Identify the original import run or message |
+| source | File, topic, partition, or data source |
+| offset/lineNumber/index | Position of the record in the source |
+| rawPayload | Original data for fixing and replay |
+| errorCategory | Syntax, mapping, validation, dependency, or I/O |
+| errorCode | Stable error code for classification |
+| errorPath | Property path if provided by Jackson |
+| occurredAt | Timestamp of the failure |
+| attemptCount | Number of attempts made |
+| schemaVersion | Schema version if known |
 
-Không phải lúc nào cũng nên lưu raw payload ở dạng không mã hóa. Payload có thể chứa dữ liệu cá nhân, token hoặc thông tin bí mật. Quarantine cần kiểm soát quyền truy cập, encryption, retention và audit. Log ứng dụng thường chỉ nên ghi message ID, error code, path và thông tin đủ để tra cứu bản ghi trong kho an toàn.
+Raw payloads should not always be stored unencrypted. Payloads can hold personal data, tokens, or secrets. Quarantine storage needs access controls, encryption, retention, and auditing. Application logs should normally record only the message ID, error code, path, and details enough to look up the record in the secure store.
 
-DLQ cũng phải có giới hạn dung lượng và cảnh báo khi tăng nhanh. Nếu DLQ đầy hoặc không ghi được, chính sách record-level không còn bảo đảm lưu được lỗi; pipeline nên dừng hoặc áp dụng một backpressure rõ ràng thay vì âm thầm bỏ record.
+DLQs must also have capacity limits and alerts on rapid growth. If a DLQ fills up or becomes unwritable, the record-level policy can no longer guarantee error capture; the pipeline should halt or apply explicit backpressure rather than silently dropping records.
 
-## 10. Retry lỗi tạm thời và không retry lỗi dữ liệu
+## 10. Retrying transient errors and not retrying data errors
 
-Không phải mọi lỗi đều nên retry:
+Not every error should be retried:
 
-| Loại lỗi | Chính sách thường phù hợp |
+| Error type | Typically suitable policy |
 |---|---|
-| JSON sai cú pháp | Không retry cùng payload; quarantine hoặc từ chối |
-| Field sai kiểu | Không retry nếu payload không đổi; cần sửa dữ liệu hoặc schema |
-| Validation nghiệp vụ | Không retry tự động trừ khi điều kiện có thể thay đổi |
-| HTTP 429 hoặc dịch vụ tạm quá tải | Retry theo Retry-After/backoff nếu thao tác an toàn |
-| Timeout mạng | Có thể retry nếu biết thao tác có tính idempotent hoặc có idempotency key |
-| Disk full hoặc output permission error | Dừng và sửa hạ tầng; không tiếp tục đọc vào buffer vô hạn |
-| Bug serializer hoặc cấu hình | Dừng; retry không khắc phục nguyên nhân |
+| Invalid JSON syntax | Do not retry same payload; quarantine or reject |
+| Field type mismatch | Do not retry if payload is unchanged; fix data or schema |
+| Business validation failure | Do not auto-retry unless external conditions can change |
+| HTTP 429 or temporary service overload | Retry per `Retry-After`/backoff if operation is safe |
+| Network timeout | May retry if operation is idempotent or uses an idempotency key |
+| Full disk or output permission error | Stop and fix infrastructure; do not keep buffering indefinitely |
+| Serializer or configuration bug | Stop; retrying does not fix the root cause |
 
-Retry nên có:
+Retries should define:
 
-- Số lần thử tối đa.
-- Exponential backoff và jitter khi phù hợp.
-- Giới hạn tổng thời gian.
-- Phân loại lỗi retryable/non-retryable.
-- Idempotency key hoặc cơ chế chống xử lý trùng.
-- Nơi lưu message đang chờ retry nếu pipeline phải tiếp tục nhận dữ liệu.
+- Maximum attempt count.
+- Exponential backoff and jitter where appropriate.
+- Total time budget.
+- Classification of retryable vs. non-retryable errors.
+- Idempotency keys or duplicate-prevention mechanisms.
+- Storage for messages awaiting retry if the pipeline must keep ingesting.
 
-Nếu một bản ghi đã tạo side effect nhưng phản hồi bị mất, retry có thể thực hiện side effect lần hai. Ví dụ, gửi thanh toán hoặc tạo đơn hàng cần idempotency key để cùng một message không tạo giao dịch trùng.
+If a record already produced a side effect yet the response was lost, retrying can trigger the side effect a second time. For instance, submitting payments or creating orders requires an idempotency key so the same message does not create duplicate transactions.
 
-## 11. Bảo vệ tính toàn vẹn của output
+## 11. Protecting output integrity
 
-Khi ghi một JSON array, generator thường ghi từ đầu đến cuối. Nếu pipeline dừng giữa chừng, file có thể chỉ chứa:
+When writing a JSON array, a generator writes sequentially from start to end. If the pipeline stops midway, the file might contain only:
 
 ~~~json
 [
@@ -440,17 +440,17 @@ Khi ghi một JSON array, generator thường ghi từ đầu đến cuối. N�
   {"id": 2}
 ~~~
 
-Đây không phải JSON document hoàn chỉnh vì array chưa được đóng. Nếu ứng dụng công bố file này như kết quả thành công, consumer downstream sẽ không thể đọc toàn bộ.
+This is not a complete JSON document because the array is unclosed. If the application publishes this file as a successful result, downstream consumers will fail to read it cleanly.
 
-Một chiến lược thường dùng là ghi vào file tạm:
+A common strategy is writing to a temporary file:
 
-1. Tạo file tạm trong cùng filesystem với file đích.
-2. Ghi toàn bộ array và đóng JsonGenerator thành công.
-3. Flush/close stream và thực hiện các bước durability cần thiết theo yêu cầu hệ thống.
-4. Chỉ sau khi hoàn tất mới đổi tên file tạm thành file đích.
-5. Nếu thất bại, giữ file tạm để điều tra hoặc xóa theo chính sách; không thay thế file đích hợp lệ.
+1. Create a temporary file on the same filesystem as the target file.
+2. Write the entire array and close `JsonGenerator` cleanly.
+3. Flush/close the stream and perform durability steps required by the system.
+4. Only after completion, rename the temporary file to the target file.
+5. On failure, retain the temporary file for investigation or delete it per policy; never overwrite a valid target file.
 
-Ví dụ khung:
+Skeleton example:
 
 ~~~java
 Path target = Path.of("accepted.json");
@@ -473,44 +473,44 @@ try {
     completed = true;
 } finally {
     if (!completed) {
-        // Giữ lại hoặc xóa file tạm theo chính sách vận hành.
+        // Retain or delete temporary file per operational policy.
     }
 }
 ~~~
 
-ATOMIC_MOVE phụ thuộc filesystem và có thể không được hỗ trợ trong mọi môi trường. Nếu hệ thống yêu cầu atomic publication, cần xác nhận filesystem đích hỗ trợ thao tác này; không nên âm thầm coi move thường là atomic.
+`ATOMIC_MOVE` depends on the filesystem and may not be supported in every environment. If the system requires atomic publication, verify the target filesystem supports it; do not silently assume an ordinary move is atomic.
 
-Với NDJSON, mỗi dòng là một record độc lập nên file có thể chứa một số dòng hoàn chỉnh trước khi pipeline dừng. Dù vậy, cần một manifest hoặc trạng thái batch để downstream biết file là hoàn chỉnh hay chỉ là kết quả một phần.
+With NDJSON, each line is an independent record, so a file may contain some complete lines before the pipeline stops. Even then, use a manifest or batch status so downstream consumers know whether the file is complete or only a partial result.
 
-## 12. Chọn all-or-nothing hay partial success
+## 12. Choosing all-or-nothing vs. partial success
 
-Hai chính sách thường được dùng:
+Two common policies:
 
 ### All-or-nothing
 
-Chỉ công bố output nếu mọi record đều thành công. Nếu một record lỗi không được phép bỏ qua, batch thất bại và output chưa được commit.
+Publish output only if every record succeeds. If an unskippable record fails, the batch fails and output is not committed.
 
-Phù hợp khi:
+Suitable when:
 
-- Các record tạo thành một transaction nghiệp vụ.
-- Batch phải được áp dụng đồng bộ.
-- Không chấp nhận kết quả một phần.
-- Downstream cần một snapshot nhất quán.
+- Records form a single business transaction.
+- The batch must be applied atomically.
+- Partial results are unacceptable.
+- Downstream requires a consistent snapshot.
 
 ### Partial success
 
-Ghi các record hợp lệ, cách ly record lỗi và trả báo cáo số lượng. Batch có thể hoàn tất với trạng thái PARTIAL_SUCCESS hoặc COMPLETED_WITH_ERRORS.
+Write valid records, quarantine failed records, and return a summary report of counts. The batch can finish with status `PARTIAL_SUCCESS` or `COMPLETED_WITH_ERRORS`.
 
-Phù hợp khi:
+Suitable when:
 
-- Các record độc lập.
-- Hợp đồng cho phép bỏ qua dữ liệu lỗi.
-- Có quy trình sửa và replay quarantine.
-- Người vận hành có thể theo dõi tỷ lệ lỗi.
+- Records are independent.
+- The contract permits skipping invalid records.
+- A workflow exists to fix and replay quarantined records.
+- Operators can monitor error rates.
 
-Không nên chỉ trả HTTP 200 hoặc exit code 0 khi một phần dữ liệu đã bị loại mà không cung cấp báo cáo. Trạng thái và số lượng phải làm rõ kết quả.
+Do not simply return HTTP 200 or exit code 0 when part of the data was dropped without providing a report. Status and counts must make the outcome explicit.
 
-Ví dụ batch report:
+Batch report example:
 
 ~~~json
 {
@@ -523,40 +523,40 @@ Ví dụ batch report:
 }
 ~~~
 
-## 13. Checkpoint và replay khi xử lý nguồn lớn
+## 13. Checkpoints and replay for large sources
 
-Với nguồn rất lớn hoặc liên tục, có thể cần checkpoint để không phải bắt đầu lại từ đầu sau sự cố. Checkpoint có thể lưu:
+For very large or continuous sources, checkpoints prevent restarting from scratch after a crash. A checkpoint can store:
 
-- File offset hoặc số dòng đã xử lý.
-- Message broker partition và offset.
-- Batch ID và record sequence.
-- Số lượng accepted/rejected.
-- Vị trí đã commit trong output.
+- File offset or processed line count.
+- Message broker partition and offset.
+- Batch ID and record sequence.
+- Accepted/rejected counts.
+- Committed output position.
 
-Checkpoint chỉ nên được cập nhật sau khi kết quả tương ứng đã được ghi bền vững hoặc commit thành công. Nếu đánh dấu nguồn đã xử lý trước khi output được ghi, sự cố có thể làm mất record. Nếu ghi output trước rồi crash trước checkpoint, replay có thể tạo bản ghi trùng.
+Checkpoints should be updated only after the corresponding output is durably persisted or committed. Marking source data as processed before writing output can lose records on crash. Writing output first and crashing before updating the checkpoint can produce duplicate records on replay.
 
-Để giải quyết cửa sổ lỗi đó, có thể dùng:
+To close that failure window, use:
 
-- Transaction bao gồm cả output và checkpoint nếu cùng một hệ thống hỗ trợ.
-- Idempotent sink, dùng record ID làm khóa duy nhất.
-- Outbox/inbox pattern cho tích hợp dịch vụ.
-- Commit theo batch với marker và cơ chế nhận biết batch đã được áp dụng.
+- Transactions spanning both output and checkpoint if supported by the same system.
+- Idempotent sinks keyed by record ID.
+- Outbox/inbox patterns for service integrations.
+- Batch commits with markers and deduplication of already-applied batches.
 
-Không nên chỉ lưu offset hiện tại rồi giả định pipeline có exactly-once. Exactly-once là thuộc tính của toàn luồng side effect và commit, không chỉ của parser.
+Never store only the current offset and assume the pipeline achieves exactly-once semantics. Exactly-once is a property of the entire side-effect and commit flow, not just the parser.
 
-## 14. Giữ vị trí lỗi và thông tin chẩn đoán
+## 14. Preserving error location and diagnostic details
 
-Jackson thường gắn path vào JsonMappingException để cho biết lỗi xảy ra ở property nào. Có thể lấy thông tin:
+Jackson usually attaches paths to `JsonMappingException` showing which property failed. Retrieve this information:
 
 ~~~java
 catch (JsonMappingException error) {
     String path = error.getPathReference();
     String message = error.getOriginalMessage();
-    // Đưa path và message vào metadata quarantine.
+    // Store path and message in quarantine metadata.
 }
 ~~~
 
-Với Streaming API, có thể ghi nhận vị trí parser:
+With the Streaming API, record parser location:
 
 ~~~java
 long byteOffset = parser.currentLocation().getByteOffset();
@@ -564,39 +564,39 @@ long line = parser.currentLocation().getLineNr();
 long column = parser.currentLocation().getColumnNr();
 ~~~
 
-Vị trí byte có thể không có sẵn hoặc không có ý nghĩa với mọi nguồn parser; line/column thường hữu ích cho JSON văn bản. Với NDJSON, số dòng ngoài cùng là một định danh record rõ ràng hơn.
+Byte offsets may be unavailable or meaningless for some parser sources; line/column are typically helpful for text JSON. With NDJSON, the outer line number is a clearer record identifier.
 
-Khi ghi log:
+When logging:
 
-- Dùng error code ổn định thay vì chỉ dựa vào nội dung message.
-- Ghi batch ID, source ID và record index.
-- Giữ exception cause để điều tra.
-- Không ghi raw payload nhạy cảm vào log công khai.
-- Phân biệt lỗi record với lỗi hạ tầng.
+- Use stable error codes instead of relying solely on message text.
+- Record batch ID, source ID, and record index.
+- Preserve exception causes for investigation.
+- Do not write sensitive raw payloads to public logs.
+- Distinguish record errors from infrastructure failures.
 
-## 15. Đặt giới hạn để lỗi không làm cạn tài nguyên
+## 15. Setting limits so errors do not exhaust resources
 
-Quarantine và retry cũng có thể trở thành nguồn tiêu thụ tài nguyên:
+Quarantines and retries can also consume resources:
 
-- Một record lỗi rất lớn có thể chiếm nhiều heap khi lưu raw payload.
-- DLQ không giới hạn có thể làm đầy disk.
-- Retry không giới hạn có thể tạo vòng lặp vô tận.
-- Một batch có quá nhiều lỗi có thể tạo lượng log lớn.
-- Một record có nesting hoặc string quá lớn có thể làm parser tốn tài nguyên.
+- A huge failed record can occupy significant heap when saving raw payloads.
+- An unbounded DLQ can fill up disks.
+- Unlimited retries can cause endless loops.
+- A batch with too many errors can generate massive log volume.
+- A record with excessive nesting or huge strings can exhaust parser resources.
 
-Jackson Core có StreamReadConstraints trong các phiên bản hỗ trợ, cho phép giới hạn độ sâu lồng nhau và độ dài string/number. Ngoài ra, nên giới hạn:
+Jackson Core provides `StreamReadConstraints` in supported versions to cap nesting depth and string/number lengths. Additionally, cap:
 
-- Tổng kích thước file hoặc request body.
-- Kích thước tối đa mỗi record.
-- Số lần retry và tổng thời gian retry.
-- Dung lượng quarantine/DLQ và retention.
-- Tỷ lệ lỗi tối đa trước khi dừng batch.
+- Total file or request body size.
+- Maximum size per record.
+- Retry count and total retry duration.
+- Quarantine/DLQ capacity and retention.
+- Maximum error rate before halting the batch.
 
-Một số hệ thống dùng ngưỡng lỗi, ví dụ dừng batch nếu tỷ lệ record lỗi vượt 5%. Ngưỡng này phải được định nghĩa theo yêu cầu nghiệp vụ, không nên chọn tùy tiện. Với dữ liệu tài chính, một lỗi cũng có thể đủ để dừng; với telemetry, tỷ lệ cho phép có thể cao hơn.
+Some systems enforce error thresholds—for example, halting a batch if the rejected record ratio exceeds 5%. Thresholds must be defined from business requirements, not chosen arbitrarily. For financial data, even one error may warrant stopping; for telemetry, the allowed ratio may be higher.
 
-## 16. Thiết kế chính sách bằng cấu hình rõ ràng
+## 16. Designing policies with explicit configuration
 
-Thay vì rải các catch block và điều kiện khắp code, có thể mô hình hóa chính sách:
+Instead of scattering catch blocks and conditionals across code, model the policy explicitly:
 
 ~~~java
 public enum FailureMode {
@@ -627,32 +627,32 @@ public record ImportPolicy(
 }
 ~~~
 
-Pipeline có thể dùng policy để quyết định:
+The pipeline can use the policy to decide:
 
-- Lỗi cú pháp luôn dừng tài liệu.
-- Lỗi mapping/validation được quarantine nếu mode cho phép.
-- Vượt ngưỡng rejected thì dừng batch.
-- Chỉ publish output một phần nếu publishPartialOutput được bật.
+- Syntax errors always halt the document.
+- Mapping/validation errors are quarantined if the mode allows.
+- Exceeding the rejected threshold halts the batch.
+- Partial output is published only if `publishPartialOutput` is enabled.
 
-Không nên cho phép cấu hình biến một lỗi I/O thành lỗi record có thể bỏ qua. Chính sách phải giữ phân loại lỗi và ranh giới phục hồi an toàn.
+Never allow configuration to turn an I/O error into a skippable record error. Policies must preserve error classification and safe recovery boundaries.
 
-## 17. Checklist thiết kế trước khi triển khai
+## 17. Pre-implementation design checklist
 
-Trước khi chọn continue-on-error, hãy trả lời:
+Before choosing continue-on-error, answer these questions:
 
-1. Một record được phân định bằng array element, dòng NDJSON, message broker hay framing khác?
-2. Parser đã parse xong record trước khi mapping/validation có thể lỗi chưa?
-3. Nếu JSON sai cú pháp, có thể tìm ranh giới record kế tiếp một cách chắc chắn không?
-4. Những lỗi nào là record-level và những lỗi nào phải dừng toàn pipeline?
-5. Raw payload lỗi được lưu ở đâu, trong bao lâu và ai có quyền truy cập?
-6. Output một phần có được công bố không? Trạng thái batch thể hiện điều đó thế nào?
-7. Nếu retry, làm sao tránh side effect trùng?
-8. Checkpoint được commit cùng output hay theo thứ tự nào?
-9. DLQ đầy hoặc không ghi được thì pipeline sẽ làm gì?
-10. Có giới hạn record size, retry count, error rate và quarantine capacity không?
+1. Is a record delimited by an array element, NDJSON line, broker message, or other framing?
+2. Did the parser finish parsing the record before mapping/validation can fail?
+3. If JSON syntax is invalid, can the next record boundary be located reliably?
+4. Which errors are record-level and which must halt the entire pipeline?
+5. Where are failed raw payloads stored, for how long, and who has access?
+6. Is partial output published? How does batch status reflect that?
+7. If retrying, how are duplicate side effects prevented?
+8. Is the checkpoint committed alongside output, or in what order?
+9. What will the pipeline do if the DLQ is full or unwritable?
+10. Are limits enforced on record size, retry count, error rate, and quarantine capacity?
 
-Nếu chưa trả lời được câu hỏi về ranh giới record hoặc tính toàn vẹn output, nên bắt đầu bằng fail-fast. Chỉ bật record-level continuation khi có cách chứng minh parser và output vẫn ở trạng thái hợp lệ.
+If questions about record boundaries or output integrity remain unanswered, start with fail-fast. Enable record-level continuation only when you can prove the parser and output stay in a valid state.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Chính sách dừng tài liệu hay tách bản ghi lỗi phải dựa trên loại lỗi, ranh giới record và yêu cầu toàn vẹn. Lỗi cú pháp trong một JSON document thường làm mất khả năng xác định vị trí tiếp tục; không nên cố skip tùy tiện. Nếu một phần tử đã được parse hoàn chỉnh thành JsonNode rồi mới lỗi mapping hoặc validation, có thể cách ly riêng phần tử đó. NDJSON giúp cô lập cú pháp theo từng dòng vì mỗi record có parser riêng. Dù chọn fail-fast hay partial success, cần lưu metadata lỗi, bảo vệ raw payload, giới hạn DLQ/retry, ghi output an toàn và công bố rõ trạng thái batch. Một pipeline chỉ nên tiếp tục khi biết chắc ranh giới dữ liệu và khả năng ghi kết quả vẫn còn đáng tin cậy.
+The policy to halt a document or quarantine failed records must depend on error type, record boundaries, and integrity requirements. Syntax errors in a single JSON document usually destroy the ability to locate where to continue; never skip ahead arbitrarily. When an element has parsed completely into a `JsonNode` before failing mapping or validation, that individual element can be isolated. NDJSON isolates syntax per line because each record gets its own parser. Whether choosing fail-fast or partial success, retain error metadata, protect raw payloads, bound DLQs/retries, write outputs safely, and report batch status explicitly. A pipeline should continue only when data boundaries and output writeability remain trustworthy.

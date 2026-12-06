@@ -1,12 +1,12 @@
-# Hibernate ORM là gì và giải quyết độ lệch giữa đối tượng Java với dữ liệu quan hệ như thế nào?
+# What is Hibernate ORM and how does it resolve the mismatch between Java objects and relational data?
 
-Trong ứng dụng Java, lập trình viên làm việc với **đối tượng**: một đơn hàng có khách hàng, danh sách sản phẩm, trạng thái và các phương thức nghiệp vụ. Trong cơ sở dữ liệu quan hệ, cùng thông tin ấy được biểu diễn bằng **bảng, hàng, cột, khóa chính và khóa ngoại**. Hai cách tổ chức dữ liệu không trùng khớp tự nhiên.
+In a Java application, developers work with **objects**: an order has a customer, a list of products, a status, and business methods. In a relational database, that same information is represented by **tables, rows, columns, primary keys, and foreign keys**. These two ways of organizing data do not naturally align.
 
-**Hibernate ORM** là framework giúp ánh xạ hai mô hình đó, đồng thời quản lý việc đọc, ghi và đồng bộ trạng thái đối tượng Java với dữ liệu trong cơ sở dữ liệu quan hệ. Để hiểu vai trò của Hibernate, cần nhìn rõ nó giải quyết phần nào của sự khác biệt này và phần nào vẫn là trách nhiệm của người thiết kế ứng dụng.
+**Hibernate ORM** is a framework that maps between those two models while managing the reading, writing, and synchronization of Java object state with data in a relational database. To understand Hibernate's role, it is necessary to see clearly which parts of this difference it solves and which parts remain the responsibility of the application designer.
 
-## 1. Vì sao đối tượng Java và dữ liệu quan hệ có “độ lệch”?
+## 1. Why is there a "mismatch" between Java objects and relational data?
 
-Giả sử ứng dụng thương mại có các đối tượng sau:
+Suppose an e-commerce application has the following objects:
 
 §§§java
 public class Customer {
@@ -21,14 +21,14 @@ public class PurchaseOrder {
 }
 §§§
 
-Trong Java, §PurchaseOrder§ tham chiếu trực tiếp đến một §Customer§:
+In Java, §PurchaseOrder§ directly references a §Customer§:
 
 §§§java
 Customer customer = order.getCustomer();
 String name = customer.getName();
 §§§
 
-Trong cơ sở dữ liệu quan hệ, mối quan hệ thường được lưu bằng **khóa ngoại**, chẳng hạn:
+In a relational database, the relationship is typically stored using a **foreign key**, for example:
 
 §§§sql
 -- customers
@@ -40,9 +40,9 @@ Trong cơ sở dữ liệu quan hệ, mối quan hệ thường được lưu b�
 -- 42 |           7 | 249.90
 §§§
 
-Không có một “con trỏ đối tượng Customer” trong hàng của §purchase_orders§; chỉ có giá trị §customer_id = 7§. Muốn lấy tên khách hàng, chương trình cần truy vấn và kết hợp dữ liệu từ hai bảng.
+There is no "Customer object pointer" in a row of §purchase_orders§; there is only the value §customer_id = 7§. To retrieve the customer's name, the program must query and combine data from the two tables.
 
-Nếu chỉ dùng JDBC, lập trình viên tự viết SQL, đặt tham số, đọc §ResultSet§, tạo đối tượng, gán thuộc tính và quản lý kết nối, giao dịch. Ví dụ rút gọn:
+If using JDBC alone, the developer manually writes SQL, sets parameters, reads the §ResultSet§, instantiates objects, assigns fields, and manages connections and transactions. A simplified example:
 
 §§§java
 String sql = """
@@ -58,67 +58,67 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
         if (rs.next()) {
             Long id = rs.getLong("id");
             BigDecimal total = rs.getBigDecimal("total");
-            // Còn phải dựng Customer, PurchaseOrder và nối chúng với nhau.
+            // Still need to construct Customer, PurchaseOrder, and link them together.
         }
     }
 }
 §§§
 
-JDBC là nền tảng truy cập dữ liệu hữu ích, nhưng với nhiều entity và quan hệ, mã chuyển đổi giữa hàng dữ liệu và object graph dễ lặp lại và khó bảo trì.
+JDBC is a useful data-access foundation, but with many entities and relationships, the conversion code between table rows and the object graph easily becomes repetitive and hard to maintain.
 
-### Những dạng độ lệch thường gặp
+### Common forms of mismatch
 
-| Khía cạnh | Mô hình hướng đối tượng | Mô hình quan hệ | Vấn đề cần xử lý |
+| Aspect | Object-oriented model | Relational model | Problem to address |
 |---|---|---|---|
-| Cấu trúc | Lớp, đối tượng, thuộc tính | Bảng, hàng, cột | Quy tắc lớp nào gắn với bảng nào, thuộc tính nào gắn với cột nào |
-| Định danh | Tham chiếu và định danh đối tượng trong bộ nhớ | Khóa chính ổn định | Ghép một hàng với đúng entity trong một phiên làm việc |
-| Quan hệ | Tham chiếu, tập hợp đối tượng | Khóa ngoại, bảng liên kết, §JOIN§ | Biểu diễn và nạp quan hệ mà không truy vấn thừa |
-| Kế thừa | §extends§, đa hình | Không có kế thừa lớp trực tiếp | Chọn cách lưu cây phân cấp lớp vào bảng |
-| Kiểu dữ liệu | §enum§, §LocalDate§, §BigDecimal§, value object | §VARCHAR§, §DATE§, §DECIMAL§, ... | Chuyển đổi kiểu và xác định quy tắc null/độ chính xác |
-| Trạng thái | Đối tượng có thể thay đổi trong bộ nhớ | Dữ liệu thay đổi bằng §INSERT§, §UPDATE§, §DELETE§ | Phát hiện thay đổi, sắp xếp lệnh SQL, đồng bộ theo giao dịch |
-| Truy cập | Đi theo tham chiếu §order.getCustomer()§ | Truy vấn theo tập hợp với §SELECT§ và §JOIN§ | Quyết định lấy dữ liệu lúc nào, với bao nhiêu câu SQL |
+| Structure | Classes, objects, attributes | Tables, rows, columns | Rules for which class maps to which table and which attribute maps to which column |
+| Identity | In-memory object references and identity | Stable primary key | Matching a row to the right entity within a session |
+| Relationships | References, object collections | Foreign keys, join tables, §JOIN§ | Representing and loading relationships without redundant queries |
+| Inheritance | §extends§, polymorphism | No direct class inheritance | Choosing how to store a class hierarchy in tables |
+| Data types | §enum§, §LocalDate§, §BigDecimal§, value objects | §VARCHAR§, §DATE§, §DECIMAL§, ... | Type conversion and defining null/precision rules |
+| State | Mutable objects in memory | Data modified via §INSERT§, §UPDATE§, §DELETE§ | Detecting changes, ordering SQL statements, synchronizing per transaction |
+| Access | Navigating references §order.getCustomer()§ | Set-based querying with §SELECT§ and §JOIN§ | Deciding when to fetch data and with how many SQL statements |
 
-Sự khác biệt này thường được gọi là **object–relational impedance mismatch** (độ lệch giữa mô hình đối tượng và mô hình quan hệ). Hibernate giảm công sức “bắc cầu”, nhưng không làm hai mô hình trở thành một.
+This difference is commonly called the **object–relational impedance mismatch** (the mismatch between the object model and the relational model). Hibernate reduces the effort of "bridging" them, but it does not turn the two models into one.
 
-## 2. Hibernate ORM là gì?
+## 2. What is Hibernate ORM?
 
-**ORM** là viết tắt của *Object–Relational Mapping*: ánh xạ đối tượng sang dữ liệu quan hệ và ngược lại. **Hibernate ORM** là một triển khai ORM phổ biến trong hệ sinh thái Java, có các trách nhiệm chính:
+**ORM** stands for *Object–Relational Mapping*: mapping objects to relational data and vice versa. **Hibernate ORM** is a popular ORM implementation in the Java ecosystem, with the following main responsibilities:
 
-1. Đọc **metadata ánh xạ** từ annotation hoặc cấu hình để biết entity, bảng, cột, khóa và quan hệ tương ứng.
-2. Sinh và thực thi SQL phục vụ các thao tác thông thường như tạo, tìm, cập nhật, xóa entity và truy vấn.
-3. Chuyển hàng kết quả thành đối tượng Java, quản lý định danh và vòng đời của các đối tượng đang được quản lý.
-4. Phát hiện thay đổi trên entity (*dirty checking*) và đồng bộ về database vào thời điểm thích hợp.
-5. Hỗ trợ nạp quan hệ theo nhu cầu (*lazy loading*), khóa phiên bản, batching và các cơ chế tối ưu truy cập dữ liệu.
+1. Reading **mapping metadata** from annotations or configuration to know the corresponding entities, tables, columns, keys, and relationships.
+2. Generating and executing SQL for common operations such as creating, finding, updating, deleting entities, and querying.
+3. Converting result rows into Java objects, managing the identity and lifecycle of managed objects.
+4. Detecting changes on entities (*dirty checking*) and synchronizing them to the database at the appropriate time.
+5. Supporting on-demand relationship loading (*lazy loading*), version locking, batching, and data-access optimization mechanisms.
 
-Hibernate không phải cơ sở dữ liệu và không thay thế SQL. Nó vẫn truy cập hệ quản trị cơ sở dữ liệu qua JDBC cùng các driver tương ứng. SQL, chỉ mục, ràng buộc, transaction và thiết kế lược đồ vẫn quyết định tính đúng đắn cũng như hiệu năng.
+Hibernate is not a database and does not replace SQL. It still accesses the database management system through JDBC and the corresponding drivers. SQL, indexes, constraints, transactions, and schema design still determine correctness as well as performance.
 
-### Hibernate và Jakarta Persistence (JPA) liên hệ ra sao?
+### How do Hibernate and Jakarta Persistence (JPA) relate?
 
-**Jakarta Persistence** (trước đây thường được gọi là JPA) là **đặc tả API và hành vi chuẩn** cho persistence trong Java. Nó định nghĩa các annotation như §@Entity§, §@Id§, §@ManyToOne§, API §EntityManager§ và ngôn ngữ truy vấn JPQL.
+**Jakarta Persistence** (formerly known as JPA) is the **standard API and behavior specification** for persistence in Java. It defines annotations such as §@Entity§, §@Id§, §@ManyToOne§, the §EntityManager§ API, and the JPQL query language.
 
-Hibernate ORM là **một provider triển khai** đặc tả đó. Hibernate cũng có API riêng như §Session§ và các khả năng mở rộng ngoài chuẩn Jakarta Persistence. Trong ứng dụng thông thường, viết code theo API chuẩn giúp giảm phụ thuộc trực tiếp vào một provider; dùng tính năng riêng của Hibernate khi có lý do cụ thể.
+Hibernate ORM is **an implementation provider** of that specification. Hibernate also has its own APIs such as §Session§ and extensions beyond the Jakarta Persistence standard. In typical applications, coding against the standard API reduces direct coupling to a single provider; use Hibernate-specific features when there is a concrete reason.
 
-Luồng đơn giản:
+Simplified flow:
 
 §§§text
-Mã Java / Service
+Java Code / Service
        |
        v
-EntityManager (Jakarta Persistence) hoặc Session (Hibernate)
+EntityManager (Jakarta Persistence) or Session (Hibernate)
        |
        v
 Hibernate ORM
-  | metadata ánh xạ
+  | mapping metadata
   | persistence context + dirty checking
-  | tạo SQL, binding tham số
+  | SQL generation, parameter binding
        |
        v
-JDBC driver -> Cơ sở dữ liệu quan hệ
+JDBC driver -> Relational database
 §§§
 
-## 3. Ánh xạ một entity vào bảng
+## 3. Mapping an entity to a table
 
-Xét hai bảng minh họa, cú pháp identity cụ thể có thể khác nhau giữa các hệ quản trị:
+Consider two illustrative tables; specific identity syntax may vary across database management systems:
 
 §§§sql
 CREATE TABLE customers (
@@ -134,7 +134,7 @@ CREATE TABLE purchase_orders (
 );
 §§§
 
-Một entity Java tương ứng với §customers§:
+A Java entity corresponding to §customers§:
 
 §§§java
 import jakarta.persistence.*;
@@ -150,7 +150,7 @@ public class Customer {
     private String name;
 
     protected Customer() {
-        // Constructor không tham số dành cho persistence provider.
+        // No-arg constructor for the persistence provider.
     }
 
     public Customer(String name) {
@@ -167,7 +167,7 @@ public class Customer {
 }
 §§§
 
-Và entity tương ứng với §purchase_orders§:
+And the entity corresponding to §purchase_orders§:
 
 §§§java
 import jakarta.persistence.*;
@@ -216,55 +216,55 @@ public class PurchaseOrder {
 }
 §§§
 
-Các annotation có ý nghĩa:
+Meaning of the annotations:
 
-- §@Entity§: đánh dấu lớp là entity được persistence provider quản lý.
-- §@Table(name = "...")§: chỉ định bảng; §@Column§: mô tả ánh xạ cột và một phần ràng buộc.
-- §@Id§: định danh entity bằng khóa chính; §@GeneratedValue§: khai báo chiến lược sinh khóa.
-- §@ManyToOne§: thuộc tính §customer§ là quan hệ nhiều đơn hàng thuộc một khách hàng.
-- §@JoinColumn(name = "customer_id")§: nối quan hệ thông qua cột khóa ngoại.
-- §@Version§: đánh dấu thuộc tính phiên bản dùng cho **optimistic locking**, giúp phát hiện một số tình huống cập nhật cạnh tranh.
+- §@Entity§: marks the class as an entity managed by the persistence provider.
+- §@Table(name = "...")§: specifies the table; §@Column§: describes column mapping and part of the constraints.
+- §@Id§: identifies the entity by primary key; §@GeneratedValue§: declares the key generation strategy.
+- §@ManyToOne§: the §customer§ attribute represents a many-orders-to-one-customer relationship.
+- §@JoinColumn(name = "customer_id")§: joins the relationship via the foreign key column.
+- §@Version§: marks the version attribute used for **optimistic locking**, helping detect certain concurrent update conflicts.
 
-Trong ví dụ này, một §PurchaseOrder§ **không chứa toàn bộ các cột của Customer**. Hibernate biết §customer_id§ là khóa ngoại và có thể biến nó thành tham chiếu §Customer§ khi truy cập.
+In this example, a §PurchaseOrder§ **does not contain all columns of Customer**. Hibernate knows §customer_id§ is a foreign key and can turn it into a §Customer§ reference when accessed.
 
-> Annotation mô tả ánh xạ; nó không bảo đảm database hiện có đúng schema. Ứng dụng thực tế cần quản lý thay đổi schema một cách có kiểm soát, thường bằng công cụ migration như Flyway hoặc Liquibase.
+> Annotations describe the mapping; they do not guarantee that the existing database has the right schema. Real applications need controlled schema change management, typically using migration tools such as Flyway or Liquibase.
 
-## 4. Hibernate giải quyết các độ lệch cụ thể như thế nào?
+## 4. How does Hibernate resolve specific mismatches?
 
-### 4.1. Lớp/thuộc tính ↔ bảng/cột
+### 4.1. Class/attribute ↔ table/column
 
-Hibernate đọc metadata ánh xạ, chuyển giá trị của thuộc tính Java thành giá trị cột tương ứng và khởi tạo entity khi đọc kết quả SQL. §@Column§ kiểm soát tên cột, độ dài, nullable, precision/scale; cách ánh xạ có thể mở rộng bằng §@Embedded§, §@Embeddable§ hoặc §AttributeConverter§.
+Hibernate reads mapping metadata, converts Java attribute values into corresponding column values, and instantiates entities when reading SQL results. §@Column§ controls column name, length, nullability, and precision/scale; mapping can be extended with §@Embedded§, §@Embeddable§, or §AttributeConverter§.
 
-Ví dụ, §BigDecimal§ thích hợp để lưu số tiền dưới dạng §DECIMAL(12,2)§. Với kiểu nghiệp vụ tự định nghĩa, một §AttributeConverter§ có thể chuyển đổi giữa value object và kiểu cột cơ bản.
+For example, §BigDecimal§ is suitable for storing monetary amounts as §DECIMAL(12,2)§. For custom business types, an §AttributeConverter§ can convert between a value object and a basic column type.
 
-Tuy vậy, vẫn phải hiểu semantics của database: §NULL§ khác chuỗi rỗng; §DECIMAL§ có precision/scale; độ dài cột, múi giờ, collation và cách so sánh dữ liệu phụ thuộc hệ quản trị và schema.
+However, one must still understand database semantics: §NULL§ differs from an empty string; §DECIMAL§ has precision/scale; column length, time zones, collation, and data comparison depend on the DBMS and schema.
 
-### 4.2. Tham chiếu Java ↔ khóa ngoại và bảng liên kết
+### 4.2. Java references ↔ foreign keys and join tables
 
-Hibernate ánh xạ các quan hệ phổ biến:
+Hibernate maps common relationships:
 
-- §@ManyToOne§: nhiều entity con tham chiếu một entity cha, thường bằng khóa ngoại.
-- §@OneToOne§: quan hệ một–một dựa trên khóa ngoại/khóa duy nhất hoặc khóa dùng chung.
-- §@OneToMany§: một entity có tập hợp các entity khác; thường được biểu diễn bằng khóa ngoại ở phía “many”.
-- §@ManyToMany§: hai tập hợp liên hệ qua **bảng trung gian**.
+- §@ManyToOne§: many child entities reference one parent entity, usually via a foreign key.
+- §@OneToOne§: a one-to-one relationship based on a foreign key/unique key or shared primary key.
+- §@OneToMany§: one entity has a collection of other entities; typically represented by a foreign key on the "many" side.
+- §@ManyToMany§: two collections related through a **join table**.
 
-Ví dụ §order.getCustomer()§ được biểu diễn trên database bằng §purchase_orders.customer_id§. Hibernate có thể truy vấn bảng §customers§ để dựng entity tương ứng. Ở quan hệ hai chiều, cả hai phía Java phải được cập nhật nhất quán trong code nghiệp vụ; không nên kỳ vọng thay đổi một collection tự làm mọi tham chiếu ngược trong bộ nhớ đúng ngay lập tức.
+For example, §order.getCustomer()§ is represented in the database by §purchase_orders.customer_id§. Hibernate can query the §customers§ table to construct the corresponding entity. In bidirectional relationships, both Java sides must be kept consistent in business code; do not expect modifying one collection to automatically fix all back-references in memory immediately.
 
-**Lưu ý về ownership:** phía giữ khóa ngoại thường là phía quản lý quan hệ trong JPA. Ví dụ quan hệ §PurchaseOrder.customer§ nắm cột §customer_id§; nếu thêm §Customer.orders§ với §@OneToMany(mappedBy = "customer")§, phía tập hợp là phía tham chiếu ngược.
+**Note on ownership:** the side holding the foreign key is usually the owning side of the relationship in JPA. For instance, §PurchaseOrder.customer§ owns the §customer_id§ column; if §Customer.orders§ is added with §@OneToMany(mappedBy = "customer")§, the collection side is the inverse side.
 
-### 4.3. Định danh đối tượng ↔ khóa chính
+### 4.3. Object identity ↔ primary key
 
-Một hàng được xác định bằng khóa chính (§id = 42§), trong khi Java có cả tham chiếu đối tượng (toán tử §==§), trạng thái và phương thức §equals§.
+A row is identified by its primary key (§id = 42§), whereas Java has object references (the §==§ operator), state, and the §equals§ method.
 
-Trong **cùng một persistence context**, Hibernate duy trì identity map: khi tải cùng kiểu entity và cùng khóa chính, các lần truy xuất thường trả về **cùng một instance Java đang được quản lý**. Nhờ vậy, các phần của object graph không tự ý tạo nhiều bản managed khác nhau của cùng một hàng.
+Within the **same persistence context**, Hibernate maintains an identity map: when loading the same entity type with the same primary key, repeated lookups usually return **the same managed Java instance**. As a result, different parts of the object graph do not arbitrarily create multiple managed copies of the same row.
 
-Phạm vi bảo đảm này **không kéo dài qua mọi phiên hoặc mọi request**. Hai entity lấy từ hai §EntityManager§ khác nhau có thể biểu diễn cùng một hàng nhưng là hai instance. Vì vậy, cách triển khai §equals§/§hashCode§ của entity, nhất là khi ID được sinh sau khi §persist§, cần được thiết kế cẩn thận. Không nên mặc định đồng nhất §==§ với “cùng dữ liệu trong database”.
+This guarantee **does not extend across all sessions or requests**. Two entities retrieved from two different §EntityManager§ instances may represent the same row while being two separate instances. Therefore, an entity's §equals§/§hashCode§ implementation—especially when the ID is generated after §persist§—must be designed carefully. Never assume §==§ is equivalent to "the same data in the database."
 
-### 4.4. Thay đổi đối tượng ↔ UPDATE, INSERT, DELETE
+### 4.4. Object mutations ↔ UPDATE, INSERT, DELETE
 
-Hibernate quản lý trạng thái và thực hiện **dirty checking** với entity đang được quản lý.
+Hibernate manages state and performs **dirty checking** on managed entities.
 
-Ví dụ:
+Example:
 
 §§§java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -276,7 +276,7 @@ try {
     PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
     order.changeTotal(new BigDecimal("299.90"));
 
-    tx.commit(); // Hibernate flush các thay đổi trước khi commit.
+    tx.commit(); // Hibernate flushes changes before committing.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -287,37 +287,37 @@ try {
 }
 §§§
 
-Không có lệnh §UPDATE§ viết tay trong ví dụ. Nếu §order§ đang ở trạng thái **managed** và thay đổi hợp lệ, Hibernate so sánh trạng thái và đồng bộ vào database trong quá trình flush. Với §@Version§, cập nhật thường có điều kiện trên phiên bản hiện tại và tăng phiên bản khi thành công, qua đó phát hiện xung đột cập nhật.
+There is no hand-written §UPDATE§ statement in the example. If §order§ is in the **managed** state and the change is valid, Hibernate compares state and synchronizes it to the database during flush. With §@Version§, the update typically includes a condition on the current version and increments the version upon success, thereby detecting update conflicts.
 
-Hai khái niệm dễ nhầm:
+Two easily confused concepts:
 
-- **§flush§**: đồng bộ các thao tác đang chờ trong persistence context thành SQL gửi xuống database. Flush **không đồng nghĩa commit**.
-- **§commit§**: hoàn tất transaction; thay đổi được xác nhận theo cơ chế giao dịch của database. Nếu transaction rollback, các lệnh SQL đã flush trong transaction cũng bị rollback theo quy tắc của database.
+- **§flush§**: synchronizes pending operations in the persistence context into SQL sent to the database. Flush **does not mean commit**.
+- **§commit§**: completes the transaction; changes are confirmed according to the database's transaction mechanism. If the transaction rolls back, SQL statements already flushed in that transaction are also rolled back per database rules.
 
-Hibernate không tự đảm bảo giao dịch xuyên suốt mọi thao tác. Ứng dụng phải xác lập ranh giới transaction đúng cách. Ví dụ dùng §EntityTransaction§ ở trên giả định cấu hình resource-local; với Spring hoặc môi trường container, transaction thường được quản lý bởi §@Transactional§/JTA.
+Hibernate does not automatically guarantee transactions across all operations. The application must establish transaction boundaries properly. The example using §EntityTransaction§ above assumes a resource-local configuration; in Spring or a container environment, transactions are usually managed via §@Transactional§/JTA.
 
-### 4.5. Kế thừa và value object ↔ schema quan hệ
+### 4.5. Inheritance and value objects ↔ relational schema
 
-Hệ quan hệ không có lớp §extends§ giống Java. Hibernate/JPA hỗ trợ các chiến lược như:
+Relational systems do not have class §extends§ like Java. Hibernate/JPA supports strategies such as:
 
-| Chiến lược | Cách lưu | Đánh đổi chính |
+| Strategy | Storage approach | Main trade-off |
 |---|---|---|
-| §SINGLE_TABLE§ | Cả phân cấp entity vào một bảng, thường có discriminator | Ít join nhưng nhiều cột nullable và ràng buộc khó diễn đạt |
-| §JOINED§ | Bảng gốc và bảng từng lớp con, liên kết bằng khóa | Schema chuẩn hóa hơn nhưng đọc lớp con thường cần join |
-| §TABLE_PER_CLASS§ | Mỗi lớp entity cụ thể có bảng riêng | Truy vấn đa hình có thể phức tạp và tốn kém |
+| §SINGLE_TABLE§ | Entire entity hierarchy in one table, usually with a discriminator | Fewer joins, but many nullable columns and hard-to-express constraints |
+| §JOINED§ | Root table and a table per subclass, linked by key | More normalized schema, but reading subclasses typically requires joins |
+| §TABLE_PER_CLASS§ | Each concrete entity class has its own table | Polymorphic queries can be complex and expensive |
 
-Với dữ liệu không có identity độc lập (ví dụ §Address§ gồm đường, thành phố), §@Embeddable§/§@Embedded§ thường phù hợp hơn việc tạo entity và bảng riêng. **Không phải lớp Java nào cũng cần một bảng**; quyết định ánh xạ phụ thuộc vào semantics nghiệp vụ và cách truy vấn.
+For data without an independent identity (e.g., §Address§ with street and city), §@Embeddable§/§@Embedded§ is usually more appropriate than creating a separate entity and table. **Not every Java class needs a table**; the mapping decision depends on business semantics and query patterns.
 
-### 4.6. Đi theo object graph ↔ chi phí truy vấn SQL
+### 4.6. Navigating the object graph ↔ SQL query cost
 
-Trong Java, §order.getCustomer().getName()§ trông như một lần truy cập thuộc tính. Nhưng nếu §customer§ được cấu hình §LAZY§ và chưa được tải, việc truy cập có thể phát sinh một câu §SELECT§ bổ sung.
+In Java, §order.getCustomer().getName()§ looks like a simple property access. However, if §customer§ is configured as §LAZY§ and not yet loaded, accessing it can trigger an additional §SELECT§ statement.
 
-§LAZY§ cho phép trì hoãn nạp dữ liệu đến khi cần, thường giúp tránh tải cả đồ thị đối tượng không liên quan. Tuy nhiên, nó có hai hệ quả cần hiểu:
+§LAZY§ allows deferring data loading until needed, often avoiding loading an entire unrelated object graph. However, it has two consequences to understand:
 
-1. Truy cập quan hệ chưa nạp sau khi persistence context đã đóng có thể gây lỗi như §LazyInitializationException§.
-2. Lặp qua danh sách §N§ đơn hàng rồi truy cập quan hệ ở từng phần tử có thể tạo **N+1 queries**: một truy vấn danh sách và nhiều truy vấn bổ sung.
+1. Accessing an unloaded relationship after the persistence context has closed can throw errors like §LazyInitializationException§.
+2. Iterating over a list of §N§ orders and accessing the relationship on each element can cause **N+1 queries**: one query for the list and many additional queries.
 
-Ví dụ khi màn hình *cần* thông tin khách hàng cho các đơn hàng, có thể chỉ định tải quan hệ ngay trong truy vấn:
+For example, when a screen *needs* customer information for the orders, you can specify loading the relationship directly in the query:
 
 §§§java
 List<PurchaseOrder> orders = em.createQuery("""
@@ -330,20 +330,20 @@ List<PurchaseOrder> orders = em.createQuery("""
     .getResultList();
 §§§
 
-§JOIN FETCH§ là cú pháp JPQL dùng để nạp quan hệ đã chỉ định cùng truy vấn. Nó là một công cụ, không phải quy tắc “càng fetch nhiều càng tốt”. Với collection, join fetch có thể nhân số hàng kết quả và làm việc phân trang khó khăn; đôi khi projection DTO, entity graph hoặc batch fetching là lựa chọn hợp lý hơn.
+§JOIN FETCH§ is JPQL syntax used to load the specified relationship along with the query. It is a tool, not a "fetch as much as possible" rule. With collections, a join fetch can multiply the result row count and make pagination difficult; sometimes DTO projections, entity graphs, or batch fetching are better choices.
 
-## 5. Entity được quản lý có những trạng thái nào?
+## 5. What states can a managed entity have?
 
-Hiểu vòng đời entity giúp tránh nhầm “đã sửa object” với “đã ghi dữ liệu”:
+Understanding the entity lifecycle helps avoid confusing "mutated an object" with "persisted data":
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 |---|---|---|
-| **Transient / new** | Đối tượng Java mới, chưa được một persistence context quản lý | §new Customer("An")§ |
-| **Managed / persistent** | Entity gắn với persistence context; thay đổi được theo dõi | §em.find(...)§ hoặc §em.persist(...)§ |
-| **Detached** | Entity từng được quản lý nhưng hiện tách khỏi context | Sau §em.close()§ hoặc §em.detach(entity)§ |
-| **Removed** | Entity được đánh dấu xóa trong context; thao tác xóa sẽ đồng bộ | §em.remove(entity)§ |
+| **Transient / new** | A new Java object, not yet managed by a persistence context | §new Customer("An")§ |
+| **Managed / persistent** | Entity attached to a persistence context; changes are tracked | §em.find(...)§ or §em.persist(...)§ |
+| **Detached** | Entity that was previously managed but is now separated from the context | After §em.close()§ or §em.detach(entity)§ |
+| **Removed** | Entity marked for deletion in the context; deletion will be synchronized | §em.remove(entity)§ |
 
-Ví dụ tạo hai entity trong một transaction:
+Example of creating two entities in one transaction:
 
 §§§java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -372,58 +372,58 @@ try {
 }
 §§§
 
-Ở đây §em.persist(customer)§ đưa khách hàng mới vào trạng thái managed; §em.persist(order)§ đưa đơn hàng mới vào trạng thái managed. Hibernate dùng mapping để thực hiện §INSERT§ với khóa ngoại thích hợp. Với chiến lược IDENTITY, việc lấy khóa được sinh có thể khiến Hibernate cần thực hiện insert sớm hơn thời điểm flush thông thường.
+Here §em.persist(customer)§ puts the new customer into the managed state; §em.persist(order)§ puts the new order into the managed state. Hibernate uses the mapping to execute §INSERT§ with the appropriate foreign key. With the IDENTITY strategy, retrieving the generated key may require Hibernate to execute the insert earlier than the normal flush point.
 
-**Sửa detached entity** không tự phát sinh §UPDATE§. Có thể dùng §merge§ khi cần hợp nhất dữ liệu vào một entity managed, nhưng §merge§ trả về **instance managed**; đối tượng truyền vào vẫn là detached. Trong nhiều luồng nghiệp vụ, cách rõ ràng hơn là tải entity trong transaction hiện tại rồi áp dụng thay đổi có kiểm soát.
+**Modifying a detached entity** does not automatically generate an §UPDATE§. You can use §merge§ when you need to merge state into a managed entity, but §merge§ returns the **managed instance**; the object passed in remains detached. In many business flows, a clearer approach is to load the entity within the current transaction and apply controlled changes.
 
-## 6. Persistence context, Session và transaction: ba khái niệm khác nhau
+## 6. Persistence context, Session, and transaction: three different concepts
 
-- **Persistence context**: phạm vi mà Hibernate theo dõi các entity managed, giữ identity map và thay đổi chưa đồng bộ. Nó cũng đóng vai trò cache cấp một.
-- **§EntityManager§ / §Session§**: API để tương tác với persistence context và thực hiện các thao tác persistence. §EntityManager§ là API chuẩn; §Session§ là API gốc của Hibernate.
-- **Transaction**: đơn vị công việc có tính nguyên tử theo cơ chế giao dịch của database, ví dụ “tạo đơn hàng và các dòng hàng cùng thành công hoặc cùng rollback”.
+- **Persistence context**: the scope in which Hibernate tracks managed entities, maintaining an identity map and unsynchronized changes. It also acts as the first-level cache.
+- **§EntityManager§ / §Session§**: the API for interacting with the persistence context and performing persistence operations. §EntityManager§ is the standard API; §Session§ is Hibernate's native API.
+- **Transaction**: an atomic unit of work under the database's transaction mechanism, for example "creating the order and its line items either both succeed or both roll back."
 
-Chúng liên quan chặt chẽ nhưng không đồng nghĩa. Một persistence context có thể chứa thay đổi đang chờ; transaction quyết định tính nguyên tử và thời điểm commit. Ứng dụng thường mở một transaction cho một thao tác nghiệp vụ và đóng tài nguyên đúng hạn. §EntityManager§/§Session§ thông thường **không được chia sẻ tùy tiện giữa các luồng**.
+They are closely related but not synonymous. A persistence context can hold pending changes; the transaction determines atomicity and when changes commit. Applications typically open one transaction per business operation and close resources promptly. §EntityManager§/§Session§ instances generally **must not be shared arbitrarily across threads**.
 
-Hibernate có cache cấp một gắn với persistence context theo mặc định; **cache cấp hai** là cơ chế riêng, có cấu hình và không mặc nhiên làm mọi truy vấn tránh truy cập database.
+Hibernate has a first-level cache tied to the persistence context by default; the **second-level cache** is a separate, configurable mechanism and does not by default prevent all queries from hitting the database.
 
-## 7. Hibernate có thay thế hoàn toàn SQL và thiết kế database không?
+## 7. Does Hibernate completely replace SQL and database design?
 
-**Không.** Hibernate chuyển phần lớn công việc ánh xạ và SQL thông dụng vào framework, nhưng hiệu quả sử dụng vẫn phụ thuộc vào:
+**No.** Hibernate offloads much of the mapping and routine SQL work to the framework, yet effective usage still depends on:
 
-- **Schema hợp lý:** khóa chính, khóa ngoại, unique constraint, index, nullable và ràng buộc miền dữ liệu.
-- **Truy vấn phù hợp:** lọc và phân trang ở database; dùng projection/DTO khi chỉ cần một số cột; tránh tải toàn bộ entity graph.
-- **Số lần đi database:** kiểm tra N+1, batching, chiến lược fetch và SQL thực tế.
-- **Ranh giới transaction:** giữ transaction đủ ngắn, xử lý rollback đúng cách, cân nhắc isolation/locking theo yêu cầu đồng thời.
-- **Quản lý thay đổi schema:** theo dõi migration và tương thích giữa phiên bản ứng dụng với cơ sở dữ liệu.
+- **Sound schema:** primary keys, foreign keys, unique constraints, indexes, nullability, and domain constraints.
+- **Appropriate queries:** filtering and pagination in the database; using projections/DTOs when only a few columns are needed; avoiding loading the entire entity graph.
+- **Database round-trips:** checking for N+1, batching, fetch strategies, and actual SQL.
+- **Transaction boundaries:** keeping transactions reasonably short, handling rollbacks properly, considering isolation/locking based on concurrency requirements.
+- **Schema change management:** tracking migrations and compatibility between application versions and the database.
 
-Một số trường hợp nên dùng trực tiếp SQL hoặc công cụ khác: báo cáo tổng hợp phức tạp, truy vấn tối ưu riêng cho hệ quản trị, cập nhật hàng loạt hoặc xử lý dữ liệu theo tập hợp. Hibernate hỗ trợ native SQL khi cần. ORM và SQL không loại trừ nhau.
+Some cases are better served directly by SQL or other tools: complex analytical reports, DBMS-specific tuned queries, bulk updates, or set-based data processing. Hibernate supports native SQL when needed. ORM and SQL are not mutually exclusive.
 
-### Một số hiểu nhầm hay gặp
+### Common misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Mỗi object sẽ thành một bảng.” | Entity, embedded value và quan hệ có cách ánh xạ khác nhau; thiết kế không nhất thiết một lớp một bảng. |
-| “Gọi getter không thể truy vấn database.” | Với quan hệ lazy, getter có thể khiến Hibernate nạp dữ liệu bổ sung. |
-| “Sửa mọi object là tự lưu.” | Dirty checking áp dụng cho **managed entity** trong persistence context phù hợp. |
-| “§flush()§ tức là đã commit.” | Flush đồng bộ SQL; commit mới kết thúc transaction thành công. |
-| “Bật §EAGER§ cho mọi quan hệ sẽ nhanh hơn.” | Tải thừa dữ liệu và truy vấn phức tạp có thể làm hiệu năng tệ hơn. |
-| “Hibernate tự giải quyết xung đột đồng thời.” | Cần thiết kế transaction, isolation, khóa lạc quan/bi quan và xử lý xung đột phù hợp. |
+| "Every object becomes a table." | Entities, embedded values, and relationships have different mappings; design is not necessarily one class per table. |
+| "Calling a getter cannot query the database." | With lazy relationships, a getter can cause Hibernate to load additional data. |
+| "Modifying any object saves it automatically." | Dirty checking applies to **managed entities** in an appropriate persistence context. |
+| "§flush()§ means it is committed." | Flush synchronizes SQL; commit is what successfully ends the transaction. |
+| "Enabling §EAGER§ for every relationship is faster." | Loading excess data and complex queries can make performance worse. |
+| "Hibernate automatically resolves concurrency conflicts." | You must design appropriate transactions, isolation, optimistic/pessimistic locking, and conflict handling. |
 
-## 8. Khi nào Hibernate ORM phù hợp?
+## 8. When is Hibernate ORM a good fit?
 
-Hibernate thường phù hợp khi ứng dụng Java có **mô hình domain tương đối rõ**, nhiều entity có quan hệ, cần thực hiện thao tác CRUD và nghiệp vụ qua transaction, muốn giảm mã JDBC lặp lại và tận dụng chuẩn Jakarta Persistence. Khi truy vấn là trọng tâm hơn object graph, cần kiểm soát SQL tuyệt đối hoặc xử lý dữ liệu khối lượng lớn, hãy đánh giá thêm JDBC, truy vấn native, jOOQ hoặc giải pháp truy cập dữ liệu phù hợp khác.
+Hibernate is typically suitable when a Java application has a **fairly clear domain model**, multiple related entities, needs CRUD and business operations across transactions, wants to reduce repetitive JDBC code, and benefits from the Jakarta Persistence standard. When querying is more central than an object graph, absolute SQL control is required, or large-volume data processing is involved, also evaluate JDBC, native queries, jOOQ, or other suitable data-access solutions.
 
-Một quy trình tư duy thực tế khi thiết kế chức năng persistence:
+A practical thought process when designing persistence functionality:
 
-1. Xác định **dữ liệu và ràng buộc** cần tồn tại trong database, cùng ranh giới transaction nghiệp vụ.
-2. Quyết định **entity nào có identity**, dữ liệu nào nên là embedded/value object.
-3. Ánh xạ khóa chính, khóa ngoại, kiểu dữ liệu và quan hệ bằng annotation/cấu hình.
-4. Thiết kế truy vấn và fetch theo **nhu cầu của từng use case**, đo số lượng và chi phí SQL thực tế.
-5. Dùng migration, test tích hợp và kiểm tra cạnh tranh dữ liệu để xác nhận hành vi của cả Java lẫn database.
+1. Identify the **data and constraints** that must exist in the database, along with business transaction boundaries.
+2. Decide **which entities have identity** and which data should be embedded/value objects.
+3. Map primary keys, foreign keys, data types, and relationships via annotations/configuration.
+4. Design queries and fetches according to **each use case's needs**, measuring actual SQL count and cost.
+5. Use migrations, integration tests, and concurrency checks to verify behavior on both the Java and database sides.
 
-## 9. Ghi nhớ qua một ví dụ tổng hợp
+## 9. Remembering through a summary example
 
-Ở phía Java, lập trình viên làm việc với:
+On the Java side, the developer works with:
 
 §§§java
 PurchaseOrder order = em.find(PurchaseOrder.class, 42L);
@@ -431,6 +431,6 @@ Customer customer = order.getCustomer();
 order.changeTotal(new BigDecimal("299.90"));
 §§§
 
-Ở phía quan hệ, thông tin là hàng §purchase_orders(id=42, customer_id=7, total=...)§ cùng hàng §customers(id=7, name=...)§. Hibernate dùng mapping để biết §customer_id§ tương ứng với §PurchaseOrder.customer§, dùng persistence context để quản lý định danh/trạng thái của entity, và đồng bộ thay đổi bằng SQL trong transaction khi thích hợp.
+On the relational side, the information is the row §purchase_orders(id=42, customer_id=7, total=...)§ together with the row §customers(id=7, name=...)§. Hibernate uses the mapping to know §customer_id§ corresponds to §PurchaseOrder.customer§, uses the persistence context to manage entity identity/state, and synchronizes changes via SQL within the transaction at the appropriate time.
 
-**Ý chính:** Hibernate ORM giải quyết “độ lệch” bằng một **lớp ánh xạ và quản lý trạng thái** giữa object graph Java với bảng quan hệ. Nó giúp code nghiệp vụ thao tác trên entity tự nhiên hơn, trong khi lập trình viên vẫn phải chủ động hiểu khóa, join, transaction, cách nạp dữ liệu và chi phí truy vấn để ứng dụng đúng và hiệu quả.
+**Key takeaway:** Hibernate ORM bridges the "mismatch" by providing a **mapping and state-management layer** between the Java object graph and relational tables. It lets business code operate on entities more naturally, while developers must still proactively understand keys, joins, transactions, data-loading strategies, and query costs to apply it correctly and efficiently.

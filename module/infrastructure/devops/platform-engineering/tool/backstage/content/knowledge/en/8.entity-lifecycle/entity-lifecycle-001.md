@@ -1,35 +1,35 @@
-# Theo dõi entity từ nguồn gốc đến dữ liệu được công bố trong Catalog
+# Tracking an Entity from Source to Published Data in the Catalog
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage xây dựng cổng thông tin lập trình viên bằng cách kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ. Catalog chỉ thực sự hữu ích khi người dùng biết một entity đến từ đâu, ai chịu trách nhiệm, dữ liệu được xử lý ra sao và trạng thái hiển thị có phản ánh nguồn hiện tại hay không.
+In the **DEVOPS_BACKSTAGE** module, Backstage builds a developer portal by combining the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience. The Catalog is only truly useful when users know where an entity comes from, who is responsible for it, how the data is processed, and whether the displayed state reflects the current source.
 
-Một entity không xuất hiện trong Catalog chỉ vì nhóm đã tạo file YAML. Entity phải đi qua quy trình đăng ký nguồn, phát hiện, xử lý, kiểm tra, liên kết quan hệ và lưu trữ. Sau đó Catalog tiếp tục làm mới dữ liệu khi nguồn thay đổi và xử lý khi nguồn bị gỡ bỏ.
+An entity does not appear in the Catalog merely because a team created a YAML file. The entity must go through source registration, discovery, processing, validation, relation linking, and persistence. Afterward, the Catalog continues refreshing data when the source changes and handles cases when the source is removed.
 
-Bài học thuộc chương **Vòng đời entity**, tập trung vào hành trình:
+This lesson belongs to the **Entity Lifecycle** chapter, focusing on the journey:
 
-**Nguồn gốc → đăng ký/phát hiện → ingestion → processing → validation → stitching/relations → lưu Catalog → hiển thị và refresh.**
+**Origin → registration/discovery → ingestion → processing → validation → stitching/relations → Catalog persistence → publication and refresh.**
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt entity descriptor, location, entity provider và entity đã được Catalog lưu.
-- Mô tả các giai đoạn chính trong vòng đời entity.
-- Giải thích vai trò của processor, policy, relation và Catalog refresh.
-- Theo dõi thay đổi, lỗi xử lý, orphan entity và việc gỡ bỏ entity.
-- Chẩn đoán tình trạng dữ liệu không đồng bộ giữa repository và giao diện Catalog.
+- Distinguish between an entity descriptor, a location, an entity provider, and a persisted Catalog entity.
+- Describe the main stages in the entity lifecycle.
+- Explain the roles of processors, policies, relations, and Catalog refresh.
+- Track changes, processing errors, orphaned entities, and entity removal.
+- Diagnose data desynchronization between a repository and the Catalog UI.
 
-## 2. Entity là gì và đâu là nguồn dữ liệu gốc?
+## 2. What Is an Entity and Where Is the Source Data?
 
-**Entity** là đơn vị dữ liệu có cấu trúc trong Software Catalog. Các kind thường gặp gồm:
+An **Entity** is a structured unit of data in the Software Catalog. Common kinds include:
 
-- **Component:** service, website, worker, thư viện hoặc thành phần phần mềm.
-- **API:** hợp đồng giao tiếp được cung cấp hoặc tiêu thụ.
-- **Resource:** database, queue, bucket hoặc tài nguyên hạ tầng.
-- **System:** tập hợp các entity cùng phục vụ một sản phẩm/năng lực.
-- **Domain:** phạm vi nghiệp vụ lớn.
-- **Group/User:** thông tin tổ chức và người sở hữu.
+- **Component:** a service, website, worker, library, or software component.
+- **API:** a communication contract that is provided or consumed.
+- **Resource:** a database, queue, bucket, or infrastructure resource.
+- **System:** a collection of entities working together to serve a product/capability.
+- **Domain:** a broad business boundary.
+- **Group/User:** organizational and owner information.
 
-Một entity thường được mô tả bằng YAML hoặc JSON theo descriptor format của Backstage. Ví dụ file `catalog-info.yaml` trong repository:
+An entity is typically described in YAML or JSON following Backstage's descriptor format. Example `catalog-info.yaml` file in a repository:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -38,7 +38,7 @@ metadata:
   name: orders-api
   namespace: commerce
   title: Orders API
-  description: API tiếp nhận và quản lý vòng đời đơn hàng
+  description: API for receiving and managing the order lifecycle
   annotations:
     github.com/project-slug: acme/orders-api
 spec:
@@ -48,64 +48,64 @@ spec:
   system: system:commerce/commerce-platform
 ~~~
 
-File này là **nguồn khai báo** do nhóm phát triển hoặc hệ thống quản lý nguồn sở hữu. Catalog backend đọc descriptor và xử lý nó để tạo dữ liệu Catalog. Dữ liệu hiển thị trong Catalog có thể bao gồm các trường được chuẩn hóa, quan hệ đã được tính toán và metadata do backend quản lý.
+This file is the **declarative source** owned by the development team or source management system. The Catalog backend reads the descriptor and processes it to produce Catalog data. The data displayed in the Catalog may include normalized fields, computed relations, and backend-managed metadata.
 
-Vì vậy cần phân biệt:
+Therefore, it is important to distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Descriptor/source | Nội dung do repository hoặc nguồn dữ liệu khai báo |
-| Location | Địa chỉ hoặc nguồn mà Catalog dùng để đọc/phát hiện descriptor |
-| Entity provider | Thành phần phát hiện/đồng bộ entity từ hệ thống bên ngoài |
-| Catalog processing | Quy trình backend xử lý và kiểm tra entity |
-| Catalog entity | Entity đã được xử lý và lưu trong Catalog |
-| Entity relation | Quan hệ được xác định từ các reference giữa entity |
+| Descriptor/source | Content declared by a repository or data source |
+| Location | An address or source used by the Catalog to read/discover descriptors |
+| Entity provider | A component that discovers/synchronizes entities from an external system |
+| Catalog processing | The backend workflow that processes and validates entities |
+| Catalog entity | An entity that has been processed and stored in the Catalog |
+| Entity relation | A relationship determined from references between entities |
 
-Một descriptor có thể hợp lệ về cú pháp nhưng chưa được đăng ký; một location đã đăng ký có thể chứa descriptor không hợp lệ; một entity được ingest có thể vẫn có lỗi hoặc thiếu quan hệ. Theo dõi vòng đời giúp xác định chính xác trạng thái của từng trường hợp.
+A descriptor may be syntactically valid but not yet registered; a registered location may contain an invalid descriptor; an ingested entity may still have errors or missing relations. Tracking the lifecycle helps pinpoint the exact state of each case.
 
-## 3. Bức tranh tổng thể của vòng đời entity
+## 3. Big Picture of the Entity Lifecycle
 
 ~~~mermaid
 flowchart TD
-  Repo["Repository / nguồn dữ liệu"]
-  Register["Đăng ký Location<br/>hoặc cấu hình Provider"]
-  Discover["Phát hiện entity và nguồn"]
-  Read["Đọc descriptor<br/>YAML / JSON"]
-  Process["Catalog processors<br/>đọc, chuẩn hóa, làm giàu"]
-  Validate["Schema validation<br/>và entity policies"]
-  Stitch["Stitching<br/>chuẩn hóa entity, relation, metadata"]
-  Persist["Lưu entity và trạng thái<br/>trong Catalog database"]
-  Publish["Catalog API / UI<br/>theo quyền truy cập"]
-  Refresh["Refresh / đồng bộ lại"]
-  Change["Nguồn thay đổi"]
-  Remove["Nguồn bị gỡ / entity bị loại bỏ"]
-  Error["Processing errors<br/>và trạng thái lỗi"]
+  Repo["Repository / data source"]
+  Register["Register Location<br/>or configure Provider"]
+  Discover["Discover entities and sources"]
+  Read["Read descriptor<br/>YAML / JSON"]
+  Process["Catalog processors<br/>read, normalize, enrich"]
+  Validate["Schema validation<br/>and entity policies"]
+  Stitch["Stitching<br/>normalize entity, relations, metadata"]
+  Persist["Persist entity and status<br/>in Catalog database"]
+  Publish["Catalog API / UI<br/>per access permissions"]
+  Refresh["Refresh / re-sync"]
+  Change["Source changes"]
+  Remove["Source removed / entity deleted"]
+  Error["Processing errors<br/>and error status"]
   Repo --> Register --> Discover --> Read --> Process --> Validate --> Stitch --> Persist --> Publish
   Persist --> Refresh
   Refresh --> Discover
   Repo --> Change --> Refresh
   Register --> Remove
-  Read -. lỗi .-> Error
-  Process -. lỗi .-> Error
-  Validate -. từ chối .-> Error
+  Read -. error .-> Error
+  Process -. error .-> Error
+  Validate -. rejected .-> Error
 ~~~
 
-Sơ đồ thể hiện các trách nhiệm chính, không phải cam kết thứ tự gọi hook nội bộ giống nhau ở mọi phiên bản Backstage. Catalog backend có cơ chế refresh và xử lý entity theo pipeline của phiên bản đang chạy; khi phát triển plugin hoặc processor, hãy dùng API đúng phiên bản.
+The diagram illustrates key responsibilities, not a guarantee of identical internal hook invocation order across every Backstage version. The Catalog backend handles entity refresh and processing according to the pipeline of the running version; when developing plugins or processors, use the API for the corresponding version.
 
-Có thể chia vòng đời thành sáu giai đoạn:
+The lifecycle can be divided into six stages:
 
-1. **Khai báo và sở hữu nguồn:** descriptor nằm trong repository hoặc dữ liệu được quản lý bởi hệ thống bên ngoài.
-2. **Đăng ký/phát hiện:** Catalog biết cần đọc nguồn nào thông qua location hoặc provider.
-3. **Xử lý và kiểm tra:** parser, processors, schema và policies tham gia xử lý entity.
-4. **Stitching và persistence:** Catalog hoàn thiện metadata/relations và lưu entity.
-5. **Công bố:** người dùng và plugin đọc entity qua Catalog API/UI theo quyền được cấp.
-6. **Duy trì vòng đời:** refresh khi nguồn thay đổi, xử lý lỗi, orphan hoặc gỡ bỏ entity.
+1. **Source declaration and ownership:** the descriptor resides in a repository, or data is managed by an external system.
+2. **Registration/discovery:** the Catalog knows which source to read via a location or provider.
+3. **Processing and validation:** parsers, processors, schemas, and policies participate in processing the entity.
+4. **Stitching and persistence:** the Catalog finalizes metadata/relations and persists the entity.
+5. **Publication:** users and plugins read the entity through the Catalog API/UI according to granted permissions.
+6. **Lifecycle maintenance:** refreshing when the source changes, handling errors, orphans, or entity removal.
 
-## 4. Giai đoạn 1 — Khai báo và quản lý nguồn gốc
+## 4. Stage 1 — Declaring and Managing the Origin Source
 
-### 4.1. Descriptor nằm cạnh mã nguồn
+### 4.1. Descriptor Alongside Source Code
 
-Một quy ước phổ biến là đặt `catalog-info.yaml` tại root repository của Component:
+A common convention is placing `catalog-info.yaml` at the root of a Component repository:
 
 ~~~text
 orders-api/
@@ -117,20 +117,20 @@ orders-api/
     └── index.md
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Metadata thay đổi cùng mã nguồn và được review qua pull request.
-- Team owner có thể cập nhật owner, mô tả, tags, annotations và quan hệ.
-- Catalog có thể đọc descriptor từ repository theo location/provider đã cấu hình.
-- Software Templates có thể tạo sẵn descriptor theo quy ước tổ chức.
+- Metadata changes alongside source code and is reviewed through pull requests.
+- The owner team can update the owner, description, tags, annotations, and relations.
+- The Catalog can read the descriptor from the repository via the configured location/provider.
+- Software Templates can pre-generate descriptors following organizational conventions.
 
-Descriptor cần có owner và metadata theo quy ước của tổ chức. Không nên nhúng token, mật khẩu, private key hoặc thông tin vận hành nhạy cảm vào file vì nội dung có thể được lưu trong Git và hiển thị qua Catalog.
+The descriptor should include an owner and metadata according to organizational conventions. Do not embed tokens, passwords, private keys, or sensitive operational details in the file because its contents may be stored in Git and exposed through the Catalog.
 
-### 4.2. Đăng ký Location
+### 4.2. Registering a Location
 
-**Location** mô tả nguồn chứa một hoặc nhiều descriptor mà Catalog cần đọc. Có thể đăng ký một URL trỏ trực tiếp tới file, hoặc một location dạng repository/directory theo khả năng và cấu hình của backend.
+A **Location** describes a source containing one or more descriptors that the Catalog needs to read. You can register a URL pointing directly to a file, or a repository/directory-style location depending on backend capabilities and configuration.
 
-Ví dụ cấu hình location URL:
+Example URL location configuration:
 
 ~~~yaml
 catalog:
@@ -141,73 +141,73 @@ catalog:
         - allow: [Component]
 ~~~
 
-Đây là ví dụ minh họa. Cấu hình location thực tế phụ thuộc SCM integration, backend permissions, loại location và chính sách Catalog của tổ chức. Không mở rộng allow rule quá mức; chỉ cho phép kind cần thiết từ nguồn tin cậy.
+This is an illustrative example. Actual location configuration depends on SCM integration, backend permissions, location type, and the organization's Catalog policies. Do not overly broaden allow rules; only allow the necessary kinds from trusted sources.
 
-Có thể đăng ký location thông qua giao diện Import của Backstage hoặc API/quy trình tự động hóa do tổ chức thiết lập. Việc đăng ký cho Catalog biết nguồn cần đọc; nó không tự bảo đảm mọi descriptor trong nguồn đều hợp lệ.
+Locations can be registered through the Backstage Import UI or APIs/automation workflows established by the organization. Registration tells the Catalog which source to read; it does not automatically guarantee that every descriptor in that source is valid.
 
 ### 4.3. Entity Provider
 
-Với hệ thống lớn, đăng ký từng repository thủ công không đủ thuận tiện. **Entity provider** có thể khám phá hoặc đồng bộ entity từ một nguồn bên ngoài, ví dụ:
+For large systems, manually registering individual repositories is not convenient enough. An **Entity provider** can discover or synchronize entities from an external source, for example:
 
-- SCM provider quét tổ chức/repository để tìm descriptor.
-- CMDB hoặc service registry cung cấp danh sách service.
-- Nguồn identity đồng bộ Group và User.
-- Nền tảng nội bộ phát hiện workload/resource và chuyển metadata sang Catalog.
+- An SCM provider scanning organizations/repositories for descriptors.
+- A CMDB or service registry providing a list of services.
+- An identity source synchronizing Groups and Users.
+- An internal platform discovering workloads/resources and sending metadata to the Catalog.
 
-Provider quản lý tập entity mà nó sở hữu và phát ra thay đổi theo cơ chế của Catalog. Cần xác định rõ provider nào là nguồn sự thật và cách provider biểu diễn việc thêm, cập nhật, loại bỏ entity.
+A provider manages the set of entities it owns and emits changes according to the Catalog's mechanism. Clearly define which provider is the source of truth and how the provider represents adding, updating, and removing entities.
 
-### 4.4. Location và Provider khác nhau
+### 4.4. Differences Between Location and Provider
 
-| Tiêu chí | Location | Entity Provider |
+| Criterion | Location | Entity Provider |
 | --- | --- | --- |
-| Mục tiêu | Khai báo một nguồn cụ thể để Catalog đọc | Tự động phát hiện/đồng bộ entity từ nguồn bên ngoài |
-| Phạm vi | Có thể là một descriptor hoặc nguồn chứa nhiều descriptor | Thường quản lý một tập entity theo chu kỳ hoặc sự kiện |
-| Cách dùng | Import một repository/file, khai báo location | Đồng bộ tổ chức Git, CMDB, identity source |
-| Vòng đời | Được đăng ký và có thể được unregister | Provider phát ra các thay đổi theo quyền sở hữu |
+| Purpose | Declare a specific source for the Catalog to read | Automatically discover/sync entities from an external source |
+| Scope | Can be a single descriptor or a source containing multiple descriptors | Usually manages a set of entities periodically or via events |
+| Usage | Import a repository/file, declare a location | Sync a Git organization, CMDB, or identity source |
+| Lifecycle | Registered and can be unregistered | Provider emits changes according to its ownership |
 
-Không nên tạo location thủ công cho từng entity nếu provider đã quản lý cùng nguồn, trừ khi có chủ đích rõ. Một entity có nhiều nguồn quản lý có thể gây xung đột ownership hoặc khó hiểu khi gỡ bỏ.
+Do not manually create locations for individual entities if a provider already manages the same source, unless there is a clear intent. Having multiple managing sources for an entity can cause ownership conflicts or confusion during removal.
 
-## 5. Giai đoạn 2 — Ingestion và phát hiện entity
+## 5. Stage 2 — Ingestion and Entity Discovery
 
-Sau khi nguồn được đăng ký hoặc provider phát hiện, Catalog bắt đầu đọc descriptor.
+After a source is registered or discovered by a provider, the Catalog begins reading descriptors.
 
-Ở bước này cần phân biệt:
+At this step, distinguish between:
 
-- **Nguồn có thể truy cập:** backend có quyền đọc repository/URL/API.
-- **Descriptor được phát hiện:** Catalog biết file hoặc record cần xử lý.
-- **Entity được parse:** dữ liệu YAML/JSON được chuyển thành cấu trúc entity.
-- **Entity có thể xử lý:** dữ liệu đủ thông tin để chuyển qua các bước tiếp theo.
+- **Accessible source:** the backend has permission to read the repository/URL/API.
+- **Discovered descriptor:** the Catalog knows which file or record to process.
+- **Parsed entity:** YAML/JSON data is converted into an entity structure.
+- **Processable entity:** the data has enough information to proceed to subsequent steps.
 
-Các vấn đề thường gặp:
+Common issues:
 
-| Vấn đề | Dấu hiệu | Hướng xử lý |
+| Issue | Symptom | Remediation |
 | --- | --- | --- |
-| URL sai hoặc file không tồn tại | Backend không đọc được descriptor | Kiểm tra target, branch, path và quyền truy cập |
-| Repository private | Local mở được nhưng backend không truy cập được | Cấu hình credential/service integration phía backend |
-| File không được provider phát hiện | Repository tồn tại nhưng entity không xuất hiện | Kiểm tra discovery filter, branch, path và quyền SCM |
-| Location không được phép | Import bị từ chối theo rule/permission | Kiểm tra allowed location/kind và policy bảo mật |
-| Nội dung không phải YAML/JSON hợp lệ | Parse error | Kiểm tra encoding, indentation, duplicate key và cấu trúc |
+| Wrong URL or missing file | Backend cannot read the descriptor | Check target, branch, path, and access permissions |
+| Private repository | Opens locally, but backend cannot access it | Configure backend credentials/service integration |
+| File not discovered by provider | Repository exists, but entity does not appear | Check discovery filters, branch, path, and SCM permissions |
+| Disallowed location | Import rejected by rule/permission | Check allowed locations/kinds and security policies |
+| Content is not valid YAML/JSON | Parse error | Check encoding, indentation, duplicate keys, and structure |
 
-**Lưu ý:** Browser của người dùng truy cập được repository không có nghĩa backend Catalog cũng truy cập được. Việc đọc nguồn diễn ra trong môi trường backend và cần credential/cấu hình tương ứng.
+**Note:** Just because a user's browser can access a repository does not mean the Catalog backend can access it too. Source reading happens in the backend environment and requires the corresponding credentials/configuration.
 
-## 6. Giai đoạn 3 — Processing, schema validation và policy
+## 6. Stage 3 — Processing, Schema Validation, and Policies
 
-Sau khi entity được phát hiện, Catalog processing áp dụng các bước xử lý phù hợp.
+After an entity is discovered, Catalog processing applies the appropriate processing steps.
 
-### 6.1. Catalog processors
+### 6.1. Catalog Processors
 
-Processors tham gia pipeline để xử lý location/entity, chuẩn hóa hoặc làm giàu dữ liệu và phát sinh thông tin liên quan như relation. Ví dụ:
+Processors participate in the pipeline to handle locations/entities, normalize or enrich data, and emit related information such as relations. Examples:
 
-- Xử lý location trỏ tới file descriptor khác.
-- Chuẩn hóa metadata theo quy ước.
-- Đọc annotation có định dạng được hỗ trợ và tạo relation.
-- Phát hiện lỗi xử lý hoặc nguồn dữ liệu không hợp lệ.
+- Processing a location pointing to other descriptor files.
+- Normalizing metadata according to conventions.
+- Reading supported annotations and creating relations.
+- Detecting processing errors or invalid data sources.
 
-Processor nên có hành vi xác định, an toàn khi chạy lặp lại và tránh side effect không cần thiết. Khi gọi dịch vụ bên ngoài, cần giới hạn nguồn, xác thực, timeout, xử lý lỗi và không log secret.
+Processors should be deterministic, safe to run repeatedly, and avoid unnecessary side effects. When calling external services, restrict sources, enforce authentication, set timeouts, handle errors, and avoid logging secrets.
 
-### 6.2. Schema validation
+### 6.2. Schema Validation
 
-Schema validation kiểm tra entity theo schema của kind. Ví dụ:
+Schema validation checks the entity against its kind schema. Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -220,18 +220,18 @@ spec:
   owner: group:commerce/orders-team
 ~~~
 
-Nếu đặt `metadata.name` thành object hoặc đặt `labels` thành array thay vì map key/value, entity có thể không vượt qua validation. Schema kiểm tra cấu trúc và kiểu dữ liệu; nó không tự chứng minh owner đang thực sự chịu trách nhiệm.
+If `metadata.name` is set to an object or `labels` is set to an array instead of a key/value map, the entity may fail validation. Schema validation checks structure and data types; it does not by itself prove that the owner is actually taking responsibility.
 
-### 6.3. Entity policies
+### 6.3. Entity Policies
 
-Entity policies áp dụng các điều kiện chấp nhận theo quy ước tổ chức. Ví dụ:
+Entity policies enforce acceptance conditions based on organizational conventions. Examples:
 
-- Component phải có owner.
-- Lifecycle chỉ nhận giá trị đã công bố.
-- Component production phải thuộc System.
-- Namespace hoặc annotation phải tuân theo quy định.
+- A Component must have an owner.
+- Lifecycle only accepts published values.
+- A production Component must belong to a System.
+- Namespaces or annotations must follow regulations.
 
-Ví dụ minh họa policy:
+Illustrative policy example:
 
 ~~~ts
 import type { Entity } from '@backstage/catalog-model';
@@ -251,17 +251,17 @@ export class RequireOwnerPolicy implements EntityPolicy {
 }
 ~~~
 
-API đăng ký policy thay đổi theo thế hệ backend và phiên bản Catalog. Ví dụ trên minh họa logic kiểm tra; cần dùng đúng cách đăng ký policy của phiên bản dự án. Kiểm tra owner có tồn tại và relation có được resolve là công việc bổ sung ở tầng Catalog processing/relation, không chỉ kiểm tra chuỗi.
+The policy registration API varies across backend generations and Catalog versions. The example above illustrates the validation logic; use the policy registration method appropriate for your project's version. Checking whether the owner exists and whether the relation resolves is additional work at the Catalog processing/relation layer, not just a string check.
 
-### 6.4. Kết quả processing
+### 6.4. Processing Outcomes
 
-Entity có thể được xử lý thành công, có cảnh báo/lỗi xử lý hoặc bị từ chối bởi validation/policy. Khi gặp lỗi, hãy xem thông tin processing status và log backend. Không nên sửa dữ liệu bằng cách bỏ qua policy hoặc tắt processor khi chưa xác định nguyên nhân.
+An entity may be processed successfully, have processing warnings/errors, or be rejected by validation/policies. When encountering errors, check the processing status and backend logs. Do not fix data issues by bypassing policies or disabling processors without identifying the root cause.
 
-## 7. Giai đoạn 4 — Stitching, relations và metadata do Catalog quản lý
+## 7. Stage 4 — Stitching, Relations, and Catalog-Managed Metadata
 
-Sau các bước xử lý, Catalog hoàn thiện entity để có thể lưu và truy vấn. Một phần quan trọng là **stitching**: kết hợp dữ liệu entity với thông tin quan hệ và metadata do Catalog tính toán/quản lý.
+After processing steps, the Catalog finalizes the entity so it can be stored and queried. A key part is **stitching**: combining entity data with relation information and metadata computed/managed by the Catalog.
 
-Ví dụ Component khai báo:
+Example Component declaration:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -280,57 +280,57 @@ spec:
     - resource:commerce/orders-db
 ~~~
 
-Từ các reference, Catalog có thể xây dựng các relation như:
+From the references, the Catalog can construct relations such as:
 
-- Component thuộc System.
-- Component được sở hữu bởi Group.
-- Component cung cấp API.
-- Component phụ thuộc Resource.
+- Component belongs to a System.
+- Component is owned by a Group.
+- Component provides an API.
+- Component depends on a Resource.
 
-Entity reference thường có dạng:
+An entity reference typically takes the form:
 
 ~~~text
 <kind>:<namespace>/<name>
 ~~~
 
-Ví dụ `component:commerce/orders-api`, `group:commerce/orders-team`, `system:commerce/commerce-platform`. Nếu bỏ namespace, Catalog dùng namespace mặc định `default`; vì vậy nên thống nhất namespace trong toàn tổ chức.
+For example, `component:commerce/orders-api`, `group:commerce/orders-team`, `system:commerce/commerce-platform`. If the namespace is omitted, the Catalog uses the default namespace `default`; therefore, namespaces should be standardized across the organization.
 
-### Metadata do Catalog quản lý
+### Catalog-Managed Metadata
 
-Catalog có thể bổ sung metadata phục vụ định danh, versioning, nguồn quản lý và trạng thái. Một số annotation hệ thống phổ biến có thể bao gồm:
+The Catalog may add metadata for identification, versioning, managing source, and status. Some common system annotations may include:
 
-- `backstage.io/managed-by-location`: thông tin location quản lý entity.
-- `backstage.io/managed-by-origin-location`: nguồn gốc location ban đầu trong các luồng quản lý liên quan.
-- `backstage.io/orphan`: đánh dấu entity được xác định là orphan.
+- `backstage.io/managed-by-location`: information about the location managing the entity.
+- `backstage.io/managed-by-origin-location`: the initial origin location in related management flows.
+- `backstage.io/orphan`: marks an entity identified as an orphan.
 
-Tên và hành vi chi tiết phụ thuộc phiên bản và luồng xử lý. Các trường/annotation do Catalog quản lý không nên được sửa thủ công trong descriptor nếu tài liệu Backstage quy định chúng là metadata nội bộ. Khi điều tra, có thể dùng chúng để hiểu entity đến từ đâu và trạng thái ra sao.
+Exact names and detailed behavior depend on the version and processing flow. Catalog-managed fields/annotations should not be manually edited in the descriptor if Backstage documentation designates them as internal metadata. During investigation, they can be used to understand where an entity came from and its status.
 
-## 8. Giai đoạn 5 — Persistence và công bố trong Catalog
+## 8. Stage 5 — Persistence and Publication in the Catalog
 
-Khi processing hoàn tất, Catalog lưu entity cùng thông tin liên quan vào backend storage. Người dùng và plugin có thể truy vấn dữ liệu qua Catalog API hoặc giao diện Software Catalog.
+Once processing completes, the Catalog persists the entity along with related information in backend storage. Users and plugins can query the data via the Catalog API or the Software Catalog UI.
 
-**Công bố trong Catalog không đồng nghĩa dữ liệu được công khai trên Internet.** Khả năng xem entity phụ thuộc cấu hình ứng dụng, permission policies, authentication và các lớp truy cập khác. Namespace, Domain hoặc System không tự tạo ranh giới bảo mật.
+**Publishing in the Catalog does not mean the data is public on the Internet.** Visibility of an entity depends on application configuration, permission policies, authentication, and other access layers. Namespace, Domain, or System do not inherently create security boundaries.
 
-### Những gì người dùng thấy
+### What Users See
 
-Trên trang entity, người dùng có thể xem:
+On an entity page, users can view:
 
-- Tên, title, description, kind và namespace.
-- Owner, lifecycle, type, tags và labels.
-- Domain/System liên quan.
-- API được cung cấp hoặc tiêu thụ.
-- Resource và dependency.
-- Annotation/links mà plugin tương ứng hiểu.
-- TechDocs hoặc liên kết repository nếu đã cấu hình.
+- Name, title, description, kind, and namespace.
+- Owner, lifecycle, type, tags, and labels.
+- Related Domain/System.
+- Provided or consumed APIs.
+- Resources and dependencies.
+- Annotations/links understood by corresponding plugins.
+- TechDocs or repository links if configured.
 
-Giao diện có thể hiển thị khác nhau tùy plugin được cài, quyền người dùng và cấu hình portal.
+The UI may display differently depending on installed plugins, user permissions, and portal configuration.
 
 ### Catalog API
 
-Các plugin có thể truy vấn Catalog API để tìm entity hoặc relation thay vì đọc trực tiếp file trong repository. Ví dụ về ý tưởng truy vấn:
+Plugins can query the Catalog API to find entities or relations instead of reading files directly from repositories. Conceptual query example:
 
 ~~~ts
-// Minh họa truy vấn từ một client đã được cấu hình trong ứng dụng
+// Illustrating a query from a client configured in the application
 const entities = await catalogApi.getEntities({
   filter: {
     kind: 'Component',
@@ -339,13 +339,13 @@ const entities = await catalogApi.getEntities({
 });
 ~~~
 
-Đoạn code chỉ minh họa mục tiêu truy vấn. Cú pháp filter và API client cần đối chiếu với package Catalog client/version đang dùng. Plugin nên dùng API được hỗ trợ, không truy cập trực tiếp database nội bộ của Catalog.
+The snippet only illustrates the query intent. Filter syntax and client APIs must be checked against the Catalog client package/version in use. Plugins should use supported APIs and not access the internal Catalog database directly.
 
-## 9. Giai đoạn 6 — Refresh khi nguồn thay đổi
+## 9. Stage 6 — Refreshing When the Source Changes
 
-Catalog không chỉ ingest một lần. Backend thường refresh entity theo chu kỳ hoặc theo cơ chế provider để phát hiện thay đổi từ nguồn.
+The Catalog does not ingest only once. The backend typically refreshes entities periodically or via provider mechanisms to detect changes from the source.
 
-Ví dụ nhóm phát triển cập nhật descriptor:
+For example, the development team updates the descriptor:
 
 ~~~diff
  metadata:
@@ -356,129 +356,129 @@ Ví dụ nhóm phát triển cập nhật descriptor:
    owner: group:commerce/orders-team
 ~~~
 
-Khi nguồn được refresh:
+When the source is refreshed:
 
-1. Catalog/provider phát hiện nguồn hoặc entity có thay đổi.
-2. Descriptor được đọc và xử lý lại.
-3. Schema, policy và processor áp dụng theo pipeline.
-4. Relations/metadata được tính toán lại nếu cần.
-5. Entity đã lưu được cập nhật và giao diện/API phản ánh trạng thái mới sau khi refresh thành công.
+1. The Catalog/provider detects that the source or entity has changed.
+2. The descriptor is read and reprocessed.
+3. Schemas, policies, and processors are applied per the pipeline.
+4. Relations/metadata are recomputed if needed.
+5. The persisted entity is updated, and the UI/API reflects the new state after a successful refresh.
 
-Tần suất refresh và thời gian dữ liệu xuất hiện phụ thuộc provider, location, backend configuration và tải hệ thống. Không nên cam kết một thời gian cập nhật cố định nếu chưa cấu hình và đo thực tế.
+Refresh frequency and the time it takes for data to appear depend on the provider, location, backend configuration, and system load. Do not commit to a fixed update time without configuring and measuring in practice.
 
-### Những thay đổi cần theo dõi
+### Changes to Monitor
 
-| Thay đổi ở nguồn | Tác động có thể có trong Catalog |
+| Change at Source | Possible Impact in Catalog |
 | --- | --- |
-| Đổi description/title | Nội dung hiển thị được cập nhật |
-| Đổi owner | Relation ownership thay đổi; cần kiểm tra Group/User mới |
-| Đổi System | Relation thuộc System được cập nhật |
-| Thêm/bỏ API hoặc Resource reference | Quan hệ cung cấp/tiêu thụ/phụ thuộc thay đổi |
-| Đổi location/branch/path | Catalog có thể cần đọc nguồn mới hoặc cập nhật nguồn quản lý |
-| Xóa descriptor | Entity có thể bị loại bỏ khi nguồn quản lý phát ra thay đổi tương ứng |
-| Provider không còn phát hiện entity | Catalog xử lý việc entity không còn thuộc tập provider quản lý theo semantics của provider |
+| Change description/title | Displayed content is updated |
+| Change owner | Ownership relation changes; verify the new Group/User |
+| Change System | System membership relation is updated |
+| Add/remove API or Resource reference | Provided/consumed/dependency relations change |
+| Change location/branch/path | Catalog may need to read the new source or update the managing source |
+| Delete descriptor | Entity may be removed when the managing source emits the corresponding change |
+| Provider no longer discovers entity | Catalog handles the entity no longer belonging to the provider's managed set per provider semantics |
 
-Không sửa trực tiếp dữ liệu trong Catalog database để ép UI cập nhật. Hãy sửa nguồn sở hữu hoặc cấu hình provider/location rồi để Catalog xử lý lại.
+Do not edit data directly in the Catalog database to force UI updates. Fix the owning source or provider/location configuration and let the Catalog reprocess.
 
-## 10. Orphan entity, unregister và xóa entity
+## 10. Orphaned Entities, Unregistering, and Deleting Entities
 
-### 10.1. Orphan entity là gì?
+### 10.1. What Is an Orphaned Entity?
 
-Một entity có thể trở thành **orphan** khi không còn được entity khác tham chiếu theo cách Catalog dùng để xác định quan hệ liên quan. Ví dụ, một Component từng thuộc System nhưng System đã bị xóa hoặc quan hệ bị gỡ bỏ. Catalog có thể đánh dấu entity orphan để người quản trị biết cần xem xét.
+An entity can become an **orphan** when it is no longer referenced by another entity in the way the Catalog uses to determine parent/source relationships. For example, a Component previously belonged to a System, or was emitted by a parent Location, and the parent/reference was removed. The Catalog can mark the entity as an orphan so administrators know to review it.
 
-Orphan không nhất thiết có nghĩa entity hỏng hoặc không còn được sử dụng. Một Component gốc, độc lập hoặc chưa được liên kết từ entity khác có thể cần được giữ lại theo mô hình tổ chức. Hãy xem orphan status như tín hiệu quản trị, không phải lệnh xóa tự động.
+Orphan status does not necessarily mean the entity is broken or no longer in use. A root, standalone Component or one not yet linked from another entity may need to be retained according to the organizational model. Treat orphan status as a governance signal, not an automatic deletion command.
 
-### 10.2. Vì sao entity trở thành orphan?
+### 10.2. Why Does an Entity Become an Orphan?
 
-- System hoặc Domain tham chiếu bị gỡ bỏ.
-- Component được chuyển sang System khác nhưng reference cũ chưa được cập nhật.
-- Entity nguồn bị xóa hoặc provider không còn phát hiện nó.
-- Owner/Group bị loại bỏ hoặc đồng bộ thất bại.
-- Quan hệ giữa các entity bị thay đổi hoặc không resolve được.
+- The referencing System, Domain, or parent Location was removed.
+- A Component was moved to another System, but the old reference was not updated.
+- The source entity was deleted, or the provider no longer discovers it.
+- The Owner/Group was removed or failed to synchronize.
+- Relations between entities were changed or could not be resolved.
 
-### 10.3. Quy trình xử lý orphan
+### 10.3. Workflow for Handling Orphans
 
-1. Xác định entity reference và nguồn quản lý.
-2. Kiểm tra repository/descriptor hoặc nguồn provider còn tồn tại không.
-3. Xác nhận entity còn được sử dụng và có owner chịu trách nhiệm.
-4. Nếu entity còn hợp lệ, bổ sung quan hệ hoặc khôi phục nguồn.
-5. Nếu entity không còn được sử dụng, thực hiện quy trình unregister/delete theo quyền và chính sách tổ chức.
-6. Xác minh Catalog đã refresh và không còn relation/reference sai.
+1. Identify the entity reference and managing source.
+2. Check whether the repository/descriptor or provider source still exists.
+3. Confirm whether the entity is still in use and has a responsible owner.
+4. If the entity is still valid, add the missing relations or restore the source.
+5. If the entity is no longer in use, follow the unregister/delete workflow according to permissions and organizational policies.
+6. Verify that the Catalog has refreshed and no invalid relations/references remain.
 
-### 10.4. Unregister location và xóa entity
+### 10.4. Unregistering a Location and Deleting Entities
 
-Unregister một location là thao tác loại bỏ nguồn quản lý khỏi Catalog. Các entity được quản lý bởi location đó có thể bị loại bỏ hoặc cần xử lý theo cơ chế ownership/source tracking của Catalog. Với provider, provider phải phát ra thay đổi theo hợp đồng quản lý tập entity của nó.
+Unregistering a location removes the managing source from the Catalog. Entities managed by that location may be removed or require handling according to the Catalog's ownership/source tracking mechanism. For providers, the provider must emit changes according to its managed-entity-set contract.
 
-Trước khi unregister:
+Before unregistering:
 
-- Xác định những entity nào được location/provider quản lý.
-- Kiểm tra entity có nguồn khác đang quản lý hay không.
-- Đánh giá quan hệ phụ thuộc và ảnh hưởng tới người dùng.
-- Xác nhận quyền thực hiện và thông báo cho owner.
-- Sau thao tác, kiểm tra trạng thái entity, relation và các trang liên quan.
+- Identify which entities are managed by the location/provider.
+- Check whether the entity is also managed by another source.
+- Assess dependencies and impact on users.
+- Confirm execution permissions and notify owners.
+- After the operation, check entity status, relations, and related pages.
 
-Không xóa entity trực tiếp trong database. Dùng API/UI/quy trình quản lý location/provider được hỗ trợ bởi phiên bản Backstage đang chạy.
+Do not delete entities directly in the database. Use the API/UI/location-or-provider management workflow supported by your running Backstage version.
 
-## 11. Xử lý lỗi và theo dõi sức khỏe ingestion
+## 11. Error Handling and Monitoring Ingestion Health
 
-Một entity có thể không được công bố như mong đợi do lỗi ở bất kỳ giai đoạn nào. Phân loại lỗi theo nguồn giúp rút ngắn thời gian điều tra:
+An entity may fail to be published as expected due to errors at any stage. Categorizing errors by source helps shorten investigation time:
 
-| Giai đoạn | Lỗi điển hình | Cần kiểm tra |
+| Stage | Typical Error | What to Check |
 | --- | --- | --- |
-| Source | Repository/file bị xóa, branch sai, quyền SCM thiếu | URL, credential, branch, file path |
-| Registration | Location chưa được đăng ký hoặc rule từ chối | Location, provider config, allowed kinds |
-| Parsing | YAML/JSON sai cú pháp | Indentation, encoding, duplicate key |
-| Processing | Processor lỗi hoặc external API timeout | Plugin config, log, retry, network |
-| Validation | Sai schema hoặc vi phạm entity policy | Kind schema, field, policy error |
-| Stitching/relations | Owner/System/API/Resource không resolve | Entity reference, namespace, entity đích |
-| Persistence/API | Lỗi database, truy vấn hoặc permission | Backend logs, storage health, auth/permission |
-| Refresh | Entity chưa cập nhật hoặc stale | Provider schedule, refresh status, nguồn hiện tại |
+| Source | Repository/file deleted, wrong branch, missing SCM permissions | URL, credentials, branch, file path |
+| Registration | Location not registered or rejected by rules | Location, provider config, allowed kinds |
+| Parsing | Invalid YAML/JSON syntax | Indentation, encoding, duplicate keys |
+| Processing | Processor error or external API timeout | Plugin config, logs, retries, network |
+| Validation | Schema mismatch or entity policy violation | Kind schema, fields, policy errors |
+| Stitching/relations | Owner/System/API/Resource fails to resolve | Entity reference, namespace, target entity |
+| Persistence/API | Database, query, or permission error | Backend logs, storage health, auth/permissions |
+| Refresh | Entity not updated or stale | Provider schedule, refresh status, current source |
 
-### Quan sát ở mức entity
+### Entity-Level Observability
 
-Khi điều tra một entity, ghi lại:
+When investigating an entity, record:
 
-- Entity reference đầy đủ: ví dụ `component:commerce/orders-api`.
-- Location/provider quản lý entity.
-- Thời điểm nguồn thay đổi gần nhất.
-- Processing status và lỗi mới nhất.
-- Owner chịu trách nhiệm.
-- Quan hệ tới Domain/System/API/Resource.
-- Thay đổi descriptor gần nhất trong repository.
+- Full entity reference: e.g., `component:commerce/orders-api`.
+- Location/provider managing the entity.
+- Timestamp of the most recent source change.
+- Processing status and latest errors.
+- Responsible owner.
+- Relations to Domain/System/API/Resource.
+- Most recent descriptor change in the repository.
 
-### Quan sát ở mức hệ thống
+### System-Level Observability
 
-Nhóm Platform nên theo dõi:
+The Platform team should monitor:
 
-- Số lượng entity được ingest theo kind và source.
-- Số entity đang có processing errors.
-- Thời gian refresh và thời gian xử lý trung bình.
-- Provider/location bị lỗi hoặc không cập nhật.
-- Số entity orphan và thời gian tồn tại orphan.
-- Tỷ lệ Component có owner/System hợp lệ.
-- Tỷ lệ metadata quan trọng được cập nhật theo quy ước.
+- Number of ingested entities by kind and source.
+- Number of entities currently having processing errors.
+- Refresh duration and average processing time.
+- Failing or non-updating providers/locations.
+- Number of orphaned entities and orphan age.
+- Percentage of Components with valid owner/System.
+- Percentage of critical metadata updated per conventions.
 
-Không chỉ đo số entity. Catalog có hàng nghìn entity nhưng phần lớn không có owner hoặc relation sai vẫn là một Catalog chất lượng thấp.
+Do not measure only entity count. A Catalog with thousands of entities where most lack owners or have broken relations is still a low-quality Catalog.
 
-## 12. Ví dụ vòng đời của Orders API
+## 12. Example Lifecycle of Orders API
 
-Giả sử team Commerce sở hữu repository `acme/orders-api`.
+Suppose the Commerce team owns the `acme/orders-api` repository.
 
-**Bước 1 — Khai báo:** Team thêm `catalog-info.yaml` vào root repository với name, namespace, owner, System và API/Resource reference.
+**Step 1 — Declaration:** The team adds `catalog-info.yaml` to the repository root with name, namespace, owner, System, and API/Resource references.
 
-**Bước 2 — Đăng ký:** Repository được import hoặc phát hiện bởi SCM entity provider.
+**Step 2 — Registration:** The repository is imported or discovered by an SCM entity provider.
 
-**Bước 3 — Ingestion:** Catalog đọc descriptor qua location/provider.
+**Step 3 — Ingestion:** The Catalog reads the descriptor through the location/provider.
 
-**Bước 4 — Processing/validation:** Processor xử lý location và entity; schema kiểm tra cấu trúc; policy kiểm tra owner và lifecycle.
+**Step 4 — Processing/validation:** Processors handle the location and entity; the schema validates structure; policies check owner and lifecycle.
 
-**Bước 5 — Stitching:** Catalog xác định relation tới Group, System, API và Resource.
+**Step 5 — Stitching:** The Catalog determines relations to Group, System, API, and Resource.
 
-**Bước 6 — Persistence/publication:** Entity được lưu và hiển thị trong Software Catalog theo quyền truy cập.
+**Step 6 — Persistence/publication:** The entity is persisted and displayed in the Software Catalog according to access permissions.
 
-**Bước 7 — Refresh:** Team đổi description hoặc chuyển System; Catalog đọc lại nguồn và cập nhật entity/relations.
+**Step 7 — Refresh:** The team updates the description or moves the System; the Catalog re-reads the source and updates the entity/relations.
 
-**Bước 8 — Retirement:** Khi Orders API được thay thế, owner cập nhật lifecycle thành deprecated, công bố System thay thế và xử lý các dependency. Khi repository/descriptor không còn được quản lý, team thực hiện unregister theo quy trình và xác minh Catalog đã xử lý việc loại bỏ.
+**Step 8 — Retirement:** When Orders API is replaced, the owner updates its lifecycle to deprecated, announces the replacement System, and handles dependencies. When the repository/descriptor is no longer managed, the team performs unregistration per the workflow and verifies that the Catalog has processed the removal.
 
 ~~~mermaid
 sequenceDiagram
@@ -499,44 +499,44 @@ sequenceDiagram
   Catalog->>Catalog: Reprocess and update
 ~~~
 
-## 13. Bài tập thực hành
+## 13. Hands-on Exercise
 
-**Tình huống:** Nhóm Platform quản lý các entity `orders-api`, `payments-api`, `commerce-platform` và `orders-db`. Dữ liệu được khai báo trong Git. Sau một lần tái cấu trúc, Orders API không còn hiển thị System cũ, owner bị báo lỗi và Catalog hiển thị processing error.
+**Scenario:** The Platform team manages the entities `orders-api`, `payments-api`, `commerce-platform`, and `orders-db`. The data is declared in Git. After a restructuring, Orders API no longer displays the old System, the owner reports an error, and the Catalog shows a processing error.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ luồng từ repository đến entity được hiển thị trong Catalog.
-2. Xác định location hoặc provider đang quản lý Orders API.
-3. Kiểm tra descriptor, schema và entity policies.
-4. Kiểm tra owner Group và System reference có tồn tại, đúng namespace không.
-5. Xác định processor nào có thể tạo relation hoặc biến đổi metadata.
-6. Giải thích stitching và persistence trong trường hợp này.
-7. Đề xuất cách refresh sau khi sửa descriptor.
-8. Phân biệt orphan entity với entity đã bị xóa khỏi nguồn.
-9. Lập quy trình unregister an toàn khi repository không còn được duy trì.
+1. Draw the flow from the repository to the entity displayed in the Catalog.
+2. Identify which location or provider manages Orders API.
+3. Inspect the descriptor, schema, and entity policies.
+4. Check whether the owner Group and System reference exist and have the correct namespace.
+5. Identify which processors might create relations or transform metadata.
+6. Explain stitching and persistence in this case.
+7. Propose how to refresh after fixing the descriptor.
+8. Distinguish between an orphaned entity and an entity deleted from its source.
+9. Design a safe unregister workflow when the repository is no longer maintained.
 
-**Tiêu chí hoàn thành:** Người học chỉ ra được entity dừng ở giai đoạn nào, nguồn dữ liệu nào cần sửa, quan hệ nào cần khôi phục và cách xác minh Catalog đã cập nhật. Không sửa database trực tiếp hoặc xóa entity khi chưa xác nhận ownership.
+**Completion criteria:** Learners identify which stage the entity stopped at, which data source needs fixing, which relations need restoring, and how to verify that the Catalog has updated. Do not modify the database directly or delete entities before confirming ownership.
 
-## 14. Checklist vận hành vòng đời entity
+## 14. Entity Lifecycle Operations Checklist
 
-- [ ] Mỗi entity có nguồn khai báo hoặc provider sở hữu rõ ràng.
-- [ ] Location/provider có quyền đọc nguồn và chỉ phát hiện kind cần thiết.
-- [ ] Descriptor có định dạng và schema hợp lệ.
-- [ ] Processor/policy áp dụng đúng mục tiêu và phiên bản.
-- [ ] Owner, Domain, System, API và Resource reference resolve được.
-- [ ] Entity processing status không có lỗi chưa xử lý.
-- [ ] Metadata do Catalog quản lý không bị sửa thủ công trong source.
-- [ ] Refresh phản ánh thay đổi từ nguồn đúng như mong đợi.
-- [ ] Orphan entity được rà soát và có owner xử lý.
-- [ ] Unregister/delete có đánh giá nguồn sở hữu và quan hệ phụ thuộc.
-- [ ] Catalog API/UI hiển thị đúng theo permission.
-- [ ] Có chỉ số ingestion, refresh, error và orphan để theo dõi.
+- [ ] Every entity has a clear declarative source or owning provider.
+- [ ] Locations/providers have read access to the source and only discover necessary kinds.
+- [ ] Descriptors have valid format and schema.
+- [ ] Processors/policies apply to the right targets and version.
+- [ ] Owner, Domain, System, API, and Resource references resolve.
+- [ ] Entity processing status has no unresolved errors.
+- [ ] Catalog-managed metadata is not manually edited in the source.
+- [ ] Refreshes reflect source changes as expected.
+- [ ] Orphaned entities are reviewed and handled by owners.
+- [ ] Unregister/delete evaluates owning sources and dependency relations.
+- [ ] Catalog API/UI displays accurately according to permissions.
+- [ ] Ingestion, refresh, error, and orphan metrics are tracked.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Vòng đời entity bắt đầu từ **nguồn khai báo hoặc provider**, đi qua **đăng ký, ingestion, processing, validation, stitching và persistence**, sau đó được **công bố qua Catalog API/UI** và tiếp tục refresh theo thay đổi của nguồn. Location/provider xác định nguồn; processors xử lý dữ liệu; schema và policies kiểm tra tính hợp lệ; stitching tạo entity hoàn chỉnh cùng relations. Theo dõi source ownership, processing status, refresh và orphan giúp Catalog luôn phản ánh kiến trúc hiện tại và có thể truy vết khi dữ liệu gặp lỗi.
+The entity lifecycle begins at the **declarative source or provider**, passes through **registration, ingestion, processing, validation, stitching, and persistence**, is then **published via the Catalog API/UI**, and continues refreshing as the source changes. Locations/providers identify the source; processors transform data; schemas and policies validate correctness; stitching produces the complete entity along with its relations. Monitoring source ownership, processing status, refreshes, and orphans helps ensure the Catalog always reflects the current architecture and remains traceable when data errors occur.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)
 - [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)

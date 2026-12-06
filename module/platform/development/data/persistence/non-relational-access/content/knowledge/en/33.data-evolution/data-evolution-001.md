@@ -1,12 +1,12 @@
-# Phiên bản đối tượng lưu trữ và khả năng đọc dữ liệu cũ
+# Storage Object Versioning and Backward Read Compatibility
 
-Trong hệ thống NoSQL, triển khai phiên bản ứng dụng Java mới không có nghĩa mọi dữ liệu đã lưu được chuyển đổi ngay sang cấu trúc mới. MongoDB có thể giữ document được tạo từ nhiều năm trước; một value JSON trong Redis vẫn dùng định dạng cũ; một hàng Cassandra có cột mới chưa từng được ghi; một node Neo4j thiếu property hoặc relationship vừa được bổ sung. Nếu chương trình chỉ biết đọc cấu trúc mới, lỗi thường xuất hiện **sau khi triển khai thành công**, đúng lúc gặp một bản ghi cũ.
+In a NoSQL system, deploying a new Java application version does not mean all stored data is immediately converted to the new structure. MongoDB may hold documents created years ago; a JSON value in Redis may still use the old format; a Cassandra row may have a new column that has never been written; a Neo4j node may lack a newly added property or relationship. If the program only knows how to read the new structure, failures often appear **after a successful deployment**, right when encountering an old record.
 
-Bài học thuộc chương **Tiến hóa dữ liệu** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong phạm vi truy cập NoSQL từ Java với MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph), ta học cách gắn phiên bản cho đối tượng lưu trữ, thiết kế khả năng đọc dữ liệu đã tồn tại, chuyển đổi dữ liệu có kiểm soát và kiểm chứng tính tương thích khi các phiên bản ứng dụng hoạt động đồng thời.
+This lesson belongs to the **Data Evolution** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Within the scope of NoSQL access from Java with MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph), we learn how to version storage objects, design backward-compatible reading of existing data, perform controlled data migration, and verify compatibility while multiple application versions run concurrently.
 
-## 1. Vì sao cần phiên bản cho đối tượng lưu trữ?
+## 1. Why Do Storage Objects Need Versioning?
 
-Hãy xét hệ thống đơn hàng Java ban đầu lưu document như sau:
+Consider a Java order system that initially stores documents as follows:
 
 ~~~json
 {
@@ -18,7 +18,7 @@ Hãy xét hệ thống đơn hàng Java ban đầu lưu document như sau:
 }
 ~~~
 
-Sau khi bổ sung thông tin khách hàng có cấu trúc và đối tượng tiền tệ, ứng dụng muốn dùng định dạng mới:
+After adding structured customer information and a currency object, the application wants to use the new format:
 
 ~~~json
 {
@@ -36,25 +36,25 @@ Sau khi bổ sung thông tin khách hàng có cấu trúc và đối tượng ti
 }
 ~~~
 
-Hai document trên mô tả cùng một đơn hàng nhưng khác **hợp đồng lưu trữ**. Nếu đọc bản cũ trực tiếp vào DTO chỉ có các trường của phiên bản 2, chương trình có thể nhận \`customer == null\`, \`total == null\` hoặc thời gian sai mà không có ngoại lệ rõ ràng.
+Both documents above describe the same order but have different **storage contracts**. If an old record is read directly into a DTO containing only version 2 fields, the program may receive `customer == null`, `total == null`, or an incorrect timestamp without a clear exception.
 
-Một hệ thống thường đồng thời tồn tại nhiều phiên bản:
+A system often has multiple versions coexisting simultaneously:
 
-| Phiên bản | Mô tả | Tại sao còn tồn tại? |
+| Version | Description | Why does it still exist? |
 | --- | --- | --- |
-| Dữ liệu V1 | \`customerName\`, \`totalCents\`, \`createdAtMillis\`; chưa có \`schemaVersion\` | Những bản ghi cũ chưa được chuyển đổi |
-| Dữ liệu V2 | \`customer\`, \`total\`, \`createdAt\`, \`schemaVersion: 2\` | Bản ghi mới hoặc bản đã chuyển đổi |
-| Ứng dụng cũ | Chỉ biết đọc/ghi cấu trúc V1 | Còn instance cũ khi triển khai cuốn chiếu |
-| Ứng dụng mới | Biết đọc V1/V2; định hướng ghi V2 | Phiên bản sau khi nâng cấp |
-| Consumer hoặc job nền | Có thể còn dùng một cấu trúc khác | CDC, báo cáo, search index, cache, xử lý sự kiện cập nhật riêng |
+| V1 data | `customerName`, `totalCents`, `createdAtMillis`; no `schemaVersion` yet | Old records that have not been migrated yet |
+| V2 data | `customer`, `total`, `createdAt`, `schemaVersion: 2` | New records or migrated records |
+| Old application | Only knows how to read/write V1 structure | Old instances still running during a rolling deployment |
+| New application | Knows how to read V1/V2; targets writing V2 | Version after upgrade |
+| Consumer or background job | May still use a different structure | CDC, reporting, search index, cache, separate event processing |
 
-Do đó, việc thay class Java hoặc sửa JSON schema **không đồng nghĩa** với đã di chuyển mọi dữ liệu. Phải thiết kế rõ hành vi của cả reader, writer, các thành phần đọc dữ liệu bên ngoài và công cụ backfill.
+Therefore, changing a Java class or editing a JSON schema **is not equivalent** to having migrated all data. You must explicitly design the behavior of readers, writers, external data-reading components, and backfill tools.
 
-## 2. Phân biệt các loại phiên bản và hướng tương thích
+## 2. Distinguishing Version Types and Compatibility Directions
 
-**Schema version** chỉ cách diễn giải một đối tượng lưu trữ; **revision/ETag** thường đánh dấu lần thay đổi dữ liệu để chống ghi đè; **application version** chỉ bản build đang chạy; **event version** mô tả hợp đồng message. Những giá trị này có thể liên quan nhưng không thay thế nhau.
+**Schema version** specifies how to interpret a storage object; **revision/ETag** typically marks data modifications to prevent lost overwrites; **application version** identifies the running build; **event version** describes the message contract. These values may be related, but they do not replace one another.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -65,74 +65,74 @@ Ví dụ:
 }
 ~~~
 
-Ở đây \`schemaVersion: 2\` có thể giữ nguyên qua hàng trăm lần cập nhật trạng thái, còn \`revision\` tăng khi bản ghi thay đổi. Không dùng \`revision\` để quyết định codec nào đọc document.
+Here `schemaVersion: 2` may stay unchanged across hundreds of status updates, whereas `revision` increments whenever the record changes. Do not use `revision` to decide which codec reads the document.
 
-### Hai hướng tương thích quan trọng
+### Two Important Compatibility Directions
 
-- **Đọc ngược (backward read compatibility):** chương trình **mới** có thể đọc dữ liệu do chương trình **cũ** đã ghi. Đây là mục tiêu chính khi nâng cấp.
-- **Đọc xuôi (forward read compatibility):** chương trình **cũ** có thể đọc dữ liệu do chương trình **mới** ghi. Điều này chỉ đạt nếu định dạng mới tương thích với reader cũ, hoặc writer mới tiếp tục ghi định dạng cũ trong thời gian chuyển tiếp.
+- **Backward read compatibility:** the **new** program can read data written by the **old** program. This is the primary goal during upgrades.
+- **Forward read compatibility:** the **old** program can read data written by the **new** program. This is only achieved if the new format is compatible with old readers, or if the new writer continues writing the old format during a transition window.
 
-Ma trận ví dụ với V1 reader chỉ biết V1 và V2 reader biết V1/V2:
+Example matrix where a V1 reader only understands V1 and a V2 reader understands V1/V2:
 
-| Reader | Dữ liệu V1 | Dữ liệu V2 |
+| Reader | V1 Data | V2 Data |
 | --- | --- | --- |
-| Ứng dụng cũ, chỉ đọc V1 | Đọc được | **Không bảo đảm đọc được** |
-| Ứng dụng mới, đọc V1 và V2 | Đọc được qua bước chuẩn hóa | Đọc trực tiếp |
+| Old application, V1-only reader | Readable | **Not guaranteed readable** |
+| New application, V1 and V2 reader | Readable via normalization step | Directly readable |
 
-Một thay đổi có thể **không tương thích** dù chỉ thêm trường, chẳng hạn:
+A change can be **incompatible** even if it only adds fields, for example:
 
-- Trường mới bắt buộc nhưng dữ liệu cũ không có giá trị mặc định đúng nghiệp vụ.
-- Đổi tên \`customerName\` thành \`customer.displayName\` làm reader cũ không còn thấy tên.
-- Đổi \`int\` thành \`long\` rồi phát sinh giá trị vượt miền biểu diễn của consumer cũ.
-- Thay \`null\` bằng “trường không tồn tại” khiến PATCH hoặc bộ lọc dữ liệu hiểu sai.
-- Đổi enum \`PAID\` thành \`SETTLED\` mà consumer cũ từ chối giá trị chưa biết.
-- Thay cách lưu thời gian từ epoch milliseconds sang ISO string, hay thay timezone/độ chính xác.
+- A new field is required, but old data has no business-valid default value.
+- Renaming `customerName` to `customer.displayName` causes old readers to no longer see the name.
+- Changing `int` to `long` and then producing values exceeding the representation range of old consumers.
+- Replacing `null` with "field absent" causing PATCH operations or data filters to misinterpret it.
+- Changing the enum `PAID` to `SETTLED` when old consumers reject unknown values.
+- Changing timestamp storage from epoch milliseconds to an ISO string, or changing timezone/precision.
 
-**Nguyên tắc:** tương thích được đánh giá trên **dữ liệu và hành vi thực tế của từng consumer**, không thể suy ra đơn giản từ việc schema mới có thêm hay ít trường.
+**Principle:** compatibility is evaluated against **actual data and the behavior of each consumer**, and cannot simply be inferred from whether the new schema has more or fewer fields.
 
-## 3. Thiết kế hợp đồng phiên bản ngay từ đầu
+## 3. Designing the Versioning Contract Up Front
 
-### 3.1. Gắn phiên bản có nghĩa rõ ràng
+### 3.1. Attaching Explicit, Meaningful Versions
 
-Một cách dễ vận hành với document/value có cấu trúc là thêm trường \`schemaVersion\` kiểu số nguyên dương. Với bảng quan hệ dữ liệu hoặc graph, phiên bản có thể là cột/property riêng.
+An easy-to-operate approach for structured documents/values is adding a positive integer `schemaVersion` field. For tabular data or graphs, the version can be a dedicated column or property.
 
-Các quy tắc nên áp dụng:
+Rules that should be applied:
 
-1. Một \`schemaVersion\` xác định **đúng một cách giải nghĩa dữ liệu**. Chỉ tăng phiên bản khi hợp đồng lưu trữ có thay đổi cần xử lý hoặc kiểm chứng.
-2. Chỉ coi document **thiếu trường phiên bản** là V1 nếu hệ thống từng thật sự lưu legacy không phiên bản và dấu hiệu cấu trúc cũ được xác thực.
-3. Không âm thầm coi \`schemaVersion: null\`, chuỗi \`"2"\`, số âm hoặc số quá lớn là phiên bản hợp lệ.
-4. Không tự suy ra một phiên bản tương lai mà reader chưa biết. Nên báo lỗi có phân loại, giữ nguyên raw data và có đường xử lý/quarantine phù hợp.
-5. Giữ metadata phiên bản ổn định khi ghi mới. Một writer chỉ nên phát ra định dạng mà nó đã kiểm chứng.
-6. Ghi riêng version của **logical record** và số lần chỉnh sửa (\`revision\`) khi cần optimistic concurrency control.
+1. One `schemaVersion` defines **exactly one way to interpret the data**. Increment the version only when the storage contract has a change that requires handling or verification.
+2. Only treat a document **missing the version field** as V1 if the system genuinely stored unversioned legacy data and the old structural indicators are verified.
+3. Do not silently treat `schemaVersion: null`, string `"2"`, negative numbers, or overly large numbers as valid versions.
+4. Do not guess a future version that the reader does not yet know. Emit a categorized error, preserve the raw data, and route it to appropriate handling/quarantine.
+5. Keep version metadata stable on new writes. A writer should only emit a format it has verified.
+6. Store the **logical record** version separately from the modification counter (`revision`) when optimistic concurrency control is needed.
 
-Nếu một kho cũ không có \`schemaVersion\`, có thể dùng **legacy detector** có quy tắc chặt (ví dụ bắt buộc có \`customerName\`, \`totalCents\`, \`createdAtMillis\` với kiểu đúng). Đừng viết “thiếu version ⇒ cứ mặc định thành V1” khi trong dữ liệu cũng có document lỗi hoặc trường bị xóa.
+If an existing store lacks `schemaVersion`, you can use a **legacy detector** with strict rules (for example, requiring `customerName`, `totalCents`, and `createdAtMillis` with the right types). Do not write "missing version ⇒ default to V1" when the dataset may also contain corrupted documents or deleted fields.
 
-### 3.2. Định nghĩa biến đổi V1 → V2
+### 3.2. Defining the V1 → V2 Transformation
 
-| Trường V1 | Trường V2 | Quy tắc chuyển đổi |
+| V1 Field | V2 Field | Transformation Rule |
 | --- | --- | --- |
-| \`orderId\` | \`orderId\` | Giữ nguyên, vẫn là định danh |
-| \`customerName\` | \`customer.displayName\` | Đưa vào object; từ chối giá trị thiếu/không phải string nếu không có quy tắc nghiệp vụ |
-| \`totalCents\` | \`total.minorUnits\` | Giữ số nguyên 64 bit, không chuyển qua \`double\` |
-| Đồng USD trong V1 theo hợp đồng cũ | \`total.currency = "USD"\` | Chỉ thêm USD vì mọi bản ghi V1 được **bảo đảm** theo USD |
-| \`createdAtMillis\` | \`createdAt\` | Chuyển epoch milliseconds thành UTC ISO-8601, giữ chính xác đến mili giây |
-| \`status\` | \`status\` | Giữ enum cũ nếu semantics chưa đổi |
-| Không có phiên bản, cấu trúc hợp lệ | \`schemaVersion = 2\` | Đánh dấu sau khi chuyển đủ trường và kiểm tra dữ liệu |
+| `orderId` | `orderId` | Keep unchanged; remains the identifier |
+| `customerName` | `customer.displayName` | Nest into object; reject missing/non-string values unless a business rule applies |
+| `totalCents` | `total.minorUnits` | Keep 64-bit integer; do not convert through `double` |
+| USD in V1 per old contract | `total.currency = "USD"` | Add USD only because every V1 record is **guaranteed** to be in USD |
+| `createdAtMillis` | `createdAt` | Convert epoch milliseconds to UTC ISO-8601, preserving millisecond precision |
+| `status` | `status` | Keep old enum if semantics have not changed |
+| Unversioned, valid structure | `schemaVersion = 2` | Mark after transforming all fields and validating data |
 
-Không tự gắn currency theo địa chỉ người dùng, không tự điền số tiền 0 nếu bản cũ thiếu \`totalCents\`, và không dùng thời gian hiện tại để thay một timestamp cũ không đọc được. **Mặc định sai về nghiệp vụ là một hình thức hỏng dữ liệu.**
+Do not infer currency from user address, do not fill in amount 0 if an old record is missing `totalCents`, and do not use the current time to replace an unreadable old timestamp. **Business-incorrect defaults are a form of data corruption.**
 
-### 3.3. Chuẩn hóa dữ liệu để đọc và chọn thời điểm ghi
+### 3.3. Normalizing Data on Read and Choosing When to Write
 
-Có hai kỹ thuật khác nhau:
+There are two distinct techniques:
 
-- **Read adaptation / upcast:** chỉ chuyển cấu trúc cũ thành object mới **trong bộ nhớ lúc đọc**, không cần sửa ngay bản lưu. Phù hợp khi muốn hỗ trợ nhiều phiên bản đồng thời.
-- **Persistent migration/backfill:** ghi cấu trúc mới trở lại kho dữ liệu. Phù hợp để loại bỏ dần logic đọc legacy, thêm index hoặc constraint mới, giảm chi phí chuyển đổi mỗi lần đọc.
+- **Read adaptation / upcast:** convert the old structure into the new object **in memory at read time** only, without immediately modifying stored records. Suitable when supporting multiple versions concurrently.
+- **Persistent migration/backfill:** write the new structure back to the data store. Suitable for gradually retiring legacy read logic, adding new indexes or constraints, and reducing per-read conversion overhead.
 
-Khi reader chuẩn hóa V1 trong bộ nhớ, nó vẫn phải kiểm tra dữ liệu gốc. Nếu triển khai **read repair** (đọc đến đâu ghi nâng cấp đến đó), phải xét concurrency, TTL, index, retry và idempotency; không tự động ghi lại vào database mỗi khi đọc nếu chưa có cơ chế an toàn.
+When a reader normalizes V1 in memory, it must still validate the original data. If implementing **read repair** (upgrading and writing back on read), you must account for concurrency, TTL, indexes, retries, and idempotency; do not automatically write back to the database on every read without a safety mechanism.
 
-## 4. Ví dụ Java: reader mới đọc được document cũ
+## 4. Java Example: New Reader Reading Old Documents
 
-Ví dụ sau dùng Jackson 2.x có hỗ trợ Java records và module Java Time. Code thể hiện một codec chuyển V1 → V2 **trong bộ nhớ**, rồi dựng một object Java được định kiểu rõ. Với schema của ví dụ, đơn vị số tiền trong mọi bản V1 là USD cents đã được bảo đảm bởi hợp đồng trước đó.
+The following example uses Jackson 2.x with Java records and the Java Time module. The code demonstrates an **in-memory** V1 → V2 codec that constructs a strongly typed Java object. Under the example's schema, the monetary unit in all V1 records is guaranteed by the prior contract to be USD cents.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -174,7 +174,7 @@ public final class VersionedOrderCodec {
         if (version == 1) {
             migrateV1ToV2(normalized);
         }
-        // identifyVersion từ chối mọi version khác 1 và 2.
+        // identifyVersion rejects any version other than 1 and 2.
         OrderV2 order = mapper.treeToValue(normalized, OrderV2.class);
         return validate(order);
     }
@@ -188,7 +188,7 @@ public final class VersionedOrderCodec {
         JsonNode raw = doc.get("schemaVersion");
 
         if (raw == null) {
-            // Đối tượng legacy chỉ nhận diện khi đủ các trường bắt buộc.
+            // Legacy objects are recognized only when all required fields are present.
             if (isText(doc, "customerName")
                     && isLong(doc, "totalCents")
                     && isLong(doc, "createdAtMillis")) {
@@ -217,7 +217,7 @@ public final class VersionedOrderCodec {
                 .put("displayName", name);
         ObjectNode total = mapper.createObjectNode()
                 .put("minorUnits", amount)
-                .put("currency", "USD"); // Theo hợp đồng V1.
+                .put("currency", "USD"); // Per V1 contract.
 
         doc.set("customer", customer);
         doc.set("total", total);
@@ -271,22 +271,22 @@ public final class VersionedOrderCodec {
 }
 ~~~
 
-Những điểm đáng chú ý:
+Notable points:
 
-- **Không sửa database khi đọc.** Dữ liệu V1 được chuyển thành V2 trong bộ nhớ nên triển khai reader mới chưa gây tải backfill hay biến đổi nội dung lưu trữ.
-- **Không để bản thiếu dữ liệu bắt buộc “trôi qua”.** Legacy detector và \`validate()\` từ chối giá trị thiếu hoặc không hợp lệ.
-- **Giữ chính xác kiểu số.** \`totalCents\` đọc bằng \`long\`, không đi qua \`double\`. Thời gian epoch milliseconds chuyển sang \`Instant\` theo UTC.
-- **Không âm thầm đoán phiên bản tương lai.** Nếu gặp \`schemaVersion: 3\`, ứng dụng báo lỗi có kiểm soát để cập nhật reader hoặc tách bản ghi ra khu vực kiểm tra.
-- **Không tự nhận rằng mọi unknown field đều an toàn.** Trong ví dụ, mapper có thể từ chối field lạ khi dựng record; hợp đồng production phải quyết định có cho phép bỏ qua hoặc giữ lại các trường từ hệ khác hay không.
-- **Hợp đồng gốc phải được biết rõ.** Giá trị tiền tệ \`USD\` trong ví dụ chỉ hợp lệ vì hệ thống xác nhận mọi dữ liệu V1 dùng USD; nếu bản ghi V1 có nhiều loại tiền mà không lưu loại tiền, bài toán là **thiếu thông tin**, không phải chỉ thiếu code migration.
+- **Does not modify the database on read.** V1 data is converted to V2 in memory, so deploying the new reader does not yet cause backfill load or mutate stored contents.
+- **Does not let records missing required data "slip through".** Both the legacy detector and `validate()` reject missing or invalid values.
+- **Preserves numeric type precision.** `totalCents` is read as `long`, not through `double`. Epoch milliseconds are converted to UTC `Instant`.
+- **Does not silently guess future versions.** When encountering `schemaVersion: 3`, the application raises a controlled error so the reader can be updated or the record can be routed to an inspection area.
+- **Does not assume all unknown fields are safe.** In the example, the mapper may reject unknown fields when constructing the record; production contracts must decide whether to ignore or preserve fields from other systems.
+- **The original contract must be clearly known.** The `USD` currency value in the example is only valid because the system confirms all V1 data uses USD; if V1 records have multiple currencies without storing the currency, the problem is **missing information**, not just missing migration code.
 
-Trong hệ thống thực, thường nên tách phần nhận diện phiên bản, upcaster từng bước (\`v1ToV2\`, \`v2ToV3\`) và validation theo từng version. Với số phiên bản lớn, chuyển tuần tự \`V1 → V2 → V3\` thường dễ kiểm soát hơn một hàm nhiều nhánh chuyển tất cả phiên bản cũ trực tiếp sang V3.
+In real systems, it is usually better to separate version detection, step-by-step upcasters (`v1ToV2`, `v2ToV3`), and per-version validation. With many versions, chaining sequentially `V1 → V2 → V3` is generally easier to control than one multi-branch function converting all old versions directly to V3.
 
-## 5. Kiểm thử khả năng đọc dữ liệu cũ
+## 5. Testing Backward Read Compatibility
 
-Kiểm thử cần dựa trên **fixture dữ liệu thật ở dạng lưu trữ**, đã được ẩn danh khi cần, và kiểm tra cả kết quả đọc lẫn trường hợp bị từ chối. Đừng chỉ dùng object do phiên bản mới tự tạo vì như vậy không chứng minh được khả năng đọc dữ liệu do phiên bản cũ ghi.
+Testing should be based on **real data fixtures in their stored form**, anonymized as needed, and verify both successful reads and rejected cases. Do not only use objects generated by the new version, as that does not prove the ability to read data written by the old version.
 
-Ví dụ JUnit 5 dùng chính JSON V1:
+JUnit 5 example using actual V1 JSON:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -356,109 +356,109 @@ class VersionedOrderCodecTest {
 }
 ~~~
 
-Ví dụ này kiểm thử **codec JSON**, chưa kiểm tra truy cập database. Ở bước integration, đưa fixture V1 nguyên bản vào MongoDB, Redis, Cassandra hoặc Neo4j theo hợp đồng lưu trữ tương ứng, rồi đọc qua repository Java thật. Test phải xác nhận các yếu tố mapping/cấu trúc mà database có thể thay đổi: kiểu \`long\`, timestamp, trường null/missing, nested object, TTL và index/query behavior.
+This example tests the **JSON codec** and does not yet test database access. At the integration stage, insert raw V1 fixtures into MongoDB, Redis, Cassandra, or Neo4j according to their respective storage contracts, then read them through the real Java repository. Tests must verify mapping/structural factors that the database can alter: `long` types, timestamps, null/missing fields, nested objects, TTLs, and index/query behavior.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Nhóm ca | Dữ liệu đầu vào | Kỳ vọng |
+| Case Group | Input Data | Expectation |
 | --- | --- | --- |
-| Legacy không có \`schemaVersion\` | Đúng cấu trúc V1 | Đọc thành DTO V2, không ghi ngược ngoài ý muốn |
-| V1 có \`schemaVersion: 1\` | Kiểu hợp lệ | Upcast theo đúng quy tắc |
-| V2 hiện hành | Đủ trường V2 | Đọc không làm biến đổi giá trị |
-| V1 thiếu trường tiền | Thiếu \`totalCents\` | Từ chối hoặc đưa vào hàng xử lý dữ liệu lỗi; không thay bằng 0 |
-| Trường \`null\` so với missing | \`customerName: null\` và thiếu \`customerName\` | Phân biệt theo hợp đồng; không tự thay chuỗi rỗng |
-| Kiểu số bị đổi | \`totalCents: 1299.5\` hoặc string | Từ chối nếu hợp đồng yêu cầu integer 64 bit |
-| Time và timezone | Epoch milliseconds, giá trị trước 1970 | \`Instant\` đúng thời điểm, không dựa timezone máy |
-| Enum lạ | \`status: "REFUNDED"\` | Có chính sách hỗ trợ hoặc lỗi rõ; không mặc định thành \`NEW\` |
-| Phiên bản tương lai | \`schemaVersion: 3\` | Không giải nghĩa sai thành V2 |
-| Dữ liệu nested | \`customer\` đúng/sai kiểu | Đọc đúng hoặc validation fail |
-| Ghi và đọc lại | V2 writer → V2 reader | Bảo toàn giá trị, kiểu, đơn vị, precision |
-| Cuốn chiếu nâng cấp | Old writer + new reader, new writer + old reader | Hai trường hợp được kiểm thử theo kế hoạch rollout |
+| Unversioned legacy | Valid V1 structure | Read into V2 DTO without unintended write-backs |
+| V1 with `schemaVersion: 1` | Valid types | Upcast according to rules |
+| Current V2 | Full V2 fields | Read without mutating values |
+| V1 missing monetary field | Missing `totalCents` | Reject or route to error-handling queue; do not substitute 0 |
+| `null` field vs. missing | `customerName: null` vs. missing `customerName` | Distinguish per contract; do not substitute empty string |
+| Altered numeric type | `totalCents: 1299.5` or string | Reject if contract requires 64-bit integer |
+| Time and timezone | Epoch milliseconds, pre-1970 values | Exact `Instant` point in time, independent of host timezone |
+| Unknown enum | `status: "REFUNDED"` | Explicit support policy or clear error; do not default to `NEW` |
+| Future version | `schemaVersion: 3` | Do not misinterpret as V2 |
+| Nested data | Valid/invalid `customer` type | Read properly or fail validation |
+| Write and read back | V2 writer → V2 reader | Preserve values, types, units, and precision |
+| Rolling upgrade | Old writer + new reader, new writer + old reader | Both scenarios tested according to rollout plan |
 
-Đặc biệt cần kiểm thử **writer cũ khi tiếp tục cập nhật dữ liệu đã được writer mới ghi**. Nếu writer cũ deserialize một document V2, bỏ các trường lạ rồi ghi thay thế toàn bộ, dữ liệu mới có thể bị mất ngay cả khi ứng dụng cũ không ném lỗi. Bài test nên mô phỏng chính xác operation update/replace mà repository sử dụng.
+In particular, test **the old writer when it updates data already written by the new writer**. If the old writer deserializes a V2 document, drops unknown fields, and performs a full replacement write, new data may be lost even if the old application throws no error. Tests should simulate the exact update/replace operation used by the repository.
 
-## 6. Triển khai cuốn chiếu: mở rộng trước, thu gọn sau
+## 6. Rolling Deployment: Expand First, Contract Later
 
-Thay schema trong một lần deploy rất dễ gây lỗi khi các instance chưa nâng cấp đồng thời. Chiến lược **expand–migrate–contract** thường an toàn hơn:
+Changing a schema in a single deploy easily causes failures when instances are not upgraded simultaneously. The **expand–migrate–contract** strategy is generally safer:
 
 ~~~text
-Giai đoạn A  V1 storage; Reader V1, Writer V1
+Phase A    V1 storage; V1 Reader, V1 Writer
       |
       v
-Giai đoạn B  Reader mới đọc V1 + V2;
-             writer vẫn phát V1 khi còn consumer cũ
+Phase B    New reader reads V1 + V2;
+             writer still emits V1 while old consumers remain
       |
       v
-Giai đoạn C  Đảm bảo không còn reader chỉ đọc V1;
-             đổi writer sang V2 sau khi kiểm chứng
+Phase C    Ensure no V1-only readers remain;
+             switch writer to V2 after verification
       |
       v
-Giai đoạn D  Backfill V1 -> V2 có kiểm soát,
-             mọi reader vẫn hỗ trợ V1 và V2
+Phase D    Controlled V1 -> V2 backfill;
+             all readers still support V1 and V2
       |
       v
-Giai đoạn E  Kiểm tra hết dữ liệu/consumer V1,
-             thu gọn logic legacy theo chính sách
+Phase E    Verify no V1 data/consumers remain;
+             retire legacy logic per policy
 ~~~
 
-Các giai đoạn có thể cần điều chỉnh khi nguồn dữ liệu lớn, đồng bộ đa vùng, hoặc consumer đọc theo lịch. Điểm quan trọng là **khả năng đọc định dạng mới của tất cả thành phần liên quan phải sẵn sàng trước khi writer bắt đầu ghi định dạng mới**.
+Phases may need adjustment for large datasets, multi-region replication, or scheduled batch consumers. The critical rule is that **every relevant component's ability to read the new format must be ready before the writer starts emitting the new format**.
 
-### Backfill có thể chạy lại an toàn
+### Safely Re-runnable Backfill
 
-Một chương trình backfill tốt có các đặc tính:
+A good backfill program has the following properties:
 
-1. **Idempotent:** chạy lại không làm nhân đôi bản ghi hoặc biến đổi sai dữ liệu đã nâng cấp.
-2. **Có điều kiện cạnh tranh:** kiểm tra schemaVersion hoặc revision trước khi ghi; không ghi đè dữ liệu vừa được một request khác sửa.
-3. **Theo từng lô:** giới hạn số bản ghi/giây, có checkpoint và tiếp tục sau lỗi; tôn trọng tải production.
-4. **Ghi nhận thất bại:** có danh sách record lỗi, nguyên nhân, retry có giới hạn và cách xử lý thủ công.
-5. **Không phụ thuộc vào thứ tự mơ hồ:** có cursor/trang theo khóa ổn định; tránh bỏ sót dữ liệu khi tài liệu được thêm/xóa giữa lúc quét.
-6. **Có đo lường:** số bản ghi V1/V2, số chuyển đổi thành công, xung đột ghi, lỗi validation, p95/CPU/IO của DB.
-7. **Bảo toàn tính đúng:** kiểm tra số lượng, tổng giá trị, quan hệ tham chiếu và đọc mẫu trước/sau.
+1. **Idempotent:** re-running does not duplicate records or corrupt already upgraded data.
+2. **Concurrency-conditioned:** checks `schemaVersion` or `revision` before writing; does not overwrite data just modified by another request.
+3. **Batched:** rate-limits records/second, maintains checkpoints, and resumes after errors; respects production load.
+4. **Failure tracking:** records failed records, causes, bounded retries, and manual remediation paths.
+5. **Independent of unstable ordering:** uses stable key-based cursors/pagination; avoids skipping records inserted or deleted during scanning.
+6. **Observable:** tracks V1/V2 record counts, successful conversions, write conflicts, validation errors, and DB p95/CPU/IO.
+7. **Correctness preservation:** verifies counts, totals, referential relationships, and before/after sampling.
 
-Đặc biệt, nếu backfill đọc \`revision=7\` rồi một API cập nhật đơn hàng sang \`revision=8\`, việc ghi lại snapshot cũ dù đã đổi schemaVersion có thể làm mất cập nhật mới. Nên dùng optimistic concurrency control hoặc thao tác cập nhật nguyên tử có điều kiện; khi gặp xung đột, đọc lại và quyết định retry đúng chính sách.
+Specifically, if a backfill reads `revision=7` and an API updates the order to `revision=8`, writing back the old snapshot—even with an updated `schemaVersion`—can lose the newer update. Use optimistic concurrency control or conditional atomic updates; on conflict, re-read and decide whether to retry per policy.
 
-### Rollback khi writer đã bắt đầu ghi V2
+### Rollback Once the Writer Has Started Writing V2
 
-Rollback code khác với rollback dữ liệu. Nếu V1 code không đọc được V2 và dữ liệu V2 đã xuất hiện, chỉ đưa ứng dụng về bản V1 có thể làm sự cố nặng hơn. Phải có một trong các phương án đã được kiểm thử:
+Code rollback is different from data rollback. If V1 code cannot read V2 and V2 data already exists, simply rolling the application back to V1 can worsen the incident. One of the following tested options must be in place:
 
-- Giữ bản ứng dụng **cũ gần nhất nhưng có reader V2** làm mốc rollback.
-- Tạm ngừng writer V2, giữ app có khả năng đọc cả hai phiên bản, sửa lỗi rồi triển khai lại.
-- Dùng downcast V2 → V1 **chỉ khi không mất thông tin** và đã định nghĩa rõ cách xử lý trường mới; không tự động ép phiên bản chỉ để rollback.
-- Có backup/restore phù hợp nếu thay đổi có nguy cơ làm hỏng dữ liệu; không dùng backup thay cho kế hoạch rollback logic tùy tiện.
+- Keep the **most recent older application build that includes a V2 reader** as the rollback target.
+- Pause the V2 writer, keep the app capable of reading both versions, fix the bug, and redeploy.
+- Use a V2 → V1 downcast **only when lossless** and with well-defined handling of new fields; never force a version downgrade just to roll back.
+- Maintain appropriate backup/restore capabilities if the change risks data corruption; do not treat backups as a substitute for a deliberate logical rollback plan.
 
-Trong mọi giai đoạn, phân biệt lỗi codec, lỗi thiếu dữ liệu, lỗi consistency/replica lag và lỗi viết đè do cạnh tranh. Những nguyên nhân này cần cách sửa khác nhau.
+Across all phases, distinguish codec errors, missing-data errors, consistency/replica-lag issues, and concurrent-overwrite errors. These root causes require different remedies.
 
-## 7. Quy tắc thực tế theo từng hệ NoSQL
+## 7. Practical Rules by NoSQL Engine
 
-### 7.1. MongoDB: document có thể chứa nhiều schema version
+### 7.1. MongoDB: Documents Can Contain Multiple Schema Versions
 
-MongoDB cho phép document cùng collection có cấu trúc khác nhau. Đây là lợi thế khi nâng cấp cuốn chiếu, nhưng cũng có nghĩa **schema mới không làm dữ liệu cũ tự thay đổi**.
+MongoDB allows documents in the same collection to have different structures. This is an advantage during rolling upgrades, but it also means **a new schema does not automatically alter existing data**.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng trường \`schemaVersion\` trong document hoặc quy ước tương đương; xác định rõ với các document chưa có version.
-- Trong Java, sử dụng codec/mapper hoặc lớp adapter để đọc \`Document\`/BSON cũ thành domain object hiện tại; kiểm tra \`Decimal128\`, \`Date\`, \`int64\`, \`null\` và missing.
-- Khi chuyển trường \`customerName\` thành \`customer.displayName\`, bảo đảm index/query cũng được chuyển đổi có kiểm soát. Nếu query mới chỉ lọc trên \`customer.displayName\`, document V1 có thể bị bỏ sót dù reader vẫn đọc được khi truy vấn theo \`_id\`.
-- Khi backfill, dùng cập nhật có điều kiện trên \`_id\` và revision/schemaVersion, batch theo tải; tránh \`replaceOne\` bằng object không bảo toàn các trường chưa biết.
-- Chỉ siết schema validation khi dữ liệu cũ và mọi writer liên quan đã đáp ứng, hoặc dùng quy tắc cho phép giai đoạn chuyển tiếp một cách có chủ đích.
+- Use a `schemaVersion` field in documents or an equivalent convention; explicitly define how unversioned documents are handled.
+- In Java, use a codec/mapper or adapter layer to read old `Document`/BSON into current domain objects; check `Decimal128`, `Date`, `int64`, `null`, and missing fields.
+- When changing `customerName` to `customer.displayName`, ensure indexes/queries are transitioned in a controlled manner. If a new query filters only on `customer.displayName`, V1 documents may be missed even though the reader can parse them when queried by `_id`.
+- During backfill, use conditional updates on `_id` and `revision`/`schemaVersion`, batched according to load; avoid `replaceOne` with objects that strip unknown fields.
+- Tighten schema validation only after old data and all relevant writers comply, or use rules that intentionally permit the transition period.
 
-Ví dụ filter tìm các document V1 chưa có phiên bản:
+Example filter to find unversioned V1 documents:
 
 ~~~javascript
-// Chạy trên tập dữ liệu test hoặc với quyền đọc phù hợp.
+// Run on a test dataset or with appropriate read permissions.
 db.orders.find({
   schemaVersion: { $exists: false },
   customerName: { $type: "string" }
 }).limit(20);
 ~~~
 
-Trước khi backfill trong production, cần kiểm tra thêm các field bắt buộc và kiểu của chúng. Việc chọn document chỉ bởi \`$exists: false\` không đủ để phân biệt legacy hợp lệ với dữ liệu bị hỏng.
+Before running backfill in production, check additional required fields and their types. Selecting documents solely by `$exists: false` is insufficient to distinguish valid legacy records from corrupted data.
 
-Ví dụ cập nhật có điều kiện, chỉ áp dụng nếu đã đọc và xác nhận bản ghi V1, **không đồng thời cập nhật các trường này ngoài cơ chế kiểm soát revision**:
+Example conditional update, applied only after reading and confirming a V1 record, **without concurrently modifying these fields outside revision control**:
 
 ~~~java
-// collection: MongoCollection<Document>; oldId và dữ liệu đã chuẩn hóa.
-// revision=7 là giá trị lấy từ bản ghi khi đọc.
+// collection: MongoCollection<Document>; oldId and normalized data.
+// revision=7 is the value read from the record.
 var filter = Filters.and(
         Filters.eq("_id", oldId),
         Filters.exists("schemaVersion", false),
@@ -478,53 +478,53 @@ var update = Updates.combine(
 
 var result = collection.updateOne(filter, update);
 if (result.getMatchedCount() != 1) {
-    // Document đã đổi/không còn phù hợp: đọc lại, xác minh hoặc retry.
+    // Document changed or no longer matches: re-read, verify, or retry.
 }
 ~~~
 
-Đây là đoạn code minh họa phần cập nhật; các biến, imports, vòng đời repository và logic xử lý xung đột phải được triển khai trong bài integration thực tế. Bộ dữ liệu **có revision** như ví dụ mới dùng được filter trên; nếu dữ liệu legacy chưa có revision, cần cơ chế CAS/transaction phù hợp khác thay vì tự giả định revision=7. Bộ ví dụ chọn \`createdAt\` là ISO string; khi dự án chọn BSON Date, adapter và migration phải lưu theo đúng hợp đồng đó.
+This snippet illustrates only the update part; variables, imports, repository lifecycle, and conflict-handling logic must be implemented in the real integration layer. Only datasets **with `revision`** as shown can use the filter above; if legacy data lacks `revision`, use another appropriate CAS/transaction mechanism rather than assuming `revision=7`. The example set chooses `createdAt` as an ISO string; if a project chooses BSON `Date`, both the adapter and migration must store it according to that exact contract.
 
-### 7.2. Redis: value versioning, TTL và thao tác ghi nguyên tử
+### 7.2. Redis: Value Versioning, TTL, and Atomic Writes
 
-Với Redis key-value, ứng dụng thường serialize toàn bộ value thành JSON hoặc binary format. Khi cấu trúc value đổi, redis key vẫn có thể tồn tại với payload V1. Các vấn đề quan trọng:
+With Redis key-value storage, applications often serialize the entire value into JSON or a binary format. When the value structure changes, Redis keys may still hold V1 payloads. Key considerations:
 
-- **Mọi reader của cache** phải xử lý payload cũ hoặc chủ động invalidate và nạp lại từ nguồn dữ liệu gốc nếu dữ liệu cache tái tạo được.
-- Khi không còn khả năng đọc V1, nếu Redis chứa **dữ liệu nghiệp vụ duy nhất** thì xóa key để “sửa lỗi” có thể làm mất dữ liệu; cần quy trình migration/backup đúng nghĩa.
-- Nếu ghi lại value đã nâng cấp, phải bảo toàn TTL theo hợp đồng. Một lệnh \`SET\` mặc định có thể thay đổi/xóa thời gian hết hạn cũ tùy cách dùng.
-- Không thực hiện đơn giản \`GET → sửa payload → SET\` trong môi trường nhiều writer nếu có khả năng ghi đè cập nhật mới; cân nhắc WATCH/MULTI hoặc Lua/CAS theo mô hình truy cập thực tế.
-- Nếu có Redis Hash, phải versioning theo hash fields hoặc key prefix hợp đồng, không giả định mọi giá trị là JSON object.
+- **Every cache reader** must handle old payloads or actively invalidate and reload from the primary data source if the cached data is reproducible.
+- When V1 reading is no longer supported, if Redis holds the **sole business data**, deleting keys to "fix errors" causes data loss; a proper migration/backup procedure is required.
+- If writing back upgraded values, preserve TTL according to contract. A default `SET` command may alter or clear the previous expiration depending on how it is used.
+- Do not perform a naive `GET → modify payload → SET` in a multi-writer environment if newer updates could be overwritten; consider `WATCH/MULTI` or Lua/CAS depending on the actual access pattern.
+- If using Redis Hashes, version by hash fields or key prefix contracts rather than assuming every value is a JSON object.
 
-Các chiến lược được cân nhắc: giữ key cũ và reader đa phiên bản, dùng prefix mới \`order:v2:<id>\` có thời gian chuyển đổi rõ ràng, hoặc invalidate cache nếu đã có nguồn sự thật. Khi dùng key prefix mới, phải quyết định hành vi dual-read, dual-write và dọn dữ liệu cũ; không coi hai namespace là đồng nhất tự động.
+Strategies to consider: keep existing keys with multi-version readers, use a new prefix `order:v2:<id>` with a clear transition period, or invalidate cache if backed by a source of truth. When using a new key prefix, define dual-read, dual-write, and old-data cleanup behavior; do not treat the two namespaces as automatically identical.
 
-### 7.3. Cassandra: schema CQL và tiến hóa của nội dung hàng
+### 7.3. Cassandra: CQL Schema and Row Content Evolution
 
-Cassandra có CQL schema cho column, UDT và collection nên việc bổ sung field khác với document JSON:
+Cassandra has an explicit CQL schema for columns, UDTs, and collections, so adding fields differs from JSON documents:
 
-- Có thể thêm cột bằng thay đổi schema có kiểm soát, nhưng **dữ liệu cũ không tự có giá trị cho cột mới**; driver đọc giá trị null nếu chưa được ghi.
-- Với UDT hoặc codec riêng, bổ sung field cần kiểm thử cả codec cũ/mới, giá trị thiếu và khả năng đọc trong giai đoạn schema propagation.
-- Phân biệt **cột null** với **UNSET trong UPDATE**: UNSET có nghĩa không sửa cột, trong khi đặt null có thể tạo tombstone/xóa giá trị; không coi hai hành vi là tương đương.
-- Backfill theo partition phải giới hạn tốc độ, lưu checkpoint, tránh tạo nhiều tombstone hoặc gây compaction pressure. Hạn chế dùng full table scan không kiểm soát trên cụm đang phục vụ.
-- Khi ghi lại cột có TTL, kiểm tra TTL và độ mới thực tế; một phép rewrite có thể vô tình thay đổi thời gian sống.
+- Columns can be added via controlled schema changes, but **old data does not automatically receive values for the new column**; the driver reads null if never written.
+- For UDTs or custom codecs, adding fields requires testing both old and new codecs, missing values, and readability during schema propagation.
+- Distinguish a **null column** from **`UNSET` in `UPDATE`**: `UNSET` leaves the column untouched, whereas setting null can create a tombstone/delete the value; do not treat the two behaviors as equivalent.
+- Partition-based backfill must be rate-limited, checkpointed, and avoid creating excessive tombstones or compaction pressure. Avoid uncontrolled full table scans on a serving cluster.
+- When rewriting columns that have TTLs, verify the TTL and actual recency; a rewrite can unintentionally alter expiration time.
 
-Ví dụ thêm cột phiên bản cho một bảng đã tồn tại:
+Example adding a version column to an existing table:
 
 ~~~sql
 ALTER TABLE orders ADD schema_version int;
 ~~~
 
-Sau khi thêm cột, những hàng cũ đọc được \`schema_version = null\` cho đến khi backfill hoặc writer cập nhật. Reader Java chỉ nên diễn giải null là phiên bản legacy nếu schema trước đây **thực sự chưa có cột** và có quy tắc xác minh dữ liệu cũ. Một số hệ cần optimistic concurrency qua lightweight transaction (\`IF ...\`), nhưng LWT có chi phí và không phải mặc định cho mọi backfill; thiết kế theo mức cạnh tranh và SLO.
+After adding the column, old rows read `schema_version = null` until backfill or a writer updates them. The Java reader should only interpret null as the legacy version if the previous schema **genuinely lacked that column** and old-data verification rules exist. Some systems need optimistic concurrency via lightweight transactions (`IF ...`), but LWTs have overhead and are not the default for every backfill; design based on contention levels and SLOs.
 
-### 7.4. Neo4j: property version và tiến hóa graph
+### 7.4. Neo4j: Property Versioning and Graph Evolution
 
-Neo4j thường lưu dữ liệu trong node, relationship và property. Nâng version có thể là thêm property trên node, hoặc thay **mô hình graph**: thay chuỗi địa chỉ bằng node \`:Address\` liên kết \`[:HAS_ADDRESS]\`.
+Neo4j stores data in nodes, relationships, and properties. Upgrading a version may involve adding a property to a node or changing the **graph model**: replacing an address string with an `:Address` node linked via `[:HAS_ADDRESS]`.
 
-- Gắn \`schemaVersion\` trên node gốc khi hợp đồng của node thay đổi; nếu cần, dùng version riêng cho kiểu relationship/graph projection.
-- Dữ liệu cũ thiếu property có thể được xử lý bằng \`coalesce\` **chỉ khi default đúng nghiệp vụ**. Không biến mọi missing thành giá trị giả tạo.
-- Khi mở rộng graph, trong thời gian chuyển tiếp có thể cùng tồn tại property legacy và relationship mới. Reader cần hiểu cả hai và ưu tiên nguồn đã xác định.
-- Backfill dùng transaction từng lô, kiểm tra unique constraint và tính idempotent để không tạo trùng node/relationship qua retry.
-- Khi thu gọn dữ liệu cũ, chỉ xóa property/relationship legacy sau khi mọi consumer và truy vấn liên quan đã chuyển đổi.
+- Attach `schemaVersion` to the root node when the node contract changes; if needed, use separate versions for relationship types or graph projections.
+- Old data missing properties can be handled with `coalesce` **only when the default is business-valid**. Do not turn every missing property into a fabricated value.
+- When expanding a graph, legacy properties and new relationships may coexist during transition. Readers must understand both and prioritize the designated source.
+- Backfill using batched transactions, checking unique constraints and idempotency so retries do not create duplicate nodes or relationships.
+- When contracting old data, remove legacy properties/relationships only after all related consumers and queries have migrated.
 
-Ví dụ kiểm tra node chưa có version:
+Example checking nodes without a version:
 
 ~~~cypher
 MATCH (o:Order)
@@ -533,144 +533,144 @@ RETURN o.orderId AS orderId, o.customerName AS customerName
 LIMIT 20;
 ~~~
 
-\`IS NULL\` trong Neo4j cũng đúng với property không tồn tại, không tự cho biết node chưa có version là legacy hợp lệ hay bị thiếu dữ liệu do lỗi. Khi chuyển thành quan hệ, cần xác nhận không tạo trùng \`:Customer\` hoặc \`:Address\` và rằng truy vấn Java không bị nhân bản kết quả do nhiều đường đi trong graph.
+`IS NULL` in Neo4j also matches non-existent properties, so it does not by itself tell whether an unversioned node is valid legacy data or missing data due to an error. When migrating to relationships, ensure no duplicate `:Customer` or `:Address` nodes are created and that Java queries do not return multiplied results due to multiple graph paths.
 
-## 8. Bảo đảm dữ liệu đúng khi chuyển đổi ở quy mô lớn
+## 8. Ensuring Data Correctness During Large-Scale Migrations
 
-Một kế hoạch migration cần đủ thông tin để kiểm chứng **không mất dữ liệu, không biến đổi sai ngữ nghĩa, không làm quá tải hệ thống**.
+A migration plan must provide enough visibility to verify **no data loss, no semantic corruption, and no system overload**.
 
-### 8.1. Trước khi chuyển đổi
+### 8.1. Before Migration
 
-- Thống kê số lượng V1/V2 và các dạng bất thường theo nguồn dữ liệu, collection/table/nhóm key.
-- Kiểm tra mẫu bản ghi thực tế: kiểu số, timezone, trường null/missing, list/nested object, enum chưa biết.
-- Xác định business invariants: số tiền không âm, order ID duy nhất, thời gian có ý nghĩa, quan hệ giữa đơn hàng và khách hàng.
-- Định nghĩa mapping một chiều và trường hợp **không thể suy ra dữ liệu mới**. Các trường hợp đó cần phương án làm giàu dữ liệu hoặc xử lý thủ công, không đoán mặc định.
-- Kiểm tra backup/recovery point có thể khôi phục, rollback và các consumer gián tiếp trước khi chạy chuyển đổi.
-- Ước lượng thời gian quét, CPU, memory, I/O, ảnh hưởng index và lượng retry; chạy trên dữ liệu thử nghiệm có quy mô đại diện.
+- Count V1/V2 records and anomaly types by data source, collection/table/key group.
+- Inspect real record samples: numeric types, timezones, null/missing fields, lists/nested objects, unknown enums.
+- Define business invariants: non-negative amounts, unique order IDs, meaningful timestamps, order-to-customer relationships.
+- Define one-way mappings and cases where **new data cannot be derived**. Those cases need an enrichment plan or manual handling, not guessed defaults.
+- Verify restorable backups/recovery points, rollback paths, and indirect consumers before running the migration.
+- Estimate scan duration, CPU, memory, I/O, index impact, and retry volume; run on representative test data.
 
-### 8.2. Trong khi chuyển đổi
+### 8.2. During Migration
 
 ~~~text
-Quét bản ghi theo lô với checkpoint
+Scan records in batches with checkpoints
            |
            v
-Nhận diện schemaVersion + kiểm tra dữ liệu gốc
+Identify schemaVersion + validate source data
            |
-           +-- Không hợp lệ --> Log có kiểm soát + quarantine
-           |
-           v
-Upcast V1 -> V2 trong bộ nhớ
+           +-- Invalid --> Controlled logging + quarantine
            |
            v
-Validation hợp đồng V2
+Upcast V1 -> V2 in memory
            |
            v
-Ghi cập nhật có điều kiện (schemaVersion/revision)
-           |
-           +-- Xung đột --> Đọc lại, đánh giá rồi retry có giới hạn
+Validate V2 contract
            |
            v
-Đo thành công, checkpoint, kiểm tra mẫu dữ liệu
+Conditional update write (schemaVersion/revision)
+           |
+           +-- Conflict --> Re-read, evaluate, bounded retry
+           |
+           v
+Measure success, checkpoint, sample-check data
 ~~~
 
-Để đo tiến độ, nên có các chỉ số: bản ghi legacy còn lại, tốc độ chuyển đổi/s, tỷ lệ lỗi validation, xung đột ghi/s, số retry, latency của các operation sản xuất và CPU/I/O/compaction/replication lag của database. Nếu tỷ lệ lỗi hoặc p99 tăng quá ngưỡng cho phép, giảm tốc hoặc dừng backfill theo runbook.
+To track progress, collect metrics: remaining legacy records, conversion rate/s, validation error rate, write conflicts/s, retry count, latency of production operations, and database CPU/I/O/compaction/replication lag. If error rate or p99 exceeds acceptable thresholds, throttle or pause the backfill per the runbook.
 
-### 8.3. Sau khi chuyển đổi
+### 8.3. After Migration
 
-Kiểm chứng không nên chỉ dựa vào “job đã chạy xong”:
+Verification should not rely solely on "the job finished":
 
-| Phép đối soát | Kết quả mong đợi |
+| Reconciliation Check | Expected Outcome |
 | --- | --- |
-| Số bản ghi | Không thiếu hoặc nhân bản ngoài những thay đổi hợp lệ đang diễn ra |
-| Phân bố schemaVersion | Bản ghi V1 còn lại bằng 0 hoặc có danh sách ngoại lệ được phê duyệt |
-| Tổng số tiền/đơn hàng | Bất biến theo tập dữ liệu/phiên bản snapshot dùng để so sánh |
-| Ngày giờ | Bảo toàn UTC instant và precision đã cam kết |
-| Nested data | Đủ trường, quan hệ và độ lớn collection đúng yêu cầu |
-| Query/index | Các bộ lọc/truy vấn Java nhìn thấy cả bản ghi cũ đã nâng cấp |
-| Consumer gián tiếp | CDC, cache, search index, analytics, graph projection được đồng bộ/đối soát |
-| Retry/timeout | Không tăng lỗi xử lý record hoặc gây ảnh hưởng lâu dài tới SLO |
+| Record count | No missing or duplicated records outside valid ongoing changes |
+| `schemaVersion` distribution | Remaining V1 records equal 0 or match an approved exception list |
+| Total monetary amount / orders | Invariant relative to the comparison dataset/snapshot version |
+| Dates and times | Preserved UTC instant and committed precision |
+| Nested data | Required fields, relationships, and collection sizes match expectations |
+| Queries/indexes | Java filters/queries see upgraded legacy records |
+| Indirect consumers | CDC, cache, search index, analytics, and graph projections are synced/reconciled |
+| Retries/timeouts | No spike in record processing errors or lasting SLO degradation |
 
-Với dữ liệu đang liên tục thay đổi, các phép đếm/đối chiếu phải gắn cùng mốc logic hoặc watermark, nếu không sự khác nhau có thể chỉ do giao dịch mới phát sinh. Một phép chuyển đổi dữ liệu có thể **đúng về schema** nhưng **sai về nghiệp vụ** nếu đơn vị tiền, timezone, trạng thái enum hoặc quan hệ thay đổi ngữ nghĩa.
+For continuously changing data, counts/reconciliations must align to the same logical boundary or watermark; otherwise differences may simply reflect new transactions. A data conversion can be **schema-valid** yet **business-incorrect** if currency units, timezones, enum states, or relationships change semantics.
 
-## 9. Khả năng đọc dữ liệu cũ trong ứng dụng Java nhiều kho
+## 9. Backward Read Compatibility in Multi-Store Java Applications
 
-Một dịch vụ thực tế có thể lưu đơn hàng gốc trong MongoDB, cache ở Redis, log sự kiện trong Cassandra và graph khách hàng–đơn hàng trong Neo4j. Tiến hóa cấu trúc không diễn ra đồng thời ở bốn kho.
+A real-world service may store authoritative orders in MongoDB, cache them in Redis, log events in Cassandra, and maintain a customer–order graph in Neo4j. Structural evolution does not happen simultaneously across all four stores.
 
 ~~~text
 MongoDB (source of truth)    : Order V1 + V2
              |
-             +----> Redis cache           : payload V1 hoặc V2, TTL riêng
+             +----> Redis cache           : V1 or V2 payload, separate TTL
              |
-             +----> Cassandra event log   : event format V1/V2, immutable
+             +----> Cassandra event log   : V1/V2 event format, immutable
              |
-             +----> Neo4j projection      : node/relationship model V1/V2
+             +----> Neo4j projection      : V1/V2 node/relationship model
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Đối tượng gốc:** data model và schemaVersion ở nguồn sự thật.
-- **Cache:** có thể được dựng lại nếu nguồn gốc đầy đủ; cần invalidate hoặc reader đa phiên bản trong thời gian chuyển tiếp.
-- **Event log:** sự kiện đã ghi thường được giữ bất biến; consumer cần upcast event cũ hoặc xử lý theo eventVersion riêng. Không viết lại toàn bộ sự kiện đã phát tán nếu không có thiết kế chuyển đổi và đối soát.
-- **Projection/graph:** có thể được tái tạo từ nguồn/sự kiện khi có độ phủ và thứ tự đầy đủ; cần watermark và idempotency để tránh tạo quan hệ trùng.
+- **Source object:** data model and `schemaVersion` at the source of truth.
+- **Cache:** can be rebuilt if the source is complete; requires invalidation or multi-version readers during transition.
+- **Event log:** written events are generally kept immutable; consumers must upcast old events or handle them by separate `eventVersion`. Do not rewrite all emitted events without a dedicated migration and reconciliation design.
+- **Projection/graph:** can be regenerated from the source/events given complete coverage and ordering; requires watermarks and idempotency to avoid duplicate relationships.
 
-Ví dụ, MongoDB đã lên Order V2 nhưng Redis còn chứa JSON V1. Nếu Java đọc cache qua \`OrderV2\` trực tiếp thì lỗi có thể chỉ xảy ra ở cache hit, còn cache miss từ MongoDB lại chạy bình thường. Tương tự, một consumer Cassandra đọc sự kiện V1 có thể lỗi sau khi restart dù ứng dụng chính đã được nâng cấp lâu trước đó. Do vậy, hãy thu thập **danh sách mọi đường đọc và mọi consumer**, không chỉ repository chính.
+For example, MongoDB has upgraded to Order V2 while Redis still holds V1 JSON. If Java reads the cache directly into `OrderV2`, failures may occur only on cache hits, while cache misses reading from MongoDB succeed normally. Similarly, a Cassandra consumer reading V1 events may fail after a restart even though the main application was upgraded long ago. Therefore, compile **an inventory of every read path and every consumer**, not just the primary repository.
 
-### Quan sát vận hành và xử lý dữ liệu không tương thích
+### Operational Observability and Handling Incompatible Data
 
-Đội vận hành cần theo dõi các tín hiệu sau:
+Operations teams should monitor these signals:
 
-- Số lần reader gặp mỗi schemaVersion theo engine và operation.
-- Số lần legacy upcast thành công và thất bại, phân loại nguyên nhân có giá trị hữu hạn.
-- Số record future/unknown version và số record đưa vào quarantine.
-- Tỷ lệ backfill và số legacy records còn lại theo batch/checkpoint.
-- Lỗi deserialize theo phiên bản driver/ứng dụng sau deploy.
-- Tỷ lệ cache V1/V2 còn tồn tại, TTL và số lần fallback sang nguồn dữ liệu gốc.
+- Count of each `schemaVersion` encountered by readers per engine and operation.
+- Count of successful and failed legacy upcasts, categorized by bounded reason codes.
+- Count of future/unknown-version records and records sent to quarantine.
+- Backfill rate and remaining legacy records per batch/checkpoint.
+- Deserialization errors by driver/application version after deployment.
+- Ratio of remaining V1/V2 cache entries, TTLs, and fallback count to the primary data source.
 
-Metric nên dùng nhãn ít cardinality như \`engine\`, \`operation\`, \`schema_version\`, \`result\` (từ tập giá trị hữu hạn); không gắn order ID, raw JSON, tên khách hàng hoặc key nhạy cảm vào metric. Trace/log mẫu có thể mang correlation ID đã kiểm soát để điều tra.
+Metrics should use low-cardinality labels such as `engine`, `operation`, `schema_version`, and `result` (from a finite set of values); do not attach order IDs, raw JSON, customer names, or sensitive keys to metrics. Sampled traces/logs may include controlled correlation IDs for investigation.
 
-Khi gặp phiên bản không hỗ trợ, ưu tiên một **lỗi tường minh, không làm thay đổi dữ liệu** và lưu đủ thông tin điều tra. “Thử đọc đại theo phiên bản mới nhất” có thể biến dữ liệu sai thành object hợp lệ giả.
+When encountering an unsupported version, prefer an **explicit error that leaves data untouched** and captures sufficient diagnostic details. "Blindly trying to read as the latest version" can turn bad data into a falsely valid object.
 
-## 10. Bài thực hành: nâng Order V1 lên V2 không làm hỏng dữ liệu cũ
+## 10. Hands-On Lab: Upgrading Order V1 to V2 Without Breaking Old Data
 
-**Bối cảnh:** Java API quản lý đơn hàng đã chạy lâu với MongoDB; Redis cache một phần đơn hàng. Yêu cầu mới thêm object khách hàng và đơn vị tiền tệ, ứng dụng có các instance được triển khai cuốn chiếu. Trong MongoDB còn nhiều document V1 chưa có \`schemaVersion\`; một số Redis key còn payload V1.
+**Context:** A Java order-management API has been running for a long time with MongoDB, with Redis caching a subset of orders. New requirements add a customer object and currency unit, and the application uses rolling deployment across instances. MongoDB still contains many V1 documents without `schemaVersion`; some Redis keys still hold V1 payloads.
 
-### Yêu cầu thực hiện
+### Implementation Requirements
 
-1. **Lập hợp đồng V1/V2:** mô tả mọi field, kiểu, null/missing, tiền tệ, timezone, enum và điều kiện version hợp lệ. Ghi rõ trường nào không thể suy ra từ V1.
-2. **Viết reader V1/V2:** triển khai upcaster kiểm tra nghiêm ngặt như ví dụ Jackson; bảo đảm \`decode(V1)\` thành DTO V2 đúng giá trị và \`decode(V2)\` không làm mất thông tin.
-3. **Tạo dữ liệu kiểm thử:** thêm document V1/V2 vào MongoDB thật qua Testcontainers hoặc môi trường kiểm thử; thêm JSON V1/V2 tương ứng vào Redis. Dùng một fixture có Unicode, tổng tiền lớn hơn phạm vi an toàn của double và timestamp trước epoch.
-4. **Thử cuốn chiếu:** trước khi bật writer V2, triển khai reader mới và xác nhận API vẫn đọc mọi bản V1. Sau khi mọi consumer đã tương thích, bật writer V2 và xác nhận không còn code cũ đọc nhầm.
-5. **Backfill có điều kiện:** chuyển từng lô, gắn checkpoint, sử dụng revision/CAS để tránh ghi đè cập nhật đồng thời; có cơ chế retry xung đột và báo record lỗi.
-6. **Đối soát:** so count, tổng tiền theo cùng watermark, các trường nested, thời gian, status và số record V1 còn lại; xác minh cache không phát dữ liệu lỗi sau khi writer đổi.
-7. **Thử rollback:** mô phỏng lỗi ở writer mới và thực hiện phương án quay lại **phiên bản còn khả năng đọc V2**; kiểm tra dữ liệu đã ghi V2 vẫn đọc được.
-8. **Thu dọn legacy:** chỉ loại bỏ mã V1 và field cũ sau khi thống kê không còn nguồn ghi V1, không còn reader cũ, không còn dữ liệu V1 cần xử lý và các consumer/khối dữ liệu lưu giữ đã được kiểm chứng.
+1. **Define the V1/V2 contract:** specify every field, type, null/missing rule, currency, timezone, enum, and valid version conditions. Document which fields cannot be derived from V1.
+2. **Implement the V1/V2 reader:** build a strictly validating upcaster like the Jackson example; ensure `decode(V1)` produces a V2 DTO with accurate values and `decode(V2)` preserves all information.
+3. **Create test data:** insert V1/V2 documents into a real MongoDB via Testcontainers or a test environment; insert corresponding V1/V2 JSON into Redis. Include a fixture with Unicode, an amount larger than `double`'s safe integer range, and a pre-epoch timestamp.
+4. **Test rolling deployment:** before enabling the V2 writer, deploy the new reader and verify the API still reads all V1 records. Once all consumers are compatible, enable the V2 writer and confirm no old code misreads records.
+5. **Conditional backfill:** migrate in batches with checkpoints, using `revision`/CAS to prevent overwriting concurrent updates; implement conflict retries and error-record reporting.
+6. **Reconcile:** compare counts, monetary totals at the same watermark, nested fields, timestamps, statuses, and remaining V1 record counts; verify the cache does not serve bad data after the writer switches.
+7. **Test rollback:** simulate a bug in the new writer and execute a rollback to **a build still capable of reading V2**; verify V2-written data remains readable.
+8. **Retire legacy:** remove V1 code and old fields only after confirming zero V1 write sources, zero old readers, zero remaining V1 records needing processing, and verified retention consumers/archives.
 
-### Mẫu biên bản kết quả
+### Sample Result Report
 
-| Hạng mục | Kết quả đạt | Trường hợp phải xử lý |
+| Item | Achieved Result | Cases Requiring Handling |
 | --- | --- | --- |
-| Đọc V1 chưa có version | Reader mới trả DTO V2 đúng | Record thiếu trường bắt buộc bị từ chối |
-| Đọc V2 | Giữ nguyên tiền, thời gian, nested object | V3 tương lai bị từ chối có kiểm soát |
-| Ghi V2 | \`schemaVersion: 2\`, schema đúng | Writer cũ không được ghi đè V2 |
-| Migration | Không mất dữ liệu, không trùng, idempotent | Revision conflict được xử lý |
-| Tải production | Latency/error trong SLO | Backfill được giới hạn khi DB quá tải |
-| Redis cache | Key V1 được đọc hoặc được tái tạo có chủ đích | TTL/race được kiểm soát |
-| Đối soát | Count, tổng tiền, status, quan hệ khớp | Record bất thường được thống kê riêng |
-| Rollback | Phiên bản fallback đọc được V1/V2 | Không chạy bản chỉ đọc V1 khi đã phát V2 |
+| Reading unversioned V1 | New reader returns accurate V2 DTO | Records missing required fields are rejected |
+| Reading V2 | Preserves money, timestamp, nested objects | Future V3 is rejected in a controlled manner |
+| Writing V2 | `schemaVersion: 2`, valid schema | Old writer must not overwrite V2 |
+| Migration | Zero data loss, zero duplicates, idempotent | Revision conflicts are handled |
+| Production load | Latency/errors within SLO | Backfill throttles when DB is overloaded |
+| Redis cache | V1 keys are read or intentionally regenerated | TTL/races are controlled |
+| Reconciliation | Counts, monetary totals, statuses, relationships match | Anomalous records are tracked separately |
+| Rollback | Fallback version reads V1/V2 | Do not run V1-only reader once V2 has been written |
 
-Các tiêu chí trên là yêu cầu bài thực hành; số lượng và ngưỡng cụ thể phải được chọn theo dữ liệu và SLO của môi trường đang kiểm thử.
+The criteria above are lab requirements; specific counts and thresholds must be chosen according to the target environment's data and SLOs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khác nhau thế nào giữa \`schemaVersion\`, \`revision\`, phiên bản ứng dụng và phiên bản event?
-2. Vì sao reader mới đọc được V1 chưa có nghĩa old reader đọc được V2?
-3. Vì sao “thêm trường mới” đôi khi vẫn phá tương thích với consumer cũ?
-4. Làm sao xác định một document thiếu version là V1 hợp lệ thay vì document bị hỏng?
-5. Vì sao migration không được mặc định tiền tệ theo vị trí người dùng nếu dữ liệu cũ không lưu currency?
-6. Khi triển khai cuốn chiếu, vì sao nên nâng reader trước khi writer phát cấu trúc mới?
-7. Một backfill không dùng revision/CAS có thể làm mất cập nhật đồng thời như thế nào?
-8. Khi Redis cache còn V1 nhưng MongoDB đã có V2, bạn thiết kế fallback và TTL ra sao?
-9. Vì sao \`schema_version = null\` của Cassandra và \`schemaVersion IS NULL\` của Neo4j chưa đủ chứng minh một bản ghi legacy hợp lệ?
-10. Khi nào mới có thể bỏ logic đọc dữ liệu V1 mà không gây lỗi về sau?
+1. How do `schemaVersion`, `revision`, application version, and event version differ?
+2. Why does a new reader being able to read V1 not mean an old reader can read V2?
+3. Why can "adding a new field" sometimes still break compatibility with old consumers?
+4. How do you determine that an unversioned document is valid V1 rather than a corrupted document?
+5. Why must a migration not default currency from user location if old data did not store currency?
+6. During a rolling deployment, why should readers be upgraded before writers emit the new structure?
+7. How can a backfill without `revision`/CAS lose concurrent updates?
+8. When Redis cache still holds V1 while MongoDB has V2, how do you design fallback and TTL handling?
+9. Why are Cassandra's `schema_version = null` and Neo4j's `schemaVersion IS NULL` alone insufficient to prove a valid legacy record?
+10. When is it safe to remove V1 read logic without causing future errors?
 
-Một kế hoạch tiến hóa dữ liệu tốt luôn bắt đầu bằng **hợp đồng và ma trận tương thích**, tiếp đến là **reader chấp nhận dữ liệu cũ**, **writer chuyển đổi đúng thời điểm**, **backfill có kiểm soát** và **đối soát theo bằng chứng**. Với MongoDB, Redis, Cassandra và Neo4j, các cơ chế lưu trữ khác nhau nhưng mục tiêu chung là dữ liệu đã ghi từ phiên bản trước tiếp tục được giải nghĩa chính xác, kể cả khi hệ thống Java đang nâng cấp hoặc phải rollback.
+A sound data evolution plan always begins with **contracts and a compatibility matrix**, followed by **readers accepting old data**, **writers switching at the right time**, **controlled backfill**, and **evidence-based reconciliation**. Across MongoDB, Redis, Cassandra, and Neo4j, storage mechanics differ, but the shared goal is that data written by earlier versions continues to be interpreted accurately—even while the Java system is upgrading or rolling back.

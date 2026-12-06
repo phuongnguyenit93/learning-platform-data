@@ -1,70 +1,70 @@
-# Xử lý EntityExistsException và định danh bị trùng trong JPA
+# Handling EntityExistsException and Duplicate Identities in JPA
 
-Khi lưu entity mới bằng Jakarta Persistence (JPA), có những trường hợp ứng dụng nhận lỗi liên quan **định danh đã tồn tại**: `EntityExistsException`, lỗi vi phạm khóa chính của database, lỗi trùng UNIQUE business key hoặc exception do JPA provider chuyển tiếp. Những lỗi này trông giống nhau ở tầng API — “không thể tạo thêm bản ghi” — nhưng **nguyên nhân, thời điểm phát hiện và cách phục hồi không hoàn toàn giống nhau**.
+When persisting a new entity with Jakarta Persistence (JPA), an application can encounter errors related to **an already existing identity**: `EntityExistsException`, database primary key violations, duplicate UNIQUE business key errors, or exceptions forwarded by the JPA provider. At the API layer these errors look similar—"cannot create another record"—yet their **root causes, detection timing, and recovery paths are not the same**.
 
-Ví dụ:
+For example:
 
 ```java
 Product first = new Product(42L, "BOOK-JPA");
 Product second = new Product(42L, "BOOK-SPRING");
 
 em.persist(first);
-em.persist(second); // Có thể bị phát hiện xung đột identity trong context.
+em.persist(second); // Identity collision may be detected inside the context.
 ```
 
-Trường hợp khác:
+Another case:
 
 ```text
-Database đã có:
+Database already contains:
   product(id=42, sku='BOOK-JPA')
 
-Persistence context mới, chưa load Product#42:
+Fresh persistence context, Product#42 not loaded yet:
   em.persist(new Product(42, 'BOOK-OTHER'))
 
-Khi INSERT/flush/commit:
-  DB từ chối vì PRIMARY KEY(id=42) đã tồn tại.
+At INSERT/flush/commit:
+  DB rejects because PRIMARY KEY(id=42) already exists.
 ```
 
-Và một trường hợp khác nữa:
+And yet another case:
 
 ```text
 Product#42: sku='BOOK-JPA'
-Request tạo Product#43: sku='BOOK-JPA'
+Request creates Product#43: sku='BOOK-JPA'
 
-PRIMARY KEY khác nhau.
-Nhưng UNIQUE(tenant_id, sku) vẫn bị vi phạm.
+PRIMARY KEYs differ.
+Yet UNIQUE(tenant_id, sku) is still violated.
 ```
 
-Không nên áp dụng cùng một “mẹo” như `em.merge(...)`, `em.clear()` hoặc retry ngay lập tức cho cả ba tình huống.
+Do not apply the same "trick"—such as `em.merge(...)`, `em.clear()`, or an immediate retry—to all three scenarios.
 
-> **Nguyên tắc cốt lõi:** Khi thấy lỗi “đã tồn tại”, phải xác định **trùng loại định danh nào**, **lỗi được phát hiện ở đâu**, và **transaction còn sử dụng được hay không**. Chỉ khi phân loại đúng mới chọn được phản hồi nghiệp vụ, rollback, idempotency, retry hay sửa cấu hình phát sinh ID.
+> **Core principle:** When encountering an "already exists" error, determine **which kind of identity collided**, **where the error was detected**, and **whether the transaction is still usable**. Only accurate classification lets you choose the right business response, rollback, idempotency handling, retry, or ID-generation fix.
 
-Bài này thuộc chương **Lỗi và phục hồi** của module *Data Persistence Relational Access ORM JPA*. Nội dung đi từ JPA entity identity, `persist`/`merge`, đến lỗi database, Spring Data JPA, transaction rollback, idempotency và kiểm thử song song.
+This article belongs to the **Errors and Recovery** chapter of the *Data Persistence Relational Access ORM JPA* module. It covers JPA entity identity, `persist`/`merge`, database errors, Spring Data JPA, transaction rollbacks, idempotency, and concurrency testing.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích nghĩa của **persistent identity** và vì sao hai Java objects cùng ID chưa chắc là cùng managed instance.
-2. Hiểu contract và giới hạn của `jakarta.persistence.EntityExistsException`.
-3. Phân biệt **identity collision trong persistence context**, **duplicate primary key ở DB**, và **duplicate unique business key**.
-4. Biết ngoại lệ có thể xuất hiện tại `persist`, `flush` hoặc `commit` tùy tình huống/provider.
-5. Tránh dùng `merge` làm “cách sửa” thiếu kiểm soát cho mọi lỗi INSERT trùng.
-6. Hiểu sự khác nhau giữa assigned ID, `IDENTITY`, `SEQUENCE` và UUID ID.
-7. Phân tích lỗi khi sequence database bị lệch so với dữ liệu.
-8. Kiểm tra cascading persist, detached entity, composite IDs và shared primary keys.
-9. Xử lý lỗi transaction theo nguyên tắc **rollback attempt thất bại, dùng transaction mới khi cần tiếp tục**.
-10. Phân loại lỗi JPA, Bean Validation, Hibernate ORM, JDBC và Spring exception translation.
-11. Dùng database constraints để bảo vệ uniqueness khi hai requests tạo đồng thời.
-12. Thiết kế idempotency key, upsert có điều kiện và conflict response hợp lệ.
-13. Viết integration tests với cùng persistence context và hai transactions độc lập.
-14. Tạo checklist chẩn đoán lỗi từ API tới schema/database.
+1. Explain what **persistent identity** means and why two Java objects with the same ID are not necessarily the same managed instance.
+2. Understand the contract and limits of `jakarta.persistence.EntityExistsException`.
+3. Distinguish **identity collision inside the persistence context**, **duplicate primary key in the DB**, and **duplicate unique business key**.
+4. Know why exceptions can surface at `persist`, `flush`, or `commit` depending on scenario and provider.
+5. Avoid using `merge` as an uncontrolled "fix" for duplicate INSERT errors.
+6. Understand the differences among assigned IDs, `IDENTITY`, `SEQUENCE`, and UUID IDs.
+7. Analyze errors when a database sequence drifts out of sync with stored data.
+8. Inspect cascading persist, detached entities, composite IDs, and shared primary keys.
+9. Handle transaction failures on the principle: **roll back the failed attempt, use a new transaction when continuing is needed**.
+10. Classify JPA, Bean Validation, Hibernate ORM, JDBC, and Spring translated exceptions.
+11. Use database constraints to protect uniqueness under concurrent creation requests.
+12. Design idempotency keys, conditional upserts, and valid conflict responses.
+13. Write integration tests covering both single persistence contexts and two independent transactions.
+14. Build a diagnostic checklist from the API down to the schema/database.
 
-## 2. Định danh entity là gì?
+## 2. What Is Entity Identity?
 
-Trong JPA, một entity có **persistent identity** được xác định bởi entity type và primary key value trong phạm vi persistence unit tương ứng.
+In JPA, an entity has a **persistent identity** defined by its entity type and primary key value within the scope of the corresponding persistence unit.
 
 ```java
 @Entity
@@ -78,17 +78,17 @@ public class Product {
 }
 ```
 
-`Product.class + id=42` là một identity trong entity model này.
+`Product.class + id=42` is one identity in this entity model.
 
-### 2.1. Ba điều không nên nhầm
+### 2.1. Three Concepts Not to Confuse
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Java object identity | `a == b` | Có phải cùng instance trong JVM? |
-| JPA persistent identity | `Product#42` | Có đại diện cho cùng entity row theo mapping? |
-| Database/business uniqueness | `PRIMARY KEY(id)` hoặc `UNIQUE(tenant_id,sku)` | DB ngăn những bộ giá trị trùng theo constraint |
+| Java object identity | `a == b` | Are they the exact same instance in the JVM? |
+| JPA persistent identity | `Product#42` | Do they represent the same entity row under the mapping? |
+| Database/business uniqueness | `PRIMARY KEY(id)` or `UNIQUE(tenant_id,sku)` | DB prevents duplicate tuples per constraint |
 
-Hai Java objects có thể mang cùng ID nhưng `a != b`:
+Two Java objects can carry the same ID while `a != b`:
 
 ```java
 Product a = new Product(42L, "A");
@@ -97,63 +97,63 @@ Product b = new Product(42L, "B");
 System.out.println(a == b); // false
 ```
 
-Chúng vẫn có **cùng persistent identity** nếu đều được xem là `Product#42` trong cùng entity model.
+They still share the **same persistent identity** if both represent `Product#42` in the same entity model.
 
-### 2.2. Persistence context là identity map
+### 2.2. Persistence Context Is an Identity Map
 
-Trong một persistence context, JPA quản lý **một managed instance cho một persistent entity identity**.
+Within one persistence context, JPA manages **one managed instance per persistent entity identity**.
 
 ```java
 Product a = em.find(Product.class, 42L);
 Product b = em.find(Product.class, 42L);
 
-System.out.println(a == b); // true nếu entity còn managed
+System.out.println(a == b); // true while the entity remains managed
 ```
 
-Đó là identity map của persistence context, thường gọi là cache cấp một (L1).
+This is the persistence context's identity map, commonly called the first-level cache (L1).
 
-### 2.3. Định danh database có thể có phạm vi tenant
+### 2.3. Database Identities Can Be Tenant-Scoped
 
-Nếu hệ thống multi-tenant dùng database/schema riêng, ID `42` ở tenant A và ID `42` ở tenant B có thể đại diện hai bản ghi khác nhau tùy kiến trúc. Không tự dùng một ID trần làm cache key/authorization proof xuyên tenant.
+If a multi-tenant system uses separate databases/schemas, ID `42` in tenant A and ID `42` in tenant B can represent two different records depending on architecture. Never use a bare ID as a cross-tenant cache key or authorization proof.
 
-Nếu dùng shared table có `tenant_id`, thiết kế khóa chính có thể là globally unique ID hoặc composite `(tenant_id,id)`. Phải phân biệt **JPA primary key model** với **UNIQUE business key**.
+If using a shared table with `tenant_id`, the primary key design may be a globally unique ID or composite `(tenant_id, id)`. Always distinguish the **JPA primary key model** from a **UNIQUE business key**.
 
 ---
 
-## 3. EntityExistsException là gì?
+## 3. What Is EntityExistsException?
 
-`jakarta.persistence.EntityExistsException` là exception thuộc API Jakarta Persistence, thường được dùng khi một thao tác persist cố tạo entity có persistent identity đã tồn tại.
+`jakarta.persistence.EntityExistsException` is a Jakarta Persistence API exception typically used when a persist operation attempts to create an entity whose persistent identity already exists.
 
 ```java
 import jakarta.persistence.EntityExistsException;
 ```
 
-Theo contract JPA, khi persist một entity đã có identity trùng với entity tồn tại, `EntityExistsException` **có thể** được ném tại lời gọi `persist`. Trong một số tình huống, lỗi chỉ xuất hiện khi provider đồng bộ SQL với database, tức tại `flush` hoặc `commit`, và có thể được biểu diễn bởi `EntityExistsException` hoặc một `PersistenceException` khác phù hợp.
+Under the JPA contract, when persisting an entity whose identity collides with an existing entity, `EntityExistsException` **may** be thrown at the `persist` call. In other situations, the failure surfaces only when the provider synchronizes SQL with the database—at `flush` or `commit`—and may appear as `EntityExistsException` or another appropriate `PersistenceException`.
 
-### 3.1. Không suy luận exception class chỉ từ chữ “duplicate”
+### 3.1. Do Not Infer Exception Class Solely from the Word "Duplicate"
 
-Một duplicate PK bị database báo lỗi không có nghĩa JPA provider bắt buộc biến nó thành đúng `EntityExistsException`. Provider có thể ném/wrap exception về SQL constraint.
+A duplicate PK reported by the database does not force the JPA provider to turn it into `EntityExistsException` specifically. The provider may throw or wrap an SQL constraint exception instead.
 
-### 3.2. Không suy luận timing từ lời gọi persist
+### 3.2. Do Not Infer Timing from `persist` Returning
 
 ```java
 em.persist(product);
 System.out.println("After persist");
 ```
 
-Việc chạy tới dòng `After persist` **không chứng minh INSERT thành công**. SQL INSERT có thể chưa được gửi hoặc transaction chưa commit.
+Reaching `After persist` **does not prove the INSERT succeeded**. The SQL INSERT may not have been sent yet, and the transaction has not committed.
 
-### 3.3. EntityExistsException không chứng minh record đã commit ở DB
+### 3.3. EntityExistsException Does Not Prove a Record Is Committed in the DB
 
-Một provider có thể phát hiện identity collision trong persistence context trước khi database kiểm tra. Một object cùng ID đang managed chưa chắc là row đã commit — có thể là entity mới được schedule INSERT trong chính transaction.
+A provider can detect an identity collision inside the persistence context before the database checks anything. A managed object with that ID might not be a committed row—it could be a new entity scheduled for INSERT in the same transaction.
 
-### 3.4. EntityExistsException không phải optimistic locking exception
+### 3.4. EntityExistsException Is Not an Optimistic Locking Exception
 
-`OptimisticLockException` là loại xung đột stale version trong optimistic concurrency. Một INSERT trùng PK và một UPDATE entity có version cũ là hai nghiệp vụ khác nhau.
+`OptimisticLockException` represents a stale-version conflict under optimistic concurrency. A duplicate-PK INSERT and a stale-version entity UPDATE are two distinct business cases.
 
 ---
 
-## 4. Vòng đời entity liên quan đến lỗi trùng định danh
+## 4. Entity Lifecycle Related to Duplicate Identity Errors
 
 ```text
 Transient / New
@@ -174,35 +174,35 @@ Managed -- detach/clear/close --> Detached
 Detached -- em.merge(...) ------> Managed COPY returned
 ```
 
-### 4.1. New entity
+### 4.1. New Entity
 
-Chưa được persistence context quản lý. Nó có thể có:
+Not yet managed by the persistence context. It may have:
 
-- ID chưa được gán vì dùng `@GeneratedValue`.
-- Assigned ID đã có sẵn.
-- Composite ID được tạo từ nhiều thuộc tính.
+- No ID assigned yet because `@GeneratedValue` is used.
+- A pre-assigned ID.
+- A composite ID constructed from multiple attributes.
 
-**Có ID không tự chứng minh object là persisted entity.**
+**Having an ID does not prove an object is a persisted entity.**
 
-### 4.2. Managed entity
+### 4.2. Managed Entity
 
-Đã được persistence context quản lý. Với cùng identity, gọi `find` trả managed instance hiện tại.
+Currently managed by the persistence context. For the same identity, calling `find` returns the current managed instance.
 
-### 4.3. Detached entity
+### 4.3. Detached Entity
 
-Từng được quản lý nhưng đã tách khỏi context, ví dụ sau `em.detach`, `em.clear` hoặc `em.close`. Nó vẫn có ID và các field values, nhưng không còn được context theo dõi.
+Previously managed, now separated from the context (e.g., after `em.detach`, `em.clear`, or `em.close`). It retains its ID and field values, yet is no longer tracked by the context.
 
-### 4.4. Removed entity
+### 4.4. Removed Entity
 
-Được đánh dấu để xóa. Nếu `persist` được gọi với removed entity, JPA có rules chuyển trạng thái riêng; không nên mặc định mọi removed instance phải được xử lý như một new entity.
+Marked for deletion. Calling `persist` on a removed entity follows specific JPA state-transition rules; do not assume every removed instance behaves like a new entity.
 
-### 4.5. Persist không phải “save bất kể state”
+### 4.5. Persist Is Not "Save Regardless of State"
 
-`em.persist` có mục đích biến một **new entity** thành managed và schedule INSERT. Với detached instance, cách dùng `persist` không phù hợp và có thể dẫn đến `EntityExistsException` hoặc `PersistenceException` theo provider/timing.
+`em.persist` transitions a **new entity** to managed and schedules an INSERT. Using `persist` on a detached instance is improper and can trigger `EntityExistsException` or `PersistenceException` depending on provider and timing.
 
 ---
 
-## 5. Tình huống A: hai objects cùng ID trong một persistence context
+## 5. Scenario A: Two Objects with the Same ID in One Persistence Context
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -212,32 +212,32 @@ Product first = new Product(42L, "First");
 Product second = new Product(42L, "Second");
 
 em.persist(first);
-em.persist(second); // Identity conflict có thể bị phát hiện.
+em.persist(second); // Identity conflict may be detected.
 
 tx.commit();
 ```
 
-Hai objects có cùng JPA identity `Product#42` nhưng là hai instances. Persistence context không thể quản lý chúng độc lập như hai entity khác nhau với cùng identity.
+Two objects share the JPA identity `Product#42`, yet are two separate Java instances. The persistence context cannot manage them independently as two distinct entities with the same identity.
 
-### 5.1. Khi nào phát hiện?
+### 5.1. When Is It Detected?
 
-Provider có thể phát hiện ngay tại lần persist thứ hai, hoặc muộn hơn khi xử lý persistence operation. Không viết logic correctness dựa trên một thời điểm cố định.
+The provider may detect this right at the second `persist`, or later when processing persistence operations. Do not write correctness logic relying on one fixed moment.
 
-### 5.2. Nguyên nhân phổ biến
+### 5.2. Common Causes
 
-- DTO mapper tạo lại entity instance với ID đã có.
-- Hai lần mapping cùng request tạo hai `Product` objects mang cùng assigned ID.
-- Child cascades cùng reference entity được tạo hai object với cùng ID.
-- Ghép hai object graphs từ nhiều requests vào một context mà không resolve identity.
-- Code dùng `new Product(existingId,...)` thay vì lấy managed reference phù hợp.
+- A DTO mapper recreates an entity instance with an existing ID.
+- Mapping twice in the same request creates two `Product` objects sharing the same assigned ID.
+- Child cascades referencing the same entity construct two objects with the same ID.
+- Merging two object graphs from multiple requests into one context without resolving identity.
+- Code calls `new Product(existingId, ...)` instead of obtaining the appropriate managed reference.
 
-### 5.3. Đừng dùng em.clear như “chữa” identity conflict
+### 5.3. Do Not Use `em.clear` as a "Cure" for Identity Conflicts
 
-`em.clear()` detach tất cả managed entities, có thể làm mất pending changes chưa flush, nhưng **không làm database cho phép hai rows cùng PRIMARY KEY**. Nếu tiếp tục INSERT cùng key, database vẫn từ chối.
+`em.clear()` detaches all managed entities and can discard unflushed pending changes, yet **it does not allow the database to store two rows with the same PRIMARY KEY**. If you keep inserting the same key, the database will still reject it.
 
-### 5.4. Cách làm đúng khi entity đã hiện diện
+### 5.4. Right Approach When the Entity Already Exists
 
-Nếu intent là **chỉnh sửa entity hiện có**, truy xuất instance đang managed:
+If the intent is to **update an existing entity**, retrieve the managed instance:
 
 ```java
 Product managed = em.find(Product.class, 42L);
@@ -249,17 +249,17 @@ if (managed == null) {
 managed.rename("Updated name");
 ```
 
-Không tạo thêm new Product với ID 42 rồi `persist`.
+Do not instantiate another `new Product` with ID 42 and call `persist`.
 
-### 5.5. Khi intent là tạo mới
+### 5.5. When the Intent Is Creating a New One
 
-Không dùng lại ID đã cấp. Nếu ID do application tạo, cần thuật toán tạo ID đúng; nếu ID do DB/JPA tạo, để generator đảm nhiệm.
+Never reuse an already issued ID. If the application allocates IDs, fix the ID-generation algorithm; if the DB/JPA generates IDs, let the generator handle it.
 
 ---
 
-## 6. Tình huống B: trùng primary key với row đã có trong database
+## 6. Scenario B: Primary Key Collides with an Existing Database Row
 
-Giả sử table:
+Suppose the table has:
 
 ```sql
 CREATE TABLE product (
@@ -272,22 +272,22 @@ INSERT INTO product(id, sku, name)
 VALUES (42, 'BOOK-JPA', 'Learn JPA');
 ```
 
-Một persistence context hoàn toàn mới:
+A completely fresh persistence context:
 
 ```java
 em.persist(new Product(42L, "Another title"));
 em.flush();
 ```
 
-Nếu provider cố INSERT ID 42, database sẽ từ chối do PRIMARY KEY đã tồn tại.
+When the provider attempts to INSERT ID 42, the database rejects it because the PRIMARY KEY already exists.
 
-### 6.1. Trùng DB PK có thể khác identity collision trong L1
+### 6.1. DB PK Collision Differs from L1 Identity Collision
 
-Trong context mới, JPA có thể chưa load `Product#42`. Không có “hai managed objects cùng ID trong L1”, nhưng **database đã có row**.
+In a fresh context, JPA has not loaded `Product#42`. There are not "two managed objects with the same ID in L1," yet **the database already has the row**.
 
-### 6.2. Chọn exception theo actual cause, không theo giả định
+### 6.2. Classify by Actual Cause, Not Assumptions
 
-Lỗi có thể đi qua:
+The error may pass through:
 
 ```text
 Database unique/PK violation
@@ -296,29 +296,29 @@ Database unique/PK violation
 JDBC SQLException / SQLIntegrityConstraintViolationException
     |
     v
-Hibernate ORM constraint exception (nếu dùng Hibernate)
+Hibernate ORM constraint exception (if using Hibernate)
     |
     v
 JPA PersistenceException / RollbackException
     |
     v
 Spring translated DataIntegrityViolationException
-    (tùy boundary và framework)
+    (depending on boundary and framework)
 ```
 
-Không phải stack nào cũng có đầy đủ các lớp trên hoặc cùng thứ tự nesting.
+Not every stack has all those layers or the exact same nesting order.
 
-### 6.3. Không nên catch mọi PersistenceException và trả “đã tồn tại”
+### 6.3. Do Not Catch Every PersistenceException and Return "Already Exists"
 
-`PersistenceException` cũng có thể chứa lỗi connection, SQL syntax, mapping hoặc transaction. Chỉ kết luận duplicate khi **constraint/SQLState/vendor code được xác nhận** hoặc đã có dữ kiện nghiệp vụ đáng tin.
+`PersistenceException` can also wrap connection errors, SQL syntax issues, mapping bugs, or transaction failures. Conclude duplicate only when **the constraint/SQLState/vendor code is verified** or reliable business evidence exists.
 
-### 6.4. Database constraint là hàng rào đáng tin cậy
+### 6.4. Database Constraints Are the Reliable Guardrail
 
-`PRIMARY KEY` được DB thực thi khi INSERT và xử lý xung đột đồng thời. Một check `existsById` trước INSERT không thay thế nó.
+`PRIMARY KEY` is enforced by the DB at INSERT time and resolves concurrent conflicts. Calling `existsById` before INSERT does not replace it.
 
 ---
 
-## 7. Tình huống C: trùng UNIQUE business key chứ không trùng ID
+## 7. Scenario C: Duplicate UNIQUE Business Key, Different ID
 
 Entity:
 
@@ -354,36 +354,36 @@ Rows:
 | 42 | shop-a | BOOK-JPA |
 | 43 | shop-b | BOOK-JPA |
 
-Cả hai hợp lệ nếu uniqueness theo `(tenant_id, sku)`.
+Both are valid if uniqueness is scoped to `(tenant_id, sku)`.
 
-Nhưng thêm `Product#44` với `tenant_id=shop-a, sku=BOOK-JPA` sẽ vi phạm `uk_product_tenant_sku` dù **ID mới là 44**.
+However, adding `Product#44` with `tenant_id=shop-a, sku=BOOK-JPA` violates `uk_product_tenant_sku` even though **the new ID is 44**.
 
-### 7.1. Không gọi mọi UNIQUE conflict là EntityExistsException
+### 7.1. Do Not Call Every UNIQUE Conflict EntityExistsException
 
-Một UNIQUE business key conflict có thể được báo như database constraint violation; nó không đồng nghĩa JPA identity đã tồn tại.
+A UNIQUE business key conflict may be reported as a database constraint violation; it does not mean the JPA identity already existed.
 
-### 7.2. Tại sao phân biệt này quan trọng?
+### 7.2. Why Does This Distinction Matter?
 
-Nếu handler nhận conflict ở `sku` mà tự gọi `merge` theo ID mới, nó không giải quyết gì. Cần lựa chọn nghiệp vụ:
+If a handler receives an `sku` conflict and blindly calls `merge` with the new ID, it solves nothing. A business decision is required:
 
-- Trả lỗi SKU đã được sử dụng.
-- Trả lại existing resource nếu đây là retry idempotent được xác nhận.
-- Cập nhật resource hiện có nếu API contract rõ là upsert theo SKU.
-- Tạo SKU khác nếu quy trình tự động cấp mã cho phép.
+- Return an error that the SKU is already in use.
+- Return the existing resource if this is a verified idempotent retry.
+- Update the existing resource if the API contract explicitly specifies upsert by SKU.
+- Generate another SKU if an automated allocation workflow allows it.
 
-### 7.3. Database migration mới là nơi xác nhận UNIQUE thực
+### 7.3. Database Migrations Are Where Real UNIQUE Constraints Live
 
-`@UniqueConstraint` mô tả schema metadata. Production thường quản lý bảng bằng migration; annotation **không tự bổ sung constraint** nếu schema generation đã tắt.
+`@UniqueConstraint` describes schema metadata. Production systems normally manage tables via migrations; the annotation **does not add constraints automatically** when schema generation is disabled.
 
-### 7.4. UNIQUE và null semantics khác nhau giữa databases
+### 7.4. UNIQUE and Null Semantics Vary Across Databases
 
-Nhiều DB cho phép nhiều NULL values trong một UNIQUE constraint theo semantics riêng. Nếu business key phải luôn hiện diện, kết hợp `NOT NULL` với `UNIQUE` và application validation.
+Many DBs permit multiple NULL values inside a UNIQUE constraint under their specific semantics. If a business key must always be present, combine `NOT NULL` with `UNIQUE` and application validation.
 
 ---
 
-## 8. Entity mẫu: assigned ID và business uniqueness
+## 8. Sample Entity: Assigned ID and Business Uniqueness
 
-Để kiểm soát bài toán định danh rõ nhất, dùng entity có **assigned ID**:
+To control identity issues clearly, use an entity with an **assigned ID**:
 
 ```java
 package com.example.catalog.persistence;
@@ -462,7 +462,7 @@ public class CatalogProduct {
 }
 ```
 
-SQL schema minh họa:
+Illustrative SQL schema:
 
 ```sql
 CREATE TABLE catalog_product (
@@ -476,25 +476,25 @@ CREATE TABLE catalog_product (
 );
 ```
 
-Trong ví dụ assigned ID, **caller hoặc ID allocation service** phải cấp ID mới. `@Version` do JPA provider quản lý, không để request tự gán.
+In this assigned-ID example, **the caller or an ID allocation service** must supply new IDs. `@Version` is managed by the JPA provider; never let requests set it directly.
 
-### 8.1. Constructor kiểm tra cơ bản không thay UNIQUE
+### 8.1. Basic Constructor Checks Do Not Replace UNIQUE
 
-Constructor biết SKU không blank, nhưng không thể tự chứng minh toàn database không có SKU đó. Database UNIQUE vẫn cần.
+The constructor knows SKU is not blank, yet cannot prove no other row across the database holds that SKU. Database UNIQUE is still required.
 
-### 8.2. @Version không giúp tránh hai INSERT cùng PK
+### 8.2. @Version Does Not Prevent Two INSERTs with the Same PK
 
-Optimistic versioning tập trung vào stale updates của cùng persisted entity. Hai INSERT cạnh tranh cùng primary key sẽ được database giải quyết bởi PK uniqueness, không phải `@Version` thay thế.
+Optimistic versioning handles stale updates on the same persisted entity. Two concurrent INSERTs with the same primary key are resolved by PK uniqueness in the database, not `@Version`.
 
-### 8.3. Chỉ dùng entity fields thuộc authorized tenant
+### 8.3. Only Use Entity Fields Belonging to the Authorized Tenant
 
-Không tin `tenantId` từ payload client. Service lấy tenant từ security context/server-side contract và áp vào entity/query.
+Do not trust `tenantId` from a client payload. The service obtains the tenant from the security context / server-side contract and applies it to entities and queries.
 
 ---
 
-## 9. Persist đúng ý nghĩa “tạo mới”
+## 9. Persist Means "Create New"
 
-Một service dạng Java SE:
+A Java SE-style service:
 
 ```java
 public void createProduct(
@@ -515,15 +515,15 @@ public void createProduct(
 }
 ```
 
-Hàm trên giả định **caller đã mở transaction** và sẽ flush/commit. Nó không tự xác nhận tạo mới thành công chỉ vì `em.persist` return.
+This method assumes **the caller already opened a transaction** and will flush/commit. Returning from `em.persist` does not prove creation succeeded.
 
-### 9.1. Không đặt transaction trong entity
+### 9.1. Do Not Put Transactions Inside Entities
 
-Entity không nên gọi `EntityManager` để tự xác định có thể persist hay không. Service/repository điều phối persistence; entity giữ domain invariants cục bộ.
+Entities should not call `EntityManager` to check whether they can be persisted. Services/repositories orchestrate persistence; entities enforce local domain invariants.
 
-### 9.2. Không dùng EntityExistsException để tự chọn update
+### 9.2. Do Not Use EntityExistsException to Switch Automatically to Update
 
-Sai về semantics nếu API được định nghĩa “POST create new”:
+Semantically wrong if the API is defined as "POST create new":
 
 ```java
 try {
@@ -533,15 +533,15 @@ try {
 }
 ```
 
-Nếu user chỉ có quyền tạo mà không có quyền sửa, chuyển conflict thành update có thể vượt authorization.
+If a user only has create permission without update permission, turning a conflict into an update can bypass authorization.
 
-### 9.3. Idempotent create là một API contract riêng
+### 9.3. Idempotent Create Is a Separate API Contract
 
-Nếu request lặp lại với cùng `requestKey` thì trả outcome cũ, cần hệ idempotency rõ. Không dùng “trùng ID thì chắc là retry” làm tiêu chuẩn.
+If repeating a request with the same `requestKey` should return the prior outcome, build an explicit idempotency system. Do not treat "duplicate ID means retry" as a general rule.
 
 ---
 
-## 10. Tại sao gọi persist hai lần cùng một managed instance thường không tạo hai INSERT?
+## 10. Why Calling Persist Twice on the Same Managed Instance Usually Does Not Create Two INSERTs
 
 ```java
 CatalogProduct product = new CatalogProduct(
@@ -552,7 +552,7 @@ em.persist(product);
 em.persist(product);
 ```
 
-Với **cùng instance đã managed**, `persist` thứ hai không có ý nghĩa tạo thêm row mới. Đây khác với:
+For **the exact same already-managed instance**, the second `persist` does not mean inserting a second row. Contrast that with:
 
 ```java
 em.persist(new CatalogProduct(
@@ -563,66 +563,66 @@ em.persist(new CatalogProduct(
 ));
 ```
 
-Hai objects khác nhau cố dùng cùng persistent identity. Provider có thể báo identity collision.
+Two distinct objects attempt to use the same persistent identity. The provider can report an identity collision.
 
-### 10.1. Object reference quan trọng
+### 10.1. Object Reference Matters
 
-`a == b` là dấu hiệu hai biến trỏ cùng object. `a.getId().equals(b.getId())` chỉ nói ID values trùng, không nói chúng là cùng managed instance.
+`a == b` means both variables point to the same object. `a.getId().equals(b.getId())` only means the ID values match, not that they are the same managed instance.
 
-### 10.2. equals/hashCode không quyết định DB identity correctness
+### 10.2. equals/hashCode Do Not Determine DB Identity Correctness
 
-Định nghĩa `equals`/`hashCode` đúng giúp collections hoạt động hợp lý, nhưng không sửa PK/UNIQUE constraints. Hai objects bằng nhau theo Java equality có thể vẫn là hai instances trong persistence context.
+Proper `equals`/`hashCode` make collections behave sensibly, but do not override PK/UNIQUE constraints. Two objects that are equal under Java equality can still be two separate instances in the persistence context.
 
-### 10.3. Đừng hack equals để tránh EntityExistsException
+### 10.3. Do Not Hack equals to Avoid EntityExistsException
 
-Xóa `equals` hay đổi nó sang so sánh object reference không làm database cho phép duplicate PK.
+Deleting `equals` or changing it to reference equality will not make the database allow duplicate PKs.
 
 ---
 
-## 11. Định danh do application cấp và bẫy tái sử dụng ID
+## 11. Application-Assigned IDs and ID-Reuse Traps
 
-Assigned IDs phù hợp nếu:
+Assigned IDs fit when:
 
-- ID đến từ một hệ thống có authority rõ.
-- Có thuật toán phân bổ không trùng giữa instances.
-- Legacy data yêu cầu giữ ID.
-- ID là composite natural key theo domain.
+- IDs come from an authoritative upstream system.
+- A non-colliding allocation algorithm exists across instances.
+- Legacy data requires keeping existing IDs.
+- The ID is a domain composite natural key.
 
-Nhưng các sai lầm dễ gây duplicate:
+Common mistakes causing duplicates:
 
 ```java
-long id = 1L; // hard-code cho mọi request
+long id = 1L; // hard-coded for every request
 CatalogProduct p = new CatalogProduct(
     id, tenant, sku, name
 );
 em.persist(p);
 ```
 
-Hoặc:
+Or:
 
 ```java
 long nextId = repository.findMaxId() + 1;
 em.persist(new CatalogProduct(nextId, ...));
 ```
 
-### 11.1. MAX(id)+1 không an toàn dưới concurrency
+### 11.1. MAX(id)+1 Is Unsafe Under Concurrency
 
-Hai transactions cùng đọc `MAX(id)=100` rồi cùng tạo ID=101. Một bên sẽ bị PK conflict. Không giải quyết bằng cách “ngủ vài milliseconds”.
+Two transactions both read `MAX(id)=100` and both pick `ID=101`. One will hit a PK conflict. Do not try to fix this by "sleeping a few milliseconds."
 
-### 11.2. Dùng ID generator có uniqueness contract rõ
+### 11.2. Use an ID Generator with a Clear Uniqueness Contract
 
 - Database sequence/identity.
-- UUID được sinh theo quy trình và kiểm tra constraint.
-- Distributed ID service/algorithm với node configuration chính xác.
-- Composite key có authority/ràng buộc rõ.
+- UUID generated cleanly and backed by constraints.
+- Distributed ID service/algorithm with accurate node configuration.
+- Composite keys with clear authority/constraints.
 
-### 11.3. ID trùng sau restore/import
+### 11.3. Duplicate IDs After Restore/Import
 
-Dữ liệu được import với IDs lớn nhưng sequence chưa đồng bộ có thể khiến generated IDs đụng rows cũ. Đây là lỗi vận hành/migration, không phải lý do đổi tất cả writes thành merge.
+Importing data with large IDs while leaving sequences unsynchronized can make newly generated IDs collide with old rows. This is an operations/migration bug, not a reason to switch all writes to `merge`.
 
 ---
 
-## 12. @GeneratedValue và lựa chọn chiến lược
+## 12. @GeneratedValue and Strategy Choices
 
 Entity:
 
@@ -652,100 +652,100 @@ public class GeneratedProduct {
 
 ### 12.1. IDENTITY
 
-Database thường cấp ID trong quá trình INSERT. Provider có thể phải gửi INSERT sớm để có generated ID. Do đó exception timing của constraint cũng có thể xảy ra ngay gần `persist`, nhưng **không có bảo đảm giống nhau trên mọi provider/dialect/transaction flow**.
+The database normally assigns the ID during INSERT. The provider may have to execute INSERT early to obtain the generated ID. Consequently, constraint exceptions may surface close to `persist`, though **timing is not guaranteed to be identical across all providers, dialects, or transaction flows**.
 
 ### 12.2. SEQUENCE
 
-Provider có thể lấy số từ sequence trước INSERT; generated ID được cấp trước khi row tồn tại trong DB. `id != null` không chứng minh INSERT/commit đã thành công.
+The provider can fetch numbers from a sequence before INSERT; the generated ID is assigned before the row exists in the DB. `id != null` does not prove INSERT or commit succeeded.
 
 ### 12.3. TABLE/AUTO
 
-`TABLE` có chi phí và concurrency semantics riêng; `AUTO` để provider chọn strategy theo database và configuration. Không suy luận AUTO luôn tương đương IDENTITY.
+`TABLE` carries its own cost and concurrency semantics; `AUTO` lets the provider pick a strategy based on database and configuration. Do not assume `AUTO` always equals `IDENTITY`.
 
-### 12.4. Đừng tự set ID khi provider sở hữu ID
+### 12.4. Do Not Manually Set IDs When the Provider Owns ID Generation
 
-Nếu mapping dùng `@GeneratedValue`, application nên để generator cấp ID theo contract. Tự set ID bằng reflection/setter có thể khiến provider hiểu entity state sai hoặc gây duplicate.
+If the mapping uses `@GeneratedValue`, let the generator assign IDs per contract. Setting IDs via reflection or setters can confuse provider state detection or cause duplicates.
 
-### 12.5. Trùng generated ID thường là tín hiệu cần điều tra
+### 12.5. Duplicate Generated IDs Signal an Issue to Investigate
 
-Nếu một generator bình thường mà liên tục tạo ID trùng, kiểm tra:
+If a normal generator repeatedly emits duplicate IDs, inspect:
 
-- Database sequence/identity counter sau import.
+- Database sequence/identity counters after imports.
 - Migrations.
-- Multiple nodes/generator allocation configuration.
+- Multi-node / generator allocation configuration.
 - Hibernate pooling/optimizer strategy.
-- Database restore hoặc manual inserts.
-- Sequence increment/allocation mismatch.
+- Database restores or manual inserts.
+- Sequence increment/allocation mismatches.
 
-Chỉ retry mù quáng có thể làm che lỗi hạ tầng.
+Blindly retrying can mask an infrastructure bug.
 
 ---
 
-## 13. Sequence bị lệch sau import dữ liệu
+## 13. Sequence Drift After Data Imports
 
-Giả sử PostgreSQL table:
+Suppose a PostgreSQL table has:
 
 ```text
 catalog_product:
   product_id = 1 .. 5000
 
-sequence hiện phát giá trị tiếp theo = 100
+sequence next value = 100
 ```
 
-Nếu generator dùng sequence này, INSERT mới có thể bị PK conflict khi ID được cấp đã tồn tại.
+If the generator uses this sequence, new INSERTs can hit PK conflicts when issued IDs already exist.
 
-### 13.1. Chẩn đoán
+### 13.1. Diagnosis
 
-Đối chiếu:
+Compare:
 
-1. Current maximum primary key trong table.
-2. Sequence mapping JPA XML/annotations.
-3. Sequence object và trạng thái thực.
-4. Allocation size/optimizer strategy của provider.
-5. Các nodes có đang dùng pooled ID ranges không.
-6. Các manual imports có chèn explicit IDs không.
+1. Current maximum primary key in the table.
+2. JPA XML/annotation sequence mappings.
+3. The sequence object and its actual state.
+4. Provider allocation size / optimizer strategy.
+5. Whether multiple nodes hold pooled ID ranges.
+6. Whether manual imports inserted explicit IDs.
 
-### 13.2. Không “set sequence = MAX(id)+1” khi hệ thống đang ghi
+### 13.2. Do Not Run "Set Sequence = MAX(id)+1" While the System Is Actively Writing
 
-Nếu điều chỉnh sequence trong lúc nhiều application nodes vẫn cấp IDs, có race với in-memory allocated ranges. Cần maintenance plan, xác định provider allocation strategy, chặn hoặc phối hợp writers và test staging.
+Adjusting a sequence while multiple application nodes are still allocating IDs creates races with in-memory allocated ranges. Use a maintenance plan, verify provider allocation strategy, quiesce or coordinate writers, and test in staging.
 
-### 13.3. Không giả định sequence luôn tăng đúng 1
+### 13.3. Do Not Assume Sequences Always Increment by 1
 
-`@SequenceGenerator(allocationSize=50)` và provider optimizers có thể cấp theo block. Database sequence step và application allocation phải tương thích.
+`@SequenceGenerator(allocationSize=50)` and provider optimizers can allocate in blocks. The database sequence step and application allocation size must align.
 
-### 13.4. Kết quả phục hồi
+### 13.4. Recovery After Fixing
 
-Sau sửa generator, request thất bại trước đó cần được đánh giá lại: đã commit hay chưa, có idempotency key hay không, có external side effects không. Không chỉ phát lại INSERT vô điều kiện.
-
----
-
-## 14. UUID có loại bỏ hoàn toàn rủi ro duplicate không?
-
-UUID giảm xác suất trùng khi được tạo đúng, nhưng:
-
-- Database PRIMARY KEY/UNIQUE vẫn phải tồn tại.
-- Bug có thể tái sử dụng cùng UUID.
-- Client có thể gửi lại ID từ request cũ.
-- Copy dữ liệu giữa environments có thể tạo duplicates.
-- Một service có thể cố tạo cùng business key dù UUID khác nhau.
-
-### 14.1. UUID là identity, không phải idempotency key mặc định
-
-Hai requests tạo cùng một sản phẩm nghiệp vụ nhưng sinh hai UUID khác nhau vẫn có thể tạo hai rows, nếu không có UNIQUE business key hoặc idempotency contract.
-
-### 14.2. ID do server sinh hay client sinh?
-
-Cần quy định rõ. Nếu server cấp ID, client không nên tự override. Nếu client-supplied ID được cho phép, authorization và duplicate handling phải nêu rõ semantics (ví dụ PUT idempotent ở URL xác định).
-
-### 14.3. Kiểm tra serialization
-
-UUID Java ↔ database UUID/BINARY/CHAR representation có mapping và index considerations; không nên chuyển strategy chỉ để né một lỗi duplicate PK mà chưa điều tra nguyên nhân.
+After fixing the generator, evaluate previously failed requests: did they commit or not, do they have idempotency keys, and are there external side effects? Do not unconditionally replay INSERTs.
 
 ---
 
-## 15. Composite primary key và @EmbeddedId
+## 14. Do UUIDs Eliminate Duplicate Risks Completely?
 
-Ví dụ bảng line item có khóa chính `(order_id, line_no)`:
+UUIDs reduce collision probability when properly generated, yet:
+
+- Database PRIMARY KEY/UNIQUE constraints must still exist.
+- Bugs can reuse the same UUID.
+- Clients may resend an ID from an old request.
+- Copying data across environments can create duplicates.
+- A service may attempt to create the same business key with different UUIDs.
+
+### 14.1. A UUID Is an Identity, Not an Idempotency Key by Default
+
+Two requests creating the same business product with two different generated UUIDs can still create two rows if no UNIQUE business key or idempotency contract exists.
+
+### 14.2. Server-Generated vs. Client-Generated IDs
+
+Define the contract clearly. If the server issues IDs, clients should not override them. If client-supplied IDs are allowed, authorization and duplicate handling must define explicit semantics (such as idempotent PUT on a fixed URI).
+
+### 14.3. Check Serialization
+
+Java UUID ↔ database UUID/BINARY/CHAR representations have mapping and indexing trade-offs; do not switch strategies solely to dodge a duplicate PK bug without diagnosing the root cause.
+
+---
+
+## 15. Composite Primary Keys and @EmbeddedId
+
+Example line-item table with primary key `(order_id, line_no)`:
 
 ```java
 @Embeddable
@@ -765,7 +765,7 @@ public class OrderLineId implements Serializable {
         this.lineNo = lineNo;
     }
 
-    // equals/hashCode theo tất cả thành phần key.
+    // equals/hashCode across all key fields.
 }
 ```
 
@@ -792,27 +792,27 @@ public class OrderLine {
 }
 ```
 
-### 15.1. Trùng composite identity
+### 15.1. Composite Identity Collision
 
-`(orderId=10, lineNo=1)` và `(orderId=10, lineNo=1)` là cùng PK dù Java objects có thể khác instance.
+`(orderId=10, lineNo=1)` and `(orderId=10, lineNo=1)` represent the same PK even if the Java objects are distinct instances.
 
-### 15.2. Line number allocation race
+### 15.2. Line Number Allocation Race
 
-Nếu hai transactions cùng `COUNT(lines)+1` để cấp `lineNo`, cả hai có thể chọn cùng số. PK sẽ chặn một bên, nhưng cần thiết kế cấp line number an toàn hoặc serializing đúng parent Order.
+If two transactions both compute `COUNT(lines)+1` to assign `lineNo`, both can choose the same number. The PK will block one, yet you still need a safe line-number allocation scheme or proper serialization on the parent Order.
 
-### 15.3. equals/hashCode của embedded key
+### 15.3. equals/hashCode on Embedded Keys
 
-Composite key class cần equality/hash semantics phù hợp JPA identity, nhất quán với DB. Mutating key fields sau khi entity đã managed là hành vi rủi ro, không phải cách sửa duplicate.
+Composite key classes need equality/hash semantics matching JPA identity and consistent with the DB. Mutating key fields after an entity is managed is risky, not a way to resolve duplicates.
 
-### 15.4. Thay khóa không giống đổi thuộc tính thường
+### 15.4. Changing Keys Differs from Updating Normal Attributes
 
-Nếu cần di chuyển OrderLine sang Order khác, thường nên thiết kế thao tác domain tạo entity/new identity hoặc một migration riêng, không tự set key của managed entity.
+If you need to move an OrderLine to another Order, design a domain operation creating a new entity/identity or an explicit migration rather than mutating a managed entity's key.
 
 ---
 
-## 16. @MapsId và shared primary key
+## 16. @MapsId and Shared Primary Keys
 
-Một `OrderDetails` có cùng PK với `Order`:
+An `OrderDetails` sharing its PK with `Order`:
 
 ```java
 @Entity
@@ -829,52 +829,52 @@ public class OrderDetails {
 }
 ```
 
-`@MapsId` liên kết identity của dependent entity với parent entity. Nếu code tạo **hai OrderDetails** cho cùng Order, cả hai có cùng PK dù tạo từ hai new Java instances.
+`@MapsId` derives the dependent entity's identity from the parent entity. If code creates **two OrderDetails** for the same Order, both share the same PK even when instantiated as two new Java objects.
 
-### 16.1. Không tạo dependent entity hai lần
+### 16.1. Do Not Create the Dependent Entity Twice
 
-Nếu một Order chỉ có một Details row, trước khi create cần biết business operation là:
+If an Order has at most one Details row, before creating determine whether the business operation is:
 
-- Tạo lần đầu.
-- Update Details đã có.
-- Bỏ qua vì request lặp.
-- Trả conflict vì đã tồn tại.
+- Initial creation.
+- Updating existing Details.
+- Ignoring a duplicate request.
+- Returning a conflict because it already exists.
 
-### 16.2. Cascade không “hợp nhất” hai dependents
+### 16.2. Cascade Does Not "Merge" Two Dependents
 
-`CascadeType.PERSIST` chỉ truyền persistence operation theo graph. Nó không chọn một trong hai objects cùng ID làm source of truth.
+`CascadeType.PERSIST` merely propagates the persist operation across the graph. It does not pick one of two objects with the same ID as the source of truth.
 
-### 16.3. FK và PK uniqueness vẫn cần
+### 16.3. FK and PK Uniqueness Remain Necessary
 
-Shared key được DB bảo vệ bởi PRIMARY KEY và foreign key. JPA mapping giúp diễn đạt quan hệ, nhưng không thay constraint vật lý.
+Shared keys are enforced in the DB via PRIMARY KEY and foreign key constraints. JPA mappings express the relationship but do not replace physical constraints.
 
 ---
 
-## 17. Cascading persist có thể làm lộ entity trùng identity
+## 17. Cascading Persist Can Expose Duplicate Entity Identities
 
-Ví dụ `Order` tham chiếu một `Customer` đã tồn tại:
+Example where `Order` references an existing `Customer`:
 
 ```java
 @ManyToOne(cascade = CascadeType.PERSIST)
 private Customer customer;
 ```
 
-Nếu code:
+If code runs:
 
 ```java
 Customer customer = new Customer(existingCustomerId);
 Order order = new Order(customer);
 
-em.persist(order); // cascade persist có thể đi tới customer.
+em.persist(order); // cascade persist may reach customer.
 ```
 
-Trong khi DB đã có Customer cùng ID, cascade persist có thể cố tạo thêm Customer thay vì chỉ link existing Customer.
+While the DB already contains a Customer with that ID, cascade persist may try to insert another Customer instead of simply linking the existing one.
 
-### 17.1. Không cascade persist reference entity mặc định
+### 17.1. Do Not Cascade Persist Reference Entities by Default
 
-Với `@ManyToOne` trỏ tới Customer, Product, Country, Currency hoặc shared master data, thường không nên tự động cascade PERSIST nếu referenced entity có lifecycle độc lập.
+For `@ManyToOne` pointing to Customer, Product, Country, Currency, or shared master data, normally do not cascade PERSIST when the referenced entity has an independent lifecycle.
 
-### 17.2. Dùng managed reference đúng mục đích
+### 17.2. Use Managed References Properly
 
 ```java
 Customer customer =
@@ -884,27 +884,27 @@ Order order = new Order(customer);
 em.persist(order);
 ```
 
-`getReference` cho phép tạo managed reference theo ID mà không nhất thiết SELECT ngay. **Nó không xác nhận row tồn tại hoặc user có quyền sử dụng ID**; DB FK hoặc truy cập proxy sau này có thể phát hiện vấn đề.
+`getReference` obtains a managed reference by ID without necessarily issuing an immediate SELECT. **It does not confirm the row exists or that the user is authorized to use that ID**; the DB FK or later proxy access will catch issues.
 
-### 17.3. Nếu cần xác minh ownership/tenant
+### 17.3. When Ownership/Tenant Must Be Verified
 
-Query Customer trong authorized scope thay vì chỉ `getReference`. Khóa tham chiếu là vấn đề khác; một reference object không tự chứng minh authorization.
+Query Customer within the authorized scope instead of using `getReference` alone. Reference locking is a separate concern; a reference object does not prove authorization.
 
-### 17.4. CascadeType.ALL không phải lựa chọn an toàn mặc định
+### 17.4. CascadeType.ALL Is Not a Safe Default
 
-`ALL` bao gồm cả remove; trên shared master-data association có thể dẫn đến operations ngoài ý muốn. Thiết kế cascade theo aggregate ownership.
+`ALL` includes remove; on shared master-data associations it can trigger unintended deletions. Design cascades around aggregate ownership.
 
 ---
 
-## 18. persist hay merge khi có ID?
+## 18. Persist or Merge When an ID Is Present?
 
-Một quy tắc sai phổ biến:
+A common misconception:
 
-> “Nếu object có ID thì dùng merge, không có ID thì persist.”
+> "If the object has an ID use merge; if it has no ID use persist."
 
-Điều này **không phải luật JPA**.
+That is **not a JPA rule**.
 
-### 18.1. Assigned ID mới hoàn toàn có ID
+### 18.1. A Brand-New Entity with an Assigned ID Has an ID
 
 ```java
 CatalogProduct newProduct = new CatalogProduct(
@@ -914,46 +914,46 @@ CatalogProduct newProduct = new CatalogProduct(
 em.persist(newProduct);
 ```
 
-Nó là new entity dù ID không null.
+It is a new entity even though its ID is non-null.
 
-### 18.2. Detached entity có thể có ID
+### 18.2. A Detached Entity Can Have an ID
 
 ```java
-CatalogProduct detached = ...; // loaded từ EM trước
+CatalogProduct detached = ...; // loaded from a previous EM
 CatalogProduct managed = em.merge(detached);
 ```
 
-Đây là một workflow update/reattach state khác.
+This is a separate state-reattachment/update workflow.
 
-### 18.3. merge không làm detached instance managed
+### 18.3. merge Does Not Make the Detached Instance Managed
 
 ```java
 CatalogProduct managed = em.merge(detached);
-System.out.println(managed == detached); // Không mặc định true.
+System.out.println(managed == detached); // Not guaranteed to be true.
 ```
 
-JPA trả một managed instance chứa state được merge. Caller nên tiếp tục làm việc với **managed return value**.
+JPA returns a managed instance containing the merged state. Callers should continue working with the **returned managed value**.
 
-### 18.4. Merge có thể INSERT khi entity không tồn tại
+### 18.4. Merge Can INSERT When the Entity Does Not Exist
 
-Tùy state/ID/version/provider, `merge` một object không tìm được existing row có thể dẫn tới INSERT. Vì vậy không coi `merge` là "update-only" hoặc "safe if duplicate".
+Depending on state/ID/version/provider, merging an object without an existing row can execute an INSERT. Therefore do not treat `merge` as "update-only" or "safe when duplicate."
 
-### 18.5. Merge không giải quyết UNIQUE business key
+### 18.5. Merge Does Not Resolve UNIQUE Business Keys
 
-Nếu source object có ID khác nhưng SKU trùng, merge vẫn có thể làm DB báo UNIQUE violation.
+If the source object has a different ID yet a duplicate SKU, merge can still cause the DB to throw a UNIQUE violation.
 
 ---
 
-## 19. Vì sao dùng merge để “chữa” EntityExistsException là nguy hiểm?
+## 19. Why Using Merge to "Fix" EntityExistsException Is Dangerous
 
-Xét API:
+Consider an API:
 
 ```text
 POST /products
 body: { "id": 42, "name": "Attacker-controlled" }
 ```
 
-Nếu Product#42 đã tồn tại, yêu cầu tạo mới cần trả conflict hoặc áp idempotency contract. Nhưng code:
+If `Product#42` already exists, a create request should return a conflict or apply an idempotency contract. Yet code like:
 
 ```java
 try {
@@ -963,62 +963,62 @@ try {
 }
 ```
 
-có thể biến yêu cầu create thành **ghi đè bản ghi hiện hữu**, thậm chí vượt quyền.
+can turn a create request into **overwriting an existing record**, potentially bypassing authorization.
 
-### 19.1. Lỗi transaction trước đó chưa được giải quyết
+### 19.1. The Prior Transaction Error Remains Unresolved
 
-Khi persist/flush thất bại, transaction có thể đã rollback-only. Cố gọi merge trong cùng transaction không bảo đảm có thể commit.
+When persist/flush fails, the transaction may already be rollback-only. Calling `merge` in the same transaction does not guarantee it can commit.
 
-### 19.2. Mất dữ liệu do detached fields
+### 19.2. Data Loss from Detached Fields
 
-Merge có thể copy null/default fields từ payload vào managed entity, ghi đè fields client không được phép sửa.
+Merge can copy null/default fields from the payload onto the managed entity, overwriting fields the client had no permission to edit.
 
-### 19.3. Chưa xử lý optimistic version
+### 19.3. Optimistic Version Unhandled
 
-Nếu entity versioned, detached state có thể stale; merge có thể phát sinh `OptimisticLockException` thay vì xử lý duplicate.
+If the entity is versioned, detached state may be stale; merge can raise `OptimisticLockException` instead of resolving a duplicate.
 
-### 19.4. Hướng đúng theo intent
+### 19.4. Correct Approach by Intent
 
-- **Create-only:** persist entity mới; nếu duplicate trả conflict hoặc reconcile idempotency.
-- **Update-only:** load managed entity theo authorized scope, apply changes, kiểm tra version.
-- **Upsert:** định nghĩa rõ key, trường được phép update, database atomicity và conflict policy.
-- **Idempotent replay:** tìm operation outcome theo request key, không tự ghi lại.
+- **Create-only:** persist the new entity; on duplicate return conflict or reconcile idempotency.
+- **Update-only:** load the managed entity within authorized scope, apply changes, check version.
+- **Upsert:** explicitly define the key, updatable fields, database atomicity, and conflict policy.
+- **Idempotent replay:** look up operation outcome by request key rather than re-writing blindly.
 
 ---
 
-## 20. Spring Data JPA save không đồng nghĩa SQL INSERT
+## 20. Spring Data JPA `save` Does Not Equal SQL INSERT
 
-Spring Data JPA thường có:
+Spring Data JPA commonly uses:
 
 ```java
 Product saved = repository.save(product);
 ```
 
-Nhưng `save` có thể chọn `persist` hoặc `merge` tùy cơ chế nhận diện entity có phải new hay không.
+Yet `save` chooses between `persist` and `merge` depending on how it detects whether the entity is new.
 
-### 20.1. Nhận diện isNew
+### 20.1. `isNew` Detection
 
-Spring Data JPA thường dùng version attribute (nếu có version không phải primitive phù hợp), ID hoặc custom `Persistable.isNew()` để xác định state. Với assigned ID, nếu không cấu hình đúng, object mới nhưng `id != null` có thể bị coi là existing và đi qua `merge`.
+Spring Data JPA typically checks the version attribute (if an appropriate non-primitive version exists), the ID, or a custom `Persistable.isNew()` to determine state. With assigned IDs, if not configured properly, a brand-new object with `id != null` may be treated as existing and routed through `merge`.
 
-### 20.2. Vì sao quan trọng?
+### 20.2. Why Does This Matter?
 
-Bạn muốn API **create-only**, nhưng repository `save` có thể dùng merge và không biểu diễn điều kiện “không được update nếu ID tồn tại”.
+You may intend an API to be **create-only**, while `repository.save` calls `merge` and fails to enforce "must not update if ID already exists."
 
-### 20.3. Khi cần create-only mạnh
+### 20.3. When Strong Create-Only Semantics Are Needed
 
-Có thể dùng service với EntityManager `persist` rõ ràng, cùng database PK/UNIQUE. Khi dùng Spring Data repository, cần hiểu `isNew` strategy và không xem `save` là bằng chứng uniqueness đã được kiểm tra.
+Use a service calling EntityManager `persist` explicitly, backed by DB PK/UNIQUE constraints. When using Spring Data repositories, understand your `isNew` strategy and never treat `save` as proof that uniqueness was checked.
 
-### 20.4. saveAndFlush không phải commit
+### 20.4. saveAndFlush Is Not Commit
 
-`saveAndFlush` yêu cầu flush, giúp phát hiện một số lỗi sớm, nhưng transaction vẫn chưa chắc đã commit. Không phát event “created” trước commit chỉ vì saveAndFlush return.
+`saveAndFlush` triggers a flush, surfacing certain errors earlier, yet the transaction still has not committed. Do not emit a "created" event before commit just because `saveAndFlush` returned.
 
-### 20.5. Entity new detection không thay DB uniqueness
+### 20.5. New-Entity Detection Does Not Replace DB Uniqueness
 
-Dù Spring quyết định đúng persist, hai requests đồng thời vẫn có thể tạo cùng SKU/assigned ID. Constraints ở DB là hàng rào cuối.
+Even when Spring picks `persist` accurately, two concurrent requests can still attempt the same SKU or assigned ID. DB constraints remain the final barrier.
 
 ---
 
-## 21. Thời điểm phát hiện lỗi: persist, flush, commit
+## 21. Error Detection Timing: persist, flush, commit
 
 Timeline:
 
@@ -1027,161 +1027,161 @@ BEGIN TRANSACTION
     |
     v
 em.persist(newProduct)
-    |   có thể phát hiện identity collision
-    |   hoặc có thể chỉ schedule INSERT
+    |   may detect identity collision
+    |   or may only schedule INSERT
     v
 em.flush()
-    |   có thể chạy INSERT
-    |   có thể phát hiện DB duplicate PK / UNIQUE
+    |   may execute INSERT
+    |   may detect DB duplicate PK / UNIQUE
     v
 tx.commit()
-    |   có thể flush pending changes
-    |   có thể phát hiện constraints deferred/commit failure
+    |   may flush pending changes
+    |   may detect deferred constraints / commit failure
     v
-COMMITTED (chỉ nếu commit thực sự thành công)
+COMMITTED (only if commit actually succeeded)
 ```
 
-### 21.1. Lỗi ngay ở persist
+### 21.1. Error Right at persist
 
-Thường liên quan provider phát hiện state/identity conflict trong persistence context, hoặc SQL sớm vì IDENTITY generation/flush behavior.
+Usually involves provider state/identity conflicts in the persistence context, or eager SQL due to IDENTITY generation/flush behavior.
 
-### 21.2. Lỗi khi flush
+### 21.2. Error at flush
 
-Database có thể từ chối INSERT hoặc provider phát hiện entity conflicts khi đồng bộ.
+The database may reject the INSERT, or the provider detects entity conflicts while synchronizing.
 
-### 21.3. Lỗi khi commit
+### 21.3. Error at commit
 
-Nếu chưa flush hoặc database constraint được kiểm tra ở commit (ví dụ một số deferred constraints), exception có thể xuất hiện ở ranh giới commit.
+If no prior flush ran or database constraints are checked at commit (such as certain deferred constraints), the exception surfaces at the commit boundary.
 
-### 21.4. Exception có thể được wrap
+### 21.4. Exceptions May Be Wrapped
 
-Ví dụ resource-local `tx.commit` có thể bọc lỗi trong `RollbackException` hoặc loại `PersistenceException` khác; Spring transaction interceptor cũng có thể translate/wrap.
+For example, resource-local `tx.commit` may wrap errors in `RollbackException` or another `PersistenceException`; Spring's transaction interceptor can also translate/wrap them.
 
-### 21.5. Đừng dựa vào "persist return" để phát HTTP 201
+### 21.5. Do Not Return HTTP 201 Just Because `persist` Returned
 
-Chỉ xác nhận created sau khi transaction commit thành công. Với `@Transactional` proxy, commit diễn ra ngoài method body và trước khi lời gọi transactional trả quyền điều khiển hoàn toàn cho caller.
+Confirm creation only after the transaction commits cleanly. With a `@Transactional` proxy, commit occurs outside the method body before the transactional call fully returns control to the caller.
 
 ---
 
-## 22. Flush có giúp bắt lỗi sớm không?
+## 22. Does Flush Help Catch Errors Early?
 
 ```java
 em.persist(product);
 em.flush();
 ```
 
-Có. Với một số DB constraints không deferred và SQL được gửi ở flush, bạn có thể quan sát duplicate trước khi phần còn lại của method xử lý.
+Yes. For non-deferred DB constraints when SQL executes during flush, you can observe duplicates before the rest of the method continues.
 
-Nhưng:
+However:
 
-- `flush` không commit.
-- Một transaction khác có thể gây xung đột/commit outcome ảnh hưởng đến thao tác sau.
-- DB có deferred constraints.
-- Flush có thể đồng bộ **nhiều managed entities** khác đang dirty, không chỉ Product.
-- Lỗi ở commit vẫn có thể xảy ra.
-- Sau flush failure, transaction có thể không thể tiếp tục.
+- `flush` does not commit.
+- Another transaction can cause conflicts/commit outcomes affecting subsequent work.
+- DBs may have deferred constraints.
+- Flush synchronizes **many dirty managed entities**, not just Product.
+- Commit-time errors can still occur.
+- After a flush failure, the transaction may no longer be usable.
 
-### 22.1. Flush đúng lý do
+### 22.1. Flushing for the Right Reasons
 
-Hữu ích khi:
+Useful when:
 
-- Cần phát hiện lỗi DB trước khi chạy các bước trong **cùng DB transaction**.
-- Cần kiểm tra FK/UNIQUE ngay khi có SQL.
-- Muốn test persistence behavior cụ thể.
+- You need to detect DB errors before later steps in **the same DB transaction**.
+- You need to check FK/UNIQUE right when SQL executes.
+- You want to test specific persistence behavior.
 
-Không nên:
+Do not:
 
-- Flush rồi gửi email/payment trước commit.
-- Flush và coi như chắc chắn đã tạo resource.
-- Catch duplicate rồi tiếp tục INSERT hàng khác trong transaction bị lỗi.
+- Flush and then send emails/payments before commit.
+- Flush and assume the resource is permanently created.
+- Catch a duplicate and continue inserting other rows inside the failed transaction.
 
-### 22.2. Constraint deferrability
+### 22.2. Constraint Deferrability
 
-Một số database hỗ trợ constraints được kiểm tra cuối transaction. Với constraints như vậy, flush có thể pass và commit mới fail. Do đó **không có flush nào thay commit confirmation**.
+Some databases support constraints checked at transaction end. With deferred constraints, flush can pass while commit fails. Hence **no flush replaces commit confirmation**.
 
 ---
 
-## 23. Exception taxonomy: cùng lỗi business, nhiều lớp Java
+## 23. Exception Taxonomy: Same Business Error, Different Java Classes
 
-| Exception | Namespace | Ý nghĩa điển hình |
+| Exception | Namespace | Typical meaning |
 |---|---|---|
-| `EntityExistsException` | `jakarta.persistence` | JPA entity identity đã tồn tại trong ngữ cảnh persist |
-| `PersistenceException` | `jakarta.persistence` | Lỗi persistence tổng quát |
-| `RollbackException` | `jakarta.persistence` | Transaction commit không thể thành công |
-| `OptimisticLockException` | `jakarta.persistence` | Xung đột optimistic version |
-| `EntityNotFoundException` | `jakarta.persistence` | Referenced entity không tồn tại theo semantics |
-| `ConstraintViolationException` | `jakarta.validation` | Bean Validation vi phạm constraint trên Java bean |
-| `ConstraintViolationException` | `org.hibernate.exception` | Hibernate ORM báo database constraint violation |
-| `DataIntegrityViolationException` | `org.springframework.dao` | Spring data access translation cho lỗi integrity |
-| `DuplicateKeyException` | `org.springframework.dao` | Spring subtype khi duplicate key được phân loại phù hợp |
+| `EntityExistsException` | `jakarta.persistence` | JPA entity identity already exists in persist context |
+| `PersistenceException` | `jakarta.persistence` | General persistence failure |
+| `RollbackException` | `jakarta.persistence` | Transaction commit could not succeed |
+| `OptimisticLockException` | `jakarta.persistence` | Optimistic version conflict |
+| `EntityNotFoundException` | `jakarta.persistence` | Referenced entity does not exist per semantics |
+| `ConstraintViolationException` | `jakarta.validation` | Bean Validation constraint violated on Java bean |
+| `ConstraintViolationException` | `org.hibernate.exception` | Hibernate ORM reporting database constraint violation |
+| `DataIntegrityViolationException` | `org.springframework.dao` | Spring data access translation for integrity error |
+| `DuplicateKeyException` | `org.springframework.dao` | Spring subtype when duplicate key is classified accordingly |
 | `SQLIntegrityConstraintViolationException` | `java.sql` | JDBC-level integrity error |
-| `SQLException` | `java.sql` | Cơ sở chung của JDBC errors |
+| `SQLException` | `java.sql` | General base class for JDBC errors |
 
-### 23.1. Hai ConstraintViolationException là hai loại hoàn toàn khác
+### 23.1. The Two `ConstraintViolationException` Classes Are Completely Different
 
 ```java
 jakarta.validation.ConstraintViolationException
 org.hibernate.exception.ConstraintViolationException
 ```
 
-Cái đầu chứa tập `ConstraintViolation<?>` cho bean fields; cái sau có thể chứa constraint name/SQL exception khi DB từ chối.
+The first holds a set of `ConstraintViolation<?>` for bean fields; the second can hold a constraint name/SQL exception when the DB rejects a write.
 
-### 23.2. Không phải mọi database duplicate đều là EntityExistsException
+### 23.2. Not Every Database Duplicate Is EntityExistsException
 
-Provider có thể giữ underlying SQL constraint exception và bọc nó. Ứng dụng nên dựa vào cause/constraint semantics thay vì yêu cầu đúng một class.
+Providers may retain the underlying SQL constraint exception and wrap it. Applications should classify by cause/constraint semantics rather than demanding one specific class.
 
-### 23.3. Spring exception translation còn phụ thuộc boundary
+### 23.3. Spring Exception Translation Also Depends on Boundary
 
-Một repository bean có `@Repository`/Spring exception translation có thể xuất `DataIntegrityViolationException`. Nhưng exception ở commit phase qua transaction interceptor có thể có wrapper khác tùy stack. API handler cần hiểu đường đi thật.
+A repository bean with `@Repository`/Spring exception translation can emit `DataIntegrityViolationException`. Yet an exception at commit phase via a transaction interceptor may have a different wrapper depending on the stack. API handlers must understand the real path.
 
-### 23.4. Không catch Throwable hoặc mọi RuntimeException để trả 409
+### 23.4. Do Not Catch Throwable or Every RuntimeException and Return 409
 
-Lỗi database outage, null dereference hoặc mapping bug không phải duplicate conflict. Việc phân loại sai vừa làm mất khả năng quan sát vừa khiến client retry không đúng.
+Database outages, null dereferences, or mapping bugs are not duplicate conflicts. Misclassification harms observability and misleads clients into improper retries.
 
 ---
 
-## 24. Đọc nguyên nhân SQL: SQLState, vendor code, constraint name
+## 24. Reading SQL Causes: SQLState, Vendor Code, Constraint Name
 
-Một SQL constraint violation thường có các thông tin:
+An SQL constraint violation typically carries:
 
 - SQLState.
 - Vendor-specific numeric error code.
 - Constraint name.
 - Table/index name.
-- Message của driver.
-- Original SQL exception trong cause chain.
+- Driver message.
+- Original SQL exception in the cause chain.
 
-Ví dụ phổ biến (phải đối chiếu driver/DB/version mục tiêu):
+Common examples (verify against your target driver/DB/version):
 
-| Database | Dấu hiệu thường gặp của UNIQUE violation |
+| Database | Common sign of a UNIQUE violation |
 |---|---|
 | PostgreSQL | SQLSTATE `23505` |
-| MySQL/MariaDB | Duplicate entry vendor error `1062`, SQLSTATE thường `23000` |
-| SQL Server | Vendor errors như `2601`/`2627` |
+| MySQL/MariaDB | Duplicate entry vendor error `1062`, SQLSTATE typically `23000` |
+| SQL Server | Vendor errors such as `2601`/`2627` |
 | Oracle | `ORA-00001` |
-| H2 | Có thể dùng `23505` trong nhiều trường hợp |
+| H2 | Often uses `23505` in many modes |
 
-### 24.1. Không dựa vào SQLState class 23 một mình để khẳng định duplicate
+### 24.1. Do Not Rely on SQLState Class 23 Alone to Claim Duplicate
 
-`23xxx` liên quan integrity constraints, có thể gồm FK, NOT NULL, CHECK, UNIQUE. Muốn phân biệt chính xác cần code/constraint name theo driver.
+`23xxx` covers integrity constraints including FK, NOT NULL, CHECK, and UNIQUE. Distinguishing them accurately requires driver-specific codes or constraint names.
 
-### 24.2. Tên constraint rất hữu ích
+### 24.2. Constraint Names Are Very Useful
 
-`uk_product_tenant_sku` giúp trả lỗi business “SKU đã được dùng trong shop này”; `catalog_product_pkey` chỉ ra primary key conflict. Nhưng cách lấy constraint name là provider-specific và có thể khác theo dialect/driver.
+`uk_product_tenant_sku` lets you return "SKU is already used in this shop"; `catalog_product_pkey` points to a primary key conflict. Still, extracting constraint names is provider-specific and can vary by dialect/driver.
 
-### 24.3. Không parse tự do một error message thành business logic
+### 24.3. Do Not Freely Parse Error Messages into Business Logic
 
-Message text có thể thay theo locale, database version hoặc driver. Nếu không có stable code/constraint metadata, cần một cơ chế điều tra/lookup đáng tin sau rollback, không dựa vào `contains("duplicate")`.
+Message text can change by locale, database version, or driver. Without stable codes/constraint metadata, use reliable post-rollback lookup/diagnostics rather than `contains("duplicate")`.
 
-### 24.4. Không lộ raw SQL/constraint details ra API
+### 24.4. Do Not Expose Raw SQL/Constraint Details in APIs
 
-Log có thể lưu metadata an toàn để debug, nhưng response gửi client nên dùng mã lỗi ổn định như `PRODUCT_ID_ALREADY_EXISTS` hoặc `SKU_ALREADY_EXISTS`, không gửi SQL text có thể chứa PII.
+Logs can retain safe metadata for debugging, while client responses should use stable codes like `PRODUCT_ID_ALREADY_EXISTS` or `SKU_ALREADY_EXISTS`, never raw SQL text that could contain PII.
 
 ---
 
-## 25. Transaction sau EntityExistsException: rollback là lựa chọn mặc định an toàn
+## 25. Transactions After EntityExistsException: Rollback Is the Safe Default
 
-Đây là nguyên tắc quan trọng trong chương **Lỗi và phục hồi**.
+This is a core principle in the **Errors and Recovery** chapter.
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -1201,31 +1201,31 @@ try {
 }
 ```
 
-### 25.1. Vì sao phải rollback?
+### 25.1. Why Must You Roll Back?
 
-Lỗi persistence trong transaction có thể đánh dấu transaction rollback-only hoặc làm persistence context không còn trạng thái tin cậy. Ngay cả khi provider/DB cho phép một số statement errors được xử lý đặc biệt, không nên mặc định có thể tiếp tục cùng transaction.
+A persistence error inside a transaction can mark it rollback-only or leave the persistence context in an unreliable state. Even if a provider/DB allows special handling for certain statement errors, never assume you can continue the same transaction.
 
-### 25.2. Với PostgreSQL, statement error thường làm transaction không dùng tiếp được
+### 25.2. In PostgreSQL, Statement Errors Normally Render the Transaction Unusable
 
-Trong transaction thông thường, sau một SQL error, các statements tiếp theo có thể báo “current transaction is aborted” cho tới rollback. Đây là một ví dụ cụ thể cho thấy catch exception **không phục hồi database transaction**.
+In a normal transaction, after an SQL error, subsequent statements fail with "current transaction is aborted" until rollback. This is a concrete example showing why catching the exception **does not heal the database transaction**.
 
-### 25.3. Không tiếp tục dùng EntityManager sau failed flush như chưa có lỗi
+### 25.3. Do Not Keep Using EntityManager After a Failed Flush as If Nothing Happened
 
-Sau rollback/failed persistence operation, nên kết thúc attempt và sử dụng transaction/persistence context mới khi cần retry hoặc đọc outcome. Đừng dựa vào managed objects đã tham gia attempt thất bại để suy luận state committed.
+After rollback or a failed persistence operation, end the attempt and use a fresh transaction/persistence context if you need to retry or read outcomes. Do not rely on managed objects from a failed attempt to infer committed state.
 
-### 25.4. Đừng chỉ gọi em.clear sau lỗi
+### 25.4. Do Not Simply Call `em.clear` After an Error
 
-`em.clear()` detach entities; nó **không tự rollback** database transaction, không xóa duplicate row và không sửa sequence/cascade logic.
+`em.clear()` detaches entities; it **does not roll back** the database transaction, delete duplicate rows, or fix sequence/cascade logic.
 
-### 25.5. Exception do business precheck khác SQL failure
+### 25.5. Exceptions from Business Prechecks Differ from SQL Failures
 
-Nếu service phát hiện SKU đã tồn tại **trước khi gửi INSERT**, nó có thể từ chối theo transaction policy. Nhưng nếu lỗi đã xảy ra ở flush/DB, luôn xử lý transaction state thực tế, không gộp chung với một business exception thuần.
+If a service detects an existing SKU **before sending an INSERT**, it can reject per transaction policy. Once an error occurs at flush/DB level, always respect the actual transaction state rather than treating it like a pure business validation exception.
 
 ---
 
-## 26. Transaction resource-local với EntityManager mới cho mỗi attempt
+## 26. Resource-Local Transactions with a Fresh EntityManager per Attempt
 
-Một skeleton an toàn:
+A safe skeleton:
 
 ```java
 public long createOnce(
@@ -1264,23 +1264,23 @@ public long createOnce(
 }
 ```
 
-`CreateProductCommand` là DTO do ứng dụng định nghĩa.
+`CreateProductCommand` is an application-defined DTO.
 
-### 26.1. Không dùng EntityTransaction khi EM được JTA quản lý
+### 26.1. Do Not Use EntityTransaction When the EM Is JTA-Managed
 
-Ví dụ trên là **resource-local JPA**. Với Spring/JTA container-managed EntityManager, transaction manager quản lý begin/commit/rollback.
+The example above is **resource-local JPA**. With a Spring/JTA container-managed EntityManager, the transaction manager owns begin/commit/rollback.
 
-### 26.2. Mở context mới khi phân loại kết quả
+### 26.2. Open a New Context When Classifying Outcomes
 
-Nếu sau duplicate cần kiểm tra existing record, hãy để original transaction rollback trước rồi dùng một **new transaction/context** hoặc repository call thích hợp. Đừng query ngay bằng một session đang lỗi.
+If after a duplicate you need to inspect the existing record, let the original transaction roll back first, then use a **new transaction/context** or appropriate repository call. Do not query using a broken session.
 
-### 26.3. Không biến exception thành success trước khi biết outcome
+### 26.3. Do Not Turn an Exception into Success Before Knowing the Outcome
 
-Nếu lỗi là duplicate PK, không có nghĩa request này đã được xử lý trước đó thành công. Có thể một user khác đã chiếm ID hoặc một data migration làm lệch generator.
+If the error is a duplicate PK, that does not mean this specific request succeeded earlier. Another user may have claimed that ID, or a data migration may have skewed the generator.
 
 ---
 
-## 27. Spring @Transactional: commit thường xảy ra sau method body
+## 27. Spring @Transactional: Commit Normally Occurs After the Method Body
 
 ```java
 @Service
@@ -1305,9 +1305,9 @@ public class ProductCreationService {
 }
 ```
 
-Method body có thể return ID trước khi transaction interceptor flush/commit. Caller chỉ có thể coi operation thành công sau khi lời gọi transactional hoàn tất không lỗi.
+The method body can return the ID before the transaction interceptor flushes/commits. Callers can consider the operation successful only after the transactional call completes without error.
 
-### 27.1. try/catch trong method có thể không bắt được commit failure
+### 27.1. A try/catch Inside the Method May Miss Commit Failures
 
 ```java
 @Transactional
@@ -1316,65 +1316,65 @@ public long create(...) {
         em.persist(product);
         return product.getId();
     } catch (EntityExistsException ex) {
-        // Có thể không chạy vì lỗi xuất hiện sau method body.
+        // May not execute because the error surfaces after the method body.
     }
 }
 ```
 
-### 27.2. Đặt transaction boundary và classification ở hai tầng
+### 27.2. Separate Transaction Boundaries and Classification Across Layers
 
-Một kiến trúc:
+An architecture:
 
 ```text
 Controller / Coordinator
     |
-    +-- gọi ProductCreationService.createOnce(...)
+    +-- calls ProductCreationService.createOnce(...)
            | @Transactional
            | persist -> flush/commit
            v
          success / failure
     |
-    +-- phân loại failure ở bên ngoài transaction
-    +-- nếu cần, mở transaction mới đọc existing outcome
-    +-- trả HTTP response
+    +-- classify failure outside the transaction
+    +-- if needed, open new transaction to read existing outcome
+    +-- return HTTP response
 ```
 
-### 27.3. Self-invocation
+### 27.3. Self-Invocation
 
-Nếu method `@Transactional` được gọi qua `this.createOnce()` trong cùng Spring proxy-based bean, transaction advice có thể bị bypass. Cần phân tách service hoặc dùng transaction orchestration phù hợp.
+If a `@Transactional` method is called via `this.createOnce()` inside the same Spring proxy-based bean, transaction advice can be bypassed. Split services or use appropriate transaction orchestration.
 
-### 27.4. Checked exceptions và rollback rules
+### 27.4. Checked Exceptions and Rollback Rules
 
-Spring mặc định rollback với unchecked exceptions/errors trong nhiều cấu hình, nhưng checked exceptions và custom rollback policy cần kiểm tra. Khi persistence failure xảy ra, không “cố commit” chỉ vì một exception đã được catch.
+Spring rolls back by default on unchecked exceptions and errors in many configurations, whereas checked exceptions and custom rollback policies need verification. When a persistence failure occurs, never "try to commit" simply because an exception was caught.
 
 ---
 
-## 28. Khi nào trả 409 Conflict?
+## 28. When Should You Return 409 Conflict?
 
-Một POST create-only có thể trả `409 Conflict` nếu resource identifier/business key đã tồn tại và request không có quyền update.
+A create-only POST can return `409 Conflict` if the resource identifier/business key already exists and the request lacks update semantics.
 
-| Tình huống | Hướng outcome |
+| Scenario | Outcome direction |
 |---|---|
-| Client tự cấp ID, ID đã được người khác dùng | 409 hoặc domain conflict code |
-| SKU đã tồn tại trong tenant | 409 hoặc mã `SKU_ALREADY_EXISTS` |
-| Retry idempotent, cùng key và cùng payload đã xử lý | Trả lại outcome ban đầu theo contract |
-| Cùng idempotency key nhưng payload khác | 409/validation conflict |
-| Trùng ID do sequence hỏng | Lỗi hệ thống, điều tra generator; không đổ cho client |
-| DB unavailable | Server error/retry policy; không giả là duplicate |
-| Optimistic version stale khi update | 409/412 tùy API precondition |
-| Duplicate create do two requests | Một thành công, một conflict/idempotent result |
+| Client supplied ID, ID already used by someone else | 409 or domain conflict code |
+| SKU already exists in tenant | 409 or `SKU_ALREADY_EXISTS` code |
+| Idempotent retry, same key and same payload already processed | Return original outcome per contract |
+| Same idempotency key with different payload | 409/validation conflict |
+| ID collision due to broken sequence | System error; investigate generator; do not blame client |
+| DB unavailable | Server error/retry policy; do not pretend duplicate |
+| Stale optimistic version on update | 409/412 per API precondition |
+| Duplicate create from two concurrent requests | One succeeds, one gets conflict/idempotent result |
 
-### 28.1. 409 không phải quy tắc duy nhất
+### 28.1. 409 Is Not the Only Rule
 
-Tùy API contract, create với client-chosen URI có thể dùng `PUT` idempotent, hoặc `POST` với idempotency key; một số conflicts có thể biểu diễn bằng `422` hay các mã khác. Điều quan trọng là **semantics nhất quán**.
+Depending on the API contract, creates with client-chosen URIs may use idempotent `PUT`, or `POST` with an idempotency key; some conflicts may be represented as `422` or other codes. What matters is **consistent semantics**.
 
-### 28.2. Không trả “tồn tại” nếu làm lộ tài nguyên tenant khác
+### 28.2. Do Not Report "Exists" If Doing So Leaks Another Tenant's Resource
 
-Với multitenancy, một ID không thuộc authorized scope có thể được trả 404 theo security policy, thay vì “ID này thuộc tenant B”.
+In multi-tenancy, an ID outside authorized scope may return 404 per security policy rather than "this ID belongs to tenant B."
 
-### 28.3. Không cần lộ constraint name trong response
+### 28.3. Do Not Expose Constraint Names in Responses
 
-`uk_product_tenant_sku` là metadata nội bộ. Response có thể là:
+`uk_product_tenant_sku` is internal metadata. Responses can look like:
 
 ```json
 {
@@ -1385,9 +1385,9 @@ Với multitenancy, một ID không thuộc authorized scope có thể được 
 
 ---
 
-## 29. Rủi ro race của existsById và existsBySku
+## 29. Race Risks of `existsById` and `existsBySku`
 
-Sai lầm quen thuộc:
+A familiar mistake:
 
 ```java
 if (!repository.existsById(id)) {
@@ -1395,7 +1395,7 @@ if (!repository.existsById(id)) {
 }
 ```
 
-Hai requests đồng thời:
+Two concurrent requests:
 
 ```text
 Time      Transaction A               Transaction B
@@ -1409,27 +1409,27 @@ T6                                    PK violation / rollback
 -------------------------------------------------------
 ```
 
-### 29.1. Precheck chỉ cải thiện UX
+### 29.1. Prechecks Only Improve UX
 
-Nó có thể giúp trả lỗi sớm trong phần lớn requests, nhưng không đóng race window giữa SELECT và INSERT.
+They can fail fast for most requests, yet never close the race window between SELECT and INSERT.
 
-### 29.2. Khóa row không tồn tại không portable
+### 29.2. Locking Non-Existent Rows Is Not Portable
 
-Nếu SELECT không tìm thấy row, không có existing row thông thường để áp `PESSIMISTIC_WRITE`. Một số databases có gap/key-range locking đặc thù; không suy luận JPA locking một query rỗng sẽ bảo vệ mọi concurrent inserts.
+If SELECT finds no row, there is no existing row to attach `PESSIMISTIC_WRITE` to. Some databases have specialized gap/key-range locking; never assume a JPA lock on an empty query prevents all concurrent inserts.
 
-### 29.3. Database UNIQUE/PRIMARY KEY là nguồn quyết định cuối
+### 29.3. Database UNIQUE/PRIMARY KEY Is the Final Arbiter
 
-Ngay cả khi precheck pass, INSERT có thể fail do conflict concurrent. Service phải chuẩn bị xử lý lỗi đó.
+Even when a precheck passes, INSERT can fail from a concurrent conflict. Services must handle that error cleanly.
 
-### 29.4. Precheck và authorization
+### 29.4. Prechecks and Authorization
 
-Nếu `existsBySku` query không giới hạn tenant, nó có thể tiết lộ SKU của tenant khác. Hãy xây query theo authorized scope.
+If an `existsBySku` query is not tenant-scoped, it can leak SKUs from other tenants. Always scope queries to the authorized context.
 
 ---
 
-## 30. Idempotency: duplicate request khác duplicate entity
+## 30. Idempotency: Duplicate Requests Differ from Duplicate Entities
 
-Client gửi request tạo Product:
+A client sends a request to create a Product:
 
 ```json
 {
@@ -1438,19 +1438,19 @@ Client gửi request tạo Product:
 }
 ```
 
-Server commit Product nhưng HTTP response mất. Client retry. Nếu server tạo Product ID mới mỗi lần, duplicate request có thể vi phạm UNIQUE SKU hoặc tạo hai records khi không có constraint.
+The server commits the Product, yet the HTTP response is lost. The client retries. If the server generates a new Product ID each time, the duplicate request can hit the UNIQUE SKU constraint—or create two records if no constraint exists.
 
-### 30.1. Idempotency key
+### 30.1. Idempotency Key
 
-Client cung cấp một operation key:
+The client provides an operation key:
 
 ```text
 Idempotency-Key: create-product-req-abc123
 ```
 
-Server lưu kết quả operation theo namespace phù hợp, ví dụ `(tenant_id, idempotency_key)`.
+The server stores operation outcomes under an appropriate namespace, such as `(tenant_id, idempotency_key)`.
 
-### 30.2. Một bảng operation outcome
+### 30.2. An Operation Outcome Table
 
 ```sql
 CREATE TABLE idempotent_operation (
@@ -1465,9 +1465,9 @@ CREATE TABLE idempotent_operation (
 );
 ```
 
-Tên/bộ fields là ví dụ. Một hệ thống thực cần transaction strategy, status lifecycle và expiration policy phù hợp.
+Names/fields are illustrative. A real system needs an appropriate transaction strategy, status lifecycle, and expiration policy.
 
-### 30.3. Lần đầu
+### 30.3. First Attempt
 
 ```text
 BEGIN
@@ -1478,41 +1478,41 @@ BEGIN
 COMMIT
 ```
 
-### 30.4. Lần retry
+### 30.4. Retry Attempt
 
 ```text
 Lookup operation key
   |
-  +-- Đã hoàn tất + same payload:
+  +-- Completed + same payload:
   |      Return stored outcome
   |
-  +-- Đã tồn tại + different payload:
+  +-- Exists + different payload:
   |      Conflict: idempotency key reused
   |
-  +-- Đang xử lý:
+  +-- In progress:
   |      Wait/poll/retry according to contract
   |
-  +-- Chưa tồn tại:
+  +-- Does not exist:
          Claim key atomically, process
 ```
 
-### 30.5. Phải bảo vệ cuộc đua hai requests cùng key
+### 30.5. Protect Against Two Concurrent Requests with the Same Key
 
-Chỉ `SELECT` check-then-insert cũng có race. UNIQUE key/atomic claim/locking cần bảo vệ operation row. Trong nhiều databases, khi gặp duplicate-key error, transaction hiện tại phải rollback trước khi đọc lại outcome ở transaction mới.
+A `SELECT` check-then-insert also races. A UNIQUE key/atomic claim/lock must protect the operation row. In many databases, on a duplicate-key error the current transaction must roll back before reading the outcome in a fresh transaction.
 
-### 30.6. Unique business key không phải luôn idempotency key
+### 30.6. A Unique Business Key Is Not Always an Idempotency Key
 
-Hai khách hàng có thể gửi hai requests khác nhau cùng SKU; đó là conflict, không phải hai lần của cùng operation. Không trả lại success cũ chỉ vì SKU trùng.
+Two customers may submit two distinct requests with the same SKU; that is a conflict, not a replay of the same operation. Never return the earlier success solely because the SKU collided.
 
 ---
 
-## 31. Upsert là một hợp đồng, không phải phương án cứu lỗi mặc định
+## 31. Upsert Is a Contract, Not a Default Error-Recovery Shortcut
 
-Upsert nghĩa là:
+Upsert means:
 
-> Nếu key chưa tồn tại thì INSERT; nếu đã tồn tại thì UPDATE hoặc DO NOTHING theo quy tắc định nghĩa trước.
+> If the key does not exist yet, INSERT; if it already exists, UPDATE or DO NOTHING according to a pre-defined rule.
 
-Có thể dùng database-specific SQL, ví dụ PostgreSQL:
+Database-specific SQL may be used, e.g., PostgreSQL:
 
 ```sql
 INSERT INTO catalog_product (
@@ -1525,33 +1525,33 @@ ON CONFLICT (product_id)
 DO NOTHING;
 ```
 
-Đây là **SQL của PostgreSQL**, không phải JPQL portable.
+This is **PostgreSQL SQL**, not portable JPQL.
 
-### 31.1. Conflict target phải đúng business key
+### 31.1. Conflict Target Must Match the Business Key
 
-`ON CONFLICT(product_id)` xử lý PK conflict. Nếu business muốn upsert theo `(tenant_id, sku)`, phải dùng conflict target phù hợp và unique index/constraint tương ứng.
+`ON CONFLICT(product_id)` handles PK conflicts. If business logic wants to upsert by `(tenant_id, sku)`, specify that conflict target with a matching unique index/constraint.
 
-### 31.2. DO NOTHING không nghĩa “đã tạo”
+### 31.2. DO NOTHING Does Not Mean "Created"
 
-Nếu row đã tồn tại, `DO NOTHING` không INSERT. Service cần kiểm tra affected rows/returning và trả outcome đúng — không báo Created mới một cách máy móc.
+If the row already existed, `DO NOTHING` performs no INSERT. The service must inspect affected rows / RETURNING and report the true outcome—do not blindly report newly Created.
 
-### 31.3. DO UPDATE có thể ghi đè dữ liệu
+### 31.3. DO UPDATE Can Overwrite Data
 
-`ON CONFLICT ... DO UPDATE` là một **update thật**, cần authorization, expected version/merge policy, audit và concurrency contract. Không dùng chỉ để triệt duplicate-key exception.
+`ON CONFLICT ... DO UPDATE` is a **real update**, requiring authorization, an expected version/merge policy, auditing, and a concurrency contract. Never use it merely to silence duplicate-key exceptions.
 
-### 31.4. Upsert bypass entity callbacks nếu dùng native SQL
+### 31.4. Upsert Bypasses Entity Callbacks When Using Native SQL
 
-Raw upsert không tự chạy JPA entity lifecycle callbacks, Bean Validation, dirty checking hay entity-level version management. Cần xử lý thêm và tránh stale persistence context/L2.
+Raw upserts do not trigger JPA entity lifecycle callbacks, Bean Validation, dirty checking, or entity-level version management. Handle those explicitly and avoid stale persistence context/L2 caches.
 
 ### 31.5. Portability
 
-MySQL/MariaDB, SQL Server và Oracle có cú pháp/cơ chế khác như `ON DUPLICATE KEY` hoặc `MERGE`, với các điều kiện concurrency riêng. Không copy PostgreSQL SQL vào JPQL và kỳ vọng chạy mọi database.
+MySQL/MariaDB, SQL Server, and Oracle have different syntax/mechanisms like `ON DUPLICATE KEY` or `MERGE`, each with specific concurrency conditions. Do not paste PostgreSQL SQL into JPQL expecting it to run across all databases.
 
 ---
 
-## 32. Race giữa hai transactions và database isolation
+## 32. Races Between Two Transactions and Database Isolation
 
-Giả sử hai transactions muốn tạo cùng `sku=BOOK-JPA`.
+Suppose two transactions try to create the same `sku=BOOK-JPA`.
 
 ```text
 A: BEGIN
@@ -1561,100 +1561,100 @@ B: BEGIN
 B: SELECT sku=BOOK-JPA -> no rows
 
 A: INSERT sku=BOOK-JPA
-B: INSERT sku=BOOK-JPA  [wait/conflict tùy DB]
+B: INSERT sku=BOOK-JPA  [wait/conflict depending on DB]
 
 A: COMMIT
 B: UNIQUE violation / rollback
 ```
 
-### 32.1. READ COMMITTED không ngăn check-then-insert race
+### 32.1. READ COMMITTED Does Not Prevent Check-Then-Insert Races
 
-Mỗi SELECT có thể hợp lệ ở thời điểm nó chạy nhưng thiếu atomicity với INSERT sau.
+Each SELECT can be valid when it runs while lacking atomicity with the subsequent INSERT.
 
-### 32.2. REPEATABLE READ không tự bảo đảm uniqueness toàn bảng
+### 32.2. REPEATABLE READ Does Not Guarantee Table-Wide Uniqueness
 
-Snapshot isolation có thể làm cả hai thấy row chưa tồn tại, nhưng UNIQUE constraint vẫn phải quyết định concurrent INSERT. Không dùng isolation label thay database index constraint.
+Snapshot isolation can show both transactions that the row is absent, leaving the UNIQUE constraint to arbitrate concurrent INSERTs. Do not substitute isolation labels for database index constraints.
 
-### 32.3. SERIALIZABLE có thể yêu cầu retry
+### 32.3. SERIALIZABLE May Require Retries
 
-Database có thể abort một transaction vì serialization conflict. Retry phải chạy **toàn transaction** trong context mới; không dùng kết luận “SKU absent” từ snapshot cũ.
+The database may abort a transaction on a serialization conflict. Retries must re-run **the entire transaction** in a fresh context; do not reuse the "SKU absent" conclusion from the old snapshot.
 
-### 32.4. Unique constraint vẫn cần dù transaction isolation mạnh
+### 32.4. Unique Constraints Remain Necessary Even Under Strong Isolation
 
-Đặt UNIQUE business key là cách diễn đạt invariant trực tiếp, bảo vệ cả JDBC writers, migrations và các ứng dụng khác.
+Defining a UNIQUE business key directly expresses the invariant and protects against JDBC writers, migrations, and other applications.
 
-### 32.5. Khi không có natural unique key rõ
+### 32.5. When No Clear Natural Unique Key Exists
 
-Domain phải xác định thế nào là “cùng một resource”. Không dựa vào tên/title gần giống hoặc request timestamp để tự suy ra duplicate tuyệt đối.
+The domain must define what constitutes "the same resource." Do not infer absolute duplicates based on similar titles/names or request timestamps.
 
 ---
 
-## 33. Retry: khi nào nên, khi nào không?
+## 33. Retrying: When to Do It and When Not To
 
-| Nguyên nhân | Retry nguyên request? | Ghi chú |
+| Cause | Retry same request? | Notes |
 |---|---|---|
-| ID generator tạm xung đột do triển khai lỗi | Không retry mù | Sửa generator/configuration, xác minh outcome |
-| Assigned ID do client đã dùng | Thường không | Trả conflict |
-| SKU trùng business key | Không tự retry | Cần user chọn SKU khác hoặc contract upsert |
-| Duplicate idempotency key, cùng payload | Không làm lại side effects | Trả stored outcome |
-| Duplicate idempotency key, payload khác | Không | Báo key reuse conflict |
-| Deadlock/serialization failure | Có thể, giới hạn | Transaction mới + backoff + re-evaluate |
-| Connection lost trước khi biết commit outcome | Cần reconciliation | Không tự giả commit thất bại |
-| Validation name blank | Không | Input invalid, sửa dữ liệu |
-| FK missing | Không tự | Kiểm tra reference/authorization |
-| DB maintenance lock timeout | Có thể theo policy | Đừng bỏ concurrency protection |
+| Temporary ID generator collision from faulty deployment | Do not retry blindly | Fix generator/configuration, verify outcome |
+| Client-assigned ID already taken | Usually no | Return conflict |
+| Duplicate SKU business key | Do not auto-retry | User must pick another SKU or use upsert contract |
+| Duplicate idempotency key, same payload | Do not repeat side effects | Return stored outcome |
+| Duplicate idempotency key, different payload | No | Report key-reuse conflict |
+| Deadlock/serialization failure | Possible, bounded | New transaction + backoff + re-evaluate |
+| Connection lost before knowing commit outcome | Needs reconciliation | Never assume commit failed |
+| Blank name validation | No | Invalid input; fix data |
+| Missing FK | Not automatically | Check reference/authorization |
+| DB maintenance lock timeout | Possible per policy | Do not drop concurrency protection |
 
-### 33.1. Retry toàn unit of work
+### 33.1. Retry the Entire Unit of Work
 
-Không bắt một `EntityExistsException` rồi chỉ gọi `em.persist` lần nữa trên cùng entity/context bị lỗi. Nếu có retry hợp lệ, rollback attempt cũ và xây attempt mới.
+Do not catch `EntityExistsException` and simply call `em.persist` again on the same failed entity/context. When a retry is valid, roll back the old attempt and construct a fresh one.
 
-### 33.2. Retry duplicate PK với ID mới có thể gây duplicate business operation
+### 33.2. Retrying Duplicate PK with a New ID Can Duplicate Business Operations
 
-Nếu request đầu tiên đã commit nhưng response mất, retry với ID mới có thể tạo bản ghi thứ hai. Phải xác định outcome bằng idempotency key/business uniqueness trước khi sinh ID mới.
+If the first request committed while the response was lost, retrying with a new ID can create a second record. Determine the outcome via an idempotency key or business uniqueness before generating a new ID.
 
-### 33.3. Backoff không thay correctness
+### 33.3. Backoff Does Not Fix Correctness
 
-Đợi 500ms rồi thử INSERT cùng ID/UNIQUE key vẫn sẽ fail nếu record vẫn tồn tại. Retry phải dựa trên nguyên nhân transient, không phải mọi constraint violation.
+Waiting 500ms and retrying an INSERT with the same ID/UNIQUE key will still fail while the record exists. Retries must be reserved for transient causes, not arbitrary constraint violations.
 
 ---
 
-## 34. Phân biệt duplicate PK với optimistic lock conflict
+## 34. Distinguishing Duplicate PK from Optimistic Lock Conflicts
 
-Một UPDATE entity stale:
+Updating a stale entity:
 
 ```text
 A: load Product#42 version=5
 B: load Product#42 version=5
 B: update name, commit version=6
-A: update name dựa trên version=5
+A: update name based on version=5
    -> OptimisticLockException
 ```
 
-Đây không phải create duplicate. A đang cố ghi thay đổi dựa vào snapshot cũ.
+This is not a duplicate create. A is attempting to write changes based on an outdated snapshot.
 
-### 34.1. Không catch OptimisticLockException và merge mù quáng
+### 34.1. Do Not Catch OptimisticLockException and Blindly Merge
 
-Merge lại detached state cũ có thể overwrite update của B hoặc tiếp tục conflict. Cần reload và áp business merge policy, hoặc báo client version conflict.
+Merging stale detached state can overwrite B's update or keep conflicting. Reload and apply a business merge policy, or notify the client of a version conflict.
 
-### 34.2. Duplicate create xử lý khác stale update
+### 34.2. Duplicate Create Handling Differs from Stale Updates
 
-| Operation | Lỗi đúng bản chất |
+| Operation | True nature of error |
 |---|---|
-| INSERT id=42 khi id=42 đã tồn tại | Duplicate primary key / identity |
-| INSERT id=43 nhưng SKU đã dùng | Unique business key |
-| UPDATE id=42 với version cũ | Optimistic concurrency |
-| DELETE id=42 đang được FK tham chiếu | Referential integrity |
-| INSERT order_line tham chiếu customer không tồn tại | Foreign key violation |
+| INSERT id=42 when id=42 already exists | Duplicate primary key / identity |
+| INSERT id=43 when SKU is already taken | Unique business key |
+| UPDATE id=42 with stale version | Optimistic concurrency |
+| DELETE id=42 still referenced by FK | Referential integrity |
+| INSERT order_line referencing non-existent customer | Foreign key violation |
 
-### 34.3. @Version không thay UNIQUE
+### 34.3. @Version Does Not Replace UNIQUE
 
-Hai entities mới mỗi cái có version 0 vẫn có thể cùng SKU; DB UNIQUE mới chặn conflict đó.
+Two new entities each starting at version 0 can still share the same SKU; only DB UNIQUE blocks that conflict.
 
 ---
 
-## 35. save DTO: tránh copy primary key không chủ đích
+## 35. Saving DTOs: Avoid Unintentionally Copying Primary Keys
 
-Một mapper nguy hiểm:
+A dangerous mapper:
 
 ```java
 public CatalogProduct toEntity(CreateProductRequest dto) {
@@ -1667,9 +1667,9 @@ public CatalogProduct toEntity(CreateProductRequest dto) {
 }
 ```
 
-Nếu create endpoint đáng lẽ do server cấp ID, client có thể gửi ID cũ và gây duplicate hoặc thử ghi đè.
+If the create endpoint is supposed to assign IDs server-side, a client could pass an old ID and trigger duplicates or attempt overwrites.
 
-### 35.1. Tách request DTO create và update
+### 35.1. Separate Create and Update Request DTOs
 
 ```java
 public record CreateProductRequest(
@@ -1683,17 +1683,17 @@ public record RenameProductRequest(
 ) { }
 ```
 
-Create request không có ID nếu ID do server sở hữu.
+Create requests omit the ID when the server owns ID allocation.
 
-### 35.2. Tenant được xác định server-side
+### 35.2. Tenant Is Determined Server-Side
 
 ```java
 String tenantId = currentUser.authorizedTenantId();
 ```
 
-Không tin vào client-supplied tenantId cho primary/scoped business key.
+Never trust a client-supplied `tenantId` for primary or scoped business keys.
 
-### 35.3. Update luôn load authorized entity trước
+### 35.3. Updates Always Load the Authorized Entity First
 
 ```java
 CatalogProduct product = em.createQuery(
@@ -1712,15 +1712,15 @@ CatalogProduct product = em.createQuery(
 product.rename(request.name());
 ```
 
-### 35.4. Không dùng merge của toàn object từ JSON để giải quyết ID
+### 35.4. Do Not Merge Entire JSON Objects to Resolve IDs
 
-API layer nên kiểm soát fields được phép sửa, authorization và optimistic concurrency; `merge` không phải mass assignment guard.
+The API layer should control editable fields, authorization, and optimistic concurrency; `merge` is not a mass-assignment guard.
 
 ---
 
-## 36. Nhiều entities trong cùng transaction: rollback toàn bộ
+## 36. Multiple Entities in One Transaction: Whole Transaction Rolls Back
 
-Một checkout transaction:
+A checkout transaction:
 
 ```text
 BEGIN
@@ -1731,25 +1731,25 @@ BEGIN
 COMMIT
 ```
 
-Nếu OrderLine 2 gây duplicate PK và transaction rollback, **SalesOrder, OrderLine 1 và OutboxEvent** trong cùng database transaction cũng không được commit.
+If OrderLine 2 triggers a duplicate PK and the transaction rolls back, **SalesOrder, OrderLine 1, and OutboxEvent** in the same database transaction are not committed either.
 
-### 36.1. Không cố “giữ phần thành công” trong transaction đã hỏng
+### 36.1. Do Not Try to "Keep the Successful Part" in a Broken Transaction
 
-Nếu business cần partial success (ví dụ import rows độc lập), phải thiết kế transactions riêng/batch boundaries/validation policy từ đầu, không catch exception rồi commit phần còn lại tùy ý.
+If the business requires partial success (such as importing independent rows), design separate transactions, batch boundaries, and validation policies upfront rather than catching exceptions and trying to commit remaining pieces ad hoc.
 
-### 36.2. External side effects không rollback
+### 36.2. External Side Effects Do Not Roll Back
 
-Nếu email đã gửi ngay sau INSERT OrderLine 1, DB rollback không xóa email. Dùng outbox/after-commit theo durability requirements.
+If an email was sent right after inserting OrderLine 1, a DB rollback does not unsend the email. Use an outbox or after-commit execution per durability requirements.
 
-### 36.3. Idempotent rerun sau failure
+### 36.3. Idempotent Rerun After Failure
 
-Nếu transaction chắc chắn rollback, có thể xây attempt mới. Nếu commit outcome **không rõ** do connection loss, cần reconcile trước khi retry.
+If the transaction definitely rolled back, you can build a new attempt. If the commit outcome is **unknown** due to connection loss, reconcile before retrying.
 
 ---
 
-## 37. Commit outcome không rõ: tình huống khó nhất
+## 37. Unknown Commit Outcome: The Hardest Scenario
 
-Giả sử:
+Suppose:
 
 ```text
 Application:
@@ -1762,52 +1762,52 @@ Database:
   OR transaction may not have committed
 ```
 
-Ứng dụng không thể suy từ connection error rằng transaction chắc chắn rollback.
+The application cannot deduce from a connection error that the transaction definitely rolled back.
 
-### 37.1. Retry bằng key mới có nguy cơ duplicate
+### 37.1. Retrying with a New Key Risks Duplicates
 
-Nếu lần đầu đã commit, lần hai tạo resource mới có thể nhân đôi side effects.
+If the first attempt committed, the second attempt creates a new resource and can duplicate side effects.
 
-### 37.2. Thiết kế để điều tra outcome
+### 37.2. Design to Investigate Outcomes
 
-- Client-supplied idempotency key có unique constraint.
-- Server-generated operation ID có persisted outcome.
-- Business key/ledger entry có uniqueness.
-- Reconciliation query trong **transaction/context mới**, theo authorized scope.
-- Outbox/event IDs để ngăn xử lý trùng ở consumers.
+- Client-supplied idempotency key backed by a unique constraint.
+- Server-generated operation ID with a persisted outcome.
+- Business keys / ledger entries with uniqueness.
+- Reconciliation queries in a **new transaction/context** within authorized scope.
+- Outbox/event IDs to prevent duplicate consumer processing.
 
-### 37.3. Không khẳng định exactly once chỉ vì có @Transactional
+### 37.3. Do Not Claim Exactly-Once Merely Because of @Transactional
 
-Database transaction bảo vệ atomic writes **trong database**. HTTP delivery, external payment và message delivery không tự nằm trong transaction JPA.
+Database transactions guarantee atomic writes **inside the database**. HTTP delivery, external payments, and message publishing do not automatically join JPA transactions.
 
-### 37.4. Thiết kế response cho trạng thái chưa biết
+### 37.4. Design Responses for Uncertain States
 
-Có thể dùng accepted/pending/reconcile outcome tùy API; tránh tự động trả Created nếu chưa có authoritative confirmation.
+Use accepted/pending/reconcile outcomes depending on the API; avoid automatically returning Created without authoritative confirmation.
 
 ---
 
-## 38. Database constraint với soft delete
+## 38. Database Constraints with Soft Delete
 
-Một bảng Product có `deleted_at`. Business muốn SKU chỉ unique trong các rows đang active.
+A Product table has `deleted_at`. The business wants SKUs to be unique only among active rows.
 
-Nếu constraint là:
+If the constraint is:
 
 ```sql
 UNIQUE (tenant_id, sku)
 ```
 
-thì một Product đã soft-delete vẫn có thể chiếm SKU, ngăn tạo lại.
+then a soft-deleted Product still occupies the SKU, blocking recreation.
 
-### 38.1. Cần định nghĩa business rule thật
+### 38.1. Define the True Business Rule
 
-- SKU unique vĩnh viễn trong tenant?
-- Hay chỉ unique giữa active products?
-- Có cho phép revive một deleted Product?
-- Audit có yêu cầu không tái sử dụng SKU?
+- Is SKU permanently unique within the tenant?
+- Or unique only among active products?
+- Is reviving a deleted Product allowed?
+- Does auditing forbid reusing SKUs?
 
-### 38.2. Partial unique index là database-specific
+### 38.2. Partial Unique Indexes Are Database-Specific
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE UNIQUE INDEX uk_product_active_tenant_sku
@@ -1815,47 +1815,47 @@ ON catalog_product(tenant_id, sku)
 WHERE deleted_at IS NULL;
 ```
 
-Đây không phải mapping portable của `@UniqueConstraint` và không chạy y hệt mọi DB. Quản lý bằng migration/vendor-specific schema.
+This is not a portable `@UniqueConstraint` mapping and does not run identically across all DBs. Manage it via migrations and vendor-specific schema definitions.
 
-### 38.3. Soft delete và JPA identity
+### 38.3. Soft Delete and JPA Identity
 
-Soft-delete có thể giữ row ID; tạo Product mới cùng **ID** vẫn vi phạm PK dù active uniqueness được thiết kế cho SKU khác.
+Soft-deleting keeps the row ID; creating a new Product with the same **ID** still violates the PK even when active uniqueness allows reusing the SKU.
 
-### 38.4. Filter mặc định không thay DB uniqueness
+### 38.4. Default Filters Do Not Alter DB Uniqueness
 
-Một ORM filter chỉ query active rows không biến PK/unique index tự động thành partial uniqueness. Nếu `existsBySku` bỏ qua deleted rows nhưng database unique vẫn chặn, ứng dụng sẽ gặp lỗi sau precheck.
+An ORM filter querying only active rows does not turn a global PK/unique index into partial uniqueness. If `existsBySku` skips deleted rows while a database unique constraint still blocks them, the application will fail after the precheck.
 
 ---
 
-## 39. Multi-tenant và duplicate key classification
+## 39. Multi-Tenancy and Duplicate Key Classification
 
-Cần phân biệt:
+Distinguish:
 
 - Global primary key.
 - Tenant-scoped natural key.
 - Tenant-scoped idempotency key.
-- Composite primary key có tenant.
-- Resource visibility/authorization.
+- Composite primary key containing tenant.
+- Resource visibility and authorization.
 
-### 39.1. Đừng query toàn bảng sau duplicate để lộ resource của tenant khác
+### 39.1. Do Not Query Table-Wide After a Duplicate and Leak Another Tenant's Resource
 
-Nếu conflict ở global ID, handler không nên trả owner tenant/email từ bản ghi đang tồn tại trừ khi policy cho phép.
+If a conflict occurs on a global ID, the handler must not return the owning tenant or email of the existing record unless policy permits.
 
-### 39.2. Dùng unique key đúng scope
+### 39.2. Scope Unique Keys Properly
 
-`UNIQUE(tenant_id, sku)` khác `UNIQUE(sku)`. Nếu business cho mỗi shop dùng cùng SKU, global unique sẽ gây conflicts không cần thiết.
+`UNIQUE(tenant_id, sku)` differs from `UNIQUE(sku)`. If each shop is allowed to use the same SKU, a global unique constraint creates unnecessary conflicts.
 
-### 39.3. TenantId trong entity không tự bảo vệ quyền
+### 39.3. TenantId on an Entity Does Not Enforce Authorization by Itself
 
-`@Column(nullable=false) tenantId` chỉ nói field phải có giá trị, không xác minh người dùng có quyền ghi row đó.
+`@Column(nullable=false) tenantId` only requires a value; it does not verify the current user has permission to write that row.
 
-### 39.4. Nếu database-per-tenant
+### 39.4. Database-per-Tenant
 
-Hai rows cùng ID ở hai databases có thể hợp lệ. Cache key/EntityManagerFactory/connection routing cần đảm bảo tenant isolation.
+Two rows sharing the same ID across two databases can be valid. Cache keys, `EntityManagerFactory`, and connection routing must maintain strict tenant isolation.
 
 ---
 
-## 40. Bulk/native INSERT và JPA identity map
+## 40. Bulk/Native INSERT and the JPA Identity Map
 
 Native SQL:
 
@@ -1874,80 +1874,80 @@ em.createNativeQuery(
 .executeUpdate();
 ```
 
-Đây là SQL INSERT trong database transaction, nhưng **không tự tạo managed CatalogProduct instance** tương ứng trong L1.
+This performs an SQL INSERT inside the database transaction, yet **does not create a corresponding managed `CatalogProduct` instance** in L1.
 
-### 40.1. Cùng transaction có thể tự gây duplicate
+### 40.1. Same Transaction Can Self-Collide
 
-Nếu đã `em.persist(new CatalogProduct(42...))` rồi chạy native INSERT id=42, một hoặc cả hai statements có thể conflict khi flush/order SQL execution. Đừng trộn entity persistence và native writes cùng table/ID mà không có kế hoạch.
+If you called `em.persist(new CatalogProduct(42...))` and also run a native INSERT for `id=42`, one or both statements can conflict depending on flush/SQL execution order. Avoid mixing entity persistence and native writes on the same table/ID without an explicit plan.
 
-### 40.2. Native DML bypass entity lifecycle
+### 40.2. Native DML Bypasses the Entity Lifecycle
 
-Không tự chạy `@PrePersist`, entity Bean Validation, entity cascade hoặc managed versioning theo object lifecycle.
+It does not automatically invoke `@PrePersist`, entity Bean Validation, entity cascades, or object-lifecycle managed versioning.
 
-### 40.3. Persistence context có thể stale
+### 40.3. Persistence Context Can Become Stale
 
-Nếu native SQL cập nhật tồn tại row, managed entity trong L1 không tự refresh. Dùng context/refresh/clear có chủ đích, không lạm dụng clear khi còn unflushed changes.
+If native SQL updates an existing row, the managed entity in L1 does not auto-refresh. Refresh, clear, or use a new context intentionally, avoiding `clear` when unflushed changes exist.
 
-### 40.4. Database constraint vẫn chặn duplicate
+### 40.4. Database Constraints Still Block Duplicates
 
-Native INSERT không thể vượt PRIMARY KEY/UNIQUE constraints hợp lệ chỉ vì nó bypass JPA.
+Native INSERTs cannot bypass valid PRIMARY KEY/UNIQUE constraints simply because they bypass JPA.
 
 ---
 
-## 41. Quan sát lỗi trên production: log gì?
+## 41. Observing Errors in Production: What to Log?
 
-Khi duplicate exception xảy ra, nên có structured logs/metrics:
+When a duplicate exception occurs, emit structured logs/metrics:
 
-- Operation type: CREATE_PRODUCT, CREATE_ORDER, IMPORT_LINE.
+- Operation type: `CREATE_PRODUCT`, `CREATE_ORDER`, `IMPORT_LINE`.
 - Request correlation ID.
-- Idempotency key fingerprint, không log secrets thô.
-- Tenant identifier theo policy bảo mật.
-- Entity type và key category (PK vs business unique).
-- Constraint name nếu driver/provider cung cấp.
-- SQLState và vendor error code.
-- Exception class/cause chain rút gọn.
+- Idempotency key fingerprint (do not log raw secrets).
+- Tenant identifier per security policy.
+- Entity type and key category (PK vs. business unique).
+- Constraint name if provided by driver/provider.
+- SQLState and vendor error code.
+- Summarized exception class/cause chain.
 - Transaction attempt ID.
-- Database instance/region (theo security policy).
+- Database instance/region (per security policy).
 - Provider/framework version.
-- Tỷ lệ lỗi theo thời gian.
+- Error rate over time.
 
-### 41.1. Không log raw JDBC SQL parameters vô tội vạ
+### 41.1. Do Not Log Raw JDBC SQL Parameters Indiscriminately
 
-SKU có thể không nhạy cảm, nhưng payload chứa PII, token, payment reference có thể bị lộ qua exception messages hoặc bind logs. Redact/mask theo policy.
+An SKU may be non-sensitive, yet payloads with PII, tokens, or payment references can leak through exception messages or bind logs. Redact/mask per policy.
 
-### 41.2. Metrics cần phân loại
+### 41.2. Categorize Metrics
 
-`product_create_duplicate_sku_total` và `product_create_duplicate_pk_total` nên là hai nhóm khác nhau; một bên có thể phản ánh expected user conflict, một bên có thể báo generator issue.
+`product_create_duplicate_sku_total` and `product_create_duplicate_pk_total` should be separate metrics; one may reflect expected user conflicts, while the other signals a generator issue.
 
-### 41.3. Alert theo bất thường
+### 41.3. Alert on Anomalies
 
-- PK collisions bất ngờ tăng trên generated IDs.
-- Duplicate SKU rate tăng đột biến sau bulk import.
-- Transaction rollbacks do constraints tăng sau rollout.
-- Sequence cache/allocator mismatch.
-- API 409 spike kèm retry storm.
+- Unexpected spike in PK collisions on generated IDs.
+- Sudden jump in duplicate SKU rates after a bulk import.
+- Rise in constraint-driven transaction rollbacks after a deployment.
+- Sequence cache/allocator mismatches.
+- API 409 spikes paired with retry storms.
 
-### 41.4. Không coi exception count bằng số duplicate rows được tạo
+### 41.4. Exception Count Does Not Equal Duplicate Rows Created
 
-Database constraints ngăn duplicate rows; metrics đo attempts thất bại, không phải duplicated committed rows.
+Database constraints prevent duplicate rows; metrics measure failed attempts, not duplicated committed rows.
 
 ---
 
-## 42. Quy trình chẩn đoán theo nhánh
+## 42. Branching Diagnostic Workflow
 
 ```text
-Lỗi lúc create?
+Error during create?
        |
        v
-Có thật là EntityExistsException?
+Is it truly EntityExistsException?
        |
-       +-- Có:
-       |    kiểm tra identity trong L1,
-       |    state new/managed/detached,
-       |    cascading persist và assigned ID.
+       +-- Yes:
+       |    check identity in L1,
+       |    new/managed/detached state,
+       |    cascading persist, and assigned ID.
        |
-       +-- Không / provider wrapper:
-            kiểm tra nested cause:
+       +-- No / provider wrapper:
+            inspect nested cause:
             PK / UNIQUE / FK / CHECK / network?
                   |
                   +-- PK:
@@ -1956,50 +1956,50 @@ Có thật là EntityExistsException?
                   |    repeated persist/cascade?
                   |
                   +-- UNIQUE business key:
-                  |    tenant/scope đúng?
-                  |    idempotent retry hay new conflict?
+                  |    tenant/scope right?
+                  |    idempotent retry or new conflict?
                   |
                   +-- FK:
-                  |    referenced entity có tồn tại?
-                  |    relationship mapping đúng?
+                  |    does referenced entity exist?
+                  |    relationship mapping accurate?
                   |
                   +-- Optimistic version:
-                  |    đây là update stale, không phải INSERT duplicate
+                  |    this is a stale update, not a duplicate INSERT
                   |
                   +-- Unknown:
-                       giữ nguyên lỗi kỹ thuật,
-                       điều tra thay vì gán 409.
+                       preserve technical error,
+                       investigate instead of assigning 409.
        |
        v
-Rollback attempt lỗi
+Roll back failed attempt
        |
        v
-Mở context/transaction mới nếu cần reconcile
+Open new context/transaction if reconciliation is needed
        |
        v
-Trả conflict / idempotent outcome / retryable failure
+Return conflict / idempotent outcome / retryable failure
 ```
 
-### 42.1. Câu hỏi chẩn đoán cụ thể
+### 42.1. Specific Diagnostic Questions
 
-1. Operation đang là `persist` hay `merge`?
-2. Entity có `@GeneratedValue` không?
-3. Đối tượng là new, detached hay managed?
-4. Có hai Java objects cùng ID được cascade vào context?
-5. DB đã có PK đó trước request chưa?
-6. Constraint nào thực sự bị vi phạm?
-7. Lỗi xuất hiện ở persist, flush hay commit?
-8. Transaction có rollback-only không?
-9. ID từ sequence có lệch vì import/manual insert?
-10. Đây có phải retry idempotent cùng operation không?
-11. SKU/business key có tenant scope đúng không?
-12. Một bước external đã xảy ra trước commit chưa?
+1. Is the operation `persist` or `merge`?
+2. Does the entity use `@GeneratedValue`?
+3. Is the object new, detached, or managed?
+4. Are two Java objects with the same ID being cascaded into the context?
+5. Did the DB already have that PK before the request?
+6. Which exact constraint was violated?
+7. Did the error surface at persist, flush, or commit?
+8. Is the transaction rollback-only?
+9. Did a sequence ID drift because of imports/manual inserts?
+10. Is this an idempotent retry of the same operation?
+11. Does the SKU/business key have the right tenant scope?
+12. Did an external step already run before commit?
 
 ---
 
-## 43. Test 1: identity collision trong cùng persistence context
+## 43. Test 1: Identity Collision Inside the Same Persistence Context
 
-Ví dụ JUnit style:
+JUnit-style example:
 
 ```java
 @Test
@@ -2033,27 +2033,27 @@ void rejectsTwoDifferentEntitiesWithSameAssignedId() {
 }
 ```
 
-### 43.1. Vì sao assert RuntimeException thay vì luôn EntityExistsException?
+### 43.1. Why Assert RuntimeException Rather Than Always EntityExistsException?
 
-Tùy JPA provider và timing, có thể là `EntityExistsException`, provider persistence exception hoặc database constraint exception. Với test contract riêng của stack, có thể assert chính xác class sau khi kiểm chứng provider.
+Depending on the JPA provider and timing, it could be `EntityExistsException`, a provider persistence exception, or a database constraint exception. In stack-specific contract tests, assert the exact class once verified against the provider.
 
-### 43.2. Test phải bảo đảm DB fixture không vô tình trùng trước đó
+### 43.2. Ensure the DB Fixture Does Not Pre-Collide
 
-Dùng isolated test database và ID dành riêng; nếu row 42 đã tồn tại từ fixture, test sẽ kiểm tra DB duplicate chứ không thuần L1 conflict.
+Use an isolated test database and dedicated ID; if row 42 already exists from a fixture, the test checks a DB duplicate rather than a pure L1 conflict.
 
-### 43.3. Không chỉ check exception class
+### 43.3. Do Not Check Only the Exception Class
 
-Sau rollback, xác nhận không có row commit từ attempt này.
+After rollback, verify no row was committed from this attempt.
 
-### 43.4. Bản chất test
+### 43.4. Essence of the Test
 
-Cần dùng **hai distinct Java object instances** cùng assigned ID trong **một EntityManager**. Nếu dùng cùng instance gọi persist hai lần, đó là test khác.
+Use **two distinct Java object instances** with the same assigned ID inside **one EntityManager**. Calling `persist` twice on the same instance tests a different case.
 
 ---
 
-## 44. Test 2: duplicate primary key từ database
+## 44. Test 2: Duplicate Primary Key from the Database
 
-Chuẩn bị:
+Setup:
 
 ```text
 Tx setup:
@@ -2061,7 +2061,7 @@ Tx setup:
   COMMIT
 ```
 
-Sau đó mở EM mới:
+Then open a fresh EM:
 
 ```java
 @Test
@@ -2094,21 +2094,21 @@ void databaseRejectsExistingPrimaryKey() {
 }
 ```
 
-### 44.1. L1 chưa có Product#42 ở đầu test
+### 44.1. L1 Does Not Hold Product#42 at Test Start
 
-Vì thế test mô phỏng DB PK conflict thay vì một instance đang managed.
+Thus, the test simulates a DB PK conflict rather than an already-managed instance.
 
-### 44.2. Provider có thể SELECT/kiểm tra sớm
+### 44.2. Providers May SELECT/Check Early
 
-Một số providers/strategies có thể phát hiện tồn tại trước SQL INSERT. Dù vậy, test xác minh expected outcome là không có hai committed rows cùng primary key.
+Some providers/strategies detect existence before the SQL INSERT. Regardless, the test asserts the expected invariant: no two committed rows with the same primary key.
 
-### 44.3. Không giả định lỗi chỉ ở em.flush
+### 44.3. Do Not Assume the Error Always Happens at `em.flush`
 
-Đặt `persist + flush` cùng lambda để bắt các timing khác nhau. Nếu database có deferred constraint chỉ báo ở commit, test cần mở rộng tới commit/catch phù hợp.
+Wrap `persist + flush` in the same lambda to cover timing variations. If the database uses deferred constraints reporting only at commit, extend the test scope to commit/catch accordingly.
 
 ---
 
-## 45. Test 3: UNIQUE natural key
+## 45. Test 3: UNIQUE Natural Key
 
 Setup:
 
@@ -2116,35 +2116,35 @@ Setup:
 Product#42 tenant=shop-a sku=BOOK-JPA
 ```
 
-Test thêm:
+Test adding:
 
 ```text
 Product#43 tenant=shop-a sku=BOOK-JPA
 ```
 
-Expected: DB UNIQUE `uk_product_tenant_sku` từ chối. Sau rollback, số rows cùng tenant/sku vẫn bằng 1.
+Expected: DB UNIQUE `uk_product_tenant_sku` rejects it. After rollback, the row count for that tenant/sku remains 1.
 
-### 45.1. Test cùng SKU khác tenant
+### 45.1. Test Same SKU in a Different Tenant
 
 ```text
 Product#44 tenant=shop-b sku=BOOK-JPA
 ```
 
-Expected: thành công nếu UNIQUE business key thật sự là `(tenant_id, sku)` và không có constraint khác cấm.
+Expected: succeeds if the UNIQUE business key is truly `(tenant_id, sku)` and no other constraint forbids it.
 
-### 45.2. Test trên schema thật
+### 45.2. Test on the Real Schema
 
-Annotation `@UniqueConstraint` không tự chứng minh migration production có constraint; inspect schema/migration hoặc dùng DB integration test.
+The `@UniqueConstraint` annotation does not prove production migrations created the constraint; inspect schema/migrations or run a real DB integration test.
 
-### 45.3. Test soft-delete nếu có
+### 45.3. Test Soft Delete If Used
 
-Nếu business cho phép tái sử dụng SKU của deleted row, kiểm tra partial unique index semantics trên target database.
+If business rules allow reusing a deleted row's SKU, verify partial unique index semantics on the target database.
 
 ---
 
-## 46. Test 4: hai transactions cùng tạo một SKU
+## 46. Test 4: Two Transactions Concurrently Creating the Same SKU
 
-Kịch bản:
+Scenario:
 
 ```text
 Initial database:
@@ -2161,645 +2161,645 @@ Expected DB outcome:
   exactly one committed row
 ```
 
-### 46.1. Hai EntityManagers độc lập
+### 46.1. Two Independent EntityManagers
 
-Không chia sẻ cùng `EntityManager` giữa threads. Mỗi thread có context và transaction riêng.
+Never share the same `EntityManager` across threads. Each thread owns its own context and transaction.
 
 ### 46.2. Synchronization
 
-Dùng `CountDownLatch`/`CyclicBarrier` để cả hai readers hoàn thành precheck trước khi INSERT, tránh timing hên xui. Dùng timeouts để test không treo vô hạn.
+Use `CountDownLatch`/`CyclicBarrier` so both readers complete the precheck before either INSERT, avoiding timing luck. Add timeouts so tests never hang indefinitely.
 
-### 46.3. Không dựa vào Thread.sleep
+### 46.3. Do Not Rely on Thread.sleep
 
-`Thread.sleep(100)` không xác nhận hai transactions chạy đúng interleaving. CI có scheduling khác local.
+`Thread.sleep(100)` does not guarantee two transactions interleave as intended. CI scheduling differs from local machines.
 
-### 46.4. Kết quả test không bắt buộc “B luôn thua”
+### 46.4. Test Should Not Require "B Always Loses"
 
-Thứ tự commit không cố định; có thể A hoặc B thành công. Assert **đúng một success** và **đúng một duplicate/conflict outcome**, không assert cố định thread thắng.
+Commit order is non-deterministic; either A or B can win. Assert **exactly one success** and **exactly one duplicate/conflict outcome**, rather than asserting a fixed winning thread.
 
-### 46.5. Kiểm tra transaction mới sau khi cả hai kết thúc
+### 46.5. Verify with a Fresh Transaction After Both Finish
 
-Dùng EM_C đọc row count và business values từ committed DB, không dùng detached objects của transactions thất bại.
-
----
-
-## 47. Test 5: idempotent replay sau response mất
-
-Chuẩn bị một request key `REQ-123`.
-
-1. Request 1 dùng key này, tạo Product và commit.
-2. Giả lập HTTP response không tới client.
-3. Request 2 gửi lại cùng key và cùng payload.
-4. Service phải trả cùng resource ID/outcome đã lưu.
-5. DB chỉ có một Product tương ứng.
-6. Không có duplicate outbox event/payment effect từ replay.
-
-### 47.1. Same key, different payload
-
-Request 3 dùng `REQ-123` nhưng name hoặc SKU khác. Expected: idempotency conflict, không silently update Product lần đầu.
-
-### 47.2. Hai threads cùng key
-
-Test unique operation key/atomic claim để tránh hai requests chạy đồng thời và xử lý hai side effects trước khi một bên fail.
-
-### 47.3. Transaction outcome chưa rõ
-
-Mô phỏng lỗi kết nối ngay lúc commit nếu framework hỗ trợ test. Phục hồi phải tra outcome bằng key, không tự create resource mới ngay lập tức.
+Use `EM_C` to read row counts and business values from the committed DB, never detached objects from failed transactions.
 
 ---
 
-## 48. Test 6: duplicate trong cascade
+## 47. Test 5: Idempotent Replay After Lost Response
 
-Setup Customer đã có ID 42.
+Prepare a request key `REQ-123`.
 
-Tạo Order chứa **new Customer(42)** và có cascade persist trên `@ManyToOne`.
+1. Request 1 uses this key, creates Product, and commits.
+2. Simulate the HTTP response failing to reach the client.
+3. Request 2 resends the same key and same payload.
+4. The service must return the stored resource ID/outcome.
+5. The DB contains only one corresponding Product.
+6. No duplicate outbox events or payment effects come from the replay.
 
-Expected: có thể gặp detached/identity/PK collision. Sau khi sửa mapping và dùng managed Customer reference, Order insert thành công mà không tạo Customer mới.
+### 47.1. Same Key, Different Payload
 
-### 48.1. Test cả hai phía
+Request 3 uses `REQ-123` with a different name or SKU. Expected: idempotency conflict, without silently updating the first Product.
 
-Kiểm tra Order.customer FK trỏ Customer#42 thực, không chỉ kiểm tra Java object reference.
+### 47.2. Two Concurrent Threads with the Same Key
 
-### 48.2. Test không cascade REMOVE reference entity
+Test the unique operation key / atomic claim to prevent two concurrent requests from executing side effects before one fails.
 
-Xóa Order không được xóa shared Customer nếu domain không cho phép.
+### 47.3. Unknown Transaction Outcome
+
+Simulate a connection failure at commit time if your test harness supports it. Recovery must look up the outcome by key instead of immediately creating a new resource.
+
+---
+
+## 48. Test 6: Duplicates Inside Cascades
+
+Setup: Customer with ID 42 already exists.
+
+Create an Order referencing **`new Customer(42)`** with cascade persist on `@ManyToOne`.
+
+Expected: detached/identity/PK collision may occur. After fixing the mapping and using a managed Customer reference, Order insertion succeeds without creating a new Customer.
+
+### 48.1. Test Both Sides
+
+Verify the `Order.customer` FK points to real `Customer#42`, not just the Java object reference.
+
+### 48.2. Test Not Cascading REMOVE onto Reference Entities
+
+Deleting an Order must not delete a shared Customer unless allowed by the domain.
 
 ### 48.3. Test @MapsId
 
-Tạo hai dependent entities cùng parent ID và xác minh duplicate primary key được ngăn.
+Create two dependent entities with the same parent ID and verify duplicate primary keys are prevented.
 
 ---
 
-## 49. Debugging checklist cho một incident thực tế
+## 49. Debugging Checklist for a Real Incident
 
-Khi production log xuất hiện “EntityExistsException”:
+When `"EntityExistsException"` appears in production logs:
 
-- [ ] Giữ correlation ID và stack trace có thể truy nguyên.
-- [ ] Xác định exception class chính xác, không chỉ tên rút gọn.
-- [ ] Xem nested cause/SQLState/vendor code nếu có.
-- [ ] Ghi nhận constraint name và entity/table nếu an toàn.
-- [ ] Xác định JPA provider và version.
-- [ ] Xác định điểm lỗi: persist, flush hay commit.
-- [ ] Xác định method được gọi qua transaction proxy thật.
-- [ ] Xác định transaction đã rollback/rollback-only.
-- [ ] Không tiếp tục dùng failed EntityManager như một context sạch.
-- [ ] Đối chiếu assigned ID/generated ID.
-- [ ] Kiểm tra DB PK row có tồn tại trước attempt không.
-- [ ] Kiểm tra natural key uniqueness và tenant scope.
-- [ ] Kiểm tra cascade graph tạo object trùng ID.
-- [ ] Kiểm tra DTO mapper/merge/save isNew behavior.
-- [ ] Kiểm tra sequence/identity sau import và migrations.
-- [ ] Kiểm tra có external JDBC/native writer không.
-- [ ] Kiểm tra idempotency key, request hash và previous outcome.
-- [ ] Kiểm tra có network commit ambiguity hay không.
-- [ ] Không gọi raw SQL/PII details vào API response.
-- [ ] Viết regression test nhỏ nhất có thể tái hiện trên DB mục tiêu.
+- [ ] Preserve correlation ID and traceable stack trace.
+- [ ] Identify the exact exception class, not just its short name.
+- [ ] Inspect nested causes, SQLState, and vendor codes if available.
+- [ ] Record the constraint name and entity/table safely.
+- [ ] Identify the JPA provider and version.
+- [ ] Determine where the error occurred: persist, flush, or commit.
+- [ ] Confirm the method executed through a real transaction proxy.
+- [ ] Verify whether the transaction rolled back or became rollback-only.
+- [ ] Never reuse the failed EntityManager as a clean context.
+- [ ] Cross-check assigned IDs vs. generated IDs.
+- [ ] Check whether that PK row already existed in the DB before the attempt.
+- [ ] Check natural key uniqueness and tenant scope.
+- [ ] Inspect cascade graphs for duplicate-ID objects.
+- [ ] Check DTO mappers, `merge`, and Spring Data `save` `isNew` behavior.
+- [ ] Check sequences/identities after imports and migrations.
+- [ ] Check whether external JDBC/native writers exist.
+- [ ] Inspect idempotency keys, request hashes, and previous outcomes.
+- [ ] Check for network commit ambiguity.
+- [ ] Keep raw SQL/PII details out of API responses.
+- [ ] Write the smallest reproducible regression test on the target DB.
 
 ---
 
-## 50. Anti-pattern thường gặp
+## 50. Common Anti-Patterns
 
-### 50.1. Catch EntityExistsException rồi tiếp tục commit
+### 50.1. Catch EntityExistsException and Continue to Commit
 
-Transaction có thể đã rollback-only; cần kết thúc attempt theo trạng thái thật.
+The transaction may already be rollback-only; end the attempt according to its true state.
 
-### 50.2. Dùng em.clear để “xóa conflict”
+### 50.2. Use `em.clear` to "Erase the Conflict"
 
-Clear chỉ detach managed objects; DB PK vẫn tồn tại.
+`clear` only detaches managed objects; the DB PK remains.
 
-### 50.3. Retry INSERT cùng ID vô hạn
+### 50.3. Retry INSERT with the Same ID Infinitely
 
-Nếu ID đã commit, retry sẽ không sửa được gì và gây tải.
+If the ID is already committed, retrying fixes nothing and creates load.
 
-### 50.4. Dùng merge như “insert if absent” mà không định nghĩa update policy
+### 50.4. Use `merge` as "Insert If Absent" Without an Update Policy
 
-Có thể update row người khác thay vì báo conflict.
+Can overwrite someone else's row instead of reporting a conflict.
 
-### 50.5. Dùng Spring Data save như create-only guarantee
+### 50.5. Treat Spring Data `save` as a Create-Only Guarantee
 
-`save` có thể chọn persist/merge; phải biết new-detection.
+`save` can pick `persist` or `merge`; understand `isNew` detection.
 
-### 50.6. Tự tính MAX(id)+1 trong nhiều nodes
+### 50.6. Compute `MAX(id)+1` Across Multiple Nodes
 
-Race tạo duplicate IDs.
+Races produce duplicate IDs.
 
-### 50.7. Dùng @Version để thay DB UNIQUE
+### 50.7. Use `@Version` Instead of DB UNIQUE
 
-Optimistic locking không bảo vệ concurrent INSERT cùng business key.
+Optimistic locking does not guard concurrent INSERTs sharing a business key.
 
-### 50.8. Chỉ dùng existsBySku trước insert
+### 50.8. Rely Only on `existsBySku` Before Insert
 
-Check-then-insert có race.
+Check-then-insert races.
 
-### 50.9. Không tạo UNIQUE constraint trong migration
+### 50.9. Skip Creating UNIQUE Constraints in Migrations
 
-`@UniqueConstraint` annotations có thể không làm gì khi schema production được quản lý độc lập.
+`@UniqueConstraint` annotations may do nothing when production schemas are managed independently.
 
-### 50.10. Nhầm jakarta.validation.ConstraintViolationException với Hibernate SQL exception
+### 50.10. Confuse `jakarta.validation.ConstraintViolationException` with Hibernate's SQL Exception
 
-Chúng giải quyết hai loại constraints khác nhau.
+They address two completely different kinds of constraints.
 
-### 50.11. Bắt mọi PersistenceException thành 409
+### 50.11. Map Every PersistenceException to 409
 
-Có thể che database outage và programming errors.
+Can disguise database outages and programming errors.
 
-### 50.12. Cho rằng mọi PK conflict là retry HTTP của cùng user
+### 50.12. Assume Every PK Conflict Is an HTTP Retry from the Same User
 
-Có thể là ID generator hỏng, import hay một operation khác.
+It could be a broken ID generator, an import, or a different operation.
 
-### 50.13. Cho rằng UUID loại bỏ nhu cầu UNIQUE
+### 50.13. Assume UUIDs Eliminate the Need for UNIQUE
 
-Business key vẫn có thể trùng; UUID có thể bị tái sử dụng do bug.
+Business keys can still collide, and UUIDs can be reused due to bugs.
 
-### 50.14. Dùng getReference như cách xác minh tồn tại và quyền
+### 50.14. Use `getReference` to Verify Existence and Permissions
 
-Reference không nhất thiết SELECT/authorize trước.
+References do not necessarily SELECT or authorize beforehand.
 
-### 50.15. Cascade PERSIST trên shared reference entities
+### 50.15. Cascade PERSIST on Shared Reference Entities
 
-Có thể cố INSERT lại Customer/Country/Product.
+May attempt to re-INSERT existing Customer/Country/Product records.
 
-### 50.16. Gửi notification trước commit
+### 50.16. Send Notifications Before Commit
 
-Transaction rollback không thu hồi email/push message.
+Transaction rollback does not recall sent emails or push notifications.
 
-### 50.17. Retry sau connection loss mà không reconcile
+### 50.17. Retry After Connection Loss Without Reconciling
 
-Commit có thể đã thành công; nguy cơ double create.
+The commit may have succeeded; risk of double creation.
 
-### 50.18. Để client tự gán tenant và ID mà không kiểm soát
+### 50.18. Let Clients Supply Tenant and ID Unchecked
 
-Có thể lộ dữ liệu hoặc tạo xung đột xuyên tenant.
+Risks data exposure or cross-tenant conflicts.
 
-### 50.19. Trả toàn bộ SQL error cho client
+### 50.19. Return Full SQL Errors to Clients
 
-Có thể lộ table names, values hoặc PII.
+Can expose table names, values, or PII.
 
-### 50.20. Test duplicate chỉ với một object gọi persist hai lần
+### 50.20. Test Duplicates Only by Calling `persist` Twice on One Object
 
-Không mô phỏng hai distinct objects hoặc database collision.
+Does not simulate two distinct objects or database collisions.
 
-### 50.21. Test trong H2 rồi coi behavior exceptions giống mọi DB
+### 50.21. Test on H2 and Assume Identical Exception Behavior Everywhere
 
-SQLState, constraint timing và provider translation khác nhau.
+SQLStates, constraint timing, and provider translation differ.
 
-### 50.22. Không kiểm tra DB outcome sau test exception
+### 50.22. Skip Checking DB Outcome After an Exception Test
 
-Nếu test chỉ assert exception, có thể bỏ qua việc partial transaction đã commit hay dữ liệu fixture sai.
+Tests asserting only exceptions can miss partially committed transactions or broken fixtures.
 
-### 50.23. Dùng native UPSERT mà không quan tâm entity state/cache
+### 50.23. Use Native UPSERT While Ignoring Entity State/Cache
 
-Bypass callbacks và có thể làm managed entity stale.
+Bypasses callbacks and can leave managed entities stale.
 
-### 50.24. Coi generated ID có giá trị là bằng chứng commit
+### 50.24. Treat a Populated Generated ID as Proof of Commit
 
-Sequence có thể cấp ID trước INSERT; IDENTITY insert có thể vẫn rollback.
+Sequences can allocate IDs before INSERT; IDENTITY inserts can still roll back.
 
-### 50.25. Bỏ qua sequence allocation khi sửa generator
+### 50.25. Ignore Sequence Allocation When Fixing Generators
 
-Có thể phát ID trùng giữa nodes/pooled ranges.
+Can issue overlapping IDs across nodes/pooled ranges.
 
-### 50.26. Dùng FK violation như duplicate entity error
+### 50.26. Treat FK Violations as Duplicate Entity Errors
 
-Missing referenced row là integrity issue khác, cần xử lý khác.
+A missing referenced row is a different integrity issue requiring different handling.
 
-### 50.27. Không phân biệt hard delete và soft-delete uniqueness
+### 50.27. Fail to Separate Hard-Delete and Soft-Delete Uniqueness
 
-Deleted row có thể vẫn chiếm natural key theo constraint.
+Deleted rows may still occupy natural keys under a global constraint.
 
-### 50.28. Dùng cùng EntityManager giữa threads
+### 50.28. Share One EntityManager Across Threads
 
-JPA EntityManager không có contract thread-safe cho concurrent use.
+JPA `EntityManager` has no thread-safe contract for concurrent use.
 
-### 50.29. Không rollback sau failed flush
+### 50.29. Fail to Roll Back After a Failed Flush
 
-Có thể để transaction ở trạng thái aborted và làm nhiều lỗi tiếp theo.
+Leaves the transaction aborted and triggers cascading errors.
 
-### 50.30. Không xử lý idempotency key reused với payload khác
+### 50.30. Fail to Handle Idempotency Key Reuse with a Different Payload
 
-Có thể trả outcome cũ cho operation không tương đương.
+May replay an old outcome for a non-equivalent operation.
 
 ---
 
-## 51. Bảng quyết định nhanh
+## 51. Quick Decision Table
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely cause | Handling |
 |---|---|---|
-| Hai distinct new objects cùng ID trong một EM | L1 identity collision | Không persist trùng; resolve instance/ID |
-| Một new object ID đã tồn tại ở DB | PK duplicate | Rollback; create conflict hoặc sửa ID source |
-| ID generated trùng liên tục sau import | Sequence/identity drift | Điều tra sequence, migration, pooling |
-| Hai IDs khác nhau nhưng cùng SKU | UNIQUE business key | Rollback; trả conflict/idempotency policy |
-| Customer detached được cascade persist | Cascade/reference modeling sai | Load/reference existing Customer, sửa cascade |
-| Merge old entity nhận optimistic conflict | Stale update | Reload/re-evaluate hoặc conflict response |
-| Retry HTTP sau response mất | Commit outcome chưa rõ | Reconcile qua idempotency key |
-| SQLState 23505 PostgreSQL | UNIQUE/PK conflict | Xác định constraint nào |
-| Spring Data save “mysterious update” | save dùng merge | Xem isNew policy, create/update intent |
-| JPQL bulk/native write gây state khác | Bypass entity lifecycle | Context/cache/version strategy |
-| Duplicate FK/shared PK child | @MapsId/composite identity collision | Xác định child lifecycle/upsert semantics |
-| Business cần upsert | Explicit insert-or-update semantics | Native atomic upsert/service policy |
-| Lock timeout/deadlock | Contention, không phải duplicate | Retry giới hạn transaction mới nếu phù hợp |
+| Two distinct new objects with same ID in one EM | L1 identity collision | Do not persist twice; resolve instance/ID |
+| One new object ID already exists in DB | Duplicate PK | Roll back; return create conflict or fix ID source |
+| Generated IDs keep colliding after import | Sequence/identity drift | Inspect sequence, migrations, pooling |
+| Two different IDs sharing the same SKU | UNIQUE business key | Roll back; apply conflict/idempotency policy |
+| Detached Customer cascade-persisted | Wrong cascade/reference modeling | Load/reference existing Customer, fix cascade |
+| Merging old entity gets optimistic conflict | Stale update | Reload/re-evaluate or return conflict response |
+| HTTP retry after lost response | Unknown commit outcome | Reconcile via idempotency key |
+| PostgreSQL SQLState 23505 | UNIQUE/PK conflict | Identify which constraint |
+| Spring Data `save` causes "mysterious update" | `save` used `merge` | Check `isNew` policy, create/update intent |
+| JPQL bulk/native write causes diverging state | Bypassed entity lifecycle | Context/cache/version strategy |
+| Duplicate FK/shared PK child | `@MapsId`/composite identity collision | Define child lifecycle/upsert semantics |
+| Business requires upsert | Explicit insert-or-update semantics | Native atomic upsert / service policy |
+| Lock timeout/deadlock | Contention, not duplicate | Bounded retry in new transaction if appropriate |
 
 ---
 
-## 52. Bài tập thực hành có gợi ý
+## 52. Guided Practice Exercises
 
-### Bài 1 — Hai Java objects
+### Exercise 1 — Two Java Objects
 
-Hai `Product` objects có ID 42 nhưng `a != b`. Chúng có cùng persistent identity không?
+Two `Product` objects have ID 42, yet `a != b`. Do they share the same persistent identity?
 
-**Gợi ý:** Có, khi cùng JPA entity type và PK trong cùng model.
+**Hint:** Yes, when they share the same JPA entity type and PK in the same model.
 
-### Bài 2 — find hai lần
+### Exercise 2 — Calling find Twice
 
-`em.find(Product.class, 42L)` gọi hai lần trong một context.
+`em.find(Product.class, 42L)` is called twice in the same context.
 
-**Đáp án:** Có thể trả cùng managed instance từ L1.
+**Answer:** Can return the same managed instance from L1.
 
-### Bài 3 — persist cùng instance
+### Exercise 3 — Persisting the Same Instance
 
-Gọi `em.persist(p)` hai lần trên cùng object đã managed.
+Calling `em.persist(p)` twice on the same already-managed object.
 
-**Gợi ý:** Không đồng nghĩa hai INSERT.
+**Hint:** Does not mean two INSERTs.
 
-### Bài 4 — persist hai instances
+### Exercise 4 — Persisting Two Instances
 
-`p1.id=42` và `p2.id=42`, cả hai new objects trong cùng EM.
+`p1.id=42` and `p2.id=42`, both new objects in the same EM.
 
-**Gợi ý:** Identity collision, có thể bị phát hiện ở persist/flush.
+**Hint:** Identity collision, may be detected at persist or flush.
 
-### Bài 5 — database PK
+### Exercise 5 — Database PK
 
-DB đã có Product#42; EM mới persist Product#42.
+The DB already has `Product#42`; a fresh EM calls persist on `Product#42`.
 
-**Gợi ý:** DB PK từ chối nếu INSERT được thực hiện, exception có thể được wrap.
+**Hint:** DB PK rejects if INSERT executes; the exception may be wrapped.
 
-### Bài 6 — natural key
+### Exercise 6 — Natural Key
 
-Product#42 và Product#43 có cùng SKU trong tenant.
+`Product#42` and `Product#43` share the same SKU within a tenant.
 
-**Gợi ý:** Không phải PK conflict, nhưng UNIQUE(tenant_id,sku) có thể vi phạm.
+**Hint:** Not a PK conflict, yet `UNIQUE(tenant_id, sku)` can be violated.
 
-### Bài 7 — Exception timing
+### Exercise 7 — Exception Timing
 
-`persist` return bình thường, `commit` ném lỗi.
+`persist` returns normally; `commit` throws an error.
 
-**Gợi ý:** Persist không cam kết INSERT/commit đã hoàn tất.
+**Hint:** `persist` does not guarantee INSERT or commit completed.
 
-### Bài 8 — EntityExistsException vs PersistenceException
+### Exercise 8 — EntityExistsException vs. PersistenceException
 
-Một duplicate PK có bắt buộc luôn ném `EntityExistsException` không?
+Must a duplicate PK always throw `EntityExistsException`?
 
-**Đáp án:** Không; có thể là provider/JDBC/other PersistenceException.
+**Answer:** No; it may be a provider/JDBC/other `PersistenceException`.
 
-### Bài 9 — SQLState
+### Exercise 9 — SQLState
 
-PostgreSQL báo `23505`.
+PostgreSQL reports `23505`.
 
-**Gợi ý:** Xác định PK hay UNIQUE business key bằng constraint name; không chỉ dựa SQLState.
+**Hint:** Distinguish PK vs. UNIQUE business key using the constraint name; do not rely solely on SQLState.
 
-### Bài 10 — Bean Validation exception
+### Exercise 10 — Bean Validation Exception
 
-`jakarta.validation.ConstraintViolationException` có phải SQL duplicate exception không?
+Is `jakarta.validation.ConstraintViolationException` an SQL duplicate exception?
 
-**Đáp án:** Không; đó là bean constraint violation.
+**Answer:** No; it is a bean constraint violation.
 
-### Bài 11 — Assigned ID
+### Exercise 11 — Assigned ID
 
-Một new Product có `id=9001`, chưa tồn tại DB.
+A new Product has `id=9001`, not yet in the DB.
 
-**Gợi ý:** Có ID không có nghĩa entity detached; `persist` có thể là intent đúng.
+**Hint:** Having an ID does not mean the entity is detached; `persist` can be the right intent.
 
-### Bài 12 — Generated ID
+### Exercise 12 — Generated ID
 
-Entity dùng `@GeneratedValue` nhưng controller tự set ID 42.
+Entity uses `@GeneratedValue`, yet controller manually sets ID 42.
 
-**Gợi ý:** Không cho client can thiệp generator; sửa request mapping.
+**Hint:** Never let clients interfere with generators; fix request mapping.
 
-### Bài 13 — MAX(id)+1
+### Exercise 13 — MAX(id)+1
 
-Hai requests cùng đọc max=100.
+Two requests both read max=100.
 
-**Gợi ý:** Cả hai có thể chọn 101; dùng sequence/generator an toàn.
+**Hint:** Both can pick 101; use a safe sequence/generator.
 
-### Bài 14 — Sequence drift
+### Exercise 14 — Sequence Drift
 
-DB có max ID 5000 nhưng sequence còn ở 100.
+DB has max ID 5000 while sequence sits at 100.
 
-**Gợi ý:** Điều tra mapping/sequence/pooling, sửa bằng maintenance plan.
+**Hint:** Inspect mapping/sequence/pooling and fix via a maintenance plan.
 
-### Bài 15 — UUID
+### Exercise 15 — UUID
 
-Hai requests cùng SKU nhưng có UUID khác nhau.
+Two requests have the same SKU but different UUIDs.
 
-**Gợi ý:** Vẫn là duplicate business key; UUID không thay UNIQUE.
+**Hint:** Still a duplicate business key; UUIDs do not replace UNIQUE.
 
-### Bài 16 — Composite PK
+### Exercise 16 — Composite PK
 
-OrderLine có ID (orderId=10,lineNo=1). Có thể tạo hai rows cùng key không?
+OrderLine has ID `(orderId=10, lineNo=1)`. Can two rows be created with the same key?
 
-**Đáp án:** Không nếu DB PK được tạo đúng.
+**Answer:** No, if the DB PK is created properly.
 
-### Bài 17 — @MapsId
+### Exercise 17 — @MapsId
 
-Hai OrderDetails cho cùng Order.
+Two OrderDetails for the same Order.
 
-**Gợi ý:** Shared primary key collision; xác định one-to-one lifecycle.
+**Hint:** Shared primary key collision; define the one-to-one lifecycle.
 
-### Bài 18 — Cascade persist Customer
+### Exercise 18 — Cascade Persist Customer
 
-Order mới tham chiếu `new Customer(existingId)` và bật cascade PERSIST.
+A new Order references `new Customer(existingId)` with cascade PERSIST enabled.
 
-**Gợi ý:** Có thể cố INSERT lại Customer; nên reference managed Customer thay vì persist shared entity.
+**Hint:** May try to re-INSERT Customer; reference a managed Customer instead of persisting a shared entity.
 
-### Bài 19 — getReference
+### Exercise 19 — getReference
 
-`em.getReference(Customer.class,id)` có xác minh DB row tồn tại không?
+Does `em.getReference(Customer.class, id)` verify the DB row exists?
 
-**Gợi ý:** Không nhất thiết; FK/proxy access có thể phát hiện sau.
+**Hint:** Not necessarily; FK or proxy access may detect it later.
 
-### Bài 20 — persist vs merge
+### Exercise 20 — persist vs. merge
 
-DTO create-only gặp ID trùng; có nên tự merge?
+A create-only DTO hits a duplicate ID; should you automatically merge?
 
-**Đáp án:** Không, có thể biến create thành update không được phép.
+**Answer:** No, that can turn creation into an unauthorized update.
 
-### Bài 21 — Spring Data save
+### Exercise 21 — Spring Data save
 
-Assigned ID mới khác null, repository.save dùng persist hay merge?
+A new assigned ID is non-null; does `repository.save` use persist or merge?
 
-**Gợi ý:** Phụ thuộc isNew detection và mapping/version/`Persistable`, không đoán.
+**Hint:** Depends on `isNew` detection, mapping/version/`Persistable`; do not guess.
 
-### Bài 22 — saveAndFlush
+### Exercise 22 — saveAndFlush
 
-`saveAndFlush` return có chắc transaction đã commit không?
+Does `saveAndFlush` returning guarantee the transaction committed?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 23 — Flush
+### Exercise 23 — Flush
 
-`em.flush` phát hiện duplicate; có thể catch rồi tiếp tục trong cùng transaction không?
+`em.flush` detects a duplicate; can you catch it and continue inside the same transaction?
 
-**Gợi ý:** Không mặc định; rollback attempt.
+**Hint:** Not by default; roll back the attempt.
 
-### Bài 24 — PostgreSQL aborted transaction
+### Exercise 24 — PostgreSQL Aborted Transaction
 
-Một INSERT gây UNIQUE error trong transaction.
+An INSERT causes a UNIQUE error inside a transaction.
 
-**Gợi ý:** Transaction thường ở trạng thái lỗi cho tới rollback, không chỉ sửa Java object là đủ.
+**Hint:** The transaction typically enters an aborted state until rollback; fixing the Java object alone is not enough.
 
-### Bài 25 — @Transactional commit timing
+### Exercise 25 — @Transactional Commit Timing
 
-Method body return trước khi transaction manager commit.
+Method body returns before the transaction manager commits.
 
-**Gợi ý:** Exception có thể xuất hiện ngoài try/catch trong method.
+**Hint:** Exceptions can surface outside any `try/catch` inside the method.
 
-### Bài 26 — Self-invocation
+### Exercise 26 — Self-Invocation
 
-Spring `this.createOnce` gọi method `@Transactional`.
+Spring `this.createOnce` calls a `@Transactional` method.
 
-**Gợi ý:** Proxy advice có thể bị bypass.
+**Hint:** Proxy advice may be bypassed.
 
-### Bài 27 — Race existsBySku
+### Exercise 27 — Race on existsBySku
 
-A/B đều thấy SKU chưa tồn tại và cùng INSERT.
+A and B both see the SKU absent and INSERT concurrently.
 
-**Gợi ý:** UNIQUE constraint quyết định, một operation fail hoặc đợi.
+**Hint:** The UNIQUE constraint arbitrates; one operation fails or waits.
 
-### Bài 28 — Lock row chưa tồn tại
+### Exercise 28 — Locking a Non-Existent Row
 
-Có thể dùng JPA PESSIMISTIC_WRITE trên query rỗng để bảo vệ mọi concurrent inserts portable không?
+Can JPA `PESSIMISTIC_WRITE` on an empty query portably guard all concurrent inserts?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 29 — Isolation
+### Exercise 29 — Isolation
 
-READ COMMITTED có tự làm check-then-insert atomic không?
+Does `READ COMMITTED` automatically make check-then-insert atomic?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 30 — Retry PK conflict
+### Exercise 30 — Retrying PK Conflict
 
-ID=42 đã tồn tại, retry ID=42 liên tục có ích không?
+`ID=42` already exists; does continuously retrying `ID=42` help?
 
-**Đáp án:** Không nếu row vẫn tồn tại.
+**Answer:** No, while the row still exists.
 
-### Bài 31 — Idempotent replay
+### Exercise 31 — Idempotent Replay
 
-Request key giống và payload giống đã commit.
+Same request key and same payload already committed.
 
-**Gợi ý:** Trả lại stored outcome, không tạo row mới.
+**Hint:** Return the stored outcome without creating a new row.
 
-### Bài 32 — Key reuse khác payload
+### Exercise 32 — Key Reuse with Different Payload
 
-Cùng idempotency key nhưng SKU khác.
+Same idempotency key but a different SKU.
 
-**Gợi ý:** Conflict, không xem là replay tương đương.
+**Hint:** Conflict; do not treat as an equivalent replay.
 
-### Bài 33 — Response mất
+### Exercise 33 — Lost Response
 
-Connection lỗi ngay lúc commit, có chắc rollback không?
+Connection drops right at commit; is rollback guaranteed?
 
-**Đáp án:** Không, cần reconcile.
+**Answer:** No; reconciliation is needed.
 
-### Bài 34 — UPSERT
+### Exercise 34 — UPSERT
 
-`ON CONFLICT DO NOTHING` có nghĩa resource mới chắc chắn được tạo không?
+Does `ON CONFLICT DO NOTHING` mean a new resource was definitely created?
 
-**Đáp án:** Không; cần affected count/returning.
+**Answer:** No; inspect affected count / RETURNING.
 
-### Bài 35 — Native upsert
+### Exercise 35 — Native Upsert
 
-Native SQL có tự chạy `@PrePersist` và Bean Validation không?
+Does native SQL automatically invoke `@PrePersist` and Bean Validation?
 
-**Gợi ý:** Không theo entity lifecycle.
+**Hint:** Not via the entity lifecycle.
 
-### Bài 36 — @Version
+### Exercise 36 — @Version
 
-Hai transactions update cùng entity version cũ.
+Two transactions update the same entity from an old version.
 
-**Gợi ý:** Optimistic conflict khác duplicate INSERT.
+**Hint:** Optimistic conflict differs from duplicate INSERT.
 
-### Bài 37 — Soft delete
+### Exercise 37 — Soft Delete
 
-SKU đang ở deleted row nhưng global UNIQUE vẫn cấm tái sử dụng.
+SKU sits on a deleted row while a global UNIQUE blocks reuse.
 
-**Gợi ý:** Business phải chọn uniqueness semantics; DB partial unique index có thể phù hợp nếu vendor hỗ trợ.
+**Hint:** Business must choose uniqueness semantics; a DB partial unique index may fit if supported by the vendor.
 
-### Bài 38 — Multi-tenant
+### Exercise 38 — Multi-Tenant
 
-Tenant B gửi ID của Product thuộc tenant A.
+Tenant B sends an ID of a Product belonging to tenant A.
 
-**Gợi ý:** Không trả metadata sở hữu ngoài scope; authorization trước khi update/return.
+**Hint:** Do not leak out-of-scope ownership metadata; authorize before updating/returning.
 
-### Bài 39 — Log errors
+### Exercise 39 — Logging Errors
 
-Có nên trả SQL duplicate message chứa constraint/value cho client?
+Should SQL duplicate messages containing constraints/values be returned to clients?
 
-**Gợi ý:** Không; trả domain code/message an toàn.
+**Hint:** No; return safe domain codes/messages.
 
-### Bài 40 — Test L1 collision
+### Exercise 40 — Testing L1 Collision
 
-Tạo hai distinct Java objects với cùng assigned ID trong một EM.
+Create two distinct Java objects with the same assigned ID in one EM.
 
-**Gợi ý:** Bắt exception trong persist+flush scope, rollback, kiểm tra DB.
+**Hint:** Catch exceptions across `persist+flush`, roll back, and verify the DB.
 
-### Bài 41 — Test DB PK
+### Exercise 41 — Testing DB PK
 
-Persist Product#42 trong Tx1 và commit; Tx2 EM mới persist Product#42.
+Persist `Product#42` in Tx1 and commit; Tx2 with a fresh EM persists `Product#42`.
 
-**Gợi ý:** Kiểm tra DB constraint outcome, không nhầm L1.
+**Hint:** Verify the DB constraint outcome rather than confusing it with L1.
 
-### Bài 42 — Test business UNIQUE
+### Exercise 42 — Testing Business UNIQUE
 
-Hai Products có IDs khác nhau nhưng cùng (tenant,sku).
+Two Products have different IDs yet the same `(tenant, sku)`.
 
-**Gợi ý:** Assert không có hai committed rows, phân loại constraint.
+**Hint:** Assert no two rows committed and classify the constraint.
 
-### Bài 43 — Concurrency integration
+### Exercise 43 — Concurrency Integration
 
-Hai threads cùng create SKU, barrier trước INSERT.
+Two threads concurrently create an SKU, using a barrier before INSERT.
 
-**Gợi ý:** Không giả định A luôn thắng; assert exactly one committed row.
+**Hint:** Do not assume A always wins; assert exactly one committed row.
 
-### Bài 44 — Cascade test
+### Exercise 44 — Cascade Test
 
-Tạo Order với Customer đã tồn tại bằng `new Customer(id)` và cascade PERSIST.
+Create an Order with an existing Customer using `new Customer(id)` and cascade PERSIST.
 
-**Gợi ý:** Reproduce lỗi, sau đó sửa bằng managed reference/ownership design.
+**Hint:** Reproduce the failure, then fix using managed references / ownership design.
 
-### Bài 45 — Rollback side effects
+### Exercise 45 — Rollback Side Effects
 
-OrderLine 2 trùng PK sau khi OrderLine 1 đã insert trong cùng transaction.
+OrderLine 2 hits a duplicate PK after OrderLine 1 was inserted in the same transaction.
 
-**Gợi ý:** Cả transaction rollback, không còn partial rows.
+**Hint:** The entire transaction rolls back, leaving zero partial rows.
 
-### Bài 46 — Version/sequence sau import
+### Exercise 46 — Version/Sequence After Import
 
-Một migration nhập explicit IDs và đổi sequence allocation.
+A migration inserts explicit IDs and changes sequence allocation.
 
-**Gợi ý:** Test generated IDs trên target DB, tránh collision trước production deploy.
+**Hint:** Test generated IDs on the target DB to avoid collisions before production deployment.
 
-### Bài 47 — API create vs update
+### Exercise 47 — API Create vs. Update
 
-Client gửi POST create với ID đã tồn tại.
+Client sends POST create with an already-existing ID.
 
-**Gợi ý:** Trả conflict hoặc idempotent outcome theo contract, không tự update.
+**Hint:** Return conflict or idempotent outcome per contract, without updating automatically.
 
-### Bài 48 — DuplicateKeyException trong Spring
+### Exercise 48 — DuplicateKeyException in Spring
 
-Repository ném `DataIntegrityViolationException`.
+Repository throws `DataIntegrityViolationException`.
 
-**Gợi ý:** Xem nested cause/constraint, không mặc định mọi integrity error là duplicate PK.
+**Hint:** Inspect nested causes/constraints rather than assuming every integrity error is a duplicate PK.
 
-### Bài 49 — Deferred constraint
+### Exercise 49 — Deferred Constraint
 
-Flush pass nhưng commit fail vì constraint.
+Flush passes, yet commit fails due to a constraint.
 
-**Gợi ý:** Chỉ coi operation thành công sau commit, không gửi external event sớm.
+**Hint:** Consider the operation successful only after commit; do not emit external events prematurely.
 
-### Bài 50 — Thiết kế incident runbook
+### Exercise 50 — Designing an Incident Runbook
 
-Lập một danh sách 10 dữ kiện cần thu thập khi generated ID trùng liên tục.
+List 10 facts to collect when generated IDs repeatedly collide.
 
-**Gợi ý:** Entity, PK, constraint name, SQLState, generator type, sequence state, max DB ID, provider version, import history, allocation strategy và transaction outcome.
+**Hint:** Entity, PK, constraint name, SQLState, generator type, sequence state, max DB ID, provider version, import history, allocation strategy, and transaction outcome.
 
 ---
 
-## 53. Checklist triển khai
+## 53. Implementation Checklist
 
-Trước khi merge luồng tạo entity, kiểm tra:
+Before merging an entity-creation flow, verify:
 
-- [ ] Đã xác định rõ API là create-only, update-only, upsert hay idempotent create.
-- [ ] Entity có primary key mapping và generator strategy đúng.
-- [ ] Client không được tự đặt ID khi ID do server/DB sở hữu.
-- [ ] Không dùng `MAX(id)+1` trong môi trường concurrent.
-- [ ] Khi dùng assigned ID có allocator/authority rõ.
-- [ ] Khi dùng sequence đã kiểm tra imports, increments và allocation size.
-- [ ] Khi dùng `@EmbeddedId` có equality và key allocation đúng.
-- [ ] Khi dùng `@MapsId` hiểu shared primary key lifecycle.
-- [ ] Không cascade persist shared reference entities vô ý.
-- [ ] Không dùng merge để chữa duplicate create một cách mù quáng.
-- [ ] Spring Data `isNew` policy được hiểu và kiểm thử.
-- [ ] Database PRIMARY KEY và UNIQUE business constraints được migrate.
-- [ ] Uniqueness có đúng tenant/soft-delete scope.
-- [ ] Precheck `exists` chỉ là UX optimization, không thay DB constraints.
-- [ ] Exception handler phân biệt PK, UNIQUE, FK, Bean Validation và optimistic conflicts.
-- [ ] Bắt lỗi ở boundary bao trùm flush/commit timing.
-- [ ] Rollback transaction sau persistence failure.
-- [ ] Không tiếp tục dùng failed persistence context.
-- [ ] Khi retry phải dùng transaction mới và re-evaluate state.
-- [ ] Không retry mù duplicate PK/UNIQUE violations.
-- [ ] Có idempotency key cho những operations cần chống replay.
-- [ ] Cùng idempotency key nhưng payload khác phải bị xử lý rõ.
-- [ ] Có reconciliation khi commit outcome không rõ.
-- [ ] Không gửi email/payment/event trước commit nếu không có compensation strategy.
-- [ ] Có structured logs/metrics nhưng không leak SQL parameters/PII.
-- [ ] Có integration tests cho same-context collision và database PK conflict.
-- [ ] Có concurrency test hai EMs/transactions cùng UNIQUE key.
-- [ ] Có test generated IDs sau data import/restore.
-- [ ] Có test rollback atomicity khi transaction ghi nhiều entities.
-- [ ] Có test tenant authorization và soft-delete uniqueness.
-- [ ] Có plan xử lý duplicate spikes và sequence drift production.
+- [ ] API is explicitly defined as create-only, update-only, upsert, or idempotent create.
+- [ ] Entity has accurate primary key mapping and generator strategy.
+- [ ] Clients cannot supply IDs when the server/DB owns IDs.
+- [ ] `MAX(id)+1` is never used in concurrent environments.
+- [ ] Assigned IDs have a clear allocator/authority.
+- [ ] Sequences are verified for imports, increments, and allocation size.
+- [ ] `@EmbeddedId` has proper equality and key allocation.
+- [ ] `@MapsId` shared primary key lifecycles are understood.
+- [ ] Shared reference entities are not unintentionally cascade-persisted.
+- [ ] `merge` is not used blindly to fix duplicate creates.
+- [ ] Spring Data `isNew` policy is understood and tested.
+- [ ] Database PRIMARY KEY and UNIQUE business constraints are migrated.
+- [ ] Uniqueness uses the right tenant and soft-delete scope.
+- [ ] `exists` prechecks are treated solely as UX optimizations, not DB constraint substitutes.
+- [ ] Exception handlers distinguish PK, UNIQUE, FK, Bean Validation, and optimistic conflicts.
+- [ ] Error handling covers a boundary encompassing flush/commit timing.
+- [ ] Transactions roll back after persistence failures.
+- [ ] Failed persistence contexts are never reused.
+- [ ] Retries use fresh transactions and re-evaluate state.
+- [ ] Duplicate PK/UNIQUE violations are never retried blindly.
+- [ ] Idempotency keys exist for replay-sensitive operations.
+- [ ] Same idempotency key with a different payload is explicitly rejected.
+- [ ] Reconciliation exists when commit outcomes are unknown.
+- [ ] Emails/payments/events are never sent before commit without a compensation strategy.
+- [ ] Structured logs/metrics exist without leaking SQL parameters or PII.
+- [ ] Integration tests cover same-context collisions and database PK conflicts.
+- [ ] Concurrency tests cover two EMs/transactions racing on a UNIQUE key.
+- [ ] Tests cover generated IDs after data imports/restores.
+- [ ] Tests verify rollback atomicity across multi-entity transactions.
+- [ ] Tests verify tenant authorization and soft-delete uniqueness.
+- [ ] An operational plan exists for duplicate spikes and sequence drift in production.
 
-## 54. Bảng tra cứu nhanh
+## 54. Quick Reference Table
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 |---|---|
-| JPA identity-exists exception? | `jakarta.persistence.EntityExistsException` |
-| Gọi persist entity đã managed? | Không tạo entity mới lần hai |
-| Hai objects cùng PK trong L1? | Identity collision, provider có thể báo lỗi |
-| PK đã tồn tại ở database? | DB từ chối INSERT, exception có thể được wrap |
-| SKU trùng nhưng PK khác? | UNIQUE business key violation |
-| Lỗi có chắc ở persist? | Không; có thể flush/commit |
-| Flush đã commit chưa? | Chưa |
-| Có thể catch rồi tiếp tục transaction? | Không nên; rollback attempt lỗi |
-| em.clear có xóa PK conflict? | Không |
-| persist và merge giống nhau? | Không |
-| merge là upsert an toàn? | Không, cần contract rõ |
-| Spring Data save luôn INSERT? | Không; có thể persist hoặc merge |
-| @GeneratedValue ID đã có nghĩa commit? | Không |
-| MAX(id)+1 dùng cho concurrent writes? | Không an toàn |
-| Sequence bị lệch sau import? | Điều tra DB sequence + provider allocation |
-| UUID có thay UNIQUE SKU? | Không |
-| @Version ngăn duplicate INSERT? | Không |
-| @EmbeddedId bị trùng? | Composite PK conflict |
-| @MapsId shared key? | Child dùng PK liên quan parent |
-| Cascade persist reference entity đã có? | Có thể gây detached/duplicate error |
-| getReference xác minh tồn tại? | Không nhất thiết |
-| existsBySku tránh race? | Không |
-| DB constraint quan trọng nhất? | PRIMARY KEY / UNIQUE |
-| PostgreSQL duplicate SQLSTATE? | Thường `23505` |
+| Standard JPA identity-exists exception? | `jakarta.persistence.EntityExistsException` |
+| Persist an already-managed entity? | Does not create a second entity |
+| Two objects with same PK in L1? | Identity collision; provider may raise an error |
+| PK already exists in database? | DB rejects INSERT; exception may be wrapped |
+| Duplicate SKU with different PK? | UNIQUE business key violation |
+| Error guaranteed at persist? | No; may occur at flush/commit |
+| Does flush mean committed? | Not yet |
+| Can you catch and continue the transaction? | No; roll back the failed attempt |
+| Does `em.clear` remove PK conflicts? | No |
+| Are `persist` and `merge` the same? | No |
+| Is `merge` a safe upsert? | No; requires an explicit contract |
+| Does Spring Data `save` always INSERT? | No; may call persist or merge |
+| Does a populated `@GeneratedValue` ID prove commit? | No |
+| Is `MAX(id)+1` safe for concurrent writes? | Unsafe |
+| Sequence drifted after import? | Inspect DB sequence + provider allocation |
+| Do UUIDs replace UNIQUE SKU? | No |
+| Does `@Version` prevent duplicate INSERT? | No |
+| Duplicate `@EmbeddedId`? | Composite PK conflict |
+| `@MapsId` shared key? | Child shares PK derived from parent |
+| Cascade persist on existing reference entity? | Can cause detached/duplicate errors |
+| Does `getReference` verify existence? | Not necessarily |
+| Does `existsBySku` prevent races? | No |
+| Most critical DB constraints? | PRIMARY KEY / UNIQUE |
+| PostgreSQL duplicate SQLSTATE? | Typically `23505` |
 | Bean Validation exception? | `jakarta.validation.ConstraintViolationException` |
 | Hibernate DB constraint exception? | `org.hibernate.exception.ConstraintViolationException` |
-| Spring integrity translation? | `DataIntegrityViolationException` hoặc subtype |
-| Upsert chuẩn JPQL portable? | Không có cùng cú pháp native `ON CONFLICT` |
-| UPSERT DO NOTHING có tạo mới? | Không khi conflict |
-| HTTP duplicate create response? | 409 hoặc idempotent outcome theo contract |
-| Retry duplicate key? | Không retry mù |
-| Retry deadlock/serialization? | Có thể trong transaction mới, có giới hạn |
-| Commit response mất? | Reconcile bằng idempotency/business key |
-| Soft-delete uniqueness? | Thiết kế DB constraint theo business scope |
-| Multi-tenant duplicate? | Bảo vệ tenant scope và authorization |
-| Test L1 collision? | Hai distinct objects cùng PK trong một EM |
-| Test DB collision? | Row commit trước, EM mới INSERT cùng PK |
-| Test concurrent creates? | Hai EM/transactions, UNIQUE final count |
-| Log constraint details? | Có kiểm soát, không lộ PII/API internals |
+| Spring integrity translation? | `DataIntegrityViolationException` or subtype |
+| Portable JPQL standard upsert? | No equivalent to native `ON CONFLICT` |
+| Does `UPSERT DO NOTHING` create a row? | Not on conflict |
+| HTTP duplicate create response? | 409 or idempotent outcome per contract |
+| Retry duplicate key? | Never blindly retry |
+| Retry deadlock/serialization? | Possible in a fresh transaction, bounded |
+| Commit response lost? | Reconcile using idempotency/business key |
+| Soft-delete uniqueness? | Design DB constraints per business scope |
+| Multi-tenant duplicates? | Enforce tenant scope and authorization |
+| Test L1 collision? | Two distinct objects with same PK in one EM |
+| Test DB collision? | Commit row first, fresh EM inserts same PK |
+| Test concurrent creates? | Two EMs/transactions, verify UNIQUE final count |
+| Log constraint details? | Controlled logging without leaking PII/API internals |
 
-## 55. Tổng kết
+## 55. Summary
 
-1. **`EntityExistsException` liên quan việc cố persist một entity có persistent identity đã tồn tại**, nhưng không phải mọi duplicate PK/UNIQUE đều bắt buộc được biểu diễn bằng đúng exception này.
-2. **Persistence context identity collision** và **database primary-key conflict** là hai tình huống khác nhau: một có thể được phát hiện trong L1, một được DB xử lý khi ghi.
-3. **UNIQUE business key conflict không đồng nghĩa primary key conflict**. Hai entities có IDs khác nhau vẫn có thể trùng SKU trong cùng tenant.
-4. **`persist` dành cho new entity**, `merge` copy detached/new state vào managed instance theo contract khác; không chuyển create conflict thành update tùy tiện.
-5. **Exception có thể xuất hiện tại persist, flush hoặc commit**. Chỉ coi create thành công sau khi commit thành công.
-6. **Rollback attempt sau persistence failure** và dùng transaction/context mới khi cần reconcile hoặc retry; `em.clear()` không sửa database conflict.
-7. **Database PRIMARY KEY/UNIQUE constraints là hàng rào cuối**, bảo vệ cả concurrent requests, native SQL, batch jobs và external writers.
-8. **Không dùng `MAX(id)+1` hoặc retry mù** để khắc phục duplicate; generated ID collisions cần điều tra sequence/identity/import/allocator.
-9. **Cascading persist, @MapsId, composite keys và Spring Data save state detection** là những nguồn duplicate không hiển nhiên.
-10. **@Version xử lý stale updates, không thay uniqueness constraints**.
-11. **Idempotency key giải quyết replay của cùng một business operation**, khác với việc SKU/ID tình cờ đã tồn tại.
-12. **Commit outcome không rõ do lỗi kết nối phải được reconcile** trước khi tạo lại resource hoặc phát side effects.
-13. **Phân loại exception dựa trên cause/constraint**, không catch mọi persistence error rồi trả 409.
-14. **Kiểm thử cả same-context và cross-transaction scenarios** trên database/provider mục tiêu, xác minh database state sau rollback/commit.
+1. **`EntityExistsException` relates to attempting to persist an entity whose persistent identity already exists**, yet not every duplicate PK/UNIQUE failure is guaranteed to surface as this exact exception class.
+2. **Persistence context identity collisions** and **database primary-key conflicts** are distinct scenarios: one can be caught in L1, while the other is enforced by the DB on write.
+3. **UNIQUE business key conflicts do not equal primary key conflicts**. Two entities with different IDs can still collide on an SKU within the same tenant.
+4. **`persist` is for new entities**, whereas `merge` copies detached/new state into a managed instance under a different contract; never arbitrarily turn create conflicts into updates.
+5. **Exceptions can appear at persist, flush, or commit**. Only consider creation successful after commit succeeds.
+6. **Roll back failed attempts after persistence failures** and use a fresh transaction/context when reconciling or retrying; `em.clear()` does not fix database conflicts.
+7. **Database PRIMARY KEY/UNIQUE constraints are the final line of defense**, protecting against concurrent requests, native SQL, batch jobs, and external writers.
+8. **Never use `MAX(id)+1` or blind retries** to resolve duplicates; collisions on generated IDs require investigating sequences, identities, imports, or allocators.
+9. **Cascading persist, `@MapsId`, composite keys, and Spring Data `save` state detection** are non-obvious sources of duplicates.
+10. **`@Version` handles stale updates and does not replace uniqueness constraints**.
+11. **Idempotency keys resolve replays of the same business operation**, unlike an SKU/ID that coincidentally already exists.
+12. **Unknown commit outcomes caused by connection failures must be reconciled** before creating new resources or emitting side effects.
+13. **Classify exceptions based on causes and constraints**, rather than catching all persistence errors and returning 409.
+14. **Test both same-context and cross-transaction scenarios** on the target database/provider, verifying database state after rollback/commit.
 
-**Kết luận:** Xử lý `EntityExistsException` đúng không đơn giản là đặt một khối `try/catch` quanh `em.persist`. Cần phân biệt **identity đang được quản lý**, **khóa chính đã tồn tại trong database**, **khóa nghiệp vụ bị trùng**, và **request được gửi lại**. Khi mô hình hóa rõ create/update/idempotency contracts, giữ PRIMARY KEY/UNIQUE constraints trong database, kiểm soát transaction rollback và phục hồi bằng attempt mới có reconciliation, hệ thống có thể từ chối duplicate một cách chính xác mà không vô tình ghi đè dữ liệu hoặc thực hiện nghiệp vụ hai lần.
+**Conclusion:** Handling `EntityExistsException` properly is not as simple as wrapping `em.persist` in a `try/catch`. You must distinguish **an identity already managed**, **a primary key already present in the database**, **a duplicate business key**, and **a replayed request**. By modeling explicit create/update/idempotency contracts, enforcing PRIMARY KEY/UNIQUE constraints in the database, controlling transaction rollbacks, and recovering with fresh attempts backed by reconciliation, systems can accurately reject duplicates without accidentally overwriting data or executing business operations twice.

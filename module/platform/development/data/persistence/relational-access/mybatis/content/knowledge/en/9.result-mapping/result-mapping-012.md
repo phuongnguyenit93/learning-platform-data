@@ -1,66 +1,66 @@
-# Kiểm chứng hình dạng kết quả khi SQL hoặc mô hình Java thay đổi
+# Verifying Result Shapes When SQL or the Java Model Changes
 
-Một câu SQL vẫn chạy được chưa chứng minh Mapper còn trả đúng dữ liệu sau khi thay đổi. Đổi alias có thể khiến một thuộc tính giữ `null`; thêm join có thể nhân số dòng; đổi `Long` thành `long` có thể che trạng thái thiếu dữ liệu; đổi tên thuộc tính Java có thể làm hợp đồng ánh xạ lệch đi mà trình biên dịch không phát hiện.
+A SQL query that still executes does not prove the Mapper still returns the right data after a change. Changing an alias can leave a property `null`; adding a join can multiply rows; changing `Long` to `long` can mask missing data; renaming a Java property can break the mapping contract without the compiler noticing.
 
-Bài này thuộc chương **Ánh xạ kết quả** của module **MYBATIS**. Trong cách làm chủ động viết SQL, chúng ta cần kiểm chứng đồng thời projection SQL, `resultType` hoặc `resultMap`, kiểu trả về Mapper và ý nghĩa của đối tượng Java. Bài học trình bày cách mô tả hợp đồng kết quả, chọn dữ liệu kiểm thử và phát hiện cả lỗi rõ ràng lẫn sai lệch âm thầm.
+This lesson belongs to the **Result Mapping** chapter of the **MYBATIS** module. With an explicit-SQL workflow, we must verify the SQL projection, `resultType` or `resultMap`, Mapper return type, and Java object semantics simultaneously. This lesson presents how to specify the result contract, choose test data, and detect both obvious failures and silent drift.
 
-## 1. Hình dạng kết quả gồm những gì?
+## 1. What Makes Up a Result Shape?
 
-“Hình dạng” không chỉ là tên một lớp Java. Với một truy vấn, hãy xét các chiều sau:
+"Shape" is more than just the name of a Java class. For any query, evaluate these dimensions:
 
-| Chiều cần kiểm chứng | Câu hỏi |
+| Dimension to verify | Question |
 | --- | --- |
-| Nhãn cột | SQL trả những nhãn nào để MyBatis ánh xạ? |
-| Kiểu dữ liệu | Mỗi giá trị đi vào kiểu Java nào, có chuyển đổi được không? |
-| Khả năng `NULL` | Cột nào có thể không có giá trị trong projection thực tế? |
-| Số lượng | Có một kết quả, nhiều kết quả hay không có kết quả? |
-| Định danh | Điều gì phân biệt hai đối tượng hoặc gộp nhiều hàng join? |
-| Cấu trúc | Kết quả phẳng, đối tượng lồng nhau hay collection con? |
-| Thứ tự | Có thứ tự được SQL bảo đảm và tiêu chí xử lý khi bằng nhau không? |
-| Ý nghĩa | Giá trị đã ánh xạ có đúng đại lượng nghiệp vụ cần dùng không? |
+| Column labels | Which labels does SQL return for MyBatis to map? |
+| Data types | Which Java type does each value enter, and is the conversion valid? |
+| Nullability | Which columns can lack a value in the actual projection? |
+| Multiplicity | Is there one result, multiple results, or zero results? |
+| Identity | What distinguishes two objects or merges multiple joined rows? |
+| Structure | Is the result flat, nested objects, or child collections? |
+| Ordering | Is an order guaranteed by SQL, along with tie-breaking criteria? |
+| Semantics | Does the mapped value represent the exact domain quantity needed? |
 
-Ví dụ, thuộc tính `totalSpent` có kiểu `BigDecimal` và khác `null` vẫn có thể sai nếu câu SQL vô tình cộng cả đơn đã hủy. Kiểu dữ liệu đúng chưa đủ để chứng minh ý nghĩa đúng.
+For example, a `totalSpent` property typed as `BigDecimal` and non-null can still be wrong if SQL accidentally includes cancelled orders. Right data types alone do not prove right semantics.
 
-## 2. Hợp đồng trải qua nhiều tầng
+## 2. The Contract Spans Multiple Layers
 
 ```text
-Schema và dữ liệu
+Schema and data
         |
         v
-SQL cuối cùng sau xử lý động
+Final SQL after dynamic evaluation
         |
         v
-ResultSet: nhãn cột, kiểu, giá trị, số hàng
+ResultSet: column labels, types, values, row count
         |
         v
 TypeHandler + resultType/resultMap
         |
         v
-Đối tượng được ánh xạ
+Mapped object
         |
         v
-Kiểu trả về Mapper: một đối tượng, List, Map, Cursor...
+Mapper return type: single object, List, Map, Cursor...
         |
         v
-Lớp nghiệp vụ sử dụng kết quả
+Business layer consuming the result
 ```
 
-Mỗi thay đổi cần được xem ở đúng tầng:
+Each change must be evaluated at the right layer:
 
-- Đổi tên cột trong schema: SQL có thể phải sửa, dù thuộc tính Java giữ nguyên.
-- Đổi alias: ánh xạ có thể phải sửa, dù SQL vẫn hợp lệ.
-- Đổi tên thuộc tính Java: `resultMap`, alias hoặc quy ước auto mapping có thể phải sửa.
-- Thêm join: số hàng và giá trị tổng hợp có thể thay đổi.
-- Đổi kiểu trả về Mapper: hợp đồng một kết quả hay nhiều kết quả thay đổi.
-- Đổi `TypeHandler`: giá trị có thể được diễn giải khác dù nhãn cột không đổi.
+- Renaming a column in schema: SQL may need edits even if Java properties stay unchanged.
+- Changing an alias: mapping may need edits even if SQL remains valid.
+- Renaming a Java property: `resultMap`, aliases, or auto-mapping conventions may need updates.
+- Adding a join: row counts and aggregated values may change.
+- Changing Mapper return type: single-result vs. multi-result contract changes.
+- Changing a `TypeHandler`: values may be interpreted differently even if column labels stay identical.
 
-Đây là lý do kiểm tra biên dịch và một lần chạy câu SQL độc lập không thay thế kiểm thử Mapper thật.
+This is why compilation checks and a standalone SQL run cannot replace testing through the real Mapper.
 
-## 3. Ví dụ nền: báo cáo chi tiêu theo khách hàng
+## 3. Baseline Example: Customer Spend Report
 
-Nhu cầu: trả một dòng cho mỗi khách hàng, gồm tên hiển thị, số đơn đã thanh toán và tổng tiền của những đơn ấy. Khách hàng chưa có đơn đã thanh toán vẫn phải xuất hiện với số lượng và tổng tiền bằng không.
+Requirement: return one row per customer, including display name, number of paid orders, and total amount of those orders. Customers with no paid orders must still appear with zero count and zero total.
 
-### 3.1. Schema và dữ liệu phân biệt các trường hợp
+### 3.1. Schema and data distinguishing edge cases
 
 ```sql
 CREATE TABLE customer (
@@ -98,16 +98,16 @@ INSERT INTO purchase_order (id, customer_id, total_amount, status)
 VALUES (1004, 103, 500.00, 'CANCELLED');
 ```
 
-Dữ liệu này cố ý có:
+This dataset intentionally includes:
 
-- Một khách hàng có hai đơn đã thanh toán.
-- Một khách hàng không có đơn.
-- Một khách hàng có một đơn đã thanh toán với số tiền bằng không.
-- Một đơn đã hủy không được cộng vào báo cáo.
+- One customer with two paid orders.
+- One customer with zero orders.
+- One customer with one paid order of zero amount.
+- One cancelled order that must not be summed into the report.
 
-Nếu chỉ tạo một khách hàng với một đơn, nhiều lỗi join hoặc tổng hợp sẽ không lộ ra.
+If you only create one customer with one order, many join or aggregation bugs stay hidden.
 
-### 3.2. Mô hình Java
+### 3.2. Java model
 
 ```java
 package com.example.report;
@@ -157,9 +157,9 @@ public class CustomerSpendView {
 }
 ```
 
-Dùng kiểu bao cho các thuộc tính số giúp kiểm thử nhìn thấy giá trị chưa được gán thay vì tự coi giá trị mặc định nguyên thủy là dữ liệu hợp lệ. Hợp đồng báo cáo vẫn yêu cầu chúng khác `null`.
+Using wrapper types for numeric properties lets tests spot unassigned values instead of mistaking primitive defaults for valid data. The report contract still requires them to be non-null.
 
-### 3.3. Mapper và ánh xạ tường minh
+### 3.3. Mapper and explicit mapping
 
 ```java
 package com.example.report;
@@ -203,22 +203,22 @@ public interface CustomerReportMapper {
 </mapper>
 ```
 
-`autoMapping="false"` làm hợp đồng trong ví dụ dễ đọc: chỉ các ánh xạ đã khai báo được dùng. Điều này không tự chứng minh mọi cột bắt buộc luôn có trong projection; kiểm thử vẫn phải xác nhận giá trị.
+`autoMapping="false"` makes the example contract easy to read: only declared mappings are used. This does not prove all required columns exist in the projection; tests must still verify values.
 
-### 3.4. Ghi rõ hợp đồng trước khi sửa
+### 3.4. Write down the contract before making edits
 
-| Thuộc tính | Nhãn SQL | Yêu cầu |
+| Property | SQL label | Requirement |
 | --- | --- | --- |
-| `customerId` | `customer_id` | Không null, duy nhất trong danh sách |
-| `displayName` | `display_name` | Tên đúng khách hàng, không null theo dữ liệu hiện tại |
-| `orderCount` | `order_count` | Số đơn `PAID`; bằng không khi chưa có đơn phù hợp |
-| `totalSpent` | `total_spent` | Tổng tiền đơn `PAID`; bằng không khi không có giá trị để cộng |
+| `customerId` | `customer_id` | Non-null, unique in the list |
+| `displayName` | `display_name` | Exact customer name, non-null per current data |
+| `orderCount` | `order_count` | Number of `PAID` orders; zero when no matching orders |
+| `totalSpent` | `total_spent` | Sum of `PAID` order amounts; zero when nothing to sum |
 
-Danh sách ngoài phải có ba phần tử theo thứ tự ID trong dữ liệu mẫu. Cùng tổng tiền bằng không nhưng khách hàng `102` có `orderCount = 0`, còn khách hàng `103` có `orderCount = 1`.
+The outer list must have three elements ordered by ID in the sample data. Despite both having zero total spend, customer `102` has `orderCount = 0`, whereas customer `103` has `orderCount = 1`.
 
-## 4. Kiểm thử Mapper bằng các giá trị phân biệt được lỗi
+## 4. Testing the Mapper with Values That Distinguish Bugs
 
-Phần xác nhận JUnit có thể viết như sau, giả định fixture đã được nạp và `mapper` là Mapper thật:
+JUnit assertions can be written as follows, assuming fixtures are loaded and `mapper` is the real Mapper:
 
 ```java
 List<CustomerSpendView> rows = mapper.findSpendReport();
@@ -257,110 +257,110 @@ assertNotNull(binh.getTotalSpent());
 assertEquals(0, BigDecimal.ZERO.compareTo(binh.getTotalSpent()));
 ```
 
-Đoạn kiểm tra dùng `java.util`, `java.util.stream.Collectors`, `java.util.function.Function`, `BigDecimal` và các assertion của JUnit. `Stream.toList()` cần Java hỗ trợ; trên phiên bản cũ hơn có thể thu thập bằng `Collectors.toList()`.
+The check uses `java.util`, `java.util.stream.Collectors`, `java.util.function.Function`, `BigDecimal`, and JUnit assertions. `Stream.toList()` requires supporting Java versions; on older versions collect with `Collectors.toList()`.
 
-Các xác nhận có mục đích cụ thể:
+The assertions target specific failures:
 
-- Kích thước danh sách phát hiện mất hoặc nhân bản khách hàng.
-- Danh sách ID phát hiện sai thứ tự khi thứ tự là hợp đồng.
-- `Collectors.toMap` không có hàm gộp giúp làm lộ ID trùng ngoài ý định.
-- Tên hiển thị phát hiện lệch alias hoặc thuộc tính.
-- Số đơn và tổng tiền phát hiện lỗi logic join, lọc và tổng hợp.
-- `compareTo` kiểm tra giá trị số tiền mà không phụ thuộc khác biệt scale không liên quan tới hợp đồng này.
+- List size catches dropped or duplicated customers.
+- ID list catches ordering bugs when order is part of the contract.
+- `Collectors.toMap` without a merge function exposes unintended duplicate IDs.
+- Display name catches alias or property drift.
+- Order count and total spend catch join, filter, and aggregation logic bugs.
+- `compareTo` verifies monetary value without depending on scale differences unrelated to this contract.
 
-Không chỉ kiểm tra `rows != null`. Điều đó gần như không nói gì về việc các cột đã được ánh xạ đúng.
+Do not check only `rows != null`. That says almost nothing about whether columns mapped properly.
 
-## 5. Khi SQL đổi alias hoặc danh sách cột
+## 5. When SQL Changes Aliases or Column Lists
 
-### 5.1. Đổi nhãn nhưng quên cập nhật mapping
+### 5.1. Changing a label while forgetting to update mapping
 
-Giả sử sửa:
+Suppose you change:
 
 ```sql
 c.display_name AS display_name
 ```
 
-thành:
+to:
 
 ```sql
 c.display_name AS customer_name
 ```
 
-nhưng giữ nguyên:
+yet keep:
 
 ```xml
 <result column="display_name" property="displayName"/>
 ```
 
-SQL có thể vẫn chạy. Tuy nhiên, nhãn mà mapping chờ đã không còn trong projection. Thuộc tính `displayName` có thể không được gán như trước.
+SQL may still run. However, the label expected by the mapping is gone from the projection. The `displayName` property may no longer be populated as before.
 
-Chọn một trong hai hướng có chủ đích:
+Pick one intentional direction:
 
-- Giữ nhãn cũ để duy trì hợp đồng ánh xạ.
-- Cập nhật mapping và các kiểm thử liên quan theo nhãn mới.
+- Keep the old label to preserve the mapping contract.
+- Update the mapping and related tests to match the new label.
 
-Không suy ra rằng vì tên cột thật trong bảng chưa đổi nên alias không ảnh hưởng MyBatis. Mapping thường làm việc với nhãn cột do truy vấn trả thông qua JDBC.
+Do not conclude that because the real column name in the table did not change, aliases do not affect MyBatis. Mapping normally operates on column labels returned by the query via JDBC.
 
-### 5.2. Bỏ một cột khỏi projection
+### 5.2. Removing a column from the projection
 
-Xóa `order_count` trong SQL không tự xóa `orderCount` khỏi Java. Với một số đường ánh xạ, thuộc tính có thể giữ `null` hoặc mặc định thay vì lập tức tạo lỗi dễ thấy.
+Deleting `order_count` in SQL does not automatically remove `orderCount` from Java. Depending on the mapping path, the property may stay `null` or default rather than immediately raising an obvious error.
 
-Nếu cột không còn là một phần của hợp đồng, hãy thay đổi rõ kiểu đích và nơi sử dụng. Nếu cột vẫn cần, kiểm thử giá trị bắt buộc phải phát hiện việc nó bị mất.
+If the column is no longer part of the contract, update the target type and callers explicitly. If the column is still needed, mandatory value tests must catch its disappearance.
 
-### 5.3. Thêm một cột
+### 5.3. Adding a column
 
-Thêm cột có thể không ảnh hưởng một `resultMap` tường minh đang tắt auto mapping. Nhưng trong auto mapping hoặc kết quả Map, cột mới có thể trở thành dữ liệu mới phía Java hoặc gây cảnh báo cột không biết.
+Adding a column may not affect an explicit `resultMap` with auto-mapping disabled. Yet under auto-mapping or `Map` results, the new column can show up as new Java data or trigger unknown-column warnings.
 
-Đây là một lý do nên dùng projection cụ thể thay cho `SELECT *` trong các Mapper có hợp đồng ổn định.
+This is one reason to use explicit projections instead of `SELECT *` in Mappers with stable contracts.
 
-## 6. Khi thay đổi JavaBean, constructor hoặc kiểu thuộc tính
+## 6. When Changing a JavaBean, Constructor, or Property Type
 
-### 6.1. Đổi tên thuộc tính
+### 6.1. Renaming a property
 
-Nếu `displayName` đổi thành `name`, ánh xạ sau không tự cập nhật theo refactor Java:
+If `displayName` is renamed to `name`, the following mapping does not automatically update with a Java refactor:
 
 ```xml
 property="displayName"
 ```
 
-Một công cụ refactor có thể không hiểu toàn bộ quan hệ giữa XML, annotation, SQL alias và mô hình Java. Hãy kiểm tra statement tương ứng và chạy kiểm thử Mapper.
+Refactoring tools may miss the full relationship across XML, annotations, SQL aliases, and the Java model. Check the corresponding statement and run Mapper tests.
 
-Với auto mapping, đổi tên Java còn có thể phá quy ước giữa `display_name` và `displayName`. Bật `mapUnderscoreToCamelCase` không làm `display_name` tự tương ứng với mọi tên có nghĩa giống nhau.
+With auto-mapping, renaming Java properties can also break the convention between `display_name` and `displayName`. Enabling `mapUnderscoreToCamelCase` does not make `display_name` automatically match any synonym.
 
-### 6.2. Đổi kiểu dữ liệu
+### 6.2. Changing data types
 
-Những thay đổi như:
+Changes such as:
 
 ```text
 Long -> Integer
 BigDecimal -> double
 String -> enum
-LocalDateTime -> kiểu thời gian khác
+LocalDateTime -> another temporal type
 ```
 
-đều có thể thay đổi miền giá trị, độ chính xác hoặc cách diễn giải dữ liệu.
+can all alter value ranges, precision, or how data is interpreted.
 
-Một vài giá trị nhỏ có thể khiến thay đổi `Long -> Integer` trông an toàn dù dữ liệu thực tế lớn hơn giới hạn. Một số tiền đơn giản có thể không làm lộ vấn đề độ chính xác khi đổi `BigDecimal` sang số thực nhị phân.
+A few small test values can make `Long -> Integer` look safe even when real data exceeds limits. Simple monetary amounts may fail to expose precision issues when changing `BigDecimal` to binary floating-point.
 
-Hãy thêm dữ liệu biên có ý nghĩa và kiểm chứng trên kiểu cột thực tế. Khi dùng enum với mã lưu trong cơ sở dữ liệu, cần xác định `TypeHandler` phù hợp; không mặc định mã như `P` tự tương ứng với tên enum `PAID`.
+Add meaningful boundary data and verify against actual column types. When using enums with codes stored in the database, configure an appropriate `TypeHandler`; do not assume a code like `P` automatically matches an enum constant named `PAID`.
 
-### 6.3. Đổi wrapper thành primitive
+### 6.3. Changing a wrapper to a primitive
 
-Đổi `Long orderCount` thành `long orderCount` làm mất khả năng biểu diễn trạng thái chưa được gán. Một lỗi mapping có thể bị che bằng giá trị mặc định `0`.
+Changing `Long orderCount` to `long orderCount` removes the ability to represent an unassigned state. A mapping bug can be masked by the default `0`.
 
-Hãy kiểm thử dữ liệu mà kết quả phải khác không. Với ví dụ nền, khách hàng `101` phải có `orderCount = 2`; chỉ kiểm tra khách hàng không có đơn sẽ không phát hiện được lỗi khiến trường luôn bằng không.
+Test data where the result must be non-zero. In the baseline example, customer `101` must have `orderCount = 2`; testing only customers with zero orders will fail to catch a bug that leaves the field permanently zero.
 
-### 6.4. Đổi sang kiểu bất biến hoặc record
+### 6.4. Switching to immutable types or records
 
-Khi bỏ setter và chuyển sang constructor, cần kiểm tra cách MyBatis chọn constructor và truyền đối số. Thứ tự cột, kiểu đối số, tên đối số hoặc ánh xạ constructor tường minh có thể trở thành phần quan trọng của hợp đồng.
+When removing setters and moving to constructors, check how MyBatis picks constructors and passes arguments. Column order, argument types, argument names, or explicit constructor mappings can become critical parts of the contract.
 
-Không cho rằng SQL giữ nguyên là đủ để một lớp Java có cách khởi tạo hoàn toàn khác vẫn nhận dữ liệu đúng.
+Do not assume leaving SQL unchanged guarantees a Java class with a completely different initialization mechanism still receives data properly.
 
-## 7. Khi thay đổi join, tổng hợp hoặc số lượng kết quả
+## 7. When Changing Joins, Aggregations, or Result Multiplicity
 
-### 7.1. Đưa điều kiện từ `ON` xuống `WHERE`
+### 7.1. Moving a condition from `ON` to `WHERE`
 
-Truy vấn nền đặt điều kiện đơn đã thanh toán trong `ON`:
+The baseline query places the paid-order condition in `ON`:
 
 ```sql
 LEFT JOIN purchase_order o
@@ -368,7 +368,7 @@ LEFT JOIN purchase_order o
  AND o.status = 'PAID'
 ```
 
-Nếu sửa thành:
+If edited to:
 
 ```sql
 LEFT JOIN purchase_order o
@@ -376,137 +376,137 @@ LEFT JOIN purchase_order o
 WHERE o.status = 'PAID'
 ```
 
-thì các hàng phía đơn không tồn tại có giá trị `NULL` và không thỏa điều kiện `WHERE`. Khách hàng chưa có đơn phù hợp có thể biến mất khỏi báo cáo.
+then rows without matching orders have `NULL` for order columns and fail the `WHERE` predicate. Customers without matching orders disappear from the report.
 
-Mapping không báo lỗi vì những hàng còn lại vẫn có đủ cột và kiểu dữ liệu. Kiểm thử phải có khách hàng không có đơn để phát hiện thay đổi ý nghĩa này.
+Mapping throws no error because remaining rows still have all expected columns and types. Tests must include a customer with zero orders to catch this semantic regression.
 
-### 7.2. Đổi `COUNT(o.id)` thành `COUNT(*)`
+### 7.2. Changing `COUNT(o.id)` to `COUNT(*)`
 
-Với `LEFT JOIN`, một khách hàng không có đơn vẫn tạo hàng phía khách hàng. `COUNT(*)` có thể đếm hàng đó thay vì đếm các ID đơn thực sự tồn tại.
+With `LEFT JOIN`, a customer with no orders still produces a customer-side row. `COUNT(*)` counts that row instead of counting actual existing order IDs.
 
-Ca khách hàng `102` phải có `orderCount = 0` giúp bắt được lỗi này. Cùng nhãn `order_count` và cùng kiểu `Long` không có nghĩa đại lượng vẫn đúng.
+The case where customer `102` must have `orderCount = 0` catches this bug. Having the same `order_count` label and `Long` type does not mean the quantity is still right.
 
-### 7.3. Thêm một join một-nhiều khác
+### 7.3. Adding another one-to-many join
 
-Một khách hàng có nhiều đơn và nhiều nhãn có thể làm các hàng nhân lên khi join đồng thời. Tổng tiền hoặc số đơn có thể tăng mà JavaBean vẫn được ánh xạ hoàn hảo.
+A customer having multiple orders and multiple tags can multiply rows when joined together. Totals or counts can inflate while the JavaBean still maps cleanly.
 
-Không thêm `DISTINCT` một cách máy móc để che vấn đề. Phải xác định đơn vị tổng hợp, vị trí tổng hợp và quan hệ giữa các bảng. Ví dụ, `SUM(DISTINCT amount)` có thể sai khi hai đơn khác nhau có cùng số tiền.
+Do not mechanically add `DISTINCT` to hide the issue. Determine the unit of aggregation, where aggregation occurs, and table relationships. For example, `SUM(DISTINCT amount)` can give wrong totals when two distinct orders share the same amount.
 
-### 7.4. Đổi hợp đồng một đối tượng thành nhiều đối tượng
+### 7.4. Changing single-object vs. multi-object contract
 
-`resultType` mô tả kiểu một kết quả; kiểu trả về Mapper quyết định cách nhận một hay nhiều kết quả.
+`resultType` describes one result's type; the Mapper return type governs receiving one vs. multiple results.
 
 ```java
 CustomerSpendView findOneReport();
 List<CustomerSpendView> findSpendReport();
 ```
 
-Phương thức trả một đối tượng không tự giới hạn câu SQL. Nếu số kết quả tăng lên, MyBatis thuần có thể ném `TooManyResultsException` thay vì tự chọn dòng đầu.
+A method returning one object does not limit the SQL query. If the result count grows, core MyBatis throws `TooManyResultsException` rather than picking the first row automatically.
 
-## 8. Khi thay đổi cấu trúc lồng nhau
+## 8. When Changing Nested Structures
 
-Với `association` hoặc `collection`, kiểm thử còn cần xác nhận số đối tượng gốc, số phần tử con và mối quan hệ giữa chúng.
+With `association` or `collection`, tests must also verify root object count, child element counts, and the links between them.
 
-Ví dụ yêu cầu:
+Example requirement:
 
 ```text
-Khách hàng A
-├── Đơn 1
-└── Đơn 2
+Customer A
+├── Order 1
+└── Order 2
 
-Khách hàng B
-└── Không có đơn
+Customer B
+└── No orders
 ```
 
-Nên kiểm tra:
+Check:
 
-- Chỉ có một đối tượng gốc cho A.
-- Danh sách đơn của A có đúng hai phần tử với đúng ID.
-- B vẫn xuất hiện khi hợp đồng yêu cầu.
-- Không có một đơn giả chỉ gồm các thuộc tính `null`.
-- Các hàng có ID giống nhau hoặc khác nhau được gộp đúng theo định danh.
+- There is only one root object for A.
+- A's order list has exactly two elements with the right IDs.
+- B still appears when required by the contract.
+- No dummy order containing only `null` properties is created.
+- Rows with identical or different IDs are merged properly by identity.
 
-Đổi alias của cột ID trong một `resultMap` lồng nhau có thể tác động tới cách MyBatis nhận diện và gộp đối tượng, không chỉ làm mất một giá trị hiển thị.
+Changing the alias of an ID column in a nested `resultMap` can affect how MyBatis identifies and merges objects, not just drop a display value.
 
-Nếu thêm phân trang, cần kiểm tra rằng giới hạn áp vào đúng đơn vị nghiệp vụ. Giới hạn trực tiếp số hàng join có thể cắt dở collection con hoặc làm một trang có ít đối tượng gốc hơn dự kiến. Một thiết kế thường cần chọn tập đối tượng gốc trước rồi mới lấy các quan hệ cần thiết.
+When adding pagination, verify that limits apply to the right domain unit. Limiting joined rows directly can slice a child collection in half or produce a page with fewer root objects than expected. A design typically needs to select the root object set first before fetching required relationships.
 
-## 9. Kiểu Map, `@MapKey` và thứ tự cũng cần hợp đồng
+## 9. `Map`, `@MapKey`, and Ordering Also Need Contracts
 
-### 9.1. Map của một hàng
+### 9.1. Single-row `Map`
 
-Với `Map<String, Object>`, đổi alias có thể đổi key mà phía sử dụng đang đọc. Mã `row.get("display_name")` không được trình biên dịch kiểm tra tên key.
+With `Map<String, Object>`, changing an alias can change the key callers read. Code like `row.get("display_name")` receives no compile-time key checking.
 
-Kiểm thử nên xét cả key hiện diện và giá trị. Khi cột nullable, `get` trả `null` không tự phân biệt key không có với key có giá trị null; cần `containsKey` nếu sự hiện diện là một phần hợp đồng.
+Tests should verify both present keys and values. With nullable columns, `get` returning `null` does not distinguish an absent key from a key with a `null` value; check `containsKey` if key presence is part of the contract.
 
-### 9.2. Map lập chỉ mục nhiều đối tượng
+### 9.2. Multi-object indexed `Map`
 
-Với:
+With:
 
 ```java
 @MapKey("customerId")
 Map<Long, CustomerSpendView> indexReport();
 ```
 
-thuộc tính `customerId` phải còn tồn tại và mỗi key phải phù hợp mục đích lập chỉ mục. Nếu SQL thay đổi làm xuất hiện nhiều kết quả cùng key, một Map thông thường không giữ nhiều giá trị độc lập cho cùng key; các giá trị có thể ghi đè nhau.
+the `customerId` property must still exist and each key must suit indexing. If SQL changes cause multiple results to share a key, a normal Map does not hold multiple independent values for that key; values may overwrite each other.
 
-Kiểm tra số key và mối liên hệ giữa key với đối tượng, không chỉ kiểm tra Map khác rỗng.
+Verify the key count and key-to-object pairing, not just that the Map is non-empty.
 
-### 9.3. Thứ tự
+### 9.3. Ordering
 
-Không có `ORDER BY` thì một lần chạy trả theo ID tăng dần không phải cam kết cho các lần sau.
+Without `ORDER BY`, one run returning ascending IDs is no guarantee for future runs.
 
-Nếu đổi sắp xếp từ ID sang tổng tiền, hãy đặt tiêu chí phụ để xử lý bằng nhau nếu nghiệp vụ cần kết quả ổn định:
+If changing sort order to descending total spend, add a tie-breaker if business logic requires deterministic results:
 
 ```sql
 ORDER BY total_spent DESC, customer_id ASC
 ```
 
-Một kiểm thử thứ tự cần có dữ liệu bằng nhau ở tiêu chí chính. Dữ liệu mọi giá trị khác nhau không kiểm tra được cách xử lý trường hợp hòa.
+An ordering test needs data with ties on the primary criterion. Data where all values differ cannot verify tie-breaking behavior.
 
-## 10. SQL động: kiểm tra các nhánh tạo projection thực tế
+## 10. Dynamic SQL: Test Branches Producing Actual Projections
 
-Một Mapper có thể không chỉ có một câu SQL cuối cùng. `<if>`, `<choose>`, `<foreach>` và tham số lọc tạo ra nhiều nhánh.
+A Mapper may have more than one final SQL statement. `<if>`, `<choose>`, `<foreach>`, and filter parameters produce multiple branches.
 
-Các nhánh đáng kiểm tra gồm:
+Branches worth testing include:
 
-- Không có bộ lọc tùy chọn.
-- Có bộ lọc với giá trị thường.
-- Boolean `false` hoặc số `0` vẫn là dữ liệu hợp lệ.
-- Tham số nullable theo đúng hợp đồng.
-- Danh sách đầu vào rỗng, một phần tử và nhiều phần tử.
-- Một nhánh join thêm bảng hoặc đổi biểu thức tổng hợp.
+- No optional filters.
+- Filters with normal values.
+- Boolean `false` or numeric `0` still treated as valid inputs.
+- Nullable parameters per contract.
+- Empty, single-element, and multi-element input lists.
+- A branch adding a table join or altering an aggregate expression.
 
-Nên giữ projection của một DTO ổn định giữa các nhánh khi có thể. Nếu nhánh này trả `order_count`, nhánh khác không trả mà vẫn dùng cùng DTO, các thuộc tính mặc định có thể che phần hợp đồng bị thiếu.
+Keep a DTO's projection stable across branches whenever possible. If one branch returns `order_count` while another omits it yet uses the same DTO, default properties can mask the missing contract piece.
 
-Không cần thử mọi tổ hợp vô nghĩa. Hãy chọn những nhánh thực sự làm thay đổi điều kiện, join, projection hoặc khả năng trả `NULL`.
+There is no need to test meaningless combinations. Select branches that actually alter predicates, joins, projections, or nullability.
 
-## 11. Setting chẩn đoán giúp được gì và không giúp được gì?
+## 11. What Diagnostic Settings Can and Cannot Do
 
-Một cấu hình liên quan tới auto mapping là:
+An auto-mapping-related setting is:
 
 ```xml
 <setting name="autoMappingUnknownColumnBehavior" value="FAILING"/>
 ```
 
-Nó có thể làm lộ cột hoặc thuộc tính không ánh xạ được trong quá trình auto mapping. Các giá trị gồm `NONE`, `WARNING`, `FAILING`.
+It can expose unmappable columns or properties during auto-mapping. Values include `NONE`, `WARNING`, and `FAILING`.
 
-Nhưng setting này không chứng minh:
+However, this setting does not prove:
 
-- Tất cả thuộc tính bắt buộc đều xuất hiện trong projection.
-- Giá trị tổng hợp có đúng ý nghĩa.
-- Số hàng có đúng hợp đồng.
-- Một quan hệ con có đủ phần tử.
-- Thứ tự có ổn định.
+- All required properties appear in the projection.
+- Aggregated values have the right business meaning.
+- Row counts match the contract.
+- Child relationships have all elements.
+- Ordering is deterministic.
 
-Nó cũng không thay thế kiểm thử đối với một `resultMap` đang chủ động tắt auto mapping như ví dụ nền.
+Nor does it replace testing for a `resultMap` that explicitly disables auto-mapping like the baseline example.
 
-Tương tự, `mapUnderscoreToCamelCase` hỗ trợ quy ước tên nhưng không tự hiểu việc đổi `displayName` thành `name`. `callSettersOnNulls` điều khiển gán null, không phát hiện hộ mọi cột bị mất. Cần hiểu setting đang bảo vệ khía cạnh nào thay vì xem một chế độ nghiêm ngặt là bảo đảm toàn bộ kết quả.
+Similarly, `mapUnderscoreToCamelCase` helps with naming conventions yet does not understand renaming `displayName` to `name`. `callSettersOnNulls` controls null assignment, not detecting all dropped columns. Understand which aspect a setting guards instead of treating a strict mode as a guarantee for the whole result.
 
-## 12. Kiểm tra metadata khi cần xác nhận projection
+## 12. Inspecting Metadata When Projection Verification Is Needed
 
-Trong một số thay đổi nhạy cảm, có thể kiểm tra nhãn cột thực tế do JDBC trả. Nên lấy SQL từ statement đang dùng thay vì chép một bản SQL riêng vào kiểm thử rồi để hai bản khác nhau.
+In sensitive changes, you can check actual column labels returned by JDBC. Fetch the SQL from the active statement instead of copying a separate SQL string into the test and letting the two diverge.
 
-Với statement nền không có tham số:
+For the baseline parameterless statement:
 
 ```java
 MappedStatement statement = sqlSessionFactory
@@ -538,89 +538,89 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đoạn này cần các lớp JDBC, collection, `MappedStatement` và assertion của kiểm thử. Nó giả định DataSource là nguồn mà factory thực sự sử dụng và statement không có dấu `?` cần bind.
+This snippet requires JDBC classes, collections, `MappedStatement`, and test assertions. It assumes `dataSource` is the source actually used by the factory and the statement has no `?` placeholders to bind.
 
-Với statement có tham số, không chỉ lấy chuỗi SQL rồi bỏ qua parameter mapping. Hãy dùng đường thực thi có bind tham số đúng hoặc một công cụ kiểm tra phù hợp để không kiểm thử một câu lệnh khác với ứng dụng.
+For parameterized statements, do not just grab the raw SQL string and skip parameter mapping. Use an execution path that binds parameters properly or an appropriate inspection tool so you do not test a statement different from what the application runs.
 
-Metadata có thể cho biết tên và kiểu JDBC, nhưng các biểu thức tổng hợp hoặc driver khác nhau có thể cung cấp chi tiết kiểu và nullability khác nhau. Đừng dùng một tên kiểu riêng của driver làm kỳ vọng di động cho mọi hệ quản trị nếu đó không phải hợp đồng cần bảo đảm.
+Metadata can show JDBC names and types, yet different aggregate expressions or drivers may report different type and nullability details. Do not treat a driver-specific type name as a portable assertion across all engines unless that is the contract being enforced.
 
-Kiểm tra metadata bổ sung cho kiểm tra giá trị, không thay thế nó. Nhãn `total_spent` đúng vẫn có thể chứa một tổng tính sai.
+Metadata checks supplement value checks; they do not replace them. A properly labeled `total_spent` column can still hold a miscalculated sum.
 
-## 13. Chọn phạm vi kiểm thử và môi trường đúng
+## 13. Choosing the Right Test Scope and Environment
 
-Có ba lớp bằng chứng khác nhau:
+There are three distinct layers of evidence:
 
-| Cách kiểm tra | Chứng minh được | Giới hạn |
+| Verification method | What it proves | Limitations |
 | --- | --- | --- |
-| Biên dịch và kiểm tra mã | Kiểu Java và lời gọi hợp lệ trong phạm vi trình biên dịch thấy | Không chứng minh dữ liệu JDBC khớp XML |
-| Kiểm thử dùng mock Mapper | Mã nghiệp vụ xử lý kết quả giả theo mong đợi | Không thực thi SQL hoặc ánh xạ thật |
-| Kiểm thử tích hợp Mapper | SQL, JDBC và MyBatis tạo kết quả thực tế | Cần dữ liệu và môi trường đại diện |
+| Compilation and static checks | Java types and calls are valid within compiler visibility | Does not prove JDBC data matches XML |
+| Tests with mocked Mapper | Business code handles mocked results as expected | Does not execute real SQL or real mapping |
+| Mapper integration tests | SQL, JDBC, and MyBatis produce actual results | Needs representative data and environment |
 
-Cơ sở dữ liệu trong bộ nhớ có ích cho phản hồi nhanh, nhưng không mặc định đại diện đầy đủ cho hệ quản trị triển khai. Kiểu của biểu thức SQL, boolean, thời gian, chữ hoa/thường của alias và những cú pháp riêng có thể khác.
+In-memory databases help provide fast feedback, yet do not by default fully represent the production database engine. Types of SQL expressions, booleans, temporal types, alias casing, and dialect syntax can differ.
 
-Khi thay đổi liên quan tới các điểm này, nên chạy kiểm thử trên hệ quản trị đích với driver phù hợp. Ghi nhận phiên bản và cấu hình có ảnh hưởng thay vì chỉ ghi “đã chạy trên máy tôi”.
+When changes touch these areas, run tests against the target database engine with the matching driver. Record versions and impactful configurations rather than just noting "worked on my machine."
 
-Nếu ứng dụng có nhiều DataSource, hãy bảo đảm kiểm thử đúng Mapper và đúng `SqlSessionFactory`. Một factory bật chuyển snake case không đại diện cho factory khác chưa bật.
+If the application has multiple DataSources, ensure you test the right Mapper and the right `SqlSessionFactory`. One factory with snake-case conversion enabled does not speak for another factory without it.
 
-## 14. Một quy trình thay đổi có thể áp dụng hằng ngày
+## 14. A Practical Workflow for Everyday Changes
 
-### Bước 1: Viết ngắn hợp đồng đang cần giữ
+### Step 1: Write down the contract to preserve briefly
 
-Nêu rõ kiểu phần tử, collection ngoài, cột bắt buộc, nullability, số lượng và ý nghĩa các giá trị. Với báo cáo nền: một dòng cho mỗi khách hàng, chỉ cộng đơn `PAID`, giữ khách chưa có đơn.
+State element type, outer collection, required columns, nullability, multiplicity, and value semantics. For the baseline report: one row per customer, sum only `PAID` orders, keep customers without orders.
 
-### Bước 2: Xác định những tầng bị thay đổi
+### Step 2: Identify affected layers
 
-Đổi alias, schema, JavaBean, constructor, TypeHandler, join hay kiểu trả về? Tìm và cập nhật các khai báo có quan hệ trực tiếp với thay đổi đó.
+Did aliases, schema, JavaBeans, constructors, `TypeHandler`s, joins, or return types change? Locate and update declarations directly tied to that change.
 
-### Bước 3: Chọn fixture có khả năng làm lộ lỗi
+### Step 3: Pick fixtures capable of exposing bugs
 
-Một-nhiều, không có quan hệ con, `NULL`, số không, giá trị bằng nhau khi sắp xếp và dữ liệu bị loại bởi điều kiện là những tình huống thường có giá trị.
+One-to-many, missing child relationships, `NULL`, zeros, ties in sorting, and records excluded by filters are high-value test scenarios.
 
-### Bước 4: Chạy statement thật qua Mapper
+### Step 4: Run the real statement through the Mapper
 
-Xác nhận dữ liệu và hình dạng, không chỉ việc không ném exception. Nếu vấn đề nằm ở driver hoặc projection, thêm phép kiểm tra JDBC có mục tiêu.
+Verify data and shape, not only lack of exceptions. If the issue involves drivers or projections, add targeted JDBC checks.
 
-### Bước 5: Xác nhận hợp đồng ở nơi sử dụng
+### Step 5: Verify the contract at call sites
 
-Nếu đổi ý nghĩa `totalSpent`, nơi tính toán tiếp theo cần được kiểm tra. Nếu đổi kiểu DTO trả API, hợp đồng JSON hoặc tài liệu API là một tầng riêng cần được quản lý theo phạm vi thay đổi.
+If `totalSpent` semantics changed, check downstream calculations. If an API DTO type changed, the JSON contract or API documentation is a separate layer to manage within the change's scope.
 
-### Bước 6: Giữ những kiểm thử bảo vệ ý nghĩa
+### Step 6: Keep tests that protect semantics
 
-Không cần lặp lại cùng một kiểm tra cho từng dòng giống nhau. Giữ các ca phân biệt được những lỗi mà thay đổi SQL hoặc mô hình có thể gây ra.
+There is no need to repeat the same check for identical rows. Keep test cases that distinguish bugs SQL or model edits could introduce.
 
-## 15. Những kiểm thử dễ tạo cảm giác an toàn giả
+## 15. Tests That Easily Create a False Sense of Security
 
-| Kiểm thử yếu | Vì sao chưa đủ? | Cách tăng giá trị |
+| Weak test | Why it is insufficient | How to increase value |
 | --- | --- | --- |
-| Chỉ kiểm tra danh sách khác `null` | Không xác nhận trường hoặc số lượng | Kiểm tra ID, số phần tử và giá trị đại diện |
-| Chỉ có một hàng dữ liệu | Không phát hiện nhân bản, gộp sai hoặc thứ tự | Có một-nhiều và nhiều đối tượng gốc |
-| Chỉ có giá trị khác `NULL` | Không phát hiện mất nullability | Thêm dữ liệu nullable và LEFT JOIN vắng phía con |
-| Tất cả tổng đều khác không | Không kiểm tra hợp đồng rỗng và số không thật | Có trường hợp không có dòng và có dòng bằng không |
-| Kỳ vọng sinh từ chính SQL đang kiểm tra | Có thể sao chép cùng một lỗi | Tính kỳ vọng từ fixture nhỏ và quy tắc nghiệp vụ |
-| Snapshot lớn toàn đối tượng | Khó đọc sự thay đổi có ý nghĩa | Kiểm tra những giá trị và quan hệ quan trọng |
-| Chỉ chạy với mock | Không chạm tới JDBC và mapping | Thêm kiểm thử tích hợp cho statement liên quan |
+| Checking only that the list is non-null | Confirms neither fields nor counts | Assert IDs, element counts, and representative values |
+| Only one row of data | Misses duplication, wrong merging, or ordering | Include one-to-many and multiple root objects |
+| Only non-`NULL` values | Misses lost nullability | Add nullable data and `LEFT JOIN` without child rows |
+| All totals are non-zero | Does not test empty contract and literal zero | Include zero-row and zero-amount cases |
+| Expectations generated from the same SQL under test | May copy the exact same bug | Compute expectations from small fixtures and business rules |
+| Huge full-object snapshots | Hard to spot meaningful changes | Assert critical values and relationships |
+| Running only with mocks | Never touches JDBC or mapping | Add integration tests for relevant statements |
 
-Một kiểm thử có vài xác nhận đúng trọng tâm thường hữu ích hơn một ảnh chụp khổng lồ nhưng không ai đánh giá được tại sao thay đổi là đúng.
+A test with a few focused assertions is usually far more valuable than a giant snapshot that nobody can evaluate when a change fails.
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-Dùng báo cáo chi tiêu trong ví dụ và lần lượt thử các thay đổi sau, mỗi lần xác định điều gì trong hợp đồng bị ảnh hưởng:
+Use the spend report example and test the following changes one by one, identifying what part of the contract is impacted each time:
 
-1. Đổi alias `display_name` thành `customer_name` nhưng chưa sửa `resultMap`.
-2. Đổi `COUNT(o.id)` thành `COUNT(*)`.
-3. Chuyển điều kiện `o.status = 'PAID'` từ `ON` xuống `WHERE`.
-4. Đổi tên Java `displayName` thành `name` và cập nhật mapping có chủ đích.
-5. Đổi cách sắp xếp sang tổng tiền giảm dần, thêm tiêu chí phụ và dữ liệu hòa.
-6. Thêm một DTO chỉ lấy một phần projection, xác định rõ cột nào còn thuộc hợp đồng.
+1. Change alias `display_name` to `customer_name` without updating `resultMap`.
+2. Change `COUNT(o.id)` to `COUNT(*)`.
+3. Move `o.status = 'PAID'` from `ON` down to `WHERE`.
+4. Rename Java `displayName` to `name` and update mapping intentionally.
+5. Change sorting to descending total spend, adding a tie-breaker and tie test data.
+6. Add a DTO reading only part of the projection, clearly defining which columns remain in the contract.
 
-Với mỗi thay đổi, nêu một kiểm thử sẽ thất bại nếu hợp đồng bị phá và giải thích vì sao. Bài đạt yêu cầu khi bạn phát hiện được cả lỗi “SQL không chạy” lẫn lỗi “SQL chạy nhưng kết quả sai ý nghĩa”.
+For each change, name a test that would fail if the contract broke and explain why. You pass the exercise when you can catch both "SQL fails to run" errors and "SQL runs yet returns semantically wrong results" errors.
 
-## 17. Các điểm cần ghi nhớ
+## 17. Key Takeaways
 
-- Hình dạng kết quả bao gồm nhãn cột, kiểu, `NULL`, số lượng, định danh, cấu trúc và thứ tự.
-- SQL hợp lệ không đồng nghĩa mapping còn đúng; Java biên dịch được cũng không đồng nghĩa XML đã được cập nhật.
-- Kiểm thử Mapper thật cần dữ liệu phân biệt một-nhiều, không có dữ liệu, số không và điều kiện loại trừ.
-- Setting chẩn đoán chỉ bảo vệ một phần cơ chế, không chứng minh toàn bộ hợp đồng.
-- Khi đổi join hoặc tổng hợp, phải kiểm tra ý nghĩa số liệu cùng với hình dạng đối tượng.
-- Với kiểu và hành vi đặc thù, kiểm chứng trên hệ quản trị và driver đại diện cho môi trường triển khai.
-- Hãy giữ các kiểm thử thể hiện hợp đồng mà người đọc có thể giải thích được từ fixture và nhu cầu nghiệp vụ.
+- Result shape encompasses column labels, types, `NULL`, multiplicity, identity, structure, and ordering.
+- Valid SQL does not guarantee mappings are still right; compiling Java also does not mean XML was updated.
+- Real Mapper tests need data distinguishing one-to-many, absent data, zero values, and excluded rows.
+- Diagnostic settings guard only part of the mechanism, not the entire contract.
+- When changing joins or aggregations, verify numeric semantics alongside object shape.
+- For engine-specific types and behavior, verify against a database and driver representative of production.
+- Keep tests that express the contract clearly enough for readers to trace from fixtures and business requirements.

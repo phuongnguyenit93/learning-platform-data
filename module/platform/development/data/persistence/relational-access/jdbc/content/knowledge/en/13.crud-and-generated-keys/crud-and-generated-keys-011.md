@@ -1,25 +1,25 @@
-# Phân biệt xóa vật lý, xóa logic và ảnh hưởng đến truy vấn
+# Distinguishing Hard Delete, Soft Delete, and Their Impact on Queries
 
-## 1. Vì sao cần phân biệt hai cách xóa?
+## 1. Why Distinguish Two Ways to Delete?
 
-Trong CRUD (Create, Read, Update, Delete), thao tác *Delete* không nhất thiết đồng nghĩa với việc dữ liệu biến mất khỏi cơ sở dữ liệu. Với ứng dụng Java dùng **JDBC** để truy cập cơ sở dữ liệu quan hệ, có hai chiến lược phổ biến:
+In CRUD (Create, Read, Update, Delete), the *Delete* operation does not necessarily mean data physically disappears from the database. For Java applications using **JDBC** to access a relational database, there are two common strategies:
 
-- **Xóa vật lý (hard delete / physical delete):** thực thi lệnh SQL `DELETE` để loại bỏ bản ghi khỏi bảng.
-- **Xóa logic (soft delete / logical delete):** thực thi `UPDATE` để đánh dấu bản ghi đã bị xóa về mặt nghiệp vụ, nhưng vẫn lưu bản ghi trong bảng.
+- **Hard delete (physical delete):** executes an SQL `DELETE` statement to remove the record from the table.
+- **Soft delete (logical delete):** executes an `UPDATE` statement to mark the record as deleted from a business perspective while keeping the row in the table.
 
-Chọn chiến lược nào ảnh hưởng trực tiếp đến kết quả `SELECT`, `JOIN`, `COUNT`, tính toàn vẹn tham chiếu, khả năng khôi phục dữ liệu, hiệu năng và cách viết mã JDBC. Người dùng có thể thấy cùng một hành động “Xóa khách hàng”, nhưng hệ thống thực hiện và đọc dữ liệu theo hai cách khác nhau.
+Choosing between them directly affects `SELECT`, `JOIN`, and `COUNT` results, referential integrity, data recovery, performance, and how JDBC code is written. Users may see the same "Delete customer" action, yet the system executes and reads data in two fundamentally different ways.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích sự khác nhau giữa xóa vật lý và xóa logic ở cấp SQL và nghiệp vụ.
-2. Viết truy vấn chỉ lấy bản ghi còn hiệu lực, kể cả khi truy vấn có `JOIN`, phân trang hoặc thống kê.
-3. Dùng `PreparedStatement` và `ResultSet` để thao tác hai kiểu xóa an toàn qua JDBC.
-4. Nhận diện tác động đến khóa ngoại, ràng buộc duy nhất, transaction và hiệu năng.
-5. Chọn chính sách xóa phù hợp với vòng đời dữ liệu.
+1. Explain the difference between hard delete and soft delete at both the SQL and business levels.
+2. Write queries that fetch only active records, including queries with `JOIN`, pagination, or aggregations.
+3. Use `PreparedStatement` and `ResultSet` to implement both deletion styles safely in JDBC.
+4. Identify impacts on foreign keys, unique constraints, transactions, and performance.
+5. Choose a deletion policy suited to the data lifecycle.
 
-## 2. Mô hình dữ liệu minh họa
+## 2. Illustrative Data Model
 
-Giả sử ứng dụng quản lý khách hàng và đơn hàng có hai bảng sau:
+Suppose a customer and order management application has these two tables:
 
 ```sql
 CREATE TABLE customers (
@@ -38,40 +38,40 @@ CREATE TABLE orders (
 );
 ```
 
-Cột `deleted_at` là **dấu hiệu duy nhất** cho biết trạng thái xóa logic:
+The `deleted_at` column serves as the **single indicator** of soft-delete status:
 
-- `deleted_at IS NULL`: khách hàng còn hiệu lực (*active*).
-- `deleted_at IS NOT NULL`: khách hàng đã được xóa logic; giá trị thời gian cho biết thời điểm xóa.
+- `deleted_at IS NULL`: the customer is *active*.
+- `deleted_at IS NOT NULL`: the customer has been soft-deleted; the timestamp records when deletion occurred.
 
-Ví dụ dữ liệu:
+Sample data:
 
-| `id` | `email` | `full_name` | `deleted_at` | Trạng thái |
+| `id` | `email` | `full_name` | `deleted_at` | Status |
 |---|---|---|---|---|
-| 101 | `mai@example.com` | Mai | `NULL` | Còn hiệu lực |
-| 102 | `an@example.com` | An | `2026-10-12 09:30:00` | Đã xóa logic |
-| 103 | `linh@example.com` | Linh | `NULL` | Còn hiệu lực |
+| 101 | `mai@example.com` | Mai | `NULL` | Active |
+| 102 | `an@example.com` | An | `2026-10-12 09:30:00` | Soft-deleted |
+| 103 | `linh@example.com` | Linh | `NULL` | Active |
 
-Trong ba bản ghi đang lưu, ứng dụng thường chỉ hiển thị **hai khách hàng còn hiệu lực**. Bản ghi của An vẫn có thể được tra cứu trong chức năng quản trị hoặc phục hồi nếu chính sách cho phép.
+Out of the three stored rows, the application normally displays **two active customers**. An's record can still be inspected in an admin view or restored if policy permits.
 
-> Có thể dùng cột `is_deleted BOOLEAN` thay cho `deleted_at`. Khi cần biết thời điểm xóa, `deleted_at` thuận tiện hơn. Tránh lưu cả hai cột làm hai nguồn trạng thái độc lập nếu chưa có cơ chế bảo đảm chúng luôn đồng bộ.
+> An `is_deleted BOOLEAN` column can be used instead of `deleted_at`. When you need to know *when* a record was deleted, `deleted_at` is more convenient. Avoid maintaining both columns as independent status sources without a mechanism guaranteeing they stay synchronized.
 
-## 3. Xóa vật lý: `DELETE` loại bỏ bản ghi
+## 3. Hard Delete: `DELETE` Removes the Record
 
 ```sql
 DELETE FROM customers
 WHERE id = ?;
 ```
 
-Trong JDBC, dấu `?` được truyền giá trị bằng `PreparedStatement`, không ghép trực tiếp mã SQL với dữ liệu đầu vào. Sau khi lệnh xóa được commit:
+In JDBC, the `?` placeholder is bound via `PreparedStatement` rather than concatenating input values into SQL. Once the delete commits:
 
-- Bản ghi không còn xuất hiện trong các truy vấn thông thường trên `customers`.
-- Không thể “khôi phục” bằng một lệnh `UPDATE` đơn giản; cần bản sao lưu, lịch sử hoặc cơ chế phục hồi khác.
-- Nếu `orders.customer_id` đang tham chiếu khách hàng này, ràng buộc khóa ngoại như ví dụ sẽ **chặn lệnh xóa**. Nếu lược đồ dùng `ON DELETE CASCADE`, việc xóa khách hàng có thể kéo theo xóa đơn hàng; hành vi phụ thuộc cấu hình khóa ngoại thực tế.
-- Transaction chưa commit vẫn có thể rollback. “Xóa vật lý” không có nghĩa dữ liệu được xóa khỏi mọi bản sao lưu, log hoặc vùng lưu trữ ngay tức thì; chi tiết lưu trữ tùy hệ quản trị cơ sở dữ liệu.
+- The record no longer appears in standard queries on `customers`.
+- It cannot be "restored" via a simple `UPDATE`; backups, audit history, or another recovery mechanism is needed.
+- If `orders.customer_id` references this customer, a foreign key constraint like the example's will **block the delete**. If the schema specifies `ON DELETE CASCADE`, deleting the customer can cascade to deleting orders; exact behavior depends on the actual foreign key configuration.
+- An uncommitted transaction can still be rolled back. "Hard delete" does not imply data vanishes from all backups, transaction logs, or physical storage immediately; storage cleanup details depend on the DBMS.
 
-Trước khi xóa vật lý dữ liệu có quan hệ, cần xác định rõ chính sách: không cho xóa khi còn bản ghi phụ thuộc, xóa các bản ghi phụ thuộc trong transaction, hoặc sử dụng hành động tham chiếu được cấu hình có chủ đích.
+Before hard-deleting relational data, decide the policy clearly: forbid deletion while dependent rows exist, delete dependent rows inside the same transaction, or use intentionally configured referential actions.
 
-## 4. Xóa logic: `UPDATE` giữ bản ghi nhưng đổi trạng thái
+## 4. Soft Delete: `UPDATE` Preserves the Row While Changing Status
 
 ```sql
 UPDATE customers
@@ -80,15 +80,15 @@ WHERE id = ?
   AND deleted_at IS NULL;
 ```
 
-Lệnh này chỉ đánh dấu khách hàng đang còn hiệu lực. Điều kiện `AND deleted_at IS NULL` tránh ghi đè thời điểm xóa trong lần gọi tiếp theo. Sau khi commit:
+This statement marks only an active customer. Including `AND deleted_at IS NULL` prevents overwriting the deletion timestamp on subsequent calls. Once committed:
 
-- Bản ghi vẫn nằm trong `customers`; khóa chính và khóa ngoại hiện hữu không thay đổi.
-- Truy vấn `SELECT * FROM customers` **vẫn trả về** bản ghi đã xóa logic. Cần thêm điều kiện lọc trong những truy vấn dành cho người dùng.
-- Ứng dụng có thể phục hồi bằng cách đưa `deleted_at` về `NULL`, nhưng phải kiểm tra quy tắc nghiệp vụ và các ràng buộc hiện tại.
-- Xóa logic không tự kích hoạt hành động `ON DELETE CASCADE` của khóa ngoại, vì SQL thực tế là `UPDATE` trên cột trạng thái.
-- Dữ liệu nhạy cảm vẫn được lưu: xóa logic không đồng nghĩa với xóa dữ liệu vĩnh viễn theo yêu cầu lưu giữ hoặc quyền được xóa dữ liệu.
+- The row remains in `customers`; existing primary keys and foreign keys stay intact.
+- `SELECT * FROM customers` **still returns** soft-deleted records. Status filters must be added to user-facing queries.
+- The application can restore the row by setting `deleted_at` back to `NULL`, subject to business rules and active constraints.
+- Soft delete does not automatically trigger `ON DELETE CASCADE` foreign key actions, because the executed SQL is an `UPDATE` on a status column.
+- Sensitive data remains stored: soft delete is not equivalent to permanent erasure under data-retention rules or right-to-erasure requirements.
 
-Khôi phục cơ bản:
+Basic restoration:
 
 ```sql
 UPDATE customers
@@ -97,70 +97,70 @@ WHERE id = ?
   AND deleted_at IS NOT NULL;
 ```
 
-Không nên cho phép khôi phục vô điều kiện: bản ghi có thể xung đột với email đã được cấp lại, phụ thuộc vào dữ liệu liên quan đã bị dọn dẹp, hoặc vi phạm chính sách phân quyền.
+Never allow unconditional restoration: the record might collide with a re-issued email, depend on related data that was already purged, or violate authorization policies.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tiêu chí | Xóa vật lý | Xóa logic |
+| Criterion | Hard Delete | Soft Delete |
 |---|---|---|
-| SQL chủ đạo | `DELETE FROM ...` | `UPDATE ... SET deleted_at = ...` |
-| Bản ghi còn trong bảng? | Không, sau khi commit | Có |
-| `SELECT` không lọc trạng thái | Không thấy bản ghi đã xóa | Vẫn thấy bản ghi đã xóa |
-| Khôi phục | Cần phương án lưu lịch sử hoặc bản sao | Có thể cập nhật lại trạng thái nếu hợp lệ |
-| Khóa ngoại | Có thể bị chặn hoặc gây hành động tham chiếu | Khóa ngoại vẫn giữ nguyên |
-| Ràng buộc duy nhất | Giá trị của hàng đã xóa không còn chiếm chỗ | Hàng đã xóa vẫn có thể chiếm giá trị duy nhất |
-| Chi phí vận hành | Cần quản lý tác động khi xóa thực sự | Cần lọc trạng thái, lưu trữ và dọn dẹp định kỳ |
-| Trường hợp thường gặp | Dữ liệu tạm, bản ghi được phép xóa hẳn | Tài khoản, danh mục hoặc hồ sơ cần phục hồi/lịch sử |
+| Primary SQL | `DELETE FROM ...` | `UPDATE ... SET deleted_at = ...` |
+| Row remains in table? | No, after commit | Yes |
+| Unfiltered `SELECT` | Does not see deleted row | Still sees deleted row |
+| Restoration | Requires history storage or backups | Can update status back if valid |
+| Foreign keys | May be blocked or trigger referential actions | Foreign keys remain intact |
+| Unique constraints | Deleted row's values no longer occupy slots | Deleted row may still occupy unique values |
+| Operational overhead | Must manage impacts of real deletion | Must filter status, store growing rows, and purge periodically |
+| Common use cases | Temporary data, records safe to erase permanently | Accounts, catalogs, or records needing recovery/history |
 
-## 5. Ảnh hưởng đến `SELECT`, tìm kiếm và thống kê
+## 5. Impact on `SELECT`, Search, and Aggregations
 
-**Quy tắc quan trọng:** nếu một bảng hỗ trợ xóa logic, mọi đường đọc dữ liệu phải xác định rõ đang cần **bản ghi còn hiệu lực**, **bản ghi đã xóa** hay **toàn bộ bản ghi**.
+**Key rule:** whenever a table supports soft delete, every read path must explicitly define whether it needs **active records**, **deleted records**, or **all records**.
 
-### 5.1. Danh sách và tra cứu theo ID
+### 5.1. Listing and ID Lookups
 
 ```sql
--- Danh sách hiển thị cho người dùng: chỉ khách hàng còn hiệu lực
+-- User-facing list: active customers only
 SELECT id, email, full_name
 FROM customers
 WHERE deleted_at IS NULL
 ORDER BY id;
 
--- Tra cứu một khách hàng còn hiệu lực
+-- Lookup a single active customer
 SELECT id, email, full_name
 FROM customers
 WHERE id = ?
   AND deleted_at IS NULL;
 
--- Thùng rác hoặc màn hình quản trị các bản ghi đã xóa
+-- Trash or admin view of deleted records
 SELECT id, email, full_name, deleted_at
 FROM customers
 WHERE deleted_at IS NOT NULL
 ORDER BY deleted_at DESC;
 ```
 
-Với dữ liệu ví dụ, truy vấn đầu trả về `101` và `103`; truy vấn “thùng rác” trả về `102`. Truy vấn theo ID nên lọc `deleted_at` ngay trong SQL thay vì tải bản ghi rồi mới loại bỏ ở Java, để giảm dữ liệu đọc và tránh lộ bản ghi qua các nhánh xử lý khác.
+With the sample data, the first query returns `101` and `103`; the "trash" query returns `102`. ID lookups should filter `deleted_at` directly in SQL rather than loading the row and discarding it in Java, reducing transferred data and preventing leaks through alternate code paths.
 
-### 5.2. `COUNT`, báo cáo và phân trang
+### 5.2. `COUNT`, Reports, and Pagination
 
 ```sql
--- Tổng số hàng đang lưu, bao gồm cả bản ghi đã xóa logic
+-- Total stored rows, including soft-deleted records
 SELECT COUNT(*) FROM customers;
 
--- Tổng số khách hàng còn hiệu lực
+-- Total active customers
 SELECT COUNT(*) FROM customers
 WHERE deleted_at IS NULL;
 
--- Tổng số khách hàng đã xóa logic
+-- Total soft-deleted customers
 SELECT COUNT(*) FROM customers
 WHERE deleted_at IS NOT NULL;
 ```
 
-Với dữ liệu ví dụ, ba kết quả lần lượt là **3, 2 và 1**. Nếu API trả về danh sách đã lọc nhưng lại tính tổng số bản ghi không lọc, giao diện phân trang sẽ báo sai số trang và tổng kết quả.
+With the sample data, the three results are **3, 2, and 1**, respectively. If an API returns a filtered list while computing the total count without the filter, pagination UIs will show incorrect page counts and totals.
 
-Áp dụng **cùng một điều kiện** cho cả truy vấn dữ liệu lẫn truy vấn đếm:
+Apply the **exact same filter** to both the data query and the count query:
 
 ```sql
--- Một trang danh sách khách hàng còn hiệu lực (ví dụ cú pháp phổ biến)
+-- One page of active customers (common example syntax)
 SELECT id, email, full_name
 FROM customers
 WHERE deleted_at IS NULL
@@ -172,11 +172,11 @@ FROM customers
 WHERE deleted_at IS NULL;
 ```
 
-`LIMIT/OFFSET` được nhiều hệ cơ sở dữ liệu hỗ trợ nhưng không phải cú pháp thống nhất của mọi driver; có thể phải dùng phân trang theo cú pháp của hệ quản trị đang sử dụng. Dù viết thế nào, **bộ lọc trạng thái và các điều kiện tìm kiếm phải đồng nhất** giữa dữ liệu trang và tổng số bản ghi.
+`LIMIT/OFFSET` is supported by many databases but is not universal across every driver; you may need pagination syntax tailored to your DBMS. Regardless of syntax, **status filters and search conditions must match** between the page data query and the total count query.
 
-### 5.3. `JOIN` với bảng có bản ghi đã xóa logic
+### 5.3. `JOIN` with Tables Containing Soft-Deleted Rows
 
-Giả sử đơn hàng `501` thuộc khách hàng `102` (An, đã xóa logic). Vì An vẫn còn trong bảng, câu truy vấn sau vẫn trả về đơn hàng `501`:
+Suppose order `501` belongs to customer `102` (An, soft-deleted). Because An still exists in the table, this query still returns order `501`:
 
 ```sql
 SELECT o.id, o.amount, c.full_name
@@ -184,7 +184,7 @@ FROM orders o
 JOIN customers c ON c.id = o.customer_id;
 ```
 
-Nếu nghiệp vụ chỉ muốn đơn hàng của **khách hàng còn hiệu lực**, thêm điều kiện rõ ràng:
+If business rules require only orders of **active customers**, add an explicit filter:
 
 ```sql
 SELECT o.id, o.amount, c.full_name
@@ -193,7 +193,7 @@ JOIN customers c ON c.id = o.customer_id
 WHERE c.deleted_at IS NULL;
 ```
 
-Ngược lại, màn hình quản trị đơn hàng có thể cần giữ **mọi đơn hàng**, kể cả khi khách hàng đã xóa logic. Khi đó có thể dùng `LEFT JOIN` và đưa điều kiện “khách hàng còn hiệu lực” vào `ON`:
+Conversely, an order-management screen might need to keep **all orders**, even when the customer has been soft-deleted. In that case, use `LEFT JOIN` and put the "active customer" condition in `ON`:
 
 ```sql
 SELECT o.id, o.amount, c.full_name AS active_customer_name
@@ -203,24 +203,24 @@ LEFT JOIN customers c
  AND c.deleted_at IS NULL;
 ```
 
-Kết quả vẫn giữ đơn hàng `501`, nhưng `active_customer_name` của hàng đó là `NULL`. Điều này hữu ích khi muốn bảo toàn lịch sử đơn hàng mà không công khai thông tin khách hàng đã ngừng hoạt động.
+The result still retains order `501`, with `active_customer_name` set to `NULL`. This is useful when preserving order history without exposing details of inactive customers.
 
-**Cẩn thận với vị trí điều kiện của `LEFT JOIN`:** đặt `c.deleted_at IS NULL` trong `WHERE` có thể cho kết quả khác, vì các hàng không có bản ghi ghép cũng tạo giá trị `NULL`. Hãy quyết định xem muốn lọc **đơn hàng** hay chỉ muốn ẩn **thông tin khách hàng** rồi đặt điều kiện vào `WHERE` hoặc `ON` tương ứng.
+**Be careful where you put the filter in `LEFT JOIN`:** placing `c.deleted_at IS NULL` in `WHERE` can yield different results, because unmatched rows also produce `NULL`. Decide whether you want to filter out **orders** or merely hide **customer details**, and place the condition in `WHERE` or `ON` accordingly.
 
-### 5.4. Các đường truy cập khác cũng cần lọc
+### 5.4. Other Access Paths Must Also Filter
 
-Lỗi bỏ sót lọc trạng thái không chỉ nằm ở danh sách chính:
+Missing status filters do not happen only in main list views:
 
-- Tìm kiếm theo email, truy vấn chi tiết, xuất CSV và báo cáo phải xác định trạng thái được phép xem.
-- Các truy vấn con (`EXISTS`, `IN`), `JOIN` qua nhiều bảng và truy vấn tổng hợp phải xét trạng thái xóa của **mỗi bảng liên quan**, nếu các bảng ấy cũng dùng soft delete.
-- Các lệnh `UPDATE` nghiệp vụ thường cần `WHERE deleted_at IS NULL` để tránh sửa một bản ghi không còn hiệu lực.
-- Bộ nhớ đệm, kết quả tìm kiếm đã lập chỉ mục và các API khác có thể cần được cập nhật hoặc vô hiệu hóa sau khi xóa.
+- Email searches, detail lookups, CSV exports, and reports must specify which deletion states are permitted.
+- Subqueries (`EXISTS`, `IN`), multi-table `JOIN`s, and aggregate queries must account for the deletion status of **every involved table** that uses soft delete.
+- Business `UPDATE` statements often need `WHERE deleted_at IS NULL` to avoid modifying an inactive record.
+- Caches, search indexes, and other APIs may need updating or invalidation upon deletion.
 
-Không nên chỉ ẩn hàng ở giao diện: yêu cầu lọc phải có mặt tại tầng truy cập dữ liệu theo đúng quyền truy cập và ngữ cảnh nghiệp vụ.
+Do not merely hide rows in the UI: filtering rules must live in the data access layer in line with access permissions and business context.
 
-## 6. Thao tác qua JDBC bằng `DataSource` và `PreparedStatement`
+## 6. JDBC Operations Using `DataSource` and `PreparedStatement`
 
-Ví dụ sau dùng API JDBC chuẩn, giả sử ứng dụng đã cấu hình một `DataSource` và driver cho cơ sở dữ liệu. Mỗi phương thức quản lý kết nối với `try-with-resources`; các câu SQL dùng tham số `?`.
+The example below uses standard JDBC APIs, assuming the application configured a `DataSource` and database driver. Each method manages connections via `try-with-resources`; SQL statements use `?` parameters.
 
 ```java
 import java.sql.Connection;
@@ -302,73 +302,73 @@ public final class CustomerRepository {
 }
 ```
 
-Điểm cần hiểu trong đoạn mã:
+Key details in this code:
 
-- `executeUpdate()` trả về **số hàng chịu tác động**. Với `softDelete`, kết quả `true` cho biết đã chuyển một hàng từ trạng thái còn hiệu lực sang đã xóa; `false` có thể nghĩa là không tìm thấy ID hoặc hàng đã được xóa logic trước đó.
-- `executeQuery()` trả về `ResultSet` để đọc dữ liệu; `findActiveById` trả `Optional.empty()` nếu không tồn tại khách hàng còn hiệu lực mang ID đó.
-- `PreparedStatement#setLong` ràng buộc giá trị ID và tránh ghép chuỗi dữ liệu đầu vào vào SQL. Không dùng `Statement` với SQL nối chuỗi từ người dùng.
-- `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` kể cả khi phát sinh `SQLException`. Khi dùng connection pool, thao tác `close()` thông thường trả kết nối cho pool theo cách triển khai `DataSource`.
-- Với từng lệnh đơn lẻ, hành vi commit phụ thuộc cấu hình `autoCommit` của kết nối. Nếu việc xóa cần kèm các thao tác khác, hãy dùng **cùng một `Connection`** và quản lý transaction tường minh.
+- `executeUpdate()` returns the **affected row count**. In `softDelete`, `true` indicates one row moved from active to deleted; `false` can mean the ID was not found or the row was already soft-deleted.
+- `executeQuery()` returns a `ResultSet` to read data; `findActiveById` returns `Optional.empty()` if no active customer has that ID.
+- `PreparedStatement#setLong` binds the ID safely and avoids concatenating input strings into SQL. Never use `Statement` with user-concatenated SQL.
+- `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` even when a `SQLException` occurs. With a connection pool, `close()` normally returns the connection to the pool per the `DataSource` implementation.
+- For individual statements, commit behavior depends on the connection's `autoCommit` setting. If deletion must accompany other changes, use the **same `Connection`** and manage transactions explicitly.
 
-Ví dụ transaction khi xóa logic phải đi cùng một thay đổi khác (như ghi nhật ký kiểm toán): gọi `connection.setAutoCommit(false)`, chạy cả hai `PreparedStatement` trên **cùng kết nối**, `commit()` khi tất cả thành công; nếu một bước thất bại thì `rollback()`. Không mở hai kết nối độc lập cho hai bước rồi mong một lệnh rollback hoàn tác cả hai.
+For example, when a soft delete must accompany another change (such as writing an audit log): call `connection.setAutoCommit(false)`, execute both `PreparedStatement`s on the **same connection**, and `commit()` when all succeed; if any step fails, `rollback()`. Never open two independent connections for two steps and expect one rollback to undo both.
 
-## 7. Những ràng buộc và tình huống dễ sai
+## 7. Constraints and Error-Prone Situations
 
-### 7.1. Khóa ngoại và dữ liệu lịch sử
+### 7.1. Foreign Keys and Historical Data
 
-Xóa vật lý khách hàng còn đơn hàng có thể gây lỗi ràng buộc hoặc làm mất dữ liệu phụ thuộc nếu đã cấu hình cascade. Xóa logic giữ nguyên liên kết `orders.customer_id`, nhưng ứng dụng cần quyết định việc gì xảy ra với đơn hàng:
+Hard-deleting a customer who still has orders can cause constraint errors or lose dependent data if cascading is configured. Soft delete preserves the `orders.customer_id` link, yet the application must decide what happens to orders:
 
-- Đơn hàng lịch sử vẫn được lưu và người quản trị có quyền xem?
-- Đơn hàng mới có bị chặn khi khách hàng đã bị xóa logic?
-- Khi tra cứu đơn hàng, thông tin khách hàng đã xóa logic cần ẩn hay hiển thị theo quyền?
+- Should historical orders remain stored and viewable by administrators?
+- Should new orders be blocked once a customer is soft-deleted?
+- When looking up orders, should soft-deleted customer details be hidden or shown depending on permissions?
 
-Không có một lựa chọn `JOIN` hay cascade đúng cho mọi nghiệp vụ. Khóa ngoại bảo đảm sự tồn tại vật lý của hàng tham chiếu; nó **không tự bảo đảm** rằng khách hàng đang còn hiệu lực về mặt nghiệp vụ.
+No single `JOIN` or cascade setting fits every business case. Foreign keys guarantee the physical existence of the referenced row; they **do not guarantee** that the customer is still active in business terms.
 
-### 7.2. Ràng buộc `UNIQUE` khi tạo lại bản ghi
+### 7.2. `UNIQUE` Constraints When Recreating Records
 
-Giả sử có ràng buộc `UNIQUE(email)`. Xóa logic khách hàng `an@example.com` **không giải phóng** giá trị email, vì hàng cũ vẫn tồn tại. Lệnh tạo khách hàng mới cùng email có thể bị từ chối dù giao diện không còn hiển thị khách hàng cũ.
+Suppose there is a `UNIQUE(email)` constraint. Soft-deleting customer `an@example.com` **does not release** that email value, because the old row remains in the table. Creating a new customer with the same email can be rejected even though the UI no longer displays the old customer.
 
-Tùy nhu cầu, có thể chọn khôi phục khách hàng cũ, giữ email duy nhất trên toàn bộ lịch sử, hoặc chỉ yêu cầu duy nhất giữa các hàng còn hiệu lực. Với PostgreSQL, một cách hiện thực lựa chọn cuối là **partial unique index**:
+Depending on requirements, you can restore the old customer, keep emails unique across all history, or enforce uniqueness only among active rows. In PostgreSQL, one way to implement the last option is a **partial unique index**:
 
 ```sql
--- PostgreSQL; không phải cú pháp có thể dùng nguyên vẹn trên mọi RDBMS
+-- PostgreSQL; not verbatim portable syntax across all RDBMSs
 CREATE UNIQUE INDEX uq_customers_active_email
 ON customers (email)
 WHERE deleted_at IS NULL;
 ```
 
-Đây là lựa chọn thiết kế thay cho ràng buộc `UNIQUE(email)` toàn bảng nếu muốn tái sử dụng email sau khi soft delete. Các hệ quản trị khác có cơ chế khác; cần kiểm tra hỗ trợ của hệ đang dùng. Bài toán chữ hoa/chữ thường của email và quy tắc khôi phục vẫn cần được xử lý riêng.
+This is a design alternative to a table-wide `UNIQUE(email)` constraint if emails should be reusable after soft delete. Other DBMSs offer different mechanisms; verify support on your system. Email case-sensitivity and restoration conflicts still require dedicated handling.
 
-### 7.3. Tính đồng thời và xóa lặp lại
+### 7.3. Concurrency and Repeated Deletes
 
-Điều kiện `WHERE id = ? AND deleted_at IS NULL` giúp một lần soft delete tiếp theo không thay đổi lại thời điểm xóa. Tuy nhiên, việc “đọc trước, kiểm tra rồi cập nhật” bằng nhiều câu lệnh có thể chịu ảnh hưởng của thao tác đồng thời. Nếu hệ thống cần phát hiện cập nhật cạnh tranh, có thể thêm cột `version` và ràng buộc `WHERE version = ?` vào lệnh cập nhật, sau đó kiểm tra số hàng được cập nhật.
+The condition `WHERE id = ? AND deleted_at IS NULL` prevents a repeated soft delete from overwriting the deletion timestamp. However, "read first, check, then update" across multiple statements is exposed to concurrent modifications. If the system must detect concurrent updates, add a `version` column and include `WHERE version = ?` in the update, then inspect the affected row count.
 
-Nếu nhiều thao tác phải cùng thành công hoặc cùng thất bại, sử dụng transaction. Các vấn đề tranh chấp khóa, mức cô lập và khả năng nhìn thấy thay đổi trước commit còn phụ thuộc hệ quản trị và cấu hình kết nối.
+When multiple operations must succeed or fail together, use a transaction. Lock contention, isolation levels, and pre-commit visibility depend on the DBMS and connection configuration.
 
-### 7.4. Hiệu năng truy vấn và chi phí lưu trữ
+### 7.4. Query Performance and Storage Cost
 
-Soft delete làm số hàng lưu trữ ngày càng lớn. Nếu hầu hết truy vấn đều có `WHERE deleted_at IS NULL`, cần đánh giá chỉ mục phù hợp với mẫu truy cập thực tế, ví dụ kết hợp trường tìm kiếm với trạng thái hoặc dùng partial index trên hệ cơ sở dữ liệu hỗ trợ. Chỉ mục đơn lẻ trên cột trạng thái ít giá trị phân biệt có thể không hiệu quả; đo bằng công cụ `EXPLAIN` và dữ liệu thực thay vì mặc định thêm chỉ mục.
+Soft deletes grow the number of stored rows over time. If nearly all queries include `WHERE deleted_at IS NULL`, evaluate indexes suited to real query patterns—such as combining search columns with status or using partial indexes where supported. A standalone index on a low-cardinality status flag may not be effective; measure with `EXPLAIN` and realistic data instead of adding indexes blindly.
 
-Xóa logic là `UPDATE` và có chi phí ghi, cập nhật chỉ mục tùy hệ cơ sở dữ liệu. Xóa vật lý cũng có chi phí ràng buộc, ghi log và dọn dẹp lưu trữ. Nếu áp dụng chiến lược “soft delete trước, purge sau”, cần chính sách lưu giữ, lịch dọn dẹp theo lô và thứ tự xử lý dữ liệu liên quan để tránh xóa nhầm hoặc tạo giao dịch quá lớn.
+Soft delete is an `UPDATE` carrying write and index-maintenance cost depending on the DBMS. Hard delete also carries constraint-check, logging, and storage-reclamation costs. If adopting a "soft delete first, purge later" strategy, establish retention policies, batched cleanup schedules, and deletion ordering for related data to avoid accidental deletions or oversized transactions.
 
-### 7.5. Phân quyền và yêu cầu xóa dữ liệu
+### 7.5. Authorization and Data Erasure Requirements
 
-Một hàng đã xóa logic vẫn có thể được truy xuất bằng SQL hoặc đường API bỏ sót điều kiện lọc. Do đó, ngoài `deleted_at`, phải kiểm tra quyền truy cập của người gọi; với ứng dụng nhiều tenant, truy vấn còn phải ràng buộc đúng `tenant_id` theo lược đồ và ngữ cảnh xác thực.
+A soft-deleted row can still be queried by SQL or an API endpoint missing a filter. Thus, beyond `deleted_at`, always enforce caller authorization; in multi-tenant applications, queries must also constrain `tenant_id` per schema and authenticated context.
 
-Việc đáp ứng yêu cầu xóa dữ liệu cá nhân hoặc chính sách giữ dữ liệu có thể đòi hỏi xóa vật lý, ẩn danh hóa và xử lý bản sao khác; chỉ đặt `deleted_at` không đủ. Cũng cần phân biệt xóa phục vụ nghiệp vụ với xóa dữ liệu theo nghĩa bảo mật và tuân thủ.
+Complying with personal data deletion requests or retention policies may require hard deletion, anonymization, and cleanup of replicas/backups; setting `deleted_at` alone is insufficient. Also distinguish business-level deletion from deletion in the security and compliance sense.
 
-## 8. Chọn chiến lược và kiểm tra kết quả
+## 8. Choosing a Strategy and Verifying Results
 
-**Ưu tiên xóa vật lý** khi bản ghi không cần phục hồi/lưu lịch sử, đã xác định rõ dữ liệu phụ thuộc và chính sách dữ liệu cho phép xóa hẳn. **Ưu tiên xóa logic** khi cần khôi phục, giữ dấu vết nghiệp vụ hoặc bảo toàn liên kết lịch sử, đồng thời đã thiết kế cách lọc các đường đọc. Một số hệ thống dùng cả hai: soft delete trong giai đoạn có thể phục hồi, sau thời hạn lưu giữ thì xóa vật lý theo một quy trình kiểm soát.
+**Prefer hard delete** when records need no recovery or history, dependent data behavior is clear, and data policies allow permanent removal. **Prefer soft delete** when recovery, audit trails, or historical links are required and all read paths are properly filtered. Some systems combine both: soft delete during a recovery window, followed by controlled hard deletion after the retention period.
 
-Có thể tự kiểm chứng bằng các bước sau trên cơ sở dữ liệu thử nghiệm:
+You can verify these behaviors on a test database with the following steps:
 
-1. Chèn ba khách hàng, trong đó một khách hàng có `deleted_at` khác `NULL`. So sánh `COUNT(*)` với `COUNT(*) WHERE deleted_at IS NULL`.
-2. Thực hiện soft delete khách hàng còn hiệu lực bằng `PreparedStatement`; xác nhận truy vấn danh sách không còn thấy người đó nhưng truy vấn quản trị có lọc `deleted_at IS NOT NULL` vẫn thấy.
-3. Thêm đơn hàng tham chiếu khách hàng đã xóa logic; so sánh `INNER JOIN` có và không có bộ lọc `c.deleted_at IS NULL`, sau đó thử `LEFT JOIN` với bộ lọc ở `ON`.
-4. Thử `DELETE` vật lý trên khách hàng còn đơn hàng với khóa ngoại `fk_orders_customer` ở ví dụ: quan sát `SQLException` vì ràng buộc tham chiếu. Làm việc này trên dữ liệu thử nghiệm và rollback nếu cần.
-5. Gọi soft delete hai lần trên cùng một khách hàng; xác nhận lần đầu ảnh hưởng một hàng, lần sau không ảnh hưởng hàng nào và `deleted_at` không bị ghi đè.
+1. Insert three customers, one of whom has a non-`NULL` `deleted_at`. Compare `COUNT(*)` with `COUNT(*) WHERE deleted_at IS NULL`.
+2. Soft-delete an active customer via `PreparedStatement`; verify the list query no longer shows that customer while an admin query filtering `deleted_at IS NOT NULL` still finds them.
+3. Add an order referencing the soft-deleted customer; compare `INNER JOIN` with and without `c.deleted_at IS NULL`, then test `LEFT JOIN` with the filter in `ON`.
+4. Attempt a hard `DELETE` on a customer who still has orders under the example's `fk_orders_customer` foreign key: observe `SQLException` due to the referential constraint. Perform this on test data and roll back as needed.
+5. Call soft delete twice on the same customer; confirm the first affects one row, the second affects zero rows, and `deleted_at` is not overwritten.
 
-### Ghi nhớ
+### Takeaway
 
-`DELETE` làm bản ghi biến mất khỏi bảng sau commit; soft delete chỉ làm bản ghi **biến mất khỏi góc nhìn nghiệp vụ** nếu mọi truy vấn liên quan đều lọc đúng trạng thái. Trong ứng dụng JDBC, tính đúng đắn phụ thuộc đồng thời vào SQL, `PreparedStatement`/`ResultSet`, transaction và quy tắc truy cập dữ liệu. Hãy coi trạng thái xóa là một phần của điều kiện truy vấn và thiết kế vòng đời dữ liệu ngay từ đầu.
+`DELETE` removes a record from the table after commit; soft delete makes a record **disappear from the business view** only when every relevant query filters status correctly. In JDBC applications, correctness relies simultaneously on SQL, `PreparedStatement`/`ResultSet`, transactions, and data access rules. Treat deletion status as a core query predicate and design the data lifecycle from the start.

@@ -1,59 +1,59 @@
-# Lag tăng do consumer chậm, key lệch hoặc hệ thống đích nghẽn
+# Lag growth from slow consumers, skewed keys, or downstream bottlenecks
 
-Consumer lag tăng khi tốc độ record được ghi vào partition cao hơn tốc độ consumer group xử lý và commit offset. Nguyên nhân có thể nằm ở consumer application, phân phối key, số partition, cấu hình poll/fetch, rebalance hoặc hệ thống đích như database và HTTP API. Tăng số consumer hay tăng cấu hình fetch chỉ hữu ích khi đã xác định đúng nút thắt.
+Consumer lag grows when records are written to partitions faster than the consumer group processes and commits offsets. The cause can lie in the consumer application, key distribution, partition count, poll/fetch configuration, rebalances, or downstream systems such as databases and HTTP APIs. Adding consumers or raising fetch settings only helps once you have identified the actual bottleneck.
 
-Bài học này hướng dẫn điều tra lag theo số liệu: xác định partition/member nào đang tụt lại, so sánh ingress với processing rate, tìm hot partition/hot key, kiểm tra thời gian xử lý và dependency downstream, sau đó áp dụng biện pháp khắc phục có kiểm soát. Mục tiêu là khôi phục tốc độ xử lý mà vẫn giữ ordering, delivery semantics và tính đúng đắn của dữ liệu.
+This lesson teaches data-driven lag investigation: pinpointing which partitions/members are falling behind, comparing ingress against processing rates, finding hot partitions/hot keys, measuring processing time and downstream dependencies, and applying controlled fixes. The goal is restoring processing speed while preserving ordering, delivery semantics, and data correctness.
 
-## 1. Hiểu đúng consumer lag
+## 1. Understanding consumer lag
 
-Với một topic partition, consumer group có committed offset cho biết vị trí tiếp theo mà group sẽ đọc. Log end offset (LEO) là vị trí cuối của log theo cách biểu diễn offset. Một cách tính gần đúng thường dùng:
+For a topic partition, a consumer group has a committed offset indicating the next position the group will read. Log end offset (LEO) is the end of the log in offset coordinates. A commonly used approximation is:
 
 \[
 Lag_{records} = LogEndOffset - CommittedOffset
 \]
 
-Ví dụ:
+Example:
 
 | Partition | Log end offset | Committed offset | Lag |
 |---|---:|---:|---:|
-| 0 | 1.250.000 | 1.245.000 | 5.000 |
-| 1 | 980.000 | 979.900 | 100 |
-| 2 | 1.100.000 | 1.080.000 | 20.000 |
-| **Tổng** | | | **25.100** |
+| 0 | 1,250,000 | 1,245,000 | 5,000 |
+| 1 | 980,000 | 979,900 | 100 |
+| 2 | 1,100,000 | 1,080,000 | 20,000 |
+| **Total** | | | **25,100** |
 
-Lag là số offset chưa được commit theo quan sát của group. Nó không nhất thiết bằng số record business đang nằm trong hàng đợi xử lý: offset có thể có khoảng trống do compaction, transaction control records hoặc cách ghi nhận log. Consumer cũng có thể đã poll record nhưng chưa commit offset.
+Lag is the number of uncommitted offsets observed by the group. It does not necessarily equal the exact count of business records queued for processing: offsets can have gaps from compaction, transaction control records, or log bookkeeping. Consumers may also have already polled records without committing offsets yet.
 
-Phải phân biệt ba trạng thái:
+Three progress states must be separated:
 
-- **Fetch progress**: consumer đã lấy record từ broker đến đâu.
-- **Processing progress**: ứng dụng đã xử lý business logic đến đâu.
-- **Commit progress**: offset đã được ghi nhận cho consumer group đến đâu.
+- **Fetch progress:** how far the consumer has pulled records from brokers.
+- **Processing progress:** how far the application has executed business logic.
+- **Commit progress:** how far offsets have been recorded for the consumer group.
 
-Nếu ứng dụng commit sớm rồi đẩy việc xử lý sang executor nội bộ, Kafka lag có thể thấp trong khi queue nội bộ tăng và dữ liệu vẫn chưa đến hệ thống đích. Ngược lại, xử lý đã xong nhưng commit chậm có thể làm lag hiển thị cao hơn phần công việc thực sự còn lại.
+If the application commits early and hands work off to an internal executor, Kafka lag looks low while internal queues grow and data has not reached the target system yet. Conversely, completed work paired with slow commits can make displayed lag look larger than the remaining work.
 
-Lag cũng không phải end-to-end latency. Một group có lag 0 vẫn có thể có business delay cao nếu consumer đã commit offset trước khi async request hoặc downstream work hoàn tất, hoặc nếu queue nội bộ tăng sau commit.
+Lag is also not end-to-end latency. A group with zero lag can still have high business delay if consumers commit offsets before async requests or downstream tasks finish, or if internal queues back up after commit.
 
-### Tốc độ tăng lag quan trọng hơn một con số đơn lẻ
+### Lag growth rate matters more than a single snapshot
 
-Gọi:
+Let:
 
-- \(R_{in}\): tốc độ record được ghi vào các partition, records/second.
-- \(R_{out}\): tốc độ consumer hoàn tất và commit xử lý, records/second.
-- \(L(t)\): lag tại thời điểm \(t\).
+- \(R_{in}\): rate of records written into partitions, records/second.
+- \(R_{out}\): rate of records completed and committed by consumers, records/second.
+- \(L(t)\): lag at time \(t\).
 
-Khi backlog đang tăng:
+When a backlog is growing:
 
 \[
 \frac{dL}{dt} \approx R_{in} - R_{out}
 \]
 
-Nếu ingress là 8.000 records/s và consumer chỉ hoàn tất 6.500 records/s, backlog tăng khoảng 1.500 records/s. Khi ingress giảm, consumer cần throughput dư để catch up.
+If ingress is 8,000 records/s while consumers only complete 6,500 records/s, the backlog grows by roughly 1,500 records/s. When ingress drops, consumers need surplus throughput to catch up.
 
-Khi hệ thống đã catch up, \(R_{out}\) phải lớn hơn \(R_{in}\) trong một khoảng thời gian để xóa backlog. Nếu throughput consumer chỉ bằng ingress, lag sẽ không giảm.
+To catch up, \(R_{out}\) must exceed \(R_{in}\) for a sustained period to drain the backlog. If consumer throughput merely matches ingress, lag will not shrink.
 
-## 2. Nhận diện nguyên nhân theo luồng xử lý
+## 2. Identifying causes along the processing pipeline
 
-Một luồng consumer điển hình:
+A typical consumer pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -70,44 +70,44 @@ flowchart LR
     C -.-> M
 ~~~
 
-Điều tra theo các điểm có thể nghẽn:
+Investigate along potential choke points:
 
-1. **Broker/fetch**: consumer không fetch đủ nhanh, network chậm, broker quá tải hoặc fetch bị giới hạn.
-2. **Partition assignment**: số consumer ít hơn nhu cầu, rebalance liên tục hoặc một partition nhận quá nhiều traffic.
-3. **Key distribution**: một vài key nóng dồn vào một partition trong khi partition khác rảnh.
-4. **Application**: deserialize nặng, CPU cao, lock contention, GC pause, xử lý đồng bộ hoặc batch quá lớn.
-5. **Downstream**: database connection pool cạn, query/lock chậm, HTTP API rate limit, timeout hoặc queue bên ngoài bị nghẽn.
-6. **Commit/rebalance**: xử lý vượt max.poll.interval.ms, commit lỗi hoặc consumer liên tục rời group.
+1. **Broker/fetch:** consumer cannot fetch fast enough, network is slow, broker is overloaded, or fetch limits restrict throughput.
+2. **Partition assignment:** fewer consumers than needed, continuous rebalances, or one partition carries disproportionate traffic.
+3. **Key distribution:** a few hot keys funnel onto one partition while other partitions sit idle.
+4. **Application:** heavy deserialization, high CPU, lock contention, GC pauses, synchronous processing, or oversized batches.
+5. **Downstream:** exhausted DB connection pools, slow queries/locks, HTTP API rate limits, timeouts, or congested external queues.
+6. **Commit/rebalance:** processing exceeds `max.poll.interval.ms`, commit failures, or consumers repeatedly leaving the group.
 
-Không kết luận “Kafka chậm” chỉ từ việc lag tăng. Cần chứng minh thời gian bị tiêu tốn ở đâu.
+Never conclude "Kafka is slow" solely from rising lag. Prove where time is actually spent.
 
-## 3. Bắt đầu điều tra: xác định phạm vi và xu hướng
+## 3. Starting the investigation: establish scope and trends
 
-Trước khi thay cấu hình, ghi lại:
+Before altering configs, capture:
 
-- Cluster, topic, consumer group và thời điểm bắt đầu lag.
-- Lag tổng và lag từng partition qua nhiều mốc thời gian.
-- Ingress records/s và bytes/s.
-- Consumer records/s, fetch rate và commit rate.
-- Số member hiện tại, số partition được assign cho từng member.
-- Consumer error, rebalance, commit failure và downstream latency.
-- Release/config change gần nhất và sự kiện traffic tăng đột biến.
+- Cluster, topic, consumer group, and when lag began growing.
+- Total lag and per-partition lag across multiple timestamps.
+- Ingress records/s and bytes/s.
+- Consumer records/s, fetch rate, and commit rate.
+- Current member count and partitions assigned per member.
+- Consumer errors, rebalances, commit failures, and downstream latencies.
+- Recent releases/config changes and traffic spike events.
 
-Đọc lag theo chuỗi thời gian:
+Interpret lag as a time series:
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation direction |
 |---|---|
-| Tất cả partition tăng tương tự | Consumer group thiếu tổng throughput, downstream chung nghẽn hoặc traffic tăng |
-| Chỉ một vài partition tăng | Key skew, partition leader/broker riêng, assignment hoặc hot shard |
-| Lag tăng theo từng đợt rồi tự giảm | Burst traffic, batch schedule hoặc downstream rate limit |
-| Lag tăng sau deploy | Regression trong code, serializer, thread pool, DB query hoặc cấu hình |
-| Lag nhảy vọt sau rebalance | Member restart, poll timeout, deployment hoặc xử lý quá lâu |
-| Kafka lag thấp nhưng business delay cao | Commit sớm, async queue nội bộ hoặc downstream xử lý sau commit |
-| Lag lớn nhưng không tăng | Consumer đang catch up hoặc topic có backlog cũ; nếu CURRENT-OFFSET chưa có giá trị, group có thể chưa commit offset và cần kiểm tra auto.offset.reset |
+| All partitions grow similarly | Consumer group lacks total throughput, shared downstream bottleneck, or traffic surge |
+| Only a few partitions grow | Key skew, specific partition leader/broker, assignment, or hot shard |
+| Lag spikes periodically then drops | Traffic bursts, batch schedules, or downstream rate limits |
+| Lag grows right after deploy | Regression in code, serializer, thread pool, DB query, or config |
+| Lag jumps after rebalance | Member restarts, poll timeouts, deployments, or overly long processing |
+| Kafka lag low yet business delay high | Early commit, internal async queue, or post-commit downstream work |
+| High lag that is not growing | Consumer is catching up or topic has old backlog; if `CURRENT-OFFSET` is missing, group may lack committed offsets—check `auto.offset.reset` |
 
-### Kiểm tra consumer group bằng CLI
+### Inspecting the consumer group via CLI
 
-Liệt kê group:
+List groups:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -115,7 +115,7 @@ bin/kafka-consumer-groups.sh \
   --list
 ~~~
 
-Xem lag theo partition:
+View lag per partition:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -124,9 +124,9 @@ bin/kafka-consumer-groups.sh \
   --group orders-consumer
 ~~~
 
-Output thường có các cột TOPIC, PARTITION, CURRENT-OFFSET, LOG-END-OFFSET, LAG và CONSUMER-ID/HOST/CLIENT-ID tùy trạng thái và version. Lưu output cùng timestamp để so sánh sau khi thay đổi.
+Output normally shows `TOPIC`, `PARTITION`, `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG`, and `CONSUMER-ID`/`HOST`/`CLIENT-ID` depending on state and version. Save output with timestamps for post-change comparison.
 
-Một số version hỗ trợ xem member và assignment chi tiết:
+Some versions support inspecting detailed members and assignments:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -137,7 +137,7 @@ bin/kafka-consumer-groups.sh \
   --verbose
 ~~~
 
-Kiểm tra trạng thái group:
+Inspect group state:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -147,145 +147,145 @@ bin/kafka-consumer-groups.sh \
   --state
 ~~~
 
-Các tùy chọn --members, --verbose và --state phụ thuộc Kafka CLI version. Nếu version đang dùng không hỗ trợ, dùng --describe cơ bản và metrics của client/coordinator.
+The `--members`, `--verbose`, and `--state` flags depend on Kafka CLI version. If unsupported, rely on basic `--describe` and client/coordinator metrics.
 
-Không chạy reset offset để làm đẹp dashboard hoặc xóa lag. Reset offset thay đổi vị trí đọc và có thể bỏ sót hoặc phát lại dữ liệu. Chỉ thực hiện khi đã có quyết định nghiệp vụ, group được dừng và có dry-run được review.
+Never run an offset reset to make dashboards look clean or erase lag. Resetting offsets changes the read position and can skip or replay data. Only do so after a business decision, stopping the group, and reviewing a dry-run.
 
-## 4. Đo ingress, processing và commit rate
+## 4. Measuring ingress, processing, and commit rates
 
-Để biết consumer có thực sự chậm, so sánh các rate trong cùng khoảng thời gian:
+To verify whether consumers are genuinely slow, compare rates over the same time window:
 
-| Nhóm | Metric gợi ý | Câu hỏi |
+| Group | Suggested metrics | Question |
 |---|---|---|
-| Producer/topic | bytes in, messages in, records/s theo topic/partition | Lưu lượng đầu vào tăng bao nhiêu? |
-| Consumer fetch | fetch rate, fetch latency, bytes consumed, records consumed | Client có lấy dữ liệu từ broker được không? |
-| Application | handler duration, records processed/s, queue depth, active threads | Thời gian tiêu tốn ở logic nào? |
-| Commit | commit rate, commit latency, commit failures | Offset có được commit kịp không? |
-| Group | lag per partition, assigned partitions, rebalance count | Lag tập trung ở đâu, assignment có ổn định không? |
-| Downstream | DB pool active/pending, query latency, HTTP 429/5xx, timeout | Hệ thống đích có nhận được tải không? |
+| Producer/topic | bytes in, messages in, records/s per topic/partition | How much did ingress traffic rise? |
+| Consumer fetch | fetch rate, fetch latency, bytes consumed, records consumed | Is the client pulling data from brokers? |
+| Application | handler duration, records processed/s, queue depth, active threads | Which stage consumes the time? |
+| Commit | commit rate, commit latency, commit failures | Are offsets committing on time? |
+| Group | lag per partition, assigned partitions, rebalance count | Where is lag concentrated, and are assignments stable? |
+| Downstream | DB pool active/pending, query latency, HTTP 429/5xx, timeouts | Can the target system absorb the load? |
 
-Tên metric cụ thể phụ thuộc Kafka client, JMX exporter, Spring Boot Actuator và monitoring stack. Kafka consumer client cung cấp các nhóm metric như fetch rate/latency, records-consumed rate, records-lag và records-lag-max; kiểm tra metric catalog của client version và cách exporter đặt tên.
+Exact metric names depend on Kafka client, JMX exporter, Spring Boot Actuator, and monitoring stack. Kafka consumer clients expose metric groups such as fetch rate/latency, `records-consumed-rate`, `records-lag`, and `records-lag-max`; inspect your client version's metric catalog and exporter naming.
 
-Nên có dashboard cùng trục thời gian cho:
+Align these on one timeline dashboard:
 
-- Lag tổng và lag từng partition.
-- Records in/s so với records processed/s.
+- Total lag and per-partition lag.
+- Records in/s versus records processed/s.
 - p50/p95/p99 handler duration.
-- Commit latency và commit failure.
-- Rebalance rate và số member.
-- CPU, heap, GC pause, thread pool và network.
-- DB pool saturation, DB query latency, HTTP error/latency.
+- Commit latency and commit failures.
+- Rebalance rate and member count.
+- CPU, heap, GC pauses, thread pools, and network.
+- DB pool saturation, DB query latency, HTTP errors/latencies.
 
-### Tính thời gian catch-up
+### Calculating catch-up time
 
-Nếu lag hiện tại là \(L\), ingress là \(R_{in}\), consumer có khả năng xử lý \(R_{out}\) ổn định và \(R_{out} > R_{in}\), thời gian catch-up ước tính:
+If current lag is \(L\), ingress is \(R_{in}\), and consumers sustain \(R_{out}\) with \(R_{out} > R_{in}\), estimated catch-up time is:
 
 \[
 T_{catchup} = \frac{L}{R_{out} - R_{in}}
 \]
 
-Ví dụ lag 600.000 records, ingress 4.000 records/s, consumer xử lý 6.000 records/s:
+For example, with lag 600,000 records, ingress 4,000 records/s, and consumer throughput 6,000 records/s:
 
 \[
-T_{catchup} = \frac{600.000}{6.000 - 4.000} = 300s
+T_{catchup} = \frac{600{,}000}{6{,}000 - 4{,}000} = 300s
 \]
 
-Đây là ước lượng đơn giản. Kích thước record, phân bố partition, downstream latency, rebalance và traffic burst có thể làm thời gian thực tế dài hơn. Với workload nhiều loại event, tính theo bytes hoặc thời gian xử lý business sẽ hữu ích hơn chỉ đếm records.
+This is a simplified estimate. Record size, partition distribution, downstream latency, rebalances, and traffic bursts can extend real recovery time. For heterogeneous event workloads, measuring bytes or business processing time is more accurate than counting records alone.
 
-## 5. Phân biệt consumer chậm với broker/fetch chậm
+## 5. Distinguishing slow consumers from slow brokers/fetches
 
-### Dấu hiệu consumer fetch chậm
+### Signs of slow consumer fetching
 
-- records-consumed-rate thấp trong khi topic ingress cao.
-- Fetch latency cao hoặc fetch request rate thấp bất thường.
-- Network receive throughput thấp hoặc packet retransmission cao.
-- Consumer CPU thấp nhưng chờ network/broker.
-- Broker request queue, network processor idle/queue hoặc disk read latency tăng.
+- Low `records-consumed-rate` while topic ingress is high.
+- High fetch latency or abnormally low fetch request rate.
+- Low network receive throughput or high packet retransmissions.
+- Low consumer CPU while waiting on network/brokers.
+- Elevated broker request queues, network processor saturation, or disk read latency.
 
-Kiểm tra:
+Check:
 
-- Broker health, request handler idle, network processor, disk utilization và request latency.
-- Network path giữa consumer và broker, DNS, TLS handshake/reconnect.
-- Consumer bootstrap servers, advertised listener và route.
-- Fetch configuration có quá hạn chế so với kích thước record/batch không.
-- Có lỗi authorization, deserialization hoặc fetch exception bị retry không.
+- Broker health, request handler idle, network processors, disk utilization, and request latency.
+- Network path between consumers and brokers, DNS, TLS handshakes/reconnects.
+- Consumer bootstrap servers, advertised listeners, and routing.
+- Whether fetch configs overly constrain record/batch sizes.
+- Whether auth, deserialization, or fetch exceptions are triggering retries.
 
-### Dấu hiệu application handler chậm
+### Signs of slow application handlers
 
-- Fetch rate bình thường nhưng handler duration tăng.
-- Consumer poll nhận batch, sau đó thời gian xử lý dài.
-- CPU, GC, lock wait hoặc thread pool queue tăng.
-- Commit rate giảm vì listener chưa hoàn tất.
-- Một số event type có payload lớn hoặc xử lý nhiều bước hơn bình thường.
+- Normal fetch rate yet rising handler duration.
+- Consumer polls batches cleanly, followed by long processing times.
+- Rising CPU, GC, lock waits, or thread pool queues.
+- Dropping commit rate because listeners have not finished.
+- Specific event types carrying oversized payloads or requiring extra processing steps.
 
-Đo thời gian riêng cho deserialize, business handler, downstream call và commit. Một metric tổng listener duration chưa đủ để chỉ ra đoạn code nào đang nghẽn.
+Measure deserialization, business handlers, downstream calls, and commits separately. A single aggregate listener duration metric cannot pinpoint which code segment is bottlenecked.
 
-## 6. Tìm partition nóng và key skew
+## 6. Finding hot partitions and key skew
 
-Kafka chỉ đảm bảo thứ tự trong một partition. Producer thường chọn partition dựa trên key để giữ các event cùng entity trên cùng partition. Điều này tạo ordering theo key nhưng cũng khiến một key có lưu lượng rất lớn trở thành hot key.
+Kafka only guarantees ordering within a single partition. Producers commonly select partitions by key to keep events for the same entity in one partition. This preserves per-key order yet turns a high-volume key into a hot key.
 
-Ví dụ:
+Example:
 
 | Partition | Ingress records/s | Consumer records/s | Lag growth/s |
 |---|---:|---:|---:|
-| 0 | 8.000 | 7.900 | +100 |
-| 1 | 1.000 | 1.500 | -500 |
-| 2 | 900 | 1.300 | -400 |
-| 3 | 1.100 | 1.400 | -300 |
+| 0 | 8,000 | 7,900 | +100 |
+| 1 | 1,000 | 1,500 | -500 |
+| 2 | 900 | 1,300 | -400 |
+| 3 | 1,100 | 1,400 | -300 |
 
-Tổng throughput consumer có thể gần ingress, nhưng partition 0 vẫn tụt lại. Consumer rảnh ở partition khác không tự lấy được partition 0 nếu group assignment và partition ownership không đổi.
+Total consumer throughput may nearly match total ingress, yet partition 0 still falls behind. Idle consumers on other partitions cannot pick up partition 0 unless group assignment and partition ownership change.
 
-### Kiểm tra phân bố key
+### Inspecting key distribution
 
-- Thu thập sample key và đếm tần suất theo khoảng thời gian ngắn.
-- So sánh bytes/records in và lag theo partition.
-- Kiểm tra producer partitioner, key serializer và null-key ratio.
-- Xem một tenant, customer, account hoặc entity có phát sinh traffic bất thường không.
-- Kiểm tra thay đổi key format khiến nhiều key khác nhau hash thành cùng một giá trị.
+- Sample keys and count frequencies over short intervals.
+- Compare bytes/records in and lag per partition.
+- Inspect producer partitioners, key serializers, and null-key ratios.
+- Check whether one tenant, customer, account, or entity is generating abnormal traffic.
+- Check for key format changes causing distinct keys to hash to the same value.
 
-Không log toàn bộ key nếu key chứa thông tin cá nhân hoặc dữ liệu nhạy cảm. Dùng hash hoặc aggregate counter theo nhóm để phân tích phân bố.
+Never log full keys if they contain PII or sensitive data. Use hashes or aggregated counters per group to analyze distribution.
 
-### Cách xử lý hot key
+### Handling hot keys
 
-1. **Giảm công việc trên mỗi event**: tối ưu query, cache dữ liệu tham chiếu, bỏ tính toán lặp.
-2. **Batch downstream**: gom nhiều event cùng transaction hoặc bulk API nếu business semantics cho phép.
-3. **Tách workload**: đưa event nặng hoặc tenant lớn sang topic/partitioning strategy riêng khi cần.
-4. **Tăng partition**: chỉ có ích khi key distribution có thể phân tán thêm; cùng một key vẫn được route vào một partition theo partitioner hiện tại.
-5. **Thay đổi key có chủ đích**: thêm shard/salt chỉ khi chấp nhận thay đổi ordering hoặc có cơ chế tái lập thứ tự ở tầng ứng dụng.
+1. **Reduce per-event work:** optimize queries, cache reference data, eliminate redundant computation.
+2. **Batch downstream:** group multiple events into bulk transactions or batch APIs when business semantics allow.
+3. **Isolate workloads:** route heavy events or large tenants to dedicated topics or partitioning strategies when needed.
+4. **Increase partitions:** helps only if key distribution can spread further; identical keys still route to a single partition under current partitioners.
+5. **Intentional key sharding:** append shard/salt suffixes only if altered ordering is acceptable or the application re-establishes order.
 
-Không thêm random suffix vào key một cách tùy tiện. Cách đó có thể phân tán tải nhưng phá ordering của cùng business entity. Nếu cần sharding, thiết kế sequence/version per entity, routing table và merge/order strategy trước khi triển khai.
+Never add random suffixes to keys arbitrarily. That spreads load yet breaks per-entity ordering. If sharding is required, design per-entity sequence/version tracking, routing tables, and merge/ordering logic before deployment.
 
-### Tăng partition có giải quyết được không?
+### Does adding partitions solve it?
 
-Tăng partition có thể tăng parallelism tối đa của consumer group và tạo thêm đơn vị phân phối tải. Tuy nhiên:
+Adding partitions raises maximum consumer group parallelism and provides finer load-distribution units. However:
 
-- Một key cụ thể vẫn thuộc một partition.
-- Default hash partitioning có thể map key cũ sang partition khác sau khi tăng số partition, làm mất ordering liên tục giữa record cũ và mới của cùng key.
-- Tăng partition không tự tăng số consumer instance hoặc downstream capacity.
-- Mỗi partition bổ sung thêm overhead cho broker, file handle, replication và recovery.
+- A single specific key still maps to one partition.
+- Default hash partitioning can remap existing keys to different partitions after partition expansion, breaking continuity between old and new records for the same key.
+- Adding partitions does not automatically add consumer instances or downstream capacity.
+- Every extra partition adds overhead to brokers, file handles, replication, and recovery.
 
-Với topic có yêu cầu ordering theo key, đánh giá tác động migration trước khi tăng partition.
+For topics requiring per-key ordering, evaluate migration impact before increasing partitions.
 
-## 7. Consumer group thiếu parallelism
+## 7. Consumer groups lacking parallelism
 
-Một partition tại một thời điểm chỉ được gán cho tối đa một consumer trong cùng group. Do đó:
+A partition can be assigned to at most one consumer in the same group at any point in time. Thus:
 
 \[
 ActiveConsumers \leq AssignedPartitions
 \]
 
-Nếu topic có 6 partition và group có 12 consumer, tối đa 6 consumer có partition để xử lý; phần còn lại idle. Ngược lại, nếu chỉ có 2 consumer cho 12 partition, mỗi consumer phải xử lý nhiều partition.
+If a topic has 6 partitions and the group has 12 consumers, at most 6 consumers receive partitions; the rest remain idle. Conversely, with only 2 consumers for 12 partitions, each consumer handles multiple partitions.
 
-Kiểm tra:
+Check:
 
-- Số partition của topic.
-- Số member đang active.
-- Số partition được assign cho mỗi member.
-- concurrency của Spring listener container.
-- Số replica/pod thực tế sau autoscaling.
-- Có member nào liên tục join/leave group không.
+- Topic partition count.
+- Active member count.
+- Partitions assigned per member.
+- Spring listener container `concurrency`.
+- Actual replica/pod count after autoscaling.
+- Whether any member is continuously joining/leaving the group.
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 spring:
@@ -298,134 +298,134 @@ spring:
       max-poll-records: 200
 ~~~
 
-concurrency là số consumer thread do listener container quản lý trong mỗi application instance. Nếu chạy 3 pod với concurrency 4, group có thể có tối đa 12 consumer member. Số consumer thực sự hoạt động vẫn bị giới hạn bởi số partition được assign.
+`concurrency` is the number of consumer threads managed by the listener container inside each application instance. Running 3 pods with concurrency 4 yields up to 12 consumer members in the group. Active consumers remain capped by assigned partition count.
 
-Scale pod hoặc concurrency khi:
+Scale pods or concurrency when:
 
-- Có đủ partition để chia tải.
-- CPU/DB/downstream còn headroom.
-- Consumer không bị giới hạn bởi một hot partition.
-- Rebalance overhead không lớn hơn lợi ích của scale.
+- Enough partitions exist to distribute load.
+- CPU/DB/downstream have headroom.
+- Consumers are not bottlenecked by a single hot partition.
+- Rebalance overhead does not outweigh scaling gains.
 
-Scale consumer trong lúc database đã quá tải có thể làm DB timeout tăng, khiến handler chậm hơn và lag tiếp tục tăng.
+Scaling consumers while the database is already saturated can increase DB timeouts, slowing handlers further and accelerating lag growth.
 
-## 8. Tìm bottleneck trong consumer application
+## 8. Finding bottlenecks inside the consumer application
 
-### CPU và deserialize
+### CPU and deserialization
 
-Nếu CPU cao:
+If CPU is high:
 
-- Profile handler và serializer/deserializer.
-- Kiểm tra JSON parsing, schema resolution, compression/decompression và object allocation.
-- Tránh tạo nhiều object tạm hoặc serialize cùng dữ liệu nhiều lần.
-- Dùng batch/bulk operation khi phù hợp.
-- Kiểm tra CPU throttling trong container; CPU request/limit quá thấp có thể gây throttling dù host còn tài nguyên.
+- Profile handlers and serializers/deserializers.
+- Inspect JSON parsing, schema lookups, compression/decompression, and object allocations.
+- Avoid excessive temporary allocations or serializing identical data repeatedly.
+- Use batch/bulk operations where suitable.
+- Check container CPU throttling; overly tight CPU requests/limits throttle containers even when the host has spare capacity.
 
-Nếu CPU thấp nhưng throughput thấp, tìm thời gian chờ lock, network, database, semaphore hoặc thread pool.
+If CPU is low yet throughput is low, check wait times on locks, network, databases, semaphores, or thread pools.
 
-### GC và heap
+### GC and heap
 
-Payload lớn hoặc batch quá nhiều record có thể làm allocation rate và GC pause tăng:
+Large payloads or oversized batches raise allocation rates and GC pauses:
 
-- Theo dõi heap used, allocation rate, pause time và old-generation occupancy.
-- Tránh giữ cả batch lớn trong memory khi xử lý tuần tự.
-- Giới hạn kích thước payload và số record mỗi poll theo RAM.
-- Kiểm tra leak do cache, map hoặc retry queue không có giới hạn.
+- Track heap usage, allocation rates, GC pause times, and old-gen occupancy.
+- Avoid holding large batches in memory during sequential processing.
+- Size payload limits and `max.poll.records` according to available RAM.
+- Check for leaks from unbounded caches, maps, or retry queues.
 
-Tăng heap không chữa được memory leak hoặc batch size quá lớn; nó có thể chỉ kéo dài thời gian trước khi sự cố xuất hiện.
+Increasing heap does not fix memory leaks or oversized batches; it merely delays when failures surface.
 
-### Thread pool và lock contention
+### Thread pools and lock contention
 
-Nếu listener đẩy việc sang executor:
+If listeners hand work off to an executor:
 
-- Theo dõi queue depth, active thread, rejected task và task duration.
-- Đặt queue có giới hạn để tạo backpressure.
-- Không commit offset trước khi công việc async hoàn tất nếu semantics yêu cầu xử lý xong mới commit.
-- Nếu hoàn tất không theo thứ tự, quản lý offset commit theo partition để không commit vượt qua record chưa xử lý.
+- Monitor queue depth, active threads, rejected tasks, and task durations.
+- Use bounded queues to apply backpressure.
+- Never commit offsets before async tasks complete if processing-before-commit semantics are required.
+- If tasks complete out of order, track contiguous offset completion per partition so you never commit past unfinished records.
 
-Một queue vô hạn có thể làm Kafka lag giảm trong khi backlog trong JVM tăng cho đến khi hết heap. Metric queue depth phải nằm cùng dashboard với Kafka lag.
+An unbounded queue can make Kafka lag drop while in-JVM backlogs grow until OOM. Put queue depth on the same dashboard as Kafka lag.
 
-## 9. Khi hệ thống đích nghẽn
+## 9. When downstream systems are bottlenecked
 
-Consumer có thể fetch nhanh nhưng xử lý chậm vì mỗi record cần ghi database, gọi API hoặc publish sang service khác.
+Consumers may fetch quickly yet process slowly because every record writes to a database, calls an API, or publishes to another service.
 
 ### Database saturation
 
-Dấu hiệu:
+Symptoms:
 
-- HikariCP active connections chạm max, pending threads tăng.
-- Connection acquisition timeout hoặc query timeout.
-- DB CPU/IO cao, lock wait và deadlock tăng.
-- p95/p99 query latency tăng cùng consumer handler duration.
-- Consumer throughput giảm dù CPU ứng dụng không cao.
+- HikariCP active connections hit max while pending threads rise.
+- Connection acquisition timeouts or query timeouts.
+- High DB CPU/IO, lock waits, and deadlocks.
+- Query p95/p99 latency climbs alongside consumer handler duration.
+- Consumer throughput drops even though app CPU stays low.
 
-Điều tra:
+Investigate:
 
-1. Đo thời gian lấy connection riêng với thời gian query.
-2. Kiểm tra slow query, execution plan và index.
-3. Kiểm tra transaction giữ lock quá lâu.
-4. So sánh pool size với DB connection limit và số application replica.
-5. Xác minh batch insert/update có thể giảm round trip không.
+1. Measure connection acquisition time separately from query execution time.
+2. Inspect slow queries, execution plans, and indexes.
+3. Check for transactions holding locks too long.
+4. Compare pool size against DB connection limits and application replica count.
+5. Verify whether batch inserts/updates can cut round trips.
 
-Không chỉ tăng Hikari pool size. Nếu database đã hết capacity, thêm connection làm tăng contention và có thể khiến latency xấu hơn.
+Never blindly raise Hikari pool sizes. If the database is out of capacity, extra connections raise contention and worsen latency.
 
-### HTTP/API downstream saturation
+### Downstream HTTP/API saturation
 
-Theo dõi:
+Monitor:
 
-- HTTP 429, 5xx, timeout và retry rate.
-- Request concurrency và connection pool pending.
-- API latency p95/p99.
-- Rate limit theo tenant hoặc credential.
-- Circuit breaker open/half-open và bulkhead saturation.
+- HTTP 429, 5xx, timeouts, and retry rates.
+- Request concurrency and connection pool pending waits.
+- API p95/p99 latency.
+- Per-tenant or per-credential rate limits.
+- Circuit breaker open/half-open states and bulkhead saturation.
 
-Khi downstream trả 429/503, giảm tốc độ gửi có kiểm soát, áp dụng exponential backoff với jitter và tôn trọng Retry-After nếu API cung cấp. Không retry tức thời trong vòng lặp nóng vì sẽ khuếch đại sự cố.
+When downstream returns 429/503, throttle send rates smoothly, apply exponential backoff with jitter, and honor `Retry-After` headers when provided. Never retry immediately in tight loops, as that amplifies outages.
 
-### Retry có thể làm lag tăng nhanh hơn
+### Retries can accelerate lag growth
 
-Nếu mọi record đều retry nhiều lần khi downstream đã lỗi, consumer dành phần lớn thời gian lặp lại cùng request. Một retry policy nên:
+If every record retries multiple times against a failing downstream, consumers spend most of their time repeating identical failing requests. A retry policy should:
 
-- Phân loại lỗi transient và permanent.
-- Có số lần retry tối đa.
-- Có exponential backoff và jitter.
-- Có timeout cho mỗi request và tổng thời gian xử lý.
-- Đưa lỗi không thể phục hồi vào DLT/quarantine theo policy.
-- Có circuit breaker/bulkhead để bảo vệ downstream.
+- Classify transient versus permanent errors.
+- Enforce a maximum retry count.
+- Use exponential backoff with jitter.
+- Bound per-request and total processing durations.
+- Route unrecoverable errors to a DLT/quarantine per policy.
+- Use circuit breakers/bulkheads to protect downstream systems.
 
-Retry không được làm mất idempotency. Nếu request đã thành công ở database nhưng response bị timeout, lần retry có thể ghi trùng; dùng business key/idempotency key hoặc upsert an toàn.
+Retries must preserve idempotency. If a request succeeded in the database yet the response timed out, a retry can duplicate writes; use business keys/idempotency keys or safe upserts.
 
-## 10. Backpressure và kiểm soát tốc độ
+## 10. Backpressure and rate control
 
-Backpressure là cơ chế để consumer không nhận hoặc không phát sinh công việc nhanh hơn khả năng xử lý downstream.
+Backpressure prevents consumers from pulling or spawning work faster than downstream dependencies can absorb.
 
-Các cách áp dụng:
+Techniques:
 
-- Giảm max.poll.records để giới hạn số record trong một poll và thời gian xử lý batch.
-- Giới hạn executor queue và số request đồng thời.
-- Dùng semaphore/bulkhead cho dependency.
-- Tạm pause partition khi queue hoặc downstream vượt ngưỡng; resume khi đã hồi phục.
-- Điều chỉnh batch size và flush interval.
-- Giảm concurrency khi downstream saturation.
-- Dùng rate limiter theo service/tenant nếu API có quota.
+- Lower `max.poll.records` to bound batch sizes and processing times.
+- Bound executor queues and concurrent request counts.
+- Apply semaphores/bulkheads around dependencies.
+- Temporarily pause partitions when queues or downstream cross thresholds; resume upon recovery.
+- Tune batch sizes and flush intervals.
+- Lower concurrency during downstream saturation.
+- Enforce per-service or per-tenant rate limiters when APIs have quotas.
 
-Spring Kafka hỗ trợ pause/resume listener container và điều khiển flow theo tình trạng ứng dụng. Khi tự pause partition, vẫn phải đảm bảo consumer tiếp tục poll theo yêu cầu của client để duy trì group membership. Thiết kế pause/resume phải tính đến rebalance và shutdown.
+Spring Kafka supports pausing/resuming listener containers and flow control tied to app health. When manually pausing partitions, ensure consumers continue polling per client requirements to keep group membership intact. Pause/resume design must handle rebalances and shutdown cleanly.
 
-Không dùng pause như cách thay thế xử lý lỗi lâu dài. Nếu downstream không hồi phục, cần alert, circuit breaker và quy trình phục hồi.
+Never use pausing as a permanent substitute for error handling. When downstream stays down, alerts, circuit breakers, and recovery runbooks are required.
 
-## 11. Điều chỉnh consumer configuration có mục tiêu
+## 11. Targeted consumer configuration tuning
 
-| Config | Tác động | Khi nào xem xét |
+| Config | Effect | When to adjust |
 |---|---|---|
-| max.poll.records | Số record tối đa trả về mỗi poll | Batch quá lớn hoặc thời gian xử lý vượt poll interval |
-| max.poll.interval.ms | Thời gian tối đa giữa các lần poll | Một batch hợp lệ cần xử lý lâu hơn; phải đo trước |
-| fetch.min.bytes | Lượng dữ liệu tối thiểu broker cố gắng gom trước khi trả fetch | Muốn tăng batching, chấp nhận thêm latency |
-| fetch.max.wait.ms | Thời gian broker chờ đạt fetch.min.bytes | Cân bằng batching và latency |
-| max.partition.fetch.bytes | Giới hạn dữ liệu fetch từ một partition | Record/batch lớn bị giới hạn fetch |
-| fetch.max.bytes | Giới hạn dữ liệu cho một fetch response | Điều chỉnh memory/network batch tổng |
-| session.timeout.ms | Thời gian coordinator chờ heartbeat | Phát hiện member mất kết nối |
-| heartbeat.interval.ms | Chu kỳ heartbeat với classic group protocol | Điều chỉnh theo session timeout và protocol |
+| `max.poll.records` | Max records returned per poll | Batches too large or processing exceeds poll interval |
+| `max.poll.interval.ms` | Max time between polls | Valid batches genuinely take longer; measure first |
+| `fetch.min.bytes` | Min data broker tries to batch before returning fetch | Want larger batches and accept extra latency |
+| `fetch.max.wait.ms` | Time broker waits to satisfy `fetch.min.bytes` | Balance batching versus latency |
+| `max.partition.fetch.bytes` | Fetch limit from a single partition | Large records/batches constrained during fetch |
+| `fetch.max.bytes` | Total data limit per fetch response | Tune overall response memory/network footprint |
+| `session.timeout.ms` | How long coordinator waits for heartbeats | Tune disconnected member detection |
+| `heartbeat.interval.ms` | Heartbeat cadence in classic group protocol | Align with session timeout and protocol |
 
-Ví dụ Spring Boot properties:
+Spring Boot properties example:
 
 ~~~yaml
 spring:
@@ -441,178 +441,178 @@ spring:
         fetch.max.bytes: 52428800
 ~~~
 
-Đây là giá trị minh họa, không phải cấu hình tối ưu chung. Kiểm tra Kafka client version và broker limit trước khi áp dụng. Kích thước fetch cần tương thích với max.message.bytes, message.max.bytes và payload thực tế; client có thể cần xử lý record batch lớn hơn mức kỳ vọng.
+These are illustrative values, not universal optima. Check your Kafka client version and broker limits before applying. Fetch sizes must align with `max.message.bytes`, `message.max.bytes`, and real payloads; clients may need to handle larger record batches than expected.
 
-### Chỉnh max.poll.records
+### Tuning max.poll.records
 
-Nếu handler xử lý mỗi record trong 80 ms và max.poll.records=500, thời gian xử lý tuần tự một batch có thể lên đến khoảng 40 giây, chưa kể deserialize, DB và commit. Nếu thời gian giữa các lần poll vượt max.poll.interval.ms, consumer có thể bị xem là không còn tiến triển và group rebalance.
+If a handler takes 80 ms per record and `max.poll.records=500`, sequential batch processing alone reaches ~40 seconds, excluding deserialization, DB work, and commits. If poll intervals exceed `max.poll.interval.ms`, the consumer is treated as stalled and triggers group rebalances.
 
-Giảm batch size có thể giữ thời gian xử lý dưới poll interval, nhưng tạo nhiều poll/fetch hơn và giảm hiệu quả batching. Đo thời gian xử lý p95/p99 của batch để chọn giá trị.
+Reducing batch size keeps processing under the poll interval, though it increases poll/fetch frequency and lowers batching efficiency. Measure p95/p99 batch processing times to choose the right value.
 
-### Chỉnh max.poll.interval.ms
+### Tuning max.poll.interval.ms
 
-Chỉ tăng khi đã xác minh một batch hợp lệ cần thời gian xử lý dài và ứng dụng vẫn tiến triển. Tăng giá trị quá cao có thể làm group phát hiện consumer treo chậm hơn. Nếu handler bị block vô hạn, tăng poll interval chỉ trì hoãn việc phát hiện.
+Raise this only after confirming valid batches require longer processing and applications are still making steady progress. Setting it excessively high delays detecting hung consumers. If handlers block forever, raising the poll interval only postpones detection.
 
-### Chỉnh fetch
+### Tuning fetch settings
 
-Tăng fetch.min.bytes có thể tăng hiệu quả batch ở tải cao nhưng làm record phải đợi lâu hơn khi traffic thấp. Tăng fetch byte limits có thể giảm số round trip nhưng tăng memory footprint. Không tăng mọi thông số cùng lúc; thay từng nhóm, đo trước/sau và giữ khả năng rollback.
+Raising `fetch.min.bytes` improves batch efficiency at high load yet adds latency during low traffic. Raising fetch byte limits cuts round trips at the cost of higher memory footprint. Never adjust everything simultaneously; change one group at a time, measure before/after, and preserve rollback options.
 
-## 12. Rebalance và commit offset
+## 12. Rebalances and offset commits
 
-Lag có thể tăng trong lúc rebalance vì partition tạm thời chưa được xử lý. Nguyên nhân thường gặp:
+Lag can climb during rebalances because partitions temporarily stop being processed. Common causes:
 
-- Pod restart/deploy hoặc liveness probe kill consumer.
-- GC pause dài, CPU throttling hoặc process bị suspend.
-- Handler vượt max.poll.interval.ms.
-- Network flap hoặc broker/coordinator không ổn định.
-- Consumer group thay đổi membership liên tục.
+- Pod restarts/deployments or liveness probes killing consumers.
+- Long GC pauses, CPU throttling, or suspended processes.
+- Handlers exceeding `max.poll.interval.ms`.
+- Network flaps or unstable brokers/coordinators.
+- Continuous membership churn in the consumer group.
 
-Theo dõi rebalance rate, partition assignment/revocation, heartbeat failure và commit failure. Nếu lag tăng trùng với rebalance spike, xử lý nguyên nhân member churn trước khi scale thêm.
+Track rebalance rates, partition assignments/revocations, heartbeat failures, and commit failures. If lag spikes coincide with rebalance spikes, fix membership churn before scaling out further.
 
-Với manual acknowledgment, chỉ acknowledge khi record đã hoàn tất theo delivery semantics đã chọn. Với xử lý song song trong cùng partition, không commit offset cao hơn record thấp nhất chưa hoàn tất; nếu không, crash có thể làm mất record đang xử lý.
+With manual acknowledgement, acknowledge only once records meet the chosen delivery semantics. With parallel processing inside the same partition, never commit offsets higher than the lowest unfinished record; otherwise, a crash can lose in-flight records.
 
-Spring Kafka có các acknowledgment mode như RECORD, BATCH, MANUAL và MANUAL_IMMEDIATE (chi tiết phụ thuộc version/container config). Chọn mode theo cách listener xử lý và kiểm tra behavior khi exception, retry, shutdown và rebalance.
+Spring Kafka provides ack modes including `RECORD`, `BATCH`, `MANUAL`, and `MANUAL_IMMEDIATE` (details depend on version/container config). Pick the mode matching your listener logic and verify behavior across exceptions, retries, shutdowns, and rebalances.
 
-## 13. Runbook xử lý lag tăng
+## 13. Lag incident runbook
 
-Thực hiện theo thứ tự để không tạo thêm tải trong lúc hệ thống đang nghẽn:
+Proceed in order to avoid adding load to an already congested pipeline:
 
-1. **Xác nhận impact**: xác định topic/group, business SLA, lag trend và liệu dữ liệu có bị mất hay chỉ chậm.
-2. **Phân vùng lag**: tìm partition lag cao nhất, partition nào tăng nhanh và member đang sở hữu chúng.
-3. **So sánh rates**: ingress, fetch, processed và committed records/s.
-4. **Kiểm tra rebalance**: số member, assignment, restart, poll timeout, heartbeat và commit error.
-5. **Kiểm tra hot key**: so sánh ingress/lag theo partition, key distribution và payload size.
-6. **Kiểm tra application**: CPU, GC, handler duration, queue depth, thread pool và deserialization.
-7. **Kiểm tra downstream**: DB pool/query/lock, HTTP latency/429/5xx, timeout và rate limit.
-8. **Chọn biện pháp nhỏ nhất**: tối ưu query, batch, giảm retry, điều chỉnh concurrency/poll/fetch hoặc scale nếu partition và downstream còn capacity.
-9. **Theo dõi catch-up**: lag growth phải giảm, processed rate phải vượt ingress trong thời gian catch-up.
-10. **Xác minh business**: đối chiếu số event xử lý, duplicate, missing, thứ tự và downstream consistency.
+1. **Confirm impact:** identify topic/group, business SLA, lag trend, and whether data is lost or merely delayed.
+2. **Segment lag:** locate partitions with highest lag, fastest growth, and their owning members.
+3. **Compare rates:** ingress, fetch, processed, and committed records/s.
+4. **Check rebalances:** member count, assignments, restarts, poll timeouts, heartbeats, and commit errors.
+5. **Check hot keys:** compare ingress/lag by partition, key distribution, and payload size.
+6. **Check application:** CPU, GC, handler duration, queue depth, thread pools, and deserialization.
+7. **Check downstream:** DB pools/queries/locks, HTTP latency/429/5xx, timeouts, and rate limits.
+8. **Apply smallest fix:** optimize queries, batching, cut retries, tune concurrency/poll/fetch, or scale if partitions and downstream have headroom.
+9. **Monitor catch-up:** lag growth must turn negative; processed rate must surpass ingress during catch-up.
+10. **Verify business state:** reconcile processed event counts, duplicates, missing events, ordering, and downstream consistency.
 
-### Khi nào cần giảm tải khẩn cấp?
+### When is emergency load shedding needed?
 
-Nếu DB/API downstream đang quá tải:
+If downstream DB/APIs are collapsing:
 
-- Giảm concurrency hoặc giới hạn số request đồng thời.
-- Pause một phần workload theo partition nếu cần, giữ consumer poll/heartbeat đúng cách.
-- Tạm giảm producer ingress hoặc áp dụng quota nếu business cho phép.
-- Ngừng retry nóng và áp dụng backoff/circuit breaker.
-- Ưu tiên event theo business criticality nếu kiến trúc có topic/consumer group riêng.
+- Reduce concurrency or cap concurrent requests.
+- Pause a subset of partitions if needed while keeping consumer polling/heartbeats healthy.
+- Temporarily throttle producer ingress or apply quotas if business allows.
+- Halt tight retry loops and engage backoff/circuit breakers.
+- Prioritize critical events if the architecture uses separate topics/consumer groups.
 
-Mục tiêu đầu tiên là ngăn downstream sụp hoàn toàn. Lag có thể tăng trong thời gian giảm tải có chủ đích; cần kiểm soát retention để đảm bảo backlog vẫn còn đủ thời gian xử lý.
+The primary goal is keeping downstream from total collapse. Lag may grow during intentional load shedding; monitor retention to ensure backlogs remain within retention windows.
 
-## 14. Ví dụ chẩn đoán thực tế
+## 14. Real-world diagnostic examples
 
-### Tình huống A: Một partition lag tăng, các partition khác gần 0
+### Scenario A: One partition grows lag while others stay near zero
 
-Quan sát:
+Observations:
 
-- Partition 4 tăng 2.000 records/s.
-- Các partition khác giữ lag thấp.
-- Consumer CPU tổng chỉ 35%.
-- Một customer key chiếm phần lớn record ở partition 4.
+- Partition 4 grows at 2,000 records/s.
+- Other partitions hold low lag.
+- Overall consumer CPU is only 35%.
+- One customer key accounts for most records in partition 4.
 
-Kết luận: nghi hot key hoặc key distribution skew. Thêm consumer không giúp nếu partition 4 vẫn chỉ được một consumer trong group xử lý. Kiểm tra business key, traffic tenant và xử lý mỗi record. Nếu cần sharding, thiết kế lại ordering/version semantics trước.
+Conclusion: suspected hot key or key distribution skew. Adding consumers will not help because partition 4 is still processed by only one consumer in the group. Inspect business keys, tenant traffic, and per-record processing. If sharding is needed, redesign ordering/version semantics first.
 
-### Tình huống B: Tất cả partition lag tăng sau deploy
+### Scenario B: All partitions grow lag after deployment
 
-Quan sát:
+Observations:
 
-- Ingress không đổi.
-- Handler p95 tăng từ 40 ms lên 350 ms.
-- DB connection pool active chạm max, pending tăng.
-- Query p95 tăng mạnh.
+- Ingress unchanged.
+- Handler p95 climbed from 40 ms to 350 ms.
+- DB connection pool active connections hit max; pending waits climb.
+- Query p95 spiked sharply.
 
-Kết luận: regression hoặc downstream database saturation. Rollback release nếu thay đổi gây lỗi; kiểm tra query/index/transaction và pool. Không scale consumer trước khi database có headroom.
+Conclusion: code regression or downstream database saturation. Roll back the release if the change introduced the regression; inspect queries/indexes/transactions and pools. Never scale consumers until the database has headroom.
 
-### Tình huống C: Lag tăng theo chu kỳ, sau đó giảm
+### Scenario C: Periodic lag spikes that drain afterward
 
-Quan sát:
+Observations:
 
-- Batch import tạo burst 20 phút.
-- Consumer throughput cao hơn ingress sau khi import kết thúc.
-- Lag giảm về baseline trong thời gian dự báo.
-- Không có commit error/rebalance spike.
+- Batch import generates a 20-minute burst.
+- Consumer throughput exceeds ingress once the import finishes.
+- Lag returns to baseline within expected windows.
+- No commit errors or rebalance spikes.
 
-Kết luận: burst có thể là workload dự kiến. Kiểm tra catch-up time và retention/SLO; điều chỉnh capacity hoặc lịch batch nếu mục tiêu phục hồi không đạt.
+Conclusion: burst is expected workload behavior. Verify catch-up time against retention/SLOs; tune capacity or batch schedules if recovery targets are missed.
 
-### Tình huống D: Kafka lag thấp nhưng business delay cao
+### Scenario D: Low Kafka lag yet high business delay
 
-Quan sát:
+Observations:
 
-- Consumer commit offset ngay sau khi đưa record vào executor.
-- Executor queue tăng liên tục.
-- Database write hoàn tất trễ nhiều phút.
+- Consumers commit offsets right after submitting records to an executor.
+- Executor queue grows continuously.
+- Database writes complete several minutes late.
 
-Kết luận: backlog đã chuyển khỏi Kafka vào queue nội bộ. Thêm consumer có thể làm queue tăng nhanh hơn. Đưa queue depth/oldest task age vào alert, giới hạn queue, và chỉ commit theo semantics phù hợp với việc xử lý async.
+Conclusion: the backlog moved out of Kafka into an internal queue. Scaling consumers could grow that queue faster. Alert on queue depth/oldest task age, cap queue size, and commit only per async completion semantics.
 
-## 15. Những hành động dễ gây sự cố hơn
+## 15. Actions likely to worsen incidents
 
-| Hành động | Rủi ro | Cách làm an toàn |
+| Action | Risk | Safe alternative |
 |---|---|---|
-| Tăng consumer replica vô điều kiện | Consumer dư idle hoặc DB/API bị quá tải | So sánh partition count và downstream headroom |
-| Tăng partition ngay lập tức | Thay đổi key-to-partition mapping, ảnh hưởng ordering | Đánh giá key semantics và migration |
-| Tăng max.poll.interval.ms để che handler treo | Phát hiện consumer hỏng chậm hơn | Đo batch processing và xử lý blocking |
-| Tăng max.poll.records | Batch dài, memory cao, timeout/rebalance | Điều chỉnh theo p95/p99 processing |
-| Tăng DB pool size | Tăng contention, vượt DB connection limit | Đo query/lock và capacity DB |
-| Retry liên tục khi downstream lỗi | Khuếch đại tải và tăng lag | Backoff, jitter, circuit breaker, DLT |
-| Reset offset để lag về 0 | Mất hoặc replay dữ liệu | Chỉ reset sau phê duyệt và dry-run |
-| Commit trước khi async xử lý xong | Kafka lag thấp nhưng mất công việc khi crash | Quản lý commit theo completion |
+| Blindly scaling consumer replicas | Idle extra consumers or overloaded DB/API | Check partition count and downstream headroom |
+| Immediately adding partitions | Alters key-to-partition mapping, breaks ordering | Evaluate key semantics and migration |
+| Raising `max.poll.interval.ms` to hide hung handlers | Delays detecting broken consumers | Measure batch processing and fix blocking |
+| Raising `max.poll.records` | Oversized batches, high memory, timeouts/rebalances | Tune based on p95/p99 processing |
+| Raising DB pool size | Increases contention, exceeds DB connection limits | Measure queries/locks and DB capacity |
+| Retrying continuously on downstream errors | Amplifies load and accelerates lag | Backoff, jitter, circuit breaker, DLT |
+| Resetting offsets to zero out lag | Loses or replays data | Reset only after approval and dry-run |
+| Committing before async work finishes | Low Kafka lag yet lost work on crash | Manage commits by completion |
 
-## 16. Alert và SLO cho consumer lag
+## 16. Alerts and SLOs for consumer lag
 
-Không dùng một ngưỡng lag cố định cho mọi topic. Topic 10 records/s và topic 100.000 records/s có baseline khác nhau; một số pipeline cho phép backlog vài phút, số khác yêu cầu gần realtime.
+Never apply one fixed lag threshold to all topics. A 10 records/s topic and a 100,000 records/s topic have completely different baselines; some pipelines tolerate minutes of backlog while others need near-real-time delivery.
 
-Alert nên kết hợp:
+Alerts should combine:
 
-- Lag tổng và lag lớn nhất theo partition.
-- Tốc độ tăng lag trong cửa sổ 5/15 phút.
-- Ước tính catch-up time.
-- Tuổi record chưa xử lý hoặc end-to-end processing latency.
-- Consumer throughput so với ingress.
-- Rebalance/commit failure.
-- Downstream saturation và queue age.
+- Total lag and maximum per-partition lag.
+- Lag growth rate over 5/15-minute windows.
+- Estimated catch-up time.
+- Unprocessed record age or end-to-end processing latency.
+- Consumer throughput versus ingress.
+- Rebalance/commit failures.
+- Downstream saturation and queue age.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
-| Mức | Điều kiện ví dụ | Hành động |
+| Level | Example condition | Action |
 |---|---|---|
-| Warning | Lag tăng liên tục 10 phút hoặc catch-up time vượt mục tiêu cảnh báo | Kiểm tra dashboard và trend |
-| Critical | Catch-up time vượt SLA hoặc oldest-event age sắp chạm retention/SLO | Incident response, xác định bottleneck |
-| Emergency | Lag tăng nhanh, downstream lỗi lan rộng hoặc backlog sắp vượt retention | Giảm tải/fencing workload theo runbook |
+| Warning | Lag grows continuously for 10 minutes or catch-up time exceeds warning target | Inspect dashboards and trends |
+| Critical | Catch-up time breaches SLA or oldest-event age nears retention/SLO | Incident response, isolate bottleneck |
+| Emergency | Rapid lag growth, widespread downstream errors, or backlog nears retention | Shed load / fence workload per runbook |
 
-Ngưỡng phải được đặt theo SLO, throughput bình thường, retention và khả năng catch-up đã đo trong load test. Alert chỉ dựa trên lag tổng có thể bỏ sót một partition nóng.
+Thresholds must align with SLOs, normal throughput, retention, and load-tested catch-up capacity. Alerting solely on total lag can miss a single hot partition.
 
-## 17. Checklist sau khi khắc phục
+## 17. Post-remediation checklist
 
-- [ ] Lag tổng và từng partition đã ổn định hoặc giảm theo kế hoạch.
-- [ ] Consumer processed rate vượt ingress đủ lâu để catch up.
-- [ ] Consumer group member và assignment ổn định.
-- [ ] Không còn rebalance/commit failure bất thường.
-- [ ] Handler latency, CPU, GC và thread pool trở về baseline.
-- [ ] Database/API downstream hết saturation.
-- [ ] Queue nội bộ không còn backlog ẩn.
-- [ ] Không có duplicate/missing ngoài delivery policy.
-- [ ] Ordering theo business key được giữ.
-- [ ] Retention còn đủ thời gian để xử lý backlog.
-- [ ] Ghi lại root cause, metric trước/sau, thay đổi cấu hình và rollback plan.
+- [ ] Total and per-partition lag stabilized or draining as planned.
+- [ ] Consumer processed rate exceeds ingress long enough to catch up.
+- [ ] Consumer group members and assignments are stable.
+- [ ] No abnormal rebalances or commit failures remain.
+- [ ] Handler latency, CPU, GC, and thread pools returned to baseline.
+- [ ] Downstream databases/APIs are no longer saturated.
+- [ ] Internal queues hold no hidden backlogs.
+- [ ] No duplicates or missing records outside delivery policy.
+- [ ] Ordering per business key preserved.
+- [ ] Retention still provides enough window to clear remaining backlog.
+- [ ] Root cause, before/after metrics, config changes, and rollback plan documented.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check exercises
 
-1. Consumer lag được tính từ những offset nào và vì sao không luôn bằng số business record chưa xử lý?
-2. Vì sao cần đo fetch progress, processing progress và commit progress riêng?
-3. Nếu chỉ partition 0 tăng lag, vì sao thêm consumer chưa chắc giúp?
-4. Hot key ảnh hưởng throughput như thế nào?
-5. Tăng partition có thể ảnh hưởng ordering của key cũ ra sao?
-6. Vì sao DB connection pool cạn có thể làm Kafka lag tăng dù CPU consumer thấp?
-7. Khi nào giảm max.poll.records có ích?
-8. Tăng max.poll.interval.ms có thể che giấu vấn đề gì?
-9. Vì sao commit offset trước khi async task hoàn tất tạo rủi ro?
-10. Làm thế nào tính thời gian catch-up khi ingress vẫn tiếp tục?
-11. Vì sao reset offset không phải biện pháp xử lý lag thông thường?
-12. Dashboard/alert nào giúp phát hiện backlog đã chuyển sang queue nội bộ?
+1. Which offsets calculate consumer lag, and why doesn't it always equal unprocessed business records?
+2. Why measure fetch progress, processing progress, and commit progress separately?
+3. If only partition 0 is growing lag, why might adding consumers not help?
+4. How do hot keys affect throughput?
+5. How can adding partitions impact ordering for existing keys?
+6. Why can an exhausted DB connection pool increase Kafka lag even when consumer CPU is low?
+7. When is lowering `max.poll.records` helpful?
+8. What problems can raising `max.poll.interval.ms` conceal?
+9. Why does committing offsets before async tasks finish create risk?
+10. How do you estimate catch-up time while ingress continues?
+11. Why is resetting offsets not a standard lag-remediation action?
+12. Which dashboards/alerts reveal backlogs shifted into internal queues?
 
-## Kết luận
+## Conclusion
 
-Lag tăng là biểu hiện của mất cân bằng giữa ingress và tốc độ xử lý/commit. Điều tra phải đi từ lag tổng xuống từng partition và member, sau đó tách fetch, handler, commit và downstream latency. Nếu lag tập trung ở một partition, kiểm tra key skew/hot key; nếu mọi partition cùng tăng, tìm thiếu throughput tổng hoặc dependency chung bị nghẽn. Nếu Kafka lag thấp nhưng business delay cao, tìm queue nội bộ và async work sau commit.
+Rising lag indicates an imbalance between ingress and processing/commit speed. Investigation must drill down from total lag to per-partition and per-member metrics, separating fetch, handler, commit, and downstream latencies. If lag concentrates in one partition, investigate key skew/hot keys; if all partitions grow together, look for insufficient overall throughput or a shared downstream bottleneck. If Kafka lag is low while business delay is high, check internal queues and post-commit async work.
 
-Khắc phục theo nguyên nhân: tối ưu xử lý, batch và query; điều chỉnh concurrency khi có partition và downstream capacity; giới hạn retry và áp dụng backpressure; thay đổi key/partitioning chỉ sau khi đánh giá ordering. Theo dõi catch-up time và xác minh dữ liệu end-to-end sau thay đổi. Không reset offset hoặc tăng mọi cấu hình cùng lúc để làm lag biến mất trên dashboard.
+Remediate by root cause: optimize handlers, batching, and queries; adjust concurrency only when partitions and downstream capacity allow; bound retries and apply backpressure; change key/partitioning only after evaluating ordering. Monitor catch-up time and verify end-to-end data correctness afterward. Never reset offsets or tweak all settings at once merely to make lag disappear from dashboards.

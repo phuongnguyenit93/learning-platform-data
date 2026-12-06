@@ -1,214 +1,214 @@
-# Khai báo HEALTHCHECK và giới hạn ý nghĩa của trạng thái health
+# Declaring HEALTHCHECK and the Limits of Health Status
 
-Trong chương **Viết Dockerfile và cấu hình khởi chạy ứng dụng**, chỉ thị **HEALTHCHECK** khai báo cách Docker kiểm tra định kỳ tình trạng của một container. Kết quả kiểm tra được Docker lưu thành trạng thái health để người vận hành và hệ thống điều phối có thể quan sát.
+In the **Writing Dockerfiles and Startup Configuration** chapter, the **HEALTHCHECK** instruction declares how Docker periodically checks the condition of a container. Check results are recorded by Docker as the container's health status so operators and orchestration systems can observe it.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào cách khai báo health check phù hợp, cách đọc trạng thái health và giới hạn của tín hiệu này khi đánh giá khả năng phục vụ của ứng dụng.
+For the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on how to declare appropriate health checks, interpret health status, and understand the limitations of this signal when assessing an application's ability to serve traffic.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mục đích và cú pháp của **HEALTHCHECK** trong Dockerfile.
-- Phân biệt trạng thái container **running** với trạng thái health **healthy** hoặc **unhealthy**.
-- Cấu hình chu kỳ kiểm tra, timeout, start period và số lần thử thất bại.
-- Viết lệnh health check phù hợp với runtime và endpoint của ứng dụng.
-- Kiểm tra health status cùng lịch sử kết quả bằng Docker CLI và Docker inspect.
-- Phân biệt health check của Docker với readiness, liveness và startup probe của nền tảng điều phối.
-- Tránh dùng health check như một cam kết rằng ứng dụng luôn sẵn sàng, an toàn hoặc không có lỗi.
+- Explain the purpose and syntax of **HEALTHCHECK** in a Dockerfile.
+- Distinguish container **running** status from **healthy** or **unhealthy** health status.
+- Configure check interval, timeout, start period, and failure retries.
+- Write health check commands suited to the application's runtime and endpoints.
+- Inspect health status and check history using the Docker CLI and `docker inspect`.
+- Distinguish Docker health checks from orchestrator readiness, liveness, and startup probes.
+- Avoid treating a health check as a guarantee that the application is always ready, secure, or error-free.
 
-## 1. HEALTHCHECK giải quyết vấn đề gì?
+## 1. What problem does HEALTHCHECK solve?
 
-Một container ở trạng thái **running** cho biết tiến trình chính của container vẫn đang hoạt động theo góc nhìn của Docker. Trạng thái đó chưa đủ để kết luận ứng dụng bên trong có thể phục vụ yêu cầu.
+A container in the **running** state indicates that its main process is still alive from Docker's perspective. That state alone is not enough to conclude that the application inside can actually serve requests.
 
-Ví dụ:
+Examples:
 
-- Web server vẫn chạy nhưng không còn phản hồi HTTP.
-- Ứng dụng khởi động xong nhưng chưa kết nối được database.
-- Tiến trình chính còn tồn tại nhưng worker thread bị treo.
-- Ứng dụng trả lỗi cho mọi request dù PID 1 chưa kết thúc.
-- Một dịch vụ phụ thuộc vào cấu hình hoặc tài nguyên đã bị lỗi.
+- A web server is still running yet no longer responds to HTTP requests.
+- An application finished starting yet has not connected to its database.
+- The main process remains alive while worker threads are deadlocked.
+- The application returns errors for every request even though PID 1 has not exited.
+- A service depending on configuration or resources has entered a broken state.
 
-Chỉ thị **HEALTHCHECK** cho phép image mô tả một phép kiểm tra định kỳ. Docker chạy lệnh kiểm tra bên trong container và diễn giải mã thoát để cập nhật health status.
+The **HEALTHCHECK** instruction lets an image specify a periodic check. Docker runs the check command inside the container and interprets its exit code to update the health status.
 
-Health check thường kiểm tra một điều kiện có ý nghĩa với ứng dụng, chẳng hạn:
+A health check typically verifies a meaningful application condition, such as:
 
-- Endpoint HTTP nội bộ trả về mã thành công.
-- Tiến trình có thể thực hiện một truy vấn nhẹ đến thành phần cốt lõi.
-- Một socket hoặc dịch vụ cục bộ có phản hồi.
-- Một worker có thể hoàn tất phép kiểm tra nhỏ.
+- An internal HTTP endpoint returns a success status code.
+- The process can execute a lightweight check against a core component.
+- A local socket or service responds.
+- A worker can complete a small sanity check.
 
-Health check cần ngắn, có giới hạn thời gian và ít gây tải. Nó là một tín hiệu vận hành được thu thập theo chu kỳ, không phải bằng chứng tuyệt đối về mọi chức năng của ứng dụng.
+A health check should be fast, time-bounded, and lightweight. It is a periodic operational signal, not absolute proof that every application feature works.
 
-## 2. Cú pháp HEALTHCHECK trong Dockerfile
+## 2. HEALTHCHECK syntax in a Dockerfile
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~dockerfile
 HEALTHCHECK [OPTIONS] CMD command
 ~~~
 
-Hoặc tắt health check được kế thừa từ image nền:
+Or disable a health check inherited from a base image:
 
 ~~~dockerfile
 HEALTHCHECK NONE
 ~~~
 
-Các thành phần:
+Components:
 
-- **HEALTHCHECK** khai báo phép kiểm tra sức khỏe cho image.
-- **OPTIONS** cấu hình thời gian và số lần thử.
-- **CMD** chỉ định chương trình và tham số được thực thi trong container.
-- **NONE** vô hiệu hóa health check được kế thừa từ image nền.
+- **HEALTHCHECK** declares a health check for the image.
+- **OPTIONS** configure timing and retry thresholds.
+- **CMD** specifies the program and parameters executed inside the container.
+- **NONE** disables any health check inherited from the base image.
 
-Một Dockerfile chỉ có một chỉ thị HEALTHCHECK có hiệu lực. Nếu có nhiều chỉ thị HEALTHCHECK, chỉ thị xuất hiện sau cùng sẽ thay thế cấu hình trước đó.
+A Dockerfile has only one effective HEALTHCHECK instruction. If multiple HEALTHCHECK instructions appear, the last one overrides previous configurations.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~dockerfile
 FROM nginx:alpine
 HEALTHCHECK CMD wget -q -O /dev/null http://127.0.0.1/
 ~~~
 
-Lệnh **wget** gửi request đến web server bên trong cùng container. Nếu request thành công và lệnh trả mã thoát 0, lần kiểm tra được xem là thành công. Nếu lệnh trả mã khác 0, lần kiểm tra thất bại.
+The `wget` command sends a request to the web server inside the same container. If the request succeeds and exits with 0, the check passes. If the command returns a non-zero exit code, the check fails.
 
-Lệnh kiểm tra chạy bên trong container, vì vậy executable và thư viện cần thiết phải có trong image. Không thể giả định mọi image đều có **curl**, **wget**, shell hoặc công cụ quản trị.
+The check command executes inside the container, so the required executable and libraries must exist inside the image. You cannot assume every image includes `curl`, `wget`, a shell, or admin utilities.
 
-## 3. Các trạng thái health
+## 3. Health states
 
-Docker quản lý health status riêng với trạng thái vòng đời container. Các trạng thái health chính gồm:
+Docker tracks health status separately from container lifecycle state. The main health states are:
 
-| Health status | Ý nghĩa |
+| Health status | Meaning |
 |---|---|
-| **starting** | Container đang trong giai đoạn chờ kết quả kiểm tra thành công đầu tiên hoặc đang ở thời gian khởi động được cấu hình |
-| **healthy** | Lần kiểm tra gần nhất thành công |
-| **unhealthy** | Số lần kiểm tra thất bại liên tiếp đã đạt ngưỡng retries |
+| **starting** | Container is waiting for its first passing check or is still within the configured start period |
+| **healthy** | The most recent check succeeded |
+| **unhealthy** | Consecutive check failures have reached the retries threshold |
 
-Khi container bắt đầu chạy và có HEALTHCHECK, health status ban đầu là **starting**. Khi một lần kiểm tra thành công, trạng thái chuyển sang **healthy**. Nếu những lần kiểm tra sau thất bại liên tiếp đủ số lần cấu hình, trạng thái chuyển thành **unhealthy**.
+When a container with HEALTHCHECK starts running, its initial health status is **starting**. Once a check succeeds, the status transitions to **healthy**. If subsequent checks fail consecutively enough times to hit the configured threshold, the status becomes **unhealthy**.
 
-Một lần kiểm tra thất bại chưa lập tức làm container thành unhealthy nếu số lần thất bại chưa đạt ngưỡng. Một lần kiểm tra thành công sẽ đưa trạng thái về healthy và đặt lại chuỗi thất bại.
+A single failed check does not immediately mark the container unhealthy unless the failure streak reaches the threshold. A single passing check returns the status to healthy and resets the failure streak.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> starting
-    starting --> healthy: Lần kiểm tra thành công
-    starting --> unhealthy: Đủ retries thất bại
-    healthy --> unhealthy: Đủ retries thất bại liên tiếp
-    unhealthy --> healthy: Một lần kiểm tra thành công
+    starting --> healthy: Check passes
+    starting --> unhealthy: Retries failures reached
+    healthy --> unhealthy: Consecutive retries failures reached
+    unhealthy --> healthy: Single check passes
 ~~~
 
-Sơ đồ mô tả các chuyển đổi cơ bản. Container có thể dừng hoặc khởi động lại vì những nguyên nhân vòng đời riêng; health status không thay thế trạng thái running, exited hoặc restarting.
+This diagram shows the basic state transitions. Containers can stop or restart due to separate lifecycle events; health status does not replace `running`, `exited`, or `restarting` states.
 
-### Mã thoát của lệnh kiểm tra
+### Check command exit codes
 
-Docker diễn giải mã thoát của health check như sau:
+Docker interprets health check exit codes as follows:
 
-- **0**: kiểm tra thành công.
-- **1**: kiểm tra thất bại.
-- **2**: mã được dành riêng, không sử dụng cho health check.
+- **0**: check succeeded.
+- **1**: check failed.
+- **2**: reserved code, do not use for health checks.
 
-Lệnh kiểm tra cần trả mã thoát phù hợp. Nếu một script luôn kết thúc bằng mã 0 dù request thất bại, Docker sẽ đánh dấu lần kiểm tra là thành công và health status không phản ánh lỗi dự kiến.
+The check command must return an accurate exit code. If a script always exits 0 even when the request failed, Docker marks the check as passing and health status fails to reflect the error.
 
-## 4. Các tùy chọn thời gian và số lần thử
+## 4. Timing and retry options
 
-HEALTHCHECK hỗ trợ những tùy chọn quan trọng sau:
+HEALTHCHECK supports these key options:
 
-| Tùy chọn | Ý nghĩa | Giá trị mặc định |
+| Option | Meaning | Default value |
 |---|---|---|
-| **--interval** | Khoảng thời gian giữa các lần kiểm tra | 30 giây |
-| **--timeout** | Thời gian tối đa cho một lần kiểm tra | 30 giây |
-| **--start-period** | Khoảng thời gian đầu cho phép ứng dụng khởi động mà chưa tính các lần thất bại vào chuỗi retries | 0 giây |
-| **--start-interval** | Khoảng cách giữa các lần kiểm tra trong start period | 5 giây trên các Engine hỗ trợ |
-| **--retries** | Số lần thất bại liên tiếp để chuyển sang unhealthy | 3 |
+| **--interval** | Time between checks | 30 seconds |
+| **--timeout** | Maximum duration for a single check | 30 seconds |
+| **--start-period** | Initial grace window allowing the app to start before failures count toward retries | 0 seconds |
+| **--start-interval** | Interval between checks during the start period | 5 seconds on supporting engines |
+| **--retries** | Consecutive failures required to transition to unhealthy | 3 |
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD wget -q -O /dev/null http://127.0.0.1/health
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Docker kiểm tra theo chu kỳ 30 giây.
-- Mỗi lần kiểm tra có tối đa 5 giây.
-- Trong 20 giây đầu, các lần thất bại được xử lý theo quy tắc start period.
-- Sau giai đoạn khởi động, ba lần thất bại liên tiếp sẽ khiến container chuyển sang unhealthy.
+- Docker checks every 30 seconds.
+- Each check has at most 5 seconds to complete.
+- During the first 20 seconds, failures follow start-period rules.
+- After the startup window, three consecutive failures transition the container to unhealthy.
 
-Các giá trị thời gian cần đủ dài để phù hợp với đặc điểm khởi động và tải thực tế. Timeout quá ngắn có thể tạo false positive khi hệ thống bận; interval quá ngắn làm tăng số request kiểm tra và tải phụ.
+Timing values must be long enough to match actual startup characteristics and load. Too short a timeout can trigger false negatives/positives under load; too short an interval increases check traffic and overhead.
 
-### Start period không phải thời gian chờ cố định
+### Start period is not a fixed sleep window
 
-**--start-period** dành cho ứng dụng cần thời gian khởi động. Trong giai đoạn này, các lần kiểm tra thất bại không làm tăng chuỗi retries. Tuy nhiên, nếu có một lần kiểm tra thành công trong start period, container được xem là đã khởi động; các lần thất bại tiếp theo sẽ được tính bình thường, kể cả khi thời gian start period chưa kết thúc.
+**--start-period** is meant for applications needing startup time. During this window, failed checks do not increment the retry failure streak. However, if a check succeeds during the start period, the container is considered started; any subsequent failures count normally, even if the start period timer has not elapsed yet.
 
-Start period không có nghĩa Docker bỏ qua toàn bộ health check trong khoảng thời gian đó. Docker vẫn thực hiện kiểm tra, nhưng áp dụng quy tắc đếm thất bại đặc biệt.
+Start period does not mean Docker skips running health checks during that window. Docker still executes checks while applying special failure counting rules.
 
-**--start-interval** cho phép đặt chu kỳ kiểm tra riêng trong giai đoạn start period trên những phiên bản Docker Engine hỗ trợ tùy chọn này. Cần xác nhận phiên bản engine trước khi dựa vào nó trong Dockerfile dùng chung cho nhiều môi trường.
+**--start-interval** sets a custom check cadence during the start period on Docker Engine versions supporting this option. Confirm engine version support before relying on it in shared Dockerfiles across environments.
 
-## 5. CMD và CMD-SHELL trong health check
+## 5. CMD and CMD-SHELL in health checks
 
-Trong Dockerfile, **CMD** của HEALTHCHECK có thể dùng shell form hoặc exec form:
+In a Dockerfile, HEALTHCHECK's **CMD** supports either shell form or exec form:
 
-- **Shell form**: lệnh được thực thi thông qua shell mặc định của image, cho phép dùng pipe, biến shell, toán tử điều kiện và các biểu thức shell.
-- **Exec form**: chương trình được gọi trực tiếp cùng các tham số, không tự động chạy qua shell.
+- **Shell form**: command executes via the image's default shell, allowing pipes, shell variables, conditional operators, and shell expressions.
+- **Exec form**: program is called directly with its arguments, without automatically invoking a shell.
 
-Ví dụ exec form:
+Exec-form example:
 
 ~~~dockerfile
 HEALTHCHECK --interval=30s --timeout=3s CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
 ~~~
 
-Python gọi endpoint nội bộ. Nếu kết nối lỗi hoặc server trả HTTP error, chương trình ném exception và trả mã thoát khác 0.
+Python calls the local endpoint. If the connection fails or the server returns an HTTP error, the program raises an exception and exits non-zero.
 
-Ví dụ shell form:
+Shell-form example:
 
 ~~~dockerfile
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1
 ~~~
 
-Shell xử lý toán tử **||**. Khi wget thất bại, lệnh exit 1 bảo đảm health check trả mã thất bại.
+The shell handles the `||` operator. When `wget` fails, `exit 1` ensures the health check returns failure code 1.
 
-**CMD-SHELL** là cách ghi thường gặp trong cấu hình health check của Docker Compose, chẳng hạn trường **test**. Trong Dockerfile, dùng **CMD** với shell form khi cần shell expression.
+**CMD-SHELL** is a notation commonly seen in Docker Compose health check configuration, such as the `test` field. In a Dockerfile, use `CMD` with shell form when shell expressions are needed.
 
-Nếu viết:
+If you write:
 
 ~~~dockerfile
 HEALTHCHECK CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
 ~~~
 
-Docker gọi wget trực tiếp. Cách này tránh phụ thuộc shell nhưng executable phải tồn tại và đường dẫn cần đúng.
+Docker calls `wget` directly. This avoids shell dependencies, though the executable must exist at the expected path.
 
-Với image distroless hoặc scratch, không nên giả định có shell hay công cụ HTTP. Có thể dùng một executable health check nhỏ được đưa vào image, hoặc chọn cách giám sát từ bên ngoài phù hợp với kiến trúc ứng dụng.
+For distroless or scratch images, never assume a shell or HTTP client is present. Include a tiny health check binary in the image, or rely on external monitoring suited to the application's architecture.
 
-## 6. Thiết kế endpoint health có ý nghĩa
+## 6. Designing meaningful health endpoints
 
-Một health check tốt cần phản ánh điều kiện mà người vận hành muốn biết. Nếu ứng dụng cung cấp endpoint HTTP, nên thiết kế endpoint rõ ràng, nhẹ và không gây thay đổi dữ liệu.
+A good health check reflects the condition operators care about. If the application exposes an HTTP endpoint, design it to be clear, lightweight, and side-effect free.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ~~~text
 GET /health
 200 OK
 ~~~
 
-Endpoint có thể xác nhận:
+The endpoint can confirm:
 
-- Tiến trình HTTP đang nhận request.
-- Event loop hoặc thread xử lý request vẫn hoạt động.
-- Thành phần cốt lõi trong ứng dụng có thể thực hiện một thao tác kiểm tra nhẹ.
+- The HTTP server is accepting requests.
+- The event loop or request-handling threads remain responsive.
+- A core internal component can pass a lightweight check.
 
-Tuy nhiên, endpoint không nên chạy một quy trình kiểm tra quá nặng mỗi lần được gọi. Nếu mỗi health check tạo truy vấn lớn, quét toàn bộ dữ liệu hoặc gọi nhiều dịch vụ phụ thuộc, chính phép kiểm tra có thể làm tăng tải và làm tình trạng lỗi trầm trọng hơn.
+However, the endpoint must not run heavy work on every invocation. If every health check runs large queries, full table scans, or fans out across many downstream services, the check itself adds load and can worsen outages.
 
-### Kiểm tra cục bộ hay kiểm tra dependency?
+### Local check vs. dependency check
 
-Có hai cách thiết kế thường gặp:
+Two common patterns exist:
 
-1. **Kiểm tra tiến trình và chức năng cục bộ:** xác nhận ứng dụng còn phản hồi và thành phần chính hoạt động.
-2. **Kiểm tra phụ thuộc:** xác nhận database, broker hoặc dịch vụ bên ngoài có thể truy cập.
+1. **Process and local functionality check:** confirms the application is responsive and core components work.
+2. **Dependency check:** confirms databases, brokers, or external services are reachable.
 
-Kiểm tra dependency có thể hữu ích, nhưng cần cân nhắc tác động. Nếu một database dùng chung tạm thời mất kết nối, mọi replica của ứng dụng có thể đồng loạt chuyển sang unhealthy dù tiến trình ứng dụng vẫn hoạt động. Điều này có thể tạo ra hành động điều phối không cần thiết hoặc làm hệ thống phục hồi khó hơn.
+Checking dependencies can be useful, yet its blast radius requires care. If a shared database briefly drops connections, every application replica could turn unhealthy simultaneously even though the application processes are healthy. This can trigger unnecessary orchestration actions or make recovery harder.
 
-Nên xác định rõ health endpoint phục vụ mục đích nào. Có thể tách endpoint liveness và readiness ở tầng ứng dụng hoặc nền tảng điều phối, thay vì gộp mọi điều kiện vào một tín hiệu duy nhất.
+Define clearly what purpose a health endpoint serves. Consider separating liveness and readiness endpoints at the application or orchestrator layer instead of overloading a single signal.
 
-## 7. Ví dụ Dockerfile có HEALTHCHECK
+## 7. Example Dockerfile with HEALTHCHECK
 
-Giả sử một ứng dụng Python cung cấp endpoint **/health** trên cổng 8080. Image nền có Python và ứng dụng đã được sao chép vào **/app**.
+Suppose a Python application exposes a `/health` endpoint on port 8080. The base image provides Python and the app is copied into `/app`.
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -225,132 +225,132 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 CMD ["pyt
 CMD ["python", "app.py"]
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **FROM** chọn môi trường Python.
-- **WORKDIR** đặt thư mục làm việc.
-- **COPY** và **RUN** chuẩn bị ứng dụng.
-- **EXPOSE** ghi nhận cổng ứng dụng dự kiến sử dụng.
-- **HEALTHCHECK** gọi endpoint nội bộ theo chu kỳ.
-- **CMD** khởi chạy tiến trình ứng dụng chính.
+- **FROM** selects the Python environment.
+- **WORKDIR** sets the working directory.
+- **COPY** and **RUN** prepare the application.
+- **EXPOSE** documents the port the application expects to use.
+- **HEALTHCHECK** periodically calls the internal endpoint.
+- **CMD** launches the main application process.
 
-Health check không thay thế CMD. CMD khởi chạy ứng dụng; HEALTHCHECK là một tiến trình kiểm tra riêng do Docker quản lý.
+The health check does not replace CMD. CMD starts the application; HEALTHCHECK is a separate periodic check managed by Docker.
 
-Địa chỉ **127.0.0.1** ở đây là loopback bên trong network namespace của container. Nó kiểm tra dịch vụ trong chính container, không kiểm tra khả năng truy cập từ máy host hoặc từ Internet.
+The address `127.0.0.1` here is the loopback inside the container's network namespace. It tests the service inside the container itself, not reachability from the host or the Internet.
 
-Nếu ứng dụng chỉ lắng nghe trên một địa chỉ hoặc cổng khác, cần điều chỉnh URL. Nếu ứng dụng chỉ bind vào **127.0.0.1** nhưng thiết kế triển khai cần nhận kết nối qua network interface của container, cần cấu hình ứng dụng lắng nghe đúng địa chỉ trước khi đánh giá health.
+If the application listens on a different address or port, adjust the URL accordingly. If the application binds only to `127.0.0.1` while deployment requires accepting traffic over the container network interface, configure the application to listen on the right address before evaluating health.
 
-## 8. Chạy container và đọc health status
+## 8. Running containers and reading health status
 
-Build image:
+Build the image:
 
 ~~~bash
 docker build -t health-demo:1.0 .
 ~~~
 
-Khởi chạy container:
+Start the container:
 
 ~~~bash
 docker run -d --name health-demo -p 8080:8080 health-demo:1.0
 ~~~
 
-Xem trạng thái container:
+View container status:
 
 ~~~bash
 docker ps
 ~~~
 
-Trong cột STATUS, Docker có thể hiển thị **Up ... (health: starting)**, **Up ... (healthy)** hoặc **Up ... (unhealthy)**. Đây là cách quan sát nhanh trạng thái vòng đời và health cùng lúc.
+In the STATUS column, Docker may show `Up ... (health: starting)`, `Up ... (healthy)`, or `Up ... (unhealthy)`. This gives a quick combined view of lifecycle and health states.
 
-Xem riêng health status:
+Inspect health status alone:
 
 ~~~bash
 docker inspect --format '{{.State.Health.Status}}' health-demo
 ~~~
 
-Xem toàn bộ thông tin health:
+Inspect full health details:
 
 ~~~bash
 docker inspect --format '{{json .State.Health}}' health-demo
 ~~~
 
-Thông tin health có thể bao gồm:
+Health details include:
 
-- **Status**: trạng thái starting, healthy hoặc unhealthy.
-- **FailingStreak**: số lần thất bại liên tiếp hiện tại.
-- **Log**: lịch sử một số lần kiểm tra gần nhất, gồm thời điểm bắt đầu, kết thúc, exit code và output.
+- **Status**: `starting`, `healthy`, or `unhealthy`.
+- **FailingStreak**: current count of consecutive failures.
+- **Log**: history of several recent checks, including start time, end time, exit code, and output.
 
-Docker lưu output của health check để hỗ trợ chẩn đoán. Output nên ngắn và không chứa token, password, thông tin cá nhân hoặc dữ liệu nhạy cảm. Docker chỉ giữ một lượng output giới hạn cho mỗi lần kiểm tra; không dùng trường này làm nơi lưu log ứng dụng.
+Docker retains health check output for diagnostics. Output should be brief and never contain tokens, passwords, personal data, or sensitive secrets. Docker stores only a bounded output snippet per check; never use this field for general application logging.
 
-Xem sự kiện liên quan:
+Watch related events:
 
 ~~~bash
 docker events --filter container=health-demo
 ~~~
 
-Khi kiểm tra xong:
+When done checking:
 
 ~~~bash
 docker logs health-demo
 docker inspect health-demo
 ~~~
 
-Health output và application logs phục vụ hai mục tiêu khác nhau. Health output cho biết phép kiểm tra đã chạy ra sao; application logs cung cấp ngữ cảnh hoạt động của ứng dụng.
+Health output and application logs serve distinct purposes. Health output shows how the check command behaved; application logs provide runtime operational context.
 
-## 9. HEALTHCHECK có giới hạn gì?
+## 9. What are the limitations of HEALTHCHECK?
 
-Health status là một tín hiệu được tạo bởi một phép kiểm tra cụ thể. Nó không mô tả đầy đủ chất lượng hoặc khả năng phục vụ của hệ thống.
+Health status is a signal produced by one specific check. It does not fully describe system quality or service availability.
 
-### Healthy không có nghĩa mọi chức năng đều hoạt động
+### Healthy does not mean every feature works
 
-Một endpoint **/health** có thể trả 200 trong khi một chức năng nghiệp vụ khác đang lỗi. Ví dụ, API vẫn phản hồi nhưng thao tác thanh toán hoặc xử lý báo cáo bị lỗi. Health check chỉ xác nhận điều kiện mà endpoint đã kiểm tra.
+A `/health` endpoint can return 200 while another business capability is broken. For instance, an API responds yet payment processing or report generation fails. The health check only verifies the conditions coded into that endpoint.
 
-### Unhealthy không tự động dừng hoặc restart container
+### Unhealthy does not automatically stop or restart a container
 
-Docker ghi nhận trạng thái unhealthy, nhưng chỉ thị HEALTHCHECK tự nó không dừng container, không restart tiến trình chính và không sửa lỗi ứng dụng.
+Docker records the `unhealthy` status, yet the HEALTHCHECK instruction alone does not stop the container, restart the main process, or fix application bugs.
 
-Restart policy của Docker chủ yếu phản ứng với việc tiến trình container kết thúc. Một container có thể tiếp tục ở trạng thái running nhưng unhealthy trong thời gian dài nếu không có cơ chế bên ngoài xử lý trạng thái đó.
+Docker restart policies primarily react to the container process exiting. A container can stay `running` yet `unhealthy` indefinitely unless an external mechanism acts on that status.
 
-Nếu muốn tự động thay thế hoặc khởi động lại workload dựa trên health, cần cấu hình hành vi tương ứng trong hệ thống điều phối hoặc công cụ vận hành. Không nên giả định chỉ cần khai báo HEALTHCHECK là Docker sẽ tự khởi động lại container khi unhealthy.
+If you want workloads automatically replaced or restarted based on health, configure appropriate behavior in your orchestrator or operational tooling. Never assume merely declaring HEALTHCHECK causes Docker to restart an unhealthy container.
 
-### Healthy không có nghĩa có thể truy cập từ bên ngoài
+### Healthy does not mean externally reachable
 
-Health check gọi **127.0.0.1** bên trong container. Nó có thể thành công ngay cả khi:
+The health check calls `127.0.0.1` inside the container. It can pass even when:
 
-- Cổng chưa được publish ra host.
-- Firewall chặn kết nối bên ngoài.
-- DNS hoặc load balancer đang cấu hình sai.
-- Network giữa các dịch vụ bị lỗi.
-- Ứng dụng chỉ phục vụ một endpoint nội bộ.
+- The port is not published to the host.
+- Firewalls block external connections.
+- DNS or a load balancer is misconfigured.
+- Inter-service networking is broken.
+- The application only binds an internal interface.
 
-Do đó, cần kiểm tra riêng network, port mapping, DNS, TLS và đường đi từ client đến dịch vụ.
+Therefore, verify networking, port mappings, DNS, TLS, and end-to-end client-to-service paths separately.
 
-### Một phép kiểm tra không thay thế giám sát
+### A single check does not replace monitoring
 
-HEALTHCHECK không đo đầy đủ latency, throughput, tỷ lệ lỗi, hàng đợi, tài nguyên CPU/bộ nhớ hoặc chất lượng nghiệp vụ. Các chỉ số đó cần hệ thống metrics, logs, traces và cảnh báo riêng.
+HEALTHCHECK does not measure full latency, throughput, error rates, queue depth, CPU/memory pressure, or business correctness. Those metrics require dedicated metrics, logs, traces, and alerting systems.
 
-Health check cũng có thể có false positive hoặc false negative do timeout, tải đột biến, DNS tạm thời hoặc dependency bên ngoài. Cần chọn interval, timeout và retries phù hợp để tránh dao động trạng thái.
+Health checks can also suffer false positives or false negatives from timeouts, traffic spikes, transient DNS hiccups, or external dependencies. Tune interval, timeout, and retries appropriately to avoid status flapping.
 
-## 10. Phân biệt health với readiness, liveness và startup probe
+## 10. Distinguishing health from readiness, liveness, and startup probes
 
-Ba khái niệm readiness, liveness và startup thường được dùng trong hệ thống điều phối container. Chúng có mục đích khác nhau:
+Readiness, liveness, and startup are three concepts commonly used in container orchestration systems. They serve different purposes:
 
-| Khái niệm | Câu hỏi cần trả lời | Hành động thường gắn với tín hiệu |
+| Concept | Question answered | Action typically tied to the signal |
 |---|---|---|
-| Liveness | Tiến trình còn hoạt động đúng hay đã bị treo cần khởi động lại? | Restart container hoặc process theo chính sách nền tảng |
-| Readiness | Instance hiện có thể nhận traffic hay chưa? | Thêm hoặc loại instance khỏi endpoint nhận traffic |
-| Startup | Ứng dụng đã hoàn tất khởi động lần đầu chưa? | Tạm hoãn đánh giá liveness/readiness trong giai đoạn startup |
-| Docker HEALTHCHECK | Lệnh kiểm tra được khai báo trong image trả kết quả gì? | Docker cập nhật health status; hành động tiếp theo phụ thuộc công cụ bên ngoài |
+| Liveness | Is the process still functioning properly or deadlocked and needing a restart? | Restart the container or process per platform policy |
+| Readiness | Is this instance currently ready to receive traffic? | Add or remove the instance from traffic-serving endpoints |
+| Startup | Has the application finished its initial startup? | Delay liveness/readiness evaluation during startup |
+| Docker HEALTHCHECK | What did the check command declared in the image return? | Docker updates health status; follow-up action depends on external tools |
 
-Docker HEALTHCHECK cung cấp một health status tổng quát. Nó không tự định nghĩa ba loại probe độc lập như Kubernetes.
+Docker HEALTHCHECK provides a single general health status. It does not define three independent probes like Kubernetes.
 
-Trong Kubernetes, readiness, liveness và startup probes được cấu hình riêng trong Pod spec. Kubernetes không tự động lấy chỉ thị Docker HEALTHCHECK trong image làm các probe đó. Khi triển khai lên Kubernetes, cần khai báo probe phù hợp trong manifest hoặc cơ chế cấu hình của nền tảng.
+In Kubernetes, readiness, liveness, and startup probes are configured separately in the Pod spec. Kubernetes does not automatically translate an image's Docker HEALTHCHECK instruction into those probes. When deploying to Kubernetes, declare appropriate probes in your manifests or platform config.
 
-Với Docker Compose, health status có thể được dùng trong điều kiện phụ thuộc như **depends_on: condition: service_healthy** để chờ dịch vụ được đánh dấu healthy trước khi khởi động dịch vụ phụ thuộc, tùy phiên bản Compose và cấu hình. Điều này vẫn không biến HEALTHCHECK thành cơ chế giám sát đầy đủ hoặc bảo đảm dịch vụ luôn healthy sau khi khởi động.
+With Docker Compose, health status can be referenced in dependency conditions such as `depends_on: condition: service_healthy` to wait until a dependency is marked healthy before starting dependent services, depending on Compose version and settings. Even then, this does not turn HEALTHCHECK into full monitoring or guarantee the service stays healthy after startup.
 
-## 11. Tùy chỉnh health check khi chạy container
+## 11. Customizing health checks when running containers
 
-Docker CLI cho phép cấu hình health check khi tạo container, ví dụ:
+The Docker CLI lets you configure health checks at container creation time, for example:
 
 ~~~bash
 docker run -d \
@@ -363,38 +363,38 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Các tùy chọn dòng lệnh cho phép ghi đè cấu hình health check của image cho container cụ thể. Điều này hữu ích khi cùng một image chạy ở môi trường có thời gian khởi động hoặc yêu cầu kiểm tra khác nhau.
+CLI flags allow overriding the image's health check configuration for a specific container. This is useful when the same image runs in environments with different startup timings or verification needs.
 
-Để vô hiệu hóa health check khi chạy:
+To disable health checks at runtime:
 
 ~~~bash
 docker run --no-healthcheck nginx:alpine
 ~~~
 
-Không nên dùng override để che giấu một health check sai hoặc một lỗi ứng dụng kéo dài. Nếu image cung cấp health check không phù hợp với ứng dụng, hãy sửa định nghĩa image hoặc cấu hình triển khai có chủ đích và ghi nhận lý do.
+Do not use overrides to mask a broken health check or persistent application defect. If an image defines an unsuitable health check, fix the image definition or update deployment configuration deliberately and document why.
 
-## 12. Thiết kế health check đáng tin cậy
+## 12. Designing reliable health checks
 
-Một health check hữu ích cần thỏa mãn các nguyên tắc:
+A useful health check follows these principles:
 
-- **Kiểm tra đúng mục tiêu:** endpoint hoặc command phản ánh điều kiện mà đội vận hành muốn quan sát.
-- **Có timeout:** không để một lần kiểm tra treo vô thời hạn.
-- **Ít tác động:** không tạo tải lớn, không ghi dữ liệu nghiệp vụ và không gọi chuỗi dependency quá dài.
-- **Có start period phù hợp:** cho ứng dụng đủ thời gian khởi động mà không che giấu lỗi kéo dài.
-- **Có retries hợp lý:** giảm tác động của một lỗi mạng hoặc tải nhất thời.
-- **Không phụ thuộc công cụ không có trong image:** kiểm tra executable và thư viện ngay trong image cuối.
-- **Output an toàn:** không in secret, token hoặc dữ liệu nhạy cảm.
-- **Có thể chẩn đoán:** log và exit code giúp phân biệt timeout, lỗi kết nối, lỗi HTTP và lỗi ứng dụng.
+- **Test the right condition:** the endpoint or command reflects what operators actually want to observe.
+- **Bound with a timeout:** never let a check hang indefinitely.
+- **Minimal impact:** avoid heavy load, business writes, or long downstream dependency chains.
+- **Appropriate start period:** give the application enough startup time without masking prolonged failures.
+- **Sensible retries:** absorb brief network blips or transient load spikes.
+- **No missing tools:** verify required executables and libraries exist in the final image.
+- **Safe output:** never print secrets, tokens, or sensitive data.
+- **Diagnosable:** logs and exit codes distinguish timeouts, connection errors, HTTP errors, and application errors.
 
-Nếu endpoint health kiểm tra database, nên dùng một thao tác nhẹ và timeout riêng. Nếu database lỗi, cần xác định chính sách mong muốn: instance có nên ngừng nhận traffic, tiếp tục phục vụ chức năng không phụ thuộc database hay được thay thế? Không có một đáp án phù hợp cho mọi kiến trúc.
+If a health endpoint checks a database, use a lightweight operation with its own timeout. If the database fails, decide the intended policy: should the instance stop receiving traffic, keep serving database-independent endpoints, or be replaced? No single answer fits every architecture.
 
-Tránh tạo health check chỉ gọi chính cổng public qua load balancer. Điều đó có thể kiểm tra nhầm một instance khác hoặc tạo vòng phụ thuộc. Kiểm tra cục bộ thường nên gọi loopback hoặc một giao diện nội bộ được thiết kế riêng.
+Avoid having a health check call its own public port through a load balancer. That can accidentally check another instance or create circular dependencies. Local checks should generally target loopback or a dedicated internal interface.
 
-## 13. Thực hành: tạo và quan sát health status
+## 13. Lab: creating and observing health status
 
-Ví dụ sau sử dụng một HTTP endpoint cục bộ. Giả sử image đã có Python và ứng dụng cung cấp **/health** trên cổng 8080.
+The following example uses a local HTTP endpoint. Assume the image includes Python and the application exposes `/health` on port 8080.
 
-### Bước 1: Thêm HEALTHCHECK vào Dockerfile
+### Step 1: Add HEALTHCHECK to the Dockerfile
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -405,14 +405,14 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=2 CMD ["pyt
 CMD ["python", "app.py"]
 ~~~
 
-### Bước 2: Build và chạy
+### Step 2: Build and run
 
 ~~~bash
 docker build -t health-lab:1.0 .
 docker run -d --name health-lab -p 8080:8080 health-lab:1.0
 ~~~
 
-### Bước 3: Quan sát trạng thái
+### Step 3: Observe status
 
 ~~~bash
 docker ps
@@ -420,13 +420,13 @@ docker inspect --format '{{.State.Health.Status}}' health-lab
 docker inspect --format '{{json .State.Health.Log}}' health-lab
 ~~~
 
-Trong giai đoạn đầu, trạng thái có thể là **starting**. Khi endpoint trả kết quả thành công, trạng thái chuyển thành **healthy**.
+Initially, the status may show **starting**. Once the endpoint returns success, status transitions to **healthy**.
 
-### Bước 4: Tạo tình huống kiểm tra thất bại
+### Step 4: Trigger a failing check
 
-Nếu ứng dụng có endpoint thử nghiệm cho phép mô phỏng lỗi, hãy bật chế độ lỗi rồi quan sát health status sau đủ số lần kiểm tra. Không nên cố ý dừng tiến trình chính nếu mục tiêu là quan sát sự khác nhau giữa running và unhealthy.
+If the application provides a test endpoint to simulate errors, enable error mode and watch health status transition after enough failed checks. Do not intentionally kill the main process if the goal is observing the difference between `running` and `unhealthy`.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker inspect --format '{{.State.Status}}' health-lab
@@ -434,53 +434,53 @@ docker inspect --format '{{.State.Health.Status}}' health-lab
 docker ps
 ~~~
 
-Container có thể vẫn ở trạng thái **running** trong khi health status là **unhealthy**. Đây là điểm cốt lõi của bài học.
+A container can remain in the **running** state while its health status is **unhealthy**. This is a core takeaway of this lesson.
 
-### Bước 5: Khôi phục và dọn dẹp
+### Step 5: Recover and clean up
 
-Khôi phục endpoint về trạng thái thành công và quan sát health status trở lại **healthy**. Sau thực hành:
+Restore the endpoint to a healthy state and observe health status return to **healthy**. Afterward:
 
 ~~~bash
 docker rm -f health-lab
 ~~~
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-**“Container running nghĩa là ứng dụng healthy.”** Running chỉ cho biết tiến trình chính còn hoạt động. Health check có thể báo unhealthy khi ứng dụng không phản hồi đúng.
+**"Container running means the application is healthy."** Running only indicates the main process is alive. Health checks can report unhealthy when the application fails to respond properly.
 
-**“Container unhealthy sẽ tự restart.”** HEALTHCHECK chỉ cập nhật health status. Restart policy thông thường không tự restart container chỉ vì health status chuyển thành unhealthy.
+**"An unhealthy container automatically restarts."** HEALTHCHECK only updates health status. Standard restart policies do not restart a container merely because its health status changed to unhealthy.
 
-**“Healthy bảo đảm ứng dụng truy cập được từ Internet.”** Health check thường chạy bên trong container. Nó không xác nhận port publishing, firewall, DNS, TLS hoặc load balancer.
+**"Healthy guarantees the application is reachable from the Internet."** Health checks usually run inside the container. They do not verify port publishing, firewalls, DNS, TLS, or load balancers.
 
-**“Một endpoint trả 200 chứng minh toàn bộ hệ thống tốt.”** Endpoint chỉ kiểm tra những điều kiện được lập trình. Các chức năng nghiệp vụ khác vẫn có thể lỗi.
+**"One endpoint returning 200 proves the whole system is fine."** The endpoint only tests the conditions programmed into it. Other business functions may still be failing.
 
-**“Start period là thời gian Docker không chạy health check.”** Docker vẫn có thể chạy kiểm tra trong giai đoạn này; start period thay đổi cách tính các lần thất bại.
+**"Start period means Docker stops running health checks."** Docker can still execute checks during this window; start period changes how failures are counted.
 
-**“Có thể dùng curl trong mọi image.”** Image tối giản có thể không có curl, wget hoặc shell. Lệnh health check phải dùng công cụ thực sự có trong image.
+**"You can use curl in every image."** Minimal images may lack `curl`, `wget`, or a shell. Health check commands must use tools actually present inside the image.
 
-**“Docker HEALTHCHECK tương đương Kubernetes probes.”** HEALTHCHECK cung cấp một health status tổng quát. Readiness, liveness và startup probes của Kubernetes cần được khai báo riêng.
+**"Docker HEALTHCHECK equals Kubernetes probes."** HEALTHCHECK provides a single general health status. Kubernetes readiness, liveness, and startup probes must be declared separately.
 
-**“Health check càng thường xuyên càng tốt.”** Interval quá ngắn làm tăng tải và dễ tạo trạng thái dao động. Cần chọn chu kỳ theo thời gian phản hồi và mục tiêu phát hiện lỗi.
+**"The more frequent the health check, the better."** Too short an interval increases load and causes state flapping. Pick intervals based on response times and failure detection goals.
 
-## 15. Kiểm tra mức độ hiểu bài
+## 15. Check your understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or work through the following scenarios:
 
-1. Container có trạng thái **running** nhưng health status **unhealthy**. Hai trạng thái này có mâu thuẫn không? Vì sao?
-2. Một ứng dụng cần 45 giây để khởi động. Nên xem xét cấu hình **--start-period**, **--interval** và **--retries** như thế nào?
-3. Health check trả mã 1 một lần rồi lần tiếp theo trả mã 0. Health status sẽ thay đổi ra sao?
-4. Vì sao endpoint health kiểm tra một database dùng chung có thể làm nhiều replica cùng unhealthy khi database tạm thời mất kết nối?
-5. HEALTHCHECK chuyển container sang unhealthy nhưng container vẫn chạy. Vì sao Docker không tự restart container chỉ dựa trên trạng thái này?
-6. Một image distroless không có shell hoặc curl. Hãy đề xuất cách triển khai phép kiểm tra mà không giả định các công cụ đó có sẵn.
-7. Vì sao health check nội bộ thành công vẫn chưa chứng minh client bên ngoài có thể kết nối qua DNS và load balancer?
-8. Khi chuyển ứng dụng từ Docker Compose sang Kubernetes, cần làm gì với readiness, liveness và startup probes?
+1. A container has status **running** yet health status **unhealthy**. Do these two states contradict each other? Why or why not?
+2. An application takes 45 seconds to start. How should you think about configuring **--start-period**, **--interval**, and **--retries**?
+3. A health check returns exit code 1 once and then exit code 0 on the next run. How does health status change?
+4. Why can a health endpoint checking a shared database cause multiple replicas to become unhealthy together when the database briefly loses connectivity?
+5. HEALTHCHECK marks a container unhealthy, yet the container keeps running. Why doesn't Docker automatically restart the container based solely on this status?
+6. A distroless image has no shell or `curl`. Propose a way to implement health checking without assuming those tools exist.
+7. Why does a passing internal health check not prove external clients can connect through DNS and a load balancer?
+8. When migrating an application from Docker Compose to Kubernetes, what must be done regarding readiness, liveness, and startup probes?
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-- **HEALTHCHECK** khai báo một phép kiểm tra định kỳ chạy bên trong container và cập nhật health status.
-- Health status gồm **starting**, **healthy** và **unhealthy**; nó độc lập với trạng thái vòng đời **running** hoặc **exited**.
-- **--interval**, **--timeout**, **--start-period**, **--start-interval** và **--retries** điều chỉnh nhịp kiểm tra và cách tính thất bại.
-- Lệnh kiểm tra phải có trong image, trả mã 0 khi thành công và mã 1 khi thất bại; mã 2 được dành riêng.
-- HEALTHCHECK không tự dừng hoặc restart container, không tự publish port và không bảo đảm mọi chức năng nghiệp vụ đều hoạt động.
-- Readiness, liveness và startup là những tín hiệu có mục đích riêng ở tầng điều phối; cần cấu hình theo nền tảng triển khai.
-- Một health check tốt phải nhẹ, có timeout, phản ánh đúng mục tiêu, tránh lộ dữ liệu nhạy cảm và có thể chẩn đoán khi thất bại.
+- **HEALTHCHECK** declares a periodic check executed inside the container to update its health status.
+- Health status values are **starting**, **healthy**, and **unhealthy**; they are independent of lifecycle states like **running** or **exited**.
+- **--interval**, **--timeout**, **--start-period**, **--start-interval**, and **--retries** tune check cadence and failure counting.
+- The check command must exist inside the image and exit 0 on success or 1 on failure; exit code 2 is reserved.
+- HEALTHCHECK does not automatically stop or restart containers, publish ports, or guarantee all business functionality works.
+- Readiness, liveness, and startup are distinct signals at the orchestration layer and must be configured per deployment platform.
+- A good health check is lightweight, time-bounded, tests the intended target, avoids leaking sensitive data, and provides useful diagnostics on failure.
